@@ -356,7 +356,7 @@ export function motorAmpKind(pre: string, post: string): 'motorRun' | 'motorPeak
 const MOTOR_CUE = /[a-zäöüß-]*motor\w*/gi
 /** Netzmotoren hängen am Schütz, nie am Motortreiber der Platine – weder zählen noch eine Spannung an sie binden. */
 const AC_MOTOR = /(?:(?:drehstrom|wechselstrom|asynchron|kondensator|netz)-?|(?:3|drei)[- ]?phasen[- ]?)motor\w*/g
-const BATTERY_RE = /akku|batterie|battery|li-?ion|li-?po|lipo|lifepo|18650|zelle\b|cell\b|\bagm\b/i
+const BATTERY_RE = /akku|batterie|battery|li-?ion|li-?po|lipo|lifepo|18650|(?<!wäge|waage|mess|last|kraft|druck|gewichts|licht|foto|photo|solar)zelle\b|(?<!(?:load|solar|photo)[- ]?)cell\b|\bagm\b/i
 /** Abstand eines Stichworts zur Fundstelle [a, b) in Zeichen (−1 = kommt nicht vor). */
 function nearest(t: string, re: RegExp, a: number, b: number): number {
   let best = -1

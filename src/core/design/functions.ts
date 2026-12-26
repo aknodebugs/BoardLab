@@ -2,6 +2,8 @@
 // strukturiert mit (plan_design, functions); BoardLab zählt sie am Plan nach. Dazu die Trennung von Haupt- und Nebensache: Fehlt eine
 // Hauptfunktion, sperrt das die Platine, bis neu geplant ist oder der Nutzer es mit Begründung so will.
 import type { DesignPlan } from './plan'
+import { VNH5019 } from './bridge'
+import { DRV8871, motorDriver } from './modules'
 import type { FullCoverage } from './wish'
 import { controllerById, controllerShort } from './controllers'
 import { missingLabel, type Requirements } from './requirements'
@@ -76,6 +78,12 @@ export function readFns(list: readonly unknown[] | undefined): { fns: Fn[]; bad:
 const numberSaid = (t: string, v: number) => inText(t, v), valueSaid = (t: string, v: number, unit: 'A' | 'V') => inText(t, v, unit.toLowerCase())
 const de = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
 /** Liste gegen den Plan: was fehlt, zu wenige sind oder zu klein ausgelegt ist – und was zu viel gebaut würde. said: Felder, die der Nutzer selbst beantwortet hat; dort gilt seine Antwort */
+/** Kein Treiber im Baukasten für diesen Motor: die Grenze nennen statt eines Feldes, das nichts ändert */
+function noDriver(fns: readonly Fn[], r: Requirements): string {
+  const f = fns.find(x => x.kind === 'motor'), v = f?.volts ?? r.motorVoltage, a = f?.amps ?? r.motorCurrent
+  if (!v || !a || motorDriver(v * 0.9, v * 1.1, r.power.source === 'dc', a, a)) return ''
+  return `Für ${de(v)} V und ${de(a)} A dauernd gibt es im Baukasten keinen Motortreiber: DRV8871 bis ${de(DRV8871.amps)} A dauernd (6,5–30 V), VNH5019 bis ${de(VNH5019.amps)} A nur an 12 V. Auswege: 12-V-Motor nehmen, den Motorstrom prüfen (Dauerstrom statt Anlaufstrom) oder einen fertigen Motortreiber außen anschließen.`
+}
 export function checkFns(list: readonly Fn[], plan: DesignPlan, said: readonly string[] = []): Gap[] {
   const own = (re: RegExp) => said.some(f => re.test(f)), text = plan.req.summary.toLowerCase(), any = own(/^(?:aendern|anzahl)$/), out: Gap[] = [], r = plan.req, sum = new Map<FnKind, number>()
   const free: [RegExp, RegExp][] = [[/^(?:load|relay|buzzer)$/, /^(?:counts\.load|relais\.|exit\.last)/], [/^motor$/, /^(?:counts\.motor|drohne\.motor|exit\.motor)/], [/^led$/, /^counts\.led/], [/^button$/, /^(?:counts\.button|exit\.fehlt\.\d+ Taster)/], [/^input$/, /^counts\.input/], [/^(?:supply_in|battery)$/, /^(?:power|akku\.art|cells|acSupply)/]]
@@ -94,7 +102,7 @@ export function checkFns(list: readonly Fn[], plan: DesignPlan, said: readonly s
     if (got < 0) got = 0
     // eine Schiene oder ein Bus reicht für mehrere Teilnehmer; can, rs485: jede gezählte Schnittstelle braucht ihren eigenen Transceiver
     const need = /^(?:i2c|radio|usb_data|battery|charger|supply_in|supply_out|climate|sensor|led_strip|current_sense|voltage_sense|solar)$/.test(k) ? 1 : want
-    if (got < need) put(`${d.name}${who ? ` (${who})` : ''}${got > 0 || need > 1 ? `: ${need} gewünscht, ${got} geplant` : ''}`, d.how, got > 0 && decided(k), numberSaid(text, need))
+    if (got < need) put(`${d.name}${who ? ` (${who})` : ''}${got > 0 || need > 1 ? `: ${need} gewünscht, ${got} geplant` : ''}`, (k === 'motor' && noDriver(fns, r)) || d.how, got > 0 && decided(k), numberSaid(text, need))
   }
   const loads = pins('load') + pins('relay') + pins('buzzer'), built = n(plan, LOAD)
   if (loads && built > loads && !decided('load') && fns.every(f => !/^(?:load|relay|buzzer)$/.test(f.kind) || f.count)) out.push({ what: `zu viele Lastausgänge: ${loads} gewünscht, ${built} geplant`, how: `requirements counts.load ${loads}` })
@@ -178,7 +186,7 @@ const SIDE = /^(?:Platinenmaß|Befestigungsl|Prüfpunkte|Beschriftung|Schutz geg
 /** genannte Ströme und Spannungen sperren schon als eigene Forderung (unmet) */
 const NUMBER = /^-?\d+(?:[.,]\d+)?\s*-?\s*(?:m?a|v|volt|ampere|mm|cm|m|meter|grad|°c|hz|khz|mhz|ohm|s|sek\w*|min\w*|h|stunden?|tagen?|tage|wochen?|jahre?)\b/i
 /** Satzteile, deren Fehlen die Platine nicht unbrauchbar macht */
-const SOFT_NEED = /^(?:Melde-LED|Controller für|Meldeweg|PWM|Bauform|Anzeige|Speicher|SD-Karte|Relais oder Eingang|geschalteter Ausgang)/
+const SOFT_NEED = /^(?:Nachweis|Melde-LED|Controller für|Meldeweg|PWM|Bauform|Anzeige|Speicher|SD-Karte|Relais oder Eingang|geschalteter Ausgang)/
 /** offener Punkt aus dem Satz → Art in der Liste: Dieselbe Lücke soll nicht zweimal dastehen */
 const SAME: [RegExp, RegExp][] = [[/schrittmotor/i, /^Schrittmotor/], [/potentiometer|analog|bodenfeucht/i, /^(?:Analogeingang|4–20-mA|NTC)/], [/4-polig/i, /^Anschluss für 4-pol/], [/^\d+ Taster/, /^Taster/], [/motortreiber/i, /^Motorausgang/], [/drehgeber/i, /^Drehgeber/], [/NTC/, /^NTC/], [/solar/i, /^Solar/], [/lora/i, /^LoRa/], [/not-?aus/i, /^Not-Aus/]]
 /** Hauptfunktionen, die fehlen. decided: Punkte, die der Nutzer ausdrücklich so entschieden hat */

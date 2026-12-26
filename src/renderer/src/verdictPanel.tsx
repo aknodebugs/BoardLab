@@ -4,7 +4,7 @@ import type { Board, Vec2 } from '@core/model'
 import type { CritiqueItem } from '@core/quality/critique'
 import { critiqueAdvice, windowText } from '@core/quality/critiqueText'
 import { LAYOUT_READY, PART_READY } from '@core/quality/limits'
-import { acceptRisk, acceptWish, confirmAssumptions } from '@core/quality/verdict'
+import { acceptPoints, confirmAssumptions, revokePoints } from '@core/quality/verdict'
 import { TAKEN } from '@core/quality/release'
 import type { VerdictRun, VerdictView } from './verdictJob'
 import './verdictPanel.css'
@@ -22,15 +22,17 @@ export function VerdictHead({ run }: { run: VerdictRun }) {
 }
 
 /** Freigabe mit Pflichtbegründung: Abweichung vom Wunsch oder hingenommene Gefahr */
-function WishRow({ board, wish, points, risk, onChange }: { board: Board; wish: string[]; points: VerdictView['points']; risk?: boolean; onChange(b: Board): void }) {
+function WishRow({ board, points, risk, onChange }: { board: Board; points: VerdictView['points']; risk?: boolean; onChange(b: Board): void }) {
+  // Angehakt ist zuerst alles; abgewählte Punkte bleiben offen
+  const [off, setOff] = useState<string[]>([]), mine = points.filter((p, i, l) => p.way === (risk ? 'risk' : 'wish') && l.findIndex(q => q.key === p.key) === i), chosen = mine.filter(p => !off.includes(p.key))
   const [open, setOpen] = useState(false), [why, setWhy] = useState(''), [err, setErr] = useState('')
-  const go = () => { try { onChange((risk ? acceptRisk : acceptWish)(board, why, points).board) } catch (e) { setErr((e as Error).message) } }
+  const go = () => { try { onChange(acceptPoints(board, chosen, why).board); setOpen(false); setWhy(''); setOff([]) } catch (e) { setErr((e as Error).message) } }
   return <div className="advice" data-help="design-wish"><b>{risk ? 'Risiken, die du entscheiden musst' : 'Anders gebaut als gewünscht'}</b>
-    <ul>{wish.map(w => <li key={w}>{w}</li>)}</ul>
+    <ul className={open && mine.length > 1 ? 'pick' : ''}>{mine.map(p => <li key={p.key}>{open && mine.length > 1 ? <label className="check"><input type="checkbox" checked={!off.includes(p.key)} onChange={e => setOff(e.target.checked ? off.filter(k => k !== p.key) : [...off, p.key])} /><span>{windowText(p.text)}</span></label> : windowText(p.text)}</li>)}</ul>
     {!open ? <button onClick={() => setOpen(true)}>{risk ? 'Hinnehmen …' : 'So lassen …'}</button> : <div className="waiveform">
-      <input autoFocus value={why} placeholder="Warum ist das so gewollt? (Pflicht)" aria-label="Begründung der Abweichung" onChange={e => { setWhy(e.target.value); setErr('') }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && why.trim().length >= 3) go(); if (e.key === 'Escape') setOpen(false) }} />
-      <button disabled={why.trim().length < 3} onClick={go}>Freigeben</button><button className="ghost" onClick={() => setOpen(false)}>Abbrechen</button>{err && <em className="err">{err}</em>}</div>}
-    <p className="hint">Der Punkt gilt dann als entschieden; die Begründung steht im Projekt. Strg+Z nimmt es zurück.</p></div>
+      <input autoFocus value={why} placeholder="Warum ist das so gewollt? (Pflicht)" aria-label="Begründung der Abweichung" onChange={e => { setWhy(e.target.value); setErr('') }} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && chosen.length && why.trim().length >= 3) go(); if (e.key === 'Escape') setOpen(false) }} />
+      <button disabled={!chosen.length || why.trim().length < 3} onClick={go}>{mine.length > 1 ? `${chosen.length} von ${mine.length} freigeben` : 'Freigeben'}</button><button className="ghost" onClick={() => setOpen(false)}>Abbrechen</button>{err && <em className="err">{err}</em>}</div>}
+    <p className="hint">Der Punkt gilt dann als entschieden; die Begründung steht im Projekt. Wird es später schlimmer, fragt BoardLab neu. Zurücknehmen geht unten bei „Hingenommen, nicht gelöst“.</p></div>
 }
 
 /** Offene Punkte, Annahmen und was ein Mensch bestätigen muss */
@@ -39,15 +41,15 @@ export function VerdictDetails({ run, board, onChange }: { run: VerdictRun; boar
   // Die Annahmen stehen unten einzeln, der Wunsch hat seine eigene Karte
   const todo = [...v.blockers.filter(g => !(v.wish.length && /Wunsch/.test(g.title) && !/ohne Gegenstelle/.test(g.detail))).map(g => ({ t: `${g.title}: ${g.detail}`, bad: true })), ...v.todo.filter(t => !/^Annahme bestätigen lassen/.test(t)).map(t => ({ t, bad: false }))]
   return <>
-    {onChange && v.wish.length > 0 && <WishRow board={board} wish={v.wish} points={v.points} onChange={onChange} />}
-    {onChange && v.risks.length > 0 && <WishRow board={board} wish={v.risks} points={v.points} risk onChange={onChange} />}
+    {onChange && v.wish.length > 0 && <WishRow board={board} points={v.points} onChange={onChange} />}
+    {onChange && v.risks.length > 0 && <WishRow board={board} points={v.points} risk onChange={onChange} />}
     {todo.length > 0 && <details className="fold" open><summary>Offene Punkte ({todo.length})</summary><ul className="vlist">{todo.map((x, i) => <li key={i} className={x.bad ? 'bad' : ''}>{x.bad && <span className="chip error">sperrt</span>}{x.t}</li>)}</ul></details>}
     {d && d.assumptions.length > 0 && <details className="fold" open={unseen.length > 0} data-help="design-wish"><summary>Annahmen des Entwurfs{unseen.length > 0 && <span className="chip warn">{unseen.length} unbestätigt</span>}</summary>
       <p className="hint">Auftrag: „{d.wish}“</p>
       <ul className="vlist">{d.assumptions.map((a, i) => <li key={i}>{windowText(a)}</li>)}</ul>
       {unseen.length > 0 && onChange && <button className="primary" onClick={() => onChange(confirmAssumptions(board))} title="Danach zählt das Urteil sie nicht mehr als offen">Annahmen stimmen</button>}</details>}
     {d && d.open.length > 0 && <details className="fold" open><summary>Gewünscht, aber nicht umgesetzt ({d.open.length})</summary><ul className="vlist">{d.open.map((a, i) => <li key={i}>{windowText(a)}</li>)}</ul></details>}
-    {v.taken.length > 0 && <details className="fold"><summary>Hingenommen, nicht gelöst</summary><ul className="vlist">{v.taken.map((x, i) => <li key={i}>{x.text} <small>Begründung: {x.reason}</small></li>)}</ul></details>}
+    {v.taken.length > 0 && <details className="fold"><summary>Hingenommen, nicht gelöst ({v.taken.length})</summary><ul className="vlist">{v.taken.map((x, i) => <li key={i}>{x.text} <small>Begründung: {x.reason}</small>{onChange && <> <button className="link" title="Der Punkt ist danach wieder offen" onClick={() => onChange(revokePoints(board, [x.key]).board)}>Zurücknehmen</button></>}</li>)}</ul></details>}
     <details className="fold"><summary>Vor dem Bestellen selbst bestätigen ({v.confirm.length})</summary><ul className="vlist">{v.confirm.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
     <details className="fold"><summary>Hier nicht geprüft ({v.notChecked.length})</summary><ul className="vlist">{v.notChecked.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
   </>

@@ -12,6 +12,7 @@ export function hazards(plan: DesignPlan, open: readonly string[] = []): string[
   for (const w of plan.warnings) if (!HARMLESS.test(w) && !plan.blocking.includes(w) && !known.some(l => w.toLowerCase().startsWith(l)) && !(/^Akkuleitung absichern/.test(w) && known.some(l => /kurzschlussschutz/.test(l)))) out.push(w.replace(/\.$/, ''))
   if (has(/^estop/)) {
     const list = plan.decisions.filter(d => d.topic === 'Not-Aus').flatMap(d => d.risks), pick = (re: RegExp, text: string) => (list.find(x => re.test(x)) ?? text).replace(/\.$/, '')
+    out.push(`Not-Aus: ${pick(/versorgung der antriebe/i, 'Die Versorgung der Antriebe bleibt an; ein durchlegierter Leistungstransistor wird so nicht abgeschaltet')}`)
     out.push(`Not-Aus: ${pick(/zertifiz/i, 'Keine zertifizierte Sicherheitsfunktion')}`, `Not-Aus: ${pick(/entriegel|von selbst anl/i, 'Nach dem Entriegeln darf nichts von selbst anlaufen: in der Firmware neu starten lassen')}`)
   }
   const text = r.summary.toLowerCase(), heat = /heiz|ofen|kochplatte|lötstation|sauna/.test(text.replace(/(?:ohne|keine?)\s+heiz\w*/g, ' '))

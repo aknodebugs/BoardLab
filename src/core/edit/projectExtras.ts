@@ -107,7 +107,7 @@ export function cleanExtras(b: Board): number {
     return { ...rest, status: entries(v.status, str, lose) ?? {}, ...(n ? { notes: n } : {}), ...(str(at) ? { at } : {}) } as Board['bringup']
   })
   set('design', v => { if (!isObj(v) || !str(v.wish)) { lose(1); return undefined } const l = (x: unknown) => Array.isArray(x) ? x.filter(str) : []; return { wish: v.wish, assumptions: l(v.assumptions), open: l(v.open), ...(l(v.unseen).length ? { unseen: l(v.unseen) } : {}), ...(Array.isArray(v.want) ? { want: v.want.filter((w): w is Want => isObj(w) && str(w.key) && (['n', 'v', 'rail'] as const).every(k => w[k] === undefined || fin(w[k])) && (['id', 'quote'] as const).every(k => w[k] === undefined || str(w[k]))) } : {}) } })
-  set('settled', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(x => isObj(x) && str(x.key) && str(x.reason)); lose(v.length - l.length); return l.length < v.length ? l : v })
+  set('settled', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(x => isObj(x) && str(x.key) && str(x.reason) && (['text', 'of', 'note'] as const).every(k => opt(x[k], str)) && opt(x.way, w => w === 'wish' || w === 'risk') && opt(x.marks, m => isObj(m) && Object.values(m).every(fin))); lose(v.length - l.length); return l.length < v.length ? l : v })
   set('release', v => cleanRelease(v) ?? (lose(1), undefined))
   set('models3d', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(placed); lose(v.length - l.length); return l.length < v.length ? l : v })
   set('stepData', v => entries(v, (x): x is Uint8Array => x instanceof Uint8Array, lose))

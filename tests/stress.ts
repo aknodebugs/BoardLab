@@ -2,6 +2,7 @@
 //   npx tsx tests/stress.ts
 import { stressMarkdown, stressSummary, stressTest, type Probe } from '../src/core/quality/stress'
 import { releaseState } from '../src/core/quality/release'
+import { acceptRisk } from '../src/core/quality/verdict'
 import { releaseView, stressView } from '../src/mcp/quality'
 import { hasMark } from '../src/core/parts/origin'
 import { chipMarkdown, chipTable } from '../src/core/review/chipReview'
@@ -81,7 +82,7 @@ console.log('Urteil und Bericht')
   ok(!g.todo.some(t => /^Belastungsprobe/.test(t)) && g.notChecked.some(t => /^Belastungsprobe: \d+ von/.test(t)), 'offene Proben stehen unter „nicht geprüft", nicht als Mangel')
   const f = releaseState(PAARE[1][3]); ok(f.todo.some(t => /Kurzschluss an \+5V.*Fehlerfall, hinnehmen oder absichern/.test(t)) && f.verdict !== 'bestellfertig', 'Fehlerfall: Der Nutzer entscheidet, vorher nicht „bestellfertig"')
   // hingenommen oder an der Quelle freigegeben: gilt auch hier
-  ok(!releaseState({ ...PAARE[1][3], settled: stressTest(PAARE[1][3]).probes.filter(p => /^Kurzschluss an \+5V/.test(p.title)).map(p => ({ key: `Belastungsprobe, ${p.title}`, reason: 'Labor' })) }).todo.some(t => /Kurzschluss an \+5V/.test(t)), 'mit Begründung hingenommen: kein offener Punkt mehr')
+  ok(!releaseState(acceptRisk(PAARE[1][3], 'Labor').board).todo.some(t => /Kurzschluss an \+5V/.test(t)), 'mit Begründung hingenommen: kein offener Punkt mehr')
   const bekannt = stressTest(auf('motor')).probes.filter(p => p.known && p.state === 'hält nicht'); ok(bekannt.length > 0 && bekannt.every(p => releaseState(auf('motor')).todo.filter(t => t.startsWith(`Belastungsprobe, ${p.title}`)).length <= 1) && releaseState(auf('motor')).verdict !== 'bestellfertig', 'was die Entwurfsprüfung nur als Warnung meldet, hält „bestellfertig" trotzdem auf, einmal genannt')
   const v = releaseView(r) as { stress_test?: { fails: string[] } }; ok(v.stress_test!.fails.length > 0, 'release_check nennt die gescheiterten Proben')
   const s = stressTest(b), t = stressView(s); ok(t.fails.length === s.failed && t.not_checked.length === s.open && t.holds.length === s.held && t.not_checked.every(p => p.missing), 'stress_test: jede Probe genau einmal')

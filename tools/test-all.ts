@@ -22,7 +22,7 @@ const NEEDS: Record<string, 'netz' | 'ollama'> = {
   online: 'netz',
 }
 /** Zeitgrenze je Test in Sekunden (Standard 300) */
-const TIMEOUT: Record<string, number> = { entwurf: 900, design: 600, freerouting: 600, place: 600, score: 600, power: 600, bausteine: 600, offenePunkte: 600 }
+const TIMEOUT: Record<string, number> = { entwurf: 900, design: 600, freerouting: 600, place: 600, score: 600, power: 600, bausteine: 600, offenePunkte: 600, sicherheit: 600 }
 
 /**
  * Tests, die auf manchen Rechnern zu Recht etwas auslassen, mit dem Grund. Überspringt ein anderer Test etwas, ist das ein Mangel:
