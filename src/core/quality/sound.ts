@@ -88,7 +88,7 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   const c = covered(b)
   if (b.schematic?.symbols.length && c.known * 2 < c.all) risks.push({ key: 'Schaltplan unvollständig', text: `Der Schaltplan kennt nur ${c.known} von ${c.all} Bauteilen der Platine. Die übrigen Verbindungen sind nicht mit ihm verglichen`, marks: { fehlen: c.all - c.known } })
   const free = openPins(b)
-  if (free.length) risks.push({ key: 'Eingang oder Versorgung offen', text: `Nicht angeschlossen: ${list(free, 8)}. Anschließen oder, wenn das Datenblatt es erlaubt, im Schaltplan als offen markieren (schematic_mark_unconnected)`, marks: each(free) })
+  if (free.length) risks.push({ key: 'Eingang oder Versorgung offen', text: `Nicht angeschlossen: ${list(free, 8)}. Anschließen oder, wenn das Datenblatt es erlaubt, im Schaltplan als offen markieren (schematic_apply mit nc)`, marks: each(free) })
   const none = unfitted(b)
   if (none.length) risks.push({ key: 'Nicht bestückt', text: `Nicht bestückt, aber angeschlossen: ${list(none, 10)}. Von Hand bestücken oder bewusst weglassen?`, marks: each(none) })
   const blind = unknownOutputs(b)
