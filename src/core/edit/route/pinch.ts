@@ -4,7 +4,7 @@
 //   Wärme je Stück q = I² · ρ · l / (w · t), Leitwert G = k · w · t / l, je zur Hälfte an seinen Enden; Knoten am breiten
 //   Kupfer bleiben kalt, die übrigen folgen aus der Wärmebilanz; in der Mitte eines Stücks kommen q / (8 · G) dazu
 import type { Board, Track, Vec2 } from '../../model'
-import { distToSegment } from '../../geom'
+import { distToSegment, padOutline, pointInPoly } from '../../geom'
 import { rhoCu } from '../../calc/copper'
 import { netCurrents } from '../../current/ampacity'
 import { neckSegments } from '../../drc'
@@ -51,6 +51,16 @@ export function pinchHeat(board: Board, weak: Map<Track, number>, amps: (net: nu
   return out
 }
 
+/** Dieselbe Bahn ohne das Stück in einem SMD-Pad ihres Netzes, wenn sie dort endet (keine andere Bahn führt von dort aus dem Pad); sonst die Bahn selbst */
+function inPad(board: Board, t: Track): Track {
+  const L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y); let a = t.a, b = t.b
+  const pads = L > 0.01 ? board.footprints.flatMap(f => f.pads.filter(p => p.net === t.net && p.type === 'smd' && p.layers.includes(t.layer) && Math.hypot(p.at.x - t.a.x, p.at.y - t.a.y) < L + 5).map(p => padOutline(p))) : []
+  const alone = (p: Vec2, o: Vec2[]) => !board.tracks.some(s => s !== t && s.net === t.net && s.layer === t.layer && distToSegment(p, s.a, s.b) <= s.w / 2 && !(pointInPoly(s.a.x, s.a.y, o) && pointInPoly(s.b.x, s.b.y, o)))
+  const trim = (p: Vec2, q: Vec2): Vec2 => { const o = pads.find(o => pointInPoly(p.x, p.y, o)); if (!o || !alone(p, o) || pointInPoly(q.x, q.y, o)) return p; let lo = 0, hi = 1; for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (pointInPoly(p.x + (q.x - p.x) * m, p.y + (q.y - p.y) * m, o)) lo = m; else hi = m } return { x: p.x + (q.x - p.x) * lo, y: p.y + (q.y - p.y) * lo } }
+  a = trim(a, b); b = trim(b, a)
+  return a === t.a && b === t.b ? t : { ...t, a, b }
+}
+
 /** Messunsicherheit in einer Fläche (mm): Ihre Rundungen bestehen aus Sehnen, die bis zu 0,01 mm je Seite innen liegen */
 const AREA_TOL = 0.02
 export interface Thin { t: Track; /** nutzbare Kupferbreite und verlangte Breite, mm */ w: number; limit: number; /** kurze Engstelle, deren Erwärmung unter PINCH_DT bleibt */ short: boolean; heat?: { dT: number; len: number } }
@@ -64,8 +74,10 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
   }
   if (!thin.size) return []
   const amps = netCurrents(board, rules), I = (n: number) => amps.get(n)?.current, slim = new Map([...necks].map(i => board.tracks[i]).map(t => [t, stripWidth(board, t, need(t.net))] as const).filter(([t, w]) => w < need(t.net) - 1e-6))
-  const heat = pinchHeat(board, thin, I, new Set(slim.keys()))
+  // Endet das Stück in einem Pad, trägt dort der Anschluss des Bauteils mit: Gerechnet wird nur bis zum Padrand
+  const short = new Map([...thin.keys(), ...slim.keys()].map(t => [t, inPad(board, t)] as const)), from = new Map([...short].map(([t, s]) => [s, t] as const)), cut = (m: Map<Track, number>) => new Map([...m].map(([t, w]) => [short.get(t)!, w] as const))
+  const raw = pinchHeat(board, cut(thin), I, new Set(slim.keys())), heat = new Map([...raw].map(([t, h]) => [from.get(t) ?? t, h] as const))
   // liegt zwischen der Engstelle und dem breiten Kupfer noch ein Hals am Pad, wird er mitgerechnet
-  if ([...thin.keys()].some(t => !heat.has(t))) for (const [t, h] of pinchHeat(board, new Map([...thin, ...slim]), I, new Set())) if (thin.has(t) && !heat.has(t)) heat.set(t, h)
+  if ([...thin.keys()].some(t => !heat.has(t))) for (const [t, h] of pinchHeat(board, cut(new Map([...thin, ...slim])), I, new Set())) { const o = from.get(t) ?? t; if (thin.has(o) && !heat.has(o)) heat.set(o, h) }
   return [...thin].map(([t, w]) => { const h = heat.get(t); return { t, w, limit: need(t.net), heat: h, short: !!h && h.dT <= PINCH_DT && t.w >= rules.trackWidth - 1e-6 } })
 }

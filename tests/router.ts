@@ -136,6 +136,9 @@ console.log('Versorgung mit hohem Strom')
   ok(s.length === 1 && s[0].severity === 'warn' && /kurze Engstelle \(3 mm\).*geschätzt/.test(s[0].text), 'kurze Engstelle zwischen breitem Kupfer: Warnung mit Erwärmung'); ok(l.length === 1 && l[0].severity === 'error', '15 mm lang: Fehler')
   // Handrechnung: beidseits gekühlt I²·ρ(60 °C)·l/A · l/(8·k·A) mit 6 A, 3 mm, 1,2 × 0,035 mm
   const A = 1.2e-3 * 35e-6, dT = 36 * (1 / 58e6) * (1 + 0.00393 * 40) * 0.003 / A * 0.003 / (8 * 385 * A), said = +(/höchstens ([\d,]+) K/.exec(s[0].text)?.[1] ?? '0').replace(',', '.')
+  // Abzweig in einen schmalen Bausteinpin: gerechnet bis zum Padrand, im Pad trägt der Anschluss mit
+  const pin = (out: number) => { const x = lane(1), N = x.net('VMOT'); x.part('U1', { x: 30, y: 8 }, [{ n: '1', x: 0, y: 0, w: 0.4, h: 1.6, net: 'VMOT' }]); const t = (ax: number, ay: number, bx: number, by: number, w: number): Track => ({ layer: 'F.Cu', a: { x: ax, y: ay }, b: { x: bx, y: by }, w, net: N }); const y = 7.2 - out - 1.8; return wide({ ...x.board, tracks: [t(20, y, 40, y, 3.6), t(30, y, 30, 8, 0.4)] }) }
+  ok(pin(0.8).every(v => v.severity === 'warn') && pin(4).some(v => v.severity === 'error'), `Abzweig in einen Pin: 0,8 mm bis zum Pad geht, 4 mm sind ein Fehler (${pin(0.8).length}/${pin(4).length})`)
   ok(Math.abs(said - dT) < 0.15, `Erwärmung ${said} K, Handrechnung ${dT.toFixed(2)} K`)
 }
 {

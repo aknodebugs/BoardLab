@@ -142,6 +142,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     else if (x.metric === 'refsHidden') note = 'Kein Werkzeug: in der App „Bezeichner ordnen".'
     else if (x.metric === 'aligned') continue
     else if (n > 0 && !planeNet(n)) { fix = reroute([n]); note = 'Bei unveränderter Anordnung kommt oft derselbe Weg heraus – dann erst die Teile im Weg versetzen.' }
+    else if (n > 0) note = 'Das Netz liegt als Fläche: das kurze Stück zum Via mit remove_tracks entfernen und mit add_track gerade aus dem Pad führen.'
     // Das Netz wird weiter oben schon neu verlegt: dort anhängen statt denselben Aufruf noch einmal zu nennen
     const plain = x.part === 'routing' && fix.length > 0, first = x.net ? planned.get(x.net) : undefined
     if (plain && first) { (first.also ??= []).push(x.text); continue }
