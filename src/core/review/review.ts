@@ -24,6 +24,7 @@ import { regRow, vrefOf } from '../sim/models'
 import { parseHenry } from '../circuit/values'
 import { wiringRules } from './wiring'
 import { chipReview } from './chipReview'
+import { VALUE_INFO, valueRules } from './valueRules'
 export { REVIEW_BLIND, REVIEW_BLIND_TITLE, type BlindSpot } from './blind'
 
 export interface ReviewFinding extends Finding {
@@ -488,6 +489,8 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   // Ladestrom, Seriendiode, MOSFET-Richtung, LED am Ausgang, Basiswiderstand, gekreuzte Leitungen, Relaisspule, Stecker
   guard('Beschaltung (Ladestrom, Dioden, Transistoren, Busleitungen)', () => wiringRules({ board, parts, volts, limits: lc, on, isGnd, isRail, reachOf, isEsd, add, open, role: (p, pad) => rolesOf.get(p)!.get(pad.num) ?? '',
     isPort: p => PORT_RE.test(`${p.f.value} ${p.f.props.LibRef ?? ''} ${mpnOf(p.f.props)}`) }))
+  // Werte und Typen: Kanalart, Bauform, Einstellwiderstände, Regler- und Optokopplerbeschaltung, Abblockung
+  guard('Werte und Typen', () => valueRules({ limits: lc, add, open, isEsd: f => ESD_RE.test(`${text(f)} ${mpnOf(f.props)}`) }))
   // Richtung aller übrigen Dioden und LEDs, auch nach Bibliotheksregel und Bestückungsdruck
   guard('Richtung der Dioden', () => {
     const told = new Set(out.filter(f => /^(diode-polarity|series-diode|relay-diode)$/.test(f.rule)).flatMap(f => f.refs ?? [])), d = diodeRules(lc)
@@ -560,6 +563,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
 
 /** Je Regel: was verglichen wird und mit welcher Grenze; die Quelle steht am Befund */
 export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
+  ...VALUE_INFO,
   'usbc-cc': ['Abschluss der beiden CC-Pins jeder USB-C-Buchse', 'Rd 5,1 kΩ ± 10 % je Pin nach GND, als Quelle Rp nach Tabelle, oder ein Controller'],
   'i2c-pullup': ['Widerstände von SDA und SCL zur Versorgung', 'mindestens (VDD − 0,4 V) / 3 mA; Hinweis ab 20 kΩ'],
   'led-resistor': ['Strombegrenzung der LEDs', 'Vorwiderstand vorhanden, höchstens 25 mA'],
@@ -571,7 +575,7 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   'reset-pull': ['Fester Pegel an Reset- und Enable-Leitungen', 'ein Widerstand an der Leitung oder ein eingebauter Pull-up'],
   'power-pin': ['Masse- und Versorgungspins der Bausteine', 'Masse an 0 V, Versorgung an Plus, beide angeschlossen'],
   'reg-type': ['Ausgangsspannung laut Typ bzw. Teiler gegen den Netznamen, Freigabe-Eingang', 'höchstens 10 % Abweichung; EN nicht an Masse'],
-  'coil-value': ['Drossel des Abwärtswandlers: Schwankung des Stroms', 'höchstens der größte Ausgangsstrom des Reglers'],
+  'coil-value': ['Drossel des Abwärtswandlers: Schwankung des Stroms', 'höchstens der größte Ausgangsstrom des Reglers, mindestens 1 % davon (Richtwert)'],
   'module-body': ['Funkmodul: Typ im Wert gegen den Typ des Footprints', 'dieselbe Bauform'],
   'diode-polarity': ['Anode und Kathode der LEDs und Dioden an bekannten Spannungen', 'LED nicht in Sperrrichtung, Diode nicht über der Versorgung'],
   'relay-diode': ['Freilaufdiode an Relaisspulen und anderen geschalteten Lasten', 'eine Diode parallel zur Spule, Kathode an Plus'],
@@ -580,7 +584,7 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   'supply-cap': ['Stützkondensator an jedem Versorgungsnetz mit Bausteinen', 'mindestens einer nach Masse; Zahl und Abstand werden hier nicht geprüft'],
   'charge-current': ['Ladestrom aus dem Widerstand am Ladebaustein', 'höchster Ladestrom des Bausteins; höchstens 1 C, wenn die Akkukapazität bekannt ist'],
   'enable-open': ['offener Freigabe-Eingang am Regler', 'angeschlossen, oder laut Datenblatt offen zulässig'],
-  'boot-cap': ['Bootstrap-Kondensator am Abwärtswandler', 'ein Kondensator von BOOT/BST zum Schaltknoten'],
+  'boot-cap': ['Bootstrap-Kondensator am Abwärtswandler', 'ein Kondensator von BOOT/BST zum Schaltknoten, Wert laut Datenblatt'],
   'series-diode': ['Richtung der Diode zwischen Anschluss und Verbraucher', 'Anode zur Quelle, Kathode zum Verbraucher'],
   'fet-direction': ['Drain und Source von MOSFET-Schaltern und Verpolschutz', 'Body-Diode darf im gesperrten Zustand nicht leiten'],
   'base-resistor': ['Widerstand vor der Basis eines Transistors', 'höchstens 25 mA Basisstrom; zu große Werte werden nicht erkannt'],
@@ -610,6 +614,6 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   voltages: ['Spannungen der Netze', 'keine – Grundlage der anderen Prüfungen'], 'review-offen': ['Beschaltungsregeln, denen eine Angabe fehlt', 'keine – nicht geprüft']
 }
 /** Zahl der Regeln, die auf dieser Platine überhaupt etwas zu prüfen hatten – für die „ohne Befund"-Zeile. */
-export const REVIEW_RULES = ['Spannungen', 'Chip für Chip', 'ESP32-Pinregeln', 'Startpins und Beschaltung der Controller', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Versorgungspins', 'Reglertyp und Freigabe', 'Polung von LEDs und Dioden', 'Freilaufdioden an geschalteten Lasten', 'Ein- und Ausgang der Regler', 'Ladestrom', 'offene Freigabe-Eingänge', 'Bootstrap-Kondensator', 'Richtung der Seriendiode', 'Drain und Source von MOSFET-Schaltern', 'Basiswiderstände', 'gekreuzte I²C-, SPI-, CAN- und serielle Leitungen', 'doppelte I²C-Adressen', 'Pull-ups an zu hoher Spannung', '1-Wire-Pull-up', 'Messwiderstand', 'Spulenspannung von Relais', 'Plus und Minus an Steckern', 'Stützkondensatoren je Netz', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen', 'Auslastung der Bauteile (Spannung, Strom, Leistung, Gate, Polung)', 'Energiepfad (Einstecken, Sicherungen, Kontakte, Rückspeisung, Verpolung, Reglerreserve)']
+export const REVIEW_RULES = ['Spannungen', 'Chip für Chip', 'ESP32-Pinregeln', 'Startpins und Beschaltung der Controller', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Versorgungspins', 'Reglertyp und Freigabe', 'Polung von LEDs und Dioden', 'Freilaufdioden an geschalteten Lasten', 'Ein- und Ausgang der Regler', 'Ladestrom', 'offene Freigabe-Eingänge', 'Bootstrap-Kondensator', 'Kanalart der MOSFETs', 'Bauform gegen Typ', 'Einstellwiderstände und Beschaltung der Regler und Lader', 'Freilaufdiode des Reglers', 'Abblockung am Baustein', 'Optokoppler', 'Busabschluss', 'Mindestspannung der Bausteine', 'Richtung der Seriendiode', 'Drain und Source von MOSFET-Schaltern', 'Basiswiderstände', 'gekreuzte I²C-, SPI-, CAN- und serielle Leitungen', 'doppelte I²C-Adressen', 'Pull-ups an zu hoher Spannung', '1-Wire-Pull-up', 'Messwiderstand', 'Spulenspannung von Relais', 'Plus und Minus an Steckern', 'Stützkondensatoren je Netz', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen', 'Auslastung der Bauteile (Spannung, Strom, Leistung, Gate, Polung)', 'Energiepfad (Einstecken, Sicherungen, Kontakte, Rückspeisung, Verpolung, Reglerreserve)']
 /** Nur geprüft, wenn dem Projekt Datenblätter zugeordnet sind (Reiter „Datenblätter“) */
 export const REVIEW_RULE_DATASHEET = 'Datenblatt-Grenzwerte (Absolute Maximum)'
