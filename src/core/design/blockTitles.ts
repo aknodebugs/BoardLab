@@ -6,6 +6,7 @@ const OWN: Record<string, string> = {
   protect: 'Eingangsschutz', tvs: 'Überspannungsschutz', busprotect: 'Busschutz', env: 'Klimasensor', imu: 'Lagesensor', vsense: 'Spannungsmessung', isense: 'Strommessung', input: 'Eingang mit Optokoppler',
   signal: 'Signaleingang', preamp: 'Vorverstärker', button: 'Taster', led: 'LED', pwrled: 'Betriebs-LED', ledstrip: 'Datenausgang für LED-Streifen', motor_ls: 'Motorschalter', motor_1: 'Motortreiber', motor_hv: 'Motortreiber',
   motor_big: 'Motortreiber', lowside: 'Lastschalter', highside: 'High-Side-Schalter', relay: 'Relais', usbuart: 'USB-Seriell-Wandler', sdcard: 'microSD-Karte', rfid: 'Lesemodul', stm32f103: 'STM32F103 Grundbeschaltung',
+  ana_in: 'Analogeingang', ana_feed: 'Speisung der Fühler', ntc_in: 'NTC-Eingang', fan4: 'Lüfteranschluss', encoder: 'Drehgeber', stepper: 'Schrittmotortreiber', estop: 'Not-Aus-Eingang', gate_estop: 'Not-Aus-Gatter',
   j_bat: 'Akkuanschluss', j_oled: 'Anzeige', j_qwiic: 'I²C-Stecker', sma: 'SMA-Buchse'
 }
 /** Unbekannte Stecker heißen nach ihrem Netz („j_m1" → „Anschluss M1"); jede andere unbekannte Kennung bleibt stehen */

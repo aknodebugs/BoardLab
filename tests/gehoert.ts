@@ -206,7 +206,7 @@ export const SAETZE: [string, string[]][] = [
   ['Katzenklappe, die nur meine Katze anhand vom Chip reinlässt', ['reinlässt']],
   ['Wasserhahn, der sich berührungslos öffnet, Ventil 12 V 0,5 A', ['berührungslos']],
   ['Relais 12 V, das bei Sturm die Markise einfährt', ['sturm']],
-  ['Eieruhr mit Drehknopf', ['eieruhr', 'potentiometer']],
+  ['Eieruhr mit Drehknopf', ['eieruhr']],
   ['Ofen mit Rührwerk 24 V 1 A und Thermoelement', ['rührwerk', 'thermoelement']],
   ['Kleiner Roboterarm mit fünf Gelenken, der Bälle sortiert', ['gelenk', 'sortiert']],
   ['Pegel vom Bach messen und bei Hochwasser anrufen', ['pegel', 'hochwasser']],

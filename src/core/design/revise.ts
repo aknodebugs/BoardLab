@@ -8,6 +8,7 @@
 // Spannungen und Maße ändern Versorgung und Platine nur, wenn der Satzteil davon spricht – „noch ein Relais für 12 V"
 // meint das Relais, nicht das Netzteil.
 // Versteht der Parser nichts, darf ein Sprachmodell den Nachtrag deuten – die Deutung bestätigt der Nutzer (diffRequirements).
+import { IO_IDS, IO_MAX, type IoId } from './io'
 import {
   applyAnswer, BUTTON_MAX, coerceRequirements, EXTRAS, INPUT_MAX, LIION_FULL, normalizeRequirements, parseRequirements, REQUIREMENTS_SCHEMA,
   type Extra, type Feature, type Requirements
@@ -15,13 +16,16 @@ import {
 import { takeMotorAmps } from './requirements'
 import { controllerShort, isAvailable } from './controllers'
 
-type CountKey = keyof Requirements['counts']
-const COUNT_KEYS: CountKey[] = ['led', 'load', 'motor', 'input', 'button']
-const COUNT_FEATURE: Record<CountKey, Feature | Extra> = { led: 'led', load: 'load', motor: 'motor', input: 'inputs', button: 'button', pixel: 'pixel' }
-const COUNT_MAX: Record<CountKey, number> = { led: 16, load: 16, motor: 16, input: INPUT_MAX, button: BUTTON_MAX, pixel: 2000 }
+type CountKey = 'led' | 'load' | 'motor' | 'input' | 'button' | 'pixel' | IoCount
+type IoCount = Exclude<IoId, 'estop'>
+const IO_COUNTS = IO_IDS.filter((id): id is IoCount => id !== 'estop')
+const io = <T,>(f: (id: IoCount) => T) => Object.fromEntries(IO_COUNTS.map(id => [id, f(id)])) as Record<IoCount, T>
+const COUNT_KEYS: CountKey[] = ['led', 'load', 'motor', 'input', 'button', ...IO_COUNTS]
+const COUNT_FEATURE: Record<CountKey, Feature | Extra> = { led: 'led', load: 'load', motor: 'motor', input: 'inputs', button: 'button', pixel: 'pixel', ...io(id => id) }
+const COUNT_MAX: Record<CountKey, number> = { led: 16, load: 16, motor: 16, input: INPUT_MAX, button: BUTTON_MAX, pixel: 2000, ...io(id => IO_MAX[id]) }
 
 export const FEATURE_NAMES: Record<Feature, string> = { wifi: 'WLAN', 'usb-serial': 'USB-Seriell-Wandler', can: 'CAN-Bus', rs485: 'RS-485', i2c: 'I²C-Anschluss', motor: 'Motortreiber', led: 'Status-LEDs', load: 'Lastausgänge', lipo: 'Akku-Laden', crystal: 'Uhrenquarz' }
-export const EXTRA_NAMES: Record<Extra, string> = { isense: 'Strommessung', rfid: 'RFID-/NFC-Anschluss', protect: 'Eingangsschutz', vsense: 'Spannungsmessung', pwrled: 'Betriebs-LED', button: 'Taster', signal: 'Signaleingang', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: 'Optokoppler-Eingänge', busprotect: 'Busschutz', env: 'Klimasensor', imu: 'Lagesensor', oled: 'OLED-Anschluss', sd: 'SD-Karte', pixel: 'Ausgang für adressierbare LEDs' }
+export const EXTRA_NAMES: Record<Extra, string> = { ana_in: 'Analogeingänge', ntc_in: 'NTC-Eingänge', fan4: '4-polige Lüfter', encoder: 'Drehgeber', stepper: 'Schrittmotoren', estop: 'Not-Aus', isense: 'Strommessung', rfid: 'RFID-/NFC-Anschluss', protect: 'Eingangsschutz', vsense: 'Spannungsmessung', pwrled: 'Betriebs-LED', button: 'Taster', signal: 'Signaleingang', preamp: 'Vorverstärker', sma: 'SMA-Buchse', inputs: 'Optokoppler-Eingänge', busprotect: 'Busschutz', env: 'Klimasensor', imu: 'Lagesensor', oled: 'OLED-Anschluss', sd: 'SD-Karte', pixel: 'Ausgang für adressierbare LEDs' }
 
 // ---------- Stichwörter ----------
 
@@ -559,7 +563,7 @@ const addTo = <T>(list: T[] | undefined, v: T): T[] => list?.includes(v) ? list 
 
 /** Anzahl setzen; 0 oder weniger nimmt die Funktion bzw. Ergänzung weg. */
 function setCount(out: Requirements, ck: CountKey, v: number) {
-  const k = COUNT_FEATURE[ck], extra = ck === 'input' || ck === 'button'
+  const k = COUNT_FEATURE[ck], extra = ck !== 'led' && ck !== 'load' && ck !== 'motor'
   if (v <= 0) {
     if (extra) { out.extras = out.extras?.filter(e => e !== k); delete out.counts[ck] }
     else { out.features = out.features.filter(f => f !== k); out.counts[ck] = 0 }
@@ -676,6 +680,7 @@ function applySeg(r: Requirements, seg: Seg, ctx?: Ctx): Requirements {
     else v = n ?? (ctx?.inherit.has(ck) ? ctx.counts[ck] : had ? old : p.req.counts[ck] || undefined)
     if (v !== undefined) setCount(out, ck, v)
   }
+  if (!less) for (const key of ['anaRange', 'stepperType', 'stepperCurrent'] as const) if (p.known.includes(key)) Object.assign(out, { [key]: p.req[key] })
   if (p.known.includes('motorVoltage')) out.motorVoltage = p.req.motorVoltage
   if (p.known.includes('motorCurrent') && !less) takeMotorAmps(out, p.req)
   if (p.known.includes('loadVoltage') && !less) out.loadVoltage = p.req.loadVoltage
@@ -770,7 +775,7 @@ export function diffRequirements(a: Requirements, b: Requirements): string[] {
   for (const f of a.features) if (!b.features.includes(f)) out.push(`− ${FEATURE_NAMES[f]}`)
   for (const e of b.extras ?? []) if (!a.extras?.includes(e)) out.push(`+ ${n(b, e)}${EXTRA_NAMES[e]}`)
   for (const e of a.extras ?? []) if (!b.extras?.includes(e)) out.push(`− ${EXTRA_NAMES[e]}`)
-  const label: Record<CountKey, string> = { led: 'Status-LEDs', load: 'Lastausgänge', motor: 'Motoren', input: 'Eingänge', button: 'Taster', pixel: 'LEDs am Streifen' }
+  const label: Record<CountKey, string> = { led: 'Status-LEDs', load: 'Lastausgänge', motor: 'Motoren', input: 'Eingänge', button: 'Taster', pixel: 'LEDs am Streifen', ...io(id => EXTRA_NAMES[id]) }
   for (const c of COUNT_KEYS) {
     const x = a.counts[c] ?? 0, y = b.counts[c] ?? 0
     if (x !== y && x > 0 && y > 0) out.push(`${label[c]}: ${x} → ${y}`)
@@ -780,6 +785,8 @@ export function diffRequirements(a: Requirements, b: Requirements): string[] {
     else if (b.features.includes('load')) out.push(`Strom je Last: ${de(a.loadCurrent!)} A → nicht angegeben (geplant mit 0,5 A)`)
   }
   // auch eine Angabe, die wegfällt, ist eine Änderung – sonst baut der Entwurf anders, ohne dass es jemand liest
+  if (a.extras?.includes('ana_in') && b.extras?.includes('ana_in') && (a.anaRange ?? 3.3) !== (b.anaRange ?? 3.3)) out.push(`Bereich der Analogeingänge: 0–${de(b.anaRange ?? 3.3)} V`)
+  if (a.extras?.includes('stepper') && b.extras?.includes('stepper') && (a.stepperType !== b.stepperType || a.stepperCurrent !== b.stepperCurrent)) out.push(`Schrittmotortreiber: ${b.stepperType ?? 'DRV8825'}${b.stepperCurrent ? `, ${de(b.stepperCurrent)} A je Phase` : ''}`)
   if ((a.motorVoltage ?? 0) !== (b.motorVoltage ?? 0) && b.features.includes('motor')) out.push(b.motorVoltage ? `Motorspannung: ${de(b.motorVoltage)} V` : `Motorspannung: ${de(a.motorVoltage!)} V → nicht angegeben (die Motoren laufen aus dem Eingang)`)
   if ((a.motorCurrent ?? 0) !== (b.motorCurrent ?? 0) && b.features.includes('motor')) out.push(b.motorCurrent ? `Strom je Motor: ${de(b.motorCurrent)} A` : `Strom je Motor: ${de(a.motorCurrent!)} A → nicht angegeben`)
   if (a.acInput !== b.acInput) out.push(b.acInput === undefined ? '− Wechselspannung am Eingang (jetzt Gleichspannung)' : `+ Wechselspannung am Eingang${b.acInput ? ` (${de(b.acInput)} V AC)` : ''} – noch nicht baubar`)

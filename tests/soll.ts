@@ -17,10 +17,14 @@ const lack = (text: string, more: object = {}) => (plan(text, more).main_missing
 
 console.log('1. Nichts Sicherheitskritisches verschwindet')
 for (const [t, re] of [
-  ['ESP32 mit zwei Endschaltern und einem Not-Aus Eingang, 24V Versorgung', /Not-Aus/], ['Motor 12 V 1 A mit Notaus', /Not-Aus/], ['Förderband 24 V 1 A mit Not-Halt', /Not-Aus/],
-  ['LED Streifen 12V 3A dimmen mit Drehknopf, ohne Programmieren', /ohne Programmieren.*Potentiometer|Potentiometer.*ohne Programmieren/], ['Raspberry Pi Pico mit USB-C Buchse und OLED Display', /USB-C-Buchse \(gebaut ist Micro-USB/],
-  ['ESP32 Platine mit Hohlstecker 12V und zwei Relais', /Hohlbuchse/], ['Lüfter 12 V 4-polig regeln, ESP32', /4-poliger Lüfter/], ['Heizmatte 12 V 2 A, Temperatur mit NTC, ESP32', /NTC/]
+  ['LED Streifen 12V 3A dimmen mit Drehknopf, ohne Programmieren', /ohne Programmieren/], ['Raspberry Pi Pico mit USB-C Buchse und OLED Display', /USB-C-Buchse \(gebaut ist Micro-USB/],
+  ['ESP32 Platine mit Hohlstecker 12V und zwei Relais', /Hohlbuchse/]
 ] as [string, RegExp][]) ok(re.test(lack(t)), `${t}: ${lack(t)}`)
+// seit es dafür Bausteine gibt (io.ts): nicht mehr „fehlt“, sondern im Plan
+for (const [t, x] of [
+  ['ESP32 mit zwei Endschaltern und einem Not-Aus Eingang, 24V Versorgung', 'estop'], ['Motor 12 V 1 A mit Notaus', 'estop'], ['Förderband 24 V 1 A mit Not-Halt', 'estop'],
+  ['LED Streifen 12V 3A dimmen mit Drehknopf', 'ana_in'], ['Lüfter 12 V 4-polig regeln, ESP32', 'fan4'], ['Heizmatte 12 V 2 A, Temperatur mit NTC, ESP32', 'ntc_in']
+] as [string, string][]) ok(!lack(t) && !!plan(t).requirements.extras?.includes(x), `${t}: ${x} geplant ${lack(t)}`)
 ok(plan('Motor 12 V 1 A mit ESP32, ohne Akku, kein Display').assumptions!.some(a => /Weggelassen wie gewünscht: „ohne Akku", „kein Display"/.test(a.text)), 'eingehaltene Verneinungen stehen bei den Annahmen')
 
 console.log('2. LED-Streifen nach Metern')
@@ -44,7 +48,7 @@ console.log('3. Akku ohne Art')
 
 console.log('4. Eine Last, zwei Namen')
 for (const [t, n] of [['Werkstattlampe: LED Streifen 12V 3A dimmen', 1], ['Lampe 12 V 1 A per WLAN schalten, ESP32 mit Relais', 1], ['Lüftersteuerung mit ESP32, 12V PC-Lüfter regeln', 1], ['Bilgepumpe und Ankerlicht schalten, 12 V', 2], ['Heizmatte 12V 2A, Lichtband 12V 1A, ESP32', 2], ['Heizbett 24V 5A schalten, dazu ein Lüfter 24V', 2], ['Frontlicht und Rücklicht schalten, 12 V', 2]] as [string, number][]) ok(parseRequirements(t).req.counts.load === n, `${t}: ${parseRequirements(t).req.counts.load}, soll ${n}`)
-ok(!plan('Gleichstrommotor 12V 1A, Drehzahl mit Poti, ESP32').requirements.extras?.includes('signal') && /Potentiometer/.test(lack('Gleichstrommotor 12V 1A, Drehzahl mit Poti, ESP32')), 'Drehzahl mit Poti ist kein Zähleingang, das Poti fehlt sichtbar')
+ok(!plan('Gleichstrommotor 12V 1A, Drehzahl mit Poti, ESP32').requirements.extras?.includes('signal') && !!plan('Gleichstrommotor 12V 1A, Drehzahl mit Poti, ESP32').requirements.extras?.includes('ana_in'), 'Drehzahl mit Poti ist kein Zähleingang, sondern ein Analogeingang')
 ok(!!plan('Drehzahl eines Motors messen mit ESP32, 12 V').requirements.extras?.includes('signal'), 'Drehzahl messen bleibt ein Zähleingang')
 ok(plan('Gerät fürs Auto: ESP32, CAN, Zündung erkennen').requirements.counts.input === 1, 'Zündung: ein Schalteingang')
 ok(parseRequirements('Sensorknoten mit STM32, 24 V').req.mcu === 'stm32f103' && parseRequirements('STM32F407 mit CAN').req.mcu === 'stm32' && plan('RS485 mit STM32, 24 V').assumptions!.some(a => /STM32F103C8T6/.test(a.text)), 'STM32 ohne Zusatz: vorhandener STM32F103, als Annahme genannt')
@@ -55,8 +59,8 @@ console.log('5. Funktionsliste des Assistenten')
   ok(/^functions fehlt/.test(plan(T, {}, s).next), 'ohne Liste: plan_design fordert sie an')
   const good = plan(T, { functions: [{ kind: 'load', name: 'Pumpe', count: 2, volts: 12, amps: 2 }, { kind: 'button', count: 1 }, { kind: 'radio' }, { kind: 'supply_in', volts: 12 }] }, s)
   ok(!good.main_missing && !/functions fehlt/.test(good.next), 'Liste passt zum Plan: nichts zu melden')
-  const bad = plan(T, { functions: [{ kind: 'load', count: 3, amps: 4 }, { kind: 'stepper' }, { kind: 'button', count: 2 }, { kind: 'supply_in', volts: 24 }, { kind: 'other', name: 'Nebelmaschine' }, { kind: 'quatsch' }] }, s), w = (bad.main_missing ?? []).map(g => g.what).join(' | ')
-  ok(/Lastausgang: 3 gewünscht, 2 geplant/.test(w) && /Schrittmotortreiber/.test(w) && bad.requirements.counts.button === 2 && /24 V gewünscht/.test(w) && /4 A gewünscht, ausgelegt für 2 A/.test(w) && /Nebelmaschine/.test(w), `Abweichungen: ${w}`)
+  const bad = plan(T, { functions: [{ kind: 'load', count: 3, amps: 4 }, { kind: 'stepper' }, { kind: 'lora' }, { kind: 'button', count: 2 }, { kind: 'supply_in', volts: 24 }, { kind: 'other', name: 'Nebelmaschine' }, { kind: 'quatsch' }] }, s), w = (bad.main_missing ?? []).map(g => g.what).join(' | ')
+  ok(/Lastausgang: 3 gewünscht, 2 geplant/.test(w) && !/Schrittmotor/.test(w) && JSON.stringify(bad.requirements).includes('stepper') && /LoRa/i.test(w) && bad.requirements.counts.button === 2 && /24 V gewünscht/.test(w) && /4 A gewünscht, ausgelegt für 2 A/.test(w) && /Nebelmaschine/.test(w), `Abweichungen: ${w}`)
   ok(!!bad.notes?.some(n => /quatsch/.test(n)) && bad.main_missing!.every(g => g.how.length > 5), 'unbrauchbarer Eintrag genannt, jede Lücke mit Weg')
   ok(/zu viele Lastausgänge/.test(lack(T, { functions: [{ kind: 'load', count: 1 }] })), 'mehr gebaut als gewünscht fällt auf')
   ok(!!(s.planDesign({ answers: { qty: '10' }, approval: 'decide' } as never) as unknown as Plan).main_missing, 'die Liste gilt für diesen Wunsch weiter')
@@ -105,11 +109,11 @@ console.log('6. Annahmen nach Wichtigkeit')
 
 console.log('7. Urteil')
 {
-  const s = new Session(); s.buildDesign({ text: 'ESP32 mit zwei Endschaltern und einem Not-Aus Eingang, 24V Versorgung', approval: 'decide', route: false } as never)
+  const s = new Session(); s.buildDesign({ text: 'ESP32 mit zwei Endschaltern und einem Servo, 24V Versorgung', approval: 'decide', route: false } as never)
   const r = s.releaseCheck({}) as unknown as { verdict: string; summary: string }
-  ok(r.verdict === 'nicht fertig' && /^Nicht fertig – auf der Platine fehlt: Not-Aus-Eingang/.test(r.summary), r.summary?.slice(0, 120))
-  const a = acceptWish(s.board!, 'Not-Aus sitzt im Schaltschrank')
-  ok(a.accepted.some(x => /Not-Aus/.test(x)) && !a.board.design!.want!.some(w => w.key === 'missing'), 'Freigabe mit Begründung nimmt die Sperre weg')
+  ok(r.verdict === 'nicht fertig' && /^Nicht fertig – auf der Platine fehlt: Servo/.test(r.summary), r.summary?.slice(0, 120))
+  const a = acceptWish(s.board!, 'Servo hängt an einer eigenen Platine')
+  ok(a.accepted.some(x => /Servo/.test(x)) && !a.board.design!.want!.some(w => w.key === 'missing'), 'Freigabe mit Begründung nimmt die Sperre weg')
   const f = new Session(); f.buildDesign({ text: 'Spannungswandler von 24V auf 5V 1A mit Schraubklemmen und Sicherung', approval: 'decide', route: false } as never)
   ok(!/Sicherung/.test(JSON.stringify((f.releaseCheck({}) as unknown as { blockers: unknown[] }).blockers)), 'PTC-Sicherung sperrt sich nicht selbst')
 }

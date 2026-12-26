@@ -4,6 +4,7 @@
 // Die Zahlen in den Texten kommen aus denselben Grenzen wie die Prüfung (LIMITS), damit Text und Schaltung zusammenpassen.
 import { BLOCKS, type BlockNet, type CircuitBlock } from '../schematic/blocks'
 import { checkRequirements, LIMITS, LOAD_SWITCH, type Requirements } from './requirements'
+import { planIo, type IoCtx } from './io'
 import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, loadCapBlock, loadCapFor, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, lowsideFet, NFETS, PFET, PFET60, RDS_HOT, terminalFor, TERMINAL_SHARE, TERMINALS } from './loads'
 import { CONTACT_VMAX, RELAY_GAP, relayBlock, relayDesign } from './relay'
 import { motorBigBlock, T_JUNCTION, VNH5019 } from './bridge'
@@ -933,6 +934,10 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     })
   }
 
+  const ioIn = planIo({
+    req, spec, mc: MC, source, IN, inMin, inMax, add, connector: connectorBlock, signals: signals as IoCtx['signals'], currents, has: id => blocks.some(b => b.block.id === id), decide: d => decisions.push(d), warn: t => warnings.push(t), stop
+  })
+
   // ----- GPIO-Belegung -----
   const gpio: DesignPlan['gpio'] = []
   if (mcu) {
@@ -944,7 +949,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     const needOf = (s: typeof signals[number]): PinCap | 'inpu' => s.adc ? 'adc' : s.need ?? 'out'
     const choice = (s: typeof signals[number]) => free.filter(p => can(p.caps, needOf(s))).length
     const taken = new Set<string>(), pinOf = new Map<string, string>()
-    const switches = (s: typeof signals[number]) => /^(LOAD\d|M\d+_(IN|PWM)|RS485_DE|MOT_|HB_|PWR_)/.test(s.signal)
+    const switches = (s: typeof signals[number]) => /^(LOAD\d|M\d+_(IN|PWM)|RS485_DE|MOT_|HB_|PWR_|ST_EN)/.test(s.signal)
     // Zusammengehöriges (TX/RX, SDA/SCL, SPI, Motorbrücke) nur gemeinsam auf eine Einheit des Controllers (pinUnits.ts)
     const id = ctl!.id, uses = (): PinUse[] => signals.flatMap(s => pinOf.has(s.signal) ? [{ signal: s.signal, pin: pinOf.get(s.signal)!, need: needOf(s) }] : [])
     const byName = new Map(signals.map(s => [s.signal, s])), capOf = new Map(free.map(p => [p.pin, p.caps])), rank = new Map(free.map((p, i) => [p.pin, i]))
@@ -1052,7 +1057,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   let fiveIn = 0
   if (five === '+5V') fiveIn = 5 * (currents['+5V'] ?? 0) / (0.85 * Math.max(inMin, 1))
   else if (five && five === IN) fiveIn = 0.5   // 5-V-Verbraucher direkt am Eingang (angenommen wie beim Regler)
-  currents[IN] = Math.max((onCell ? 0 : loadSum) + (relay?.rail === 'in' ? iRelay : 0) + motorOnIn + pixelIn + fiveIn + logicIn + chargeIn, 0.5)
+  currents[IN] = Math.max((onCell ? 0 : loadSum) + (relay?.rail === 'in' ? iRelay : 0) + motorOnIn + pixelIn + ioIn + fiveIn + logicIn + chargeIn, 0.5)
   // Mit Last an der Klemme kommt die Platine selbst dazu; der genannte Messbereich enthält sie (Messgröße ist der ganze Strom)
   if (senseOut) currents[IN] = Math.max(currents[IN], senseOut)
   else if (source === 'dc' && x.has('isense') && req.senseCurrent) currents[IN] = Math.max(currents[IN], req.senseCurrent)

@@ -63,7 +63,7 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
   const rail = board.nets.map((n, i) => i > 0 && !gnd[i] && (RAIL.test(n.split('/').pop() ?? '') || (nCap.get(i) ?? 0) >= 3))
   // Controller: Funkmodul, sonst der Baustein mit den meisten belegten Pins
   const ics = [...parts.values()].filter(p => p.kind === 'ic' || p.kind === 'rf')
-  let mcu = ics.find(p => p.kind === 'rf')?.fi ?? [...parts.values()].find(p => /^Module:/.test(idOf(fps[p.fi])))?.fi
+  let mcu = ics.find(p => p.kind === 'rf')?.fi ?? [...parts.values()].find(p => /^Module:(?!Pololu)/.test(idOf(fps[p.fi])))?.fi
   if (mcu === undefined) { const c = ics.filter(p => fps[p.fi].pads.length >= 20).sort((a, b) => netsOf(b.fi).length - netsOf(a.fi).length)[0]; mcu = c?.fi }
 
   // ── Stützkondensatoren: jeder Versorgungspin bekommt zuerst den kleinsten eigenen, danach folgen die großen ──
