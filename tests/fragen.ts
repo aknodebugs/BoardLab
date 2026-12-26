@@ -49,7 +49,7 @@ const WISHES: [string, string][] = [
   ['Thermostat für die Fußbodenheizung mit ESP32, 24 V', 'loadCurrent'],
   ['mach mir was womit ich die rolläden vom sofa aus steuern kann', 'relais.last'],
   ['Schaltregler von 24 V auf 5 V für einen Raspberry', 'railCurrent'],
-  ['Schrittmotorsteuerung für 2 NEMA17, 24 V', 'exit.fehlt.Schrittmotoren'],
+  ['Schrittmotorsteuerung für 2 NEMA17, 24 V', 'mcu'],
   ['ESP32-C3 mit CAN mit Busschutz, 12 V', 'bus.fahrzeug'],
   ['ESP32-S3 mit RS485 mit TVS am Bus, 24 V', ''],
   ['ESP32-C3 mit USB-C, Befestigungslöcher M3 und Prüfpunkte', ''],
@@ -155,7 +155,7 @@ console.log('Annahmen und Freigabe')
 }
 
 console.log('Abdeckung: was fehlt, steht als fehlend da')
-for (const [t, re] of [['ESP32-C3 mit USB-C, Befestigungslöcher M3 und Prüfpunkte', /Befestigungslöcher.*Prüfpunkte/], ['ESP32-C3 mit USB-C, 4 Bohrungen M3, Beschriftung Version 1.0', /Befestigungslöcher.*Beschriftung/], ['ESP32-C3 mit USB-C und Strommessung INA219', /Strommessung/], ['ESP32-C3 mit USB-C und TPS61088', /TPS61088/], ['ESP32 mit USB-C und Poti', /Potentiometer/]] as [string, RegExp][])
+for (const [t, re] of [['ESP32-C3 mit USB-C, Befestigungslöcher M3 und Prüfpunkte', /Befestigungslöcher.*Prüfpunkte/], ['ESP32-C3 mit USB-C, 4 Bohrungen M3, Beschriftung Version 1.0', /Befestigungslöcher.*Beschriftung/], ['ESP32-C3 mit USB-C und Strommessung INA219', /Strommessung/], ['ESP32-C3 mit USB-C und TPS61088', /TPS61088/], ['ESP32 mit USB-C und Servo', /Servo/]] as [string, RegExp][])
   ok(re.test(plan(new Session(), t).coverage.open.join(' ')), t)
 { // seit 0.9 ein Baustein
   const c = plan(new Session(), 'ESP32-C3 mit LiPo mit Tiefentladeschutz').coverage as unknown as { done: string[]; open: string[] }

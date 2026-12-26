@@ -109,7 +109,7 @@ export const BLOCKS: CircuitBlock[] = [
       'Der Eingangskondensator gehört unmittelbar an IN und GND des Reglers – die Schleife IN → Regler → GND so klein wie möglich.',
       'Das Netz SW schaltet hart: kurz und kompakt halten, nichts Empfindliches darunter oder daneben führen.',
       'Der Teiler 47 k/15 k stellt 0,8 V · (1 + 47/15) = 3,31 V ein. Er sitzt dicht an FB und greift am Ausgangskondensator ab, nicht an der Spule.',
-      'Spule: 6,8 µH nach Datenblatt, 2,5 A Dauer- und 2,9 A Sättigungsstrom (Strombegrenzung des Reglers typisch 2,8 A). Eingangskondensator mit Spannungsreserve wählen (50 V bei 24 V Eingang).'
+      'Spule: 6,8 µH nach Datenblatt, 2,5 A Dauer- und 2,9 A Sättigungsstrom (Strombegrenzung des Reglers typisch 2,8 A); bei leerem Lager passt auf dieselben Pads APV APSWPA5040S6R8MTF (LCSC C5363749, 2,5 A/2,9 A, 56 mΩ). Eingangskondensator mit Spannungsreserve wählen (50 V bei 24 V Eingang).'
     ]
   },
   {

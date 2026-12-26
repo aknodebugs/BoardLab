@@ -113,7 +113,7 @@ const T: [string, Want][] = [
   ['USB-C, ESP32 und 2 LEDs', { p: 'usb', led: 2 }],
   ['USB-C PD mit 20 V, LED-Streifen', { miss: 'USB Power Delivery' }],
   ['12 V, äh nein, 24 V, 2 Relais', { p: '24' }],
-  ['2 Eingänge 0-10 V, 24 V', { p: '24', miss: 'Analoge' }],
+  ['2 Eingänge 0-10 V, 24 V', { p: '24', miss: '' }],
   ['Netzteil, ESP32, 2 LEDs', { p: '?', q: 'power' }],
   // --- mehrere Lasten, Anzahlen
   ['2 Relais und 3 Ventile, 24 V', { load: 5 }],

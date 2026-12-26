@@ -1,4 +1,5 @@
 // Schaltungsbausteine prüfen (braucht die Bibliothek):  npx tsx tests/blocks.ts [Bibliotheksordner]
+import { IO_BLOCKS } from '../src/core/design/io'
 import { MODULE_BLOCKS } from '../src/core/design/modules'
 import { readFileSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
@@ -55,7 +56,7 @@ const LOAD_BLOCKS: CircuitBlock[] = [
 // der Optokoppler-Eingang lag früher mit R2, D und R3 auf den Pads des Optokopplers (Kurzschluss +3V3 ↔ GND)
 const EXTRA_BLOCKS: CircuitBlock[] = [inputBlock(24), inputBlock(12), inputBlock(5, true), inputBlock(24, true), inputFeedBlock(24), escPlugBlock(1), escPullBlock(4), protectBlock(24, 1), vsenseBlock(5), pwrledBlock(), buttonBlock(), signalBlock(), preampBlock(), smaBlock(), busProtectBlock(), loadCapBlock(LOAD_CAPS[0])]
 
-for (const block of [...BLOCKS, ...LOAD_BLOCKS, ...EXTRA_BLOCKS, ...MODULE_BLOCKS()]) {
+for (const block of [...BLOCKS, ...LOAD_BLOCKS, ...EXTRA_BLOCKS, ...MODULE_BLOCKS(), ...IO_BLOCKS()]) {
   console.log(`${block.title}`)
   const defs = new Map(blockSymbols(block).map(id => [id, loadSym(id)]))
   const r = insertBlock(emptySchematic(), block, defs)

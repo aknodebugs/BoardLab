@@ -267,7 +267,7 @@ if (!existsSync(join(lib, KICAD_SYM_DIR))) {
   const b = parseRequirements('ESP32-Board mit USB-C und I2C-Anschluss. Kein WLAN nötig, ohne Status-LED.')
   ok(!b.req.features.includes('led') && b.known.includes('not:led'), 'Verneinung: ohne Status-LED, Modell darf sie nicht zurückbringen')
   ok((P('Steckdosenleiste an 230 V mit App').missing ?? []).some(m => /Netzspannung/.test(m)), '230 V: als fehlender Baustein erkannt')
-  ok((P('Schrittmotortreiber für 2 NEMA17, 24 V').missing ?? []).some(m => /Schrittmotor/.test(m)) && !P('Schrittmotortreiber für 2 NEMA17, 24 V').features.includes('motor'), 'Schrittmotor: fehlt, kein DC-Motor')
+  ok(P('Schrittmotortreiber für 2 NEMA17, 24 V').counts.stepper === 2 && !P('Schrittmotortreiber für 2 NEMA17, 24 V').missing && !P('Schrittmotortreiber für 2 NEMA17, 24 V').features.includes('motor'), 'Schrittmotoren: zwei Steckplätze (io.ts), kein DC-Motor')
   ok(P('Füllstandsanzeige mit einem Dutzend LEDs, USB').counts.led === 12, '„ein Dutzend" = 12')
   ok(P('Aquarium: 3 Dosierpumpen à 0,8 A, 24 V DC Netzteil').counts.load === 3 && P('Aquarium: 3 Dosierpumpen à 0,8 A, 24 V DC Netzteil').loadCurrent === 0.8, 'Zusammensetzung „Dosierpumpen" mit Strom')
   ok(P('Netzteil 12 V, äh nee, ist doch das 24-V-Teil. Drei Ventile, WLAN.').power.vMax > 20, 'Korrektur im Satz: 24 V statt 12 V')

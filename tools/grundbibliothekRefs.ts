@@ -17,6 +17,7 @@ import { highSideDesign, highsideBlock, lowsideBlock, TERMINALS } from '../src/c
 import { buckHvBlock, revpolBlock, revpolDesign } from '../src/core/design/entry'
 import { LOAD_CAPS, loadCapBlock } from '../src/core/design/loads'
 import { MODULE_BLOCKS } from '../src/core/design/modules'
+import { IO_BLOCKS } from '../src/core/design/io'
 import { usbSerial33 } from '../src/core/design/usbSerial'
 import { TP_SIZES, tpLibId } from '../src/core/edit/testpoints'
 import { FID_LIB_ID } from '../src/core/edit/fiducials'
@@ -101,7 +102,7 @@ export function collectRefs(): Refs {
   }
 
   // 1. Bausteine und Erzeuger
-  for (const b of [...BLOCKS, ...MODULE_BLOCKS(), usbSerial33(true)]) fromBlock(b, `Baustein ${b.id}`)
+  for (const b of [...BLOCKS, ...MODULE_BLOCKS(), ...IO_BLOCKS(), usbSerial33(true)]) fromBlock(b, `Baustein ${b.id}`)
   // 2–9 polig: so ruft plan.ts connectorBlock auf (eine einpolige Phoenix-Klemme gibt es in KiCad nicht)
   for (let n = 2; n <= 9; n++) {
     const nets = Array.from({ length: n }, (_, i) => `N${i + 1}`)

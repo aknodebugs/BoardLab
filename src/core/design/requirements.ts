@@ -12,6 +12,7 @@ import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, lowsideMax, NFETS }
 import { countOrder } from './countOrder'
 import { RELAY_MAX_A } from './relay'
 import { surgeVolts } from './extras'
+import { ANA_KEY, IO_IDS, IO_MAX, IO_NAMES, ioCount, ioPins, readIo, STEPPERS, type AnaRange, type IoId, type StepperType } from './io'
 import { bridgeFits, T_JUNCTION, VNH5019 } from './bridge'
 import { SENSORS, senseFor } from './sense'
 import { SCREWS } from '../edit/mountingHoles'
@@ -28,7 +29,7 @@ export type Feature = 'wifi' | 'usb-serial' | 'can' | 'rs485' | 'i2c' | 'motor' 
  * Signaleingang, inputs = Eingänge für 24-V-/12-V-Signale über Optokoppler, busprotect = TVS an CAN/RS-485, env = Klimasensor BME280, imu = Lagesensor,
  * oled = Anschluss für ein I²C-OLED, sd = microSD-Halter, pixel = Datenausgang für adressierbare 5-V-LEDs.
  */
-export type Extra = 'protect' | 'vsense' | 'pwrled' | 'button' | 'signal' | 'preamp' | 'sma' | 'inputs' | 'busprotect' | 'env' | 'imu' | 'oled' | 'sd' | 'pixel' | 'isense' | 'rfid'
+export type Extra = 'protect' | 'vsense' | 'pwrled' | 'button' | 'signal' | 'preamp' | 'sma' | 'inputs' | 'busprotect' | 'env' | 'imu' | 'oled' | 'sd' | 'pixel' | 'isense' | 'rfid' | IoId
 export interface Requirements {
   name: string                       // Projektname, kurz
   summary: string                    // Satz des Nutzers
@@ -40,7 +41,7 @@ export interface Requirements {
   mcuWish?: string
   features: Feature[]
   /** wie viele; input = Optokoppler-Eingänge, button = Taster (nur mit den Ergänzungen „inputs" bzw. „button") */
-  counts: { led: number; load: number; motor: number; input?: number; button?: number; /** LEDs am adressierbaren Streifen */ pixel?: number }
+  counts: { led: number; load: number; motor: number; input?: number; button?: number; /** LEDs am adressierbaren Streifen */ pixel?: number } & Partial<Record<Exclude<IoId, 'estop'>, number>>
   loadCurrent?: number               // A je Lastausgang
   /** gewünschter Strom je Lastausgang, den kein Baustein schafft und der mit Zustimmung gesenkt wurde (A) */
   loadCurrentWish?: number
@@ -77,6 +78,11 @@ export interface Requirements {
   inputKind?: 'dry' | 'signal'
   /** Höchster Strom durch die Strommessung (A): Last hinter dem Messwiderstand; bestimmt Klemmen, Verpolschutz und Kupfer */
   senseCurrent?: number
+  /** Bereich der Analogeingänge (V); ohne Angabe 0–3,3 V mit Speisung für Poti und Fühler */
+  anaRange?: AnaRange
+  /** Treibermodul am Steckplatz und Strom je Phase (A) */
+  stepperType?: StepperType
+  stepperCurrent?: number
   /** Strom des adressierbaren LED-Streifens bei 5 V (A), wenn der Auftrag ihn nennt */
   pixelCurrent?: number
   board: { w?: number; h?: number; layers?: 2 | 4; /** Befestigungslöcher; n = 0: ausdrücklich keine */ holes?: HoleWish; /** Platine ist der Rahmen einer Drohne: Durchmesser der Motoren in mm */ frame?: { motor: number; /** nicht vom Nutzer genannt */ guessed?: boolean } }
@@ -91,7 +97,7 @@ export interface Requirements {
 export interface Question { field: string; question: string; options: string[] }
 
 export const FEATURES: Feature[] = ['wifi', 'usb-serial', 'can', 'rs485', 'i2c', 'motor', 'led', 'load', 'lipo', 'crystal']
-export const EXTRAS: Extra[] = ['protect', 'vsense', 'pwrled', 'button', 'signal', 'preamp', 'sma', 'inputs', 'busprotect', 'env', 'imu', 'oled', 'sd', 'pixel', 'isense', 'rfid']
+export const EXTRAS: Extra[] = ['protect', 'vsense', 'pwrled', 'button', 'signal', 'preamp', 'sma', 'inputs', 'busprotect', 'env', 'imu', 'oled', 'sd', 'pixel', 'isense', 'rfid', ...IO_IDS]
 /** Höchstzahlen der Ergänzungen mit Anzahl: Eingänge auf einer Klemme (8 + gemeinsamer Bezug), Taster */
 export const INPUT_MAX = 8, BUTTON_MAX = 4
 /** Grenzen der Bausteine (Datenblatt), gegen die Spannungen geprüft werden. */
@@ -178,8 +184,9 @@ function normalize(r: Requirements): Requirements {
   // Sensoren und Anzeige hängen am I²C-Bus, adressierbare LEDs an 5 V
   if (x.has('env') || x.has('imu') || x.has('oled') || x.has('isense')) f.add('i2c')
   if (x.has('pixel')) rails.add(5); else delete counts.pixel
+  for (const id of IO_IDS) if (id !== 'estop') { if (x.has(id)) counts[id] = ioCount({ extras: [id], counts }, id); else delete counts[id] }
   if (x.has('button')) counts.button = clamp(Math.round(counts.button || 1), 1, BUTTON_MAX); else delete counts.button
-  if (mcu !== NO_MCU || ['can', 'rs485', 'i2c'].some(k => f.has(k as Feature)) || ['vsense', 'pwrled', 'button', 'signal', 'inputs', 'sd', 'rfid'].some(k => x.has(k as Extra))) rails.add(3.3)
+  if (mcu !== NO_MCU || ['can', 'rs485', 'i2c'].some(k => f.has(k as Feature)) || ['vsense', 'pwrled', 'button', 'signal', 'inputs', 'sd', 'rfid', ...IO_IDS].some(k => x.has(k as Extra))) rails.add(3.3)
   const out: Requirements = { ...r, mcu, counts, features: FEATURES.filter(k => f.has(k)), rails: [...rails].sort((a, b) => b - a) }
   if (x.size) out.extras = EXTRAS.filter(k => x.has(k)); else delete out.extras
   // ersetzte Wünsche gelten nur, solange wirklich etwas anderes gebaut wird; Schaltseite und PWM gehören zu Lasten
@@ -331,7 +338,7 @@ const SOURCE_AFTER = /^[\s-]*(?:netzteil|steckernetzteil|versorg\w*|akku|batteri
 /** So weit darf das Motor-Stichwort von einer Spannung entfernt sein, damit sie als Motorspannung gilt (Zeichen). */
 const MOTOR_NEAR = 40
 /** Ergänzungen, die Steuersignale brauchen – mit ihnen ist eine Platine keine reine Versorgungsplatine. */
-const MCU_EXTRAS: Extra[] = ['vsense', 'button', 'signal', 'inputs', 'preamp', 'sma', 'env', 'imu', 'oled', 'sd', 'pixel', 'isense', 'rfid']
+const MCU_EXTRAS: Extra[] = ['vsense', 'button', 'signal', 'inputs', 'preamp', 'sma', 'env', 'imu', 'oled', 'sd', 'pixel', 'isense', 'rfid', ...IO_IDS]
 const POWER_CUE = /netzteil|versorgung|versorgt|speisung|eingang|supply|input|powered|power|akku|batterie|battery|hutschiene|bordnetz|dc[- ]?buchse|stecker/gi
 /** Meint die Zahl den Dauer- oder den Anlaufstrom? Das Wort direkt dahinter zählt vor dem davor, beides nur im selben Satzteil. */
 export function motorAmpKind(pre: string, post: string): 'motorRun' | 'motorPeak' | undefined {
@@ -460,14 +467,13 @@ const MAINS_V = '(?<![\\d.,])(?:230|400|110|115|120|220|240|250|380|415|690)\\s*
 /** Was der Baukasten noch nicht hat: Stichwort → Satz für den Nutzer. */
 const MISSING: [string, string][] = [
   [MAINS_V + '|netzspannung|stromnetz|lichtnetz|steckdose|schuko|\\bmains\\b|\\bac[- ]netz|drehstrom|kraftstrom|starkstrom', 'Netzspannung (230/400 V): Netzteilmodul, Relais/Schütz-Ansteuerung, Netzklemmen und Kriech-/Luftstrecken fehlen im Baukasten noch – die Netzseite kann der Entwurf so nicht bauen.'],
-  ['schrittmotor|stepper|\\bnema\\s?\\d+', 'Schrittmotoren: Im Baukasten gibt es nur H-Brücken für DC-Motoren (DRV8833), noch keinen Schrittmotortreiber.'],
   ['\\bbldc\\b|brushless|bürstenlos|\\besc\\b|(?:3|drei)[- ]?phasen(?![^.;]{0,60}(?:schütz|schuetz|drehstrom|400\\s*v))', 'Bürstenlose Motoren (BLDC/ESC): Ein Drei-Phasen-Treiber fehlt im Baukasten noch.'],
   // „Verstärker" allein ist kein Audio (einen Vorverstärker für Messsignale gibt es) – nur mit Lautsprecher, Audio, Endstufe
   ['lautsprecher|\\bspeakers?\\b|\\baudio\\w*|class[- ]?d\\b|endstufe|(?:nf|audio|kopfhörer|musik|lautsprecher|hifi)[- ]?verstärker|(?:verstärker|amplifier)\\s+(?:für|for)\\s+(?:musik|music|lautsprecher|boxen|kopfhörer)|\\bboxen\\b', 'Audio: Ein Verstärker für Lautsprecher fehlt im Baukasten noch.'],
   ['kamera|\\bcamera\\b', 'Kamera: Ein Kameraanschluss fehlt im Baukasten noch.'],
   ['\\bdisplay\\b|7-?segment\\w*|siebensegment\\w*|\\blcd\\b|\\btft\\b|bildschirm|touchscreen', 'Display: Dieser Displayanschluss fehlt im Baukasten noch – es gibt den Anschluss für ein OLED 0,96 Zoll mit I²C.'],
-  // Analoge Signale (0–10 V, 4–20 mA, „analoge Eingänge") sind keine Optokoppler-Eingänge – einen Baustein dafür gibt es nicht
-  [ANALOG_KEY, 'Analoge Ein-/Ausgänge (0–10 V, 4–20 mA, Analogsignale): Spannungsteiler, Schutz und Bürde dafür fehlen im Baukasten noch – die ADC-Pins des ESP32 vertragen nur 0–3,3 V.'],
+  // Analogeingänge gibt es (io.ts, ana_in); Ausgänge und Stromschleifen nicht
+  ['analog\\w*[\\s-]*(?:ausg[aä]ng\\w*|outputs?)|(?<![\\d.,])[04]\\s*-\\s*20\\s*-?\\s*ma(?![a-zäöüß])|0\\s*-\\s*10\\s*-?\\s*v[\\s-]*ausg[aä]ng\\w*', 'Analoge Ausgänge und Stromschleifen (0–10 V aus, 4–20 mA): Wandler, Bürde und Schutz dafür fehlen im Baukasten noch.'],
   // Häufige Wünsche, für die es keinen Baustein gibt: nennen und anhalten, statt sie still wegzulassen. Bewusst eine feste
   // Liste mit Wortgrenzen (kein Raten aus beliebigen Hauptwörtern); verneint („ohne SD-Karte") schlägt nichts an.
   ['\\bethernet\\b|(?<!\\bw-)(?<!wireless[ -])\\blan\\b|\\brj-?45\\b|\\bpoe\\b|netzwerkbuchse\\w*|netzwerkkabel\\w*|\\bw5500\\b|\\blan8720\\w*', 'Ethernet/LAN: PHY und RJ45-Buchse fehlen im Baukasten noch – ins Netz geht es nur über WLAN.'],
@@ -645,7 +651,7 @@ const LFP_TEXT = 'LiFePO4-Zelle: Der Laderegler im Baukasten lädt bis 4,2 V (Li
 export function parseRequirements(text: string): { req: Requirements; known: string[] } {
   // Tippfehler in Fachwörtern vorab geradeziehen; der Satz des Nutzers bleibt als summary unverändert
   // Pufferbatterie der Uhr gleich lang ausblenden (die Stellen in raw und t müssen zueinander passen, siehe CAN)
-  const typed = fixTypos(text.trim()).text, raw = plainUnits(countOrder(typed)), t = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length))
+  const typed = fixTypos(text.trim()).text, raw = plainUnits(countOrder(typed)), t0 = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length)), io = readIo(t0, present), t = io.rest
   const r = defaultRequirements(text.trim())
   const known = new Set<string>()
   const f = new Set<Feature>()
@@ -1017,6 +1023,12 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const DRY = 'schwimmer(?:schalter)?s?\\b|reed\\w*|magnetkontakt\\w*|(?:tür|fenster)kontakt\\w*'
   if (present(t, DRY)) { const n = countBefore(tc, DRY) || 1; r.counts.input = Math.min(INPUT_MAX, (x.has('inputs') && !/eingäng/.test(t) ? r.counts.input ?? 0 : 0) + n); if (/eingäng/.test(t) && x.has('inputs')) r.counts.input = Math.max(r.counts.input, countBefore(tci, IN_KEY) || 1); x.add('inputs'); r.inputKind ??= 'dry'; known.add('counts.input'); known.add('inputKind') }
   if (ign) { r.counts.input = Math.min(INPUT_MAX, (x.has('inputs') ? r.counts.input ?? 1 : 0) + 1); x.add('inputs'); r.inputKind ??= 'signal'; known.add('counts.input'); known.add('inputKind') }
+  // Analogeingang, NTC, Lüfter, Drehgeber, Schrittmotor, Not-Aus (io.ts)
+  for (const id of io.extras) x.add(id)
+  Object.assign(r.counts, io.counts); for (const k of io.known) known.add(k)
+  if (io.anaRange) r.anaRange = io.anaRange
+  if (io.stepperType) r.stepperType = io.stepperType
+  if (io.stepperCurrent) r.stepperCurrent = io.stepperCurrent
   // Sensoren, Anzeige, Speicherkarte und LED-Streifen aus dem Baukasten
   for (const [k, re] of BUILT) if (present(t, re)) x.add(k)
   if (x.has('sd') && !sdFits(r.mcu)) { x.delete('sd'); if (r.mcu !== NO_MCU) lack(`SD-Karte: Am ${controllerShort(r.mcu)} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`) }
@@ -1526,7 +1538,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   const nMot = f.has('motor') ? Math.min(req.counts.motor, 4) : 0
   const x = new Set(req.extras ?? [])
   const gpio = (req.esc ?? 0) + req.counts.led + req.counts.load + (req.motorDrive === 'single' ? nMot : nMot > 0 ? ((req.motorCurrent ?? 0) > LIMITS.drv8833A ? 3 * nMot + 1 : 2 * nMot + 2) : 0) + (f.has('can') ? 2 : 0) + (f.has('rs485') ? 3 : 0) + (f.has('i2c') ? 2 : 0)
-    + (x.has('inputs') ? req.counts.input ?? 0 : 0) + (x.has('button') ? req.counts.button ?? 0 : 0) + (x.has('vsense') ? 1 : 0) + (x.has('signal') ? 1 : 0) + (x.has('imu') ? 1 : 0) + (x.has('sd') ? 4 : 0) + (x.has('rfid') ? 5 : 0) + (x.has('pixel') ? 1 : 0)
+    + (x.has('inputs') ? req.counts.input ?? 0 : 0) + (x.has('button') ? req.counts.button ?? 0 : 0) + (x.has('vsense') ? 1 : 0) + (x.has('signal') ? 1 : 0) + (x.has('imu') ? 1 : 0) + (x.has('sd') ? 4 : 0) + (x.has('rfid') ? 5 : 0) + (x.has('pixel') ? 1 : 0) + ioPins(req)
   if (x.has('sd') && spec && !sdFits(req.mcu)) block(`SD-Karte: Am ${mc} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`)
   if (x.has('rfid') && spec && !sdFits(req.mcu)) block(`RFID/NFC: Am ${mc} liegen die SPI-Pins fest und sind schon belegt – das Lesemodul geht mit ESP32 oder Raspberry Pi Pico.`)
   if (x.has('isense') && source !== 'dc') block('Strommessung: Der Messwiderstand sitzt im Baukasten nur in der Versorgung über die Klemme, nicht in USB oder Akku. Entscheide: Versorgung über Klemme oder die Strommessung weglassen.')
@@ -1720,6 +1732,11 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   if (ex.length) out.extras = [...new Set(ex)]
   const ci = asNum(c.input), cb = asNum(c.button)
   if (ci !== undefined) out.counts.input = clamp(Math.round(ci), 0, INPUT_MAX); else if (fb.counts.input !== undefined) out.counts.input = fb.counts.input
+  for (const id of IO_IDS) if (id !== 'estop') { const v = asNum(c[id]) ?? fb.counts[id]; if (v !== undefined) out.counts[id] = clamp(Math.round(v), 0, IO_MAX[id]) }
+  const ar = asNum(o.anaRange) ?? fb.anaRange, st = String(o.stepperType ?? fb.stepperType ?? '').toUpperCase(), sc = asNum(o.stepperCurrent) ?? fb.stepperCurrent
+  if (ar === 3.3 || ar === 5 || ar === 10) out.anaRange = ar
+  if (st in STEPPERS) out.stepperType = st as StepperType
+  if (sc !== undefined && sc > 0) out.stepperCurrent = sc
   if (cb !== undefined) out.counts.button = clamp(Math.round(cb), 0, BUTTON_MAX); else if (fb.counts.button !== undefined) out.counts.button = fb.counts.button
   const todo = Array.isArray(o.todo) ? o.todo.filter((v): v is string => typeof v === 'string' && !!v.trim()).map(v => v.trim().slice(0, 300)).slice(0, 12) : fb.todo
   if (todo?.length) out.todo = todo
@@ -1838,6 +1855,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   if (x.has('isense')) item(has('isense'), 'Strommessung')
   if (x.has('rfid')) item(has('rfid'), 'RFID-/NFC-Anschluss')
   if (x.has('pixel')) item(has('ledstrip'), 'Ausgang für adressierbare LEDs')
+  for (const id of IO_IDS) if (x.has(id)) { const w = ioCount(req, id), k = n(id); item(k >= w, w === 1 ? IO_NAMES[id][0] : `${w} ${IO_NAMES[id][1]}`, k || w > 1 ? `${k} im Plan` : undefined) }
   // Sensoren selbst baut der Entwurf nicht – es zählt, ob ein passender Anschluss im Plan steckt: Messfühler brauchen den
   // I²C-Stecker; schaltende Sensoren und ein „Sensoreingang" sind auch mit Optokoppler- oder Signaleingang umgesetzt
   const sw = sensorWishes(req.summary), ext = '(der Sensor selbst sitzt nicht auf der Platine)'
@@ -1846,6 +1864,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   // DS18B20 (1-Wire) und DHT11/22 haben kein I²C – am I²C-Stecker laufen sie nicht
   const wire = /\bds18[bs]20\b|\bdht\s?\d\d\b|\b1-?wire\b/i.exec(req.summary)
   if (sw.bus && wire) gaps.add(`${wire[0].toUpperCase()} (braucht eine eigene Datenleitung mit Pull-up, die fehlt im Baukasten; am I²C-Stecker läuft er nicht)`)
+  else if (sw.bus && (has('ana_in') && /analog|bodenfeucht|0\s*-\s*(?:5|10)\s*v/i.test(req.summary) || has('ntc_in'))) { /* eigener Eingang, oben gezählt */ }
   else if (sw.bus && (has('env') || has('imu'))) { /* sitzt auf der Platine, oben gezählt */ }
   else if (sw.bus) { if (viaI2c) sens.add(`Sensor über den I²C-Stecker ${ext}`); else gaps.add('Sensor (kein passender Anschluss eingeplant – Messfühler gehen nur über den I²C-Stecker)') }
   if (sw.input) {
