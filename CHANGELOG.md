@@ -5,6 +5,8 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 ## 0.10.0 (in Arbeit)
 
+Enthält auch alles, was für 0.9.0 vorgesehen war; diese Version ist nicht erschienen.
+
 ### Claude arbeitet in deinem Fenster
 - **Einfach im Claude-Chat schreiben:** BoardLab geht von selbst auf, und du siehst die Platine beim Bauen, Anordnen und Verlegen wachsen. Ist schon ein Projekt offen, nimmt Strg+Z jeden Schritt von Claude zurück.
 - **Du entscheidest:** Ist schon ein Projekt offen, fragt BoardLab vorher. „Eigene Kopie“ lässt es unberührt, „Mitarbeit beenden“ geht jederzeit. Danach schreibt Claude nicht mehr in deine Datei.
@@ -13,6 +15,10 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Claude fragt noch einmal**, bevor er dein Projekt durch ein anderes ersetzt. Bevor er zum ersten Mal in deine Datei speichert, hebt BoardLab die alte Fassung auf.
 - **Gehäuse aus dem Chat:** Claude kann das Gehäuse einstellen, prüfen, als Bild zeigen und als 3MF, STL oder STEP ausgeben.
 - **Kürzere Werkzeugliste** für Claude, um gut ein Drittel. Einzelheiten holt er bei Bedarf nach.
+- **Nichts geht verloren:** Änderst du die Platine, während der Assistent rechnet, gilt deine Änderung, und er meldet es. Baut er währenddessen ein neues Projekt, holt Strg+Z deinen Stand zurück. Wechselt Claude außerhalb der App das Projekt, hebt BoardLab die letzten acht ungespeicherten Stände auf, auch über das Ende des Gesprächs hinaus. Was der Assistent in ein leeres Fenster baut, gilt als ungespeichert und wird gesichert.
+- **Stufen beim Zusehen:** Unter der Leiste stehen die zehn Stufen des Entwurfs. Fertige haben einen Haken, die laufende ist hervorgehoben. Wächst die Platine, passt sich der Ausschnitt an.
+- **Hinweis, Pause, Anhalten:** Während Claude arbeitet, kannst du ihm etwas zurufen, ihn warten lassen oder den Schritt abbrechen.
+- **Verbindung übersteht Updates:** Ein kleines Hilfsprogramm hält die Verbindung zu Claude und öffnet das Projekt danach wieder. Bei älteren Verbindungen fragt BoardLab einmal.
 
 ### Deine Arbeit ist besser geschützt
 - **BoardLab fragt** vor dem Schließen und vor jedem anderen Projekt, ob gespeichert werden soll. Auch die Demo-Platine ersetzt nichts mehr ohne Frage.
@@ -20,26 +26,6 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Schließen wartet**, bis alles gespeichert ist, auch auf langsamen Netzlaufwerken. Antwortet das Laufwerk nicht, kannst du weiter warten, den Stand in die Ablage legen oder abbrechen.
 - **Strg+S** speichert auch, während du in einem Eingabefeld stehst, und warnt immer, wenn ein anderes Programm die Datei geändert hat.
 - **Fällt die Sicherung aus**, sagt BoardLab es, und das Fenster lässt sich trotzdem schließen.
-
-### Außerdem
-- **Gehäuse als STEP** speichern, zum Beispiel für Fusion 360. Rundungen sind darin ebene Facetten.
-- Strg+R lädt BoardLab nicht mehr neu; dabei ging das offene Projekt verloren.
-- **Absturz der Oberfläche:** Sie lässt sich neu starten, und die Sicherung steht danach bereit. Mehrere BoardLab-Fenster sichern jetzt getrennt.
-- **Strg+Z und Strg+Y** gelten in jedem Schritt, auch im Gehäuse.
-- Die Wärmerechnung im Gehäuse brach bei Schlitzen oder Lüfter manchmal ab.
-- **Gehäuse bei L-, T- und U-förmigen Platinen:** Eine Steckeröffnung schnitt auch die Nachbarwand weg. Ungewollt offene Wände, schlecht erreichbare Stecker, zu große Schrift und unsinnige Maße meldet BoardLab jetzt.
-- **Gehäusedeckel schließt** jetzt auch über Steckern, die über die Platinenkante ragen. Schnapphaken weichen Öffnungen aus, der Boden bleibt am Rand voll stehen. BoardLab misst das am fertigen Gehäuse nach, statt nur die Einstellungen zu prüfen. Alte und neue Schalen passen nicht zueinander: Unterschale und Deckel bitte beide neu drucken.
-- Große Gehäuse verteilen sich auf mehrere Druckplatten. Netzspannung wird auch in der Ansicht „Gehäuse“ gemeldet.
-- **Mehr Strom rechnet weiter:** Erhöhst du den Strom eines Ausgangs, zählt BoardLab ihn auch für Zuleitung, Sicherung und Freilaufdiode.
-- **Neue Schaltungsprüfungen:** zu hohe Spannung an Pins des Raspberry Pi Pico, falsche Spulenspannung bei weiteren Relais, Bausteine an zu hoher Versorgung, vertauschte Lüfterstecker, Schrittmotormodule ohne Freigabesignal. Platinen mit Pico, die nur Taster oder LEDs haben, werden nicht mehr grundlos gesperrt.
-- **Umgebungstemperatur:** Nimmt der Entwurf 55 oder 70 °C an, rechnet jetzt auch die Schlussprüfung damit. Das gilt auch für Angaben im Wunsch wie „Dachboden bis 55 °C“.
-- **RC522:** Es gibt zwei Steckerbelegungen, BoardLab fragt nach. Lader mit großen Akkus brechen nicht mehr vorzeitig ab.
-- Alle Beispielwünsche der Oberfläche werden vollständig verlegt.
-- **Startfeld:** Ohne Anmeldung öffnet „Bauen lassen“ jetzt den Entwurf mit deinem Text, statt ihn zu verwerfen.
-- **Klarere Urteile:** Verletzte Bedingungen sagen, was fehlt. Positionen zählen wie im Layout.
-- **Reglertemperatur:** AP63200 bis AP63205 wurden viel zu heiß gerechnet. Wird der Regler bei Dauerstrom knapp zu warm, warnt und fragt der Entwurf schon vor dem Bau.
-
-## 0.9.0 (in Arbeit)
 
 ### Vom Wunsch zur Platine
 - **Fragen, die zum Gerät passen:** Vor dem Bauen fragt BoardLab nach, was wirklich zählt, zum Beispiel nach dem Motorstrom einer Drohne oder dem Einsatzort einer Wetterstation. Bei jeder Frage steht, warum sie kommt und was die Antwort ändert.
@@ -54,11 +40,15 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Ersatz wird gefragt:** Ein Stecker für ein Sensormodul gilt nicht mehr als Temperatur- oder Feuchtesensor. BoardLab fragt, ob der Fühler auf die Platine soll.
 - **Akku geschützt:** Die Schaltung geht bei leerer Zelle aus und erst wieder an, wenn sie spürbar geladen ist. Fehlt eine Sicherung in der Akkuleitung, steht das in der Freigabe.
 - **Kleine Drohne:** Die Platine kann selbst der Rahmen sein, mit Armen und Haltern für vier Motoren.
+- **RC522:** Es gibt zwei Steckerbelegungen, BoardLab fragt nach. Lader mit großen Akkus brechen nicht mehr vorzeitig ab.
+- Alle Beispielwünsche der Oberfläche werden vollständig verlegt.
+- **Startfeld:** Ohne Anmeldung öffnet „Bauen lassen“ jetzt den Entwurf mit deinem Text, statt ihn zu verwerfen.
 
 ### Anordnung und Verlegung
 - **Neue Anordnung:** Zusammengehöriges steht beisammen, Stecker sitzen an der Kante, Kondensatoren am Pin, die Antenne bleibt frei. BoardLab baut mehrere Varianten und behält die beste.
 - **Neuer Verleger:** Bahnen weichen einander aus, statt sich den Weg zu verbauen. USB und CAN laufen als Paar, Strompfade werden so breit wie nötig. Alle Bahnen bleiben bei 0°, 45° und 90°.
 - **Handwerkzeuge für Claude:** Schaltplan, Anordnung, Umriss, Löcher und Netzregeln lassen sich gezielt ändern, einzelne Netze neu verlegen.
+- Bausteine stehen in Reihen statt in einer langen Spalte und tragen verständliche Namen.
 
 ### Prüfen
 - **Ein Urteil:** „nicht fertig“, „fast fertig“ oder „bestellfertig“ steht überall gleich, in der Prüfung, bei Stückliste & Export, im Entwurf und bei Claude. Vorher konnte die Prüfung grün sein, während Claude dieselbe Platine sperrte.
@@ -70,21 +60,26 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Chip für Chip:** Jeder Anschluss eines Bausteins wird gegen die Regel für seine Aufgabe geprüft.
 - **Spannungen eintragen:** Die Karte „Elektrik“ zeigt je Netz die Spannung und woher sie kommt. Stimmt sie nicht oder fehlt sie, trägst du sie dort ein.
 - **Neue Layoutnote:** Sie misst nur noch das Layout, in sechs Teilen, und ist an von Menschen gezeichneten Platinen eingestellt. Noten aus älteren Versionen lassen sich nicht vergleichen.
-
 - **Urteil nach Änderungen:** Änderst du eine fertige Platine, prüft BoardLab neu, ob alles zusammenpasst. Löcher oder Bauteile neben der Platine, Unterschiede zwischen Schaltplan und Platine und eine falsche Reglerspannung sperren die Bestellung. Nicht bestückte Teile, ungeprüfte Bestellnummern und Stecker mitten auf der Platine bestätigst du mit Begründung.
 - **Warnungen zählen mit:** Eine Warnung der Entwurfsprüfung, die auf einen Fehler hindeutet, hält „bestellfertig“ auf, bis du sie behebst oder freigibst. Ratschläge und knappe Reserven stehen weiter nur bei den Befunden.
 - **Falsche Werte und Typen:** Die Prüfung erkennt vertauschte P- und N-Kanal-MOSFETs, falsche Einstellwiderstände an Ladern, Reglern und Motortreibern, ungeeignete Freilaufdioden, zu kleine oder fehlende Kondensatoren, überlastete Optokoppler, falschen Busabschluss und Funkmodule auf dem falschen Footprint. Dazu kommen zu kleine Gate-Spannung, fehlende Freilaufdioden an Lastklemmen, Funktionen am falschen Controller-Pin (ADC, CAN, UART, I²C, SPI) und falsch gesetzte Betriebsart-Pins. Hängt ein Eingang oder Versorgungspin eines ICs in der Luft, heißt es nicht mehr „bestellfertig“. Jeder Befund nennt Bauteil, Istwert und Sollbereich.
+- **Mehr Strom rechnet weiter:** Erhöhst du den Strom eines Ausgangs, zählt BoardLab ihn auch für Zuleitung, Sicherung und Freilaufdiode.
+- **Neue Schaltungsprüfungen:** zu hohe Spannung an Pins des Raspberry Pi Pico, falsche Spulenspannung bei weiteren Relais, Bausteine an zu hoher Versorgung, vertauschte Lüfterstecker, Schrittmotormodule ohne Freigabesignal. Platinen mit Pico, die nur Taster oder LEDs haben, werden nicht mehr grundlos gesperrt.
+- **Umgebungstemperatur:** Nimmt der Entwurf 55 oder 70 °C an, rechnet jetzt auch die Schlussprüfung damit. Das gilt auch für Angaben im Wunsch wie „Dachboden bis 55 °C“.
+- **Klarere Urteile:** Verletzte Bedingungen sagen, was fehlt. Positionen zählen wie im Layout.
 
-### Mit Claude arbeiten
-- **Nichts geht verloren:** Änderst du die Platine, während der Assistent rechnet, gilt deine Änderung, und er meldet es. Baut er währenddessen ein neues Projekt, holt Strg+Z deinen Stand zurück. Wechselt Claude außerhalb der App das Projekt, hebt BoardLab die letzten acht ungespeicherten Stände auf, auch über das Ende des Gesprächs hinaus. Was der Assistent in ein leeres Fenster baut, gilt als ungespeichert und wird gesichert.
-- **Stufen beim Zusehen:** Unter der Leiste stehen die zehn Stufen des Entwurfs. Fertige haben einen Haken, die laufende ist hervorgehoben. Wächst die Platine, passt sich der Ausschnitt an.
-- **Hinweis, Pause, Anhalten:** Während Claude arbeitet, kannst du ihm etwas zurufen, ihn warten lassen oder den Schritt abbrechen.
-- **Verbindung übersteht Updates:** Ein kleines Hilfsprogramm hält die Verbindung zu Claude und öffnet das Projekt danach wieder. Bei älteren Verbindungen fragt BoardLab einmal.
-
-### Schaltplan
-- Bausteine stehen in Reihen statt in einer langen Spalte und tragen verständliche Namen.
+### Gehäuse
+- **Gehäuse als STEP** speichern, zum Beispiel für Fusion 360. Rundungen sind darin ebene Facetten.
+- Die Wärmerechnung im Gehäuse brach bei Schlitzen oder Lüfter manchmal ab.
+- **Gehäuse bei L-, T- und U-förmigen Platinen:** Eine Steckeröffnung schnitt auch die Nachbarwand weg. Ungewollt offene Wände, schlecht erreichbare Stecker, zu große Schrift und unsinnige Maße meldet BoardLab jetzt.
+- **Gehäusedeckel schließt** jetzt auch über Steckern, die über die Platinenkante ragen. Schnapphaken weichen Öffnungen aus, der Boden bleibt am Rand voll stehen. BoardLab misst das am fertigen Gehäuse nach, statt nur die Einstellungen zu prüfen. Alte und neue Schalen passen nicht zueinander: Unterschale und Deckel bitte beide neu drucken.
+- Große Gehäuse verteilen sich auf mehrere Druckplatten. Netzspannung wird auch in der Ansicht „Gehäuse“ gemeldet.
 
 ### Behoben
+- Strg+R lädt BoardLab nicht mehr neu; dabei ging das offene Projekt verloren.
+- **Absturz der Oberfläche:** Sie lässt sich neu starten, und die Sicherung steht danach bereit. Mehrere BoardLab-Fenster sichern jetzt getrennt.
+- **Strg+Z und Strg+Y** gelten in jedem Schritt, auch im Gehäuse.
+- **Reglertemperatur:** AP63200 bis AP63205 wurden viel zu heiß gerechnet. Wird der Regler bei Dauerstrom knapp zu warm, warnt und fragt der Entwurf schon vor dem Bau.
 - **Falsches Teil bestellt:** Nach einer Wertänderung blieb die alte Bestellnummer stehen, die Stückliste bestellte weiter das alte Bauteil. Jetzt fällt sie mit dem alten Wert weg. BoardLab vergleicht Wert, Bauform, Spannung, Toleranz und Dielektrikum der bekannten Nummern mit dem Bauteil; was es nicht belegen kann, heißt „nicht geprüft“. *Prüfen:* Platinen, auf denen du in 0.8.1 oder älter Werte oder Bauformen geändert hast.
 - **Regler verwechselt:** Der TPS54302 wurde wie ein TPS5430 gerechnet, die Ausgangsspannung stimmte dann nicht. *Prüfen:* Platinen mit TPS54302.
 - **Falsche Datei überschrieben:** Ein Zwischenstand aus einem anderen Projekt konnte beim Speichern in der offenen Datei landen, der Export über Claude das gespeicherte Projekt ersetzen. Der Export legt seinen Stand jetzt als „Name_Fertigung.boardlab“ ab und ersetzt keine Dateien anderer Projekte.
@@ -104,7 +99,6 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Freigaben:** Fehlende Spannung, Strom oder Hauptfunktionen lassen sich nur noch einzeln mit Begründung freigeben.
 - **Überlastete Vias** bekommen auch bei wenig Platz zusätzliche Vias rundherum. Reicht das nicht, bleibt die Sperre.
 - **Herauszoomen im Layout** ließ rund um die Platine Reste der vorigen Bilder stehen.
-- **Strg+Z** wirkt auch in Prüfung, EMV und Export.
 
 ### Grenzen
 - Belastungsprobe, Kritik und Urteil sind Rechnungen, keine Messungen. Was nicht geprüft werden konnte, steht als „nicht geprüft“ da.
