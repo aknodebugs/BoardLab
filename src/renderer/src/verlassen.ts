@@ -113,9 +113,9 @@ export class Leaving {
    * Ohne zu warten, für Wege, auf denen das Verlassene noch über Strg+Z oder Strg+Y erreichbar bleibt. done: wann es in der Ablage liegt
    * (false = es ging nicht).
    */
-  now(way: Way): { left: Left; done: Promise<boolean> } {
+  now(way: Way, /** weitester Stand des Verlassenen, wenn schon Schritte davon zurückgenommen sind */ tip: Board | null = null): { left: Left; done: Promise<boolean> } {
     if (WAYS[way] === 'offen') return { left: left(way), done: Promise.resolve(true) }
-    const p = this.p, b = this.open(); this.safe = null
+    const p = this.p, b = tip ?? this.open(); this.safe = null
     const done = b ? p.shelve(b, false, way).then(() => true, e => { p.failed(way, b, e); return false }) : Promise.resolve(true)
     if (!KEEPS.includes(way)) void p.aside(way).catch(() => undefined)
     return { left: left(way), done }

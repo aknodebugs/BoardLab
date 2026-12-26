@@ -341,7 +341,7 @@ export const updateApi: UpdateApi | null = api?.update ?? null
 export interface ViewApi {
   list(): Promise<LiveMeta[]>; follow(id: number): Promise<void>; /** Stand ist gezeigt, der nächste darf kommen */ done(id: number): void
   send(id: number, o: LiveOrder): Promise<boolean>
-  doc?(doc: string): void
+  doc?(doc: string, by?: number): void
   onList(cb: (l: LiveMeta[]) => void): () => void; onBoard(cb: (f: { id: number; doc: number; text: string }) => void): () => void
   /** Zwischenstand der gemeinsamen Arbeit (claudePeek.ts); peeked = gezeichnet */
   onPeek?(cb: (f: PeekFrame) => void): () => void; peeked?(): void

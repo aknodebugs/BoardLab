@@ -87,7 +87,7 @@ export interface LiveReceiver {
   /** Der Nutzer benutzt dieses Fenster gerade */
   touch(): void
   /** Im Fenster ist jetzt dieses Projekt offen ('' = keins) */
-  opened(doc: string): void
+  opened(doc: string, by?: number): void
   /** Die Oberfläche hat neu geladen oder ist abgestürzt: Keine Zustimmung gilt weiter */
   reloaded(why?: 'neu' | 'absturz'): void
   close(): void
@@ -202,7 +202,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
       e.sock.write(JSON.stringify(order) + '\n'); return true
     },
     touch: () => { used = Date.now(); for (const e of all.values()) if (e.able) e.sock?.write(JSON.stringify({ t: 'used', at: used } satisfies Reply) + '\n') },
-    opened: doc => { for (const e of all.values()) void e.seat?.opened(doc).catch(x => console.error('Mitarbeit:', x)) },
+    opened: (doc, by) => { for (const e of all.values()) void e.seat?.opened(doc, by).catch(x => console.error('Mitarbeit:', x)) },
     reloaded: why => { log.swaps.clear(); log.put = undefined; for (const [id, e] of all) { calm(id); e.seat?.clear(why) } },
     close: () => {
       closed = true; clearInterval(watch); rmSync(own, { force: true })

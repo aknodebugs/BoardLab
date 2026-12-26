@@ -81,8 +81,10 @@ export class Seat {
   private over(why: Refused['refused'] = 'neu') { if (this.held) { this.held = false; this.swap = false; this.set('ja') } else this.clear(why) }
   private busy = false
   /** Im Fenster ist jetzt doc offen: Zustimmung und Frage folgen sofort, ohne auf die nächste Anfrage zu warten */
-  async opened(doc: string) {
+  async opened(doc: string, /** Sitzung, deren Projekt das ist; sonst hat es der Nutzer geöffnet */ by = 0) {
     if (this.busy) return
+    // Das Fenster war so lange beschäftigt, dass die Antwort nicht mehr kam: Übernommen hat es das Projekt trotzdem
+    if (by === this.id && doc && (this.consent === 'ja' || this.held)) { this.swap = this.held = false; this.own = true; this.log.swaps.set(doc, this.id); this.doc = doc; if (this.consent !== 'ja') this.set('ja'); return }
     if ((this.consent === 'ja' || this.held) && doc !== this.doc) { this.leftFor(doc); return }
     if (this.consent !== 'frage' || doc === this.askedDoc) return
     const now = await this.desk.look(this.id)

@@ -1012,7 +1012,9 @@ export function App() {
    */
   const cross = useRef<(way: Way, to: Board, edge: (typeof docEdges.current)[number], fwd?: boolean) => Left>(null!)
   cross.current = (way, to, edge, fwd) => {
-    const { left, done } = leaving.now(way), file = filePathRef.current, was = fwd ? edge.cleanB : edge.cleanA
+    // Strg+Z nimmt erst die Schritte des Verlassenen zurück: In die Ablage gehört sein weitester Stand, nicht das leere Projekt vom Anfang
+    const until = fwd ? 0 : future.findIndex(b => docEdges.current.some(d => sameState(d.first, b) && !sameState(d.first, edge.first))), far = fwd ? undefined : future[(until < 0 ? future.length : until) - 1]
+    const { left, done } = leaving.now(way, far && !sameState(far, clean) ? far : null), file = filePathRef.current, was = fwd ? edge.cleanB : edge.cleanA
     if (fwd) { edge.fileA = file; edge.cleanA = clean; edge.stampA = projectStamp(file); attach(edge.fileB, edge.stampB); setClean(edge.cleanB) }
     else { edge.fileB = file; edge.cleanB = clean; edge.stampB = projectStamp(file); attach(edge.fileA, edge.stampA); setClean(edge.cleanA) }
     otherProject()
@@ -1185,8 +1187,8 @@ export function App() {
   dirtyBoard.current = backupDirty ? board : preview && back && !sameState(back, backClean) ? back : null
   useEffect(() => {
     if (!backupDirty || !board) { backupDue.current = 0; return }
-    // Ändert Claude alle paar Sekunden etwas, käme die Pause sonst nie: spätestens nach 15 s
-    backupDue.current ||= Date.now() + 15_000
+    // Ändert Claude alle paar Sekunden etwas, käme die Pause sonst nie: spätestens nach 15 s, bei kleinen Projekten nach 1,5 s
+    backupDue.current ||= Date.now() + (backupTime.current > 40 ? 15_000 : 1500)
     // Kleine Projekte gleich nach der Änderung; bei großen dauert schon das Umwandeln, darum erst in einer Pause
     const pause = backupTime.current > 40 ? 4000 : 1000
     const t = window.setTimeout(() => { if (gone.current) return; backupDue.current = 0; const at = performance.now(), text = projectText(board); backupTime.current = performance.now() - at; void backupWrite(board.name, text) }, Math.max(0, Math.min(pause, backupDue.current - Date.now())))
@@ -1318,6 +1320,7 @@ export function App() {
     } catch (e) { setError('Die Fassung ließ sich nicht öffnen: ' + ipcMessage(e)); setEarlier(await beforeList()) }
   }
   const [shelfOpen, setShelfOpen] = useState(false)
+  useEffect(() => { if (shelfOpen) setFound([]) }, [shelfOpen])
   /** Der Nutzer hat sein Projekt geschlossen und will die Startseite sehen: nicht gleich wieder Claude zusehen */
   const [atStart, setAtStart] = useState(false)
   useEffect(() => { if (board) setAtStart(false) }, [board])
@@ -1478,6 +1481,7 @@ export function App() {
         version = liveApply.current(next, p.fresh, p.tool, o)
       }
       if (!at || p.fresh || replacesProject({ tool: p.tool })) claudeOnly.current = p.file ? null : { doc: docSeq.current, last: next, blank: next.footprints.length || next.tracks.length || next.schematic?.symbols.length ? null : rootOf(next) }; else if (claudeOnly.current) claudeOnly.current = { ...claudeOnly.current, doc: docSeq.current, last: next }
+      if (!at || o.file || p.fresh || replacesProject({ tool: p.tool }) || p.tool === 'open_project') madeBy.current = { doc: docSeq.current, view }
       given.give(version, next)
       return { version, file: filePathRef.current ?? '', ...(replaced ? { replaced: true as const } : {}) }
     },
@@ -1506,7 +1510,9 @@ export function App() {
   // Zustimmung und Leiste gelten für ein bestimmtes Projekt: jeden Wechsel gleich melden, nicht erst bei Claudes nächstem Aufruf
   const openDoc = () => { const L = liveRef.current, b = L.preview ? backRef.current : L.board; return !b || b === stand.current || claudeShown.current && fromClaude(b) ? '' : `${loadId.current}-${docSeq.current}` }
   const toldDoc = useRef('')
-  useEffect(() => { const d = openDoc(); if (d !== toldDoc.current) { toldDoc.current = d; viewApi?.doc?.(d) } })
+  /** Das offene Projekt hat diese Sitzung von Claude hier hineingesetzt, nicht der Nutzer */
+  const madeBy = useRef({ doc: -1, view: 0 })
+  useEffect(() => { const d = openDoc(); if (d !== toldDoc.current) { toldDoc.current = d; viewApi?.doc?.(d, madeBy.current.doc === docSeq.current ? madeBy.current.view : 0) } })
   const claude = useClaudeView({
     doc: openDoc,
     parted: (who, why) => {

@@ -46,6 +46,7 @@ const run = async () => {
   d = new Desk(); d.answers = ['drop']; const both = await Promise.all([d.l.leave('oeffnen'), d.l.leave('fenster')]); ok(!!both[0] && !both[1] && d.asked.length === 1, 'nie zwei Fragen zugleich')
   d = new Desk(); d.answers = ['drop']; await d.l.leave('neu'); ok(d.unwanted.join() === 'true', '„Nicht speichern" ist in der Ablage als solches gekennzeichnet')
   d = new Desk(); const n = d.l.now('rueckgaengig'); ok(await n.done && d.shelf.includes('Meins') && d.has(old), 'Strg+Z über einen Projektwechsel: das Verlassene liegt in der Ablage')
+  d = new Desk(); d.clean = d.open; const tip = d.l.now('rueckgaengig', emptyBoard('Weiter', 9, 9)); ok(await tip.done && d.shelf.includes('Weiter') && !d.shelf.includes('Meins'), 'schon mehrere Schritte zurück: Der weiteste Stand des Verlassenen kommt in die Ablage')
   d = new Desk(); await d.l.leave('claude'); d.l.now('claude'); await null; ok(d.shelf.filter(x => x === 'Meins').length === 1, 'schon versorgt: nicht doppelt')
   d = new Desk(); await d.l.leave('claude'); d.l.now('claude'); await d.l.leave('claude'); ok(d.shelf.filter(x => x === 'Meins').length === 2, 'wieder offen und wieder verlassen: Es zählt von vorn')
 

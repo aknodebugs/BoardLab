@@ -85,7 +85,7 @@ export function setupLiveView(getWin: () => BrowserWindow | null, file: string, 
   }
   const busy = () => rx?.list().find(m => m.running)?.tool ?? ''
   // Die Oberfläche meldet jedes andere Projekt, das dort offen ist: Zustimmung und Leiste folgen sofort
-  ipcMain.on('view:doc', (_e, doc: unknown) => { if (typeof doc === 'string') rx?.opened(doc) })
+  ipcMain.on('view:doc', (_e, doc: unknown, by: unknown) => { if (typeof doc === 'string') rx?.opened(doc, typeof by === 'number' ? by : 0) })
   ipcMain.handle('view:send', (_e, id: unknown, order: unknown) => {
     const o = order as LiveOrder | null
     // Ein Hinweis gehört entweder zum freigegebenen Projekt (das prüft rx.send) oder zum Stand, den das Fenster von dieser Sitzung zeigt

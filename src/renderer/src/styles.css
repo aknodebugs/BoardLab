@@ -1378,6 +1378,7 @@ main, .layoutview { transition: none; }
 .toasts { position: fixed; top: calc(var(--top) + 46px); right: 16px; z-index: 46; display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-end; pointer-events: none; }
 .toast2 { pointer-events: auto; display: flex; align-items: center; gap: 9px; max-width: min(420px, 90vw); padding: 9px 14px; border-radius: var(--r-m); background: var(--panel3); border: 1px solid var(--line-strong); box-shadow: var(--sh-2); color: var(--text); font-weight: var(--fw-med); animation: toastin .18s ease-out; cursor: pointer; }
 .toast2.stay { cursor: default; }
+.dlg.leave h2 { text-transform: none; letter-spacing: 0; color: var(--text); }
 .toast2 .ico { color: var(--ok); }
 .toast2.info .ico { color: var(--info); }
 @keyframes toastin { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }

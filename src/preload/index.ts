@@ -127,7 +127,7 @@ contextBridge.exposeInMainWorld('boardlab', {
     follow: (id: number): Promise<void> => ipcRenderer.invoke('view:follow', id),
     done: (id: number) => ipcRenderer.send('view:done', id),
     /** Kennung des offenen Projekts, bei jedem Wechsel */
-    doc: (doc: string) => ipcRenderer.send('view:doc', doc),
+    doc: (doc: string, by?: number) => ipcRenderer.send('view:doc', doc, by),
     /** Hinweis, Pause oder Anhalten an Claude; false = gerade nicht verbunden */
     send: (id: number, order: unknown): Promise<boolean> => ipcRenderer.invoke('view:send', id, order),
     onList: (cb: (l: unknown) => void) => { const h = (_e: unknown, l: unknown) => cb(l); ipcRenderer.on('view:list', h); return () => { ipcRenderer.removeListener('view:list', h) } },

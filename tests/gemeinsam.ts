@@ -488,6 +488,15 @@ try {
     x = await say('ja', 'open_project', { path: N }); ok(x.asked && !x.r.error && w.board!.name === 'Anderes' && w.past.at(-1)!.name === 'Vom Nutzer', 'Ja ersetzt es'); r = await c.tool('set_board_size', { width: 71, height: 40 }); ok(!r.error && width(w.board) === 71, 'und es geht am neuen weiter')
     x = await say('ja', 'new_project', { name: 'Drittes', width: 22, height: 20 }); ok(!x.asked && w.board!.name === 'Drittes', 'was Claude geöffnet hat, ersetzt es ohne Frage'); await c.end(); w.close()
   })
+  await fall('Fenster übernimmt ein Projekt erst nach der Frist', async () => {
+    const file = join(root, 'spaet', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello()
+    await c.tool('open_project', { path: 'demo' }); await c.tool('auto_place'); const put = w.desk.put
+    // Das Fenster rechnet lange: Die Antwort kommt nicht mehr an, das Projekt steht danach trotzdem da
+    w.desk.put = async (i, k, x) => { w.desk.put = put; setTimeout(() => void put(i, k, x).then(() => (w.rx.opened as (d: string, by?: number) => void)(w.key, i)), 60); throw new Error('Die Oberfläche antwortet nicht.') }
+    await c.tool('new_project', { name: 'Spät', width: 33, height: 20 }); ok(await until(() => w.board?.name === 'Spät'), 'es steht im Fenster'); await wait(100)
+    const r = await c.tool('set_board_size', { width: 34, height: 20 }); ok(!r.error && !/anderes Projekt geöffnet/.test(r.all) && width(w.board) === 34, 'nicht dem Nutzer zugeschrieben, die Arbeit geht dort weiter')
+    w.load(mine('Vom Nutzer')); const q = await c.tool('list_components'); ok(q.error && /anderes Projekt geöffnet/.test(q.all), 'öffnet wirklich der Nutzer etwas, gilt das weiter'); await c.end(); w.close()
+  })
   await fall('Datei des Nutzers vor dem ersten Speichern sichern', async () => {
     const file = join(root, 'f2', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello(), X = join(work, 'Nutzerdatei.boardlab'); writeFileSync(X, saveProject(mine('Nutzerdatei', 50))); w.load(mine('Nutzerdatei', 50), X)
     const yes = async () => { const p = c.tool('open_boardlab'); await until(() => w.meta.joint === 'frage'); w.answer('ja'); await p }

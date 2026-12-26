@@ -562,12 +562,12 @@ Siehe auch: [Platine öffnen, neu beginnen, speichern](#t-open) · [Strom & Wär
 <a id="t-backup"></a>
 ### Automatische Sicherung und Wiederherstellen
 
-*BoardLab sichert ungespeicherte Arbeit im Hintergrund. Nach Absturz oder versehentlichem Schließen holst du den letzten Stand zurück.*
+*BoardLab sichert ungespeicherte Arbeit im Hintergrund. Nach einem Absturz oder „Nicht speichern“ holst du den letzten Stand zurück.*
 
-Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**: es gibt ungespeicherte Änderungen. Wenige Sekunden nach jeder Änderung – und noch einmal beim Schließen – legt BoardLab den Stand als Sicherung ab. Du musst dafür nichts tun.
+Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**: es gibt ungespeicherte Änderungen. Kurz nach jeder Änderung legt BoardLab den Stand als Sicherung ab. Du musst dafür nichts tun. Geht das einmal nicht, steht rechts oben eine Meldung, bis es wieder klappt.
 
-![Startbildschirm nach einem Schließen ohne Speichern](img/backup.jpg)
-*Startbildschirm nach einem Schließen ohne Speichern*
+![Startbildschirm nach einem Absturz](img/backup.jpg)
+*Startbildschirm nach einem Absturz*
 
 **1** Die Sicherung mit Projektname und Zeitpunkt · **2** Wiederherstellen öffnet den Stand – er gilt weiter als ungespeichert, bis du speicherst · **3** Verwerfen löscht die Sicherung
 
@@ -576,7 +576,7 @@ Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**
 3. Mit **Strg+S** als `.boardlab` speichern. Der Punkt verschwindet, die Sicherung wird gelöscht.
 
 - Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt Claude ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst. Von Projekten, an denen nur Claude gearbeitet hat, bleiben die fünf jüngsten; fällt eines weg, sagt BoardLab es. An alles kommst du auch bei offenem Projekt: **Ablage** oben neben „Öffnen“ oder mit **Strg+K**. Dort steht auch **Projekt schließen**. Lässt sich ein nicht gespeichertes Projekt nicht beiseitelegen, ersetzt Claude es nicht.
-- Öffnest du etwas Neues, während Änderungen noch nicht gespeichert sind, fragt BoardLab: speichern, nicht speichern oder abbrechen. Auch bei **Nicht speichern** liegt der Stand danach in der Ablage; die zehn jüngsten davon bleiben.
+- Öffnest du etwas Neues oder schließt du BoardLab, während Änderungen noch nicht gespeichert sind, fragt es: speichern, nicht speichern oder abbrechen. Läuft gerade noch ein Speichern, wartet BoardLab darauf. Auch bei **Nicht speichern** liegt der Stand danach in der Ablage; die zehn jüngsten davon bleiben.
 - Du kannst BoardLab mehrfach öffnen: Jedes Fenster hat seine **eigene** Sicherung. Schließt oder stürzt eines ab, findet der nächste Start seinen Stand.
 - Stürzt die Oberfläche ab, fragt BoardLab: **Oberfläche neu starten** lädt das Fenster neu, danach steht die Sicherung auf dem Startbildschirm. Von selbst startet nichts neu.
 - Die Sicherung ersetzt das Speichern nicht – sie fängt nur den Unfall ab. Rückgängig-Schritte stehen nach dem Wiederherstellen nicht mehr zur Verfügung.
