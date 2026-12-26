@@ -45,6 +45,7 @@ const SAY: Record<string, (string | null)[]> = {
   'anzeige.uhrzeit': ['Uhr mit NTP', 'Uhr mit DS3231'],
   'anzeige.weckton': ['Wecker mit Summer', 'Wecker nur mit Licht'],
   'sensor.fuehler': ['Sensor für Luftfeuchte', 'Sensor am langen Kabel', 'I2C-Sensor'],
+  'sensor.platz': ['Temperatursensor über I2C fest auf der Platine', 'Temperatursensor über I2C als Modul'],
   'sensor.intervall': ['Sensor misst jede Minute', 'Sensor sendet alle 15 Minuten', 'Sensor sendet stündlich'],
   'sensor.zelle': ['Sensor mit 18650', 'Sensor mit flachem LiPo'],
   'sensor.laden': ['Sensor, über USB laden', 'Sensor mit Wechselakku'],

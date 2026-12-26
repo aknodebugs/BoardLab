@@ -9,6 +9,7 @@ import { GND_RE } from '../netNames'
 import { controllerById } from './controllers'
 import { isConnector as isPlug } from './place'
 import { countOrder } from './countOrder'
+import { PIXEL_KEY, stripOuts, withoutStripOuts } from './pixels'
 import { motorsNamed, rotorsOf } from './esc'
 import { IO_IDS, IO_NAMES, IO_NET, ioCount, withoutIo, type IoId } from './io'
 import type { Requirements } from './requirements'
@@ -52,7 +53,7 @@ function graph(b: Board) {
   return { name, at, parts, nets, reach }
 }
 
-export interface Built { /** Relais auf der Platine, deren Kontakte frei von Versorgung und Masse an Klemmen liegen */ relay: number; safeoff: boolean; load: number; high: number; motor: number; /** Stecker für fertige Regler, deren Signal vom Controller kommt */ esc: number; input: number; button: number; led: number; can: boolean; rs485: boolean; i2c: boolean; usbserial: boolean; rails: number[]; blind: { net: string; ref: string }[] }
+export interface Built { /** Relais auf der Platine, deren Kontakte frei von Versorgung und Masse an Klemmen liegen */ relay: number; safeoff: boolean; load: number; high: number; motor: number; /** Stecker für fertige Regler, deren Signal vom Controller kommt */ esc: number; input: number; button: number; led: number; /** Datenausgänge für LED-Streifen: Klemme, deren Datenleitung beim Controller ankommt */ pixel: number; can: boolean; rs485: boolean; i2c: boolean; usbserial: boolean; rails: number[]; blind: { net: string; ref: string }[] }
 /** Was wirklich gebaut ist. Ohne Controller genügt es, wenn die Steuerung an einem Stecker ankommt. */
 export function builtFacts(b: Board): Built {
   const g = graph(b), hasMcu = g.parts.some(f => MCU.test(id(f)))
@@ -96,7 +97,7 @@ export function builtFacts(b: Board): Built {
     return false
   }
   const relayPull = (f: Footprint) => g.nets(f).some(n => !isSupply(g.name(n)) && !g.at.get(n)!.some(isConnector) && pulled(n))
-  return { relay: relays.filter(free).length, safeoff: switched.every(pulled) && relays.every(relayPull), load: switched.length + relays.length, high: high.length, motor: motors.size, esc: con.filter(n => /^ESC\d+$/.test(g.name(n)) && g.reach(n, ctl)).length, input: opto.length, button, led, can: bus(/HVD23\d|TJA10|MCP25|ISO105|CAN/i, /CANH$/i, /CANL$/i), rs485: bus(/SP34|SP33|MAX\d*48|MAX3\d{3}|THVD|ADM2|SN65HVD[017]/i, /RS485_A$/i, /RS485_B$/i), i2c: line(/SDA/i) && line(/SCL/i), usbserial: pico || dataAt(/USB.*(?:DP|D\+)$/i) && dataAt(/USB.*(?:DM|DN|D-)$/i) && talks, rails, blind }
+  return { relay: relays.filter(free).length, safeoff: switched.every(pulled) && relays.every(relayPull), load: switched.length + relays.length, high: high.length, motor: motors.size, esc: con.filter(n => /^ESC\d+$/.test(g.name(n)) && g.reach(n, ctl)).length, input: opto.length, button, led, pixel: con.filter(n => /LED_DATA|PIX/i.test(g.name(n)) && g.reach(n, ctl)).length, can: bus(/HVD23\d|TJA10|MCP25|ISO105|CAN/i, /CANH$/i, /CANL$/i), rs485: bus(/SP34|SP33|MAX\d*48|MAX3\d{3}|THVD|ADM2|SN65HVD[017]/i, /RS485_A$/i, /RS485_B$/i), i2c: line(/SDA/i) && line(/SCL/i), usbserial: pico || dataAt(/USB.*(?:DP|D\+)$/i) && dataAt(/USB.*(?:DM|DN|D-)$/i) && talks, rails, blind }
 }
 
 // ---------- Forderungen ----------
@@ -115,6 +116,8 @@ const UNIT = /^(?:-?(?:v|volt|a|ampere|amp|ma|mah|w|watt|mm|cm|m|meter|metern|lf
 /** Anzahlen aus dem Wortlaut, unabhängig vom Parser gelesen: je Art die größte genannte Zahl. „je 2 A" und Spannungen zählen nicht. */
 export function countsInText(text: string): Want[] {
   const out = new Map<WantKey, Want>()
+  // „WS2812B, 2 Ausgänge": Das sind Datenausgänge, keine geschalteten
+  if (new RegExp(PIXEL_KEY, 'i').test(text)) { const s = stripOuts(countOrder(text)); if (s) { out.set('pixel', { key: 'pixel', n: s.n, quote: countOrder(text).slice(...s.at[0]).trim() }); text = withoutStripOuts(countOrder(text)) } }
   // Satzteile einzeln; Komma in „1,5" trennt nicht
   for (const part of withoutIo(countOrder(text)).split(/[;:.!?()]\s|,(?!\d)|\n/)) {
     const t = part.split(/\s+/).map(x => x.replace(/^[„"'(]+|[.,"“”')]+$/g, '')).filter(Boolean)
@@ -147,12 +150,12 @@ export function countsInText(text: string): Want[] {
 /** Zahl im Wortlaut, die größer ist als alles Geplante und keine Einheit trägt: wohl eine Anzahl, die niemand gelesen hat („5 Lichtschranken") */
 export function strayCount(text: string, r: Requirements): { n: number; quote: string } | undefined {
   const f = new Set(r.features), x = new Set(r.extras ?? []), c = r.counts
-  const max = Math.max(1, f.has('load') ? c.load : 0, f.has('motor') ? c.motor : 0, f.has('led') ? c.led : 0, x.has('button') ? c.button ?? 1 : 0, x.has('inputs') ? c.input ?? 0 : 0, ...IO_IDS.map(id => ioCount(r, id)))
+  const max = Math.max(1, f.has('load') ? c.load : 0, f.has('motor') ? c.motor : 0, f.has('led') ? c.led : 0, x.has('button') ? c.button ?? 1 : 0, x.has('inputs') ? c.input ?? 0 : 0, x.has('pixel') ? c.strip ?? 1 : 0, ...IO_IDS.map(id => ioCount(r, id)))
   if (r.missing?.length) return undefined
   const t = countOrder(text).split(/\s+/).map(w => w.replace(/^[„"'(]+|[.,;:!?"“”')]+$/g, ''))
   for (let i = 0; i < t.length; i++) {
     const n = WORDS[t[i].toLowerCase()] ?? (/^\d{1,2}x?$/.test(t[i]) ? parseInt(t[i], 10) : NaN), next = (t[i + 1] ?? '').toLowerCase(), prev = (t[i - 1] ?? '').toLowerCase()
-    if (!(n > max && n <= 32) || n === c.pixel || n === r.esc || n === r.qty || n === r.board.layers || n === r.board.holes?.n) continue
+    if (!(n > max && n <= 32) || n === c.pixel || n * (c.strip ?? 1) === c.pixel || n === r.esc || n === r.qty || n === r.board.layers || n === r.board.holes?.n) continue
     if (UNIT.test(next) || !/^[a-zäöüß]/.test(next) || STOP.test(next)) continue
     // Maße, Zeiten, Versionen, Zellen, Adern und Typnummern sind keine Anzahl von Bauteilen
     if (/^(?:mal|pol|adr|adern?|bit|zell|phas|lagig|jahr|monat|woche|tag|stund|minut|sekund|prozent|euro|€|platinen|boards|stufen|polig|leiter|draht|personen|zimmer|etagen|zoll|grad|fach|port|kbit|mbit|baud|jahre|uhr|bohr|löch|loch|schraub|prüf|testpunkt|leds?\b)/.test(next) || /^(?:version|v|bis|typ|raspberry|pico|usb|esp|modell|nr|nummer|-|–|x|×)$/.test(prev)) continue
@@ -164,6 +167,7 @@ export function strayCount(text: string, r: Requirements): { n: number; quote: s
 export function settledBy(fields: Iterable<string>): Set<WantKey> {
   const out = new Set<WantKey>()
   for (const k of fields) {
+    if (k === 'counts.strip' || /^exit\.fehlt.*Streifen/.test(k)) out.add('pixel')
     if (k === 'aendern' || k === 'anzahl') for (const x of ['load', 'motor', 'esc', 'led', 'button', 'input'] as const) out.add(x)
     else if (/^counts\./.test(k)) out.add(k.slice(7) as WantKey)
     else if (/^(?:relais\.(?:aufgabe|last)|exit\.last)/.test(k)) out.add('load')
@@ -187,7 +191,8 @@ export function wantsOf(r: Requirements, fromText: Want[] = [], fromAnswers: Wan
   if (x.has('inputs')) add({ key: 'input', n: r.counts.input ?? 4 })
   for (const [k, w] of [['can', 'can'], ['rs485', 'rs485'], ['i2c', 'i2c'], ['usb-serial', 'usbserial']] as const) if (f.has(k)) add({ key: w })
   if (f.has('lipo') || r.power.source === 'battery') add({ key: 'charger' })
-  for (const k of ['pixel', 'env', 'imu', 'oled', 'sd'] as const) if (x.has(k)) add({ key: k })
+  if (x.has('pixel')) add({ key: 'pixel', ...((r.counts.strip ?? 1) > 1 ? { n: r.counts.strip } : {}) })
+  for (const k of ['env', 'imu', 'oled', 'sd'] as const) if (x.has(k)) add({ key: k })
   if (!c) for (const v of r.rails) if (v === 5 || !f.has('usb-serial') && v === 3.3) add({ key: 'rail', rail: v })
   if (r.railCurrent && !c) add({ key: 'railAmps', v: r.railCurrent, rail: r.rails.includes(5) ? 5 : 3.3 })
   if (f.has('load') && r.relayAmps !== undefined) add({ key: 'relay', n: r.counts.load, v: r.relayAmps })
@@ -250,7 +255,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'radio': if (!has(/ESP32|ESP-?12|Pico_?W/i)) no('Funk gewünscht, der Controller hat keinen'); break
       case 'usbin': if (!has(/RaspberryPi_Pico/i) && !g.parts.some(f => isConnector(f) && /USB/i.test(id(f)) && g.nets(f).some(n => /^VBUS/i.test(g.name(n))))) no('USB-Versorgung gewünscht, keine USB-Buchse mit VBUS'); break
       case 'charger': if (!has(/BQ24|MCP738|TP405/i)) no('Akkubetrieb gewünscht, aber kein Laderegler auf der Platine'); break
-      case 'pixel': if (!g.parts.some(f => isConnector(f) && g.nets(f).some(n => /LED_DATA|PIX/i.test(g.name(n))))) no('Anschluss für adressierbare LEDs fehlt'); break
+      case 'pixel': { const n = w.n ?? 1; if (got.pixel < n) no(n === 1 ? 'Anschluss für adressierbare LEDs fehlt' : `${n} Datenausgänge für LED-Streifen gewünscht${said(w)}, ${got.pixel} gebaut`, n - got.pixel); break }
       case 'env': if (!has(/BM[EP]\d|SHT\d/i)) no('Klimasensor fehlt'); break
       case 'imu': if (!has(/LSM6|MPU|ICM|QMI/i)) no('Lagesensor fehlt'); break
       case 'oled': if (!g.parts.some(f => isConnector(f) && [/SDA/i, /SCL/i].every(x => g.nets(f).some(n => x.test(g.name(n)))))) no('Anschluss für die Anzeige fehlt'); break

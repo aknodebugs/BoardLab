@@ -292,8 +292,8 @@ export interface FullCoverage extends Coverage {
 }
 export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: string[] = [], answers: ReadonlyMap<string, string> = new Map(), board?: Board, /** Wunschmaß behalten, aber die Bauteile passen nicht: Begründung */ tight = '', /** Felder in answers, die BoardLab angenommen hat, ohne zu fragen */ guess: readonly string[] = []): FullCoverage {
   const base = coverage(req, plan.blocks.map(b => b.block.id), dropped), items = wishItems(req.summary, req, plan, answers, board)
-  const done = [...base.done], open = [...base.open], assumed: string[] = []
-  const hand: { what: string; how: string }[] = base.open.map(o => { const what = o.replace(/\s*\(.*$/, ''); return { what, how: /^Mikrocontroller/.test(what) ? 'Mit new_project beginnen und den Controller aus der vollen Bibliothek mit schematic_apply setzen (Beschaltung nach Datenblatt).' : /^Sensor/.test(what) ? 'place_block "i2c" für ein Fühlermodul oder suggest_design mit pick ["i2c"].' : handFor(what) } })
+  const done = [...base.done], open = [...base.open], assumed: string[] = [...base.assumed ?? []]
+  const hand: { what: string; how: string }[] = base.open.map(o => { const what = o.replace(/\s*\(.*$/, ''); return { what, how: /^Mikrocontroller/.test(what) ? 'Mit new_project beginnen und den Controller aus der vollen Bibliothek mit schematic_apply setzen (Beschaltung nach Datenblatt).' : /^Sensor/.test(what) ? 'Klimasensor BME280 auf der Platine: requirements extras env. Oder place_block "i2c" für ein Fühlermodul.' : handFor(what) } })
   for (const i of items) {
     if (i.word || i.place || i.kept) continue
     const line = i.why ? `${i.what} (${i.why})` : i.what

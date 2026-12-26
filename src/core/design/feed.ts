@@ -2,8 +2,9 @@
 // Rang: requirements und Antworten des Nutzers vor der Liste, die Liste vor dem, was der Stichwort-Parser nur vermutet hat.
 // Steht im Satz ausdrücklich etwas anderes als in der Liste, wird gefragt und nichts still ersetzt.
 import { controllerById } from './controllers'
-import type { Fn, FnKind } from './functions'
+import { stripsOf, type Fn, type FnKind } from './functions'
 import { inText, near, ntcIn } from './fnValues'
+import { STRIP_MAX } from './pixels'
 import type { Assumption, DesignQuestion } from './questions'
 import { applyAnswerEx, BUTTON_MAX, EXTRAS, INPUT_MAX, normalizeRequirements, type Extra, type Feature, type Requirements } from './requirements'
 
@@ -88,7 +89,8 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
   if (strips.length) {
     extra('pixel')
     // eine kleine Zahl meint Streifen, eine große die LEDs
-    const n = strips.reduce((s, f) => s + (f.count ?? 0), 0)
+    const n = strips.reduce((s, f) => s + (f.count && f.count >= 8 ? f.count : 0), 0), outs = strips.reduce((s, f) => s + stripsOf(f), 0)
+    if (outs > 1 || k.has('counts.strip') && strips.some(f => f.count && f.count < 8)) take('counts.strip', 'Ausgänge für LED-Streifen', '', r.counts.strip, Math.min(outs, STRIP_MAX), k.has('counts.strip'), v => { r.counts.strip = v })
     if (n >= 8 && !r.counts.pixel) { r.counts.pixel = n; k.add('counts.pixel') }
     const a = top(strips, 'amps'); if (a && r.pixelCurrent === undefined && !decided.has('pixelCurrent') && !(r.counts.pixel! > 0)) { r.pixelCurrent = a; k.add('pixelCurrent') }
   }

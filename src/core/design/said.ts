@@ -36,6 +36,7 @@ export const SAID: Record<string, P[]> = {
   'anzeige.uhrzeit': [/\bntp\b|(?:zeit|uhr)\w*[^.;,]{0,25}(?:wlan|internet)/, /\brtc\b|ds3231|uhrenmodul\w*|echtzeituhr\w*|ohne (?:wlan|internet)/],
   'anzeige.weckton': [/summer\b|buzzer\w*|piep\w*|weckton\w*|alarmton\w*/, /lichtwecker\w*|nur (?:mit |per )?licht/],
   'sensor.fuehler': [/luftfeucht\w*|luftdruck\w*/, /(?:am|mit) (?:\w+ )?kabel|wassertemperatur\w*|vorlauf\w*/, /i[2²]c-?\s?(?:fühler|sensor)\w*|qwiic/],
+  'sensor.platz': [/(?:sensor|fühler)\w*[^.;,]{0,20}auf (?:der|die) platine/, /(?:sensor|fühler)\w*[^.;,]{0,25}(?:als modul|anstecken|ansteckbar)/],
   'sensor.intervall': [/jede minute|minütlich/, /alle (?:5|10|15|20|30) min\w*/, /stündlich|jede stunde|einmal (?:pro|die|in der) stunde/],
   'sensor.zelle': [/18650\w*/, /flache\w* (?:lipo|akku)\w*/],
   'sensor.laden': [/(?:über|per|mit) usb(?:-c)?[^.;,]{0,12}(?:laden|geladen|aufladbar)|(?:laden|geladen|aufladbar)[^.;,]{0,12}(?:über|per|mit) usb|aufladbar\w*/, /akku\w*[^.;,]{0,12}(?:getauscht|tauschen|wechseln)|wechselakku\w*/],

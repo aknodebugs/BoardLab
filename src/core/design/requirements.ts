@@ -4,7 +4,7 @@
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
 import { ntcIn } from './fnValues'
-import { pixelByVolts, stripIn } from './pixels'
+import { PIXEL_KEY, pixelByVolts, STRIP_MAX, stripIn, stripOuts, withoutStripOuts } from './pixels'
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
 import { DRV8871, driverTemp, motorDriver, motorRunAmps } from './modules'
@@ -42,7 +42,7 @@ export interface Requirements {
   mcuWish?: string
   features: Feature[]
   /** wie viele; input = Optokoppler-Eingänge, button = Taster (nur mit den Ergänzungen „inputs" bzw. „button") */
-  counts: { led: number; load: number; motor: number; input?: number; button?: number; /** LEDs am adressierbaren Streifen */ pixel?: number } & Partial<Record<Exclude<IoId, 'estop'>, number>>
+  counts: { led: number; load: number; motor: number; input?: number; button?: number; /** LEDs an allen adressierbaren Streifen zusammen */ pixel?: number; /** Datenausgänge für adressierbare Streifen, fehlt = einer */ strip?: number } & Partial<Record<Exclude<IoId, 'estop'>, number>>
   loadCurrent?: number               // A je Lastausgang
   /** gewünschter Strom je Lastausgang, den kein Baustein schafft und der mit Zustimmung gesenkt wurde (A) */
   loadCurrentWish?: number
@@ -89,7 +89,9 @@ export interface Requirements {
   /** genannter Fühler an den NTC-Eingängen: Widerstand bei 25 °C (Ohm) und B-Wert (K) */
   ntcOhm?: number
   ntcBeta?: number
-  /** Strom des adressierbaren LED-Streifens bei 5 V (A), wenn der Auftrag ihn nennt */
+  /** Der Fühler kommt als Modul an den I²C-Stecker: so gewünscht oder so geantwortet, kein Ersatz für einen Sensor auf der Platine */
+  sensorPlug?: true
+  /** Strom aller adressierbaren LED-Streifen zusammen bei 5 V (A), wenn der Auftrag ihn nennt */
   pixelCurrent?: number
   board: { w?: number; h?: number; layers?: 2 | 4; /** Befestigungslöcher; n = 0: ausdrücklich keine */ holes?: HoleWish; /** Platine ist der Rahmen einer Drohne: Durchmesser der Motoren in mm */ frame?: { motor: number; /** nicht vom Nutzer genannt */ guessed?: boolean } }
   qty: number                        // Stückzahl für Preis
@@ -189,7 +191,8 @@ function normalize(r: Requirements): Requirements {
   if (x.has('inputs')) counts.input = clamp(Math.round(counts.input || 4), 1, INPUT_MAX); else delete counts.input
   // Sensoren und Anzeige hängen am I²C-Bus, adressierbare LEDs an 5 V
   if (x.has('env') || x.has('imu') || x.has('oled') || x.has('isense')) f.add('i2c')
-  if (x.has('pixel')) rails.add(5); else delete counts.pixel
+  if (x.has('pixel')) rails.add(5); else { delete counts.pixel; delete counts.strip }
+  if (counts.strip !== undefined) { counts.strip = clamp(Math.round(counts.strip), 1, STRIP_MAX); if (counts.strip === 1) delete counts.strip }
   for (const id of IO_IDS) if (id !== 'estop') { if (x.has(id)) counts[id] = ioCount({ extras: [id], counts }, id); else delete counts[id] }
   if (x.has('button')) counts.button = clamp(Math.round(counts.button || 1), 1, BUTTON_MAX); else delete counts.button
   if (mcu !== NO_MCU || ['can', 'rs485', 'i2c'].some(k => f.has(k as Feature)) || ['vsense', 'pwrled', 'button', 'signal', 'inputs', 'sd', 'rfid', ...IO_IDS].some(k => x.has(k as Extra))) rails.add(3.3)
@@ -203,6 +206,7 @@ function normalize(r: Requirements): Requirements {
   if (!out.pwm) delete out.pwm
   if (!f.has('motor') || !(out.motorCurrent! > 0)) delete out.motorCurrent
   if (!f.has('motor')) delete out.motorDrive
+  if (!f.has('i2c') || x.has('env')) delete out.sensorPlug
   if (!out.motorCurrent) { delete out.motorRun; delete out.motorPeak }
   return out
 }
@@ -497,9 +501,15 @@ const MISSING: [string, string][] = [
 ]
 /** Stichworte, die inzwischen ein Baustein abdeckt: Ergänzung, Muster, Name für Meldungen */
 const SD_KEY = '\\b(?:micro[- ]?)?sd[- ]?(?:karten?|cards?|slot|kartenslot|kartenleser|kartenhalter)\\b|\\bmicro[- ]?sd\\b|\\bsdcard\\b|\\btf[- ]?(?:karten?|cards?)\\b|speicherkarte\\w*'
-const PIXEL_KEY = 'ws28\\d\\d\\w*|sk68\\d\\d\\w*|neopixel\\w*|adressierbare\\w*[- ](?:rgbw?[- ])?leds?|digitale\\w*\\s+led[- ]?streifen'
 const OLED_KEY = '\\boled\\w*(?:-?display)?|\\bssd1306\\b'
 const ENV_KEY = 'wetterstation\\w*|\\bbme[- ]?280\\b|klimasensor\\w*|(?:temperatur|feuchte|luftdruck)-?sensor\\w*\\s+auf\\s+der\\s+platine'
+/** Fühler, die nicht auf der Platine sitzen oder kein BME280 sind */
+const OTHER_PROBE = /\bntc\b|thermistor|heißleiter|\bds18|\bdht|\bsht\d|\baht\d|\bpt-?1000?\b|thermoelement|boden-?feucht|holzfeucht|i2c|i²c|qwiic|kabel|abgesetzt|extern|außenfühler|\bmodul/
+/** Luftfeuchte oder Raumklima messen: Das kann nur der Klimasensor. Temperatur allein kann auch Wasser oder ein Heizbett meinen und wird gefragt */
+function wantsClimate(t: string): boolean {
+  return !OTHER_PROBE.test(t) && present(t, '(?<![a-zäöüß-])(?:(?:luft|raum)-?)?(?:feuchte|feuchtigkeit)(?:s?-?(?:mess|sensor|fühler|überwach)\\w*)?(?![a-zäöüß])|(?:raum|innen)-?klima\\w*|luftdruck\\w*')
+    && /mess|misst|\bmiss|erfass|überwach|auslesen|protokoll|logg|anzeig|sensor|fühler|regel/.test(t)
+}
 const IMU_KEY = '\\bimu\\b|lagesensor\\w*|gyro\\w*|beschleunigungssensor\\w*|accelerometer\\w*|\\bmpu-?\\d{4}\\b|\\blsm6\\w*|(?:6|sechs)[- ]?achs\\w*'
 const ISENSE_KEY = 'strommess\\w*|stromaufnahme\\w*\\s+(?:messen|erfassen)|(?:strom-?)?verbrauch\\s+[^.;,]{0,50}\\bmessen|strom\\s+(?:\\w+\\s+){0,2}messen|(?:wie\\s?viel|welchen)\\s+strom\\b[^.;,]{0,50}\\b(?:zieht|braucht|verbraucht)|\\bina2[12]\\d\\b'
 const RFID_KEY = '\\brfid\\b|\\bnfc\\b|\\brc522\\b|\\bpn532\\b|rfid-?(?:leser|modul|karte)\\w*'
@@ -558,6 +568,11 @@ export function sensorWishes(text: string): { bus: boolean; input: boolean } {
   }
   return out
 }
+/** Der Auftrag verlangt selbst nur einen Anschluss oder einen Fühler außerhalb der Platine: „Stecker für Sensoren", „Sensor am Kabel", „Qwiic" */
+export const plugAsked = (text: string): boolean => /qwiic|stemma|(?:sensor|fühler|i[2²]c)[\wäöüß]*[\s-]*(?:stecker|anschluss|anschlüsse|buchse|schnittstelle|klemme|stiftleiste|port)|(?:stecker|anschluss|anschlüsse|buchse|schnittstelle|klemme|stiftleiste)\w*\s+(?:für|zu)\s+[^.;,]{0,40}(?:sensor|fühler|modul|thermometer)|(?:sensor|fühler|\bbm[ep]\d{3}|\bsht\d\d)[\wäöüß]*[^.;,]{0,30}(?:extern|abgesetzt|am\s+(?:\w+\s+)?kabel|modul|ansteck|anschließ|am\s+\S*stecker)|(?:externe|abgesetzte|angesteckte)\w*\s+(?:\S+\s+)?\S*(?:sensor|fühler)/i.test(text)
+/** Messfühler für das, was der BME280 kann, ohne genannten anderen Typ */
+export const climateProbe = (text: string): boolean => /temperatur|thermometer|feucht|hygrometer|luftdruck|barometer|klima|wetter|\bbm[ep]\d{3}/i.test(text) && !/\bsht\d\d|\baht\d|\bntc\b|thermistor|\bpt-?1000?\b|thermoelement|boden-?feucht|wasser-?temperatur|infrarot|\bmlx/i.test(text)
+export const PLUG_ONLY = 'Sensor als Modul am I²C-Anschluss (auf der Platine ist nur der Anschluss, der Sensor fehlt dort)'
 /** Stichwort eines „fehlt im Baukasten"-Satzes: der Teil vor dem Doppelpunkt („SD-Karte"), ohne Klammerzusatz. */
 export const missingLabel = (m: string): string => (m.split(':')[0] ?? m).replace(/\s*\(.*$/, '').trim().slice(0, 60) || m.slice(0, 60)
 
@@ -724,7 +739,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // „Lauflicht", „Blinklicht" sind Anzeigen aus LEDs, keine geschaltete Last („Licht schalten", „Rücklicht" bleiben Lasten)
   // „Tageslicht", „Pflicht", „geschützt", „die LEDs sollen leuchten" sind ebenfalls keine Last
   // Ein adressierbarer Streifen hängt an der Datenleitung, nicht an einem Schalter
-  const pixels = present(t, PIXEL_KEY) || pixelByVolts(t), strip = (s: string) => pixels ? s.replace(/(?:led[- ]?)?(?:streifen|strips?|bänder|band)\b/g, m => ' '.repeat(m.length)) : s
+  const pixels = present(t, PIXEL_KEY) || pixelByVolts(t), strip = (s: string) => pixels ? withoutStripOuts(s).replace(/(?<!\d\s+)(?<![a-zäöüß])[a-zäöüß-]+(?:licht|leuchte|lampe)(?=\s+(?:mit|aus)\s)|(?:led[- ]?)?(?:streifen|strips?|bänder|band)\b/g, m => ' '.repeat(m.length)) : s
   const noShow = (s: string) => strip(s).replace(new RegExp(SHOW_LIGHT, 'g'), m => ' '.repeat(m.length)).replace(NOT_A_LOAD, m => ' '.repeat(m.length))
   const tl = noShow(sideless(t)), tcl = noShow(sideless(tc))
   // „Lichtsteuerung", „Beleuchtung" sind Lasten, zählen aber nicht als eigene Art neben den genannten Lampen
@@ -754,10 +769,12 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     const generic = (k: string) => /^(?:lastausg|lastschalter|last(?:en)?$|loads?$)/.test(k)
     // Eine Last, zwei Namen („Werkstattlampe: LED-Streifen", „Lüftersteuerung … Lüfter", „Lampe … mit Relais") ist ein Ausgang. Eigene Art ist
     // nur, was angereiht dasteht („und", „dazu", Komma) und nicht schon da war; ein Relais schaltet die genannte Last.
-    const kindHits = [...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !(coilOf && ownCoil(m)) && !generic(m[0])), seenKinds = new Set<string>(), others = kindHits.some(m => !/relais|relay|schütz/.test(m[0]))
+    /** Eigener Posten einer Aufzählung: „Lüfter, Relais, Türkontakt" – nur das Wort selbst zwischen Komma, „und" oder Satzende */
+    const alone = (m: RegExpMatchArray) => /(?:[,;:]|(?:^|\s)(?:und|sowie|plus|dazu))\s*(?:ein\w*\s+)?$/.test(tl.slice(0, m.index!)) && /^\s*(?:$|[,;.]|(?:und|sowie|plus)(?![a-zäöüß]))/.test(tl.slice(m.index! + m[0].length))
+    const kindHits = [...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !(coilOf && ownCoil(m)) && !generic(m[0])), seenKinds = new Set<string>(), others = kindHits.some(m => !/relais|relay|schütz/.test(m[0])), items = kindHits.some(m => !/relais|relay|schütz|steuer|regel/.test(m[0]))
     for (const m of kindHits) {
       const linked = /(?:^|[^\wäöüß])(?:und|sowie|and|plus|dazu|außerdem|noch|auch|sowohl|als)\s+[^,;.:]{0,28}$|[,+&]\s*[^,;.:]{0,28}$/.test(tl.slice(Math.max(0, m.index! - 40), m.index))
-      if (!seenKinds.size || linked && !(others && /relais|relay/.test(m[0]) && !/(?:und|sowie|plus|dazu)\s+(?:ein\w*\s+)?$/.test(tl.slice(Math.max(0, m.index! - 14), m.index)))) if (![...seenKinds].some(s => s.includes(m[0]) || m[0].includes(s))) seenKinds.add(m[0])
+      if (!seenKinds.size || linked && !(others && /relais|relay/.test(m[0]) && !/(?:und|sowie|plus|dazu)\s+(?:ein\w*\s+)?$/.test(tl.slice(Math.max(0, m.index! - 14), m.index)) && !(items && alone(m)))) if (![...seenKinds].some(s => s.includes(m[0]) || m[0].includes(s))) seenKinds.add(m[0])
     }
     const kinds = seenKinds.size || kindSet.size
     // „für die Heizung mit einem Relais": Das Relais schaltet die Heizung, das ist ein Ausgang
@@ -769,16 +786,17 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     const span = /(?:relais|relays|ausgäng\w*|kanäle|outputs|channels)\s+1\s*(?:bis|-|–|to)\s*(\d{1,2})(?![\d.,]|\s*(?:v|a|ma|w)(?![a-zäöüß]))/.exec(tl)
     if (!n && span) { r.counts.load = Number(span[1]); known.add('counts.load') }
     const extra = hits.length ? [...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !generic(m[0]) && !(coilOf && ownCoil(m)) && !/(?:^|\s)für\s+(?:(?:den|die|das|ein|eine|einen)\s+)?$/.test(tl.slice(Math.max(0, m.index! - 12), m.index)) && !hits.some(h => m.index! < h.end && m.index! + m[0].length > h.at)
-      && (/(?:^|[^\wäöüß])(?:und|sowie|and|plus)\s+$/.test(tl.slice(Math.max(0, m.index! - 8), m.index)) && hits.some(h => h.end <= m.index! && m.index! - h.end < 16) || hits.some(h => h.at >= m.index! && /^[a-zäöüß]*\s+(?:und|sowie|and|plus)\s+$/.test(tl.slice(m.index! + m[0].length, h.at))))) : []
+      && (/(?:^|[^\wäöüß])(?:und|sowie|and|plus)\s+$/.test(tl.slice(Math.max(0, m.index! - 8), m.index)) && hits.some(h => h.end <= m.index! && m.index! - h.end < 16) || hits.some(h => h.at >= m.index! && /^[a-zäöüß]*\s+(?:und|sowie|and|plus)\s+$/.test(tl.slice(m.index! + m[0].length, h.at)))
+        || /relais|relay/.test(m[0]) && alone(m) && hits.every(h => !/relais|relay/.test(h.key)))) : []
     if (extra.length) { r.counts.load += extra.length; known.delete('counts.load') }
     if (extra.length || how.unsure || (!n && new RegExp(SOME + LOAD_KEY).test(tcl))) { known.delete('counts.load'); known.add('ask:counts.load') }
     // Relaisspulen ziehen typisch 30–150 mA: dann ist die Stromfrage überflüssig
     if (relayOnly) { r.loadCurrent = 0.2; known.add('loadCurrent') }
   }
   // Status-LEDs: ohne LED-Streifen und ohne Betriebs-LED (die ist die Ergänzung pwrled, keine Status-LED am GPIO)
-  const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|lampen?|leuchten?|spots?|birnen?|kan[aä]l\w*|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*)/g, '').replace(PWRLED_RE, ' ')
+  const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|lampen?|leuchten?|spots?|birnen?|kan[aä]l\w*|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*|controller\w*|(?:an)?steuer\w*|regler\w*|platine\w*|projekt\w*)/g, '').replace(PWRLED_RE, ' ')
   // „WS2812 mit 30 LEDs": Das sind die LEDs des Streifens, keine Status-LEDs
-  const pixLess = (s: string) => pixels ? s.replace(/\d+\s*(?:x\s*)?(?:rgbw?[- ]?)?leds?(?![a-zäöüß])/, m => ' '.repeat(m.length)) : s
+  const pixLess = (s: string) => pixels ? withoutStripOuts(s).replace(/\d+\s*(?:x\s*)?(?:rgbw?[- ]?)?leds?(?![a-zäöüß])/, m => ' '.repeat(m.length)) : s
   const leds = pixLess(noLed(t)), ledsC = pixLess(noLed(tc))
   // Lauflicht/Blinklicht ohne das Wort „LED": trotzdem ein LED-Wunsch – die Anzahl steht dann nicht fest und wird nachgefragt
   const show = present(t, SHOW_LIGHT)
@@ -1033,7 +1051,9 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   }
   // einzelne Meldekontakte („Schwimmerschalter", „Reedkontakt an der Tür"): je ein trockener Eingang
   const DRY = 'schwimmer(?:schalter)?s?\\b|reed\\w*|magnetkontakt\\w*|(?:tür|fenster)kontakt\\w*'
-  if (present(t, DRY)) { const n = countBefore(tc, DRY) || 1; r.counts.input = Math.min(INPUT_MAX, (x.has('inputs') && !/eingäng/.test(t) ? r.counts.input ?? 0 : 0) + n); if (/eingäng/.test(t) && x.has('inputs')) r.counts.input = Math.max(r.counts.input, countBefore(tci, IN_KEY) || 1); x.add('inputs'); r.inputKind ??= 'dry'; known.add('counts.input'); known.add('inputKind') }
+  // „Türkontakt, Fensterkontakt und 2 Endschalter": verschiedene, aneinandergereihte Kontakte zählen einzeln
+  const dryItems = [...tc.matchAll(new RegExp(DRY, 'g'))].filter((m, i, l) => !i || m[0] !== l[i - 1][0] && /^\s*(?:,|und|sowie|plus|&)[^.;,]{0,20}$/.test(tc.slice(l[i - 1].index! + l[i - 1][0].length, m.index!)))
+  if (present(t, DRY)) { const n = dryItems.reduce((s, m) => s + (countBefore(tc.slice(Math.max(0, m.index! - 24), m.index! + m[0].length), `${escRe(m[0])}(?![a-zäöüß])`) || 1), 0); r.counts.input = Math.min(INPUT_MAX, (x.has('inputs') && !/eingäng/.test(t) ? r.counts.input ?? 0 : 0) + n); if (/eingäng/.test(t) && x.has('inputs')) r.counts.input = Math.max(r.counts.input, countBefore(tci, IN_KEY) || 1); x.add('inputs'); r.inputKind ??= 'dry'; known.add('counts.input'); known.add('inputKind') }
   if (ign) { r.counts.input = Math.min(INPUT_MAX, (x.has('inputs') ? r.counts.input ?? 1 : 0) + 1); x.add('inputs'); r.inputKind ??= 'signal'; known.add('counts.input'); known.add('inputKind') }
   // Analogeingang, NTC, Lüfter, Drehgeber, Schrittmotor, Not-Aus (io.ts)
   for (const id of io.extras) x.add(id)
@@ -1051,13 +1071,21 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   if (x.has('sd') && !sdFits(r.mcu)) { x.delete('sd'); if (r.mcu !== NO_MCU) lack(`SD-Karte: Am ${controllerShort(r.mcu)} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`) }
   if (x.has('pixel')) {
     const m = /(?<![\wäöüß.,])(\d{1,4})\s*(?:x\s*|×\s*|stück\s*)?(?:adressierbare\w*\s+|digitale\w*\s+)?(?:rgbw?-?\s*)?(?:leds?\b|ws28\d\d|sk68\d\d|neopixel)/.exec(t) ?? /(?:ws28\d\d\w?|sk68\d\d\w?|neopixel\w*)[^,;.\d]{0,20}?(\d{1,4})\s*(?:stück|leds?\b|pixel)/.exec(t)
-    const strip = stripIn(t)
-    if (strip) { if (strip.total) { r.counts.pixel = Math.min(strip.total, 5000); known.add('counts.pixel') } else delete r.counts.pixel }
+    const strip = stripIn(t), outs = stripOuts(t)
+    if (outs) {
+      r.counts.strip = outs.n; known.add('counts.strip')
+      if (outs.n > STRIP_MAX) lack(countCapText(outs.n, 'LED-Streifen', STRIP_MAX))
+    }
+    if (outs?.total && !strip) { r.counts.pixel = Math.min(outs.total, 5000); known.add('counts.pixel') }
+    else if (outs?.per && !strip) { r.counts.pixel = Math.min(outs.per * outs.n, 5000); known.add('counts.pixel') }
+    else if (strip) { if (strip.total) { r.counts.pixel = Math.min(strip.total, 5000); known.add('counts.pixel') } else delete r.counts.pixel }
     else if (m && +m[1] > 0) { r.counts.pixel = Math.min(+m[1], 5000); known.add('counts.pixel') }
     // „WS2812B-Streifen, 5 A": Ein einzelner Strom ohne Last, Motor oder Netzteil davor ist der des Streifens
     const amps = f.has('load') || f.has('motor') || x.has('isense') ? [] : [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(m?)a(?:mp\w*)?(?![a-zäöüß])/g)].filter(m => !/(?:sicherung\w*|ladestrom|netzteil)[^,;.]{0,12}$/.test(t.slice(Math.max(0, m.index! - 24), m.index)) && !/^\s*-?\s*(?:netzteil|versorgung|sicherung)/.test(t.slice(m.index! + m[0].length)))
-    if (amps.length === 1) { r.pixelCurrent = r2(num(amps[0][1]) / (amps[0][2] ? 1000 : 1)); known.add('pixelCurrent') }
+    // „2 Streifen, je 3 A" sind zusammen 6 A
+    if (amps.length === 1) { const a = amps[0], each = outs && (AMP_PER_BEFORE.test(t.slice(Math.max(0, a.index! - 44), a.index)) || /^\s*(?:je|pro|per)\s/.test(t.slice(a.index! + a[0].length))) ? outs.n : 1; r.pixelCurrent = r2(num(a[1]) / (a[2] ? 1000 : 1) * each); known.add('pixelCurrent') }
   }
+  if (wantsClimate(t) && !x.has('ntc_in') && !x.has('ana_in')) x.add('env')
   // Propeller laufen nur in einer Richtung
   if (r.counts.motor && /drohne|\bdrone|copter|propeller/.test(t)) r.motorDrive = 'single'
   if (x.size) { r.extras = [...x]; known.add('extras') }
@@ -1564,7 +1592,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   const nMot = f.has('motor') ? Math.min(req.counts.motor, 4) : 0
   const x = new Set(req.extras ?? [])
   const gpio = (req.esc ?? 0) + req.counts.led + req.counts.load + (req.motorDrive === 'single' ? nMot : nMot > 0 ? ((req.motorCurrent ?? 0) > LIMITS.drv8833A ? 3 * nMot + 1 : 2 * nMot + 2) : 0) + (f.has('can') ? 2 : 0) + (f.has('rs485') ? 3 : 0) + (f.has('i2c') ? 2 : 0)
-    + (x.has('inputs') ? req.counts.input ?? 0 : 0) + (x.has('button') ? req.counts.button ?? 0 : 0) + (x.has('vsense') ? 1 : 0) + (x.has('signal') ? 1 : 0) + (x.has('imu') ? 1 : 0) + (x.has('sd') ? 4 : 0) + (x.has('rfid') ? 5 : 0) + (x.has('pixel') ? 1 : 0) + ioPins(req)
+    + (x.has('inputs') ? req.counts.input ?? 0 : 0) + (x.has('button') ? req.counts.button ?? 0 : 0) + (x.has('vsense') ? 1 : 0) + (x.has('signal') ? 1 : 0) + (x.has('imu') ? 1 : 0) + (x.has('sd') ? 4 : 0) + (x.has('rfid') ? 5 : 0) + (x.has('pixel') ? req.counts.strip ?? 1 : 0) + ioPins(req)
   if (x.has('sd') && spec && !sdFits(req.mcu)) block(`SD-Karte: Am ${mc} liegen die SPI-Pins fest und sind schon belegt – der Kartenhalter geht mit ESP32 oder Raspberry Pi Pico.`)
   if (x.has('rfid') && spec && !sdFits(req.mcu)) block(`RFID/NFC: Am ${mc} liegen die SPI-Pins fest und sind schon belegt – das Lesemodul geht mit ESP32 oder Raspberry Pi Pico.`)
   if (x.has('isense') && source !== 'dc') block('Strommessung: Der Messwiderstand sitzt im Baukasten nur in der Versorgung über die Klemme, nicht in USB oder Akku. Entscheide: Versorgung über Klemme oder die Strommessung weglassen.')
@@ -1708,7 +1736,7 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
     mcu: mcuFromValue(mcuRaw) ?? fb.mcu,
     features: [...new Set(feats)],
     // dieselben Höchstzahlen wie im Parser; zu viele Motoren meldet die Prüfung, zu viele LEDs und Lasten der Satz unten
-    counts: { led: cnt(c.led, fb.counts.led, COUNT_MAX), load: cnt(c.load, fb.counts.load, COUNT_MAX), motor: cnt(c.motor, fb.counts.motor, COUNT_READ), ...(fb.counts.pixel ? { pixel: fb.counts.pixel } : {}) },
+    counts: { led: cnt(c.led, fb.counts.led, COUNT_MAX), load: cnt(c.load, fb.counts.load, COUNT_MAX), motor: cnt(c.motor, fb.counts.motor, COUNT_READ), ...(() => { const p = cnt(c.pixel, fb.counts.pixel ?? 0, 5000), s = cnt(c.strip, fb.counts.strip ?? 0, STRIP_MAX); return { ...(p ? { pixel: p } : {}), ...(s ? { strip: s } : {}) } })() },
     board,
     qty: qty !== undefined ? clamp(Math.round(qty), 1, 10000) : fb.qty
   }
@@ -1733,6 +1761,7 @@ export function coerceRequirements(raw: unknown, fallback: Requirements, opt: { 
   if (ik) out.inputKind = ik
   const pcur = asNum(o.pixelCurrent) ?? fb.pixelCurrent
   if (pcur !== undefined && pcur > 0) out.pixelCurrent = r2(clamp(pcur, 0.01, 100))
+  if (o.sensorPlug === true || o.sensorPlug === undefined && fb.sensorPlug) out.sensorPlug = true
   const scur = asNum(o.senseCurrent) ?? fb.senseCurrent
   if (scur !== undefined && scur > 0) out.senseCurrent = r2(clamp(scur, 0.01, 100))
   // Schaltseite, PWM und ersetzte Wünsche: aus dem JSON, soweit gültig, sonst aus fallback (normalize räumt auf)
@@ -1819,6 +1848,8 @@ export function withdrawsMissing(text: string, sentence: string): boolean {
 export interface Coverage {
   /** umgesetzte Punkte des Auftrags */
   done: string[]
+  /** nur als Ersatz oder Anschluss gebaut: steht bei den Annahmen, zählt nicht als umgesetzt */
+  assumed?: string[]
   /** nicht umgesetzte Punkte: fehlt im Baukasten, vom Nutzer weggelassen oder nicht im Plan */
   open: string[]
   covered: number; total: number; complete: boolean
@@ -1831,7 +1862,7 @@ export interface Coverage {
  * umgesetzt. Reine Funktion; die Note (score.ts) bewertet nur das Layout und weiß vom Auftrag nichts.
  */
 export function coverage(req: Requirements, blockIds: string[], dropped: string[] = []): Coverage {
-  const done: string[] = [], open: string[] = []
+  const done: string[] = [], open: string[] = [], assumed: string[] = []
   const n = (id: string) => blockIds.filter(b => b === id).length, has = (...ids: string[]) => ids.some(id => n(id) > 0)
   const item = (ok: boolean, label: string, why = 'nicht im Plan') => { if (ok) done.push(label); else open.push(`${label} (${why})`) }
   const ctl = controllerById(req.mcu), mcu = req.mcu !== NO_MCU, mcuBlock = ctl?.block ?? req.mcu
@@ -1885,7 +1916,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   if (x.has('sd')) item(has('sdcard'), 'SD-Karte')
   if (x.has('isense')) item(has('isense'), 'Strommessung')
   if (x.has('rfid')) item(has('rfid'), 'RFID-/NFC-Anschluss')
-  if (x.has('pixel')) item(has('ledstrip'), 'Ausgang für adressierbare LEDs')
+  if (x.has('pixel')) { const w = req.counts.strip ?? 1, k = n('ledstrip'); item(k >= w, w === 1 ? 'Ausgang für adressierbare LEDs' : `${w} Ausgänge für adressierbare LEDs`, w === 1 ? undefined : `${k} im Plan`) }
   for (const id of IO_IDS) if (x.has(id)) { const w = ioCount(req, id), k = n(id); item(k >= w, w === 1 ? IO_NAMES[id][0] : `${w} ${IO_NAMES[id][1]}`, k || w > 1 ? `${k} im Plan` : undefined) }
   // Sensoren selbst baut der Entwurf nicht – es zählt, ob ein passender Anschluss im Plan steckt: Messfühler brauchen den
   // I²C-Stecker; schaltende Sensoren und ein „Sensoreingang" sind auch mit Optokoppler- oder Signaleingang umgesetzt
@@ -1897,18 +1928,19 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   if (sw.bus && wire) gaps.add(`${wire[0].toUpperCase()} (braucht eine eigene Datenleitung mit Pull-up, die fehlt im Baukasten; am I²C-Stecker läuft er nicht)`)
   else if (sw.bus && (has('ana_in') && /analog|bodenfeucht|0\s*-\s*(?:5|10)\s*v/i.test(req.summary) || has('ntc_in'))) { /* eigener Eingang, oben gezählt */ }
   else if (sw.bus && (has('env') || has('imu'))) { /* sitzt auf der Platine, oben gezählt */ }
-  else if (sw.bus) { if (viaI2c) sens.add(`Sensor über den I²C-Stecker ${ext}`); else gaps.add('Sensor (kein passender Anschluss eingeplant – Messfühler gehen nur über den I²C-Stecker)') }
+  // Ein Stecker ist kein Sensor: Als umgesetzt zählt er nur, wenn der Auftrag selbst einen Anschluss verlangt
+  else if (sw.bus) { if (viaI2c && plugAsked(req.summary)) sens.add(`Sensor über den I²C-Stecker ${ext}`); else if (viaI2c && (req.sensorPlug || !climateProbe(req.summary))) assumed.push(PLUG_ONLY); else if (viaI2c) gaps.add('Sensor auf der Platine (geplant ist nur der I²C-Anschluss; für Temperatur, Feuchte und Luftdruck gibt es den BME280)'); else gaps.add('Sensor (kein passender Anschluss eingeplant – Messfühler gehen nur über den I²C-Stecker)') }
   if (sw.input) {
     if (viaIn || viaSig) sens.add(`Sensor ${viaIn ? 'an den Optokoppler-Eingängen' : 'am Signaleingang'} ${ext}`)
-    else if (viaI2c) sens.add(`Sensor über den I²C-Stecker ${ext}`)
+    else if (viaI2c) { if (plugAsked(req.summary)) sens.add(`Sensor über den I²C-Stecker ${ext}`); else if (!assumed.includes(PLUG_ONLY)) assumed.push(PLUG_ONLY) }
     else gaps.add('Sensor (kein Eingang eingeplant – möglich sind Optokoppler-Eingänge, der Signaleingang oder der I²C-Stecker)')
   }
   done.push(...sens); open.push(...gaps)
   if (req.acInput !== undefined) open.push('Versorgung mit Wechselspannung (Gleichrichter fehlt im Baukasten)')
   for (const m of req.missing ?? []) open.push(`${missingLabel(m)} (fehlt im Baukasten)`)
   for (const m of dropped) if (!req.missing?.includes(m)) open.push(`${missingLabel(m)} (fehlt im Baukasten, weggelassen)`)
-  const total = done.length + open.length
-  return { done, open, covered: done.length, total, complete: open.length === 0, text: `Auftrag abgedeckt: ${done.length} von ${total}` + (open.length ? ` – nicht umgesetzt: ${open.join('; ')}` : '') }
+  const total = done.length + open.length + assumed.length
+  return { done, open, ...(assumed.length ? { assumed } : {}), covered: done.length, total, complete: open.length === 0, text: `Auftrag abgedeckt: ${done.length} von ${total}` + (assumed.length ? `, ${assumed.length} angenommen` : '') + (open.length ? ` – nicht umgesetzt: ${open.join('; ')}` : '') }
 }
 /** Stichworte der offenen Punkte ohne Klammerzusatz – für kurze Meldungen („fehlt: SD-Karte, Sensor"). */
 export const coverageGaps = (c: Pick<Coverage, 'open'>): string => c.open.map(o => o.replace(/\s*\(.*$/, '')).join(', ')
