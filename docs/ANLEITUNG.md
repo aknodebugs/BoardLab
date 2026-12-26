@@ -4,7 +4,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 ## Inhalt
 
-**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Claude live zusehen: Stufen, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
+**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
 **Ansicht:** [3D-Ansicht](#t-view) · [Aussehen und Aufbau der Platine](#t-view-board) · [Beschriftung in der Ansicht: alle Texte in einer Liste](#t-view-labels) · [Echte 3D-Modelle automatisch zuordnen](#t-auto-models) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
 
@@ -138,14 +138,14 @@ Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**
 
 > 💡 **Tipp:** Ohne Internet oder ohne Abo: oben im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").
 
-> 💡 **Tipp:** Wer lieber im Claude-Fenster arbeitet, verbindet BoardLab mit einem Klick (siehe „Mit Claude verbinden“). Der Assistent in der App ist bequemer, weil er am offenen Projekt arbeitet.
+> 💡 **Tipp:** Wer lieber im Claude-Fenster schreibt, verbindet BoardLab mit einem Klick (siehe „Mit Claude verbinden“). Claude arbeitet dann ebenfalls hier im Fenster.
 
 Siehe auch: [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Überblick: so ist BoardLab aufgebaut](#t-start) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Leiterbahnen verlegen](#t-layout-route) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
 
 <a id="t-claude-connect"></a>
 ### Mit Claude verbinden: BoardLab in der Claude-App benutzen
 
-*Ein Klick trägt BoardLab in die Claude-Desktop-App oder in Claude Code ein. Danach kann Claude dort Platinen öffnen, prüfen, rechnen und bauen.*
+*Ein Klick trägt BoardLab in die Claude-Desktop-App oder in Claude Code ein. Danach schreibst du dort, was du brauchst, BoardLab geht auf, und Claude arbeitet sichtbar darin.*
 
 Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" öffnen. Es genügt dein Claude-Abo. Node oder andere Zusatzprogramme brauchst du nicht.
 
@@ -175,23 +175,30 @@ Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" �
 
 Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.
 
-Ist BoardLab offen, während Claude arbeitet, siehst du jeden Schritt mit (siehe „Claude live zusehen“).
-
-> 💡 **Tipp:** Claude arbeitet über diese Verbindung an einer eigenen Kopie, das Fenster sieht nur zu. Soll Claude direkt an deinem offenen Projekt arbeiten, nimm den Assistenten in BoardLab.
+Beginnt Claude ein Projekt und BoardLab ist zu, geht es von selbst auf. Ist dein Projekt schon offen, fragt die Leiste oben, ob Claude daran mitarbeiten darf (siehe „Mit Claude gemeinsam arbeiten“).
 
 > ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.
 
-Siehe auch: [Claude live zusehen: Stufen, Hinweis, Pause, Anhalten](#t-claude-live) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
+Siehe auch: [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
 
 <a id="t-claude-live"></a>
-### Claude live zusehen: Stufen, Hinweis, Pause, Anhalten
+### Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten
 
-*Arbeitet Claude über die Verbindung an einer Platine, zeigt das offene BoardLab-Fenster jeden Stand mit.*
+*Du schreibst in Claude, und Claude arbeitet an der Platine in diesem Fenster. Du siehst jeden Schritt und kannst gleichzeitig selbst ändern.*
 
-Ist noch kein Projekt offen, beginnt das von selbst. Sonst erscheint ein Hinweis mit **Live ansehen**. Dein offenes Projekt bleibt, bis du klickst.
+Ist noch kein Projekt offen, legt Claude sofort los. Ist schon eines offen, fragt die Leiste oben: **Erlauben** lässt Claude daran mitarbeiten. Mit **Eigene Kopie** bleibt dein Projekt unberührt, und Claude arbeitet daneben. Ohne deinen Klick liest und ändert Claude nichts.
 
-![Claude baut eine Platine, das Fenster sieht zu](img/claude-live.jpg)
-*Claude baut eine Platine, das Fenster sieht zu*
+- Jede Änderung von Claude ist ein Schritt, den **Strg+Z** zurücknimmt.
+- Änderst du etwas, während Claude rechnet, gilt deine Änderung. Claude rechnet dann mit deinem Stand noch einmal.
+- Öffnest du ein anderes Projekt, hört Claude auf und fragt neu.
+- Speichert Claude, schreibt es in die Datei dieses Projekts. **Strg+S** schreibt in dieselbe.
+- Sind mehrere Fenster offen, fragt Claude in dem, das du zuletzt benutzt hast.
+- Schließt du das Fenster, arbeitet Claude mit dem letzten Stand als eigene Kopie weiter.
+
+Die Erlaubnis gilt für dieses Projekt, bis du **Mitarbeit beenden** klickst, das Fenster schließt oder das Gespräch in Claude endet. In Claude genügt: „Arbeite an meiner offenen Platine“ oder, mit einem ausgewählten Bauteil, „Dreh dieses Bauteil“.
+
+![Claude baut eine Platine, das Fenster zeigt jeden Schritt](img/claude-live.jpg)
+*Claude baut eine Platine, das Fenster zeigt jeden Schritt*
 
 **1** Was Claude gerade tut · **2** Hinweis an Claude, Pause, Anhalten · **3** Die zehn Stufen: Haken heißt fertig, hervorgehoben ist die laufende
 
@@ -206,11 +213,13 @@ Ein Entwurf läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe fü
 - **Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt. Eine Rückfrage, die gerade in Claude offen steht, wird zurückgezogen.
 - Pause und Anhalten gelten, bis du **Fortsetzen** klickst, auch wenn BoardLab bei Claude dazwischen neu startet.
 
-Änderst du selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude arbeitet an seiner Kopie weiter und übernimmt deine Änderung nicht.
+#### Nur zusehen
+
+Arbeitet Claude an einer eigenen Kopie, erscheint ein Hinweis mit **Live ansehen**. Änderst du dabei selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude übernimmt deine Änderung dann nicht.
 
 > ⚠️ **Achtung:** Der gezeigte Stand ist erst in einer Datei, wenn Claude oder du ihn speicherst. Endet die Sitzung vorher, bietet BoardLab **Stand speichern** an.
 
-> 💡 **Tipp:** Claude und BoardLab brauchen beide die neue Fassung. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update Claude neu starten.
+> 💡 **Tipp:** Claude und BoardLab brauchen beide die neue Fassung, sonst kann das Fenster nur zusehen. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update Claude neu starten.
 
 Siehe auch: [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
 

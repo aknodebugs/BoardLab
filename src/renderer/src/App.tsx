@@ -19,7 +19,8 @@ import { MASKS, type BoardStyle, type MaskColor } from './three/paint'
 import { turboCss } from './three/colormap'
 import { stageNow } from './claudeViewRules'
 import { ClaudeStrip, stepFor, useClaudeView, useWeakLink, WeakLink, type ClaudeEnd } from './claudeView'
-import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
+import { pickedNow } from './picked'
+import { attachProject, backupClear, backupRead, backupWrite, backupWriteStrict, chatApi, droppedFiles, initialBoardFile, ipcMessage, onLiveRequest, onOwnRequest, type OwnDesk, openBoardFile, saveFile, saveProjectAs, saveProjectFile, updateApi, type Backup, type OpenedFile, type ProjectLock } from './platform'
 import { givenBoards, replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
@@ -1150,8 +1151,9 @@ export function App() {
   // Assistent: Claude arbeitet über die Live-Brücke am offenen Projekt. Jede Änderung ist ein Rückgängig-Schritt.
   const liveRef = useRef({ board, preview, version: 0 })
   if (liveRef.current.board !== board || liveRef.current.preview !== preview) liveRef.current = { board, preview, version: liveRef.current.version + 1 }
-  const liveApply = useRef<(next: Board, fresh: boolean, tool?: string) => number>(() => 0)
-  liveApply.current = (next, fresh, tool) => {
+  /** o: Claude arbeitet von außen mit. Dann ist bekannt, zu welcher Datei ein geöffnetes Projekt gehört und ob es dort so steht. */
+  const liveApply = useRef<(next: Board, fresh: boolean, tool?: string, o?: { file: string; clean: boolean }) => number>(() => 0)
+  liveApply.current = (next, fresh, tool, o) => {
     const L = liveRef.current, cur = L.board && !L.preview ? L.board : null
     // Netzfarben sind reine Anzeige: Rechenergebnisse bleiben stehen (die Brücke liefert eine Kopie, daher über das Werkzeug)
     const look = !!cur && (tool === 'set_net_color' || tool === 'set_net_class' || tool === 'set_net_rules') && colorsOnly(rulesOf(cur), rulesOf(next))
@@ -1164,6 +1166,7 @@ export function App() {
         docEdges.current = [...docEdges.current.slice(-19), edge(cur, clean)]; freshModels(null)
         // Strg+Z hält das bisherige Projekt nur, solange das Fenster offen ist: Ungespeichertes kommt in den zweiten Sicherungsplatz (Startseite)
         if (!sameState(cur, clean) && (cur.footprints.length || cur.tracks.length || cur.schematic?.symbols.length) && !parked && !tourStash.current?.parked) { const text = projectText(cur); void backupWrite(cur.name, text, 'parked'); setParked({ name: cur.name, time: Date.now(), text }) }
+        if (o) setClean(o.clean ? next : null)
       }
     } else {
       // Während einer Bibliotheks-Vorschau: das geparkte Projekt bleibt mit Strg+Z erreichbar (wie sonst auch)
@@ -1172,17 +1175,21 @@ export function App() {
       else {
         adopt(next, {}); if (under) { setPast([under]); docEdges.current = [edge(under, backClean)] }
         // Nur eine geöffnete Datei liegt schon irgendwo. Was der Assistent gebaut hat, ist noch nicht gespeichert
-        if (tool !== 'open_project') setClean(null)
+        if (o ? !o.clean : tool !== 'open_project') setClean(null)
       }
       setPreview(false); setBack(null)
     }
     if (fresh || !cur) setLibOpen(false)
-    if (fresh || !cur && other) setTab('schematic')
+    // Der passende Schritt geht mit auf; hat der Nutzer selbst einen anderen gewählt, bleibt er dort
+    if (o) { const to = stepFor(tool ?? '', next) || (other ? next.footprints.length ? 'view' : 'schematic' : ''); if (to && (other || !cur || mateTab.current === tab)) { mateTab.current = to; setTab(to) } }
+    else if (fresh || !cur && other) setTab('schematic')
     // Ein ganz anderes Projekt (neu, neu gebaut, andere Datei geöffnet) darf nicht über die Datei des bisherigen gespeichert werden
-    if (other) attach(null)
+    if (other) attach(o?.file || null)
     liveRef.current = { board: next, preview: false, version: L.version + 1 }
     return liveRef.current.version
   }
+  /** Schritt, den Claudes letzte Änderung gezeigt hat */
+  const mateTab = useRef('')
   /** Platine zu den zuletzt herausgegebenen Versionen: Hat der Nutzer sie inzwischen geändert, wird ein Ergebnis daraus nicht übernommen */
   const liveGiven = useRef(givenBoards())
   useEffect(() => onLiveRequest(req => {
@@ -1199,7 +1206,55 @@ export function App() {
   /** alles, was hier von Claude gezeigt wurde: Kommen zwei Stände kurz hintereinander, gilt der ältere nicht als eigene Änderung */
   const shownBoards = useRef(new WeakSet<Board>()), fromClaude = (b: Board | null) => !!b && shownBoards.current.has(rootOf(b)) || sameState(b, claudeShown.current)
   const [claudeEnd, setClaudeEnd] = useState<(ClaudeEnd & { board: Board }) | null>(null)
+  // Claude arbeitet von außen an diesem Projekt mit: Das Fenster besitzt es, jede Änderung von Claude ist ein Rückgängig-Schritt
+  const claudeSaves = useRef({ n: 0, open: new Map<number, { board: Board; doc: number }>() })
+  const own = useRef<OwnDesk>(null!)
+  own.current = {
+    now: view => {
+      const L = liveRef.current, mine = L.preview ? backRef.current : L.board
+      // Der bloß gezeigte Stand derselben Sitzung ist kein Projekt des Nutzers
+      const shown = !L.preview && !!claudeShown.current && claude.at?.id === view && fromClaude(L.board), board = shown ? null : mine
+      const was = L.preview ? backClean : clean, same = !!board && sameState(board, was)
+      return { board, doc: String(docSeq.current), busy: !!loading, covered: !shown && (L.preview || newDlg || libOpen || claudeOpen || updOpen), version: L.version, file: shown ? '' : filePathRef.current ?? '', saved: same && !!filePathRef.current, clean: same }
+    },
+    same: have => liveGiven.current.same(have, liveRef.current.preview ? backRef.current : liveRef.current.board),
+    give: (v, b) => liveGiven.current.give(v, b),
+    put: (next, p, view) => {
+      const L = liveRef.current, given = liveGiven.current, o = { file: p.file ?? '', clean: !!p.clean || !!p.saved }, at = own.current.now(view).board
+      let version: number, replaced = false
+      if (!at) {
+        // leeres Fenster (oder der gezeigte Stand dieser Sitzung): Ab jetzt gehört das Projekt diesem Fenster
+        claude.joined(); claudeShown.current = null; claudeTab.current = ''
+        adopt(next); setPreview(false); setBack(null); setLibOpen(false); setNewDlg(false); attach(o.file || null); if (!o.clean) setClean(null)
+        const to = stepFor(p.tool, next) || (next.footprints.length ? 'view' : 'schematic'); mateTab.current = to; setTab(to)
+        version = L.version + 1; liveRef.current = { board: next, preview: false, version }
+      } else {
+        if (given.stale(p.base, L.version, L.preview ? backRef.current : L.board)) { if (!p.fresh && !replacesProject({ tool: p.tool })) return { conflict: true }; replaced = true }
+        version = liveApply.current(next, p.fresh, p.tool, o)
+      }
+      given.give(version, next)
+      return { version, file: filePathRef.current ?? '', ...(replaced ? { replaced: true as const } : {}) }
+    },
+    pick: () => { const p = pickedNow(); return { refs: [...new Set([...p.refs, ...(selected ? [selected] : [])])], nets: p.nets.length ? p.nets : netFocus ? [netFocus] : [] } },
+    text: () => {
+      const L = liveRef.current, b = (L.preview ? backRef.current : L.board)!, S = claudeSaves.current, key = ++S.n
+      S.open.set(key, { board: b, doc: docSeq.current }); for (const k of S.open.keys()) if (S.open.size > 4) S.open.delete(k)
+      return { text: projectText(b, APP_VERSION), file: filePathRef.current ?? '', key, locked: lock && !lockConfirmed.current ? lockText(lock) + ' Der Nutzer soll im Fenster mit Strg+S selbst entscheiden.' : '' }
+    },
+    saved: (path, key) => {
+      const s = claudeSaves.current.open.get(key); claudeSaves.current.open.delete(key)
+      // inzwischen ein anderes Projekt offen: Die Datei stimmt, gehört aber nicht zu ihm
+      if (!s || s.doc !== docSeq.current) return
+      if (path !== filePathRef.current) { const a = ++attachSeq.current; filePathRef.current = path; setFilePath(path); setLock(null); setLockHidden(false); lockConfirmed.current = false; void attachProject(path).then(l => { if (attachSeq.current === a) setLock(l) }) }
+      if (liveRef.current.preview) setBackClean(s.board); else setClean(s.board)
+      setBackup(null)
+      const now = dirtyBoard.current; if (now && !sameState(now, s.board)) void backupWrite(now.name, projectText(now)); else void backupClear()
+      notify('Claude hat gespeichert')
+    }
+  }
+  useEffect(() => onOwnRequest({ now: v => own.current.now(v), same: h => own.current.same(h), give: (v, b) => own.current.give(v, b), put: (n, p, v) => own.current.put(n, p, v), pick: () => own.current.pick(), text: () => own.current.text(), saved: (p, k) => own.current.saved(p, k) }), [])
   const claude = useClaudeView({
+    parted: (who, why) => notify(why === 'gone' ? `${who} ist fertig. Das Projekt bleibt hier offen und gehört dir.` : `Die gemeinsame Arbeit mit ${who} ist beendet. Das Projekt gehört dir.`, 'info'),
     free: !board && !preview && !loading && !newDlg && !claudeOpen && !updOpen && !libOpen,
     show: (next, fresh) => {
       const L = liveRef.current
@@ -1227,7 +1282,9 @@ export function App() {
   // Selbst etwas geändert oder eine andere Datei geöffnet: gleich nicht mehr folgen, nicht erst beim nächsten Stand
   useEffect(() => { if (claudeShown.current && !fromClaude(board)) claude.left() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
   const endShown = claudeEnd && board && sameState(board, claudeEnd.board) && (claudeEnd.saved || dirty) ? claudeEnd : null
-  const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !endShown
+  const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !claude.ask && !claude.mate && !endShown
+  /** Sitzung, deren Stufen unter der Leiste stehen (wie in ClaudeStrip) */
+  const stagesOf = claude.ask ? null : claude.at ?? claude.mate
   const followClaude = (id: number) => { if (mayLeave()) claude.follow(id) }
   // Der passende Schritt geht mit auf – bis der Nutzer selbst einen anderen wählt
   /** gezeigt wird ein Zwischenstand: Claude rechnet noch daran */
@@ -1453,7 +1510,7 @@ export function App() {
   }, [result, frame, steady, heatField])
 
   return (
-    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || endShown || weakShown ? ' claudelive' : '') + (claude.at && !claude.at.away && stageNow(claude.at) ? ' claudestages' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || claude.ask || claude.mate || endShown || weakShown ? ' claudelive' : '') + (stagesOf && !stagesOf.away && stageNow(stagesOf) ? ' claudestages' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <header>
         <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
         <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>

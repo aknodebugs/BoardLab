@@ -3,6 +3,8 @@
 .claudestrip.busy i { background: var(--ok); animation: claudepulse 1.2s ease-in-out infinite; }
 .claudestrip b { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .claudestrip .what { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--dim); font-variant-numeric: tabular-nums; }
+.claudestrip.asks { border-color: var(--accent); }
+.claudestrip.asks i { background: var(--accent); }
 .claudestrip.held i, .claudestrip.away i { background: var(--warn); }
 .claudestrip .note { flex: 0 1 300px; min-width: 130px; display: flex; align-items: center; gap: 6px; }
 .claudestrip .note input { flex: 1; min-width: 0; height: 26px; min-height: 0; box-sizing: border-box; }

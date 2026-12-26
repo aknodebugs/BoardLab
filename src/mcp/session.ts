@@ -221,11 +221,14 @@ export interface Kept {
   /** Rückfragen, Annahmen und Freigaben – ohne sie fragte BoardLab nach einem Neustart noch einmal */
   assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; /** Antworten, die BoardLab selbst angenommen hat */ builtGuess?: string[]; rounds: number; score: number | null; ready: boolean
   plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
+  /** genau dieser Stand ist im BoardLab-Fenster offen (mitarbeit.ts) */ shared?: boolean
 }
 /** Zwischenstand und zu welchem Projekt er gehört: Zurückgeholt gilt wieder dessen Datei, nie die des gerade offenen */
 export interface Snap { board: Board; at: number; doc?: number; file?: string; project?: string; /** von selbst gesichert, weil ein anderes Projekt an seine Stelle trat */ auto?: boolean; /** … und dieses Projekt ist seitdem gespeichert */ done?: boolean }
 /** Der Aufruf wurde abgebrochen (von Claude oder vom Nutzer im Fenster) */
 export class Cancelled extends Error { constructor() { super('Abgebrochen.'); this.name = 'Cancelled' } }
+/** Das Werkzeug braucht ein offenes Projekt */
+export class NoProject extends Error { constructor(message: string) { super(message); this.name = 'NoProject' } }
 /** Annahmen, die der Entwurfsdialog dem Nutzer schon gezeigt hat (assistant/entwurf.ts); er hat sie mit „So bauen" bestätigt */
 const texts = (v: unknown) => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, 40) : []
 export class Session {
@@ -240,6 +243,16 @@ export class Session {
   savedBoard: Board | null = null
   /** so geöffnet und seitdem nicht geändert */
   private opened: Board | null = null
+  /** Stand, der genau so im BoardLab-Fenster offen ist (mitarbeit.ts) */
+  shared: Board | null = null
+  /** Angaben des Fensters zum offenen Stand: steht so in seiner Datei, seit dem Öffnen nicht geändert */
+  inWindow(saved: boolean, clean: boolean) {
+    const b = this.shared = this.now
+    if (saved) this.savedBoard = b; else if (this.savedBoard === b) this.savedBoard = null
+    if (clean) this.opened = b
+  }
+  /** so geöffnet oder gespeichert und seitdem nicht geändert */
+  untouched(b: Board) { return b === this.opened || b === this.savedBoard }
   /** Projektdateien dieser Sitzung und zu welchem Projekt (docs) sie gehören */
   private homes = new Map<string, number>()
   /** Fertigungsdateien dieser Sitzung und zu welchem Projekt sie gehören */
@@ -281,14 +294,14 @@ export class Session {
     return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), homes: [...this.homes], exports: [...this.exports], snaps: [...this.snaps].sort((a, b) => +!!b[1].auto - +!!a[1].auto), memo: this.exportMemo(), questions: this.lastQuestions,
       assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, builtGuess: this.builtGuess, rounds: this.rounds,
       score: this.lastScore && this.lastScore.board === this.now ? this.lastScore.score : null, ready: !!this.now && this.readyBoard === this.now,
-      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped }
+      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}) }
   }
   reset(k: Kept) {
     this.now = k.board; if (k.board) this.onBoard?.(k.board)
     this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.homes = new Map(k.homes ?? []); this.exports = new Map(k.exports ?? []); this.snaps = new Map(k.snaps); this.importMemo(k.memo); this.lastQuestions = k.questions
     this.lastAssumptions = k.assumptions ?? []; this.builtAnswers = k.builtAnswers ?? new Map(); this.builtUnseen = k.builtUnseen ?? []; this.builtGuess = k.builtGuess ?? []; this.rounds = k.rounds ?? 0
     this.lastScore = k.score == null ? undefined : { board: k.board, score: k.score }; this.readyBoard = k.ready ? k.board : null
-    this.plan = k.plan; this.planFor = k.planFor; this.built = k.built; this.planDropped = k.planDropped; this.builtDropped = k.builtDropped
+    this.plan = k.plan; this.planFor = k.planFor; this.built = k.built; this.planDropped = k.planDropped; this.builtDropped = k.builtDropped; this.shared = k.shared ? k.board : null
   }
   private idx?: { dir: string; sym: Searchable<SymEntry>; fp: Searchable<FpEntry> }
 
@@ -346,7 +359,7 @@ export class Session {
 
   // ---------- Projekt ----------
   need(): Board {
-    if (!this.board) throw new Error('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.' + (this.earlier?.hint() ?? ''))
+    if (!this.board) throw new NoProject('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.' + (this.earlier?.hint() ?? ''))
     return this.board
   }
   sch(): Schematic { return this.need().schematic ?? emptySchematic() }
@@ -450,7 +463,8 @@ export class Session {
     if (!a.board && /\.(zip|epro2?|epru|eprj[23]?|json)$/i.test(p)) try { more = listBoards(basename(p), new Uint8Array(readFileSync(p))).map(x => ({ name: x.name, id: x.id })) } catch { /* Ordnerprojekt oder nur eine */ }
     return { ...this.summary(), ...left, ...(b.warnings.length ? { import_notes: b.warnings.slice(0, 12), ...(b.warnings.length > 12 ? { import_notes_total: b.warnings.length } : {}) } : {}), ...(more.length > 1 ? { boards_in_file: more.slice(0, 30), hint: 'Die Datei enthält mehrere Platinen – eine andere mit board (Name oder id) öffnen.' } : {}) }
   }
-  saveProject(a: { path?: string; overwrite?: boolean }) {
+  /** Zieldatei von save_project bestimmen und prüfen */
+  saveTarget(a: { path?: string; overwrite?: boolean }): string {
     const b = this.need()
     let p = a.path?.trim() || this.file
     // Vorgabename schon vergeben (gleich benanntes anderes Projekt): daneben speichern statt ersetzen
@@ -459,7 +473,15 @@ export class Session {
     p = this.files.target(p, ['.boardlab'], a.overwrite)
     const other = this.homes.get(homeKey(p))
     if (!a.overwrite && other !== undefined && other !== this.docs && existsSync(p)) throw new Error(`${p} wird nicht überschrieben: Darin steckt ein anderes Projekt aus dieser Sitzung. Einen anderen Namen nehmen – oder, wenn der Nutzer das Ersetzen will, overwrite: true angeben.`)
-    this.files.write(p, saveProject(b)); this.homes.set(homeKey(p), this.docs); this.file = p; this.savedBoard = b; for (const [n, x] of this.snaps) if (x.auto && x.doc === this.docs) this.snaps.set(n, { ...x, done: true }); if (!this.files.project) this.files.project = dirname(p)
+    return p
+  }
+  /** b steht jetzt so in p */
+  savedAs(p: string, b: Board) {
+    this.files.keep(p); this.homes.set(homeKey(p), this.docs); this.file = p; this.savedBoard = b; for (const [n, x] of this.snaps) if (x.auto && x.doc === this.docs) this.snaps.set(n, { ...x, done: true }); if (!this.files.project) this.files.project = dirname(p)
+  }
+  saveProject(a: { path?: string; overwrite?: boolean }) {
+    const b = this.need(), p = this.saveTarget(a)
+    this.files.write(p, saveProject(b)); this.savedAs(p, b)
     return { saved: p, ...openNote(p), hint: 'In BoardLab über „Öffnen…" laden (oder Doppelklick auf die Datei).' }
   }
   summary() {

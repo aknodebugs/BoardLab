@@ -7,6 +7,7 @@ import { isInside } from '../net/incoming'
 import { authStatus, findClaude, openLogin, runChat, type ChatEvent } from '../assistant/claude'
 import { ASSISTANT_PROMPT, LOCAL_PROMPT, liveToolRunner, mcpConfigFor, type LiveBridge } from '../assistant/live'
 import { startLiveWorker, type LiveHost } from './liveHost'
+import { askWindow } from './askWindow'
 import { ChatTurns } from './chatTurns'
 import { findServer, localFetch, parseChoice, probeLocal, runLocalChat, type Message } from '../assistant/local'
 import { detectHardware, hardwareLine, recommend } from '../assistant/hardware'
@@ -49,20 +50,10 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     if (sure || (await h.busy() && live === h && !keep())) { if (live === h) live = null; await h.close().catch(() => undefined) }
   }
   const chat = new ChatTurns()
-  let seq = 0
-  const waiting = new Map<number, (v: unknown) => void>()
   const dir = join(app.getPath('userData'), 'assistant')
 
   // Anfrage an die Oberfläche (dort liegt das offene Projekt) und ihre Antwort
-  ipcMain.on('live:res', (_e, id: number, payload: unknown) => { const w = waiting.get(id); waiting.delete(id); w?.(payload) })
-  const ask = <T>(req: Record<string, unknown>) => new Promise<T>((resolve, reject) => {
-    const win = getWin()
-    if (!win || win.isDestroyed()) { reject(new Error('Das BoardLab-Fenster ist geschlossen.')); return }
-    const id = ++seq
-    const t = setTimeout(() => { waiting.delete(id); reject(new Error('Die Oberfläche antwortet nicht.')) }, 30000)
-    waiting.set(id, v => { clearTimeout(t); resolve(v as T) })
-    win.webContents.send('live:req', { id, ...req })
-  })
+  const ask = askWindow(getWin)
   // Rückfragen des Assistenten: erscheinen im Chat mit Antwortknöpfen; ohne Antwort nach 20 Minuten weiter
   const asks = new Map<string, (a: string) => void>()
   let askSeq = 0

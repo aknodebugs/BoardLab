@@ -138,7 +138,7 @@ export function ClaudeDialog({ onClose }: { onClose: () => void }) {
             {(['desktop', 'code'] as const).map(id => <Card key={id} id={id} s={s[id]} launch={s.launch} blocked={s.launchProblem ?? ''} busy={busy} setBusy={setBusy} reload={reload} />)}
           </div>
           {s.bundle && <BundleCard b={s.bundle} />}
-          <div className="hint">Zum Ausprobieren in Claude: „Öffne in BoardLab die Beispielplatine demo und prüfe sie." Claude arbeitet an einer eigenen Kopie im Hintergrund, nicht im offenen Fenster; dafür gibt es hier den Assistenten.</div>
+          <div className="hint">Zum Ausprobieren in Claude: „Öffne in BoardLab die Beispielplatine demo und prüfe sie." BoardLab geht dabei von selbst auf, und du siehst jeden Schritt. Ist hier schon ein Projekt offen, fragt BoardLab vorher.</div>
         </>}
       </>}
       <div className="dlgbtns">

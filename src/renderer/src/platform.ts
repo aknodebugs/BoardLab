@@ -1,6 +1,9 @@
 // Dateizugriff: in Electron über den Hauptprozess, im Browser über Datei-Dialog/Download.
 import type { UpdateSettings, UpdateStatus } from '../../update/types'
 import type { LiveMeta, LiveOrder } from '../../net/liveView'
+import type { DeskPut } from '../../net/gemeinsam'
+import { loadProject, saveProject } from '../../core/edit/project'
+import type { Board } from '../../core/model'
 import type { Suggestion } from '../../core/design/suggest'
 import { docTracker } from '../../assistant/entwurf'
 import { BOARD_EXTENSIONS } from '@core/importBoard'
@@ -37,7 +40,7 @@ interface Api {
   backup?: { write(name: string, text: string, slot?: BackupSlot): Promise<void>; read(slot?: BackupSlot): Promise<Backup | null>; clear(slot?: BackupSlot): Promise<void> }
   chat?: ChatApi
   view?: ViewApi
-  live?: { onRequest(cb: (req: LiveRequest) => void): () => void; reply(id: number, payload: unknown): void }
+  live?: { onRequest(cb: (req: LiveRequest | OwnRequest) => void): () => void; reply(id: number, payload: unknown): void }
   update?: UpdateApi
 }
 /** Update von GitHub (nur in der Desktop-Anwendung) */
@@ -170,6 +173,20 @@ export interface ChatApi {
 }
 /** Anfrage des Assistenten an das offene Projekt: Stand holen oder neuen Stand übernehmen. */
 export type LiveRequest = { id: number; op: 'get'; have: number } | { id: number; op: 'set'; board: unknown; tool: string; fresh: boolean; /** Version, mit der das Werkzeug gerechnet hat */ base?: number }
+/** Claude arbeitet von außen an diesem Projekt mit (net/gemeinsam.ts); view = seine Sitzung in der Leiste */
+export type OwnRequest = { id: number; own: true; view: number } & ({ op: 'look' } | { op: 'take'; have: number } | ({ op: 'put'; doc: string } & DeskPut) | { op: 'pick' } | { op: 'text'; doc: string } | { op: 'saved'; path: string; key: number })
+/** Das offene Projekt, wie es für Claude gilt: board null = das Fenster ist frei; busy = eine Datei wird geladen; covered = nichts offen, aber der Nutzer hat gerade einen Dialog auf */
+export interface OwnDesk {
+  /** doc = Kennung des offenen Projekts: wechselt beim Öffnen, Anlegen und Ersetzen, nicht beim Bearbeiten */
+  now(view: number): { board: Board | null; doc: string; busy: boolean; covered: boolean; version: number; file: string; saved: boolean; clean: boolean }
+  /** Stand zu dieser Version herausgegeben (und noch derselbe)? */
+  same(have: number): boolean
+  give(version: number, board: Board | null): void
+  put(next: Board, p: DeskPut, view: number): { version: number; file: string; replaced?: true } | { conflict: true }
+  pick(): { refs: string[]; nets: string[] }
+  text(): { text: string; file: string; key: number; locked: string }
+  saved(path: string, key: number): void
+}
 /** grund: der Ordner ist die mitgelieferte Grundbibliothek (nur die Teile der Bausteine) */
 export interface LibraryInfo { dir: string; found: boolean; grund?: boolean }
 /** Datei, mit der das Programm gestartet wurde (nur in der Desktop-Anwendung). */
@@ -329,9 +346,37 @@ function withDoc(req: LiveRequest, res: unknown): unknown {
   if (r.board === null) { docs.hidden(); return res }
   return r.board && typeof r.board === 'object' ? { ...r, doc: docs.seen(r.board) } : res
 }
+function answerOwn(req: OwnRequest, d: OwnDesk): unknown {
+  try {
+    const at = d.now(req.view), doc = at.board ? at.doc : '', name = at.board?.name ?? ''
+    switch (req.op) {
+      case 'look': return { open: !!at.board || at.covered, busy: at.busy, name, doc }
+      case 'pick': return d.pick()
+      case 'saved': d.saved(req.path, req.key); return {}
+      case 'take': {
+        if (!at.board) return null
+        const text = req.have >= 0 && (req.have === at.version || d.same(req.have)) ? undefined : saveProject(at.board)
+        d.give(at.version, at.board)
+        return { version: at.version, doc, name, parts: at.board.footprints.length, file: at.file, saved: at.saved, clean: at.clean, ...(text !== undefined ? { text } : {}) }
+      }
+      case 'text': return doc !== req.doc || !at.board ? { other: name } : d.text()
+      case 'put': {
+        // Zugestimmt hat der Nutzer für ein bestimmtes Projekt: Ist inzwischen ein anderes offen, bleibt es unberührt
+        if (doc !== req.doc) return { other: name }
+        const next = loadProject(req.text), r = d.put(next, req, req.view)
+        if ('conflict' in r) return r
+        docs.applied(next, { tool: req.tool, fresh: req.fresh || !!req.first || !at.board })
+        return { ...r, doc: d.now(req.view).doc, name: next.name, parts: next.footprints.length }
+      }
+    }
+  } catch (e) { console.error('Mitarbeit:', e); return { failed: (e as Error).message } }
+}
+/** Claude fragt von außen nach dem offenen Projekt oder gibt eine Änderung zurück */
+export const onOwnRequest = (desk: OwnDesk): (() => void) =>
+  api?.live ? api.live.onRequest(req => { if ('own' in req) api.live!.reply(req.id, answerOwn(req, desk)) }) : () => undefined
 /** Der Assistent fragt nach dem offenen Projekt bzw. gibt eine Änderung zurück. Liefert eine Funktion zum Abmelden. */
 export const onLiveRequest = (handle: (req: LiveRequest) => unknown): (() => void) =>
-  api?.live ? api.live.onRequest(req => api.live!.reply(req.id, withDoc(req, handle(req)))) : () => undefined
+  api?.live ? api.live.onRequest(req => { if (!('own' in req)) api.live!.reply(req.id, withDoc(req, handle(req))) }) : () => undefined
 
 // ---------- Automatische Sicherung ----------
 // Desktop: Datei im Benutzerordner der Anwendung. Browser: IndexedDB (der Speicher für große Daten).

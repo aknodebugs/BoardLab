@@ -13,4 +13,5 @@ export function usePickedBy(refs: string[], nets: string[]) {
   useEffect(() => { set({ refs: [...new Set(refs)].filter(Boolean).slice(0, 20), nets: [...new Set(nets)].filter(Boolean).slice(0, 20) }) }, [key]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => () => set(NONE), [])
 }
+export const pickedNow = () => now
 export const usePicked = () => useSyncExternalStore(l => { listeners.add(l); return () => { listeners.delete(l) } }, () => now)

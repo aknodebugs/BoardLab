@@ -657,6 +657,7 @@ BoardLab lässt sich von einer KI (Claude Code, Claude Desktop oder jedem andere
 - **Schreiben** darf der Server nur in freigegebene Ordner (`BOARDLAB_MCP_DIRS`, mit `;` getrennt), in `Dokumente\BoardLab` und in den Ordner des offenen Projekts.
 - **Erweiterung für die Claude-Desktop-App:** `npm run mcpb` baut `dist/BoardLab-Claude-<Version>.mcpb` mit Selbstprüfung; `npm run dist` erzeugt sie mit.
 - **Grenzen:** Bauteile nur aus der KiCad-Bibliothek, keine Verbindung zur laufenden Anwendung (dafür gibt es den Assistenten in der Anwendung).
+- **Gemeinsam im Fenster:** Beginnt Claude ein Projekt, öffnet der Server BoardLab und arbeitet nach der Zustimmung des Nutzers am Projekt des Fensters (`src/net/gemeinsam.ts`, `src/mcp/mitarbeit.ts`, `src/mcp/oeffnen.ts`); sonst an einer eigenen Kopie. `BOARDLAB_APP=aus` schaltet das Öffnen ab. Test: `tests/gemeinsam.ts`.
 - **Prüfen:** `npx tsx tests/mcp.ts` spielt über das echte Protokoll einen kleinen Entwurf durch (mit `cmd` als Argument über das Startskript).
 
 ## Online-Bauteilquellen (`src/net/ext.ts`, `src/core/library/online.ts`)
