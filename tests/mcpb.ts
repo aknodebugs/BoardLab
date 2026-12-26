@@ -75,7 +75,7 @@ try {
   if (process.platform !== 'win32' || !existsSync(exe)) console.log('  (Electron für Windows fehlt – übersprungen)')
   else {
     const res = join(root, 'Programme', 'BoardLab ü', 'resources')
-    for (const f of ['package.json', 'server/index.js', 'demo.kicad_pcb']) { mkdirSync(join(res, 'mcp', 'server'), { recursive: true }); copyFileSync(join(built.stage, f), join(res, 'mcp', f)) }
+    for (const f of ['package.json', 'server/index.js', 'server/manifold.wasm', 'demo.kicad_pcb']) { mkdirSync(join(res, 'mcp', 'server'), { recursive: true }); copyFileSync(join(built.stage, f), join(res, 'mcp', f)) }
     const want = serverEntry({ packaged: true, execPath: exe, resourcesPath: res, projectDir: '' })
     mkdirSync(join(profile, 'Claude'))
     const p: Places = { env: { ...process.env, APPDATA: profile, LOCALAPPDATA: join(profile, 'Local') }, home: profile, claudeExe: null, dataDir: profile }

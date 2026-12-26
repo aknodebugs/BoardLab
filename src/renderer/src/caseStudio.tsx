@@ -239,11 +239,11 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
 
   // ---------- Ausgabe ----------
   const title = board.name || 'Gehaeuse'
-  const exportFile = useCallback(async (kind: '3mf' | 'stl', part?: string, name?: string) => {
+  const exportFile = useCallback(async (kind: '3mf' | 'stl' | 'step', part?: string, name?: string) => {
     try {
       const d = await ask<{ bytes: Uint8Array }>({ kind, board: { ...board, stepData: undefined }, settings: s, powers, addons: addonMeshes.map(m => ({ key: m.key, position: m.position.slice(), index: m.index.slice() })), part, title })
       const file = `${safeName(title)}_${name ? safeName(name) : 'Gehaeuse'}.${kind}`
-      if (await saveFile(file, toDataUrl(d.bytes, kind === '3mf' ? 'model/3mf' : 'model/stl'), true)) onNotice(`Gespeichert: ${file}`)
+      if (await saveFile(file, toDataUrl(d.bytes, 'model/' + kind), true)) onNotice(`Gespeichert: ${file}`)
     } catch (e) { onNotice('Export fehlgeschlagen: ' + (e as Error).message) }
   }, [ask, board, s, powers, addonMeshes, title, onNotice])
   const exportTest = useCallback(async (as: '3mf' | 'stl') => {
@@ -323,7 +323,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       {s.foreign ? item({ kind: 'foreign' }, 'Fremdes Gehäuse', `${s.foreign.name}${hits ? ` · ${hits.length} Kollision${hits.length === 1 ? '' : 'en'}` : ''}`)
         : <label className="cfeat add" {...keys} title="Ein eigenes, fertiges Gehäuse als STEP über die Platine legen und Kollisionen mit Bauteilen zeigen">+ Eigenes Gehäuse (STEP) prüfen …<input type="file" accept=".step,.stp,.stpz,.STEP,.STP,.STPZ" hidden onChange={e => { const f = e.target.files?.[0]; if (f) void loadStep(f, 'foreign'); e.target.value = '' }} /></label>}
       <div className="cgrp">Ausgabe</div>
-      {item({ kind: 'output' }, '3MF, STL, Passstück', res ? `${res.parts.length} Teile` : '')}
+      {item({ kind: 'output' }, '3MF, STL, STEP, Passstück', res ? `${res.parts.length} Teile` : '')}
     </div>
   )
 
@@ -522,7 +522,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       </> : null; break
     }
     case 'output': detail = <>
-      <div className="row"><button className="primary" disabled={!res} onClick={() => void exportFile('3mf')}>3MF (alle Teile)</button></div>
+      <div className="row"><button className="primary" disabled={!res} onClick={() => void exportFile('3mf')}>3MF (alle Teile)</button><button disabled={!res} title="Für Fusion 360 & Co., in Einbaulage wie der STEP der Platine. Rundungen sind ebene Facetten." onClick={() => void exportFile('step')}>STEP (alle Teile)</button></div>
       <p className="hint">Teile mit Namen und Farben, in Drucklage auf der Druckplatte verteilt; Schrift-Einlagen als Teil des Deckels bzw. der Unterschale (eigenes Filament wählbar). Aufbau nach der 3MF-Kernspezifikation (Objekte, Komponenten, Grundmaterial mit Farbe), wie ihn Bambu Studio und PrusaSlicer lesen; slicer-eigene Einstellungen (Filament je Teil, Druckprofil) stehen nicht darin.</p>
       <div className="row">{res?.parts.map(p => <button key={p.id} onClick={() => void exportFile('stl', p.id, p.name)}>STL {p.name}</button>)}</div>
       <h3>Passstück drucken</h3>

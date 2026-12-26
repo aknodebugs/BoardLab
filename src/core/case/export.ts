@@ -1,8 +1,10 @@
-// Ausgabe der Gehäuseteile: 3MF (alle Teile mit Namen und Farben, in Drucklage auf der Druckplatte verteilt)
+// Ausgabe der Gehäuseteile: STEP in Einbaulage, 3MF (alle Teile mit Namen und Farben, in Drucklage auf der Druckplatte verteilt)
 // und binäres STL je Teil. 3MF nach 3MF-Kernspezifikation; Schrift-Körper stecken als Bauteil im Objekt ihres
 // Trägers (Slicer wie Bambu Studio/PrusaSlicer zeigen sie als Teil, dem ein eigenes Filament zugewiesen werden kann).
 import { zipSync, strToU8 } from 'fflate'
-import type { CaseMesh, CasePart } from './build'
+import type { ManifoldToplevel } from 'manifold-3d'
+import { meshStep } from '../export/stepMesh'
+import { meshToManifold, toMesh, type CaseMesh, type CasePart } from './build'
 import { printTransform } from './checks'
 
 /** Teil in Drucklage, unten auf z = 0 und in x/y um den Ursprung zentriert (gruppenweise gleich verschoben) */
@@ -97,6 +99,16 @@ export function exportStl(part: CasePart): Uint8Array {
     dv.setUint16(o, 0, true); o += 2
   }
   return new Uint8Array(buf)
+}
+
+/** STEP mit allen Teilen in Einbaulage (gleicher Nullpunkt wie der STEP der Platine); Rundungen als ebene Facetten */
+export function exportCaseStep(w: ManifoldToplevel, parts: CasePart[], title: string): string {
+  // haardünne Dreiecke zusammenfassen (1 µm): An ihren fast punktförmigen Kanten zerfällt der Körper in CAD-Programmen in einzelne Flächen
+  return meshStep(parts.map(p => {
+    const m = meshToManifold(w, p.mesh.position, p.mesh.index)
+    if (!m) throw new Error(`${p.name}: Der Körper ist nicht geschlossen, daraus wird kein STEP.`)
+    return { name: p.name, color: p.color, mesh: toMesh(m.simplify(0.001)) }
+  }), title).text
 }
 
 /** Dateiname ohne Sonderzeichen */

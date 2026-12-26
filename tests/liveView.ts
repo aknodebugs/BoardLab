@@ -66,7 +66,7 @@ if (process.platform === 'win32') { // Am anderen Ende antwortet etwas anderes a
 
 console.log('Schritt zum Werkzeug')
 const parts = { footprints: [1] }, none = { footprints: [] }
-ok(stepFor('schematic_connect', parts) === 'schematic' && stepFor('route_all', parts) === 'view' && stepFor('new_project', none) === 'schematic' && stepFor('calc_trace', parts) === '' && stepFor('schematic_netlist', parts) === '', 'Schaltplan, Ansicht, sonst unverändert')
+ok(stepFor('schematic_connect', parts) === 'schematic' && stepFor('route_all', parts) === 'view' && stepFor('new_project', none) === 'schematic' && stepFor('enclosure', parts) === 'case' && stepFor('calc_trace', parts) === '' && stepFor('schematic_netlist', parts) === '', 'Schaltplan, Ansicht, sonst unverändert')
 
 console.log('Echter MCP-Server')
 const frames: LiveFrame[] = [], steps = new Set<string>()

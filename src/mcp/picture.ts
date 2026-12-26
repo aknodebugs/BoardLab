@@ -35,7 +35,7 @@ export function layerColor(b: Board, l: string): [RGB, string] {
 const BACK: RGB = [24, 26, 30], BOARD: RGB = [38, 44, 46], HI: RGB = [255, 226, 40], GOLD: RGB = [206, 178, 98]
 
 /** Bildfläche mit Deckkraft-Masken: Eine Lage wird erst als Maske gezeichnet, dann einmal eingefärbt – überlappendes Kupfer wird so nicht doppelt dunkel. */
-class Canvas {
+export class Canvas {
   readonly px: Uint8ClampedArray
   constructor(readonly w: number, readonly h: number) { this.px = new Uint8ClampedArray(w * h * 3); for (let i = 0; i < w * h; i++) { this.px[i * 3] = BACK[0]; this.px[i * 3 + 1] = BACK[1]; this.px[i * 3 + 2] = BACK[2] } }
   mask() { return new Uint8Array(this.w * this.h) }

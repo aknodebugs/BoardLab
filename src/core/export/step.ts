@@ -29,8 +29,8 @@ export interface StepExportResult { text: string; parts: number; embedded: numbe
 
 type Loop = { poly: Vec2[] } | { c: Vec2; r: number }
 
-const num = (v: number) => { const s = (Math.abs(v) < 1e-12 ? 0 : v).toPrecision(12); const t = s.includes('e') ? s.replace(/0+e/, 'e') : s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '.') : s + '.'; return t.replace('e', 'E') }
-const str = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "''").replace(/[^\x20-\x7e]/g, c => ({ ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', '°': 'deg', 'Ω': 'Ohm', 'µ': 'u' } as Record<string, string>)[c] ?? '_')}'`
+export const num = (v: number) => { const s = (Math.abs(v) < 1e-12 ? 0 : v).toPrecision(12); const t = s.includes('e') ? s.replace(/0+e/, 'e') : s.includes('.') ? s.replace(/0+$/, '').replace(/\.$/, '.') : s + '.'; return t.replace('e', 'E') }
+export const str = (s: string) => `'${s.replace(/\\/g, '\\\\').replace(/'/g, "''").replace(/[^\x20-\x7e]/g, c => ({ ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss', '°': 'deg', 'Ω': 'Ohm', 'µ': 'u' } as Record<string, string>)[c] ?? '_')}'`
 
 /** Matrix (Spalten von R, Verschiebung) aus Drehungen in Grad: R = Rz·Ry·Rx. */
 export function rotZYX(rx: number, ry: number, rz: number): Placement3['r'] {
@@ -61,7 +61,7 @@ export function modelPlacement(pl: { at: Vec2; rot: number; rx: number; ry: numb
   return compose(compose(holder, inner), norm ?? IDENT)
 }
 
-class Writer {
+export class Writer {
   lines: string[] = []
   n = 0
   add(e: string) { this.n++; this.lines.push(`#${this.n}=${e};`); return '#' + this.n }

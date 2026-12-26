@@ -498,7 +498,7 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'case', title: 'Gehäuse zum Drucken', group: 'Ansicht',
-    summary: 'Unterschale und Deckel aus der Platine ableiten, Öffnungen und Dome setzen, prüfen und als 3MF oder STL ausgeben.',
+    summary: 'Unterschale und Deckel aus der Platine ableiten, Öffnungen und Dome setzen, prüfen und als 3MF, STL oder STEP ausgeben.',
     body: [
       { shot: 'gehaeuse', caption: 'Der Schritt „Gehäuse"', marks: { 1: 'Merkmale: was aus der Platine kommt, was du hinzufügst, Ausgabe', 2: '3D-Ansicht des Gehäuses', 3: 'Geschlossen, Offen (Deckel abgehoben) oder Platine (Gehäuse durchsichtig)', 4: 'Prüfungen' } },
       { steps: ['Platine laden oder entwerfen, dann Schritt **Gehäuse** wählen. BoardLab rechnet Unterschale und Deckel aus Umriss, Befestigungslöchern und Bauteilhöhen – auch bei runden oder frei geformten Platinen.', 'Links ein **Merkmal** anklicken: rechts stehen seine Einstellungen. Das Häkchen schaltet es ein oder aus.', 'Rechts unter **Prüfungen** nachsehen, ob alles passt. Grün heißt geprüft und in Ordnung, Gelb ist ein Hinweis, Rot ein Fehler, Grau „konnte nicht prüfen".', 'Unter **Ausgabe** das Gehäuse als **3MF** (alle Teile in Drucklage) oder je Teil als **STL** speichern.'] },
@@ -526,7 +526,7 @@ export const TOPICS: HelpTopic[] = [
       { shot: 'gehaeuse-waerme-details', caption: 'Gehäuse, Lüftung und Prüfungen', marks: { 1: 'Wände innen/außen, Wärme je Fläche, heiße Stellen (Dome an der Platine)', 2: 'Lüftung: Durchsatz mit Formel bzw. Lüfter-Arbeitspunkt', 3: 'Prüfungen: Erweichung, Bauteilgrenzen, Lüftungsfehler' } },
       { warn: 'Gegen vier gemessene Kunststoffgehäuse lag die Erwärmung zwischen 32 % zu niedrig und 19 % zu hoch. Die Innenluft ist ein Mittelwert, nahe an einem heißen Teil ist sie wärmer. Für warme Bauteile die Höchsttemperatur aus dem Datenblatt eintragen, sonst ist die Grenze nur geschätzt. Schmale gedruckte Schlitze lassen viel weniger Luft durch, als ihre Fläche vermuten lässt. Für Grenzfälle am fertigen Gerät nachmessen.' },
       { h: 'Ausgabe' },
-      { list: ['**3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; Schrift-Einlagen als eigener Körper im Teil.', '**STL** je Teil.', 'In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.'] },
+      { list: ['**3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; Schrift-Einlagen als eigener Körper im Teil.', '**STL** je Teil.', '**STEP** für Fusion 360 und andere CAD-Programme: alle Teile in Einbaulage, mit demselben Nullpunkt wie der STEP der Platine. Rundungen sind ebene Facetten; zum Drucken 3MF nehmen.', 'Über **Claude** geht das auch im Gespräch („Mach die Wand 3 mm dick", „Gib das Gehäuse als 3MF aus"). Es sind dieselben Einstellungen, das Fenster zeigt sie sofort, Strg+Z nimmt sie zurück. Anbauteile und fremde Gehäuse aus STEP lädt nur das Fenster.', 'In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.'] },
       { warn: 'Alle Maße sind Startwerte für FDM-Drucker mit 0,4-mm-Düse. Drucker, Filament und Einstellungen streuen – das Passstück zeigt, ob Spiel und Bohrungen am eigenen Drucker passen.' }
     ],
     see: ['view', 'step-export', 'thermal', 'accuracy', 'bom-order']

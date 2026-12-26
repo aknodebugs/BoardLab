@@ -802,7 +802,8 @@ export class Session {
 
   // ---------- Entwurfsprüfung ----------
   designReview(a: { brief?: boolean }) {
-    const b = this.need(), circuit = a.brief === false ? '' : reviewBrief(b)
+    // Der Text entsteht immer: Dabei fällt eine Platine mit unbrauchbaren Maßen auf, die sonst ohne Befund durchginge
+    const b = this.need(), circuit = reviewBrief(b)
     // eine große Schaltung füllt als Text die ganze Antwort – dann nur auf ausdrücklichen Wunsch
     const big = a.brief === undefined && circuit.length > 20_000
     const found = designReview(b), chips = chipTable(b, found)
@@ -827,7 +828,8 @@ export class Session {
         id: k.fab.id, name: k.fab.name, compatible: !k.warnings.length, warnings: k.warnings, customs_and_tax_estimated: k.fab.importNote,
         rows_estimated: k.estimatedRows, rows_own: k.ownRows,
         prices: k.results.map(r => ({ quantity: r.qty, ordered: r.ordered, board_usd: r.pcb, assembly_usd: r.assembly, shipping_usd: r.shipping, total_usd: r.total, total_text: fmtRange(r.total), notes: r.notes })),
-        sources: k.fab.rows.filter(r => r.quelle).map(r => ({ key: r.key, source: r.quelle, as_of: r.stand }))
+        // gleiche Quelle mit gleichem Stand einmal nennen, dahinter die Zeilen, die daraus stammen
+        sources: [...k.fab.rows.filter(r => r.quelle).reduce((m, r) => { const id = r.quelle + '|' + r.stand, e = m.get(id) ?? { source: r.quelle!, as_of: r.stand, keys: [] as string[] }; e.keys.push(r.key); return m.set(id, e) }, new Map<string, { source: string; as_of?: string; keys: string[] }>()).values()]
       }))
     }
   }
@@ -1188,7 +1190,9 @@ export class Session {
     const flag = (r: PartRow, k: FieldKey) => k === 'dnp' ? { schematic: r.sch.dnp === '1', board: r.pcb.dnp === '1' } : { schematic: r.sch[k] ?? '', board: r.pcb[k] ?? '' }
     // Positionen wie die Stückliste; ohne LCSC-Nummer wie die Bestellampel (SMD auf der Platine, Nummer am Footprint fehlt)
     const head = { count: rows.length, positions: positionCount(rows), dnp: rows.filter(r => r.dnp).map(r => r.ref), smd_without_lcsc: rows.filter(r => r.kind === 'smd' && !r.pcb.lcsc).map(r => r.ref) }
-    const side = (r: PartRow) => Object.fromEntries((Object.entries(r.oneSided) as [FieldKey, 'sch' | 'pcb'][]).map(([k, s]) => [k.startsWith('prop:') ? k.slice(5) : k, s === 'sch' ? 'only_schematic' : 'only_board']))
+    // Vermerke der KiCad-Bibliothek sagen nichts über das Bauteil und stehen sonst an jeder Zeile
+    const own = (k: string) => !/^(prop:)?KiLib_/.test(k), props = (r: PartRow) => Object.fromEntries(Object.entries(r.props).filter(([k]) => own(k)))
+    const side = (r: PartRow) => Object.fromEntries((Object.entries(r.oneSided) as [FieldKey, 'sch' | 'pcb'][]).filter(([k]) => own(k)).map(([k, s]) => [k.startsWith('prop:') ? k.slice(5) : k, s === 'sch' ? 'only_schematic' : 'only_board']))
     if (a.group) return {
       ...head, groups: groups.map(g => {
         const r = g.rows[0]
@@ -1198,10 +1202,10 @@ export class Session {
     return {
       ...head, parts: rows.map(r => ({
         ref: r.ref, value: r.value, footprint: r.footprint || null, ...(r.lcsc ? { lcsc: r.lcsc } : {}), ...(r.mpn ? { mpn: r.mpn } : {}), ...(r.manufacturer ? { manufacturer: r.manufacturer } : {}),
-        ...(r.dnp ? { dnp: true } : {}), ...(Object.keys(r.props).length ? { fields: r.props } : {}),
+        ...(r.dnp ? { dnp: true } : {}), ...(Object.keys(props(r)).length ? { fields: props(r) } : {}),
         ...(r.inSch ? {} : { only_on_board: true }), ...(r.onBoard ? {} : { only_in_schematic: true }), ...(r.dupRef ? { duplicate_ref: true } : {}),
         ...(r.conflicts.length ? { schematic_differs_from_board: Object.fromEntries(r.conflicts.map(k => [k.startsWith('prop:') ? k.slice(5) : k, flag(r, k)])) } : {}),
-        ...(Object.keys(r.oneSided).length ? { one_sided: side(r) } : {})
+        ...(Object.keys(side(r)).length ? { one_sided: side(r) } : {})
       }))
     }
   }

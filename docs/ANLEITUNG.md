@@ -877,7 +877,7 @@ Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
 <a id="t-case"></a>
 ### Gehäuse zum Drucken
 
-*Unterschale und Deckel aus der Platine ableiten, Öffnungen und Dome setzen, prüfen und als 3MF oder STL ausgeben.*
+*Unterschale und Deckel aus der Platine ableiten, Öffnungen und Dome setzen, prüfen und als 3MF, STL oder STEP ausgeben.*
 
 ![Der Schritt „Gehäuse"](img/gehaeuse.jpg)
 *Der Schritt „Gehäuse"*
@@ -976,6 +976,8 @@ BoardLab schätzt, wie warm es im Gehäuse wird, mit einem Wärmenetz statt eine
 
 - **3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; Schrift-Einlagen als eigener Körper im Teil.
 - **STL** je Teil.
+- **STEP** für Fusion 360 und andere CAD-Programme: alle Teile in Einbaulage, mit demselben Nullpunkt wie der STEP der Platine. Rundungen sind ebene Facetten; zum Drucken 3MF nehmen.
+- Über **Claude** geht das auch im Gespräch („Mach die Wand 3 mm dick", „Gib das Gehäuse als 3MF aus"). Es sind dieselben Einstellungen, das Fenster zeigt sie sofort, Strg+Z nimmt sie zurück. Anbauteile und fremde Gehäuse aus STEP lädt nur das Fenster.
 - In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.
 
 > ⚠️ **Achtung:** Alle Maße sind Startwerte für FDM-Drucker mit 0,4-mm-Düse. Drucker, Filament und Einstellungen streuen – das Passstück zeigt, ob Spiel und Bohrungen am eigenen Drucker passen.

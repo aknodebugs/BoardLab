@@ -165,5 +165,12 @@ console.log('Speichern und ältere Projekte')
   ok(old.heat.ambient === 25 && old.heat.reserve === 15 && old.heat.load === 'full' && old.fan?.volt === 12 && old.fan.speed === 'normal', 'ältere Einstellungen ohne Wärmefelder bekommen Startwerte')
 }
 
+console.log('Bereich der Leistung bei Schlitzen oder Lüfter')
+for (const [name, s] of [['Schlitze', S({ ventsOn: true, vents: geo.ventSuggest })], ['Lüfter', S({ fan: { on: true, size: 30, face: 'back', u: 0, v: 0 } })]] as const) {
+  let r: ReturnType<typeof heat> | undefined, why = ''
+  try { r = heat(s, hot.map(p => ({ ...p, pLo: p.power * 0.7, pHi: p.power * 1.4 })), await computeCase(board, s, { powers })) } catch (e) { why = (e as Error).message }
+  ok(!!r && r.current !== 'closed' && Number.isFinite(r.air), `${name}: gerechnet${r ? `, Innenluft ${f(r.air, 1)} °C` : ' – ' + why}`)
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nWärme im Gehäuse: alles in Ordnung')
 process.exit(failed ? 1 : 0)

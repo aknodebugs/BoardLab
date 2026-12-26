@@ -16,6 +16,8 @@ const pdfWorker = () => ({
   name: 'boardlab-pdf-worker',
   generateBundle(this: { emitFile(f: { type: 'asset'; fileName: string; source: Uint8Array }): string }) {
     this.emitFile({ type: 'asset', fileName: 'pdf.worker.mjs', source: readFileSync(resolve(__dirname, 'node_modules/pdfjs-dist/legacy/build/pdf.worker.min.mjs')) })
+    // Geometrie-Bibliothek des Gehäuse-Werkzeugs (src/mcp/caseTool.ts), ebenfalls erst zur Laufzeit gelesen
+    this.emitFile({ type: 'asset', fileName: 'manifold.wasm', source: readFileSync(resolve(__dirname, 'node_modules/manifold-3d/manifold.wasm')) })
   }
 })
 

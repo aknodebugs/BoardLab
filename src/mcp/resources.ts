@@ -15,7 +15,9 @@ export const RESOURCES = {
   /** kleine Bauteilbibliothek (Ordner mit index/symbols.json) */
   library: { name: 'grundbibliothek', probe: 'grundbibliothek/index/symbols.json' },
   /** Beispielplatine für open_project mit path "demo" */
-  demo: { name: 'demo.kicad_pcb', probe: 'demo.kicad_pcb' }
+  demo: { name: 'demo.kicad_pcb', probe: 'demo.kicad_pcb' },
+  /** Geometrie-Bibliothek für das Gehäuse (manifold-3d); aus dem Quelltext gestartet kommt sie aus node_modules */
+  geometry: { name: 'manifold.wasm', probe: 'manifold.wasm' }
 } as const
 
 /** Ordner, in denen gesucht wird – BOARDLAB_RESOURCES zuerst, dann neben der Bündeldatei, dann der Programm- bzw. Projektordner */
