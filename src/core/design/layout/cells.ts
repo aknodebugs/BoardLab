@@ -199,11 +199,13 @@ function buildCell(board: Board, roles: Roles, geo: (fi: number) => PartG[], roo
     const sw = pin(/^(SW|LX|PH)$/i), vin = pin(/^(V?IN|PVIN)$/i), gp = pads.find(p => gnd[p.net]), bst = pin(/^(BST|BOOT|CB|BS)$/i)
     if (me.kind !== 'ic' || !sw || !vin || !gp || Math.abs(vin.y - gp.y) > 0.05 || pads.length > 8) return
     const nets = (fi: number) => new Set(geo(fi)[0].pads.map(p => p.net)), find = (f: (n: Set<number>, s: PartInfo) => boolean) => sats.filter(s => left.has(s.fi) && f(nets(s.fi), s)).map(s => s.fi)
-    const cin = find((n, s) => n.has(vin.net) && s.farad !== undefined).sort((a, b) => (roles.parts.get(b)!.farad ?? 0) - (roles.parts.get(a)!.farad ?? 0))
+    // zuerst der größte Keramikkondensator, dahinter der Elko (ab 100 µF): Er trägt nichts zum schnellen Schaltstrom bei
+    const uF = (fi: number) => { const v = roles.parts.get(fi)!.farad ?? 0; return v >= 1e-4 ? -v : v }
+    const cin = find((n, s) => n.has(vin.net) && s.farad !== undefined).sort((a, b) => uF(b) - uF(a))
     const coil = find((n, s) => n.has(sw.net) && /^L\d/i.test(s.ref))[0]
     if (!cin.length || coil === undefined) return
     const out = [...nets(coil)].find(n => n !== sw.net)!, cb = bst ? find(n => n.has(bst.net) && n.has(sw.net))[0] : undefined
-    const cout = find((n, s) => n.has(out) && s.farad !== undefined)
+    const cout = find((n, s) => n.has(out) && n.has(gp.net) && s.farad !== undefined)
     // nach rechts zeigt die Schaltseite; liegt SW links, wird gespiegelt gerechnet (nur Drehung um 180° ist nicht möglich)
     const right = sw.x > 0, down = vin.y > 0, X = right ? 1 : -1, Y = down ? 1 : -1, u = g0[0].u
     const turnFor = (fi: number, net: number, dir: (p: PadG) => number) => ROTS.reduce((a, b) => dir(geo(fi)[b].pads.find(p => p.net === net)!) > dir(geo(fi)[a].pads.find(p => p.net === net)!) + 0.05 ? b : a)

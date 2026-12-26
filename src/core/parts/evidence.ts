@@ -56,7 +56,7 @@ export const EVIDENCE: Evidence[] = [
   // ---------------- Schaltregler ----------------
   [/LM2596/, 'ioutMax', g('TI LM2596 (SNVS124G)', 'Titel')], [/LM2576/, 'vinMax ioutMax tjMax', g('TI LM2576/LM2576HV (SNVS107G)', `Kap. 6.3 ${ROC}: LM2576 40 V, LM2576HV 60 V`)],
   [/TPS54331/, 'vinMax ioutMax tjMax', g('TI TPS54331 (SLVS839H)', `Kap. 6.3 ${ROC}`)], [/TPS5430(?!\d)/, 'vinMax ioutMax', g('TI TPS5430 (SLVS632L)', ROC)], [/LMR33630/, 'vinMax ioutMax', g('TI LMR33630 (SNVSAN3F)', 'S. 1 „Features"')],
-  [/AP6320[0135]/, 'vinMax ioutMax', g('Diodes AP63200/1/3/5 (DS41326 Rev. 3)', `S. 4 ${ROC}`)], [/MT3608/, 'vinMax', g('Aerosemi MT3608', '„Electrical Characteristics": Operating Input Voltage 2 … 24 V')],
+  [/AP6320[0135]/, 'vinMax ioutMax rthJA tjMax', g('Diodes AP63200/1/3/5 (DS41326 Rev. 3)', `S. 4 ${ROC} und „Thermal Resistance", Abschnitt „Thermal Shutdown" ff. (TJ höchstens 125 °C)`)], [/MT3608/, 'vinMax', g('Aerosemi MT3608', '„Electrical Characteristics": Operating Input Voltage 2 … 24 V')],
   [/TPS62903/, 'vinMin vinMax ioutMax tjMax', g('TI TPS62903 (SLVSES3A)', ROC)], [/TPS62902/, 'vinMin vinMax ioutMax tjMax', g('TI TPS62902 (SLVSFM1A)', `Kap. 6.3 ${ROC}`)], [/TPS54360B?/, 'vinMin vinMax ioutMax tjMax', g('TI TPS54360B (SNVSB93)', ROC)],
   [/LMR38020/, 'vinMin vinMax ioutMax tjMax', g('TI LMR38020 (SNVSC40E)', ROC)], [/TLV62568/, 'vinMin vinMax ioutMax tjMax', g('TI TLV62568 (SLVSD89B)', `Kap. 6.3 ${ROC}`)], [/TLV62569/, 'vinMin vinMax ioutMax tjMax', g('TI TLV62569 (SLVSDG1C)', ROC)],
   [/LM3671/, 'vinMin vinMax ioutMax tjMax', g('TI LM3671', ROC)], [/TPS6303[01]/, 'vinMin vinMax tjMax', g('TI TPS63030/TPS63031 (SLVS696D)', ROC)],

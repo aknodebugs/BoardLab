@@ -46,7 +46,11 @@ export interface ControllerSpec {
   supply: 'rail' | 'module'
   /** kleinste Betriebsspannung am Versorgungspin (V) */
   vMin: number
-  /** Strom an 3,3 V: Spitze (Leitungen, Reglergrenze) und Mittelwert (Wärme) in A */
+  /**
+   * Strom an 3,3 V in A. iPeak: Spitze für Leitungen und Reglerwahl. ESP32-Familie 0,5 A: Espressif verlangt eine Quelle ab 0,5 A (Modulblatt ESP32-S3-WROOM-1,
+   * „Recommended Operating Conditions"); gemessen nennt Espressif beim Senden bis 335 mA (ESP32-C3 v2.5, Tab. 5-7) und 340 mA (ESP32-S3 v2.2, Tab. 5-7).
+   * iAvg: Mittel mit WLAN, geschätzt – das Blatt nennt keines. Empfangen kostet 84–91 mA, Modem-Sleep 13–28 mA (C3), dazu seltenes Senden.
+   */
   iPeak: number
   iAvg: number
   /** frei vergebbare Pins in Vergabereihenfolge */

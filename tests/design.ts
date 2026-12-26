@@ -92,7 +92,8 @@ ok(/\*\*Empfehlung:\*\*/.test(dt) && /\*\*Warum:\*\*/.test(dt) && /\*\*Alternati
 ok(pA.decisions.every(d => d.choice && d.why && d.alternatives.length > 0), `${pA.decisions.length} Entscheidungen, alle begründet mit Alternativen`)
 ok(pA.decisions.some(d => /TPS54360B/.test(d.choice) && /4,5–60 V/.test(d.choice) && /45,4 V/.test(d.why)), 'Regler an 24 V: 60-V-Typ, weil die TVS erst bei 45,4 V klemmt')
 const pB = planDesign(B.req)
-ok(has(pB, 'usbc') && has(pB, 'ldo3v3') && pB.blocks.find(b => b.block.id === 'ldo3v3')!.rename['+5V'] === 'VBUS', 'USB: Längsregler aus VBUS')
+// seit die Prüfung mit dem Sendestrom rechnet, käme der AMS1117 an 5,5 V auf über 120 °C – Funkmodule bekommen den Schaltregler
+ok(has(pB, 'usbc') && has(pB, 'buck3v3') && !has(pB, 'ldo3v3') && pB.blocks.find(b => b.block.id === 'buck3v3')!.rename.VIN === 'VBUS', 'USB mit Funkmodul: Schaltregler aus VBUS')
 const pC = planDesign(C.req)
 // an der Klemme mit 9 V klemmt die TVS über den 11,8 V des DRV8833: je Motor ein DRV8871
 ok(pC.blocks.filter(b => b.block.id === 'motor_hv' && b.rename.VMOT === 'VIN').length === pC.req.counts.motor && pC.netCurrents.VIN >= 3, `Motoren aus dem 9-V-Eingang, VIN ${pC.netCurrents.VIN} A`)
@@ -155,9 +156,11 @@ const g23: Requirements = { ...A.req, features: [...A.req.features, 'motor', 'le
 const pg = planDesign(g23)
 ok(pg.gpio.length === 23 && !validateRequirements(g23).some(t => /sichere GPIOs/.test(t)) && !pg.warnings.some(t => /sichere GPIOs/.test(t)), `23 Signale passen genau (Plan ${pg.gpio.length}, Prüfung ohne Meldung)`)
 ok(validateRequirements({ ...g23, counts: { led: 10, load: 2, motor: 4 } }).some(t => /24 Signale/.test(t)), 'ein Signal mehr: Prüfung meldet 24')
-// 8: AMS1117-Wärme aus dem Mittelwert, Spitze getrennt genannt
-const ams = pB.decisions.find(d => /AMS1117/.test(d.choice))!
-ok(/0,15 A/.test(ams.why) && /Sendespitzen bis 0,5 A/.test(ams.why) && /0,33 W/.test(ams.why), 'AMS1117: Mittel 0,15 A → 0,33 W bei 5,5 V, Spitze getrennt: ' + ams.why.slice(0, 80))
+// 8: Mittel (geschätzt) und Sendespitze getrennt genannt, die Wahl fällt nach der Spitze
+const ams = pB.decisions.find(d => /AP63200/.test(d.choice))!
+ok(/Mittel rund 0,15 A \(geschätzt\)/.test(ams.why) && /bis 0,5 A/.test(ams.why) && /0,33 W im Mittel/.test(ams.why) && /1,1 W, solange/.test(ams.why) && /3,8 V/.test(ams.why), 'Schaltregler an USB: Mittel 0,15 A und Spitze 0,5 A getrennt begründet: ' + ams.why.slice(0, 80))
+const pAt = planDesign(parseRequirements('ATmega328 mit USB').req)
+ok(has(pAt, 'ldo3v3') && !has(pAt, 'buck3v3') && pAt.decisions.some(d => /AMS1117/.test(d.choice) && /auch das dauernd zulässig/.test(d.why)), 'ATmega328 an USB: 0,1 A – der Längsregler bleibt kühl und wird behalten')
 // 10: Li-Ion-Pack voll = 4,2/3,7 × Nennspannung
 ok(parseRequirements('Motorsteuerung 2 DC-Motoren 7,4 V Akku').req.power.vMax === 8.4, '7,4-V-Akku voll geladen 8,4 V')
 // 11: Uhrenquarz an IO15/IO16 – belegte Pins genannt
@@ -762,7 +765,7 @@ console.log('High-Side-Lastausgang, Versorgungsbaum, Spannungsteiler, Wechselspa
   // Versorgungsbaum: Quelle → Schienen → Verbraucher, mit Bereich, Strom und Herkunft
   const tree = dp.supply, rails = supplyRails(tree)
   ok(/Schraubklemme: 10,8–13,2 V Gleichspannung \(Nennwert 12 V\)/.test(tree.source) && /Angenommen ist Gleichspannung/.test(tree.source) && rails.map(r => r.net).join() === 'VIN_RAW,VIN,+3V3'
-    && rails[0].amps === 24.18 && /Verpolschutz/.test(rails[1].from) && /AP63203 aus VIN/.test(rails[2].from) && rails[2].vMin === 3.3 && rails[2].users.some(u => /ESP8266/.test(u)) && tree.lines.length === 4,
+    && rails[0].amps === 24.18 && /Verpolschutz/.test(rails[1].from) && /AP63200 aus VIN/.test(rails[2].from) && rails[2].vMin === 3.3 && rails[2].users.some(u => /ESP8266/.test(u)) && tree.lines.length === 4,
     `Versorgungsbaum: ${tree.lines.slice(1).map(l => l.trim().split(' – ')[0]).join(' → ')}`)
   const tu = planDesign(P('USB-C betriebene LED-Anzeige mit ESP32 und I2C Sensor').req).supply
   ok(/^USB: 5 V Gleichspannung/.test(tu.source) && supplyRails(tu).some(r => r.net === 'VBUS') && supplyRails(tu).some(r => r.net === '+3V3' && /aus (VBUS|\+5V)/.test(r.from)), 'Versorgungsbaum bei USB: VBUS → 3,3 V')

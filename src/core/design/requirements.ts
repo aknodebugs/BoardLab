@@ -100,7 +100,7 @@ export const LIMITS = {
   // Lastschalter Minus: AO3400A bis 2 A dauernd (an einer Zelle zwei parallel bis 4 A), darüber IRLR3636 im DPAK mit Gate-Treiber bis 6,5 A (loads.ts, NFETS). Eingang: der Verpolschutz
   // ist bis 30 V auslegbar (entry.ts).
   // Ströme (A, dauerhaft): USB-C ohne PD höchstens 3 A,
-  // Schaltregler AP63203/AP63205 je 2 A, AMS1117 1 A, AP2112K 0,6 A; DRV8833 1,5 A Dauerstrom je H-Brücke (Spitze 2 A)
+  // Schaltregler AP63200/AP63205 je 2 A, AMS1117 1 A, AP2112K 0,6 A; DRV8833 1,5 A Dauerstrom je H-Brücke (Spitze 2 A)
   usbA: 3, buckA: 2, /** stärkster Schaltregler (TPS54360B, entry.ts BUCK_HV.amps) */ railA: 3.5, ams1117A: 1, ap2112A: 0.6, drv8833A: 1.5,
   // Motoren: DRV8833 bis 10,8 V, darüber DRV8871 (1,5 A dauernd, Baukasten bis 30 V); in einer Drehrichtung ein AO3400A bis 1,9 A (modules.ts)
   motorVmax: 30, brushedA: 1.9
@@ -1429,10 +1429,10 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   }
   if (!(vMin > 0) || !(vMax > 0)) block('Die Eingangsspannung fehlt oder ist nicht positiv.')
   if (vMin > vMax) block(`Eingangsspannung: Minimum ${de(vMin)} V liegt über dem Maximum ${de(vMax)} V.`)
-  if (vMax > LIMITS.buck3v3[1]) block(`Eingang bis ${de(vMax)} V: Die Schaltregler im Baukasten (AP63203/AP63205) vertragen höchstens 32 V – ein Vorregler oder ein anderer Regler ist nötig.`)
+  if (vMax > LIMITS.buck3v3[1]) block(`Eingang bis ${de(vMax)} V: Die Schaltregler im Baukasten (AP63200/AP63205) vertragen höchstens 32 V – ein Vorregler oder ein anderer Regler ist nötig.`)
   if (source === 'usb' && (vMin < 4.3 || vMax > 5.5)) block(`USB liefert 5 V (4,5–5,5 V), nicht ${de(vMin)}–${de(vMax)} V.`)
   if (source === 'battery' && (vMin < 2.5 || vMax > 4.35)) block(`Eine Li-Ion-Zelle liegt bei 3,0–4,2 V; ${de(vMin)}–${de(vMax)} V passen nicht dazu (mehrere Zellen in Reihe: als Gleichspannungseingang angeben).`)
-  if (vMax > LIMITS.ldoDirectMax && vMin < LIMITS.buck3v3[0]) block(`Eingang ${de(vMin)}–${de(vMax)} V: Unter 3,8 V regelt der AP63203 nicht mehr sauber auf 3,3 V, über 5,5 V wird der Längsregler zu heiß – den Bereich enger fassen.`)
+  if (vMax > LIMITS.ldoDirectMax && vMin < LIMITS.buck3v3[0]) block(`Eingang ${de(vMin)}–${de(vMax)} V: Unter 3,8 V regelt der AP63200 nicht mehr sauber auf 3,3 V, über 5,5 V wird der Längsregler zu heiß – den Bereich enger fassen.`)
   if (req.rails.includes(5)) {
     if (source === 'battery') block('5 V aus einer Li-Ion-Zelle braucht einen Aufwärtswandler – im Baukasten gibt es keinen.')
     else if (vMax > LIMITS.ldoDirectMax && vMin < LIMITS.buck5v[0]) block(`Für 5 V braucht der AP63205 mindestens 5,5 V am Eingang; der Eingang fällt bis ${de(vMin)} V.`)

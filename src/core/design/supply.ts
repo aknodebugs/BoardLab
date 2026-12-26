@@ -10,7 +10,7 @@ export interface SupplyRail {
   net: string
   /** Spannungsbereich (V) und größter Strom (A; 0 = nicht bilanziert) */
   vMin: number; vMax: number; amps: number
-  /** Herkunft in Worten („von der Schraubklemme", „Abwärtsregler AP63203 aus VIN") */
+  /** Herkunft in Worten („von der Schraubklemme", „Abwärtsregler AP63200 aus VIN") */
   from: string
   /** Verbraucher an diesem Netz (Bausteintitel, gleiche zusammengefasst) */
   users: string[]

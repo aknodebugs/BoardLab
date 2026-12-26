@@ -1,7 +1,8 @@
-// Erzeugt von tools/drehtabelle.ts am 2026-12-25 – nicht von Hand ändern.
+// Erzeugt von tools/drehtabelle.ts am 2026-12-26 – nicht von Hand ändern.
 // Drehversatz (Grad) der KiCad-Bauform gegen die Nulllage der Katalog-Bauform derselben LCSC-Nummer, aus der Lage der Pads gerechnet.
 // Vergleichsgrundlage: EasyEDA-Bibliothek von JLCPCB/LCSC (https://easyeda.com). Nicht eindeutige Teile fehlen hier und bleiben zu prüfen.
 export const CPL_TABLE: Record<string, number> = {
+  'C1620|C_0603_1608Metric': 0,
   'C1671|C_0603_1608Metric': 0,
   'C2145|SOT-23': 180,
   'C2286|LED_0603_1608Metric': 0,
@@ -91,9 +92,9 @@ export const CPL_TABLE: Record<string, number> = {
   'C524806|TI_SO-PowerPAD-8_ThermalVias': 270,
   'C585350|microSD_HC_Molex_104031-0811': 180,
   'C701341|ESP32-WROOM-32E': 270,
-  'C780769|TSOT-23-6': 270,
   'C967633|LGA-14_3x2.5mm_P0.5mm_LayoutBorder3x4y': 0,
   'C2071056|TSOT-23-6': 270,
+  'C2071868|TSOT-23-6': 180,
   'C2653552|ST_MultiPowerSO-30': 270,
   'C2682775|Crystal_SMD_3225-4Pin_3.2x2.5mm': 0,
   'C2887910|TSSOP-10_3x3mm_P0.5mm': 270,

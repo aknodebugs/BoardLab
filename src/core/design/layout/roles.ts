@@ -80,7 +80,8 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
   const isFeed = (n: Need) => { const f = fps[n.ic.fi], names = f.pads.filter(p => n.pads.includes(p.num)).map(p => p.pin ?? ''); return names.some(s => s) && names.every(s => /^(~?\{?EN|FB|SW|LX|CE|SHDN|NRST|~?\{?RST|IO\d|GPIO\d|P[A-H]\d)/i.test(s)) }
   for (const c of [...caps].sort((a, b) => val(a) - val(b) || a - b)) {
     const p = parts.get(c)!, net = hot(c), all = needs.filter(n => n.net === net && !isFeed(n)), own = all.filter(n => n.ic.group === p.group), small = val(c) < 1e-6
-    const list = own.length ? own : p.group.includes(':') && [...parts.values()].some(q => q.group === p.group && q.kind === 'ic' && q.fi !== c && netsOf(q.fi).includes(net)) ? [] : all
+    // Ausgangskondensatoren eines Schaltreglers bleiben an ihrer Spule, auch wenn der Regler selbst nur über den Teiler am Ausgang hängt
+    const list = own.length ? own : p.group.includes(':') && [...parts.values()].some(q => q.group === p.group && (q.kind === 'ic' || (!small && /^L\d/i.test(q.ref))) && q.fi !== c && netsOf(q.fi).includes(net)) ? [] : all
     if (!list.length) continue
     // Regler brauchen zuerst ihre großen Kondensatoren, alle anderen Bausteine zuerst 100 nF
     const regs = (n: Need) => fps[n.ic.fi].pads.length <= 8 && /Regulator|TO-?263|SOT-223|TSOT|SOT-89/i.test(idOf(fps[n.ic.fi]) + ' ' + (board.schematic?.symbols.find(s => s.ref === n.ic.ref)?.def ?? '')) ? 1 : 0

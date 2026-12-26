@@ -170,6 +170,13 @@ export function fpArea(fp: string): number {
 
 /** Verlust eines Längsreglers in W. */
 const ldoLoss = (vin: number, i: number) => Math.max(0, vin - 3.3) * i
+/**
+ * Höchster 3,3-V-Strom (A), für den der AMS1117 genommen wird. Gerechnet wird mit dem Spitzenstrom, denn beim Übertragen fließt er lange: Sperrschicht bei
+ * 40 °C Umgebung höchstens 105 °C (20 K unter 125 °C), 90 K/W im SOT-223 (AMS), 25 K Nachbarwärme und 36 % Unsicherheit (Richtwerte wie bei den Lastschaltern).
+ */
+const ldoMaxA = (vin: number): number => (125 - 20 - 40 - 25) / 1.36 / 90 / Math.max(0.1, vin - 3.3)
+/** 3,3-V-Schaltregler hinter USB oder 5 V: Bis 5,5 V genügt am Eingang der kleine Kondensator 10 µF/25 V (0805) */
+const buckFrom5 = (): CircuitBlock => { const b = blk('buck3v3'); return { ...b, parts: b.parts.map(p => p.key === 'C1' ? { ...p, value: '10µF/25V', footprint: 'Capacitor_SMD:C_0805_2012Metric', lcsc: 'C15850' } : p), notes: b.notes.map(n => n.replace(/ Eingangskondensator mit Spannungsreserve.*$/, '')) } }
 
 type InputRating = { role: string; part: string; vmax: number }
 /**
@@ -178,7 +185,7 @@ type InputRating = { role: string; part: string; vmax: number }
  * Gate-Treiber fehlen hier: Sie hängen hinter Vorwiderstand und Z-Diode. Der Verpolschutz wird in entry.ts eigens gerechnet.
  */
 const PART_RATING: [RegExp, string, string, number][] = [
-  [/^AP63203/, 'Schaltregler', 'AP63203', LIMITS.buck3v3[1]], [/^AP63205/, 'Schaltregler', 'AP63205', LIMITS.buck5v[1]], [/^TPS54360/, 'Schaltregler', 'TPS54360B', BUCK_HV.vMax],
+  [/^AP6320[03]/, 'Schaltregler', 'AP63200', LIMITS.buck3v3[1]], [/^AP63205/, 'Schaltregler', 'AP63205', LIMITS.buck5v[1]], [/^TPS54360/, 'Schaltregler', 'TPS54360B', BUCK_HV.vMax],
   [/^AMS1117/, 'Längsregler', 'AMS1117', LIMITS.ams1117Max], [/^MCP73831/, 'Laderegler', 'MCP73831', LIMITS.mcp73831Max], [/^DRV8833/, 'Motortreiber', 'DRV8833', LIMITS.drv8833[1]],
   ...Object.values(NFETS).map((f): [RegExp, string, string, number] => [new RegExp('^' + f.type), 'Lastschalter', f.type, f.vds]),
   ...[PFET, PFET60].map((f): [RegExp, string, string, number] => [new RegExp('^' + f.type), 'High-Side-Schalter', f.type, f.vds]),
@@ -436,32 +443,33 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
         alternatives: ['Buck-Boost-Wandler (z. B. TPS63020), um die Zelle bis 2,5 V voll auszunutzen', 'RT9080 mit nur 2 µA Ruhestrom für sehr lange Tiefschlafzeiten'],
         risks: [isS3 || !mcu ? '600 mA Grenze: Die Sendespitzen des ESP32-S3 (bis 0,5 A) passen, weitere große Verbraucher an +3V3 nicht.' : `600 mA Grenze: Der ${MC} (bis ${de(i3)} A) passt, weitere große Verbraucher an +3V3 nicht.`, 'Ruhestrom rund 55 µA – im Tiefschlaf merklich; die Firmware sollte die Zellspannung überwachen (Spannungsteiler an einen ADC-Pin) und unter 3,3 V abschalten.']
       })
-    } else if (hi <= LIMITS.ldoDirectMax && i3 + iSd <= 0.6 && ldoLoss(hi, i3avg + iSd / 4) * 90 <= 50) {
-      // Längsregler nur, wenn er kühl bleibt: höchstens 50 K im SOT-223 (90 K/W auf kleiner Kupferfläche, Richtwert) und genug Spannungsabstand bei der Spitze
+    } else if (hi <= LIMITS.ldoDirectMax && i3 + iSd <= ldoMaxA(hi)) {
+      // Längsregler nur, wenn er auch beim größten Strom kühl bleibt (Controller ohne Funk)
       add(blk('ldo3v3'), `3,3 V aus ${from}`, { '+5V': from })
       if (from === IN) logicIn = i3
       // Wärme aus dem Mittelwert (die Sendespitzen dauern nur Millisekunden, die Kühlfahne puffert sie); die Spitze extra
       // (hi ≤ 5,5 V in diesem Zweig – die 15-V-Grenze des AMS1117 kann hier nicht greifen)
       const p = ldoLoss(hi, i3avg), pPeak = ldoLoss(hi, i3)
       if (p > 1) warnings.push(`AMS1117: im Mittel ${de(p, 2)} W Verlust bei ${de(hi)} V und ${de(i3avg, 2)} A – große Kupferfläche an der Kühlfahne nötig.`)
-      const peakText = i3 > i3avg ? ` Bei Sendespitzen bis ${de(i3)} A sind es kurzzeitig ${de(pPeak, 2)} W – zu kurz, um das Gehäuse merklich zu erwärmen.` : ''
+      const peakText = i3 > i3avg ? ` Bei höchstens ${de(i3)} A sind es ${de(pPeak, 2)} W, auch das dauernd zulässig (Grenze hier ${de(ldoMaxA(hi), 2)} A).` : ''
       decisions.push({
         topic: '3,3-V-Versorgung', choice: `Längsregler AMS1117-3.3 (1 A) aus ${from}`,
         why: viaFive ? `Ohne Funkmodul ist der 3,3-V-Strom klein; aus +5 V verliert der Längsregler nur (5 − 3,3) V × ${de(i3avg, 2)} A = ${de(ldoLoss(5, i3avg), 2)} W und erzeugt kein Schaltrauschen.`
           : `Der Eingang liegt höchstens bei ${de(hi)} V. Im Mittel (${de(i3avg, 2)} A${mcu && ctl?.radio ? ', WLAN-Betrieb' : ''}) beträgt der Verlust (${de(hi)} − 3,3) V × ${de(i3avg, 2)} A = ${de(p, 2)} W – im SOT-223 mit Kupferfläche beherrschbar.${peakText} Wenige Bauteile, kein Schaltrauschen in der Nähe der Antenne.`,
-        alternatives: ['Abwärtsregler AP63203, wenn mehr als etwa 0,8 A gebraucht werden oder die Wärme stört', 'LDO mit kleinem Abfall (AP2112K, RT9080), wenn der Eingang unter 4,5 V fallen kann'],
+        alternatives: [`Abwärtsregler AP63200, wenn mehr als etwa ${de(ldoMaxA(hi), 2)} A gebraucht werden`, 'LDO mit kleinem Abfall (AP2112K, RT9080), wenn der Eingang unter 4,5 V fallen kann'],
         risks: [`Mindestabfall rund 1,1 V: Bei ${de(lo)} V am Eingang bleiben knapp ${de(Math.min(3.3, lo - 1.1))} V – Spannungsabfall im USB-Kabel klein halten.`, 'Am Ausgang sitzt ein Tantalkondensator 22 µF: Der AMS1117 braucht dessen Serienwiderstand – beim Ersetzen nicht einfach Keramik nehmen.']
       })
     } else {
-      add(blk('buck3v3'), `3,3 V aus ${de(lo)}–${de(hi)} V`, from === 'VIN' ? {} : { VIN: from })
-      if (lo < LIMITS.buck3v3[0]) stop(`AP63203: Eingang fällt bis ${de(lo)} V, braucht aber mindestens 3,8 V.`)
+      const low = hi <= LIMITS.ldoDirectMax, tPeak = 40 + ldoLoss(hi, i3 + iSd) * 90
+      add(low ? buckFrom5() : blk('buck3v3'), `3,3 V aus ${de(lo)}–${de(hi)} V`, from === 'VIN' ? {} : { VIN: from })
+      if (lo < LIMITS.buck3v3[0]) stop(`AP63200: Eingang fällt bis ${de(lo)} V, braucht aber mindestens 3,8 V.`)
       const iin = 3.3 * i3 / (0.85 * Math.max(lo, 1))
       if (from === IN) logicIn = iin
       decisions.push({
-        topic: '3,3-V-Versorgung', choice: `Abwärtsregler AP63203 (3,8–32 V → 3,3 V, 2 A) direkt aus ${from}`,
-        why: `Ein Längsregler würde bei ${de(hi)} V schon im Mittel (${de(i3avg, 2)} A) ${de(ldoLoss(hi, i3avg), 1)} W verheizen, bei Spitzen von ${de(i3)} A ${de(ldoLoss(hi, i3), 1)} W – zu viel für SOT-223. Der Schaltregler arbeitet mit rund 85 % Wirkungsgrad und zieht am Eingang selbst bei der Spitze nur etwa ${de(iin, 2)} A.` + (five === '+5V' ? ' Direkt aus dem Eingang statt hinter dem 5-V-Regler: Die 3,3 V hängen so nicht an der 5-V-Schiene, und der ESP32 bekommt seine Sendespitzen ohne Umweg.' : ''),
+        topic: '3,3-V-Versorgung', choice: `Abwärtsregler AP63200 (3,8–32 V → 3,3 V, 2 A) direkt aus ${from}`,
+        why: low ? `Der ${mcu ? MC : 'Verbraucher'} zieht im Mittel rund ${de(i3avg, 2)} A (geschätzt), beim Senden oder in der Spitze bis ${de(i3)} A${ctl?.radio ? ' (Espressif: Versorgung mindestens 0,5 A)' : ''}. Ein Längsregler AMS1117 verheizte dabei bei ${de(hi)} V ${de(ldoLoss(hi, i3avg), 2)} W im Mittel und ${de(ldoLoss(hi, i3 + iSd), 2)} W, solange gesendet wird – dauernd wären das gerechnet ${de(tPeak, 0)} °C und mehr (erlaubt 125 °C). Der Schaltregler nimmt am Eingang nur rund ${de(iin, 2)} A auf und hält 3,3 V bis herunter zu 3,8 V: Auch ${de(lo)} V hinter einem langen USB-Kabel genügen, der AMS1117 bräuchte 4,4 V.` : `Ein Längsregler würde bei ${de(hi)} V schon im Mittel (${de(i3avg, 2)} A) ${de(ldoLoss(hi, i3avg), 1)} W verheizen, bei Spitzen von ${de(i3)} A ${de(ldoLoss(hi, i3), 1)} W – zu viel für SOT-223. Der Schaltregler arbeitet mit rund 85 % Wirkungsgrad und zieht am Eingang selbst bei der Spitze nur etwa ${de(iin, 2)} A.` + (five === '+5V' ? ' Direkt aus dem Eingang statt hinter dem 5-V-Regler: Die 3,3 V hängen so nicht an der 5-V-Schiene, und der ESP32 bekommt seine Sendespitzen ohne Umweg.' : ''),
         alternatives: five === '+5V' ? [`AMS1117 aus +5 V: weniger Bauteile; im Mittel (${de(i3avg, 2)} A) ${de(ldoLoss(5, i3avg), 2)} W Verlust, bei Sendespitzen ${de(i3)} A kurz ${de(ldoLoss(5, i3), 2)} W – dafür hängen die 3,3 V an der 5-V-Schiene`,'Fertiges Reglermodul (z. B. TRACO TSR 1-2433) ohne Layoutrisiko'] : ['Fertiges Reglermodul (z. B. TRACO TSR 1-2433) ohne Layoutrisiko', '5-V-Vorregler mit nachgeschaltetem Längsregler, wenn ohnehin 5 V gebraucht werden'],
-        risks: ['Der Schaltknoten SW strahlt: Fläche klein halten, Abstand zur Antenne, Eingangskondensator unmittelbar an IN/GND.', 'Eingangskondensator mit Spannungsreserve – der eingesetzte 10 µF/50 V deckt den ganzen Bereich bis 32 V ab; unter Gleichspannung verliert er Kapazität, deshalb 1210 mit X7R.']
+        risks: ['Der Schaltknoten SW strahlt: Fläche klein halten, Abstand zur Antenne, Eingangskondensator unmittelbar an IN/GND.', low ? 'Mehr Bauteile und Rüstkosten als mit Längsregler; dafür kühl und mit Reserve für Verbraucher an 3,3 V.' : 'Eingangskondensator mit Spannungsreserve – der eingesetzte 10 µF/50 V deckt den ganzen Bereich bis 32 V ab; unter Gleichspannung verliert er Kapazität, deshalb 1210 mit X7R.']
       })
     }
   }
@@ -1114,7 +1122,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   for (const [id, net, v] of [['buck5v', '+5V', 5], ['buck3v3', '+3V3', 3.3]] as const) {
     const bi = blocks.findIndex(b => b.block.id === id), a = currents[net] ?? 0
     if (bi < 0) continue
-    const old = v === 5 ? 'AP63205' : 'AP63203', dec = decisions.find(d => d.topic === `${de(v)}-V-Versorgung`)
+    const old = v === 5 ? 'AP63205' : 'AP63200', dec = decisions.find(d => d.topic === `${de(v)}-V-Versorgung`)
     const why = surge > BUCK_VMAX ? `Beim Stoß klemmt die TVS erst bei ${de(surge)} V – der kleinere ${old} verträgt nur ${BUCK_VMAX} V.` : a > LIMITS.buckA ? `${de(a, 2)} A an ${net}: Der kleinere ${old} liefert nur ${de(LIMITS.buckA)} A.` : ''
     if (!why) continue
     if (a > BUCK_HV.amps) stop(`${net} bis ${de(a, 2)} A: Der größte Schaltregler im Baukasten (TPS54360B) liefert ${de(BUCK_HV.amps)} A – Verbraucher aus einer eigenen Versorgung speisen oder weniger gleichzeitig laufen lassen.`)
