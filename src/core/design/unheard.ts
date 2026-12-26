@@ -55,6 +55,8 @@ const out = (c: C) => F(c, 'load')
 /** Bekannte Bedeutungen mit Beleg am Plan. ok = der Plan enthält etwas, das es leistet; sonst steht der Satzteil mit needs in der Liste. */
 interface Rule { re: RegExp; needs: string; ok: (c: C, word: string) => boolean }
 const RULES: Rule[] = [
+  // „Not-Aus Taster" ist der Not-Aus selbst, kein weiterer Bedientaster
+  { re: /(?<=(?:not-?\s?(?:aus|halt|stopp?)|e-?stop)[\s-]+)(?:pilz-?)?(?:taste?r?n?|schaltern?|kn(?:opf|öpfen?)|button)(?![a-zäöüß])/, needs: 'Not-Aus-Eingang (extras estop)', ok: c => F(c, 'estop') },
   // Eigenschaften mit Sicherheitsbezug zuerst, sonst hielte „Überhitzungsschutz" ein Fühler für erfüllt
   { re: PROPERTY, needs: 'Nachweis am fertigen Gerät oder das passende Schutzbauteil', ok: (c, w) => proven(w, re => block(c, re), id => F(c, id)) },
   { re: /(?:wie ?viel|welchen|wieviel) strom[^.;]{0,60}?(?:zieht|braucht|verbraucht|fließt|nimmt)|strom-?\s?(?:verbrauch|aufnahme|messung|sensor|mess)\w*|stromverbrauch\w*|strom[^.;,]{0,20}(?:mess|überwach|anzeig|protokoll)\w*|(?:mess|überwach|anzeig)\w*[^.;,]{0,20}\bstrom\b|energieverbrauch\w*|leistungsmess\w*/, needs: 'Strommessung in der Versorgung (extras isense)', ok: c => F(c, 'isense') },
@@ -85,7 +87,7 @@ const RULES: Rule[] = [
   { re: /\banzeig(?:en|t|e|er)\b|angezeigt|ablesen|display\w*|bildschirm\w*|\bzeigt\b|\bsehen\b/, needs: 'Anzeige: OLED (extras oled), LED oder Handy (features wifi)', ok: c => F(c, 'oled', 'wifi', 'led') },
   { re: /(?:fenster|tür|tor|klappe|deckel|schublade|luke)\w*[^.;,]{0,14}(?:offen|auf ist|zu ist|geöffnet|geschlossen|aufgeht|aufgemacht|steht auf)|offenes? (?:fenster|tür|tor)|reed\w*|magnetkontakt\w*|türkontakt\w*|fensterkontakt\w*|endschalter\w*|endlage\w*/, needs: 'Eingang für einen Kontakt (extras inputs, counts.input)', ok: c => F(c, 'inputs') },
   { re: /füllstand\w*|wasserstand\w*|pegel\b|schwimmer\w*|überl(?:auf|äuft)\w*|(?:tank|zisterne|tonne|behälter)\w*[^.;,]{0,10}(?:voll|leer)|(?:voll|leer) (?:ist|wird)|wassermelder\w*|\bleck(?!er)\w*/, needs: 'Eingang für Schwimmer oder Fühler (extras inputs oder ana_in)', ok: c => F(c, 'inputs', 'ana_in') },
-  { re: /\bdunkel\w*|\bhell (?:ist|wird)|dämmer\w*|helligkeit\w*|lichtstärke\w*|sonnenauf\w*|sonnenunter\w*/, needs: 'Lichtsensor (fehlt im Baukasten, zum Beispiel Modul am I²C-Stecker)', ok: c => /dimm|einstell|regel/.test(c.t) && !!c.req.pwm || F(c, 'ana_in') && /\bldr\b|foto|photo|licht(?:sensor|fühler)|helligkeit|dämmer/.test(c.t) },
+  { re: /\bdunkel(?!kammer|braun|blau|grün|grau|rot)\w*|\bhell (?:ist|wird)|dämmer\w*|helligkeit\w*|lichtstärke\w*|sonnenauf\w*|sonnenunter\w*/, needs: 'Lichtsensor (fehlt im Baukasten, zum Beispiel Modul am I²C-Stecker)', ok: c => /dimm|einstell|regel/.test(c.t) && !!c.req.pwm || F(c, 'ana_in') && /\bldr\b|foto|photo|licht(?:sensor|fühler)|helligkeit|dämmer/.test(c.t) },
   { re: /\bbewegung(?:en|smelder\w*)?\b|\bbewegt sich\b|vorbeigeh\w*|jemand (?:kommt|vorbei|da|vor|steht)|anwesen\w*|einbr[iu]ch\w*|\bbetritt\b/, needs: 'Bewegungsmelder an einem Eingang (extras inputs)', ok: c => F(c, 'inputs', 'imu') },
   { re: /erschütter\w*|\bvibr\w*|neigung\w*|schräg\w*|umkipp\w*|umfäll\w*|beschleunig\w*|lagesensor\w*|bewegungssensor\w*/, needs: 'Lagesensor (extras imu)', ok: c => F(c, 'imu') },
   { re: /(?<![a-zäöü])(?:led-?\s?)?(?:streifen|strips?|stripes?|bänder|band)\b|(?<![a-zäöü])(?:\d+\s+)?leds?\b/, needs: 'LED-Ausgang (extras pixel, features load oder led)', ok: c => F(c, 'pixel', 'load', 'led') },

@@ -98,4 +98,13 @@ console.log('Motor über der Grenze: Weg nennt den Grund')
   const g = p(24, 2).main_missing?.find(x => /Motorausgang/.test(x.what))
   ok(!!g && /24 V und 2 A dauernd/.test(g.how) && /12-V-Motor/.test(g.how) && !/requirements/.test(g.how), `24 V, 2 A: ${g?.how}`); ok(!p(12, 2).main_missing && !p(24, 1.5).main_missing, '12 V 2 A und 24 V 1,5 A werden gebaut')
 }
+console.log('Not-Aus in Alltagsworten')
+{
+  const M = { functions: [{ kind: 'motor', count: 1, volts: 12, amps: 1 }, { kind: 'estop', count: 1 }] }, say = (x: string) => { const p = plan('Motorsteuerung 12 V 1 A mit ' + x, M); return lack(p) + ' | ' + p.coverage.open.join(' | ') }
+  for (const w of ['Not-Aus Taster', 'Not-Aus Schalter', 'Not Aus Knopf']) { const s = say(w); ok(!/taster|schalter|knopf/i.test(s), `${w}: kein zweiter Bedientaster verlangt (${s})`) }
+  ok(/taster|button/i.test(say('Not-Aus Taster und einem Taster zum Starten') + JSON.stringify(plan('Motorsteuerung 12 V 1 A mit Not-Aus Taster und einem Taster zum Starten', M).requirements)), 'ein echter Bedientaster daneben geht nicht unter')
+  for (const w of ['Not-Aus, danach soll der Motor keinen Strom mehr bekommen', 'Not-Aus, dann muss die Spannung sicher weg sein']) { const s = say(w); ok(/Trennung der Versorgung/.test(s), `${w}: ${s}`) }
+  ok(!/Trennung der Versorgung/.test(lack(plan('Lampe 12 V 1 A, nachts soll der Strom weg sein', { functions: [{ kind: 'load', count: 1, volts: 12, amps: 1 }] }))), 'ohne Not-Aus bleibt „Strom weg" ein Lastausgang')
+  const d = plan('Dunkelkammer Timer mit 2 Relais 12 V', { functions: [{ kind: 'relay', count: 2 }] }); ok(!/Licht|Dunkel/i.test(lack(d) + d.coverage.open.join()), `Dunkelkammer verlangt keinen Lichtsensor (${lack(d)} | ${d.coverage.open.join()})`)
+}
 console.log(fails ? `${fails} Fehler` : 'sicherheit: alles bestanden'); process.exit(fails ? 1 : 0)
