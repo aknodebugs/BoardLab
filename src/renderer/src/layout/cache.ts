@@ -32,7 +32,7 @@ export class BoardImage {
     return { c, v: { ...v }, W, H }
   }
   /** Platine ins Bild setzen; again fordert ein neues Zeichnen an, box = Platine für das grobe Gesamtbild */
-  draw(ctx: CanvasRenderingContext2D, key: unknown[], v: View, W: number, H: number, dpr: number, box: { minX: number; minY: number; maxX: number; maxY: number }, paint: Paint, again: () => void) {
+  draw(ctx: CanvasRenderingContext2D, key: unknown[], v: View, W: number, H: number, dpr: number, box: { minX: number; minY: number; maxX: number; maxY: number }, paint: Paint, again: () => void, bg = '#000') {
     const full = [...key, W, H, dpr, v.rot ?? 0, !!v.flip]
     const fresh = full.length !== this.key.length || full.some((x, i) => x !== this.key[i])
     if (fresh) { this.key = full; this.whole = null }
@@ -53,6 +53,8 @@ export class BoardImage {
     } else if (!good) this.later(() => { this.due = true; again() }, REST)
     this.due = false
     ctx.setTransform(1, 0, 0, 1, 0, 0); ctx.globalAlpha = 1
+    // Beim Herauszoomen deckt das alte Bild die Fläche nicht: Ohne Löschen blieben rundherum die Ränder jedes Zwischenbilds stehen
+    if (!at?.covers) { ctx.fillStyle = bg; ctx.fillRect(0, 0, Math.ceil(W * dpr), Math.ceil(H * dpr)) }
     if (at && !at.covers && this.whole) { const q = place(this.whole, v, W, H); ctx.drawImage(this.whole.c, q.x0 * dpr, q.y0 * dpr, q.w * dpr, q.h * dpr) }
     if (at && this.main) {
       // ruhig und unskaliert auf ganze Bildpunkte: bleibt scharf

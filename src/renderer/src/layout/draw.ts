@@ -48,7 +48,7 @@ export function drawLayout(s: DrawState) {
   if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr) }
   const v = view.current, px = 1 / v.s
   // Platine, Kupfer, Namen und Marken kommen aus dem fertigen Bild (cache.ts), hier folgt nur, was sich mit der Maus ändert
-  image.draw(ctx, [s.still, geo, hiGeo, grid, hidden, visible, active, show, tool === 'sketch' ? skLayer : '', previewColor, selNet, hi, loads, check, netCols, P.bg], v, W, H, dpr, board.bbox, (c2, v2, W2, H2, d2, coarse) => paintBoard(c2, s, v2, W2, H2, d2, coarse), again)
+  image.draw(ctx, [s.still, geo, hiGeo, grid, hidden, visible, active, show, tool === 'sketch' ? skLayer : '', previewColor, selNet, hi, loads, check, netCols, P.bg], v, W, H, dpr, board.bbox, (c2, v2, W2, H2, d2, coarse) => paintBoard(c2, s, v2, W2, H2, d2, coarse), again, P.bg)
   ctx.setTransform(...viewMatrix(v, W, H, dpr)); ctx.lineCap = 'round'; ctx.lineJoin = 'round'; ctx.globalAlpha = 1
   tps.draw(ctx, px)
   ctx.globalAlpha = 1

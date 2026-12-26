@@ -65,6 +65,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Zwei Rechner, eine Datei:** Übernahmen beide im selben Augenblick eine alte Sperre, konnte der falsche Name dastehen.
 - **Firmware-Simulation:** Ein fehlerhafter Sketch kann den Speicher nicht mehr volllaufen lassen; const gilt auch für Felder und Strukturen.
 - **Start:** Selten gebrauchte Ansichten werden erst bei Bedarf geladen, BoardLab ist schneller bereit.
+- **Herauszoomen im Layout** ließ rund um die Platine Reste der vorigen Bilder stehen.
 - **Strg+Z** wirkt auch in Prüfung, EMV und Export.
 
 ### Grenzen

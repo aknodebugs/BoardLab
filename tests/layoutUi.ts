@@ -11,7 +11,7 @@ import { banText, keepoutAt, keepoutText } from '../src/renderer/src/layout/keep
 import { inkOn, MIN_FONT, placeNames, Taken, upright, type TrackSeg } from '../src/renderer/src/layout/names'
 import { modeOf, widthInfo } from '../src/renderer/src/layout/width'
 import { routeTools } from '../src/renderer/src/layout/routing'
-import { holdOf, place } from '../src/renderer/src/layout/cache'
+import { BoardImage, holdOf, place } from '../src/renderer/src/layout/cache'
 import { sameLayout } from '../src/renderer/src/layout/still'
 import { runDrc } from '../src/core/drc'
 
@@ -135,5 +135,14 @@ const fp0 = b.footprints[0], with3d: Board = { ...b, footprints: [{ ...fp0, mode
 ok(sameLayout(b, with3d), 'Modell, Fund und Körper ändern am Layout nichts')
 ok(JSON.stringify(runDrc(b).violations) === JSON.stringify(runDrc(with3d).violations), 'die Regelprüfung kommt mit und ohne 3D-Angaben zum selben Ergebnis')
 ok(!sameLayout(b, { ...b, footprints: [{ ...fp0, at: { x: 12, y: 10 } }, ...b.footprints.slice(1)] }) && !sameLayout(b, { ...b, tracks: b.tracks.slice(1) }) && !sameLayout(b, { ...b, footprints: b.footprints.slice(1) }) && !sameLayout(b, { ...b, rules }), 'verschobenes Bauteil, fehlende Bahn, fehlendes Bauteil und neue Regeln zählen')
+
+// Herauszoomen: Das alte Bild deckt die Fläche nicht mehr, also muss vorher gelöscht werden
+{
+  const log: string[] = [], ctx = { setTransform() {}, fillRect: (x: number, y: number, w: number, h: number) => log.push(`leer ${x} ${y} ${w} ${h}`), drawImage: () => log.push('bild') } as unknown as CanvasRenderingContext2D
+  const g = globalThis as { document?: unknown }, had = g.document; g.document = { createElement: () => ({ width: 0, height: 0, getContext: () => ctx }) }
+  const img = new BoardImage(), step = (s: number) => { log.length = 0; img.draw(ctx, ['x'], { x: 0, y: 0, s }, 800, 600, 1, { minX: 0, minY: 0, maxX: 10, maxY: 10 }, () => undefined, () => undefined, '#123'); return log.join() }
+  step(10); const near = step(9), far = step(3); img.dispose(); g.document = had
+  ok(near === 'bild' && far === 'leer 0 0 800 600,bild', `weit herausgezoomt wird erst gelöscht, dann gezeichnet (${far})`)
+}
 
 if (failed) { console.log(`\n${failed} Fehler`); process.exit(1) } else console.log('\nAlles in Ordnung')
