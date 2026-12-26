@@ -238,8 +238,8 @@ export function App() {
         if (e.repeat) return
         if (!typing) { saveKey.current(as); return }
         // Viele Felder übernehmen ihren Wert erst beim Verlassen: verlassen, speichern, wieder hinein
-        typing.blur()
-        window.setTimeout(() => { saveKey.current(as); if (typing.isConnected && document.activeElement === document.body) typing.focus({ preventScroll: true }) }, 30)
+        typing.blur(); savePending.current = true
+        window.setTimeout(() => { savePending.current = false; saveKey.current(as); if (typing.isConnected && document.activeElement === document.body) typing.focus({ preventScroll: true }) }, 30)
       }
     }
     window.addEventListener('keydown', on, true)
@@ -398,6 +398,8 @@ export function App() {
   useEffect(() => onBackupTrouble(setUnsafe), [])
   /** docSeq der Demo-Platine eines laufenden Tutorials: die Demo wird nicht gesichert (der Platz gehört der echten Arbeit) */
   const tourDemoDoc = useRef<number | null>(null)
+  /** Strg+S ist gedrückt, das Speichern beginnt gleich */
+  const savePending = useRef(false)
   /** Datei des offenen Projekts (nur Desktop): dorthin schreibt Strg+S ohne Dialog. null: importiert, neu, Demo, Sicherung */
   const [filePath, setFilePath] = useState<string | null>(null)
   /** Fremde Sperre dieser Datei: jemand anderes hat sie offen. Strg+S fragt dann einmal nach. */
@@ -1248,7 +1250,9 @@ export function App() {
     dirty: () => { const b = dirtyBoard.current, M = claudeOnly.current; return b && M && M.doc === docSeq.current && M.blank && M.blank === rootOf(b) ? null : b },
     same: (a, b) => sameState(a, b), doc: () => docSeq.current, known: () => known.current!,
     settle: async () => {
-      for (const t = Date.now(); saveRun.current.direct; await new Promise(r => window.setTimeout(r, 40))) if (Date.now() - t > 5000) return false
+      // Ein eben gedrücktes Strg+S ist vielleicht noch unterwegs
+      await new Promise(r => window.setTimeout(r, 100))
+      for (const t = Date.now(); saveRun.current.direct || savePending.current; await new Promise(r => window.setTimeout(r, 40))) if (Date.now() - t > 5000) return false
       await new Promise(r => window.setTimeout(r, 20)); return true
     },
     // hinter einer Bibliotheks-Vorschau geparkt: erst zeigen, worum es geht
