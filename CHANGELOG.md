@@ -18,6 +18,8 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Gehäuse als STEP** speichern, zum Beispiel für Fusion 360. Rundungen sind darin ebene Facetten.
 - Strg+R lädt BoardLab nicht mehr neu; dabei ging das offene Projekt verloren.
 - Die Wärmerechnung im Gehäuse brach bei Schlitzen oder Lüfter manchmal ab.
+- **Gehäuse bei L-, T- und U-förmigen Platinen:** Eine Steckeröffnung schnitt auch die Nachbarwand weg. Ungewollt offene Wände, schlecht erreichbare Stecker, zu große Schrift und unsinnige Maße meldet BoardLab jetzt.
+- **Reglertemperatur:** AP63200 bis AP63205 wurden viel zu heiß gerechnet. Wird der Regler bei Dauerstrom knapp zu warm, warnt und fragt der Entwurf schon vor dem Bau.
 
 ## 0.9.0 (in Arbeit)
 
