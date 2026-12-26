@@ -249,6 +249,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
   }
 
   // ---------- Öffnungen ----------
+  const outerLoops = loopsOf(outer)
   const extras: { id: string; name: string; solid: Manifold; withLid: boolean; print: CasePart['print']; note: string; color?: string }[] = []
   for (const o of d.openings) {
     if (!o.on) continue
@@ -257,7 +258,8 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
       const z0 = Math.max(o.z0, L.floorTop + 0.01), outside = distOut(o.c, o.n, cavity, s.wall)
       // Ausschnitt mit runden Ecken in der Ebene (längs der Wand, z), nach außen gezogen
       const face: Mat4 = [o.t.x, o.t.y, 0, 0, 0, 0, 1, 0, o.n.x, o.n.y, 0, 0, o.c.x, o.c.y, 0, 1]
-      const window = (w0: number, za: number, zb: number, rad: number, from: number) => roundRect(w, w0, zb - za, rad).translate([0, (za + zb) / 2]).extrude(60 - from).translate([0, 0, from]).transform(face)
+      // nur durch die eigene Wand: Bei einspringenden Umrissen stehen Nachbarwand oder Gegenseite im selben Streifen
+      const window = (w0: number, za: number, zb: number, rad: number, from: number) => roundRect(w, w0, zb - za, rad).translate([0, (za + zb) / 2]).extrude(Math.max(0.1, cutDepth(o, w0, outerLoops) - from)).translate([0, 0, from]).transform(face)
       // Rundung nur so weit, dass auch ein eckiger Körper 0,2 mm Luft behält
       bothCuts.push(window(o.width, z0, o.z1, Math.min(o.what === 'usb' ? 1.6 : 0.8, (o.clearance * Math.SQRT2 - 0.21) / (Math.SQRT2 - 1)), 0))
       if (o.pocket) { const zc = (o.z0 + o.z1) / 2; bothCuts.push(window(o.pocket.w, Math.max(L.z0 + 1, zc - o.pocket.h / 2), Math.min(L.zTop - 1, zc + o.pocket.h / 2), 2, outside - o.pocket.depth)) }
@@ -444,6 +446,29 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
     lip: { t: lipT, h: lipH }, lidScrew, ventSuggest, notes, rests: rests.map(q => ({ at: q.p, top: !!q.top })),
     solids: { base, lid, extras: extrasOut.map(e => e.solid), ...(fanBody ? { fan: fanBody } : {}) }, wasm: w
   }
+}
+
+/** Abstand vom Punkt entlang n bis zur ersten Stelle außerhalb der Konturen */
+export function leaveAt(c: Vec2, n: Vec2, loops: Vec2[][], step = 0.05): number {
+  // ungerade Zahl der umschließenden Konturen = Material oder Innenraum
+  const inside = (t: number) => loops.reduce((k, l) => k + +pointInPoly(c.x + n.x * t, c.y + n.y * t, l), 0) % 2 === 1
+  let t = 0
+  for (; t < 300 && inside(t); t += step);
+  return t
+}
+/**
+ * So weit reicht der Ausschnitt einer Seitenöffnung nach außen (ab o.c): bis hinter die eigene Wand, über die ganze Breite.
+ * Eine schräge oder gewölbte Wand darf seitlich weiter außen liegen als in der Mitte, höchstens unter 45°; was weiter reicht, ist
+ * die Nachbarwand und bleibt stehen.
+ */
+export function cutDepth(o: { c: Vec2; n?: Vec2; t?: Vec2 }, width: number, outer: Vec2[][]): number {
+  const n = o.n!, t = o.t!, mid = leaveAt(o.c, n, outer)
+  let far = mid
+  for (let i = 0; i <= 24; i++) {
+    const s = (i / 24 - 0.5) * (width - 0.02), d = leaveAt({ x: o.c.x + t.x * s, y: o.c.y + t.y * s }, n, outer)
+    if (d <= mid + Math.abs(s) + 0.1) far = Math.max(far, d)
+  }
+  return far + 0.1
 }
 
 /** Abstand vom Punkt c entlang n bis zur Außenseite der Wand */

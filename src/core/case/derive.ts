@@ -142,6 +142,15 @@ function nearestEdge(outline: Vec2[], corners: Vec2[], c: Vec2, toward?: Vec2): 
   return best
 }
 
+/** Richtung des Ausschnitts: An runden und leicht schrägen Kanten zeigt der Stecker nicht genau senkrecht zur Wand. Dann gilt seine
+ *  eigene Achse, sonst wird der Ausschnitt breiter als der Stecker und sitzt seitlich versetzt. Ab 30° zählt die Wand. */
+function alongPlug(n: Vec2, rot: number): Vec2 {
+  const a = rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a)
+  const best = [{ x: c, y: s }, { x: -c, y: -s }, { x: -s, y: c }, { x: s, y: -c }].reduce((m, v) => v.x * n.x + v.y * n.y > m.x * n.x + m.y * n.y ? v : m)
+  const k = best.x * n.x + best.y * n.y
+  return k > 1 - 1e-9 || k < Math.cos(Math.PI / 6) ? n : best
+}
+
 const SIDE_KINDS: Partial<Record<PkgKind, Opening['what']>> = { usb: 'usb', jack: 'jack', rj45: 'rj45', sdcard: 'card', connector: 'connector', xt: 'connector', terminal: 'terminal' }
 
 /** Verbindungen im Inneren (Koax-Mikrobuchse, Platine auf Platine, Federkontakt): Öffnung nur auf Wunsch */
@@ -237,11 +246,12 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
     if (what && atEdge) {
       const key = f.ref, c = ov(key).clearance ?? s.openingClearance
       // Breite längs der Wand: Projektion der Ecken auf die Kantenrichtung
-      const ts = corners.map(p => (p.x - b.c.x) * edge.t.x + (p.y - b.c.y) * edge.t.y)
+      const n = alongPlug(edge.n, b.rot), t = n === edge.n ? edge.t : { x: -n.y, y: n.x }
+      const ts = corners.map(p => (p.x - b.c.x) * t.x + (p.y - b.c.y) * t.y)
       const mid = (Math.min(...ts) + Math.max(...ts)) / 2
       openings.push({
         key, ref: f.ref, kind: 'side', what, label: label0(key), on: ov(key).on ?? reach, clearance: c, strain: what === 'terminal' ? ov(key).strain === true : undefined,
-        c: { x: b.c.x + edge.t.x * mid, y: b.c.y + edge.t.y * mid }, n: edge.n, t: edge.t, width: Math.max(...ts) - Math.min(...ts) + 2 * c,
+        c: { x: b.c.x + t.x * mid, y: b.c.y + t.y * mid }, n, t, width: Math.max(...ts) - Math.min(...ts) + 2 * c,
         z0: b.z0 - c, z1: b.z1 + c, partTop: b.z1
       })
       if (what === 'terminal' && b.side === 'top') {
