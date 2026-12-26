@@ -11,22 +11,50 @@ const FLAT = 1e-4
 
 /** Kürzere Kanten (mm) sind Rundungsreste der Netzrechnung; CAD-Programme zerlegen den Körper daran in einzelne Flächen */
 const SHORT = 2e-3
-/** Ecken an solchen Kanten zusammenlegen; was dabei zu einer Linie wird, fällt weg. Das Netz bleibt geschlossen (breps prüft es). */
+/**
+ * Ecken an solchen Kanten zusammenlegen, eine Kante nach der anderen: nur, wenn das Netz dabei geschlossen bleibt (die beiden Ecken
+ * haben genau zwei gemeinsame Nachbarn) und kein Dreieck umklappt. Sonst bleibt die Kante stehen; der Körper behält sein Volumen.
+ */
 function weld(p: Float32Array, index: Uint32Array): number[] {
-  const to = Int32Array.from({ length: p.length / 3 }, (_, i) => i), root = (i: number): number => { while (to[i] !== i) i = to[i]; return i }
-  for (let i = 0; i < index.length; i++) {
-    const a = index[i], b = index[i % 3 === 2 ? i - 2 : i + 1]
-    if (Math.hypot(p[3 * a] - p[3 * b], p[3 * a + 1] - p[3 * b + 1], p[3 * a + 2] - p[3 * b + 2]) < SHORT) to[Math.max(root(a), root(b))] = Math.min(root(a), root(b))
+  const tri: ([number, number, number] | null)[] = [], at: Set<number>[] = Array.from({ length: p.length / 3 }, () => new Set())
+  for (let i = 0; i < index.length; i += 3) { const t: [number, number, number] = [index[i], index[i + 1], index[i + 2]]; for (const v of t) at[v].add(tri.length); tri.push(t) }
+  const P = (i: number): V3 => [p[3 * i], p[3 * i + 1], p[3 * i + 2]], near = (v: number) => new Set([...at[v]].flatMap(t => tri[t]!)), normal = (a: V3, b: V3, c: V3) => cross(sub(b, a), sub(c, a))
+  const long = (a: number, b: number) => Math.hypot(...sub(P(a), P(b)))
+  const merge = (from: number, to: number): boolean => {
+    const N = near(to); let both = 0; for (const v of near(from)) if (v !== from && v !== to && N.has(v)) both++
+    if (both !== 2) return false
+    for (const t of at[from]) {
+      const q = tri[t]!; if (q.includes(to)) continue
+      const wide = Math.max(long(q[0], q[1]), long(q[1], q[2]), long(q[2], q[0])), n0 = normal(P(q[0]), P(q[1]), P(q[2])), [a, b, c] = q.map(v => P(v === from ? to : v)), n1 = normal(a, b, c), l0 = Math.hypot(...n0), l1 = Math.hypot(...n1)
+      // kippt ein Dreieck mit nennenswerter Höhe, ändert sich die Form
+      if (l0 > SHORT * wide && dot(n0, n1) < 0.9 * l0 * l1) return false
+    }
+    for (const t of [...at[from]]) {
+      const q = tri[t]!
+      if (q.includes(to)) { for (const v of q) at[v].delete(t); tri[t] = null } else { q[q.indexOf(from)] = to; at[from].delete(t); at[to].add(t) }
+    }
+    return true
   }
-  // zwei gleiche Dreiecke Rücken an Rücken heben sich auf
-  const tris = new Map<string, [number, number, number]>()
-  for (let i = 0; i < index.length; i += 3) {
-    const t = [root(index[i]), root(index[i + 1]), root(index[i + 2])] as [number, number, number]
-    if (t[0] === t[1] || t[1] === t[2] || t[2] === t[0]) continue
-    const key = [...t].sort((x, y) => x - y).join()
-    if (tris.has(key)) tris.delete(key); else tris.set(key, t)
+  for (let round = 0, again = true; again && round < 6; round++) {
+    again = false
+    for (let t = 0; t < tri.length; t++) for (let k = 0; k < 3 && tri[t]; k++) {
+      const a = tri[t]![k], b = tri[t]![(k + 1) % 3]
+      if (long(a, b) < SHORT && (merge(a, b) || merge(b, a))) { again = true; k = -1 }
+    }
   }
-  return [...tris.values()].flat()
+  // geschlossene Hüllen ohne Inhalt (unter 0,0001 mm³) sind Rechenreste, keine Körper und keine Hohlräume
+  const done = new Set<number>()
+  for (let s = 0; s < tri.length; s++) {
+    if (!tri[s] || done.has(s)) continue
+    const part = [s]; done.add(s)
+    let vol = 0
+    for (let i = 0; i < part.length; i++) { const q = tri[part[i]]!; vol += dot(P(q[0]), cross(P(q[1]), P(q[2]))) / 6; for (const v of q) for (const t of at[v]) if (!done.has(t)) { done.add(t); part.push(t) } }
+    if (Math.abs(vol) >= 1e-4) continue
+    const rim = new Set(part.flatMap(t => tri[t]!.map((v, k) => `${v},${tri[t]![(k + 1) % 3]}`)))
+    // offene Netze bleiben stehen und werden unten gemeldet
+    if ([...rim].every(e => rim.has(e.split(',').reverse().join(',')))) for (const t of part) tri[t] = null
+  }
+  return tri.flatMap(t => t ?? [])
 }
 
 /** Körper des Netzes schreiben: je zusammenhängender Hülle ein MANIFOLD_SOLID_BREP */
@@ -38,6 +66,7 @@ function breps(w: Writer, b: MeshBody): { ids: string[]; faces: number } {
   for (let t = 0; t < nt; t++) for (let k = 0; k < 3; k++) { const e = ix[3 * t + k] * nv + ix[3 * t + (k + 1) % 3]; if (half.has(e)) throw new Error(`${b.name}: Drei Flächen treffen sich an einer Kante, daraus wird kein STEP-Körper.`); half.set(e, t) }
   const twin = (a: number, c: number) => { const t = half.get(c * nv + a); if (t === undefined) throw new Error(`${b.name}: Das Netz ist nicht geschlossen, daraus wird kein STEP-Körper.`); return t }
   const nrm = Array.from({ length: nt }, (_, t) => cross(sub(at(ix[3 * t + 1]), at(ix[3 * t])), sub(at(ix[3 * t + 2]), at(ix[3 * t])))), size = nrm.map(n => Math.hypot(...n))
+  const needle = size.map((s, t) => s < 1e-3 * Math.max(...[0, 1, 2].map(k => Math.hypot(...sub(at(ix[3 * t + k]), at(ix[3 * t + (k + 1) % 3]))))))
   // Ebenen: vom größten Dreieck aus alle Nachbarn dazunehmen, deren Ecken in derselben Ebene liegen
   const region = new Int32Array(nt).fill(-1), planes: { n: V3; o: V3; tris: number[] }[] = []
   for (const seed of [...size.keys()].sort((a, c) => size[c] - size[a])) {
@@ -46,8 +75,9 @@ function breps(w: Writer, b: MeshBody): { ids: string[]; faces: number } {
     region[seed] = id
     for (let i = 0; i < tris.length; i++) for (let k = 0; k < 3; k++) {
       const t = twin(ix[3 * tris[i] + k], ix[3 * tris[i] + (k + 1) % 3])
-      if (region[t] >= 0 || size[t] > 1e-6 && dot(nrm[t], n) < 0.99 * size[t]) continue
-      if ([0, 1, 2].some(q => Math.abs(dot(sub(at(ix[3 * t + q]), o), n)) > FLAT)) continue
+      // haardünne Dreiecke haben keine brauchbare Richtung: Sie gehören zu der Nachbarfläche, in der sie liegen
+      if (region[t] >= 0 || !needle[t] && dot(nrm[t], n) < 0.99 * size[t]) continue
+      if ([0, 1, 2].some(q => Math.abs(dot(sub(at(ix[3 * t + q]), o), n)) > (needle[t] ? 5 * FLAT : FLAT))) continue
       region[t] = id; tris.push(t)
     }
     planes.push({ n, o, tris })
@@ -100,6 +130,28 @@ function breps(w: Writer, b: MeshBody): { ids: string[]; faces: number } {
   }
   return { ids, faces: planes.length }
 }
+
+/** Körper einer von meshStep geschriebenen Datei wieder ausmessen: Volumen und Grenzen aus den geschriebenen Kanten und Punkten */
+export function stepBodies(text: string): { name: string; volume: number; min: V3; max: V3 }[] {
+  const E = new Map<number, string>()
+  for (const l of text.split('\n')) { const m = /^#(\d+)\s*=\s*(.*);\s*$/.exec(l); if (m) E.set(+m[1], m[2]) }
+  const refs = (id: number) => [...E.get(id)!.replace(/'(?:[^']|'')*'/g, '').matchAll(/#(\d+)/g)].map(x => +x[1]), points = new Map<number, V3>()
+  const point = (v: number): V3 => { let p = points.get(v); if (!p) points.set(v, p = /\(\s*([-+\d.Ee]+\s*,\s*[-+\d.Ee]+\s*,\s*[-+\d.Ee]+)\s*\)/.exec(E.get(refs(v)[0])!)![1].split(',').map(Number) as V3); return p }
+  const out: { name: string; volume: number; min: V3; max: V3 }[] = []
+  for (const [id, t] of E) if (/^(MANIFOLD_SOLID_BREP|BREP_WITH_VOIDS)\(/.test(t)) {
+    const name = unstr(/'((?:[^']|'')*)'/.exec(t)![1]), min: V3 = [Infinity, Infinity, Infinity], max: V3 = [-Infinity, -Infinity, -Infinity]
+    let volume = 0
+    for (const face of refs(refs(id)[0])) for (const b of refs(face)) {
+      if (!/^FACE_(OUTER_)?BOUND/.test(E.get(b)!)) continue
+      const pts = refs(refs(b)[0]).map(oe => { const [a, c] = refs(refs(oe)[0]); return point(/\.T\./.test(E.get(oe)!) ? a : c) })
+      for (const p of pts) for (let k = 0; k < 3; k++) { if (p[k] < min[k]) min[k] = p[k]; if (p[k] > max[k]) max[k] = p[k] }
+      for (let i = 1; i + 1 < pts.length; i++) volume += dot(pts[0], cross(pts[i], pts[i + 1])) / 6
+    }
+    out.push({ name, volume, min, max })
+  }
+  return out
+}
+const unstr = (s: string) => s.replace(/\\X2\\([0-9A-F]+)\\X0\\/g, (_, h: string) => h.match(/.{4}/g)!.map(x => String.fromCharCode(parseInt(x, 16))).join('')).replace(/''/g, "'").replace(/\\\\/g, '\\')
 
 /** Alle Körper in einer STEP-Datei, in der Lage der Netze (mm) */
 export function meshStep(bodies: MeshBody[], title: string): { text: string; faces: number; solids: number } {

@@ -2,9 +2,9 @@
 // und binäres STL je Teil. 3MF nach 3MF-Kernspezifikation; Schrift-Körper stecken als Bauteil im Objekt ihres
 // Trägers (Slicer wie Bambu Studio/PrusaSlicer zeigen sie als Teil, dem ein eigenes Filament zugewiesen werden kann).
 import { zipSync, strToU8 } from 'fflate'
-import type { ManifoldToplevel } from 'manifold-3d'
-import { meshStep } from '../export/stepMesh'
-import { meshToManifold, toMesh, type CaseMesh, type CasePart } from './build'
+import { meshStep, stepBodies } from '../export/stepMesh'
+import { arrange, BED } from './plates'
+import { type CaseMesh, type CasePart } from './build'
 import { printTransform } from './checks'
 
 /** Teil in Drucklage, unten auf z = 0 und in x/y um den Ursprung zentriert (gruppenweise gleich verschoben) */
@@ -22,15 +22,18 @@ function toPrint(parts: CasePart[]): { name: string; color: string; mesh: CaseMe
   return Object.assign(moved, { size: [mx[0] - mn[0], mx[1] - mn[1]] as [number, number] })
 }
 
+const inlay = (p: CasePart) => p.id.startsWith('text:') || p.id === 'labels'
 /** Gruppen: Unterschale bzw. Deckel samt ihrer Schrift-Körper; alle anderen Teile einzeln */
 export function printGroups(parts: CasePart[]): CasePart[][] {
   const groups: CasePart[][] = []
   for (const p of parts) {
-    if (p.id.startsWith('text:')) continue
+    if (inlay(p)) continue
     const g = [p]
-    if (p.role === 'base' || p.role === 'lid') for (const t of parts.filter(x => x.id.startsWith('text:') && x.withLid === (p.role === 'lid'))) g.push({ ...t, print: p.print })
+    if (p.role === 'base' || p.role === 'lid') for (const t of parts.filter(x => inlay(x) && x.withLid === (p.role === 'lid'))) g.push({ ...t, print: p.print })
     groups.push(g)
   }
+  // Einlagen allein ausgegeben: ihr Träger fehlt in der Auswahl
+  if (!groups.length) for (const p of parts) groups.push([p])
   return groups
 }
 
@@ -38,16 +41,22 @@ const hex = (c: string) => { const m = /^#?([0-9a-f]{6})$/i.exec(c.trim()); retu
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 const num = (v: number) => { const r = Math.round(v * 1e4) / 1e4; return Object.is(r, -0) ? '0' : String(r) }
 
-/** 3MF mit allen Teilen; bed: Druckplattenmaß (Bambu X1/P1: 256 mm) */
-export function export3mf(parts: CasePart[], title: string, bed = 256): Uint8Array {
+/** Eine 3MF je Druckplatte; bed: Druckplattenmaß (Bambu X1/P1: 256 mm) */
+export function export3mfPlates(parts: CasePart[], title: string, bed = BED): Uint8Array[] {
+  const groups = printGroups(parts).map(toPrint), spots = arrange(groups.map(g => g.size), bed), n = Math.max(0, ...spots.map(s => s.plate)) + 1
+  return Array.from({ length: n }, (_, p) => model3mf(groups.filter((_, i) => spots[i].plate === p), spots.filter(s => s.plate === p), n > 1 ? `${title}, Platte ${p + 1} von ${n}` : title))
+}
+/** Eine 3MF mit allen Teilen; was nicht auf die erste Platte passt, liegt auf Platten daneben */
+export function export3mf(parts: CasePart[], title: string, bed = BED): Uint8Array {
   const groups = printGroups(parts).map(toPrint)
+  return model3mf(groups, arrange(groups.map(g => g.size), bed).map(s => ({ ...s, x: s.x + s.plate * bed * 1.2 })), title)
+}
+function model3mf(groups: ReturnType<typeof toPrint>[], spots: { x: number; y: number; rot: number }[], title: string): Uint8Array {
   const all = groups.flat()
   const mats = all.map(m => `<base name="${esc(m.name)}" displaycolor="${hex(m.color)}"/>`)
   const objs: string[] = [], items: string[] = []
   let id = 2, mi = 0
-  // Reihen auf der Platte, 6 mm Abstand
-  let x = 6, y = 6, row = 0
-  for (const g of groups) {
+  for (const [k, g] of groups.entries()) {
     const ids: number[] = []
     for (const m of g) {
       const p = m.mesh.position, ix = m.mesh.index
@@ -59,10 +68,8 @@ export function export3mf(parts: CasePart[], title: string, bed = 256): Uint8Arr
     }
     let top = ids[0]
     if (ids.length > 1) { objs.push(`<object id="${id}" type="model" name="${esc(g[0].name)}"><components>${ids.map(i => `<component objectid="${i}"/>`).join('')}</components></object>`); top = id++ }
-    const [w, d] = g.size
-    if (x + w > bed - 6 && x > 6) { x = 6; y += row + 6; row = 0 }
-    items.push(`<item objectid="${top}" transform="1 0 0 0 1 0 0 0 1 ${num(x + w / 2)} ${num(y + d / 2)} 0" printable="1"/>`)
-    x += w + 6; row = Math.max(row, d)
+    const { x, y, rot } = spots[k], c = rot === 90 ? 0 : Math.cos(rot * Math.PI / 180), s = Math.sin(rot * Math.PI / 180)
+    items.push(`<item objectid="${top}" transform="${[c, s, 0, -s, c, 0, 0, 0, 1].map(v => String(+v.toFixed(9) + 0)).join(' ')} ${num(x)} ${num(y)} 0" printable="1"/>`)
   }
   const model = `<?xml version="1.0" encoding="UTF-8"?>
 <model unit="millimeter" xml:lang="de-DE" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">
@@ -101,14 +108,32 @@ export function exportStl(part: CasePart): Uint8Array {
   return new Uint8Array(buf)
 }
 
+/** Gegenprobe der fertigen STEP-Datei: Volumen (auf 0,5 mm³) und Maße (auf 0,01 mm) je Teil wie im Netz; Text = Abweichung */
+export function stepDiffers(text: string, parts: CasePart[]): string | undefined {
+  const f = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 2 }), left = stepBodies(text)
+  for (const p of parts) {
+    const q = p.mesh.position, ix = p.mesh.index, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+    let vol = 0
+    for (let i = 0; i < ix.length; i += 3) {
+      const [a, b, c] = [3 * ix[i], 3 * ix[i + 1], 3 * ix[i + 2]]
+      vol += (q[a] * (q[b + 1] * q[c + 2] - q[b + 2] * q[c + 1]) + q[a + 1] * (q[b + 2] * q[c] - q[b] * q[c + 2]) + q[a + 2] * (q[b] * q[c + 1] - q[b + 1] * q[c])) / 6
+    }
+    for (let i = 0; i < q.length; i++) { const k = i % 3; if (q[i] < lo[k]) lo[k] = q[i]; if (q[i] > hi[k]) hi[k] = q[i] }
+    const own = left.filter(x => x.name === p.name), v = own.reduce((a, x) => a + x.volume, 0) / Math.max(1, parts.filter(x => x.name === p.name).length)
+    if (!own.length) return `${p.name} fehlt in der Datei.`
+    if (Math.abs(v - vol) > 0.5 && parts.filter(x => x.name === p.name).length === 1) return `${p.name} hat dort ${f(v)} statt ${f(vol)} mm³.`
+    if ([0, 1, 2].some(k => parts.filter(x => x.name === p.name).length === 1 && (Math.abs(Math.min(...own.map(x => x.min[k])) - lo[k]) > 0.01 || Math.abs(Math.max(...own.map(x => x.max[k])) - hi[k]) > 0.01))) return `${p.name} hat dort andere Außenmaße.`
+  }
+  return undefined
+}
 /** STEP mit allen Teilen in Einbaulage (gleicher Nullpunkt wie der STEP der Platine); Rundungen als ebene Facetten */
-export function exportCaseStep(w: ManifoldToplevel, parts: CasePart[], title: string): string {
-  // haardünne Dreiecke zusammenfassen (1 µm): An ihren fast punktförmigen Kanten zerfällt der Körper in CAD-Programmen in einzelne Flächen
-  return meshStep(parts.map(p => {
-    const m = meshToManifold(w, p.mesh.position, p.mesh.index)
-    if (!m) throw new Error(`${p.name}: Der Körper ist nicht geschlossen, daraus wird kein STEP.`)
-    return { name: p.name, color: p.color, mesh: toMesh(m.simplify(0.001)) }
-  }), title).text
+export function exportCaseStep(parts: CasePart[], title: string): string {
+  // Das Netz geht unverändert hinein, wie in 3MF und STL: Vereinfachen in der Geometrie-Bibliothek schüttete schmale Fugen wie den
+  // Falz zu. Haardünne Dreiecke fasst meshStep selbst zusammen.
+  const text = meshStep(parts.map(p => ({ name: p.name, color: p.color, mesh: p.mesh })), title).text
+  const bad = stepDiffers(text, parts)
+  if (bad) throw new Error(`STEP nicht ausgegeben: ${bad} 3MF oder STL nehmen.`)
+  return text
 }
 
 /** Dateiname ohne Sonderzeichen */

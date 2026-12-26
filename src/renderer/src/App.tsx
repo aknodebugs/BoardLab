@@ -435,7 +435,7 @@ export function App() {
   }, [adopt, attach])
   /** Datei, die gerade gelesen wird – sichtbar über dem ganzen Fenster, damit nichts Altes mehr bearbeitet wird */
   const [loading, setLoading] = useState<{ name: string; size: number; step: 'lesen' | 'bauen' } | null>(null)
-  const openSeq = useRef(0), notifyRef = useRef<(text: string, kind?: 'ok' | 'info') => void>(() => undefined)
+  const openSeq = useRef(0), notifyRef = useRef<(text: string, kind?: 'ok' | 'info', ms?: number) => void>(() => undefined)
   /** Platinendatei öffnen (Dialog, Ablegen, Startdatei): im Hintergrund lesen, bei mehreren Platinen fragen, dann zeigen */
   // Eine andere Datei ersetzt das offene Projekt; die laufende Sicherung kennt danach nur noch das neue
   const mayLeave = () => { const b = dirtyBoard.current; return !b || window.confirm(`„${b.name}“ hat ungespeicherte Änderungen. Beim Öffnen gehen sie verloren.\n\nOK: ohne Speichern weiter\nAbbrechen: zurück, dann mit Strg+S speichern`) }
@@ -756,7 +756,7 @@ export function App() {
   // Wärmepfade und Grenztemperatur je Bauteil für die Wärme im Gehäuse (Quelle der Grenze sichtbar machen)
   const casePartInfo = useMemo(() => { const pp = new Map(partPowers(effPowers, powers, autoPower, resolved).map(p => [p.ref, p])); return Object.fromEntries([...resolved].map(([ref, r]) => [ref, { rb: r.rb, uRb: r.uRb, ...(pp.get(ref)?.pLo !== undefined ? { pLo: pp.get(ref)!.pLo, pHi: pp.get(ref)!.pHi } : {}), ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}), tMax: r.tMax,
     tMaxSrc: r.data?.tjMax !== undefined ? (r.source === 'eigene' ? 'eigene Bauteilbibliothek' : 'eingebaute Bauteildaten (Datenblatt)') : 'Schätzwert der Bauform' }])) }, [resolved, effPowers, powers, autoPower])
-  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, proj, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers: effPowers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers: setEffPowers })
+  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, proj, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers: effPowers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, onDone: t => notifyRef.current(t, 'ok', 8000), openPanel: () => setAsideOpen(true), goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers: setEffPowers })
   const runEmc = useCallback(() => { if (!board) return; try { setEmc(analyzeEmc(board)); setEmcNet(null) } catch (e) { setError('EMV-Analyse fehlgeschlagen: ' + (e as Error).message) } }, [board])
   // Ströme in der Ansicht: Bahnen farbig, Anschlüsse markiert; die Wärme liegt bei „Beides" darunter
   const curView = tab === 'flow' && flowView !== 'waerme' && !!board
@@ -1054,7 +1054,7 @@ export function App() {
     let busy = 0, saved = false, after: (() => void) | null = null
     if (direct) { S.direct = true; busy = window.setTimeout(() => setSaveBusy(true), 400) } else S.dialog = true
     try {
-      if (preview) saved = await saveFile(base, text)
+      if (preview) saved = !!await saveFile(base, text)
       else if (direct) {
         const r = await saveProjectFile(filePath, text)
         saved = r === true

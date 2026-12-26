@@ -6,7 +6,7 @@ import { textStrokes } from '../export/strokeFont'
 import { distToLoop, pointInPoly } from '../geom'
 import { FANS } from './tables'
 import { lageOf } from './heat'
-import type { Derived, Opening } from './derive'
+import { lipBand, lipHeight, type Derived, type Opening } from './derive'
 import type { FaceFrame } from './build'
 import { usbType, type OpeningMark } from './fit'
 import type { CaseFace, CaseSettings, CaseVent } from './types'
@@ -189,10 +189,12 @@ export function suggestVents(d: Derived, faces: Record<CaseFace, FaceFrame>, s: 
     }
     return undefined
   }
+  // zwischen Boden und Falz bzw. über der Trennfuge
+  const [bandLo, bandHi] = lipBand(L, lipHeight(s, L))
   const list = (...v: (CaseVent | undefined)[]) => v.filter((x): x is CaseVent => !!x)
   if (lage === 'wand' || lage === 'schiene') {
     // in den höheren der beiden Wandstreifen über und unter der Trennfuge, sonst in den anderen
-    const strips = [[L.floorTop, L.split], [L.split, L.lidInner]].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))
+    const strips = [[L.floorTop, bandLo + 1], [bandHi - 1, L.lidInner]].sort((a, b) => (b[1] - b[0]) - (a[1] - a[0]))
     for (const [lo, hi] of strips) {
       const n = Math.min(3, Math.floor((hi - lo - 2 - 1.6) / 3.2) + 1)
       if (n < 1) continue
@@ -209,7 +211,8 @@ export function suggestVents(d: Derived, faces: Record<CaseFace, FaceFrame>, s: 
   // Zuluft: nächste Seitenwand mit freiem Platz, knapp über dem Boden
   const dists = ([['front', c.y - faces.front.o[1]], ['back', faces.back.o[1] - c.y], ['left', c.x - faces.left.o[0]], ['right', faces.right.o[0] - c.x]] as [CaseFace, number][]).sort((a, b) => a[1] - b[1])
   let low: CaseVent | undefined
-  if (L.split - L.floorTop > 8) for (const [face] of dists) if ((low = find('auto-side', face, dotUV(faces[face], c), 2, 3.2, [L.floorTop + 4.7 - faces[face].o[2]]))) break
+  const rowsLow = Math.min(2, Math.floor((bandLo - L.floorTop - 2.3 - 1.6) / 3.2) + 1)
+  if (rowsLow > 0) for (const [face] of dists) if ((low = find('auto-side', face, dotUV(faces[face], c), rowsLow, 3.2, [L.floorTop + 2.3 + ((rowsLow - 1) * 3.2 + 1.6) / 2 - faces[face].o[2]]))) break
   // zu flach oder überall Stecker: Zuluft durch den Boden, wenn Füße ihn vom Tisch abheben
   if (!low && (s.feet?.on || lage === 'frei')) low = find('auto-bottom', 'bottom', dotUV(faces.bottom, c), 5, 3.6, [])
   return list(top, low)
