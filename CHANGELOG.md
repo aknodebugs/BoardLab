@@ -19,7 +19,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Ablage:** Was du nicht speicherst, liegt dort zum Zurückholen, jederzeit über den Knopf neben „Öffnen“. Neu ist auch „Projekt schließen“.
 - **Schließen wartet**, bis alles gespeichert ist, auch auf langsamen Netzlaufwerken. Antwortet das Laufwerk nicht, kannst du weiter warten, den Stand in die Ablage legen oder abbrechen.
 - **Strg+S** speichert auch, während du in einem Eingabefeld stehst, und warnt immer, wenn ein anderes Programm die Datei geändert hat.
-- **Fällt die Sicherung aus**, sagt BoardLab es.
+- **Fällt die Sicherung aus**, sagt BoardLab es, und das Fenster lässt sich trotzdem schließen.
 
 ### Außerdem
 - **Gehäuse als STEP** speichern, zum Beispiel für Fusion 360. Rundungen sind darin ebene Facetten.
@@ -31,8 +31,8 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Gehäusedeckel schließt** jetzt auch über Steckern, die über die Platinenkante ragen. Schnapphaken weichen Öffnungen aus, der Boden bleibt am Rand voll stehen. BoardLab misst das am fertigen Gehäuse nach, statt nur die Einstellungen zu prüfen. Alte und neue Schalen passen nicht zueinander: Unterschale und Deckel bitte beide neu drucken.
 - Große Gehäuse verteilen sich auf mehrere Druckplatten. Netzspannung wird auch in der Ansicht „Gehäuse“ gemeldet.
 - **Mehr Strom rechnet weiter:** Erhöhst du den Strom eines Ausgangs, zählt BoardLab ihn auch für Zuleitung, Sicherung und Freilaufdiode.
-- **Neue Schaltungsprüfungen:** zu hohe Spannung an Pins des Raspberry Pi Pico, falsche Spulenspannung bei weiteren Relais, Bausteine an zu hoher Versorgung, vertauschte Lüfterstecker. Platinen mit Pico, die nur Taster oder LEDs haben, werden nicht mehr grundlos gesperrt.
-- **Umgebungstemperatur:** Nimmt der Entwurf 55 oder 70 °C an, rechnet jetzt auch die Schlussprüfung damit.
+- **Neue Schaltungsprüfungen:** zu hohe Spannung an Pins des Raspberry Pi Pico, falsche Spulenspannung bei weiteren Relais, Bausteine an zu hoher Versorgung, vertauschte Lüfterstecker, Schrittmotormodule ohne Freigabesignal. Platinen mit Pico, die nur Taster oder LEDs haben, werden nicht mehr grundlos gesperrt.
+- **Umgebungstemperatur:** Nimmt der Entwurf 55 oder 70 °C an, rechnet jetzt auch die Schlussprüfung damit. Das gilt auch für Angaben im Wunsch wie „Dachboden bis 55 °C“.
 - **RC522:** Es gibt zwei Steckerbelegungen, BoardLab fragt nach. Lader mit großen Akkus brechen nicht mehr vorzeitig ab.
 - Alle Beispielwünsche der Oberfläche werden vollständig verlegt.
 - **Startfeld:** Ohne Anmeldung öffnet „Bauen lassen“ jetzt den Entwurf mit deinem Text, statt ihn zu verwerfen.
