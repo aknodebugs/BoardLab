@@ -477,7 +477,7 @@ const PIXEL_KEY = 'ws28\\d\\d\\w*|sk68\\d\\d\\w*|neopixel\\w*|adressierbare\\w*[
 const OLED_KEY = '\\boled\\w*(?:-?display)?|\\bssd1306\\b'
 const ENV_KEY = 'wetterstation\\w*|\\bbme[- ]?280\\b|klimasensor\\w*|(?:temperatur|feuchte|luftdruck)-?sensor\\w*\\s+auf\\s+der\\s+platine'
 const IMU_KEY = '\\bimu\\b|lagesensor\\w*|gyro\\w*|beschleunigungssensor\\w*|accelerometer\\w*|\\bmpu-?\\d{4}\\b|\\blsm6\\w*|(?:6|sechs)[- ]?achs\\w*'
-const ISENSE_KEY = 'strommess\\w*|stromaufnahme\\w*\\s+(?:messen|erfassen)|(?:verbrauch|strom)\\s+(?:\\w+\\s+){0,2}messen|\\bina2[12]\\d\\b'
+const ISENSE_KEY = 'strommess\\w*|stromaufnahme\\w*\\s+(?:messen|erfassen)|(?:strom-?)?verbrauch\\s+[^.;,]{0,50}\\bmessen|strom\\s+(?:\\w+\\s+){0,2}messen|(?:wie\\s?viel|welchen)\\s+strom\\b[^.;,]{0,50}\\b(?:zieht|braucht|verbraucht)|\\bina2[12]\\d\\b'
 const RFID_KEY = '\\brfid\\b|\\bnfc\\b|\\brc522\\b|\\bpn532\\b|rfid-?(?:leser|modul|karte)\\w*'
 const BUILT: [Extra, string, string][] = [['sd', SD_KEY, 'SD-Karte'], ['pixel', PIXEL_KEY, 'Adressierbare LEDs'], ['oled', OLED_KEY, 'Display'], ['env', ENV_KEY, 'Klimasensor'], ['imu', IMU_KEY, 'Lagesensor'], ['isense', ISENSE_KEY, 'Strommessung'], ['rfid', RFID_KEY, 'RFID/NFC']]
 /** SPI auf freien Pins: ESP32 über die GPIO-Matrix, Pico über PIO; beim ESP8266 und ATmega328P liegen die SPI-Pins fest und sind belegt */
@@ -498,7 +498,7 @@ function missingIn(t: string): { found: string[]; skipped: string[] } {
 /** Dimmer und PWM-Lastausgänge („PWM-Dimmer", „dimmbar", „4 PWM-Kanäle", „6 A pro Strang") – Lasten, auch ohne Relais oder Lampe im Text. */
 const DIMMER_KEY = '\\bdimm\\w*|\\bpwm[- ]?(?:kan[aä]l\\w*|ausg[aä]ng\\w*|outputs?|channels?|treiber\\w*|steller\\w*|endstufe\\w*)|(?:pro|je)\\s+str[aä]ng\\b|led[- ]?str[aä]ng\\w*|(?:low|high)[- ]?side|\\brgbw?[- ]?(?:controller|steuerung|treiber|dimmer)\\w*|mosfet[- ]?(?:ausg[aä]ng\\w*|schalter|kan[aä]l\\w*)'
 /** PWM gewünscht: gedimmt oder geregelt statt nur geschaltet (nicht „PWM-Frequenz" eines Reglers allein – das Wort PWM oder Dimmen muss dastehen). */
-const PWM_KEY = '\\bpwm\\b|\\bpwm-|\\bdimm\\w*|pulsweiten\\w*'
+const PWM_KEY = '\\bpwm\\b|\\bpwm-|\\bdimm\\w*|pulsweiten\\w*|drehzahl\\s+(?:nach|abhängig|regel|steuer|einstell)\\w*|stufenlos\\w*'
 /** Plus schalten: High-Side, P-Kanal, „gemeinsame Masse" der Lasten, „schalte den Plus". */
 const HIGH_SIDE = 'high[- ]?side|\\bp[- ]?(?:kanal|channel|ch\\b|fet|mos\\w*)|plus[- ]?(?:schalt\\w*|geschalt\\w*|seitig\\w*)|(?:schalt\\w*|geschaltet\\w*)\\s+(?:ich\\s+|wir\\s+|man\\s+)?(?:den\\s+|das\\s+|die\\s+)?plus\\b|plus\\s+(?:wird\\s+|soll\\s+)?(?:ge)?schalt\\w*|gemeinsame[rnms]?\\s+(?:masse|minus|gnd|ground)|(?:masse|minus|gnd|ground)\\s+(?:ist\\s+|sind\\s+)?gemeinsam|common[- ]?(?:ground|gnd|cathode)|gemeinsame[rnms]?\\s+kathode'
 /** Minus schalten: Low-Side, N-Kanal, „gemeinsames Plus" der Lasten, „schalte Masse". */

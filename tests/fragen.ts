@@ -13,7 +13,7 @@ const ok = (c: boolean, m: string) => { console.log((c ? '  ok   ' : ' FEHLER ')
 process.env.BOARDLAB_LIB ??= join(resolve(fileURLToPath(new URL('.', import.meta.url)), '..'), 'resources', 'grundbibliothek')
 
 type Q = { field: string; question: string; options: string[]; suggest: string | null; why?: string; effects?: Record<string, string> }
-type Plan = { ready: boolean; buildable: boolean; blocking: string[]; open_questions: Q[]; more_questions?: number; device: string; next: string; assumptions?: { field: string; text: string }[]; answers_not_understood?: unknown[]; runtime?: string; requirements: { mcu: string; extras?: string[] }; coverage: { open: string[]; assumed: string[]; done: string[]; unread: string[]; by_hand: { what: string; how: string }[]; total: number; complete: boolean; text: string } }
+type Plan = { ready: boolean; buildable: boolean; blocking: string[]; open_questions: Q[]; more_questions?: number; device: string; next: string; assumptions?: { field: string; text: string }[]; answers_not_understood?: unknown[]; runtime?: string; requirements: { mcu: string; extras?: string[] }; coverage: { open: string[]; assumed: string[]; done: string[]; unassigned: { quote: string }[]; by_hand: { what: string; how: string }[]; total: number; complete: boolean; text: string } }
 const plan = (s: Session, text: string, answers?: Record<string, string>) => s.planDesign({ text, ...(answers ? { answers } : {}) }) as unknown as Plan
 const refused = (s: Session, a: Parameters<Session['buildDesign']>[0]) => { try { s.buildDesign({ route: false, ...a }); return '' } catch (e) { return (e as Error).message } }
 
@@ -165,7 +165,7 @@ for (const [t, re] of [['ESP32-C3 mit USB-C, Befestigungslöcher M3 und Prüfpun
   const a = plan(new Session(), 'ESP32-C3 mit CAN mit Busschutz, 12 V').requirements, b = plan(new Session(), 'ESP32-S3 mit RS485 mit TVS am Bus, 24 V').requirements
   ok(!!a.extras?.includes('busprotect') && !!b.extras?.includes('busprotect') && !b.extras?.includes('protect'), 'Busschutz und „TVS am Bus" werden gebaut, nicht mit dem Eingangsschutz verwechselt')
   const w = plan(new Session(), 'ESP32-C3 mit USB-C und einem Flusskompensator')
-  ok(w.coverage.unread.includes('Flusskompensator') && /Flusskompensator/.test(w.next), 'unbekanntes Wort: als nicht ausgewertet genannt')
+  ok(w.coverage.unassigned.some(u => u.quote === 'Flusskompensator') && /Flusskompensator/.test(w.next), 'unbekanntes Wort: als nicht zugeordnet genannt')
   const n = plan(new Session(), 'ESP32-C3 mit USB-C, ohne Display, kein Poti, keine Motoren')
   ok(n.device === 'Allgemein' && !n.coverage.open.length && !n.open_questions.length, 'Verneintes wird weder gefragt noch als fehlend gemeldet')
 }

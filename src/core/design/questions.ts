@@ -9,7 +9,7 @@ import type { Want } from './built'
 import { fpArea, planDesign, type DesignPlan } from './plan'
 import { applyAnswerEx, blockQuestion, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
-import { escCount } from './esc'
+import { escCount, motorsNamed } from './esc'
 import { SENSE_MAX_A } from './sense'
 import { saidIn } from './said'
 
@@ -380,7 +380,7 @@ function dress(q: Question, req: Requirements, text: string): DesignQuestion {
       const p = /obere Grenze/.test(q.question) ? undefined : dev.find(d => d.power)?.power
       const m = { ...q, ...(p?.question ? { question: p.question } : {}), ...(p?.options ? { options: p.options } : {}) }
       const strip = !!req.extras?.includes('pixel') && m.options.includes('Netzteil 5 V')
-      const why = strip ? 'Adressierbare Streifen laufen mit 5 V: Vom 5-V-Netzteil geht der Strom direkt durch (bis 10 A), ein Regler auf der Platine schafft dafür nur 2 A.' : p?.why ?? 'Bestimmt Regler, Stecker und Schutz.', u = req.motorVoltage ?? req.loadVoltage ?? 0
+      const why = strip ? 'Adressierbare Streifen laufen mit 5 V: Vom 5-V-Netzteil geht der Strom direkt durch (bis 10 A), ein Regler auf der Platine schafft dafür höchstens 3,5 A.' : p?.why ?? 'Bestimmt Regler, Stecker und Schutz.', u = req.motorVoltage ?? req.loadVoltage ?? 0
       // Nennt der Wunsch eine Spannung, die zur Auswahl steht, ist sie der Vorschlag – nicht der übliche Wert des Geräts
       const volts = [...low(wanted(text)).matchAll(/(?<![\d,.])(\d+(?:[.,]\d+)?)\s*-?\s*v(?:olt)?\b/g)].map(x => x[1].replace('.', ',')), named = m.options.filter(o => volts.some(v => new RegExp(`(?:^|[ (])${v} V`).test(o))), fits = named.find(o => /^Netzteil/.test(o)) ?? named[0]
       const suggest = /obere Grenze/.test(q.question) ? '' : fits ?? (strip ? 'Netzteil 5 V' : req.esc && m.options.includes('Akku 3S LiPo (11,1 V)') ? 'Akku 3S LiPo (11,1 V)' : u > 18 ? 'Netzteil 24 V' : u > 9 ? 'Netzteil 12 V' : p?.suggest ?? 'USB-C (5 V)')
@@ -626,7 +626,7 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   if (req.features.includes('load') && req.relayAmps === undefined && !k.has('loadCurrent')) out.push({ field: 'loadCurrent', text: `Strom je Lastausgang: ${de(req.loadCurrent ?? 0.5)} A` })
   else if (/relais|relay/i.test(req.summary) && req.relayAmps === undefined && req.loadCurrent === 0.2) out.push({ field: 'loadCurrent', text: 'Relaisspulen: höchstens 0,2 A je Ausgang (Richtwert)' })
   const f = new Set(req.features), x = new Set(req.extras ?? []), many = (n: number, one: string, more: string) => `${n} ${n === 1 ? one : more}`
-  const parts = [...(f.has('load') ? [req.relayAmps !== undefined ? `${req.counts.load} Relais auf der Platine (Kontakt bis ${de(req.relayAmps)} A)` : many(req.counts.load, 'Lastausgang', 'Lastausgänge')] : []), ...(f.has('motor') ? [many(req.counts.motor, 'Motor', 'Motoren')] : []), ...(x.has('inputs') ? [many(req.counts.input ?? 4, 'Eingang', 'Eingänge')] : []), ...(x.has('button') ? [many(req.counts.button ?? 1, 'Taster', 'Taster')] : []), ...(f.has('led') ? [many(req.counts.led, 'Status-LED', 'Status-LEDs')] : [])]
+  const parts = [...(f.has('load') ? [req.relayAmps !== undefined ? `${req.counts.load} Relais auf der Platine (Kontakt bis ${de(req.relayAmps)} A)` : many(req.counts.load, 'Lastausgang', 'Lastausgänge')] : []), ...(f.has('motor') ? [many(req.counts.motor, 'Motor', 'Motoren')] : []), ...(req.esc ? [many(req.esc, 'ESC-Anschluss', 'ESC-Anschlüsse') + (req.esc > 1 && !motorsNamed(req.summary) ? ' (Zahl nach Bauart, nicht genannt)' : '')] : []), ...(x.has('inputs') ? [many(req.counts.input ?? 4, 'Eingang', 'Eingänge')] : []), ...(x.has('button') ? [many(req.counts.button ?? 1, 'Taster', 'Taster')] : []), ...(f.has('led') ? [many(req.counts.led, 'Status-LED', 'Status-LEDs')] : [])]
   // immer zeigen: Hier fällt eine falsch gelesene Zahl auf, bevor gebaut wird
   if (parts.length) out.push({ field: 'anzahl', text: `Anzahl: ${parts.join(', ')}` })
   if (!k.has('qty')) out.push({ field: 'qty', text: `Stückzahl: ${req.qty}` })

@@ -9,10 +9,11 @@ import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
 import { builtFacts, relayPlanned } from './built'
 import { DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions'
+import { notesOf, settle, sounder, unheard, type Unheard } from './unheard'
 import type { Board } from '../model'
 
 export type WishState = 'umgesetzt' | 'angenommen' | 'offen'
-export interface WishItem { what: string; state: WishState; why?: string; hand?: string; /** gehört zu keinem Baustein: Pflichtfrage */ unknown?: boolean; /** nur ein Wort, das niemand ausgewertet hat – oft Ort oder Zweck */ word?: boolean; /** genannter Strom (A) oder genannte Spannung (V), die nichts auf der Platine erfüllt: sperrt die Freigabe */ unmet?: 'A' | 'V' }
+export interface WishItem { what: string; state: WishState; why?: string; hand?: string; /** gehört zu keinem Baustein: Pflichtfrage */ unknown?: boolean; /** nur ein Wort, das niemand ausgewertet hat – oft Ort oder Zweck */ word?: boolean; /** was dieser Satzteil auf der Platine bräuchte */ needs?: string; /** Ortsangabe */ place?: boolean; /** genannter Strom (A) oder genannte Spannung (V), die nichts auf der Platine erfüllt: sperrt die Freigabe */ unmet?: 'A' | 'V' }
 interface Ctx { t: string; req: Requirements; plan: DesignPlan; board?: Board; answers: ReadonlyMap<string, string> }
 type Verdict = Omit<WishItem, 'what'>
 interface Concept { re: RegExp; what: string; /** ohne diesen Punkt fehlt der Zweck der Platine: Pflichtfrage */ unknown?: boolean; check: (c: Ctx) => Verdict | undefined }
@@ -30,6 +31,7 @@ export function onBoard(b: Board | undefined): { holes: number; testPoints: numb
   return { holes, testPoints: b.footprints.filter(f => f.role === 'test').length, texts: b.texts.length }
 }
 
+const MOTORS = ['motor', 'motor_1', 'motor_hv', 'motor_big', 'motor_ls']
 const CONCEPTS: Concept[] = [
   { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= (c.req.board.holes?.n || 2) ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? `auf der Platine sind ${onBoard(c.board).holes || 'keine'}` : 'nach dem Bau prüfen', 'add_hole mit size "M3" und corners 4 (Abstand der Lochmitten vom Rand in mm).') },
   { re: /(?:prüf|test|mess)punkt\w*|test[- ]?points?/g, what: 'Prüfpunkte', check: c => onBoard(c.board).testPoints ? yes(`${onBoard(c.board).testPoints} gesetzt`) : open('noch nicht gesetzt', 'Nach dem Bau add_test_point für jede Versorgung, GND und wichtige Signale.') },
@@ -40,16 +42,17 @@ const CONCEPTS: Concept[] = [
   { re: /\b(?:mikro|modellbau)?-?servos?\b|servomotor\w*/g, what: 'Servo-Anschlüsse', check: () => open('fehlen im Baukasten', 'Je Servo eine 3-polige Stiftleiste (Signal, 5 V, GND) und ausreichend 5-V-Strom vorsehen. ' + PART) },
   { re: /usb-?\s?hub\w*/g, what: 'USB-Hub', unknown: true, check: () => open('Hub-Baustein fehlt im Baukasten', 'Hub-IC (z. B. USB2514B) mit Quarz und Buchsen nach Datenblatt setzen, Datenleitungen als Paar (set_net_rules). ' + PART) },
   { re: /\buhr\b|uhrzeit\w*|echtzeituhr\w*|\brtc\b|ds3231|zeitstempel\w*/g, what: 'Uhrzeit', check: c => c.answers.has('anzeige.uhrzeit') && (has(c, 'i2c') || c.req.features.includes('wifi')) || c.req.features.includes('wifi') ? taken('aus dem Netz über WLAN oder Uhrenmodul am I²C-Stecker (Firmware)') : has(c, 'i2c') ? taken('Uhrenmodul am I²C-Stecker') : open('keine Zeitquelle eingeplant', 'Uhrenmodul (DS3231) am I²C-Stecker oder Zeit über WLAN.') },
-  { re: /wecker\w*|alarm\w*|piepser\w*|piezo\w*/g, what: 'Signalton', check: c => has(c, 'lowside', 'highside') ? taken('Summer an einem Lastausgang') : open('kein Ausgang für einen Signalgeber', 'place_block "lowside" und einen aktiven Summer anschließen.') },
+  { re: /wecker\w*|alarm\w*(?:\s+schl(?:agen|ägt))?|piepser\w*|piezo\w*/g, what: 'Signalton', check: c => sounder(c) || /wecker/.test(c.t) && has(c, 'lowside', 'highside') ? taken('Summer an einem Lastausgang') : open('kein Ausgang für einen Signalgeber', 'place_block "lowside" und einen aktiven Summer anschließen.') },
   { re: /hutschiene\w*/g, what: 'Hutschiene', check: () => open('Halter und Gehäusemaß sind nicht ausgelegt', 'Platinenmaß an das Hutschienengehäuse anpassen (set_outline), Klemmen an die langen Kanten.') },
   { re: /wasserdicht\w*|wetterfest\w*|\bip\s?[56]\d\b|im freien|draußen|außenbereich\w*|outdoor/g, what: 'Einsatz draußen', check: () => open('Feuchteschutz ist Sache des Gehäuses', 'Dichtes Gehäuse und Schutzlack vorsehen, Temperaturbereich der Bauteile prüfen.') },
   { re: /(?:potential|potenzial)frei\w*|galvanisch\w*\s+getrennt\w*|galvanische\s+trennung/g, what: 'Galvanische Trennung', check: c => has(c, 'relay') ? yes('Relaiskontakte auf der Platine') : c.req.extras?.includes('inputs') ? taken('nur die Eingänge haben Optokoppler – Abstände auf der Platine prüfen') : open('nicht vorgesehen', 'Ausgänge über externe Relais trennen; Bus: isolierten Transceiver setzen. ' + PART) },
+  { re: /drehzahl\w*[^.;,]{0,18}(?:nach|abhängig|regel|steuer|einstell)\w*|(?:regel|steuer|einstell)\w*[^.;,]{0,18}drehzahl\w*/g, what: 'Drehzahl stellen', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : open('kein PWM-fähiger Ausgang vorgesehen', 'plan_design mit requirements pwm true.') },
   { re: /drehzahl\w*/g, what: 'Drehzahl', check: c => c.req.features.includes('motor') || c.req.pwm ? taken('über PWM in der Firmware') : has(c, 'signal') ? yes('Signaleingang') : open('kein Eingang und kein Ausgang dafür', 'Signaleingang ergänzen (suggest_design, pick "signal").') },
   { re: /\bfliegen\b|flugfähig\w*|\bfliegt\b/g, what: 'Flugfähigkeit', check: () => open('Schub, Gewicht und Regelung kann BoardLab nicht nachweisen', 'Schub der Motoren gegen Gesamtgewicht rechnen (Richtwert: mindestens doppelter Schub), Firmware mit Lageregelung verwenden.') },
   { re: /\bservice-?life|laufzeit\w*|(?:\d+|ein(?:e|en)?|zwei|drei|halbes?)\s+(?:jahre?n?|monate?n?|wochen?|tage?n?)\b(?:\s+(?:laufen|halten|durchhalten|betrieb))?/g, what: 'Laufzeit', check: () => taken('nur geschätzt (runtime), am Muster messen') },
-  { re: /garagentor\w*|torantrieb\w*|toröffner\w*|rolll?ad\w*|jalousie\w*|markise\w*|türöffner\w*|haustür\w*/g, what: 'Antrieb ansteuern', check: c => has(c, 'relay') ? yes('über Relaiskontakt') : has(c, 'lowside', 'highside') ? yes('über Lastausgänge') : open('kein Ausgang eingeplant', 'place_block "lowside" ergänzen und ein externes Relais anschließen.') },
+  { re: /garagentor\w*|torantrieb\w*|toröffner\w*|rolll?ad\w*|jalousie\w*|markise\w*|türöffner\w*|haustür\w*[^.;,]{0,20}öffn\w*/g, what: 'Antrieb ansteuern', check: c => has(c, ...MOTORS) ? yes('über Motortreiber') : has(c, 'relay') ? yes('über Relaiskontakt') : has(c, 'lowside', 'highside') ? yes('über Lastausgänge') : open('kein Ausgang eingeplant', 'place_block "lowside" ergänzen und ein externes Relais anschließen.') },
   { re: /bodenfeuchte\w*/g, what: 'Bodenfeuchtefühler', check: c => has(c, 'i2c') ? taken('Fühler mit I²C am gemeinsamen Stecker') : open('kein Anschluss eingeplant', 'I²C-Fühler: place_block "i2c"; analoge Fühler: ADC-Pin mit 1 kΩ und 100 nF.') },
-  { re: /drohnen?\b|quad(?:ro)?copter\w*/g, what: 'Drohne: Motoren', check: c => has(c, 'motor', 'motor_1', 'motor_hv', 'motor_big', 'motor_ls') ? yes('Motorstufe') : has(c, 'j_esc1') ? yes('Anschlüsse für fertige ESC; der Motorstrom läuft nicht über die Platine') : open('keine Motorstufe im Plan', 'place_block "lowside" je Bürstenmotor oder Stiftleiste für fertige ESC.') },
+  { re: /drohnen?\b|(?:quad(?:ro)?|hexa|okto|octo|tri|multi)[ck]opter\w*/g, what: 'Drohne: Motoren', check: c => has(c, ...MOTORS) ? yes('Motorstufe') : has(c, 'j_esc1') ? yes('Anschlüsse für fertige ESC; der Motorstrom läuft nicht über die Platine') : open('keine Motorstufe im Plan', 'place_block "lowside" je Bürstenmotor oder Stiftleiste für fertige ESC.') },
   { re: /bus-?schutz\w*/g, what: 'Busschutz', check: c => c.req.extras?.includes('busprotect') ? undefined : open('ohne CAN oder RS-485 nicht eingesetzt', 'Bus im Wunsch nennen.') },
   { re: /\bpico\b/g, what: 'Pico', check: c => /^pico/.test(c.req.mcu) ? undefined : open('gemeint ist wohl der Raspberry Pi Pico – Controller noch nicht entschieden', 'answers {"mcu": "Raspberry Pi Pico"}') },
   { re: /relais\w*/g, what: 'Relais', check: c => has(c, 'relay') ? yes('auf der Platine') : !has(c, 'lowside', 'highside') ? undefined : /auf der platine/.test(c.answers.get('relais.ort') ?? '') ? open('neben anderen Lasten nur als Lastausgang gebaut', 'place_block "relay" je Relais ergänzen oder die Relais außen anschließen.') : taken('extern an den Lastausgängen, nicht auf der Platine') },
@@ -194,16 +197,32 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     if (!free(a, b) || (/^[a-zäöü]/.test(w) && (mixed || ADJ.test(w))) || LOWER_SKIP.test(w.toLowerCase()) || FILLER.has(w.toLowerCase()) || known(w) || DEVICES.some(d => d.re.test(w.toLowerCase())) || /^(?:lagen?|layer|zellen?|platinen?|kan[aä]l)/i.test(w)) continue
     taken2.push([a, b]); add({ what: `${n} ${w}`, ...open('keinem Baustein zugeordnet', PART), unknown: true })
   }
-  // unbekannte Hauptwörter: groß geschrieben – oder, wenn der ganze Text klein geschrieben ist, hinter Artikel, „mit", „für", „und"
-  const words = mixed ? [...text.matchAll(/(?<![\wäöüß-])([A-ZÄÖÜ][a-zäöüß]{3,}(?:-[A-Za-zÄÖÜäöüß]+)*)/g)] : [...text.matchAll(/(?:\b(?:eine?[mnr]?|nem|ner|nen|ne|mit|und|für|plus|samt)\s+|,\s*)([a-zäöüß]{4,}(?:-[a-zäöüß]+)*)/gi)]
-  for (const m of words) {
-    const w = m[1], a = m.index! + m[0].length - w.length, l = w.toLowerCase()
-    if (!free(a, a + w.length) || (/^[a-zäöü]/.test(w) && ADJ.test(w)) || LOWER_SKIP.test(l) || FILLER.has(l) || ['en', 'n', 's', 'e', 'er', 'es'].some(x => l.endsWith(x) && FILLER.has(l.slice(0, -x.length))) || l.split('-').every(x => FILLER.has(x)) || negated(a) || DEVICES.some(d => d.re.test(l)) || known(w)) continue
-    // Satzanfang und Verben am Ende („bauen", „erstellen") sind keine Bauteile
-    if (/(?:ieren|eln|ern|chen|sten|llen|uen|gen|den|ten|fen|ßen|sen|nen|men|ig|lich|bar|isch|end|bst)$/.test(l) && (!mixed || a === 0 || /[.!?]\s*$/.test(text.slice(0, a)))) continue
-    if (mixed && (a === 0 || /[.!?]\s*$/.test(text.slice(0, a))) && !/\b(?:mit|für|und)\b/i.test(text.slice(a + w.length, a + w.length + 6))) continue
-    add({ what: w, ...open('nicht ausgewertet', 'Den Nutzer fragen, ob das auf die Platine gehört.'), word: true })
+  // alles Übrige: Was niemand gehört hat, steht mit Zitat da (unheard.ts)
+  const heard = unheard(text, req, plan, answers, taken2, w => DEVICES.some(d => d.re.test(w)))
+  for (const u of heard.open) out.push({ what: u.quote, ...open('nicht zugeordnet', 'Den Nutzer fragen, ob das auf die Platine gehört.'), word: true, ...(u.needs ? { needs: u.needs } : {}) })
+  for (const p of heard.soft) out.push({ what: p, ...taken('nur als Beschreibung gelesen'), place: true })
+  return out
+}
+
+/** Was der Nutzer bei den Annahmen sehen muss: als unwichtig Eingestuftes, fremde Zuordnungen und Ortsangaben */
+export function wishAssumptions(text: string, req: Requirements, plan: DesignPlan, answers: ReadonlyMap<string, string>): { field: string; text: string }[] {
+  const items = wishItems(text, req, plan, answers), { settled } = settle(items.filter(i => i.word).map(i => ({ quote: i.what, ...(i.needs ? { needs: i.needs } : {}) })), notesOf(answers), plan), at = items.filter(i => i.place).map(i => `„${i.what}"`)
+  return [...settled.map(n => ({ field: 'wunsch', text: `„${n.quote}" im Wunsch: ${n.as === 'unwichtig' ? 'ohne Bedeutung für die Platine' : n.as === 'geht_nicht' ? 'geht nicht' : 'umgesetzt laut Assistent'} (${n.reason})` })), ...(at.length ? [{ field: 'wunsch', text: `Nur als Ort, Zweck oder Eigenschaft gelesen, nicht gebaut: ${at.join(', ')}` }] : [])]
+}
+
+/** Akku im Spiel – auch einer an der Eingangsklemme (Bleiakku, mehrzelliger LiPo) */
+const PACK = /blei[a-zäöü]*|\bagm\b|autobatterie|bordbatterie|\d\s?s\b[^.;,]{0,12}(?:li|akku)|(?:li-?ion|lipo|lifepo4?|akku)[^.;,]{0,12}\d\s?s\b|(?<![a-zäöü])(?:akku|batterie)\w*/i
+/** Gefahren, die der Nutzer vor der Bestellung sehen muss: Tiefentladung und Kurzschluss getrennt, dazu jede Warnung des Plans dieser Art */
+export function risks(req: Requirements, plan: DesignPlan, answers: ReadonlyMap<string, string>): { what: string; why: string; how: string }[] {
+  const out: { what: string; why: string; how: string }[] = [], has = (re: RegExp) => plan.blocks.some(b => re.test(b.block.id))
+  const cell = req.power.source === 'battery', pack = req.power.source === 'dc' && (PACK.test(req.summary.replace(/(?:ohne|kein\w*|statt)\s+(?:akku|batterie)\w*/gi, ' ')) || [...answers].some(([f, v]) => /^power/.test(f) && /akku|batterie/i.test(v)))
+  const own = /^ja, Zelle mit eingebautem Schutz/.test(answers.get('sensor.schutz') ?? ''), ptc = plan.blocks.some(b => b.block.parts.some(p => /polyfuse|fuse/i.test(p.symbol)))
+  const fuse = plan.warnings.find(w => /^Akkuleitung absichern/.test(w))
+  if ((cell || pack) && !own) {
+    if (!has(/^bat_(?:guard|watch)$/)) out.push({ what: 'Tiefentladung', why: 'nichts auf der Platine trennt den Akku, wenn er leer ist', how: req.extras?.includes('vsense') ? 'Die Akkuspannung wird gemessen: Die Firmware muss rechtzeitig abschalten; sicherer ist ein Akku mit eingebauter Abschaltung.' : 'Akku mit eingebauter Abschaltung verwenden oder Akkuspannung messen (extras vsense) und in der Firmware abschalten.' })
+    if (!has(/^bat_(?:guard|fuse)$/) && !ptc) out.push({ what: 'Kurzschlussschutz am Akku', why: fuse ? fuse.replace(/^Akkuleitung absichern:\s*/, '').replace(/\.$/, '') : 'keine Sicherung zwischen Akku und Platine', how: fuse ?? 'Schmelzsicherung passend zum Strom und zum Kabelquerschnitt nahe am Pluspol des Akkus in die Leitung setzen.' })
   }
+  for (const w of plan.warnings) if (w !== fuse && !/^Große Ströme/.test(w) && /sicherung|kurzschlu|tiefentlad|brennt|überhitz|zu heiß/i.test(w)) { const what = w.split(':')[0].slice(0, 80); out.push({ what, why: w.slice(what.length).replace(/^:\s*/, '').replace(/\.$/, '') || 'Warnung des Plans', how: w }) }
   return out
 }
 
@@ -211,8 +230,8 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
 export interface FullCoverage extends Coverage {
   /** übernommen, aber nur angenommen */
   assumed: string[]
-  /** Wörter aus dem Wunsch, die BoardLab nicht ausgewertet hat (Ort, Zweck – oder etwas Vergessenes) */
-  unread: string[]
+  /** Satzteile des Wunsches, die nichts auf der Platine erfüllt und die niemand zugeordnet hat */
+  unassigned: Unheard[]
   /** genannte Ströme und Spannungen, die nichts auf der Platine erfüllt – sperren die Freigabe */
   unmet?: { unit: 'A' | 'V'; text: string }[]
   /** offene Punkte mit dem Weg von Hand */
@@ -223,11 +242,18 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
   const done = [...base.done], open = [...base.open], assumed: string[] = []
   const hand: { what: string; how: string }[] = base.open.map(o => { const what = o.replace(/\s*\(.*$/, ''); return { what, how: /^Mikrocontroller/.test(what) ? 'Mit new_project beginnen und den Controller aus der vollen Bibliothek mit schematic_apply setzen (Beschaltung nach Datenblatt).' : /^Sensor/.test(what) ? 'place_block "i2c" für ein Fühlermodul oder suggest_design mit pick ["i2c"].' : handFor(what) } })
   for (const i of items) {
-    if (i.word) continue
+    if (i.word || i.place) continue
     const line = i.why ? `${i.what} (${i.why})` : i.what
     if (i.state === 'umgesetzt') { if (!done.includes(line)) done.push(line) } else if (i.state === 'angenommen') assumed.push(line)
     else if (!open.some(o => o.startsWith(i.what))) { open.push(line); hand.push({ what: i.what, how: i.hand ?? PART }) }
   }
+  // nicht gehörte Satzteile samt den Zuordnungen des Assistenten; „umgesetzt" ist seine Aussage, kein Nachweis – deshalb angenommen
+  const notes = settle(items.filter(i => i.word).map(i => ({ quote: i.what, ...(i.needs ? { needs: i.needs } : {}) })), notesOf(answers), plan)
+  // steht schon als „fehlt im Baukasten" da: nicht doppelt führen
+  notes.open = notes.open.filter(u => !open.some(o => { const l = o.replace(/\s*\(.*$/, '').toLowerCase(); return l.length > 3 && (l.includes(u.quote.toLowerCase()) || u.quote.toLowerCase().includes(l)) }))
+  for (const n of notes.settled) if (n.as === 'geht_nicht') { open.push(`„${n.quote}" (geht nicht: ${n.reason})`); hand.push({ what: `„${n.quote}"`, how: `Laut Zuordnung nicht möglich: ${n.reason}` }) }
+    else assumed.push(`„${n.quote}" (${n.as === 'unwichtig' ? 'ohne Bedeutung für die Platine' : `durch ${plan.blocks.find(b => b.block.id === n.block || b.block.title === n.block)!.block.title}`}: ${n.reason})`)
+  for (const u of notes.open) { open.push(`Nicht zugeordnet: „${u.quote}"${u.rejected ? ` (Zuordnung abgelehnt: ${u.rejected})` : u.needs ? ` (nötig: ${u.needs})` : ''}`); hand.push({ what: `„${u.quote}"`, how: u.needs ? `Nötig: ${u.needs}. Mit plan_design und passenden requirements ergänzen, sonst über wish_notes zuordnen.` : 'Den Nutzer fragen, ob das auf die Platine gehört, dann über wish_notes zuordnen.' }) }
   for (const o of openFromAnswers(answers)) if (!open.some(x => x.startsWith(o.what) || o.what.startsWith(x.replace(/\s*\(.*$/, '')))) { open.push(`${o.what} (laut Antwort gewünscht, nicht automatisch gebaut)`); hand.push({ what: o.what, how: o.hand }) }
   // Antworten, die ein Relais verlangen: Ein Lastausgang schaltet nur Spannung, ein potentialfreier Kontakt ist er nicht
   const relay = wantsFromAnswers(answers).find(w => w.key === 'relay'), relays = relay ? board ? builtFacts(board).relay : relayPlanned(plan.blocks) : 0
@@ -235,11 +261,7 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
     open.push(`Relais mit potentialfreiem Kontakt (${relays} von ${relay.n}; der Lastausgang schaltet nur die Versorgungsspannung nach Masse)`)
     hand.push({ what: 'Relais mit potentialfreiem Kontakt', how: `Kleinrelais mit einer Spule für die Eingangsspannung außen an die Klemme des Lastausgangs anschließen, seinen Kontakt an den Tastereingang. Den Lastausgang nie direkt an einen fremden Tastereingang legen. Oder das Relais auf die Platine setzen: ${PART}` })
   }
-  // Akku ohne Wächter: Die Platine leert die Zelle, ein Kurzschluss wird nur von ihr selbst begrenzt
-  if (req.power.source === 'battery' && !plan.blocks.some(b => /^bat_(?:guard|watch)/.test(b.block.id)) && !/^ja, Zelle mit eingebautem Schutz/.test(answers.get('sensor.schutz') ?? '')) {
-    open.push('Akkuschutz (kein Schutz vor Tiefentladung und Kurzschluss auf der Platine)')
-    hand.push({ what: 'Akkuschutz', how: 'Nur eine Zelle mit eingebauter Schutzschaltung verwenden oder Sicherung und Spannungswächter vorsehen; Akku nach dem Betrieb abstecken.' })
-  }
+  for (const r of risks(req, plan, answers)) if (!open.some(o => o.startsWith(r.what))) { open.push(`${r.what} (${r.why})`); hand.push({ what: r.what, how: r.how }) }
   // gewünschtes Maß gegen das gebaute
   if (board && req.board.w && req.board.h) {
     const w = board.bbox.maxX - board.bbox.minX, h = board.bbox.maxY - board.bbox.minY, d = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
@@ -250,7 +272,7 @@ export function fullCoverage(req: Requirements, plan: DesignPlan, dropped: strin
   if (board && /Löcher M3/.test(answers.get('befestigung') ?? '') && onBoard(board).holes < 2 && !open.some(x => x.startsWith('Befestigungslöcher'))) { open.push('Befestigungslöcher (freigegeben, auf der Platine sind noch keine)'); hand.push({ what: 'Befestigungslöcher M3', how: 'add_hole mit size "M3" und corners 4.' }) }
   const total = done.length + assumed.length + open.length
   return {
-    done, open, assumed, unread: items.filter(i => i.word).map(i => i.what), ...(items.some(i => i.unmet) ? { unmet: items.filter(i => i.unmet).map(i => ({ unit: i.unmet!, text: `${i.what} (${i.why})` })) } : {}), by_hand: hand, covered: done.length, total, complete: open.length === 0,
+    done, open, assumed, unassigned: notes.open, ...(items.some(i => i.unmet) ? { unmet: items.filter(i => i.unmet).map(i => ({ unit: i.unmet!, text: `${i.what} (${i.why})` })) } : {}), by_hand: hand, covered: done.length, total, complete: open.length === 0,
     text: `Auftrag abgedeckt: ${done.length} von ${total}` + (assumed.length ? `, ${assumed.length} angenommen` : '') + (open.length ? ` – nicht umgesetzt: ${open.join('; ')}` : '')
   }
 }
