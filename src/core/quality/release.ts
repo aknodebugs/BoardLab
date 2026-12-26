@@ -7,6 +7,7 @@
 import { pinsNotChecked } from '../review/pinRules'
 import { isSettled, type Marks } from './settled'
 import type { Board } from '../model'
+import { failedTitle } from './gateText'
 import { MAIN_GATE, scoreDesign, withRefs, type DesignScore, type ScoreGate } from '../design/score'
 import type { ViaFlowInput } from '../current/ampacity'
 import type { OrderLevel, OrderResult } from '../export/order'
@@ -146,7 +147,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     'Funktion der fertigen Platine (Firmware, Funkreichweite, EMV-Messung)'
   ]
   const head = verdict === 'bestellfertig' ? 'Bestellfertig, soweit prüfbar' : verdict === 'fast fertig' ? 'Fast fertig' : 'Nicht fertig'
-  const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${blockers[0].title}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
+  const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${failedTitle(blockers[0].title)}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
     verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.') + (taken.length ? ` ${TAKEN}.` : ''),
     task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, decide, confirm, taken, notChecked: [...new Set(notChecked)], stress, score

@@ -3,7 +3,7 @@
 export const STAGE_NAMES = ['Anforderungen', 'Rückfragen', 'Annahmen', 'Schaltplan', 'Schaltung prüfen', 'Anordnung', 'Verlegung', 'Kritik', 'Nachbessern', 'Freigabe'] as const
 /** Stufe für die Leiste: Während ein Schritt läuft, die Stufe, an der er arbeitet; sonst die, die als Nächstes dran ist. 0 = unbekannt. */
 export function stageNow(m: { tool: string; running: boolean; step: string; stage: number }): number {
-  if (!m.running) return m.stage
+  if (!m.running || !m.stage && !/^(plan|build)_design$/.test(m.tool)) return m.stage
   switch (m.tool) {
     case 'plan_design': return Math.max(1, Math.min(3, m.stage))
     case 'build_design': return /durchgang|netz|verleg/i.test(m.step) ? 7 : /anordn|platz/i.test(m.step) ? 6 : 4

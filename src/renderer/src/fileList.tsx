@@ -2,15 +2,15 @@
 import { useEffect, useRef, type ReactNode } from 'react'
 import { Icon } from './icons'
 import { Modal } from './layerDialog'
-import { saveFile } from './platform'
+import { saveNamed } from './platform'
 import type { Preview, Row } from './packageWorker'
 import './fileList.css'
 
-/** Bytes unverändert speichern (Desktop: Speichern-Dialog, Browser: Download) */
-export async function saveBytes(name: string, data: Uint8Array): Promise<boolean> {
+/** Bytes unverändert speichern (Desktop: Speichern-Dialog, Browser: Download); Name der Datei oder false = abgebrochen */
+export async function saveBytes(name: string, data: Uint8Array): Promise<string | false> {
   let bin = ''
   for (let i = 0; i < data.length; i += 0x8000) bin += String.fromCharCode(...data.subarray(i, i + 0x8000))
-  return !!await saveFile(name, 'data:application/octet-stream;base64,' + btoa(bin), true)
+  return saveNamed(name, 'data:application/octet-stream;base64,' + btoa(bin), true)
 }
 export const sizeText = (n: number | undefined) => n === undefined ? '' : n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1e3).toFixed(n < 1e4 ? 1 : 0).replace('.', ',')} kB` : `${(n / 1e6).toFixed(1).replace('.', ',')} MB`
 

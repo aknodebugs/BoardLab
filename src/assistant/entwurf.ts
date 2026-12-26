@@ -667,7 +667,9 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       const qs = openQuestions(req, known)
       if (!qs.length) break
       const q = qs[0]
-      const a = await ask(q.question, q.options)
+      // Warum die Frage zählt, was jede Antwort bedeutet und was üblich ist, steht in den Rückfragen (questions.ts)
+      const rich = briefing(req, known, o.text, devAnswers).questions.find(x => x.field === q.field && x.options.join() === q.options.join())
+      const a = await ask(q.question, q.options, rich ? { suggest: rich.suggest, why: rich.why, effects: rich.effects } : undefined)
       const res = applyAnswerEx(req, q.field, a)
       if (!res.understood && a && !retried.has(q.field)) {
         retried.add(q.field)
@@ -1026,7 +1028,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     log('Änderung: ' + diff.join(' · '))
     try {
       const c = costOf(was, req)
-      if (c.parts || Math.abs(c.perBoard) > 0.004) log(`Stückliste: ${c.detail || 'gleich viele Bauteile'} – ${fmtCost(c)}.`)
+      if (c.parts || Math.abs(c.perBoard) > 0.004) log(`Stückliste: ${c.detail} – ${fmtCost(c)}.`)
     } catch { /* Kosten nur zur Info */ }
     p.req = req
     return true
@@ -1126,7 +1128,7 @@ export function scoreBasis(s: Pick<ScoreView, 'score' | 'facts'> & Partial<Pick<
 }
 
 export function describe(r: Requirements): string {
-  const src = r.power.source === 'usb' ? 'USB-C 5 V' : r.power.source === 'battery' ? `Li-Ion-Zelle ${r.power.vMin}–${r.power.vMax} V` : `Netzteil ${r.power.vMin}–${r.power.vMax} V`
+  const range = `${komma(r.power.vMin)}–${komma(r.power.vMax)} V`, src = r.power.source === 'usb' ? 'USB-C 5 V' : r.power.source === 'battery' ? `Li-Ion-Zelle ${range}` : `Netzteil ${range}`
   const load = `${r.counts.load} ${r.counts.load === 1 ? 'Lastausgang' : 'Lastausgänge'}${r.loadCurrent ? ` je ${String(r.loadCurrent).replace('.', ',')} A` : ''}${r.switchSide === 'high' ? ', Plus geschaltet (High-Side)' : ''}${r.pwm ? ', PWM' : ''}`
   const f = r.features.map(x => x === 'led' ? `${r.counts.led} LED` : x === 'load' ? load : x === 'motor' ? `${r.counts.motor} ${r.counts.motor === 1 ? 'Motor' : 'Motoren'}` : FEATURE_NAMES[x] ?? x).join(', ')
   const x = (r.extras ?? []).map(e => e === 'button' ? `${r.counts.button ?? 1} Taster` : e === 'inputs' ? `${r.counts.input ?? 4} Optokoppler-Eingänge` : EXTRA_NAMES[e]).join(', ')

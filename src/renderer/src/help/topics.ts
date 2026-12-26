@@ -91,7 +91,7 @@ export const TOPICS: HelpTopic[] = [
       { h: 'So arbeitet er' },
       { list: ['Jeder Werkzeugaufruf steht als Zeile im Gespräch (grün = erledigt, rot = abgelehnt). Ein Klick darauf zeigt das Ergebnis.', 'Jede Änderung ist **ein Rückgängig-Schritt**: mit **Strg+Z** nimmst du sie einzeln zurück.', 'Du kannst währenddessen selbst weiterarbeiten – der Assistent sieht vor jedem Schritt den aktuellen Stand.', 'Er kennt den offenen Schritt und das gewählte Bauteil. „Dreh das um 90°" genügt.', 'Liegt eine Entscheidung bei dir (welche Variante, welcher Strom, darf etwas weg?), **fragt er nach**: Die Frage steht im Chat mit Antwortknöpfen, du kannst auch frei antworten.', 'Vor riskanten Versuchen merkt er sich einen **Zwischenstand** und kann ihn zurückholen; **Alles prüfen** fasst Layout, Regelprüfung, Schaltplan und Entwurfsprüfung in einem Urteil zusammen.', 'Er hat nur die BoardLab-Werkzeuge: kein Zugriff auf Dateien, kein Internet, keine Programme auf deinem Rechner. Gespeichert wird weiter von dir mit **Strg+S**.'] },
       { h: 'Auf dem Startbildschirm' },
-      { p: 'Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an.' },
+      { p: 'Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an. Ohne Anmeldung und ohne lokales Modell öffnet sich mit deinem Text das Fenster **Neue Platine entwerfen**; das kommt ohne Sprachmodell aus.' },
       { warn: 'Der Assistent nimmt dir Arbeit ab, nicht die Verantwortung: Pinbelegung, Bauteilwerte und Footprints vor der Bestellung mit dem Datenblatt abgleichen und **Prüfung** sowie **Regelprüfung** ansehen.' },
       { tip: 'Ohne Internet oder ohne Abo: oben im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").' },
       { tip: 'Wer lieber im Claude-Fenster schreibt, verbindet BoardLab mit einem Klick (siehe „Mit Claude verbinden“). Claude arbeitet dann ebenfalls hier im Fenster.' }
@@ -134,7 +134,7 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Die Erlaubnis gilt für dieses Projekt, bis du **Mitarbeit beenden** klickst, das Fenster schließt oder das Gespräch in Claude endet. In Claude genügt: „Arbeite an meiner offenen Platine“ oder, mit einem ausgewählten Bauteil, „Dreh dieses Bauteil“.' },
       { shot: 'claude-live', caption: 'Claude baut eine Platine, das Fenster zeigt jeden Schritt', marks: { 1: 'Was Claude gerade tut', 2: 'Hinweis an Claude, Pause, Anhalten', 3: 'Die zehn Stufen: Haken heißt fertig, hervorgehoben ist die laufende' } },
       { h: 'Stufen' },
-      { p: 'Ein Entwurf läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.' },
+      { p: 'Ein Entwurf aus einem Wunsch läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Arbeitet Claude an einer geöffneten Platine, fehlt die Leiste. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.' },
       { h: 'Eingreifen' },
       { list: [
         '**Hinweis an Claude**: eintippen und mit Enter senden. Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit.',
@@ -421,7 +421,7 @@ export const TOPICS: HelpTopic[] = [
         '**Lötstopplack** und **Oberfläche** (HASL oder ENIG). Steht nichts in der Datei, sagt BoardLab, was es nur zur Anzeige gewählt hat. Die Druckfarbe folgt aus dem Lack.',
         '**Vias** mit Lack abgedeckt oder offen.',
         '**Plattendicke** und **Kupfer außen**, bei vier und mehr Lagen auch der Lagenaufbau. Änderst du die Dicke einer solchen Platine, musst du den Lagenaufbau neu wählen.',
-        '**Differenzpaare, wie gebaut**: Impedanz aus den verlegten Bahnen mit Spanne. „im Ziel" steht nur da, wenn die ganze Spanne im Ziel liegt. Für USB gilt 90 Ω ± 15 %. Ein eigenes Ziel von 20 bis 250 Ω gilt mit ± 10 %.',
+        '**Differenzpaare, wie gebaut**: Impedanz aus den verlegten Bahnen mit Spanne. „im Ziel" steht nur da, wenn die ganze Spanne im Ziel liegt. Für USB gilt 90 Ω ± 15 %. Ein eigenes Ziel von 20 bis 250 Ω gilt mit ± 10 %. „kein Paar" heißt: Weniger als die Hälfte des Wegs läuft gleichmäßig nebeneinander, die Zahl gilt nur für dieses Stück.',
         '**Preis und Bestellung**: grobe Schätzung ohne Versand, Zoll und Steuern.'
       ] },
       { p: '**Bestellangaben kopieren** legt alle Angaben als Text in die Zwischenablage und nennt, was noch offen ist. Jede Wahl wird mit der Platine gespeichert, Strg+Z nimmt sie zurück.' }

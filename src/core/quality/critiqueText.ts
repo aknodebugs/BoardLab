@@ -18,6 +18,11 @@ function stepText({ tool, args }: Step): string {
     default: return ''
   }
 }
+/** „x 12,5, y 8" im Text in eine andere Zählung umrechnen (das Fenster zeigt den Nullpunkt, der im Layout gewählt ist) */
+export const userCoords = (t: string, to: (p: { x: number; y: number }) => { x: number; y: number }): string => t.replace(/(?<![\wäöü])x (-?\d+(?:[.,]\d+)?), y (-?\d+(?:[.,]\d+)?)(?!\d)/g, (_, x: string, y: string) => {
+  const p = to({ x: +x.replace(',', '.'), y: +y.replace(',', '.') }), f = (v: number) => de(+(Math.round(v * 100) / 100 + 0).toFixed(2))
+  return `x ${f(p.x)}, y ${f(p.y)}`
+})
 /** Rat ohne Werkzeugnamen; was es im Fenster gar nicht gibt, fällt weg */
 const PLAIN: [RegExp, string][] = [
   [/ \((?:place_parts|auto_place|set_layers|set_net_current[^)]*|run_drc|add_via)\)/g, ''], [/vorher snapshot save/gi, 'vorher das Projekt speichern'], [/Einzelheiten: run_drc/g, 'Einzelheiten: Layout, „Regelprüfung“'],

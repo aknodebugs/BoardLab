@@ -10,7 +10,9 @@ import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { alikeFindings } from '../src/core/checkList'
 import type { Finding } from '../src/core/checks'
 import { loadProject, saveProject } from '../src/core/edit/project'
-import { critiqueAdvice } from '../src/core/quality/critiqueText'
+import { critiqueAdvice, userCoords } from '../src/core/quality/critiqueText'
+import { failedTitle } from '../src/core/quality/gateText'
+import { originFrame } from '../src/renderer/src/layout/origin'
 import { acceptWish, boardRelease, confirmAssumptions, wishOpen } from '../src/core/quality/verdict'
 import { buildNetlist } from '../src/core/schematic/schematic'
 import { symbolBox } from '../src/core/schematic/schematic'
@@ -74,11 +76,24 @@ console.log('Kritik ohne Werkzeugnamen')
   ok(m.length === 2 && m[0] === 'C3 versetzen, freier Platz bei x 12,5, y 8 mm, gedreht um 90°, danach GND neu verlegen' && m[1] === 'Texte ansehen.', 'Schritte als Satz, Satz mit unbekanntem Werkzeug fällt weg')
 }
 
+console.log('Überschriften und Stellen im Fenster')
+{
+  const src = ['design/score.ts', 'quality/sound.ts', 'quality/release.ts'].map(f => readFileSync(new URL('../src/core/' + f, import.meta.url), 'utf8')).join('\n')
+  const titles = [...new Set([...src.matchAll(/(?:gates|blockers)\.push\(\{[^\n]*?title: '([^']+)'/g)].map(m => m[1])), 'Alle Hauptfunktionen gebaut'], none = titles.filter(t => /^Nicht erfüllt/.test(failedTitle(t)))
+  ok(titles.length > 12 && !none.length, `jede verletzte Bedingung sagt, was nicht stimmt${none.length ? ': ' + none.join(', ') : ''}`)
+  const b = { bbox: { minX: 100, minY: 50, maxX: 160, maxY: 90 } } as Board, t = 'C3 versetzen, freier Platz bei x 112,5, y 58 mm', to = (o: 'bl' | 'tl' | 'abs') => userCoords(t, originFrame(b, o).toUser)
+  ok(/x 12,5, y 32 mm/.test(to('bl')) && /x 12,5, y 8 mm/.test(to('tl')) && to('abs') === t, 'Kritik zählt vom Nullpunkt des Layouts')
+  ok(userCoords('(x -3,25, y 50)', originFrame(b, 'bl').toUser) === '(x -103,25, y 40)' && userCoords('Größe max 5, y', p => p) === 'Größe max 5, y', 'negative Werte ja, anderer Text nein')
+  const s = new Session(); s.board = { ...board, design: undefined }
+  ok(s.liveStage() === 0 && (s.board = board, !board.design || s.liveStage() > 0), 'Stufenleiste nur für einen Entwurf aus einem Wunsch')
+}
+
 console.log('Befunde, Bausteine, Spannungen, Stufen')
 {
   const f = (ref: string, x: Partial<Finding> = {}) => ({ severity: 'warning', category: 'Strom', title: `${ref} zu nah`, detail: '', refs: [ref], ...x }) as Finding
   const g = alikeFindings([f('D2'), f('D3'), f('D4', { severity: 'error' }), f('D5', { title: 'D5 anders' })])
   ok(g.get(0)?.join() === '1' && g.get(1) === null && !g.has(2) && !g.has(3), 'gleiche Befunde einmal, Fehler immer einzeln')
+  ok(['pwr_in', 'revpol_z', 'revpol'].every(i => /^Ver/.test(blockTitle(i))), 'Eingang und Verpolschutz haben Namen')
   ok(blockTitle('j_m1') === 'Anschluss M1' && blockTitle('env') === 'Klimasensor' && blockTitle('xyz') === 'xyz', 'Bausteinnamen statt Kennungen')
   const dir = new URL('../src/core/design/', import.meta.url), ids = readdirSync(dir).filter(f => f.endsWith('.ts') && f !== 'questions.ts').flatMap(f => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bid: '([a-z]\w*)', title: /g)].map(m => m[1])), bare = [...new Set(ids)].filter(i => blockTitle(i) === i)
   ok(ids.length > 30 && !bare.length, `jeder Baustein des Entwurfs hat einen Namen${bare.length ? ': ' + bare.join(', ') : ''}`)
@@ -88,6 +103,7 @@ console.log('Befunde, Bausteine, Spannungen, Stufen')
   ok(STAGE_NAMES.length === STAGES.length, 'so viele Stufen in der Leiste wie in design_status')
   ok(stepText('Variante 1 verlegen (89.9983123952244 × 68.5 mm)') === 'Variante 1 verlegen (90 × 68,5 mm)', 'Maße im Fortschritt gerundet')
   const at = (tool: string, step = '', stage = 1, running = true) => stageNow({ tool, step, stage, running })
+  ok(at('auto_place', '', 0) === 0 && at('plan_design', '', 0) === 1, 'ohne Entwurf keine Stufe')
   ok(at('build_design', 'Anordnung: Variante 1 von 2') === 6 && at('build_design', 'Durchgang 1 von 3, Netz 4') === 7 && at('build_design') === 4 && at('', '', 8, false) === 8 && at('route_all', '', 9) === 9, 'Stufe folgt dem laufenden Schritt')
 }
 

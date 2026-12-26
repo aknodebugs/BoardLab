@@ -10,6 +10,9 @@ import { supplyRails } from '../src/core/design/supply'
 import { availableControllers, controllerById } from '../src/core/design/controllers'
 import { buildFromPlan, planFootprints, planSymbols } from '../src/core/design/build'
 import { buildNetlist, emptySchematic } from '../src/core/schematic/schematic'
+import { fullCoverage } from '../src/core/design/wish'
+import { hazards } from '../src/core/design/hazards'
+import { costLabel, costOf, fmtCost } from '../src/core/design/suggest'
 import { emptyBoard, syncToBoard } from '../src/core/schematic/toBoard'
 import type { Footprint } from '../src/core/model'
 
@@ -330,6 +333,11 @@ console.log('Schaltungsfunde: Signaleingang, PTC-Auslegung, Schutz-Risiken')
   const dBig = pBig.decisions.find(d => d.topic === 'Eingangsschutz')!
   ok(!/1,25 ×/.test(dBig.why) && !/PTC-Sicherung \d/.test(dBig.choice) && /Schmelzsicherung/.test(dBig.choice) && dBig.risks.some(t => /Schmelzsicherung im Halter/.test(t)), 'Entscheidung behauptet keine 1,25-fache Auslegung, verlangt Schmelzsicherung')
   ok(pBig.warnings.some(w => /ohne PTC/.test(w) && /Schmelzsicherung/.test(w)) && !pBig.blocking.some(w => /PTC|Schmelzsicherung|Eingangsschutz/.test(w)), 'Schmelzsicherung als Warnung, nicht als Sperre')
+  // niemand hat eine PTC verlangt: kein unerfüllter Wunsch, aber weiter eine Gefahr, die der Nutzer entscheidet
+  const cBig = fullCoverage({ ...pBig.req, summary: 'zwei Motoren an 8 V' }, pBig), hBig = hazards(pBig, cBig.open).filter(t => /PTC/.test(t)), fused = { ...pBig, req: { ...pBig.req, summary: 'zwei Motoren mit Sicherung' } }
+  ok(!cBig.open.some(o => /PTC/.test(o)) && hBig.length === 1 && !/PTC: Eingangsschutz/.test(hBig[0]), 'fehlende PTC zählt nicht als offener Wunsch, steht aber einmal bei den Risiken')
+  const cFused = fullCoverage(fused.req, fused); ok(cFused.open.some(o => /PTC/.test(o)) && !cFused.by_hand.some(h => h.how.startsWith(h.what)), 'verlangt der Auftrag eine Sicherung, bleibt es offen')
+  const none = costOf(pBig.req, pBig.req); ok(costLabel(none) === 'ohne Mehrkosten' && fmtCost(none) === 'ohne Mehrkosten' && !!none.detail && costLabel({ perBoard: -0.17 }) === '−0,17 $' && costLabel({ perBoard: 0.003 }) === 'unter 0,01 $' && costLabel({ perBoard: 1, perBoardHi: 3 }) === '1,00–3,00 $', 'Kosten in Worten statt „+0,00 $"')
   ok(pBig.decisions.find(d => d.topic === 'Versorgung')!.risks.some(t => /Keine Sicherung auf der Platine/.test(t)), 'Versorgung: fehlende Sicherung genannt')
   // Grenzfall 2,4–3 A: früher 3-A-PTC unter 1,25 × Strom, ohne dass der Verpolschutz warnte
   const loadReq: Requirements = { ...motorReq, features: ['load'], counts: { led: 0, load: 1, motor: 0 }, motorVoltage: undefined, loadCurrent: 2.5 }
