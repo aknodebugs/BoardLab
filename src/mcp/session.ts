@@ -43,9 +43,9 @@ import { isolatedSides } from '../core/design/isolation'
 import { stageFlow, stagePaths } from '../core/design/spreadPaths'
 import { findPowerStage, pathText, solidTerminals, stageCooling, TAP_WIDTH } from '../core/design/powerStage'
 import type { ReleaseState } from '../core/quality/release'
-import { acceptRisk, acceptWish, boardRelease } from '../core/quality/verdict'
+import { acceptRisk, acceptWish, boardRelease, confirmAssumptions } from '../core/quality/verdict'
 import { layoutQuality } from '../core/quality/quality'
-import { critiqueView, releaseView, scoreView, stressView } from './quality'
+import { critiqueView, releaseView, scoreView, stressView, waysOf } from './quality'
 import { stressMarkdown, stressTest } from '../core/quality/stress'
 import { chipMarkdown, chipSummary, chipTable } from '../core/review/chipReview'
 import { boardForFab, fabPackage } from '../core/export/fabPackage'
@@ -123,6 +123,8 @@ export class Shot { constructor(readonly png: Buffer, readonly info: object) {} 
  * auf Rückfragen (Feld aus open_questions → Antwort) und „fehlt im Baukasten"-Punkte, die bewusst wegbleiben.
  */
 export interface DesignArgs { text?: string; requirements?: unknown; answers?: Record<string, string>; drop_missing?: string[]; /** Funktionen des Wunsches als Liste (functions.ts) */ functions?: unknown[]; /** Zuordnung nicht gehörter Satzteile (unheard.ts) */ wish_notes?: unknown[]; /** Freigabe der Annahmen durch den Nutzer */ approval?: Approval; /** Entscheidungen ausführlich */ detail?: boolean }
+/** Felder, die niemand beantwortet hat: Hier gilt ein Vorschlag */
+const guessed = (b: Pick<Briefing, 'assumptions'> | null | undefined): string[] => (b?.assumptions ?? []).map(x => x.field)
 /** Vom Nutzer schwächer gewählt als im Satz: kein Fehler, aber zu nennen und vor dem Bestellen freizugeben */
 const weaker = (g: readonly Gap[]) => g.some(x => x.chosen) ? { weaker_than_wished: g.filter(x => x.chosen).map(x => x.what) } : {}
 const r2 = (v: number) => Math.round(v * 100) / 100
@@ -210,7 +212,7 @@ export interface Kept {
   board: Board | null; savedBoard: Board | null; file: string; docs: number; project: string; own: [string, string][]
   snaps: [string, { board: Board; at: number }][]; memo: SessionMemo; questions: DesignQuestion[]
   /** Rückfragen, Annahmen und Freigaben – ohne sie fragte BoardLab nach einem Neustart noch einmal */
-  assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; rounds: number; score: number | null; ready: boolean
+  assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; /** Antworten, die BoardLab selbst angenommen hat */ builtGuess?: string[]; rounds: number; score: number | null; ready: boolean
   plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
 }
 /** Der Aufruf wurde abgebrochen (von Claude oder vom Nutzer im Fenster) */
@@ -262,14 +264,14 @@ export class Session {
   earlier?: { hint: () => string; open: (which: string) => string }
   mark(): Kept {
     return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), snaps: [...this.snaps], memo: this.exportMemo(), questions: this.lastQuestions,
-      assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, rounds: this.rounds,
+      assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, builtGuess: this.builtGuess, rounds: this.rounds,
       score: this.lastScore && this.lastScore.board === this.now ? this.lastScore.score : null, ready: !!this.now && this.readyBoard === this.now,
       plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped }
   }
   reset(k: Kept) {
     this.now = k.board; if (k.board) this.onBoard?.(k.board)
     this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.snaps = new Map(k.snaps); this.importMemo(k.memo); this.lastQuestions = k.questions
-    this.lastAssumptions = k.assumptions ?? []; this.builtAnswers = k.builtAnswers ?? new Map(); this.builtUnseen = k.builtUnseen ?? []; this.rounds = k.rounds ?? 0
+    this.lastAssumptions = k.assumptions ?? []; this.builtAnswers = k.builtAnswers ?? new Map(); this.builtUnseen = k.builtUnseen ?? []; this.builtGuess = k.builtGuess ?? []; this.rounds = k.rounds ?? 0
     this.lastScore = k.score == null ? undefined : { board: k.board, score: k.score }; this.readyBoard = k.ready ? k.board : null
     this.plan = k.plan; this.planFor = k.planFor; this.built = k.built; this.planDropped = k.planDropped; this.builtDropped = k.builtDropped
   }
@@ -584,8 +586,9 @@ export class Session {
   acceptWarning(a: { action?: 'list' | 'accept' | 'remove'; keys?: string[]; reason?: string; limit?: number }) {
     const b = this.need(), action = a.action ?? 'list'
     if (action === 'list') {
-      const open = openWarnings(b), ent = waiverEntries(b), lim = a.limit ?? 60
+      const open = openWarnings(b), ent = waiverEntries(b), lim = a.limit ?? 60, points = waysOf(this.release().points)
       return {
+        open_points: Object.keys(points).length ? points : undefined, settled: b.settled?.length ? b.settled : undefined,
         open_total: open.length, not_shown: open.length > lim ? open.length - lim : undefined,
         open_warnings: open.slice(0, lim).map(w => ({ key: w.key, area: WAIVER_AREA[w.area], title: w.title, objects: w.objs })),
         accepted: ent.filter(e => e.state === 'aktiv').map(e => ({ key: e.waiver.key, area: WAIVER_AREA[e.waiver.area], title: e.waiver.title, reason: e.waiver.reason, date: e.waiver.date })),
@@ -605,12 +608,17 @@ export class Session {
     }
     // Der Nutzer will es inzwischen anders als im Wunsch: Forderung streichen, Änderung zur Platine schreiben
     if (action === 'accept' && keys.length === 1 && keys[0] === 'wish') {
-      const r = acceptWish(b, a.reason ?? ''); this.board = r.board
+      const r = acceptWish(b, a.reason ?? '', this.release().points); this.board = r.board
       return { accepted: r.accepted, note: 'Steht als Änderung bei den Annahmen des Projekts.' }
     }
     if (action === 'accept' && keys.length === 1 && keys[0] === 'risk') {
-      const r = acceptRisk(b, a.reason ?? ''); this.board = r.board
+      const r = acceptRisk(b, a.reason ?? '', this.release().points); this.board = r.board
       return { accepted: r.accepted, note: 'Steht mit der Begründung bei den Annahmen des Projekts.' }
+    }
+    if (action === 'accept' && keys.length === 1 && keys[0] === 'annahmen') {
+      const list = b.design?.unseen ?? []; if (!list.length) throw new Error('Keine unbestätigte Annahme offen.')
+      if ((a.reason ?? '').trim().length < 3) throw new Error('Ohne reason keine Bestätigung: aufschreiben, wie der Nutzer der Liste zugestimmt hat.')
+      this.board = confirmAssumptions(b); return { accepted: list, note: 'Annahmen gelten als bestätigt.' }
     }
     const open = openWarnings(b)
     const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
@@ -1486,7 +1494,7 @@ export class Session {
     const chosen = this.chosen.get(this.wishKey(req))
     const questioned = !a.text ? [] : sug.filter(s => !s.asked && s.kind !== 'hint' && has(s.id) && !chosen?.has(s.id)).map(s => ({ id: s.id, title: s.title, why: s.why }))
     const draft = !!brief && wait && !a.detail
-    const ask = askText(this.askVia, brief?.more), cov = fullCoverage(plan.req, plan, this.planDropped, brief?.effective ?? said), ready = !blocking.length && !keptBlock && !questions.length && (!brief || brief.approved)
+    const ask = askText(this.askVia, brief?.more), cov = fullCoverage(plan.req, plan, this.planDropped, brief?.effective ?? said, undefined, '', guessed(brief)), ready = !blocking.length && !keptBlock && !questions.length && (!brief || brief.approved)
     const every = strict && !fns ? [] : this.gaps(cov, plan, fns, said, dropped), gaps = every.filter(g => !g.chosen), unused = unusedFields(fns ?? [], plan)
     if (unused.length) notes.push(`Aus functions nicht verwendet: ${unused.join('; ')}.`)
     return {
@@ -1584,13 +1592,14 @@ export class Session {
       seen: seen('view_board', 'critique_board'), ...(this.lastScore && this.lastScore.board === b && this.lastScore.score !== null ? { score: this.lastScore.score } : {}), rounds: this.rounds,
       released: this.toolNames.has('release_check') ? !!b && this.readyBoard === b : seen('run_checks'), exported: seen('export_fab'), ...(b && this.pending?.board === b ? { pending: this.pending.todo } : {})
     }, n => this.toolNames.has(n), this.askVia)
-    const cov = this.built && b ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, b) : undefined
+    const cov = this.built && b ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, b, '', this.builtGuess) : undefined
     return { ...r, stages: 10, ...(cov ? { not_implemented: cov.by_hand } : b?.design?.open.length ? { not_implemented: b.design.open } : {}), ...(b?.design?.assumptions.length ? { assumptions: b.design.assumptions } : {}) }
   }
   /** Projektzähler beim letzten plan_design: Der Plan zählt, bis gebaut oder etwas anderes geöffnet wird */
   private planDoc = -1
   private builtAnswers: ReadonlyMap<string, string> = new Map()
-  private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined, this.tight) : undefined }
+  private builtGuess: string[] = []
+  private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined, this.tight, this.builtGuess) : undefined }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
   buildDesign(a: DesignArgs & { route?: boolean; finish?: boolean }) {
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
@@ -1611,7 +1620,7 @@ export class Session {
     if (brief && (brief.questions.length || !brief.approved)) {
       this.lastQuestions = brief.questions; this.lastAssumptions = brief.questions.length ? [] : brief.list
       this.plan = plan; if (args !== a || a.text || a.requirements) this.lastArgs = { ...(args?.text !== undefined ? { text: args.text } : {}), ...(args?.requirements ? { requirements: args.requirements } : {}) }
-      throw new Error(notYet(brief, brief.list, brief.questions.length ? [] : fullCoverage(plan.req, plan, got!.dropped, brief.effective).open, this.askVia) + (a.approval === 'confirmed' && !brief.questions.length ? ' approval "confirmed" gilt nur für eine Liste, die der Nutzer vorher gesehen hat; diese hat er noch nicht gesehen.' : ''))
+      throw new Error(notYet(brief, brief.list, brief.questions.length ? [] : fullCoverage(plan.req, plan, got!.dropped, brief.effective, undefined, '', guessed(brief)).open, this.askVia) + (a.approval === 'confirmed' && !brief.questions.length ? ' approval "confirmed" gilt nur für eine Liste, die der Nutzer vorher gesehen hat; diese hat er noch nicht gesehen.' : ''))
     }
     this.plan = plan
     if (got) this.planDropped = [...got.dropped, ...(brief?.dropped ?? [])]
@@ -1742,7 +1751,7 @@ export class Session {
     // die Messung über alle Bahnen dauert ein Vielfaches der ersten; reicht die Zeit nicht, macht sie die Schlussprüfung
     const powerRep = placed.power && stage2 ? this.rest() < 3 * tail ? { not_checked: 'Strom und Erwärmung im Leistungsteil sind nach dem Verlegen noch nicht gemessen – das macht release_check.' } : this.powerInfo(stage2, placed.power.edge) : placed.power
     // erst jetzt gilt die Platine als aus diesem Plan gebaut (newProject oben hat den alten Stand zurückgesetzt)
-    this.built = plan; this.tight = tight; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? got?.said ?? new Map(); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
+    this.built = plan; this.tight = tight; this.builtDropped = this.planDropped; this.builtAnswers = brief?.effective ?? got?.said ?? new Map(); this.builtGuess = guessed(brief); this.builtUnseen = brief?.unseen ? brief.list.map(x => x.text) : []; this.rounds = 0
     const cov = this.builtCoverage()!
     // Abgleich am Ergebnis: Was hat der Nutzer verlangt, was ist wirklich drauf? Antworten gehen dem Wortlaut vor.
     const said = settledBy(brief?.effective.keys() ?? []), want = wantsOf(plan.req, strict ? [] : countsInText(plan.req.summary).filter(w => !said.has(w.key)), brief ? wantsFromAnswers(brief.effective).filter(w => w.key !== 'relay' || relayPlanned(plan.blocks) > 0) : [])

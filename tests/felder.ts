@@ -63,7 +63,7 @@ console.log('3. Schwächer gewählt ist sichtbar, fehlend bleibt fehlend')
   const r = boardRelease(s.board!), x = acceptWish(s.board!, 'kleineres Heizbett'), r2 = boardRelease(x.board)
   ok(r.todo.some(t => /^Schwächer als gewünscht, vom Nutzer so gewählt: .*15 A/.test(t)) && !r.blockers.some(b => /Hauptfunktion|Wunsch/.test(b.title)), 'steht als offener Punkt, sperrt nicht')
   ok(!r2.todo.some(t => /15\s?A/.test(t)) && r2.task.state === 'erfüllt', 'mit Begründung freigegeben: weg')
-  ok(r.risks.some(t => /Thermosicherung/.test(t)), 'Heizung: Thermosicherung angemahnt')
+  ok(r.points.some(p => p.way === 'risk' && /Thermosicherung/.test(p.text)), 'Heizung: Thermosicherung angemahnt')
 }
 
 console.log('4. Gefahren halten „bestellfertig" auf')
