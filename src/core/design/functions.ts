@@ -6,6 +6,7 @@ import { VNH5019 } from './bridge'
 import { DRV8871, motorDriver } from './modules'
 import type { FullCoverage } from './wish'
 import { controllerById, controllerShort } from './controllers'
+import { ledsFor } from './pixels'
 import { missingLabel, type Requirements } from './requirements'
 import { inText, near, ntcIn, unitValue } from './fnValues'
 
@@ -15,6 +16,8 @@ export interface Fn { kind: FnKind; name?: string; count?: number; volts?: numbe
 /** Fehlende Hauptfunktion: was, und wie es dazukommt */
 export interface Gap { what: string; how: string; /** Der Nutzer hat eine schwächere Ausführung gewählt: sperrt nicht, bleibt als bewusste Abweichung sichtbar */ chosen?: true }
 
+/** Streifen, die ein Eintrag led_strip meint: bis 7 zählt die Zahl Streifen, darüber die LEDs eines Streifens */
+export const stripsOf = (f: Pick<Fn, 'count'>): number => f.count && f.count < 8 ? f.count : 1
 const n = (plan: DesignPlan, re: RegExp) => plan.blocks.filter(b => re.test(b.block.id)).length
 const has = (r: Requirements, f: string) => (r.features as string[]).includes(f) || !!(r.extras as string[] | undefined)?.includes(f)
 const MOTOR = /^motor(?:_1|_hv|_big|_ls)?$/, LOAD = /^(?:lowside|highside|relay)$/
@@ -28,7 +31,7 @@ const KIND: Record<Exclude<FnKind, 'other'>, Kind> = {
   relay: { name: 'Relais', count: p => n(p, LOAD), how: 'requirements features load, counts.load, relayAmps für Relais auf der Platine' },
   fan4: { name: 'Anschluss für 4-poligen Lüfter (PWM und Tacho)', count: p => n(p, /^fan4/), how: 'requirements extras fan4, counts.fan4 (12-V-Netzteil)' },
   led: { name: 'LED', count: (p, r) => has(r, 'led') ? r.counts.led : n(p, /^pwrled/), how: 'requirements features led, counts.led' },
-  led_strip: { name: 'Ausgang für adressierbare LEDs', count: p => n(p, /^ledstrip/), how: 'requirements extras pixel, counts.pixel' },
+  led_strip: { name: 'Ausgang für adressierbare LEDs', count: p => n(p, /^ledstrip/), how: 'requirements extras pixel, counts.pixel (LEDs zusammen), counts.strip (Streifen)' },
   buzzer: { name: 'Summerausgang', count: p => n(p, /^(?:lowside|highside|buzzer)$/), how: 'ein Lastausgang mehr (counts.load)' },
   button: { name: 'Taster', count: p => n(p, /^button/), how: 'requirements extras button, counts.button' },
   input: { name: 'Schalteingang', count: p => n(p, /^input/), how: 'requirements extras inputs, counts.input' },
@@ -92,7 +95,8 @@ export function checkFns(list: readonly Fn[], plan: DesignPlan, said: readonly s
   /** Was der Satz selbst verlangt, bleibt neben der Antwort als bewusste Abweichung stehen; was nur in der Liste stand, hat die Antwort berichtigt */
   const put = (what: string, how: string, by: boolean, inWish: boolean) => { if (!by) out.push({ what, how }); else if (inWish) out.push({ what, how, chosen: true }) }
   const fns = list
-  for (const f of fns) if (f.kind !== 'other') sum.set(f.kind, (sum.get(f.kind) ?? 0) + (f.count ?? 1))
+  // bei Streifen zählt eine große Zahl die LEDs, nicht die Ausgänge
+  for (const f of fns) if (f.kind !== 'other') sum.set(f.kind, (sum.get(f.kind) ?? 0) + (f.kind === 'led_strip' ? stripsOf(f) : f.count ?? 1))
   const pins = (k: FnKind) => sum.get(k) ?? 0
   for (const [k, want] of sum) {
     const d = KIND[k as Exclude<FnKind, 'other'>], who = fns.filter(f => f.kind === k).map(f => f.name).filter(Boolean).join(', ')
@@ -101,7 +105,7 @@ export function checkFns(list: readonly Fn[], plan: DesignPlan, said: readonly s
     if (k === 'relay') got -= pins('load'); if (k === 'buzzer') got -= pins('load') + pins('relay')
     if (got < 0) got = 0
     // eine Schiene oder ein Bus reicht für mehrere Teilnehmer; can, rs485: jede gezählte Schnittstelle braucht ihren eigenen Transceiver
-    const need = /^(?:i2c|radio|usb_data|battery|charger|supply_in|supply_out|climate|sensor|led_strip|current_sense|voltage_sense|solar)$/.test(k) ? 1 : want
+    const need = /^(?:i2c|radio|usb_data|battery|charger|supply_in|supply_out|climate|sensor|current_sense|voltage_sense|solar)$/.test(k) ? 1 : want
     if (got < need) put(`${d.name}${who ? ` (${who})` : ''}${got > 0 || need > 1 ? `: ${need} gewünscht, ${got} geplant` : ''}`, (k === 'motor' && noDriver(fns, r)) || d.how, got > 0 && decided(k), numberSaid(text, need))
   }
   const loads = pins('load') + pins('relay') + pins('buzzer'), built = n(plan, LOAD)
@@ -124,7 +128,7 @@ export function checkFns(list: readonly Fn[], plan: DesignPlan, said: readonly s
     if (f.kind === 'led_strip' && n(plan, /^ledstrip/)) {
       if (f.volts && !near(f.volts, 5, 0.1)) out.push({ what: `${who}: ${de(f.volts)} V gewünscht, der Datenausgang ist für 5-V-Streifen`, how: 'Streifen mit 5 V wählen oder die Versorgung des Streifens außen anschließen' })
       // Passt der Strom zur Zahl der LEDs, klärt die Frage nach der Einspeisung, wie viel davon über die Platine fließt
-      if (!by(/^led\.einspeisung/) && !(r.counts.pixel && f.amps && f.amps <= r.counts.pixel * 0.066)) low(r.pixelCurrent ?? (r.counts.pixel ?? 30) * 0.06, 'A', f.amps, 'requirements pixelCurrent', by(/^exit\.led/))
+      if (!by(/^led\.einspeisung/) && !(r.counts.pixel && f.amps && f.amps <= r.counts.pixel * 0.066)) low(r.pixelCurrent ?? ledsFor(r.counts) * 0.06, 'A', f.amps, 'requirements pixelCurrent', by(/^exit\.led/))
       if ((f.count ?? 0) >= 8 && r.counts.pixel && r.counts.pixel < f.count!) put(`${who}: ${f.count} LEDs gewünscht, gerechnet mit ${r.counts.pixel}`, 'requirements counts.pixel', false, true)
     }
     if (f.kind === 'input' && n(plan, /^input/) && f.volts && f.volts > 30) out.push({ what: `${who}: ${de(f.volts)} V gewünscht, die Eingänge sind bis 30 V ausgelegt`, how: 'Koppelrelais oder Spannungsteiler davor setzen' })
@@ -156,8 +160,7 @@ const NO_USE: Partial<Record<FnKind, Partial<Record<'count' | 'volts' | 'amps', 
     led: { ...V, ...A }, button: { ...V, amps: 'Taster schalten nur Signalströme' }, input: { amps: 'Eingänge führen nur Signalströme' }, estop: { count: once, amps: 'der Kreis führt nur Signalstrom' }, encoder: { ...V, ...A }, analog: { amps: 'Analogeingänge messen Spannung; 4–20 mA ist loop420' },
     loop420: { volts: none, amps: none }, ntc: { ...V, ...A }, climate: { count: bus, ...V, ...A }, sensor: { count: bus, ...V, ...A }, imu: { ...V, ...A }, display: { ...V, ...A }, sd: { ...V, ...A }, rfid: { ...V, ...A }, can: { volts: 'der Transceiver läuft an 3,3 V', ...A }, rs485: { volts: 'der Transceiver läuft an 3,3 V', ...A }, i2c: { count: bus, ...V, ...A },
     radio: { count: once, ...V, ...A }, lora: { volts: none, amps: none }, usb_data: { count: once, volts: 'USB hat 5 V', amps: 'Strom über USB gehört zu supply_in' }, battery: { count: 'Zahl der Zellen steht in volts', amps: 'der Akku muss den gerechneten Strom liefern (net_currents)' }, charger: { count: once, volts: 'geladen wird mit 5 V aus USB', amps: 'der Ladestrom liegt fest bei 0,49 A' },
-    solar: all, supply_in: { count: once }, supply_out: { count: 'eine Klemme je Spannung' }, current_sense: { count: once, volts: 'gemessen wird an der Eingangsspannung' }, voltage_sense: { count: once, amps: 'eine Spannungsmessung führt keinen Strom' }, signal_in: { volts: 'Eingangsbereich siehe Baustein', amps: 'der Eingang führt nur Signalstrom' },
-    led_strip: { count: 'eine kleine Zahl zählt Streifen, gebaut ist ein Datenausgang' }
+    solar: all, supply_in: { count: once }, supply_out: { count: 'eine Klemme je Spannung' }, current_sense: { count: once, volts: 'gemessen wird an der Eingangsspannung' }, voltage_sense: { count: once, amps: 'eine Spannungsmessung führt keinen Strom' }, signal_in: { volts: 'Eingangsbereich siehe Baustein', amps: 'der Eingang führt nur Signalstrom' }
   }
 })()
 /** Ausgefüllte Felder ohne Wirkung auf den Plan. Was ohnehin passt (Stückzahl 1, eine vorhandene Spannung), bleibt still */
@@ -168,7 +171,7 @@ export function unusedFields(fns: readonly Fn[], plan: DesignPlan): string[] {
     const who = f.name ?? KIND[f.kind].name, no = NO_USE[f.kind] ?? {}
     for (const k of ['count', 'volts', 'amps'] as const) {
       const v = f[k], why = no[k]; if (!v || !why) continue
-      if (k === 'count' && (v === 1 || f.kind === 'led_strip' && (v >= 8 || v === 1))) continue
+      if (k === 'count' && v === 1) continue
       if (k === 'volts' && (r.rails.some(x => near(x, v, 0.05)) || v >= r.power.vMin * 0.97 && v <= r.power.vMax * 1.03)) continue
       if (f.kind === 'relay' && k === 'amps' && r.relayAmps !== undefined) continue
       out.push(`${who}: ${k === 'count' ? `Zahl ${v}` : `${de(v)} ${k === 'volts' ? 'V' : 'A'}`} (${why})`)

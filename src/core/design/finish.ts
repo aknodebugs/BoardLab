@@ -58,7 +58,7 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if (n === 'VBUS') return '+5V'
   if (/^(VBAT|V_BAT_RAW|V_BAT_IN)$/.test(n)) return 'BAT+'
   if (n === 'BAT_N') return 'BAT-'
-  if (n === 'LED_DATA') return 'DATA'
+  if ((m = /^LED_DATA(\d*)$/.exec(n))) return `DATA${m[1]}`
   if (n === 'VMOT_RAW') return 'VMOT'
   if ((m = /^M(\d+)_N$/.exec(n))) return `M${m[1]}-`
   return n.replace(/^(ESP|MCU|AVR|RFID|USB|SIG)_/, '').slice(0, 9)

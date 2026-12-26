@@ -680,6 +680,8 @@ function applySeg(r: Requirements, seg: Seg, ctx?: Ctx): Requirements {
     else v = n ?? (ctx?.inherit.has(ck) ? ctx.counts[ck] : had ? old : p.req.counts[ck] || undefined)
     if (v !== undefined) setCount(out, ck, v)
   }
+  // Zahl der LED-Streifen und ihrer LEDs, wenn der Nachtrag sie nennt
+  if (!less) for (const key of ['strip', 'pixel'] as const) if (p.known.includes('counts.' + key) && p.req.counts[key]) out.counts = { ...out.counts, [key]: p.req.counts[key] }
   if (!less) for (const key of ['anaRange', 'ntcR', 'stepperType', 'stepperCurrent'] as const) if (p.known.includes(key)) Object.assign(out, { [key]: p.req[key] })
   if (p.known.includes('motorVoltage')) out.motorVoltage = p.req.motorVoltage
   if (p.known.includes('motorCurrent') && !less) takeMotorAmps(out, p.req)

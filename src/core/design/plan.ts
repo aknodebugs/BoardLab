@@ -2,6 +2,7 @@
 // Reine Regeln, keine Koordinaten: Bausteine verbinden sich über Netznamen (insertBlock), Steckverbinder und die
 // erweiterte ESP32-Beschaltung entstehen hier als neue CircuitBlock-Objekte – BLOCKS selbst bleibt unverändert.
 // Die Zahlen in den Texten kommen aus denselben Grenzen wie die Prüfung (LIMITS), damit Text und Schaltung zusammenpassen.
+import { ledsFor, STRIP_MAX } from './pixels'
 import { BLOCKS, type BlockNet, type CircuitBlock } from '../schematic/blocks'
 import { checkRequirements, LIMITS, LOAD_SWITCH, type Requirements } from './requirements'
 import { planIo, type IoCtx } from './io'
@@ -647,18 +648,22 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
   }
   if (x.has('pixel')) {
     if (five) {
-      const n = req.counts.pixel, cap = source === 'dc' && five === IN ? PIXEL_DIRECT_A : source === 'dc' && five === '+5V' ? BUCK_HV.amps - (moduleMcu ? 1 : 0) : PIXEL_A, need = req.pixelCurrent ?? (n ?? 30) * PIXEL_MA / 1000, amps = Math.min(need, cap)
+      const n = req.counts.pixel, leds = ledsFor(req.counts), outs = Math.min(req.counts.strip ?? 1, STRIP_MAX), cap = source === 'dc' && five === IN ? PIXEL_DIRECT_A : source === 'dc' && five === '+5V' ? BUCK_HV.amps - (moduleMcu ? 1 : 0) : PIXEL_A, need = req.pixelCurrent ?? leds * PIXEL_MA / 1000, amps = Math.min(need, cap)
       if (req.pixelCurrent && need > cap) stop(`LED-Streifen: ${de(need)} A bei 5 V liefert die Platine ${five !== IN ? 'über ihren Regler' : source === 'usb' ? 'aus USB' : 'über ihre Klemme'} nicht (höchstens ${de(cap)} A).`)
-      add(ledStripBlock(), 'Pegelwandler für das Datensignal', { '+5V': five, PIX_IN: 'PIXEL' })
-      add(connectorBlock('j_pixel', 'LED-Streifen', 'terminal', [five, 'LED_DATA', 'GND'], ['Pin 1 = 5 V, Pin 2 = Daten (DIN des Streifens), Pin 3 = Masse.'], amps), 'Anschluss des Streifens')
+      // je Streifen ein eigener Datenpin, Pegelwandler, Serienwiderstand und eine eigene Klemme; der Strom teilt sich gleich auf
+      for (let k = 1; k <= outs; k++) {
+        const i = outs > 1 ? String(k) : '', data = `LED_DATA${i}`
+        add(ledStripBlock(), `Pegelwandler für das Datensignal${i && ` von Streifen ${i}`}`, { '+5V': five, PIX_IN: `PIXEL${i}`, ...(i ? { LED_DATA: data } : {}) })
+        add(connectorBlock(`j_pixel${i}`, `LED-Streifen${i && ` ${i}`}`, 'terminal', [five, data, 'GND'], ['Pin 1 = 5 V, Pin 2 = Daten (DIN des Streifens), Pin 3 = Masse.'], amps / outs), `Anschluss des Streifens${i && ` ${i}`}`)
+      }
       const buffer = bulkFor(5.5, five)
       if (buffer) add(loadCapBlock(buffer), 'Puffer für die Stromsprünge des Streifens', { V_LOAD: five })
-      signals.push({ signal: 'PIXEL', why: 'Datensignal für die adressierbaren LEDs', need: 'out' })
+      for (let k = 1; k <= outs; k++) signals.push({ signal: outs > 1 ? `PIXEL${k}` : 'PIXEL', why: `Datensignal für ${outs > 1 ? `Streifen ${k}` : 'die adressierbaren LEDs'}`, need: 'out' })
       // die 0,5 A der Schiene sind nur eine Reserve für ungenannte Verbraucher: Sie weicht, wenn der genannte Streifen den Regler ausfüllt
       const base = currents[five] ?? 0
       if (five === IN) pixelIn = amps; else currents[five] = base <= 0.5 ? Math.max(amps, Math.min(BUCK_HV.amps, base + amps)) : base + amps
-      decisions.push({ topic: 'LED-Streifen', choice: `Datenausgang mit Pegelwandler SN74AHCT1G125 und 330 Ω, Klemme 5 V / Daten / Masse, ausgelegt für ${de(amps)} A`, why: `WS2812B verlangt an 5 V mindestens 3,5 V für High; 3,3 V reichen nicht sicher. ${req.pixelCurrent ? `Der Streifen zieht laut Wunsch ${de(need)} A.` : `${n ? `${n} LEDs` : 'Ohne Angabe gerechnet mit 30 LEDs, sie'} ziehen bei vollem Weiß rund ${de(need)} A (${PIXEL_MA} mA je LED, Richtwert).`}${cap === PIXEL_DIRECT_A ? ' Der Strom kommt ohne Regler direkt aus dem 5-V-Netzteil.' : ''}`, alternatives: ['LEDs mit eigener 5-V-Einspeisung, von der Platine nur Daten und Masse'], risks: [...(source === 'usb' && five === IN ? ['Kein großer Elko an der USB-Buchse: Erlaubt sind beim Einstecken höchstens 10 µF (USB 2.0, 7.2.4.1). Einen Elko am Streifen erst mit eigenem 5-V-Netzteil setzen, sonst kann die USB-Quelle abschalten.'] : []), ...(need > cap ? [`${de(need)} A trägt die 5-V-Versorgung der Platine nicht: Helligkeit in der Firmware auf rund ${Math.floor(cap / need * 100)} % begrenzen oder den Streifen selbst einspeisen und die Klemme nur für Daten und Masse nutzen.`] : []), ...(source === 'usb' ? ['Der USB-Anschluss muss den Strom liefern: Ein PC gibt oft nur 0,5 A.'] : [])] })
-      if (need > cap && !req.pixelCurrent) warnings.push(`LED-Streifen: ${n ?? 30} LEDs ziehen bei vollem Weiß rund ${de(need)} A, die Platine liefert ${de(cap)} A – Helligkeit begrenzen${cap < PIXEL_DIRECT_A ? ', ein 5-V-Netzteil an der Klemme nehmen (bis ' + de(PIXEL_DIRECT_A) + ' A)' : ''} oder den Streifen selbst einspeisen.`)
+      decisions.push({ topic: 'LED-Streifen', choice: outs > 1 ? `${outs} Datenausgänge, jeder mit eigenem Pin, Pegelwandler SN74AHCT1G125, 330 Ω und Klemme 5 V / Daten / Masse, zusammen ausgelegt für ${de(amps)} A (je Klemme ${de(amps / outs)} A)` : `Datenausgang mit Pegelwandler SN74AHCT1G125 und 330 Ω, Klemme 5 V / Daten / Masse, ausgelegt für ${de(amps)} A`, why: `WS2812B verlangt an 5 V mindestens 3,5 V für High; 3,3 V reichen nicht sicher. ${req.pixelCurrent ? `${outs > 1 ? 'Die Streifen ziehen' : 'Der Streifen zieht'} laut Wunsch ${de(need)} A.` : `${n ? `${n} LEDs${outs > 1 ? ' an allen Streifen' : ''}` : `Ohne Angabe gerechnet mit ${leds} LEDs (geschätzt), sie`} ziehen bei vollem Weiß rund ${de(need)} A (${PIXEL_MA} mA je LED, Richtwert).`}${cap === PIXEL_DIRECT_A ? ' Der Strom kommt ohne Regler direkt aus dem 5-V-Netzteil.' : ''}`, alternatives: ['LEDs mit eigener 5-V-Einspeisung, von der Platine nur Daten und Masse'], risks: [...(outs > 1 ? ['Der Strom ist zu gleichen Teilen auf die Klemmen gerechnet: Hängt deutlich mehr an einem Streifen, diesen selbst einspeisen.'] : []), ...(outs > 2 && req.mcu === 'esp32c3' ? ['Der ESP32-C3 hat nur zwei RMT-Sendekanäle (Datenblatt): Ab dem dritten Streifen gibt die Firmware die Daten nacheinander oder über SPI aus.'] : []), ...(source === 'usb' && five === IN ? ['Kein großer Elko an der USB-Buchse: Erlaubt sind beim Einstecken höchstens 10 µF (USB 2.0, 7.2.4.1). Einen Elko am Streifen erst mit eigenem 5-V-Netzteil setzen, sonst kann die USB-Quelle abschalten.'] : []), ...(need > cap ? [`${de(need)} A trägt die 5-V-Versorgung der Platine nicht: Helligkeit in der Firmware auf rund ${Math.floor(cap / need * 100)} % begrenzen oder den Streifen selbst einspeisen und die Klemme nur für Daten und Masse nutzen.`] : []), ...(source === 'usb' ? ['Der USB-Anschluss muss den Strom liefern: Ein PC gibt oft nur 0,5 A.'] : [])] })
+      if (need > cap && !req.pixelCurrent) warnings.push(`LED-Streifen: ${leds} LEDs ziehen bei vollem Weiß rund ${de(need)} A, die Platine liefert ${de(cap)} A – Helligkeit begrenzen${cap < PIXEL_DIRECT_A ? ', ein 5-V-Netzteil an der Klemme nehmen (bis ' + de(PIXEL_DIRECT_A) + ' A)' : ''} oder den Streifen selbst einspeisen.`)
     } else stop('Adressierbare LEDs brauchen 5 V – aus dieser Versorgung gibt es im Baukasten keine.')
   }
   const [drvMin, drvMax] = LIMITS.drv8833

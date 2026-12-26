@@ -28,7 +28,7 @@ export const SAETZE: [string, string[]][] = [
   ['servus, mach mir eine platine für 4 ventile 24v im garten, jedes braucht 500 mA, gesteuert über wlan', []],
   ['Wir suchen eine Steuerung für unsere Heizkörperlüfter, 3 Stück mit 12 V und je 0,2 A, bedienbar per App', []],
   ['ein ESP32-C3 mit OLED-Display und BME280 für Temperatur und Luftfeuchte im Wohnzimmer, über USB-C versorgt', []],
-  ['Kann man eine Platine machen die Temperatur und Feuchte im Keller misst und ans Handy schickt?', ['temperatur', 'feuchte']],
+  ['Kann man eine Platine machen die Temperatur und Feuchte im Keller misst und ans Handy schickt?', []],
   ['Ich hätte gerne eine Wetterstation mit Display, Akku und WLAN', []],
   ['Zwei Motoren mit 6 V vorwärts und rückwärts fahren lassen, mit dem Handy gesteuert, 7,5 V Netzteil', []],
   ['LED-Streifen 24 V 2 A dimmen, per Handy, für das Schlafzimmer meiner Tochter', []],

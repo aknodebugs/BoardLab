@@ -12,5 +12,6 @@ const OWN: Record<string, string> = {
 /** Unbekannte Stecker heißen nach ihrem Netz („j_m1" → „Anschluss M1"); jede andere unbekannte Kennung bleibt stehen */
 export function blockTitle(id: string): string {
   const t = blockById(id)?.title.replace(/ \([^)]*\)$/, '') ?? OWN[id]
+  const strip = /^j_pixel(\d*)$/.exec(id); if (strip) return `LED-Streifen${strip[1] && ` ${strip[1]}`}`
   return t ?? (/^j_\w+$/.test(id) ? `Anschluss ${id.slice(2).replace(/_/g, ' ').toUpperCase()}` : id)
 }

@@ -564,7 +564,8 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
   ok(!tsn.complete && tsn.open.some(o => /^Sensor .*I²C/.test(o)), 'Gegenprobe: Temperatursensor ist mit Optokoppler-Eingängen nicht umgesetzt')
   const hs = flow('ESP32 mit Hallsensor, USB-C').cov
   ok(!hs.complete && hs.open.some(o => /^Sensor \(kein Eingang eingeplant/.test(o)) && !hs.open.some(o => /nur/.test(o)), `Gegenprobe: schaltender Sensor ohne Eingang bleibt offen, ohne „nur I²C" (${hs.open.join()})`)
-  ok(flow('ESP32 mit Temperatursensor über I2C, USB-C').cov.complete && !flow('ESP32 mit 2 LEDs, ohne Sensor, USB-C').cov.open.length, 'I²C-Sensor umgesetzt; „ohne Sensor" ist kein Wunsch')
+  // Bis 0.9 galt die Stiftleiste als umgesetzter Sensor; ein Ersatz zählt jetzt erst, wenn der Auftrag einen Anschluss verlangt (tests/mengen.ts)
+  ok(!flow('ESP32 mit Temperatursensor über I2C, USB-C').cov.complete && flow('ESP32 mit Anschluss für einen Temperatursensor über I2C, USB-C').cov.complete && !flow('ESP32 mit 2 LEDs, ohne Sensor, USB-C').cov.open.length, 'I²C-Sensor: der Stecker allein ist kein Sensor; „ohne Sensor" ist kein Wunsch')
 
   // 5 Regler- und Eingangsangaben sind nie die Motorspannung
   const m1 = P('Motorsteuerung mit 5-V-Regler von 12 V, 2 Motoren')
