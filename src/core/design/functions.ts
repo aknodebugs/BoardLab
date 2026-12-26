@@ -6,7 +6,7 @@ import type { FullCoverage } from './wish'
 import { controllerById, controllerShort } from './controllers'
 import { missingLabel, type Requirements } from './requirements'
 
-export const FN_KINDS = ['motor', 'esc', 'stepper', 'servo', 'load', 'relay', 'fan4', 'led', 'led_strip', 'buzzer', 'button', 'input', 'estop', 'encoder', 'analog', 'loop420', 'ntc', 'climate', 'imu', 'display', 'sd', 'rfid', 'can', 'rs485', 'i2c', 'radio', 'lora', 'usb_data', 'battery', 'charger', 'solar', 'supply_in', 'supply_out', 'current_sense', 'voltage_sense', 'signal_in', 'other'] as const
+export const FN_KINDS = ['motor', 'esc', 'stepper', 'servo', 'load', 'relay', 'fan4', 'led', 'led_strip', 'buzzer', 'button', 'input', 'estop', 'encoder', 'analog', 'loop420', 'ntc', 'climate', 'sensor', 'imu', 'display', 'sd', 'rfid', 'can', 'rs485', 'i2c', 'radio', 'lora', 'usb_data', 'battery', 'charger', 'solar', 'supply_in', 'supply_out', 'current_sense', 'voltage_sense', 'signal_in', 'other'] as const
 export type FnKind = typeof FN_KINDS[number]
 export interface Fn { kind: FnKind; name?: string; count?: number; volts?: number; amps?: number }
 /** Fehlende Hauptfunktion: was, und wie es dazukommt */
@@ -35,6 +35,7 @@ const KIND: Record<Exclude<FnKind, 'other'>, Kind> = {
   loop420: { name: '4–20-mA-Eingang', count: p => n(p, /^loop420/), how: 'Bürde, Filter und Schutz am ADC-Pin von Hand' },
   ntc: { name: 'NTC-Eingang', count: p => n(p, /^ntc_in/), how: 'Spannungsteiler 10 kΩ und 100 nF an einem ADC-Pin von Hand' },
   climate: { name: 'Temperatur- oder Klimasensor', count: p => n(p, /^(?:env|bme280|i2c|ntc_in)/), how: 'requirements extras env oder features i2c' },
+  sensor: { name: 'Sensor', count: p => n(p, /^(?:env|bme280|i2c|ana_in|ntc_in|imu)/), how: 'Art genauer nennen: climate, analog, imu, input' },
   imu: { name: 'Lagesensor', count: p => n(p, /^imu/), how: 'requirements extras imu' },
   display: { name: 'Anzeige', count: p => n(p, /^(?:oled|j_oled)/), how: 'requirements extras oled' },
   sd: { name: 'SD-Kartenhalter', count: p => n(p, /^sd/), how: 'requirements extras sd' },
@@ -65,9 +66,11 @@ export function readFns(list: readonly unknown[] | undefined): { fns: Fn[]; bad:
   return { fns, bad }
 }
 const de = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
-/** Liste gegen den Plan: was fehlt, zu wenige sind oder zu klein ausgelegt ist – und was zu viel gebaut würde */
-export function checkFns(fns: readonly Fn[], plan: DesignPlan): Gap[] {
-  const r = plan.req, out: Gap[] = [], sum = new Map<FnKind, number>()
+/** Liste gegen den Plan: was fehlt, zu wenige sind oder zu klein ausgelegt ist – und was zu viel gebaut würde. said: Felder, die der Nutzer selbst beantwortet hat; dort gilt seine Antwort */
+export function checkFns(list: readonly Fn[], plan: DesignPlan, said: readonly string[] = []): Gap[] {
+  const own = (re: RegExp) => said.some(f => re.test(f)), any = own(/^(?:aendern|anzahl)$/), out: Gap[] = [], r = plan.req, sum = new Map<FnKind, number>()
+  const free: [RegExp, RegExp][] = [[/^(?:load|relay|buzzer)$/, /^(?:counts\.load|relais\.|exit\.last)/], [/^motor$/, /^(?:counts\.motor|exit\.motor|drohne\.motor)/], [/^led$/, /^counts\.led/], [/^button$/, /^counts\.button/], [/^input$/, /^counts\.input/], [/^(?:supply_in|battery)$/, /^(?:power|akku\.art|cells|acSupply)/]]
+  const fns = list.filter(f => !free.some(([k, a]) => k.test(f.kind) && (any && !/^(?:supply_in|battery)$/.test(f.kind) || own(a)))).map(f => own(/^(?:loadCurrent|motorCurrent|motor\.strom|railCurrent)$/) ? { ...f, amps: undefined } : f)
   for (const f of fns) if (f.kind !== 'other') sum.set(f.kind, (sum.get(f.kind) ?? 0) + (f.count ?? 1))
   const pins = (k: FnKind) => sum.get(k) ?? 0
   for (const [k, want] of sum) {
@@ -80,7 +83,7 @@ export function checkFns(fns: readonly Fn[], plan: DesignPlan): Gap[] {
     if (got < need) out.push({ what: `${d.name}${who ? ` (${who})` : ''}${got > 0 || need > 1 ? `: ${need} gewünscht, ${Math.max(0, got)} geplant` : ''}`, how: d.how })
   }
   const loads = pins('load') + pins('relay') + pins('buzzer'), built = n(plan, LOAD)
-  if (loads && built > loads) out.push({ what: `zu viele Lastausgänge: ${loads} gewünscht, ${built} geplant`, how: `requirements counts.load ${loads}` })
+  if (loads && built > loads && fns.every(f => !/^(?:load|relay|buzzer)$/.test(f.kind) || f.count)) out.push({ what: `zu viele Lastausgänge: ${loads} gewünscht, ${built} geplant`, how: `requirements counts.load ${loads}` })
   for (const f of fns) {
     const who = f.name ?? (f.kind === 'other' ? '' : KIND[f.kind].name), low = (have: number | undefined, unit: string, v: number | undefined, how: string) => { if (v !== undefined && (have ?? 0) < v * 0.98) out.push({ what: `${who}: ${de(v)} ${unit} gewünscht, ausgelegt für ${de(have ?? 0)} ${unit}`, how }) }
     if ((f.kind === 'load' || f.kind === 'relay' && r.relayAmps !== undefined) && n(plan, LOAD)) low(r.relayAmps ?? r.loadCurrent ?? 0.5, 'A', f.amps, 'requirements loadCurrent')
@@ -99,9 +102,9 @@ const NUMBER = /^-?\d+(?:[.,]\d+)?\s*-?\s*(?:m?a|v|volt|ampere|mm|cm|m|meter|gra
 /** Satzteile, deren Fehlen die Platine nicht unbrauchbar macht */
 const SOFT_NEED = /^(?:Melde-LED|Controller für|Meldeweg|PWM|Bauform|Anzeige|Speicher|SD-Karte|Relais oder Eingang|geschalteter Ausgang)/
 /** Hauptfunktionen, die fehlen. decided: Punkte, die der Nutzer ausdrücklich so entschieden hat */
-export function mainGaps(cov: Pick<FullCoverage, 'open' | 'by_hand' | 'unassigned'>, fns: readonly Fn[], plan: DesignPlan, decided: readonly string[] = []): Gap[] {
+export function mainGaps(cov: Pick<FullCoverage, 'open' | 'by_hand' | 'unassigned'>, fns: readonly Fn[], plan: DesignPlan, decided: readonly string[] = [], said: readonly string[] = []): Gap[] {
   const label = (o: string) => o.replace(/\s*\((?!mehr).*$/, '').trim(), done = decided.map(d => missingLabel(d).toLowerCase())
-  const out: Gap[] = checkFns(fns, plan)
+  const out: Gap[] = checkFns(fns, plan, said)
   for (const o of cov.open) {
     const l = label(o)
     if (/^Nicht zugeordnet/.test(o)) continue

@@ -13,7 +13,7 @@ import { escCount, motorsNamed } from './esc'
 import { DRV8871 } from './modules'
 import { SENSE_MAX_A } from './sense'
 import { PIXEL_MA } from './modules'
-import { stripIn } from './pixels'
+import { pixelByVolts, plainStripAmps, stripIn } from './pixels'
 import { saidIn } from './said'
 
 export type Prio = 1 | 2
@@ -135,7 +135,7 @@ export const DEVICES: Device[] = [
           { text: 'Motor direkt (2 Relais: auf und zu)', want: [{ key: 'relay', n: 2 }], effect: `Zwei Relais auf der Platine, je ein Wechsler bis ${RELAY_STD_A} A Motorstrom und 30 V Gleichspannung. Endschalter, Einklemmschutz und Verriegelung müssten außerhalb sicher gelöst sein – das leistet diese Platine nicht.`, set: relays(2, RELAY_STD_A), open: 'Sicherheitsfunktionen des Tors (Einklemmschutz, Not-Halt, Verriegelung)', hand: 'Geprüften Torantrieb verwenden und nur dessen Tastereingang ansteuern.' }
         ]
       },
-      { field: 'relais.last', prio: 1, question: 'Was soll die Platine schalten?', why: 'Ohne Ausgang kann sie nichts steuern.', suggest: 0, match: [/^1|ein(?:en|e|s)?\b(?! nichts)/, /mehrere|4|vier/, /nichts|messen|melden/], when: (t, r) => !/garage|\btor\b|toröffner|torantrieb/.test(t) && !r.features.includes('load') && !r.features.includes('motor'), options: [{ text: '1 externes Relais oder Schütz (Spule bis 0,2 A)', effect: 'geprüftes Schaltgerät im Gehäuse, die Platine führt nur Kleinspannung', set: loads(1, 0.2) }, { text: '4 externe Relais oder Schütze', set: loads(4, 0.2) }, { text: 'nichts, nur messen und melden', info: true }] },
+      { field: 'relais.last', prio: 1, question: 'Was soll die Platine schalten?', why: 'Ohne Ausgang kann sie nichts steuern.', suggest: 0, match: [/^1|ein(?:en|e|s)?\b(?! nichts)/, /mehrere|4|vier/, /nichts|messen|melden/], when: (t, r) => !/garage|\btor\b|toröffner|torantrieb/.test(t) && !r.features.includes('load') && !r.features.includes('motor') && !/motor/.test(wanted(t)), options: [{ text: '1 externes Relais oder Schütz (Spule bis 0,2 A)', effect: 'geprüftes Schaltgerät im Gehäuse, die Platine führt nur Kleinspannung', set: loads(1, 0.2) }, { text: '4 externe Relais oder Schütze', set: loads(4, 0.2) }, { text: 'nichts, nur messen und melden', info: true }] },
       { field: 'relais.endlage', prio: 2, question: 'Soll die Platine wissen, ob das Tor offen oder zu ist?', why: 'Sonst weiß die App nie den Zustand.', suggest: 0, when: (t, r) => /garage|\btor\b/.test(t) && !r.extras?.includes('inputs'), options: [{ text: 'Ja, 2 Eingänge für Endlagen (auf, zu)', effect: 'für trockene Kontakte, aus der Platine gespeist', set: r => ({ ...withX('inputs')(r), inputKind: r.inputKind ?? 'dry', counts: { ...r.counts, input: 2 } }) }, { text: 'Nein, ohne Rückmeldung', info: true }] },
       { field: 'relais.bedienung', prio: 2, question: 'Womit wird bedient?', why: 'Bestimmt Funk und Taster.', suggest: 0, when: (t, r) => /garage|\btor\b|rolll?ad|jalousie/.test(t) && !r.features.includes('wifi'), options: [{ text: 'Handy über WLAN und 1 Taster auf der Platine', set: r => ({ ...withF('wifi')(withX('button')(r)), counts: { ...r.counts, button: r.counts.button ?? 1 } }) }, { text: 'Nur Taster', set: withX('button') }] },
       { field: 'relais.ort', prio: 1, question: 'Sollen die Relais auf der Platine sitzen oder extern an Klemmen?', why: 'Auf der Platine liegt sonst die Spannung der Last, mit allen Abständen dafür.', suggest: t => /ausg[aä]ng[^.;,]{0,40}(?:für|fuer|for)\s+[^.;,]{0,20}relais|ansteuer|extern|spule|schütz|klemme|230|netz/.test(t) || mixedLoads(t) ? 0 : 1, match: [/extern|klemme|sockel|außen/, /auf (?:der|die) platine|\bdrauf\b|onboard|bestück/], when: (t, r) => /relais|relay/.test(t) && r.features.includes('load') && r.relayAmps === undefined, options: [{ text: 'extern an Klemmen (Platine schaltet nur die Spulen)', info: true, effect: 'keine Netzspannung auf der Platine, Relais tauschbar' }, { text: 'auf der Platine', effect: 'je Relais eine Klemme NO/COM/NC, Kontakte nur für Kleinspannung bis 30 V', set: relays(1, RELAY_STD_A) }] },
@@ -158,7 +158,7 @@ export const DEVICES: Device[] = [
     id: 'led', title: 'Lichtsteuerung', re: /led[- ]?(?:streifen|strip|band|bänder|leiste|dimmer|strang|stränge)|dimm|\brgbw?\b|ws28|neopixel|lichtsteuer|beleuchtung|lampe/,
     power: { question: 'Welche Spannung hat der LED-Streifen – und damit das Netzteil?', options: ['Netzteil 24 V', 'Netzteil 12 V', 'Netzteil 5 V'], suggest: 'Netzteil 24 V', why: 'Der Streifen hängt direkt an der Eingangsspannung; bei 24 V fließt nur der halbe Strom von 12 V.' },
     questions: [
-      { field: 'led.art', prio: 1, question: 'Was für LEDs sind es?', why: 'Einfache Streifen werden über den Strom geschaltet, adressierbare brauchen eine Datenleitung.', suggest: 0, match: [/einfarb|weiß|normal|einfach/, /rgb(?!.*digital)|bunt.*(?:4|vier)|(?:4|vier)\s*(?:kabel|dräht|adern|pol)/, /adress|digital|ws28|neopixel/], when: (t, r) => /streifen|strip|band|bänder|leiste/.test(t) && !/ws28|sk68|neopixel|adressier|digital|einfarbig|\brgb/.test(t) && !r.missing?.some(m => m.startsWith('Adressierbare')), options: [{ text: 'einfarbig (2 Drähte)', info: true }, { text: 'RGB mit 4 Drähten (3 Kanäle)', set: loads(3) }, { text: 'adressierbar (z. B. WS2812), 5 V', effect: 'Datenausgang mit Pegelwandler, bis 2 A für die LEDs', set: r => { const o = withX('pixel')(r), { loadCurrent: _c, ...q } = o; return { ...q, features: o.features.filter(f => f !== 'load'), counts: { ...o.counts, load: 0 } } } }] },
+      { field: 'led.art', prio: 1, question: 'Was für LEDs sind es?', why: 'Einfache Streifen werden über den Strom geschaltet, adressierbare brauchen eine Datenleitung.', suggest: 0, match: [/einfarb|weiß|normal|einfach/, /rgb(?!.*digital)|bunt.*(?:4|vier)|(?:4|vier)\s*(?:kabel|dräht|adern|pol)/, /adress|digital|ws28|neopixel/], when: (t, r) => /streifen|strip|band|bänder|leiste/.test(t) && !r.extras?.includes('pixel') && !/ws28|sk68|neopixel|adressier|digital|einfarbig|\brgb/.test(t) && !r.missing?.some(m => m.startsWith('Adressierbare')), options: [{ text: 'einfarbig (2 Drähte)', info: true }, { text: 'RGB mit 4 Drähten (3 Kanäle)', set: loads(3) }, { text: 'adressierbar (z. B. WS2812), 5 V', effect: 'Datenausgang mit Pegelwandler, bis 2 A für die LEDs', set: r => { const o = withX('pixel')(r), { loadCurrent: _c, ...q } = o; return { ...q, features: o.features.filter(f => f !== 'load'), counts: { ...o.counts, load: 0 } } } }] },
       { field: 'led.summe', prio: 2, question: 'Laufen alle Kanäle gleichzeitig voll?', why: 'Die Summe bestimmt Netzteil, Klemme und Kupfer.', suggest: 0, when: (_t, r) => r.counts.load > 1, options: [{ text: 'ja, alle gleichzeitig', info: true }, { text: 'nein, höchstens die Hälfte', info: true, effect: 'gerechnet wird trotzdem mit allen' }] },
       { field: 'led.sicherung', prio: 2, question: 'Sicherung je Kanal?', why: 'Ein Kurzschluss im Streifen soll nicht die Platine treffen.', suggest: 0, options: [{ text: 'eine Sicherung in der Zuleitung (außen)', info: true }, { text: 'je Kanal eine Sicherung', open: 'Sicherung je Kanal', hand: HAND_PART }] }
     ]
@@ -409,7 +409,13 @@ function dress(q: Question, req: Requirements, text: string): DesignQuestion {
       return mk('Bestimmt Funk, Pinzahl und Programmierweg.', s, q.options.map(o => { const c = availableControllers().find(x => o === `Ja, ${x.short}`); return c ? c.radio || 'kein Funk' : /^Nein/.test(o) ? 'Steuersignale kommen von außen' : '' }))
     }
     case 'mcuAlt': return mk('Der gewünschte Controller wird nie still ersetzt; ein anderer braucht andere Firmware.', '', [], true)
-    case 'loadCurrent': return mk('Bestimmt Schalter, Leiterbahnen und Klemmen.', /schafft/.test(q.question) ? q.options[0] : q.options.find(o => /^bis 1 A/.test(o)) ?? q.options[0])
+    case 'loadCurrent': {
+      // Streifen mit Dichte und Länge: der Strom lässt sich schätzen
+      const s = stripIn(text), v = req.loadVoltage ?? req.power.vMax / 1.1, est = s && !/schafft/.test(q.question) ? plainStripAmps(s, v) : undefined
+      const top = (o: string) => Number(/[\d.,]+/.exec(o)?.[0].replace(',', '.')), fit = est ? q.options.find(o => top(o) >= est * 0.98) ?? q.options.at(-1)! : undefined
+      if (est && fit) return mk(`Geschätzt ${de(est)} A: ${Math.round(s!.per * s!.len!)} LEDs mit 0,08 W an ${de(v)} V (Richtwert, das Etikett des Streifens gilt).`, fit)
+      return mk('Bestimmt Schalter, Leiterbahnen und Klemmen.', /schafft/.test(q.question) ? q.options[0] : q.options.find(o => /^bis 1 A/.test(o)) ?? q.options[0])
+    }
     case 'switchSide': case 'switchSideAlt': return mk('Muss zur Verdrahtung der Last passen: gemeinsames Plus oder gemeinsame Masse.', q.options[0], ['Lasten hängen gemeinsam an Plus (übliche LED-Streifen, Relais, Ventile)', 'Lasten hängen an gemeinsamer Masse (z. B. Fahrzeug)'])
     case 'counts.led': case 'counts.load': case 'counts.motor': return mk('Die Zahl bestimmt Pins und Platz.', q.options[Math.min(1, q.options.length - 1)])
     case 'motorVoltage': return mk('Der Treiber arbeitet von 2,7 bis 10,8 V.', q.options.find(o => o.startsWith('6 V')) ?? q.options[0])
@@ -578,14 +584,14 @@ export interface Briefing {
   dropped: string[]
 }
 /** Reihenfolge der Pflichtfragen: Sperren und Gerät vor Einzelheiten */
-const RANK = ['mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'cells', 'acSupply', 'lader', 'railCurrent', 'senseCurrent', 'motorCurrent', 'motor.strom', 'motorVoltage', 'relais', 'sensor.fuehler', 'loadCurrent', 'led', 'switchSide']
+const RANK = ['mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'counts', 'cells', 'acSupply', 'lader', 'railCurrent', 'senseCurrent', 'motorCurrent', 'motor.strom', 'motorVoltage', 'relais', 'sensor.fuehler', 'loadCurrent', 'led', 'switchSide']
 const rank = (f: string) => { const i = RANK.findIndex(r => f === r || f.startsWith(r + '.')); return i < 0 ? RANK.length : i }
 
 /**
  * Was ist noch zu klären? answers = Antworten des Nutzers (in req schon eingearbeitet), kept = bewusst beim nicht Baubaren
  * geblieben, auto = „entscheide selbst": Dann gelten die Vorschläge auch für Pflichtfragen (außer must) und stehen als Annahme da.
  */
-export function briefing(req0: Requirements, known0: string[], text: string, answers: ReadonlyMap<string, string> = new Map(), o: { kept?: string[]; auto?: boolean } = {}): Briefing {
+export function briefing(req0: Requirements, known0: string[], text: string, answers: ReadonlyMap<string, string> = new Map(), o: { kept?: string[]; auto?: boolean; /** Widersprüche zwischen Satz und Funktionsliste */ ask?: readonly DesignQuestion[] } = {}): Briefing {
   let req = req0
   const known = [...known0], effective = new Map(answers), assumptions: Assumption[] = [], dropped: string[] = []
   const asked = (f: string) => answers.has(f) || !!o.kept?.includes(f)
@@ -593,6 +599,7 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
     if (stopped(o.kept ?? [], planDesign(req).blocking)) return []
     const plan = planDesign(req), out: DesignQuestion[] = [], add = (q: DesignQuestion | undefined) => { if (q && !out.some(x => x.field === q.field) && !o.kept?.includes(q.field)) out.push(q) }
     const cat = catalog(text, req).filter(q => (q.prio === 1 || torn.has(q.field)) && !effective.has(q.field))
+    for (const q of o.ask ?? []) if (!effective.has(q.field)) add(q)
     // Grundfragen zuerst: Ihre Fassung hat mehr Antworten („Bei STM32 bleiben") als die zur Sperre
     for (const q of openQuestions(req, known)) add(dress(q, req, text))
     for (const b of plan.blocking) if (!cat.some(q => q.solves && req.missing?.includes(b) && missingLabel(b) === q.solves)) add(exitQuestion(req, b))
@@ -622,7 +629,7 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
     if (!q) break
     const res = catalogAnswer(req, q.field, q.suggest) ?? applyAnswerEx(req, q.field, q.suggest)
     effective.set('auto:' + q.field, q.suggest)
-    if (res.understood) { known.push(...knownAfter(req, res.req, q.field)); req = res.req; effective.set(q.field, q.suggest); const drop = (res as CatalogResult).drop; if (drop) dropped.push(drop); assumptions.push({ field: q.field, text: `${q.question} ${q.suggest}${/^(?:akku\.art|led\.einspeisung)$/.test(q.field) && q.effects[q.options.indexOf(q.suggest)] ? ` – ${q.effects[q.options.indexOf(q.suggest)]}` : ''} (von BoardLab gewählt)`, options: q.options.filter(x => x !== q.suggest).slice(0, 4) }) }
+    if (res.understood) { known.push(...knownAfter(req, res.req, q.field)); req = res.req; effective.set(q.field, q.suggest); const drop = (res as CatalogResult).drop; if (drop) dropped.push(drop); assumptions.push({ field: q.field, text: `${q.question} ${q.suggest}${/^(?:akku\.art|led\.einspeisung)$/.test(q.field) && q.effects[q.options.indexOf(q.suggest)] ? ` – ${q.effects[q.options.indexOf(q.suggest)]}` : ''}${/^Geschätzt/.test(q.why) ? ` – ${q.why.replace(/^G/, 'g').replace(/\.$/, '')}` : ''} (von BoardLab gewählt)`, options: q.options.filter(x => x !== q.suggest).slice(0, 4) }) }
     qs = open()
   }
   for (const k of [...effective.keys()]) if (k.startsWith('auto:')) effective.delete(k)
@@ -652,6 +659,7 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
     const s = stripIn(req.summary), a = (req.counts.pixel ?? 30) * PIXEL_MA / 1000
     out.push({ field: 'led.zahl', text: `LED-Streifen: ${req.counts.pixel ? `${req.counts.pixel} LEDs` : 'Zahl nicht genannt, gerechnet mit 30 LEDs'}${s?.total ? ` (${s.strips > 1 ? `${s.strips} × ` : ''}${de(s.len!)} m mit ${s.per} je Meter${s.guessed ? ', „je Meter" vermutet' : ''})` : ''}, bei vollem Weiß rund ${de(a)} A an 5 V (${PIXEL_MA} mA je LED, Richtwert)${req.pixelCurrent !== undefined && a > req.pixelCurrent ? `; über die Platine höchstens ${de(req.pixelCurrent)} A` : ''}` })
   }
+  if (x.has('pixel') && pixelByVolts(req.summary) && !/ws28|sk68|neopixel|adress|digital/i.test(req.summary)) out.push({ field: 'led.art', text: 'LED-Streifen: adressierbar (WS2812B oder gleich), weil 5 V und LEDs je Meter genannt sind; einfarbige Streifen haben meist 12 oder 24 V und brauchen einen Schaltausgang' })
   if (req.power.source === 'battery' && !/li-?ion|li-?po|18650|21700|zelle/i.test(req.summary) && !effective.has('akku.art') && !effective.has('sensor.zelle')) out.push({ field: 'power', text: `Akku: eine Li-Ion-Zelle (3,0–4,2 V)${f.has('motor') && req.motorVoltage === undefined ? '; der Motor läuft mit dieser Spannung' : ''}` })
   if (c?.id === 'stm32f103' && !/f103|blue/i.test(req.summary)) out.push({ field: 'mcu', text: 'Mikrocontroller: STM32F103C8T6 (im Wunsch steht nur „STM32")' })
   if (!k.has('qty')) out.push({ field: 'qty', text: `Stückzahl: ${req.qty}` })
@@ -662,7 +670,7 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
 /** Übliches, das keine Platine unbrauchbar macht: steht gesammelt in einer Zeile */
 const USUAL = new Set(['qty', 'board', 'befestigung', 'bestueckung', 'budget', 'led.sicherung', 'led.summe', 'sensor.intervall', 'sensor.laden', 'usb.daten'])
 /** Felder, an denen eine falsche Annahme die Platine unbrauchbar macht – in dieser Reihenfolge */
-const FIRST = ['akku.art', 'power', 'exit', 'anzahl', 'led.zahl', 'led.einspeisung', 'led.laenge', 'motor', 'loadCurrent', 'loadVoltage', 'eingang.art', 'mcu', 'wunsch', 'sensor']
+const FIRST = ['akku.art', 'power', 'exit', 'anzahl', 'counts', 'led.zahl', 'led.einspeisung', 'led.laenge', 'motor', 'loadCurrent', 'loadVoltage', 'eingang.art', 'mcu', 'wunsch', 'sensor']
 /** Annahmen nach Wichtigkeit: Entscheidendes zuerst und einzeln, Übliches in einer Sammelzeile am Ende. Die Felder bleiben über answers änderbar. */
 export function orderAssumptions(list: readonly Assumption[]): Assumption[] {
   const usual = list.filter(a => USUAL.has(a.field) || a.field === 'umgebung' && /innen, trocken/.test(a.text)), rest = list.filter(a => !usual.includes(a))
