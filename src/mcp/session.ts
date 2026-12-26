@@ -1638,7 +1638,7 @@ export class Session {
     // zwei Varianten genügen, um zu sehen, ob ein Pintausch lohnt
     // alle Runden der Anordnung teilen sich einen festen Rechenaufwand (keine Uhr), sonst fehlt dem Verlegen die Zeit
     let spent = 0
-    const budget = wish.frame ? 0.5 * PLACE_WORK : PLACE_WORK   // am Rahmen kostet ein Schritt mehr: Umriss mit Armen, viele feste Teile
+    const budget = wish.frame ? 0.25 * PLACE_WORK : PLACE_WORK   // am Rahmen kostet ein Schritt mehr: Umriss mit Armen, viele feste Teile
     const place = (n: number, work: number, from = 0, known?: number) => { const l = this.placeList(sized, n, work, from, known); spent += l[0]?.work ?? 0; return l }, share = () => Math.max(0.1 * budget, budget - spent)
     let list: Candidate[] = [], frame: FrameBuild | null = null
     // Rahmen: Umriss mit Armen, Motorgruppen, Akku, Funkmodul und Lagesensor stehen fest, der Rest ordnet sich ins Mittelteil
@@ -1661,7 +1661,7 @@ export class Session {
       if (l2[0].clean && l2[0].cost < list[0].cost * 0.97) { list = l2; plan = better.plan; pinNote = better.text } else { this.board = keep.board }
     }
     // die übrigen Varianten; die ersten beiden liegen schon vor
-    if (spent < budget) list = [...list, ...place(5, share(), 2, list[0].known)].sort(betterLayout)
+    if (spent < budget || list.length < 2) list = [...list, ...place(5, share(), 2, list[0].known)].sort(betterLayout)
     this.plan = this.planFor = plan
     const t2 = Date.now()
     let placed = this.takePlace(list[0], sized), tight = ''
@@ -1696,9 +1696,11 @@ export class Session {
       const best = routeBest(list, l => {
         const t3 = Date.now(), p = this.takePlace(l as Candidate, sized)
         planes()
-        const r = within()
+        let r = within(), w = this.routeWork
+        // fast fertig: das wenige Offene gleich noch einmal für sich, sonst fiele eine gute Anordnung wegen einer Verbindung durch
+        if (r.open_after && r.open_after <= 3 && !this.cancelled?.() && this.rest() > tail + 2500) { const b1 = this.need(), r2 = within(); w += this.routeWork; if (r2.open_after < r.open_after) r = r2; else this.board = b1 }
         // Eine Anordnung mit Sperre (offen, Regelfehler, Strompfad, Vias) gewinnt nur, wenn keine ohne auskommt
-        const t = { board: this.need(), open: r.open_after, hard: blockedBy(this.need()).hard, work: this.routeWork, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
+        const t = { board: this.need(), open: r.open_after, hard: blockedBy(this.need()).hard, work: w, quality: layoutQuality(this.need()).score ?? 0, info: { p, r } }
         slowest = Math.max(slowest, Date.now() - t3)
         return t
       }, { most: 3, work: TRY_WORK, extra: TRY_WORK, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || this.rest() < tail + slowest })!

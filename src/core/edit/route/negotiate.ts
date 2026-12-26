@@ -7,6 +7,7 @@ import { netRules, pairClearance, rulesOf } from '../../rules'
 import { analyzeCopper, netComponents } from '../copper'
 import { corner45 } from '../edit'
 import { buildRouteGrid, pathTracks } from '../pathfind'
+import { shellAreas } from '../shell'
 import { negotiateKernel } from '../../native/kernels'
 import { Clearance } from './clear'
 import { apart, apartNets } from './apart'
@@ -89,7 +90,9 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
 
   // ---------- Klassen: Netze gleicher Breite und gleichen Abstands teilen sich Sperr- und Belegungskarte ----------
   // own: 0 frei, 1 für alle gesperrt, n+2 nur für andere als Netz n gesperrt (dessen eigenes Kupfer)
-  const klasses = new Map<string, Klass>(), rn = (n: number) => { const r = nr[n]; return `${r?.cls ?? ''}|${r?.clearance ?? rules.clearance}|${r?.pair ? n : ''}|${r?.current ?? ''}` }
+  // Netze einer USB-Buchse dürfen unter ihre Schale, alle anderen nicht: eigene Klasse, die Karte kennt nur „für alle" und „außer für eines"
+  const shells = shellAreas(board).filter(s => o.nets.some(d => s.nets.has(d.net)))
+  const klasses = new Map<string, Klass>(), rn = (n: number) => { const r = nr[n]; return `${shells.map(s => s.nets.has(n) ? 1 : 0).join('')}|${r?.cls ?? ''}|${r?.clearance ?? rules.clearance}|${r?.pair ? n : ''}|${r?.current ?? ''}` }
   // Abbruch schon beim Rasteraufbau: unverändert zurück
   let dead = false; const quit = (): NegResult => ({ board, rounds: 0, left: o.nets.map(x => x.net), ms: Date.now() - t0, stopped: true })
   const build = (key: string, half: number, via: { d: number; drill: number } | null, nets: number[], hard: boolean): Klass => {

@@ -8,7 +8,7 @@ import { rulesOf } from '../rules'
 import { clean, crosses, D, de, inZone, isSlowPair, isUsb2Pair, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
 import { netGraph, shortest, withZones, type Edge } from './netGraph'
 
-export interface PairInfo { name: string; p: string; n: string; /** steht das Paar in den Regeln? */ listed: boolean; /** schnell (USB, Ethernet …) – langsame wie CAN zählen in den Kennzahlen nur, wenn es kein schnelles gibt */ fast: boolean; lenP: number; lenN: number; /** Anteil der Länge, auf dem beide nebeneinander laufen */ coupled: number; viasP: number; viasN: number; skew: number; /** Mitte des längsten ungekoppelten Abschnitts */ at: Vec2 }
+export interface PairInfo { name: string; p: string; n: string; /** steht das Paar in den Regeln? */ listed: boolean; /** schnell (USB, Ethernet …) – langsame wie CAN zählen in den Kennzahlen nur, wenn es kein schnelles gibt */ fast: boolean; lenP: number; lenN: number; /** Anteil der Länge, auf dem beide nebeneinander laufen */ coupled: number; /** davon durch Bauteile vorgegeben getrennt (mm): doppelte Kontakte der USB-C-Buchse, Durchlauf durch den Schutzbaustein */ given?: number; viasP: number; viasN: number; skew: number; /** Mitte des längsten ungekoppelten Abschnitts */ at: Vec2 }
 export interface RailInfo { net: string; /** schlechtester Weg zwischen zwei Verbrauchern oder Quellen in mΩ */ ohm: number; from: string; to: string; at: Vec2; /** Bahnlänge und davon unter 0,3 mm Breite */ length: number; thin: number; /** schmalste Stelle auf dem schlechtesten Weg */ narrow: number }
 export interface RouteMetrics {
   /** Umweg je Verbindung (Weg im Kupfer / kürzester 45°-Weg), Mitte und oberes Zehntel */
@@ -42,11 +42,11 @@ export const PAIR_LOOSE = { good: 4, bad: 20 }
 /** Anteil nebeneinander: ab hier gut, bis dort schlecht */
 export const PAIR_SHARE = { good: 0.55, bad: 0.05 }
 const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
-export const pairRun = (x: Pick<PairInfo, 'p' | 'lenP' | 'lenN' | 'coupled'>): number => {
+export const pairRun = (x: Pick<PairInfo, 'p' | 'lenP' | 'lenN' | 'coupled' | 'given'>): number => {
   const share = clamp01((x.coupled - PAIR_SHARE.bad) / (PAIR_SHARE.good - PAIR_SHARE.bad)); if (!isUsb2Pair(x.p)) return share
   return Math.max(share, clamp01((PAIR_LOOSE.bad - uncoupled(x)) / (PAIR_LOOSE.bad - PAIR_LOOSE.good)))
 }
-const uncoupled = (x: Pick<PairInfo, 'lenP' | 'lenN' | 'coupled'>) => Math.max(x.lenP, x.lenN) * (1 - x.coupled)
+const uncoupled = (x: Pick<PairInfo, 'lenP' | 'lenN' | 'coupled' | 'given'>) => Math.max(0, Math.max(x.lenP, x.lenN) * (1 - x.coupled) - (x.given ?? 0))
 /** Unter dieser Breite gilt eine Versorgungsbahn als dünn (mm, Richtwert) */
 export const RAIL_THIN = 0.3
 /** Teile, die kaum Strom ziehen oder deren Lage anderswo gemessen wird (Pull-ups, LEDs, Prüfpunkte, Kondensatoren) */
@@ -209,7 +209,9 @@ export function routeMetrics(board: Board): RouteMetrics {
     const lim = Math.max(0.35, pair.gap * 1.5), ni = new SegIndex(N, 1); let c = 0, worst = 0, at = P[0].a
     for (const s of P) { const k = Math.max(1, Math.round(s.len / 0.2)); let off = 0; for (let i = 0; i < k; i++) { const m = lerp(s.a, s.b, (i + 0.5) / k); if (ni.at(s.layer, m).some(o => distToSegment(m, o.a, o.b) - o.w / 2 - s.w / 2 < lim)) c += s.len / k; else off += s.len / k } if (off > worst) { worst = off; at = mid(s.a, s.b) } }
     const via = (x: number) => (viasOf.get(x) ?? []).length
-    pairList.push({ name: pair.name, p: pair.p, n: pair.n, listed, fast: !isSlowPair(pair.p), lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
+    // Zwei Pads desselben Netzes am selben Bauteil: Die Strecke dazwischen gibt das Bauteil vor, kein Layout könnte sie koppeln
+    const given = board.footprints.reduce((s, f) => { const on = (x: number) => f.pads.filter(q => q.net === x), a = on(p), z = on(n); return a.length === 2 && z.length === 2 ? s + Math.min(D(a[0].at, a[1].at), D(z[0].at, z[1].at)) : s }, 0)
+    pairList.push({ given: r2(given, 1), name: pair.name, p: pair.p, n: pair.n, listed, fast: !isSlowPair(pair.p), lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
   }
   const fastPairs = pairList.some(p => p.fast) ? pairList.filter(p => p.fast) : pairList
   const pSpot = (x: PairInfo, value: number, text: string): Spot => ({ at: x.at, refs: [], net: x.p, value, text: `${x.p}/${x.n}: ${text}` })

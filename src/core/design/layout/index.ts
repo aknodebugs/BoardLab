@@ -44,6 +44,8 @@ export interface LayoutResult extends PlaceResult {
 interface Item { unit: Unit; parts: Placed[]; refs: string[]; hole?: boolean }
 const turn = (p: Placed, k: number): Placed => { const q = rotate({ x: p.x, y: p.y }, k * 90); return { fi: p.fi, d: ((p.d + k) % 4) as Rot, x: q.x, y: q.y } }
 const boxTurn = (b: Box, k: number): Box => { const p = rotate({ x: b[0], y: b[1] }, k * 90), q = rotate({ x: b[2], y: b[3] }, k * 90); return [Math.min(p.x, q.x), Math.min(p.y, q.y), Math.max(p.x, q.x), Math.max(p.y, q.y)] }
+/** Streifen hinter dem USB-Schutz (mm): zwei Bahnen 0,3 mm, Spalt und Abstände nach beiden Seiten */
+const PAIR_STRIP = 1.3
 /** Höhe des freien Streifens hinter einer Schraubklemme (mm), auch in cells.ts */
 export const LABEL_STRIP = 1.5
 /** Kupferstreifen zwischen Steckerpads und Kante auf Platinen mit Armen (mm): 2,7 A bei 35 µm und 10 K brauchen 1,2 mm, dazu Abstände zu Pad und Kante */
@@ -141,8 +143,16 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const d = f.pads.filter(p => p.type !== 'np_thru').flatMap(p => padOutline(p)).map(q => { const r = rotate({ x: q.x - f.at.x, y: q.y - f.at.y }, p0.d * 90 - f.rot), x = r.x + p0.x, y = r.y + p0.y; return front === 'left' ? x - u[0] : front === 'right' ? u[2] - x : front === 'top' ? y - u[1] : u[3] - y })
     return Math.max(0, ARM_STRIP - Math.min(...d))
   }
-  /** Platz für die Klemmenbelegung hinter einer Schraubklemme, damit sie auf der bestückten Seite lesbar ist (Schrift 1 mm und Abstände) */
+  /**
+   * Freier Streifen hinter dem Stecker: für die Klemmenbelegung einer Schraubklemme, damit sie auf der bestückten Seite lesbar ist (Schrift
+   * 1 mm und Abstände); hinter dem Schutzbaustein einer USB-Buchse, damit D+ und D− nebeneinander herauskommen und abbiegen
+   * können. Führt das Paar unmittelbar zum Funkmodul, liegt dessen Padreihe gegenüber und der Streifen kostet nur Platz.
+   */
   const labelStrip = (c: (typeof cells)[number]): Box[] => {
+    const usb = /USB/i.test(board.footprints[c.root].lib + (board.footprints[c.root].props.FootprintId ?? '')) && geo(c.root)[c.parts[0].d].mouth === 'bottom'
+    const esd = usb ? c.parts.find(p => p.fi !== c.root && roles.parts.get(p.fi)?.guard && board.footprints[p.fi].pads.length >= 5) : undefined
+    const direct = !!esd && [...roles.parts.values()].some(p => p.kind === 'rf' && board.footprints[p.fi].pads.some(q => q.net > 0 && /USB_?D/i.test(board.nets[q.net]) && board.footprints[esd.fi].pads.some(z => z.net === q.net)))
+    if (esd && !direct) { const e = shiftBox(geo(esd.fi)[esd.d].u, esd.x, esd.y); return [[e[0], e[1] - PAIR_STRIP, e[2], e[1]]] }
     if (o.arms?.length || !/TerminalBlock/i.test(board.footprints[c.root].lib + (board.footprints[c.root].props.FootprintId ?? ''))) return []
     const g = geo(c.root)[c.parts[0].d], m = g.mouth ?? 'bottom', b = shiftBox(g.u, c.parts[0].x, c.parts[0].y)
     return [m === 'bottom' ? [b[0], b[1] - LABEL_STRIP, b[2], b[1]] : m === 'top' ? [b[0], b[3], b[2], b[3] + LABEL_STRIP] : m === 'left' ? [b[2], b[1], b[2] + 3 * LABEL_STRIP, b[3]] : [b[0] - 3 * LABEL_STRIP, b[1], b[0], b[3]]]
