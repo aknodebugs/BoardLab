@@ -24,6 +24,9 @@ console.log('Summe der Lasten')
   ok(n.of('+12V') === 5 && n.of('+12V_F') === 5 && n.of('+12V_IN') === 5, `3 A und 2 A hinter Sicherung und Verpolschutz: ${n.of('+12V_IN')} A an der Klemme`)
   const f = finds(schlecht, 'feed-current'); ok(f.length === 1 && ['J1', 'F1', 'Q9'].every(r => f[0].refs?.includes(r)), `1 A eingetragen: ${kurz(f)} (${f[0]?.refs?.join(', ')})`)
   ok(!finds(schaltung(zwei, { ...VIN(5), LOAD1_N: 3, LOAD2_N: 2 }), 'feed-current').length, '5 A eingetragen: still')
+  // Stromklasse vom Bau: 0,3 A und 0,5 A stehen beide in „Strom 0,5 A"
+  const k = schaltung(zwei, VIN(0.8)); k.rules = { ...k.rules!, classes: [{ name: 'Strom 0,5 A', nets: ['LOAD1_N', 'LOAD2_N'], current: 0.5 }] }
+  ok(!finds(k, 'feed-current').length, `zwei Lasten in einer Stromklasse bis 0,5 A an 0,8 A: ${kurz(finds(k, 'feed-current'))}`)
   ok(!finds(schaltung(zwei, { ...VIN(6.4), LOAD1_N: 3, LOAD2_N: 2 }), 'feed-current').length, 'mehr als nötig eingetragen: still')
   ok(!finds(schaltung(zwei, { LOAD1_N: 3, LOAD2_N: 2 }), 'feed-current').length, 'ohne Angabe an der Zuleitung: nichts behauptet')
   ok(!finds(schaltung(zwei, VIN(1)), 'feed-current').length, 'Lasten ohne Strom: nichts behauptet')

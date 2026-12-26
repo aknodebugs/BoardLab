@@ -2,6 +2,8 @@
 // Ausgänge folgt je Versorgungsnetz ein Mindeststrom (alle Lasten gleichzeitig an, wie beim Bau aus einem Wunsch). Gerechnet wird nur, wo die
 // Schaltung den Weg eindeutig zeigt; sonst bleibt der Ausgang als offen stehen.
 import type { Footprint } from '../model'
+import { netCurrents } from '../current/ampacity'
+import { netLeaf } from '../netNames'
 import { ohmOf } from '../parts/resolve'
 import { diodeEnds, isLedPart } from './diodes'
 import { fetChannel, fetNets, isFet, prefix, tvsLimits, type LimitCtx } from './derating'
@@ -23,6 +25,10 @@ const DRIVER_IN = /^(VM\d?|VMOT|VBB\d?|VS|PVDD|VCC2|VCC)$/
 
 export function feedCurrents(c: LimitCtx): FeedCurrents {
   const open: FeedCurrents['open'] = [], loads = new Map<number, { a: number; name: string }[]>(), edges = new Map<number, { to: number; k: number }[]>()
+  // Die Stromklassen vom Bau („Strom 0,5 A") fassen Netze in halben Ampere zusammen und nennen den größten Strom darin. Für das einzelne Netz
+  // ist nur die Untergrenze sicher, sonst zählten zwei Lüfter mit 0,3 A als 1 A
+  const cur = netCurrents(c.board), shared = (c.board.rules?.classes ?? []).filter(k => k.nets.length > 1).flatMap(k => { const m = /^Strom (\d+(?:,\d)?) A/.exec(k.name); return m ? [{ nets: new Set(k.nets.map(netLeaf)), low: Math.max(0.3, parseFloat(m[1].replace(',', '.')) - 0.5) }] : [] })
+  const least = (n: number): number | undefined => { const a = cur.get(n); return a?.from !== 'class' ? a?.current : Math.min(a.current, shared.find(k => k.nets.has(netLeaf(c.name(n))))?.low ?? Infinity) }
   const plus = (n: number) => !c.gnd(n) && (c.v(n) ?? 0) > 0, conns = (n: number) => c.on(n).map(x => x.f).filter(f => isConnector(f))
   const edge = (from: number, to: number, k = 1) => { const l = edges.get(from); if (l) l.push({ to, k }); else edges.set(from, [{ to, k }]) }
   const put = (rail: number, net: number, a: number) => { const l = loads.get(rail) ?? []; if (!l.length) loads.set(rail, l); l.push({ a, name: c.name(net) }) }
@@ -38,7 +44,7 @@ export function feedCurrents(c: LimitCtx): FeedCurrents {
   const seen = new Set<number>(), run = c.board.design?.want?.find(w => w.key === 'motorAmps')?.v
   const lowSide = (d: number, ref: string) => {
     if (seen.has(d) || plus(d)) return; seen.add(d)
-    const a = Math.max(0, ...outOf(d).map(n => c.amps(n) ?? 0)); if (!a) return
+    const a = Math.max(0, ...outOf(d).map(n => least(n) ?? 0)); if (!a) return
     const r = plusOf(d); if (r) put(r, d, a); else if (outOf(d).some(n => conns(n).length)) open.push({ net: d, ref, why: `Plus der Last an ${c.name(d)} liegt nicht auf der Platine` })
   }
   for (const f of c.parts) {
@@ -58,12 +64,12 @@ export function feedCurrents(c: LimitCtx): FeedCurrents {
     const roles = c.roles(f), role = (n: string) => (roles.get(n) ?? '').replace(/[~{}]/g, '').toUpperCase()
     // Motortreiber: je Klemme fließt der Strom hin und zurück, also zählt der größte Ausgang. Dort steht meist der Anlaufstrom oder die Grenze des
     // Treibers; sicher ist in der Zuleitung nur der Dauerstrom aus dem Auftrag. Liegt die Angabe deutlich darüber, bleibt es offen
-    const outs = [...new Set(f.pads.filter(p => p.net && DRIVER_OUT.test(role(p.num))).map(p => p.net))].filter(n => !plus(n) && !c.gnd(n) && c.amps(n)), vm = f.pads.filter(p => plus(p.net) && DRIVER_IN.test(role(p.num))).map(p => p.net).sort((a, b) => c.v(b)! - c.v(a)!)[0]
-    if (outs.length && vm) { const by = new Map<string, number>(); for (const n of outs) { const j = conns(n)[0]; if (!j) continue; if (c.amps(n)! > (by.has(j.ref) ? c.amps(by.get(j.ref)!)! : 0)) by.set(j.ref, n) } for (const n of by.values()) { const a = c.amps(n)!, sure = Math.min(a, run ?? 0); if (sure) put(vm, n, sure); if (a > Math.max(DRIVER_LIMIT, (run ?? 0) * 1.05) && (c.amps(vm) ?? a) < a) open.push({ net: n, ref: f.ref, why: `Dauerstrom des Motors an ${c.name(n)} nicht bekannt (eingetragen sind ${de(a)} A, vielleicht nur beim Anlaufen)` }) } }
+    const outs = [...new Set(f.pads.filter(p => p.net && DRIVER_OUT.test(role(p.num))).map(p => p.net))].filter(n => !plus(n) && !c.gnd(n) && least(n)), vm = f.pads.filter(p => plus(p.net) && DRIVER_IN.test(role(p.num))).map(p => p.net).sort((a, b) => c.v(b)! - c.v(a)!)[0]
+    if (outs.length && vm) { const by = new Map<string, number>(); for (const n of outs) { const j = conns(n)[0]; if (!j) continue; if (least(n)! > (by.has(j.ref) ? least(by.get(j.ref)!)! : 0)) by.set(j.ref, n) } for (const n of by.values()) { const a = least(n)!, sure = Math.min(a, run ?? 0); if (sure) put(vm, n, sure); if (a > Math.max(DRIVER_LIMIT, (run ?? 0) * 1.05) && (least(vm) ?? a) < a) open.push({ net: n, ref: f.ref, why: `Dauerstrom des Motors an ${c.name(n)} nicht bekannt (eingetragen sind ${de(a)} A, vielleicht nur beim Anlaufen)` }) } }
   }
   // Relaiskontakt, der die Versorgung der Platine weitergibt: Neben der Spule liegt ein zweiter Anschluss an derselben Schiene
   for (const f of c.parts) if (/^(K|RL|RLY|REL|RELAY)$/.test(prefix(f))) for (const r of c.nets(f).filter(plus)) if (new Set(f.pads.filter(p => p.net === r).map(p => p.num)).size > 1) {
-    const l = c.nets(f).filter(n => n !== r && !plus(n) && !c.gnd(n) && c.amps(n) && conns(n).length && !c.on(n).some(x => /^(Q|T)$/.test(prefix(x.f)))).sort((a, b) => c.amps(b)! - c.amps(a)!)[0]; if (l) put(r, l, c.amps(l)!)
+    const l = c.nets(f).filter(n => n !== r && !plus(n) && !c.gnd(n) && least(n) && conns(n).length && !c.on(n).some(x => /^(Q|T)$/.test(prefix(x.f)))).sort((a, b) => least(b)! - least(a)!)[0]; if (l) put(r, l, least(l)!)
   }
   const regs = regList(c)
   for (const { g } of regs) {
@@ -80,7 +86,7 @@ export function feedCurrents(c: LimitCtx): FeedCurrents {
     const walk = (n: number): { a: number; from: string[] } => {
       const kids: { a: number; from: string[] }[] = (loads.get(n) ?? []).map(l => ({ a: l.a, from: [l.name] }))
       const next = (edges.get(n) ?? []).filter(e => !used.has(e.to) && !!used.add(e.to))
-      for (const e of next) { const r = walk(e.to), own = c.amps(e.to) ?? 0; if (Math.max(r.a, own) > 0) kids.push(r.a >= own ? { a: r.a * e.k, from: r.from } : { a: own * e.k, from: [c.name(e.to)] }) }
+      for (const e of next) { const r = walk(e.to), own = least(e.to) ?? 0; if (Math.max(r.a, own) > 0) kids.push(r.a >= own ? { a: r.a * e.k, from: r.from } : { a: own * e.k, from: [c.name(e.to)] }) }
       const a = kids.reduce((x, k) => x + k.a, 0), from = [...new Set(kids.flatMap(k => k.from))]
       if (a > (need.get(n)?.amps ?? 0)) need.set(n, { net: n, amps: a, from })
       return { a, from }

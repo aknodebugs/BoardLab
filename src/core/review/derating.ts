@@ -58,7 +58,7 @@ export interface DeratingProfile {
 export const DERATING: DeratingProfile = { mlcc: 0.8, elko: 0.8, tantal: 0.5, polymer: 0.8, bias: 0.5, resV: 0.8, resP: 0.5, semiV: 0.8, semiI: 0.8, gate: 0.9, regI: 0.9, isat: 0.8, contact: 0.8, fuse: 0.75, ambient: 40 }
 
 /** Höchste Umgebungstemperatur, für die die Platine gebaut wird: aus dem Einsatzort im Auftrag, sonst der Standard. Alle Rechnungen nehmen dieselbe Zahl. */
-export const ambientOf = (b: Board): number => b.design?.want?.find(w => w.key === 'ambient')?.v ?? +(b.design?.assumptions.map(t => /(?:Schaltschrank|Fahrzeug)[^°]{0,24}?bis (\d{2}) °C/.exec(t)?.[1]).find(x => x) ?? DERATING.ambient)
+export const ambientOf = (b: Board): number => b.design?.want?.find(w => w.key === 'ambient')?.v ?? +(b.design?.assumptions?.map(t => /(?:Schaltschrank|Fahrzeug)[^°]{0,24}?bis (\d{2}) °C/.exec(t)?.[1]).find(x => x) ?? DERATING.ambient)
 export const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 const sig = (v: number, d = 3) => String(+v.toPrecision(d)).replace('.', ',')
 /** Wert mit passendem Vorsatz und Dezimalkomma */
