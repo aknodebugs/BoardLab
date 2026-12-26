@@ -224,7 +224,7 @@ const SEEDS: Seed[] = [
   { mpn: 'IRM-05', re: /IRM-?0?5-?(\d+)/, cls: 'psu', desc: 'AC/DC-Printnetzteil 5 W (Mean Well)', efficiency: 0.76, tjMax: 85 },
   { mpn: 'HLK-PM', re: /HLK-?(PM|5M|10M)/, cls: 'psu', desc: 'AC/DC-Printnetzteil (Hi-Link)', efficiency: 0.72, tjMax: 85 },
   // ---------------- ICs, Controller, Module ----------------
-  { mpn: 'MCP1416', re: /MCP141[56](?!R)/, cls: 'ic', desc: 'MOSFET-Gate-Treiber 1,5 A, SOT-23-5', vccMax: 18, tjMax: 150, note: 'MCP1415 invertiert, MCP1416 nicht; die Varianten mit R am Ende haben eine andere Pinfolge' },
+  { mpn: 'MCP1416', re: /MCP141[56](?!R)/, cls: 'ic', desc: 'MOSFET-Gate-Treiber 1,5 A, SOT-23-5', vccMin: 4.5, vccMax: 18, tjMax: 150, note: 'MCP1415 invertiert, MCP1416 nicht; die Varianten mit R am Ende haben eine andere Pinfolge' },
   { mpn: 'DRV8871', re: /DRV8871/, cls: 'ic', desc: 'H-Brücke 3,6 A Spitze, 6,5 … 45 V', vccMax: 45, vPeak: 50, tjMax: 150, note: 'Dauerstrom durch Erwärmung begrenzt (rund 2 A auf FR-4); Stromgrenze 64 kV / R am Pin ILIM' },
   { mpn: 'TC4427', re: /TC442[0-9]|MCP140[67]/, cls: 'ic', desc: 'MOSFET-Gate-Treiber', vccMax: 18, tjMax: 150 },
   // LVC mit mehreren Gattern geht nur bis 3,6 V; Ausnahmen bis 5,5 V: Open-Drain 06/07, Pegelwandler x245 mit zwei Versorgungen, Einzelgatter (74LVC1G…, ohne Eintrag)

@@ -30,7 +30,8 @@ const fmtR = (o: number) => o >= 1e6 ? `${de(o / 1e6, 2)} MΩ` : o >= 1e3 ? `${d
 const GEL = 'nachgelesen 2026-12-25', PINS = 'Pinnamen der Platine bzw. Pinbelegung im Datenblatt'
 
 /** Ladebausteine mit einem Widerstand nach Masse: Ladestrom I = k / R */
-const CHARGER: { re: RegExp; pin: RegExp; k: number; max: number; src: string }[] = [
+const CHARGER: { re: RegExp; pin: RegExp; k: number; max: number; /** erlaubter Widerstand [kleinster, größter] in Ω */ ohm?: [number, number]; /** was der Baustein bei zu kleinem Widerstand tut */ low?: string; src: string }[] = [
+  { re: /BQ2407\d/, pin: /^ISET$/, k: 890, max: 1.5, ohm: [590, 8900], low: 'Unter etwa 400 Ω hält er den Anschluss beim Einschalten für kurzgeschlossen und lädt nicht (1,3 mA, Schwelle 520 mV).', src: 'TI BQ2407x (SLUS810N), Kap. 9.3.5: I = 890 AΩ / R, R 590 Ω bis 8,9 kΩ, höchstens 1,5 A (nachgelesen 2026-12-26)' },
   { re: /T[PC]4056/, pin: /^PROG$/, k: 1200, max: 1, src: `NanJing Top Power TP4056, „Rprog Current Setting": I = 1200 V / R, höchstens 1 A (${GEL})` },
   { re: /MCP7383[12]/, pin: /^PROG$/, k: 1000, max: 0.5, src: `Microchip MCP73831/2 (DS20001984G), Kap. 5.1: I = 1000 V / R, höchstens 500 mA (${GEL})` },
   { re: /BQ21040/, pin: /^ISET$/, k: 540, max: 0.8, src: `TI bq21040 (SLUSCE2D), „Detailed Design Procedure": R = 540 AΩ / I, höchstens 0,8 A (${GEL})` },
@@ -77,7 +78,8 @@ export function wiringRules(c: WireCtx): void {
     if (rs.some(r => !r.ohm)) { open.push({ what, why: 'Wert des Ladewiderstands nicht lesbar', ref: rs.find(r => !r.ohm)!.f.ref }); continue }
     const r = 1 / rs.reduce((s, x) => s + 1 / x.ohm!, 0), i = ch.k / r, refs = [...rs.map(x => x.f.ref), p.f.ref], who = rs.map(x => x.f.ref).join(' ∥ ')
     const bat = padOf(p, /^V?BAT$/), mah = bat?.net ? on(bat.net).map(x => +(/(\d{2,5})\s*mAh/i.exec(`${x.part.f.value} ${x.part.f.props.Description ?? ''}`)?.[1] ?? 0)).find(x => x > 0) : undefined
-    if (i > ch.max * 1.1) add('error', 'charge-current', `${who}: Ladestrom ${de(i * 1000, 0)} mA eingestellt, ${p.f.ref} kann ${de(ch.max * 1000, 0)} mA`, `${fmtR(r)} ergeben rechnerisch ${de(i, 2)} A. Der Baustein überhitzt oder begrenzt unkontrolliert, und der Akku wird womöglich zu schnell geladen. Für ${de(ch.max * 1000, 0)} mA sind ${fmtR(ch.k / ch.max)} nötig.`, ch.src, refs, rs[0].f.at)
+    if (i > ch.max * 1.1) add('error', 'charge-current', `${who}: Ladestrom ${de(i * 1000, 0)} mA eingestellt, ${p.f.ref} kann ${de(ch.max * 1000, 0)} mA`, `${fmtR(r)} ergeben rechnerisch ${de(i, 2)} A. Der Baustein überhitzt oder begrenzt unkontrolliert, und der Akku wird womöglich zu schnell geladen. ${ch.low ? `${ch.low} ` : ''}Für ${de(ch.max * 1000, 0)} mA sind ${fmtR(ch.ohm?.[0] ?? ch.k / ch.max)} nötig.`, ch.src, refs, rs[0].f.at)
+    else if (ch.ohm && r > ch.ohm[1] * 1.02) add('warn', 'charge-current', `${who}: ${fmtR(r)} für den Ladestrom an ${p.f.ref}, erlaubt sind höchstens ${fmtR(ch.ohm[1])}`, `Rechnerisch wären das ${de(i * 1000, 0)} mA. Mit so wenig Strom arbeitet der Baustein außerhalb seines Bereichs; Abschaltung am Ladeende und Zeitgrenze stimmen nicht mehr.`, ch.src, refs, rs[0].f.at)
     else if (mah && i * 1000 > mah) add('warn', 'charge-current', `${who}: ${de(i * 1000, 0)} mA Ladestrom für einen Akku mit ${mah} mAh`, `Das ist mehr als 1 C (Kapazität durch eine Stunde). Die meisten Lithium-Zellen erlauben 0,5 bis 1 C; maßgebend ist das Datenblatt des Akkus. Für 0,5 C: ${fmtR(ch.k / (mah / 2000))}.`, ch.src, refs, rs[0].f.at)
     else add('ok', 'charge-current', `${p.f.ref}: Ladestrom etwa ${de(i * 1000, 0)} mA (${who} = ${fmtR(r)})`, `Der Akku muss diesen Strom vertragen (üblich höchstens 0,5 bis 1 C, also mindestens ${de(i * 1000, 0)} mAh bei 1 C).`, ch.src, refs, rs[0].f.at)
   }
