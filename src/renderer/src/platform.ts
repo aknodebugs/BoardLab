@@ -26,7 +26,7 @@ export interface OpenedFile { name: string; path?: string; bytes: Uint8Array; pr
 export type SaveResult = boolean | { copy: true } | { reload: OpenedFile }
 interface Api {
   openBoard(): Promise<OpenedFile | null>
-  /** Name der geschriebenen Datei, false = abgebrochen */
+  /** Pfad der geschriebenen Datei, false = abgebrochen */
   saveFile(name: string, content: string, isDataUrl?: boolean): Promise<string | false>
   savePdf?(name: string, html: string): Promise<boolean>
   saveKicad?(name: string, pcb: string, project: string): Promise<{ name: string; project: boolean } | null>
@@ -258,9 +258,13 @@ export async function readBoardPath(path: string): Promise<OpenedFile | null> {
   return f && board !== undefined ? { ...f, board } : f
 }
 
-export const saveFile = async (name: string, content: string, isDataUrl = false): Promise<boolean> => !!await saveNamed(name, content, isDataUrl)
-/** Wie saveFile, gibt aber den Namen zurück, unter dem gespeichert wurde (im Dialog lässt er sich ändern); false = abgebrochen */
+/** Wie saveFile, liefert nur den Dateinamen: Im Dialog lässt er sich ändern; false = abgebrochen */
 export async function saveNamed(name: string, content: string, isDataUrl = false): Promise<string | false> {
+  const p = await saveFile(name, content, isDataUrl)
+  return p && (p.split(/[\\/]/).pop() || p)
+}
+/** Speichern unter …: liefert den gewählten Pfad (im Browser nur den Dateinamen), false = abgebrochen */
+export async function saveFile(name: string, content: string, isDataUrl = false): Promise<string | false> {
   if (api) return api.saveFile(name, content, isDataUrl)
   const a = document.createElement('a')
   // Zeichenmarke am Anfang nur für Tabellen (Excel erkennt daran die Umlaute) – KiCad läse eine Datei damit nicht
@@ -279,7 +283,7 @@ export async function saveKicad(name: string, pcb: string, project: string): Pro
   const file = name + '.kicad_pcb'
   if (!await saveFile(file, pcb)) return null
   await new Promise(r => setTimeout(r, 400)) // zwei Downloads im selben Augenblick verwirft der Browser
-  return { name: file, project: await saveFile(name + '.kicad_pro', project) }
+  return { name: file, project: !!await saveFile(name + '.kicad_pro', project) }
 }
 
 /** Eigenständige HTML-Seite drucken (Druckdialog, dort auch „Als PDF speichern"). */

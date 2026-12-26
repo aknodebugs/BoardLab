@@ -891,13 +891,13 @@ Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
 1. Platine laden oder entwerfen, dann Schritt **Gehäuse** wählen. BoardLab rechnet Unterschale und Deckel aus Umriss, Befestigungslöchern und Bauteilhöhen – auch bei runden oder frei geformten Platinen.
 2. Links ein **Merkmal** anklicken: rechts stehen seine Einstellungen. Das Häkchen schaltet es ein oder aus.
 3. Rechts unter **Prüfungen** nachsehen, ob alles passt. Grün heißt geprüft und in Ordnung, Gelb ist ein Hinweis, Rot ein Fehler, Grau „konnte nicht prüfen".
-4. Unter **Ausgabe** das Gehäuse als **3MF** (alle Teile in Drucklage) oder je Teil als **STL** speichern.
+4. Unten rechts im Bild auf **Ausgeben …** klicken und das Gehäuse als **3MF** (alle Teile in Drucklage), je Teil als **STL** oder als **STEP** speichern. Solange Fehler offen sind, steht das dort rot.
 
 #### Was aus der Platine kommt
 
 - **Schale:** Wand 2,25 mm (5 Linien à 0,45 mm), Boden und Deckel 2 mm, 0,5 mm Spiel zur Platine, 2 mm Luft über dem höchsten Bauteil. Das sind Startwerte für FDM mit 0,4-mm-Düse – die Punkte neben den Feldern markieren sie.
 - **Dome:** Jedes Befestigungsloch bekommt einen Dom. Die Platine liegt darauf, die Schraube geht von oben durch die Platine in einen Gewindeeinsatz oder als gewindeformende Schraube direkt in den Kunststoff. Rippen zum Boden sind abschaltbar.
-- **Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.
+- **Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe, Drehgeber ein Loch für die Achse. Stecker, die mehrere Millimeter hinter der Kante sitzen, nennt BoardLab mit Namen; ihre Öffnung schaltest du selbst ein. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.
 - **Folgt der Platine:** Verschiebst du ein Bauteil im Layout, wandert seine Öffnung mit. Eigene Einstellungen bleiben am Bezeichner (z. B. J1) bzw. an der Lage des Lochs hängen und werden mit dem Projekt gespeichert.
 
 ![Offen: Deckel abgehoben, Öffnung J4 gewählt](img/gehaeuse-offen.jpg)
@@ -917,7 +917,7 @@ Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
 #### Deckel
 
 - **Verschraubt:** vier Schraubsäulen außerhalb der Platinenecken, Deckelschrauben von oben mit Senkung für den Kopf; Einsatz oder Kernloch wie bei den Domen.
-- **Schnapphaken:** Haken innen an der Deckellippe, Fenster in der Wand. Ohne Stützmaterial druckbar; Spiel des Falzes einstellbar.
+- **Schnapphaken:** Haken innen an der Deckellippe, Fenster in der Wand. BoardLab setzt sie neben die Öffnungen. Ist dort nirgends Platz, etwa bei runden Platinen, wird der Deckel verschraubt und ein Hinweis nennt den Grund.
 - Deckel und Unterschale greifen mit einem **Falz** ineinander; der Deckel wird umgedreht gedruckt.
 
 ![Platine: Gehäuse durchsichtig, Dom gewählt](img/gehaeuse-platine.jpg)
@@ -933,7 +933,10 @@ Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung,
 
 #### Prüfungen
 
-- **Körper gültig und geschlossen** – jedes Teil ist ein dichter Volumenkörper.
+- **Körper gültig und geschlossen**, **jedes Teil ist ein Stück**.
+- **Deckel und Platine lassen sich einsetzen** – der Deckel wird rechnerisch von oben bis in die Endlage abgesenkt; stößt er an einen Stecker, die Platine oder die Unterschale, ist das ein Fehler.
+- **Schnapphaken halten**, **Wandstärke am fertigen Teil** (mindestens 0,8 mm) und **Schrauben sitzen im Material** – am fertigen Körper gemessen, nicht aus den Einstellungen.
+- **Netzspannung** – liegt sie auf der Platine, steht hier eine Warnung. Den Schutz gegen Berühren prüft BoardLab nicht, auch nicht an Lüftungsschlitzen.
 - **Abstand Bauteile ↔ Wand, Deckel, Dome** – Bauteile als Quader aus Footprint und Höhe.
 - **Platine passt** und **wird gehalten** – Spiel ringsum, genug Dome.
 - **Wandstärke ≥ Minimum** (1,2 mm Wand, 0,8 mm Boden) und **Druckbarkeit** (Brücken und Überhänge in Drucklage, grob).
@@ -978,9 +981,9 @@ BoardLab schätzt, wie warm es im Gehäuse wird, mit einem Wärmenetz statt eine
 
 #### Ausgabe
 
-- **3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; Schrift-Einlagen als eigener Körper im Teil.
+- **3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; was nicht auf eine Platte passt, kommt in eine weitere Datei. Schrift-Einlagen stecken als eigener Körper im Teil.
 - **STL** je Teil.
-- **STEP** für Fusion 360 und andere CAD-Programme: alle Teile in Einbaulage, mit demselben Nullpunkt wie der STEP der Platine. Rundungen sind ebene Facetten; zum Drucken 3MF nehmen.
+- **STEP** für Fusion 360 und andere CAD-Programme: alle Teile in Einbaulage, mit demselben Nullpunkt wie der STEP der Platine. Vor dem Speichern misst BoardLab die Datei nach. Rundungen sind ebene Facetten; zum Drucken 3MF nehmen.
 - Über **Claude** geht das auch im Gespräch („Mach die Wand 3 mm dick", „Gib das Gehäuse als 3MF aus"). Es sind dieselben Einstellungen, das Fenster zeigt sie sofort, Strg+Z nimmt sie zurück. Anbauteile und fremde Gehäuse aus STEP lädt nur das Fenster.
 - In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.
 

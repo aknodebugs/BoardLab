@@ -1099,7 +1099,8 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 .cfeat .cl small { color: var(--dim); font-size: 11px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .cfeat.add { color: var(--accent); font-size: 12.5px; }
 .cswitch { flex: none; }
-.cdims { position: absolute; right: 14px; bottom: 14px; background: var(--vp-bar); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-variant-numeric: tabular-nums; font-size: 12.5px; }
+.cbar { position: absolute; right: 14px; bottom: 14px; display: flex; align-items: center; gap: 8px; }
+.cdims { background: var(--vp-bar); border: 1px solid var(--line); border-radius: 8px; padding: 5px 10px; font-variant-numeric: tabular-nums; font-size: 12.5px; }
 .csize { display: flex; flex-direction: column; margin: 4px 0 10px; } .csize b { font-size: 17px; } .csize small { color: var(--dim); }
 .cdetail { border-top: 1px solid var(--line); padding-top: 10px; margin-bottom: 6px; }
 .cbox { border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin: 6px 0; }

@@ -21,6 +21,10 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Strg+Z und Strg+Y** gelten in jedem Schritt, auch im Gehäuse.
 - Die Wärmerechnung im Gehäuse brach bei Schlitzen oder Lüfter manchmal ab.
 - **Gehäuse bei L-, T- und U-förmigen Platinen:** Eine Steckeröffnung schnitt auch die Nachbarwand weg. Ungewollt offene Wände, schlecht erreichbare Stecker, zu große Schrift und unsinnige Maße meldet BoardLab jetzt.
+- **Gehäusedeckel schließt** jetzt auch über Steckern, die über die Platinenkante ragen. Schnapphaken weichen Öffnungen aus, der Boden bleibt am Rand voll stehen. BoardLab misst das am fertigen Gehäuse nach, statt nur die Einstellungen zu prüfen. Alte und neue Schalen passen nicht zueinander: Unterschale und Deckel bitte beide neu drucken.
+- Große Gehäuse verteilen sich auf mehrere Druckplatten. Netzspannung wird auch in der Ansicht „Gehäuse“ gemeldet.
+- **Startfeld:** Ohne Anmeldung öffnet „Bauen lassen“ jetzt den Entwurf mit deinem Text, statt ihn zu verwerfen.
+- **Klarere Urteile:** Verletzte Bedingungen sagen, was fehlt. Positionen zählen wie im Layout.
 - **Reglertemperatur:** AP63200 bis AP63205 wurden viel zu heiß gerechnet. Wird der Regler bei Dauerstrom knapp zu warm, warnt und fragt der Entwurf schon vor dem Bau.
 
 ## 0.9.0 (in Arbeit)

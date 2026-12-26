@@ -4,7 +4,7 @@
 import { dirname, extname, join } from 'node:path'
 import { z } from 'zod'
 import { caseBomCsv } from '../core/case/bom'
-import { export3mf, exportCaseStep, exportStl, safeName } from '../core/case/export'
+import { export3mf, export3mfPlates, exportCaseStep, exportStl, safeName } from '../core/case/export'
 import { wallBody } from '../core/case/fit'
 import { caseHeat, fanCurve, type CaseHeatResult } from '../core/case/heat'
 import { loadManifold } from '../core/case/manifold'
@@ -193,19 +193,24 @@ async function write(s: Session, b: Board, d: Done, a: Args) {
     files.push({ name: `${stem}_Passstueck${ext}`, make: () => format === 'stl' ? exportStl(t.part) : export3mf([t.part], 'Passstück') })
   } else if (format === 'csv') files.push({ name: `${stem}_Gehaeuse_Stueckliste.csv`, make: () => '\ufeff' + caseBomCsv(d.res.bom) })
   else if (format === 'stl') for (const p of pick) files.push({ name: `${stem}_${safeName(p.name)}.stl`, make: () => exportStl(p) })
-  else files.push({ name: `${stem}_${a.part ? safeName(pick[0].name) : 'Gehaeuse'}${ext}`, make: () => format === '3mf' ? export3mf(pick, name) : exportCaseStep(w, pick, name) })
+  else {
+    const own = `${stem}_${a.part ? safeName(pick[0].name) : 'Gehaeuse'}`
+    // 3MF: was nicht zusammen auf eine Druckplatte passt, kommt in eine weitere Datei
+    if (format === 'step') files.push({ name: own + ext, make: () => exportCaseStep(pick, name) })
+    else { const plates = export3mfPlates(pick, name); plates.forEach((p, i) => files.push({ name: `${own}${plates.length > 1 ? `_Platte${i + 1}` : ''}${ext}`, make: () => p })) }
+  }
   const where = a.path?.trim() ?? '', asFile = extname(where).toLowerCase() === ext
-  if (asFile && files.length > 1) throw new Error('Bei stl entsteht je Teil eine Datei: einen Ordner angeben oder mit part ein Teil wählen.')
+  if (asFile && files.length > 1 && format === 'stl') throw new Error('Bei stl entsteht je Teil eine Datei: einen Ordner angeben oder mit part ein Teil wählen.')
   if (!asFile && /^\.(3mf|stl|step|stp|csv)$/i.test(extname(where))) throw new Error(`Die Datei endet auf ${extname(where)}, format ist aber ${format}.`)
   const base = where || s.files.project || s.files.home(), dir = s.files.folder(asFile ? dirname(where) === '.' ? s.files.project || s.files.home() : dirname(where) : base)
   // alle Ziele prüfen, bevor die erste Datei geschrieben wird
-  const to = files.map(f => ({ ...f, path: s.files.target(asFile ? join(dir, where.split(/[\\/]/).pop()!) : join(dir, f.name), [ext], a.overwrite) }))
+  const to = files.map((f, i) => ({ ...f, path: s.files.target(asFile ? join(dir, files.length > 1 ? where.split(/[\\/]/).pop()!.replace(/(\.3mf)$/i, `_Platte${i + 1}$1`) : where.split(/[\\/]/).pop()!) : join(dir, f.name), [ext], a.overwrite) }))
   if (new Set(to.map(f => f.path.toLowerCase())).size < to.length) throw new Error('Zwei Teile ergäben denselben Dateinamen: mit part einzeln ausgeben.')
   const data = to.map(f => f.make())
   to.forEach((f, i) => s.files.write(f.path, data[i]))
   return {
     files: to.map(f => f.path), ...(info ? { info } : {}), ...(bad.length && !test ? { errors: bad } : {}),
-    ...(format === 'step' ? { note: 'STEP in Einbaulage, passt zum STEP der Platine. Rundungen sind ebene Facetten; zum Drucken 3mf nehmen.' } : format === 'csv' ? {} : { note: 'Teile liegen in Drucklage. Maße sind Startwerte für eine 0,4-mm-Düse: vor dem ganzen Gehäuse das Passstück (part "test") drucken und Einsatz und Stecker probieren.' }),
+    ...(format === 'step' ? { note: 'STEP in Einbaulage, passt zum STEP der Platine. Rundungen sind ebene Facetten; zum Drucken 3mf nehmen.' } : format === 'csv' ? {} : { note: (format === '3mf' && !test && files.length > 1 ? `Auf ${files.length} Druckplatten verteilt, je Platte eine Datei. ` : '') + 'Teile liegen in Drucklage. Maße sind Startwerte für eine 0,4-mm-Düse: vor dem ganzen Gehäuse das Passstück (part "test") drucken und Einsatz und Stecker probieren.' }),
     ...(d.s.addons.length ? { missing: missingAddons(d.s) } : {}), not_checked: protection(b, d)
   }
 }
