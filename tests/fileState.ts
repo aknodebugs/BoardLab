@@ -22,6 +22,10 @@ try {
   writeFileSync(file, 'meins'); await w.wrote(file, 'meins'); ok(await w.changed(file) === null, 'nach eigenem Speichern: ruhig')
   writeFileSync(file, 'deins'); utimesSync(file, new Date(), new Date(Date.now() + 9000)); ok(await w.changed(file) !== null, 'gleich lang, anderer Inhalt: erkannt')
   rmSync(file); ok(await w.changed(file) === null, 'gelöscht: Speichern legt sie wieder an')
+  // Strg+Z zurück in das Projekt vor dem Öffnen einer fremden Fassung derselben Datei
+  const x = join(dir, 'Vier.boardlab'); writeFileSync(x, 'meins'); const v = new FileStates(); v.set(x, await v.before(x), 'meins'); const mein = v.at(x)
+  writeFileSync(x, 'fremde Fassung'); const z = new FileStates(); z.set(x, await z.before(x), 'fremde Fassung'); v.offer(x, z.at(x)); v.commit(x); const fremd = v.at(x); ok(await v.changed(x) === null, 'fremde Fassung geöffnet: gilt als bekannt')
+  v.back(x, mein); ok(await v.changed(x) !== null, 'zurück im eigenen Stand: Die fremde Fassung steht noch in der Datei, also fragen'); v.back(x, fremd); ok(await v.changed(x) === null, 'wieder vor: keine Frage')
   // umgekehrt: Claude speichert eine Datei, die im Fenster offen ist
   const other = join(dir, 'Zwei.boardlab'); writeFileSync(lockFileOf(other), JSON.stringify({ host: hostname(), user: 'x', pid: process.ppid, since: Date.now() }))
   ok(/BoardLab-Fenster/.test((s.saveProject({ path: other }) as { also_open?: string }).also_open ?? '') && !(s.saveProject({ path: join(dir, 'Drei.boardlab') }) as { also_open?: string }).also_open, 'save_project nennt ein Fenster, das die Datei offen hat')

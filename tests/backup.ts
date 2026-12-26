@@ -39,6 +39,48 @@ console.log('Ablage: nichts überschreiben, nichts verlieren')
   } finally { await rm(dir, { recursive: true, force: true }) }
 }
 
+console.log('Zwei Fenster, ein Sicherungsordner')
+{
+  const { writeBackup, readBackup, shelve, shelf, dropShelf, openPlace, watchShelf } = await import('../src/main/backupStore')
+  const dir = await mkdtemp(join(tmpdir(), 'boardlab-plaetze-')), text = (n: string) => saveProject(emptyBoard(n)), names = async () => (await shelf(dir)).map(x => x.name).sort()
+  try {
+    // Sicherung einer früheren Version: gleiche Namen wie immer
+    writeFileSync(join(dir, 'stand.boardlab'), text('Alt')); writeFileSync(join(dir, 'stand.json'), JSON.stringify({ name: 'Alt', time: 5 }))
+    const a = await openPlace(dir), b = await openPlace(dir)
+    ok((await readBackup(dir, 'last', a.at))?.name === 'Alt' && await readBackup(dir, 'last', b.at) === null, 'Sicherung einer früheren Version: das erste Fenster bietet sie an, das zweite nicht noch einmal')
+    await writeBackup(dir, 'last', 'Alpha', 'A', a.at); await writeBackup(dir, 'last', 'Beta', 'B', b.at); await writeBackup(dir, 'parked', 'Geparkt', text('Geparkt'), b.at)
+    ok((await readBackup(dir, 'last', a.at))?.text === 'A' && (await readBackup(dir, 'last', b.at))?.text === 'B', 'keines überschreibt die Sicherung des anderen')
+    // beide weg, das zweite mit Ungespeichertem; das nächste Fenster nimmt den ersten Platz und findet auch das andere
+    await a.close(); await b.close(); const c = await openPlace(dir)
+    ok((await readBackup(dir, 'last', c.at))?.name === 'Alpha' && (await names()).join() === 'Beta,Geparkt', 'verwaiste Plätze stehen beim nächsten Start in der Ablage')
+    // abgestürzt: Der Prozess, der den Platz hielt, lebt nicht mehr
+    await c.close(); writeFileSync(join(dir, 'stand.lebt'), JSON.stringify({ pid: 999_999_99, id: 'x' })); const d = await openPlace(dir); ok(d.at === '' && (await readBackup(dir, 'last', d.at))?.name === 'Alpha', 'nach einem Absturz gehört der Platz dem nächsten')
+    const many = await Promise.all(Array.from({ length: 5 }, () => openPlace(dir))); ok(new Set([d, ...many].map(x => x.at)).size === 6, 'gleichzeitig gestartet: jedes bekommt einen eigenen Platz'); for (const x of many) await x.close()
+    // jemand hat den Platz übernommen (Rechner schlief): Es wird nichts überschrieben
+    writeFileSync(join(dir, 'stand.lebt'), JSON.stringify({ pid: process.pid, id: 'jemand' })); await d.check(); ok(d.at !== '', 'Platz inzwischen von einem anderen übernommen: ab jetzt ein neuer'); await writeBackup(dir, 'last', 'Gamma', 'G', d.at); ok((await readBackup(dir, 'last'))?.name === 'Alpha', 'der andere behält seine Sicherung'); await d.close()
+
+    let seen = 0; const stop = watchShelf(dir, () => { seen++ }, 100); await new Promise(r => setTimeout(r, 200)); await shelve(dir, 'Neu', text('Neu')); await new Promise(r => setTimeout(r, 500)); const n = seen; const x = (await shelf(dir)).find(x => x.name === 'Neu')!; await dropShelf(dir, x.id); await new Promise(r => setTimeout(r, 500))
+    ok(n > 0 && seen > n, 'ein anderes Fenster ändert die Ablage: Dieses erfährt es'); stop()
+  } catch (e) { ok(false, 'Plätze: ' + (e as Error).message) } finally { await rm(dir, { recursive: true, force: true }) }
+}
+
+console.log('Ablage: Weggefallenes nennen, Unlesbares zeigen')
+{
+  const { shelve, shelf } = await import('../src/main/backupStore')
+  const dir = await mkdtemp(join(tmpdir(), 'boardlab-ablage2-')), text = saveProject(emptyBoard('Heil'))
+  try {
+    const gone: unknown[] = []; for (let i = 0; i < 6; i++) { gone.push(await shelve(dir, 'C' + i, text, true)); await new Promise(r => setTimeout(r, 3)) }
+    ok(JSON.stringify(gone) === '[[],[],[],[],[],["C0"]]', 'fällt wegen der Grenze ein Projekt weg, wird es genannt')
+    ok(JSON.stringify(await shelve(dir, 'Vom Nutzer', text)) === '[]', 'eigene Projekte verdrängen nichts')
+    writeFileSync(join(dir, 'ablage-kaputt01.boardlab'), '{"boardlab":1,"board":{"na'); writeFileSync(join(dir, 'ablage-kaputt01.json'), '{'); writeFileSync(join(dir, 'ablage-kaputt02.boardlab'), ''); writeFileSync(join(dir, 'ablage-kaputt02.json'), JSON.stringify({ name: 'War mal da', time: 3 })); writeFileSync(join(dir, 'ablage-ohneinfo.boardlab'), text)
+    const l = await shelf(dir), at = (id: string) => l.find(x => x.id === id) as { name: string; bad?: boolean } | undefined
+    ok(at('kaputt01')?.bad === true && at('kaputt01')?.name === '', 'beschädigte Datei: nicht lesbar, ohne erfundenen Namen')
+    ok(at('kaputt02')?.bad === true && at('kaputt02')?.name === 'War mal da', 'leere Datei: nicht lesbar, mit dem bekannten Namen')
+    ok(at('ohneinfo')?.name === 'Heil' && !at('ohneinfo')?.bad, 'nur die Angaben fehlen: Der Name kommt aus dem Projekt')
+    ok(l.filter(x => !(x as { bad?: boolean }).bad).length === 7, 'die übrigen sind lesbar')
+  } catch (e) { ok(false, 'Ablage: ' + (e as Error).message) } finally { await rm(dir, { recursive: true, force: true }) }
+}
+
 console.log('Tutorial: eigener Platz für das geparkte Projekt')
 {
   const { writeBackup, readBackup, clearBackup, slotOf } = await import('../src/main/backupStore')

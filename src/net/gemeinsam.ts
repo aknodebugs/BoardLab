@@ -10,12 +10,12 @@ export const JOINT_VERSION = 2
 /** Was im Fenster offen ist. open = dort liegt schon etwas des Nutzers (nicht: der gezeigte Stand genau dieser Sitzung) */
 export interface DeskLook { open: boolean; /** lädt gerade eine Datei */ busy: boolean; name: string; /** Kennung des offenen Projekts, '' = keins */ doc: string; /** kein Projekt offen, obwohl `open` gilt (Dialog, Sicherung) */ empty?: boolean; /** nicht wiederhergestellte Arbeit auf der Startseite */ kept?: string }
 /** Stand im Fenster; text fehlt, wenn sich seit Version `have` nichts geändert hat. saved = steht so in file, clean = seit dem Öffnen nicht geändert */
-export interface DeskState { version: number; doc: string; name: string; parts: number; file: string; saved: boolean; clean: boolean; text?: string }
+export interface DeskState { version: number; doc: string; name: string; parts: number; file: string; saved: boolean; clean: boolean; /** so sah file aus, als das Fenster sie zuletzt gelesen oder geschrieben hat */ stamp?: FileStamp; text?: string }
 /** Neuer Stand von Claude. first = beim Dazukommen (das Fenster ist leer), file = Projektdatei, nur bei first und fresh (ein anderes Projekt) */
 export interface DeskPut { text: string; tool: string; fresh: boolean; base?: number; first?: boolean; file?: string; /** Datei, aus der ein anderes Projekt geöffnet wurde (auch KiCad …): Neben ihr liegen seine 3D-Modelle */ source?: string; /** so sah `file` aus, als der Server sie gelesen oder geschrieben hat */ stamp?: FileStamp; saved?: boolean; clean?: boolean }
 /** Stand einer Datei: Ändert sie danach jemand anderes, fällt es vor dem Überschreiben auf */
 export interface FileStamp { mtime: number; size: number; hash: string }
-export type DeskDone = { version: number; doc: string; name: string; parts: number; file: string; /** am ersetzten Projekt wurde inzwischen weitergearbeitet */ replaced?: true; by?: 'gespraech' } | { conflict: true; /** Version, die jetzt gilt */ version?: number; /** ein anderes Gespräch war es, nicht der Nutzer */ by?: 'gespraech' } | { other: string }
+export type DeskDone = { version: number; doc: string; name: string; parts: number; file: string; /** am ersetzten Projekt wurde inzwischen weitergearbeitet */ replaced?: true; by?: 'gespraech' } | { conflict: true; /** Version, die jetzt gilt */ version?: number; /** ein anderes Gespräch war es, nicht der Nutzer */ by?: 'gespraech' } | /** nichts ersetzt: Das offene Projekt ließ sich nicht beiseitelegen */ { blocked: string } | { other: string }
 export interface DeskPick { refs: string[]; nets: string[] }
 /** Das Fenster, wie die Leitung es braucht (Hauptprozess: src/main/liveView.ts; nachgebildet in tests/gemeinsam.ts). id = Sitzung */
 export interface LiveDesk {
@@ -37,10 +37,10 @@ export type JoinState = 'ja' | 'nein' | /** noch keine Antwort */ 'offen' | /** 
 export interface JoinAnswer { state: JoinState; /** im Fenster ist nichts offen */ free: boolean; name: string; /** die Zustimmung bestand schon */ was?: true }
 export type Asked = { op: 'join'; soft: boolean; tool: string; wait: number } | { op: 'get'; have: number } | ({ op: 'put' } & DeskPut) | { op: 'pick' } | { op: 'save'; path: string } | { op: 'show' } | /** Der Server arbeitet hier nicht mehr mit oder fragt nicht mehr */ { op: 'leave' }
 /**
- * Warum es nicht weitergeht: nein = der Nutzer hat beendet, neu = Oberfläche neu geladen, anderes/gespraech = der Nutzer bzw. ein
+ * Warum es nicht weitergeht: nein = der Nutzer hat beendet, neu = Oberfläche neu geladen, absturz = sie ist abgestürzt, anderes/gespraech = der Nutzer bzw. ein
  * anderes Gespräch hat ein anderes Projekt geöffnet, zu = dort ist keins mehr offen. Dessen Name geht nicht hinaus: Er ist nicht freigegeben.
  */
-export type Refused = { refused: 'nein' | 'neu' | 'anderes' | 'gespraech' | 'zu' }
+export type Refused = { refused: 'nein' | 'neu' | 'absturz' | 'anderes' | 'gespraech' | 'zu' }
 /** Was alle Sitzungen eines Fensters gemeinsam wissen: von wem der offene Stand zuletzt kam */
 export interface DeskLog { put?: { id: number; doc: string; version: number }; swaps: Map<string, number> }
 
@@ -62,7 +62,7 @@ export class Seat {
   /** Zustimmung oder Frage gilt nicht mehr: Oberfläche neu geladen, oder der Server hat sich zurückgezogen */
   clear(why: Refused['refused'] = 'neu') { if (this.consent === 'nein') return; this.doc = this.askedDoc = ''; this.why = why; if (this.consent) this.set('') }
   /** Niemand wartet mehr auf die Antwort */
-  unask() { if (this.consent === 'frage') this.set('') }
+  unask() { if (this.consent === 'frage') { this.why = 'neu'; this.set('') } }
   end() { this.gone = true; for (const w of [...this.waiters]) w() }
   /** Antwort des Nutzers aus der Leiste. „Erlauben" gilt nur für das Projekt, das in der Frage stand */
   async decide(on: 'ja' | 'nein') {
@@ -87,6 +87,7 @@ export class Seat {
       if (this.consent !== 'frage' || this.askedDoc !== now.doc || this.tool !== a.tool) this.ask(a.tool, now)
       await new Promise<void>(done => { const end = () => { if (this.consent === 'frage' && !this.gone && Date.now() < until) return; clearTimeout(t); this.waiters.delete(end); done() }, t = setTimeout(end, Math.max(0, until - Date.now()) + 5); this.waiters.add(end) })
       const c = this.consent as Consent
+      if (!c && this.why === 'absturz') throw new Error('Die Oberfläche von BoardLab ist abgestürzt.')
       if (c === 'nein') return { state: 'nein', free: false, name: '' }
       if (c !== 'ja') return { state: 'offen', free: false, name: '' }
     }
@@ -114,6 +115,7 @@ export class Seat {
     if (a.op === 'put') {
       const { op: _, ...p } = a, doc = this.doc, r = await this.desk.put(this.id, doc, p)
       if ('other' in r) return this.left()
+      if ('blocked' in r) return r
       if ('conflict' in r) return this.others(doc, r.version) ? { ...r, by: 'gespraech' } : r
       const by = r.replaced && this.log.put && this.log.put.id !== this.id && this.log.put.doc === doc && this.log.put.version === r.version - 1 ? { by: 'gespraech' as const } : {}
       if (r.doc !== doc) { this.log.swaps.set(r.doc, this.id); for (const k of this.log.swaps.keys()) if (this.log.swaps.size > 50) this.log.swaps.delete(k); else break }

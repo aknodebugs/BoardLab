@@ -37,6 +37,9 @@ class Window {
   frozen = false; loading = false
   /** nicht wiederhergestellte Sicherung auf der Startseite */
   kept = ''
+  /** Oberfläche abgestürzt: warum niemand antwortet; noShelf: das offene Projekt lässt sich nicht beiseitelegen */
+  down = ''; noShelf = ''
+  crash() { this.load0++; this.board = this.clean = null; this.file = ''; this.past = []; this.given = givenBoards(); this.down = 'Die Oberfläche von BoardLab ist abgestürzt. Der Nutzer kann dort „Oberfläche neu starten" wählen.'; this.rx.reloaded('absturz') }
   /** Vergleichsstand der Dateien wie im Hauptprozess */
   states = new FileStates(); private load0 = 0
   /** gezeigter Zwischenstand; seen = alle bisher */
@@ -56,13 +59,13 @@ class Window {
   undo() { this.board = this.past.pop()!; this.version++ }
   get meta() { return this.rx.list()[0] }
   answer(on: 'ja' | 'nein') { return this.rx.send(this.meta.id, { t: 'join', on }) }
-  private async hang() { while (this.frozen) await wait(50) }
+  private async hang() { if (this.down) throw new Error(this.down); while (this.frozen) await wait(50) }
   desk: LiveDesk = {
     look: async () => { await this.hang(); return { open: !!this.board || !!this.kept, empty: !this.board, busy: this.loading, name: this.board?.name ?? '', doc: this.key, ...(this.board ? {} : { kept: this.kept }) } },
     get: async (_id, have) => {
       await this.hang(); const b = this.board; if (!b) return null
       const text = have === this.version || this.given.same(have, b) ? undefined : saveProject(b); this.given.give(this.version, b)
-      return { version: this.version, doc: this.key, name: b.name, parts: b.footprints.length, file: this.file, saved: b === this.clean && !!this.file, clean: b === this.clean, ...(text !== undefined ? { text } : {}) }
+      return { version: this.version, doc: this.key, name: b.name, parts: b.footprints.length, file: this.file, ...(this.file && this.states.at(this.file) ? { stamp: this.states.at(this.file)! } : {}), saved: b === this.clean && !!this.file, clean: b === this.clean, ...(text !== undefined ? { text } : {}) }
     },
     put: async (_id, doc, p) => {
       await this.hang(); const d = this.during; this.during = null; d?.(); if (doc !== this.key) return { other: this.board?.name ?? '' }
@@ -70,6 +73,7 @@ class Window {
       if (this.board && this.given.stale(p.base, this.version, this.board)) { if (!swap) return { conflict: true, version: this.version }; replaced = true }
       this.peek = null; if (p.source) this.sources.push(p.source)
       if (p.file && !p.first && !p.fresh) this.stray.push(p.file)
+      if (this.board && swap && this.noShelf) return { blocked: this.noShelf }
       if (this.board) this.past.push(this.board)
       if (p.file) { this.states.offer(p.file, p.stamp ?? null); this.states.commit(p.file) }
       if (swap) { this.doc++; this.file = p.file ?? ''; this.clean = p.clean || p.saved ? next : null }
@@ -408,6 +412,53 @@ try {
     }
     ok(appStart({ env: { BOARDLAB_APP: 'aus' }, execPath: exe, script }) === '' && appStart({ env: { BOARDLAB_HOME: root }, execPath: exe, script }) === '' && appStart({ env: { BOARDLAB_LIVE_FILE: file }, execPath: exe, script }) === '', 'in Tests nie von selbst')
   }
+  /** je Fund ein eigener Versuch: Einer, der abbricht, verdeckt die anderen nicht */
+  const fall = async (name: string, f: () => Promise<void>) => { console.log(name); try { await f() } catch (e) { ok(false, `${name}: ${(e as Error).message.slice(0, 200)}`) } }
+  await fall('Zwischenstand eines gespeicherten Projekts', async () => {
+    const file = join(root, 'n2', 'live.json'), w = await Window.open(file), X = join(work, 'Erstes.boardlab'); let c = await new Claude(file).hello()
+    const on = (x: string) => /von einem anderen Programm geändert/.test(x), read = (f: string) => width(loadProject(readFileSync(f, 'utf8')))
+    await c.tool('new_project', { name: 'Erstes', width: 20, height: 20 }); await c.tool('schematic_add_part', { symbol: 'Device:R', ref: 'R1', value: '1k' }); await c.tool('save_project', { path: X }); await c.tool('snapshot', { action: 'save', name: 'alt' })
+    await c.tool('set_board_size', { width: 22, height: 20 }); await c.tool('save_project')
+    await c.tool('new_project', { name: 'Zweites', width: 30, height: 20 }); await c.tool('snapshot', { action: 'restore', name: 'alt' }); await c.tool('set_board_size', { width: 25, height: 20 })
+    let r = await c.tool('save_project'); ok(!r.error && read(X) === 25, 'zurückgeholt und gespeichert: Niemand hat die Datei geändert, also keine Meldung')
+    await c.tool('snapshot', { action: 'save', name: 'neuer' }); await c.tool('new_project', { name: 'Drittes', width: 30, height: 20 }); await c.kill(); c = await new Claude(file, c.id).hello()
+    await c.tool('snapshot', { action: 'restore', name: 'neuer' }); await c.tool('set_board_size', { width: 26, height: 20 }); r = await c.tool('save_project'); ok(!r.error && read(X) === 26, 'auch nach einem Neustart des Servers')
+    // der Nutzer speichert selbst im Fenster, das ist auch keine fremde Änderung
+    w.edit({ ...w.board!, bbox: { ...w.board!.bbox } }); await w.desk.save(0, w.key, ''); await c.tool('project_summary'); await c.tool('snapshot', { action: 'save', name: 'nutzer' }); await c.tool('new_project', { name: 'Viertes', width: 30, height: 20 }); await c.tool('snapshot', { action: 'restore', name: 'nutzer' }); await c.tool('set_board_size', { width: 27, height: 20 })
+    r = await c.tool('save_project'); ok(!r.error && read(X) === 27, 'auch wenn der Nutzer zuletzt mit Strg+S gespeichert hat')
+    // jetzt schreibt wirklich jemand anderes
+    await c.tool('snapshot', { action: 'save', name: 'vor fremd' }); await c.tool('new_project', { name: 'Fünftes', width: 30, height: 20 }); writeFileSync(X, saveProject(mine('Fremd', 99)))
+    await c.tool('snapshot', { action: 'restore', name: 'vor fremd' }); await c.tool('set_board_size', { width: 28, height: 20 }); r = await c.tool('save_project'); ok(r.error && on(r.all) && read(X) === 99, 'fremde Änderung dazwischen: wird weiter erkannt')
+    await c.tool('open_project', { path: X }); await c.tool('set_board_size', { width: 98, height: 40 }); r = await c.tool('save_project'); ok(!r.error && read(X) === 98, 'die fremde Fassung selbst lässt sich weiterbearbeiten')
+    writeFileSync(X, saveProject(mine('Fremd', 97))); await c.tool('open_project', { path: X }); await c.tool('snapshot', { action: 'restore', name: 'vor fremd' }); await c.tool('set_board_size', { width: 29, height: 20 }); r = await c.tool('save_project'); ok(r.error && on(r.all) && read(X) === 97, 'fremde Fassung geöffnet, dann der ältere Zwischenstand: überschreibt sie nicht ohne Frage')
+    ok(!w.stray.length, 'eine Datei gehört nur zu einem Projektwechsel'); await c.end(); w.close()
+  })
+  await fall('Zwei Server mit gleicher Kennung', async () => {
+    const file = join(root, 'sid', 'live.json'), w = await Window.open(file), a = await new Claude(file).hello(); w.load(mine('Meins'))
+    const p = a.tool('set_board_size', { width: 51, height: 40 }); await a.tool('project_summary').catch(() => undefined); await p; const q = a.tool('open_boardlab'); await until(() => w.rx.list().some(m => m.joint === 'frage')); w.rx.send(w.rx.list().find(m => m.joint === 'frage')!.id, { t: 'join', on: 'ja' }); await q
+    let r = await a.tool('set_board_size', { width: 52, height: 40 }); ok(!r.error && width(w.board) === 52, 'der erste arbeitet mit Zustimmung')
+    const b = await new Claude(file, a.id).hello(); r = await b.tool('set_board_size', { width: 77, height: 40 }); ok(width(w.board) === 52, 'der zweite ändert nichts am Projekt des Nutzers'); ok(w.rx.list().length === 2 && w.rx.list().filter(m => m.joint === 'ja').length === 1, 'er steht für sich, ohne Zustimmung')
+    r = await a.tool('set_board_size', { width: 53, height: 40 }); ok(!r.error && width(w.board) === 53, 'der erste arbeitet ungestört weiter')
+    await b.end(); await a.kill(); await until(() => w.rx.list()[0]?.away > 0); const d = await new Claude(file, a.id).hello(); r = await d.tool('set_board_size', { width: 54, height: 40 }); ok(!r.error && width(w.board) === 54 && w.rx.list().length === 1, 'ist der erste weg, geht seine Sitzung mit dem nächsten Server weiter'); await d.end(); w.close()
+  })
+  await fall('Oberfläche abgestürzt', async () => {
+    const file = join(root, 'n4', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello()
+    await c.tool('new_project', { name: 'Absturz', width: 40, height: 40 }); await c.tool('schematic_add_part', { symbol: 'Device:R', ref: 'R1', value: '1k' })
+    w.crash(); let t = Date.now(), r = await c.tool('set_board_size', { width: 41, height: 40 }); ok(r.error && /abgestürzt/.test(r.all) && /Oberfläche neu starten/.test(r.all) && Date.now() - t < 3000, `Claude erfährt es sofort (${Date.now() - t} ms)`)
+    t = Date.now(); r = await c.tool('set_board_size', { width: 42, height: 40 }); ok(!r.error && r.json.width === 42 && Date.now() - t < 3000, 'danach arbeitet er mit dem letzten Stand als eigener Kopie weiter')
+    w.down = ''; const q = c.tool('open_boardlab'); r = await q; ok(!r.error && width(w.board) === 42, 'Oberfläche neu gestartet: open_boardlab bringt den Stand wieder hinein'); await c.end(); w.close()
+  })
+  await fall('Beiseitelegen geht nicht', async () => {
+    const file = join(root, 'n6', 'live.json'), w = await Window.open(file), c = await new Claude(file).hello()
+    await c.tool('new_project', { name: 'Voll', width: 50, height: 40 }); await c.tool('schematic_add_part', { symbol: 'Device:R', ref: 'R1', value: '1k' }); w.noShelf = 'Das offene Projekt ließ sich nicht beiseitelegen.'
+    let r = await c.tool('new_project', { name: 'Neu', width: 30, height: 30 }); ok(r.error && /nicht beiseitelegen/.test(r.all) && w.board?.name === 'Voll', 'Claude ersetzt das Projekt nicht und erfährt den Grund')
+    r = await c.tool('set_board_size', { width: 51, height: 40 }); ok(!r.error && width(w.board) === 51 && w.board!.name === 'Voll', 'am offenen Projekt geht es weiter'); r = await c.tool('snapshot', { action: 'list' }); ok(/Ergebnis new_project/.test(r.all), 'das Ergebnis liegt als Zwischenstand')
+    w.noShelf = ''; r = await c.tool('new_project', { name: 'Neu', width: 30, height: 30 }); ok(!r.error && w.board?.name === 'Neu', 'sobald es geht, geht es'); await c.end(); w.close()
+  })
+  await fall('Nur ein Umriss', async () => {
+    const file = join(root, 'b6', 'live.json'), w = await Window.open(file), X = join(work, 'NurUmriss.boardlab'), c = await new Claude(file).hello(); writeFileSync(X, saveProject(mine('NurUmriss', 50))); w.load(mine('NurUmriss', 50), X); w.edit({ ...mine('NurUmriss geändert', 61) })
+    const q = c.tool('open_boardlab'); await until(() => w.meta?.joint === 'frage'); w.answer('ja'); await q; const r = await c.tool('open_project', { path: X }); ok(!r.error && /NurUmriss geändert.*nicht gespeichert/.test(r.json.previous_project ?? ''), 'Claude erfährt, dass Ungespeichertes des Nutzers ersetzt wurde, auch ohne Bauteile'); await c.end(); w.close()
+  })
 } catch (e) { ok(false, (e as Error).stack ?? String(e)) }
 rmSync(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 console.log(failed ? `\n${failed} Fehler` : '\nGemeinsam: alles in Ordnung')

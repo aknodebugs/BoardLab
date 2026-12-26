@@ -2,7 +2,7 @@
 // Ohne Fenster, ohne Zustimmung und mit einem älteren Fenster bleibt es bei der eigenen Kopie. Grundsätze: Nie ohne Zustimmung etwas an
 // einem Projekt des Nutzers ändern, nie Arbeit verlieren, und Claude erfährt jeden Wechsel zwischen Fenster und eigener Kopie.
 import { resolve } from 'node:path'
-import { NotTaken, together, type TogetherSet, type TogetherState } from '../assistant/together'
+import { Blocked, blockedText, NotTaken, together, type TogetherSet, type TogetherState } from '../assistant/together'
 import { loadProject, saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import type { Asked, DeskDone, DeskPick, DeskPut, DeskState, JoinAnswer, Refused } from '../net/gemeinsam'
@@ -25,6 +25,7 @@ export type DeskCall = (op: Asked['op'], a: object, ms?: number) => Promise<unkn
 export class Away extends Error { constructor(readonly kind: 'gone' | 'slow' | 'fail' | 'big' | 'stop' | Refused['refused'], message: string) { super(message); this.name = 'Away' } }
 const OVER: Record<Refused['refused'], string> = {
   nein: 'Der Nutzer hat die gemeinsame Arbeit im Fenster beendet.', neu: 'Das BoardLab-Fenster hat neu geladen oder die gemeinsame Arbeit beendet; das Projekt ist dort nicht mehr freigegeben.',
+  absturz: 'Die Oberfläche von BoardLab ist abgestürzt. Der Nutzer sieht dort eine Meldung und kann „Oberfläche neu starten" wählen; was zuletzt gesichert wurde, bietet die Startseite danach an.',
   anderes: 'Der Nutzer hat im BoardLab-Fenster ein anderes Projekt geöffnet.', gespraech: 'Ein anderes Gespräch mit Claude hat im BoardLab-Fenster ein anderes Projekt geöffnet.', zu: 'Im BoardLab-Fenster ist das Projekt nicht mehr offen.'
 }
 const CUT = 'open_boardlab versucht es noch einmal.'
@@ -175,6 +176,7 @@ export class Mitarbeit {
     if (tool === 'project_summary' && out && typeof out === 'object') return { ...out, window: 'im BoardLab-Fenster des Nutzers offen', ...await this.picked() }
     if (!changes || !this.s.board || this.s.board === before.board) return out
     try { const r = await this.core.push(tool, before.board, before.docs, out); this.refused = 0; return r } catch (e) {
+      if (e instanceof Blocked) { const kept = this.s.takeBack(tool, before); this.core.begin(true); throw new NotTaken(blockedText(e.message, tool, kept)) }
       if (!(e instanceof Away)) throw e
       if (e.kind === 'stop' || (e.kind === 'slow' || e.kind === 'fail') && ++this.refused < 2) {
         // Ob es noch ankommt, ist offen: Das Ergebnis bleibt als Zwischenstand, der nächste Aufruf holt, was im Fenster gilt

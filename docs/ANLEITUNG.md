@@ -574,7 +574,9 @@ Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**
 2. **Wiederherstellen** öffnet Schaltplan und Platine so, wie sie zuletzt waren.
 3. Mit **Strg+S** als `.boardlab` speichern. Der Punkt verschwindet, die Sicherung wird gelöscht.
 
-- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt Claude ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst.
+- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt Claude ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst. Von Projekten, an denen nur Claude gearbeitet hat, bleiben die fünf jüngsten; fällt eines weg, sagt BoardLab es. Lässt sich ein nicht gespeichertes Projekt nicht beiseitelegen, ersetzt Claude es nicht.
+- Du kannst BoardLab mehrfach öffnen: Jedes Fenster hat seine **eigene** Sicherung. Schließt oder stürzt eines ab, findet der nächste Start seinen Stand.
+- Stürzt die Oberfläche ab, fragt BoardLab: **Oberfläche neu starten** lädt das Fenster neu, danach steht die Sicherung auf dem Startbildschirm. Von selbst startet nichts neu.
 - Die Sicherung ersetzt das Speichern nicht – sie fängt nur den Unfall ab. Rückgängig-Schritte stehen nach dem Wiederherstellen nicht mehr zur Verfügung.
 - In der installierten Anwendung liegt sie im Benutzerordner von BoardLab (Ordner `sicherung`), im Browser im Speicher der Seite.
 
