@@ -8,7 +8,8 @@
 // ist der volle Netzstrom je Via nur der ungünstigste Fall (Abschätzung, „viaRisk"); als zu schwach (weakVias) gilt ein
 // Via dann erst, wenn selbst sein Verbund (Vias desselben Netzes in VIA_GROUP mm Abstand, höchstens VIA_REACH mm um eine
 // Stelle) zusammen den Netzstrom nicht trägt – das einzelne Via als Lagenwechsel einer Bahn, nicht das Via-Feld unter einer
-// Fläche.
+// Fläche. Zuerst wird aber die Aufteilung im Widerstandsnetz des Kupfers gerechnet (viaShare.ts); der Verbund nach Abstand gilt nur,
+// wo Speisung und Last nicht zu erkennen sind.
 import type { Board, Vec2 } from '../model'
 import { ipc2152Rise, ipc2221Current, ipc2221Limits, ipc2221Width } from '../checks'
 import type { Basis } from '../calc/basis'
@@ -17,6 +18,7 @@ import { neckSegments } from '../drc'
 import { pointInPoly } from '../geom'
 import { trackLen } from '../edit/lengths'
 import { barrelCopper, foil as thick } from './barrel'
+import { viaShare } from './viaShare'
 
 /** Reserve, unter der ein Stück als „knapp" gilt (trägt weniger als 1,25 × Netzstrom). */
 export const TIGHT = 1.25
@@ -24,8 +26,6 @@ export const TIGHT = 1.25
 export { JLC_HOLE_PLATING as VIA_PLATING } from '../rules'
 /** Abstand in mm, bis zu dem Vias eines Netzes als ein Verbund (Via-Feld) gelten */
 export const VIA_GROUP = 2.5
-/** Via unmittelbar vor einem Buchsenpad: höchstens so weit von der Padmitte (mm) */
-const USB_NEAR = 1.6
 /**
  * So weit um eine Stelle zählen Vias eines Verbunds zusammen, in mm (Richtwert). Zwischen zwei Lagen wechselt der Strom nicht
  * gleichmäßig über das ganze Feld: Mit dem Flächenwiderstand Rs beider Lagen und Vias vom Widerstand R im Abstand p klingt er
@@ -57,6 +57,10 @@ export interface NetLoad {
   necks?: number[]
   /** Stromverteilung für dieses Netz gerechnet: Via-Bewertung aus dem tatsächlichen Strom je Via */
   viaSolved: boolean
+  /** Strom je Via aus dem Widerstandsnetz (viaShare.ts, ungünstigster Fall), nicht aus „Strom & Wärme" */
+  viaNet?: boolean
+  /** Strom je Via (Index in board.vias) dazu */
+  viaAmps?: Map<number, number>
   /** mit Stromverteilung: höchster Strom durch ein Via (A), welches (Index in board.vias) und was es trägt (A) */
   viaMax?: { i: number; amps: number; cap: number }
   at?: Vec2
@@ -155,6 +159,11 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   const caps = board.vias.map(v => viaCurrent(v.drill, dT, plating))
   // Verbund je Via (nur ohne Stromverteilung gebraucht): Vias desselben Netzes, über Abstände ≤ VIA_GROUP verkettet
   let group: Int32Array | undefined
+  // Reicht ein einzelnes Via nicht für den ganzen Netzstrom, wird die Aufteilung im Widerstandsnetz gerechnet
+  const share = new Map<number, Map<number, number>>()
+  for (const n of out.values()) if (!n.viaSolved && !flows?.pending?.has(n.net) && board.vias.some((v, i) => v.net === n.net && caps[i] < n.current - 1e-9)) {
+    const r = viaShare(board, n.net, n.current, cur, plating); if (r) { share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
+  }
   const groupCap = new Map<number, number>()
   board.vias.forEach((v, i) => {
     const n = out.get(v.net); if (!n) return
@@ -162,12 +171,12 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     if (n.area && !n.viaSolved) { if (cap < n.current - 1e-9) n.open!.vias.push(i); return }
     n.viaCap = Math.min(n.viaCap, cap)
     if (n.viaSolved) {
-      const a = flows!.amps.get(i) ?? 0
+      const a = (n.viaNet ? share.get(v.net)! : flows!.amps).get(i) ?? 0
       if (!n.viaMax || a > n.viaMax.amps) n.viaMax = { i, amps: a, cap }
       if (a > cap + 1e-9) n.weakVias.push(i)
       return
     }
-    if (cap >= n.current - 1e-9 || surgeOnly(board, v)) return
+    if (cap >= n.current - 1e-9) return
     n.viaRisk.push(i)
     if (!group) group = viaGroups(board)
     const g = group[i]
@@ -193,6 +202,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
       inputs: [{ name: 'Strom', value: `${de(n.current)} A`, trust: 'eingabe', source: n.from === 'net' ? 'für dieses Netz angegeben' : 'aus der Netzklasse', net: n.name }],
       limits: [
         ...(n.area && !n.flow ? [`Leistungsfläche: ${n.open!.tracks.length} Bahnen und ${n.open!.vias.length} Vias außerhalb der Fläche sind nicht bewertet`] : []),
+        ...(n.viaNet ? ['Strom je Via aus dem Widerstandsnetz, ungünstigste Speisung und Last; Flächen angenähert (geschätzt)'] : []),
         // Breite Bahnen: Die Kurven der IPC-2221 setzen Kupfer auf der Gegenseite voraus (coupled.ts, trackHeat)
         ...(n.level !== 'weak' && r > 1.5 * dT ? [`Schmalste Bahn ${de(t.w)} mm: Liegt keine Kupferfläche darunter, wird sie nach den Messungen der IPC-2152 rund ${r.toFixed(0)} K warm – „Strom & Wärme" rechnen`] : []),
         ...(t ? ipc2221Limits(n.current, t.w, thick(board, t.layer), dT) : []),
@@ -203,16 +213,6 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   const rank = { weak: 0, tight: 1, ok: 2 }
   return [...out.values()].sort((a, b) => rank[a.level] - rank[b.level] || b.current - a.current || a.net - b.net)
 }
-
-/** Via, hinter dem auf einer Lage nur das Pad eines Überspannungsschutzes hängt: Es führt keinen Betriebsstrom, nur kurze Entladungen */
-function surgeOnly(board: Board, v: Board['vias'][number]): boolean {
-  const near = (p: Vec2) => Math.hypot(p.x - v.at.x, p.y - v.at.y) <= v.d / 2
-  return board.copperLayers.some(l => {
-    const t = board.tracks.filter(t => t.net === v.net && t.layer === l && (near(t.a) || near(t.b))); if (!t.length) return false
-    return t.every(t => { const e = near(t.a) ? t.b : t.a; return board.footprints.some(f => SURGE.test(`${f.value} ${f.lib}`) && f.pads.some(p => p.net === v.net && Math.hypot(p.at.x - e.x, p.at.y - e.y) < 0.1)) }) && !board.zones.some(z => z.net === v.net && z.layer === l && z.polys.some(q => pointInPoly(v.at.x, v.at.y, q)))
-  })
-}
-const SURGE = /TVS|ESD|SMAJ|SMBJ|USBLC|SRV05|PRTR/i
 
 /** Verbund-Nummer je Via: Vias desselben Netzes, deren Mitten über Ketten von höchstens VIA_GROUP mm verbunden sind. */
 export function viaGroups(board: Board): Int32Array {
@@ -230,11 +230,6 @@ export function viaGroups(board: Board): Int32Array {
       if (Math.hypot(board.vias[k].at.x - v.at.x, board.vias[k].at.y - v.at.y) <= VIA_GROUP) { const a = find(i), b = find(k); if (a !== b) par[a] = b }
     }
   })
-  // USB-C: VBUS liegt doppelt in der Buchse, im Stecker sind die Kontakte verbunden. Vias unmittelbar vor diesen Pads teilen sich den Strom
-  for (const f of board.footprints) if (/USB/i.test(f.lib)) {
-    const at = new Map<number, number>()
-    board.vias.forEach((v, i) => { if (!f.pads.some(p => p.type === 'smd' && p.net > 0 && p.net === v.net && Math.hypot(p.at.x - v.at.x, p.at.y - v.at.y) <= USB_NEAR)) return; const k = at.get(v.net); if (k === undefined) at.set(v.net, i); else { const a = find(i), b = find(k); if (a !== b) par[a] = b } })
-  }
   for (let i = 0; i < n; i++) par[i] = find(i)
   return par
 }

@@ -4,6 +4,7 @@
 import type { Board, Track, Vec2, Via } from '../../model'
 import { distToSegment, padOutline, pointInPoly } from '../../geom'
 import { rulesOf } from '../../rules'
+import { Clearance } from './clear'
 import { shellAreas } from '../shell'
 
 /** Ab dieser Sollbreite (mm) kommt die Bahn nicht mehr neben dem Paar aus der Pad-Reihe heraus (Richtwert) */
@@ -20,8 +21,11 @@ export function usbFeed(board: Board, nets: number[], width: (net: number) => nu
     const c = at(row.map(p => p.at)), m = at(s.poly), flat = Math.abs(c.x - m.x) < Math.abs(c.y - m.y), out = flat ? { x: 0, y: Math.sign(c.y - m.y) } : { x: Math.sign(c.x - m.x), y: 0 }
     const own: typeof row = []; for (const p of row) if (p.net === n && !own.some(q => Math.hypot(q.at.x - p.at.x, q.at.y - p.at.y) < 0.3)) own.push(p)
     if (own.length !== 2) continue
+    // beim Neuverlegen einzelner Netze liegt schon fremdes Kupfer da; ist VBUS an der Buchse noch angeschlossen, bleibt es dabei
+    if (board.tracks.some(t => t.net === n && own.some(p => [t.a, t.b].some(e => Math.hypot(e.x - p.at.x, e.y - p.at.y) < 1)))) continue
+    const cl = board.tracks.length ? new Clearance(board) : null
     const foreign = board.footprints.flatMap(g => g.pads.filter(p => p.net !== n && Math.hypot(p.at.x - c.x, p.at.y - c.y) < 12).map(p => ({ p, o: padOutline(p) })))
-    const clear = (a: Vec2, b: Vec2, half: number, layer: string) => foreign.every(({ p, o }) => (p.type === 'smd' && !p.layers.includes(layer)) || (!pointInPoly(a.x, a.y, o) && !pointInPoly(b.x, b.y, o) && Math.min(...o.map(q => distToSegment(q, a, b)), ...o.map((q, i) => Math.min(distToSegment(a, q, o[(i + 1) % o.length]), distToSegment(b, q, o[(i + 1) % o.length])))) >= half + gap - 1e-6))
+    const clear = (a: Vec2, b: Vec2, half: number, layer: string) => (!cl || cl.free(layer, a, b, 2 * half, n)) && foreign.every(({ p, o }) => (p.type === 'smd' && !p.layers.includes(layer)) || (!pointInPoly(a.x, a.y, o) && !pointInPoly(b.x, b.y, o) && Math.min(...o.map(q => distToSegment(q, a, b)), ...o.map((q, i) => Math.min(distToSegment(a, q, o[(i + 1) % o.length]), distToSegment(b, q, o[(i + 1) % o.length])))) >= half + gap - 1e-6))
     for (const v of [...VIAS.filter(v => v.d > least.d), least]) {
     // so weit vor dem Pad, dass das Via frei vom Pad bleibt und beide auf einer Linie liegen
     const reach = Math.max(...own.flatMap(p => padOutline(p).map(q => q.x * out.x + q.y * out.y))) + v.d / 2 + 0.1

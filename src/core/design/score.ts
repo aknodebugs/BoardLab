@@ -326,7 +326,9 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   const judged = loads.filter(l => l.area ? stage !== null : Number.isFinite(l.minWidth) || !!l.necks?.length || l.weakVias.length > 0)
   const unjudged = loads.filter(l => !judged.includes(l))
   // Vias, deren ganzer Verbund den Netzstrom nicht trägt: ab 1 A eine Sperre (unten), darunter zählt das Netz als zu schwach
-  const viaWeak = loads.filter(l => l.weakVias.length && !l.area), viaSmall = viaWeak.filter(l => l.current < 1)
+  const viaWeak = loads.filter(l => l.weakVias.length), viaSmall = viaWeak.filter(l => l.current < 1)
+  // neben einer Leistungsfläche und nicht gerechnet: über 1 A nicht bestellfertig
+  const viaOpen = loads.filter(l => l.current >= 1 && !l.viaSolved && l.open?.vias.length)
   const weak = judged.filter(l => l.level === 'weak'), tight = judged.filter(l => l.level === 'tight' && !viaWeak.includes(l))
   const poor = judged.filter(l => l.level === 'weak' || viaWeak.includes(l)).length
   const curPts = loads.length ? 5 * clamp01((judged.length - poor - 0.3 * tight.length) / loads.length) * routedFrac : 0
@@ -338,7 +340,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   // das die Abschätzung (Worst Case). Ab 1 A eine Sperre, darunter Punktabzug, Hinweis und höchstens „fast fertig".
   const viaBad = viaWeak.filter(l => l.current >= 1)
   if (viaWeak.length) {
-    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(l.viaCap, 2)} A${l.viaSolved ? ' (Strom je Via gerechnet)' : ', auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)'}` }
+    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(l.viaCap, 2)} A${l.viaSolved ? ` (gerechnet: bis ${de(l.viaMax?.amps ?? 0, 2)} A)` : ', auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)'}` }
     if (viaBad.length) gates.push({ ok: false, title: 'Vias tragen den Strom', detail: list(viaBad.map(at), 3) })
     for (const l of viaWeak.slice(0, 3)) hint(l.current >= 1 ? 100 : 5 / loads.length + 10, `Via zu klein für den Strom – ${at(l)}: größeres Via setzen (Bohrung bis 1,0 mm), mehrere Vias nebeneinander oder das Netz auf einer Lage führen.`)
   }
@@ -362,6 +364,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
     ...jumper.map(v => `${v.text} Freigeben (accept_warning) oder ändern.`),
     ...(weak.length ? [`Leiterbahn zu schmal für den Strom: ${list(weak.map(l => clean(l.name)))}`] : []),
     ...(viaSmall.length ? [`Vias zu schwach für den Strom: ${list(viaSmall.map(l => clean(l.name)))}`] : []),
+    ...(viaOpen.length ? [`Vias nicht geprüft (Stromverteilung nicht gerechnet): ${list(viaOpen.map(l => `${clean(l.name)}, ${de(l.current)} A`))}`] : []),
     ...parts.filter(p => p.failed).map(p => `${p.label}: Rechnung ausgefallen oder ausgelassen`),
     ...(over.length ? [`${over.length === 1 ? 'Bauteile überlappen' : `Bauteile überlappen an ${over.length} Stellen`}: ${over[0].text} – verschieben oder, wenn gewollt, freigeben (accept_warning)`] : [])
   ]

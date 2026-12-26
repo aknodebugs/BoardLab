@@ -48,6 +48,8 @@ const boxTurn = (b: Box, k: number): Box => { const p = rotate({ x: b[0], y: b[1
 const PAIR_STRIP = 1.3
 /** Höhe des freien Streifens hinter einer Schraubklemme (mm), auch in cells.ts */
 export const LABEL_STRIP = 1.5
+/** Platz hinter einer Stiftleiste für fünf Zeichen in 0,8 mm Schrift (mm) */
+const HEADER_STRIP = 3.4
 /** Kupferstreifen zwischen Steckerpads und Kante auf Platinen mit Armen (mm): 2,7 A bei 35 µm und 10 K brauchen 1,2 mm, dazu Abstände zu Pad und Kante */
 const ARM_STRIP = 2.4
 /** Zuschlag je mm² des größten leeren Rechtecks über 8 % der Fläche: bei fast gleichen Wegen gewinnt die Anordnung ohne Loch */
@@ -153,6 +155,9 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const esd = usb ? c.parts.find(p => p.fi !== c.root && roles.parts.get(p.fi)?.guard && board.footprints[p.fi].pads.length >= 5) : undefined
     const direct = !!esd && [...roles.parts.values()].some(p => p.kind === 'rf' && board.footprints[p.fi].pads.some(q => q.net > 0 && /USB_?D/i.test(board.nets[q.net]) && board.footprints[esd.fi].pads.some(z => z.net === q.net)))
     if (esd && !direct) { const e = shiftBox(geo(esd.fi)[esd.d].u, esd.x, esd.y); return [[e[0], e[1] - PAIR_STRIP, e[2], e[1]]] }
+    // Stiftleiste: die Namen stehen gedreht hinter jedem Stift
+    const own = board.footprints[c.root], header = !o.arms?.length && roles.parts.get(c.root)?.kind === 'conn' && /PinHeader|PinSocket/i.test(own.lib + (own.props.FootprintId ?? '')) && own.pads.length >= 3 && own.pads.length <= 8
+    if (header && !geo(c.root)[c.parts[0].d].mouth) { const g = shiftBox(geo(c.root)[c.parts[0].d].u, c.parts[0].x, c.parts[0].y); return [[g[0], g[1] - HEADER_STRIP, g[2], g[1]]] }
     if (o.arms?.length || !/TerminalBlock/i.test(board.footprints[c.root].lib + (board.footprints[c.root].props.FootprintId ?? ''))) return []
     const g = geo(c.root)[c.parts[0].d], m = g.mouth ?? 'bottom', b = shiftBox(g.u, c.parts[0].x, c.parts[0].y)
     return [m === 'bottom' ? [b[0], b[1] - LABEL_STRIP, b[2], b[1]] : m === 'top' ? [b[0], b[3], b[2], b[3] + LABEL_STRIP] : m === 'left' ? [b[2], b[1], b[2] + 3 * LABEL_STRIP, b[3]] : [b[0] - 3 * LABEL_STRIP, b[1], b[0], b[3]]]

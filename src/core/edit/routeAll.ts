@@ -24,6 +24,7 @@ import { relieve } from './route/relief'
 import { loadVias, solidLoads } from './route/loadVias'
 import { viaClusters } from './route/viaCluster'
 import { stitchGround } from './route/stitch'
+import { strengthenVias } from './route/viaPair'
 import { usbFeed } from './route/usbFeed'
 import { addTrunks, TRUNK } from './route/trunk'
 
@@ -129,6 +130,7 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   let b = trunks(r.board, true)
   if (!r.stopped) b = viaClusters(b, new Set((b.pours ?? []).filter(p => !p.firm).map(p => p.net)))
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
+  if (!r.stopped) b = strengthenVias(b, o.nets && new Set(o.nets))
   return { ...r, board: b, work: effort.used, ms: Date.now() - t0 }
 }
 function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllResult {
@@ -199,7 +201,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
     const steps = power.length + ord.length + 1
     let k = 0
     if (neu) {
-      if (fresh && !o.nets) b = usbFeed(b, [...power, ...rest], o.width, o.via)
+      if (fresh || o.nets) b = usbFeed(b, [...power, ...rest], o.width, o.via)
       const r = routeNegotiated(b, {
         nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, soft: neu.soft, width: neu.slim ? n => Math.min(o.width(n), TRUNK) : o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, work: neu.work, effort, shouldStop: o.shouldStop, onBoard: o.onBoard,
         planes: [...new Set([...(ord.includes('#fan') ? planes : []), ...promoted])].filter(n => !local.has(n)),

@@ -40,6 +40,10 @@ export function pinText(board: Board, net: number, volts = netVoltages(board)): 
   if ((m = /^M(\d+)_(?:OUT)?([AB12])$/.exec(n))) return `M${m[1]}${m[2] === '1' ? 'A' : m[2] === '2' ? 'B' : m[2]}`
   if ((m = /^DI(\d+)_IN$/.exec(n))) return `E${m[1]}`
   if (n === 'DI_COM') return 'COM'
+  // Netznamen des Baukastens, wie sie an die Klemme gehören: gespeister Fühleranschluss, Analogeingang, NTC, Not-Aus, Schrittmotorspule
+  if (n === 'ANA_3V3') return '+3,3V'
+  if ((m = /^(AIN|NTC)(\d+)_X$/.exec(n))) return m[1] + m[2]
+  if (n === 'ESTOP_IN') return 'STOP'
   if ((m = /^REL\d+_(COM|NO|NC)$/.exec(n))) return m[1]
   if ((m = /^RS485_([AB])$/.exec(n))) return m[1]
   if ((m = /^\+?(\d+)V(\d*)$/.exec(n))) return `+${m[1]}${m[2] ? ',' + m[2] : ''}V`
@@ -107,8 +111,12 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     if (jumper) {
       const w = keyWord(f) || f.value || f.ref
       let done = false
-      for (const size of [0.9, 0.8]) for (const at of [0.8, 1.4].flatMap(g => [{ x: c.x, y: box.minY - g }, { x: c.x, y: box.maxY + g }, { x: box.minX - g - 1, y: c.y }, { x: box.maxX + g + 1, y: c.y }])) {
-        const t = text(w, at, size, layer); if (done || !ob.free(textBox(t), f.ref)) continue
+      // waagerecht oder gedreht an jede der vier Seiten, auch an ein Ende gerückt; Vias unter Lack erst, wenn es sonst nicht passt
+      for (const o2 of [ob, obstacles(b, side, false, false)]) for (const size of [0.9, 0.8]) for (const rot of [0, 90]) for (const g of [0.3, 0.8, 1.4]) for (const slide of [0, -0.7, 0.7]) for (const s of ['top', 'bottom', 'left', 'right']) {
+        if (done) continue
+        const q = textBox(text(w, { x: 0, y: 0 }, size, layer, rot)), hw = (q.maxX - q.minX) / 2, hh = (q.maxY - q.minY) / 2, up = s === 'top' || s === 'bottom'
+        const at = up ? { x: c.x + slide * hw, y: s === 'top' ? box.minY - g - hh : box.maxY + g + hh } : { x: s === 'left' ? box.minX - g - hw : box.maxX + g + hw, y: c.y + slide * hh }
+        const t = text(w, at, size, layer, rot); if (!o2.free(textBox(t), f.ref) || o2.between(f.ref, box, textBox(t))) continue
         b = { ...b, texts: [...b.texts, t], edited: true }; ob.add(textBox(t)); done = true
       }
       if (done) rep.texts.push(`${f.ref}: ${w}`); else rep.missing.push(`${f.ref}: kein Platz für den Aufdruck „${w}"`)
@@ -148,7 +156,7 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
     for (const o2 of [ob, loose]) for (const size of [1, 0.9, 0.8]) for (const s of sides) for (const gap of [0.3, 0.8, 1.4, 2]) for (const upright of vertical ? [false, true] : [false]) if (best.length < labels.length) { const got = set(labels, size, s, gap, layer, x => o2.free(x, f.ref) && !loose.between(f.ref, box, x), upright); if (got.length > best.length) best = got }
     // einzelne fehlende Anschlüsse: bis 4 mm weg, solange nichts dazwischen liegt
     if (best.length < labels.length) for (const p of labels.filter(p => !best.some(t => t.text === p.t && Math.abs(vertical ? t.at.y - p.at.y : t.at.x - p.at.x) < 0.01))) {
-      const got = [2.6, 3.2, 3.8].flatMap(gap => sides.map(s => set([p], 0.8, s, gap, layer, x => loose.free(x, f.ref) && !loose.between(f.ref, box, x) && !best.some(t => hit(textBox(t), x, 0.1)))[0])).find(Boolean)
+      const got = [0.3, 0.8, 1.4, 2, 2.6, 3.2, 3.8].flatMap(gap => sides.flatMap(s => (vertical ? [false, true] : [false]).map(up => set([p], 0.8, s, gap, layer, x => loose.free(x, f.ref) && !loose.between(f.ref, box, x) && !best.some(t => hit(textBox(t), x, 0.1)), up)[0]))).find(Boolean)
       if (got) best = [...best, got]
     }
     // Anschluss am Ende der Reihe: seitlich neben dem Gehäuse, auf der Höhe seines Pins – auch das gehört eindeutig zu ihm
@@ -183,9 +191,9 @@ function terminalTexts(b0: Board, rep: FinishReport): Board {
       for (const t of other) rear.add(t.text)
       best = [...best, ...other]
     }
-    const done = labels.filter(has)
+    const done = labels.filter(has), front = new Set(best.filter(t => t.layer === layer).map(t => t.text))
     b = { ...b, texts: [...b.texts, ...best], edited: true }
-    if (done.length) rep.texts.push(`${f.ref}: ${done.map(p => p.t + (rear.has(p.t) ? ' (Rückseite)' : '')).join(' ')}`)
+    if (done.length) rep.texts.push(`${f.ref}: ${done.map(p => p.t + (rear.has(p.t) && !front.has(p.t) ? ' (Rückseite)' : '')).join(' ')}`)
     if (done.length < labels.length) rep.missing.push(`${f.ref}: ${done.length ? `ohne Aufdruck ${labels.filter(p => !done.includes(p)).map(p => p.t).join(', ')}` : 'Klemmenbelegung nicht aufgedruckt'} (kein Platz im Druck)`)
   }
   return b
