@@ -5,7 +5,7 @@ import type { Board, Vec2 } from '@core/model'
 import { boardPrice, JLC_PRICES } from '@core/export/price'
 import { chooseStackup, COPPER, copperOf, FINISH_LABEL, MASK_LABEL, orderLines, orderText, ozText, setCopper, setLook, setThickness, setViaCover, silkInk, THICKNESS, viaCover, type MaskKey } from '@core/edit/look'
 import { stackupChoices, stackupOf } from '@core/stackup'
-import type { PairElectrics } from '@core/current/overview'
+import { PAIR_RUN, type PairElectrics } from '@core/current/overview'
 import { BasisNote } from './basisNote'
 import { rangeText } from './basisText'
 import { Icon } from './icons'
@@ -57,6 +57,7 @@ function Pair({ p, board, edit, show }: { p: PairElectrics; board: Board; edit: 
     </div>
     <div className="z">
       <b>{p.z ? `${fmt(p.z.ohm, 0)} Ω` : '– Ω'}</b>
+      {p.z && p.z.share < PAIR_RUN && <i title="So viel des Wegs läuft gleichmäßig nebeneinander">auf {fmt(p.z.share * 100, 0)} %</i>}
       {v.dev !== undefined && <i className={v.tone === 'warn' ? 'bad' : ''}>{v.dev >= 0 ? '+' : '−'}{fmt(Math.abs(v.dev) * 100, 0)} %</i>}
       <label title="Zielimpedanz des Paars in Ohm, 20 bis 250. Leeren setzt sie zurück. Wird mit der Platine gespeichert.">Ziel
         <input inputMode="decimal" aria-label={`Zielimpedanz ${p.name} in Ohm`} placeholder="–" value={draft ?? (p.target ? de(p.target.ohm, 1) : '')} onFocus={e => e.target.select()} onChange={e => setDraft(e.target.value)} onBlur={save}

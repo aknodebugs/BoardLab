@@ -86,7 +86,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   let later: NodeJS.Timeout | undefined, took = 0
   const stage = () => {
     clearTimeout(later)
-    if (Atomics.load(shared, WATCHED)) later = setTimeout(() => { const t = Date.now(); try { post({ t: 'stage', n: session.designStatus().stage }) } catch (e) { console.error('[BoardLab] Stufe:', e) } took = Date.now() - t }, took > 300 ? 2000 : 120)
+    if (Atomics.load(shared, WATCHED)) later = setTimeout(() => { const t = Date.now(); try { post({ t: 'stage', n: session.liveStage() }) } catch (e) { console.error('[BoardLab] Stufe:', e) } took = Date.now() - t }, took > 300 ? 2000 : 120)
     later?.unref()
   }
   const kept = new Sitzung(session, id, appVersion())

@@ -394,6 +394,8 @@ function areaRise(board: Board, r: CurrentResult, h: number, T: Track[]): { k: n
 
 // ---------- Differenzpaare ----------
 
+/** Ab diesem Anteil gleichmäßig nebeneinander gilt die Impedanz des längsten Abschnitts für das Paar; darunter läuft es nicht als Paar */
+export const PAIR_RUN = 0.5
 /** Zielwert aus dem Namen: nur USB, dort steht er in der Spezifikation. */
 const USB_P = /USB|(^|[_\-./\d])D(P|\+)$/i, USB_N = /USB|(^|[_\-./\d])D(M|N|-)$/i
 const USB = { ohm: 90, tol: 0.15, trust: 'norm' as const, source: 'USB 2.0: 90 Ω ± 15 %, am Netznamen erkannt' }
@@ -448,9 +450,10 @@ function pairElectrics(board: Board, rules: DesignRules, open: Set<number>, o: E
         // Ohne Masse darunter stimmt die gerechnete Impedanz nicht
         if (miss > 0.95) unknown.push(`Unter dem Paar liegt keine Bezugsfläche (${refs.join(', ')}); ${de(r.z, 0)} Ω gälten nur mit ihr.`)
         else if (miss > 0.05) strict.push(`Unter ${de(miss * 100, 0)} % des Paars fehlt die Bezugsfläche.`)
-        if (out.z.share < 0.75) unknown.push(`Nur ${de(out.z.share * 100, 0)} % des Paars laufen gleichmäßig mit ${de(main.gap)} mm Abstand; der Rest ist nicht gerechnet.`)
-        if (!t) unknown.push(`Impedanz ${de(r.z, 0)} Ω, kein Zielwert angegeben.`)
-        else if (miss <= 0.95 && Math.abs(r.z - t.ohm) > t.ohm * t.tol) warn.push(`Impedanz ${de(r.z, 0)} Ω statt ${de(t.ohm, 0)} Ω ± ${de(t.tol * 100, 0)} %.${t === USB ? ' Wichtig bei 480 Mbit/s; mit 12 Mbit/s (Anstiegszeit ab 4 ns) sind wenige Zentimeter unkritisch.' : ''}`)
+        if (out.z.share < PAIR_RUN) (t ? warn : unknown).unshift(`Läuft nicht als Paar: Nur ${de(out.z.share * 100, 0)} % des Wegs liegen gleichmäßig nebeneinander, dort mit ${de(main.gap)} mm Abstand (rund ${de(r.z, 0)} Ω).`)
+        else if (out.z.share < 0.75) unknown.push(`Nur ${de(out.z.share * 100, 0)} % des Paars laufen gleichmäßig mit ${de(main.gap)} mm Abstand; der Rest ist nicht gerechnet.`)
+        if (!t) unknown.push(out.z.share < PAIR_RUN ? 'Kein Zielwert angegeben.' : `Impedanz ${de(r.z, 0)} Ω, kein Zielwert angegeben.`)
+        else if (miss <= 0.95 && Math.abs(r.z - t.ohm) > t.ohm * t.tol) warn.push(`${out.z.share < PAIR_RUN ? `Ziel ${de(t.ohm, 0)} Ω` : `Impedanz ${de(r.z, 0)} Ω statt ${de(t.ohm, 0)} Ω`} ± ${de(t.tol * 100, 0)} %.${t === USB ? ' Wichtig bei 480 Mbit/s; mit 12 Mbit/s (Anstiegszeit ab 4 ns) sind wenige Zentimeter unkritisch.' : ''}`)
       }
     }
     out.state = warn.length ? 'warn' : unknown.length ? 'unknown' : 'ok'
