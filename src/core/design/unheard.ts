@@ -37,7 +37,7 @@ a and the with for of to on my i want need please make build that this it is can
 hoch runter rauf auf ab an aus ein zu weg los rein raus zurück vorwärts rückwärts links rechts oben unten rum herum
 schalten schaltet schalte geschaltet schaltbar einschalten ausschalten einschaltet ausschaltet eingeschaltet ausgeschaltet anschalten angeschaltet umschalten bedienen bedienbar bedient bedienung fahren fährt öffnen schließen öffnet schließt starten startet stoppen stoppt drehen dreht bewegen
 zieht ziehen gezogen verträgt vertragen aushalten hält halten maximalstrom dauerstrom nennstrom anlaufstrom spitzenstrom
-guten machbar regeln regelt ergebnis ergebnisse als deko dekoration anhand möglichkeit abend schönen schönes baut erzeugen erzeugt messwert messwerte meter metern tag grüß grüße mini fragen fragt zahl zahlen problem probleme problemen
+guten machbar regeln regelt ergebnis ergebnisse als deko dekoration anhand möglichkeit abend schönen schönes baut erzeugen erzeugt messwert messwerte wled esphome tasmota meter metern tag grüß grüße mini fragen fragt zahl zahlen problem probleme problemen
 misst messen gemessen miss vorhanden dran steuerbar angehen angeht fuer ueber hausen dahin daheim
 dazu außerdem ebenfalls zb usw etc evtl ggf inkl inklusive samt eigentlich nämlich überhaupt halbwegs mindest soviel`)
 /** Eigenschaften mit möglicher technischer Bedeutung, die BoardLab nicht prüft: stehen sichtbar bei den Annahmen */

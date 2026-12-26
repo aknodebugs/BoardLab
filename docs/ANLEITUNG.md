@@ -1202,7 +1202,7 @@ Siehe auch: [Schaltplan: verdrahten, Netze benennen, Versorgung](#t-sch-wire) ·
 
 - USB-C-Eingang (USB 2.0) mit CC-Widerständen und ESD-Schutz
 - 3,3 V Längsregler (AMS1117, 1 A)
-- 3,3 V Abwärtsregler (AP63203, 2 A, bis 32 V Eingang)
+- 3,3 V Abwärtsregler (AP63200, 2 A, bis 32 V Eingang)
 - ESP32-S3 Grundbeschaltung mit Reset, Boot-Taster und USB
 - Status-LED
 - I²C-Pull-ups

@@ -32,6 +32,7 @@ for (const [t, n] of [['10 Meter WS2812 LED Streifen mit 60 LEDs pro Meter, 5V, 
 ok(stripIn('WS2812 mit 60 LEDs pro Meter')?.total === undefined && !!new Session().planDesign({ text: 'WS2812 mit 60 LEDs pro Meter, ESP32, 5 V Netzteil' } as never).open_questions.some(q => q.field === 'led.laenge'), 'Dichte ohne Länge: gefragt')
 {
   const p = plan('10 Meter WS2812 LED Streifen mit 60 LEDs pro Meter, 5V, ESP32')
+  ok(!p.main_missing && p.coverage.complete, 'Länge und Dichte sind verbraucht, nichts bleibt offen')
   ok(p.requirements.pixelCurrent === 10 && /600 LEDs \(10 m mit 60 je Meter\).*36 A/.test(p.assumptions![0].text), `Strom daraus steht ganz oben: ${p.assumptions![0].text.slice(0, 110)}`)
 }
 

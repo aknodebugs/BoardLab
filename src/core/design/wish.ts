@@ -9,6 +9,7 @@ import { controllerById, findController } from './controllers'
 import type { DesignPlan } from './plan'
 import { builtFacts, relayPlanned } from './built'
 import { DEVICES, handFor, openFromAnswers, wantsFromAnswers } from './questions'
+import { stripIn } from './pixels'
 import { notesOf, settle, sounder, unheard, type Unheard } from './unheard'
 import type { Board } from '../model'
 
@@ -125,6 +126,7 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
   }
   if (/^(?:m?w|watt|kw)$/.test(u)) return r.features.includes('load') && r.loadCurrent && near(v / nom, r.loadCurrent, 0.15) ? yes('in Strom je Ausgang umgerechnet') : open('Leistung ist nirgends nachgewiesen', 'Strom = Leistung / Spannung rechnen und mit set_net_rules eintragen.')
   if (/^(?:mm|cm)$/.test(u)) { const mm = u === 'cm' ? v * 10 : v; return near(r.board.w, mm) || near(r.board.h, mm) ? yes('Platinenmaß') : open('Maß nicht verwendet', 'set_outline oder Lage von Hand.') }
+  if (/^(?:m|meter)$/.test(u) && r.extras?.includes('pixel') && near(stripIn(r.summary)?.len, v)) return yes('Streifenlänge, daraus die Zahl der LEDs')
   if (/^(?:m|meter)$/.test(u)) return open('Leitungslänge ist nicht berücksichtigt', 'Bei langen Leitungen Busschutz und Spannungsabfall prüfen (calc_trace).')
   if (/^(?:mah|ah)$/.test(u)) return taken('Akkukapazität – nur für die Laufzeitschätzung')
   if (/^(?:°c|grad)$/.test(u)) return open('Temperaturbereich wird nicht nachgewiesen', 'Temperaturbereich der Bauteile im Datenblatt prüfen, Wärmerechnung im BoardLab-Fenster.')
