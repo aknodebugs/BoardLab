@@ -3,7 +3,7 @@
 // Wort, entsteht eine Rückfrage und keine stille Lücke. Was übrig bleibt, ordnet der Assistent zu (wish_notes) oder der Nutzer in der App.
 import type { DesignPlan } from './plan'
 import { dropLater } from './countOrder'
-import { parseRequirements, type Requirements } from './requirements'
+import { cellsAtTerminal, parseRequirements, type Requirements } from './requirements'
 import { controllerById } from './controllers'
 import { SAID, saidIn } from './said'
 import { PROPERTY, proven } from './safety'
@@ -34,7 +34,7 @@ schraubklemme schraubklemmen strang stränge masse minus gnd leitung leitungen d
 klein kleine kleinen kleiner kleines kleinem groß große großen großer großes winzig winzige winzigen kompakt kompakte kompakten günstig günstige günstigen billig einfache einfachen einfacher einfaches simpel simple gut gute guten guter gutes schön schöne schönen neu neue neuen neuer neues alt alte alten alter altes
 eigene eigenen eigener eigenes passend passende passenden normale normalen normal übliche üblich üblichen sauber saubere hochwertig professionell verschieden verschiedene verschiedenen einzeln einzelne einzelnen gemeinsam gemeinsame zusätzlich zusätzliche zusätzlichen
 erste ersten zweite zweiten dritte dritten letzte weitere weiteren weiterer andere anderen anderer anderes insgesamt zusammen ideal super toll cool nice schick praktisch wichtig aktuell kurz lang lange langen langem 
-null eins zwei zwo drei vier fünf sechs sieben acht neun zehn elf zwölf dutzend fach zweifach vierfach achtfach halb hälfte
+null eins zwei zwo drei vier fünf sechs sieben acht neun zehn elf zwölf fünfzehn sechzehn zwanzig dreißig vierzig fünfzig hundert tausend anderthalb eineinhalb halbe halben halbes dutzend fach zweifach vierfach achtfach halb hälfte
 a and the with for of to on my i want need please make build that this it is can should would like from by at or one two three four board controlled control controls using use small simple which when if some via each
 hoch runter rauf auf ab an aus ein zu weg los rein raus zurück vorwärts rückwärts links rechts oben unten rum herum
 schalten schaltet schalte geschaltet schaltbar einschalten ausschalten einschaltet ausschaltet eingeschaltet ausgeschaltet anschalten angeschaltet umschalten bedienen bedienbar bedient bedienung fahren fährt öffnen schließen öffnet schließt starten startet stoppen stoppt drehen dreht bewegen
@@ -96,7 +96,7 @@ const RULES: Rule[] = [
   { re: /geschwindigkeit\w*[^.;,]{0,14}(?:einstell|regel|steuer|änder)\w*/, needs: 'PWM-fähiger Ausgang (requirements pwm true)', ok: c => !!c.req.pwm || F(c, 'fan4', 'motor') },
   { re: /entfernung\w*|abstand\w*|\bdistanz\w*|gewicht\w*|\bwieg(?:en|t)\b|\bwaage\w*|klatsch\w*|\bsprach\w*|geruch\w*|lautstärke\w*/, needs: 'passender Sensor (fehlt im Baukasten)', ok: () => false },
   { re: /whats-?app|telegram|push-?\w*|e-?mail\w*|\bsms\b|nachricht\w*|unterwegs|aus der ferne|fernzugriff|ferngesteuert|fernsteuer\w*|übers? (?:handy|internet|netz|wlan)\b|aufs handy|per (?:handy|app|wlan)|ins (?:netz|internet)\b(?:\s+stell\w*)?|im browser|webseite\w*|weboberfläche\w*|\bmqtt|fernbedien\w*|\b(?:ver)?schick(?:en|t|st)?\b|\bsende[nt]?\b|übertr[aä]g\w*|\bfunkt\b|home assistant|alexa|cloud/, needs: 'Funk (features wifi)', ok: radio },
-  { re: /batterie\w*|akku\w*|\blipos?\b|kabellos\w*|netzunabhängig\w*|stromausf\w*|strom (?:aus)?f[aä]ll\w*(?: aus)?|\busv\b|\bmobil\w*/, needs: 'Akkuversorgung (power.source battery)', ok: c => c.req.power.source === 'battery' || c.req.power.source === 'dc' && c.answers.has('akku.art') || /\d\s?s\b|(?:akku|batterie)\w*\s+(?:mit\s+)?\d+\s?-?v|\d\s?-?v[\s-]{0,3}(?:li\S*\s?)?(?:akku|batterie)|blei\w*|\bagm\b|autobatterie|bordnetz|12-?\s?v-?\s?(?:akku|batterie)/.test(c.t) && c.req.power.source === 'dc' },
+  { re: /batterie\w*|akku\w*|\blipos?\b|kabellos\w*|netzunabhängig\w*|stromausf\w*|strom (?:aus)?f[aä]ll\w*(?: aus)?|\busv\b|\bmobil\w*/, needs: 'Akkuversorgung (power.source battery)', ok: c => c.req.power.source === 'battery' || c.req.power.source === 'dc' && (c.answers.has('akku.art') || c.answers.has('batterie.art') || cellsAtTerminal(c.t)) || /\d\s?s\b|(?:akku|batterie)\w*\s+(?:mit\s+)?\d+\s?-?v|\d\s?-?v[\s-]{0,3}(?:li\S*\s?)?(?:akku|batterie)|blei\w*|\bagm\b|autobatterie|bordnetz|12-?\s?v-?\s?(?:akku|batterie)/.test(c.t) && c.req.power.source === 'dc' },
   { re: /auflad\w*|\bladen\b|geladen|\blädt\b|ladefunktion\w*|laderegler\w*/, needs: 'Laderegler (features lipo)', ok: c => F(c, 'lipo') },
   { re: /\bum \d{1,2}(?::\d\d)? uhr|uhrzeit\w*|zeitplan\w*|zeitschaltuhr\w*|morgens|abends|(?<![a-zäöüß])nachts|täglich|wochentag\w*|(?:ein|zwei|drei|vier|\d+\s?)mal (?:am|pro|in der|die) (?:tag|woche|stunde)|sonntags|jeden (?:tag|morgen|abend)/, needs: 'Uhrzeit aus dem Netz (features wifi) oder Uhrenmodul (features i2c)', ok: c => F(c, 'wifi', 'i2c') },
   { re: /(?:nach|für|alle|jede[nr]?)\s+(?:\d+|ein(?:er|e|en)?|zwei|drei|fünf|zehn|halbe\w*|paar)?\s*(?:sekunden?|minuten?|stunden?|std|min|sek|tagen?|tage|wochen?|monate?n?|jahre?n?)\b|verzöger\w*|\btimer\w*|zeitgesteuert\w*|zeitschalt\w*|regelmäßig\w*|automatisch\w*/, needs: 'Controller für den Ablauf', ok: c => c.req.mcu !== 'none' },

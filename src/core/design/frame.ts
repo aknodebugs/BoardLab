@@ -163,7 +163,7 @@ export function buildFrame(board: Board, o: { w: number; h: number; motor: numbe
   }
   // Gassen an beiden Seiten des Mittelteils: Hier läuft der Strom zu den oberen Armen, Signalbahnen bleiben oben heraus
   if (!bare) lanes.push(...[-1, 1].map((s): Cutout => { const x = c.x + s * o.body / 2, i = x - s * LANE, y0 = c.y - o.body / 2 + 9, y1 = c.y + o.body / 2 - 9; return { layer: 'F.Cu', poly: rect([Math.min(x, i), y0, Math.max(x, i), y1]), keepout: true, bans: ['track', 'via'] } }))
-  return { board: { ...b, pourCutouts: [...(b.pourCutouts ?? []).filter(k => !(k.layer === 'F.Cu' && ['track,via', 'part', 'pour'].includes(k.bans?.join() ?? ''))), ...lanes], pours, vias: [...b.vias, ...vias], edited: true }, fixed, bus: bare ? '' : board.nets[bus] }
+  return { board: { ...b, pourCutouts: [...(b.pourCutouts ?? []).filter(k => k.part || k.sketch || !(k.layer === 'F.Cu' && ['track,via', 'part', 'pour'].includes(k.bans?.join() ?? ''))), ...lanes], pours, vias: [...b.vias, ...vias], edited: true }, fixed, bus: bare ? '' : board.nets[bus] }
 }
 /** Rechteck ohne die Rechtecke in cut, in Streifen zerlegt */
 function without(r: Box, cut: Box[]): Box[] {

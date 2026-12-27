@@ -124,8 +124,8 @@ export function countsInText(text: string): Want[] {
     const t = part.split(/\s+/).map(x => x.replace(/^[„"'(]+|[.,"“”')]+$/g, '')).filter(Boolean)
     for (let i = 0; i < t.length; i++) {
       // „4x", „4-Kanal-Dimmer", „8fach"
-      const glued = /^(\d{1,2})(?:x|-?fach|-?kanal)?(?:-(.+))?$/.exec(t[i]), n = WORDS[t[i]] ?? (glued ? Number(glued[1]) : NaN)
-      if (!(n >= 2 && n <= 32)) continue
+      const glued = /^(\d{1,4})(?:x|-?fach|-?kanal)?(?:-(.+))?$/.exec(t[i]), n = WORDS[t[i]] ?? (glued ? Number(glued[1]) : NaN)
+      if (!(n >= 2)) continue
       if (glued?.[2] && /^(?:v|a|w|ma|mm|volt)(?:-|$)/.test(glued[2])) continue
       const chan = /kanal/.test(t[i]) ? 'kanal' : undefined, rest = [...(chan ? [chan] : glued?.[2] ? [glued[2]] : []), ...t.slice(i + 1, i + 7)]
       if (rest[0] && UNIT.test(rest[0]) && !/^(?:x|stück|stueck|stk)$/.test(rest[0])) continue
@@ -136,6 +136,8 @@ export function countsInText(text: string): Want[] {
         if (/^\d/.test(w)) { const m = /^\d+(?:[.,]\d+)?-?v(?:olt)?-?(.*)$/.exec(w); if (!m && !/^v(?:olt)?$/.test(rest[k + 1] ?? '')) break; if (!m?.[1]) continue }
         const noun = w.replace(/^\d+(?:[.,]\d+)?-?v(?:olt)?-/, ''), hit = NOUNS.find(([, re]) => re.test(noun))
         if (!hit) continue
+        // „144 LEDs" sind die eines Streifens, „8520 Motoren" eine Baugröße
+        if (n > 32 && (hit[0] === 'led' || hit[0] === 'motor' && n >= 600)) break
         const quote = [t[i], ...t.slice(i + 1, i + 1 + k + (chan || glued?.[2] ? 0 : 1))].join(' '), was = out.get(hit[0])
         if (!/kanal$/.test(noun) || !/can|rs-?485|adc|bus/.test(part)) if (!was || n > was.n!) out.set(hit[0], { key: hit[0], n, quote })
         break
@@ -161,7 +163,7 @@ export function strayCount(text: string, r: Requirements): { n: number; quote: s
     const n = WORDS[t[i].toLowerCase()] ?? (/^\d{1,2}x?$/.test(t[i]) ? parseInt(t[i], 10) : NaN), next = (t[i + 1] ?? '').toLowerCase(), prev = (t[i - 1] ?? '').toLowerCase()
     if (!(n > max && n <= 32) && !(n >= 2 && n <= max && !plan.has(n) && !new RegExp(KIND, 'i').test(next) && THINGS.test(next.replace(/[^a-zäöüß-]/g, ''))) || boxes.some(b => next.startsWith(b)) || n === c.pixel || n * (c.strip ?? 1) === c.pixel || n === r.esc || n === r.qty && /stück|stk|platinen|boards|exemplare|mal(?![a-z])/i.test(text) || n === r.board.layers && /lag(?:en|ig)|layer/i.test(text) || n === r.board.holes?.n && /loch|löch|bohr|schraub/i.test(text)) continue
     if (UNIT.test(next) || !/^[a-zäöüß]/.test(next) || STOP.test(next)) continue
-    if (/^(?:v(?:dc|ac|\/)|bar(?![a-z]))|zellen?$|batterien?$|akkus?$/.test(next)) continue
+    if (/^(?:v(?:dc|ac|\/)|bar(?![a-z]))|zellen?$|batterien?$|akkus?$|aaa?$|aaa?-|mignon|micro|alkali/.test(next)) continue
     // Maße, Zeiten, Versionen, Zellen, Adern und Typnummern sind keine Anzahl von Bauteilen
     if (/^(?:mal|pol|adr|adern?|bit|zell|phas|lagig|jahr|monat|woche|tag|stund|minut|sekund|prozent|euro|€|platinen|boards|stufen|polig|leiter|draht|personen|zimmer|etagen|zoll|grad|fach|port|kbit|mbit|baud|jahre|uhr|bohr|löch|loch|schraub|prüf|testpunkt|leds?\b)/.test(next) || /^(?:version|v|bis|typ|raspberry|pico|usb|esp|modell|nr|nummer|-|–|x|×)$/.test(prev) && !(prev === 'v' && /^\d/.test(t[i - 2] ?? ''))) continue
     return { n, quote: `${t[i]} ${t[i + 1]}` }

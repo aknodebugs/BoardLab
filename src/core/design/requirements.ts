@@ -11,6 +11,7 @@ import { DRV8871, driverTemp, motorDriver, motorRunAmps } from './modules'
 import { ESC_MAX } from './esc'
 import { F_PWM, highSideDesign, highSideMaxAmps, lowsideFet, lowsideMax, NFETS } from './loads'
 import { countOrder } from './countOrder'
+import { unitDigits } from './numberWords'
 import { spare } from './spread'
 import { RELAY_MAX_A } from './relay'
 import { surgeVolts } from './extras'
@@ -285,14 +286,16 @@ export function fixTypos(text: string): { text: string; fixed: [string, string][
 
 // ---------- Stichwort-Parser ----------
 
-const WORDS: Record<string, number> = { ein: 1, eine: 1, einen: 1, einem: 1, einer: 1, zwei: 2, zwo: 2, zwa: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12, dutzend: 12, one: 1, a: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, ten: 10, twelve: 12, dozen: 12, single: 1, dual: 2 }
+const WORDS: Record<string, number> = { ein: 1, eine: 1, einen: 1, einem: 1, einer: 1, zwei: 2, zwo: 2, zwa: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12, dutzend: 12, fünfzehn: 15, sechzehn: 16, zwanzig: 20, dreißig: 30, vierzig: 40, fünfzig: 50, hundert: 100, tausend: 1000, one: 1, a: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, ten: 10, twelve: 12, dozen: 12, single: 1, dual: 2 }
 /** Zahl oder Zahlwort – das Zahlwort muss für sich stehen („acht Relais", „Vierkanal"), nicht am Anfang eines anderen Worts („Achtung", „Eingang"). */
-const NUM = `(\\d+(?!\\d)|(?:${Object.keys(WORDS).join('|')})(?=[^a-zäöüß]|-?kanal|-?fach|er[\\s-]))`
+const NUM = `(\\d+(?!\\d)|(?:${Object.keys(WORDS).join('|')})(?=[^a-zäöüß]|$|-?kanal|-?fach|er[\\s-]))`
 const toNum = (s: string) => /^\d+$/.test(s) ? parseInt(s, 10) : WORDS[s.toLowerCase()] ?? NaN
 /** Höchstzahlen je Art – wie bei applyAnswer; was darüber liegt, ist eher eine verlesene Zahl als ein Wunsch. */
 export const COUNT_MAX = 16
-/** Zahlen darüber sind verlesen (Jahreszahl, Typnummer), keine Anzahl; dazwischen (über COUNT_MAX) meldet der Parser „zu viele", statt still zu kürzen. */
-const COUNT_READ = 99
+/** So weit werden Anzahlen gelesen: Was über COUNT_MAX liegt, meldet der Parser als „zu viele", statt es still zu kürzen oder als 1 zu lesen. */
+const COUNT_READ = 9999
+/** Dreistellige und größere Zahlen hinter einer Typbezeichnung („WS 2812 LEDs", „Nr. 140 Relais") sind keine Anzahl */
+const TYPE_BEFORE = /(?:^|[^a-zäöüß])(?:ws|sk|apa|bm[ep]|ir[fl]z?|ao|bss|ne|lm|tl|din|iso|en|iec|typ|type|artikel|art|nr|modell|serie|seit|jahr|baujahr)[\s.:-]*$/
 /** Eine Zahl mit Einheit dahinter ist eine Größe, keine Anzahl („12 V Motor", „24V Relais", „2 A Last", „1,5 A"). */
 const NOT_UNIT = `(?![.,]\\d)(?!\\s*-?\\s*(?:v|volt|a|ma|mah|ah|amp\\w*|w|watt|mw|kw|mm|cm|m|hz|khz|mhz|ghz|°c?|%|nm|rpm|u/min|ω|ohm|k|kv|mv|va|kva|db|dbm|lm|bar|kg|g|s|ms|µs|us|sek\\w*|sec\\w*|min|minuten?|minutes?|h|std|stunden?|hours?|tage?n?|days?|wochen?|weeks?|[kmg]?b|[kmg]?bit\\w*|baud|[pnµu]f|zoll|inch|lagen|lagig\\w*|layers?)(?![a-zäöüß]))`
 /** Zwischen Zahl und Stichwort darf eine Spannung stehen („zwei 24-V-Relais", „2 x 6 V Motoren"). */
@@ -308,6 +311,8 @@ function countAll(t: string, key: string): CountHit[] {
     // „je 5 A LED-Streifen": das „a" ist Ampere, nicht das englische „a"
     if (m[1] === 'a' && /\d\s*-?\s*$/.test(t.slice(0, m.index! + 1))) continue
     const n = toNum(m[1])
+    // „8520 Motoren", „716er Motoren": Baugrößen kleiner Bürstenmotoren
+    if (n > 99 && (TYPE_BEFORE.test(t.slice(Math.max(0, m.index! - 12), m.index! + 1)) || /motor|antrieb/.test(m[2]) && (n > 999 || n >= 600 && n < 800))) continue
     if (n > 0 && n <= COUNT_READ) out.push({ n, word: !/^\d+$/.test(m[1]), at: m.index! + (m[0].startsWith(m[1]) ? 0 : 1), end: m.index! + m[0].length, key: m[2] })
   }
   return out
@@ -330,22 +335,19 @@ function countSum(t: string, key: string): number | undefined {
 /** Unbestimmte Mehrzahl: „mehrere Relais", „ein paar LEDs" (in tc schon „paar") */
 const SOME = '(?:paar|viele|verschiedene|diverse|many|some|multiple)\\s+(?:[a-zäöüß-]+\\s+)?'
 
-/** Ausgeschriebene Zahlen vor einer Einheit („zwölf Volt", „anderthalb Ampere"). */
-const UNIT_WORDS: Record<string, string> = { ein: '1', zwei: '2', zwo: '2', drei: '3', vier: '4', fünf: '5', sechs: '6', sieben: '7', acht: '8', neun: '9', zehn: '10', elf: '11', zwölf: '12', fünfzehn: '15', achtzehn: '18', zwanzig: '20', vierundzwanzig: '24', dreißig: '30', sechsunddreißig: '36', achtundvierzig: '48', anderthalb: '1,5', eineinhalb: '1,5', zweieinhalb: '2,5', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', nine: '9', ten: '10', twelve: '12', 'twenty-four': '24', 'forty-eight': '48' }
-const UNIT_WORD_RE = new RegExp(`(?<![\\wäöüß-])(${Object.keys(UNIT_WORDS).sort((a, b) => b.length - a.length).join('|')})[ -](volt|ampere|amps?|milliampere)(?![a-zäöüß])`, 'gi')
 /** Schreibweisen von Größen vereinheitlichen, bevor gelesen wird: „3V3" = 3,3 V, „24VDC" = 24 V DC, „1.500 mA" = 1500 mA, „zwölf Volt" = 12 Volt. */
-const plainUnits = (s: string): string => s
+const plainUnits = (s: string): string => unitDigits(s)
   .replace(/(?<![\w.,])(\d{1,2})v(\d{1,2})(?!\w)/gi, '$1,$2 V')
   .replace(/(\d)\s*-?\s*v\s?(dc|ac)(?![a-zäöüß])/gi, '$1 V $2')
-  .replace(/(?<![\d.,])(\d{1,3})\.(\d{3})(?=\s*(?:mah?|stück|stk|pcs|pieces|exemplare|platinen|boards)(?![a-zäöüß]))/gi, '$1$2')
-  .replace(/(?<![\wäöüß])ein(?:em|en|es)?\s+halbe[sn]?\s+ampere/gi, '0,5 Ampere')
+  .replace(/(?<![\d.,])(\d{1,3})\.(\d{3})(?=\s*(?:mah?|stück|stk|pcs|pieces|exemplare|platinen|boards|relais|taster|leds?|motoren|ventile|(?:ein|aus)gänge)(?![a-zäöüß]))/gi, '$1$2')
   .replace(/(?<![\wäöüß])(?:zwischen|between)\s+(\d+(?:[.,]\d+)?)\s*(?:v|volt)?\s+(?:und|and)\s+(?=\d+(?:[.,]\d+)?\s*-?\s*v)/gi, '$1 - ')
-  .replace(UNIT_WORD_RE, (_, w: string, u: string) => `${UNIT_WORDS[w.toLowerCase()]} ${u}`)
 
 /** Der Text beschreibt einen Spannungsregler bzw. eine reine Versorgungsplatine („5-V-Regler", „Step-down", „DC/DC"). */
 const REGULATOR_RE = /spannungsregler|festspannungsregler|längsregler|schaltregler|linearregler|\d\s*-?\s*v(?:olt)?[\s-]*regler|step-?down|abwärtswandler|abwärtsregler|spannungswandler|dc[-/]dc|versorgungsplatine|stromversorgungsplatine|netzteilplatine/
 /** Reglerwort unmittelbar vor einer Spannung („Spannungsregler 5 V", „Step-down-Regler für 5 V", „DC/DC-Wandler auf 5 V") – nur Spannungsregler, kein „Drehzahlregler". */
 const REG_BEFORE = /(?:(?<![a-zäöüß-])regler|(?:spannungs|festspannungs|fest|längs|schalt|linear|abwärts|step-?down-?)regler|step-?down(?:-?(?:wandler|converter|modul))?|abwärtswandler|spannungswandler|dc[-/]dc(?:-?(?:wandler|converter|modul))?|\bldo|\bbuck(?:-?(?:wandler|converter|regler))?|voltage\s+regulator|(?<![a-z-])regulator)s?[\s:,(-]*(?:(?:mit|für|auf|with|for|to)\s+)?(?:(?:einer|einem|eine|den|die|an?)\s+)?(?:ausgangsspannung\s+(?:von\s+)?|output\s+(?:of\s+)?)?$/
+/** „12 V 2 A Netzteil aus 24 V": die Spannung davor ist der Ausgang, die dahinter der Eingang */
+const PSU_FROM = '\\s*-?\\s*(?:(?:mit\\s+)?\\d+(?:[.,]\\d+)?\\s*-?\\s*m?a(?:mp\\w*)?\\s+)?(?:netzteil|versorgung|stromversorgung|spannungsversorgung|wandler)\\s+(?:aus|von|an)\\s+(?:(?:den|einem|einer)\\s+)?\\d+(?:[.,]\\d+)?\\s*-?\\s*v(?:olt)?(?![a-zäöüß])(?!\\s*(?:bis|-|–))'
 /** Allein stehendes Reglerwort kurz vor „auf N V" („Regler auf 5 V", „heruntergeregelt auf 5 V") – ohne dass der Text eine Versorgungsplatine beschreibt. */
 const REG_NEAR = /(?<![a-zäöüß-])(?:regler|geregelt\w*|regeln|(?:he)?runter\w*|herab\w*|reduzier\w*|wandler|gewandelt|wandeln)\s+(?:[\wäöüß-]+\s+){0,2}auf\s+$/
 /** Quelle direkt hinter der Spannung („Regler mit 12 V Netzteil"): dann ist sie der Eingang, nicht der Reglerausgang. */
@@ -481,6 +483,7 @@ const WLAN = 'wlan|w-lan|wi-?fi|wireless[- ]?lan'
 const MAINS_V = '(?<![\\d.,])(?:230|400|110|115|120|220|240|250|380|415|690)\\s*-?\\s*v(?:olt)?\\b(?!\\s*dc)'
 /** Was der Baukasten noch nicht hat: Stichwort → Satz für den Nutzer. */
 const MISSING: [string, string][] = [
+  ['(?:einstell|regel|verstell)bare[rnms]?\\s+(?:ausgangs-?)?spannung\\w*|variable[rnms]?\\s+(?:ausgangs-?)?spannung\\w*|(?:ausgangs)?spannung\\w*\\s+(?:ist\\s+|soll\\s+|frei\\s+)?(?:einstell|regel|verstell)bar|labornetzteil\\s*(?:platine|modul|selbst|bauen)', 'Einstellbare Ausgangsspannung: Die Regler im Baukasten liefern fest 3,3 V oder 5 V.'],
   [MAINS_V + '|netzspannung|stromnetz|lichtnetz|steckdose|schuko|\\bmains\\b|\\bac[- ]netz|drehstrom|kraftstrom|starkstrom', 'Netzspannung (230/400 V): Netzteilmodul, Relais/Schütz-Ansteuerung, Netzklemmen und Kriech-/Luftstrecken fehlen im Baukasten noch – die Netzseite kann der Entwurf so nicht bauen.'],
   ['\\bbldc\\b|brushless|bürstenlos|\\besc\\b|(?:3|drei)[- ]?phasen(?![^.;]{0,60}(?:schütz|schuetz|drehstrom|400\\s*v))', 'Bürstenlose Motoren (BLDC/ESC): Ein Drei-Phasen-Treiber fehlt im Baukasten noch.'],
   // „Verstärker" allein ist kein Audio (einen Vorverstärker für Messsignale gibt es) – nur mit Lautsprecher, Audio, Endstufe
@@ -657,13 +660,19 @@ function seriesCells(raw: string): { n: number; ask?: boolean } {
   if (/parallel/.test(t)) return { n: 1 }
   return /in\s+(?:reihe|serie|series)|seriell|hintereinander/.test(t) ? { n } : { n, ask: true }
 }
+const LEAD = /blei-?(?:akku|batterie|gel|säure|vlies)|\bagm\b|(?<![a-zäöüß])(?:auto|starter|kfz-?|pkw-?|lkw-?|motorrad|motorroller|roller|boots|traktor|trecker|versorgungs|bordnetz)-?batterie|batterie\s+(?:vom|im|aus\s+dem|des)\s+(?:auto|motorrad|lkw|pkw|traktor|wohnmobil)|lead[- ]acid|car\s+battery/
+/** Eine genannte Quelle, die an die Klemme gehört und nie an einen Li-Ion-Lader: Bleibatterie, Mignonzellen, 9-V-Block */
+export const cellsAtTerminal = (t: string): boolean => LEAD.test(t) || /(?<![a-zäöüß])(?:\d+|zwei|drei|vier|fünf|sechs|acht)\s*(?:[x×]\s*|stück\s+)?(?:aaa?|mignon|micro|baby|mono|alkali\w*)(?![a-zäöüß])|aaa?\s*[x×]\s*\d|9\s*-?\s*v(?:olt)?[\s-]{0,2}block/.test(t)
+/** „Batterien", „batteriebetrieben" ohne Art, Größe oder Spannung – anders als „Akku" heißt das nicht aufladbar */
+export const vagueCells = (s: string): boolean => { const t = s.replace(BACKUP_CELL, ' '); return /batterie|battery|batteries/.test(t) && !/akku|li-?ion|li-?po|lipo|lifepo|18650|21700|knopfzell|cr\s?-?\d{4}|\d\s?s\b|\d\s*m?ah\b|\d\s*-?\s*v(?:olt)?[\s-]{0,2}(?:block)?[\s-]?batter|batter[a-z]*[\s,]{1,2}(?:mit\s+|von\s+)?\d+(?:[.,]\d+)?\s*-?\s*v/.test(t) && !cellsAtTerminal(t) && !/(?:ohne|kein\w*)\s+batterie/.test(t) }
 /** Eingangsbereich aus der Quelle, wo ±10 % oder die Li-Ion-Spanne falsch wären: Blei- und LiFePO4-Akku, Kfz-Bordnetz, Mignonzellen. */
 function sourceRange(t: string, v: number | undefined, cells: number): { vMin: number; vMax: number } | undefined {
   // LiFePO4: 2,5 V leer bis 3,65 V Ladeschluss je Zelle, nominal 3,2 V
   if (/lifepo|\blfp\b/.test(t)) { const n = cells || (v ? Math.max(1, Math.round(v / 3.2)) : 0); return n > 1 ? { vMin: r1(n * 2.5), vMax: r1(n * 3.65) } : undefined }
+  // Blei: Entladeschluss 1,75 V, Zyklenladung bis 2,45 V je Zelle (2 V nominal). Ohne Zahl gilt die übliche Nennspannung: 12 V, im Lkw 24 V
+  if (LEAD.test(t) && (v === undefined || v < 4 || v % 2 !== 0)) v = /lkw|\btruck\b/.test(t) ? 24 : 12
   if (v === undefined) return undefined
-  // Blei: Entladeschluss 1,75 V, Zyklenladung bis 2,45 V je Zelle (2 V nominal)
-  if (/blei-?(?:akku|batterie|gel|säure|vlies)|\bagm\b|(?:auto|starter|kfz-?|motorrad)batterie|lead[- ]acid|car\s+battery/.test(t) && v % 2 === 0) return { vMin: r1(v / 2 * 1.75), vMax: r1(v / 2 * 2.45) }
+  if (LEAD.test(t) && v % 2 === 0) return { vMin: r1(v / 2 * 1.75), vMax: r1(v / 2 * 2.45) }
   // Kfz-Bordnetz: Betriebsbereich nach ISO 16750-2, 9–16 V (12-V-Netz) bzw. 16–32 V (24-V-Netz)
   if (/bordnetz|\bkfz\b|\bpkw\b|\blkw\b|\bim\s+auto\b|\bin\s+(?:the|a)\s+car\b|zigarettenanzünder|automotive/.test(t) && !/netzteil/.test(t) && (v === 12 || v === 24)) return v === 12 ? { vMin: 9, vMax: 16 } : { vMin: 16, vMax: 32 }
   return undefined
@@ -671,7 +680,20 @@ function sourceRange(t: string, v: number | undefined, cells: number): { vMin: n
 /** Wert, der keine Eingangsspannung ist, sondern eine Festigkeit („Isolation 2500 V", „MOSFET 100 V"). */
 const RATING = /isol|\besd\b|spannungsfest|kondensator|mosfet|\bfet\b|\belko|varistor|\btvs\b|diode|prüfspannung/
 const overVoltText = (vs: number[]) => `${vs.map(v => String(v).replace('.', ',')).join(' V, ')} V: Der Entwurf baut nur Kleinspannung bis 60 V, die Regler im Baukasten vertragen höchstens 32 V am Eingang.`
-const LFP_TEXT = 'LiFePO4-Zelle: Der Laderegler im Baukasten lädt bis 4,2 V (Li-Ion) – für LiFePO4 (3,65 V) wäre das gefährlich, ein passender Laderegler fehlt.'
+/** „3 AA", „3x AAA", „AA x4": Mignon- und Micro-Zellen, auch ohne das Wort Batterie (nur groß geschrieben) */
+const AA_BARE = /(?<![\wäöüß.,-])(\d{1,2}|zwei|drei|vier|fünf|sechs|acht)\s*(?:[x×]\s*|stück\s+)?(AAA?)(?![\wäöüß]|[\s-]*(?:batter|zelle|akku|cell|alkali))/g, AA_AFTER = /(?<![\wäöüß])(AAA?)\s*[x×]\s*(\d{1,2})(?![\wäöüß]|[.,]\d)/g
+const LFP_LABEL = 'LiFePO4-Zelle', LFP_TEXT = LFP_LABEL + ': Der Laderegler im Baukasten lädt bis 4,2 V (Li-Ion) – für LiFePO4 (3,65 V) wäre das gefährlich, ein passender Laderegler fehlt.'
+export const wishesLfp = (text: string): boolean => present(text.toLowerCase(), 'lifepo\\w*|\\blfp\\b')
+/**
+ * „Ohne das weiterbauen": nimmt den Punkt aus „fehlt im Baukasten". Bei der LiFePO4-Zelle fällt der ganze Akkuteil weg – sonst stünde der
+ * Li-Ion-Lader (4,2 V) samt Stecker doch auf der Platine, und jemand steckt die gewünschte Zelle dort an.
+ */
+export function withoutMissing(req: Requirements, gone: (sentence: string) => boolean): Requirements {
+  const rest = req.missing?.filter(m => !gone(m)), o: Requirements = { ...req }
+  if (rest?.length) o.missing = rest; else delete o.missing
+  if (!req.missing?.some(m => gone(m) && missingLabel(m) === LFP_LABEL) || o.power.source !== 'battery') return o
+  return { ...o, power: { source: 'usb', vMin: 4.5, vMax: 5.5 }, features: o.features.filter(f => f !== 'lipo') }
+}
 
 /**
  * Liest die Anforderungen aus einem Satz (deutsch oder englisch). known nennt die Felder, die sicher erkannt sind –
@@ -681,7 +703,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Tippfehler in Fachwörtern vorab geradeziehen; der Satz des Nutzers bleibt als summary unverändert
   // Pufferbatterie der Uhr gleich lang ausblenden (die Stellen in raw und t müssen zueinander passen, siehe CAN)
   // „netzteil 5v,60 pro meter,10m": Komma ohne Leerzeichen ist eine Aufzählung, keine Kommazahl
-  const typed = fixTypos(text.trim()).text.replace(/([a-zäöüß%)]),(?=\d)/gi, '$1, '), raw = plainUnits(countOrder(typed)), t0 = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length)), io = readIo(t0, present), t = noSensorOut(t0, io.rest)
+  const typed = fixTypos(text.trim()).text.replace(/([a-zäöüß%)]),(?=\d)/gi, '$1, ').replace(AA_BARE, (_, n: string, k: string) => `${n} ${k}-Batterien`).replace(AA_AFTER, (_, k: string, n: string) => `${n} ${k}-Batterien`), raw = plainUnits(countOrder(typed)), t0 = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length)), io = readIo(t0, present), t = noSensorOut(t0, io.rest)
   const r = defaultRequirements(text.trim())
   const known = new Set<string>()
   const f = new Set<Feature>()
@@ -708,7 +730,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   else if (head) { r.name = (goal ? `${head} ${goal}` : head).slice(0, 40); known.add('name') }
 
   // Mikrocontroller
-  if (/ohne\s+(mikro)?controller|ohne\s+(mcu|prozessor|µc)|kein(en)?\s+(mikro)?(controller|prozessor|mcu|µc)|rein(e)?\s+hardware|nur\s+hardware|without\s+(an?\s+)?(mcu|micro-?controller|processor)|no\s+(mcu|micro-?controller|processor)/.test(t)) { r.mcu = 'none'; known.add('mcu') }
+  if (/ohne\s+(mikro)?controller|ohne\s+(mcu|prozessor|µc)|kein(en?)?\s+(mikro)?(controller|prozessor|mcu|µc)|rein(e)?\s+hardware|nur\s+hardware|without\s+(an?\s+)?(mcu|micro-?controller|processor)|no\s+(mcu|micro-?controller|processor)/.test(t)) { r.mcu = 'none'; known.add('mcu') }
   // ausdrücklich genannter Controller (Katalog): gilt, auch wenn es dafür noch keinen Baustein gibt – die Prüfung hält dann
   // an und fragt nach, statt still den ESP32-S3 zu bauen. Zielgeräte („für den Arduino Uno") und Verneintes zählen nicht.
   else if (namedController(t)) {
@@ -731,7 +753,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   if (present(t, 'i2c|i²c|\\biic\\b|qwiic|stemma')) f.add('i2c')
   if (present(t, 'quarz|crystal|oszillator')) f.add('crystal')
   // DC-Motoren; Schrittmotoren und BLDC stehen unter „fehlt im Baukasten"
-  const tm = t.replace(/schrittmotor\w*|stepper\w*|\bbldc[\w-]*|brushless[\w-]*/g, ' ').replace(AC_MOTOR, ' ')
+  const tm = t.replace(/schrittmotor\w*|stepper\w*|\bbldc[\w-]*|brushless[\w-]*/g, ' ').replace(AC_MOTOR, ' ').replace(/motor(?:rad|räder|roller|boot|haube|raum|säge)[a-zäöüß]*/g, ' ')
   const tNoAc = t.replace(AC_MOTOR, m => ' '.repeat(m.length))
   if (present(tm, 'motor|h-?br(?:ü|ue)cke|h-?bridge')) {
     f.add('motor')
@@ -796,7 +818,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (n && !(n === 1 && how.word)) known.add('counts.load')
     // „2 Lüfter und Pumpe": ein ungezählter Posten neben gezählten – mitzählen, aber nachfragen; „mehrere Ventile", „4 Relais, 4 Pumpen" ebenso
     // „Relais 1 bis 4", „Ausgänge 1-8"
-    const span = /(?:relais|relays|ausgäng\w*|kanäle|outputs|channels)\s+1\s*(?:bis|-|–|to)\s*(\d{1,2})(?![\d.,]|\s*(?:v|a|ma|w)(?![a-zäöüß]))/.exec(tl)
+    const span = /(?:relais|relays|ausgäng\w*|kanäle|outputs|channels)\s+1\s*(?:bis|-|–|to)\s*(\d{1,4})(?![\d.,]|\s*(?:v|a|ma|w)(?![a-zäöüß]))/.exec(tl)
     if (!n && span) { r.counts.load = Number(span[1]); known.add('counts.load') }
     const extra = hits.length ? [...tl.matchAll(new RegExp(LOAD_KEY, 'g'))].filter(m => !generic(m[0]) && !(coilOf && ownCoil(m)) && !/(?:^|\s)für\s+(?:(?:den|die|das|ein|eine|einen)\s+)?$/.test(tl.slice(Math.max(0, m.index! - 12), m.index)) && !hits.some(h => m.index! < h.end && m.index! + m[0].length > h.at)
       && (/(?:^|[^\wäöüß])(?:und|sowie|and|plus)\s+$/.test(tl.slice(Math.max(0, m.index! - 8), m.index)) && hits.some(h => h.end <= m.index! && m.index! - h.end < 16) || hits.some(h => h.at >= m.index! && /^[a-zäöüß]*\s+(?:und|sowie|and|plus)\s+$/.test(tl.slice(m.index! + m[0].length, h.at)))
@@ -812,7 +834,8 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (relayOnly) { r.loadCurrent = 0.2; known.add('loadCurrent') }
   }
   // Status-LEDs: ohne LED-Streifen und ohne Betriebs-LED (die ist die Ergänzung pwrled, keine Status-LED am GPIO)
-  const noLed = (s: string) => s.replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|lampen?|leuchten?|spots?|birnen?|kan[aä]l\w*|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*|controller\w*|(?:an)?steuer\w*|regler\w*|platine\w*|projekt\w*)/g, '').replace(PWRLED_RE, ' ')
+  // „120 LEDs pro Meter" beschreibt einen Streifen, keine 120 Status-LEDs
+  const noLed = (s: string) => s.replace(/\d+\s*(?:x\s*)?(?:smd-?\s*)?leds?\s*(?:\/|pro|je|per)\s*(?:m|meter)(?![a-zäöüß])/g, ' ').replace(/led[- ]?(streifen|strips?|leisten?|b[äa]nder|band|strahler|lampen?|leuchten?|spots?|birnen?|kan[aä]l\w*|dimmer\w*|str[aä]ng\w*|treiber\w*|beleuchtung\w*|controller\w*|(?:an)?steuer\w*|regler\w*|platine\w*|projekt\w*)/g, '').replace(PWRLED_RE, ' ')
   // „WS2812 mit 30 LEDs": Das sind die LEDs des Streifens, keine Status-LEDs
   const pixLess = (s: string) => pixels ? withoutStripOuts(s).replace(/(?:ws28\d\d\w?|sk68\d\d\w?|neopixel)[\s-]*leds?(?![a-zäöüß])/g, m => ' '.repeat(m.length)).replace(/\d+\s*(?:x\s*)?(?:rgbw?[- ]?)?leds?(?![a-zäöüß])/, m => ' '.repeat(m.length)).replace(/(?<!\d)(?:1[7-9]|[2-9]\d|\d{3,})\s*leds?(?![a-zäöüß])/g, m => ' '.repeat(m.length)) : s
   const leds = pixLess(noLed(t)), ledsC = pixLess(noLed(tc))
@@ -924,7 +947,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     // Ausgangsspannung eines Reglers: „5-V-Regler", „5 V Spannungsregler", „von 12 V auf 5 V", „Regler … auf 5 V",
     // „Spannungsregler 5 V", „Step-down-Regler für 5 V", „geregelte 5 V" – eine Schiene, nicht der Eingang und nie die
     // Motorspannung. Andere Spannungen als 3,3 V und 5 V kann kein Regler im Baukasten.
-    const outCue = /^[\s-]*(?:(?:fest|längs|schalt|linear|spannungs)?regler|ausgangsspannung|geregelt|stabilisiert)/.test(post)
+    const outCue = /^[\s-]*(?:(?:fest|längs|schalt|linear|spannungs)?regler|ausgangsspannung|geregelt|stabilisiert)/.test(post) || new RegExp('^' + PSU_FROM).test(t.slice(b, b + 60))
       || (/\bauf\s+$/.test(pre) && (/\d\s*-?\s*v(?:olt)?\s+auf\s+$/.test(pre) || REGULATOR_RE.test(t) || REG_NEAR.test(pre)))
       || (!inCue && (/(?:geregelte\w*|stabilisierte\w*)\s+$/.test(pre) || (REG_BEFORE.test(pre) && !SOURCE_AFTER.test(post))))
     // Motorspannung: das nächste Stichwort ist ein Motor und steht in der Nähe („6-V-Motor", „Motoren mit 9 V") – eine
@@ -973,7 +996,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     const n = aa[1] ? toNum(aa[1]) : 0
     if (n >= 1) { r.power = { source: 'dc', vMin: r1(n * 0.9), vMax: r1(n * 1.6) }; known.add('power') }
   }
-  else if (src && !vRange && battery) { r.power = { source: 'dc', ...src }; known.add('power') }
+  else if (src && !vRange && battery) { r.power = { source: 'dc', ...src }; known.add('power'); if (LEAD.test(t) && !(vin !== undefined && vin >= 4 && vin % 2 === 0)) known.add('guess:lead') }
   else if (cells >= 2) {
     r.power = range('dc', r1(cells * 3.7), true); known.add('power')
     // „2 Zellen" ohne „in Reihe" oder „parallel": Steht die Packspannung nicht da, wird gefragt
@@ -998,7 +1021,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   } else if (pixels && !battery && !usb && !usbPower && [...t.matchAll(/(?<!\d|\d[.,])(\d+(?:[.,]\d+)?)\s*-?\s*v(?:olt)?(?![a-zäöüß])/g)].map(m => m[1]).join().replace(/,?3[.,]3/g, '').split(',').filter(Boolean).every((x, _i, l) => x === '5' && l.length > 0) && /(?<!\d|\d[.,])5\s*-?\s*v/.test(t)) { r.power = range('dc', 5); known.add('power')
   } else if (battery) { r.power = range('battery', 3.7); known.add('power') }   // welcher Akku gemeint ist, fragt akku.art (questions.ts)
   else if (usbPower || usb) { r.power = range('usb', 5); known.add('power') }
-  if (/lifepo|\blfp\b/.test(t) && r.power.source === 'battery') lack(LFP_TEXT)
+  if (wishesLfp(t) && r.power.source === 'battery') lack(LFP_TEXT)
   // Last mit anderer Spannung als der Eingang: merken, die Prüfung sagt es offen (die Lastklemmen führen die Eingangsspannung)
   const lv = loadVolts.find(x => x.at !== pick?.at || known.has('power') && r.power.source !== 'battery' && (x.v < r.power.vMin * 0.9 || x.v > r.power.vMax * 1.1))
   if (lv) { r.loadVoltage = lv.v; known.add('loadVoltage') }
@@ -1078,6 +1101,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Analogeingang, NTC, Lüfter, Drehgeber, Schrittmotor, Not-Aus (io.ts)
   for (const id of io.extras) x.add(id)
   Object.assign(r.counts, io.counts); for (const k of io.known) known.add(k)
+  for (const [id, n] of io.over) lack(countCapText(n, IO_NAMES[id][1], IO_MAX[id]))
   if (io.anaRange) r.anaRange = io.anaRange
   if (io.ntcR) r.ntcR = io.ntcR
   if (io.stepperType) r.stepperType = io.stepperType
@@ -1118,7 +1142,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Reine Versorgungsplatine („5-V-Spannungsregler von 12 V"): kein Mikrocontroller, solange nichts ihn braucht und der
   // Text keinen nennt – Sicherung, TVS und Betriebs-LED brauchen keinen. 3,3 V gibt es dann nur, wenn sie verlangt sind
   // (oder etwas an ihnen hängt, siehe normalize); nennt der Auftrag gar keine Ausgangsspannung, fragt openQuestions danach.
-  const regulator = REGULATOR_RE.test(t) || /(?:aus|von)\s+\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?\s+(?:mach\w*|erzeug\w*|wird|werden)\s+\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t) || /\d\s*-?\s*v(?:olt)?\s*(?:auf|zu|nach|to|->|→)\s*\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t)
+  const regulator = REGULATOR_RE.test(t) || new RegExp('v(?:olt)?' + PSU_FROM).test(t) || /(?:aus|von)\s+\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?\s+(?:mach\w*|erzeug\w*|wird|werden)\s+\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t) || /\d\s*-?\s*v(?:olt)?\s*(?:auf|zu|nach|to|->|→)\s*\d+(?:[.,]\d+)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t)
   // Strom der Schiene: „auf 5 V, 3 A", „5-V-Ausgang mit 2 A" – nicht der Strom einer Last oder des Netzteils
   const rail = /(?:auf\s+|ausgang\w*\s+(?:von\s+|mit\s+)?|liefert\s+|geregelte?\w*\s+)(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s,/(]*(?:mit|bei|bis(?:\s+zu)?|und|max\.?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])|(?:^|[^\d.,])(?:5|3[.,]3)\s*-?\s*v(?:olt)?[\s-]*(?:ausgang|schiene|regler|versorgung)\w*[\s,(]*(?:mit|bei|für|bis(?:\s+zu)?)?\s*(\d+(?:[.,]\d+)?)\s*(m?)a(?![a-zäöüß])/.exec(t)
   if (rail && r.rails.some(v => v === 5 || v === 3.3)) { r.railCurrent = r2(num(rail[1] ?? rail[3]) / ((rail[2] ?? rail[4]) ? 1000 : 1)); known.add('railCurrent') }
@@ -1267,6 +1291,14 @@ const firstNum = (s: string) => { const m = /(\d+(?:[.,]\d+)?)/.exec(s); return 
 export function applyAnswer(req: Requirements, field: string, answer: string): Requirements {
   return applyAnswerEx(req, field, answer).req
 }
+/** „keine", „keine Motoren" – aber nicht „keine Ahnung" */
+const NO_NUMBER = /^(?:kein(?!\w*\s+(?:ahnung|plan|idee|angabe|zahl|wunsch|vorgabe))|null|nein|none)/
+/** Anzahl aus einer Antwort: „drei", „einer", „ein Dutzend"; „ein paar" ist keine (NaN) */
+function countAnswer(t: string): number {
+  if (/(?<![a-zäöüß])ein\s+(?:dutzend)/.test(t)) return 12
+  const m = new RegExp(`(?:^|[^\\w.,])${NUM}(?![.,]\\d)`).exec(t.replace(/(?<![a-zäöüß])ein\s+(?:paar|bisschen|wenig)/g, ' '))
+  return m ? toNum(m[1]) : NO_NUMBER.test(t) ? 0 : NaN
+}
 /** Ergebnis einer Antwort: understood = die Antwort wurde verstanden und übernommen; sonst sagt note ehrlich, warum nicht. */
 export interface AnswerResult { req: Requirements; understood: boolean; note?: string }
 /**
@@ -1288,12 +1320,15 @@ export function applyAnswerEx(req: Requirements, field: string, answer: string):
   }
   if (!a) return { req: normalize(r), understood: false, note: 'Keine Antwort.' }
   switch (field) {
+    case 'batterie.art': return applyAnswerEx(req, 'power', answer)
     case 'ntc': { if (v === 10 || v === 100) { r.ntcR = v * 1000 as NtcR; delete r.ntcOhm } else fail('Der NTC-Eingang ist für Fühler mit 10 oder 100 kΩ bei 25 °C ausgelegt.'); break }
     case 'anaRange': { const hi = /(?:-|–|bis)\s*(\d+(?:[.,]\d+)?)/.exec(t)?.[1], x = hi ? Number(hi.replace(',', '.')) : v; if (x === 5 || x === 10) r.anaRange = x; else if (x === 3.3 || x === 3) r.anaRange = 3.3; else fail('Bereiche der Analogeingänge: 0–3,3 V, 0–5 V oder 0–10 V.'); break }
     case 'power': {
       // zuerst mit den Regeln des Auftrags lesen: „2S LiPo", „12-24 V", „18650", „24 V AC", „Bleiakku 12 V"
       const cell = /^(?:18650|21700)$/.test(t), bare = !cell && /^\d+(?:[.,]\d+)?(?:\s*(?:-|–|bis|\/)\s*\d+(?:[.,]\d+)?)?$/.test(t)
       const p = parseRequirements(bare ? `Eingang ${a} V` : /^(?:bis|max|höchstens|up\s+to)/.test(t) ? `Eingang ${a}` : cell ? a + ' Akku' : a)
+      // „Batterien": Ohne die Art bekäme die Platine einen Li-Ion-Lader, und Einwegzellen darf man nie laden
+      if (vagueCells(t)) { fail('Welche Batterien? Zum Beispiel „6 AA in Reihe", „Autobatterie", „9-V-Block" oder „eine Li-Ion-Zelle".'); break }
       const askN = p.known.find(x => x.startsWith('ask:cells:'))?.slice(10), max = cell ? undefined : measure(t, 'v')
       if (max !== undefined && max > 60) { fail(`${String(max).replace('.', ',')} V sind als Eingang zu viel – der Entwurf baut nur Kleinspannung bis 60 V.`); break }
       if (p.known.some(x => x.startsWith('ask:vmin:'))) { fail(`In „${a.slice(0, 60)}" steht nur die obere Grenze – welche Spannung liegt mindestens an? Zum Beispiel „12 bis 24 V".`); break }
@@ -1319,7 +1354,7 @@ export function applyAnswerEx(req: Requirements, field: string, answer: string):
       const named = namedController(t) ?? (present(t, '\\bpico\\b') ? 'pico' : undefined), was = req.mcu
       const keep = keepsUnbuildable(t)
       // ausdrücklich ohne Controller – nicht „kein ESP32" (das sagt nur, welcher es nicht sein soll)
-      const none = /^(?:nein|no|none)\b|without|ohne\s+(?:mikro-?)?controller|ohne\s+(?:mcu|prozessor|µc)|kein(?:en)?\s+(?:mikro-?)?(?:controller|prozessor|mcu|µc)|^(?:ohne|keine[nr]?)[\s,.!]*$/.test(t)
+      const none = /^(?:nein|no|none)\b|without|ohne\s+(?:mikro-?)?controller|ohne\s+(?:mcu|prozessor|µc)|kein(?:en?)?\s+(?:mikro-?)?(?:controller|prozessor|mcu|µc)|^(?:ohne|keine[nr]?)[\s,.!]*$/.test(t)
       if (keep) { /* bewusst beim nicht baubaren Controller bleiben – die Prüfung hält den Plan an */ }
       else if (named) r.mcu = named
       else if (none) r.mcu = NO_MCU
@@ -1428,7 +1463,7 @@ export function applyAnswerEx(req: Requirements, field: string, answer: string):
     }
     case 'qty': if (v !== undefined) r.qty = clamp(Math.round(v), 1, 10000); else fail(`In „${a.slice(0, 60)}" steht keine Stückzahl.`); break
     case 'counts.led': case 'counts.load': case 'counts.motor': {
-      const kind = field.slice(7) as 'led' | 'load' | 'motor', m = new RegExp(`(?:^|[^\\w.,])${NUM}(?![.,]\\d)`).exec(t), n = m ? toNum(m[1]) : /^(?:kein|null|nein|none)/.test(t) ? 0 : NaN
+      const kind = field.slice(7) as 'led' | 'load' | 'motor', n = countAnswer(t)
       if (!Number.isFinite(n) || n > COUNT_READ) fail(`In „${a.slice(0, 60)}" steht keine Anzahl, mit der ich etwas anfangen kann.`)
       else if (n === 0) { r.counts[kind] = 0; r.features = r.features.filter(x => x !== kind) }
       // zu viele Motoren meldet die Prüfung selbst; bei LEDs und Lasten nicht still kürzen
@@ -1437,7 +1472,7 @@ export function applyAnswerEx(req: Requirements, field: string, answer: string):
       break
     }
     case 'counts.button': case 'counts.input': {
-      const key = field === 'counts.button' ? 'button' : 'input', x: Extra = key === 'button' ? 'button' : 'inputs', max = key === 'button' ? BUTTON_MAX : INPUT_MAX, m = new RegExp(`(?:^|[^\\w.,])${NUM}(?![.,]\\d)`).exec(t), n = m ? toNum(m[1]) : /^(?:kein|null|nein|none)/.test(t) ? 0 : NaN
+      const key = field === 'counts.button' ? 'button' : 'input', x: Extra = key === 'button' ? 'button' : 'inputs', max = key === 'button' ? BUTTON_MAX : INPUT_MAX, n = countAnswer(t)
       if (!Number.isFinite(n) || n > COUNT_READ) { fail(`In „${a.slice(0, 60)}" steht keine Anzahl, mit der ich etwas anfangen kann.`); break }
       r.extras = [...(req.extras ?? []).filter(e => e !== x), ...(n ? [x] : [])]; r.counts[key] = Math.min(n, max)
       if (n > max) r.missing = [...new Set([...(req.missing ?? []), countCapText(n, key === 'button' ? 'Taster' : 'Eingänge', max)])]
@@ -1964,7 +1999,7 @@ export function coverage(req: Requirements, blockIds: string[], dropped: string[
   done.push(...sens); open.push(...gaps)
   if (req.acInput !== undefined) open.push('Versorgung mit Wechselspannung (Gleichrichter fehlt im Baukasten)')
   for (const m of req.missing ?? []) open.push(`${missingLabel(m)} (fehlt im Baukasten)`)
-  for (const m of dropped) if (!req.missing?.includes(m)) open.push(`${missingLabel(m)} (fehlt im Baukasten, weggelassen)`)
+  for (const m of dropped) if (!req.missing?.includes(m)) open.push(`${missingLabel(m)} (${/höchstens (\d+)/.exec(m) ? `gebaut werden nur ${/höchstens (\d+)/.exec(m)![1]}, mehr setzt der Baukasten nicht` : 'fehlt im Baukasten, weggelassen'})`)
   const total = done.length + open.length + assumed.length
   return { done, open, ...(assumed.length ? { assumed } : {}), covered: done.length, total, complete: open.length === 0, text: `Auftrag abgedeckt: ${done.length} von ${total}` + (assumed.length ? `, ${assumed.length} angenommen` : '') + (open.length ? ` – nicht umgesetzt: ${open.join('; ')}` : '') }
 }

@@ -6,7 +6,7 @@ import { stripsOf, type Fn, type FnKind } from './functions'
 import { inText, near, ntcIn } from './fnValues'
 import { STRIP_MAX } from './pixels'
 import type { Assumption, DesignQuestion } from './questions'
-import { applyAnswerEx, BUTTON_MAX, EXTRAS, INPUT_MAX, normalizeRequirements, type Extra, type Feature, type Requirements } from './requirements'
+import { applyAnswerEx, BUTTON_MAX, cellsAtTerminal, EXTRAS, INPUT_MAX, normalizeRequirements, wishesLfp, type Extra, type Feature, type Requirements } from './requirements'
 
 const PIXEL = /ws28|sk68|neopixel|adress|digital/i
 /** Art aus dem Namen berichtigen: „motor: Lüfter" ist eine Last, „sensor: Temperaturfühler" ein Klimasensor, ein 12-V-Streifen kein adressierbarer */
@@ -129,7 +129,10 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
   const cell = of('battery')[0], inp = of('supply_in').find(f => !/solar/i.test(f.name ?? '')), src = cell ?? inp
   if (!decided.has('power')) {
     const usb = !cell && /usb/i.test(inp?.name ?? '') && !((inp?.volts ?? 5) > 5.5), v = src?.volts, cellText = /\b1\s?s\b|zelle|18650|li-?ion|li-?po/i.test(cell?.name ?? '')
-    const want = usb ? 'USB-C (5 V)' : cell ? v ? v <= 4.3 ? 'Akku (Li-Ion)' : `Akku ${de(v)} V` : cellText ? 'Akku (Li-Ion)' : '' : v ? `Netzteil ${de(v)} V` : ''
+    // „LiFePO4", „Autobatterie", „6 AA": Der Name sagt mehr als eine Spannung und hält eine falsche Zelle vom Li-Ion-Lader fern
+    const named = cell?.name && (wishesLfp(cell.name) || cellsAtTerminal(cell.name.toLowerCase())) ? `${cell.name}${v && !/\d\s*v/i.test(cell.name) ? ` ${de(v)} V` : ''}` : ''
+    const want = named || (usb ? 'USB-C (5 V)' : cell ? v ? v <= 4.3 ? 'Akku (Li-Ion)' : `Akku ${de(v)} V` : cellText ? 'Akku (Li-Ion)' : '' : v ? `Netzteil ${de(v)} V` : '')
+    if (named && wishesLfp(named) && r.power.source === 'battery' && !wishesLfp(text)) { const a = applyAnswerEx(r, 'power', named); if (a.understood) r = { ...a.req, extras: [...(a.req.extras ?? [])] } }
     if (k.has('power')) {
       const { source, vMin, vMax } = r.power, mid = source === 'dc' && Math.abs(vMin / 0.9 - vMax / 1.1) < 0.2 ? vMax / 1.1 : undefined
       if (v && want && (v < vMin * 0.97 || v > vMax * 1.03)) clash('power', 'Versorgung', source === 'usb' ? 'USB-C (5 V)' : source === 'battery' ? 'Akku (Li-Ion)' : mid ? `Netzteil ${de(Math.round(mid * 10) / 10)} V` : `${de(vMin)} bis ${de(vMax)} V`, want, inText(t, v, 'v'))

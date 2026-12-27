@@ -751,9 +751,9 @@ if (lauf1) {
   // Mikrocontroller kommt nicht mehr still dazu: ohne Stichwort wird gefragt, „Nein" bleibt
   const h5 = await runFast('Platine mit 2 Tastern, USB-C', (q, o, c) => c ? 'Ohne Ergänzungen' : /Mikrocontroller/.test(q) ? 'Nein, ohne Mikrocontroller' : o[0])
   ok(h5.asked.some(q => /Mikrocontroller/.test(q)) && h5.p.req?.mcu === 'none' && !h5.plans.at(-1)?.blocks.some(b => b.id === 'esp32s3'), 'kein Controller im Text: nachgefragt, „Nein" baut ohne ESP32')
-  // nichts erkannt: Warnung statt stiller Grundplatine
+  // nichts erkannt: zuerst nach der Aufgabe fragen, statt die leere Grundplatine zu bauen
   const h6 = await runFast('Mach mir eine schöne Platine', (q, o, c) => c ? 'Ohne Ergänzungen' : o[0])
-  ok(h6.p.log.some(l => l.kind === 'warnung' && /keine Funktion erkannt/.test(l.text)), 'nichts erkannt: Warnung „nur die Grundplatine"')
+  ok(h6.asked.some(q => /Was soll die Platine tun/.test(q)) && !!h6.p.req?.features.includes('load'), 'nichts erkannt: nach der Aufgabe gefragt, die Antwort wird geplant')
 }
 
 // ---------- 4: Bericht ohne Lauf ----------

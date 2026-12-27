@@ -4,7 +4,7 @@
 // Die Zahlen in den Texten kommen aus denselben Grenzen wie die Prüfung (LIMITS), damit Text und Schaltung zusammenpassen.
 import { ledsFor, STRIP_MAX } from './pixels'
 import { BLOCKS, type BlockNet, type CircuitBlock } from '../schematic/blocks'
-import { checkRequirements, LIMITS, LOAD_SWITCH, type Requirements } from './requirements'
+import { checkRequirements, LIMITS, LOAD_SWITCH, wishesLfp, type Requirements } from './requirements'
 import { planIo, type IoCtx } from './io'
 import { COOL_CM2, DT_MAX, F_PWM, flybackDiode, loadCapBlock, loadCapFor, pfetRth, GATE_DRIVER, highSideDesign, highsideBlock, loadKind, lowsideBlock, lowsideFet, NFETS, PFET, PFET60, RDS_HOT, terminalFor, TERMINAL_SHARE, TERMINALS } from './loads'
 import { CONTACT_VMAX, RELAY_GAP, relayBlock, relayDesign } from './relay'
@@ -387,6 +387,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     if (vbus) {
       const ah = Math.max(0, ...[...req.summary.matchAll(/(\d+(?:[.,]\d+)?)\s*(m)?ah(?![a-zäöü])/gi)].map(m => parseFloat(m[1].replace(',', '.')) * (m[2] ? 1e-3 : 1)))
       if (ah > CHARGE_AH) warnings.push(`Akku mit ${de(ah, 1)} Ah: Mit ${de(CHARGE_A, 2)} A dauert das Laden rund ${de(chargeHours(ah), 0)} h, die Zeitgrenze des Ladereglers greift schon nach ${de(CHARGE_H)} bis 11,3 h. Er bricht dann mit Fehler ab; einmal ab- und anstecken setzt das Laden fort. Zellen bis ${de(CHARGE_AH)} Ah werden in einem Zug voll.`)
+      if (wishesLfp(req.summary)) warnings.push('Akku: Im Wunsch steht LiFePO4, der Lader auf der Platine lädt aber bis 4,2 V. Nur eine Li-Ion- oder LiPo-Zelle anschließen, eine LiFePO4-Zelle (3,65 V) würde überladen und kann brennen.')
       add(chargerBlock(), 'Lädt die Li-Ion-Zelle mit 0,5 A und versorgt dabei die Schaltung aus dem Eingang', vbus === 'VBUS' ? {} : { VBUS: vbus })
       // Platzhalter: Verpolschutz und Zellenschutz stehen erst nach der Strombilanz fest (unten ersetzt)
       add(batteryGuardBlock(0.5), 'Zwischen Zelle und Schaltung')

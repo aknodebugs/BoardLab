@@ -58,6 +58,7 @@ const SAY: Record<string, (string | null)[]> = {
   'lader.zellen': ['Ladegerät für eine Li-Ion-Zelle', 'Ladegerät für 3 Zellen', 'Ladegerät für LiFePO4'],
   'regler.waerme': ['12 V auf 5 V mit 2 A, offen aufgebaut', '12 V auf 5 V, 2 A nur kurzzeitig', '12 V auf 5 V mit 2 A im geschlossenen Gehäuse'],
   umgebung: ['fürs Wohnzimmer', 'für den Garten', 'für den Schaltschrank', 'fest im Auto verbaut'],
+  'batterie.art': ['Sensor mit 6 AA-Batterien', 'Sensor an der Autobatterie', 'Sensor mit einer Li-Ion-Zelle statt Batterien'],
   'akku.art': ['Motor mit Akku, eine Li-Ion-Zelle', 'Motor mit 2S Akku', 'Motor mit 12 V Akku', 'Motor mit 24 V Akku'],
   'led.laenge': ['WS2812 mit 60 LEDs pro Meter, 1 m', 'WS2812 mit 60 LEDs pro Meter, 2 m', 'WS2812 mit 60 LEDs pro Meter, 5 m', 'WS2812 mit 60 LEDs pro Meter, 10 m'],
   'led.einspeisung': ['WS2812, 600 LEDs, Einspeisung alle 2 m', 'WS2812, 600 LEDs, Helligkeit begrenzen'],
@@ -65,8 +66,8 @@ const SAY: Record<string, (string | null)[]> = {
   befestigung: ['Platine zum Verschrauben', 'auf Hutschiene', 'ohne Löcher'],
   bestueckung: ['Bestückung vom Fertiger', 'von Hand löten']
 }
-/** Zahlen liest der Parser selbst; beim Budget gibt es nichts zu wählen */
-const PARSED = ['motorCurrent', 'railCurrent', 'senseCurrent', 'motor.strom', 'budget']
+/** Zahlen liest der Parser selbst; beim Budget gibt es nichts zu wählen, und nach dem Zweck wird nur gefragt, wenn der Wunsch keinen nennt */
+const PARSED = ['zweck', 'motorCurrent', 'railCurrent', 'senseCurrent', 'motor.strom', 'budget']
 
 console.log('Jede Frage, jede Antwort')
 {

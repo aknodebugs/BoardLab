@@ -6,7 +6,7 @@
 // und Mehrkosten (4 Lagen).
 import type { ToolRunner } from './local'
 import { LAYOUT_READY } from '../core/quality/limits'
-import { applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, keepsUnbuildable, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
+import { applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, keepsUnbuildable, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, withoutMissing, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
 import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'
 import { availableControllers, controllerById, controllerShort, isAvailable } from '../core/design/controllers'
 import { briefing, catalogAnswer, isDeviceQuestion, knownAfter, openFromAnswers } from '../core/design/questions'
@@ -97,6 +97,8 @@ export interface EntwurfOptions {
   resume?: { last: EntwurfProgress; note: string }
 }
 
+/** Grund einer Ausnahme in einer Zeile; auch wenn kein Error geworfen wurde oder der Text leer ist */
+const why = (e: unknown): string => (e instanceof Error ? e.message : String(e ?? '')).trim().slice(0, 120) || 'keine Angabe'
 /** Felder, die der Stichwort-Parser sicher erkannt hat, gehen der Deutung des Modells vor (Regex irrt seltener als ein kleines Modell). */
 export function mergeRequirements(llm: Requirements, parsed: Requirements, known: string[]): Requirements {
   // Funktionen: Hat der Parser welche erkannt, gelten seine – dazu die des Modells, für die der Auftrag einen Anhalt hat
@@ -504,7 +506,11 @@ function restatesPlan(base: Requirements, rest: string, bound: boolean): boolean
  * Modell, Rückfrage) und wird nie still übergangen. Ohne base zählt nur, was bloß bestätigt. plan = Antwort an „So bauen?"
  * (dort ist auch „ändern" ein Wunsch).
  */
+const PLAN_OK = /^(?:(?:nein|nee|nö|ne|ok|okay|ja)[,.!]?\s+)?(?:nichts (?:mehr )?(?:zu )?(?:ver)?ändern|keine? (?:weitere[nr]? )?änderung(?:en)?(?: mehr| nötig| bitte)?|(?:alles|ist|is) (?:gut|bestens|in ordnung)|(?:das )?passt(?: (?:schon|so|alles))+|(?:bau|mach) (?:es|das|die platine|sie) (?:bitte )?so|so bauen)(?:[,.!]?\s*(?:danke|bitte|so bauen|bauen|bau (?:es|das)(?: so)?))?[\s.!]*$/i
+/** „ok, lass es", „lass gut sein" winkt ab; „lass es so" und „lass es uns bauen" stimmen zu */
+const PLAN_OFF = /(?<![a-zäöüß])lass(?:e|t|en wir)?\s+(?:es|das|mal|gut|lieber)(?![a-zäöüß])(?!\s+(?:so|uns|ruhig\s+so|bitte\s+so|bauen)(?![a-zäöüß]))/i
 export function confirmsOnly(reply: string | ReplyParts, base?: Requirements, plan = false): boolean {
+  if (plan && typeof reply === 'string') { if (PLAN_OFF.test(reply)) return false; if (PLAN_OK.test(reply.trim())) return true }
   const r = typeof reply === 'string' ? replyParts(reply) : reply
   if (!r.yes) return false
   if (!r.rest) return true
@@ -656,7 +662,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
         }
       } catch (e) {
         if (d.signal.aborted) throw e
-        log(`Das Modell hat den Auftrag nicht sauber geliefert (${(e as Error).message.slice(0, 120)}) – ich lese ihn selbst nach Stichworten.`, 'warnung')
+        log(`Das Modell hat den Auftrag nicht sauber geliefert (${why(e)}) – ich lese ihn selbst nach Stichworten.`, 'warnung')
       }
     }
     }
@@ -839,7 +845,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     if (d.assess) {
       log('Das Sprachmodell schreibt die Einschätzung …')
       try { p.assessment = (await d.assess(assessPrompt(req, p.plan!, score, p.coverage))).trim(); stop() }
-      catch (e) { if (d.signal.aborted) throw e; log('Keine Einschätzung vom Modell: ' + (e as Error).message.slice(0, 120), 'warnung') }
+      catch (e) { if (d.signal.aborted) throw e; log('Keine Einschätzung vom Modell: ' + why(e), 'warnung') }
     }
     mirror()
     const fab = await call<{ ok: boolean; do_not_order?: string; folder: string; blockers: string[]; checks_failed: string[]; order: { level: string; items: string[] }; price_usd: { boards: number; assembly: number | null; qty: number } }>('export_fab', { ...(o.folder ? { folder: o.folder } : {}), qty: req.qty, report: report(req, p.plan!, score, p.rounds, p.assessment, p.suggest, p.coverage) })
@@ -930,9 +936,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     const all = isMissing && others.length > 1 && /^ohne alle\b/i.test(a)
     if (all || (isMissing && /^ohne das weiterbauen/i.test(a))) {
       const gone = all ? others : [block[0]]
-      const rest = req.missing!.filter(m => !gone.includes(m))
-      req = { ...req, missing: rest }
-      if (!rest.length) delete req.missing
+      req = withoutMissing(req, m => gone.includes(m))
       for (const m of gone) droppedMissing.add(m)
       log(`Weggelassen: ${gone.map(missingLabel).join(', ')} – steht in der Abdeckung und im Bericht als nicht umgesetzt.`)
       return 'dropped'
@@ -1006,7 +1010,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
         }
       } catch (e) {
         if (d.signal.aborted) throw e
-        log(`Das Modell konnte ${plan ? 'die Antwort' : 'den Nachtrag'} nicht deuten (${(e as Error).message.slice(0, 120)}).`, 'warnung')
+        log(`Das Modell konnte ${plan ? 'die Antwort' : 'den Nachtrag'} nicht deuten (${why(e)}).`, 'warnung')
       }
     }
     // in der Architektur nur einmal nachhaken – danach steht die Frage zum Plan ohnehin wieder da
@@ -1045,7 +1049,7 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
     if (d.json) {
       log('Das Sprachmodell denkt mit …')
       try { const sp = suggestPrompt(text, req); res = mergeModel(res, await d.json(sp.prompt, suggestSchema(sp.ids)), req, declined); stop() }
-      catch (e) { if (d.signal.aborted) throw e; log(`Keine Empfehlung vom Modell (${(e as Error).message.slice(0, 100)}) – es gelten die festen Regeln.`, 'warnung') }
+      catch (e) { if (d.signal.aborted) throw e; log(`Keine Empfehlung vom Modell (${why(e)}) – es gelten die festen Regeln.`, 'warnung') }
     }
     // bei Nachträgen nur Neues anbieten – was schon einmal zur Wahl stand, bleibt, wie es entschieden wurde. Ausnahme:
     // eine noch nicht eingebaute Voraussetzung von Neuem (Signaleingang für den neuen Vorverstärker) steht wieder dabei,
