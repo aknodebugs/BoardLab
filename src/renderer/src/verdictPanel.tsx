@@ -20,7 +20,7 @@ const inLayout = (b: Board) => { const { toUser } = originFrame(b, boardOrigin()
 
 export function VerdictHead({ run }: { run: VerdictRun }) {
   const v = run.data
-  if (!v) return <p className="hint" data-help="verdict">{run.failed ? 'Gesamturteil: nicht geprüft, die Rechnung ist ausgefallen.' : 'Gesamturteil wird gerechnet …'}</p>
+  if (!v) return <p className="hint" data-help="verdict">{run.failed ? `Gesamturteil: nicht geprüft, die Rechnung ist ausgefallen${run.why ? ` (${run.why})` : ''}.` : 'Gesamturteil wird gerechnet …'}</p>
   const n = v.blockers.length + v.todo.length
   // Während neu gerechnet wird, gilt ein grünes Urteil nicht mehr: Die letzte Änderung kann es umgeworfen haben
   if (run.busy && v.verdict === 'bestellfertig') return <div className="orderlight verdict warn" data-help="verdict" aria-busy="true"><i /><div><b>Wird neu geprüft</b><span>Vor der letzten Änderung war die Platine bestellfertig.</span></div></div>

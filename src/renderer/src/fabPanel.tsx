@@ -81,9 +81,11 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
       const dead = (why: string) => { if (worker.current !== w) return; stop(); setBusy(''); setErr(`Abgebrochen: ${why || 'Die Rechnung im Hintergrund ist gescheitert.'}`); setBuilt(null); onChecks?.(null) }
       w.onerror = e => dead(e.message); w.onmessageerror = () => dead('Die Antwort aus dem Hintergrund kam beschädigt an.')
   }
+  /** Angaben, mit denen die Zeichnungen zuletzt entstanden */
+  const drawn = useRef(JSON.stringify(titles()))
   const build = () => {
     if (mask === undefined) return
-    stop(); setErr(''); setNote(''); setClash(null); setCmp(null); setBuilt(null); onChecks?.(null); setBusy('Dateien werden erzeugt und zurückgelesen …')
+    stop(); drawn.current = JSON.stringify(titles()); setErr(''); setNote(''); setClash(null); setCmp(null); setBuilt(null); onChecks?.(null); setBusy('Dateien werden erzeugt und zurückgelesen …')
     const base = board, parts = step?.()
     ask({ op: 'build', board, mask, titles: titles(), ...(parts ? { step: parts.input } : {}) }, 'build', r => { setBusy(''); if (parts?.notes.length) setNote('STEP: ' + parts.notes.join('; ') + '.'); setBuilt({ ...r.built, base, ms: r.ms, mask }); onChecks?.({ checks: r.built.contents, base }) })
   }
@@ -91,10 +93,11 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const first = useRef(true)
   useEffect(() => {
     if (first.current) { first.current = false; return }
-    if (!built || busy) return
-    const t = window.setTimeout(() => ask({ op: 'draw', titles: titles() }, 'draw', r => setBuilt(b => { if (!b) return b; const rest = b.rows.filter(x => x.group !== 'draw'), i = rest.findIndex(x => x.group === 'cad'); return { ...b, rows: [...rest.slice(0, i < 0 ? undefined : i), ...r.rows, ...(i < 0 ? [] : rest.slice(i))] } })), 500)
+    // während des Erzeugens geändert: danach nachholen, sonst trügen die Zeichnungen die alte Angabe
+    const now = JSON.stringify(titles()); if (!built || busy || now === drawn.current) return
+    const t = window.setTimeout(() => ask({ op: 'draw', titles: titles() }, 'draw', r => setBuilt(b => { drawn.current = now; if (!b) return b; const rest = b.rows.filter(x => x.group !== 'draw'), i = rest.findIndex(x => x.group === 'cad'); return { ...b, rows: [...rest.slice(0, i < 0 ? undefined : i), ...r.rows, ...(i < 0 ? [] : rest.slice(i))] } })), 500)
     return () => window.clearTimeout(t)
-  }, [rev, project, author]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rev, project, author, busy]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const stale = !!built && (!sameForFab(built.base, board) || built.mask !== mask)
   const off = busy ? 'Bitte warten' : !built ? 'Erst erzeugen' : stale ? 'Die Platine wurde seitdem geändert – erst neu erzeugen' : undefined

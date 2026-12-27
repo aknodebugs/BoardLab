@@ -1,7 +1,7 @@
-import { verdictView, type VerdictInput, type VerdictView } from './verdictJob'
+import { verdictView, type VerdictAnswer, type VerdictInput } from './verdictJob'
 
 self.onmessage = (e: MessageEvent<VerdictInput>) => {
-  let out: VerdictView | null = null
-  try { out = verdictView(e.data) } catch (x) { console.error('Gesamturteil:', x) }
+  let out: VerdictAnswer
+  try { out = { out: verdictView(e.data) } } catch (x) { console.error('Gesamturteil:', x); out = { out: null, why: x instanceof Error ? x.message : String(x) } }
   ;(self as unknown as { postMessage(m: unknown): void }).postMessage(out)
 }

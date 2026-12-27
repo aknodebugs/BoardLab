@@ -17,5 +17,6 @@ ok(!repick(a, b, S('fp', 0)).length && !repick(a, b, S('track', 0)).length, 'gew
 ok(!repick(a, copy(make([fp('C1', 9), fp('C2', 8), fp('C3', 7)], [])), S('fp', 1)).length, 'ganz andere Teile, gleich viele: nichts gewählt')
 b = moveItems(a, [{ k: 'track', i: 1 }, { k: 'fp', i: 1 }], { x: 4, y: 0 }) as Board
 ok(repick(a, b, [{ k: 'track', i: 1 }, { k: 'fp', i: 1 }]).length === 2, 'selbst verschoben: Auswahl bleibt')
+ok(!repick(a, copy(make(a.footprints, [tr(2), tr(3, 2), tr(8)])), S('track', 0)).length, 'gewählte Bahn gelöscht, eine andere dazu: die nachgerückte wird nicht gewählt')
 const s = S('fp', 0); ok(repick(a, { ...a }, s) === s, 'nichts zu tun: dieselbe Liste')
 console.log(bad ? `\n${bad} Fehler` : '\nAuswahl: alles in Ordnung'); process.exit(bad ? 1 : 0)

@@ -36,7 +36,8 @@ export function verdictView({ board, order: o, checks, current }: VerdictInput):
   }
 }
 
-export interface VerdictRun { data: VerdictView | null; /** wird gerade neu gerechnet; data ist dann der vorige Stand */ busy: boolean; failed: boolean }
+export interface VerdictAnswer { out: VerdictView | null; why?: string }
+export interface VerdictRun { data: VerdictView | null; /** wird gerade neu gerechnet; data ist dann der vorige Stand */ busy: boolean; failed: boolean; /** Grund, wenn die Rechnung ausgefallen ist */ why?: string }
 /** Rechnet kurz nach der letzten Änderung. key: was außer der Platine das Urteil ändert. */
 export function useVerdict(board: Board | null, make: () => Omit<VerdictInput, 'board'>, key: unknown[]): VerdictRun {
   const [st, setSt] = useState<VerdictRun & { nets?: string[] }>({ data: null, busy: false, failed: false }), input = useRef(make); input.current = make
@@ -44,14 +45,14 @@ export function useVerdict(board: Board | null, make: () => Omit<VerdictInput, '
     if (!board) { setSt({ data: null, busy: false, failed: false }); return }
     let w: Worker | null = null, over = false
     setSt(s => ({ ...s, busy: true }))
-    const end = (data: VerdictView | null) => { w?.terminate(); w = null; if (!over) setSt({ data, busy: false, failed: !data, nets: board.nets }) }
+    const end = (data: VerdictView | null, why?: string) => { w?.terminate(); w = null; if (!over) setSt({ data, busy: false, failed: !data, ...(data ? {} : { why }), nets: board.nets }) }
     const t = window.setTimeout(() => {
       try {
         w = new Worker(new URL('./verdictWorker.ts', import.meta.url), { type: 'module' })
-        w.onerror = w.onmessageerror = () => end(null)
-        w.onmessage = (e: MessageEvent<VerdictView | null>) => end(e.data)
+        w.onerror = e => end(null, e.message); w.onmessageerror = () => end(null)
+        w.onmessage = (e: MessageEvent<VerdictAnswer>) => end(e.data.out, e.data.why)
         w.postMessage({ ...input.current(), board: { ...board, stepData: undefined, models3d: undefined } } satisfies VerdictInput)
-      } catch { end(null) }
+      } catch (e) { end(null, e instanceof Error ? e.message : String(e)) }
     }, 900)
     return () => { over = true; window.clearTimeout(t); w?.terminate() }
   }, [board, ...key]) // eslint-disable-line react-hooks/exhaustive-deps

@@ -154,7 +154,7 @@ function repairBoard(b: Board): void {
   if (!bb || ![bb.minX, bb.minY, bb.maxX, bb.maxY].every(fin)) {
     const n = emptyBBox(), dot = (p: Vec2) => shapeBBox({ t: 'line', a: p, b: p, w: 0 }, n)
     if (b.outline[0]) b.outline[0].forEach(dot); else { b.footprints.forEach(f => { dot(f.at); f.pads.forEach(p => dot(p.at)) }); b.tracks.forEach(t => { dot(t.a); dot(t.b) }) }
-    b.bbox = fin(n.minX) ? n : { minX: 0, minY: 0, maxX: 0, maxY: 0 }
+    b.bbox = Object.values(n).every(fin) ? n : { minX: 0, minY: 0, maxX: 0, maxY: 0 }
   }
   b.warnings = (Array.isArray(b.warnings) ? b.warnings : []).filter(w => typeof w === 'string')
   if (wide) b.warnings.push(`${wide} Via(s) nannten Lagen, die es auf dieser Platine nicht gibt. Sie gelten jetzt als durchgehend – bitte die Regelprüfung ansehen.`)

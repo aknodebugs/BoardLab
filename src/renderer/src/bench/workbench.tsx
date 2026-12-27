@@ -54,8 +54,10 @@ export interface WorkbenchProps {
 const docs = docTracker('pruefstand')
 export function Workbench(p: WorkbenchProps) { const who = p.system ?? docs.seen(p.board); return <Bench key={who} who={who} {...p} /> }
 
+/** Prüfzahl über Bauteile und Netze: Zwei Vorschauen mit gleichem Namen und gleich vielen Teilen sollen sich nicht die Schalterstellungen teilen */
+const markOf = (b: Board) => { let h = 5381; for (const c of [...b.footprints.map(f => `${f.ref}=${f.value}`), ...b.nets].join('|')) h = Math.imul(h, 33) ^ c.charCodeAt(0); return (h >>> 0).toString(36) }
 function Bench(p: WorkbenchProps & { who: string }) {
-  const { board, onChange, who } = p, mem = memory.get(who), LOCAL = `boardlab:benchState:${board.source ?? ''}|${board.name}|${board.footprints.length}|${board.nets.length}`
+  const { board, onChange, who } = p, mem = memory.get(who), LOCAL = useMemo(() => `boardlab:benchState:${board.source ?? ''}|${board.name}|${markOf(board)}`, [board.source, board.name, board.footprints, board.nets])
   const [area, setAreaRaw] = useState<string>(() => read('boardlab:bench') ?? 'schaltung'), setArea = (a: string) => { setAreaRaw(a); store('boardlab:bench', a) }
   const [trials, setTrials] = useState<Trial[]>(mem?.trials ?? []), [load, setLoad] = useState<LoadCase>(mem?.load ?? 'typ'), [ownClosed, setOwnClosed] = useState<string[]>(mem?.closed ?? []), [pots, setPots] = useState<Record<string, number>>(mem?.pots ?? {}), [study, setStudy] = useState<StudyId>(mem?.study ?? 'start')
   // ohne Projektänderung (nur Ansicht) bleibt der Ausgangszustand auf diesem Rechner

@@ -24,7 +24,8 @@ export function repick(was: Board, now: Board, sel: Pick[]): Pick[] {
     const key = keyOf(was, p.k, x)
     if (list[p.i] && key && keyOf(now, p.k, list[p.i]) === key) return [p]
     let i = list.indexOf(x); if (i < 0 && key) i = list.findIndex(y => keyOf(now, p.k, y) === key)
-    if (i < 0 && old.length === list.length && alike(was, now, p.k, x, list[p.i])) return [p]
+    // Steht an dem Platz ein Teil, das es vorher schon gab, ist nur nachgerückt worden (eins gelöscht, eins dazu): das gewählte ist weg
+    if (i < 0 && old.length === list.length && alike(was, now, p.k, x, list[p.i]) && !old.some(y => y === list[p.i] || keyOf(was, p.k, y) === keyOf(now, p.k, list[p.i]))) return [p]
     same = false; return i < 0 ? [] : [{ k: p.k, i }]
   })
   return same ? sel : next
