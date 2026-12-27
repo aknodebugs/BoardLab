@@ -76,7 +76,7 @@ export function useTestpoints(o: {
     o.select(b.footprints.length - 1)
   })
   const other = () => { if (pend && pend.plan.spots.length > 1) { const pick = (pend.pick + 1) % pend.plan.spots.length; setPend({ ...pend, pick }); o.focus(pend.plan.spots[pick].at) } }
-  const del = (fi: number) => { o.removed(fi); o.apply(removeItems(board, [{ k: 'fp', i: fi }])); o.setMsg(`${board.footprints[fi]?.ref || 'Bauteil'} gelöscht. Strg+Z holt es zurück.`) }
+  const del = (fi: number) => { if (board.footprints[fi]?.locked) { o.setMsg(`${board.footprints[fi].ref || 'Das Bauteil'} ist festgesetzt. Erst in den Eigenschaften lösen.`); return } o.removed(fi); o.apply(removeItems(board, [{ k: 'fp', i: fi }])); o.setMsg(`${board.footprints[fi]?.ref || 'Bauteil'} gelöscht. Strg+Z holt es zurück.`) }
 
   const draw = (ctx: CanvasRenderingContext2D, px: number) => {
     if (pend) {

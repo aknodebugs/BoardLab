@@ -7,7 +7,10 @@ import type { Board, Footprint, Pad, Track, Vec2 } from '../src/core/model'
 import { defaultRules } from '../src/core/rules'
 import { runDrc } from '../src/core/drc'
 import { angleOff } from '../src/core/geom'
-import { addPour, addTracks, corner45, newPour } from '../src/core/edit/edit'
+import { addPour, addTracks, bodyBox, corner45, moveItems, newPour, removeItems, setPartLock } from '../src/core/edit/edit'
+import { alignParts, distributeParts } from '../src/core/edit/align'
+import { flipParts, turnParts } from '../src/core/edit/follow'
+import { checkLayout } from '../src/core/edit/copper'
 import { pourNote, refillZones } from '../src/core/edit/pour'
 import { shoveRoute } from '../src/core/edit/shove'
 import { bundleClashes, bundleRoutes, routesToTracks } from '../src/core/edit/routeTools'
@@ -95,6 +98,58 @@ console.log('Flächen')
   const fine = (w: number) => { let x = board(40, 30); x.footprints = [part('U1', [0, 1, 2, 3, 4, 5, 6].map(i => pad(String(i + 1), 15 + i * 0.4, 15, i === 3 ? 5 : 1 + i % 2, w, 0.8))), part('J1', [thru('1', 5, 5, 5)])]; x = refillZones(addPour(x, newPour(x, 'F.Cu', 5, x.outline[0]))).board; const d = runDrc(x); return { open: d.airwires.filter(a => a.net === 5).length, text: d.violations.find(v => v.kind === 'open' && v.severity === 'warn')?.text ?? '', bad: d.violations.filter(v => v.kind === 'clearance' && v.severity === 'error').length } }
   ok([0.16, 0.18, 0.2, 0.22].every(w => !fine(w).open && !fine(w).bad), 'Pads von 0,16 bis 0,22 mm im 0,4-mm-Raster bekommen ihren Steg, ohne Abstandsfehler')
   ok(fine(0.3).open === 1 && /U1 Pad 4 \(GND\).*kein Platz für einen Steg/.test(fine(0.3).text) && fine(0.13).open === 1 && /schmaler als die Mindestbreite/.test(fine(0.13).text), `passt keiner, nennt die Regelprüfung den Grund: ${fine(0.3).text}`)
+}
+
+console.log('Verschieben mit angeschlossenen Bahnen')
+const open = (b: Board) => checkLayout(b).airwires.length
+{
+  // Abzweig, Via und Pad mitten auf dem gezogenen Stück
+  let b = board(40, 30); b.vias = [{ at: P(5, 5), d: 0.6, drill: 0.3, net: 1 }]; b.footprints = [part('R1', [pad('1', 5, 14, 1)]), part('R3', [pad('1', 20, 20, 1)]), part('R4', [pad('1', 30, 10, 1)])]
+  b.tracks = [tr(5, 14, 5, 10, 1), tr(5, 10, 35, 10, 1), tr(20, 20, 20, 10, 1)]
+  const one = moveItems(b, [{ k: 'track', i: 1 }], P(0, -1))
+  ok(open(b) === 0 && open(one) === 0 && !steep(one.tracks), 'gezogenes Stück mit Abzweig und Pad auf seiner Mitte: alles bleibt verbunden, nur 45°-Schritte')
+  ok(one.tracks[1].net === 1 && one.tracks[2].a.y === 20 && one.tracks[2].b.y === 9, 'der Abzweig geht mit, die Nummern der Bahnen bleiben')
+  b = board(40, 30); b.footprints = [part('R1', [pad('1', 5, 10, 1)]), part('R2', [pad('1', 35, 10, 1)]), part('R3', [pad('1', 20, 20, 1)])]; b.tracks = [tr(5, 10, 35, 10, 1), tr(20, 20, 20, 10, 1)]
+  ok(open(moveItems(b, [{ k: 'fp', i: 1 }], P(1, 3))) === 0 && open(moveItems(b, [{ k: 'track', i: 0 }], P(0, -2))) === 0, 'ebenso, wenn die Bahn nur gedehnt wird')
+  const free = { ...b, footprints: [], tracks: [tr(5, 10, 35, 10, 1), tr(20, 20, 20, 10, 1)] }, m = moveItems(free, [{ k: 'track', i: 0 }], P(0, -1))
+  ok(m.tracks.length === 2 && m.tracks[0].a.x === 5 && m.tracks[0].b.x === 35, 'wandert die ganze Bahn, bleibt sie ein Stück')
+  // Bogen
+  b = board(40, 30); b.footprints = [part('R1', [pad('1', 10, 10, 1)]), part('R2', [pad('1', 20, 10, 1)])]; b.tracks = [tr(10, 10, 20, 10, 1, 0.2, { m: P(15, 5) })]
+  const arc = moveItems(b, [{ k: 'fp', i: 1 }], P(3, 1.3))
+  ok(!steep(arc.tracks) && arc.tracks.some(t => t.m) && open(arc) === 0 && !runDrc(arc).violations.some(v => v.kind === 'angle'), 'ein Bogen am verschobenen Bauteil wird zu 45°-Knick mit neuer Rundung')
+}
+
+console.log('Drehen und Wenden')
+{
+  const mk = () => { const b = board(40, 30); b.footprints = [part('R1', [pad('1', 20, 10, 1), pad('2', 22, 10, 5)]), part('J1', [pad('1', 8, 10, 1)]), part('J2', [pad('1', 33, 10, 5)])]; b.tracks = [tr(8, 10, 20, 10, 1, 0.25), tr(22, 10, 33, 10, 5, 0.25)]; return b }
+  let b = mk()
+  for (const deg of [90, 180, 270, 45]) { const r = turnParts(b, [0], deg), e = errs(r.board); ok(!e.length && !steep(r.board.tracks) && !r.cut, `${deg}° gedreht: Bahnen gehen mit, kein Kurzschluss, nichts offen (${e.map(v => v.text).join('; ') || 'ohne Fehler'})`) }
+  // Umzingeltes Pad: kein Weg, dann lieber offen als Kurzschluss
+  b = mk(); b.footprints.push(part('W1', [pad('1', 14, 10, 6, 0.6, 26)])); b.tracks = [tr(15, 10, 20, 10, 1, 0.25), tr(22, 10, 33, 10, 5, 0.25)]
+  b.footprints[0].pads[1].size = P(1, 60); b.footprints[0].pads[1].at = P(22, 14)
+  const cut = turnParts(b, [0], 180); ok(cut.cut > 0 && !errs(cut.board).some(v => v.kind === 'short' && /Leiterbahn/.test(v.text)), `kein Weg zum Pad: ${cut.cut} Endstück gelöst statt kurzgeschlossen`)
+  b = mk(); const f = flipParts(b, [0]); ok(f.board.footprints[0].side === 'bottom' && !errs(f.board).some(v => v.kind === 'short'), 'gewendet: kein Kurzschluss, SMD-Verbindungen stehen als offen da')
+}
+
+console.log('Festgesetzte Bauteile')
+{
+  const b = board(40, 30); b.footprints = [part('H1', [pad('1', 15, 25, 0)]), part('R1', [pad('1', 20, 10, 1)])]; const h = setPartLock(b, [0], true), all = [0, 1].map(i => ({ k: 'fp' as const, i }))
+  const m = moveItems(h, all, P(3, 0)), d = removeItems(h, all), t = turnParts(h, [0], 90)
+  ok(m.footprints[0].at.x === 15 && m.footprints[1].at.x === 23 && d.footprints.length === 1 && d.footprints[0].ref === 'H1' && t.board === h, 'bleiben beim Ziehen, Löschen und Drehen stehen, der Rest der Auswahl nicht')
+  ok(moveItems(setPartLock(h, [0], false), all, P(3, 0)).footprints[0].at.x === 18, 'gelöst gehen sie wieder mit')
+}
+
+console.log('Ausrichten und verteilen')
+{
+  const mk = () => { const b = board(60, 40); b.footprints = [[5, 6, 1], [12, 9, 2], [30, 7, 1], [22, 12, 3]].map(([x, y, w], i) => part('R' + (i + 1), [pad('1', x, y, i ? 0 : 1, w, 1)])); b.footprints.push(part('J1', [pad('1', 5, 20, 1)])); b.tracks = [tr(5, 6, 5, 20, 1)]; return b }
+  const b = mk(), ids = [0, 1, 2, 3], x = (q: Board, k: number) => ids.map(i => +bodyBox(q.footprints[i])[k].toFixed(3))
+  const l = alignParts(b, ids, 'left'), r = alignParts(b, ids, 'right'), t = alignParts(b, ids, 'top'), c = alignParts(b, ids, 'centerY')
+  ok(new Set(x(l.board, 0)).size === 1 && x(l.board, 0)[0] === 4.5 && new Set(x(r.board, 2)).size === 1 && new Set(x(t.board, 1)).size === 1 && new Set(x(c.board, 1)).size === 1, 'Kanten und Mitten liegen auf einer Linie, auch bei verschieden großen Bauteilen')
+  ok(l.moved === 3 && open(r.board) === 0 && !steep(r.board.tracks), 'die Bahnen gehen mit')
+  const h = setPartLock(b, [1], true); ok(new Set(x(alignParts(h, ids, 'left').board, 0)).size === 1 && x(alignParts(h, ids, 'left').board, 0)[0] === 11, 'ein festgesetztes Bauteil gibt die Linie vor')
+  const d = distributeParts(b, ids, 'x').board, s = ids.map(i => bodyBox(d.footprints[i])).sort((p, q) => p[0] - q[0]), gaps = s.slice(1).map((q, i) => q[0] - s[i][2])
+  ok(gaps.every(g => Math.abs(g - gaps[0]) < 1e-3) && d.footprints[0].at.x === 5 && d.footprints[2].at.x === 30, `gleiche Lücken (${gaps.map(g => g.toFixed(2)).join(' / ')} mm), das erste und das letzte bleiben`)
+  ok(!!distributeParts(b, [0, 1], 'x').why && !!alignParts(b, [0], 'left').why, 'mit zu wenigen Bauteilen sagt BoardLab, was fehlt')
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nalle Prüfungen bestanden')

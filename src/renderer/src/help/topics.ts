@@ -800,7 +800,8 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Mit „Auswahl" anklicken und ziehen; R dreht, W wechselt die Seite.',
     body: [
       { steps: ['Werkzeug **Auswahl** (S).', 'Bauteil anklicken und ziehen. Die Luftlinien zeigen, wohin es verbunden wird – so platzieren, dass sie kurz sind und sich wenig kreuzen.', '**R** dreht um 90°, **W** setzt das Bauteil auf die andere Seite.', 'Ziehen im Leeren spannt einen **Rahmen** auf: nach rechts nur, was ganz darin liegt, nach links auch, was er berührt.', 'In der Tafel **Eigenschaften** (E) lassen sich Position, Drehung und die Netze der Pads eintragen.'] },
-      { tip: 'Schon verlegte Leiterbahnen bleiben beim Verschieben am Pad hängen und werden mitgezogen.' },
+      { tip: 'Schon verlegte Leiterbahnen bleiben beim Verschieben, Drehen und Wenden am Pad hängen und werden mitgezogen. Ginge ein Endstück beim Drehen nur durch fremdes Kupfer, löst BoardLab es und zeigt die Verbindung als offen.' },
+      { list: ['**Ausrichten:** mehrere Bauteile wählen, dann in den Eigenschaften **links**, **rechts**, **oben**, **unten** oder eine **Mitte** anklicken. Ein festgesetztes Bauteil gibt die Linie vor.', '**Verteilen:** ab drei Bauteilen gleicht **Lücken** die Abstände zwischen dem ersten und dem letzten an.', '**Festgesetzt:** Der Haken in den Eigenschaften hält ein Bauteil an seinem Platz, z. B. einen Stecker, der zum Gehäuse passen muss. Es trägt dann ein kleines Schloss und lässt sich nicht verschieben, drehen oder löschen, bis der Haken weg ist.'] },
       { tip: 'Zuerst Stecker und alles mit fester Lage setzen, dann die großen ICs, zuletzt die Kleinteile dicht an ihre Pins.' }
     ],
     see: ['layout-route', 'sch-sync']

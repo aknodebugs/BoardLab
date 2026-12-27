@@ -3,7 +3,8 @@ import type { ReactNode } from 'react'
 import { isPin } from '@core/model'
 import type { Board, Footprint, Track, Vec2, Via } from '@core/model'
 import { isFiducial, isTestPoint } from '@core/model'
-import { moveItems, rotateFootprint, setPadNet, trackRun, type Pick } from '@core/edit/edit'
+import { setPadNet, trackRun, type Pick } from '@core/edit/edit'
+import type { AlignTo } from '@core/edit/align'
 import { meanderForLength, meanderPoints, pathLength, type MeanderOptions } from '@core/edit/routeTools'
 import { netRules, type DesignRules } from '@core/rules'
 import { fmt, layerName } from '../../util'
@@ -37,21 +38,22 @@ export function SettingsPanel({ viaSize, setViaSize, pgap, setPgap }: { viaSize:
 }
 
 export function SelectionPanel({ board, commit, picks, one, fp, tr, vi, xyFields, netName, netOptions, setSelWidth, grid, shift, setShift, origin, setOrigin,
-  rotateSel, flipSel, goSchematic, onProbe, setSel, del, mea, setMea, m, insertMeander, newNet, setNewNet, makeNet }: {
+  rotateSel, flipSel, setLock, align, moveSel, goSchematic, onProbe, setSel, del, mea, setMea, m, insertMeander, newNet, setNewNet, makeNet }: {
   board: Board; commit(b: Board): void; picks: Pick[]; one: Pick | null; fp: Footprint | null; tr: Track | null; vi: Via | null
   xyFields(p: Vec2, set: (q: Vec2) => void): ReactNode; netName(n: number): string; netOptions: ReactNode; setSelWidth(w: number): void
   grid: number; shift: Vec2; setShift(v: Vec2): void; origin: 'bl' | 'tl' | 'abs'; setOrigin(o: 'bl' | 'tl' | 'abs'): void
-  rotateSel(deg: number): void; flipSel(): void; goSchematic?(): void; onProbe?(ref: string): void; setSel(p: Pick[]): void; del(): void
+  rotateSel(deg: number): void; flipSel(): void; setLock(on: boolean): void; align(to: AlignTo | 'x' | 'y'): void; moveSel(d: Vec2): void; goSchematic?(): void; onProbe?(ref: string): void; setSel(p: Pick[]): void; del(): void
   mea: Mea; setMea(m: Mea): void; m: ReturnType<typeof meanderPreview>; insertMeander(): void; newNet: string; setNewNet(s: string): void; makeNet(): void
 }) {
   const { meaTrack, meaOpt, meaPts, meaLen, meaFit, meaClr } = m
+  const fps = picks.filter(p => p.k === 'fp').map(p => board.footprints[p.i]).filter(Boolean), held = fps.filter(f => f.locked).length
   return <>
     <h3 data-help="layout-move">Auswahl</h3>
     {!picks.length && <div className="hint">Nichts ausgewählt.</div>}
     {picks.length > 1 && <div className="hint">{picks.length} Elemente ausgewählt.</div>}
     {fp && one && <><dl className="kv"><dt>Bauteil</dt><dd>{fp.ref || '–'} · {fp.value}</dd><dt>Seite</dt><dd>{fp.side === 'top' ? 'oben' : 'unten'}</dd><dt>Pads</dt><dd>{fp.pads.length}</dd></dl>
-      <label className="field" data-help="layout-coords" title="Ursprung des Bauteils auf genaue Koordinaten setzen – angeschlossene Leiterbahnen gehen mit"><span>Position X / Y</span>{xyFields(fp.at, q => { const d = { x: q.x - fp.at.x, y: q.y - fp.at.y }; if (d.x || d.y) commit(moveItems(board, [one], d)) })}</label>
-      <label className="field" data-help="layout-coords"><span>Drehung</span><span className="pair">{num(r3(((fp.rot % 360) + 360) % 360), v => { if (v !== fp.rot) commit(rotateFootprint(board, one.i, v - fp.rot)) }, undefined, 90, 'Drehung in Grad')}<em>°</em></span></label></>}
+      <label className="field" data-help="layout-coords" title="Ursprung des Bauteils auf genaue Koordinaten setzen – angeschlossene Leiterbahnen gehen mit"><span>Position X / Y</span>{xyFields(fp.at, q => { const d = { x: q.x - fp.at.x, y: q.y - fp.at.y }; if (d.x || d.y) moveSel(d) })}</label>
+      <label className="field" data-help="layout-coords"><span>Drehung</span><span className="pair">{num(r3(((fp.rot % 360) + 360) % 360), v => { if (Math.abs((v - fp.rot) % 360) > 1e-9) rotateSel(v - fp.rot) }, undefined, 90, 'Drehung in Grad')}<em>°</em></span></label></>}
     {fp && ((isTestPoint(fp) && fp.excludeFromBom) || isFiducial(fp)) && <div className="hint">{isFiducial(fp) ? 'Passermarke – Umgebung frei von Kupfer und Druck halten.' : 'Prüfpunkt – steht nicht in Stückliste und Bestückungsliste.'}</div>}
     {tr && <dl className="kv"><dt>Leiterbahn</dt><dd>{netName(tr.net)}</dd><dt>Lage</dt><dd>{layerName(tr.layer)}</dd><dt>Breite</dt><dd>{fmt(tr.w, 2)} mm</dd><dt>Länge</dt><dd>{fmt(Math.hypot(tr.a.x - tr.b.x, tr.a.y - tr.b.y), 2)} mm</dd></dl>}
     {picks.some(p => p.k === 'track') && (() => {
@@ -64,10 +66,10 @@ export function SelectionPanel({ board, commit, picks, one, fp, tr, vi, xyFields
       </div>
     })()}
     {vi && <dl className="kv"><dt>Via</dt><dd>{netName(vi.net)}</dd><dt>Ø / Bohrung</dt><dd>{fmt(vi.d, 2)} / {fmt(vi.drill, 2)} mm</dd></dl>}
-    {vi && one && <label className="field" data-help="layout-coords"><span>Position X / Y</span>{xyFields(vi.at, q => { const d = { x: q.x - vi.at.x, y: q.y - vi.at.y }; if (d.x || d.y) commit(moveItems(board, [one], d)) })}</label>}
+    {vi && one && <label className="field" data-help="layout-coords"><span>Position X / Y</span>{xyFields(vi.at, q => { const d = { x: q.x - vi.at.x, y: q.y - vi.at.y }; if (d.x || d.y) moveSel(d) })}</label>}
     {picks.length > 0 && <div className="row" data-help="layout-coords" title="Alles Gewählte um genau diesen Weg verschieben (in Richtung der Koordinaten)">
       <span className="pair shift"><label>X{num(shift.x, x => setShift({ ...shift, x }), undefined, grid, 'Verschieben um X in mm')}</label><label>Y{num(shift.y, y => setShift({ ...shift, y }), undefined, grid, 'Verschieben um Y in mm')}</label><em>mm</em></span>
-      <button onClick={() => { const d = origin === 'bl' ? { x: shift.x, y: -shift.y } : shift; if (d.x || d.y) commit(moveItems(board, picks, d)) }}>Verschieben um</button></div>}
+      <button onClick={() => { const d = origin === 'bl' ? { x: shift.x, y: -shift.y } : shift; if (d.x || d.y) moveSel(d) }}>Verschieben um</button></div>}
     <label className="field" data-help="layout-coords" title="Bezugspunkt aller Koordinaten in Feldern und Statuszeile"><span>Nullpunkt</span><select value={origin} onChange={e => setOrigin(e.target.value as 'bl' | 'tl' | 'abs')}>
       <option value="bl">Platine links unten (y nach oben)</option><option value="tl">Platine links oben (y nach unten)</option><option value="abs">absolut wie in der Datei</option></select></label>
     {picks.length > 0 && <div className="row">
@@ -77,6 +79,10 @@ export function SelectionPanel({ board, commit, picks, one, fp, tr, vi, xyFields
       {tr && <button onClick={() => setSel(trackRun(board, one!.i).map(i => ({ k: 'track' as const, i })))}>Ganzen Zug wählen</button>}
       <button onClick={del}>Löschen</button>
     </div>}
+    {fps.length > 0 && <label className="check line" title="Ein festgesetztes Bauteil lässt sich nicht verschieben, drehen, wenden oder löschen – für Löcher und Stecker, die zum Gehäuse passen müssen"><input type="checkbox" checked={held === fps.length} ref={el => { if (el) el.indeterminate = held > 0 && held < fps.length }} onChange={e => setLock(e.target.checked)} />Festgesetzt{held > 0 && held < fps.length ? ` (${held} von ${fps.length})` : ''}</label>}
+    {fps.length > 1 && <><div className="hint" data-help="layout-move">Ausrichten und verteilen</div>
+      <div className="libchips" data-help="layout-move">{([['left', 'links', 'Linke Kanten auf eine Linie'], ['centerX', 'Mitte ↔', 'Mitten auf eine senkrechte Linie'], ['right', 'rechts', 'Rechte Kanten auf eine Linie'], ['top', 'oben', 'Obere Kanten auf eine Linie'], ['centerY', 'Mitte ↕', 'Mitten auf eine waagerechte Linie'], ['bottom', 'unten', 'Untere Kanten auf eine Linie']] as [AlignTo, string, string][]).map(([k, l, t]) => <button key={k} title={t} onClick={() => align(k)}>{l}</button>)}
+        {fps.length > 2 && ([['x', 'Lücken ↔', 'Gleiche Lücken nebeneinander, das erste und das letzte bleiben stehen'], ['y', 'Lücken ↕', 'Gleiche Lücken übereinander, das erste und das letzte bleiben stehen']] as ['x' | 'y', string, string][]).map(([k, l, t]) => <button key={k} title={t} onClick={() => align(k)}>{l}</button>)}</div></>}
     {meaTrack && meaOpt && <details className="rules" open={mea.open} onToggle={e => { const o = (e.target as HTMLDetailsElement).open; if (o !== mea.open) setMea({ ...mea, open: o }) }}>
       <summary>Mäander (Zickzack)</summary>
       <label className="field"><span>{mea.target > 0 ? 'Ausschlag höchstens' : 'Ausschlag'}</span><span className="pair">{num(mea.amp, amp => setMea({ ...mea, amp }), 0.1, 0.1)}<em>mm je Seite</em></span></label>

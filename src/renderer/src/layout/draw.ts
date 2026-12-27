@@ -78,12 +78,18 @@ export function drawLayout(s: DrawState) {
     else {
       const f = board.footprints[p.i], [x0, y0, x1, y1] = bodyBox(f)
       ctx.save()
-      if (dd) ctx.translate(dd.x, dd.y)
+      if (dd && !f.locked) ctx.translate(dd.x, dd.y)
       ctx.globalAlpha = 0.45; ctx.fill(geo.fps[p.i]); ctx.globalAlpha = 1
       ctx.lineWidth = 1.5 * px; ctx.setLineDash([4 * px, 3 * px]); ctx.strokeRect(x0 - 0.2, y0 - 0.2, x1 - x0 + 0.4, y1 - y0 + 0.4); ctx.setLineDash([])
       ctx.restore()
     }
     if (dd && p.k !== 'fp') ctx.restore()
+  }
+  // Schloss an festgesetzten Bauteilen: Sie lassen sich nicht ziehen, drehen oder löschen
+  if (v.s >= 6) for (const f of board.footprints) if (f.locked) {
+    const [, y0, x1] = bodyBox(f), x = x1 + 6 * px, y = y0 - 3 * px
+    ctx.fillStyle = ctx.strokeStyle = P.hi; ctx.lineWidth = 1.4 * px; ctx.setLineDash([])
+    ctx.fillRect(x - 4 * px, y - 3 * px, 8 * px, 6 * px); ctx.beginPath(); ctx.arc(x, y - 3 * px, 2.6 * px, Math.PI, 0); ctx.stroke()
   }
   const h = hover.current
   // Auswahlrahmen: nach rechts durchgezogen (nur ganz darin), nach links gestrichelt (auch Berührtes)
