@@ -13,22 +13,27 @@ import { refillZones } from './pour'
 import { neckSegments } from '../drc'
 import { padOutline, pointInPoly } from '../geom'
 import { neaten } from './route/neat'
+import { blunt } from './route/blunt'
 import { forRouting, netRules, rulesOf, skewLimit } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
 import { dropBad } from './route/tidy'
 import { Effort } from './route/effort'
-import { pairsOf } from '../quality/common'
+import { direct, pairsOf } from '../quality/common'
 import { routeMetrics } from '../quality/routeMetrics'
 import { thinTracks } from './route/pinch'
 import { untangle } from './route/untangle'
+import { mendPairs } from './route/mend'
 import { relieve } from './route/relief'
 import { loadVias, solidLoads } from './route/loadVias'
 import { viaClusters } from './route/viaCluster'
 import { stitchGround } from './route/stitch'
+import { fence, rfNets } from './route/rf'
+import { feedPours } from './route/feed'
 import { strengthenVias } from './route/viaPair'
 import { usbFeed } from './route/usbFeed'
 import { addTrunks, TRUNK } from './route/trunk'
+import { lockPlanes } from './route/planes'
 import { lengthReport } from './lengths'
 import { kindOfPair } from './pairKinds'
 
@@ -71,7 +76,7 @@ export interface RouteAllOptions {
   /** nach jedem Durchgang, der besser ist als die bisherigen: so sähe das Ergebnis bei einem Stopp jetzt aus */
   onSnapshot?: (r: RouteAllResult) => void
 }
-export interface RouteAllResult { board: Board; open: number; passes: number; fanout: number; ms: number; /** Rechenaufwand (route/effort.ts) */ work?: number; /** Reihenfolge des besten Durchgangs: Netzname, '#fan' = Anbinden, 'NAME~' = schmaler Rest eines Leistungsnetzes */ order: string[]; /** vorzeitig gestoppt (shouldStop): Zwischenstand */ stopped?: boolean }
+export interface RouteAllResult { board: Board; open: number; passes: number; fanout: number; ms: number; /** Rechenaufwand (route/effort.ts) */ work?: number; /** Reihenfolge des besten Durchgangs: Netzname, '#fan' = Anbinden, 'NAME~' = schmaler Rest eines Leistungsnetzes */ order: string[]; /** vorzeitig gestoppt (shouldStop): Zwischenstand */ stopped?: boolean; /** etwas blieb offen, und diese Masseebenen waren gesperrt (route/planes.ts) */ closed?: string[] }
 /** Fortschritt beim Verlegen. done/total zählen Schritte über alle Durchgänge; total wächst, wenn ein Durchgang dazukommt. */
 export interface RouteProgress {
   done: number; total: number
@@ -108,16 +113,32 @@ export const WORK = 2.4e8
 export const workFor = (b: Board) => WORK * Math.min(2.5, Math.max(1, b.footprints.reduce((s, f) => s + f.pads.filter(p => p.net > 0).length, 0) / 1000))
 /** Schnelle Paare, die beim Verlegen auseinandergerissen wurden: Der Längenunterschied ist weit über dem Erlaubten und mit Mäandern kaum zu retten (3 mm: Richtwert) */
 export function tornPairs(b: Board, only?: ReadonlySet<number>): number {
-  const l = pairsOf(b).filter(x => !kindOfPair(x.pair)?.slow && (!only || only.has(x.p) && only.has(x.n))); if (!l.length) return 0
-  return lengthReport(b, { ...rulesOf(b), lengthGroups: [], diffPairs: l.map(x => x.pair) }).pairs.filter(p => p.p && p.n && p.p.state !== 'open' && p.n.state !== 'open' && p.skew > Math.max(3, 4 * skewLimit(p.pair))).length
+  // jede Leitung an ihrer eigenen Koaxbuchse: Den Abstand gibt die Anordnung vor
+  let coax: Set<string> | undefined
+  const l = pairsOf(b).filter(x => !kindOfPair(x.pair)?.slow && (!only || only.has(x.p) && only.has(x.n)) && !(coax ??= new Set(routeMetrics(b).pairs.flatMap(p => p.apart ? [p.name] : []))).has(x.pair.name)); if (!l.length) return 0
+  return lengthReport(b, { ...rulesOf(b), lengthGroups: [], diffPairs: l.map(x => x.pair) }).pairs.filter(p => p.p && p.n && p.p.state !== 'open' && p.n.state !== 'open' && p.skew > Math.max(3, 4 * skewLimit(p.pair)) + Math.abs(direct(b, p.p.net) - direct(b, p.n.net))).length
 }
 /** Mängel der Führung als Zahl (kleiner ist besser): Umweg, Vias und Knicke je Verbindung, lange Schrägen, lose Enden, Bahnen unter und zwischen Teilen */
 function routeCost(b: Board): number {
   const m = routeMetrics(b), v = (x: { value: number | null }) => x.value ?? 0
   return 50 * v(m.detour) + 10 * v(m.vias) + 3 * v(m.bends) + v(m.longDiag) + 3 * v(m.looseEnds) + v(m.under) + 2 * v(m.between) + 2 * v(m.underPower)
 }
+/** Höchstens dieser Anteil des Aufwands für das Nachbessern der Paare */
+const MEND = 0.07
 const CANCEL = Symbol('Abbruch')
 export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
+  // Auch Versorgungsebenen bleiben zunächst frei; hinein geht nur, was sonst offen bliebe
+  const strict = held(board, o, !o.quick); if (!strict.r.open || strict.r.stopped || o.quick || lockPlanes(strict.r.board).cuts === strict.cuts) return strict.r
+  const { r } = held(strict.r.board, o, false); if (r.open >= strict.r.open) return strict.r
+  return { ...r, passes: strict.r.passes + r.passes, fanout: strict.r.fanout + r.fanout, ms: strict.r.ms + r.ms, work: (strict.r.work ?? 0) + (r.work ?? 0) }
+}
+/** Verlegen mit gesperrten Ebenen (route/planes.ts); nach außen gehen nur Platinen ohne die Sperre */
+function held(board: Board, o: RouteAllOptions, supply: boolean): { r: RouteAllResult; cuts: number } {
+  const lock = lockPlanes(board, supply); if (!lock.cuts) return { r: routeFree(board, o), cuts: 0 }
+  const free = (r: RouteAllResult): RouteAllResult => ({ ...r, board: lock.unlock(r.board), ...(r.open && lock.ground.length ? { closed: lock.ground } : {}) })
+  return { r: free(routeFree(lock.board, { ...o, onBoard: o.onBoard && (b => o.onBoard!(lock.unlock(b))), onSnapshot: o.onSnapshot && (r => o.onSnapshot!(free(r))) })), cuts: lock.cuts }
+}
+function routeFree(board: Board, o: RouteAllOptions): RouteAllResult {
   if (!o.cancelled) return routeBest(board, o)
   // Abbruch durch den Nutzer: sofort hinaus, ohne den Zwischenstand noch aufzuräumen – die Platine bleibt, wie sie war
   const t0 = Date.now(), stop = o.shouldStop, off = o.cancelled
@@ -164,10 +185,15 @@ function routeWith(board: Board, o: RouteAllOptions): RouteAllResult {
   let b = trunks(r.board, true)
   if (!r.stopped) b = viaClusters(b, new Set((b.pours ?? []).filter(p => !p.firm).map(p => p.net)))
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
+  if (!r.stopped && b !== board) {
+    b = feedPours(b, o.nets ? new Set(o.nets) : null, o.width, o.via)
+    // Zaun nur um Antennenleitungen, die eben verlegt wurden
+    if (b.pours?.length) { const rf = rfNets(b), fresh = new Set(b.tracks.filter(t => !old.has(t) && rf.has(t.net)).map(t => t.net)); if (fresh.size) b = fence(b, fresh, o.via) }
+  }
   if (!r.stopped) b = strengthenVias(b, o.nets && new Set(o.nets))
   // zum Schluss glätten: Pads durch die Mitte verlassen, kein Versatz unter Bahnbreite; Netze mit Leistungsfläche folgen ihrer Fläche
   if (!r.stopped) { const firm = new Set((b.pours ?? []).filter(p => p.firm).map(p => p.net)), may = new Set(b.tracks.filter(t => !old.has(t))), was = b; let wires = -1
-    for (const eachNet of [false, true]) { const x = neaten(was, may, firm, eachNet); if (x === was) break; const y = refillZones(x).board; if (wires < 0) wires = checkLayout(was).airwires.length; if (checkLayout(y).airwires.length <= wires) { b = y; break } } }
+    for (const eachNet of [false, true]) { const n = neaten(was, may, firm, eachNet), x = blunt(n, new Set(n.tracks.filter(t => !old.has(t))), firm); if (x === was) break; const y = refillZones(x).board; if (wires < 0) wires = checkLayout(was).airwires.length; if (checkLayout(y).airwires.length <= wires) { b = y; break } } }
   return { ...r, board: b, work: effort.used, ms: Date.now() - t0 }
 }
 function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllResult {
@@ -332,9 +358,11 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
         const x = refillZones(routeNegotiated(r.b, { nets: need, width: o.width, minWidth: () => 0.4, via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, strict: true, planes: [], shouldStop: o.shouldStop }).board).board, left = checkLayout(x).airwires.filter(a => !o.nets || o.nets.includes(a.net))
         if (left.length < r.left.length) { r.b = x; r.left = left }
       }
-      if (!halted && r.left.length && !o.nets && !o.quick) {
-        const pairs = new Set(pairsOf(r.b).flatMap(x => [x.p, x.n])), fine = v.pitch ?? 0.1
-        const x = untangle(r.b, { tracks: kept, vias: new Set(board.vias) }, n => !planes.has(n), n => !planes.has(n) && !pairs.has(n) && !heavy.includes(n), (y, ns) => { const q = routeNegotiated(y, { nets: ns, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, soft: 0.4, pitch: fine, work: 1.2e7, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(z => !fv.has(z)))).board).board }, () => !!o.shouldStop?.() || effort.used > effort.limit * 0.9)
+      if (!halted && !o.quick) {
+        const pairs = new Set(pairsOf(r.b).flatMap(x => [x.p, x.n])), fine = v.pitch ?? 0.1, own = { tracks: kept, vias: new Set(board.vias) }, movable = (n: number) => !planes.has(n) && !pairs.has(n) && !heavy.includes(n), late = () => !!o.shouldStop?.() || effort.used > effort.limit * 0.9
+        const lay = (y: Board, ns: number[], led = false) => { const q = routeNegotiated(y, { nets: ns, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, soft: 0.4, pitch: fine, work: 1.2e7, effort, pairs: led, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(z => !fv.has(z)))).board }
+        const fill = (y: Board) => refillZones(y).board, again = (y: Board, ns: number[]) => fill(lay(y, ns))
+        const from = effort.used, x = mendPairs(r.left.length && !o.nets ? untangle(r.b, own, n => !planes.has(n), movable, again, late) : r.b, own, fast, o.nets ? () => false : (n, far) => !planes.has(n) && !heavy.includes(n) && (far || !pairs.has(n)), lay, fill, () => late() || effort.used > from + effort.limit * MEND)
         if (x !== r.b) { r.b = x; r.left = checkLayout(x).airwires }
       }
       const thin = halted ? 0 : weakOf(r.b), torn = halted || o.quick ? 0 : tornPairs(r.b, fast), less = best ? r.left.length - best.left.length || thin - bestThin || torn - bestTorn : -1
@@ -396,18 +424,24 @@ export interface RouteNetsOptions {
   /** nach jedem Netz (außer dem letzten): Zwischenstand, der sich behalten lässt */
   onSnapshot?: (r: RouteNetsResult) => void
 }
-export interface RouteNetsResult { board: Board; routed: number; vias: number; ms: number; stopped?: boolean }
+export interface RouteNetsResult { board: Board; routed: number; vias: number; ms: number; stopped?: boolean; /** gesperrte Masseebenen (route/planes.ts) */ closed?: string[] }
 
 /** Einzelne Netze nacheinander fertig verlegen („Netz verlegen“ im Layout-Editor): Netz mit Fläche erst anbinden, dann den Rest. */
 export function routeNets(board: Board, nets: number[], o: RouteNetsOptions): RouteNetsResult {
+  const { ground } = lockPlanes(board)
   let b = board, routed = 0, vias = 0, ms = 0, i = 0, stopped = false
-  const part = (): RouteNetsResult => ({ board: b, routed, vias, ms, ...(stopped ? { stopped } : {}) })
+  const part = (): RouteNetsResult => ({ board: b, routed, vias, ms, ...(stopped ? { stopped } : {}), ...(ground.length ? { closed: ground } : {}) })
   for (; i < nets.length; i++) {
     if (o.shouldStop?.()) { stopped = true; break }
     const n = nets[i]
     o.onProgress?.({ done: i, total: nets.length, pass: 1, passes: 1, step: board.nets[n] ?? '', open: -1 })
     if (o.planes.includes(n)) b = fanout(b, n, { w: Math.min(o.width(b, n), 0.4), via: o.via }).board
-    const r = routeOne(b, n, { w: o.width(b, n), via: o.via, vias: o.vias, fine: true }); b = r.board; routed += r.routed; vias += r.vias; ms += r.ms
+    // wie in routeAll: erst um alle Ebenen herum, notfalls durch eine Versorgungsebene, nie durch die Masse
+    for (let supply = true, cuts = -1; ; supply = false) {
+      const l = lockPlanes(b, supply); if (l.cuts === cuts) break
+      const r = routeOne(l.board, n, { w: o.width(b, n), via: o.via, vias: o.vias, fine: true }); b = l.unlock(r.board); routed += r.routed; vias += r.vias; ms += r.ms; cuts = l.cuts
+      if (!r.open || !supply) break
+    }
     if (o.onSnapshot && i + 1 < nets.length) o.onSnapshot({ ...part(), stopped: true })
   }
   o.onProgress?.({ done: i, total: i, pass: 1, passes: 1, step: stopped ? 'gestoppt' : 'fertig', open: -1 })

@@ -101,6 +101,7 @@ import { shortsOf } from '../core/schematic/eco'
 import { BLOCKS, blockById, blockPorts, blockSymbols, insertBlock } from '../core/schematic/blocks'
 import { addPlanes, planLayers, recommendLayers, setLayerCount, suggestPlanes } from '../core/edit/layers'
 import { routeAll } from '../core/edit/routeAll'
+import { lockedText } from '../core/edit/route/planes'
 import { addPairRules, type PairPlan } from '../core/edit/route/pair'
 import { pairNotes } from '../core/current/pairNote'
 import { liftRings } from '../core/edit/rings'
@@ -1417,7 +1418,7 @@ export class Session {
     this.commit(r.board)
     if (this.need().refinish) this.finish()
     const left = checkLayout(this.need()).airwires
-    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(r.stopped && left.length ? { note: 'Nach ' + Math.round(r.ms / 1000) + ' s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.' } : {}) }
+    return { open_before: before, open_after: left.length, passes: r.passes, pads_connected_to_planes: r.fanout, seconds: r2(r.ms / 1000), still_open: [...new Set(left.map(w => this.netName(w.net)))].slice(0, 30), ...(left.length && (r.stopped || r.closed) ? { note: [r.stopped && 'Nach ' + Math.round(r.ms / 1000) + ' s angehalten, der beste Stand ist übernommen. Nochmal aufrufen verlegt die offenen Verbindungen weiter.', r.closed && lockedText(r.closed)].filter(Boolean).join(' ') } : {}) }
   }
   /** Texte, Prüfpunkte und Passermarken setzen (design/finish.ts); vorhandene von selbst gesetzte werden ersetzt */
   private finish(o: FinishParts = {}): FinishReport {

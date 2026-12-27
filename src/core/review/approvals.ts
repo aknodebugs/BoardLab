@@ -82,7 +82,7 @@ function schematic(b: Board): Record<string, Items> {
 function rules(b: Board): Items {
   const r = rulesOf(b), L: [string, unknown][] = [
     ['Fertiger', r.fab], ['Kupferabstand', [r.clearance, r.clearanceStd]], ['Leiterbahnbreite', [r.trackWidth, r.trackStd]], ['Vias', [r.viaDrill, r.viaDia, r.viaStd, r.viaRing, r.viaPlating]], ['Abstand zur Kante', r.edgeStd ? [r.edge, r.edgeStd] : r.edge],
-    ['Bohrabstände', [r.holeToHole, r.holeToCopper]], ['Abstand einzelner Bauteile', r.partClearance ?? {}], ['Längengruppen', r.lengthGroups ?? []], ['Differenzpaare', [r.diffPairs ?? [], b.pairTargets ?? {}]], ['Winkel der Bahnen', !!r.anyAngle], ['Netzspannung', r.mainsOvc ?? 2]
+    ['Bohrabstände', [r.holeToHole, r.holeToCopper]], ['Abstand einzelner Bauteile', r.partClearance ?? {}], ['Längengruppen', r.lengthGroups ?? []], ['Differenzpaare', [r.diffPairs ?? [], b.pairTargets ?? {}]], ['Winkel der Bahnen', !!r.anyAngle], ...(r.planeTracks ? [['Signale in Masseebenen', true] as [string, unknown]] : []), ['Netzspannung', r.mainsOvc ?? 2]
   ]
   // Ströme unter 1 mA mit vier Stellen: auf 0,1 mA gerundet wären 10 µA und 40 µA dasselbe. Glatte Werte behalten ihre Prüfsumme.
   const amps = (a: number | undefined) => a !== undefined && Math.abs(a) < 1e-3 && canon(a) !== String(a) ? a.toPrecision(4) : a

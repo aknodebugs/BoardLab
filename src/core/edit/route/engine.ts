@@ -1,6 +1,6 @@
 // Ablauf des neuen Verlegens: Flächennetze anbinden → alle übrigen Netze verhandeln → Enden und Breiten aufräumen.
 // Füllen, Inseln und der Rückfall auf den bisherigen Router bleiben in routeAll.ts.
-import { COST } from './costs'
+import { COST, WISH_EXTRA } from './costs'
 import type { Effort } from './effort'
 import { neckSegments } from '../../drc'
 import type { Board, Track, Via } from '../../model'
@@ -10,6 +10,7 @@ import { rulesOf } from '../../rules'
 import { netInfo } from '../../quality/common'
 import { negotiate, type NegNet } from './negotiate'
 import { routePairs } from './pair'
+import { rfNets, rfWish } from './rf'
 import { alignPads, coolVias, dropBad, evenWidths, pruneLoose, wideRails } from './tidy'
 
 export interface EngineOptions {
@@ -44,6 +45,7 @@ const SIGNAL_STEPS = [0.2]
 export function routeNegotiated(board: Board, o: EngineOptions): { board: Board; left: number[]; stopped: boolean; fan: number } {
   // Abgriffe an einer Leistungsfläche tragen den Strom nicht: dort keine breitere Bahn als verlangt
   const rules = rulesOf(board), firm = new Set((board.pours ?? []).filter(p => p.firm && !p.trunk).map(p => p.net)), rails = new Set([...netInfo(board).rails].filter(n => !firm.has(n)))
+  const rf = rfNets(board)
   let b = board; const had = new Set(board.tracks)
   o.onStep?.('Differenzpaare verlegen')
   if (o.pairs !== false) { b = routePairs(b, { nets: o.nets, via: o.via, effort: o.effort, shouldStop: o.shouldStop }).board; o.onBoard?.(b) }
@@ -55,7 +57,7 @@ export function routeNegotiated(board: Board, o: EngineOptions): { board: Board;
     // schmalste Breite: so viel, wie das kleinste Pad als Hals verträgt, höchstens 0,25 mm
     const wn = Math.min(w, Math.max(rules.trackWidth, o.strict ? o.minWidth(n) : 0, neckWidth(b, Math.min(R, Math.max(0.25, Math.min(o.minWidth(n), 0.4))), { min: minPad.get(n) ?? 1 })))
     // unter der Mindestbreite der Netzklasse nur als Hals am Pad, unter der Sollbreite nur an Engstellen
-    return { net: n, w, wn, via: o.viaFor?.(n) ?? o.via, narrow: o.minWidth(n) > wn + 1e-6 ? 8 : R > wn + 1e-6 ? 4 : 1.2, viaFactor: o.layerFirst?.(n) ? COST.heavyVia : w > 0.45 ? 1.5 : 1, noFill: o.local?.has(n) }
+    return { net: n, w, wn, via: o.viaFor?.(n) ?? o.via, narrow: o.minWidth(n) > wn + 1e-6 ? 8 : R > wn + 1e-6 ? 4 : 1.2, viaFactor: o.layerFirst?.(n) ? COST.heavyVia : w > 0.45 ? 1.5 : 1, noFill: o.local?.has(n), ...(rf.has(n) ? { apart: Math.max(WISH_EXTRA, rfWish(R, rules.clearance)) } : {}) }
   }
   const planes = o.planes.map((n): NegNet => {
     const plane = padsToFan(b, n).map(x => ({ at: x.pad.at, layer: x.layer })), w = Math.min(Math.max(o.width(n), 0.3), 0.4)

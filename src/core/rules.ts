@@ -112,6 +112,8 @@ export interface DesignRules {
   diffPairs?: DiffPair[]
   /** Leiterbahnen in beliebigem Winkel zulassen (Standard: nur waagerecht, senkrecht und 45°) */
   anyAngle?: boolean
+  /** Der Router darf Signale durch innere Masseebenen legen (Standard: gesperrt, siehe edit/route/planes.ts) */
+  planeTracks?: boolean
   /** Woher die Regeln stammen, z. B. "aus der Altium-Datei". */
   origin?: string
   /** Farbe je Netz (Netzname ohne '/', ohne Groß-/Kleinschreibung); geht der Klassenfarbe vor */
@@ -293,6 +295,8 @@ export function netRules(board: Board, rules: DesignRules = rulesOf(board)): Net
     for (const d of rules.diffPairs) {
       const p = at.get(plainNet(d.p).toLowerCase()), n = at.get(plainNet(d.n).toLowerCase())
       if (p && n && p !== n && d.gap > 0) { out[p].pair = { net: n, gap: d.gap }; out[n].pair = { net: p, gap: d.gap } }
+      // Breite des Paars gilt auch für seine Stücke außerhalb des Paars, solange keine Netzklasse eine nennt
+      if (p && n && p !== n && d.width && d.width > 0) for (const x of [p, n]) { const c = compiled.find(k => k.c.name === out[x].cls)?.c; if (c?.trackWidth === undefined && c?.trackStd === undefined) out[x].width = Math.max(out[x].trackWidth, d.width) }
     }
   }
   return out

@@ -30,6 +30,8 @@ export interface NegNet {
   fill?: { layer: string; outline: Vec2[] }[]
   /** Netz mit kleiner örtlicher Fläche: trotzdem Bahnen legen, die Füllung kann beim Verlegen zerfallen */
   noFill?: boolean
+  /** Wunschabstand über dem Regelabstand (mm), Standard WISH_EXTRA: Antennenleitungen halten mehr, wo Platz ist */
+  apart?: number
   /** diese Punkte verbinden statt der Pads des Netzes (gedachtes Netz, z. B. die Mitte eines Paars) */
   ends?: { at: Vec2; layer: string; /** nur in dieser Richtung (±45°) heraus oder hinein */ dir?: Vec2 }[]
 }
@@ -121,7 +123,7 @@ function run(board: Board, o: NegOptions, held: { kern?: ReturnType<typeof negot
   }
   const want = new Map<string, { half: number; via: { d: number; drill: number } | null; nets: number[]; hard: boolean }>()
   const ask = (n: number, kind: string, half: number, via: { d: number; drill: number } | null, hard: boolean) => { const key = `${kind}${half.toFixed(4)}|${via?.drill ?? ''}|${rn(n)}`, e = want.get(key); if (e) e.nets.push(n); else want.set(key, { half, via, nets: [n], hard }); return key }
-  const defs = o.nets.map(d => ({ d, kn: ask(d.net, 'n', d.wn / 2, null, true), kw: d.w > d.wn + 1e-6 ? ask(d.net, 'w', d.w / 2, null, false) : '', kt: ask(d.net, 't', d.wn / 2 + WISH_EXTRA, null, false), kv: ask(d.net, 'v', d.via.d / 2, d.via, false) }))
+  const defs = o.nets.map(d => ({ d, kn: ask(d.net, 'n', d.wn / 2, null, true), kw: d.w > d.wn + 1e-6 ? ask(d.net, 'w', d.w / 2, null, false) : '', kt: ask(d.net, 't', d.wn / 2 + (d.apart ?? WISH_EXTRA), null, false), kv: ask(d.net, 'v', d.via.d / 2, d.via, false) }))
   for (const [k, v] of want) { build(k, v.half, v.via, v.nets, v.hard); if (dead) return quit() }
   /** Klassen mit nur einem Netz: dort heißt 0 „frei für dieses Netz" */
   const nets1 = new Set([...want].filter(([, v]) => v.nets.length === 1).map(([k]) => k))
@@ -313,7 +315,7 @@ function run(board: Board, o: NegOptions, held: { kern?: ReturnType<typeof negot
     const HW = polishing ? aim : AIM + 0.5 * Math.min(1, Math.max(0, (bd * P - 25) / 75))
     if (kern) {
       const g = near ? [...joined] : [...goals], kn = t.kn, kw = t.kw, kv = t.kv, kt = t.kt
-      const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, HW, pf * 6, COST.via * viaF * (t.viaFactor ?? 1) / P, t.narrow, polishing ? COST.alone : 0, COST.tight,
+      const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, HW, pf * 6, COST.via * viaF * (t.viaFactor ?? 1) / P, t.narrow, polishing && t.apart === undefined ? COST.alone : 0, t.apart === undefined ? COST.tight : COST.tightRf,
         bendC[1], bendC[2], exD, exS, pf * 30, kn.pOwn, kn.pOcc, kt.pOwn, kt.pOcc, kv.pOwn, kv.pOcc, pNoVia, kw ? kw.pOwn : -1, kw ? kw.pOcc : -1, pSoft, pHist, pEx, pBund, SLACK / P, hard || margin > 6 ? 1 : 0, diagF])
       const w = kern.work(); work += w; o.effort?.add(w)
       bind(); if (p !== undefined) return p // sonst hat der Kern abgelehnt: dieselbe Suche hier
@@ -330,7 +332,7 @@ function run(board: Board, o: NegOptions, held: { kern?: ReturnType<typeof negot
     if (!live) return null
     cur = Math.floor(base * 2)
     const kn = t.kn, kw = t.kw, kv = t.kv, kt = t.kt, id = t.id, nOwn = kn.own, nOcc = kn.occ, tOwn = kt.own, tOcc = kt.occ, wOwn = kw?.own, wOcc = kw?.occ, vOwn = kv.own, vOcc = kv.occ
-    const occC = pf * 6, viaC = COST.via * viaF * (t.viaFactor ?? 1) / P, narrow = t.narrow, alone = polishing ? COST.alone : 0, bnd = NL * N, slack = SLACK / P
+    const occC = pf * 6, viaC = COST.via * viaF * (t.viaFactor ?? 1) / P, narrow = t.narrow, alone = polishing && t.apart === undefined ? COST.alone : 0, tight = t.apart === undefined ? COST.tight : COST.tightRf, bnd = NL * N, slack = SLACK / P
     const DIAG = R2 * diagF
     let end = -1
     while (live > 0) {
@@ -351,7 +353,7 @@ function run(board: Board, o: NegOptions, held: { kern?: ReturnType<typeof negot
           if (!wf) { u += narrow; if (occ) { if (hard) continue; u += occC } }
           else if (wOcc![i] !== 0) { if (hard) { if (occ) continue; u += narrow } else u += occ ? occC : Math.min(narrow, occC) }
         } else if (occ) { if (hard) continue; u += occC }
-        const to = tOwn[i]; if ((to !== 0 && to !== id) || tOcc[i] !== 0) u += COST.tight
+        const to = tOwn[i]; if ((to !== 0 && to !== id) || tOcc[i] !== 0) u += tight
         if (alone && bund[(d & 3) * bnd + i] === 0) u += alone
         let g = g0 + (d & 1 ? DIAG : 1) * u + bendC[turn]
         const e1 = ex[i]

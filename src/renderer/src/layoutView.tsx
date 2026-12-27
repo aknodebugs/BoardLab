@@ -26,6 +26,7 @@ import { buildRouteGrid, fanoutPads, viaFits, type RouteGrid } from '@core/edit/
 import { screenDelta, toBoard, toScreen, type View } from './viewXform'
 import { neckedTracks } from '@core/edit/neck'
 import { editorWidth, routeAll, routeNets, type RouteAllResult, type RouteNetsResult } from '@core/edit/routeAll'
+import { lockedText } from '@core/edit/route/planes'
 import { trackLoads, widenWeak, type ViaFlowInput } from '@core/current/ampacity'
 import { lengthReport, pairOf, partnerStart, suggestPairs } from '@core/edit/lengths'
 import { fmt, layerName } from './util'
@@ -440,10 +441,10 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
   /** Offene Verbindungen eines Netzes selbst verlegen (mit Lagenwechsel), ohne fremdes Kupfer anzutasten. */
   const autoNet = (nets: number[]) => {
-    const left = (b: Board) => { const n = nets.reduce((s, k) => s + netAirwires(b, k).length, 0); return n ? ` ${n === 1 ? 'Eine Verbindung bleibt' : `${n} Verbindungen bleiben`} offen, ohne freien Weg: von Hand verlegen oder den Autorouter nehmen.` : nets.length === 1 ? ' Das Netz ist fertig.' : '' }
+    const left = (b: Board, closed?: string[]) => { const n = nets.reduce((s, k) => s + netAirwires(b, k).length, 0); return n ? ` ${n === 1 ? 'Eine Verbindung bleibt' : `${n} Verbindungen bleiben`} offen, ohne freien Weg: von Hand verlegen oder den Autorouter nehmen.${closed ? ' ' + lockedText(closed) : ''}` : nets.length === 1 ? ' Das Netz ist fertig.' : '' }
     const done = (r: RouteNetsResult, changed: boolean) => {
       if (changed) { setSel([]); live.current.commit(r.board) }
-      setAutoInfo((r.stopped ? 'Gestoppt, Zwischenstand übernommen: ' : '') + (r.routed ? `${r.routed} Verbindung${r.routed === 1 ? '' : 'en'} verlegt${r.vias ? `, ${r.vias} Via${r.vias === 1 ? '' : 's'}` : ''} (${fmt(r.ms / 1000, 1)} s).${left(r.board)}` : 'Kein freier Weg gefunden – Platz schaffen, andere Breite wählen oder den Autorouter nehmen.'))
+      setAutoInfo((r.stopped ? 'Gestoppt, Zwischenstand übernommen: ' : '') + (r.routed ? `${r.routed} Verbindung${r.routed === 1 ? '' : 'en'} verlegt${r.vias ? `, ${r.vias} Via${r.vias === 1 ? '' : 's'}` : ''} (${fmt(r.ms / 1000, 1)} s).${left(r.board, r.closed)}` : 'Kein freier Weg gefunden – Platz schaffen, andere Breite wählen oder den Autorouter nehmen.' + (r.closed ? ' ' + lockedText(r.closed) : '')))
     }
     // Netz mit Fläche: erst die Pads anbinden, dann den Rest verlegen
     const vias = board.copperLayers.length > 1
@@ -455,7 +456,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const autoAll = () => {
     const done = (r: RouteAllResult, changed: boolean) => {
       if (changed) { setSel([]); live.current.onChange(r.board) }
-      setAutoInfo(`${r.stopped ? 'Gestoppt, Zwischenstand übernommen: ' : ''}${r.open ? `${r.open} Verbindung${r.open === 1 ? '' : 'en'} ohne freien Weg` : 'Alles verlegt'}${r.fanout ? `, ${r.fanout} Pads an Flächen angebunden` : ''} (${r.passes} Durchgang${r.passes === 1 ? '' : 'e'}, ${fmt(r.ms / 1000, 1)} s).${r.open ? ' Rest von Hand oder mit dem Autorouter.' : ''}`)
+      setAutoInfo(`${r.stopped ? 'Gestoppt, Zwischenstand übernommen: ' : ''}${r.open ? `${r.open} Verbindung${r.open === 1 ? '' : 'en'} ohne freien Weg` : 'Alles verlegt'}${r.fanout ? `, ${r.fanout} Pads an Flächen angebunden` : ''} (${r.passes} Durchgang${r.passes === 1 ? '' : 'e'}, ${fmt(r.ms / 1000, 1)} s).${r.open ? ' Rest von Hand oder mit dem Autorouter.' : ''}${r.open && r.closed ? ' ' + lockedText(r.closed) : ''}`)
     }
     const w = editorWidth(width, ruleWidths(board))
     runJob('Verlege alle Netze …', { art: 'alle', board, widths: board.nets.map((_, n) => w(board, n)), via: viaSize, passes: 3 }, done,

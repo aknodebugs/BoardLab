@@ -22,6 +22,9 @@ import { ipc2221Width } from '../core/checks'
 import { isGround } from '../core/netNames'
 import { netRules, rulesOf, type NetClass } from '../core/rules'
 import { RAIL_THIN, routeMetrics } from '../core/quality/routeMetrics'
+import { direct } from '../core/quality/common'
+import { FAR } from '../core/edit/route/mend'
+import { lockedText } from '../core/edit/route/planes'
 import { feedsToRaise, setDiffPairTool, setNetCurrentTool } from './calc'
 import { similar } from './libSearch'
 import { besideBoard, courtBox } from './handGeo'
@@ -380,6 +383,8 @@ function betterRoute(a: Board, b: Board, nets: Set<number>): boolean {
   // Bahnen unter der Mindestbreite ihrer Netzklasse sind Regelfehler: Wer sie behebt, hat gewonnen
   const nr = netRules(a), thin = (x: Board) => x.tracks.reduce((q, t) => q + (nets.has(t.net) && t.w < (nr[t.net]?.trackWidth ?? 0) - 1e-6 ? Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y) : 0), 0)
   const l0 = lengthOf(a, nets), l1 = lengthOf(b, nets); if (l1.open !== l0.open) return l1.open < l0.open
+  // eine Schleife, nur um nebeneinander zu laufen, ist kein Gewinn
+  if (l1.length_mm > 1.2 * l0.length_mm && l1.length_mm > FAR * [...nets].reduce((q, n) => q + direct(b, n), 0)) return false
   if (thin(b) < thin(a) - 1) return true
   const p0 = pairQuality(a, nets), p1 = pairQuality(b, nets), gain = routeScore(b) - routeScore(a)
   if (gain < -0.5 || p1.run < p0.run - 0.02 || (p1.skew > p0.skew + 1.25 && p1.run < p0.run + 0.05)) return false
@@ -399,6 +404,6 @@ export function rerouteTool(s: Session, a: RerouteArgs) {
     // schlechter geführt: der alte Weg bleibt (nicht, wenn eine andere Breite verlangt ist)
     const tried = lengthOf(s.need(), set), kept = r.changed && (!!a.width || betterRoute(b, s.need(), set)); if (r.changed && !kept) s.board = b
     const after = kept ? tried : before, left = after.open
-    return { nets: r.nets.map(n => s.netName(n)), changed: kept, before, after, ...(r.changed && !kept ? { rejected: tried } : {}), ...(kept ? {} : { note: 'Die neue Verlegung wäre nicht besser, die alte bleibt. Erst die Bauteile näher zusammen oder den Weg freiräumen (place_parts), dann erneut – oder add_track von Hand.' }), next: left ? `Noch ${left} offen: Bauteile verschieben (place_parts) oder andere Netze im Weg mit in nets nehmen.` : 'Mit view_board (nets) ansehen.' }
+    return { nets: r.nets.map(n => s.netName(n)), changed: kept, before, after, ...(r.changed && !kept ? { rejected: tried } : {}), ...(kept ? {} : { note: 'Die neue Verlegung wäre nicht besser, die alte bleibt. Erst die Bauteile näher zusammen oder den Weg freiräumen (place_parts), dann erneut – oder add_track von Hand.' }), next: left ? `Noch ${left} offen: Bauteile verschieben (place_parts) oder andere Netze im Weg mit in nets nehmen.${r.closed ? ' ' + lockedText(r.closed) : ''}` : 'Mit view_board (nets) ansehen.' }
   })
 }

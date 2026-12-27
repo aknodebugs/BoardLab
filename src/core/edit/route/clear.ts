@@ -55,7 +55,7 @@ export class Clearance {
     }
     for (const g of freeCopper(b)) { const ls = g.layers.reduce((m, l) => m | 1 << l, 0), n = (m: number) => g.nets.has(m) ? -1e3 : need(0)(m); if (g.poly) this.put({ net: -3, layers: ls, pts: g.poly, closed: true, fill: true, r: 0, need: n }); for (const s of g.segs) this.put({ net: -3, layers: ls, pts: [s.a, s.b], closed: false, fill: false, r: s.r, need: n }) }
     for (const loop of b.outline) this.put({ net: -2, layers: all, pts: loop, closed: true, fill: false, r: 0, need: () => rules.edge })
-    for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track')) this.put({ net: -2, layers: k.layer === '*' ? all : this.bit(k.layer), pts: k.poly, closed: true, fill: true, r: 0, need: () => 0, run: k.layer !== '*' })
+    for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track')) this.put({ net: -2, layers: k.layer === '*' ? all : this.bit(k.layer), pts: k.poly, closed: true, fill: true, r: 0, need: k.own === undefined ? () => 0 : m => m === k.own ? -1e3 : 0, run: k.layer !== '*' })
     for (const s of shellAreas(b)) this.put({ net: -2, layers: this.bit(s.layer), pts: s.poly, closed: true, fill: true, r: 0, need: m => s.nets.has(m) ? -1e3 : 0 })
     // Sperrflächen nur für Vias (Kühlpad-, Näh- und Lagenwechsel-Vias)
     this.noVia = (b.pourCutouts ?? []).filter(k => k.poly.length >= 3 && isBanned(k, 'via'))

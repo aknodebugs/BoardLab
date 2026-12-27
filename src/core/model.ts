@@ -56,6 +56,8 @@ export interface Cutout {
   sketch?: string
   /** Bezeichner des Bauteils, zu dem der Bereich gehört (z. B. Antennenfeld eines Moduls): Sein Verbot für Bauteile gilt nicht für es selbst */
   part?: string
+  /** gilt nicht für dieses Netz: die Ebene selbst, solange der Router sie für andere sperrt (edit/route/planes.ts) */
+  own?: number
 }
 export const isBanned = (c: Cutout, what: Ban) => c.bans ? c.bans.includes(what) : what === 'pour' || (!!c.keepout && what !== 'part')
 /** Kupferfläche als Vorgabe: Umriss und Regeln, aus denen die Füllung (Zone) berechnet wird. */

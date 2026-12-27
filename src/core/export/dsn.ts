@@ -1,5 +1,6 @@
 // Übergabe an einen Autorouter im Specctra-Format: DSN schreiben (Platine, Bauteile, Netze, Regeln) und die
 // Antwort (SES, „Session") wieder einlesen. Erprobtes Gegenstück ist Freerouting; das Format lesen auch andere Router.
+import { lockPlanes } from '../edit/route/planes'
 import { isBanned, viaLayers, viaSpan, type Board, type Pad, type Track, type Vec2, type Via } from '../model'
 import { arcPoints, capsule, circlePoints, drillOutline, drillPos, padOutline } from '../geom'
 import { limitsOf, netRules, pairClearance, rulesOf, type DesignRules } from '../rules'
@@ -100,7 +101,9 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
   L.push(`(pcb ${q(board.name || 'Platine')}`)
   L.push('  (parser', '    (string_quote ")', '    (space_in_quoted_tokens on)', '    (host_cad "BoardLab")', '    (host_version "1")', '  )')
   L.push('  (resolution um 10)', '  (unit um)', '  (structure')
-  cu.forEach((l, i) => L.push(`    (layer ${l}`, '      (type signal)', `      (property (index ${i}))`, '    )'))
+  // Masseebenen als Versorgungslage: Dort legt der Autorouter keine Bahnen, Vias verbinden sie trotzdem
+  const closed = new Set(lockPlanes(board).ground)
+  cu.forEach((l, i) => L.push(`    (layer ${l}`, `      (type ${closed.has(l) ? 'power' : 'signal'})`, `      (property (index ${i}))`, '    )'))
   const outer = board.outline[0] ?? [{ x: board.bbox.minX, y: board.bbox.minY }, { x: board.bbox.maxX, y: board.bbox.minY }, { x: board.bbox.maxX, y: board.bbox.maxY }, { x: board.bbox.minX, y: board.bbox.maxY }]
   L.push(`    (boundary (path pcb 0 ${[...outer, outer[0]].map(p => P(p)).join(' ')}))`)
   for (const cut of board.outline.slice(1)) L.push(`    (keepout "" (polygon signal 0 ${[...cut, cut[0]].map(p => P(p)).join(' ')}))`)

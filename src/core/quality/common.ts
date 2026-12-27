@@ -42,6 +42,12 @@ export const median = (v: number[]) => quantile(v, 0.5)
 export const D = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
 /** Kürzester Weg mit 0/45/90°-Stücken */
 export const octile = (a: Vec2, b: Vec2) => { const x = Math.abs(a.x - b.x), y = Math.abs(a.y - b.y); return Math.max(x, y) + (Math.SQRT2 - 1) * Math.min(x, y) }
+/** Kürzeste Summe von 45°-Wegen, die alle Pads eines Netzes verbindet */
+export function direct(b: Board, n: number): number {
+  const at = b.footprints.flatMap(f => f.pads.filter(p => p.net === n && p.type !== 'np_thru').map(p => p.at)), d = at.map(p => octile(p, at[0])), left = new Set(at.keys()); left.delete(0); let sum = 0
+  while (left.size) { const i = [...left].reduce((x, y) => d[y] < d[x] ? y : x); sum += d[i]; left.delete(i); for (const k of left) d[k] = Math.min(d[k], octile(at[k], at[i])) }
+  return sum
+}
 export const mid = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 })
 export const lerp = (a: Vec2, b: Vec2, t: number): Vec2 => ({ x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t })
 /** Schneiden sich die Strecken a–b und c–d echt (nicht nur an den Enden)? */

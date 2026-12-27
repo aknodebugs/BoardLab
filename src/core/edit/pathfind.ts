@@ -163,7 +163,7 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
   }
   // Sperrbereiche (z. B. unter einer Funkantenne): keine Bahn und kein Via hinein – Fläche plus Rand der Bahnbreite
   for (const k of board.pourCutouts ?? []) {
-    if (k.poly.length < 3) continue
+    if (k.poly.length < 3 || k.own !== undefined && k.own === net) continue
     if (isBanned(k, 'track')) for (let l = 0; l < NL; l++) if (k.layer === '*' || k.layer === layers[l]) {
       ops.poly(l, k.poly, 1)
       for (let i = 0; i < k.poly.length; i++) ops.capsule(l, k.poly[i], k.poly[(i + 1) % k.poly.length], half)

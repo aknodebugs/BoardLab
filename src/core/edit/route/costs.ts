@@ -27,6 +27,8 @@ export const COST = {
   back: 0.7, plane: 3,
   /** je Schritt: dicht an der Kante, vor fremden Pads (deren Ausweg), enger als der Wunschabstand */
   edge: 0.5, escape: 0.5, tight: 0.25,
+  /** je Schritt: enger als der Wunschabstand einer Antennenleitung */
+  tightRf: 1.5,
   /** je Schritt ohne parallelen Nachbarn (nur beim Nachbessern): lieber neben eine andere Bahn legen */
   alone: 0.3
 }

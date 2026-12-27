@@ -40,7 +40,7 @@ export interface RouteMetrics {
 }
 /** Koaxbuchse; SMA und SMB heißen auch Diodengehäuse, darum zählen Dioden nie dazu (siehe coaxJack) */
 const COAX = /(?<![A-Z])(?:R?SMA|SMB|SMP|MM?CX|BNC|U\.?FL|I-?PEX|IPX|TNC|2[.,]92)(?![A-Z]{2})|coax/i
-const coaxJack = (f: Footprint) => COAX.test(`${f.lib} ${f.value}`) && !/^(D|TVS|Z|ZD|ESD)\d/i.test(f.ref) && !/(^|[^A-Z])(D_|Diode|TVS|SMAJ|SMBJ|SMCJ|P[46]SMA|DO-?214)/i.test(`${f.lib} ${f.value}`)
+export const coaxJack = (f: Footprint) => COAX.test(`${f.lib} ${f.value}`) && !/^(D|TVS|Z|ZD|ESD)\d/i.test(f.ref) && !/(^|[^A-Z])(D_|Diode|TVS|SMAJ|SMBJ|SMCJ|P[46]SMA|DO-?214)/i.test(`${f.lib} ${f.value}`)
 /** Spezifischer Widerstand von Kupfer bei 20 °C in mΩ·mm */
 const RHO = 0.0172
 /** Ungekoppelte Länge eines USB-2.0-Paars in mm: bis hier gut, ab dort schlecht. Eine Norm dafür gibt es nicht. 20 mm ist etwa die Länge, ab

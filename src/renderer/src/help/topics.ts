@@ -877,6 +877,9 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Pads an die Fläche anbinden' },
       { p: 'Hat ein Netz eine Kupferfläche auf der anderen Lage (typisch: Masse unten), bekommt mit **…-Pads an Fläche anbinden** jedes SMD-Pad eine kurze Zuleitung und ein Via. Gesetzt wird nur, wo beides den Regelabstand hält – und möglichst so, dass die Nachbarpins ihren Weg nach außen behalten. Pads ohne Platz werden genannt.' },
       { tip: 'Alles, was BoardLab selbst verlegt, hält den Regelabstand und bleibt im 45°-Raster. Die Demo-Platine ist genau so entstanden.' },
+      { h: 'Innere Masseebenen bleiben frei' },
+      { p: 'Trägt eine Innenlage eine Massefläche über mindestens 40 % der Platine, legt BoardLab dort keine anderen Netze hinein: Jede Bahn schnitte einen Schlitz in den Rückweg der Signale darüber. Vias gehen weiter hindurch. Versorgungsflächen nutzt der Router nur, wenn es sonst keinen Weg gibt. Bleibt deshalb etwas offen, steht es in der Meldung. Bahnen von Hand sind weiter erlaubt; unter **Regeln** gibt **Router darf durch innere Masseebenen** die Ebenen frei.' },
+      { p: 'Eine Versorgungsfläche auf einer Innenlage, zu der noch kein Via führt, bekommt beim Verlegen Vias an den Pads ihres Netzes. Antennenleitungen (Netzklasse **RF** oder am Antennenanschluss erkannt) halten mehr Abstand, wo Platz ist, und bekommen neben sich eine Reihe Masse-Vias.' },
       { h: 'Autorouter (Freerouting)' },
       { p: 'Der Abschnitt **Autorouter** übergibt die ganze Platine an Freerouting und liest das Ergebnis zurück. Er ist gründlicher, weil er Bahnen auch wieder verdrängt, braucht aber länger.' },
       { warn: 'Versorgungsnetze vorher über Netzklassen breiter einstellen – sonst werden sie so schmal verlegt wie Signale.' }

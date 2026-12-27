@@ -8,6 +8,7 @@ import { netRules, pattern, rulesOf, skewLimit, type DesignRules, type DiffPair,
 import { layerDepths } from '../stackup'
 import { segSeg } from './copper'
 import { buildRouteGrid, pathFree } from './pathfind'
+import { lockPlanes } from './route/planes'
 import { signalPath, type SignalPath } from './signalPath'
 import { meanderForLength, meanderPoints, pathLength, type MeanderOptions } from './routeTools'
 
@@ -192,7 +193,7 @@ export function tuneNet(board: Board, net: number, target: number, o: TuneOption
   if (!own.length) return { board, before, after: before, reached: false, meanders: 0, reason: 'Das Netz hat noch keine geraden Leiterbahnstücke.' }
   const w = Math.max(...own.map(x => x.t.w))
   const pitch = o.pitch && o.pitch > 0 ? o.pitch : Math.max(w + clr, w * 3)
-  const grid = buildRouteGrid(board, net, w)
+  const grid = buildRouteGrid(lockPlanes(board).board, net, w)
   const cands = own.filter(x => len(x.t.a, x.t.b) >= pitch * 2.5).sort((a, b) => len(b.t.a, b.t.b) - len(a.t.a, a.t.b))
   if (!cands.length) return { board, before, after: before, reached: false, meanders: 0, reason: `Kein gerades Stück ist lang genug für einen Mäander (mindestens ${(pitch * 2.5).toFixed(2).replace('.', ',')} mm).` }
   const repl = new Map<number, Vec2[]>()

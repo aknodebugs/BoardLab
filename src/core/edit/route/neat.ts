@@ -34,7 +34,7 @@ const padsOf = (b: Board): Map<number, PadAt[]> => {
   return m
 }
 /** An Stellen teilen, an denen eine andere Bahn mitten auf einer Bahn endet: danach treffen sich Bahnen nur an Enden. Stücke einer festen Bahn bleiben fest. */
-function split(ts: Track[], fixed?: Set<Track>): Track[] {
+export function split(ts: Track[], fixed?: Set<Track>): Track[] {
   const out: Track[] = []
   for (const t of ts) {
     if (t.m) { out.push(t); continue }
@@ -45,7 +45,7 @@ function split(ts: Track[], fixed?: Set<Track>): Track[] {
   return out
 }
 /** Gerade Nachbarn gleicher Breite wieder zu einer Bahn */
-function joinUp(ts: Track[], hold: (p: Vec2, layer: string) => boolean): Track[] {
+export function joinUp(ts: Track[], hold: (p: Vec2, layer: string) => boolean): Track[] {
   let l = ts.filter(t => len(t) > 1e-4)
   for (let again = true; again;) {
     again = false
@@ -117,6 +117,8 @@ function look(ts: Track[], pads: PadAt[], other: Jog[] = [], fixed?: Set<Track>)
   const s = split(ts, fixed), e = exits(s, pads).filter(x => edgeOf(x) > 0 && !s.some(o => { if (o === x.t || o.layer !== x.t.layer || o.w < x.t.w + 0.05) return false; const I = x.t[x.inner], O = x.inner === 'a' ? x.t.b : x.t.a, m = lin(I, unit(I, O), Math.min(D(I, O), 0.3)); return distToSegment(m, o.a, o.b) < (o.w - x.t.w) / 2 }))
   const all = jogs(s, pads); return { s, e, all, j: other.length ? all.filter(j => j.neck || !mirrored(j, other)) : all }
 }
+/** Zählt unsaubere Stellen in den Bahnen eines Netzes, für Änderungen Stück für Stück */
+export function messIn(board: Board): (net: number, ts: Track[]) => number { const pads = padsOf(board); return (net, ts) => { const x = look(ts, pads.get(net) ?? []); return x.e.length + x.j.length } }
 export function untidy(board: Board, only?: ReadonlySet<Track>): Untidy[] {
   const pads = padsOf(board), by = new Map<number, Track[]>(), out: Untidy[] = [], de = (v: number) => v.toFixed(2).replace('.', ',')
   for (const t of board.tracks) if (t.net > 0 && board.copperLayers.includes(t.layer) && (!only || only.has(t))) { const l = by.get(t.net); if (l) l.push(t); else by.set(t.net, [t]) }

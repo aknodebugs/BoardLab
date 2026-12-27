@@ -9,6 +9,7 @@ import { boardPrice } from '../export/price'
 import { isEarthName, isGround, isSupplyRail, netLeaf } from '../netNames'
 import { refillZones } from './pour'
 import { buildRouteGrid, pathFree } from './pathfind'
+import { lockPlanes } from './route/planes'
 
 export const LAYER_CHOICES = [1, 2, 4, 6] as const
 export const OUTER_CU = 0.035, INNER_CU = 0.0175
@@ -267,7 +268,8 @@ export function setLayerCount(b: Board, c: LayerChange): LayerResult {
     const byNet = new Map<number, typeof orphans>()
     for (const t of orphans) byNet.set(t.net, [...(byNet.get(t.net) ?? []), t])
     for (const [net, ts] of byNet) {
-      const g = buildRouteGrid(out, net, Math.max(...ts.map(t => t.w)))
+      // nicht in eine Masseebene hinein: solche Bahnen werden neu verlegt
+      const g = buildRouteGrid(lockPlanes(out).board, net, Math.max(...ts.map(t => t.w)))
       const fits = ts.map(t => { const to = target(t.layer); return { t: { ...t, layer: to }, free: pathFree(g, to, t.m ? arcPoints(t.a, t.m, t.b, 0.05) : [t.a, t.b]) } })
       if (fits.every(f => f.free)) { out = { ...out, tracks: [...out.tracks, ...fits.map(f => f.t)] }; moved += ts.length }
       else { deleted += ts.length; if (net > 0) reroute.add(net) }
