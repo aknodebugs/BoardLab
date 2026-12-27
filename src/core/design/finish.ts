@@ -211,10 +211,12 @@ function terminalTexts(b0: Board, rep: FinishReport, only?: Set<string>): Board 
     if (done.length) rep.texts.push(`${f.ref}: ${done.map(p => p.t + (rear.has(p.t) && !front.has(p.t) ? ' (Rückseite)' : '')).join(' ')}`)
     // Am Stecker muss stehen, welche Zelle der Lader verträgt: Eine LiFePO4-Zelle würde er überladen
     if (cellNote && labels.some(p => p.t === 'BAT+')) {
-      const ob = obstacles(b, side, false, false), spot = [1, 0.9, 0.8].flatMap(size => [0.3, 1, 1.8, 2.6, 3.4, 4.4, 5.6].flatMap(g => [0, 90].flatMap(rot => [0, -1, 1, -2, 2].flatMap(slide => ['top', 'bottom', 'left', 'right'].map(s => {
+      // notfalls auf der Rückseite: dort ist neben den Lötstellen fast immer Platz
+      const place = (sd: Side, layer: string) => { const ob = obstacles(b, sd, false, false); return [1, 0.9, 0.8].flatMap(size => [0.3, 1, 1.8, 2.6, 3.4, 4.4, 5.6].flatMap(g => [0, 90].flatMap(rot => [0, -1, 1, -2, 2].flatMap(slide => ['top', 'bottom', 'left', 'right'].map(s => {
         const q = textBox(text(cellNote, { x: 0, y: 0 }, size, layer, rot)), hw = (q.maxX - q.minX) / 2, hh = (q.maxY - q.minY) / 2, up = s === 'top' || s === 'bottom'
         return text(cellNote, up ? { x: c.x + slide * 1.5, y: s === 'top' ? box.minY - g - hh : box.maxY + g + hh } : { x: s === 'left' ? box.minX - g - hw : box.maxX + g + hw, y: c.y + slide * 1.5 }, size, layer, rot)
-      }))))).find(t => ob.free(textBox(t), f.ref) && !ob.between(f.ref, box, textBox(t)))
+      }))))).find(t => ob.free(textBox(t), f.ref) && !ob.between(f.ref, box, textBox(t))) }
+      const spot = place(side, layer) ?? (side === 'top' ? place('bottom', 'B.SilkS') : place('top', 'F.SilkS'))
       if (spot) { b = { ...b, texts: [...b.texts, spot], edited: true }; rep.texts.push(`${f.ref}: ${cellNote}`) } else rep.missing.push(`${f.ref}: kein Platz für den Aufdruck der Zellenart „${cellNote}"`)
     }
     if (done.length < labels.length) rep.missing.push(`${f.ref}: ${done.length ? `ohne Aufdruck ${labels.filter(p => !done.includes(p)).map(p => p.t).join(', ')}` : 'Klemmenbelegung nicht aufgedruckt'} (kein Platz im Druck)`)

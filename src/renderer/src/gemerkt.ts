@@ -18,7 +18,7 @@ export function pullShared(key: string): void {
   if (!api) return
   try { const v = api.one(key); if (v === null) keep.remove(key); else if (v !== undefined) keep.set(key, v) } catch { /* dann gilt, was hier steht */ }
 }
-const keep = { set: (k: string, v: string) => localStorage.setItem(k, v), remove: (k: string) => localStorage.removeItem(k) }
+const keep = { set(k: string, v: string) { try { localStorage.setItem(k, v) } catch { /* voll oder gesperrt */ } }, remove(k: string) { try { localStorage.removeItem(k) } catch { /* gesperrt */ } } }
 if (api) try {
   const ls = window.localStorage, P = Storage.prototype, set = P.setItem, remove = P.removeItem
   adoptShared(ls, api); keep.set = (k, v) => set.call(ls, k, v); keep.remove = k => remove.call(ls, k)

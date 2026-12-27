@@ -7,6 +7,47 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 ### Neu
 - **Acht Beispielplatinen zum Wechseln:** „Demo-Platinen" oben in der Kopfzeile zeigt eine Auswahl mit Bild, Zweck und Eckdaten. Neben dem Motortreiber gibt es einen WLAN-Sensorknoten, eine CO₂-Anzeige in Wolkenform, einen Feldbus-Aufsatz für den Raspberry Pi, eine Akku-Notstromversorgung, einen HDMI-Umschalter, einen Prüfadapter für SFP+-Module und eine große Industriesteuerung mit Ethernet, CAN, RS-485, Relais und getrennten Eingängen. Jede hat einen Schaltplan und ist vollständig verlegt. Auch über Strg+K und aus dem Gespräch mit Claude und anderen Programmen zu öffnen („demo steuerung").
+- **Bauteile ausrichten, verteilen und festsetzen:** Ein Schloss zeigt festgesetzte Teile. Beim Drehen und Wenden folgen die Leiterbahnen, beim Ziehen bleiben Abzweige verbunden.
+- **Freie Ausschnitte im Gehäuse** als Rechteck oder Kreis auf jeder Fläche. Anzeigen bekommen ein Fenster im Deckel, Stecker auf der Unterseite auf Wunsch eine Öffnung im Boden. Bauhöhen lassen sich je Bauteil aus dem Datenblatt eintragen.
+- **Große Platinen prüft BoardLab im Hintergrund.** Du kannst weiterarbeiten, solange „Wird geprüft …" dasteht.
+- **Bezeichner ordnen** direkt aus der Prüfliste, wenn sie auf Pads stehen.
+
+### Verbessert
+- **Verlegen:** Getrennte Eingänge bleiben nicht mehr offen, große Platinen bekommen mehr Versuche, und mehrere Bahnen zusammen halten ihren Abstand. Es entstehen nur noch waagerechte, senkrechte und 45°-Bahnen, auch beim Wegschieben.
+- **Differenzpaare:** Mehr Schreibweisen und Buchsen mit eingebautem Übertrager werden erkannt. Ansicht, Prüfung und Note zeigen denselben Längenunterschied. HDMI-Leitungen bekommen 100 Ω als Ziel.
+- **Regelprüfung:** meldet zu schmale Schlitze und Stege, überstehende Ausschnitte, Löcher zu nah an der Kante, Bauteile in Sperrbereichen und Pads ohne Netz, die zwei Netze verbinden. Bleibt ein Pad lose oder eine Fläche leer, steht der Grund dabei.
+- **Prüfung der Schaltung:** Neu sind Relais, Motor oder Summer ohne Treiber am Controller, Optokoppler ohne Vorwiderstand, 5 V über einen Taster an 3,3-V-Pins, zu lange Einschaltzeiten am EN-Pin und fremde Bauteile unter Funkantennen. Mehrere falsche Meldungen entfallen.
+- **Urteil:** „bestellfertig" steht nicht mehr da, wenn hinter einer Bestellnummer ein anderes Teil steckt, ein Teil ausläuft oder eine Teilprüfung abgebrochen ist. Not-Aus, Verpolung und Sicherung lassen sich nur einzeln und mit Begründung hinnehmen.
+- **Bestellnummern:** Falsche Bauteilart, Leistung, Spannung, Bauform und Anschlusszahl fallen auf, auch bei bedrahteten Teilen.
+- **Bibliothek:** Die Suche versteht übliche deutsche Wörter, Bindestriche dürfen fehlen, und ohne Treffer erscheinen ähnliche Teile. Baugrößen wie 0603 meinen das Zollmaß.
+- **Stückliste:** Gleiche Teile mit verschieden geschriebenem Wert stehen in einer Zeile. Eine LCSC-Nummer mit zwei Werten wird gemeldet. Bestandsangaben zeigen, wenn sie veraltet sind.
+- **Schaltplan:** Verbinden per Text versteht +3.3V, → und „GND: U1.GND". Kopien hängen nicht mehr über Namen wie 5V_LED zusammen. Masse an einer Versorgung ist ein Fehler.
+- **Entwurf aus einem Wunsch:** Batterien, Mengen und Stromangaben werden besser verstanden. Fehlt die Aufgabe oder die Art der Batterie, fragt BoardLab nach.
+- **Simulation:** Prüfstand und Firmware-Simulation erkennen Bauteile gleich. Taster mit vier Anschlüssen, Schiebe- und Umschalter lassen sich bedienen, viele gängige Regler und die TL431 werden mitgerechnet.
+- **Rechner:** Luftstrecken bis 1000 V nach Norm, Teiler für sehr ungleiche Verhältnisse, Kupferdicke in der Bohrung passend zur Platine.
+- **Firmware:** Messbereich des Analogeingangs je Controller, Hinweis bei zu wenig Arbeitsspeicher.
+- **Gehäuse:** Öffnungen für überstehende Buchsen, liegende Schalter und Taster, abgewinkelte Leisten. Die Prüfliste zeigt auch die Wärme.
+- **Mehrere Platinen:** Die Kabelrechnung zählt Steckkontakte und Rückstrom mit, die Stückliste fasst Teile zusammen und zeigt eine Gesamtsumme. Fehlende Dateien werden genannt.
+- **EasyEDA im Wechsel:** Bevor etwas verloren ginge, hält BoardLab an und nennt es. Gesperrtes Kupfer bleibt stehen, große Schaltpläne entstehen in Etappen, und die Sicherung entsteht immer vor der ersten Änderung.
+- **Import:** Festgesetzte Bauteile aus KiCad, Altium, EAGLE, EasyEDA Pro, PADS und P-CAD bleiben festgesetzt. Ausgeblendete Ebenen in SVG und DXF zählen nicht zum Umriss.
+- **Bedienung:** Fenster lassen sich mit der Tastatur bedienen, Befundkarten und Assistent sind auch in schmalen Fenstern lesbar, Meldungen verdecken keine Knöpfe mehr. Nach dem Speichern steht da, welche Datei gespeichert wurde.
+- **Start und Speichern:** BoardLab startet auch, wenn das Netzlaufwerk nicht antwortet, und wartet beim Speichern kurz, wenn ein anderes Programm die Datei liest.
+
+### Behoben
+- **Geteilte Ansicht:** Nach einem Projektwechsel blieb der alte Editor stehen, und Änderungen konnten im falschen Projekt landen.
+- **LiFePO4-Zellen** landeten am Li-Ion-Lader. Ohne passenden Lader bleibt der Punkt jetzt offen.
+- **Frei geformte Umrisse** wie Herz oder Wolke verformten sich beim Bearbeiten in der Skizze.
+- **Zahlenfelder** ließen sich nicht normal beschreiben: Aus „100" wurde 500. Im Layout gelten Werte jetzt erst bei Enter oder beim Verlassen.
+- **Schaltplan:** Verschieben konnte Verbindungen ändern. Beim Umbenennen gingen Freigaben, Leistungen, Lage und Leiterbahnen verloren.
+- **Fertigungsdaten:** Platinen nur mit Unterseite kamen gespiegelt heraus, runde Ausschnitte im Umriss fehlten in der Bohrdatei.
+- **Abgeschnittene Dateien** aus KiCad und Altium öffneten sich ohne Hinweis.
+- **Regelprüfung** brach bei Bohrungen ohne Kupferring ab.
+- **Autorouter-Programm:** Doppelte Bezeichner, Bindestriche und Anführungszeichen in Namen verfälschten das Ergebnis.
+- **Inbetriebnahme:** Das Labornetzteil sollte auch an Reglerausgänge. Jetzt kommt es nur noch an echte Eingänge.
+- **Eigene Eingaben und Firmware-Sketche** gingen verloren, wenn man an vielen Platinen arbeitete. Mehrere Fenster überschreiben sich nicht mehr.
+- **STEP-Export:** Schmale Langlöcher am Rand fielen weg.
+- **Assistent:** schreibt im Gespräch nur noch in freigegebene Ordner.
+- **Beschädigte Dateien** mit einer verirrten Zahl ließen das Programm hängen.
 
 ## 0.14.0
 
