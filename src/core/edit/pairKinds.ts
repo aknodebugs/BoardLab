@@ -32,16 +32,17 @@ const norm = (name: string) => netLeaf(name).replace(/[−–]/g, '-').replace(/
 /** Schnittstelle nach dem Namen einer der beiden Leitungen; undefined = kein bekanntes Paar */
 export function pairKind(name: string): PairKind | undefined {
   const n = norm(name), is = (re: RegExp) => re.test(n), K = PAIR_KINDS
-  if (is(/CAN\d?[_-]?[HL]$/)) return K.can
+  // Kürzel nur als eigenes Wort: METHOD_P ist kein ETH, SUPERPOWER_N kein PE-R, SCAN_L kein CAN
+  if (is(/(?<!S)CAN\d?[_-]?[HL]$/)) return K.can
   if (is(/RS-?_?4(85|22)/)) return K.rs485
-  if (is(/SS_?(TX|RX)|USB_?(3|SS|C_?(TX|RX))|(^|_)STDA_?SS/)) return K.usb3
-  if (is(/PCI_?E|PE[TR][XN]?[PN]\d|PER[PN]|PET[PN]/)) return K.pcie
+  if (is(/(^|[^A-Z]|USB|C)SS_?(TX|RX)|(?<!B)USB_?(3|SS|C_?(TX|RX))|(^|_)STDA_?SS/)) return K.usb3
+  if (is(/PCIE|PCI_E(?![A-Z])|(^|[^A-Z])PE[TR][XN]?(\d{0,2}_?[PN]|_?[PN]\d{1,2})$/)) return K.pcie
   if (is(/HDMI|TMDS|(^|_)DVI/)) return K.hdmi
   if (is(/SATA/)) return K.sata
   if (is(/MIPI|(^|_)(CSI|DSI)\d?(_|$)|(CSI|DSI)\d?_?(D|CLK|CK|LANE)/)) return K.mipi
   if (is(/LVDS/)) return K.lvds
-  if (is(/ETH|(^|[_-])(LAN|WAN|PHY|RJ45|GBE)\d?[_-]|(^|[_-])(TRD|MDI|MX)_?[PN+-]?\d|BI_?D[A-D]|(^|[_-])(TD|RD)[_-]?[+PN-]\d?$/)) return K.ethernet
-  if (is(/USB|(^|[^A-Z])U?\d?D[_-]?[+-]$|(^|[^A-Z])D[PMN]\d?$/)) return K.usb2
+  if (is(/(^|[^A-Z])G?B?ETH(?=$|[^A-Z]|ERNET|TX|RX|TD|RD|TRD|MDI|MX)|(^|[_-])(LAN|WAN|PHY|RJ45|GBE)\d?[_-]|(^|[_-])(TRD|MDI|MX)_?[PN+-]?\d|BI_?D[A-D]|(^|[_-])(TD|RD)\d{0,2}[_-]?[+PN-]\d?$/)) return K.ethernet
+  if (is(/(?<!B)USB|(^|[^A-Z])U?\d?D[_-]?[+-]$|(^|[^A-Z])D[PMN]\d?$/)) return K.usb2
   if (is(/(^|[^A-Z])(TX|RX)\d?[_-]?[+PN-]\d?$/)) return K.serial
   return undefined
 }
@@ -59,17 +60,24 @@ export function polarity(name: string): { base: string; other: string; positive:
   const free = (b: string) => !b || /([_\-.\d]|USB|HS|FS)$/.test(b)
   end('_DP', '_DM'); end('_DP', '_DN'); end('DP', 'DM', b => free(b) || /[A-Z]$/.test(b)); end('DP', 'DN', free)
   end('_P', '_N'); end('D+', 'D-', free); end('+', '-', b => !!b)
+  // Anschluss eines Hubs: USB_DP1/USB_DM1
+  const port = /^(.*?)D([PM])(\d{1,2})$/.exec(n)
+  if (port && free(port[1])) put(port[1] + 'D' + port[3], `${port[1]}D${port[2] === 'P' ? 'M' : 'P'}${port[3]}`, port[2] === 'P')
   // Kanalnummer hinter der Polung: TX_P0/TX_N0, TRD+0, TXP1/TXN1
   const tail = /^(.*?)([_-]?)([PN+-])(\d{1,2})$/.exec(n)
   if (tail && (tail[2] && tail[1] || /[+-]/.test(tail[3]) && tail[1] || STEM.test(tail[1]) || /(^|[_-])D$/.test(tail[1]))) { const pos = /[P+]/.test(tail[3]), flip = { P: 'N', N: 'P', '+': '-', '-': '+' }[tail[3]]!; put(tail[1] + tail[4], tail[1] + tail[2] + flip + tail[4], pos) }
-  end('H', 'L', b => /CAN\d?[_-]?$/.test(b))
+  end('H', 'L', b => /(?<!S)CAN\d?[_-]?$/.test(b))
   end('P', 'N', b => /[_\-.\d]$/.test(b) || STEM.test(b))
   // RS-485 heißt A/B – das allein sagt zu wenig, darum nur mit „485" oder „422" im Namen
-  if (/4(85|22)/.test(n)) end('_A', '_B')
+  if (/4(85|22)/.test(n)) for (const [a, b] of [['A', 'B'], ['Y', 'Z']]) end(a, b, x => /(4(85|22)|[_\-. ])\d?$/.test(x))
   return out.filter(o => o.other !== n)
 }
 
 /** Namen, die wie ein Paar enden (LOAD1_P/LOAD1_N, MOTOR+/MOTOR−, LED+/LED−), aber Leistungsanschlüsse sind */
 export const NO_PAIR = /LOAD|LAST|MOT|OUT\d*[_+-]?[PN]?$|LED|LAMP|BAT|SPK|SPEAK|LS\d|COIL|RELAY|RELAIS|PWR|POWER|VIN|VOUT|VBUS|HEAT|FAN|PUMP|PUMPE|SHUNT|SENSE|ISENS/i
+/** Dasselbe als eigenes Wort: So ausgeschrieben ist es auch mit USB, ETH oder HDMI davor kein Signalpaar (USB_PWR+, ETH_LED−). OUT steht nicht dabei: HDMI_OUT und LVDS_OUT sind Paare. */
+const POWER_WORD = /(^|[^A-Z])(LOAD|LAST|MOTOR|LEDS?|LAMP|BAT|SPK|SPEAKER|COIL|RELAY|RELAIS|PWR|POWER|VIN|VOUT|VBUS|HEAT|HEATER|FAN|PUMP|PUMPE|SHUNT|SENSE|ISENS|ISENSE)(?![A-Z])/i
+/** Name, der wie ein Paar endet, aber keins sein kann */
+export const noPair = (name: string): boolean => pairKind(name) ? POWER_WORD.test(norm(name)) : NO_PAIR.test(norm(name))
 /** Schnittstelle eines Paars: eingetragen (auch bei Netzen ohne sprechenden Namen) oder am Namen */
 export const kindOfPair = (p: { kind?: string; p: string; n: string }): PairKind | undefined => (p.kind && Object.prototype.hasOwnProperty.call(PAIR_KINDS, p.kind) ? PAIR_KINDS[p.kind as PairKindId] : undefined) ?? pairKind(p.p) ?? pairKind(p.n)

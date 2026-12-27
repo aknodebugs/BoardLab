@@ -43,9 +43,9 @@ function Pair({ p, board, edit, show }: { p: PairElectrics; board: Board; edit: 
   const v = pairView(p), own = board.pairTargets?.[p.name], [draft, setDraft] = useState<string | null>(null)
   const save = () => {
     if (draft === null) return
-    const n = parseFloat(draft.replace(',', '.')), { [p.name]: _, ...rest } = board.pairTargets ?? {}
+    const n = parseFloat(draft.replace(',', '.')), { [p.name]: old, ...rest } = board.pairTargets ?? {}
     setDraft(null)
-    const next = n >= 20 && n <= 250 ? { ...rest, [p.name]: { ohm: n } } : draft.trim() ? null : rest
+    const next = n >= 20 && n <= 250 ? { ...rest, [p.name]: { ...old, ohm: n } } : draft.trim() ? null : rest
     if (next && next[p.name]?.ohm !== own?.ohm) edit({ ...board, pairTargets: Object.keys(next).length ? next : undefined }, { view: true })
   }
   // Ohne Ziel gibt es nichts zu beurteilen: Spanne und Hinweise in einer Zeile, der Rest auf Klick

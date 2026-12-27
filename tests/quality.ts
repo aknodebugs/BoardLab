@@ -45,6 +45,8 @@ console.log('Paare, Versorgung, lose Enden')
   const a = routeMetrics(pair(0.4)), b = routeMetrics(pair(5)), c = routeMetrics(pair(5, 'USB_DN'))
   ok(near(a.pairCoupling.value, 1, 0.05) && a.pairs[0].listed === false, 'enges USB-Paar ohne Eintrag in den Regeln: gekoppelt')
   ok(b.pairCoupling.value === 0 && b.pairCoupling.ok === false && c.pairCoupling.value === 0, 'getrennt geführtes Paar erkannt (auch DP/DN)')
+  const arms = (lib: string, ref: string) => { const m = new Mini(); two(m, 'RS485_A', 5, 10, 25, 10, 1); two(m, 'RS485_B', 5, 16, 25, 16, 3); m.track('RS485_A', [[5, 10], [25, 10]]).track('RS485_B', [[5, 16], [25, 16]]); for (const [i, n, y] of [[1, 'RS485_A', 10], [2, 'RS485_B', 16]] as const) m.part(ref + i, { x: 15, y }, [{ n: '1', x: 0, y: 0, net: n }, { n: '2', x: 3, y: 0, net: 'GND' }], { lib }); return routeMetrics(m.board).pairs[0] }
+  ok(!arms('Diode_SMD:D_SMA', 'D').apart && !arms('Diode_SMD:D_SMB', 'TVS').apart && !!arms('Connector_Coaxial:SMA_Amphenol_EdgeMount', 'J').apart, 'je eine Schutzdiode im SMA-Gehäuse macht aus dem Paar keine zwei Koaxleitungen, je eine SMA-Buchse schon')
   const l = new Mini(); two(l, 'LOAD1_P', 5, 10, 25, 10, 1); two(l, 'LOAD1_N', 5, 15, 25, 15, 3); two(l, 'CANH', 5, 20, 25, 20, 5); two(l, 'CANL', 5, 25, 25, 25, 7)
   ok(pairsOf(l.board).map(p => p.pair.name).join() === 'CAN', 'Lastausgang P/N ist kein Paar, CAN ist eines')
   const rail = (w: number) => { const m = new Mini(); two(m, '+3V3', 5, 10, 45, 10, 1); return m.track('+3V3', [[5, 10], [45, 10]], w).board }

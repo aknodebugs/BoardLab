@@ -678,7 +678,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   }
   /** Rechtsklick ohne laufendes Werkzeug */
   const openMenu = (e: React.MouseEvent) => {
-    const p = toWorld(e), pk = pickHit(board, p, 4 / view.current.s, visible, active, prefs.pick), { net, pad } = netAt(p, pk), name = board.nets[net] ?? ''
+    const p = toWorld(e), pk = pickHit(board, p, 4 / view.current.s, visible, active, prefs.pick), { net, pad } = netAt(p, pk), name = (board.nets[net] ?? '').replace(/^\//, '')
     const ref = pk?.k === 'fp' ? board.footprints[pk.i].ref : '', items: MenuItem[] = [], before = selNets.filter(n => n !== name)
     // Auswahl zuerst merken: Sie ist der Partner für das Paar
     const mate = name && before.length === 1 ? pairFrom(board, before[0], name) : null, pair = mate ?? (name ? partnerOf(board, name) : null)
