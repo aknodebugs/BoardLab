@@ -112,6 +112,22 @@ ok(mm.board.tracks.some(t => t.layer === 'B.Cu' && Math.abs(t.b.y - 13) < 1e-6),
 let threw = ''; try { importSes(mini, '(pcb x)') } catch (e) { threw = (e as Error).message }
 ok(/keine Specctra-Session/.test(threw), 'falsche Datei wird abgelehnt')
 
+ok((() => { try { importSes(mini, sesText.slice(0, -40)); return '' } catch (e) { return (e as Error).message } })().includes('abgeschnitten'), 'abgeschnittene Session wird abgelehnt')
+
+console.log('Namen')
+{
+  const as = (refs: string[], nets = mini.nets) => ({ ...mini, nets, footprints: mini.footprints.map((f, i) => ({ ...f, ref: refs[i] })) })
+  const pinsOf = (b: typeof mini) => exportDsn(b).text.split('\n').filter(l => /\(pins /.test(l)).flatMap(l => l.trim().slice(6, -1).split(' '))
+  const twice = pinsOf(as(['R1', 'R1', 'R1@2']))
+  ok(twice.length === 6 && new Set(twice).size === 6, `gleiche Bezeichner: jeder Pin gehört zu genau einem Netz (${twice.join(' ')})`)
+  ok(pinsOf(as(['MH-1', 'MH-2', 'R3'])).join(' ') === '"MH-1"-1 R3-2 "MH-1"-2 "MH-2"-1 "MH-2"-2 R3-1', `Bindestrich im Bezeichner steht in Anführungszeichen (${pinsOf(as(['MH-1', 'MH-2', 'R3'])).join(' ')})`)
+  // Anführungszeichen im Netznamen gibt es in der Übergabe nicht; die Antwort gehört trotzdem zum richtigen Netz
+  const odd = as(['R1', 'R2', 'R3'], ['', '5V "roh"', "5V 'roh'", 'C']), names = kids(kids(tree(exportDsn(odd).text), 'network')[0], 'net').map(n => String(n[1]))
+  ok(new Set(names).size === 3, `Netznamen bleiben verschieden (${names.join(' | ')})`)
+  const back = importSes(odd, ses(names.map((n, i) => `      (net "${n}" (wire (path B.Cu 2500 ${10000 * i} -100000 ${10000 * i} -130000)))`).join('\n')))
+  ok(!back.unknownNets.length && back.board.tracks.slice(-3).map(t => t.net).join() === '1,2,3', 'Bahnen kommen am Netz mit Anführungszeichen wieder an')
+}
+
 console.log('Größere Platinen')
 const files: [string, Uint8Array][] = [['Demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb())], ...process.argv.slice(2).map(f => [basename(f), new Uint8Array(readFileSync(f))] as [string, Uint8Array])]
 for (const [name, data] of files) {
