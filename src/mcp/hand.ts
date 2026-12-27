@@ -4,6 +4,7 @@
 import type { Session } from './session'
 import { isBanned, type Board, type Vec2 } from '../core/model'
 import { pointInPoly } from '../core/geom'
+import { wild } from '../core/wildcard'
 import type { SymPin } from '../core/library/kicadLib'
 import { buildNetlist, isPowerDef, unitName } from '../core/schematic/schematic'
 import { addPlanes } from '../core/edit/layers'
@@ -297,7 +298,7 @@ export function setNetRulesTool(s: Session, a: NetRuleArgs) {
       }
       const r = list[k], at = `rules[${k}] (${r.nets.join(', ')}): `
       try {
-        const b = s.need(), have = (n: string) => b.nets.find((x, i) => i > 0 && same(x, n)), hits = [...new Set(r.nets.flatMap(n => n.includes('*') ? b.nets.filter((x, i) => i > 0 && new RegExp('^' + n.replace(/^\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i').test(x.replace(/^\//, ''))) : [have(n) ?? n]))]
+        const b = s.need(), have = (n: string) => b.nets.find((x, i) => i > 0 && same(x, n)), hits = [...new Set(r.nets.flatMap(n => n.includes('*') ? b.nets.filter((x, i) => i > 0 && wild(n.replace(/^\//, '')).test(x.replace(/^\//, ''))) : [have(n) ?? n]))]
         const miss = r.nets.filter(n => n.includes('*') ? !hits.length : !have(n))
         if (miss.length) throw new Error(`${miss.join(', ')} gibt es auf der Platine nicht. Vorhanden: ${b.nets.slice(1).filter(n => n).sort(natural).slice(0, 60).join(', ') || '(keine – erst schematic_apply)'}.`)
         const rules = rulesOf(b), sameSet = (c: NetClass) => c.nets.length === r.nets.length && c.nets.every(n => r.nets.some(m => same(m, n)))

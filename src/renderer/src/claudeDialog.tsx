@@ -65,6 +65,10 @@ function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId;
     } catch (e) { setRes({ ok: false, text: (e as Error).message, backups: [], notes: [] }) } finally { setBusy(null) }
   }
   const check = async () => { setBusy({ id, text: 'Verbindung wird geprüft …' }); setRes(null); setTest(null); try { setTest(await claudeApi!.test(id)) } catch (e) { setTest({ ok: false, tools: 0, ms: 0, text: (e as Error).message }) } finally { setBusy(null) } }
+  const showBackup = async (f: string) => {
+    const why = await claudeApi!.reveal(f).then(there => there ? '' : `Die Sicherung liegt nicht mehr dort: ${f}`, errText)
+    if (why) setRes(r => r && { ...r, notes: [...r.notes.filter(n => n !== why), why] })
+  }
   return <div className="selcard" style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
     <div className="lstop"><b>{NAME[id]}</b><span className={'chip ' + (s.found ? st.cls : '')}>{s.found ? st.label : 'nicht gefunden'}</span></div>
     <div className="lswhy">{WHAT[id]}</div>
@@ -91,7 +95,7 @@ function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId;
       {mine && <div className="lsload" style={{ padding: 0 }}><span className="spin" /> {busy!.text}</div>}
       {res && <Note kind={res.ok ? 'ok' : 'err'} title={res.ok ? res.text : 'Das hat nicht geklappt'}>{res.ok ? res.next : res.text}
         {res.notes.map(n => <div key={n}>{n}</div>)}
-        {res.backups.map(f => <div key={f}><button className="link" style={{ padding: 0 }} title={f} onClick={() => void claudeApi!.reveal(f)}>Sicherung des alten Stands zeigen</button></div>)}
+        {res.backups.map(f => <div key={f}><button className="link" style={{ padding: 0 }} title={f} onClick={() => void showBackup(f)}>Sicherung des alten Stands zeigen</button></div>)}
       </Note>}
       {test && <Note kind={test.ok ? 'ok' : 'err'} title={test.ok ? 'Verbindung in Ordnung' : 'Der Server antwortet nicht'}>{test.text}</Note>}
 

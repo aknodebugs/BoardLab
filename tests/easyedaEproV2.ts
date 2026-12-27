@@ -4,8 +4,10 @@
 // Die Datei hier ist klein und selbst gebaut; die Feldreihenfolge stammt aus einem echten Projekt, das einmal als
 // .epro und einmal als .epro2 gespeichert und verglichen wurde (eigene Projekte gehören nicht ins Repo).
 import { docsOfV2 } from '../src/core/easyeda/eproV2'
+import { readEprj2 } from '../src/core/easyeda/eprj2'
 import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { gzipSync } from 'node:zlib'
 import { join } from 'node:path'
 import { strToU8, zipSync } from 'fflate'
 import { importBoard } from '../src/core/importBoard'
@@ -158,6 +160,10 @@ else {
     db.close()
     const x = importBoard('Alt.eprj', new Uint8Array(readFileSync(file)))
     check(x, 'aus der .eprj')
+    // Zwei Beiwerke, jedes für sich unter der Grenze, zusammen über 600 MB: 0,6 MB Datei dürfen den Speicher nicht füllen
+    const big = 'base64' + gzipSync(Buffer.alloc(310e6, 0x20)).toString('base64'), more = new sqlite.DatabaseSync(file); more.prepare('INSERT INTO coppers VALUES (?, ?)').run('p1_1', big); more.prepare('INSERT INTO coppers VALUES (?, ?)').run('p1_2', big); more.close()
+    let why = ''; try { readEprj2(new Uint8Array(readFileSync(file))) } catch (e) { why = (e as Error).message }
+    ok(/ausgepackt zu groß/.test(why), `ausgepackte Größe zählt über alle Zeilen der Datenbank (${why || 'angenommen'})`)
     ok(x.schematic!.symbols.length === 2 && x.footprints.length === b2.footprints.length && x.graphics.length === b2.graphics.length, 'Datenbank und Archiv ergeben dieselbe Platine; die Frontplatte zählt nicht als Platine')
   } finally { rmSync(tmp, { recursive: true, force: true }) }
 }

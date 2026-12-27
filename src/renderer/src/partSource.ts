@@ -30,7 +30,7 @@ export const userLib = (fresh = false): Promise<UserLib> => {
 /** from: bisheriger Name, wenn ein vorhandenes Bauteil geändert wird */
 export async function saveUser(kind: 'sym' | 'fp', spec: SymSpec | FpSpec, from?: string): Promise<void> {
   await post('/ext/user/save', { kind, spec, ...(from ? { from } : {}) })
-  userCache = undefined; if (kind === 'fp') fpCache.delete('Eigene:' + spec.name)
+  userCache = undefined; if (kind === 'fp') for (const n of [spec.name, from]) if (n) fpCache.delete('Eigene:' + n)
 }
 export async function deleteUser(kind: 'sym' | 'fp', name: string): Promise<void> {
   await post('/ext/user/delete', { kind, name })

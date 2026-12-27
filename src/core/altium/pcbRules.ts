@@ -4,6 +4,7 @@
 // Regel in der Rangfolge der Datei. Regeln, die BoardLab nicht abbilden kann, werden genannt statt still verworfen.
 import type { Board, Pour } from '../model'
 import { defaultRules, fileRules, netRules, pairClearance, type DesignRules, type DiffPair, type LengthGroup, type NetClass } from '../rules'
+import { wild } from '../wildcard'
 import { num, truthy, unit, type PcbFile, type Props } from './pcbFile'
 
 export type ObjKind = 'track' | 'via' | 'pad' | 'poly'
@@ -15,7 +16,7 @@ type Query = (o: RuleObj) => Val
 interface Classes { net: Map<string, Set<string>>; comp: Map<string, Set<string>>; pair: Map<string, Set<string>> }
 const up = (s: string) => s.toUpperCase()
 /** Muster mit * und ? */
-const like = (pattern: string, v: string) => new RegExp('^' + pattern.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.') + '$', 'i').test(v)
+const like = (pattern: string, v: string) => wild(pattern, true).test(v)
 const not = (v: Val): Val => typeof v === 'boolean' ? !v : null
 const bool = (v: Val): boolean | null => typeof v === 'boolean' ? v : null
 

@@ -43,6 +43,11 @@ const main = async () => {
   answer = () => new Response('{"ok":true}'); calls.length = 0
   await saveUser('fp', { ...defaultFpSpec('dual'), name: 'X' }); await deleteUser('fp', 'X')
   ok(calls.length === 2 && calls.every(c => c.init?.method === 'POST' && (c.init.headers as Record<string, string>)['Content-Type'] === 'application/json'), 'Aufträge tragen Content-Type: application/json')
+  // Umbenannt: Unter dem alten Namen gibt es ihn nicht mehr, auch nicht bis zum Neustart
+  let own = ['SOIC8']; answer = u => new Response(/user\/list/.test(u) ? JSON.stringify({ symbols: [], footprints: own.map(name => ({ ...defaultFpSpec('dual'), name })) }) : '{"ok":true}')
+  await saveUser('fp', { ...defaultFpSpec('dual'), name: 'SOIC8' }); const had = await loadFootprint('Eigene:SOIC8')
+  own = ['soic8']; await saveUser('fp', { ...defaultFpSpec('dual'), name: 'soic8' }, 'SOIC8')
+  ok(!!had && await loadFootprint('Eigene:SOIC8') === null && !!await loadFootprint('Eigene:soic8'), 'umbenannter eigener Footprint: der alte Name liefert nichts mehr')
   const dir = join(import.meta.dirname, '../src/renderer/src')
   const bare = readdirSync(dir).filter(f => /\.tsx?$/.test(f)).flatMap(f => readFileSync(join(dir, f), 'utf8').split('\n').filter(l => /method: 'POST'/.test(l) && !/Content-Type/.test(l)).map(l => f + ': ' + l.trim().slice(0, 80)))
   ok(!bare.length, `kein Auftrag der Oberfläche ohne diese Kopfzeile${bare.length ? ': ' + bare.join(' | ') : ''}`)

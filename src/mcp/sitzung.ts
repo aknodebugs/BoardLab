@@ -23,6 +23,12 @@ import type { Kept, Session, Snap } from './session'
 const DAYS = 14, MAX_BYTES = 500e6, SNAPS = 5, BEAT = 60_000
 /** von selbst gesicherte Stände alle, eigene die jüngsten */
 const keep = (l: Kept['snaps']) => { const own = l.filter(([, x]) => !x.auto).slice(-SNAPS); return l.filter(e => e[1].auto || own.includes(e)) }
+/** Gepackte Projektdatei lesen, höchstens so groß wie beim Öffnen (files.ts): Ein kaputtes Archiv darf den Speicher nicht füllen */
+const MAX_PLAIN = 400e6
+const unzip = (f: string) => {
+  try { return gunzipSync(readFileSync(f), { maxOutputLength: MAX_PLAIN }).toString('utf8') }
+  catch (e) { throw (e as NodeJS.ErrnoException).code === 'ERR_BUFFER_TOO_LARGE' ? new Error(`ausgepackt größer als ${MAX_PLAIN / 1e6} MB`) : e }
+}
 export const sessionsDir = (env?: NodeJS.ProcessEnv) => join(homeDir(env), 'sitzungen')
 /** Kennung vom Vermittler oder eine neue */
 export const sessionId = (env: NodeJS.ProcessEnv = process.env) => /^[a-z0-9-]{8,60}$/.test(env.BOARDLAB_SITZUNG ?? '') ? env.BOARDLAB_SITZUNG! : `${Date.now().toString(36)}-${randomBytes(6).toString('hex')}`
@@ -87,7 +93,7 @@ export class Sitzung {
     const get = (f: string) => {
       if (!/^b\d+\.gz$/.test(f)) throw new Error('unbekannte Datei')
       let b = boards.get(f)
-      if (!b) { b = loadProject(gunzipSync(readFileSync(join(dir, f))).toString('utf8')); boards.set(f, b); if (dir === this.dir) { this.files.set(b, f); this.seq = Math.max(this.seq, Number(f.slice(1, -3))) } }
+      if (!b) { b = loadProject(unzip(join(dir, f))); boards.set(f, b); if (dir === this.dir) { this.files.set(b, f); this.seq = Math.max(this.seq, Number(f.slice(1, -3))) } }
       return b
     }
     const board = l.board ? get(l.board) : null, snaps: Kept['snaps'] = []

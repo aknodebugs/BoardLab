@@ -74,6 +74,16 @@ const S = (body: string, top = '') => `${top}\nvoid setup() { ${body} }\nvoid lo
 {
   const err = (body: string, top = '', t?: Target) => { const r = run(S(body, top), 0.05, t); return r.err[0] ?? r.fw!.error }, out = (body: string, top = '', t?: Target) => { const r = run(S(body, top), 0.05, t); return r.err[0] ?? (r.fw!.error || r.log.join('/')) }
   const timed = (g: () => void) => { const t = performance.now(); g(); return performance.now() - t }
+  // const gilt auch hinter einem Zeiger: weder durch eine Kopie des Zeigers noch durch eine Funktion, die schreibt
+  {
+    const top = 'const int F[3] = {1, 2, 3}; const char T[8] = "abc"; const char *M = "x"; int V[3]; char B[8]; typedef const char *Text; typedef const int Fest; void put(int *p) { *p = 9; } void see(const int *p) { Serial.print(p[0]); } struct K { const char *n; char *w; };\n'
+    const wrong = ['int *p = F; *p = 9;', 'int *p; p = F;', 'put(F);', 'put(&F[1]);', 'char *p = M;', 'Text t = "a"; char *p = t;', 'Fest *f = F; int *p = f;', 'K k; k.w = M;', 'memcpy(F, V, 12);', 'memset(F, 0, 12);', 'strcpy(T, "z");', 'strcat(T, "z");', 'sprintf(T, "%d", 1);', 'snprintf(T, 4, "%d", 1);', 'itoa(5, T, 10);', 'dtostrf(1.5, 4, 1, T);', 'String s = "a"; s.toCharArray(T, 4);']
+    const right = ['const int *p = F; Serial.print(p[1]);', 'see(F); see(V); put(V);', 'const char *p; p = M; p = T; p = B; p = "x";', 'char *p = "Text"; Serial.print(p);', 'Text t = M; t = T; Text u = t; Serial.print(u);', 'Fest *f = F; const int *g = f; Serial.print(*g);', 'K k; k.n = M; k.w = B; k.w[0] = 65;', 'char *p = (char*)M; Serial.print(p);', 'memcpy(V, F, 12); strcpy(B, T); strcat(B, M); snprintf(B, 8, "%s", M); Serial.print(strlen(T));', 'const char *q = strchr(M, 120); Serial.print(q);', 'const char *l[2] = {"a", "b"}; const char **z = l; z[1] = M; Serial.print(z[1]);', 'auto a = F; Serial.print(a[2]);', 'void (*f)(const int *) = see; f(F);']
+    const pass = wrong.filter(b => !/const/.test(run(S(b, top)).err[0] ?? '')), stop = right.map(b => [b, err(b, top)]).filter(([, e]) => e)
+    ok(!pass.length, `${wrong.length} Wege, durch einen Zeiger eine Konstante zu ändern, werden gemeldet${pass.length ? ' – nicht: ' + pass.join(' · ') : ''}`)
+    ok(!stop.length, `${right.length} erlaubte Verwendungen bleiben erlaubt${stop.length ? ': ' + stop.map(x => x.join(' → ')).join(' · ') : ''}`)
+    const uno = run(S('int *p = V; p = (int*)F; char *q = M; Serial.print(q);', top), 0.05, TARGETS.avr); ok(!uno.err.length && uno.warn.some(w => /Zeile 3.*„q".*const/.test(w)), 'ATmega: Die Arduino-Umgebung übersetzt es, darum nur ein Hinweis')
+  }
   // Texte: die Grenze gilt, bevor der lange Text entsteht
   const A = { target: TARGETS.esp32 } as unknown as Rt, throws = (g: () => unknown) => { try { g(); return '' } catch (e) { return (e as Error).message } }
   ok(/länger als 200000 Zeichen/.test(throws(() => { let s = '0123456789'; for (let i = 0; i < 16; i++) [s] = STR_MOD.concat.f(A, s, s) })) && /länger als 2000 Zeichen/.test(throws(() => STR_MOD.concat.f({ target: TARGETS.avr } as unknown as Rt, 'x'.repeat(1500), 'y'.repeat(501)))), 'concat() hält an der Speichergrenze des Controllers an')

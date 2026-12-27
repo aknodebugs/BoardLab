@@ -360,11 +360,13 @@ function main() {
     }
   }
   const dec = new StringDecoder('utf8')
-  let buf = ''
+  let buf = '', skip = false
   process.stdin.on('data', (d: Buffer) => {
     buf += dec.write(d)
+    // Rest einer verworfenen Zeile: bis zu ihrem Ende überlesen, sonst gälte er als eigene Nachricht
+    if (skip) { const i = buf.indexOf('\n'); if (i < 0) { buf = ''; return } buf = buf.slice(i + 1); skip = false }
     for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) { const l = buf.slice(0, i); buf = buf.slice(i + 1); take(l) }
-    if (buf.length > 64e6) { console.error('[BoardLab] Zeile zu lang, verworfen'); buf = '' }
+    if (buf.length > 64e6) { console.error('[BoardLab] Zeile zu lang, verworfen'); buf = ''; skip = true }
   })
   // Claude beendet die Verbindung: laufende Aufrufe (Speichern) noch höchstens 5 s zu Ende führen, dann schließen
   let leaving = false

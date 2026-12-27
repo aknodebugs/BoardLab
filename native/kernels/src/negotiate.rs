@@ -13,17 +13,29 @@ const R2: f64 = std::f64::consts::SQRT_2;
 const OCT: f64 = 0.41421356;
 
 #[derive(Default)]
-struct Neg { arena: Vec<u64>, io: Vec<i32>, par: Vec<f64>, gs: Vec<f32>, from: Vec<u8>, ep: Vec<u32>, epoch: u32, head: Vec<i32>, state: Vec<i32>, next: Vec<i32>, goal: Vec<u8>, best: Vec<f32>, bep: Vec<u32>, side: Vec<u8>, work: f64 }
+struct Neg { arena: Vec<u64>, io: Vec<i32>, par: Vec<f64>, gs: Vec<f32>, from: Vec<u16>, ep: Vec<u32>, epoch: u32, head: Vec<i32>, state: Vec<i32>, next: Vec<i32>, goal: Vec<u8>, best: Vec<f32>, bep: Vec<u32>, side: Vec<u8>, work: f64 }
 thread_local! { static NEG: RefCell<Neg> = RefCell::new(Neg::default()); }
 
-/// Speicherblock für alle Karten, mit Nullen gefüllt; 0 gibt ihn und die Arbeitsfelder frei.
+/// Feld auf mindestens `n` Einträge bringen; false = Speicher reicht nicht (statt eines Abbruchs mitten im Kern)
+fn grow<T: Clone>(v: &mut Vec<T>, n: usize, fill: T) -> bool {
+    if v.len() < n { if v.try_reserve_exact(n - v.len()).is_err() { return false; } v.resize(n, fill); }
+    true
+}
+/// Liegen `n` Einträge zu `size` Bytes ab Lage `at` ausgerichtet im Speicherblock?
+fn fits(arena: &[u64], at: f64, n: usize, size: usize) -> bool {
+    at >= 0.0 && at <= u32::MAX as f64 && at.fract() == 0.0 && (at as u64).is_multiple_of(size as u64) && at as u64 + n as u64 * size as u64 <= arena.len() as u64 * 8
+}
+/// Zellen eines Rasters; None = leer oder zu groß für die Zellnummern (i32)
+fn cells(nx: i32, ny: i32) -> Option<usize> { if nx < 1 || ny < 1 { None } else { nx.checked_mul(ny).map(|n| n as usize) } }
+
+/// Speicherblock für alle Karten, mit Nullen gefüllt (Nullzeiger = Speicher reicht nicht); 0 gibt ihn und die Arbeitsfelder frei.
 #[unsafe(no_mangle)]
 pub extern "C" fn ng_arena(bytes: u32) -> *mut u64 {
     NEG.with(|n| {
         let mut n = n.borrow_mut();
         if bytes == 0 { *n = Neg::default(); return std::ptr::null_mut(); }
         n.arena = Vec::new();
-        n.arena.resize((bytes as usize).div_ceil(8), 0);
+        if !grow(&mut n.arena, (bytes as usize).div_ceil(8), 0) { return std::ptr::null_mut(); }
         n.arena.as_mut_ptr()
     })
 }
@@ -37,14 +49,31 @@ pub extern "C" fn ng_par() -> *mut f64 { NEG.with(|n| { let mut n = n.borrow_mut
 /// Aufwand der letzten Suche: besuchte Zustände (Flutung zählt ein Viertel)
 #[unsafe(no_mangle)]
 pub extern "C" fn ng_work() -> f64 { NEG.with(|n| n.borrow().work) }
-/// Eine Suche; Rückgabe: Länge des Wegs (in out: Lage·N + Zelle, Start zuerst) oder -1.
-/// # Safety
-/// Die Zeiger in `par` zeigen in den Speicherblock aus `ng_arena`; alle Felder sind so lang wie dort beschrieben.
+/// Eine Suche; Rückgabe: Länge des Wegs (in out: Lage·N + Zelle, Start zuerst), -1 = kein Weg, -2 = Eingaben passen nicht
+/// zum Speicherblock oder der Speicher reicht nicht.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|ng| BUF.with(|b| unsafe {
+pub extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|ng| BUF.with(|b| unsafe {
     let mut ng = ng.borrow_mut();
     let Neg { arena, io, par, gs, from, ep, epoch, head, state, next, goal, best, bep, side, work } = &mut *ng;
     *work = 0.0;
+    // Einmal am Eingang, darauf verlassen sich die Zugriffe ohne Grenzprüfung unten: Raster und Fenster stimmig, Zustands-
+    // nummern passen in i32, Kosten endlich, jede Karte ganz im Speicherblock, alle Start- und Zielzellen im Raster.
+    if par.len() < 42 || n_tree as u64 + n_goal as u64 > io.len() as u64 { return -2; }
+    let int = |i: usize, lo: i32, hi: i32| par[i] >= lo as f64 && par[i] <= hi as f64 && par[i].fract() == 0.0;
+    if !int(0, 1, i32::MAX) || !int(1, 1, 31) || !int(2, 1, i32::MAX) || !int(14, 0, 0xffff) { return -2; }
+    {
+        let (nx, nl, n) = (par[0] as i32, par[1] as usize, par[2] as i32); let ny = n / nx;
+        if n % nx != 0 || n as u64 * nl as u64 > i32::MAX as u64 { return -2; }
+        if !int(3, 0, nx - 1) || !int(4, 0, nx - 1) || !int(5, 0, ny - 1) || !int(6, 0, ny - 1) || par[3] > par[4] || par[5] > par[6] { return -2; }
+        if !int(7, 0, nx) || !int(8, 0, nx) || !int(9, 0, ny) || !int(10, 0, ny) { return -2; }
+        if (par[4] - par[3] + 1.0) * (par[6] - par[5] + 1.0) * nl as f64 * 9.0 > i32::MAX as f64 { return -2; }
+        if !par[15..=25].iter().chain(&[par[39], par[41]]).all(|v| *v >= 0.0 && v.is_finite()) { return -2; }
+        let (one, all) = (n as usize, n as usize * nl);
+        let ok = |i: usize, len: usize, size: usize| fits(arena, par[i], len, size);
+        if !(26..=29).all(|i| ok(i, all, 2)) || !(30..=32).all(|i| ok(i, one, 2)) || (par[33] >= 0.0 && !(ok(33, all, 2) && ok(34, all, 2)))
+            || !ok(35, all, 4) || !ok(36, all, 4) || !ok(37, all, 1) || !ok(38, 4 * all, 1) { return -2; }
+        if io[..(n_tree + n_goal) as usize].iter().any(|&c| c as u32 as usize >= all) { return -2; }
+    }
     let base = arena.as_ptr() as *const u8;
     let p = |i: usize| par[i];
     let (nx, nl, n) = (p(0) as i32, p(1) as usize, p(2) as usize);
@@ -66,8 +95,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
     let wh = (wy1 - wy0 + 1) as usize;
     let wn = ww * wh;
     let s_len = wn * nl * 9;
-    if ep.len() < s_len { gs.resize(s_len, 0.0); from.resize(s_len, 0); ep.resize(s_len, 0); }
-    if bep.len() < wn * nl { best.resize(wn * nl, 0.0); bep.resize(wn * nl, 0); }
+    if !(grow(gs, s_len, 0.0) && grow(from, s_len, 0) && grow(ep, s_len, 0) && grow(best, wn * nl, 0.0) && grow(bep, wn * nl, 0)) { return -2; }
     if *epoch >= u32::MAX - 4 { ep.iter_mut().for_each(|e| *e = 0); bep.iter_mut().for_each(|e| *e = 0); *epoch = 0; }
     *epoch += 2;
     let open = *epoch; let done = open + 1;
@@ -193,7 +221,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
             let bc = nk / 9;
             if *bep.get_unchecked(bc) == open { let b0 = *best.get_unchecked(bc) as f64; if g > b0 + slack { continue; } if g < b0 { *best.get_unchecked_mut(bc) = g as f32; } }
             else { *bep.get_unchecked_mut(bc) = open; *best.get_unchecked_mut(bc) = g as f32; }
-            *gs.get_unchecked_mut(nk) = g as f32; *from.get_unchecked_mut(nk) = d0 as u8; *ep.get_unchecked_mut(nk) = open;
+            *gs.get_unchecked_mut(nk) = g as f32; *from.get_unchecked_mut(nk) = d0 as u16; *ep.get_unchecked_mut(nk) = open;
             push!(g + hw * hd(xn, yn), nk);
         }
         if nl > 1 {
@@ -208,7 +236,7 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
                     let nk = (m * wn + wc) * 9 + 8;
                     let q = *ep.get_unchecked(nk);
                     if q == done || (q == open && *gs.get_unchecked(nk) as f64 <= g) { continue; }
-                    *gs.get_unchecked_mut(nk) = g as f32; *from.get_unchecked_mut(nk) = d0 as u8 | ((l as u8 + 1) << 4); *ep.get_unchecked_mut(nk) = open;
+                    *gs.get_unchecked_mut(nk) = g as f32; *from.get_unchecked_mut(nk) = d0 as u16 | ((l as u16 + 1) << 4); *ep.get_unchecked_mut(nk) = open;
                     push!(g + hw * hd(x, y), nk);
                 } }
             }
@@ -233,11 +261,13 @@ pub unsafe extern "C" fn ng_search(n_tree: u32, n_goal: u32) -> i32 { NEG.with(|
 })) }
 
 /// Alle Zellen im Abstand r (Zellen) um die gerade Strecke a–b um d ändern – Gegenstück zu `stampRun` in negotiate.ts.
-/// # Safety
-/// `map` zeigt (als Lage im Speicherblock) auf eine Karte mit mindestens off + nx·ny Einträgen.
+/// `map` ist die Lage der Karte im Speicherblock. Rückgabe: 1, oder 0 = Eingaben passen nicht, nichts geändert.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ng_run(map: u32, off: u32, nx: i32, ny: i32, a: i32, b: i32, r: f64, d: i32) { NEG.with(|ng| unsafe {
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn ng_run(map: u32, off: u32, nx: i32, ny: i32, a: i32, b: i32, r: f64, d: i32) -> i32 { NEG.with(|ng| unsafe {
     let mut ng = ng.borrow_mut();
+    let Some(n) = cells(nx, ny) else { return 0 };
+    if a < 0 || b < 0 || a as usize >= n || b as usize >= n || r.is_nan() || r < 0.0 || !fits(&ng.arena, map as f64 + off as f64 * 2.0, n, 2) { return 0; }
     let m = (ng.arena.as_mut_ptr() as *mut u8).add(map as usize) as *mut u16;
     let (mut ax, mut ay, mut bx, mut by) = ((a % nx) as f64, (a / nx) as f64, (b % nx) as f64, (b / nx) as f64);
     if ay > by { std::mem::swap(&mut ax, &mut bx); std::mem::swap(&mut ay, &mut by); }
@@ -253,17 +283,21 @@ pub unsafe extern "C" fn ng_run(map: u32, off: u32, nx: i32, ny: i32, a: i32, b:
         };
         let e = (hi + 1e-9).floor().min((nx - 1) as f64) as i32; let mut i = (lo - 1e-9).ceil().max(0.0) as i32;
         let row = m.add(off as usize + yi as usize * nx as usize);
-        while i <= e { let c = row.add(i as usize); *c = (*c as i32 + d) as u16; i += 1; }
+        while i <= e { let c = row.add(i as usize); *c = (*c as i32).wrapping_add(d) as u16; i += 1; }
     }
+    1
 }) }
 
-/// Zusammenhängende freie Flächenstücke einer Lage nummerieren (ab `first`, vier Nachbarn); Rückgabe: nächste freie Nummer.
-/// # Safety
-/// Alle Lagen im Speicherblock gelten für nx·ny Einträge.
+/// Zusammenhängende freie Flächenstücke einer Lage nummerieren (ab `first` ≥ 1, vier Nachbarn); Rückgabe: nächste freie Nummer,
+/// -1 = Eingaben passen nicht, nichts geändert. `own`, `occ`, `mask` und `lab` sind Lagen im Speicherblock.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ng_label(own: u32, occ: u32, mask: u32, lab: u32, nx: i32, ny: i32, id: u32, first: i32) -> i32 { NEG.with(|ng| unsafe {
+#[allow(clippy::too_many_arguments)]
+pub extern "C" fn ng_label(own: u32, occ: u32, mask: u32, lab: u32, nx: i32, ny: i32, id: u32, first: i32) -> i32 { NEG.with(|ng| unsafe {
     let mut ng = ng.borrow_mut(); let Neg { arena, state, work, .. } = &mut *ng;
-    let base = arena.as_mut_ptr() as *mut u8; let n = (nx * ny) as usize; let nx = nx as usize;
+    let Some(n) = cells(nx, ny) else { return -1 };
+    // first = 0 hieße „noch ohne Nummer": Die Flutung käme nie zu Ende
+    if first < 1 || first as u64 + n as u64 > i32::MAX as u64 || !fits(arena, own as f64, n, 2) || !fits(arena, occ as f64, n, 2) || !fits(arena, mask as f64, n, 1) || !fits(arena, lab as f64, n, 4) { return -1; }
+    let base = arena.as_mut_ptr() as *mut u8; let nx = nx as usize;
     let own = base.add(own as usize) as *const u16; let occ = base.add(occ as usize) as *const u16; let mask = base.add(mask as usize); let lab = base.add(lab as usize) as *mut i32;
     for i in 0..n { *lab.add(i) = 0; }
     let free = |c: usize| *mask.add(c) != 0 && *lab.add(c) == 0 && *occ.add(c) == 0 && (*own.add(c) == 0 || *own.add(c) as u32 == id);

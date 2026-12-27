@@ -188,7 +188,9 @@ export async function installOllama(emit: Emit, signal: AbortSignal, sys: Sys = 
   const win = sys.platform === 'win32'
   if (!win && sys.platform !== 'darwin') throw new Error('Unter Linux bitte im Terminal installieren: curl -fsSL https://ollama.com/install.sh | sh')
   const name = win ? 'OllamaSetup.exe' : 'Ollama-darwin.zip', cache = join(sys.tmp, 'boardlab-ollama')
-  mkdirSync(cache, { recursive: true })
+  // Der Name ist vorhersehbar: Liegt dort eine Verknüpfung, führte der Download in einen fremden Ordner. Entfernt wird nur sie, nicht ihr Ziel
+  if (lstatSync(cache, { throwIfNoEntry: false })?.isDirectory() === false) rmSync(cache, { force: true })
+  mkdirSync(cache, { recursive: true, mode: 0o700 })
   await download('https://ollama.com/download/' + name, join(cache, name), emit, signal, sys.f)
   const dir = mkdtempSync(join(sys.tmp, 'boardlab-ollama-')), file = join(dir, name)
   try {

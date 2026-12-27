@@ -312,7 +312,6 @@ const b64 = (s: string): Uint8Array => {
 export interface Eprj2Project { name: string; text: string; warnings: string[] }
 
 const txt = (v: Val | undefined) => typeof v === 'string' || typeof v === 'number' ? String(v) : ''
-/** Dokumente liegen im Klartext, einzelne als „base64…" mit gzip gepackt */
 /**
  * Gepackten Stand auspacken. Die Größe am Ende der Daten ist nur eine Behauptung: Beim Auspacken wird mitgezählt und abgebrochen,
  * sobald mehr herauskommt, und die Prüfsumme muss stimmen. Aus wenigen kB dürfen nicht Gigabytes werden. budget zählt über alle Stücke.
@@ -327,11 +326,12 @@ export function gunzipMax(d: Uint8Array, budget = { left: 600e6 }): Uint8Array {
   if (!inf.push(d, true) || inf.err || at !== n) throw new Error(broken)
   return out
 }
-const plain = (v: Val | undefined) => { const t = txt(v); return t.startsWith('base64') ? new TextDecoder('utf-8').decode(gunzipMax(b64(t.slice(6)))) : t }
+/** Dokumente liegen im Klartext, einzelne als „base64…" mit gzip gepackt; die Grenze gilt für alle Zeilen der Datei zusammen */
+const unpacker = () => { const budget = { left: 600e6 }; return (v: Val | undefined) => { const t = txt(v); return t.startsWith('base64') ? new TextDecoder('utf-8').decode(gunzipMax(b64(t.slice(6)), budget)) : t } }
 
 /** Ältere Datenbank (.eprj): Dokumente, Symbole und Bauformen im Klartext → Text im .epru-Zeilenformat */
 function readPlainDb(db: SqliteFile): Eprj2Project {
-  const docs = db.objects('documents'), comps = db.objects('components'), proj = db.objects('projects')[0], attrs = new Map<string, Record<string, unknown>>()
+  const plain = unpacker(), docs = db.objects('documents'), comps = db.objects('components'), proj = db.objects('projects')[0], attrs = new Map<string, Record<string, unknown>>()
   for (const a of db.objects('attributes')) { const k = txt(a.device_uuid), m = attrs.get(k) ?? {}; m[txt(a.key)] = txt(a.value); attrs.set(k, m) }
   /** Beiwerk einer Platine (Füllungen, Schriftumrisse): Zeilen, deren Pfad ihre Kennung nennt */
   const beside = (table: string, uuid: string) => db.objects(table).filter(r => txt(r.path).startsWith(uuid)).map(r => plain(r.dataStr)).join('\n')

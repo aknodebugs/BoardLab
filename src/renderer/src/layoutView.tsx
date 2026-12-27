@@ -562,6 +562,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     if (jobRef.current) return // Verlegen läuft: Platine gesperrt
     const el = e.target as HTMLElement
     if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return
+    if (document.querySelector('.dlgback')) return // hinter einem Dialog ändert keine Taste etwas
     const k = e.key.toLowerCase(), ctrl = e.ctrlKey || e.metaKey
     if (ctrl && k === 'z') { e.preventDefault(); setRoute(null); if (e.shiftKey) redo(); else undo() }
     else if (ctrl && k === 'y') { e.preventDefault(); setRoute(null); redo() }

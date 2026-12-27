@@ -208,7 +208,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
       <FabComparePanel board={board} extended={price.extended} onChange={onChange} />
       {dnp > 0 && <p className="hint">{dnp === 1 ? "1 Bauteil ist als ‚nicht bestücken' markiert und fehlt" : `${dnp} Bauteile sind als ‚nicht bestücken' markiert und fehlen`} in BOM und Bestückungsliste.</p>}
       {board.case && <div data-help="case">
-        <h2>Gehäuse-Teile <small>Mechanik, nicht für die Bestückung{caseBom && <> · <button className="link" onClick={() => void saveFile(`${board.name}_Gehaeuse_Stueckliste.csv`, caseBomCsv(caseBom))}>CSV</button></>}</small></h2>
+        <h2>Gehäuse-Teile <small>Mechanik, nicht für die Bestückung{caseBom && <> · <button className="link" onClick={() => void saveFile(`${board.name}_Gehaeuse_Stueckliste.csv`, caseBomCsv(caseBom)).catch(notSaved)}>CSV</button></>}</small></h2>
         {caseBom ? <table className="tbl"><tbody>{caseBom.map((l, i) => <tr key={i}><td>{l.qty}</td><td><b>{l.name}</b><div className="sub">{l.spec}</div></td><td>{l.kind === 'kauf' ? 'Kaufteil' : 'Druckteil'}</td></tr>)}</tbody></table>
           : <p className="hint">Schrauben, Gewindeeinsätze und Füße erscheinen hier, sobald das Gehäuse im Schritt „Gehäuse" berechnet wurde.{go && <> <button className="link" onClick={() => (go as (t: string) => void)('case')}>Zum Gehäuse</button></>}</p>}
       </div>}

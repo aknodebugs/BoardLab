@@ -14,8 +14,10 @@ export class Later<T> {
   }
 }
 const all: Later<unknown>[] = []
+/** Safari (Web-Vorschau) kennt requestIdleCallback nicht: dort eine kurze Pause */
+const whenIdle = () => new Promise<void>(r => { if (typeof requestIdleCallback === 'function') requestIdleCallback(() => r(), { timeout: 2000 }); else setTimeout(r, 50) })
 /** Alles Übrige nacheinander laden, nur wenn gerade nichts zu tun ist. Fehler zeigen sich erst, wenn die Ansicht gebraucht wird. */
-export async function loadRest(list: readonly Later<unknown>[] = all, idle = () => new Promise<void>(r => { requestIdleCallback(() => r(), { timeout: 2000 }) })): Promise<void> {
+export async function loadRest(list: readonly Later<unknown>[] = all, idle = whenIdle): Promise<void> {
   for (const l of list) { await idle(); await l.get().catch(() => undefined) }
 }
 

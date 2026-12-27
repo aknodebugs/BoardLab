@@ -4,6 +4,7 @@ import './fixtures/heim'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { gzipSync } from 'node:zlib'
 import { join, resolve } from 'node:path'
 import { Session } from '../src/mcp/session'
 import { closeSession, Sitzung, tidy } from '../src/mcp/sitzung'
@@ -59,6 +60,10 @@ console.log('Sicherung im Speicher und auf der Platte')
   ok(!u.board && /zweimal/.test(v.takeNews().join()) && readdirSync(root).some(n => /^probe-0001-defekt-/.test(n)), 'Absturz beim Laden: beiseitegelegt statt Endlosschleife')
   const b = new Session(), c = new Sitzung(b, 'probe-0002', '1', root); b.newProject({ name: 'x' }); c.save('new_project'); b.setBoardSize({ width: 20, height: 20 }); c.save('x')
   writeFileSync(join(c.dir, readdirSync(c.dir).find(f => /^b/.test(f))!), 'kaputt'); const d = new Session(), e = new Sitzung(d, 'probe-0002', '1', root); e.resume(); ok(!d.board && /ließ sich nicht wieder öffnen/.test(e.takeNews().join()), 'beschädigter Stand: Meldung statt Absturz')
+  // wenige Kilobyte, die sich auf mehr als jede erlaubte Projektdatei auspacken
+  b.newProject({ name: 'y' }); c.save('new_project'); b.setBoardSize({ width: 20, height: 20 }); c.save('x'); const packed = gzipSync(Buffer.alloc(401e6, 0x20))
+  for (const n of readdirSync(c.dir).filter(f => /^b/.test(f))) writeFileSync(join(c.dir, n), packed)
+  const g = new Session(), h = new Sitzung(g, 'probe-0002', '1', root); h.resume(); const big = h.takeNews().join(); ok(!g.board && /ausgepackt größer als 400 MB/.test(big), `Archiv, das sich riesig auspackt: abgelehnt (${big.slice(0, 120)})`)
   rmSync(root, { recursive: true, force: true })
 }
 

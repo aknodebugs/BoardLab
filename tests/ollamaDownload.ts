@@ -1,7 +1,7 @@
 // Download des Ollama-Installers: Fortsetzen nach Verbindungsabbruch (Range), Größenprüfung, klare Fehler.
 //   npx tsx tests/ollamaDownload.ts
 import { createServer } from 'node:http'
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import { download, findOllama, installOllama, MANUAL_HINT, OLLAMA, OLLAMA_TEAM, pullModel, subjectField, totalSize, type Sys } from '../src/assistant/ollamaSetup'
@@ -111,6 +111,9 @@ const setup = (r: Ran) => basename(r.cmd) === 'OllamaSetup.exe'
 {
   const good = system('win32', r => setup(r) ? { code: 0, out: '' } : { code: 0, out: `Valid|${REAL}\r\n` })
   ok(await install(good) === '' && good.ran.length === 2 && setup(good.ran[1]) && dirname(good.ran[1].cmd) !== join(good.sys.tmp, 'boardlab-ollama') && good.ran[0].args.at(-1)!.includes(good.ran[1].cmd) && !good.left().length, 'Windows: geprüft und gestartet wird dieselbe Datei in einem frischen Ordner, danach aufgeräumt')
+  const away = mkdtempSync(join(dir, 'fremd-')), led = system('win32', r => setup(r) ? { code: 0, out: '' } : { code: 0, out: `Valid|${REAL}` }); writeFileSync(join(away, 'OllamaSetup.exe.part'), 'gehört jemand anderem')
+  symlinkSync(away, join(led.sys.tmp, 'boardlab-ollama'), 'junction')
+  ok(await install(led) === '' && readdirSync(away).join() === 'OllamaSetup.exe.part' && readFileSync(join(away, 'OllamaSetup.exe.part'), 'utf8') === 'gehört jemand anderem', 'Download-Ordner ist eine Verknüpfung: Ihr Ziel bleibt unberührt')
   ok(/powershell\.exe$/i.test(good.ran[0].cmd) && (process.platform !== 'win32' || /^[A-Z]:\\/i.test(good.ran[0].cmd)), 'PowerShell mit vollem Pfad')
   const bad: string[] = []
   for (const out of ['Valid|CN=Ollama Helper, O=Fremde Firma, C=XX', 'Valid|CN="x, CN=Ollama Inc., O=Ollama Inc.", O=Fremde Firma', 'HashMismatch|' + REAL, 'NotSigned|', '']) { const x = system('win32', () => ({ code: 0, out })); const m = await install(x); if (x.ran.some(setup) || !/nicht von Ollama signiert/.test(m) || x.left().length) bad.push(out) }

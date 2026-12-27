@@ -149,7 +149,8 @@ pub extern "C" fn astar(
         if nx < 1 || ny < 1 || !(1..=31).contains(&nl) || wx0 < 0 || wy0 < 0 || wx1 >= nx || wy1 >= ny
             || sx < wx0 || sx > wx1 || tx < wx0 || tx > wx1 || sy < wy0 || sy > wy1 || ty < wy0 || ty > wy1 { return -2; }
         let need = nx as u64 * ny as u64;
-        if need * nl as u64 > i32::MAX as u64 || b.grid.len() as u64 != need * nl as u64
+        // erst die Fläche allein: mal Lagenzahl liefe sie auch in u64 über und passte dann scheinbar zu kleinen Karten
+        if need > i32::MAX as u64 || need * nl as u64 > i32::MAX as u64 || b.grid.len() as u64 != need * nl as u64
             || (use_vias != 0 && nl > 1 && b.via.len() as u64 != need) || (pen_cost >= 0.0 && b.pen.len() != b.grid.len()) { return -2; }
         let cells = (nx as usize) * (ny as usize);
         let w = (wx1 - wx0 + 1) as usize;

@@ -8,7 +8,10 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { liveToolRunner, startLiveServer, type LiveBridge } from '../src/assistant/live'
 import { download, verifySigned, type Sys } from '../src/assistant/ollamaSetup'
+import { netCurrents } from '../src/core/current/ampacity'
+import { pattern, rulesOf } from '../src/core/rules'
 import { emptyBoard } from '../src/core/schematic/toBoard'
+import { wild } from '../src/core/wildcard'
 import { ChatTurns, type Run } from '../src/main/chatTurns'
 import { claudeStatus, connectClaude, disconnectClaude, entryText } from '../src/main/claudeConnect'
 import { FolderError, Files, badPath } from '../src/mcp/files'
@@ -55,6 +58,18 @@ try {
   for (const list of [['192.168.178.1', '2a02:8071:aa00:1200::1'], ['203.0.113.9', '8.8.8.8'], ['0.0.0.0'], ['::', '127.0.0.1']])
     ok(await patched(dns, 'lookup', answers(list), () => loadPublic('http://router.example/x.pdf', { max: 1e6, timeout: 3000 }).then(() => 0, (e: { status?: number }) => e.status)) === 403, `Name mit ${list.join(' und ')}: abgelehnt`)
   ok(opened === 4, 'geprüft wurde jeweils die Antwort der Namensauflösung')
+
+  console.log('Platzhalter in Netznamen')
+  {
+    const old = (p: string, one = false) => { const e = p.replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, one ? '.' : '\\?'); return new RegExp('^' + e + '$', 'i') }
+    // alle kurzen Muster gegen alle kurzen Namen wie bisher
+    const mix = (abc: string, n: number): string[] => n ? ['', ...mix(abc, n - 1).flatMap(s => [...abc].map(c => s + c))].filter((s, i, l) => l.indexOf(s) === i) : ['']
+    const names = mix('aB?.', 4), diff = mix('aB*?.', 4).flatMap(p => [false, true].flatMap(one => { const w = wild(p, one), r = old(p, one); return names.filter(n => w.test(n) !== r.test(n)).map(n => p + ' ' + n) }))
+    ok(!diff.length && ['µ', 'μ', 'ß', 'ſ', 'K', 'Ä', 'é', 'İ', 'ı'].every(p => ['µ', 'Μ', 'SS', 's', 'k', 'ä', 'É', 'i', 'I'].every(n => wild(p).test(n) === old(p).test(n))), `gleiches Ergebnis wie der reguläre Ausdruck${diff.length ? ': ' + diff.slice(0, 5).join(' | ') : ''}`)
+    const evil = 'a*'.repeat(30) + 'b', long = 'a'.repeat(400), t = performance.now(), board = { ...emptyBoard('x', 20, 20), nets: ['', long] }
+    const quick = !wild(evil).test(long) && !wild(evil, true).test(long) && !pattern(evil).test(long) && !netCurrents({ ...board, rules: { ...rulesOf(board), classes: [{ name: 'X', nets: [evil], current: 1 }] } }).size
+    ok(quick && performance.now() - t < 500, `Muster mit 30 Sternen gegen 400 Zeichen: ${(performance.now() - t).toFixed(0)} ms`)
+  }
 
   console.log('Einstellungen bei voller Platte')
   const set = join(folder('set'), 'settings.json'), before = JSON.stringify({ digikeyId: 'A', libraryDir: 'B' })

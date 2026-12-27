@@ -126,6 +126,8 @@ export class Files {
     if (!k.ext.includes(extname(p).toLowerCase())) throw new Error(`${basename(p)}: Diese Dateiart liest dieses Werkzeug nicht, nur ${k.what}.`)
     if (!existsSync(p)) throw new Error(`Datei nicht gefunden: ${p}`)
     const real = realOf(p)
+    // Der Name einer Verknüpfung sagt nichts über ihr Ziel: Die Dateiart zählt am wahren Ort
+    if (!k.ext.includes(extname(real).toLowerCase())) throw new Error(`${basename(p)} ist eine Verknüpfung auf eine andere Dateiart. Dieses Werkzeug liest nur ${k.what}.`)
     if (!(kind === 'board' && (this.boardsAnywhere || trusted)) && !this.allowed(real)) throw new FolderError(`${p} liegt außerhalb der freigegebenen Ordner. Datei in einen davon kopieren. ${this.where()}`, real, `Der Assistent möchte die Datei ${p} lesen. Sie liegt außerhalb der BoardLab-Ordner. Erlauben?`)
     const s = statSync(p)
     if (!s.isFile()) throw new Error(`${p} ist keine Datei.`)
