@@ -17,6 +17,12 @@ export type Fetch = (url: string, init?: RequestInit) => Promise<Response>
 
 /** öffentliches Repository nur mit Installern und Änderungsliste – Updates ohne Konto und ohne Schlüssel */
 export const DEFAULT_REPO = 'aknodebugs/BoardLab-Releases'
+/**
+ * Umgebungsvariablen, aus denen ein Schlüssel kommen darf. Das öffentliche Repository braucht keinen: Dort zählt nur, was ausdrücklich für
+ * BoardLab gesetzt ist. Die allgemeinen Schlüssel dieses Rechners (GH_TOKEN, GitHub-Kommandozeile) haben oft volle Rechte und machten
+ * jede Suche dem Konto zuordenbar; sie gelten nur für ein eigenes, vielleicht privates Repository. An einen Testserver gehen sie nie.
+ */
+export const tokenNames = (repo: string, testServer: boolean): string[] => ['BOARDLAB_GITHUB_TOKEN', ...(testServer || repo === DEFAULT_REPO ? [] : ['GH_TOKEN', 'GITHUB_TOKEN'])]
 /** Quellcode-Repository; bis 0.3.0 suchten installierte Fassungen dort, deshalb wird dorthin weiter mitveröffentlicht */
 export const LEGACY_REPO = 'aknodebugs/BoardLab'
 export const DEFAULT_API = 'https://api.github.com'

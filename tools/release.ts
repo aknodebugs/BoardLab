@@ -22,7 +22,7 @@ import { existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_API, DEFAULT_REPO, LEGACY_REPO, MANIFEST_NAME, setupName } from '../src/update/core'
-import { bundleName, changesOf, draftState, releaseArgs, sameBuild, seenByApp, tagCommit, type Built, type ReleaseArgs } from '../src/update/release'
+import { bundleName, changesOf, diffFound, draftState, releaseArgs, sameBuild, seenByApp, tagCommit, type Built, type ReleaseArgs } from '../src/update/release'
 import { kernelsOutdated } from './build-wasm'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -35,6 +35,7 @@ const fail: (m: string) => never = m => { console.error('\n✕ ' + m); restore()
 const sh = (cmd: string, a: string[], o: { quiet?: boolean } = {}) => execFileSync(cmd, a, { cwd: root, encoding: 'utf8', stdio: o.quiet ? ['ignore', 'pipe', 'pipe'] : ['ignore', 'pipe', 'inherit'] }).trim()
 /** null bei jedem Fehler – nur, wo „nicht da" und „ging nicht" dasselbe bedeuten */
 const trySh = (cmd: string, a: string[]) => { try { return sh(cmd, a, { quiet: true }) } catch { return null } }
+const staged = (...files: string[]) => { const r = spawnSync('git', ['diff', '--cached', '--quiet', ...(files.length ? ['--', ...files] : [])], { cwd: root, encoding: 'utf8' }); return diffFound(r.status, r.error?.message ?? r.stderr) }
 const step = (t: string) => console.log('\n▸ ' + t)
 
 // ---------- 1. Vorprüfung
@@ -134,10 +135,10 @@ const versionFiles = ['package.json', 'package-lock.json', 'resources/THIRD-PART
 try {
   if (!resume) {
     // Hatte der Nutzer CHANGELOG.md schon selbst vorgemerkt? Dann bleibt das bei einem gescheiterten Commit so
-    changelogStaged = trySh('git', ['diff', '--cached', '--quiet', '--', 'CHANGELOG.md']) === null
+    changelogStaged = staged('CHANGELOG.md')
     sh('git', ['add', ...versionFiles, 'CHANGELOG.md'])
     // nichts vorgemerkt (Version war schon eingecheckt): kein leerer Commit, der Tag kommt auf den aktuellen Stand
-    if (trySh('git', ['diff', '--cached', '--quiet']) === null) sh('git', ['commit', '-m', `BoardLab ${version}`])
+    if (staged()) sh('git', ['commit', '-m', `BoardLab ${version}`])
     original.clear() // ab hier gehört die neue Version zum Commit
     sh('git', ['tag', '-a', tag, '-m', `BoardLab ${version}`])
   }

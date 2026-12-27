@@ -243,7 +243,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     const send = (ch: string, v: unknown) => { const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send(ch, v) }
     const pick = parseChoice(choice)
     let inner: Awaited<ReturnType<typeof liveToolRunner>>, server: Awaited<ReturnType<typeof findServer>> | null
-    try { server = pick && await findServer(pick.server, localUrl()); inner = await liveToolRunner(await liveServer()) }
+    try { server = pick && await findServer(pick.server, localUrl()); const s = await liveServer(); inner = await liveToolRunner({ url: s.url, token: s.design }) }
     // sonst gälte dieser nie gestartete Entwurf für immer als laufend
     catch (e) { ctl.abort(); return { ok: false, error: 'Die Werkzeuge für den Entwurf starten nicht: ' + (e as Error).message } }
     if (ctl.signal.aborted) { void inner.close().catch(() => undefined); return { ok: false, error: 'Abgebrochen.' } }

@@ -17,6 +17,8 @@ export interface OnlinePart {
   /** Obergruppe im Katalog (z. B. „Resistors"), soweit bekannt. */
   group?: string
   stock: number
+  /** Tag des Stands, wenn die Quelle nicht geantwortet hat und eine ältere Antwort gilt */
+  asOf?: string
   price: number           // Stückpreis der kleinsten Staffel
   currency: string
   prices: { qty: number; price: number }[]

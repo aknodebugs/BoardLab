@@ -2,7 +2,7 @@
 // zweier Runden vergleichen. Ohne Dateizugriff und ohne Verbindung (die macht mcp/easyeda).
 // EasyEDA: mil, y nach oben. BoardLab: mm, y nach unten. Winkel zählen in beiden gegen den Uhrzeigersinn.
 import { arcPoints, distToSegment, rotate } from '../geom'
-import type { Board, Footprint, Vec2 } from '../model'
+import type { Board, Footprint, Pour, Vec2 } from '../model'
 
 /** Kürzere Leiterbahnstücke (mil) verwirft EasyEDA beim Anlegen; sie liegen ohnehin im Kupfer der Nachbarn */
 const CRUMB = 0.1
@@ -88,9 +88,54 @@ export function sameLayout(a: Board, b: Board, parts = true, copper = true): str
     for (const [k, l] of lost) if (l > 0.05) out.push(`Leiterbahn ${k}: ${r3(l)} mm fehlen in EasyEDA`)
     for (const [k, l] of extra) if (l > 0.05) out.push(`Leiterbahn ${k}: ${r3(l)} mm nur in EasyEDA`)
     if (a.vias.length !== b.vias.length) out.push(`${a.vias.length} Vias hier, ${b.vias.length} in EasyEDA`)
-    else { const off = a.vias.filter(v => !b.vias.some(w => Math.hypot(v.at.x - w.at.x, v.at.y - w.at.y) < 0.01 && (a.nets[v.net] ?? '') === (b.nets[w.net] ?? '') && Math.abs(v.d - w.d) < 0.01 && Math.abs(v.drill - w.drill) < 0.01)).length; if (off) out.push(`${off} Vias liegen in EasyEDA anders`) }
+    else { const off = a.vias.filter(v => !b.vias.some(w => Math.hypot(v.at.x - w.at.x, v.at.y - w.at.y) < 0.01 && (a.nets[v.net] ?? '') === (b.nets[w.net] ?? '') && (v.span?.join() ?? '') === (w.span?.join() ?? '') && Math.abs(v.d - w.d) < 0.01 && Math.abs(v.drill - w.drill) < 0.01)).length; if (off) out.push(`${off} Vias liegen in EasyEDA anders`) }
   }
   return out
+}
+
+const near = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y) < 0.01
+const sameLine = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((p, i) => near(p, b[i]))
+/** Einträge ohne Gegenstück auf der anderen Seite */
+function lone<T>(a: T[] = [], b: T[] = [], eq: (x: T, y: T) => boolean): [here: T[], there: T[]] {
+  if (a === b) return [[], []]
+  const rest = [...b], here = a.filter(x => { const i = rest.findIndex(y => eq(x, y)); if (i >= 0) rest.splice(i, 1); return i < 0 }); return [here, rest]
+}
+/**
+ * Alles, was sameLayout nicht vergleicht und was beim Holen des Stands aus EasyEDA verloren ginge: Bauteile, Umriss, Flächen, Sperrbereiche,
+ * Texte, Zeichnungen und Netze an den Pads. a = hier, b = EasyEDA. skip: Flächen, die gleich übertragen werden.
+ */
+export function otherChanges(a: Board, b: Board, skip: (p: Pour) => boolean = () => false): string[] {
+  const out: string[] = [], list = (l: string[]) => l.slice(0, 6).join(', ') + (l.length > 6 ? ` und ${l.length - 6} weitere` : ''), say = (what: string, here: number, there: number) => { if (here) out.push(`${what}: ${here} ${here === 1 ? 'fehlt' : 'fehlen'} in EasyEDA`); if (there) out.push(`${what}: ${there} nur in EasyEDA`) }
+  if (a.footprints !== b.footprints) {
+    const was = new Map(b.footprints.map(f => [f.ref, f])), now = new Set(a.footprints.map(f => f.ref)), fresh = a.footprints.filter(f => f.ref && !was.has(f.ref)).map(f => f.ref), gone = b.footprints.filter(f => f.ref && !now.has(f.ref)).map(f => f.ref)
+    if (fresh.length) out.push(`Bauteil ${list(fresh)} fehlt in EasyEDA`)
+    if (gone.length) out.push(`Bauteil ${list(gone)} nur in EasyEDA`)
+    const [x, y] = lone(a.footprints.filter(f => !f.ref), b.footprints.filter(f => !f.ref), (p, q) => p === q || p.lib === q.lib && near(p.at, q.at)); say('Bauform ohne Bezeichner (Loch, Marke)', x.length, y.length)
+    const nets: string[] = [], values: string[] = []
+    for (const f of a.footprints) { const o = f.ref ? was.get(f.ref) : undefined; if (!o || o === f) continue
+      if (o.value !== f.value || o.lib !== f.lib) values.push(f.ref)
+      f.pads.forEach((p, i) => { const q = o.pads[i]; if (q && q.num === p.num && (a.nets[p.net] ?? '') !== (b.nets[q.net] ?? '')) nets.push(`${f.ref}.${p.num}`) }) }
+    if (values.length) out.push(`Wert oder Bauform anders: ${list(values)}`)
+    if (nets.length) out.push(`Netz am Pad anders: ${list(nets)}`)
+  }
+  if (a.outline !== b.outline) { const [x, y] = lone(a.outline.slice(1), b.outline.slice(1), sameLine); if (!sameLine(a.outline[0] ?? [], b.outline[0] ?? [])) out.push('Umriss der Platine anders'); say('Ausschnitt', x.length, y.length) }
+  if (a.copperLayers.join() !== b.copperLayers.join()) out.push(`${a.copperLayers.length} Kupferlagen hier, ${b.copperLayers.length} in EasyEDA`)
+  const name = (x: Board, p: Pour) => `${p.trunk ? 'Leistungsfläche' : 'Fläche'} ${x.nets[p.net] || 'ohne Netz'} auf ${p.layer}`, [p, q] = lone(a.pours, b.pours, (x, y) => x === y || x.layer === y.layer && (a.nets[x.net] ?? '') === (b.nets[y.net] ?? '') && sameLine(x.outline, y.outline))
+  for (const x of p) if (!skip(x)) out.push(`${name(a, x)} fehlt in EasyEDA`)
+  for (const x of q) out.push(`${name(b, x)} nur in EasyEDA`)
+  // Sperrbereiche eines Bauteils wandern mit ihm
+  { const [x, y] = lone(a.pourCutouts?.filter(c => !c.part), b.pourCutouts?.filter(c => !c.part), (c, d) => c === d || c.layer === d.layer && sameLine(c.poly, d.poly)); say('Sperrbereich', x.length, y.length) }
+  { const [x, y] = lone(a.texts, b.texts, (c, d) => c === d || c.text === d.text && c.layer === d.layer && near(c.at, d.at)); if (x.length) out.push(`Text ${list(x.map(t => `„${t.text}"`))} fehlt in EasyEDA`); if (y.length) out.push(`Text ${list(y.map(t => `„${t.text}"`))} nur in EasyEDA`) }
+  { const [x, y] = lone(a.graphics, b.graphics, (c, d) => c === d || c.layer === d.layer && JSON.stringify(c.shape) === JSON.stringify(d.shape)); say('Zeichnung', x.length, y.length) }
+  if (a.sketches !== b.sketches && Object.keys(a.sketches ?? {}).length) out.push(`Skizze auf ${list(Object.keys(a.sketches!))} fehlt in EasyEDA`)
+  return out
+}
+/** Alles, worin sich zwei Stände unterscheiden */
+export const allChanges = (a: Board, b: Board): string[] => [...sameLayout(a, b), ...otherChanges(a, b)]
+/** Ist das dieselbe Platine in einem anderen Stand (und nicht die zweite im selben Projekt)? Gemessen an den gemeinsamen Bauteilen */
+export function sameBoard(a: Board, b: Board): boolean {
+  const x = new Set(a.footprints.map(f => f.ref).filter(Boolean)), y = b.footprints.map(f => f.ref).filter(Boolean); if (!x.size || !y.length) return true
+  return y.filter(r => x.has(r)).length * 2 > Math.min(x.size, y.length)
 }
 
 /** Angaben, die nur BoardLab kennt: Sie bleiben, wenn der neue Stand aus EasyEDA kommt */

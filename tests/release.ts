@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { MANIFEST_NAME, candidates, setupName, setupVersion, type Feed } from '../src/update/core'
-import { bundleName, changesOf, draftState, releaseArgs, sameBuild, seenByApp, tagCommit } from '../src/update/release'
+import { bundleName, changesOf, diffFound, draftState, releaseArgs, sameBuild, seenByApp, tagCommit } from '../src/update/release'
 import { kernelSource, kernelsOutdated } from '../tools/build-wasm'
 
 let failed = 0
@@ -91,6 +91,13 @@ console.log('Claude-Erweiterung neben dem Installer')
   ok(c.length === 1 && c[0].setup.name === 'BoardLab-Setup-0.9.0.exe' && c[0].manifest.name === 'boardlab-update.json', 'die Update-Funktion beachtet die zusätzliche Datei nicht')
   ok(!candidates(rel([bundleName('0.9.0'), 'boardlab-update.json'])).length && setupVersion(bundleName('0.9.0')) === null, 'und hält sie nie für den Installer')
   ok(readFileSync(join(root, 'tools', 'mcpb.mjs'), 'utf8').includes('`BoardLab-Claude-${pkg.version}.mcpb`'), 'der Bau nennt die Datei genauso')
+}
+
+console.log('Vorgemerkte Dateien')
+{
+  const why = (c: number | null, m = '') => { try { diffFound(c, m); return '' } catch (e) { return (e as Error).message } }
+  ok(!diffFound(0) && diffFound(1), 'nichts und etwas vorgemerkt')
+  ok(/index\.lock/.test(why(128, 'fatal: index.lock')) && /Code keiner/.test(why(null)), 'ein Fehler von git gilt nicht als Änderung')
 }
 
 console.log('Ablauf')

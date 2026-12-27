@@ -2,14 +2,14 @@
 // EasyEDA hat das Sagen über die Platine. BoardLab liest sie, prüft und kann Anordnung und Leiterbahnen zurückgeben (easyeda_push).
 // Die Werkzeuge stecken im BoardLab-Server, damit der Ablauf in jedem Programm gleich geht, das BoardLab kennt.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, mil, movedParts, polyFor, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
+import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, mil, movedParts, otherChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
 import { askStock, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
-import type { Board, Vec2 } from '../core/model'
+import type { Board, Pour, Vec2 } from '../core/model'
 import { designReviewSplit } from '../core/review/review'
 import { buildNetlist } from '../core/schematic/schematic'
 import { homeDir, readJson, replaceFile } from '../net/heim'
@@ -22,25 +22,38 @@ import type { Session } from './session'
 
 const r2 = (v: number) => Math.round(v * 100) / 100, wait = (ms: number) => new Promise(r => setTimeout(r, ms))
 const same = (a: string, b: string) => !!a && !!b && normalize(a).toLowerCase() === normalize(b).toLowerCase()
-/** Fassung der Projektdateien: Ändert sie sich zwischen Holen und Zurückgeben, hat in EasyEDA jemand gearbeitet */
+/** Mehr hat kein Projektordner; eine Grenze braucht es, weil der Ordner von jemand anderem stammen kann (dieselbe wie in eprj3.ts) */
+const PROJECT_MAX = 800e6
+/** Fassung der Projektdateien: Ändert sie sich zwischen Holen und Zurückgeben, hat in EasyEDA jemand gearbeitet. Verknüpfungen zählen nicht, sie führen womöglich hinaus */
 function stateOf(path: string): string {
-  const h = createHash('sha1'), walk = (d: string) => { if (existsSync(d)) for (const f of readdirSync(d, { withFileTypes: true })) { const p = join(d, f.name); if (f.isDirectory()) walk(p); else if (/\.(epcb2|esch2)$/i.test(f.name)) h.update(p).update(readFileSync(p)) } }
+  const h = createHash('sha1'); let sum = 0
+  const walk = (d: string, depth = 0) => {
+    if (depth > 8 || !existsSync(d) || lstatSync(d).isSymbolicLink()) return
+    for (const f of readdirSync(d, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : 1)) {
+      const p = join(d, f.name); if (f.isDirectory()) { walk(p, depth + 1); continue }
+      if (!f.isFile() || !/\.(epcb2|esch2)$/i.test(f.name)) continue
+      if ((sum += statSync(p).size) > PROJECT_MAX) throw new Error('Der Projektordner ist zu groß (über 800 MB).'); h.update(p).update(readFileSync(p))
+    }
+  }
   for (const d of ['pcb', 'sch']) walk(join(dirname(path), d))
   return h.digest('hex')
 }
 /** Bis die Projektdateien ruhen: EasyEDA schreibt kurz nach dem Speichern noch */
 async function settled(path: string, ms = 6000): Promise<string> { let was = stateOf(path); for (const t0 = Date.now(); Date.now() - t0 < ms;) { await wait(350); const now = stateOf(path); if (now === was) return now; was = now } return was }
 
-interface Memo { path: string; board?: string; round: Round | null; state: string; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][] }
+interface Memo { path: string; board?: string; /** Name der einzigen Platine, solange es nur eine gab: Kommt eine zweite dazu, ist klar, wem dieser Stand gehört */ sole?: string; round: Round | null; state: string; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][] }
 const dirOf = (path: string) => join(homeDir(), 'easyeda', createHash('sha1').update(normalize(path).toLowerCase()).digest('hex').slice(0, 16))
-const KEEP = 12
+const standFile = (board: string) => `stand-${createHash('sha1').update(board).digest('hex').slice(0, 8)}.json`
+/** So viele Sicherungen bleiben, zusammen höchstens so groß; die jüngste immer */
+const KEEP = 12, KEEP_MAX = 1e9
 /** Sicherung des Projektordners, bevor BoardLab in EasyEDA etwas ändert */
 function backup(path: string): string | undefined {
   const z = eprj3Board(path); if (!z) return undefined
   const dir = join(dirOf(path), 'sicherung'), hash = createHash('sha1').update(stateOf(path)).digest('hex').slice(0, 8); mkdirSync(dir, { recursive: true })
   const old = readdirSync(dir).filter(f => f.endsWith('.zip')).sort(), there = old.find(f => f.includes(hash)); if (there) return join(dir, there)
   const d = new Date(), p2 = (n: number) => String(n).padStart(2, '0'), file = join(dir, `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}_${hash}.zip`)
-  replaceFile(file, z.bytes); for (const f of old.slice(0, Math.max(0, old.length + 1 - KEEP))) rmSync(join(dir, f), { force: true })
+  replaceFile(file, z.bytes); let sum = z.bytes.length
+  old.reverse().forEach((f, i) => { const p = join(dir, f); sum += statSync(p).size; if (i + 2 > KEEP || sum > KEEP_MAX) rmSync(p, { force: true }) })
   return file
 }
 
@@ -50,7 +63,15 @@ function pinText(l: [string, string, string][]): string[] {
   const m = new Map<string, string[]>(); for (const [n, t, net] of l) { const k = `${t && t !== n ? ` ${t}` : ''}${net ? ` = ${net}` : ''}`, key = k || n; m.set(key, [...(m.get(key) ?? []), n]) }
   return [...m].map(([k, n]) => k === n[0] ? k : n.join(',') + k)
 }
+const PIN = /^[^.\s]+\..+$/
+/** "U1.41,40,1" und "U1.41,40,1 GND" (so stehen Pins mit gleichem Namen in pins) meinen mehrere Pins */
+const eachPin = (key: string): string[] => { const i = key.indexOf('.'), head = key.slice(i + 1).trim().split(' ')[0]; return head.includes(',') ? head.split(',').filter(Boolean).map(n => key.slice(0, i + 1) + n) : [key] }
+/** Der Aufruf endet vorher und sagt, was fehlt: Der MCP-Baukasten wartet von Haus aus 60 s auf ein Werkzeug (DEFAULT_REQUEST_TIMEOUT_MSEC), die Prüfung am Ende braucht davon auch etwas */
+const BUDGET = 40_000
 interface Placed { ref: string; x: number; y: number; rotation?: number; side?: 'top' | 'bottom' }
+/** Was beim Löschen stehen blieb, nach Grund */
+type Kept = Partial<Record<'locked' | 'blind_vias' | 'part_vias', number>>
+const keptText = (k: Kept) => [k.locked && `${k.locked} gesperrte Leiterbahnen oder Vias (Sperre in EasyEDA lösen, wenn sie weg sollen)`, k.blind_vias && `${k.blind_vias} Vias, die nicht durch die ganze Platine gehen (BoardLab kann sie dort nicht anlegen)`, k.part_vias && `${k.part_vias} Vias, die zu einem Bauteil gehören`].filter(Boolean).join('; ')
 interface BoardState { parts: EasyPart[]; tracks: number; vias: number; pours: string[]; inner: number[] }
 
 class Wechsel {
@@ -60,12 +81,19 @@ class Wechsel {
   private pulled: { base: Board; shown: Board; state: string } | null = null
   constructor(private readonly s: Session) {}
 
-  private setLink(path: string, board?: string): Memo {
-    if (this.link && same(this.link.path, path)) { if (board && board !== this.link.board) { this.link.board = board; this.pulled = null } return this.link }
-    const m = readJson<Memo>(join(dirOf(path), 'stand.json')); this.pulled = null
-    return this.link = { path, round: m?.round ?? null, state: m?.state ?? '', ...(m?.texts ? { texts: m.texts } : {}), ...(board ?? m?.board ? { board: board ?? m?.board } : {}) }
+  /** Platine, deren Stand gerade im BoardLab-Projekt steht: Ein EasyEDA-Projekt kann zwei enthalten */
+  private loaded: { docs: number; board?: string } | null = null
+
+  /** Runden und gesetzte Texte gehören zu einer Platine, nicht zum Projekt. stand.json merkt sich, welche zuletzt dran war */
+  private memo(path: string, board?: string): Memo {
+    const last = readJson<Memo>(join(dirOf(path), 'stand.json')), name = board ?? last?.board, m = name ? readJson<Memo>(join(dirOf(path), standFile(name))) ?? (last && (last.board ?? last.sole ?? name) === name ? last : null) : last
+    return { path, round: m?.round ?? null, state: m?.state ?? '', ...(m?.texts ? { texts: m.texts } : {}), ...(!name && m?.sole ? { sole: m.sole } : {}), ...(name ? { board: name } : {}) }
   }
-  private remember() { if (this.link) try { replaceFile(join(dirOf(this.link.path), 'stand.json'), JSON.stringify(this.link)) } catch (e) { console.error('[BoardLab] EasyEDA-Stand:', e) } }
+  private setLink(path: string, board?: string): Memo {
+    if (this.link && same(this.link.path, path) && (!board || board === this.link.board)) return this.link
+    this.pulled = null; return this.link = this.memo(path, board)
+  }
+  private remember() { if (this.link) try { const t = JSON.stringify(this.link), name = this.link.board ?? this.link.sole; for (const f of ['stand.json', ...(name ? [standFile(name)] : [])]) replaceFile(join(dirOf(this.link.path), f), t) } catch (e) { console.error('[BoardLab] EasyEDA-Stand:', e) } }
   /** Verknüpftes Projekt; nach einem Neustart des Servers das offene, wenn es aus einem EasyEDA-Ordner kommt */
   private need(): Memo {
     if (this.link) return this.link
@@ -100,7 +128,8 @@ class Wechsel {
           if (!id) throw new Error('EasyEDA antwortet beim Anlegen des Projekts nicht. EasyEDA Pro einmal öffnen und noch einmal versuchen.')
           made = await e.invoke(tmp, FILL, { id }, 60_000)
         } finally { await e.call('session.close', { session: tmp, destroy: true }).catch(() => undefined) }
-        const leaf = made.name.replace(/^[\\/]+/, ''), path = join(made.folder, leaf, leaf + '.eprj3')
+        const leaf = made.name.replace(/^[\\/]+/, ''); if (!leaf || leaf !== basename(leaf) || /^\.+$/.test(leaf)) throw new Error('EasyEDA nennt für das neue Projekt einen unbrauchbaren Namen. Das Projekt in EasyEDA öffnen und mit action "open" verbinden.')
+        const path = join(made.folder, leaf, leaf + '.eprj3')
         for (let i = 0; i < 20 && !existsSync(path); i++) await wait(300)
         if (!existsSync(path)) throw new Error(`EasyEDA hat das Projekt angelegt, aber nicht als Projektordner (${path} fehlt). In den Einstellungen von EasyEDA Pro den Betrieb mit lokalen Projekten („Half-Offline") wählen und es in EasyEDA als Projektordner (.eprj3) speichern.`)
         this.setLink(path); this.link!.round = null; const s = await e.session(path)
@@ -113,6 +142,7 @@ class Wechsel {
     this.setLink(path, a.board)
     return this.at(async (e, id, m) => {
       const l = await e.invoke<{ boards: { name: string }[] }>(id, LIST), more = l.boards.length > 1 && !m.board
+      if (l.boards.length === 1 && !m.board) { m.sole = l.boards[0].name; this.remember() }
       if (m.board && !l.boards.some(b => b.name === m.board)) { const n = m.board; m.board = undefined; throw new Error(`Eine Platine „${n}" gibt es im Projekt nicht. Vorhanden: ${l.boards.map(b => b.name).join(', ')}.`) }
       return { opened: path, ...l, round: m.round?.n ?? 0, next: more ? 'Das Projekt enthält mehrere Platinen: open noch einmal mit board aufrufen.' : 'easyeda_check prüft den Stand.' }
     })
@@ -120,16 +150,17 @@ class Wechsel {
 
   async schematic(a: { parts?: { ref: string; lcsc: string }[]; nets?: Net; remove?: string[]; disconnect?: string[]; unused?: string[]; show?: string[]; all?: boolean }) {
     const changes = !!(a.parts?.length || a.remove?.length || a.disconnect?.length || a.unused?.length || Object.keys(a.nets ?? {}).length)
-    const twice = new Map<string, string>(); for (const [n, l] of Object.entries(a.nets ?? {})) { if (!/^[^\s"'\\]{1,60}$/.test(n)) throw new Error(`Netzname „${n}": ohne Leerzeichen und Anführungszeichen, höchstens 60 Zeichen. Nichts geändert.`); for (const p of l) { if (!/^[^.\s]+\..+$/.test(p)) throw new Error(`Pin „${p}": Schreibweise "U1.3" oder "U1.VOUT". Nichts geändert.`); if (twice.has(p) && twice.get(p) !== n) throw new Error(`${p} steht in zwei Netzen (${twice.get(p)} und ${n}). Nichts geändert.`); twice.set(p, n) } }
+    const twice = new Map<string, string>(); for (const [n, l] of Object.entries(a.nets ?? {})) { if (!/^[^\s"'\\]{1,60}$/.test(n)) throw new Error(`Netzname „${n}": ohne Leerzeichen und Anführungszeichen, höchstens 60 Zeichen. Nichts geändert.`); for (const p of l) { if (!PIN.test(p)) throw new Error(`Pin „${p}": Schreibweise "U1.3" oder "U1.VOUT". Nichts geändert.`); for (const q of eachPin(p)) { if (twice.has(q) && twice.get(q) !== n) throw new Error(`${q} steht in zwei Netzen (${twice.get(q)} und ${n}). Nichts geändert.`); twice.set(q, n) } } }
+    for (const p of [...a.disconnect ?? [], ...a.unused ?? []]) if (!PIN.test(p)) throw new Error(`Pin „${p}": Schreibweise "U1.3" oder "U1.VOUT". Nichts geändert.`)
     return this.at(async (e, id, m) => {
       const saved = changes ? backup(m.path) : undefined
-      const r = await e.invoke<{ removed: string[]; placed: string[]; connected: number; unchanged: number; renamed: string[]; problems: string[]; parts: { ref: string; value: string; lcsc: string; pins: [string, string, string][] }[]; erc: EasyErc[] }>(id, SCHEMATIC, { ...a, board: m.board }, 170_000)
-      const points = ercPoints(r.erc)
+      const r = await e.invoke<{ removed: string[]; placed: string[]; already?: string[]; left_parts?: string[]; left_pins?: number; open_pins?: string[]; seconds?: number; connected: number; unchanged: number; renamed: string[]; problems: string[]; parts: { ref: string; value: string; lcsc: string; pins: [string, string, string][] }[]; erc: EasyErc[] | null }>(id, SCHEMATIC, { ...a, board: m.board, budget: BUDGET }, 170_000).catch(x => { throw new Error(`${(x as Error).message}${saved ? ` Die Sicherung von vorher: ${saved}` : ''}`) })
+      const points = ercPoints(r.erc ?? []), left = !!(r.left_parts?.length || r.left_pins)
       return {
-        ...(r.placed.length ? { placed: r.placed } : {}), ...(r.removed.length ? { removed: r.removed } : {}), connected: r.connected, ...(r.unchanged ? { already_connected: r.unchanged } : {}), ...(r.renamed.length ? { net_changed: r.renamed } : {}), ...(r.problems.length ? { problems: r.problems } : {}),
+        ...(left ? { unfinished: `Zeit um: ${r.left_parts?.length ? `${r.left_parts.length} Teile fehlen noch (${r.left_parts.slice(0, 8).join(', ')}${r.left_parts.length > 8 ? ' …' : ''}), Netze danach` : `${r.left_pins} Pins sind noch nicht verbunden`}. Kein Fehler.` } : {}), ...(r.placed.length ? { placed: r.placed } : {}), ...(r.already?.length ? { already_placed: r.already.length } : {}), ...(r.removed.length ? { removed: r.removed } : {}), connected: r.connected, ...(r.unchanged ? { already_connected: r.unchanged } : {}), ...(r.renamed.length ? { net_changed: r.renamed } : {}), ...(r.problems.length ? { problems: r.problems } : {}), ...(r.open_pins?.length ? { open_pins_same_name: r.open_pins } : {}), ...(r.seconds !== undefined ? { seconds: r.seconds } : {}),
         ...(r.parts.length ? { pins: Object.fromEntries(r.parts.map(p => [p.ref, { value: p.value, lcsc: p.lcsc, pins: pinText(p.pins) }])) } : {}),
-        easyeda_errors: points.filter(p => p.level === 'error').map(p => p.text), easyeda_warnings: points.filter(p => p.level === 'warn').map(p => p.text), ...(saved ? { backup: saved } : {}),
-        next: r.problems.length ? 'Zuerst problems klären.' : r.placed.length && !r.connected ? 'Pins mit nets verbinden, freie mit unused kennzeichnen.' : 'Ist der Schaltplan vollständig: easyeda_board mit sync true.'
+        ...(r.erc ? { easyeda_errors: points.filter(p => p.level === 'error').map(p => p.text), easyeda_warnings: points.filter(p => p.level === 'warn').map(p => p.text) } : { not_checked: 'Der Schaltplan ist noch nicht fertig und darum nicht geprüft.' }), ...(saved ? { backup: saved } : {}),
+        next: left ? 'Denselben Aufruf noch einmal (ohne remove): BoardLab macht dort weiter, wo es aufgehört hat.' : r.problems.length ? 'Zuerst problems klären.' : r.open_pins?.length ? 'open_pins_same_name ansehen: Gleichnamige Pins gehören meist zusammen (GND, VCC). Mit nets verbinden oder mit unused als gewollt frei kennzeichnen.' : r.placed.length && !r.connected ? 'Pins mit nets verbinden, freie mit unused kennzeichnen.' : 'Ist der Schaltplan vollständig: easyeda_board mit sync true.'
       }
     })
   }
@@ -139,9 +170,12 @@ class Wechsel {
     const free = a.outline?.points; if (a.outline && !free && !(a.outline.width && a.outline.height)) throw new Error('outline braucht width und height oder points.')
     if (free && Math.abs(polyArea(free.map(([x, y]) => ({ x, y })))) < 9) throw new Error('outline.points ergibt keine Fläche.')
     return this.at(async (e, id, m) => {
+      // Sicherung vor allem anderen; der Editor speichert vorher, damit sie auch seinen Stand enthält
+      await e.invoke(id, STATE, { board: m.board, save: true }); await settled(m.path); const saved = backup(m.path)
+      const undone = (x: unknown): never => { throw new Error(`${(x as Error).message}${saved ? ` Die Sicherung von vorher: ${saved}` : ''}`) }
       // Lagen zuerst: Ihre Kennungen braucht die Kupferfläche
-      if (a.layers) await e.invoke(id, LAYERS, { board: m.board, n: a.layers })
-      const saved = backup(m.path), before = a.pours?.length || a.route || a.keepouts?.some(k => k.layer) ? await e.invoke<BoardState & { edge: number[] | null }>(id, STATE, { board: m.board }) : null
+      if (a.layers) await e.invoke(id, LAYERS, { board: m.board, n: a.layers }).catch(undone)
+      const before = a.pours?.length || a.route || a.keepouts?.some(k => k.layer) ? await e.invoke<BoardState & { edge: number[] | null }>(id, STATE, { board: m.board }) : null
       const w = a.outline, edge = free ? [mil(Math.min(...free.map(p => p[0]))), -mil(Math.max(...free.map(p => p[1]))), mil(Math.max(...free.map(p => p[0]))), -mil(Math.min(...free.map(p => p[1])))] : w ? [0, -mil(w.height!), mil(w.width!), 0] : before?.edge, inner = before?.inner ?? []
       if (a.pours?.length && !edge) throw new Error('Für eine Kupferfläche fehlt der Umriss der Platine: outline angeben.')
       const layer = (l: string) => { const n = l === 'F.Cu' ? 1 : l === 'B.Cu' ? 2 : inner[Number(/^In(\d+)\.Cu$/.exec(l)?.[1] ?? 0) - 1]; if (!n) throw new Error(`Die Lage ${l} gibt es nicht. Möglich: F.Cu, B.Cu${inner.map((_, i) => `, In${i + 1}.Cu`).join('')}.`); return n }
@@ -158,12 +192,12 @@ class Wechsel {
           classes: Object.entries(a.route.widths ?? {}).map(([net, mm], i) => ({ name: 'B' + i, nets: [net], width: mil(mm), priority: 20 })), ...(a.route.pairs?.length ? { extraPairs: a.route.pairs.map(([p, n]) => ({ name: p, p, n })) } : {})
         } } } : {}), routeMs: 100_000
       }
-      const r = await e.invoke<BoardState & { place?: { moved: number; missing: string[]; locked: string[] }; cleared?: number; routing?: object }>(id, BOARD, args, 170_000)
+      const r = await e.invoke<BoardState & { place?: { moved: number; missing: string[]; locked: string[] }; cleared?: number; kept?: Kept; routing?: object }>(id, BOARD, args, 170_000).catch(undone)
       if (a.texts) { m.texts = args.texts!.map(t => [t[0], t[4] ? 4 : 3, t[1], t[2]] as [string, number, number, number]); this.remember() }
       const parts = r.parts.map(p => { const at = fromEasy(p.x, p.y), b = p.box, lo = b && fromEasy(b[0], b[3]), hi = b && fromEasy(b[2], b[1]); return { ref: p.ref, x: r2(at.x), y: r2(at.y), rotation: r2(((p.rot % 360) + 360) % 360), ...(p.layer === 2 ? { side: 'bottom' } : {}), ...(lo && hi ? { box: [r2(lo.x), r2(lo.y), r2(hi.x), r2(hi.y)] } : {}), layer: p.layer } })
       const hit: string[] = []; for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) { const [p, q] = [parts[i], parts[j]]; if (p.box && q.box && p.layer === q.layer && p.box[0] < q.box[2] && q.box[0] < p.box[2] && p.box[1] < q.box[3] && q.box[1] < p.box[3]) hit.push(`${p.ref} und ${q.ref}`) }
       return {
-        parts: parts.map(({ layer: _, ...p }) => p), ...(hit.length ? { overlapping: hit } : {}), ...(r.place ? { moved: r.place.moved, ...(r.place.missing.length ? { not_on_board: r.place.missing } : {}), ...(r.place.locked.length ? { locked: r.place.locked } : {}) } : {}), ...(r.cleared !== undefined ? { removed_copper: r.cleared } : {}),
+        parts: parts.map(({ layer: _, ...p }) => p), ...(hit.length ? { overlapping: hit } : {}), ...(r.place ? { moved: r.place.moved, ...(r.place.missing.length ? { not_on_board: r.place.missing } : {}), ...(r.place.locked.length ? { locked: r.place.locked } : {}) } : {}), ...(r.cleared !== undefined ? { removed_copper: r.cleared } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}),
         ...(r.routing ? { routing: r.routing } : {}), tracks: r.tracks, vias: r.vias, pours: r.pours.length, ...(saved ? { backup: saved } : {}), note: 'box = links, oben, rechts, unten in mm, samt Beschriftung.',
         next: hit.length ? 'Teile auseinanderrücken (place), dann route.' : r.tracks ? 'easyeda_check prüft den Stand in BoardLab.' : 'Teile setzen (place), dann entweder hier mit route verlegen, oder easyeda_check, in BoardLab mit route_all verlegen und easyeda_push.'
       }
@@ -172,19 +206,21 @@ class Wechsel {
 
   /** Stand aus EasyEDA lesen und ins offene Projekt übernehmen */
   private load(m: Memo, state: string): Board {
-    const s = this.s, base = loadBoardFile(m.path, m.board), here = !!s.board && same(s.file, m.path)
+    const s = this.s, base = loadBoardFile(m.path, m.board), file = !!s.board && same(s.file, m.path)
+    // Eigene Angaben (Lagenaufbau, Freigaben, Messwerte) gehören zu einer Platine: nicht auf die zweite im selben Projekt übertragen
+    const here = file && (this.loaded?.docs === s.docs ? this.loaded.board === m.board : !m.board || sameBoard(s.board!, base))
     // In BoardLab gesetzte Netzklassen und Breiten gelten weiter; die Regeln der Datei nur, solange hier niemand etwas geändert hat
     const old = here ? s.board! : null, mine = old?.rules && JSON.stringify(old.rules) !== JSON.stringify(this.pulled?.base.rules ?? base.rules) ? { rules: old.rules } : {}
     if (old) s.board = { ...keepOwn(old, base), ...mine }; else s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) })
-    this.pulled = { base, shown: s.board!, state }; m.state = state
+    this.loaded = { docs: s.docs, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base, shown: s.board!, state }; m.state = state
     return s.board!
   }
   /** In BoardLab geändert, aber noch nicht in EasyEDA? */
-  private unsent(m: Memo): string[] { const p = this.pulled, b = this.s.board; return !p || !b || b === p.shown || !same(this.s.file, m.path) ? [] : sameLayout(b, p.shown) }
+  private unsent(m: Memo): string[] { const p = this.pulled, b = this.s.board; return !p || !b || b === p.shown || !same(this.s.file, m.path) ? [] : allChanges(b, p.shown) }
 
   async check(a: { limit?: number; discard?: boolean; boards?: number }) {
     const m = this.need(), lim = a.limit ?? 12, own = this.unsent(m)
-    if (own.length && !a.discard) throw new Error(`In BoardLab gibt es Änderungen, die noch nicht in EasyEDA sind: ${own.slice(0, 5).join('; ')}${own.length > 5 ? ' …' : ''}. Zuerst easyeda_push, oder mit discard true verwerfen.`)
+    if (own.length && !a.discard) throw new Error(`In BoardLab gibt es Änderungen, die noch nicht in EasyEDA sind: ${own.slice(0, 5).join('; ')}${own.length > 5 ? ' …' : ''}. Zuerst easyeda_push (Lage, Kupfer und neue Flächen), oder mit discard true verwerfen. Umriss, Löcher, Texte und Teile überträgt BoardLab nicht: Sie mit easyeda_board und easyeda_schematic dort anlegen.`)
     return this.at(async (e, id) => {
       const r = await e.invoke<{ erc: EasyErc[] | null; drc: EasyDrc[] | null; drcTotal?: number; notes: string[] }>(id, CHECK, { board: m.board }, 150_000)
       const b = this.load(m, await settled(m.path)), drc = runDrc(b), at = (p: Vec2) => ({ x: r2(p.x), y: r2(p.y) })
@@ -211,35 +247,36 @@ class Wechsel {
     })
   }
 
-  async push(a: { what?: ('placement' | 'copper')[]; force?: boolean }) {
+  async push(a: { what?: ('placement' | 'copper')[]; force?: boolean; discard?: boolean }) {
     const m = this.need(), p = this.pulled, b = this.s.board, what = a.what ?? ['placement', 'copper']
     if (!p || !b || !same(this.s.file, m.path)) throw new Error('Zuerst easyeda_check aufrufen: BoardLab braucht den Stand aus EasyEDA, um zu sehen, was sich geändert hat.')
     return this.at(async (e, id) => {
       const st = await e.invoke<BoardState>(id, STATE, { board: m.board, save: true }), now = await settled(m.path)
       if (now !== p.state && !a.force) {
-        const other = sameLayout(p.base, loadBoardFile(m.path, m.board))
+        const other = allChanges(p.base, loadBoardFile(m.path, m.board))
         if (other.length) throw new Error(`Nichts übertragen: In EasyEDA wurde seit dem letzten easyeda_check etwas geändert (${other.slice(0, 4).join('; ')}). Entweder easyeda_check mit discard true (der Stand aus EasyEDA gilt) oder, wenn der Nutzer das will, easyeda_push mit force true (der Stand aus BoardLab gilt).`)
       }
-      const known = new Set(p.base.footprints.map(f => f.ref)), all = what.includes('placement') ? movedParts(p.base, b, st.parts) : { parts: [], unknown: [] }, moved = { ...all, unknown: all.unknown.filter(r => !known.has(r)) }, cu = what.includes('copper') ? copperFor(b, st.inner) : null
-      const has = new Set(st.pours), pours = (cu ? b.pours ?? [] : []).filter(q => q.net && b.nets[q.net] && !q.trunk && q.outline.length > 2).map(q => ({ net: b.nets[q.net], layer: q.layer === 'F.Cu' ? 1 : q.layer === 'B.Cu' ? 2 : st.inner[Number(/^In(\d+)/.exec(q.layer)?.[1] ?? 0) - 1], poly: polyFor(q.outline) })).filter(q => q.layer && !has.has(`${q.net} ${q.layer}`))
+      const known = new Set(p.base.footprints.map(f => f.ref)), all = what.includes('placement') ? movedParts(p.base, b, st.parts) : { parts: [], unknown: [] }, moved = { ...all, unknown: all.unknown.filter(r => !known.has(r)) }
+      // Vias zwischen Innenlagen, die schon in EasyEDA liegen, bleiben dort stehen (scripts.ts, wipe)
+      const there = new Set(p.base.vias.filter(v => v.span).map(v => `${v.at.x} ${v.at.y} ${v.span}`)), cu = what.includes('copper') ? copperFor({ ...b, vias: b.vias.filter(v => !v.span || !there.has(`${v.at.x} ${v.at.y} ${v.span}`)) }, st.inner) : null
+      const has = new Set(st.pours), sent = new Set<Pour>(), pours: { net: string; layer: number; poly: (number | 'L')[] }[] = []
+      for (const q of cu ? b.pours ?? [] : []) { const layer = q.layer === 'F.Cu' ? 1 : q.layer === 'B.Cu' ? 2 : st.inner[Number(/^In(\d+)/.exec(q.layer)?.[1] ?? 0) - 1], net = b.nets[q.net]; if (q.net && net && !q.trunk && q.outline.length > 2 && layer && !has.has(`${net} ${layer}`)) { sent.add(q); pours.push({ net, layer, poly: polyFor(q.outline) }) } }
+      // Danach gilt der Stand aus EasyEDA: Was dort nicht ankommt, wäre in BoardLab weg. Leistungsflächen legt das Verlegen selbst an, sie stehen nur in der Antwort
+      const trunks = (b.pours ?? []).filter(q => q.trunk && !p.shown.pours?.includes(q)), lost = [...otherChanges(b, p.shown, q => sent.has(q) || !!q.trunk), ...(what.includes('placement') ? [] : sameLayout(b, p.shown, true, false)), ...(cu ? [] : sameLayout(b, p.shown, false, true))]
+      if (lost.length && !a.discard) throw new Error(`Nichts übertragen. Diese Änderungen aus BoardLab kämen nicht mit und wären danach hier weg: ${lost.slice(0, 6).join('; ')}${lost.length > 6 ? ` und ${lost.length - 6} weitere` : ''}. Umriss, Löcher, Sperrflächen und Texte mit easyeda_board anlegen, Teile und Netze mit easyeda_schematic. Oder, wenn der Nutzer darauf verzichtet, easyeda_push mit discard true.`)
       if (!moved.parts.length && (!cu || !sameLayout(p.base, b, false).length) && !pours.length) return { transferred: false, note: 'BoardLab und EasyEDA stimmen schon überein.', ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}) }
       const saved = backup(m.path)
-      const r = await e.invoke<{ place: { moved: number; missing: string[]; locked: string[] }; removed: number; created: number; tracks: number; vias: number }>(id, PUSH, { board: m.board, parts: moved.parts, copper: !!cu, lines: cu?.lines ?? [], vias: cu?.vias ?? [], pours }, 170_000)
+      const r = await e.invoke<{ place: { moved: number; missing: string[]; locked: string[] }; removed: number; created: number; kept?: Kept; tracks: number; vias: number }>(id, PUSH, { board: m.board, parts: moved.parts, copper: !!cu, lines: cu?.lines ?? [], vias: cu?.vias ?? [], pours }, 170_000)
       const state = await settled(m.path), back = loadBoardFile(m.path, m.board), diff = sameLayout(b, back, what.includes('placement'), what.includes('copper'))
-      const left = unsentRest(b, back, what)
-      this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; m.state = state; this.remember()
+      const skipped = [...cu?.skipped ?? [], ...(cu ? trunks.map(q => `Leistungsfläche ${b.nets[q.net]} auf ${q.layer}: In EasyEDA liegt nur die Leiterbahn, bei hohem Strom dort breiter machen oder eine Fläche anlegen`) : [])]
+      this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}) }; this.loaded = { docs: this.s.docs, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; m.state = state; this.remember()
       return {
         transferred: true, moved: r.place.moved, ...(cu ? { tracks: r.tracks, vias: r.vias } : {}), ...(pours.length ? { pours: pours.length } : {}), ...(r.place.locked.length ? { locked_in_easyeda: r.place.locked } : {}), ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}),
-        ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(cu?.skipped.length ? { not_transferred: cu.skipped } : {}), ...(diff.length ? { differs: diff.slice(0, 10) } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(left ? { hint: left } : {}), ...(saved ? { backup: saved } : {}),
+        ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(skipped.length ? { not_transferred: [...new Set(skipped)] } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}), ...(lost.length ? { discarded: lost.slice(0, 20) } : {}), ...(diff.length ? { differs: diff.slice(0, 10) } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(saved ? { backup: saved } : {}),
         next: 'easyeda_check prüft den neuen Stand auch mit den Regeln von EasyEDA.'
       }
     })
   }
-}
-/** Was beim Zurücklesen verloren geht, weil es nicht übertragen werden sollte */
-function unsentRest(b: Board, back: Board, what: string[]): string {
-  const l = [...(what.includes('placement') ? [] : sameLayout(b, back, true, false)), ...(what.includes('copper') ? [] : sameLayout(b, back, false, true))]
-  return l.length ? `Nicht übertragen und in BoardLab auf den Stand aus EasyEDA zurückgesetzt: ${l.slice(0, 5).join('; ')}.` : ''
 }
 
 const ref = z.string().regex(/^[A-Za-z][\w-]{0,19}$/, 'Bezeichner wie "R1"'), pins = z.array(z.string().max(80)).max(400), xy = z.number().min(-2000).max(2000)
@@ -253,14 +290,14 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
     action: z.enum(['status', 'create', 'open', 'search']), name: z.string().optional().describe('¦create: Name aus Buchstaben, Ziffern, Bindestrich'), path: z.string().optional().describe('.eprj3-Datei'), board: z.string().optional().describe('¦open: welche Platine, wenn es mehrere gibt'), query: z.string().max(100).optional().describe('¦search: z. B. "AMS1117-3.3"')
   }, a => w.project(a), 'files')
   if (!findEasy()) return
-  tool('easyeda_schematic', 'Schaltplan in EasyEDA ändern; antwortet mit Pins und Fehlern.¦ Teile kommen per LCSC-Nummer, verbunden wird über Netznamen. Ein Pin, der schon in einem Netz hängt, wechselt in das neue. BoardLab sucht für jedes Teil einen freien Platz.', {
-    parts: z.array(z.object({ ref, lcsc: z.string().regex(/^C\d{1,12}$/, 'LCSC-Nummer wie "C6186"') }).strict()).max(60).optional().describe('▸neue Teile {ref, lcsc}¦'), nets: z.record(z.string(), pins).optional().describe('{"GND": ["U1.1", "C1.2"]}; statt der Nummer geht der Pinname¦, er trifft alle Pins dieses Namens'),
+  tool('easyeda_schematic', 'Schaltplan in EasyEDA ändern; antwortet mit Pins und Fehlern.¦ Teile kommen per LCSC-Nummer, verbunden wird über Netznamen. Ein Pin, der schon in einem Netz hängt, wechselt in das neue. BoardLab sucht für jedes Teil einen freien Platz. Große Schaltpläne brauchen mehrere Aufrufe: Steht unfinished in der Antwort, denselben Aufruf wiederholen.', {
+    parts: z.array(z.object({ ref, lcsc: z.string().regex(/^C\d{1,12}$/, 'LCSC-Nummer wie "C6186"') }).strict()).max(60).optional().describe('▸neue Teile {ref, lcsc}¦'), nets: z.record(z.string(), pins).optional().describe('{"GND": ["U1.1", "C1.2"]}; statt der Nummer geht der Pinname, er trifft alle Pins dieses Namens¦; mehrere Nummern auf einmal: "U1.41,40,1"'),
     unused: pins.optional().describe('Pins mit Absicht frei'), disconnect: pins.optional(), remove: z.array(ref).max(200).optional().describe('¦Teile entfernen'), show: z.array(ref).max(100).optional().describe('Pins dieser Teile zeigen'), all: z.boolean().optional().describe('¦Pins und Netze aller Teile zeigen')
   }, a => w.schematic(a), 'files')
   tool('easyeda_board', 'Platine in EasyEDA ändern. Ecke links oben 0/0.¦ mm, y nach unten. Reihenfolge innerhalb eines Aufrufs: layers, clear, sync, outline, place, keepouts, holes, texts, pours, route.', {
     sync: z.boolean().optional().describe('Schaltplan übernehmen'), layers: z.union([z.literal(2), z.literal(4), z.literal(6), z.literal(8)]).optional().describe('Kupferlagen'),
     outline: z.object({ width: z.number().min(3).max(1000).optional(), height: z.number().min(3).max(1000).optional(), radius: z.number().min(0).max(100).optional().describe('Eckenradius'), points: z.array(z.tuple([xy, xy])).min(3).max(600).optional().describe('freie Form als Vieleck in mm, statt width und height') }).strict().optional().describe('▸{width, height, radius} oder {points: [[x, y], …]}¦; ersetzt den Umriss'),
-    place: z.array(z.object({ ref, x: xy, y: xy, rotation: z.number().min(-360).max(360).optional(), side: z.enum(['top', 'bottom']).optional() }).strict()).max(500).optional().describe('▸{ref, x, y, rotation, side}¦'), clear: z.union([z.boolean(), z.array(z.string()).max(300)]).optional().describe('Leiterbahnen und Vias löschen¦: true = alle, sonst Netze'),
+    place: z.array(z.object({ ref, x: xy, y: xy, rotation: z.number().min(-360).max(360).optional(), side: z.enum(['top', 'bottom']).optional() }).strict()).max(500).optional().describe('▸{ref, x, y, rotation, side}¦'), clear: z.union([z.boolean(), z.array(z.string()).max(300)]).optional().describe('Leiterbahnen und Vias löschen¦: true = alle, sonst Netze; Gesperrtes bleibt'),
     keepouts: z.array(z.object({ x: xy, y: xy, width: z.number().min(0.1).max(1000), height: z.number().min(0.1).max(1000), parts: z.boolean().optional().describe('auch Teile sperren'), layer: z.string().optional().describe('¦nur diese Lage, z. B. "F.Cu"') }).strict()).max(40).optional().describe('▸kupferfreie Rechtecke {x, y, width, height}, z. B. unter einer Antenne¦; ersetzt frühere aus BoardLab'),
     holes: z.array(z.object({ x: xy, y: xy, diameter: z.number().min(0.5).max(10) }).strict()).max(40).optional().describe('▸Befestigungslöcher ohne Kupfer {x, y, diameter}¦; ersetzt frühere aus BoardLab'),
     texts: z.array(z.object({ text: z.string().min(1).max(60), x: xy, y: xy, height: z.number().min(0.7).max(20).optional(), rotation: z.number().min(-360).max(360).optional(), side: z.enum(['top', 'bottom']).optional() }).strict()).max(80).optional().describe('▸Bestückungsdruck {text, x, y, height, rotation, side}, z. B. „CANH" neben der Klemme¦; Lage = Mitte, height Standard 1 mm; ersetzt frühere aus BoardLab'),
@@ -270,7 +307,7 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
   tool('easyeda_check', 'Stand aus EasyEDA holen, in beiden Programmen prüfen, mit der letzten Runde vergleichen: fixed, new, still_open.¦ Danach ist die Platine in BoardLab offen; view_board, run_drc, design_review und alle anderen Werkzeuge arbeiten mit ihr. Eigene Angaben aus BoardLab (Netzklassen, Lagenaufbau, Freigaben, Gehäuse) bleiben erhalten.', {
     limit: z.number().int().min(1).max(60).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12'), discard: z.boolean().optional().describe('Änderungen in BoardLab verwerfen'), boards: z.number().int().min(1).max(100000).optional().describe('Bestand der Teile für so viele Platinen bei JLCPCB abfragen')
   }, a => w.check(a))
-  tool('easyeda_push', 'Anordnung und Kupfer aus BoardLab nach EasyEDA übertragen und zurücklesen.¦ Schaltplan, Netze und Bauteile selbst ändert nur easyeda_schematic. In EasyEDA ist es ein Rückgängig-Schritt. Wurde dort inzwischen etwas geändert, überträgt BoardLab nichts und sagt es.', {
-    what: z.array(z.enum(['placement', 'copper'])).min(1).optional().describe('¦Standard: beides'), force: z.boolean().optional().describe('¦Änderungen in EasyEDA überschreiben, nur wenn der Nutzer es will')
+  tool('easyeda_push', 'Anordnung und Kupfer aus BoardLab nach EasyEDA übertragen und zurücklesen.¦ Schaltplan, Netze und Bauteile selbst ändert nur easyeda_schematic. In EasyEDA ist es ein Rückgängig-Schritt. Wurde dort inzwischen etwas geändert, überträgt BoardLab nichts und sagt es. Umriss, Texte, Löcher und neue Teile gehen nicht mit; auch das sagt es vorher. In EasyEDA gesperrte Bahnen bleiben stehen.', {
+    what: z.array(z.enum(['placement', 'copper'])).min(1).optional().describe('¦Standard: beides'), force: z.boolean().optional().describe('¦Änderungen in EasyEDA überschreiben, nur wenn der Nutzer es will'), discard: z.boolean().optional().describe('¦verwerfen, was nicht nach EasyEDA geht')
   }, a => w.push(a), 'replace')
 }

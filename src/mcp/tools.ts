@@ -13,7 +13,7 @@ import { registerCaseTool } from './caseTool'
 import { registerEasyTools } from './easyedaTools'
 import { searchLibraryTool } from './libSearch'
 import { helpText, slimToolList, type ToolEntry } from './toolList'
-import { appOutDirs, Files, FolderError, rootsFrom } from './files'
+import { Files, FolderError, rootsFrom } from './files'
 import { afterStep } from './stages'
 import { fit } from './fit'
 import { registerFormAsk, type FormAsk } from './askForm'
@@ -65,7 +65,7 @@ type Shape = Record<string, z.ZodTypeAny>
 
 export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = {}): string[] {
   // Pfade nennt hier eine KI: ohne ausdrückliche Vorgabe gelten die engen Regeln (nur freigegebene Ordner)
-  if (!s.files.roots) s.files = new Files(rootsFrom([]), !hooks.live, hooks.live ? appOutDirs() : [])
+  if (!s.files.roots) s.files = new Files(rootsFrom([]), !hooks.live)
   const names: string[] = []
   s.askVia = hooks.ask ? 'tool' : 'chat'
   // ohne App laufen Aufrufe nacheinander: Sonst ändern zwei gleichzeitig dasselbe Projekt, und eine Änderung geht verloren

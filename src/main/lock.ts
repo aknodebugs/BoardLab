@@ -19,6 +19,8 @@ export interface LockInfo { host: string; user: string; pid: number; since: numb
 export interface LockOwner { host: string; user: string; pid: number }
 /** Sperren ohne Lebenszeichen seit dieser Zeit gelten als liegengeblieben (Absturz, Netz weg beim Beenden) */
 export const LOCK_MAX_AGE = 24 * 3600 * 1000
+/** Weiter in der Zukunft als das liegt nur eine falsch gestellte Uhr */
+export const CLOCK_SLACK = 5 * 60 * 1000
 /** So oft frischt ein laufendes BoardLab seine Sperre auf */
 export const LOCK_REFRESH = 3600 * 1000
 
@@ -51,12 +53,14 @@ const isMine = (l: LockInfo, me: LockOwner) => sameHost(l, me) && l.pid === me.p
  * Darf die vorhandene Sperre übernommen werden? Nein nur bei einer fremden, frischen Sperre: anderer Rechner, oder
  * dieser Rechner mit einem anderen, noch laufenden Prozess – und mit einem Lebenszeichen in den letzten 24 h. Keine,
  * kaputte, eigene und veraltete Sperren werden übernommen. boot: seit wann dieser Rechner läuft (ms) – eine ältere
- * Sperre von ihm hat kein laufendes Programm mehr, auch wenn ihre Prozessnummer inzwischen neu vergeben ist.
+ * Sperre von ihm hat kein laufendes Programm mehr, auch wenn ihre Prozessnummer inzwischen neu vergeben ist. touched: wann
+ * die Sperrdatei zuletzt geschrieben wurde – geht die Uhr des anderen Rechners vor, zählt das statt seiner Angabe.
  */
-export function judgeLock(raw: string | null, me: LockOwner, now: number, alive: (pid: number) => boolean = pidAlive, boot = 0): { take: boolean; foreign: LockInfo | null } {
+export function judgeLock(raw: string | null, me: LockOwner, now: number, alive: (pid: number) => boolean = pidAlive, boot = 0, touched?: number): { take: boolean; foreign: LockInfo | null } {
   const l = parseLock(raw)
   if (!l) return { take: true, foreign: null }
-  if (now - l.since > LOCK_MAX_AGE) return { take: true, foreign: null }
+  const since = l.since > now + CLOCK_SLACK && touched !== undefined ? Math.min(touched, l.since) : l.since
+  if (now - since > LOCK_MAX_AGE) return { take: true, foreign: null }
   // zwei Minuten Spielraum: Die Uhr kann nach dem Start noch gestellt worden sein
   if (sameHost(l, me) && (l.pid === me.pid || !alive(l.pid) || l.since < boot - 120000)) return { take: true, foreign: null }
   return { take: false, foreign: l }
@@ -67,8 +71,10 @@ const readOr = (f: string): Promise<string | null> => readFile(f, 'utf8').catch(
 export interface LockProbe { boot?: number; image?: (pid: number) => Promise<string | null>; wait?: number }
 
 /** Fremde, frische Sperre in raw. Auf diesem Rechner zählt sie nur, wenn die Prozessnummer noch zu BoardLab gehört: Windows vergibt sie nach einem Absturz neu. */
-async function foreignIn(raw: string | null, me: LockOwner, now: number, alive: (pid: number) => boolean, o: LockProbe): Promise<LockInfo | null> {
-  const l = judgeLock(raw, me, now, alive, o.boot ?? Date.now() - uptime() * 1000).foreign
+async function foreignIn(lf: string, raw: string | null, me: LockOwner, now: number, alive: (pid: number) => boolean, o: LockProbe): Promise<LockInfo | null> {
+  // Nur bei einer Zeit in der Zukunft nachsehen: Auf Netzlaufwerken kostet jeder Zugriff
+  const touched = (parseLock(raw)?.since ?? 0) > now + CLOCK_SLACK ? await stat(lf).then(s => s.mtimeMs, () => undefined) : undefined
+  const l = judgeLock(raw, me, now, alive, o.boot ?? Date.now() - uptime() * 1000, touched).foreign
   if (!l?.exe || !sameHost(l, me)) return l
   const image = await (o.image ?? imageOf)(l.pid)
   return image === null || image.toLowerCase() === l.exe.toLowerCase() ? l : null
@@ -96,7 +102,7 @@ export async function acquireLock(file: string, me: LockOwner, now = Date.now(),
   const lf = lockFileOf(file)
   const gate = lf + '.wechsel', until = Date.now() + GATE_WAIT
   for (let attempt = 0; attempt < 4 || Date.now() < until; attempt++) {
-    const raw = await readOr(lf), foreign = await foreignIn(raw, me, now, alive, o)
+    const raw = await readOr(lf), foreign = await foreignIn(lf, raw, me, now, alive, o)
     if (foreign) return { held: false, foreign }
     // die eigene, noch frische Sperre (dieselbe Datei erneut übernommen) behält ihren Öffnungszeitpunkt
     const old = parseLock(raw), again = !!old && isMine(old, me)
@@ -145,7 +151,7 @@ export async function refreshLock(file: string, me: LockOwner, now = Date.now())
 
 /** Hat jemand anderes file gerade offen (fremde, frische Sperre)? Für die Rückfrage vor dem Überschreiben. */
 export async function foreignLock(file: string, me: LockOwner, now = Date.now(), alive: (pid: number) => boolean = pidAlive, o: LockProbe = {}): Promise<LockInfo | null> {
-  return foreignIn(await readOr(lockFileOf(file)), me, now, alive, o)
+  const lf = lockFileOf(file); return foreignIn(lf, await readOr(lf), me, now, alive, o)
 }
 
 /** Eigene Sperre löschen; fremde bleiben, Fehler gehen still durch. */

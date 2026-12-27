@@ -189,7 +189,7 @@ export function sortimentLoader(fetch: () => Promise<unknown>): { last(): Sortim
 /** LCSC-Katalogdaten → Preisquelle; undefined, wenn LCSC keinen brauchbaren Preis nennt (kein Teil, leere Staffel). */
 export function onlinePrice(part: OnlinePart | null | undefined): PriceSource | undefined {
   if (!part || !tierPrice(part.prices, 1)) return undefined
-  return { prices: part.prices, stock: part.stock, ...(part.jlc ? { jlc: part.jlc } : {}), from: 'online' }
+  return { prices: part.prices, stock: part.stock, ...(part.jlc ? { jlc: part.jlc } : {}), from: 'online', ...(part.asOf ? { asOf: part.asOf } : {}) }
 }
 
 /** Was die Stückliste aus den LCSC-Abfragen weiß (bleibt für die offene Ansicht erhalten). */
@@ -349,12 +349,13 @@ export async function fetchOnlinePrices(codes: string[], a: OnlineAnswers, io: P
     let r: unknown
     try { r = await io.jlc(chunk) } catch { for (const c of chunk) a.failed.add(c); continue }
     const hits = new Map(parseJlcSearch(r).hits.map(h => [h.code, h]))
+    const stale = (r as { stale?: Record<string, string> }).stale ?? {}
     const failed = new Set(Array.isArray((r as { failed?: unknown }).failed) ? (r as { failed: string[] }).failed : [])
     for (const c of chunk) {
       if (failed.has(c)) { a.failed.add(c); continue }
       a.jlcAsked.add(c)
       const h = hits.get(c)
-      if (h) { a.jlc.set(c, { prices: h.prices.filter(p => p.price > 0), ...(h.jlc ? { jlc: h.jlc } : {}), stock: h.stock, from: 'jlc' }); a.info.set(c, h) }
+      if (h) { a.jlc.set(c, { prices: h.prices.filter(p => p.price > 0), ...(h.jlc ? { jlc: h.jlc } : {}), stock: h.stock, from: 'jlc', ...(typeof stale[c] === 'string' ? { asOf: stale[c] } : {}) }); a.info.set(c, typeof stale[c] === 'string' ? { ...h, asOf: stale[c] } : h) }
     }
   }
   const askLcsc = todo.filter(c => !a.failed.has(c) && !tierPrice(a.jlc.get(c)?.prices ?? [], 1) && !a.online.has(c) && !a.noData.has(c))

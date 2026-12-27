@@ -129,7 +129,12 @@ try {
   ok(!/außerhalb/.test(await call()) && questions === 1, 'Dateien neben dem offenen Projekt liest der Assistent ohne Rückfrage')
   ok(/außerhalb/.test(await call(foreign)) && questions === 2, 'Dateien in anderen Ordnern weiterhin nur nach Rückfrage')
   for (const [name, v] of [['nicht gespeichertes Projekt', ''], ['nur ein Dateiname', 'Netzteil.boardlab']]) { file = v; ok(/außerhalb/.test(await call()), `${name}: keine Freigabe`); file = join(proj, 'Netzteil.boardlab'); await call() }
-  await tools.close(); await live.close()
+  // Schreiben: Das Gespräch nur in freigegebene Ordner, sonst fragt BoardLab. Ordner aus dem Entwurfsfenster gelten nur für den Entwurf
+  const other2 = join(folder('Woanders'), 'fab'), n = questions, design = await liveToolRunner({ url: live.url, token: live.design })
+  const said = (await tools.call('export_fab', { folder: other2 })).text; ok(/nicht freigegeben/.test(said) && questions === n + 1 && !existsSync(other2), 'Gespräch: Fertigungsdaten an einen anderen Ort nur nach Rückfrage')
+  const free = (await design.call('export_fab', { folder: other2 })).text; ok(!/nicht freigegeben/.test(free) && questions === n + 1, 'automatischer Entwurf: der gewählte Ordner geht ohne Rückfrage')
+  ok(/nicht freigegeben/.test((await tools.call('export_fab', { folder: other2 })).text) && questions === n + 2, 'danach gilt für das Gespräch wieder die enge Regel')
+  await design.close(); await tools.close(); await live.close()
 
   console.log('Anhalten während des Starts')
   const started: string[] = [], stopped: string[] = [], dropped: string[] = [], told: string[] = [], turns = new ChatTurns()

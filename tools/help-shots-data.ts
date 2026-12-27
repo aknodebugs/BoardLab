@@ -20,6 +20,7 @@ import { demoKicadPcb } from '../src/core/demo'
 import { saveProject } from '../src/core/edit/project'
 import { importBoard } from '../src/core/importBoard'
 import { importKicadPcb } from '../src/core/kicad/importPcb'
+import { appOutDirs } from '../src/mcp/files'
 import { Session } from '../src/mcp/session'
 import { TOPICS } from '../src/renderer/src/help/topics'
 
@@ -55,7 +56,7 @@ if (want('beispiel')) {
 }
 if (want('entwurf')) {
   const text = 'ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, Versorgung 24 V von der Hutschiene, eine Status-LED und Ethernet'
-  const s = new Session(), tools = await sessionRunner(s), tmp = mkdtempSync(join(tmpdir(), 'boardlab-bilder-'))
+  const s = new Session(), tools = await sessionRunner(s, appOutDirs()), tmp = mkdtempSync(join(tmpdir(), 'boardlab-bilder-'))
   // im Bild steht ein erfundener Ordner statt des Temp-Ordners dieses Rechners
   const clean = <T,>(v: T): T => JSON.parse(JSON.stringify(v).split(JSON.stringify(tmp).slice(1, -1)).join('D:\\\\Platinen\\\\ESP32-Steuerung')) as T
   let now: EntwurfProgress | null = null

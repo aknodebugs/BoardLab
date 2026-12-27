@@ -1,6 +1,6 @@
 // Sicheres Schreiben einer Datei: erst vollständig daneben, dann tauschen – und je Zieldatei immer nur ein
 // Schreibvorgang zur selben Zeit. Reine Node-Funktionen ohne Electron, damit sie sich testen lassen (tests/project.ts).
-import { open, readdir, rename, rm, stat } from 'node:fs/promises'
+import { access, constants, open, readdir, rename, rm, stat } from 'node:fs/promises'
 import { basename, dirname, join, resolve } from 'node:path'
 
 let counter = 0
@@ -36,8 +36,27 @@ export async function cleanTemps(file: string, now = Date.now()): Promise<number
   return n
 }
 
+const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? ''
+/** So lange auf ein anderes Programm warten, das die Datei gerade liest (Virenscanner, Datensicherung, Abgleich) */
+const BUSY_MS = 2000
+async function swap(tmp: string, file: string) {
+  // performance.now läuft auch weiter, wenn jemand die Uhr verstellt
+  for (const t0 = performance.now(); ;) try { await rename(tmp, file); return } catch (e) {
+    // Schreibgeschützt bleibt schreibgeschützt: nicht warten
+    if (!/^(EPERM|EACCES|EBUSY)$/.test(codeOf(e)) || performance.now() - t0 > BUSY_MS || !await access(file, constants.W_OK).then(() => true, () => false)) throw e
+    await new Promise(r => setTimeout(r, 40))
+  }
+}
+/** Der Grund in Worten statt „EPERM: operation not permitted, rename …" mit zwei Pfaden; code bleibt für den Aufrufer */
+async function inWords(e: unknown, file: string, swapping: boolean): Promise<Error> {
+  const c = codeOf(e), n = `„${basename(file)}"`, busy = /^(EPERM|EACCES|EBUSY)$/.test(c)
+  const why = c === 'ENOSPC' ? 'Auf dem Laufwerk ist kein Platz mehr.' : c === 'ENOENT' ? `Der Ordner ${dirname(file)} ist nicht erreichbar oder gelöscht.` : c === 'EROFS' ? 'Das Laufwerk ist schreibgeschützt.'
+    : busy && swapping ? await access(file, constants.W_OK).then(() => true, () => false) ? `${n} ist gerade in einem anderen Programm offen. Kurz warten und noch einmal speichern.` : `${n} ist schreibgeschützt.`
+    : busy ? `In den Ordner ${dirname(file)} darf BoardLab nicht schreiben.` : ''
+  return why ? Object.assign(new Error(why, { cause: e }), { code: c }) : e as Error
+}
 async function writeOnce(file: string, data: string | Uint8Array) {
-  const tmp = tempNameOf(file)
+  const tmp = tempNameOf(file); let swapping = false
   try {
     const h = await open(tmp, 'w')
     try {
@@ -47,8 +66,8 @@ async function writeOnce(file: string, data: string | Uint8Array) {
       // nicht (manche Netzfreigaben), geht es ohne weiter – wie bisher.
       await h.sync().catch(() => {})
     } finally { await h.close() }
-    await rename(tmp, file)
-  } catch (e) { await rm(tmp, { force: true }).catch(() => {}); throw e }
+    swapping = true; await swap(tmp, file)
+  } catch (e) { await rm(tmp, { force: true }).catch(() => {}); throw await inWords(e, file, swapping) }
   await cleanTemps(file)
 }
 

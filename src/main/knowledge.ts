@@ -25,8 +25,10 @@ export function setupKnowledge(getWin: () => BrowserWindow | null, localUrl: () 
   let saveTimer: NodeJS.Timeout | null = null
   const saveNow = () => {
     if (saveTimer) { clearTimeout(saveTimer); saveTimer = null }
-    file.save(kb.st)
+    if (file.save(kb.st)) kb.refresh()
   }
+  /** Was ein anderes Fenster gespeichert hat, gilt auch hier */
+  const catchUp = () => { try { if (file.pull(kb.st)) kb.refresh() } catch (e) { console.error('Wissensbasis lesen:', e) } }
   const save = () => { saveTimer ??= setTimeout(() => { try { saveNow() } catch (e) { console.error('Wissensbasis speichern:', e) } }, 400) }
   // Hilfe und Grundwissen auf Programmstand bringen (nur Text; Vektoren rechnet das Anlernen)
   const builtin = { grund: kb.syncBuiltin(packDocs(), 'grund'), hilfe: kb.syncBuiltin(helpDocs(), 'hilfe') }
@@ -46,14 +48,14 @@ export function setupKnowledge(getWin: () => BrowserWindow | null, localUrl: () 
   }
   /** ms: je Anfrage; für eine Suche im Gespräch kurz – hängt Ollama, geht es mit der Wortsuche weiter */
   const embedder = (ms?: number): Embedder | undefined => embedAt && kb.st.embedModel ? ollamaEmbedder(embedAt, EMBED_MODEL, fetch, undefined, ms) : undefined
-  const find = (q: string, k: number) => kb.search(q, k, embedder(20000))
+  const find = (q: string, k: number) => { catchUp(); return kb.search(q, k, embedder(20000)) }
   void checkEmbed()
 
   const send = (ch: string, p: unknown) => { const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send(ch, p) }
   let job: { ctl: AbortController; key: string; last: LearnProgress | null } | null = null
 
   const stateFor = async () => {
-    await checkEmbed()
+    await checkEmbed(); catchUp()
     const ver = packVersion()
     return {
       stats: kb.stats(), embedAvailable: embedAt === null ? null : !!embedAt, embedModel: EMBED_MODEL,

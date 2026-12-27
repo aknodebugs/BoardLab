@@ -1,6 +1,7 @@
 // Projektdatei (.boardlab): Rundlauf, Formatversionen mit Umstellung, die Sperrdatei für das Netzlaufwerk und das sichere Schreiben.
 //   npx tsx tests/project.ts
-import { mkdtempSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
+import { spawn } from 'node:child_process'
+import { chmodSync, closeSync, ftruncateSync, mkdtempSync, openSync, readFileSync, readdirSync, rmSync, utimesSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { PROJECT_VERSION, isProject, loadProject, migrateProject, saveProject, type ProjectDoc } from '../src/core/edit/project'
@@ -8,6 +9,7 @@ import { emptyBoard } from '../src/core/schematic/toBoard'
 import { buildNetlist } from '../src/core/schematic/schematic'
 import { importBoard } from '../src/core/importBoard'
 import { LOCK_MAX_AGE, LOCK_REFRESH, acquireLock, foreignLock, judgeLock, lockFileOf, parseLock, refreshLock, releaseLock, releaseLockSync } from '../src/main/lock'
+import { loadBoardFile, readBoardFile } from '../src/mcp/boardFile'
 import { TEMP_MAX_AGE, cleanTemps, tempNameOf, writeAtomic } from '../src/main/atomic'
 
 let failed = 0
@@ -155,6 +157,22 @@ try {
   ok((await Promise.allSettled([writeAtomic(dirAsFile, 'neu')]))[0].status === 'rejected' && readFileSync(target, 'utf8') === 'alt', 'schlägt das Schreiben fehl, bleibt die vorhandene Datei unverändert')
   await writeAtomic(target, new Uint8Array([1, 2, 3]))
   ok(readFileSync(target).length === 3, 'Binärdaten werden unverändert geschrieben')
+
+  // Ein anderes Programm liest die Datei gerade (Virenscanner, Datensicherung): kurz warten statt scheitern
+  if (process.platform === 'win32') {
+    const hold = (ms: number) => new Promise<void>(r => { const p = spawn('powershell.exe', ['-NoProfile', '-Command', `$h=[IO.File]::Open('${target}','Open','Read','ReadWrite');'auf';Start-Sleep -Milliseconds ${ms};$h.Close()`]); p.stdout.once('data', () => r()) })
+    await hold(500); await writeAtomic(target, 'gewartet'); ok(readFileSync(target, 'utf8') === 'gewartet', 'Datei 0,5 s von einem anderen Programm gelesen: Speichern wartet und gelingt')
+    await hold(3200); const e = await writeAtomic(target, 'x').then(() => null, (e: NodeJS.ErrnoException) => e)
+    ok(!!e && /in einem anderen Programm offen/.test(e.message) && !!e.code && !/rename|operation/.test(e.message) && readFileSync(target, 'utf8') === 'gewartet', 'länger belegt: verständliche Meldung, die Datei bleibt')
+    await new Promise(r => setTimeout(r, 1400))
+  }
+  chmodSync(target, 0o444); const t0 = Date.now(), ro = await writeAtomic(target, 'x').then(() => '', (e: Error) => e.message); chmodSync(target, 0o666)
+  if (process.platform === 'win32') ok(/schreibgeschützt/.test(ro) && Date.now() - t0 < 1000, 'schreibgeschützte Datei: gleich gemeldet, ohne Warten')
+  ok(/nicht erreichbar oder gelöscht/.test(await writeAtomic(bad, 'x').then(() => '', (e: Error) => e.message)), 'fehlender Ordner: in Worten')
+
+  // Reste eines abgebrochenen Schreibens und Dateien, die keine Platine sein können
+  writeFileSync(target, ''); const empty = await readBoardFile(target); ok(/ist leer \(0 Byte\).*Sicherung/.test(err(() => importBoard('x.boardlab', empty.bytes))) && /nur Nullen/.test(err(() => importBoard('x.boardlab', new Uint8Array(5000)))), 'leere Datei und Datei aus Nullen: gesagt, statt eine Liste der Formate zu nennen')
+  { const h = openSync(target, 'w'); ftruncateSync(h, 410e6); closeSync(h); ok(/410 MB zu groß/.test(await readBoardFile(target).then(() => '', (e: Error) => e.message)) && /zu groß/.test(err(() => loadBoardFile(target))), 'zu große Datei: abgelehnt, bevor sie gelesen wird'); writeFileSync(target, 'x') }
 
   // Liegengebliebene Zwischendateien (Abbruch, bei dem auch das Aufräumen scheiterte)
   const mineOld = `${target}.${process.pid}.99999.tmp`          // eigener Prozess: sofort weg

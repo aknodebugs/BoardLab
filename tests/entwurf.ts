@@ -4,6 +4,7 @@
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { appOutDirs } from '../src/mcp/files'
 import { Session } from '../src/mcp/session'
 import { sessionRunner } from '../src/assistant/tune'
 import { approvesPlan, changedFields, confirmsOnly, designArgs, docTracker, finalMessage, isChosen, mergeRequirements, modelOnlyFeatures, projectChanged, projectKey, projectOfLive, REPLACING_TOOLS, replacesProject, replyParts, report, runEntwurf, withoutDependents, withRequires, type ChooseSpec, type EntwurfOptions, type EntwurfProgress } from '../src/assistant/entwurf'
@@ -37,7 +38,7 @@ ok((parseJsonLoose('<think>hm</think>```json\n{"a":1}\n```') as { a: number }).a
 }
 
 async function run(text: string, answers: (q: string, o: string[], c?: ChooseSpec) => string, extra: { understand?: (t: string) => Promise<unknown>; assess?: (p: string) => Promise<string>; notes?: () => string[]; json?: (p: string, schema: object) => Promise<unknown> } = {}, opts: Partial<EntwurfOptions> = {}) {
-  const s = new Session(), runner = await sessionRunner(s), dir = mkdtempSync(join(tmpdir(), 'entwurf-'))
+  const s = new Session(), runner = await sessionRunner(s, appOutDirs()), dir = mkdtempSync(join(tmpdir(), 'entwurf-'))
   const asked: string[] = [], chooses: ChooseSpec[] = []
   const last: EntwurfProgress[] = []
   const t0 = Date.now()

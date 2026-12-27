@@ -42,6 +42,6 @@ const bridge: LiveBridge = {
 }
 
 startLiveServer(bridge, { memo: init.memo }).then(
-  s => post({ t: 'ready', url: s.url, token: s.token, port: s.port }),
+  s => post({ t: 'ready', url: s.url, token: s.token, design: s.design, port: s.port }),
   e => post({ t: 'fail', error: (e as Error).message })
 )

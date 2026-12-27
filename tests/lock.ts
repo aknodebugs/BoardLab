@@ -1,6 +1,6 @@
 // Sperrdatei neben dem Projekt: gleichzeitige Übernahme und neu vergebene Prozessnummern (das Übrige steht in tests/project.ts)
 //   npx tsx tests/lock.ts
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
 import { LOCK_MAX_AGE, acquireLock, foreignLock, judgeLock, lockFileOf, parseLock, refreshLock, releaseLock } from '../src/main/lock'
@@ -33,6 +33,13 @@ try {
   const t0 = Date.now(), first = await acquireLock(file, me, now, none), again = await acquireLock(file, me, now + 5, none)
   ok(first.held && again.held && Date.now() - t0 < 150, 'ohne Sperre oder mit der eigenen: sofort, ohne Wartezeit')
 
+  console.log('Uhr des anderen Rechners geht vor')
+  {
+    const ahead = lock({ host: 'BUERO-PC', since: now + 3 * 24 * H }), at = (h: number) => { writeFileSync(lf, ahead); utimesSync(lf, new Date(now - h * H), new Date(now - h * H)) }
+    at(1); ok((await foreignLock(file, me, now, none))?.host === 'BUERO-PC', 'die Sperrdatei ist frisch: Der andere hat sie offen')
+    at(25); ok(await foreignLock(file, me, now, none) === null, 'seit 25 h nicht mehr angefasst: liegengeblieben, trotz Zeit in der Zukunft')
+    ok(!judgeLock(lock({ host: 'BUERO-PC', since: now + 60_000 }), me, now, none, 0, now - 30 * H).take, 'eine Minute Unterschied ist keine falsche Uhr'); rmSync(lf); await acquireLock(file, me, now, none)
+  }
   console.log('Prozessnummer inzwischen neu vergeben')
   ok(read()?.exe === basename(process.execPath), 'die Sperre nennt das Programm: ' + read()?.exe)
   const boot = now - 2 * H

@@ -68,7 +68,7 @@ const AREAS: { id: OrderAreaId; label: string; scope: OrderArea['scope'] }[] = [
  */
 export const JLC_HDI = { blind: [0.075, 0.15], buried: [0.1, 0.55], checked: '2026-12-25' } as const
 /** Teiledaten aus der Abfrage; die Katalogangaben (CatalogPart) sind wahlweise – fehlen sie, wird das Teil nicht gegen die Platine abgeglichen. */
-export interface PartInfo extends CatalogPart { stock: number; jlc?: 'basic' | 'preferred' | 'extended'; prices: { qty: number; price: number }[]; price: number; currency?: string }
+export interface PartInfo extends CatalogPart { stock: number; jlc?: 'basic' | 'preferred' | 'extended'; prices: { qty: number; price: number }[]; price: number; currency?: string; /** Tag des Stands, wenn der Katalog nicht geantwortet hat und eine ältere Antwort gilt */ asOf?: string }
 export interface OrderCost { qty: number; parts: number; extendedFee: number; extended: number; currency: string; /** Teilenummern ohne Antwort oder ohne Preis in Dollar: Sie fehlen in parts */ unknown: number }
 export interface OrderResult {
   /** Gesamturteil: schwerster offener Punkt; ist ein Bereich nicht geprüft, mindestens „warn" – sonst sähe Ungeprüftes grün aus */
@@ -304,13 +304,14 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     const codes = new Map<string, { value: string; refs: string[] }>()
     for (const l of lines) { const c = codes.get(l.lcsc); if (c) c.refs.push(...l.refs); else codes.set(l.lcsc, { value: l.value, refs: [...l.refs] }) }
     let sum = 0, ext = 0, unknown = 0, noPrice = 0
-    const silent: string[] = [], short: string[] = [], gone: string[] = [], missing: string[] = [], old: string[] = [], oldRefs: string[] = []
+    const silent: string[] = [], short: string[] = [], gone: string[] = [], missing: string[] = [], old: string[] = [], oldRefs: string[] = [], aged: string[] = []
     for (const [code, l] of codes) {
       const p = parts[code], need = l.refs.length * qty
       if (p === undefined) { unknown++; silent.push(`${code} (${l.refs[0]})`); continue }
       if (p === null) { missing.push(`${code} (${l.refs[0]})`); continue }
       if (p.stock <= 0) gone.push(`${code} ${l.value} (${l.refs[0]})`)
       else if (p.stock < need) short.push(`${code} ${l.value}: ${p.stock} von ${need}`)
+      if (p.asOf) aged.push(`${code} (${l.refs[0]}, Stand ${p.asOf})`)
       const life = lifecycleOf(p)
       if (life) { old.push(`${code} ${p.mpn ?? l.value} (${l.refs[0]}): ${life}`); oldRefs.push(...l.refs) }
       if (p.jlc === 'extended') ext++
@@ -322,12 +323,13 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     if (missing.length) items.push({ level: 'stop', id: 'lcsc-missing', area: 'numbers', objs: missing.map(s => s.split(' ')[0]), title: 'Teilenummer bei LCSC nicht gefunden', detail: list(missing, 5) + ' – Nummer prüfen.', go: 'bom' })
     if (old.length) items.push({ level: 'warn', id: 'part-lifecycle', objs: old.map(s => s.split(' ')[0]), title: `${old.length} Bauteil${old.length === 1 ? '' : 'e'} läuft aus`.replace(/e läuft/, 'e laufen'), detail: list(old, 5) + ' – für eine Nachbestellung Ersatz einplanen.', refs: oldRefs, go: 'bom' })
     if (silent.length) items.push({ level: 'info', title: `${n(silent.length, 'Teilenummer', 'Teilenummern')} ohne Antwort, nicht gegen den Katalog abgeglichen`, detail: list(silent, 8) + ' – LCSC hat nicht geantwortet. Bestand, Wert und Gehäuse sind nicht geprüft; Abfrage wiederholen.', go: 'bom' })
+    if (aged.length) items.push({ level: 'info', title: `Bestand von ${n(aged.length, 'Teilenummer', 'Teilenummern')} nur aus einer älteren Antwort`, detail: list(aged, 8) + ' – der Katalog antwortet gerade nicht. Ob die Teile noch lieferbar sind, ist nicht geprüft; Abfrage wiederholen.', go: 'bom' })
     const fromFit = items.length, fit = partIssues(board, smd, parts, items), noFit = ordered.length - fit.checked + fit.partly.length
     mark('fit', fromFit); const told = new Set(Object.keys(parts).filter(k => parts[k])); unmatched = ordered.filter(f => !told.has(lcscOf(f.props)) || fit.none.includes(f.ref) || fit.partly.includes(f.ref)).map(f => f.ref)
     area('fit', ordered.length - noFit, `Alle ${ordered.length} Bauteile passen in Wert und Gehäuse zu ihrer Nummer.`, { open: noFit, why: `${n(noFit, 'Bauteil', 'Bauteile')} nicht oder nur zum Teil mit den Katalogangaben verglichen.` })
-    area('stock', codes.size - unknown, `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.`, { open: unknown, why: `${n(unknown, 'Teilenummer', 'Teilenummern')} ohne Antwort von LCSC.` })
+    area('stock', codes.size - unknown - aged.length, `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.`, { open: unknown + aged.length, why: `${n(unknown + aged.length, 'Teilenummer', 'Teilenummern')} ohne${aged.length ? ' aktuelle' : ''} Antwort von LCSC.` })
     if (ext) items.push({ level: 'info', title: `${ext} „Extended"-Bauteil${ext === 1 ? '' : 'e'}`, detail: `Je Extended-Teil berechnet JLCPCB eine Rüstpauschale (rund ${JLC_PRICES.extendedFee} $). Wo möglich ein „Basic"-Teil mit gleichem Wert und Gehäuse wählen.`, go: 'bom' })
-    if (lines.length && !gone.length && !short.length && !missing.length && !unknown) items.push({ level: 'ok', title: 'Bestand', detail: `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.` })
+    if (lines.length && !gone.length && !short.length && !missing.length && !unknown && !aged.length) items.push({ level: 'ok', title: 'Bestand', detail: `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.` })
     cost = { qty, parts: sum, extended: ext, extendedFee: ext * JLC_PRICES.extendedFee, currency: 'USD', unknown: unknown + noPrice }
     mark('stock', fromStock)
   }, undefined)

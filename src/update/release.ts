@@ -1,6 +1,12 @@
 // Angaben und Texte für tools/release.ts – ohne Nebenwirkung, damit sie sich testen lassen (tests/release.ts).
 import { candidates, compareVersions, fetchManifest, formatVersion, githubSha256, listReleases, parseVersion, pickUpdate, type Feed } from './core'
 
+/** Ergebnis von „git diff --quiet": 0 = nichts vorgemerkt, 1 = etwas vorgemerkt. Alles andere ist ein Fehler von git und keine Änderung. */
+export function diffFound(code: number | null, message = ''): boolean {
+  if (code === 0 || code === 1) return code === 1
+  throw new Error(`git konnte die vorgemerkten Dateien nicht vergleichen${message.trim() ? ': ' + message.trim().slice(0, 300) : ` (Code ${code ?? 'keiner'})`}`)
+}
+
 export interface ReleaseArgs { version: string; pre: boolean; dry: boolean; tests: boolean }
 
 /** Wirft bei allem, was nicht eindeutig ist: Ein verschriebenes „--dry" darf nie eine echte Veröffentlichung starten. */

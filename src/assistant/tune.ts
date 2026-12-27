@@ -51,10 +51,11 @@ export interface TuneProgress {
   tuning?: Tuning
 }
 
-/** Werkzeuge auf einer eigenen Kopie – über MCP im Speicher, mit denselben Beschreibungen wie im Gespräch. */
-export async function sessionRunner(s: Session): Promise<ToolRunner & { close: () => Promise<void> }> {
+/** Werkzeuge auf einer eigenen Kopie – über MCP im Speicher, mit denselben Beschreibungen wie im Gespräch. out: Ordner, in die sie
+ *  zusätzlich schreiben dürfen (nur für den automatischen Entwurf, wie in live.ts: appOutDirs) */
+export async function sessionRunner(s: Session, out: string[] = []): Promise<ToolRunner & { close: () => Promise<void> }> {
   const server = new McpServer({ name: 'boardlab-einlernen', version: '0.1.0' })
-  registerTools(server, s, { live: true })
+  registerTools(server, s, { live: true }); s.files.out = out
   const [a, b] = InMemoryTransport.createLinkedPair()
   const client = new Client({ name: 'boardlab-einlernen', version: '0.1.0' })
   await Promise.all([server.connect(a), client.connect(b)])

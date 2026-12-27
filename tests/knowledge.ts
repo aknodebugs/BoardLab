@@ -173,7 +173,19 @@ const cut = (after: number, c: AbortController) => { let n = 0; return (async (u
     b.save({ ...(got ?? emptyState()), learned: {} })
     ok(!!got?.docs.eins && !!JSON.parse(readFileSync(file + '.bak', 'utf8')).docs.eins && readFileSync(file + '.defekt', 'utf8') === bad && !!knowledgeFile(file).load()?.docs.eins, `Datei ${what}: vorige Fassung gilt und wird nicht überschrieben`)
   }
-  ok(existsSync(file) && !readdirSync(dir).some(f => f.endsWith('.tmp')), 'keine Zwischendateien')
+  // Zwei Fenster: Jedes hat beim Start geladen und schreibt danach seinen ganzen Stand
+  {
+    const f2 = join(dir, 'zwei.json'), add = (k: Knowledge, id: string, t: string) => k.put(id, 'eigen', t, sha(t), chunkPlain(id, t, t, 'eigen')), open = () => { const f = knowledgeFile(f2), k = new Knowledge(f.load()); return { f, k, save: () => { if (f.save(k.st)) k.refresh() } } }
+    const first = open(); add(first.k, 'alt', 'Schon immer da'); add(first.k, 'weg', 'Kommt weg'); first.save()
+    const A = open(), B = open(), now = () => open().k.st, ids = () => Object.keys(now().docs).sort().join()
+    add(A.k, 'A1', 'Unterlage aus Fenster A'); A.k.remove('weg'); A.save(); add(B.k, 'B1', 'Korrektur aus Fenster B'); await B.k.anchor(B.k.st.chunks.find(c => c.doc === 'alt')!.id, 'Frage B'); B.save()
+    ok(ids() === 'A1,B1,alt' && now().chunks.filter(c => c.doc === 'A1').length === 1, 'zwei Fenster: beide Unterlagen bleiben, Entferntes kommt nicht zurück')
+    await A.k.anchor(A.k.st.chunks.find(c => c.doc === 'alt')!.id, 'Frage A'); A.k.st.learned['x:m'] = { model: 'm', at: '2026-01' } as LearnState; A.save()
+    ok(now().chunks.find(c => c.doc === 'alt')!.anchors!.map(a => a.q).sort().join() === 'Frage A,Frage B', 'in beiden angelernt: Die gemerkten Fragen beider bleiben')
+    ok(B.f.pull(B.k.st) && !!B.k.st.docs.A1 && !!B.k.st.learned['x:m'] && !B.f.pull(B.k.st), 'das andere Fenster übernimmt den Stand, sobald es nachsieht')
+    B.k.remove('B1'); forgetLearned(B.k.st.learned, 'm'); B.save(); A.save(); ok(ids() === 'A1,alt' && !Object.keys(now().learned).length, 'was ein Fenster entfernt, schreibt das andere nicht zurück')
+  }
+  ok(existsSync(file) && !readdirSync(dir).some(f => /\.(tmp|sperre)$/.test(f)), 'keine Zwischendateien')
   rmSync(dir, { recursive: true, force: true })
 }
 

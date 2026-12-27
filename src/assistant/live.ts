@@ -10,6 +10,7 @@ import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/
 import type { Board } from '../core/model'
 import { readBody, sameSecret } from '../net/incoming'
 import { Session, type SessionMemo } from '../mcp/session'
+import { appOutDirs } from '../mcp/files'
 import { appVersion } from '../mcp/resources'
 import { INSTRUCTIONS, registerTools } from '../mcp/tools'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
@@ -31,16 +32,17 @@ export interface LiveBridge {
   knowledge?(query: string): Promise<{ title: string; source: string; text: string }[]>
 }
 
-export interface LiveServer { url: string; token: string; port: number; close: () => Promise<void> }
+export interface LiveServer { url: string; token: string; /** Schlüssel für den automatischen Entwurf: Nur er darf in Ordner schreiben, die der Nutzer im Entwurfsfenster wählt (mcp/files.ts, appOutDirs) */ design: string; port: number; close: () => Promise<void> }
 
 export async function startLiveServer(bridge: LiveBridge, o: { memo?: SessionMemo | null } = {}): Promise<LiveServer> {
-  const token = randomBytes(24).toString('hex')
+  const token = randomBytes(24).toString('hex'), design = randomBytes(24).toString('hex')
   const session = new Session()
   session.importMemo(o.memo)
   const shared = together(session, bridge)
   let queue: Promise<unknown> = Promise.resolve()
-  const around = <T>(name: string, changes: boolean, run: () => T): Promise<T> => {
+  const aroundFor = (dirs: string[]) => <T>(name: string, changes: boolean, run: () => T): Promise<T> => {
     const job = queue.then(async () => {
+      session.files.out = dirs
       await shared.pull()
       const before = session.board, docs = session.docs
       // abwarten: Manche Werkzeuge lesen erst eine Datei (datasheet_import) – ihre Änderung gibt es erst danach
@@ -54,12 +56,13 @@ export async function startLiveServer(bridge: LiveBridge, o: { memo?: SessionMem
 
   const http: Server = createServer(async (req, res) => {
     try {
-      if (!sameSecret(req.headers.authorization ?? '', 'Bearer ' + token)) { res.writeHead(401, { 'Content-Type': 'text/plain' }).end('Nicht erlaubt'); return }
+      const key = req.headers.authorization ?? '', own = sameSecret(key, 'Bearer ' + design)
+      if (!own && !sameSecret(key, 'Bearer ' + token)) { res.writeHead(401, { 'Content-Type': 'text/plain' }).end('Nicht erlaubt'); return }
       if (req.method !== 'POST') { res.writeHead(405, { Allow: 'POST', 'Content-Type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: 'Method not allowed.' }, id: null })); return }
       const body = JSON.parse(await readBody(req, 64e6))
       // zustandslos: je Anfrage ein Server über derselben Sitzung
       const server = new McpServer({ name: 'boardlab', version: appVersion() }, { instructions: INSTRUCTIONS(true) })
-      registerTools(server, session, { live: true, around, ...(bridge.ask ? { ask: bridge.ask } : {}), ...(bridge.knowledge ? { knowledge: bridge.knowledge } : {}) })
+      registerTools(server, session, { live: true, around: aroundFor(own ? appOutDirs() : []), ...(bridge.ask ? { ask: bridge.ask } : {}), ...(bridge.knowledge ? { knowledge: bridge.knowledge } : {}) })
       const transport = new StreamableHTTPServerTransport({ sessionIdGenerator: undefined, enableJsonResponse: true })
       res.on('close', () => { void transport.close(); void server.close() })
       await server.connect(transport)
@@ -71,7 +74,7 @@ export async function startLiveServer(bridge: LiveBridge, o: { memo?: SessionMem
   })
   await new Promise<void>((resolve, reject) => { http.once('error', reject); http.listen(0, '127.0.0.1', () => resolve()) })
   const port = (http.address() as AddressInfo).port
-  return { url: `http://127.0.0.1:${port}/mcp`, token, port, close: () => new Promise<void>(r => { http.close(() => r()); http.closeAllConnections() }) }
+  return { url: `http://127.0.0.1:${port}/mcp`, token, design, port, close: () => new Promise<void>(r => { http.close(() => r()); http.closeAllConnections() }) }
 }
 
 /** Inhalt der MCP-Konfigurationsdatei für Claude Code. */

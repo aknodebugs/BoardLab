@@ -9,12 +9,14 @@ import { fmt } from './util'
 import { OnlineBrowser } from './onlinePanel'
 import { OwnBrowser } from './ownParts'
 import { PdfPreview, type PdfSource } from './pdfPreview'
-import { canChooseLibrary, chooseLibrary, libraryInfo, type LibraryInfo } from './platform'
+import { dropLibraryCache } from './partSource'
+import { canChooseLibrary, chooseLibrary, libraryInfo, onLibraryChange, type LibraryInfo } from './platform'
 import { P } from './palette'
 
 /** grund: mitgelieferte Grundbibliothek (nur die Teile der Bausteine) mit der Anzahl in der vollen Bibliothek */
 interface Index { fp: Searchable<FpEntry>; sym: Searchable<SymEntry>; fpLibs: string[]; symLibs: string[]; built: string; grund?: { symbols: number; footprints: number } }
 let cache: Promise<Index> | undefined
+onLibraryChange(() => { cache = undefined; dropLibraryCache() })
 const getJson = async <T,>(url: string): Promise<T> => { const r = await fetch(url); if (!r.ok) throw new Error(url); return r.json() as Promise<T> }
 const getText = async (rel: string) => { const r = await fetch('/lib/' + rel.split('/').map(encodeURIComponent).join('/')); if (!r.ok) throw new Error('Datei fehlt in der Bibliothek: ' + rel); return r.text() }
 export const loadIndex = () => cache ??= Promise.all([getJson<LibIndexFile<FpRow>>('/lib/index/footprints.json'), getJson<LibIndexFile<SymRow>>('/lib/index/symbols.json')]).then(([f, s]) => {
@@ -48,7 +50,7 @@ export function LibraryBrowser({ onClose, onPreview, onPlace, onPlaceSymbol, pic
   const input = useRef<HTMLInputElement>(null)
   const [where, setWhere] = useState<LibraryInfo | null>(null)
   const reload = () => { setErr(''); loadIndex().then(setIdx).catch(() => setErr('fehlt')); libraryInfo().then(setWhere) }
-  useEffect(() => { reload(); input.current?.focus() }, [])
+  useEffect(() => { reload(); input.current?.focus(); return onLibraryChange(() => { setIdx(null); setSel(null); reload() }) }, []) // eslint-disable-line react-hooks/exhaustive-deps
   const pickFolder = async () => {
     const r = await chooseLibrary()
     if (!r) return
@@ -109,7 +111,8 @@ export function LibraryBrowser({ onClose, onPreview, onPlace, onPlaceSymbol, pic
             {where && <> Gesucht in: <code>{where.dir}</code>.</>} Den Index baut <code>npx tsx tools/build-library.ts</code>.
             {canChooseLibrary && <p><button className="primary" onClick={pickFolder}>Bibliotheksordner wählen …</button></p>}</div>
         )}
-        {!err && idx?.grund && !entry && (
+        {!err && where?.waits && !entry && <div className="advice"><b>Der Bibliotheksordner antwortet gerade nicht</b><code>{where.waits}</code> liegt auf einem Laufwerk, das BoardLab nicht erreicht. Bis es wieder da ist, gilt die Bibliothek unten. BoardLab sieht alle 20 Sekunden nach und wechselt von selbst.</div>}
+        {!err && idx?.grund && !where?.waits && !entry && (
           <div className="advice"><b>Grundbibliothek (nur die Teile der Bausteine)</b>
             BoardLab bringt nur die {num(idx.sym.items.length)} Bauteile und {num(idx.fp.items.length)} Footprints mit, die die Bausteine, „Neue Platine entwerfen", Prüfpunkte und Passermarken brauchen – für alle über {num(Math.floor(idx.grund.symbols / 1000) * 1000)} KiCad-Bauteile ({num(idx.grund.footprints)} Footprints, mit 3D-Modellen) den Ordner der vollen Bibliothek wählen.
             {' '}Die volle Bibliothek liegt dem Installer wegen ihrer Größe (rund 3,4 GB) nicht bei; sie entsteht aus den frei erhältlichen KiCad-Bibliotheken (gitlab.com/kicad/libraries) und dem BoardLab-Suchindex, Anleitung in <code>LIESMICH.md</code> im Ordner der Grundbibliothek{where ? <> (<code>{where.dir}</code>)</> : ''}.

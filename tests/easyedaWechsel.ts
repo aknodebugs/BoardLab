@@ -2,8 +2,9 @@
 // nachgestellten EasyEDA-Server (gleiche Leitung und Antwortform wie easyeda-pro.exe --mcp stdio).  Start: npx tsx tests/easyedaWechsel.ts
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
+import { unzipSync } from 'fflate'
 import { join } from 'node:path'
-import { compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, movedParts, pointKey, polyFor, sameLayout, toEasy, type EasyPart, type Point } from '../src/core/easyeda/wechsel'
+import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, movedParts, otherChanges, pointKey, polyFor, sameBoard, sameLayout, toEasy, type EasyPart, type Point } from '../src/core/easyeda/wechsel'
 import { importBoard } from '../src/core/importBoard'
 import { moveFootprint, rotateFootprint } from '../src/core/edit/edit'
 import type { Board } from '../src/core/model'
@@ -63,6 +64,21 @@ async function main() {
     ok(sameLayout(board, { ...board, tracks: [{ ...tr, b: mid }] }).some(x => /fehlen in EasyEDA/.test(x)) && sameLayout(board, { ...board, tracks: [{ ...tr, w: tr.w / 2 }] }).length > 0, 'fehlendes Stück und schmalere Bahn fallen auf')
     ok(keepOwn({ ...board, netVolts: { A: { min: 5, nom: 5, max: 5, source: 'nutzer' } } }, board).netVolts?.A.nom === 5, 'eigene Angaben überstehen das Neuladen')
 
+    console.log('Was beim Abgleich verloren ginge')
+    {
+      const shift = (l: { x: number; y: number }[]) => l.map(p => ({ x: p.x + 1, y: p.y })), T = { layer: 'F.SilkS', text: 'RX', at: { x: 1, y: 1 }, rot: 0, size: 1, thickness: 0.15, mirror: false }, area = { layer: 'B.Cu', net: 1, outline: board.outline[0], clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.3, spokeWidth: 0.3, removeIslands: true, priority: 0 } as unknown as NonNullable<Board['pours']>[number]
+      const twin = importBoard('PCB1.epcb2', new TextEncoder().encode(text)) as Board, r1 = board.footprints[R(board, 'R1')]
+      ok(!allChanges(board, twin).length && !allChanges(board, board).length, 'zweimal gelesen ist dasselbe')
+      for (const [name, b, re] of [
+        ['neues Bauteil', { ...board, footprints: [...board.footprints, { ...r1, ref: 'R9' }] }, /R9 fehlt in EasyEDA/], ['gelöschtes Bauteil', { ...board, footprints: board.footprints.slice(1) }, /nur in EasyEDA/], ['neue Fläche', { ...board, pours: [area] }, /Fläche A auf B\.Cu fehlt in EasyEDA/],
+        ['Umriss', { ...board, outline: board.outline.map(shift) }, /Umriss/], ['Ausschnitt', { ...board, outline: [...board.outline, shift(board.outline[0])] }, /Ausschnitt: 1 fehlt/], ['Text', { ...board, texts: [...board.texts, T] }, /„RX" fehlt/], ['Netz am Pad', { ...board, footprints: board.footprints.map(f => f === r1 ? { ...f, pads: f.pads.map((p, i) => i ? p : { ...p, net: 0 }) } : f) }, /Netz am Pad anders: R1\.1/],
+        ['Loch', { ...board, footprints: [...board.footprints, { ...r1, ref: '', lib: 'Loch' }] }, /Loch/], ['Lagenzahl', { ...board, copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'] }, /4 Kupferlagen/], ['Sperrbereich', { ...board, pourCutouts: [{ layer: 'F.Cu', poly: board.outline[0] }] }, /Sperrbereich/]
+      ] as [string, Board, RegExp][]) ok(re.test(otherChanges(b, board).join('; ')), `${name} fällt auf`)
+      const via = { at: { x: 5, y: 5 }, d: 0.6, drill: 0.3, net: 1 }; ok(sameLayout({ ...board, vias: [{ ...via, span: ['F.Cu', 'In1.Cu'] }] }, { ...board, vias: [via] }).length === 1, 'Via mit anderen Lagen fällt auf')
+      ok(!otherChanges({ ...board, pours: [area] }, board, () => true).length, 'Flächen, die gleich übertragen werden, zählen nicht')
+      ok(sameBoard(board, twin) && !sameBoard(board, { ...board, footprints: board.footprints.map((f, i) => ({ ...f, ref: 'X' + i })) }), 'zweite Platine im selben Projekt wird erkannt')
+    }
+
     console.log('Runden')
     const P = (text: string, level: Point['level'] = 'error'): Point => ({ from: 'x', level, text })
     ok(pointKey(P('Bahn A ↔ R1 Pad 2: 0,072 mm, verlangt 0,102 mm')) === pointKey(P('Bahn A ↔ R1 Pad 2: 0,09 mm, verlangt 0,102 mm')) && pointKey(P('R1 offen')) !== pointKey(P('R2 offen')) && pointKey(P('3V3 offen')) !== pointKey(P('5V offen')), 'anderer Messwert ist derselbe Befund, anderes Teil oder Netz nicht')
@@ -108,6 +124,11 @@ async function main() {
       writeFileSync(join(dir2, 'C11.json'), JSON.stringify({ componentCode: 'C11', componentModelEn: 'X', stockCount: 42, componentLibraryType: 'base', componentPrices: [{ startNumber: 1, productPrice: 0.5 }] }))
       const got = await askStock(['C11', 'C11']); ok(got.C11?.stock === 42 && Object.keys(got).length === 1, 'Bestand aus der Antwort, jede Nummer einmal')
       ok(stockText(got.C11) === '42 Stück, basic, ab 0.5 $' && stockText(null) === 'bei JLCPCB nicht geführt' && stockText(undefined) === 'keine Antwort', 'nicht geführt und keine Antwort sind zweierlei')
+      // dieselbe Nummer in zwei Zeilen der Stückliste: 42 am Lager reichen für je 25, zusammen nicht
+      const { Session } = await import('../src/mcp/session'), s = new Session(), two: Board = { ...board, footprints: board.footprints.map((f, i) => ({ ...f, value: i ? '100nF' : '100n', props: { ...f.props, LCSC: 'C11' } })) }
+      s.newProject({ name: 'Lager' }); s.board = two; const st = await s.askStock(25)
+      ok(st.available === false && /42 von 50/.test(JSON.stringify(st.short)) && st.short!.length === 1, 'dieselbe Nummer in zwei Zeilen: Die Mengen zählen zusammen')
+      const has = () => !!(s as unknown as { catalog?: object }).catalog, was = has(); s.newProject({ name: 'Anderes' }); ok(was && !has(), 'neues Projekt: Der Bestand des vorigen gilt dort nicht')
     }
 
     console.log('Werkzeuge')
@@ -126,7 +147,7 @@ rl.on('close', () => process.exit(0))`)
     const tools = new Map<string, (a: never) => unknown>(), s = new Session(), reg = (set: Map<string, unknown>) => ((n: string, _d: string, _s: object, run: unknown) => { set.set(n, run) }) as never
     registerEasyTools(reg(tools), s)
     const run = async (n: string, a: object = {}) => { try { return { r: await tools.get(n)!(a as never) as never as Record<string, never>, e: '' } } catch (x) { return { r: {} as Record<string, never>, e: (x as Error).message } } }
-    const LISTK = 'return { boards: boards.map', CHECKK = 'const r = { erc: null', PUSHK = 'beginCommandGroup', STATEK = 'if (A.save &&', SCHK = "out.erc = await erc()", calls = () => readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l) as { k?: string; args: { parts: unknown[]; lines: unknown[]; nets: unknown }; open?: object })
+    const LISTK = 'return { boards: boards.map', CHECKK = 'const r = { erc: null', PUSHK = 'const place = await put(A.parts', STATEK = 'if (A.save &&', SCHK = 'const out = { removed: []', calls = () => readFileSync(log, 'utf8').trim().split('\n').map(l => JSON.parse(l) as { k?: string; args: { parts: unknown[]; lines: unknown[]; nets: unknown }; open?: object })
     const st = { parts: [{ ref: 'R1', x: 500, y: -500, rot: 0, layer: 1 }, { ref: 'R2', x: 1000, y: -500, rot: 0, layer: 1 }], tracks: 1, vias: 0, pours: [], inner: [] }
     const set = (o: object = {}) => writeFileSync(answers, JSON.stringify({ sessions: [], code: { [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] }, [CHECKK]: { erc: [], drc: [], drcTotal: 0, notes: [] }, [STATEK]: st, [SCHK]: { removed: [], placed: [], connected: 2, unchanged: 0, renamed: [], problems: [], parts: [], erc: [] }, [PUSHK]: { place: { moved: 1, missing: [], locked: [] }, removed: 1, created: 1, tracks: 1, vias: 0 } }, ...o }))
     set(); writeFileSync(log, '')
@@ -149,6 +170,13 @@ rl.on('close', () => process.exit(0))`)
     const p = await run('easyeda_push'), sent = calls().find(c => c.k === PUSHK)
     ok(p.r.transferred === true && !!p.r.verified && sent!.args.parts.length === 1 && sent!.args.lines.length === 1, 'übertragen, zurückgelesen, gleich' + (p.e || (p.r.differs ? JSON.stringify(p.r.differs) : '')))
     set({ write: {} }); const b3 = s.board!; s.board = moveFootprint(b3, R(b3, 'R1'), { x: 5.08, y: 0 }); ok(Array.isArray((await run('easyeda_push')).r.differs), 'kommt in EasyEDA nicht an, was übertragen wurde, steht das da')
+    {
+      // Umriss, Flächen und Teile gehen nicht mit: vorher sagen, nicht still verwerfen
+      const now = s.board!, mine: Board = { ...now, outline: now.outline.map(l => l.map(q => ({ x: q.x * 1.1, y: q.y }))) }, before2 = calls().filter(c => c.k === PUSHK).length; s.board = mine
+      ok(/Umriss/.test((await run('easyeda_check')).e) && s.board === mine, 'Prüfen überschreibt auch einen eigenen Umriss nicht')
+      const no = await run('easyeda_push'); ok(/Nichts übertragen.*Umriss.*discard/.test(no.e) && s.board === mine && calls().filter(c => c.k === PUSHK).length === before2, 'Übertragen nennt vorher, was EasyEDA nicht bekommt')
+      s.board = moveFootprint(mine, R(mine, 'R1'), { x: 2.54, y: 0 }); const yes = await run('easyeda_push', { discard: true }); ok(yes.r.transferred === true && /Umriss/.test(JSON.stringify(yes.r.discarded)), 'mit discard wird übertragen und das Verworfene genannt'); s.board = now
+    }
     const k2 = await run('easyeda_check', { discard: true }); ok(k2.r.round === 2 && 'fixed' in k2.r && 'still_open' in k2.r, 'zweite Runde nennt behoben, neu und offen')
     set({ code: { [CHECKK]: { erc: null, drc: null, notes: ['x'] } } }); const k3 = await run('easyeda_check'); ok(k3.r.final === false && (k3.r.not_checked as unknown as string[]).length === 3, 'nicht Geprüftes steht da und zählt nicht als fertig')
     ok(/Vieleck|points|Fläche/.test((await run('easyeda_board', { outline: {} })).e) && /mindestens eine Angabe/.test((await run('easyeda_board')).e), 'Platine: fehlende Angaben werden genannt')
@@ -156,9 +184,23 @@ rl.on('close', () => process.exit(0))`)
       // Texte: Auch nach einem Neustart weiß der Server, welche von ihm sind; sonst blieben die alten neben den neuen stehen
       const BOARDK = 'startAutoRouting', T = (x: number) => ({ texts: [{ text: 'RX', x, y: 2 }] }); set({ code: { [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] }, [BOARDK]: st, [STATEK]: st } })
       ok(!(await run('easyeda_board', T(1))).e, 'Text gesetzt')
+      {
+        // Lagenzahl ändern: Die Sicherung gehört davor. Der nachgestellte Editor schreibt beim Ändern sofort in die Datei
+        const LAYERSK = 'setTheNumberOfCopperLayers', zips = () => readdirSync(save).flatMap(d => existsSync(join(save, d, 'sicherung')) ? readdirSync(join(save, d, 'sicherung')).map(f => join(save, d, 'sicherung', f)) : []), was = readFileSync(pcb, 'utf8'), had = new Set(zips()), other = was + '\n' + row('NET', '["NET","C"]', {}), third = was + '\n' + row('NET', '["NET","D"]', {})
+        writeFileSync(pcb, other); const code = { [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] }, [BOARDK]: st, [LAYERSK]: true, [STATEK]: st }; set({ code, write: { [LAYERSK]: { [pcb]: third } } })
+        const l = await run('easyeda_board', { layers: 4 }), fresh = zips().filter(f => !had.has(f)), inside = fresh.length === 1 ? new TextDecoder().decode(Object.entries(unzipSync(new Uint8Array(readFileSync(fresh[0])))).find(([n]) => n.endsWith('.epcb2'))![1]) : ''
+        ok(!l.e && inside === other && l.r.backup === fresh[0], 'Lagenzahl: Die Sicherung zeigt den Stand vor der Änderung' + l.e); writeFileSync(pcb, was); set({ code: { [LISTK]: code[LISTK], [BOARDK]: st, [STATEK]: st } })
+      }
       const again = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(again), new Session()); await again.get('easyeda_project')!({ action: 'open', path } as never); await again.get('easyeda_board')!(T(5) as never)
       const last = calls().filter(c => c.k === BOARDK).pop() as never as { args: { oldTexts: unknown[][]; texts: unknown[][] } }
       ok(last.args.oldTexts.length === 1 && near(last.args.oldTexts[0][2] as number, 39.37, 0.01) && near(last.args.texts[0][1] as number, 196.85, 0.01), 'nach einem Neustart ersetzt der neue Text den alten')
+      {
+        // Zwei Platinen im selben Projekt: Runden und gesetzte Texte gehören zu ihrer Platine
+        const two = { [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }, { name: 'Board2', schematic: true, pcb: true }] }, [BOARDK]: st, [STATEK]: st }; set({ code: two }); const texts = () => (calls().filter(c => c.k === BOARDK).pop() as never as { args: { oldTexts: unknown[] } }).args.oldTexts.length
+        await run('easyeda_project', { action: 'open', path, board: 'Board2' }); await run('easyeda_board', T(7)); const second = texts()
+        await run('easyeda_project', { action: 'open', path, board: 'Board1' }); await run('easyeda_board', T(9)); const first = texts(); await run('easyeda_project', { action: 'open', path, board: 'Board2' }); await run('easyeda_board', T(8)); ok(second === 0 && first === 1 && texts() === 1, 'zwei Platinen in einem Projekt teilen sich nichts')
+        set({ code: { ...two, [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] } } }); await run('easyeda_project', { action: 'open', path, board: 'Board1' })
+      }
       await run('easyeda_board', { keepouts: [{ x: 1, y: 1, width: 5, height: 5, layer: 'F.Cu' }, { x: 9, y: 1, width: 5, height: 5 }], holes: [{ x: 3, y: 3, diameter: 2.7 }] })
       const k = (calls().filter(c => c.k === BOARDK).pop() as never as { args: { keepouts: { layer: number; rules: number[] }[]; holes: number[][] } }).args
       ok(k.keepouts[0].layer === 1 && !k.keepouts[0].rules.includes(8) && k.keepouts[1].layer === 12 && k.keepouts[1].rules.includes(8) && near(k.holes[0][2], 106.299, 0.01), 'Sperrfläche für eine Lage oder alle, Loch in mil')

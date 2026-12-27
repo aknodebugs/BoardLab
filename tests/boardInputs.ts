@@ -1,8 +1,9 @@
 // Gemerkte Eingaben (Leistungen, Ströme …) gehören zum Inhalt der Platine, nicht zu ihrem Dateinamen
-import { boardId, cleanInputs, readInputs, withInputs, writeInputs } from '../src/renderer/src/boardInputs'
+import { InputTrail, boardId, cleanInputs, readInputs, withInputs, writeInputs } from '../src/renderer/src/boardInputs'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
+import { emptyConfig } from '../src/core/circuit/build'
 
 let failed = 0
 const ok = (c: unknown, t: string) => { if (c) console.log('  ok', t); else { failed++; console.log('  FEHLER', t) } }
@@ -37,4 +38,23 @@ const none = store(); writeInputs(a, { power: '{}', current: '{}' }, 1, none); o
 const many = store(); for (let i = 0; i < 100; i++) writeInputs({ ...a, nets: [...a.nets, 'N' + i] }, { power: '{"U1":1}' }, i + 1, many)
 ok(many.length === 80 && !!readInputs({ ...a, nets: [...a.nets, 'N99'] }, many).v.power, `Speicher begrenzt (${many.length} Platinen), die neuesten bleiben`)
 ok(!cleanInputs({ t: 'x', v: {} }) && !cleanInputs(null) && Object.keys(cleanInputs({ t: 1, v: { power: '{}', böse: 'x', sim: 5 } })!.v).join() === 'power', 'kaputte oder fremde Einträge aus einer Datei fallen weg')
+{
+  // Beim Bearbeiten ergibt jede Bauteil- oder Netzänderung eine neue Kennung: Diese Zwischenstände dürfen andere Platinen nicht verdrängen
+  const s = store(), A = { ...a, name: 'A' }, step = (i: number) => ({ ...a, name: 'B', nets: [...a.nets, ...Array.from({ length: i }, (_, k) => 'B' + k)] }), tr = new InputTrail(s)
+  const fw = '{"src":"void setup() {}","on":false}'
+  writeInputs(A, { power: '{"U1":2}', fw }, 1, s)
+  let B = step(1); tr.open(B); tr.write(B, { power: '{"U1":1}' }, 10)
+  for (let i = 2; i <= 150; i++) { B = step(i); tr.write(B, { power: '{"U1":1}', fw }, 10 + i) }
+  ok(readInputs(A, s).v.fw === fw && readInputs(A, s).v.power === '{"U1":2}', '150 Änderungen an einer Platine: Sketch und Leistungen der anderen bleiben')
+  ok(readInputs(B, s).v.fw === fw && readInputs(step(1), s).v.power === '{"U1":1}' && s.length <= 8, `der jüngste und der geöffnete Stand bleiben (${s.length} Einträge)`)
+  tr.saved(B); for (let i = 151; i <= 170; i++) tr.write(step(i), { power: '{}' }, 10 + i)
+  ok(readInputs(B, s).v.fw === fw, 'danach ohne Speichern geschlossen: Der gespeicherte Stand hat seinen Sketch noch')
+  const file = loadProject(saveProject(withInputs(B, s))), changed = { ...file, nets: [...file.nets, 'VON_AUSSEN'] }
+  ok(readInputs(changed, s).v.fw === fw && !readInputs(changed, store()).v.fw, 'Projektdatei von außen geändert: Der Sketch dieses Rechners gehört weiter dazu')
+  const again = new InputTrail(s); again.open(loadProject(saveProject(withInputs(B, s)))); for (let i = 200; i < 230; i++) again.write(step(i), { power: '{"U1":1}' }, i)
+  ok(s.length <= 9, `auch nach dem nächsten Öffnen sammelt sich nichts an (${s.length} Einträge)`)
+  for (let i = 0; i < 100; i++) writeInputs({ ...a, name: 'C', nets: [...a.nets, 'C' + i] }, { power: '{"U1":1}' }, 1000 + i, s)
+  ok(readInputs(A, s).v.fw === fw && !readInputs(step(1), s).v.power, 'ein eigener Sketch bleibt auch nach 100 weiteren Platinen, gemerkte Zahlen der ältesten nicht')
+  const e = store(); writeInputs(a, { power: '{}', sim: JSON.stringify(emptyConfig()) }, 1, e); ok(e.length === 0, 'die Vorgabe der Simulation ist keine Eingabe')
+}
 console.log(failed ? `${failed} FEHLER` : 'Alle Prüfungen bestanden'); process.exit(failed ? 1 : 0)

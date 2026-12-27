@@ -174,6 +174,8 @@ export class Knowledge {
   constructor(st?: KnowledgeState) { this.st = st && st.schema === 1 ? st : emptyState() }
 
   private dirty() { this.ix = null }
+  /** st wurde von außen ergänzt (ein anderes Fenster hat gespeichert) */
+  refresh() { this.dirty() }
   private index() { return this.ix ??= bm25Index(this.st.chunks.map(c => `${c.title}\n${c.title}\n${c.text}\n${(c.anchors ?? []).map(a => a.q).join('\n')}`)) }
 
   /** Was sich gegenüber dem Gespeicherten geändert hat (neue Programmversion → neues Grundwissen). */
