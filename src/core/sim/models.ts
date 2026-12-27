@@ -350,7 +350,7 @@ const REGS: RegRow[] = [
   { re: /HT75\d\d/, name: 'HT75xx', kind: 'ldo', drop0: 0, rdrop: 1, iq: 2.5e-6, rout: 0.1, trust: 'richtwert', src: RW },
   { re: /(?<![A-Z0-9])LF(33|50|80)(?=[AC])/, name: 'LFxx', kind: 'ldo', drop0: 0, rdrop: 0.9, iq: 0.5e-3, rout: 0.02, trust: 'richtwert', src: RW },
   { re: /AP2114|AP7361/, name: 'LDO 1 A', kind: 'ldo', drop0: 0, rdrop: 0.4, iq: 60e-6, tss: 100e-6, ven: 1, rout: 0.02, trust: 'richtwert', src: RW },
-  { re: /LP5907|SGM2036|RT9193|XC6220|AP2127|AP7333|TPS7(?:3[0-9]|17|[89]\d)\d|TPS7A05/, name: 'LDO bis 0,5 A', kind: 'ldo', drop0: 0, rdrop: 0.7, iq: 50e-6, tss: 100e-6, ven: 1, rout: 0.02, trust: 'richtwert', src: RW },
+  { re: /LP5907|SGM2036|RT9193|XC6220|AP2127|AP7333|TPS7(?:3[0-9]|17|[89]\d)\d|TPS7A(0[2-8]|2\d)|RT90(78|80)|LP591\d|SGM20(19|2\d)|XC62(10|28)|AP220[45]|AP7343|TLV75[579]|NCP(163|718)|MIC5365/, name: 'LDO bis 0,6 A', kind: 'ldo', drop0: 0, rdrop: 0.7, iq: 50e-6, tss: 100e-6, ven: 1, rout: 0.02, trust: 'richtwert', src: RW },
   { re: /ME6211|RT9013|TLV70|LP2985|MIC5219|MIC5205|AP2210|MCP170/, name: 'LDO', kind: 'ldo', drop0: 0, iq: 50e-6, tss: 100e-6, ven: 1, rout: 0.02, trust: 'richtwert', src: RW },
   { re: /TLV62569(?!\d)/, name: 'TLV62569', kind: 'buck', vref: [0.588, 0.6, 0.612], ilim: [undefined, 3, undefined], iq: 35e-6, tss: 700e-6, uvlo: 2.4, uvhyst: 0.1, ven: 0.95, fsw: 1.5e6, trust: 'richtwert', src: 'wie TLV62568, für 2 A Ausgangsstrom' },
   { re: /TLV62568(?!\d)/, name: 'TLV62568', kind: 'buck', vref: [0.588, 0.6, 0.612], ilim: [undefined, 1.5, undefined], iq: 35e-6, tss: 700e-6, uvlo: 2.4, uvhyst: 0.1, ven: 0.95, fsw: 1.5e6, trust: 'datenblatt', src: `TI TLV62568 (SLVSD89B, 11/2017), Tabelle 6.5 ${GEL}` },

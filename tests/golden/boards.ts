@@ -171,7 +171,7 @@ export const BAUER: Record<string, { was: string; bau: () => Bau; hinweise: Reco
   buck: { was: 'Schaltregler', bau: buck, hinweise: { ...K_DC, 'entwurf:warn:mlcc-dc-bias': 1, 'emv:info:hotloop': 1 } },
   netz: { was: 'Netzspannung mit Relais', bau: netz, hinweise: {} },
   usbc: { was: 'USB-C-Gerät', bau: usbc, hinweise: { 'bestellung:info:gemischt': 1 } },
-  funk: { was: 'Funkmodul', bau: funk, hinweise: {} },
+  funk: { was: 'Funkmodul', bau: funk, hinweise: { 'entwurf:info:mcu-access': 1 } },
   motor: { was: 'Motortreiber', bau: motor, hinweise: { 'entwurf:warn:reverse-polarity': 1, 'entwurf:warn:cable-tvs': 1, 'strom:info:tight': 3 } },
   nutzen: { was: 'Nutzen', bau: nutzen, hinweise: {} },
   unten: { was: 'Bauteile unten', bau: unten, hinweise: { 'bestellung:warn:both-sides': 1 } },
