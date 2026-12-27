@@ -1257,12 +1257,12 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**Versorgung**: breite, kurze Wege für den Strom und genug Verbindungen zur Masse.',
         '**Stützkondensatoren**: Sie sitzen dicht am Pin, den sie versorgen.',
-        '**Differenzpaare**: USB und CAN laufen als Paar nebeneinander.',
+        '**Differenzpaare**: USB und CAN laufen als Paar nebeneinander, ohne Umweg.',
         '**Rückstrom und Schleifen**: Unter den Signalen liegt Masse, die Stromkreise der Regler sind klein.',
         '**Leitungsführung**: wenig Umwege, keine Bahn zwischen den Pads kleiner Bauteile.',
         '**Anordnung**: Zusammengehöriges steht beisammen, Stecker an der Kante.'
       ] },
-      { p: 'Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note. Die Maus auf einem Teil zeigt, was gemessen wurde.' },
+      { p: 'Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note, ebenso Bahnen in einer inneren Masseebene und schnelle Signale über einem Spalt der Fläche darunter. Die Maus auf einem Teil zeigt, was gemessen wurde.' },
       { p: 'Die Note ist an von Menschen gezeichneten Platinen eingestellt, deren Mitte bei etwa 65 bis 70 Punkten liegt. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft" da.' }
     ],
     see: ['verdict', 'critique', 'layout-length', 'hot-loop']
@@ -1822,7 +1822,7 @@ export const TOPICS: HelpTopic[] = [
       ] },
       { list: [
         '**Rückweg der Bahnen**: Jede Signalbahn braucht eine Masse- oder große Versorgungsfläche höchstens 1 mm darunter oder darüber, oder Masse höchstens 1 mm daneben. Ringe mit Nummer sind Lücken.',
-        '**Schlitze**: Trennt eine Leiterbahn die Massefläche unter einem Signal und muss der Rückstrom mehr als 10 mm außen herum, wird die Stelle gemeldet. Rauten mit Nummer sind Schlitze.',
+        '**Schlitze**: Trennt eine Leiterbahn oder ein Spalt die Fläche unter einem Signal und muss der Rückstrom mehr als 10 mm außen herum, wird die Stelle gemeldet, bei Takten, Bussen und schnellen Paaren als Warnung. Eine zweite Masselage dahinter hilft nur mit Masse-Vias auf beiden Seiten. Rauten mit Nummer sind Schlitze.',
         '**Abblockkondensatoren**: Gemessen wird der Weg im Kupfer vom ungünstigsten Versorgungspin zum nächsten geeigneten Kondensator und über Masse zurück. Grenze 6 mm, nach dem Datenblatt eines Controllers; für andere Bausteine ist das ein Richtwert.',
         '**Schaltschleifen der Regler**: siehe „Schaltregler: heiße Schleife".',
         '**Netze, größte Schleife zuerst**: Große Schleifen strahlen ab und fangen Störungen ein.',
