@@ -93,6 +93,8 @@ export function routeMetrics(board: Board): RouteMetrics {
   // ---------- je Verbindung ----------
   const con: { net: number; a: NetPad; b: NetPad; d: number; len: number; vias: number; bends: number; back: number }[] = [], railList: RailInfo[] = [], loopSpots: Spot[] = []
   let conns = 0, sigVias = 0
+  /** Netze, deren Verbindungen in conns stecken: Masse und Flächennetze sind nicht dabei */
+  const counted = new Set<number>()
   for (const [n, ps] of pads) {
     const S = segs.get(n)
     if (plane.has(n) || ground.has(n) && board.zones.some(z => z.net === n && z.filled) || ps.length < 2 || !S) continue
@@ -129,7 +131,7 @@ export function routeMetrics(board: Board): RouteMetrics {
       done[m] = true; pairs.push([par[m], m, dist[m]])
       for (let i = 0; i < ps.length; i++) if (!done[i]) { const d = octile(ps[i].p.at, ps[m].p.at); if (d < dist[i]) { dist[i] = d; par[i] = m } }
     }
-    conns += pairs.length
+    conns += pairs.length; counted.add(n)
     const ways = new Map<number, ReturnType<typeof shortest>>()
     for (const [i, j, d] of pairs) {
       if (d < 3) continue   // kürzere Verbindungen sagen über Umweg und Knicke nichts
@@ -212,7 +214,8 @@ export function routeMetrics(board: Board): RouteMetrics {
   }
 
   // ---------- unsaubere Stellen ----------
-  const rough = untidy(board).map((x): Spot => ({ at: x.at, refs: x.refs.filter(Boolean), net: name(x.net), layer: x.layer, value: 1, text: x.text }))
+  // Gezeigt werden alle; je Verbindung zählen nur die Netze, deren Verbindungen auch im Nenner stehen
+  const messy = untidy(board), roughN = messy.filter(x => counted.has(x.net)).length, rough = messy.map((x): Spot => ({ at: x.at, refs: x.refs.filter(Boolean), net: name(x.net), layer: x.layer, value: 1, text: x.text }))
 
   // ---------- lose Enden ----------
   const loose = looseEnds(board, segs, pads, viasOf)
@@ -246,7 +249,7 @@ export function routeMetrics(board: Board): RouteMetrics {
     longDiag: metric('Schräge Stücke über 10 mm', '%', pct(longDiag, L), { max: 5 }, sig.length, byValue(diagSpots)),
     padDiag: metric('Pad schräg verlassen', '%', pct(exDiag, exits), { max: 20 }, exits, diagExit),
     padSide: metric('Pad an der langen Seite verlassen', '%', pct(exSide, exits), { max: 15 }, exits, sideExit),
-    untidy: metric('Unsaubere Stellen je 100 Verbindungen', '', 100 * rough.length / (conns || 1), { max: 5 }, sig.length ? conns : 0, rough),
+    untidy: metric('Unsaubere Stellen je 100 Verbindungen', '', 100 * roughN / (conns || 1), { max: 5 }, sig.length ? conns : 0, rough),
     between: metric('Bahnen zwischen Pads kleiner Teile je 100 Verbindungen', '', 100 * between.length / (conns || 1), { max: 1 }, conns, between),
     under: metric('Bahn unter Bausteinen und Modulen', '%', pct(under, L), { max: 3 }, fields.length && sig.length, byValue([...underAt.values()].map(u => ({ at: u.at, refs: [u.ref], net: u.net, layer: u.layer, value: r2(u.l, 1), text: `${u.net} läuft ${de(u.l, 0)} mm unter ${u.ref}` })))),
     underPower: metric('Fremde Bahnen unter Reglern und Schaltern', 'mm', underPower, { max: 0.5 }, sig.length, byValue(powerAt)),
