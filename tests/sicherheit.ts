@@ -73,9 +73,11 @@ console.log('5. Einzeln freigeben und zurücknehmen')
   ok(boardRelease(s.board!).decide.length === start.length - 1 && verdictView({ board: s.board!, order: { qty: 5 } }).taken.length === 1, 'nur der eine Punkt ist hingenommen')
   const r = s.acceptWarning({ action: 'remove', keys: [na[0].key] }) as unknown as { removed: number }
   ok(r.removed === 1 && boardRelease(s.board!).decide.length === start.length && !s.board!.settled && !s.board!.design!.assumptions.some(x => x.includes(WHY)), 'zurückgenommen: wieder offen, Zeile bei den Annahmen weg')
-  s.acceptWarning({ action: 'accept', keys: ['risk'], reason: WHY }); s.acceptWarning({ action: 'remove', keys: ['risk'] }); ok(boardRelease(s.board!).decide.length === start.length, 'alle einer Art freigeben und zurücknehmen')
+  // Not-Aus ist Schutz: Die Sammelfreigabe „alle Risiken" nimmt ihn nicht mit, jeder Punkt braucht eine eigene Begründung
+  let n = ''; try { s.acceptWarning({ action: 'accept', keys: ['risk'], reason: WHY }) } catch (x) { n = String(x) } ok(!!n && boardRelease(s.board!).decide.filter(p => /^Not-Aus/.test(p.key)).length === na.length, 'Not-Aus geht nicht in der Sammelfreigabe durch')
   let e = ''; try { s.acceptWarning({ action: 'remove', keys: ['risk'] }) } catch (x) { e = String(x) } ok(/Keine solche Freigabe/.test(e), 'nichts zurückzunehmen: Meldung')
   const h = new Session(); h.buildDesign({ text: 'Heizbett 24V 15A schalten mit MOSFET und ESP32', approval: 'decide', answers: { loadCurrent: 'bis 6,5 A' }, route: false } as never)
+  const h0 = boardRelease(h.board!).decide.length; h.acceptWarning({ action: 'accept', keys: ['wish'], reason: WHY }); const h1 = boardRelease(h.board!).decide.length; h.acceptWarning({ action: 'remove', keys: ['wish'] }); ok(h1 < h0 && boardRelease(h.board!).decide.length === h0, 'alle einer Art freigeben und zurücknehmen')
   const a = acceptPoints(h.board!, boardRelease(h.board!).decide.filter(p => p.way === 'wish'), WHY).board, z = revokePoints(a, [a.settled!.find(x => !x.of)!.key]).board; ok(!z.settled && boardRelease(z).points.length === boardRelease(h.board!).points.length, 'mitentschiedene gleiche Punkte gehen mit zurück')
 }
 
