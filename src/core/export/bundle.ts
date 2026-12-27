@@ -21,6 +21,8 @@ export interface BundleExtra { path: string; data: Uint8Array }
 export interface Bundle { name: string; zip: Uint8Array; state: ReleaseState; diff: string[]; files: string[]; notes: string[] }
 
 export const releaseName = (board: Board, rev: string) => `${fabBaseName(board.name)}${rev ? '_Rev' + fabBaseName(rev) : ''}`
+/** Revision, die ein Export ohne weitere Eingabe trägt */
+export const revOf = (b: Board) => (b.titleBlock?.rev ?? b.release?.rev ?? b.textVars?.REVISION ?? b.textVars?.REV ?? 'A').trim()
 /** Nächste Revision: A → B, Z → AA, 1.2 → 1.3; unbekannte Schreibweise bekommt „-2" */
 export function nextRev(rev: string): string {
   const m = /^(.*?)(\d+)$/.exec(rev); if (m) return m[1] + String(+m[2] + 1).padStart(m[2].length, '0')

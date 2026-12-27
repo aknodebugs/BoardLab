@@ -4,6 +4,8 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Board } from '@core/model'
 import { applyOverrides, compareFabs, fabCompareMarkdown, FAB_COMPARE_NOTE, FAB_MODELS, fmtRange, type FabCompareState, type FabRow } from '@core/export/fabCompare'
 import { saveFile } from './platform'
+import { errText } from './asyncGuard'
+import { releaseName, revOf } from '@core/export/bundle'
 
 export const num = (v: string) => { const t = v.trim().replace(',', '.'); return /^(\d+\.?\d*|\.\d+)$/.test(t) ? parseFloat(t) : undefined }
 const show = (v: number) => String(+v.toFixed(4)).replace('.', ',')
@@ -18,7 +20,7 @@ function Cell({ value, label, off, onCommit }: { value: number; label: string; o
 export function FabComparePanel({ board, extended, onChange }: { board: Board; /** verschiedene Extended-Teile (JLCPCB-Rüstgebühr) */ extended: number; onChange?(b: Board): void }) {
   const state: FabCompareState = board.fabCompare ?? {}
   const c = useMemo(() => compareFabs(board, state, extended), [board, state, extended]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [edit, setEdit] = useState(FAB_MODELS[0].id)
+  const [edit, setEdit] = useState(FAB_MODELS[0].id), [saved, setSaved] = useState('')
   const set = (patch: Partial<FabCompareState>) => onChange?.({ ...board, fabCompare: { ...state, ...patch } })
   const model = applyOverrides(FAB_MODELS.find(m => m.id === edit)!, state.overrides)
   const setRow = (key: string, which: 'min' | 'max', v: string) => {
@@ -64,7 +66,8 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
             </tr>))}</tbody>
         </table></div>
         <p className="hint">US-Dollar, ohne Bauteile. Spanne = von günstigster bis teuerster Annahme der geschätzten Zeilen. {c.options.assembly && c.stats.smdParts === 0 ? 'Keine SMD-Bauteile – keine Bestückung.' : `Bestückung: ${c.stats.smdParts} SMD-Bauteile, ${c.stats.joints} Lötstellen${extended ? `, ${extended} Extended-Teile (nur JLCPCB)` : ''}.`}</p>
-        <div className="row"><button onClick={() => void saveFile(`${board.name}_Fertigervergleich.md`, fabCompareMarkdown(c))}>Als Markdown speichern</button></div>
+        <div className="row"><button onClick={() => { setSaved(''); void saveFile(`${releaseName(board, revOf(board))}_Fertigervergleich.md`, fabCompareMarkdown(c)).then(n => n && setSaved(`Gespeichert: ${n}`), e => setSaved('Speichern fehlgeschlagen: ' + errText(e))) }}>Als Markdown speichern</button></div>
+        {saved && <p className="hint" role="status">{saved}</p>}
       </details>
       <details className="fold" open={bad > 0}>
         <summary>Fertigungsgrenzen gegen diese Platine {bad ? <span className="chip warn">{bad} Fertiger mit Einschränkung</span> : c.columns.some(k => k.unchecked.length) ? <span className="chip neutral">nichts verletzt, nicht alles geprüft</span> : <span className="chip ok">alle passen</span>}</summary>
@@ -90,7 +93,7 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
           <thead><tr><th>Parameter</th><th>von</th><th>bis</th><th>Einheit</th><th>Herkunft</th></tr></thead>
           <tbody>{model.rows.map(r => (
             <tr key={edit + r.key}>
-              <td>{r.label}<div className="sub">{r.key}{r.note ? ' · ' + r.note : ''}</div></td>
+              <td title={`Kennung in der Projektdatei: ${r.key}`}>{r.label}{r.note && <div className="sub">{r.note}</div>}</td>
               <td><Cell value={r.min} label={`${r.label} von`} off={!onChange} onCommit={v => setRow(r.key, 'min', v)} /></td>
               <td><Cell value={r.max} label={`${r.label} bis`} off={!onChange} onCommit={v => setRow(r.key, 'max', v)} /></td>
               <td>{r.unit}</td>

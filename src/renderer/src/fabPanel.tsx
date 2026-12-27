@@ -7,7 +7,7 @@ import { fabOptionsFor } from '@core/export/gerber'
 import { neededRoles, type RefCompare } from '@core/export/verify'
 import type { PackageCheck } from '@core/export/packageCheck'
 import type { StepExportInput } from '@core/export/step'
-import { nextRev, releaseName, type Bundle } from '@core/export/bundle'
+import { nextRev, releaseName, revOf, type Bundle } from '@core/export/bundle'
 import { waiverMarkdown } from '@core/review/waiverReport'
 import { errText, useNow } from './asyncGuard'
 import { FileList, PreviewDialog, saveBytes, type FileMark } from './fileList'
@@ -54,8 +54,8 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const [cmp, setCmp] = useState<{ base: Board; list: RefCompare[]; skipped: { name: string; why: string }[] } | null>(null)
   const [prev, setPrev] = useState<{ name: string; label: string; view?: Preview; error?: string } | null>(null)
   const [clash, setClash] = useState<Bundle | null>(null)
-  const tb = board.titleBlock, vars = board.textVars ?? {}
-  const [rev, setRev] = useState(() => tb?.rev ?? board.release?.rev ?? vars.REVISION ?? vars.REV ?? 'A')
+  const tb = board.titleBlock
+  const [rev, setRev] = useState(() => revOf(board))
   useEffect(() => { if (tb?.rev) setRev(tb.rev) }, [tb?.rev])
   const [project, setProject] = useState(tb?.title ?? board.name), [author, setAuthor] = useState(tb?.author ?? '')
   const now = useNow({ board, onChange }), worker = useRef<Worker | null>(null), wait = useRef(new Asked<PackResult>())
@@ -141,7 +141,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
     <div className="row">
       <button className="primary" disabled={!!busy || mask === undefined || broken} onClick={build}>{built ? 'Neu erzeugen und prüfen' : 'Dateien erzeugen und prüfen'}</button>
       <button disabled={!!offPack} title={offPack ?? 'Gerber, Bohrdaten, Netzliste, Stückliste und Bestückungsliste in einem ZIP'} onClick={() => built && void put(`${releaseName(board, rev.trim())}_Fertigung.zip`, built.zip)}>Alle als ZIP</button>
-      {board.waivers?.length ? <button title="Freigegebene Warnungen mit Begründung als Markdown – zum Ablegen neben den Fertigungsdaten" onClick={() => void saveFile(`${board.name}_Freigaben.md`, waiverMarkdown(board)).catch(e => setErr('Speichern fehlgeschlagen: ' + errText(e)))}>Freigaben ({board.waivers.length})</button> : null}
+      {board.waivers?.length ? <button title="Freigegebene Warnungen mit Begründung als Markdown – zum Ablegen neben den Fertigungsdaten" onClick={() => void put(`${releaseName(board, rev.trim())}_Freigaben.md`, new TextEncoder().encode(waiverMarkdown(board)))}>Freigaben ({board.waivers.length})</button> : null}
     </div>
     <p className={'hint' + (busy ? '' : note ? ' ok' : '')} role="status" style={{ minHeight: '1.5em' }}>{busy || note || (built ? `Erzeugt und zurückgelesen in ${fmt(built.ms / 1000, 1)} s.` : 'Jede Datei wird nach dem Erzeugen wieder eingelesen und mit der Platine verglichen.')}</p>
     {err && <div className="advice err" role="alert"><b>Hat nicht geklappt</b>{err}</div>}
