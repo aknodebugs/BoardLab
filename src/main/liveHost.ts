@@ -16,7 +16,7 @@ export type ToWorker =
   | { t: 'res'; id: number; ok: false; error: string; libraryDir: string }
   | { t: 'ping'; id: number }
 export type FromWorker =
-  | { t: 'ready'; url: string; token: string; port: number }
+  | { t: 'ready'; url: string; token: string; design: string; port: number }
   | { t: 'fail'; error: string }
   | { t: 'req'; id: number; op: 'get' | 'set' | 'ask' | 'knowledge'; args: unknown[] }
   | { t: 'pong'; id: number }
@@ -70,11 +70,11 @@ export async function startLiveWorker(bridge: LiveBridge, o: { file?: string; ex
     } catch (e) { if (alive) send({ t: 'res', id: m.id, ok: false, error: (e as Error).message, libraryDir: currentLibrary() }) }
   }
 
-  let info: { url: string; token: string; port: number }
+  let info: { url: string; token: string; design: string; port: number }
   try {
     info = await new Promise((resolve, reject) => {
       worker.on('message', (m: FromWorker) => {
-        if (m.t === 'ready') resolve({ url: m.url, token: m.token, port: m.port })
+        if (m.t === 'ready') resolve({ url: m.url, token: m.token, design: m.design, port: m.port })
         else if (m.t === 'fail') reject(new Error(m.error))
         else if (m.t === 'pong') { pings.get(m.id)?.(); pings.delete(m.id) }
         else if (m.t === 'memo') lastMemo = m.memo

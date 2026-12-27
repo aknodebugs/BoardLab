@@ -21,7 +21,7 @@ export function documentsDirs(): string[] {
 }
 /** Ordner, in den BoardLab ohne weitere Angabe schreibt */
 export const defaultRoot = () => join(documentsDirs()[0], 'BoardLab')
-/** In der App darf der Entwurf seine Fertigungsdaten unter „Dokumente" und im Temp-Ordner ablegen (wie entwurf:start im Hauptprozess);
+/** In der App darf der automatische Entwurf (nicht das Gespräch) seine Fertigungsdaten unter „Dokumente" und im Temp-Ordner ablegen (wie entwurf:start im Hauptprozess);
  *  BOARDLAB_OUT_DIRS: weitere, mit ; getrennt. Gelesen wird dort nichts. */
 export const appOutDirs = () => [...documentsDirs(), tmpdir(), ...(process.env.BOARDLAB_OUT_DIRS ?? '').split(';').map(s => s.trim()).filter(s => s && isAbsolute(s))]
 
@@ -103,7 +103,7 @@ export class Files {
    * boardsAnywhere: Platinendateien dürfen auch außerhalb gelesen werden (der Nutzer nennt Claude eine Datei).
    * out: Ordner, in die nur geschrieben, aus denen aber nicht gelesen werden darf.
    */
-  constructor(readonly roots: string[] | null, private boardsAnywhere = false, private out: string[] = []) {}
+  constructor(readonly roots: string[] | null, private boardsAnywhere = false, public out: string[] = []) {}
 
   /** alle Ordner, in denen geschrieben werden darf */
   folders(): string[] { return [...(this.project ? [this.project] : []), ...(this.roots ?? [])] }
