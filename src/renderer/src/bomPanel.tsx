@@ -33,7 +33,7 @@ const JLC_TITLE = {
 const FROM_LABEL = { tabelle: 'Preistabelle BoardLab', sortiment: 'JLC-Sortiment der Bibliothek', jlc: 'JLCPCB online', online: 'LCSC online' } as const
 const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tippfehler oder abgekündigt? So bestückt JLCPCB das Teil nicht; keine Rüstgebühr in der Summe.'
 
-const JUMPS = [['bom-fab', 'Dateien'], ['bom-order', 'Bestellampel'], ['bom-assembly', 'Bestückung'], ['bom-list', 'Stückliste'], ['bom-fabs', 'Fertiger']] as const
+const JUMPS = [['bom-fab', 'Dateien'], ['bom-order', 'Ampel'], ['bom-assembly', 'Bestückung'], ['bom-list', 'Stückliste'], ['bom-fabs', 'Fertiger']] as const
 
 export function BomPanel({ board, go, onChange, caseBom, simChecks, current, step, onFacts }: { /** Stückzahl, Bestand und Dateien fürs Gesamturteil */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme für die Bestellampel */ current?: OrderExtra['current']; /** geladene 3D-Modelle für die STEP-Datei */ step?: StepSource; board: Board; go?(tab: 'layout' | 'measure' | 'case'): void; onChange?(b: Board, o?: { view?: boolean }): void; caseBom?: CaseBomLine[] | null; /** Ergebnis der Soll/Ist-Prüfungen für die Bestellampel */ simChecks?: OrderExtra['checks'] }) {
   const lines = useMemo(() => bomLines(board), [board])

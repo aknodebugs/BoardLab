@@ -1550,6 +1550,6 @@ aside details.fold { overflow-x: auto; }
 @keyframes laterin { from { visibility: hidden; } to { visibility: visible; } }
 
 /* Stückliste & Export: Sprungleiste, bleibt beim Rollen oben stehen */
-.jump { position: sticky; top: -4px; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px; margin: 12px -16px 0; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
-.jump button { padding: 4px 10px; font-size: 12px; }
-.jumpto { scroll-margin-top: 56px; }
+.jump { position: sticky; top: -4px; z-index: 5; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 12px -16px 0; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
+.jump button { flex: none; padding: 4px 8px; font-size: 12px; }
+.jumpto { scroll-margin-top: 58px; }

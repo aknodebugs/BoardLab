@@ -3,6 +3,13 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.13.2
+
+### Verbessert
+- **Stückliste & Export:** Eine Leiste oben springt zu Dateien, Ampel, Bestückung, Stückliste und Fertigern. Sie bleibt beim Rollen stehen.
+- **Status-LEDs mit Aufdruck:** Neue Entwürfe drucken LED1, EIN oder LADEN neben die LED, wenn Platz ist.
+- **Besser lesbar:** Blasse Texte haben in beiden Designs mehr Kontrast, sehr kleine Schrift ist größer.
+
 ## 0.13.1
 
 ### Verbessert
