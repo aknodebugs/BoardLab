@@ -4,7 +4,7 @@
 // Alle Bearbeitungsfunktionen sind rein: Sie geben einen neuen Schaltplan zurück.
 import { ercCheck } from './erc'
 import type { Vec2 } from '../model'
-import { isEarthName } from '../netNames'
+import { isEarthName, netRole } from '../netNames'
 import { isGnd } from './powerNames'
 import { distToSegment } from '../geom'
 import type { LibSymbol, SymPin } from '../library/kicadLib'
@@ -219,6 +219,12 @@ export interface Netlist {
   issues: SchIssue[]
 }
 const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
+/** Verbundene Netznamen als Kurzschluss: Masse an einer Schiene oder zwei Schienen verschiedener Spannung. AGND an GND oder VCC an +5V
+ *  ist oft Absicht und bleibt ein Hinweis. */
+export function railShort(names: string[]): boolean {
+  const r = names.map(netRole), rails = r.filter(x => x.role === 'rail' && !x.kind), volts = rails.map(x => x.volts).filter((v): v is number => v !== undefined)
+  return rails.length > 0 && r.some(x => x.role === 'gnd') || volts.length > 1 && Math.max(...volts) - Math.min(...volts) > 0.05
+}
 /** Teilenummern aus der Symbolzeichnung (z. B. Online-Symbole) – nur, wenn die Instanz den Schlüssel nicht selbst hat, auch nicht leer. */
 export function partProps(y: SchSymbol, d: LibSymbol | undefined): Record<string, string> | undefined {
   const own = y.props ?? {}, add: Record<string, string> = {}
@@ -297,7 +303,7 @@ export function buildNetlist(s: Schematic): Netlist {
     const name = e.name || `Net-(${e.g.pins[0].ref}-${e.g.pins[0].num})`
     netOfRoot.set(e.root, nets.length)
     nets.push({ name, named: !!e.name, pins: e.g.pins.map(({ id: _i, nc: _n, ...p }) => p) })
-    if (e.clash.length > 1) issues.push({ level: 'warn', text: `Die Netze ${e.clash.join(' und ')} sind miteinander verbunden`, at: e.g.pins[0].at })
+    if (e.clash.length > 1) issues.push({ level: railShort(e.clash) ? 'error' : 'warn', text: `Die Netze ${e.clash.join(' und ')} sind miteinander verbunden`, at: e.g.pins[0].at })
     const real = e.g.pins
     if (real.length === 1) {
       const p = real[0]

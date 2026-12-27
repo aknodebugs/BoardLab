@@ -28,9 +28,21 @@ export function parsePinList(text: string): { num: string; name: string; type: s
     const name = (t ? f.slice(1, -1) : f.slice(1)).join('_')
     out.push({ num: f[0], name: name || f[0], type: t ?? guessPinType(name) })
   }
-  return out
+  return signalOut(out)
 }
-export const guessPinType = (name: string) => /^(V(CC|DD|IN|BAT|BUS|SS|EE|REF)?\d*|GND\d*|[AD]?GND|[AD]?V[CD][CD]|\+?\d+V\d*|VS[+-]?|PGND|EP|VOUT)$/i.test(name) ? 'power_in' : /^(NC|N\.C\.)$/i.test(name) ? 'no_connect' : 'passive'
+/** Pin-Art aus dem Namen: Reglerausgänge speisen (VOUT, VO), Masse und Versorgung in allen üblichen Schreibweisen (VDDA, IOVDD, GNDA, EPAD).
+ *  Für alles andere ist „passiv" ehrlich – die Prüfung sagt dann nichts Falsches. */
+export function guessPinType(name: string): string {
+  const n = name.trim().replace(/~\{([^}]*)\}/g, '$1').replace(/[ _]+/g, '')
+  if (/^(NC\d*|N\.C\.|N\/C|DNC)$/i.test(n)) return 'no_connect'
+  if (/^(V_?OUT\d?|VO\d?|VREGOUT)[+-]?$/i.test(n)) return 'power_out'
+  if (/^(V(CC|DD|IN|BAT|BUS|SS|EE|REF)?\d*|GND\d*|[AD]?GND|[AD]?V[CD][CD]|\+?\d+V\d*|VS[+-]?|PGND|EP)$/i.test(n)) return 'power_in'
+  return /^(EPAD|E?PAD|GNDPAD|[A-Z]*GND[A-Z]?\d*|[ADP]?VSS[A-Z]{0,2}\d*|([ADP]|IO|USB|CORE)?V(CC|DD)((?!EN|OK|FB|PG)[A-Z]{1,2}|CORE|ANA)?\d*([VP]\d+)?|[AP]?VIN\d?|VBAT[T+]?|V\+|VSYS|VMOT|VM)$/i.test(n) ? 'power_in' : 'passive'
+}
+
+/** VOUT speist nur bei einem Regler (mit Eingangspin VIN); bei Sensor oder Verstärker ist es ein Signalausgang */
+const signalOut = <T extends { name: string; type: string }>(pins: T[]): T[] =>
+  pins.some(p => /^P?(V?IN|VI|VBAT)\d?[+-]?$/i.test(p.name.replace(/[ _]/g, ''))) ? pins : pins.map(p => p.type === 'power_out' ? { ...p, type: 'output' } : p)
 
 /** Kastensymbol aus der Beschreibung: Pins im 2,54-mm-Raster, Namen im Kasten, Nummern am Pin. */
 export function boxSymbol(spec: SymSpec): LibSymbol {
@@ -106,6 +118,14 @@ export function easyedaSymbol(result: unknown, code = ''): LibSymbol | null {
     }
   }
   if (!pins.length) return null
+  // EasyEDA führt bei den meisten Teilen jeden Pin als „undefiniert": Ohne Angabe zählt der Name, sonst bliebe die Pin-Prüfung blind. Steckerpins
+  // bleiben passiv: VBUS an einer Buchse ist kein Verbraucher.
+  const plug = /^(J|P|CN|USB|CON|X|H)/i.test(Ss(para.pre))
+  // „NC" ebenso: An einem Quarz gehört so ein Pad an Masse
+  if (!plug && pins.every(p => p.type === 'passive')) {
+    const types = signalOut(pins.map(p => ({ name: p.name, type: guessPinType(p.name) })))
+    pins.forEach((p, i) => { if (types[i].type !== 'no_connect') p.type = types[i].type })
+  }
   const name = Ss(para.name) || Ss(res.title) || code
   const pkg = Ss(para.package)
   const sym: LibSymbol = {

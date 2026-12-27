@@ -2,8 +2,9 @@
 // Die Platine zieht mit – Bauteile behalten Lage und Kupfer, nur die Namen ändern sich. Erst der Plan (zum Ansehen),
 // dann die Anwendung.
 import type { Board } from '../model'
-import { buildNetlist, isPowerDef, type Schematic } from './schematic'
+import { buildNetlist, isPowerDef, renameSymbol, type Schematic } from './schematic'
 import { moveNetSettings } from './netChange'
+import { renameMentions, type RefMap } from './refs'
 
 export interface RenumberPlan {
   /** alter → neuer Bezeichner, nur wo sich etwas ändert. syms: die Symbole dieses Bauteils. twin: Der alte Bezeichner war
@@ -51,9 +52,11 @@ export function renumberPlan(s: Schematic, o: RenumberOptions = {}): RenumberPla
 }
 
 /** Wendet den Plan auf Schaltplan und Platine an. Netznamen, die aus einem Bezeichner gebildet sind („Net-(R1-2)"), ziehen mit. */
-export function applyRenumber(board: Board, plan: RenumberPlan): Board {
+export const applyRenumber = (board: Board, plan: RenumberPlan): Board => renumber(board, plan).board
+/** Wie applyRenumber, dazu die Zuordnung alt → neu: Die Oberfläche zieht damit ihre laufenden Eingaben nach */
+export function renumber(board: Board, plan: RenumberPlan): { board: Board; map: RefMap } {
   const s = board.schematic
-  if (!s || !plan.changes.length) return board
+  if (!s || !plan.changes.length) return { board, map: { refs: new Map(), nets: new Map() } }
   const map = new Map(plan.changes.filter(c => !c.twin).map(c => [c.from, c.to]))
   const symTo = new Map(plan.changes.flatMap(c => (c.syms ?? []).map(i => [i, c.to] as const)))
   const newRef = (y: Schematic['symbols'][number], i: number) => symTo.get(i) ?? (plan.changes.some(c => c.syms) ? y.ref : map.get(y.ref) ?? y.ref)
@@ -92,7 +95,8 @@ export function applyRenumber(board: Board, plan: RenumberPlan): Board {
   const named: Board = {
     ...board, schematic: sch, nets,
     ...(board.rules?.partClearance ? { rules: { ...board.rules, partClearance: Object.fromEntries(Object.entries(board.rules.partClearance).map(([k, v]) => [ref(k), v])) } } : {}),
-    footprints: board.footprints.map(f => map.has(f.ref) ? { ...f, ref: map.get(f.ref)! } : f),
+    // der gedruckte Bezeichner (Bestückungsdruck, Fab-Lage) steht als Text im Bauteil
+    footprints: board.footprints.map(f => map.has(f.ref) ? { ...f, ref: map.get(f.ref)!, texts: f.texts.map(t => t.text === f.ref ? { ...t, text: map.get(f.ref)! } : t) } : f),
     // Sperrbereiche, die zu einem Bauteil gehören
     ...(board.pourCutouts?.some(c => c.part && map.has(c.part)) ? { pourCutouts: board.pourCutouts.map(c => c.part && map.has(c.part) ? { ...c, part: map.get(c.part)! } : c) } : {}),
     ...(board.models3d ? { models3d: board.models3d.map(m => m.ref && map.has(m.ref) ? { ...m, ref: map.get(m.ref)! } : m) } : {}),
@@ -101,5 +105,18 @@ export function applyRenumber(board: Board, plan: RenumberPlan): Board {
     ...(board.thermalMeasure?.points ? { thermalMeasure: { ...board.thermalMeasure, points: board.thermalMeasure.points.map(p => p.ref ? { ...p, ref: ref(p.ref) } : p) } } : {}),
     ...(board.mates ? { mates: board.mates.map(m => ({ ...m, ref: ref(m.ref) })) } : {})
   }
-  return moveNetSettings(board, named, [...want].map(([i, to]) => ({ from: board.nets[i], to })), 'net').board
+  const moved: RefMap = { refs: map, nets: new Map([...want].map(([i, to]) => [board.nets[i], to])) }
+  return { board: renameMentions(moveNetSettings(board, named, [...moved.nets].map(([from, to]) => ({ from, to })), 'net').board, moved), map: moved }
+}
+/**
+ * Ein Bauteil im Schaltplan umbenennen. Liegt es schon auf der Platine, bekommt es dort denselben Namen und behält Lage und Kupfer –
+ * sonst gälte es beim Abgleich als neues Teil neben einem überzähligen alten. Trägt auf der Platine schon ein anderes Teil den neuen
+ * Namen oder bleibt der alte im Schaltplan vergeben (Doppelter), ändert sich nur der Schaltplan.
+ */
+export function renamePart(board: Board, i: number, to: string): { board: Board; map?: RefMap } {
+  const s = board.schematic, y = s?.symbols[i], n = to.trim()
+  if (!s || !y || !n || n === y.ref) return { board }
+  const sch = renameSymbol(s, i, n), left = sch.symbols.some(o => o.ref === y.ref), taken = s.symbols.some(o => o.ref === n)
+  if (isPowerDef(s.defs[y.def]) || left || taken || !board.footprints.some(f => f.ref === y.ref) || board.footprints.some(f => f.ref === n)) return { board: { ...board, schematic: sch } }
+  return renumber(board, { changes: [{ from: y.ref, to: n, syms: s.symbols.flatMap((o, k) => o.ref === y.ref && o.def === y.def ? [k] : []) }], parts: 1 })
 }

@@ -21,7 +21,7 @@ export type EcoChange =
   | { id: string; kind: 'footprint'; ref: string; sch: string; pcb: string }
   | { id: string; kind: 'rename'; from: string; to: string; pads: number; /** Zeilen, die nur zusammen gehen (Namenstausch) */ with?: string[] }
   | { id: string; kind: 'pads'; net: string; pads: { ref: string; num: string; from: string }[]; copper: CopperFate }
-export interface EcoPlan { changes: EcoChange[]; notes: string[]; /** Netzänderungen, aus denen die Zeilen entstanden sind */ nets?: NetPlan }
+export interface EcoPlan { changes: EcoChange[]; notes: string[]; /** Kurzschlüsse im Schaltplan (Masse an einer Schiene, zwei Spannungen): vor dem Übernehmen nachfragen */ shorts?: string[]; /** Netzänderungen, aus denen die Zeilen entstanden sind */ nets?: NetPlan }
 export interface EcoResult { board: Board; schematic: Schematic; applied: number; placed: string[]; notes: string[] }
 
 export const fpId = (f: Footprint) => f.props.FootprintId ?? f.lib
@@ -62,6 +62,9 @@ export function swapFootprint(b: Board, ref: string, id: string, src: Footprint,
   }
 }
 
+/** Kurzgeschlossene Versorgungen im Schaltplan: Auf der Platine gäbe es danach nur noch eines der Netze, der Fehler wäre dort nicht mehr zu sehen */
+export const shortsOf = (nl: Netlist): string[] => nl.issues.filter(i => i.level === 'error' && /miteinander verbunden$/.test(i.text)).map(i => i.text)
+
 /** Änderungsliste Schaltplan ↔ Platine. */
 export function ecoPlan(board: Board, nl: Netlist, footprints?: Map<string, Footprint>): EcoPlan {
   const changes: EcoChange[] = [], notes: string[] = []
@@ -87,7 +90,8 @@ export function ecoPlan(board: Board, nl: Netlist, footprints?: Map<string, Foot
   }
   const noPad = [...nl.pinNet.keys()].filter(k => { const [ref, num] = [k.slice(0, k.lastIndexOf(':')), k.slice(k.lastIndexOf(':') + 1)]; const f = board.footprints.find(g => g.ref === ref); return f && !f.pads.some(p => p.num === num) })
   if (noPad.length) notes.push(`Pins ohne passendes Pad im Footprint: ${noPad.slice(0, 12).join(', ')}${noPad.length > 12 ? ' …' : ''} – Footprint oder Pin-Nummern im Symbol prüfen.`)
-  return { changes, notes, nets }
+  const shorts = shortsOf(nl)
+  return { changes, notes, nets, ...(shorts.length ? { shorts } : {}) }
 }
 
 /** Gewählte Änderungen anwenden. choice[id] = false schaltet eine Zeile ab; dir[id] wählt die Richtung für Wert/Bauform. */

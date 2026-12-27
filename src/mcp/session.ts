@@ -1,6 +1,6 @@
 // Arbeitslogik des MCP-Servers: ein geöffnetes Projekt im Speicher und die Werkzeuge darauf.
 // Ohne MCP-Abhängigkeit, damit sich alles direkt testen lässt. Koordinaten in mm.
-import { applyRenumber, renumberPlan } from '../core/schematic/annotate'
+import { applyRenumber, renamePart, renumberPlan } from '../core/schematic/annotate'
 import { compareLines, compareSchematicBoard } from '../core/schematic/compare'
 import { existsSync, readFileSync, statSync } from 'node:fs'
 import { gunzipSync } from 'node:zlib'
@@ -91,10 +91,12 @@ import {
   type FpEntry, type FpRow, type LibIndexFile, type LibSymbol, type Searchable, type SymEntry, type SymRow
 } from '../core/library/kicadLib'
 import {
-  addLabel, addPower, addSymbol, addWires, buildNetlist, emptySchematic, isPowerDef, patchSymbol, pinEnd, powerKey, removeSchItems, renameSymbol,
+  addLabel, addPower, addSymbol, addWires, buildNetlist, emptySchematic, isPowerDef, patchSymbol, pinEnd, powerKey, removeSchItems,
   symbolBox, symbolPins, toSheet, toggleNc, snapGrid, type Schematic, type SchPick, type SchSymbol
 } from '../core/schematic/schematic'
 import { emptyBoard, isRectBoard, setBoardRect, syncToBoard } from '../core/schematic/toBoard'
+import { isPowerName } from '../core/schematic/connect'
+import { shortsOf } from '../core/schematic/eco'
 import { BLOCKS, blockById, blockPorts, blockSymbols, insertBlock } from '../core/schematic/blocks'
 import { addPlanes, planLayers, recommendLayers, setLayerCount, suggestPlanes } from '../core/edit/layers'
 import { routeAll } from '../core/edit/routeAll'
@@ -142,7 +144,6 @@ const r2 = (v: number) => Math.round(v * 100) / 100
 /** Name als Dateiname: Umlaute bleiben, was Windows nicht zulässt, wird zu _ */
 const safeName = (n: string) => (n || 'Entwurf').replace(/[^\p{L}\p{N}_.-]+/gu, '_').replace(/^\.+|\.+$/g, '').slice(0, 80) || 'Entwurf'
 const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
-const POWER_NET = /^(A|D|P)?GND\d*$|^VSS$|^[+-]\d+V\d*$|^V(CC|DD|EE|BUS|IN|BAT|SYS)$|^\+?\d+V\d*$/i
 /** Netzname ohne führendes '/' und ohne Groß/klein – „SDA" und „/sda" meinen dasselbe KiCad-Netz */
 const bare = (n: string) => n.replace(/^\//, '').toUpperCase()
 /** So lange verlegt route_all höchstens am Stück (ms); danach gilt der beste Stand, ein weiterer Aufruf macht weiter */
@@ -1109,7 +1110,7 @@ export class Session {
       if (cur && !cur.startsWith('Net-(')) throw new Error(`${p.ref}.${p.num} hängt schon am Netz ${cur}. Erst über schematic_apply disconnect lösen – oder ist wirklich gemeint, ${cur} und ${name} zu verbinden? Dann denselben Netznamen verwenden.`)
       const end = this.stubEnd(p.at, p.dir)
       let s = addWires(this.sch(), [p.at, end])
-      if (POWER_NET.test(name)) {
+      if (isPowerName(name)) {
         // Symbol so drehen, dass es vom Pin weg zeigt (Masse zeigt von Haus aus nach unten, Versorgung nach oben)
         let n = powerKey(name) === 'power:GND' ? { x: 0, y: 1 } : { x: 0, y: -1 }, rot = 0
         while ((n.x !== p.dir.x || n.y !== p.dir.y) && rot < 360) { n = { x: n.y, y: -n.x }; rot += 90 }
@@ -1141,8 +1142,8 @@ export class Session {
     if ((a.value !== undefined || a.footprint !== undefined) && this.board?.footprints.some(f => f.ref === a.ref)) this.setPartFields({ refs: [a.ref], ...(a.value !== undefined ? { value: a.value } : {}), ...(a.footprint !== undefined ? { footprint: a.footprint } : {}) })
     let s = this.sch()
     for (const i of idx) s = patchSymbol(s, i, { ...(a.value !== undefined ? { value: a.value } : {}), ...(a.footprint !== undefined ? { footprint: a.footprint } : {}) })
-    if (a.new_ref) s = renameSymbol(s, idx[0], a.new_ref)
     this.setSch(s)
+    if (a.new_ref) { this.board = renamePart(this.need(), idx[0], a.new_ref).board; s = this.sch() } // auf der Platine zieht der Name mit
     const y = s.symbols[idx[0]]
     return { ref: y.ref, value: y.value, footprint: y.footprint || null }
   }
@@ -1281,7 +1282,9 @@ export class Session {
     for (const p of nl.parts) if (p.footprint && !fps.has(p.footprint) && !b.footprints.some(f => f.ref === p.ref)) { const f = this.loadFootprint(p.footprint); if (f) fps.set(p.footprint, f) }
     const r = syncToBoard(b, nl, fps)
     this.commit(r.board)
+    const shorts = shortsOf(nl)
     return {
+      ...(shorts.length ? { short_circuit: `${shorts.join('. ')}. Auf der Platine gibt es danach nur noch eines dieser Netze. Erst im Schaltplan trennen (schematic_apply, disconnect), dann noch einmal abgleichen.` } : {}),
       placed: r.placed, pads_changed: r.padsChanged, missing_footprint: r.missing, pins_without_pad: r.noPad, only_on_board: r.extra.length, different_footprint_on_board: r.otherFootprint,
       ...(r.placed.length ? { note: 'Neue Bauteile liegen rechts neben der Platine (outside_board). Mit place_parts oder auto_place an ihren Platz setzen.' } : {}),
       check: this.summary().layout_check
