@@ -21,6 +21,8 @@ const ETA_MAX = 0.95
 const DRIVER_LIMIT = 2.2
 const de = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
 const DRIVER_OUT = /^([AB]?OUT[AB12]?\d?|[AB][1-4]?OUT|O[1-4]|M[12][AB]|[AB]O[12])$/
+/** Brücke des Ausgangs: AOUT1/AOUT2, OUT1/OUT2 und M1A/M1B gehören je zu einem Motor */
+const bridgeOf = (r: string) => { const n = /^O(?:UT)?([1-4])$/.exec(r); return n ? String(Math.ceil(+n[1] / 2)) : /^([AB])(?:O|\d)/.exec(r)?.[1] ?? /^OUT([AB])\d$/.exec(r)?.[1] ?? /^(M[12])[AB]$/.exec(r)?.[1] ?? '' }
 const DRIVER_IN = /^(VM\d?|VMOT|VBB\d?|VS|PVDD|VCC2|VCC)$/
 
 /** full: bei gemeinsamer Stromklasse den vollen Klassenstrom nehmen (zum Auslegen) statt der sicheren Untergrenze (zum Beanstanden) */
@@ -70,7 +72,11 @@ export function feedCurrents(c: LimitCtx, full = false): FeedCurrents {
     // Motortreiber: je Klemme fließt der Strom hin und zurück, also zählt der größte Ausgang. Dort steht meist der Anlaufstrom oder die Grenze des
     // Treibers; sicher ist in der Zuleitung nur der Dauerstrom aus dem Auftrag. Liegt die Angabe deutlich darüber, bleibt es offen
     const outs = [...new Set(f.pads.filter(p => p.net && DRIVER_OUT.test(role(p.num))).map(p => p.net))].filter(n => !plus(n) && !c.gnd(n) && least(n)), vm = f.pads.filter(p => plus(p.net) && DRIVER_IN.test(role(p.num))).map(p => p.net).sort((a, b) => c.v(b)! - c.v(a)!)[0]
-    if (outs.length && vm) { const by = new Map<string, number>(); for (const n of outs) { const j = conns(n)[0]; if (!j) continue; if (least(n)! > (by.has(j.ref) ? least(by.get(j.ref)!)! : 0)) by.set(j.ref, n) } for (const n of by.values()) { const a = least(n)!, sure = Math.min(a, run ?? 0); if (sure) put(vm, n, sure); if (a > Math.max(DRIVER_LIMIT, (run ?? 0) * 1.05) && (least(vm) ?? a) < a) open.push({ net: n, ref: f.ref, why: `Dauerstrom des Motors an ${c.name(n)} nicht bekannt (eingetragen sind ${de(a)} A, vielleicht nur beim Anlaufen)` }) } }
+    if (outs.length && vm) {
+      // Je Motor ein Strom: an jeder Klemme einer, an einer vierpoligen je vollständiger Brücke einer. Parallel geschaltete Halbbrücken haben nur ein Netz je Brücke
+      const key = new Map<number, string>(), by = new Map<string, number>(); for (const n of outs) { const j = conns(n)[0], p = f.pads.find(q => q.net === n && DRIVER_OUT.test(role(q.num)))!; if (j) key.set(n, `${j.ref}|${bridgeOf(role(p.num))}`) }
+      for (const [n, k] of key) { const w = [...key.values()].filter(q => q === k).length === 2 ? k : k.split('|')[0]; if (least(n)! > (by.has(w) ? least(by.get(w)!)! : 0)) by.set(w, n) }
+      for (const n of by.values()) { const a = least(n)!, sure = Math.min(a, run ?? 0); if (sure) put(vm, n, sure); if (a > (run ? Math.max(DRIVER_LIMIT, run * 1.05) : 0) && (least(vm) ?? a) < a) open.push({ net: n, ref: f.ref, why: `Dauerstrom des Motors an ${c.name(n)} nicht bekannt (eingetragen sind ${de(a)} A, vielleicht nur beim Anlaufen)` }) } }
   }
   // Relaiskontakt, der die Versorgung der Platine weitergibt: Neben der Spule liegt ein zweiter Anschluss an derselben Schiene
   for (const f of c.parts) if (/^(K|RL|RLY|REL|RELAY)$/.test(prefix(f))) for (const r of c.nets(f).filter(plus)) if (new Set(f.pads.filter(p => p.net === r).map(p => p.num)).size > 1) {

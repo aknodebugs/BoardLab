@@ -7,7 +7,7 @@ import { findSeed } from '../parts/db'
 import { mcuSpec, isMcuName, espChip, moduleTable } from '../parts/mcuPins'
 import { mpnOf } from '../export/jlc'
 import { netLeaf } from '../netNames'
-import { relayCoils } from './coil'
+import { isSolidState, relayCoils } from './coil'
 import { fetChannel, fetNets, isFet, type LimitCtx } from './derating'
 import { switchedNets } from './feeds'
 import { galvanicGroups } from './power'
@@ -272,6 +272,7 @@ export function wiringRules(c: WireCtx): void {
     if (u < 0.75 * un) add('warn', 'relay-coil', `${f.ref}: ${un}-V-Spule an ${de(u)} V`, `${f.value} zieht an ${name(k.rail)} nicht sicher an. Ein Relais mit ${de(u, 0)}-V-Spule wählen oder die Spule an ${un} V legen.`, src, [f.ref], f.at)
     else if (u > 1.35 * un) add('error', 'relay-coil', `${f.ref}: ${un}-V-Spule an ${de(u)} V`, `Die Spule von ${f.value} bekommt an ${name(k.rail)} das ${de(u / un, 1)}-Fache ihrer Nennspannung, die Verlustleistung steigt auf das ${de((u / un) ** 2, 1)}-Fache. Sie brennt durch.`, src, [f.ref], f.at)
   }
+  for (const p of live) if (/^(K|RL|RLY|REL|RELAY|RELAIS)$/.test(p.f.ref.replace(/\d.*$/, '').toUpperCase()) && isSolidState(p.f)) open.push({ what: 'Ansteuerung des Halbleiterrelais', why: 'Strom und Spannung am Eingang nicht hinterlegt', ref: p.f.ref })
   // ---------- Optokoppler ----------
   for (const p of live) {
     if (!/(PC|EL|LTV-?)817|TLP(18|28|29)\d/.test(text(p.f)) || p.nets.length > 4) continue

@@ -6,7 +6,7 @@ import type { Footprint, Pad, Vec2 } from '../model'
 import { mpnOf } from '../export/jlc'
 import { mainsName, netLeaf } from '../netNames'
 import { fetChannel, fetNets, isFet, prefix, type LimitCtx } from './derating'
-import { regulatorNets } from './voltages'
+import { padOneIsK, regulatorNets } from './voltages'
 
 export type EndHow = 'Pinname' | 'Bibliothek' | 'Druck'
 export interface DiodeEnds { k: number; a: number; pad: Pad; how: EndHow }
@@ -40,8 +40,8 @@ export function diodeEnds(c: LimitCtx, f: Footprint): DiodeEnds | undefined {
   if (k.length) return make(one(k), 'Pinname')
   if (a.length) { const x = one(a); return x && make(P.find(p => p.net !== x.net), 'Pinname') }   // beide Seiten „A": Zweiwegtyp
   if (P.length !== 2) return undefined
-  // KiCad zählt bei D_… und LED_… Pad 1 als Kathode
-  if (/(^|:)(D|LED)_/.test(f.lib)) return make(P.find(p => p.num === '1'), 'Bibliothek')
+  // KiCad zählt bei D_… und LED_… Pad 1 als Kathode; in der Bibliothek von EasyEDA/LCSC ist die Zählung je Teil verschieden
+  if (padOneIsK(f.lib)) return make(P.find(p => p.num === '1'), 'Bibliothek')
   return make(silkCathode(f), 'Druck')
 }
 

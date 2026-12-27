@@ -1,0 +1,134 @@
+// Grenzfälle der Chip- und Schaltungsprüfung: Je Fall steht die richtige Schaltung neben der falschen, und was sich nicht lesen lässt, muss als
+// „nicht geprüft" erscheinen statt still durchzugehen.  npx tsx tests/reviewGrenzen.ts
+// Sollwerte: Raspberry Pi Pico 3V3(OUT) 300 mA; Teiler U·R2/(R1+R2); LiFePO4 3,65 V, Li-Ion 4,2 V je Zelle; RP2350 Datasheet: Messeingänge GPIO26–29
+// (QFN-60) bzw. GPIO40–47 (QFN-80).
+import './fixtures/heim'
+import type { Board } from '../src/core/model'
+import { chipReview } from '../src/core/review/chipReview'
+import { relayCoils } from '../src/core/review/coil'
+import { limitCtx } from '../src/core/review/derating'
+import { diodeEnds } from '../src/core/review/diodes'
+import { feedCurrents } from '../src/core/review/feedCurrent'
+import { designReview, designReviewSplit } from '../src/core/review/review'
+import { netVoltages } from '../src/core/review/voltages'
+import { schaltung, type P } from './fixtures/schaltung'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+const board = (p: P[] | Board) => Array.isArray(p) ? schaltung(p) : p
+const finds = (p: P[] | Board, rule: string) => designReview(board(p)).filter(f => f.rule === rule && f.severity !== 'ok' && f.severity !== 'info')
+const offen = (p: P[] | Board, re: RegExp) => designReviewSplit(board(p)).open.some(f => f.rule === 'review-offen' && re.test(f.detail))
+const kurz = (l: { severity: string; title: string }[]) => l.map(f => `${f.severity}: ${f.title}`).join(' | ') || 'nichts'
+const still = (p: P[] | Board, rule: string, msg: string) => { const l = finds(p, rule); ok(!l.length, `${msg}: ${l.length ? kurz(l) : 'still'}`) }
+const rot = (p: P[] | Board, rule: string, msg: string, re = /./) => { const l = finds(p, rule); ok(l.length === 1 && re.test(`${l[0].title} ${l[0].detail}`), `${msg}: ${kurz(l)}`); return l[0] }
+const T = 'TerminalBlock:TerminalBlock_1x02', R = 'R:R_0603', S23 = 'Package_TO_SOT_SMD:SOT-23', NT = (n: string): P => ['J1', 'Netzteil', T, `1:${n} 2:GND`]
+
+console.log('3,3-V-Ausgang des Pico')
+{
+  const p = (a: number, cls = false) => { const b = schaltung([['A1', 'Raspberry Pi Pico', 'Module:RaspberryPi_Pico_Common_THT', '3/GND:GND 36/3V3:+3V3 39/VSYS:+5V'], ['J2', 'Sensoren', 'x:PinHeader_1x02', '1:+3V3 2:GND']], cls ? {} : { '+3V3': a }); if (cls) b.rules = { ...b.rules!, classes: [{ name: 'Strom 0,5 A', nets: ['+3V3', '+5V'], current: a }] }; return b }
+  rot(p(0.4), 'module-output', '0,4 A eingetragen', /300 mA/); still(p(0.3), 'module-output', '0,3 A eingetragen')
+  still(p(0.5, true), 'module-output', 'Stromklasse bis 0,5 A nennt nur eine Obergrenze'); ok(offen(p(0.5, true), /3,3-V-Ausgang des Pico/), 'die Stromklasse steht als nicht geprüft da')
+}
+
+console.log('I²C-Pull-ups an verschiedenen Schienen')
+{
+  const i2c = (sda: string, scl: string, v = '+5V'): P[] => [['U1', 'ESP32-C3', 'x:QFN', `1/VDD:+3V3 2/GND:GND 3/IO4:${sda} 4/IO5:${scl}`], ['R1', '4k7', R, `1:+3V3 2:${sda}`], ['R2', '4k7', R, `1:${v} 2:${scl}`], NT('+5V')]
+  for (const [a, b] of [['SDA', 'SCL'], ['/SDA_BUS/SDA', '/SDA_BUS/SCL'], ['I2C_SDA_SDA1', 'I2C_SCL_SCL1'], ['SDA_ESDA', 'SDA_ESCL'], ['I2C1_SDA_3V3', 'I2C1_SCL_5V']]) { rot(i2c(a, b), 'i2c-rail', `${a} an 3,3 V, ${b} an 5 V`); still(i2c(a, b, '+3V3'), 'i2c-rail', `${a} und ${b} an 3,3 V`) }
+  // Pegelwandler: beide Seiten tragen ihre Spannung im Namen, die Partner gehören je Seite zusammen
+  still([...i2c('SDA_3V3', 'SCL_3V3', '+3V3'), ['R3', '4k7', R, '1:+5V 2:SDA_5V'], ['R4', '4k7', R, '1:+5V 2:SCL_5V']], 'i2c-rail', 'beide Seiten eines Pegelwandlers')
+  still([['U1', 'ESP32-C3', 'x:QFN', '1/VDD:+3V3 2/GND:GND 3/IO4:SDA 4/IO5:SCL'], ['R1', '4k7', R, '1:+3V3 2:SDA'], ['R2', '4k7', R, '1:+3V3 2:SCL'], ['R3', '4k7', R, '1:+5V 2:SDA_5V'], NT('+5V')], 'i2c-rail', 'Pegelwandler, dessen zweite Leitung anders heißt')
+}
+
+console.log('Rückspeisung in VBUS über das Schutz-Array')
+{
+  const u = (r: string, more: P[] = [], drain = '5k1'): P[] => [['J1', 'USB_C', 'Connector_USB:USB_C_Receptacle', 'A4/VBUS:VBUS A6/D+:DP A7/D-:DM A12/GND:GND A5/CC1:CC1'], ['J2', 'Netzteil', T, '1:+5V_EXT 2:GND'], ['U2', 'AMS1117-3.3', 'SOT-223', '1/GND:GND 2/VO:+3V3 3/VI:+5V_EXT'],
+    ['U5', 'USBLC6-2SC6', 'Package_TO_SOT_SMD:SOT-23-6', '1/I/O1:DP 2/GND:GND 3/I/O2:DM 4/I/O2:DM 5/VBUS:VBUS 6/I/O1:DP'], ['R9', drain, R, '1:VBUS 2:GND'], ...(r ? [['R1', r, R, '1:+3V3 2:DP'] as P] : []), ...more]
+  const vb = (p: P[]) => designReview(schaltung(p)).filter(f => f.rule === 'vbus-backfeed')
+  const a = vb(u('1k5')); ok(a.length === 1 && a[0].severity === 'warn' && /2(,\d+)? V/.test(a[0].title), `1,5 kΩ gegen 5,1 kΩ: ${kurz(a)}`)
+  const b = vb(u('DNF?')); ok(!b.some(f => f.severity === 'warn') && b.some(f => f.severity === 'info'), `Pull-up ohne lesbaren Wert: ${kurz(b)}`)
+  const z = vb(u('100k', [['R2', '1k', R, '1:+5V_EXT 2:DP']])); ok(z.some(f => f.severity === 'warn' && /R2/.test(f.detail)), `zweiter Pull-up an der höheren Schiene zählt: ${kurz(z)}`)
+}
+
+console.log('Versorgung bei vollem Akku')
+{
+  const f = (bat: string, chip: string): P[] => [['BT1', bat, 'Battery:BatteryHolder', '1/+:VBAT 2/-:GND'], ['U1', chip, 'SO:SOIC-8', '1/VCC:VBAT 2/GND:GND 3/SCL:SCL 4/SDA:SDA'], ['C1', '100n', 'C:C_0603', '1:VBAT 2:GND']]
+  rot(f('LiFePO4 18650', '74LVC245'), 'chip-supply', 'LiFePO4 (voll 3,65 V) an einem 3,6-V-Baustein', /3,65 V/)
+  still(f('LiFePO4 18650', '74HC125'), 'chip-supply', 'LiFePO4 an einem 5,5-V-Baustein'); still(f('LiPo 1S', '74HC125'), 'chip-supply', 'Li-Ion an einem 5,5-V-Baustein')
+  const v = schaltung([NT('VSUP'), ['U1', 'LM358', 'SO:SOIC-8', '8/VCC:VSUP 4/GND:GND 1/OUT1:A 2/IN1-:A 3/IN1+:B']]); v.netVolts = { VSUP: { min: 20, nom: 28, max: 36, source: 'nutzer' } }
+  rot(v, 'chip-supply', 'LM358 (30 V) an 20 bis 36 V', /36 V/)
+}
+
+console.log('Spulenspannung')
+{
+  const k = (v: string) => { const c = limitCtx(schaltung([NT('+5V'), ['K1', v, 'Relay_THT:Relay_SPDT', '1:COM 2:+5V 3:NO 4:NC 5:COIL'], ['Q2', 'AO3400A', S23, '1/G:G 2/S:GND 3/D:COIL'], ['D1', '1N4148W', 'Diode_SMD:D_SOD-123', '1/K:+5V 2/A:COIL']])); return relayCoils(c)[0] }
+  for (const v of ['Relay 10A 30V', 'Relais 10A 24VDC / 5VDC', 'Relay 10A 24VDC', 'Relay 250V 10A']) ok(k(v)?.rated === (/5VDC/.test(v) ? 5 : undefined), `„${v}": Kontaktspannung ist nicht die Spule (${k(v)?.rated ?? 'offen'})`)
+  for (const [v, u] of [['Relay 5V 10A', 5], ['SRD-12VDC-SL-C', 12], ['G5V-1 DC24', 24], ['Relais 12V', 12], ['HF3FF 10A 30VDC Spule 5V', 5], ['HF46F/005-HS1', 5], ['G5RL-1A 5V', 5], ['G5RL-1A 24V', 24]] as const) ok(k(v)?.rated === u, `„${v}": Spule ${k(v)?.rated} V`)
+  ok(k('Relay 5V 12V')?.rated === undefined && !!k('Relay 5V 12V')?.open, 'zwei mögliche Spulenspannungen: offen')
+  ok(!k('SSR 30V 2A') && !k('PhotoMOS Relay 60V') && !k('G3MB-202P 5VDC'), 'Halbleiterrelais haben keine Spule')
+}
+
+console.log('Optokoppler')
+{
+  const o = (k: string, j: string, more: P[] = [], r1 = '1k', opt = 'PC817'): P[] => [['U1', opt, 'Package_DIP:SMDIP-4', `1/A:A1 2/K:${k} 3/E:GND 4/C:OUT`], ['R1', r1, R, '1:+24V 2:A1'], ['R2', '10k', R, '1:+3V3 2:OUT'], ['J1', 'Eingang', 'TerminalBlock:TerminalBlock_1x03', j], ...more]
+  rot(o('GND', '1:+24V 2:GND', [], '330'), 'opto-current', 'Kathode an Masse, 24 V über 330 Ω')
+  still(o('+12V', '1:+24V 2:GND 3:+12V', [], '330'), 'opto-current', 'Kathode an der 12-V-Schiene des Steckers, 24 V über 330 Ω (33 mA)')
+  rot(o('IN_COM', '1:+24V 2:GND 3:IN_COM', [], '330'), 'opto-current', 'Kathode frei an der Klemme: ungünstigster Fall, und die Meldung sagt es', /IN_COM.*0 V angenommen/)
+  // 24 V über 10 kΩ sind 2,28 mA; 680 Ω parallel zur LED nehmen 1,2 V / 680 Ω = 1,76 mA davon weg
+  const s = finds(o('GND', '1:+24V 2:GND', [['R3', '680', R, '1:A1 2:GND']], '10k').map((p): P => p[0] === 'R2' ? ['R2', '1k', R, p[3]] : p), 'opto-pull'); ok(s.length === 1 && /515 µA|0,5\d? mA|52\d µA|51\d µA/.test(s[0].title) && !/2,3 mA|2,28 mA/.test(s[0].title), `LED-Strom ohne den Anteil des Nebenwiderstands: ${kurz(s)}`)
+  ok(offen([['U1', 'LTV-827', 'Package_DIP:DIP-8', '1/A1:A1 2/K1:GND 3/A2:A2 4/K2:GND 5/E2:GND 6/C2:O2 7/E1:GND 8/C1:O1'], ['R1', '100', R, '1:+24V 2:A1'], NT('+24V')].map(p => p as P), /Strom durch die LED des Optokopplers/) , 'mehrkanaliger Optokoppler: nicht geprüft statt still')
+}
+
+console.log('Messeingänge und 5-V-feste Pins')
+{
+  const m = (v: string, pads: string, lib = 'Module:Pico'): P[] => [NT('+5V'), ['A1', v, lib, `1/GND:GND 2/3V3:+3V3 ${pads}`]]
+  rot(m('RP2350B Modul', '50/GPIO41:+5V'), 'pin-voltage', 'RP2350B: GPIO41 ist ein Messeingang'); still(m('RP2350B Modul', '31/GPIO26:+5V'), 'pin-voltage', 'RP2350B: GPIO26 ist 5-V-fest')
+  rot(m('Raspberry Pi Pico 2', '31/GPIO26:+5V'), 'pin-voltage', 'Pico 2: GPIO26 ist ein Messeingang')
+  rot(m('Arduino Nano RP2040 Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano RP2040 Connect an 5 V'); rot(m('Arduino Nano Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano Connect ohne „RP2040" im Wert'); still(m('Arduino Nano', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Arduino Nano (5 V)')
+}
+
+console.log('NTC')
+{
+  const n = (r: string, w: string, more: P[] = []) => schaltung([['J4', 'NTC1_X/GND', T, '1:NTC1_X 2:GND'], ['R9', r, R, '1:+3V3 2:NTC1_X'], ...more], {}, w)
+  const f = finds(n('2k', 'Heizbett mit NTC 100k'), 'ntc-pull'); ok(f.length === 1 && /96 %/.test(f[0].detail + f[0].source) && !/88 %/.test(f[0].source), `100-kΩ-Fühler: Die Meldung nennt die angewandte Grenze (${f[0]?.source ?? 'nichts'})`)
+  const x = n('10k', 'Fühler NTC 10k', [['R3', 'DNF?', R, '1:NTC1_X 2:GND']]); ok(offen(x, /Vorwiderstand des NTC/), 'Widerstand parallel zum Fühler nicht lesbar: nicht geprüft')
+}
+
+console.log('Verpolschutz, Doppeldioden, Pad 1')
+{
+  const v = (p: P[], n: string) => { const b = schaltung(p); return netVoltages(b).get(b.nets.indexOf(n))?.v }
+  const q = (t: string) => v([['J1', 'Netzteil', T, '1:+12V 2:GND'], ['Q1', t, S23, '1/G:G1 2/S:VSYS 3/D:+12V'], ['R1', '100k', R, '1:G1 2:GND']], 'VSYS')
+  ok(q('AO3401A') === 12 && q('DMP9999X') === 12 && q('XYZ P-FET') === 12, 'P-Kanal nach Typenreihe reicht die Spannung weiter'); ok(q('AO3400A') === undefined && q('XYZ123') === undefined, 'N-Kanal und unbekannter Typ: nichts hergeleitet')
+  const d = (t: string, pads: string, n: string) => v([NT('+5V'), ['D1', t, S23, pads], ['J2', 'Ausgang', 'x:PinHeader_1x02', '1:X1 2:X2']], n)
+  ok(Math.abs((d('BAT54A', '1/K1:X1 2/K2:X2 3/COM:+5V', 'X1') ?? 0) - 4.7) < 0.01 && Math.abs((d('BAT54A', '1/K1:X1 2/K2:X2 3/COM:+5V', 'X2') ?? 0) - 4.7) < 0.01, 'BAT54A, gemeinsame Anode: beide Kathoden 4,7 V')
+  ok(Math.abs((d('BAT54C', '1/A1:+5V 2/A2:X2 3/COM:X1', 'X1') ?? 0) - 4.7) < 0.01, 'BAT54C, gemeinsame Kathode: 4,7 V'); ok(d('BAT54A', '1/K1:+5V 2/K2:X2 3/COM:X1', 'X1') === undefined, 'von der Kathode zur gemeinsamen Anode fließt nichts')
+  const e = (lib: string) => { const b = schaltung([['LED1', 'rot', lib, '1:P 2:Q']]); return diodeEnds(limitCtx(b), b.footprints[0])?.how }
+  ok(e('LED_SMD:LED_0603_1608Metric') === 'Bibliothek' && e('EasyEDA:LED_0603') === undefined && e('easyeda2kicad:LED_0805') === undefined, 'Pad 1 = Kathode gilt nur in der KiCad-Bibliothek')
+}
+
+console.log('Motorstrom auf der Zuleitung')
+{
+  const D: P = ['U2', 'DRV8833', 'Package_SO:HTSSOP-16', '1/NSLEEP:EN 2/AOUT1:MA1 4/AOUT2:MA2 5/BOUT2:MB2 7/BOUT1:MB1 12/VM:+9V 13/GND:GND']
+  const m = (conn: P[], a: number, run?: number) => { const b = schaltung([NT('+9V'), D, ...conn], { '+9V': 1, MA1: a, MA2: a, MB1: a, MB2: a }, 'Motor'); if (run) b.design!.want = [{ key: 'motorAmps', v: run }]; else delete b.design; const r = feedCurrents(limitCtx(b)); return { amps: r.need.get(b.nets.indexOf('+9V'))?.amps ?? 0, open: r.open.length } }
+  const vier: P[] = [['J6', 'Motoren', 'TerminalBlock:TerminalBlock_1x04', '1:MA1 2:MA2 3:MB1 4:MB2']], zwei: P[] = [['J6', 'Motor 1', T, '1:MA1 2:MA2'], ['J7', 'Motor 2', T, '1:MB1 2:MB2']]
+  ok(m(zwei, 1.2, 1.2).amps === 2.4 && m(vier, 1.2, 1.2).amps === 2.4, `zwei Motoren je 1,2 A: an zwei Klemmen ${m(zwei, 1.2, 1.2).amps} A, an einer vierpoligen ${m(vier, 1.2, 1.2).amps} A`)
+  ok(m(zwei, 1.5).amps === 0 && m(zwei, 1.5).open === 2, 'fremde Platine ohne Auftrag: Motorstrom offen statt still')
+  const par = schaltung([NT('+9V'), ['U2', 'DRV8833', 'x:SO', '2/AOUT1:M1 4/AOUT2:M1 5/BOUT2:M2 7/BOUT1:M2 12/VM:+9V 13/GND:GND'], ['J6', 'Motor', T, '1:M1 2:M2']], { '+9V': 3, M1: 2, M2: 2 }, 'Motor'); par.design!.want = [{ key: 'motorAmps', v: 2 }]
+  ok(feedCurrents(limitCtx(par)).need.get(par.nets.indexOf('+9V'))?.amps === 2, 'beide Halbbrücken parallel an einem Motor: ein Strom')
+}
+
+console.log('Kühlfläche mit eigener Nummer')
+{
+  const w = (name: string, ep: number) => { const b = schaltung([['U1', name, 'Package_DFN_QFN:QFN-48-1EP_7x7mm', [...Array.from({ length: 48 }, (_, i) => `${i + 1}:N${i + 1}`), '49/GND:GND'].join(' ')], ['J1', 'Leiste', 'x:PinHeader_1x02', '1:N20 2:N22']]); Object.assign(b.footprints[0].pads[48], { size: { x: ep, y: ep } }); return b }
+  const l = finds(w('W5500', 5), 'pin-cap'); ok(l.length === 2, `W5500 mit Pad 49 als Kühlfläche: fehlende Kondensatoren an TOCAP und 1V2O gemeldet (${kurz(l)})`)
+  const t = schaltung([['U1', 'SN74HC00', 'Package_DFN_QFN:VQFN-14-1EP', [...Array.from({ length: 14 }, (_, i) => i === 6 ? '7/GND:GND' : i === 13 ? '14/VCC:+5V' : i === 0 ? '1:' : `${i + 1}:N${i + 1}`), '15/GND:GND'].join(' ')], ['J1', 'Leiste', 'x:PinHeader_1x12', [2, 3, 4, 5, 6, 8, 9, 10, 11, 12, 13].map((n, i) => `${i + 1}:N${n}`).join(' ')]]); Object.assign(t.footprints[0].pads[14], { size: { x: 3, y: 3 } })
+  ok(chipReview(t).findings.some(f => f.rule === 'input-open' && /U1/.test(f.title)), '74HC00 im QFN-14 mit Pad 15: offener Eingang erkannt')
+}
+
+console.log('Pull-up hinter ungleichen Widerständen, Gate-Spannung unbekannter Typen')
+{
+  // 1 MΩ an 12 V, 10 Ω zum Pin: ohne Gegenlast stehen dort die vollen 12 V
+  rot([NT('+12V'), ['U1', 'ESP32-C3', 'x:QFN', '1/VDD:+3V3 2/GND:GND 3/IO4:SIG'], ['R1', '1M', R, '1:+12V 2:X'], ['R2', '10', R, '1:X 2:SIG']], 'pin-voltage', '1 MΩ und 10 Ω in Reihe', /12 V/)
+  const g = (q: string): P[] => [NT('+12V'), ['U3', 'MCP1416', 'Package_TO_SOT_SMD:SOT-23-5', '2/VDD:+5V 3/IN:PWM 4/GND:GND 5/OUT:G1'], ['Q1', q, 'Package_TO_SOT_THT:TO-220-3', '1/G:G1 2/D:OUT 3/S:GND'], ['J2', 'Last', T, '1:+12V 2:OUT']]
+  ok(offen(g('XYZ100N N-MOS'), /nötige Gate-Spannung/), 'unbekannter MOSFET an 5 V: nicht geprüft statt still'); ok(!offen(g('AO3400A'), /nötige Gate-Spannung/), 'bekannter Logiktyp an 5 V: geprüft')
+}
+console.log(failed ? `\n${failed} FEHLER` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

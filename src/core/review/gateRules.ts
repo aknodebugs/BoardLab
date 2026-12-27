@@ -54,7 +54,8 @@ export function gateRules(x: ValueCtx): void {
     }
     // Der Wert zählt vor der Herstellernummer: Sie kann noch vom Vorgänger stammen
     const v0 = f.value.toUpperCase(), own = GATE.find(([re]) => re.test(v0)), row = mosGate(v0) ?? (own ? undefined : mosGate(text(f))), spec = own?.[1] ?? row?.spec
-    if (!spec) { if (u < 4.5) open.push({ what: 'Gate-Spannung des MOSFET', why: 'nötige Gate-Spannung des Typs nicht hinterlegt', ref: f.ref }); continue }
+    // Ohne Datenblattwert ist erst eine Gate-Spannung ab etwa 10 V für übliche Leistungstypen unkritisch
+    if (!spec) { if (u < 9.5) open.push({ what: 'Gate-Spannung des MOSFET', why: 'nötige Gate-Spannung des Typs nicht hinterlegt', ref: f.ref }); continue }
     if (u >= spec * 0.95) continue
     const amps = c.amps(d) ?? (conns(d).length ? loadAmps : undefined), src = own?.[2] ?? (row!.read ? row!.src : `${f.value}: ${NOT_READ}`)
     if (SMALL.test(v0) && row && u > row.vth) {

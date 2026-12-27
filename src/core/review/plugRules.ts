@@ -1,11 +1,12 @@
 // Steckmodule, Lüfterstecker, Servos und Temperaturfühler: Fehler zwischen der Platine und dem, was daran gesteckt wird. Die Platine ist dabei elektrisch
 // in Ordnung, das Gerät läuft trotzdem nicht. Beurteilt wird nur, was Wert, Bauform oder Netznamen eindeutig zeigen.
 import { isPin, type Footprint, type Pad } from '../model'
+import { netCurrents } from '../current/ampacity'
 import { ntcIn } from '../design/fnValues'
 import { STEPPERS, type StepperType } from '../design/io'
 import { netLeaf } from '../netNames'
 import { prefix, show } from './derating'
-import { regulatorNets } from './voltages'
+import { regulatorNets, type NetVoltage } from './voltages'
 import { de, READY_MODULE, tools, type ValueCtx } from './valueRules'
 
 /** Treibermodul im Steckplatz mit 2 × 8 Stiften (Pololu-Belegung) */
@@ -14,9 +15,16 @@ export const stepperOf = (f: Footprint): StepperType | undefined => /Pololu_Brea
 const BREAKOUT = /\bGY-|MODUL|BREAKOUT|BOARD|PIN_?(?:HEADER|SOCKET)|^MODULE:|^CONNECTOR/i
 /** Anteil der Versorgung, den ein Fühler bei 25 °C übrig lassen soll (Richtwert): Außerhalb ändert sich die Spannung mit der Temperatur kaum noch */
 const NTC_SPAN = [0.12, 0.88] as const
+/** Obere Grenze für Fühler ab 47 kΩ: Sie messen meist heiße Teile (Heizbett, Düse), dort sinkt ihr Widerstand weit unter den Wert bei 25 °C */
+const NTC_TOP_HOT = 0.96
+/** 3V3(OUT) des Pico (A) */
+const PICO_OUT = 0.3
+
+/** Höchste Spannung im Betrieb: voller Akku, Obergrenze einer Vorgabe. Liegt die hergeleitete weit über der Nennspannung des Netzes, ist die Herleitung zweifelhaft */
+const topVolts = (v: NetVoltage) => v.v <= 1.2 * v.nom || v.sources.some(s => s.kind === 'vorgabe') ? v.v : v.nom
 
 export function plugRules(x: ValueCtx): void {
-  const { limits: c, add, open } = x, { text, role, isConn, at, resAt, rail, names } = tools(c), board = c.board
+  const { limits: c, add, open } = x, { text, role, isConn, at, resAt, rail, names } = tools(c), board = c.board, cur = netCurrents(board)
   const pins = (f: Footprint) => f.pads.filter(p => isPin(p)), pad = (f: Footprint, re: RegExp) => pins(f).find(p => re.test(role(f, p).replace(/[~{}/]/g, '').toUpperCase()))
 
   // ---------------------------------------------------------------- Schrittmotormodul: Freigabe und Motorspannung
@@ -54,17 +62,21 @@ export function plugRules(x: ValueCtx): void {
   // ---------------------------------------------------------------- Baustein an zu hoher Versorgung (Controller und Regler haben eigene Regeln)
   for (const f of c.parts) {
     const d = c.data(f); if (d?.cls !== 'ic' || !d.vccMax || BREAKOUT.test(f.value) || BREAKOUT.test(f.lib) || regulatorNets(board, f, c.gnd, c.roles(f))) continue
-    const own = d.supplyPin, hit = pins(f).filter(p => p.net && (own ? role(f, p) === own : /^([AD]?V(CC|DD)|VDD_?IO|VCC_?IO)\d?$/.test(role(f, p)))).map(p => ({ p, v: c.volts.get(p.net) })).filter(q => q.v && !q.v.sources.some(s => s.doubt) && (q.v.nom ?? q.v.v) > d.vccMax! * 1.02)
-      .sort((a, b) => b.v!.v - a.v!.v)[0]
+    const own = d.supplyPin, hit = pins(f).filter(p => p.net && (own ? role(f, p) === own : /^([AD]?V(CC|DD)|VDD_?IO|VCC_?IO)\d?$/.test(role(f, p)))).flatMap(p => { const v = c.volts.get(p.net); return v ? [{ p, v, top: topVolts(v) }] : [] }).filter(q => !q.v.sources.some(s => s.doubt) && (q.v.nom > d.vccMax! * 1.02 || q.top > d.vccMax! * 1.01))
+      .sort((a, b) => b.top - a.top)[0], over = hit && hit.v.nom > d.vccMax * 1.02, u = hit && (over ? hit.v.nom : hit.top)
     // Gibt es den Typ auch für höhere Spannung (Hinweis in den Bauteildaten), entscheidet die genaue Ausführung
-    if (hit) add(d.note ? 'warn' : 'error', 'chip-supply', `${f.ref} (${f.value}): ${show(hit.v!.nom ?? hit.v!.v, 'V')} an ${role(f, hit.p)}, erlaubt sind höchstens ${show(d.vccMax, 'V')}`, `${c.name(hit.p.net)} führt ${show(hit.v!.nom ?? hit.v!.v, 'V')} (${hit.v!.how}). ${d.note ? `${d.note}. ` : ''}Den Baustein aus einer Schiene bis ${show(d.vccMax, 'V')} versorgen und die Signalpegel dazu prüfen.`, `Bauteildaten ${d.mpn}`, [f.ref], hit.p.at)
+    // Nur am oberen Ende des Bereichs darüber (voller Akku, höchste Eingangsspannung): Die Nennspannung passt, deshalb Warnung
+    if (hit) add(d.note || !over ? 'warn' : 'error', 'chip-supply', `${f.ref} (${f.value}): ${over ? '' : 'bis '}${show(u!, 'V')} an ${role(f, hit.p)}, erlaubt sind höchstens ${show(d.vccMax, 'V')}`, `${c.name(hit.p.net)} führt ${over ? '' : `als Nennspannung ${show(hit.v.nom, 'V')}, höchstens `}${show(u!, 'V')} (${hit.v.how}). ${d.note ? `${d.note}. ` : ''}Den Baustein aus einer Schiene bis ${show(d.vccMax, 'V')} versorgen und die Signalpegel dazu prüfen.`, `Bauteildaten ${d.mpn}`, [f.ref], hit.p.at)
   }
 
   // ---------------------------------------------------------------- 3,3-V-Ausgang eines Fertigmoduls überlastet
   for (const f of c.parts) {
     if (!/PICO/i.test(text(f)) || !READY_MODULE.test(text(f))) continue
-    const p = pad(f, /^3V3(_?OUT)?$/), i = p?.net ? c.amps(p.net) : undefined
-    if (i !== undefined && i > 0.5 * 1.001 && !c.on(p!.net).some(q => q.f !== f && c.isIC(q.f) && /OUT|^VO$/.test(role(q.f, q.pad)))) add('warn', 'module-output', `${f.ref}: ${show(i, 'A')} an ${c.name(p!.net)}, der 3,3-V-Ausgang des Pico liefert höchstens 300 mA`, `Der Regler sitzt auf dem Modul und versorgt auch den Controller. Größere Lasten an 5 V oder einen eigenen Regler legen.`, 'Raspberry Pi Pico Datasheet, Kap. „Pinout": 3V3(OUT) möglichst unter 300 mA belasten', [f.ref], p!.at)
+    const p = pad(f, /^3V3(_?OUT)?$/), x3 = p?.net ? cur.get(p.net) : undefined, i = x3?.current
+    if (i === undefined || i <= PICO_OUT * 1.001 || c.on(p!.net).some(q => q.f !== f && c.isIC(q.f) && /OUT|^VO$/.test(role(q.f, q.pad)))) continue
+    // Eine Stromklasse fasst mehrere Netze in halben Ampere zusammen und nennt den größten Strom darin: Bis 0,5 A kann dieses Netz darunter liegen
+    if (x3!.from === 'class' && i <= 0.5 * 1.001) open.push({ what: 'Strom am 3,3-V-Ausgang des Pico', why: `nur als Netzklasse bis ${show(i, 'A')} eingetragen, erlaubt sind ${show(PICO_OUT, 'A')}`, ref: f.ref })
+    else add('warn', 'module-output', `${f.ref}: ${show(i, 'A')} an ${c.name(p!.net)}, der 3,3-V-Ausgang des Pico liefert höchstens 300 mA`, `Der Regler sitzt auf dem Modul und versorgt auch den Controller. Größere Lasten an 5 V oder einen eigenen Regler legen.`, 'Raspberry Pi Pico Datasheet, Kap. „Pinout": 3V3(OUT) möglichst unter 300 mA belasten', [f.ref], p!.at)
   }
 
   // ---------------------------------------------------------------- NTC und Vorwiderstand
@@ -81,13 +93,14 @@ export function plugRules(x: ValueCtx): void {
       const up = resAt(n).filter(r => rail(r.to) !== undefined); if (!up.length || at(n).some(q => q !== f && /^(TH|NTC|RT)$/.test(prefix(q)))) continue
       const own = th ? /(\d+(?:[.,]\d+)?)\s*k/i.exec(f.value)?.[1] : undefined, r25 = own ? parseFloat(own.replace(',', '.')) * 1000 : asked, r = 1 / up.reduce((s, q) => s + 1 / (q.ohm ?? NaN), 0)
       if (!r25 || Number.isNaN(r)) { open.push({ what: 'Vorwiderstand des NTC', why: r25 ? 'Widerstandswert nicht lesbar' : 'Widerstand des Fühlers bei 25 °C nicht bekannt', ref: up[0].f.ref }); continue }
-      const down = resAt(n).filter(q => c.gnd(q.to)).reduce((s, q) => s + 1 / (q.ohm ?? Infinity), 0), low = 1 / (1 / r25 + down), share = low / (low + r)
-      if (share < NTC_SPAN[0] || share > (r25 >= 47e3 ? 0.96 : NTC_SPAN[1])) add('warn', 'ntc-pull', `${names(up.map(q => q.f))}: ${show(r, 'Ω')} passt nicht zum NTC mit ${show(r25, 'Ω')} an ${f.ref}`, `Bei 25 °C stehen an ${c.name(n)} ${show(share * rail(up[0].to)!, 'V')} von ${show(rail(up[0].to)!, 'V')}. Die Spannung bewegt sich mit der Temperatur kaum, der Messwert wird grob oder steht am Anschlag. Den Vorwiderstand in der Größe des Fühlers wählen: ${show(r25, 'Ω')} (0,5- bis 2-fach).`, `Spannungsteiler R(25 °C) / (R + Vorwiderstand), sinnvoll sind ${de(NTC_SPAN[0] * 100, 0)} bis ${de(NTC_SPAN[1] * 100, 0)} % (Richtwert)`, [...up.map(q => q.f.ref), f.ref], up[0].f.at)
+      const par = resAt(n).filter(q => c.gnd(q.to)), dark = par.find(q => !q.ohm); if (dark) { open.push({ what: 'Vorwiderstand des NTC', why: 'Widerstand parallel zum Fühler nicht lesbar', ref: dark.f.ref }); continue }
+      const top = r25 >= 47e3 ? NTC_TOP_HOT : NTC_SPAN[1], down = par.reduce((s, q) => s + 1 / q.ohm!, 0), low = 1 / (1 / r25 + down), share = low / (low + r)
+      if (share < NTC_SPAN[0] || share > top) add('warn', 'ntc-pull', `${names(up.map(q => q.f))}: ${show(r, 'Ω')} passt nicht zum NTC mit ${show(r25, 'Ω')} an ${f.ref}`, `Bei 25 °C stehen an ${c.name(n)} ${show(share * rail(up[0].to)!, 'V')} von ${show(rail(up[0].to)!, 'V')}. Die Spannung bewegt sich mit der Temperatur kaum, der Messwert wird grob oder steht am Anschlag. Den Vorwiderstand in der Größe des Fühlers wählen: ${show(r25, 'Ω')} (0,5- bis 2-fach).`, `Spannungsteiler R(25 °C) / (R + Vorwiderstand), sinnvoll sind ${de(NTC_SPAN[0] * 100, 0)} bis ${de(top * 100, 0)} % (Richtwert${r25 >= 47e3 ? ' für Fühler ab 47 kΩ' : ''})`, [...up.map(q => q.f.ref), f.ref], up[0].f.at)
     }
   }
 }
 
 export const PLUG_INFO: Record<string, [checked: string, limit: string]> = {
   'module-enable': ['Freigabe der Schrittmotormodule', 'EN vom Controller geschaltet, Low = ein'], 'module-voltage': ['Motorspannung an Schrittmotormodulen', 'höchste Spannung des Modultyps'],
-  'chip-supply': ['Versorgungsspannung der Bausteine', 'höchste Spannung laut Bauteildaten'], 'servo-supply': ['Versorgung der Servoanschlüsse', 'mindestens 4,5 V'], 'module-output': ['Strom aus dem 3,3-V-Ausgang des Pico', 'höchstens 300 mA'], 'ntc-pull': ['Vorwiderstand zum NTC-Fühler', 'Teiler bei 25 °C zwischen 12 und 88 %']
+  'chip-supply': ['Versorgungsspannung der Bausteine', 'höchste Spannung laut Bauteildaten'], 'servo-supply': ['Versorgung der Servoanschlüsse', 'mindestens 4,5 V'], 'module-output': ['Strom aus dem 3,3-V-Ausgang des Pico', 'höchstens 300 mA'], 'ntc-pull': ['Vorwiderstand zum NTC-Fühler', 'Teiler bei 25 °C zwischen 12 und 88 %, ab 47 kΩ bis 96 % (Richtwert)']
 }
