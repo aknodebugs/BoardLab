@@ -153,7 +153,9 @@ function planeFills(pieces: PlanePiece[], drills: { at: Vec2; net: number; on(la
   })
 }
 /** edges: geschlossene Linien, die Bauformen auf die Umrisslage zeichnen (auf der Platine → im Bauteil) */
-interface Note { offsetPads: number; oddSlots: number; special: number; fonts?: Map<string, number>; edges?: Map<Shape, Shape> }
+interface Note { offsetPads: number; oddSlots: number; special: number; fonts?: Map<string, number>; edges?: Map<Shape, Shape>; /** Sperrbereiche mit mehreren Umrissen, gelesen ist nur der erste */ bans?: number }
+/** Fläche oder Sperrbereich mit mehreren Umrissen in einem Stück */
+const manyLoops = (path: unknown) => Array.isArray(path) && Array.isArray(path[0]) && path.length > 1
 const noFont = (note: Note, t: { font?: string }) => { if (t.font && note.fonts) note.fonts.set(t.font, (note.fonts.get(t.font) ?? 0) + 1) }
 /** Angabe der Datei in mil, „nicht gesetzt" bleibt undefined */
 const nOr = (v: unknown) => v === null || v === undefined || v === '' ? undefined : num(v)
@@ -285,6 +287,7 @@ function fillFootprint(f: Footprint, fpDoc: Doc | undefined, c: Place, note: Not
       put(side(lay), shapesOf(d, fill, mir), shapesOf(d, fill, T))
     } else if (e.type === 'REGION') {
       const lay = c.L(d.layerId), o = pathOutline(d.path); if (!o || (!isCu(lay) && lay !== '*') || str(d.regionType) === 'CONSTRAINT') continue
+      if (manyLoops(d.path)) note.bans = (note.bans ?? 0) + 1
       for (const b of bansOf(d, side(lay), c.copperLayers, planes)) regions.push({ ...b, poly: o.map(T), ...(f.ref ? { part: f.ref } : {}) })
     } else if (e.type === 'STRING' || e.type === 'IMAGE') {
       const lay = c.L(d.layerId); if (!lay || lay === '*') continue
@@ -523,7 +526,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     else if (o.type === 'TEARDROP') { if (isCu(lay)) areaZone(lay, net(d.netName), pathAreas(d.path), { tear: true }) }
     else if (o.type === 'POUR') {
       const area = pathOutline(d.path), kind = (d.pourType ?? {}) as Rec
-      if (Array.isArray(d.path) && Array.isArray(d.path[0]) && d.path.length > 1) multi++
+      if (manyLoops(d.path)) multi++
       if (!isCu(lay) || !area) { skip('Kupferfläche'); continue }
       if (str(kind.pourType) && str(kind.pourType) !== 'SOLID') grid++
       pourIn.push({ id: o.id, area, layer: lay, layerId: num(d.layerId), net: net(d.netName), order: num(d.order, 1), island: !!d.keepIsland, fine: mm(kind.fineness) })
@@ -563,7 +566,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     } else if (o.type === 'REGION') {
       if (str(d.regionType) === 'CONSTRAINT' || (Array.isArray(d.prohibitType) && d.prohibitType.length === 1 && str(d.prohibitType[0]) === '9')) { ruleAreas++; continue }
       const area = pathOutline(d.path), bans = isCu(lay) || lay === '*' ? bansOf(d, lay, copperLayers, planes) : []
-      if (area && bans.length) for (const b of bans) pourCutouts.push({ ...b, poly: area })
+      if (area && bans.length) { if (manyLoops(d.path)) note.bans = (note.bans ?? 0) + 1; for (const b of bans) pourCutouts.push({ ...b, poly: area }) }
       else if (Array.isArray(d.prohibitType) && !d.prohibitType.length) continue // ohne angekreuztes Verbot ist der Bereich wirkungslos, EasyEDA gießt hindurch
       else skip(area && (isCu(lay) || lay === '*') ? 'Sperrbereich ohne lesbares Verbot' : 'Sperrbereich auf einer Lage ohne Kupfer')
     } else if (o.type === 'OBJ') skip('eingebettete Bilddatei')
@@ -577,6 +580,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
   if (grid) warnings.push(`${grid} Kupferfläche(n) sind in EasyEDA als Gitter oder Schraffur angelegt, BoardLab zeigt sie voll gefüllt.`)
   if (ruleAreas) warnings.push(`${ruleAreas} Bereich(e) mit eigenen Entwurfsregeln („Constraint Region") nicht übernommen – dort prüft BoardLab mit den Regeln der ganzen Platine.`)
   if (note.fonts?.size) warnings.push(`Text in einer Schriftart, deren Umrisse nicht in der Datei liegen: ${[...note.fonts].map(([f, n]) => `${n} × „${f}"`).join(', ')}. BoardLab zeigt und druckt ihn in seiner Strichschrift – Breite und Aussehen weichen ab.`)
+  if (note.bans) warnings.push(`${note.bans} Sperrbereich(e) mit mehreren Umrissen in einem Stück: BoardLab liest nur den ersten. Bitte mit EasyEDA vergleichen und fehlende Teile als eigenen Sperrbereich zeichnen.`)
   if (note.special) warnings.push(`${note.special} Pad(s) haben in EasyEDA je Lage eine andere Form. BoardLab zeigt überall die Grundform – Restring und Abstände auf den übrigen Lagen bitte ansehen.`)
   if (note.offsetPads) warnings.push(`${note.offsetPads} Pad(s) mit versetzter Bohrung: Diese Angabe kam in keinem Prüfprojekt vor – Lage der Bohrung bitte ansehen.`)
   if (note.oddSlots) warnings.push(`${note.oddSlots} Langloch/Langlöcher stehen schräg zum Pad und sind auf 0° oder 90° gerundet.`)

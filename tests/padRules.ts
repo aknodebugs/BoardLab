@@ -128,6 +128,8 @@ console.log('Regeln unter der Fertigungsgrenze')
   const l = rulesBelowFab(b.rules!, fabFor(b))
   ok(l.length === 7 && ['Grundregel: Abstand 0,05 mm', 'Kantenabstand 0,1 mm', 'Klasse Fein: Via-Bohrung 0,1 mm', 'Abstand innerhalb der Klasse 0,08 mm', 'Paar USB: Abstand 0,09 mm', 'Paar USB: Leiterbahnbreite 0,08 mm', 'Bauteil J1: Abstand 0,06 mm'].every(t => l.some(x => x.toLowerCase().includes(t.toLowerCase()))), `alle Stellen genannt: ${l.length}, z. B. „${l[4]}"`)
   ok(!rulesBelowFab(defaultRules(base()), fabFor(base())).length, 'Vorgaben liegen nie darunter')
+  const std = rulesBelowFab({ ...defaultRules(base()), trackStd: 0.05, viaStd: { d: 0.2, drill: 0.1 }, holeToHole: 0.05, classes: [{ name: 'K', nets: ['A'], trackWidth: 0.05, trackStd: 0.05 }] }, fabFor(base()))
+  ok(std.length === 4 && /Breite für neue Bahnen 0,05/.test(std[0]) && /Bohrung für neue Vias 0,1/.test(std[1]) && /Durchmesser für neue Vias 0,2/.test(std[2]) && /Klasse K: Leiterbahnbreite/.test(std[3]), `auch die Maße, mit denen neu verlegt wird, gleiche nur einmal: ${std.join(' | ')}`)
 }
 
 console.log('Regeln aus Dateien')

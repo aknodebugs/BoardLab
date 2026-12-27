@@ -175,5 +175,12 @@ else {
   ok(l.join() === '24/RIGHT_TOP,undefined/undefined', `Schriftgröße und Ausrichtung freier Texte (${l.join()})`)
 }
 
+{
+  // Bus im alten Format: ein Linienzug wie beim Draht. Ein Draht daran ohne eigenen Namen hätte hier keine Verbindung und wird genannt
+  const text = sheet + L(['BUS', 'b1', [[300, 0, 300, 100]], 'st1', 0], ['ATTR', 'e90', 'b1', 'NET', 'D[0:1]', 0, 1, 300, 110, 0, 'st1', 0], ['WIRE', 'w9', [[300, 50, 340, 50]], 'st1', 0], ['BUSENTRY', 'n1', 300, 60, 310, 70])
+  const w = importBoard('T.epro', zipSync({ 'project.json': strToU8(JSON.stringify(project)), 'SYMBOL/symR.esym': strToU8(sym), 'FOOTPRINT/fpR.efoo': strToU8(foo), 'SHEET/sch1/1.esch': strToU8(text), 'PCB/': new Uint8Array(0) })).warnings
+  ok(w.some(x => /Draht am Bus „D\[0:1\]" ohne eigenen Netznamen/.test(x)) && w.some(x => /Busanschluss/.test(x)), `Bus des alten Formats: ${w.filter(x => /Bus/.test(x)).join(' | ')}`)
+}
+
 if (failed) { console.log(`\n${failed} Fehler`); process.exit(1) }
 console.log('\nalle Prüfungen bestanden')

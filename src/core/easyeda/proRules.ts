@@ -23,7 +23,8 @@ const rec = (v: unknown): Rec => v && typeof v === 'object' && !Array.isArray(v)
 const PROBE: Record<string, (c: Rec) => unknown[]> = {
   TRACK: c => list(rec(c.track).content).flatMap(x => [x.stroMin, x.stroDef]), RADIUS: c => [c.minRadius, c.defRadius], SAFE: c => list(c.safeSpacing).map(x => (x.content as number[][] | undefined)?.[0]?.[0]),
   COPPER: c => [...list(rec(c.sglPad).content), ...list(rec(c.mulPad).content)].map(x => x.spoWidth), DIFFER_ENTAIL: c => list(rec(c.stroWidth).content).map(x => x.stroDef),
-  SOLDER: c => [c.padTopExpan, c.padBotExpan].map(x => Math.abs(num(x))), PASTE: c => [c.padTopExpan, c.padBotExpan].map(x => Math.abs(num(x))), NET_LENGTH_TOLERANCE: c => [c.netLengthTolerance]
+  // ohne Angabe an den Pads zählen die Vias; dort gilt ein Wert unter 1 als mm (−0,3 mil gäbe es nicht), deshalb durch 5
+  SOLDER: c => [c.padTopExpan, c.padBotExpan].some(x => num(x)) ? [c.padTopExpan, c.padBotExpan].map(x => Math.abs(num(x))) : [c.viaTopExpan, c.viaBotExpan].map(x => Math.abs(num(x)) / 5), OTHER: c => [c.holeClearance], PASTE: c => [c.padTopExpan, c.padBotExpan].map(x => Math.abs(num(x))), NET_LENGTH_TOLERANCE: c => [c.netLengthTolerance]
 }
 const MIL_FROM: Record<string, number> = { SOLDER: 0.2, PASTE: 0.2 }
 function inMil(kind: string, c: Rec): Rec {
@@ -148,13 +149,13 @@ export function readProRules(objs: RawObj[]): ProRules {
         const v = (k: string) => { const x = len(num(c?.[k]) * 2); return x > 0 ? x : undefined }
         return { dMin: v('minRadius'), drillMin: v('minInner'), d: v('defRadius'), drill: v('defInner') }
       }
-      const w = width(trk), v = via(rad), trackWidth = w.min ?? w.std ?? d.trackWidth
+      const w = width(trk), v = via(rad), holes = len(ctx('OTHER')?.holeClearance), trackWidth = w.min ?? w.std ?? d.trackWidth
       const viaDia = v.dMin ?? v.d ?? d.viaDia, viaDrill = v.drillMin ?? v.drill ?? d.viaDrill
       const out: DesignRules = fileRules(board, {
         clearance: clr(sf), trackWidth, viaDia, viaDrill, edge: Math.min(trackEdge ?? d.edge, pourEdge ?? Infinity), origin: 'aus der EasyEDA-Datei',
         ...((g => g && g > (clr(sf) ?? Infinity) + 1e-6 && g < 0.4 ? { clearanceStd: g } : {})(wideGapOf(sf))),
         ...(trackEdge && pourEdge !== undefined && trackEdge > pourEdge + 1e-6 ? { edgeStd: trackEdge } : {}),
-        ...(w.std ? { trackStd: Math.max(w.std, trackWidth) } : {}),
+        ...(w.std ? { trackStd: Math.max(w.std, trackWidth) } : {}), ...(holes > 0 ? { holeToHole: holes } : {}),
         ...(v.d && v.drill ? { viaStd: { d: Math.max(v.d, viaDia), drill: Math.max(v.drill, viaDrill) } } : {})
       })
       // Netzklassen: Netze mit denselben abweichenden Regeln (Abstand, Breite, Via) zusammenfassen
