@@ -22,7 +22,7 @@ import { readNearModel } from '../src/main/nearModels'
 import { quiet, rootOf, sameParts, sameState } from '../src/renderer/src/quiet'
 import { styleOf } from '../src/renderer/src/boardStyle'
 import { defaultTransform, libraryPlacement, type LibraryModel } from '../src/renderer/src/modelLibrary'
-import { modelSummary, refReason } from '../src/renderer/src/modelRows'
+import { modelSummary, refReason, standCount } from '../src/renderer/src/modelRows'
 import { autoKey, wantsModel, type AutoModel } from '../src/renderer/src/modelAuto'
 import type { ModelFile } from '../src/renderer/src/modelLoad'
 
@@ -312,6 +312,9 @@ console.log('=== Liste der Bauteile ohne echtes Modell')
   ok(row('X:Fremd')!.why.length === 3 && /auf diesem Rechner nicht/.test(row('X:Fremd')!.why[0]) && /passt keine Bauform/.test(row('X:Fremd')!.why[1]) && /Teilenummer/.test(row('X:Fremd')!.why[2]), 'mit Gründen: Pfad fehlt, kein Treffer, keine Nummer')
   ok(row('X:Ohne')!.why.some(w => /angehalten/.test(w)) && row('X:Innen')!.why.some(w => /VRML/.test(w)), 'angehaltene Suche und eingebettetes .wrl werden genannt')
   ok(s.drawn.length === 1 && s.drawn[0].refs.join() === 'R5' && !row('X:Gut'), 'angenommener Körper steht nicht mehr in der Liste')
+  const n = standCount(s), at = (r: string) => s.bare.get(fs.findIndex(f => f.ref === r))
+  ok(at('R2') === 'stand' && at('R5') === 'drawn' && at('R1') === undefined && at('R4') === undefined && at('TP1') === undefined && n.stand === s.without.reduce((k, g) => k + g.refs.length, 0) + 1 && n.real + n.stand + n.load === s.total && n.text === '2 echte Modelle · 5 Platzhalter (nicht maßgetreu)', `Zustand je Bauteil, Schild und Liste zählen gleich: ${n.text}`)
+  ok([...modelSummary(plan, new Map(), files, true).bare.values()].filter(x => x === 'load').length > 0 && /laden noch|lädt noch/.test(standCount(modelSummary(plan, new Map(), files, true)).text), 'solange gesucht wird, heißt es „lädt", nicht „Platzhalter"')
   ok(modelSummary(plan, new Map(), files, true).without.find(g => g.lib === 'X:Fremd')!.open, 'solange gesucht wird, ist nichts endgültig')
   const poor = part('R8', { models: [A], lib: 'X:Arm' }), alone = modelSummary(planModels(plate([poor]), () => false), new Map([[autoKey(poor), { model: null, src: 'none', detail: '', miss: ['noLibrary', 'noNumber'] } as AutoModel]]), files, false).without[0]
   ok(alone.why.length === 2 && /nicht eingerichtet/.test(alone.why[0]), 'ohne KiCad-Bibliothek: ein Grund für alle, statt jeder fehlenden Datei einzeln')

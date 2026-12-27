@@ -19,6 +19,15 @@ export interface ModelSummary {
   without: ModelGroup[]
   /** gezeichneter Körper vom Nutzer angenommen */
   drawn: ModelGroup[]
+  /** Bauteile ohne echtes Modell, nach ihrem Platz in Board.footprints: lädt noch, Platzhalter oder als Platzhalter angenommen */
+  bare: Map<number, Bare>
+}
+export type Bare = 'load' | 'stand' | 'drawn'
+/** „12 echte Modelle · 3 Platzhalter (nicht maßgetreu)"; stand zählt angenommene mit, denn auch sie sind nur gezeichnet */
+export function standCount(s: Pick<ModelSummary, 'real' | 'bare'>): { real: number; stand: number; load: number; text: string } {
+  let load = 0; for (const v of s.bare.values()) if (v === 'load') load++
+  const stand = s.bare.size - load
+  return { real: s.real, stand, load, text: [`${s.real} ${s.real === 1 ? 'echtes Modell' : 'echte Modelle'}`, stand ? `${stand} Platzhalter (nicht maßgetreu)` : '', load ? `${load} ${load === 1 ? 'lädt' : 'laden'} noch` : ''].filter(Boolean).join(' · ') }
 }
 
 const MISS: Record<Miss, string> = {
@@ -61,9 +70,9 @@ function reasons(p: PartModels, known: Map<string, AutoModel>, files: Map<string
 const part = (f: Footprint) => f.lib || '(ohne Bauform)'
 /** searching: Suche läuft gerade; wanted: braucht das Bauteil ein Modell? (Standard: modelAuto.wantsModel) */
 export function modelSummary(plan: ModelPlan, known: Map<string, AutoModel>, files: Map<string, ModelFile>, searching: boolean, wanted: (f: Footprint) => boolean = wantsModel): ModelSummary {
-  const out: ModelSummary = { total: 0, real: 0, from: {}, auto: { easyeda: 0, kicad: 0 }, without: [], drawn: [] }
+  const out: ModelSummary = { total: 0, real: 0, from: {}, auto: { easyeda: 0, kicad: 0 }, without: [], drawn: [], bare: new Map() }
   const without = new Map<string, ModelGroup>(), drawn = new Map<string, ModelGroup>()
-  for (const p of plan.parts) {
+  for (const [i, p] of plan.parts.entries()) {
     const f = p.f
     if (f.dnp || !f.ref || !p.use.length && !wanted(f)) continue
     out.total++
@@ -73,6 +82,7 @@ export function modelSummary(plan: ModelPlan, known: Map<string, AutoModel>, fil
       continue
     }
     const { why, open } = reasons(p, known, files, searching), into = f.drawn ? drawn : without, key = part(f), g = into.get(key)
+    out.bare.set(i, open ? 'load' : f.drawn ? 'drawn' : 'stand')
     if (g) { g.refs.push(f.ref); g.open ||= open; for (const w of why) if (!g.why.includes(w)) g.why.push(w) } else into.set(key, { lib: f.lib, refs: [f.ref], why: [...why], open })
   }
   const sorted = (m: Map<string, ModelGroup>) => [...m.values()].map(g => ({ ...g, refs: g.refs.sort(refSort) })).sort((a, b) => b.refs.length - a.refs.length || a.lib.localeCompare(b.lib))

@@ -24,6 +24,8 @@ export interface ViewToolsProps {
   pkgs?: Map<string, PkgInfo>
   selected?: string | null
   onSelect?: (ref: string | null) => void
+  /** Echte Modelle und Platzhalter (modelRows.standCount); on: echte Modelle eingeschaltet, only: nur Platzhalter hervorheben */
+  models?: { real: number; stand: number; load: number; text: string; on: boolean; only: boolean; setOnly: (on: boolean) => void } | null
   /** Bild sichern: Dateiname und PNG als Daten-URL */
   onSave: (name: string, dataUrl: string) => unknown
 }
@@ -43,6 +45,10 @@ const Glyph = ({ children }: { children: ReactNode }) => <svg className="ico" vi
 
 const CSS = `
 .vtools { position: absolute; left: 14px; z-index: 3; display: flex; flex-direction: column; gap: 2px; padding: 4px; background: var(--vp-bar); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 10px; }
+.vtstand { position: absolute; right: 14px; bottom: 14px; z-index: 3; max-width: calc(100% - 28px); display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 6px 10px; font-size: 12.5px; background: var(--vp-bar); backdrop-filter: blur(8px); border: 1px solid var(--line); border-radius: 10px; }
+.vtstand i { display: inline-block; width: 11px; height: 11px; margin-right: 6px; vertical-align: -1px; border: 1.5px solid #e08a3c; background: #e08a3c40; border-radius: 2px; }
+.vtstand label { display: flex; align-items: center; gap: 6px; cursor: pointer; } .vtstand input { margin: 0; }
+.vtcard p.warnline { color: var(--warn, #c77700); }
 .vtools button { width: 34px; height: 33px; padding: 0; border: none; background: transparent; display: grid; place-items: center; border-radius: 8px; color: var(--text); }
 .vtools button:hover:not(:disabled) { background: var(--hover2); }
 .vtools button .ico { width: 20px; height: 20px; stroke-width: 1.6; }
@@ -106,7 +112,7 @@ const toDataUrl = (b: Blob) => new Promise<string>((ok, fail) => { const r = new
 const cardOf = (id: ToolId) => id === 'xray' || id === 'explode' ? 'layers' : id
 const pct = (v: number) => `${Math.round(v * 100)} %`
 
-export function ViewTools({ viewer, board, viewRev, pkgs, selected, onSelect, onSave }: ViewToolsProps) {
+export function ViewTools({ viewer, board, viewRev, pkgs, selected, onSelect, onSave, models }: ViewToolsProps) {
   const root = useRef<HTMLDivElement>(null), stage = useStage(root)
   const [xray, setXray] = useState(false)
   const [explode, setExplode] = useState(0)
@@ -229,6 +235,9 @@ export function ViewTools({ viewer, board, viewRev, pkgs, selected, onSelect, on
         return <button key={t.id} className={on[t.id] ? 'on' : ''} aria-pressed={on[t.id]} aria-label={t.label} disabled={none} title={none ? 'Diese Platine hat keine Sperrbereiche.' : t.tip} onClick={() => toggle(t.id)}><Glyph>{t.icon}</Glyph></button>
       })}
     </div>
+    {models && place !== 'under' && <div className="vtstand" role="status" data-inset="b" data-help="auto-models">
+      {models.on ? <><span>{models.stand > 0 && <i />}{models.text}</span>{models.stand > 0 && <label><input type="checkbox" checked={models.only} onChange={e => models.setOnly(e.target.checked)} />Nur Platzhalter hervorheben</label>}</> : <span>Alle Bauteile gezeichnet (nicht maßgetreu)</span>}
+    </div>}
     {cards && <div className={'vtcards ' + place} data-inset={place === 'under' ? 'b' : place === 'beside' ? 'r' : 'l'}
       style={place === 'under' ? { left: low ? 14 : 64, maxHeight: Math.max(110, stage.h * 0.44) } : place === 'beside' ? { maxHeight: stage.h - 28 } : { left: 64, top: stage.top, maxHeight: Math.max(120, stage.h - stage.top - 14) }}>
       {(xray || explode > 0) && card('layers', 'Lagen', <>
@@ -286,6 +295,7 @@ export function ViewTools({ viewer, board, viewRev, pkgs, selected, onSelect, on
         <div className="seg" role="group" aria-label="Hintergrund"><button className={white ? '' : 'on'} aria-pressed={!white} onClick={() => setWhite(false)}>Durchsichtig</button><button className={white ? 'on' : ''} aria-pressed={white} onClick={() => setWhite(true)}>Weiß</button></div>
         <label className="ln"><input type="checkbox" checked={crop} onChange={e => setCrop(e.target.checked)} />Leeren Rand abschneiden</label>
         <p className="src">{cv ? `Bis ${Math.round(cv.clientWidth * scale)} × ${Math.round(cv.clientHeight * scale)} Bildpunkte. ` : ''}Schilder und Maße kommen mit aufs Bild.</p>
+        {models && (!models.on || models.stand > 0 || models.load > 0) && <p className="warnline">{!models.on ? 'Alle Bauteile sind nur gezeichnet, nicht maßgetreu.' : [models.stand ? `${models.stand === 1 ? 'Ein Bauteil ist' : `${models.stand} Bauteile sind`} nur Platzhalter und nicht maßgetreu.` : '', models.load ? `${models.load} ${models.load === 1 ? 'Modell lädt' : 'Modelle laden'} noch.` : ''].filter(Boolean).join(' ')}</p>}
         <div className="btns"><button className="primary" disabled={busy} onClick={() => void save()}>{busy ? 'Wird gezeichnet …' : 'PNG speichern'}</button></div>
         {msg && <p className="src" role="status">{msg}</p>}
       </>, () => setPic(false))}

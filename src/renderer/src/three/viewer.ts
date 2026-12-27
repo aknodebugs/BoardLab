@@ -60,7 +60,7 @@ export interface CurrentView {
   /** Wärmebild liegt darunter */
   underlay: boolean
 }
-interface PartEntry { f: Footprint; pk: PkgInfo; group: THREE.Group; center: Vec2; alt?: THREE.Group; /** Höhe aus: Datei, Bauform (geschätzt) */ fromFile: boolean }
+interface PartEntry { f: Footprint; /** Platz in Board.footprints */ at: number; pk: PkgInfo; group: THREE.Group; center: Vec2; alt?: THREE.Group; /** Höhe aus: Datei, Bauform (geschätzt) */ fromFile: boolean }
 /** Wärmekarte des Gehäuses (Gehäuse-Lage, mm, °C) */
 export interface CaseHeatView {
   min: [number, number, number]; max: [number, number, number]
@@ -310,7 +310,7 @@ export class Viewer {
 
     // Bauteile. Reihenfolge: echtes Modell (setModels) vor erzeugtem Körper einer bekannten Bauform vor dem Körper aus der Datei
     const ctx = partContext(board, n => isGround(board.nets[n] ?? ''))
-    for (const f of board.footprints) {
+    for (const [at, f] of board.footprints.entries()) {
       if (f.dnp) continue
       const pk = classify(f), own = useFileBody(f, pk)
       if (pk.kind === 'none' && !own) continue
@@ -322,7 +322,7 @@ export class Viewer {
       if (f.side === 'bottom') g.scale.y = -1
       g.userData.ref = f.ref
       this.partsGroup.add(g)
-      this.parts.push({ f, pk, group: g, center: add(rotate({ x: pk.cx, y: pk.cy }, f.rot), f.at), fromFile: own || f.height !== undefined })
+      this.parts.push({ f, at, pk, group: g, center: add(rotate({ x: pk.cx, y: pk.cy }, f.rot), f.at), fromFile: own || f.height !== undefined })
     }
     this.buildStacks()
 
@@ -531,7 +531,11 @@ export class Viewer {
     const pop = this.pop && new Set(this.pop.steps.slice(0, this.pop.i + 1).flat()), all = this.pop && new Set(this.pop.steps.flat())
     const ref = (i: number) => this.parts[i]?.f.ref ?? ''
     const dim = this.dim, ghost = dim !== null ? dim.op : this.stackOpt.xray ? 0.2 : null
-    s.state(i => this.partsOn && (!pop || pop.has(ref(i)) || !all!.has(ref(i))), i => ghost !== null && !(dim?.keep.has(ref(i))), ghost ?? 0.2, this.heat)
+    const bare = this.parts.map(p => this.bareOf(p)), only = this.bareOnly && this.realOn && !this.heat
+    // Mit „Nur Platzhalter hervorheben" treten alle anderen zurück. Eigenes Abblenden (Werkzeug, Röntgenbild) geht vor
+    const fade = (i: number) => ghost !== null ? !(dim?.keep.has(ref(i))) : only ? !bare[i] : bare[i] === 'stand'
+    s.state(i => this.partsOn && bare[i] !== 'load' && (!pop || pop.has(ref(i)) || !all!.has(ref(i))), fade, ghost ?? (only ? 0.28 : 0.62), this.heat)
+    for (const l of this.bareLines) l.visible = this.partsOn && !this.heat
     if (moved) { this.renderer.shadowMap.needsUpdate = true; this.bakeDirty = true }
     this.dirty = true
   }
@@ -719,6 +723,37 @@ export class Viewer {
       holder.userData.ref = pl.ref; holder.userData.side = pl.side
       if (part) { if (!part.alt) { part.alt = new THREE.Group(); part.alt.userData.ref = pl.ref; this.modelsGroup.add(part.alt) } part.alt.add(holder) }
       else { holder.userData.free = true; this.modelsGroup.add(holder) }
+    }
+  }
+  private bare: ReadonlyMap<number, 'load' | 'stand' | 'drawn'> = new Map()
+  private bareOnly = false
+  private bareLines: THREE.LineSegments[] = []
+  /** Bauteile ohne echtes Modell kenntlich machen (Platz in Board.footprints): Platzhalter durchscheinend mit farbiger Kante, ladende nur als
+   *  Umriss. only: die echten abblenden, damit die Platzhalter auffallen. Angenommene sehen normal aus, fallen mit only aber auch auf. */
+  setBare(bare: ReadonlyMap<number, 'load' | 'stand' | 'drawn'>, only = false) { this.bare = bare; this.bareOnly = only; this.touchParts() }
+  /** Zustand eines Bauteils; im Wärmebild und mit „Echte 3D-Modelle" aus gilt die Kennzeichnung nicht */
+  private bareOf(p: PartEntry | undefined) { return p && this.realOn && !this.heat && !p.alt ? this.bare.get(p.at) : undefined }
+  /** Hülle ohne angesteckten Gegenstecker samt Kabel: Der gehört nicht zum Bauteil */
+  private bodyOf(p: PartEntry, i: number): THREE.Box3 | undefined {
+    const plug = p.group.getObjectByName('plug'); if (!plug?.visible || p.alt && this.realOn) return this.boxes[i]
+    const b = new THREE.Box3(), q = new THREE.Box3(), back = this.pickRoot.matrixWorld.clone().invert(), walk = (o: THREE.Object3D) => { if (o === plug) return; const g = (o as THREE.Mesh).geometry; if (g && o.visible) { if (!g.boundingBox) g.computeBoundingBox(); b.union(q.copy(g.boundingBox!).applyMatrix4(back.clone().multiply(o.matrixWorld))) } o.children.forEach(walk) }
+    walk(p.group); return b
+  }
+  private markBare() {
+    for (const l of this.bareLines) { l.parent?.remove(l); l.geometry.dispose(); freeMaterial(l.material) }
+    this.bareLines = []
+    const pop = this.pop && new Set(this.pop.steps.slice(0, this.pop.i + 1).flat()), all = this.pop && new Set(this.pop.steps.flat()), P: Record<'load' | 'stand', number[]> = { load: [], stand: [] }
+    this.parts.forEach((p, i) => {
+      const s = this.bareOf(p), b = s && this.bodyOf(p, i)
+      if (!s || s === 'drawn' && !this.bareOnly || !b || b.isEmpty() || pop && all!.has(p.f.ref) && !pop.has(p.f.ref)) return
+      const y = this.liftOf(i), c = [0, 1, 2, 3, 4, 5, 6, 7].map(k => [k & 1 ? b.max.x : b.min.x, (k & 2 ? b.max.y : b.min.y) + y, k & 4 ? b.max.z : b.min.z])
+      for (const [u, v] of [[0, 1], [1, 3], [3, 2], [2, 0], [4, 5], [5, 7], [7, 6], [6, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) P[s === 'load' ? 'load' : 'stand'].push(...c[u], ...c[v])
+    })
+    for (const k of ['load', 'stand'] as const) {
+      if (!P[k].length) continue
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P[k], 3))
+      const l = new THREE.LineSegments(g, new THREE.LineBasicMaterial(k === 'load' ? { color: 0x9aa7b4, transparent: true, opacity: 0.55 } : { color: 0xe08a3c, transparent: true, opacity: 0.95, toneMapped: false }))
+      l.renderOrder = 21; l.visible = this.partsOn; this.root.add(l); this.bareLines.push(l)
     }
   }
   setRealModels(on: boolean) { if (this.realOn === on) return; this.realOn = on; this.touchParts() }
@@ -1046,6 +1081,7 @@ export class Viewer {
   private popLines?: THREE.LineSegments
   /** Rahmen um die Teile des aktuellen Schritts, auch durch höhere Teile hindurch sichtbar */
   private markPop() {
+    this.markBare()
     if (this.popLines) { this.popLines.parent?.remove(this.popLines); this.popLines.geometry.dispose(); freeMaterial(this.popLines.material); this.popLines = undefined }
     const now = new Set(this.pop?.steps[this.pop.i] ?? []), P: number[] = []
     if (!now.size) return

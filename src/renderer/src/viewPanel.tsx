@@ -6,7 +6,7 @@ import type { ModelPlan } from '@core/library/partModels'
 import { libModelKey, type LibraryModel, type ModelTransform } from './modelLibrary'
 import type { ModelFile } from './modelLoad'
 import { ModelList } from './modelList'
-import { refReason } from './modelRows'
+import { modelSummary, refReason, standCount } from './modelRows'
 import { PKG_FROM } from '@core/packages'
 import { HEATSINKS, partRails, railVoltage, type PartLibrary, type PartOverride, type ResolvedPart } from '@core/parts/resolve'
 import { autoKey, wantsModel, type AutoModel } from './modelAuto'
@@ -83,6 +83,8 @@ export function ViewPanel(p: ModelProps & {
 function ModelsPanel({ board, pkgs, selected, setSelected, resolved, lib, setLib, modelStatus, realModels, setRealModels, modelLib, assignModel, plan, files, exportStep, autoState, autoWaits, retryAuto, onChange }: ModelProps) {
   const [q, setQ] = useState('')
   const [stepMsg, setStepMsg] = useState('')
+  // Was im STEP nur ein Platzhalter wird: dieselbe Zählung wie das Schild in der 3D-Ansicht
+  const stand = useMemo(() => plan && realModels ? standCount(modelSummary(plan, autoState.known, files, !!autoState.msg)) : null, [plan, realModels, autoState, files])
   const [stepBusy, setStepBusy] = useState(false)
   useEffect(() => setStepMsg(''), [board])
   const parts = useMemo(() => board.footprints.filter(f => f.ref).sort((a, b) => refSort(a.ref, b.ref)), [board])
@@ -136,6 +138,7 @@ function ModelsPanel({ board, pkgs, selected, setSelected, resolved, lib, setLib
       {realModels && <ModelList board={board} plan={plan} files={files} autoState={autoState} autoWaits={autoWaits} retry={retryAuto} assign={assignModel} onChange={onChange} setSelected={setSelected} />}
 
       <h2>Für die Gehäusekonstruktion</h2>
+      {stand && (stand.stand > 0 || stand.load > 0) && <div className="finding warn"><b>{stand.stand > 0 ? `${stand.stand} Bauteil${stand.stand === 1 ? '' : 'e'} ohne echtes Modell` : 'Modelle laden noch'}</b><p>{stand.stand > 0 && 'Sie kommen als Platzhalter in die STEP-Datei. Höhe und Form können vom echten Teil abweichen – für ein Gehäuse mit dem Datenblatt vergleichen.'}{stand.load > 0 && ` ${stand.load} ${stand.load === 1 ? 'Modell lädt' : 'Modelle laden'} noch: kurz warten, sonst ${stand.load === 1 ? 'fehlt es' : 'fehlen sie'} in der Datei.`}</p></div>}
       <div className="row" data-help="step-export">
         <button className="primary" disabled={stepBusy} onClick={async () => { setStepBusy(true); setStepMsg(''); try { setStepMsg(await exportStep(true)) } catch (e) { setStepMsg('STEP-Export fehlgeschlagen: ' + (e as Error).message) } finally { setStepBusy(false) } }}>{stepBusy ? 'Erzeuge STEP …' : 'Als STEP speichern (Fusion 360)'}</button>
       </div>

@@ -419,6 +419,19 @@ part('Ansicht: Wärmebild, Modelle, Gehäuse')
   v.flush()
   const a = v.boxes[0] as THREE.Box3
   ok(near(a.min.x, 27 - 0.8, 1e-4) && near(a.max.y, 0.45, 1e-4), 'Lage und Höhe des Modells')
+  // Kennzeichnung: Teil 0 hat ein Modell, 1 ist Platzhalter, 2 lädt noch
+  const sees = (kind: 'fest' | 'blass', part: number) => { let n = 0; for (const k of kind === 'blass' ? v.stacks.flat.get('ghost')?.stacks ?? [] : v.stacks.stacks) k.ids.forEach((id: number, i: number) => { if (k.mesh.visible && k.mesh.getVisibleAt(id) && k.part[i] === part) n++ }); return n > 0 }
+  const lines = () => v.bareLines.reduce((n: number, l: any) => n + (l.visible ? l.geometry.attributes.position.count / 24 : 0), 0)
+  const idx = (i: number) => v.parts[i].at as number
+  const marks = new Map<number, 'load' | 'stand' | 'drawn'>([[idx(0), 'stand'], [idx(1), 'stand'], [idx(2), 'load']])
+  v.setBare(marks); v.flush(); pics(1)
+  ok(sees('fest', 0) && !sees('blass', 0), 'echtes Modell bleibt fest, auch wenn die Zählung nachhinkt')
+  ok(sees('blass', 1) && !sees('fest', 1) && !sees('fest', 2) && !sees('blass', 2) && lines() === 2, 'Platzhalter durchscheinend mit Kante, ladendes Teil nur als Umriss')
+  v.setBare(marks, true); v.flush(); ok(sees('blass', 0) && sees('fest', 1), 'nur Platzhalter hervorheben: echte treten zurück')
+  v.setDim(0.25, []); ok(sees('blass', 0) && sees('blass', 1), 'eigenes Abblenden geht vor'); v.setDim(null)
+  v.setBare(marks); v.setRealModels(false); v.flush(); ok(sees('fest', 1) && sees('fest', 2) && lines() === 0, 'echte Modelle abgeschaltet: keine Kennzeichnung einzelner Teile'); v.setRealModels(true)
+  v.setThermal(res(0, 1), frame, new Map([['C1', 90]]), 25, 100); v.flush(); ok(!sees('blass', 1) && lines() === 0, 'Wärmebild bleibt ungestört'); v.setThermal(null, null, null)
+  v.setBare(new Map()); v.flush(); ok(sees('fest', 1) && lines() === 0, 'ohne Angabe alles wie bisher')
   const step2: StepMeshData[] = [{ ...box(1.6, 0.8, 0, 2), color: [1, 1, 1], groups: [] }]
   v.setModels([place({ ref: 'C1', at: { x: 27, y: 10 }, fp: 0 })], new Map([['m', step2]])); v.flush()
   ok(near(v.boxes[0].max.y, 2, 1e-4), 'ausgetauschte Datei mit demselben Schlüssel: neue Form')

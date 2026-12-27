@@ -3,6 +3,12 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.11.0 (in Arbeit)
+
+### Neu
+- **Platzhalter in 3D sind erkennbar:** Bauteile ohne echtes Modell sind durchscheinend und haben eine orange Kante; solange ein Modell lädt, steht dort nur ein Umriss. Ein Schild zählt echte Modelle und Platzhalter, „Nur Platzhalter hervorheben“ blendet die echten ab.
+- **Warnung vor dem Speichern** als STEP oder Bild, wenn Platzhalter dabei sind.
+
 ## 0.10.2 (in Arbeit)
 
 ### Neu

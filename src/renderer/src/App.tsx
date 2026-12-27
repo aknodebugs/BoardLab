@@ -5,6 +5,7 @@ import { importNotes } from '@core/import/notes'
 import { askBoard, closeChoice, LoadingBox } from './boardChoice'
 import { ImportStopped, readImport, stopImport } from './importJob'
 import { ViewTools } from './viewTools'
+import { modelSummary, standCount } from './modelRows'
 import { demoKicadPcb } from '@core/demo'
 import { classify } from '@core/packages'
 import { defaultThermalSettings, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
@@ -607,6 +608,10 @@ export function App() {
   useEffect(() => { if (peekView && peekPlan) models.want(peekPlan.want.values(), { board: peekView, lib: modelLib, base: modelBase.current.now }) }, [peekPlan]) // eslint-disable-line react-hooks/exhaustive-deps
   const shownModels = useMemo(() => { const p = peekPlan ?? plan; return p ? [...p.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...p.loose] : [] }, [plan, peekPlan])
   useEffect(() => { if (board) viewer.current?.setModels(shownModels, stepMeshes) }, [stepMeshes, shownModels, viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Welche Bauteile kein echtes Modell haben: eine Zählung für Ansicht, Schild, Bild und STEP */
+  const modelSum = useMemo(() => { const p = peekPlan ?? plan; return p ? modelSummary(p, autoState.known, models.files, !!autoState.msg) : null }, [plan, peekPlan, autoState, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const [bareOnly, setBareOnly] = useState(false)
+  useEffect(() => { if (modelSum) viewer.current?.setBare(modelSum.bare, bareOnly && tab === 'view') }, [modelSum, bareOnly, tab === 'view', viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Platine mit allen Bauteilen als STEP (für Fusion 360 & Co.): geladene 3D-Modelle werden eingebettet, der Rest als Ersatzkörper. */
   const stepModels = useCallback((withModels: boolean) => {
     const texts: Record<string, string> = {}, instances: StepInstance[] = [], notes: string[] = []
@@ -1940,7 +1945,8 @@ export function App() {
               {!preview && <><span className="sep" /><button disabled={!past.length} onClick={undo} title="Rückgängig (Strg+Z)" aria-label="Rückgängig">↶</button><button disabled={!future.length} onClick={redo} title="Wiederholen (Strg+Y)" aria-label="Wiederholen">↷</button></>}
             </div>
           )}
-          {board && tab === 'view' && <ViewTools key={proj} viewer={viewer.current} board={peekView ?? board} viewRev={viewRev} pkgs={pkgs} selected={selected} onSelect={setSelected} onSave={(name, dataUrl) => saveFile(name, dataUrl, true)} />}
+          {board && tab === 'view' && <ViewTools key={proj} viewer={viewer.current} board={peekView ?? board} viewRev={viewRev} pkgs={pkgs} selected={selected} onSelect={setSelected} onSave={(name, dataUrl) => saveFile(name, dataUrl, true)}
+            models={modelSum && modelSum.total ? { ...standCount(modelSum), on: realModels, only: bareOnly, setOnly: setBareOnly } : null} />}
           {board && tab === 'case' && caseStudio.features}
           {board && tab === 'case' && caseStudio.overlay}
           {board && curShown && (

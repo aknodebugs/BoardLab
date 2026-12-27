@@ -454,11 +454,18 @@ export const TOPICS: HelpTopic[] = [
         'Über die **LCSC-Nummer** das Modell bei EasyEDA (Internet nötig). Bremst EasyEDA die Abfragen, macht die Suche von selbst Pause.'
       ] },
       { p: 'Unter **Ansicht → Modelle** steht „x von y mit echtem Modell". Nicht bestückte Teile, Prüfpunkte, Passermarken, Löcher, Lötbrücken und Logos zählen nicht mit.' },
+      { h: 'Woran man Platzhalter erkennt' },
+      { list: [
+        'Ein **Platzhalter** ist durchscheinend und hat eine orange Kante. Höhe und Form sind aus Bauform und Pads geschätzt.',
+        'Solange ein Modell gesucht oder geladen wird, steht an seinem Platz nur ein grauer Umriss.',
+        'Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab.',
+        'Vor dem Speichern als STEP oder Bild steht dort, wie viele Platzhalter dabei sind.'
+      ] },
       { h: 'Wenn ein Modell fehlt' },
       { list: [
         'Die Liste der Bauteile ohne echtes Modell nennt je Bauform den Grund.',
         '**Datei zuweisen …** gilt für alle Bauteile mit dieser Bauform, auch auf anderen Platinen.',
-        '**Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Das wird mit dem Projekt gespeichert.',
+        '**Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Platzhalter. Das wird mit dem Projekt gespeichert.',
         '**Erneut suchen** fragt Bibliothek und EasyEDA noch einmal.'
       ] },
       { p: 'Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm.' },
