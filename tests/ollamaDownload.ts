@@ -148,6 +148,14 @@ console.log('Modell laden')
   ok((await findOllama('http://127.0.0.1:11500', only('http://127.0.0.1:11500')))?.base === 'http://127.0.0.1:11500' && await findOllama('http://192.168.1.5:11434', only('http://192.168.1.5')) === null && (await findOllama('http://127.0.0.1:11500', only('http://127.0.0.1')))?.base === OLLAMA, 'eigene Adresse aus den Einstellungen gilt, wenn sie auf diesen Rechner zeigt; sonst der übliche Port')
 }
 
+console.log('Verknüpfung statt Teildatei')
+{
+  const s = await serve('ok'), away = join(dir, 'fremd'), file = join(dir, 'verknuepft.bin'); mkdirSync(away); writeFileSync(join(away, 'x'), 'bleibt')
+  symlinkSync(away, file + '.part', 'junction'); writeFileSync(file + '.part.json', JSON.stringify({ url: s.url, tag: '', total: own.length }))
+  await download(s.url, file, () => undefined, new AbortController().signal, fetch, 5); s.close()
+  ok(readFileSync(file).equals(own) && readdirSync(away).join() === 'x' && readFileSync(join(away, 'x'), 'utf8') === 'bleibt', 'wird entfernt, ihr Ziel bleibt unberührt')
+}
+
 console.log('Größe und Ausweg')
 const h = (o: Record<string, string>) => ({ get: (n: string) => o[n.toLowerCase()] ?? null })
 ok(totalSize(206, h({ 'content-range': 'bytes 100-199/2000' }), 100) === 2000, 'Gesamtgröße aus Content-Range')

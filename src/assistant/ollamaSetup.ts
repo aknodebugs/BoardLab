@@ -2,7 +2,7 @@
 // Der Installer kommt nur von ollama.com und wird vor dem Start auf die Signatur von Ollama geprüft (Windows/macOS).
 // Alles läuft im Benutzerkonto, ohne Administratorrechte.
 import { execFile, spawn } from 'node:child_process'
-import { createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { chmodSync, createWriteStream, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Readable } from 'node:stream'
@@ -107,7 +107,8 @@ export async function download(url: string, file: string, emit: Emit, signal: Ab
   try { const j = JSON.parse(readFileSync(memo, 'utf8')) as Part; if (j.url === url && j.total > 0) p = j } catch { /* nichts angefangen */ }
   const restart = () => { p = null; rmSync(part, { force: true }); rmSync(memo, { force: true }) }
   rmSync(file, { force: true })
-  if (!p) restart()
+  // Eine Verknüpfung an dieser Stelle führte das Schreiben woanders hin: von vorn
+  if (!p || [part, memo].some(x => lstatSync(x, { throwIfNoEntry: false })?.isSymbolicLink())) restart()
   for (let attempt = 1; ; attempt++) {
     const offset = have()
     try {
@@ -191,6 +192,9 @@ export async function installOllama(emit: Emit, signal: AbortSignal, sys: Sys = 
   // Der Name ist vorhersehbar: Liegt dort eine Verknüpfung, führte der Download in einen fremden Ordner. Entfernt wird nur sie, nicht ihr Ziel
   if (lstatSync(cache, { throwIfNoEntry: false })?.isDirectory() === false) rmSync(cache, { force: true })
   mkdirSync(cache, { recursive: true, mode: 0o700 })
+  // Unter macOS kann der Temp-Ordner allen gehören: Einen Ordner eines anderen Benutzers nicht benutzen, den eigenen für andere schließen
+  const me = win ? undefined : process.getuid?.()
+  if (me !== undefined) { if (lstatSync(cache).uid !== me) throw new Error(`Der Ordner ${cache} gehört einem anderen Benutzer. Bitte löschen und noch einmal versuchen.`); chmodSync(cache, 0o700) }
   await download('https://ollama.com/download/' + name, join(cache, name), emit, signal, sys.f)
   const dir = mkdtempSync(join(sys.tmp, 'boardlab-ollama-')), file = join(dir, name)
   try {
