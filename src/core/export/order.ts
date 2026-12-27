@@ -189,7 +189,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   const nets = [...pins].filter(([k, v]) => k > 0 && v > 1).length
   if (nets) area('connections', nets, `${n(nets, 'Netz', 'Netze')} mit mindestens zwei Anschlüssen: alle verbunden, keine Kurzschlüsse.`)
   else if (copper || pads) area('connections', 0, '', { open: Math.max(1, pins.get(0) ?? 0), why: 'Die Platine enthält keine Netze. Ob Verbindungen fehlen oder etwas kurzgeschlossen ist, lässt sich so nicht feststellen.' })
-  area('rules', copper + pads + board.outline.length, `Keine Fehler (${drc.fab.name}).`, { notes: drc.warnings })
+  area('rules', copper + pads + board.outline.length, `Keine Fehler (${drc.fab.name}).`, { notes: drc.warnings + (dfm?.warnings.length ?? 0) })
 
   // 2a Entwurfsprüfung: Jeder Fehler dort sperrt auch hier – die Platine ließe sich fertigen, würde aber nicht funktionieren
   if (board.footprints.some(f => f.pads.some(p => isPin(p)))) guard(['review'], 'Die Entwurfsprüfung', () => {
