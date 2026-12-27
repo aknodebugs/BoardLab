@@ -192,6 +192,9 @@ console.log('Regeln je Netz, Einheit, Paste')
   // Einheit „mm": übliche Werte stehen trotzdem in mil, nur unmöglich kleine wirklich in mm
   const mask = (v: number, unit: string) => board([rule('SOLDER', 'm', { unit, padTopExpan: v, padBotExpan: v, viaTopExpan: -1000, viaBotExpan: -1000 }, true), row('VIA', 'v', { netName: 'A', centerX: 400, centerY: -200, holeDiameter: 12, viaDiameter: 24 })])
   ok(near(mask(2, 'mm').maskExpansion!, 0.0508) && near(mask(0.05, 'mm').maskExpansion!, 0.05) && near(mask(0.5, 'mil').maskExpansion!, 0.0127) && !mask(0.05, 'mm').vias[0].tentTop && mask(0.05, 'mm').vias[0].tentTop === undefined, 'Lötstopp-Aufweitung: 2 bei „mm" ist mil, 0,05 ist mm; Vias bleiben abgedeckt')
+  // Via mit 0,15 mm Ring, Lack 0,3 mm über den Rand hinaus zu: Auch bei negativer Pad-Aufweitung steht die Regel in mm
+  const shut = (pad: number) => board([rule('SOLDER', 'm', { unit: 'mm', padTopExpan: pad, padBotExpan: pad, viaTopExpan: -0.3, viaBotExpan: -0.3 }, true), row('VIA', 'v', { netName: 'A', centerX: 400, centerY: -200, holeDiameter: 12, viaDiameter: 24 })]).vias[0].tentTop
+  ok(shut(0.05) === undefined && shut(-0.05) === undefined, 'negative Lötstopp-Aufweitung in mm wird wie die positive erkannt')
   const tol = (v: number) => board([rule('TRACK', 't', track(6), true), rule('NET_LENGTH_TOLERANCE', 'l', { unit: 'mm', netLengthTolerance: v }, true), net('A', { equalLengthGroupName: 'G' }), net('B', { equalLengthGroupName: 'G' })]).rules!.lengthGroups![0].tol
   ok(near(tol(1000), 25.4) && near(tol(0.5), 0.5), 'Längentoleranz: 1000 bei „mm" ist mil, 0,5 ist mm')
   // Pastenregel gilt für SMD-Pads ohne eigene Angabe, je Seite der Platine

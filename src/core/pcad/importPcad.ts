@@ -7,7 +7,7 @@ import type { Ban, Board, Cutout, Footprint, Graphic, Pad, Pour, Shape, TextItem
 import { add, arcPoints, boardOutline, capsule, chainLoops, circlePoints, emptyBBox, offsetLoops, pointInPoly, polyArea, rotate, shapeBBox, uniteAreas } from '../geom'
 import { INNER_CU, OUTER_CU, stackNames } from '../edit/layers'
 import { besideNote, mainsNote } from '../import/boardNotes'
-import { realOf } from '../import/number'
+import { realOf, wildTurn } from '../import/number'
 import { looseEdge } from '../import/looseEdge'
 import { overbar, PinTable } from '../pinNames'
 import { textWidthUnits } from '../export/strokeFont'
@@ -25,7 +25,7 @@ export const PCAD_BINARY = 'Diese P-CAD-Platine ist im Binärformat gespeichert,
 type Node = SExpr[]
 type Map2 = (p: Vec2) => Vec2
 const UNIT: Record<string, number> = { mil: 0.0254, mm: 1, in: 25.4, inch: 25.4, um: 0.001 }
-const norm = (a: number) => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : Math.round(r * 1000) / 1000 }
+const norm = (a: number) => { if (wildTurn(a)) return a; const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : Math.round(r * 1000) / 1000 }
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4
 const de = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 3 })
 const flat = (p: Vec2): Vec2 => ({ x: p.x, y: -p.y })

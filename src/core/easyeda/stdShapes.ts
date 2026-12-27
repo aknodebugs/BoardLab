@@ -2,7 +2,7 @@
 // 10 mil (0,254 mm), y nach unten, Winkel gegen den Uhrzeigersinn. Feldfolge nach der veröffentlichten Formatbeschreibung
 // des Herstellers (docs.easyeda.com, „EasyEDA Standard Edition Document Format"), an acht echten Platinen geprüft.
 // Gemeinsam für den Platinenimport (importStd.ts) und die Online-Bauteilsuche (library/online.ts).
-import { realOf } from '../import/number'
+import { realOf, wildTurn } from '../import/number'
 import type { Pad, TextItem, Vec2 } from '../model'
 import { circlePoints, customPad, evenOdd, keyhole, padPolygon, pointInPoly, rotate } from '../geom'
 import { svgPath } from '../import/outlineFile'
@@ -13,7 +13,7 @@ export const N = (v: unknown) => realOf(typeof v === 'number' ? v : typeof v ===
 export const S = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
 /** Maß in mm, auf 0,1 µm gerundet: Die Datei rechnet mm in 10 mil um, aus 0,7 mm würde sonst 0,6999986 */
 export const size = (v: unknown) => Math.round(N(v) * U * 1e4) / 1e4
-export const norm = (a: number) => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : Math.round(r * 1000) / 1000 }
+export const norm = (a: number) => { if (wildTurn(a)) return a; const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : Math.round(r * 1000) / 1000 }
 /** Umrechnung eines Dateipunkts in mm, je nach Bezugspunkt (Platine: 0/0, Bibliotheksteil: sein Ursprung) */
 export type ToMm = (x: unknown, y: unknown) => Vec2
 /** Mehr als 4e5 (gut 100 m) ist eine beschädigte Zahl; begrenzt statt auf 0 gesetzt, damit das Teil auffällt und wegfällt (import/usable.ts) */

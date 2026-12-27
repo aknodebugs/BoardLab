@@ -49,6 +49,8 @@ const OPTION_PART = /^(R|C|L|FB|RN|RP|CN?P)\d/i
  *  „Add into BOM: no" setzen viele auch bei Steckern, Modulen und Schrauben, die sie selbst einsetzen – die bleiben sichtbar. */
 /** Name am Bauteil, der ein Wert ist: „120R“, „4k7“, „10uF“, „2,2 µH“ */
 const PLAIN_VALUE = /^\d+([.,]\d+)?\s*[pnuµμmkMRΩ]?\d*\s*(F|H|Hz|R|Ω|ohm)?$/i
+/** Diese Deutung ist eine Annahme und wird deshalb genannt */
+export const noBomNote = (refs: string[]) => `Als „nicht bestückt" übernommen, weil in EasyEDA „Add into BOM: no" steht: ${refs.slice(0, 20).join(', ')}${refs.length > 20 ? ' …' : ''}. Wird ein Teil doch bestückt, im Bauteil „nicht bestücken" ausschalten.`
 export function partFields(av: (k: string) => string, da: Rec, devMeta: Rec, ref = ''): { value: string; props: Record<string, string>; dnp: boolean; noPcb: boolean; noBom: boolean } {
   const props: Record<string, string> = {}
   const pick = (k: string) => av(k) || str(da[k])
@@ -215,7 +217,7 @@ interface PageItem { comp: Obj; a: Rec[]; sym: SymInfo | null; da: Rec }
  * Projektbeschreibung (.eprj3), falls die Blätter selbst keinen tragen.
  */
 export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string; refs?: Set<string>; sheetTitles?: Record<string, { title?: string; zIndex?: number }> } = {}): ProSchematicResult {
-  const warnings: string[] = []
+  const warnings: string[] = [], bare = new Set<string>()
   const warnSet = new Set<string>()
   const warn = (t: string) => { if (!warnSet.has(t)) { warnSet.add(t); warnings.push(t) } }
   const metaOf = (d: Doc) => d.objs.find(o => o.type === 'META')?.d ?? {}
@@ -382,6 +384,7 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
       if (!fpName) try { fpName = str((JSON.parse(str(da.FootprintName) || '{}') as Rec).name) } catch { /* ohne Namen */ }
       if (!it.sym.def.pins.length) noPins.push(ref)
       const props = { ...f.props }
+      if (f.dnp && !f.noPcb && !opts.refs?.has(ref)) bare.add(ref) // Teile der Platine nennt schon deren Einlesen
       if (f.noPcb) props['EasyEDA: Convert to PCB'] = 'no'
       for (const t of tips) sheetPts.push(t.at)
       placed.push({ kind: 'sym', data: { it, ref, unit, value: f.value, footprint: fpName ? 'EasyEDA:' + fpName : '', props, dnp: f.dnp, at: P(d.x, d.y), theta, mir: !!d.isMirror, tips } })
@@ -484,6 +487,7 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
   if (pages.length > 1) warn(`${pages.length} Schaltplanblätter nebeneinander gelegt (${pages.map(title).join(', ')}); gleichnamige Netze verbinden über alle Blätter.`)
   if (!out.notes!.length) delete out.notes
   if (out.sheets!.length < 2 && !pages.some(p => title(p) !== 'P1' && title(p) !== 'Blatt')) delete out.sheets
+  if (bare.size) warn(noBomNote([...bare]))
   return { schematic: out, warnings, sheets: pages.length }
 }
 

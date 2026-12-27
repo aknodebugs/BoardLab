@@ -5,6 +5,7 @@ import { dropEmptyPours, dropUnusable } from '../src/core/import/usable'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { analyzeCopper } from '../src/core/edit/copper'
 import { refillZones } from '../src/core/edit/pour'
+import { realOf } from '../src/core/import/number'
 import { demoKicadPcb } from '../src/core/demo'
 import type { Board } from '../src/core/model'
 
@@ -56,6 +57,18 @@ for (const [name, make] of Object.entries(FORMATS)) {
     }
     ok(!wrong.length, `${name}, ${k} ${wrong.join(' | ')}`)
   }
+}
+
+console.log('Unbrauchbare Drehung')
+{
+  ok(realOf('-inf') === -1e9 && realOf('inf') === 1e9 && realOf('nan') === 1e9 && realOf('x', 3) === 3, '„-inf" behält sein Vorzeichen')
+  const part = (rot: string) => run('a.kicad_pcb', `(kicad_pcb (version 20221018) (generator test) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "") (net 1 "A") (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
+    (footprint "T:R" (layer "F.Cu") (at 10 10 ${rot}) (property "Reference" "R1") (attr smd) (pad "1" smd rect (at 1 0) (size 1 1) (layers "F.Cu") (net 1 "A"))))`)
+  ok(['30', '-90', '720'].every(r => part(r).b?.footprints.length === 1 && !part(r).msg), 'übliche Drehungen bleiben')
+  for (const r of ['-inf', 'nan', 'inf', '1e400']) ok(part(r).b?.footprints.length === 0 && /1 Bauteil\(e\)/.test(part(r).msg), `KiCad, Drehung ${r}: Teil fällt weg und wird genannt, statt still auf 280° zu stehen`)
+  const pro = (angle: string) => { const J = JSON.stringify, row = (type: string, id: string, d: string) => J({ type, id }) + '||' + d + '|'
+    return run('a.epru', ['{"type":"DOCHEAD"}||' + J({ docType: 'PCB', uuid: 'p', client: '' }) + '|', ...[[1, 'TOP'], [2, 'BOTTOM'], [11, 'OUTLINE']].map(([id, layerType]) => row('LAYER', `["LAYER",${id}]`, J({ layerId: id, layerType, use: true }))), row('POLY', 'rand', J({ layerId: 11, width: 10, path: ['R', 0, 0, 2000, 1000, 0, 0] })), row('COMPONENT', 'c', `{"layerId":1,"x":500,"y":-500,"angle":${angle},"attrs":{}}`)].join('\n')) }
+  ok(pro('90').b?.footprints.length === 1 && pro('1e9').b?.footprints.length === 0 && /1 Bauteil/.test(pro('1e9').msg), 'EasyEDA Pro: ebenso, obwohl der Winkel beim Lesen auf 0–360° gefaltet wird')
 }
 
 console.log('Jede Art von Teil')

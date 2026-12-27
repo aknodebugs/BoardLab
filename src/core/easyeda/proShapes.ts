@@ -2,6 +2,7 @@
 // Maße der Datei sind mil, y zeigt nach oben, Winkel gegen den Uhrzeigersinn.
 import type { TextItem, Vec2 } from '../model'
 import { arcSteps, circlePoints, evenOdd, keyhole, rotate, unionPolys } from '../geom'
+import { wildTurn } from '../import/number'
 import { textStrokes } from '../export/strokeFont'
 
 export const MIL = 0.0254
@@ -13,7 +14,7 @@ const sane = (v: unknown) => { const n = Number(v); return Number.isNaN(n) ? 0 :
 export const mm = (v: unknown) => sane(v) * MIL
 /** Punkt aus der Datei (mil, y nach oben) → mm, y nach unten */
 export const P = (x: unknown, y: unknown): Vec2 => ({ x: mm(x), y: -mm(y) })
-export const norm = (a: number) => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : r }
+export const norm = (a: number) => { if (wildTurn(a)) return a; const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : r }
 
 /** Kreisbogen von a nach b mit eingeschlossenem Winkel (Grad, Dateisystem: positiv = gegen den Uhrzeigersinn bei y nach oben). */
 export function arcTo(a: Vec2, b: Vec2, angle: number, maxSeg = 0.15): Vec2[] {

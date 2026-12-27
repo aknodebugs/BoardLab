@@ -7,5 +7,8 @@ export function realOf(v: string | number | undefined, d = 0): number {
   const n = v === undefined || (typeof v === 'string' && !v.trim()) ? NaN : Number(v)
   if (Math.abs(n) <= HUGE) return n
   if (!Number.isNaN(n)) return n < 0 ? -HUGE : HUGE
-  return typeof v === 'string' && /^\s*[-+]?(nan|inf|infinity)\s*$/i.test(v) ? HUGE : d
+  return typeof v === 'string' && /^\s*[-+]?(nan|inf|infinity)\s*$/i.test(v) ? /^\s*-inf/i.test(v) ? -HUGE : HUGE : d
 }
+/** Unbrauchbarer Winkel (aus realOf oder unendlich): nicht auf 0–360° falten, sonst wird aus „inf“ still 280° und niemand merkt es */
+export const wildTurn = (a: number) => !(Math.abs(a) < HUGE / 10)
+export const turn360 = (a: number) => wildTurn(a) ? a : ((a % 360) + 360) % 360

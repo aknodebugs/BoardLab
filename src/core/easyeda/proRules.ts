@@ -23,7 +23,7 @@ const rec = (v: unknown): Rec => v && typeof v === 'object' && !Array.isArray(v)
 const PROBE: Record<string, (c: Rec) => unknown[]> = {
   TRACK: c => list(rec(c.track).content).flatMap(x => [x.stroMin, x.stroDef]), RADIUS: c => [c.minRadius, c.defRadius], SAFE: c => list(c.safeSpacing).map(x => (x.content as number[][] | undefined)?.[0]?.[0]),
   COPPER: c => [...list(rec(c.sglPad).content), ...list(rec(c.mulPad).content)].map(x => x.spoWidth), DIFFER_ENTAIL: c => list(rec(c.stroWidth).content).map(x => x.stroDef),
-  SOLDER: c => [c.padTopExpan, c.padBotExpan], PASTE: c => [c.padTopExpan, c.padBotExpan].map(x => Math.abs(num(x))), NET_LENGTH_TOLERANCE: c => [c.netLengthTolerance]
+  SOLDER: c => [c.padTopExpan, c.padBotExpan].map(x => Math.abs(num(x))), PASTE: c => [c.padTopExpan, c.padBotExpan].map(x => Math.abs(num(x))), NET_LENGTH_TOLERANCE: c => [c.netLengthTolerance]
 }
 const MIL_FROM: Record<string, number> = { SOLDER: 0.2, PASTE: 0.2 }
 function inMil(kind: string, c: Rec): Rec {
