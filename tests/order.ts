@@ -71,6 +71,8 @@ console.log('Saubere Platine mit Teiledaten')
   ok(clean(c1) && areaOf(c1, 'stock')?.state === 'pass' && areaOf(c1, 'fit')?.state === 'pass' && !!c1.cost && Math.abs(c1.cost.parts - 10 * 0.005) < 1e-9 && c1.cost.extended === 0, `Kosten aus der Preisstaffel (${c1.cost?.parts.toFixed(3)} USD für 10 Stück)`)
   const free = orderCheck(good, { C25804: { ...part(5000, 'basic'), price: 0, prices: [] } }, 5)
   ok(free.cost?.parts === 0 && free.cost.unknown === 1 && areaOf(free, 'stock')?.state === 'pass', 'Teil ohne Preis zählt als „Preis unbekannt", nicht als kostenlos; der Bestand gilt trotzdem')
+  const euro = orderCheck(good, { C25804: { ...part(5000, 'extended'), currency: '€' } }, 5), dollar = orderCheck(good, { C25804: { ...part(5000, 'basic'), currency: '$' } }, 5)
+  ok(euro.cost?.parts === 0 && euro.cost.unknown === 1 && euro.cost.currency === 'USD' && Math.abs(dollar.cost!.parts - 0.05) < 1e-9, 'Preis in Euro wird nicht zu Dollar addiert, sondern gilt als unbekannt')
   // Sperren tragen eine Kennung: Der Bereich hängt nicht am Wortlaut
   const noRim = { ...good, outline: [] }, guessed = { ...good, warnings: ['Kein Umriss gefunden, angenommen ist ein Rechteck um alle Bauteile.'] }, unfilled = { ...good, zones: [{ layer: 'F.Cu', net: 1, polys: [[{ x: 1, y: 1 }, { x: 2, y: 1 }, { x: 2, y: 2 }]], filled: false }] }
   const why = (b: typeof good) => fabBlockerList(b).map(x => x.id).join(), at = (b: typeof good) => orderCheck(b).items.filter(i => i.title === 'Fertigungsdaten gesperrt').map(i => i.area).join()

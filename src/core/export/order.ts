@@ -66,7 +66,7 @@ const AREAS: { id: OrderAreaId; label: string; scope: OrderArea['scope'] }[] = [
 export const JLC_HDI = { blind: [0.075, 0.15], buried: [0.1, 0.55], checked: '2026-12-25' } as const
 /** Teiledaten aus der Abfrage; die Katalogangaben (CatalogPart) sind wahlweise – fehlen sie, wird das Teil nicht gegen die Platine abgeglichen. */
 export interface PartInfo extends CatalogPart { stock: number; jlc?: 'basic' | 'preferred' | 'extended'; prices: { qty: number; price: number }[]; price: number; currency?: string }
-export interface OrderCost { qty: number; parts: number; extendedFee: number; extended: number; currency: string; /** Teilenummern ohne Antwort oder ohne Preis: Sie fehlen in parts */ unknown: number }
+export interface OrderCost { qty: number; parts: number; extendedFee: number; extended: number; currency: string; /** Teilenummern ohne Antwort oder ohne Preis in Dollar: Sie fehlen in parts */ unknown: number }
 export interface OrderResult {
   /** Gesamturteil: schwerster offener Punkt; ist ein Bereich nicht geprüft, mindestens „warn" – sonst sähe Ungeprüftes grün aus */
   level: OrderLevel; items: OrderItem[]; cost?: OrderCost; assembled: number; byHand: number
@@ -290,7 +290,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     // Positionen stehen („100n" und „100nF")
     const codes = new Map<string, { value: string; refs: string[] }>()
     for (const l of lines) { const c = codes.get(l.lcsc); if (c) c.refs.push(...l.refs); else codes.set(l.lcsc, { value: l.value, refs: [...l.refs] }) }
-    let sum = 0, ext = 0, unknown = 0, noPrice = 0, currency = ''
+    let sum = 0, ext = 0, unknown = 0, noPrice = 0
     const silent: string[] = [], short: string[] = [], gone: string[] = [], missing: string[] = [], old: string[] = [], oldRefs: string[] = []
     for (const [code, l] of codes) {
       const p = parts[code], need = l.refs.length * qty
@@ -301,8 +301,8 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
       const life = lifecycleOf(p)
       if (life) { old.push(`${code} ${p.mpn ?? l.value} (${l.refs[0]}): ${life}`); oldRefs.push(...l.refs) }
       if (p.jlc === 'extended') ext++
-      const each = priceAt(p, need); if (each > 0) sum += each * need; else noPrice++
-      currency ||= p.currency ?? ''
+      // Summe und Gebühren sind in Dollar: Ein Preis in anderer Währung wird nicht dazugezählt, sondern gilt als unbekannt
+      const each = !p.currency || /^(\$|US\$|USD)$/i.test(p.currency.trim()) ? priceAt(p, need) : 0; if (each > 0) sum += each * need; else noPrice++
     }
     if (gone.length) items.push({ level: 'stop', title: `${gone.length} Bauteil${gone.length === 1 ? '' : 'e'} nicht lieferbar`, detail: list(gone, 5) + ' – Ersatz wählen oder selbst beistellen.', go: 'bom' })
     if (short.length) items.push({ level: 'warn', id: 'stock-short', fails: true, objs: short.map(s => s.split(' ')[0]), title: 'Bestand reicht nicht für die Stückzahl', detail: list(short, 5) + '.', go: 'bom' })
@@ -315,7 +315,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     area('stock', codes.size - unknown, `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.`, { open: unknown, why: `${n(unknown, 'Teilenummer', 'Teilenummern')} ohne Antwort von LCSC.` })
     if (ext) items.push({ level: 'info', title: `${ext} „Extended"-Bauteil${ext === 1 ? '' : 'e'}`, detail: `Je Extended-Teil berechnet JLCPCB eine Rüstpauschale (rund ${JLC_PRICES.extendedFee} $). Wo möglich ein „Basic"-Teil mit gleichem Wert und Gehäuse wählen.`, go: 'bom' })
     if (lines.length && !gone.length && !short.length && !missing.length && !unknown) items.push({ level: 'ok', title: 'Bestand', detail: `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.` })
-    cost = { qty, parts: sum, extended: ext, extendedFee: ext * JLC_PRICES.extendedFee, currency: currency || 'USD', unknown: unknown + noPrice }
+    cost = { qty, parts: sum, extended: ext, extendedFee: ext * JLC_PRICES.extendedFee, currency: 'USD', unknown: unknown + noPrice }
     mark('stock', fromStock)
   }, undefined)
   // 6 Soll/Ist-Prüfungen aus dem Messen-Tab: eine nicht erfüllte ist ein Hinweis zum Ansehen (Warnung, kein Fehler)
