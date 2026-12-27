@@ -5,6 +5,7 @@ import { foil } from './current/barrel'
 import { neededWidth, trackLoads, viaCurrent } from './current/ampacity'
 import { trackLen } from './edit/lengths'
 import { mainsNets } from './safety/mains'
+import { carriesPower } from './netNames'
 import { runDrc, drcSummary, type DrcResult } from './drc'
 import { stageFlow } from './design/spreadPaths'
 import { layoutChecks } from './quality/layoutChecks'
@@ -73,13 +74,10 @@ export function ipc2221Width(I: number, t: number, dT = 10, outer = true): numbe
   return areaMil2 / (t / 0.0254) * 0.0254
 }
 
-// Namen mit angehängtem Zusatz (24V_IN, 5V_USB) gehören dazu, Messabgriffe und Steuersignale (VSENSE, PWR_FB, +5V_EN) nicht
-const NOT_POWER = /(SENSE|SNS|SYNC|MON|PGOOD|FAULT|REF|DET|DIV|ADC)\w*$|_(FB|EN|PG|RT|OK|ON|OFF|BST|BOOT|COMP|SS)$/i
-const POWER_RE = /^([+-]?\d+V\d*([_-]\w+)?|[+-]?\d+\.\d+V([_-]\w+)?|V(CC|DD|IN|BUS|BAT|SYS|MOT|M|PP|OUT|S)\w*|GND\w*|[AD]GND|PGND|VSS\w*|PWR\w*|\+BATT?|BAT[+-]?|HV\w*|\+\w+)$/i
 
 export function netStats(board: Board): NetStat[] {
-  const mains = mainsNets(board), isPower = (n: string) => POWER_RE.test(n) && !NOT_POWER.test(n)
-  const stats: NetStat[] = board.nets.map((name, net) => ({ net, name, minWidth: Infinity, length: 0, vias: 0, pads: 0, maxCurrent: 0, power: isPower(name.replace(/^\//, '')) || mains.has(net) }))
+  const mains = mainsNets(board)
+  const stats: NetStat[] = board.nets.map((name, net) => ({ net, name, minWidth: Infinity, length: 0, vias: 0, pads: 0, maxCurrent: 0, power: carriesPower(name) || mains.has(net) }))
   const L = board.copperLayers
   for (const t of board.tracks) {
     const s = stats[t.net]; if (!s || !t.net) continue

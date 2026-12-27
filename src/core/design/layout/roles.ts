@@ -3,7 +3,7 @@
 // Platinen aus dem Baukasten, für von Hand zusammengesetzte Schaltpläne und für eingelesene fremde Platinen.
 import type { Board, Footprint } from '../../model'
 import { isFiducial, isTestPoint } from '../../model'
-import { isGround } from '../../netNames'
+import { isGround, netRole } from '../../netNames'
 import { isAntenna, isConnector } from '../place'
 
 export type Kind = 'rf' | 'conn' | 'ic' | 'button' | 'led' | 'fet' | 'pass' | 'hole'
@@ -25,7 +25,6 @@ export interface PartInfo {
 export interface Roles { parts: Map<number, PartInfo>; gnd: boolean[]; rail: boolean[]; /** Controller oder Funkmodul */ mcu?: number }
 
 const idOf = (f: Footprint) => f.props.FootprintId ?? f.lib
-const RAIL = /^\+?(\d+V\d*|\d+([.,]\d+)?V|V(CC|DD|IN|BUS|BAT|SYS|MOT|M|REF|LOAD)?[A-Z0-9_]*|3V3.*|5V.*|BAT\+?|PWR.*|[AD]VCC|[AD]VDD)$/i
 const GUARD = /USBLC|\bTVS|\bESD|SMBJ|SMAJ|SMF\d|PESD|TPD\dE|SP05|PRTR|SRV05|\bNUP|PSM712|SM712|\bPTC\b|Polyfuse/i
 /** Kapazität aus dem Wert („100n", „10µF/50V", „2,2µF", „4u7"); NaN = nicht lesbar */
 export function faradOf(v: string): number {
@@ -60,7 +59,7 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
   }
   const hot = (i: number) => netsOf(i).find(n => !gnd[n])!
   const nCap = new Map<number, number>(); for (const c of caps) nCap.set(hot(c), (nCap.get(hot(c)) ?? 0) + 1)
-  const rail = board.nets.map((n, i) => i > 0 && !gnd[i] && (RAIL.test(n.split('/').pop() ?? '') || (nCap.get(i) ?? 0) >= 3))
+  const rail = board.nets.map((n, i) => i > 0 && !gnd[i] && (netRole(n).role === 'rail' || (nCap.get(i) ?? 0) >= 3))
   // Controller: Funkmodul, sonst der Baustein mit den meisten belegten Pins
   const ics = [...parts.values()].filter(p => p.kind === 'ic' || p.kind === 'rf')
   let mcu = ics.find(p => p.kind === 'rf')?.fi ?? [...parts.values()].find(p => /^Module:(?!Pololu)/.test(idOf(fps[p.fi])))?.fi

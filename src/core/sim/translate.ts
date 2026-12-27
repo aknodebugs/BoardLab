@@ -8,8 +8,8 @@ import { parseFarads } from '../export/passiveValues'
 import { parseHenry, partOhm, partValue, type ValueUnit } from '../circuit/values'
 import { ADJ_PIN, adjVout, dividerOf, FB_PIN, fbVout, type Divider } from '../circuit/feedback'
 import { findSeed, type PartData } from '../parts/db'
-import { railVoltage as nameVoltage } from '../parts/resolve'
-import { GND_RE, isEarthName, mainsName } from '../netNames'
+import { railVoltage } from '../parts/resolve'
+import { GND_RE, isEarthName, mainsName, netRole } from '../netNames'
 import { caseSize, DC_BIAS, dielectricOf, mlccRetention, type Dielectric } from '../review/physics'
 import { netIndex, padRoles, regulatorOut, netVoltages } from '../review/voltages'
 import { dcWave, VT_DEFAULT, type SimElem, type SimNetlist, type Wave, type Meta } from './netlist'
@@ -66,9 +66,6 @@ export interface Translation {
   open?: Record<string, string[]>
 }
 
-/** Signale mit einer Spannung im Namen (EN1V8, 5V_PG, SCL_5V, 3V3_SENSE, „0…3,3V“) sind keine Versorgung */
-const SIGNAL = /(^|[_./-])(N?EN(?=\d|_|$)|ENABLE|N?PG(OOD)?|POWER_?GOOD|FB|V?SENSE|SNS|DET|MEAS|MON|SCL|SDA|MOSI|MISO|SCK|TMDS|HPD|CEC|TXD?|RXD?|INT|IRQ|CAN[HL]|DIV|CTRL|N?SHDN|N?RST|N?RESET)(\d.*)?([_./-]|$)|(^|[_/])0[_…-]+\d/i
-const railVoltage = (net: string): number | undefined => SIGNAL.test(net.slice(net.lastIndexOf('/') + 1)) ? undefined : nameVoltage(net)
 /** Wert aus zusammengesetzten Bezeichnungen wie „R1206_10K_1%_0.25W“ oder „CC1206_100NF_50V_X7R“: genau ein Teil sieht wie ein Wert aus */
 const partOf = (text: string, re: RegExp): string => { const l = text.split(/[_\s]+/).filter(x => re.test(x)); return l.length === 1 ? l[0] : text }
 const ohms = (text: string) => partOhm(text) ?? partOhm(partOf(text, /^\d+([.,]\d+)?(R|K|M|MEG|OHM|Ω)\d*$/i))
@@ -172,7 +169,7 @@ export function supplyNet(p: SimPart, isGnd: (n: string) => boolean, nominal: (n
 /** Übersetzen direkt aus einer Platine inkl. Spannungsverfolgung als Hinweis für die Einspeisung */
 export function translateBoard(board: Board, o: TranslateOptions = {}): Translation {
   const hints: Record<string, { v: number; how: string }> = {}
-  for (const [n, nv] of netVoltages(board)) if (/^(USB-VBUS|Akku)/.test(nv.how) && board.nets[n]) hints[board.nets[n]] = { v: nv.v, how: nv.how }
+  for (const [n, nv] of netVoltages(board)) if (board.nets[n] && (/^(USB-VBUS|Akku)/.test(nv.how) || netRole(board.nets[n]).load && /^Netzname/.test(nv.how))) hints[board.nets[n]] = { v: nv.v, how: nv.how }
   for (const [k, x] of Object.entries(board.netVolts ?? {})) { const n = netIndex(board, k); if (n > 0) hints[board.nets[n]] = { v: x.nom, how: x.source === 'plan' ? 'Entwurfsplan' : 'Angabe des Nutzers' } }
   return translate(partsFromBoard(board), { hints, ...o })
 }

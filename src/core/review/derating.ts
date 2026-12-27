@@ -13,6 +13,7 @@ import { partValue } from '../circuit/values'
 import { findSeed, pinoutFor, seedOrigin as origin, withOwn, type PartData } from '../parts/db'
 import { isRead, NOT_READ } from '../parts/origin'
 import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } from '../parts/resolve'
+import { netRole } from '../netNames'
 import { mainsOf } from '../safety/mains'
 import { icLoad, PROTECT_RE, regRow, tvsModel, ZENER_RE } from '../sim/models'
 import { caseSize, dielectricOf, isTantalMpn, mlccRetention, YAGEO_RC, type PhysFinding } from './physics'
@@ -239,7 +240,14 @@ export function resistorVolts(c: LimitCtx, f: Footprint, hot: Map<number, { role
     }
     return undefined
   }
-  const a = walk(n[0]), b = walk(n[1]); if (a === undefined || b === undefined || a === b) return undefined
+  // Pull-up an einem Signal, das die Schienenspannung im Namen trägt („INT_3V3"): Es wird auf Masse gezogen, dann liegt die ganze Schiene an.
+  // Weicht der Pegel im Namen ab (24 V über 1 kΩ an RELAIS_12V), sagt er nichts über den Widerstand
+  const a = walk(n[0]), b = walk(n[1])
+  if ((a === undefined) !== (b === undefined) && chain.length === 1 && sum >= 100) {
+    const x = a ?? b!, o = n.find(k => k !== x)!, v = c.v(x) ?? 0, r = netRole(c.board.nets[o])
+    if (v > 0 && r.role === 'signal' && r.volts !== undefined && Math.abs(r.volts - v) < 0.05) return { u: v, mains: false, how: `${c.name(x)} – ${c.name(o)}, auf Masse gezogen: ${show(v, 'V')}` }
+  }
+  if (a === undefined || b === undefined || a === b) return undefined
   const ha = hot.get(a)?.role, hb = hot.get(b)?.role, share = chain.length > 1 ? own! / sum : 1
   let u: number, mains = false
   if (ha || hb) {
@@ -249,7 +257,7 @@ export function resistorVolts(c: LimitCtx, f: Footprint, hot: Map<number, { role
     u = line(ha) && line(hb) && ha !== hb ? 440 : 253; mains = true
   } else {
     u = Math.abs(c.v(a)! - c.v(b)!)
-    // Pull-up an einem Signal, das die Schienenspannung im Namen trägt („INT_3V3"): Es wird auf Masse gezogen. Messwiderstände bleiben offen.
+    // Widerstand zwischen gleich hohen Schienen: Eine davon kann auf Masse liegen. Messwiderstände bleiben offen.
     if (u < 0.05) { if (sum < 100) return undefined; u = between(c.v(a)!, c.v(b)!) }
   }
   return { u: u * share, mains, how: `${c.name(a)} – ${c.name(b)}: ${show(u, 'V')}${mains ? ' (Netzspannung + 10 %, Effektivwert)' : ''}${chain.length > 1 ? `, Anteil ${sig(share * 100)} % der Reihe ${chain.join(' + ')}` : ''}` }

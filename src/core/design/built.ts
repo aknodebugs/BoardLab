@@ -5,7 +5,7 @@ import { isSettled, type Marks } from '../quality/settled'
 import { RELAYS } from './relay'
 import type { Board, Footprint } from '../model'
 import { netCurrents } from '../current/ampacity'
-import { GND_RE } from '../netNames'
+import { GND_RE, carriesPower } from '../netNames'
 import { controllerById } from './controllers'
 import { isConnector as isPlug } from './place'
 import { countOrder, readOrder } from './countOrder'
@@ -30,7 +30,7 @@ const GUARD = /USBLC|PSM712|SM712|TVS|SMAJ|SMBJ|SMF\d|PESD|SRV05|PRTR|\bESD/i
 const UART = /CH34\d|CP210\d|FT23\d|CH9102|PL2303/i
 /** Steckmodule (Pico) gelten beim Anordnen als Stecker, hier sind sie der Controller */
 const isConnector = (f: Footprint) => isPlug(f) && !MCU.test(id(f))
-const isSupply = (n: string) => GND_RE.test(n) || /^(?:\+?\d+V\d*|V(?:IN|BUS|CC|DD|BAT|MOT|SYS|S)(?:_\w+)?|V_BAT\w*|3V3|LS_VDD\w*)$/i.test(n.replace(/^\/|^\+/g, ''))
+const isSupply = carriesPower
 const isTest = (f: Footprint) => f.role === 'test' || /TestPoint|MountingHole|Fiducial/i.test(id(f))
 
 /** Netze und Bauteile der Platine als Graph */

@@ -10,7 +10,7 @@ import { findSeed, pinoutFor } from '../parts/db'
 import { partValue } from '../circuit/values'
 import { FB_PIN } from '../circuit/feedback'
 import { fixedVout, regulatorOf } from '../circuit/regulator'
-import { netLeaf } from '../netNames'
+import { netLeaf, netRole } from '../netNames'
 import { ZENER_RE, zenerModel } from '../sim/models'
 import { unitPins } from '../schematic/schematic'
 
@@ -268,6 +268,14 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
     const v = +`${m[1]}.${m[2] || 0}`, fed = regs.filter(r => r.inp === n)
     const low = fed.find(r => r.topo !== 'boost' && r.v !== undefined && r.v > 0 && r.v < 0.9 * v)
     if (v > 0 && low && fed.every(r => r.v !== undefined && Math.abs(r.v - v) > 0.1 * v)) put(n, 'name', { v, nom: v, how: `Netzname, als Schiene gelesen, weil ${low.f.ref} daraus ${de(low.v!)} V macht`, kind: 'name', refs: [low.f.ref] })
+  })
+  // „LED_5V", „FAN_12V": Versorgung des Verbrauchers oder das geschaltete Ende hinter Widerstand und Transistor? Als Schiene gilt der Name
+  // nur mit Beleg: Reglerausgang, Stützkondensator ab 100 nF nach Masse oder der Versorgungspin eines Bausteins daran
+  board.nets.forEach((name, n) => {
+    const r = n && !named.has(n) ? netRole(name) : undefined; if (!r?.load || r.volts === undefined) return
+    const why = regs.find(x => x.out === n)?.f.ref ?? (on.get(n) ?? []).find(x => prefix(x.f) === 'C' ? (partValue(x.f, 'F').value?.v ?? 0) >= 0.9e-7 && x.f.pads.some(q => q.net !== n && isGnd(q.net))
+      : /^(U|IC|D|LED)$/.test(prefix(x.f)) && /^[ADP]?V(DD|CC|IN|S|M)[A-Z]?\d?$|^V\+$/.test(roles(x.f).get(x.num) ?? ''))?.f.ref
+    if (why) put(n, 'name', { v: r.volts, nom: r.volts, how: `Netzname, als Schiene gelesen, weil ${why} daran hängt`, kind: 'name', refs: [why] })
   })
   // „5V_SW" an der Drossel ist der Schaltknoten des 5-V-Wandlers: Der Name nennt dessen Ausgang, nicht die Spannung am Knoten
   for (const [n, v] of named) if (v && SW_NAME.test(netLeaf(board.nets[n])) && (switchNets.has(n) || (on.get(n) ?? []).some(x => prefix(x.f) === 'L'))) { at.get(n)!.get('name')!.doubt = true; switchNets.add(n) }
