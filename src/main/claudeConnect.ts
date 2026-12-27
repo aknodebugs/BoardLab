@@ -434,7 +434,8 @@ async function backupTo(base: string, now: Date, write: (to: string) => Promise<
     }
   }
 }
-const backupOf = (file: string, now: Date) => backupTo(join(dirname(file), basename(file, '.json')), now, to => copyFile(file, to, constants.COPYFILE_EXCL))
+const backupOf = (file: string, now: Date) => backupTo(join(dirname(file), basename(file, '.json')), now, // nicht kopieren: Eine Kopie erbte die Rechte der Vorlage, und darin können Zugangsdaten anderer Programme stehen
+  async to => { try { await writeFile(to, await readFile(file), { mode: 0o600, flag: 'wx' }) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') await rm(to, { force: true }).catch(() => {}); throw e } })
 
 /** Eine Einstellungsdatei ändern: lesen, prüfen, sichern, tauschen, nachlesen */
 function changeFile(file: string, seen: string, edit: (old: unknown) => Raw | undefined, now: Date): Promise<{ backup?: string; changed: boolean; bom: boolean }> {

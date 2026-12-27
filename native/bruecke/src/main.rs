@@ -208,7 +208,7 @@ impl Bridge {
     fn from_server(&mut self, l: Vec<u8>) {
         self.spoke = true;
         let id = get(&l, "id").map(<[u8]>::to_vec);
-        if let (Some(id), Some(_)) = (&id, get(&l, "method")) { self.asked.push(id.clone()) }
+        if let (Some(id), Some(_)) = (&id, get(&l, "method")) { if json::plain(id) { self.asked.push(id.clone()) } }
         if let (Some(id), None) = (id, get(&l, "method")) {
             if id == HELLO {
                 if get(&l, "error").is_some() { log("Anmeldung nach dem Neustart abgelehnt"); if let Some(c) = &mut self.child { let _ = c.kill(); } return }
