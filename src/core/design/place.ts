@@ -55,9 +55,15 @@ const fpName = (f: Footprint) => { const id = fpId(f); return id.slice(id.indexO
 /** Funkmodul mit Leiterplattenantenne: die Antenne gehört an die Kante (Datenblatt Espressif: Kupfer unter ihr frei).
  *  Die „U"-Varianten (…-1U, -32U, -32UE, -02U) haben einen Antennenstecker statt der Leiterplattenantenne. */
 const isRfLib = (f: Footprint) => /^RF_Module:/i.test(fpId(f))
-export const isAntenna = (f: Footprint) => isRfLib(f) ? /ESP32|ESP-|WROOM|WROVER/i.test(fpId(f)) && !/\dUE?$/i.test(fpName(f))
-  // fremde Bibliotheken: am Modulnamen; Entwicklungsplatinen (DevKit) und Module mit Antennenstecker nicht
-  : f.pads.length >= 14 && /WROOM|WROVER|ESP32-?[CSH]\d[A-Z0-9]*-MINI|ESP32-MINI|\bESP-?(?:12[EFS]?|07S?)\b/i.test(fpName(f) + ' ' + f.value) && !/DEV|KIT|BOARD|(?:\d|WROOM|WROVER|MINI)-?\d*U(?:E|\b|_)/i.test(fpName(f) + ' ' + f.value)
+const U_ANT = /(?:\d|WROOM|WROVER|MINI)-?\d*UE?(?![A-Z0-9])|ESP-?07S/i
+/** Bluetooth- und nRF-Module mit Leiterplatten- oder Keramikantenne auf dem Modul (Bauart allgemein bekannt, nicht je Typ nachgelesen). LoRa-Module wie RFM95,
+ *  Ra-02 oder E22 haben nur einen Anschluss für eine äußere Antenne und fehlen hier zu Recht. „U" bei Raytac, SC bei Laird und die geraden NINA-Typen: Antenne außen */
+const RADIO = /MDBT(?:42|50)Q(?!-?U)|\bB[MC]83[23]\b|\bBL65[234](?!-?SC)|NINA-?B(?:112|302|306|312|406)|\bE73-?2G4|\bHC-?0[56]\b|\bHM-?1[01]\b|\bJDY-?\d\d|\bRN487[01](?!U)/i
+export const isAntenna = (f: Footprint) => { const t = fpName(f) + ' ' + f.value
+  if (U_ANT.test(t)) return false
+  return isRfLib(f) && /ESP32|ESP-|WROOM|WROVER/i.test(fpId(f)) || f.pads.length >= 14 && !/DEV|KIT|BOARD|BREAKOUT/i.test(t)
+    // fremde Bibliotheken: am Modulnamen; Entwicklungsplatinen (DevKit) und Module mit Antennenstecker nicht
+    && (/WROOM|WROVER|ESP32-?[CSH]\d[A-Z0-9]*-MINI|ESP32-MINI|\bESP-?(?:12[EFS]?|07)\b/i.test(t) || RADIO.test(t.replace(/_/g, ' '))) }
 // Stromkette links → rechts: Eingang, Schutz, Regler, MCU, Peripherie (Kennung des Bausteins vor dem Doppelpunkt)
 const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, j_bat: 0, bat_guard: 1, bat_rev: 1, bat_fuse: 1, bat_watch: 2, buckboost3v3: 3, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4, stm32f103: 4 }
 export const POWER_IN = /^(VBUS|VIN|V_IN|VCC_IN|PWR_IN|\+?VBAT|BAT\+?|VBATT)$/i
@@ -180,6 +186,12 @@ export function picoAntennaArea(f: Footprint): Vec2[] | null {
 export function antennaArea(f: Footprint): Vec2[] | null {
   if (!isAntenna(f)) return null
   if (matingSide(f) !== 'top') {
+    // Schräg gedreht: am ungedrehten Modul bestimmen und mitdrehen, sonst wäre das Feld das viel zu große Rechteck um den schrägen Körper
+    const skew = Math.abs(f.rot / 90 - Math.round(f.rot / 90)) > 1e-3
+    if (skew && f.pads.every(p => p.local) && f.localGraphics?.length) {
+      const flat = antennaArea({ ...f, at: { x: 0, y: 0 }, rot: 0, side: 'top', graphics: f.localGraphics, pads: f.pads.map(p => ({ ...p, at: p.local, rot: p.rot - f.rot })) }), mir = mirrored(f)
+      return flat && flat.map(p => { const q = toBoard(f, p, mir); return { x: r3(q.x), y: r3(q.y) } })
+    }
     // fremde Bauform: von der Antennenseite des Körpers bis 1 mm vor die ersten Pads
     const m = mouthOf(f), b = (fabBox(f) ?? footprintBox(f)).slice() as Box, p = padsBox(f)
     if (!m || !p) return null

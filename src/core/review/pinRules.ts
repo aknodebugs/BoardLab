@@ -5,13 +5,15 @@ import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { netLeaf } from '../netNames'
 import { espChip, ESP_RULES, isMcuName, MCU_SPECS, mcuSpec, pinIs } from '../parts/mcuPins'
-import { NOT_READ } from '../parts/origin'
+import { gelesen, NOT_READ } from '../parts/origin'
 import { ohmOf } from '../parts/resolve'
 import { ADC, ADC_SRC, gpioOf } from './esp32'
 import { fetNets, isFet, limitCtx, prefix, show, type LimitCtx } from './derating'
 import { levelAtReset } from './strapping'
 import { les, tools, type ValueCtx } from './valueRules'
 import { zenerVolts } from './voltages'
+import { isSolidState } from './coil'
+import { relayModel } from '../sim/models'
 
 const RM = les('ST RM0008 (Rev. 21)', 'Kap. 9.3 „Alternate function I/O and debug configuration"'), DS = les('ST DS5319 (Rev. 20) STM32F103x8/xB', 'Tab. 5 „Pin definitions"'), M328 = les('Microchip ATmega48A…328P (DS40002061B)', 'Kap. „Alternate Port Functions"')
 /** Fest zugeordnete Funktionen: je Schnittstelle alle erlaubten Pinpaare, Reihenfolge wie in sig */
@@ -58,9 +60,24 @@ const MODES: Mode[] = [
   { re: /INA219/, pin: /^A[01]$/, bad: 'open', i2c: true, say: 'Die Adresse ist damit nicht festgelegt; das Datenblatt kennt nur GND, VS, SDA und SCL.', todo: 'Den Pin an Masse oder VS legen.', src: les('TI INA219', 'Tab. 1 „INA219 Address Pins and Slave Addresses"') },
   { re: /BQ2407\d/, pin: /^CE$/, bad: 'high', say: 'CE auf High schaltet das Laden ab.', todo: 'CE an Masse legen.', src: BQ },
   { re: /TPS6300[0-2]/, pin: /^EN$/, bad: 'low', hard: true, say: 'Der Regler bleibt abgeschaltet.', todo: 'EN an die Eingangsspannung legen.', src: les('TI TPS63000/1/2 (SLVS520C)', '„Pin Functions": EN 1 = ein, 0 = aus') },
+  { re: /TPS6302[01]/, pin: /^EN$/, bad: 'low', hard: true, say: 'Der Regler bleibt abgeschaltet.', todo: 'EN an die Eingangsspannung legen.', src: gelesen('TI TPS63020/21 (SLVS916I)', '„Pin Functions": EN 1 = ein, 0 = aus, darf nicht offen bleiben', '2026-12-27') },
   { re: /74(AHCT|AHC|LVC|HCT|HC)1G125/, pin: /^(OE|1OE|~?OE)$|^1$/, bad: 'high', hard: true, say: 'Der Ausgang ist damit abgeschaltet (hochohmig), das Signal kommt nicht durch.', todo: 'OE an Masse legen.', src: les('TI SN74AHCT1G125', 'Tab. 7-1 „Function Table"') },
   { re: RS_CHIP, pin: /^DE$/, bad: 'low', say: 'Der Sender ist dauernd abgeschaltet, der Baustein empfängt nur.', todo: 'DE an einen Ausgang des Controllers legen.', src: DIR }, { re: RS_CHIP, pin: /^(N?RE|RE#|\/RE)$/, bad: 'high', say: 'Der Empfänger ist dauernd abgeschaltet.', todo: 'RE an DE oder an Masse legen.', src: DIR }
 ]
+/** Ein- und Ausgang zugleich mit offenem Kollektor: braucht außen einen Pull-up */
+const NEEDS_UP: { re: RegExp; pin: RegExp; say: string; todo: string; src: string }[] = [
+  { re: /VNH5019/, pin: /^EN\/?DIAG_?[AB]$/, say: 'EN/DIAG ist Freigabe und Fehlermeldung in einem und braucht außen einen Widerstand nach Plus. Ohne ihn bleibt die Halbbrücke gesperrt, der Motor läuft nie.', todo: '3,3 kΩ von EN/DIAGA und EN/DIAGB an die Versorgung des Controllers setzen.', src: gelesen('ST VNH5019A-E (DocID15701 Rev. 11)', 'Bild 5: EN/DIAG mit 3,3 kΩ hochgezogen', '2026-12-25') }
+]
+/** Dauerstrom, den ein Portpin sicher liefert (A). Richtwert: Je nach Typ sind 12 bis 40 mA die äußerste Grenze */
+const PIN_AMPS = 0.02
+/** Last mit Spule nach Bezeichner und Bauform; Buchsen nur, wenn ihr Name den Motor nennt und kein Signalstecker ist */
+const loadKind = (f: Footprint): 'Relais' | 'Motor' | 'Summer' | undefined => {
+  const p = prefix(f), t = `${f.value} ${f.lib.split(':').pop()}`, pins = new Set(f.pads.filter(x => isPin(x)).map(x => x.num)).size
+  if (/^(K|RL|RLY|REL|RELAY|RELAIS)$/.test(p) && pins > 1) return 'Relais'
+  if (/^(BZ|BUZ|LS|SP|SPK)$/.test(p) && pins <= 4) return 'Summer'
+  if (pins === 2 && (/^(M|MOT)$/.test(p) || /^(J|P|CN|X)$/.test(p) && /^(GLEICHSTROM|DC-?|VIBRATIONS)?-?MOTOR(?![A-ZÄÖÜ_])|^PUMPE\b/i.test(f.value)) && !/TREIBER|DRIVER/i.test(t)) return 'Motor'
+  return undefined
+}
 const isMcu = (f: Footprint) => !!espChip(f) || !!mcuSpec(f) || isMcuName(f) || MCUS.some(m => m.re.test(nameOf(f)))
 const nameOf = (f: Footprint) => `${f.value} ${f.props.LibRef ?? ''}`.toUpperCase()
 const tableOf = (f: Footprint) => espChip(f) ? undefined : MCUS.find(m => m.re.test(nameOf(f)))
@@ -128,6 +145,26 @@ export function pinRules(x: ValueCtx): void {
       add('warn', 'pin-voltage', `${r.up.ref}: Pull-up ${show(ohmOf(r.up)!, 'Ω')} an ${c.name(r.rail)} (${show(c.v(r.rail)!, 'V')}) führt zu ${label(f, p)} von ${f.ref}, erlaubt sind ${show(max, 'V')}`, `Ohne Gegenlast steht an ${c.name(p.net)} rechnerisch ${show(r.v, 'V')} über ${r.path.map(q => q.ref).join(' und ')}. ${hold ? `${hold.ref} leitet den Strom in die Versorgung ab und schützt den Pin, aber ein Messwert am Anschlag ist unbrauchbar, und mit der Leitung schwankt auch die Versorgung.` : 'Der Strom fließt über die Schutzdiode des Pins; auf Dauer nimmt der Controller Schaden.'} Den Pull-up an die Versorgung des Controllers (${show(vdd, 'V')}) legen.`, `Eingangsspannung höchstens Versorgung + ${show(over, 'V')} (${spec?.io ? `${spec.io.src.doc}, ${spec.io.src.where}, nachgelesen ${spec.io.src.checked}` : 'Datenblatt des Controllers, „Absolute Maximum Ratings"'}); Spannung aus dem Widerstandsnetz`, [r.up.ref, f.ref, ...r.path.map(q => q.ref)], r.up.at)
     }
 
+    // ---------------------------------------------------------------- Relais, Motor oder Summer ohne Treiber
+    const told = new Set<Footprint>()
+    for (const p of P) {
+      if (!isIo(p)) continue
+      // direkt am Pin oder hinter genau einem Widerstand; der begrenzt den Strom und zählt mit
+      for (const { n, rs } of [{ n: p.net, rs: 0 }, ...resAt(p.net).filter(r => r.ohm !== undefined && !c.gnd(r.to) && rail(r.to) === undefined).map(r => ({ n: r.to, rs: r.ohm! }))]) for (const q of at(n)) {
+        const kind = loadKind(q), far = c.nets(q).filter(k => k !== n); if (!kind || told.has(q) || isSolidState(q) || !far.length) continue
+        // Schaltet ein Transistor oder Treiber die Last, liest der Pin nur einen Kontakt oder eine Rückmeldung
+        if ([n, ...far].some(k => !c.gnd(k) && rail(k) === undefined && at(k).some(o => o !== q && o !== f && (isQ(o) || c.isIC(o) && !isEsd(o) && !isMcu(o))))) continue
+        // Relais: Die Spule muss am anderen Ende fest an Masse oder Plus liegen, sonst kann es ein Kontakt sein
+        const fixed = far.some(k => c.gnd(k) || rail(k) !== undefined || at(k).includes(f)); if (!fixed) { open.push({ what: `${kind} am Controller-Pin`, why: 'nicht zu erkennen, ob der Pin die Last treibt oder nur einen Kontakt liest', ref: q.ref }); continue }
+        const u = vdd ?? 3.3, r = kind === 'Relais' ? relayModel(`${q.value} ${q.lib.split(':').pop()}`)?.r : /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(?:Ω|OHM|R(?![A-Z]))/i.exec(q.value)?.[1].replace(',', '.'), ma = /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*mA(?![A-Z])/i.exec(q.value)?.[1].replace(',', '.'), i = r ? u / (+r + rs) : ma ? Math.min(+ma / 1000, rs ? u / rs : Infinity) : undefined
+        // Ein Piezo ist für den Pin nur ein kleiner Kondensator
+        if (kind === 'Summer' && (/PIEZO/i.test(`${q.value} ${q.lib}`) || i !== undefined && i <= PIN_AMPS || rs && u / rs <= PIN_AMPS)) continue
+        told.add(q)
+        const hard = kind !== 'Summer' || i !== undefined, coil = kind === 'Summer' ? 'Magnetsummer und Lautsprecher haben eine Spule mit wenigen Ohm' : 'Eine Spule erzeugt beim Abschalten eine Spannungsspitze, die den Pin zerstört'
+        add(hard ? 'error' : 'warn', 'pin-load', `${q.ref} (${q.value || kind}): ${kind} direkt am Controller-Pin ${label(f, p)} von ${f.ref}`, `${i !== undefined ? `Rechnerisch fließen ${show(i, 'A')} (${r ? `${show(u, 'V')} an ${show(+r + rs, 'Ω')}` : 'laut Wert'}), ein Pin liefert auf Dauer höchstens etwa ${show(PIN_AMPS, 'A')}.` : `Ein Pin liefert auf Dauer höchstens etwa ${show(PIN_AMPS, 'A')}, ${kind === 'Motor' ? 'ein Motor braucht beim Anlaufen ein Vielfaches' : 'der Strom der Last ist nicht bekannt'}.`} ${coil}. ${kind === 'Summer' && !hard ? 'Ist es ein Piezo-Summer ohne Spule, den Punkt mit Begründung freigeben, sonst einen' : 'Einen'} Transistor oder Treiberbaustein dazwischensetzen${kind === 'Summer' ? '' : ', mit Freilaufdiode parallel zur Spule'}.`, `${show(PIN_AMPS, 'A')} je Pin sind ein Richtwert; genau steht der Wert unter „Absolute Maximum Ratings" im Datenblatt des Controllers${r && kind === 'Relais' ? `; Spulenwiderstand: ${relayModel(`${q.value} ${q.lib.split(':').pop()}`)!.par.R.src}` : ''}`, [q.ref, f.ref], q.at)
+      }
+    }
+
     // ---------------------------------------------------------------- Last am Pin für Startmeldungen
     if (chip) for (const p of P) {
       if (io(p) !== ESP_RULES[chip].uart[0]) continue
@@ -155,6 +192,13 @@ export function pinRules(x: ValueCtx): void {
       if (!lone && !s!.direct && reach(p.net, 1000).flatMap(at).some(q => q !== f && !isR(q) && !/^(C|TP|D)$/.test(prefix(q)))) continue
       add(k.hard ? 'error' : 'warn', 'mode-pin', `${f.ref} (${f.value}): ${label(f, p)} ${lone ? 'ist offen' : `liegt an ${c.name(p.net)}${s!.volts !== undefined && s!.volts > 0 ? ` (${show(s!.volts, 'V')})` : ''}`}`, `${k.say} ${k.todo}${k.hard ? '' : ' Ist es so gewollt, den Punkt mit Begründung freigeben.'}`, k.src, [f.ref, ...(s?.refs ?? [])], p.at)
     }
+  }
+  // Freigabe, die der Baustein selbst nach Masse ziehen kann: Ohne Pull-up bleibt sie Low
+  for (const f of c.parts) for (const k of NEEDS_UP) {
+    if (!k.re.test(text(f))) continue
+    const vcc = Math.max(0, ...c.nets(f).map(n => rail(n) ?? 0)), bare = f.pads.filter(q => isPin(q) && k.pin.test(role(f, q)) && !(q.net && (rail(q.net) !== undefined || reach(q.net, 1000).some(n => resAt(n).some(r => rail(r.to) !== undefined))))); if (!vcc || !bare.length) continue
+    const mcu = bare.every(p => p.net && at(p.net).some(q => q !== f && isMcu(q)))
+    add(mcu ? 'warn' : 'error', 'mode-pin', `${f.ref} (${f.value}): ${[...new Set(bare.map(p => role(f, p)))].join(' und ')} ohne Pull-up`, `${k.say} ${mcu ? 'Der Pull-up im Controller ist schwach und beim Start aus; nur mit ihm läuft die Brücke unsicher. ' : ''}${k.todo}`, k.src, [f.ref], bare[0].at)
   }
   // Beide Freigaben am Lader auf High: Er trennt den Eingang
   for (const f of c.parts) {
@@ -202,5 +246,5 @@ export function pinsNotChecked(board: Board): string[] {
 
 export const PIN_INFO: Record<string, [checked: string, limit: string]> = {
   'pin-function': ['Funktion der Controller-Pins: ADC, CAN, USART, I²C, SPI', 'Pin hat die Funktion laut Datenblatt'], 'pin-voltage': ['Spannung an Controller-Pins über Pull-up und Serienwiderstand', 'Versorgung + 0,3 V bzw. Wert des Typs'],
-  'boot-pulse': ['Lasten am Pin für Startmeldungen', 'kein Relais, Motor oder Ventil am TXD-Pin'], 'mode-pin': ['Pins für Betriebsart und Adresse an Bausteinen', 'Pegel laut Datenblatt']
+  'pin-load': ['Relais, Motoren und Summer an Controller-Pins', 'nur über Transistor oder Treiber, höchstens 20 mA je Pin (Richtwert)'], 'boot-pulse': ['Lasten am Pin für Startmeldungen', 'kein Relais, Motor oder Ventil am TXD-Pin'], 'mode-pin': ['Pins für Betriebsart und Adresse an Bausteinen', 'Pegel laut Datenblatt']
 }

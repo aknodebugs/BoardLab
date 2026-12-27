@@ -60,8 +60,31 @@ console.log('Nicht geprüft ist nicht in Ordnung')
   ok(all.filter(p => p.state !== 'nicht geprüft').every(p => !p.missing && p.how && p.source), 'jede entschiedene Probe hat Rechenweg und Quelle')
   ok(all.filter(p => p.state !== 'nicht geprüft' && p.group === 'Kurzschluss').every(p => hasMark(p.source)), 'Kurzschluss: Quelle mit Herkunftsvermerk')
   const x = probe(auf('usbc', b => { fp(b, 'U1').value = 'XYZ-3.3' }), /^Kurzschluss an \+3V3/); ok(!x || x.state === 'nicht geprüft', 'unbekannter Regler: kein Urteil zum Kurzschluss')
+  const eta = auf('buck'); eta.rules = { ...rulesOf(eta), classes: [], netCurrent: { '+5V': 1 } }; ok(stressTest(eta).assumptions.some(a => /85 % Wirkungsgrad \(geschätzt\)/.test(a)), 'geschätzter Wirkungsgrad des Schaltreglers steht bei den Annahmen')
   const o = probe(auf('buck'), /^Kurzschluss an \+12V/)!; ok(o.state === 'nicht geprüft' && /Netzteil/.test(o.missing!) && o.limit! > 1, 'Eingang ohne Sicherung: nicht geprüft, mit dem Strom, ab dem es eng wird')
   const leer = stressTest(schaltung([])); ok(!leer.probes.length && /nicht „in Ordnung"/.test(stressSummary(leer)), 'leere Platine: ausdrücklich kein „in Ordnung"')
+}
+
+console.log('Stege, Bipolartransistoren, Rückleitung, Grenze des Motortreibers')
+{
+  const flaeche = (connect: 'relief' | 'solid' | undefined, spokeWidth = 0.3) => auf('usbc', b => { const n = b.nets.indexOf('+3V3'), o = [{ x: b.bbox.minX, y: b.bbox.minY }, { x: b.bbox.maxX, y: b.bbox.minY }, { x: b.bbox.maxX, y: b.bbox.maxY }, { x: b.bbox.minX, y: b.bbox.maxY }]
+    b.zones = [...b.zones.filter(z => z.net !== n), { layer: 'F.Cu', net: n, polys: [o], filled: true }]; for (const m of ['+5V', 'VBUS'].map(x => b.nets.indexOf(x))) for (const t of b.tracks) if (t.net === m) t.w = 3
+    b.pours = [...(b.pours ?? []).filter(p => p.net !== n), ...(connect ? [{ layer: 'F.Cu', net: n, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect, thermalGap: 0.3, spokeWidth, removeIslands: true, priority: 0 }] : [])] })
+  const s = (b: Board) => probe(b, /^Kurzschluss an \+3V3/)!
+  if (/Kupferfläche/.test(s(flaeche(undefined)).how)) {
+    ok(s(flaeche(undefined)).state === 'nicht geprüft' && /Stege/.test(s(flaeche(undefined)).missing!), 'Fläche ohne bekannte Anbindung: nicht geprüft statt „hält"'); ok(s(flaeche('solid')).state === 'hält', 'voll angebundene Pads: hält')
+    ok(s(flaeche('relief', 0.02)).state === 'nicht geprüft', 'zu schmale Stege: nicht geprüft'); ok(s(flaeche('relief', 0.4)).state === 'hält' && /zwei Stege je Pad/.test(s(flaeche('relief', 0.4)).how), 'breite Stege tragen den Strom')
+  } else ok(false, 'Fläche an +3V3 wird nicht erkannt: ' + s(flaeche(undefined)).how)
+  const rel = (q: P): P[] => [['J1', 'Netzteil', 'TerminalBlock:TerminalBlock_1x02', '1:+5V 2:GND'], ['K1', 'SRD-05VDC-SL-C', 'Relay_THT:Relay_SPDT', '1:COM 2:+5V 3:NO 4:NC 5:SP'], ['D1', '1N4148W', 'Diode_SMD:D_SOD-123', '1/K:+5V 2/A:SP'], q], S = 'Package_TO_SOT_SMD:SOT-23'
+  const sp = (q: P) => probe(schaltung(rel(q)), /^Spule von K1/); ok(sp(['Q1', 'BC817', S, '1/B:B 2/E:GND 3/C:SP'])?.state === 'hält', 'Relais an BC817 (500 mA): hält'); ok(sp(['Q1', 'XYZ NPN', S, '1/B:B 2/E:GND 3/C:SP'])?.state === 'nicht geprüft', 'unbekannter Transistor: nicht geprüft')
+  ok(sp(['U3', 'ULN2003A', 'x:SO-16', '1/1B:B 8/E:GND 9/COM:+5V 16/1C:SP'])?.state === 'hält', 'Relais am ULN2003: hält'); ok(sp(['TP1', '', 'x:TestPoint', '1:SP'])?.state === 'nicht geprüft', 'Schalter der Spule nicht erkennbar: nicht geprüft statt still')
+  const m = probe(auf('motor', b => { for (const f of b.footprints) if (/^R/.test(f.ref) && f.pads.some(p => p.net && fp(b, 'U1').pads.some(q => q.net === p.net && q.pin === 'ILIM'))) f.value = '10k'; for (const t of b.tracks) t.w = 5 }), /^Motor an/)!
+  ok(m.value! > 3.6 && m.state === 'hält nicht' && m.limit! <= 3.6, `DRV8871 mit 10 kΩ begrenzt erst bei 6,4 A, verträgt aber 3,6 A: ${m.state}, Grenze ${m.limit}`)
+  const back = (w: number) => { const b = schaltung([['J1', 'Netzteil', 'TerminalBlock:TerminalBlock_1x02', '1:+5V 2:GND'], ['U1', 'STM32F103', 'x:SO-8', '1/VDD:+5V 2/VSS:GND']] as P[]); amps(b, '+5V', 4); for (const [i, net] of ['+5V', 'GND'].entries()) b.tracks.push({ a: { ...fp(b, 'J1').pads[i].at }, b: { ...fp(b, 'U1').pads[i].at }, w: net === 'GND' ? w : 5, layer: 'F.Cu', net: b.nets.indexOf(net) } as Board['tracks'][number]); return probe(b, /^Rückleitung/) }
+  ok(back(0.15)?.state === 'hält nicht' && back(5)?.state === 'hält', `4 A zurück über 0,15 mm: ${back(0.15)?.state ?? 'keine Probe'}, über 5 mm: ${back(5)?.state ?? 'keine Probe'}`)
+  ok(!probe(auf('motor', b => amps(b, '+12V', 4)), /^Rückleitung/), 'mit Massefläche keine Meldung')
+  const v = (u: string, vorgabe?: number) => { const b = schaltung([['J1', 'Netzteil', 'TerminalBlock:TerminalBlock_1x02', `1:${u} 2:GND`], ['C1', '100uF 25V', 'x:CP_Elec_8x10', `1:${u} 2:GND`]] as P[]); if (vorgabe) b.netVolts = { [u]: { min: vorgabe * 0.9, nom: vorgabe, max: vorgabe, source: 'nutzer' } }; return probe(b, /^Höchste Eingangsspannung/)! }
+  ok(v('+24V').state === 'nicht geprüft' && /Netzteils/.test(v('+24V').missing!), '24 V an 25 V Grenze ohne Angabe zur Toleranz: nicht geprüft'); ok(v('+12V').state === 'hält' && v('+24V', 24).state === 'hält', '12 V, oder 24 V als eingetragener Höchstwert: hält')
 }
 
 console.log('Speiseklemme für Fühler')

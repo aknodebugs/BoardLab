@@ -8,7 +8,7 @@ import { distToSegment, pointInPoly } from '../geom'
 import { bodyBox, footprintBox, rotateFootprint } from '../edit/edit'
 import { checkLayout } from '../edit/copper'
 import { DRC_LABEL, runDrc } from '../drc'
-import { netCurrents } from '../current/ampacity'
+import { neededWidth, netCurrents } from '../current/ampacity'
 import { netRules } from '../rules'
 import { boxesMeet, boxGap, clean, D, netInfo, padBox, r2, type Box } from './common'
 import type { QualityKey } from './quality'
@@ -129,7 +129,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     else if (x.part === 'supply') {
       if (x.metric === 'gndVias' || n < 1) note = 'Kein Werkzeug für viele Vias auf einmal: in der App „Via-Stitching", einzeln add_via.'
       else {
-        const r = nr[n], a = cur.get(n)?.current, w = Math.max(RAIL_WIDTH, r?.width ?? 0), named = r?.cls && board.rules?.classes.find(c => c.name === r.cls)
+        const r = nr[n], a = cur.get(n)?.current, w = Math.max(RAIL_WIDTH, r?.width ?? 0, a ? Math.ceil(neededWidth(board, 'F.Cu', a) * 20) / 20 : 0), named = r?.cls && board.rules?.classes.find(c => c.name === r.cls)
         // Die Breite gilt für die ganze Klasse: Jedes schmalere Netz darin muss mit neu verlegt werden, sonst steht es danach als Regelfehler da
         const same = named ? [...new Set(board.tracks.filter(t => t.net !== n && nr[t.net]?.cls === r.cls && t.w < w - 1e-6 && !planeNet(t.net)).map(t => t.net))] : []
         fix = reroute([n, ...same], [{ tool: 'set_net_rules', args: { rules: [{ nets: named ? named.nets : [name(n)], width: w, ...(named ? { name: r.cls } : { name: `Versorgung ${x.net}`, ...(a ? { current: a } : {}) }) }] } }])
@@ -137,8 +137,10 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
       }
     } else if (x.part === 'pairs') { const p = route.pairs.find(p => p.p === x.net); if (p) { fix = reroute([idx(p.p), idx(p.n)], p.listed ? [] : [{ tool: 'set_net_rules', args: { rules: [{ nets: [p.p, p.n], name: p.name, pair_gap: rulesOf(board).clearance }] } }]); note = 'Erst die beiden Pads von Stecker, Schutz und Controller in eine Linie drehen, dann verlegen. Breite und Spalt für 90 Ohm (USB) oder 120 Ohm (CAN) rechnet calc_impedance.' } }
     else if (x.part === 'return') {
-      const g = [...info.ground][0], bottom = board.copperLayers[board.copperLayers.length - 1], poured = g && board.zones.some(z => z.net === g && z.layer === bottom && z.filled)
-      if (g && !poured) fix = [{ tool: 'add_pour', args: { layer: bottom, net: name(g) } }]; else if (n > 0) fix = reroute([n])
+      // Der Rückstrom läuft auf der nächsten Lage: bei zwei Lagen unten, ab vier Lagen innen direkt unter den Bahnen, sofern dort nicht schon eine andere Fläche liegt
+      const g = [...info.ground][0], cu = board.copperLayers, inner = cu.slice(1, -1), used = (l: string) => board.zones.some(z => z.layer === l && z.filled && z.net !== g), goal = inner.find(l => !used(l)) ?? cu[cu.length - 1]
+      const poured = g && board.zones.some(z => z.net === g && z.filled && (inner.length ? inner.includes(z.layer) || z.layer === goal : z.layer === goal))
+      if (g && !poured) fix = [{ tool: 'add_pour', args: { layer: goal, net: name(g) } }]; else if (n > 0) fix = reroute([n])
     } else if (x.metric === 'edge') { const f = by.get(x.refs[0]); if (f) { const t = toEdge(board, f); fix = [{ tool: 'place_parts', args: { items: [{ refs: [t.ref], x: t.x, y: t.y }] } }, { tool: 'route_all', args: {} }]; note = 'Vorher prüfen, ob an der Kante Platz ist und der Stecker nach außen zeigt.' } }
     else if (x.metric === 'empty') { const fixed = board.design?.want?.some(w => w.key === 'size'); fix = [{ tool: 'auto_place', args: fixed ? {} : { fit: true } }, { tool: 'route_all', args: {} }]; note = `Setzt alle Bauteile neu – vorher snapshot save.${fixed ? ' Das Maß ist vom Nutzer vorgegeben: Platine nicht verkleinern, die freie Fläche darf bleiben.' : ''}` }
     else if (x.metric === 'conLabels') note = 'Kein Werkzeug: Texte in der App im Layout mit „Text" auf den Bestückungsdruck setzen.'
@@ -155,8 +157,13 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
   for (const x of out) if (x.also && x.also.length > 4) x.also = [...x.also.slice(0, 4), `und ${x.also.length - 4} weitere`]
   return { items: out.slice(0, limit).map((x, i) => ({ nr: i + 1, ...x, at: { x: r2(x.at.x), y: r2(x.at.y) } })), rest: Math.max(0, out.length - limit) }
 }
-/** Stecker rechtwinklig an die nächste Kante schieben */
-function toEdge(board: Board, f: Footprint) {
-  const z = bodyBox(f), bb = board.bbox, l: [number, number, number][] = [[z[0] - bb.minX, -1, 0], [bb.maxX - z[2], 1, 0], [z[1] - bb.minY, 0, -1], [bb.maxY - z[3], 0, 1]], [d, sx, sy] = l.sort((a, b) => a[0] - b[0])[0]
+/** Stecker rechtwinklig an die nächste Kante schieben. Gemessen wird bis zum wirklichen Umriss: Bei runden Platinen und solchen mit Armen läge das umschließende Rechteck daneben */
+export function toEdge(board: Board, f: Footprint) {
+  const z = bodyBox(f), bb = board.bbox, o = board.outline[0] ?? [], cx = (z[0] + z[2]) / 2, cy = (z[1] + z[3]) / 2
+  const ray = (x: number, y: number, sx: number, sy: number, box: number) => {
+    const hits = o.flatMap((p, i) => { const q = o[(i + 1) % o.length], [a, b, c, d] = sx ? [p.y - y, q.y - y, p.x, q.x] : [p.x - x, q.x - x, p.y, q.y]; if (a > 0 === b > 0) return []; const at = c + (d - c) * a / (a - b), t = (at - (sx ? x : y)) * (sx || sy); return t >= -1e-6 ? [Math.max(0, t)] : [] })
+    return o.length > 2 && hits.length ? Math.min(...hits) : box
+  }
+  const l: [number, number, number][] = [[ray(z[0], cy, -1, 0, z[0] - bb.minX), -1, 0], [ray(z[2], cy, 1, 0, bb.maxX - z[2]), 1, 0], [ray(cx, z[1], 0, -1, z[1] - bb.minY), 0, -1], [ray(cx, z[3], 0, 1, bb.maxY - z[3]), 0, 1]], [d, sx, sy] = l.sort((a, b) => a[0] - b[0])[0]
   return { ref: f.ref, x: r2(f.at.x + sx * d), y: r2(f.at.y + sy * d) }
 }

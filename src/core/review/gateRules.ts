@@ -7,7 +7,7 @@ import { NOT_READ } from '../parts/origin'
 import { mosGate } from '../sim/models'
 import { diodeLimits, fetChannel, fetNets, gateVolts, isFet, prefix, show, tvsLimits } from './derating'
 import { diodeEnds, isLedPart } from './diodes'
-import { de, les, par, tools, type ValueCtx } from './valueRules'
+import { de, GATE_SERIES, les, par, tools, type ValueCtx } from './valueRules'
 import { zenerVolts } from './voltages'
 
 /** Kleinste Gate-Spannung (V), für die der Hersteller einen Einschaltwiderstand zusichert – Typen, die sim/models.ts nicht kennt */
@@ -68,6 +68,18 @@ export function gateRules(x: ValueCtx): void {
     add('warn', 'gate-drive', `${f.ref} (${f.value}): nur ${show(u, 'V')} am Gate, nötig sind ${show(spec, 'V')}`, `${how}. ${u <= (row?.vth ?? 0) ? `Das liegt unter der größten Schwellspannung (${show(row!.vth, 'V')}): Der Transistor schaltet nicht ein.` : `Einen kleinen Einschaltwiderstand sichert der Hersteller erst ab ${show(spec, 'V')} zu; darunter leitet der Transistor nur halb und wird heiß${load}.`} ${refs.length > 1 ? 'Vorwiderstand kleiner oder Ableitwiderstand größer wählen, üblich sind 100 Ω und 10 kΩ.' : 'Einen Typ für kleinere Gate-Spannung nehmen oder einen Gate-Treiber vorsehen.'}`, `${src}; Spannung aus dem Teiler gerechnet`, [f.ref, ...refs.map(r => r.ref)], f.at)
   }
 
+  // ---------------------------------------------------------------- Reihenwiderstand am Gate zu groß zum Takten
+  for (const f of c.parts) {
+    if (!isFet(c, f)) continue
+    const g = fetNets(c, f).g; if (!g || c.v(g) !== undefined && !c.volts.get(g)!.sources.every(z => z.kind === 'teiler') || at(g).some(q => prefix(q) === 'C' || c.isIC(q) || isQ(q) && q !== f && !isFet(c, q))) continue   // Kondensator am Gate: langsames Schalten ist gewollt
+    for (const r of resAt(g)) {
+      if (c.gnd(r.to) || rail(r.to) !== undefined || c.nets(f).includes(r.to) || !drivers(r.to, f).length || r.ohm === undefined || r.ohm <= GATE_SERIES) continue
+      const t = 2.3 * r.ohm * 1e-9, pwm = /PWM|DIM|HEAT|HEIZ/i.test(c.name(r.to)) || /\bPWM\b|dimm/i.test(wish)
+      if (pwm) add('warn', 'gate-series', `${r.f.ref}: ${show(r.ohm, 'Ω')} vor dem Gate von ${f.ref} sind für PWM zu viel`, `Der Widerstand muss das Gate bei jedem Takt umladen. Mit 1 nF dauert das rund ${show(t, 's')}, bei großen MOSFETs ein Mehrfaches; so lange leitet ${f.ref} nur halb und wird heiß. Üblich sind 10 bis 100 Ω, der Ableitwiderstand nach Masse bleibt bei 10 bis 100 kΩ.`, 't = 2,3 · R · C mit 1 nF Gate-Kapazität als Richtwert', [r.f.ref, f.ref], r.f.at)
+      else open.push({ what: 'Schaltzeit des MOSFET', why: `${show(r.ohm, 'Ω')} vor dem Gate, Takt nicht bekannt`, ref: r.f.ref })
+    }
+  }
+
   // ---------------------------------------------------------------- Freilaufdiode an der Klemme
   /** PWM-Leitung eines vierpoligen Lüfters: Der Lüfter hängt fest an Plus und Masse, der Transistor zieht nur seinen Steuereingang (wenige mA) nach Masse */
   const fanControl = (d: number) => conns(d).some(q => { const n = c.nets(q), t = `${q.lib} ${q.value}`; return n.some(c.gnd) && n.some(m => m !== d && !c.gnd(m) && (rail(m) ?? 0) > 0) && q.pads.length >= 4 && (/fan|l(?:ü|ue)fter/i.test(t) || /PWM|CTRL|CONTROL/i.test(c.name(d))) })
@@ -124,6 +136,7 @@ export function gateRules(x: ValueCtx): void {
 
 export const GATE_INFO: Record<string, [checked: string, limit: string]> = {
   'gate-drive': ['Gate-Spannung der MOSFETs aus Treiber, Vor- und Ableitwiderstand', 'kleinste Gate-Spannung mit zugesichertem Einschaltwiderstand'],
+  'gate-series': ['Reihenwiderstand vor dem Gate getakteter MOSFETs', 'höchstens 4,7 kΩ (Richtwert)'],
   'flyback-current': ['Freilaufdiode zum Laststrom', 'Nennstrom der Diode mindestens der eingetragene Laststrom'],
   'load-diode': ['Freilaufdiode an geschalteten Lastklemmen', 'vorhanden, wenn der Auftrag eine Spule oder einen Motor nennt oder die übrigen Ausgänge eine haben'],
   'gate-zener': ['Z-Diode am Gate: Richtung, Strom und Leistung', 'Kathode an der Plusseite, Verlustleistung des Typs']

@@ -30,6 +30,8 @@ export interface OrderItem {
   level: OrderLevel; title: string; detail: string; go?: 'layout' | 'bom' | 'fields' | 'measure'; refs?: string[]; /** Knopf, der das Problem gleich angeht */ fix?: 'fiducials'
   /** Art des Punkts – Teil des Schlüssels einer Freigabe (nur Warnungen haben eine). 'drc-warn' ist die Sammelzeile der Regelprüfung: sie wird über ihre einzelnen Verstöße freigegeben. */
   id?: string
+  /** Teilprüfung mit Programmfehler abgebrochen: nichts davon ist geprüft. Ohne id, damit niemand sie wie eine Warnung freigibt */
+  crashed?: true
   /** Objekte außer refs, an denen der Punkt hängt (Netze, Prüfungen) – ebenfalls Teil des Schlüssels */
   objs?: string[]
   /** Bereich, zu dem der Punkt gehört */
@@ -127,7 +129,8 @@ function partIssues(board: Board, smd: Footprint[], parts: Record<string, PartIn
   }
   for (const [k, g] of by) {
     const [kind, level] = k.split('|') as [PartIssueKind, 'stop' | 'warn']
-    items.push({ level, id: `part-${kind}`, title: ISSUE[kind][0], detail: `${g.text.slice(0, 4).join('; ')}${g.text.length > 4 ? ` … (${g.text.length})` : ''} – ${ISSUE[kind][1]}.`, refs: g.refs, go: 'bom' })
+    // Jeder Widerspruch heißt „nicht bestanden", auch die gelben: Hinter der Nummer steckt ein anderes Teil als auf der Platine, bis es berichtigt oder freigegeben ist
+    items.push({ level, id: `part-${kind}`, ...(level === 'warn' ? { fails: true as const } : {}), title: ISSUE[kind][0], detail: `${g.text.slice(0, 4).join('; ')}${g.text.length > 4 ? ` … (${g.text.length})` : ''} – ${ISSUE[kind][1]}.`, refs: g.refs, go: 'bom' })
   }
   if (none.length) items.push({ level: 'info', title: `${none.length} Bauteil${none.length === 1 ? '' : 'e'} nicht gegen den Katalog abgeglichen`, detail: list(none) + ' – die Abfrage lieferte keine Angaben zu Wert und Gehäuse. Ob die LCSC-Nummer zum Teil passt, ist damit nicht geprüft.', refs: none, go: 'bom' })
   if (partly.length) items.push({ level: 'info', title: `${partly.length} Bauteil${partly.length === 1 ? '' : 'e'} nur zum Teil abgeglichen`, detail: list(partly) + ' – Wert oder Gehäuse ließ sich nicht aus den Katalogangaben lesen; bitte selbst mit der Teilebeschreibung vergleichen.', refs: partly, go: 'bom' })
@@ -151,7 +154,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     catch (e) {
       const why = `${label} ist mit einem Programmfehler abgebrochen (${(e as Error)?.message ?? e}). Das heißt nicht „in Ordnung".`
       for (const id of ids) broken.set(id, why)
-      items.push({ level: 'warn', area: ids[0], title: `${label}: nicht geprüft`, detail: `${why} Die übrigen Prüfungen sind gelaufen. Vor der Bestellung selbst nachsehen.` })
+      items.push({ level: 'warn', crashed: true, area: ids[0], title: `${label}: nicht geprüft`, detail: `${why} Die übrigen Prüfungen sind gelaufen. Vor der Bestellung selbst nachsehen.` })
       return instead
     }
   }

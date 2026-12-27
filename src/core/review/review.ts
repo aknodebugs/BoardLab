@@ -13,7 +13,7 @@ import { unitPins } from '../schematic/schematic'
 import { netVoltages, padRoles, regulatorNets, regulatorOut, withNetNames } from './voltages'
 import { fetChannel, fetNets, isFet, limitCtx } from './derating'
 import { antennaRules } from './antenna'
-import { esp32Rules, usbSign } from './esp32'
+import { esp32Rules, espChip, usbSign } from './esp32'
 import { datasheetFindings } from '../datasheet/limits'
 import { isRead } from '../parts/origin'
 import { inputFamily, physicsRules } from './physics'
@@ -344,8 +344,9 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     if (p.kind !== 'Q' || !isFet(lc, p.f)) continue
     const n = fetNets(lc, p.f).g ?? p.f.pads.find(x => x.num === '1')?.net
     if (!n || isGnd(n) || isRail(n)) continue
-    const reach = [n, ...resTo(n, () => true).filter(r => (r.ohm ?? 0) <= 1000).flatMap(r => other(r, n))]
-    const bleed = reach.some(m => on(m).some(x => x.part.kind === 'R' && (x.part.ohm ?? 1e4) > 1000 && other(x.part, m).some(k => isGnd(k) || isRail(k) || p.nets.includes(k))))
+    // Nur bis zum Treiber: Über Masse und Schienen hängt jedes Bauteil der Platine am Gate. Ein Widerstand dorthin legt das Gate fest, auch ein kleiner
+    const reach = [n, ...resTo(n, () => true).filter(r => (r.ohm ?? 0) <= 1000).flatMap(r => other(r, n)).filter(m => !isGnd(m) && !isRail(m) && !p.nets.includes(m))]
+    const bleed = reach.some(m => on(m).some(x => x.part.kind === 'R' && other(x.part, m).some(k => isGnd(k) || isRail(k) || k !== n && p.nets.includes(k))))
     if (bleed) continue
     const drivers = [...new Set(reach.flatMap(m => on(m).filter(x => x.part.kind === 'IC' && !isEsd(x.part))))]
     if (!drivers.length) continue
@@ -360,6 +361,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     if (!/^(N?RST|N?RESET|RESET_?N|EN|CHIP_?EN|CHIP_PU|CE|SHDN|N?SHUTDOWN)$/i.test(netLeaf(name(n)))) continue
     const ics = partsOn(n, 'IC')
     if (!ics.length || resTo(n, () => true).length) continue
+    if (ics.some(i => espChip(i.f))) continue   // EN eines ESP32: prüfen die ESP32-Pinregeln, genauer
     // eingebauter Pull-up am Reset-Eingang (nicht am EN eines ESP32-Moduls)
     const own = /RST|RESET/i.test(name(n)) ? ics.map(i => ({ i, h: RESET_PULL.find(r => r.re.test(`${i.f.value} ${i.f.props.LibRef ?? ''} ${mpnOf(i.f.props)}`)) })).find(x => x.h) : undefined
     if (own) { add('ok', 'reset-pull', `${name(n)}: Pull-up in ${own.i.f.ref} eingebaut`, `${own.i.f.ref} (${own.i.f.value}) zieht seinen Reset-Eingang selbst hoch (${own.h!.r}).${capsToGnd(n).length ? '' : ' Ein Kondensator von 100 nF nach GND macht die Leitung gegen Störungen fester.'}`, own.h!.src, [own.i.f.ref], on(n)[0].pad.at); continue }
@@ -385,7 +387,9 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
       const is = want === 'V+' ? 'IN' : want === 'V-' ? 'GND' : pinRole(want) ?? want
       // „OUT" für OUT1 oder „E" für einen Kanalnamen ist kein Widerspruch, Masse oder Versorgung auf einem Signalpin schon
       if (want !== 'V+' && want !== 'V-' && !pinRole(want) && got !== 'GND' && !/^(VCC|VDD|V\+)$/i.test(raw!)) return
-      if (got !== is && !(want === 'K' && got === 'C')) bad.push(`Pin ${i + 1}${num !== String(i + 1) ? ` (Pad ${num})` : ''}: Symbol „${raw}", Bauteil ${want}`)
+      // Bei Treiberfeldern heißt der Masseanschluss auch „E" (gemeinsamer Emitter); COM ist dort die Kathode der Freilaufdioden, nicht Masse
+      const same = want === 'COM' ? /^COM/i.test(raw!.trim()) || got !== 'GND' : got === is || want === 'K' && got === 'C' || want === 'GND' && got === 'E' && d.cls === 'ic'
+      if (!same) bad.push(`Pin ${i + 1}${num !== String(i + 1) ? ` (Pad ${num})` : ''}: Symbol „${raw}", Bauteil ${want}`)
     })
     const src = `Bauteildatenbank ${d.mpn}, Gehäuse ${po.pkgName}: Pin 1–${po.pins.length} = ${po.pins.join(', ')}; ${po.src}`
     if (bad.length) add('error', 'pinout', `${p.f.ref} (${d.mpn}): Anschlussbelegung passt nicht zum Bauteil`, `${bad.join('; ')}. Das Schaltplansymbol verbindet die Pads anders, als das bestückte Bauteil sie belegt – die Platine funktioniert so nicht. Ein Symbol mit passender Pin-Reihenfolge wählen (z. B. Q_NMOS_GSD statt _GDS) oder das Bauteil aus der LCSC-Suche mit eigenem Symbol nehmen.`, src, [p.f.ref], p.f.at)
@@ -585,7 +589,7 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   'reset-pull': ['Fester Pegel an Reset- und Enable-Leitungen', 'ein Widerstand an der Leitung oder ein eingebauter Pull-up'],
   'power-pin': ['Masse- und Versorgungspins der Bausteine', 'Masse an 0 V, Versorgung an Plus, beide angeschlossen'],
   'reg-type': ['Ausgangsspannung laut Typ bzw. Teiler gegen den Netznamen, Freigabe-Eingang', 'höchstens 10 % Abweichung; EN nicht an Masse'],
-  'coil-value': ['Drossel des Abwärtswandlers: Schwankung des Stroms', 'höchstens der größte Ausgangsstrom des Reglers, mindestens 1 % davon (Richtwert)'],
+  'coil-value': ['Drossel des Abwärtswandlers: Schwankung des Stroms', 'höchstens der größte Ausgangsstrom des Reglers, mindestens 1 % davon (Richtwert); Auf-/Abwärtsregler: Bereich des Datenblatts'],
   'module-body': ['Funkmodul: Typ im Wert gegen den Typ des Footprints', 'dieselbe Bauform'],
   'diode-polarity': ['Anode und Kathode der LEDs und Dioden an bekannten Spannungen', 'LED nicht in Sperrrichtung, Diode nicht über der Versorgung'],
   'relay-diode': ['Freilaufdiode an Relaisspulen und anderen geschalteten Lasten', 'eine Diode parallel zur Spule, Kathode an Plus'],
@@ -615,6 +619,7 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   esp32: ['Pinregeln des ESP32', 'Strapping-, Flash-, Eingangs-, ADC- und Pegelregeln der Variante'], 'esp32-strap': ['Pegel an Strapping-Pins beim Einschalten', 'High ab 0,75 · VDD, Low bis 0,25 · VDD'],
   'esp32-flash': ['Pins des eingebauten Speichers', 'keine eigene Beschaltung'], 'esp32-input': ['Nur-Eingang-Pins', 'kein Ausgang, kein eingebauter Pull-up'], 'esp32-usb': ['Pins des eingebauten USB', 'nur USB D+/D−'],
   'esp32-adc': ['Spannung am Analogeingang', 'Messbereich der Variante'], 'esp32-adc2': ['Analogeingänge an ADC2', 'nicht zusammen mit WLAN'], 'esp32-en': ['Beschaltung von EN', 'Pull-up und Kondensator'], 'esp32-level': ['Versorgung und Pegel am ESP32', '3,0–3,6 V, Eingänge bis VDD + 0,3 V'],
+  'antenna-copper': ['Kupfer und Bauteile im Antennenfeld der Funkmodule', 'keine Bahn, kein Via, keine Lötfläche; Flächen unter 3 % des Felds'],
   'datasheet-offen': ['gelesene Datenblattgrenzen, für die eine Angabe auf der Platine fehlt', 'nicht geprüft'],
   'datasheet-limit': ['Netzspannung am Pin gegen den gelesenen Datenblattauszug', 'Absolute Maximum des Pins'],
   'vbus-backfeed': ['Spannung an VBUS der USB-Buchse, solange kein Kabel steckt', 'höchstens 0,8 V (vSafe0V)'], 'input-open': ['Eingänge von CMOS-Logik und Gate-Treibern', 'keiner offen'],
@@ -624,6 +629,6 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   voltages: ['Spannungen der Netze', 'keine – Grundlage der anderen Prüfungen'], 'review-offen': ['Beschaltungsregeln, denen eine Angabe fehlt', 'keine – nicht geprüft']
 }
 /** Zahl der Regeln, die auf dieser Platine überhaupt etwas zu prüfen hatten – für die „ohne Befund"-Zeile. */
-export const REVIEW_RULES = ['Spannungen', 'Chip für Chip', 'ESP32-Pinregeln', 'Startpins und Beschaltung der Controller', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Versorgungspins', 'Reglertyp und Freigabe', 'Polung von LEDs und Dioden', 'Freilaufdioden an geschalteten Lasten', 'Ein- und Ausgang der Regler', 'Ladestrom', 'offene Freigabe-Eingänge', 'Bootstrap-Kondensator', 'Kanalart der MOSFETs', 'Gate-Spannung', 'Freilaufdiode an Lastklemmen', 'Z-Diode am Gate', 'Pinfunktionen des Controllers', 'Betriebsart-Pins', 'Bauform gegen Typ', 'Einstellwiderstände und Beschaltung der Regler und Lader', 'Freilaufdiode des Reglers', 'Abblockung am Baustein', 'Optokoppler', 'Busabschluss', 'Mindestspannung der Bausteine', 'Richtung der Seriendiode', 'Drain und Source von MOSFET-Schaltern', 'Basiswiderstände', 'gekreuzte I²C-, SPI-, CAN- und serielle Leitungen', 'doppelte I²C-Adressen', 'Pull-ups an zu hoher Spannung', '1-Wire-Pull-up', 'Messwiderstand', 'Spulenspannung von Relais', 'Plus und Minus an Steckern', 'Stützkondensatoren je Netz', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen', 'Auslastung der Bauteile (Spannung, Strom, Leistung, Gate, Polung)', 'Energiepfad (Einstecken, Sicherungen, Kontakte, Rückspeisung, Verpolung, Reglerreserve)']
+export const REVIEW_RULES = ['Spannungen', 'Chip für Chip', 'ESP32-Pinregeln', 'Antennenfeld der Funkmodule', 'Relais, Motoren und Summer am Controller', 'Startpins und Beschaltung der Controller', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Versorgungspins', 'Reglertyp und Freigabe', 'Polung von LEDs und Dioden', 'Freilaufdioden an geschalteten Lasten', 'Ein- und Ausgang der Regler', 'Ladestrom', 'offene Freigabe-Eingänge', 'Bootstrap-Kondensator', 'Kanalart der MOSFETs', 'Gate-Spannung', 'Freilaufdiode an Lastklemmen', 'Z-Diode am Gate', 'Pinfunktionen des Controllers', 'Betriebsart-Pins', 'Bauform gegen Typ', 'Einstellwiderstände und Beschaltung der Regler und Lader', 'Freilaufdiode des Reglers', 'Abblockung am Baustein', 'Optokoppler', 'Busabschluss', 'Mindestspannung der Bausteine', 'Richtung der Seriendiode', 'Drain und Source von MOSFET-Schaltern', 'Basiswiderstände', 'gekreuzte I²C-, SPI-, CAN- und serielle Leitungen', 'doppelte I²C-Adressen', 'Pull-ups an zu hoher Spannung', '1-Wire-Pull-up', 'Messwiderstand', 'Spulenspannung von Relais', 'Plus und Minus an Steckern', 'Stützkondensatoren je Netz', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen', 'Auslastung der Bauteile (Spannung, Strom, Leistung, Gate, Polung)', 'Energiepfad (Einstecken, Sicherungen, Kontakte, Rückspeisung, Verpolung, Reglerreserve)']
 /** Nur geprüft, wenn dem Projekt Datenblätter zugeordnet sind (Reiter „Datenblätter“) */
 export const REVIEW_RULE_DATASHEET = 'Datenblatt-Grenzwerte (Absolute Maximum)'

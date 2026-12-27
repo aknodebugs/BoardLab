@@ -19,7 +19,7 @@ import { faradOf, ohmOf, resolvePart, type PartLibrary } from '../parts/resolve'
 import { ambientOf, deratingChecks, fetChannel, fetNets, isFet, limitCtx, limitTitle, prefix, railLoad, ratedVolts, show, type LimitCheck, type LimitCtx } from '../review/derating'
 import { CABLE, ENTRY_TEXT, firstStage, fuseRating, galvanicGroups, isPtc, powerChecks, powerEntries, contactRating, type PowerEntry } from '../review/power'
 import { CHARGER_RE } from '../review/chipTables'
-import { relayCoils } from '../review/coil'
+import { isSolidState, relayCoils } from '../review/coil'
 import { diodeEnds, isLedPart } from '../review/diodes'
 import { polarityFet } from '../review/feeds'
 import { isConnector } from '../review/mate'
@@ -56,6 +56,7 @@ export interface StressOptions { volts?: Map<number, NetVoltage>; lib?: PartLibr
 
 /** Bahnen dürfen im Fehlerfall heiß werden, das Laminat aber nicht weich: Tg von einfachem FR4 */
 const TG = 130
+/** Wirkungsgrad der Schaltregler, geschätzt */
 const BUCK_ETA = 0.85
 /** Verhalten der Regler bei kurzgeschlossenem Ausgang. Was hier nicht steht, bleibt „nicht geprüft". i = Strom in A, wenn nicht aus regRow */
 const SHORT: { re: RegExp; name: string; how: string; i?: number; src: string }[] = [
@@ -78,12 +79,15 @@ const OUTS: { re: RegExp; pin: RegExp; name: string; i?: [number, number]; max?:
   { re: /DRV8871/i, pin: /^OUT[12]$/, name: 'DRV8871', i: [3.7, 6.4], how: 'schaltet nach 1,5 µs alle Transistoren ab und versucht es alle 3 ms erneut', src: gelesen('TI DRV8871 (SLVSCY9B)', 'IOCP, tOCP, tRETRY, Kap. 7.3.5.2') },
   { re: /DRV8833/i, pin: /^[AB]OUT[12]$/, name: 'DRV8833', i: [2, 3.3], how: 'schaltet die Brücke nach 4 µs ab und versucht es alle 1,35 ms erneut', src: gelesen('TI DRV8833 (SLVSAR1E)', 'IOCP, Kap. 7.3.5.1') },
   { re: /L298/i, pin: /^OUT[1-4]$/, name: 'L298', max: 3, how: 'hat nur einen Übertemperaturschutz, keinen Überstromschutz', src: gelesen('ST L298', '„Absolute Maximum Ratings": 3 A für 100 ms; Merkmale nennen nur „Overtemperature protection"') },
-  { re: /ULN[02]?200[34]/i, pin: /^([1-7]C|OUT?\d)$/, name: 'ULN2003A', max: 0.5, how: 'hat keine Strombegrenzung', src: gelesen('TI ULN2003A (SLRS027T)', '500 mA je Ausgang') }
+  { re: /ULN[02]?200[34]/i, pin: /^([1-7]C|O(UT)?_?[1-7])$/, name: 'ULN2003A', max: 0.5, how: 'hat keine Strombegrenzung', src: gelesen('TI ULN2003A (SLRS027T)', '500 mA je Ausgang') },
+  { re: /ULN[02]?280[34]/i, pin: /^([1-8]C|O(UT)?_?[1-8])$/, name: 'ULN2803A', max: 0.5, how: 'hat keine Strombegrenzung', src: `ULN2803A, 500 mA je Ausgang als Richtwert: ${NOT_READ}` }
 ]
 
 /** Schutzbausteine für Lithium-Zellen: trennen bei Kurzschluss selbst */
 const CELL_GUARD = /DW01|DW03|FS8205|S-?82[1-6]\d|BQ297|AP91\d\d|XB[4-8]\d{3}|HY21\d\d|R540\d|BQ769/i
 
+/** Übliche Toleranz eines Netzteils nach oben (Richtwert) */
+const SUPPLY_TOL = 1.05
 interface Reg { f: Footprint; g: RegulatorNets }
 const cache = new WeakMap<Board, Map<string, StressResult>>()
 /** Ergebnis je Platine gemerkt: release_check, Bericht und Oberfläche fragen nacheinander */
@@ -114,6 +118,17 @@ function run(raw: Board, o: StressOptions): StressResult {
     if (!g) { copper ??= analyzeCopper(board, 1e-3); graphs.set(k, g = netGraphs(board, copper, new Set([n]), rhoCu(60), VIA_PLATING, i => { const t = board.tracks[i], w = necks.has(i) ? Math.max(t.w, wide.get(t.net) ?? 0) : t.w; return ipc2221Current(w, foil(board, t.layer), rise, outer(t.layer)) }, i => viaCurrent(board.vias[i].drill, rise))) }
     const x = maxThrough(g.get(n)!, 60); return x === null ? undefined : x
   }
+  /**
+   * Was die Stege tragen, mit denen Pads an einer Kupferfläche hängen: mindestens zwei Stege je Pad angenommen, weil Nachbarn oft einen Teil verdecken.
+   * Infinity = alle voll angebunden, undefined = Anbindung nicht bekannt (importierte Füllung ohne Vorgabe).
+   */
+  const stege = (n: number): number | undefined => {
+    const l = (board.pours ?? []).filter(p => p.net === n); if (!l.length) return undefined
+    return Math.min(...l.map(p => p.connect === 'relief' || (p.connectSmd ?? p.connect) === 'relief' ? 2 * ipc2221Current(p.spokeWidth, foil(board, p.layer), TG - amb, outer(p.layer)) : Infinity))
+  }
+  /** Weg über eine Kupferfläche (ab 60 A): Dort entscheiden die Stege an den Pads, ob der Strom wirklich durchkommt */
+  const plane = (w: { n: number; a: number }, i: number) => { if (w.a < 60) return { ok: true, text: `Die schwächste Bahn (${c.name(w.n)}) trägt ${show(w.a, 'A')}` }; const s = stege(w.n); return { ok: s !== undefined && s >= i, text: `${c.name(w.n)} läuft über eine breite Kupferfläche; ${s === undefined ? 'wie die Pads daran hängen, ist nicht bekannt' : s === Infinity ? 'die Pads sind voll angebunden' : `zwei Stege je Pad tragen zusammen ${show(s, 'A')}`}` } }
+  const STEGE = 'Belastbarkeit der Stege zwischen Kupferfläche und Pads'
   const hot = TG - amb, weakest = (nets: number[]) => { let w: { n: number; a: number } | undefined, blind = 0; for (const n of nets) { if (c.on(n).length < 2) continue; const a = carries(n, hot); if (a === undefined) blind++; else if (!w || a < w.a) w = { n, a } } return { w, blind } }
   const CU = `Bahnen nach IPC-2221 bis ${TG} °C (Glasübergang von einfachem FR4, Richtwert)`
 
@@ -122,11 +137,12 @@ function run(raw: Board, o: StressOptions): StressResult {
   /** Kurzschluss, den nur die Quelle begrenzt */
   const sourceShort = (e: PowerEntry, title: string, nets: number[], extra: string, refs: string[], boost?: Footprint) => {
     const fu = fuseOf(e), r = fu && fuseRating(fu), { w, blind } = weakest(nets), S = { group: 'Kurzschluss' as const, title, unit: 'A', refs: [e.f.ref, ...(fu ? [fu.ref] : []), ...refs], f: e.f, fault: true }
-    const cu = w ? `${w.a >= 60 ? `${c.name(w.n)} läuft über eine breite Kupferfläche; wie viel ihre Stege an den Pads tragen, ist hier nicht gerechnet` : `Die schwächste Bahn (${c.name(w.n)}) trägt ${show(w.a, 'A')}`}` : 'Bahnen nicht verlegt oder nicht zu bestimmen'
+    const way = w && plane(w, r?.amps ? 2 * r.amps : 0), cu = way?.text ?? 'Bahnen nicht verlegt oder nicht zu bestimmen'
     if (fu && r?.amps) {
       const trip = 2 * r.amps, how = `${extra}${label(fu)} trennt bei etwa dem doppelten Nennstrom (${show(trip, 'A')}). ${cu}.`, src = `${isPtc(fu) ? 'Auslösestrom rückstellender Sicherungen etwa 2 · Haltestrom' : 'Schmelzsicherung nach UL 248-14: 200 % des Nennstroms trennen'} – ${NOT_READ}; ${CU}`
       if (boost) add({ ...S, state: 'nicht geprüft', value: trip, limit: w?.a, how, source: src, missing: `Stoßstrom der Diode bzw. des Schalters an ${boost.ref}` })
       else if (!w || blind && w.a >= trip) add({ ...S, state: 'nicht geprüft', value: trip, how, source: src, missing: 'Belastbarkeit der Bahnen (nicht verlegt)' })
+      else if (!way!.ok) add({ ...S, state: 'nicht geprüft', value: trip, how, source: src, missing: STEGE })
       else add({ ...S, state: w.a >= trip ? 'hält' : 'hält nicht', value: trip, limit: Math.min(w.a, 60), how, source: src })
       return
     }
@@ -165,9 +181,10 @@ function run(raw: Board, o: StressOptions): StressResult {
       if (!s || i === undefined || top === undefined) { add({ ...S, state: 'nicht geprüft', value: row?.isc ?? row?.ilim?.[1], how: `${label(f)} begrenzt den Strom vermutlich selbst; für diesen Typ ist das Verhalten bei Kurzschluss nicht hinterlegt.`, source: row?.src ?? 'Datenblatt nötig', missing: `Kurzschlussstrom und Übertemperaturschutz von ${f.value}` }); continue }
       // Eingangsnetz nur beim Linearregler: dort fließt derselbe Strom
       const lin = row?.kind === 'ldo' || g.topo === 'linear' || /LM340|78|TLV757|MCP1700|1117/i.test(s.name), { w, blind } = weakest([n, ...(lin && g.inp ? [g.inp] : [])]), p = lin && vi ? vi * i : undefined
-      const how = `${label(f)} ${s.how}${p ? `; dabei entstehen im Regler bis ${show(p, 'W')} (${show(vi!, 'V')} · ${show(i, 'A')})${p > 1 ? ', er taktet dann thermisch' : ''}` : ''}. ${w ? `${w.a >= 60 ? `${c.name(w.n)} läuft über eine breite Kupferfläche; wie viel ihre Stege an den Pads tragen, ist hier nicht gerechnet` : `Die schwächste Bahn (${c.name(w.n)}) trägt ${show(w.a, 'A')}`}.` : 'Bahnen nicht verlegt oder nicht zu bestimmen.'}`
+      const way = w && plane(w, top), how = `${label(f)} ${s.how}${p ? `; dabei entstehen im Regler bis ${show(p, 'W')} (${show(vi!, 'V')} · ${show(i, 'A')})${p > 1 ? ', er taktet dann thermisch' : ''}` : ''}. ${way?.text ?? 'Bahnen nicht verlegt oder nicht zu bestimmen'}.`
       const Q = { ...S, value: i, limit: w ? Math.min(w.a, 60) : undefined, how, source: `${s.src}; ${CU}` }
       if (!w || blind && w.a >= top) add({ ...Q, state: 'nicht geprüft', missing: 'Belastbarkeit der Bahnen (nicht verlegt)' })
+      else if (!way!.ok) add({ ...Q, state: 'nicht geprüft', missing: STEGE })
       else if (w.a >= top) add({ ...Q, state: 'hält' })
       else if (w.a < i) add({ ...Q, state: 'hält nicht' })
       else add({ ...Q, state: 'nicht geprüft', missing: `genauer Kurzschlussstrom von ${f.value} (bis ${show(top, 'A')} möglich)` })
@@ -221,6 +238,8 @@ function run(raw: Board, o: StressOptions): StressResult {
       const w = lim.sort((a, b) => a.u - b.u)[0], miss = [...blind], S = { group: 'Eingang' as const, title: `Höchste Eingangsspannung an ${e.f.ref}`, unit: 'V', value: v, limit: w?.u, refs: [e.f.ref, ...(w ? [w.f.ref] : [])], f: e.f, fault: false, source: 'Nennspannungen aus Wert, Bauteilfeld oder Bauteildatenbank' }
       const how = w ? `Bis ${show(w.u, 'V')} hält alles Bekannte; zuerst versagt ${label(w.f)} (${w.why}).${v !== undefined ? ` Anliegend sind ${show(v, 'V')}.` : ''}` : 'Hinter dem Eingang liegt kein Bauteil mit bekannter Spannungsgrenze.'
       if (v !== undefined && w && v > w.u * 1.0005) add({ ...S, state: 'hält nicht', how })
+      // Ohne Angabe zur Toleranz ist die Nennspannung nicht die höchste: Schon 5 % mehr aus dem Netzteil lägen über der Grenze
+      else if (v !== undefined && w && !miss.length && e.kind !== 'usb' && v * SUPPLY_TOL > w.u && !c.volts.get(e.net)?.sources.some(s => s.kind === 'vorgabe')) add({ ...S, state: 'nicht geprüft', how: `${how} Reserve ${Math.round((1 - v / w.u) * 100)} %.`, missing: 'höchste Spannung des Netzteils (bei Netzspannung eintragen)' })
       else if (v === undefined || !w || miss.length) add({ ...S, state: 'nicht geprüft', how, missing: v === undefined ? `Spannung an ${c.name(e.net)}` : `Spannungsfestigkeit von ${miss.slice(0, 6).join(', ') || 'allen Teilen am Eingang'}${miss.length > 6 ? ` und ${miss.length - 6} weiteren` : ''}` })
       else add({ ...S, state: 'hält', how })
     }
@@ -234,7 +253,7 @@ function run(raw: Board, o: StressOptions): StressResult {
     if (fixed.length) return { a: Math.max(...fixed), sure: true, how: `${show(Math.max(...fixed), 'A')} eingetragen` }
     let a = 0, any = false, sure = false; const how: string[] = [], self = regs.find(x => nets.includes(x.g.out!))?.f ?? ({} as Footprint)
     for (const m of nets) { const l = railLoad(c, m, self); if (l) { a += l.a; any = true; how.push(l.how) } }
-    for (const x of regs) if (x.g.inp && nets.includes(x.g.inp) && !nets.includes(x.g.out!)) { const q = demand(x.g.out!, seen), i = q && intake(x, q.a); if (i) { a += i; any = true; how.push(`${x.f.ref} nimmt ${show(i, 'A')} auf`) } }
+    for (const x of regs) if (x.g.inp && nets.includes(x.g.inp) && !nets.includes(x.g.out!)) { const q = demand(x.g.out!, seen), i = q && intake(x, q.a); if (i) { a += i; any = true; how.push(`${x.f.ref} nimmt ${show(i, 'A')} auf`); if (i !== q.a) assume.add(`Schaltregler mit ${BUCK_ETA * 100} % Wirkungsgrad (geschätzt)`) } }
     return any ? { a, sure, how: how.join('; ') } : undefined
   }
   const intake = (x: Reg, i: number) => { const vi = x.g.inp ? c.v(x.g.inp) : undefined, vo = c.v(x.g.out!); return x.g.topo === 'linear' || !x.g.topo && !x.g.sw ? i : vi && vo ? i * vo / (vi * BUCK_ETA) : undefined }
@@ -260,6 +279,14 @@ function run(raw: Board, o: StressOptions): StressResult {
     const known = [...new Set(c.parts.flatMap(c.nets))].filter(n => !c.gnd(n) && (c.v(n) ?? 0) > 0 && c.on(n).length > 1).map(n => ({ n, a: c.amps(n) ?? need.get(n)?.a, sure: c.amps(n) !== undefined || !!need.get(n)?.sure })).filter((x): x is { n: number; a: number; sure: boolean } => x.a !== undefined && x.a > 0)
     const rows = known.map(x => ({ ...x, cap: carries(x.n, 20) })), S = { group: 'Alles gleichzeitig an' as const, unit: 'A', fault: false, source: 'IPC-2221, 20 K Erwärmung der Bahn; Kupferflächen gelten als ausreichend' }
     for (const x of rows) if (x.cap !== undefined && x.cap < x.a) add({ ...S, title: `Bahnen von ${c.name(x.n)}`, state: 'hält nicht', value: x.a, limit: x.cap, refs: [...new Set(c.on(x.n).map(q => q.f.ref))].slice(0, 4), f: c.on(x.n)[0].f, how: `${show(x.a, 'A')} fließen, die beste Verbindung trägt ${show(x.cap, 'A')}.` })
+    // Der Strom muss auch zurück: Ohne Massefläche trägt ihn eine Bahn
+    for (const e of inputs) {
+      const q = need.get(e.net) ?? (c.amps(e.net) !== undefined ? { a: c.amps(e.net)!, sure: true, how: '' } : undefined), g = c.nets(e.f).find(c.gnd); if (!q || !g || e.kind === 'usb' || board.zones.some(z => z.net === g) || (board.pours ?? []).some(p => p.net === g)) continue
+      const cap = carries(g, 20); if (cap === undefined || cap >= q.a && !q.sure) continue
+      const R = { ...S, title: `Rückleitung über ${c.name(g)} zu ${e.f.ref}`, value: q.a, limit: Math.min(cap, 60), refs: [e.f.ref], f: e.f }
+      if (cap < q.a) add({ ...R, state: 'hält nicht', how: `${show(q.a, 'A')} fließen über ${c.name(g)} zurück, die beste Verbindung trägt ${show(cap, 'A')}. Eine Massefläche hat dieses Problem nicht.` })
+      else add({ ...R, state: 'hält', how: `${show(q.a, 'A')} fließen zurück, möglich sind ${show(cap, 'A')}.` })
+    }
     const good = rows.filter(x => x.sure && x.cap !== undefined && x.cap >= x.a).sort((a, b) => b.a / b.cap! - a.a / a.cap!)
     if (good.length) add({ ...S, title: `Bahnen der Versorgung (${good.length} ${good.length === 1 ? 'Netz' : 'Netze'})`, state: 'hält', value: good[0].a, limit: good[0].cap, refs: [], how: `Am engsten: ${c.name(good[0].n)} mit ${show(good[0].a, 'A')}, möglich sind ${good[0].cap! >= 60 ? 'über 60 A' : show(good[0].cap!, 'A')}.` })
   })
@@ -290,20 +317,30 @@ function run(raw: Board, o: StressOptions): StressResult {
       const t = c.text(f), S = { group: 'Last blockiert' as const, unit: 'A', refs: [f.ref], f, fault: false }
       if (/DRV8871/i.test(t) || /DRV8833/i.test(t)) {
         const one = /DRV8871/i.test(t), role = (re: RegExp) => f.pads.find(p => p.net && re.test(c.roles(f).get(p.num) ?? ''))
-        const bridges = one ? [{ set: role(/^ILIM$/), out: /^OUT[12]$/, k: (r: number) => 64e3 / r, src: gelesen('TI DRV8871 (SLVSCY9B)', 'Gl. (1): ITRIP = 64 kV / RILIM') }] : ['A', 'B'].map(x => ({ set: role(new RegExp(`^${x}I?SEN(SE)?$`)), out: new RegExp(`^${x}OUT[12]$`), k: (r: number) => 0.2 / r, src: gelesen('TI DRV8833 (SLVSAR1E)', 'Kap. 7.3: ICHOP = 200 mV / RSENSE') }))
+        const bridges = one ? [{ set: role(/^ILIM$/), out: /^OUT[12]$/, max: 3.6, k: (r: number) => 64e3 / r, src: gelesen('TI DRV8871 (SLVSCY9B)', 'Gl. (1): ITRIP = 64 kV / RILIM') }] : ['A', 'B'].map(x => ({ set: role(new RegExp(`^${x}I?SEN(SE)?$`)), out: new RegExp(`^${x}OUT[12]$`), max: 2, k: (r: number) => 0.2 / r, src: gelesen('TI DRV8833 (SLVSAR1E)', 'Kap. 7.3: ICHOP = 200 mV / RSENSE') }))
         for (const b of bridges) {
           const outs = [...new Set(f.pads.filter(p => p.net && b.out.test(c.roles(f).get(p.num) ?? '')).map(p => p.net))].filter(n => c.on(n).some(q => q.f !== f)); if (!outs.length) continue
           const rs = b.set ? c.on(b.set.net).filter(q => prefix(q.f) === 'R' && c.far(q.f, b.set!.net).some(c.gnd)).map(q => ohmOf(q.f)) : [], direct = !!b.set && c.gnd(b.set.net), title = `Motor an ${outs.map(c.name).join(' und ')} blockiert`
           if (direct || !rs.length || rs.some(r => !r)) { add({ ...S, title, state: 'nicht geprüft', how: direct ? `Die Strombegrenzung von ${label(f)} ist nicht beschaltet (${c.roles(f).get(b.set!.num)} an Masse).` : 'Widerstand der Strombegrenzung nicht lesbar.', source: b.src, missing: direct ? 'Anlaufstrom des Motors' : 'Wert des Widerstands für die Strombegrenzung' }); continue }
           const i = b.k(1 / rs.reduce((s, r) => s! + 1 / r!, 0)!), j = c.on(outs[0]).map(q => q.f).find(q => isConnector(q)), cr = j && contactRating(c, j, c.pk(j).kind === 'terminal' ? 'klemme' : undefined), caps = outs.map(n => carries(n, 20)), cu = caps.some(x => x === undefined) ? undefined : Math.min(...caps as number[])
-          const lim = Math.min(cu ?? Infinity, cr?.a ?? Infinity), who = lim === cr?.a ? `Kontakt von ${j!.ref}` : 'Bahn oder Via', how = `${label(f)} begrenzt den Motorstrom auf ${show(i, 'A')}. ${Number.isFinite(lim) ? `Schwächste Stelle: ${who} mit ${lim >= 60 ? 'über 60 A' : show(lim, 'A')}.` : ''}`
-          add({ ...S, title, refs: [f.ref, ...(j ? [j.ref] : [])], state: lim < i ? 'hält nicht' : cu === undefined ? 'nicht geprüft' : 'hält', value: i, limit: Number.isFinite(lim) ? Math.min(lim, 60) : undefined, how, source: `${b.src}; IPC-2221 mit 20 K${cr ? `; ${cr.from}` : ''}`, missing: lim >= i && cu === undefined ? 'Belastbarkeit der Bahnen (nicht verlegt)' : undefined })
+          // Greift die Begrenzung erst über dem, was der Baustein selbst verträgt, schützt sie ihn nicht
+          const lim = Math.min(cu ?? Infinity, cr?.a ?? Infinity, b.max), who = lim === cr?.a ? `Kontakt von ${j!.ref}` : lim === b.max ? `${f.ref} selbst` : 'Bahn oder Via', how = `${label(f)} begrenzt den Motorstrom auf ${show(i, 'A')}. ${Number.isFinite(lim) ? `Schwächste Stelle: ${who} mit ${lim >= 60 ? 'über 60 A' : show(lim, 'A')}.` : ''}`
+          add({ ...S, title, refs: [f.ref, ...(j ? [j.ref] : [])], state: lim < i ? 'hält nicht' : cu === undefined ? 'nicht geprüft' : 'hält', value: i, limit: Number.isFinite(lim) ? Math.min(lim, 60) : undefined, how, source: `${b.src}; Spitzenstrom der Brücke ${show(b.max, 'A')}: ${NOT_READ}; IPC-2221 mit 20 K${cr ? `; ${cr.from}` : ''}`, missing: lim >= i && cu === undefined ? 'Belastbarkeit der Bahnen (nicht verlegt)' : undefined })
         }
       } else if (/^(K|RL|RLY|REL)$/.test(prefix(f))) {
-        const m = relayModel(`${f.value} ${f.lib.split(':').pop()}`), coil = f.pads.filter(p => isPin(p) && p.net).find(p => c.on(p.net).some(q => q.f !== f && isFet(c, q.f) && fetNets(c, q.f).d === p.net)), sw = coil && c.on(coil.net).find(q => q.f !== f && isFet(c, q.f))!.f
-        if (!sw) continue
+        const m = relayModel(`${f.value} ${f.lib.split(':').pop()}`), spule = relayCoils(c).find(x => x.f === f)
+        /** Strom, den der Schalter an diesem Pin verträgt; undefined = schaltet hier nicht, 0 = Grenze nicht bekannt */
+        const takes = (q: { f: Footprint; pad: { num: string } }, n: number): number | undefined => {
+          const r = c.roles(q.f).get(q.pad.num) ?? ''; if (q.f === f) return undefined
+          if (isFet(c, q.f)) return fetNets(c, q.f).d === n ? c.data(q.f)?.idMax ?? 0 : undefined
+          if (/^(Q|T)$/.test(prefix(q.f)) || c.data(q.f)?.cls === 'bjt') return /^(C|COLLECTOR)$/.test(r) ? c.data(q.f)?.icMax ?? 0 : undefined
+          const o = c.isIC(q.f) ? OUTS.find(x => x.re.test(c.text(q.f))) : undefined; return o && o.pin.test(r) ? o.max ?? o.i?.[0] ?? 0 : undefined
+        }
+        const by = f.pads.filter(p => isPin(p) && p.net && !c.gnd(p.net)).flatMap(p => c.on(p.net).flatMap(q => { const a = takes(q, p.net); return a === undefined ? [] : [{ sw: q.f, a }] }))[0], sw = by?.sw
+        // Halbleiterrelais haben keine Spule; bei einer Spule ohne erkennbaren Schalter bleibt die Probe offen statt zu verschwinden
+        if (!sw) { if (spule && !isSolidState(f)) add({ ...S, title: `Spule von ${f.ref} dauernd an`, state: 'nicht geprüft', how: 'Was die Spule schaltet, ist nicht zu erkennen.', source: 'Verbindungen der Platine', missing: `Schalter der Spule von ${f.ref}` }); continue }
         // Spannung an der Spule, nicht an den Kontakten; ist die Schiene nicht eindeutig, bleibt sie offen
-        const rail = relayCoils(c).find(x => x.f === f)?.rail, id = c.data(sw)?.idMax, u = rail ? c.v(rail) ?? 0 : 0, i = m && u ? u / m.r : undefined, src = m?.par.R.src ?? 'Datenblatt des Relais nötig'
+        const rail = spule?.rail, id = by.a || undefined, u = rail ? c.v(rail) ?? 0 : 0, i = m && u ? u / m.r : undefined, src = m?.par.R.src ?? 'Datenblatt des Relais nötig'
         add({ ...S, title: `Spule von ${f.ref} dauernd an`, refs: [f.ref, sw.ref], state: i === undefined || !id ? 'nicht geprüft' : i <= id ? 'hält' : 'hält nicht', value: i, limit: id, how: i !== undefined ? `${show(u, 'V')} an ${show(m!.r, 'Ω')} Spulenwiderstand; ${label(sw)} schaltet ${id ? show(id, 'A') : 'unbekannt viel'}.` : m ? 'Versorgung der Spule nicht erkennbar.' : 'Spulenwiderstand nicht bekannt.', source: src, missing: i === undefined ? m ? `Spannung an der Spule von ${f.ref}` : `Spulenwiderstand von ${f.value}` : !id ? `Drainstrom von ${sw.value}` : undefined })
       } else if (!c.isIC(f) && isFet(c, f) && fetChannel(c, f) !== 'P') {
         const x = fetNets(c, f); if (!x.sure || !x.d || !x.s || !c.gnd(x.s) || !/MOT|FAN|L(Ü|UE)FTER|PUMP|VENTIL|VALVE|SOLENOID/i.test(`${netLeaf(board.nets[x.d])} ${c.on(x.d).filter(q => isConnector(q.f)).map(q => q.f.value).join(' ')}`)) continue

@@ -9,6 +9,8 @@ import { ohmOf } from '../parts/resolve'
 import { mpnOf } from '../export/jlc'
 import { espChip, ESP_NO_RULES as NO_RULES, ESP_RULES as RULES, espText, moduleTable, type EspChip } from '../parts/mcuPins'
 import { unitPins } from '../schematic/schematic'
+import { limitCtx } from './derating'
+import { pressedVolts } from './strapping'
 import { padRoles, type NetVoltage } from './voltages'
 
 export { espChip, type EspChip }
@@ -61,9 +63,10 @@ export const usbSign = (name: string): number => { const m = /(?:^|[^A-Z0-9])(?:
 const DEVBOARD = /DEV-?(KIT|MODULE)|DEVKITC|NODEMCU|LOLIN|WEMOS|D1[ _-]?MINI|SUPER[ _-]?MINI|XIAO|FEATHER|QT[ _-]?PY|FIREBEETLE|M5STAMP|T-?DISPLAY/i
 export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFinding[] {
   const out: EspFinding[] = []
-  const nets = board.nets
+  // Nicht bestückte Teile sind nicht da: weder als Modul noch als Pull-up daran
+  const nets = board.nets, fitted = board.footprints.filter(f => !f.dnp), ctx = fitted.some(f => espChip(f)) ? limitCtx(board, { volts }) : undefined
   const onNet = new Map<number, { f: Footprint; num: string }[]>()
-  for (const f of board.footprints) for (const p of f.pads) if (p.net) { const l = onNet.get(p.net) ?? []; l.push({ f, num: p.num }); onNet.set(p.net, l) }
+  for (const f of fitted) for (const p of f.pads) if (p.net) { const l = onNet.get(p.net) ?? []; l.push({ f, num: p.num }); onNet.set(p.net, l) }
   const v = (n: number) => volts.get(n)?.v
   const isGnd = (n: number) => v(n) === 0
   const isPlus = (n: number) => (v(n) ?? 0) > 0
@@ -75,7 +78,7 @@ export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFin
   const ledLoad = (n: number) => partsOn(n, /^(LED|D)$/).filter(f => /LED/i.test(`${f.value} ${f.lib} ${f.ref}`)).length > 0 || viaR(n).some(m => partsOn(m, /^(LED|D)$/).some(f => /LED/i.test(`${f.value} ${f.lib} ${f.ref}`)))
   const switchToGnd = (n: number) => partsOn(n, /^(SW|S|BTN)$/).some(f => f.pads.some(q => q.net && q.net !== n && isGnd(q.net)))
 
-  for (const f of board.footprints) {
+  for (const f of fitted) {
     const chip = espChip(f)
     if (!chip) {
       if (NO_RULES.test(espText(f)) && f.pads.length > 10) out.push({ severity: 'info', category: 'Schaltung', rule: 'esp32', title: `${f.ref}: Pinregeln für ${f.value || 'diesen ESP32'} nicht geprüft`, detail: 'Für diese Variante sind keine Regeln zu Strapping-, Flash- und Analogpins hinterlegt. Belegung und Pegel bitte anhand des Datenblatts prüfen.', source: 'Espressif-Datenblatt der Variante, „Strapping Pins"', refs: [f.ref], at: f.at })
@@ -112,13 +115,20 @@ export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFin
       checked++
       const vv = v(net)
       if (g === 'FLASH') { if (!ownFlash(net)) add('error', 'esp32-flash', `Flash-Pin ${nm} beschaltet`, `${nm} ist intern mit dem SPI-Flash verbunden und liegt an ${nn}. Jede Beschaltung stört den Flash-Zugriff – das Modul startet nicht. Den Pin offen lassen.`, pad.at); continue }
+      // Pegel, auch an EN: Er verträgt nicht mehr als die GPIOs
+      if (vv !== undefined && vv > vPin + 1e-6) add('error', 'esp32-level', `${nm} an ${de(vv)} V`, `${nn} führt ${de(vv)} V (${volts.get(net)!.how}). Die GPIOs des ${R.name} vertragen höchstens VDD + 0,3 V = ${de(vPin)} V – der Pin wird zerstört. Pegelwandler oder Spannungsteiler vorsehen.`, pad.at, volts.get(net)!.refs)
+      const sw = vv === undefined || vv <= vPin + 1e-6 ? pressedVolts(ctx!, net) : undefined
+      if (sw && sw.v > vPin + 1e-6) add(sw.soft ? 'warn' : 'error', 'esp32-level', `${nm} bekommt über ${sw.ref} ${de(sw.v)} V`, `Ist ${sw.ref} geschlossen, liegt ${nn} ${sw.refs.length > 1 ? `über ${sw.refs[1]} ` : ''}an ${nets[sw.from]} (${de(sw.v)} V). Die GPIOs des ${R.name} vertragen höchstens VDD + 0,3 V = ${de(vPin)} V. ${sw.soft ? 'Der Widerstand begrenzt nur den Strom, die Spannung bleibt über der Grenze.' : 'Der Pin wird beim Drücken überlastet.'} Den Taster an 3,3 V legen oder nach Masse schalten lassen.`, pad.at, sw.refs)
       if (g === 'EN') {
+        if (alone(net)) continue   // steht schon oben
+        // Bekannte Spannung an EN: unter der Schwelle startet der Chip nie, dazwischen unzuverlässig
+        if (vv !== undefined && vv < VIH * vdd - 1e-6) { const low = vv <= VIL * vdd, sec = volts.get(net)!; add(low ? 'error' : 'warn', 'esp32-en', `EN liegt ${low ? 'nur' : 'unsicher'} bei ${de(vv, 2)} V`, `${nn} führt ${de(vv, 2)} V (${sec.how}). ${low ? `Unter ${de(VIL * vdd, 2)} V bleibt der ${R.name} dauernd aus, die Platine startet nie.` : `Sicher ein ist der ${R.name} erst ab ${de(VIH * vdd, 2)} V, dazwischen startet er mal, mal nicht.`} EN mit 10 kΩ nach 3,3 V ziehen, ohne Widerstand nach Masse.`, pad.at, sec.refs, STRAP_SRC); continue }
         const up = resTo(net, isPlus), cap = partsOn(net, /^C$/).filter(c => c.pads.some(q => q.net && q.net !== net && isGnd(q.net)))
-        if (!up.length && !(onNet.get(net) ?? []).some(x => x.f !== f && /^U/.test(prefix(x.f)))) add('warn', 'esp32-en', 'EN ohne Pull-up', `Der Enable-Pin (${nn}) braucht 10 kΩ nach 3,3 V – ohne ihn startet der Chip nicht zuverlässig.`, pad.at)
-        if (!cap.length) add('warn', 'esp32-en', 'EN ohne Verzögerungskondensator', 'Espressif empfiehlt 1 µF (mind. 0,1 µF) von EN nach GND, damit der Chip erst nach stabiler Versorgung startet.', pad.at)
+        const bareEn = !up.length && !(onNet.get(net) ?? []).some(x => x.f !== f && /^U/.test(prefix(x.f)))
+        if (bareEn) add('warn', 'esp32-en', `EN ohne Pull-up${cap.length ? '' : ' und ohne Verzögerungskondensator'}`, `Der Enable-Pin (${nn}) braucht 10 kΩ nach 3,3 V${cap.length ? '' : ' und 1 µF nach GND'} – ohne ${cap.length ? 'ihn' : 'beides'} startet der Chip nicht zuverlässig.`, pad.at)
+        else if (!cap.length) add('warn', 'esp32-en', 'EN ohne Verzögerungskondensator', 'Espressif empfiehlt 1 µF (mind. 0,1 µF) von EN nach GND, damit der Chip erst nach stabiler Versorgung startet.', pad.at)
         continue
       }
-      if (vv !== undefined && vv > vPin + 1e-6) add('error', 'esp32-level', `${nm} an ${de(vv)} V`, `${nn} führt ${de(vv)} V (${volts.get(net)!.how}). Die GPIOs des ${R.name} vertragen höchstens VDD + 0,3 V = ${de(vPin)} V – der Pin wird zerstört. Pegelwandler oder Spannungsteiler vorsehen.`, pad.at, volts.get(net)!.refs)
       const st = R.strap[g], bad = st?.mild ? 'info' : 'error'
       if (st) {
         const up = resTo(net, isPlus), down = resTo(net, isGnd)

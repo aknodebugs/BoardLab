@@ -294,8 +294,11 @@ function resistors(c: LimitCtx, add: ReturnType<typeof collector>) {
 export const VGS_MAX: Record<string, number> = {
   'IRF4905': 20, 'IRF9540N': 20, 'IRF5305': 20, 'IRFZ44N': 20, 'IRLZ44N': 16, 'IRLZ34N': 16, 'IRF540N': 20, 'IRF3205': 20, 'IRLB8721': 20, 'IRLR7843': 20, 'AO3400': 12, 'AO3401': 12,
   'SI2302': 8, '2N7002': 20, 'BSS138': 20, '2N7000': 20, 'BS170': 20, 'IRF520N': 20, 'IRF640N': 20, 'IRF740': 20, 'IRF840': 20, 'IRF3710': 20, 'IRF1404': 20, 'IRF1405': 20, 'IRLB3034': 20,
-  'IRFB4110': 20, 'IRFP250N': 20, 'IRFP260N': 20, 'STP55NF06': 20, 'IRLML6344': 12, 'IRLML2502': 12, 'IRLML6402': 12, 'SI2301': 8, 'AO3407': 20, 'AO4407': 25, 'DMG2305UX': 8, 'BSS84': 20
+  'IRFB4110': 20, 'IRFP250N': 20, 'IRFP260N': 20, 'STP55NF06': 20, 'IRLML6344': 12, 'IRLML2502': 12, 'IRLML6402': 12, 'SI2301': 8, 'AO3407': 20, 'AO4407': 25, 'DMG2305UX': 8, 'BSS84': 20,
+  'SUD50P04-08': 20, 'SQD50P06-15L': 20, 'SQD50P08-25L': 20, 'AO3422': 12, 'SSM3K2615R': 20, 'IRLR3636': 16, 'AON7423': 8
 }
+/** Diese Gate-Grenzen sind nicht im Datenblatt nachgelesen, auch wenn andere Werte des Typs es sind */
+const VGS_SOFT = new Set(['AO3422', 'AON7423'])
 const FET_RE = /MOSFET|N-?MOS|P-?MOS|[NP]-?FET|^(AO[DN]?\d|IRF|IRL|CSD\d|BSS|BSC|BSZ|DM[GNP]\d|FD[NSVB]\d|NTR|N[TV]MFS|NTD\d|PSMN|IP[DBPT]\d|2N700|STP|FQP|SI[0-9RSHZ]\d|SU[DMPBV]\d|SQ[A-Z0-9]\d|BUK|PMV|NVM|HY\d|NCE|TPH|TPN)/i
 const BJT_RE = /NPN|PNP|^(BC\d|MMBT|MMSS|2N[2-6]\d{3}|S[S]?8[05]50|BCX|BD\d|TIP|FMMT|KSC|SBC)/i
 export const isFet = (c: LimitCtx, f: Footprint) => { const d = c.data(f); return d?.cls ? d.cls === 'mosfet' : /^(Q|T|M)$/.test(prefix(f)) && !BJT_RE.test(f.value) && (FET_RE.test(f.value) || [...c.roles(f).values()].some(x => /^(G|GATE)$/.test(x))) }
@@ -327,6 +330,13 @@ function offVolts(c: LimitCtx, n: number, self: Footprint): { v: number; how: st
   }
   return best
 }
+/** Schiene, die nur aus Vorwiderstand und Z-Diode nach Masse entsteht: Diode, speisende Widerstände, höchste Spannung an ihr und davor */
+export function zenerRail(c: LimitCtx, n: number, rail: (n: number) => number | undefined = m => c.sw(m) ? undefined : c.v(m) || undefined): { z: Footprint; from: { f: Footprint; ohm: number | undefined; to: number }[]; v: number; top: number } | undefined {
+  if (!n || c.v(n) !== undefined || c.gnd(n)) return undefined
+  const two = c.on(n).map(q => q.f).filter((q, i, l) => l.indexOf(q) === i && c.nets(q).length === 2)
+  const z = two.find(q => /^(D|ZD|DZ)$/.test(prefix(q)) && c.nets(q).some(c.gnd) && !tvsLimits(q) && zenerVolts(q)), from = two.filter(q => /^(R|RN)$/.test(prefix(q))).map(f => ({ f, ohm: ohmOf(f), to: c.far(f, n)[0] })).filter(r => rail(r.to) !== undefined); if (!z || !from.length) return undefined
+  const top = Math.max(...from.map(r => rail(r.to)!)); return { z, from, v: Math.min(zenerVolts(z)!, top), top }
+}
 /** Betragsmäßig größte Gate-Source-Spannung aus der Beschaltung; undefined, wenn sie sich nicht sicher ergibt */
 export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: 'N' | 'P' | undefined): { u: number; how: string } | undefined {
   const vs = c.near(s), vg = c.v(g), res = c.on(g).filter(q => prefix(q.f) === 'R').map(q => ({ f: q.f, r: ohmOf(q.f), to: c.far(q.f, g)[0] }))
@@ -346,7 +356,7 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
   if (ch === 'N' && vs === 0) {
     const from = [g, ...res.map(x => x.to)].flatMap(n => n && n !== s && c.v(n) === undefined ? c.on(n).filter(q => c.isIC(q.f)).map(q => q.f) : [])
     if (!from.length) return undefined
-    const rails = [...new Set(from.flatMap(u => c.nets(u)).map(c.v).filter((x): x is number => x !== undefined && x > 0))]
+    const rails = [...new Set(from.flatMap(u => c.nets(u)).map(n => c.v(n) ?? zenerRail(c, n)?.v).filter((x): x is number => x !== undefined && x > 0))]
     // Mehrere Versorgungen am Treiber: Es ist nicht zu erkennen, welche das Gate speist
     if (!rails.length || rails.length > 1 && Math.max(...rails) > 1.2 * Math.min(...rails)) return undefined
     return clamp({ u: Math.max(...rails), how: `Gate von ${from[0].ref} an ${show(Math.max(...rails), 'V')} getrieben` })
@@ -391,7 +401,7 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       else if (!max) add(f, { ...V, value: u, missing: NO_LIM })
       else add(f, { ...V, value: u, limit: max, detail: `Gesperrt liegen bis zu ${show(u, 'V')} an (${a?.how ?? `Source ${c.name(x.s)}`}), erlaubt sind ${show(max, 'V')}. Abschaltspitzen induktiver Lasten kommen dazu.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
       const G = { rule: 'derate-vgs', what: 'Gate-Source-Spannung', unit: 'V', share: c.prof.gate }, gm = d?.mpn ? VGS_MAX[d.mpn] : undefined, gv = x.g ? gateVolts(c, f, x.g, x.s, ch) : undefined
-      const gs = `${gm ? `Bauteildatenbank ${d!.mpn} (${isRead(d!.src) && d!.read?.includes('vdsMax') ? d!.src : NOT_READ}): VGS ±${gm} V; Nachbauten weichen ab` : 'Datenblatt nötig: VGS max (üblich ±8, ±12 oder ±20 V)'}`
+      const gs = `${gm ? `Bauteildatenbank ${d!.mpn} (${isRead(d!.src) && d!.read?.includes('vdsMax') && !VGS_SOFT.has(d!.mpn!) ? d!.src : NOT_READ}): VGS ±${gm} V; Nachbauten weichen ab` : 'Datenblatt nötig: VGS max (üblich ±8, ±12 oder ±20 V)'}`
       if (!gv) add(f, { ...G, limit: gm, missing: 'Gate-Ansteuerung nicht erkennbar', source: gs })
       else if (!gm) add(f, { ...G, value: gv.u, missing: NO_LIM, source: gs })
       else add(f, { ...G, value: gv.u, limit: gm, source: gs, detail: `${gv.how}: ${show(gv.u, 'V')} zwischen Gate und Source, erlaubt sind ±${gm} V. Darüber schlägt das Gate-Oxid durch, der Transistor ist sofort defekt.`, todo: `Gate-Spannung mit Widerstandsteiler oder Z-Diode (Gate–Source) begrenzen oder einen Typ mit höherer Gate-Spannung nehmen.` })

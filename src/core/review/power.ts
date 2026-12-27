@@ -69,7 +69,7 @@ function kindOf(c: LimitCtx, f: Footprint): EntryKind | undefined {
   const n = c.nets(f); return n.length === 2 && n.some(c.gnd) ? 'stecker' : 'leiste'
 }
 export function powerEntries(c: LimitCtx, root = galvanicGroups(c), regs = regList(c)): PowerEntry[] {
-  const out: PowerEntry[] = [], hot = mainsOf(c.board).hot, switched = switchedNets(c), fed = new Set(regs.map(r => r.g.out).filter((n): n is number => !!n).map(root)), mux = new Set(findMuxes(c.board).map(m => root(m.out)))
+  const out: PowerEntry[] = [], hot = mainsOf(c.board).hot, switched = switchedNets(c), fed = new Set([...regs.map(r => r.g.out).filter((n): n is number => !!n), ...madeHere(c, regs)].map(root)), mux = new Set(findMuxes(c.board).map(m => root(m.out)))
   for (const f of c.parts) {
     const kind = kindOf(c, f); if (!kind || c.nets(f).some(n => hot.has(n))) continue
     const pads = f.pads.filter(p => isPin(p)), gndPins = new Set(pads.filter(p => p.net && c.gnd(p.net)).map(p => p.num)).size
@@ -98,6 +98,21 @@ export function powerEntries(c: LimitCtx, root = galvanicGroups(c), regs = regLi
   const rank: EntryKind[] = ['usb', 'buchse', 'batterie', 'stecker', 'klemme', 'leiste']
   for (const e of out) if (e.role === 'ein' && (e.kind === 'klemme' || e.kind === 'stecker') && !/IN|EIN|SUPPLY|PWR|POWER/i.test(e.f.value) && out.some(o => o !== e && o.f !== e.f && o.role === 'ein' && root(o.net) === root(e.net) && rank.indexOf(o.kind) < rank.indexOf(e.kind))) e.role = 'offen'
   return out
+}
+/** Netze, die ein nicht erkannter Schaltregler auf der Platine erzeugt: An seinem Ausgang hängen der Rückführteiler (Mitte am Baustein, Fuß an Masse) und die
+ *  Drossel, deren anderes Ende am selben Baustein liegt; beim Auf-/Abwärtsregler liegen beide Enden am Baustein und der Ausgang direkt daran. Ohne Pinnamen
+ *  bleibt offen, was der Teiler sonst wäre (Einschaltschwelle am Eingang): Gibt es zwei solche Netze, wird nichts behauptet. */
+export function madeHere(c: LimitCtx, regs: Reg[]): number[] {
+  const known = new Set(regs.map(r => r.f)), ends = (f: Footprint) => c.nets(f).length === 2 ? c.nets(f) : []
+  return c.parts.filter(f => c.isIC(f) && !known.has(f)).flatMap(f => {
+    const mine = c.nets(f).filter(n => !c.gnd(n)), res = (n: number) => c.on(n).filter(q => prefix(q.f) === 'R' && ends(q.f).length).map(q => c.far(q.f, n)[0])
+    const tops = [...new Set(mine.flatMap(m => { const l = res(m); return l.some(c.gnd) && c.on(m).every(q => q.f === f || /^(R|C|TP)$/.test(prefix(q.f))) ? l.filter(n => !c.gnd(n)) : [] }))]
+    const coils = [...new Set(mine.flatMap(m => c.on(m).map(q => q.f)))].filter(q => prefix(q) === 'L' && ends(q).length).map(ends)
+    const bridge = coils.some(e => e.every(n => mine.includes(n) && c.on(n).every(q => q.f === f || /^(L|C|R)$/.test(prefix(q.f)))) && !e.some(n => tops.includes(n)))
+    const hit = tops.filter(n => coils.some(e => e.includes(n) && e.some(m => m !== n && mine.includes(m))) || bridge && mine.includes(n))
+    // Der Eingang muss ein anderes Netz sein, sonst ist es keine Umwandlung
+    return hit.length === 1 && mine.some(m => m !== hit[0] && !res(m).includes(hit[0]) && !coils.some(e => e.includes(m)) && c.on(m).some(q => q.f !== f)) ? hit : []
+  })
 }
 interface Reg { f: Footprint; g: RegulatorNets }
 export const regList = (c: LimitCtx): Reg[] => c.parts.filter(c.isIC).flatMap(f => { const g = regulatorNets(c.board, f, c.gnd, c.roles(f)); return g?.out ? [{ f, g }] : [] })

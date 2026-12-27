@@ -83,7 +83,8 @@ console.log('4. Gefahren halten „bestellfertig" auf')
   const before = boardRelease(n.board!).todo.filter(t => /^Not-Aus/.test(t)).length
   const back = loadProject(saveProject(n.board!)); ok(before >= 2 && boardRelease(back).todo.filter(t => /^Not-Aus/.test(t)).length === before, `Not-Aus: ${before} Punkte offen, auch nach Speichern und Laden`)
   let no = ''; try { n.acceptWarning({ action: 'accept', keys: ['risk'] }) } catch (e) { no = String(e) } ok(/Begründung/.test(no), 'ohne Begründung keine Freigabe')
-  n.acceptWarning({ action: 'accept', keys: ['risk'], reason: 'Sicherheitsrelais sitzt außen' })
+  // Not-Aus ist Schutz und geht nur einzeln durch, nicht über die Sammelfreigabe
+  for (const p of boardRelease(n.board!).decide.filter(p => /^Not-Aus/.test(p.key))) n.acceptWarning({ action: 'accept', keys: [p.key], reason: 'Sicherheitsrelais sitzt außen' })
   const done = loadProject(saveProject(n.board!)); ok(!boardRelease(done).todo.some(t => /^Not-Aus/.test(t)) && done.design!.assumptions.some(t => /Hingenommen: Not-Aus.*Sicherheitsrelais/.test(t)), 'über accept_warning hingenommen, Begründung steht bei den Annahmen')
 }
 

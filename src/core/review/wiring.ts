@@ -154,6 +154,9 @@ export function wiringRules(c: WireCtx): void {
   /** Transistor an Plus, der eine Last nach Masse speist */
   const srcQ = (n: number) => on(n).find(x => x.part.kind === 'Q' && !x.part.f.dnp && !x.part.nets.some(isGnd) && x.part.nets.some(m => m !== n && (volt(m) ?? 0) > 0) && !/^(B\d?|G\d?|BASE|GATE)$/.test(role(x.part, x.pad)) && role(x.part, x.pad))
   const gpio = (n: number) => on(n).find(x => x.part.kind === 'IC' && !x.part.f.dnp && c.isPort(x.part))
+  /** Statusausgang eines Laders, Reglers oder Wächters: offen, solange nichts zu melden ist, sonst nach Masse geschaltet */
+  const STATUS = /^N?(CHG|CHRG|CHARGE|STDBY|DONE|STAT\d?|PG|PGOOD|POWERGOOD|FAULT|FLT|ALERT|INT|IRQ|LBO|ACOK)$/
+  const status = (n: number) => on(n).find(x => x.part.kind === 'IC' && !x.part.f.dnp && STATUS.test(role(x.part, x.pad).toUpperCase().replace(/~\{|\}|[#/\s_]/g, '')))
   const railMin = (p: Part) => { const l = p.nets.map(volt).filter((v): v is number => v !== undefined && v > 1.5); return l.length ? Math.min(...l) : undefined }
   for (const p of live) {
     if (p.kind !== 'LED' || p.nets.length !== 2) continue
@@ -166,7 +169,7 @@ export function wiringRules(c: WireCtx): void {
       const ohm = a.ohm + b.ohm, fix = [a, b].map(x => isGnd(x.n) ? 0 : volt(x.n))
       // beide Enden an festen Spannungen, dazwischen nur eine 0-Ω-Brücke (ganz ohne Widerstand: review.ts)
       if (ohm <= 1 && (a.r || b.r) && fix[0] !== undefined && fix[1] !== undefined && Math.abs(fix[0] - fix[1]) > uf && !seen.has('')) { seen.add(''); add('error', 'led-resistor', `${p.f.ref}: LED ohne Vorwiderstand zwischen ${name(a.n)} und ${name(b.n)}`, `Dazwischen liegt nur ${[a.r, b.r].filter(Boolean).map(r => `${r!.f.ref} (${fmtR(r!.ohm ?? 0)})`).join(', ')}. Den Strom begrenzt nichts, die LED brennt durch.`, src, [p.f.ref], p.f.at); continue }
-      const drv = [a, b].map((x, k) => fix[k] !== undefined ? undefined : fix[1 - k] === 0 ? srcQ(x.n) ?? gpio(x.n) : sink(x.n) ?? gpio(x.n)), i = drv.findIndex(Boolean), o = i < 0 ? undefined : [a, b][1 - i]
+      const drv = [a, b].map((x, k) => fix[k] !== undefined ? undefined : fix[1 - k] === 0 ? srcQ(x.n) ?? gpio(x.n) : sink(x.n) ?? gpio(x.n) ?? status(x.n)), i = drv.findIndex(Boolean), o = i < 0 ? undefined : [a, b][1 - i]
       if (ohm <= 1 && i < 0 && fix.some(v => v !== undefined)) { const u = [a, b].filter((_, k) => fix[k] === undefined).flatMap(x => on(x.n)).find(x => x.part.kind === 'IC' && !x.part.f.dnp); if (u && !seen.has('?')) { seen.add('?'); open.push({ what: 'LED ohne Vorwiderstand', why: `ob ${u.part.f.ref} den Strom selbst begrenzt, ist nicht bekannt`, ref: p.f.ref }) } }
       if (i < 0 || !o || drv[1 - i]) continue
       const d = drv[i]!, low = d.part.kind === 'Q', u = isGnd(o.n) ? low ? Math.max(0, ...d.part.nets.map(m => volt(m) ?? 0)) || undefined : railMin(d.part) : volt(o.n); if (u === undefined || seen.has(d.part.f.ref)) continue
