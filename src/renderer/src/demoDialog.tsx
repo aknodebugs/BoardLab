@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { DEMOS, demoFile, demoImage, readDemo, type Demo } from '@core/demos'
 import type { Board } from '@core/model'
+import { useDialogFocus } from './dialogFocus'
 import './demoDialog.css'
 
 /** Projektdatei einer Beispielplatine holen (alle außer dem Motortreiber, der im Programm steckt) */
@@ -13,17 +14,17 @@ export async function fetchDemo(d: Demo): Promise<Board> {
 
 export function DemoDialog({ open, onOpen, onClose }: { /** Name der gerade offenen Platine */ open: string; onOpen(d: Demo): void; onClose(): void }) {
   const box = useRef<HTMLDivElement>(null), [bad, setBad] = useState<ReadonlySet<string>>(new Set())
+  const back = useRef<HTMLDivElement>(null); useDialogFocus(back)
   useEffect(() => { (box.current?.querySelector<HTMLButtonElement>('.democard.on') ?? box.current?.querySelector<HTMLButtonElement>('.democard'))?.focus() }, [])
   const key = (e: React.KeyboardEvent) => {
     e.stopPropagation()
     if (e.key === 'Escape') { e.preventDefault(); onClose(); return }
-    const all = [...box.current!.querySelectorAll<HTMLButtonElement>('button')], i = all.indexOf(document.activeElement as HTMLButtonElement), cards = all.filter(b => b.classList.contains('democard'))
-    if (e.key === 'Tab') { e.preventDefault(); all[(i + (e.shiftKey ? all.length - 1 : 1)) % all.length]?.focus(); return }
+    const cards = [...box.current!.querySelectorAll<HTMLButtonElement>('button.democard')]
     // Zeilenweise springen: wie viele Karten nebeneinander stehen, sagt ihre Lage
     const at = cards.indexOf(document.activeElement as HTMLButtonElement), row = Math.max(1, cards.filter(c => c.offsetTop === cards[0]?.offsetTop).length), step = { ArrowRight: 1, ArrowLeft: -1, ArrowDown: row, ArrowUp: -row }[e.key]
     if (step && at >= 0) { e.preventDefault(); cards[at + step]?.focus() }
   }
-  return createPortal(<div className="dlgback" onKeyDown={key} onPointerDown={e => { if (e.target === e.currentTarget) onClose() }}>
+  return createPortal(<div className="dlgback" ref={back} onKeyDown={key} onPointerDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <div className="dlg demos" role="dialog" aria-modal="true" aria-labelledby="demos-t" ref={box}>
       <h2 id="demos-t">Beispielplatinen</h2>
       <p className="hint">Fertig entworfen und verlegt, mit Schaltplan. Ändern erlaubt: Das Original bleibt, wie es ist.</p>

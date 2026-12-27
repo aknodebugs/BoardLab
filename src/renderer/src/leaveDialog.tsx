@@ -2,12 +2,14 @@
 import { useEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import type { Answer, Trouble } from './verlassen'
+import { useDialogFocus } from './dialogFocus'
 
 export function LeaveDialog({ name, shelf, trouble, closing, say }: { name: string; /** Nicht Gespeichertes bleibt in der Ablage (nur Desktop) */ shelf: boolean; trouble: Trouble; /** BoardLab soll zugehen */ closing: boolean; say: (a: Answer) => void }) {
-  const first = useRef<HTMLButtonElement>(null)
+  const first = useRef<HTMLButtonElement>(null), box = useRef<HTMLDivElement>(null)
+  useDialogFocus(box)
   useEffect(() => { first.current?.focus() }, [trouble])
   const lost = trouble === 'ablage' || !shelf
-  return createPortal(<div className="dlgback leaveask" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') say('stay') }}>
+  return createPortal(<div className="dlgback leaveask" ref={box} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') say('stay') }}>
     <div className="dlg leave" role="alertdialog" aria-modal="true" aria-label="Änderungen speichern?">
       <h2>{trouble === 'haengt' ? `„${name}“ wird noch gespeichert` : `Änderungen an „${name}“ speichern?`}</h2>
       {trouble === 'haengt' && <p className="hint">Das dauert ungewöhnlich lange. Vielleicht ist das Netzlaufwerk nicht erreichbar.</p>}

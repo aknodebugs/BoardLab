@@ -1,5 +1,5 @@
 // Bedienung des Fensters ohne Fenster: Zahlen eintippen, Dialoge, Texte, Umbruch:  npx tsx tests/uiBedienung.ts
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import type { CaseCheck } from '../src/core/case/checks'
 import { releaseName, revOf } from '../src/core/export/bundle'
@@ -8,6 +8,7 @@ import { critiqueAdvice } from '../src/core/quality/critiqueText'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import type { AutoPower } from '../src/core/thermal/autoPower'
 import { caseCounts, caseRows } from '../src/renderer/src/caseChecks'
+import { tabTo } from '../src/renderer/src/dialogFocus'
 import { partQuestions } from '../src/renderer/src/partAsk'
 import { BOARD_MAX, BOARD_MIN, settled, typed } from '../src/renderer/src/numInput'
 
@@ -63,6 +64,16 @@ console.log('Dateinamen')
 {
   const b = { ...emptyBoard('Demo Motortreiber', 20, 20) }
   ok(releaseName(b, revOf(b)) === 'Demo_Motortreiber_RevA' && revOf({ ...b, titleBlock: { rev: 'C' } }) === 'C', 'Einzeldateien heißen vorn wie das Fertigungspaket')
+}
+
+console.log('Fenster mit der Tastatur')
+{
+  ok(tabTo(3, 2, false) === 0 && tabTo(3, 0, true) === 2 && tabTo(3, 1, false) === -1 && tabTo(3, 1, true) === -1, 'Tab läuft im Fenster im Kreis')
+  ok(tabTo(3, -1, false) === 0 && tabTo(3, -1, true) === 2 && tabTo(0, -1, false) === -1, 'Steht der Fokus nirgends, holt Tab ihn ins Fenster zurück')
+  // Jedes Fenster geht durch dieselbe Behandlung; Ausnahmen haben eine eigene (Laden, Verlegen: gesperrt; Verbund: ganze Seite)
+  const dir = fileURLToPath(new URL('../src/renderer/src', import.meta.url)), files = (readdirSync(dir, { recursive: true }) as string[]).map(f => f.replaceAll('\\', '/')).filter(f => f.endsWith('.tsx'))
+  const bare = files.filter(f => { const t = src('renderer/src/' + f); return /<div className="dlgback/.test(t) && !/useDialogFocus\(/.test(t) })
+  ok(bare.sort().join() === 'layout/panels/autoRoute.tsx,systemView.tsx', `Fenster ohne gemeinsame Tastatur-Behandlung: ${bare.join(', ')}`)
 }
 
 console.log('Umbruch')
