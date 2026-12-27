@@ -31,7 +31,7 @@ export function StackPicture({ names, roles, mark, w = 230 }: { names: string[];
     rows.push(<g key={l} opacity={m === 'del' ? 0.35 : 1}>
       <rect x={4} y={y} width={60} height={cu} rx={1.5} fill={cuColor(l, names)} stroke={m === 'add' ? '#4ad38a' : 'none'} strokeWidth={m === 'add' ? 1.5 : 0} />
       {m === 'del' && <line x1={4} y1={y + cu / 2} x2={64} y2={y + cu / 2} stroke="#ff5d5d" strokeWidth={1.5} />}
-      <text x={70} y={y + cu - 0.5} fontSize={9} fill={m === 'del' ? '#ff8a8a' : '#e7eaf0'}>{cuLabel(l)}<tspan fill="#8b93a5"> · {roles[i]}{m === 'add' ? ' (neu)' : m === 'del' ? ' (fällt weg)' : ''}</tspan></text>
+      <text x={70} y={y + cu - 0.5} fontSize={9} fill={m === 'del' ? 'var(--error)' : 'var(--text)'}>{cuLabel(l)}<tspan fill="var(--dim)"> · {roles[i]}{m === 'add' ? ' (neu)' : m === 'del' ? ' (fällt weg)' : ''}</tspan></text>
     </g>)
     y += cu
     if (i < names.length - 1 || names.length === 1) { rows.push(<rect key={l + 'c'} x={4} y={y} width={60} height={core} fill="#3b4a2f" opacity={0.75} />); y += core }

@@ -22,7 +22,7 @@ export function BasisNote({ basis, label, value, help, hideValue, ...u }: { basi
         <i className="bntri" aria-hidden />{line}<span className={`bnmark ${m.tone}`} title={m.title}><i aria-hidden />{m.text}</span>
       </summary>
       <div className="bnbody">
-        <p><b>Verfahren</b>{basis.method}.</p>
+        <p><b>Verfahren</b>{basis.method.replace(/\.$/, '')}.</p>
         {inputs.length > 0 && <div className="bninputs">{inputs.map((i, k) => (
           <div key={k}>
             <span className="n"><em>{i.name}</em> {i.value || 'keine Angabe'}</span>
