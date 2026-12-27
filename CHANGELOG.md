@@ -3,10 +3,13 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
-## 0.12.0 (in Arbeit)
+## 0.12.0
 
 ### Neu
 - **Mehrere Platinen zusammenstecken:** Platinen in einer gemeinsamen 3D-Ansicht hinstellen und über ihre Stift- und Buchsenleisten verbinden. BoardLab richtet sie aus und zeigt, welcher Pin welchen trifft, samt Kurzschluss, vertauschter Versorgung oder Versatz.
+- **Kabel zwischen Platinen:** mit Länge, Querschnitt und Belegung. BoardLab rechnet den Spannungsabfall und warnt bei zu viel Strom, fehlender Masse oder zu kurzem Kabel.
+- **Zusammenstöße in 3D:** Bauteile, die eine andere Platine oder deren Bauteile berühren, werden gemeldet und gezeigt. Mit Platzhaltern oder geschätztem Abstand gilt der Fund als vermutet.
+- **Netze über alle Platinen:** Kurzschlüsse, Spannungskonflikte und fehlende gemeinsame Masse fallen auch auf, wenn sie erst über eine dritte Platine entstehen.
 - **Verbund als eigene Datei:** Sie enthält nur Verweise und Lagen. Änderst du eine Platine, zieht die Ansicht nach.
 
 ## 0.11.0

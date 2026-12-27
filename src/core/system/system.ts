@@ -19,7 +19,9 @@ export interface Plug {
   /** Abstand der beiden Platinenflächen; fehlt = Richtwert nach Raster */ gap?: number
   /** Stecker sitzt auf der anderen Seite, als er gezeichnet ist (Stiftleiste von unten durchgesteckt) */ through?: 'a' | 'b'
 }
-export interface System { name: string; boards: SysBoard[]; plugs: Plug[] }
+/** Kabel zwischen zwei Steckern: Länge in mm, Aderquerschnitt in mm² */
+export interface Cable { a: PlugEnd; b: PlugEnd; mode: 'straight' | 'reverse' | 'custom'; map?: Record<string, string>; len: number; area: number }
+export interface System { name: string; boards: SysBoard[]; plugs: Plug[]; cables?: Cable[] }
 
 const num = (v: unknown, d = 0) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e5 ? v : d
 const str = (v: unknown) => typeof v === 'string' ? v : ''
@@ -42,7 +44,13 @@ export function loadSystem(text: string): System {
     const gap = num(x.gap, NaN)
     plugs.push({ a, b, ...(x.turn === true ? { turn: true } : {}), ...(gap >= 0 && gap <= 200 ? { gap } : {}), ...(x.through === 'a' || x.through === 'b' ? { through: x.through } : {}) })
   }
-  return { name: str(r.name) || 'Verbund', boards, plugs }
+  const cables: Cable[] = []
+  for (const x of Array.isArray(r.cables) ? r.cables as Record<string, unknown>[] : []) {
+    const a = end(x?.a), b = end(x?.b), len = num(x?.len, 200), area = num(x?.area, 0.25); if (!a || !b || a.board === b.board) continue
+    const map = x.map && typeof x.map === 'object' ? Object.fromEntries(Object.entries(x.map as object).filter((e): e is [string, string] => typeof e[1] === 'string')) : undefined
+    cables.push({ a, b, mode: x.mode === 'reverse' || x.mode === 'custom' ? x.mode : 'straight', ...(map ? { map } : {}), len: len > 0 ? len : 200, area: area > 0 ? area : 0.25 })
+  }
+  return { name: str(r.name) || 'Verbund', boards, plugs, ...(cables.length ? { cables } : {}) }
 }
 
 // ---------- Pfade: neben der Verbund-Datei relativ, sonst voll ----------

@@ -4,8 +4,10 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import type { Pose } from '@core/system/system'
 import { KEY_BOTTOM, KEY_TOP, studioEnv } from './light'
+import { freeTree } from './free'
 import type { TakenBoard } from './viewer'
 
+interface End { x: number; y: number; z: number; up: boolean }
 interface Item { t: TakenBoard; /** Lage im Raum */ hold: THREE.Group; hit: THREE.Mesh; edge: THREE.LineSegments }
 
 export class SystemScene {
@@ -98,6 +100,23 @@ export class SystemScene {
     const i = this.items.get(id); if (!i) return
     i.hold.position.set(p.x, p.z + i.t.thickness / 2, p.y); i.hold.rotation.set(0, p.rot * Math.PI / 180, p.flip ? Math.PI : 0, 'YXZ'); this.lights()
   }
+  private wires = new THREE.Group()
+  /** Kabel als Bogen zwischen den Steckern; die Form ist nur angedeutet */
+  cables(l: { a: End; b: End }[]) {
+    freeTree(this.wires); if (!this.wires.parent) this.scene.add(this.wires)
+    for (const { a, b } of l) {
+      const p = new THREE.Vector3(a.x, a.z, a.y), q = new THREE.Vector3(b.x, b.z, b.y), h = 8 + p.distanceTo(q) * 0.25, off = (v: THREE.Vector3, up: boolean) => v.clone().add(new THREE.Vector3(0, up ? h : -h, 0))
+      const m = new THREE.Mesh(new THREE.TubeGeometry(new THREE.CubicBezierCurve3(p, off(p, a.up), off(q, b.up), q), 40, 1.4, 10), new THREE.MeshStandardMaterial({ color: 0x4a5160, roughness: 0.6 })); m.castShadow = true; this.wires.add(m)
+    }
+    this.renderer.shadowMap.needsUpdate = true; this.dirty = true
+  }
+  private pin?: THREE.Mesh
+  /** Stelle eines Zusammenstoßes, durch alles hindurch sichtbar */
+  mark(at: { x: number; y: number; z: number } | null) {
+    if (this.pin) { this.scene.remove(this.pin); this.pin.geometry.dispose(); (this.pin.material as THREE.Material).dispose(); this.pin = undefined }
+    if (at) { const s = this.pin = new THREE.Mesh(new THREE.SphereGeometry(2.2, 20, 14), new THREE.MeshBasicMaterial({ color: 0xff4d4d, transparent: true, opacity: 0.75, depthTest: false, toneMapped: false })); s.renderOrder = 10; s.position.set(at.x, at.z, at.y); this.scene.add(s) }
+    this.dirty = true
+  }
   pick(id: string | null) { this.picked = id; for (const [k, i] of this.items) i.edge.visible = k === id; this.dirty = true }
   private box() { const b = new THREE.Box3(); this.scene.updateMatrixWorld(true); for (const i of this.items.values()) b.expandByObject(i.hit); return b }
   /** Licht und Schatten auf den ganzen Verbund richten */
@@ -120,7 +139,7 @@ export class SystemScene {
     this.controls.target.copy(c); this.camera.position.copy(c).addScaledVector(dir.normalize(), d); this.controls.maxDistance = d * 5; this.controls.minDistance = 2; this.controls.update(); this.dirty = true
   }
   dispose() {
-    cancelAnimationFrame(this.raf); this.ro.disconnect(); this.controls.dispose()
+    this.mark(null); freeTree(this.wires); cancelAnimationFrame(this.raf); this.ro.disconnect(); this.controls.dispose()
     for (const id of [...this.items.keys()]) this.drop(id)
     this.keys.forEach(l => l.dispose()); this.env.dispose(); this.renderer.dispose(); this.renderer.forceContextLoss(); this.renderer.domElement.remove()
   }

@@ -1,9 +1,15 @@
 // Verbund aus mehreren Platinen: Datei, Pfade, Ausrichten gesteckter Leisten, Prüfung der Pins, die wirklich aufeinander liegen.
 //   npx tsx tests/verbund.ts
+import { isDeepStrictEqual } from 'node:util'
 import type { Board } from '../src/core/model'
 import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { nearBoards } from '../src/main/userFiles'
-import { absPath, fitPins, freeSpot, layoutSystem, loadSystem, partnersFor, place, relPath, saveSystem, stackGap, type Plug, type System } from '../src/core/system/system'
+import { bodySig } from '../src/core/modelBody'
+import { rulesOf } from '../src/core/rules'
+import { cableReport } from '../src/core/system/cable'
+import { findClashes } from '../src/core/system/clash'
+import { systemNets } from '../src/core/system/links'
+import { absPath, fitPins, freeSpot, layoutSystem, loadSystem, partnersFor, place, relPath, saveSystem, stackGap, type Cable, type Plug, type System } from '../src/core/system/system'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -74,5 +80,37 @@ console.log('Was nicht passt')
   const m = new Map([['a', unten], ['b', unten]]); ok(freeSpot(sys([], 1), new Map([['a', unten]]), unten).x > 7 + 25 + 25 && freeSpot({ name: '', boards: [], plugs: [] }, new Map(), unten).x === 0, 'neue Platine kommt daneben, nicht hinein')
   ok(partnersFor(unten, 'J1', unten).join() === 'J1,J5' && stackGap(2.54) === 11 && m.size === 2, 'Vorschlag: gleiche Pinzahl und gleiches Raster')
   ok(fitPins([], unten, unten.footprints[0], false) === null, 'ohne Pins keine Ausrichtung')
+}
+console.log('Kabel')
+{
+  const V4 = ['GND', '+5V', 'SDA', 'SCL']
+  const a = platine('a', 50, 40, [{ ref: 'J1', lib: 'JST_XH_B4B-XH-A', x: 10, y: 8, nets: V4 }, { ref: 'J8', lib: 'JST_XH_B4B-XH-A', x: 30, y: 8, nets: V4 }]), b = platine('b', 50, 40, [{ ref: 'J2', lib: 'JST_XH_B4B-XH-A', x: 10, y: 8, nets: V4 }, { ref: 'J9', lib: 'JST_XH_B4B-XH-A', x: 30, y: 8, nets: V4 }])
+  const strom = (x: Board, i: number): Board => ({ ...x, rules: { ...rulesOf(x), netCurrent: { ...rulesOf(x).netCurrent, '+5V': i } } }), K = (o: Partial<Cable> = {}): Cable => ({ a: { board: 'a', ref: 'J1' }, b: { board: 'b', ref: 'J2' }, mode: 'straight', len: 1000, area: 0.25, ...o })
+  const s1 = { ...sys([]), cables: [K({ mode: 'custom', map: { '1': '1' } })] }; ok(isDeepStrictEqual(loadSystem(saveSystem(s1)), s1), 'Kabel überstehen Speichern und Laden')
+  const r = cableReport(strom(a, 1), b, K(), 'B'), v = r.supplies[0]; ok(Math.abs(v.total! - 0.158) < 1e-6 && v.level === 'warn' && Math.abs(v.pct! - 3.16) < 0.01, `1 m, 0,25 mm², 1 A hin und zurück: ${v.text}`)
+  ok(cableReport(strom(a, 1), b, K({ len: 300 }), 'B').supplies[0].level === 'ok', '30 cm: unter 3 %'); ok(cableReport(strom(a, 5), b, K({ len: 100 }), 'B').notes.some(n => /Ader 2 .*5 A über dem Richtwert 4 A/.test(n.text)), 'zu viel Strom für die Ader')
+  ok(/nicht geprüft/.test(cableReport(a, b, K(), 'B').supplies[0].text) && cableReport(a, b, K(), 'B').supplies[0].level === 'info', 'ohne Strom: nicht geprüft statt in Ordnung')
+  ok(cableReport(strom(a, 1), b, K({ mode: 'reverse' }), 'B').counts.error > 0, 'verdrehtes Kabel meldet Fehler'); ok(cableReport(a, b, K({ mode: 'custom', map: { '2': '2', '3': '3' } }), 'B').notes.some(n => n.level === 'error' && /keine Masse/.test(n.text)), 'Versorgung ohne Masse im Kabel')
+  ok(cableReport(a, b, K({ len: 50 }), 'B', 80).notes.some(n => /zu kurz/.test(n.text)) && !cableReport(a, b, K(), 'B', 80).notes.some(n => /zu kurz/.test(n.text)), 'zu kurzes Kabel')
+  const rows = (x: Board, y: Board, c: Cable) => cableReport(x, y, c, 'B').rows, nm = (i: string) => i.toUpperCase()
+  const nurSig = systemNets([{ ...K(), rows: rows(a, b, K({ mode: 'custom', map: { '3': '3', '4': '4' } })) }], nm); ok(nurSig.findings.length === 1 && /keine gemeinsame Masse/.test(nurSig.findings[0].text), 'Signale ohne gemeinsame Masse'); ok(!systemNets([{ ...K(), rows: rows(a, b, K()) }], nm).findings.length, 'mit Masse: nichts zu melden')
+  // A 5 V – B reicht durch ein Signalnetz – C 3,3 V: Nachbarn sehen nur Versorgung auf Signal
+  const fn = (kind: 'supply' | 'signal' | 'gnd', net: string, x?: number) => ({ kind, net, v: x, pinsOfNet: 1 }), e = (board: string) => ({ board, ref: 'J' }), row = (fa: ReturnType<typeof fn>, fb: ReturnType<typeof fn>) => ({ a: '1', b: '1', fa, fb, level: 'ok' as const, text: '' })
+  const ueber = systemNets([{ a: e('a'), b: e('b'), rows: [row(fn('supply', '+5V', 5), fn('signal', 'X')), row(fn('gnd', 'GND'), fn('gnd', 'GND'))] }, { a: e('b'), b: e('c'), rows: [row(fn('signal', 'X'), fn('supply', '+3V3', 3.3)), row(fn('gnd', 'GND'), fn('gnd', 'GND'))] }], nm)
+  ok(ueber.findings.length === 1 && /C \+3V3 mit 3,3 V an A \+5V mit 5 V/.test(ueber.findings[0].text) && ueber.nets[0].members.length === 3, 'Spannungskonflikt erst über die dritte Platine')
+}
+console.log('Zusammenstöße')
+{
+  const teil = (b: Board, ref: string, x: number, y: number, h: number, gemessen = true): Board => { const f = { ...b.footprints[0], ref, lib: 'X:Turm', value: 'Turm', models: [], at: { x, y }, rot: 0, side: 'top' as const, pads: [], props: {} } as Board['footprints'][number]; return { ...b, footprints: [...b.footprints, gemessen ? { ...f, body: { sig: bodySig(f), minX: -2, minY: -2, maxX: 2, maxY: 2, z0: 0, z1: h } } : f] } }
+  const oben = platine('oben', 40, 30, [{ ref: 'J2', lib: 'PinHeader_1x04_P2.54mm_Vertical', x: 10, y: 8, side: 'B' }]), run = (u: Board, o: Board, p = P('J1', 'J2')) => { const m = new Map([['a', u], ['b', o]]), s = sys([p]); return findClashes(s, m, layoutSystem(s, m)) }
+  const frei = run(teil(unten, 'C1', 20, 15, 8), oben), hoch = run(teil(unten, 'C1', 20, 15, 14), oben), neben = run(teil(unten, 'C1', 48, 36, 14), oben)
+  ok(!frei.list.length && frei.bodies > 3, `8 mm hoch unter 11 mm Abstand: frei (${frei.bodies} Körper verglichen)`)
+  ok(hoch.list.length === 1 && hoch.list[0].a.ref === 'C1' && hoch.list[0].b.ref === '' && Math.abs(hoch.list[0].depth - 1.6) < 0.01, '14 mm hoch: stößt durch die obere Platine')
+  ok(hoch.list[0].guess && hoch.gapGuess && !run(teil(unten, 'C1', 20, 15, 14), oben, P('J1', 'J2', { gap: 11 })).list[0].guess, 'mit Richtwert für den Abstand nur geschätzt, mit eingetragenem Abstand sicher'); ok(!neben.list.length, 'neben der oberen Platine: frei')
+  const z2 = platine('z', 50, 40, [{ ref: 'J2', lib: 'PinHeader_1x04_P2.54mm', x: 40, y: 8, side: 'B' }, { ref: 'J6', lib: 'PinHeader_1x04_P2.54mm', x: 10, y: 8, side: 'B' }]), halb = run(unten, z2, P('J1', 'J6'))
+  ok(halb.open.length === 1 && halb.open[0].a.ref === 'J5' && halb.open[0].b.ref === 'J2' && !halb.list.length && !frei.open.length, 'zweite Leiste liegt auf, ist aber nicht verbunden: Vorschlag statt Zusammenstoß')
+  const lang = teil(oben, 'C9', 20, 15, 4), zwei = run(teil(unten, 'C1', 20, 15, 8), { ...lang, footprints: lang.footprints.map(f => { if (f.ref !== 'C9') return f; const g = { ...f, side: 'bottom' as const }; return { ...g, body: { ...g.body!, sig: bodySig(g) } } }) })
+  ok(zwei.list.some(c => c.a.ref === 'C1' && c.b.ref === 'C9' && Math.abs(c.depth - 1) < 0.01), 'zwei Bauteile, die sich zwischen den Platinen treffen')
+  const m = new Map([['a', unten], ['b', oben]]), s0: System = { ...sys([]), boards: sys([]).boards.map(b => ({ ...b, pose: { x: 0, y: 0, z: 0, rot: 0, flip: false } })) }; ok(findClashes(s0, m, layoutSystem(s0, m)).list.some(c => !c.a.ref && !c.b.ref), 'zwei Platinen am selben Ort')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nVerbund: alles in Ordnung'); process.exit(failed ? 1 : 0)

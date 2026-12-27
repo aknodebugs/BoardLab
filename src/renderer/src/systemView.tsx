@@ -4,8 +4,11 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import { importBoard } from '@core/importBoard'
 import { connectors, pinFnText } from '@core/review/mate'
-import { planModels } from '@core/library/partModels'
-import { absPath, freeSpot, layoutSystem, loadSystem, partnersFor, relPath, saveSystem, SYSTEM_EXT, type Layout, type Plug, type PlugState, type Pose, type System } from '@core/system/system'
+import { cableReport, pinCentre, type CableReport } from '@core/system/cable'
+import { findClashes, type Clash } from '@core/system/clash'
+import { systemNets } from '@core/system/links'
+import { planModels, withBodies, type Box3 } from '@core/library/partModels'
+import { absPath, freeSpot, layoutSystem, loadSystem, partnersFor, place, relPath, saveSystem, SYSTEM_EXT, type Cable, type Layout, type Plug, type PlugState, type Pose, type System } from '@core/system/system'
 import { NumIn } from './caseFields'
 import { errText, useNow, useOnce } from './asyncGuard'
 import { libraryPlacement, type LibraryModel } from './modelLibrary'
@@ -15,6 +18,7 @@ import { modelSummary, standCount } from './modelRows'
 import { pickOtherBoard, readBoardPath, systemFiles } from './platform'
 import { recall, remember } from './store'
 import { styleOf } from './boardStyle'
+import { CableCard, ClashList, NetList } from './systemChecks'
 import { SystemScene } from './three/systemScene'
 import { Viewer } from './three/viewer'
 import type { StepMeshData } from './three/stepLook'
@@ -36,7 +40,7 @@ const autoKnown = new Map<string, AutoModel>()
 let searching: Promise<unknown> = Promise.resolve()
 /** Was am Netz scheiterte, darf erneut gesucht werden */
 const forgetFailed = () => { for (const [k, v] of autoKnown) if (v.retry) autoKnown.delete(k) }
-function BoardBody({ id, board: raw, path, lib, scene, onReady, again }: { /** zählt „Erneut suchen“ */ again: number; id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string, halted?: boolean): void }) {
+function BoardBody({ id, board: raw, path, lib, scene, onReady, again, boxes }: { /** zählt „Erneut suchen“ */ again: number; id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string, halted: boolean, /** mit am Modell gemessenen Körpern */ measured: Board): void; /** gemessene Hüllen aller Platinen */ boxes: Map<string, Box3 | undefined> }) {
   const [rev, setRev] = useState(0), [store] = useState(() => new ModelStore(() => setRev(r => r + 1))), built = useRef<{ raw: Board; again: number; n: number } | null>(null)
   useEffect(() => () => store.dispose(), [store])
   // Modelle, die nur die Suche kennt, gelten hier für die Anzeige; in die Datei der Platine schreibt der Verbund nichts.
@@ -66,7 +70,7 @@ function BoardBody({ id, board: raw, path, lib, scene, onReady, again }: { /** z
       const v = new Viewer(el), meshes = new Map([...store.files].flatMap(([k, f]): [string, StepMeshData[]][] => f.state === 'ok' ? [[k, f.meshes!]] : [])), sum = modelSummary(plan, autoKnown, store.files, false)
       v.setBoard(board, styleOf(board.look))
       v.setModels([...plan.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...plan.loose], meshes); v.setBare(sum.bare)
-      scene.set(id, v.take()); onReady(id, full ? standCount(sum).text : 'Suche und lade 3D-Modelle …', full && plan.parts.some(p => !p.use.length && !p.f.dnp && autoKnown.get(autoKey(p.f))?.retry))
+      scene.set(id, v.take()); onReady(id, full ? standCount(sum).text : 'Suche und lade 3D-Modelle …', full && plan.parts.some(p => !p.use.length && !p.f.dnp && autoKnown.get(autoKey(p.f))?.retry), withBodies(board, plan, store.points, boxes))
     } finally { el.remove() }
   }, [raw, board, plan, rev, at]) // eslint-disable-line react-hooks/exhaustive-deps
   return null
@@ -110,7 +114,8 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
   useEffect(() => { if (scene && bodies && [...boards.keys()].every(id => scene.has(id)) && count.current !== boards.size) { count.current = boards.size; scene.fit() } }, [scene, bodies, boards])
   useEffect(() => { if (scene) for (const id of Object.keys(stand)) if (!boards.has(id)) scene.drop(id) }, [scene, boards, stand])
   const [halted, setHalted] = useState<Record<string, boolean>>({}), [again, setAgain] = useState(0)
-  const ready = useCallback((id: string, s: string, h = false) => { setStand(x => ({ ...x, [id]: s })); setHalted(x => ({ ...x, [id]: h })); setBodies(n => n + 1) }, [])
+  const [measured, setMeasured] = useState<Record<string, { of: Board; board: Board }>>({}), boxes = useRef(new Map<string, Box3 | undefined>()), nowBoards = useRef(boards); nowBoards.current = boards
+  const ready = useCallback((id: string, s: string, h: boolean, m: Board) => { setMeasured(x => ({ ...x, [id]: { of: nowBoards.current.get(id)!, board: m } })); setStand(x => ({ ...x, [id]: s })); setHalted(x => ({ ...x, [id]: h })); setBodies(n => n + 1) }, [])
 
   // ---------- Bearbeiten ----------
   const put = (p: string, name: string, b: Board | null) => {
@@ -152,8 +157,26 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
     if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).tagName === 'INPUT') return
     const k = e.key.toLowerCase(); if (k === 's') { e.preventDefault(); void save(e.shiftKey) } else if (k === 'z') { e.preventDefault(); undo() }
   }
+  // ---------- Kabel, Zusammenstöße, Netze ----------
+  const cables = sys.cables ?? [], setCables = (l: Cable[]) => { const { cables: _, ...rest } = sys; edit(l.length ? { ...rest, cables: l } : rest) }
+  /** Enden der Kabel im Verbund: Pinmitte, ein Stück vor dem Stecker */
+  const ends = useMemo(() => (shown.cables ?? []).map(c => {
+    const at = (e: Cable['a']) => { const b = boards.get(e.board), p = lay.poses.get(e.board), m = b && pinCentre(b, e.ref), f = b?.footprints.find(x => x.ref === e.ref); if (!b || !p || !m || !f) return null; const q = place(b, p, m), up = (f.side === 'top') !== p.flip; return { x: q.x, y: q.y, z: up ? p.z + b.thickness + 5 : p.z - 5, up } }
+    const a = at(c.a), b = at(c.b); return a && b ? { a, b, dist: Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) } : null
+  }), [shown.cables, boards, lay])
+  const cabled = useMemo(() => cables.map((c, i): { r?: CableReport; why?: string } => {
+    const A = boards.get(c.a.board), B = boards.get(c.b.board); if (!A || !B) return { why: 'Eine der Platinen ist nicht geladen.' }
+    try { return { r: cableReport(A, B, c, sys.boards.find(b => b.id === c.b.board)?.name ?? 'Gegenplatine', ends[i]?.dist) } } catch (e) { return { why: errText(e) } }
+  }), [cables, boards, ends, sys.boards]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Während des Ziehens steht der letzte Stand; die Szene zeigt die neue Lage sofort
+  const clash = useMemo(() => drag ? null : findClashes(sys, new Map([...boards].map(([id, b]) => [id, measured[id]?.of === b ? measured[id].board : b])), lay), [sys, boards, measured, lay, drag]), lastClash = useRef(clash); if (clash) lastClash.current = clash
+  const [spot, setSpot] = useState<Clash | null>(null)
+  const nets = useMemo(() => systemNets([...lay.plugs.flatMap(p => p.ok && p.report ? [{ a: p.plug.a, b: p.plug.b, rows: p.report.rows }] : []), ...cables.flatMap((c, i) => cabled[i].r ? [{ a: c.a, b: c.b, rows: cabled[i].r!.rows }] : [])], id => sys.boards.find(b => b.id === id)?.name ?? id), [lay.plugs, cabled]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { scene?.cables(ends.flatMap(e => e ? [e] : [])) }, [scene, ends])
+  useEffect(() => { setSpot(null) }, [sys, boards])
+  useEffect(() => { scene?.mark(spot?.at ?? null) }, [scene, spot])
   const name = (id: string) => sys.boards.find(b => b.id === id)?.name ?? id
-  const errors = lay.plugs.reduce((n, p) => n + (p.ok ? p.report?.counts.error ?? 0 : 1), 0)
+  const errors = lay.plugs.reduce((n, p) => n + (p.ok ? p.report?.counts.error ?? 0 : 1), 0) + cabled.reduce((n, c) => n + (c.r?.counts.error ?? 1), 0)
   return <div className="dlgback sysback"><div className="sysview" ref={root} tabIndex={-1} onKeyDown={keys} onPointerDown={e => { if (!(e.target as HTMLElement).closest('input, select, button')) root.current?.focus({ preventScroll: true }) }} role="dialog" aria-label="Mehrere Platinen" data-help="system">
     <header>
       <b>Mehrere Platinen</b><input className="sysname" aria-label="Name des Verbunds" value={sys.name} onChange={e => setDoc(d => ({ ...d, sys: { ...d.sys, name: e.target.value } }))} />
@@ -172,18 +195,22 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
       <aside>
         <h2>Platinen</h2>
         {sys.boards.map(b => <BoardCard key={b.id} b={b} on={pick === b.id} pick={() => setPick(b.id)} board={boards.get(b.id)} error={!boards.has(b.id) ? read[b.path]?.error : undefined} live={same(b.path, openPath)} held={lay.held.has(b.id)} pose={lay.poses.get(b.id) ?? b.pose} stand={stand[b.id]}
-          setPose={p => setPose(b.id, p)} swap={() => void swap(b.id)} remove={() => { setPick(null); edit({ ...sys, boards: sys.boards.filter(x => x.id !== b.id).map(x => lay.held.has(x.id) ? { ...x, pose: lay.poses.get(x.id)! } : x), plugs: sys.plugs.filter(p => p.a.board !== b.id && p.b.board !== b.id) }) }} />)}
+          setPose={p => setPose(b.id, p)} swap={() => void swap(b.id)} remove={() => { setPick(null); edit({ ...sys, boards: sys.boards.filter(x => x.id !== b.id).map(x => lay.held.has(x.id) ? { ...x, pose: lay.poses.get(x.id)! } : x), plugs: sys.plugs.filter(p => p.a.board !== b.id && p.b.board !== b.id), ...(sys.cables ? { cables: sys.cables.filter(p => p.a.board !== b.id && p.b.board !== b.id) } : {}) }) }} />)}
         {sys.boards.some(b => halted[b.id]) && <p className="hint warn">Die Suche nach 3D-Modellen kam nicht bis zum Ende: EasyEDA bremst oder ist nicht erreichbar. <button className="link" onClick={() => { forgetFailed(); setHalted({}); setAgain(n => n + 1) }}>Erneut suchen</button></p>}
         <button className="wide" onClick={() => void add()}>Platine hinzufügen …</button>
         {open && openPath && !sys.boards.some(b => same(b.path, openPath)) && <button className="wide" onClick={() => void addOpen()}>Offene Platine „{open.name}“ hinzufügen</button>}
         {open && !openPath && <p className="hint">Die offene Platine erst speichern, dann lässt sie sich hinzufügen.</p>}
         {msg && <p className="hint warn" role="alert">{msg}</p>}
-        <h2>Steckverbindungen{errors > 0 && <span className="chip error">{errors} Fehler</span>}</h2>
+        <h2>Verbindungen{errors > 0 && <span className="chip error">{errors} Fehler</span>}</h2>
         {lay.plugs.map((p, i) => <PlugCard key={i} s={p} name={name} set={x => setPlug(i, x)} />)}
-        <NewPlug sys={sys} boards={boards} pick={pick} name={name} add={p => { edit({ ...sys, plugs: [...sys.plugs, p] }); count.current = 0; setBodies(n => n + 1) }} />
+        {cables.map((c, i) => <CableCard key={'k' + i} c={c} r={cabled[i].r} why={cabled[i].why} name={name} pinsB={cabled[i].r?.mate.b.pins.map(p => p.num) ?? []} set={x => setCables(x ? cables.map((y, k) => k === i ? x : y) : cables.filter((_, k) => k !== i))} />)}
+        {lastClash.current?.open.map((o, i) => <p key={'o' + i} className="hint">{o.a.ref} ({name(o.a.board)}) und {o.b.ref} ({name(o.b.board)}) liegen aufeinander, sind aber nicht verbunden. <button className="link" onClick={() => edit({ ...sys, plugs: [...sys.plugs, { a: o.a, b: o.b }] })}>Verbinden</button></p>)}
+        <NewPlug sys={sys} boards={boards} pick={pick} name={name} add={p => { edit({ ...sys, plugs: [...sys.plugs, p] }); count.current = 0; setBodies(n => n + 1) }} cable={(a, b) => { const i = Math.hypot(...(() => { const p = lay.poses.get(a.board), q = lay.poses.get(b.board); return p && q ? [p.x - q.x, p.y - q.y] : [0, 0] })()); setCables([...cables, { a, b, mode: 'straight', len: Math.max(100, Math.ceil(i * 1.3 / 50) * 50), area: 0.25 }]) }} />
+        {lastClash.current && boards.size > 1 && <ClashList r={lastClash.current} name={name} show={setSpot} shown={spot} />}
+        {nets.nets.length > 0 && <NetList r={nets} name={name} />}
       </aside>
     </div>
-    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} again={again} />)}
+    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} again={again} boxes={boxes.current} />)}
   </div></div>
 }
 
@@ -203,7 +230,7 @@ function PlugCard({ s, name, set }: { s: PlugState; name(id: string): string; se
   return <div className="selcard syscard">
     <div className="big">{p.a.ref} ↔ {p.b.ref}<small>{name(p.a.board)} / {name(p.b.board)}</small></div>
     {!s.ok ? <p className="hint warn">{s.why}</p> : <>
-      <div className="legendrow"><span className={`chip ${r?.counts.error ? 'error' : 'ok'}`}>{r?.counts.error ?? 0} Fehler</span><span className={`chip ${r?.counts.warn ? 'warn' : 'ok'}`}>{r?.counts.warn ?? 0} Warnungen</span></div>
+      <div className="legendrow"><span className={`chip ${r?.counts.error ? 'error' : 'ok'}`}>{r?.counts.error ?? 0} Fehler</span><span className={`chip ${r?.counts.warn ? 'warn' : 'ok'}`}>{r?.counts.warn ?? 0} {r?.counts.warn === 1 ? 'Warnung' : 'Warnungen'}</span></div>
       <p className="hint">{Object.keys(s.map ?? {}).length} Pins liegen aufeinander. {swapped ? `Die Nummern sind dabei verschieden, zum Beispiel ${Object.entries(s.map!).filter(([a, b]) => a !== b).slice(0, 2).map(([a, b]) => `${a} auf ${b}`).join(', ')}.` : 'Jede Nummer trifft dieselbe Nummer.'}</p>
       {r && r.mech.filter(m => m.level === 'error' || m.level === 'warn').map((m, i) => <p key={i} className="hint warn">{m.text}</p>)}
       {r && <details><summary>{bad.length ? `${bad.length} auffällige Pins` : 'Pins ansehen'}</summary><table className="tbl"><thead><tr><th>{p.a.ref}</th><th /><th>{p.b.ref}</th><th /></tr></thead><tbody>{(bad.length ? bad : r.rows).map((x, i) => <tr key={i} title={x.text}><td><b>{x.a || '–'}</b></td><td>{pinFnText(x.fa)}</td><td><b>{x.b ?? '–'}</b></td><td>{pinFnText(x.fb)}<small className={x.level}>{x.text}</small></td></tr>)}</tbody></table></details>}
@@ -215,10 +242,10 @@ function PlugCard({ s, name, set }: { s: PlugState; name(id: string): string; se
   </div>
 }
 
-function NewPlug({ sys, boards, pick, name, add }: { sys: System; boards: ReadonlyMap<string, Board>; pick: string | null; name(id: string): string; add(p: Plug): void }) {
+function NewPlug({ sys, boards, pick, name, add, cable }: { cable(a: Cable['a'], b: Cable['b']): void; sys: System; boards: ReadonlyMap<string, Board>; pick: string | null; name(id: string): string; add(p: Plug): void }) {
   const [a, setA] = useState(''), [b, setB] = useState('')
   const all = useMemo(() => sys.boards.flatMap(x => { const q = boards.get(x.id); return q ? connectors(q).map(f => ({ key: `${x.id}|${f.ref}`, board: x.id, ref: f.ref, value: f.value })) : [] }), [sys.boards, boards])
-  const used = new Set(sys.plugs.flatMap(p => [`${p.a.board}|${p.a.ref}`, `${p.b.board}|${p.b.ref}`])), free = all.filter(x => !used.has(x.key)), A = free.find(x => x.key === a)
+  const used = new Set([...sys.plugs, ...sys.cables ?? []].flatMap(p => [`${p.a.board}|${p.a.ref}`, `${p.b.board}|${p.b.ref}`])), free = all.filter(x => !used.has(x.key)), A = free.find(x => x.key === a)
   const fit = useMemo(() => A ? sys.boards.flatMap(x => x.id === A.board || !boards.has(x.id) ? [] : partnersFor(boards.get(A.board)!, A.ref, boards.get(x.id)!).map(r => `${x.id}|${r}`)) : [], [A?.key, boards]) // eslint-disable-line react-hooks/exhaustive-deps
   const others = free.filter(x => x.board !== A?.board).sort((x, y) => Number(fit.includes(y.key)) - Number(fit.includes(x.key))), B = others.find(x => x.key === b) ?? others.find(x => fit.includes(x.key))
   if (boards.size < 2) return <p className="hint">Mit zwei Platinen lassen sich hier Steckverbinder verbinden.</p>
@@ -226,5 +253,6 @@ function NewPlug({ sys, boards, pick, name, add }: { sys: System; boards: Readon
   const label = (x: typeof free[number]) => `${name(x.board)}: ${x.ref}${x.value && x.value !== x.ref ? ` (${x.value})` : ''}`
   return <div className="sysnew"><label className="field"><span>Stecker</span><select value={A?.key ?? ''} onChange={e => { setA(e.target.value); setB('') }}><option value="">wählen …</option>{[...free].sort((x, y) => Number(y.board === pick) - Number(x.board === pick)).map(x => <option key={x.key} value={x.key}>{label(x)}</option>)}</select></label>
     {A && <label className="field"><span>steckt auf</span><select value={B?.key ?? ''} onChange={e => setB(e.target.value)}><option value="">wählen …</option>{others.map(x => <option key={x.key} value={x.key}>{fit.includes(x.key) ? 'passt · ' : ''}{label(x)}</option>)}</select></label>}
-    <button className="wide primary" disabled={!A || !B} onClick={() => { add({ a: { board: A!.board, ref: A!.ref }, b: { board: B!.board, ref: B!.ref } }); setA(''); setB('') }}>Zusammenstecken</button></div>
+    <button className="wide primary" disabled={!A || !B} onClick={() => { add({ a: { board: A!.board, ref: A!.ref }, b: { board: B!.board, ref: B!.ref } }); setA(''); setB('') }}>Zusammenstecken</button>
+    <button className="wide" disabled={!A || !B} onClick={() => { cable({ board: A!.board, ref: A!.ref }, { board: B!.board, ref: B!.ref }); setA(''); setB('') }}>Mit Kabel verbinden</button></div>
 }
