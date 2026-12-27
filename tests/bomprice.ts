@@ -161,7 +161,7 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
   ok(heard === 1, 'nach dem Schließen (Abmeldung) keine Meldung mehr')
   // Quelltextprüfung: jemand muss die Meldung auch senden – der Reiter LCSC nach „Jetzt aktualisieren"
   const src = (p: string) => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', p), 'utf8')
-  const online = src('onlinePanel.tsx'), panels = src('bomPanel.tsx')
+  const online = src('onlinePanel.tsx'), panels = src('partPrices.ts')
   ok(/if \(refresh\) announceSortiment\(window\)/.test(online), 'Reiter LCSC meldet ein neu geholtes Sortiment (announceSortiment nach ?refresh=1)')
   ok(/onSortiment\(window,/.test(panels), 'Stückliste hört auf die Meldung')
 }
@@ -267,7 +267,7 @@ const mini = sortimentPrices(jlcJson('2026-12-10T05:00:00.000Z', [
   }
   ok(!bad, `jede Nummer ohne Preis in genau einer Hinweisliste (128 Lagen)${bad ? ': ' + bad : ''}`)
   // Quelltextprüfung: die Stückliste nimmt Listen und Antworten aus diesen Funktionen, nicht aus eigenen Mengenfiltern
-  const panels = readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', 'bomPanel.tsx'), 'utf8')
+  const panels = ['bomPanel.tsx', 'partPrices.ts'].map(f => readFileSync(join(dirname(fileURLToPath(import.meta.url)), '..', 'src', 'renderer', 'src', f), 'utf8')).join('\n')
   ok(/priceGaps\(price, answers\.noData\)/.test(panels) && /fetchOnlinePrices\(codes, answers, /.test(panels) && /gapReason\(l, answers/.test(panels) && !/notAtLcsc\.has\(/.test(panels), 'Stückliste: Hinweislisten aus priceGaps, Abfrage über fetchOnlinePrices (darin noteLcscAnswer), Grund je Position aus gapReason')
 }
 

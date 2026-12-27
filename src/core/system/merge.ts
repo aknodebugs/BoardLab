@@ -85,7 +85,7 @@ export function mergeSystem(sys: System, boards: ReadonlyMap<string, Board>, lin
     for (const r of l.rows) {
       if (!r.a || !r.b || !r.fa.net || !r.fb?.net) continue
       const x = net(l.a.board, r.fa.net), y = net(l.b.board, r.fb.net); joined.push([x, y])
-      footprints.push({ ref: `${link.what} ${l.a.ref}.${r.a}@${ta}`, value: `auf ${l.b.ref}.${r.b}@${tb}`, lib: 'Verbund:Kontakt', at: { x: 0, y: 0 }, rot: 0, side: 'top', pads: [pad('1', x), pad('2', y)], graphics: [], localGraphics: [], texts: [], models: [], props: { [LINK_PROP]: JSON.stringify(link) }, dnp: false, excludeFromBom: true, excludeFromPos: true, tht: true, noBody: true })
+      footprints.push({ ref: `${link.what} ${l.a.ref}.${r.a}@${ta}`, value: `auf ${l.b.ref}.${r.b}@${tb}`, lib: 'Kontakt', at: { x: 0, y: 0 }, rot: 0, side: 'top', pads: [pad('1', x), pad('2', y)], graphics: [], localGraphics: [], texts: [], models: [], props: { [LINK_PROP]: JSON.stringify(link) }, dnp: false, excludeFromBom: true, excludeFromPos: true, tht: true, noBody: true })
     }
   }
   const board: Board = { name: sys.name, source: 'boardlab', thickness: 1.6, copperLayers: ['F.Cu', 'B.Cu'], copperThickness: { ...first?.copperThickness }, outline: [], bbox: { minX: 0, minY: 0, maxX: 0, maxY: 0 }, graphics: [], texts: [], tracks: [], vias: [], zones: [], footprints, nets, warnings: [], ...(Object.keys(netVolts).length ? { netVolts } : {}) }
