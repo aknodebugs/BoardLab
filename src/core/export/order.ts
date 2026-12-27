@@ -8,7 +8,7 @@ import { isFiducial } from '../model'
 import type { Finding } from '../checks'
 import { fiducialNeed } from '../edit/fiducials'
 import { fabBlockerList, isOutlineBlocker } from './gerber'
-import { bomLines, cplCorrection, cplParts, cplToCheck, LCSC_KEY, lcscOf } from './jlc'
+import { bomLines, cplCorrection, cplParts, cplToCheck, LCSC_KEY, lcscOf, numberConflicts } from './jlc'
 import { isMixed } from './cplZero'
 import { assemblyKind } from './assembly'
 import { checkOrderedPart, lifecycleOf, type CatalogPart, type PartIssueKind } from './orderedPart'
@@ -248,6 +248,8 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     const odd = smd.flatMap(f => { const v = lcscOf(f.props) ? '' : Object.entries(f.props).find(([k, v]) => LCSC_KEY.test(k.trim()) && v.trim())?.[1].trim(); return v ? [`${f.ref} „${v}"`] : [] })
     if (noNum.length) items.push({ level: 'stop', id: 'no-lcsc', title: `${noNum.length} Bauteil${noNum.length === 1 ? '' : 'e'} ohne LCSC-Nummer`, detail: `${list(noNum)} – ohne Nummer kann JLCPCB das Teil nicht zuordnen und lässt es weg.${odd.length ? ` Keine gültige Nummer (C und Ziffern): ${list(odd, 4)}.` : ''} Nummer eintragen, das Teil auf „nicht bestücken" setzen oder nur die blanke Platine bestellen.`, refs: noNum, go: 'fields' })
     else items.push({ level: 'ok', area: 'numbers', title: 'LCSC-Nummern', detail: `Alle ${smd.length} bestückten Bauteile haben eine Teilenummer.` })
+    const clash = numberConflicts(bomLines(board))
+    if (clash.length) items.push({ level: 'warn', id: 'number-conflict', area: 'numbers', title: 'Eine LCSC-Nummer für verschiedene Werte', detail: list(clash.map(c => `${c.lcsc}: ${c.lines.map(l => `${l.value} (${list(l.refs, 3)})`).join(', ')}`), 4) + ' – geliefert wird überall dasselbe Teil. Wert oder Nummer berichtigen.', refs: clash.flatMap(c => c.lines.flatMap(l => l.refs)).sort(refSort), go: 'bom' })
     const top = smd.filter(f => f.side === 'top').length, bot = smd.length - top
     if (top && bot) items.push({ level: 'warn', id: 'both-sides', title: 'SMD-Bauteile auf beiden Seiten', detail: `${top} oben, ${bot} unten. Die günstige Standardbestückung setzt nur eine Seite; beidseitig geht nur als „Standard PCBA" mit Aufpreis.`, refs: smd.filter(f => f.side === (top >= bot ? 'bottom' : 'top')).map(f => f.ref).sort(refSort) })
     // Drehung: belegte Korrekturen nur nennen, unbelegte zum Ansehen aufführen – nie stillschweigend ausgeben

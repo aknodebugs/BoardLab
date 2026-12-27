@@ -34,10 +34,12 @@ export function specPads(s: FpSpec): FpSpecPad[] {
   if (s.kind === 'free') return s.pads.map(p => ({ ...p }))
   if (s.kind === 'chip') { put(1, -s.span / 2, 0, s.padW, s.padH, s.drill ? 'circle' : smd); put(2, s.span / 2, 0, s.padW, s.padH, s.drill ? 'circle' : smd) }
   else if (s.kind === 'dual') {
-    const k = Math.max(1, Math.floor(s.n / 2)), y0 = -(k - 1) * s.pitch / 2
+    // ungerade Zahl nur, wo feststeht, wie sie sitzt: 3 = zwei links und eins rechts in der Mitte (SOT-23), 5 = drei links und zwei rechts außen (SOT-23-5)
+    const k = s.n === 3 || s.n === 5 ? (s.n + 1) / 2 : Math.max(1, Math.floor(s.n / 2)), y0 = -(k - 1) * s.pitch / 2
+    const right = s.n === 3 ? [0] : s.n === 5 ? [-y0, y0] : Array.from({ length: k }, (_, i) => -y0 - i * s.pitch)
     for (let i = 0; i < k; i++) put(i + 1, -s.span / 2, y0 + i * s.pitch, s.padW, s.padH, s.drill ? (i ? 'oval' : 'rect') : smd)
-    for (let i = 0; i < k; i++) put(k + i + 1, s.span / 2, -y0 - i * s.pitch, s.padW, s.padH, s.drill ? 'oval' : smd)
-    if (s.ep > 0) put(2 * k + 1, 0, 0, s.ep, s.ep, 'rect', 0)
+    right.forEach((y, i) => put(k + i + 1, s.span / 2, y, s.padW, s.padH, s.drill ? 'oval' : smd))
+    if (s.ep > 0) put(k + right.length + 1, 0, 0, s.ep, s.ep, 'rect', 0)
   } else if (s.kind === 'quad') {
     const k = Math.max(1, Math.floor(s.n / 4)), o = -(k - 1) * s.pitch / 2, e = s.span / 2
     for (let i = 0; i < k; i++) put(i + 1, -e, o + i * s.pitch, s.padW, s.padH)
@@ -109,6 +111,9 @@ export function fpSpecIssues(s: FpSpec): string[] {
   const out: string[] = [], sp = specPads(s)
   if (!s.name.trim()) out.push('Der Footprint braucht einen Namen.')
   if (!sp.length) out.push('Der Footprint hat keine Pads.')
+  // Was sich nicht gleichmäßig verteilen lässt, fiele sonst still weg
+  const made = sp.length - (s.ep > 0 && (s.kind === 'dual' || s.kind === 'quad') ? 1 : 0)
+  if ((s.kind === 'dual' || s.kind === 'quad') && made !== s.n) out.push(s.kind === 'quad' ? `${s.n} Pads lassen sich nicht auf vier gleiche Seiten verteilen (es würden ${made}). Durch 4 teilbare Zahl eintragen oder „Freie Pad-Tabelle“ wählen.` : `${s.n} Pads lassen sich nicht auf zwei gleiche Reihen verteilen (es würden ${made}). Gerade Zahl eintragen oder „Freie Pad-Tabelle“ wählen und das fehlende Pad dort ergänzen.`)
   if (sp.some(p => !(p.w > 0 && p.h > 0))) out.push('Jedes Pad braucht Breite und Höhe.')
   if (sp.some(p => p.drill > 0 && p.drill >= Math.min(p.w, p.h))) out.push('Bohrung so groß wie das Pad – es bleibt kein Restring.')
   const seen = new Set<string>(); for (const p of sp) { if (p.num && seen.has(p.num)) { out.push(`Pad-Nummer ${p.num} kommt mehrfach vor.`); break } seen.add(p.num) }

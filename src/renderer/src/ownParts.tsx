@@ -59,6 +59,8 @@ export function OwnBrowser({ head, onPreview, onPlace, onPlaceSymbol, pickFor, o
       if (!landed(spec.name, namesOf(after, edit.kind))) throw new Error(`${what} „${spec.name}“ steht nach dem Speichern nicht in der Bibliothek. Bitte noch einmal speichern.`)
       // Weitergetipptes nicht überschreiben: Es gilt als noch nicht gespeichert
       setLib(after); setErr('')
+      // Bibliothek inzwischen geschlossen: Gespeichertes ist kein Entwurf mehr und fragt beim nächsten Öffnen nicht nach
+      if (draft?.spec === edit.spec) draft = null
       const more = now.current?.edit?.spec !== edit.spec
       setEdit(e => e && e.kind === edit.kind && e.orig === edit.orig ? { ...e, ...(e.spec === edit.spec ? { spec } : {}), orig: spec.name } as Edit : e)
       setDirty(more); setNote(more ? 'Gespeichert – seitdem geändert.' : 'Gespeichert.'); return true

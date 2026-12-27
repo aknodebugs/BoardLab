@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Footprint, Shape, Vec2 } from '@core/model'
 import { arcPoints, drillOutline, padOutline } from '@core/geom'
 import {
-  fpFromRow, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, PIN_TYPES, searchable, searchLib, symFromRow, symPath,
+  chipSize, similar, fpFromRow, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, PIN_TYPES, searchable, searchLib, symFromRow, symPath,
   type FpEntry, type FpRow, type LibFootprint, type LibIndexFile, type LibSymbol, type Searchable, type SymEntry, type SymPin, type SymRow
 } from '@core/library/kicadLib'
 import { fmt } from './util'
@@ -60,6 +60,8 @@ export function LibraryBrowser({ onClose, onPreview, onPlace, onPlaceSymbol, pic
     if (!idx) return { hits: [] as (FpEntry | SymEntry)[], total: 0 }
     return kind === 'fp' ? searchLib<FpEntry>(idx.fp, query, 300, lib) : kind === 'sym' ? searchLib<SymEntry>(idx.sym, query, 300, lib) : { hits: [], total: 0 }
   }, [idx, kind, query, lib])
+  /** Kein Eintrag enthält alle Wörter: die ähnlichsten zeigen, als solche beschriftet */
+  const near = useMemo(() => !idx || res.total || !query.trim() ? [] : kind === 'fp' ? similar<FpEntry>(idx.fp, query, 12) : kind === 'sym' ? similar<SymEntry>(idx.sym, query, 12) : [], [idx, kind, query, res])
   const entry = useMemo(() => {
     if (!idx || !sel) return null
     return (sel.kind === 'fp' ? idx.fp.items : idx.sym.items).find(e => idOf(e) === sel.id) ?? null
@@ -91,9 +93,10 @@ export function LibraryBrowser({ onClose, onPreview, onPlace, onPlaceSymbol, pic
         </select>
         <div className="libcount">{idx ? (res.total > res.hits.length ? `${num(res.hits.length)} von ${num(res.total)} Treffern – Suche verfeinern` : `${num(res.total)} Treffer`) + (idx.grund ? ' in der Grundbibliothek' : '') : err ? '' : 'Lade Bibliothek …'}</div>
         <div className="liblist">
-          {res.hits.map(e => (
+          {idx && !res.total && query.trim() && <div className="hint">{near.length ? 'Kein Eintrag enthält alle Wörter. Ähnlich:' : 'Nichts gefunden. Weniger Wörter oder die englische Bezeichnung versuchen, z. B. „buck 3.3v“ oder „jst ph 2“.'}</div>}
+          {(res.total ? res.hits : near).map(e => (
             <button key={idOf(e)} className={sel?.kind === kind && sel.id === idOf(e) ? 'libitem on' : 'libitem'} onClick={() => setSel({ kind, id: idOf(e) })}>
-              <b>{e.name}</b><i>{e.lib}{'pads' in e ? ` · ${e.pads} Pads${e.has3d ? ' · 3D' : ''}` : e.datasheet ? ' · Datenblatt' : ''}</i>
+              <b>{e.name}</b><i>{e.lib}{'pads' in e ? `${chipSize(e.name) ? ` · Zollmaß ${chipSize(e.name)!.inch}` : ''} · ${e.pads} Pads${e.has3d ? ' · 3D' : ''}` : e.datasheet ? ' · Datenblatt' : ''}</i>
               <span>{e.descr}</span>
             </button>
           ))}

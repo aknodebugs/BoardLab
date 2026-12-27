@@ -5,6 +5,7 @@ import { importKicadPcb, KICAD_10 } from '../kicad/importPcb'
 import { kicadPlace } from '../kicad/pcbModels'
 import { parseSExpr, child, children, num, str, hasAtom, type SExpr } from '../sexpr'
 import { arcPoints, padOutline } from '../geom'
+import { toEnglish, wordsFor } from './words'
 
 // ---------- Footprints ----------
 
@@ -181,24 +182,58 @@ export interface LibIndexFile<R> { v: 1; built: string; items: R[]; grund?: { sy
 export const fpFromRow = (r: FpRow): FpEntry => ({ lib: r[0], name: r[1], descr: r[2], tags: r[3], pads: r[4], tht: !!r[5], model: r[6], has3d: !!r[7] })
 export const symFromRow = (r: SymRow): SymEntry => ({ lib: r[0], name: r[1], descr: r[2], keywords: r[3], footprint: r[4], datasheet: r[5], pins: r[6], ext: r[7], file: r[8] ?? '' })
 
-export interface Searchable<T> { items: T[]; hay: string[]; names: string[] }
+/** hay: Text zum Durchsuchen; flat: derselbe ohne Trennzeichen in den Wörtern („usb_c_receptacle" → „usbcreceptacle") */
+export interface Searchable<T> { items: T[]; hay: string[]; names: string[]; flat: string[] }
+const bare = (t: string) => t.replace(/[^a-z0-9äöüß]+/g, ''), flatten = (t: string) => t.split(/\s+/).map(bare).join(' ')
 export function searchable<T extends { lib: string; name: string }>(items: T[], extra: (t: T) => string): Searchable<T> {
-  return { items, names: items.map(i => i.name.toLowerCase()), hay: items.map(i => `${i.name} ${i.lib} ${extra(i)}`.toLowerCase()) }
+  const hay = items.map(i => `${i.name} ${i.lib} ${extra(i)}`.toLowerCase())
+  return { items, names: items.map(i => i.name.toLowerCase()), hay, flat: hay.map(flatten) }
 }
-/** Alle Suchwörter müssen vorkommen; Treffer im Namen stehen vorn, kurze Namen vor langen. */
+/** Baugröße nach Zollmaß („0603" = 1,6 × 0,8 mm) in einem Footprint-Namen wie R_0603_1608Metric */
+export function chipSize(name: string): { inch: string; metric: string } | undefined { const m = /(?:^|_)(\d{4,5})_(\d{4,5})Metric/i.exec(name); return m ? { inch: m[1], metric: m[2] } : undefined }
+/** Wie gut passt ein Suchwort zum Eintrag? kleiner = besser, undefined = gar nicht. */
+function rank(s: Searchable<unknown>, i: number, t: string, tb: string): number | undefined {
+  const n = s.names[i], h = s.hay[i]
+  // „0603" meint wie bei JLC das Zollmaß: R_0201_0603Metric ist ein viel kleineres Teil und kommt ans Ende
+  if (/^\d{4,5}$/.test(t) && n.includes(t + 'metric') && chipSize(n)?.inch !== t) return 3
+  if (h.includes(t)) {
+    if (n === t) return -1
+    if (n.startsWith(t)) return 0
+    const at = n.indexOf(t); return at < 0 ? 2 : /[a-z0-9]/.test(n[at - 1]) ? 1 : 0.9
+  }
+  // Trennzeichen zählen nicht: „mpu6050" = MPU-6050, „usbc" = USB_C, „sot23" = SOT-23 (vor TSOT-23)
+  if (tb.length < 3 || !s.flat[i].includes(tb)) return undefined
+  const f = s.flat[i].slice(0, s.flat[i].indexOf(' ') + 1 || undefined); return f.startsWith(tb) ? 0.5 : f.includes(tb) ? 1.5 : 2.5
+}
+/** Alle Suchwörter müssen vorkommen, deutsche auch in ihrer englischen Entsprechung; Treffer im Namen stehen vorn, kurze Namen vor langen. */
 export function searchLib<T>(s: Searchable<T>, query: string, limit = 300, lib = ''): { hits: T[]; total: number } {
-  const toks = query.toLowerCase().split(/\s+/).filter(Boolean)
+  const toks = query.toLowerCase().split(/\s+/).filter(Boolean).map(w => wordsFor(w).map(t => ({ t, b: bare(t) })))
   const found: { i: number; score: number }[] = []
   for (let i = 0; i < s.items.length; i++) {
     if (lib && (s.items[i] as unknown as { lib: string }).lib !== lib) continue
-    const h = s.hay[i], n = s.names[i]
-    let score = n.length / 1000, ok = true
-    for (const t of toks) {
-      if (!h.includes(t)) { ok = false; break }
-      score += n === t ? -1 : n.startsWith(t) ? 0 : n.includes(t) ? 1 : 2
+    let score = s.names[i].length / 1000, ok = true
+    for (const alt of toks) {
+      let best: number | undefined
+      for (const { t, b } of alt) { const r = rank(s, i, t, b); if (r !== undefined && (best === undefined || r < best)) best = r }
+      if (best === undefined) { ok = false; break }
+      score += best
     }
     if (ok) found.push({ i, score })
   }
   if (toks.length) found.sort((a, b) => a.score - b.score)
   return { hits: found.slice(0, limit).map(f => s.items[f.i]), total: found.length }
+}
+/** Wenn nichts alle Wörter enthält: Einträge mit möglichst vielen davon – Trennzeichen zählen nicht, lange Wörter auch mit ihrem Anfang */
+export function similar<T>(s: Searchable<T>, query: string, limit: number): T[] {
+  const strip = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '')
+  const toks = toEnglish(query).split(/[\s/]+/).map(strip).filter(t => t.length > 1); if (!toks.length) return []
+  const longest = Math.max(...toks.map(t => t.length))
+  const found: { i: number; score: number }[] = []
+  for (let i = 0; i < s.items.length; i++) {
+    const name = strip(s.names[i]), hay = strip(s.hay[i])
+    let score = 0, solid = false
+    for (const t of toks) { const head = t.slice(0, Math.max(4, Math.ceil(t.length * 0.6))); const v = name.includes(t) ? 3 : hay.includes(t) ? 2 : t.length >= 5 && name.includes(head) ? 1.5 : 0; score += v; if (v && t.length >= Math.min(4, longest)) solid = true }
+    if (solid) found.push({ i, score: score / toks.length - name.length / 1000 })
+  }
+  return found.sort((a, b) => b.score - a.score).slice(0, limit).map(f => s.items[f.i])
 }

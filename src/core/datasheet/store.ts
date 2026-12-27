@@ -1,6 +1,7 @@
 // Datenblätter im Projekt (Board.datasheets): Zuordnung zum Bauteiltyp, Bereinigung beim Laden, Größenbegrenzung.
 // Gespeichert wird nicht das PDF, sondern der Auszug mit Zitaten, dazu Dateiname, Größe und SHA-256 der Datei.
 import type { Board, Footprint } from '../model'
+import { mpnOf } from '../export/jlc'
 import { extractDatasheet } from './extract'
 import type { PdfText } from './pdf'
 import type { DsEntry, DsExtract, DsMap, DsPin, DsRef, DsRow, DsSpec, DsText, Fund, Konfidenz } from './types'
@@ -13,23 +14,27 @@ export const MAX_ENTRY_BYTES = 90_000
 export const dskey = (mpn: string): string => mpn.toUpperCase().replace(/[^A-Z0-9]/g, '')
 
 /** Teilenummer eines Bauteils: Feld MPN, sonst Wert */
-export const partNumberOf = (f: Footprint): string => (f.props.MPN || f.props['Manufacturer Part'] || f.props['Manufacturer_Part'] || f.value || '').trim()
+export const partNumberOf = (f: Footprint): string => (mpnOf(f.props) || f.value || '').trim()
 
 /** Zwei Teilenummern gehören zum selben Typ: gleich, oder eine ist der Anfang der anderen (Gehäuse-/Verpackungssuffix, z. B. TPS54360DDA ↔ TPS54360) */
 export function samePart(a: string, b: string): boolean {
   const x = dskey(a), y = dskey(b)
   if (!x || !y) return false
   if (x === y) return true
-  const [s, l] = x.length <= y.length ? [x, y] : [y, x]
-  // Zusatz hinter der Teilenummer muss mit einem Buchstaben beginnen (Gehäuse, Verpackung, Variante) – nicht mit einer Ziffer (TPS5436 ≠ TPS54360)
-  return s.length >= 5 && l.startsWith(s) && /^[A-Z]/.test(l.slice(s.length))
+  const [s, l, raw] = x.length <= y.length ? [x, y, b] : [y, x, a]
+  if (s.length < 5 || !l.startsWith(s)) return false
+  // Zusatz hinter der Teilenummer beginnt mit einem Buchstaben (Gehäuse, Verpackung, Variante) – nicht mit einer Ziffer (TPS5436 ≠ TPS54360)
+  if (/^[A-Z]/.test(l.slice(s.length))) return true
+  // … außer, der Hersteller trennt damit die Ausgangsspannung ab: AMS1117-3.3 steht im Datenblatt des AMS1117
+  let n = 0, i = 0; while (n < s.length) if (/[A-Z0-9]/i.test(raw[i++])) n++
+  return /^[\s_/-]+\d{1,2}(?:[.,V]\d{1,2})?V?(?![\dA-Z.,])/i.test(raw.slice(i))
 }
 
 /** Datenblatt zu einem Bauteil: über MPN-Feld, Wert oder LibRef; der genaueste Treffer gewinnt. */
 export function datasheetFor(board: Pick<Board, 'datasheets'>, f: Footprint): DsEntry | undefined {
   const map = board.datasheets
   if (!map) return undefined
-  const names = [f.props.MPN, f.value, f.props.LibRef, f.props['Manufacturer Part']].filter((x): x is string => !!x)
+  const names = [mpnOf(f.props), f.value, f.props.LibRef].filter((x): x is string => !!x)
   let best: DsEntry | undefined, bestScore = 0
   for (const e of Object.values(map)) for (const n of names) {
     if (!samePart(e.mpn, n)) continue

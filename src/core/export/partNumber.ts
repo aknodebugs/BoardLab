@@ -180,3 +180,14 @@ export function sameMeaning(ref: string, a: string, b: string): boolean {
   const q = asksOf(a), z = asksOf(b), fine = (t?: number) => t === 1 || t === 5 ? undefined : t, tol = q.pct === undefined || z.pct === undefined ? fine(q.pct) === fine(z.pct) : q.pct === z.pct
   return extra(a) === extra(b) && q.diel === z.diel && q.amps === z.amps && q.special === z.special && tol
 }
+
+const RCL: Record<string, (t: string) => number | undefined> = { R: partOhm, C: parseFarad, L: parseHenry }
+/** Zwei lesbare Werte an R, C oder L, die nicht dieselbe Zahl sind */
+export function otherValue(ref: string, a: string, b: string): boolean { const f = RCL[pre(ref)], x = f?.(a), y = f?.(b); return x !== undefined && y !== undefined && !near(x, y) }
+/** Dieselbe Bestellnummer ist dasselbe Teil: Dort darf eine Seite Spannung, Toleranz oder Bauart weglassen („100n" und „100n 50V"), nur widersprechen darf sie nicht. */
+export function sameOrder(ref: string, a: string, b: string): boolean {
+  if (sameMeaning(ref, a, b)) return true
+  const f = RCL[pre(ref)], x = f?.(a), y = f?.(b); if (x === undefined || y === undefined || !near(x, y)) return false
+  const p = asksOf(a), q = asksOf(b), volts = (t: string) => /(\d+(?:[.,]\d+)?)\s*(k?)V(?![A-Za-z])/i.exec(t)?.slice(1).join(''), fits = (u: unknown, v: unknown) => u === undefined || v === undefined || u === v
+  return fits(p.pct, q.pct) && fits(p.amps, q.amps) && fits(p.watts, q.watts) && fits(p.diel, q.diel) && fits(volts(a), volts(b)) && p.special === q.special
+}

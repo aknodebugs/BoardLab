@@ -2,6 +2,7 @@
 // Gerät stimmen. Bestellt JLCPCB die Bestückung, zählt die Rüstgebühr je Platine: Jede ist dort ein eigener Auftrag.
 import type { Board } from '../model'
 import { bomLines, csvText, type BomLine } from '../export/jlc'
+import { sameMeaning } from '../export/partNumber'
 import { priceBom, type BomPrice, type PriceSource } from '../export/bomPrice'
 import { boardPrice, JLC_PRICES } from '../export/price'
 import type { Cable, System } from './system'
@@ -26,7 +27,8 @@ export interface SysBomLine extends BomLine { /** Stück je Gerät */ count: num
 export function systemBom(items: SysItem[]): SysBomLine[] {
   const m = new Map<string, SysBomLine>()
   for (const it of items) for (const l of bomLines(it.board)) {
-    const key = l.lcsc || JSON.stringify([l.value, l.footprint, (l.mpn ?? '').toUpperCase()]), n = it.ids.length, more = Array.from({ length: n }, (_, i) => l.refs.map(r => `${it.name}${n > 1 ? ` ${i + 1}` : ''}: ${r}`)).flat(), old = m.get(key)
+    const mpn = (l.mpn ?? '').toUpperCase(), alike = l.lcsc ? undefined : [...m].find(([, o]) => !o.lcsc && o.footprint === l.footprint && (o.mpn ?? '').toUpperCase() === mpn && sameMeaning(l.refs[0], o.value, l.value))?.[0]
+    const key = l.lcsc || (alike ?? JSON.stringify([l.value, l.footprint, mpn])), n = it.ids.length, more = Array.from({ length: n }, (_, i) => l.refs.map(r => `${it.name}${n > 1 ? ` ${i + 1}` : ''}: ${r}`)).flat(), old = m.get(key)
     if (!old) { m.set(key, { ...l, refs: more, count: more.length, per: [{ name: it.name, times: n, refs: l.refs }] }); continue }
     old.refs.push(...more); old.count += more.length
     const p = old.per.find(x => x.name === it.name); if (p) p.refs = [...p.refs, ...l.refs]; else old.per.push({ name: it.name, times: n, refs: l.refs })

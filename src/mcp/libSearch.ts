@@ -1,21 +1,8 @@
 // Bibliothekssuche für Claude: mehrere Begriffe in einem Aufruf, und statt „nichts gefunden" die ähnlichsten Einträge.
 import type { Session } from './session'
-import type { Searchable } from '../core/library/kicadLib'
+import { similar } from '../core/library/kicadLib'
+export { similar }
 
-const flat = (t: string) => t.toLowerCase().replace(/[^a-z0-9]+/g, '')
-/** Einträge, die möglichst viele Suchwörter enthalten – Trennzeichen zählen nicht (MPU6050 = MPU-6050), lange Wörter auch mit ihrem Anfang */
-export function similar<T>(s: Searchable<T>, query: string, limit: number): T[] {
-  const toks = query.split(/[\s/]+/).map(flat).filter(t => t.length > 1); if (!toks.length) return []
-  const longest = Math.max(...toks.map(t => t.length))
-  const found: { i: number; score: number }[] = []
-  for (let i = 0; i < s.items.length; i++) {
-    const name = flat(s.names[i]), hay = flat(s.hay[i])
-    let score = 0, solid = false
-    for (const t of toks) { const head = t.slice(0, Math.max(4, Math.ceil(t.length * 0.6))); const v = name.includes(t) ? 3 : hay.includes(t) ? 2 : t.length >= 5 && name.includes(head) ? 1.5 : 0; score += v; if (v && t.length >= Math.min(4, longest)) solid = true }
-    if (solid) found.push({ i, score: score / toks.length - name.length / 1000 })
-  }
-  return found.sort((a, b) => b.score - a.score).slice(0, limit).map(f => s.items[f.i])
-}
 export function searchLibraryTool(s: Session, a: { query: string; kind: 'symbol' | 'footprint'; limit?: number }): unknown {
   const list = a.query.split('|').map(q => q.trim()).filter(Boolean)
   if (list.length > 1) return { results: Object.fromEntries(list.slice(0, 20).map(q => [q, searchLibraryTool(s, { ...a, query: q, limit: a.limit ?? 5 })])) }
