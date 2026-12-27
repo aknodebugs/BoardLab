@@ -3,6 +3,12 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.12.0 (in Arbeit)
+
+### Neu
+- **Mehrere Platinen zusammenstecken:** Platinen in einer gemeinsamen 3D-Ansicht hinstellen und über ihre Stift- und Buchsenleisten verbinden. BoardLab richtet sie aus und zeigt, welcher Pin welchen trifft, samt Kurzschluss, vertauschter Versorgung oder Versatz.
+- **Verbund als eigene Datei:** Sie enthält nur Verweise und Lagen. Änderst du eine Platine, zieht die Ansicht nach.
+
 ## 0.11.0
 
 Enthält auch alles, was für 0.10.2 vorgesehen war; diese Version ist nicht erschienen.
