@@ -58,7 +58,7 @@ function EditText({ value, label, onSet }: { value: string; label: string; onSet
 }
 export function Controls({ r, closed, toggle, pots, setPot }: AreaProps) {
   if (!r.switches.length && !r.pots.length) return null
-  return <><h3>Taster, Schalter und Regler</h3><div className="wbsw">{r.switches.map(s => <button key={s} className={closed.includes(s) ? 'on' : ''} aria-pressed={closed.includes(s)} onClick={() => toggle(s)} title={`${s} ${r.values[s] ?? ''}: umschalten`}><i aria-hidden />{s} <span>{closed.includes(s) ? 'geschlossen' : 'offen'}</span></button>)}</div>
+  return <><h3>Taster, Schalter und Regler</h3><div className="wbsw">{r.switches.map(s => <button key={s} className={closed.includes(s) ? 'on' : ''} aria-pressed={closed.includes(s)} onClick={() => toggle(s)} title={`${s} ${r.values[s] ?? ''}: umschalten`}><i aria-hidden />{s} <span>{r.twoWay.includes(s) ? `Stellung ${closed.includes(s) ? 2 : 1}` : closed.includes(s) ? 'geschlossen' : 'offen'}</span></button>)}</div>
     {r.pots.map(p => <label key={p} className="wbf"><span>{p} <span className="dim">{r.values[p]}</span></span><div><input type="range" min={0} max={100} value={Math.round(100 * (pots[p] ?? 0.5))} onChange={e => setPot(p, +e.target.value / 100)} aria-label={`Stellung von ${p}`} /><output>{Math.round(100 * (pots[p] ?? 0.5))} %</output></div></label>)}</>
 }
 /** Was simuliert ist, was nicht und warum */

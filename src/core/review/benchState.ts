@@ -453,8 +453,8 @@ export interface BenchResult {
   values: Record<string, string>; noMax: string[]; missing: Record<string, string[]>
   ideas: SupplyIdea[]; others: { net: string; conn: string }[]
   consumers: Consumer[]; sources: Translation['sources']; warnings: string[]
-  /** Potentiometer und Schalter der Schaltung */
-  pots: string[]; switches: string[]
+  /** Potentiometer und Schalter der Schaltung; twoWay: davon Umschalter mit zwei Stellungen statt offen/geschlossen */
+  pots: string[]; switches: string[]; twoWay: string[]
   ms: number
 }
 /** Ohne 3D-Daten, Datenblätter und Gehäuse, aber mit Kupfer */
@@ -494,6 +494,6 @@ export function runBench(q: BenchRequest): BenchResult {
   return {
     base: base.snap, now: now.snap, tried: each, all: good.length ? effects(base.snap, now.snap, 12) : [], netlist: tr.netlist, info: describe(tr), parts: tr.parts, open: tr.open ?? {}, values: now.sim.values,
     noMax: now.sim.noMax, missing: now.sim.missing, consumers: consumersOf(now.sim, now.s, [...now.snap.rails, ...now.snap.nets.filter(n => n.fed)]), sources: tr.sources, warnings: tr.warnings, ideas: tr.sources.some(s => Number.isFinite(s.v)) ? [] : supplyIdeas(q.board, tr), others: otherInputs(q.board, tr, now.snap),
-    pots: tr.parts.filter(p => /Potentiometer/i.test(p.model)).map(p => p.ref), switches: tr.parts.filter(p => /^Schalter/.test(p.model)).map(p => p.ref), ms: Date.now() - t0
+    pots: tr.parts.filter(p => /Potentiometer/i.test(p.model)).map(p => p.ref), switches: tr.parts.filter(p => /^(Schalter\/|Umschalter |Brücke \()/.test(p.model)).map(p => p.ref), twoWay: tr.parts.filter(p => /^Umschalter /.test(p.model)).map(p => p.ref), ms: Date.now() - t0
   }
 }
