@@ -18,7 +18,7 @@ Tests), [Stand und Grenzen](#stand) und der [Härtetest des Entwurfs](docs/HAERT
    Datei `BoardLab-Setup-<Version>.exe`. Windows 10/11 (64 Bit). Im Installer *Nur für mich* (Vorgabe) lassen –
    dann braucht er keine Administratorrechte. Der Installer ist nicht signiert – Windows SmartScreen fragt nach: *Weitere Informationen* →
    *Trotzdem ausführen*. Deinstallieren über *Einstellungen → Apps*.
-2. **Demo in fünf Minuten:** Startseite → *Demo-Platine laden* → *Ansicht* (3D, drehen mit der Maus) →
+2. **Demo in fünf Minuten:** Startseite → *Beispielplatinen* → *Motortreiber* → *Ansicht* (3D, drehen mit der Maus) →
    *Strom & Wärme* (Ströme, Erwärmung) → *Prüfung* (Fertigung, Schaltung, Strom) →
    *Stückliste & Export* (Gerber-ZIP, Stückliste mit Preisen). **F1** erklärt jederzeit, was unter der Maus liegt.
 3. **Neue Platine aus einem Satz:** im Assistenten unten links das Platinen-Symbol in seiner Kopfzeile anklicken –

@@ -41,7 +41,7 @@ try {
   ok(!!srv, `Modell ${model} gefunden`)
   if (!srv) throw new Error('ohne Modell kein Probelauf')
 
-  await js(`[...document.querySelectorAll('header button')].find(b => b.textContent === 'Demo-Platine').click(); await new Promise(r => setTimeout(r, 2500)); return 1`)
+  await js(`[...document.querySelectorAll('header button')].find(b => b.textContent === 'Demo-Platinen').click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('.democard').click(); await new Promise(r => setTimeout(r, 2500)); return 1`)
   ok((await js<string>(`return document.querySelector('.boardname')?.textContent ?? ''`)).startsWith('Demo Motortreiber'), 'Demo geladen')
 
   console.log('Umschalten und einrichten')

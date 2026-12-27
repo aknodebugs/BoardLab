@@ -41,14 +41,14 @@ const HELPERS = `
   /** Schaltplan: alles mit einem Rahmen wählen, falls nichts gewählt ist */
   const pickAll = async () => { if (document.querySelector('aside .dupbox')) return; const cv = document.querySelector('.layoutstage canvas'), r = cv.getBoundingClientRect(), ev = (t, x, y) => cv.dispatchEvent(new PointerEvent(t, { bubbles: true, clientX: x, clientY: y, button: 0, buttons: t === 'pointerup' ? 0 : 1, pointerId: 1, isPrimary: true, pointerType: 'mouse' }));
     ev('pointerdown', r.left + 12, r.top + 70); await sleep(80); ev('pointermove', r.left + r.width / 2, r.top + r.height / 2); await sleep(80); ev('pointermove', r.right - 12, r.bottom - 60); await sleep(80); ev('pointerup', r.right - 12, r.bottom - 60); await sleep(400) };
-  const loadDemo = async () => { for (const k of ['boardlab:nets', 'boardlab:calc']) localStorage.removeItem(k); await click('Demo-Platine', 'header', 2500); await until(() => document.querySelector('.boardname')) };   // gemerkte Tafeln (Netzübersicht, Rechner) nicht ins nächste Bild mitnehmen
+  const loadDemo = async () => { for (const k of ['boardlab:nets', 'boardlab:calc']) localStorage.removeItem(k); await click('Demo-Platinen', 'header', 300); document.querySelector('.democard').click(); await new Promise(r => setTimeout(r, 2500)); await until(() => document.querySelector('.boardname')) };   // gemerkte Tafeln (Netzübersicht, Rechner) nicht ins nächste Bild mitnehmen
 `
 
 // Je Bild: Ansicht herstellen und die Markierungen (Nummer → Rechteck) zurückgeben
 const SHOTS = {
   'start': `
     await loadDemo(); await tab('Ansicht'); await sleep(4000);
-    return { 1: box(['Öffnen…', 'Neu', 'Demo-Platine', 'Bibliothek'].map(t => btn(t, 'header'))), 2: q('nav.rail .steps'), 3: q('.stage .canvas'), 4: q('main > aside'), 5: q('header .helpbtn'), 6: q('nav.rail .assist') }`,
+    return { 1: box(['Öffnen…', 'Neu', 'Demo-Platinen', 'Bibliothek'].map(t => btn(t, 'header'))), 2: q('nav.rail .steps'), 3: q('.stage .canvas'), 4: q('main > aside'), 5: q('header .helpbtn'), 6: q('nav.rail .assist') }`,
   'view-tools': `
     await loadDemo(); await tab('Ansicht'); await sleep(4000);
     return { 1: q('.headbar'), 2: q('main .stage > .viewbar'), 3: q('.vtools'), 4: q('main > aside') }`,

@@ -1,0 +1,11 @@
+.dlg.demos { width: min(1120px, 94vw); display: flex; flex-direction: column; overflow: hidden; }
+.dlg.demos h2 { text-transform: none; letter-spacing: 0; color: var(--text); margin-bottom: 2px; }
+.demogrid { display: grid; grid-template-columns: repeat(auto-fill, minmax(236px, 1fr)); gap: 12px; overflow: auto; padding: 6px 4px; margin: 6px -4px 0; }
+.democard { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 0 0 10px; text-align: left; white-space: normal; height: auto; border-radius: 10px; overflow: hidden; }
+.democard > :not(.demopic) { padding: 0 12px; }
+.democard b { font-size: 14px; margin-top: 6px; }
+.democard .demowhat { line-height: 1.35; }
+.democard small { color: var(--dim); line-height: 1.35; }
+.demopic { position: relative; display: block; aspect-ratio: 16 / 10; background: var(--bg); }
+.demopic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.demopic em { position: absolute; right: 8px; top: 8px; font-style: normal; font-size: 11px; padding: 2px 8px; border-radius: 9px; background: var(--accent); color: var(--accent-ink); }

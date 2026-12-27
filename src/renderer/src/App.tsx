@@ -49,6 +49,8 @@ import type { PlacingSymbol } from './schematicView'
 import { emptyBoard } from '@core/schematic/toBoard'
 import { NewProjectDialog } from './layerDialog'
 import { LeaveDialog } from './leaveDialog'
+import { DemoDialog, fetchDemo } from './demoDialog'
+import { DEMOS, type Demo } from '@core/demos'
 import { Leaving, within, type Answer, type Left, type Ports, type Trouble, type Way } from './verlassen'
 import { lastCalcTab, type CalcPreset, type CalcTab } from './calcTab'
 import { ViewPanel } from './viewPanel'
@@ -1746,7 +1748,16 @@ export function App() {
     try { const r = await droppedFiles(files); if (r) await load(r.file, r.base, 'ziehen') } catch (x) { setError(ipcMessage(x)) }
   }
   const open = async () => { try { const r = await openBoardFile(); if (r) await load(r) } catch (x) { setError(ipcMessage(x)) } }
-  const demo = async () => { stopLoading(); const left = await leaving.leave('demo'); if (!left) return; try { show(left, importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb())), DEMO_POWER); setError(''); notify('Demo-Platine geladen', 'info') } catch (e) { setError((e as Error).message) } }
+  const [demoOpen, setDemoOpen] = useState(false)
+  const demo = async (d: Demo) => {
+    setDemoOpen(false); stopLoading()
+    try {
+      // Zuerst lesen: Fehlt die Datei, bleibt das offene Projekt, wo es ist
+      const own = d.id === 'motor', b = own ? importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb())) : { ...await fetchDemo(d), name: d.name }
+      const left = await leaving.leave('demo'); if (!left) return
+      show(left, b, own ? DEMO_POWER : undefined); setError(''); notify(`Beispielplatine „${d.name}“ geladen`, 'info')
+    } catch (e) { setError((e as Error).message) }
+  }
 
   // Tutorial mit Demo-Platine: das offene Projekt (auch ein ungespeichertes) wird geparkt und beim Beenden zurückgeholt
   // Ungespeichertes geparktes Projekt: liegt im eigenen Sicherungsplatz 'parked' (parked: true). Die Auto-Sicherung sichert
@@ -1865,7 +1876,7 @@ export function App() {
         {board && !preview && <button className="xopt" onClick={() => void saveBoard(true)} data-help="open" title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)"><Icon name="saveas" /><span className="lbl">Speichern unter …</span></button>}
         <span className="hsep" />
         <button className="opt" onClick={newProject} title="Neuen Entwurf mit Schaltplan und leerer Platine beginnen"><Icon name="plus" /><span className="lbl">Neu</span></button>
-        <button className="ghost opt" onClick={demo} title="Fertig verlegte Beispielplatine (Motortreiber) laden"><Icon name="demo" /><span className="lbl">Demo-Platine</span></button>
+        <button className="ghost opt" onClick={() => setDemoOpen(true)} data-help="open" title={`Beispielplatinen zum Ausprobieren: ${DEMOS.length} fertige Entwürfe`}><Icon name="demo" /><span className="lbl">Demo-Platinen</span></button>
         <span className="hsep" />
         <button className={libOpen ? 'on opt' : 'opt'} onClick={() => setLibOpen(o => !o)} data-help="library" title="Bauteilbibliothek: Symbole, Footprints, 3D-Modelle, Online-Kataloge"><Icon name="library" /><span className="lbl">Bibliothek</span></button>
         <button className={calc ? 'on' : ''} data-help="calc" title="Rechner: Leiterbahnbreite, Via, Impedanz, Abstand, E-Reihen, Spannungsteiler" onClick={() => { setLibOpen(false); setCalcPreset(null); setCalc(c => c ? null : lastCalcTab()) }}><Icon name="calc" /><span className="lbl">Rechner</span></button>
@@ -1912,7 +1923,7 @@ export function App() {
                 <p>Datei hierher ziehen oder öffnen. Die Platine wird bestückt in 3D dargestellt, auf Fertigbarkeit geprüft und thermisch simuliert – bevor du bestellst.</p>
                 {keptWork}
                 {work.ask && <div className="modeask" role="group" aria-label="Arbeitsmodus wählen"><b>Womit willst du anfangen?</b>{MODES.map(m => <button key={m.id} onClick={() => setMode(m.id)}><b>{m.label}</b><small>{m.about}</small></button>)}<small>Lässt sich links oben jederzeit umstellen.</small></div>}
-                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={demo}>Demo-Platine laden</button><button data-help="claude-connect" title="BoardLab aus Claude, Antigravity oder einem anderen Programm mit MCP heraus benutzen" onClick={() => setClaudeOpen(true)}>KI verbinden (MCP) …</button></div>
+                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={() => setDemoOpen(true)}>Beispielplatinen laden</button><button data-help="claude-connect" title="BoardLab aus Claude, Antigravity oder einem anderen Programm mit MCP heraus benutzen" onClick={() => setClaudeOpen(true)}>KI verbinden (MCP) …</button></div>
                 {chatApi && <div className="wish">
                   <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer mit ESP32-C3 für einen 12-V-LED-Streifen bis 3 A“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); buildWish() } }} />
                   <button className="primary" disabled={!wish.trim()} onClick={buildWish}>Bauen lassen</button>
@@ -1929,6 +1940,7 @@ export function App() {
               <div className="row"><button autoFocus onClick={() => setShelfOpen(false)}>Schließen</button></div>
             </div>
           </div>}
+          {demoOpen && <DemoDialog open={!preview && board ? board.name === 'Demo Motortreiber' ? DEMOS[0].name : board.name : ''} onOpen={d => void demo(d)} onClose={() => setDemoOpen(false)} />}
           {asked && <LeaveDialog name={asked.name} trouble={asked.trouble} closing={asked.way === 'fenster'} shelf={canSaveInPlace} say={asked.say} />}
           {newDlg && <NewProjectDialog make={emptyBoard} onCreate={b => void createProject(b)} onClose={() => setNewDlg(false)} />}
           {claudeOpen && <ClaudeDialog onClose={() => setClaudeOpen(false)} />}
@@ -2064,7 +2076,8 @@ export function App() {
         ...STEPS.flatMap(g => g.items.map(([k, l, d]): Command => ({ id: 'tab:' + k, label: l, group: 'Schritt', hint: d + ' ' + g.group + (TAB_WORDS[k] ? ' ' + TAB_WORDS[k] : ''), run: () => setTab(k) }))),
         { id: 'open', label: 'Öffnen …', group: 'Datei', hint: 'KiCad Altium EAGLE Fusion EasyEDA PADS P-CAD Zip laden importieren', run: () => void open() },
         { id: 'new', label: 'Neuer Entwurf', group: 'Datei', hint: 'neu leer projekt', run: newProject },
-        { id: 'demo', label: 'Demo-Platine laden', group: 'Datei', hint: 'beispiel motortreiber', run: demo },
+        { id: 'demo', label: 'Beispielplatinen …', group: 'Datei', hint: 'demo muster auswahl wechseln', run: () => setDemoOpen(true) },
+        ...DEMOS.map((d): Command => ({ id: 'demo:' + d.id, label: `Beispiel öffnen: ${d.name}`, group: 'Datei', hint: `demo ${d.what} ${d.words}`, run: () => void demo(d) })),
         ...(board ? [{ id: 'save', label: 'Projekt speichern', group: 'Datei', keys: 'Strg+S', hint: 'sichern boardlab' + (filePath ? ' ' + filePath : ''), run: () => void saveBoard() },
           { id: 'saveas', label: 'Projekt speichern unter …', group: 'Datei', keys: 'Strg+Umschalt+S', hint: 'sichern boardlab neue datei kopie', run: () => void saveBoard(true) }] : []),
         ...(board && !preview ? [{ id: 'close', label: 'Projekt schließen', group: 'Datei', hint: 'startseite zurück', run: () => void closeProject() }] : []),

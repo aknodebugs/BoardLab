@@ -38,7 +38,7 @@ try {
   const st = await js<{ found: boolean; path?: string; loggedIn?: boolean; subscription?: boolean; method?: string }>('return await window.boardlab.chat.status()')
   console.log('  ' + JSON.stringify({ ...st, path: st.path ? '…' + st.path.slice(-40) : undefined }))
   ok(st.found === true, 'Claude Code gefunden')
-  await js(`[...document.querySelectorAll('header button')].find(b => b.textContent === 'Demo-Platine').click(); await new Promise(r => setTimeout(r, 2500)); return 1`)
+  await js(`[...document.querySelectorAll('header button')].find(b => b.textContent === 'Demo-Platinen').click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('.democard').click(); await new Promise(r => setTimeout(r, 2500)); return 1`)
   ok((await js<string>(`return document.querySelector('.boardname')?.textContent ?? ''`)).startsWith('Demo Motortreiber'), 'Demo geladen')
 
   console.log('Gespräch starten')

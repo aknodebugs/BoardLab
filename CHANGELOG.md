@@ -3,6 +3,11 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.15.0
+
+### Neu
+- **Acht Beispielplatinen zum Wechseln:** „Demo-Platinen" oben in der Kopfzeile zeigt eine Auswahl mit Bild, Zweck und Eckdaten. Neben dem Motortreiber gibt es einen WLAN-Sensorknoten, eine CO₂-Anzeige in Wolkenform, einen Feldbus-Aufsatz für den Raspberry Pi, eine Akku-Notstromversorgung, einen HDMI-Umschalter, einen Prüfadapter für SFP+-Module und eine große Industriesteuerung mit Ethernet, CAN, RS-485, Relais und getrennten Eingängen. Jede hat einen Schaltplan und ist vollständig verlegt. Auch über Strg+K und aus dem Gespräch mit Claude und anderen Programmen zu öffnen („demo steuerung").
+
 ## 0.14.0
 
 ### Neu

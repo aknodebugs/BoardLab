@@ -3,6 +3,8 @@
 import { applyRenumber, renumberPlan } from '../core/schematic/annotate'
 import { compareLines, compareSchematicBoard } from '../core/schematic/compare'
 import { existsSync, readFileSync, statSync } from 'node:fs'
+import { gunzipSync } from 'node:zlib'
+import { DEMOS, demoFile, findDemo } from '../core/demos'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { DRV8871 } from '../core/design/modules'
 import { ESC_MAX } from '../core/design/esc'
@@ -61,7 +63,7 @@ import { Files, openFiles } from './files'
 import { drawBoard, partBox } from './picture'
 import { HERE as here, resourcePath } from './resources'
 import { loadBoardFile } from './boardFile'
-import { saveProject } from '../core/edit/project'
+import { loadProject, saveProject } from '../core/edit/project'
 import { readPdfFile } from '../core/datasheet/pdfNode'
 import { pageTexts } from '../core/datasheet/pdf'
 import { buildIndex, indexOfQuotes, search, type PageIndex } from '../core/datasheet/search'
@@ -484,16 +486,17 @@ export class Session {
     if (noEdge && !b.footprints.length && !b.tracks.length && !b.vias.length && !b.zones.length && !b.graphics.length && !b.texts.length && !b.schematic?.symbols.length) throw new Error(`${basename(p)} enthält keine Platine (kein Umriss, keine Bauteile, kein Kupfer) oder ist unvollständig.`)
     return b
   }
-  /** Datei öffnen. path "demo" = mitgelieferte Beispielplatine; board = welche, wenn die Datei mehrere enthält. */
+  /** Datei öffnen. path "demo" oder "demo <name>" = mitgelieferte Beispielplatine; board = welche, wenn die Datei mehrere enthält. */
   /** Lässt sich dieser Pfad überhaupt öffnen? Wirft wie openProject, liest aber noch nichts */
-  canOpen(path: unknown) { const p = String(path ?? '').trim(); if (p && !/^(demo|letzte(\s+\d+)?)$/i.test(p)) this.files.read(p, 'board') }
+  canOpen(path: unknown) { const p = String(path ?? '').trim(); if (p && !/^letzte(\s+\d+)?$/i.test(p) && findDemo(p) === '') this.files.read(p, 'board') }
   openProject(a: { path: string; board?: string }) {
     const old = this.earlier && /^letzte(?:\s*(\d))?$/i.exec(a.path.trim())
     if (old) { const left = this.leave(), note = this.earlier!.open(old[1] ?? '1'); return { restored: note, ...this.summary(), ...left } }
-    const demo = /^demo$/i.test(a.path.trim())
-    const p = demo ? resourcePath('demo') : this.files.read(a.path, 'board')
+    const which = findDemo(a.path), demo = which !== ''
+    if (which === null) throw new Error(`Diese Beispielplatine gibt es nicht. Es gibt: ${DEMOS.map(d => `"demo ${d.id}"`).join(', ')}.`)
+    const more0 = which && which !== DEMOS[0], dir = more0 ? resourcePath('demos') : '', p = more0 ? dir && join(dir, demoFile(which.id)) : demo ? resourcePath('demo') : this.files.read(a.path, 'board')
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
-    const at = demo || !/\.boardlab$/i.test(p) ? null : stampOf(p), b = this.load(p, a.board)
+    const at = demo || !/\.boardlab$/i.test(p) ? null : stampOf(p), b = more0 ? { ...loadProject(gunzipSync(readFileSync(p)).toString('utf8')), name: which.name } : this.load(p, a.board)
     const left = this.leave()
     this.switched(); this.board = this.opened = b; this.file = demo ? '' : p; this.stamp = at; if (this.file) { const k = homeKey(this.file), was = this.homes.get(k); if (was !== undefined) this.rebind(was); this.homes.set(k, this.docs); this.exports.delete(k) }
     this.savedBoard = /\.boardlab$/i.test(this.file) ? b : null

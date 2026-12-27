@@ -16,6 +16,8 @@ export const RESOURCES = {
   library: { name: 'grundbibliothek', probe: 'grundbibliothek/index/symbols.json' },
   /** Beispielplatine für open_project mit path "demo" */
   demo: { name: 'demo.kicad_pcb', probe: 'demo.kicad_pcb' },
+  /** weitere Beispielplatinen (path "demo <name>", src/core/demos.ts) */
+  demos: { name: 'demos', probe: 'demos/steuerung.boardlab.gz' },
   /** Geometrie-Bibliothek für das Gehäuse (manifold-3d); aus dem Quelltext gestartet kommt sie aus node_modules */
   geometry: { name: 'manifold.wasm', probe: 'manifold.wasm' }
 } as const
@@ -24,7 +26,7 @@ export const RESOURCES = {
 export function resourceDirs(): string[] {
   const own = process.env.BOARDLAB_RESOURCES, res = (process as { resourcesPath?: string }).resourcesPath
   return [
-    ...(own ? [resolve(own)] : []), join(HERE, 'resources'), HERE, ...(res ? [res] : []), join(HERE, '..', 'resources'), join(HERE, '..'), join(HERE, '..', '..', 'resources'), join(HERE, '..', '..'),
+    ...(own ? [resolve(own)] : []), join(HERE, 'resources'), HERE, ...(res ? [res] : []), join(HERE, '..', 'resources'), join(HERE, '..'), join(HERE, '..', '..', 'resources'), join(HERE, '..', '..'), join(HERE, '..', 'renderer', 'public'),
     // BoardLab.exe als reine Node-Laufzeit (ELECTRON_RUN_AS_NODE) kennt resourcesPath nicht
     ...(process.versions.electron ? [join(dirname(process.execPath), 'resources')] : [])
   ]

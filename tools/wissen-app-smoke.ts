@@ -47,7 +47,7 @@ try {
   process.on('exit', () => { for (const l of logs) console.log(l) })
   await sleep(2500)
 
-  await js(`[...document.querySelectorAll('header button')].find(b => b.textContent === 'Demo-Platine').click(); await new Promise(r => setTimeout(r, 2000)); return 1`)
+  await js(`[...document.querySelectorAll('header button')].find(b => b.textContent === 'Demo-Platinen').click(); await new Promise(r => setTimeout(r, 300)); document.querySelector('.democard').click(); await new Promise(r => setTimeout(r, 2000)); return 1`)
   ok(await click('.assist .amode button', 'Lokal'), 'auf Lokal umgeschaltet')
   for (let i = 0; i < 20 && !(await js<boolean>(`return !!document.querySelector('.assist select option[value^="local:"]')`)); i++) await sleep(500)
   await pick('local:ollama:' + model)

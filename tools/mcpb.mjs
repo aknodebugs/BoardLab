@@ -6,7 +6,7 @@
 // Am Ende prüft sich der Bau selbst: auspacken in einen leeren Ordner, starten, Werkzeuge holen, Beispielplatine prüfen.
 import { build } from 'esbuild'
 import { unzipSync, zipSync } from 'fflate'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve, sep } from 'node:path'
@@ -40,6 +40,8 @@ export async function bundleServer(dir) {
     define: { __BOARDLAB_VERSION__: JSON.stringify(pkg.version) }
   })
   writeFileSync(join(dir, 'demo.kicad_pcb'), readFileSync(join(root, 'resources', 'demo.kicad_pcb')))
+  const demos = join(root, 'src', 'renderer', 'public', 'demos'); mkdirSync(join(dir, 'demos'))
+  for (const f of readdirSync(demos)) if (f.endsWith('.gz')) copyFileSync(join(demos, f), join(dir, 'demos', f))
   // Geometrie-Bibliothek für das Gehäuse: lädt ihre WebAssembly-Datei zur Laufzeit, sie liegt neben dem Server
   writeFileSync(join(dir, 'server', 'manifold.wasm'), readFileSync(createRequire(import.meta.url).resolve('manifold-3d/manifold.wasm')))
   writeFileSync(join(dir, 'package.json'), JSON.stringify({ name: 'boardlab-mcp', version: pkg.version, private: true, type: 'module', main: 'server/index.js' }, null, 2) + '\n')

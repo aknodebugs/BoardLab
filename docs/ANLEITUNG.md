@@ -509,6 +509,12 @@ Siehe auch: [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Lokales
 5. **Neu** beginnt einen leeren Entwurf mit Schaltplan und einer Platine von 80 × 60 mm.
 6. Gespeichert wird mit **Strg+S**, **Speichern** oben in der Kopfzeile oder „Projekt speichern" im Schaltplan und im Layout – als eine Datei `.boardlab` mit Schaltplan und Platine.
 
+#### Beispielplatinen
+
+**Demo-Platinen** oben in der Kopfzeile zeigt fertige Entwürfe zum Ausprobieren, vom kleinen WLAN-Sensorknoten bis zur Industriesteuerung mit Ethernet, Relais und getrennten Eingängen. Ein Klick öffnet sie mit Schaltplan und Platine, ein weiterer wechselt zur nächsten. Geänderte Beispiele speicherst du wie jedes Projekt, das Original bleibt erhalten. Auch über **Strg+K** zu finden: „Beispiel öffnen". Claude öffnet sie mit „Öffne die Beispielplatine Industriesteuerung".
+
+> 💡 **Tipp:** Alle Beispiele sind am Rechner geprüft, aber nie gebaut worden. Vor einer Bestellung die Pinbelegungen mit den Datenblättern vergleichen.
+
 #### Speichern und Speichern unter
 
 - Ist das Projekt aus einer `.boardlab`-Datei geöffnet oder schon einmal gespeichert, schreibt **Strg+S** ohne Nachfrage in genau diese Datei. Der Tooltip von **Speichern** zeigt, wohin.
