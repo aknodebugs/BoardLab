@@ -286,7 +286,7 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
       dnp: hasAtom(attr, 'dnp') || flag(e, 'dnp', 2) === true,
       excludeFromBom: virtual || hasAtom(attr, 'exclude_from_bom'), excludeFromPos: virtual || hasAtom(attr, 'exclude_from_pos_files'),
       tht: hasAtom(attr, 'through_hole') || (!hasAtom(attr, 'smd') && thru.size > 0 && thru.size >= smd.size),
-      ...(role ? { role } : {}), ...(child(e, 'net_tie_pad_groups') || (version <= 20220815 && /^net tie/i.test(tags)) ? { netTie: true } : {})
+      ...(flag(e, 'locked', 2) ? { locked: true } : {}), ...(role ? { role } : {}), ...(child(e, 'net_tie_pad_groups') || (version <= 20220815 && /^net tie/i.test(tags)) ? { netTie: true } : {})
     }
     const inner = models.some(m => m.path.startsWith(EMBED)) ? embeddedFiles(e) : files, innerSums = inner === files ? sums : embeddedSums(e)
     for (const m of models) {
@@ -355,6 +355,8 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
     outline, bbox, graphics, texts, tracks, vias, zones, pours: pours.length ? pours : undefined, pourCutouts: pourCutouts.length ? pourCutouts : undefined, footprints, nets, warnings, ...(textVars ? { textVars } : {}),
     ...(models3d.length ? { models3d, stepData } : {})
   }
+  // vor den Rechnungen am Umriss: Eine verirrte Ecke in 90 m Entfernung hielte sie minutenlang auf
+  dropUnusable(board)
   const rules = kicadRules(root, board, project)
   if (rules) board.rules = rules
   // Der eigene Abstand eines Pads ersetzt den der Netzklasse, nie den Mindestabstand der Platine
@@ -370,7 +372,6 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
   // Hat in der ganzen Datei keine Fläche eine Füllung, wurde sie nie gefüllt – auch wenn „fill yes" dabeisteht
   if (cleared.length && !zones.some(z => z.pour !== undefined)) { empty = [...empty, ...cleared].sort((a, b) => a - b); cleared = [] }
   if (empty.length) {
-    dropUnusable(board)
     // nicht gefüllte Flächen nach den Regeln der Datei füllen, vorhandene Füllungen bleiben, wie sie sind
     const keep = zones.map(({ pour: _, ...z }) => z), r = refillZones({ ...board, pours: empty.map(i => pours[i]), zones: keep }).board
     board = { ...board, zones: [...zones, ...r.zones.slice(keep.length).map(z => ({ ...z, pour: empty[z.pour!] }))] }

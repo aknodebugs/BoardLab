@@ -1,12 +1,14 @@
-// Dateien mit unbrauchbaren Maßen (keine Zahl, unendlich, weiter als 100 m): Die Platine geht auf, die Teile fehlen und sind
+// Dateien mit unbrauchbaren Maßen (keine Zahl, unendlich, weiter als 3 m): Die Platine geht auf, die Teile fehlen und sind
 // genannt, die Rechenkerne laufen.   npx tsx tests/usable.ts   (PADS und P-CAD: tests/pads.ts und tests/pcad.ts)
 import { importBoard } from '../src/core/importBoard'
-import { dropEmptyPours, dropUnusable } from '../src/core/import/usable'
+import { dropEmptyPours, dropUnusable, trimSpecs } from '../src/core/import/usable'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { analyzeCopper } from '../src/core/edit/copper'
 import { refillZones } from '../src/core/edit/pour'
 import { realOf } from '../src/core/import/number'
 import { demoKicadPcb } from '../src/core/demo'
+import { runDrc } from '../src/core/drc'
+import { defaultRules, rulesOf } from '../src/core/rules'
 import type { Board } from '../src/core/model'
 
 let failed = 0
@@ -80,7 +82,7 @@ console.log('Jede Art von Teil')
     ['Bogenmitte keine Zahl', b => { b.tracks.push({ layer: 'F.Cu', a: P, b: { x: 3, y: 1 }, m: { x: NaN, y: 2 }, w: 0.2, net: 1 }) }, /: Weggelassen sind 1 Leiterbahn\(en\)\./],
     ['Bogen mit riesigem Kreis', b => { b.tracks.push({ layer: 'F.Cu', a: P, m: { x: 3, y: 1 + 1e-9 }, b: { x: 2, y: 1 }, w: 0.2, net: 1 }) }, /1 Leiterbahn/],
     ['Via-Durchmesser', b => { b.vias.push({ at: P, d: Infinity, drill: 0.3, net: 1 }, { at: P, d: 0.6, drill: NaN, net: 1 }) }, /2 Via\(s\)/],
-    ['Bauteil', part(f => { f.at = { x: 1e7, y: 0 } }), /1 Bauteil\(e\)/], ['Pad', part(f => { f.pads[0].size = { x: NaN, y: 1 } }), /1 Pad\(s\)/], ['Bohrung', part(f => { f.pads[0].drill = { d: 1e6 } }), /1 Pad\(s\)/],
+    ['Bauteil', part(f => { f.at = { x: 1e7, y: 0 } }), /1 Bauteil\(e\)/], ['Pad', part(f => { f.pads[0].size = { x: NaN, y: 1 } }), /1 Pad\(s\)/], ['Bohrung', part(f => { f.pads[0].drill = { d: 1e6 } }), /1 Pad\(s\)/], ['Text mit riesiger Breite', b => { b.texts.push({ layer: 'F.SilkS', text: 'x', at: P, rot: 0, size: 1, wscale: 1e9, thickness: 0.1, mirror: false }) }, /1 Text\(e\)/], ['Lackaufweitung am Pad', part(f => { f.pads[0].maskGrow = 2500 }), /1 Pad\(s\)/],
     ['Umrisspunkt', b => { b.outline[0].splice(1, 0, { x: 1e6, y: 0 }) }, /1 Punkt\(e\) des Platinenumrisses/], ['Zeichnung und Text', b => { b.graphics.push({ layer: 'F.SilkS', shape: { t: 'circle', c: P, r: Infinity, w: 0.1, fill: false } }); b.texts.push({ layer: 'F.SilkS', text: 'x', at: { x: 0, y: NaN }, rot: 0, size: 1, thickness: 0.1, mirror: false }) }, /1 Zeichnungselement\(e\), 1 Text\(e\)/],
     ['Füllung', b => { b.zones.push({ layer: 'F.Cu', net: 1, polys: [[P, { x: 2, y: 1 }, { x: 2, y: 2 }], [P, { x: Infinity, y: 1 }, { x: 2, y: 2 }]], holes: [[], []], filled: true }) }, /1 gefüllte Teilfläche\(n\)/], ['Sperrfläche', b => { b.pourCutouts = [{ layer: '*', poly: [P, { x: 1e6, y: 1 }, { x: 2, y: 2 }] }] }, /1 Sperrfläche/]
   ]
@@ -97,6 +99,21 @@ console.log('Jede Art von Teil')
   const b = structuredClone(base); b.tracks.push({ layer: 'F.Cu', a: P, b: { x: 1e12, y: 1 }, w: 0.2, net: 1 }); b.vias.push({ at: P, d: 1e5, drill: 0.3, net: 1 })
   const r = loadProject(saveProject(b)); ok(r.tracks.length === base.tracks.length && /1 Leiterbahn\(en\), 1 Via\(s\)/.test(says(r).join()) && !says(loadProject(saveProject(base))).length, '.boardlab: beim Öffnen geprüft, gesunde Datei ohne Hinweis')
   analyzeCopper(r, 0.2)
+  // Eine verirrte Zahl darf die Regelprüfung nicht aufhalten: 90 m lange Linie, Bahn und 5 m großes Via; Vorgaben von 25 km
+  const wild = structuredClone(base), t0 = Date.now()
+  wild.graphics.push({ layer: 'F.SilkS', shape: { t: 'line', a: P, b: { x: 9e4, y: 9e4 }, w: 0.1 } }); wild.tracks.push({ layer: 'F.Cu', a: P, b: { x: 9e4, y: 9e4 }, w: 0.2, net: 1 }); wild.vias.push({ at: P, d: 5000, drill: 0.3, net: 1 })
+  wild.maskExpansion = 2.5e7; wild.rules = { ...rulesOf(base), edge: 2.5e7, classes: [{ name: 'K', nets: ['A'], clearance: 1e8, trackWidth: 0.3, current: 150 }], netCurrent: { A: 150 } }
+  trimSpecs(dropUnusable(wild)); runDrc(wild)
+  ok(Date.now() - t0 < 8000 && /1 Leiterbahn\(en\), 1 Via\(s\), 1 Zeichnungselement/.test(says(wild).join()), `90 m, 5 m und 25 km: weggelassen und genannt, Regelprüfung in ${Date.now() - t0} ms`)
+  ok(wild.maskExpansion === undefined && wild.rules.edge === defaultRules(wild).edge && wild.rules.classes[0].clearance === undefined && wild.rules.classes[0].trackWidth === 0.3 && wild.rules.classes[0].current === 150 && wild.rules.netCurrent!.A === 150 && wild.warnings.filter(w => /^Unbrauchbare Vorgaben.*Bei 3 /.test(w)).length === 1, 'unbrauchbare Regelwerte: üblicher Wert statt 25 km, Ströme bleiben')
+  const ok1 = structuredClone(base); ok1.rules = { ...rulesOf(base), classes: [{ name: 'HV', nets: ['A'], clearance: 14 }] }; const n1 = ok1.warnings.length; trimSpecs(ok1); ok(ok1.warnings.length === n1 && ok1.rules.classes[0].clearance === 14, 'große, aber echte Abstände bleiben')
+}
+
+console.log('Beschädigte Kennungen')
+{
+  const rec = (k: string, o: Record<string, unknown>) => `|RECORD=${k}` + Object.entries(o).map(([a, v]) => `|${a}=${v}`).join(''), edge = [[0, 0], [50, 0], [50, 40], [0, 40]], loop = Object.fromEntries([...edge, edge[0]].flatMap(([x, y], i) => [[`KIND${i}`, 0], [`VX${i}`, `${x / 0.0254}mil`], [`VY${i}`, `${y / 0.0254}mil`]]))
+  const r = run('a.PcbDoc', [rec('Board', { LAYER1NAME: 'Top Layer', LAYER1NEXT: 32, LAYER32NAME: 'Bottom Layer', LAYER32NEXT: 0, ...loop }), rec('Net', { ID: '1e308', NAME: 'X' }), rec('Net', { ID: 1, NAME: 'GND' }), rec('Track', { LAYER: 'TOP', NET: 1, X1: '200mil', Y1: '200mil', X2: '900mil', Y2: '200mil', WIDTH: '10mil' })].join('\r\n'))
+  ok(!!r.b && r.b.nets.length === 3 && r.b.nets[r.b.tracks[0]?.net] === 'GND', `Altium-Netz mit der Kennung 1e308: Platine geht auf, Netze stimmen ${r.b ? r.b.nets.join() : r.msg}`)
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nalle Prüfungen ok')

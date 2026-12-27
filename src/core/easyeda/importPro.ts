@@ -455,7 +455,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     const pf = partFields(k => av(k) || str(ca[k]), da, devMeta, ref)
     const f: Footprint = {
       ...blankFootprint(ref, fpName ? 'EasyEDA:' + fpName : ''), value: pf.value, at, rot, side: back ? 'bottom' : 'top', props: pf.props,
-      dnp: pf.dnp, excludeFromBom: pf.noBom, excludeFromPos: pf.noBom && !pf.dnp
+      dnp: pf.dnp, excludeFromBom: pf.noBom, excludeFromPos: pf.noBom && !pf.dnp, ...(o.d.locked === true ? { locked: true } : {})
     }
     const own = fillFootprint(f, fpDoc, { L, copperLayers, at, org, back, rot, fonts, pn: padNets.get(o.id), paste: rules.paste, viaMask: back ? [rules.viaMaskBottom, rules.viaMaskTop] : [rules.viaMaskTop, rules.viaMaskBottom] }, note, planes)
     // Pinnamen stehen im Symbol des Bauteils; es gehört zum selben Eintrag wie die Bauform

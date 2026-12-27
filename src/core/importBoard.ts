@@ -9,7 +9,7 @@ import { importEasyedaStdText, isEasyedaStd, listEasyedaBoards } from './easyeda
 import { EAGLE_OLD, importEagleBrd, isEagleBinary, isEagleXml } from './eagle/importBrd'
 import { importPads, isPadsAscii } from './pads/importPads'
 import { importPcad, isPcadAscii, isPcadBinary, PCAD_BINARY } from './pcad/importPcad'
-import { dropEmptyPours, dropUnusable } from './import/usable'
+import { dropEmptyPours, dropUnusable, trimSpecs } from './import/usable'
 import { archiveBoards, openArchive, type BoardItem } from './import/archive'
 
 /** Endungen aller Dateien, die importBoard liest – für Dateidialoge und zum Kürzen von Dateinamen */
@@ -59,7 +59,7 @@ export function listBoards(fileName: string, bytes: Uint8Array): BoardItem[] {
 }
 
 /** Liest eine Platine in jedem Format; Teile mit unbrauchbaren Maßen fallen weg und stehen in den Hinweisen (import/usable.ts). */
-export const importBoard = (fileName: string, bytes: Uint8Array, side: SideFiles = {}): Board => dropEmptyPours(dropUnusable(readBoard(fileName, bytes, side)))
+export const importBoard = (fileName: string, bytes: Uint8Array, side: SideFiles = {}): Board => dropEmptyPours(trimSpecs(dropUnusable(readBoard(fileName, bytes, side))))
 
 function readBoard(fileName: string, bytes: Uint8Array, side: SideFiles = {}): Board {
   // UTF-8-BOM (EF BB BF) vorne abschneiden: BoardLab speichert Projekte mit BOM, andere Editoren tun es auch –

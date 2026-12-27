@@ -33,10 +33,10 @@ setup: stackup pad_to_mask_clearance solder_mask_min_width pad_to_paste_clearanc
 stackup: layer copper_finish dielectric_constraints
 stackup/layer: type color thickness material epsilon_r loss_tangent
 pcbplotparams: viasonmask
-footprint: layer uuid at descr property attr clearance net_tie_pad_groups fp_text fp_line fp_arc fp_circle fp_poly pad zone model | embedded_files
+footprint: locked layer uuid at descr property attr clearance net_tie_pad_groups fp_text fp_line fp_arc fp_circle fp_poly pad zone model | embedded_files
 property: at unlocked layer hide uuid effects render_cache
 fp_text: at unlocked layer uuid effects render_cache
-gr_text: at layer uuid effects render_cache
+gr_text: locked at layer uuid effects render_cache
 line: start end stroke layer uuid net
 circle: center end stroke fill layer uuid net
 poly: pts stroke fill layer uuid net width
@@ -270,6 +270,16 @@ console.log('Aus anderen Quellen')
   // gedrehte, gespiegelte, verschobene Bauteile: Umriss jedes Pads liegt nach dem Rundlauf an derselben Stelle
   const far = a8.footprints.flatMap((f, i) => f.pads.map((p, k) => { const q = back(a8).footprints[i].pads[k], A = padOutline(p), B = padOutline(q), c = drillPos(p), d = drillPos(q); return Math.max(Math.hypot(c.x - d.x, c.y - d.y), ...A.map((v, j) => Math.hypot(v.x - B[j].x, v.y - B[j].y))) }))
   ok(Math.max(...far) < 1e-5, `größte Abweichung eines Pad-Umrisses ${(Math.max(...far) * 1e6).toFixed(1)} nm`)
+}
+
+{ // Sperren: in beide Richtungen, auch in der alten Schreibweise; ein Text, der selbst „locked" heißt, ist nicht gesperrt
+  const file = (lock: string) => `(kicad_pcb (version 20240108) (generator t) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (37 "F.SilkS" user) (44 "Edge.Cuts" user)) (net 0 "") (gr_rect (start 0 0) (end 40 30) (stroke (width 0.1) (type solid)) (fill none) (layer "Edge.Cuts"))
+    (footprint "locked" ${lock} (layer "F.Cu") (at 10 10) (property "Reference" "J1" (at 0 0) (layer "F.SilkS") ${E()})) (footprint "locked" (layer "F.Cu") (at 20 10) (property "Reference" "J2" (at 0 0) (layer "F.SilkS") ${E()}))
+    (gr_text "locked" (at 5 5) (layer "F.SilkS") ${E()}) (gr_text "fest" ${lock} (at 5 9) (layer "F.SilkS") ${E()}))`
+  const state = (b: Board) => [...b.footprints, ...b.texts].map(x => !!x.locked).join()
+  for (const l of ['(locked yes)', 'locked']) { const b = importKicadPcb(file(l), 'x'); ok(state(b) === 'true,false,false,true', `Sperre „${l}" gelesen: ${state(b)}`); ok(state(importKicadPcb(exportKicadPcb(b), 'x')) === state(b) && !unknownWords(exportKicadPcb(b), false).length, 'und wieder ausgegeben') }
+  const b = importKicadPcb(file('(locked no)'), 'x'); ok(state(b) === 'false,false,false,false' && !/locked yes/.test(exportKicadPcb(b)), '„(locked no)" sperrt nicht')
+  b.footprints[0].texts[0].locked = true; ok(exportKicadReport(b).missing.some(t => /Sperre an 1 Beschriftung/.test(t)), 'gesperrte Beschriftung am Bauteil: der Bericht nennt sie')
 }
 
 console.log(failed ? `\n${failed} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden')

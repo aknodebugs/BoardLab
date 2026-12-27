@@ -335,6 +335,7 @@ export const TOPICS: HelpTopic[] = [
         '**Zu große oder beschädigte Dateien** meldet BoardLab, statt sie still mit weniger Bauteilen zu öffnen.',
         '**Nutzen aus mehreren Platinen**: Übernommen wird der Umriss einer Platine. Der Hinweis nennt, wie viele Bauteile daneben liegen. Stückliste und Preise zählen sie mit. Besser die einzelne Platine öffnen.'
       ] },
+      { p: 'In KiCad, Altium, EAGLE, EasyEDA Pro, PADS oder P-CAD **gesperrte Bauteile** bleiben in BoardLab festgesetzt: Der Assistent und das automatische Anordnen verschieben sie nicht. Mit der Maus lassen sie sich weiter bewegen. In der KiCad-Ausgabe steht die Sperre wieder.' },
       { warn: 'Der **kleinste Abstand** aus EAGLE-, PADS- und P-CAD-Dateien gilt für Leiterbahnen, Vias und Durchsteckpads. Erlaubt die Datei zwischen SMD-Pads weniger, prüft BoardLab dort strenger und sagt es im Hinweis.' },
       { warn: 'Eine eingelesene Platine wird nie in ihrer Ursprungsdatei verändert. Änderungen landen nur im BoardLab-Projekt.' },
       { h: 'Schaltplan aus EasyEDA Pro' },

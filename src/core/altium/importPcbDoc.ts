@@ -79,9 +79,10 @@ export function importAltiumPcbDoc(bytes: Uint8Array, name = 'Board'): Board {
 
   // ---------- Netze, Regeln, Bauteile ----------
   const nets: string[] = ['']
-  file.props('Nets6').forEach((n, i) => { nets[(file.ascii ? Math.round(num(n.ID, i)) : i) + 1] = n.NAME ?? '' })
-  for (let i = 0; i < nets.length; i++) nets[i] ??= ''
-  const net = (v: number) => v < 0 || v + 1 >= nets.length ? 0 : v + 1
+  // Die Kennung kommt aus der Datei und ist keine Feldnummer: Eine beschädigte (1e308) legte sonst Milliarden leerer Netze an
+  const netAt = new Map<number, number>()
+  file.props('Nets6').forEach((n, i) => { const id = file.ascii ? Math.round(num(n.ID, i)) : i, k = netAt.get(id); if (k !== undefined) nets[k] = n.NAME ?? ''; else { netAt.set(id, nets.length); nets.push(n.NAME ?? '') } })
+  const net = (v: number) => netAt.get(v) ?? 0
   const polys = file.props('Polygons6'), polyNet = polys.map(p => net(Math.round(num(p.NET, -1)))), polyAt = new Map(polys.map((p, i) => [file.ascii ? Math.round(num(p.ID, i)) : i, i]))
   const rules = readRules(file, nets, st.byName), ob = readObjects(file), params = readParams(file)
 
@@ -92,7 +93,7 @@ export function importAltiumPcbDoc(bytes: Uint8Array, name = 'Board'): Board {
       ref: c.SOURCEDESIGNATOR ?? '', value: '', lib: c.PATTERN ?? '', at: { x: unit(c.X), y: -unit(c.Y) }, rot: turn360(num(c.ROTATION)), side: /BOTTOM/i.test(c.LAYER ?? '') ? 'bottom' : 'top',
       pads: [], graphics: [], localGraphics: [], texts: [], models: [], props: partProps(c, par),
       // Bauteilart: 1 mechanisch, 2 nur Zeichnung, 3/4 Netzbrücke mit/ohne Stückliste, 5 normal ohne Stückliste, 6 Drahtbrücke
-      dnp: unfitted(par), excludeFromBom: kind === 2 || kind === 4 || kind === 5, excludeFromPos: kind >= 2 && kind <= 4, tht: false, ...(kind === 3 || kind === 4 ? { netTie: true } : {})
+      dnp: unfitted(par), excludeFromBom: kind === 2 || kind === 4 || kind === 5, excludeFromPos: kind >= 2 && kind <= 4, tht: false, ...(/^true$/i.test(c.LOCKED ?? '') ? { locked: true } : {}), ...(kind === 3 || kind === 4 ? { netTie: true } : {})
     }
     byComp.set(file.ascii ? Math.round(num(c.ID, i)) : i, { f, c, par })
     return f

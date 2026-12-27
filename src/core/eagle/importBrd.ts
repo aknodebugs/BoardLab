@@ -162,7 +162,7 @@ export function importEagleBrd(text: string, name = 'Board', sch?: string): Boar
     const value = (v?.a.value ?? el.a.value ?? '').trim(), place = placeOf(num(el.a.x), num(el.a.y), rot)
     const o = buildPart({ ref, value, lib: `${el.a.library ?? ''}:${el.a.package ?? ''}`, place, rot, el, pkg: pkg ?? { name: '', descr: '', pads: [], prims: [], texts: [], slots: [], openMill: 0 }, net: pad => padNet.get(key(ref, pad)) ?? 0, mill: boardMill }, pc), f = o.f
     const attrs = all(el, 'attribute').map(a => ({ name: a.a.name ?? '', value: a.a.value ?? a.text })).filter(a => a.name && !/^(name|value)$/i.test(a.name))
-    f.props = partProps(attrs)
+    f.props = partProps(attrs); if (el.a.locked === 'yes') f.locked = true
     f.dnp = !yes(v?.a.populate ?? el.a.populate, true) || DNP_VALUE.test(value) || attrs.some(a => (DNP_NAME.test(a.name) && a.value.trim() !== '' && !NO.test(a.value.trim())) || (FIT_NAME.test(a.name) && NO.test(a.value.trim())))
     const pins = f.pads.filter(p => p.type === 'thru' || (p.type === 'smd' && p.layers.some(l => l.endsWith('.Cu')))), one = new Set(pins.map(p => p.num)).size === 1, what = `${f.lib} ${value}`
     if (pins.length && /fiducial|passermarke/i.test(what) && pins.every(p => !p.net)) f.role = 'fiducial'
@@ -180,8 +180,6 @@ export function importEagleBrd(text: string, name = 'Board', sch?: string): Boar
     if (other.length) warnings.push(`Der Schaltplan neben der Platine nennt für ${plural(other.length, 'Bauteil', 'Bauteile')} eine andere Bauform (${names(other)}). Pinnamen sind dort nicht übernommen.`)
   }
   if (lost.length) warnings.push(`Zu ${plural(lost.length, 'Bauteil', 'Bauteilen')} fehlt die Bauform in der Datei: ${names(lost)}. Pads und Umriss sind dort leer.`)
-  const locked = elements.filter(e => e.a.locked === 'yes').length
-  if (locked) warnings.push(`${plural(locked, 'Bauteil ist', 'Bauteile sind')} in EAGLE gegen Verschieben gesperrt. BoardLab kennt diese Sperre nicht – ${locked === 1 ? 'es lässt' : 'sie lassen'} sich hier bewegen.`)
 
   // ---------- Löcher und große Vias als kleine Bauteile ----------
   const refs = new Set(footprints.map(f => f.ref)); let holeNo = 0

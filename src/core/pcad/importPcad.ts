@@ -235,7 +235,6 @@ export function importPcad(text: string, name = 'Board'): Board {
   const buildPart = (e: Node): Footprint => {
     const ref = word(e, 'refdesref'), def = patterns.get(word(e, 'patternref')), back = yes(e, 'isflipped'), ori = val(e, 'rotation'), pos = point(e), at = flat(pos), rot = norm(back ? 180 - ori : ori), place: Place = { at, rot, back }
     const L: Map2 = back ? p => ({ x: p.x, y: p.y }) : flat, W: Map2 = p => add(at, rotate(L(p), rot)), inst = insts.get(ref), comp = inst && comps.get(word(inst, 'compref')), g = def && drawing(def, word(e, 'patterngraphicsnameref')), own = children(e, 'patterngraphicsref').find(x => word(x, 'patterngraphicsnameref') === word(e, 'patterngraphicsnameref')) ?? child(e, 'patterngraphicsref') ?? e
-    if (yes(e, 'isfixed')) fixed++
     if (!def) noPattern.push(ref || '?')
     // Pad-Nummer → Pin des Bauteils; mit ihm rechnet die Netzliste
     const map = new Map<string, string>(), ap = comp && child(comp, 'attachedpattern'), pm = ap && child(ap, 'padpinmap'); let last = ''
@@ -284,7 +283,7 @@ export function importPcad(text: string, name = 'Board'): Board {
     pins.put(pads)
     const smd = new Set(pads.filter(p => p.type === 'smd' && p.num).map(p => p.num)), thru = new Set(pads.filter(p => p.type === 'thru' && !smd.has(p.num)).map(p => p.num)), fid = pads.length === 1 && pads[0].type === 'smd' && /FIDUC|(^|[^A-Z])FID([^A-Z]|$)/i.test(libName)
     return {
-      ref, value, lib: libName, at, rot, side: back ? 'bottom' : 'top', pads, graphics: gr, localGraphics: local, texts: tx, models: [], props, dnp: DNP.test(value) || [...all].some(([k, v]) => DNP.test(v) && !MPN.test(k)), excludeFromBom: fid || !inst, excludeFromPos: fid,
+      ref, value, lib: libName, at, rot, side: back ? 'bottom' : 'top', pads, graphics: gr, localGraphics: local, texts: tx, models: [], props, dnp: DNP.test(value) || [...all].some(([k, v]) => DNP.test(v) && !MPN.test(k)), excludeFromBom: fid || !inst, excludeFromPos: fid, ...(yes(e, 'isfixed') ? { locked: true } : {}),
       tht: thru.size > 0 && thru.size >= smd.size, ...(height > 0.02 && height < 200 ? { height: r4(height) } : {}), ...(fid ? { role: 'fiducial' as const } : {})
     }
   }
@@ -426,7 +425,8 @@ export function importPcad(text: string, name = 'Board'): Board {
   // ---------- Fehlende Füllungen und Versorgungslagen ----------
   const fresh = fillEmpty(out); out = fresh.board
   if (fresh.filled) warnings.push(`${fresh.filled} Kupferfläche(n) stehen ohne Füllung in der Datei. BoardLab hat sie nach ihren Regeln gefüllt.`)
-  if (hasPlanes) {
+  if (hasPlanes && !out.outline[0]) warnings.push('Die Versorgungslagen sind nicht gefüllt: Der Platinenumriss ist unbrauchbar.')
+  else if (hasPlanes) {
     const gap = r4(len(swell, 'planeswell') || 0.25), all: Pour[] = []
     for (const l of lays) if (l.plane) {
       const layer = cuOf.get(l.no)!, parts = planes.filter(p => p.layer === layer).sort((a, b) => Math.abs(polyArea(a.outline)) - Math.abs(polyArea(b.outline)))
@@ -445,7 +445,7 @@ export function importPcad(text: string, name = 'Board'): Board {
   if (square) warnings.push(`${square} eckige Via(s) sind rund mit derselben Weite übernommen.`)
   if (hatched) warnings.push(`${hatched} Kupferfläche(n) sind in P-CAD schraffiert. BoardLab zeigt und rechnet sie voll.`)
   if (soft) warnings.push('Einige Pads haben runde Ecken, deren Radius die Datei nicht nennt. BoardLab nimmt ein Viertel der kürzeren Seite an (geschätzt).')
-  if (fixed) warnings.push(`${fixed} Bauteil(e) oder Leiterbahn(en) sind in P-CAD gegen Verschieben gesperrt. BoardLab kennt diese Sperre nicht – sie lassen sich hier bewegen.`)
+  if (fixed) warnings.push(`${fixed} Leiterbahn(en) sind in P-CAD gegen Verschieben gesperrt. BoardLab sperrt nur Bauteile – sie lassen sich hier bewegen.`)
   for (const [t, n] of lost) warnings.push(`${n} × ${t} nicht übernommen.`)
   if (!complete(src)) warnings.push('In der Datei gehen die Klammern nicht auf. Vermutlich ist sie abgeschnitten – bitte neu speichern oder kopieren und auf Vollständigkeit prüfen.')
   if (!footprints.some(f => f.pads.length) && !tracks.length) warnings.push('Die Platine ist leer: keine Bauteile mit Pads und keine Leiterbahnen gefunden.')

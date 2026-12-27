@@ -89,7 +89,7 @@ export function fillEmpty(board: Board): { board: Board; filled: number } {
  * Anschluss haben auf diesen Lagen keinen Ring; der Abstand der Fläche gilt deshalb ab der Bohrung.
  */
 export function fillPlanes(board: Board, planes: Pour[]): Board {
-  dropUnusable({ ...board, pours: planes })
+  dropUnusable({ ...board, pours: planes }); planes = planes.filter(p => p.outline?.length); if (!planes.length) return board
   const ls = [...new Set(planes.map(p => p.layer))], n = board.pours?.length ?? 0, b = refillZones(trimRings({ ...board, zones: [], pours: planes }, { via: () => ls, pad: () => ls })).board
   return {
     ...board, vias: b.vias, footprints: b.footprints, pours: [...board.pours ?? [], ...planes], zones: [...board.zones, ...b.zones.map(z => ({ ...z, pour: n + z.pour! }))],

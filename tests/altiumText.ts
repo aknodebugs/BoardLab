@@ -181,10 +181,11 @@ console.log('Bauteile und Texte')
 console.log('3D-Körper')
 {
   const body = (o: O, pts = box(18, 19, 22, 21)) => rec('ComponentBody', { COMPONENT: 0, LAYER: 'MECHANICAL13', ...loop(pts), 'MODEL.MODELTYPE': 0, ...o })
-  const b = load([comp(0, 'U1', 20, 20, { ROTATION: 90 }), comp(1, 'U2', 40, 20, { LAYER: 'BOTTOM' }), pad({ COMPONENT: 0, x: 20, y: 20, w: 1, h: 1 }), pad({ COMPONENT: 1, x: 40, y: 20, w: 1, h: 1, LAYER: 'BOTTOM' }),
+  const b = load([comp(0, 'U1', 20, 20, { ROTATION: 90, LOCKED: 'TRUE' }), comp(1, 'U2', 40, 20, { LAYER: 'BOTTOM', LOCKED: 'FALSE', PRIMITIVELOCK: 'TRUE' }), pad({ COMPONENT: 0, x: 20, y: 20, w: 1, h: 1 }), pad({ COMPONENT: 1, x: 40, y: 20, w: 1, h: 1, LAYER: 'BOTTOM' }),
     body({ STANDOFFHEIGHT: mil(0.2), OVERALLHEIGHT: mil(1.5), BODYCOLOR3D: 255, BODYOPACITY3D: 0.5, BODYPROJECTION: 0 }), body({ 'MODEL.MODELTYPE': 2, 'MODEL.CYLINDER.RADIUS': mil(1), 'MODEL.CYLINDER.HEIGHT': mil(3), 'MODEL.2D.X': mil(20), 'MODEL.2D.Y': mil(22), 'MODEL.3D.DZ': mil(0.5), OVERALLHEIGHT: mil(3.5) }), body({ STANDOFFHEIGHT: '0mil', OVERALLHEIGHT: mil(2), BODYPROJECTION: 1 }),
     rec('ComponentBody', { COMPONENT: 1, LAYER: 'MECHANICAL13', ...loop(box(38, 19, 42, 21)), 'MODEL.MODELTYPE': 0, STANDOFFHEIGHT: '0mil', OVERALLHEIGHT: mil(1), BODYPROJECTION: 1 })])
   const s = one(b, 'U1').solids!, w = (q: { pts: Vec2[] }) => [Math.max(...q.pts.map(p => p.x)) - Math.min(...q.pts.map(p => p.x)), Math.max(...q.pts.map(p => p.y)) - Math.min(...q.pts.map(p => p.y))]
+  ok(b.footprints.map(f => !!f.locked).join() === 'true,false', 'gesperrtes Bauteil bleibt festgesetzt; gesperrte Einzelteile im Bauteil (die Vorgabe) zählen nicht')
   ok(s.length === 3 && near(s[0].z0, 0.2) && near(s[0].z1, 1.5) && s[0].color === '#ff0000' && s[0].opacity === 0.5, 'Körper mit Bodenabstand, Höhe, Farbe und Durchsicht')
   ok(near(w(s[0])[0], 2) && near(w(s[0])[1], 4), 'Umriss im System des gedrehten Bauteils')
   ok(near(s[1].z0, 0.5) && near(s[1].z1, 3.5) && near(w(s[1])[0], 2, 0.02) && near(one(b, 'U1').height, 3.5), 'Zylinder, größte Höhe zählt')

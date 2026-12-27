@@ -64,7 +64,7 @@ function source(unit: 'mil' | 'mm' = 'mm', o: { upper?: boolean; stack?: boolean
     '(pcbDesign "PcbDesign_1"', `(pcbDesignHeader (solderSwell ${n(0.05)}) (pasteSwell ${n(-0.03)}) (planeSwell ${n(0.3)}))`,
     layer('Bestückung', 6, 'NonSignal'), layer('Oben', 1, 'Signal', gaps(0.2, 0.15)), layer('Masse', 20, 'Plane', net('GND')), layer('Innen', 21, 'Signal', gaps(0.25, 0.2)), layer('Unten', 2, 'Signal', gaps(0.2, 0.15)), layer('Rand', 3, 'NonSignal'), layer('Notiz', 12, 'NonSignal'),
     '(multiLayer',
-    place('CHIP', 'R1', 10, 10, 0, false, label('RefDes', 'R1', 0.5, 2, '(isVisible True)')), place('CHIP', 'R2', 20, 10, 90, false), place('CHIP', 'R3', 10, 20, 90, true, label('RefDes', 'R3', 2, 1, '(rotation 90.0) (isFlipped True) (isVisible True)')), place('LEISTE', 'J1', 30, 5, 0, false), place('SONDER', 'X1', 30, 20, 0, false), place('CHIP', 'R4', 24, 22, 30, true),
+    place('CHIP', 'R1', 10, 10, 0, false, label('RefDes', 'R1', 0.5, 2, '(isVisible True)')), place('CHIP', 'R2', 20, 10, 90, false).replace(/\)$/, ' (isFixed True))'), place('CHIP', 'R3', 10, 20, 90, true, label('RefDes', 'R3', 2, 1, '(rotation 90.0) (isFlipped True) (isVisible True)')), place('LEISTE', 'J1', 30, 5, 0, false), place('SONDER', 'X1', 30, 20, 0, false), place('CHIP', 'R4', 24, 22, 30, true),
     `(via (viaStyleRef "V") ${P([15, 10.5])} ${net('GND')})`, `(via (viaStyleRef "VZU") ${P([20, 15])} ${net('VCC')})`, `(via (viaStyleRef "SACK") ${P([24, 15])} ${net('VCC')})`, `(pad (padNum 1) (padStyleRef "STIFT") ${P([45, 25])} ${net('GND')})`, `(fromTo ${net('VCC')} ${P([1, 1])} ${P([2, 2])})`,
     ')',
     '(layerContents (layerNumRef 1)', line([11, 10.5], [15, 10.5], 0.3, net('GND')), line([9, 10], [9, 5], 0.4, net('VCC')), line([9, 5], [30, 5], 0.4, net('VCC')), line([19.5, 11], [20, 15], 0.4, net('VCC')), line([20, 15], [24, 15], 0.4, net('VCC') + ' (isFixed True)'),
@@ -134,7 +134,7 @@ ok(b.footprints.some(f => /^PAD\d/.test(f.ref) && f.value === 'Lötpad' && at(f.
 console.log('Leiterbahnen, Zeichnung und Text')
 const arc = b.tracks.find(t => t.m)
 ok(!!arc && at(arc.a, 43, -10) && at(arc.b, 41, -12) && at(arc.m, 41 + Math.SQRT2, -10 - Math.SQRT2) && b.nets[arc.net] === 'EINZEL', 'Bogen gegen den Uhrzeigersinn')
-ok(b.tracks.filter(t => b.nets[t.net] === 'VCC').length === 4 && says(b, /1 Bauteil\(e\) oder Leiterbahn\(en\) sind in P-CAD gegen Verschieben gesperrt/), 'Leiterbahnen mit Netz; Sperre wird genannt')
+ok(b.tracks.filter(t => b.nets[t.net] === 'VCC').length === 4 && b.footprints.filter(f => f.locked).map(f => f.ref).join() === 'R2' && says(b, /1 Leiterbahn\(en\) sind in P-CAD gegen Verschieben gesperrt/), 'Leiterbahnen mit Netz; gesperrtes Bauteil bleibt festgesetzt, die gesperrte Bahn wird genannt')
 const m = b.texts.find(t => t.text === 'Muster')!, tt = b.texts.find(t => t.text === 'TT')!, un = b.texts.find(t => t.text === 'unten')!, ob = b.texts.find(t => t.text.startsWith('Oben'))!
 ok(m.layer === 'F.SilkS' && at(m.at, 25, -27 - 0.38, 0.01) && near(m.size, 1.42), 'Text: Anker am Textkasten, Grundlinie darüber')
 ok(tt.rot === 90 && tt.justify === 'right' && tt.vAlign === 'top' && near(tt.size, 1.95) && tt.thickness > 0.3, 'fette TrueType-Schrift, rechts oben ausgerichtet')
