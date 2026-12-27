@@ -20,25 +20,38 @@ export interface Plug {
   /** Abstand der beiden Platinenflächen; fehlt = Richtwert nach Raster */ gap?: number
   /** Stecker sitzt auf der anderen Seite, als er gezeichnet ist (Stiftleiste von unten durchgesteckt) */ through?: 'a' | 'b'
 }
-/** Kabel zwischen zwei Steckern: Länge in mm, Aderquerschnitt in mm² */
+/** Kabel zwischen zwei Steckern: Länge in mm, Aderquerschnitt in mm²; 0 = nicht angegeben, dann wird nicht gerechnet */
 export interface Cable { a: PlugEnd; b: PlugEnd; mode: 'straight' | 'reverse' | 'custom'; map?: Record<string, string>; len: number; area: number }
 export interface System { name: string; boards: SysBoard[]; plugs: Plug[]; cables?: Cable[]; /** Prüfstand des Verbunds: nur was von den Angaben der Platinen abweicht, Netze als „Kennung:/Netz“ (merge.ts) */ bench?: BenchState }
 
 const num = (v: unknown, d = 0) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e5 ? v : d
 const str = (v: unknown) => typeof v === 'string' ? v : ''
+/** Name als Datei- oder Ordnername: ohne Pfadzeichen, nicht nur Punkte, kein Gerätename von Windows */
+export function safeName(name: string, or: string): string {
+  const s = name.replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').trim().slice(0, 60).replace(/[. ]+$/, '')
+  return /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i.test(s) ? '_' + s : s || or
+}
+/** Angaben des Prüfstands auf andere Namen der Platinen umschreiben („Name:/Netz“, „Bauteil@Name“) */
+export function renameBench(s: BenchState, m: ReadonlyMap<string, string>): BenchState {
+  const net = (n: string) => { const i = n.indexOf(':/'), t = i > 0 ? m.get(n.slice(0, i)) : undefined; return t === undefined ? n : t + n.slice(i) }
+  const ref = (r: string) => { const i = r.lastIndexOf('@'), t = i > 0 ? m.get(r.slice(i + 1)) : undefined; return t === undefined ? r : r.slice(0, i + 1) + t }
+  return { ...s, ...(s.sources ? { sources: Object.fromEntries(Object.entries(s.sources).map(([n, v]) => [net(n), v])) } : {}), ...(s.loads ? { loads: s.loads.map(l => ({ ...l, net: net(l.net), ...(l.ref ? { ref: ref(l.ref) } : {}) })) } : {}) }
+}
 export const saveSystem = (s: System): string => JSON.stringify({ boardsys: VERSION, ...s }, null, 1)
 export function loadSystem(text: string): System {
   let r: Record<string, unknown>
   try { r = JSON.parse(text.replace(/^\ufeff/, '')) as Record<string, unknown> } catch { throw new Error('Die Verbund-Datei ist beschädigt und lässt sich nicht lesen.') }
   if (!r || typeof r !== 'object' || typeof r.boardsys !== 'number') throw new Error('Das ist keine Verbund-Datei von BoardLab.')
   if (r.boardsys > VERSION) throw new Error('Die Verbund-Datei stammt aus einer neueren BoardLab-Version.')
-  const boards: SysBoard[] = [], ids = new Set<string>()
-  for (const x of Array.isArray(r.boards) ? r.boards as Record<string, unknown>[] : []) {
-    const id = str(x?.id), path = str(x?.path); if (!id || !path || ids.has(id)) continue
-    const p = (x.pose ?? {}) as Record<string, unknown>; ids.add(id)
+  // Kennungen stecken in Schlüsseln und Namen: Was Trennzeichen oder Pfade enthält, bekommt eine eigene
+  const boards: SysBoard[] = [], ids = new Map<string, string>(), list = Array.isArray(r.boards) ? r.boards as Record<string, unknown>[] : [], plain = (s: string) => /^[\p{L}\p{N}_-]{1,40}$/u.test(s), taken = new Set(list.map(x => str(x?.id)).filter(plain))
+  for (const x of list) {
+    const raw = str(x?.id), path = str(x?.path); if (!raw || !path || ids.has(raw)) continue
+    let id = raw, n = 1; if (!plain(raw)) { do id = 'p' + n++; while (taken.has(id)); taken.add(id) }
+    const p = (x.pose ?? {}) as Record<string, unknown>; ids.set(raw, id)
     boards.push({ id, path, ...(str(x.name) ? { name: str(x.name) } : {}), pose: { x: num(p.x), y: num(p.y), z: num(p.z), rot: num(p.rot), flip: p.flip === true } })
   }
-  const end = (e: unknown): PlugEnd | null => { const o = e as Record<string, unknown> | null, board = str(o?.board), ref = str(o?.ref); return ids.has(board) && ref ? { board, ref } : null }
+  const end = (e: unknown): PlugEnd | null => { const o = e as Record<string, unknown> | null, board = str(o?.board), ref = str(o?.ref), id = ids.get(board); return id && ref ? { board: id, ref } : null }
   const plugs: Plug[] = []
   for (const x of Array.isArray(r.plugs) ? r.plugs as Record<string, unknown>[] : []) {
     const a = end(x?.a), b = end(x?.b); if (!a || !b || a.board === b.board) continue
@@ -47,26 +60,34 @@ export function loadSystem(text: string): System {
   }
   const cables: Cable[] = []
   for (const x of Array.isArray(r.cables) ? r.cables as Record<string, unknown>[] : []) {
-    const a = end(x?.a), b = end(x?.b), len = num(x?.len, 200), area = num(x?.area, 0.25); if (!a || !b || a.board === b.board) continue
-    const map = x.map && typeof x.map === 'object' ? Object.fromEntries(Object.entries(x.map as object).filter((e): e is [string, string] => typeof e[1] === 'string')) : undefined
-    cables.push({ a, b, mode: x.mode === 'reverse' || x.mode === 'custom' ? x.mode : 'straight', ...(map ? { map } : {}), len: len > 0 ? len : 200, area: area > 0 ? area : 0.25 })
+    const a = end(x?.a), b = end(x?.b), len = num(x?.len), area = num(x?.area); if (!a || !b || a.board === b.board) continue
+    // Je Gegenpin nur eine Ader, die erste gilt. Die übrigen Pins zeigt die Prüfung dann als offen
+    const got = new Set<string>(), map = x.map && typeof x.map === 'object' ? Object.fromEntries(Object.entries(x.map as object).filter((e): e is [string, string] => typeof e[1] === 'string' && e[1] !== '' && !got.has(e[1]) && !!got.add(e[1]))) : undefined
+    cables.push({ a, b, mode: x.mode === 'reverse' || x.mode === 'custom' ? x.mode : 'straight', ...(map ? { map } : {}), len: Math.max(0, len), area: Math.max(0, area) })
   }
-  const bench = sanitizeBench(r.bench)
+  const saved = sanitizeBench(r.bench), bench = saved && sanitizeBench(renameBench(saved, ids))
   return { name: str(r.name) || 'Verbund', boards, plugs, ...(cables.length ? { cables } : {}), ...(bench ? { bench } : {}) }
 }
 
 // ---------- Pfade: neben der Verbund-Datei relativ, sonst voll ----------
+/** Windows-Pfad: Laufwerk oder Netzadresse. Nur dort trennt auch \ und zählt Groß- und Kleinschreibung nicht */
+const isWin = (p: string) => /^([a-z]:|\\\\)/i.test(p)
 const parts = (p: string) => p.replace(/\\/g, '/').split('/')
+/** Teile eines vollen Pfads, „.“ und „..“ aufgelöst */
+const steps = (p: string) => { const out: string[] = []; for (const [i, s] of (isWin(p) ? parts(p) : p.split('/')).entries()) if (s === '..') { if (out.length > 1) out.pop() } else if (i === 0 || s && s !== '.') out.push(s); return out }
+/** Gleiche Datei, gleicher Schlüssel */
+export const pathKey = (p: string) => { const k = steps(p).join('/'); return isWin(p) ? k.toLowerCase() : k }
 export function relPath(file: string, to: string): string {
-  const a = parts(file).slice(0, -1), b = parts(to); let i = 0
-  while (i < a.length && i < b.length - 1 && a[i].toLowerCase() === b[i].toLowerCase()) i++
+  if (!/^([a-z]:|[\\/])/i.test(to)) return to
+  const a = steps(file).slice(0, -1), b = steps(to), win = isWin(file) && isWin(to), eq = (x: string, y: string) => win ? x.toLowerCase() === y.toLowerCase() : x === y; let i = 0
+  while (i < a.length && i < b.length - 1 && eq(a[i], b[i])) i++
   // nur im selben Ordner oder darunter: Alles andere geht beim Verschieben eher kaputt, als dass es hilft
   return a.length && i === a.length ? './' + b.slice(i).join('/') : to
 }
 export function absPath(file: string, p: string): string {
-  if (!p.startsWith('./')) return p
+  if (/^([a-z]:|[\\/])/i.test(p)) return p
   const sep = file.includes('\\') ? '\\' : '/', dir = file.replace(/[\\/][^\\/]*$/, '')
-  return dir + sep + parts(p.slice(2)).filter(x => x && x !== '.' && x !== '..').join(sep)
+  return dir + sep + parts(p).filter(x => x && x !== '.' && x !== '..').join(sep)
 }
 
 // ---------- Lage ----------
@@ -92,6 +113,9 @@ interface P { num: string; x: number; y: number }
 const pinsOf = (f: Footprint): P[] => { const out: P[] = [], seen = new Set<string>(); for (const p of f.pads) if (isPin(p) && p.num !== '' && !seen.has(p.num)) { seen.add(p.num); out.push({ num: p.num, x: p.at.x, y: p.at.y }) } return out }
 const centre = (l: P[]) => ({ x: l.reduce((s, p) => s + p.x, 0) / l.length, y: l.reduce((s, p) => s + p.y, 0) / l.length })
 
+/** Wie weit zwei Pinnummern auseinander liegen; ohne Zahl (A1) zählt nur gleich oder verschieden */
+const away = (p: string, q: string) => p === q ? 0 : Number.isFinite(+p) && Number.isFinite(+q) ? Math.abs(+p - +q) || 1 : 1
+
 /** Platine B so drehen und schieben, dass ihre Pins auf denen von A liegen (Pins von A schon im Verbund). null = passt in keiner Stellung */
 export function fitPins(a: P[], bBoard: Board, fb: Footprint, flip: boolean, turn = false): Fit | null {
   const raw = pinsOf(fb); if (a.length < 2 || raw.length < 2) return null
@@ -99,26 +123,26 @@ export function fitPins(a: P[], bBoard: Board, fb: Footprint, flip: boolean, tur
   const far = (l: P[]) => { const c = centre(l); let best = l[0], d = -1; for (const p of l) { const q = Math.hypot(p.x - c.x, p.y - c.y); if (q > d + 1e-6) { d = q; best = p } } return Math.atan2(-(best.y - c.y), best.x - c.x) * 180 / Math.PI }
   // Hauptachse: aus den zweiten Momenten, damit zweireihige Leisten nicht über die Diagonale verdreht werden
   const axis = (l: P[]) => { const c = centre(l); let xx = 0, yy = 0, xy = 0; for (const p of l) { const x = p.x - c.x, y = -(p.y - c.y); xx += x * x; yy += y * y; xy += x * y } return Math.hypot(xx - yy, 2 * xy) < 1e-6 * (xx + yy) ? far(l) : Math.atan2(2 * xy, xx - yy) * 90 / Math.PI }
-  const base = axis(a) - axis(at0(0)), found: (Fit & { same: number })[] = []
+  const base = axis(a) - axis(at0(0)), found: (Fit & { off: number })[] = []
   for (const k of [0, 180, 90, 270]) {
     const rot = (((Math.round((base + k) * 1000) / 1000) % 360) + 360) % 360, b = at0(rot), shifts: Vec2[] = []
     const ca = centre(a), cb = centre(b)
     if (a.length === b.length) shifts.push({ x: ca.x - cb.x, y: ca.y - cb.y })
     else for (const p of a) for (const q of [b[0], b[b.length - 1]]) shifts.push({ x: p.x - q.x, y: p.y - q.y })
-    let best: (Fit & { same: number }) | null = null
+    let best: (Fit & { off: number }) | null = null
     for (const at of shifts) {
-      const map: Record<string, string> = {}, used = new Set<string>(); let same = 0, n = 0
-      for (const p of a) { const q = b.find(q => !used.has(q.num) && Math.hypot(q.x + at.x - p.x, q.y + at.y - p.y) < TOL); if (q) { map[p.num] = q.num; used.add(q.num); n++; if (q.num === p.num) same++ } }
-      if (!best || n > best.matched || n === best.matched && same > best.same) best = { rot, flip, at, map, matched: n, of: Math.min(a.length, b.length), both: false, same }
+      const map: Record<string, string> = {}, used = new Set<string>(); let off = 0, n = 0
+      for (const p of a) { const q = b.find(q => !used.has(q.num) && Math.hypot(q.x + at.x - p.x, q.y + at.y - p.y) < TOL); if (q) { map[p.num] = q.num; used.add(q.num); n++; off += away(p.num, q.num) } }
+      if (!best || n > best.matched || n === best.matched && off < best.off - 1e-9) best = { rot, flip, at, map, matched: n, of: Math.min(a.length, b.length), both: false, off }
     }
     if (best && best.matched === best.of) found.push(best)
   }
   if (!found.length) return null
-  // Am ehesten gemeint: möglichst viele gleiche Nummern, sonst die nächstliegenden (vertauschte Reihen vor einer halben Drehung)
-  const off = (f: Fit) => Object.entries(f.map).reduce((s, [p, q]) => s + Math.abs(+p - +q || 0), 0)
-  found.sort((x, y) => y.same - x.same || off(x) - off(y))
+  // Am ehesten gemeint: jede Nummer auf derselben, sonst die nächstliegenden (vertauschte Reihen vor einer halben Drehung). Einzelne
+  // gleiche Nummern sagen nichts: Bei ungerader Spaltenzahl trifft die Mitte auch nach einer halben Drehung wieder sich selbst
+  found.sort((x, y) => x.off - y.off)
   const other = found.find(f => Math.abs(Math.abs(f.rot - found[0].rot) - 180) < 0.01), pick = turn && other ? other : found[0]
-  const { same: _, ...fit } = pick; return { ...fit, both: !!other }
+  const { off: _, ...fit } = pick; return { ...fit, both: !!other }
 }
 
 /**
@@ -205,7 +229,7 @@ export function layoutSystem(s: System, boards: ReadonlyMap<string, Board>): Lay
       continue
     }
     const A = boardOf(pl.a.board)!, B = boardOf(pl.b.board)!, a = pinsOf(fp(pl.a)!).map(p => ({ num: p.num, ...place(A, poses.get(pl.a.board)!, p) })), b = pinsOf(fp(pl.b)!).map(p => ({ num: p.num, ...place(B, poses.get(pl.b.board)!, p) }))
-    const map: Record<string, string> = {}; for (const p of a) { const q = b.find(q => Math.hypot(q.x - p.x, q.y - p.y) < TOL); if (q) map[p.num] = q.num }
+    const map: Record<string, string> = {}, used = new Set<string>(); for (const p of a) { const q = b.find(q => !used.has(q.num) && Math.hypot(q.x - p.x, q.y - p.y) < TOL); if (q) { map[p.num] = q.num; used.add(q.num) } }
     const n = Object.keys(map).length, c = Math.hypot(centre(a).x - centre(b).x, centre(a).y - centre(b).y)
     if (n < Math.min(a.length, b.length)) fail(pl, `${pl.a.ref} und ${pl.b.ref} liegen nicht aufeinander, Versatz ${c.toFixed(1).replace('.', ',')} mm. Die Platinen hängen schon über eine andere Verbindung zusammen.`)
     else {

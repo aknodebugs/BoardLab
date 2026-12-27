@@ -9,7 +9,7 @@
 .syscanvas, .syscanvas canvas { position: absolute; inset: 0; display: block; }
 .sysstage > .layouthint { position: absolute; left: 14px; bottom: 14px; }
 .sysbody > aside { position: static; width: var(--aside); flex: none; overflow-y: auto; padding: 4px 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
-.sysbody h2 .chip { margin-left: 8px; }
+.sysbody h2 .chip { margin-left: 8px; } .sysbody .hint.error { color: var(--error); }
 .syscard { cursor: default; margin-bottom: 8px; } .syscard.on { border-color: var(--accent); }
 .syscard .big small { display: block; font-weight: 400; color: var(--dim); overflow-wrap: anywhere; }
 .syspose { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0; } .syspose label:not(.field) { display: inline-flex; align-items: center; gap: 6px; } .syspose input[type=text] { width: 84px; } .syspose input.wide { width: 116px; } .syspose em { color: var(--dim); font-style: normal; } .syspose .field { flex: 1 1 100%; }

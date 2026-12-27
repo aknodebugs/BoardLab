@@ -1,7 +1,8 @@
 // Was die Oberfläche von der Platte lesen lassen und auf die Platte schreiben darf – ohne Electron, damit es sich
 // testen lässt (tests/ext.ts).
+import { realpathSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
-import { absPath, loadSystem } from '../core/system/system'
+import { absPath, loadSystem, relPath, saveSystem } from '../core/system/system'
 import { readSettings, updateSettings } from '../net/settings'
 
 /** Gleiche Datei, gleicher Schlüssel (Windows unterscheidet Groß- und Kleinschreibung nicht) */
@@ -20,18 +21,22 @@ export const rememberMate = (settingsFile: string, path: string) => updateSettin
   s.matingBoards = [...mates(s.matingBoards).filter(x => x !== k), k].slice(-MATES_MAX)
 })
 
-/** Platinen aus einer Verbund-Datei, die ohne Rückfrage gelesen werden dürfen: im selben Ordner oder darunter */
+/** Wirklicher Ort: Ein verlinkter Ordner oder eine verlinkte Datei führt womöglich woandershin. Was es nicht gibt, behält seinen Namen */
+const realFile = (p: string) => { try { return realpathSync(p) } catch { return p } }
+/** Platinen aus einer Verbund-Datei, die ohne Rückfrage gelesen werden dürfen: im selben Ordner oder darunter, auch nach dem Auflösen von Verweisen */
 export function nearBoards(file: string, text: string, isBoard: (p: string) => boolean): string[] {
-  const dir = fileKey(dirname(file)), inside = dir.endsWith(sep) ? dir : dir + sep
-  return loadSystem(text).boards.map(b => absPath(file, b.path)).filter(p => isBoard(p) && fileKey(p).startsWith(inside))
+  const within = (dir: string) => { const d = fileKey(dir), inside = d.endsWith(sep) ? d : d + sep; return (p: string) => fileKey(p).startsWith(inside) }, named = within(dirname(file)), real = within(realFile(dirname(file)))
+  return loadSystem(text).boards.map(b => absPath(file, b.path)).filter(p => isBoard(p) && named(p) && (realFile(p) === p || real(realFile(p)) && isBoard(realFile(p))))
 }
+/** Verbund für diesen Speicherort: Platinen daneben stehen relativ darin, damit der Ordner wandern kann */
+export const systemFor = (file: string, text: string): string => { const s = loadSystem(text); return saveSystem({ ...s, boards: s.boards.map(b => ({ ...b, path: relPath(file, b.path) })) }) }
 
 /**
  * Inhalt einer Datei, die der Nutzer speichert: Text oder Data-URL (Bilder, ZIP, STEP). Nur Tabellen bekommen eine Kennung (BOM) –
  * ohne sie zeigt Excel Umlaute falsch. KiCad, Autorouter und Simulationsprogramme stolpern dagegen darüber.
  */
 export function fileContent(name: string, content: string, isDataUrl: boolean): string | Uint8Array {
-  if (!isDataUrl) return /\.(csv|tsv)$/i.test(name) ? '\uFEFF' + content : content
+  if (!isDataUrl) return /\.(csv|tsv)$/i.test(name) && !content.startsWith('\uFEFF') ? '\uFEFF' + content : content
   const m = /^data:[^,]*?(;base64)?,/i.exec(content)
   if (!m) throw new Error('Speichern nicht möglich: Der Inhalt ist unvollständig.')
   const data = content.slice(m[0].length)

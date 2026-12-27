@@ -94,7 +94,7 @@ function guard(f: Pick<ZipEntry, 'name' | 'size' | 'packed' | 'locked'>, budget:
 
 const base = (n: string) => n.replace(/^.*\//, ''), stem = (n: string) => base(n).replace(/\.[^.]+$/, ''), short = (n: string) => base(n).slice(0, 80)
 /** Pfade, die aus dem Archiv hinausführen, kommen nicht in Frage (auch wenn hier nichts auf die Platte geschrieben wird) */
-const safe = (n: string) => !/^([a-z]:|\/)/i.test(n) && !n.split('/').includes('..')
+export const safeEntry = (n: string) => !/^([a-z]:|[\\/])/i.test(n) && !n.split(/[\\/]/).includes('..')
 /** Sicherungen und Beiwerk der Programme: keine eigene Platine */
 const JUNK = /(^|\/)(__MACOSX|History|__Previews|\.history|[^/]*-backups)\/|(^|\/)(\._|_autosave-)/i
 const KIND: [RegExp, string][] = [[/\.kicad_pcb$/i, 'KiCad'], [/\.pcbdoc$/i, 'Altium'], [/\.brd$/i, 'EAGLE'], [/\.fbrd$/i, 'Fusion'], [/\.(epro2?|eprj2?)$/i, 'EasyEDA Pro'], [/\.boardlab$/i, 'BoardLab'], [/\.asc$/i, 'PADS'], [/\.pcb$/i, 'P-CAD']]
@@ -107,7 +107,7 @@ interface Found extends ArchiveBoard { open: (side: SideFiles) => Board; inner?:
 
 /** Alle Platinen eines Archivs; steckt keine direkt darin, auch die aus Archiven im Archiv */
 function boardsIn(outer: string, bytes: Uint8Array, open: Open, budget: { left: number }, prefix = '', level = 0): Found[] {
-  const files = zipEntries(bytes).filter(f => !f.name.endsWith('/') && safe(f.name) && !JUNK.test(f.name)), by = new Map(files.map(f => [f.name.toLowerCase(), f]))
+  const files = zipEntries(bytes).filter(f => !f.name.endsWith('/') && safeEntry(f.name) && !JUNK.test(f.name)), by = new Map(files.map(f => [f.name.toLowerCase(), f]))
   const read = (f: ZipEntry) => unpack(bytes, f, budget), found: Found[] = []
   // Fusion legt die EAGLE-Datei mit einer Kennung als Namen in einen Behälter; heißen soll die Platine wie die äußere Datei
   const fusion = files.filter(f => /\.BlobParts\/[^/]+\.brd$/i.test(f.name)).sort((a, b) => b.size - a.size)

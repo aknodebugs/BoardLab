@@ -3,20 +3,19 @@
 // mit ab. Kupfer ist nicht dabei: Leiterbahnen prüft jede Platine für sich.
 import type { Board, Footprint, Pad } from '../model'
 import type { BenchLoad, BenchState } from '../review/benchState'
-import { sanitizeBench } from '../review/benchState'
+import { AMBIENT, sanitizeBench } from '../review/benchState'
 import { pinRating, type MateRow } from '../review/mate'
 import { LINK_PROP, simPartOf, translateBoard, type LinkData } from '../sim/translate'
-import { wireOf, WIRES } from './cable'
-import type { Cable, PlugEnd, System } from './system'
+import { CONTACT_OHM, wireOf } from './cable'
+import { renameBench, type Cable, type PlugEnd, type System } from './system'
 
 export interface SysLink { a: PlugEnd; b: PlugEnd; rows: MateRow[]; /** kleineres Raster der beiden Stecker, mm */ pitch?: number; cable?: Cable }
-/** Übergang je Steckkontakt: Datenblätter üblicher Leisten mit 2,54 mm Raster nennen höchstens 20 mΩ und 3 A */
-export const CONTACT_OHM = 0.02
 export interface Merged {
   board: Board
   /** Kennung der Platine im Verbund → Vorsatz in Netz- und Bauteilnamen */ tags: Map<string, string>
   /** Zustand des Prüfstands aus den Platinen, ohne eigene Angaben des Verbunds */ base: BenchState
   notes: string[]
+  /** Was in der Rechnung nur teilweise steckt, weil eine Angabe fehlt */ open: string[]
 }
 
 /** Kurzer, eindeutiger Vorsatz aus dem Namen der Platine */
@@ -32,24 +31,23 @@ export function tagsOf(sys: Pick<System, 'boards'>): Map<string, string> {
 export const netIn = (tag: string, net: string) => `${tag}:/${net.replace(/^\/+/, '')}`
 export const refIn = (tag: string, ref: string) => `${ref}@${tag}`
 
-/** Angaben des Prüfstands speichern sich mit der Kennung der Platine, damit ein neuer Name sie nicht verliert */
-const swapNet = (n: string, m: ReadonlyMap<string, string>) => { const i = n.indexOf(':/'), t = i > 0 ? m.get(n.slice(0, i)) : undefined; return t === undefined ? n : t + n.slice(i) }
-const swapRef = (r: string, m: ReadonlyMap<string, string>) => { const i = r.lastIndexOf('@'), t = i > 0 ? m.get(r.slice(i + 1)) : undefined; return t === undefined ? r : r.slice(0, i + 1) + t }
-const swapBench = (s: BenchState, m: ReadonlyMap<string, string>): BenchState => ({ ...s, ...(s.sources ? { sources: Object.fromEntries(Object.entries(s.sources).map(([n, v]) => [swapNet(n, m), v])) } : {}), ...(s.loads ? { loads: s.loads.map(l => ({ ...l, net: swapNet(l.net, m), ...(l.ref ? { ref: swapRef(l.ref, m) } : {}) })) } : {}) })
 const loadKey = (l: BenchLoad) => `${l.net}\n${l.ref ?? ''}`
-/** Nur was vom Zustand der Platinen abweicht, gehört in die Verbund-Datei. Eine entfernte Last steht mit 0 A da. */
+/** Nur was vom Zustand der Platinen abweicht, gehört in die Verbund-Datei. Eine entfernte Last steht mit 0 A da, eine entfernte Quelle als
+ *  „nicht angeschlossen“ und eine entfernte Umgebungstemperatur als der übliche Wert: Sonst käme die Angabe der Platine wieder. */
 export function benchDiff(base: BenchState, next: BenchState | undefined, tags: ReadonlyMap<string, string>): BenchState | undefined {
   const s = next ?? {}, out: BenchState = {}, src: Record<string, number | null> = {}
   for (const [n, v] of Object.entries(s.sources ?? {})) if (base.sources?.[n] !== v) src[n] = v
+  for (const [n, v] of Object.entries(base.sources ?? {})) if (v !== null && !(n in (s.sources ?? {}))) src[n] = null
   if (Object.keys(src).length) out.sources = src
   const old = new Map((base.loads ?? []).map(l => [loadKey(l), l])), now = new Set((s.loads ?? []).map(loadKey))
   const loads = [...(s.loads ?? []).filter(l => { const o = old.get(loadKey(l)); return !o || o.typ !== l.typ || o.max !== l.max }), ...[...old.values()].filter(l => !now.has(loadKey(l))).map(({ max: _, ...l }) => ({ ...l, typ: 0 }))]
   if (loads.length) out.loads = loads
-  if (s.ambient !== undefined && s.ambient !== base.ambient) out.ambient = s.ambient
-  return sanitizeBench(swapBench(out, new Map([...tags].map(([id, t]) => [t, id]))))
+  const amb = s.ambient ?? (base.ambient !== undefined ? AMBIENT : undefined); if (amb !== undefined && amb !== base.ambient) out.ambient = amb
+  // Gespeichert wird mit der Kennung der Platine, damit ein neuer Name die Angaben nicht verliert
+  return sanitizeBench(renameBench(out, new Map([...tags].map(([id, t]) => [t, id]))))
 }
 export function benchJoin(base: BenchState, own: BenchState | undefined, tags: ReadonlyMap<string, string>): BenchState {
-  const o = own ? swapBench(own, tags) : {}, mine = new Set((o.loads ?? []).map(loadKey))
+  const o = own ? renameBench(own, tags) : {}, mine = new Set((o.loads ?? []).map(loadKey))
   const loads = [...(base.loads ?? []).filter(l => !mine.has(loadKey(l))), ...(o.loads ?? []).filter(l => l.typ > 0 || (l.max ?? 0) > 0)], sources = { ...base.sources, ...o.sources }
   return { ...(Object.keys(sources).length ? { sources } : {}), ...(loads.length ? { loads } : {}), ...(o.ambient ?? base.ambient) !== undefined ? { ambient: o.ambient ?? base.ambient } : {} }
 }
@@ -58,7 +56,7 @@ const pad = (num: string, net: number): Pad => ({ num, type: 'thru', shape: 'cir
 const de = (v: number) => String(+v.toPrecision(3)).replace('.', ',')
 
 export function mergeSystem(sys: System, boards: ReadonlyMap<string, Board>, links: SysLink[]): Merged {
-  const tags = tagsOf(sys), nets = [''], at = new Map<string, number>(), footprints: Footprint[] = [], netVolts: NonNullable<Board['netVolts']> = {}, notes: string[] = [], base: BenchState = {}
+  const tags = tagsOf(sys), nets = [''], at = new Map<string, number>(), footprints: Footprint[] = [], netVolts: NonNullable<Board['netVolts']> = {}, notes: string[] = [], open: string[] = [], base: BenchState = {}
   const used = new Set(links.flatMap(l => [`${l.a.board}|${l.a.ref}`, `${l.b.board}|${l.b.ref}`])), first = [...boards.values()][0]
   const net = (id: string, n: string) => { if (!n) return 0; const name = netIn(tags.get(id)!, n); let k = at.get(name); if (k === undefined) { k = nets.length; nets.push(name); at.set(name, k) } return k }
   for (const s of sys.boards) {
@@ -79,8 +77,10 @@ export function mergeSystem(sys: System, boards: ReadonlyMap<string, Board>, lin
   const joined: [number, number][] = []
   for (const l of links) {
     const ta = tags.get(l.a.board), tb = tags.get(l.b.board); if (!ta || !tb || !boards.has(l.a.board) || !boards.has(l.b.board)) continue
-    const w = l.cable && (wireOf(l.cable.area) ?? WIRES[0]), pin = pinRating(l.pitch), wire = w ? w.ohmKm * l.cable!.len / 1e6 : 0
-    const link: LinkData = w ? { ohm: wire + 2 * CONTACT_OHM, amps: Math.min(pin, w.amps), what: 'Ader', from: w.amps < pin ? `Richtwert für ${de(w.area)} mm² Litze` : 'Richtwert nach Raster des Steckers', est: `Richtwert: ${de(wire * 1000)} mΩ Litze (${de(w.area)} mm², ${de(l.cable!.len)} mm) und zwei Kontakte zu ${CONTACT_OHM * 1000} mΩ` }
+    const w = l.cable && l.cable.len > 0 ? wireOf(l.cable.area) : undefined, pin = pinRating(l.pitch), wire = w ? w.ohmKm * l.cable!.len / 1e6 : 0
+    if (l.cable && !w) open.push(`Kabel ${l.a.ref} – ${l.b.ref}: Länge oder Ader fehlt, gerechnet sind nur die Steckkontakte.`)
+    const link: LinkData = l.cable && !w ? { ohm: 2 * CONTACT_OHM, amps: pin, what: 'Ader', from: 'Richtwert nach Raster des Steckers', est: `Nur zwei Kontakte zu ${CONTACT_OHM * 1000} mΩ (Richtwert), Leitung nicht gerechnet` }
+      : w ? { ohm: wire + 2 * CONTACT_OHM, amps: Math.min(pin, w.amps), what: 'Ader', from: w.amps < pin ? `Richtwert für ${de(w.area)} mm² Litze` : 'Richtwert nach Raster des Steckers', est: `Richtwert: ${de(wire * 1000)} mΩ Litze (${de(w.area)} mm², ${de(l.cable!.len)} mm) und zwei Kontakte zu ${CONTACT_OHM * 1000} mΩ` }
       : { ohm: CONTACT_OHM, amps: pin, what: 'Kontakt', from: 'Richtwert nach Raster des Steckers', est: `Richtwert: ${CONTACT_OHM * 1000} mΩ je Steckkontakt` }
     for (const r of l.rows) {
       if (!r.a || !r.b || !r.fa.net || !r.fb?.net) continue
@@ -104,5 +104,5 @@ export function mergeSystem(sys: System, boards: ReadonlyMap<string, Board>, lin
       for (const x of g.made.length ? g.fed : g.fed.slice(1)) { (base.sources ??= {})[nets[x.net]] = null; notes.push(`${short(x.net)} bekommt keine eigene Einspeisung, dort speist schon ${g.made.length ? g.made.join(', ') : short(g.fed[0].net)}.`) }
     }
   }
-  return { board, tags, base, notes }
+  return { board, tags, base, notes, open }
 }

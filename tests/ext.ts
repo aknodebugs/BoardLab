@@ -1,13 +1,13 @@
 // Netzzugriff und Einstellungen ohne Internet: was /ext abrufen, merken und starten darf, wem der Entwicklungsserver antwortet.
 //   npx tsx tests/ext.ts
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type RequestListener, type Server } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, parse, relative } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import { libraryRoutes } from '../libPlugin'
-import { fileContent, knownMate, rememberMate } from '../src/main/userFiles'
+import { fileContent, knownMate, nearBoards, rememberMate } from '../src/main/userFiles'
 import { datasheetFile, easyedaBlocked, easyedaGet, handleExt, isLcscUrl, resetEasyedaThrottle, type ExtCtx, type PartData } from '../src/net/ext'
 import { fileIn, readBody } from '../src/net/incoming'
 import { isPublicAddress, loadPublic } from '../src/net/safeFetch'
@@ -112,8 +112,16 @@ console.log('Gegenplatinen und Speichern')
   writeFileSync(file, '{ kaputt')
   ok(!odd && !knownMate(file, a), 'unlesbare Liste: nichts ist freigegeben')
 
+  // Verbund: Neben der Datei liegt ein Ordner, der in Wahrheit nach außen führt
+  const sys = join(dir, 'verbund'), away = join(dir, 'woanders'), isBoard = (p: string) => /\.boardlab$/.test(p); for (const d of [sys, join(sys, 'teile'), away]) mkdirSync(d)
+  for (const p of [join(sys, 'teile', 'a.boardlab'), join(away, 'b.boardlab')]) writeFileSync(p, '{}')
+  symlinkSync(away, join(sys, 'link'), 'junction'); symlinkSync(sys, join(dir, 'zugang'), 'junction')
+  const near = (at: string, ...l: string[]) => nearBoards(join(at, 'g.boardsys'), JSON.stringify({ boardsys: 1, boards: l.map((path, i) => ({ id: 'p' + i, path })) }), isBoard).map(p => relative(at, p).replace(/\\/g, '/')).join()
+  ok(near(sys, './teile/a.boardlab', './link/b.boardlab') === 'teile/a.boardlab', 'verlinkter Ordner, der aus dem Verbund herausführt, wird nicht ohne Rückfrage gelesen'); ok(near(join(dir, 'zugang'), './teile/a.boardlab') === 'teile/a.boardlab', 'der ganze Verbund hinter einem Verweis bleibt lesbar')
+
   const bytes = (c: string | Uint8Array) => Buffer.from(c)
   ok(fileContent('teile.csv', 'Wert;Größe', false) === '\uFEFFWert;Größe' && fileContent('X.TSV', 'a', false) === '\uFEFFa', 'Tabellen mit Kennung (BOM), damit Excel Umlaute richtig zeigt')
+  ok(fileContent('teile.csv', '\uFEFFa;b', false) === '\uFEFFa;b', 'eine Kennung, die schon da ist, wird nicht verdoppelt')
   ok(['b.kicad_pcb', 'b.dsn', 'b.cir', 'b.net', 'b.boardlab', 'b.txt', 'csv'].every(n => fileContent(n, 'ü', false) === 'ü'), 'alle übrigen Textdateien ohne Kennung')
   ok(bytes(fileContent('b.zip', 'data:application/zip;base64,UEsDBAD/', true)).equals(Buffer.from([0x50, 0x4b, 3, 4, 0, 0xff])) && bytes(fileContent('b.csv', 'data:text/csv;base64,YTtiLGM=', true)).toString() === 'a;b,c', 'Data-URL mit Base64: genau die Bytes')
   ok(bytes(fileContent('b.svg', 'data:image/svg+xml;charset=utf-8,%3Csvg%3E%C3%BC,b%3C/svg%3E', true)).toString() === '<svg>ü,b</svg>', 'Data-URL mit Prozentkodierung, auch mit Kommas im Inhalt')

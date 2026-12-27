@@ -4,7 +4,7 @@ import type { Board } from '../model'
 import { bomLines, csvText, type BomLine } from '../export/jlc'
 import { priceBom, type BomPrice, type PriceSource } from '../export/bomPrice'
 import { boardPrice, JLC_PRICES } from '../export/price'
-import type { Cable, System } from './system'
+import { pathKey, safeName, type Cable, type System } from './system'
 
 /** Eine Platinendatei im Verbund; count = wie oft sie im Gerät vorkommt */
 export interface SysItem { key: string; name: string; ids: string[]; path: string; board: Board }
@@ -13,9 +13,9 @@ export const PCB_MIN = 5
 export function systemItems(sys: Pick<System, 'boards'>, boards: ReadonlyMap<string, Board>): SysItem[] {
   const out: SysItem[] = [], names = new Set<string>()
   for (const b of sys.boards) {
-    const board = boards.get(b.id), key = b.path.replace(/\\/g, '/').toLowerCase(); if (!board) continue
+    const board = boards.get(b.id), key = pathKey(b.path); if (!board) continue
     const old = out.find(x => x.key === key); if (old) { old.ids.push(b.id); continue }
-    const raw = (b.name ?? board.name ?? b.id).replace(/[\\/:*?"<>|\x00-\x1f]+/g, '_').replace(/[. ]+$/, '').trim().slice(0, 60) || b.id
+    const raw = safeName((b.name || board.name || '').slice(0, 50), 'Platine')
     let name = raw, n = 2; while (names.has(name.toLowerCase())) name = `${raw} ${n++}`
     names.add(name.toLowerCase()); out.push({ key, name, ids: [b.id], path: b.path, board })
   }
@@ -24,8 +24,12 @@ export function systemItems(sys: Pick<System, 'boards'>, boards: ReadonlyMap<str
 
 export interface SysBomLine extends BomLine { /** Stück je Gerät */ count: number; per: { name: string; times: number; refs: string[] }[]; /** abweichende Werte unter derselben Bestellnummer */ also?: string[] }
 export function systemBom(items: SysItem[]): SysBomLine[] {
-  const m = new Map<string, SysBomLine>()
-  for (const it of items) for (const l of bomLines(it.board)) {
+  const m = new Map<string, SysBomLine>(), all = items.map(it => ({ it, lines: bomLines(it.board) }))
+  // Dieselbe Hersteller-Teilenummer, auf einer Platine mit LCSC-Nummer, auf der anderen ohne: ein Teil. Bei zwei LCSC-Nummern bleibt es getrennt
+  const code = new Map<string, Set<string>>(); for (const { lines } of all) for (const l of lines) if (l.lcsc && l.mpnInfo) { const k = l.mpnInfo.toUpperCase(); (code.get(k) ?? code.set(k, new Set()).get(k)!).add(l.lcsc) }
+  const same = (l: BomLine) => { const s = l.mpn ? code.get(l.mpn.toUpperCase()) : undefined; return s?.size === 1 ? [...s][0] : '' }
+  for (const { it, lines } of all) for (const x of lines) {
+    const lcsc = same(x), l: BomLine = lcsc ? { value: x.value, refs: x.refs, footprint: x.footprint, lcsc, mpnInfo: x.mpn } : x
     const key = l.lcsc || JSON.stringify([l.value, l.footprint, (l.mpn ?? '').toUpperCase()]), n = it.ids.length, more = Array.from({ length: n }, (_, i) => l.refs.map(r => `${it.name}${n > 1 ? ` ${i + 1}` : ''}: ${r}`)).flat(), old = m.get(key)
     if (!old) { m.set(key, { ...l, refs: more, count: more.length, per: [{ name: it.name, times: n, refs: l.refs }] }); continue }
     old.refs.push(...more); old.count += more.length
@@ -53,5 +57,5 @@ export function systemBomCsv(lines: SysBomLine[], items: SysItem[], devices: num
   return csv([['Wert', 'Bauform', 'LCSC', 'Hersteller-Teilenummer', 'Stück je Gerät', `Stück für ${devices} ${devices === 1 ? 'Gerät' : 'Geräte'}`, ...items.map(i => i.ids.length > 1 ? `${i.name} (${i.ids.length}-mal)` : i.name)],
     ...lines.map(l => [[l.value, ...(l.also ?? [])].join(' / '), l.footprint, l.lcsc, l.mpn ?? l.mpnInfo ?? '', l.count, l.count * devices, ...items.map(i => l.per.find(p => p.name === i.name)?.refs.join(' ') ?? '')]),
     ...items.map(i => [`Leiterplatte ${i.name}`, '', '', '', i.ids.length, i.ids.length * devices, ...items.map(() => '')]),
-    ...cables.map(k => [`Kabel ${k.name}`, `${k.wires} ${k.wires === 1 ? 'Ader' : 'Adern'} ${de(k.c.area)} mm², ${de(k.c.len)} mm`, '', '', 1, devices, ...items.map(() => '')])])
+    ...cables.map(k => [`Kabel ${k.name}`, `${k.wires} ${k.wires === 1 ? 'Ader' : 'Adern'} ${k.c.area > 0 ? `${de(k.c.area)} mm²` : 'ohne Querschnitt'}, ${k.c.len > 0 ? `${de(k.c.len)} mm` : 'Länge fehlt'}`, '', '', 1, devices, ...items.map(() => '')])])
 }

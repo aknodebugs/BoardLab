@@ -64,6 +64,7 @@ console.log('Leere Platine und gesperrter Speicher')
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem() { throw new Error('gesperrt') }, setItem() { throw new Error('voll') } } })
   // Röntgenbild und Lagenauszug rechnen die Bildlage aus demselben Rechteck
   const flat: Board = { ...some, bbox: { minX: 2, minY: 3, maxX: 12, maxY: 3 } }
+  const half = [NaN, Infinity, -Infinity].flatMap(v => (['minX', 'minY', 'maxX', 'maxY'] as const).map(k => ({ ...some, bbox: { ...some.bbox, [k]: v } }))); ok(half.every(b => [...faceGeometry(b).attributes.position.array, ...faceGeometry(b).attributes.uv.array].every(Number.isFinite)), 'eine unbrauchbare Seite des Hüllrechtecks genügt für die Ersatzfläche')
   ok([none, some, flat].every(b => [...faceGeometry(b).attributes.uv.array].every(Number.isFinite)) && [...faceGeometry(some).attributes.uv.array].every(v => v > -1e-6 && v < 1 + 1e-6), 'Bildlage auf der Platine bleibt eine Zahl, auch ohne Umriss und ohne Höhe')
   let threw = false; try { remember('a', 'b') } catch { threw = true }
   ok(!threw && recall('a') === null, 'voller oder gesperrter Speicher hält nichts auf')

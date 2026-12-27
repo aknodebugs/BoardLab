@@ -261,7 +261,8 @@ export const systemFiles = {
   open: async () => api?.system ? api.system.open() : noSystem(),
   save: async (path: string | null, name: string, text: string, near?: string) => api?.system ? api.system.save(path, name, text, near) : noSystem(),
   allow: async (path: string) => api?.system?.allow(path) ?? false,
-  times: async (paths: string[]): Promise<(number | null)[]> => api?.system && paths.length ? api.system.times(paths) : paths.map(() => null)
+  /** je Aufruf nimmt das Hauptprogramm höchstens 50 Pfade */
+  times: async (paths: string[]): Promise<(number | null)[]> => { const out: (number | null)[] = []; for (let i = 0; i < paths.length; i += 50) { const l = paths.slice(i, i + 50); out.push(...api?.system ? await api.system.times(l) : l.map(() => null)) } return out }
 }
 /** Platinendatei per Pfad lesen (nur Desktop-Anwendung, nur Platinendateien); null = nicht möglich oder nicht gefunden */
 export async function readBoardPath(path: string): Promise<OpenedFile | null> {
