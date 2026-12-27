@@ -89,6 +89,8 @@ export function loadSymbol(id: string): Promise<LibSymbol> {
 // ---------- Footprint zu einem Kürzel ----------
 /** null nur, wenn es den Footprint sicher nicht gibt (404) – ein Aussetzer des Netzlaufwerks darf nicht bis zum Neustart „fehlt" heißen */
 const fpCache = new Map<string, Footprint | null>()
+/** Ein anderer Bibliotheksordner gilt: auch, was in der bisherigen fehlte, neu suchen */
+export const dropLibraryCache = () => { symCache.clear(); fpCache.clear() }
 export async function loadFootprint(id: string): Promise<Footprint | null> {
   if (fpCache.has(id)) return fpCache.get(id)!
   let fp: Footprint | null = null, gone = false

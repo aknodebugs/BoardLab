@@ -12,6 +12,7 @@ import { datasheetFile, handleExt, type ExtCtx } from '../net/ext'
 import { fileIn } from '../net/incoming'
 import { readCapped } from '../net/safeFetch'
 import { defaultSettingsFile, readSettings, updateSettings } from '../net/settings'
+import { findLibraryPlace, isThere, libraryIndexOf } from './erreichbar'
 import { keepFolder, startAt } from './lastFolder'
 import { setupAssistant } from './assistant'
 import { setupClaude } from './claudeIpc'
@@ -37,7 +38,6 @@ const rendererDir = join(here, '../renderer')
 // auch der MCP-Server. Abgeleitete Fassungen wie die Update-Testvariante bekommen eigene Einstellungen, damit sie nie
 // den Bibliotheksordner oder die DigiKey-Zugangsdaten der echten Anwendung lesen oder überschreiben.
 const settingsFile = /^boardlab$/i.test(app.getName()) ? defaultSettingsFile() : join(app.getPath('userData'), 'settings.json')
-const hasLibrary = (dir: string) => existsSync(join(dir, 'index', 'footprints.json'))
 const rememberLibrary = (dir: string) => { try { updateSettings(settingsFile, s => { s.libraryDir = dir }) } catch { /* nur Komfort */ } }
 /**
  * Bauteilbibliothek (KiCad-Footprints, -Symbole, -3D-Modelle, Suchindex). Reihenfolge: BOARDLAB_LIB, der in den
@@ -45,18 +45,21 @@ const rememberLibrary = (dir: string) => { try { updateSettings(settingsFile, s 
  * Ein gefundener Ordner wird gemerkt – so findet ihn auch die installierte Anwendung, die an anderer Stelle liegt.
  * Gibt es nirgends eine volle Bibliothek, gilt die mitgelieferte Grundbibliothek (resources/grundbibliothek, nur die
  * Teile der Bausteine) – sie wird nie gemerkt, damit eine später eingerichtete volle Bibliothek sofort Vorrang hat.
+ * Antwortet das Laufwerk des eingestellten Ordners nicht, startet BoardLab mit der mitgelieferten und wechselt, sobald er wieder da ist.
  */
-function findLibrary(): string {
-  if (process.env.BOARDLAB_LIB) return resolve(process.env.BOARDLAB_LIB)
-  const { libraryDir: set } = readSettings(settingsFile), saved = typeof set === 'string' ? set : ''
-  const usual = [join(here, '../../..'), dirname(process.execPath), join(homedir(), 'Documents')].map(d => join(d, 'BoardLab-Bibliothek'))
-  const found = [saved, ...usual].find(d => d && hasLibrary(d))
-  if (found && found !== saved) rememberLibrary(resolve(found))
-  if (found) return resolve(found)
-  // installiert: <Programm>/resources/grundbibliothek, in der Entwicklung: <Projekt>/resources/grundbibliothek (out/main → ../..)
-  return findGrundbibliothek(join(here, '../..')) || resolve(saved || usual[2])
+async function findLibrary() {
+  const { libraryDir: set } = readSettings(settingsFile), usual = [join(here, '../../..'), dirname(process.execPath), join(homedir(), 'Documents')].map(d => join(d, 'BoardLab-Bibliothek'))
+  const p = await findLibraryPlace({ fixed: process.env.BOARDLAB_LIB && resolve(process.env.BOARDLAB_LIB), saved: typeof set === 'string' && set ? resolve(set) : '', usual, grund })
+  if (p.remember) rememberLibrary(p.dir)
+  libraryWaits = p.waiting ?? ''; useLibrary(p.dir); extCtx.libDir = libraryDataDir(p.dir, settingsFile)
 }
-let libraryDir = findLibrary()
+// installiert: <Programm>/resources/grundbibliothek, in der Entwicklung: <Projekt>/resources/grundbibliothek (out/main → ../..)
+const grund = findGrundbibliothek(join(here, '../..'))
+/** Bis findLibrary fertig ist, gilt die mitgelieferte; das Fenster wartet darauf (höchstens ein paar Fristen von 1 s) */
+let libraryDir = grund, libraryGrund = true
+setAppLibraryDir(grund)
+/** Eingestellter Ordner, dessen Laufwerk gerade nicht antwortet */
+let libraryWaits = ''
 /**
  * Der Assistent (MCP-Sitzung in src/assistant/live.ts, läuft hier im Hauptprozess) bestimmt seinen Ordner mit
  * libraryDir() aus src/mcp/session.ts. Ohne die Übergabe könnte er einen anderen Ordner nehmen als das Fenster: Die
@@ -67,12 +70,11 @@ let libraryDir = findLibrary()
  * eingerichtete volle Bibliothek nicht.
  */
 const useLibrary = (dir: string) => {
-  libraryDir = dir; setAppLibraryDir(dir)
+  libraryDir = dir; libraryGrund = isGrundbibliothek(dir); setAppLibraryDir(dir)
   // Der MCP-Server, den Claude startet, nimmt denselben Ordner; findet das Fenster nur die mitgelieferte, sucht er selbst.
   // Dazu der Ort des Programms: Als Erweiterung (.mcpb) läuft er nicht daraus und könnte es sonst nicht öffnen.
-  if (/^boardlab$/i.test(app.getName())) writeShared({ ...(isGrundbibliothek(dir) ? {} : { libraryDir: dir }), ...(app.isPackaged ? { app: process.execPath } : {}) })
+  if (/^boardlab$/i.test(app.getName())) writeShared({ ...(libraryWaits ? { libraryDir: libraryWaits } : libraryGrund ? {} : { libraryDir: dir }), ...(app.isPackaged ? { app: process.execPath } : {}) })
 }
-useLibrary(libraryDir)
 
 // Die Oberfläche läuft unter app://boardlab statt file:// – nur so dürfen Hintergrund-Threads
 // weitere Dateien nachladen (z. B. den STEP-Leser als WebAssembly).
@@ -128,13 +130,13 @@ function createWindow() {
 // Dialoge hängen am Hauptfenster (modal): Solange einer offen ist, lässt sich das Fenster nicht bedienen – sonst könnte
 // z. B. während „Speichern unter …" ein anderes Projekt geöffnet werden.
 const openDialog = async (given: Electron.OpenDialogOptions) => {
-  const o = { ...given, defaultPath: startAt(settingsFile, given.defaultPath) }
+  const o = { ...given, defaultPath: await startAt(settingsFile, given.defaultPath) }
   const r = await (mainWin ? dialog.showOpenDialog(mainWin, o) : dialog.showOpenDialog(o))
   if (!r.canceled && !o.properties?.includes('openDirectory')) keepFolder(settingsFile, r.filePaths[0])
   return r
 }
 const saveDialog = async (given: Electron.SaveDialogOptions) => {
-  const o = { ...given, defaultPath: startAt(settingsFile, given.defaultPath) }
+  const o = { ...given, defaultPath: await startAt(settingsFile, given.defaultPath) }
   const r = await (mainWin ? dialog.showSaveDialog(mainWin, o) : dialog.showSaveDialog(o))
   if (!r.canceled) keepFolder(settingsFile, r.filePath)
   return r
@@ -410,16 +412,26 @@ const extCtx: ExtCtx = {
     return (await (mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))).response === 0
   }
 }
-const libraryInfo = () => ({ dir: libraryDir, found: hasLibrary(libraryDir), grund: isGrundbibliothek(libraryDir) })
+const libraryInfo = async () => ({ dir: libraryDir, found: await isThere(libraryIndexOf(libraryDir)) === true, grund: libraryGrund, ...(libraryWaits ? { waits: libraryWaits } : {}) })
+const libraryReady = findLibrary().catch(e => console.error('Bibliothek suchen:', e))
+// Der eingestellte Ordner antwortete beim Start nicht: nachsehen, bis das Laufwerk wieder da ist, und dann wechseln
+setInterval(() => {
+  const dir = libraryWaits; if (!dir) return
+  void isThere(libraryIndexOf(dir)).then(yes => {
+    if (!yes || libraryWaits !== dir) return
+    libraryWaits = ''; useLibrary(dir); extCtx.libDir = libraryDataDir(dir, settingsFile)
+    if (mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('library:changed')
+  })
+}, 20_000).unref()
 ipcMain.handle('library:info', libraryInfo)
 /** Bibliotheksordner auswählen; gilt sofort und wird in den Einstellungen gemerkt. */
 ipcMain.handle('library:choose', async () => {
   const r = await openDialog({ title: 'Ordner der Bauteilbibliothek wählen (BoardLab-Bibliothek)', defaultPath: libraryDir, properties: ['openDirectory'] })
   if (r.canceled || !r.filePaths[0]) return null
   const dir = resolve(r.filePaths[0])
-  if (!hasLibrary(dir)) return { dir, found: false }
-  useLibrary(dir); extCtx.libDir = libraryDataDir(dir, settingsFile)
-  if (!isGrundbibliothek(dir)) rememberLibrary(dir)
+  if (!await isThere(libraryIndexOf(dir), 10_000)) return { dir, found: false }
+  libraryWaits = ''; useLibrary(dir); extCtx.libDir = libraryDataDir(dir, settingsFile)
+  if (!libraryGrund) rememberLibrary(dir)
   return libraryInfo()
 })
 /** Datenblatt einmal laden, lokal ablegen und mit dem PDF-Programm öffnen. */
@@ -500,7 +512,7 @@ ipcMain.handle('backup:dropShelf', async (_e, id: unknown) => { await dropShelf(
 const allowed = (permission: string) => permission === 'clipboard-sanitized-write'
 const lockDown = (s: Electron.Session, may: (permission: string) => boolean) => { s.setPermissionRequestHandler((_w, p, done) => done(may(p))); s.setPermissionCheckHandler((_w, p) => may(p)) }
 
-app.whenReady().then(() => {
+app.whenReady().then(async () => {
   lockDown(session.defaultSession, allowed)
   Menu.setApplicationMenu(Menu.buildFromTemplate(appMenu(!!devUrl)))
   protocol.handle('app', async req => {
@@ -525,7 +537,8 @@ app.whenReady().then(() => {
   // Ein Fehler in der Update-Einrichtung darf nie das Fenster verhindern
   // Die mitgelieferte Grundbibliothek liegt absichtlich im Programmordner und kommt mit jedem Update neu – sie darf die
   // Warnung „Bibliothek liegt im Programmordner" nicht auslösen, darum bekommt die Update-Prüfung dann keinen Ordner.
-  try { setupUpdater(() => mainWin, () => isGrundbibliothek(libraryDir) ? '' : libraryDir, claude.busy, () => gate.release()) } catch (e) { console.error('Update-Einrichtung:', e) }
+  try { setupUpdater(() => mainWin, () => libraryGrund ? '' : libraryDir, claude.busy, () => gate.release()) } catch (e) { console.error('Update-Einrichtung:', e) }
+  await libraryReady
   createWindow()
   app.on('activate', () => { if (BrowserWindow.getAllWindows().length === 0) createWindow() })
 })

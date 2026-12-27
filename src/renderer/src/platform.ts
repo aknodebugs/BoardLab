@@ -46,6 +46,7 @@ interface Api {
   readBoard?(path: string): Promise<OpenedFile | null>
   openDatasheet?(code: string): Promise<string>
   libraryInfo?(): Promise<LibraryInfo>
+  onLibraryChange?(cb: () => void): () => void
   chooseLibrary?(): Promise<LibraryInfo | null>
   backup?: { write(name: string, text: string, slot?: BackupSlot): Promise<void>; read(slot?: BackupSlot): Promise<Backup | null>; clear(slot?: BackupSlot): Promise<void>
     shelf?(): Promise<ShelfItem[]>; shelve?(name: string, text: string, claude: boolean, left?: boolean): Promise<string[]>; onChange?(cb: () => void): () => void; befores?(): Promise<BeforeItem[]>; fromBefore?(id: string): Promise<Backup | null>; dropBefore?(id: string): Promise<void>; dropSame?(text: string): Promise<void>; putAside?(): Promise<void>; fromShelf?(id: string): Promise<Backup | null>; dropShelf?(id: string): Promise<void> }
@@ -205,7 +206,7 @@ export interface OwnDesk {
   told(text: string): void
 }
 /** grund: der Ordner ist die mitgelieferte Grundbibliothek (nur die Teile der Bausteine) */
-export interface LibraryInfo { dir: string; found: boolean; grund?: boolean }
+export interface LibraryInfo { dir: string; found: boolean; grund?: boolean; /** eingestellter Ordner, dessen Laufwerk gerade nicht antwortet: Bis dahin gilt die mitgelieferte Bibliothek */ waits?: string }
 /** Datei, mit der das Programm gestartet wurde (nur in der Desktop-Anwendung). */
 export const initialBoardFile = async () => (await api?.initialBoard?.()) ?? null
 const api = (window as unknown as { boardlab?: Api }).boardlab
@@ -348,6 +349,8 @@ export async function openDatasheet(code: string): Promise<string> {
 }
 
 /** Ordner der Bauteilbibliothek (nur in der Desktop-Anwendung bekannt und änderbar). */
+/** Das Laufwerk der Bibliothek antwortet wieder, ab jetzt gilt der eingestellte Ordner: Zwischenspeicher leeren */
+export const onLibraryChange = (cb: () => void): (() => void) => api?.onLibraryChange?.(cb) ?? (() => undefined)
 export const libraryInfo = async (): Promise<LibraryInfo | null> => (await api?.libraryInfo?.()) ?? null
 export const canChooseLibrary = !!api?.chooseLibrary
 export const chooseLibrary = async (): Promise<LibraryInfo | null> => (await api?.chooseLibrary?.()) ?? null

@@ -25,7 +25,9 @@ contextBridge.exposeInMainWorld('boardlab', {
   nearModel: (board: string, rel: string): Promise<{ bytes?: Uint8Array; error?: string } | null> => ipcRenderer.invoke('board:model', board, rel),
   droppedBoard: (file: File): Promise<string | null> => ipcRenderer.invoke('board:dropped', webUtils.getPathForFile(file)),
   readDropped: (path: string): Promise<BoardFile> => ipcRenderer.invoke('board:readDropped', path),
-  libraryInfo: (): Promise<{ dir: string; found: boolean; grund?: boolean }> => ipcRenderer.invoke('library:info'),
+  /** Das Laufwerk der Bibliothek antwortet wieder: Es gilt jetzt der eingestellte Ordner */
+  onLibraryChange: (cb: () => void) => { const h = () => cb(); ipcRenderer.on('library:changed', h); return () => { ipcRenderer.removeListener('library:changed', h) } },
+  libraryInfo: (): Promise<{ dir: string; found: boolean; grund?: boolean; waits?: string }> => ipcRenderer.invoke('library:info'),
   chooseLibrary: (): Promise<{ dir: string; found: boolean; grund?: boolean } | null> => ipcRenderer.invoke('library:choose'),
   openDatasheet: (code: string): Promise<string> => ipcRenderer.invoke('datasheet:open', code),
   saveFile: (name: string, content: string, isDataUrl = false): Promise<string | false> => ipcRenderer.invoke('file:save', name, content, isDataUrl),
