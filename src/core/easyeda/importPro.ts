@@ -6,7 +6,7 @@ import { unzipSync, strFromU8 } from 'fflate'
 import type { Ban, Board, Cutout, Footprint, Graphic, Pad, Pour, Shape, TextItem, Track, Vec2, Via, Zone } from '../model'
 import { viaOn, viaSpan } from '../model'
 import { add, arcPoints, circlePoints, customPad, distToLoop, distToSegment, emptyBBox, evenOdd, offsetLoops, pointInPoly, polyArea, rotate, shapeBBox, uniteAreas } from '../geom'
-import { footprintName, importEasyedaProSchematic, partFields, symbolPins } from './importProSch'
+import { footprintName, importEasyedaProSchematic, noBomNote, partFields, symbolPins } from './importProSch'
 import { besideNote, mainsNote } from '../import/boardNotes'
 import { looseEdge } from '../import/looseEdge'
 import type { PinTable } from '../pinNames'
@@ -441,7 +441,8 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
   const note: Note = { offsetPads: 0, oddSlots: 0, special: 0, fonts: new Map(), edges: new Map() }
 
   // ---------- Bauteile ----------
-  const noBom: string[] = [], noFootprint: string[] = [], movedRef: string[] = [], pinsOf = new Map<Doc, PinTable>()
+  /** ohne „Convert to PCB: no“: nicht bestückt nur wegen der fehlenden Stückliste */
+  const assumed = new Set<Footprint>(), noBom: string[] = [], noFootprint: string[] = [], movedRef: string[] = [], pinsOf = new Map<Doc, PinTable>()
   for (const o of pcb.objs) {
     if (o.type !== 'COMPONENT') continue
     const a = attrs.get(o.id) ?? [], av = (k: string) => str(a.find(x => x.key === k)?.value)
@@ -460,6 +461,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
     // Pinnamen stehen im Symbol des Bauteils; es gehört zum selben Eintrag wie die Bauform
     const sym = [av('Symbol'), jsonUuid(ca.SymbolName), str(da.Symbol), jsonUuid(da.SymbolName)].map(id => find('SYMBOL', id)).find(Boolean)
     if (sym) { let t = pinsOf.get(sym); if (!t) pinsOf.set(sym, t = symbolPins(sym)); t.put(f.pads) }
+    if (pf.dnp && !pf.noPcb) assumed.add(f)
     vias.push(...own.vias); pourCutouts.push(...own.regions)
     for (const l of own.edge) l.slice(1).forEach((p, k) => edge.push({ t: 'line', a: l[k], b: p, w: 0 }))
     if (f.role) { f.excludeFromBom = true; f.excludeFromPos = true; f.dnp = false } else if (pf.noBom && !pf.dnp) noBom.push(f.ref || '?')
@@ -477,7 +479,8 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
   if (noFootprint.length) warnings.push(`Ohne Bauform in der Projektdatei (${noFootprint.length}): ${noFootprint.slice(0, 20).join(', ')}${noFootprint.length > 20 ? ' …' : ''}`)
   if (movedRef.length) warnings.push(refNote(movedRef))
   if (noBom.length) warnings.push(`Nicht in der Stückliste, aber auf der Platine gezeigt (in EasyEDA „Add into BOM: no"): ${noBom.slice(0, 20).join(', ')}${noBom.length > 20 ? ' …' : ''}. Falls ein Teil nicht bestückt wird, im Bauteil „nicht bestücken" setzen.`)
-  const dnp = footprints.filter(f => f.dnp).map(f => f.ref)
+  const guess = footprints.filter(f => f.dnp && assumed.has(f)).map(f => f.ref || '?'), dnp = footprints.filter(f => f.dnp && !assumed.has(f)).map(f => f.ref)
+  if (guess.length) warnings.push(noBomNote(guess))
   if (dnp.length) warnings.push(`Als „nicht bestückt" übernommen: ${dnp.slice(0, 20).join(', ')}${dnp.length > 20 ? ' …' : ''}`)
 
   // ---------- freie Objekte der Platine ----------

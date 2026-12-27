@@ -155,6 +155,10 @@ try {
     }
     let no = ''; try { meshStep([{ name: 'offen', color: '#000000', mesh: { position: Float32Array.from([0, 0, 0, 1, 0, 0, 0, 1, 0]), index: Uint32Array.from([0, 1, 2]) } }], 'x') } catch (e) { no = (e as Error).message }
     ok(/nicht geschlossen/.test(no), 'ein offenes Netz wird kein STEP')
+    // Sanduhr aus zwei Pyramidenstümpfen: Die drei Ecken der Taille liegen unter der Schreibgenauigkeit zusammen, lassen sich aber nicht verschmelzen
+    const ring = (s: number, z: number) => [[s, 0, z], [-s, s, z], [-s, -s, z]].flat(), wall = (a: number, b: number) => [0, 1, 2].flatMap(i => { const j = (i + 1) % 3; return [a + i, a + j, b + j, a + i, b + j, b + i] })
+    const waist = meshStep([{ name: 'taille', color: '#000000', mesh: { position: Float32Array.from([...ring(5, -5), ...ring(1e-6, 0), ...ring(5, 5)]), index: Uint32Array.from([0, 2, 1, ...wall(0, 3), ...wall(3, 6), 6, 7, 8]) } }], 'x').text
+    ok(!/DIRECTION\('',\(0\.?0*,0\.?0*,0\.?0*\)\)/.test(waist), 'zusammenfallende Ecken: keine Richtung (0,0,0) in der STEP-Datei')
   }
   const strange = join(work, 'mein.3mf'); writeFileSync(strange, 'Handarbeit')
   r = await box({ action: 'export', path: strange }); ok(r.error && /wird nicht überschrieben/.test(r.text) && readFileSync(strange, 'utf8') === 'Handarbeit', 'fremde Datei bleibt stehen')
@@ -186,6 +190,8 @@ try {
     (gr_rect (start 0 0) (end 50 30) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts")))`)) as Board
   s.board = mains; r = await box({ action: 'info' })
   ok(!r.error && r.json.not_checked.some((x: string) => /Netzspannung auf der Platine \(L, N\).*Schutz gegen Berühren ist nicht geprüft.*Fachkraft/.test(x)), 'Netzspannung: Berührungsschutz steht als nicht geprüft da')
+  s.board = { ...mains, nets: ['', 'L1', 'N'], footprints: mains.footprints.map(f => ({ ...f, value: 'Klemme' })) }; r = await box({ action: 'info' })
+  ok(!r.error && r.json.not_checked.some((x: string) => /Offene Frage: Führen L1, N Netzspannung.*Berühren ist dann nicht geprüft/.test(x)), 'L1 und N ohne Beleg: Rückfrage, auch zum Berührungsschutz')
 } finally { await c.close(); rmSync(root, { recursive: true, force: true }) }
 console.log(failed ? `\n${failed} Fehler` : '\nGehäuse aus dem Chat: alles in Ordnung')
 process.exit(failed ? 1 : 0)

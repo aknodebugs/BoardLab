@@ -7,7 +7,7 @@ export interface ImportNote { level: NoteLevel; topic: string; text: string; /**
 const INFO = [
   /^Abgleich Schaltplan.*stimmen mit den Pad-Netzen überein/, /^Schaltplan: .*(Zeichnung\/Grafik auf dem Blatt|nebeneinander gelegt|Symbole ohne Anschluss|übernommen ist der zur Platine gehörende)/,
   /auf der Platine bewegt sich dadurch nichts/, /gegen Verschieben gesperrt/, /gelten als Löcher ohne Hülse/, /^Welche Lagen gedruckt werden, steht nicht/,
-  /^Das Projekt (enthält \d+ Platinen|hat mehrere Zweige) – geöffnet ist/, /^Die Fusion-Datei enthält \d+ Fassungen/, /ist ein Nutzen aus .* eingestellt/, /^Als „nicht bestückt" übernommen/
+  /^Das Projekt (enthält \d+ Platinen|hat mehrere Zweige) – geöffnet ist/, /^Die Fusion-Datei enthält \d+ Fassungen/, /ist ein Nutzen aus .* eingestellt/, /^Als „nicht bestückt" übernommen:/
 ]
 /** Etwas fehlt, ist unklar oder lässt sich so nicht fertigen: Darauf dürfen keine Berechnung und keine Bestellung bauen */
 const WICHTIG = /\bfehl(t|en)\b|nicht lesbar|unlesbar|ließ(en)? sich nicht|beschädigt|unvollständig|abgeschnitten|widerspr|nicht zusammen|stimmen nicht|\d+ Abweichung|niemand fertigen|bleiben leer|ist leer|sind nicht gefüllt|aber nicht gefüllt|haben in der Datei keine (Füllung|echte Bohrung)|weggelassen|zu viel Kupfer|neben der Platine|kein Netz zugewiesen|sind offen|(ist|wird) angenommen|um alle Elemente angenommen|Netzspannung|bitte\b[^.]{0,80}\b(prüfen|ansehen|vergleichen|setzen)\b/i

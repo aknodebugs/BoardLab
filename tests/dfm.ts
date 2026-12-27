@@ -195,6 +195,8 @@ console.log('Grenzfälle')
   // Nur Schrift im Bestückungsdruck
   const txt = (t: string) => { const b = base(); b.footprints.push(fp('D1', 'LED_SMD:LED_0603_1608Metric', { x: 20, y: 20 }, [pad('1', -0.8, 0, 0.8, 0.95, 1), pad('2', 0.8, 0, 0.8, 0.95, 2)])); b.texts.push({ layer: 'F.SilkS', text: t, at: { x: 18.4, y: 20 }, rot: 0, size: 1, thickness: 0.15, mirror: false }); return b }
   ok(['K', '+', '-', '1'].every(t => state(txt(t), 'polarity') === 'ok') && hit(txt('Version 3'), 'polarity', 'warn', 'none') && state(txt(' '), 'polarity') === 'open', 'reine Schrift ist Bestückungsdruck: „K", „+", „-" oder „1" am Pad reicht, fremder Text nicht')
+  const nah = txt('R7'); nah.footprints.push(R0402('R7', 30, 20))
+  ok(hit(nah, 'polarity', 'warn', 'none') && ['PIN1', 'KATHODE'].every(t => state(txt(t), 'polarity') === 'ok'), 'Bezeichner des Nachbarn als freier Text ist kein Polungszeichen, ausgeschriebenes „PIN1" oder „KATHODE" schon')
   // Abbrechlöcher: gerade Reihen ja, Lochkranz und Lochfeld nein
   const bites = (l: { x: number; y: number; d?: number }[][]) => { const b = base(), pads = l.flat().map(q => pad('', q.x, q.y, q.d ?? 0.6, q.d ?? 0.6, 0, { type: 'np_thru', shape: 'circle', drill: { d: q.d ?? 0.6 }, layers: ['F.Mask', 'B.Mask'] })); b.footprints.push(fp('', 'x:LOCH', { x: 0, y: 0 }, pads)); return b }
   const row = (y: number, d2 = 0.6) => [0, 1, 2, 3, 4].map(i => ({ x: 20 + i, y, d: i === 2 ? d2 : 0.6 })), ring = (x: number) => [...Array(8)].map((_, i) => ({ x: x + 1.2 * Math.cos(i * Math.PI / 4), y: 20 + 1.2 * Math.sin(i * Math.PI / 4) })), field = (x: number) => [...Array(16)].map((_, i) => ({ x: x + i % 4, y: 40 + (i >> 2) }))

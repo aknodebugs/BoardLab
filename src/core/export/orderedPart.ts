@@ -77,7 +77,11 @@ function netSpan(board: Board | undefined, f: Footprint, volts?: NetVolts): { v:
   return { v: Math.abs(v[0] - v[1]), net: board.nets[Math.abs(v[0]) >= Math.abs(v[1]) ? l[0] : l[1]] }
 }
 const THT_PKG = /^(P?DIP|SIP|TO-?92|TO-?220|TO-?247|TO-?126|DO-?41|DO-?35|DO-?15|DO-?201)|through.?hole|plug-?in|插件/i
+const SMD_PKG = /^(SMD|T?SOT|SOIC|H?[TV]?S?SOP|MSOP|[UVWX]?QFN|[UVW]?DFN|[LTH]?QFP|BGA|LGA|SOD|SMA|SMB|SMC|D2?PAK|TO-?252|TO-?263|0201|0402|0603|0805|1206|1210|2512)(?![A-Z])/i
 const THT_DESCR = /through.?hole|插件/i
+
+/** Speicherausbau eines Espressif-Moduls („-N8R8“ = 8 MB Flash, 8 MB PSRAM). Das PSRAM belegt eigene Pins, -N8 und -N8R8 sind also nicht dasselbe Teil */
+const memoryOf = (t: string) => /^ESP32.*-([NH]\d+(?:R\d+V?)?)(?![A-Z0-9])/.exec(t.toUpperCase().trim())?.[1]
 
 /** Vergleicht ein Bauteil der Platine mit den Katalogangaben seiner LCSC-Nummer. */
 export function checkOrderedPart(board: Board | undefined, f: Footprint, p: CatalogPart, /** Netzspannungen, wenn der Aufrufer viele Teile prüft */ netV?: NetVolts): PartCheck {
@@ -129,17 +133,24 @@ export function checkOrderedPart(board: Board | undefined, f: Footprint, p: Cata
     if (ta && tb) { if (ta.code !== tb.code) add('package', 'stop', `Bauform ${ta.code} auf der Platine, bestellt würde ${tb.code}`) }
     else if (chipSize || da && db) { /* gleich, siehe oben */ }
     // ein Wärmepad zählt mal mit, mal nicht; Wärme-Vias tragen oft eigene Nummern → nur melden, wenn Pole fehlen oder viele zu viel sind
-    else if (n !== undefined) { if (pins < n || (pins > n + 1 && !isCatalogFootprint(board, f) && pins > n * 1.3)) add('package', 'stop', `${name} hat ${pins} Anschlüsse, bestellt würde ${pkg} mit ${n}`) }
+    else if (n !== undefined) {
+      // Dazwischen (SOIC-8 mit 10 gelöteten Pads) lässt sich nicht sagen, ob es Teile des Wärmepads sind: offen, nicht in Ordnung
+      const leads = new Set(f.pads.filter(x => isPin(x) && x.type === 'smd').map(x => x.num)).size
+      if (pins < n || (pins > n + 1 && !isCatalogFootprint(board, f) && pins > n * 1.3)) add('package', 'stop', `${name} hat ${pins} Anschlüsse, bestellt würde ${pkg} mit ${n}`)
+      else if (leads > n + 1 && !isCatalogFootprint(board, f)) missing.push('package')
+    }
     else missing.push('package')
   }
   // Bestückungsart
   const smdOnly = f.pads.some(x => x.type === 'smd') && !f.pads.some(x => x.type === 'thru' && isPin(x)), thtOnly = !f.pads.some(x => x.type === 'smd') && f.pads.some(x => x.type === 'thru')
   if (smdOnly && (THT_PKG.test(pkg) || THT_DESCR.test(descr)) && !/SMD|SMT|gull/i.test(pkg + ' ' + descr)) add('mount', 'stop', `bedrahtetes Teil (${pkg || 'laut Beschreibung'}) auf SMD-Pads`)
-  if (thtOnly && /^(SMD|SOT|SOIC|SOP|TSSOP|MSOP|QFN|DFN|LQFP|SOD|SMA|SMB|SMC)\b/i.test(pkg)) add('mount', 'stop', `SMD-Teil (${pkg}) auf Durchsteck-Pads`)
+  if (thtOnly && SMD_PKG.test(pkg)) add('mount', 'stop', `SMD-Teil (${pkg}) auf Durchsteck-Pads`)
   // Herstellernummer: steht eine andere im Projekt, ist LCSC-Nummer oder MPN falsch
   // (bei Widerständen, Kondensatoren, Spulen ist ein gleichwertiges Teil eines anderen Herstellers üblich – dort zählen die Werte)
   const mpn = kind === 'teil' ? mpnOf(f.props) : ''
-  if (mpn && p.mpn) { const a = baseMpn(mpn), b = baseMpn(p.mpn); if (a.length >= 4 && b.length >= 4 && !a.startsWith(b) && !b.startsWith(a)) add('mpn', 'warn', `im Projekt steht ${mpn}, die LCSC-Nummer gehört zu ${p.mpn}`) }
+  const mem = memoryOf(mpn) ?? memoryOf(v), got = memoryOf(p.mpn ?? '')
+  if (kind === 'teil' && mem && got && mem !== got) add('mpn', 'warn', `Speicherausbau ${mem} verlangt, bestellt würde ${p.mpn}`)
+  else if (mpn && p.mpn) { const a = baseMpn(mpn), b = baseMpn(p.mpn); if (a.length >= 4 && b.length >= 4 && !a.startsWith(b) && !b.startsWith(a)) add('mpn', 'warn', `im Projekt steht ${mpn}, die LCSC-Nummer gehört zu ${p.mpn}`) }
   // Steht der Typ im Wertfeld, muss die bestellte Teilenummer dazu passen: Reglerspannung, Kanal, Quarzfrequenz, sonst der Name selbst
   if (kind === 'teil') {
     const want = v.toUpperCase().replace(/[\s_/-]/g, ''), have = (p.mpn ?? '').toUpperCase().replace(/[\s_/-]/g, ''), s1 = findSeed(v), s2 = have ? findSeed(p.mpn!) : undefined

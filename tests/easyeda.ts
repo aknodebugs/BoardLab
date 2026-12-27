@@ -1,4 +1,5 @@
 // EasyEDA-Pro-Import prüfen:  npx tsx tests/easyeda.ts [Projektdateien .epro2/.epru/.zip ...]
+import { importNotes } from '../src/core/import/notes'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { strToU8, zipSync } from 'fflate'
@@ -91,6 +92,7 @@ ok(b.graphics.some(g => g.layer === 'F.SilkS') && r1.graphics.some(g => g.layer 
 }
 const r2 = b.footprints.find(f => f.ref === 'R2')
 ok(!!r2 && r2.excludeFromBom && r2.dnp && !r1.dnp && !r1.excludeFromBom, '„Add into BOM: no" am platzierten Bauteil: nicht in der Stückliste und nicht bestückt (auch nicht in 3D)')
+{ const n = importNotes(b.warnings).filter(x => /„nicht bestückt" übernommen/.test(x.text)); ok(n.length === 1 && n[0].level === 'beachten' && /Add into BOM.*R2/.test(n[0].text), 'diese Annahme steht mit Grund unter „Bitte beachten"') }
 ok(!!b.rules && near(b.rules!.trackWidth, 0.254) && near(b.rules!.clearance, 0.2032) && near(b.rules!.viaDia, 0.61, 0.01) && near(b.rules!.viaDrill, 0.305, 0.01), 'Regeln aus der Datei (Breite, Abstand, Via)')
 let msg = ''; try { importEasyedaProText(line('DOCHEAD', '', { docType: 'SCH_PAGE', uuid: 'x' }), 'x') } catch (e) { msg = (e as Error).message }
 ok(/keine Platine/.test(msg), 'Projekt ohne Platine wird verständlich abgelehnt')

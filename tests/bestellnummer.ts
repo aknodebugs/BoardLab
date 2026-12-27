@@ -3,7 +3,7 @@
 import { BLOCKS } from '../src/core/schematic/blocks'
 import { IO_BLOCKS } from '../src/core/design/io'
 import { MODULE_BLOCKS } from '../src/core/design/modules'
-import { checkNumber, sameMeaning } from '../src/core/export/partNumber'
+import { checkNumber, faradOfMpn, henryOfMpn, sameMeaning } from '../src/core/export/partNumber'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
@@ -30,5 +30,18 @@ for (const [want, ref, value, lib, code] of [['falsch', 'R1', '10k 0,1%', R06, '
   ['passt', 'U1', 'AMS1117 3.3V', S223, 'C6186'], ['unbekannt', 'U1', 'AMS1117', S223, 'C6186'], ['falsch', 'U1', 'AMS1117-5.0', S223, 'C6186'], ['unbekannt', 'L1', '6,8µH 5A', 'Inductor_SMD:L_Cenker_CKCS5040', 'C354608'], ['unbekannt', 'C5', '470µF/25V', 'Capacitor_SMD:CP_Elec_8x10.5', 'C2895277'], ['unbekannt', 'D1', 'rot/grün', LED, 'C2286']
 ] as const) ok(st(ref, value, lib, code) === want, `${ref} ${value} mit ${code}: ${want} – ist ${st(ref, value, lib, code)}`)
 for (const [ref, a, b, want] of [['R1', '10k', '10k 0,1%', false], ['R1', '1M', '1m', false], ['C1', '100n X7R', '100n C0G', false], ['L1', '10µH 3A', '10µH 1A', false], ['D1', 'SMAJ5.0A', 'SMAJ50A', false], ['J1', 'JST 4-pol', 'JST 5-pol', false], ['J1', 'USB-C', 'Micro-USB', false], ['R1', '100', '100 0603', true], ['C1', '10µF/25V', '10µF 25 V', true]] as const)
+  ok(sameMeaning(ref, a, b) === want, `${ref}: „${a}" und „${b}" ${want ? 'sind dasselbe Teil' : 'sind verschiedene Teile'}`)
+// Herstellernummer als Wert: Der Typ stimmt, der Platz muss trotzdem passen
+const R08 = 'Resistor_SMD:R_0805_2012Metric', SOT = 'Package_TO_SOT_SMD:SOT-23', MM = '0603WAF1002T5E'
+for (const [want, ref, value, lib, code] of [['falsch', 'R1', MM, R08, 'C25804'], ['passt', 'R1', MM, R06, 'C25804'], ['passt', 'R1', MM, 'EasyEDA:R0603', 'C25804'], ['falsch', 'R1', MM, 'EasyEDA:R0805', 'C25804'], ['falsch', 'R1', '10k', 'EasyEDA:R0805', 'C25804'], ['unbekannt', 'R1', MM, 'Eigene:Widerstand', 'C25804'],
+  ['falsch', 'C1', 'CC0603KRX7R9BB104', C08, 'C14663'], ['passt', 'C1', 'CC0603KRX7R9BB104', C06, 'C14663'], ['unbekannt', 'L1', 'FNR4030S2R2MT', 'Inductor_SMD:L_0603_1608Metric', 'C167869'], ['passt', 'L1', 'FNR4030S2R2MT', 'Inductor_SMD:L_Changjiang_FNR4030S', 'C167869'], ['unbekannt', 'F1', '1812L050PR', 'Fuse:Fuse_1206_3216Metric', 'C151169'],
+  ['unbekannt', 'C1', '22µF/16V', 'Capacitor_Tantalum_SMD:CP_EIA-7343-31_Kemet-D', 'C8020'], ['passt', 'C1', '22µF/16V', 'Capacitor_Tantalum_SMD:CP_EIA-3528-21_Kemet-B', 'C8020'], ['falsch', 'C1', '100n 1kV', C06, 'C14663'], ['falsch', 'FB1', '120R', 'Inductor_SMD:L_0603_1608Metric', 'C22787'],
+  ['unbekannt', 'D1', 'BAT54', SOT, 'C47546'], ['falsch', 'D1', 'BAT54C', SOT, 'C47546'], ['passt', 'D1', 'BAT54S', SOT, 'C47546'], ['unbekannt', 'U1', 'CH340', 'Package_SO:SOIC-16_3.9x9.9mm_P1.27mm', 'C84681'], ['unbekannt', 'U1', 'MAX809', SOT, 'C9965'], ['passt', 'U1', 'MAX809S', SOT, 'C9965'],
+  ['unbekannt', 'U1', 'ATmega328P', 'Package_DIP:DIP-28_W7.62mm', 'C14877'], ['unbekannt', 'U1', 'SN65HVD230', 'Package_DIP:DIP-8_W7.62mm', 'C12084'], ['unbekannt', 'U1', 'SN65HVD230', 'Package_SO:TSSOP-8_3x3mm_P0.65mm', 'C12084'], ['passt', 'U1', 'SN65HVD230', 'EasyEDA:SOP-8_L4.9-W3.9-P1.27-LS6.0-BL', 'C12084']
+] as const) ok(st(ref, value, lib, code) === want, `${ref} ${value} auf ${lib} mit ${code}: ${want} – ist ${st(ref, value, lib, code)}`)
+const near = (a: number | undefined, b: number) => a !== undefined && Math.abs(a - b) < 1e-3 * b
+ok(['AMS1117-3R3', 'ESP32-S3R8'].every(m => henryOfMpn(m) === undefined) && near(henryOfMpn('FNR4030S2R2MT'), 2.2e-6) && near(henryOfMpn('FXL0630-8R2-M'), 8.2e-6), 'Regler und Controller sind keine Drosseln')
+ok(near(faradOfMpn('C0603C104K5RAC7867'), 100e-9) && near(faradOfMpn('CC0603KRX7R9BB104'), 100e-9) && near(faradOfMpn('CC0603JRNPO9BN390'), 39e-12), 'Kemet: 104 = 100 nF, nicht die Gurtnummer am Ende')
+for (const [ref, a, b, want] of [['R1', '10k 10%', '10k 1%', false], ['R1', '10k 5%', '10k 1%', false], ['R1', '10k 5%', '10k', true], ['R1', '10k 1%', '10k 1 %', true], ['C1', '100n 1kV', '100n', false], ['J1', 'UART', 'SPI', true]] as const)
   ok(sameMeaning(ref, a, b) === want, `${ref}: „${a}" und „${b}" ${want ? 'sind dasselbe Teil' : 'sind verschiedene Teile'}`)
 console.log(failed ? `\n${failed} FEHLER` : '\nBestellnummern: alles in Ordnung'); process.exit(failed ? 1 : 0)

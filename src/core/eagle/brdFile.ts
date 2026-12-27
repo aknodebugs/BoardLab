@@ -3,7 +3,7 @@
 // („Bibliothekskoordinaten"); auf die Platine gesetzt wird mit einer Lage (Place).
 import type { Shape, Vec2 } from '../model'
 import { add, arcPoints, dist, rotate } from '../geom'
-import { realOf } from '../import/number'
+import { realOf, wildTurn } from '../import/number'
 import { all, type XmlNode } from './xml'
 
 export const num = (v: string | undefined, d = 0): number => realOf(v, d)
@@ -14,7 +14,7 @@ export const len = (v: string | undefined, d = 0): number => {
   return m ? realOf(m[1]) * UNIT[(m[2] ?? 'mm').toLowerCase()] : d
 }
 export const r4 = (v: number) => Math.round(v * 1e4) / 1e4
-export const norm = (a: number) => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : r }
+export const norm = (a: number) => { if (wildTurn(a)) return a; const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : r }
 export const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(Math.max(lo, hi), v))
 /** Ja/Nein-Angabe; fehlt sie, gilt d */
 export const yes = (v: string | undefined, d: boolean) => v === undefined ? d : !/^(no|off|false|0)$/i.test(v)

@@ -2,6 +2,7 @@
 // Zeilenhöhe (Ober- plus Unterlänge). Gezeichnet wird mit der eigenen Strichschrift – in der Höhe und Breite des Originals.
 import type { TextItem, Vec2 } from '../model'
 import { capsule, evenOdd, rotate, unionPolys } from '../geom'
+import { turn360 } from '../import/number'
 import { textStrokes, textWidthUnits } from '../export/strokeFont'
 
 /** je Schriftart: Zeilenhöhe und Großbuchstabenhöhe je Geviert, Laufweite gegenüber Arial, feste Zeichenbreite */
@@ -49,7 +50,7 @@ export function placeAltiumText(t: RawText): { item?: TextItem; areas?: { outer:
     wscale = own > 0 ? want / own : 1
   }
   if (!(size > 0.05)) return {}
-  const item: TextItem = { layer: t.layer, text: rows.join('\n'), at: t.at, rot: ((t.rot % 360) + 360) % 360, size: +size.toFixed(4), thickness: +thickness.toFixed(4), mirror: t.mirror, justify: 'left', vAlign: 'bottom', wscale: +wscale.toFixed(3) }
+  const item: TextItem = { layer: t.layer, text: rows.join('\n'), at: t.at, rot: turn360(t.rot), size: +size.toFixed(4), thickness: +thickness.toFixed(4), mirror: t.mirror, justify: 'left', vAlign: 'bottom', wscale: +wscale.toFixed(3) }
   if (!t.inverted) return { item }
   // Negativschrift: Kasten um den Text, die Striche bleiben frei
   const map = (x: number, y: number): Vec2 => { const p = rotate({ x: t.mirror ? -x : x, y: -y }, t.rot); return { x: t.at.x + p.x, y: t.at.y + p.y } }

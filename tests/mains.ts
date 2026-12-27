@@ -145,7 +145,7 @@ console.log('Erkennung')
   const nets = (names: string[], extra = '') => [...mainsOf(plate(names.map((net, i) => ({ ref: 'J' + (i + 1), x: 3 + 5 * i, y: 10, net })), extra)).hot.keys()].length
   ok(nets(['L1', 'L2', 'L_SW', 'N_SLEEP', 'PE_EN', 'L_LED']) === 0, 'L1, L2, L_SW, N_SLEEP, PE_EN, L_LED: keine Netzspannung')
   ok(nets(['PHASE_A', 'LINE_IN', 'AC_COUPLED', 'NETZTEIL_5V', 'DAC_OUT']) === 0, 'PHASE_A, LINE_IN, AC_COUPLED, NETZTEIL_5V: keine Netzspannung')
-  ok(nets(['L', 'N']) === 2 && nets(['L1', 'N']) === 2 && nets(['AC_L']) === 1 && nets(['230V_L', '230V_N']) === 2 && nets(['MAINS']) === 1, 'L/N nebeneinander, AC_L, 230V_L, MAINS: erkannt')
+  ok(nets(['L', 'N']) === 2 && nets(['AC_L']) === 1 && nets(['230V_L', '230V_N']) === 2 && nets(['MAINS']) === 1, 'L/N nebeneinander, AC_L, 230V_L, MAINS: erkannt')
   const part = (ref: string, value: string, a: string, b: string, y = 20) => `(footprint "T:X" (layer "F.Cu") (at 20 ${y}) (property "Reference" "${ref}") (property "Value" "${value}") (attr smd) (pad "1" smd rect (at -6 0) (size 1 1) (layers "F.Cu") {${a}}) (pad "2" smd rect (at 6 0) (size 1 1) (layers "F.Cu") {${b}}))`
   const of = (extra: string, names: string[]) => { const b = plate([], extra, names), m = mainsOf(b); return { hot: [...m.hot.keys()].map(i => b.nets[i]).sort().join(','), live: m.live.map(l => b.nets[l.net] + '/' + l.ref).join(',') } }
   ok(of(part('C1', '100nF 250V', 'VBUS_HV', 'GND') + part('F1', '2A 125V', 'VIN_RAW', 'VIN_F', 25), ['VBUS_HV', 'GND', 'VIN_RAW', 'VIN_F']).hot === '', 'Bemessungsspannung eines Kondensators oder einer Sicherung ist keine Netzspannung')
@@ -200,6 +200,12 @@ console.log('Kurze Namen (L1, L2, N, PE): Netzspannung nur mit Beleg, sonst Rüc
   ok(see(mk([['J1', 'X', { 1: ['AC_L', 'SW'], 2: ['N', 'SW'] }]])) === 'AC_L,N | ', 'eindeutiger Name schlägt jeden Pin')
 
   console.log(' Rückfrage statt Schweigen')
+  // L1 kann auch ein LED-Strang oder das Ende einer Drossel sein: neben N allein kein Beleg, aber auch kein Freispruch
+  const l1n = mk([['J1', 'Klemme', { 1: ['L1'], 2: ['N'] }], ['J2', 'DC', { 1: ['+5V'], 2: ['GND'] }]])
+  ok(see(l1n) === ' | L1,N' && says(l1n).length === 1 && says(l1n)[0].severity === 'warn' && /NICHT geprüft/.test(says(l1n)[0].text), 'L1 und N an einem Stecker ohne weiteren Beleg: Rückfrage – ' + see(l1n))
+  ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['L2'], 3: ['L3'], 4: ['N'] }]])) === 'L1,L2,L3,N | ', 'L1, L2, L3 und N: Drehstrom')
+  ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['N'] }], ['BR1', 'DB107', { 1: ['L1'], 2: ['N'], 3: ['HV+'], 4: ['HV-'] }]])).startsWith('HV+,HV-,L1,N'), 'L1 und N an einer Gleichrichterbrücke: Netzspannung')
+  ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['N'] }], ['U1', 'HLK-PM01', { 1: ['L1'], 2: ['N'], 3: ['+5V'], 4: ['GND'] }]])) === 'L1,N | ', 'L1 und N an einem Netzteilmodul: Netzspannung')
   ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['L2'], 3: ['L3'] }]])) === ' | L1,L2,L3', 'drei Außenleiter an einer Klemme ohne N (400 V oder Motor)')
   ok(see(mk([['J1', 'X', { 1: ['L'], 2: ['PE'] }]])) === ' | L', 'L mit Schutzleiter, ohne N')
   ok(see(mk([['J1', 'X', { 1: ['230V'], 2: ['GND'] }]])) === ' | 230V', 'Netz „230V" allein')

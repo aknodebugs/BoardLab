@@ -14,7 +14,7 @@ import { INSERTS } from '../core/case/tables'
 import { buildTestPiece } from '../core/case/testPiece'
 import { CASE_MATERIAL_IDS, defaultCase, FACE_LABEL, normalizeCase, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride } from '../core/case/types'
 import type { Board } from '../core/model'
-import { mainsNets } from '../core/safety/mains'
+import { mainsOf, unclearText } from '../core/safety/mains'
 import type { ToolFn } from './calcTools'
 import { drawCase, type CaseFrom, type Solid } from './casePicture'
 import { boardPowers } from './checks3'
@@ -138,9 +138,10 @@ function changed(s0: CaseSettings, a: Args, res: CaseResult): CaseSettings {
 // ---------- Antwort ----------
 /** Was die Rechnung nicht beurteilt; bei Netzspannung deutlich mehr */
 function protection(b: Board, d: Done): string[] {
-  const hot = [...mainsNets(b)].map(i => b.nets[i]).filter(Boolean), open = [...d.res.openings.filter(o => o.on).map(o => o.key), ...(d.s.ventsOn && d.s.vents.length ? ['Lüftungsschlitze'] : []), ...(d.s.fan?.on ? ['Lüfter'] : [])]
+  const mains = mainsOf(b), hot = [...mains.hot.keys()].map(i => b.nets[i]).filter(Boolean), open = [...d.res.openings.filter(o => o.on).map(o => o.key), ...(d.s.ventsOn && d.s.vents.length ? ['Lüftungsschlitze'] : []), ...(d.s.fan?.on ? ['Lüfter'] : [])]
   return [
     ...(hot.length ? [`Netzspannung auf der Platine (${hot.slice(0, 6).join(', ')}): Der Schutz gegen Berühren ist nicht geprüft. Offen sind ${open.slice(0, 12).join(', ') || 'keine Öffnungen'}; Abstand von dort und von den Metallschrauben und Einsätzen zu den Netzteilen, Brandverhalten des Kunststoffs und Zugentlastung muss eine Fachkraft beurteilen. Nicht ohne diese Prüfung in Betrieb nehmen.`] : []),
+    ...(!hot.length && mains.unclear.length ? [unclearText(b, mains.unclear) + ' Auch der Schutz gegen Berühren ist dann nicht geprüft.'] : []),
     'Schutzart (IP), Festigkeit und Brandverhalten sind nicht geprüft; Bauteile sind Quader aus Footprint und (oft geschätzter) Höhe.'
   ]
 }

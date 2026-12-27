@@ -5,6 +5,7 @@ import { viaSpan } from '../model'
 import type { Ban, Board, Cutout, Footprint, Graphic, Model3D, Pad, Pour, Shape, SolidBody, TextItem, Track, Vec2, Zone } from '../model'
 import { add, boardOutline, chainLoops, circlePoints, customPad, distToSegment, emptyBBox, keyhole, padOutline, pointInPoly, polyArea, rotate, shapeAreas, shapeBBox, uniteAreas } from '../geom'
 import { trimRings } from '../edit/barrels'
+import { turn360 } from '../import/number'
 import { dropUnusable } from '../import/usable'
 import { orderByFills, refillZones } from '../edit/pour'
 import { LCSC_KEY } from '../export/jlc'
@@ -88,7 +89,7 @@ export function importAltiumPcbDoc(bytes: Uint8Array, name = 'Board'): Board {
   const footprints: Footprint[] = comps.map((c, i) => {
     const par = params.get(c.UNIQUEID ?? '') ?? [], kind = [c.COMPONENTKINDVERSION3, c.COMPONENTKINDVERSION2, c.COMPONENTKIND].map(v => Math.round(num(v))).find(k => k > 0) ?? 0
     const f: Footprint = {
-      ref: c.SOURCEDESIGNATOR ?? '', value: '', lib: c.PATTERN ?? '', at: { x: unit(c.X), y: -unit(c.Y) }, rot: ((num(c.ROTATION) % 360) + 360) % 360, side: /BOTTOM/i.test(c.LAYER ?? '') ? 'bottom' : 'top',
+      ref: c.SOURCEDESIGNATOR ?? '', value: '', lib: c.PATTERN ?? '', at: { x: unit(c.X), y: -unit(c.Y) }, rot: turn360(num(c.ROTATION)), side: /BOTTOM/i.test(c.LAYER ?? '') ? 'bottom' : 'top',
       pads: [], graphics: [], localGraphics: [], texts: [], models: [], props: partProps(c, par),
       // Bauteilart: 1 mechanisch, 2 nur Zeichnung, 3/4 Netzbrücke mit/ohne Stückliste, 5 normal ohne Stückliste, 6 Drahtbrücke
       dnp: unfitted(par), excludeFromBom: kind === 2 || kind === 4 || kind === 5, excludeFromPos: kind >= 2 && kind <= 4, tht: false, ...(kind === 3 || kind === 4 ? { netTie: true } : {})
@@ -174,7 +175,7 @@ export function importAltiumPcbDoc(bytes: Uint8Array, name = 'Board'): Board {
     const thru = p.hole > 0, single = p.layer !== MULTI, own = single ? layersOf(p.layer) : []
     if (single && !own.length) return []
     const base = (form: PForm, layers: string[], type: Pad['type'], shift = p.off(1)): Pad => {
-      const at = add(p.at, rotate(shift, p.rot)), rot = ((p.rot % 360) + 360) % 360
+      const at = add(p.at, rotate(shift, p.rot)), rot = turn360(p.rot)
       return { num: p.num, type, ...formOf(form), at, local: f ? toLocal(f, at) : { x: 0, y: 0 }, rot, layers, net: net(p.net), ...(p.mask !== undefined ? { maskGrow: p.mask } : {}) }
     }
     const masks = (sides: string[]) => sides.filter(s => s === 'F' ? !p.tentTop : !p.tentBottom).map(s => s + '.Mask')

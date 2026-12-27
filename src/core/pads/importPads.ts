@@ -6,6 +6,7 @@ import { viaOn, viaSpan } from '../model'
 import type { Ban, Board, Cutout, Footprint, Graphic, Pad, Pour, Shape, TextItem, Track, Vec2, Via, Zone } from '../model'
 import { add, arcPoints, boardOutline, capsule, chainLoops, circlePoints, customPad, dist, emptyBBox, keyhole, padOutline, pointInPoly, polyArea, rotate, shapeAreas, shapeBBox, uniteAreas } from '../geom'
 import { trimRings } from '../edit/barrels'
+import { wildTurn } from '../import/number'
 import { usableTrack } from '../import/usable'
 import { besideNote, mainsNote } from '../import/boardNotes'
 import { looseEdge } from '../import/looseEdge'
@@ -18,7 +19,7 @@ import { padsOf, resolveStack, type Place, type Resolved } from './padsStacks'
 
 export { isPadsAscii } from './padsFile'
 
-const norm = (a: number) => { const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : Math.round(r * 1000) / 1000 }
+const norm = (a: number) => { if (wildTurn(a)) return a; const r = ((a % 360) + 360) % 360; return Math.abs(r - 360) < 1e-6 ? 0 : Math.round(r * 1000) / 1000 }
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4
 /** Platinen- bzw. Bibliothekskoordinate: y nach unten */
 const flat = (p: Vec2): Vec2 => ({ x: p.x, y: -p.y })

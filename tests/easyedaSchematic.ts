@@ -144,6 +144,7 @@ ok(!!s.notes?.some(n => n.text === 'Anzeige-LED'), 'freier Text als Notiz')
 const r1 = s.symbols.find(y => y.ref === 'R1')!, r2 = s.symbols.find(y => y.ref === 'R2')!
 ok(r1.value === '1k' && r1.props?.LCSC === 'C21190' && r1.props?.MPN === '0603WAF1001T5E' && r1.footprint === 'EasyEDA:R0603', `Felder vom Bauteiltyp: Wert, LCSC, MPN, Footprint (${r1.value}, ${r1.props?.LCSC}, ${r1.footprint})`)
 ok(!!r2.dnp, '„Add into BOM: no" → nicht bestücken')
+ok(b.warnings.filter(w => /„nicht bestückt" übernommen.*Add into BOM.*R2/.test(w)).length === 1, 'die Annahme wird einmal genannt, nicht je Platine und Schaltplan')
 ok(near(s.sheets![1].x0 - s.sheets![0].x0, s.sheets![1].x0 - s.sheets![0].x0) && r1.at.x > s.sheets![1].x0, 'Bauteile des zweiten Blatts liegen in dessen Rahmen')
 
 console.log('Netzliste und Abgleich mit der Platine')
@@ -223,6 +224,7 @@ ok(!!pol && /Kathode an Pad 2/.test(pol.expect?.text ?? '') && pol.expect?.sourc
 console.log('Nur Schaltplan, Ordnerprojekt, .eprj2')
 const schOnly = importEasyedaProText(project().split('\n').filter((l, i, a) => i < a.findIndex(x => x.includes('"PCB"'))).join('\n'), 'NurPlan')
 ok(!!schOnly.schematic && schOnly.footprints.length === 0 && (schOnly.warnings ?? []).some(w => /nur einen Schaltplan/.test(w)), 'Projekt ohne Platine: leere Platine mit Schaltplan')
+ok(schOnly.warnings.some(w => /^Schaltplan: Als „nicht bestückt" übernommen.*Add into BOM.*R2/.test(w)), 'nur Schaltplan: „nicht bestückt" aus „Add into BOM: no" wird ebenso genannt')
 const tmp = mkdtempSync(join(tmpdir(), 'esch-'))
 try {
   // Ordnerprojekt: .eprj3 + pcb/*.epcb2 + sch/<Plan>/<Blatt>.esch2 – der MCP liest den Ordner als Ganzes
