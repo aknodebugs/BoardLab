@@ -3,6 +3,7 @@
 import { viaSpan, type Board, type Footprint, type Pad, type Shape, type TextItem, type Track, type Vec2, type Via, type Zone } from '../model'
 import { emptyBBox, shapeBBox } from '../geom'
 import { dropEmptyPours, dropUnusable } from '../import/usable'
+import { addOuterLayer, outerLayerNote } from '../import/outerLayers'
 import { sanitizeChecks } from '../review/expect'
 import { sanitizeWaivers } from '../review/waivers'
 import { sanitizeDatasheets } from '../datasheet/store'
@@ -116,6 +117,8 @@ function repairBoard(b: Board): void {
   if (!b.nets.length) b.nets = ['']
   b.copperLayers = b.copperLayers.filter(l => typeof l === 'string' && l)
   if (!b.copperLayers.length) b.copperLayers = ['F.Cu', 'B.Cu']
+  // ältere Projekte aus einer Datei, die nur die Unterseite nennt
+  const added = addOuterLayer(b.copperLayers)
   b.name = typeof b.name === 'string' ? b.name : 'Platine'
   if (!SOURCES.includes(b.source)) b.source = 'boardlab'
   const rules = sanitizeRules(b.rules)
@@ -147,6 +150,7 @@ function repairBoard(b: Board): void {
     graphics: keep(f.graphics, graphic), localGraphics: keep(f.localGraphics, graphic), texts: keep(f.texts, text),
     models: Array.isArray(f.models) ? f.models : [], props: f.props && typeof f.props === 'object' ? f.props : {}
   }))
+  if (added) for (const f of b.footprints) for (const p of f.pads) if (p.type === 'thru' && !p.layers.includes(added) && !p.bare && p.layers.some(l => b.copperLayers.includes(l))) p.layers = [added, ...p.layers]
   lost += cleanExtras(b)
   const plan = repairSchematic(b.schematic)
   if (plan.sch) b.schematic = plan.sch; else delete b.schematic
@@ -157,6 +161,7 @@ function repairBoard(b: Board): void {
     b.bbox = fin(n.minX) ? n : { minX: 0, minY: 0, maxX: 0, maxY: 0 }
   }
   b.warnings = (Array.isArray(b.warnings) ? b.warnings : []).filter(w => typeof w === 'string')
+  if (added) b.warnings.push(outerLayerNote(added, b.copperLayers))
   if (wide) b.warnings.push(`${wide} Via(s) nannten Lagen, die es auf dieser Platine nicht gibt. Sie gelten jetzt als durchgehend – bitte die Regelprüfung ansehen.`)
   if (plan.lost) b.warnings.push(`Schaltplan: In der Projektdatei ${plan.lost === 1 ? 'war ein Eintrag' : `waren ${plan.lost} Einträge`} unlesbar oder unvollständig. Bitte den Schaltplan mit einer Sicherung vergleichen, bevor du die Platine aktualisierst.`)
   if (lost) b.warnings.push(`${lost} Einträge der Projektdatei waren unlesbar und fehlen jetzt. Bitte die Platine mit einer Sicherung vergleichen, bevor du sie speicherst.`)

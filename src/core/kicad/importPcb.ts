@@ -10,6 +10,7 @@ import { flag, isHidden, oldOverbar, parseDimension, parseShape, parseTable, par
 import { ownPins, readPad, type PadCtx } from './pcbPads'
 import { besideNote, mainsNote } from '../import/boardNotes'
 import { looseEdge } from '../import/looseEdge'
+import { addOuterLayer, outerLayerNote } from '../import/outerLayers'
 import { classDrill, customRules, kicadLook, kicadRules, kicadStackup, readKicadProject } from './pcbRules'
 import { EMBED, embeddedFiles, embeddedSums, kicadPlace, readModels } from './pcbModels'
 
@@ -80,6 +81,8 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
   const rank = (n: string) => n === 'F.Cu' ? -1 : n === 'B.Cu' ? 1e6 : Number(n.replace(/\D/g, '')) || 0
   cuNames.sort((a, b) => rank(a) - rank(b))
   if (!cuNames.length) cuNames.push('F.Cu', 'B.Cu')
+  const added = addOuterLayer(cuNames)
+  if (added) warnings.push(outerLayerNote(added, cuNames))
   const isCu = (l: string) => cuNames.includes(l), lay = (l: SExpr | undefined, d = '') => { const n = str(l, d); return alias.get(n) ?? n }
   const resolveLayers = (e: SExpr[] | undefined): string[] => {
     const out = new Set<string>()

@@ -6,6 +6,8 @@ import { drillPos, padOutline, pointInPoly, polyArea } from '../src/core/geom'
 import { refillZones } from '../src/core/edit/pour'
 import { runDrc } from '../src/core/drc'
 import { importNotes } from '../src/core/import/notes'
+import { loadProject, saveProject } from '../src/core/edit/project'
+import { exportGerbers } from '../src/core/export/gerber'
 import { orderCheck } from '../src/core/export/order'
 import { textStrokes } from '../src/core/export/strokeFont'
 import { isPin, viaLayers, type Board, type Pad, type Shape, type TextItem, type Vec2 } from '../src/core/model'
@@ -75,6 +77,15 @@ console.log('Lagen')
   { v: V5, cu: '(0 Top signal) (1 Masse signal) (2 Versorgung signal) (31 Bottom signal)' })
   ok(JSON.stringify(b.copperLayers) === '["F.Cu","In1.Cu","In2.Cu","B.Cu"]', `eigene Lagennamen → ${b.copperLayers.join(', ')}`)
   ok(b.tracks.map(t => t.layer).join() === 'F.Cu,In1.Cu,B.Cu', `Leiterbahnen auf ${b.tracks.map(t => t.layer).join(', ')}`)
+  // Datei nur mit der Unterseite: oben bleibt eine leere Lage, das Kupfer kommt als „Kupfer unten" heraus
+  const low = load('(segment (start 5 5) (end 9 5) (width 0.3) (layer "B.Cu") (net 1))' + part('(pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu" "*.Mask") (net 1 "A"))'), { cu: '(31 "B.Cu" signal)' })
+  const cuFiles = (b2: Board) => exportGerbers(b2).filter(f => /^Kupfer/.test(f.role)).map(f => `${f.name.split('.').pop()} ${/FileFunction,([^*\n]+)/.exec(f.content)?.[1]} ${/D01\*/.test(f.content) ? 'Bahn' : 'ohne Bahn'}`).join(' | ')
+  ok(low.copperLayers.join() === 'F.Cu,B.Cu' && warned(low, /einseitig \(nur Kupfer unten\)/), `nur B.Cu: ${low.copperLayers.join()} mit Hinweis`)
+  ok(cuFiles(low) === 'GTL Copper,L1,Top ohne Bahn | GBL Copper,L2,Bot Bahn', cuFiles(low))
+  // dasselbe bei einem Projekt, das noch nur mit der Unterseite gespeichert ist
+  const old = loadProject(saveProject({ ...low, copperLayers: ['B.Cu'], warnings: [], footprints: low.footprints.map(f => ({ ...f, pads: f.pads.map(p => ({ ...p, layers: p.layers.filter(l => l !== 'F.Cu') })) })) }))
+  ok(cuFiles(old) === cuFiles(low) && warned(old, /einseitig/) && old.footprints[0].pads[0].layers.includes('F.Cu'), 'gespeichertes Projekt ebenso')
+  ok(load('', { cu: '(0 "F.Cu" signal)' }).copperLayers.join() === 'F.Cu', 'nur F.Cu bleibt eine Lage')
   ok(!b.vias[0].span && b.footprints[0].side === 'bottom', 'durchgehendes Via bleibt durchgehend, Bauteil unten')
   ok(pads(b, 'Q1')[0].layers.join() === 'F.Cu,In1.Cu,In2.Cu,B.Cu,F.Mask,B.Mask', `*.Cu und *.Mask aufgelöst (${pads(b, 'Q1')[0].layers.join()})`)
 }
