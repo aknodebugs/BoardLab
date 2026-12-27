@@ -31,7 +31,7 @@ export interface Muster { name: string; was: string; board: Board; katalog: Kata
 const ARTEN: Record<string, [RegExp, string][]> = {
   platine: [
     [/^Import-Hinweis/, 'import'], [/freigegeben$/, 'freigegeben'], [/^Platine .* mm$/, 'format'], [/zu schmal für/, 'bahn-schmal'], [/zu wenige Vias/, 'zu-wenig-vias'], [/nicht vollständig geprüft/, 'teilgeprueft'],
-    [/^Versorgungsnetz .*Engstelle/, 'engstelle'], [/^Strom nicht geprüft/, 'strom-offen'], [/^Doppelte Bauteil/, 'doppelt'], [/ohne Netzanschluss/, 'ohne-netz'], [/„nicht bestücken"/, 'nicht-bestuecken'],
+    [/^Versorgungsnetz .*Engstelle/, 'engstelle'], [/^Strom nicht geprüft/, 'strom-offen'], [/^Doppelte Bauteil/, 'doppelt'], [/ohne Netzanschluss/, 'ohne-netz'], [/„nicht bestücken["“]/, 'nicht-bestuecken'],
     [/^Lose Bahnenden/, 'lose-enden'], [/^Bahnen zwischen den Pads/, 'zwischen-pads'], [/^Paar .* läuft getrennt/, 'paar-getrennt'], [/^Versorgung .* dünn geführt/, 'versorgung-duenn'], [/^U\d+: Kondensator .* weit vom Anschluss/, 'modul-kondensator'], [/: kein Kondensator an /, 'modul-ohne-kondensator']
   ],
   plan: [
@@ -45,7 +45,7 @@ const ARTEN: Record<string, [RegExp, string][]> = {
   ],
   emv: [
     [/Massenetz am Namen/, 'masse-geraten'], [/^Antenne nicht bewertet/, 'antenne'], [/^(Netzspannung|Abstand Netzspannung).* mm/, 'netz-abstand'], [/^Kein Kleinspannungskupfer/, 'netz-allein'], [/nicht vom Stromnetz getrennt/, 'nicht-getrennt'], [/^Keine Signalbahnen/, 'keine-signale'],
-    [/^Keine Massefläche/, 'keine-massefläche'], [/der Bahnlänge ohne Bezugsfläche/, 'ohne-bezug'], [/die Bezugsfläche verlässt/, 'verlaesst-bezug'], [/mit einem Schlitz in der Bezugsfläche/, 'schlitz'], [/große Stromschleife/, 'schleife'], [/sind nicht gefüllt/, 'ungefuellt'],
+    [/^Keine Massefläche/, 'keine-massefläche'], [/der Bahnlänge ohne Bezugsfläche/, 'ohne-bezug'], [/die Bezugsfläche verlässt/, 'verlaesst-bezug'], [/mit einem Schlitz in der Bezugsfläche/, 'schlitz'], [/große Stromschleife/, 'schleife'], [/(sind|ist) nicht gefüllt/, 'ungefuellt'],
     [/^Lagenaufbau nicht beurteilt/, 'aufbau-offen'], [/^Massefläche fehlt/, 'aufbau-masse'], [/^Signallage ohne durchgehende/, 'aufbau-signallage'], [/^Schaltschleifen nicht geprüft/, 'hotloop-fehler'], [/kein Abblockkondensator an/, 'abblock-fehlt'], [/nur nach Luftlinie/, 'abblock-luftlinie'],
     [/Abblockkondensatoren an .* nicht geprüft/, 'abblock-offen'], [/ohne kurzen Kupferweg/, 'abblock-weit'], [/nur ein großer Kondensator/, 'abblock-gross'], [/Abblockkondensator.*(weit|mm)/, 'abblock-weit'], [/Schaltschleife nicht bestimmbar/, 'hotloop-offen'], [/Schaltschleife .* mm²/, 'hotloop'], [/Bezugslage|Rückweg|Via/, 'rueckweg-via'], [/\d+ Lagen?|einlagig/, 'aufbau']
   ]

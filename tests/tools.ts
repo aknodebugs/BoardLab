@@ -107,6 +107,12 @@ const s = "import { l } from 'text'"
     const first = start()
     ok(first.includes(`STARTE "${join(local, 'BoardLab', 'electron-98.7.6', 'electron.exe')}"`) && readFileSync(join(local, 'BoardLab', 'electron-98.7.6', 'electron.exe'), 'utf8') === 'neu', 'neue Electron-Version: eigene Laufzeit, nicht die alte')
     ok(!/Richte Laufzeit ein/.test(start()), 'beim nächsten Mal ohne Einrichten')
+    rmSync(join(local, 'BoardLab', 'electron-98.7.6', 'fertig.txt')); ok(/Richte Laufzeit ein/.test(start()) && !/Richte Laufzeit ein/.test(start()), 'abgebrochene Kopie der Laufzeit: noch einmal einrichten')
+    // npm scheitert: Klartext und Rückgabe 1 statt eines Starts mit altem oder fehlendem Stand
+    const broken = bat.replace(/\r?\n/g, '\r\n').replace(/^start "" /m, 'echo STARTE ').replace(/call npm .*/g, 'call cmd /c exit 1').replace(/call npx /g, 'echo NPX ')
+    put('start mit leer/BoardLab starten.bat', broken); put('start mit leer/tools/build-stale.mjs', 'process.exit(1)')
+    const bad = start(); ok(/^1 /.test(bad) && /nicht bauen/.test(bad) && !/STARTE/.test(bad), 'Bau gescheitert: Meldung statt Start mit altem Stand')
+    rmSync(join(at, 'node_modules'), { recursive: true }); const no = start(); ok(/^1 /.test(no) && /npm install ist fehlgeschlagen/.test(no) && !/STARTE/.test(no), 'Einrichtung gescheitert: Meldung statt Fehlstart')
   }
 } finally { try { rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* Rest im Temp-Ordner */ } }
 

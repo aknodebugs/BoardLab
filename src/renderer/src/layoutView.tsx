@@ -1,5 +1,6 @@
 import { repick } from './layout/repick'
-import { NotChecked, safeDrc } from './safeDrc'
+import { NotChecked, safeDrc, type Drc } from './safeDrc'
+import { useHeavy } from './heavyJob'
 import type { CritiqueItem } from '@core/quality/critique'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
@@ -17,7 +18,7 @@ import { alignParts, distributeParts, type AlignTo } from '@core/edit/align'
 import { flipParts, turnParts, type FollowResult } from '@core/edit/follow'
 import { addCutout, addPour, insertOutlinePoint, moveItems, moveOutlinePoint, newPour, outlineAt, pourAt, removeOutlinePoint, removePour, setOutline, setPartLock, addNet, movable, nextRef, placeFootprint, setPadNet, addTracks, addVia, corner45, removeItems, samePick, snapAt, trackPath, trackRun, usualVia, usualWidth, adoptNet, freeNetName, type Pick } from '@core/edit/edit'
 import { bundleClashes, bundleRoutes, meanderTrack, routesToTracks, type BundleRoute, type BundleStart, type MeanderOptions } from '@core/edit/routeTools'
-import { colorsOnly, forRouting, netRules, rulesOf } from '@core/rules'
+import { colorsOnly, fabOf, forRouting, netRules, rulesOf } from '@core/rules'
 import { netIndexByName, netOnly } from '@core/edit/netOverview'
 import { NetPanel, useNetColors } from './netPanel'
 import { addText, newText } from '@core/edit/finish'
@@ -187,7 +188,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const canFill = !!board.pours?.length
   /** Füllt die Kupferflächen neu; bei einem Fehler bleibt die alte Füllung stehen. */
   const fill = (b: Board): Board => {
-    try { const r = refillZones(b); setFillInfo(r.pours + (r.pours === 1 ? ' Fläche' : ' Flächen') + ' in ' + r.ms + ' ms neu gefüllt' + (r.islandsRemoved ? ', ' + r.islandsRemoved + ' Inseln ohne Anschluss entfernt' : '')); return r.board }
+    try { const r = refillZones(b); setFillInfo(r.pours + (r.pours === 1 ? ' Fläche' : ' Flächen') + ' in ' + r.ms + ' ms neu gefüllt' + (r.islandsRemoved ? ', ' + (r.islandsRemoved === 1 ? '1 Insel' : r.islandsRemoved + ' Inseln') + ' ohne Anschluss entfernt' : '') + '.'); return r.board }
     catch (e) { setFillInfo('Füllen fehlgeschlagen: ' + (e as Error).message); return b }
   }
   const commit = (b: Board) => onChange(autoFill && (canFill || b.pours?.length) ? fill(b) : b)
@@ -260,7 +261,13 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     return () => clearTimeout(t)
   }, [spot?.n]) // eslint-disable-line react-hooks/exhaustive-deps
   const visible = useMemo(() => new Set(board.copperLayers.filter(l => !hidden.has(l))), [board.copperLayers, hidden])
-  const checked = useMemo(() => safeDrc(calc), [calc]), check = useMemo(() => raw && !checked.failed ? { ...checked, violations: [] } : checked, [checked, raw])
+  // Große Platinen prüft der Hintergrund: bis dahin steht der vorige Stand da, die Regeln gelten immer wie gerade eingestellt
+  const drcRun = useHeavy('drc', { board: calc }, [calc])
+  const checked = useMemo((): Drc => {
+    const rules = rulesOf(calc); if (drcRun.data) return drcRun.busy ? { ...drcRun.data, rules } : drcRun.data
+    return { failed: drcRun.why ? `Die Prüfung im Hintergrund ist ausgefallen: ${drcRun.why}` : 'Die Regelprüfung läuft noch.', violations: [], airwires: [], openNets: 0, waived: [], errors: 0, warnings: 0, rules, fab: fabOf(rules, calc), ms: 0 }
+  }, [drcRun.data, drcRun.busy, drcRun.why, calc])
+  const check = useMemo(() => raw && !checked.failed ? { ...checked, violations: [] } : checked, [checked, raw])
   const [dT, setDT] = useState(10)
   const [cur, setCur] = useState({ net: 0, a: 1 })
   const [curInfo, setCurInfo] = useState('')
@@ -687,7 +694,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     if (ref) items.push({ id: 'jump', label: `${ref} im Schaltplan zeigen`, run: inSch ? () => { onProbe?.(ref); if (!split) goSchematic?.() } : undefined, why: inSch ? undefined : 'nicht im Schaltplan' })
     if (name) {
       items.push({ id: 'hi', label: hi === net ? `Hervorhebung von ${name} aufheben` : `Netz ${name} hervorheben`, run: () => setHi(hi === net ? 0 : net) })
-      if (!ref) items.push({ id: 'netjump', label: 'Netz im Schaltplan zeigen', run: board.schematic?.symbols.length ? () => { setHi(net); if (!split) goSchematic?.() } : undefined, why: board.schematic?.symbols.length ? undefined : 'kein Schaltplan' })
+      items.push({ id: 'netjump', label: 'Netz im Schaltplan zeigen', run: board.schematic?.symbols.length ? () => { setHi(net); if (!split) goSchematic?.() } : undefined, why: board.schematic?.symbols.length ? undefined : 'kein Schaltplan' })
       if (pair && !side) items.push({ id: 'pair', label: `${pair.p} und ${pair.n} als Differenzpaar eintragen`, run: () => onChange(addPair(board, pair)) })
     }
     if (!side) {
@@ -931,7 +938,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
         {tool === 'sketch' && skt.panel}
 
         <h3 data-help="layout-drc">Regelprüfung</h3>
-        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>Claude arbeitet gerade daran. Geprüft wird, sobald der Schritt fertig ist.</div> : check.failed ? <NotChecked why={check.failed} board={board} onChange={b => { setSel([]); onChange(b) }} /> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
+        {!raw && drcRun.busy && drcRun.data && <div className="hint stale" role="status">Wird neu geprüft … Bis dahin steht hier der Stand vor der letzten Änderung.</div>}
+        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>Claude arbeitet gerade daran. Geprüft wird, sobald der Schritt fertig ist.</div> : drcRun.busy && !drcRun.data ? <div className="hint" role="status">Wird geprüft … Bei großen Platinen oder großen Abständen dauert das etwas. Bearbeiten geht weiter.</div> : check.failed ? <NotChecked why={check.failed} board={board} onChange={b => { setSel([]); onChange(b) }} /> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
         <RulesEditor board={board} rules={check.rules} onChange={rules => onChange({ ...board, rules }, { view: colorsOnly(check.rules, rules) })} />
         <LoadPanel board={board} onChange={onChange} check={check} loads={loads} cur={cur} setCur={setCur} dT={dT} setDT={setDT} curInfo={curInfo} setCurInfo={setCurInfo} netName={netName} netOptions={netOptions}
           pickTool={pickTool} labs={labs} setSelPour={setSelPour} setSel={setSel} focus={focus} widen={widen} openCalc={openCalc} selNets={selNets} />

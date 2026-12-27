@@ -33,7 +33,7 @@ export function layoutChecks(board: Board): Finding[] {
 
   for (const x of r.pairs) {
     const long = Math.max(x.lenP, x.lenN); if (x.coupled >= 0.35 || long < (x.fast ? 12 : 60)) continue
-    add(x.fast ? 'warn' : 'info', `Paar ${x.p}/${x.n} läuft getrennt`, `Nur ${Math.round(100 * x.coupled)} % der Länge (${de(x.lenP)} und ${de(x.lenN)} mm) liegen nebeneinander, ${x.viasP} und ${x.viasN} Vias. ${x.fast ? 'Die Impedanz stimmt so nicht, und das Paar strahlt mehr ab' : 'Für CAN bis 1 Mbit/s auf kurzer Strecke unkritisch, gekoppelt aber störfester'}. ${x.listed ? '' : 'Am Netznamen erkannt; in den Regeln ist es kein Paar, deshalb prüft die Regelprüfung es nicht. '}Beide Bahnen parallel mit gleicher Via-Zahl führen.`, x.at)
+    add(x.fast ? 'warn' : 'info', `Paar ${x.p}/${x.n} läuft getrennt`, `Nur ${Math.round(100 * x.coupled)} % der Länge (${de(x.lenP)} und ${de(x.lenN)} mm) liegen eng nebeneinander${x.near ? ` (Abstand bis ${de(x.near)} mm)` : ''}, ${x.viasP} und ${x.viasN} Vias. ${x.fast ? 'Die Impedanz stimmt so nicht, und das Paar strahlt mehr ab' : 'Für CAN bis 1 Mbit/s auf kurzer Strecke unkritisch, gekoppelt aber störfester'}. ${x.listed ? '' : 'Am Netznamen erkannt; in den Regeln ist es kein Paar, deshalb prüft die Regelprüfung es nicht. '}Beide Bahnen parallel mit gleicher Via-Zahl führen.`, x.at)
   }
 
   const volts = r.rails.length ? netVoltages(board) : undefined

@@ -3,6 +3,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import type { BoardItem } from '@core/import/archive'
+import { useDialogFocus } from './dialogFocus'
 import { findBoards, peekBoards, type ImportFile } from './importJob'
 import type { BoardFacts } from './importWorker'
 
@@ -28,6 +29,7 @@ export function LoadingBox({ name, size, step, stop }: { name: string; size: num
 export function BoardChoiceDialog({ file, items, facts = {}, onPick, onClose }: { file: string; items: BoardItem[]; facts?: Record<string, BoardFacts>; onPick: (id: string) => void; onClose: () => void }) {
   const [cur, setCur] = useState(0), [q, setQ] = useState('')
   const box = useRef<HTMLDivElement>(null), list = useRef<HTMLDivElement>(null)
+  useDialogFocus(box)
   const shown = useMemo(() => items.filter(i => i.name.toLowerCase().includes(q.trim().toLowerCase())), [items, q])
   const at = Math.min(cur, shown.length - 1), sel = shown[at], broken = sel && facts[sel.id]?.error
   useEffect(() => { list.current?.focus() }, [])
@@ -42,14 +44,9 @@ export function BoardChoiceDialog({ file, items, facts = {}, onPick, onClose }: 
     else if (e.key === 'Home' && e.target === list.current) go(0)
     else if (e.key === 'End' && e.target === list.current) go(shown.length - 1)
     else if (e.key === 'Enter' && (e.target as HTMLElement).tagName !== 'BUTTON') { e.preventDefault(); pick() }
-    else if (e.key === 'Tab') {
-      // Der Fokus bleibt im Fenster
-      const f = [...box.current!.querySelectorAll<HTMLElement>('input, [tabindex="0"], button:not(:disabled)')], i = f.indexOf(document.activeElement as HTMLElement), n = f[(i + (e.shiftKey ? f.length - 1 : 1)) % f.length]
-      if (n) { e.preventDefault(); n.focus() }
-    }
   }
-  return <div className="dlgback" onKeyDown={key} onContextMenu={e => e.preventDefault()}>
-    <div className="dlg bchoice" role="dialog" aria-modal="true" aria-labelledby="bchoice-t" ref={box}>
+  return <div className="dlgback" ref={box} onKeyDown={key} onContextMenu={e => e.preventDefault()}>
+    <div className="dlg bchoice" role="dialog" aria-modal="true" aria-labelledby="bchoice-t">
       <h2 id="bchoice-t">Welche Platine öffnen?</h2>
       <p className="hint">In „{file}“ liegen {items.length} Platinen. BoardLab zeigt immer eine.</p>
       {items.length > 10 && <input className="search" value={q} onChange={e => { setQ(e.target.value); setCur(0) }} placeholder="Nach Namen filtern …" aria-label="Platinen nach Namen filtern" />}

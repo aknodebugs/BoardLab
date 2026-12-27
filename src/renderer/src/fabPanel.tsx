@@ -7,7 +7,7 @@ import { fabOptionsFor } from '@core/export/gerber'
 import { neededRoles, type RefCompare } from '@core/export/verify'
 import type { PackageCheck } from '@core/export/packageCheck'
 import type { StepExportInput } from '@core/export/step'
-import { nextRev, releaseName, type Bundle } from '@core/export/bundle'
+import { nextRev, releaseName, revOf, type Bundle } from '@core/export/bundle'
 import { waiverMarkdown } from '@core/review/waiverReport'
 import { errText, useNow } from './asyncGuard'
 import { FileList, PreviewDialog, saveBytes, type FileMark } from './fileList'
@@ -54,8 +54,8 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const [cmp, setCmp] = useState<{ base: Board; list: RefCompare[]; skipped: { name: string; why: string }[] } | null>(null)
   const [prev, setPrev] = useState<{ name: string; label: string; view?: Preview; error?: string } | null>(null)
   const [clash, setClash] = useState<Bundle | null>(null)
-  const tb = board.titleBlock, vars = board.textVars ?? {}
-  const [rev, setRev] = useState(() => tb?.rev ?? board.release?.rev ?? vars.REVISION ?? vars.REV ?? 'A')
+  const tb = board.titleBlock
+  const [rev, setRev] = useState(() => revOf(board))
   useEffect(() => { if (tb?.rev) setRev(tb.rev) }, [tb?.rev])
   const [project, setProject] = useState(tb?.title ?? board.name), [author, setAuthor] = useState(tb?.author ?? '')
   const now = useNow({ board, onChange }), worker = useRef<Worker | null>(null), wait = useRef(new Asked<PackResult>())
@@ -81,9 +81,11 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
       const dead = (why: string) => { if (worker.current !== w) return; stop(); setBusy(''); setErr(`Abgebrochen: ${why || 'Die Rechnung im Hintergrund ist gescheitert.'}`); setBuilt(null); onChecks?.(null) }
       w.onerror = e => dead(e.message); w.onmessageerror = () => dead('Die Antwort aus dem Hintergrund kam beschädigt an.')
   }
+  /** Angaben, mit denen die Zeichnungen zuletzt entstanden */
+  const drawn = useRef(JSON.stringify(titles()))
   const build = () => {
     if (mask === undefined) return
-    stop(); setErr(''); setNote(''); setClash(null); setCmp(null); setBuilt(null); onChecks?.(null); setBusy('Dateien werden erzeugt und zurückgelesen …')
+    stop(); drawn.current = JSON.stringify(titles()); setErr(''); setNote(''); setClash(null); setCmp(null); setBuilt(null); onChecks?.(null); setBusy('Dateien werden erzeugt und zurückgelesen …')
     const base = board, parts = step?.()
     ask({ op: 'build', board, mask, titles: titles(), ...(parts ? { step: parts.input } : {}) }, 'build', r => { setBusy(''); if (parts?.notes.length) setNote('STEP: ' + parts.notes.join('; ') + '.'); setBuilt({ ...r.built, base, ms: r.ms, mask }); onChecks?.({ checks: r.built.contents, base }) })
   }
@@ -91,10 +93,11 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const first = useRef(true)
   useEffect(() => {
     if (first.current) { first.current = false; return }
-    if (!built || busy) return
-    const t = window.setTimeout(() => ask({ op: 'draw', titles: titles() }, 'draw', r => setBuilt(b => { if (!b) return b; const rest = b.rows.filter(x => x.group !== 'draw'), i = rest.findIndex(x => x.group === 'cad'); return { ...b, rows: [...rest.slice(0, i < 0 ? undefined : i), ...r.rows, ...(i < 0 ? [] : rest.slice(i))] } })), 500)
+    // während des Erzeugens geändert: danach nachholen, sonst trügen die Zeichnungen die alte Angabe
+    const now = JSON.stringify(titles()); if (!built || busy || now === drawn.current) return
+    const t = window.setTimeout(() => ask({ op: 'draw', titles: titles() }, 'draw', r => setBuilt(b => { drawn.current = now; if (!b) return b; const rest = b.rows.filter(x => x.group !== 'draw'), i = rest.findIndex(x => x.group === 'cad'); return { ...b, rows: [...rest.slice(0, i < 0 ? undefined : i), ...r.rows, ...(i < 0 ? [] : rest.slice(i))] } })), 500)
     return () => window.clearTimeout(t)
-  }, [rev, project, author]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [rev, project, author, busy]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const stale = !!built && (!sameForFab(built.base, board) || built.mask !== mask)
   const off = busy ? 'Bitte warten' : !built ? 'Erst erzeugen' : stale ? 'Die Platine wurde seitdem geändert – erst neu erzeugen' : undefined
@@ -141,7 +144,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
     <div className="row">
       <button className="primary" disabled={!!busy || mask === undefined || broken} onClick={build}>{built ? 'Neu erzeugen und prüfen' : 'Dateien erzeugen und prüfen'}</button>
       <button disabled={!!offPack} title={offPack ?? 'Gerber, Bohrdaten, Netzliste, Stückliste und Bestückungsliste in einem ZIP'} onClick={() => built && void put(`${releaseName(board, rev.trim())}_Fertigung.zip`, built.zip)}>Alle als ZIP</button>
-      {board.waivers?.length ? <button title="Freigegebene Warnungen mit Begründung als Markdown – zum Ablegen neben den Fertigungsdaten" onClick={() => void saveFile(`${board.name}_Freigaben.md`, waiverMarkdown(board)).catch(e => setErr('Speichern fehlgeschlagen: ' + errText(e)))}>Freigaben ({board.waivers.length})</button> : null}
+      {board.waivers?.length ? <button title="Freigegebene Warnungen mit Begründung als Markdown – zum Ablegen neben den Fertigungsdaten" onClick={() => void put(`${releaseName(board, rev.trim())}_Freigaben.md`, new TextEncoder().encode(waiverMarkdown(board)))}>Freigaben ({board.waivers.length})</button> : null}
     </div>
     <p className={'hint' + (busy ? '' : note ? ' ok' : '')} role="status" style={{ minHeight: '1.5em' }}>{busy || note || (built ? `Erzeugt und zurückgelesen in ${fmt(built.ms / 1000, 1)} s.` : 'Jede Datei wird nach dem Erzeugen wieder eingelesen und mit der Platine verglichen.')}</p>
     {err && <div className="advice err" role="alert"><b>Hat nicht geklappt</b>{err}</div>}

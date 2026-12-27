@@ -378,7 +378,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     const text = `${f.value} ${f.lib} ${f.props.Description ?? ''} ${mpnOf(f.props)}`
     const typ = (): Est | undefined => d?.pTyp !== undefined ? {
       w: d.pTyp, how: 'typisch', note: `typische Eigenverlustleistung laut Bauteildatenbank (${d.mpn})`,
-      basis: { method: 'typischer Wert der eingebauten Bauteildaten, nicht aus dieser Schaltung', inputs: [{ name: `Leistung ${f.ref}`, value: fmtW(d.pTyp), trust: 'richtwert', ref: f.ref, ask: `Welchen Strom nimmt ${me} im Betrieb auf? Leistung = Versorgungsspannung mal Strom.` }] }
+      basis: { method: 'typischer Wert der eingebauten Bauteildaten, nicht aus dieser Schaltung', inputs: [{ name: `Leistung ${f.ref}`, value: fmtW(d.pTyp), trust: 'richtwert', ref: f.ref, ask: `Welche Leistung nimmt ${me} im Betrieb auf? In Watt: Versorgungsspannung mal Strom.` }] }
     } : undefined
     /** offen: Grund für die Anzeige und die Frage, die den Wert liefert */
     const open = (note: string, name: string, ask: string, x: Partial<Est> & { inputs?: Input[]; lo?: number; hi?: number } = {}): Est => {
@@ -644,7 +644,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
       }
       default:
         return typ() ?? open(cls === 'bjt' ? 'Transistor: Verlust Uce · Ic – Strom unbekannt, Leistung eintragen' : 'keine typische Leistung bekannt – Leistung eintragen', `Leistung ${f.ref}`,
-          cls === 'bjt' ? `Welcher Strom fließt durch ${me}, und ist er voll durchgeschaltet (Uce rund 0,2 V) oder im linearen Bereich?` : `Welchen Strom nimmt ${me} im Betrieb auf? Leistung = Versorgungsspannung mal Strom.`)
+          cls === 'bjt' ? `Welche Leistung setzt ${me} im Betrieb um? In Watt: Kollektorstrom mal Uce (voll durchgeschaltet rund 0,2 V, im linearen Bereich mehr).` : `Welche Leistung nimmt ${me} im Betrieb auf? In Watt: Versorgungsspannung mal Strom.`)
     }
   }
 }

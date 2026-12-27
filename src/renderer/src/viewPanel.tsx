@@ -139,6 +139,7 @@ function ModelsPanel({ board, pkgs, selected, setSelected, resolved, lib, setLib
 
       <h2>Für die Gehäusekonstruktion</h2>
       {stand && (stand.stand > 0 || stand.load > 0) && <div className="finding warn"><b>{stand.stand > 0 ? `${stand.stand} Bauteil${stand.stand === 1 ? '' : 'e'} ohne echtes Modell` : 'Modelle laden noch'}</b><p>{stand.stand > 0 && 'Sie kommen als Platzhalter in die STEP-Datei. Höhe und Form können vom echten Teil abweichen – für ein Gehäuse mit dem Datenblatt vergleichen.'}{stand.load > 0 && ` ${stand.load} ${stand.load === 1 ? 'Modell lädt' : 'Modelle laden'} noch: kurz warten, sonst ${stand.load === 1 ? 'fehlt es' : 'fehlen sie'} in der Datei.`}</p></div>}
+      {!realModels && parts.length > 0 && <div className="finding warn"><b>Echte 3D-Modelle sind abgeschaltet</b><p>So kommen alle Bauteile nur als Platzhalter in die STEP-Datei. Höhe und Form können vom echten Teil abweichen. Für ein Gehäuse oben „Echte 3D-Modelle verwenden“ einschalten.</p></div>}
       <div className="row" data-help="step-export">
         <button className="primary" disabled={stepBusy} onClick={async () => { setStepBusy(true); setStepMsg(''); try { setStepMsg(await exportStep(true)) } catch (e) { setStepMsg('STEP-Export fehlgeschlagen: ' + (e as Error).message) } finally { setStepBusy(false) } }}>{stepBusy ? 'Erzeuge STEP …' : 'Als STEP speichern (Fusion 360)'}</button>
       </div>

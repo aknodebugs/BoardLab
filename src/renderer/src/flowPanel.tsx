@@ -121,7 +121,7 @@ export function PinsSection({ board, pkgs, own, setOwn, plan, volts, sel, setSel
           <thead><tr><th>Netz</th><th>Last Σ</th><th>Stand</th></tr></thead>
           <tbody>{Object.keys(plan.terms).sort((a, b) => clean(a).localeCompare(clean(b), 'de')).map(n => {
             const ok = plan.ready.includes(n), why = plan.open.find(o => o.net === n)?.why, parts = plan.terms[n].filter(t => t.part).length
-            return <tr key={n} className={n === sel ? 'on' : ''} onClick={() => setSel(n === sel ? '' : n)} title={parts ? `davon ${parts} Bauteil-Last(en) aus der Liste unten` : undefined}>
+            return <tr key={n} className={n === sel ? 'on' : ''} onClick={() => setSel(n === sel ? '' : n)} title={parts ? `davon ${parts} ${parts === 1 ? 'Bauteil-Last' : 'Bauteil-Lasten'} aus der Liste unten` : undefined}>
               <td><b>{clean(n)}</b>{isGroundNet(n, volts) ? <small> Masse</small> : null}</td><td>{fA(sumOf(n))}{parts ? <small> ({parts} Bauteil{parts === 1 ? '' : 'e'})</small> : null}</td>
               <td>{ok ? <span className="chip ok">wird gerechnet</span> : <span className="chip warn">{why}</span>}</td></tr>
           })}</tbody>

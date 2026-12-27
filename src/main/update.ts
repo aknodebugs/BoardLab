@@ -504,7 +504,7 @@ function cleanupDownloads(attempt: number) {
     if (!left && !readdirSync(dir).length) { rmdirSync(dir); logFile('Alte Installer entfernt.') }
   } catch { left++ }
   if (left && attempt < 24) setTimeout(() => cleanupDownloads(attempt + 1), 5000).unref?.()
-  else if (left) logFile(`Alte Installer ließen sich nicht entfernen (${left} Datei(en) gesperrt) – nächster Start versucht es wieder.`)
+  else if (left) logFile(`Alte Installer ließen sich nicht entfernen (${left === 1 ? '1 Datei' : `${left} Dateien`} gesperrt) – nächster Start versucht es wieder.`)
 }
 
 // ---------------------------------------------------------------- Einrichten

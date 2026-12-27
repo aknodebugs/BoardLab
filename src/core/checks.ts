@@ -146,9 +146,9 @@ export function runChecks(board: Board, drcResult?: DrcResult): Finding[] {
   const dups = [...dup].filter(([, c]) => c > 1).map(([r]) => r)
   if (dups.length) out.push({ severity: 'error', category: 'Daten', title: 'Doppelte Bauteilbezeichner', detail: list(dups), refs: dups })
   const noNet = board.footprints.filter(f => !mechanical(f) && f.pads.filter(isPin).length >= 2 && f.pads.every(p => !p.net))
-  if (noNet.length) out.push({ severity: 'warn', category: 'Daten', title: `${noNet.length} Bauteil(e) ohne Netzanschluss`, detail: list(noNet.map(f => f.ref || '?')), refs: noNet.map(f => f.ref) })
+  if (noNet.length) out.push({ severity: 'warn', category: 'Daten', title: `${noNet.length} ${noNet.length === 1 ? 'Bauteil' : 'Bauteile'} ohne Netzanschluss`, detail: list(noNet.map(f => f.ref || '?')), refs: noNet.map(f => f.ref) })
   const dnp = board.footprints.filter(f => f.dnp)
-  if (dnp.length) out.push({ severity: 'info', category: 'Daten', title: `${dnp.length} Bauteil(e) als „nicht bestücken" markiert`, detail: dnp.map(f => f.ref).join(', '), refs: dnp.map(f => f.ref) })
+  if (dnp.length) out.push({ severity: 'info', category: 'Daten', title: `${dnp.length} ${dnp.length === 1 ? 'Bauteil' : 'Bauteile'} als „nicht bestücken“ markiert`, detail: dnp.map(f => f.ref).join(', '), refs: dnp.map(f => f.ref) })
 
   return out
 }

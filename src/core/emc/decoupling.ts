@@ -168,13 +168,14 @@ export function analyzeDecaps(board: Board, ret: Set<number>, mains: (n: number)
     }
   }
   decaps.sort((a, b) => b.distance - a.distance)
+  const chips = (n: number) => n === 1 ? '1 Baustein' : `${n} Bausteinen`
   const good = decaps.filter(d => d.level === 'ok'), open = decaps.filter(d => d.level === 'offen')
-  if (good.length) findings.push({ severity: 'ok', category: 'EMV', title: `Abblockkondensatoren an ${new Set(good.map(d => d.ref)).size} Baustein(en) nah genug`, detail: `Geprüft: Weg im Kupfer vom ungünstigsten Versorgungspin je Baustein und Netz zum nächsten Kondensator, höchstens ${f1(Math.max(...good.map(d => d.distance)))} mm bei ${good.length} Paaren. Grenze ${DECAP_MAX_MM} mm (${DECAP_SOURCE}). Nicht geprüft: Kapazität gegen Datenblatt, ob mehrere Pins sich einen Kondensator teilen.` })
-  if (open.length) findings.push({ severity: 'info', category: 'EMV', title: `Abblockkondensatoren an ${new Set(open.map(d => d.ref)).size} Baustein(en) nur nach Luftlinie geprüft`, detail: `${open.slice(0, 8).map(d => `${d.ref}/${d.rail} ${f1(d.distance)} mm`).join(', ')}. Die Netze sind noch nicht verlegt; nach dem Verlegen neu analysieren.`, refs: open.map(d => d.ref) })
+  if (good.length) findings.push({ severity: 'ok', category: 'EMV', title: `Abblockkondensatoren an ${chips(new Set(good.map(d => d.ref)).size)} nah genug`, detail: `Geprüft: Weg im Kupfer vom ungünstigsten Versorgungspin je Baustein und Netz zum nächsten Kondensator, höchstens ${f1(Math.max(...good.map(d => d.distance)))} mm bei ${good.length} Paaren. Grenze ${DECAP_MAX_MM} mm (${DECAP_SOURCE}). Nicht geprüft: Kapazität gegen Datenblatt, ob mehrere Pins sich einen Kondensator teilen.` })
+  if (open.length) findings.push({ severity: 'info', category: 'EMV', title: `Abblockkondensatoren an ${chips(new Set(open.map(d => d.ref)).size)} nur nach Luftlinie geprüft`, detail: `${open.slice(0, 8).map(d => `${d.ref}/${d.rail} ${f1(d.distance)} mm`).join(', ')}. Die Netze sind noch nicht verlegt; nach dem Verlegen neu analysieren.`, refs: open.map(d => d.ref) })
   if (skipped.length) {
     const by = new Map<string, string[]>()
     for (const s of skipped) by.set(s.why, [...(by.get(s.why) ?? []), s.ref])
-    findings.push({ severity: 'info', category: 'EMV', title: `Abblockkondensatoren an ${skipped.length} Baustein(en) nicht geprüft`, detail: [...by].map(([why, r]) => `${why}: ${r.join(', ')}`).join('. ') + '.', refs: skipped.map(s => s.ref) })
+    findings.push({ severity: 'info', category: 'EMV', title: `Abblockkondensatoren an ${chips(skipped.length)} nicht geprüft`, detail: [...by].map(([why, r]) => `${why}: ${r.join(', ')}`).join('. ') + '.', refs: skipped.map(s => s.ref) })
   }
   return { decaps, skipped, findings }
 }

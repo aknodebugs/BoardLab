@@ -1,9 +1,11 @@
 // Stückliste & Export → „Fertiger vergleichen“: Preisspannen mehrerer Fertiger als Richtwert, Fertigungsgrenzen gegen die
 // Platine, eigene Preise (im Projekt gespeichert). Die Werte stehen als Tabelle in core/export/fabCompare.ts.
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Board } from '@core/model'
-import { applyOverrides, compareFabs, fabCompareMarkdown, FAB_COMPARE_NOTE, FAB_MODELS, fmtRange, type FabCompareState, type FabRow } from '@core/export/fabCompare'
+import { applyOverrides, compareFabs, fabCompareMarkdown, FAB_COMPARE_NOTE, FAB_MODELS, fmtRange, type FabCompareState, type FabResult, type FabRow } from '@core/export/fabCompare'
 import { saveFile } from './platform'
+import { errText } from './asyncGuard'
+import { releaseName, revOf } from '@core/export/bundle'
 
 export const num = (v: string) => { const t = v.trim().replace(',', '.'); return /^(\d+\.?\d*|\.\d+)$/.test(t) ? parseFloat(t) : undefined }
 const show = (v: number) => String(+v.toFixed(4)).replace('.', ',')
@@ -15,10 +17,13 @@ function Cell({ value, label, off, onCommit }: { value: number; label: string; o
     onBlur={() => { if (num(t) === undefined) setT(show(value)); else if (t !== show(value)) onCommit(t) }} onKeyDown={e => { if (e.key === 'Enter') e.currentTarget.blur(); if (e.key === 'Escape') setT(show(value)) }} />
 }
 
+/** Spanne in zwei Zeilen, getrennt nur am Strich */
+const two = (r: { min: number; max: number }) => { const [a, b] = fmtRange(r, '').split('–'); return b ? <>{a}–<br />{b}</> : a }
+
 export function FabComparePanel({ board, extended, onChange }: { board: Board; /** verschiedene Extended-Teile (JLCPCB-Rüstgebühr) */ extended: number; onChange?(b: Board): void }) {
   const state: FabCompareState = board.fabCompare ?? {}
   const c = useMemo(() => compareFabs(board, state, extended), [board, state, extended]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [edit, setEdit] = useState(FAB_MODELS[0].id)
+  const [edit, setEdit] = useState(FAB_MODELS[0].id), [saved, setSaved] = useState('')
   const set = (patch: Partial<FabCompareState>) => onChange?.({ ...board, fabCompare: { ...state, ...patch } })
   const model = applyOverrides(FAB_MODELS.find(m => m.id === edit)!, state.overrides)
   const setRow = (key: string, which: 'min' | 'max', v: string) => {
@@ -41,7 +46,7 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
   return (
     <div data-help="bom-compare">
       <h2>Fertiger vergleichen <small>Richtwert · {c.columns.length} Fertiger{bad ? ` · ${bad} mit Einschränkung` : ''}</small></h2>
-      <p className="hint"><span className="chip est">Richtwert</span> {FAB_COMPARE_NOTE}</p>
+      <p className="hint">{FAB_COMPARE_NOTE}</p>
       <details className="fold" open>
         <summary>Summe je Stückzahl (Platine + Bestückung + Versand)</summary>
         <div className="row">
@@ -49,22 +54,19 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
           <label className="field inline"><span>Lieferzeit</span><select value={c.options.lead} onChange={e => set({ lead: e.target.value as 'std' | 'fast' | 'express' })} disabled={!onChange}><option value="std">Standard</option><option value="fast">schnell</option><option value="express">Express</option></select></label>
           <label className="field inline"><input type="checkbox" checked={c.options.assembly} onChange={e => set({ assembly: e.target.checked })} disabled={!onChange} /> <span>mit SMD-Bestückung</span></label>
         </div>
-        <div style={{ overflowX: 'auto' }}><table className="tbl">
-          <thead><tr><th>Fertiger</th>{qtys.map(q => <th key={q} className="pr">{q} Stk.</th>)}</tr></thead>
-          <tbody>{c.columns.map(k => (
-            <tr key={k.fab.id} className={k.warnings.length ? 'warnrow' : ''}>
-              <td><b>{k.fab.name}</b>{k.warnings.length > 0 && <span className="chip warn" title={k.warnings.join('\n')}>passt nicht</span>}{k.unchecked.length > 0 && <span className="chip neutral" title={k.unchecked.join('\n')}>nicht alles geprüft</span>}{k.estimatedRows > 0 && <span className="chip est" title={`${k.estimatedRows} von ${k.fab.rows.length} Zeilen geschätzt`}>geschätzt</span>}</td>
-              {k.results.map(r => <td key={r.qty} className="pr" title={[`Platine ${fmtRange(r.pcb)}`, `Bestückung ${r.assembly ? fmtRange(r.assembly) : '–'}`, `Versand ${fmtRange(r.shipping)}`, ...r.notes].join('\n')}>
-                <b>{fmtRange(r.total, '')}</b>
-                <div className="sub">Platine {fmtRange(r.pcb, '')}</div>
-                <div className="sub">Bestückung {r.assembly ? fmtRange(r.assembly, '') : '–'}</div>
-                <div className="sub">Versand {fmtRange(r.shipping, '')}</div>
-                {r.ordered !== r.qty && <div className="sub warn">bestellt: {r.ordered}</div>}
-              </td>)}
-            </tr>))}</tbody>
+        <div><table className="tbl fabsum">
+          <thead><tr><th>Stück</th>{qtys.map(q => <th key={q} className="pr">{q}</th>)}</tr></thead>
+          {/* Name über die ganze Breite, darunter je Kostenart eine Zeile: So passen alle Stückzahlen auch in die schmale Leiste */}
+          {c.columns.map(k => <tbody key={k.fab.id} className={k.warnings.length ? 'warnrow' : ''}>
+            <tr><td colSpan={qtys.length + 1}><b>{k.fab.name}</b>{k.warnings.length > 0 && <span className="chip warn" title={k.warnings.join('\n')}>passt nicht</span>}{k.unchecked.length > 0 && <span className="chip neutral" title={k.unchecked.join('\n')}>nicht alles geprüft</span>}{k.estimatedRows > 0 && <span className="chip est" title={`${k.estimatedRows} von ${k.fab.rows.length} Zeilen geschätzt`}>geschätzt</span>}</td></tr>
+            {([['Summe', r => <b>{two(r.total)}</b>], ['Platine', r => two(r.pcb)], ['Bestückung', r => r.assembly ? two(r.assembly) : '–'], ['Versand', r => two(r.shipping)]] as [string, (r: FabResult) => ReactNode][]).map(([name, cell], i) =>
+              <tr key={name} className={i ? 'part' : ''}><td>{name}</td>{k.results.map(r => <td key={r.qty} className="pr" title={r.notes.join('\n') || undefined}>{cell(r)}</td>)}</tr>)}
+            {k.results.some(r => r.ordered !== r.qty) && <tr className="part warn"><td>bestellt</td>{k.results.map(r => <td key={r.qty} className="pr">{r.ordered}</td>)}</tr>}
+          </tbody>)}
         </table></div>
         <p className="hint">US-Dollar, ohne Bauteile. Spanne = von günstigster bis teuerster Annahme der geschätzten Zeilen. {c.options.assembly && c.stats.smdParts === 0 ? 'Keine SMD-Bauteile – keine Bestückung.' : `Bestückung: ${c.stats.smdParts} SMD-Bauteile, ${c.stats.joints} Lötstellen${extended ? `, ${extended} Extended-Teile (nur JLCPCB)` : ''}.`}</p>
-        <div className="row"><button onClick={() => void saveFile(`${board.name}_Fertigervergleich.md`, fabCompareMarkdown(c))}>Als Markdown speichern</button></div>
+        <div className="row"><button onClick={() => { setSaved(''); void saveFile(`${releaseName(board, revOf(board))}_Fertigervergleich.md`, fabCompareMarkdown(c)).then(n => n && setSaved(`Gespeichert: ${n}`), e => setSaved('Speichern fehlgeschlagen: ' + errText(e))) }}>Als Markdown speichern</button></div>
+        {saved && <p className="hint" role="status">{saved}</p>}
       </details>
       <details className="fold" open={bad > 0}>
         <summary>Fertigungsgrenzen gegen diese Platine {bad ? <span className="chip warn">{bad} Fertiger mit Einschränkung</span> : c.columns.some(k => k.unchecked.length) ? <span className="chip neutral">nichts verletzt, nicht alles geprüft</span> : <span className="chip ok">alle passen</span>}</summary>
@@ -86,11 +88,11 @@ export function FabComparePanel({ board, extended, onChange }: { board: Board; /
           {onChange && model.rows.some(r => r.own) && <button onClick={() => reset()}>Alle eigenen Werte dieses Fertigers zurücksetzen</button>}
         </div>
         <p className="hint">Eigene Werte überschreiben die Tabelle (z. B. aus einem Angebot) und werden mit dem Projekt gespeichert. Von–bis dürfen gleich sein.</p>
-        <table className="tbl">
+        <table className="tbl fabedit">
           <thead><tr><th>Parameter</th><th>von</th><th>bis</th><th>Einheit</th><th>Herkunft</th></tr></thead>
           <tbody>{model.rows.map(r => (
             <tr key={edit + r.key}>
-              <td>{r.label}<div className="sub">{r.key}{r.note ? ' · ' + r.note : ''}</div></td>
+              <td title={`Kennung in der Projektdatei: ${r.key}`}>{r.label}{r.note && <div className="sub">{r.note}</div>}</td>
               <td><Cell value={r.min} label={`${r.label} von`} off={!onChange} onCommit={v => setRow(r.key, 'min', v)} /></td>
               <td><Cell value={r.max} label={`${r.label} bis`} off={!onChange} onCommit={v => setRow(r.key, 'max', v)} /></td>
               <td>{r.unit}</td>

@@ -445,7 +445,7 @@ export function compareFabs(board: Board, state?: FabCompareState, extended = 0,
   return { stats, options, columns, note: FAB_COMPARE_NOTE }
 }
 
-export const fmtRange = (r: Range, unit = '$') => Math.abs(r.max - r.min) < 0.005 ? `${r.min.toFixed(2)} ${unit}` : `${r.min.toFixed(2)}–${r.max.toFixed(2)} ${unit}`
+export const fmtRange = (r: Range, unit = '$') => (Math.abs(r.max - r.min) < 0.005 ? r.min.toFixed(2) : `${r.min.toFixed(2)}–${r.max.toFixed(2)}`).replaceAll('.', ',') + (unit && ' ' + unit)
 
 /** Gespeicherten Zustand lesen: kaputte Einträge fallen weg, unbekannte Schlüssel auch */
 export function sanitizeFabCompare(raw: unknown): FabCompareState | undefined {

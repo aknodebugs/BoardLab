@@ -48,7 +48,7 @@ console.log('Ordnung der Befunde')
   // hängt am Wortlaut der Analyse: Ändert er sich, darf „nicht geprüft" nicht unbemerkt bei den Hinweisen landen
   ok(g.open.some(x => /U9/.test(x.f.detail) && /nicht geprüft/.test(x.f.title)), 'der ausgelassene Regler U9 steht unter „nicht geprüft"')
   const s = (title: string, severity: 'info' | 'ok' | 'warn' = 'info') => ({ title, severity, category: 'EMV' as const, detail: '' })
-  const h = groupFindings([s('U2: Schaltschleife nicht bestimmbar'), s('Antenne nicht bewertet: ANT'), s('Schaltschleifen nicht geprüft'), s('Abblockkondensatoren an 2 Baustein(en) nur nach Luftlinie geprüft'), s('2 Kreuzung(en) mit einem Schlitz'), s('Netz nicht geprüft', 'warn')])
+  const h = groupFindings([s('U2: Schaltschleife nicht bestimmbar'), s('Antenne nicht bewertet: ANT'), s('Schaltschleifen nicht geprüft'), s('Abblockkondensatoren an 2 Bausteinen nur nach Luftlinie geprüft'), s('2 Kreuzungen mit einem Schlitz'), s('Netz nicht geprüft', 'warn')])
   ok(h.open.length === 4 && h.note.length === 1 && h.act.length === 1, 'nicht bestimmbar, nicht bewertet, nur Luftlinie: eigene Gruppe; Warnungen bleiben Warnungen')
 }
 

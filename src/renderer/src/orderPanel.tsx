@@ -8,9 +8,9 @@ import { bomLines, cplCorrection, cplRow, cplRows, fpName, lcscOf, learnCplZero 
 import { FINISH_LABEL, MASK_LABEL, orderLines, setLook, type MaskKey } from '@core/edit/look'
 import { State, type Mark } from './fileList'
 import './orderPanel.css'
-import { assemblyKind, orderCheck, orderWaivable, pinOne, type OrderArea, type OrderExtra, type OrderLevel, type OrderResult, type PartInfo } from '@core/export/order'
+import { useHeavy } from './heavyJob'
+import { assemblyKind, orderWaivable, pinOne, type OrderArea, type OrderExtra, type OrderLevel, type OrderResult, type PartInfo } from '@core/export/order'
 import { drcWaivable } from '@core/drc'
-import { waiverEntries } from '@core/review/waiverReport'
 import { WaiveButton, WaivedList, WaiverManager } from './waiverUi'
 import type { OrderFacts } from './verdictJob'
 import { priceEstimate, JLC_PRICES } from '@core/export/price'
@@ -49,11 +49,10 @@ function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChec
   const codes = useMemo(() => [...new Set(bomLines(board).map(l => l.lcsc).filter(Boolean))], [board])
   useEffect(() => { setParts(undefined) }, [codes.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
   const [bare, setBare] = useState(false), canBare = useMemo(() => board.footprints.some(f => assemblyKind(f) === 'smd'), [board])
-  const res = useMemo(() => orderCheck(board, parts, qty, { checks: simChecks, current, files, assembly: !bare }), [board, parts, qty, simChecks, current, files, bare]), cover = coverage(res.areas)
+  const check = useHeavy('order', { board, parts, qty, extra: { checks: simChecks, current, files, assembly: !bare } }, [board, parts, qty, simChecks, current, files, bare]), res = check.data?.res, cover = coverage(res?.areas ?? [])
   useEffect(() => { onFacts?.({ parts, qty, files, assembly: !bare }) }, [parts, qty, files, bare]) // eslint-disable-line react-hooks/exhaustive-deps
-  const entries = useMemo(() => waiverEntries(board, { order: [...res.items, ...res.waived.map(w => w.item)].map(orderWaivable) }), [board, res])
-  const est = useMemo(() => priceEstimate(board, qty, res.cost?.extended ?? 0), [board, qty, res.cost?.extended])
-  const total = est.board.usd + (est.assembly ? est.assembly.setup + est.assembly.stencil + est.assembly.jointFee : 0) + (res.cost ? res.cost.parts + res.cost.extendedFee : 0)
+  const est = useMemo(() => priceEstimate(board, qty, res?.cost?.extended ?? 0), [board, qty, res?.cost?.extended])
+  const total = est.board.usd + (est.assembly ? est.assembly.setup + est.assembly.stencil + est.assembly.jointFee : 0) + (res?.cost ? res.cost.parts + res.cost.extendedFee : 0)
   const usd = (v: number) => fmt(v, 2) + ' $'
   const boardNow = useRef(board); boardNow.current = board
   // Eine Abfrage läuft über viele Teile: Ändern sich die Nummern oder schließt die Ansicht, gehört die Antwort niemandem mehr
@@ -71,11 +70,13 @@ function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChec
     }
     // Nulllage aus der Katalog-Bauform merken; wurde die Platine während der Abfrage geändert, bleibt deren Stand
     const learned = learnCplZero(boardNow.current, out); if (learned !== boardNow.current) onChange?.(learned)
-    setParts(out); setBusy(failed ? `${failed} Abfrage(n) ohne Antwort – Verbindung prüfen.` : '')
+    setParts(out); setBusy(failed ? `${failed === 1 ? '1 Abfrage' : `${failed} Abfragen`} ohne Antwort – Verbindung prüfen.` : '')
   }
+  if (!res) return <><h2>Bestellampel</h2>{check.why ? <NotChecked why={`Die Prüfung im Hintergrund ist ausgefallen: ${check.why}`} /> : <p className="hint" role="status">Wird geprüft … Bei großen Platinen dauert das einige Sekunden.</p>}</>
   return (
     <>
       <h2>Bestellampel</h2>
+      {check.busy && <p className="hint stale" role="status">Wird neu geprüft … Bis dahin steht hier der Stand vor der letzten Änderung.</p>}
       <div className={`orderlight ${res.level}`}><i /><div><b>{orderHead(res.level, res.areas)}</b><span>{bare ? 'Nur die blanke Platine' : `${res.assembled} Bauteile werden bestückt`}{!bare && res.byHand ? `, ${res.byHand} von Hand` : ''} · {plural(res.items.filter(i => i.level === 'stop').length, 'Sperre', 'Sperren')}, {plural(res.items.filter(i => i.level === 'warn').length, 'Punkt', 'Punkte')} zum Ansehen · {cover.checked.toLocaleString('de-DE')} geprüft, {cover.open.toLocaleString('de-DE')} nicht geprüft</span></div></div>
       {canBare && <label className="check line" title="Teilenummern, Lagerbestand und Drehung zählen dann nicht"><input type="checkbox" checked={bare} onChange={e => setBare(e.target.checked)} />Nur blanke Platine bestellen, selbst bestücken</label>}
       <Areas list={res.areas} />
@@ -89,7 +90,7 @@ function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChec
         ))}</tbody>
       </table>
       {onChange && <WaivedList rows={[...res.waived.map(w => ({ title: w.item.title, detail: w.item.detail, waiver: w.waiver })), ...res.drc.waived.map(w => ({ title: w.item.text, waiver: w.waiver }))]} board={board} onChange={onChange} />}
-      {onChange && <WaiverManager entries={entries} board={board} onChange={onChange} />}
+      {onChange && <WaiverManager entries={check.data!.entries} board={board} onChange={onChange} />}
       <details className="fold" open={orderLines(board).some(l => l.open)}>
         <summary>Angaben für die Bestellung{orderLines(board).some(l => l.open) && <span className="chip warn">noch offen</span>}</summary>
         <table className="tbl"><tbody>{orderLines(board).map(l => <tr key={l.name}><td>{l.name}</td><td className={l.open ? 'warn' : ''}>{onChange && l.name === 'Lötstopplack' ? <select aria-label="Lötstopplack" value={board.look?.mask ?? ''} onChange={e => e.target.value && onChange(setLook(board, { mask: e.target.value as MaskKey }))}>{!(board.look?.mask && board.look.mask in MASK_LABEL) && <option value={board.look?.mask ?? ''}>{board.look?.mask ?? 'noch nicht gewählt'}</option>}{Object.entries(MASK_LABEL).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select> : onChange && l.name === 'Oberfläche' ? <select aria-label="Oberfläche" value={board.look?.finish ?? ''} onChange={e => e.target.value && onChange(setLook(board, { finish: e.target.value as 'hasl' | 'enig' }))}>{!board.look?.finish && <option value="">noch nicht gewählt</option>}{Object.entries(FINISH_LABEL).map(([k, t]) => <option key={k} value={k}>{t}</option>)}</select> : l.value}</td></tr>)}</tbody></table>

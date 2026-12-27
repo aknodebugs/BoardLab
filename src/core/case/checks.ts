@@ -219,7 +219,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
       return probe.intersect(b.solids.base).volume() < probe.volume() * 0.98
     })
     return bad.length
-      ? { level: 'error', detail: `Bohrung für den Einsatz ${li.label} (${fmt(li.length + INSERT_EXTRA.pocket)} mm ab der Trennung): ${rest < INSERT_EXTRA.floorBelow - 1e-6 ? `Unter ${bad.length} Säule(n) bleiben nur ${fmt(Math.max(0, rest))} mm Boden, mindestens ${fmt(INSERT_EXTRA.floorBelow)} mm nötig.` : `Unter ${bad.length} Säule(n) schneidet ein anderes Merkmal (Lüfter, Schlitz oder Mulde) den Boden weg.`}` }
+      ? { level: 'error', detail: `Bohrung für den Einsatz ${li.label} (${fmt(li.length + INSERT_EXTRA.pocket)} mm ab der Trennung): ${rest < INSERT_EXTRA.floorBelow - 1e-6 ? `Unter ${bad.length} ${bad.length === 1 ? 'Säule' : 'Säulen'} bleiben nur ${fmt(Math.max(0, rest))} mm Boden, mindestens ${fmt(INSERT_EXTRA.floorBelow)} mm nötig.` : `Unter ${bad.length} ${bad.length === 1 ? 'Säule' : 'Säulen'} schneidet ein anderes Merkmal (Lüfter, Schlitz oder Mulde) den Boden weg.`}` }
       : { level: 'ok', detail: `unter der Einsatzbohrung bleiben ${fmt(rest)} mm Boden (≥ ${fmt(INSERT_EXTRA.floorBelow)} mm)` }
   })
 

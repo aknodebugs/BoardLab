@@ -133,10 +133,23 @@ console.log('Signalweg statt Summe aller Bahnen')
   ok(Math.abs(sp.length - r.after) < 1e-6 && Math.abs(r.board.tracks.reduce((s, t) => s + Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y), 0) - 40 - sp.length) < 0.02, 'kein Schenkel überbrückt: Signalweg = Summe der Bahnen ohne Stichleitung')
 }
 
+console.log('HDMI: CK und D0 bis D2 am Stecker')
+{
+  const f0 = b.footprints[0], nets = ['', 'A_CK_P', 'A_CK_N', 'A_D0_P', 'A_D0_N', 'X_D1_P', 'X_D1_N']
+  const plug = (value: string, on: number[]) => ({ ...f0, ref: 'J' + on[0], value, lib: '', pads: on.map(n => ({ ...f0.pads[0], num: String(n), net: n })) })
+  const by = Object.fromEntries(suggestPairs({ ...b, rules: undefined, nets, footprints: [plug('HDMI-A', [1, 2, 3, 4]), plug('Kamera', [5, 6])] } as Board).map(p => [p.name, p.kind]))
+  ok(by.A_CK === 'hdmi' && by.A_D0 === 'hdmi' && 'X_D1' in by && by.X_D1 === undefined, 'am HDMI-Stecker HDMI mit 100 Ω, anderswo bleibt die Schnittstelle offen')
+}
+
 console.log('Demo-Platine: ohne Gruppen keine Längenhinweise, Regeln bleiben speicherbar')
 {
   const demo = importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
   ok(runDrc(demo).violations.every(v => v.kind !== 'length'), 'keine Längenhinweise ohne Gruppen')
+  // Ansicht, Regelprüfung und Layoutnote: ein Wert je Paar, auch wenn die Leitungen Abzweige haben
+  const { routeMetrics } = await import('../src/core/quality/routeMetrics'), { netElectrics } = await import('../src/core/current/overview')
+  const seen = netElectrics(demo, { impedance: false }).pairs, note = routeMetrics(demo).pairs, bare = netLengths(demo, new Set())
+  ok(note.length > 0 && note.every(p => Math.abs((seen.find(x => x.name === p.name)?.length?.skew ?? -1) - p.skew) < 0.01), `Längenunterschied überall gleich: ${note.map(p => `${p.name} ${f2(p.skew)} mm`).join(', ')}`)
+  const sum = (n: string) => bare[demo.nets.findIndex(x => x.replace(/^\//, '') === n)].tracks; ok(note.some(p => Math.abs(Math.abs(sum(p.p) - sum(p.n)) - p.skew) > 0.5), 'gemessen wird der Signalweg, nicht das ganze Kupfer')
   const r = setNetCurrent(rulesOf(demo), 'GND', 1)
   ok(r.lengthGroups === undefined, 'andere Regeländerungen lassen Gruppen unberührt')
 }

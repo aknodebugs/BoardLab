@@ -1,23 +1,20 @@
 // Schritt „Prüfung": Befunde aus Regelprüfung, Schaltungsregeln, Bauteilwerten und Wärme an einer Stelle, mit Freigaben.
-import { NotChecked, safeDrc } from './safeDrc'
+import { NotChecked } from './safeDrc'
+import type { CheckRow, ChecksData } from './checksData'
+import { useHeavy } from './heavyJob'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as Keys } from 'react'
 import type { Board } from '@core/model'
 import type { PartLibrary } from '@core/parts/resolve'
-import { partChecks } from '@core/parts/partChecks'
 import type { ThermalResult } from '@core/thermal/solver'
-import { runChecks, netStats, type Finding } from '@core/checks'
-import { drcWaivable, type DrcKind, type Violation } from '@core/drc'
-import { alikeFindings, sortFindings, groupFindings } from '@core/checkList'
-import { dfmReport, dfmFindings, type DfmFinding } from '@core/dfm/findings'
-import { coveredByReview } from '@core/review/derating'
-import { designReviewSplit, reviewWaivable, REVIEW_BLIND, REVIEW_BLIND_TITLE, REVIEW_RULES, REVIEW_RULE_DATASHEET } from '@core/review/review'
-import { splitWaived, type Waivable } from '@core/review/waivers'
-import { waiverEntries } from '@core/review/waiverReport'
-import { ercIssues, ercWaivable } from '@core/review/waiverReport'
-import { areaOfDrc, type MarkId, type StepCounts } from './statusJob'
+import { netStats, type Finding } from '@core/checks'
+import type { Violation } from '@core/drc'
+import { alikeFindings, groupFindings } from '@core/checkList'
+import type { DfmFinding } from '@core/dfm/findings'
+import { REVIEW_BLIND, REVIEW_BLIND_TITLE } from '@core/review/review'
+import type { MarkId, StepCounts } from './statusJob'
 import { MARKS, markText, numOf } from './checkMarks'
 import { Dot, ElectricPanel, type ElectricsRun } from './electricPanel'
-import { findingWaivable, WaiveButton, WaivedList, WaiverManager } from './waiverUi'
+import { WaiveButton, WaivedList, WaiverManager } from './waiverUi'
 import { GroupRow, Spots } from './dfmRows'
 import { ReviewBrief } from './aiReview'
 import { ImportNotes } from './importNotes'
@@ -25,14 +22,12 @@ import { ChipCard, StressCard } from './stressPanel'
 import { CritiqueCard, QualityBars, VerdictDetails, VerdictHead } from './verdictPanel'
 import type { VerdictRun } from './verdictJob'
 import './viewPanel.css'
-import { tjState } from './thermalText'
 import { fmt, typing } from './util'
 import type { Pkgs } from './panelParts'
 import { arrangeRefs } from '@core/edit/labels'
 import { bodyBoxes, partBodies } from '@core/edit/labelList'
 
 const SEV: Record<Finding['severity'], string> = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' }
-type CheckRow = Finding & { /** Häkchen der Kopfleiste, zu dem der Befund zählt; ohne: Bauteile, Wärme, EMV, Daten */ area?: MarkId; /** Ort liegt im Schaltplan */ sch?: true; /** konnte nicht geprüft werden, zählt nicht als in Ordnung */ unknown?: boolean; /** was geprüft wurde, Grenze in Worten */ checked?: string; limit?: string; /** Verstöße der Regelprüfung hinter der Zeile */ hits?: Violation[]; /** Freigabe dieses Befunds (nur Warnungen) */ w?: Waivable; /** Sammelzeile der Regelprüfung: Freigabe über die einzelnen Verstöße */ bulk?: Waivable[] }
 export type ChecksTab = 'urteil' | 'befunde' | 'elektrik' | 'belastung' | 'chips'
 const TABS: { k: ChecksTab; label: string; title: string; help: string }[] = [
   { k: 'urteil', label: 'Urteil', title: 'Gesamturteil, Annahmen, Teilnoten und Kritik', help: 'verdict' }, { k: 'befunde', label: 'Befunde', title: 'Alle Befunde aus Regeln, Schaltung, Bauteilen und Fertigung', help: 'checks' }, { k: 'elektrik', label: 'Elektrik', title: 'Ströme, Spannungsabfall, Erwärmung, Spannungen und Differenzpaare je Netz', help: 'head-bar' },
@@ -43,6 +38,7 @@ type Area = MarkId | 'more' | ''
 let lastTab: ChecksTab = 'urteil', lastArea: Area = '', lastCur = -1, lastBoard = ''
 /** Reiter vorwählen, bevor der Schritt aufgeht (Karten der Kopfleiste, Bestellansicht) */
 export const openChecksTab = (t: ChecksTab, area: Area = '') => { lastTab = t; if (area !== lastArea) lastCur = -1; lastArea = area; window.dispatchEvent(new CustomEvent('boardlab:checks-tab')) }
+const NO_CHECKS: ChecksData = { failed: '', findings: [], waived: [], entries: [] }
 /** Verstöße einer Regel, jeder mit seinem Text und Sprung zur Stelle */
 function Hits({ hits, onShow }: { hits: Violation[]; onShow(v: Violation): void }) {
   const [all, setAll] = useState(false), max = 6
@@ -64,41 +60,9 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
   onFix?(b: Board): void
   /** Rechenergebnisse, die eine Änderung verworfen hat: „veraltet – neu rechnen" statt „fehlt noch" */
   stale?: { thermal?: boolean; emc?: boolean } }) {
-  const data = useMemo(() => {
-    const drc = safeDrc(board)
-    // Ohne Regelprüfung wäre jede weitere Zahl hier halb: ein Fehler mit dem Grund, sonst nichts
-    if (drc.failed) return { failed: drc.failed, findings: [{ severity: 'error', category: 'Daten', title: 'Platine nicht geprüft', detail: drc.failed } as CheckRow], waived: [], entries: [] }
-    const rv = designReviewSplit(board), dfm = dfmReport(board, drc), erc = splitWaived(ercIssues(board), board.waivers, ercWaivable)
-    const partRef = (s: string) => /\b[A-Z]{1,4}\d+\b/.exec(s)?.[0]
-    const gen: CheckRow[] = [...extra.filter(x => x.severity !== 'ok'), ...partChecks(board, pkgs, lib, powers), ...runChecks(board, drc)]
-    if (result) for (const p of result.parts) {
-      if (p.steadyJunction > p.tMax) gen.unshift({ severity: 'error', category: 'Thermik', title: `${p.ref} wird zu heiß: ${fmt(p.steadyJunction, 0)} °C`, detail: `Grenze ${p.tMax} °C bei ${fmt(p.power, 2)} W. Kühlkörper, mehr Kupfer oder Lüfter nötig.`, refs: [p.ref] })
-      else if (tjState(p).cls === 'warn') gen.unshift({ severity: 'warn', category: 'Thermik', title: `${p.ref} ist thermisch grenzwertig: ${fmt(p.steadyJunction, 0)} °C`, detail: `${p.steadyJunction > p.tMax - 20 ? `Nur ${fmt(p.tMax - p.steadyJunction, 0)} °C Reserve bis ${p.tMax} °C` : tjState(p).why}.`, refs: [p.ref] })
-    }
-    // 2D-Modell: zu kühl gerechnet und ohne Bereich – das darf hier nicht still als „in Ordnung" durchgehen
-    if (result?.model === '2d' && result.parts.length) gen.unshift({ severity: 'warn', category: 'Thermik', title: 'Wärme nur im 2D-Modell gerechnet', detail: 'Unter Bauteilen ist die Platine in Wirklichkeit wärmer. Im Schritt „Strom & Wärme" unter Umgebung „Lagen getrennt" wählen und neu rechnen.' })
-    // Befunde der Regelprüfung: Sammelzeilen, freigegeben wird je Verstoß; übrige Befunde des Bereichs „Prüfung" einzeln
-    const own = gen.filter(x => !x.drc), sp = splitWaived(own, board.waivers, findingWaivable)
-    const open: CheckRow[] = [
-      ...erc.open.map((x): CheckRow => ({ severity: x.level, category: 'Schaltung', title: x.text, detail: 'Steht im Schaltplan.', area: 'circuit', sch: true, w: ercWaivable(x), ...(x.at ? { at: x.at } : {}), ...(partRef(x.text) ? { refs: [partRef(x.text)!] } : {}) })),
-      ...rv.open.map(x => ({ ...x, area: 'circuit', w: reviewWaivable(x) }) as CheckRow),
-      // Je Regel eine Zeile, darin jede Stelle mit ihrem Text
-      ...gen.filter(x => x.drc).map(x => ({ ...x, area: areaOfDrc(x.drc as DrcKind), hits: drc.violations.filter(v => v.kind === x.drc), detail: '', bulk: drc.violations.filter(v => v.kind === x.drc && v.severity === 'warn').map(drcWaivable) })),
-      // Dieselbe Überlastung nennt die Entwurfsprüfung genauer; Fehler bleiben immer stehen
-      ...sp.open.filter(x => x.severity === 'error' || !coveredByReview([...rv.open, ...rv.waived.map(q => q.item)], x)).map(x => ({ ...x, w: findingWaivable(x) })),
-      ...dfmFindings(dfm).map(x => ({ ...x, area: 'fab' as const, bulk: (x as DfmFinding).waive }))
-    ]
-    if (!open.some(x => x.category === 'Schaltung' && !x.sch)) open.push({ severity: 'ok', category: 'Schaltung', title: 'Schaltungsregeln ohne Befund', area: 'circuit', detail: 'Geprüft: ' + [...REVIEW_RULES, ...(board.datasheets ? [REVIEW_RULE_DATASHEET] : [])].join(', ') + '.' })
-    const waived = [
-      ...erc.waived.map(x => ({ title: x.item.text, detail: undefined as string | undefined, waiver: x.waiver })),
-      ...drc.waived.map(x => ({ title: x.item.text, detail: undefined as string | undefined, waiver: x.waiver })),
-      ...rv.waived.map(x => ({ title: x.item.title, detail: x.item.detail, waiver: x.waiver })),
-      ...sp.waived.map(x => ({ title: x.item.title, detail: x.item.detail, waiver: x.waiver })),
-      ...dfm.waived.map(x => ({ title: x.item.title, detail: undefined as string | undefined, waiver: x.waiver }))
-    ]
-    const entries = waiverEntries(board, { check: own.map(findingWaivable), drc: [...drc.violations, ...drc.waived.map(x => x.item)].map(drcWaivable), review: [...rv.open, ...rv.waived.map(x => x.item)].map(reviewWaivable) })
-    return { failed: '', findings: sortFindings(open), waived, entries }
-  }, [board, result, pkgs, lib, powers, extra, flow])
+  // Vom Wärmeergebnis zählt hier nur die Liste der Bauteile, nicht das ganze Bild
+  const heat = useMemo(() => result && { parts: result.parts, model: result.model }, [result])
+  const run = useHeavy('checks', { board, result: heat, pkgs, lib, powers, extra }, [board, heat, pkgs, lib, powers, extra, flow]), data = run.data ?? NO_CHECKS
   const { waived, entries } = data
   const [area, setAreaRaw] = useState<Area>(lastArea)
   const findings = useMemo(() => !area ? data.findings : data.findings.filter(f => ((f as CheckRow).area ?? 'more') === area), [data.findings, area])
@@ -110,9 +74,11 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
   const importRows = findings.filter(isImport), firstImport = findings.findIndex(isImport)
   // Befunde mit Ort: Klick zeigt die Stelle im Layout, F8 springt zum nächsten
   const where = (f: Finding) => !!onShow && (!!f.at || (f as CheckRow).sch && !!f.refs?.length || !!f.refs?.some(r => board.footprints.some(p => p.ref === r)))
+  // der Ruf von außen (openChecksTab) hängt seit dem Aufbau: Er braucht den Namen der Platine, die jetzt offen ist
+  const nameNow = useRef(board.name); nameNow.current = board.name
   const [cur, setCurRaw] = useState(lastBoard === board.name ? lastCur : -1)
   /** gleich merken: Der Sprung ins Layout baut diese Ansicht im selben Zug ab */
-  const setCur = (i: number) => { lastCur = i; lastBoard = board.name; setCurRaw(i) }
+  const setCur = (i: number) => { lastCur = i; lastBoard = nameNow.current; setCurRaw(i) }
   const setArea = (a: Area) => { lastArea = a; lastCur = -1; setAreaRaw(a); setCur(-1) }
   const show = (i: number) => { setCur(i); onShow?.(findings[i]) }
   const groups = useMemo(() => groupFindings(findings), [findings]), alike = useMemo(() => alikeFindings(findings, groups), [findings, groups])
@@ -170,15 +136,17 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
       </div>
       <h2>Prüfergebnis</h2>
       {data.failed && <NotChecked why={data.failed} board={board} onChange={onFix} />}
-      {!data.failed && <div className="cards">
+      {run.why && <NotChecked why={`Die Prüfung im Hintergrund ist ausgefallen: ${run.why}`} />}
+      {run.busy && <p className="hint stale" role="status">{run.data ? 'Wird neu geprüft … Bis dahin steht hier der Stand vor der letzten Änderung.' : 'Wird geprüft … Bei großen Platinen dauert das einige Sekunden.'}</p>}
+      {run.data && !data.failed && <div className="cards">
         <div className={`stat ${count('error') ? 'error' : 'ok'}`}><b>{count('error')}</b><span>Fehler</span></div>
         <div className={`stat ${count('warn') ? 'warn' : 'ok'}`}><b>{count('warn')}</b><span>Warnungen</span></div>
         <div className="stat"><b>{count('info')}</b><span>Hinweise</span></div>
         {notChecked > 0 && <div className="stat" title="Dafür fehlt eine Angabe. Das zählt nicht als in Ordnung."><b>{notChecked}</b><span>nicht geprüft</span></div>}
         {waived.length > 0 && <div className="stat"><b>{waived.length}</b><span>freigegeben</span></div>}
       </div>}
-      <p className="hint">Diese Prüfung rechnet nach jeder Änderung sofort neu – Fehler blockieren immer, Warnungen lassen sich einzeln mit Begründung freigeben.</p>
-      {!area || area === 'more' || findings.length ? null : <p className="hint">{markText(counts?.marks.find(x => x.id === area))}.</p>}
+      <p className="hint">Diese Prüfung rechnet nach jeder Änderung neu, große Platinen im Hintergrund. Fehler blockieren immer, Warnungen lassen sich einzeln mit Begründung freigeben.</p>
+      {!area || area === 'more' || findings.length || !run.data ? null : <p className="hint">{markText(counts?.marks.find(x => x.id === area))}.</p>}
       {(!area || area === 'more') && !extra.length && (stale?.emc
         ? <p className="hint stale">EMV-Befunde veraltet – die Platine wurde geändert. Im Schritt „EMV" neu analysieren.</p>
         : <p className="hint">EMV-Befunde fehlen noch – im Schritt „EMV" analysieren, dann erscheinen sie hier.</p>)}
@@ -200,8 +168,8 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
         ))}
       </div>
       <details className="blind" data-help="check-open"><summary>{REVIEW_BLIND_TITLE} ({REVIEW_BLIND.length})</summary><ul>{REVIEW_BLIND.map(x => <li key={x.id}>{x.text}</li>)}</ul></details>
-      {onChange ? <WaivedList rows={waived} board={board} onChange={onChange} /> : null}
-      {onChange ? <WaiverManager entries={entries} board={board} onChange={onChange} /> : null}
+      {onChange && run.data ? <WaivedList rows={waived} board={board} onChange={onChange} /> : null}
+      {onChange && run.data ? <WaiverManager entries={entries} board={board} onChange={onChange} /> : null}
       <ReviewBrief board={board} />
       <h2>Netze und Strombelastbarkeit</h2>
       <p className="hint">Dauerstrom, den die schwächste Leiterbahn des Netzes bei +10 °C Erwärmung trägt (IPC-2221). Innen ist das Kupfer dünner – die schwächste Bahn ist darum nicht immer die schmalste. Kupferflächen sind nicht eingerechnet.</p>

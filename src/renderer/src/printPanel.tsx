@@ -205,7 +205,7 @@ export function PrintPanel({ board, pkgs, viewer, viewRev, selected, onSelect, o
         <button disabled={!scopeN} title="Höhe und Strich setzen; Gesperrtes bleibt (Eingabetaste)">Setzen</button>
       </form>
       <div className="prbtns">
-        <button className="primary" disabled={!data.printed} onClick={() => arrange()} title="Alle nicht gesperrten Bezeichner neben ihr Bauteil setzen: nicht auf Pads, Bauteilen oder anderen Texten">Beschriftung ordnen</button>
+        <button className="primary" disabled={!data.printed} onClick={() => arrange()} title="Alle nicht gesperrten Bezeichner neben ihr Bauteil setzen: nicht auf Pads, Bauteilen oder anderen Texten">Bezeichner ordnen</button>
         <button disabled={!badRefs.length} onClick={() => arrange(badRefs)} title="Nur Bezeichner neu setzen, die auf Pads liegen, verdeckt sind, überlappen oder über die Kante ragen">Nur auffällige Namen ({nr(badRefs.length)})</button>
       </div>
     </div>

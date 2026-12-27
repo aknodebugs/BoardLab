@@ -239,7 +239,7 @@ button.run { width: 100%; padding: 10px; margin-top: 14px; font-size: 14px; }
 .tbl td { padding: 6px; border-bottom: 1px solid var(--line-soft); vertical-align: top; }
 .tbl tbody tr { cursor: default; }
 .tbl tbody tr.on { background: color-mix(in srgb, var(--accent) 11%, transparent); }
-.tbl .sub { color: var(--dim); font-size: 11px; word-break: break-all; }
+.tbl .sub { color: var(--dim); font-size: 11px; overflow-wrap: anywhere; }
 .tbl.bom td:first-child { width: 36px; }
 .chart { background: var(--field); border: 1px solid var(--line); border-radius: 10px; padding: 8px 6px 6px; margin: 10px 0; }
 .chart svg { width: 100%; display: block; }
@@ -732,8 +732,11 @@ table.nets tr.palrow td, table.nets tr.more td { background: var(--field); color
 /* ---------- Assistent (Chat über das Claude-Abo) ---------- */
 .assist { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .assist.wide { position: fixed; left: var(--gap); top: var(--top); bottom: var(--gap); width: min(460px, 92vw); z-index: 30; box-shadow: 0 24px 70px #000b; border-color: var(--line-strong); }
-.ahead { display: flex; align-items: center; gap: 7px; padding: 8px 8px 6px 12px; flex: none; }
+.ahead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; padding: 8px 8px 6px 12px; flex: none; }
 .ahead b { font-size: 12.5px; }
+/* Passt nicht alles in eine Zeile (schmale Leiste), rutschen die Knöpfe gemeinsam in die zweite, statt abgeschnitten zu werden */
+.ahead .atools { display: flex; align-items: center; gap: 7px; margin-left: auto; flex: none; }
+.ahead .adot, .ahead .amode { flex: none; }
 .adot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .adot.ok { background: var(--ok); box-shadow: 0 0 0 3px #4ad38a22; }
 .amsgs { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px 8px; display: flex; flex-direction: column; gap: 8px; }
@@ -1379,6 +1382,7 @@ main, .layoutview { transition: none; }
 .toast { display: flex; align-items: center; gap: var(--sp-2); font-weight: var(--fw-med); box-shadow: var(--sh-2); }
 /* unter der Kopfzeile des Arbeitsbereichs: darüber lägen sie auf den Häkchen und „Elektrik“ */
 .toasts { position: fixed; top: calc(var(--top) + 46px); right: 16px; z-index: 46; display: flex; flex-direction: column; gap: var(--sp-2); align-items: flex-end; pointer-events: none; }
+.toasts.stays { top: auto; bottom: 84px; right: calc(max(var(--aside), 400px) + 2 * var(--gap) + 14px); z-index: 24; }
 .toast2 { pointer-events: auto; display: flex; align-items: center; gap: 9px; max-width: min(420px, 90vw); padding: 9px 14px; border-radius: var(--r-m); background: var(--panel3); border: 1px solid var(--line-strong); box-shadow: var(--sh-2); color: var(--text); font-weight: var(--fw-med); animation: toastin .18s ease-out; cursor: pointer; }
 .toast2.stay { cursor: default; }
 .dlg.leave h2 { text-transform: none; letter-spacing: 0; color: var(--text); }
@@ -1446,6 +1450,7 @@ aside .check input { margin-top: 2px; flex: none; }
   .hsep { display: none; }
   header .grow { min-width: 0; }
 }
+@media (max-width: 1000px) { .toasts.stays { right: 16px; } }
 @media (max-width: 640px) {
   header button.xopt { display: none; }
 }
@@ -1549,7 +1554,14 @@ aside details.fold { overflow-x: auto; }
 .laterbox.bad { animation: none; border-color: var(--error); } .laterbox p { margin: 6px 0; } .laterbox .sub { overflow-wrap: anywhere; }
 @keyframes laterin { from { visibility: hidden; } to { visibility: visible; } }
 
+/* Fertiger vergleichen: Zahlen an der Kante, Kostenarten leise; Bearbeiten je Wert in zwei Zeilen statt fünf Spalten zum Rollen */
+.fabsum { font-size: 11.5px; } .fabsum td { padding: 2px 0 2px 4px; border-bottom: 0; } .fabsum th { padding: 5px 0 5px 4px; } .fabsum :is(td, th):first-child { padding-left: 0; } .fabsum .pr { text-align: right; white-space: nowrap; }
+.fabsum tbody tr:first-child td { padding-top: 9px; border-top: 1px solid var(--line-soft); } .fabsum .part td { font-size: 11px; color: var(--dim); } .fabsum .part.warn td { color: var(--warn); }
+.fabedit thead { display: none; } .fabedit tr { display: grid; grid-template-columns: auto auto minmax(0, 1fr); align-items: center; gap: 4px 8px; padding: 7px 0; border-bottom: 1px solid var(--line-soft); }
+.fabedit td { padding: 0; border: 0; } .fabedit td:is(:first-child, :last-child) { grid-column: 1 / -1; }
+
 /* Stückliste & Export: Sprungleiste, bleibt beim Rollen oben stehen */
-.jump { position: sticky; top: -4px; z-index: 5; display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; margin: 12px -16px 0; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
-.jump button { flex: none; padding: 4px 8px; font-size: 12px; }
+nav.jump { position: sticky; top: -4px; z-index: 5; display: flex; flex-wrap: wrap; gap: 4px; margin: 12px -16px 0; padding: 8px 16px; background: var(--panel); border-bottom: 1px solid var(--line-soft); }
+nav.jump button { flex: none; padding: 4px 8px; font-size: 12px; }
 .jumpto { scroll-margin-top: 58px; }
+@media (max-width: 1490px) { .jumpto { scroll-margin-top: 92px; } }

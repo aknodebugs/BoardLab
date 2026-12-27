@@ -33,10 +33,11 @@ function Editor({ board, net, start, onDone, onChange }: { board: Board; net: st
 }
 
 export function VoltSection({ board, onChange, pick, focus }: { board: Board; onChange(b: Board): void; pick(net: string): void; focus: string }) {
-  const { known, free } = useMemo(() => { try { return voltRows(board) } catch { return { known: [], free: [] } } }, [board]), [edit, setEdit] = useState(''), [all, setAll] = useState(false)
+  const { known, free, why } = useMemo(() => { try { return { ...voltRows(board), why: '' } } catch (e) { return { known: [], free: [], why: e instanceof Error ? e.message : String(e) } } }, [board]), [edit, setEdit] = useState(''), [all, setAll] = useState(false)
   const list = all ? known : known.slice(0, 6), fresh = edit && !known.some(k => k.net === edit) ? edit : ''
   return <section data-help="net-volts">
     <h3>Spannungen<small>eigener Eintrag geht vor</small></h3>
+    {why && <p className="hint warn" role="alert">Nicht geprüft: Die Spannungen ließen sich nicht herleiten ({why}).</p>}
     {known.length > 0 && <table className="eltab volts"><thead><tr><th>Netz</th><th className="nu">Spannung</th><th>Herkunft</th><th><span className="vh">Ändern</span></th></tr></thead><tbody>{list.map(k => [
       <tr key={k.net} className={focus === k.net ? 'on' : ''}><td><button className="elnet" aria-pressed={focus === k.net} title={`${k.name} in Ansicht und Layout hervorheben`} onClick={() => pick(k.net)}>{k.name}</button></td>
         <td className="nu">{show(k.nom)} V{k.lo !== k.hi && <small> ({show(k.lo)}–{show(k.hi)})</small>}</td><td className="from" title={k.how}>{k.own ? 'eingetragen' : k.how}</td>

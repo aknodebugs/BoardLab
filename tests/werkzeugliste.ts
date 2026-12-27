@@ -13,7 +13,7 @@ import { registerTools } from '../src/mcp/tools'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : '  FEHLER  '}${m}`); if (!c) failed++ }
-type Tool = { name: string; description: string; inputSchema: object; annotations: { readOnlyHint?: boolean; destructiveHint?: boolean } }
+type Tool = { name: string; description: string; inputSchema: object; annotations: { readOnlyHint?: boolean; destructiveHint?: boolean; openWorldHint?: boolean } }
 const server = new McpServer({ name: 'p', version: '1' }), s = new Session(), c = new Client({ name: 'p', version: '1' }, { capabilities: { elicitation: { form: {} } } })
 registerTools(server, s, { feedback: true, form: async () => undefined })
 const [a, b] = InMemoryTransport.createLinkedPair(); await Promise.all([server.connect(a), c.connect(b)])
@@ -33,6 +33,7 @@ const other = async (hooks: Parameters<typeof registerTools>[2], caps: object) =
 const live = await other({ live: true, ask: async () => '', knowledge: async () => [] }, {}), plain = await other({ feedback: true, form: async () => undefined }, {})
 ok(JSON.stringify(live.tools).length < 45_000 && live.tools.length > 60, `im Fenster: ${live.tools.length} Werkzeuge, ${JSON.stringify(live.tools).length} Zeichen (höchstens 45 000)`)
 ok(!list.includes('¦'), 'kein Trennzeichen in der Liste')
+ok(tools.every(t => !t.name.startsWith('easyeda_') || t.annotations.openWorldHint === true) && !one('easyeda_push')?.annotations.readOnlyHint && ['easyeda_schematic', 'easyeda_board', 'easyeda_push'].every(n => !one(n) || one(n).annotations.destructiveHint === true) && one('release_check').annotations.openWorldHint === true && one('set_rules').annotations.openWorldHint === false, 'Hinweise für das KI-Programm: was nach draußen geht und dort löschen kann')
 ok(short('Breite¦ in mm, Standard 80') === 'Breite' && full('Breite¦ in mm, Standard 80') === 'Breite in mm, Standard 80' && full('kurz¦¦ganz anders') === 'ganz anders' && short('¦nur Hilfe') === '', 'kurz und ausführlich aus einem Text')
 const lost = tools.filter(t => /"(maximum|minimum|pattern|\$schema)"/.test(JSON.stringify(t)))
 ok(!lost.length && JSON.stringify(one('set_layers').inputSchema).includes('möglich: 1, 2, 4, 6'), 'Grenzen stehen nicht in der Liste, feste Zahlen in der Beschreibung')

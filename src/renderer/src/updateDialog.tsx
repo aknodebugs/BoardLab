@@ -1,11 +1,11 @@
 // Update-Fenster: Meldung „neue Version" mit Änderungen, Fortschritt mit Arbeitsschritten und Protokoll,
 // Rückmeldung nach dem Update und die Update-Einstellungen. Die Arbeit selbst macht der Hauptprozess (src/main/update.ts).
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { createPortal } from 'react-dom'
 import { TOOL_LABEL } from './assistantPanel'
 import type { UpdateClaude, UpdateNote, UpdateSettings, UpdateStatus, UpdateStepId } from '../../update/types'
 import type { UpdateApi } from './platform'
 import { errText } from './asyncGuard'
+import { Modal } from './layerDialog'
 
 const STEP_LABEL: Record<UpdateStepId, string> = { download: 'Herunterladen', verify: 'Prüfen', save: 'Arbeit sichern', install: 'Installieren und neu starten' }
 const de = (n: number, d = 1) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -241,10 +241,10 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
     </>
   }
 
-  return createPortal(<div className="dlgback" onMouseDown={e => { if (e.target === e.currentTarget && !s.justUpdated) close() }}>
+  return <Modal onClose={() => { if (!s.justUpdated) close() }}>
     <div className="dlg upd" data-help="update" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') close() }} tabIndex={-1}>
       {body}
       <div className="dlgbtns">{buttons}</div>
     </div>
-  </div>, document.body)
+  </Modal>
 }

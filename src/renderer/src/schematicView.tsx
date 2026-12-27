@@ -22,6 +22,7 @@ import { applyFieldEdits, planFieldEdits, type FieldKey } from '@core/schematic/
 import { lcscOf } from '@core/export/jlc'
 import { FieldTable, type FieldFilter } from './fieldTable'
 import { fmt } from './util'
+import { BOARD_MAX, BOARD_MIN, boardLimitText, NumInput } from './numInput'
 import { removeWaiver, splitWaived } from '@core/review/waivers'
 import { ercWaivable } from '@core/review/waiverReport'
 import { WaiveButton } from './waiverUi'
@@ -637,7 +638,8 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
   const fresh = nl.parts.filter(p => !onBoard.has(p.ref)).length
   const rect = isRectBoard(board)
   const W = board.bbox.maxX - board.bbox.minX, H = board.bbox.maxY - board.bbox.minY
-  const num = (v: number, set: (n: number) => void) => <input type="number" min={5} step={1} value={Math.round(v * 100) / 100} onChange={e => { const n = parseFloat(e.target.value); if (Number.isFinite(n) && n >= 5) set(n) }} />
+  // erst beim Verlassen: jede Zwischenstufe würde die Platine umbauen und die Flächen neu füllen
+  const num = (v: number, set: (n: number) => void, label: string) => <NumInput late min={BOARD_MIN} max={BOARD_MAX} step={1} value={Math.round(v * 100) / 100} aria-label={label} onCommit={set} onLimit={w => setMsg(boardLimitText(w === 'max'))} />
   const hint = placing ? `${placing.def.name}${multi ? ' – Teil ' + unitName(multi.unit) : ''} setzen: Klick platziert, R dreht, X spiegelt, Esc beendet.`
     : tool === 'select' ? 'Klick wählt aus, Ziehen verschiebt, auf freier Fläche zieht es einen Rahmen, vom Pin-Ende aus einen Draht. Rechte Maustaste verschiebt die Ansicht.'
       : tool === 'wire' ? (wire ? 'Klick setzt einen Knick; ein Klick auf einen Pin oder Draht beendet. K wechselt die Knickrichtung, Esc bricht ab.' : 'Auf einen Pin, einen Draht oder eine freie Stelle klicken, um zu beginnen.')
@@ -726,7 +728,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
         </div>}
         {picks.some(p => p.k === 'sym' && !isPowerDef(sch.defs[sch.symbols[p.i]?.def])) && <div className="dupbox" data-help="sch-connect">
           <span>Vervielfältigen</span>
-          <input type="number" min={1} max={32} value={dupN} onChange={e => setDupN(Math.max(1, Math.min(32, Math.round(+e.target.value) || 1)))} title="Anzahl der Kopien" />
+          <NumInput min={1} max={32} value={dupN} onCommit={n => setDupN(Math.round(n))} title="Anzahl der Kopien" />
           <span>×</span>
           <div className="seg small">
             <button className={dupDir === 'right' ? 'on' : ''} onClick={() => setDupDir('right')} title="Kopien nebeneinander">→</button>
@@ -759,7 +761,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
         <h3 data-help="sch-fields">Bauteile</h3>
         <button className="wide" data-help="sch-fields" onClick={() => { setFieldDone(''); setFieldDlg({}) }}>Alle Bauteile als Tabelle …</button>
         {fieldDone ? <div className="hint"><b>{fieldDone}</b></div>
-          : <div className="hint">Werte, Footprints, LCSC-Nummern und ‚nicht bestücken' für viele Bauteile auf einmal – Schaltplan und Platine zugleich.</div>}
+          : <div className="hint">Werte, Footprints, LCSC-Nummern und „nicht bestücken“ für viele Bauteile auf einmal – Schaltplan und Platine zugleich.</div>}
         {fieldDlg && <FieldTable board={board} select={fieldDlg.select} focus={fieldDlg.focus} filter={fieldDlg.filter} onClose={() => setFieldDlg(null)}
           onApply={(b, text) => { onChange(b); setFieldDlg(null); setFieldDone(text) }} />}
 
@@ -785,7 +787,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
           : <div className="list checks">{nl.nets.map((n, i) => n.pins.length > 1 ? <div key={i} className={i === hotNet ? 'item on' : 'item'} {...clickRow(() => setHot(i === hotNet ? '' : n.name))} title={n.pins.map(p => p.ref + '.' + p.num).join(', ')}><span>{n.name}</span><em>{n.pins.length} Pins</em></div> : null)}</div>}
 
         <h3 data-help="sch-sync">Platine</h3>
-        {rect && <label className="field"><span>Größe (B × H)</span><span className="pair">{num(W, w => onChange(resized(board, w, H)))}{num(H, h => onChange(resized(board, W, h)))}<em>mm</em></span></label>}
+        {rect && <label className="field"><span>Größe (B × H)</span><span className="pair">{num(W, w => onChange(resized(board, w, H)), 'Breite in mm')}{num(H, h => onChange(resized(board, W, h)), 'Höhe in mm')}<em>mm</em></span></label>}
         <button className="primary wide" disabled={busy || !nl.parts.length} onClick={apply} data-help="sch-eco">{busy ? 'Lade Footprints …' : 'Mit der Platine abgleichen …'}</button>
         {eco ? <div className="advice" data-help="sch-eco">
           <b>{eco.plan.changes.length} Änderung{eco.plan.changes.length === 1 ? '' : 'en'} – auswählen, was übernommen wird</b>

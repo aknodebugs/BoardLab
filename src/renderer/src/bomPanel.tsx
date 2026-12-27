@@ -9,6 +9,7 @@ import type { Board } from '@core/model'
 import { bomLines, cplCheckText, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, onSortiment, priceBom, priceGaps, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
 import { JLC_PRICES } from '@core/export/price'
+import { releaseName, revOf } from '@core/export/bundle'
 import { applySwaps, CHEAPER_MIN, equalSwaps, optimizeJlc, type OptCandidate, type OptLine } from '@core/export/jlcOptimize'
 import { answers, usePartPrices } from './partPrices'
 import { exportKicadPcb, exportKicadReport } from '@core/kicad/exportPcb'
@@ -52,6 +53,11 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
     } catch (e) { setKicadMsg({ ok: false, text: 'Speichern fehlgeschlagen: ' + ipcMessage(e) }) }
   }
   const notSaved = (e: unknown) => setKicadMsg({ ok: false, text: 'Speichern fehlgeschlagen: ' + ipcMessage(e) })
+  /** Eine Datei mit demselben Namensanfang wie im Fertigungspaket (Projekt und Revision), danach immer eine Rückmeldung */
+  const save = async (end: string, text: string) => {
+    setKicadMsg(null)
+    try { const name = await saveFile(releaseName(board, revOf(board)) + end, text); if (name) setKicadMsg({ ok: true, text: `Gespeichert: ${name}` }); return !!name } catch (e) { notSaved(e); return false }
+  }
   const missing = lines.filter(l => !l.lcsc).length
   // Gegenprüfung der erzeugten Dateien: zählt in der Bestellampel, solange sie zum Stand der Platine gehört
   const [packed, setPacked] = useState<{ checks: readonly PackageCheck[]; base: Board } | null>(null)
@@ -70,6 +76,8 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
   const { lcscEmpty, lcscUnknown } = priceGaps(price, answers.noData)
   const failedN = price.lines.filter(l => l.lcsc && l.unit === undefined && answers.failed.has(l.lcsc)).length
   const usd = (v: number | undefined, d = 2) => v === undefined ? '–' : fmt(v, d) + ' $'
+  /** Summen: Ohne einen einzigen bekannten Preis wäre 0,00 $ falsch, nicht kostenlos */
+  const sum = (v: number) => lines.length > 0 && !price.priced ? 'unbekannt' : usd(v)
   const unitFmt = (v: number) => usd(v, v < 0.1 ? 4 : v < 1 ? 3 : 2)
   // JLC-Optimierer (einzige Quelle für Teilevorschläge): gleichwertiger Ersatz für Extended, Nummern für SMD ohne Nummer,
   // günstigere gleichwertige Teile (braucht das Sortiment mit Beschreibungen)
@@ -104,23 +112,22 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
       <div id="bom-assembly" className="jumpto" data-help="bom-assembly"><AssemblyPreview board={board} onChange={onChange} fid={onChange ? fid : undefined} /></div>
       <h2>Einzeldateien</h2>
       <div className="row">
-        <button onClick={() => { setKicadMsg(null); void saveFile(`${board.name}_BOM_JLC.csv`, jlcBomCsv(board)).catch(notSaved) }}>BOM (CSV)</button>
-        <button onClick={() => saveFile(`${board.name}_CPL_JLC.csv`, jlcCplCsv(board))
-          .then(() => setCplNote(cplCheckText(board))).catch(notSaved)}>Bestückung / CPL (CSV)</button>
+        <button onClick={() => void save('_BOM_JLC.csv', jlcBomCsv(board))}>BOM (CSV)</button>
+        <button onClick={() => void save('_CPL_JLC.csv', jlcCplCsv(board)).then(ok => { if (ok) setCplNote(cplCheckText(board)) })}>Bestückung / CPL (CSV)</button>
         <button data-help="kicad-export" onClick={() => void toKicad()} title={[...kicad.approximated.map(s => 'angenähert: ' + s), ...kicad.missing.map(s => 'fehlt: ' + s)].join('\n') || 'Alles wird übernommen.'}>Für KiCad speichern (Platine und Regeln)</button>
       </div>
       {cplNote && <div className="advice" style={{ whiteSpace: 'pre-wrap' }}><b>Drehung in der Bestellvorschau prüfen</b>{cplNote}</div>}
       <p className="hint">Für KiCad entstehen zwei Dateien mit gleichem Namen: die Platine (.kicad_pcb) und die Projektdatei (.kicad_pro) mit Entwurfsregeln und Netzklassen.</p>
       {(kicad.approximated.length > 0 || kicad.missing.length > 0) && <details className="kicadrep"><summary>{[kicad.approximated.length ? `${kicad.approximated.length} angenähert` : '', kicad.missing.length ? `${kicad.missing.length} nicht enthalten` : ''].filter(Boolean).join(', ')}</summary><ul>{kicad.approximated.map((s, i) => <li key={'a' + i}>Angenähert: {s}</li>)}{kicad.missing.map((s, i) => <li key={'m' + i}>Nicht enthalten: {s}</li>)}</ul></details>}
       {kicadMsg && <p className={kicadMsg.ok ? 'hint ok' : 'hint warn'} role="status">{kicadMsg.text}</p>}
-      {missing > 0 && <p className="hint">{missing} Position(en) haben noch keine LCSC-Teilenummer.</p>}
-      <h2 id="bom-list" className="jumpto">Stückliste <small>{count} Bauteile · {lines.length} Positionen{onChange && <> · <button className="link" data-help="sch-fields" onClick={() => open({ at: 'bom' })} title="Werte, Footprints, LCSC-Nummern und ‚nicht bestücken' in der Bauteiltabelle bearbeiten">Bearbeiten …</button></>}</small></h2>
+      {missing > 0 && <p className="hint">{missing === 1 ? '1 Position hat' : `${missing} Positionen haben`} noch keine LCSC-Teilenummer.</p>}
+      <h2 id="bom-list" className="jumpto">Stückliste <small>{count} Bauteile · {lines.length} Positionen{onChange && <> · <button className="link" data-help="sch-fields" onClick={() => open({ at: 'bom' })} title="Werte, Footprints, LCSC-Nummern und „nicht bestücken“ in der Bauteiltabelle bearbeiten">Bearbeiten …</button></>}</small></h2>
       {done?.at === 'bom' && <p className="hint ok">{done.text}</p>}
       <div className="bomsum" data-help="bom-prices">
-        <div><span>Bauteile je Platine</span><b>{usd(price.perBoard)}</b></div>
-        <div><span>Bestellung</span><b>{usd(price.order)}</b><small>{price.boards} Platinen · Staffelpreise</small></div>
+        <div><span>Bauteile je Platine</span><b>{sum(price.perBoard)}</b>{price.priced < lines.length && <small>{price.priced} von {lines.length} Positionen mit Preis</small>}</div>
+        <div><span>Bestellung</span><b>{sum(price.order)}</b><small>{price.boards} Platinen · Staffelpreise</small></div>
         {price.extended > 0 && <div><span>Rüstgebühr</span><b>{usd(price.extendedFee)}</b><small>{price.extended} Extended-Teil{price.extended === 1 ? '' : 'e'}, einmalig</small></div>}
-        <div><span>Summe Bauteile</span><b className="big">{usd(price.order + price.extendedFee)}</b><small>ohne Leiterplatte und Bestückung</small></div>
+        <div><span>Summe Bauteile</span><b className="big">{sum(price.order + price.extendedFee)}</b><small>ohne Leiterplatte und Bestückung{price.priced > 0 && price.priced < lines.length ? ', nur bekannte Preise' : ''}</small></div>
         <label className="field inline"><span>Preise für</span><select value={boards} onChange={e => setBoards(+e.target.value)}>{[1, 2, 5, 10, 20, 30, 50, 100, 250, 500, 1000].map(n => <option key={n} value={n}>{n} Platine{n === 1 ? '' : 'n'}</option>)}</select></label>
       </div>
       {(price.unpriced > 0 || price.noCode > 0 || price.short > 0 || price.unknownClass > 0 || priceBusy) && <p className="hint">
@@ -142,7 +149,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
             <td className="pr">{l.lineBoard !== undefined ? <><b>{usd(l.lineBoard)}</b>{l.perBoard > 1 && <div className="sub">{l.perBoard} × {unitFmt(l.unit!)}</div>}</> : '–'}</td>
             <td className="pr">{l.lineOrder !== undefined ? <>{usd(l.lineOrder)}<div className={'sub' + (l.short ? ' warn' : '')} title={l.codeOrder > l.order ? `Dieselbe LCSC-Nummer steht auf mehreren Positionen – Staffel und Lagerbestand gelten für ${l.codeOrder} Stück` : undefined}>{l.order} St.{l.codeOrder > l.order ? ` · Teil gesamt ${l.codeOrder}` : ''}{l.short ? ` · Lager ${l.stock}` : ''}</div></> : '–'}</td></tr>
         ))}</tbody>
-        <tfoot><tr><td>{count}</td><td colSpan={2}><b>Summe</b><div className="sub">{price.priced} von {lines.length} Positionen mit Preis</div></td><td className="pr"><b>{usd(price.perBoard)}</b></td><td className="pr"><b>{usd(price.order)}</b><div className="sub">{price.boards} Platinen</div></td></tr></tfoot>
+        <tfoot><tr><td>{count}</td><td colSpan={2}><b>Summe</b><div className="sub">{price.priced} von {lines.length} Positionen mit Preis</div></td><td className="pr"><b>{sum(price.perBoard)}</b></td><td className="pr"><b>{sum(price.order)}</b><div className="sub">{price.boards} Platinen</div></td></tr></tfoot>
       </table>
       {(price.extended > 0 || (opt && opt.lines.length > 0)) && <div data-help="bom-prices">
         <h2>Rüstgebühr sparen und günstigere Teile <small>{opt ? [optExt ? `${optExt} Extended-Position${optExt === 1 ? '' : 'en'}` : '', optCheaper ? `${optCheaper} günstiger` : '', optExt + optCheaper ? `${opt.withEqual} gleichwertig · ${opt.withCheck} prüfen` : '', opt.withNumber ? `${opt.withNumber} ohne Nummer mit Vorschlag` : ''].filter(Boolean).join(' · ') : ''}</small></h2>
@@ -169,10 +176,10 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
           <p className="hint">Dieselben Kriterien gelten für alle drei Fälle (Extended ersetzen, Nummer vorschlagen, günstiger tauschen). Verglichen: Widerstände (Wert, Baugröße, Toleranz ≤, Leistung ≥), Keramik- und Tantalkondensatoren (Wert, Baugröße, Nennspannung ≥, Dielektrikum C0G ≥ X7R ≥ X5R, nie Y5V; Tantal zusätzlich ESR), Spulen und Ferrite (Wert, Baugröße, Strom ≥, Gleichstromwiderstand ≤). Halbleiter, ICs und alles Übrige nur mit derselben Teilenummer im selben Gehäuse – gleichwertig nur beim selben Hersteller. Die Kenndaten stammen aus den Beschreibungen bei JLCPCB; Teiledaten des bisherigen Teils kommen mit der Online-Abfrage der Preise.</p>
         </>}
       </div>}
-      <div id="bom-fabs" className="jumpto" /><FabComparePanel board={board} extended={price.extended} onChange={onChange} />
-      {dnp > 0 && <p className="hint">{dnp === 1 ? "1 Bauteil ist als ‚nicht bestücken' markiert und fehlt" : `${dnp} Bauteile sind als ‚nicht bestücken' markiert und fehlen`} in BOM und Bestückungsliste.</p>}
+      <div id="bom-fabs" className="jumpto"><FabComparePanel board={board} extended={price.extended} onChange={onChange} /></div>
+      {dnp > 0 && <p className="hint">{dnp === 1 ? '1 Bauteil ist als „nicht bestücken“ markiert und fehlt' : `${dnp} Bauteile sind als „nicht bestücken“ markiert und fehlen`} in BOM und Bestückungsliste.</p>}
       {board.case && <div data-help="case">
-        <h2>Gehäuse-Teile <small>Mechanik, nicht für die Bestückung{caseBom && <> · <button className="link" onClick={() => void saveFile(`${board.name}_Gehaeuse_Stueckliste.csv`, caseBomCsv(caseBom)).catch(notSaved)}>CSV</button></>}</small></h2>
+        <h2>Gehäuse-Teile <small>Mechanik, nicht für die Bestückung{caseBom && <> · <button className="link" onClick={() => void save('_Gehaeuse_Stueckliste.csv', caseBomCsv(caseBom))}>CSV</button></>}</small></h2>
         {caseBom ? <table className="tbl"><tbody>{caseBom.map((l, i) => <tr key={i}><td>{l.qty}</td><td><b>{l.name}</b><div className="sub">{l.spec}</div></td><td>{l.kind === 'kauf' ? 'Kaufteil' : 'Druckteil'}</td></tr>)}</tbody></table>
           : <p className="hint">Schrauben, Gewindeeinsätze und Füße erscheinen hier, sobald das Gehäuse im Schritt „Gehäuse" berechnet wurde.{go && <> <button className="link" onClick={() => (go as (t: string) => void)('case')}>Zum Gehäuse</button></>}</p>}
       </div>}

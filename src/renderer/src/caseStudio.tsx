@@ -14,6 +14,7 @@ import { wallBody } from '@core/case/fit'
 import { safeName } from '@core/case/export'
 import type { Viewer, StepMeshData } from './three/viewer'
 import type { ThermalResult } from '@core/thermal/solver'
+import { caseCounts, caseRows } from './caseChecks'
 import { fanCurve, SPEED_LABEL, type CaseHeatResult, type HeatPart } from '@core/case/heat'
 import { HeatPanel } from './caseHeatPanel'
 import { NumIn } from './caseFields'
@@ -299,7 +300,8 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
   }, [onNotice, onDone])
 
   const L = res?.levels
-  const counts = res ? { error: res.checks.filter(c => c.level === 'error').length, warn: res.checks.filter(c => c.level === 'warn').length, unknown: res.checks.filter(c => c.level === 'unknown').length } : null
+  // Alle Prüfungen samt Wärme; „So nicht drucken" gilt nur für den Körper
+  const rows = res ? caseRows(res.checks, heat, heatErr) : [], counts = res ? caseCounts(rows) : null, bodyBad = res?.checks.filter(c => c.level === 'error') ?? []
 
   // ---------- Merkmalliste ----------
   const item = (k: Sel, label: ReactNode, sub?: ReactNode, sw?: ReactNode, cls = '') =>
@@ -321,7 +323,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       {item({ kind: 'lid' }, 'Deckel', s.lid === 'screw' ? 'verschraubt' : res?.lidScrew ? 'verschraubt (kein Platz für Haken)' : 'Schnapphaken')}
       {res?.holes.map((h, i) => item({ kind: 'dome', key: h.key }, `Dom ${h.ref ?? i + 1}`, h.thread ? `${res.mount.mode === 'insert' ? res.mount.insertLabel : res.mount.mode === 'tapping' ? 'Kernloch' : 'aus'}` : 'Loch zu klein', <Switch on={h.on} onChange={on => set({ domes: { ...s.domes, [h.key]: { on } } })} />, h.on ? '' : 'off'))}
       {res?.openings.map(o => item({ kind: 'opening', key: o.key }, `${o.ref} ${o.what === 'terminal-top' ? 'Schrauben' : o.what === 'window' ? 'Fenster' : ''}`, `${o.marks?.map(m => m.text).join(' · ') ?? o.label}${o.kind === 'side' ? ' · Seite' : o.kind === 'bottom' ? ' · Boden' : ' · Deckel'}${o.mode === 'pipe' ? ' · Lichtleiter' : o.mode === 'cap' ? ' · Kappe' : ''}`, <Switch on={o.on} onChange={on => setOv(o.key, { on })} />, o.on ? '' : 'off'))}
-      {item({ kind: 'vents' }, 'Lüftungsschlitze', s.ventsOn ? `${s.vents.length} Reihe(n)` : 'aus', <Switch on={s.ventsOn} onChange={on => set({ ventsOn: on, vents: on && !s.vents.length && res ? res.ventSuggest : s.vents })} />)}
+      {item({ kind: 'vents' }, 'Lüftungsschlitze', s.ventsOn ? `${s.vents.length} ${s.vents.length === 1 ? 'Reihe' : 'Reihen'}` : 'aus', <Switch on={s.ventsOn} onChange={on => set({ ventsOn: on, vents: on && !s.vents.length && res ? res.ventSuggest : s.vents })} />)}
       {item({ kind: 'fan' }, 'Lüfter', s.fan?.on ? `${s.fan.size} mm · ${FACE_LABEL[s.fan.face]}` : 'aus', <Switch on={!!s.fan?.on} onChange={on => set({ fan: { size: 30, face: 'back', u: 0, v: 0, ...s.fan, on } })} />)}
       {(() => {
         const bad = heat?.checks.filter(c => c.level === 'error').length ?? 0, warn = heat?.checks.filter(c => c.level === 'warn').length ?? 0
@@ -559,7 +561,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       </> : null; break
     }
     case 'output': detail = <>
-      {!!counts?.error && <p className="hint warn" role="alert"><b>So nicht drucken:</b> {res!.checks.filter(c => c.level === 'error').slice(0, 3).map(c => c.detail).join(' ')}{counts.error > 3 ? ` Dazu ${counts.error - 3} weitere, siehe Prüfungen.` : ''}</p>}
+      {bodyBad.length > 0 && <p className="hint warn" role="alert"><b>So nicht drucken:</b> {bodyBad.slice(0, 3).map(c => c.detail).join(' ')}{bodyBad.length > 3 ? ` Dazu ${bodyBad.length - 3} weitere, siehe Prüfungen.` : ''}</p>}
       <div className="row"><button className="primary" disabled={!res} onClick={() => void exportFile('3mf')}>3MF (alle Teile)</button><button disabled={!res} title="Für Fusion 360 & Co., in Einbaulage wie der STEP der Platine. Rundungen sind ebene Facetten." onClick={() => void exportFile('step')}>STEP (alle Teile)</button></div>
       <p className="hint">Teile mit Namen und Farben, in Drucklage auf der Druckplatte verteilt; was nicht auf eine Platte mit 256 × 256 mm passt, kommt in eine weitere Datei. Schrift-Einlagen als Teil des Deckels bzw. der Unterschale (eigenes Filament wählbar). Aufbau nach der 3MF-Kernspezifikation (Objekte, Komponenten, Grundmaterial mit Farbe), wie ihn Bambu Studio und PrusaSlicer lesen; slicer-eigene Einstellungen (Filament je Teil, Druckprofil) stehen nicht darin.</p>
       <div className="row">{res?.parts.map(p => <button key={p.id} onClick={() => void exportFile('stl', p.id, p.name)}>STL {p.name}</button>)}</div>
@@ -579,12 +581,12 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       {err && <p className="hint warn">{err}</p>}
       {res?.notes.map((n, i) => <p key={i} className="hint warn">{n}</p>)}
       <div className="cdetail">{detail}</div>
-      <h2>Prüfungen {counts && <>{counts.error > 0 && <span className="chip error">{counts.error} Fehler</span>}{counts.warn > 0 && <span className="chip warn">{counts.warn} Hinweise</span>}{counts.unknown > 0 && <span className="chip info">{counts.unknown} nicht geprüft</span>}{!counts.error && !counts.warn && !counts.unknown && <span className="chip ok">alles ok</span>}</>}</h2>
+      <h2>Prüfungen {counts && <>{counts.error > 0 && <span className="chip error">{counts.error} Fehler</span>}{counts.warn > 0 && <span className="chip warn">{counts.warn === 1 ? '1 Hinweis' : `${counts.warn} Hinweise`}</span>}{counts.unknown > 0 && <span className="chip info">{counts.unknown} nicht geprüft</span>}{!counts.error && !counts.warn && !counts.unknown && <span className="chip ok">alles ok</span>}</>}</h2>
       {res && (() => {
         // was zu tun ist, steht oben; das Bestandene bleibt nachlesbar
         const list = (l: CaseCheck[]) => <ul className="cchecks">{l.map((c, i) => <li key={i} className={LEVEL[c.level]}><span className={'chip ' + LEVEL[c.level]}>{LEVEL_TXT[c.level]}</span> <b>{c.title}</b><div>{c.detail}</div>{c.origin && <small className="corigin">Grundlage: {c.origin}</small>}</li>)}</ul>
-        const rank = { error: 0, warn: 1, unknown: 2, ok: 3 }, open = res.checks.filter(c => c.level !== 'ok').sort((a, b) => rank[a.level] - rank[b.level]), good = res.checks.filter(c => c.level === 'ok')
-        return <>{open.length > 0 && list(open)}{good.length > 0 && <details className="cgood"><summary>{good.length} {good.length === 1 ? 'Prüfung' : 'Prüfungen'} in Ordnung</summary>{list(good)}</details>}</>
+        const rank = { error: 0, warn: 1, unknown: 2, ok: 3 }, open = rows.filter(c => c.level !== 'ok').sort((a, b) => rank[a.level] - rank[b.level]), good = rows.filter(c => c.level === 'ok')
+        return <>{heatBusy && !!heat && <p className="hint">Wärme wird neu gerechnet …</p>}{open.length > 0 && list(open)}{good.length > 0 && <details className="cgood"><summary>{good.length} {good.length === 1 ? 'Prüfung' : 'Prüfungen'} in Ordnung</summary>{list(good)}</details>}</>
       })()}
       {bom && <>
         <h2>Stückliste Gehäuse <small><button className="link" onClick={() => void saveFile(`${safeName(title)}_Gehaeuse_Stueckliste.csv`, caseBomCsv(bom))}>CSV</button></small></h2>

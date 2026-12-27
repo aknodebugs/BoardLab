@@ -47,7 +47,7 @@ import { stepText } from '@core/library/modelData'
 import { planModels, withBodies, type Box3 } from '@core/library/partModels'
 import type { PlacingSymbol } from './schematicView'
 import { emptyBoard } from '@core/schematic/toBoard'
-import { NewProjectDialog } from './layerDialog'
+import { Modal, NewProjectDialog } from './layerDialog'
 import { LeaveDialog } from './leaveDialog'
 import { DemoDialog, fetchDemo } from './demoDialog'
 import { DEMOS, type Demo } from '@core/demos'
@@ -630,6 +630,8 @@ export function App() {
   /** Welche Bauteile kein echtes Modell haben: eine Zählung für Ansicht, Schild, Bild und STEP */
   const modelSum = useMemo(() => { const p = peekPlan ?? plan; return p ? modelSummary(p, autoState.known, models.files, !!autoState.msg) : null }, [plan, peekPlan, autoState, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
   const [bareOnly, setBareOnly] = useState(false)
+  // gilt der Platine, an der man sucht: Die nächste zeigt wieder alles normal
+  useEffect(() => setBareOnly(false), [proj])
   useEffect(() => { if (modelSum) viewer.current?.setBare(modelSum.bare, bareOnly && tab === 'view') }, [modelSum, bareOnly, tab === 'view', viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Platine mit allen Bauteilen als STEP (für Fusion 360 & Co.): geladene 3D-Modelle werden eingebettet, der Rest als Ersatzkörper. */
   const stepModels = useCallback((withModels: boolean) => board && plan && withModels && realModels ? stepInputOf(board, plan, models) : { input: { models: {}, instances: [] }, notes: [] }, [board, plan, models, realModels])
@@ -1030,13 +1032,16 @@ export function App() {
     inputsV.current = renameInputs(inputsV.current, m); otherCase.current = null; setSelected(null)
     setPowers(p => renameByRef(p, m)); setSinks(s => renameByRef(s, m)); setCurTerms(t => renameTerms(t, m)); setSimCfg(c => renameSim(c, m))
   }, [])
+  const editDoc = docSeq.current
   const editBoard = useCallback((next: Board, o?: { view?: boolean; renamed?: RefMap }) => {
     if (!board || next === board) return
+    // Ein Aufruf aus einem früheren Projekt (spätes Ergebnis, stehen gebliebene Ansicht) darf das offene nicht ersetzen: Strg+S schriebe es in dessen Datei
+    if (docSeq.current !== editDoc) { notifyRef.current('Diese Änderung gehörte zum vorigen Projekt. Sie wurde nicht übernommen.', 'info', 8000); return }
     // unter dem Zwischenstand liegt noch kein Projekt, das sich bearbeiten ließe
     if (board === stand.current) { endPeek.current(); return }
     if (o?.renamed) { renames.current.set(next, { from: board, map: o.renamed }); followNames(o.renamed) }
     setPast(p => [...p.slice(-199), board]); setFuture([]); if (!o?.view && !caseOnly(board, next)) dropResults(); showBoard('gleich', next)
-  }, [board, dropResults, showBoard, followNames])
+  }, [board, editDoc, dropResults, showBoard, followNames])
   editBoardRef.current = editBoard
   /** Das offene Projekt ist ein anderes geworden, ohne dass adopt lief: Auswahl und Ansichten gehören noch zum alten */
   const otherProject = () => { setProj(p => p + 1); setSelected(null); setNetFocus('') }
@@ -1671,9 +1676,11 @@ export function App() {
     const sc = board.schematic, parts = new Set(sc?.symbols.filter(y => !isPowerDef(sc.defs[y.def])).map(y => y.ref)).size
     st.schematic = parts ? { k: kind(...counts.circuit), t: txt(...counts.circuit, 'Schaltungsregeln ohne Befund') } : { k: 'open', t: 'Noch leer' }
     const [de, dw] = counts.drc
-    st.layout = !board.tracks.length && board.footprints.some(f => f.ref) ? { k: 'open', t: 'Noch nicht verlegt' } : { k: kind(de, dw), t: txt(de, dw, 'Regelprüfung ohne Befund') }
+    // Eine leere Platine ist nicht „in Ordnung", an ihr gibt es nur noch nichts zu prüfen
+    const empty = !board.tracks.length && !board.vias.length && !board.footprints.length
+    st.layout = empty ? { k: 'open', t: 'Noch leer' } : !board.tracks.length && board.footprints.some(f => f.ref) ? { k: 'open', t: 'Noch nicht verlegt' } : { k: kind(de, dw), t: txt(de, dw, 'Regelprüfung ohne Befund') }
     const ce = de + counts.review[0] + counts.dfm[0], cw = dw + counts.review[1] + counts.dfm[1]
-    st.checks = { k: kind(ce, cw), t: txt(ce, cw, 'Keine offenen Befunde') }
+    st.checks = empty && !parts && !ce && !cw ? { k: 'open', t: 'Noch nichts zu prüfen' } : { k: kind(ce, cw), t: txt(ce, cw, 'Keine offenen Befunde') }
     if (result) {
       // Dasselbe Urteil wie in der Tabelle: Die obere Grenze des Bereichs zählt, nicht nur der mittlere Wert
       const by = (c: string) => result.parts.filter(p => tjState(p).cls === c).length, hot = by('error'), warm = by('warn')
@@ -1881,7 +1888,7 @@ export function App() {
       <header>
         <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
         <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
-        {board && keptCount > 0 && <button className="opt" onClick={() => setShelfOpen(true)} data-help="backup" title="Beiseitegelegte und nicht gespeicherte Projekte zurückholen"><span>Ablage</span></button>}
+        {board && keptCount > 0 && <button className="opt" onClick={() => setShelfOpen(true)} data-help="backup" title="Beiseitegelegte und nicht gespeicherte Projekte zurückholen" aria-label="Ablage"><Icon name="shelf" /><span className="lbl">Ablage</span></button>}
         {board && !preview && <button className={dirty ? 'save-dirty' : ''} onClick={saveNow} data-help="open" title={filePath ? `Speichert nach ${filePath} (Strg+S)` : 'Als BoardLab-Projekt speichern – fragt nach Ort und Namen (Strg+S)'}><Icon name="save" /><span className="lbl">Speichern</span></button>}
         {board && !preview && saveBusy && <span className="savebusy" role="status" title={`Schreibt noch nach ${filePath ?? 'die Projektdatei'}. Ein weiteres Strg+S ist vorgemerkt und wird danach nachgeholt. Hängt das Netzlaufwerk, sichert „Speichern unter …" sofort an einen anderen Ort.`}>Speichert …</span>}
         {board && !preview && <button className="xopt" onClick={() => void saveBoard(true)} data-help="open" title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)"><Icon name="saveas" /><span className="lbl">Speichern unter …</span></button>}
@@ -1944,13 +1951,13 @@ export function App() {
               </div>
             </div>
           )}
-          {shelfOpen && <div className="dlgback" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setShelfOpen(false) }}>
-            <div className="dlg" role="dialog" aria-modal="true" aria-label="Ablage">
+          {shelfOpen && <Modal onClose={() => setShelfOpen(false)}>
+            <div className="dlg" role="dialog" aria-modal="true" aria-label="Ablage" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') setShelfOpen(false) }}>
               <h2>Ablage</h2>
               {keptCount ? keptWork : <p className="hint">Hier liegt nichts mehr.</p>}
               <div className="row"><button autoFocus onClick={() => setShelfOpen(false)}>Schließen</button></div>
             </div>
-          </div>}
+          </Modal>}
           {demoOpen && <DemoDialog open={!preview && board ? board.name === 'Demo Motortreiber' ? DEMOS[0].name : board.name : ''} onOpen={d => void demo(d)} onClose={() => setDemoOpen(false)} />}
           {asked && <LeaveDialog name={asked.name} trouble={asked.trouble} closing={asked.way === 'fenster'} shelf={canSaveInPlace} say={asked.say} />}
           {newDlg && <NewProjectDialog make={emptyBoard} onCreate={b => void createProject(b)} onClose={() => setNewDlg(false)} />}
@@ -2068,11 +2075,12 @@ export function App() {
       </main>
       </div>
       </div>
-      {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      {/* Zwei Geschwister mit gleichem key hält React nach dem Wechsel für dasselbe: Ein Editor bliebe mit dem alten Projekt stehen */}
+      {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={`pcb|${board.name}|${proj}`} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
-      {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={board.name + '|' + proj} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={`sch|${board.name}|${proj}`} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={tab === 'schematic' ? placingSym : null} onPlaced={() => setPlacingSym(null)} openLibrary={() => { setFpFor(null); setLibOpen(true) }} pickFootprint={ref => { setFpFor(ref); setLibOpen(true) }} goLayout={() => setTab('layout')} probe={probe} onProbe={setProbe} />}
       {libOpen && <LibraryBrowser onClose={() => { setLibOpen(false); setFpFor(null) }} onPreview={showLibPart} onPlace={board && !preview ? lf => { setPlacing(lf); setLibOpen(false); setTab('layout') } : undefined}
         onPlaceSymbol={board && !preview ? p => { setPlacingSym(p); setLibOpen(false); setTab('schematic') } : undefined}
@@ -2132,10 +2140,13 @@ export function App() {
         <div>{lockText(lock)}</div>
         <div className="row" style={{ marginTop: 8 }}><button onClick={() => void saveBoard(true)} title="Eigenen Stand als neue Datei speichern (Strg+Umschalt+S)">Speichern unter …</button><button onClick={() => setLockHidden(true)}>Ausblenden</button></div>
       </div>}
-      {(notes.length > 0 || oldAt >= 0 || found.length > 0 || unsafe) && <div className="toasts" role="status" aria-live="polite">
+      {/* Bleibende Meldungen liegen über der Zeichenfläche: Rechts oben verdeckten sie Reiter und Felder der Seitenleiste, bis man sie schließt */}
+      {(oldAt >= 0 || found.length > 0 || unsafe) && <div className="toasts stays" role="status" aria-live="polite">
         {unsafe && <div className="toast2 info stay"><Icon name="info" /><span>Die automatische Sicherung geht gerade nicht: BoardLab kann seinen Ordner dafür nicht beschreiben. Nach einem Absturz wäre deine Arbeit weg. Bitte mit Strg+S speichern.</span></div>}
         {found.length > 0 && <div className="toast2 info stay"><Icon name="info" /><span>Nicht gespeicherte Arbeit von vorher: {[...new Set(found)].map(n => `„${n}“`).join(', ')}. Sie liegt in der Ablage.</span><button onClick={() => { setFound([]); setShelfOpen(true) }}>Ablage öffnen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setFound([])}>×</button></div>}
-        {oldAt >= 0 && <div className="toast2 info stay"><Icon name="info" /><span>{say('Claude')} hat „{swapped!.old.name}“ durch „{swapped!.next}“ ersetzt.</span><button onClick={bringBack}>Zurückholen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setSwapped(null)}>×</button></div>}{notes.map(n => <div key={n.id} className={'toast2 ' + n.kind} onClick={() => setNotes(l => l.filter(x => x.id !== n.id))}><Icon name={n.kind === 'ok' ? 'check' : 'info'} />{n.text}</div>)}</div>}
+        {oldAt >= 0 && <div className="toast2 info stay"><Icon name="info" /><span>{say('Claude')} hat „{swapped!.old.name}“ durch „{swapped!.next}“ ersetzt.</span><button onClick={bringBack}>Zurückholen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setSwapped(null)}>×</button></div>}
+      </div>}
+      {notes.length > 0 && <div className="toasts" role="status" aria-live="polite">{notes.map(n => <div key={n.id} className={'toast2 ' + n.kind} onClick={() => setNotes(l => l.filter(x => x.id !== n.id))}><Icon name={n.kind === 'ok' ? 'check' : 'info'} />{n.text}</div>)}</div>}
       {help !== null && <HelpView topic={help} onTopic={setHelp} onClose={() => setHelp(null)} startTour={startTour} />}
       {tour && tourById(tour) && <TourOverlay key={tour} tour={tourById(tour)!} onEnd={endTour} onTab={k => { if (board) setTab(k) }} />}
     </div>

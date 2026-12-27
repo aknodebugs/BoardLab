@@ -106,6 +106,16 @@ export function hasEthernet(board: Board): boolean {
   return v
 }
 
+/** Leitungen eines HDMI-Steckers heißen oft nur CK und D0 bis D2 (so auch in der Norm) – das sagt erst zusammen mit dem Bauteil etwas */
+const HDMI_LINE = /(^|[^A-Z])(CK|CLK|CLOCK|C|(D|DATA|TX)_?[0-2C])[_-]?[+PN-]$/
+const byHdmi = new WeakMap<Footprint[], Set<number>>()
+/** Hängt das Netz an einem Bauteil, das nach Wert oder Bauform ein HDMI-Teil ist? */
+function onHdmi(board: Board, net: number): boolean {
+  let v = byHdmi.get(board.footprints)
+  if (!v) byHdmi.set(board.footprints, v = new Set(board.footprints.filter(f => /HDMI/i.test(`${f.value} ${f.lib}`)).flatMap(f => f.pads.map(p => p.net))))
+  return v.has(net)
+}
+
 /** Schlägt Differenzpaare aus den Netznamen vor (USB_DP/USB_DM, TRD0+/TRD0−, TXP/TXN, CANH/CANL, LVDS_P/LVDS_N …). Leistungsanschlüsse wie LED+/LED− sind keine. */
 export function suggestPairs(board: Board, rules: DesignRules = rulesOf(board)): DiffPair[] {
   // Schaltplanblätter haben dieselben Blattnamen: Zum Partner gehört derselbe Pfad
@@ -124,7 +134,7 @@ export function suggestPairs(board: Board, rules: DesignRules = rulesOf(board)):
       // Der Name ist der Schlüssel in den Regeln: TX+/TX− und TXP/TXN dürfen nicht beide „TX" heißen
       const stem = s.base || plain(board.nets[i]); let name = stem; for (let k = 2; used.has(name); k++) name = `${stem} ${k}`
       used.add(name)
-      out.push({ name, p: plain(board.nets[i]), n: plain(board.nets[j]), gap: Math.max(0.15, rules.clearance), ...(kind?.id === 'serial' && hasEthernet(board) ? { kind: 'ethernet' } : {}) }) // ohne eigene Grenze: Es gilt der Richtwert, und die Meldungen nennen ihn auch so
+      out.push({ name, p: plain(board.nets[i]), n: plain(board.nets[j]), gap: Math.max(0.15, rules.clearance), ...((!kind || kind.id === 'serial') && HDMI_LINE.test(leaf) && (onHdmi(board, i) || onHdmi(board, j)) ? { kind: 'hdmi' } : kind?.id === 'serial' && hasEthernet(board) ? { kind: 'ethernet' } : {}) }) // ohne eigene Grenze: Es gilt der Richtwert, und die Meldungen nennen ihn auch so
       taken.add(i); taken.add(j)
       break
     }

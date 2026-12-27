@@ -430,8 +430,15 @@ export function pinoutFor(d: PartData | undefined, footprint: string): Pinout | 
   return d?.pinout?.find(p => p.pkg.test(n))
 }
 
+const known = new Map<string, PartData | null>()
 /** Bauteil anhand von Wert/Kommentar und Bibliotheksnamen in der Datenbank suchen. */
 export function findSeed(...texts: string[]): PartData | undefined {
+  // Die Prüfungen fragen je Bauteil Dutzende Male nach demselben Text; jede Antwort ist eine eigene Kopie
+  const key = texts.join('\n'); let d = known.get(key)
+  if (d === undefined) { if (known.size > 5000) known.clear(); known.set(key, d = lookSeed(texts) ?? null) }
+  return d ? { ...d } : undefined
+}
+function lookSeed(texts: string[]): PartData | undefined {
   for (const t of texts) {
     const s = t.toUpperCase().replace(/\s+/g, '')
     if (s.length < 3 && s !== 'M7') continue   // „M7" ist der volle Name der SMD-Bauform der 1N4007

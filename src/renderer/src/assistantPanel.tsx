@@ -282,7 +282,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
           <button role="tab" className={mode === 'claude' ? 'on' : ''} onClick={() => setMode('claude')} title="Claude über dein Abo (Programm Claude Code) – braucht Internet, am stärksten">Claude</button>
           <button role="tab" className={mode === 'local' ? 'on' : ''} onClick={() => { setMode('local'); void check() }} title="Modell auf diesem Rechner – offline, ohne Kosten">Lokal</button>
         </div>}
-        <span className="grow" />
+        <div className="atools">
         {chatApi?.entwurfStart && <button className="mini aicon" onClick={() => setEntwurfOpen(true)} title="Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten – der Assistent fragt nach, baut, bewertet und verbessert selbst" aria-label="Entwerfen">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 6h3v4h3M8 6V4.5M11 10v1.5" /><circle cx="5" cy="6" r=".9" fill="currentColor" /><circle cx="11" cy="10" r=".9" fill="currentColor" /></svg>
         </button>}
@@ -290,7 +290,8 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M2.5 3.2c1.8-.7 3.6-.6 5.5.6v9.4c-1.9-1.2-3.7-1.3-5.5-.6zM13.5 3.2c-1.8-.7-3.6-.6-5.5.6v9.4c1.9-1.2 3.7-1.3 5.5-.6z" /></svg>
         </button>}
         {msgs.length > 0 && <button className="mini" onClick={fresh} title="Neues Gespräch beginnen">Neu</button>}
-        <button className="mini" onClick={() => setBig(!big)} title={big ? 'Wieder klein in die Leiste' : 'Groß über die Arbeitsfläche'}>{big ? '⤡' : '⤢'}</button>
+        <button className="mini" onClick={() => setBig(!big)} title={big ? 'Wieder klein in die Leiste' : 'Groß über die Arbeitsfläche'} aria-label={big ? 'Klein' : 'Groß'}>{big ? '⤡' : '⤢'}</button>
+        </div>
       </div>
 
       {entwurfRun && <button className="atune" onClick={() => setEntwurfOpen(true)} title="Entwurf läuft – Klick zeigt den Stand">

@@ -284,9 +284,9 @@ export function boardStep(board: Board, input: StepExportInput = {}): StepExport
   // Platine
   const { outer, holes, skipped } = boardLoops(board, !!input.vias)
   const skippedNotes: string[] = []
-  if (skipped) skippedNotes.push(`${skipped} Bohrung(en) überschneiden sich oder liegen am Rand – im STEP weggelassen`)
+  if (skipped) skippedNotes.push(`${skipped === 1 ? '1 Bohrung überschneidet eine andere oder liegt' : `${skipped} Bohrungen überschneiden sich oder liegen`} am Rand – im STEP weggelassen`)
   const blind = input.vias ? board.vias.filter(v => v.span).length : 0
-  if (blind) skippedNotes.push(`${blind} Sackloch-Via(s) gehen nicht durch die Platine – im STEP nicht gebohrt`)
+  if (blind) skippedNotes.push(`${blind === 1 ? '1 Sackloch-Via geht' : `${blind} Sackloch-Vias gehen`} nicht durch die Platine – im STEP nicht gebohrt`)
   if (outer.length >= 3) {
     const brep = prism(w, 'Leiterplatte', { poly: outer }, holes, -T, 0)
     colour([0.08, 0.35, 0.16], brep)

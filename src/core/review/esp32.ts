@@ -60,7 +60,7 @@ const fmtOhm = (o: number) => o >= 1e6 ? `${de(o / 1e6, 2)} MΩ` : o >= 1e3 ? `$
 export const usbSign = (name: string): number => { const m = /(?:^|[^A-Z0-9])(?:USB\d?_?)?D(?:ATA)?_?([+-]|[PNM])$/.exec(name.toUpperCase().replace(/[~{}]/g, '')); return !m ? 0 : m[1] === '+' || m[1] === 'P' ? 1 : -1 }
 
 /** Fertige Boards mit eigenem Pull-up an EN */
-const DEVBOARD = /DEV-?(KIT|MODULE)|DEVKITC|NODEMCU|LOLIN|WEMOS|D1[ _-]?MINI|SUPER[ _-]?MINI|XIAO|FEATHER|QT[ _-]?PY|FIREBEETLE|M5STAMP|T-?DISPLAY/i
+const DEVBOARD = /DEV[ _-]?(KIT|MODULE|BOARD)|HUZZAH|HELTEC|TTGO|LILYGO|M5ATOM|ATOM[ _-]?S3|ESP32-?[A-Z]\d[ _-]?ZERO|DEVKITC|NODEMCU|LOLIN|WEMOS|D1[ _-]?MINI|SUPER[ _-]?MINI|XIAO|FEATHER|QT[ _-]?PY|FIREBEETLE|M5STAMP|T-?DISPLAY/i
 export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFinding[] {
   const out: EspFinding[] = []
   // Nicht bestückte Teile sind nicht da: weder als Modul noch als Pull-up daran

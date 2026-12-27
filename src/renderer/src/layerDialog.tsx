@@ -1,11 +1,12 @@
 // Lagen wählen (neues Projekt) und im laufenden Projekt ändern – mit Querschnitt, Preis und Vorschau, was passiert.
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import type { Board } from '@core/model'
 import { isInner, LAYER_CHOICES, LAYER_INFO, layerUse, planLayers, recommendLayers, setLayerCount, stackNames, type Dispose, type LayerResult } from '@core/edit/layers'
 import { boardPrice } from '@core/export/price'
 import { layerRole } from '@core/stackup'
-import { num } from './layout/fields'
+import { useDialogFocus } from './dialogFocus'
+import { BOARD_MAX, BOARD_MIN, boardLimitText, NumInput } from './numInput'
 
 const INNER = ['#46a758', '#f5a524', '#12a594', '#8e4ec6', '#d6409f'] // wie layerColor im Layout
 const cuColor = (l: string, all: string[]) => l === 'F.Cu' ? '#e5484d' : l === 'B.Cu' ? '#3b82f6' : INNER[Math.max(0, all.indexOf(l) - 1) % INNER.length]
@@ -13,8 +14,7 @@ export const cuLabel = (l: string) => l === 'F.Cu' ? 'Kupfer oben' : l === 'B.Cu
 /** Dialog über allem (nicht im Layout-Bereich gefangen) */
 export function Modal({ children, onClose }: { children: ReactNode; onClose: () => void }) {
   const box = useRef<HTMLDivElement>(null)
-  // Ohne Fokus im Dialog kämen Esc und Tab nicht bei ihm an
-  useEffect(() => { const b = box.current, d = b?.querySelector<HTMLElement>('.dlg'); if (d && !b!.contains(document.activeElement)) { d.tabIndex = -1; d.focus({ preventScroll: true }) } }, [])
+  useDialogFocus(box)
   return createPortal(<div className="dlgback" ref={box} onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>{children}</div>, document.body)
 }
 const pl = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
@@ -31,7 +31,7 @@ export function StackPicture({ names, roles, mark, w = 230 }: { names: string[];
     rows.push(<g key={l} opacity={m === 'del' ? 0.35 : 1}>
       <rect x={4} y={y} width={60} height={cu} rx={1.5} fill={cuColor(l, names)} stroke={m === 'add' ? '#4ad38a' : 'none'} strokeWidth={m === 'add' ? 1.5 : 0} />
       {m === 'del' && <line x1={4} y1={y + cu / 2} x2={64} y2={y + cu / 2} stroke="#ff5d5d" strokeWidth={1.5} />}
-      <text x={70} y={y + cu - 0.5} fontSize={9} fill={m === 'del' ? '#ff8a8a' : '#e7eaf0'}>{cuLabel(l)}<tspan fill="#8b93a5"> · {roles[i]}{m === 'add' ? ' (neu)' : m === 'del' ? ' (fällt weg)' : ''}</tspan></text>
+      <text x={70} y={y + cu - 0.5} fontSize={9} fill={m === 'del' ? 'var(--error)' : 'var(--text)'}>{cuLabel(l)}<tspan fill="var(--dim)"> · {roles[i]}{m === 'add' ? ' (neu)' : m === 'del' ? ' (fällt weg)' : ''}</tspan></text>
     </g>)
     y += cu
     if (i < names.length - 1 || names.length === 1) { rows.push(<rect key={l + 'c'} x={4} y={y} width={60} height={core} fill="#3b4a2f" opacity={0.75} />); y += core }
@@ -61,6 +61,7 @@ export function LayerCards({ value, onPick, board, advice }: { value: number; on
 /** Neues Projekt: Name, Größe, Lagen */
 export function NewProjectDialog({ make, onCreate, onClose }: { make: (name: string, w: number, h: number) => Board; onCreate: (b: Board) => void; onClose: () => void }) {
   const [name, setName] = useState('Neuer Entwurf'), [w, setW] = useState(80), [h, setH] = useState(60), [n, setN] = useState(2)
+  const [limit, setLimit] = useState(''), edge = { min: BOARD_MIN, max: BOARD_MAX, onChange: () => setLimit(''), onLimit: (x: 'min' | 'max') => setLimit(boardLimitText(x === 'max')) }
   const probe = useMemo(() => make(name, w, h), [make, name, w, h])
   const create = () => { const b = make(name.trim() || 'Neuer Entwurf', w, h); onCreate(n === b.copperLayers.length ? b : setLayerCount(b, { n }).board) }
   return <Modal onClose={onClose}>
@@ -68,8 +69,9 @@ export function NewProjectDialog({ make, onCreate, onClose }: { make: (name: str
       <h2>Neuer Entwurf</h2>
       <div className="dlgrow">
         <label className="field"><span>Name</span><input value={name} onChange={e => setName(e.target.value)} autoFocus /></label>
-        <label className="field"><span>Größe (mm)</span><span className="pair">{num(w, setW, 5, 1, 'Breite in mm')}{num(h, setH, 5, 1, 'Höhe in mm')}</span></label>
+        <label className="field"><span>Größe (mm)</span><span className="pair"><NumInput late {...edge} aria-label="Breite in mm" value={w} onCommit={setW} /><NumInput late {...edge} aria-label="Höhe in mm" value={h} onCommit={setH} /></span></label>
       </div>
+      {limit && <div className="warnbox" role="status">{limit}</div>}
       <h3>Wie viele Kupferlagen?</h3>
       <div className="hint">Unsicher? Nimm 2 – das lässt sich jederzeit ändern: im Layout links bei „Lagen" auf eine andere Zahl klicken.</div>
       <LayerCards value={n} onPick={setN} board={probe} />

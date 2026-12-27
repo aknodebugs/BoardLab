@@ -44,7 +44,9 @@ export function partQuestions(parts: Footprint[], auto: AutoPower[], powers: Rec
     if (open && many && prio(f.ref) === 6) { rs.push(f.ref); continue }
     if (!asks.length && !open) continue
     const loss = [...new Set(asks.flatMap(lossFor))], type = [...new Set(asks.map(typeFor).filter((x): x is TypeKey => !!x))]
-    const first = asks[0]?.ask ?? `Wie viel Leistung setzt ${f.ref} um?`, watts = open && !type.includes('rdsOn') || asks.some(i => WATTS.test(i.name))
+    // Ohne Umrechnung (a.amp) gibt es nur ein Feld in Watt: Dann darf die Frage nicht nach Ampere klingen
+    const amps = (i: Input) => !a.amp && !lossFor(i).length && /^Welche[rnm]? \S*[Ss]trom\b/.test(i.ask ?? '')
+    const first = asks.find(i => !amps(i))?.ask ?? (asks.length && a.how === 'offen' ? `Welche Leistung setzt ${f.ref} im Betrieb um? In Watt: Spannung am Bauteil mal Strom.` : `Wie viel Leistung setzt ${f.ref} um?`), watts = open && !type.includes('rdsOn') || asks.some(i => WATTS.test(i.name))
     rows.push({ open, width: (a.basis?.hi ?? 0) - (a.basis?.lo ?? 0), key: open && type.length === 1 && !loss.length && !watts ? `${libKey(f.value)}|${type}` : f.ref, q: {
       id: `leistung:${f.ref}`, kind: 'leistung', refs: [f.ref], loss, type, watts,
       input: { name: `Verlustleistung ${f.ref}`, ref: f.ref, ask: first, trust: open ? 'fehlt' : asks[0].trust, value: open ? '' : a.w !== undefined ? `${a.w.toLocaleString('de-DE', { maximumFractionDigits: 3 })} W` : '',

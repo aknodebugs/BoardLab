@@ -26,7 +26,9 @@ export function repick(was: Board, now: Board, sel: Pick[]): Pick[] {
     let i = list.indexOf(x); if (i < 0 && key) i = list.findIndex(y => keyOf(now, p.k, y) === key)
     // eine gezogene Bahn bekommt Knicke oder teilt sich am Abzweig: Neue Stücke hängen hinten an, die Plätze davor bleiben
     const grown = p.k === 'track' && list.length > old.length && old.every((o, j) => list[j] === o || alike(was, now, p.k, o, list[j]))
-    if (i < 0 && (old.length === list.length || grown) && alike(was, now, p.k, x, list[p.i])) return [p]
+    if (i < 0 && (old.length === list.length || grown) && alike(was, now, p.k, x, list[p.i])
+      // Steht an dem Platz ein Teil, das es vorher schon gab, ist nur nachgerückt worden (eins gelöscht, eins dazu): das gewählte ist weg
+      && !old.some(y => y === list[p.i] || keyOf(was, p.k, y) === keyOf(now, p.k, list[p.i]))) return [p]
     same = false; return i < 0 ? [] : [{ k: p.k, i }]
   })
   return same ? sel : next

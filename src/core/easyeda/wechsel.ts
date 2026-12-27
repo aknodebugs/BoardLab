@@ -50,7 +50,7 @@ export function copperFor(b: Board, inner: number[]): { lines: EasyLine[]; vias:
     for (let i = 1; i < p.length; i++) if (Math.hypot(p[i].x - p[i - 1].x, p[i].y - p[i - 1].y) > CRUMB) lines.push([net(t.net), l, p[i - 1].x, p[i - 1].y, p[i].x, p[i].y, milUp(t.w)])
   }
   for (const v of b.vias) {
-    if (v.span && (v.span[0] !== 'F.Cu' || v.span[1] !== 'B.Cu')) { skipped.push(`Sackloch oder verdecktes Via von ${net(v.net) || 'ohne Netz'}`); continue }
+    if (v.span && !(v.span.includes('F.Cu') && v.span.includes('B.Cu'))) { skipped.push(`Sackloch oder verdecktes Via von ${net(v.net) || 'ohne Netz'}`); continue }
     const p = toEasy(v.at); vias.push([net(v.net), p.x, p.y, milUp(v.d), milUp(v.drill)])
   }
   return { lines, vias, arcs, skipped: [...new Set(skipped)] }
@@ -150,7 +150,9 @@ export interface Round { n: number; points: { key: string; level: Point['level']
 /** Gleicher Befund trotz anderer Messwerte: Zahlen mit Einheit und Zähler fallen weg, Bezeichner wie R1 oder 3V3 bleiben */
 export const pointKey = (p: Point) => `${p.from}|${p.text.replace(/[≥≤<>]?\s*-?\d+(?:[.,]\d+)?\s*(?:mm²|mm|µm|mil|°|%|K|Ω|mΩ|kΩ|V|A|mA|W|µF|nF|pF)(?![\wäöü])/g, '#').replace(/(^|[\s(+])\d+(?:[.,]\d+)?(?=$|[\s):;,.])/g, '$1#').replace(/\s+/g, ' ').trim()}`
 export function compareRounds(before: Round | null, now: Point[]): { round: Round; fixed: string[]; fresh: Point[]; stayed: Point[] } {
-  const seen = new Map<string, Point>(); for (const p of now) { const k = pointKey(p), o = seen.get(k); if (!o || o.level === 'warn' && p.level === 'error') seen.set(k, p) }
+  const seen = new Map<string, Point>(), often = new Map<string, number>(); for (const p of now) { const k = pointKey(p), o = seen.get(k); often.set(k, (often.get(k) ?? 0) + 1); if (!o || o.level === 'warn' && p.level === 'error') seen.set(k, p) }
+  // Gleiches an mehreren Stellen steht einmal da – mit der Zahl, sonst sähen zwanzig Verstöße aus wie einer
+  for (const [k, p] of seen) if (often.get(k)! > 1) seen.set(k, { ...p, text: `${p.text} (${often.get(k)}-mal)` })
   const old = new Map((before?.points ?? []).map(p => [p.key, p]))
   return {
     round: { n: (before?.n ?? 0) + 1, points: [...seen].map(([key, p]) => ({ key, level: p.level, text: p.text })) },
