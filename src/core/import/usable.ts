@@ -27,7 +27,7 @@ const arc = (a: Vec2, m: Vec2, b: Vec2) => pt(a) && pt(m) && pt(b) && all(arcPoi
 export const usableShape = (s: Shape): boolean => size(s.w ?? 0) && (s.t === 'line' ? pt(s.a) && pt(s.b) : s.t === 'arc' ? arc(s.a, s.m, s.b) : s.t === 'circle' ? pt(s.c) && size(s.r) : all(s.pts))
 export const usableTrack = (t: Track) => wide(t.w) && (t.m ? arc(t.a, t.m, t.b) : pt(t.a) && pt(t.b))
 const graphic = (g: Graphic) => usableShape(g.shape)
-const text = (t: TextItem) => pt(t.at) && ang(t.rot ?? 0) && size(t.size) && size(t.size * (t.wscale ?? 1)) && size(t.thickness ?? 0)
+const text = (t: TextItem) => pt(t.at) && ang(t.rot ?? 0) && size(t.size) && size(t.size * (t.wscale ?? 1)) && (!t.glyphs || t.glyphs.polys.every(l => l.every(p => size(Math.abs(p.x) * t.size) && size(Math.abs(p.y) * t.size)))) && size(t.thickness ?? 0)
 const pad = (p: Pad) => pt(p.at) && pt(p.local) && ang(p.rot ?? 0) && size(p.size?.x) && size(p.size?.y) && opt(p.pasteMargin) && opt(p.maskGrow) && opt(p.clearance) && (!p.poly || all(p.poly)) &&
   (!p.drill || (wide(p.drill.d) && wide(p.drill.w ?? 0) && (!p.drill.off || pt(p.drill.off))))
 
