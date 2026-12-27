@@ -6,7 +6,7 @@ import { arcPoints } from '../geom'
 import { checkLayout } from './copper'
 import { newPour } from './edit'
 import { boardPrice } from '../export/price'
-import { isEarthName, isGround, netLeaf } from '../netNames'
+import { isEarthName, isGround, isSupplyRail, netLeaf } from '../netNames'
 import { refillZones } from './pour'
 import { buildRouteGrid, pathFree } from './pathfind'
 
@@ -48,7 +48,7 @@ export const isEmptyUse = (u: LayerUse) => !u.tracks && !u.pours && !u.graphics 
 export function guessPowerNet(b: Board): string {
   const count = new Map<number, number>()
   for (const f of b.footprints) for (const p of f.pads) if (p.net > 0) count.set(p.net, (count.get(p.net) ?? 0) + 1)
-  const cand = b.nets.map((n, i) => ({ n, i })).filter(x => x.i > 0 && /^(\+?(3V3|3\.3V?|5V|12V|1V8|VCC|VDD|VBUS|VIN|VSYS|V\+)|.*VCC.*|.*VDD.*)$/i.test(x.n) && !/GND/i.test(x.n))
+  const cand = b.nets.map((n, i) => ({ n, i })).filter(x => x.i > 0 && isSupplyRail(x.n))
   cand.sort((a, c) => (count.get(c.i) ?? 0) - (count.get(a.i) ?? 0))
   return cand[0]?.n ?? ''
 }

@@ -8,7 +8,7 @@
 import { isPin, type Board, type Footprint } from '../model'
 import type { PkgInfo, PkgKind } from '../packages'
 import { findSeed, seedOrigin, withOwn, type PartClass, type PartData } from './db'
-import { GND_RE, isEarthName, mainsName, netLeaf } from '../netNames'
+import { netRole } from '../netNames'
 import { T_ABS, air, hRad } from '../thermal/film'
 import type { Basis, Input } from '../calc/basis'
 import type { LossData } from '../thermal/losses'
@@ -233,21 +233,12 @@ export function suggestHeatsink(r: ResolvedPart, power: number, ambient: number,
   return { sink: best, enough: false, tj: tjWith(best) }
 }
 
-/** Steuer- und Messleitungen, die eine Schiene nur nennen (EN1V8, 5V_PG, 12V_SENSE), und Anschlüsse des Wandlers, der sie erzeugt (5V_BOOT,
- *  3V3_COMP, 5V_VIN = Eingang des 5-V-Wandlers): An ihnen liegt nicht diese Spannung. */
-const SIGNAL = /(?:^|[-_. ])N?(?:EN|ENABLE|PG|PGOOD|PWRGD|FLT|FAULT|SENSE|SNS|VSNS|FB|MON|MONITOR|ADC|DIV|MEAS|DET|STAT|CTRL)(?:\d?(?=[-_. ]|$)|(?=\d+V))|\dV\d?[-_](?:R[-_]?C[-_])?(?:BOOT|BST|COMP|SS|FSW|RT|ILIM|MODE|PHASE|PH|LX|VIN)$/
-/** Spannung einer Versorgungsschiene aus dem Netznamen (+12V, 3V3, VCC_5V, +3.3V, +3,3V …). */
+/** Spannung einer Versorgungsschiene aus dem Netznamen (+12V, 3V3, VCC_5V, +3.3V, +3,3V …), Masse = 0. Signale, die eine Spannung nur
+ *  nennen (EN1V8, SDA_3V3, LED_5V, 5V_BOOT), haben hier keine – Regeln in netNames.ts. */
 export function railVoltage(net: string | undefined): number | undefined {
   if (!net) return undefined   // Pad mit einer Netznummer, zu der es keinen Namen gibt
-  const s = netLeaf(net).replace(/(\d),(\d)/g, '$1.$2')   // Dezimalkomma: sonst läse sich „+5,0V" als 0 V, also als Masse
-  if (GND_RE.test(s) || isEarthName(s)) return 0
-  if (SIGNAL.test(s)) return undefined
-  if (/(?:^|[^A-Z])V?AC(?:[^A-Z]|$)|~/.test(s) || mainsName(s)?.sure) return undefined
-  let m = s.match(/(?:^|[^0-9.])([+-]?\d{1,3})V(\d{1,2})(?![0-9])/)
-  if (m) return parseFloat(`${m[1]}.${m[2]}`)
-  m = s.match(/(?:^|[^0-9.])([+-]?\d{1,3}(?:\.\d+)?)V(?![A-Z0-9])/)
-  if (m) return parseFloat(m[1])
-  return undefined
+  const r = netRole(net)
+  return r.role === 'signal' ? undefined : r.volts
 }
 
 /** Höchste und niedrigste bekannte Schienenspannung an den Anschlüssen eines Bauteils. */

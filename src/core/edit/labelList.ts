@@ -3,6 +3,7 @@
 import type { Board, Footprint, Side, TextItem, Vec2 } from '../model'
 import { isPin, maskGrowOf } from '../model'
 import { distToLoop, padOutline, pointInPoly, rotate } from '../geom'
+import { mpnOf } from '../export/jlc'
 import { textLines } from '../export/strokeFont'
 import { netLeaf } from '../netNames'
 import type { PkgInfo } from '../packages'
@@ -143,7 +144,7 @@ export function labelList(b: Board, pk: (f: Footprint) => PkgInfo | undefined): 
       row(`p${fp}.${k}`, label, 'names', t.text, t.text === f.value ? `${f.ref} · Wert` : pin ? `${f.ref} · Pin ${pin}` : f.ref, t.layer, !!t.locked, c, { box, fp, ref: f.ref })
     })
     if (!f.ref) return
-    const sub = f.value || f.props.MPN || f.props['Manufacturer Part Number'] || ''
+    const sub = f.value || mpnOf(f.props)
     for (const { t, k } of refs) { const box = textBox(t); row(`r${fp}.${k}`, { k: 'ref', fp, t: k }, 'refs', f.ref, sub, t.layer, !!t.locked, boxCenter(box), { box, fp, ref: f.ref }) }
     // Passermarken, Löcher und Druckbilder tragen üblicherweise keinen Bezeichner
     if (!refs.length && (f.noBody || !f.pads.some(isPin) || f.role === 'fiducial')) return

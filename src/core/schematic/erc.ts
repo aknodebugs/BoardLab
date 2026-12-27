@@ -5,6 +5,8 @@
 // Signalausgang speist über einen Widerstand (Pull-up, Vorwiderstand) keine Versorgung.
 import type { Vec2 } from '../model'
 import { parseOhm } from '../circuit/values'
+import { findSeed } from '../parts/db'
+import { netRole } from '../netNames'
 import { isGnd, isSupplyName } from './powerNames'
 
 export interface ErcPin { ref: string; num: string; name: string; type: string; at: Vec2; nc?: boolean; /** Teil eines mehrteiligen Bauteils */ unit?: number; /** Wert des Bauteils („10k") */ value?: string }
@@ -51,6 +53,8 @@ const prefix = (ref: string) => (/^[A-Za-z]+/.exec(ref)?.[0] ?? '').toUpperCase(
 
 /** Bauteile, die von außen speisen: Stecker, Klemmen, Batterien, Solarzellen, Netzteile. Prüfpunkte nicht – dort wird gemessen. */
 const SOURCE = new Set(['J', 'P', 'X', 'CN', 'CON', 'CONN', 'TB', 'KL', 'ST', 'BU', 'BUS', 'USB', 'BT', 'BAT', 'SC', 'PS', 'G'])
+/** Bauteile, die einen Reglerausgang haben können */
+const OWN_OUT = new Set(['U', 'IC', 'VR', 'REG', 'PS'])
 const RES = new Set(['R', 'RN', 'RV', 'NTC', 'TH']), COIL = new Set(['L', 'T', 'TR'])
 /** Bauteile, die eine Versorgung weiterreichen: Sicherung, Drossel, Ferrit, Diode, Widerstand, Schalter, Brücke, Transistor, Relais. */
 const PASS = new Set([...RES, ...COIL, 'F', 'FB', 'PTC', 'D', 'SW', 'S', 'JP', 'Q', 'K'])
@@ -63,7 +67,17 @@ const GATE = /^(G|GATE|B|BASE|BASIS)\d*$/i, RELAY_COIL = /^(A[12]|COIL.*|SPULE.*
  * oder mit einer LED nach VCC speist VCC nicht, ein Regler hinter Drossel und Sicherung schon.
  */
 function feeds(nets: ErcNet[]): number[] {
-  const grade = nets.map((n): number => n.pins.some(p => p.type === 'power_out' || SOURCE.has(prefix(p.ref))) ? 2
+  // Ausgang eines Reglers, den sein Symbol nur als „passiv" oder „Versorgungseingang" führt (Symbole aus EasyEDA, selbst angelegte Teile):
+  // Es zählen Pinname und Bauteilliste, bei unbekanntem Typ ein Eingangspin VIN am selben Baustein
+  const names = new Map<string, string[]>()
+  for (const n of nets) for (const p of n.pins) if (OWN_OUT.has(prefix(p.ref))) { const l = names.get(p.ref); if (l) l.push(p.name); else names.set(p.ref, [p.name]) }
+  const regOut = (p: ErcPin): boolean => {
+    if (!OWN_OUT.has(prefix(p.ref)) || p.type !== 'passive' && p.type !== 'unspecified' && p.type !== 'power_in' && p.type !== 'free') return false
+    const cls = findSeed(p.value ?? '', '', '')?.cls, reg = cls === 'ldo' || cls === 'switcher' || cls === 'psu', nm = p.name.replace(/[ _]/g, '')
+    if (/^(V?OUT\d?|VO\d?|\+VO(UT)?)$/i.test(nm)) return reg || cls === undefined && (names.get(p.ref) ?? []).some(x => /^P?(V?IN|VI|VBAT)\d?$/i.test(x.replace(/[ _]/g, '')))
+    return cls === 'switcher' && /^(SW|LX|PH|PHASE)\d?$/i.test(nm)
+  }
+  const grade = nets.map((n): number => n.pins.some(p => p.type === 'power_out' || SOURCE.has(prefix(p.ref)) || regOut(p)) ? 2
     // Ausgang, der Versorgungseingänge direkt speist oder dessen Netz wie eine Schiene heißt: ältere Reglersymbole führen VOUT als „Ausgang"
     // (an Masse speist ein Ausgang nichts: dort liegt höchstens ein stillgelegter)
     : n.pins.some(p => p.type === 'output') && !isGnd(n.name) ? n.pins.some(p => p.type === 'power_in') || isSupplyName(n.name) ? 2 : 1 : 0)
@@ -113,6 +127,13 @@ export function ercCheck(nets: ErcNet[]): ErcIssue[] {
     }
     if (worst) out.push({ level: worst.level, text: `Netz ${n.name}: ${worst.why} – ${typed(worst.a)} und ${typed(worst.b)}` + alsoText(n, worst.a, worst.b, worst.level), at: worst.b.at })
     for (const p of n.pins) if (p.type === 'no_connect' && !p.nc) out.push({ level: 'error', text: `${pinText(p)} darf laut Symbol nicht beschaltet werden, hängt aber an ${n.name}`, at: p.at })
+  }
+  // Gegentakt-Ausgang, der fest an Masse oder an der eigenen Versorgung liegt: arbeitet er, ist das ein Kurzschluss. Nur ein Hinweis,
+  // denn ein stillgelegter Ausgang liegt manchmal mit Absicht so. Reglerausgänge (3V3OUT an VCCIO) speisen das Netz und zählen nicht.
+  for (const n of nets) for (const p of n.pins) {
+    if (p.type !== 'output' || p.nc || n.pins.length < 2 || tiedOut(p) || /OUT/i.test(p.name) && /V/i.test(p.name) || netRole(p.name).role === 'rail') continue
+    if (isGnd(n.name)) { if (!isGnd(p.name)) out.push({ level: 'warn', text: `${pinText(p)} ist ein Ausgang und liegt fest an ${n.name} – treibt er High, ist das ein Kurzschluss`, at: p.at }) }
+    else if (n.pins.some(q => q.ref === p.ref && q.type === 'power_in')) out.push({ level: 'warn', text: `${pinText(p)} ist ein Ausgang und liegt fest an ${n.name} – treibt er Low, ist das ein Kurzschluss`, at: p.at })
   }
   // 2) Versorgungseingänge ohne Quelle. Quelle = Versorgungs-/Signalausgang oder ein speisendes Bauteil; weitergereicht über Durchlass-Bauteile.
   const fed = feeds(nets)

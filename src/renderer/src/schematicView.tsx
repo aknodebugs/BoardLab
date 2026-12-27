@@ -9,10 +9,12 @@ import { loadFootprint, loadSymbol } from './partSource'
 import { BLOCKS, blockById, blockPorts, blockSymbols, insertBlock } from '@core/schematic/blocks'
 import {
   addLabel, addPower, addSymbol, addWires, buildNetlist, emptySchematic, isPowerDef, mirrorSymbol, moveItems, partProps, patchSymbol, pickSchAt, powerDef,
-  removeSchItems, renameSymbol, rotateSymbol, sameSchPick, SCH_GRID, snapGrid, snapSch, symbolBox, symbolPins, toggleNc, unitName, unitPins,
+  removeSchItems, rotateSymbol, sameSchPick, SCH_GRID, snapGrid, snapSch, symbolBox, symbolPins, toggleNc, unitName, unitPins,
   type Netlist, type Schematic, type SchPick, type SchSymbol
 } from '@core/schematic/schematic'
-import { applyRenumber, renumberPlan } from '@core/schematic/annotate'
+import { renamePart, renumber, renumberPlan } from '@core/schematic/annotate'
+import type { RefMap } from '@core/schematic/refs'
+import { moveKept } from '@core/schematic/move'
 import { isRectBoard, setBoardRect } from '@core/schematic/toBoard'
 import { applyEco, ecoPlan, type EcoChange, type EcoDir, type EcoPlan } from '@core/schematic/eco'
 import { connectByText, duplicate, picksInBox, pinDirAt, routeWire, schematicLint, wireEnd } from '@core/schematic/connect'
@@ -82,13 +84,22 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
   probe?: string; onProbe?(ref: string): void
   /** Hervorgehobenes Netz, gemeinsam mit dem Layout (Name; leer = keins) */
   netFocus?: string; onNetFocus?(name: string): void
-  board: Board; onChange(b: Board): void; undo(): void; redo(): void; canUndo: boolean; canRedo: boolean; onSave(): void
+  /** renamed: Bauteile wurden umbenannt – die laufenden Eingaben daneben (Leistungen, Kühlkörper) ziehen mit */
+  board: Board; onChange(b: Board, o?: { renamed?: RefMap }): void; undo(): void; redo(): void; canUndo: boolean; canRedo: boolean; onSave(): void
   placing: PlacingSymbol | null; onPlaced(): void; openLibrary(): void
   /** Bibliothek öffnen, um dem Bauteil mit diesem Bezeichner einen Footprint zu geben. */
   pickFootprint(ref: string): void; goLayout(): void
 }) {
   const sch = board.schematic ?? EMPTY
   const setSch = (s: Schematic) => { if (s !== sch) onChange({ ...board, schematic: s }) }
+  /** Auswahl verschieben, ohne dass sich Netze ändern. steps > 1 (Pfeiltasten): Ist die nächste Stelle versperrt, weiter in dieser Richtung */
+  const moveSel = (d: Vec2, steps = 1) => {
+    let r = moveKept(sch, picks, d)
+    for (let k = 2; k <= steps && r.refused; k++) { const t = moveKept(sch, picks, { x: d.x * k, y: d.y * k }); if (!t.refused) r = t }
+    setMsg(r.refused ?? r.note ?? '')
+    if (r.rerouted) setSel(picks.filter(p => p.k !== 'wire')) // neu geführte Drähte haben neue Nummern
+    setSch(r.sch)
+  }
   const canvas = useRef<HTMLCanvasElement>(null), coords = useRef<HTMLSpanElement>(null)
   const view = useRef({ x: 60, y: 40, s: 8 })
   const [tool, setTool] = useState<Tool>('select')
@@ -127,7 +138,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
       drawRef.current()
     }, 30)
   }, [probe]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [eco, setEco] = useState<{ plan: EcoPlan; fps: Map<string, Footprint>; choice: Record<string, boolean>; dir: Record<string, EcoDir> } | null>(null)
+  const [eco, setEco] = useState<{ plan: EcoPlan; fps: Map<string, Footprint>; choice: Record<string, boolean>; dir: Record<string, EcoDir>; /** Kurzschluss im Schaltplan ausdrücklich bestätigt */ sure?: boolean } | null>(null)
   const [ecoDone, setEcoDone] = useState<{ text: string; notes: string[] } | null>(null)
   /** Bauteiltabelle (offen mit Vorauswahl) und ihre Ergebniszeile */
   const [fieldDlg, setFieldDlg] = useState<{ select?: string[]; focus?: FieldKey; filter?: FieldFilter } | null>(null)
@@ -465,7 +476,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     else if (k.startsWith('arrow')) {
       const d = { x: k === 'arrowleft' ? -1 : k === 'arrowright' ? 1 : 0, y: k === 'arrowup' ? -1 : k === 'arrowdown' ? 1 : 0 }
       // mit Auswahl: im Raster verschieben; ohne: den Ausschnitt
-      if (picks.length && tool === 'select' && !placing) setSch(moveItems(sch, picks, { x: d.x * SCH_GRID, y: d.y * SCH_GRID }))
+      if (picks.length && tool === 'select' && !placing) moveSel({ x: d.x * SCH_GRID, y: d.y * SCH_GRID }, 8)
       else { const v = view.current, n = (e.shiftKey ? 240 : 80) / v.s; view.current = { ...v, x: v.x + d.x * n, y: v.y + d.y * n } }
     }
     else return
@@ -596,7 +607,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     const s = ptr.current; ptr.current = null
     if (!s) return
     panned.current = s.mode === 'pan' && s.moved && e.button === 2
-    if (s.mode === 'drag' && s.moved) setSch(moveItems(sch, picks, snapGrid(s.d)))
+    if (s.mode === 'drag' && s.moved) moveSel(snapGrid(s.d))
     else if (s.mode === 'box' && !s.moved) { if (!s.add) setSel([]); setHot('') }
     else if (s.mode === 'box' && s.a) { const got = picksInBox(sch, s.a, toWorld(e)); setSel(s.add ? [...picks, ...got.filter(g => !picks.some(q => sameSchPick(q, g)))] : got) }
     else if (s.mode === 'pin' && s.a) {
@@ -693,7 +704,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
         {picks.length > 1 && <div className="hint">{picks.length} Elemente ausgewählt.</div>}
         {picks.length > 1 && pickRefs.length > 0 && <button className="wide" data-help="sch-fields" onClick={() => { setFieldDone(''); setFieldDlg({ select: pickRefs }) }}>Gewählte in der Tabelle bearbeiten</button>}
         {sym && symDef && one && !power && <>
-          <label className="field"><span>Bezeichner</span><Commit value={sym.ref} onCommit={v => { const n = v.trim(); if (n !== sym.ref && boardOnlyRefs(board).includes(n)) { setMsg(`Bezeichner ${n} gehört ${board.footprints.some(f => f.ref === n && isFiducial(f)) ? 'einer Passermarke' : 'einem Prüfpunkt'} auf der Platine – bitte einen anderen wählen.`); return } setSch(renameSymbol(sch, one.i, v)) }} /></label>
+          <label className="field"><span>Bezeichner</span><Commit value={sym.ref} onCommit={v => { const n = v.trim(); if (n !== sym.ref && boardOnlyRefs(board).includes(n)) { setMsg(`Bezeichner ${n} gehört ${board.footprints.some(f => f.ref === n && isFiducial(f)) ? 'einer Passermarke' : 'einem Prüfpunkt'} auf der Platine – bitte einen anderen wählen.`); return } if (!n || n === sym.ref) return; const r = renamePart(board, one.i, n); setMsg(r.map ? `${sym.ref} heißt jetzt auch auf der Platine ${n}.` : ''); onChange(r.board, r.map && { renamed: r.map }) }} /></label>
           <label className="field"><span>Wert</span><Commit value={sym.value} onCommit={v => { if (dupSym) setSch(patchSymbol(sch, one.i, { value: v })); else setFields([sym.ref], 'value', v) }} /></label>
           {symDef.units > 1 && <label className="field"><span>Teil</span><select value={sym.unit} onChange={e => setSch(patchSymbol(sch, one.i, { unit: +e.target.value }))}>{Array.from({ length: symDef.units }, (_, u) => <option key={u} value={u + 1}>{unitName(u + 1)}</option>)}</select></label>}
           <label className="field"><span>Footprint</span><Commit value={sym.footprint} placeholder="Bibliothek:Name" onCommit={v => setSch({ ...sch, symbols: sch.symbols.map(y => y.ref === sym.ref && y.def === sym.def ? { ...y, footprint: v.trim() } : y) })} /></label>
@@ -721,7 +732,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
             <button className={dupDir === 'right' ? 'on' : ''} onClick={() => setDupDir('right')} title="Kopien nebeneinander">→</button>
             <button className={dupDir === 'down' ? 'on' : ''} onClick={() => setDupDir('down')} title="Kopien untereinander">↓</button>
           </div>
-          <button className="primary" onClick={() => { const r = duplicate(sch, picks, dupN, dupDir, undefined, board.footprints.map(f => f.ref)); setSch(r.sch); setSel(r.added); setMsg(`${dupN} Kopie${dupN === 1 ? '' : 'n'} angelegt – neue Bezeichner, Versorgung und Netznamen bleiben verbunden.`) }} title="Auswahl samt Drähten, Netznamen und Versorgung N-mal kopieren (z. B. 8 LEDs mit Vorwiderstand)">Kopieren</button>
+          <button className="primary" onClick={() => { const r = duplicate(sch, picks, dupN, dupDir, undefined, board.footprints.map(f => f.ref)); setSch(r.sch); setSel(r.added); setMsg(`${dupN} Kopie${dupN === 1 ? '' : 'n'} angelegt.${r.shared.length ? ` Mit allen Kopien verbunden: ${r.shared.join(', ')}.` : ''}${r.own.length ? ` Je Kopie eigenes Netz: ${r.own.join(', ')}.` : ''}`) }} title="Auswahl samt Drähten, Netznamen und Versorgung N-mal kopieren (z. B. 8 LEDs mit Vorwiderstand)">Kopieren</button>
         </div>}
 
         <h3 data-help="sch-connect">Verbinden per Text</h3>
@@ -761,7 +772,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
           </div>
           {renumPlan.changes.length > 0 && <div className="list checks">{renumPlan.changes.slice(0, 300).map((c, i) => <div key={i} className="item" onClick={() => { const y = c.syms?.length ? sch.symbols[c.syms[0]] : sch.symbols.find(q => q.ref === c.from); if (y) focus(y.at) }}><span>{c.from} → {c.to}</span></div>)}</div>}
           <div className="row">
-            <button className="primary" disabled={!renumPlan.changes.length} onClick={() => { onChange(applyRenumber({ ...board, schematic: sch }, renumPlan)); setRenum(null) }}>Übernehmen</button>
+            <button className="primary" disabled={!renumPlan.changes.length} onClick={() => { const r = renumber({ ...board, schematic: sch }, renumPlan); onChange(r.board, { renamed: r.map }); setRenum(null) }}>Übernehmen</button>
             <button onClick={() => setRenum(null)}>Abbrechen</button>
           </div>
         </div> : <>
@@ -778,6 +789,8 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
         <button className="primary wide" disabled={busy || !nl.parts.length} onClick={apply} data-help="sch-eco">{busy ? 'Lade Footprints …' : 'Mit der Platine abgleichen …'}</button>
         {eco ? <div className="advice" data-help="sch-eco">
           <b>{eco.plan.changes.length} Änderung{eco.plan.changes.length === 1 ? '' : 'en'} – auswählen, was übernommen wird</b>
+          {eco.plan.shorts && <div className="advice err"><b>Kurzschluss im Schaltplan</b>{eco.plan.shorts.map((t, i) => <div key={i}>{t}</div>)}<div>Auf der Platine gäbe es danach nur noch eines dieser Netze. Besser erst im Schaltplan trennen.</div>
+            <label className="check"><input type="checkbox" checked={!!eco.sure} onChange={e => setEco({ ...eco, sure: e.target.checked })} /><span>Das ist Absicht, trotzdem übernehmen</span></label></div>}
           <div className="list checks eco">{eco.plan.changes.map(c => {
             const checked = eco.choice[c.id] !== false, two = c.kind === 'value' || c.kind === 'footprint', d = eco.dir[c.id] ?? 'toBoard'
             return (
@@ -791,7 +804,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
           })}</div>
           {eco.plan.notes.map((n, i) => <div key={i}>{n}</div>)}
           <div className="row">
-            <button className="primary" onClick={runEco}>Übernehmen ({eco.plan.changes.filter(c => eco.choice[c.id] !== false).length})</button>
+            <button className="primary" disabled={!!eco.plan.shorts && !eco.sure} onClick={runEco}>Übernehmen ({eco.plan.changes.filter(c => eco.choice[c.id] !== false).length})</button>
             <button onClick={() => setEco(null)}>Abbrechen</button>
           </div>
         </div>

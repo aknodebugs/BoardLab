@@ -186,3 +186,20 @@ export function sameMeaning(ref: string, a: string, b: string): boolean {
   const q = asksOf(a), z = asksOf(b), fine = (t?: number) => t === 1 || t === 5 ? undefined : t, tol = q.pct === undefined || z.pct === undefined ? fine(q.pct) === fine(z.pct) : q.pct === z.pct
   return extra(a) === extra(b) && q.diel === z.diel && q.amps === z.amps && q.special === z.special && tol
 }
+
+const RCL: Record<string, (t: string) => number | undefined> = { R: partOhm, C: parseFarad, L: parseHenry }
+/** Zwei lesbare Werte an R, C oder L, die nicht dieselbe Zahl sind */
+export function otherValue(ref: string, a: string, b: string): boolean { const f = RCL[pre(ref)], x = f?.(a), y = f?.(b); return x !== undefined && y !== undefined && !near(x, y) }
+/** Nichts als Wert, Toleranz, Spannung, Strom, Leistung und Dielektrikum. Freier Text („10k linear", „10k nur Rev B") kann ein anderes Teil meinen und zählt im Wortlaut. */
+const plainValue = (t: string) => !/[\p{L}\p{N}?!]/u.test(t.replace(/^\s*[\d.,]+\s*(?:meg|[pnuµμmkMGR])?\s*\d*\s*(?:Ω|Ω|Ohm|F|H|R)?(?![A-Za-z])/i, '').replace(/\d+(?:[.,]\d+)?\s*(?:%|k?V|m?A|m?W)(?![A-Za-z])|\d+\/\d+\s*W(?![A-Za-z])|C[0O]G|NP[0O]|X[5-8][RSTU]|Y5V|Z5U/gi, ''))
+const words = (ref: string, a: string, b: string) => !RCL[pre(ref)] || plainValue(a) && plainValue(b) || exact(a) === exact(b)
+/** Ohne Bestellnummer: Am Taster oder Stecker sagt eine andere Beschriftung nicht, ob es dasselbe Teil ist – dann bleibt es bei zwei Positionen. */
+export const sameUnnumbered = (ref: string, a: string, b: string): boolean => !/^(?:SW|S|J|X|TP|H)$/.test(pre(ref)) && words(ref, a, b) && sameMeaning(ref, a, b)
+/** Dieselbe Bestellnummer ist dasselbe Teil: Dort darf eine Seite Spannung, Toleranz oder Bauart weglassen („100n" und „100n 50V"), nur widersprechen darf sie nicht. */
+export function sameOrder(ref: string, a: string, b: string): boolean {
+  if (!words(ref, a, b)) return false
+  if (sameMeaning(ref, a, b)) return true
+  const f = RCL[pre(ref)], x = f?.(a), y = f?.(b); if (x === undefined || y === undefined || !near(x, y)) return false
+  const p = asksOf(a), q = asksOf(b), volts = (t: string) => /(\d+(?:[.,]\d+)?)\s*(k?)V(?![A-Za-z])/i.exec(t)?.slice(1).join(''), fits = (u: unknown, v: unknown) => u === undefined || v === undefined || u === v
+  return fits(p.pct, q.pct) && fits(p.amps, q.amps) && fits(p.watts, q.watts) && fits(p.diel, q.diel) && fits(volts(a), volts(b)) && p.special === q.special
+}

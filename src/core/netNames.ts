@@ -1,11 +1,13 @@
-// Netznamen deuten: Masse, Schutzleiter, Netzspannung. Namen aus hierarchischen Schaltplänen („/Netzteil/GND") zählen
-// nach ihrem letzten Teil. Alles, was aus Namen schließt (Schaltung, Wärme, EMV, Regelprüfung), nutzt diese eine Stelle.
+// Netznamen deuten: Masse, Schutzleiter, Netzspannung, Versorgungsschiene oder Signal. Namen aus hierarchischen
+// Schaltplänen („/Netzteil/GND") zählen nach ihrem letzten Teil. Alles, was aus Namen schließt (Schaltplan, Simulation,
+// Wärme, EMV, Regelprüfung, Anordnung), nutzt diese eine Stelle – gleicher Name, gleiche Einordnung.
 
 /** Letzter Teil des Netznamens ohne Blattpfad, in Großbuchstaben */
 export const netLeaf = (n: string) => (n.split('/').pop() ?? n).trim().toUpperCase()
 
-/** Masse: GND, AGND, PGND_2, GNDA, GND@1, VSS, VSSA, 0V, MASSE … (0V9 oder PERIPH_3V3 nicht) */
-export const GND_RE = /^(?:.*\/)?(?:[ACDPSV]?GND[A-Z]{0,3}\d*(?:[-_ .@][A-Z0-9]+)*|VSS[A-Z]{0,3}\d*(?:[-_ .@][A-Z0-9]+)*|0V(?:[-_ .][A-Z0-9]+)*|MASSE|GROUND|EARTH)$/i
+/** Masse: GND, AGND, PGND_2, GNDA, GND@1, USB_GND, ISOGND, VSS, AVSS, 0V, MASSE … Mess- und Steuerwörter dahinter machen daraus ein
+ *  Signal (GND_DET, GND_SENSE); 0V9 oder PERIPH_3V3 sind Schienen */
+export const GND_RE = /^(?:.*\/)?(?!.*(?:GND|VSS|MASSE)(?:.*[-_ .@])?(?:V?SENSE|SNS|SENS|DET|DETECT|MON|MONITOR|MEAS|MESS|ADC|FB|EN|OK|FAULT|FLT)\d*(?:[-_ .@]|$))(?:(?:[A-Z0-9+]+[-_ .])*(?:[A-Z0-9]*GND[A-Z]*|[ADP]?VSS[A-Z]{0,3}|MASSE)\d*(?:[-_ .@][A-Z0-9]+)*|0V(?:[-_ .][A-Z0-9]+)*|(?:(?:SIGNAL|DIGITAL|ANALOG|POWER|CHASSIS)[-_ ])?GROUND|EARTH)$/i
 export const isGround = (n: string) => GND_RE.test(n)
 
 /** Zusätze, mit denen ein Leiter hinter Sicherung, Schalter oder Klemme weitergeführt wird (L_OUT, N_F, L1_SW …) */
@@ -31,3 +33,87 @@ export function mainsName(n: string): { role: MainsRole; sure: boolean } | null 
 }
 /** Schutzleiter */
 export const isEarthName = (n: string) => /^(PE|PEN|SCHUTZLEITER|PROTECTIVE[-_ ]?EARTH)([-_ .]?(IN|OUT|\d))?$/.test(netLeaf(n))
+
+/** Was ein Netz seinem Namen nach ist. „rail" ist eine Versorgung; kind nennt die Schienen, die keine gewöhnliche Plusschiene sind:
+ *  minus = Rückleiter einer Quelle (BAT-, HV-), ac = Wechselspannung, ref = Bezugsspannung ohne Laststrom */
+export interface NetRole {
+  role: 'gnd' | 'earth' | 'mains' | 'rail' | 'signal'
+  kind?: 'minus' | 'ac' | 'ref'
+  /** Spannung aus dem Namen; bei einem Signal nur dessen Pegel (SDA_3V3) – daran liegt keine Versorgung */
+  volts?: number
+  /** Name nennt Verbraucher und Spannung (LED_5V, FAN_12V): Das kann seine Versorgung sein oder das geschaltete Ende hinter
+   *  Widerstand oder Transistor. Als Schiene gilt es erst, wenn die Schaltung dafür spricht (review/voltages.ts) */
+  load?: boolean
+  /** Steuer-, Mess- oder Datenleitung: Auch zwei Kondensatoren machen daraus keine Versorgung */
+  wire?: boolean
+}
+/** Mess-, Steuer- und Meldeleitungen: nennen eine Schiene nur (EN1V8, 5V_PG, 12V_SENSE, PWR_BTN) */
+const CONTROL = /^V?N?(?:EN|ENABLE|PG|PGOOD|PWRGD|GOOD|OK|FAULT|FLT|ERR|MON|MONITOR|SENSE|SNS|SENS|MEAS|MESS|DIV|FB|DET|DETECT|STAT|STATUS|CTRL|SEL|SET|ALERT|IRQ|RST|RESET|SHDN|KEY|BTN|BUTTON|TASTER|VALID|LOW|LEVEL|SYNC|HPD|GATE|BOOT|BST|LX)\d*$/
+/** Nur hinter der Spannung ein Signal: Pin des Wandlers, der sie erzeugt (5V_BOOT, 3V3_COMP), Schaltzustand oder Leiter (230V_L, LED_VCC_K) */
+const AFTER = /^(?:ON|OFF|ADC|INT|SS|MODE|COMP|ILIM|PHASE|PH|FSW|RT|TH|NTC|TEMP|L[123]?|N|P|PE|K)\d*$/
+/** Daten-, Takt- und Stellleitungen: Eine Spannung im Namen ist ihr Pegel. Mit VCC oder VDD im Namen ist es die Versorgung dazu (VDD_TX) */
+const BUS = /^(?:SDA|SCL|TXD?|RXD?|MOSI|MISO|SCK|SCLK|CLK|N?CS|DATA|DATEN|SIG|SIGNAL|PWM|DIN|DOUT|AIN\d*|D\d+|IO\d+|GPIO\d+|DP|DM|TMDS|CEC|CAN[HL])\d*$/
+/** Verbraucher und Wörter mit zwei Bedeutungen (3V3_INT = intern oder Interrupt, ADC_3V3 = Versorgung oder Messleitung) */
+const LOAD = /^(?:LEDS?|RGB|WS28\d\dB?|SK68\d\d|NEOPIXEL|LAMPE?|LICHT|FAN|LUEFTER|LÜFTER|REL|RELAYS?|RELAIS|BUZZER|SUMMER|PUMPE?|HEATER|HEIZUNG|VALVE|VENTIL|SOLENOID|SPULE|COIL|ADC|INT)\d*$/
+/** VCC und VDD mit Vor- und Nachsatz: AVDD, IOVDD, VDDQ, VCCINT, VDD33 */
+const CHIP = /^\+?(?:[ADPSQ]|IO|HV|LV|USB|DVI)?V(?:CC|DD)([A-Z]{0,4})\d{0,3}(?:P\d+)?[+-]?$/
+const NAMED = /^\+?[ADP]?V(?:EE|PP|AA|DC|TT|BUS|IN[AB]?|OUT|SYS|M|MOT|MOTOR|MEM|USB|LOGIC|IO|CORE|LED|LOAD|LAST|DRV|DRIVE|SUP|SUPPLY|S|SB|STBY|RTC|POE|EXT|AUX|MAIN|REG|HV|SOLAR|PV|RAW)\d{0,2}[+-]?$|^[+]?V[+-]$|^\+?V(?:3|5|9|12|15|18|24|33|36|48)$|^HV(?:DC|\d)?[+-]?$/
+/** Akku und „PWR": neben einem Verbraucher ist es eine Anzeige (BAT_LED, PWR_LED) */
+const FEED = /^\+?[VU]?(?:BATT?(?:ERY|ERIE)?|AKKU)\d?[+-]?$|^(?:PWR|POWER|SUPPLY|DCIN)\d?[+-]?$/
+/** Spannung: +5V, 3V3, P3V3, N12V, 12V0, 5VSB, 3V3A, LED3V3 – Vorsatz, Zahl, Nachkommastellen, Nachsatz, Pol */
+const VOLT = /^(?:([+-]|[PN](?=\d))|([A-Z]+))?(\d{1,3})V(\d{0,2})([A-Z]*)([+-]?)$/
+/** Ohne Nachkommastellen nennt die Zahl nur mit diesen Nachsätzen eine Spannung (12VIN oder 24VAC nicht) */
+const VOLT_TAIL = /^(?:A|D|DC|SB|STBY|AUX|USB|ISO|IO|SW)?$/
+
+/** Die eine Stelle, die Versorgung, Signal und Masse am Namen trennt */
+export function netRole(n: string): NetRole {
+  const leaf = netLeaf(n)
+  if (GND_RE.test(leaf)) return { role: 'gnd', volts: 0 }
+  if (isEarthName(leaf)) return { role: 'earth', volts: 0 }
+  if (mainsName(leaf)?.sure) return { role: 'mains' }
+  // „Net-(J1-5V)": von KiCad nach dem Pin benannt. Nur eine Spannung darin sagt etwas über das Netz
+  const auto = /^NET-\([^()]*-([^-()]+)\)$/.exec(leaf)
+  if (auto) { const r = netRole(auto[1]); return r.role === 'rail' && r.volts !== undefined ? r : { role: 'signal' } }
+  // Dezimalkomma und -punkt wie „3V3" lesen, V_IN wie VIN; Bindestrich nur zwischen zwei Teilen trennt (−12V und BAT− behalten ihr Zeichen)
+  const t = leaf.replace(/(\d)[.,](\d{1,2})V/g, '$1V$2').replace(/…|\.{2,}/g, '_').replace(/([A-Z0-9+])-(?=[A-Z0-9])/g, '$1_').replace(/(^|[_ ])V_(?=(?:IN|OUT|BATT?|USB|BUS|SYS|MOT|LOAD|LAST|LED|CORE|IO|AUX|EXT|MAIN)(?:[_ .]|$))/g, '$1V')
+  const words = t.split(/[_ .@]+/).filter(Boolean)
+  let first = -1, chip = false, named = false, feed = false, minus = false, volts: number | undefined, fine = false, load = false, bus = false, control = false
+  const word = (w: string, after: boolean) => { if (CONTROL.test(w) || after && AFTER.test(w)) control = true; else if (BUS.test(w)) bus = true; else if (LOAD.test(w)) load = true }
+  words.forEach((w, i) => {
+    const m = VOLT.exec(w), c = CHIP.exec(w), at = first
+    if (m) {
+      if (first < 0) first = i
+      // „D5V" ist die digitale 5-V-Schiene oder der Pin D5: das entscheidet die Schaltung
+      if (m[2] === 'D' && !m[4]) load = true
+      else if (m[2]) word(m[2], false)
+      if (m[5]) word(m[5], true)
+      if (m[6] === '-') minus = true
+      else if (!/AC$/.test(m[5]) && (m[4] || VOLT_TAIL.test(m[5])) && (volts === undefined || m[4] && !fine)) { volts = parseFloat(`${m[3]}.${m[4] || 0}`) * (m[1] === '-' || m[1] === 'N' ? -1 : 1); fine = !!m[4] }
+    } else if (c && !CONTROL.test(c[1])) { chip = true; if (first < 0) first = i }
+    else if (NAMED.test(w)) { named = true; if (first < 0) first = i }
+    else if (FEED.test(w)) { feed = true; if (first < 0) first = i }
+    else if (/^V\d{1,2}P\d{1,2}$/.test(w)) { volts = +w.slice(1).replace('P', '.'); fine = true; if (first < 0) first = i }
+    else word(w, at >= 0)
+    if (/-$/.test(w) && first === i) minus = true
+  })
+  // „+UB", „+24": Ein Plus vor dem Namen meint eine Schiene, außer am Eingang oder Ausgang eines Verstärkers (+IN)
+  if (first < 0 && /^\+(?!V?(?:IN|INP|OUT|SIG|S|D|DATA|SPK|LS)\d*(?:_|$))[A-Z0-9]/.test(t) || first < 0 && /^-\d{1,3}$/.test(t)) { first = 0; named = true }
+  if (first < 0 && /(?:^|_)DC_(?:IN|JACK|PLUS)(?:_|$)|^DC[+-]$/.test(t)) { first = 0; named = true; minus = /-$/.test(t) }
+  if (words.some(w => /^(?:NEG|NEGATIV|MINUS)$/.test(w))) { minus = true; volts = undefined }
+  const ref = words.some(w => /^[ADP]?V?REF[A-Z]?\d*$/.test(w))
+  const ac = words.some(w => /^V?AC\d?$|\dVAC$/.test(w)) || t.includes('~')
+  if (ac) volts = undefined
+  // „5V_VIN" ist der Eingang des 5-V-Wandlers, nicht 5 V; „0-10V" ein Messbereich
+  if (words.length > 1 && /^VIN$/.test(words[words.length - 1]) && VOLT.test(words[words.length - 2])) volts = undefined
+  if (control || words.some((w, i) => w === '0' && VOLT.test(words[i + 1] ?? '')) || first < 0 && words.some(w => AFTER.test(w))) return { role: 'signal', wire: true }
+  if (ref && (first >= 0 || /^[ADP]?VREF/.test(t))) return { role: 'rail', kind: 'ref', ...(volts !== undefined ? { volts } : {}) }
+  if (first < 0) return { role: 'signal', ...(bus ? { wire: true } : {}) }
+  const level = volts !== undefined ? { volts } : {}
+  if (bus && !chip) return { role: 'signal', wire: true, ...level }
+  if (load && !chip && !named) return volts !== undefined && !feed ? { role: 'signal', ...level, load: true } : { role: 'signal' }
+  return { role: 'rail', ...(minus ? { kind: 'minus' as const } : ac ? { kind: 'ac' as const } : {}), ...level }
+}
+/** Versorgungsschiene mit Gleichspannung (ohne Masse, Rückleiter und Bezugsspannung) */
+export const isSupplyRail = (n: string) => { const r = netRole(n); return r.role === 'rail' && !r.kind }
+/** Führt Laststrom: Schienen aller Art samt Rückleiter und Masse */
+export const carriesPower = (n: string) => { const r = netRole(n); return r.role === 'gnd' || r.role === 'rail' && r.kind !== 'ref' }

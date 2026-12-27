@@ -29,11 +29,13 @@ export function dielOfMpn(mpn: string): string {
   const g = /^G[RCJ][MTJ]\d{2}.([0-9A-Z]{2})/i.exec(mpn)
   return g ? MURATA[g[1].toUpperCase()] ?? '' : ''
 }
-/** Steht im Wertfeld außer Wert, Toleranz, Spannung und Bauform noch etwas, bleibt der Text, wie er ist. */
-function clean(raw: string, v: PartValue): boolean {
+/** Kürzen nur, wenn jede Angabe im Feld verstanden ist und daneben wieder erscheint; sonst bleibt der Text, wie er ist („1M 500V" am Widerstand, „10k ?"). */
+function clean(raw: string, v: PartValue, u: ValueUnit): boolean {
   let s = raw.replace(v.text, ' ')
-  s = s.replace(/±?\s*\d+([.,]\d+)?\s*%/g, ' ').replace(/\d+([.,]\d+)?\s*(k|m)?[VWA](?![A-Za-z])/gi, ' ').replace(DIEL, ' ').replace(/\b(0201|0402|0603|0805|1206|1210|1812|2010|2512)\b/g, ' ')
-  return !/[A-Za-z0-9µΩ]/.test(s)
+  const own = u === 'F' ? 'V' : u === 'H' ? 'A' : 'W'
+  s = s.replace(/±?\s*\d+([.,]\d+)?\s*%/, ' ').replace(new RegExp('\\d+([.,]\\d+)?\\s*(k|m)?' + own + '(?![A-Za-z])', 'i'), ' ').replace(/\b(0201|0402|0603|0805|1206|1210|1812|2010|2512)\b/, ' ')
+  if (u === 'F') s = s.replace(DIEL, ' ')
+  return !/[^\s,;/|Ω±–-]/.test(s)
 }
 
 export function partInfo(y: Pick<SchSymbol, 'ref' | 'value' | 'props'>, def: LibSymbol | undefined): PartInfo {
@@ -49,7 +51,7 @@ export function partInfo(y: Pick<SchSymbol, 'ref' | 'value' | 'props'>, def: Lib
   if (v && m && !v.hz && Math.abs(m.v - v.v) > 0.02 * Math.max(m.v, v.v)) { out.conflict = `Wert ${fmtValue(v.v, u)}, die Bestellnummer ${mpn} steht für ${fmtValue(m.v, u)}`; m = undefined }
   const exact = (x: number) => Math.abs(+x.toPrecision(4) - x) <= 1e-9 * Math.abs(x)
   // Als Wert gelesen und nichts anderes im Feld: einheitliche Schreibweise. Zahlencodes („104") und alles Unklare bleiben im Wortlaut.
-  if (v && v.how === 'wert' && !v.hz && !r.from && exact(v.v) && clean(raw, v)) out.value = v.v === 0 ? `0 ${u}` : fmtValue(v.v, u)
+  if (v && v.how === 'wert' && !v.hz && !r.from && exact(v.v) && clean(raw, v, u)) out.value = v.v === 0 ? `0 ${u}` : fmtValue(v.v, u)
   const pick = (k: 'tol' | 'volts' | 'watts' | 'amps'): { x: number; from: string } | null => v?.[k] !== undefined ? { x: v[k]!, from: src } : m?.[k] !== undefined ? { x: m[k]!, from: 'Bestellnummer' } : null
   /** eigene Felder der Bibliothek („Voltage Rated", „Tolerance", „Power") */
   const field = (re: RegExp, unit: RegExp): { x: string; from: string } | null => { const e = Object.entries(props).find(([k, t]) => re.test(k.trim()) && unit.test(t)); return e ? { x: e[1].trim().replace(/^\+\/-/, '±').replace(/(\d)\.(\d)/g, '$1,$2').replace(/(\d)([A-Za-z%])/g, '$1 $2'), from: `Feld „${e[0]}"` } : null }

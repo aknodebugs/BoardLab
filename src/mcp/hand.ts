@@ -131,7 +131,7 @@ export function schematicApply(s: Session, a: SchematicArgs) {
         if (old) s.setPartFields({ refs: here, ...(p.value !== undefined ? { value: p.value } : {}), ...(fp !== undefined ? { footprint: fp } : {}) })
         changed.push(...here)
       }, [], at)
-      if (p.new_ref) { if (refs.length > 1) errors.push(`${at}new_ref geht nur für ein einzelnes Bauteil.`); else tryIt(() => { s.schematicSetPart({ ref: refs[0], new_ref: p.new_ref }); s.board = { ...s.need(), footprints: s.need().footprints.map(f => f.ref === refs[0] ? { ...f, ref: p.new_ref!, texts: f.texts.map(t => t.text === refs[0] ? { ...t, text: p.new_ref! } : t) } : f) }; changed.push(p.new_ref!) }, [], at) }
+      if (p.new_ref) { if (refs.length > 1) errors.push(`${at}new_ref geht nur für ein einzelnes Bauteil.`); else tryIt(() => { s.schematicSetPart({ ref: refs[0], new_ref: p.new_ref }); changed.push(p.new_ref!) }, [], at) }
     }
 
     // 3. Netze: erst alle Pins auflösen, damit ein Pin in zwei Netzen auffällt

@@ -11,6 +11,7 @@ import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
 import { mkdtemp } from 'node:fs/promises'
 import { JLC_PARTS_MAX } from '../core/export/bomPrice'
+import { toEnglish } from '../core/library/words'
 import { matchKicad, type MatchItem } from './fpMatch'
 import { existsSync } from 'node:fs'
 import { isFile, onPath } from './programs'
@@ -43,15 +44,18 @@ const WEEK = 7 * 24 * 3600 * 1000
 const JLC_KEEP = ['componentCode', 'componentModelEn', 'componentBrandEn', 'describe', 'erpComponentName', 'componentSpecificationEn', 'componentTypeEn', 'stockCount', 'componentLibraryType', 'preferredComponentFlag', 'dataManualUrl', 'minImage', 'lcscGoodsUrl', 'firstSortName', 'secondSortName']
 
 async function cached(file: string, maxAge: number, get: () => Promise<Uint8Array>): Promise<Uint8Array> {
-  try { const s = await stat(file); if (Date.now() - s.mtimeMs < maxAge) return await readFile(file) } catch { /* nicht vorhanden */ }
+  try { const s = await stat(file); if (s.size && Date.now() - s.mtimeMs < maxAge) return await readFile(file) } catch { /* nicht vorhanden */ }
   let data: Uint8Array
   try { data = await get() } catch (e) {
     // Netz weg oder Quelle geändert: ein alter Stand ist besser als keiner
     try { return await readFile(file) } catch { throw e }
   }
-  await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, data)
+  await keep(file, data)
   return data
+}
+/** In den Zwischenspeicher legen. Geht das nicht (Netzlaufwerk getrennt, Ordner ohne Schreibrecht), zählt die Antwort trotzdem. */
+async function keep(file: string, data: Uint8Array | string): Promise<void> {
+  try { await mkdir(dirname(file), { recursive: true }); await writeFile(file, data) } catch { /* dann eben beim nächsten Mal wieder fragen */ }
 }
 async function get(url: string, init?: RequestInit): Promise<Uint8Array> {
   const r = await fetch(url, { ...init, headers: { ...HEAD, ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(45000) })
@@ -149,7 +153,7 @@ async function partData(ctx: ExtCtx, code: string): Promise<PartData> {
   try { d = partAnswer(code, l, e) } catch (err) { if (old) return old.easyeda || old.easyedaNone ? old : { ...old, easyedaWhy: why }; throw silent && easyedaBlocked() ? silent : err }
   if (d.unknown) return d
   if (!d.easyeda && !d.easyedaNone) return { ...d, easyedaWhy: why }
-  await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify(d))
+  await keep(file, JSON.stringify(d))
   return d
 }
 
@@ -295,7 +299,8 @@ export async function handleExt(method: string, route: string, body: string, ctx
       return json({ digikey: !!a })
     }
     if (u.pathname === '/search') {
-      const kw = q('q').trim().slice(0, 120)
+      // JLCPCB sucht nur englisch
+      const kw = toEnglish(q('q').trim()).slice(0, 120)
       if (kw.length < 2) return fail('Suchbegriff zu kurz', 400)
       const page = Math.max(1, Math.min(50, Number(q('page')) || 1))
       const b = await get(JLC_SEARCH, {
@@ -306,8 +311,9 @@ export async function handleExt(method: string, route: string, body: string, ctx
     if (u.pathname === '/jlc/stock') {
       // Sortiment ohne bzw. mit geringen Rüstkosten: alle „Basic"- und „Preferred"-Teile von JLCPCB, einmal je Woche geholt
       const file = join(ctx.libDir, 'online', 'jlc-sortiment.json')
-      if (q('refresh') === '1') await rm(file, { force: true })
-      const b = await cached(file, WEEK, async () => {
+      // Auffrischen ersetzt die alte Liste erst, wenn die neue da ist: ohne Netz bliebe sonst gar keine
+      let why = ''
+      const load = async () => {
         const KEEP = JLC_KEEP
         const list: Record<string, unknown>[] = [], seen = new Set<string>()
         for (const filter of [{ componentLibraryType: 'base' }, { preferredComponentFlag: true }]) {
@@ -329,7 +335,10 @@ export async function handleExt(method: string, route: string, body: string, ctx
         }
         if (list.length < 50) throw new Error('JLCPCB liefert das Sortiment gerade nicht')
         return new TextEncoder().encode(JSON.stringify({ built: new Date().toISOString(), data: { componentPageInfo: { list, total: list.length } } }))
-      })
+      }
+      const b = await cached(file, q('refresh') === '1' ? 0 : WEEK, () => load().catch(e => { why = (e as Error).message; throw e }))
+      // alter Stand, weil der Abruf nicht ging: dazusagen, sonst sieht er aus wie der neue
+      if (why) try { return json({ ...JSON.parse(text(b)) as object, stale: why }) } catch { /* unlesbar: unverändert weiterreichen */ }
       return { status: 200, type: 'application/json', body: b }
     }
     if (u.pathname === '/jlc/parts') {
@@ -438,7 +447,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
     if (u.pathname.startsWith('/user/')) {
       // Eigene Bauteile: Beschreibungen (Pin-Tabelle bzw. Maße) als JSON im Bibliotheksordner unter „eigene"
       const dirOf = (kind: string) => join(ctx.libDir, 'eigene', kind === 'sym' ? 'symbole' : 'footprints')
-      const okName = (n: unknown): n is string => typeof n === 'string' && /^[\w .+()-]{1,60}$/.test(n) && !n.startsWith('.')
+      const okName = (n: unknown): n is string => typeof n === 'string' && /^[\p{L}\p{M}\p{N}_ .,+()-]{1,60}$/u.test(n) && !n.startsWith('.')
       const okKind = (k: unknown): k is 'sym' | 'fp' => k === 'sym' || k === 'fp'
       const list = async (kind: 'sym' | 'fp') => {
         const out: unknown[] = []
@@ -450,7 +459,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
       if (u.pathname === '/user/list') return json({ symbols: await list('sym'), footprints: await list('fp') })
       if (u.pathname === '/user/save' && method === 'POST') {
         const b = input<{ kind?: string; from?: unknown; spec?: { name?: string } }>()
-        if (!okKind(b.kind) || !b.spec || !okName(b.spec.name)) return fail('Name fehlt oder enthält unzulässige Zeichen (erlaubt: Buchstaben, Ziffern, Leerzeichen, . + - _ und Klammern).', 400)
+        if (!okKind(b.kind) || !b.spec || !okName(b.spec.name)) return fail('Name fehlt oder enthält unzulässige Zeichen (erlaubt: Buchstaben, Ziffern, Leerzeichen, . , + - _ und Klammern).', 400)
         await saveUserPart(dirOf(b.kind), b.spec as { name: string }, okName(b.from) ? b.from : undefined)
         return json({ ok: true })
       }

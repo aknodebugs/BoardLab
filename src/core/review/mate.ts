@@ -150,7 +150,7 @@ function pinFunctions(board: Board, info: ConnInfo): Map<string, PinFn> {
     const used = board.footprints.reduce((s, f) => s + f.pads.filter(q => q.net === n).length, 0) + board.tracks.filter(t => t.net === n).length
       + board.vias.filter(x => x.net === n).length + board.zones.filter(z => z.net === n && z.polys.length > 0).length   // Pin nur an einer Kupferfläche
     const lonely = used <= 1 && !isGnd
-    const supply = !isGnd && nv && nv.v > 0 && (named !== undefined || /^(Ausgang|USB-VBUS|Akku)/.test(nv.how) || src.has(n))
+    const supply = !isGnd && nv && nv.v > 0 && (named !== undefined || /^(Ausgang|USB-VBUS|Akku|Netzname, als Schiene)/.test(nv.how) || src.has(n))
     out.set(p.num, {
       kind: lonely ? 'nc' : isGnd ? 'gnd' : supply ? 'supply' : 'signal', net: p.net,
       ...(nv && !isGnd ? { v: nv.v, vHow: nv.how, ...(Math.abs(nv.nom - nv.v) > 0.05 ? { vn: nv.nom } : {}) } : {}), ...(src.has(n) ? { source: src.get(n) } : {}),

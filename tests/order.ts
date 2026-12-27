@@ -104,8 +104,12 @@ console.log('Saubere Platine mit Teiledaten')
   const bareBoard = orderCheck(importBoard('halb.kicad_pcb', new TextEncoder().encode(pcb('C25804', ''))), undefined, 5, { assembly: false })
   ok(!bareBoard.items.some(i => i.level === 'stop') && !bareBoard.areas.some(a => a.scope === 'assembly') && !bareBoard.scopes.assembly && bareBoard.assembled === 0, 'nur die blanke Platine: fehlende Nummer sperrt nicht')
   ok(bomLines(good).length === 1, 'Stückliste fasst zusammen')
-  // dieselbe Nummer in zwei Positionen (Wert verschieden geschrieben): das Lager muss für beide zusammen reichen
-  const two: Board = { ...good, footprints: good.footprints.map(f => f.ref === 'R2' ? { ...f, value: '10 kΩ' } : f) }
+  // verschieden geschrieben ist es dieselbe Position; nur ein anderer Wert unter derselben Nummer bleibt eigene Zeile und wird gemeldet
+  const as = (value: string): Board => ({ ...good, footprints: good.footprints.map(f => f.ref === 'R2' ? { ...f, value } : f) })
+  ok(bomLines(as('10 kΩ')).length === 1 && !orderCheck(as('10 kΩ')).items.some(i => i.id === 'number-conflict'), 'Schreibweise des Werts teilt die Position nicht')
+  // dieselbe Nummer in zwei Positionen: das Lager muss für beide zusammen reichen
+  const two = as('4k7')
+  ok(orderCheck(two).items.some(i => i.id === 'number-conflict' && i.level === 'warn' && /C25804: .*10k \(R1\).*4k7 \(R2\)/.test(i.detail)), 'eine Nummer mit zwei Werten: gelb, mit beiden Bauteilen')
   const c4 = orderCheck(two, { C25804: part(6, 'extended') }, 5)
   ok(bomLines(two).length === 2 && c4.items.some(i => i.id === 'stock-short' && /6 von 10/.test(i.detail)) && c4.cost?.extended === 1 && c4.cost.extendedFee === 3, `Bestand über alle Positionen summiert, Rüstpauschale nur einmal (${c4.items.find(i => i.id === 'stock-short')?.detail ?? 'keine Meldung'})`)
   ok(orderCheck(two, { C25804: part(10, 'basic') }, 5).items.every(i => i.id !== 'stock-short'), 'genau 10 Stück reichen für 2 × 5')

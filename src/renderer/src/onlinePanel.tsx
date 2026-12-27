@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { LibFootprint, LibSymbol } from '@core/library/kicadLib'
 import { api, lcscPart, post } from './partSource'
 import { errText, Latest } from './asyncGuard'
+import { wordsFor } from '@core/library/words'
 import { webLink } from './links'
 import { parseDigikeySearch, parseJlcSearch, type EasyedaPart, type OnlinePart } from '@core/library/online'
 import { announceSortiment } from '@core/export/bomPrice'
@@ -32,7 +33,12 @@ export function OnlineBrowser({ source, head, onPreview, onPlace, onPlaceSymbol,
   const loadStock = (refresh = false) => {
     const old = stockRef.current
     setErr(''); if (refresh) setStock(null)
-    stockAsk.current.ask(api<{ built: string }>('/ext/jlc/stock' + (refresh ? '?refresh=1' : '')), (j, fresh) => { if (!fresh) return; setStock({ hits: parseJlcSearch(j).hits, built: j.built }); if (refresh) announceSortiment(window) })
+    stockAsk.current.ask(api<{ built: string; stale?: string }>('/ext/jlc/stock' + (refresh ? '?refresh=1' : '')), (j, fresh) => {
+      if (!fresh) return
+      setStock({ hits: parseJlcSearch(j).hits, built: j.built })
+      if (refresh && j.stale) setErr(`Nicht aktualisiert (${j.stale}). Es gilt weiter der Stand vom ${new Date(j.built).toLocaleDateString('de-DE')}.`)
+      else if (refresh) announceSortiment(window)
+    })
       // ohne Netz bleibt das bisherige Sortiment stehen, mit seinem Stand – besser als eine leere Liste
       .catch(e => { setErr(errText(e)); if (refresh) setStock(s => s ?? old) })
   }
@@ -41,7 +47,7 @@ export function OnlineBrowser({ source, head, onPreview, onPlace, onPlaceSymbol,
   const shown = useMemo(() => {
     if (!stock) return []
     const words = query.toLowerCase().split(/\s+/).filter(Boolean)
-    return stock.hits.filter(h => (!onlyBasic || h.jlc === 'basic') && (!cat || h.category === cat) && (!words.length || words.every(w => `${h.mpn} ${h.code} ${h.descr} ${h.pkg} ${h.manufacturer} ${h.category}`.toLowerCase().includes(w))))
+    return stock.hits.filter(h => (!onlyBasic || h.jlc === 'basic') && (!cat || h.category === cat) && (!words.length || words.every(w => { const t = `${h.mpn} ${h.code} ${h.descr} ${h.pkg} ${h.manufacturer} ${h.category}`.toLowerCase(); return wordsFor(w).some(x => t.includes(x)) })))
       .sort((a, b) => (a.jlc === 'basic' ? 0 : 1) - (b.jlc === 'basic' ? 0 : 1) || b.stock - a.stock)
   }, [stock, query, cat, onlyBasic])
   const inStock = mode === 'stock' && source === 'lcsc'

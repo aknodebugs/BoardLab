@@ -29,6 +29,7 @@ import { netVoltages, padRoles, regulatorNets, regulatorOut, type NetVoltage, ty
 import { netCurrents } from '../current/ampacity'
 import { isEsdArray } from '../circuit/kinds'
 import { connPinDefault, type ConnPinCfg } from '../circuit/build'
+import { mpnOf } from '../export/jlc'
 import { SCHOTTKY } from '../sim/models'
 import { cleanLoss } from './partPower'
 import type { Basis, Input } from '../calc/basis'
@@ -233,7 +234,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   const dcrAsk = (f: Footprint): Input => ({ name: `DCR ${f.ref}`, value: '', trust: 'fehlt', ref: f.ref, ask: `Welchen Gleichstromwiderstand (DCR) nennt das Datenblatt der Spule ${f.value ? `${f.ref} (${f.value})` : f.ref}?` })
   const ledVf = (f: Footprint, r?: ResolvedPart): Vf => {
     if (r?.data?.vf !== undefined) return { nom: r.data.vf, lo: 0.85 * r.data.vf, hi: 1.15 * r.data.vf, trust: seedOrigin(r.data, 'vf').trust, why: '', src: seedOrigin(r.data, 'vf').source }
-    const text = `${f.value} ${f.lib} ${f.props.Description ?? ''} ${f.props.MPN ?? ''}`, c = LED_VF.find(([re]) => re.test(text)), [nom, lo, hi] = c?.[1] ?? LED_ANY
+    const text = `${f.value} ${f.lib} ${f.props.Description ?? ''} ${mpnOf(f.props)}`, c = LED_VF.find(([re]) => re.test(text)), [nom, lo, hi] = c?.[1] ?? LED_ANY
     return { nom, lo, hi, trust: 'geschaetzt', why: `geschätzt (${c ? c[2] : 'Farbe nicht erkannt'})` }
   }
   const diodeInfo = (f: Footprint, r?: ResolvedPart): Vf & { at: (i: number) => number } => {
@@ -374,7 +375,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
 
   function estimate(f: Footprint, r: ResolvedPart, cls: string, nets: number[]): Est {
     const d = r.data, ld = lossOf(f), me = f.value ? `${f.ref} (${f.value})` : f.ref
-    const text = `${f.value} ${f.lib} ${f.props.Description ?? ''} ${f.props.MPN ?? ''}`
+    const text = `${f.value} ${f.lib} ${f.props.Description ?? ''} ${mpnOf(f.props)}`
     const typ = (): Est | undefined => d?.pTyp !== undefined ? {
       w: d.pTyp, how: 'typisch', note: `typische Eigenverlustleistung laut Bauteildatenbank (${d.mpn})`,
       basis: { method: 'typischer Wert der eingebauten Bauteildaten, nicht aus dieser Schaltung', inputs: [{ name: `Leistung ${f.ref}`, value: fmtW(d.pTyp), trust: 'richtwert', ref: f.ref, ask: `Welchen Strom nimmt ${me} im Betrieb auf? Leistung = Versorgungsspannung mal Strom.` }] }

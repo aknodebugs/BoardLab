@@ -2,6 +2,7 @@
 // Prüfregeln, die Anfängerfehler sofort am Bauteil zeigen (LED ohne Vorwiderstand, I²C ohne Pull-up, fehlender
 // Abblockkondensator).
 import type { Vec2 } from '../model'
+import { parseOhm } from '../circuit/values'
 import { isGnd, isSupplyName } from './powerNames'
 import {
   addLabel, addPower, addWires, buildNetlist, isPowerDef, nextSchRef, pinEnd, powerKey, symbolBox, symbolPins, toSheet,
@@ -25,6 +26,17 @@ export function pinDirAt(s: Schematic, at: Vec2): Vec2 | null {
     }
   }
   return null
+}
+
+const plainName = (n: string) => n.replace(/~\{([^}]*)\}/g, '$1').toUpperCase()
+/** Wie findPin, aber alle Pins dieses Namens: „U1.GND" meint bei einem Controller jeden GND-Pin. Eine Nummer bleibt ein Pin. */
+export function findPins(s: Schematic, spec: string): PinRef[] {
+  const first = findPin(s, spec), name = plainName(first.name)
+  if (!name || name === '~' || /[.:]([^\s]+)\s*$/.exec(spec)![1].toUpperCase() === first.num.toUpperCase()) return [first]
+  // gleicher Name in verschiedenen Teilen (beide „+" eines Doppel-OPV) sind verschiedene Signale – Versorgung und Masse nicht
+  const all = s.symbols.flatMap((y, i) => y.ref !== first.ref || isPowerDef(s.defs[y.def]) ? [] : symbolPins(s, y).filter(q => plainName(q.pin.name) === name && (i === first.sym || /^power/.test(q.pin.type))).map(q => ({ ref: y.ref, num: q.pin.num, name: q.pin.name, at: q.at, dir: pinDirAt(s, q.at) ?? { x: 0, y: -1 }, sym: i })))
+  // gestapelte Pins liegen am selben Punkt: ein Anschluss genügt
+  return all.filter((p, i) => all.findIndex(q => eq(q.at, p.at)) === i)
 }
 
 /** „R1.2", „LED1.A", „U1.SDA" (Nummer oder Name, Groß/klein egal) → Pin. Fehler mit verständlichem Text. */
@@ -176,12 +188,21 @@ export function routeWire(s: Schematic, a: WireEnd, b: WireEnd): Vec2[] | null {
   return best
 }
 
+/** „R1.1-R2.1": Der Bindestrich trennt, wenn links und rechts ein Pin steht – „U1.IN-" bleibt ein Pin */
+function splitDash(s: Schematic, t: string): string[] {
+  const ok = (x: string) => { try { findPin(s, x); return true } catch { return false } }
+  if (!t.includes('-') || ok(t)) return [t]
+  for (let i = t.indexOf('-'); i > 0; i = t.indexOf('-', i + 1)) { const a = t.slice(0, i), b = t.slice(i + 1); if (!ok(a)) continue; const rest = splitDash(s, b); if (rest.every(ok)) return [a, ...rest] }
+  return [t]
+}
+
 export interface ConnectResult { sch: Schematic; done: string[]; errors: string[] }
 /**
  * Verbindungen per Text, eine je Zeile (auch mit ; getrennt):
  *   R1.2 > LED1.A        Draht (bei großem Abstand: Netzname an beiden Pins)
  *   R1.2 > LED1.A > U1.3 Kette
  *   GND: C1.2 C2.2 U1.8  alle Pins an das Netz GND (Versorgungsnamen werden Symbole, andere Netznamen)
+ *   GND: U1.GND          alle Pins von U1, die GND heißen
  */
 export function connectByText(s: Schematic, text: string, maxWire = 30): ConnectResult {
   const done: string[] = [], errors: string[] = []
@@ -190,15 +211,17 @@ export function connectByText(s: Schematic, text: string, maxWire = 30): Connect
     if (!line) continue
     try {
       // „NETZ: Pins" – aber nicht „R1:2" (Pin mit Doppelpunkt)
-      const named = /^([^:>.\s]+)\s*:\s*(.+)$/.exec(line)
+      // Ein Punkt im Namen (+3.3V) geht, wenn dahinter ein Leerzeichen steht oder es eine Spannung ist, und kein Bauteil so heißt
+      const dotted = /^([^:>\s]+)\s*:\s+(.+)$/.exec(line) ?? /^([+-]?\d+\.\d+V[^:>\s]*)\s*:\s*(.+)$/i.exec(line)
+      const named = /^([^:>.\s]+)\s*:\s*(.+)$/.exec(line) ?? (dotted && !s.symbols.some(y => y.ref.toUpperCase() === dotted[1].split('.')[0].toUpperCase()) ? dotted : null)
       if (named && (named[2].includes('.') || /\s/.test(named[2].trim()))) {
-        const pins = named[2].split(/[\s,]+/).filter(Boolean).map(p => findPin(s, p))
+        const pins = named[2].split(/[\s,]+/).filter(Boolean).flatMap(p => findPins(s, p))
         if (!pins.length) throw new Error('keine Pins angegeben')
         const r = connectPins(s, pins, named[1].trim()); s = r.sch
         done.push(`${r.net}: ${pins.map(p => p.ref + '.' + p.num).join(', ')}${r.skipped.length ? ` (${r.skipped.join('; ')})` : ''}`)
         continue
       }
-      const parts = line.split(/\s*(?:->|=>|>|—|–|\s-\s|\s+)\s*/).filter(Boolean)
+      const parts = line.split(/\s*(?:->|=>|>|→|—|–|\s-\s|\s+)\s*/).filter(Boolean).flatMap(p => splitDash(s, p))
       if (parts.length < 2) throw new Error('mindestens zwei Pins, z. B. R1.2 > LED1.A')
       const pins = parts.map(p => findPin(s, p))
       for (let i = 1; i < pins.length; i++) {
@@ -219,9 +242,9 @@ export function connectByText(s: Schematic, text: string, maxWire = 30): Connect
  * Gewählte Elemente n-mal kopieren, versetzt um (dx, dy); Bauteile bekommen neue Bezeichner, Versorgung bleibt.
  * taken: Bezeichner, die außerhalb des Schaltplans vergeben sind (Prüfpunkte und Passermarken nur auf der Platine).
  */
-export function duplicate(s: Schematic, picks: SchPick[], n: number, dir: 'right' | 'down' = 'right', gap = 5.08, taken: string[] = []): { sch: Schematic; added: SchPick[] } {
+export function duplicate(s: Schematic, picks: SchPick[], n: number, dir: 'right' | 'down' = 'right', gap = 5.08, taken: string[] = []): { sch: Schematic; added: SchPick[]; /** Netznamen, über die alle Kopien verbunden bleiben */ shared: string[]; /** Netznamen, die je Kopie eine Nummer bekommen */ own: string[] } {
   const sy = picks.filter(p => p.k === 'sym').map(p => p.i), wi = picks.filter(p => p.k === 'wire').map(p => p.i), la = picks.filter(p => p.k === 'label').map(p => p.i), nc = picks.filter(p => p.k === 'nc').map(p => p.i)
-  if (!sy.length && !wi.length) return { sch: s, added: [] }
+  if (!sy.length && !wi.length) return { sch: s, added: [], shared: [], own: [] }
   // Nur Bauteile gewählt (z. B. nach dem Einsetzen eines Bausteins): Drähte, Netznamen und Marken, die ausschließlich
   // an diesen Bauteilen hängen, gehören dazu. Was zu einem nicht gewählten Bauteil führt, bleibt liegen.
   {
@@ -268,6 +291,7 @@ export function duplicate(s: Schematic, picks: SchPick[], n: number, dir: 'right
     const outsideLabel = s.labels.some((l, j) => !la.includes(j) && l.text.toUpperCase() === name.toUpperCase())
     if (!isPowerName(name) && !outsideLabel && (!net || net.pins.every(p => inRefs.has(p.ref)))) own.add(name)
   }
+  const shared = [...new Map([...la.map(i => s.labels[i].text).filter(t => !own.has(t)), ...sy.filter(i => isPowerDef(s.defs[s.symbols[i].def])).map(i => s.symbols[i].value)].map(t => [t.toUpperCase(), t])).values()]
   const used = new Set(s.labels.map(l => l.text.toUpperCase()))
   const rename = (name: string, k: number) => { let t = `${name}_${k + 1}`, m = k + 1; while (used.has(t.toUpperCase())) t = `${name}_${++m}`; used.add(t.toUpperCase()); return t }
   const added: SchPick[] = []
@@ -291,7 +315,7 @@ export function duplicate(s: Schematic, picks: SchPick[], n: number, dir: 'right
     wi.forEach((_, j) => added.push({ k: 'wire', i: base.wire + j }))
     la.forEach((_, j) => added.push({ k: 'label', i: base.label + j }))
   }
-  return { sch: s, added }
+  return { sch: s, added, shared, own: [...own] }
 }
 
 /** Elemente vollständig im Rechteck (Auswahlrahmen) */
@@ -314,7 +338,7 @@ export function schematicLint(s: Schematic, nl: Netlist = buildNetlist(s)): SchI
   const powerNames = new Set(s.symbols.filter(y => isPowerDef(s.defs[y.def])).map(y => y.value.toUpperCase()))
   /** Versorgung (ohne Masse): Versorgungssymbol, Versorgungspin am Netz oder Name einer Schiene */
   const isRail = (n: string) => !!n && !isGnd(n) && (powerNames.has(n.toUpperCase()) || isSupplyName(n) || (netPins.get(n) ?? []).some(p => p.type === 'power_in' || p.type === 'power_out'))
-  const isRes = (ref: string) => /^R\d/i.test(ref)
+  const isRes = (ref: string) => /^R\d/i.test(ref), isArray = (ref: string) => /^(RN|RP|RA)\d/i.test(ref)
   const isCap = (ref: string) => /^C\d/i.test(ref)
   const partPins = new Map<string, { num: string; name: string; type: string; at: Vec2 }[]>()
   for (const n of nl.nets) for (const p of n.pins) { const a = partPins.get(p.ref) ?? []; a.push(p); partPins.set(p.ref, a) }
@@ -323,25 +347,55 @@ export function schematicLint(s: Schematic, nl: Netlist = buildNetlist(s)): SchI
     if (!a.some(p => p.num === q.pin.num)) a.push({ num: q.pin.num, name: q.pin.name, type: q.pin.type, at: q.at })
     partPins.set(y.ref, a)
   }
-  // LED ohne Vorwiderstand: kein Widerstand an einem der beiden LED-Netze
+  const symOf = new Map(s.symbols.map(y => [y.ref, y])), textOf = (ref: string) => { const y = symOf.get(ref); return y ? `${y.def} ${y.value}` : '' }
+  /** Pins gegenüber in einem Widerstandsnetzwerk: nach Namen (R1.1 – R1.2, gemeinsamer Pin), ohne Namen beide üblichen Zählweisen (1–8 oder 1–2) */
+  const across = (ref: string, num: string): { pins: string[]; sure: boolean } => {
+    const all = partPins.get(ref) ?? [], me = all.find(p => p.num === num), m = /^(R?\d+)[.:_](\d)$/i.exec(me?.name ?? '')
+    if (m) return { pins: all.filter(p => p.num !== num && p.name.toUpperCase().startsWith(m[1].toUpperCase() + me!.name[m[1].length])).map(p => p.num), sure: true }
+    const com = all.filter(p => /^COM(MON)?$/i.test(p.name)); if (com.length && !com.some(p => p.num === num)) return { pins: com.map(p => p.num), sure: true }
+    const n = +num, N = all.length
+    return N === 2 ? { pins: all.filter(p => p.num !== num).map(p => p.num), sure: true } : { pins: N % 2 === 0 && n > 0 ? [String(N + 1 - n), String(n % 2 ? n + 1 : n - 1)] : [], sure: false }
+  }
+  // LED ohne Vorwiderstand. Begrenzen kann nur, was im Zweig der LED liegt: Gesucht wird von beiden Seiten aus über weitere LEDs,
+  // Transistoren, Schalter und Drosseln, bis ein Widerstand oder ein Konstantstromtreiber kommt – nie über Schiene oder Masse hinaus,
+  // denn ein Widerstand dort gehört zu einem anderen Zweig.
+  const isLed = (ref: string) => { const y = symOf.get(ref), t = textOf(ref); return !!y && !isPowerDef(s.defs[y.def]) && /LED/i.test(t) && !/WS28|SK68|APA10|NEOPIXEL/i.test(t) && (partPins.get(ref) ?? []).length === 2 }
+  /** Treiber, die den LED-Strom selbst regeln (Funktion laut Bezeichnung im Datenblatt: „constant-current LED driver/sink") */
+  const isDriver = (ref: string) => /TLC59\d\d|TLC69\d\d|STP16C|MBI50\d\d|PT4115|AL88[0-6]\d|CAT410\d|BCR4[02]\d|LM340\d|MAX7219|IS31FL|PCA9956/i.test(textOf(ref))
+  const link = (ref: string) => isLed(ref) || /^(Q|SW|S|JP|F|FB|L|K)\d/i.test(ref) || isRes(ref) && parseOhm(symOf.get(ref)?.value ?? '') === 0
+  const told = new Set<string>()
   for (const y of s.symbols) {
-    const d = s.defs[y.def]
-    if (!d || isPowerDef(d) || !/LED/i.test(`${y.def} ${y.value}`) || /WS28|SK68|APA10|NEOPIXEL/i.test(`${y.def} ${y.value}`)) continue
-    const pins = partPins.get(y.ref) ?? []
-    if (pins.length !== 2) continue
-    const nets = pins.map(p => netOf(y.ref, p.num)).filter(Boolean)
+    if (!isLed(y.ref) || told.has(y.ref)) continue
+    const nets = (partPins.get(y.ref) ?? []).map(p => netOf(y.ref, p.num)).filter(Boolean)
     if (nets.length < 2) continue
-    // Liegt die LED mit beiden Seiten fest an Plus und Masse, begrenzt kein Widerstand ihren Strom – einer am selben Netz gehört zu einem anderen Zweig
-    const hasR = nets.some(n => !isRail(n) && !isGnd(n)) && nets.some(n => (netPins.get(n) ?? []).some(p => isRes(p.ref)))
     // nur eine echte Versorgung treibt Strom hinein – Masse allein (Kathode an GND) ist normal
-    const driven = nets.some(isRail)
-    if (!hasR && driven) out.push({ level: 'warn', text: `${y.ref}: LED ohne Vorwiderstand – ohne Strombegrenzung brennt sie durch`, at: y.at })
+    let limited = false, driven = false
+    const seen = new Set<string>(), parts = new Set([y.ref]), todo = [...nets]
+    while (todo.length && !limited) {
+      const n = todo.pop()!; if (seen.has(n)) continue; seen.add(n)
+      if (isGnd(n)) continue
+      if (isRail(n)) { driven = true; continue }
+      for (const p of netPins.get(n) ?? []) {
+        if ((isRes(p.ref) || isArray(p.ref)) && !link(p.ref) || isDriver(p.ref)) { limited = true; break }
+        if (parts.has(p.ref) || !link(p.ref) || /^(G|GATE|B|BASE)\d*$/i.test(p.name)) continue // Gate und Basis steuern nur
+        parts.add(p.ref)
+        for (const q of partPins.get(p.ref) ?? []) if (q.num !== p.num && !/^(G|GATE|B|BASE)\d*$/i.test(q.name)) { const m = netOf(p.ref, q.num); if (m) todo.push(m) }
+      }
+    }
+    if (limited || !driven) continue
+    const chain = [...parts].filter(isLed); chain.forEach(r => told.add(r))
+    out.push({ level: 'warn', text: `${y.ref}: LED ohne Vorwiderstand – ohne Strombegrenzung brennt sie durch${chain.length > 1 ? ` (in Reihe mit ${chain.filter(r => r !== y.ref).slice(0, 6).join(', ')})` : ''}`, at: y.at })
   }
   // I²C ohne Pull-up
   for (const n of nl.nets) {
-    if (!/(^|[_\W])(SDA|SCL)(\d|$|[_\W])/i.test(n.name) || !n.pins.some(p => !isRes(p.ref))) continue // schon ein einzelner IC-Pin braucht einen Pull-up
-    const pull = n.pins.some(p => isRes(p.ref) && (partPins.get(p.ref) ?? []).some(q => q.num !== p.num && isRail(netOf(p.ref, q.num))))
-    if (!pull) out.push({ level: 'warn', text: `${n.name}: I²C-Leitung ohne Pull-up-Widerstand zur Versorgung (typisch 4,7 kΩ)`, at: n.pins[0].at })
+    if (!/(^|[_\W])(SDA|SCL)(\d|$|[_\W])/i.test(n.name) || !n.pins.some(p => !isRes(p.ref) && !isArray(p.ref))) continue // schon ein einzelner IC-Pin braucht einen Pull-up
+    let pull = false; const open: string[] = []
+    for (const p of n.pins) {
+      if (isRes(p.ref)) pull ||= (partPins.get(p.ref) ?? []).some(q => q.num !== p.num && isRail(netOf(p.ref, q.num)))
+      else if (isArray(p.ref)) { const a = across(p.ref, p.num); if (a.pins.some(q => isRail(netOf(p.ref, q)))) pull = true; else if (!a.sure && (partPins.get(p.ref) ?? []).some(q => isRail(netOf(p.ref, q.num)))) open.push(p.ref) }
+    }
+    if (pull) continue
+    out.push({ level: 'warn', text: open.length ? `${n.name}: Pull-up über das Widerstandsnetzwerk ${open[0]} nicht geprüft – welche Pins darin zusammengehören, sagt das Symbol nicht` : `${n.name}: I²C-Leitung ohne Pull-up-Widerstand zur Versorgung (typisch 4,7 kΩ)`, at: n.pins[0].at })
   }
   // Versorgungspins: Abblockkondensator (eine fehlende Quelle meldet buildNetlist, siehe erc.ts – hier käme sie doppelt)
   const capsBetween = (net: string) => (netPins.get(net) ?? []).some(p => isCap(p.ref) && (partPins.get(p.ref) ?? []).some(q => q.num !== p.num && isGnd(netOf(p.ref, q.num))))

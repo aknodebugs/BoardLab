@@ -2,6 +2,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { isFiducial } from '../model'
+import { otherValue, sameOrder, sameUnnumbered } from './partNumber'
 import { catalogFit, familyZero, isPlaced, placementCenter, type CatalogPin, type CplZero } from './cplZero'
 
 /** Text einer Zelle: Zeilenumbrüche und Tabulatoren werden Leerzeichen (jede Position bleibt eine Zeile); was eine Tabellenkalkulation als
@@ -9,8 +10,9 @@ import { catalogFit, familyZero, isPlaced, placementCenter, type CatalogPin, typ
 export const csvText = (t: string) => { const s = t.replace(/[\r\n\t]+/g, ' ').trim(); return /^[=@]|^[+-].*[(|!]|^[+-]\s*\$?[A-Z]{1,3}\$?\d+$/i.test(s) ? "'" + s : s }
 const csv = (rows: string[][]) => rows.map(r => r.map(csvText).map(c => /[",]/.test(c) ? `"${c.replace(/"/g, '""')}"` : c).join(',')).join('\r\n') + '\r\n'
 // Teilenummern: feste Schlüssel 'LCSC', 'MPN', 'Manufacturer'; gelesen werden auch die üblichen anderen Schreibweisen.
-export const LCSC_KEY = /^(lcsc|jlc|jlcpcb)(\s*(part)?\s*(#|no\.?|number)?)?$/i
-export const MPN_KEY = /^(mpn|manufacturer[ _]?part([ _]?(number|#|no\.?))?|mfr[ _]?(part|no\.?|#))$/i
+// Unterstrich, Bindestrich und Punkt zählen wie ein Leerzeichen („LCSC_PN", „Mfr. Part #", „Hersteller-Teilenr.")
+export const LCSC_KEY = /^(lcsc|jlc|jlc ?pcb)([ _.-]*(part|code|pn|p\/n|teile[ _-]*(nummer|nr)|nummer|nr|number|num|no|#)[ _.-]*(number|nummer|num|nr|no|#)?)?[ _.:-]*$/i
+export const MPN_KEY = /^(mpn|mfpn|(manufacturer|mfr|mfg|hersteller)[ _.-]*(part|pn|p\/n|teile[ _-]*(nummer|nr)|nummer|nr|number|no|#)[ _.-]*(number|nummer|num|nr|no|#)?)[ _.:-]*$/i
 export const MAN_KEY = /^(manufacturer|hersteller|mfr)$/i
 /** LCSC-Nummer (C und Ziffern, groß) aus den Zusatzangaben; '' = keine. */
 export const lcscOf = (props: Record<string, string>): string => {
@@ -43,27 +45,47 @@ export function jlcClassOf(props: Record<string, string>): 'basic' | 'preferred'
 /** jlcClass: Klasse aus dem Import (Stand der Quelldatei) – gilt nur, solange das JLC-Sortiment fehlt. */
 export interface BomLine { value: string; refs: string[]; footprint: string; lcsc: string; /** Hersteller-Teilenummer; trennt Positionen nur, solange keine LCSC-Nummer sagt, was bestellt wird */ mpn?: string; /** Hersteller-Teilenummer zu einer Position mit LCSC-Nummer, nur zur Kontrolle und für andere Lieferanten */ mpnInfo?: string; jlcClass?: 'basic' | 'preferred' | 'extended' }
 
-export function bomLines(board: Board): BomLine[] {
-  const groups = new Map<string, BomLine>()
-  for (const f of board.footprints) {
-    if (f.excludeFromBom || f.dnp || !f.ref || !f.pads.some(p => isPin(p)) || isFiducial(f)) continue
-    const fp = f.lib.split(':').pop() ?? f.lib
-    const lcsc = lcscOf(f.props)
-    // gleicher Wert, aber zwei Teilenummern (0,1 µF und 1 µF unter demselben Text): nie in eine Zeile, sonst kommt überall dasselbe Teil hinein
-    const mpn = lcsc ? '' : mpnOf(f.props), label = lcsc && /^SW\d/.test(f.ref), key = JSON.stringify([label ? '' : f.value, fp, lcsc, mpn.toUpperCase()])
-    if (!groups.has(key)) groups.set(key, { value: f.value, refs: [], footprint: fp, lcsc, ...(mpn ? { mpn } : {}) })
-    const g = groups.get(key)!
-    // Am Taster steht als Wert seine Aufgabe (RESET, START): Bestellt wird trotzdem ein Teil in einer Zeile
-    if (label && g.value !== f.value) g.value = 'Taster'
-    g.refs.push(f.ref)
-    if (lcsc && !g.mpnInfo && mpnOf(f.props)) g.mpnInfo = mpnOf(f.props)
-    const cls = lcsc ? jlcClassOf(f.props) : undefined
-    if (cls && !g.jlcClass) g.jlcClass = cls
+/** Was eine Position der Stückliste ausmacht */
+export interface BomItem { ref: string; value: string; fp: string; lcsc: string; mpn: string }
+/**
+ * Positionen: gleiche Bauform, gleiche Teilenummer und ein Wert, der dasselbe meint („10k", „10K", „10 kΩ"). Zwei Teilenummern (0,1 µF und
+ * 1 µF unter demselben Text) kommen nie in eine Zeile, sonst käme überall dasselbe Teil hinein. Dieselbe LCSC-Nummer mit einem anderen Wert
+ * bleibt getrennt: Dann stimmt an einem der Teile etwas nicht (numberConflicts).
+ */
+export function positions<T extends BomItem>(items: T[]): T[][] {
+  const groups = new Map<string, T[][]>()
+  for (const f of items) {
+    const key = JSON.stringify([f.fp, f.lcsc, f.lcsc ? '' : f.mpn.toUpperCase()]), same = groups.get(key) ?? groups.set(key, []).get(key)!
+    const g = same.find(g => g.every(o => bySwitch(o) && bySwitch(f) || o.value === f.value || (f.lcsc ? sameOrder : sameUnnumbered)(f.ref, o.value, f.value) && o.ref.replace(/\d.*/, '') === f.ref.replace(/\d.*/, '')))
+    if (g) g.push(f); else same.push([f])
   }
-  const lines = [...groups.values()]
+  return [...groups.values()].flat()
+}
+/** Am Taster steht als Wert seine Aufgabe (RESET, START): Bestellt wird trotzdem ein Teil in einer Zeile */
+const bySwitch = (f: BomItem) => !!f.lcsc && /^SW\d/.test(f.ref)
+/** Dieselbe LCSC-Nummer an Widerständen, Kondensatoren oder Spulen mit verschiedenen Werten: Mindestens eine Angabe ist falsch. */
+export function numberConflicts(lines: BomLine[]): { lcsc: string; lines: BomLine[] }[] {
+  const by = new Map<string, BomLine[]>()
+  for (const l of lines) if (l.lcsc) by.set(l.lcsc, [...by.get(l.lcsc) ?? [], l])
+  return [...by].filter(([, ls]) => ls.some((a, i) => ls.slice(i + 1).some(b => otherValue(a.refs[0], a.value, b.value)))).map(([lcsc, lines]) => ({ lcsc, lines }))
+}
+
+export function bomLines(board: Board): BomLine[] {
+  const parts = board.footprints.filter(f => !(f.excludeFromBom || f.dnp || !f.ref || !f.pads.some(p => isPin(p)) || isFiducial(f)))
+    .map(f => ({ ref: f.ref, value: f.value, fp: f.lib.split(':').pop() ?? f.lib, lcsc: lcscOf(f.props), mpn: mpnOf(f.props), f }))
+  const lines = positions(parts).map(g => {
+    const { fp, lcsc, mpn } = g[0], info = lcsc ? g.find(x => x.mpn)?.mpn : undefined, cls = lcsc ? g.map(x => jlcClassOf(x.f.props)).find(Boolean) : undefined
+    const l: BomLine = { value: bySwitch(g[0]) && g.some(x => x.value !== g[0].value) ? 'Taster' : labels(g), refs: g.map(x => x.ref), footprint: fp, lcsc, ...(!lcsc && mpn ? { mpn } : {}), ...(info ? { mpnInfo: info } : {}), ...(cls ? { jlcClass: cls } : {}) }
+    return l
+  })
   for (const l of lines) l.refs.sort(refSort)
   return lines.sort((a, b) => refSort(a.refs[0], b.refs[0]))
 }
+
+/** Aus mehreren Schreibweisen die mit den meisten Angaben („10k 1%" vor „10k"), sonst die erste */
+const fullest = (values: string[]) => { const n = (t: string) => t.match(/\d+/g)?.length ?? 0; return values.reduce((a, b) => n(b) > n(a) ? b : a) }
+/** Beschriftung an Steckern („Motor", „Akku"): Unter einer Bestellnummer stehen alle da, sonst fehlte eine auf der Liste */
+const labels = (g: BomItem[]) => { const all = [...new Set(g.map(x => x.value))]; return /^(J|X|H|S)\d/.test(g[0].ref) && all.length > 1 ? all.join(' / ') : fullest(g.map(x => x.value)) }
 
 /** Stückliste für JLCPCB. Bestellt wird nach der LCSC-Nummer; die Hersteller-Teilenummer steht dahinter, sobald ein Teil eine hat – zur Kontrolle, und bei Teilen ohne LCSC-Nummer als Einziges, was sie bestimmt. */
 export function jlcBomCsv(board: Board): string {

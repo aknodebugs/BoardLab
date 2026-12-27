@@ -92,6 +92,7 @@ import { useTheme, THEME_LABEL } from './theme'
 import { countFindings, type StepCounts } from './statusJob'
 import { HeadBar, ELECTRIC_KEY, type HeadCard } from './headBar'
 import { readInputs, withInputs, writeInputs } from './boardInputs'
+import { inverse, renameByRef, renameInputs, renameSim, renameTerms, type RefMap } from '@core/schematic/refs'
 import { useElectrics } from './electricPanel'
 import { ApprovalReminder, APPROVAL_KEY } from './approvals'
 import { MARKS } from './checkMarks'
@@ -1023,12 +1024,19 @@ export function App() {
     setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null)
   }, [])
   /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */
-  const editBoard = useCallback((next: Board, o?: { view?: boolean }) => {
+  /** Umbenannte Bauteile: Leistungen, Kühlkörper, Ströme und Schalter stehen neben der Platine und ziehen mit – auch beim Rückgängigmachen */
+  const renames = useRef(new WeakMap<Board, { from: Board; map: RefMap }>())
+  const followNames = useCallback((m: RefMap) => {
+    inputsV.current = renameInputs(inputsV.current, m); otherCase.current = null; setSelected(null)
+    setPowers(p => renameByRef(p, m)); setSinks(s => renameByRef(s, m)); setCurTerms(t => renameTerms(t, m)); setSimCfg(c => renameSim(c, m))
+  }, [])
+  const editBoard = useCallback((next: Board, o?: { view?: boolean; renamed?: RefMap }) => {
     if (!board || next === board) return
     // unter dem Zwischenstand liegt noch kein Projekt, das sich bearbeiten ließe
     if (board === stand.current) { endPeek.current(); return }
+    if (o?.renamed) { renames.current.set(next, { from: board, map: o.renamed }); followNames(o.renamed) }
     setPast(p => [...p.slice(-199), board]); setFuture([]); if (!o?.view && !caseOnly(board, next)) dropResults(); showBoard('gleich', next)
-  }, [board, dropResults, showBoard])
+  }, [board, dropResults, showBoard, followNames])
   editBoardRef.current = editBoard
   /** Das offene Projekt ist ein anderes geworden, ohne dass adopt lief: Auswahl und Ansichten gehören noch zum alten */
   const otherProject = () => { setProj(p => p + 1); setSelected(null); setNetFocus('') }
@@ -1056,15 +1064,17 @@ export function App() {
   const undo = useCallback(() => {
     if (!board || !past.length) return
     const to = past[past.length - 1], edge = docEdges.current.find(d => sameState(d.last, to) && sameState(d.first, board))
+    const named = renames.current.get(board); if (named?.from === to) followNames(inverse(named.map))
     setFuture(f => [board, ...f]); setPast(past.slice(0, -1)); if (!viewOnly(board, to) && !inputsOnly(board, to)) dropResults()
     showBoard(edge ? cross.current('rueckgaengig', to, edge) : 'gleich', to)
-  }, [board, past, dropResults, showBoard])
+  }, [board, past, dropResults, showBoard, followNames])
   const redo = useCallback(() => {
     if (!board || !future.length) return
     const to = future[0], edge = docEdges.current.find(d => sameState(d.last, board) && sameState(d.first, to))
+    const named = renames.current.get(to); if (named?.from === board) followNames(named.map)
     setPast(p => [...p, board]); setFuture(future.slice(1)); if (!viewOnly(board, to) && !inputsOnly(board, to)) dropResults()
     showBoard(edge ? cross.current('wiederholen', to, edge, true) : 'gleich', to)
-  }, [board, future, dropResults, showBoard])
+  }, [board, future, dropResults, showBoard, followNames])
   /** Claude hat ein Projekt durch ein anderes ersetzt: Die Meldung bleibt, bis sie jemand schließt oder das alte nicht mehr erreichbar ist */
   const [swapped, setSwapped] = useState<{ old: Board; next: string } | null>(null)
   const oldAt = swapped ? past.findIndex(b => sameState(b, swapped.old)) : -1
@@ -1492,7 +1502,7 @@ export function App() {
     return () => { window.removeEventListener('keydown', key, true); window.removeEventListener('pointerdown', down, true) }
   }, [!!peek, inLayout]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Bearbeitung aus Layout und Schaltplan; was doch noch aus einem Zwischenstand stammt, wird nie zum Stand des Nutzers */
-  const editShown = (next: Board, o?: { view?: boolean }) => { if (peek && fromPeek(next, peek)) { endPeek.current(); return } editBoard(next, o) }
+  const editShown = (next: Board, o?: { view?: boolean; renamed?: RefMap }) => { if (peek && fromPeek(next, peek)) { endPeek.current(); return } editBoard(next, o) }
   // Claude arbeitet von außen an diesem Projekt mit: Das Fenster besitzt es, jede Änderung von Claude ist ein Rückgängig-Schritt
   const claudeSaves = useRef({ n: 0, open: new Map<number, { board: Board; doc: number }>() })
   const own = useRef<OwnDesk>(null!)

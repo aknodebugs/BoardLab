@@ -6,7 +6,7 @@
 // Alles rein: Die Funktionen geben neue Objekte zurück und ändern nichts am Eingang.
 import { isPin } from '../model'
 import type { Board, Footprint, Side } from '../model'
-import { LCSC_KEY, MAN_KEY, MPN_KEY, fpName, lcscOf, manufacturerOf, mpnOf, setAliased } from '../export/jlc'
+import { LCSC_KEY, MAN_KEY, MPN_KEY, fpName, lcscOf, manufacturerOf, mpnOf, positions, setAliased } from '../export/jlc'
 import { assemblyKind, type AssemblyKind } from '../export/order'
 import { checkNumber, sameMeaning } from '../export/partNumber'
 import { copperCount, fpId, sameFp, swapFootprint } from './eco'
@@ -155,8 +155,8 @@ export const lacksLcsc = (r: PartRow): boolean => !r.dnp && r.kind !== 'none' &&
  * gelten deren Angaben, denn daraus entsteht die Stückliste; Bauteile nur im Schaltplan kommen mit ihren Angaben dazu.
  */
 export const positionCount = (rows: PartRow[]): number =>
-  new Set(rows.map(r => r.onBoard ? { ...r.pcb, no: r.pcb.dnp === '1' || r.kind === 'none' } : { value: r.value, footprint: r.footprint, lcsc: r.lcsc, mpn: r.mpn, no: r.dnp })
-    .filter(r => !r.no).map(r => `${r.value ?? ''}|${fpName(r.footprint ?? '')}|${r.lcsc ?? ''}|${r.lcsc ? '' : (r.mpn ?? '').toUpperCase()}`)).size
+  positions(rows.map(r => ({ ref: r.ref, ...(r.onBoard ? { ...r.pcb, no: r.pcb.dnp === '1' || r.kind === 'none' } : { value: r.value, footprint: r.footprint, lcsc: r.lcsc, mpn: r.mpn, no: r.dnp }) }))
+    .filter(r => !r.no).map(r => ({ ref: r.ref, value: r.value ?? '', fp: fpName(r.footprint ?? ''), lcsc: r.lcsc ?? '', mpn: r.mpn ?? '' }))).length
 
 /** Natürlich sortieren (R2 vor R10); dir = -1 dreht um. Gleiche Werte bleiben nach Bezeichner geordnet. */
 export function sortRows<T extends PartRow>(rows: T[], key: FieldKey | 'ref', dir: 1 | -1 = 1): T[] {

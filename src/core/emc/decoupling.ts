@@ -5,9 +5,8 @@ import type { Finding } from '../checks'
 import { isPin } from '../model'
 import { parseFarad } from '../circuit/values'
 import { pointInPoly } from '../geom'
-import { netLeaf } from '../netNames'
+import { netLeaf, netRole } from '../netNames'
 import { findSeed } from '../parts/db'
-import { railVoltage } from '../parts/resolve'
 import { padRoles } from '../review/voltages'
 import { copperNearest, type CopperPath } from './copperPath'
 import { isSwitcher } from './hotLoop'
@@ -48,11 +47,8 @@ const MODULE = /ESP(32|8266|-?\d\d)|DEVKIT|SUPERMINI|MODUL|ARDUINO|NANO|PICO\b|W
 const REGULATOR = /TLV7\d\d|TLV1117|AP2112|AMS1117|[LM][DM]1117|XC6[12]|ME6\d{3}|HT7[35]\d\d|RT9\d{3}|LP2985|LP5907|MIC5\d{3}|TPS7\d\d|MCP170\d|\bLDO\b|REGULATOR|REGLER/i
 const SWITCH = /TPS2[0-9]\d{2,3}|TPS211\d|AP22\d{2}|SY628\d|MIC20\d\d|LTC441\d|LM6620\d|LOAD ?SWITCH|LASTSCHALTER|POWER ?MUX/i
 const PASSIVE = /\bTVS\b|\bESD|USBLC|TPD\d|PRTR|RCLAMP|SRV05|SP05\d|PC8\d7|EL8\d7|LTV-?8|MOC30|TL431|ULN2\d{3}|OPTO/i
-/** Steuer- und Messnetze tragen oft eine Spannung im Namen (EN1V8, 3V3_PG), versorgen aber nichts */
-const CONTROL = /(^|[^A-Z])N?(EN|ENA|ENABLE|PG|PGOOD|GOOD|SENSE|SNS|FB|MEAS|ADC|DET|DETECT|MON|FAULT|FLT|RST|RESET|SEL|BOOT|CTRL|STAT|ON|OFF)(?![A-Z])/
 /** Eigene Masse eines Schaltungsteils, z. B. Akku-Minus an einem Schutzbaustein */
 const LOCAL_GND = /^(B(AT)?|P(ACK)?|V|HV|LV)-$|^(VSS|VEE|RTN|COM)/
-const RAIL = /^(VCC|VDD|VBUS|VIN|VBAT|VSYS|VAA|VIO|VPP|AVCC|AVDD|DVDD|DVCC|VREF|\+)/
 /** Pinnamen, die eine Versorgung sind */
 const SUPPLY_PIN = /^[ADPV]?V(DD|CC|IN|BAT|IO|PP|BUS|SYS|AA|S|M|L|CCA|CCB|REF|\d|$)|^[ADP]V(DD|CC)|^\+|^VDD|^VCC|^V\+/
 
@@ -67,9 +63,9 @@ export function supplyNets(board: Board, ret: Set<number>, skip: (n: number) => 
   }
   board.nets.forEach((name, n) => {
     if (!n || !name || ret.has(n) || skip(n)) return
-    const leaf = netLeaf(name)
-    if (CONTROL.test(leaf)) return
-    if ((railVoltage(name) ?? 0) > 0 || RAIL.test(leaf) || (caps.get(n) ?? 0) >= 2 && (pads.get(n) ?? 0) >= 4) out.add(n)
+    const r = netRole(name), plus = r.role === 'rail' && r.kind !== 'minus' && r.kind !== 'ac' && (r.volts ?? 1) > 0 && !LOCAL_GND.test(netLeaf(name))
+    // Bezugsspannungen (VREF) brauchen ihren Kondensator auch, Steuer- und Datenleitungen mit einer Spannung im Namen nicht
+    if (plus || !r.wire && r.kind !== 'minus' && (caps.get(n) ?? 0) >= 2 && (pads.get(n) ?? 0) >= 4) out.add(n)
   })
   return out
 }
