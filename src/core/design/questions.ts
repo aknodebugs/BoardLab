@@ -9,7 +9,7 @@ import { ARM_WIDTH, MOTOR_PLAY, motorSize } from './frame'
 import { availableControllers, controllerById, controllerShort, controllerSpec, isAvailable, MCU_NONE } from './controllers'
 import type { Want } from './built'
 import { BUCK_WARM, buckTemp, fpArea, planDesign, type DesignPlan } from './plan'
-import { parseRequirements, applyAnswerEx, blockQuestion, climateProbe, coverage, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, PLUG_ONLY, plugAsked, sensorWishes, type Extra, type Feature, type Question, type Requirements } from './requirements'
+import { parseRequirements, applyAnswerEx, blockQuestion, climateProbe, coverage, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, cellsAtTerminal, vagueCells, withoutMissing, PLUG_ONLY, plugAsked, sensorWishes, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
 import { escCount, motorsNamed } from './esc'
 import { DRV8871 } from './modules'
@@ -20,6 +20,7 @@ import { answerDoubt, applyCounts, doubts, overCap, planned, type Doubt } from '
 import { settledBy } from './built'
 import { ledsFor, pixelByVolts, plainStripAmps, stripIn, stripOuts } from './pixels'
 import { saidIn } from './said'
+import { unheard } from './unheard'
 
 export type Prio = 1 | 2
 export interface DesignQuestion extends Question {
@@ -204,15 +205,22 @@ export const DEVICES: Device[] = [
     id: 'netzteil', title: 'Netzteil oder Lader', re: /ladegerät|\blader\b|laderegler|netzteil(?:platine|modul)|spannungsregler|step-?down|spannungswandler|\d\s*v(?:olt)?\s+(?:auf|zu|->|→)\s+\d|powerbank/,
     questions: [
       { field: 'railCurrent', prio: 1, question: 'Wie viel Strom muss der Ausgang dauerhaft liefern?', why: `Der Schaltregler im Baukasten schafft ${de(LIMITS.railA)} A.`, suggest: 1, when: (t, r) => r.railCurrent === undefined && r.mcu === MCU_NONE && !/ladegerät|\blader\b/.test(t) && r.rails.length > 0, options: [0.5, 1, LIMITS.railA].map(a => ({ text: `bis ${de(a)} A`, set: (r: Requirements) => ({ ...r, railCurrent: a }) })) },
-      { field: 'lader.zellen', prio: 1, question: 'Was wird geladen?', why: 'Falsche Ladeschlussspannung ist bei Lithiumzellen brandgefährlich.', suggest: 0, must: true, match: [/^1|eine|parallel|4,2/, /mehrere|reihe|2s|3s/, /lifepo|3,6/], when: t => /ladegerät|\blader\b|laden\b|laderegler/.test(t) && !/\bbms\b/.test(t) && !/sensor|logger/.test(t), options: [{ text: 'eine Li-Ion-Zelle (3,7 V, Ladeschluss 4,2 V)', effect: 'Laderegler mit höchstens 0,5 A', set: r => ({ ...withF('lipo')(r) }) }, { text: 'mehrere Zellen einzeln oder in Reihe', open: 'Lader für mehrere Zellen', hand: 'Je Zelle ein eigener Laderegler (place_block "lipo"); in Reihe nur mit Balancer – dafür ein fertiges, geprüftes Ladegerät nehmen.' }, { text: 'LiFePO4 (Ladeschluss 3,65 V)', open: 'Lader für LiFePO4', hand: 'Der Laderegler im Baukasten lädt bis 4,2 V und darf dafür nicht verwendet werden – ein IC mit 3,65 V setzen.' }] }
+      { field: 'lader.zellen', prio: 1, question: 'Was wird geladen?', why: 'Falsche Ladeschlussspannung ist bei Lithiumzellen brandgefährlich.', suggest: 0, must: true, match: [/^1|eine|parallel|4,2/, /mehrere|reihe|2s|3s/, /lifepo|3,6/], when: t => /ladegerät|\blader\b|laden\b|laderegler/.test(t) && !/\bbms\b/.test(t) && !/sensor|logger/.test(t), options: [{ text: 'eine Li-Ion-Zelle (3,7 V, Ladeschluss 4,2 V)', effect: 'Laderegler mit höchstens 0,5 A', set: r => ({ ...withF('lipo')(r) }) }, { text: 'mehrere Zellen einzeln oder in Reihe', effect: 'kein Laderegler auf der Platine', set: noLader, open: 'Lader für mehrere Zellen', hand: 'Je Zelle ein eigener Laderegler (place_block "lipo"); in Reihe nur mit Balancer – dafür ein fertiges, geprüftes Ladegerät nehmen.' }, { text: 'LiFePO4 (Ladeschluss 3,65 V)', effect: 'kein Laderegler auf der Platine', set: r => noLader(withoutMissing(r, m => missingLabel(m) === 'LiFePO4-Zelle')), open: 'Lader für LiFePO4', hand: 'Der Laderegler im Baukasten lädt bis 4,2 V und darf dafür nicht verwendet werden – ein IC mit 3,65 V setzen.' }] }
     ]
   }
 ]
 
+/** Feste Quelle an der Klemme ohne Lader */
+const dcOnly = (vMin: number, vMax: number) => (r: Requirements): Requirements => ({ ...r, features: r.features.filter(f => f !== 'lipo'), power: { source: 'dc', vMin, vMax } })
+/** Eine Li-Ion-Zelle mit Laderegler auf der Platine */
+function oneCell(r: Requirements): Requirements { return { ...withF('lipo')(r), power: { source: 'battery', vMin: LIMITS.cell[0], vMax: LIMITS.cell[1] } } }
+/** Laderegler weglassen; eine einzelne Zelle als Quelle zöge ihn wieder nach sich, darum dann USB-C */
+function noLader(r: Requirements): Requirements { return { ...r, features: r.features.filter(f => f !== 'lipo'), ...(r.power.source === 'battery' ? { power: { source: 'usb' as const, vMin: 4.5, vMax: 5.5 } } : {}) } }
+
 const CAR = /(?<![a-zäöü])(?:auto|kfz|pkw|lkw)(?![a-zäöü])|bordnetz|fahrzeug|wohnmobil|camper|campingbus|motorrad|traktor|zündung/
 const OUTSIDE = /garten|gewächshaus|wetterstation|teich|balkon|terrasse|hühnerstall|bienen|briefkasten|zisterne|hochbeet|rasen|weide|dachrinne|bewässer|carport|gartenhaus|boot(?![a-zäöü])|solar/
 /** „Akku" oder „Batterie" ohne Art, Zellenzahl, Kapazität oder eigene Spannung */
-const vagueBattery = (t: string): boolean => /akku|batterie|battery/.test(t) && !/li-?ion|li-?po|lipo|lifepo|18650|21700|blei|\bagm\b|\baaa?\b|mignon|knopfzell|zellen?\b|\d\s?s\b|\d\s*m?ah\b|bordnetz|(?:auto|starter)batterie|\d\s*-?\s*v(?:olt)?[\s-]{0,2}(?:akku|batterie)|(?:akku|batterie)\w*[\s,]{1,2}(?:mit\s+|von\s+)?\d+(?:[.,]\d+)?\s*-?\s*v/.test(t) && !/ohne\s+(?:akku|batterie)|kein\w*\s+(?:akku|batterie)/.test(t)
+const vagueBattery = (t: string): boolean => /akku|batterie|battery/.test(t) && !/li-?ion|li-?po|lipo|lifepo|18650|21700|blei|\bagm\b|\baaa?\b|mignon|knopfzell|zellen?\b|\d\s?s\b|\d\s*m?ah\b|bordnetz|(?:auto|starter)batterie|\d\s*-?\s*v(?:olt)?[\s-]{0,2}(?:akku|batterie)|(?:akku|batterie)\w*[\s,]{1,2}(?:mit\s+|von\s+)?\d+(?:[.,]\d+)?\s*-?\s*v/.test(t) && !cellsAtTerminal(t) && !/ohne\s+(?:akku|batterie)|kein\w*\s+(?:akku|batterie)/.test(t)
 /** Strom (A), den die Platine an 5 V für einen Streifen durchreicht (plan.ts) */
 const pixelCap = (r: Requirements): number => r.power.source === 'dc' ? r.power.vMax <= LIMITS.ldoDirectMax ? 10 : r.mcu.startsWith('pico') ? 2.5 : 3.5 : 2
 /** Versorgt der kleine Schaltregler (bis 32 V beim Stoß, bis 2 A) die genannte Schiene und kommt dabei nah an seine Grenze? */
@@ -222,12 +230,19 @@ const hotRail = (r: Requirements): boolean => {
 }
 /** Rahmenbedingungen, die jede Platine hat – als Vorschlag, den der Nutzer mit den Annahmen freigibt */
 export const COMMON: Q[] = [
+  // „mach mir was für meinen Garten": Ohne Aufgabe käme eine leere Controllerplatine heraus, die niemandem hilft
+  { field: 'zweck', prio: 1, must: true, question: 'Was soll die Platine tun?', why: 'Im Wunsch steht keine Aufgabe, die BoardLab umsetzen kann. Eigene Worte sind am besten, zum Beispiel „zwei Pumpen mit 12 V nach Bodenfeuchte schalten".',
+    when: (_t, r) => !r.features.some(f => f !== 'lipo') && !r.extras?.length && !r.missing?.length && !r.esc && !/\besp|pico|stm32|atmega|arduino|controller|\bmcu\b|rp2\d{3}/i.test(r.summary) && r.mcu !== MCU_NONE && r.acInput === undefined && r.loadVoltage === undefined && r.motorVoltage === undefined && devicesOf(r.summary)[0].id === 'allgemein',
+    options: ['eine Pumpe, Lampe oder ein Ventil schalten', 'Temperatur und Feuchte messen, Werte per WLAN senden', 'einen LED-Streifen mit WS2812 steuern'].map(text => ({ text, set: (r: Requirements) => applyAnswerEx(r, 'zweck', text).req })) },
   // „Temperatursensor über I²C": Eine Stiftleiste allein misst nichts. Was gemeint ist, entscheidet der Nutzer, nicht die Abdeckung
   { field: 'sensor.platz', prio: 1, question: 'Soll der Sensor auf der Platine sitzen oder kommt er als Modul an einen Stecker?', why: 'Im Wunsch steht ein Sensor. Ein Stecker allein misst nichts, das Modul müsste extra gekauft werden.', suggest: 0, match: [/bme|auf der platine|^platine|bestückt|fest/, /modul|stecker|stift|kabel|abgesetzt|extern/],
     when: (t, r) => r.features.includes('i2c') && !r.sensorPlug && !(['env', 'imu', 'ntc_in', 'ana_in'] as Extra[]).some(x => r.extras?.includes(x)) && sensorWishes(t).bus && climateProbe(t) && !plugAsked(t) && !/\bds18|\bdht|1-?wire/.test(t),
     options: [{ text: 'auf der Platine (BME280: Temperatur, Feuchte, Luftdruck)', effect: 'misst durch die Eigenerwärmung etwas zu warm; der I²C-Stecker bleibt für weitere Module', set: withX('env') }, { text: 'nur der I²C-Stecker, Sensor als Modul anstecken', effect: 'der Sensor ist nicht auf der Platine und muss dazugekauft werden', set: atPlug }] },
+  { field: 'batterie.art', prio: 1, question: 'Welche Batterien sollen es sein?', why: 'Der Wunsch nennt nur „Batterie". Davon hängen Spannung und Regler ab, und nicht aufladbare Zellen dürfen nie an einen Lader.', suggest: t => { const v = Math.max(0, ...[...t.matchAll(/(\d{1,2}(?:[.,]\d)?)\s*-?\s*v(?:olt)?(?![a-zäöüß])/g)].map(m => Number(m[1].replace(',', '.')))); return v >= 9 ? 1 : 0 }, match: [/6\s*(?:x|stück)?\s*aa\b|mignon|einweg|alkali/, /blei|auto|motorrad|12[\s-]*v/, /li-?ion|lipo|18650|aufladbar|akku/],
+    when: t => vagueCells(t),
+    options: [{ text: '6 AA-Batterien in Reihe (5,4–9,6 V)', effect: 'Halter an der Klemme, nicht aufladbar; kein Lader auf der Platine', set: dcOnly(5.4, 9.6) }, { text: '12-V-Bleiakku, zum Beispiel Autobatterie (10,5–14,7 V)', effect: 'an der Klemme, mit Sicherung an der Batterie; kein Lader auf der Platine', set: dcOnly(10.5, 14.7) }, { text: 'eine Li-Ion- oder LiPo-Zelle (3,0–4,2 V), geladen über USB-C', effect: 'aufladbar; nur eine Li-Ion- oder LiPo-Zelle anschließen, nie eine Einwegzelle', set: oneCell }] },
   { field: 'akku.art', prio: 1, question: 'Welcher Akku soll es sein?', why: 'Davon hängen Spannung an Motor und Lasten, Schutz und Laden ab. Der Wunsch nennt nur „Akku".', suggest: t => { const v = Math.max(0, ...[...t.matchAll(/(\d{1,2}(?:[.,]\d)?)\s*-?\s*v(?:olt)?(?![a-zäöüß])/g)].map(m => Number(m[1].replace(',', '.')))); return v >= 18 ? 3 : v >= 9 ? 2 : v >= 5.5 ? 1 : 0 }, match: [/zelle|18650|3,7|^1s|usb/, /2s|7,4|6 ?v/, /12|blei|3s|auto/, /24|6s/],
-    when: (t, r) => vagueBattery(t) && (r.features.includes('motor') || r.features.includes('load') || /(?<![\d.,])(?:[6-9]|1\d|2\d)(?:[.,]\d)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t)),
+    when: (t, r) => vagueBattery(t) && !vagueCells(t) && (r.features.includes('motor') || r.features.includes('load') || /(?<![\d.,])(?:[6-9]|1\d|2\d)(?:[.,]\d)?\s*-?\s*v(?:olt)?(?![a-zäöüß])/.test(t)),
     options: [{ text: 'eine Li-Ion- oder LiPo-Zelle (3,0–4,2 V), geladen über USB-C', effect: 'Motoren und Lasten bekommen nur 3,0–4,2 V', set: r => ({ ...withF('lipo')(r), power: { source: 'battery', vMin: LIMITS.cell[0], vMax: LIMITS.cell[1] } }) }, ...([['2S-Akku (6,0–8,4 V)', 6, 8.4], ['12-V-Akku, Blei oder 3S/4S Lithium (9,0–14,7 V)', 9, 14.7], ['24-V-Akku (18,0–29,4 V)', 18, 29.4]] as const).map(([text, vMin, vMax]): Opt => ({ text, effect: 'an der Klemme; kein Laderegler auf der Platine, Akku mit eigenem Schutz nehmen', set: r => ({ ...r, features: r.features.filter(f => f !== 'lipo'), power: { source: 'dc', vMin, vMax } }) }))] },
   { field: 'led.laenge', prio: 1, question: 'Wie lang ist der LED-Streifen insgesamt?', why: 'Der Wunsch nennt nur LEDs je Meter; erst mit der Länge stehen Zahl und Strom fest.', suggest: 2, match: [/\b1\b|ein/, /\b2\b|zwei/, /\b5\b|fünf|rolle/, /\b10\b|zehn/], when: (t, r) => !!r.extras?.includes('pixel') && !!stripIn(t) && !stripIn(t)!.total && !r.counts.pixel, options: [1, 2, 5, 10].map((m): Opt => ({ text: `${m} m${m === 5 ? ' (eine Rolle)' : ''}`, set: r => ({ ...r, counts: { ...r.counts, pixel: m * (stripIn(r.summary)?.per ?? 60) } }) })) },
   { field: 'led.einspeisung', prio: 1, question: 'Der LED-Streifen zieht mehr, als über die Platine fließen darf. Wie wird er versorgt?', why: 'Gerechnet mit 60 mA je LED bei vollem Weiß (Richtwert).', suggest: 0, match: [/netzteil|einspeis|mehrfach/, /helligkeit|begrenz|firmware/], when: (_t, r) => !!r.extras?.includes('pixel') && r.pixelCurrent === undefined && (r.counts.pixel ?? 0) * PIXEL_MA / 1000 > pixelCap(r), options: [{ text: 'Streifen selbst am 5-V-Netzteil einspeisen, alle paar Meter; über die Platine Daten und nur ein Teil des Stroms', effect: 'Netzteil nach dem vollen Strom wählen, je Einspeisung eine Sicherung; Masse von Netzteil und Platine verbinden', set: r => ({ ...r, pixelCurrent: pixelCap(r) }) }, { text: 'Helligkeit in der Firmware begrenzen, Streifen nur an der Platine', effect: 'bei voller Helligkeit löst sonst das Netzteil oder die Sicherung aus', set: r => ({ ...r, pixelCurrent: pixelCap(r) }) }] },
@@ -246,11 +261,7 @@ export const COMMON: Q[] = [
 ]
 
 /** „fehlt im Baukasten"-Punkt herausnehmen – die Antwort sagt selbst, was dann offen bleibt */
-function dropMissing(r: Requirements, label: string): Requirements {
-  const rest = r.missing?.filter(m => missingLabel(m) !== label), o = { ...r }
-  if (rest?.length) o.missing = rest; else delete o.missing
-  return o
-}
+const dropMissing = (r: Requirements, label: string): Requirements => withoutMissing(r, m => missingLabel(m) === label)
 
 // ---------- Geräteart ----------
 const low = (s: string) => s.toLowerCase()
@@ -295,9 +306,11 @@ const INSTEAD: Record<string, Opt[]> = {
   'Bürstenlose Motoren': [{ text: 'fertige Regler (ESC) anschließen: Signal und Masse je Motor', effect: 'je Regler eine 3-polige Stiftleiste; der Motorstrom läuft nicht über die Platine', set: withEsc }],
   Display: [{ text: 'OLED mit I²C am I²C-Stecker (4 Pins)', effect: 'fertiges Modul, kein weiterer Baustein nötig', set: withF('i2c') }],
   'Timer- und Logikschaltungen': [{ text: 'Zeitablauf in der Firmware des Controllers', set: r => isAvailable(r.mcu) ? r : { ...r, mcu: 'esp32c3' } }],
+  'LiFePO4-Zelle': [{ text: 'Li-Ion- oder LiPo-Zelle statt LiFePO4 nehmen (Ladeschluss 4,2 V)', effect: 'der Lader passt dann zur Zelle; eine LiFePO4-Zelle darf nie an diesen Anschluss', set: oneCell }],
   Netzspannung: [{ text: 'nur Kleinspannung auf der Platine, Netzseite mit fertigen geprüften Geräten', effect: '230 V kommen nicht auf die Platine: fertiges Netzteil, geprüftes Relais- oder Messmodul im Gehäuse, Anschluss durch eine Elektrofachkraft', drop: 'Netzspannung' }]
 }
 const HAND_MISSING: Record<string, string> = {
+  'LiFePO4-Zelle': 'Laderegler mit 3,65 V Ladeschluss und Zellenschutz für LiFePO4 nach Datenblatt setzen oder ein fertiges, passendes Lademodul außen verwenden. Die Zelle nie an einen Li-Ion-Lader (4,2 V) anschließen.',
   Netzspannung: 'Nicht von Hand nachrüsten: fertiges, geprüftes Netzteil und Schaltgerät außerhalb der Platine verwenden.',
   Display: HAND_HEADER, Audio: 'Fertiges Verstärkermodul an eine Stiftleiste (I²S oder PWM) anschließen.',
   'Bürstenlose Motoren': 'Fertige ESC verwenden und nur die Steuersignale über eine Stiftleiste ausgeben.',
@@ -318,7 +331,7 @@ function exitFor(req: Requirements, text: string): Exit | undefined {
       field: 'exit.fehlt.' + label, must: ac,
       question: cap ? `${text.split(': ')[1] ?? text}` : `${label}: Dafür gibt es keinen fertigen Baustein. Wie weiter?`,
       why: ac ? 'Netzspannung ist lebensgefährlich; der Entwurf baut nur Kleinspannung.' : text.slice(text.indexOf(':') + 1).trim().slice(0, 220),
-      options: [...own, ...(ac ? [] : [wrap({ text: cap ? `mit ${cap[1]} bauen` : `ohne ${label} bauen, von Hand ergänzen`, effect: 'bleibt als „nicht umgesetzt" stehen', drop: label })]), STOP]
+      options: [...own, ...(ac ? [] : [wrap({ text: cap ? `mit ${cap[1]} bauen` : `ohne ${label} bauen, von Hand ergänzen`, effect: label === 'LiFePO4-Zelle' ? 'kein Lader und kein Akkuanschluss auf der Platine, Versorgung über USB-C; bleibt als „nicht umgesetzt" stehen' : 'bleibt als „nicht umgesetzt" stehen', drop: label })]), STOP]
     }
   }
   if (/^(?:Bluetooth|WLAN\/Bluetooth|CAN-Bus|RS-485):|frei vergebbare Pins|sichere GPIOs|^WLAN\/Bluetooth braucht/.test(text) && (isAvailable(req.mcu) || req.mcu === MCU_NONE)) {
@@ -366,9 +379,9 @@ function exitFor(req: Requirements, text: string): Exit | undefined {
     field: 'exit.lader', question: 'Der Laderegler braucht 5 V. Woher kommen sie?', why: text.slice(0, 220),
     options: [{ text: 'über USB-C (5 V)', set: r => ({ ...r, power: { source: 'usb', vMin: 4.5, vMax: 5.5 } }) }, { text: 'ohne Laderegler auf der Platine', set: r => ({ ...r, features: r.features.filter(f => f !== 'lipo') }) }, STOP]
   }
-  if (/^Eingang |^Eingangsspannung|^Die Eingangsspannung|^Der Verpolschutz|^USB liefert|^Eine Li-Ion/.test(text)) return {
+  if (/^Eingang |^AP63200: Eingang|^Eingangsspannung|^Die Eingangsspannung|^Der Verpolschutz|^USB liefert|^Eine Li-Ion/.test(text)) return {
     field: 'exit.eingang', question: 'Diese Eingangsspannung passt nicht zu den Reglern im Baukasten. Womit wird versorgt?', why: text.slice(0, 220),
-    options: [{ text: 'fertiges Netzteil 24 V', set: vin(24) }, { text: 'fertiges Netzteil 12 V', set: vin(12) }, { text: 'USB-C (5 V)', set: r => ({ ...r, power: { source: 'usb', vMin: 4.5, vMax: 5.5 } }) }, STOP]
+    options: [...(req.power.source === 'dc' && req.power.vMin < LIMITS.buck5v[0] ? [{ text: '6 AA-Batterien in Reihe (5,4–9,6 V)', effect: 'weniger Zellen reichen dem Regler leer nicht; nicht aufladbar', set: dcOnly(5.4, 9.6) }, { text: 'eine Li-Ion- oder LiPo-Zelle (3,0–4,2 V), geladen über USB-C', effect: 'aufladbar; nie eine Einwegzelle an diesen Anschluss', set: oneCell }, { text: 'USB-C (5 V)', set: (r: Requirements): Requirements => ({ ...r, power: { source: 'usb', vMin: 4.5, vMax: 5.5 } }) }] : [{ text: 'fertiges Netzteil 24 V', set: vin(24) }, { text: 'fertiges Netzteil 12 V', set: vin(12) }, { text: 'USB-C (5 V)', set: (r: Requirements): Requirements => ({ ...r, power: { source: 'usb', vMin: 4.5, vMax: 5.5 } }) }]), STOP]
   }
   if (/^LED-Streifen: .* A bei 5 V/.test(text)) return {
     field: 'exit.led', question: 'So viel Strom bei 5 V geht nicht über den Regler der Platine. Wie weiter?', why: text.slice(0, 220),
@@ -556,6 +569,7 @@ export function catalogAnswer(req: Requirements, field: string, answer: string):
   if (o) return { req: SAME(o.set ? o.set(req) : req), understood: true, ...(o.drop ? { drop: o.drop } : {}) }
   // eigene Antwort: was der Parser sicher erkennt, wirkt; der Rest bleibt als Vorgabe stehen (offene Punkte)
   const free = applyAnswerEx(req, field, answer)
+  if ((q.must || q.field === 'batterie.art') && !free.understood) return { req, understood: false, note: free.note ?? 'Das habe ich nicht verstanden.' }
   return { req: free.understood ? free.req : req, understood: true, note: `Eigene Vorgabe zu „${q.question}": „${answer.slice(0, 80)}" ${free.understood ? 'gelesen' : 'steht als offener Punkt im Ergebnis – BoardLab setzt sie nicht selbst um'}.` }
 }
 /** Pflichtfrage zu Wörtern des Wunsches, die zu keinem Baustein gehören */
@@ -598,6 +612,12 @@ export function openFromAnswers(answers: ReadonlyMap<string, string>): { field: 
     const q = findQ(field)
     if (!q) continue
     const o = leavesOpen(a) && q.suggest !== undefined ? idea(q, '') : pick(q, a)
+    // Aufgabe und Batterie in eigenen Worten sind geplant; offen bleibt nur, was darin niemand zuordnen kann
+    if (!o && (field === 'zweck' || field === 'batterie.art')) {
+      const p = parseRequirements(a).req
+      for (const u of unheard(a, p, planDesign(p), new Map(), [], w => DEVICES.some(d => d.re.test(w))).open) out.push({ field, what: `„${u.quote}"`, hand: u.needs ? `Nötig: ${u.needs}.` : HAND_PART })
+      continue
+    }
     // selbst genannte Temperatur statt der üblichen des Einsatzorts
     const v = field === 'umgebung' ? ambientAnswer(a) : undefined, real = (t: string) => v ? t.replace(/\d+ °C/, `${v} °C`) : t
     if (o?.open) out.push({ field, what: real(o.open), hand: real(o.hand ?? HAND_PART) })
@@ -627,7 +647,7 @@ export interface Briefing {
   dropped: string[]
 }
 /** Reihenfolge der Pflichtfragen: Sperren und Gerät vor Einzelheiten */
-const RANK = ['mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'counts', 'cells', 'acSupply', 'lader', 'railCurrent', 'senseCurrent', 'motorCurrent', 'motor.strom', 'motorVoltage', 'relais', 'sensor.fuehler', 'sensor.platz', 'loadCurrent', 'led', 'switchSide']
+const RANK = ['zweck', 'mcuAlt', 'anzahl', 'exit', 'aendern', 'relais.aufgabe', 'drohne.motor', 'power', 'batterie', 'counts', 'cells', 'acSupply', 'lader', 'railCurrent', 'senseCurrent', 'motorCurrent', 'motor.strom', 'motorVoltage', 'relais', 'sensor.fuehler', 'sensor.platz', 'loadCurrent', 'led', 'switchSide']
 const rank = (f: string) => { const i = RANK.findIndex(r => f === r || f.startsWith(r + '.')); return i < 0 ? RANK.length : i }
 
 /**
@@ -657,7 +677,9 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
   const open = (): DesignQuestion[] => {
     if (stopped(o.kept ?? [], planDesign(req).blocking)) return []
     const plan = planDesign(req), out: DesignQuestion[] = [], add = (q: DesignQuestion | undefined) => { if (q && !out.some(x => x.field === q.field) && !o.kept?.includes(q.field)) out.push(q) }
-    const cat = cata().filter(q => (q.prio === 1 || torn.has(q.field)) && !effective.has(q.field))
+    const cat = cata().filter(q => (q.prio === 1 || torn.has(q.field)) && !effective.has(q.field)
+      // „piept, wenn die Truhe zu warm wird": Die Aufgabe steht da, nur fehlt ein Baustein. Das führt die Abdeckung als offenen Punkt
+      && !(q.field === 'zweck' && unheard(text, req, plan, effective, [], w => DEVICES.some(d => d.re.test(w))).open.some(u => u.needs)))
     for (const q of o.ask ?? []) if (!effective.has(q.field)) add(q)
     // Grundfragen zuerst: Ihre Fassung hat mehr Antworten („Bei STM32 bleiben") als die zur Sperre
     for (const q of openQuestions(req, known)) add(dress(q, req, text))
@@ -669,6 +691,8 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
     add(railQuestion(req)); if (!plan.blocking.length) add(sizeQuestion(req, plan))
     // die Motorfragen der Drohne und ein schon gesperrter Motor: nicht doppelt fragen
     for (const q of cat) if (!(q.field === 'motorCurrent' && out.some(x => x.field === 'exit.motor'))) add(torn.has(q.field) ? { ...toQuestion(q, text), prio: 1, must: true, why: `Im Wunsch steht ${saidIn(q.field, text).map(s => `„${s.quote}"`).join(' und ')}. ${q.why}` } : toQuestion(q, text))
+    // Welche Batterien? entscheidet auch über die Versorgung
+    if (out.some(q => q.field === 'batterie.art')) { const i = out.findIndex(q => q.field === 'power'); if (i >= 0) out.splice(i, 1) }
     // erst klären, was die Zahl meint: Als Anlaufstrom ist der Motor vielleicht gar nicht gesperrt
     const left = out.some(q => q.field === 'motor.strom') && plan.blocking.some(b => /^Motorstrom/.test(b)) ? out.filter(q => q.field !== 'exit.motor' || plan.blocking.some(b => /^(?:Motorspannung|Motortreiber|Die Motoren sollen|\d+ Motoren)/.test(b))) : out
     return left.sort((a, b) => rank(a.field) - rank(b.field))
@@ -714,6 +738,8 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
   return { devices: devicesOf(text, req), questions: qs.slice(0, ASK_MAX), more: Math.max(0, qs.length - ASK_MAX), assumptions, base: heat(base), req: heat(req), effective, dropped }
 }
 
+/** NTC mit einem Wert, den der Eingang nicht kennt („NTC 47k") */
+const otherNtc = (text: string): string | undefined => { const m = /(?:ntcs?|thermistor\w*|heißleiter\w*)[^.;\d]{0,14}(\d+(?:[.,]\d+)?)[\s-]*k|(?<![\d.,])(\d+(?:[.,]\d+)?)[\s-]*k\s*(?:Ω|ohm)?[\s-]*(?:ntc|thermistor|heißleiter)/i.exec(text), v = m?.[1] ?? m?.[2]; return v && v !== '10' && v !== '100' ? v : undefined }
 /** Feste Annahmen aus den Anforderungen, die sonst niemand sieht (Controller, Eingang, Stückzahl, Lagen) */
 export function fixedAssumptions(req: Requirements, known: string[], plan: DesignPlan, effective: ReadonlyMap<string, string> = new Map()): Assumption[] {
   const k = new Set(known), out: Assumption[] = [], c = controllerById(req.mcu)
@@ -727,7 +753,7 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   // immer zeigen: Hier fällt eine falsch gelesene Zahl auf, bevor gebaut wird
   if (parts.length) out.push({ field: 'anzahl', text: `Anzahl: ${parts.join(', ')}` })
   if (x.has('ana_in') && !k.has('anaRange')) out.push({ field: 'anaRange', text: `Analogeingänge: 0–${de(req.anaRange ?? 3.3)} V${(req.anaRange ?? 3.3) === 3.3 ? ', Poti oder Fühler wird von der Platine mit rund 3 V versorgt' : ''}` })
-  if (x.has('ntc_in')) out.push({ field: 'ntc', text: `NTC-Fühler: ${(req.ntcR ?? 10000) / 1000} kΩ bei 25 °C${k.has('ntcR') ? '' : req.ntcR === 100000 ? ' (nicht genannt; bei 3D-Druckern und Heizbetten üblich)' : ' (nicht genannt) – mit einem anderen Fühler stimmt die Temperatur nicht'}` })
+  if (x.has('ntc_in')) out.push({ field: 'ntc', text: `NTC-Fühler: ${(req.ntcR ?? 10000) / 1000} kΩ bei 25 °C${k.has('ntcR') ? '' : otherNtc(req.summary) ? ` (im Wunsch stehen ${otherNtc(req.summary)} kΩ) – damit stimmt die Temperatur nicht` : req.ntcR === 100000 ? ' (nicht genannt; bei 3D-Druckern und Heizbetten üblich)' : ' (nicht genannt) – mit einem anderen Fühler stimmt die Temperatur nicht'}` })
   if (x.has('stepper') && !(k.has('stepperType') && k.has('stepperCurrent'))) out.push({ field: 'stepperCurrent', text: `Schrittmotoren: gestecktes Treibermodul ${req.stepperType ?? 'DRV8825'}, ${de(req.stepperCurrent ?? STEPPERS[req.stepperType ?? 'DRV8825'].amps)} A je Phase` })
   if (x.has('estop')) out.push({ field: 'estop', text: 'Not-Aus: Öffner, einkanalig, keine zertifizierte Sicherheitsfunktion; nach dem Entriegeln muss die Firmware den Neustart verhindern' })
   if (x.has('pixel')) {
@@ -738,7 +764,8 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   const probe = effective.has('sensor.fuehler') || effective.has('anzeige.fuehler') || effective.has('sensor.platz')
   if (x.has('env') && !probe && !/\bbme|klimasensor|auf der platine/i.test(req.summary)) out.push({ field: 'sensor.fuehler', text: 'Klimasensor: BME280 auf der Platine, misst Temperatur, Feuchte und Druck der Luft; durch die Eigenerwärmung etwas zu warm', options: ['Fühler mit I²C am Stecker (z. B. SHT31)', 'Temperatur am langen Kabel (DS18B20)'] })
   if (!probe && coverage(req, plan.blocks.map(b => b.block.id)).assumed?.includes(PLUG_ONLY)) out.push({ field: 'sensor.platz', text: PLUG_ONLY })
-  if (req.power.source === 'battery' && !/li-?ion|li-?po|18650|21700|zelle/i.test(req.summary) && !effective.has('akku.art') && !effective.has('sensor.zelle')) out.push({ field: 'power', text: `Akku: eine Li-Ion-Zelle (3,0–4,2 V)${f.has('motor') && req.motorVoltage === undefined ? '; der Motor läuft mit dieser Spannung' : ''}` })
+  if (req.power.source === 'battery' && !/li-?ion|li-?po|18650|21700|zelle/i.test(req.summary) && !effective.has('akku.art') && !effective.has('batterie.art') && !effective.has('sensor.zelle')) out.push({ field: 'power', text: `Akku: eine Li-Ion-Zelle (3,0–4,2 V)${f.has('motor') && req.motorVoltage === undefined ? '; der Motor läuft mit dieser Spannung' : ''}` })
+  if (k.has('guess:lead') && req.power.source === 'dc') out.push({ field: 'power', text: `Batterie: ${req.power.vMax > 20 ? '24' : '12'} V Blei (${de(req.power.vMin)}–${de(req.power.vMax)} V), Spannung nicht genannt; im Fahrzeug bei laufendem Motor liegen höhere Spannungen an` })
   if (c?.id === 'stm32f103' && !/f103|blue/i.test(req.summary)) out.push({ field: 'mcu', text: 'Mikrocontroller: STM32F103C8T6 (im Wunsch steht nur „STM32")' })
   if (!k.has('qty')) out.push({ field: 'qty', text: `Stückzahl: ${req.qty}` })
   out.push({ field: 'board', text: `Platine: ${req.board.w && req.board.h ? `${plan.board.w} × ${plan.board.h} mm wie gewünscht` : `etwa ${plan.board.w} × ${plan.board.h} mm (Schätzung, kein Gehäusemaß genannt)`}, ${plan.board.layers} Lagen` })
@@ -748,7 +775,7 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
 /** Übliches, das keine Platine unbrauchbar macht: steht gesammelt in einer Zeile */
 const USUAL = new Set(['qty', 'board', 'befestigung', 'bestueckung', 'budget', 'led.sicherung', 'led.summe', 'sensor.intervall', 'sensor.laden', 'usb.daten'])
 /** Felder, an denen eine falsche Annahme die Platine unbrauchbar macht – in dieser Reihenfolge */
-const FIRST = ['akku.art', 'power', 'exit', 'anzahl', 'counts', 'led.zahl', 'led.einspeisung', 'led.laenge', 'motor', 'loadCurrent', 'loadVoltage', 'eingang.art', 'mcu', 'wunsch', 'sensor']
+const FIRST = ['batterie.art', 'akku.art', 'power', 'exit', 'anzahl', 'counts', 'led.zahl', 'led.einspeisung', 'led.laenge', 'motor', 'loadCurrent', 'loadVoltage', 'eingang.art', 'mcu', 'wunsch', 'sensor']
 /** Annahmen nach Wichtigkeit: Entscheidendes zuerst und einzeln, Übliches in einer Sammelzeile am Ende. Die Felder bleiben über answers änderbar. */
 export function orderAssumptions(list: readonly Assumption[]): Assumption[] {
   const usual = list.filter(a => USUAL.has(a.field) || a.field === 'umgebung' && /innen, trocken/.test(a.text) && !/genannt:/.test(a.text)), rest = list.filter(a => !usual.includes(a))

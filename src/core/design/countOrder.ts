@@ -1,5 +1,6 @@
 // Anzahlen, die hinter dem Hauptwort oder auf mehrere Hauptwörter verteilt stehen, in die Grundform „4 Relais" bringen, bevor gezählt wird:
 // „Relais ×3", „Relais 4 Stück", „Relais 1 bis 6", „3 Stück je 2 A", „je 2 Eingänge und Ausgänge", „vier Beete mit je einem Ventil", „2-Kanal-Schalter".
+import { orderPieces, powerLeds, railOutputs, unitDigits } from './numberWords'
 import { KIND, N, NO_UNIT, num, spread, type Idle, type Loose, type Mark } from './spread'
 
 /** Eigenschaftswort oder Umstandswort vor dem Hauptwort: „galvanisch", „getrennten", „digitale", „potentialfreien" */
@@ -32,7 +33,7 @@ export const countOrder = (text: string): string => readOrder(text).text
 /** Wie countOrder, dazu was aus jedem „je", „pro" und „jeder" wurde */
 export function readOrder(text: string): { text: string; marks: Mark[]; loose: Loose[]; idle: Idle[] } {
   const re = (s: string) => new RegExp(s, 'gi')
-  const spreadOut = spread(stripPieces(dropLater(text))
+  const spreadOut = spread(stripPieces(orderPieces(railOutputs(powerLeds(unitDigits(dropLater(text))))))
     // „2x4 digitale Eingänge": ausrechnen, bevor die Zahl an ihr Hauptwort rückt
     .replace(re(`(?<![\\wäöüß.,])(\\d)\\s*[x×]\\s*(\\d)(?=\\s+(?:${VIA}${ADJ},?\\s+){1,4}${VOLT}${KIND})`), (_m, a: string, b: string) => String(Number(a) * Number(b)))
     // „Relais K1 bis K6", „Ventile V1-V4"
@@ -40,7 +41,7 @@ export function readOrder(text: string): { text: string; marks: Mark[]; loose: L
     // „Pumpe 1, Pumpe 2 und Pumpe 3"
     .replace(/(?<![\wäöüß-])([a-zäöüß]{4,})\s+1((?:\s*(?:,|und)\s*\1\s+\d)+)(?![\wäöüß.]|,\d)/gi, (m, w: string, l: string) => { const n = [...l.matchAll(/\d/g)].map(x => Number(x[0])); return n.every((x, i) => x === i + 2) ? `${n.length + 1} ${w}` : m })
     // „Eingänge 4, Ausgänge 6", „Ventile (4)"
-    .replace(re(`${KIND}\\s*(?:\\(\\s*(\\d{1,2})\\s*\\)|\\s(\\d{1,2})(?=\\s*(?:[,;]|\\.?$|und\\s)))`), (m, k: string, a: string | undefined, b: string | undefined, at: number, all: string) => Number(a ?? b) < 2 || /(?:\d|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s*(?:x\s*)?(?:[\wäöüß-]+\s+)?$/i.test(all.slice(Math.max(0, at - 24), at)) || new RegExp(`(?<![a-zäöüß])${k}\\s+\\d`, 'gi').exec(all.slice(at + m.length)) ? m : `${a ?? b} ${k}`)
+    .replace(re(`${KIND}\\s*(?:\\(\\s*(\\d{1,4})\\s*\\)|\\s(\\d{1,4})(?=\\s*(?:[,;]|\\.?$|und\\s)))`), (m, k: string, a: string | undefined, b: string | undefined, at: number, all: string) => Number(a ?? b) < 2 || /(?:\d|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s*(?:x\s*)?(?:[\wäöüß-]+\s+)?$/i.test(all.slice(Math.max(0, at - 24), at)) || new RegExp(`(?<![a-zäöüß])${k}\\s+\\d`, 'gi').exec(all.slice(at + m.length)) ? m : `${a ?? b} ${k}`)
     // „zwei Doppelrelais", „2-mal 4 Relais", „zwei 4fach-Relais"
     .replace(/(?<![\wäöüß.,])(\d{1,2}|ein(?:e[nmr]?)?|zwei|drei|vier|fünf|sechs|acht)\s+doppel-?(?=(?:relais|taster)(?![a-zäöüß]))/gi, (_m, n: string) => `${2 * num(n)} `)
     .replace(re(`(?<![\\wäöüß.,])${N}\\s*-?\\s*mal\\s+${N}\\s+(?=${KIND})`), (_m, a: string, b: string) => `${num(a) * num(b)} `)
@@ -67,14 +68,14 @@ export function readOrder(text: string): { text: string; marks: Mark[]; loose: L
     .replace(re(`(?<![\\wäöüß.,])(\\d)\\s*[x×]\\s*(\\d)\\s+${KIND}`), (_m, a: string, b: string, k: string) => `${Number(a) * Number(b)} ${k}`)
     .replace(re(`(?<![\\wäöüß])${N}\\s*\\(\\s*(\\d{1,2})\\s*\\)`), (m, a: string, b: string) => num(a) === Number(b) ? b : m)
     // „Ausgänge: 6", „Ausgänge 4x 24 V", „Eingänge für 5 Lichtschranken"
-    .replace(re(`${KIND}\\s*:\\s*(\\d{1,2})${NO_UNIT}(?!\\s*x?\\s*[a-zäöüß])`), '$2 $1')
+    .replace(re(`${KIND}\\s*:\\s*(\\d{1,4})${NO_UNIT}(?!\\s*x?\\s*[a-zäöüß])`), '$2 $1')
     .replace(re(`${KIND}\\s*:?\\s+(\\d{1,2})\\s*x(?=\\s*(?:\\d+(?:[.,]\\d+)?\\s*-?\\s*v|,|$))`), '$2 $1')
     .replace(re(`(?<![\\wäöüß]|(?:\\d|zwei|drei|vier|fünf|sechs|acht)\\s)((?:eing[aä]nge|ausg[aä]nge))\\s+für\\s+${N}${NO_UNIT}\\s+(?=[a-zäöüß])`), '$2 $1 für ')
     // „zwei Relais für Licht, eins für den Lüfter"
     .replace(re(`(${N}\\s+${KIND}[^.;]{0,30}?),?\\s+(?:und\\s+)?(?:eins|eine[rsn]?)\\s+für`), '$1 und 1 $3 für')
-    .replace(re(`${KIND}\\s*(?:\\(\\s*)?[×x*]\\s*(\\d{1,2})${NO_UNIT}(?:\\s*\\))?`), '$2 $1')
+    .replace(re(`${KIND}\\s*(?:\\(\\s*)?[×x*]\\s*(\\d{1,4})${NO_UNIT}(?:\\s*\\))?`), '$2 $1')
     .replace(re(`${KIND}\\s*[:(,]?\\s*${N}\\s*(?:stück|stueck|stk\\.?|mal)(?![a-zäöüß])\\)?`), (m, k: string, n: string, at: number, all: string) => /(?:\d|zwei|drei|vier|fünf|sechs|acht)\s*x?\s*$/i.test(all.slice(0, at)) ? m : `${num(n)} ${k}`)
-    .replace(re(`${KIND}\\s+1\\s*(?:bis|-|–|to)\\s*(\\d{1,2})${NO_UNIT}`), '$2 $1')
+    .replace(re(`${KIND}\\s+1\\s*(?:bis|-|–|to)\\s*(\\d{1,4})${NO_UNIT}`), '$2 $1')
     .replace(re(`(?<![\\wäöüß])(?:je|jeweils)\\s+${N}\\s+(?!leds?)${KIND}\\s+und\\s+${KIND}`), '$1 $2 und $1 $3')
     .replace(re(`(?<![\\wäöüß])${N}[- ]?(?:kanal|fach|x)[- ](?=(?:schalter|modul|karte|platine|board|steuerung|treiber|last|leistung|dimmer)[a-zäöüß]*)`), '$1 Kanäle ')
   t = t.replace(/(?<![\wäöüß.,])([2-9]|\d\d)\s+(ein|aus)gang(?![a-zäöüß])/gi, '$1 $2gänge')

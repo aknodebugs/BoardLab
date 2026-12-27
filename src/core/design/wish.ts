@@ -2,6 +2,7 @@
 // oder offen – nichts verschwindet still. coverage() in requirements.ts zählt die erkannten Funktionen; hier steht, was der
 // Parser gar nicht verbraucht hat. Zu jedem offenen Punkt gehört der Weg, ihn von Hand zu bauen.
 import { dropLater } from './countOrder'
+import { unitDigits } from './numberWords'
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
 import { VNH5019 } from './bridge'
 import { SENSE_MAX_A } from './sense'
@@ -171,7 +172,7 @@ const sameCount = (r: Requirements, n: number): string | undefined => {
 /** Räume, Behälter und Geräte, um die es geht, ohne dass sie auf die Platine gehören */
 const PLACE = /^(?:(?:heiz)?kessel|boiler|(?:warmwasser|puffer|wasser)?speicher|(?:kühl|gefrier|schalt)?schrank|gefriertruhe|(?:gewächs|garten|treppen)?haus|raum|zimmer|(?:heizungs)?keller|garage|stall|beet|becken|teich|pool|aquarium|terrarium|(?:wasser)?tank|zisterne|ofen|etage|stockwerk|wohnung)$/i
 const COUNTED = /(?<![\wäöüß.,-])(\d{1,3}|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s*x?\s+([A-Za-zÄÖÜäöüß][\wÄÖÜäöüß-]{2,})/g
-const TYPE = /(?<![\w-])([A-Z]{2,}[A-Z0-9]*-?\d{2,}[A-Z0-9-]*)(?![\w-])/g
+const TYPE = /(?<![\w-])([A-Z]{2,}[A-Z0-9]*-?\d{2,}[A-Z0-9-]*|(?:bm[ep]|sht|mpu|lsm|icm|qmi|ssd13|sh11|pn5|ds3|vl53|tsl|veml|ina|tmc|drv|sx12|bq2|max|mcp)\d+[a-z0-9]*)(?![\w-])/g
 
 /** Steckerarten: im Wunsch, Bezeichnung, an den Bauteilen des Plans */
 const PLUGS: [RegExp, string, RegExp][] = [
@@ -188,7 +189,7 @@ function known(word: string): boolean {
 
 /** Alles aus dem Wunsch, was coverage() nicht zählt: Zahlen, Typnummern, Begriffe, unbekannte Hauptwörter */
 export function wishItems(text: string, req: Requirements, plan: DesignPlan, answers: ReadonlyMap<string, string> = new Map(), board?: Board): WishItem[] {
-  text = dropLater(text)   // ein späterer Ausbau ist nicht verlangt, er steht bei den Annahmen
+  text = unitDigits(dropLater(text))   // ein späterer Ausbau ist nicht verlangt, er steht bei den Annahmen; „drei Ampere" sind 3 Ampere
   const c: Ctx = { t: text.toLowerCase(), req, plan, answers, ...(board ? { board } : {}) }, out: WishItem[] = [], taken2: [number, number][] = []
   const add = (i: WishItem) => { if (!out.some(x => x.what === i.what)) out.push(i) }
   const warm = req.ambient === undefined ? undefined : ambientSaid(text)
@@ -244,8 +245,9 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     if (negated(a)) continue
     add({ what: m[0].trim(), ...numberState(num(m[1]), m[2], c.t.slice(Math.max(0, a - 25), b + 25), c) })
   }
-  for (const m of text.matchAll(TYPE)) {
-    const a = m.index!, b = a + m[0].length
+  for (const m0 of text.matchAll(TYPE)) {
+    // „bme680" klein geschrieben ist derselbe Baustein
+    const a = m0.index!, b = a + m0[0].length, m = [m0[0].toUpperCase(), m0[1].toUpperCase()]
     if (!free(a, b) || CORE.test(m[1])) continue
     taken2.push([a, b])
     if (typed.has(m[1].toLowerCase())) continue

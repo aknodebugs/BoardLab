@@ -162,6 +162,16 @@ export function parseKicadSymbols(text: string): LibSymbol[] {
 /** Abgeleitetes Symbol: Grafik und Pins stammen vom Elternsymbol, die Eigenschaften vom Kind. */
 export const mergeExtends = (sym: LibSymbol, parent: LibSymbol): LibSymbol => ({ ...sym, pins: parent.pins, shapes: parent.shapes, units: parent.units, hideNames: parent.hideNames, hideNumbers: parent.hideNumbers })
 
+/** Nächste Stufe einer Ableitung (MAX485E → MAX481E → LTC2850xS8); undefined = fertig. chain beginnt beim gewünschten Symbol */
+export function baseOf(chain: readonly LibSymbol[], lib: string): string | undefined {
+  const next = chain[chain.length - 1].extends
+  // eine beschädigte Bibliothek kann im Kreis erben
+  if (next && chain.some(s => s.name === next)) throw new Error(`Symbol ${lib}:${chain[0].name} erbt im Kreis (${[...chain.map(s => s.name), next].join(' → ')}).`)
+  return next || undefined
+}
+/** Kette vom gewünschten Symbol bis zum Ursprung zu einem Symbol: Zeichnung und Pins vom Ursprung, Eigenschaften vom ersten */
+export const joinChain = (chain: readonly LibSymbol[]): LibSymbol => chain.slice(0, -1).reduceRight((base, s) => mergeExtends(s, base), chain[chain.length - 1])
+
 export const PIN_TYPES: Record<string, string> = {
   input: 'Eingang', output: 'Ausgang', bidirectional: 'bidirektional', tri_state: 'Tri-State', passive: 'passiv', free: 'frei', unspecified: 'unbestimmt',
   power_in: 'Versorgung (Eingang)', power_out: 'Versorgung (Ausgang)', open_collector: 'Open Collector', open_emitter: 'Open Emitter', no_connect: 'nicht verbunden'
@@ -181,6 +191,14 @@ export interface LibIndexFile<R> { v: 1; built: string; items: R[]; grund?: { sy
 
 export const fpFromRow = (r: FpRow): FpEntry => ({ lib: r[0], name: r[1], descr: r[2], tags: r[3], pads: r[4], tht: !!r[5], model: r[6], has3d: !!r[7] })
 export const symFromRow = (r: SymRow): SymEntry => ({ lib: r[0], name: r[1], descr: r[2], keywords: r[3], footprint: r[4], datasheet: r[5], pins: r[6], ext: r[7], file: r[8] ?? '' })
+
+/** Ältere Verzeichnisse führen mehrstufig abgeleitete Symbole mit 0 Pins: aus der Kette nachtragen */
+export function fillPins(items: SymEntry[]): SymEntry[] {
+  const open = items.filter(e => e.ext && !e.pins); if (!open.length) return items
+  const all = new Map(items.map(e => [`${e.lib}:${e.name}`, e]))
+  for (const e of open) { let b: SymEntry | undefined = e; for (let i = 0; i < 20 && b?.ext && !b.pins; i++) b = all.get(`${e.lib}:${b.ext}`); e.pins = b?.pins ?? 0 }
+  return items
+}
 
 /** hay: Text zum Durchsuchen; flat: derselbe ohne Trennzeichen in den Wörtern („usb_c_receptacle" → „usbcreceptacle") */
 export interface Searchable<T> { items: T[]; hay: string[]; names: string[]; flat: string[] }

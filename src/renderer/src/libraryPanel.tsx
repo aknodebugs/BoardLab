@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Footprint, Shape, Vec2 } from '@core/model'
 import { arcPoints, drillOutline, padOutline } from '@core/geom'
 import {
-  chipSize, similar, fpFromRow, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, PIN_TYPES, searchable, searchLib, symFromRow, symPath,
+  baseOf, chipSize, fillPins, similar, fpFromRow, fpPath, joinChain, parseKicadFootprint, parseKicadSymbols, PIN_TYPES, searchable, searchLib, symFromRow, symPath,
   type FpEntry, type FpRow, type LibFootprint, type LibIndexFile, type LibSymbol, type Searchable, type SymEntry, type SymPin, type SymRow
 } from '@core/library/kicadLib'
 import { fmt } from './util'
@@ -18,7 +18,7 @@ let cache: Promise<Index> | undefined
 const getJson = async <T,>(url: string): Promise<T> => { const r = await fetch(url); if (!r.ok) throw new Error(url); return r.json() as Promise<T> }
 const getText = async (rel: string) => { const r = await fetch('/lib/' + rel.split('/').map(encodeURIComponent).join('/')); if (!r.ok) throw new Error('Datei fehlt in der Bibliothek: ' + rel); return r.text() }
 export const loadIndex = () => cache ??= Promise.all([getJson<LibIndexFile<FpRow>>('/lib/index/footprints.json'), getJson<LibIndexFile<SymRow>>('/lib/index/symbols.json')]).then(([f, s]) => {
-  const fp = f.items.map(fpFromRow), sym = s.items.map(symFromRow)
+  const fp = f.items.map(fpFromRow), sym = fillPins(s.items.map(symFromRow))
   return {
     fp: searchable(fp, e => `${e.descr} ${e.tags}`), sym: searchable(sym, e => `${e.descr} ${e.keywords} ${e.footprint}`),
     fpLibs: [...new Set(fp.map(e => e.lib))], symLibs: [...new Set(sym.map(e => e.lib))], built: f.built, grund: f.grund ?? s.grund
@@ -136,14 +136,15 @@ function SymbolDetail({ e, idx, go, showPdf, onPlaceSymbol }: { e: SymEntry; idx
     let dead = false
     const read = async (en: { lib: string; name: string; file: string }) => parseKicadSymbols(await getText(symPath(en))).find(s => s.name === en.name)
     ;(async () => {
-      let s = await read(e)
+      const s = await read(e)
       if (!s) throw new Error('Symbol nicht in der Datei gefunden')
-      if (s.extends) {
-        const pe = idx.sym.items.find(x => x.lib === e.lib && x.name === s!.extends)
-        const p = pe && await read(pe)
-        if (p) s = mergeExtends(s, p)
+      const chain = [s]
+      for (let b = baseOf(chain, e.lib); b; b = baseOf(chain, e.lib)) {
+        const pe = idx.sym.items.find(x => x.lib === e.lib && x.name === b), p = pe && await read(pe)
+        if (!p) throw new Error(`Das Symbol leitet von ${b} ab, das in der Bibliothek fehlt`)
+        chain.push(p)
       }
-      if (!dead) setSym(s)
+      if (!dead) setSym(joinChain(chain))
     })().catch(x => { if (!dead) setErr((x as Error).message) })
     return () => { dead = true }
   }, [e, idx])

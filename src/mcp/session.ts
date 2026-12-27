@@ -8,7 +8,7 @@ import { DEMOS, demoFile, findDemo } from '../core/demos'
 import { basename, dirname, extname, join, resolve } from 'node:path'
 import { DRV8871 } from '../core/design/modules'
 import { ESC_MAX } from '../core/design/esc'
-import { applyAnswerEx, blockQuestion, BUTTON_MAX, checkRequirements, coerceRequirements, controllerInText, coverage, INPUT_MAX, keepsUnbuildable, LIMITS, LOAD_SWITCH, missingLabel, namedSwitchSide, openQuestions, parseRequirements, validateRequirements, type Question, type Requirements } from '../core/design/requirements'
+import { applyAnswerEx, blockQuestion, BUTTON_MAX, checkRequirements, coerceRequirements, controllerInText, coverage, INPUT_MAX, keepsUnbuildable, LIMITS, LOAD_SWITCH, missingLabel, namedSwitchSide, openQuestions, parseRequirements, validateRequirements, withoutMissing, type Question, type Requirements } from '../core/design/requirements'
 import { availableControllers, availableText, CONTROLLERS, controllerFromValue, controllerShort, findController, gpioTable, type ControllerSpec } from '../core/design/controllers'
 const PROG_TEXT: Record<ControllerSpec['prog'], string> = {
   usb: 'USB im Chip (USB-C-Buchse an D+/D−, kein Wandler nötig)',
@@ -71,7 +71,8 @@ import { dskey, makeEntry, partsOf, samePart, withDatasheet } from '../core/data
 import type { DsRow } from '../core/datasheet/types'
 import { checkLayout } from '../core/edit/copper'
 import { refillZones } from '../core/edit/pour'
-import { runDrc, drcSummary, type DrcKind } from '../core/drc'
+import { besideBoard, strayCopper } from './handGeo'
+import { DRC_ORDER, runDrc, drcSummary, type DrcKind } from '../core/drc'
 import { mainsLimits, mainsNets } from '../core/safety/mains'
 import { designReview, designReviewSplit } from '../core/review/review'
 import { addWaiver, canWaive, makeWaiver, removeWaiver, WAIVER_AREA } from '../core/review/waivers'
@@ -87,7 +88,7 @@ import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, viaPlatingO
 import { filterNets, netIndexByName, netOverview, sortNets, type NetState } from '../core/edit/netOverview'
 import { addNet, addTracks, addVia, moveFootprint, removeItems, rotateFootprint } from '../core/edit/edit'
 import {
-  fpFromRow, fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, searchable, searchLib, symFromRow, symPath,
+  baseOf, fillPins, fpFromRow, fpPath, joinChain, parseKicadFootprint, parseKicadSymbols, searchable, searchLib, symFromRow, symPath,
   type FpEntry, type FpRow, type LibIndexFile, type LibSymbol, type Searchable, type SymEntry, type SymRow
 } from '../core/library/kicadLib'
 import {
@@ -247,6 +248,14 @@ const texts = (v: unknown) => Array.isArray(v) ? v.filter((x): x is string => ty
 /** Stand einer Projektdatei; ändert sie sich beim Lesen, gilt keiner */
 const stampOf = (p: string): FileStamp | null => { try { const a = statSync(p), hash = createHash('sha1').update(readFileSync(p)).digest('hex'), b = statSync(p); return a.mtimeMs === b.mtimeMs && a.size === b.size ? { mtime: a.mtimeMs, size: a.size, hash } : null } catch { return null } }
 const sameStamp = (a?: FileStamp | null, b?: FileStamp | null) => !!a && !!b && a.hash === b.hash && a.size === b.size
+/** So lang darf ein Wunsch sein (rund acht Seiten Text) */
+const WISH_CHARS = 20_000
+/** Via-Regel, die sich fertigen lässt: Bohrung kleiner als der Außendurchmesser, Restring nach dem Fertigungsprofil */
+function ringOk(drill: number, dia: number, fab: { name: string; viaRing: number }): void {
+  const n = (v: number) => String(Math.round(v * 1000) / 1000).replace('.', ',')
+  if (!(drill < dia)) throw new Error(`Die Bohrung (${n(drill)} mm) muss kleiner als der Außendurchmesser (${n(dia)} mm) sein. via_drill und via_diameter zusammen angeben.`)
+  if ((dia - drill) / 2 < fab.viaRing - 1e-9) throw new Error(`Der Kupferring um die Bohrung wäre nur ${n((dia - drill) / 2)} mm breit, ${fab.name} braucht mindestens ${n(fab.viaRing)} mm: via_diameter mindestens ${n(drill + 2 * fab.viaRing)} mm.`)
+}
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
@@ -347,6 +356,7 @@ export class Session {
     const dir = join(root, 'index')
     if (!existsSync(join(dir, 'symbols.json'))) throw new Error(`Bauteilbibliothek nicht gefunden (gesucht in ${root}). Ordner über BOARDLAB_LIB angeben oder in BoardLab im Bibliotheksfenster wählen.`)
     const sym = (JSON.parse(readFileSync(join(dir, 'symbols.json'), 'utf8')) as LibIndexFile<SymRow>).items.map(symFromRow)
+    fillPins(sym)
     const fp = (JSON.parse(readFileSync(join(dir, 'footprints.json'), 'utf8')) as LibIndexFile<FpRow>).items.map(fpFromRow)
     return this.idx = { dir: root, sym: searchable(sym, e => `${e.descr} ${e.keywords} ${e.footprint}`), fp: searchable(fp, e => `${e.descr} ${e.tags}`) }
   }
@@ -359,10 +369,11 @@ export class Session {
   loadSymbol(id: string): LibSymbol {
     const read = (e: SymEntry) => parseKicadSymbols(readFileSync(join(libraryDir(), symPath(e)), 'utf8')).find(s => s.name === e.name)
     const e = this.symEntry(id)
-    let s = read(e)
+    const s = read(e)
     if (!s) throw new Error(`Symbol ${id} steht im Index, aber nicht in der Bibliotheksdatei.`)
-    if (s.extends) { const p = read(this.symEntry(e.lib + ':' + s.extends)); if (p) s = mergeExtends(s, p) }
-    return s
+    const chain = [s]
+    for (let b = baseOf(chain, e.lib); b; b = baseOf(chain, e.lib)) { const p = read(this.symEntry(e.lib + ':' + b)); if (!p) throw new Error(`Symbol ${id} leitet von ${e.lib}:${b} ab, das in der Bibliotheksdatei fehlt. Ohne dieses hat es keine Pins.`); chain.push(p) }
+    return joinChain(chain)
   }
   loadFootprint(id: string): Footprint | null {
     // Bauformen aus der importierten Projektdatei (z. B. „EasyEDA:…") stehen am Schaltplan
@@ -580,12 +591,13 @@ export class Session {
     }
   }
   checkLayout(a: { clearance?: number }) {
-    const c = checkLayout(this.need(), a.clearance ?? 'rules')
+    const b = this.need(), c = checkLayout(b, a.clearance ?? 'rules'), out = strayCopper(b), away = b.footprints.filter(f => f.ref && f.pads.length > 0 && f.pads.every(p => besideBoard(b, p.at))).map(f => f.ref)
     return {
       open_connections: c.airwires.slice(0, 100).map(w => ({ net: this.netName(w.net), from: { x: r2(w.a.x), y: r2(w.a.y) }, to: { x: r2(w.b.x), y: r2(w.b.y) }, length: r2(Math.hypot(w.a.x - w.b.x, w.a.y - w.b.y)) })),
       open_total: c.airwires.length,
-      problems: c.clashes.slice(0, 100).map(k => ({ kind: k.short ? 'short' : 'clearance', gap: r2(k.gap), what: k.what, layer: k.layer, at: { x: r2(k.at.x), y: r2(k.at.y) } })),
-      problems_total: c.clashes.length
+      problems: [...c.clashes.slice(0, 100).map(k => ({ kind: k.short ? 'short' : 'clearance', gap: r2(k.gap), what: k.what, layer: k.layer, at: { x: r2(k.at.x), y: r2(k.at.y) } })), ...out.slice(0, 20).map(o => ({ kind: 'outside', what: o.what, ...(o.layer ? { layer: o.layer } : {}), at: { x: r2(o.at.x), y: r2(o.at.y) } }))],
+      problems_total: c.clashes.length + out.length,
+      ...(away.length ? { beside_board: `${away.length === 1 ? 'Ein Bauteil liegt' : `${away.length} Bauteile liegen`} neben der Platine: ${away.slice(0, 20).join(', ')}${away.length > 20 ? ' …' : ''}` } : {})
     }
   }
   commit(b: Board) { this.board = b.pours?.length && b !== this.board ? refillZones(b).board : b }
@@ -885,6 +897,7 @@ export class Session {
 
   // ---------- Regeln und Regelprüfung ----------
   runDrc(a: { kind?: string; limit?: number }) {
+    if (a.kind && !DRC_ORDER.includes(a.kind as DrcKind)) throw new Error(`Art ${a.kind} gibt es nicht. Vorhanden: ${DRC_ORDER.join(', ')}.`)
     const r = runDrc(this.need()), lim = a.limit ?? 60
     const list = r.violations.filter(v => !a.kind || v.kind === a.kind)
     return {
@@ -906,6 +919,7 @@ export class Session {
     if (a.track_width !== undefined) next.trackStd = undefined
     if (a.clearance !== undefined) next.clearanceStd = undefined
     if (a.via_drill !== undefined || a.via_diameter !== undefined) next.viaStd = undefined
+    if (a.via_drill !== undefined || a.via_diameter !== undefined) ringOk(next.viaDrill, next.viaDia, fabOf(next, b))
     if (a.mains_category) next.mainsOvc = a.mains_category === 'III' ? 3 : undefined
     if (a.via_plating_um !== undefined) next.viaPlating = a.via_plating_um > 0 ? a.via_plating_um / 1000 : undefined
     this.board = { ...b, rules: next }
@@ -917,6 +931,7 @@ export class Session {
     if (i < 0 && !a.nets?.length) throw new Error('Eine neue Netzklasse braucht Netze (nets), z. B. ["+5V", "GND"] oder Muster wie "V*".')
     const old = i >= 0 ? r.classes[i] : { name: a.name, nets: [] }
     const c = { ...old, nets: a.nets ?? old.nets, clearance: a.clearance ?? old.clearance, inner: a.inner_clearance ?? old.inner, ...(a.all_layers ? { allLayers: true } : {}), trackWidth: a.track_width ?? old.trackWidth, ...(a.track_width !== undefined ? { trackStd: undefined } : {}), current: a.current ?? old.current, viaDrill: a.via_drill ?? old.viaDrill, viaDia: a.via_diameter ?? old.viaDia, color: a.color === '' ? undefined : a.color?.toLowerCase() ?? old.color }
+    if (a.via_drill !== undefined || a.via_diameter !== undefined) ringOk(c.viaDrill ?? r.viaDrill, c.viaDia ?? r.viaDia, fabOf(r, b))
     this.board = { ...b, rules: { ...r, classes: i >= 0 ? r.classes.map((k, x) => x === i ? c : k) : [...r.classes, c] } }
     const known = new Set(b.nets.map(bare))
     const unknown = c.nets.filter(n => !n.includes('*') && !known.has(bare(n)))
@@ -972,8 +987,9 @@ export class Session {
     const net = this.net(a.net), layer = this.layer(a.layer), w = a.width ?? netRules(this.need())[net]?.width ?? rulesOf(this.need()).trackWidth
     const skew = a.points.slice(1).filter((p, i) => { const dx = Math.abs(p.x - a.points[i].x), dy = Math.abs(p.y - a.points[i].y); return dx > 1e-3 && dy > 1e-3 && Math.abs(dx - dy) > 1e-3 }).length
     if (skew) throw new Error(`${skew} Abschnitt(e) liegen schräg. Leiterbahnen nur waagerecht, senkrecht oder im 45°-Winkel – einen Eckpunkt dazwischen setzen.`)
+    const had = this.copperCount()
     this.commit(addTracks(this.need(), a.points.slice(1).map((p, i) => ({ layer, a: a.points[i], b: p, w, net }))))
-    return { added_segments: a.points.length - 1, width: w, check: this.summary().layout_check }
+    return { added_segments: a.points.length - 1, width: w, ...this.strays(had), check: this.summary().layout_check }
   }
   /** Bahnen und Vias eines Netzes entfernen – alle, in einem Rechteck oder die eine an einem Punkt. Ohne das ließe sich eine falsche Bahn nicht mehr zurücknehmen. */
   removeTracks(a: { net?: string; layer?: string; area?: { x: number; y: number; width: number; height: number }; at?: { x: number; y: number }; vias?: boolean }) {
@@ -992,11 +1008,18 @@ export class Session {
     this.commit(removeItems(b, [...tracks.map(x => ({ k: 'track' as const, i: x.i })), ...vias.map(x => ({ k: 'via' as const, i: x.i }))]))
     return { removed_tracks: tracks.length, removed_vias: vias.length, segments: tracks.slice(0, 20).map(({ t }) => ({ layer: t.layer, from: { x: r2(t.a.x), y: r2(t.a.y) }, to: { x: r2(t.b.x), y: r2(t.b.y) }, width: r2(t.w) })), check: this.summary().layout_check }
   }
+  private copperCount = () => ({ tracks: this.need().tracks.length, vias: this.need().vias.length })
+  /** Neu gesetztes Kupfer neben der Platine sofort nennen: meist stimmen die Koordinaten nicht */
+  private strays(had: { tracks: number; vias: number }): { problems?: string[] } {
+    const b = this.need(), l = strayCopper(b, had), bb = b.bbox, n = (v: number) => String(r2(v)).replace('.', ',')
+    return l.length ? { problems: [...l.slice(0, 5).map(x => x.what), `Die Platine reicht von ${n(bb.minX)}/${n(bb.minY)} bis ${n(bb.maxX)}/${n(bb.maxY)} mm.`] } : {}
+  }
   addVia(a: { net: string; x: number; y: number; diameter?: number; drill?: number }) {
     const { via } = this.routing(this.need()), drill = a.drill ?? Math.min(via.drill, a.diameter ?? Infinity), d = a.diameter ?? Math.max(via.d, r2(drill + via.d - via.drill))
     if (!(drill < d)) throw new Error(`Die Bohrung (${drill} mm) muss kleiner als der Außendurchmesser (${d} mm) sein.`)
-    this.commit(addVia(this.need(), { at: { x: a.x, y: a.y }, d, drill, net: this.net(a.net) }))
-    return { check: this.summary().layout_check }
+    const net = this.net(a.net), had = this.copperCount()
+    this.commit(addVia(this.need(), { at: { x: a.x, y: a.y }, d, drill, net }))
+    return { ...this.strays(had), check: this.summary().layout_check }
   }
   /** Prüfpunkt an einem Netz: Vorschläge (preview) oder setzen (choice = Index aus der Vorschau, sonst der beste). */
   addTestPoint(a: { net: string; side?: 'auto' | 'top' | 'bottom'; size?: number; near?: { x: number; y: number }; choice?: number; preview?: boolean }) {
@@ -1048,6 +1071,8 @@ export class Session {
   private boardRefs(): string[] { return this.need().footprints.map(f => f.ref).filter(Boolean) }
   schematicAddPart(a: { symbol: string; value?: string; footprint?: string; ref?: string }) {
     const def = this.loadSymbol(a.symbol)
+    // Rahmen, Logos und Kühlkörper haben von sich aus keine Pins; bei allen anderen ließe sich nichts anschließen
+    if (!def.pins.length && !/^(?:Mechanical|Graphic|Auxiliary_Items):/.test(a.symbol)) throw new Error(`Symbol ${a.symbol} hat keine Pins und lässt sich nicht anschließen. Mit search_library ein anderes suchen.`)
     if (a.footprint && !this.loadFootprint(a.footprint)) throw new Error(`Footprint ${a.footprint} gibt es in der Bibliothek nicht. Mit search_library (kind "footprint") suchen.${grundNote()}`)
     if (a.ref && this.sch().symbols.some(y => y.ref === a.ref)) throw new Error(`Bezeichner ${a.ref} ist schon vergeben.`)
     if (a.ref) this.notBoardOnly(a.ref)
@@ -1467,6 +1492,7 @@ export class Session {
   private wishKey = (r: Requirements) => r.summary.trim().slice(0, 500)
   /** Anforderungen aus Text und/oder Objekt: Objekt geht vor, der Stichwort-Parser füllt den Rest. */
   requirementsOf(a: DesignArgs): { req: Requirements; known: string[]; dropped: string[]; answered: string[]; notUnderstood: { field: string; answer: string; why: string }[]; notes: string[]; kept: string[]; /** Antworten und Zuordnungen, die gelten */ said: ReadonlyMap<string, string>; fns?: Fn[]; fed?: Fed } {
+    this.sane(a)
     const own = String(a.text ?? (a.requirements as { summary?: string } | undefined)?.summary ?? '')
     // requirements ohne text und ohne summary (kleine Modelle lassen beides gern weg): Der zuletzt geplante Wunsch gilt
     // weiter – sonst liefe der Schutz gegen stilles Ersetzen ins Leere. Nicht bei text: '' (strikter Modus, siehe unten).
@@ -1508,8 +1534,10 @@ export class Session {
       }
       if (Object.keys(fix).length) req = coerceRequirements({ ...o, ...fix }, basis)
     }
+    const before = req.missing ?? []
     const answered: string[] = [], notUnderstood: { field: string; answer: string; why: string }[] = []
     for (const [field, answer] of [...dec.answers]) {
+      this.inTime()
       if (isNote(field)) continue
       // „egal", „entscheide du": der Vorschlag gilt – nur wo es einen gibt (nie beim gewünschten Controller)
       const own = catalogAnswer(req, field, answer), idea = !own && leavesOpen(answer) ? suggestionFor(req, known, field, text) : ''
@@ -1521,8 +1549,9 @@ export class Session {
     // „fehlt im Baukasten" bewusst weglassen: nach dem Stichwort vor dem Doppelpunkt („Display", „SD-Karte")
     for (const d of a.drop_missing ?? []) if (typeof d === 'string' && d.trim()) dec.dropped.add(d.trim().toLowerCase())
     const gone = (m: string) => [...dec.dropped].some(d => missingLabel(m).toLowerCase().includes(d) || d.includes(missingLabel(m).toLowerCase()))
-    const dropped = (req.missing ?? []).filter(gone)
-    if (dropped.length) { const rest = req.missing!.filter(m => !gone(m)); req = { ...req, missing: rest }; if (!rest.length) delete req.missing }
+    // Was eine Antwort schon herausgenommen hat, gehört genauso in die Liste – sonst verschwände es aus der Abdeckung
+    const dropped = [...new Set([...before, ...(req.missing ?? [])])].filter(gone)
+    if (req.missing?.some(gone)) req = withoutMissing(req, gone)
     if (!strict && key) this.lastWish = key
     // bewusst bei etwas nicht Baubarem geblieben („Bei STM32 bleiben (nicht baubar)"): Diese Frage wird nicht noch einmal gestellt
     const kept = [...dec.answers].filter(([, v]) => keepsUnbuildable(v)).map(([f]) => f)
@@ -1624,6 +1653,16 @@ export class Session {
       next: 'plan_design mit diesen requirements aufrufen.'
     }
   }
+  /** Unsinnig große Angaben ablehnen, bevor gerechnet wird: 10 Millionen Ampere oder ein 200-kB-Text legten sonst den ganzen Server lahm */
+  private sane(a: DesignArgs): void {
+    const long = Math.max(String(a.text ?? '').length, String((a.requirements as { summary?: unknown } | undefined)?.summary ?? '').length, ...Object.values(a.answers ?? {}).map(v => String(v).length))
+    if (long > WISH_CHARS) throw new Error(`Der Text ist mit ${long} Zeichen zu lang, möglich sind ${WISH_CHARS}. Bitte auf das kürzen, was die Platine können soll.`)
+    if (/\S{1000}/.test(String(a.text ?? ''))) throw new Error('Im Text stehen über 1000 Zeichen ohne Leerzeichen. Das ist kein Wunsch in Worten – bitte beschreiben, was die Platine können soll.')
+    if ((a.functions?.length ?? 0) > 200) throw new Error(`functions hat ${a.functions!.length} Einträge, möglich sind 200. Gleiches mit count zusammenfassen.`)
+    for (const f of (a.functions ?? []) as { kind?: string; name?: string; amps?: number; volts?: number; count?: number }[]) for (const [k, max, unit] of [['amps', 1000, ' A'], ['volts', 1000, ' V'], ['count', 1000, '']] as const) if (typeof f?.[k] === 'number' && !(Math.abs(f[k]!) <= max)) throw new Error(`functions: ${f.kind}${f.name ? ` „${String(f.name).slice(0, 60)}"` : ''} mit ${k} ${f[k]} ist nicht möglich, höchstens ${max}${unit}.`)
+  }
+  /** Die Wunschanalyse rechnet am Stück; zwischen den Schritten auf die Frist des Aufrufs sehen */
+  private inTime(): void { if (this.cancelled?.()) throw new Cancelled(); if (this.deadline && Date.now() > this.deadline) throw new Error('Der Wunsch ist zu umfangreich, die Auswertung dauert zu lange. Bitte kürzer fassen oder in mehrere Platinen aufteilen.') }
   planDesign(a: DesignArgs) {
     // nur Antworten nachgereicht (answers ohne text): der zuletzt geplante Wunsch gilt weiter
     if (!a.text && !a.requirements && this.lastArgs && (a.answers || a.drop_missing || a.wish_notes || a.functions)) a = { ...this.lastArgs, ...a }
@@ -1632,6 +1671,7 @@ export class Session {
     const strict = a.text === '', wish = String(a.text || req.summary)
     // Rückfragen passend zum Gerät, Annahmen und Freigabe (questions.ts); der Entwurfsablauf der App (text: '') führt sie selbst
     const brief = strict ? undefined : this.brief(req, known, wish, kept, a.approval, fed), wait = !brief || brief.questions.length > 0
+    this.inTime()
     const plan = this.plan = planDesign(brief ? brief.now : req); this.planDoc = this.docs
     this.planDropped = [...dropped, ...(brief?.dropped ?? [])]
     this.lastArgs = { ...(a.text !== undefined ? { text: a.text } : {}), ...(a.requirements ? { requirements: a.requirements } : {}) }
@@ -1661,7 +1701,8 @@ export class Session {
     if (unused.length) notes.push(`Aus functions nicht verwendet: ${unused.join('; ')}.`)
     return {
       // das Wichtige zuerst: lange Ergebnisse werden für kleine Modelle gekürzt
-      buildable: blocking.length === 0,
+      // ohne Aufgabe gibt es nichts zu bauen, auch wenn nichts sperrt
+      buildable: blocking.length === 0 && !questions.some(q => q.field === 'zweck'),
       ready,
       blocking,
       ...(gaps.length ? { main_missing: gaps } : {}), ...weaker(every),

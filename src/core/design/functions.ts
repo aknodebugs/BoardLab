@@ -7,7 +7,7 @@ import { DRV8871, motorDriver } from './modules'
 import type { FullCoverage } from './wish'
 import { controllerById, controllerShort } from './controllers'
 import { ledsFor } from './pixels'
-import { missingLabel, type Requirements } from './requirements'
+import { cellsAtTerminal, missingLabel, type Requirements } from './requirements'
 import { inText, near, ntcIn, unitValue } from './fnValues'
 
 export const FN_KINDS = ['motor', 'esc', 'stepper', 'servo', 'load', 'relay', 'fan4', 'led', 'led_strip', 'buzzer', 'button', 'input', 'estop', 'encoder', 'analog', 'loop420', 'ntc', 'climate', 'sensor', 'imu', 'display', 'sd', 'rfid', 'can', 'rs485', 'i2c', 'radio', 'lora', 'usb_data', 'battery', 'charger', 'solar', 'supply_in', 'supply_out', 'current_sense', 'voltage_sense', 'signal_in', 'other'] as const
@@ -89,7 +89,7 @@ function noDriver(fns: readonly Fn[], r: Requirements): string {
 }
 export function checkFns(list: readonly Fn[], plan: DesignPlan, said: readonly string[] = []): Gap[] {
   const own = (re: RegExp) => said.some(f => re.test(f)), text = plan.req.summary.toLowerCase(), any = own(/^(?:aendern|anzahl)$/), out: Gap[] = [], r = plan.req, sum = new Map<FnKind, number>()
-  const free: [RegExp, RegExp][] = [[/^(?:load|relay|buzzer)$/, /^(?:counts\.load|relais\.|exit\.last)/], [/^motor$/, /^(?:counts\.motor|drohne\.motor|exit\.motor)/], [/^led$/, /^counts\.led/], [/^button$/, /^(?:counts\.button|exit\.fehlt\.\d+ Taster)/], [/^input$/, /^counts\.input/], [/^(?:supply_in|battery)$/, /^(?:power|akku\.art|cells|acSupply)/]]
+  const free: [RegExp, RegExp][] = [[/^(?:load|relay|buzzer)$/, /^(?:counts\.load|relais\.|exit\.last)/], [/^motor$/, /^(?:counts\.motor|drohne\.motor|exit\.motor)/], [/^led$/, /^counts\.led/], [/^button$/, /^(?:counts\.button|exit\.fehlt\.\d+ Taster)/], [/^input$/, /^counts\.input/], [/^(?:supply_in|battery)$/, /^(?:power|akku\.art|batterie\.art|cells|acSupply|exit\.fehlt\.LiFePO4)/]]
   /** Der Nutzer hat zu dieser Art selbst geantwortet. Entschieden ist der Punkt nur, solange die Funktion überhaupt gebaut wird */
   const decided = (k: FnKind) => any && !/^(?:supply_in|battery)$/.test(k) || free.some(([x, a]) => x.test(k) && own(a))
   /** Was der Satz selbst verlangt, bleibt neben der Antwort als bewusste Abweichung stehen; was nur in der Liste stand, hat die Antwort berichtigt */
@@ -104,6 +104,8 @@ export function checkFns(list: readonly Fn[], plan: DesignPlan, said: readonly s
     // Lastausgänge teilen sich Lasten, Relais und Summer
     if (k === 'relay') got -= pins('load'); if (k === 'buzzer') got -= pins('load') + pins('relay')
     if (got < 0) got = 0
+    // „Autobatterie", „6 AA" stehen nur in der Liste, nicht im Satz: Sie speisen die Platine über die Klemme
+    if (k === 'battery' && !got && r.power.source === 'dc' && fns.some(f => f.kind === k && !!f.name && cellsAtTerminal(f.name.toLowerCase()))) got = 1
     // eine Schiene oder ein Bus reicht für mehrere Teilnehmer; can, rs485: jede gezählte Schnittstelle braucht ihren eigenen Transceiver
     const need = /^(?:i2c|radio|usb_data|battery|charger|supply_in|supply_out|climate|sensor|current_sense|voltage_sense|solar)$/.test(k) ? 1 : want
     if (got < need) put(`${d.name}${who ? ` (${who})` : ''}${got > 0 || need > 1 ? `: ${need} gewünscht, ${got} geplant` : ''}`, (k === 'motor' && noDriver(fns, r)) || d.how, got > 0 && decided(k), numberSaid(text, need))

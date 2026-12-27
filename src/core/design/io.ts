@@ -406,7 +406,7 @@ function planEstop(c: IoCtx) {
 // ---------------------------------------------------------------- Wunsch lesen
 
 const NUM_WORD: Record<string, number> = { ein: 1, eine: 1, einen: 1, einem: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8 }
-const NUM = '(?<![\\wäöüß.,-])(\\d{1,2}|zwei|drei|vier|fünf|sechs|sieben|acht)(?:\\s*x\\s*|\\s*×\\s*|\\s+)'
+const NUM = '(?<![\\wäöüß.,-])(\\d{1,4}|zwei|drei|vier|fünf|sechs|sieben|acht)(?:\\s*x\\s*|\\s*×\\s*|\\s+)'
 /** Eigenschaftswörter zwischen Zahl und Anschluss („2 kleine analoge Eingänge“), keine Einheit und kein Bindewort („24 V und Poti“) */
 const ADJ = '(?:(?!(?:und|oder|an|den|der|einen|einer|einem|eine)\\s)[a-zäöüß-]{2,}(?:e|en|er|es)\\s+){0,2}?'
 export const ANA_KEY = 'analog\\w*[\\s-]*(?:(?:mess|fühler|sensor)?-?eing[aä]ng\\w*|inputs?|sensor\\w*|fühler\\w*|(?:boden)?feuchte\\w*)|analogeing[aä]ng\\w*|\\badc[\\s-]*(?:eing[aä]ng\\w*|inputs?|kan[aä]l\\w*)|(?:eing[aä]ng\\w*|inputs?)\\s+(?:für\\s+|mit\\s+)?0\\s*-\\s*(?:5|10)\\s*-?\\s*v|sensor\\w*\\s+(?:mit\\s+)?0\\s*-\\s*(?:5|10)\\s*-?\\s*v|0\\s*-\\s*(?:5|10)\\s*-?\\s*v[\\s-]*(?:eing[aä]ng\\w*|inputs?|signal\\w*|sensor\\w*)|\\bpotis?\\b|potentiometer\\w*|potenziometer\\w*|dreh-?(?:regler|kn[oö]pf)\\w*|schieberegler\\w*'
@@ -423,15 +423,15 @@ function blank(t: string, ids: readonly IoId[]): string {
 export const withoutIo = (text: string): string => { const t = text.toLowerCase(); return blank(t, IO_IDS.filter(id => new RegExp(KEYS[id]).test(t))) }
 /** Netze am Controller, an denen ein gebauter Anschluss zu erkennen ist */
 export const IO_NET: Record<IoId, RegExp> = { ana_in: /^AIN\d+$/, ntc_in: /^NTC\d+$/, fan4: /^FAN\d+_PWM$/, encoder: /^ENC\d+_A$/, stepper: /^STEP\d+$/, estop: /^ESTOP_MCU$/ }
-export interface IoWish { extras: IoId[]; counts: Partial<Record<IoId, number>>; known: string[]; anaRange?: AnaRange; stepperType?: StepperType; stepperCurrent?: number; ntcR?: NtcR; /** Text ohne die gefundenen Anschlüsse (gleich lang), damit sie nicht noch einmal als Last, Eingang oder Taster zählen */ rest: string }
+export interface IoWish { extras: IoId[]; counts: Partial<Record<IoId, number>>; known: string[]; /** genannte Anzahl über der Höchstzahl */ over: [IoId, number][]; anaRange?: AnaRange; stepperType?: StepperType; stepperCurrent?: number; ntcR?: NtcR; /** Text ohne die gefundenen Anschlüsse (gleich lang), damit sie nicht noch einmal als Last, Eingang oder Taster zählen */ rest: string }
 /** Liest die Anschlüsse aus dem klein geschriebenen Wunsch. present = Vorkommen ohne Verneinung */
 export function readIo(t: string, present: (t: string, re: string) => boolean): IoWish {
-  const out: IoWish = { extras: [], counts: {}, known: [], rest: t }
+  const out: IoWish = { extras: [], counts: {}, known: [], over: [], rest: t }
   for (const id of IO_IDS) {
     if (!present(t, KEYS[id])) continue
     out.extras.push(id)
     const m = new RegExp(`${NUM}${ADJ}(?:${KEYS[id]})`).exec(t), n = m ? NUM_WORD[m[1]] ?? Number(m[1]) : 0
-    if (n > 0 && id !== 'estop') { out.counts[id] = Math.min(n, IO_MAX[id]); out.known.push('counts.' + id) }
+    if (n > 0 && id !== 'estop') { out.counts[id] = Math.min(n, IO_MAX[id]); out.known.push('counts.' + id); if (n > IO_MAX[id]) out.over.push([id, n]) }
   }
   if (out.extras.includes('ana_in')) { const v = /(?<![\d.,])0\s*-\s*(5|10)\s*-?\s*v/.exec(t); if (v) { out.anaRange = Number(v[1]) as AnaRange; out.known.push('anaRange') } }
   if (out.extras.includes('ntc_in')) {

@@ -1,7 +1,7 @@
 // Mengen, die für jedes Stück von etwas gelten: „4 Rolläden, je Rolladen 2 Relais und 2 Taster" sind 8 Relais und 8 Taster. Jedes „je", „pro",
 // „jeweils", „jeder" im Satz bekommt einen Vermerk, was daraus wurde. Bleibt eines offen oder mehrdeutig, fragt doubts.ts nach.
 const WORD: Record<string, number> = { ein: 1, eine: 1, einem: 1, einen: 1, einer: 1, zwei: 2, zwo: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10, elf: 11, zwölf: 12 }
-export const N = `(\\d{1,2}|${Object.keys(WORD).join('|')})`, num = (s: string): number => WORD[s.toLowerCase()] ?? Number(s)
+export const N = `(\\d{1,4}|${Object.keys(WORD).join('|')})`, num = (s: string): number => WORD[s.toLowerCase()] ?? Number(s)
 export const NO_UNIT = '(?![\\d]|[.,]\\d|\\s*-?\\s*(?:v|volt|m?a|ampere|amp|w|watt|mm|cm|m|[kmg]?hz|%|°c?)(?![a-zäöüß]))'
 /** Was gezählt auf die Platine kommt. Reihenfolge der Endungen: Einzahl und Mehrzahl, auch gebeugt */
 export const KIND = '(?<![\\wäöüß])((?:[a-zäöüß]+-)?(?:[a-zäöüß]*(?:relais|relays?|taster[n]?|eing[aä]nge?n?|ausg[aä]nge?n?|endschaltern?|optokopplern?|ventile?n?|pumpen?|lüftern?|lampen?|leuchten?|strahlern?|kan[aä]len?|motor(?:en)?|heizung(?:en)?|heizmatten?|heizst[aä]be?n?|(?:reed|tür|fenster|magnet)kontakte?n?|schwimmerschaltern?)|leds?|outputs?|inputs?|buttons?))(?![\\wäöüß])'

@@ -5,7 +5,7 @@ import { readdir, readFile, writeFile, mkdir } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { kicadModelRel, parseKicadSymbols, type FpRow, type SymRow } from '../src/core/library/kicadLib'
+import { baseOf, joinChain, kicadModelRel, parseKicadSymbols, type FpRow, type LibSymbol, type SymRow } from '../src/core/library/kicadLib'
 
 const root = resolve(process.argv[2] ?? process.env.BOARDLAB_LIB ?? join(fileURLToPath(new URL('.', import.meta.url)), '..', '..', 'BoardLab-Bibliothek'))
 const sub = async (prefix: string) => (await readdir(root)).find(n => n.toLowerCase().startsWith(prefix))
@@ -66,11 +66,13 @@ async function main() {
       try { return parseKicadSymbols(await readFile(path, 'utf8')).map(s => ({ lib, file, s })) } catch { bad++; return [] }
     })
     const all = parsed.flat()
-    const pinsOf = new Map(all.map(x => [`${x.lib}:${x.s.name}`, x.s.pins.length]))
+    const byId = new Map(all.map(x => [`${x.lib}:${x.s.name}`, x.s]))
+    // über alle Stufen der Ableitung (MAX485E → MAX481E → LTC2850xS8)
+    const pinsOf = (lib: string, s: LibSymbol) => { const chain = [s]; try { for (let b = baseOf(chain, lib); b; b = baseOf(chain, lib)) { const p = byId.get(`${lib}:${b}`); if (!p) return 0; chain.push(p) } } catch { return 0 } return joinChain(chain).pins.length }
     for (const { lib, file, s } of all) {
       const p = s.props
       symRows.push([lib, s.name, p.Description ?? p.ki_description ?? '', p.ki_keywords ?? '', p.Footprint ?? '', /^(~|)$/.test(p.Datasheet ?? '') ? '' : p.Datasheet,
-        s.extends ? pinsOf.get(`${lib}:${s.extends}`) ?? 0 : s.pins.length, s.extends, file === '' ? '*' : file === s.name ? '' : file])
+        pinsOf(lib, s), s.extends, file === '' ? '*' : file === s.name ? '' : file])
     }
   }
   symRows.sort((a, b) => a[0].localeCompare(b[0]) || a[1].localeCompare(b[1]))

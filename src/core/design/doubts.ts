@@ -3,6 +3,7 @@
 import { readOrder } from './countOrder'
 import { STRIP_MAX, stripIn, stripOuts, withoutStripOuts } from './pixels'
 import { BUTTON_MAX, COUNT_MAX, countCapText, fixTypos, INPUT_MAX, type Requirements } from './requirements'
+import { orderedPieces } from './numberWords'
 import { catOf, KIND, N, NO_UNIT, num, type Cat, type MarkItem } from './spread'
 
 export type CountCat = Exclude<Cat, 'strip'>
@@ -67,6 +68,9 @@ export function doubts(text: string, r: Requirements): Doubt[] {
   // „vier Kanäle", und nichts davon ist geplant
   const ch = /(?<![\wäöüß.,-])(\d{1,2}|zwei|drei|vier|fünf|sechs|acht)\s*-?\s*kan[aä]le?(?![a-zäöüß])/i.exec(rest)
   if (ch && num(ch[1]) > 1 && !capped && !/adc|analog|can(?![a-zäöüß])|rs-?485|oszi|wlan|funk/i.test(rest) && !(['load', 'input', 'button', 'motor', 'led'] as const).some(c => planned(r, c) >= num(ch[1]))) add({ field: 'anzahl.load', quote: ch[0], question: `„${ch[0]}": Wie viele geschaltete Ausgänge sollen es sein?`, why: 'Die Zahl steht im Wunsch, geplant ist weniger.', options: [...new Set([num(ch[1]), planned(r, 'load')])].map(n => ({ text: say('load', n), set: { load: n } })) })
+  // „Relais für 24 V, ich brauche 4 Stück": vier Platinen oder vier Relais?
+  const op = orderedPieces(text), last = op && op.n > 1 && op.n <= COUNT_MAX ? [...text.slice(0, op.at).matchAll(new RegExp(KIND, 'gi'))].pop() : undefined, lc = last && catOf(last[1]) as CountCat
+  if (op && last && lc && !capped && planned(r, lc) === 1 && !new RegExp(`${N}\\s*(?:x\\s*)?(?:[\\wäöüß-]+\\s+)?$`, 'i').test(text.slice(0, last.index))) add({ field: `anzahl.${lc}`, quote: op.quote, question: `„${op.quote}": Sind ${op.n} Platinen gemeint oder ${say(lc, op.n)} auf jeder?`, why: 'Der Satz lässt beides zu.', options: [{ text: `${op.n} Platinen, je ${say(lc, 1)}`, set: { [lc]: 1 } }, { text: `${say(lc, op.n)} je Platine`, set: { [lc]: op.n } }] })
   if (pixel) for (const d of stripDoubt(t, r)) add(d)
   return out
 }
