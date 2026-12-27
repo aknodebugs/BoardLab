@@ -20,6 +20,7 @@ import { priceEstimate, type BoardPrice } from '../export/price'
 import { analyzeEmc, type EmcResult, type DecapInfo } from '../emc/analyze'
 import { DECAP_MAX_MM } from '../emc/decoupling'
 import { deadPours, planeCuts } from '../emc/planes'
+import { isolatedNets } from './isolation'
 import { railVoltage } from '../parts/resolve'
 import { isPlane } from '../stackup'
 import { neededWidth, trackLoads, type ViaFlowInput } from '../current/ampacity'
@@ -371,7 +372,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   if (gap) reserve[below[0]] = { key: 'Abstand unter der Zusage des Fertigers', marks: { Unterschreitung: Math.round(((gap.limit ?? 0) - (gap.value ?? 0)) * 1000) / 1000 } }
   // Rückweg: Eine zerschnittene Masseebene, schnelle Signale über einem Spalt und Flächen ohne Anbindung melden Regelprüfung und Netzliste nicht
   const mark = (key: string, l: { name: string; v: number; say: string }[]) => { if (!l.length) return []; const t = `${key}: ${list(l.map(x => x.say))}`, m: Record<string, number> = {}; for (const x of l) m[x.name] = r1((m[x.name] ?? 0) + x.v); reserve[t] = { key, marks: m }; return [t] }
-  const crossed = new Map<number, number>(); for (const s of emc?.slots ?? []) if (s.fast) crossed.set(s.net, (crossed.get(s.net) ?? 0) + 1)
+  const crossed = new Map<number, number>(); const apart = new Set(isolatedNets(board)); for (const s of emc?.slots ?? []) if (s.fast && !apart.has(s.net)) crossed.set(s.net, (crossed.get(s.net) ?? 0) + 1)
   const way = [
     ...mark('Signal in der Masseebene', planeCuts(board).cuts.map(c => ({ name: `${netName(c.net)} ${c.layer}`, v: c.length, say: `${netName(c.net)} auf ${c.layer}, ${de(c.length)} mm` }))),
     ...mark('Schnelles Signal über einem Spalt der Bezugsfläche', [...crossed].map(([n, k]) => ({ name: netName(n), v: k, say: k > 1 ? `${netName(n)} (${k})` : netName(n) }))),

@@ -49,6 +49,8 @@ console.log('Signale in inneren Masseebenen')
   // Signallage mit Massefüllung neben einer sauberen Ebene; ohne die saubere Ebene ist es ein Befund
   const busy = (second: boolean) => { const m = four(); if (second) m.zone('GND', 'In1.Cu', 0, 0, 60, 40); m.zone('GND', 'In2.Cu', 0, 0, 60, 40); for (let i = 0; i < 4; i++) { m.track('S' + i, [[5, 5 + 8 * i], [55, 5 + 8 * i]], 0.2, 'In2.Cu'); holes(m, 'In2.Cu', rect(4.6, 4.6 + 8 * i, 55.4, 5.4 + 8 * i)) } return m.board }
   ok(!planeCuts(busy(true)).cuts.length && planeCuts(busy(true)).mixed[0]?.layer === 'In2.Cu' && planeCuts(busy(false)).cuts.length === 4, 'Signallage mit Massefüllung ist keine zerschnittene Ebene, die einzige Masseebene schon')
+  const few = (n: number, len: number) => { const m = four(); m.zone('GND', 'In1.Cu', 0, 0, 60, 40).zone('GND', 'In2.Cu', 0, 0, 60, 40); for (let i = 0; i < n; i++) { m.track('S' + i, [[5, 5 + 8 * i], [5 + len, 5 + 8 * i]], 0.2, 'In1.Cu'); holes(m, 'In1.Cu', rect(4.6, 4.6 + 8 * i, 5.4 + len, 5.4 + 8 * i)) } return planeCuts(m.board).cuts.length }
+  ok(few(1, 50) === 1 && few(2, 50) === 2 && few(4, 10) === 4, 'ein, zwei lange Bahnen neben einer sauberen zweiten Ebene machen keine Signallage: bleibt ein Befund')
   const v = four(); v.zone('GND', 'In1.Cu', 0, 0, 60, 40).zone('+3V3', 'In2.Cu', 0, 0, 60, 40); line(v, 'EN', [[20, 25], [18, 25]]).track('EN', [[20, 25], [24, 25]], 0.2, 'In2.Cu').track('+1V8', [[20, 30], [24, 30]], 0.2, 'In2.Cu')
   const s = planeCuts(v.board); ok(!s.cuts.length && s.supply.map(x => v.board.nets[x.net]).join() === 'EN' && has(v.board, /Versorgungsfläche/)?.severity === 'info', 'Signal in der Versorgungsfläche: nur ein Hinweis, eine andere Schiene dort ist üblich')
 }
@@ -67,11 +69,18 @@ console.log('Spalte der Bezugsfläche')
   ok(b.slots?.length === 1 && !b.slots[0].fast && f(b)?.severity === 'info', 'langsames Signal: Hinweis')
   ok(!analyzeEmc(mk('SPI_SCK', { whole: true })).slots?.length && !analyzeEmc(mk('SPI_SCK', { caps: true })).slots?.length, 'durchgehende Fläche oder Kondensatoren auf beiden Seiten: kein Befund')
   ok(analyzeEmc(mk('SPI_SCK', { gap: 5 })).slots?.length === 1, 'auch ein 5 mm breiter Spalt zählt, obwohl dahinter Masse liegt')
+  const fein = [0.15, 0.2, 0.25].flatMap(gap => [0, 0.04, 0.08, 0.12, 0.16].map(dx => { const m = four(), x = 30 + dx; m.zone('GND', 'In1.Cu', 0, 0, 60, 40).zone('+3V3', 'In2.Cu', 0, 0, x, 40).zone('+5V', 'In2.Cu', x + gap, 0, 60, 40).via('GND', 3, 3).via('+3V3', 5, 5).via('+5V', 55, 5); return analyzeEmc(line(m, 'SPI_SCK', [[5, 20], [55, 20]], 0.2, 'B.Cu').board).slots?.length }))
+  ok(fein.every(n => n === 1), `Spalte von 0,15 bis 0,25 mm zwischen zwei Flächen in jeder Lage zum Raster gefunden (${fein.join('')})`)
+  // Massefüllung neben der Bahn und zweite Masselage: helfen mit Vias beidseits, aber nur, wenn sie selbst durchgehen
+  const top = (vias: boolean, cut = false) => { const m = four(); m.zone('GND', 'In1.Cu', 0, 0, 60, 40).zone('GND', 'F.Cu', 0, 0, 60, 40); holes(m, 'In1.Cu', rect(29.5, 5, 30.5, 35)); if (cut) { m.board.zones[1].holes = [[rect(4.6, 19.6, 55.4, 20.4), rect(29.8, 5, 30.2, 19.6), rect(29.8, 20.4, 30.2, 35)]] } else holes(m, 'F.Cu', rect(4.6, 19.6, 55.4, 20.4)); m.via('GND', 3, 3); if (vias) for (const x of [28, 32]) for (const y of [19, 21]) m.via('GND', x, y); return analyzeEmc(m.track('SPI_SCK', [[5, 20], [55, 20]]).board).slots?.length }
+  ok(!top(true) && top(false) === 1 && top(true, true) === 1, 'Massefüllung neben der Bahn überbrückt den Schlitz mit Vias beidseits, ohne Vias oder selbst geschlitzt nicht')
+  const both = (x: number) => { const m = four(); m.zone('GND', 'In1.Cu', 0, 0, 60, 40).zone('GND', 'In2.Cu', 0, 0, 60, 40); holes(m, 'In1.Cu', rect(29.5, 5, 30.5, 35)); if (x) holes(m, 'In2.Cu', rect(x, 5, x + 1, 35)); return analyzeEmc(m.via('GND', 28, 21).via('GND', 33, 21).track('SPI_SCK', [[5, 20], [55, 20]]).board).slots?.length }
+  ok(!both(0) && both(31) === 1, 'zweite Masselage mit eigenem Schlitz zwischen den Vias rettet nichts')
   const qa = note(mk('SPI_SCK')), qb = note(mk('EN')), qw = note(mk('EN', { whole: true })), part = (q: typeof qa) => q.parts.find(p => p.key === 'return')!.score!
   ok(part(qa) < part(qb) && part(qb) < part(qw) && /schnelle Signale/.test(qa.cappedBy ?? '') && !/schnelle/.test(qb.cappedBy ?? ''), `Note Rückstrom: Takt ${part(qa)}, langsam ${part(qb)}, ohne Spalt ${part(qw)}; Deckel durch ${qa.cappedBy} (${qa.score} statt ${qw.score})`)
   ok(releaseState(mk('SPI_SCK')).todo.some(t => /Spalt der Bezugsfläche: SPI_SCK/.test(t)) && !releaseState(mk('EN')).todo.some(t => /Spalt/.test(t)), 'nur das schnelle Signal ist ein Vorbehalt')
-  const n = four(); for (const x of ['USB_DP', 'QSPI_SCLK', 'MOSI', 'I2S_BCLK', 'SDA', 'SCL', 'USB_OK', 'ETH_RST', 'SWCLK', 'CANH', 'BLOCK', 'LED1']) n.net(x)
-  const fast = fastNets(n.board); ok([...fast].map(i => n.board.nets[i]).join() === 'USB_DP,QSPI_SCLK,MOSI,I2S_BCLK', `schnell sind ${[...fast].map(i => n.board.nets[i]).join(', ')}`)
+  const n = four(); for (const x of ['USB_DP', 'QSPI_SCLK', 'MOSI', 'I2S_BCLK', 'SDA', 'SCL', 'USB_OK', 'ETH_RST', 'SWCLK', 'CANH', 'BLOCK', 'LED1', 'LRCK', 'CLKOUT', 'SD_DQ3', 'ONEWIRE_DQ', 'CLK_EN', 'I2C_CLK']) n.net(x)
+  const fast = fastNets(n.board); ok([...fast].map(i => n.board.nets[i]).join() === 'USB_DP,QSPI_SCLK,MOSI,I2S_BCLK,LRCK,CLKOUT,SD_DQ3', `schnell sind ${[...fast].map(i => n.board.nets[i]).join(', ')}`)
 }
 
 console.log('Kupferflächen ohne Anbindung')
@@ -80,6 +89,9 @@ console.log('Kupferflächen ohne Anbindung')
   const d = deadPours(mk()); ok(d.length === 1 && d[0].layer === 'In2.Cu' && has(mk(), /\+5V auf In2\.Cu hängt an nichts/)?.severity === 'warn', 'Versorgungsfläche ohne Via gemeldet')
   ok(!deadPours(mk({ via: true })).length && !deadPours({ ...mk({ routed: false }), tracks: [] }).length, 'mit einem Via oder vor dem Verlegen: keine Meldung')
   ok(releaseState(mk()).todo.some(t => /Kupferfläche ohne Anbindung: \+5V auf In2\.Cu/.test(t)), 'steht als Vorbehalt im Urteil')
+  const lie = (f: (m: Mini) => void) => { const m = new Mini(); m.part('J1', { x: 5, y: 5 }, [{ n: '1', x: 0, y: 0, net: '+5V' }]).part('U1', { x: 50, y: 5 }, [{ n: '1', x: 0, y: 0, net: '+5V' }]); f(m); return deadPours(m.board).length }
+  ok(!lie(m => m.track('+5V', [[5, 5], [50, 5]], 1).zone('+5V', 'F.Cu', 20, 3, 30, 30)) && !lie(m => m.track('+5V', [[5, 5], [5, 1], [50, 1], [50, 5]], 0.3).zone('+5V', 'F.Cu', 5.2, 4, 15, 14))
+    && !lie(m => m.track('+5V', [[5, 5], [5, 2], [50, 2]], 0.3).zone('+5V', 'F.Cu', 0, 0, 10, 10).zone('+5V', 'F.Cu', 9, 3, 20, 12)) && lie(m => m.track('+5V', [[5, 5], [50, 5]], 1).zone('+5V', 'F.Cu', 20, 10, 30, 30)) === 1, 'durchlaufende Bahn, hineinragendes Pad und überlappende Nachbarfläche gelten als Anschluss, daneben liegendes Kupfer nicht')
   const h = (b: Board) => analyzeEmc(b).nets.find(n => n.name === 'CLK')!.loopArea; ok(h(mk()) > 2 * h(mk({ via: true })), 'die lose Fläche zählt nicht als Bezugsfläche')
 }
 

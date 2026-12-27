@@ -1,7 +1,7 @@
 // Zustand der Bezugsflächen: Signale, die eine innere Masseebene zerschneiden, Kupferflächen ohne jede Anbindung, und welche Netze
 // schnell genug sind, dass ein unterbrochener Rückweg zählt. Reine Geometrie am verlegten Kupfer.
 import { viaOn, type Board, type Vec2 } from '../model'
-import { arcPoints, pointInBigPoly, pointInPoly, polyArea } from '../geom'
+import { arcPoints, padOutline, pointInBigPoly, pointInPoly, polyArea } from '../geom'
 import { isGround, netLeaf, netRole } from '../netNames'
 import { railVoltage } from '../parts/resolve'
 import { kindOfPair, noPair, pairKind, polarity } from '../edit/pairKinds'
@@ -10,6 +10,9 @@ import { rulesOf } from '../rules'
 type Zone = Board['zones'][number]
 /** Ab diesem Anteil Masse an der Platinenfläche gilt eine Innenlage als Masseebene (Richtwert) */
 export const PLANE_SHARE = 0.4
+/** Eine Innenlage neben einer sauberen Masseebene gilt erst als Signallage, wenn so viele Netze zusammen mehr als `edges` mal die Platinenkante (Wurzel der Fläche)
+ *  darauf laufen (Richtwerte). Ein, zwei lange Bahnen zerschneiden dagegen eine Ebene. */
+const SIGNAL_LAYER = { nets: 4, edges: 2 }
 /** Masse höchstens so weit (mm ab Bahnkante) auf beiden Seiten: Die Bahn liegt in der Ebene und schneidet einen Schlitz hinein (Richtwert) */
 const SIDE = [0.3, 0.6, 1, 1.5]
 
@@ -58,15 +61,21 @@ export function planeCuts(board: Board): PlaneState {
     if (!l) { supply.push(...within(layer, n => !ground.has(n), n => netRole(board.nets[n]).role === 'signal') ?? []); continue }
     planes.push(layer); if (l.length) found.push({ layer, cuts: l, length: l.reduce((s, c) => s + c.length, 0) })
   }
-  // Signallage mit Massefüllung oder zerschnittene Ebene? Viele Bahnen (über das 0,6-Fache der Platinenkante, wie bei der Rolle in der EMV-Analyse) neben einer
+  // Signallage mit Massefüllung oder zerschnittene Ebene? Viele Bahnen (SIGNAL_LAYER) neben einer
   // unberührten zweiten Masseebene sind Absicht. Ob dort Rückwege fehlen, misst die Schlitzsuche. Ist es die einzige Ebene, bleibt es ein Befund.
   const clean = planes.length > found.length
-  for (const f of found) if (clean && f.length > 0.6 * Math.sqrt(all)) mixed.push({ layer: f.layer, length: f.length }); else cuts.push(...f.cuts)
+  for (const f of found) if (clean && f.cuts.length >= SIGNAL_LAYER.nets && f.length > SIGNAL_LAYER.edges * Math.sqrt(all)) mixed.push({ layer: f.layer, length: f.length }); else cuts.push(...f.cuts)
   cuts.sort((a, b) => b.length - a.length)
   const out = { planes, cuts, supply, mixed }; cutCache.set(board, out); return out
 }
 
-/** Kupferfläche, in deren Umriss weder Pad noch Via noch Bahn des eigenen Netzes liegt */
+/** Liegen zwei Umrisse aufeinander? Eine Ecke im anderen oder gekreuzte Kanten */
+const overlap = (a: Vec2[], b: Vec2[]): boolean => {
+  if (a.some(p => pointInPoly(p.x, p.y, b)) || b.some(p => pointInPoly(p.x, p.y, a))) return true
+  const side = (p: Vec2, q: Vec2, r: Vec2) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
+  return a.some((p, i) => { const q = a[(i + 1) % a.length]; return b.some((r, k) => { const s = b[(k + 1) % b.length]; return side(p, q, r) * side(p, q, s) < 0 && side(r, s, p) * side(r, s, q) < 0 }) })
+}
+/** Kupferfläche, die weder Pad noch Via noch Bahn des eigenen Netzes berührt, auch nicht über eine andere Fläche */
 export interface DeadPour { net: number; layer: string; area: number; at: Vec2; zones: Zone[] }
 /** So viele der Netze mit mindestens zwei Pads müssen Bahnen oder Vias haben, bevor „nicht angebunden" etwas heißt: Vorher kommt der Anschluss noch */
 const ROUTED = 0.8
@@ -81,11 +90,17 @@ export function deadPours(board: Board): DeadPour[] {
   const need = [...pads].filter(([, n]) => n > 1).map(([n]) => n)
   if (board.tracks.length && need.length && need.filter(n => wired.has(n)).length >= ROUTED * need.length) {
     const items = [...(board.pours ?? []).map((p, i) => ({ net: p.net, layer: p.layer, outer: [p.outline], zones: board.zones.filter(z => z.pour === i) })), ...board.zones.filter(z => !z.tear && z.pour === undefined).map(z => ({ net: z.net, layer: z.layer, outer: z.polys, zones: [z] }))]
-    for (const { net, layer, outer, zones } of items) {
-      const size = outer.reduce((s, p) => s + Math.abs(polyArea(p)), 0); if (net <= 0 || size < DEAD_MIN) continue
-      const has = (p: Vec2) => outer.some(q => pointInPoly(p.x, p.y, q))
-      if (board.vias.some(v => v.net === net && viaOn(v, layer, board) && has(v.at)) || board.tracks.some(t => t.net === net && t.layer === layer && (has(t.a) || has(t.b)))
-        || board.footprints.some(f => f.pads.some(p => p.net === net && p.type !== 'np_thru' && (p.type === 'thru' || p.layers.includes(layer) || p.layers.includes('*.Cu')) && has(p.at)))) continue
+    const loose = items.filter(({ net, layer, outer }) => {
+      if (net <= 0) return false
+      const has = (p: Vec2) => outer.some(q => pointInPoly(p.x, p.y, q)), hit = (o: Vec2[]) => outer.some(q => overlap(o, q))
+      return !(board.vias.some(v => v.net === net && viaOn(v, layer, board) && has(v.at)) || board.tracks.some(t => t.net === net && t.layer === layer && (has(t.a) || has(t.b) || hit(t.m ? arcPoints(t.a, t.m, t.b, 0.3) : [t.a, t.b])))
+        || board.footprints.some(f => f.pads.some(p => p.net === net && p.type !== 'np_thru' && (p.type === 'thru' || p.layers.includes(layer) || p.layers.includes('*.Cu')) && (has(p.at) || hit(padOutline(p))))))
+    })
+    // Eine Fläche, die eine angeschlossene desselben Netzes überlappt, ist selbst angeschlossen
+    const dead = new Set(loose), live = items.filter(x => x.net > 0 && !dead.has(x))
+    for (let k = 0; k < live.length; k++) for (const x of dead) if (x.net === live[k].net && x.layer === live[k].layer && x.outer.some(p => live[k].outer.some(q => overlap(p, q)))) { dead.delete(x); live.push(x) }
+    for (const { net, layer, outer, zones } of dead) {
+      const size = outer.reduce((s, p) => s + Math.abs(polyArea(p)), 0); if (size < DEAD_MIN) continue
       const q = outer.reduce((a, b) => Math.abs(polyArea(b)) > Math.abs(polyArea(a)) ? b : a, outer[0] ?? []); if (!q.length) continue
       out.push({ net, layer, area: size, at: { x: q.reduce((s, p) => s + p.x, 0) / q.length, y: q.reduce((s, p) => s + p.y, 0) / q.length }, zones })
     }
@@ -94,12 +109,13 @@ export function deadPours(board: Board): DeadPour[] {
 }
 
 /** Takte und schnelle Busse am Namen (Richtwert). I²C fehlt mit Absicht: Seine Flanken sind laut Spezifikation (NXP UM10204, Fast-mode) mindestens 12 ns lang.
- *  SWCLK läuft nur beim Programmieren. */
-const FAST = /(^|[^A-Z])(?!SW)(?:[A-Z]{0,5}(?:CLK|CLOCK)|TAKT|M?SCK|CK|MOSI|MISO|COPI|CIPO|[QO]SPI|SDIO|SDMMC|S?DQS?|R?G?MII|RMII|I2S)\d*(?![A-Z])/
+ *  SWCLK läuft nur beim Programmieren, DQ ohne Nummer ist 1-Wire, und Freigaben wie CLK_EN schalten nur. */
+const FAST = /(^|[^A-Z])(?!SW)(?:[A-Z]{0,5}(?:CLK|CLOCK)(?:IN|OUT|[PN])?|TAKT|M?SCK|[BM]?CK|LRCK|MOSI|MISO|COPI|CIPO|[QO]SPI|SDIO|SDMMC|DQS|S?DQ(?=\d)|R?G?MII|RMII|I2S)\d*(?![A-Z])/
+const CALM = /(^|[^A-Z])(I2C|SMB|TWI|DDC)|(CLK|CLOCK|CK)\d*_?(EN|REQ|OE|SEL|DIR)(?![A-Z])/
 /** Netze, deren Rückweg zählt: Differenzpaare schneller Schnittstellen, Takte, SPI und breitere Busse. Alles andere gilt als langsam. */
 export function fastNets(board: Board): Set<number> {
   const out = new Set<number>(), pairs = rulesOf(board).diffPairs ?? [], leaf = new Map(board.nets.map((n, i) => [netLeaf(n), i] as const))
-  board.nets.forEach((n, i) => { if (!i || !n) return; const k = pairKind(n); if (FAST.test(netLeaf(n)) || k && !k.slow && !noPair(n) && polarity(n).length) out.add(i) })
+  board.nets.forEach((n, i) => { if (!i || !n) return; const k = pairKind(n); if (FAST.test(netLeaf(n)) && !CALM.test(netLeaf(n)) || k && !k.slow && !noPair(n) && polarity(n).length) out.add(i) })
   for (const p of pairs) if (!kindOfPair(p)?.slow) for (const n of [p.p, p.n]) { const i = leaf.get(netLeaf(n)); if (i) out.add(i) }
   return out
 }

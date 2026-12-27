@@ -83,6 +83,8 @@ const IDEAL_H = 0.2
 export const SLOT_DETOUR = 10
 /** Höchstens so viele Schlitze werden je Platine verfolgt */
 const SLOT_MAX = 4000
+/** So viele Via-Paare je Kreuzung werden auf der anderen Lage verfolgt, kürzeste zuerst */
+const WAYS_MAX = 12
 
 const f1 = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
 
@@ -203,34 +205,40 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
   let slotRuns = 0
   const quick = fastNets(board), cellOf = (p: Vec2) => Math.min(ny - 1, Math.max(0, Math.floor((p.y - oy) / dx))) * nx + Math.min(nx - 1, Math.max(0, Math.floor((p.x - ox) / dx)))
   const refZones = layers.map(l => board.zones.filter(q => q.layer === l && !q.tear && ref.has(q.net))), netAt = (l: number, p: Vec2) => refZones[l].find(q => q.polys.some((o, i) => pointInBigPoly(p.x, p.y, o) && !(q.holes?.[i] ?? []).some(h => pointInBigPoly(p.x, p.y, h))))?.net
+  /** Netz der Fläche je Zelle, nur auf Lagen mit mehreren Flächen: Dort wechselt die Bezugsfläche auch an einem Spalt, der schmaler ist als eine Zelle oder ein Abtastschritt */
+  const flat = layers.map((l, li) => { const nets = [...new Set(refZones[li].map(q => q.net))]; if (nets.length < 2) return undefined; const id = new Uint16Array(n2); nets.forEach((n, k) => { const r = mk(); rasterNets(board, l, r, x => x === n, true); for (let i = 0; i < n2; i++) if (r.data[i]) id[i] = k + 1 }); return id })
+  const parted = (l: number, a: number, b: number) => { const id = flat[l]; return !!id && id[a] > 0 && id[b] > 0 && id[a] !== id[b] }
   const caps = board.footprints.filter(f => !f.dnp && /^C\d/i.test(f.ref) && f.pads.length === 2 && f.pads[0].net !== f.pads[1].net).map(f => ({ n: [f.pads[0].net, f.pads[1].net], at: { x: (f.pads[0].at.x + f.pads[1].at.x) / 2, y: (f.pads[0].at.y + f.pads[1].at.y) / 2 } }))
   const D = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
   /**
    * Umweg über eine andere Lage. Der Rückstrom fließt als Spiegelstrom auf der Oberfläche der nächsten Fläche; durch das Kupfer hindurch auf eine
    * entferntere kommt er nicht. Er wechselt nur, wo beide verbunden sind: am Via gleichen Netzes oder über einen Kondensator zwischen den
-   * beiden Netzen. Eine zweite Masselage rettet einen Schlitz also nur, wenn auf beiden Seiten eine solche Stelle nah ist.
+   * beiden Netzen. Eine zweite Masselage rettet einen Schlitz also nur, wenn auf beiden Seiten eine solche Stelle nah ist und sie dazwischen selbst durchgeht.
+   * Dasselbe gilt für die Massefüllung neben der Bahn.
    */
-  const overOther = (li: number, r: number, from: Vec2, to: Vec2, at: Vec2): { a?: number; b?: number; d: number } => {
+  const overOther = (li: number, r: number, from: Vec2, to: Vec2, at: Vec2, w: number): { a?: number; b?: number; d: number } => {
     const a = netAt(r, from), b = netAt(r, to); if (a === undefined || b === undefined) return { a, b, d: Infinity }
     let best = Infinity
     if (a !== b) for (const c of caps) if (c.n.includes(a) && c.n.includes(b)) best = Math.min(best, D(from, c.at) + D(c.at, to))
     layers.forEach((_, l) => {
-      if (l === li || l === r || !refCu[l][cellOf(at)]) return
+      if (l === r || (l === li ? dist[l][cellOf(at)] * dx - w / 2 > NEAR : !refCu[l][cellOf(at)])) return
       for (const x of new Set(refZones[l].map(q => q.net))) {
         // Das Via muss auf derselben Seite des Schlitzes liegen: Weg im Kupfer der Bezugslage, nicht Luftlinie
         const jump = (n: number, p: Vec2) => (n === x ? board.vias.filter(v => v.net === n && D(p, v.at) < SLOT_DETOUR && viaOn(v, layers[l], board) && viaOn(v, layers[r], board)).map(v => ({ at: v.at, d: (detourOf(refCu[r], cellOf(p), cellOf(v.at), SLOT_DETOUR / dx) ?? Infinity) * dx }))
           : caps.filter(c => c.n.includes(n) && c.n.includes(x)).map(c => ({ at: c.at, d: D(p, c.at) }))).filter(q => q.d < SLOT_DETOUR)
-        const B = jump(b, to); if (B.length) for (const p of jump(a, from)) for (const q of B) best = Math.min(best, p.d + D(p.at, q.at) + q.d)
+        const A = jump(a, from), B = A.length ? jump(b, to) : [], ways = A.flatMap(p => B.map(q => ({ p, q, d: p.d + D(p.at, q.at) + q.d }))).filter(y => y.d <= SLOT_DETOUR && y.d < best).sort((u, v) => u.d - v.d)
+        // zwischen zwei Vias muss die andere Lage selbst durchgehen; am Kondensator beginnt der Weg auf der Außenlage, dort zählt die Luftlinie
+        for (const y of ways.slice(0, WAYS_MAX)) { const d = a === x && b === x ? (detourOf(refCu[l], cellOf(y.p.at), cellOf(y.q.at), SLOT_DETOUR / dx) ?? Infinity) * dx + y.p.d + y.q.d : y.d; if (d < best) best = d; if (best <= SLOT_DETOUR) break }
       }
     })
     return { a, b, d: best }
   }
   /** Lücke unter der Bahn auf der nächsten Bezugslage: der Rückstrom muss um den Schlitz herum oder über eine andere Lage */
   const slotEnd = (t: { net: number; w: number }, li: number, r: number, from: Probe, to: Probe, at: Vec2, width: number) => {
-    if (width < 0.15 || slotRuns++ >= SLOT_MAX) return
-    const d = detourOf(refCu[r], from.c, to.c, SLOT_DETOUR / dx)
+    const two = parted(r, from.c, to.c); if (width < 0.15 && !two || slotRuns++ >= SLOT_MAX) return
+    const d = two ? undefined : detourOf(refCu[r], from.c, to.c, SLOT_DETOUR / dx)
     if (d !== undefined && d * dx <= SLOT_DETOUR) return
-    const o = overOther(li, r, from.p, to.p, at); if (o.d <= SLOT_DETOUR) return
+    const o = overOther(li, r, from.p, to.p, at, t.w); if (o.d <= SLOT_DETOUR) return
     slots.push({ net: t.net, layer: layers[li], ref: layers[r], at, width, ...(d === undefined ? {} : { detour: d * dx }), ...(quick.has(t.net) ? { fast: true as const } : {}), ...(o.a !== undefined && o.b !== undefined && o.a !== o.b ? { split: [o.a, o.b] as [number, number] } : {}) })
   }
   /** Abtaststellen je Bahnstück: Bezugslage und Kupfer darunter, für die Schlitzsuche entlang des ganzen Zugs */
@@ -293,6 +301,7 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
       if (open && !q.saved && q.r >= 0 && Math.abs(z[q.r] - z[li]) > Math.abs(z[open.r] - z[li])) { open.len += q.ds; open.at.push(q.p) }
       else if (q.full) {
         if (open && open.r === q.r) { const a = open.at[(open.at.length - 1) >> 1], b = open.at[open.at.length >> 1]; slotEnd(t, li, q.r, open.from, q, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, open.len) }
+        else if (!open && last && last.r === q.r && !q.saved && parted(q.r, last.c, q.c)) slotEnd(t, li, q.r, last, q, { x: (last.p.x + q.p.x) / 2, y: (last.p.y + q.p.y) / 2 }, Math.min(q.ds, dx))
         open = undefined; last = q
       } else if (q.r < 0 || q.saved) { open = undefined; last = undefined }
       else if (!open && last && last.r === q.r) open = { r: q.r, from: last, len: q.ds, at: [q.p] }
