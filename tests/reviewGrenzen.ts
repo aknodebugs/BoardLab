@@ -6,7 +6,11 @@ import './fixtures/heim'
 import type { Board } from '../src/core/model'
 import { chipReview } from '../src/core/review/chipReview'
 import { relayCoils } from '../src/core/review/coil'
-import { limitCtx } from '../src/core/review/derating'
+import { deratingChecks, limitCtx, VGS_MAX } from '../src/core/review/derating'
+import { REV_FETS } from '../src/core/design/entry'
+import { NFETS } from '../src/core/design/loads'
+import { BAT_FETS } from '../src/core/design/modules'
+import { findSeed, seedTypes } from '../src/core/parts/db'
 import { diodeEnds } from '../src/core/review/diodes'
 import { feedCurrents } from '../src/core/review/feedCurrent'
 import { ntcOhm } from '../src/core/review/plugRules'
@@ -95,6 +99,17 @@ console.log('Messeingänge und 5-V-feste Pins')
   rot(m('RP2350B Modul', '50/GPIO41:+5V'), 'pin-voltage', 'RP2350B: GPIO41 ist ein Messeingang'); ok(offen(m('RP2350B Modul', '31/GPIO26:+5V'), /GPIO26.*5 V/), 'RP2350B: 5 V an GPIO26 sind nicht geprüft, weil nicht belegt'); still(m('RP2350B Modul', '31/GPIO26:+5V'), 'pin-voltage', 'und kein behaupteter Fehler')
   rot(m('Raspberry Pi Pico 2', '31/GPIO26:+5V'), 'pin-voltage', 'Pico 2: GPIO26 ist ein Messeingang')
   rot(m('Arduino Nano RP2040 Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano RP2040 Connect an 5 V'); rot(m('Arduino Nano Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano Connect ohne „RP2040" im Wert'); still(m('Arduino Nano', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Arduino Nano (5 V)')
+}
+
+console.log('Gate-Grenzen und Versorgung hinter einer Z-Diode')
+{
+  const fets = seedTypes.filter(s => s.cls === 'mosfet').map(s => s.mpn).filter(m => !VGS_MAX[m]); ok(!fets.length, `jeder MOSFET der Bauteildaten hat eine Gate-Grenze${fets.length ? ': ' + fets.join(', ') : ''}`)
+  const bau = [...REV_FETS, ...BAT_FETS, ...Object.values(NFETS)].filter(f => { const d = findSeed(f.type); return !d || !VGS_MAX[d.mpn] || 'vgs' in f && f.vgs !== VGS_MAX[d.mpn] }).map(f => f.type); ok(!bau.length, `auch jeder MOSFET des Baukastens, mit demselben Wert${bau.length ? ': ' + bau.join(', ') : ''}`)
+  const rev = (z: string): P[] => [['J1', 'Netzteil', T, '1:VRAW 2:GND'], ['Q1', 'SQD50P08-25L', 'Package_TO_SOT_SMD:TO-252-2', '1/G:TOR 2/D:VRAW 3/S:+24V'], ['D2', z, 'Diode_SMD:D_SOD-123', '1/K:+24V 2/A:TOR'], ['R1', '100k', R, '1:TOR 2:GND']], vgs = (p: P[]) => deratingChecks(schaltung(p)).find(x => x.rule === 'derate-vgs')
+  ok(vgs(rev('BZT52C10'))?.state === 'ok', 'Z-Diode 10 V am Gate: in Ordnung'); ok(vgs(rev('BZT52C43'))?.state === 'error', `Z-Diode 43 V am Gate, 24 V Eingang: ${vgs(rev('BZT52C43'))?.state}, erlaubt sind ±20 V`)
+  const low = (z: string): P[] => [NT('+24V'), ['U4', 'MCP1416', 'Package_TO_SOT_SMD:SOT-23-5', '1/NC: 2/VDD:LV 3/IN:PWM 4/GND:GND 5/OUT:TG'], ['R3', '2k2', R, '1:+24V 2:LV'], ['D4', z, 'Diode_SMD:D_SOD-123', '1/K:LV 2/A:GND'], ['C4', '1uF/50V', 'C:C_0603', '1:LV 2:GND'], ['Q2', 'IRLR3636', 'Package_TO_SOT_SMD:TO-252-2', '1/G:TG 2/D:AUS 3/S:GND'], ['J2', 'Heizung', T, '1:+24V 2:AUS']]
+  still(low('BZT52C12'), 'chip-supply', 'Gate-Treiber hinter einer Z-Diode 12 V'); rot(low('BZT52C33'), 'chip-supply', 'Gate-Treiber hinter einer Z-Diode 33 V (24 V kommen an)', /24 V.*18 V/)
+  ok(vgs(low('BZT52C12'))?.state === 'ok' && vgs(low('BZT52C33'))?.state === 'error', `und das Gate dahinter: ${vgs(low('BZT52C12'))?.value} V in Ordnung, ${vgs(low('BZT52C33'))?.value} V über ±16 V`)
 }
 
 console.log('Lasten ohne Treiber am Controller')

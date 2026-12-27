@@ -5,10 +5,10 @@ import { netCurrents } from '../current/ampacity'
 import { ntcIn } from '../design/fnValues'
 import { STEPPERS, type StepperType } from '../design/io'
 import { netLeaf } from '../netNames'
-import { prefix, show } from './derating'
+import { prefix, show, zenerRail } from './derating'
 import { NOT_READ } from '../parts/origin'
 import { isSolidState } from './coil'
-import { regulatorNets, type NetVoltage } from './voltages'
+import { regulatorNets, zenerVolts, type NetVoltage } from './voltages'
 import { de, READY_MODULE, tools, type ValueCtx } from './valueRules'
 
 /** Treibermodul im Steckplatz mit 2 × 8 Stiften (Pololu-Belegung) */
@@ -90,6 +90,13 @@ export function plugRules(x: ValueCtx): void {
     // Gibt es den Typ auch für höhere Spannung (Hinweis in den Bauteildaten), entscheidet die genaue Ausführung
     // Nur am oberen Ende des Bereichs darüber (voller Akku, höchste Eingangsspannung): Die Nennspannung passt, deshalb Warnung
     if (hit) add(d.note || !over ? 'warn' : 'error', 'chip-supply', `${f.ref} (${f.value}): ${over ? '' : 'bis '}${show(u!, 'V')} an ${role(f, hit.p)}, erlaubt sind höchstens ${show(d.vccMax, 'V')}`, `${c.name(hit.p.net)} führt ${over ? '' : `als Nennspannung ${show(hit.v.nom, 'V')}, höchstens `}${show(u!, 'V')} (${hit.v.how}). ${d.note ? `${d.note}. ` : ''}Den Baustein aus einer Schiene bis ${show(d.vccMax, 'V')} versorgen und die Signalpegel dazu prüfen.`, `Bauteildaten ${d.mpn}`, [f.ref], hit.p.at)
+  }
+
+  // Versorgung hinter Vorwiderstand und Z-Diode: Die Diode bestimmt, was am Baustein ankommt
+  for (const f of c.parts) {
+    const d = c.data(f); if (d?.cls !== 'ic' || !d.vccMax) continue
+    const own = d.supplyPin, p = pins(f).find(p => p.net && (own ? role(f, p) === own : /^([AD]?V(CC|DD)|VDD_?IO|VCC_?IO)\d?$/.test(role(f, p))) && zenerRail(c, p.net)), z = p && zenerRail(c, p.net)!
+    if (z && z.v > d.vccMax * 1.01) add('error', 'chip-supply', `${f.ref} (${f.value}): ${show(z.v, 'V')} an ${role(f, p)}, erlaubt sind höchstens ${show(d.vccMax, 'V')}`, `${c.name(p.net)} entsteht aus ${show(z.top, 'V')} hinter ${z.from.map(r => r.f.ref).join(', ')}; ${z.z.ref} (${z.z.value}) begrenzt erst bei ${show(zenerVolts(z.z)!, 'V')}. Eine Z-Diode deutlich unter ${show(d.vccMax, 'V')} einsetzen.`, `Bauteildaten ${d.mpn}`, [f.ref, z.z.ref], p.at)
   }
 
   // ---------------------------------------------------------------- 3,3-V-Ausgang eines Fertigmoduls überlastet

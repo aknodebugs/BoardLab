@@ -10,7 +10,7 @@ import { espChip, isMcuName } from '../parts/mcuPins'
 import { gelesen, NOT_READ } from '../parts/origin'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { regRow, SCHOTTKY } from '../sim/models'
-import { diodeLimits, fetChannel, fetNets, isFet, prefix, railLoad, resPowerAt, resSize, RES_V, show, tvsLimits, type LimitCtx } from './derating'
+import { diodeLimits, fetChannel, fetNets, isFet, prefix, railLoad, resPowerAt, resSize, RES_V, show, tvsLimits, zenerRail, type LimitCtx } from './derating'
 import { YAGEO_RC } from './physics'
 import type { ReviewFinding } from './review'
 import { regulatorNets, zenerVolts, type RegulatorNets } from './voltages'
@@ -283,13 +283,7 @@ export function valueRules(x: ValueCtx): void {
   }
 
   // ---------------------------------------------------------------- Z-Diode als Versorgung, zu kleine Versorgungsspannung
-  /** Schiene, die nur aus Vorwiderstand und Z-Diode entsteht: Spannung und Speisung */
-  const shunt = (n: number) => {
-    if (c.v(n) !== undefined || c.gnd(n)) return undefined
-    const z = at(n).find(q => /^(D|ZD|DZ)$/.test(prefix(q)) && c.nets(q).length === 2 && c.nets(q).some(c.gnd) && !tvsLimits(q) && zenerVolts(q)), from = resAt(n).filter(r => rail(r.to) !== undefined); if (!z || !from.length) return undefined
-    const vz = zenerVolts(z)!, top = Math.max(...from.map(r => rail(r.to)!)); return { z, from, v: Math.min(vz, top), top }
-  }
-  const zeners = new Map<number, NonNullable<ReturnType<typeof shunt>>>(); for (const n of new Set(c.parts.flatMap(c.nets))) { const s = shunt(n); if (s) zeners.set(n, s) }
+  const zeners = new Map<number, NonNullable<ReturnType<typeof zenerRail>>>(); for (const n of new Set(c.parts.flatMap(c.nets))) { const s = zenerRail(c, n, rail); if (s) zeners.set(n, s) }
   for (const [n, s] of zeners) for (const r of s.from) {
     if (r.ohm === undefined) { open.push({ what: 'Vorwiderstand der Z-Diode', why: 'Wert nicht lesbar', ref: r.f.ref }); continue }
     const u = rail(r.to)! - s.v, size = resSize(r.f), pn = size && (YAGEO_RC[size as keyof typeof YAGEO_RC]?.p ?? RES_V[size]?.p), p = u * u / Math.max(r.ohm, 0.1), i = u / Math.max(r.ohm, 0.1); if (u <= 0) continue
