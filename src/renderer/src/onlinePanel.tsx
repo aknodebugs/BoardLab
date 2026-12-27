@@ -148,7 +148,7 @@ function PartSheet({ p, right, draw, pins }: { p: OnlinePart; right: ReactNode; 
       <div className="specs">
         {p.jlc && <span className={`tag ${JLC[p.jlc][1]}`} title={JLC[p.jlc][2]}>JLCPCB {JLC[p.jlc][0]}</span>}
         {p.pkg && <span>{p.pkg}</span>}
-        <span className={p.stock > 0 ? '' : 'tag warn'}>{p.stock > 0 ? `${num(p.stock)} auf Lager` : 'nicht auf Lager'}</span>
+        <span className={p.stock > 0 ? '' : 'tag warn'}>{p.stock > 0 ? `${num(p.stock)} auf Lager` : 'nicht auf Lager'}{p.asOf ? ` (Stand ${p.asOf})` : ''}</span>
         <span>ab {money(p)}</span>
         {p.category && <span>{p.category}</span>}
       </div>

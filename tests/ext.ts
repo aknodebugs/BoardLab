@@ -1,7 +1,7 @@
 // Netzzugriff und Einstellungen ohne Internet: was /ext abrufen, merken und starten darf, wem der Entwicklungsserver antwortet.
 //   npx tsx tests/ext.ts
 import { createServer, request, type IncomingMessage, type OutgoingHttpHeaders, type RequestListener, type Server } from 'node:http'
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join, parse, relative } from 'node:path'
@@ -29,6 +29,36 @@ console.log('Ziel im öffentlichen Internet?')
   const yes = ['8.8.8.8', '1.1.1.1', '172.15.0.1', '172.32.0.1', '100.63.0.1', '100.128.0.1', '192.167.1.1', '193.0.0.1', '223.255.255.1', '2606:4700:4700::1111', '2001:4860:4860::8888', '2a00:1450:4001:81b::200e', '64:ff9b::8.8.8.8']
   ok(!no.some(isPublicAddress), 'eigenes Netz, dieser Rechner, Sonderbereiche, eingebettete IPv4-Adressen: nein' + no.filter(isPublicAddress).map(x => ' ' + x))
   ok(yes.every(isPublicAddress), 'öffentliche IPv4- und IPv6-Adressen: ja' + yes.filter(x => !isPublicAddress(x)).map(x => ' ' + x))
+}
+
+console.log('Zwischenspeicher: halbe Dateien, nicht mehr geführte Teile, Alter')
+{
+  const { askStock, stockText } = await import('../src/mcp/stock'), lib = join(dir, 'speicher'), parts = join(lib, 'online', 'jlc-parts'), ctx: ExtCtx = { libDir: lib, settingsFile: join(lib, 's.json') }
+  const real = globalThis.fetch, home = process.env.BOARDLAB_HOME; let asked: string[] = [], mode: 'da' | 'leer' | 'weg' = 'da'
+  const row = (code: string, stock: number) => ({ componentCode: code, componentModelEn: 'M' + code, stockCount: stock, componentLibraryType: 'base', componentPrices: [{ startNumber: 1, productPrice: 0.01 }] })
+  globalThis.fetch = (async (u: string, i?: RequestInit) => {
+    if (mode === 'weg') throw new TypeError('fetch failed')
+    if (/modules\.easyeda/.test(String(u))) { asked.push('step'); return new Response('ISO-10303-21; neu') }
+    const k = (JSON.parse(String(i?.body ?? '{}')) as { keyword?: string }).keyword ?? ''; asked.push(k); return Response.json({ data: { componentPageInfo: { list: mode === 'leer' ? [] : [row(k, 5)] } } })
+  }) as typeof fetch
+  try {
+    mkdirSync(parts, { recursive: true }); mkdirSync(join(lib, 'datasheets'), { recursive: true }); mkdirSync(join(lib, 'online', 'models'), { recursive: true })
+    const get = async (r: string) => { const x = await handleExt('GET', r, '', ctx); return { ...x, j: typeof x.body === 'string' ? JSON.parse(x.body) as { missing: string[]; failed: string[]; stale?: Record<string, string>; data: { componentPageInfo: { list: { stockCount: number }[] } } } : null } }
+    const put = (code: string, text: string, days = 0) => { const f = join(parts, code + '.json'); writeFileSync(f, text); if (days) utimesSync(f, new Date(Date.now() - days * 864e5), new Date(Date.now() - days * 864e5)) }
+    put('C1', ''); put('C2', '{"componentCode":"C2","comp'); let r = await get('/jlc/parts?codes=C1,C2')
+    ok(asked.join() === 'C1,C2' && r.j!.failed.length === 0 && r.j!.data.componentPageInfo.list.length === 2, 'leere oder halbe Datei: neu gefragt statt gescheitert')
+    put('C3', JSON.stringify(row('C3', 777)), 30); mode = 'leer'; r = await get('/jlc/parts?codes=C3')
+    ok(r.j!.missing.join() === 'C3' && !existsSync(join(parts, 'C3.json')), 'JLCPCB führt das Teil nicht mehr: Der alte Bestand ist weg')
+    put('C3', JSON.stringify(row('C3', 777)), 30); mode = 'weg'; r = await get('/jlc/parts?codes=C3')
+    ok(r.j!.data.componentPageInfo.list[0].stockCount === 777 && /^\d{4}-\d\d-\d\d$/.test(r.j!.stale?.C3 ?? ''), 'ohne Netz gilt der alte Stand, mit seinem Tag')
+    const id = 'a'.repeat(32), step = join(lib, 'online', 'models', id + '.step'); writeFileSync(step, ''); writeFileSync(join(lib, 'datasheets', 'C9.pdf'), '')
+    ok((await get('/model?uuid=' + id)).status !== 200 && (await get('/pdf?code=C9')).status !== 200 && (await get('/datasheet?code=C9')).status !== 200, 'leeres Modell und leeres Datenblatt gehen nie als Inhalt hinaus')
+    mode = 'da'; ok(new TextDecoder().decode((await get('/model?uuid=' + id)).body as Uint8Array) === 'ISO-10303-21; neu' && readFileSync(step, 'utf8').endsWith('neu'), 'mit Netz ersetzt die Quelle die kaputte Datei')
+    // mehr Nummern, als eine Anfrage fasst: in Paketen
+    process.env.BOARDLAB_HOME = lib; const many = Array.from({ length: 45 }, (_, i) => 'C' + (100 + i)); for (const c of many) put(c, JSON.stringify(row(c, 9)))
+    ok(Object.keys(await askStock(many)).length === 45, '45 verschiedene Nummern: jede hat eine Antwort')
+    mode = 'weg'; ok(/Stand \d{4}-/.test(stockText((await askStock(['C3'])).C3)), 'auch die Werkzeuge nennen das Alter')
+  } finally { globalThis.fetch = real; if (home === undefined) delete process.env.BOARDLAB_HOME; else process.env.BOARDLAB_HOME = home; resetEasyedaThrottle() }
 }
 
 console.log('Datenblatt von fremder Adresse')

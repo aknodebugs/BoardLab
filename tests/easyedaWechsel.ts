@@ -108,6 +108,11 @@ async function main() {
       writeFileSync(join(dir2, 'C11.json'), JSON.stringify({ componentCode: 'C11', componentModelEn: 'X', stockCount: 42, componentLibraryType: 'base', componentPrices: [{ startNumber: 1, productPrice: 0.5 }] }))
       const got = await askStock(['C11', 'C11']); ok(got.C11?.stock === 42 && Object.keys(got).length === 1, 'Bestand aus der Antwort, jede Nummer einmal')
       ok(stockText(got.C11) === '42 Stück, basic, ab 0.5 $' && stockText(null) === 'bei JLCPCB nicht geführt' && stockText(undefined) === 'keine Antwort', 'nicht geführt und keine Antwort sind zweierlei')
+      // dieselbe Nummer in zwei Zeilen der Stückliste: 42 am Lager reichen für je 25, zusammen nicht
+      const { Session } = await import('../src/mcp/session'), s = new Session(), two: Board = { ...board, footprints: board.footprints.map((f, i) => ({ ...f, value: i ? '100nF' : '100n', props: { ...f.props, LCSC: 'C11' } })) }
+      s.newProject({ name: 'Lager' }); s.board = two; const st = await s.askStock(25)
+      ok(st.available === false && /42 von 50/.test(JSON.stringify(st.short)) && st.short!.length === 1, 'dieselbe Nummer in zwei Zeilen: Die Mengen zählen zusammen')
+      const has = () => !!(s as unknown as { catalog?: object }).catalog, was = has(); s.newProject({ name: 'Anderes' }); ok(was && !has(), 'neues Projekt: Der Bestand des vorigen gilt dort nicht')
     }
 
     console.log('Werkzeuge')

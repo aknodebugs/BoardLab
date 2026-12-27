@@ -45,8 +45,10 @@ const lcscCache = new Map<string, Promise<LcscData>>()
 export function lcscPart(code: string): Promise<LcscData> {
   let p = lcscCache.get(code)
   if (!p) {
-    p = api<{ lcsc: unknown; easyeda: unknown }>('/ext/part?code=' + encodeURIComponent(code)).then(d => {
+    p = api<{ lcsc: unknown; easyeda: unknown; stand?: string }>('/ext/part?code=' + encodeURIComponent(code)).then(d => {
       const part = parseLcscPart(d.lcsc)
+      // ältere Antwort, weil die Quelle gerade schweigt: kennzeichnen und beim nächsten Mal neu fragen
+      if (d.stand) { lcscCache.delete(code); if (part) part.asOf = d.stand }
       const ee: EasyedaPart = d.easyeda ? parseEasyeda(d.easyeda) : { lf: null, model: null, pins: [], pkgName: '', notes: ['EasyEDA führt dieses Bauteil nicht – kein Footprint verfügbar.'] }
       const sym = d.easyeda ? easyedaSymbol(d.easyeda, code) : null
       if (ee.lf) ee.lf = { ...ee.lf, footprint: { ...ee.lf.footprint, value: part?.mpn || ee.lf.footprint.value, props: { ...ee.lf.footprint.props, LCSC: code, ...(part?.mpn ? { MPN: part.mpn } : {}), ...(part?.manufacturer ? { Manufacturer: part.manufacturer } : {}), FootprintId: 'LCSC:' + code } } }

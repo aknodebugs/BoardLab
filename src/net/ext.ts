@@ -17,6 +17,7 @@ import { isFile, onPath } from './programs'
 import { loadPublic, readCapped } from './safeFetch'
 import { readSettings, updateSettings } from './settings'
 import { deleteUserPart, saveUserPart } from './userParts'
+import { writeAtomic } from '../main/atomic'
 export { defaultSettingsFile } from './settings'
 
 export interface ExtCtx {
@@ -42,17 +43,27 @@ const WEEK = 7 * 24 * 3600 * 1000
 /** Felder einer JLC-Teilezeile, die im Zwischenspeicher bleiben (Sortiment und Einzelabfrage) */
 const JLC_KEEP = ['componentCode', 'componentModelEn', 'componentBrandEn', 'describe', 'erpComponentName', 'componentSpecificationEn', 'componentTypeEn', 'stockCount', 'componentLibraryType', 'preferredComponentFlag', 'dataManualUrl', 'minImage', 'lcscGoodsUrl', 'firstSortName', 'secondSortName']
 
-async function cached(file: string, maxAge: number, get: () => Promise<Uint8Array>): Promise<Uint8Array> {
-  try { const s = await stat(file); if (Date.now() - s.mtimeMs < maxAge) return await readFile(file) } catch { /* nicht vorhanden */ }
+/** Die Quelle hat ausdrücklich geantwortet, dass es das nicht gibt: Ein alter Stand auf der Platte gilt dann nicht mehr */
+class NotListed extends Error {}
+/**
+ * good: Ist die Datei brauchbar? Bricht das Schreiben ab (Netz weg, Absturz), bliebe sonst eine leere oder halbe Datei für immer gültig.
+ * stale: Zeitpunkt des Stands, wenn die Quelle nicht geantwortet hat und darum ein abgelaufener gilt.
+ */
+async function cachedAt(file: string, maxAge: number, good: (b: Uint8Array) => boolean, get: () => Promise<Uint8Array>): Promise<{ data: Uint8Array; stale?: Date }> {
+  const have = async () => { try { const s = await stat(file), data = await readFile(file); return good(data) ? { data, at: s.mtimeMs } : null } catch { return null /* nicht vorhanden */ } }
+  const old = await have(); if (old && Date.now() - old.at < maxAge) return { data: old.data }
   let data: Uint8Array
   try { data = await get() } catch (e) {
+    if (e instanceof NotListed) { await rm(file, { force: true }).catch(() => undefined); throw e }
     // Netz weg oder Quelle geändert: ein alter Stand ist besser als keiner
-    try { return await readFile(file) } catch { throw e }
+    if (old) return { data: old.data, stale: new Date(old.at) }
+    throw e
   }
   await mkdir(dirname(file), { recursive: true })
-  await writeFile(file, data)
-  return data
+  await writeAtomic(file, data)
+  return { data }
 }
+const cached = async (file: string, maxAge: number, good: (b: Uint8Array) => boolean, get: () => Promise<Uint8Array>) => (await cachedAt(file, maxAge, good, get)).data
 async function get(url: string, init?: RequestInit): Promise<Uint8Array> {
   const r = await fetch(url, { ...init, headers: { ...HEAD, ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(45000) })
   if (!r.ok) throw new Error(`${new URL(url).host} antwortet mit ${r.status}`)
@@ -70,6 +81,8 @@ export interface PartData {
   easyedaNone?: true
   /** warum EasyEDA nicht geantwortet hat (Netz weg, Server bremst) – wird nicht zwischengespeichert */
   easyedaWhy?: string
+  /** Tag des Stands, wenn keine Quelle geantwortet hat und die abgelaufene Antwort gilt (Bestand und Preis können überholt sein) */
+  stand?: string
 }
 
 /**
@@ -132,9 +145,9 @@ async function partData(ctx: ExtCtx, code: string): Promise<PartData> {
   // Hat nur EasyEDA nicht geantwortet (Netz, Drossel), wird das Ergebnis nicht gespeichert – sonst gälte das Teil eine
   // Woche lang als „ohne Footprint und 3D-Modell". Ältere Speicherstände ohne diese Unterscheidung werden nachgefragt.
   const file = join(ctx.libDir, 'online', 'parts', code + '.json')
-  let old: PartData | null = null, fresh = false
+  let old: PartData | null = null, fresh = false, at = 0
   try {
-    const st = await stat(file)
+    const st = await stat(file); at = st.mtimeMs
     old = JSON.parse(text(await readFile(file))) as PartData
     fresh = Date.now() - st.mtimeMs < WEEK
     if (fresh && (old.easyeda || old.easyedaNone)) return old
@@ -146,10 +159,10 @@ async function partData(ctx: ExtCtx, code: string): Promise<PartData> {
   ])
   const silent = e.status === 'rejected' ? e.reason as Error : undefined, why = silent?.message ?? 'EasyEDA antwortet unerwartet'
   let d: PartData
-  try { d = partAnswer(code, l, e) } catch (err) { if (old) return old.easyeda || old.easyedaNone ? old : { ...old, easyedaWhy: why }; throw silent && easyedaBlocked() ? silent : err }
+  try { d = partAnswer(code, l, e) } catch (err) { if (old) return { ...old, ...(old.easyeda || old.easyedaNone ? {} : { easyedaWhy: why }), ...(fresh ? {} : { stand: new Date(at).toISOString().slice(0, 10) }) }; throw silent && easyedaBlocked() ? silent : err }
   if (d.unknown) return d
   if (!d.easyeda && !d.easyedaNone) return { ...d, easyedaWhy: why }
-  await mkdir(dirname(file), { recursive: true }); await writeFile(file, JSON.stringify(d))
+  await mkdir(dirname(file), { recursive: true }); await writeAtomic(file, JSON.stringify(d))
   return d
 }
 
@@ -192,7 +205,8 @@ function keepPreview(url: string, b: Uint8Array) {
   let size = [...previews.values()].reduce((n, x) => n + x.length, 0)
   for (const [k, x] of previews) { if ((previews.size <= 8 && size <= PREVIEW_MAX) || k === url) break; previews.delete(k); size -= x.length }
 }
-const isPdf = (b: Uint8Array) => text(b.subarray(0, 5)) === '%PDF-'
+const isPdf = (b: Uint8Array) => text(b.subarray(0, 5)) === '%PDF-', isStep = (b: Uint8Array) => text(b.subarray(0, 12)).startsWith('ISO-10303')
+const parsed = (b: Uint8Array): Record<string, unknown> | null => { try { const o = JSON.parse(text(b)) as unknown; return o && typeof o === 'object' ? o as Record<string, unknown> : null } catch { return null } }
 
 /** Adresse bei LCSC (lcsc.com oder das chinesische szlcsc.com samt Unterseiten) – der ganze Name zählt, nicht nur sein Ende */
 export function isLcscUrl(url: string): boolean {
@@ -203,7 +217,7 @@ export function isLcscUrl(url: string): boolean {
 export async function datasheetFile(ctx: ExtCtx, code: string): Promise<string> {
   if (!/^C\d{1,12}$/.test(code)) throw new Error('Ungültige LCSC-Nummer')
   const file = join(ctx.libDir, 'datasheets', code + '.pdf')
-  await cached(file, Infinity, async () => {
+  await cached(file, Infinity, isPdf, async () => {
     const url = ((await partData(ctx, code)).lcsc as { pdfUrl?: string } | null)?.pdfUrl
     if (!url || !isLcscUrl(url)) throw new Error('Für dieses Bauteil ist kein Datenblatt hinterlegt')
     const b = await loadPublic(url, { max: PDF_MAX, accept: 'application/pdf', httpsOnly: true, ...(ctx.reachable ? { reachable: ctx.reachable } : {}) })
@@ -307,7 +321,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
       // Sortiment ohne bzw. mit geringen Rüstkosten: alle „Basic"- und „Preferred"-Teile von JLCPCB, einmal je Woche geholt
       const file = join(ctx.libDir, 'online', 'jlc-sortiment.json')
       if (q('refresh') === '1') await rm(file, { force: true })
-      const b = await cached(file, WEEK, async () => {
+      const b = await cached(file, WEEK, b => !!parsed(b)?.data, async () => {
         const KEEP = JLC_KEEP
         const list: Record<string, unknown>[] = [], seen = new Set<string>()
         for (const filter of [{ componentLibraryType: 'base' }, { preferredComponentFlag: true }]) {
@@ -336,32 +350,33 @@ export async function handleExt(method: string, route: string, body: string, ctx
       // Preise und JLC-Klasse vieler Teile auf einmal (Stückliste): eine Anfrage der Oberfläche statt einer je Teil.
       // JLCPCB kennt keine Sammelabfrage – hier wird Nummer für Nummer gefragt, nacheinander mit Pause, und jede Antwort
       // eine Woche zwischengespeichert. Eine Nummer, die JLCPCB nicht führt, kommt nicht in den Zwischenspeicher.
+      // stale nennt je Nummer den Tag des Stands, wenn JLCPCB nicht geantwortet hat und darum eine abgelaufene Antwort gilt.
       const codes = [...new Set(q('codes').split(',').map(c => c.trim().toUpperCase()).filter(c => /^C\d{1,12}$/.test(c)))]
       if (!codes.length) return fail('Keine gültige LCSC-Nummer', 400)
       if (codes.length > JLC_PARTS_MAX) return fail(`Höchstens ${JLC_PARTS_MAX} Nummern je Anfrage`, 400)
-      const list: Record<string, unknown>[] = [], missing: string[] = [], failed: string[] = []
+      const list: Record<string, unknown>[] = [], missing: string[] = [], failed: string[] = [], stale: Record<string, string> = {}
       let asked = false
       for (const code of codes) {
         const file = join(ctx.libDir, 'online', 'jlc-parts', code + '.json')
-        let none = false
         try {
-          const b = await cached(file, q('fresh') === '1' ? WEEK / 7 : WEEK, async () => {
+          const { data, stale: from } = await cachedAt(file, q('fresh') === '1' ? WEEK / 7 : WEEK, b => String(parsed(b)?.componentCode ?? '').toUpperCase() === code, async () => {
             if (asked) await new Promise(r => setTimeout(r, 250)) // den Server nicht bedrängen
             asked = true
             const raw = await get(JLC_SEARCH, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keyword: code, currentPage: 1, pageSize: 10 }) })
             const items = (JSON.parse(text(raw)) as { data?: { componentPageInfo?: { list?: Record<string, unknown>[] } } }).data?.componentPageInfo?.list
             if (!Array.isArray(items)) throw new Error('JLCPCB antwortet unerwartet')
             const it = items.find(i => String(i.componentCode ?? '').toUpperCase() === code)
-            if (!it) { none = true; throw new Error(`JLCPCB führt ${code} nicht`) }
+            if (!it) throw new NotListed(`JLCPCB führt ${code} nicht`)
             const o: Record<string, unknown> = {}
             for (const k of JLC_KEEP) if (it[k] !== undefined && it[k] !== null && it[k] !== '') o[k] = it[k]
             o.componentPrices = (Array.isArray(it.componentPrices) ? it.componentPrices as Record<string, unknown>[] : []).map(p => ({ startNumber: p.startNumber, productPrice: p.productPrice }))
             return new TextEncoder().encode(JSON.stringify(o))
           })
-          list.push(JSON.parse(text(b)) as Record<string, unknown>)
-        } catch { (none ? missing : failed).push(code) }
+          list.push(JSON.parse(text(data)) as Record<string, unknown>)
+          if (from) stale[code] = from.toISOString().slice(0, 10)
+        } catch (e) { (e instanceof NotListed ? missing : failed).push(code) }
       }
-      return json({ data: { componentPageInfo: { list, total: list.length } }, missing, failed })
+      return json({ data: { componentPageInfo: { list, total: list.length } }, missing, failed, ...(Object.keys(stale).length ? { stale } : {}) })
     }
     if (u.pathname === '/part') {
       if (!/^C\d{1,12}$/.test(q('code'))) return fail('Ungültige LCSC-Nummer', 400)
@@ -372,9 +387,9 @@ export async function handleExt(method: string, route: string, body: string, ctx
       if (!/^[0-9a-f]{32}$/i.test(id)) return fail('Ungültige Modellkennung', 400)
       // 404 ist eine Auskunft (Nummer steht in der Bauform, die Datei gibt es nicht mehr), kein Ausfall: nicht immer wieder fragen
       let gone = false
-      const b = await cached(join(ctx.libDir, 'online', 'models', id + '.step'), Infinity, async () => {
+      const b = await cached(join(ctx.libDir, 'online', 'models', id + '.step'), Infinity, isStep, async () => {
         const d = await easyedaGet('https://modules.easyeda.com/qAxj6KHrDKw4blvCG8QJPs7Y/' + id, { headers: { Accept: '*/*' } }).catch(e => { gone = / 404$/.test((e as Error).message); throw e })
-        if (!text(d.subarray(0, 12)).startsWith('ISO-10303')) throw new Error('Die Quelle liefert keine STEP-Datei')
+        if (!isStep(d)) throw new Error('Die Quelle liefert keine STEP-Datei')
         return d
       }).catch(e => { if (gone) return null; throw e })
       return b ? { status: 200, type: 'application/octet-stream', body: b } : fail('EasyEDA hat zu diesem 3D-Modell keine Datei', 404)
@@ -385,7 +400,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
       let url = q('url')
       if (code) {
         if (!/^C\d{1,12}$/.test(code)) return fail('Ungültige LCSC-Nummer', 400)
-        try { return { status: 200, type: 'application/pdf', body: await readFile(join(ctx.libDir, 'datasheets', code + '.pdf')) } } catch { /* noch nicht gespeichert */ }
+        try { const b = await readFile(join(ctx.libDir, 'datasheets', code + '.pdf')); if (isPdf(b)) return { status: 200, type: 'application/pdf', body: b } } catch { /* noch nicht gespeichert */ }
         url = ((await partData(ctx, code)).lcsc as { pdfUrl?: string } | null)?.pdfUrl ?? ''
         if (!url) return fail('Für dieses Bauteil ist kein Datenblatt hinterlegt', 404)
       }
