@@ -7,8 +7,8 @@
 //   3. save     – ungespeicherte Änderungen in die automatische Sicherung schreiben (nach dem Neustart wiederherstellbar)
 //   4. install  – Installer still starten, BoardLab beenden; der Installer startet BoardLab danach wieder
 //
-// Zugang: Standard ist das öffentliche BoardLab-Releases, ohne Schlüssel. Für ein privates Repository kommt der Schlüssel aus den Update-Einstellungen (verschlüsselt mit safeStorage),
-// aus BOARDLAB_GITHUB_TOKEN/GH_TOKEN/GITHUB_TOKEN oder von der GitHub-Kommandozeile (gh auth token). Er bleibt im
+// Zugang: Standard ist das öffentliche BoardLab-Releases, ohne Schlüssel, außer einer ist in BoardLab eingetragen (verschlüsselt mit safeStorage) oder
+// als BOARDLAB_GITHUB_TOKEN gesetzt. Für ein anderes Repository (BOARDLAB_UPDATE_REPO) gelten auch GH_TOKEN/GITHUB_TOKEN und die GitHub-Kommandozeile (gh auth token). Er bleibt im
 // Hauptprozess und geht nur an api.github.com – nie an die Oberfläche und nie an den Dateispeicher.
 //
 // Zum Testen: BOARDLAB_UPDATE_API / BOARDLAB_UPDATE_REPO (anderer Server), BOARDLAB_UPDATE_CURRENT (so tun, als wäre
@@ -21,7 +21,7 @@ import { alive, maintenanceFile, readJson as readShared, replaceFile } from '../
 import { claudeServers, onPath, otherWindows } from '../net/programs'
 import { BRIDGE, PROCESS_MARK } from './claudeConnect'
 import {
-  DEFAULT_API, DEFAULT_REPO, UpdateError, candidates, compareVersions, downloadSetup, dropSetups, fetchManifest, githubSha256, installerProblem, listReleases, pickUpdate, toOffer, verifySetup, withOpenAccess,
+  DEFAULT_API, DEFAULT_REPO, UpdateError, candidates, compareVersions, downloadSetup, dropSetups, fetchManifest, githubSha256, installerProblem, listReleases, pickUpdate, toOffer, tokenNames, verifySetup, withOpenAccess,
   type Candidate, type Feed, type Manifest
 } from '../update/core'
 import type { UpdateAuth, UpdateNote, UpdateSettings, UpdateStatus, UpdateStep, UpdateStepId, UpdateStepState } from '../update/types'
@@ -82,14 +82,14 @@ async function resolveToken(): Promise<{ token?: string; auth: UpdateAuth }> {
   if (s.token && safeStorage.isEncryptionAvailable()) {
     try { const t = safeStorage.decryptString(Buffer.from(s.token, 'base64')); if (TOKEN_RE.test(t)) return { token: t, auth: 'settings' } } catch { /* anderes Benutzerkonto o. Ä. – weiter */ }
   }
-  // Testserver (BOARDLAB_UPDATE_API): keinen echten Schlüssel herausgeben, nur einen ausdrücklich für BoardLab gesetzten
-  for (const k of env.BOARDLAB_UPDATE_API ? ['BOARDLAB_GITHUB_TOKEN'] : ['BOARDLAB_GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_TOKEN']) {
+  const names = tokenNames(env.BOARDLAB_UPDATE_REPO || DEFAULT_REPO, !!env.BOARDLAB_UPDATE_API)
+  for (const k of names) {
     const e = env[k]?.trim()
     if (!e) continue
     if (TOKEN_RE.test(e)) return { token: e, auth: 'env' }
     log(`${k} sieht nicht wie ein GitHub-Zugangsschlüssel aus und wird ignoriert.`, 'warn')
   }
-  if (env.BOARDLAB_UPDATE_API) return { auth: 'none' }
+  if (names.length < 2) return { auth: 'none' }
   const g = await ghToken()
   return TOKEN_RE.test(g) ? { token: g, auth: 'gh' } : { auth: 'none' }
 }
@@ -477,7 +477,7 @@ async function saveSettings(p: { auto?: boolean; prerelease?: boolean; token?: s
   else if (typeof p.token === 'string') {
     const t = p.token.trim()
     if (!TOKEN_RE.test(t)) return { settings: settingsOf(), error: 'Das sieht nicht wie ein GitHub-Zugangsschlüssel aus (beginnt meist mit github_pat_ oder ghp_).' }
-    if (!safeStorage.isEncryptionAvailable()) return { settings: settingsOf(), error: 'Windows kann den Schlüssel hier nicht verschlüsselt ablegen – stattdessen BOARDLAB_GITHUB_TOKEN setzen oder die GitHub-Kommandozeile (gh) anmelden.' }
+    if (!safeStorage.isEncryptionAvailable()) return { settings: settingsOf(), error: 'Windows kann den Schlüssel hier nicht verschlüsselt ablegen – stattdessen die Umgebungsvariable BOARDLAB_GITHUB_TOKEN setzen.' }
     try { await listReleases(feedWith(t)) } catch (e) {
       const err = e as UpdateError
       if (err.kind !== 'offline' && err.kind !== 'timeout') return { settings: settingsOf(), error: err.message }

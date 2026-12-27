@@ -12,6 +12,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { countWindows, systemExe, windowsByCommand, windowsByName } from '../src/net/programs'
 import { within } from '../src/net/timeLimit'
+import { DEFAULT_REPO, tokenNames } from '../src/update/core'
 import {
   MANIFEST_NAME, UpdateError, candidates, compareVersions, downloadSetup, dropSetups, fetchManifest, installerProblem, listReleases, parseManifest, parseVersion,
   githubSha256, pickUpdate, setupName, setupVersion, toOffer, verifySetup, withOpenAccess, type Feed, type GhRelease
@@ -302,6 +303,9 @@ try {
     ok(countWindows(all, sys('Nicht zutreffend'), []) === 3 && countWindows(all, sys('N/A'), [11]) === 2 && countWindows(all, sys('Nicht zutreffend'), [11, 13, 14]) === 0, 'ohne PowerShell zählt nur, was ein Fenster hat')
     ok(countWindows(all, '', [11]) === 3 && countWindows('INFORMATION: Es werden keine Aufgaben ausgeführt.', sys('N/A'), []) === 0, 'ist der Vergleichswert nicht lesbar, zählt jeder Prozess')
   }
+
+  console.log('Zugang')
+  ok(tokenNames(DEFAULT_REPO, false).join() === 'BOARDLAB_GITHUB_TOKEN' && tokenNames('jemand/anderes', true).join() === 'BOARDLAB_GITHUB_TOKEN' && tokenNames('jemand/anderes', false).length === 3, 'öffentliches Verzeichnis: Die allgemeinen GitHub-Schlüssel dieses Rechners bleiben, wo sie sind')
 
   console.log('Fristen')
   setFlagsFromString('--expose-gc')
