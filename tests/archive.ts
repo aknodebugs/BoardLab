@@ -144,5 +144,12 @@ console.log('Über den Dateipfad')
     ok(JSON.stringify(loadBoardFile(k).rules) === JSON.stringify(importBoard('K.kicad_pcb', strToU8(kicad()), { project }).rules), '… KiCad mit Projektdatei wie bisher')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
+{ // Ein gekipptes Bit in der Koordinate: Die Platine läse sich still 100 mm versetzt
+  for (const level of [0, 6] as const) {
+    const z = zipSync({ 'a.kicad_pcb': strToU8(kicad()) }, { level }), bad = z.slice(), at = level ? 30 + 'a.kicad_pcb'.length + 200 : new TextDecoder('latin1').decode(z).indexOf('(at 10 10)') + 4
+    bad[at] ^= 1
+    ok(wide(importBoard('a.zip', z)) === 30 && says(() => importBoard('a.zip', bad), /Zip-Archiv ist beschädigt/), level ? 'Bit im gepackten Teil gekippt: Meldung' : 'Bit in einer Koordinate gekippt: Meldung statt falscher Lage')
+  }
+}
 console.log(failed ? `\n${failed} Test(s) fehlgeschlagen` : '\nAlle Tests bestanden')
 process.exit(failed ? 1 : 0)

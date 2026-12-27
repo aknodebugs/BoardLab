@@ -13,6 +13,7 @@ import { exportIpc356 } from './ipc356'
 import { BOARDLAB_VERSION, exportGbrJob, isoDate } from './gbrjob'
 import { guessedOutline } from '../contour'
 import { roundCutsAsHoles } from './roundHoles'
+import { fileStem } from './fileName'
 
 export interface FabFile { name: string; content: string; role: string }
 export interface FabOptions {
@@ -120,7 +121,7 @@ export const fabOptionsFor = (board: Board): FabOptions => ({ maskExpansion: boa
 
 export function exportGerbers(board: Board, opts: FabOptions = fabOptionsFor(board)): FabFile[] {
   board = roundCutsAsHoles(restoreRings(board))
-  const base = (opts.baseName ?? board.name).replace(/[^\w.-]+/g, '_')
+  const base = fileStem(opts.baseName ?? board.name)
   const files: FabFile[] = []
   const pads = board.footprints.flatMap(f => f.pads)
   const L = board.copperLayers

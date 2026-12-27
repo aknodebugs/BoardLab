@@ -8,6 +8,7 @@ import { exportGerbers, fabOptionsFor } from '../src/core/export/gerber'
 import { jlcBomCsv, bomLines } from '../src/core/export/jlc'
 import { boardForFab } from '../src/core/export/fabPackage'
 import { nextRev, openPackage, releaseBundle, releaseDiff, releaseState, sha256 } from '../src/core/export/bundle'
+import { fileStem } from '../src/core/export/fileName'
 import { assemblyPlan, polarityOf } from '../src/core/export/assemblyPlan'
 import { svgPdf } from '../src/core/export/svgPdf'
 
@@ -148,6 +149,11 @@ for (const [o, what] of [[{ qty: 0 }, 'qty 0'], [{ qty: -3 }, 'qty negativ'], [{
 }
 
 
+{ // Dateinamen bleiben lesbar: „Lüfter Größe" ist nicht „L_fter_Gr_e"
+  const names = ['Lüfter Größe', 'Lu\u0308fter', 'Café/2', '10µF Ω', 'Über-Öl_1.2'].map(fileStem)
+  ok(names.join('|') === 'Luefter_Groesse|Luefter|Cafe_2|10uF_|Ueber-Oel_1.2', `Umlaute im Dateinamen: ${names.join(', ')}`)
+  ok(exportGerbers({ ...demo, name: 'Öl-Fühler' }).every(f => /^[\w.-]+$/.test(f.name)) && exportGerbers({ ...demo, name: 'Öl-Fühler' }).some(f => f.name.startsWith('Oel-Fuehler')), 'auch in den Fertigungsdaten')
+}
 console.log('Freigabebündel')
 {
   const day = new Date('2027-01-05T10:00:00Z'), info = { rev: 'A', date: day, project: 'Demo & Test <1>' }

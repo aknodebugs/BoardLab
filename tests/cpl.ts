@@ -6,7 +6,7 @@ import type { Board, Footprint, Pad, Vec2 } from '../src/core/model'
 import { rotate } from '../src/core/geom'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import { cplCheckText, cplCorrection, cplParts, cplRow, cplToCheck, jlcCplCsv, learnCplZero } from '../src/core/export/jlc'
-import { catalogFit, familyZero, isMixed, isPlaced, placementCenter } from '../src/core/export/cplZero'
+import { catalogFit, familyZero, isCatalogFootprint, isMixed, isPlaced, placementCenter } from '../src/core/export/cplZero'
 import { baseMpn, bodyFamily } from '../src/core/export/partSpec'
 import { checkOrderedPart, isCoaxJack, lifecycleOf, polesOf, type CatalogPart } from '../src/core/export/orderedPart'
 import { assemblyKind, orderCheck } from '../src/core/export/order'
@@ -137,6 +137,10 @@ console.log('Abgleich mit der Katalog-Bauform der LCSC-Nummer')
   ok(bad.length === 1 && bad[0].kind === 'pinout' && bad[0].level === 'stop' && /Pad 1: hier G, im Katalog S/.test(bad[0].text), `vertauschte Beine: ${bad[0]?.text}`)
 }
 
+{ // Namen des EasyEDA-Katalogs in beiden Schreibweisen; Namen anderer Bibliotheken nicht
+  const cat = (n: string) => isCatalogFootprint(undefined, part('X1', n, two()))
+  ok(cat('EasyEDA:USB-C_SMD-TYPE-C-31-M-12_1') && cat('EasyEDA:USB-C-SMD_TYPE-C-31-M-12') && cat('EasyEDA:SMA-TH_KH-SMA') && !cat('Connector_USB:USB_C_Receptacle_GCT_USB4105') && !cat('Lib:Stecker_SMD-2'), 'Katalog-Bauformen am Namen erkannt, auch „USB-C_SMD-…"')
+}
 console.log('Bestelltes Teil gegen Platine')
 {
   const kinds = (f: Footprint, p: CatalogPart) => checkOrderedPart(undefined, f, p).issues.map(i => `${i.kind}/${i.level}`).join()

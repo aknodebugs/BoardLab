@@ -7,6 +7,7 @@ import type { Board } from '../model'
 import { exportGerbers, fabBlockers, fabOptionsFor, GBRJOB_ROLE, IPC356_ROLE, type FabFile } from './gerber'
 import { neededRoles, verifyFab, type LayerCheck } from './verify'
 import { roundCutsAsHoles } from './roundHoles'
+import { fileStem } from './fileName'
 import { checkPackage, type PackageCheck } from './packageCheck'
 import { bomLines, cplCheckText, cplParts, cplToCheck, jlcBomCsv, jlcCplCsv } from './jlc'
 import { boardStep, type StepExportInput } from './step'
@@ -30,8 +31,8 @@ export interface FabPackage {
   zip: Uint8Array; order: OrderResult; price: PriceEstimate; board: Board
 }
 
-/** Dateinamensstamm wie in exportGerbers (Sonderzeichen, Leerzeichen, Pfadtrenner → '_'). */
-export const fabBaseName = (name: string): string => name.replace(/[^\w.-]+/g, '_')
+/** Dateinamensstamm wie in exportGerbers */
+export const fabBaseName = fileStem
 
 /** Grenzen der Rückleseprüfung: feiner als 0,01 mm sprengt das Raster, gröber als 1 mm prüft nichts mehr. */
 const DX_MIN = 0.01, DX_MAX = 1
