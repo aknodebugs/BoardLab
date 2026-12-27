@@ -158,6 +158,9 @@ await fresh()
 {
   const { checks } = await make(platinen.relais(), { ventsOn: true, vents: [{ id: 'v', face: 'top', u: 0, v: 10, n: 4, w: 3, l: 30, pitch: 6, along: 'u' }] })
   ok(has(checks, 'warn', /Auf der Platine liegt Netzspannung/) && has(checks, 'warn', /Lüftungsschlitze.*Berührungsschutz/) && !(await make(platinen.usbled())).checks.some(c => c.id === 'mains'), 'Netzspannung und Schlitze darüber sind Warnungen, sonst keine')
+  // Klemme mit L1 und N, ohne Schutzleiter: Nur die Namen sprechen für Netzspannung
+  const led = platinen.relais(); led.nets = led.nets.map(n => ({ L: 'L1', PE: 'S3' })[n] ?? n)
+  ok(has((await make(led)).checks, 'warn', /Offene Frage: .*(L1, N|N, L1).*NICHT geprüft/), 'L1 und N ohne Beleg: Rückfrage auch beim Gehäuse, kein Schweigen')
 }
 
 console.log('Druckplatte')

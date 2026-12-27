@@ -9,7 +9,7 @@ import { FANS, INSERT_EXTRA, SCREWS } from './tables'
 import { FACE_LABEL, type CaseFace } from './types'
 import { holeName, hooks, lidPath, passages, pieces, plates, seats, skin, where } from './bodyChecks'
 import { BED, BED_ROOM, fitsBed } from './plates'
-import { mainsNets } from '../safety/mains'
+import { mainsOf } from '../safety/mains'
 import { cutDepth, leaveAt, textCS, ventCS, type CaseBuild, type CaseMesh, type CasePart } from './build'
 
 export type CheckLevel = 'ok' | 'warn' | 'error' | 'unknown'
@@ -345,7 +345,8 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
   })
   if (d.enclosed.length) run('enclosed', 'Stecker und Regler erreichbar', () => d.enclosed.map(x => ({ level: 'warn' as const, detail: x.text, refs: [x.ref] })))
   // Netzspannung: Die Rechnung kennt keinen Berührungsschutz, das muss auffallen
-  const hot = mainsNets(board)
+  const mains = mainsOf(board), hot = new Set(mains.hot.keys())
+  if (!hot.size && mains.unclear.length) run('mains', 'Netzspannung im Gehäuse', () => ({ level: 'warn', detail: `Offene Frage: ${mains.unclear.slice(0, 6).map(u => board.nets[u.net]).join(', ')} heißen wie Netzleiter, die Schaltung belegt es nicht. Führen sie Netzspannung, ist der Schutz gegen Berühren NICHT geprüft; dann eindeutig benennen (z. B. 230V_L1, 230V_N).` }))
   if (hot.size) run('mains', 'Netzspannung im Gehäuse', () => {
     const names = [...hot].map(i => board.nets[i]).filter(Boolean).slice(0, 6).join(', '), res: Omit<CaseCheck, 'id' | 'title'>[] = []
     res.push({ level: 'warn', detail: `Auf der Platine liegt Netzspannung (${names}). Der Schutz gegen Berühren ist nicht geprüft: Öffnungen, Schrauben und Brandverhalten des Kunststoffs muss eine Fachkraft beurteilen.` })

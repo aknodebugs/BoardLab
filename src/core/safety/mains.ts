@@ -111,8 +111,12 @@ export function mainsOf(board: Board): MainsMap {
   const names = has(r => r === 'N') && has(r => r !== 'N'), short = named.flatMap((x, i) => x && !x.sure ? [i] : [])
   const wire = short.length ? wiringOf(board) : undefined, low = new Set(short.filter(n => wire!.lowPin(n))), open = short.filter(n => !low.has(n))
   // L und N allein am Namen: beide müssen auch von außen kommen, sonst sind es Spulen- oder Signalnetze
-  const fed = names ? named.flatMap((x, i) => x && !low.has(i) && (x.sure || wire!.enters(i)) ? [x.role] : []) : []
-  const pair = fed.includes('N') && fed.some(r => r !== 'N')
+  const fed = names ? named.flatMap((x, i) => x && !low.has(i) && (x.sure || wire!.enters(i)) ? [i] : []) : [], roles = new Set(fed.map(i => named[i]!.role))
+  // L1 heißt auch eine Drossel, ein LED- oder Motorstrang. Neben N zählt es erst, wenn noch etwas für Netzspannung spricht: L2 und L3 daneben,
+  // Schutzleiter an einem Anschluss, Gleichrichterbrücke oder Netzteilmodul. Sonst wird gefragt (doubtful), nicht behauptet.
+  const backed = () => roles.has('L') || (['L1', 'L2', 'L3'] as const).every(r => roles.has(r)) || board.footprints.some(f => { const l = padNets(f), p = prefix(f)
+    return l.some(n => earth.has(n)) && !INNER.test(p) || l.some(n => fed.includes(n)) && (/^(BR|GR)$/.test(p) || AC_MODULE.test(`${f.value} ${f.lib}`)) })
+  const pair = roles.has('N') && roles.size > 1 && backed()
   const sure = named.some(x => x?.sure), believed = sure || pair || parts.length > 0 || maybe.length > 0
   if (!believed) return { hot, earth: new Set(), live, unclear: doubtful() }
   named.forEach((x, i) => { if (x && !low.has(i)) hot.set(i, { role: x.role, sure: x.sure || names, why: `Netz „${netLeaf(board.nets[i])}"` }) })
