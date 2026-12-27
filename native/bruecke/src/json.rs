@@ -69,6 +69,21 @@ pub fn get<'a>(t: &'a [u8], key: &str) -> Option<&'a [u8]> { members(t)?.into_it
 pub fn text(v: Option<&[u8]>) -> String {
     match v { Some(v) if v.len() >= 2 && v[0] == b'"' => String::from_utf8_lossy(&v[1..v.len() - 1]).into_owned(), _ => String::new() }
 }
+/// Zahl oder Text in gültiger Schreibweise – nur so darf ein Ausschnitt in eine eigene Zeile
+pub fn plain(v: &[u8]) -> bool {
+    let Ok(s) = std::str::from_utf8(v) else { return false };
+    if let Some(t) = s.strip_prefix('"').and_then(|t| t.strip_suffix('"')) {
+        let mut c = t.chars();
+        while let Some(x) = c.next() {
+            if (x as u32) < 0x20 || x == '"' { return false }
+            if x == '\\' { match c.next() { Some('u') => if !(0..4).all(|_| c.next().is_some_and(|h| h.is_ascii_hexdigit())) { return false }, Some(e) if "\"\\/bfnrt".contains(e) => {}, _ => return false } }
+        }
+        return true
+    }
+    // f64 nimmt mehr, als JSON erlaubt (inf, +1, .5, 01)
+    let d = s.strip_prefix('-').unwrap_or(s).as_bytes();
+    d.first().is_some_and(u8::is_ascii_digit) && !(d.len() > 1 && d[0] == b'0' && d[1].is_ascii_digit()) && !s.contains(".e") && !s.contains(".E") && !s.ends_with('.') && s.parse::<f64>().is_ok()
+}
 /// Text als JSON
 pub fn quote(s: &str) -> String {
     let mut o = String::from("\"");
@@ -96,6 +111,12 @@ mod tests {
     fn kaputtes_ergibt_nichts() {
         for t in ["", "{", "{\"a", "{\"a\"", "{\"a\":", "{\"a\":1", "{\"a\":\"\\", "[1]", "null", "{\"a\":}", "{\"a\":1 2}", "}{", "{,}"] { assert!(members(t.as_bytes()).is_none(), "{t}") }
         assert!(items(b"[1,").is_none() && items(b"[,]").is_none());
+    }
+    #[test]
+    fn nummern() {
+        for t in ["0", "7", "-3", "1.5", "2e3", "\"a-1\"", "\"\"", "\"\\u00e4\\\"\"", "\"ü\""] { assert!(plain(t.as_bytes()), "{t}") }
+        for t in ["", "abc", "null", "01", "1.", ".5", "+1", "inf", "NaN", "\"", "\"a", "\"\\x\"", "\"\\u00g1\"", "\"a\\\"", "\"a\tb\"", "{}", "[1]", "1-", "7:8"] { assert!(!plain(t.as_bytes()), "{t}") }
+        assert!(!plain(b"\"\xff\""));
     }
     #[test]
     fn schreibt_text() { assert_eq!(quote("C:\\a \"b\"\nü"), "\"C:\\\\a \\\"b\\\"\\u000aü\"") }

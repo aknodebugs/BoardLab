@@ -12,7 +12,7 @@
 mod json;
 mod win;
 
-use json::{get, items, quote, text};
+use json::{get, items, plain, quote, text};
 use std::collections::{HashSet, VecDeque};
 use std::ffi::OsString;
 use std::hash::{BuildHasher, Hasher};
@@ -30,6 +30,8 @@ const WAIT: Duration = Duration::from_secs(45);
 const MISSING: Duration = Duration::from_secs(12);
 /// Länger gilt keine Wartungsmarke: Bricht ein Update ab, soll Claude nicht ewig ohne BoardLab bleiben
 const MARK_MAX_MS: u128 = 300_000;
+/// So lange zählt ein Deinstallierer, von dem nicht bekannt ist, zu welchem Programm er gehört
+const COPY_MAX: Duration = Duration::from_secs(20);
 /// Wer so lange gelaufen ist, war kein Fehlstart
 const LIVED: Duration = Duration::from_secs(3);
 const HELLO: &[u8] = b"\"boardlab-bruecke\"";
@@ -77,16 +79,15 @@ fn pump(r: impl std::io::Read + Send + 'static, tx: Sender<Event>, line: impl Fn
     });
 }
 
-/// Installer von BoardLab oder ein Deinstallierer. Der von NSIS arbeitet aus einer Kopie im Temp-Ordner (Au_.exe, Un_A.exe …), deren
-/// Name das Programm nicht nennt; ein fremder kostet höchstens ein paar Sekunden.
-fn setup_name(n: &str) -> bool {
-    let Some(n) = n.strip_suffix(".exe") else { return false };
-    n.starts_with("boardlab-setup") || n.starts_with("uninstall boardlab") || n == "au_" || (n.len() == 4 && n.starts_with("un_"))
-}
+/// Installer oder Deinstallierer von BoardLab
+fn setup_name(n: &str) -> bool { n.ends_with(".exe") && (n.starts_with("boardlab-setup") || n.starts_with("uninstall boardlab")) }
+/// Deinstallierer von NSIS: Er arbeitet aus einer Kopie im Temp-Ordner (Au_.exe, Un_A.exe …), deren Name das Programm nicht nennt.
+/// Es kann auch der eines fremden Programms sein, dessen Fenster noch offen steht – dafür wartet Claude nicht so lange.
+fn uninstall_copy(n: &str) -> bool { n.strip_suffix(".exe").is_some_and(|n| n == "au_" || (n.len() == 4 && n.starts_with("un_"))) }
 /// Läuft gerade ein Update oder eine Deinstallation? `mark` = Inhalt der Wartungsmarke {"bis": ms, "pid": Installer}, `waited` = so
 /// lange wartet der Vermittler schon: Ein offen stehendes Installerfenster hält ihn nicht ewig auf.
 fn maintenance(mark: Option<&[u8]>, now: u128, procs: &[(u32, String)], waited: Duration) -> bool {
-    if waited.as_millis() < MARK_MAX_MS && procs.iter().any(|(_, n)| setup_name(n)) { return true }
+    if waited.as_millis() < MARK_MAX_MS && procs.iter().any(|(_, n)| setup_name(n) || (waited < COPY_MAX && uninstall_copy(n))) { return true }
     let Some(m) = mark else { return false };
     let num = |k| get(m, k).and_then(|v| std::str::from_utf8(v).ok()).and_then(|v| v.parse::<u128>().ok()).unwrap_or(0);
     let (until, pid) = (num("bis"), num("pid"));
@@ -176,7 +177,8 @@ impl Bridge {
     /// Zeile von Claude
     fn from_claude(&mut self, l: Vec<u8>) {
         if l.iter().all(u8::is_ascii_whitespace) { return }
-        let (id, method) = (get(&l, "id").map(<[u8]>::to_vec), text(get(&l, "method")));
+        // Die Nummer kommt unverändert in eigene Antworten: Ist sie kein gültiger Wert, bleibt die Zeile Sache des Servers, der sie verwirft
+        let (id, method) = (get(&l, "id").filter(|v| plain(v)).map(<[u8]>::to_vec), text(get(&l, "method")));
         if let (Some(id), false) = (&id, method.is_empty()) {
             if method == "ping" && self.phase != Phase::Ready {
                 let mut a = b"{\"jsonrpc\":\"2.0\",\"id\":".to_vec(); a.extend(id); a.extend(b",\"result\":{}}"); up(&a); return
@@ -323,5 +325,7 @@ mod tests {
         for n in ["boardlab-setup-0.9.0.exe", "uninstall boardlab.exe", "au_.exe", "un_a.exe"] { assert!(maintenance(None, 1000, &p(n), z), "{n}") }
         for n in ["uninstall.exe", "un_abc.exe", "boardlab.exe", "au_"] { assert!(!maintenance(None, 1000, &p(n), z), "{n}") }
         assert!(!maintenance(None, 1000, &p("boardlab-setup-0.9.0.exe"), Duration::from_secs(301)), "stehen gelassenes Installerfenster");
+        assert!(maintenance(None, 1000, &p("boardlab-setup-0.9.0.exe"), Duration::from_secs(60)), "der eigene Installer darf dauern");
+        for n in ["au_.exe", "un_a.exe"] { assert!(!maintenance(None, 1000, &p(n), Duration::from_secs(21)), "{n}: vielleicht ein fremdes Programm") }
     }
 }
