@@ -11,6 +11,8 @@ import { mm, num, str, type Rec } from './proShapes'
 interface RawObj { type: string; id: string; d: Rec }
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4
 const len = (v: unknown) => r4(mm(v))
+/** Größter Verlegeabstand, den die Tabelle für alles vorgeben darf: Darüber (z. B. eine Zeile für hohe Spannung) käme zwischen Pads keine Bahn mehr hindurch (Richtwert) */
+const WIDE_MAX = 1
 const idOf = (o: RawObj): unknown[] => { try { const a = JSON.parse(o.id) as unknown; return Array.isArray(a) ? a : [] } catch { return [] } }
 const list = (v: unknown): Rec[] => Array.isArray(v) ? v as Rec[] : []
 const rec = (v: unknown): Rec => v && typeof v === 'object' && !Array.isArray(v) ? v as Rec : {}
@@ -91,7 +93,9 @@ export function readProRules(objs: RawObj[]): ProRules {
     for (const s of l.sort((a, b) => a.order - b.order)) { const r = named(s, kind); if (r) return r }
     return undefined
   }
-  const sm = ctx('SOLDER'), ps = ctx('PASTE'), trackEdge = safe(ctx('SAFE'), 1, 11, 0)
+  const sm = ctx('SOLDER'), ps = ctx('PASTE')
+  // Bahn zur Kante: größter Wert über alle Lagen – die Tabelle kann je Lage eine andere Zahl nennen
+  const edges = list(ctx('SAFE')?.safeSpacing).map(x => safe({ safeSpacing: [x] }, num(x.layerId), 11, 0)).filter((v): v is number => !!v), trackEdge = edges.length ? Math.max(...edges) : undefined
   /** kleinster Abstand zwischen zwei Leiterbahnen über alle Lagen */
   const clr = (c: Rec | undefined) => {
     const l = list(c?.safeSpacing).map(x => safe({ safeSpacing: [x] }, num(x.layerId), 0, 0)).filter((v): v is number => !!v)
@@ -153,7 +157,7 @@ export function readProRules(objs: RawObj[]): ProRules {
       const viaDia = v.dMin ?? v.d ?? d.viaDia, viaDrill = v.drillMin ?? v.drill ?? d.viaDrill
       const out: DesignRules = fileRules(board, {
         clearance: clr(sf), trackWidth, viaDia, viaDrill, edge: Math.min(trackEdge ?? d.edge, pourEdge ?? Infinity), origin: 'aus der EasyEDA-Datei',
-        ...((g => g && g > (clr(sf) ?? Infinity) + 1e-6 && g < 0.4 ? { clearanceStd: g } : {})(wideGapOf(sf))),
+        ...((g => g && g > (clr(sf) ?? Infinity) + 1e-6 ? { clearanceStd: Math.min(g, WIDE_MAX) } : {})(wideGapOf(sf))),
         ...(trackEdge && pourEdge !== undefined && trackEdge > pourEdge + 1e-6 ? { edgeStd: trackEdge } : {}),
         ...(w.std ? { trackStd: Math.max(w.std, trackWidth) } : {}), ...(holes > 0 ? { holeToHole: holes } : {}),
         ...(v.d && v.drill ? { viaStd: { d: Math.max(v.d, viaDia), drill: Math.max(v.drill, viaDrill) } } : {})

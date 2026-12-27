@@ -37,12 +37,14 @@ export interface RouteMetrics {
   /** Verbindungen insgesamt und davon gemessene (ab 3 mm, mit Weg in Bahnen) */
   connections: number; measured: number; trackLength: number
 }
+/** Koaxbuchse; SMA und SMB heißen auch Diodengehäuse, darum zählen Dioden nie dazu (siehe coaxJack) */
+const COAX = /(?<![A-Z])(?:R?SMA|SMB|SMP|MM?CX|BNC|U\.?FL|I-?PEX|IPX|TNC|2[.,]92)(?![A-Z]{2})|coax/i
+const coaxJack = (f: Footprint) => COAX.test(`${f.lib} ${f.value}`) && !/^(D|TVS|Z|ZD|ESD)\d/i.test(f.ref) && !/(^|[^A-Z])(D_|Diode|TVS|SMAJ|SMBJ|SMCJ|P[46]SMA|DO-?214)/i.test(`${f.lib} ${f.value}`)
 /** Spezifischer Widerstand von Kupfer bei 20 °C in mΩ·mm */
 const RHO = 0.0172
 /** Ungekoppelte Länge eines USB-2.0-Paars in mm: bis hier gut, ab dort schlecht. Eine Norm dafür gibt es nicht. 20 mm ist etwa die Länge, ab
  *  der eine High-Speed-Flanke (0,5 ns) die Bahn als Leitung sieht, bei Full-Speed (4 ns) wären es über 150 mm (Faustregel). Menschliche
  *  Platinen lassen in der Mitte 5 mm, zu neun Zehnteln höchstens 16 mm frei (gemessen 25.12.2026). Richtwerte. */
-const COAX = /(?<![A-Z])(?:R?SMA|SMB|SMP|MM?CX|BNC|U\.?FL|I-?PEX|IPX|TNC|2[.,]92)(?![A-Z]{2})|coax/i
 export const PAIR_LOOSE = { good: 4, bad: 20 }
 /** Anteil nebeneinander: ab hier gut, bis dort schlecht */
 export const PAIR_SHARE = { good: 0.55, bad: 0.05 }
@@ -233,7 +235,7 @@ export function routeMetrics(board: Board): RouteMetrics {
     // Zwei Pads desselben Netzes am selben Bauteil: Die Strecke dazwischen gibt das Bauteil vor, kein Layout könnte sie koppeln
     const given = board.footprints.reduce((s, f) => { const on = (x: number) => f.pads.filter(q => q.net === x), a = on(p), z = on(n); return a.length === 2 && z.length === 2 ? s + Math.min(D(a[0].at, a[1].at), D(z[0].at, z[1].at)) : s }, 0)
     // Jede Leitung auf ihrer eigenen Koaxbuchse: Dann sind es zwei einzelne 50-Ω-Leitungen, gewollt getrennt; gleich lang müssen sie trotzdem sein
-    const coax = (x: number, y: number) => board.footprints.some(f => COAX.test(`${f.lib} ${f.value}`) && f.pads.some(q => q.net === x) && !f.pads.some(q => q.net === y))
+    const coax = (x: number, y: number) => board.footprints.some(f => coaxJack(f) && f.pads.some(q => q.net === x) && !f.pads.some(q => q.net === y))
     pairList.push({ ...(coax(p, n) && coax(n, p) ? { apart: true } : {}), given: r2(given, 1), name: pair.name, p: pair.p, n: pair.n, listed, fast: !kindOfPair(pair)?.slow, lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
   }
   const fastPairs = pairList.some(p => p.fast) ? pairList.filter(p => p.fast) : pairList

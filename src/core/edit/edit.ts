@@ -43,7 +43,9 @@ const ownAreas = (b: Board, f: Footprint, to: (p: Vec2) => Vec2, layer = (l: str
 export const moveFootprint = (b: Board, i: number, d: Vec2) => d.x || d.y ? transformFootprint(b, i, d, 0) : b
 export const rotateFootprint = (b: Board, i: number, deg: number) => transformFootprint(b, i, { x: 0, y: 0 }, deg)
 
+/** Entfernt die Auswahl; festgesetzte Bauteile bleiben. */
 export function removeItems(b: Board, picks: Pick[]): Board {
+  picks = movable(b, picks)
   const idx = (k: Pick['k']) => new Set(picks.filter(p => p.k === k).map(p => p.i))
   const fp = idx('fp'), tr = idx('track'), vi = idx('via')
   if (!fp.size && !tr.size && !vi.size) return b
@@ -315,60 +317,131 @@ export function picksInRect(b: Board, p: Vec2, q: Vec2, visible: Set<string>): P
   return out
 }
 
-/**
- * Verschiebt die Auswahl um d und hält dabei alles verbunden:
- * - Leiterbahnen, die an etwas Verschobenem hängen (Leiterbahn, Via, Pad eines verschobenen Bauteils), werden mitgezogen.
- * - Ein Leiterbahnende, das auf einem Pad oder Via sitzt, das NICHT mitwandert, bleibt dort – die Leiterbahn wird gedehnt statt abgerissen.
- */
-export function moveItems(b: Board, picks: Pick[], d: Vec2, anyAngle = !!b.rules?.anyAngle): Board {
-  if ((!d.x && !d.y) || !picks.length) return b
-  let nb = b
-  const fps = new Set(picks.filter(p => p.k === 'fp').map(p => p.i))
-  for (const i of fps) nb = moveFootprint(nb, i, d)
-  const tr = new Set(picks.filter(p => p.k === 'track').map(p => p.i)), vi = new Set(picks.filter(p => p.k === 'via').map(p => p.i))
-  const k = (p: Vec2) => Math.round(p.x * 1000) + ':' + Math.round(p.y * 1000)
-  // Woran hängt ein Leiterbahnende? Pad (Punkt liegt im Pad, gleiches Netz, gleiche Lage) oder Via (gleiche Stelle, gleiches Netz)
+/** Woran hängt ein Leiterbahnende? Pad (Punkt liegt im Pad, gleiches Netz, gleiche Lage) oder Via (gleiche Stelle, gleiches Netz) */
+function anchorsOf(b: Board): (t: Track, p: Vec2) => { via: number[] } | { fi: number; pd: Pad } | null {
   const padsOf = new Map<number, { fi: number; pd: Pad; poly?: Vec2[] }[]>()
   b.footprints.forEach((f, fi) => { for (const pd of f.pads) if (pd.net > 0 && pd.type !== 'np_thru') { const l = padsOf.get(pd.net) ?? []; l.push({ fi, pd }); padsOf.set(pd.net, l) } })
   const viaAt = new Map<string, number[]>()
-  b.vias.forEach((v, i) => { const key = v.net + '|' + k(v.at), l = viaAt.get(key); if (l) l.push(i); else viaAt.set(key, [i]) })
-  const anchor = (t: Track, p: Vec2): 'moved' | 'fixed' | null => {
-    const v = viaAt.get(t.net + '|' + k(p))?.filter(i => viaOn(b.vias[i], t.layer, b))
-    if (v?.length) return v.some(i => vi.has(i)) ? 'moved' : 'fixed'
+  b.vias.forEach((v, i) => { const key = v.net + '|' + spot(v.at), l = viaAt.get(key); if (l) l.push(i); else viaAt.set(key, [i]) })
+  return (t, p) => {
+    const v = viaAt.get(t.net + '|' + spot(p))?.filter(i => viaOn(b.vias[i], t.layer, b))
+    if (v?.length) return { via: v }
     for (const c of padsOf.get(t.net) ?? []) {
       if (c.pd.type !== 'thru' && !c.pd.layers.includes(t.layer)) continue
       const r = Math.max(c.pd.size.x, c.pd.size.y)
       if (Math.abs(p.x - c.pd.at.x) > r || Math.abs(p.y - c.pd.at.y) > r) continue
       c.poly ??= padOutline(c.pd)
-      if (pointInPoly(p.x, p.y, c.poly) || Math.hypot(p.x - c.pd.at.x, p.y - c.pd.at.y) < 1e-3) return fps.has(c.fi) ? 'moved' : 'fixed'
+      if (pointInPoly(p.x, p.y, c.poly) || Math.hypot(p.x - c.pd.at.x, p.y - c.pd.at.y) < 1e-3) return c
     }
     return null
   }
-  const anchors = b.tracks.map(t => [anchor(t, t.a), anchor(t, t.b)] as const)
-  // Enden ausgewählter Leiterbahnen, die wirklich wandern – daran hängende Nachbarn ziehen mit
-  const moved = new Set<string>()
-  for (const i of tr) { const t = b.tracks[i]; if (!t) continue; if (anchors[i][0] !== 'fixed') moved.add(`${t.net}|${t.layer}|${k(t.a)}`); if (anchors[i][1] !== 'fixed') moved.add(`${t.net}|${t.layer}|${k(t.b)}`) }
+}
+const spot = (p: Vec2) => Math.round(p.x * 1000) + ':' + Math.round(p.y * 1000)
+const gapTo = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y)
+/** Alles, was mitten auf einer geraden Bahn an ihr hängt (Abzweig, Via, Pad desselben Netzes), der Reihe nach von a nach b */
+function hangers(b: Board, i: number): Vec2[] {
+  const t = b.tracks[i], l = gapTo(t.a, t.b), out: { u: number; p: Vec2 }[] = []
+  if (t.m || l < 1e-6 || !t.net) return []
+  const u = (p: Vec2) => ((p.x - t.a.x) * (t.b.x - t.a.x) + (p.y - t.a.y) * (t.b.y - t.a.y)) / l, on = (p: Vec2) => { const s = u(p); return s > 1e-3 && s < l - 1e-3 && distToSegment(p, t.a, t.b) < 1e-3 }
+  b.tracks.forEach((o, k) => { if (k !== i && o.net === t.net && o.layer === t.layer) for (const p of [o.a, o.b]) if (on(p)) out.push({ u: u(p), p }) })
+  for (const v of b.vias) if (v.net === t.net && viaOn(v, t.layer, b) && on(v.at)) out.push({ u: u(v.at), p: v.at })
+  for (const f of b.footprints) for (const pd of f.pads) {
+    if (pd.net !== t.net || pd.type === 'np_thru' || (pd.type !== 'thru' && !pd.layers.includes(t.layer)) || distToSegment(pd.at, t.a, t.b) > Math.max(pd.size.x, pd.size.y)) continue
+    const s = u(pd.at), p = { x: t.a.x + (t.b.x - t.a.x) * s / l, y: t.a.y + (t.b.y - t.a.y) * s / l }, poly = padOutline(pd)
+    if (on(p) && pointInPoly(p.x, p.y, poly) && !pointInPoly(t.a.x, t.a.y, poly) && !pointInPoly(t.b.x, t.b.y, poly)) out.push({ u: s, p })
+  }
+  return out.sort((p, q) => p.u - q.u).filter((x, k, l) => !k || x.u - l[k - 1].u > 1e-3).map(x => x.p)
+}
+
+/**
+ * Bahn, von der ein Ende (oder beide) woanders hinkommt: gerade Stücke im 45°-Raster mit einem Knick; vom festen Ende aus
+ * bleibt die alte Richtung. Ein Bogen wird zu Knick und neuer Rundung – sonst bliebe eine schiefe Gerade.
+ * flip: der andere der beiden möglichen Knicke.
+ */
+export function stretch(t: Track, a: Vec2, b: Vec2, fixedA: boolean, anyAngle = false, flip = false): Track[] {
+  const n: Track = { ...t, a, b, m: undefined }, line = (l: Vec2[]) => l.slice(1).flatMap((q, k) => gapTo(l[k], q) > 1e-6 ? [{ ...n, a: l[k], b: q }] : [])
+  if (gapTo(a, b) < 1e-6) return []
+  if (anyAngle) {
+    if (!t.m) return [n]
+    // Bogenform behalten: Scheitel mitdrehen und mitstrecken
+    const l2 = (t.b.x - t.a.x) ** 2 + (t.b.y - t.a.y) ** 2 || 1, u = ((t.m.x - t.a.x) * (t.b.x - t.a.x) + (t.m.y - t.a.y) * (t.b.y - t.a.y)) / l2, v = ((t.b.x - t.a.x) * (t.m.y - t.a.y) - (t.b.y - t.a.y) * (t.m.x - t.a.x)) / l2, dx = b.x - a.x, dy = b.y - a.y
+    return [{ ...n, m: { x: a.x + u * dx - v * dy, y: a.y + u * dy + v * dx } }]
+  }
+  if (!t.m && !flip && (angleOff(a, b) <= 0.5 || angleOff(t.a, t.b) > 0.5)) return [n]
+  const fixed = fixedA ? a : b, free = fixedA ? b : a, arc = t.m ? arcPoints(t.a, t.m, t.b, 0.05) : [t.a, t.b]
+  const old = fixedA ? sub(arc[1], arc[0]) : sub(arc[arc.length - 2], arc[arc.length - 1])
+  const knees = [corner45(fixed, free, false), corner45(fixed, free, true)]
+  const par = (k: Vec2) => { const v = sub(k, fixed), l = Math.hypot(v.x, v.y), lo = Math.hypot(old.x, old.y); return l < 1e-9 || lo < 1e-9 ? 0 : (v.x * old.x + v.y * old.y) / l / lo }
+  const knee = (par(knees[1]) > par(knees[0]) + 1e-9) !== flip ? knees[1] : knees[0]
+  const l0 = gapTo(fixed, knee), l1 = gapTo(knee, free)
+  if (!t.m || l0 < 1e-6 || l1 < 1e-6) return line([fixed, knee, free])
+  // neu verrunden: alter Radius, höchstens so weit, wie die beiden Stücke reichen
+  const u = { x: (knee.x - fixed.x) / l0, y: (knee.y - fixed.y) / l0 }, v = { x: (free.x - knee.x) / l1, y: (free.y - knee.y) / l1 }
+  const half = Math.acos(Math.max(-1, Math.min(1, u.x * v.x + u.y * v.y))) / 2, tan = Math.tan(half), r = Math.min(radiusOf(t), 0.45 * Math.min(l0, l1) / tan), cut = r * tan
+  if (!(r > 0.05)) return line([fixed, knee, free])
+  const p = { x: knee.x - u.x * cut, y: knee.y - u.y * cut }, q = { x: knee.x + v.x * cut, y: knee.y + v.y * cut }, back = r / Math.cos(half) - r, w = { x: v.x - u.x, y: v.y - u.y }, lw = Math.hypot(w.x, w.y)
+  return [...line([fixed, p]), { ...n, a: p, m: { x: knee.x + w.x / lw * back, y: knee.y + w.y / lw * back }, b: q }, ...line([q, free])]
+}
+/** Radius eines Bogens aus seinen drei Punkten */
+function radiusOf(t: Track): number {
+  const m = t.m!, A = gapTo(t.a, m), B = gapTo(m, t.b), C = gapTo(t.a, t.b), area = Math.abs((m.x - t.a.x) * (t.b.y - t.a.y) - (m.y - t.a.y) * (t.b.x - t.a.x)) / 2
+  return area < 1e-9 ? Infinity : A * B * C / 4 / area
+}
+
+/** Bauteile festsetzen oder lösen */
+export const setPartLock = (b: Board, list: number[], locked: boolean): Board => list.some(i => b.footprints[i] && !!b.footprints[i].locked !== locked)
+  ? { ...b, footprints: b.footprints.map((f, i) => list.includes(i) ? { ...f, locked: locked || undefined } : f), edited: true } : b
+/** Auswahl ohne festgesetzte Bauteile: Die bewegt und löscht niemand aus Versehen */
+export const movable = (b: Board, picks: Pick[]) => picks.some(p => p.k === 'fp' && b.footprints[p.i]?.locked) ? picks.filter(p => p.k !== 'fp' || !b.footprints[p.i]?.locked) : picks
+
+/**
+ * Verschiebt die Auswahl um d und hält dabei alles verbunden:
+ * - Leiterbahnen, die an etwas Verschobenem hängen (Leiterbahn, Via, Pad eines verschobenen Bauteils), werden mitgezogen.
+ * - Ein Leiterbahnende, das auf einem Pad oder Via sitzt, das NICHT mitwandert, bleibt dort – die Leiterbahn wird gedehnt statt abgerissen.
+ * - Was mitten auf einer bewegten Bahn hängt (Abzweig, Via, Pad), zählt wie ein Ende: Dort wird sie in Stücke geteilt.
+ * Festgesetzte Bauteile bleiben stehen.
+ */
+export function moveItems(b: Board, picks: Pick[], d: Vec2, anyAngle = !!b.rules?.anyAngle): Board {
+  picks = movable(b, picks)
+  if ((!d.x && !d.y) || !picks.length) return b
+  let nb = b
+  const fps = new Set(picks.filter(p => p.k === 'fp').map(p => p.i))
+  for (const i of fps) nb = moveFootprint(nb, i, d)
+  const tr = new Set(picks.filter(p => p.k === 'track').map(p => p.i)), vi = new Set(picks.filter(p => p.k === 'via').map(p => p.i))
+  const at = anchorsOf(b), anchor = (t: Track, p: Vec2): 'moved' | 'fixed' | null => { const x = at(t, p); return !x ? null : ('via' in x ? x.via.some(i => vi.has(i)) : fps.has(x.fi)) ? 'moved' : 'fixed' }
+  // Welche Enden wandern: solche an Verschobenem, die gewählter Bahnen und alles, was daran hängt
+  const plan = (all: Track[], chosen: (i: number) => boolean) => {
+    const anchors = all.map(t => [anchor(t, t.a), anchor(t, t.b)] as const), moved = new Set<string>(), key = (t: Track, p: Vec2) => `${t.net}|${t.layer}|${spot(p)}`
+    all.forEach((t, i) => { if (!chosen(i)) return; if (anchors[i][0] !== 'fixed') moved.add(key(t, t.a)); if (anchors[i][1] !== 'fixed') moved.add(key(t, t.b)) })
+    const goes = (t: Track, i: number, p: Vec2, an: 'moved' | 'fixed' | null) => an === 'moved' || (an !== 'fixed' && (chosen(i) || moved.has(key(t, p))))
+    return all.map((t, i) => [goes(t, i, t.a, anchors[i][0]), goes(t, i, t.b, anchors[i][1])] as const)
+  }
+  let go = plan(b.tracks, i => tr.has(i))
+  // Bewegte Bahnen an Abzweigen teilen: first = Stück 0 liegt am Platz der Bahn, die übrigen hinter allen anderen
+  const all = b.tracks.slice(), parts = new Map<number, number[]>(), from = new Map<number, number>()
+  b.tracks.forEach((t, i) => {
+    if (!tr.has(i) && !go[i][0] && !go[i][1]) return
+    const cuts = hangers(b, i); if (!cuts.length) return
+    const pts = [t.a, ...cuts, t.b], ids = [i]
+    all[i] = { ...t, b: pts[1] }
+    for (let k = 2; k < pts.length; k++) { ids.push(all.length); from.set(all.length, i); all.push({ ...t, a: pts[k - 1], b: pts[k] }) }
+    parts.set(i, ids)
+  })
+  if (parts.size) go = plan(all, i => tr.has(from.get(i) ?? i))
+  const shift = (t: Track): Track => ({ ...t, a: add(t.a, d), b: add(t.b, d), m: t.m ? add(t.m, d) : undefined })
+  const one = (i: number): Track[] => {
+    const t = all[i], [ga, gb] = go[i]
+    return !ga && !gb ? [t] : ga && gb ? [shift(t)] : stretch(t, ga ? add(t.a, d) : t.a, gb ? add(t.b, d) : t.b, !ga, anyAngle)
+  }
   let changed = false
   const tracks: Track[] = [], extra: Track[] = []
   b.tracks.forEach((t, i) => {
-    const goes = (p: Vec2, an: 'moved' | 'fixed' | null) => an === 'moved' || (an !== 'fixed' && (tr.has(i) || moved.has(`${t.net}|${t.layer}|${k(p)}`)))
-    const ga = goes(t.a, anchors[i][0]), gb = goes(t.b, anchors[i][1])
-    if (!ga && !gb) { tracks.push(t); return }
+    const ids = parts.get(i) ?? [i], stay = ids.every(k => !go[k][0] && !go[k][1])
+    if (stay) { tracks.push(t); return }
     changed = true
-    const n: Track = ga && gb ? { ...t, a: add(t.a, d), b: add(t.b, d), m: t.m ? add(t.m, d) : undefined } : { ...t, a: ga ? add(t.a, d) : t.a, b: gb ? add(t.b, d) : t.b, m: undefined }
-    if (Math.hypot(n.a.x - n.b.x, n.a.y - n.b.y) < 1e-6) return
-    // gedehnte Leiterbahn im 45°-Raster halten: Knick einfügen; vom festen Ende aus bleibt die alte Richtung
-    if (!(ga && gb) && !t.m && !anyAngle && angleOff(n.a, n.b) > 0.5 && angleOff(t.a, t.b) <= 0.5) {
-      const fixed = ga ? n.b : n.a, free = ga ? n.a : n.b, old = ga ? sub(t.a, t.b) : sub(t.b, t.a)
-      const knees = [corner45(fixed, free, false), corner45(fixed, free, true)]
-      const par = (k: Vec2) => { const v = sub(k, fixed), l = Math.hypot(v.x, v.y), lo = Math.hypot(old.x, old.y); return l < 1e-9 || lo < 1e-9 ? 0 : (v.x * old.x + v.y * old.y) / l / lo }
-      const knee = par(knees[1]) > par(knees[0]) + 1e-9 ? knees[1] : knees[0]
-      // erstes Stück bleibt an seiner Stelle (Nummern der übrigen ändern sich nicht), das zweite kommt ans Ende
-      const parts = ([[fixed, knee], [knee, free]] as const).filter(([p, q]) => Math.hypot(p.x - q.x, p.y - q.y) > 1e-6).map(([p, q]) => ({ ...n, a: p, b: q }))
-      tracks.push(parts[0]); extra.push(...parts.slice(1))
-      return
-    }
-    tracks.push(n)
+    // erstes Stück bleibt an seiner Stelle (Nummern der übrigen ändern sich nicht), der Rest kommt ans Ende
+    const l = ids.every(k => go[k][0] && go[k][1]) ? [shift(t)] : ids.flatMap(one)
+    if (l.length) { tracks.push(l[0]); extra.push(...l.slice(1)) }
   })
   if (!changed && !vi.size) return nb
   const vias = vi.size ? b.vias.map((v, i) => vi.has(i) ? { ...v, at: add(v.at, d) } : v) : b.vias
@@ -440,10 +513,16 @@ export const removeCutout = (b: Board, i: number): Board => i > 0 && b.outline[i
 
 // ---------- Kupferflächen ----------
 
+/** Vorrang für eine neue Fläche: über jeder größeren Fläche eines anderen Netzes, in die sie gezeichnet wird – sonst füllte die ältere zuerst und die neue bliebe leer */
+function pourRank(b: Board, layer: string, net: number, outline: Vec2[]): number {
+  const size = (l: Vec2[]) => { let s = 0; for (let i = 0, j = l.length - 1; i < l.length; j = i++) s += l[j].x * l[i].y - l[i].x * l[j].y; return Math.abs(s / 2) }
+  const own = size(outline), meet = (q: Vec2[]) => outline.some(p => pointInPoly(p.x, p.y, q)) || q.some(p => pointInPoly(p.x, p.y, outline))
+  return Math.max(0, ...(b.pours ?? []).filter(q => q.layer === layer && q.net !== net && q.outline.length >= 3 && size(q.outline) > own && meet(q.outline)).map(q => q.priority + 1))
+}
 /** Übliche Vorgaben für eine neue Kupferfläche. */
 export function newPour(b: Board, layer: string, net: number, outline: Vec2[]): Pour {
   const c = Math.max(0.2, b.rules?.clearance ?? 0.2)
-  return { layer, net, outline, clearance: c, edgeClearance: Math.max(0.3, b.rules?.edge ?? 0.3), minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.4, removeIslands: true, priority: 0 }
+  return { layer, net, outline, clearance: c, edgeClearance: Math.max(0.3, b.rules?.edge ?? 0.3), minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.4, removeIslands: true, priority: pourRank(b, layer, net, outline) }
 }
 export const addPour = (b: Board, pour: Pour): Board => pour.outline.length >= 3 ? { ...b, pours: [...(b.pours ?? []), pour], edited: true } : b
 export function updatePour(b: Board, i: number, p: Partial<Pour>): Board {

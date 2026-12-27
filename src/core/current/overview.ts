@@ -423,12 +423,12 @@ function pairElectrics(board: Board, rules: DesignRules, open: Set<number>, o: E
     const zUnk = slow ? calm : unknown
     if (!q.p.way || !q.n.way) unknown.push('Länge als Summe aller Bahnen gemessen, weil der Weg nicht eindeutig ist.')
     const run = coupledRun(board, q.p.net, q.n.net), main = run.sections[0]
-    if (!main) unknown.push('Die beiden Bahnen laufen nirgends nebeneinander, eine Paar-Impedanz gibt es so nicht.')
+    if (!main) zUnk.push('Die beiden Bahnen laufen nirgends nebeneinander, eine Paar-Impedanz gibt es so nicht.')
     else {
       out.at = main.at
       const g = lineGeometry(board, main.layer), geom: LineGeom | null = g.kind === 'micro' || g.kind === 'strip' ? g : null
-      if (!geom || g.kind === 'plane' || g.kind === 'none') unknown.push(g.kind === 'none' ? g.why : 'Impedanz auf einer Flächenlage nicht gerechnet.')
-      else if (o.impedance === false) unknown.push('Impedanz noch nicht gerechnet.')
+      if (!geom || g.kind === 'plane' || g.kind === 'none') zUnk.push(g.kind === 'none' ? g.why : 'Impedanz auf einer Flächenlage nicht gerechnet.')
+      else if (o.impedance === false) zUnk.push('Impedanz noch nicht gerechnet.')
       else {
         // Masse neben dem Paar gehört zur Leitung: Auf 2 Lagen senkt sie den Wert um bis zu 11 %
         const side = besideOf(board, main, 3 * (geom.kind === 'micro' ? geom.h : Math.min(geom.h1, geom.h2)), quiet)
@@ -448,10 +448,10 @@ function pairElectrics(board: Board, rules: DesignRules, open: Set<number>, o: E
         } }
         // Masse nur auf einem Teil des Wegs: erst nennen, wenn die Impedanz dort um mehr als 2 % springt
         const partly = side.find(v => v.share > 0.1 && v.share < 0.9 && Math.abs(zAt(v.seen).z - zAt(undefined).z) / 2 > 0.02 * r.z)
-        if (partly) unknown.push(`Nur neben ${de(partly.share * 100, 0)} % des Paars liegt Masse auf derselben Lage; gerechnet ist ${partly.gap === undefined ? 'ohne sie, dort ist die Impedanz niedriger' : 'mit ihr, sonst ist die Impedanz höher'}.`)
+        if (partly) zUnk.push(`Nur neben ${de(partly.share * 100, 0)} % des Paars liegt Masse auf derselben Lage; gerechnet ist ${partly.gap === undefined ? 'ohne sie, dort ist die Impedanz niedriger' : 'mit ihr, sonst ist die Impedanz höher'}.`)
         const refs = g.kind === 'micro' ? [g.ref] : g.kind === 'strip' ? g.refs : [], miss = main.pts.filter(p => !refs.every(l => inFill(p, x => x === l))).length / main.pts.length
         // Ohne Masse darunter stimmt die gerechnete Impedanz nicht
-        if (miss > 0.95) unknown.push(`Unter dem Paar liegt keine Bezugsfläche (${refs.join(', ')}); ${de(r.z, 0)} Ω gälten nur mit ihr.`)
+        if (miss > 0.95) zUnk.push(`Unter dem Paar liegt keine Bezugsfläche (${refs.join(', ')}); ${de(r.z, 0)} Ω gälten nur mit ihr.`)
         else if (miss > 0.05) strict.push(`Unter ${de(miss * 100, 0)} % des Paars fehlt die Bezugsfläche.`)
         if (out.z.share < PAIR_RUN) (slow ? calm : t ? warn : unknown).unshift(`Läuft nicht als Paar: Nur ${de(out.z.share * 100, 0)} % des Wegs liegen gleichmäßig nebeneinander, dort mit ${de(main.gap)} mm Abstand (rund ${de(r.z, 0)} Ω).`)
         else if (out.z.share < 0.75) zUnk.push(`Nur ${de(out.z.share * 100, 0)} % des Paars laufen gleichmäßig mit ${de(main.gap)} mm Abstand; der Rest ist nicht gerechnet.`)

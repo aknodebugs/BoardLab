@@ -2,7 +2,7 @@
 // Netze mit Mäandern verlängern – nur dort, wo der Mäander den Regelabstand zu fremdem Kupfer hält.
 import { viaLayers, viaOn, type Board, type Footprint, type Track, type Vec2 } from '../model'
 import { GND_RE, netLeaf } from '../netNames'
-import { NO_PAIR, pairKind, polarity } from './pairKinds'
+import { noPair, pairKind, polarity } from './pairKinds'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { netRules, pattern, rulesOf, skewLimit, type DesignRules, type DiffPair, type LengthGroup } from '../rules'
 import { layerDepths } from '../stackup'
@@ -98,7 +98,7 @@ export function netSpot(board: Board, net: number): Vec2 {
 // ---------- Differenzpaare erkennen ----------
 
 /** Ethernet auf der Platine? Dann meinen TXP/TXN und RX± die Leitungen zum PHY. */
-const ETHERNET = /RJ-?45|8P8C|MAGJACK|HR911|ETHERNET|LAN87\d\d|W5[15]00|KSZ[89]|DP83[68]|RTL8[12]\d\d|IP101|ENC28J60|ENC424J|ADIN1[123]|CH39[05]/i
+const ETHERNET = /RJ-?45|8P8C|MAGJACK|HR911|HFJ11|ARJP11|RJMG\d|ETHERNET|LAN87\d\d|W5[15]00|KSZ[89]|DP83[68]|RTL8[12]\d\d|IP101|ENC28J60|ENC424J|ADIN1[123]|CH39[05]/i
 const byEthernet = new WeakMap<Footprint[], boolean>()
 export function hasEthernet(board: Board): boolean {
   let v = byEthernet.get(board.footprints)
@@ -116,7 +116,7 @@ export function suggestPairs(board: Board, rules: DesignRules = rulesOf(board)):
   for (const [up, i] of names) {
     if (taken.has(i)) continue
     const leaf = netLeaf(up), kind = pairKind(leaf)
-    if (GND_RE.test(leaf) || !kind && NO_PAIR.test(leaf)) continue
+    if (GND_RE.test(leaf) || noPair(leaf)) continue
     for (const s of polarity(leaf)) {
       if (!s.positive) continue
       const j = names.get(up.slice(0, up.length - leaf.length) + s.other)

@@ -25,16 +25,20 @@ function contact(board: Board) {
   /** kleinster Abstand der Bohrungsachse a–b zu einem Kantenzug */
   const toLoop = (a: Vec2, b: Vec2, l: Vec2[]) => { let d = Infinity; for (let i = 0; i < l.length && d > 0; i++) d = Math.min(d, segSeg(a, b, l[i], l[(i + 1) % l.length]).d); return d }
   const pours = (board.pours ?? []).map((p, i) => ({ ...p, i })).sort((a, b) => b.priority - a.priority || a.i - b.i)
-  /** pad: Bohrung gehört zu diesem Pad (fehlt = Via) */
-  return (layer: string, net: number, a: Vec2, b: Vec2, r: number, pad?: Pad): boolean => {
+  const outer = board.outline[0], away = (p: Vec2) => !!outer && outer.length > 2 && !pointInPoly(p.x, p.y, outer) || board.outline.slice(1).some(l => pointInPoly(p.x, p.y, l))
+  /** Fremde Bahn so nah, dass die Fläche dort vor ihr zurückweicht und der Ring ihr in den Weg käme */
+  const crowd = (layer: string, net: number, a: Vec2, b: Vec2, need: number) => [...tracks].some(([k, l]) => k.startsWith(layer + '|') && k !== key(layer, net) && l.some(t => segSeg(t.a, t.b, a, b).d < t.r + need))
+  /** pad: Bohrung gehört zu diesem Pad (fehlt = Via); ring: halbe Breite des Rings, der dort säße */
+  return (layer: string, net: number, a: Vec2, b: Vec2, r: number, pad?: Pad, ring = r): boolean => {
     const k = key(layer, net), m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }
     // Vorgabe einer Fläche des eigenen Netzes, in der die Bohrung liegt: beim Füllen wird sie angebunden – ein Via immer,
     // ein Pad nur, wenn weder die Fläche noch das Pad selbst das ausschließt. Liegt sie ganz in einer Aussparung, kommt dort kein Kupfer hin
     // (auch ein Langloch: nicht nur seine Enden), ebenso wenig in den Randstreifen neben Platinenkante und Ausschnitten
-    const out = noPour.some(c => (c.layer === '*' || c.layer === layer) && pointInPoly(a.x, a.y, c.poly) && toLoop(a, b, c.poly) >= r)
+    // und nicht dort, wo gar keine Platine ist
+    const out = away(m) || noPour.some(c => (c.layer === '*' || c.layer === layer) && pointInPoly(a.x, a.y, c.poly) && toLoop(a, b, c.poly) >= r)
     const top = pours.find(p => p.layer === layer && pointInPoly(m.x, m.y, p.outline))
     const rim = !!top && board.outline.some(l => toLoop(a, b, l) + r <= top.edgeClearance)
-    if (top && !out && !rim && top.net === net && (!pad || (pad.join?.how ?? top.connect) !== 'none')) return true
+    if (top && !out && !rim && top.net === net && (!pad || (pad.join?.how ?? top.connect) !== 'none') && !crowd(layer, net, a, b, ring + top.clearance)) return true
     if (tracks.get(k)?.some(t => segSeg(t.a, t.b, a, b).d <= t.r + r)) return true
     return !!zones.get(k)?.some(z => [m, a, b].some(p => p.x >= z.box[0] && p.x <= z.box[2] && p.y >= z.box[1] && p.y <= z.box[3] && pointInPoly(p.x, p.y, z.poly) && !z.holes.some(h => pointInPoly(p.x, p.y, h))))
   }
@@ -51,12 +55,12 @@ export function restoreRings(board: Board): Board {
   const less = (bare: string[], used: (l: string) => boolean) => { const keep = bare.filter(l => !used(l)); if (keep.length === bare.length) return null; changed = true; return keep }
   const vias = board.vias.map(v => {
     if (!v.bare?.length || !v.net) return v
-    const k = less(v.bare, l => on(l, v.net, v.at, v.at, v.drill / 2)); if (!k) return v
+    const k = less(v.bare, l => on(l, v.net, v.at, v.at, v.drill / 2, undefined, v.d / 2)); if (!k) return v
     const { bare: _, ...rest } = v; return k.length ? { ...rest, bare: k } : rest
   })
   const footprints = board.footprints.map(f => !f.pads.some(p => p.bare?.length) ? f : { ...f, pads: f.pads.map(p => {
     if (!p.bare?.length || !p.net) return p
-    const x = drillAxis(p), k = less(p.bare, l => on(l, p.net, x.a, x.b, x.r, p)); if (!k) return p
+    const x = drillAxis(p), k = less(p.bare, l => on(l, p.net, x.a, x.b, x.r, p, Math.max(x.r, Math.min(p.size.x, p.size.y) / 2))); if (!k) return p
     const back = p.bare.filter(l => !k.includes(l)), { bare: _, ...rest } = p
     return { ...rest, layers: sorted(board, [...p.layers, ...back]), ...(k.length ? { bare: k } : {}) }
   }) })

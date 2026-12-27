@@ -1,8 +1,8 @@
 // Differenzpaare erkennen: Namen je Schnittstelle, Zielimpedanz, über den Übertrager hinweg, ohne sprechende Netznamen.
 //   npx tsx tests/pairs.ts
 import { hasEthernet, suggestPairs } from '../src/core/edit/lengths'
-import { acrossMagnetics, guessPairs } from '../src/core/edit/pairGuess'
-import { kindOfPair, pairKind, polarity } from '../src/core/edit/pairKinds'
+import { acrossMagnetics, guessPairs, jackWithMagnetics } from '../src/core/edit/pairGuess'
+import { kindOfPair, noPair, pairKind, polarity } from '../src/core/edit/pairKinds'
 import { addPair, pairFrom, pairOfNet, partnerOf } from '../src/core/edit/pairMark'
 import { planPair } from '../src/core/edit/route/pair'
 import { pairsOf } from '../src/core/quality/common'
@@ -32,6 +32,18 @@ console.log('Namen je Schnittstelle')
   ok(suggestPairs(nets('D+', 'D−')).length === 1 && polarity('VCAP').length === 0 && !pairKind('LED+'), 'typografisches Minus wird verstanden, LED+ ist keine Schnittstelle')
 }
 
+console.log('Wortgrenzen und weitere Schreibweisen')
+{
+  const none = ['METHOD_P', 'SUPERPOWER_N', 'SCAN_L', 'BUSB_P', 'CLASS_RX', 'PCI_EN_P'].filter(n => ['ethernet', 'pcie', 'can', 'usb2', 'usb3'].includes(pairKind(n)?.id ?? ''))
+  ok(!none.length && !suggestPairs(nets('SCANH', 'SCANL')).length, `Kürzel zählen nur als eigenes Wort${none.length ? ': ' + none.join(', ') : ''}`)
+  const more: [string, string, string][] = [['TD0+', 'TD0-', 'ethernet'], ['RD1_P', 'RD1_N', 'ethernet'], ['USB_DP1', 'USB_DM1', 'usb2'], ['DP2', 'DM2', 'usb2'], ['RS485-A', 'RS485-B', 'rs485'], ['RS485A', 'RS485B', 'rs485'], ['RS422_Y', 'RS422_Z', 'rs485'], ['ETHTXP', 'ETHTXN', 'ethernet'], ['PET_P0', 'PET_N0', 'pcie'], ['PERP1', 'PERN1', 'pcie'], ['FDCAN1_H', 'FDCAN1_L', 'can']]
+  const bad = more.filter(([p, n, id]) => { const s = suggestPairs(nets(p, n)); return !(s.length === 1 && s[0].p === p && s[0].n === n && kindOfPair(s[0])?.id === id) })
+  ok(!bad.length, `${more.length} weitere Schreibweisen${bad.length ? ': falsch ' + bad.map(b => b[0]).join(', ') : ''}`)
+  const hub = suggestPairs(nets('USB_DP1', 'USB_DM1', 'USB_DP2', 'USB_DM2')); ok(list(hub) === 'USB_DP1|USB_DM1 USB_DP2|USB_DM2' && hub[0].name !== hub[1].name, 'Anschlüsse eines Hubs bleiben auseinander')
+  ok(!suggestPairs(nets('USB_PWR+', 'USB_PWR-', 'ETH_LED+', 'ETH_LED-', 'LAN_LED1+', 'LAN_LED1-', 'USB_SENSE+', 'USB_SENSE-')).length, 'Versorgung und LEDs mit USB oder ETH im Namen sind kein Paar')
+  ok(suggestPairs(nets('HDMI_OUT+', 'HDMI_OUT-', 'LVDS_OUT_P', 'LVDS_OUT_N', 'USB_REMOTE_DP', 'USB_REMOTE_DM')).length === 3 && !noPair('LVDS_OUT_P') && noPair('OUT+'), 'HDMI_OUT und LVDS_OUT sind weiter Paare')
+}
+
 console.log('Schnell und langsam')
 {
   const b = nets('CANH', 'CANL', 'TRD0+', 'TRD0-'), [can, eth] = ['CANH', 'TRD0+'].map(p => suggestPairs(b).find(x => x.p === p)!)
@@ -55,6 +67,15 @@ console.log('Ethernet über den Übertrager')
   ok(guessPairs(b).length === 0, 'mit sprechenden Namen bleibt nichts zu vermuten')
 }
 
+console.log('Buchse mit eingebautem Übertrager')
+{
+  const c = ['N$1', 'N$2', 'N$3', 'N$4'], jack = (value: string, [a, b, d, e]: number[]): P => ['J1', value, 'Connector_RJ:' + value, `${a}:${c[0]} ${b}:${c[1]} ${d}:${c[2]} ${e}:${c[3]} 8:GND`], other = (n: string[]): P => ['U1', 'PHY', 'Package_SO:SO-8', n.map((x, i) => `${i + 1}:${x}`).join(' ')]
+  const a = schaltung([jack('HR911105A', [1, 2, 3, 6]), other(c)]), g = guessPairs(a)
+  ok(list(g.map(x => x.pair)) === 'N$1|N$2 N$3|N$4' && g.every(x => x.kind.id === 'ethernet') && jackWithMagnetics(a, g[0].pair) === 'J1' && !jackWithMagnetics(a, { p: 'GND1', n: 'X' }), `HR911105A: Paare an 1/2 und 3/6 vermutet (${g.map(x => x.why).join('; ')})`)
+  const w = guessPairs(schaltung([jack('RJ45_Wuerth_7499010121A', [1, 3, 4, 6]), other(c)])); ok(list(w.map(x => x.pair)) === 'N$1|N$2 N$3|N$4', 'andere Bauform mit eigener Belegung')
+  ok(!guessPairs(schaltung([jack('RJ45_MagJack_XY123', [1, 2, 3, 6]), other(c)])).length, 'unbekannte Belegung: keine Vermutung')
+}
+
 console.log('Ohne sprechende Netznamen')
 {
   const a = ['N$1', 'N$2', 'N$3', 'N$4'], c = ['N$5', 'N$6', 'N$7', 'N$8'], b = schaltung([PHY(a), TRAFO(a, c), RJ(c)]), g = guessPairs(b)
@@ -68,6 +89,7 @@ console.log('Ohne sprechende Netznamen')
 }
 console.log('Von Hand eintragen')
 {
+  const s = nets('/USB_DP', '/USB_DM', '/SPI/A', '/SPI/B'), q = pairFrom(s, 'SPI/A', '/SPI/B'); ok(partnerOf(s, '/USB_DP')?.n === 'USB_DM' && !!q && pairOfNet(addPair(s, q), '/SPI/B')?.name === q.name && q.n === 'SPI/B', 'Netznamen mit führendem Schrägstrich')
   const b = nets('USB_DP', 'USB_DM', 'A', 'B', 'GND', '+5V')
   const u = pairFrom(b, 'USB_DM', 'USB_DP'); ok(u?.p === 'USB_DP' && u.n === 'USB_DM' && kindOfPair(u)?.id === 'usb2', 'bekannte Namen: Rolle und Schnittstelle stimmen, egal was zuerst gewählt war')
   const x = pairFrom(b, 'A', 'B')!; ok(x.p === 'A' && x.n === 'B' && !kindOfPair(x), 'fremde Namen: Paar ohne erfundene Schnittstelle')

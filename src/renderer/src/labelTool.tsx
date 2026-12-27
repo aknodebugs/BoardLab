@@ -16,6 +16,7 @@ import { P } from './palette'
 import { fmt } from './util'
 import { grabFocus } from './sketchMode'
 import { readRadius } from './radiusInput'
+import { NumIn } from './caseFields'
 import './labelTool.css'
 
 interface Common {
@@ -174,8 +175,7 @@ export function useLabels(c: Common & { vis(layer: string): boolean; onSelect():
   const kind = same(layers.map(l => l.endsWith('.Cu') ? 'Cu' : l.endsWith('Mask') ? 'Mask' : 'SilkS'))
   const rot = same([...texts.map(t => r2(t.rot)), ...logos.map(g => r2(g!.rot))])
   const numIn = (v: number | undefined, set: (n: number) => void, min: number, step: number, title?: string) => (
-    <input type="number" title={title} min={min} step={step} placeholder={v === undefined ? 'gemischt' : undefined} value={v === undefined ? '' : r2(v)}
-      onChange={e => { const n = parseFloat(e.target.value); if (Number.isFinite(n) && n >= min) set(n) }} />
+    <NumIn value={v === undefined ? undefined : r2(v)} min={min} step={step} placeholder={v === undefined ? 'gemischt' : undefined} label={title} onCommit={n => { if (n !== undefined) set(n) }} />
   )
   // „gemischt" ist nur eine Anzeige, keine Wahl – sonst entstünde eine Lage oder Seite ohne Namen
   const pick = <T extends string>(set: (v: T) => void) => (e: { target: { value: string } }) => { if (e.target.value) set(e.target.value as T) }

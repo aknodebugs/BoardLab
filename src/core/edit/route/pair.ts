@@ -4,13 +4,13 @@
 // Was am Paar sonst noch hängt (doppelte Kontakte der USB-C-Buchse, Pull-ups), verbindet danach der verhandelnde Router.
 import type { Board, Footprint, Pad, Track, Vec2 } from '../../model'
 import { isConnector } from '../../design/place'
-import { padOutline } from '../../geom'
+import { angleOff, padOutline } from '../../geom'
 import { lineGeometry } from '../../stackup'
 import { widthFor, pairZ } from '../../calc/impedance'
 import { netRules, rulesOf, type DiffPair } from '../../rules'
 import { pairsOf } from '../../quality/common'
 import { kindOfPair } from '../pairKinds'
-import type { Effort } from './effort'
+import { Effort } from './effort'
 import { simplify } from '../routeTools'
 import { Clearance } from './clear'
 import { negotiate } from './negotiate'
@@ -55,7 +55,7 @@ export const withPairs = (b: Board): Board => addPairRules(b).board
 
 /** Paar-Anschluss: je ein Pad, Richtung heraus, Punkt davor, an dem die beiden Bahnen nebeneinander liegen */
 interface Port { p: Pad; n: Pad; e: Vec2; m: Vec2; s: number; layer: string; cost: number; /** liegt P links von der Richtung e? */ pLeft: boolean }
-export interface PairLeg { pair: string; from: string; to: string; ok: boolean; why?: string }
+export interface PairLeg { pair: string; from: string; to: string; ok: boolean; why?: string; /** die Suche hörte an der Arbeitsgrenze oder auf Wunsch auf: kein Beweis, dass es nicht geht */ cut?: boolean }
 
 function ports(f: Footprint[], P: number, N: number, layers: string[], w: number, gap: number, clr: number): Port[] {
   const ps = f.flatMap(x => x.pads.filter(p => p.net === P && p.type !== 'np_thru').map(p => ({ p, f: x }))), ns = f.flatMap(x => x.pads.filter(p => p.net === N && p.type !== 'np_thru').map(p => ({ p, f: x })))
@@ -118,7 +118,7 @@ export function offsetInner(pts: Vec2[], off: number): Vec2[] {
   }
 }
 
-interface PairOptions { nets: number[]; /** Abschnitte „Paar|von|nach", die ohnehin nicht gehen */ skip?: ReadonlySet<string>; via: { d: number; drill: number }; effort?: Effort; shouldStop?: () => boolean }
+interface PairOptions { nets: number[]; /** Abschnitte „Paar|von|nach", die ohnehin nicht gehen */ skip?: ReadonlySet<string>; /** Abschnitte, deren Weg mehr Suchschritte braucht als üblich ('*' = alle) */ far?: ReadonlySet<string>; via: { d: number; drill: number }; effort?: Effort; shouldStop?: () => boolean }
 /**
  * Alle Paare der Regeln verlegen, deren Netze noch keine Bahn haben. Was nicht als Paar geht, bleibt für den Router offen.
  * Laufen mehrere Paare nebeneinander (HDMI, Ethernet), entscheidet die Reihenfolge, ob das letzte noch hineinpasst: Bleibt eines
@@ -133,8 +133,13 @@ export function routePairs(board: Board, o: PairOptions): { board: Board; legs: 
   const rate = (r: Try) => [r.legs.filter(l => !l.ok).length, r.legs.filter(l => l.why === TWISTED).length, r.board.tracks.slice(board.tracks.length).reduce((s, t) => s + D(t.a, t.b), 0)]
   const better = (a: Try, c: Try) => { const x = rate(a), y = rate(c); return x[0] !== y[0] ? x[0] < y[0] : x[1] !== y[1] ? x[1] < y[1] : x[2] < y[2] - 0.01 }
   let best = pairsInOrder(board, o, all); if (all.length < 2 || !missed(best).size) return best
-  const again = { ...o, skip: never }
-  for (const x of all) if (best.legs.some(l => !l.ok && l.pair === name(x) && l.why !== DIFFERENT && l.why !== APART)) for (const l of pairsInOrder(board, o, [x]).legs) if (!l.ok) never.add(id(l))
+  const far = new Set<string>(), again = { ...o, skip: never, far }
+  for (const x of all) if (best.legs.some(l => !l.ok && l.pair === name(x) && l.why !== DIFFERENT && l.why !== APART)) {
+    const one = pairsInOrder(board, o, [x]).legs
+    // Hörte die Suche nur an der Arbeitsgrenze auf, bekommt der Abschnitt einmal ein Mehrfaches davon: Ein weiter Weg ist kein unmöglicher
+    const more = one.some(l => !l.ok && l.cut) && !o.shouldStop?.() ? pairsInOrder(board, { ...o, far: new Set(['*']) }, [x]).legs : one
+    for (const l of more) if (!l.ok) never.add(id(l)); else if (one.some(k => k.cut && id(k) === id(l))) far.add(id(l))
+  }
   for (const l of best.legs) if (l.why === DIFFERENT || l.why === APART) never.add(id(l))
   const seen = new Set([all.map(name).join()]), queue = [[...all].reverse()]
   let last = { r: best, order: all }
@@ -151,9 +156,10 @@ const DIFFERENT = 'verschiedene Seiten', APART = 'Pads liegen nicht nebeneinande
 function pairsInOrder(board: Board, o: PairOptions, order: ReturnType<typeof pairsOf>): { board: Board; legs: PairLeg[] } {
   const rules = rulesOf(board), legs: PairLeg[] = []
   let b = board
+  const effort = o.effort ?? new Effort(0)
   for (const { pair, p: P, n: N } of order) {
-    if (!o.nets.includes(P) || !o.nets.includes(N) || b.tracks.some(t => t.net === P || t.net === N) || o.shouldStop?.()) continue
-    const nr = netRules(b), w = Math.max(rules.trackWidth, pair.width ?? nr[P].width), gap = Math.max(pair.gap, rules.clearance), W = 2 * w + gap + 0.006, h = (w + gap) / 2 + 0.003   // 3 µm Luft für die Rundung schräger Punkte
+    if (!o.nets.includes(P) || !o.nets.includes(N) || b.tracks.some(t => (t.net === P || t.net === N) && b.copperLayers.includes(t.layer)) || o.shouldStop?.()) continue
+    const nr = netRules(b), w = Math.max(rules.trackWidth, pair.width ?? Math.max(nr[P].width, nr[N].width)), gap = Math.max(pair.gap, rules.clearance), W = 2 * w + gap + 0.006, h = (w + gap) / 2 + 0.003   // 3 µm Luft für die Rundung schräger Punkte
     // Stationen: Bauteile, an denen beide Netze liegen; einzelne Pads (je ein Widerstand in P und N) zu zweit
     const both = b.footprints.filter(f => f.pads.some(p => p.net === P) && f.pads.some(p => p.net === N) && f.pads.length > 2).map(f => [f])
     const oneP = b.footprints.filter(f => f.pads.some(p => p.net === P) && !f.pads.some(p => p.net === N)), oneN = b.footprints.filter(f => f.pads.some(p => p.net === N) && !f.pads.some(p => p.net === P))
@@ -193,18 +199,22 @@ function pairsInOrder(board: Board, o: PairOptions, order: ReturnType<typeof pai
       if (a.layer !== q.layer) { leg.why = DIFFERENT; return }
       if (o.skip?.has(`${leg.pair}|${leg.from}|${leg.to}`)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; return }
       const twisted = a.pLeft === q.pLeft, back = twisted ? 1.2 : 0, lead = 0.25
-      const F = front(a), G = front(q, back), M = b.nets.length, probe: Board = { ...b, nets: [...b.nets, '__paar'] }
-      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 1e5, ends: [{ at: add(F, a.e, lead), layer: a.layer, dir: a.e }, { at: add(G, q.e, lead), layer: a.layer, dir: q.e }] }], work: 2e6, effort: o.effort, polish: 0, shouldStop: o.shouldStop })
+      const F = front(a), G = front(q, back), M = b.nets.length, own = (c: string[]) => netRules({ ...b, nets: [b.nets[P], b.nets[N]] }, { ...rules, classes: [{ name: 'Paar', nets: c }] }).some(x => x.cls === 'Paar')
+      // Die gemeinsame Mitte hält denselben Abstand wie die beiden Leitungen: Sie gehört zu ihrer Netzklasse
+      const probe: Board = { ...b, nets: [...b.nets, '__paar'], rules: { ...rules, classes: rules.classes.map(c => own(c.nets) ? { ...c, nets: [...c.nets, '__paar'] } : c) } }, used = effort.used, work = o.far?.has('*') || o.far?.has(`${leg.pair}|${leg.from}|${leg.to}`) ? 8e6 : 2e6
+      const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 1e5, ends: [{ at: add(F, a.e, lead), layer: a.layer, dir: a.e }, { at: add(G, q.e, lead), layer: a.layer, dir: q.e }] }], work, effort, polish: 0, shouldStop: o.shouldStop })
       const ts = r.board.tracks.slice(b.tracks.length)
-      if (!ts.length || r.board.vias.length > b.vias.length || ts.some(t => t.layer !== a.layer)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; return }
-      let c = [ts[0].a, ...ts.map(t => t.b)]
+      if (!ts.length || r.board.vias.length > b.vias.length || ts.some(t => t.layer !== a.layer)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; if (r.stopped || effort.used - used >= 0.75 * work) leg.cut = true; return }
+      let c = [ts[0].a, ...ts.map(t => t.b)]; if (D(c[0], F) > D(c[c.length - 1], F)) c.reverse()
       c = snap(simplify(c), F, a.e); c = snap([...c].reverse(), G, q.e).reverse(); c = simplify(c.map(v => ({ x: r4(v.x), y: r4(v.y) })))
       const cl = new Clearance(b)
       const build = (c: Vec2[]): Track[] => { const res: Track[] = []
         for (const [net, padA, padQ, side] of [[P, a.p, q.p, a.pLeft ? 1 : -1], [N, a.n, q.n, a.pLeft ? -1 : 1]] as const) {
           const line = offsetInner(c, side * h)
           // vom Pad gerade heraus, dann unter 45° auf den Platz im Paar
-          const join = (pad: Pad, at: Vec2, e: Vec2) => { const v = { x: at.x - pad.at.x, y: at.y - pad.at.y }, al = dot(v, e), la = Math.abs(v.x * e.y - v.y * e.x); return [pad.at, add(pad.at, e, Math.max(0, al - la)), at] }
+          const join = (pad: Pad, at: Vec2, e: Vec2) => { const v = { x: at.x - pad.at.x, y: at.y - pad.at.y }, al = dot(v, e), la = Math.abs(v.x * e.y - v.y * e.x); return al >= la ? [pad.at, add(pad.at, e, al - la), at]
+            // Pads liegen leicht versetzt: erst seitlich, dann unter 45° – flacher wäre eine schiefe Bahn
+            : [pad.at, add(pad.at, { x: (v.x - e.x * al) / la, y: (v.y - e.y * al) / la }, la - Math.abs(al)), at] }
           const pts = simplify([...join(padA, line[0], a.e), ...line.slice(1, -1), ...(twisted ? [line[line.length - 1]] : join(padQ, line[line.length - 1], q.e).reverse())].map(v => ({ x: r4(v.x), y: r4(v.y) })))
           for (let k = 1; k < pts.length; k++) if (D(pts[k - 1], pts[k]) > 1e-5) res.push({ layer: a.layer, a: pts[k - 1], b: pts[k], w, net })
         }
@@ -236,7 +246,7 @@ function pairsInOrder(board: Board, o: PairOptions, order: ReturnType<typeof pai
       if (bad) { leg.why = `Abstand am ${D(bad.a, a.m) < D(bad.a, q.m) ? 'Anfang' : 'Ende'} zu klein`; return }
       lay(res); leg.ok = true; if (twisted) leg.why = TWISTED
     })
-    for (let i = 1; i < best.path.length; i++) { const inp = best.path[i - 1][1], out = best.path[i][0]; for (const [x, y] of [[inp.p, out.p], [inp.n, out.n]]) if (x !== y && (Math.abs(x.at.x - y.at.x) < 0.01 || Math.abs(x.at.y - y.at.y) < 0.01)) { const t: Track = { layer: inp.layer, a: x.at, b: y.at, w, net: x.net }; if (new Clearance(b).free(t.layer, t.a, t.b, t.w, t.net)) lay([t]) } }
+    for (let i = 1; i < best.path.length; i++) { const inp = best.path[i - 1][1], out = best.path[i][0]; for (const [x, y] of [[inp.p, out.p], [inp.n, out.n]]) if (x !== y && D(x.at, y.at) > 1e-3 && angleOff(x.at, y.at) <= 0.5 && Math.min(Math.abs(x.at.x - y.at.x), Math.abs(x.at.y - y.at.y)) < 0.01) { const t: Track = { layer: inp.layer, a: x.at, b: y.at, w, net: x.net }; if (new Clearance(b).free(t.layer, t.a, t.b, t.w, t.net)) lay([t]) } }
   }
   return { board: b, legs }
 }

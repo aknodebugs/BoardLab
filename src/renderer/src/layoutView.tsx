@@ -2,6 +2,7 @@ import { repick } from './layout/repick'
 import { NotChecked, safeDrc } from './safeDrc'
 import type { CritiqueItem } from '@core/quality/critique'
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { flushSync } from 'react-dom'
 import { usePickedBy } from './picked'
 import { ContextMenu, SideHead, type MenuItem, type MenuState } from './contextMenu'
 import { addPair, pairFrom, partnerOf } from '@core/edit/pairMark'
@@ -9,11 +10,13 @@ import type { Board, Vec2 } from '@core/model'
 import { padOutline, pointInPoly } from '@core/geom'
 import { DrcList, RulesEditor } from './rulesPanel'
 import { AutoRouter } from './routePanel'
-import { refillZones } from '@core/edit/pour'
+import { pourNote, refillZones } from '@core/edit/pour'
 import { refPrefixFor, type LibFootprint } from '@core/library/kicadLib'
 import { cornerInfo } from '@core/edit/fillet'
-import { addCutout, addPour, flipFootprint, insertOutlinePoint, moveItems, moveOutlinePoint, newPour, outlineAt, pourAt, removeOutlinePoint, removePour, setOutline, addNet, nextRef, placeFootprint, setPadNet, addTracks, addVia, corner45, removeItems, rotateFootprint, samePick, snapAt, trackPath, trackRun, usualVia, usualWidth, adoptNet, freeNetName, type Pick } from '@core/edit/edit'
-import { bundleRoutes, meanderTrack, routesToTracks, type BundleStart, type MeanderOptions } from '@core/edit/routeTools'
+import { alignParts, distributeParts, type AlignTo } from '@core/edit/align'
+import { flipParts, turnParts, type FollowResult } from '@core/edit/follow'
+import { addCutout, addPour, insertOutlinePoint, moveItems, moveOutlinePoint, newPour, outlineAt, pourAt, removeOutlinePoint, removePour, setOutline, setPartLock, addNet, movable, nextRef, placeFootprint, setPadNet, addTracks, addVia, corner45, removeItems, samePick, snapAt, trackPath, trackRun, usualVia, usualWidth, adoptNet, freeNetName, type Pick } from '@core/edit/edit'
+import { bundleClashes, bundleRoutes, meanderTrack, routesToTracks, type BundleRoute, type BundleStart, type MeanderOptions } from '@core/edit/routeTools'
 import { colorsOnly, forRouting, netRules, rulesOf } from '@core/rules'
 import { netIndexByName, netOnly } from '@core/edit/netOverview'
 import { NetPanel, useNetColors } from './netPanel'
@@ -40,11 +43,12 @@ import { routeTools, type RoutePath, type ViaPlan } from './layout/routing'
 import { useRouteJob } from './layout/useRouteJob'
 import { boardOrigin, originFrame, type Origin } from './layout/origin'
 import { netAirwires } from '@core/edit/copper'
+import { Clearance } from '@core/edit/route/clear'
 import { useFlash } from './layout/useFlash'
 import { pickHit } from './layout/pick'
 import { viewFit } from './layout/viewFit'
 import { toolHint } from './layout/hints'
-import { r3 } from './layout/fields'
+import { num, r3 } from './layout/fields'
 import { isGround } from '@core/netNames'
 import { LeftPanel, ToolBar, TopBar } from './layout/panels/bars'
 import { AppearancePanel } from './layout/panels/appearance'
@@ -280,8 +284,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const { toUser, fromUser } = originFrame(board, origin)
   /** zwei Zahlenfelder X / Y in Nutzerkoordinaten; set bekommt den neuen Punkt in Platinenkoordinaten */
   const xyFields = (p: Vec2, set: (q: Vec2) => void) => { const u = toUser(p); return <span className="pair">
-    <input type="number" step={grid} value={r3(u.x)} title="X in mm" onChange={e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) set(fromUser({ x: v, y: u.y })) }} />
-    <input type="number" step={grid} value={r3(u.y)} title="Y in mm" onChange={e => { const v = parseFloat(e.target.value); if (Number.isFinite(v)) set(fromUser({ x: u.x, y: v })) }} /><em>mm</em></span> }
+    {num(r3(u.x), x => set(fromUser({ x, y: u.y })), undefined, grid, 'X in mm')}{num(r3(u.y), y => set(fromUser({ x: u.x, y })), undefined, grid, 'Y in mm')}<em>mm</em></span> }
   const [shift, setShift] = useState({ x: 0, y: 0 })
   const toWorld = (e: { clientX: number; clientY: number }): Vec2 => {
     const c = canvas.current!, r = c.getBoundingClientRect(), v = view.current
@@ -319,7 +322,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
   const draw = () => drawLayout({ canvas, view, ptr, hover, flashRef, board, marks, still: calc, geo, hiGeo, grid, hidden, visible, active, show: prefs.show, image: image.current!, again: () => requestDraw(), tool, skLayer, previewColor, selNet, hi, loads, check, netCols,
     selPour, picks, draft, fillet, cornerHandles, meaPts, meaTrack, bundle, diagFirst, route, viaSize, placing, ghost, placeRot,
-    dragDelta, snapG, bundlePath, bundleGap, crossTarget, autoVia, routeTarget, adoptTarget, routePts, tps, corners, labs, skt })
+    dragDelta, snapG, bundlePath, layBundle, crossTarget, autoVia, routeTarget, adoptTarget, routePts, tps, corners, labs, skt })
   const drawRef = useRef(draw); drawRef.current = draw
   const fitRef = useRef(fit); fitRef.current = fit
   const extent = useMemo(() => !follow ? '' : [board.bbox.minX, board.bbox.minY, board.bbox.maxX, board.bbox.maxY, ...board.footprints.map(f => f.at.x + '/' + f.at.y)].join(), [follow, board.bbox, board.footprints])
@@ -362,11 +365,21 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     if (f) { const to = snapG({ x: f.at.x + s.d.x, y: f.at.y + s.d.y }); return { x: to.x - f.at.x, y: to.y - f.at.y } }
     return snapG(s.d)
   }
-  const flipSel = () => { let b = board; for (const p of picks) if (p.k === 'fp') b = flipFootprint(b, p.i); if (b !== board) commit(b) }
+  const fpSel = () => picks.filter(p => p.k === 'fp').map(p => p.i)
+  /** Festgesetzte Bauteile der Auswahl nennen: Sie bleiben, wo sie sind */
+  const heldNote = (what: string) => { const l = fpSel().map(i => board.footprints[i]).filter(f => f.locked); if (l.length) setMsg(`${l.slice(0, 4).map(f => f.ref || 'Bauteil').join(', ')}${l.length > 4 ? ` und ${l.length - 4} weitere` : ''} ${l.length === 1 ? 'ist' : 'sind'} festgesetzt und ${l.length === 1 ? 'wurde' : 'wurden'} nicht ${what}. Lösen: Eigenschaften, Haken „Festgesetzt".`); return l.length }
+  /** Drehen und Wenden: Bahnen gehen mit; was dabei gelöst werden musste, sagt die Meldung */
+  const turned = (r: FollowResult, what: string) => {
+    if (r.board !== board) commit(r.board)
+    if (!heldNote(what) && r.cut) setMsg(`${r.cut === 1 ? 'Ein Bahnstück' : `${r.cut} Bahnstücke`} am Bauteil gelöst: Der Weg zum Pad lag durch fremdes Kupfer. Die Verbindung ist jetzt offen und neu zu verlegen.`)
+  }
+  const flipSel = () => turned(flipParts(board, fpSel()), 'gewendet')
+  const setLock = (on: boolean) => { const b = setPartLock(board, fpSel(), on); if (b !== board) onChange(b) }
+  const align = (to: AlignTo | 'x' | 'y') => { const r = to === 'x' || to === 'y' ? distributeParts(board, fpSel(), to) : alignParts(board, fpSel(), to); if (r.why) setMsg(r.why); else if (r.board !== board) commit(r.board); else setMsg('Die Bauteile stehen schon so.') }
   const finishDraft = () => {
     if (!draft) return
     if (draft.length < 3) { setDraft(null); return }
-    if (tool === 'pour') { const nb = addPour(board, newPour(board, active, pourNet, draft)); onChange(fill(nb)); setSelPour(nb.pours!.length - 1) }
+    if (tool === 'pour') { const nb = fill(addPour(board, newPour(board, active, pourNet, draft))); onChange(nb); setSelPour(nb.pours!.length - 1); setMsg(pourNote(nb, nb.pours!.length - 1)) }
     else if (tool === 'outline') commit(setOutline(board, draft))
     else if (tool === 'cutout') commit(addCutout(board, draft))
     setDraft(null); setTool(tool === 'pour' ? 'select' : 'outline')
@@ -390,8 +403,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   }
   const stitchNet = fin.net || pourNet
   const openNets = useMemo(() => { const m = new Map<number, number>(); for (const a of check.airwires) m.set(a.net, (m.get(a.net) ?? 0) + 1); return [...m].map(([net, n]) => ({ net, n })).sort((a, b) => a.n - b.n || a.net - b.net) }, [check])
-  const del = () => { if (labs.sel.length && !picks.length) labs.key('delete', { shiftKey: false }); else if (picks.length) { commit(removeItems(board, picks)); setSel([]) } else if (selPour >= 0 && board.pours?.[selPour]) { onChange(fill(removePour(board, selPour))); setSelPour(-1) } }
-  const rotateSel = (deg: number) => { let b = board; for (const p of picks) if (p.k === 'fp') b = rotateFootprint(b, p.i, deg); if (b !== board) commit(b) }
+  const del = () => { if (labs.sel.length && !picks.length) labs.key('delete', { shiftKey: false }); else if (picks.length) { heldNote('gelöscht'); const nb = removeItems(board, picks); if (nb !== board) commit(nb); setSel([]) } else if (selPour >= 0 && board.pours?.[selPour]) { onChange(fill(removePour(board, selPour))); setSelPour(-1) } }
+  const rotateSel = (deg: number) => turned(turnParts(board, fpSel(), deg), 'gedreht')
   const nextLayer = (l: string, dir = 1) => board.copperLayers[(board.copperLayers.indexOf(l) + dir + board.copperLayers.length) % board.copperLayers.length]
   const show = (l: string) => { if (hidden.has(l)) { const n = new Set(hidden); n.delete(l); setHidden(n) } }
   /** Sperrkarte für das Netz, das gerade verlegt wird (nur solange „Hindernissen ausweichen" an ist). */
@@ -444,6 +457,13 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   /** Freier Abstand im Bündel: eingestellt oder der größte Regelabstand der beteiligten Netze */
   const bundleGap = (starts: BundleStart[]) => { if (pgap) return pgap; const nr = netRules(board, check.rules); return Math.max(check.rules.clearance, ...starts.map(q => nr[q.net]?.clearance ?? 0)) }
   const bundlePath = (b: { path: Vec2[] }, to: Vec2): Vec2[] => { const last = b.path[b.path.length - 1]; return last ? [...b.path, corner45(last, to, diagFirst), to] : [to] }
+  /** Bahnen des Bündels und Zahl der Stellen, an denen sie sich oder fremdem Kupfer zu nah kommen (0 = passt) */
+  const bundleClear = useMemo(() => bundle ? new Clearance(board) : null, [board, !bundle]) // eslint-disable-line react-hooks/exhaustive-deps
+  const layBundle = (b: Bundle, path: Vec2[]): { routes: BundleRoute[]; bad: number } => {
+    const gap = b.gap ?? bundleGap(b.starts), free = (r: { net: number; layer: string; w: number }, p: Vec2, q: Vec2) => !bundleClear || bundleClear.free(r.layer, p, q, r.w, r.net)
+    const routes = bundleRoutes(b.starts, path, gap, diagFirst, free)
+    return { routes, bad: bundleClashes(routes, gap, free) }
+  }
   const bundleStart = (p: Vec2) => {
     const hit = snapAt(board, p, 8 / view.current.s, visible)
     if (!hit || !hit.net) { setMsg('Paralleles Verlegen: mit Umschalt+Klick Pads, Vias oder Leiterbahnenden mit Netz als Startpunkte sammeln.'); return }
@@ -455,9 +475,15 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     setActive(layer); show(layer); setMsg(''); setRoute(null)
     setBundle({ starts: [...starts, { at: hit.at, net: hit.net, layer, w: width || usualWidth(board, hit.net) }], path: [] })
   }
-  const finishBundle = () => {
+  const finishBundle = (force = false) => {
     if (!bundle) return
-    if (bundle.path.length) commit(addTracks(board, routesToTracks(bundleRoutes(bundle.starts, bundle.path, bundle.gap ?? bundleGap(bundle.starts), diagFirst))))
+    if (bundle.path.length) {
+      const { routes, bad } = layBundle(bundle, bundle.path)
+      // wie bei einer einzelnen Bahn: Was die Regeln verletzt, wird nicht still übernommen
+      if (bad && !force) { setMsg('So halten die Bahnen den Abstand nicht ein – nicht übernommen. Mit der Rücktaste zurück und anders führen, oder Umschalt+Enter setzt sie trotzdem.'); return }
+      if (bad) setMsg('Gegen die Regeln gesetzt – die Regelprüfung meldet die Stellen.')
+      commit(addTracks(board, routesToTracks(routes)))
+    }
     setBundle(null)
   }
   const routeClick = (p: Vec2, shift = false, force = false) => {
@@ -585,7 +611,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     else if (k === 'escape' && placing) onPlaced()
     else if (tool === 'sketch' && !placing && skt.key(k)) { /* Skizzenwerkzeuge */ }
     else if (k === 'r' && placing) setPlaceRot(r => (r + (e.shiftKey ? 270 : 90)) % 360)
-    else if (k === 'enter' && bundle) finishBundle()
+    else if (k === 'enter' && bundle) finishBundle(e.shiftKey)
     else if (k === 'backspace' && bundle) setBundle(bundle.path.length ? { ...bundle, path: bundle.path.slice(0, Math.max(0, bundle.path.length - 2)) } : null)
     else if ((k === 'escape' || k === 'enter') && tps.key(k)) { /* Vorschlag Prüfpunkt/Passermarken */ }
     else if (k === 'escape') { if (tool === 'mark') pickTool('select'); else if (draft) setDraft(null); else if (bundle) setBundle(null); else if (route) setRoute(null); else if (picks.length) setSel([]); else if (hi > 0) setHi(0); else if (compact && pop) setPop(false); else pickTool('select') }
@@ -634,6 +660,14 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     return () => { window.removeEventListener('keydown', kd); c.removeEventListener('wheel', wheel) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Zahlenfelder übernehmen beim Verlassen. Klickt man auf die Platine, muss das vor dem Klick geschehen: Er arbeitete sonst
+  // mit dem alten Stand (oder schon mit der neuen Auswahl) und der getippte Wert ginge verloren
+  useEffect(() => {
+    const pd = (e: PointerEvent) => { const el = document.activeElement; if (e.target === canvas.current && el instanceof HTMLInputElement && el.closest('.le-panel, .le-side')) flushSync(() => el.blur()) }
+    window.addEventListener('pointerdown', pd, true)
+    return () => window.removeEventListener('pointerdown', pd, true)
+  }, [])
+
   /** Netz unter dem Zeiger: Bahn, Via, das Pad des Bauteils oder die Fläche */
   const netAt = (p: Vec2, pk: Pick | null): { net: number; pad?: string } => {
     if (pk?.k === 'track') return { net: board.tracks[pk.i].net }
@@ -644,7 +678,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   }
   /** Rechtsklick ohne laufendes Werkzeug */
   const openMenu = (e: React.MouseEvent) => {
-    const p = toWorld(e), pk = pickHit(board, p, 4 / view.current.s, visible, active, prefs.pick), { net, pad } = netAt(p, pk), name = board.nets[net] ?? ''
+    const p = toWorld(e), pk = pickHit(board, p, 4 / view.current.s, visible, active, prefs.pick), { net, pad } = netAt(p, pk), name = (board.nets[net] ?? '').replace(/^\//, '')
     const ref = pk?.k === 'fp' ? board.footprints[pk.i].ref : '', items: MenuItem[] = [], before = selNets.filter(n => n !== name)
     // Auswahl zuerst merken: Sie ist der Partner für das Paar
     const mate = name && before.length === 1 ? pairFrom(board, before[0], name) : null, pair = mate ?? (name ? partnerOf(board, name) : null)
@@ -725,6 +759,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     panned.current = s.mode === 'pan' && s.moved && s.btn === 2
     if (s.mode === 'drag' && s.moved) {
       const nb = moveItems(board, picks, dragDelta(s))
+      heldNote('verschoben')
       if (nb !== board) commit(nb)
     } else if (s.mode === 'drag' && (s.path ?? -1) >= 0) {
       // Klick auf eine Leiterbahn: ganzer Pfad von Pad zu Pad (auch über Vias); Alt+Klick wählt nur das Stück
@@ -858,7 +893,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
       {!side && <LeftPanel tab={prefs.tab} open={panelOpen} compact={compact} w={prefs.w} setTab={setTab} setOpen={setPanelOpen} setW={w => setPrefs(p => ({ ...p, w: Math.min(PANEL_MAX, Math.max(PANEL_MIN, Math.round(w))) }))} sel={picks.length} mark={lostText}>
         {prefs.tab === 'props' ? <>
           <SelectionPanel board={board} commit={commit} picks={picks} one={one} fp={fp} tr={tr} vi={vi} xyFields={xyFields} netName={netName} netOptions={netOptions} setSelWidth={setSelWidth}
-            grid={grid} shift={shift} setShift={setShift} origin={origin} setOrigin={setOrigin} rotateSel={rotateSel} flipSel={flipSel} goSchematic={goSchematic} onProbe={onProbe}
+            grid={grid} shift={shift} setShift={setShift} origin={origin} setOrigin={setOrigin} rotateSel={rotateSel} flipSel={flipSel} setLock={setLock} align={align} moveSel={d => { heldNote('verschoben'); const nb = moveItems(board, picks, d); if (nb !== board) commit(nb) }} goSchematic={goSchematic} onProbe={onProbe}
             setSel={setSel} del={del} mea={mea} setMea={setMea} m={mz} insertMeander={insertMeander} newNet={newNet} setNewNet={setNewNet} makeNet={makeNet} />
           <SettingsPanel viaSize={viaSize} setViaSize={setViaSize} pgap={pgap} setPgap={setPgap} />
         </> : prefs.tab === 'nets' ? <NetPanel board={board} rules={check.rules} airwires={check.airwires} failed={!!check.failed} hi={hi} selNet={pickNet}

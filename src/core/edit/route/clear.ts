@@ -10,7 +10,7 @@ import { isPadVia } from '../../drc'
 import { freeCopper } from '../freeCopper'
 
 /** Hindernis: Linienzug (oder gefülltes Vieleck) mit halber Breite r; need = verlangter Abstand, wenn er fest ist */
-interface Obs { net: number; layers: number; pts: Vec2[]; /** Löcher einer gefüllten Fläche */ holes?: Vec2[][]; closed: boolean; fill: boolean; r: number; /** Wärmevia im Pad: zählt beim Fertiger als Via */ small?: boolean; need?: (net: number) => number; hole?: number; track?: Track; via?: Via; box: [number, number, number, number] }
+interface Obs { net: number; layers: number; pts: Vec2[]; /** Löcher einer gefüllten Fläche */ holes?: Vec2[][]; closed: boolean; fill: boolean; r: number; /** Wärmevia im Pad: zählt beim Fertiger als Via */ small?: boolean; /** Sperrfläche einzelner Lagen nur für Bahnen: ein Via darf hindurch */ run?: boolean; need?: (net: number) => number; hole?: number; track?: Track; via?: Via; box: [number, number, number, number] }
 const CELL = 2, EPS = 1e-6
 
 export class Clearance {
@@ -20,6 +20,9 @@ export class Clearance {
   private hh: number
   /** Bohrung eines Pads zur nächsten Bohrung: mehr Abstand als unter Vias */
   private hp: number
+  /** Bohrungswand zu fremden Bahnen: unter Vias und unter Durchsteckpads. Bei schmalem Ring reicht der Kupferabstand allein nicht */
+  private hv: number
+  private ht: number
   private seen = 0
   private stamp = new WeakMap<Obs, number>()
   private li: Map<string, number>
@@ -33,7 +36,7 @@ export class Clearance {
   /** strict: Bohrungen nur so weit auseinander, wie die Regelprüfung verlangt (nachprüfen); sonst mit dem üblichen Mindestmaß (neu setzen) */
   constructor(private b: Board, private strict = false) {
     const rules = rulesOf(b), fab = limitsOf(rules, b)
-    this.nr = netRules(b, rules); this.std = rules.clearance; this.hh = strict ? fab.holeToHoleVia : Math.max(0.3, fab.holeToHoleVia); this.hp = Math.max(this.hh, fab.holeToHolePad)
+    this.nr = netRules(b, rules); this.std = rules.clearance; this.hh = strict ? fab.holeToHoleVia : Math.max(0.3, fab.holeToHoleVia); this.hp = Math.max(this.hh, fab.holeToHolePad); this.hv = fab.viaToTrack; this.ht = fab.pthToTrack
     this.iso = apartNets(b); this.cross = this.nr.some(x => x?.allLayers)
     let reach = Math.max(2.2, rules.edge); for (const x of this.nr) if (x) reach = Math.max(reach, x.clearance)
     for (const f of b.footprints) for (const p of f.pads) reach = Math.max(reach, padClearance(rules, 0, f.ref, p), p.clearance ?? 0)
@@ -48,11 +51,11 @@ export class Clearance {
       if (p.type === 'np_thru') { const x = h ?? { a: p.at, b: p.at, r: Math.max(p.size.x, p.size.y) / 2 }; this.put({ net: -1, layers: all, pts: [x.a, x.b], closed: false, fill: false, r: x.r, need: m => Math.max(need(0)(m), fab.npthToTrack), hole: x.r }); continue }
       let ls = 0; if (p.type === 'thru') ls = all; else for (const l of p.layers) { const i = this.li.get(l); if (i !== undefined) ls |= 1 << i }
       if (ls) this.put({ net: p.net || -1, layers: ls, pts: padOutline(p), closed: true, fill: true, r: 0, need: m => padClearance(rules, need(p.net)(m), f.ref, p) })
-      if (h) this.put({ net: p.net || -1, layers: 0, pts: [h.a, h.b], closed: false, fill: false, r: h.r, hole: h.r, small: strict && isPadVia(f, p) })
+      if (h) this.put({ net: p.net || -1, layers: 0, pts: [h.a, h.b], closed: false, fill: false, r: h.r, hole: h.r, small: isPadVia(f, p) })
     }
     for (const g of freeCopper(b)) { const ls = g.layers.reduce((m, l) => m | 1 << l, 0), n = (m: number) => g.nets.has(m) ? -1e3 : need(0)(m); if (g.poly) this.put({ net: -3, layers: ls, pts: g.poly, closed: true, fill: true, r: 0, need: n }); for (const s of g.segs) this.put({ net: -3, layers: ls, pts: [s.a, s.b], closed: false, fill: false, r: s.r, need: n }) }
     for (const loop of b.outline) this.put({ net: -2, layers: all, pts: loop, closed: true, fill: false, r: 0, need: () => rules.edge })
-    for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track')) this.put({ net: -2, layers: k.layer === '*' ? all : this.bit(k.layer), pts: k.poly, closed: true, fill: true, r: 0, need: () => 0 })
+    for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track')) this.put({ net: -2, layers: k.layer === '*' ? all : this.bit(k.layer), pts: k.poly, closed: true, fill: true, r: 0, need: () => 0, run: k.layer !== '*' })
     for (const s of shellAreas(b)) this.put({ net: -2, layers: this.bit(s.layer), pts: s.poly, closed: true, fill: true, r: 0, need: m => s.nets.has(m) ? -1e3 : 0 })
     // Sperrflächen nur für Vias (Kühlpad-, Näh- und Lagenwechsel-Vias)
     this.noVia = (b.pourCutouts ?? []).filter(k => k.poly.length >= 3 && isBanned(k, 'via'))
@@ -82,13 +85,15 @@ export class Clearance {
     const R = w / 2 + this.reach + cap, box = [Math.min(a.x, b.x) - R, Math.min(a.y, b.y) - R, Math.max(a.x, b.x) + R, Math.max(a.y, b.y) + R], id = ++this.seen
     let best = cap
     this.each(box, k => { for (const o of this.cells.get(k) ?? []) {
-      if (this.stamp.get(o) === id || best < -1 || (skip && o.via === skip)) continue
+      if (this.stamp.get(o) === id || best < -1 || (skip && o.via === skip) || (drill > 0 && o.run)) continue
       this.stamp.set(o, id)
       if (o.box[0] > box[2] || o.box[2] < box[0] || o.box[1] > box[3] || o.box[3] < box[1]) continue
       // gleiche Lage – oder eine andere, über die hinweg die beiden Netze getrennt bleiben
       const same = (o.layers & ls) !== 0 || (o.layers !== 0 && o.net !== net && apart(this.iso, o.net, net)), far = this.cross && !same && o.layers !== 0 && o.net > 0 && net > 0 ? crossClearance(this.nr, o.net, net) : 0
       const copper = o.net !== net && (same || far > 0), hole = drill > 0 && o.hole !== undefined && (!o.via || (o.layers & ls) !== 0)
-      if (!copper && !hole) continue
+      // neue Bahn neben einer fremden Bohrung (Löcher ohne Hülse stehen schon mit ihrem Abstand da)
+      const wall = drill === 0 && o.hole !== undefined && o.net !== net && !o.need && (!o.via || (o.layers & ls) !== 0)
+      if (!copper && !hole && !wall) continue
       const n = o.pts.length, m = o.closed ? n : n - 1
       let d = Infinity
       const inHole = o.fill ? o.holes?.find(h => pointInPoly(a.x, a.y, h)) : undefined
@@ -97,7 +102,9 @@ export class Clearance {
       else for (let i = 0; i < m && d > 0; i++) d = Math.min(d, segSeg(a, b, o.pts[i], o.pts[(i + 1) % n]).d)
       if (copper) best = Math.min(best, d - o.r - w / 2 - (far > 0 ? far : o.need ? o.need(net) : pairClearance(this.nr, net, Math.max(0, o.net), this.std)))
       // ein Via mitten in der Bohrung eines Pads ist dieselbe Bohrung
-      if (hole && !(this.strict && !o.via && Math.hypot((o.pts[0].x + o.pts[1].x) / 2 - a.x, (o.pts[0].y + o.pts[1].y) / 2 - a.y) < 0.01)) best = Math.min(best, d - o.hole! - drill / 2 - (o.via || o.small ? this.hh : this.hp))
+      if (hole && !(this.strict && !o.via && Math.hypot((o.pts[0].x + o.pts[1].x) / 2 - a.x, (o.pts[0].y + o.pts[1].y) / 2 - a.y) < 0.01)) best = Math.min(best, d - o.hole! - drill / 2 - (o.via || this.strict && o.small ? this.hh : this.hp))
+      if (wall) best = Math.min(best, d - o.hole! - w / 2 - (o.via || o.small ? this.hv : this.ht))
+      if (copper && drill > 0 && o.track) best = Math.min(best, d - o.r - drill / 2 - this.hv)
     } })
     return best
   }

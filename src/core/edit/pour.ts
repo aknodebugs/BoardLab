@@ -4,9 +4,9 @@
 import { apart, apartNets } from './route/apart'
 import { CL } from '../clip'
 import { isBanned, isPin, viaOn, type Board, type Footprint, type Pad, type Pour, type Shape, type Vec2, type Zone } from '../model'
-import { add, arcPoints, arcSteps, circlePoints, circleSteps, drillOutline, padOutline, rotate } from '../geom'
+import { add, arcPoints, arcSteps, circlePoints, circleSteps, drillOutline, padOutline, pointInPoly, rotate } from '../geom'
 import { restoreRings } from './barrels'
-import { crossClearance, limitsOf, netRules, pairClearance, rulesOf } from '../rules'
+import { crossClearance, limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rules'
 import { textStrokes } from '../export/strokeFont'
 import { widestPath } from '../calc/widest'
 
@@ -74,11 +74,16 @@ function shapeCopper(s: Shape, grow: number, out: Path[], raw: Path[]) {
   else if (s.fill) raw.push(toP(s.pts)); else line(s.pts, true)
 }
 
-/** Stege einer Wärmefalle: vier Rechtecke von der Pad-Mitte nach außen, entlang der Pad-Achsen. */
-function spokes(p: Pad, gap: number, width: number): Vec2[][] {
+/** So viel darf ein Steg insgesamt breiter sein als das Pad, damit er die Mindestbreite der Fläche erreicht (Richtwert) */
+const SPOKE_OVER = 0.05
+/**
+ * Stege einer Wärmefalle: vier Rechtecke von der Pad-Mitte nach außen, entlang der Pad-Achsen. Ein Steg ist nie breiter als das
+ * Pad – außer das Pad liegt knapp unter der Mindestbreite der Fläche (`least`): So schmal nähme das Ausdünnen den Steg wieder weg.
+ */
+function spokes(p: Pad, gap: number, width: number, least = 0): Vec2[][] {
   const out: Vec2[][] = []
   for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const len = (dx ? p.size.x : p.size.y) / 2 + gap + width, w = Math.min(width, (dx ? p.size.y : p.size.x)) / 2
+    const len = (dx ? p.size.x : p.size.y) / 2 + gap + width, side = dx ? p.size.y : p.size.x, w = Math.min(width, side < least && side + SPOKE_OVER >= least ? least : side) / 2
     const local = dx ? [{ x: 0, y: -w }, { x: dx * len, y: -w }, { x: dx * len, y: w }, { x: 0, y: w }] : [{ x: -w, y: 0 }, { x: w, y: 0 }, { x: w, y: dy * len }, { x: -w, y: dy * len }]
     out.push(local.map(q => add(rotate(q, p.rot), p.at)))
   }
@@ -110,7 +115,7 @@ class Print {
     return `${h1 >>> 0}:${h2 >>> 0}:${this.n}:${this.f.join(',')}`
   }
 }
-interface FillMemo { print: Int32Array; polys: Vec2[][]; holes: Vec2[][][]; kept: Path[]; islands: number }
+interface FillMemo { print: Int32Array; polys: Vec2[][]; holes: Vec2[][][]; kept: Path[]; lost: Path[][]; islands: number }
 /** zuletzt gerechnete Füllungen (Schlüssel: Kurzform des Fingerabdrucks; Treffer werden voll verglichen) */
 const fillMemo = new Map<string, FillMemo>()
 const MEMO_MIN = 48
@@ -127,13 +132,38 @@ const boxOf = (p: Path): [number, number, number, number] => {
 
 /** Berechnet alle Kupferflächen mit Vorgabe neu. Füllungen ohne Vorgabe (freie Kupferformen) bleiben unverändert. */
 export function refillZones(board: Board): RefillResult {
+  const near = new Map<number, Path[]>()
+  let r = fillAll(board, near)
+  // Eine Fläche wird vor ihrer Nachbarin gleichen Netzes gefüllt: Hängt ein Stück nur an dieser, war es beim Prüfen noch eine
+  // Insel. Dann mit deren Kupfer als Anschluss noch einmal füllen (jede Runde kann ein weiteres Glied der Kette anschließen)
+  for (let k = 0; k < 4 && r.lost.length; k++) {
+    let more = false
+    for (const { idx, island } of r.lost) for (const d of r.done) {
+      const p = board.pours![idx]
+      if (d.idx === idx || d.pour.net !== p.net || d.pour.layer !== p.layer || near.get(idx)?.includes(d.paths[0]) || !meets(island, d.paths)) continue
+      near.set(idx, [...(near.get(idx) ?? []), ...d.paths]); more = true
+    }
+    if (!more) break
+    r = fillAll(board, near)
+  }
+  return { board: r.board, pours: r.pours, islandsRemoved: r.islandsRemoved, reused: r.reused, ms: r.ms }
+}
+/** Berühren sich zwei Füllungen auf wenigstens 0,1 mm? Nachbarn gleichen Netzes grenzen aneinander, sie überlappen nicht. */
+const meets = (island: Path[], fill: Path[]) => {
+  const [x0, y0, x1, y1] = boxOf(island[0]), m = 0.01 * S
+  if (!fill.some(p => { const b = boxOf(p); return b[0] - m <= x1 && b[2] + m >= x0 && b[1] - m <= y1 && b[3] + m >= y0 })) return false
+  return area(bool('inter', island, offset(fill, 0.01))) > 0.001
+}
+interface FillRun extends RefillResult { done: { idx: number; pour: Pour; paths: Path[] }[]; /** als Insel entfernte Stücke */ lost: { idx: number; island: Path[] }[] }
+/** Ein Durchgang über alle Flächen; near: Kupfer gleichen Netzes, das erst später gefüllt wird und als Anschluss gilt */
+function fillAll(board: Board, near: Map<number, Path[]>): FillRun {
   const t0 = Date.now(), rules = rulesOf(board), nr = netRules(board, rules), fab = limitsOf(rules, board), npth = fab.npthToTrack
   const pours = board.pours ?? []
   board = restoreRings(board)
-  if (!pours.length) return { board, pours: 0, islandsRemoved: 0, reused: 0, ms: 0 }
+  if (!pours.length) return { board, pours: 0, islandsRemoved: 0, reused: 0, ms: 0, done: [], lost: [] }
   const fixed = board.zones.filter(z => z.pour === undefined)
   const order = pours.map((_, i) => i).sort((a, b) => pours[b].priority - pours[a].priority || a - b)
-  const done: { pour: Pour; paths: Path[] }[] = []
+  const done: FillRun['done'] = [], lost: FillRun['lost'] = []
   const zones: Zone[] = []
   let islandsRemoved = 0, reused = 0
   // Alle Flächen dieser Platine im Stand vor und nach einer Änderung (Rückgängig) sollen Platz haben
@@ -156,7 +186,12 @@ export function refillZones(board: Board): RefillResult {
     const ruleClr = (net: number) => pairClearance(nr, net, pour.net, 0)
     const clr = (net: number) => { const own = pour.netClearance?.[net] ?? pour.clearance, need = ruleClr(net); return need > own - 0.004 ? Math.max(own, need + 0.004) : own }
     // Abstand am Pad: der größere aus Netzregel und Pad – bei clearanceOnly der des Pads allein
-    const padClr = (p: Pad) => p.clearanceOnly && p.clearance ? p.clearance + 0.004 : Math.max(clr(p.net), p.clearance ?? 0)
+    // Bauteile mit eigenem, kleinerem Abstand (Feinraster) dürfen näher an die Fläche, aber nie näher als deren eigener Abstand
+    const padClr = (p: Pad, ref: string) => {
+      if (p.clearanceOnly && p.clearance) return p.clearance + 0.004
+      const c = clr(p.net), part = rules.partClearance?.[ref]
+      return part === undefined || part >= c ? Math.max(c, p.clearance ?? 0) : Math.max(pour.netClearance?.[p.net] ?? pour.clearance, padClearance(rules, ruleClr(p.net), ref, p) + 0.004)
+    }
     // Abstand zu Bohrungen ohne Kupfer: nie unter dem, was der Fertiger verlangt; Stege nie schmaler als die Mindestbreite
     // der Fläche – das Ausdünnen unten würde sie sonst wieder entfernen und das Pad ganz abtrennen
     const hole = Math.max(pour.clearance, npth + 0.004), spokeW = Math.max(pour.spokeWidth, pour.minWidth + 0.004)
@@ -188,17 +223,17 @@ export function refillZones(board: Board): RefillResult {
       for (const p of fp.pads) {
         if (p.type === 'np_thru') { const h = Math.max(hole, p.clearance ?? 0); obstacles.push(toP(p.drill ? drillOutline(p, h) : circle(p.at, Math.max(p.size.x, p.size.y) / 2 + h))); continue }
         if (!p.layers.includes(L)) {
-          if (p.type === 'smd' && p.layers.some(l => over(p.net, l))) obstacles.push(padRoom(p, padClr(p)))
-          if (p.type === 'thru' && p.drill) { if (foreign(p.net)) obstacles.push(toP(drillOutline(p, Math.max(padClr(p), fab.pthToTrack + 0.004)))); else own.push(toP(drillOutline(p))) }
+          if (p.type === 'smd' && p.layers.some(l => over(p.net, l))) obstacles.push(padRoom(p, padClr(p, fp.ref)))
+          if (p.type === 'thru' && p.drill) { if (foreign(p.net)) obstacles.push(toP(drillOutline(p, Math.max(padClr(p, fp.ref), fab.pthToTrack + 0.004)))); else own.push(toP(drillOutline(p))) }
           continue
         }
-        if (foreign(p.net)) { obstacles.push(padRoom(p, padClr(p))); continue }
+        if (foreign(p.net)) { obstacles.push(padRoom(p, padClr(p, fp.ref))); continue }
         own.push(toP(padOutline(p)))
         // eigene Vorgabe des Pads geht der Fläche vor (KiCad: Anbindung je Pad oder Bauteil)
         const how = p.join?.how ?? (p.drill ? pour.connect : pour.connectSmd ?? pour.connect), gap = p.join?.gap ?? pour.thermalGap
         // Klemmen, die Strom tragen, voll anbinden: Die Stege einer Wärmefalle wären dort die Engstelle
         if (how === 'relief' && !p.join?.how && pour.solidDrill && p.drill && p.drill.d >= pour.solidDrill - 1e-6) continue
-        if (how === 'relief') { gaps.push(padRoom(p, gap)); for (const s of spokes(p, gap, p.join?.width ? Math.max(p.join.width, pour.minWidth + 0.004) : spokeW)) bridges.push(toP(s)) }
+        if (how === 'relief') { gaps.push(padRoom(p, gap)); for (const s of spokes(p, gap, p.join?.width ? Math.max(p.join.width, pour.minWidth + 0.004) : spokeW, pour.minWidth + 0.004)) bridges.push(toP(s)) }
         else if (how === 'none') gaps.push(padRoom(p, pour.clearance))
       }
       for (const g of fp.graphics) if (g.layer === L) { if (tied(fp, g.shape)) shapeCopper(g.shape, 0, own, own); else shapeCopper(g.shape, free, obstacles, raw(free)) }
@@ -225,15 +260,16 @@ export function refillZones(board: Board): RefillResult {
     for (const l of [cutouts, obstacles, gaps, bridges, own]) reach(l)
     for (const [c, l] of rawByClr) { reach(l, c * S + 1); if (!l.length) rawByClr.delete(c) }
     // schon einmal mit genau diesen Eingaben gefüllt? Dann dasselbe Ergebnis ohne neue Rechnung
-    const pr = new Print()
+    const pr = new Print(), later = near.get(idx) ?? []
     pr.f.push(pour.minWidth, pour.net ? 1 : 0, pour.removeIslands ? 1 + (pour.islandMin ?? 0) : 0, ba ? 1 : 0)
     for (const ps of [outline, ba ?? [], cutouts, gaps, bridges, obstacles, rings, own]) pr.paths(ps)
     for (const [c, paths] of rawByClr) { pr.f.push(c); pr.paths(paths) }
+    if (later.length) { pr.f.push(-1); pr.paths(later) }
     const key = pr.ok ? pr.key() : null, hit = key !== null ? fillMemo.get(key) : undefined
     if (hit && sameInts(hit.print, pr.i, pr.n)) {
       fillMemo.delete(key!); fillMemo.set(key!, hit) // zuletzt genutzt: bleibt am längsten
       islandsRemoved += hit.islands; reused++
-      done.push({ pour, paths: hit.kept })
+      done.push({ idx, pour, paths: hit.kept }); for (const island of hit.lost) lost.push({ idx, island })
       if (hit.polys.length) zones.push({ layer: L, net: pour.net, polys: hit.polys, holes: hit.holes, filled: true, pour: idx })
       continue
     }
@@ -254,7 +290,8 @@ export function refillZones(board: Board): RefillResult {
     const c = new CL.Clipper(), tree = new CL.PolyTree()
     c.AddPaths(fill, CL.PolyType.ptSubject, true)
     c.Execute(CL.ClipType.ctUnion, tree, CL.PolyFillType.pftNonZero, CL.PolyFillType.pftNonZero)
-    const polys: Vec2[][] = [], holes: Vec2[][][] = [], kept: Path[] = []
+    const polys: Vec2[][] = [], holes: Vec2[][][] = [], kept: Path[] = [], gone: Path[][] = []
+    const same = done.filter(d => d.pour.net === pour.net && d.pour.layer === L).flatMap(d => d.paths)
     // Inselprüfung nur gegen eigenes Kupfer, dessen Hüllrechteck die Insel überhaupt berührt (die Schnittfläche bleibt gleich)
     const ownBox = own.map(boxOf)
     const walk = (node: any) => {
@@ -263,7 +300,7 @@ export function refillZones(board: Board): RefillResult {
         const hs: Path[] = ch.Childs().map((h: any) => h.Contour())
         const island: Path[] = [ch.Contour(), ...hs]
         if (Math.abs(area(island)) < 0.01) { islandsRemoved++; for (const h of ch.Childs()) walk(h); continue }
-        if (pour.net && pour.removeIslands && !(pour.islandMin !== undefined && Math.abs(area(island)) >= pour.islandMin) && touchArea(island) < 1e-4) islandsRemoved++
+        if (pour.net && pour.removeIslands && !(pour.islandMin !== undefined && Math.abs(area(island)) >= pour.islandMin) && touchArea(island) < 1e-4 && !(same.length && meets(island, same)) && !(later.length && meets(island, later))) { islandsRemoved++; gone.push(island) }
         else { polys.push(fromP(ch.Contour())); holes.push(hs.map(fromP)); kept.push(...island) }
         for (const h of ch.Childs()) walk(h)
       }
@@ -274,14 +311,46 @@ export function refillZones(board: Board): RefillResult {
       return near.length ? area(bool('inter', island, near)) : 0
     }
     walk(tree)
-    done.push({ pour, paths: kept })
+    done.push({ idx, pour, paths: kept }); for (const island of gone) lost.push({ idx, island })
     if (key !== null) {
-      fillMemo.set(key, { print: pr.i.slice(0, pr.n), polys, holes, kept, islands: islandsRemoved - islands0 })
+      fillMemo.set(key, { print: pr.i.slice(0, pr.n), polys, holes, kept, lost: gone, islands: islandsRemoved - islands0 })
       while (fillMemo.size > memoMax) fillMemo.delete(fillMemo.keys().next().value!)
     }
     if (polys.length) zones.push({ layer: L, net: pour.net, polys, holes, filled: true, pour: idx })
   }
-  return { board: { ...board, zones: [...fixed, ...zones] }, pours: order.length, islandsRemoved, reused, ms: Date.now() - t0 }
+  return { board: { ...board, zones: [...fixed, ...zones] }, pours: order.length, islandsRemoved, reused, ms: Date.now() - t0, done, lost }
+}
+
+const mmText = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',') + ' mm'
+/**
+ * Warum hat ein Pad in einer Fläche seines Netzes keinen Steg bekommen? Leer, wenn es in keiner Fläche mit Wärmefallen liegt.
+ * Ob das Pad wirklich lose ist, weiß der Aufrufer (die Regelprüfung fragt nur für Pads, die an gar nichts hängen).
+ */
+export function whyNoSpoke(board: Board, p: Pad): string {
+  const at = (board.pours ?? []).findIndex(q => q.net === p.net && p.layers.includes(q.layer) && q.outline.length >= 3 && pointInPoly(p.at.x, p.at.y, q.outline)), pour = board.pours?.[at]
+  // eine Fläche, die (noch) nicht gefüllt ist, kann auch nichts anbinden: Das ist ein anderer Befund
+  const fills = board.zones.filter(z => z.pour === at && z.filled); if (!pour || !fills.length) return ''
+  const how = p.join?.how ?? (p.drill ? pour.connect : pour.connectSmd ?? pour.connect), side = Math.min(p.size.x, p.size.y), min = pour.minWidth
+  if (how === 'none') return 'Die Fläche schließt dieses Pad laut Vorgabe nicht an. Mit Wärmefallen oder vollflächig anbinden oder eine kurze Bahn ziehen.'
+  if (how !== 'relief') return ''
+  if (side + SPOKE_OVER < min) return `Das Pad ist mit ${mmText(side)} schmaler als die Mindestbreite der Fläche (${mmText(min)}), ein Steg passt nicht. Mindestbreite senken, Pads vollflächig anbinden oder eine kurze Bahn ziehen.`
+  const near = [padRoom(p, pour.thermalGap + Math.max(pour.clearance, min) + 0.05)]
+  if (!fills.some(z => area(bool('inter', near, zoneCopper(z))) > 1e-3)) return 'Rund um das Pad ist keine Fläche: Bahnen und ihre Abstände schließen die Stelle ein, und Inseln ohne Anschluss werden nicht gefüllt. Ein Via oder eine kurze Bahn setzen oder die Bahnen auseinanderrücken.'
+  return `Neben dem Pad ist kein Platz für einen Steg von ${mmText(min)}: Die Fläche hält ${mmText(pour.clearance)} Abstand zu den Nachbarn. Abstand oder Mindestbreite der Fläche senken, Pads vollflächig anbinden oder eine kurze Bahn ziehen.`
+}
+
+/** Hinweis zu einer Fläche, die (fast) leer geblieben ist; '' = sie füllt, wie man es erwartet. Nur sinnvoll direkt nach dem Füllen. */
+export function pourNote(board: Board, i: number): string {
+  const pour = board.pours?.[i]; if (!pour || pour.outline.length < 3) return ''
+  const want = bool('inter', [toP(pour.outline)], board.outline[0] ? [toP(board.outline[0])] : [toP(pour.outline)]), all = area(want)
+  const got = board.zones.filter(z => z.pour === i && z.filled).reduce((s, z) => s + area(zoneCopper(z)), 0)
+  // unter einem Fünftel gefüllt (Richtwert): das ist selten gewollt
+  if (all < 0.5 || got >= all / 5) return ''
+  const qm = (v: number) => (v < 10 ? v.toFixed(1) : v.toFixed(0)).replace('.', ',') + ' mm²', head = got < 0.05 ? 'Die Fläche ist leer geblieben.' : `Die Fläche füllt nur ${qm(got)} von ${qm(all)}.`
+  const first = board.zones.filter(z => z.filled && z.layer === pour.layer && z.net !== pour.net && z.pour !== undefined && z.pour !== i && area(bool('inter', want, zoneCopper(z))) > all / 3)
+  if (first.length) return `${head} Dort füllt die Fläche ${board.nets[first[0].net] || 'ohne Netz'} zuerst – den Vorrang dieser Fläche höher setzen.`
+  if (pour.net && pour.removeIslands) return `${head} Darin ist kein Anschluss an ${board.nets[pour.net]} (Pad, Via oder Bahn auf dieser Lage), und Inseln ohne Anschluss werden entfernt.`
+  return `${head} Fremdes Kupfer mit seinem Abstand lässt dort kaum Platz.`
 }
 
 /**

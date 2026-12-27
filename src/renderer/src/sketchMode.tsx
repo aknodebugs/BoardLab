@@ -2,6 +2,7 @@
 // Bemaßungen (R/Ø umschaltbar), Projizieren von Umriss und Bohrungen, Fertigstellen als Umriss oder Druck.
 import { useMemo, useRef, useState, type MutableRefObject } from 'react'
 import { P } from './palette'
+import { num } from './layout/fields'
 import { toScreen as vToScreen, viewLinear, type View } from './viewXform'
 import type { Board, Vec2 } from '@core/model'
 import { addConstraint, addEntity, addPoint, arcAngles, drag, emptySketch, ent, entPoints, isDim, measure, mergePoints, parseValue, pt, radiusOf, remove, setDimension, status, type NewConstraint, type SkConstraint, type SkEntity, type Sketch } from '@core/sketch/sketch'
@@ -681,7 +682,7 @@ export function useSketch(o: Opts) {
       {!sel.ents.length && !(sk.features ?? []).length && <div className="hint">Mit „Auswählen" einen Kreis oder eine geschlossene Kontur anklicken – dann hier als Bohrung, Kupferfläche oder Sperrbereich auf die Platine bringen. Die Verknüpfung bleibt: Maße und Parameter bewegen alles mit.</div>}
       {selCircles.length > 0 && selCircles.length === sel.ents.length && <>
         <label className="check line"><input type="checkbox" checked={fo.plated} onChange={e => setFo({ ...fo, plated: e.target.checked })} />Durchkontaktiert (mit Kupferring)</label>
-        {fo.plated && <label className="field"><span>Ring / Netz</span><span className="pair"><input type="number" min={0.15} step={0.05} value={fo.ring} onChange={e => { const n = parseFloat(e.target.value); if (n > 0) setFo({ ...fo, ring: n }) }} />{selOpts(fo.hnet, netNames, v => setFo({ ...fo, hnet: v }))}</span></label>}
+        {fo.plated && <label className="field"><span>Ring / Netz</span><span className="pair">{num(fo.ring, ring => setFo({ ...fo, ring }), 0.15)}{selOpts(fo.hnet, netNames, v => setFo({ ...fo, hnet: v }))}</span></label>}
         <div className="row"><button className="wide primary" onClick={linkHoles}>{selCircles.length === 1 ? 'Als Bohrung' : `${selCircles.length} Kreise als Bohrungen`}</button></div>
       </>}
       {sel.ents.length > 0 && <>
@@ -763,18 +764,18 @@ export function useSketch(o: Opts) {
         {btn('rpattern', 'Rechteckmuster', 'Elemente in Reihen und Spalten vervielfältigen')}
         {btn('cpattern', 'Kreismuster', 'Elemente rund um einen Mittelpunkt vervielfältigen')}
       </div>
-      {tool === 'offset' && <label className="field" data-help="sketch-modify"><span>Abstand</span><span className="pair"><input type="number" step={0.1} value={offD} onChange={e => { const n = parseFloat(e.target.value); if (Number.isFinite(n) && n !== 0) setOffD(n) }} /><em>mm</em></span></label>}
+      {tool === 'offset' && <label className="field" data-help="sketch-modify"><span>Abstand</span><span className="pair">{num(offD, n => { if (n) setOffD(n) }, undefined, 0.1)}<em>mm</em></span></label>}
       {tool === 'offset' && <div className="hint">Positiv = nach außen, negativ = nach innen. Danach ändert ein Doppelklick auf das Versatzmaß die ganze Kontur.</div>}
       {GROUP_TOOLS.includes(tool) && <div className="hint" data-help="sketch-modify">{phase === 'objs' ? `${objs.length} Element${objs.length === 1 ? '' : 'e'} gewählt.` : tool === 'mirror' ? `${objs.length} gewählt – jetzt die Spiegelachse anklicken.` : `${objs.length} gewählt – jetzt den Mittelpunkt anklicken.`}</div>}
       {tool === 'rpattern' && <div className="patgrid" data-help="sketch-modify">
         <span>Anzahl</span><input type="number" min={1} max={20} value={pat.nx} onChange={e => setPat({ ...pat, nx: Math.max(1, parseInt(e.target.value) || 1) })} /><em>×</em><input type="number" min={1} max={20} value={pat.ny} onChange={e => setPat({ ...pat, ny: Math.max(1, parseInt(e.target.value) || 1) })} />
-        <span>Abstand</span><input type="number" step={0.5} value={pat.dx} onChange={e => setPat({ ...pat, dx: parseFloat(e.target.value) || 0 })} /><em>/</em><input type="number" step={0.5} value={pat.dy} onChange={e => setPat({ ...pat, dy: parseFloat(e.target.value) || 0 })} />
+        <span>Abstand</span>{num(pat.dx, dx => setPat({ ...pat, dx }), undefined, 0.5)}<em>/</em>{num(pat.dy, dy => setPat({ ...pat, dy }), undefined, 0.5)}
       </div>}
       {tool === 'cpattern' && <div className="patgrid" data-help="sketch-modify">
-        <span>Anzahl</span><input type="number" min={2} max={100} value={pat.n} onChange={e => setPat({ ...pat, n: Math.max(2, parseInt(e.target.value) || 2) })} /><em>über</em><input type="number" step={15} value={pat.ang} onChange={e => setPat({ ...pat, ang: parseFloat(e.target.value) || 360 })} />
+        <span>Anzahl</span><input type="number" min={2} max={100} value={pat.n} onChange={e => setPat({ ...pat, n: Math.max(2, parseInt(e.target.value) || 2) })} /><em>über</em>{num(pat.ang, ang => setPat({ ...pat, ang: ang || 360 }), undefined, 15)}
       </div>}
       {GROUP_TOOLS.includes(tool) && phase === 'objs' && <div className="row"><button className="wide primary" disabled={!objs.length} onClick={nextPhase}>{tool === 'mirror' ? 'Weiter: Achse wählen' : tool === 'cpattern' ? 'Weiter: Mittelpunkt wählen' : 'Muster anlegen'}</button></div>}
-      {tool === 'fillet' && <label className="field"><span>Radius</span><span className="pair"><input type="number" min={0.05} step={0.5} value={filletR} onChange={e => { const n = parseFloat(e.target.value); if (n > 0) setFilletR(n) }} /><em>mm</em></span></label>}
+      {tool === 'fillet' && <label className="field"><span>Radius</span><span className="pair">{num(filletR, setFilletR, 0.05, 0.5)}<em>mm</em></span></label>}
       <div className="sktools" data-help="sketch-dims"><button className={tool === 'dim' ? 'on wide' : 'wide'} title="Bemaßen wie im CAD: Linie, zwei Punkte, Punkt–Linie, zwei Linien (Winkel), Kreis/Bogen (R/Ø) (D)" onClick={() => setTool('dim')}>Bemaßung (D)</button></div>
       {selDim?.t === 'radius' && <div className="row"><button onClick={() => toggleRD(selDim.id)}>{selDim.show === 'd' ? 'Als Radius R zeigen' : 'Als Durchmesser Ø zeigen'}</button></div>}
       {selDim && isDim(selDim) && <div className="row"><button onClick={() => setEdit({ id: selDim.id, text: editText(sk, selDim) })}>Maß ändern …</button><button onClick={() => save({ ...sk, constraints: sk.constraints.map(c => c.id === selDim.id ? switchDriven(sk, selDim) : c) })} title="Getriebene Maße zeigen nur an, festlegende Maße bestimmen die Geometrie">{selDim.driven ? 'Festlegend machen' : 'Nur anzeigen (getrieben)'}</button></div>}
@@ -792,7 +793,7 @@ export function useSketch(o: Opts) {
       <h3 data-help="sketch-project">Platine</h3>
       <div className="row"><button className="wide" title="Umriss, Ausschnitte und Bohrungen als feste Bezugsgeometrie (lila) – Bögen mit Mittelpunkt" onClick={() => { const r = projectBoard(sk, board); save(r.sketch); o.setMsg(`${r.count} Elemente projiziert (lila, fest). Daran lässt sich bemaßen und fangen.`) }}>Umriss und Bohrungen projizieren</button></div>
       {isOutline && <div className="row"><button className="wide" title="Den heutigen Umriss als bearbeitbare Skizze übernehmen – mit waagerecht/senkrecht und Tangenten" onClick={() => { const base = remove(sk, { ents: sk.entities.filter(e => !e.proj).map(e => e.id) }); save(outlineToSketch(board, base)); o.setMsg('Umriss übernommen. Jetzt bemaßen – weiß = vollständig bestimmt.') }}>Umriss in Skizze übernehmen</button></div>}
-      {!isOutline && <label className="field"><span>Linienbreite</span><span className="pair"><input type="number" min={0.1} step={0.05} value={silkW} onChange={e => { const n = parseFloat(e.target.value); if (n >= 0.1) setSilkW(n) }} /><em>mm</em></span></label>}
+      {!isOutline && <label className="field"><span>Linienbreite</span><span className="pair">{num(silkW, setSilkW, 0.1)}<em>mm</em></span></label>}
       {pr.why && mine > 0 && isOutline && <div className="advice">{pr.why} Gelb markierte Enden schließen (Koinzident).</div>}
       <div className="row"><button className="wide primary" disabled={!mine} onClick={finish} title={isOutline ? 'Größte geschlossene Kontur wird der Platinenumriss, Konturen darin Ausschnitte' : 'Linien, Bögen und Kreise auf diese Lage übernehmen'}>{isOutline ? 'Skizze als Umriss übernehmen' : `Auf ${SKETCH_LAYERS[layer] ?? layer} übernehmen`}</button></div>
       <div className="hint">Blau = noch beweglich, weiß = vollständig bestimmt, lila = projiziert, orange gestrichelt = Konstruktion. Doppelklick auf ein Maß ändert es, Rechtsklick auf ein Radiusmaß schaltet R/Ø. Rechte Maustaste ins Leere bricht ab, Esc wechselt zur Auswahl.</div>
