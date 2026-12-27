@@ -35,12 +35,14 @@ export function blunt(board: Board, may: ReadonlySet<Track>, skip: ReadonlySet<n
   for (const l of by.values()) { const s = split(l); if (s.length > l.length) { for (const t of l) if (!s.includes(t)) { mine.delete(t); all.delete(t) } for (const t of s) { mine.add(t); all.add(t) } } }
   for (const t of all) if (t.net > 0 && board.copperLayers.includes(t.layer)) put(t)
   const on = (t: Track, p: Vec2) => nodes.get(key(t, p)) ?? []
+  /** Bahnen, die ein eigenes Pad schräg verlassen: davon sollen nicht mehr werden */
+  const skew = (l: Track[]) => l.filter(t => { const u = unit(t.a, t.b); return Math.min(Math.abs(u.x), Math.abs(u.y)) > 0.1 && (pads.get(t.net) ?? []).some(x => x.ls.includes(t.layer) && pointInPoly(t.a.x, t.a.y, x.poly) !== pointInPoly(t.b.x, t.b.y, x.poly)) }).length
   /** Paar von Bahnen, das an diesem Punkt spitzer als 90° zusammenläuft */
   const sharp = (l: Track[], p: Vec2): [Track, Track] | null => { for (let i = 0; i < l.length; i++) for (let j = 0; j < i; j++) if (!l[i].m && !l[j].m && dot(unit(p, other(l[i], p)), unit(p, other(l[j], p))) > 0.05) return [l[i], l[j]]; return null }
   const bad = (t: Track, p: Vec2) => !hid(t, p) && !!sharp(on(t, p), p)
   /** ersetzen, wenn alles frei ist und an den berührten Punkten nichts Spitzes übrig bleibt */
   const swap = (drop: Track[], add: Track[]): boolean => {
-    const put2 = add.filter(t => D(t.a, t.b) > 1e-3); if (drop.some(t => !mine.has(t)) || put2.some(t => !straight(unit(t.a, t.b)))) return false
+    const put2 = add.filter(t => D(t.a, t.b) > 1e-3); if (drop.some(t => !mine.has(t)) || put2.some(t => !straight(unit(t.a, t.b))) || skew(put2) > skew(drop)) return false
     const ends = (l: Track[]) => l.flatMap(t => [t.a, t.b].map(p => ({ t, p }))), count = (l: Track[]) => new Set(ends(l).filter(e => bad(e.t, e.p)).map(e => key(e.t, e.p))).size, before = count(drop)
     for (const t of drop) cl.removeTrack(t)
     const n = drop[0].net, free = put2.every(t => cl.free(t.layer, t.a, t.b, t.w, t.net)); if (!free) { for (const t of drop) cl.addTrack(t); return false }

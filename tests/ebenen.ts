@@ -108,6 +108,8 @@ console.log('Spitze Winkel und Mini-Knicke')
   ok(acute(fold) === 1 && !acute(f1) && same(f1), 'spitz gefaltete Bahn wird stumpf')
   const tiny = mk([fp('P1', smd('1', 5, 5, 3)), fp('P2', smd('1', 20, 20, 3))], { tracks: [T(5, 5, 19.9, 5, 3), T(19.9, 5, 20, 5.1, 3), T(20, 5.1, 20, 20, 3)] }), m = blunt(tiny, all(tiny)), short = (b: Board) => Math.min(...b.tracks.map(t => Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y)))
   ok(short(tiny) < 0.15 && short(m) > 0.6 && same(m), 'winzige Schräge an der Ecke wird größer')
+  const near = mk([fp('P1', smd('1', 5, 5, 3)), fp('P2', smd('1', 6, 20, 3))], { tracks: [T(5, 5, 5.9, 5, 3), T(5.9, 5, 6, 5.1, 3), T(6, 5.1, 6, 20, 3)] }), n1 = blunt(near, all(near)), inPad = (p: Vec2) => Math.abs(p.x - 5) < 0.5 && Math.abs(p.y - 5) < 0.5
+  ok(n1 !== near && same(n1) && !n1.tracks.some(t => inPad(t.a) !== inPad(t.b) && Math.abs(t.a.x - t.b.x) > 0.01 && Math.abs(t.a.y - t.b.y) > 0.01), 'dabei verlässt keine Bahn ihr Pad schräg')
   const tight = { ...tee, footprints: [...tee.footprints, fp('X', smd('1', 16.2, 14.3, 4, 0.5))] }
   ok(errors(blunt(tight, all(tight))) <= errors(tight), 'neben fremdem Kupfer kein neuer Fehler')
   ok(blunt(tee, new Set()) === tee, 'vorhandene Bahnen bleiben')
