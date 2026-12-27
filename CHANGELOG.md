@@ -19,6 +19,9 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Netze L1 und N** führen zur Rückfrage, ob dort Netzspannung liegt.
 - **Unbrauchbarer Umriss:** Die Regelprüfung meldet „nicht geprüft“ und sperrt den Export; bisher sah es fehlerfrei aus.
 - **Import:** Unlesbare Drehungen werden genannt, statt still zu einem falschen Winkel zu werden. Als nicht bestückt gelesene Teile stehen mit Grund unter „Bitte beachten“.
+- **Verleger:** Bahnen und Vias halten Abstand zu getrennten Seiten auch dann, wenn beide dieselbe Netzklasse haben. Vorhandene Flächen, Bögen und Sacklöcher werden auf allen betroffenen Lagen beachtet, neue Vias halten den Bohrabstand ein.
+- **Entwurf aus Text:** Angaben mit „je“, Relais neben Lasten und der Treiber TMC2208 werden richtig gelesen oder als offen genannt.
+- **Gehäuse:** Ausschnitte in L- und U-Form werden richtig übernommen, und der STEP-Export gelingt auch bei Teilenamen mit Umlaut.
 - **Sicherheit:** Riesige Archive, Verknüpfungen auf fremde Dateien und bestimmte Suchmuster mit vielen Platzhaltern können BoardLab nicht mehr aufhalten.
 - **Tutorial:** Wer aus einem Tutorial ein zweites startet, bekommt sein Projekt danach trotzdem zurück.
 
