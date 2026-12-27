@@ -1332,8 +1332,17 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         'Beim Start zählen Taster, Brücken und Stecker als offen. Nur Widerstände und feste Verbindungen bestimmen den Pegel.',
         'Bei der Pegelprüfung zählen Taster als gedrückt: Ein Taster nach 5 V an einem 3,3-V-Pin ist ein Fehler.',
+        'RP2040, RP2350, STM32, nRF52 und ESP32 brauchen einen Weg zum Programmieren: Debug-Leitungen an Stecker oder Testpunkt oder einen erreichbaren Bootloader. Ist auch der Reset nicht erreichbar, steht das als Hinweis da.',
+        'Am Quarz von RP2040 und RP2350 gehört 1 kΩ in die Leitung XOUT.',
         'Relais, Motoren und Summer mit Spule brauchen einen Transistor oder Treiber zwischen sich und dem Controller.',
         'Befunde zu BOOT0 gelten nicht, wenn du die Option-Bytes des STM32 geändert hast. Das steht dabei.'
+      ] },
+      { h: 'Funk und Baugröße' },
+      { list: [
+        'Der Weg vom Funkbaustein zur Antenne wird für Senden und Empfangen getrennt verfolgt. Ein Verstärker lässt nur eine Richtung durch.',
+        'HF-Verstärker brauchen ihre Versorgung über eine Drossel, eine Einspeisung in die Antennenleitung dahinter einen Kondensator nach Masse.',
+        'Nennt der Wert eine andere Baugröße als der Footprint (5032 auf 3225), wird das gemeldet.',
+        'Motortreiber: Gemeldet wird, wenn an der Motorversorgung weniger als ein Zehntel der üblichen Kapazität steht.'
       ] },
       { h: 'Auslastung der Bauteile' },
       { list: [
@@ -1359,6 +1368,7 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Die Probe steht im Schritt **Prüfung** im Reiter **Belastung** und startet auf Knopfdruck. Sie ist eine Rechnung, keine Messung.' },
       { list: ['**Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen', '**Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung', '**Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung', '**Last blockiert**, **Einschalten** und **analoge Wege**'] },
       { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du im Reiter **Elektrik** je Netz ein. Liegt die Eingangsspannung dicht an der Grenze eines Bauteils, brauchst du dort ihren Höchstwert.' },
+      { p: 'Fehlt von einem Baustein, Transistor oder einer Leistungsdiode die Verlustleistung, gibt es keine Entwarnung für die Temperatur der Platine: Sie steht als nicht geprüft da, mit den Namen der fehlenden Teile. Linearregler erkennt BoardLab auch ohne Pinnamen am Typ und rechnet (Uein − Uaus) · Iaus; dafür braucht es den Strom am Ausgangsnetz.' },
       { p: 'Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.' }
     ],
     see: ['checks', 'check-open', 'chip-review', 'flow']

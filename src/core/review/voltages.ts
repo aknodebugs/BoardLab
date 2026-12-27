@@ -50,7 +50,7 @@ const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperC
 const de = (v: number) => (Math.round(v * 100) / 100).toString().replace('.', ',')
 
 /** Zwei Ziffern hinter der Reihe = Ausgangsspannung in Zehntelvolt (ME6211C33, HT7533, MCP1700-3302, TLV75733P, LD1117S33, AP1117E33) */
-const CODE2 = /(?:HT7[1358]|XC62\d\dP|XC62\d\dB|ME6211[A-Z]?|MCP170[023]T?-?|RT90(?:13|80)-?|RT9193-?|AP2112K-?|AP7361C-?|AP7333-?|LP2985[A-Z]*-?|TLV70[02]|TLV733|TLV75[57]|TLV1117LV|TPS7A05|TPS795|(?:AMS|LD|NCP|TLV|LM|AZ|AP|SPX)1117[A-Z]{0,3}-?)(\d)(\d)(?=\D|\d[A-Z]|\d?$|\d{2}[A-Z])/
+const CODE2 = /(?:HT7[1358]|XC62\d\dP|XC62\d\dB|ME6211[A-Z]?|MCP170[023]T?-?|RT90(?:13|80)-?|RT9193-?|AP2112K-?|AP7361C-?|AP7333-?|AP2127K?-?|AP2204K-?|XC6220[A-Z]|XC6210[A-Z]|LP2985[A-Z]*-?|TLV70[02]|TLV733|TLV75[57]|TLV1117LV|TPS7A(?:0[2-8]|2\d)|TPS795|(?:AMS|LD|NCP|TLV|LM|AZ|AP|SPX)1117[A-Z]{0,3}-?)(\d)(\d)(?=\D|\d[A-Z]|\d?$|\d{2}[A-Z])/
 /** Fest eingestellte Schaltregler, deren Spannung nur am Typ hängt. Quellen: Diodes AP63200/1/3/5, TI TPS6303x, jeweils „Ordering Information" */
 const FIXED: [RegExp, number][] = [[/AP63203/, 3.3], [/AP63205/, 5], [/TPS63031/, 3.3]]
 

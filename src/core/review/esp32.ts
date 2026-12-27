@@ -60,7 +60,7 @@ const fmtOhm = (o: number) => o >= 1e6 ? `${de(o / 1e6, 2)} MΩ` : o >= 1e3 ? `$
 export const usbSign = (name: string): number => { const m = /(?:^|[^A-Z0-9])(?:USB\d?_?)?D(?:ATA)?_?([+-]|[PNM])$/.exec(name.toUpperCase().replace(/[~{}]/g, '')); return !m ? 0 : m[1] === '+' || m[1] === 'P' ? 1 : -1 }
 
 /** Fertige Boards mit eigenem Pull-up an EN */
-const DEVBOARD = /DEV[ _-]?(KIT|MODULE|BOARD)|HUZZAH|HELTEC|TTGO|LILYGO|M5ATOM|ATOM[ _-]?S3|ESP32-?[A-Z]\d[ _-]?ZERO|DEVKITC|NODEMCU|LOLIN|WEMOS|D1[ _-]?MINI|SUPER[ _-]?MINI|XIAO|FEATHER|QT[ _-]?PY|FIREBEETLE|M5STAMP|T-?DISPLAY/i
+export const DEVBOARD = /DEV[ _-]?(KIT|MODULE|BOARD)|HUZZAH|HELTEC|TTGO|LILYGO|M5ATOM|ATOM[ _-]?S3|ESP32-?[A-Z]\d[ _-]?ZERO|DEVKITC|NODEMCU|LOLIN|WEMOS|D1[ _-]?MINI|SUPER[ _-]?MINI|XIAO|FEATHER|QT[ _-]?PY|FIREBEETLE|M5STAMP|T-?DISPLAY/i
 export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFinding[] {
   const out: EspFinding[] = []
   // Nicht bestückte Teile sind nicht da: weder als Modul noch als Pull-up daran
@@ -123,6 +123,8 @@ export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFin
         if (alone(net)) continue   // steht schon oben
         // Bekannte Spannung an EN: unter der Schwelle startet der Chip nie, dazwischen unzuverlässig
         if (vv !== undefined && vv < VIH * vdd - 1e-6) { const low = vv <= VIL * vdd, sec = volts.get(net)!; add(low ? 'error' : 'warn', 'esp32-en', `EN liegt ${low ? 'nur' : 'unsicher'} bei ${de(vv, 2)} V`, `${nn} führt ${de(vv, 2)} V (${sec.how}). ${low ? `Unter ${de(VIL * vdd, 2)} V bleibt der ${R.name} dauernd aus, die Platine startet nie.` : `Sicher ein ist der ${R.name} erst ab ${de(VIH * vdd, 2)} V, dazwischen startet er mal, mal nicht.`} EN mit 10 kΩ nach 3,3 V ziehen, ohne Widerstand nach Masse.`, pad.at, sec.refs, STRAP_SRC); continue }
+        // Fertige Boards haben Pull-up und Kondensator selbst
+        if (DEVBOARD.test(espText(f))) continue
         const up = resTo(net, isPlus), cap = partsOn(net, /^C$/).filter(c => c.pads.some(q => q.net && q.net !== net && isGnd(q.net)))
         const bareEn = !up.length && !(onNet.get(net) ?? []).some(x => x.f !== f && /^U/.test(prefix(x.f)))
         if (bareEn) add('warn', 'esp32-en', `EN ohne Pull-up${cap.length ? '' : ' und ohne Verzögerungskondensator'}`, `Der Enable-Pin (${nn}) braucht 10 kΩ nach 3,3 V${cap.length ? '' : ' und 1 µF nach GND'} – ohne ${cap.length ? 'ihn' : 'beides'} startet der Chip nicht zuverlässig.`, pad.at)

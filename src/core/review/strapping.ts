@@ -83,7 +83,7 @@ function capsOf(c: LimitCtx, n: number): { refs: string[]; list: Footprint[]; fa
   return { refs: list.map(f => f.ref), list, farad, open }
 }
 /** Pinnamen: Schaltplan oder Platinendatei, sonst Gehäusetabelle – die nur gilt, wenn ihre Masse- und Plus-Pins zur Platine passen */
-function pinNames(c: LimitCtx, f: Footprint, m: McuSpec): { names: Map<string, string>; table: boolean } | string {
+export function pinNames(c: LimitCtx, f: Footprint, m: McuSpec): { names: Map<string, string>; table: boolean } | string {
   const own = c.roles(f), useful = [...own.values()].filter(x => x && !/^\d+$/.test(x)).length
   if (useful >= Math.min(6, f.pads.length / 2)) return { names: own, table: false }
   const pads = f.pads.filter(isPin), lib = `${f.lib} ${f.props.Package ?? ''}`.toUpperCase(), nums = new Set(pads.map(p => p.num)), t = m.pkgs?.find(p => p.pads.includes(nums.size) && p.re.test(lib) && (!p.chip || p.chip.test(`${f.value} ${f.props.LibRef ?? ''} ${mpnOf(f.props)}`.toUpperCase())))
@@ -267,6 +267,8 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
     const l = m.prog.pins.map(re => find(re)[0]), dead = l.filter((p): p is Pad => !!p && (!p.net || !reach(p.net)))
     const S = { rule: 'mcu-prog', what: 'Programmieranschluss', unit: '', source: srcText(m.prog.src) }
     if (l.some(p => !p)) add(f, { ...S, missing: 'Pins nicht gefunden' })
+    // Für diese Reihen prüft systemRules.ts den ganzen Weg samt Bootloader und meldet, was fehlt
+    else if (dead.length && /^(rp2|stm32|nrf52)/.test(m.id)) { /* siehe mcu-access */ }
     else if (dead.length) add(f, { ...S, missing: `${dead.map(label).join(', ')} auf keinem Stecker oder Testpunkt (${m.prog.name}); anderer Programmierweg nicht erkennbar` })
     else add(f, { ...S, state: 'ok', detail: m.prog.name })
   }
