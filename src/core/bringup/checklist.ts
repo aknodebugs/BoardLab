@@ -1088,7 +1088,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     // Taster
     // K und S stehen auch für Relais und Schütze (Spule an GND): K nur mit eindeutigem Text, Relais nie
     const isButton = (x: Footprint) => { const t = `${x.value} ${x.lib}`; return /^(SW|S|BTN|K)$/.test(prefixOf(x)) && !/rel(ay|ais)|sch(ü|ue)tz|contactor/i.test(t) && (prefixOf(x) !== 'K' || /tast|button|switch|push|tact|(^|[^A-Z])SW[_\d]/i.test(t)) }
-    for (const f of board.footprints.filter(x => placed(x) && (isButton(x) || isSwitchPart(simPartOf(board, x, pkgs.get(x.ref)))))) {
+    for (const f of board.footprints.filter(x => placed(x) && (isButton(x) || !/^(K|RL|RLY|REL|RELAY)$/.test(prefixOf(x)) && isSwitchPart(simPartOf(board, x, pkgs.get(x.ref)))))) {
       const ps = realPads(f)
       const nets = [...new Set(ps.map(p => p.net).filter(Boolean))]
       if (nets.length !== 2 || !nets.some(isGnd)) continue
