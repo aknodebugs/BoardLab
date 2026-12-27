@@ -44,7 +44,7 @@ const pause = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffe
 /** Lesen, zusammenführen und schreiben am Stück: Solange wartet das andere Fenster (höchstens 3 s; eine liegengebliebene Sperre zählt nach 10 s nicht mehr) */
 function alone<T>(file: string, run: () => T): T {
   const lock = file + '.sperre'; let held = false
-  for (const t0 = Date.now(); !held && Date.now() - t0 < 3000;) try { closeSync(openSync(lock, 'wx')); held = true } catch (e) {
+  for (const t0 = performance.now(); !held && performance.now() - t0 < 3000;) try { closeSync(openSync(lock, 'wx')); held = true } catch (e) {
     if (!/^(EEXIST|EPERM|EBUSY|EACCES)$/.test((e as NodeJS.ErrnoException).code ?? '')) break
     try { if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { force: true }) } catch { /* gerade weg */ }
     pause(20)

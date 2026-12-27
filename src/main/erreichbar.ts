@@ -9,9 +9,9 @@ const open = new Map<string, { p: Promise<boolean>; since: number }>()
 /** true = da, false = nicht da, null = keine Antwort in der Frist */
 export async function isThere(path: string, ms = 1000, ask: (p: string) => Promise<boolean> = look): Promise<boolean | null> {
   const root = parse(resolve(path)).root.toLowerCase()
-  const wait = ({ p, since }: { p: Promise<boolean>; since: number }) => { let t: NodeJS.Timeout; return Promise.race([p, new Promise<null>(r => { t = setTimeout(() => r(null), Math.max(0, since + ms - Date.now())) })]).finally(() => clearTimeout(t)) }
+  const wait = ({ p, since }: { p: Promise<boolean>; since: number }) => { let t: NodeJS.Timeout; return Promise.race([p, new Promise<null>(r => { t = setTimeout(() => r(null), Math.max(0, since + ms - performance.now())) })]).finally(() => clearTimeout(t)) }
   for (let busy = open.get(root); busy; busy = open.get(root)) if (await wait(busy) === null) return null
-  const now = { p: ask(path), since: Date.now() }; open.set(root, now); void now.p.finally(() => { if (open.get(root) === now) open.delete(root) })
+  const now = { p: ask(path), since: performance.now() }; open.set(root, now); void now.p.finally(() => { if (open.get(root) === now) open.delete(root) })
   return wait(now)
 }
 

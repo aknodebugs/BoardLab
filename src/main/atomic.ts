@@ -40,9 +40,10 @@ const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? ''
 /** So lange auf ein anderes Programm warten, das die Datei gerade liest (Virenscanner, Datensicherung, Abgleich) */
 const BUSY_MS = 2000
 async function swap(tmp: string, file: string) {
-  for (const t0 = Date.now(); ;) try { await rename(tmp, file); return } catch (e) {
+  // performance.now läuft auch weiter, wenn jemand die Uhr verstellt
+  for (const t0 = performance.now(); ;) try { await rename(tmp, file); return } catch (e) {
     // Schreibgeschützt bleibt schreibgeschützt: nicht warten
-    if (!/^(EPERM|EACCES|EBUSY)$/.test(codeOf(e)) || Date.now() - t0 > BUSY_MS || !await access(file, constants.W_OK).then(() => true, () => false)) throw e
+    if (!/^(EPERM|EACCES|EBUSY)$/.test(codeOf(e)) || performance.now() - t0 > BUSY_MS || !await access(file, constants.W_OK).then(() => true, () => false)) throw e
     await new Promise(r => setTimeout(r, 40))
   }
 }
