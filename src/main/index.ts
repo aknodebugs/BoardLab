@@ -2,6 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, net, protocol, safeStorage, 
 import { writeAtomic } from './atomic'
 import { guardWindow, type GuardEvents } from './absturz'
 import { befores, clearBackup, dropBefore, dropSame, dropShelf, keepBefore, openPlace, readBefore, type Place, putAside, readBackup, readShelf, shelf, shelve, slotOf, watchShelf, writeBackup } from './backupStore'
+import { Gemerkt } from './gemerkt'
 import { appMenu } from './menu'
 import { existsSync } from 'node:fs'
 import { homedir, hostname, userInfo } from 'node:os'
@@ -189,6 +190,13 @@ ipcMain.handle('board:initial', async () => {
   rememberProject(b.path); openedBoards.add(fileKey(b.path))
   return b
 })
+
+// Was sich die Oberfläche merkt, liegt für alle Fenster gemeinsam in Dateien (gemerkt.ts)
+const gemerkt = new Gemerkt(join(app.getPath('userData'), 'gemerkt'))
+ipcMain.on('gemerkt:all', e => { e.returnValue = gemerkt.all() })
+ipcMain.on('gemerkt:one', (e, key: unknown) => { e.returnValue = gemerkt.one(key) })
+ipcMain.on('gemerkt:set', (_e, key: unknown, value: unknown) => gemerkt.set(key, value))
+app.on('will-quit', () => gemerkt.flush()); process.on('exit', () => gemerkt.flush())
 
 // ---------- Projektdatei: direkt speichern (Strg+S) und Sperre auf dem Netzlaufwerk ----------
 /**

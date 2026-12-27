@@ -173,7 +173,7 @@ export interface Model3D {
 export interface Settled { key: string; reason: string; text?: string; way?: 'wish' | 'risk'; marks?: Record<string, number>; /** gleichbedeutender Punkt, der mit diesem Schlüssel steht und fällt */ of?: string; /** Zeile bei den Annahmen */ note?: string }
 
 /** Zeitstempel und je Feld der gespeicherte Text (JSON) */
-export interface SavedInputs { t: number; v: Record<string, string> }
+export interface SavedInputs { t: number; v: Record<string, string>; /** Herkunft: gleich über alle Änderungen einer Platine hinweg */ g?: string }
 export interface Board {
   /** Lötstopp-Aufweitung je Seite um jedes Pad in mm, aus den Regeln der Quelldatei. */
   maskExpansion?: number

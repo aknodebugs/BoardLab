@@ -91,7 +91,7 @@ import { Icon } from './icons'
 import { useTheme, THEME_LABEL } from './theme'
 import { countFindings, type StepCounts } from './statusJob'
 import { HeadBar, ELECTRIC_KEY, type HeadCard } from './headBar'
-import { readInputs, withInputs, writeInputs } from './boardInputs'
+import { InputTrail, readInputs, withInputs } from './boardInputs'
 import { useElectrics } from './electricPanel'
 import { ApprovalReminder, APPROVAL_KEY } from './approvals'
 import { MARKS } from './checkMarks'
@@ -266,7 +266,7 @@ export function App() {
     return () => window.removeEventListener('keydown', on, true)
   }, [])
   /** gemerkte Eingaben der offenen Platine je Feld; oldInputs: aus einer früheren Version nur unter dem gleichen Namen gefunden */
-  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false)
+  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false), inputTrail = useRef(new InputTrail())
   const readJson = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? '') as T } catch { return d } }
   const [lib, setLib] = useState<PartLibrary>(() => readJson('boardlab:parts', {}))
   const [sinks, setSinks] = useState<Record<string, string>>({})
@@ -472,7 +472,7 @@ export function App() {
       running.current = again.current = null
       setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false)
       let pw = presetPower ?? {}
-      const kept = readInputs(b), { v } = kept
+      const kept = readInputs(b), { v } = kept; inputTrail.current.open(b)
       if (presetPower) { delete v.power; delete v.sinks; kept.old = false } else pw = readText(v.power, {})
       inputsV.current = v; oldInputs.current = kept.old
       setPowers(pw); setLoadCase('typ'); otherCase.current = null; setCard('')
@@ -871,7 +871,7 @@ export function App() {
   useEffect(() => {
     if (!board) return
     Object.assign(inputsV.current, { [caseKey('power', loadCase)]: JSON.stringify(powers), [caseKey('current', loadCase)]: JSON.stringify(curTerms), sinks: JSON.stringify(sinks), sim: JSON.stringify(simCfg) }, fwSrc || inputsV.current.fw ? { fw: JSON.stringify({ src: fwSrc, on: fwOn }) } : {})
-    if (!preview) writeInputs(board, inputsV.current, Date.now())
+    if (!preview) inputTrail.current.write(board, inputsV.current, Date.now())
   }, [board, preview, loadCase, powers, curTerms, sinks, simCfg, fwSrc, fwOn])
 
   // Farbskala und aktuelles Temperaturbild
@@ -1177,6 +1177,7 @@ export function App() {
     if (direct && own) S.again = false
     // Abgebrochen, fehlgeschlagen oder inzwischen ein anderes Dokument offen: dessen Zustand bleibt, wie er ist
     if (!saved || docSeq.current !== doc) return false
+    if (!preview) inputTrail.current.saved(board)
     notify('Gespeichert')
     if (n > S.cleanSeq) {
       S.cleanSeq = n

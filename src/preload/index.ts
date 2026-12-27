@@ -4,6 +4,12 @@ type BoardFile = { name: string; path: string; bytes: Uint8Array; project?: stri
 // Lebenszeichen auf Nachfrage (src/main/absturz.ts)
 ipcRenderer.on('app:ping', (_e, n: number) => ipcRenderer.send('app:pong', n))
 contextBridge.exposeInMainWorld('boardlab', {
+  // Gemerktes der Oberfläche, gemeinsam für alle Fenster (src/main/gemerkt.ts). Lesen wartet auf die Antwort: Die Oberfläche braucht es vor dem ersten Bild
+  gemerkt: {
+    all: (): unknown => ipcRenderer.sendSync('gemerkt:all') ?? {},
+    one: (key: string): unknown => ipcRenderer.sendSync('gemerkt:one', key),
+    set: (key: string, value: string | null) => ipcRenderer.send('gemerkt:set', key, value)
+  },
   openBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:open'),
   initialBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:initial'),
   pickBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:pick'),
