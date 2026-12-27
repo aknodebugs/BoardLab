@@ -6,6 +6,7 @@ import JSZip from 'jszip'
 import type { Board } from '../model'
 import { exportGerbers, fabBlockers, fabOptionsFor, GBRJOB_ROLE, IPC356_ROLE, type FabFile } from './gerber'
 import { neededRoles, verifyFab, type LayerCheck } from './verify'
+import { roundCutsAsHoles } from './roundHoles'
 import { checkPackage, type PackageCheck } from './packageCheck'
 import { bomLines, cplCheckText, cplParts, cplToCheck, jlcBomCsv, jlcCplCsv } from './jlc'
 import { boardStep, type StepExportInput } from './step'
@@ -155,7 +156,7 @@ export function fabFiles(board: Board, o: FabFilesOptions = {}): FabFileEntry[] 
   // ---- Gerber, Bohrdateien, Netzliste
   const gerbers = attempt(() => o.data?.filter((f): f is FabFile => !!f.role) ?? exportGerbers(board)), files: FabFile[] = typeof gerbers === 'string' ? [] : gerbers
   const locked = blockers.length ? `Fertigungsdaten gesperrt: ${some(blockers, 2)}` : typeof gerbers === 'string' ? gerbers : ''
-  const roles = [...new Set([...neededRoles(board), ...files.map(f => f.role).filter(r => r !== IPC356_ROLE && r !== GBRJOB_ROLE)])]
+  const roles = [...new Set([...neededRoles(roundCutsAsHoles(board)), ...files.map(f => f.role).filter(r => r !== IPC356_ROLE && r !== GBRJOB_ROLE)])]
   for (const role of roles) {
     const f = files.find(x => x.role === role), head = { id: role, purpose: PURPOSE.find(([re]) => re.test(role))?.[1] ?? role, group: 'fab' as const, need: 'required' as const }
     out.push(locked || !f ? { ...head, name: '', state: 'missing', reason: locked || 'Datei fehlt im Paket.' } : { ...head, name: f.name, ...judge(f.name, role), size: bytes(f.content) })

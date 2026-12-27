@@ -15,6 +15,7 @@ import { readIpc356, type Ipc356Record } from './ipc356'
 import { fileAttributes } from './gbrjob'
 import { drawGerber, readDrill, readGerber, type GerberFile, type ReadHole } from './gerberRead'
 import { silkLines } from './fabForeign'
+import { roundCuts, roundCutsAsHoles, roundLoop } from './roundHoles'
 import { fabFileInfo, isDrillText, isGerberText, roleOfInfo } from './fabFiles'
 
 export interface LayerCheck {
@@ -133,6 +134,8 @@ export function profileLoops(g: GerberFile): { loops: Vec2[][]; open: Vec2[][] }
   for (const o of g.objects) if (o.dark && o.line) for (let i = 1; i < o.line.length; i++) shapes.push({ t: 'line', a: o.line[i - 1], b: o.line[i], w: 0 })
   return { loops: chainLoops(shapes, 0.002, open, 0), open }
 }
+/** Runde Löcher schreibt BoardLab in die Bohrdatei. Führt die Umrissdatei sie als Kreis (andere Programme, ältere Ausgaben), gilt die Platine, wie sie gezeichnet ist. */
+export const asDrawn = (board: Board, profile?: GerberFile): Board => profile && profileLoops(profile).loops.some(l => { const c = roundLoop(l); return c && roundCuts(board).some(r => Math.abs(r.d - c.d) < 0.02) }) ? board : roundCutsAsHoles(board)
 export const areaOf = (loops: Vec2[][]) => loops.reduce((s, l, i) => s + (i ? -1 : 1) * Math.abs(polyArea(l)), 0)
 
 /** Strichbreiten, die das Layout auf einer Lage zeichnet (mm auf 0,001 gerundet) */
@@ -291,7 +294,7 @@ export function neededRoles(board: Board): string[] {
 }
 
 export function verifyFab(board: Board, files: FabFile[], opts: FabOptions, dx = 0.05): LayerCheck[] {
-  board = restoreRings(board)
+  board = roundCutsAsHoles(restoreRings(board))
   const ext = layoutBox(board)
   const check = (f: FabFile): FileResult => {
     if (/^Bohrungen/.test(f.role)) { const s = f.role.match(/Lage (\d+) bis (\d+)/); return checkDrill(wantedHoles(board, !/nicht/.test(f.role), s ? { from: +s[1], to: +s[2] } : undefined), f.content) }
@@ -326,6 +329,7 @@ export function referenceFiles(board: Board, refs: Reference[]): { used: { ref: 
 /** Eigenen Export mit Fertigungsdateien aus dem Layoutprogramm vergleichen. */
 export function compareWithReference(board: Board, files: FabFile[], refs: Reference[], dx = 0.05): RefCompare[] {
   const out: RefCompare[] = [], { used } = referenceFiles(board, refs), image = used.filter(u => !/^Bohrungen/.test(u.role)).map(u => ({ ...u, g: readGerber(u.ref.text) }))
+  board = asDrawn(board, image.find(u => u.role === 'Platinenkontur')?.g)
   // Versatz: Mitte der Referenz-Kontur auf Mitte der eigenen Kontur
   const prof = image.find(u => u.role === 'Platinenkontur')?.g, b = board.bbox
   let off: Vec2 = prof && prof.minX <= prof.maxX ? { x: (b.minX + b.maxX) / 2 - (prof.minX + prof.maxX) / 2, y: (b.minY + b.maxY) / 2 - (prof.minY + prof.maxY) / 2 } : { x: 0, y: 0 }

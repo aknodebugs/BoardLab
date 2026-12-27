@@ -12,6 +12,7 @@ import { pasteApertures } from './paste'
 import { exportIpc356 } from './ipc356'
 import { BOARDLAB_VERSION, exportGbrJob, isoDate } from './gbrjob'
 import { guessedOutline } from '../contour'
+import { roundCutsAsHoles } from './roundHoles'
 
 export interface FabFile { name: string; content: string; role: string }
 export interface FabOptions {
@@ -118,7 +119,7 @@ export function fabBlockerList(board: Board): FabBlocker[] {
 export const fabOptionsFor = (board: Board): FabOptions => ({ maskExpansion: board.maskExpansion ?? defaultFabOptions.maskExpansion, ...(board.look?.finish ? { finish: { enig: 'ENIG', hasl: 'HAL lead-free' }[board.look.finish] } : {}) })
 
 export function exportGerbers(board: Board, opts: FabOptions = fabOptionsFor(board)): FabFile[] {
-  board = restoreRings(board)
+  board = roundCutsAsHoles(restoreRings(board))
   const base = (opts.baseName ?? board.name).replace(/[^\w.-]+/g, '_')
   const files: FabFile[] = []
   const pads = board.footprints.flatMap(f => f.pads)

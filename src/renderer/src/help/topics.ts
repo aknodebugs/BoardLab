@@ -903,7 +903,7 @@ export const TOPICS: HelpTopic[] = [
     id: 'layout-outline', title: 'Platinenumriss – auch frei geformt aus SVG oder DXF', group: 'Layout',
     summary: 'Rechteck, abgerundet, frei gezeichnet oder aus einer Zeichnung übernommen.',
     body: [
-      { steps: ['Werkzeug **Umriss**.', 'Rechts Breite, Höhe und Eckenradius eintragen – oder die **Ecken ziehen**. Doppelklick auf eine Kante fügt eine Ecke ein, Rechtsklick entfernt sie.', '**Umriss aus SVG oder DXF …** übernimmt eine Zeichnung: Die größte geschlossene Kontur wird der Umriss, alle Konturen darin werden Ausschnitte.', 'Bei „Zeichnung: Breite" die gewünschte Breite in mm eintragen; 0 übernimmt die Größe aus der Datei.'] },
+      { steps: ['Werkzeug **Umriss**.', 'Rechts Breite, Höhe und Eckenradius eintragen – oder die **Ecken ziehen**. Doppelklick auf eine Kante fügt eine Ecke ein, Rechtsklick entfernt sie.', '**Umriss aus SVG oder DXF …** übernimmt eine Zeichnung: Die größte geschlossene Kontur wird der Umriss, alle Konturen darin werden Ausschnitte. Ausgeblendete Ebenen und Elemente zählen nicht mit, BoardLab nennt ihre Zahl.', 'Bei „Zeichnung: Breite" die gewünschte Breite in mm eintragen; 0 übernimmt die Größe aus der Datei.'] },
       { tip: 'So lässt sich die Platine passend zum Gehäuse fräsen lassen: Umriss im CAD als DXF ausgeben und hier einlesen.' },
       { warn: 'Kurven werden in kurze Geradenstücke zerlegt. Für die Fertigung ist das ohne Belang.' }
     ],
@@ -2012,6 +2012,7 @@ export const TOPICS: HelpTopic[] = [
       { shot: 'fab-files', caption: 'Dateiliste nach dem Erzeugen', marks: { 1: 'Je Datei: Zustand, Größe, Vorschau und Speichern' } },
       { list: [
         'Erzeugt werden Gerber, Bohrdateien, Prüfnetzliste, Jobdatei, Stückliste, Bestückungsliste, Zeichnungen als PDF, KiCad-Projekt und STEP.',
+        'Runde Ausschnitte bis 6,3 mm (Führungslöcher von Buchsen, Haltelöcher) stehen als Bohrung ohne Hülse in der Bohrdatei, nicht als Fräsung im Umriss.',
         'Zustände: bereit, mit Hinweis, passt nicht, fehlt etwas, entfällt. Eine Datei, die nicht zur Platine passt, lässt sich nicht speichern.',
         'Änderst du danach die Platine, gelten die Dateien als veraltet.',
         'Im ZIP liegen auch die Bestellangaben als Text und, wenn eine Drehung nicht belegt ist, die Liste `…_CPL_bitte_pruefen.txt`.',

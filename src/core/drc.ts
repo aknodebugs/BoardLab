@@ -11,6 +11,7 @@ import { moreOutlines, selfCross } from './contour'
 import { classesWithoutNet, crossClearance, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
 import { missingChars, textLines } from './export/strokeFont'
 import { padsWithoutPaste } from './export/paste'
+import { roundCuts } from './export/roundHoles'
 import { fillInside } from './edit/pour'
 import { restoreRings } from './edit/barrels'
 import { mainsChecks } from './safety/mains'
@@ -357,6 +358,8 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       }
     }
   })
+  // Runde Ausschnitte kommen als Bohrung ohne Hülse in die Fertigungsdaten; ihren Abstand zum Kupfer prüft der Randabstand
+  for (const c of roundCuts(board)) if (c.d < fab.npthMin - EPS) out.push({ kind: 'drill', severity: 'error', text: `Rundes Loch im Umriss: Bohrung ohne Kupfer ${mm(c.d)} mm, Minimum ${mm(fab.npthMin)} mm`, at: c.at, value: c.d, limit: fab.npthMin })
   {
     const idx = holes.map((_, i) => i).sort((a, b) => holes[a].at.x - holes[b].at.x)
     const maxR = holes.reduce((m, h) => Math.max(m, h.reach), 0)
