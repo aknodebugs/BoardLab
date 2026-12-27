@@ -4,7 +4,8 @@ import { isPin, type Board, type Vec2 } from '../model'
 import { connectors } from '../review/mate'
 import { classify } from '../packages'
 import { boxCorners, partBox } from '../case/derive'
-import { guessedModel, heightUnsaid, measuredBody } from '../modelBody'
+import { measuredBody } from '../modelBody'
+import { heightGuessed } from '../partBody'
 import { place, type Layout, type System } from './system'
 
 export interface Clash { a: { board: string; ref: string }; b: { board: string; ref: string }; /** Überschneidung in der Höhe, mm */ depth: number; /** ein Körpermaß oder der Platinenabstand ist geschätzt */ guess: boolean; at: { x: number; y: number; z: number } }
@@ -24,8 +25,15 @@ function convexHit(a: Vec2[], b: Vec2[], tol: number): boolean {
   }
   return true
 }
-/** Vieleck gegen eine Platine mit Ausschnitten */
-function boardHit(l: Vec2[], rings: Vec2[][]): boolean {
+/** Vieleck rundum um d nach innen gerückt */
+function inset(l: Vec2[], d: number): Vec2[] {
+  const area = l.reduce((s, p, i) => { const q = l[(i + 1) % l.length]; return s + p.x * q.y - q.x * p.y }, 0), k = area < 0 ? -d : d
+  const m = l.filter((p, i) => { const q = l[(i + 1) % l.length]; return Math.hypot(q.x - p.x, q.y - p.y) > 1e-6 }), n = m.map((p, i) => { const q = m[(i + 1) % m.length], h = Math.hypot(q.x - p.x, q.y - p.y); return { x: (p.y - q.y) / h, y: (q.x - p.x) / h } })
+  return m.map((p, i) => { const a = n[(i + m.length - 1) % m.length], b = n[i], c = k / Math.max(0.3, 1 + a.x * b.x + a.y * b.y); return { x: p.x + (a.x + b.x) * c, y: p.y + (a.y + b.y) * c } })
+}
+/** Vieleck gegen eine Platine mit Ausschnitten; wie überall zählt erst, was um mehr als TOL ineinander reicht */
+function boardHit(full: Vec2[], rings: Vec2[][]): boolean {
+  const l = inset(full, TOL)
   const solid = (p: Vec2) => inside(p, rings[0]) && !rings.slice(1).some(h => inside(p, h))
   if (l.some(solid) || solid({ x: l.reduce((s, p) => s + p.x, 0) / l.length, y: l.reduce((s, p) => s + p.y, 0) / l.length })) return true
   return rings.some(r => r.some((p, i) => (r === rings[0] && inside(p, l)) || l.some((q, k) => meet(p, r[(i + 1) % r.length], q, l[(k + 1) % l.length]))))
@@ -35,7 +43,7 @@ const TOL = 0.1
 /** Steckverbinder zweier Platinen, die mit allen Pins aufeinander liegen und zueinander zeigen */
 function unplugged(s: System, boards: ReadonlyMap<string, Board>, l: Layout): ClashReport['open'] {
   const used = new Set([...s.plugs, ...s.cables ?? []].flatMap(p => [`${p.a.board}|${p.a.ref}`, `${p.b.board}|${p.b.ref}`])), out: ClashReport['open'] = []
-  const all = [...l.poses].map(([id, pose]) => { const b = boards.get(id)!; return { id, pose, T: b.thickness, conns: connectors(b).filter(f => !used.has(`${id}|${f.ref}`)).map(f => ({ f, up: (f.side === 'top') !== pose.flip, pins: f.pads.filter(p => p.num !== '' && isPin(p)).map(p => place(b, pose, p.at)) })) } })
+  const all = [...l.poses].map(([id, pose]) => { const b = boards.get(id)!; return { id, pose, T: b.thickness, conns: connectors(b).filter(f => !f.dnp && !used.has(`${id}|${f.ref}`)).map(f => ({ f, up: (f.side === 'top') !== pose.flip, pins: f.pads.filter(p => p.num !== '' && isPin(p)).map(p => place(b, pose, p.at)) })) } })
   for (let i = 0; i < all.length; i++) for (let j = i + 1; j < all.length; j++) {
     const [lo, hi] = all[i].pose.z < all[j].pose.z ? [all[i], all[j]] : [all[j], all[i]], room = hi.pose.z - lo.pose.z - lo.T
     if (room <= 0 || room > 30) continue
@@ -46,15 +54,18 @@ function unplugged(s: System, boards: ReadonlyMap<string, Board>, l: Layout): Cl
 
 /** boards: möglichst mit am 3D-Modell gemessenen Körpern (withBodies) */
 export function findClashes(s: System, boards: ReadonlyMap<string, Board>, l: Layout): ClashReport {
+  // Durchgesteckt: Der Stecker sitzt auf der anderen Seite, als er gezeichnet ist
+  const other = new Set(s.plugs.flatMap(p => p.through ? [`${p[p.through].board}|${p[p.through].ref}`] : []))
   const parts = new Map<string, Body[]>(), slabs = new Map<string, Body & { rings: Vec2[][] }>(); let skipped = 0
   for (const [id, pose] of l.poses) {
     const b = boards.get(id)!, T = b.thickness, z = (v: number) => pose.flip ? pose.z - v : pose.z + T + v, list: Body[] = []
     for (const f of b.footprints) {
       if (f.dnp) continue
-      const pk = classify(f), m = measuredBody(f) && !guessedModel(f) && !heightUnsaid(f), q = partBox(f, pk, T); if (![q.c.x, q.c.y, q.hl, q.hw, q.z0, q.z1].every(Number.isFinite)) { skipped++; continue }
+      const pk = classify(f), q = partBox(f, pk, T); if (other.has(`${id}|${f.ref}`)) [q.z0, q.z1] = [-T - q.z1, -T - q.z0]
+      if (![q.c.x, q.c.y, q.hl, q.hw, q.z0, q.z1].every(Number.isFinite)) { skipped++; continue }
       if (q.z1 - q.z0 < 0.05 || q.hl < 0.05 || q.hw < 0.05) continue
       const poly = boxCorners(q).map(p => place(b, pose, { x: p.x, y: -p.y })), zz = [z(q.z0), z(q.z1)]
-      list.push({ board: id, ref: f.ref, poly, box: boxOf(poly), z0: Math.min(...zz), z1: Math.max(...zz), guess: !m && (pk.from === 'est' || pk.hFrom === 'est' || pk.hFrom === undefined) })
+      list.push({ board: id, ref: f.ref, poly, box: boxOf(poly), z0: Math.min(...zz), z1: Math.max(...zz), guess: heightGuessed(f, pk) || pk.from === 'est' && !measuredBody(f) })
     }
     parts.set(id, list)
     const rings = b.outline.filter(r => r.length > 2).map(r => r.map(p => place(b, pose, p))); if (rings.length) slabs.set(id, { board: id, ref: '', poly: rings[0], rings, box: boxOf(rings[0]), z0: pose.z, z1: pose.z + T, guess: false })

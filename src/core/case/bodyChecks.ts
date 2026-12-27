@@ -2,7 +2,7 @@
 // liegen Schrauben und Köpfe im Material? Gemessen wird an den Körpern selbst, nicht an den Einstellungen, aus denen sie entstanden.
 import type { CrossSection, Manifold, Mat4 } from 'manifold-3d'
 import type { Vec2 } from '../model'
-import { leaveAt, roundRect, sideRadius, textCS, ventCS, type CaseBuild } from './build'
+import { cutCS, leaveAt, roundRect, sideRadius, textCS, ventCS, type CaseBuild } from './build'
 import { pcbScrew, type PartBox } from './derive'
 import { CLIP_SCREW, SCREWS } from './tables'
 
@@ -34,6 +34,7 @@ function wayOut(b: CaseBuild, p: Vec2): string {
   const at = (f: keyof CaseBuild['faces'], u: number, v: number) => { const q = b.faces[f]; return d(q.o[0] + u * q.u[0] + v * q.v[0], q.o[1] + u * q.u[1] + v * q.v[1]) }
   if (s.ventsOn) for (const v of s.vents) near.push({ d: at(v.face, v.u, v.v) - Math.max(v.l, v.n * v.pitch) / 2, text: 'Lüftungsschlitze verschieben oder weniger davon' })
   if (s.fan?.on) near.push({ d: at(s.fan.face, s.fan.u, s.fan.v) - s.fan.size / 2, text: 'Lüfter verschieben oder kleiner wählen' })
+  for (const c of s.cuts) near.push({ d: at(c.face, c.u, c.v) - Math.max(c.w, c.h) / 2, text: 'freien Ausschnitt verschieben oder kleiner stellen' })
   for (const t of s.texts) near.push({ d: at(t.face, t.u, t.v) - t.text.length * t.size / 3, text: 'eigene Schrift verschieben oder flacher einlassen' })
   const best = near.sort((x, y) => x.d - y.d)[0]
   return ` Abhilfe: ${best && best.d < 6 && s.wall >= 2.2 ? best.text : 'dickere Wand (mindestens 2,25 mm) oder kleineres Spiel im Falz'}.`
@@ -202,8 +203,12 @@ export function passages(b: CaseBuild, fmt: Fmt): Found[] {
     if (!o.on) continue
     let probe: Manifold | undefined
     if (o.kind === 'side' && o.n && o.t && o.width) {
-      const end = leaveAt(o.c, o.n, b.outer), z0 = Math.max(o.z0, L.floorTop) + 0.25, z1 = o.z1 - 0.25, w0 = o.width - 0.5, from = Math.max(0, end - Math.max(0, o.recess ?? 0) - 0.5)
+      const end = leaveAt(o.c, o.n, b.outer), z0 = Math.max(o.z0, L.floorTop) + 0.25, z1 = o.z1 - 0.25, w0 = o.width - 0.5, from = Math.max(0, end - Math.max(b.s.wall, o.recess ?? 0) - 0.5) // immer die ganze Wand, auch wenn der Stecker weit übersteht
       if (w0 > 0.5 && z1 - z0 > 0.5 && end > from) probe = roundRect(b.wasm, w0, z1 - z0, sideRadius(o)).translate([0, (z0 + z1) / 2]).extrude(end - from).translate([0, 0, from]).transform([o.t.x, o.t.y, 0, 0, 0, 0, 1, 0, o.n.x, o.n.y, 0, 0, o.c.x, o.c.y, 0, 1])
+    } else if (o.kind === 'bottom') {
+      // bis an das Bauteil: Ein Dom davor stünde dem Aufstecken im Weg
+      const cs = topCS(b, o)?.offset(-0.2, 'Miter', 2)
+      if (cs && !cs.isEmpty() && o.z1 > L.z0) probe = cs.extrude(o.z1 - L.z0 + 0.5).translate([0, 0, L.z0 - 0.5])
     } else if (o.kind !== 'side') {
       const cs = topCS(b, o)?.offset(-0.2, 'Miter', 2)
       if (cs && !cs.isEmpty()) probe = cs.extrude(L.zTop - L.lidInner + 1).translate([0, 0, L.lidInner - 0.5])
@@ -225,11 +230,13 @@ export function plates(b: CaseBuild, fmt: Fmt): Found[] {
   for (const [face, name, part, z0, z1] of [['bottom', 'Der Boden', b.solids.base, L.z0, L.floorTop], ['top', 'Der Deckel', b.solids.lid, L.lidInner, L.zTop]] as const) {
     const f = b.faces[face], may: CrossSection[] = [], put = (c: CrossSection | undefined, u: number, v: number, rot = 0) => { if (c) may.push((face === 'bottom' ? c.rotate(rot).mirror([1, 0]) : c.rotate(rot)).translate([f.o[0] + u * f.u[0] + v * f.v[0], f.o[1] + u * f.u[1] + v * f.v[1]])) }
     if (s.ventsOn) for (const v of s.vents) if (v.face === face) put(ventCS(b.wasm, v), v.u, v.v)
+    for (const c of s.cuts) if (c.face === face) put(cutCS(b.wasm, c), c.u, c.v)
     if (s.fan?.on && s.fan.face === face) put(CS.square([s.fan.size, s.fan.size], true), s.fan.u, s.fan.v)
     for (const t of s.texts) if (t.face === face && t.mode === 'engraved') put(textCS(b.wasm, t), t.u, t.v, t.rot)
     if (face === 'bottom') for (const c of b.clip?.screws ?? []) may.push(CS.circle(SCREWS.M3.medium / 2, 32).translate([c.x, c.y]))
     // Löcher dicht nebeneinander sind zu einem Langloch zusammengefasst
-    if (face === 'top') { const l = b.derived.openings.filter(o => o.on && o.kind !== 'side').flatMap(o => topCS(b, o) ?? []); if (l.length) may.push(CS.union(l).offset(0.6, 'Miter', 2).offset(1, 'Miter', 2).offset(-1, 'Miter', 2)) }
+    if (face === 'bottom') for (const o of b.derived.openings) { const c = o.on && o.kind === 'bottom' && topCS(b, o); if (c) may.push(c) }
+    if (face === 'top') { const l = b.derived.openings.filter(o => o.on && o.kind === 'top').flatMap(o => topCS(b, o) ?? []); if (l.length) may.push(CS.union(l).offset(0.6, 'Miter', 2).offset(1, 'Miter', 2).offset(-1, 'Miter', 2)) }
     let gap = room.subtract(part.trimByPlane([0, 0, 1], z0 + 0.02).trimByPlane([0, 0, -1], -(z1 - 0.02)).project())
     if (may.length) gap = gap.subtract(CS.union(may).offset(0.3, 'Miter', 2))
     const hole = gap.offset(-0.35, 'Miter', 2).offset(0.35, 'Miter', 2).decompose().sort((x, y) => y.area() - x.area())[0]

@@ -8,7 +8,7 @@ import { freeTree } from './free'
 import type { TakenBoard } from './viewer'
 
 interface End { x: number; y: number; z: number; up: boolean }
-interface Item { t: TakenBoard; /** Lage im Raum */ hold: THREE.Group; hit: THREE.Mesh; edge: THREE.LineSegments }
+interface Item { t: TakenBoard; /** Lage im Raum */ hold: THREE.Group; hit: THREE.Mesh; edge: THREE.LineSegments; /** Lage als Text, um Unverändertes zu überspringen */ at?: string }
 
 export class SystemScene {
   onPick: (id: string | null) => void = () => {}
@@ -26,6 +26,10 @@ export class SystemScene {
   private raf = 0
   private dirty = true
   private touched = false
+  /** zuletzt gewählte Ansicht; danach richtet sich auch das Einpassen bei neuer Fenstergröße */
+  private view: 'iso' | 'top' | 'front' = 'iso'
+  /** Licht und Schatten vor dem nächsten Bild neu ausrichten: höchstens einmal je Bild, auch wenn sich viele Platinen bewegen */
+  private relight = false
   private ro: ResizeObserver
 
   constructor(private el: HTMLElement) {
@@ -44,7 +48,7 @@ export class SystemScene {
     c.addEventListener('change', () => { this.dirty = true }); c.addEventListener('start', () => { this.touched = true })
     this.mouse(r.domElement)
     this.ro = new ResizeObserver(() => this.resize()); this.ro.observe(el); this.resize()
-    const loop = () => { this.raf = requestAnimationFrame(loop); if (this.controls.update() || this.dirty) { this.dirty = false; this.renderer.render(this.scene, this.camera) } }
+    const loop = () => { this.raf = requestAnimationFrame(loop); if (this.relight) this.lights(); if (this.controls.update() || this.dirty) { this.dirty = false; this.renderer.render(this.scene, this.camera) } }
     loop()
   }
 
@@ -88,17 +92,18 @@ export class SystemScene {
     t.root.position.set(-t.center.x, t.thickness / 2, -t.center.y) // Mitte der Platine in den Ursprung
     const hit = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ visible: false })); hit.userData.id = id
     const edge = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(t.size.x + 0.6, t.thickness + 0.6, t.size.y + 0.6)), new THREE.LineBasicMaterial({ color: 0xf58a42, toneMapped: false })); edge.visible = id === this.picked
-    hold.add(t.root, hit, edge); this.scene.add(hold); this.items.set(id, { t, hold, hit, edge }); this.lights()
+    hold.add(t.root, hit, edge); this.scene.add(hold); this.items.set(id, { t, hold, hit, edge }); this.relight = true
   }
   drop(id: string) {
     const i = this.items.get(id); if (!i) return
     this.scene.remove(i.hold); i.hit.geometry.dispose(); (i.hit.material as THREE.Material).dispose(); i.edge.geometry.dispose(); (i.edge.material as THREE.Material).dispose()
-    i.t.release(); this.items.delete(id); this.lights()
+    i.t.release(); this.items.delete(id); this.relight = this.dirty = true
   }
   has(id: string) { return this.items.has(id) }
   pose(id: string, p: Pose) {
     const i = this.items.get(id); if (!i) return
-    i.hold.position.set(p.x, p.z + i.t.thickness / 2, p.y); i.hold.rotation.set(0, p.rot * Math.PI / 180, p.flip ? Math.PI : 0, 'YXZ'); this.lights()
+    const key = [p.x, p.y, p.z, p.rot, p.flip].join(); if (i.at === key) return
+    i.at = key; i.hold.position.set(p.x, p.z + i.t.thickness / 2, p.y); i.hold.rotation.set(0, p.rot * Math.PI / 180, p.flip ? Math.PI : 0, 'YXZ'); this.relight = true
   }
   private wires = new THREE.Group()
   /** Kabel als Bogen zwischen den Steckern; die Form ist nur angedeutet */
@@ -121,7 +126,7 @@ export class SystemScene {
   private box() { const b = new THREE.Box3(); this.scene.updateMatrixWorld(true); for (const i of this.items.values()) b.expandByObject(i.hit); return b }
   /** Licht und Schatten auf den ganzen Verbund richten */
   private lights() {
-    this.dirty = true
+    this.relight = false; this.dirty = true
     const b = this.box(); if (b.isEmpty()) return
     const c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length() / 2 + 20
     this.keys.forEach((l, i) => {
@@ -132,9 +137,9 @@ export class SystemScene {
   }
   fit(from?: 'iso' | 'top' | 'front') {
     const b = this.box(); if (b.isEmpty()) return
-    if (from) this.touched = false
+    if (from) { this.touched = false; this.view = from }
     const c = b.getCenter(new THREE.Vector3()), r = b.getSize(new THREE.Vector3()).length() / 2 + 4, v = this.camera.fov * Math.PI / 360, d = r / Math.sin(Math.min(v, Math.atan(Math.tan(v) * this.camera.aspect)))
-    const dir = from === 'top' ? new THREE.Vector3(0, 1, 0.001) : from === 'front' ? new THREE.Vector3(0, 0.02, 1) : new THREE.Vector3(0.55, 0.62, 0.9)
+    const dir = this.view === 'top' ? new THREE.Vector3(0, 1, 0.001) : this.view === 'front' ? new THREE.Vector3(0, 0.02, 1) : new THREE.Vector3(0.55, 0.62, 0.9)
     this.camera.near = Math.max(0.1, d - r * 4); this.camera.far = d + r * 12 + 500; this.camera.updateProjectionMatrix()
     this.controls.target.copy(c); this.camera.position.copy(c).addScaledVector(dir.normalize(), d); this.controls.maxDistance = d * 5; this.controls.minDistance = 2; this.controls.update(); this.dirty = true
   }

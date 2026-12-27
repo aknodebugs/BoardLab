@@ -5,7 +5,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { ipcMain } from 'electron'
 import { SYSTEM_EXT } from '../core/system/system'
 import { writeAtomic } from './atomic'
-import { fileKey, knownMate, nearBoards, rememberMate } from './userFiles'
+import { fileKey, knownMate, nearBoards, rememberMate, systemFor } from './userFiles'
 
 interface Host { openDialog(o: Electron.OpenDialogOptions): Promise<Electron.OpenDialogReturnValue>; saveDialog(o: Electron.SaveDialogOptions): Promise<Electron.SaveDialogReturnValue>; settingsFile: string; isBoardName(p: string): boolean; /** vom Nutzer in diesem Lauf geöffnet */ opened(p: string): boolean }
 
@@ -30,7 +30,8 @@ export function registerSystemFiles(h: Host) {
       if (r.canceled || !r.filePath) return null
       to = r.filePath
     }
-    await writeAtomic(to, String(text)); known.set(fileKey(to), await time(to) ?? 0)
+    // Der Ort steht erst jetzt fest, die Verweise auf die Platinen richten sich nach ihm
+    await writeAtomic(to, systemFor(to, String(text))); known.set(fileKey(to), await time(to) ?? 0)
     return { path: to }
   })
   ipcMain.handle('system:allow', (_e, path: unknown) => { if (typeof path !== 'string' || !h.isBoardName(path) || !h.opened(path)) return false; rememberMate(h.settingsFile, path); return true })

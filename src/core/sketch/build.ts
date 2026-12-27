@@ -4,6 +4,7 @@
 import type { Board, Graphic, Vec2 } from '../model'
 import { drillPos } from '../geom'
 import { cornerInfo } from '../edit/fillet'
+import { selfCross } from '../contour'
 import { addConstraint, addEntity, addPoint, arcAngles, emptySketch, ent, entPoints, pt, radiusOf, remove, solve, type NewConstraint, type SkEntity, type Sketch } from './sketch'
 
 type Curve = { t: 'line'; a: Vec2; b: Vec2 } | { t: 'arc'; c: Vec2; a: Vec2; b: Vec2 } | { t: 'circle'; c: Vec2; r: number }
@@ -17,11 +18,39 @@ function circum(a: Vec2, b: Vec2, c: Vec2): { c: Vec2; r: number } | null {
   return { c: { x: ux, y: uy }, r: Math.hypot(a.x - ux, a.y - uy) }
 }
 
-/** Vieleck der Platine in Linien und Bögen zerlegen: Bögen (viele kleine gleichsinnige Knicke) werden erkannt. */
+/** So weit dürfen die Punkte (mm) und die Kanten dazwischen (Pfeilhöhe) neben dem erkannten Bogen liegen */
+const ARC_FIT = 0.02, ARC_SAG = 0.03
+
+/** Bogen durch alle Punkte des Zugs, sonst null: Mitte und ob er in positiver Winkelrichtung läuft */
+function arcThrough(p: Vec2[]): { c: Vec2; pos: boolean } | null {
+  if (p.length < 3) return null
+  const a = p[0], b = p[p.length - 1], m = p[p.length >> 1], cc = circum(a, m, b)
+  if (!cc) return null
+  const sag = (q: Vec2, k: Vec2) => { const h = Math.hypot(q.x - k.x, q.y - k.y) / 2; return h < cc.r ? cc.r - Math.sqrt(cc.r * cc.r - h * h) : Infinity }
+  // Jeder Punkt muss auf dem Bogen liegen, nicht nur Anfang, Mitte und Ende: Bei Freiformen (Herz, Logo) wechselt die Krümmung.
+  if (p.some((q, i) => Math.abs(Math.hypot(q.x - cc.c.x, q.y - cc.c.y) - cc.r) > ARC_FIT || (i > 0 && sag(q, p[i - 1]) > ARC_SAG))) return null
+  const ang = (q: Vec2) => Math.atan2(q.y - cc.c.y, q.x - cc.c.x)
+  const norm = (x: number) => { while (x <= 0) x += 2 * Math.PI; while (x > 2 * Math.PI) x -= 2 * Math.PI; return x }
+  return { c: cc.c, pos: norm(ang(m) - ang(a)) < norm(ang(b) - ang(a)) }
+}
+
+/** Zug kleiner gleichsinniger Knicke: ein Bogen, wenn alle Punkte darauf liegen; sonst möglichst lange Bögen und dazwischen die Kanten, wie sie sind. */
+function runCurves(p: Vec2[]): Curve[] {
+  const out: Curve[] = [], arc = (q: Vec2[], f: { c: Vec2; pos: boolean }) => { const a = q[0], b = q[q.length - 1]; out.push(f.pos ? { t: 'arc', c: f.c, a, b } : { t: 'arc', c: f.c, a: b, b: a }) }
+  const whole = arcThrough(p); if (whole) { arc(p, whole); return out }
+  for (let i = 0; i < p.length - 1;) {
+    // Durch drei Punkte geht immer ein Bogen, das sagt nichts über die Form: Teilbögen erst ab fünf Punkten
+    let best: { c: Vec2; pos: boolean } | null = null, e = i
+    for (let k = i + 4; k < p.length; k++) { const f = arcThrough(p.slice(i, k + 1)); if (!f) break; best = f; e = k }
+    if (best) { arc(p.slice(i, e + 1), best); i = e } else { out.push({ t: 'line', a: p[i], b: p[i + 1] }); i++ }
+  }
+  return out
+}
+
+/** Vieleck der Platine in Linien und Bögen zerlegen: Bögen (viele kleine gleichsinnige Knicke) werden erkannt, die Form bleibt dabei erhalten. */
 export function loopCurves(pts: Vec2[]): Curve[] {
   const n = pts.length
   if (n < 3) return []
-  // ganz runde Kontur (Kreis)?
   const arcRuns: number[][] = []
   const inArc = new Set<number>()
   for (let i = 0; i < n; i++) {
@@ -33,7 +62,7 @@ export function loopCurves(pts: Vec2[]): Curve[] {
   const allShort = pts.every((p, i) => { const q = pts[(i + 1) % n]; return Math.hypot(q.x - p.x, q.y - p.y) <= 3 })
   if (allShort && n > 12) {
     const cc = circum(pts[0], pts[Math.floor(n / 3)], pts[Math.floor(2 * n / 3)])
-    if (cc && pts.every(p => Math.abs(Math.hypot(p.x - cc.c.x, p.y - cc.c.y) - cc.r) < 0.01 * cc.r + 0.005)) return [{ t: 'circle', c: cc.c, r: cc.r }]
+    if (cc && pts.every(p => Math.abs(Math.hypot(p.x - cc.c.x, p.y - cc.c.y) - cc.r) <= ARC_FIT)) return [{ t: 'circle', c: cc.c, r: cc.r }]
   }
   // Startpunkt: eine Ecke, die nicht im Inneren eines Bogens liegt
   const startOf = new Map<number, number[]>()
@@ -47,15 +76,7 @@ export function loopCurves(pts: Vec2[]): Curve[] {
   do {
     const run = startOf.get(i)
     if (run && run.length >= 2) {
-      const a = pts[run[0]], b = pts[run[run.length - 1]], m = pts[run[Math.floor(run.length / 2)]]
-      const cc = circum(a, m, b)
-      if (cc) {
-        // Richtung: Bogen läuft von a über m nach b; positive Winkelrichtung prüfen
-        const ang = (p: Vec2) => Math.atan2(p.y - cc.c.y, p.x - cc.c.x)
-        const norm = (x: number) => { while (x <= 0) x += 2 * Math.PI; while (x > 2 * Math.PI) x -= 2 * Math.PI; return x }
-        const pos = norm(ang(m) - ang(a)) < norm(ang(b) - ang(a))
-        out.push(pos ? { t: 'arc', c: cc.c, a, b } : { t: 'arc', c: cc.c, a: b, b: a })
-      } else out.push({ t: 'line', a, b })
+      out.push(...runCurves(run.map(k => pts[k])))
       i = run[run.length - 1]
     } else {
       const j = (i + 1) % n
@@ -254,6 +275,9 @@ export function profiles(s: Sketch): Profiles {
   }
   return { loops, open, why: open.length ? `Die Skizze ist an ${open.length} ${open.length === 1 ? 'Stelle' : 'Stellen'} nicht geschlossen.` : undefined }
 }
+
+/** Zahl der geschlossenen Konturen, die sich selbst kreuzen */
+export const crossings = (s: Sketch): number => profiles(s).loops.filter(l => selfCross(l)).length
 
 const area = (p: Vec2[]) => p.reduce((s, q, i) => { const r = p[(i + 1) % p.length]; return s + q.x * r.y - r.x * q.y }, 0) / 2
 const inside = (p: Vec2, poly: Vec2[]) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) c = !c } return c }

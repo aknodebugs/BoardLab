@@ -12,7 +12,7 @@ import { toMesh } from '../core/case/build'
 import { computeCase, type CaseResult } from '../core/case/studio'
 import { INSERTS } from '../core/case/tables'
 import { buildTestPiece } from '../core/case/testPiece'
-import { CASE_MATERIAL_IDS, defaultCase, FACE_LABEL, normalizeCase, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride } from '../core/case/types'
+import { CASE_MATERIAL_IDS, defaultCase, FACE_LABEL, normalizeCase, type CaseCut, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride } from '../core/case/types'
 import type { Board } from '../core/model'
 import { mainsOf, unclearText } from '../core/safety/mains'
 import type { ToolFn } from './calcTools'
@@ -23,6 +23,7 @@ import { Shot, type Session } from './session'
 
 const n = (lo: number, hi: number) => z.number().min(lo).max(hi).optional()
 const faces = Object.keys(FACE_LABEL) as [CaseFace, ...CaseFace[]], face = z.enum(faces)
+const uv = { u: z.number().optional().describe('¦mm ab Flächenmitte nach rechts, von außen gesehen'), v: z.number().optional().describe('¦mm ab Flächenmitte nach oben, von außen gesehen') }
 /** Grundeinstellungen mit denselben Grenzen wie normalizeCase – dort würde ein Wert sonst still gekappt */
 const settingsShape = {
   lid: z.enum(['screw', 'snap']).optional().describe('verschraubt oder Schnapphaken'), shape: z.enum(['auto', 'rect', 'contour']).optional().describe('¦Grundriss: Rechteck, Platinenkontur oder je nach Platine (Standard)'),
@@ -37,11 +38,12 @@ const settingsShape = {
   labels: z.boolean().optional().describe('Schrift neben Öffnungen'), label_size: n(2.8, 12).describe('¦Schrifthöhe in mm, Standard 4'), label_depth: n(0.2, 2).describe('¦Schrifttiefe in mm, Standard 0,6'), label_inlay: z.boolean().optional().describe('¦Schrift als farbige Einlage (Mehrfarbdruck)'),
   feet_inset: n(0, 100).describe('¦Abstand der Füße vom Rand in mm, Standard 6'), tab_width: n(4, 100).describe('¦Breite der Wandlaschen in mm, Standard 14'), tab_hole: n(1, 20).describe('¦Loch der Wandlaschen in mm, Standard 4,5'),
   colors: z.object({ base: z.string().optional(), lid: z.string().optional(), accent: z.string().optional() }).strict().optional().describe('¦Farben #rrggbb: Unterschale, Deckel, Schrift und Kappen'),
-  ambient_c: n(-40, 85).describe('¦Umgebung für die Wärmerechnung in °C, Standard 25'), placement: z.enum(['tisch', 'wand', 'schiene', 'frei']).optional().describe('¦Aufstellung für die Wärmerechnung; fehlt = aus Füßen, Laschen, Clip'), infill: n(10, 100).describe('¦Füllgrad der Wände in %, Standard 100')
+  ambient_c: n(-40, 85).describe('¦Umgebung für die Wärmerechnung in °C, Standard 25'), placement: z.enum(['tisch', 'wand', 'schiene', 'frei']).optional().describe('¦Aufstellung für die Wärmerechnung; fehlt = aus Füßen, Laschen, Clip'), infill: n(10, 100).describe('¦Füllgrad der Wände in %, Standard 100'),
+  cutouts: z.array(z.object({ face, ...uv, diameter: n(1, 500), width: n(1, 500), height: n(1, 500) }).strict()).max(100).optional().describe('¦freie Ausschnitte {face, u, v, width, height} oder {diameter}; ersetzt alle, [] entfernt sie'),
+  heights: z.record(z.string(), z.number().min(0).max(200)).optional().describe('¦eigene Bauhöhe in mm über der Platine: {"U1": 15.5}, 0 = wieder ableiten')
 }
-const uv = { u: z.number().optional().describe('¦mm ab Flächenmitte nach rechts, von außen gesehen'), v: z.number().optional().describe('¦mm ab Flächenmitte nach oben, von außen gesehen') }
 export const caseShape = {
-  action: z.enum(['info', 'change', 'view', 'export']), settings: z.object(settingsShape).strict().optional().describe('▸lid screw|snap, mount insert|tapping|none, shape auto|rect|contour, material, wall, floor, top, clearance, air_top, corner_radius, feet, wall_tabs, din_clip, pockets, labels, colors …; alle: tool_help'),
+  action: z.enum(['info', 'change', 'view', 'export']), settings: z.object(settingsShape).strict().optional().describe('▸lid screw|snap, mount insert|tapping|none, shape auto|rect|contour, material, wall, floor, top, clearance, feet, wall_tabs, din_clip, pockets, labels, colors, heights, cutouts …; alle: tool_help'),
   reset: z.boolean().optional().describe('¦change: vorher alles auf Startwerte'),
   openings: z.array(z.object({ key: z.string().describe('¦Kennung aus openings, meist der Bezeichner, z. B. "J1"'), on: z.boolean().optional(), label: z.string().max(60).optional().describe('¦Schrift daneben, "" = Vorschlag'), show_label: z.boolean().optional(), clearance: n(-1, 5).describe('¦Spiel ringsum in mm'), mode: z.enum(['hole', 'pipe', 'pass', 'cap']).optional().describe('LED: hole, pipe (Lichtleiter); Taster: pass, cap (Kappe)'), strain_relief: z.boolean().optional().describe('¦Zugentlastung, nur Klemmen') }).strict()).max(100).optional().describe('▸key aus info, on, label, clearance, mode hole|pipe (LED) oder pass|cap (Taster)'),
   domes: z.record(z.string(), z.boolean()).optional().describe('¦Dom an diesem Loch: {"H1": false}'),
@@ -101,13 +103,24 @@ function changed(s0: CaseSettings, a: Args, res: CaseResult): CaseSettings {
     const next: Record<string, OpeningOverride> = { ...s.openings }
     for (const o of a.openings) {
       const at = res.openings.find(x => x.key === o.key)
-      if (!at) throw new Error(`Öffnung „${o.key}" gibt es nicht. ${res.openings.length ? `Vorhanden: ${res.openings.map(x => x.key).join(', ')}.` : 'Diese Platine hat keine Stecker, Taster oder LEDs mit Öffnung.'} Öffnungen entstehen aus den Bauteilen; ein freier Ausschnitt ohne Bauteil geht nur als Lüftungsschlitz oder Lüfter.`)
+      if (!at) throw new Error(`Öffnung „${o.key}" gibt es nicht. ${res.openings.length ? `Vorhanden: ${res.openings.map(x => x.key).join(', ')}.` : 'Diese Platine hat keine Stecker, Taster oder LEDs mit Öffnung.'} Öffnungen entstehen aus den Bauteilen; ein freier Ausschnitt ohne Bauteil geht mit settings.cutouts.`)
+      if (o.mode && !at.mode) throw new Error(`Öffnung ${o.key}: mode passt nicht hierher, nur zu LEDs und Tastern im Deckel.`)
       if (o.mode && !((at.what === 'led' && (o.mode === 'hole' || o.mode === 'pipe')) || (at.what === 'switch' && (o.mode === 'pass' || o.mode === 'cap')))) throw new Error(`Öffnung ${o.key}: mode "${o.mode}" passt nicht. hole und pipe gelten für LEDs, pass und cap für Taster.`)
       if (o.strain_relief !== undefined && at.what !== 'terminal') throw new Error(`Öffnung ${o.key}: Eine Zugentlastung gibt es nur an Klemmen.`)
       const { label: old, ...rest } = next[o.key] ?? {}, label = o.label === undefined ? old : o.label || undefined
       next[o.key] = { ...rest, ...(label !== undefined ? { label } : {}), ...(o.on !== undefined ? { on: o.on } : {}), ...(o.show_label !== undefined ? { text: o.show_label } : {}), ...(o.clearance !== undefined ? { clearance: o.clearance } : {}), ...(o.mode ? { mode: o.mode } : {}), ...(o.strain_relief !== undefined ? { strain: o.strain_relief } : {}) }
     }
     s = { ...s, openings: next }
+  }
+  const cut = a.settings?.cutouts, tall = a.settings?.heights
+  if (cut) s = { ...s, cuts: cut.map((c, i): CaseCut => {
+    if (!c.diameter && !(c.width && c.height)) throw new Error(`settings.cutouts[${i}]: diameter oder width und height in mm angeben.`)
+    return { id: 'c' + (i + 1), face: c.face, u: c.u ?? 0, v: c.v ?? 0, shape: c.diameter ? 'circle' : 'rect', w: c.diameter ?? c.width!, h: c.diameter ?? c.height! }
+  }) }
+  if (tall) {
+    const bad = Object.keys(tall).filter(k => !res.boxes.some(x => x.ref === k))
+    if (bad.length) throw new Error(`Bauteil ${bad.join(', ')} hat keinen Körper im Gehäuse oder gibt es nicht.`)
+    s = { ...s, heights: Object.fromEntries(Object.entries({ ...s.heights, ...tall }).filter(([, v]) => v > 0)) }
   }
   if (a.domes) {
     const bad = Object.keys(a.domes).filter(k => !res.holes.some(h => h.key === k))
@@ -138,7 +151,7 @@ function changed(s0: CaseSettings, a: Args, res: CaseResult): CaseSettings {
 // ---------- Antwort ----------
 /** Was die Rechnung nicht beurteilt; bei Netzspannung deutlich mehr */
 function protection(b: Board, d: Done): string[] {
-  const mains = mainsOf(b), hot = [...mains.hot.keys()].map(i => b.nets[i]).filter(Boolean), open = [...d.res.openings.filter(o => o.on).map(o => o.key), ...(d.s.ventsOn && d.s.vents.length ? ['Lüftungsschlitze'] : []), ...(d.s.fan?.on ? ['Lüfter'] : [])]
+  const mains = mainsOf(b), hot = [...mains.hot.keys()].map(i => b.nets[i]).filter(Boolean), open = [...d.res.openings.filter(o => o.on).map(o => o.key), ...(d.s.ventsOn && d.s.vents.length ? ['Lüftungsschlitze'] : []), ...(d.s.cuts.length ? ['freie Ausschnitte'] : []), ...(d.s.fan?.on ? ['Lüfter'] : [])]
   return [
     ...(hot.length ? [`Netzspannung auf der Platine (${hot.slice(0, 6).join(', ')}): Der Schutz gegen Berühren ist nicht geprüft. Offen sind ${open.slice(0, 12).join(', ') || 'keine Öffnungen'}; Abstand von dort und von den Metallschrauben und Einsätzen zu den Netzteilen, Brandverhalten des Kunststoffs und Zugentlastung muss eine Fachkraft beurteilen. Nicht ohne diese Prüfung in Betrieb nehmen.`] : []),
     ...(!hot.length && mains.unclear.length ? [unclearText(b, mains.unclear) + ' Auch der Schutz gegen Berühren ist dann nicht geprüft.'] : []),
@@ -151,7 +164,7 @@ function report(b: Board, d: Done) {
   const { res, s, heat } = d, by = (l: string) => res.checks.filter(c => c.level === l).map(c => `${c.title}: ${c.detail}`)
   const warm = heat && heat.totalPower > 0
   return {
-    saved_in_project: !!b.case, size_mm: { width: r1(res.size.w), depth: r1(res.size.d), height: r1(res.size.h) }, parts: res.parts.map(p => ({ id: p.id, name: p.name, print: p.printNote })),
+    saved_in_project: !!b.case, size_mm: { width: r1(res.size.w), depth: r1(res.size.d), height: r1(res.size.h) }, ...(res.full.w - res.size.w > 0.5 || res.full.d - res.size.d > 0.5 || res.full.h - res.size.h > 0.5 ? { size_with_attachments_mm: { width: r1(res.full.w), depth: r1(res.full.d), height: r1(res.full.h) } } : {}), parts: res.parts.map(p => ({ id: p.id, name: p.name, print: p.printNote })),
     checks: { errors: by('error'), warnings: by('warn'), not_checked: by('unknown'), ok: res.checks.filter(c => c.level === 'ok').length },
     notes: [...res.notes.filter(x => !/^Anbauteil /.test(x)), ...missingAddons(s), ...(s.foreign ? [`Im Fenster liegt das fremde Gehäuse „${s.foreign.name}" über der Platine und verdeckt dieses.`] : [])],
     heat: !heat ? { state: 'nicht geprüft', why: d.heatErr ?? 'nicht gerechnet' } : !warm ? { state: 'nicht geprüft', why: 'Keine Verlustleistung bekannt. In BoardLab im Schritt Thermik eintragen.', missing: heat.missing.map(m => m.text) }
@@ -160,7 +173,7 @@ function report(b: Board, d: Done) {
   }
 }
 const openingsOut = (d: Done) => d.res.openings.map(o => ({
-  key: o.key, kind: o.what, where: o.kind === 'side' ? 'Seitenwand' : 'Deckel', on: o.on, size_mm: o.kind === 'side' ? [r1(o.width ?? 0), r1(o.z1 - o.z0)] : o.d ? r1(o.d) : [r1((o.hl ?? 0) * 2), r1((o.hw ?? 0) * 2)], ...(o.mode ? { mode: o.mode } : {}),
+  key: o.key, kind: o.what, where: o.kind === 'side' ? 'Seitenwand' : o.kind === 'bottom' ? 'Boden' : 'Deckel', on: o.on, size_mm: o.kind === 'side' ? [r1(o.width ?? 0), r1(o.z1 - o.z0)] : o.d ? r1(o.d) : [r1((o.hl ?? 0) * 2), r1((o.hw ?? 0) * 2)], ...(o.mode ? { mode: o.mode } : {}),
   ...(o.marks?.length ? { label: o.marks.map(m => m.text).join(' '), ...(o.marks.some(m => !m.ok) ? { label_missing: o.marks.find(m => !m.ok)!.why } : {}) } : {})
 }))
 
@@ -232,7 +245,7 @@ export async function enclosure(s: Session, a: Args): Promise<unknown> {
   if (a.action === 'view') return view(b, d, a)
   if (a.action === 'export') return write(s, b, d, a)
   return {
-    ...report(b, d), settings: settingsOut(d.s), openings: openingsOut(d), holes: d.res.holes.map(h => ({ key: h.key, drill: r2(h.drill), thread: h.thread ?? null, dome: h.on })), ...(d.s.texts.length ? { texts: d.s.texts } : {}), ...(d.s.ventsOn ? { vents: d.s.vents } : {}), ...(d.s.fan?.on ? { fan: { ...d.s.fan, curve: fanCurve(d.s.fan).src } } : {}),
+    ...report(b, d), settings: { ...settingsOut(d.s), ...(d.s.cuts.length ? { cutouts: d.s.cuts } : {}), ...(Object.keys(d.s.heights).length ? { heights: d.s.heights } : {}) }, openings: openingsOut(d), holes: d.res.holes.map(h => ({ key: h.key, drill: r2(h.drill), thread: h.thread ?? null, dome: h.on })), ...(d.s.texts.length ? { texts: d.s.texts } : {}), ...(d.s.ventsOn ? { vents: d.s.vents } : {}), ...(d.s.fan?.on ? { fan: { ...d.s.fan, curve: fanCurve(d.s.fan).src } } : {}),
     shopping: d.res.bom.filter(l => l.kind === 'kauf').map(l => `${l.qty} × ${l.name}${l.spec ? ` (${l.spec})` : ''}`)
   }
 }

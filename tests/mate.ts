@@ -63,6 +63,10 @@ ok(checkMate(P, 'J5', T, 'J8', 'straight').mech.some(m => m.level === 'warn' && 
 {
   const g = (lib: string) => connInfo(mk(hdr('J1', lib, 2.54, [1, 2]), n6), hdr('J1', lib, 2.54, [1, 2])).gender
   ok(g('x:PinHeader_1x04_P2.54mm F1') === 'male' && g('x:PinHeader_1x04_P2.54mm F2') === 'male' && g('x:Conn_1x04_F') === 'female' && g('x:Female Header 1x4') === 'female', 'PinHeader … F1/F2 bleibt Stiftleiste, Kürzel _F ist Buchse')
+  // USB: Auf der Platine sitzt die Buchse, das M steht in der Typnummer
+  const usb: Footprint = { ...hdr('USB1', 'EasyEDA:USB-C_SMD-TYPE-C-31-M-12_1', 0.5, [1, 2, 3, 4, 5, 6]), value: 'TYPE-C-31-M-12' }, iu = connInfo(mk(usb, n6), usb), stick: Footprint = { ...usb, lib: 'Connector_USB:USB_C_Plug_Molex_105444', value: 'USB_C_Plug' }
+  ok(iu.gender === 'female' && /USB/.test(iu.genderWhy) && connInfo(mk(stick, n6), stick).gender === 'male', `USB-C-Buchse mit M in der Typnummer ist eine Buchse (${iu.genderWhy}), ein USB-Stecker bleibt Stecker`)
+  ok(g('x:HDR-TH_4P-P2.54-V-M') === 'male' && connInfo(P, { ...hdr('J1', 'x:CONN_XY-31-M-12', 1, [1, 2]), value: 'XY-31-M-12' }).gender === 'unknown', 'Kürzel M zählt nur bei Leisten')
   // J9: derselbe 2×3-Stecker, im Footprint um 90° gedreht gezeichnet; die Zuordnung darf sich dadurch nicht ändern
   const turn = (f: Footprint, r: (x: number, y: number) => [number, number]): Footprint => ({ ...f, pads: f.pads.map(p => { const [x, y] = r(p.local.x, p.local.y); return { ...p, local: { x, y }, at: { x, y } } }) })
   const all = (m: Map<string, string | undefined>) => ['1', '2', '3', '4', '5', '6'].map(k => m.get(k)).join()

@@ -39,6 +39,8 @@ export interface CaseVent {
   /** aus der Lage heißer Bauteile vorgeschlagen */
   auto?: boolean
 }
+/** Freier Ausschnitt (Anzeige, Kabel, Schalter ohne eigene Öffnung): Rechteck w × h oder Kreis mit Durchmesser w */
+export interface CaseCut { id: string; face: CaseFace; u: number; v: number; shape: 'rect' | 'circle'; w: number; h: number }
 export type FanSize = 25 | 30 | 40 | 50 | 60
 export type FanSpeed = 'low' | 'normal' | 'high'
 /** Lüfter: Geometrie (Ausschnitt und Schraublöcher) und Kennlinie für die Wärmerechnung */
@@ -117,6 +119,8 @@ export interface CaseSettings {
   ribs: boolean
   openingClearance: number
   domes: Record<string, DomeOverride>
+  /** eigene Bauhöhe je Bezeichner (mm über der Platine), geht vor Schätzung und Modell */
+  heights: Record<string, number>
   openings: Record<string, OpeningOverride>
   /** Merkmale an/aus */
   feet: { on: boolean; inset: number }
@@ -124,6 +128,8 @@ export interface CaseSettings {
   din: { on: boolean }
   vents: CaseVent[]
   ventsOn: boolean
+  /** freie Ausschnitte */
+  cuts: CaseCut[]
   fan?: CaseFan
   texts: CaseText[]
   addons: CaseAddon[]
@@ -140,9 +146,9 @@ export function defaultCase(): CaseSettings {
     clearance: 0.5, cornerR: 3, shape: 'auto', edge: 1, pockets: true, rest: true, labels: { on: true, size: 4, depth: 0.6, separate: false }, airTop: 2, airBottom: 1, pinLength: 1.6, split: 0,
     lid: 'screw', lidInsert: 'ck-m3x5.7', fit: 0.15, lipH: 3,
     mount: 'insert', insert: '', domeWall: 2.0, ribs: true, openingClearance: 0.5,
-    domes: {}, openings: {},
+    domes: {}, heights: {}, openings: {},
     feet: { on: true, inset: 6 }, tabs: { on: false, width: 14, hole: 4.5 }, din: { on: false },
-    vents: [], ventsOn: false, texts: [], addons: [],
+    vents: [], ventsOn: false, cuts: [], texts: [], addons: [],
     colors: { base: '#3b4250', lid: '#4b5466', accent: '#ffd24a' },
     heat: defaultHeat()
   }
@@ -164,6 +170,7 @@ export const START_NOTES: Partial<Record<keyof CaseSettings, string>> = {
   labels: 'Startwert: Schrifthöhe 4 mm, damit die Strichschrift mit 0,4-mm-Düse lesbar bleibt',
 }
 
+const isFace = (f: unknown): f is CaseFace => typeof f === 'string' && Object.keys(FACE_LABEL).includes(f)
 /** Liest gespeicherte Einstellungen (auch ältere oder unvollständige) und füllt Fehlendes mit Startwerten. */
 export function normalizeCase(raw: unknown): CaseSettings {
   const d = defaultCase()
@@ -172,7 +179,7 @@ export function normalizeCase(raw: unknown): CaseSettings {
   const num = (v: unknown, def: number, lo: number, hi: number) => typeof v === 'number' && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : def
   // Einträge aus einer fremden oder beschädigten Datei: nur flache Angaben mit den Feldern, ohne die sich nichts zeichnen lässt
   const flat = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && Object.values(x).every(q => q === undefined || typeof q === 'string' || typeof q === 'boolean' || Number.isFinite(q))
-  const arr = <T>(v: unknown, text: string[], nums: string[]): T[] => Array.isArray(v) ? v.filter(x => flat(x) && text.every(k => typeof x[k] === 'string') && ['u', 'v', ...nums].every(k => Number.isFinite(x[k]))) as T[] : []
+  const arr = <T>(v: unknown, text: string[], nums: string[]): T[] => Array.isArray(v) ? v.filter(x => flat(x) && text.every(k => typeof x[k] === 'string') && isFace(x.face) && ['u', 'v', ...nums].every(k => Number.isFinite(x[k]))) as T[] : []
   /** Vorgaben, überschrieben nur mit Werten derselben Art */
   const like = <T extends object>(def: T, v: unknown): T => ({ ...def, ...Object.fromEntries(Object.entries(obj(v)).filter(([k, q]) => { const o = (def as Record<string, unknown>)[k]; return typeof q === typeof o && (typeof q !== 'number' || Number.isFinite(q)) })) })
   // vor Einführung dieser Merkmale gespeicherte Gehäuse behalten ihre Form: Schon gedruckte Teile sollen weiter passen
@@ -192,10 +199,11 @@ export function normalizeCase(raw: unknown): CaseSettings {
     fit: num(s.fit, d.fit, 0, 1), lipH: num(s.lipH, d.lipH, 1, 10),
     mount: s.mount === 'tapping' || s.mount === 'none' ? s.mount : 'insert', insert: typeof s.insert === 'string' ? s.insert : '',
     domeWall: num(s.domeWall, d.domeWall, 0.8, 6), ribs: s.ribs !== false, openingClearance: num(s.openingClearance, d.openingClearance, 0, 5),
-    domes: items<DomeOverride>(s.domes), openings: items<OpeningOverride>(s.openings),
-    feet: like(d.feet, s.feet), tabs: like(d.tabs, s.tabs), din: like(d.din, s.din),
-    vents: arr<CaseVent>(s.vents, ['id', 'face'], ['n', 'w', 'l', 'pitch']).map(x => x.n > 200 ? { ...x, n: 200 } : x), ventsOn: !!s.ventsOn, ...(s.fan && typeof s.fan === 'object' ? { fan: normalizeFan(s.fan) } : {}),
-    texts: arr<CaseText>(s.texts, ['id', 'face', 'text'], ['size', 'depth']), addons: arr<CaseAddon>(s.addons, ['id', 'face', 'key', 'name'], []), ...(flat(s.foreign) && typeof s.foreign.key === 'string' && typeof s.foreign.name === 'string' ? { foreign: s.foreign } : {}),
+    domes: items<DomeOverride>(s.domes), heights: Object.fromEntries(Object.entries(obj<number>(s.heights)).filter(([, v]) => Number.isFinite(v) && v > 0 && v <= 200)), openings: Object.fromEntries(Object.entries(items<OpeningOverride>(s.openings)).map(([k, o]) => [k, typeof o.clearance === 'number' ? { ...o, clearance: num(o.clearance, 0.5, -1, 20) } : o])),
+    feet: { ...like(d.feet, s.feet), inset: num(s.feet?.inset, d.feet.inset, 0, 100) }, tabs: { ...like(d.tabs, s.tabs), width: num(s.tabs?.width, d.tabs.width, 4, 100), hole: num(s.tabs?.hole, d.tabs.hole, 1, 20) }, din: like(d.din, s.din),
+    vents: arr<CaseVent>(s.vents, ['id', 'face'], ['n', 'w', 'l', 'pitch']).map(x => x.n > 200 ? { ...x, n: 200 } : x), ventsOn: !!s.ventsOn,
+    cuts: arr<CaseCut>(s.cuts, ['id', 'face'], ['w', 'h']).slice(0, 100).map(x => ({ id: x.id, face: x.face, u: x.u, v: x.v, shape: x.shape === 'circle' ? 'circle' : 'rect', w: num(x.w, 10, 1, 500), h: num(x.h, 10, 1, 500) })), ...(s.fan && typeof s.fan === 'object' && isFace(s.fan.face) ? { fan: normalizeFan(s.fan) } : {}),
+    texts: arr<CaseText>(s.texts, ['id', 'face', 'text'], ['size', 'depth']).map(x => ({ ...x, size: num(x.size, 6, 1, 100), depth: num(x.depth, 0.6, 0.1, 10) })), addons: arr<CaseAddon>(s.addons, ['id', 'face', 'key', 'name'], []), ...(flat(s.foreign) && typeof s.foreign.key === 'string' && typeof s.foreign.name === 'string' ? { foreign: s.foreign } : {}),
     colors: like(d.colors, s.colors),
     heat: normalizeHeat(s.heat)
   }
@@ -205,7 +213,7 @@ const SIZES: FanSize[] = [25, 30, 40, 50, 60]
 function normalizeFan(f: CaseFan): CaseFan {
   const own = f.own && f.own.q > 0 && f.own.p > 0 ? { q: f.own.q, p: f.own.p, ...(f.own.pel !== undefined && f.own.pel >= 0 ? { pel: f.own.pel } : {}) } : undefined
   return {
-    ...f, on: !!f.on, size: SIZES.includes(f.size) ? f.size : 30,
+    ...f, on: !!f.on, u: Number.isFinite(f.u) ? f.u : 0, v: Number.isFinite(f.v) ? f.v : 0, size: SIZES.includes(f.size) ? f.size : 30,
     volt: f.volt === 5 || f.volt === 24 ? f.volt : 12, speed: f.speed === 'low' || f.speed === 'high' ? f.speed : 'normal',
     dir: f.dir === 'in' ? 'in' : 'out', mount: f.mount === 'outside' ? 'outside' : 'inside', own
   }

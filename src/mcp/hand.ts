@@ -251,7 +251,7 @@ export function setOutlineTool(s: Session, a: OutlineArgs) {
       const box = applyOutline(b, frameShapes({ x: 0, y: 0 }, spec).shapes, []).bbox, r = frameShapes({ x: at.x - box.minX, y: at.y - box.minY }, spec)
       shapes = r.shapes; motors = r.motors; if (r.cuts.length) cuts = [...(cuts ?? []), ...r.cuts]
     }
-    const nb = applyOutline(b, shapes, cuts), was = new Set(b.footprints.filter(f => f.ref && !parked(b, f)).map(f => f.ref))
+    const nb = applyOutline(b, a.shape ? shapes : null, cuts), was = new Set(b.footprints.filter(f => f.ref && !parked(b, f)).map(f => f.ref))
     s.commit(nb.pours?.length ? refillZones(nb).board : nb)
     const n = s.need(), bb = n.bbox, lost = n.footprints.filter(f => was.has(f.ref) && parked(n, f)).map(f => f.ref).sort(natural)
     const problems = [...(lost.length ? [`${lost.length === 1 ? 'Ein Bauteil liegt' : `${lost.length} Bauteile liegen`} neben der Platine: ${lost.slice(0, 12).join(', ')}${lost.length > 12 ? ' …' : ''}. Umriss vergrößern oder mit place_parts nach innen setzen.`] : []), ...placementProblems(n), ...cutTracks(n)]

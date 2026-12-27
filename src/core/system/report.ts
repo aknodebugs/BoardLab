@@ -20,7 +20,7 @@ export function systemReport(q: ReportInput): string {
   }
   out.push('## Kabel', '', ...(q.cables.length ? [] : ['Keine.', '']))
   for (const { c, r, why } of q.cables) {
-    out.push(`### ${end(c.a)} – ${end(c.b)}`, '', `${de(c.len, 0)} mm lang, Adern ${de(c.area, 2)} mm².`)
+    out.push(`### ${end(c.a)} – ${end(c.b)}`, '', `${c.len > 0 ? `${de(c.len, 0)} mm lang` : 'Länge nicht angegeben'}, ${c.area > 0 ? `Adern ${de(c.area, 2)} mm²` : 'Ader nicht angegeben'}.`)
     if (!r) { out.push(`**Nicht geprüft:** ${why ?? 'Grund nicht bekannt'}`, ''); continue }
     out.push(...r.notes.map(n => `- ${WORD[n.level]}: ${n.text}`), ...r.supplies.map(s => `- ${WORD[s.level]}: ${s.text}`), ...rows(r.rows, c.a.ref, c.b.ref))
   }

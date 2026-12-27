@@ -3,7 +3,8 @@
 // ebenfalls verwenden („d12 * 2"). Ändert sich ein Parameter, rechnet BoardLab alle betroffenen Maße nach und
 // löst die Skizzen neu.
 import type { Board } from '../model'
-import { isDim, measure, setDimension, type SkConstraint, type Sketch } from './sketch'
+import { crossings } from './build'
+import { isDim, measure, moveDimension, type SkConstraint, type Sketch } from './sketch'
 
 export interface Param { name: string; expr: string; note?: string }
 type Dim = Extract<SkConstraint, { v: number }>
@@ -200,12 +201,14 @@ export function applyParams(board: Board): ParamResult {
         const v = toV(c, r.v)
         if (!(v > 0) && c.t !== 'angle') return { board, ok: false, why: `Maß ${dimName(c)} = ${c.expr} ergibt ${fmt(r.v)} – ein Maß muss größer als 0 sein.` }
         if (Math.abs(v - c.v) < 1e-9) continue
-        const res = setDimension(s, c.id, v)
+        const res = moveDimension(s, c.id, v)
         if (!res.ok) return { board, ok: false, why: `Maß ${dimName(c)} = ${c.expr} = ${fmt(r.v)}: ${res.why ?? 'lässt sich nicht lösen.'}` }
         s = res.sketch; moved = true; changed++
       }
       if (!moved) break
     }
+    // Mehrere Maße können nacheinander wandern: Erst das fertige Ergebnis muss stimmen
+    if (s !== s0 && crossings(s) > crossings(s0)) return { board, ok: false, why: 'Mit diesen Werten würde sich die Kontur selbst kreuzen. Maße oder Radien anpassen.' }
     sketches[layer] = s
   }
   return { board: { ...board, sketches }, ok: true, changed }
@@ -227,11 +230,12 @@ export function setDimInput(board: Board, layer: string, id: number, text: strin
   const show = c.t === 'radius' ? (p.show ?? c.show) : undefined
   const nc = { ...c, ...(show ? { show } : {}) } as Dim
   const v = toV(nc, p.v)
-  const res = setDimension(s, id, v, show)
+  const res = moveDimension(s, id, v, show)
   if (!res.ok) return { board, ok: false, why: res.why }
   const withExpr = { ...res.sketch, constraints: res.sketch.constraints.map(k => { if (k.id !== id) return k; const n = { ...k } as Dim; if (p.expr) n.expr = p.expr; else delete n.expr; return n }) }
   // Maße, die auf dieses Maß verweisen, folgen
-  return applyParams({ ...board, sketches: { ...board.sketches, [layer]: withExpr } })
+  const r = applyParams({ ...board, sketches: { ...board.sketches, [layer]: withExpr } })
+  return r.ok && crossings(r.board.sketches![layer]) > crossings(s) ? { board, ok: false, why: `Mit ${fmt(p.v)} würde sich die Kontur selbst kreuzen. Maß oder Radien anpassen.` } : r
 }
 
 /** Wo wird ein Name verwendet? (Parameter und Maße aller Skizzen) */

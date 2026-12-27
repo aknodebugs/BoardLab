@@ -97,18 +97,18 @@ export function cutShapes(k: CutSpec): Shape[] {
   throw new Error(`Ausschnitt bei ${mm(k.x)}/${mm(k.y)}: diameter oder width und height angeben.`)
 }
 /**
- * Umriss setzen. cuts: neue Ausschnitte (null = vorhandene behalten). Flächen, die über die ganze Platine gingen, folgen dem
+ * Umriss setzen. outer: neue Außenkante (null = die vorhandene bleibt Punkt für Punkt); cuts: neue Ausschnitte (null = vorhandene behalten). Flächen, die über die ganze Platine gingen, folgen dem
  * neuen Umriss; gefüllt werden sie vom Aufrufer.
  */
-export function applyOutline(b: Board, outer: Shape[], cuts: Shape[][] | null): Board {
-  const loops = chainLoops(outer)
+export function applyOutline(b: Board, outer: Shape[] | null, cuts: Shape[][] | null): Board {
+  const loops = outer ? chainLoops(outer) : b.outline.slice(0, 1)
   if (loops.length !== 1) throw new Error('Der Umriss ist nicht geschlossen oder besteht aus mehreren Teilen.')
-  const x = selfCross(loops[0]); if (x) throw new Error(`Der Umriss kreuzt sich selbst bei ${mm(x.x)}/${mm(x.y)}. Eckpunkte der Reihe nach rundherum angeben.`)
+  const x = outer && selfCross(loops[0]); if (x) throw new Error(`Der Umriss kreuzt sich selbst bei ${mm(x.x)}/${mm(x.y)}. Eckpunkte der Reihe nach rundherum angeben.`)
   const cutLoops = cuts ? cuts.map(c => chainLoops(c)[0]) : b.outline.slice(1), r = boardOutline([loops[0], ...cutLoops])
   if (r.outline.length !== cutLoops.length + 1 || r.outline[0].length !== loops[0].length) throw new Error('Ein Ausschnitt liegt außerhalb der Platine, schneidet den Rand oder einen anderen Ausschnitt. Lage und Maß der Ausschnitte (cutouts) prüfen; [] entfernt alle vorhandenen.')
   const old = b.outline[0], xs = loops[0].map(p => p.x), ys = loops[0].map(p => p.y)
   const same = (l: Vec2[]) => !!old && l.length === old.length && l.every((p, i) => near(p, old[i]))
-  const edge = [...outer, ...(cuts ? cuts.flat() : cutLoops.flatMap(curvesOf))]
+  const edge = [...(outer ?? curvesOf(loops[0])), ...(cuts ? cuts.flat() : cutLoops.flatMap(curvesOf))]
   const { 'Edge.Cuts': _gone, ...sketches } = b.sketches ?? {}
   return {
     ...ownOutline(b), outline: [loops[0], ...cutLoops], bbox: { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) },

@@ -110,6 +110,9 @@ try {
   r = await box({ action: 'change', vents: [{ face: 'top', count: 6, length: 20 }], fan: { size: 30, face: 'top', mount: 'outside', u: -20 } }); g = await body()
   ok(!r.error && g.parts.every(p => closedMesh(p.mesh)) && s.need().case!.vents[0].n === 6 && s.need().case!.fan!.on, 'eigene Schlitzreihe und Lüfter')
   await box({ action: 'change', vents: 'off', fan: { on: false } }); ok(!s.need().case!.ventsOn && s.need().case!.vents.length === 1 && !s.need().case!.fan!.on, 'ausgeschaltet, Angaben bleiben')
+  r = await box({ action: 'change', settings: { cutouts: [{ face: 'front', v: 0, diameter: 5 }], heights: { J1: 6 } } }); g = await body()
+  ok(!r.error && sound(g) && s.need().case!.cuts[0].shape === 'circle' && r.json.settings.cutouts.length === 1 && r.json.settings.heights.J1 === 6 && g.boxes.find((x: any) => x.ref === 'J1')!.z1 === 6, 'freier Ausschnitt und eigene Bauhöhe')
+  await box({ action: 'change', settings: { cutouts: [], heights: { J1: 0 } } }); ok(!s.need().case!.cuts.length && !Object.keys(s.need().case!.heights).length, 'und wieder weg')
 
   console.log('Falsche Angaben')
   const still = s.board!, no = async (args: object, re: RegExp, what: string) => { const x = await box(args); ok(x.error && re.test(x.text) && s.board === still, `${what}: ${x.text.slice(0, 150)}`) }
@@ -119,6 +122,8 @@ try {
   await no({ action: 'change', settings: { colors: { lid: 'blau' } } }, /#rrggbb/, 'Farbe')
   await no({ action: 'change', openings: [{ key: 'J99', on: true }] }, /„J99" gibt es nicht\. Vorhanden: .*J1/, 'unbekannte Öffnung')
   await no({ action: 'change', openings: [{ key: 'J1', mode: 'pipe' }] }, /passt nicht/, 'Lichtleiter an der USB-Buchse')
+  await no({ action: 'change', settings: { cutouts: [{ face: 'top', width: 5 }] } }, /diameter oder width und height/, 'Ausschnitt ohne Größe')
+  await no({ action: 'change', settings: { heights: { X9: 5 } } }, /X9 hat keinen Körper/, 'Höhe für ein unbekanntes Bauteil')
   await no({ action: 'change', domes: { H9: false } }, /H9 gibt es nicht\. Vorhanden/, 'unbekanntes Loch')
   await no({ action: 'change', texts: [{ id: 't9', text: 'x' }] }, /„t9" gibt es nicht/, 'unbekannte Beschriftung')
   await no({ action: 'change' }, /mindestens eine Angabe/, 'change ohne Inhalt')

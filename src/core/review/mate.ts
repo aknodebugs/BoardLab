@@ -12,6 +12,7 @@ import { railVoltage } from '../parts/resolve'
 import { findSeed } from '../parts/db'
 import { netCurrents } from '../current/ampacity'
 import { GND_RE, isEarthName } from '../netNames'
+import { classify } from '../packages'
 import { sideView } from '../geom'
 
 /** straight: gleiche Pinnummer; mirror: Platine um die Längsachse des Steckers gewendet (Reihen getauscht);
@@ -57,8 +58,10 @@ function genderOf(f: Footprint): { g: ConnInfo['gender']; why: string } {
   // erst eindeutige Wörter, dann das Kürzel F/M; „F1" als Zusatz im Namen sagt nichts
   const t = `${f.lib} ${f.value}`, fem = /socket|female|buchse|receptacle/i.exec(t) ?? (/header|male|stift|plug|stecker/i.test(t) ? null : /[_-]F(?=[_-]|\s|$)/i.exec(t))
   if (fem) return { g: 'female', why: `Buchse laut „${fem[0].replace(/[_-]/g, '')}" im Footprint/Wert` }
-  const mal = /PinHeader|header|male|stift|plug|stecker|[_-]M(?=[_-]|\s|$)/i.exec(t)
+  const mal = /PinHeader|header|male|stift|plug|stecker/i.exec(t) ?? (/hdr|leiste|strip|\dx\d/i.test(t) ? /[_-]M(?=[_-]|\s|$)/i.exec(t) : null)
   if (mal) return { g: 'male', why: `Stiftleiste/Stecker laut „${mal[0].replace(/[_-]/g, '')}" im Footprint/Wert` }
+  // Auf der Platine sitzt bei USB die Buchse; „M“ gehört dort zur Typnummer (TYPE-C-31-M-12)
+  if (classify(f).kind === 'usb') return { g: 'female', why: 'USB-Anschluss auf der Platine, also die Buchse' }
   return { g: 'unknown', why: 'aus Footprint-Name und Wert nicht erkennbar' }
 }
 
@@ -208,7 +211,7 @@ function judge(fa: PinFn, fb: PinFn | undefined, rating: number, nameB: string):
     return o.kind === 'supply' ? { level: 'error', text: `Kurzschluss: Masse auf Versorgung ${fnText(o)}` } : { level: 'warn', text: `Masse auf Signal ${plain(o.net)} – Signal liegt dauerhaft auf 0 V` }
   }
   if (fa.kind === 'supply' && fb.kind === 'supply') {
-    const d = fa.v !== undefined && fb.v !== undefined ? gap(fa, fb) : 0, top = Math.max(fa.v ?? 0, fb.v ?? 0)
+    const d = fa.v !== undefined && fb.v !== undefined ? gap(fa, fb) : 0, top = Math.max(Math.abs(fa.v ?? 0), Math.abs(fb.v ?? 0))
     if (d > Math.max(0.3, 0.1 * top))
       return { level: 'error', text: `Spannungskonflikt: ${de(fa.v!)} V (${plain(fa.net)}) auf ${de(fb.v!)} V (${plain(fb.net)})` }
     if (fa.source && fb.source) return withCur({ level: 'warn', text: `Versorgung auf Versorgung: beide Platinen erzeugen die Spannung (${fa.source} / ${fb.source}) – zwei Quellen gegeneinander, nur eine speisen lassen` })
@@ -222,7 +225,7 @@ function judge(fa: PinFn, fb: PinFn | undefined, rating: number, nameB: string):
     return { level: 'warn', text: `Versorgung ${fnText(s)} auf Signal ${plain(o.net)} – Pegel und Belastbarkeit des Eingangs prüfen` }
   }
   // Signal ↔ Signal
-  if (fa.v !== undefined && fb.v !== undefined && Math.abs(fa.v - fb.v) > Math.max(0.3, 0.1 * Math.max(fa.v, fb.v)))
+  if (fa.v !== undefined && fb.v !== undefined && Math.abs(fa.v - fb.v) > Math.max(0.3, 0.1 * Math.max(Math.abs(fa.v), Math.abs(fb.v))))
     return { level: 'warn', text: `Pegel unterschiedlich: ${de(fa.v)} V gegen ${de(fb.v)} V` }
   const la = fixedLine(fa.net), lb = fixedLine(fb.net)
   if (la && lb && la !== lb) return { level: 'warn', text: `${plain(fa.net)} auf ${plain(fb.net)}: verschiedene Busleitungen – ${la} gehört auf ${la}` }

@@ -3,7 +3,7 @@
 import { isDeepStrictEqual } from 'node:util'
 import type { Board } from '../src/core/model'
 import { importKicadPcb } from '../src/core/kicad/importPcb'
-import { nearBoards } from '../src/main/userFiles'
+import { nearBoards, systemFor } from '../src/main/userFiles'
 import { bodySig } from '../src/core/modelBody'
 import { rulesOf } from '../src/core/rules'
 import { rotate } from '../src/core/geom'
@@ -20,7 +20,8 @@ import { zipEntries, unpack, ZIP_LIMITS } from '../src/core/import/archive'
 import { fabPackage } from '../src/core/export/fabPackage'
 import { releaseBundle } from '../src/core/export/bundle'
 import { loadProject, saveProject } from '../src/core/edit/project'
-import { facing, absPath, fitPins, freeSpot, layoutSystem, loadSystem, partnersFor, place, relPath, saveSystem, stackGap, type Cable, type Plug, type System } from '../src/core/system/system'
+import { fileStep } from '../src/core/system/watch'
+import { facing, absPath, fitPins, freeSpot, layoutSystem, loadSystem, partnersFor, pathKey, place, relPath, safeName, saveSystem, stackGap, type Cable, type Plug, type System } from '../src/core/system/system'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -45,12 +46,27 @@ console.log('Datei und Pfade')
   ok(bad.boards.length === 2 && !bad.plugs.length && bad.boards[1].pose.x === 0 && bad.boards[1].pose.rot === 0, 'Unbrauchbares fällt weg statt zu stören')
   const wirft = (t: string) => { try { loadSystem(t); return '' } catch (e) { return (e as Error).message } }; ok(/beschädigt/.test(wirft('{')) && /keine Verbund/.test(wirft('{"boardlab":1}')) && /neueren/.test(wirft('{"boardsys":9}')), 'fremde, kaputte und neuere Dateien werden abgelehnt')
   ok(relPath('C:\\Geraet\\ding.boardsys', 'c:\\geraet\\teile\\a.boardlab') === './teile/a.boardlab' && relPath('C:\\Geraet\\ding.boardsys', 'D:\\a.boardlab') === 'D:\\a.boardlab', 'daneben relativ, woanders voller Pfad')
+  ok(relPath('/x/Geraet/d.boardsys', '/x/geraet/a.boardlab') === '/x/geraet/a.boardlab' && pathKey('/x/A.boardlab') !== pathKey('/x/a.boardlab') && pathKey('C:\\x\\.\\A.boardlab') === pathKey('c:/x/a.boardlab'), 'Groß- und Kleinschreibung zählt nur dort nicht, wo sie auch das Dateisystem nicht unterscheidet')
+  ok(relPath('/g/t/d.boardsys', '/g/t/../a.boardlab') === '/g/t/../a.boardlab' && relPath('/g/d.boardsys', '/g/t/../a.boardlab') === './a.boardlab' && relPath('/g/d.boardsys', './a.boardlab') === './a.boardlab', 'Umwege im Pfad täuschen keinen Ordner vor')
+  ok(absPath('C:\\g\\d.boardsys', '.\\teile\\a.boardlab') === 'C:\\g\\teile\\a.boardlab' && absPath('/g/d.boardsys', 'teile/a.boardlab') === '/g/teile/a.boardlab' && absPath('C:\\g\\d.boardsys', 'D:/a.boardlab') === 'D:/a.boardlab', 'auch .\\ und ein bloßer Dateiname meinen den Ordner der Verbund-Datei')
   ok(absPath('C:\\Geraet\\ding.boardsys', './teile/a.boardlab') === 'C:\\Geraet\\teile\\a.boardlab' && absPath('/x/d.boardsys', './../../etc/a.boardlab') === '/x/etc/a.boardlab', 'zurückgerechnet, ohne aus dem Ordner zu führen')
 }
 {
   const s = (paths: string[]) => JSON.stringify({ boardsys: 1, boards: paths.map((path, i) => ({ id: 'p' + i, path })) }), here = process.platform === 'win32' ? 'C:\\g\\x.boardsys' : '/g/x.boardsys', dir = here.replace('x.boardsys', '')
   const n = nearBoards(here, s(['./a.boardlab', dir + 'sub/b.boardlab', dir + '../geheim.boardlab', '\\\\fremd\\frei\\c.boardlab', './notiz.txt', dir.slice(0, -1) + 'x/d.boardlab']), p => /\.boardlab$/.test(p))
   ok(n.length === 2 && /a\.boardlab$/.test(n[0]) && /b\.boardlab$/.test(n[1]), 'ohne Rückfrage nur Platinen neben der Verbund-Datei, keine fremden Ordner oder Netzadressen')
+}
+{
+  // Fremde Kennungen: Trennzeichen und Pfade dürfen nirgends als Schlüssel oder Ordnername landen
+  const s = loadSystem(JSON.stringify({ boardsys: 1, boards: [{ id: '../../evil', path: 'a', name: '...' }, { id: 'a|b:/c@d', path: 'b' }, { id: 'p1', path: 'c' }], plugs: [{ a: { board: '../../evil', ref: 'J1' }, b: { board: 'a|b:/c@d', ref: 'J2' } }], bench: { sources: { '../../evil:/+5V': 5, 'p1:/+5V': null }, loads: [{ net: '../../evil:/+5V', typ: 0.1, ref: 'R1@../../evil' }] } }))
+  ok(s.boards.map(b => b.id).join() === 'p2,p3,p1' && s.plugs[0].a.board === 'p2' && s.plugs[0].b.board === 'p3' && JSON.stringify(s.bench) === '{"sources":{"p2:/+5V":5,"p1:/+5V":null},"loads":[{"net":"p2:/+5V","typ":0.1,"ref":"R1@p2"}]}', 'unbrauchbare Kennungen werden ersetzt, Verbindungen und Prüfstand ziehen mit')
+  ok(safeName('..', 'x') === 'x' && safeName('../../a', 'x') === '.._.._a' && safeName('CON', 'x') === '_CON' && safeName(' Gerät: 1. ', 'x') === 'Gerät_ 1' && safeName('', 'x') === 'x', 'Namen werden zu gültigen Dateinamen')
+  const c = (x: object) => loadSystem(JSON.stringify({ boardsys: 1, boards: [{ id: 'a', path: 'a' }, { id: 'b', path: 'b' }], cables: [{ a: { board: 'a', ref: 'J1' }, b: { board: 'b', ref: 'J2' }, mode: 'custom', ...x }] })).cables![0]
+  ok(JSON.stringify(c({ map: { 1: '1', 2: '1', 3: '3', 4: '' } }).map) === '{"1":"1","3":"3"}', 'zwei Adern auf demselben Pin: Die zweite fällt weg'); ok(c({}).area === 0 && c({}).len === 0 && c({ area: 0.2, len: 90 }).area === 0.2, 'fehlende Länge und Ader werden nicht erfunden')
+  const win = process.platform === 'win32', dir = win ? 'C:\\neu\\' : '/neu/', t = loadSystem(systemFor(dir + 'g.boardsys', saveSystem({ ...sys([]), boards: [{ ...sys([]).boards[0], path: dir + 'teile' + (win ? '\\' : '/') + 'a.boardlab' }, { ...sys([]).boards[1], path: win ? 'D:\\b.boardlab' : '/fern/b.boardlab' }] })))
+  ok(t.boards[0].path === './teile/a.boardlab' && t.boards[1].path === (win ? 'D:\\b.boardlab' : '/fern/b.boardlab'), 'erst der gewählte Speicherort entscheidet, was relativ in der Datei steht')
+  ok(fileStep({ board: 1, time: 5 }, 5) === null && fileStep({ board: 1, time: 5 }, 6) === 'load' && fileStep({ board: 1, time: 5 }, null) === 'gone' && fileStep({ board: 1, time: 5, gone: true }, null) === null && fileStep({ board: 1, time: 5, gone: true }, 5) === 'back', 'geänderte Dateien neu lesen, fehlende als fehlend zeigen')
+  ok(fileStep({ error: 'x' }, 5) === 'load' && fileStep({ error: 'x', time: 5 }, 5) === null && fileStep({ error: 'x', time: 5 }, 7) === 'load' && fileStep({ error: 'x' }, null) === null && fileStep(undefined, 5) === null, 'nach einem Lesefehler wird es wieder versucht, eine unbrauchbare Datei erst nach einer Änderung')
 }
 console.log('Aufstecken')
 const unten = platine('unten', 50, 40, [{ ref: 'J1', lib: 'PinSocket_1x04_P2.54mm_Vertical', x: 10, y: 8 }, { ref: 'J5', lib: 'PinSocket_1x04_P2.54mm_Vertical', x: 40, y: 8 }, { ref: 'J3', lib: 'PinSocket_2x04_P2.54mm_Vertical', x: 25, y: 20, rows: 2 }])
@@ -75,6 +91,11 @@ const unten = platine('unten', 50, 40, [{ ref: 'J1', lib: 'PinSocket_1x04_P2.54m
   ok(deckt(g, lg) && Object.entries(lg.plugs[0].map!).every(([x, y]) => x === y), 'zweireihig, passend gezeichnet: jede Nummer auf derselben Nummer')
   ok(deckt(k, lw) && lw.poses.get('b')!.flip && Object.entries(lw.plugs[0].map!).every(([x, y]) => x === y), 'zweireihig auf der Oberseite, Platine gewendet: passt ebenfalls')
   ok(deckt(k, lk) && lk.plugs[0].map!['1'] === '2' && lk.plugs[0].report!.counts.warn > 0, 'zweireihig, oben gezeichnet und durchgesteckt: Reihen sind vertauscht, das fällt auf')
+}
+{
+  // Beide Leisten oben gezeichnet, Platine gewendet: Die Reihen liegen vertauscht, Pin 1 trifft Pin 2. Eine halbe Drehung ist nie gemeint
+  const nr = [3, 4, 5, 6, 7, 20].map(cols => { const l = (name: string, lib: string) => platine(name, 60, 60, [{ ref: 'J1', lib, x: 10, y: 5, cols, rows: 2 }]), m = new Map([['a', l('a', 'PinHeader_2xN')], ['b', l('b', 'PinHeader_2xN')]]), p = layoutSystem(sys([P('J1', 'J1')]), m); return deckt(m, p) ? p.plugs[0].map!['1'] : '?' })
+  ok(nr.join() === '2,2,2,2,2,2', `2 × n mit gerader und ungerader Spaltenzahl: Pin 1 trifft Pin ${nr.join(', ')}`)
 }
 console.log('Was nicht passt')
 {
@@ -127,6 +148,9 @@ console.log('Gemeinsame Rechnung')
   const zwei = tagsOf({ boards: [{ ...s.boards[0], name: 'Mein Modul/1' }, { ...s.boards[1], name: 'Mein Modul 1' }] }); ok([...zwei.values()].join() === 'Mein_Modul_1,Mein_Modul_1_2', 'gleich klingende Namen bleiben auseinander')
   const next = { sources: { ...eigen.base.sources, 'Haupt:/+5V': 5.2 }, loads: [{ net: 'Modul:/+5V', typ: 0.1, ref: 'R2@Modul' }] }, d = benchDiff(eigen.base, next, eigen.tags)!; ok(d.sources?.['a:/+5V'] === 5.2 && Object.keys(d.sources).length === 1 && d.loads?.length === 2 && d.loads[0].ref === 'R2@b', 'gespeichert wird nur die Abweichung, mit der Kennung der Platine')
   const neu = new Map([['a', 'Neu'], ['b', 'Modul']]), z = benchJoin({ ...eigen.base }, d, neu); ok(z.sources?.['Neu:/+5V'] === 5.2 && z.loads?.length === 1 && z.loads[0].ref === 'R2@Modul', 'nach dem Umbenennen gelten die Angaben weiter, die entfernte Last bleibt entfernt')
+  const weg = benchDiff({ sources: { 'Haupt:/+5V': 5, 'Modul:/+5V': null }, ambient: 40 }, { sources: { 'Modul:/+5V': null } }, eigen.tags)!, da = benchJoin({ sources: { 'Haupt:/+5V': 5, 'Modul:/+5V': null }, ambient: 40 }, weg, eigen.tags)
+  ok(JSON.stringify(weg.sources) === '{"a:/+5V":null}' && da.sources!['Haupt:/+5V'] === null && da.ambient === 25, 'eine entfernte Quelle und eine entfernte Umgebungstemperatur kommen nicht wieder'); ok(benchDiff(eigen.base, eigen.base, eigen.tags) === undefined, 'ohne Abweichung steht nichts in der Datei')
+  const ohne = mergeSystem(s, m, [{ a: link.a, b: link.b, rows: link.rows, pitch: 2.54, cable: { ...c, area: 0.2 } }]); ok(ohne.open.length === 1 && /nur die Steckkontakte/.test(ohne.open[0]) && !k.open.length, 'Kabel ohne bekannte Ader: verbunden, aber als ungerechnet gemeldet')
   const mb = { ...s, bench: d }; ok(isDeepStrictEqual(loadSystem(saveSystem(mb)).bench, d), 'der Prüfstand übersteht Speichern und Laden')
 }
 console.log('Stückliste und Archiv')
@@ -137,11 +161,16 @@ console.log('Stückliste und Archiv')
   ok(it.length === 2 && it[1].ids.join() === 'p1,p2', 'zweimal dieselbe Datei ist eine Platine mit doppelter Stückzahl'); const r = l.find(x => x.lcsc === 'C100')!, k = l.find(x => x.lcsc === 'C200')!
   ok(r.count === 4 && r.refs.length === 4 && r.per[1].times === 2 && k.count === 3 && k.also?.join() === '100nF', 'gleiche Bestellnummer: eine Zeile, Stück je Gerät stimmt'); ok(l.some(x => !x.lcsc && x.count === 2), 'Teile ohne Nummer stehen auch darin')
   const p = priceSystem(it, l, 10, c => ({ prices: [{ qty: 1, price: 1 }, { qty: 40, price: 0.5 }], jlc: c === 'C100' ? 'extended' : 'basic' })); ok(Math.abs(p.parts - (40 * 0.5 + 30 * 1)) < 1e-9 && p.fee === 6, 'Staffel nach der ganzen Menge, Rüstgebühr je Platine'); ok(p.pcbs[1].need === 20 && priceSystem(it, l, 1, () => undefined).pcbs[0].order === PCB_MIN, 'Platinen: Bedarf und Mindestmenge')
+  const hst = (b: Board, w: Record<string, Record<string, string>>): Board => ({ ...b, footprints: b.footprints.map(f => w[f.ref] ? { ...f, props: { ...f.props, ...w[f.ref] } } : f) }), x1 = hst(platine('x', 50, 30, L('R1')), { R1: { LCSC: 'C300', MPN: 'RC0805-1K' } }), x2 = hst(platine('y', 50, 30, L('R7')), { R7: { MPN: 'rc0805-1k' } }), x3 = hst(platine('z', 50, 30, L('R9')), { R9: { LCSC: 'C301', MPN: 'RC0805-1K' } })
+  const bl = (...q: Board[]) => systemBom(systemItems({ boards: q.map((_, i) => ({ id: 'q' + i, name: 'P' + i, path: `C:\\x\\${i}.boardlab`, pose: { x: 0, y: 0, z: 0, rot: 0, flip: false } })) }, new Map(q.map((b, i) => ['q' + i, b]))))
+  ok(bl(x2, x1).length === 1 && bl(x2, x1)[0].lcsc === 'C300' && bl(x2, x1)[0].count === 2 && bl(x1, x2).length === 1, 'gleiche Teilenummer, nur auf einer Platine mit LCSC-Nummer: eine Zeile'); ok(bl(x1, x3, x2).length === 3, 'dieselbe Teilenummer unter zwei LCSC-Nummern: nicht geraten')
   const t = systemBomCsv(l, it, 10, []); ok(t.includes('"Stück für 10 Geräte"') && /"C100";"";"4";"40";"R1 R2";"R1"/.test(t) && t.includes('Leiterplatte Modul'), 'Tabelle mit Spalte je Platine')
   const pk = await fabPackage(a, { dx: 0.2, date: new Date(2026, 0, 1) }), bu = await releaseBundle(pk, { rev: 'A', date: new Date(2026, 0, 1) }), arch = await systemArchive(s, [{ item: it[0], project: saveProject(a), bundle: bu.zip }, { item: it[1], project: saveProject(b), stop: 'Umriss fehlt' }], { 'Stueckliste_gesamt.csv': t }, new Date(2026, 0, 1))
   const budget = { left: ZIP_LIMITS.total }, read = new Map(zipEntries(arch.zip).map(f => [f.name, unpack(arch.zip, f, budget)])), txt = (n: string) => new TextDecoder().decode(read.get(n)), back = loadSystem(txt('Gerät_ 1.boardsys'))
   ok(back.boards.map(x => x.path).join() === './Projekte/Haupt.boardlab,./Projekte/Modul.boardlab,./Projekte/Modul.boardlab' && loadProject(txt('Projekte/Haupt.boardlab')).footprints.length === 3, 'Verbund-Datei verweist auf die Platinen im Archiv, und die lassen sich laden')
   ok([...read.keys()].some(n => /^Platinen\/Haupt\/Fertigung\/.*_Gerber\.zip$/.test(n)) && /Umriss fehlt/.test(txt('Platinen/Modul/NICHT_BESTELLEN.txt')) && !!read.get('SHA256SUMS.txt'), 'Bestellpaket je Platine; ohne Paket steht der Grund da')
+  const boese = systemItems({ boards: [{ ...s.boards[0], id: '../../evil', name: '...' }, { ...s.boards[1], name: '../../evil' }] }, new Map([['../../evil', a], ['p1', b]])), flucht = await systemArchive({ ...s, name: '../weg' }, boese.map(item => ({ item: { ...item, name: item.name + '/../../../x' }, project: '{}', stop: '-' })), {}, new Date(2026, 0, 1)), texte = await systemArchive(s, [], { '../x.txt': '' }, new Date(2026, 0, 1)).then(() => '', e => (e as Error).message)
+  ok(boese.every(i => !/[\\/]/.test(i.name) && !/^\.*$/.test(i.name)) && flucht.files.every(n => !n.split('/').includes('..') && !n.startsWith('/')) && /führt aus dem Archiv/.test(texte), `Namen führen nie aus dem Archiv heraus (${boese.map(i => i.name).join(', ')})`)
   const here = process.platform === 'win32' ? 'C:\\g\\G.boardsys' : '/g/G.boardsys'; ok(nearBoards(here, txt('Gerät_ 1.boardsys'), p => /\.boardlab$/.test(p)).length >= 2, 'entpackt öffnet sich der Verbund ohne Rückfrage')
   const lay = layoutSystem(s, m), rep = systemReport({ sys: s, lay, cables: [], clash: null, nets: systemNets([], x => x), missing: ['Anzeige'], orders: [{ name: 'Haupt', state: 'bereit' }], date: new Date(2026, 0, 1) }); ok(/Nicht geladen .*Anzeige/.test(rep) && /## Zusammenstöße\n\nNicht geprüft/.test(rep), 'Bericht nennt Fehlendes und Ungeprüftes')
 }
@@ -151,16 +180,27 @@ console.log('Kabel')
   const a = platine('a', 50, 40, [{ ref: 'J1', lib: 'JST_XH_B4B-XH-A', x: 10, y: 8, nets: V4 }, { ref: 'J8', lib: 'JST_XH_B4B-XH-A', x: 30, y: 8, nets: V4 }]), b = platine('b', 50, 40, [{ ref: 'J2', lib: 'JST_XH_B4B-XH-A', x: 10, y: 8, nets: V4 }, { ref: 'J9', lib: 'JST_XH_B4B-XH-A', x: 30, y: 8, nets: V4 }])
   const strom = (x: Board, i: number): Board => ({ ...x, rules: { ...rulesOf(x), netCurrent: { ...rulesOf(x).netCurrent, '+5V': i } } }), K = (o: Partial<Cable> = {}): Cable => ({ a: { board: 'a', ref: 'J1' }, b: { board: 'b', ref: 'J2' }, mode: 'straight', len: 1000, area: 0.25, ...o })
   const s1 = { ...sys([]), cables: [K({ mode: 'custom', map: { '1': '1' } })] }; ok(isDeepStrictEqual(loadSystem(saveSystem(s1)), s1), 'Kabel überstehen Speichern und Laden')
-  const r = cableReport(strom(a, 1), b, K(), 'B'), v = r.supplies[0]; ok(Math.abs(v.total! - 0.158) < 1e-6 && v.level === 'warn' && Math.abs(v.pct! - 3.16) < 0.01, `1 m, 0,25 mm², 1 A hin und zurück: ${v.text}`)
+  const r = cableReport(strom(a, 1), b, K(), 'B'), v = r.supplies[0]; ok(Math.abs(v.total! - (0.158 + 4 * 0.02)) < 1e-6 && v.level === 'warn' && Math.abs(v.pct! - 4.76) < 0.01, `1 m, 0,25 mm², 1 A hin und zurück, je Ader zwei Kontakte: ${v.text}`)
   ok(cableReport(strom(a, 1), b, K({ len: 300 }), 'B').supplies[0].level === 'ok', '30 cm: unter 3 %'); ok(cableReport(strom(a, 5), b, K({ len: 100 }), 'B').notes.some(n => /Ader 2 .*5 A über dem Richtwert 4 A/.test(n.text)), 'zu viel Strom für die Ader')
   ok(/nicht geprüft/.test(cableReport(a, b, K(), 'B').supplies[0].text) && cableReport(a, b, K(), 'B').supplies[0].level === 'info', 'ohne Strom: nicht geprüft statt in Ordnung')
   ok(cableReport(strom(a, 1), b, K({ mode: 'reverse' }), 'B').counts.error > 0, 'verdrehtes Kabel meldet Fehler'); ok(cableReport(a, b, K({ mode: 'custom', map: { '2': '2', '3': '3' } }), 'B').notes.some(n => n.level === 'error' && /keine Masse/.test(n.text)), 'Versorgung ohne Masse im Kabel')
   ok(cableReport(a, b, K({ len: 50 }), 'B', 80).notes.some(n => /zu kurz/.test(n.text)) && !cableReport(a, b, K(), 'B', 80).notes.some(n => /zu kurz/.test(n.text)), 'zu kurzes Kabel')
+  const fremd = cableReport(strom(a, 9), b, K({ area: 0.2 }), 'B'), leer = cableReport(strom(a, 9), b, K({ area: 0 }), 'B'); ok(fremd.supplies[0].total === undefined && fremd.supplies[0].level === 'info' && fremd.notes.some(n => n.level === 'warn' && /0,2 mm² ist kein Wert.*nicht geprüft/.test(n.text)) && leer.notes.some(n => /Querschnitt der Adern fehlt/.test(n.text)), 'unbekannter Querschnitt: nachgefragt statt mit einem anderen gerechnet')
+  {
+    // A speist 5 V, B speist 3,3 V zurück: In der Masse fließt nur der Unterschied
+    const zwei = ['GND', '+5V', '+3V3', 'SDA'], regler = (n: string) => importKicadPcb(`(kicad_pcb (version 20221018) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "") ${NETS.map((x, i) => `(net ${i + 1} "${x}")`).join(' ')} (footprint "Package_TO_SOT_SMD:SOT-223-3_TabPin2" (layer "F.Cu") (at 30 30) (property "Reference" "U1" (at 0 0) (layer "F.SilkS")) (property "Value" "${n === '+5V' ? 'AMS1117-5.0' : 'AMS1117-3.3'}" (at 0 0) (layer "F.Fab")) ${['GND', n, 'EN'].map((x, i) => `(pad "${i + 1}" smd rect (at 0 ${i * 2.3}) (size 2 1.5) (layers "F.Cu") (net ${NETS.indexOf(x) + 1} "${x}"))`).join(' ')}))`, 'r').footprints[0]
+    const mk = (ref: string, n: string | null): Board => { const x = platine(ref, 50, 40, [{ ref, lib: 'JST_XH_B4B-XH-A', x: 10, y: 8, nets: zwei }, { ref: 'J8', lib: 'JST_XH_B4B-XH-A', x: 30, y: 8, nets: zwei }]); return { ...x, footprints: n ? [...x.footprints, regler(n)] : x.footprints, rules: { ...rulesOf(x), netCurrent: { ...rulesOf(x).netCurrent, '+5V': 1, '+3V3': 0.4 } } } }
+    const gegen = cableReport(mk('J1', '+5V'), mk('J2', '+3V3'), K(), 'B'), offen = cableReport(mk('J1', null), mk('J2', null), K(), 'B'), R = 0.079 + 0.04, m = (r: typeof gegen) => r.wires.find(w => w.net === 'GND')!.amps!, v5 = (r: typeof gegen, n = '+5V') => r.supplies.find(x => x.net === n)!
+    ok(Math.abs(m(gegen) - 0.6) < 1e-9 && Math.abs(v5(gegen).total! - R * 1.6) < 1e-9 && Math.abs(v5(gegen, '+3V3').total! - R * (0.4 - 0.6)) < 1e-9 && /zu viel/.test(v5(gegen, '+3V3').text), `gegenläufige Versorgungen: ${m(gegen)} A in der Masse. ${gegen.supplies.map(x => x.text).join(' | ')}`)
+    ok(Math.abs(m(offen) - 1.4) < 1e-9 && Math.abs(v5(offen).total! - R * 2.4) < 1e-9 && /Richtung der Ströme nicht bekannt/.test(v5(offen).text), 'Richtung unbekannt: ungünstigster Fall, und das steht dabei')
+  }
   const rows = (x: Board, y: Board, c: Cable) => cableReport(x, y, c, 'B').rows, nm = (i: string) => i.toUpperCase()
   const nurSig = systemNets([{ ...K(), rows: rows(a, b, K({ mode: 'custom', map: { '3': '3', '4': '4' } })) }], nm); ok(nurSig.findings.length === 1 && /keine gemeinsame Masse/.test(nurSig.findings[0].text), 'Signale ohne gemeinsame Masse'); ok(!systemNets([{ ...K(), rows: rows(a, b, K()) }], nm).findings.length, 'mit Masse: nichts zu melden')
   // A 5 V – B reicht durch ein Signalnetz – C 3,3 V: Nachbarn sehen nur Versorgung auf Signal
   const fn = (kind: 'supply' | 'signal' | 'gnd', net: string, x?: number) => ({ kind, net, v: x, pinsOfNet: 1 }), e = (board: string) => ({ board, ref: 'J' }), row = (fa: ReturnType<typeof fn>, fb: ReturnType<typeof fn>) => ({ a: '1', b: '1', fa, fb, level: 'ok' as const, text: '' })
   const ueber = systemNets([{ a: e('a'), b: e('b'), rows: [row(fn('supply', '+5V', 5), fn('signal', 'X')), row(fn('gnd', 'GND'), fn('gnd', 'GND'))] }, { a: e('b'), b: e('c'), rows: [row(fn('signal', 'X'), fn('supply', '+3V3', 3.3)), row(fn('gnd', 'GND'), fn('gnd', 'GND'))] }], nm)
+  const minus = (x: number, y: number) => systemNets([{ a: e('a'), b: e('b'), rows: [row(fn('supply', 'V-', x), fn('signal', 'X')), row(fn('gnd', 'GND'), fn('gnd', 'GND'))] }, { a: e('b'), b: e('c'), rows: [row(fn('signal', 'X'), fn('supply', 'VEE', y)), row(fn('gnd', 'GND'), fn('gnd', 'GND'))] }], nm).findings.length
+  ok(!minus(-12, -11.5) && minus(-12, -5) === 1 && minus(-5, 5) === 1 && !minus(12, 11.5), 'negative Spannungen haben dieselbe Toleranz wie positive')
   ok(ueber.findings.length === 1 && /C \+3V3 mit 3,3 V an A \+5V mit 5 V/.test(ueber.findings[0].text) && ueber.nets[0].members.length === 3, 'Spannungskonflikt erst über die dritte Platine')
 }
 console.log('Zusammenstöße')
@@ -171,8 +211,17 @@ console.log('Zusammenstöße')
   ok(!frei.list.length && frei.bodies > 3, `8 mm hoch unter 11 mm Abstand: frei (${frei.bodies} Körper verglichen)`)
   ok(hoch.list.length === 1 && hoch.list[0].a.ref === 'C1' && hoch.list[0].b.ref === '' && Math.abs(hoch.list[0].depth - 1.6) < 0.01, '14 mm hoch: stößt durch die obere Platine')
   ok(hoch.list[0].guess && hoch.gapGuess && !run(teil(unten, 'C1', 20, 15, 14), oben, P('J1', 'J2', { gap: 11 })).list[0].guess, 'mit Richtwert für den Abstand nur geschätzt, mit eingetragenem Abstand sicher'); ok(!neben.list.length, 'neben der oberen Platine: frei')
+  // Schräg im Raum überdecken sich die Hüllrechtecke weit, die Körper aber nur um den angegebenen Betrag
+  const schraeg = (ov: number) => { const q = rotate({ x: 17 + 20 - ov, y: 0 }, 45), s: System = { name: 'T', plugs: [], boards: [{ id: 'a', path: 'a', pose: { x: 0, y: 0, z: 0, rot: 45, flip: false } }, { id: 'b', path: 'b', pose: { x: q.x, y: q.y, z: 9, rot: 45, flip: false } }] }, m = new Map([['a', teil(unten, 'C1', 40, 20, 14)], ['b', platine('leer', 40, 30, [])]]); return findClashes(s, m, layoutSystem(s, m)).list.filter(c => c.a.ref === 'C1').length }
+  ok(schraeg(0.05) === 0 && schraeg(0.3) === 1 && schraeg(-0.05) === 0, 'Berührung unter 0,1 mm zählt auch bei schräger Lage nicht')
+  // Dritte Platine 4 mm über einer, deren Stiftleiste oben gezeichnet, aber nach unten durchgesteckt ist
+  const auf = platine('auf', 40, 30, [{ ref: 'J2', lib: 'PinHeader_1x04_P2.54mm_Vertical', x: 5, y: 5 }]), drei = (through?: 'b') => { const m = new Map([['a', unten], ['b', auf], ['c', platine('c', 60, 60, [])]]), s = sys([P('J1', 'J2', { gap: 11, ...(through ? { through } : {}) })], 3), z = layoutSystem(s, m).poses.get('b')!; s.boards[2].pose = { ...z, z: z.z + 1.6 + 4 }; return findClashes(s, m, layoutSystem(s, m)).list.filter(c => c.a.ref === 'J2' || c.b.ref === 'J2').length }
+  ok(drei('b') === 0 && drei() === 0 && run(unten, auf, P('J1', 'J2', { gap: 11, through: 'b' })).list.length === 0, 'durchgesteckte Leiste: Ihr Körper sitzt unter der Platine, nicht darüber')
+  const elko = teil(unten, 'C1', 20, 15, 14), ek = { ...elko, footprints: elko.footprints.map(f => { if (f.ref !== 'C1') return f; const g = { ...f, lib: 'Capacitor_THT:CP_Radial_D10.0mm_P5.00mm', value: '100u', models: [{ path: 'CP_Radial_D10.0mm_P5.00mm.wrl', offset: [0, 0, 0], scale: [1, 1, 1], rotate: [0, 0, 0] }] } as Board['footprints'][number]; return { ...g, body: { ...f.body!, minX: -5, minY: -5, maxX: 5, maxY: 5, sig: bodySig(g) } } }) }
+  const eg = run(ek, oben, P('J1', 'J2', { gap: 8 })).list.find(c => c.a.ref === 'C1' || c.b.ref === 'C1'); ok(eg?.guess === true, 'Elko ohne genannte Höhe: Zusammenstoß nur vermutet')
   const z2 = platine('z', 50, 40, [{ ref: 'J2', lib: 'PinHeader_1x04_P2.54mm', x: 40, y: 8, side: 'B' }, { ref: 'J6', lib: 'PinHeader_1x04_P2.54mm', x: 10, y: 8, side: 'B' }]), halb = run(unten, z2, P('J1', 'J6'))
   ok(halb.open.length === 1 && halb.open[0].a.ref === 'J5' && halb.open[0].b.ref === 'J2' && !halb.list.length && !frei.open.length, 'zweite Leiste liegt auf, ist aber nicht verbunden: Vorschlag statt Zusammenstoß')
+  const lose = { ...z2, footprints: z2.footprints.map(f => f.ref === 'J2' ? { ...f, dnp: true } : f) }; ok(!run(unten, lose, P('J1', 'J6')).open.length, 'nicht bestückte Leisten werden nicht zum Verbinden vorgeschlagen')
   const lang = teil(oben, 'C9', 20, 15, 4), zwei = run(teil(unten, 'C1', 20, 15, 8), { ...lang, footprints: lang.footprints.map(f => { if (f.ref !== 'C9') return f; const g = { ...f, side: 'bottom' as const }; return { ...g, body: { ...g.body!, sig: bodySig(g) } } }) })
   ok(zwei.list.some(c => c.a.ref === 'C1' && c.b.ref === 'C9' && Math.abs(c.depth - 1) < 0.01), 'zwei Bauteile, die sich zwischen den Platinen treffen')
   const m = new Map([['a', unten], ['b', oben]]), s0: System = { ...sys([]), boards: sys([]).boards.map(b => ({ ...b, pose: { x: 0, y: 0, z: 0, rot: 0, flip: false } })) }; ok(findClashes(s0, m, layoutSystem(s0, m)).list.some(c => !c.a.ref && !c.b.ref), 'zwei Platinen am selben Ort')

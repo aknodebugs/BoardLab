@@ -100,6 +100,7 @@ function taken(d: Derived, s: CaseSettings, face: CaseFace, f: FaceFrame, posts:
     if (!flat && o.kind === 'side' && o.n && o.width && o.n.x * f.n[0] + o.n.y * f.n[1] > 0.9) { const p = uv(o.c.x, o.c.y, (o.z0 + o.z1) / 2); out.push({ u: p.u, v: p.v, hu: Math.max(o.width, o.pocket?.w ?? 0) / 2, hv: Math.max(o.z1 - o.z0, o.pocket?.h ?? 0) / 2 }) }
   }
   if (vents && s.ventsOn) for (const v of s.vents) if (v.face === face) out.push(ventBox(v))
+  for (const c of s.cuts) if (c.face === face) out.push({ u: c.u, v: c.v, hu: c.w / 2, hv: (c.shape === 'circle' ? c.w : c.h) / 2 })
   if (s.fan?.on && s.fan.face === face) { const h = Math.max(s.fan.size, FANS[s.fan.size]?.holes ?? 0) / 2 + 0.5; out.push({ u: s.fan.u, v: s.fan.v, hu: h, hv: h }) }
   for (const t of s.texts) if (t.face === face && t.text.trim()) { const e = textExtent(t.text, t.size), q = quarter(t.rot); out.push({ u: t.u, v: t.v, hu: (q ? e.h : e.w) / 2, hv: (q ? e.w : e.h) / 2 }) }
   return out
@@ -116,7 +117,7 @@ export function placeLabels(board: Board, d: Derived, s: CaseSettings, top: Face
   const boxAt = (text: string, size: number, rot: number, u: number, v: number): Box => { const e = textExtent(text, size), q = quarter(rot); return { u, v, hu: (q ? e.h : e.w) / 2, hv: (q ? e.w : e.h) / 2 } }
   // Kanten zuerst: ihre Schrift hat nur an einer Stelle Sinn, die der Deckelöffnungen weicht aus; Taster und LEDs vor Leisten
   const rank = (o: Opening) => o.kind === 'side' ? 0 : o.what === 'switch' ? 1 : o.what === 'led' ? 2 : 3
-  const list = d.openings.filter(o => o.on && o.what !== 'terminal-top' && s.openings[o.key]?.text !== false).sort((a, b) => rank(a) - rank(b))
+  const list = d.openings.filter(o => o.on && o.what !== 'terminal-top' && o.what !== 'window' && o.kind !== 'bottom' && s.openings[o.key]?.text !== false).sort((a, b) => rank(a) - rank(b))
   for (const o of list) {
     const f = board.footprints.find(x => x.ref === o.ref)
     const texts = f ? openingTexts(board, f, o, s.openings[o.key]?.label) : [o.label]

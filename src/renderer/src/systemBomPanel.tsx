@@ -4,6 +4,7 @@ import type { Board } from '@core/model'
 import { fabOptionsFor } from '@core/export/gerber'
 import { saveProject } from '@core/edit/project'
 import { PCB_MIN, priceSystem, systemBom, systemBomCsv, systemItems, type SysItem } from '@core/system/bom'
+import { safeName } from '@core/system/system'
 import type { ArchivePart } from '@core/system/archive'
 import type { Cable, System } from '@core/system/system'
 import { gapReason } from '@core/export/bomPrice'
@@ -29,7 +30,7 @@ export function SystemBom({ sys, boards, cables, report, step }: { sys: System; 
   useEffect(() => stop, []) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setOrders(null); setMsg('') }, [items])
   const named = (e: Cable['a']) => `${e.ref} (${sys.boards.find(b => b.id === e.board)?.name ?? e.board})`, csv = () => systemBomCsv(lines, items, n, cables.map(k => ({ ...k, name: `${named(k.c.a)} – ${named(k.c.b)}` })))
-  const saveCsv = async () => { setErr(''); try { const f = await saveNamed(`${sys.name.replace(/[\\/:*?"<>|]/g, '_')}_Stueckliste.csv`, '\uFEFF' + csv()); if (f) setMsg(`Gespeichert: ${f}`) } catch (e) { setErr(`Nicht gespeichert: ${errText(e)}`) } }
+  const saveCsv = async () => { setErr(''); try { const f = await saveNamed(`${safeName(sys.name, 'Verbund')}_Stueckliste.csv`, csv()); if (f) setMsg(`Gespeichert: ${f}`) } catch (e) { setErr(`Nicht gespeichert: ${errText(e)}`) } }
 
   /** Eine Platine nach der anderen im Hintergrund erzeugen, prüfen und packen, zuletzt alles zusammen */
   const archive = async () => {
@@ -69,7 +70,8 @@ export function SystemBom({ sys, boards, cables, report, step }: { sys: System; 
     <table className="tbl"><tbody>
       <tr><td>Bauteile für {n} {n === 1 ? 'Gerät' : 'Geräte'}{gaps > 0 && <small className="warn">ohne {gaps} {gaps === 1 ? 'Position' : 'Positionen'} ohne Preis</small>}</td><td className="pr">{gaps ? 'mindestens ' : ''}{usd(p.parts)}</td></tr>
       {p.pcbs.map(x => <tr key={x.name}><td>Leiterplatte {x.name}<small>{x.order} Stück{x.order > x.need ? `, gebraucht ${x.need}, Mindestmenge ${PCB_MIN}` : ''} · {x.note}</small></td><td className="pr">{usd(x.usd)}</td></tr>)}
-      {p.fee > 0 && <tr><td>Rüstgebühr für Extended-Teile<small>nur wenn JLCPCB bestückt, je Platine einzeln</small></td><td className="pr">{usd(p.fee)}</td></tr>}
+      {p.fee > 0 && <tr><td>Rüstgebühr für Extended-Teile<small>nur wenn JLCPCB bestückt, je Platine einzeln. Teile zum Durchstecken zählen mit, für sie kann sie entfallen</small></td><td className="pr">{usd(p.fee)}</td></tr>}
+      <tr><td><b>Zusammen</b></td><td className="pr"><b>{gaps ? 'mindestens ' : ''}{usd(p.parts + p.pcb + p.fee)}</b></td></tr>
     </tbody></table>
     <p className="hint">Grobe Schätzung in US-Dollar ohne Bestückung, Versand und Steuern. Verbindlich ist nur der Preis im Bestellformular.{priceBusy ? ` ${priceBusy}` : ''} {failed && !priceBusy && <button className="link" onClick={() => fetchOnline(true)}>Preise erneut abfragen</button>}</p>
     <button className="wide" onClick={() => void saveCsv()}>Stückliste speichern (CSV) …</button>

@@ -11,7 +11,8 @@ import { benchDiff, benchJoin, mergeSystem, type SysLink } from '@core/system/me
 import { systemReport } from '@core/system/report'
 import type { PartLibrary } from '@core/parts/resolve'
 import { planModels, withBodies, type Box3 } from '@core/library/partModels'
-import { absPath, freeSpot, layoutSystem, loadSystem, partnersFor, place, relPath, saveSystem, SYSTEM_EXT, type Cable, type Layout, type Plug, type PlugState, type Pose, type System } from '@core/system/system'
+import { absPath, freeSpot, layoutSystem, loadSystem, partnersFor, place, saveSystem, SYSTEM_EXT, type Cable, type Layout, type Plug, type PlugState, type Pose, type System } from '@core/system/system'
+import { fileStep, type FileStand } from '@core/system/watch'
 import { Workbench } from './bench/workbench'
 import { NumIn } from './caseFields'
 import { errText, useNow, useOnce } from './asyncGuard'
@@ -34,7 +35,7 @@ const KEEP = 'boardlab:verbund', EMPTY: System = { name: 'Verbund', boards: [], 
 /** zählt geöffnete Verbünde: Ausprobiertes im Prüfstand gehört zu genau einem, auch über Speichern und Schließen des Fensters hinweg */
 let docNo = 0
 interface Doc { sys: System; path: string | null; /** zuletzt gespeicherter Inhalt */ saved: string }
-interface Loaded { board?: Board; error?: string; time?: number | null }
+interface Loaded extends FileStand { board?: Board }
 const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase()
 const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
 const text = (s: System) => saveSystem(s)
@@ -94,19 +95,29 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
   const [tab, setTab] = useState<Tab>('build'), steps = useRef(new Map<string, () => ReturnType<typeof stepInputOf>>())
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null), once = useOnce(), now = useNow({ doc }), dirty = text(sys) !== doc.saved
   useEffect(() => { remember(KEEP, JSON.stringify(doc)) }, [doc])
-  const edit = (s: System) => { past.current = [...past.current.slice(-49), sys]; setDoc(d => ({ ...d, sys: s })) }
-  const undo = () => { const s = past.current.pop(); if (s) setDoc(d => ({ ...d, sys: s })) }
+  // Nach einem Dialog gilt der Stand von jetzt, nicht der beim Öffnen des Dialogs
+  const edit = (s: System) => { past.current = [...past.current.slice(-49), now.current?.doc.sys ?? sys]; setDoc(d => ({ ...d, sys: s })) }
+  // Der Name wird nicht zurückgenommen: Er steht nicht im Verlauf und ginge sonst mit dem nächsten Schritt verloren
+  const undo = () => { const s = past.current.pop(); if (s) setDoc(d => ({ ...d, sys: { ...s, name: d.sys.name } })) }
 
   // ---------- Platinen lesen; geänderte Dateien beim Zurückkehren ins Fenster neu ----------
+  const loading = useRef(new Set<string>())
   const load = useCallback(async (p: string) => {
-    try { const f = await readBoardPath(p), [time] = await systemFiles.times([p]); setRead(r => ({ ...r, [p]: f ? { board: importBoard(f.name, f.bytes, f), time } : { error: 'nicht gefunden oder noch nicht freigegeben' } })) }
-    catch (e) { setRead(r => ({ ...r, [p]: { ...r[p], error: errText(e) } })) }
+    if (loading.current.has(p)) return
+    loading.current.add(p); let time: number | null | undefined
+    // Zeitstempel vor dem Lesen: Ändert sich die Datei dabei, fällt es beim nächsten Blick auf. Er gilt erst nach dem Lesen, damit eine
+    // gesperrte Datei gleich wieder versucht wird, eine unbrauchbare aber erst, wenn sie sich ändert
+    try { const [t] = await systemFiles.times([p]), f = await readBoardPath(p); time = t; const board = f && importBoard(f.name, f.bytes, f); setRead(r => ({ ...r, [p]: board ? { board, time } : { ...r[p], error: 'nicht gefunden oder noch nicht freigegeben', time } })) }
+    catch (e) { const error = errText(e); setRead(r => ({ ...r, [p]: { ...r[p], error, time } })) } finally { loading.current.delete(p) }
   }, [])
   const asked = useRef(new Set<string>())
   useEffect(() => { for (const b of sys.boards) if (!asked.current.has(b.path)) { asked.current.add(b.path); void load(b.path) } }, [sys.boards, load])
   const seen = useRef(read); seen.current = read
   useEffect(() => {
-    const look = async () => { const l = Object.keys(seen.current).filter(p => seen.current[p].board), t = await systemFiles.times(l); l.forEach((p, i) => { if (t[i] && t[i] !== seen.current[p].time) void load(p) }) }
+    const look = async () => {
+      const l = Object.keys(seen.current); let t: (number | null)[]; try { t = await systemFiles.times(l) } catch { return /* beim nächsten Mal wieder */ }
+      l.forEach((p, i) => { const s = fileStep(seen.current[p], t[i]); if (s === 'load') void load(p); else if (s) setRead(r => r[p] ? { ...r, [p]: { ...r[p], gone: s === 'gone' } } : r) })
+    }
     const on = () => void look(); window.addEventListener('focus', on); const t = window.setInterval(on, 5000)
     return () => { window.removeEventListener('focus', on); window.clearInterval(t) }
   }, [load])
@@ -131,14 +142,15 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
   const ready = useCallback((id: string, s: string, h: boolean, m: Board) => { setMeasured(x => ({ ...x, [id]: { of: nowBoards.current.get(id)!, board: m } })); setStand(x => ({ ...x, [id]: s })); setHalted(x => ({ ...x, [id]: h })); setBodies(n => n + 1) }, [])
 
   // ---------- Bearbeiten ----------
+  const have = async (p: string, board: Board) => { asked.current.add(p); const [time] = await systemFiles.times([p]).catch(() => [null]); setRead(r => ({ ...r, [p]: { board, time } })) }
   const put = (p: string, name: string, b: Board | null) => {
     const cur = now.current?.doc.sys ?? sys, x = b ?? read[p]?.board; let n = cur.boards.length + 1; while (cur.boards.some(q => q.id === 'p' + n)) n++
-    if (b && !same(p, openPath)) { asked.current.add(p); void load(p) }
+    if (b && !same(p, openPath)) { asked.current.add(p); void have(p, b) }
     setPick('p' + n); edit({ ...cur, boards: [...cur.boards, { id: 'p' + n, path: p, name, pose: x ? freeSpot(cur, boards, x) : { x: 0, y: 0, z: 0, rot: 0, flip: false } }] })
   }
-  const add = () => once.run(async () => { setMsg(''); try { const f = await pickOtherBoard(); if (!f) return; if (!f.path) { setMsg('Platinen lassen sich nur in der Desktop-Anwendung zu einem Verbund verbinden.'); return } put(f.path, importBoard(f.name, f.bytes, f).name || f.name, importBoard(f.name, f.bytes, f)) } catch (e) { setMsg(`Platine nicht lesbar: ${errText(e)}`) } })
+  const add = () => once.run(async () => { setMsg(''); try { const f = await pickOtherBoard(); if (!f) return; if (!f.path) { setMsg('Platinen lassen sich nur in der Desktop-Anwendung zu einem Verbund verbinden.'); return } const b = importBoard(f.name, f.bytes, f); put(f.path, b.name || f.name, b) } catch (e) { setMsg(`Platine nicht lesbar: ${errText(e)}`) } })
   const addOpen = () => once.run(async () => { if (!open || !openPath) return; await systemFiles.allow(openPath); put(openPath, open.name || fileName(openPath), open) })
-  const swap = (id: string) => once.run(async () => { const f = await pickOtherBoard().catch(e => { setMsg(errText(e)); return null }); if (!f?.path) return; const cur = now.current?.doc.sys ?? sys; asked.current.add(f.path); await load(f.path); edit({ ...cur, boards: cur.boards.map(b => b.id === id ? { ...b, path: f.path! } : b) }) })
+  const swap = (id: string) => once.run(async () => { setMsg(''); const f = await pickOtherBoard().catch(e => { setMsg(errText(e)); return null }); if (!f?.path) return; try { await have(f.path, importBoard(f.name, f.bytes, f)) } catch (e) { setMsg(`Platine nicht lesbar: ${errText(e)}`); return } const cur = now.current?.doc.sys ?? sys; edit({ ...cur, boards: cur.boards.map(b => b.id === id ? { ...b, path: f.path! } : b) }) })
   const setPose = (id: string, p: Partial<Pose>) => edit({ ...sys, boards: sys.boards.map(b => b.id === id ? { ...b, pose: { ...b.pose, ...p } } : b) })
   const setPlug = (i: number, p: Plug | null) => {
     // Gelöst bleibt die Platine, wo sie gerade steht
@@ -149,12 +161,10 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
     setMsg('')
     const s = sys, f = path && !as ? path : null
     try {
-      const out = (to: string) => text({ ...s, boards: s.boards.map(b => ({ ...b, path: relPath(to, b.path) })) })
-      const r = await systemFiles.save(f, `${s.name}.${SYSTEM_EXT}`, out(f ?? ''), path ?? undefined)
+      // Mit vollen Pfaden: Erst das Hauptprogramm kennt den Speicherort und schreibt Platinen daneben relativ
+      const r = await systemFiles.save(f, `${s.name}.${SYSTEM_EXT}`, text(s), path ?? undefined)
       if (!r) return
       if ('changed' in r) { setMsg('Die Datei wurde inzwischen anderswo geändert. Bitte „Speichern unter …“ nehmen.'); return }
-      // Neuer Ort: Verweise auf Platinen daneben sollen von dort aus stimmen
-      if (!f) await systemFiles.save(r.path, '', out(r.path))
       setDoc(d => ({ ...d, path: r.path, saved: text(s) }))
     } catch (e) { setMsg(`Nicht gespeichert: ${errText(e)}`) }
   })
@@ -162,7 +172,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
   const start = (what: 'open' | 'new') => { if (dirty && sys.boards.length) { setLeave(what); return } go(what) }
   const go = (what: 'open' | 'new') => { setLeave(null); void once.run(async () => {
     setMsg('')
-    const fresh = (d: Doc) => { docNo++; past.current = []; asked.current.clear(); setRead({}); setPick(null); count.current = 0; setDoc(d) }
+    const fresh = (d: Doc) => { docNo++; past.current = []; asked.current.clear(); setRead({}); setStand({}); setHalted({}); setMeasured({}); boxes.current.clear(); setDrag(null); setSpot(null); setPick(null); count.current = 0; setDoc(d) }
     if (what === 'new') { fresh({ sys: EMPTY, path: null, saved: text(EMPTY) }); return }
     try { const f = await systemFiles.open(); if (!f) return; const s = loadSystem(f.text), full = { ...s, boards: s.boards.map(b => ({ ...b, path: absPath(f.path, b.path) })) }; fresh({ sys: full, path: f.path, saved: text(full) }) } catch (e) { setMsg(errText(e)) }
   }) }
@@ -201,6 +211,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
   const report = (orders: { name: string; state: string }[]) => systemReport({ sys, lay, cables: cables.map((c, i) => ({ c, ...cabled[i] })), clash: lastClash.current, nets, missing: sys.boards.filter(b => !boards.has(b.id)).map(b => b.name ?? b.id), orders, date: new Date() })
   useEffect(() => { setSpot(null) }, [sys, boards])
   useEffect(() => { scene?.mark(spot?.at ?? null) }, [scene, spot, tab])
+  const gone = sys.boards.filter(b => boards.has(b.id) && !same(b.path, openPath) && read[b.path]?.gone).map(b => b.name ?? b.id)
   const name = (id: string) => sys.boards.find(b => b.id === id)?.name ?? id
   const errors = lay.plugs.reduce((n, p) => n + (p.ok ? p.report?.counts.error ?? 0 : 1), 0) + cabled.reduce((n, c) => n + (c.r?.counts.error ?? 1), 0)
   return <div className="dlgback sysback"><div className="sysview" ref={root} tabIndex={-1} onKeyDown={keys} onPointerDown={e => { if (!(e.target as HTMLElement).closest('input, select, button')) root.current?.focus({ preventScroll: true }) }} role="dialog" aria-label="Mehrere Platinen" data-help="system">
@@ -220,17 +231,19 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
       </div>
       <aside className={tab === 'bench' ? 'wide' : ''}>
         <div className="seg small systabs" role="tablist" aria-label="Bereiche des Verbunds">{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+        {gone.length > 0 && <p className="hint warn" role="alert">Die Datei fehlt: {gone.join(', ')}. Gezeigt und gerechnet wird der zuletzt gelesene Stand. Liegt sie wieder am alten Ort, geht es von selbst weiter.</p>}
         {tab === 'bom' && <SystemBom sys={sys} boards={boards} cables={cables.map((c, i) => ({ c, wires: cabled[i].r?.wires.length ?? 0 }))} report={report} step={id => steps.current.get(id)?.()} />}
         {tab === 'bench' && (!bench ? <p className="hint">Erst Platinen hinzufügen, dann lässt sich der ganze Verbund rechnen.</p> : <>
           <p className="hint">Alle Platinen zusammen gerechnet, jeder Steckkontakt mit 20 mΩ, Kabel mit ihrer Länge und Ader (Richtwerte). Leiterbahnen prüft jede Platine für sich unter „Messen“.</p>
           {loose.length > 0 && <p className="hint warn">Hier nicht verbunden gerechnet, weil die Verbindung noch nicht stimmt: {loose.join(', ')}.</p>}
           {sys.boards.length > boards.size && <p className="hint warn">Nicht geladen und darum nicht mitgerechnet: {sys.boards.filter(b => !boards.has(b.id)).map(b => b.name ?? b.id).join(', ')}.</p>}
+          {merged!.open.map((t, i) => <p key={i} className="hint warn">{t}</p>)}
           {merged!.notes.length > 0 && <details><summary>{merged!.notes.length} {merged!.notes.length === 1 ? 'Einspeisung' : 'Einspeisungen'} weggelassen</summary>{merged!.notes.map((t, i) => <p key={i} className="hint">{t}</p>)}</details>}
           <Workbench system={'verbund:' + docNo} board={bench} lib={parts} showPart={showPart} undo={past.current.length ? undo : undefined} onChange={b => { const { bench: _, ...rest } = sys, d = benchDiff(merged!.base, b.bench, merged!.tags); edit(d ? { ...rest, bench: d } : rest) }} />
         </>)}
         {tab === 'build' && <>
         <h2>Platinen</h2>
-        {sys.boards.map(b => <BoardCard key={b.id} b={b} on={pick === b.id} pick={() => setPick(b.id)} board={boards.get(b.id)} error={!boards.has(b.id) ? read[b.path]?.error : undefined} live={same(b.path, openPath)} held={lay.held.has(b.id)} pose={lay.poses.get(b.id) ?? b.pose} stand={stand[b.id]}
+        {sys.boards.map(b => <BoardCard key={b.id} b={b} on={pick === b.id} pick={() => setPick(b.id)} board={boards.get(b.id)} error={same(b.path, openPath) ? undefined : read[b.path]?.error} live={same(b.path, openPath)} held={lay.held.has(b.id)} pose={lay.poses.get(b.id) ?? b.pose} stand={stand[b.id]}
           setPose={p => setPose(b.id, p)} swap={() => void swap(b.id)} remove={() => { setPick(null); edit({ ...sys, boards: sys.boards.filter(x => x.id !== b.id).map(x => lay.held.has(x.id) ? { ...x, pose: lay.poses.get(x.id)! } : x), plugs: sys.plugs.filter(p => p.a.board !== b.id && p.b.board !== b.id), ...(sys.cables ? { cables: sys.cables.filter(p => p.a.board !== b.id && p.b.board !== b.id) } : {}) }) }} />)}
         {sys.boards.some(b => halted[b.id]) && <p className="hint warn">Die Suche nach 3D-Modellen kam nicht bis zum Ende: EasyEDA bremst oder ist nicht erreichbar. <button className="link" onClick={() => { forgetFailed(); setHalted({}); setAgain(n => n + 1) }}>Erneut suchen</button></p>}
         <button className="wide" onClick={() => void add()}>Platine hinzufügen …</button>
@@ -255,7 +268,7 @@ function BoardCard({ b, on, pick, board, error, live, held, pose, stand, setPose
   const f = (k: 'x' | 'y' | 'z' | 'rot', label: string, unit: string) => <label><span>{label}</span><NumIn value={Math.round(pose[k] * 100) / 100} step={k === 'rot' ? 90 : 1} min={-5000} max={5000} label={`${label} von ${b.name ?? b.id}`} onCommit={v => v !== undefined && setPose({ [k]: v })} /><em>{unit}</em></label>
   return <div className={'selcard syscard' + (on ? ' on' : '')} onClick={pick}>
     <div className="big">{b.name ?? b.id}<small title={b.path}>{fileName(b.path)}{live ? ' · gerade geöffnet' : ''}</small></div>
-    {error && <p className="hint warn">{error} <button className="link" onClick={swap}>Datei wählen …</button></p>}
+    {error && <p className="hint error">{board ? `Neuer Stand nicht lesbar, gezeigt wird der letzte: ${error}` : error} <button className="link" onClick={swap}>Datei wählen …</button></p>}
     {board && <p className="hint">{stand ?? 'wird aufgebaut …'}</p>}
     {on && board && (held ? <p className="hint">Lage folgt aus der Steckverbindung.</p> : <div className="syspose">{f('x', 'X', 'mm')}{f('y', 'Y', 'mm')}{f('z', 'Höhe', 'mm')}{f('rot', 'Drehung', '°')}<label className="chk"><input type="checkbox" checked={pose.flip} onChange={e => setPose({ flip: e.target.checked })} />gewendet</label></div>)}
     {on && <div className="row"><button onClick={e => { e.stopPropagation(); swap() }}>Andere Datei …</button><button onClick={e => { e.stopPropagation(); remove() }}>Entfernen</button></div>}
@@ -266,10 +279,10 @@ function PlugCard({ s, name, set }: { s: PlugState; name(id: string): string; se
   const { plug: p, report: r } = s, swapped = s.map && Object.entries(s.map).some(([a, b]) => a !== b), bad = r?.rows.filter(x => x.level === 'error' || x.level === 'warn') ?? []
   return <div className="selcard syscard">
     <div className="big">{p.a.ref} ↔ {p.b.ref}<small>{name(p.a.board)} / {name(p.b.board)}</small></div>
-    {!s.ok ? <p className="hint warn">{s.why}</p> : <>
+    {!s.ok ? <p className="hint error">{s.why}</p> : <>
       <div className="legendrow"><span className={`chip ${r?.counts.error ? 'error' : 'ok'}`}>{r?.counts.error ?? 0} Fehler</span><span className={`chip ${r?.counts.warn ? 'warn' : 'ok'}`}>{r?.counts.warn ?? 0} {r?.counts.warn === 1 ? 'Warnung' : 'Warnungen'}</span></div>
       <p className="hint">{Object.keys(s.map ?? {}).length} Pins liegen aufeinander. {swapped ? `Die Nummern sind dabei verschieden, zum Beispiel ${Object.entries(s.map!).filter(([a, b]) => a !== b).slice(0, 2).map(([a, b]) => `${a} auf ${b}`).join(', ')}.` : 'Jede Nummer trifft dieselbe Nummer.'}</p>
-      {r && r.mech.filter(m => m.level === 'error' || m.level === 'warn').map((m, i) => <p key={i} className="hint warn">{m.text}</p>)}
+      {r && r.mech.filter(m => m.level === 'error' || m.level === 'warn').map((m, i) => <p key={i} className={`hint ${m.level}`}>{m.text}</p>)}
       {r && <details><summary>{bad.length ? `${bad.length} ${bad.length === 1 ? 'auffälliger Pin' : 'auffällige Pins'}` : 'Pins ansehen'}</summary><table className="tbl"><thead><tr><th>{p.a.ref}</th><th /><th>{p.b.ref}</th><th /></tr></thead><tbody>{(bad.length ? bad : r.rows).map((x, i) => <tr key={i} title={x.text}><td><b>{x.a || '–'}</b></td><td>{pinFnText(x.fa)}</td><td><b>{x.b ?? '–'}</b></td><td>{pinFnText(x.fb)}<small className={x.level}>{x.text}</small></td></tr>)}</tbody></table></details>}
     </>}
     <div className="syspose"><label title={`${s.flat ? 'Zwischen den vordersten Pinreihen der beiden abgewinkelten Stecker.' : 'Zwischen den beiden Platinenflächen.'} Leer gilt der Richtwert nach Raster, genau steht es im Datenblatt der Steckverbinder.`}><span>{s.flat ? 'Pinreihen' : 'Abstand'}</span><NumIn optional className="wide" value={p.gap} placeholder={`${String(Math.round(s.gap * 10) / 10).replace('.', ',')} geschätzt`} min={0} max={200} step={0.5} label="Platinenabstand" onCommit={gap => { const { gap: _, ...q } = p; set(gap === undefined ? q : { ...q, gap }) }} /><em>mm</em></label>

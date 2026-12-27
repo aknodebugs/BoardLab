@@ -80,7 +80,7 @@ export function wallGeometry(rings: { ring: Vec2[]; y0: number; y1: number; open
 }
 
 /** Hüllrechteck mit Fläche; fehlt es (leeres oder angefangenes Projekt), ein Nichts von 1 mm */
-const boxOf = (b: Board) => Number.isFinite(b.bbox.minX) && b.bbox.maxX > b.bbox.minX && b.bbox.maxY > b.bbox.minY ? b.bbox : { minX: 0, minY: 0, maxX: 1, maxY: 1 }
+const boxOf = (b: Board) => [b.bbox.minX, b.bbox.minY, b.bbox.maxX, b.bbox.maxY].every(Number.isFinite) && b.bbox.maxX > b.bbox.minX && b.bbox.maxY > b.bbox.minY ? b.bbox : { minX: 0, minY: 0, maxX: 1, maxY: 1 }
 /** Form der Platine ohne Bohrungen, Koordinaten (x, −y); uv über das Hüllrechteck */
 export function plainShape(b: Board): THREE.Shape {
   // ohne Umriss das umschließende Rechteck
