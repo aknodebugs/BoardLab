@@ -13,7 +13,7 @@ import { refillZones } from './pour'
 import { neckSegments } from '../drc'
 import { padOutline, pointInPoly } from '../geom'
 import { neaten } from './route/neat'
-import { forRouting, netRules, rulesOf } from '../rules'
+import { forRouting, netRules, rulesOf, skewLimit } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
 import { dropBad } from './route/tidy'
@@ -29,6 +29,8 @@ import { stitchGround } from './route/stitch'
 import { strengthenVias } from './route/viaPair'
 import { usbFeed } from './route/usbFeed'
 import { addTrunks, TRUNK } from './route/trunk'
+import { lengthReport } from './lengths'
+import { kindOfPair } from './pairKinds'
 
 /** Router ohne Angabe. Umgebungsvariable BOARDLAB_ROUTER=alt|neu nur für Messungen und Tests. */
 const engine = (): 'neu' | 'alt' => typeof process !== 'undefined' && process.env?.BOARDLAB_ROUTER === 'alt' ? 'alt' : 'neu'
@@ -102,6 +104,13 @@ function fanout(b: Board, n: number, o: Parameters<typeof fanoutPads>[2]): Retur
 
 /** Rechenaufwand je Aufruf (besuchte Zustände der Wegsuche, siehe route/effort.ts) */
 export const WORK = 2.4e8
+/** Aufwand für diese Platine: ab etwa 1000 Anschlüssen reichte der feste Wert oft nur für einen Versuch, darum wächst er mit (bis 2,5-fach, geschätzt) */
+export const workFor = (b: Board) => WORK * Math.min(2.5, Math.max(1, b.footprints.reduce((s, f) => s + f.pads.filter(p => p.net > 0).length, 0) / 1000))
+/** Schnelle Paare, die beim Verlegen auseinandergerissen wurden: Der Längenunterschied ist weit über dem Erlaubten und mit Mäandern kaum zu retten (3 mm: Richtwert) */
+export function tornPairs(b: Board, only?: ReadonlySet<number>): number {
+  const l = pairsOf(b).filter(x => !kindOfPair(x.pair)?.slow && (!only || only.has(x.p) && only.has(x.n))); if (!l.length) return 0
+  return lengthReport(b, { ...rulesOf(b), lengthGroups: [], diffPairs: l.map(x => x.pair) }).pairs.filter(p => p.p && p.n && p.p.state !== 'open' && p.n.state !== 'open' && p.skew > Math.max(3, 4 * skewLimit(p.pair))).length
+}
 /** Mängel der Führung als Zahl (kleiner ist besser): Umweg, Vias und Knicke je Verbindung, lange Schrägen, lose Enden, Bahnen unter und zwischen Teilen */
 function routeCost(b: Board): number {
   const m = routeMetrics(b), v = (x: { value: number | null }) => x.value ?? 0
@@ -131,15 +140,16 @@ export function unrouted(board: Board): boolean {
   const vias = board.vias.filter(v => !v.stitch), tracks = board.tracks.filter(t => board.copperLayers.includes(t.layer)); if (!vias.length && !tracks.length) return true
   const poured = new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net))
   // Flächennetz: angebunden ist es, wenn an der Hälfte seiner SMD-Pads eine Bahn oder ein Via sitzt. Wärme-Vias in einem Kühlpad allein machen es nicht aus
-  const own = [...vias.map(v => ({ net: v.net, at: [v.at] })), ...tracks.map(t => ({ net: t.net, at: [t.a, t.b] }))].filter(x => poured.has(x.net))
-  if (own.length) { const smd = board.footprints.flatMap(f => f.pads.filter(p => p.type === 'smd' && poured.has(p.net))); if (smd.filter(p => { const o = padOutline(p); return own.some(x => x.net === p.net && x.at.some(q => pointInPoly(q.x, q.y, o))) }).length >= smd.length / 2) return false }
+  const own = [...vias.map(v => ({ net: v.net, at: [v.at], layer: '' })), ...tracks.map(t => ({ net: t.net, at: [t.a, t.b], layer: t.layer }))].filter(x => poured.has(x.net))
+  // Durchsteckpads hängen von selbst an der Fläche: Ohne ein einziges SMD-Pad sagt ein Via dazu nichts
+  if (own.length) { const smd = board.footprints.flatMap(f => f.pads.filter(p => p.type === 'smd' && poured.has(p.net))); if (smd.length && smd.filter(p => { const o = padOutline(p); return own.some(x => x.net === p.net && (!x.layer || p.layers.includes(x.layer)) && x.at.some(q => pointInPoly(q.x, q.y, o))) }).length >= smd.length / 2) return false }
   const pads = new Map<number, number>(); for (const f of board.footprints) for (const p of f.pads) if (p.net > 0 && !poured.has(p.net)) pads.set(p.net, (pads.get(p.net) ?? 0) + 1)
   const all = [...pads].filter(([, k]) => k > 1).length, open = new Set(checkLayout(board).airwires.map(a => a.net).filter(n => !poured.has(n))).size
   return open > all / 2
 }
 function routeWith(board: Board, o: RouteAllOptions): RouteAllResult {
   if ((o.engine ?? engine()) !== 'neu') return routeCore(board, o, new Effort(0))
-  const t0 = Date.now(), effort = new Effort(o.work ?? WORK), fresh = unrouted(board)
+  const t0 = Date.now(), effort = new Effort(o.work ?? workFor(board)), fresh = unrouted(board)
   let r = routeCore(board, { ...o, engine: 'neu' }, effort)
   // letzte Sicherung: neues Kupfer, das den Abstand verletzt, bleibt offen statt als Fehler liegen
   const t1 = new Set(board.tracks), v1 = new Set(board.vias), d = dropBad(r.board, new Set(r.board.tracks.filter(t => !t1.has(t))), new Set(r.board.vias.filter(v => !v1.has(v))))
@@ -222,7 +232,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
   const heavy = nets.filter(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6), kept = new Set(board.tracks)
   /** Versorgung, die trotz Fläche zu schmal bliebe */
   const weakOf = (b: Board) => heavy.length ? thinTracks(addTrunks(b, kept, o.width, n => o.viaFor?.(n) ?? o.via, false), o.width).filter(x => !x.short && x.limit > TRUNK).length : 0
-  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number; work: number }) => {
+  const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number; flip?: boolean; work: number }) => {
     const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
     const steps = power.length + ord.length + 1
@@ -230,7 +240,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
     if (neu) {
       if (fresh || o.nets) b = usbFeed(b, [...power, ...rest], o.width, o.via)
       const r = routeNegotiated(b, {
-        nets: [...power, ...rest, ...local], local, pitch: neu.pitch, pairs: neu.pairs, soft: neu.soft, width: neu.slim ? n => Math.min(o.width(n), TRUNK) : o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, work: neu.work, effort, shouldStop: o.shouldStop, onBoard: o.onBoard,
+        nets: [...power, ...(neu.flip ? [...rest].reverse() : rest), ...local], local, pitch: neu.pitch, pairs: neu.pairs, soft: neu.soft, width: neu.slim ? n => Math.min(o.width(n), TRUNK) : o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, work: neu.work, effort, shouldStop: o.shouldStop, onBoard: o.onBoard,
         planes: [...new Set([...(ord.includes('#fan') ? planes : []), ...promoted])].filter(n => !local.has(n)),
         onNet: n => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: name(n), open: bestOpen }) },
         onStep: label => { if (!halted) o.onProgress?.({ done, total: Math.max(done + 1, done + steps), pass: 1, passes, step: label, open: bestOpen }) }
@@ -308,8 +318,8 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
     ({ board: r.b, open: r.left.length, passes: n, fanout: r.fan, ms: Date.now() - t0, order: ord, ...(stopped ? { stopped } : {}) })
   if (neuOn && nets.some(n => !planes.has(n))) {
     // Versuche mit dem neuen Router: übliches Raster, dann mit schmalerer Versorgung (die Fläche kommt danach), feiner, ohne geführte Paare – der erste vollständige gilt
-    const big = heavy.length > 0, tries: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number }[] = [{}, ...(big ? [{ slim: true }] : []), { slim: big, soft: 0.4 }, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
-    let first = 0, bestThin = 0
+    const big = heavy.length > 0, fast = new Set(nets), tries: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number; flip?: boolean }[] = [{}, ...(big ? [{ slim: true }] : []), { slim: big, soft: 0.4 }, { slim: big, flip: true }, { pitch: 0.0625 }, { pitch: 0.05, pairs: false }]
+    let first = 0, bestThin = 0, bestTorn = 0
     for (const v of tries) {
       // feineres Raster: 2,5- bis 4-facher Aufwand – nur, wenn er sicher noch hineinpasst
       if (best && (o.shouldStop?.() || effort.used > effort.limit * 0.55 || (v.pitch && first * 2.5 > effort.rest))) break
@@ -327,11 +337,13 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
         const x = untangle(r.b, { tracks: kept, vias: new Set(board.vias) }, n => !planes.has(n), n => !planes.has(n) && !pairs.has(n) && !heavy.includes(n), (y, ns) => { const q = routeNegotiated(y, { nets: ns, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, soft: 0.4, pitch: fine, work: 1.2e7, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(z => !fv.has(z)))).board).board }, () => !!o.shouldStop?.() || effort.used > effort.limit * 0.9)
         if (x !== r.b) { r.b = x; r.left = checkLayout(x).airwires }
       }
-      const thin = halted ? 0 : weakOf(r.b), less = best ? r.left.length - best.left.length || thin - bestThin : -1
-      if (!best || (!halted && (less < 0 || (!less && routeCost(r.b) < routeCost(best.b))))) { best = r; bestOpen = r.left.length; bestThin = thin }
+      const thin = halted ? 0 : weakOf(r.b), torn = halted || o.quick ? 0 : tornPairs(r.b, fast), less = best ? r.left.length - best.left.length || thin - bestThin || torn - bestTorn : -1
+      if (!best || (!halted && (less < 0 || (!less && routeCost(r.b) < routeCost(best.b))))) { best = r; bestOpen = r.left.length; bestThin = thin; bestTorn = torn }
       if (promoted.size && !order.includes('#fan')) { order = ['#fan', ...order]; bestOrder = order }
       o.onPass?.(pass, r.left.length)
-      if ((!best.left.length && !bestThin) || halted || (o.quick && best.left.length)) break
+      // alles verbunden, nur ein Paar auseinandergerissen: noch die Versuche mit anderer Reihenfolge, nicht die teuren im feinen Raster –
+      // und nur, solange danach Zeit zum Glätten und Vernähen bleibt
+      if ((!best.left.length && !bestThin && (!bestTorn || v.flip || Date.now() - t0 > 0.4 * (o.budget ?? Infinity))) || halted || (o.quick && best.left.length)) break
       o.onSnapshot?.(result(best, order, pass, true))
     }
     o.onProgress?.({ done, total: done, pass, passes: Math.max(pass, passes), step: halted ? 'gestoppt' : 'fertig', open: best!.left.length })

@@ -3,9 +3,10 @@
 import { isBanned, type Board, type Graphic, type TextItem, type Vec2, type Via, type Zone } from '../model'
 import { viaRing } from './barrels'
 import { circlePoints, distToLoop, distToSegment, drillAxis, padOutline, pointInPoly } from '../geom'
-import { limitsOf, netRules, pairClearance, rulesOf } from '../rules'
+import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rules'
 import { analyzeCopper, segSeg } from './copper'
 import { refillZones } from './pour'
+import { Clearance } from './route/clear'
 import { importLoops } from '../import/outlineFile'
 
 const len = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -112,6 +113,9 @@ export function addTeardrops(board: Board, o: TeardropOptions = defaultTeardrops
     for (const [p, q] of hits) if (p < 0 || q < 0) bad.add(Math.max(p, q))
     for (const [p, q] of hits) if (p >= 0 && q >= 0 && !bad.has(p) && !bad.has(q)) bad.add(Math.max(p, q))
   }
+  // Eigener Abstand eines Pads oder Bauteils und die Bohrungswand: dieselbe genaue Prüfung wie beim Verlegen
+  const cl = new Clearance({ ...b, zones: b.zones.filter(z => z.pour === undefined) })
+  cand.forEach((z, i) => { const l = z.polys[0]; if (!bad.has(i) && !l.every((p, k) => cl.free(z.layer, p, l[(k + 1) % l.length], 0, z.net))) bad.add(i) })
   const zones = cand.filter((_, i) => !bad.has(i))
   if (!zones.length) return { board: b === board ? board : refilled(b), added: 0, skipped: bad.size }
   return { board: refilled({ ...b, zones: [...b.zones, ...zones], edited: true }), added: zones.length, skipped: bad.size }
@@ -150,8 +154,10 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
   const pads = b.footprints.flatMap(f => f.pads.map(p => ({ p, own: p.net === o.net && p.type !== 'np_thru', poly: padOutline(p) })).map(x => {
     // Reichweite um die Pad-Mitte: Kupfer und Bohrung (versetzt oder als Langloch auch über das Pad hinaus)
     const h = x.p.drill ? drillAxis(x.p) : undefined, far = Math.max(0, ...x.poly.map(q => len(q, x.p.at)), ...(h ? [len(h.a, x.p.at) + h.r, len(h.b, x.p.at) + h.r] : []))
-    return { ...x, far, need: x.own ? 0.15 : Math.max(pairClearance(nr, x.p.net, o.net, rules.clearance), x.p.clearance ?? 0, x.p.type === 'np_thru' ? fab.npthToTrack : 0) }
+    return { ...x, far, need: x.own ? 0.15 : Math.max(padClearance(rules, pairClearance(nr, x.p.net, o.net, rules.clearance), f.ref, x.p), x.p.type === 'np_thru' ? fab.npthToTrack : 0) }
   }))
+  // Bohrung zu Bohrung: unter Vias das übliche Mindestmaß, neben Pads mit Bohrung verlangt der Fertiger mehr
+  const holeVia = Math.max(0.3, fab.holeToHoleVia), holePad = Math.max(holeVia, fab.holeToHolePad)
   const bb = b.bbox, edge = Math.max(rules.edge, 0.3), spots: Via[] = []
   let row = 0
   for (let y = bb.minY + o.pitch / 2; y < bb.maxY; y += o.pitch, row++) {
@@ -164,9 +170,9 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
       if (layers < 2) continue
       let okay = true
       for (const { p: pad, poly, far, need } of pads) {
-        if (len(p, pad.at) > far + R + Math.max(need, 0.3)) continue
+        if (len(p, pad.at) > far + R + Math.max(need, holePad)) continue
         if (pointInPoly(p.x, p.y, poly) || distToLoop(p, poly) < R + need) { okay = false; break }
-        if (pad.drill) { const h = drillAxis(pad); if (distToSegment(p, h.a, h.b) < Math.max(o.drill / 2 + h.r + 0.3, pad.type === 'np_thru' ? R + h.r + need : 0)) { okay = false; break } }
+        if (pad.drill) { const h = drillAxis(pad); if (distToSegment(p, h.a, h.b) < Math.max(o.drill / 2 + h.r + holePad, pad.type === 'np_thru' ? R + h.r + need : 0)) { okay = false; break } }
       }
       if (okay) spots.push({ at: p, d: o.d, drill: o.drill, net: o.net, stitch: true })
     }
@@ -179,7 +185,7 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
   }
   const placed: Via[] = []
   spots.forEach((s, i) => {
-    if (bad.has(i) || [...b.vias, ...placed].some(v => { const d = len(s.at, v.at); return d < (o.drill + v.drill) / 2 + 0.3 || (v.net === o.net && d < R + v.d / 2 + 0.1) })) return
+    if (bad.has(i) || [...b.vias, ...placed].some(v => { const d = len(s.at, v.at); return d < (o.drill + v.drill) / 2 + holeVia || (v.net === o.net && d < R + v.d / 2 + 0.1) })) return
     placed.push(s)
   })
   if (!placed.length) return { board: b, added: 0, reason: 'Kein freier Platz im Raster – kleineres Raster oder kleinere Vias versuchen.' }

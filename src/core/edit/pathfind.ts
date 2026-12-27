@@ -4,7 +4,7 @@
 // Genutzt vom Leiterbahn-Werkzeug („Hindernissen ausweichen") und von „Netz fertig verlegen".
 import { shellAreas } from './shell'
 import { isBanned, viaLayers, viaOn, type Board, type Pad, type Track, type Vec2, type Via } from '../model'
-import { arcPoints, drillAxis, drillPos, padOutline, pointInPoly } from '../geom'
+import { arcPoints, drillAxis, drillPos, padOutline, padRing, pointInPoly } from '../geom'
 import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rules'
 import { analyzeCopper, netAirwires, netComponents, segSeg } from './copper'
 import { corner45 } from './edit'
@@ -140,10 +140,12 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     for (const cut of board.outline.slice(1)) ops.poly(m, cut, 1)
     for (const loop of board.outline) for (let i = 0; i < loop.length; i++) ops.capsule(m, loop[i], loop[(i + 1) % loop.length], r)
   }
-  const half = w / 2 + margin, npth = limitsOf(rules, board).npthToTrack
+  const half = w / 2 + margin, fab = limitsOf(rules, board), npth = fab.npthToTrack, pitchPad = Math.max(0.3, fab.holeToHolePad)
   edgeMap(EDGE, rules.edge + half)
   for (let l = 0; l < NL; l++) ops.copyEdge(l)
   const viaR = via ? via.d / 2 + margin : 0
+  // Bohrungswand zu fremder Bahn: zählt nur, wenn der Kupferring schmal ist
+  const viaWall = via ? via.drill / 2 + fab.viaToTrack + margin : 0
   if (via) edgeMap(VIA, rules.edge + viaR)
   const li = (l: string) => layers.indexOf(l)
   /** Kupfer eintragen: in die Bahnkarte der Lage und – über alle Lagen – in die Via-Karte */
@@ -157,7 +159,7 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     let pts = t.m ? arcPoints(t.a, t.m, t.b, 0.15) : [t.a, t.b]
     if (pts.length < 2) pts = [t.a, t.m!, t.b] // Bogen aus unbrauchbaren Zahlen: discs() meldet ihn
     const c = clr(t.net)
-    for (let k = 1; k < pts.length; k++) { ops.capsule(l, pts[k - 1], pts[k], t.w / 2 + c + half); if (via) ops.capsule(VIA, pts[k - 1], pts[k], t.w / 2 + c + viaR) }
+    for (let k = 1; k < pts.length; k++) { ops.capsule(l, pts[k - 1], pts[k], t.w / 2 + c + half); if (via) ops.capsule(VIA, pts[k - 1], pts[k], t.w / 2 + Math.max(c + viaR, viaWall)) }
   }
   // Sperrbereiche (z. B. unter einer Funkantenne): keine Bahn und kein Via hinein – Fläche plus Rand der Bahnbreite
   for (const k of board.pourCutouts ?? []) {
@@ -174,7 +176,7 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
     for (let i = 0; i < s.poly.length; i++) { ops.capsule(l, s.poly[i], s.poly[(i + 1) % s.poly.length], half); if (via) ops.capsule(VIA, s.poly[i], s.poly[(i + 1) % s.poly.length], viaR) }
   }
   for (const v of board.vias) {
-    if (v.net !== net) { const c = clr(v.net); for (let l = 0; l < NL; l++) if (viaOn(v, layers[l], board)) ops.disc(l, v.at, v.d / 2 + c + half); if (via) ops.disc(VIA, v.at, v.d / 2 + c + viaR) }
+    if (v.net !== net) { const c = clr(v.net); for (let l = 0; l < NL; l++) if (viaOn(v, layers[l], board)) ops.disc(l, v.at, Math.max(v.d / 2 + c, v.drill / 2 + fab.viaToTrack) + half); if (via) ops.disc(VIA, v.at, v.d / 2 + c + viaR) }
     // Bohrung zu Bohrung, auch im eigenen Netz
     if (via) ops.disc(VIA, v.at, Math.max(v.d / 2 + via.d / 2 + 0.1, (v.drill + via.drill) / 2 + 0.3))
   }
@@ -192,13 +194,13 @@ export function buildRouteGrid(board: Board, net: number, w: number, via?: { d: 
       continue
     }
     const ls = p.type === 'thru' ? layers.map((_, i) => i) : p.layers.map(li).filter(i => i >= 0)
-    if (p.net !== net || !net) { const c = padClearance(rules, clr(p.net), f.ref, p); for (const l of ls) poly(l, p, c) }
+    if (p.net !== net || !net) { const c = padClearance(rules, clr(p.net), f.ref, p); for (const l of ls) poly(l, p, c); if (p.type === 'thru' && p.drill && padRing(p) + c < fab.pthToTrack - 1e-6) { const h = drillAxis(p); for (const l of ls) ops.capsule(l, h.a, h.b, h.r + fab.pthToTrack + half) } }
     else {
       for (const l of ls) own.push({ l, poly: padOutline(p) })
       // kein Via in eigene Pads
       if (via) ops.poly(VIA, padOutline(p, viaR + 0.1), 1)
     }
-    if (via && p.drill) ops.disc(VIA, drillPos(p), (Math.max(p.drill.d, p.drill.w ?? 0) + via.drill) / 2 + 0.3 + margin)
+    if (via && p.drill) ops.disc(VIA, drillPos(p), (Math.max(p.drill.d, p.drill.w ?? 0) + via.drill) / 2 + pitchPad + margin)
   }
   for (const z of board.zones) {
     // gegossene Flächen werden nach dem Verlegen neu gefüllt – außer Leistungsflächen (firm): Sie tragen den Strom und
@@ -238,6 +240,12 @@ export function segmentFree(g: RouteGrid, layer: string, a: Vec2, b: Vec2): bool
   }
   return true
 }
+/** gesperrte Länge auf der Strecke (Schritte wie segmentFree) */
+function blockedLen(g: RouteGrid, layer: string, a: Vec2, b: Vec2): number {
+  const m = g.blocked[g.layers.indexOf(layer)], L = Math.hypot(b.x - a.x, b.y - a.y), n = Math.max(1, Math.ceil(L / (g.pitch / 2))); let bad = 0
+  for (let k = 0; k <= n; k++) { const p = { x: a.x + (b.x - a.x) * k / n, y: a.y + (b.y - a.y) * k / n }, [ix, iy] = cellOf(g, p); if (!m || !inside(g, p) || m[iy * g.nx + ix]) bad++ }
+  return bad * L / n
+}
 export const pathFree = (g: RouteGrid, layer: string, pts: Vec2[]) => pts.every((p, i) => !i || segmentFree(g, layer, pts[i - 1], p))
 
 /**
@@ -272,7 +280,7 @@ function pull(g: RouteGrid, layer: string, pts: Vec2[], diagFirst: boolean, pen?
       if (k) { best = j; knee = k; miss = 0 } else miss++
     }
     // kein freier Knick: trotzdem im 45°-Raster bleiben (das Stück ist höchstens eine Zelle lang)
-    if (best < 0 || !knee) { const [k0, k1] = [diagFirst, !diagFirst].map(df => corner45(v[i], v[i + 1], df)), open = (c: Vec2) => segmentFree(g, layer, v[i], c) && segmentFree(g, layer, c, v[i + 1]), k = !open(k0) && open(k1) ? k1 : k0; push({ x: r4(k.x), y: r4(k.y) }); push(v[i + 1]); i++; continue }
+    if (best < 0 || !knee) { const [k0, k1] = [diagFirst, !diagFirst].map(df => corner45(v[i], v[i + 1], df)), shut = (c: Vec2) => blockedLen(g, layer, v[i], c) + blockedLen(g, layer, c, v[i + 1]), k = shut(k1) < shut(k0) ? k1 : k0; push({ x: r4(k.x), y: r4(k.y) }); push(v[i + 1]); i++; continue }
     push({ x: r4(knee.x), y: r4(knee.y) }); push(v[best]); i = best
   }
   // gerade Läufe, die beim Zusammensetzen entstanden sind, verschmelzen
