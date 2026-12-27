@@ -29,7 +29,7 @@ export function drawCase(solids: Solid[], from: CaseFrom, size = 1000, caption =
   if (!(x1 > x0 && y1 > y0)) throw new Error('Vom Gehäuse gibt es nichts zu zeichnen.')
   const pad = 14, foot = caption ? 26 : 0, k = Math.min((size - 2 * pad) / (x1 - x0), (size - 2 * pad - foot) / (y1 - y0))
   const W = Math.ceil((x1 - x0) * k) + 2 * pad, H = Math.ceil((y1 - y0) * k) + 2 * pad, w = 2 * W, h = 2 * H
-  const depth = new Float32Array(w * h).fill(Infinity), rgb = new Float32Array(w * h * 3)
+  const depth = new Float32Array(w * h).fill(Infinity), rgb = new Uint8ClampedArray(w * h * 3) // ein Byte je Farbe: Bei 1600 Punkten sind es 30 Mio. Werte
   for (let i = 0; i < w * h; i++) { rgb[3 * i] = 236; rgb[3 * i + 1] = 239; rgb[3 * i + 2] = 243 }
   const body = new Uint16Array(w * h), norm = new Float32Array(w * h * 3), light = unit([-0.35, -0.75, -0.6])
   solids.forEach((s, n) => {
