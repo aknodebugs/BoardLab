@@ -118,6 +118,11 @@ try {
   ] as [string, object, RegExp][]) { const r = await c.tool(name, args); ok(r.error && re.test(r.text), `${name} ${JSON.stringify(args).slice(0, 60)}: ${r.text.replace(/\s+/g, ' ').slice(0, 90)}`) }
   c.raw('das ist kein JSON'); c.raw(''); c.raw('{"jsonrpc":"2.0","method":"notifications/unbekannt"}')
   ok(!!(await c.ask('ping')).result, 'unlesbare Zeile und unbekannte Nachricht überstanden')
+  // Zeile über der Grenze: Auch ihr Rest gehört noch dazu, selbst wenn er wie eine Nachricht aussieht
+  let rest = false; (c as unknown as { wait: Map<number, () => void> }).wait.set(9001, () => { rest = true })
+  await new Promise(r => c.p.stdin.write(Buffer.alloc(64e6 + 1, 0x20), r)); for (let i = 0; i < 300 && !/Zeile zu lang/.test(c.err); i++) await new Promise(r => setTimeout(r, 50))
+  c.raw('{"jsonrpc":"2.0","id":9001,"method":"ping"}'); const next = await c.ask('ping')
+  ok(/Zeile zu lang/.test(c.err) && !rest && !!next.result, 'überlange Zeile: ganz verworfen, die nächste gilt wieder')
   writeFileSync(join(work, 'kaputt.kicad_pcb'), '(kicad_pcb (version 2023'); writeFileSync(join(work, 'geheim.json'), '{"passwort": "streng-geheim-123"')
   const k = await c.tool('open_project', { path: join(work, 'kaputt.kicad_pcb') }), g = await c.tool('open_project', { path: 'geheim.json' })
   ok(k.error && /enthält keine Platine/.test(k.text), 'abgeschnittene Datei: Meldung statt leerer Platine')

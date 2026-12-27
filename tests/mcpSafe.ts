@@ -55,6 +55,16 @@ if (link) {
   ok(/außerhalb/.test(err(() => f.read(join(free, 'bruecke', 'rechnung.pdf'), 'pdf'))), 'Lesen über eine Ordner-Verknüpfung nach draußen: abgelehnt')
   ok(/nicht freigegeben/.test(err(() => f.target(join(free, 'bruecke', 'neu.boardlab'), ['.boardlab']))) && /nicht freigegeben/.test(err(() => f.folder(join(free, 'bruecke', 'neu')))), 'Schreiben ebenso')
 }
+// Der Name einer Verknüpfung verspricht eine Dateiart, die ihr Ziel nicht hat. Datei-Verknüpfungen brauchen unter Windows ein Recht, das nicht jeder hat – dann nachgestellt.
+{
+  const at = join(free, 'getarnt.kicad_pcb'), pdf = join(free, 'getarnt.pdf'), same = join(free, 'verweis.kicad_pcb'), secret = join(out, 'geheim.txt'), real = realpathSync.native
+  let made = true; try { symlinkSync(secret, at, 'file'); symlinkSync(secret, pdf, 'file'); symlinkSync(join(out, 'fremd.kicad_pcb'), same, 'file') } catch { made = false; for (const p of [at, pdf, same]) { rmSync(p, { force: true }); writeFileSync(p, 'x') } }
+  if (!made) { realpathSync.native = ((p: string) => p === at || p === pdf ? secret : p === same ? join(out, 'fremd.kicad_pcb') : real(p)) as typeof real; }
+  try {
+    ok([err(() => f.read(at, 'board')), err(() => f.read(pdf, 'pdf')), err(() => strict.read(at, 'board', true))].every(m => /Verknüpfung auf eine andere Dateiart/.test(m)), `Verknüpfung mit erlaubter Endung auf eine andere Dateiart: abgelehnt${made ? '' : ' (nachgestellt)'}`)
+    ok(f.read(same, 'board') === same, 'Verknüpfung auf eine Platinendatei bleibt lesbar')
+  } finally { realpathSync.native = real; for (const p of [at, pdf, same]) rmSync(p, { force: true }) }
+}
 
 console.log('Schreiben')
 ok(/nicht freigegeben/.test(err(() => f.target(join(out, 'x.boardlab'), ['.boardlab']))), 'außerhalb: abgelehnt')
