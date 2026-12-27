@@ -196,5 +196,23 @@ console.log('Bauteilkollision an gedrehten Höfen')
   }
 }
 
+console.log('Pads ohne Ring auf Innenlagen')
+{
+  // Durchsteckpad A, dessen Ring auf In1 fehlt; die gespeicherte Fläche von B geht über die Bohrung: Kurzschluss an der Hülse
+  const thru: Pad = { ...smd('1', 10, 10, 1, 1.7, 1.7), type: 'thru', shape: 'circle', drill: { d: 1 }, layers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu', 'F.Mask', 'B.Mask'] }
+  const sq = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }]
+  const plane = (pad: Pad, hole?: number): Board => {
+    const b = base(); b.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; b.footprints = [fp('J1', [pad])]
+    b.pours = [{ layer: 'In1.Cu', net: 2, outline: sq(2, 2, 38, 28), clearance: 0.2, edgeClearance: 0.3, minWidth: 0.25, connect: 'relief', thermalGap: 0.5, spokeWidth: 0.5, removeIslands: true, priority: 0 }]
+    b.zones = [{ layer: 'In1.Cu', net: 2, polys: [sq(2, 2, 38, 28)], ...(hole ? { holes: [[sq(10 - hole, 10 - hole, 10 + hole, 10 + hole)]] } : {}), filled: true, pour: 0 }]
+    return b
+  }
+  const shorts = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'short')
+  const bare = { ...thru, layers: ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask'], bare: ['In1.Cu', 'In2.Cu'] }, a = shorts(plane(thru)), c = shorts(plane(bare)), slot = shorts(plane({ ...bare, size: { x: 3, y: 1.7 }, drill: { d: 1, w: 2 } }))
+  ok(a.length === 1 && c.length === 1 && c[0].text === a[0].text && /gespeicherten Füllung/.test(c[0].text), `Fläche über der Bohrung ist mit und ohne Ring derselbe Kurzschluss: ${c[0]?.text.slice(0, 60)}`)
+  ok(slot.length === 1, 'ebenso beim Langloch')
+  ok(!shorts(plane(bare, 1)).length, 'ausgesparte Bohrung: kein Kurzschluss')
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nAlle DRC-Tests bestanden')
 process.exit(failed ? 1 : 0)

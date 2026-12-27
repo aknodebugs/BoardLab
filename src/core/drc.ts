@@ -5,7 +5,7 @@ import { PINCH_DT, thinTracks } from './edit/route/pinch'
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
 import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
 import { lengthReport, netSpot } from './edit/lengths'
-import { angleOff, arcPoints, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
+import { angleOff, arcPoints, capsule, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
 import { analyzeCopper, bridgeFinder, GAP_EPS, isBridge, pairLimit, ratsnest, segSeg, shapeSegs, type Airwire, type Owner } from './edit/copper'
 import { moreOutlines, selfCross } from './contour'
 import { classesWithoutNet, crossClearance, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
@@ -254,7 +254,9 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   for (const [i, o] of joins) out.push({ kind: 'short', severity: 'warn', text: `${fpName(board.footprints[i])}: Gezeichnetes Kupfer im Bauteil verbindet ${[...o.allow!].map(netName).join(' und ')}. Gewollt ist das nur bei einer Netzbrücke oder geschlossenen Lötbrücke.`, at: (o.probe ?? o.pts)[0], layer: board.copperLayers[o.layers[0]], refs: [board.footprints[i].ref] })
   /** Pad ganz in einer gefüllten Fläche fremden Netzes: So füllt kein Programm – die gespeicherte Füllung ist älter als das Netz am Pad */
   const stale = (P: Owner, Z: Owner) => {
-    if (P.kind !== 'pad' || Z.kind !== 'zone' || board.zones[Z.i].pour === undefined || !P.poly!.every(q => pointInPoly(q.x, q.y, Z.poly!) && !Z.holes?.some(h => pointInPoly(q.x, q.y, h)))) return ''
+    if (P.kind !== 'pad' || Z.kind !== 'zone' || board.zones[Z.i].pour === undefined) return ''
+    // Auf Lagen ohne Ring ist das Pad nur eine Hülse (Strecke mit Radius, kein Vieleck)
+    if (!(P.poly ?? P.segs?.flatMap(s => capsule(s.a, s.b, s.r)) ?? P.pts).every(q => pointInPoly(q.x, q.y, Z.poly!) && !Z.holes?.some(h => pointInPoly(q.x, q.y, h)))) return ''
     return '. Das Pad liegt ganz in der gespeicherten Füllung; sie ist vermutlich älter als die letzte Änderung am Netz. So gefertigt ist es ein Kurzschluss – Flächen neu füllen und das Netz am Pad prüfen'
   }
   const bridge = bridgeFinder(board), closed = new Map<Footprint, { a: number; b: number; at: Vec2; layer: string }[]>()
