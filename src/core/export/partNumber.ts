@@ -14,18 +14,20 @@ export function ohmOfMpn(mpn: string): number | undefined {
   let m = /^\d{4}W[A-Z\d]{2}(\d{3})([\dJKL])T/.exec(mpn); if (m) return +m[1] * (m[2] === 'J' ? 0.1 : m[2] === 'K' ? 0.01 : m[2] === 'L' ? 0.001 : 10 ** +m[2])
   m = /^RC\d{4}[A-Z]{2}-\d{2}([\dRKM]+)L$/.exec(mpn); return m ? partOhm(m[1]) : undefined
 }
+/** Kemet „C0603C104K5RAC7867“: Bauform, Reihe, Wert, Toleranz, Spannung, Dielektrikum; dahinter nur Gurtkürzel. Gruppen: Bauform, Wert */
+const KEMET = /^C(\d{4})[CFSTX](\d\d)(\d)[A-Z]\d[A-Z]AC/
 /** Kapazität aus der Herstellernummer: dreistelliger Code in pF an der üblichen Stelle */
 export function faradOfMpn(mpn: string): number | undefined {
-  const m = /^CL\d\d[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^\d{4}(?:B|CG|X|F|N)(\d\d)(\d)[A-Z]\d{3}/.exec(mpn) ?? /^GRM\w{6}[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^TAJ[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^CS?\d{4}X\d[A-Z](?:\d[A-Z])?(\d\d)(\d)[A-Z]/.exec(mpn) ?? /^(?:CC|C)\d{4}.*?(\d\d)(\d)$/.exec(mpn)
+  const m = /^CL\d\d[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^\d{4}(?:B|CG|X|F|N)(\d\d)(\d)[A-Z]\d{3}/.exec(mpn) ?? /^GRM\w{6}[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^TAJ[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^CS?\d{4}X\d[A-Z](?:\d[A-Z])?(\d\d)(\d)[A-Z]/.exec(mpn) ?? /^CC\d{4}[A-Z]{2}(?:X[57]R|NPO|Y5V)\d[A-Z]{2}(\d\d)(\d)$/.exec(mpn) ?? KEMET.exec(mpn)?.slice(1)
   return m ? +m[1] * 10 ** (+m[2] - 12) : undefined
 }
-/** Induktivität aus der Herstellernummer: „CKCS5040-4.7uH/M“, „FNR4030S2R2MT“ */
+/** Induktivität aus der Herstellernummer: „CKCS5040-4.7uH/M“, „FNR4030S2R2MT“. „2R2“ zählt nur mit Toleranzbuchstabe dahinter: AMS1117-3R3 und ESP32-S3R8 sind keine Drosseln */
 export function henryOfMpn(mpn: string): number | undefined {
   const m = /(\d+(?:\.\d+)?)UH/i.exec(mpn); if (m) return +m[1] * 1e-6
-  const r = /[-S](\d+)R(\d)(?=[-M]|$)/.exec(mpn); return r ? +`${r[1]}.${r[2]}` * 1e-6 : undefined
+  const r = /[-S](\d+)R(\d)-?[KMN](?=T|-|$)/.exec(mpn); return r ? +`${r[1]}.${r[2]}` * 1e-6 : undefined
 }
 /** Bezeichner, hinter denen sicher kein Widerstand oder Kondensator steckt; alles andere (RPA1, JP1 …) bleibt offen */
-const OTHER = /^(?:U|IC|Q|D|LED|J|K|L|SW|Y|X)$/
+const OTHER = /^(?:U|IC|Q|D|LED|J|K|L|FB|SW|Y|X)$/
 const near = (a: number, b: number) => Math.abs(a - b) <= 0.011 * Math.max(Math.abs(a), Math.abs(b))
 const pre = (ref: string) => /^[A-Z]+/i.exec(ref)?.[0].toUpperCase() ?? ''
 const bare = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '')
@@ -40,7 +42,7 @@ function asksOf(v: string) {
 /** Toleranz eines Widerstands aus der Herstellernummer (Uniroyal, Yageo) */
 const tolOfMpn = (mpn: string) => ({ B: 0.1, D: 0.5, F: 1, G: 2, J: 5 } as Record<string, number>)[(/^\d{4}W.([A-Z])/.exec(mpn) ?? /^RC\d{4}([A-Z])/.exec(mpn))?.[1] ?? '']
 /** Übliche Belastbarkeit eines Dickschichtwiderstands je Bauform bei 70 °C (Richtwert, W) */
-const SIZE_W: Record<string, number> = { '0402': 0.0625, '0603': 0.1, '0805': 0.125, 1206: 0.25, 1210: 0.5, 2010: 0.75, 2512: 1 }
+const SIZE_W: Record<string, number> = { '0201': 0.05, '0402': 0.0625, '0603': 0.1, '0805': 0.125, 1206: 0.25, 1210: 0.5, 2010: 0.75, 2512: 1 }
 /** Dielektrikum eines Kondensators aus der Herstellernummer */
 function dielOfMpn(mpn: string): string | undefined {
   let m = /^CL\d\d([A-Z])/.exec(mpn); if (m) return ({ A: 'X5R', B: 'X7R', C: 'C0G', F: 'Y5V', X: 'X6S' } as Record<string, string>)[m[1]]
@@ -50,13 +52,19 @@ function dielOfMpn(mpn: string): string | undefined {
 }
 /** Gehäuse der Halbleiter und Elkos aus der Liste, dazu Namen anderer Gehäuse: Nennt der Footprint eins davon und nicht das richtige, ist die Nummer offen */
 const BODY: [RegExp, RegExp][] = [
-  [/^(?:SS\d\d|SMAJ[\d.]+C?A)$/, /SMA(?![A-Z])|DO-?214AC/i], [/^B560C/, /SMC(?![A-Z])|DO-?214AB/i], [/^SBR8U60P5/, /PowerDI-?5/i], [/^(?:1N4148W|BZT52C)/, /SOD-?123/i], [/^PESD24VL1BA/, /SOD-?323/i],
-  [/^(?:AO340\dA|MMBT|BAV99|BAT54S|MAX809|SSM3K2615R|PSM712)/, /SOT-?23(?!-?[568])/i], [/^(?:IRLR|SUD50|SQD50)/, /TO-?252|DPAK/i], [/^AMS1117/, /SOT-?223/i], [/^RVT\d+UF/, /CP_Elec|SMD,?D\d/i]
+  [/^(?:SS\d\d|SMAJ[\d.]+C?A)$/, /SMA(?![A-Z])|DO-?214AC/i], [/^B560C/, /SMC(?![A-Z])|DO-?214AB/i], [/^SBR8U60P5/, /PowerDI-?5/i], [/^(?:1N4148W|BZT52C[\dV]+)(?![\dVS])/, /SOD-?123/i], [/^(?:PESD24VL1BA|1N4148WS|BZT52C[\dV]+S)/, /SOD-?323/i],
+  [/^(?:AO340\dA|MMBT|BAV99|BAT54S|MAX809|SSM3K2615R|PSM712)/, /SOT-?23(?!-?[568])/i], [/^(?:IRLR|SUD50|SQD50)/, /TO-?252|DPAK/i], [/^AMS1117/, /SOT-?223/i], [/^RVT\d+UF/, /CP_Elec|SMD,?D\d/i],
+  // Kürzel der Hersteller im Teilnamen: TI „DBV“ und Microchip „OT“ = SOT-23-5, TI „D“ und MaxLinear „EN“ = SOIC-8, TI „DCN“ = SOT-23-8, ST „T6“ = LQFP, Atmel „AU“ = TQFP
+  [/^(?:SN74\w+DBV|MCP141[56]T-E\/OT|AP2112K)/, /SOT-?23-?5|SOT-?25/i], [/^(?:USBLC6-2SC6|DW01A|AP6320\dWU)/, /SOT-?23-?6|SOT-?26/i], [/^INA219AIDCN/, /SOT-?23-?8/i],
+  [/^(?:SN65HVD230D|SP3485EN)/, /(?<![A-Z])SO(?:IC|P)?-?8(?!\d)/i], [/^CH340C/, /(?<![A-Z])SO(?:IC|P)?-?16(?!\d)/i], [/^STM32F103C8T6/, /QFP-?48/i], [/^ATMEGA328P-AU/, /QFP-?32/i]
 ]
-const BODY_NAME = /SM[ABC](?![A-Z])|SOD-?\d+|SOT-?\d+|TO-?\d+|DO-?\d+|[DQ]FN|SOIC|SOP|PowerDI/i
-/** Durchmesser der beiden Elkos, die als Bausteinteil vorkommen (mm, Maßzeichnung bei LCSC) */
+const BODY_NAME = /SM[ABC](?![A-Z])|SOD-?\d+|SOT-?\d+|TO-?\d+|DO-?\d+|[DQ]FN|QFP|DIP|SOIC|SOP|PowerDI/i
+/** Gehäusebuchstabe der Tantalreihe TAJ → Grundfläche (EIA 535, 0,1 mm) */
+const TAJ_BODY: Record<string, string> = { A: '3216', B: '3528', C: '6032', D: '7343', E: '7343' }
+/** Falsches Gehäuse. Bei den beiden Elkos, die als Bausteinteil vorkommen, zählt der Durchmesser (mm, Maßzeichnung bei LCSC) */
 const wrongBody = (mpn: string, id: string): boolean => {
   const b = BODY.find(x => x[0].test(mpn)); if (b && BODY_NAME.test(id) && !b[1].test(id)) return true
+  const t = TAJ_BODY[/^TAJ([A-E])/.exec(mpn)?.[1] ?? ''], eia = /(?<!\d)(3216|3528|6032|7343)(?!\d)/.exec(id)?.[1]; if (t && eia && t !== eia) return true
   const d = /CP_Elec_(\d+(?:\.\d+)?)x/i.exec(id)?.[1]; return !!d && /^RVT470UF/.test(mpn) && +d !== 10
 }
 const TONES = /rot|red|grün|green|blau|blue|gelb|yellow|weiß|white|orange|rgb|infra|\bir\b/gi
@@ -72,14 +80,15 @@ function capOf(mpn: string): { size?: string; volts?: number } {
   m = /^CC(\d{4})[A-Z]{2}(?:X[57]R|NPO|Y5V)(\d)/.exec(mpn); if (m) return { size: m[1], volts: CC_V[m[2]] }
   m = /^GRM(\d\d)\w{3}(\d[A-Z])/.exec(mpn); if (m) return { size: GRM_SIZE[m[1]], volts: EIA_V[m[2]] }
   m = /^C(\d{4})X\d[A-Z](\d[A-Z])/.exec(mpn); if (m) return { size: METRIC[m[1]], volts: EIA_V[m[2]] }
+  m = KEMET.exec(mpn); if (m) return { size: m[1] }
   m = /^CS(\d{4})X\d[A-Z]\d{3}[A-Z](\d{3})/.exec(mpn); if (m) return { size: METRIC[m[1]], volts: +m[2].slice(0, 2) * 10 ** (+m[2][2]) }
   m = /^TAJ[A-Z]\d{3}[A-Z](\d{3})/.exec(mpn); if (m) return { volts: +m[1] }
   m = /^RVT\d+UF(\d+)V/.exec(mpn); if (m) return { volts: +m[1] }
   return {}
 }
-/** Bauform (Zoll) aus dem Footprint-Namen */
-const sizeOf = (id: string) => /(?:^|[_:])(0201|0402|0603|0805|1206|1210|1812|2010|2512)(?=_|$)/.exec(id)?.[1]
-const voltsIn = (v: string) => { const m = /(\d+(?:[.,]\d+)?)\s*V(?![A-Za-z])/i.exec(v); return m ? +m[1].replace(',', '.') : undefined }
+/** Bauform (Zoll) aus dem Footprint-Namen, auch „R0603“ wie bei EasyEDA */
+const sizeOf = (id: string) => /(?:^|[_:]|(?:^|[_:])[RCL])(0201|0402|0603|0805|1206|1210|1812|2010|2512)(?=_|$)/.exec(id)?.[1]
+const voltsIn = (v: string) => { const m = /(\d+(?:[.,]\d+)?)\s*([km]?)V(?![A-Za-z])/i.exec(v); return m ? num(m[1]) * (!m[2] ? 1 : /k/i.test(m[2]) ? 1e3 : 1e-3) : undefined }
 /** Teile ohne Typ im Wert (Farbe, Beschriftung, Frequenz): Woran man am Bauteil erkennt, dass die Nummer gemeint ist */
 const KIND: Record<string, RegExp> = {
   C2286: /(?=.*\b(?:rot|red)\b)(?=.*LED_0603)/i, C165948: /USB_C_Receptacle_HRO_TYPE-C-31-M-12/i, C231329: /SW_SPST_B3U-1000P/i, C240840: /FanPinHeader_1x04/i, C585350: /Molex_104031/i,
@@ -90,6 +99,9 @@ function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | u
   let m = /^0451(\d{3})\./.exec(mpn); if (m) return { amps: +m[1], body: /451/ }
   m = /^1812L(\d{3})(?:\/(\d+))?/.exec(mpn); return m ? { amps: +m[1] / 100, volts: m[2] ? +m[2] : undefined, body: /1812/ } : undefined
 }
+/** Reihen, bei denen der Buchstabe hinter der Ziffer ein anderes Teil meint: BAT54 (einzeln, A/C/S = zwei Dioden verschieden verschaltet), CH340
+ *  (C mit eingebautem Takt, G nur mit Quarz), MAX809 (Schwellspannung). Ohne ihn ist die Ausführung offen. */
+const VARIANT = /^(?:BAT54[ACS]|CH340[A-Z]|MAX809[JLMRSTZ])/
 /** Typ aus dem Wert gegen Herstellernummer: ja, nein oder nicht zu entscheiden. Kürzel für Gehäuse und Gurt am Ende dürfen fehlen, eine weitere Ziffer nicht (BZT52C1 ist kein BZT52C10). */
 function sameType(value: string, mpn: string): boolean | undefined {
   // Gurt- und Lieferkürzel (Diodes „-7“, Vishay „-GE3“, Lite-On „-TA1-C“, ProTek „-LF-T7“) sind keine Ausführung; „_C15127“ hängt EasyEDA an den Wert
@@ -103,7 +115,7 @@ function sameType(value: string, mpn: string): boolean | undefined {
   const whole = exact(value).replace(/^SN(?=74)/, ''), [first, ...rest] = value.trim().split(/[\s/,(]+/), word = exact(first).replace(/^SN(?=74)/, '')
   // Fehlt im Wert ein Teil mit Ziffern (G5V-1 ohne Spulenspannung, AMS1117 ohne Ausgangsspannung), ist die Ausführung offen
   // Bei Schutzdioden entscheidet der Buchstabe am Ende über die Richtung (A eine, CA beide)
-  const full = (w: string) => !/\d/.test(have.slice(w.length)) && !(/^(?:SM[ABC]J|P\dSM)/.test(have) && w !== have)
+  const full = (w: string) => !/\d/.test(have.slice(w.length)) && !(/^(?:SM[ABC]J|P\dSM)/.test(have) && w !== have) && w.length >= (VARIANT.exec(have)?.[0].length ?? 0)
   if (fits(whole)) return full(whole) || undefined
   if (fits(word)) return rest.some(x => /\d/.test(x)) || !full(word) ? undefined : true
   return /^(?=.*[A-Z])(?=(?:.*\d){2})[A-Z0-9·]{4,}$/.test(word) ? false : undefined
@@ -115,12 +127,14 @@ export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'> & { li
   if (!mpn) return open
   const p = pre(f.ref), r = ohmOfMpn(mpn), rv = /^RVT(\d+)UF/.exec(mpn), c = rv ? +rv[1] * 1e-6 : faradOfMpn(mpn), l = henryOfMpn(mpn), no = (what: string): NumberCheck => ({ state: 'falsch', code, text: `${f.ref} soll ${f.value} sein, ${code} ist ${what} (${mpn})` })
   const size = sizeOf(id), ask = asksOf(f.value), body = (have?: string) => size && have && size !== have ? no(`Bauform ${have} statt ${size}`) : undefined
-  if (sameType(f.value, mpn)) return wrongBody(mpn, id) ? open : good
+  // Steht die Herstellernummer selbst im Wert, stimmt der Typ; auf den Platz passen muss das Teil trotzdem
+  const chip = r !== undefined && c === undefined ? /^(?:RC)?(\d{4})/.exec(mpn)?.[1] : c !== undefined ? capOf(mpn).size : undefined, row = l !== undefined ? /^[A-Z]+\d{3,4}/.exec(mpn)?.[0] : undefined
+  if (sameType(f.value, mpn)) return body(chip) ?? (wrongBody(mpn, id) || chip && !size || row && !bare(id).includes(row) || fuseOf(mpn)?.body.test(id) === false ? open : good)
   // Zweifarbig oder mit eigener Lastkapazität: Das steht nicht in der Nummer
   if (KIND[code]) return !KIND[code].test(`${f.value} ${id}`) ? no('ein anderes Teil') : new Set(f.value.toLowerCase().match(TONES)).size > 1 || /\d\s*pF/i.test(f.value) ? open : good
   if (r !== undefined && c === undefined) {
     if (p === 'C' || OTHER.test(p)) return no('ein Widerstand')
-    const want = partOhm(f.value), have = /^(?:RC)?(\d{4})/.exec(mpn)?.[1]
+    const want = partOhm(f.value), have = chip
     return want === undefined ? open : !near(want, r) ? no('ein anderer Wert')
       : ask.pct !== undefined && (tolOfMpn(mpn) ?? 100) > ask.pct + 1e-9 ? tolOfMpn(mpn) ? no(`nur auf ${String(tolOfMpn(mpn)).replace('.', ',')} % genau`) : open : ask.watts && have && SIZE_W[have] && ask.watts > SIZE_W[have] + 1e-9 ? no(`nur für rund ${String(SIZE_W[have]).replace('.', ',')} W`)
       : body(have) ?? (size && !ask.special ? good : open)
@@ -129,12 +143,12 @@ export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'> & { li
     if (p === 'R' || OTHER.test(p)) return no('ein Kondensator')
     const want = parseFarad(f.value), k = capOf(mpn), v = voltsIn(f.value)
     return want === undefined ? open : !near(want, c) ? no('ein anderer Wert') : v && k.volts && k.volts < v - 1e-6 ? no(`nur für ${String(k.volts).replace('.', ',')} V`)
-      : ask.diel && dielOfMpn(mpn) !== ask.diel ? dielOfMpn(mpn) ? no(`${dielOfMpn(mpn)} statt ${ask.diel}`) : open : rv && wrongBody(mpn, id) ? open
+      : ask.diel && dielOfMpn(mpn) !== ask.diel ? dielOfMpn(mpn) ? no(`${dielOfMpn(mpn)} statt ${ask.diel}`) : open : wrongBody(mpn, id) ? open
       : body(k.size) ?? (v && !k.volts || k.size && !size || ask.special || ask.pct !== undefined && ask.pct < 20 ? open : good)
   }
   if (l !== undefined) {
     if (p !== 'L') return no('eine Drossel')
-    const want = parseHenry(f.value), row = /^[A-Z]+\d{3,4}/.exec(mpn)?.[0]
+    const want = parseHenry(f.value)
     return want === undefined ? open : !near(want, l) ? no('ein anderer Wert') : row && bare(id).includes(row) && ask.amps === undefined ? good : open
   }
   const fu = fuseOf(mpn)
@@ -159,8 +173,8 @@ export function sameMeaning(ref: string, a: string, b: string): boolean {
   const x = rcl?.(a), y = rcl?.(b)
   if (x === undefined || y === undefined || !near(x, y)) return false
   // Zusätze wie Spannung oder Leistung machen ein anderes Teil daraus
-  const extra = (t: string) => [...t.toUpperCase().replace(/,/g, '.').matchAll(/\d+(?:\.\d+)?\s*(?:V|W)(?![A-Z])/g)].map(m => m[0].replace(/\s/g, '')).sort().join()
-  // 1 % und 5 % sind die üblichen Dickschichtwerte, die niemand hinschreibt; genauer ist ein anderes Teil
-  const q = asksOf(a), z = asksOf(b), fine = (t?: number) => t !== undefined && t < 1 ? t : 0
-  return extra(a) === extra(b) && q.diel === z.diel && q.amps === z.amps && q.special === z.special && fine(q.pct) === fine(z.pct)
+  const extra = (t: string) => [...t.toUpperCase().replace(/,/g, '.').matchAll(/\d+(?:\.\d+)?\s*(?:K?V|W)(?![A-Z])/g)].map(m => m[0].replace(/\s/g, '')).sort().join()
+  // 1 % und 5 % sind die üblichen Dickschichtwerte, die niemand hinschreibt: Nur wo eine Seite schweigt, gelten sie als dasselbe
+  const q = asksOf(a), z = asksOf(b), fine = (t?: number) => t === 1 || t === 5 ? undefined : t, tol = q.pct === undefined || z.pct === undefined ? fine(q.pct) === fine(z.pct) : q.pct === z.pct
+  return extra(a) === extra(b) && q.diel === z.diel && q.amps === z.amps && q.special === z.special && tol
 }
