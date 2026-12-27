@@ -5,6 +5,8 @@ import { boardForFab, fabFiles, fabPackage, type FabFileEntry, type FabPackage }
 import { checkPackage, readCsv, type PackageCheck } from '@core/export/packageCheck'
 import { openPackage, releaseBundle, releaseDiff, releaseName, releaseState, type Bundle, type BundleExtra, type ReleaseState } from '@core/export/bundle'
 import { assemblyPlan, type PlanInfo } from '@core/export/assemblyPlan'
+import { systemArchive, type ArchivePart, type SystemArchive } from '@core/system/archive'
+import type { System } from '@core/system/system'
 import { svgPdf } from '@core/export/svgPdf'
 import type { StepExportInput } from '@core/export/step'
 import type { FabFile } from '@core/export/gerber'
@@ -23,16 +25,18 @@ export type PackJob =
   | { op: 'draw'; titles: Titles }
   | { op: 'compare'; board: Board; refs: Reference[] }
   | { op: 'preview'; name: string }
+  | { op: 'system'; sys: System; parts: ArchivePart[]; texts: Record<string, string> }
 /** Zeichnung zum Ansehen: Bild aus der zurückgelesenen Datei, Tabelle oder Text */
 export type Preview = { kind: 'image'; w: number; h: number; ink: Uint8Array; shape: Uint8Array; x0: number; y0: number; mm: number } | { kind: 'holes'; box: [number, number, number, number]; outline: string; holes: { x: number; y: number; d: number; to?: { x: number; y: number } }[] } | { kind: 'table'; head: string[]; rows: string[][]; total: number } | { kind: 'text'; text: string; total: number } | { kind: 'svg'; svg: string[] }
 export interface Row extends Omit<FabFileEntry, 'group'> { group: FabFileEntry['group'] | 'draw'; /** erzeugte Dateien dieser Zeile */ out: string[]; preview: boolean }
-export interface Built extends Pick<FabPackage, 'ok' | 'blockers' | 'contents' | 'refilled' | 'zip' | 'files'> { rows: Row[]; zones?: Board['zones']; notes: string[] }
+export interface Built extends Pick<FabPackage, 'ok' | 'blockers' | 'contents' | 'refilled' | 'zip' | 'files'> { rows: Row[]; zones?: Board['zones']; notes: string[]; /** was die Prüfung vor dem Bestellen sperrt */ stops: string[] }
 export type PackResult =
   | { op: 'build'; built: Built; ms: number }
   | { op: 'check'; checks: PackageCheck[]; diff?: { rev: string; date: string; lines: string[] } }
   | { op: 'draw'; rows: Row[] }
   | { op: 'compare'; list: RefCompare[]; /** gewählte Dateien, die nicht verglichen wurden, mit Grund */ skipped: { name: string; why: string }[] }
   | { op: 'bundle'; bundle: Bundle }
+  | { op: 'system'; archive: SystemArchive }
   | { op: 'preview'; name: string; view: Preview }
   | { op: 'file'; name: string; data: Uint8Array }
   | { op: 'error'; of: PackJob['op'] | 'file'; error: string }
@@ -78,7 +82,7 @@ async function build(j: Extract<PackJob, { op: 'build' }>): Promise<Built> {
   const notes: string[] = []
   try { const i = rows.findIndex(r => r.group === 'cad'); rows.splice(i < 0 ? rows.length : i, 0, ...drawings(p.board, j.titles, drawn)) } catch (e) { notes.push(`Zeichnungen ließen sich nicht erzeugen: ${(e as Error).message}`) }
   pkg = p
-  return { ok: p.ok, blockers: p.blockers, contents: p.contents, refilled: p.refilled, zip: p.zip, files: p.files, rows, notes, ...(p.refilled ? { zones: p.board.zones } : {}) }
+  return { ok: p.ok, blockers: p.blockers, contents: p.contents, refilled: p.refilled, zip: p.zip, files: p.files, rows, notes, stops: p.order.items.filter(i => i.level === 'stop').map(i => i.title), ...(p.refilled ? { zones: p.board.zones } : {}) }
 }
 function preview(name: string): Preview {
   const own = pkg; if (!own) throw new Error('Die Dateien sind nicht mehr da. Bitte neu erzeugen.')
@@ -115,6 +119,7 @@ self.onmessage = async (e: MessageEvent<(PackJob | { op: 'file'; name: string })
       post({ op: 'bundle', bundle: await releaseBundle(pkg, { rev: j.titles.rev, project: j.titles.project, author: j.titles.author, date: new Date(), last: j.last }, extra, sch && plan!.reason ? [`Schaltplan: ${plan!.reason}`] : []) })
     } else if (j.op === 'draw') { if (!pkg) throw new Error('Die Dateien sind nicht mehr da. Bitte neu erzeugen.'); const next: Drawn = { pdf: new Map(), svg: new Map() }, rows = drawings(pkg.board, j.titles, next); drawn = next; post({ op: 'draw', rows }) }
     else if (j.op === 'compare') { const p = pkg ?? await fabPackage(j.board, { dx: 0.2 }); post({ op: 'compare', list: compareWithReference(p.board, p.data.filter((f): f is FabFile => !!f.role), j.refs), skipped: referenceFiles(p.board, j.refs).skipped }) }
+    else if (j.op === 'system') post({ op: 'system', archive: await systemArchive(j.sys, j.parts, j.texts, new Date()) })
     else if (j.op === 'preview') post({ op: 'preview', name: j.name, view: preview(j.name) })
     else { const d = made.get(j.name) ?? drawn.pdf.get(j.name); if (!d) throw new Error('Die Datei ist nicht mehr da. Bitte neu erzeugen.'); post({ op: 'file', name: j.name, data: d }) }
   } catch (err) { post({ op: 'error', of: j.op, error: (err as Error).message || String(err) }) }

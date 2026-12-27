@@ -1,0 +1,52 @@
+// Preise zu einer Stückliste: JLC-Sortiment der Bibliothek, eingebaute Tabelle, dann JLCPCB und LCSC online. Gemeinsam für die Stückliste
+// einer Platine (bomPanel.tsx) und die des Verbunds (systemBomPanel.tsx), damit keine Nummer zweimal gefragt wird.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { BomLine } from '@core/export/jlc'
+import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, importClasses, onSortiment, priceBom, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
+import { api, lcscPart } from './partSource'
+
+/** JLC-Sortiment der Bibliothek (offline, mit Lagerbestand): letzter Stand sofort, beim Öffnen der Stückliste neu geladen */
+const sortiment = sortimentLoader(() => api<unknown>('/ext/jlc/stock'))
+/** Online-Antworten für die ganze Sitzung (der Server speichert zusätzlich eine Woche zwischen); höchstens eine Abfrage zur Zeit */
+export const answers: OnlineAnswers = emptyAnswers()
+let asking: Promise<unknown> = Promise.resolve()
+const priceIo = {
+  jlc: (codes: string[]) => api<unknown>('/ext/jlc/parts?codes=' + codes.join(',')),
+  lcsc: async (code: string) => (await lcscPart(code)).part
+}
+
+export function usePartPrices(lines: BomLine[], boards: number) {
+  const [stock, setStock] = useState<Sortiment | null>(() => sortiment.last() ?? null)
+  const [stockState, setStockState] = useState<'lädt' | 'da' | 'fehlt'>(() => sortiment.last() ? 'da' : 'lädt')
+  // Online-Antworten (JLCPCB gebündelt, dann LCSC) liegen in `answers`; rev zählt Änderungen für die Neuberechnung
+  const [rev, setRev] = useState(0)
+  const [priceBusy, setPriceBusy] = useState(''), shown = useRef(true)
+  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
+  useEffect(() => {
+    let on = true
+    const load = (again = false) => void sortiment.load(again).then(s => { if (on) { setStock(s); setStockState('da') } })
+      .catch(() => { if (on) setStockState(sortiment.last() ? 'da' : 'fehlt') /* ohne Sortiment: eingebaute Tabelle und online */ })
+    load()
+    // „Jetzt aktualisieren" im Reiter LCSC kann laufen, während die Stückliste offen ist (Bibliothek als Überlagerung)
+    const off = onSortiment(window, () => load(true))
+    return () => { on = false; off() }
+  }, [])
+  // JLC-Sortiment vor Tabelle vor JLCPCB online vor LCSC online; was im geladenen Sortiment fehlt, ist Extended.
+  // Ohne Sortiment gilt die Klasse aus dem Import ('JLCPCB Part Class').
+  const lookup = useMemo(() => {
+    const partClass = importClasses(lines)
+    return (code: string) => bomPriceSource(code, { sortiment: stock, jlc: answers.jlc, online: answers.online, notAtLcsc: answers.notAtLcsc, partClass })
+  }, [lines, stock, rev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const price = useMemo(() => priceBom(lines, boards, lookup), [lines, boards, lookup])
+  const fetchOnline = useCallback((retry: boolean) => {
+    const codes = codesToAsk(price, answers, retry)
+    if (!codes.length) return
+    // Gescheitert heißt: keine verwertbare Antwort (Netz, Server) – die Nummer bleibt offen; erneut nur auf Klick
+    asking = asking.then(() => fetchOnlinePrices(codes, answers, priceIo, t => { if (shown.current) setPriceBusy(t) })).catch(() => undefined)
+      .then(() => { if (!shown.current) return; setPriceBusy(''); setRev(r => r + 1) })
+  }, [price])
+  // Automatisch: sobald das Sortiment geladen (oder nicht verfügbar) ist, die übrigen Nummern ohne Preis gebündelt abfragen
+  const askKey = stockState === 'lädt' ? '' : codesToAsk(price, answers).join(',')
+  useEffect(() => { if (askKey) fetchOnline(false) }, [askKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  return { stock, stockState, rev, priceBusy, price, lookup, fetchOnline }
+}

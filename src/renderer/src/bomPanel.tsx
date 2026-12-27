@@ -10,7 +10,7 @@ import { bomLines, cplCheckText, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, onSortiment, priceBom, priceGaps, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
 import { JLC_PRICES } from '@core/export/price'
 import { applySwaps, CHEAPER_MIN, equalSwaps, optimizeJlc, type OptCandidate, type OptLine } from '@core/export/jlcOptimize'
-import { api, lcscPart } from './partSource'
+import { answers, usePartPrices } from './partPrices'
 import { exportKicadPcb, exportKicadReport } from '@core/kicad/exportPcb'
 import { boardName } from '@core/importBoard'
 import { ipcMessage, saveFile, saveKicad } from './platform'
@@ -24,8 +24,6 @@ import { refillZones } from '@core/edit/pour'
 import { FieldTable, type FieldFilter } from './fieldTable'
 import type { FieldKey } from '@core/schematic/fields'
 
-/** JLC-Sortiment der Bibliothek (offline, mit Lagerbestand): letzter Stand sofort, beim Öffnen der Stückliste neu geladen */
-const sortiment = sortimentLoader(() => api<unknown>('/ext/jlc/stock'))
 const JLC_LABEL = { basic: 'Basic', preferred: 'Preferred', extended: 'Extended' } as const
 const JLC_TITLE = {
   basic: 'JLCPCB-Grundsortiment (Basic) – keine Rüstgebühr',
@@ -33,13 +31,6 @@ const JLC_TITLE = {
   extended: `Nicht im Basic-/Preferred-Sortiment von JLCPCB (Extended) – einmalig ${JLC_PRICES.extendedFee} $ Rüstgebühr je Teil`
 } as const
 const FROM_LABEL = { tabelle: 'Preistabelle BoardLab', sortiment: 'JLC-Sortiment der Bibliothek', jlc: 'JLCPCB online', online: 'LCSC online' } as const
-/** Online-Antworten für die ganze Sitzung (der Server speichert zusätzlich eine Woche zwischen); höchstens eine Abfrage zur Zeit */
-const answers: OnlineAnswers = emptyAnswers()
-let asking: Promise<unknown> = Promise.resolve()
-const priceIo = {
-  jlc: (codes: string[]) => api<unknown>('/ext/jlc/parts?codes=' + codes.join(',')),
-  lcsc: async (code: string) => (await lcscPart(code)).part
-}
 const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tippfehler oder abgekündigt? So bestückt JLCPCB das Teil nicht; keine Rüstgebühr in der Summe.'
 
 export function BomPanel({ board, go, onChange, caseBom, simChecks, current, step, onFacts }: { /** Stückzahl, Bestand und Dateien fürs Gesamturteil */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme für die Bestellampel */ current?: OrderExtra['current']; /** geladene 3D-Modelle für die STEP-Datei */ step?: StepSource; board: Board; go?(tab: 'layout' | 'measure' | 'case'): void; onChange?(b: Board, o?: { view?: boolean }): void; caseBom?: CaseBomLine[] | null; /** Ergebnis der Soll/Ist-Prüfungen für die Bestellampel */ simChecks?: OrderExtra['checks'] }) {
@@ -72,40 +63,10 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
   const open = (d: NonNullable<typeof dlg>) => { setDone(null); setDlg(d) }
   // Preise: Stückpreis je Position (Staffel für die Bestellmenge), Summe je Position, je Platine und für die Bestellung
   const [boards, setBoards] = useState(5)
-  const [stock, setStock] = useState<Sortiment | null>(() => sortiment.last() ?? null)
-  const [stockState, setStockState] = useState<'lädt' | 'da' | 'fehlt'>(() => sortiment.last() ? 'da' : 'lädt')
-  // Online-Antworten (JLCPCB gebündelt, dann LCSC) liegen in `answers`; rev zählt Änderungen für die Neuberechnung
-  const [rev, setRev] = useState(0)
-  const [priceBusy, setPriceBusy] = useState(''), shown = useRef(true)
-  useEffect(() => { shown.current = true; return () => { shown.current = false } }, [])
-  useEffect(() => {
-    let on = true
-    const load = (again = false) => void sortiment.load(again).then(s => { if (on) { setStock(s); setStockState('da') } })
-      .catch(() => { if (on) setStockState(sortiment.last() ? 'da' : 'fehlt') /* ohne Sortiment: eingebaute Tabelle und online */ })
-    load()
-    // „Jetzt aktualisieren" im Reiter LCSC kann laufen, während die Stückliste offen ist (Bibliothek als Überlagerung)
-    const off = onSortiment(window, () => load(true))
-    return () => { on = false; off() }
-  }, [])
-  // JLC-Sortiment vor Tabelle vor JLCPCB online vor LCSC online; was im geladenen Sortiment fehlt, ist Extended.
-  // Ohne Sortiment gilt die Klasse aus dem Import ('JLCPCB Part Class').
-  const price = useMemo(() => {
-    const partClass = importClasses(lines)
-    return priceBom(lines, boards, code => bomPriceSource(code, { sortiment: stock, jlc: answers.jlc, online: answers.online, notAtLcsc: answers.notAtLcsc, partClass }))
-  }, [lines, boards, stock, rev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const { stock, stockState, rev, priceBusy, price, fetchOnline } = usePartPrices(lines, boards)
   // Hinweise aus den berechneten Positionen: ohne Preisangabe, bei LCSC unbekannt – je Nummer genau einer
   const { lcscEmpty, lcscUnknown } = priceGaps(price, answers.noData)
   const failedN = price.lines.filter(l => l.lcsc && l.unit === undefined && answers.failed.has(l.lcsc)).length
-  const fetchOnline = useCallback((retry: boolean) => {
-    const codes = codesToAsk(price, answers, retry)
-    if (!codes.length) return
-    // Gescheitert heißt: keine verwertbare Antwort (Netz, Server) – die Nummer bleibt offen; erneut nur auf Klick
-    asking = asking.then(() => fetchOnlinePrices(codes, answers, priceIo, t => { if (shown.current) setPriceBusy(t) })).catch(() => undefined)
-      .then(() => { if (!shown.current) return; setPriceBusy(''); setRev(r => r + 1) })
-  }, [price])
-  // Automatisch: sobald das Sortiment geladen (oder nicht verfügbar) ist, die übrigen Nummern ohne Preis gebündelt abfragen
-  const askKey = stockState === 'lädt' ? '' : codesToAsk(price, answers).join(',')
-  useEffect(() => { if (askKey) fetchOnline(false) }, [askKey]) // eslint-disable-line react-hooks/exhaustive-deps
   const usd = (v: number | undefined, d = 2) => v === undefined ? '–' : fmt(v, d) + ' $'
   const unitFmt = (v: number) => usd(v, v < 0.1 ? 4 : v < 1 ? 3 : 2)
   // JLC-Optimierer (einzige Quelle für Teilevorschläge): gleichwertiger Ersatz für Extended, Nummern für SMD ohne Nummer,

@@ -69,14 +69,22 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Ist eine Stiftleiste oben gezeichnet, aber von unten durchgesteckt, unter **Sitz** die Gegenseite wählen. **Um 180° gedreht** dreht die Platine auf dem Stecker.' },
       { h: 'Speichern und ändern' },
       { p: 'Der Verbund wird als eigene Datei (.boardsys) gespeichert. Darin stehen nur Verweise und Lagen. Änderst du eine Platine, zieht die Ansicht von selbst nach. Am einfachsten liegen alle Dateien in einem Ordner, dann lässt er sich als Ganzes verschieben.' },
-      { p: 'Abgewinkelte Steckverbinder richtet BoardLab noch nicht aus. Solche Platinen bitte von Hand hinstellen: Platine anklicken und ziehen oder die Maße eingeben.' },
+      { shot: 'system', caption: 'Zwei Platinen gesteckt, eine dritte am Kabel', marks: { 1: 'Aufbau, Stückliste und Messen', 2: 'Platine anklicken und ziehen, daneben ziehen dreht das Bild', 3: 'Die Platinen mit Datei und Zahl der echten 3D-Modelle', 4: 'Steckverbindung mit Ergebnis der Pinprüfung' } },
+      { p: 'Zwei **abgewinkelte** Leisten legt BoardLab Kante an Kante in eine Ebene. Statt des Platinenabstands steht dort der Abstand der vordersten Pinreihen, ebenfalls als Richtwert. Steckt eine abgewinkelte Leiste in einer senkrechten, stünde eine Platine hochkant. Das kann BoardLab nicht zeigen: solche Platinen nebeneinander stellen und zum Rechnen mit einem kurzen Kabel verbinden.' },
       { h: 'Kabel' },
       { p: '**Mit Kabel verbinden** verbindet zwei Stecker über eine Leitung. Länge, Querschnitt und Belegung lassen sich ändern. BoardLab rechnet den Spannungsabfall für Hin- und Rückweg und warnt ab 3 %. Der Strom kommt aus den Netzen der Platinen; fehlt er dort, steht „nicht geprüft“ da. Der zulässige Strom je Ader ist ein Richtwert.' },
       { h: 'Zusammenstöße und gemeinsame Netze' },
       { p: '**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Bei Platzhaltern oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.' },
-      { p: '**Netze über alle Platinen** zeigt, was über Stecker und Kabel zusammenhängt. Hier fallen Kurzschlüsse, Spannungskonflikte und doppelte Quellen auf, die erst über eine dritte Platine entstehen, und Platinen ohne gemeinsame Masse.' }
+      { p: '**Netze über alle Platinen** zeigt, was über Stecker und Kabel zusammenhängt. Hier fallen Kurzschlüsse, Spannungskonflikte und doppelte Quellen auf, die erst über eine dritte Platine entstehen, und Platinen ohne gemeinsame Masse.' },
+      { h: 'Gemeinsame Stückliste und Archiv' },
+      { p: 'Der Reiter **Stückliste** fasst gleiche Bestellnummern aller Platinen zusammen und rechnet mit der eingetragenen Zahl der Geräte. Ist dieselbe Datei zweimal im Verbund, zählt sie doppelt. Die Preise sind eine grobe Schätzung ohne Bestückung und Versand.' },
+      { p: '**Archiv erstellen …** speichert alles in einem ZIP: den Verbund mit allen Platinen, die gemeinsame Stückliste, einen Bericht und je Platine einen Ordner mit ihrem Bestellpaket. Lässt sich eine Platine so nicht bestellen, steht der Grund darunter und im Bericht. Entpackt lässt sich der Verbund daraus wieder öffnen.' },
+      { h: 'Alles zusammen messen' },
+      { shot: 'system-bench', caption: 'Prüfstand über alle Platinen', marks: { 1: 'Bereiche des Prüfstands', 2: 'Urteil', 3: 'Strom, Leistung und wärmstes Bauteil des ganzen Geräts', 4: 'Spannungen, vorne die Platine' } },
+      { p: 'Der Reiter **Messen** rechnet alle Platinen als eine Schaltung, zum Beispiel den Regler der einen mit der Last auf der anderen. Jeder Steckkontakt zählt mit 20 mΩ, ein Kabel mit seiner Länge und Ader. Der Strom je Kontakt und je Ader wird gegen einen Richtwert geprüft. Namen tragen die Platine hinten: **R1@Modul** ist R1 auf „Modul“.' },
+      { p: 'Was eine andere Platine schon speist, bekommt keine zweite Einspeisung. Einspeisung, Lasten und Umgebung lassen sich behalten und stehen dann in der Verbund-Datei. Bauteilwerte sind hier nur zum Ausprobieren, geändert werden sie in der Platine selbst. Leiterbahnen prüft jede Platine für sich im Schritt **Messen**.' }
     ],
-    see: ['checks', 'modes', 'palette']
+    see: ['checks', 'bench-findings', 'release-bundle', 'palette']
   },
   {
     id: 'head-bar', title: 'Kopfleiste: Freigaben, vier Häkchen und Elektrik', group: 'Einstieg',

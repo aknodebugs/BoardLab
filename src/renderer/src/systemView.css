@@ -15,3 +15,5 @@
 .syspose { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0; } .syspose label:not(.field) { display: inline-flex; align-items: center; gap: 6px; } .syspose input[type=text] { width: 84px; } .syspose input.wide { width: 116px; } .syspose em { color: var(--dim); font-style: normal; } .syspose .field { flex: 1 1 100%; }
 .syscard td small { display: block; color: var(--dim); white-space: normal; } .syscard td small.error { color: var(--error); } .syscard td small.warn { color: var(--warn); }
 .sysnew { margin-top: 10px; } .sysnew select { max-width: 230px; }
+.sysbody > aside.wide { width: clamp(400px, 40vw, 620px); } .systabs { display: flex; margin: 10px 0 4px; } .systabs button { flex: 1; }
+.sysbom td b { overflow-wrap: anywhere; } .sysbom td small, .sysbom + table td small { display: block; color: var(--dim); white-space: normal; overflow-wrap: anywhere; } .sysbom td small.warn, .sysbom + table td small.warn { color: var(--warn); } .sysview .tbl .pr { text-align: right; white-space: nowrap; vertical-align: top; }

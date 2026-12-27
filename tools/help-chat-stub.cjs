@@ -109,5 +109,7 @@ contextBridge.exposeInMainWorld('boardlab', {
   ...(is('backup') ? { backup } : {}),
   ...(u ? { update: u } : {}),
   ...(is('claude-live') ? { view: view() } : {}),
+  // Mehrere Platinen: die drei Beispielplatinen liegen im Datenordner
+  ...(is('system', 'system-bench') ? { readBoard: async p => { const name = path.basename(p); return { name, path: p, bytes: new Uint8Array(fs.readFileSync(path.join(daten, name))) } }, system: { times: async l => l.map(() => 1), allow: async () => true, open: async () => null, save: async () => null } } : {}),
   chat, live: { onRequest: off, reply: () => {} }
 })

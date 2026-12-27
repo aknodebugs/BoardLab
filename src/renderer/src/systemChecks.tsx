@@ -44,6 +44,6 @@ export function NetList({ r, name }: { r: NetReport; name(id: string): string })
   return <>
     <h2>Netze über alle Platinen{r.findings.some(f => f.level === 'error') && <span className="chip error">{r.findings.filter(f => f.level === 'error').length} Fehler</span>}</h2>
     {r.findings.map((f, i) => <p key={i} className="hint warn">{f.text}</p>)}
-    <details><summary>{r.nets.length} verbundene Netze</summary><table className="tbl"><tbody>{r.nets.map((n, i) => <tr key={i}><td>{n.kind === 'gnd' ? 'Masse' : n.kind === 'supply' ? n.v !== undefined ? `${de(n.v)} V` : 'Versorgung' : 'Signal'}</td><td>{n.members.map(m => `${name(m.board)}: ${plain(m.net)}`).join(' · ')}</td></tr>)}</tbody></table></details>
+    <details><summary>{r.nets.length} {r.nets.length === 1 ? 'verbundenes Netz' : 'verbundene Netze'}</summary><table className="tbl"><tbody>{r.nets.map((n, i) => <tr key={i}><td>{n.kind === 'gnd' ? 'Masse' : n.kind === 'supply' ? n.v !== undefined ? `${de(n.v)} V` : 'Versorgung' : 'Signal'}</td><td>{n.members.map(m => `${name(m.board)}: ${plain(m.net)}`).join(' · ')}</td></tr>)}</tbody></table></details>
   </>
 }

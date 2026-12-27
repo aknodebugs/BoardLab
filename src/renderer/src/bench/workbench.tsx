@@ -29,6 +29,8 @@ interface Memo { trials: Trial[]; load: LoadCase; closed: string[]; pots: Record
 const memory = new Map<string, Memo>()
 
 export interface WorkbenchProps {
+  /** Verbund aus mehreren Platinen: feste Kennung statt der Wiedererkennung am Projekt, kein Kupfer, behalten lassen sich nur Einspeisung, Lasten und Umgebung */
+  system?: string
   board: Board; lib?: PartLibrary; showPart: (ref: string) => void
   /** Änderung der Platine mit Rückgängig; view = Ergebnisse anderer Schritte bleiben gültig. Fehlt sie, lässt sich nichts behalten. */
   onChange?: (b: Board, o?: { view?: boolean }) => void
@@ -50,7 +52,7 @@ export interface WorkbenchProps {
 /** Name und Bauteilzahl genügen nicht: Zwei Projekte können sich darin gleichen, und eine Änderung am falschen Bauteil wäre ein falscher Wert.
  *  Bearbeiten ersetzt nur Teile eines Stands, eine geladene Datei teilt keins mit der vorigen. */
 const docs = docTracker('pruefstand')
-export function Workbench(p: WorkbenchProps) { const who = docs.seen(p.board); return <Bench key={who} who={who} {...p} /> }
+export function Workbench(p: WorkbenchProps) { const who = p.system ?? docs.seen(p.board); return <Bench key={who} who={who} {...p} /> }
 
 function Bench(p: WorkbenchProps & { who: string }) {
   const { board, onChange, who } = p, mem = memory.get(who), LOCAL = `boardlab:benchState:${board.source ?? ''}|${board.name}|${board.footprints.length}|${board.nets.length}`
@@ -61,7 +63,7 @@ function Bench(p: WorkbenchProps & { who: string }) {
   const state = useMemo(() => sanitizeBench(board.bench) ?? (onChange ? undefined : local) ?? {}, [board.bench, local, onChange])
   const closed = p.switches ? Object.keys(p.switches.closed).filter(k => p.switches!.closed[k]) : ownClosed
   const [res, setRes] = useState<{ sig: string; r: BenchResult } | null>(null), [extra, setExtra] = useState<{ probe?: Probe; n: number }>(), [curves, setCurves] = useState<Curve[]>([]), [note, setNote] = useState<{ text: string; warn?: boolean; undo?: Board } | null>(null), job = useJob(), id = useRef(0), studyRef = useRef<HTMLDivElement>(null)
-  useEffect(() => { memory.clear(); memory.set(who, { trials, load, closed: ownClosed, pots, study }) }, [who, trials, load, ownClosed, pots, study])
+  useEffect(() => { for (const k of [...memory.keys()]) if (!p.system === !k.startsWith('verbund')) memory.delete(k); memory.set(who, { trials, load, closed: ownClosed, pots, study }) }, [who, trials, load, ownClosed, pots, study])
   const slim = useMemo(() => slimBoard(board), [board]), stamp = useRef({ b: board, n: 0 })
   if (stamp.current.b !== board) stamp.current = { b: board, n: stamp.current.n + 1 }
   const sig = JSON.stringify([stamp.current.n, state, trials, load, closed, pots, p.ambient ?? 0, p.lib ? Object.keys(p.lib).length : 0])
@@ -72,7 +74,7 @@ function Bench(p: WorkbenchProps & { who: string }) {
   const r = res?.r, busy = !res || res.sig !== sig
   // Zweite Stufe im Hintergrund: Kupfer, Regelschleifen, Firmware und nachgerechnete Vorschläge. Sie braucht die ganze Platine.
   const fw = useFirmware(board), jsig = sig + JSON.stringify(fw ?? null), judge = useJob(), [jr, setJr] = useState<{ sig: string; j: Judgement } | null>(null)
-  useEffect(() => { if (!busy && r && r.sources.some(s => Number.isFinite(s.v))) judge.run<Judgement>({ kind: 'judge', q: { board: lightBoard(board), state, trials, load, closed, pots, lib: p.lib, ambient: p.ambient, fw } }, 'judge', j => setJr({ sig: jsig, j })) }, [busy, jsig, !!r]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!busy && r && r.sources.some(s => Number.isFinite(s.v))) judge.run<Judgement>({ kind: 'judge', q: { board: lightBoard(board), state, trials, load, closed, pots, lib: p.lib, ambient: p.ambient, fw, noCopper: !!p.system } }, 'judge', j => setJr({ sig: jsig, j })) }, [busy, jsig, !!r]) // eslint-disable-line react-hooks/exhaustive-deps
   const judged = jr?.sig === jsig ? jr.j : undefined, copperBoard = useMemo(() => widenTrials(board, trials), [board, trials])
 
   // ---------- Änderungen
@@ -126,7 +128,7 @@ function Bench(p: WorkbenchProps & { who: string }) {
       if (how === 'pdf') void savePdf(`${title}-pruefstand.pdf`, html).catch((e: Error) => setNote({ text: `Der Bericht ließ sich nicht speichern: ${e.message}`, warn: true })); else printHtml(html)
     })
   }
-  const more = p.more?.find(m => m.id === area), tabs = AREAS.filter(a => a[0] !== 'firmware' || p.firmware), cur: string = more ? more.id : tabs.some(a => a[0] === area) ? area : 'schaltung'
+  const more = p.more?.find(m => m.id === area), tabs = AREAS.filter(a => a[0] === 'firmware' ? p.firmware : a[0] !== 'kupfer' || !p.system), cur: string = more ? more.id : tabs.some(a => a[0] === area) ? area : 'schaltung'
   const keys = (e: React.KeyboardEvent) => { const i = tabs.findIndex(a => a[0] === cur), d = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0; if (!d || i < 0) return; e.preventDefault(); const n = tabs[(i + d + tabs.length) % tabs.length][0]; setArea(n); (e.currentTarget.querySelector(`[data-area="${n}"]`) as HTMLElement | null)?.focus() }
   const props: AreaProps | undefined = r && { board, r, load, trials, change, showPart: p.showPart, study: goStudy, closed, toggle, pots, setPot: (k, x) => setPots({ ...pots, [k]: x }) }
   const none = !!r && !r.sources.some(s => Number.isFinite(s.v)), bench = !more && cur !== 'firmware'
@@ -145,7 +147,7 @@ function Bench(p: WorkbenchProps & { who: string }) {
         {!none && <div className={`wbverdict ${v?.state ?? 'none'}`} role="status">{v ? <><Mark s={v.state} /><span>{v.text}</span></> : <span>Rechnet …</span>}<small className={busy ? '' : 'hid'}>rechnet</small></div>}
         {job.err && <div className="finding error" role="alert"><b>Die Schaltung lässt sich nicht rechnen</b><p>{job.err}</p></div>}
         {note && (note.warn ? <div className="finding warn" role="alert"><p>{note.text}</p></div> : note.undo === board && <p className="wbdone" role="status">{note.text}{p.undo && <button className="mini" onClick={() => { setNote(null); p.undo!() }} title="Rückgängig (Strg+Z)">rückgängig</button>}</p>)}
-        <Tried trials={trials} results={(r?.tried ?? []).map(x => judged?.widths[x.id] ? { ...x, effects: judged.widths[x.id] } : x)} all={r?.all ?? []} busy={busy || pending} keep={keep} back={back} canKeep={!!onChange} />
+        <Tried trials={trials} results={(r?.tried ?? []).map(x => judged?.widths[x.id] ? { ...x, effects: judged.widths[x.id] } : x)} all={r?.all ?? []} busy={busy || pending} keep={keep} back={back} canKeep={!!onChange} only={!!p.system} />
         {none && r && <Connect r={r} connect={connect} />}
         {props && !none && <div hidden={cur !== 'schaltung'}>
           <Summary r={r!} load={load} />

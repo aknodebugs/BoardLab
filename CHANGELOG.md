@@ -3,6 +3,14 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.13.0
+
+### Neu
+- **Mehrere Platinen zusammen messen:** Der Prüfstand rechnet alle verbundenen Platinen als eine Schaltung, vom Regler der einen bis zur Last auf der anderen. Steckkontakte und Kabel zählen mit ihrem Widerstand, und der Strom je Kontakt und Ader wird gegen einen Richtwert geprüft.
+- **Gemeinsame Stückliste:** gleiche Teile aller Platinen in einer Zeile, mit Staffelpreis für die Zahl der Geräte und den Leiterplatten dazu. Als Tabelle zum Speichern.
+- **Alles als ein Archiv:** ein ZIP mit dem Verbund, allen Platinen, Stückliste, Bericht und je Platine einem Ordner mit ihrem Bestellpaket. Entpackt lässt es sich wieder öffnen.
+- **Abgewinkelte Steckverbinder:** Zwei abgewinkelte Leisten legen ihre Platinen von selbst Kante an Kante.
+
 ## 0.12.0
 
 ### Neu

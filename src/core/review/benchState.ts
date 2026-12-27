@@ -341,8 +341,8 @@ export function snapshot(board: Board, sim: BenchSim, lib: PartLibrary = {}, amb
   nl.elems.forEach((e, k) => {
     if (e.meta?.aux) return
     const d = (r = part(e.ref)) => r, db = 'Bauteildatenbank', u = (a: number, b: number) => Math.abs(at(a) - at(b)), i = Math.abs(l.cur[k])
-    const link = e.t === 'R' ? linkOf(fp.get(e.ref)?.props) : undefined
-    if (link) load(e, `Strom je ${link.what}`, i, link.amps, 'A', link.from, [e.a, e.b])
+    const link = linkOf(fp.get(e.ref)?.props)
+    if (e.t === 'R') { if (link) load(e, `Strom je ${link.what}`, i, link.amps, 'A', link.from, [e.a, e.b]) }
     else if (e.t === 'C') load(e, 'Spannung am Kondensator', u(e.a, e.b), other(e.ref, 'umax')?.to ?? d()?.ratedVoltage, 'V', other(e.ref, 'umax') ? 'ausprobierte Nennspannung' : 'Nennspannung', [e.a, e.b])
     else if (e.t === 'D') {
       load(e, 'Strom durch die Diode', at(e.a) >= at(e.k) ? i : 0, d()?.data?.ifMax, 'A', db, [e.a, e.k])

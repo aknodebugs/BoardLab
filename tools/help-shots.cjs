@@ -215,6 +215,18 @@ const SHOTS = {
     await loadDemo(); await tab('Layout'); await sleep(600);
     const seg = all('.le-count button').find(b => b.textContent === '4'); seg.click(); await sleep(700);
     return { 1: q('.le-count'), 2: q('.dlg .segs'), 3: q('.dlg .stackpic'), 4: q('.dlg .pricebox'), 5: box(all('.dlg label.field')) }`,
+  'system': `
+    const P = x => ({ x, y: 0, z: 0, rot: 0, flip: false }), E = (board, ref) => ({ board, ref });
+    localStorage.setItem('boardlab:verbund', JSON.stringify({ path: null, saved: '', sys: { name: 'Messgerät', boards: ['Grundplatine', 'Modul', 'Anzeige'].map((name, i) => ({ id: 'p' + (i + 1), name, path: 'D:/Messgerät/' + name + '.boardlab', pose: P([0, 80, 85][i]) })), plugs: [{ a: E('p1', 'J2'), b: E('p2', 'J3') }], cables: [{ a: E('p1', 'J5'), b: E('p3', 'J6'), mode: 'straight', len: 300, area: 0.25 }] } }));
+    document.querySelector('.sysbtn').click(); await until(() => all('.sysview aside .syscard').some(c => /Pins liegen aufeinander/.test(c.textContent))); await sleep(9000);
+    const cards = all('.sysview aside .syscard');
+    return { 1: q('.systabs'), 2: q('.syscanvas'), 3: box(cards.slice(0, 3)), 4: box([cards.find(c => /J2/.test(c.textContent) && /J3/.test(c.textContent))]) }`,
+  'system-bench': `
+    const P = x => ({ x, y: 0, z: 0, rot: 0, flip: false }), E = (board, ref) => ({ board, ref });
+    localStorage.setItem('boardlab:verbund', JSON.stringify({ path: null, saved: '', sys: { name: 'Messgerät', boards: ['Grundplatine', 'Modul', 'Anzeige'].map((name, i) => ({ id: 'p' + (i + 1), name, path: 'D:/Messgerät/' + name + '.boardlab', pose: P([0, 80, 85][i]) })), plugs: [{ a: E('p1', 'J2'), b: E('p2', 'J3') }], cables: [{ a: E('p1', 'J5'), b: E('p3', 'J6'), mode: 'straight', len: 300, area: 0.25 }] } }));
+    document.querySelector('.sysbtn').click(); await until(() => all('.sysview aside .syscard').some(c => /Pins liegen aufeinander/.test(c.textContent))); await sleep(6000);
+    await click('Messen', '.systabs', 500); await until(() => document.querySelector('.sysview .wbstats')); await sleep(3000);
+    return { 1: q('.sysview .wbtabs'), 2: q('.sysview .wbverdict'), 3: q('.sysview .wbstats'), 4: box(all('.sysview table').slice(0, 1)) }`,
   'length': `
     await loadDemo(); await tab('Layout'); await sleep(1500);
     await fold('Längen'); await click('Übernehmen', '.le-side details[open]', 600);

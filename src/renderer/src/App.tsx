@@ -40,7 +40,8 @@ import type { UpdateStatus } from '../../update/types'
 import { AssistantPanel, type AssistantHandle } from './assistantPanel'
 import { buildNetlist, isPowerDef } from '@core/schematic/schematic'
 import { loadProject, saveProject } from '@core/edit/project'
-import { boardStep, modelPlacement, rotZYX, type StepInstance } from '@core/export/step'
+import { boardStep } from '@core/export/step'
+import { stepInputOf } from './stepInput'
 import { deflate } from 'pako'
 import { stepText } from '@core/library/modelData'
 import { planModels, withBodies, type Box3 } from '@core/library/partModels'
@@ -628,24 +629,7 @@ export function App() {
   const [bareOnly, setBareOnly] = useState(false)
   useEffect(() => { if (modelSum) viewer.current?.setBare(modelSum.bare, bareOnly && tab === 'view') }, [modelSum, bareOnly, tab === 'view', viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Platine mit allen Bauteilen als STEP (für Fusion 360 & Co.): geladene 3D-Modelle werden eingebettet, der Rest als Ersatzkörper. */
-  const stepModels = useCallback((withModels: boolean) => {
-    const texts: Record<string, string> = {}, instances: StepInstance[] = [], notes: string[] = []
-    let resized = 0
-    const own = new Map(plan?.parts.flatMap(p => p.use.map(u => [u, board?.footprints.indexOf(p.f) ?? -1] as const)) ?? [])
-    if (board && withModels && realModels) for (const pl of placements) {
-      const file = models.files.get(pl.key)
-      if (file?.state !== 'ok' || !file.data) continue
-      // STEP kennt keine verzerrte Einbaulage: Skalierte Modelle stehen als Quader in ihrer gemessenen Größe da
-      if (file.spot.scale) { resized++; continue }
-      if (!(pl.key in texts)) try { texts[pl.key] = stepText(file.data) } catch { continue }
-      const norm = file.spot.norm ? { r: rotZYX(...file.spot.norm), t: (file.shift ?? [0, 0, 0]).map(v => -v) as [number, number, number] } : undefined
-      instances.push({ ref: pl.ref || pl.name, key: pl.key, name: pl.name, place: modelPlacement(pl, board.thickness, norm), ...((own.get(pl) ?? -1) >= 0 ? { fp: own.get(pl) } : {}) })
-    }
-    const busy = withModels && realModels ? models.count('fetch', 'read') : 0
-    if (resized) notes.push(`${resized} in der Größe angepasste${resized === 1 ? 's Modell' : ' Modelle'} als Quader`)
-    if (busy) notes.push(`${busy} Modell${busy === 1 ? '' : 'e'} noch nicht geladen – kurz warten und erneut speichern`)
-    return { input: { models: texts, instances }, notes }
-  }, [board, placements, plan, models, realModels])
+  const stepModels = useCallback((withModels: boolean) => board && plan && withModels && realModels ? stepInputOf(board, plan, models) : { input: { models: {}, instances: [] }, notes: [] }, [board, plan, models, realModels])
   const exportStep = useCallback(async (withModels: boolean) => {
     if (!board) return ''
     const { input, notes } = stepModels(withModels), r = boardStep(board, input)
@@ -2074,7 +2058,7 @@ export function App() {
           if (board && s && fpFor) editBoard({ ...board, schematic: { ...s, symbols: s.symbols.map(y => y.ref === fpFor ? { ...y, footprint: id } : y) } })
           setLibOpen(false); setFpFor(null)
         }} />}
-      {sysOpen && <SystemView open={preview ? null : named ?? board} openPath={preview ? null : filePath} lib={modelLib} onClose={() => setSysOpen(false)} />}
+      {sysOpen && <SystemView open={preview ? null : named ?? board} openPath={preview ? null : filePath} lib={modelLib} parts={lib} onClose={() => setSysOpen(false)} />}
       {calc && <CalcPanel board={preview ? null : board} onChange={editBoard} undo={undo} canUndo={past.length > 0} tab={calc} setTab={setCalc} preset={calcPreset} onClose={() => { setCalc(null); setCalcPreset(null) }} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} onHelp={id => setHelp(id)} onAsk={chatApi ? askAssistant : undefined} commands={[
         ...STEPS.flatMap(g => g.items.map(([k, l, d]): Command => ({ id: 'tab:' + k, label: l, group: 'Schritt', hint: d + ' ' + g.group + (TAB_WORDS[k] ? ' ' + TAB_WORDS[k] : ''), run: () => setTab(k) }))),

@@ -7,8 +7,12 @@ import { connectors, pinFnText } from '@core/review/mate'
 import { cableReport, pinCentre, type CableReport } from '@core/system/cable'
 import { findClashes, type Clash } from '@core/system/clash'
 import { systemNets } from '@core/system/links'
+import { benchDiff, benchJoin, mergeSystem, type SysLink } from '@core/system/merge'
+import { systemReport } from '@core/system/report'
+import type { PartLibrary } from '@core/parts/resolve'
 import { planModels, withBodies, type Box3 } from '@core/library/partModels'
 import { absPath, freeSpot, layoutSystem, loadSystem, partnersFor, place, relPath, saveSystem, SYSTEM_EXT, type Cable, type Layout, type Plug, type PlugState, type Pose, type System } from '@core/system/system'
+import { Workbench } from './bench/workbench'
 import { NumIn } from './caseFields'
 import { errText, useNow, useOnce } from './asyncGuard'
 import { libraryPlacement, type LibraryModel } from './modelLibrary'
@@ -18,6 +22,8 @@ import { modelSummary, standCount } from './modelRows'
 import { pickOtherBoard, readBoardPath, systemFiles } from './platform'
 import { recall, remember } from './store'
 import { styleOf } from './boardStyle'
+import { stepInputOf } from './stepInput'
+import { SystemBom } from './systemBomPanel'
 import { CableCard, ClashList, NetList } from './systemChecks'
 import { SystemScene } from './three/systemScene'
 import { Viewer } from './three/viewer'
@@ -40,9 +46,9 @@ const autoKnown = new Map<string, AutoModel>()
 let searching: Promise<unknown> = Promise.resolve()
 /** Was am Netz scheiterte, darf erneut gesucht werden */
 const forgetFailed = () => { for (const [k, v] of autoKnown) if (v.retry) autoKnown.delete(k) }
-function BoardBody({ id, board: raw, path, lib, scene, onReady, again, boxes }: { /** zählt „Erneut suchen“ */ again: number; id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string, halted: boolean, /** mit am Modell gemessenen Körpern */ measured: Board): void; /** gemessene Hüllen aller Platinen */ boxes: Map<string, Box3 | undefined> }) {
+function BoardBody({ id, board: raw, path, lib, scene, onReady, again, boxes, steps }: { /** 3D-Modelle je Platine für den STEP-Export */ steps: Map<string, () => ReturnType<typeof stepInputOf>>; /** zählt „Erneut suchen“ */ again: number; id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string, halted: boolean, /** mit am Modell gemessenen Körpern */ measured: Board): void; /** gemessene Hüllen aller Platinen */ boxes: Map<string, Box3 | undefined> }) {
   const [rev, setRev] = useState(0), [store] = useState(() => new ModelStore(() => setRev(r => r + 1))), built = useRef<{ raw: Board; again: number; n: number } | null>(null)
-  useEffect(() => () => store.dispose(), [store])
+  useEffect(() => () => { store.dispose(); steps.delete(id) }, [store, steps, id])
   // Modelle, die nur die Suche kennt, gelten hier für die Anzeige; in die Datei der Platine schreibt der Verbund nichts.
   // stage: 0 = Suche läuft, 1 = die schnellen Treffer sind da, 2 = Suche zu Ende. Jede Stufe baut die Platine höchstens einmal neu
   const [stage, setStage] = useState({ raw, again, n: 0 }), at = stage.raw === raw && stage.again === again ? stage.n : 0
@@ -59,6 +65,7 @@ function BoardBody({ id, board: raw, path, lib, scene, onReady, again, boxes }: 
     return () => { on = false }
   }, [raw, settled, again]) // eslint-disable-line react-hooks/exhaustive-deps
   const plan = useMemo(() => planModels(board, store.have, f => libraryPlacement(f, lib)), [board, lib, store, rev]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { steps.set(id, () => stepInputOf(board, plan, store)) }, [board, plan, store, steps, id])
   useEffect(() => { store.want(rawPlan.want.values(), { board: raw, lib, base: path }); store.want(plan.want.values(), { board, lib, base: path }) }, [plan, rawPlan]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // fertig ist eine Stufe erst, wenn ihre Modelle eingelesen sind
@@ -76,9 +83,13 @@ function BoardBody({ id, board: raw, path, lib, scene, onReady, again, boxes }: 
   return null
 }
 
-export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenster offene Platine: zählt mit ihrem jetzigen Stand, auch ungespeichert */ open: Board | null; openPath: string | null; lib: Record<string, LibraryModel>; onClose(): void }) {
+/** Aufbau: hinstellen und verbinden · Stückliste: gemeinsam bestellen · Messen: Prüfstand über alle Platinen */
+type Tab = 'build' | 'bom' | 'bench'
+const TABS: [Tab, string][] = [['build', 'Aufbau'], ['bom', 'Stückliste'], ['bench', 'Messen']]
+export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bauteildaten für den Prüfstand */ parts?: PartLibrary; /** im Hauptfenster offene Platine: zählt mit ihrem jetzigen Stand, auch ungespeichert */ open: Board | null; openPath: string | null; lib: Record<string, LibraryModel>; onClose(): void }) {
   const [doc, setDoc] = useState(restore), { sys, path } = doc, past = useRef<System[]>([]), root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null)
   const [scene, setScene] = useState<SystemScene | null>(null), [read, setRead] = useState<Record<string, Loaded>>({}), [pick, setPick] = useState<string | null>(null), [msg, setMsg] = useState(''), [stand, setStand] = useState<Record<string, string>>({}), [bodies, setBodies] = useState(0)
+  const [tab, setTab] = useState<Tab>('build'), steps = useRef(new Map<string, () => ReturnType<typeof stepInputOf>>())
   const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null), once = useOnce(), now = useNow({ doc }), dirty = text(sys) !== doc.saved
   useEffect(() => { remember(KEEP, JSON.stringify(doc)) }, [doc])
   const edit = (s: System) => { past.current = [...past.current.slice(-49), sys]; setDoc(d => ({ ...d, sys: s })) }
@@ -173,6 +184,19 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
   const [spot, setSpot] = useState<Clash | null>(null)
   const nets = useMemo(() => systemNets([...lay.plugs.flatMap(p => p.ok && p.report ? [{ a: p.plug.a, b: p.plug.b, rows: p.report.rows }] : []), ...cables.flatMap((c, i) => cabled[i].r ? [{ a: c.a, b: c.b, rows: cabled[i].r!.rows }] : [])], id => sys.boards.find(b => b.id === id)?.name ?? id), [lay.plugs, cabled]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { scene?.cables(ends.flatMap(e => e ? [e] : [])) }, [scene, ends])
+  // ---------- Messen: neu zusammengesetzt nur, wenn sich Platinen, Namen oder Verbindungen ändern, nicht beim Schieben
+  const links: SysLink[] = [...lay.plugs.flatMap(p => p.ok && p.report ? [{ a: p.plug.a, b: p.plug.b, rows: p.report.rows, pitch: Math.min(p.report.a.pitch ?? Infinity, p.report.b.pitch ?? Infinity) }] : []), ...cables.flatMap((c, i) => { const r = cabled[i].r; return r ? [{ a: c.a, b: c.b, rows: r.rows, pitch: Math.min(r.mate.a.pitch ?? Infinity, r.mate.b.pitch ?? Infinity), cable: c }] : [] })]
+  const linkKey = tab === 'bench' ? JSON.stringify([sys.boards.map(b => [b.id, b.name]), links.map(l => [l.a, l.b, l.rows.map(r => [r.a, r.b]), l.cable?.len, l.cable?.area])]) : ''
+  const merged = useMemo(() => tab === 'bench' && boards.size ? mergeSystem(sys, boards, links) : null, [linkKey, boards]) // eslint-disable-line react-hooks/exhaustive-deps
+  const bench = useMemo(() => merged && { ...merged.board, bench: benchJoin(merged.base, sys.bench, merged.tags) }, [merged, sys.bench])
+  const loose = tab === 'bench' ? [...lay.plugs.filter(p => !p.ok).map(p => `${p.plug.a.ref} – ${p.plug.b.ref}`), ...cables.filter((_, i) => !cabled[i].r).map(c => `${c.a.ref} – ${c.b.ref}`)] : []
+  /** Bauteil des Prüfstands („R1@Modul“, „Kontakt J2.1@Modul“) im Bild zeigen */
+  const showPart = (ref: string) => {
+    const i = ref.lastIndexOf('@'), id = merged && [...merged.tags].find(([, t]) => t === ref.slice(i + 1))?.[0], b = id && boards.get(id), pose = id && lay.poses.get(id), r = ref.slice(0, i).replace(/^(Kontakt|Ader) (.*)\..*$/, '$2'), f = b && b.footprints.find(x => x.ref === r)
+    if (!id || !b || !pose || !f) return
+    const q = place(b, pose, (f.pads.length ? pinCentre(b, r) : null) ?? f.at); setPick(id); scene?.mark({ x: q.x, y: q.y, z: (f.side === 'top') !== pose.flip ? pose.z + b.thickness : pose.z })
+  }
+  const report = (orders: { name: string; state: string }[]) => systemReport({ sys, lay, cables: cables.map((c, i) => ({ c, ...cabled[i] })), clash: lastClash.current, nets, missing: sys.boards.filter(b => !boards.has(b.id)).map(b => b.name ?? b.id), orders, date: new Date() })
   useEffect(() => { setSpot(null) }, [sys, boards])
   useEffect(() => { scene?.mark(spot?.at ?? null) }, [scene, spot])
   const name = (id: string) => sys.boards.find(b => b.id === id)?.name ?? id
@@ -192,7 +216,17 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
         {!sys.boards.length && <div className="schempty"><b>Noch keine Platine</b>Zwei oder mehr Platinen hinzufügen, dann ihre Stift- und Buchsenleisten zusammenstecken. BoardLab richtet sie aus und prüft, welche Pins aufeinander treffen.</div>}
         {pick && <div className="layouthint">{lay.held.has(pick) ? `${name(pick)} ist aufgesteckt und folgt der anderen Platine.` : `${name(pick)} ziehen verschiebt sie, daneben ziehen dreht das Bild.`}</div>}
       </div>
-      <aside>
+      <aside className={tab === 'bench' ? 'wide' : ''}>
+        <div className="seg small systabs" role="tablist" aria-label="Bereiche des Verbunds">{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
+        {tab === 'bom' && <SystemBom sys={sys} boards={boards} cables={cables.map((c, i) => ({ c, wires: cabled[i].r?.wires.length ?? 0 }))} report={report} step={id => steps.current.get(id)?.()} />}
+        {tab === 'bench' && (!bench ? <p className="hint">Erst Platinen hinzufügen, dann lässt sich der ganze Verbund rechnen.</p> : <>
+          <p className="hint">Alle Platinen zusammen gerechnet, jeder Steckkontakt mit 20 mΩ, Kabel mit ihrer Länge und Ader (Richtwerte). Leiterbahnen prüft jede Platine für sich unter „Messen“.</p>
+          {loose.length > 0 && <p className="hint warn">Hier nicht verbunden gerechnet, weil die Verbindung noch nicht stimmt: {loose.join(', ')}.</p>}
+          {sys.boards.length > boards.size && <p className="hint warn">Nicht geladen und darum nicht mitgerechnet: {sys.boards.filter(b => !boards.has(b.id)).map(b => b.name ?? b.id).join(', ')}.</p>}
+          {merged!.notes.length > 0 && <details><summary>{merged!.notes.length} {merged!.notes.length === 1 ? 'Einspeisung' : 'Einspeisungen'} weggelassen</summary>{merged!.notes.map((t, i) => <p key={i} className="hint">{t}</p>)}</details>}
+          <Workbench system={'verbund:' + (path ?? 'neu')} board={bench} lib={parts} showPart={showPart} undo={past.current.length ? undo : undefined} onChange={b => { const { bench: _, ...rest } = sys, d = benchDiff(merged!.base, b.bench, merged!.tags); edit(d ? { ...rest, bench: d } : rest) }} />
+        </>)}
+        {tab === 'build' && <>
         <h2>Platinen</h2>
         {sys.boards.map(b => <BoardCard key={b.id} b={b} on={pick === b.id} pick={() => setPick(b.id)} board={boards.get(b.id)} error={!boards.has(b.id) ? read[b.path]?.error : undefined} live={same(b.path, openPath)} held={lay.held.has(b.id)} pose={lay.poses.get(b.id) ?? b.pose} stand={stand[b.id]}
           setPose={p => setPose(b.id, p)} swap={() => void swap(b.id)} remove={() => { setPick(null); edit({ ...sys, boards: sys.boards.filter(x => x.id !== b.id).map(x => lay.held.has(x.id) ? { ...x, pose: lay.poses.get(x.id)! } : x), plugs: sys.plugs.filter(p => p.a.board !== b.id && p.b.board !== b.id), ...(sys.cables ? { cables: sys.cables.filter(p => p.a.board !== b.id && p.b.board !== b.id) } : {}) }) }} />)}
@@ -208,9 +242,10 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
         <NewPlug sys={sys} boards={boards} pick={pick} name={name} add={p => { edit({ ...sys, plugs: [...sys.plugs, p] }); count.current = 0; setBodies(n => n + 1) }} cable={(a, b) => { const i = Math.hypot(...(() => { const p = lay.poses.get(a.board), q = lay.poses.get(b.board); return p && q ? [p.x - q.x, p.y - q.y] : [0, 0] })()); setCables([...cables, { a, b, mode: 'straight', len: Math.max(100, Math.ceil(i * 1.3 / 50) * 50), area: 0.25 }]) }} />
         {lastClash.current && boards.size > 1 && <ClashList r={lastClash.current} name={name} show={setSpot} shown={spot} />}
         {nets.nets.length > 0 && <NetList r={nets} name={name} />}
+        </>}
       </aside>
     </div>
-    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} again={again} boxes={boxes.current} />)}
+    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} again={again} boxes={boxes.current} steps={steps.current} />)}
   </div></div>
 }
 
@@ -235,7 +270,7 @@ function PlugCard({ s, name, set }: { s: PlugState; name(id: string): string; se
       {r && r.mech.filter(m => m.level === 'error' || m.level === 'warn').map((m, i) => <p key={i} className="hint warn">{m.text}</p>)}
       {r && <details><summary>{bad.length ? `${bad.length} auffällige Pins` : 'Pins ansehen'}</summary><table className="tbl"><thead><tr><th>{p.a.ref}</th><th /><th>{p.b.ref}</th><th /></tr></thead><tbody>{(bad.length ? bad : r.rows).map((x, i) => <tr key={i} title={x.text}><td><b>{x.a || '–'}</b></td><td>{pinFnText(x.fa)}</td><td><b>{x.b ?? '–'}</b></td><td>{pinFnText(x.fb)}<small className={x.level}>{x.text}</small></td></tr>)}</tbody></table></details>}
     </>}
-    <div className="syspose"><label title="Zwischen den beiden Platinenflächen. Leer gilt der Richtwert nach Raster, genau steht es im Datenblatt der Steckverbinder."><span>Abstand</span><NumIn optional className="wide" value={p.gap} placeholder={`${String(Math.round(s.gap * 10) / 10).replace('.', ',')} geschätzt`} min={0} max={200} step={0.5} label="Platinenabstand" onCommit={gap => { const { gap: _, ...q } = p; set(gap === undefined ? q : { ...q, gap }) }} /><em>mm</em></label>
+    <div className="syspose"><label title={`${s.flat ? 'Zwischen den vordersten Pinreihen der beiden abgewinkelten Stecker.' : 'Zwischen den beiden Platinenflächen.'} Leer gilt der Richtwert nach Raster, genau steht es im Datenblatt der Steckverbinder.`}><span>{s.flat ? 'Pinreihen' : 'Abstand'}</span><NumIn optional className="wide" value={p.gap} placeholder={`${String(Math.round(s.gap * 10) / 10).replace('.', ',')} geschätzt`} min={0} max={200} step={0.5} label="Platinenabstand" onCommit={gap => { const { gap: _, ...q } = p; set(gap === undefined ? q : { ...q, gap }) }} /><em>mm</em></label>
       {(s.both || p.turn) && <label className="chk"><input type="checkbox" checked={!!p.turn} onChange={e => set({ ...p, turn: e.target.checked || undefined })} />um 180° gedreht</label>}
       <label className="field"><span>Sitz</span><select value={p.through ?? ''} onChange={e => { const { through: _, ...q } = p; set(e.target.value ? { ...q, through: e.target.value as 'a' | 'b' } : q) }}><option value="">wie gezeichnet</option><option value="a">{p.a.ref} sitzt auf der Gegenseite</option><option value="b">{p.b.ref} sitzt auf der Gegenseite</option></select></label></div>
     <div className="row"><button onClick={() => set(null)}>Trennen</button></div>

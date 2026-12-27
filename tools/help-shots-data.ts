@@ -3,6 +3,7 @@
 //                        der Endstand; ein Punkt des Auftrags (Ethernet) fehlt im Baukasten
 //   Entwurf.boardlab     die Platine, die dabei entsteht
 //   Demo Motortreiber.boardlab, Demo ohne Bahnen.kicad_pcb   die Beispielplatine als Projekt und ohne Leiterbahnen
+//   Grundplatine.boardlab, Modul.boardlab, Anzeige.boardlab   drei kleine Platinen für „Mehrere Platinen“
 //   beispiel.json        Umfang und Prüffragen der mitgelieferten Wissensbasis, Modellwahl für einen erfundenen Rechner, die beiden
 //                        neuesten Versionen aus CHANGELOG.md (Update-Fenster), Zahl der GND-Pads der Beispielplatine
 //   npx tsx tools/help-shots-data.ts <Zielordner> [nur=entwurf|platinen|beispiel]
@@ -18,6 +19,7 @@ import { WISSEN_PACK } from '../src/assistant/wissenPack.gen'
 import { demoKicadPcb } from '../src/core/demo'
 import { saveProject } from '../src/core/edit/project'
 import { importBoard } from '../src/core/importBoard'
+import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { Session } from '../src/mcp/session'
 import { TOPICS } from '../src/renderer/src/help/topics'
 
@@ -31,6 +33,15 @@ if (want('platinen')) {
   const pcb = demoKicadPcb()
   writeFileSync(join(out, 'Demo Motortreiber.boardlab'), saveProject(importBoard('Demo Motortreiber.kicad_pcb', new TextEncoder().encode(pcb))))
   writeFileSync(join(out, 'Demo ohne Bahnen.kicad_pcb'), pcb.split(/\r?\n/).filter(l => !/^\s*\((segment|via|arc) /.test(l)).join('\n'))
+}
+if (want('platinen')) {
+  const N = ['GND', '+5V', '+3V3', 'SDA'], S = 'Connector_PinSocket_2.54mm:PinSocket_1x04_P2.54mm_Vertical', H = 'Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Vertical', R = 'Resistor_SMD:R_0805_2012Metric'
+  const teil = (ref: string, wert: string, lib: string, netze: string[], x: number, y: number, o: { side?: 'F' | 'B'; dx?: number; lcsc?: string } = {}) => { const tht = /Pin/.test(lib), s = o.side ?? 'F'
+    return `(footprint "${lib}" (layer "${s}.Cu") (at ${x} ${y}) (property "Reference" "${ref}" (at 0 0) (layer "${s}.SilkS")) (property "Value" "${wert}" (at 0 0) (layer "${s}.Fab")) ${o.lcsc ? `(property "LCSC" "${o.lcsc}" (at 0 0) (layer "F.Fab") (hide yes))` : ''} ${netze.map((n, i) => `(pad "${i + 1}" ${tht ? 'thru_hole circle' : 'smd rect'} (at ${o.dx ? i * o.dx : 0} ${o.dx ? 0 : i * 2.54}) (size ${tht ? '1.7 1.7' : '1 1.3'}) ${tht ? '(drill 1) (layers "*.Cu" "*.Mask")' : '(layers "F.Cu" "F.Mask" "F.Paste")'} (net ${N.indexOf(n) + 1} "${n}"))`).join(' ')})` }
+  const platine = (name: string, w: number, l: string[]) => writeFileSync(join(out, name + '.boardlab'), saveProject(importKicadPcb(`(kicad_pcb (version 20221018) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (38 "B.Mask" user) (39 "F.Mask" user) (44 "Edge.Cuts" user)) (net 0 "") ${N.map((n, i) => `(net ${i + 1} "${n}")`).join(' ')} (gr_rect (start 0 0) (end ${w} 40) (layer "Edge.Cuts") (width 0.1)) ${l.join('\n')})`, name)))
+  platine('Grundplatine', 60, [teil('J1', '5 V', 'Connector_PinHeader_2.54mm:PinHeader_1x02_P2.54mm_Vertical', ['+5V', 'GND'], 5, 5), teil('U1', 'AMS1117-3.3', 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', ['GND', '+3V3', '+5V'], 15, 20, { lcsc: 'C6186' }), teil('J2', 'Modul', S, N, 30, 10), teil('J5', 'Anzeige', H, N, 52, 10), teil('R1', '10k', R, ['+3V3', 'SDA'], 20, 10, { dx: 1.9, lcsc: 'C17414' })])
+  platine('Modul', 45, [teil('J3', 'Modul', H, N, 30, 10, { side: 'B' }), teil('R1', '220', R, ['+3V3', 'GND'], 10, 10, { dx: 1.9, lcsc: 'C17557' }), teil('R2', '10k', R, ['+3V3', 'SDA'], 10, 20, { dx: 1.9, lcsc: 'C17414' })])
+  platine('Anzeige', 40, [teil('J6', 'Anzeige', H, N, 6, 10), teil('R9', '330', R, ['+5V', 'GND'], 20, 15, { dx: 1.9, lcsc: 'C17630' })])
 }
 if (want('beispiel')) {
   const docs = WISSEN_PACK.map(p => parsePack(p.text, p.file)), demo = importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
