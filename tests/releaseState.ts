@@ -5,7 +5,7 @@ import { moveFootprint } from '../src/core/edit/edit'
 import { checkLayout } from '../src/core/edit/copper'
 import { runDrc } from '../src/core/drc'
 import type { Board } from '../src/core/model'
-import { critique, spotNear } from '../src/core/quality/critique'
+import { critique, spotNear, toEdge } from '../src/core/quality/critique'
 import { layoutQuality } from '../src/core/quality/quality'
 import { releaseState } from '../src/core/quality/release'
 import { registerTools } from '../src/mcp/tools'
@@ -78,6 +78,9 @@ async function main() {
     const m = new Mini(); m.part('U1', { x: 20, y: 20 }, [{ n: '1', x: -2, y: 0, net: 'VCC' }, { n: '2', x: 2, y: 0, net: 'GND' }], { body: [5, 5] }).two('C1', 45, 30, 'VCC', 'GND').two('R1', 15.5, 20, 'X', 'Y')
     const at = spotNear(m.board, 'C1', m.net('VCC'), m.board.footprints[0].pads[0])
     ok(!!at && at.gap < 5 && Math.hypot(at.x - 20, at.y - 20) < 9 && !(Math.abs(at.x - 15.5) < 1.5 && Math.abs(at.y - 20) < 1), `freier Platz für C1 neben U1: ${JSON.stringify(at)}`)
+    // runde Platine: Stecker nur bis zum wirklichen Rand schieben, nicht bis zum umschließenden Rechteck
+    const kreis = Array.from({ length: 72 }, (_, i) => ({ x: 30 + 30 * Math.cos(i * Math.PI / 36), y: 30 + 30 * Math.sin(i * Math.PI / 36) })), r = new Mini(60, 60); r.part('J1', { x: 45, y: 45 }, [{ n: '1', x: -1, y: 0, net: 'A' }, { n: '2', x: 1, y: 0, net: 'B' }], { body: [4, 4] }); const rund = { ...r.board, outline: [kreis] }, e = toEdge(rund, rund.footprints[0])
+    ok(Math.hypot(e.x - 30, e.y - 30) < 30 && Math.hypot(e.x - 45, e.y - 45) > 0.5, `runde Platine, 60 mm: Stecker bis ${Math.hypot(e.x - 30, e.y - 30).toFixed(1)} mm von der Mitte (Rand 30 mm)`)
   }
   console.log(failed ? `\n${failed} FEHLER` : '\nAlles in Ordnung.'); process.exit(failed ? 1 : 0)
 }

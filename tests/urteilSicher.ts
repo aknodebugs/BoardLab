@@ -87,5 +87,19 @@ console.log('Bus und Ausschnitt')
   ok(soundness(b, [f('i2c-address'), f('mlcc-dc-bias')]).warnings.map(x => x.rule).join() === 'i2c-address', 'gleiche I²C-Adresse hält auf, ein Ratschlag nicht')
   const c = b.footprints.find(x => x.pads.some(p => p.net > 0))!, r = 4, xs = c.pads.flatMap(p => [p.at.x, c.at.x]), ys = c.pads.flatMap(p => [p.at.y, c.at.y]), hole = [{ x: Math.min(...xs) - r, y: Math.min(...ys) - r }, { x: Math.max(...xs) + r, y: Math.min(...ys) - r }, { x: Math.max(...xs) + r, y: Math.max(...ys) + r }, { x: Math.min(...xs) - r, y: Math.max(...ys) + r }]
   ok(soundness({ ...b, outline: [...b.outline, hole] }, []).gates.some(g => g.title === 'Alles liegt auf der Platine' && g.detail.includes(c.ref)), 'Bauteil mitten in einem Ausschnitt liegt nicht auf der Platine')
+  // Auch ohne Netz: Das Teil steht in Stückliste und Bestückungsdatei
+  const lose = (x: Partial<Board['footprints'][number]>) => { const at = { x: b.bbox.maxX + 30, y: 5 }; return soundness({ ...b, footprints: [...b.footprints, { ...c, ref: 'R99', at, pads: c.pads.map(p => ({ ...p, net: 0, at })), ...x }] }, []).gates.some(g => /R99 liegt neben der Platine/.test(g.detail)) }
+  ok(lose({}), 'Bauteil ohne Netz neben der Platine fällt auf'); ok(!lose({ dnp: true }), 'nicht bestückt: kein Befund')
+  // Tantal mit MnO2: Die fehlende Reserve ist der Mangel, auch innerhalb der Nennspannung
+  const w = (rule: string, title: string): ReviewFinding => ({ severity: 'warn', rule, title, detail: '' }) as ReviewFinding
+  ok(soundness(b, [w('derate-tantal', 'C1: 12 V an 16 V (75 %)'), w('derate-keramik', 'C2: 12 V an 16 V (75 %)'), w('tantal-hotplug', 'C1: MnO2-Tantal am Steckereingang +12V')]).warnings.map(x => x.rule).join() === 'derate-tantal,tantal-hotplug', 'Tantal ohne Spannungsreserve hält auf, Keramik innerhalb der Grenze nicht')
+}
+
+console.log('Bestellnummern bedrahteter Teile und einstellbare Regler')
+{
+  const R = (value: string, code: string): Board => { const b = schaltung([['R1', value, 'Resistor_THT:R_Axial_DIN0207_L6.3mm_D2.5mm_P10.16mm_Horizontal', '1:A 2:B']]); b.footprints[0].props = { LCSC: code }; b.footprints[0].tht = true; for (const p of b.footprints[0].pads) { p.type = 'thru'; p.drill = { d: 0.8 } } return b }, gate = (b: Board) => soundness(b, []).gates.some(g => g.title === 'Bestellnummern passen zum Wert')
+  ok(gate(R('4k7', 'C25804')), 'bedrahteter 4k7 mit der Nummer eines 10-kΩ-Widerstands: Widerspruch'); ok(!soundness(R('4k7', 'C999999999'), []).risks.some(x => /Bestellnummer/.test(x.key)), 'unbekannte Nummer am bedrahteten Teil: kein Rauschen')
+  const reg = (r2: string) => schaltung([['J1', 'Netzteil', 'TerminalBlock:TerminalBlock_1x02', '1:+12V 2:GND'], ['U1', 'LM317', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/ADJ:FB 2/OUT:VAUS 3/IN:+12V'], ['R1', '240', 'R:R_0603', '1:VAUS 2:FB'], ['R2', r2, 'R:R_0603', '1:FB 2:GND']]), blind = (b: Board) => soundness(b, []).risks.some(x => x.key === 'Ausgangsspannung nicht nachgerechnet')
+  ok(blind(reg('DNF?')) && !blind(reg('720')), 'einstellbarer Linearregler mit unlesbarem Teiler: Ausgang nicht nachgerechnet')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nUrteil: alles in Ordnung'); process.exit(failed ? 1 : 0)

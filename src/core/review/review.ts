@@ -13,7 +13,7 @@ import { unitPins } from '../schematic/schematic'
 import { netVoltages, padRoles, regulatorNets, regulatorOut, withNetNames } from './voltages'
 import { fetChannel, fetNets, isFet, limitCtx } from './derating'
 import { antennaRules } from './antenna'
-import { esp32Rules, usbSign } from './esp32'
+import { esp32Rules, espChip, usbSign } from './esp32'
 import { datasheetFindings } from '../datasheet/limits'
 import { isRead } from '../parts/origin'
 import { inputFamily, physicsRules } from './physics'
@@ -361,7 +361,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     if (!/^(N?RST|N?RESET|RESET_?N|EN|CHIP_?EN|CHIP_PU|CE|SHDN|N?SHUTDOWN)$/i.test(netLeaf(name(n)))) continue
     const ics = partsOn(n, 'IC')
     if (!ics.length || resTo(n, () => true).length) continue
-    if (out.some(f => f.rule === 'esp32-en' && ics.some(i => f.refs?.includes(i.f.ref)))) continue   // EN eines ESP32: steht dort schon, genauer
+    if (ics.some(i => espChip(i.f))) continue   // EN eines ESP32: prüfen die ESP32-Pinregeln, genauer
     // eingebauter Pull-up am Reset-Eingang (nicht am EN eines ESP32-Moduls)
     const own = /RST|RESET/i.test(name(n)) ? ics.map(i => ({ i, h: RESET_PULL.find(r => r.re.test(`${i.f.value} ${i.f.props.LibRef ?? ''} ${mpnOf(i.f.props)}`)) })).find(x => x.h) : undefined
     if (own) { add('ok', 'reset-pull', `${name(n)}: Pull-up in ${own.i.f.ref} eingebaut`, `${own.i.f.ref} (${own.i.f.value}) zieht seinen Reset-Eingang selbst hoch (${own.h!.r}).${capsToGnd(n).length ? '' : ' Ein Kondensator von 100 nF nach GND macht die Leitung gegen Störungen fester.'}`, own.h!.src, [own.i.f.ref], on(n)[0].pad.at); continue }

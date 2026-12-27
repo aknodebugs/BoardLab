@@ -7,6 +7,7 @@ import { assemblyKind } from '../export/order'
 import { isGround as gndName } from '../netNames'
 import { isFiducial, isPin, type Board, type Footprint } from '../model'
 import { pointInPoly } from '../geom'
+import { findSeed } from '../parts/db'
 import { relayCoils } from '../review/coil'
 import { limitCtx } from '../review/derating'
 import { netVoltages, padRoles, regulatorNets } from '../review/voltages'
@@ -34,7 +35,8 @@ const isHole = (f: Footprint) => /MountingHole/i.test(`${f.lib} ${f.props.Footpr
 export function besideBoard(b: Board): string[] {
   const o = b.outline[0]; if (!o || o.length < 3) return []
   const on = (p: { x: number; y: number }) => pointInPoly(p.x, p.y, o) && !b.outline.slice(1).some(h => h.length > 2 && pointInPoly(p.x, p.y, h))
-  return b.footprints.filter(f => (f.pads.some(p => p.net > 0) || isHole(f)) && !on(f.at) && !f.pads.some(p => on(p.at))).map(f => f.ref || 'Loch').sort(natural)
+  // Auch Teile ohne Netz zählen, wenn sie bestückt werden: Sie stehen in Stückliste und Bestückungsdatei
+  return b.footprints.filter(f => (f.pads.some(p => p.net > 0) || isHole(f) || f.pads.length > 0 && !f.dnp && assemblyKind(f) !== 'none') && !on(f.at) && !f.pads.some(p => on(p.at))).map(f => f.ref || 'Loch').sort(natural)
 }
 
 /** Nicht bestückte Teile, die angeschlossen sind. Prüfpunkte, Passermarken und Löcher zählen nicht. */
@@ -69,15 +71,17 @@ export function openPins(b: Board): string[] {
 /** Schaltregler mit Rückführteiler, deren Ausgang sich nicht nachrechnen lässt */
 export function unknownOutputs(b: Board): { ref: string; text: string }[] {
   return b.footprints.filter(f => /^(?:U|IC|VR|N)\d/i.test(f.ref) && !f.dnp).flatMap(f => {
-    const roles = padRoles(b, f), fb = f.pads.find(p => p.net > 0 && FB_PIN.test(roles.get(p.num) ?? '')); if (!fb) return []
+    const roles = padRoles(b, f), fb = f.pads.find(p => p.net > 0 && (FB_PIN.test(roles.get(p.num) ?? '') || /^ADJ$/.test(roles.get(p.num) ?? ''))); if (!fb) return []
     const g = regulatorNets(b, f, n => gndName(b.nets[n] ?? ''), roles)
-    // ohne Drossel oder erkennbaren Ausgang ist es kein Regler (Verstärker haben auch FB- und SENSE-Pins)
-    return g && g.v === undefined && g.sw !== undefined ? [{ ref: f.ref, text: `${f.ref} (${f.value})` }] : []
+    // ohne Drossel oder erkennbaren Ausgang ist es kein Regler (Verstärker haben auch FB- und SENSE-Pins); einstellbare Linearregler kennt die Bauteildatenbank
+    return g && g.v === undefined && (g.sw !== undefined || findSeed(f.value, f.props.LibRef ?? '')?.cls === 'ldo') ? [{ ref: f.ref, text: `${f.ref} (${f.value})` }] : []
   })
 }
 
 /** Ratschläge: gut zu wissen, aber kein Grund, eine Bestellung aufzuhalten. Alle anderen Warnungen heißen „so geht es vermutlich nicht". */
-const ADVICE = new Set(['mlcc-dc-bias', 'cable-tvs', 'reverse-polarity', 'aled-cap', 'tantal-hotplug', 'schottky-leak', 'esp32-adc', 'esp32-adc2', 'pin-cap', 'supply-cap'])
+const ADVICE = new Set(['mlcc-dc-bias', 'cable-tvs', 'reverse-polarity', 'aled-cap', 'schottky-leak', 'esp32-adc', 'esp32-adc2', 'pin-cap', 'supply-cap'])
+/** Bei diesen Regeln ist die fehlende Reserve selbst der Mangel: Tantal mit MnO2 kann schon unter seiner Nennspannung zünden */
+const NEEDS_ROOM = new Set(['derate-tantal'])
 
 /** „… bei höchstens 13,5 A (93 %)“: Die Reserve ist klein, die Grenze aber eingehalten. Das steht bei den Befunden und hält nichts auf */
 const inLimit = (title: string) => { const m = /\((\d+) %\)$/.exec(title); return !!m && +m[1] <= 100 }
@@ -104,9 +108,10 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   const inner = placeMetrics(b).edge.worst.filter(x => x.value > EDGE_FAR)
   if (inner.length) risks.push({ key: 'Kabelstecker nicht an der Kante', text: `Kabelstecker nicht an der Kante: ${list(inner.map(x => `${x.refs[0]} (${de(x.value)} mm entfernt)`))}. So gewollt?`, marks: Object.fromEntries(inner.map(x => [x.refs[0], x.value])) })
   if (!o.matched) {
-    const nums = b.footprints.filter(f => assemblyKind(f) === 'smd').flatMap(f => { const n = checkNumber(f); return n && !(n.state === 'unbekannt' && o.unmatched && !o.unmatched.includes(f.ref)) ? [n] : [] }), bad = nums.filter(n => n.state === 'falsch'), open = nums.filter(n => n.state === 'unbekannt')
+    // Bedrahtete Teile bestellt der Nutzer meist selbst: Dort zählt nur der klare Widerspruch, „nicht geprüft" wäre bei jeder Klemme Rauschen
+    const nums = b.footprints.filter(f => assemblyKind(f) !== 'none').flatMap(f => { const n = checkNumber(f); return n && (assemblyKind(f) === 'smd' || n.state === 'falsch') && !(n.state === 'unbekannt' && o.unmatched && !o.unmatched.includes(f.ref)) ? [n] : [] }), bad = nums.filter(n => n.state === 'falsch'), open = nums.filter(n => n.state === 'unbekannt')
     if (bad.length) gates.push({ ok: false, title: 'Bestellnummern passen zum Wert', detail: list(bad.map(n => n.text), 3) })
     if (open.length) risks.push({ key: 'Bestellnummer nicht geprüft', text: `Bestellnummer nicht geprüft: ${list(open.map(n => n.text), 8)}. Bei LCSC nachsehen, ob Wert und Gehäuse passen`, marks: each(open.map(n => n.text)) })
   }
-  return { gates, risks, warnings: review.filter(f => f.severity === 'warn' && !ADVICE.has(f.rule) && !inLimit(f.title)) }
+  return { gates, risks, warnings: review.filter(f => f.severity === 'warn' && !ADVICE.has(f.rule) && (!inLimit(f.title) || NEEDS_ROOM.has(f.rule))) }
 }
