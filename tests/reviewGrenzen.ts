@@ -86,7 +86,24 @@ console.log('Messeingänge und 5-V-feste Pins')
   rot(m('Arduino Nano RP2040 Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano RP2040 Connect an 5 V'); rot(m('Arduino Nano Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano Connect ohne „RP2040" im Wert'); still(m('Arduino Nano', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Arduino Nano (5 V)')
 }
 
+console.log('Servos, ULN2003, Zeitgrenze des Laders')
+{
+  const s = (v: string): P[] => [NT(v), ['J90', 'Servo', 'x:PinHeader_1x03', `1:SERVO1 2:${v} 3:GND`]]
+  rot(s('+12V'), 'servo-supply', 'Servo an 12 V', /8,4 V/); still(s('+5V'), 'servo-supply', 'Servo an 5 V')
+  still([NT('+3V3'), ['J91', 'Leiste', 'x:PinHeader_1x06', '1:SERVO1 2:SERVO2 3:SERVO3 4:SERVO4 5:+3V3 6:GND']], 'servo-supply', 'Leiste zum eigenen Servotreiber mit 3,3-V-Logik')
+  const u = (n: number, a: number, lib = 'Package_SO:SOIC-16_3.9x9.9mm_P1.27mm') => schaltung([NT('+12V'), ['U2', 'ULN2003A', lib, [...Array.from({ length: n }, (_, i) => `${16 - i}/${i + 1}C:L${i + 1}`), '8/E:GND', '9/COM:+12V'].join(' ')], ...Array.from({ length: n }, (_, i): P => [`J${i + 10}`, 'Last', T, `1:+12V 2:L${i + 1}`])], Object.fromEntries(Array.from({ length: n }, (_, i) => ['L' + (i + 1), a])))
+  // von Hand: 7 · 0,2 A · 1,0 V = 1,4 W; 25 + 1,4 · 88,6 = 149 °C; 7 · 0,07 A · 0,9 V = 0,44 W, 64 °C; im DIP 25 + 1,4 · 66,7 = 118 °C
+  rot(u(7, 0.2), 'driver-sum', '7 × 200 mA im SOIC', /149 °C/); still(u(7, 0.07), 'driver-sum', '7 Relais mit 70 mA'); still(u(7, 0.2, 'Package_DIP:DIP-16_W7.62mm'), 'driver-sum', '7 × 200 mA im DIP')
+  rot(u(1, 0.8), 'driver-sum', '0,8 A an einem Ausgang', /0,5 A/); ok(offen(u(7, 0), /Summe der Lasten/), 'Ströme unbekannt: nicht geprüft')
+  const t = (r: string, to = 'GND') => [['U1', 'BQ24074RGTR', 'x:QFN-16', '14/TMR:TM 8/VSS:GND 13/IN:+5V'], ['R5', r, R, `1:TM 2:${to}`]] as P[]
+  rot(t('100k'), 'charge-timer', 'TMR mit 100 kΩ', /18 bis 72 kΩ/); still(t('68k'), 'charge-timer', 'TMR mit 68 kΩ')
+}
+
 console.log('NTC')
+{
+  const o = (r: string) => [NT('+3V3'), ['TH1', 'NTC 10k', R, '1:+3V3 2:T1'], ['R8', r, R, '1:T1 2:GND']] as P[]
+  rot(o('470'), 'ntc-pull', 'Fühler oben, 470 Ω nach Masse', /0,15 V|148/); still(o('10k'), 'ntc-pull', 'Fühler oben, 10 kΩ nach Masse'); still(o('1k'), 'ntc-pull', 'Fühler oben, 1 kΩ nach Masse')
+}
 {
   const n = (r: string, w: string, more: P[] = []) => schaltung([['J4', 'NTC1_X/GND', T, '1:NTC1_X 2:GND'], ['R9', r, R, '1:+3V3 2:NTC1_X'], ...more], {}, w)
   const f = finds(n('2k', 'Heizbett mit NTC 100k'), 'ntc-pull'); ok(f.length === 1 && /96 %/.test(f[0].detail + f[0].source) && !/88 %/.test(f[0].source), `100-kΩ-Fühler: Die Meldung nennt die angewandte Grenze (${f[0]?.source ?? 'nichts'})`)

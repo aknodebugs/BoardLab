@@ -163,6 +163,10 @@ export function valueRules(x: ValueCtx): void {
       else if (down.some(r => r.ohm === undefined)) open.push({ what: 'Eingang für den Temperaturfühler', why: 'Widerstandswert nicht lesbar', ref: down[0].f.ref })
       else { const r = par(down.map(q => q.ohm!)), u = r * t.amps; if (u < t.lo || u > t.hi) add('warn', 'charge-ts', `${names(down.map(q => q.f))}: ${show(r, 'Ω')} an ${role(f, pad)} von ${f.ref}, geladen wird nur von ${show(t.lo / t.amps, 'Ω')} bis ${show(t.hi / t.amps, 'Ω')}`, `Der Baustein schickt ${show(t.amps, 'A')} durch den Widerstand und misst ${de(u, 3)} V. Erlaubt sind ${de(t.lo)} bis ${de(t.hi)} V. Außerhalb hält er den Akku für zu ${u < t.lo ? 'heiß' : 'kalt'} und lädt nicht. Ohne Temperaturfühler gehören 10 kΩ nach Masse.`, t.src, [...down.map(q => q.f.ref), f.ref], down[0].f.at) }
     }
+    // TMR offen = Vorgabe des Bausteins, an Masse = Zeitgrenze aus (TI SLUS810N, Tab. „Pin Functions"); dazwischen gilt nur 18 bis 72 kΩ
+    const tm = /BQ2407\d/.test(text(f)) ? padOf(f, /^TMR$/) : undefined, td = tm?.net && !c.gnd(tm.net) ? resAt(tm.net).filter(r => c.gnd(r.to)) : []
+    if (td.some(r => r.ohm === undefined)) open.push({ what: 'Zeitgrenze des Laders (TMR)', why: 'Widerstandswert nicht lesbar', ref: td[0].f.ref })
+    else if (td.length) { const r = par(td.map(q => q.ohm!)); if (r < 18e3 * 0.98 || r > 72e3 * 1.02) add('warn', 'charge-timer', `${names(td.map(q => q.f))}: ${show(r, 'Ω')} an TMR von ${f.ref}, erlaubt sind 18 bis 72 kΩ`, `Der Widerstand stellt ein, nach welcher Zeit der Lader aufgibt (typisch 10 · 48 s je kΩ). Außerhalb des Bereichs ist die Zeit nicht festgelegt: Der Akku wird nicht voll oder ein defekter zu lange geladen.`, 'TI BQ2407x (SLUS810N), Tab. „Recommended Operating Conditions": RTMR 18 bis 72 kΩ; „Electrical Characteristics": KTMR 36/48/60 s/kΩ', [...td.map(q => q.f.ref), f.ref], td[0].f.at) }
     const il = /BQ2407\d/.test(text(f)) ? padOf(f, /^ILIM$/) : undefined, down = il?.net ? resAt(il.net).filter(r => c.gnd(r.to)) : []
     if (down.length && down.every(r => r.ohm !== undefined)) { const r = par(down.map(q => q.ohm!)); if (r < 1100 * 0.98 || r > 8000 * 1.02) add('warn', 'charge-ilim', `${names(down.map(q => q.f))}: ${show(r, 'Ω')} an ILIM von ${f.ref}, erlaubt sind 1,1 bis 8 kΩ`, `Der Widerstand stellt den größten Eingangsstrom ein (rund 1610 AΩ / R). Mit ${show(r, 'Ω')} wären das ${show(1610 / r, 'A')}; der Baustein ist für 0,2 bis 1,5 A gebaut.`, les(BQ, 'Kap. 8.3 und Tab. „Input Current Limit": RILIM 1100 bis 8000 Ω'), [...down.map(q => q.f.ref), f.ref], down[0].f.at) }
   }
@@ -369,6 +373,7 @@ function fieldVolts(board: Board, c: LimitCtx): number | undefined {
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const VALUE_INFO: Record<string, [checked: string, limit: string]> = {
+  'charge-timer': ['Zeitgrenze des Ladebausteins', '18 bis 72 kΩ an TMR'],
   'fet-channel': ['Kanalart der MOSFETs gegen ihre Beschaltung', 'N-Kanal nach Masse und am Zellenschutz, P-Kanal an Plus und als Verpolschutz'],
   'part-body': ['Bauform des Typs gegen den Footprint', 'dieselbe Bauform, soweit in Teileliste oder Herstellernummer belegt'],
   'charge-ts': ['Widerstand am Temperatureingang des Ladebausteins', 'Spannung im Ladefenster des Datenblatts'], 'charge-ilim': ['Widerstand für den Eingangsstrom des Ladebausteins', 'Bereich des Datenblatts'],

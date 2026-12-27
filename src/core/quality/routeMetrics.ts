@@ -46,7 +46,8 @@ const clamp01 = (v: number) => Math.max(0, Math.min(1, v))
 export const pairRun = (x: Pick<PairInfo, 'p' | 'lenP' | 'lenN' | 'coupled' | 'given'>): number => {
   const share = clamp01((x.coupled - PAIR_SHARE.bad) / (PAIR_SHARE.good - PAIR_SHARE.bad)); if (!isUsb2Pair(x.p)) return share
   // Kurz ist nicht dasselbe wie gut geführt: Läuft fast nichts nebeneinander, bleibt höchstens die halbe Note. Bis 5 mm ist für ein Paar kein Platz
-  return Math.min(uncoupled(x) > 5 ? 0.5 + 0.5 * share : 1, Math.max(share, clamp01((PAIR_LOOSE.bad - uncoupled(x)) / (PAIR_LOOSE.bad - PAIR_LOOSE.good))))
+  const cap = 0.5 + 0.5 * share, tight = clamp01((uncoupled(x) - 5) / 3) // von 5 bis 8 mm gleitend, damit ein Zehntel mehr nicht die halbe Note kostet
+  return Math.min(1 - (1 - cap) * tight, Math.max(share, clamp01((PAIR_LOOSE.bad - uncoupled(x)) / (PAIR_LOOSE.bad - PAIR_LOOSE.good))))
 }
 /** Befund in Worten: wie viel nebeneinander liegt und ob das bei dieser Länge etwas ausmacht */
 const runText = (p: PairInfo) => {

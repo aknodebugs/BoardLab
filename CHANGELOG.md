@@ -3,6 +3,20 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.13.1
+
+### Verbessert
+- **Aktuelles Grundgerüst:** BoardLab läuft jetzt auf Electron 45 statt 33, mit allen Sicherheitskorrekturen seitdem. An der Bedienung ändert sich nichts.
+- **Prüfung am ULN2003:** Alle Ausgänge zusammen werden nach Strom und Wärme beurteilt. Fehlen eingetragene Ströme, steht „nicht geprüft".
+- **Servos:** Ein Servo an 12 V oder 24 V wird als Fehler gemeldet, bisher fiel nur zu wenig Spannung auf.
+- **Temperaturfühler:** auch die Schaltung mit dem Fühler oben und dem Widerstand nach Masse.
+- **Akkulader BQ2407x:** Der Widerstand für die Zeitgrenze wird geprüft.
+
+### Behoben
+- Eine Leiste zu einem eigenen Servotreiber galt als Servo an zu wenig Spannung.
+- Ein Fühler mit 10 kΩ an 1 kΩ wurde bemängelt, obwohl er sich gut messen lässt.
+- Die Note für USB-Paare sprang bei 5 mm ungekoppelter Länge um bis zur Hälfte, jetzt gleitet sie.
+
 ## 0.13.0
 
 ### Neu

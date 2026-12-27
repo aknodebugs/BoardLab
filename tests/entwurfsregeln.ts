@@ -71,7 +71,7 @@ console.log('NTC und Vorwiderstand')
 {
   const n = (r: string, wish = 'Fühler NTC 10k an Kabeln'): P[] => [['J4', 'NTC1_X/GND', 'TerminalBlock:TerminalBlock_1x02', '1:NTC1_X 2:GND'], ['R9', r, 'R:R_0603', '1:+3V3 2:NTC1_X'], ['R10', '10k', 'R:R_0603', '1:NTC1_X 2:NTC1'], ['J1', wish, 'x:PinHeader_1x02', '1:+3V3 2:GND']]
   const f = (r: string, w = 'Fühler NTC 10k an Kabeln') => finds(n(r), 'ntc-pull', w)
-  rot(f('1k'), '1k zu 10k-NTC', 'warn', 'R9'); rot(f('100k'), '100k zu 10k-NTC', 'warn', 'R9'); still(f('10k'), '10k zu 10k'); still(f('22k'), '22k zu 10k'); still(f('22k', 'Heizbett mit NTC 100k'), '22k zu 100k'); still(f('4k7'), '4,7k zu 10k'); still(f('1k', 'Temperaturfühler'), 'Fühlerwert unbekannt: nichts behauptet')
+  rot(f('470'), '470 Ω zu 10k-NTC', 'warn', 'R9'); still(f('1k'), '1k zu 10k-NTC, noch 12 mV je Grad'); rot(f('100k'), '100k zu 10k-NTC', 'warn', 'R9'); still(f('10k'), '10k zu 10k'); still(f('22k'), '22k zu 10k'); still(f('22k', 'Heizbett mit NTC 100k'), '22k zu 100k'); still(f('4k7'), '4,7k zu 10k'); still(f('1k', 'Temperaturfühler'), 'Fühlerwert unbekannt: nichts behauptet')
 }
 console.log('Umgebungstemperatur überall dieselbe')
 {
@@ -106,7 +106,7 @@ console.log('Reste aus der Gegenprüfung')
 {
   const T = 'TerminalBlock:TerminalBlock_1x02', R = 'R:R_0603', ntc = (r: string, w: string) => finds([['J4', 'Fühler', T, '1:NTC1_X 2:GND'], ['R9', r, R, '1:+3V3 2:NTC1_X'], ['R10', '10k', R, '1:NTC1_X 2:NTC1']], 'ntc-pull', w)
   for (const w of ['Lüftersteuerung für 1 Kessel mit NTC 10k', '3 Kühlschränke mit NTC 10k', '1 kW Heizung mit NTC 10k', 'Lüfter mit PWM 1 kHz, NTC am Kabel']) ok(!ntc('10k', w).length, `„${w}", 10 kΩ: ${kurz(ntc('10k', w))}`)
-  ok(ntc('1k', 'für 1 Kessel mit NTC 10k').length === 1 && !ntc('4k7', 'Heizbett mit NTC 100k').length, 'NTC 10k an 1 kΩ gemeldet, NTC 100k an 4,7 kΩ (üblich bei 3D-Druckern) nicht')
+  ok(ntc('470', 'für 1 Kessel mit NTC 10k').length === 1 && !ntc('4k7', 'Heizbett mit NTC 100k').length, 'NTC 10k an 470 Ω gemeldet, NTC 100k an 4,7 kΩ (üblich bei 3D-Druckern) nicht')
 
   const mod = (ref: string, en: string): P => [ref, 'A4988', 'Module:Pololu_Breakout-16_15.2x20.3mm', `1/GND:GND 2/VDD:+3V3 8/VMOT:+12V 9/ENABLE:${en}`], esp: P = ['U1', 'ESP32-S3-WROOM-1', 'RF_Module:ESP32-S3-WROOM-1', '1/GND:GND 2/3V3:+3V3 4/IO4:EN_MCU'], up: P = ['R1', '10k', R, '1:+3V3 2:ENX']
   ok(finds([esp, mod('A1', 'ENX'), mod('A2', 'ENX'), up], 'module-enable').some(f => f.severity === 'error'), 'EN zweier Module nur am Pull-up: gesperrt')

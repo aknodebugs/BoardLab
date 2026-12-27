@@ -13,10 +13,16 @@ import { de, READY_MODULE, tools, type ValueCtx } from './valueRules'
 export const stepperOf = (f: Footprint): StepperType | undefined => /Pololu_Breakout/i.test(`${f.lib} ${f.props.FootprintId ?? ''}`) || /MODUL|STEPSTICK/i.test(f.value) ? (Object.keys(STEPPERS) as StepperType[]).find(k => f.value.toUpperCase().includes(k)) : undefined
 /** Fertigplatine mit Baustein: trägt meist einen eigenen Regler, die Grenze des nackten Chips gilt an ihrem Anschluss nicht */
 const BREAKOUT = /\bGY-|MODUL|BREAKOUT|BOARD|PIN_?(?:HEADER|SOCKET)|^MODULE:|^CONNECTOR/i
-/** Anteil der Versorgung, den ein Fühler bei 25 °C übrig lassen soll (Richtwert): Außerhalb ändert sich die Spannung mit der Temperatur kaum noch */
-const NTC_SPAN = [0.12, 0.88] as const
+/** Anteil der Versorgung, den ein Fühler bei 25 °C übrig lassen soll (Richtwert): Außerhalb ändert sich die Spannung mit der Temperatur kaum noch.
+ *  Gerechnet mit B = 3950 K an 3,3 V: 1 kΩ zu 10 kΩ (91 %) bringt noch 12 mV je Grad, 470 Ω (96 %) nur noch 6 mV */
+const NTC_SPAN = [0.12, 0.93] as const
 /** Obere Grenze für Fühler ab 47 kΩ: Sie messen meist heiße Teile (Heizbett, Düse), dort sinkt ihr Widerstand weit unter den Wert bei 25 °C */
 const NTC_TOP_HOT = 0.96
+/** Darüber nehmen auch Hochvolt-Servos Schaden: Sie sind für zwei Lithiumzellen gebaut, voll 8,4 V (Richtwert) */
+const SERVO_MAX = 8.4
+/** ULN2003A und ULN2004A: TI SLRS027T, Tab. 5.1 (Ausgang 500 mA, alle zusammen 2,5 A), 5.3 (Sperrschicht im Betrieb bis 125 °C), 5.4 (Wärmewiderstand je
+ *  Gehäuse), 5.6 (Restspannung typisch bei 100, 200 und 350 mA) */
+const ULN = { one: 0.5, all: 2.5, tj: 125, sat: [[0.1, 0.9], [0.2, 1], [0.35, 1.2]] as const, rth: [[/TSSOP/i, 114.1], [/DIP/i, 66.7], [/SOIC-16W|SO-16_5\.3|SOP-16_5\.3/i, 95], [/SOIC|SO-?16|SOP-16/i, 88.6]] as [RegExp, number][] }
 /** 3V3(OUT) des Pico (A) */
 const PICO_OUT = 0.3
 
@@ -53,9 +59,11 @@ export function plugRules(x: ValueCtx): void {
     }
 
     // ---------------------------------------------------------------- Servo an zu kleiner Versorgung
-    if (/servo/i.test(f.value) || P.some(p => /^SERVO/i.test(netLeaf(c.name(p.net))))) {
+    // Eine Leiste mit mehreren Servosignalen führt zu einem eigenen Servotreiber: Ihr Plus ist dessen Logik, nicht die Servos
+    if (/servo/i.test(f.value) && !/TREIBER|DRIVER|PCA9685/i.test(f.value) || P.length <= 3 && P.some(p => /^SERVO/i.test(netLeaf(c.name(p.net))))) {
       const plus = P.find(p => (rail(p.net) ?? 0) > 0), v = plus && rail(plus.net)!
-      if (plus && v! < 4.5) add('warn', 'servo-supply', `${f.ref}: Servo an ${show(v!, 'V')} (${c.name(plus.net)})`, `Modellbauservos brauchen 4,8 bis 6 V und ziehen beim Anlaufen je 0,5 bis 2 A. An ${c.name(plus.net)} laufen sie nicht und reißen die Versorgung des Controllers mit. Plus der Servos an die 5-V-Einspeisung legen, die Steuerleitung bleibt am Controller.`, 'Übliche Servodaten (z. B. TowerPro SG90 und MG996R: 4,8 V bis 6 V), Richtwert', [f.ref], plus.at)
+      if (plus && v! > SERVO_MAX * 1.02) add('error', 'servo-supply', `${f.ref}: Servo an ${show(v!, 'V')} (${c.name(plus.net)})`, `Modellbauservos vertragen 4,8 bis 6 V, Hochvolt-Ausführungen bis ${show(SERVO_MAX, 'V')}. An ${c.name(plus.net)} gehen sie kaputt. Einen Abwärtswandler auf 5 oder 6 V vorsehen, der den Anlaufstrom aller Servos liefert.`, 'Übliche Servodaten (z. B. TowerPro SG90 und MG996R: 4,8 V bis 6 V; Hochvolt-Servos für zwei Lithiumzellen), Richtwert', [f.ref], plus.at)
+      else if (plus && v! < 4.5) add('warn', 'servo-supply', `${f.ref}: Servo an ${show(v!, 'V')} (${c.name(plus.net)})`, `Modellbauservos brauchen 4,8 bis 6 V und ziehen beim Anlaufen je 0,5 bis 2 A. An ${c.name(plus.net)} laufen sie nicht und reißen die Versorgung des Controllers mit. Plus der Servos an die 5-V-Einspeisung legen, die Steuerleitung bleibt am Controller.`, 'Übliche Servodaten (z. B. TowerPro SG90 und MG996R: 4,8 V bis 6 V), Richtwert', [f.ref], plus.at)
     }
   }
 
@@ -79,11 +87,37 @@ export function plugRules(x: ValueCtx): void {
     else add('warn', 'module-output', `${f.ref}: ${show(i, 'A')} an ${c.name(p!.net)}, der 3,3-V-Ausgang des Pico liefert höchstens 300 mA`, `Der Regler sitzt auf dem Modul und versorgt auch den Controller. Größere Lasten an 5 V oder einen eigenen Regler legen.`, 'Raspberry Pi Pico Datasheet, Kap. „Pinout": 3V3(OUT) möglichst unter 300 mA belasten', [f.ref], p!.at)
   }
 
+  // ---------------------------------------------------------------- Treiberbaustein ULN2003: alle Ausgänge zusammen
+  for (const f of c.parts) {
+    if (!/ULN[02]?200[34]/i.test(text(f)) || !c.isIC(f)) continue
+    const out = pins(f).filter(p => p.net && (/^([1-7]C|O(UT)?_?[1-7])$/.test(role(f, p)) || pins(f).length === 16 && /^1[0-6]$/.test(p.num) && !/[A-Z]/.test(role(f, p)))), nets = [...new Set(out.map(p => p.net))].filter(n => c.on(n).some(q => q.f !== f)); if (!nets.length) continue
+    const known = nets.flatMap(n => { const i = cur.get(n); return i ? [{ ...i, n, ways: out.filter(p => p.net === n).length }] : [] }), what = 'Summe der Lasten am ULN2003'
+    if (known.length < nets.length) open.push({ what, why: `Strom an ${nets.length - known.length} von ${nets.length} Ausgängen nicht eingetragen`, ref: f.ref })
+    if (!known.length) continue
+    const sum = known.reduce((s, k) => s + k.current, 0), hot = known.find(k => k.current / k.ways > ULN.one * 1.001), rth = ULN.rth.find(([re]) => re.test(f.lib))?.[1]
+    const drop = (i: number) => { const [a, b, d] = ULN.sat, [l, h] = i <= b[0] ? [a, b] : [b, d]; return Math.max(a[1], l[1] + (h[1] - l[1]) * (i - l[0]) / (h[0] - l[0])) }
+    const watt = known.reduce((s, k) => s + k.current * drop(k.current / k.ways), 0), tj = rth === undefined ? undefined : 25 + watt * rth, over = !!hot || sum > ULN.all * 1.001 || (tj ?? 0) > ULN.tj
+    if (!over) { if (rth === undefined) open.push({ what, why: 'Wärmewiderstand dieser Bauform nicht bekannt', ref: f.ref }); continue }
+    // Eine Netzklasse nennt nur die Obergrenze ihrer Netze
+    if (known.some(k => k.from === 'class')) { open.push({ what, why: `Ströme nur als Netzklasse eingetragen, zusammen höchstens ${show(sum, 'A')}`, ref: f.ref }); continue }
+    add('warn', 'driver-sum', hot ? `${f.ref}: ${show(hot.current / hot.ways, 'A')} an einem Ausgang, erlaubt sind höchstens 0,5 A` : `${f.ref}: ${show(sum, 'A')} über alle Ausgänge zusammen`, `${tj === undefined ? '' : `Sind alle Lasten gleichzeitig an, fallen im Baustein rund ${show(watt, 'W')} an. Die Sperrschicht läge schon bei 25 °C Umgebung bei etwa ${de(tj, 0)} °C, im Betrieb sind höchstens ${ULN.tj} °C erlaubt. `}Je Ausgang sind 0,5 A erlaubt, alle zusammen 2,5 A. Große Lasten über eigene MOSFETs schalten oder auf zwei Bausteine verteilen. Laufen sie nie gleichzeitig, den Punkt mit Begründung freigeben.`, 'TI ULN2003A (SLRS027T), Tab. 5.1, 5.3, 5.4 und 5.6; gerechnet mit typischer Restspannung', [f.ref], f.at)
+  }
+
   // ---------------------------------------------------------------- NTC und Vorwiderstand
   // Fühlerwert aus dem Plan; ältere Projekte nennen ihn in den Annahmen, sonst zählt eine eindeutige Angabe im Wunsch
   const d0 = board.design, line = d0?.assumptions?.map(t => /NTC-Fühler: (\d+(?:[.,]\d+)?) kΩ/.exec(t)?.[1]).find(Boolean)
   const asked = d0?.want?.find(w => w.key === 'io' && w.id === 'ntc_in')?.v ?? (line ? parseFloat(line.replace(',', '.')) * 1000 : ntcIn(d0?.wish ?? '').ohm)
   const seen = new Set<number>()
+  // Fühler oben, Widerstand nach Masse: derselbe Teiler, die Spannung steigt mit der Temperatur
+  for (const f of c.parts) {
+    if (!/^(TH|NTC|RT)$/.test(prefix(f)) || /PTC/i.test(f.value)) continue
+    const ends = c.nets(f), top = ends.find(n => (rail(n) ?? 0) > 0), n = ends.find(k => rail(k) === undefined && !c.gnd(k)); if (ends.length !== 2 || !top || !n) continue
+    const low = resAt(n).filter(r => c.gnd(r.to)); if (!low.length || resAt(n).some(r => rail(r.to) !== undefined)) continue
+    const own = /(\d+(?:[.,]\d+)?)\s*k/i.exec(f.value)?.[1], r25 = own ? parseFloat(own.replace(',', '.')) * 1000 : asked, r = 1 / low.reduce((s, q) => s + 1 / (q.ohm ?? NaN), 0)
+    if (!r25 || Number.isNaN(r)) { open.push({ what: 'Widerstand zum NTC', why: r25 ? 'Widerstandswert nicht lesbar' : 'Widerstand des Fühlers bei 25 °C nicht bekannt', ref: low[0].f.ref }); continue }
+    const most = r25 >= 47e3 ? NTC_TOP_HOT : NTC_SPAN[1], share = r25 / (r25 + r); if (share >= NTC_SPAN[0] && share <= most) continue
+    add('warn', 'ntc-pull', `${names(low.map(q => q.f))}: ${show(r, 'Ω')} passt nicht zum NTC mit ${show(r25, 'Ω')} (${f.ref})`, `Bei 25 °C stehen an ${c.name(n)} ${show((1 - share) * rail(top)!, 'V')} von ${show(rail(top)!, 'V')}. Die Spannung bewegt sich mit der Temperatur kaum, der Messwert wird grob oder steht am Anschlag. Den Widerstand nach Masse in der Größe des Fühlers wählen: ${show(r25, 'Ω')} (0,5- bis 2-fach).`, `Spannungsteiler R(25 °C) / (R + Widerstand), sinnvoll sind ${de(NTC_SPAN[0] * 100, 0)} bis ${de(most * 100, 0)} % am Fühler (Richtwert)`, [...low.map(q => q.f.ref), f.ref], low[0].f.at)
+  }
   for (const f of c.parts) {
     const th = /^(TH|NTC|RT)$/.test(prefix(f)) && !/PTC/i.test(f.value) && c.nets(f).length === 2 && c.nets(f).some(c.gnd), plug = isConn(f) && c.nets(f).some(c.gnd)
     if (!th && !plug) continue
@@ -102,5 +136,5 @@ export function plugRules(x: ValueCtx): void {
 
 export const PLUG_INFO: Record<string, [checked: string, limit: string]> = {
   'module-enable': ['Freigabe der Schrittmotormodule', 'EN vom Controller geschaltet, Low = ein'], 'module-voltage': ['Motorspannung an Schrittmotormodulen', 'höchste Spannung des Modultyps'],
-  'chip-supply': ['Versorgungsspannung der Bausteine', 'höchste Spannung laut Bauteildaten'], 'servo-supply': ['Versorgung der Servoanschlüsse', 'mindestens 4,5 V'], 'module-output': ['Strom aus dem 3,3-V-Ausgang des Pico', 'höchstens 300 mA'], 'ntc-pull': ['Vorwiderstand zum NTC-Fühler', 'Teiler bei 25 °C zwischen 12 und 88 %, ab 47 kΩ bis 96 % (Richtwert)']
+  'chip-supply': ['Versorgungsspannung der Bausteine', 'höchste Spannung laut Bauteildaten'], 'servo-supply': ['Versorgung der Servoanschlüsse', '4,5 bis 8,4 V (Richtwert)'], 'driver-sum': ['Lasten am ULN2003 zusammen', '0,5 A je Ausgang, 2,5 A gesamt, Sperrschicht bis 125 °C'], 'module-output': ['Strom aus dem 3,3-V-Ausgang des Pico', 'höchstens 300 mA'], 'ntc-pull': ['Vorwiderstand zum NTC-Fühler', 'Teiler bei 25 °C zwischen 12 und 93 %, ab 47 kΩ bis 96 % (Richtwert)']
 }

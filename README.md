@@ -294,16 +294,14 @@ Mehr: [Anleitung → Leiterbahnbreite](docs/ANLEITUNG.md#t-layout-width) · [Ans
 
 ## Aus dem Quellcode starten
 
-**Voraussetzungen:** Windows 10/11, Git, **Node.js 22 LTS**. Mit Node 24 entpackt das Electron-Installationsskript
-(Electron 33) die Laufzeit unvollständig, meldet aber Erfolg – danach startet `npm run dev` nicht
-(„Electron failed to install correctly“). Abhilfe unter Node 24: die ZIP aus `%LOCALAPPDATA%\electron\Cache` mit
-`Expand-Archive` nach `node_modules\electron\dist` entpacken und `node_modules\electron\path.txt` mit dem Inhalt
-`electron.exe` anlegen.
+**Voraussetzungen:** Windows 10/11, Git, **Node.js 22.12 oder neuer**. Electron lädt seine Laufzeit nicht mehr bei `npm ci`,
+sondern mit dem eigenen Befehl `npx install-electron`.
 
 ```powershell
 git clone https://github.com/aknodebugs/BoardLab.git
 cd BoardLab
 npm ci
+npx install-electron
 npm run dev        # Desktop-App mit Neuladen bei Änderungen
 npm test           # alle Tests (je Datei ein Prozess, parallel)
 ```
