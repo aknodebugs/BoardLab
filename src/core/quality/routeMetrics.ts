@@ -76,7 +76,9 @@ function powerField(f: Footprint) {
   const xs = p.map(q => q.at.x), ys = p.map(q => q.at.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys)
   return x1 - x0 < 3 || y1 - y0 < 3 ? null : { f, x0, y0, x1, y1 }
 }
-const pct = (x: number, y: number) => y > 0 ? 100 * x / y : 0
+/** NaN ohne Bezug: Die Kennzahl gilt dann als nicht gemessen, nicht als 0 % */
+const pct = (x: number, y: number) => y > 0 ? 100 * x / y : NaN
+const widest = (S: Iterable<Seg>) => { let w = 0; for (const s of S) w = Math.max(w, s.w); return w }
 const byValue = (a: Spot[]) => a.sort((x, y) => y.value - x.value)
 /** Ausdruck „U1.3" */
 const padName = (x: NetPad) => `${x.f.ref || '?'}.${x.p.num}`
@@ -190,7 +192,8 @@ export function routeMetrics(board: Board): RouteMetrics {
     }
   } }
   // Bündelung: Nachbar läuft parallel, höchstens 3 Bahnbreiten entfernt
-  const index = new SegIndex(sig, 1.5); let bundle = 0
+  // Reichweite: 3,5 Bahnbreiten für das Bündeln, halber größter Pad-Abstand (5 mm) für Bahnen unter zweipoligen Teilen
+  const index = new SegIndex(sig, Math.max(2.5, 3.5 * widest(sig))); let bundle = 0
   for (const s of sig) { if (s.len < 0.5) continue; const n = Math.max(1, Math.round(s.len / 0.5)), u = dirOf(s); for (let k = 0; k < n; k++) { const p = lerp(s.a, s.b, (k + 0.5) / n); if (index.at(s.layer, p).some(o => { if (o.net === s.net || o.len <= 0.5) return false; const v = dirOf(o); return Math.abs(u.x * v.y - u.y * v.x) < 0.02 && distToSegment(p, o.a, o.b) - o.w / 2 - s.w / 2 < 3 * s.w })) bundle += s.len / n } }
   // zwischen den Pads zweipoliger SMD-Teile (bis 5 mm Pad-Abstand)
   const between: Spot[] = []
@@ -271,7 +274,7 @@ export function routeMetrics(board: Board): RouteMetrics {
 export function looseEnds(board: Board, segs = segsByNet(board), pads = netInfo(board).pads, viasOf?: Map<number, Board['vias']>): Spot[] {
   const out: Spot[] = [], { ground, plane } = netInfo(board), vias = (n: number) => viasOf ? viasOf.get(n) ?? [] : board.vias.filter(v => v.net === n)
   for (const [n, S] of segs) {
-    const net = clean(board.nets[n]), ps = pads.get(n) ?? [], vs = vias(n), zs = board.zones.filter(z => z.net === n && z.filled), ix = new SegIndex(S, 0.1)
+    const net = clean(board.nets[n]), ps = pads.get(n) ?? [], vs = vias(n), zs = board.zones.filter(z => z.net === n && z.filled), ix = new SegIndex(S, 0.1 + widest(S) / 2)
     const isLoose = (s: Seg, p: Vec2) => !ps.some(x => x.layers.has(s.layer) && (pointInPoly(p.x, p.y, x.poly) || x.poly.some((q, i) => distToSegment(p, q, x.poly[(i + 1) % x.poly.length]) <= s.w / 2)))
       && !vs.some(v => viaOn(v, s.layer, board) && D(v.at, p) <= v.d / 2 + s.w / 2) && !ix.at(s.layer, p).some(o => o !== s && distToSegment(p, o.a, o.b) <= (o.w + s.w) / 2 - 1e-3 && !(D(o.a, s.a) + D(o.b, s.b) < 1e-3 || D(o.a, s.b) + D(o.b, s.a) < 1e-3)) && !zs.some(z => z.layer === s.layer && inZone(z, p))
     for (const s of S) for (const p of [s.a, s.b]) if (isLoose(s, p)) out.push({ at: p, refs: [], net, layer: s.layer, value: r2(s.len, 1), text: `${net}: Bahn endet ohne Anschluss` })

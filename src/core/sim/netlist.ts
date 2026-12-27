@@ -154,6 +154,14 @@ export function toleranceOf(e: SimElem, valueText = ''): Tol | undefined {
   const m = /(?:±|\+\/-)?\s*(\d+(?:[.,]\d+)?)\s*%/.exec(valueText)
   const given = m ? parseFloat(m[1].replace(',', '.')) / 100 : undefined
   if (given && given > 0 && given <= 0.5 && (e.t === 'R' || e.t === 'C' || e.t === 'L')) return { tol: given, why: 'Toleranz steht im Wert' }
+  // Im Netz steht jeder ohmsche Zweig als R: Nur echte Widerstände streuen um 1 %
+  const what = e.t === 'R' ? e.meta?.what ?? '' : ''
+  // vorgegebene Last, geschlossene Brücke, eingestelltes Potentiometer (beide Hälften ändern sich gemeinsam): keine Streuung
+  if (e.t === 'R' && (e.ref.startsWith('Last ') || /^(Brücke|Verbindung|Netzverbinder|Potentiometer|Schleifer|Kurzschluss|Unterbrechung)/.test(what))) return undefined
+  if (/^(Sicherung|Ferrit)/.test(what)) return { tol: 0.5, why: `geschätzt: 50 % (Widerstand ${what.startsWith('S') ? 'der Sicherung' : 'des Ferrits'} ist selbst nur geschätzt, schwankt mit Bauform und Temperatur)` }
+  if (/^(Kontakt|Ader)/.test(what)) return { tol: 0.5, why: 'geschätzt: 50 % (Widerstand der Verbindung zwischen den Platinen ist selbst nur geschätzt)' }
+  if (/^Temperaturfühler/.test(what)) return { tol: 0.05, why: 'geschätzt: 5 % (Nennwert eines NTC bei 25 °C; die Temperatur selbst ist nicht berücksichtigt)' }
+  if (/^Relais|spule/i.test(what)) return { tol: 0.1, why: 'geschätzt: 10 % (Spulenwiderstand)' }
   switch (e.t) {
     case 'R': return { tol: 0.01, why: 'geschätzt: 1 % (üblicher SMD-Widerstand der Reihen E24/E96, nicht aus dem Datenblatt)' }
     case 'C': {

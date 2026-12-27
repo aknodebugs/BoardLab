@@ -3,7 +3,8 @@
 import { emptyConfig, simulateBoard, type CircuitConfig } from '../src/core/circuit/build'
 import { isEsdArray, passiveOf } from '../src/core/circuit/kinds'
 import { simPartOf, translateBoard } from '../src/core/sim/translate'
-import { operatingPoint } from '../src/core/sim/service'
+import { monteCarlo, operatingPoint } from '../src/core/sim/service'
+import { autoPowers } from '../src/core/thermal/autoPower'
 import { regulatorOut, regulatorSeed } from '../src/core/review/voltages'
 import { shuntRef } from '../src/core/sim/models'
 import { classify } from '../src/core/packages'
@@ -90,5 +91,23 @@ ok(regulatorOut('TPS73601') === undefined && regulatorOut('LF353') === undefined
 {
   const x = both([['J1', 'Buchse A', 'Connector:Conn_1x02', '1:A_5V 2:GND'], ['J2', 'Buchse B', 'Connector:Conn_1x02', '1:+5V 2:GND'], ['D1', 'SS14', 'Diode_SMD:D_SMA', '1/K:+5V 2/A:A_5V'], R('R1', '100', '+5V', 'GND')], {})
   ok(x.t.sources.length === 1 && x.t.sources[0].net === 'A_5V' && x.bench('+5V') < 4.85 && x.bench('+5V') > 4.5 && Math.abs(x.fw('+5V') - x.bench('+5V')) < 0.03, `hinter der Diode keine zweite Quelle: ${x.bench('+5V').toFixed(2)} V und ${x.fw('+5V').toFixed(2)} V`)
+}
+// ---------- Verlustleistung der Schutzarrays ----------
+{
+  const b = schaltung([J('+5V'), ['U3', 'TPD4E05U06DQAR', 'X:USON-10', '1:A 2:B 3:GND 4:C 5:D'], ['U5', 'USBLC6-2SC6', 'Package_TO_SOT_SMD:SOT-23-6', '1:A 2:GND 3:B 4:B 5:+5V 6:A'], ['D1', 'NUP2105LT1G', 'Package_TO_SOT_SMD:SOT-23', '1:C 2:D 3:GND'], ['D2', 'SM712', 'Package_TO_SOT_SMD:SOT-23', '1:C 2:D 3:GND']])
+  const l = autoPowers({ board: b, pkgs: new Map(b.footprints.map(f => [f.ref, classify(f)])) }), by = (r: string) => l.find(x => x.ref === r)
+  ok(['U3', 'U5', 'D1', 'D2'].every(r => by(r)?.how === 'typisch' && by(r)?.w === 0), 'ESD-Schutzarrays: 0 W statt „Leistung eintragen“')
+}
+// ---------- Streuung nach Bauteilart ----------
+{
+  const b = schaltung([J('+5V'), R('R1', '10k', '+5V', 'M'), R('R2', '10k', 'M', 'GND'), ['F1', '500mA', 'Fuse:Fuse_1206', '1:+5V 2:A'], ['FB1', '600R@100MHz', 'Inductor_SMD:L_0603_1608Metric', '1:A 2:B'], ['TH1', '10k NTC', 'Resistor_SMD:R_0603_1608Metric', '1:B 2:GND']])
+  const t = translateBoard(b, { sources: [{ net: '+5V', v: 5 }], loads: [{ net: 'M', r: 10000 }] }), l = monteCarlo(t.netlist, { probe: { kind: 'v', net: 'M' }, metric: 'dc' }, { runs: 50, seed: 1 }).influence, by = (r: string) => l.find(x => x.ref === r)
+  ok(!l.some(x => /^Last/.test(x.ref)) && by('R1')?.tol === 0.01 && by('F1')?.tol === 0.5 && /geschätzt.*Sicherung/.test(by('F1')!.why) && /Ferrit/.test(by('FB1')?.why ?? '') && /NTC/.test(by('TH1')?.why ?? ''), `vorgegebene Last ohne Streuung, Sicherung und Ferrit mit großer Unsicherheit (${l.map(x => `${x.ref} ${x.tol * 100} %`).join(', ')})`)
+}
+// ---------- Referenzspannung weiterer Regler ----------
+for (const [v, ref, rt, soll] of [['LMR16030SDDAR', 0.75, '56.2k', 4.965], ['LMR14030SDDAR', 0.75, '56.2k', 4.965], ['TPS54202DDCR', 0.596, '73.2k', 4.959]] as const) {
+  const x = translateBoard(schaltung([J('+24V'), ['U1', v, 'Package_SO:SOIC-8-1EP', '1/BOOT:BST 2/VIN:+24V 3/EN:EN 5/FB:FB 7/GND:GND 8/SW:SW'], ['L1', '10uH', 'Inductor_SMD:L_1210_3225Metric', '1:SW 2:VOUT'], ['D1', 'B560C', 'Diode_SMD:D_SMC', '1/K:SW 2/A:GND'], R('R1', rt, 'VOUT', 'FB'), R('R2', '10k', 'FB', 'GND')]), { sources: [{ net: '+24V', v: 24 }] })
+  const u = operatingPoint(x.netlist, x.open).nets.find(n => n.net === 'VOUT')?.volts ?? NaN
+  ok(Math.abs(u - soll) < 0.03 && /Richtwert/.test(x.parts.find(p => p.ref === 'U1')?.est?.vset ?? ''), `${v}: ${u.toFixed(2)} V aus ${rt}/10k und ${ref} V Referenz (Richtwert)`)
 }
 console.log(fails ? `${fails} FEHLER` : 'Alle Tests bestanden'); process.exit(fails ? 1 : 0)

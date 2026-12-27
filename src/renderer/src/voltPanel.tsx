@@ -7,11 +7,11 @@ import { netVoltages } from '@core/review/voltages'
 
 export interface VoltRow { net: string; name: string; nom: number; lo: number; hi: number; how: string; own: boolean; plan: boolean }
 const plain = (n: string) => n.replace(/^\//, '')
-/** Bekannte Spannungen ohne Masse: eigene Einträge zuerst, dann nach Höhe; dazu die Netze ohne Angabe, die mit den meisten Pads zuerst */
+/** Bekannte Spannungen ohne Masse (ein eigener Eintrag mit 0 V bleibt sichtbar, sonst ließe er sich nicht mehr ändern): eigene Einträge zuerst, dann nach Höhe; dazu die Netze ohne Angabe, die mit den meisten Pads zuerst */
 export function voltRows(board: Board): { known: VoltRow[]; free: string[] } {
   const all = netVoltages(board), given = new Map(Object.entries(board.netVolts ?? {}).map(([k, x]) => [plain(k), x.source])), pads = new Map<number, number>()
   for (const f of board.footprints) for (const p of f.pads) if (p.net > 0) pads.set(p.net, (pads.get(p.net) ?? 0) + 1)
-  const known = [...all].filter(([n, v]) => n > 0 && v.nom !== 0).map(([n, v]): VoltRow => { const name = plain(board.nets[n] ?? ''), min = v.min ?? v.nom; return { net: board.nets[n], name, nom: v.nom, lo: Math.min(min, v.v), hi: Math.max(min, v.v), how: v.how, own: given.get(name) === 'nutzer', plan: given.get(name) === 'plan' } })
+  const known = [...all].filter(([n, v]) => n > 0 && (v.nom !== 0 || given.has(plain(board.nets[n] ?? '')))).map(([n, v]): VoltRow => { const name = plain(board.nets[n] ?? ''), min = v.min ?? v.nom; return { net: board.nets[n], name, nom: v.nom, lo: Math.min(min, v.v), hi: Math.max(min, v.v), how: v.how, own: given.get(name) === 'nutzer', plan: given.get(name) === 'plan' } })
   known.sort((a, b) => Number(b.own) - Number(a.own) || Number(b.plan) - Number(a.plan) || Math.abs(b.nom) - Math.abs(a.nom) || a.name.localeCompare(b.name, 'de', { numeric: true }))
   const free = board.nets.map((name, n) => ({ name, n })).filter(({ name, n }) => n > 0 && !all.has(n) && (pads.get(n) ?? 0) > 1).sort((a, b) => pads.get(b.n)! - pads.get(a.n)! || a.name.localeCompare(b.name, 'de', { numeric: true })).map(x => x.name)
   return { known, free }

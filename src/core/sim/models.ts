@@ -375,6 +375,16 @@ const REGS: RegRow[] = [
   { re: /TPS5430(?!\d)/, name: 'TPS5430', kind: 'buck', vref: [1.202, 1.221, 1.239], ilim: [4, 5, 6], iq: 3e-3, tss: 8e-3, uvlo: 5.3, uvhyst: 0.33, ven: 1.3, fsw: 500e3, trust: 'richtwert', src: RW },
   // Nur die Referenz ist nachgelesen; die übrigen Größen fehlen und gelten in der Rechnung als geschätzt
   { re: /TPS54302(?!\d)/, name: 'TPS54302', kind: 'buck', vref: [0.581, 0.596, 0.611], vsrc: `TI TPS54302 (SLVSDG6B), Tabelle: VFB 0,581–0,611 V bei 12 V ${GEL}`, trust: 'richtwert', src: RW },
+  // Nur die Referenzspannung, aus allgemeiner Kenntnis der Baureihen (± 2 %, Richtwert): genügt, um einen falschen Teiler zu erkennen
+  { re: /LMR16(?:01|02|03)0(?!\d)/, name: 'LMR16030', kind: 'buck', vref: [0.735, 0.75, 0.765], trust: 'richtwert', src: RW },
+  { re: /LMR140(?:20|30|50)(?!\d)/, name: 'LMR14030', kind: 'buck', vref: [0.735, 0.75, 0.765], trust: 'richtwert', src: RW },
+  { re: /LMR1[46]006(?!\d)/, name: 'LMR16006', kind: 'buck', vref: [0.7497, 0.765, 0.7803], trust: 'richtwert', src: RW },
+  { re: /TPS54202(?!\d)/, name: 'TPS54202', kind: 'buck', vref: [0.5841, 0.596, 0.6079], trust: 'richtwert', src: RW },
+  { re: /TPS5450(?!\d)/, name: 'TPS5450', kind: 'buck', vref: [1.1966, 1.221, 1.2454], trust: 'richtwert', src: RW },
+  { re: /TPS62130(?!\d)/, name: 'TPS62130', kind: 'buck', vref: [0.784, 0.8, 0.816], trust: 'richtwert', src: RW },
+  { re: /LM267[456](?!\d)/, name: 'LM2675', kind: 'buck', vref: [1.1858, 1.21, 1.2342], trust: 'richtwert', src: RW },
+  { re: /XL4005(?!\d)/, name: 'XL4005', kind: 'buck', vref: [0.784, 0.8, 0.816], trust: 'richtwert', src: RW },
+  { re: /TPS61023(?!\d)/, name: 'TPS61023', kind: 'boost', vref: [0.5831, 0.595, 0.6069], trust: 'richtwert', src: RW },
   { re: /LMR3363/, name: 'LMR33630', kind: 'buck', vref: [0.985, 1, 1.015], ilim: [undefined, 4.5, undefined], iq: 25e-6, tss: 4e-3, uvlo: 3.6, uvhyst: 0.6, ven: 1.23, fsw: 400e3, trust: 'richtwert', src: RW },
   { re: /LT1373(?!\d)/, name: 'LT1373', kind: 'boost', vref: [1.23, 1.245, 1.26], ilim: [1.5, 1.9, 2.7], iq: 1e-3, uvlo: 2.4, uvhyst: 0.1, fsw: 250e3, trust: 'richtwert', src: RW },
   { re: /TPS630[0-3][0-2]/, name: 'TPS6300x–TPS6303x', kind: 'boost', bb: true, vref: [0.495, 0.5, 0.505], ilim: [0.9, 1, 1.1], iq: 50e-6, tss: 1e-3, uvlo: 1.8, uvhyst: 0.1, ven: 0.8, fsw: 2.4e6, trust: 'richtwert', src: RW },
