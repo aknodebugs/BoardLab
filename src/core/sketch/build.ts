@@ -4,6 +4,7 @@
 import type { Board, Graphic, Vec2 } from '../model'
 import { drillPos } from '../geom'
 import { cornerInfo } from '../edit/fillet'
+import { boardOutline } from '../contour'
 import { addConstraint, addEntity, addPoint, arcAngles, emptySketch, ent, entPoints, pt, radiusOf, remove, solve, type NewConstraint, type SkEntity, type Sketch } from './sketch'
 
 type Curve = { t: 'line'; a: Vec2; b: Vec2 } | { t: 'arc'; c: Vec2; a: Vec2; b: Vec2 } | { t: 'circle'; c: Vec2; r: number }
@@ -256,18 +257,18 @@ export function profiles(s: Sketch): Profiles {
 }
 
 const area = (p: Vec2[]) => p.reduce((s, q, i) => { const r = p[(i + 1) % p.length]; return s + q.x * r.y - r.x * q.y }, 0) / 2
-const inside = (p: Vec2, poly: Vec2[]) => { let c = false; for (let i = 0, j = poly.length - 1; i < poly.length; j = i++) { const a = poly[i], b = poly[j]; if ((a.y > p.y) !== (b.y > p.y) && p.x < (b.x - a.x) * (p.y - a.y) / (b.y - a.y) + a.x) c = !c } return c }
 
 /** Geschlossene Konturen als Platinenumriss übernehmen: die größte wird der Umriss, alle darin Ausschnitte. */
 export function sketchToOutline(b: Board, s: Sketch): { board: Board; ok: boolean; text: string } {
   const pr = profiles(plainSketch(s))
   if (!pr.loops.length) return { board: b, ok: false, text: pr.why ?? 'Die Skizze enthält keine geschlossene Kontur.' }
   const sorted = pr.loops.slice().sort((x, y) => Math.abs(area(y)) - Math.abs(area(x)))
-  const outer = sorted[0], cut = sorted.slice(1).filter(l => inside(l[0], outer)), stray = sorted.length - 1 - cut.length
+  // Ausschnitte, die sich schneiden oder über den Rand gehen, werden zu dem, was beim Fräsen übrig bleibt – sonst bekäme der Fertiger zwei widersprüchliche Konturen
+  const clean = boardOutline(sorted), outer = clean.outline[0] ?? sorted[0], cut = clean.outline.slice(1), stray = clean.other, joined = outer !== sorted[0] || cut.some(l => !sorted.includes(l))
   const bb = { minX: Infinity, minY: Infinity, maxX: -Infinity, maxY: -Infinity }
   for (const q of outer) { bb.minX = Math.min(bb.minX, q.x); bb.minY = Math.min(bb.minY, q.y); bb.maxX = Math.max(bb.maxX, q.x); bb.maxY = Math.max(bb.maxY, q.y) }
   const f = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',')
-  const text = `Umriss ${f(bb.maxX - bb.minX)} × ${f(bb.maxY - bb.minY)} mm übernommen` + (cut.length ? `, ${cut.length} ${cut.length === 1 ? 'Ausschnitt' : 'Ausschnitte'}` : '') + '.' + (stray ? ` ${stray} Kontur${stray === 1 ? '' : 'en'} außerhalb des Umrisses ignoriert.` : '') + (pr.why ? ' ' + pr.why + ' Offene Linien zählen nicht.' : '')
+  const text = `Umriss ${f(bb.maxX - bb.minX)} × ${f(bb.maxY - bb.minY)} mm übernommen` + (cut.length ? `, ${cut.length} ${cut.length === 1 ? 'Ausschnitt' : 'Ausschnitte'}` : '') + '.' + (stray ? ` ${stray} Kontur${stray === 1 ? '' : 'en'} außerhalb des Umrisses ignoriert.` : '') + (joined ? ' Ausschnitte, die sich schneiden oder über den Rand ragen, sind zu einer Kontur zusammengefasst.' : '') + (pr.why ? ' ' + pr.why + ' Offene Linien zählen nicht.' : '')
   return { board: { ...b, outline: [outer, ...cut], bbox: bb, edited: true }, ok: true, text }
 }
 

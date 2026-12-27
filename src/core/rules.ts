@@ -353,7 +353,7 @@ export function colorsOnly(a: DesignRules, b: DesignRules): boolean {
  */
 export function withReserve(board: Board, rules: DesignRules): DesignRules {
   const d = defaultRules({ ...board, source: 'boardlab' })
-  return { ...rules, clearance: d.clearance, trackWidth: d.trackWidth, viaDrill: d.viaDrill, viaDia: d.viaDia, edge: d.edge, fab: rules.fab, trackStd: undefined, viaStd: undefined, clearanceStd: undefined, viaRing: undefined, holeToHole: undefined, holeToCopper: undefined, origin: undefined }
+  return { ...rules, clearance: d.clearance, trackWidth: d.trackWidth, viaDrill: d.viaDrill, viaDia: d.viaDia, edge: d.edge, fab: rules.fab, trackStd: undefined, viaStd: undefined, clearanceStd: undefined, edgeStd: undefined, viaRing: undefined, holeToHole: undefined, holeToCopper: undefined, origin: undefined }
 }
 
 /** Netzklassen, deren genau genannte Netze es auf der Platine nicht gibt (Tippfehler, umbenannt): Ihre Regel wirkt still

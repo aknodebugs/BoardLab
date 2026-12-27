@@ -13,6 +13,7 @@ import { missingChars, textLines } from './export/strokeFont'
 import { padsWithoutPaste } from './export/paste'
 import { fillInside, whyNoSpoke } from './edit/pour'
 import { restoreRings } from './edit/barrels'
+import { contourIssues } from './contourCheck'
 import { mainsChecks } from './safety/mains'
 import { splitWaived, type Waived } from './review/waivers'
 
@@ -175,8 +176,10 @@ const fpName = (f: Footprint) => f.ref || f.value || 'Bauteil'
 /** Pads, die es nur auf Lack oder Lotpaste gibt, sind Öffnungen und kein Kupfer */
 const hasCopper = isPin
 
-/** Steckkäfig (SFP, QSFP) über seinem Stecker: gehört so. Käfig = nur bedrahtete Anschlüsse, alle an einem Netz */
-const caged = (cage: Footprint, plug: Footprint) => /Q?SFP/i.test(`${cage.lib} ${cage.value}`) && /Q?SFP/i.test(`${plug.lib} ${plug.value}`) && cage.pads.length >= 8 && cage.pads.every(p => p.type !== 'smd') && new Set(cage.pads.map(p => p.net)).size === 1 && plug.pads.filter(p => p.type === 'smd').length >= 20
+/** Steckkäfig (SFP, QSFP) über seinem Stecker: gehört so. Käfig = nur bedrahtete Anschlüsse, alle an einem Netz; der Stecker sitzt
+ *  im Käfig – ein daneben gerutschter oder der Nachbarkäfig bleibt eine Kollision */
+const inCage = (cage: Footprint, plug: Footprint) => { const box = (f: Footprint) => polyBox(f.pads.flatMap(p => padOutline(p))), c = box(cage), p = box(plug); return p[0] >= c[0] - 1 && p[1] >= c[1] - 1 && p[2] <= c[2] + 1 && p[3] <= c[3] + 1 }
+const caged = (cage: Footprint, plug: Footprint) => /Q?SFP/i.test(`${cage.lib} ${cage.value}`) && /Q?SFP/i.test(`${plug.lib} ${plug.value}`) && cage.pads.length >= 8 && cage.pads.every(p => p.type !== 'smd') && new Set(cage.pads.map(p => p.net)).size === 1 && plug.pads.filter(p => p.type === 'smd').length >= 20 && inCage(cage, plug)
 
 export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcResult {
   board = restoreRings(board)
@@ -208,6 +211,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     // Umriss neben der Platine statt Ausschnitt darin: eine zweite Platine
     const apart = cutouts.filter(c => c.length > 2 && !c.some(p => pointInPoly(p.x, p.y, outer)) && !outer.some(p => pointInPoly(p.x, p.y, c)))
     if (apart.length) out.push({ kind: 'board', severity: 'error', text: `${apart.length === 1 ? 'Ein zweiter Umriss liegt' : apart.length + ' weitere Umrisse liegen'} neben der Platine. Gefertigt wird ein Stück je Auftrag – Platinen in eigene Dateien trennen oder als Nutzen anlegen.`, at: apart[0][0] })
+    if (!board.outline.some(l => selfCross(l))) for (const c of contourIssues(board, fab)) out.push({ kind: 'board', ...c })
     const more = moreOutlines(board)
     if (more) out.push({ kind: 'board', severity: 'warn', text: `Die Datei enthält ${more === 1 ? 'einen weiteren Umriss' : more + ' weitere Umrisse'} neben der Platine (mehrere Platinen in einer Datei?). Geprüft und exportiert wird nur die größte.`, at: mid })
   }
@@ -458,7 +462,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
 
   // ---------- Abstand zur Platinenkante ----------
   if (outer) {
-    const grid = loopGrid(board.outline, rules.edge + 0.5)
+    const wish = Math.max(rules.edge, rules.edgeStd ?? 0), grid = loopGrid(board.outline, wish + 0.5), shy = { n: 0, gap: Infinity, net: 0, at: mid, layer: '' }
     for (const t of board.tracks) {
       if (!t.layer.endsWith('.Cu')) continue
       const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
@@ -466,7 +470,10 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       for (let k = 1; k < pts.length; k++) { const s = grid.dist(pts[k - 1], pts[k], t.w / 2); if (s.d < best) { best = s.d; at = s.p } }
       const gap = best - t.w / 2
       if (gap < rules.edge - EPS) out.push({ kind: 'edge', severity: 'error', text: `Leiterbahn ${netName(t.net)}: ${mm(Math.max(0, gap))} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at, layer: t.layer, value: gap, limit: rules.edge })
+      else if (gap < wish - EPS) { shy.n++; if (gap < shy.gap) Object.assign(shy, { gap, net: t.net, at, layer: t.layer }) }
     }
+    // Empfohlener Randabstand für Bahnen (EasyEDA nennt ihn getrennt von dem der Flächen): eine Zeile für alle
+    if (shy.n) out.push({ kind: 'edge', severity: 'warn', text: `${shy.n === 1 ? `Leiterbahn ${netName(shy.net)} liegt` : `${shy.n} Leiterbahnstücke liegen`} näher an der Kante als empfohlen (${shy.n === 1 ? '' : 'das nächste '}${mm(shy.gap)} mm, empfohlen ${mm(rules.edgeStd!)} mm${rules.origin ? `, Regel ${rules.origin}` : ''}; erlaubt ab ${mm(rules.edge)} mm).`, at: shy.at, layer: shy.layer, value: shy.gap, limit: rules.edgeStd })
     for (const v of board.vias) {
       const gap = grid.dist(v.at, v.at, v.d / 2).d - v.d / 2
       if (gap < rules.edge - EPS) out.push({ kind: 'edge', severity: 'error', text: `Via ${netName(v.net)}: ${mm(Math.max(0, gap))} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at: v.at, value: gap, limit: rules.edge })
@@ -788,7 +795,8 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
         const h = hull(all.length >= 3 ? all : f.pads.flatMap(p => padOutline(p)))
         if (h.length < 3) return
         // Hof in Teilstücken: Bei einem T-förmigen Hof (Funkmodul mit Antennenfeld) zählt nur seine wirkliche Fläche
-        if ((courtyardPieces(lines) ?? [h]).some(q => polyPoly(q, k.poly).d < EPS && (convexOverlap(q, hull(k.poly)) > 0.02 || k.poly.every(p => pointInPoly(p.x, p.y, q))))) out.push({ kind: 'keepout', severity: 'error', text: `${fpName(f)} steht im Sperrbereich für Bauteile${where}`, at: f.at, refs: [f.ref] })
+        // ganz im Hof liegt der Bereich auch dann, wenn seine Ränder weit vom Hofrand weg sind
+        if ((courtyardPieces(lines) ?? [h]).some(q => k.poly.every(p => pointInPoly(p.x, p.y, q)) || (polyPoly(q, k.poly).d < EPS && convexOverlap(q, hull(k.poly)) > 0.02))) out.push({ kind: 'keepout', severity: 'error', text: `${fpName(f)} steht im Sperrbereich für Bauteile${where}`, at: f.at, refs: [f.ref] })
       })
     }
     if (isBanned(k, 'via')) for (const v of board.vias) { if (k.layer !== '*' && !viaOn(v, k.layer, board)) continue; const r = segPoly(v.at, v.at, k.poly); if (r.d < v.d / 2 - EPS) out.push({ kind: 'keepout', severity: 'error', text: `Via ${netName(v.net)} im Sperrbereich${where}`, at: v.at }) }
