@@ -137,6 +137,7 @@ function pairRules(board: Board, rules: DesignRules, t: { name: string; p?: stri
   // ohne eigene Vorgabe leer lassen: Es gilt der Richtwert, und der soll nicht wie eine eingetragene Grenze aussehen
   const skew = v.skew ?? base?.skew
   if (skew !== undefined) pair.skew = skew
+  if (base?.kind) pair.kind = base.kind
   const pairs = rules.diffPairs ?? []
   let next: DesignRules = { ...rules, diffPairs: stored ? pairs.map(x => same(x.name, pair.name) ? pair : x) : [...pairs, pair] }
   changes.push(`Paar ${pair.name}: ${pair.width !== undefined ? `Breite ${mm(pair.width)}, ` : ''}Abstand ${mm(pair.gap)}${stored ? '' : ' (neu)'}`)

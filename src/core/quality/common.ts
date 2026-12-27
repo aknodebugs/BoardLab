@@ -4,6 +4,7 @@ import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { arcPoints, padOutline, pointInPoly, polyArea } from '../geom'
 import { GND_RE, isGround, netLeaf } from '../netNames'
 import { suggestPairs } from '../edit/lengths'
+import { NO_PAIR, pairKind } from '../edit/pairKinds'
 import { rulesOf, type DesignRules, type DiffPair } from '../rules'
 import { netCurrents } from '../current/ampacity'
 import { supplyNets } from '../emc/decoupling'
@@ -116,12 +117,10 @@ export class SegIndex {
   at(layer: string, p: Vec2): Seg[] { return this.cells.get(`${layer}|${Math.floor(p.x / this.cell)}|${Math.floor(p.y / this.cell)}`) ?? [] }
 }
 
-/** Namen, die wie ein Paar enden (LOAD1_P/LOAD1_N, MOTOR+/MOTOR−, LED+/LED−), aber Leistungsanschlüsse sind */
-const NO_PAIR = /LOAD|LAST|MOT|OUT\d*[_+-]?[PN]?$|LED|LAMP|BAT|SPK|SPEAK|LS\d|COIL|RELAY|RELAIS|PWR|POWER|VIN|VOUT|VBUS|HEAT|FAN|PUMP|PUMPE|SHUNT|SENSE|ISENS/i
 /** Namen, die auf ein wirkliches Differenzpaar deuten – ohne Eintrag in den Regeln zählen nur sie */
 const PAIR_NAME = /USB|(^|[^A-Z])U?\d?D[+-]$|(^|[^A-Z])D[PMN]$|CAN|ETH|TRD|LAN|WAN|MDI|RX|TX|PCIE|LVDS|HDMI|TMDS|CLK|CK|MIPI|CSI|DSI|EDP|SATA|LANE|DATA|DQS/i
 /** Feldbusse (CAN, RS-485, RS-422) sind langsam und auf der Platine kurz: Alle zwölf gemessenen menschlichen CAN-Paare laufen großteils einzeln. Sie zählen nicht in die Note, nur als Hinweis. */
-export const isSlowPair = (name: string) => /CAN[_-]?[HL]?$/i.test(netLeaf(name)) || /RS-?_?4(85|22)/i.test(netLeaf(name))
+export const isSlowPair = (name: string) => !!pairKind(name)?.slow
 /** USB 2.0 (D+/D−): Full-Speed mit 4–20 ns Flanke, High-Speed ab 0,5 ns. Superspeed, HDMI, Ethernet … gehören nicht dazu */
 export const isUsb2Pair = (name: string) => { const n = netLeaf(name); return !/SS|TX|RX|SBU/i.test(n) && (/(^|[^A-Z])U?\d?D[_-]?[+PN-]?$/i.test(n) || /USB.*D[_-]?[+PN]$/i.test(n)) }
 /** Differenzpaare: aus den Regeln und – auch ohne Eintrag dort – an den Netznamen erkannt */
@@ -130,7 +129,7 @@ export function pairsOf(board: Board, rules: DesignRules = rulesOf(board)): { pa
   const cur = netCurrents(board, rules), out: { pair: DiffPair; p: number; n: number; listed: boolean }[] = [], taken = new Set<number>()
   const add = (pair: DiffPair, listed: boolean) => { const p = find(pair.p), n = find(pair.n); if (p > 0 && n > 0 && p !== n && !taken.has(p) && !taken.has(n)) { taken.add(p); taken.add(n); out.push({ pair, p, n, listed }) } }
   for (const p of rules.diffPairs ?? []) add(p, true)
-  const fits = (p: DiffPair) => PAIR_NAME.test(netLeaf(p.p)) && ![p.p, p.n].some(x => NO_PAIR.test(netLeaf(x)) || GND_RE.test(x) || (cur.get(find(x))?.current ?? 0) >= 0.5)
+  const fits = (p: DiffPair) => (PAIR_NAME.test(netLeaf(p.p)) || !!pairKind(p.p)) && ![p.p, p.n].some(x => NO_PAIR.test(netLeaf(x)) || GND_RE.test(x) || (cur.get(find(x))?.current ?? 0) >= 0.5)
   for (const p of suggestPairs(board, rules)) if (fits(p)) add(p, false)
   // „USB_DP/USB_DN": diese Endung kennt suggestPairs nicht
   for (const [n] of idx) if (/(^|[_\-.]|USB)DP$/.test(n) && idx.has(n.slice(0, -1) + 'N')) { const i = find(n), j = find(n.slice(0, -1) + 'N'); add({ name: n.slice(0, -2).replace(/[_\-.]+$/, '') || 'D', p: clean(board.nets[i]), n: clean(board.nets[j]), gap: Math.max(0.15, rules.clearance) }, false) }

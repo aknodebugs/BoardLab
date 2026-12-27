@@ -7,6 +7,9 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 ### Neu
 - **Platzhalter in 3D sind erkennbar:** Bauteile ohne echtes Modell sind durchscheinend und haben eine orange Kante; solange ein Modell lädt, steht dort nur ein Umriss. Ein Schild zählt echte Modelle und Platzhalter, „Nur Platzhalter hervorheben“ blendet die echten ab.
+- **Differenzpaare für mehr Schnittstellen:** Ethernet, USB 3, HDMI, PCI Express, MIPI, LVDS, SATA und RS-485 werden am Namen erkannt, je mit Zielimpedanz. Ethernet auch über den Übertrager hinweg.
+- **Vermutete Paare:** Ohne sprechende Netznamen schlägt BoardLab Paare nach Pinnamen und Buchsenbelegung vor. Übernommen wird nur, was du anklickst.
+- **Paare von Hand:** zwei Leiterbahnen auswählen und eintragen; Schnittstelle und Zielimpedanz sind änderbar. CAN und RS-485 gelten als unkritisch, ihre Länge wird nicht mehr bemängelt.
 - **Warnung vor dem Speichern** als STEP oder Bild, wenn Platzhalter dabei sind.
 
 ## 0.10.2 (in Arbeit)

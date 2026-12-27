@@ -8,8 +8,8 @@ import { padOutline } from '../../geom'
 import { lineGeometry } from '../../stackup'
 import { widthFor, pairZ } from '../../calc/impedance'
 import { netRules, rulesOf, type DiffPair } from '../../rules'
-import { netLeaf } from '../../netNames'
 import { pairsOf } from '../../quality/common'
+import { kindOfPair } from '../pairKinds'
 import type { Effort } from './effort'
 import { simplify } from '../routeTools'
 import { Clearance } from './clear'
@@ -24,15 +24,15 @@ const left = (u: Vec2): Vec2 => ({ x: -u.y, y: u.x })
 
 // ---------- Regeln ----------
 
-/** Zielimpedanz nach Art des Paars: USB 90 Ω (USB 2.0, 7.1.1.3), CAN und RS-485 120 Ω (ISO 11898-2, Kabel), sonst 100 Ω (LVDS, Ethernet) */
-export const pairTarget = (name: string) => /USB|(^|_)D[PMN+-]?$|D\+/i.test(name) ? 90 : /CAN|485/i.test(name) ? 120 : 100
+/** Zielimpedanz nach der Schnittstelle (pairKinds: USB 90 Ω, CAN und RS-485 120 Ω, Ethernet 100 Ω …), unbekannt 100 Ω */
+export const pairTarget = (p: Pick<DiffPair, 'p' | 'n' | 'kind'>) => kindOfPair(p)?.ohm ?? 100
 /** Breite und Spalt eines Paars, die zwischen Feinraster-Pads noch gehen (mm, Richtwert) */
 const PAIR_W: [number, number] = [0.15, 0.3], PAIR_STD = 0.2
 export interface PairPlan { pair: DiffPair; target: number; /** gerechneter Wellenwiderstand mit den gewählten Maßen, null = nicht berechenbar */ ohm: number | null; reached: boolean; note: string }
 
 /** Breite und Spalt eines Paars aus dem Lagenaufbau; ist die Zielimpedanz nicht erreichbar, übliche Maße und ein Hinweis */
 export function planPair(board: Board, p: DiffPair): PairPlan {
-  const rules = rulesOf(board), target = pairTarget(`${p.name} ${netLeaf(p.p)}`), gap = Math.max(rules.clearance, p.gap || 0.15), g = lineGeometry(board, board.copperLayers[0])
+  const rules = rulesOf(board), target = board.pairTargets?.[p.name]?.ohm ?? pairTarget(p), gap = Math.max(rules.clearance, p.gap || 0.15), g = lineGeometry(board, board.copperLayers[0])
   const std = Math.max(rules.trackWidth, PAIR_STD), de = (v: number) => String(+v.toFixed(2)).replace('.', ',')
   if (g.kind !== 'micro' && g.kind !== 'strip') return { pair: { ...p, gap, width: std }, target, ohm: null, reached: false, note: `${p.name}: keine Bezugsfläche, Impedanz nicht berechnet.` }
   const f = widthFor(g, target, gap), lo = Math.max(rules.trackWidth, PAIR_W[0])

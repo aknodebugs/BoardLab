@@ -20,6 +20,7 @@ import { ipc2152Rise, ipc2221Current, ipc2221Limits, netStats } from '../checks'
 import { pairZ, type LineGeom, type LineResult } from '../calc/impedance'
 import { lineGeometry } from '../stackup'
 import { isGround } from '../netNames'
+import { kindOfPair, type PairKind } from '../edit/pairKinds'
 import { rhoCu } from '../calc/copper'
 import type { Basis, Input, Trust } from '../calc/basis'
 import { hConv, hRad } from '../thermal/film'
@@ -396,9 +397,8 @@ function areaRise(board: Board, r: CurrentResult, h: number, T: Track[]): { k: n
 
 /** Ab diesem Anteil gleichmäßig nebeneinander gilt die Impedanz des längsten Abschnitts für das Paar; darunter läuft es nicht als Paar */
 export const PAIR_RUN = 0.5
-/** Zielwert aus dem Namen: nur USB, dort steht er in der Spezifikation. */
-const USB_P = /USB|(^|[_\-./\d])D(P|\+)$/i, USB_N = /USB|(^|[_\-./\d])D(M|N|-)$/i
-const USB = { ohm: 90, tol: 0.15, trust: 'norm' as const, source: 'USB 2.0: 90 Ω ± 15 %, am Netznamen erkannt' }
+/** Zielwert der Schnittstelle: am Netznamen erkannt oder am Paar eingetragen */
+const targetOfKind = (k: PairKind, listed: boolean) => ({ ohm: k.ohm, tol: k.tol, trust: k.trust, source: `${k.source}, ${listed ? 'am Paar eingetragen' : 'am Netznamen erkannt'}` })
 
 function pairElectrics(board: Board, rules: DesignRules, open: Set<number>, o: ElectricsOptions, inFill: (p: Vec2, ok: (l: string) => boolean) => boolean, quiet: (net: number) => boolean): PairElectrics[] {
   const fixed = rules.diffPairs ?? [], list: { d: DiffPair; suggested: boolean }[] = [...fixed.map(d => ({ d, suggested: false })), ...suggestPairs(board, rules).map(d => ({ d, suggested: true }))]
@@ -407,7 +407,9 @@ function pairElectrics(board: Board, rules: DesignRules, open: Set<number>, o: E
   const cache = new Map<string, LineResult>()
   return list.map(({ d, suggested }, k): PairElectrics => {
     const q = rep[k], out: PairElectrics = { name: d.name, p: plain(d.p), n: plain(d.n), nets: [q.p?.net ?? -1, q.n?.net ?? -1], suggested, state: 'unknown', why: '' }
-    const own = o.targets?.[d.name], t = own ? { ohm: own.ohm, tol: own.tol ?? 0.1, trust: 'eingabe' as const, source: 'eingegeben' } : USB_P.test(plain(d.p)) && USB_N.test(plain(d.n)) ? USB : undefined
+    const own = o.targets?.[d.name], kind = kindOfPair(d), t = own ? { ohm: own.ohm, tol: own.tol ?? 0.1, trust: 'eingabe' as const, source: 'eingegeben' } : kind ? targetOfKind(kind, !!d.kind) : undefined, alt = own ? undefined : kind?.alt
+    // langsamer Bus ohne eigenen Zielwert: Länge und Impedanz nur nennen
+    const slow = !own && !!kind?.slow
     if (t) out.target = t
     if (!q.p || !q.n) return { ...out, why: q.missing ?? 'Netz nicht gefunden.' }
     if (o.nets && !o.nets.has(q.p.net) && !o.nets.has(q.n.net)) return { ...out, why: 'Nicht gerechnet.' }
@@ -416,8 +418,9 @@ function pairElectrics(board: Board, rules: DesignRules, open: Set<number>, o: E
     out.length = { p: q.p.length, n: q.n.length, skew: q.skew, limit, ok: q.ok }
     const warn: string[] = [], unknown: string[] = []
     // Nur am Namen erkanntes Paar ohne Ziel (CAN, RS-485 …): Ob Länge und Impedanz hier zählen, ist nicht bekannt
-    const strict = suggested && !t ? unknown : warn
-    if (!q.ok) strict.push(`Längenunterschied ${de(q.skew)} mm (${strict === warn ? 'erlaubt' : 'Richtwert für schnelle Signale:'} ${de(limit)} mm${strict === warn && d.skew === undefined ? ', Richtwert' : ''}).`)
+    const calm: string[] = [], strict = slow ? calm : suggested && !t ? unknown : warn
+    if (!q.ok) strict.push(`Längenunterschied ${de(q.skew)} mm (${strict === unknown ? 'Richtwert für schnelle Signale:' : 'erlaubt'} ${de(limit)} mm${strict === warn && d.skew === undefined ? ', Richtwert' : ''}).`)
+    const zUnk = slow ? calm : unknown
     if (!q.p.way || !q.n.way) unknown.push('Länge als Summe aller Bahnen gemessen, weil der Weg nicht eindeutig ist.')
     const run = coupledRun(board, q.p.net, q.n.net), main = run.sections[0]
     if (!main) unknown.push('Die beiden Bahnen laufen nirgends nebeneinander, eine Paar-Impedanz gibt es so nicht.')
@@ -450,14 +453,15 @@ function pairElectrics(board: Board, rules: DesignRules, open: Set<number>, o: E
         // Ohne Masse darunter stimmt die gerechnete Impedanz nicht
         if (miss > 0.95) unknown.push(`Unter dem Paar liegt keine Bezugsfläche (${refs.join(', ')}); ${de(r.z, 0)} Ω gälten nur mit ihr.`)
         else if (miss > 0.05) strict.push(`Unter ${de(miss * 100, 0)} % des Paars fehlt die Bezugsfläche.`)
-        if (out.z.share < PAIR_RUN) (t ? warn : unknown).unshift(`Läuft nicht als Paar: Nur ${de(out.z.share * 100, 0)} % des Wegs liegen gleichmäßig nebeneinander, dort mit ${de(main.gap)} mm Abstand (rund ${de(r.z, 0)} Ω).`)
-        else if (out.z.share < 0.75) unknown.push(`Nur ${de(out.z.share * 100, 0)} % des Paars laufen gleichmäßig mit ${de(main.gap)} mm Abstand; der Rest ist nicht gerechnet.`)
+        if (out.z.share < PAIR_RUN) (slow ? calm : t ? warn : unknown).unshift(`Läuft nicht als Paar: Nur ${de(out.z.share * 100, 0)} % des Wegs liegen gleichmäßig nebeneinander, dort mit ${de(main.gap)} mm Abstand (rund ${de(r.z, 0)} Ω).`)
+        else if (out.z.share < 0.75) zUnk.push(`Nur ${de(out.z.share * 100, 0)} % des Paars laufen gleichmäßig mit ${de(main.gap)} mm Abstand; der Rest ist nicht gerechnet.`)
         if (!t) unknown.push(out.z.share < PAIR_RUN ? 'Kein Zielwert angegeben.' : `Impedanz ${de(r.z, 0)} Ω, kein Zielwert angegeben.`)
-        else if (miss <= 0.95 && Math.abs(r.z - t.ohm) > t.ohm * t.tol) warn.push(`${out.z.share < PAIR_RUN ? `Ziel ${de(t.ohm, 0)} Ω` : `Impedanz ${de(r.z, 0)} Ω statt ${de(t.ohm, 0)} Ω`} ± ${de(t.tol * 100, 0)} %.${t === USB ? ' Wichtig bei 480 Mbit/s; mit 12 Mbit/s (Anstiegszeit ab 4 ns) sind wenige Zentimeter unkritisch.' : ''}`)
+        else if (miss <= 0.95 && Math.abs(r.z - t.ohm) > t.ohm * t.tol && !(alt && Math.abs(r.z - alt) <= alt * t.tol)) strict.push(`${out.z.share < PAIR_RUN ? `Ziel ${de(t.ohm, 0)} Ω` : `Impedanz ${de(r.z, 0)} Ω statt ${de(t.ohm, 0)} Ω`} ± ${de(t.tol * 100, 0)} %.${kind?.id === 'usb2' && !own ? ' Wichtig bei 480 Mbit/s; mit 12 Mbit/s (Anstiegszeit ab 4 ns) sind wenige Zentimeter unkritisch.' : ''}`)
       }
     }
     out.state = warn.length ? 'warn' : unknown.length ? 'unknown' : 'ok'
-    out.why = [...warn, ...unknown].join(' ') || `Impedanz ${de(out.z!.ohm, 0)} Ω im Ziel (${de(t!.ohm, 0)} Ω ± ${de(t!.tol * 100, 0)} %), Längenunterschied ${de(q.skew)} mm.`
+    if (slow && !warn.length) calm.unshift(`${kind!.label} ist langsam: Länge und Impedanz sind auf der Platine unkritisch.`)
+    out.why = [...warn, ...unknown, ...calm].join(' ') || `Impedanz ${de(out.z!.ohm, 0)} Ω im Ziel (${de(t!.ohm, 0)} Ω ± ${de(t!.tol * 100, 0)} %${t!.trust === 'richtwert' ? ', Richtwert' : ''}), Längenunterschied ${de(q.skew)} mm.`
     return out
   })
 }

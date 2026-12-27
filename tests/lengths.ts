@@ -39,7 +39,7 @@ ok(sug.length === 1 && sug[0].p === 'USB_DP' && sug[0].n === 'USB_DM' && sug[0].
 {
   const fake = { ...b, nets: [...b.nets, 'CANH', 'CANL', 'LED+', 'LED-', 'TX0P', 'TX0N', 'VCAP', 'VCAN'] }
   const s2 = suggestPairs(fake).map(p => p.name).sort()
-  ok(s2.includes('CAN') && s2.includes('LED') && s2.includes('TX0') && !s2.some(n => n.startsWith('VCA')), 'CANH/CANL, LED+/LED−, TX0P/TX0N erkannt, VCAP/VCAN nicht: ' + s2.join(', '))
+  ok(s2.includes('CAN') && !s2.includes('LED') && s2.includes('TX0') && !s2.some(n => n.startsWith('VCA')), 'CANH/CANL, TX0P/TX0N erkannt, LED+/LED− und VCAP/VCAN nicht: ' + s2.join(', '))
 }
 
 console.log('Prüfen gegen Gruppe und Paar')

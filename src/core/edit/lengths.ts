@@ -1,6 +1,8 @@
 // Längenabgleich und Differenzpaare: Längen je Netz messen, Gruppen und Paare gegen ihre Toleranz prüfen und zu kurze
 // Netze mit Mäandern verlängern – nur dort, wo der Mäander den Regelabstand zu fremdem Kupfer hält.
-import { viaLayers, viaOn, type Board, type Track, type Vec2 } from '../model'
+import { viaLayers, viaOn, type Board, type Footprint, type Track, type Vec2 } from '../model'
+import { GND_RE, netLeaf } from '../netNames'
+import { NO_PAIR, pairKind, polarity } from './pairKinds'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { netRules, pattern, rulesOf, skewLimit, type DesignRules, type DiffPair, type LengthGroup } from '../rules'
 import { layerDepths } from '../stackup'
@@ -95,29 +97,34 @@ export function netSpot(board: Board, net: number): Vec2 {
 
 // ---------- Differenzpaare erkennen ----------
 
-/** Endungen, an denen Paare zu erkennen sind: positiv, negativ */
-const PAIR_ENDS: [string, string][] = [['_P', '_N'], ['_DP', '_DM'], ['DP', 'DM'], ['D+', 'D-'], ['+', '-'], ['_H', '_L'], ['H', 'L'], ['P', 'N']]
+/** Ethernet auf der Platine? Dann meinen TXP/TXN und RX± die Leitungen zum PHY. */
+const ETHERNET = /RJ-?45|8P8C|MAGJACK|HR911|ETHERNET|LAN87\d\d|W5[15]00|KSZ[89]|DP83[68]|RTL8[12]\d\d|IP101|ENC28J60|ENC424J|ADIN1[123]|CH39[05]/i
+const byEthernet = new WeakMap<Footprint[], boolean>()
+export function hasEthernet(board: Board): boolean {
+  let v = byEthernet.get(board.footprints)
+  if (v === undefined) byEthernet.set(board.footprints, v = board.footprints.some(f => ETHERNET.test(`${f.value} ${f.lib}`)))
+  return v
+}
 
-/** Schlägt Differenzpaare aus den Netznamen vor (USB_DP/USB_DM, D+/D−, CANH/CANL, LVDS_P/LVDS_N …). */
+/** Schlägt Differenzpaare aus den Netznamen vor (USB_DP/USB_DM, TRD0+/TRD0−, TXP/TXN, CANH/CANL, LVDS_P/LVDS_N …). Leistungsanschlüsse wie LED+/LED− sind keine. */
 export function suggestPairs(board: Board, rules: DesignRules = rulesOf(board)): DiffPair[] {
-  const names = new Map(board.nets.map((n, i) => [plain(n).toUpperCase(), i] as const).filter(([n, i]) => i > 0 && n))
+  // Schaltplanblätter haben dieselben Blattnamen: Zum Partner gehört derselbe Pfad
+  const key = (n: string) => { const i = n.lastIndexOf('/'); return (i > 0 ? n.slice(0, i + 1).toUpperCase() : '') + netLeaf(n).replace(/[−–]/g, '-') }
+  const names = new Map(board.nets.map((n, i) => [key(n), i] as const).filter(([n, i]) => i > 0 && n))
   const taken = new Set<number>([...(rules.diffPairs ?? []).flatMap(p => [netIndex(board, p.p), netIndex(board, p.n)])])
-  const out: DiffPair[] = []
+  const out: DiffPair[] = [], used = new Set((rules.diffPairs ?? []).map(p => p.name))
   for (const [up, i] of names) {
     if (taken.has(i)) continue
-    for (const [ep, en] of PAIR_ENDS) {
-      if (!up.endsWith(ep) || up.length < ep.length) continue
-      const base = up.slice(0, -ep.length)
-      // „D+" nur allein oder nach Trennzeichen/USB (sonst wäre LED+ ein „D+"), „H"/„L" nur bei CAN
-      if (ep === 'D+' && base && !/([_\-.]|USB)$/.test(base)) continue
-      if (ep === 'H' && !base.endsWith('CAN')) continue
-      if (!base && ep !== 'D+') continue
-      // „P"/„N" allein nur nach Trennzeichen oder Ziffer (TX0P/TX0N, LVDS-P), sonst passt es auf zu viel
-      if (ep === 'P' && !/[_\-.\d]$/.test(base)) continue
-      const j = names.get(base + en)
-      if (j === undefined || taken.has(j)) continue
-      const name = base.replace(/[_\-.]+$/, '') || (ep === 'D+' ? 'D' : plain(board.nets[i]))
-      out.push({ name, p: plain(board.nets[i]), n: plain(board.nets[j]), gap: Math.max(0.15, rules.clearance) }) // ohne eigene Grenze: Es gilt der Richtwert, und die Meldungen nennen ihn auch so
+    const leaf = netLeaf(up), kind = pairKind(leaf)
+    if (GND_RE.test(leaf) || !kind && NO_PAIR.test(leaf)) continue
+    for (const s of polarity(leaf)) {
+      if (!s.positive) continue
+      const j = names.get(up.slice(0, up.length - leaf.length) + s.other)
+      if (j === undefined || j === i || taken.has(j)) continue
+      // Der Name ist der Schlüssel in den Regeln: TX+/TX− und TXP/TXN dürfen nicht beide „TX" heißen
+      const stem = s.base || plain(board.nets[i]); let name = stem; for (let k = 2; used.has(name); k++) name = `${stem} ${k}`
+      used.add(name)
+      out.push({ name, p: plain(board.nets[i]), n: plain(board.nets[j]), gap: Math.max(0.15, rules.clearance), ...(kind?.id === 'serial' && hasEthernet(board) ? { kind: 'ethernet' } : {}) }) // ohne eigene Grenze: Es gilt der Richtwert, und die Meldungen nennen ihn auch so
       taken.add(i); taken.add(j)
       break
     }

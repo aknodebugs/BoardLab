@@ -1,6 +1,7 @@
 // Entwurfsregeln: Fertigungsprofil (was der Hersteller kann) + eigene Regeln + Netzklassen.
 // Alle Maße in mm. Die DRC (drc.ts) prüft die Platine gegen diese Regeln.
 import type { Board, Pad } from './model'
+import { kindOfPair } from './edit/pairKinds'
 import { wild } from './wildcard'
 
 /** Was ein Hersteller fertigen kann. Werte sind Untergrenzen, sofern nicht anders genannt. */
@@ -79,10 +80,12 @@ export interface NetClass {
 /** Längengruppe: Netze (Namen oder Muster mit *) sollen auf ±tol gleich lang sein; target 0/leer = längstes Netz der Gruppe. */
 export interface LengthGroup { name: string; nets: string[]; tol: number; target?: number }
 /** Differenzpaar: positives und negatives Netz, freier Abstand zwischen den Bahnen, erlaubter Längenunterschied (ohne Vorgabe gilt der Richtwert SKEW_STD). */
-export interface DiffPair { name: string; p: string; n: string; gap: number; width?: number; skew?: number }
+export interface DiffPair { name: string; p: string; n: string; gap: number; width?: number; skew?: number; /** Schnittstelle (pairKinds), wenn der Netzname sie nicht verrät */ kind?: string }
 /** Richtwert für den Längenunterschied in mm, wenn weder Datei noch Nutzer eine Grenze nennen (0,25 mm sind auf FR4 rund 1,5 bis 1,8 ps) */
 export const SKEW_STD = 0.25
-export const skewLimit = (p: DiffPair): number => p.skew ?? SKEW_STD
+/** bei langsamen Bussen (CAN, RS-485): 25 mm sind rund 0,17 ns gegen Flanken von einigen ns */
+export const SKEW_SLOW = 25
+export const skewLimit = (p: DiffPair): number => p.skew ?? (kindOfPair(p)?.slow ? SKEW_SLOW : SKEW_STD)
 export interface DesignRules {
   fab: string
   clearance: number      // Kupfer verschiedener Netze
@@ -201,7 +204,7 @@ export function sanitizeRules(raw: unknown): DesignRules | undefined {
   if (r.mainsOvc !== 2 && r.mainsOvc !== 3) delete r.mainsOvc
   r.classes = list(r.classes).map(c => via(sizes({ ...c, name: typeof c.name === 'string' ? c.name : 'Klasse', nets: names(c.nets) }, ['clearance', 'inner', 'trackWidth', 'viaDrill', 'viaDia', 'trackStd', 'current'])))
   if (r.lengthGroups !== undefined) r.lengthGroups = list(r.lengthGroups).filter(g => typeof g.name === 'string').map(g => ({ tol: 1, ...sizes({ ...g, nets: names(g.nets) }, ['tol', 'target']) }))
-  if (r.diffPairs !== undefined) r.diffPairs = list(r.diffPairs).filter(p => [p.name, p.p, p.n].every(v => typeof v === 'string') && typeof p.gap === 'number' && Number.isFinite(p.gap) && p.gap > 0).map(p => sizes({ ...p }, ['width', 'skew']))
+  if (r.diffPairs !== undefined) r.diffPairs = list(r.diffPairs).filter(p => [p.name, p.p, p.n].every(v => typeof v === 'string') && typeof p.gap === 'number' && Number.isFinite(p.gap) && p.gap > 0).map(({ kind, ...p }) => sizes({ ...p, ...(typeof kind === 'string' ? { kind } : {}) }, ['width', 'skew']))
   for (const k of ['partClearance', 'netCurrent', 'netColors']) if (r[k] !== undefined) {
     const o = r[k], good = (v: unknown) => k === 'netColors' ? isNetColor(v) : typeof v === 'number' && Number.isFinite(v) && v > 0
     r[k] = o && typeof o === 'object' && !Array.isArray(o) ? Object.fromEntries(Object.entries(o).filter(([, v]) => good(v))) : undefined

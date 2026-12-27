@@ -5,7 +5,8 @@
 import { viaOn, type Board, type Footprint, type Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
 import { rulesOf } from '../rules'
-import { clean, crosses, D, de, inZone, isSlowPair, isUsb2Pair, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
+import { kindOfPair } from '../edit/pairKinds'
+import { clean, crosses, D, de, inZone, isUsb2Pair, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
 import { netGraph, shortest, withZones, type Edge } from './netGraph'
 
 export interface PairInfo { name: string; p: string; n: string; /** steht das Paar in den Regeln? */ listed: boolean; /** schnell (USB, Ethernet …) – langsame wie CAN zählen in den Kennzahlen nur, wenn es kein schnelles gibt */ fast: boolean; lenP: number; lenN: number; /** Anteil der Länge, auf dem beide nebeneinander laufen */ coupled: number; /** davon durch Bauteile vorgegeben getrennt (mm): doppelte Kontakte der USB-C-Buchse, Durchlauf durch den Schutzbaustein */ given?: number; viasP: number; viasN: number; skew: number; /** Mitte des längsten ungekoppelten Abschnitts */ at: Vec2 }
@@ -217,7 +218,7 @@ export function routeMetrics(board: Board): RouteMetrics {
     const via = (x: number) => (viasOf.get(x) ?? []).length
     // Zwei Pads desselben Netzes am selben Bauteil: Die Strecke dazwischen gibt das Bauteil vor, kein Layout könnte sie koppeln
     const given = board.footprints.reduce((s, f) => { const on = (x: number) => f.pads.filter(q => q.net === x), a = on(p), z = on(n); return a.length === 2 && z.length === 2 ? s + Math.min(D(a[0].at, a[1].at), D(z[0].at, z[1].at)) : s }, 0)
-    pairList.push({ given: r2(given, 1), name: pair.name, p: pair.p, n: pair.n, listed, fast: !isSlowPair(pair.p), lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
+    pairList.push({ given: r2(given, 1), name: pair.name, p: pair.p, n: pair.n, listed, fast: !kindOfPair(pair)?.slow, lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
   }
   const fastPairs = pairList.some(p => p.fast) ? pairList.filter(p => p.fast) : pairList
   const pSpot = (x: PairInfo, value: number, text: string): Spot => ({ at: x.at, refs: [], net: x.p, value, text: `${x.p}/${x.n}: ${text}` })

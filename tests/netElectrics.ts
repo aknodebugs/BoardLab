@@ -146,8 +146,10 @@ console.log('Differenzpaare')
   ok(s.state === 'warn' && !s.length!.ok && Math.abs(s.length!.skew - 0.6) < 1e-6, `Längenunterschied: ${s.why}`)
   const o = netElectrics(mk4(0, false)).pairs[0]
   ok(o.state !== 'ok' && /Bezugsfläche/.test(o.why), `ohne Masse darunter kein ok: ${o.why}`)
-  const u = netElectrics(mk4(0, true, ['LVDS_P', 'LVDS_N'])).pairs[0]
-  ok(u.state === 'unknown' && !u.target && /kein Zielwert/.test(u.why), `ohne Zielwert unbekannt: ${u.why}`)
+  const u = netElectrics(mk4(0, true, ['LVDS_P', 'LVDS_N'])).pairs[0], free = netElectrics(mk4(0, true, ['SIG_P', 'SIG_N'])).pairs[0]
+  ok(free.state === 'unknown' && !free.target && /kein Zielwert/.test(free.why), `ohne Zielwert unbekannt: ${free.why}`)
+  ok(u.target?.ohm === 100 && u.target.trust === 'richtwert' && /Richtwert/.test(u.why), `LVDS: Ziel als Richtwert gekennzeichnet: ${u.why}`)
+  const can = netElectrics(mk4(0, true, ['CANH', 'CANL'])).pairs[0]; ok(can.state === 'ok' && /langsam/.test(can.why), `CAN daneben ist kein Mangel: ${can.why}`)
   // Masse auf derselben Lage gehört zur Leitung. Sollwerte: Randelementrechnung (Gesamtladungen, eigenes Prüfprogramm 12/2026) für
   // 2 Lagen, FR4 1,53 mm, εr 4,5, Bahnen 0,6 mm, Spalt 0,15 mm, 35 µm rechteckig, ohne Lack: 90,10 Ω allein, 86,15 Ω mit Masse in
   // 0,2 mm nur auf einer Seite. Mit Lack und Ätzprofil, wie die Übersicht rechnet: 76,24 Ω bei Masse in 0,2 mm auf beiden Seiten.

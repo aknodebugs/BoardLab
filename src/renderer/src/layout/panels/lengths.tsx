@@ -8,6 +8,7 @@ import { removePair } from '@core/calc/apply'
 import type { CalcPreset, CalcTab } from '../../calcTab'
 import { fmt } from '../../util'
 import { num } from '../fields'
+import { PairHints, PairKindRow } from './pairHints'
 
 export function LengthPanel({ board, onChange, commit, check, lr, pairSug, setSel, focus, openCalc, selNets, ng, setNg, lenAmp, setLenAmp, pairRoute, setPairRoute, lenInfo, setLenInfo }: {
   board: Board; onChange(b: Board): void; commit(b: Board): void; check: DrcResult; lr: LengthReport; pairSug: DiffPair[]; setSel(p: Pick[]): void; focus(p: Vec2): void
@@ -40,6 +41,7 @@ export function LengthPanel({ board, onChange, commit, check, lr, pairSug, setSe
         <div className="lenhead"><b>Paar {p.pair.name}</b><small>{p.pair.p} / {p.pair.n}</small>
           <span className={`chip ${p.ok ? 'ok' : p.missing || p.p?.state === 'open' || p.n?.state === 'open' ? 'info' : 'warn'}`}>{p.ok ? 'passt' : p.missing ? 'fehlt' : p.p?.state === 'open' || p.n?.state === 'open' ? 'offen' : `${fmt(p.skew, 2)} mm`}</span></div>
         {p.missing ? <div className="hint">{p.missing}.</div> : <div className="hint">{p.p!.name} {fmt(p.p!.length, 2)} mm · {p.n!.name} {fmt(p.n!.length, 2)} mm · Unterschied {fmt(p.skew, 2)} mm</div>}
+        <PairKindRow board={board} pair={p.pair} rules={check.rules} pairs={lr.pairs.map(x => x.pair)} onChange={onChange} />
         <label className="field" title="Freier Abstand zwischen den beiden Bahnen beim gemeinsamen Verlegen"><span>Abstand / Breite</span><span className="pair">{num(p.pair.gap, gap => setRules(setDiffPair(check.rules, { ...p.pair, gap }, p.pair.name)), 0.05)}<input type="number" min={0} step={0.05} value={p.pair.width ?? 0} title="Bahnbreite im Paar; 0 = wie eingestellt" onChange={e => { const n = parseFloat(e.target.value); setRules(setDiffPair(check.rules, { ...p.pair, width: Number.isFinite(n) && n > 0 ? n : undefined }, p.pair.name)) }} /></span></label>
         <label className="field" title={p.pair.skew === undefined ? 'Richtwert – für dieses Paar ist keine Grenze hinterlegt. Ein eigener Wert ersetzt ihn.' : 'Erlaubter Längenunterschied zwischen den beiden Netzen'}><span>Unterschied bis</span><span className="pair">{num(skewLimit(p.pair), skew => setRules(setDiffPair(check.rules, { ...p.pair, skew }, p.pair.name)), 0.01, 0.05)}<em>mm</em></span></label>
         <div className="row">
@@ -49,7 +51,7 @@ export function LengthPanel({ board, onChange, commit, check, lr, pairSug, setSe
           <button onClick={() => { try { onChange(removePair(board, p.pair.name).board) } catch { setRules(setDiffPair(check.rules, null, p.pair.name)) } }} title="Paar entfernen – die Klasse „Paar …“ aus dem Rechner geht mit">Entfernen</button>
         </div>
       </div>)}
-      {pairSug.length > 0 && <div className="row"><button className="wide" onClick={() => setRules(pairSug.reduce((r, p) => setDiffPair(r, p), check.rules))} title={pairSug.map(p => `${p.p} / ${p.n}`).join(', ')}>{pairSug.length === 1 ? `Paar ${pairSug[0].name} erkannt – übernehmen` : `${pairSug.length} Paare erkannt (${pairSug.map(p => p.name).join(', ')}) – übernehmen`}</button></div>}
+      <PairHints board={board} rules={check.rules} suggested={pairSug} selNets={selNets} onChange={onChange} focus={focus} />
       <div className="netclass">
         <div className="row newnet"><input placeholder="Neue Gruppe, z. B. Datenbus" value={ng.name} onChange={e => setNg({ ...ng, name: e.target.value })} /></div>
         <div className="row newnet"><input placeholder="Netze: D0, D1 … oder D*" value={ng.nets} onChange={e => setNg({ ...ng, nets: e.target.value })} />{selNets.length > 0 && <button onClick={() => setNg({ ...ng, nets: selNets.join(', ') })} title="Netze der ausgewählten Leiterbahnen eintragen">Auswahl</button>}</div>
