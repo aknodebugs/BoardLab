@@ -1206,7 +1206,7 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Der Schritt hat vier Reiter: **Urteil** (kann die Platine so bestellt werden?), **Befunde** (die Liste), **Belastung** (die Belastungsprobe) und **Chips** (jeder Anschluss einzeln). Fang mit dem Urteil an.' },
       { shot: 'verdict', caption: 'Schritt „Prüfung" mit dem Gesamturteil', marks: { 1: 'Die vier Reiter', 2: 'Das Gesamturteil', 3: 'Was dafür noch fehlt' } },
-      { p: 'Unter **Befunde** stehen oben vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung. **Grenze und Quelle** klappt auf, wogegen geprüft wurde. Trifft derselbe Befund mehrere Bauteile, steht er einmal da, die übrigen dahinter unter „Ebenso". Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.' },
+      { p: 'Unter **Befunde** stehen oben vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung. **Grenze und Quelle** klappt auf, wogegen geprüft wurde. Trifft derselbe Befund mehrere Bauteile, steht er einmal da, die übrigen dahinter unter „Ebenso". Stehen Bezeichner auf Pads, setzt **Bezeichner ordnen** sie gleich dort neben ihr Bauteil. Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.' },
       { list: [
         '**Fehler**: muss vor der Bestellung weg. Fehler lassen sich nicht freigeben.',
         '**Warnung**: vor der Bestellung klären. Mit Begründung kannst du sie freigeben.',

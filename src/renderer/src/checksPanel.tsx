@@ -28,6 +28,8 @@ import './viewPanel.css'
 import { tjState } from './thermalText'
 import { fmt, typing } from './util'
 import type { Pkgs } from './panelParts'
+import { arrangeRefs } from '@core/edit/labels'
+import { bodyBoxes, partBodies } from '@core/edit/labelList'
 
 const SEV: Record<Finding['severity'], string> = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' }
 type CheckRow = Finding & { /** Häkchen der Kopfleiste, zu dem der Befund zählt; ohne: Bauteile, Wärme, EMV, Daten */ area?: MarkId; /** Ort liegt im Schaltplan */ sch?: true; /** konnte nicht geprüft werden, zählt nicht als in Ordnung */ unknown?: boolean; /** was geprüft wurde, Grenze in Worten */ checked?: string; limit?: string; /** Verstöße der Regelprüfung hinter der Zeile */ hits?: Violation[]; /** Freigabe dieses Befunds (nur Warnungen) */ w?: Waivable; /** Sammelzeile der Regelprüfung: Freigabe über die einzelnen Verstöße */ bulk?: Waivable[] }
@@ -126,6 +128,14 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
     if (to < 0) return
     e.preventDefault(); e.stopPropagation(); setTab(TABS[to].k); (bar.current?.children[to] as HTMLElement | undefined)?.focus()
   }
+  /** Bezeichner auf Pads: gleich hier neben ihr Bauteil setzen. Nur die betroffenen; Gesperrte bleiben stehen */
+  const [tidied, setTidied] = useState('')
+  const tidy = (refs: string[]) => {
+    const want = new Set(refs), r = arrangeRefs(board, board.footprints.flatMap((f, i) => want.has(f.ref) ? [i] : []), bodyBoxes(partBodies(board, f => pkgs.get(f.ref))))
+    if (r.moved) onChange?.(r.board)
+    const rest = [r.stuck.length ? `${r.stuck.length} ohne freien Platz (${r.stuck.slice(0, 5).join(', ')}${r.stuck.length > 5 ? ' …' : ''})` : '', r.locked ? `${r.locked} gesperrt` : ''].filter(Boolean).join(', ')
+    setTidied(r.moved ? `${r.moved} Bezeichner neben ihr Bauteil gesetzt${rest ? `; ${rest}` : ''}. Strg+Z nimmt es zurück.` : rest ? `Nichts verschoben: ${rest}.` : 'Alle Bezeichner stehen schon richtig.')
+  }
   /** einzelne Stellen eines Fertigungsbefunds */
   const spots = (f: Finding, i: number) => onShow && (f as CheckRow).hits ? <Hits hits={(f as CheckRow).hits!} onShow={v => { setCur(i); onShow({ ...f, at: v.at, refs: v.refs }) }} /> : onShow && (f as DfmFinding).spots && <Spots spots={(f as DfmFinding).spots} onShow={s => { setCur(i); onShow({ ...f, at: s.at, refs: s.refs }) }} />
   const jump = useRef<(e: KeyboardEvent) => void>(() => undefined)
@@ -183,6 +193,8 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
             {(f as { rule?: string }).rule === 'voltages' && <button className="link" onClick={e => { e.stopPropagation(); setTab('elektrik') }}>Spannungen ansehen und eintragen …</button>}
             {(f.source || (f as CheckRow).checked && f.severity !== 'ok') && <details className="fsrc" onClick={e => e.stopPropagation()}><summary>Grenze und Quelle</summary>{(f as CheckRow).checked && f.severity !== 'ok' && <p className="fsource">Geprüft: {(f as CheckRow).checked}{(f as CheckRow).limit ? ` · Grenze: ${(f as CheckRow).limit}` : ''}</p>}{f.source && <p className="fsource">Quelle: {f.source}</p>}</details>}
             {spots(f, i)}
+            {onChange && (f as CheckRow).hits?.some(v => v.labels) && (() => { const refs = [...new Set((f as CheckRow).hits!.flatMap(v => v.labels ?? []))]; return <button title="Setzt diese Bezeichner neben ihr Bauteil, wo sie keine Pads und keine andere Beschriftung überdecken" onClick={e => { e.stopPropagation(); tidy(refs) }}>Bezeichner ordnen ({refs.length})</button> })()}
+            {tidied && (f as CheckRow).drc === 'silk' && <p className="hint" role="status">{tidied}</p>}
             {onChange && f.severity === 'warn' && (f.w || f.bulk?.length) && <WaiveButton items={f.w ? [f.w, ...(alike.get(i) ?? []).flatMap(k => (findings[k] as CheckRow).w ?? [])] : f.bulk!} board={board} onChange={onChange} />}
           </div>
         ))}

@@ -67,6 +67,20 @@ console.log('Prüfungen')
   ok(r.errors + r.warnings === r.violations.length && drcSummary(r).length >= 5, `Zusammenfassung: ${drcSummary(r).map(s => `${s.label} ${s.errors + s.warnings}`).join(', ')}`)
 }
 
+console.log('Bestückungsdruck: Zeichnungen der Bibliothek in einer Zeile')
+{
+  // fünf gleiche Teile, deren gezeichneter Rahmen über die eigenen Pads läuft; bei R5 steht dazu der Bezeichner auf dem Pad, bei R4 auf dem Pad von R3
+  const make = (n: number, words: boolean) => {
+    const b = base(), text = (t: string, x: number, y: number) => ({ layer: 'F.SilkS', text: t, at: { x, y }, rot: 0, size: 1, thickness: 0.15, mirror: false })
+    for (let i = 1; i <= n; i++) { const x = -1 + i * 4.5, f = fp(`R${i}`, [smd('1', x - 0.8, 10, 1), smd('2', x + 0.8, 10, 2)]); f.graphics.push({ layer: 'F.SilkS', shape: { t: 'line', a: { x: x - 1, y: 10 }, b: { x: x + 1, y: 10 }, w: 0.15 } }); if (words && i === 5) f.texts.push(text('R5', x - 0.8, 10)); if (words && i === 4) f.texts.push(text('R4', x - 4.5 + 0.8, 10)); b.footprints.push(f) }
+    return runDrc(b).violations.filter(v => v.kind === 'silk')
+  }
+  const five = make(5, false), three = make(3, false), mixed = make(6, true)
+  ok(five.length === 1 && /Bei 5 Bauteilen .*bei 5 davon liegt sie darauf \(R1, R2, R3, R4, R5\)/.test(five[0].text) && five[0].refs!.length === 5 && !five[0].labels, `fünf Teile: eine Zeile – ${five[0]?.text}`)
+  ok(three.length === 3 && three.every(v => /liegt auf 2 Pads/.test(v.text)), 'bis drei Teile stehen einzeln')
+  ok(mixed.length === 3 && mixed.filter(v => v.labels).map(v => `${v.refs}<${v.labels}`).sort().join() === 'R3<R4,R5<R5', `Bezeichner auf Pads bleiben einzeln: ${mixed.map(v => v.text).join(' | ')}`)
+}
+
 console.log('Kupfer ohne Netz: Zeichnungen, Texte, Flächen')
 {
   const tr = (y: number, net: number, x0 = 5, x1 = 15, w = 0.2) => ({ layer: 'F.Cu', a: { x: x0, y }, b: { x: x1, y }, w, net })
