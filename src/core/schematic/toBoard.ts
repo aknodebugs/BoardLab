@@ -1,6 +1,7 @@
 // Schaltplan → Platine: fehlende Bauteile neben die Platine setzen und die Netze der Pads aus der Netzliste übernehmen.
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { footprintBox, moveFootprint, placeFootprint } from '../edit/edit'
+import { bareOutline } from '../contour'
 import { LCSC_KEY, MAN_KEY, MPN_KEY } from '../export/jlc'
 import { PinTable } from '../pinNames'
 import { unitPins, type Netlist, type Schematic } from './schematic'
@@ -35,12 +36,16 @@ export function emptyBoard(name: string, w = 80, h = 60): Board {
 export function setBoardRect(b: Board, w: number, h: number): Board {
   const x = b.bbox.minX, y = b.bbox.minY
   const loop = [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }], old = b.outline[0]
+  // Löcher und Ausfräsungen, die zu einem Bauteil gehören, bleiben bei ihm
+  const bare = bareOutline(b), cuts = b.outline.filter((l, i) => i > 0 && !bare.includes(l))
   // Flächen über die ganze Platine wachsen mit; Teilflächen bleiben, wie sie sind
   const whole = (p: { outline: { x: number; y: number }[] }) => !!old && p.outline.length === old.length && p.outline.every((q, i) => Math.abs(q.x - old[i].x) < 1e-6 && Math.abs(q.y - old[i].y) < 1e-6)
-  return { ...b, ...(b.pours ? { pours: b.pours.map(p => whole(p) ? { ...p, outline: loop } : p) } : {}), outline: [loop], bbox: { minX: x, minY: y, maxX: x + w, maxY: y + h } }
+  return { ...b, ...(b.pours ? { pours: b.pours.map(p => whole(p) ? { ...p, outline: loop } : p) } : {}), outline: [loop, ...cuts], bbox: { minX: x, minY: y, maxX: x + w, maxY: y + h } }
 }
+/** einfaches Rechteck; Ausschnitte, die ein Bauteil mitbringt (Zapfenlöcher einer Buchse), zählen nicht */
 export function isRectBoard(b: Board): boolean {
-  const o = b.outline
+  if (b.outline[0]?.length !== 4) return false
+  const o = bareOutline(b)
   if (o.length !== 1 || o[0].length !== 4) return false
   const xs = new Set(o[0].map(p => p.x)), ys = new Set(o[0].map(p => p.y))
   return xs.size === 2 && ys.size === 2

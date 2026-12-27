@@ -30,7 +30,7 @@ export interface Unit {
   /** Motoranschluss: gehört an eine Ecke bzw. einen Arm der Platine */ arm?: boolean
 }
 export interface Area { x0: number; y0: number; x1: number; y1: number; /** nicht rechteckiger Umriss oder Ausschnitte */ loops?: Vec2[][] }
-export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; /** Zug des Schwerpunkts zur Platinenmitte, ohne die Abstände zu vergrößern */ even?: number; stop?: () => boolean; start?: State[] }
+export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; /** Zug des Schwerpunkts zur Platinenmitte, ohne die Abstände zu vergrößern */ even?: number; stop?: () => boolean; start?: State[]; /** zum Schluss hereinholen, was über die Platine ragt */ inside?: boolean }
 export interface State { x: number; y: number; k: Rot; side?: Side }
 export interface FloorResult { st: State[]; cost: number; /** Überdeckung und Überstand (0 = sauber) */ bad: number; wire: number; cross: number; /** Rechenaufwand (geprüfte Netze und Nachbarn), unabhängig von der Uhr */ work: number }
 
@@ -359,7 +359,22 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   }
   W_BAD = 160
   const last = total(); if (last < best) { best = last; keep = st.map(q => ({ ...q })) }
-  keep.forEach((q, i) => Object.assign(st[i], q)); for (const n of live) segs[n] = tree(n)
+  keep.forEach((q, i) => Object.assign(st[i], q))
+  // Reicht der Platz nicht, liegt lieber etwas übereinander (das meldet die Anordnung) als neben der Platine: Was noch übersteht,
+  // rückt an die Stelle ohne Überstand, die am wenigsten verdeckt; ein Stecker bleibt dabei bündig an einer seiner Kanten
+  const over = (i: number) => { const u = units[i], g = u.g[st[i].k]; let s = 0; for (const r of g.rects) s += Math.max(0, outside([r[0] + st[i].x, r[1] + st[i].y, r[2] + st[i].x, r[3] + st[i].y], u.edge ? Math.min(0, u.edge.inset) : 0) - 0.005); return s }
+  let shifted = false
+  if (o.inside) for (const i of free) {
+    if (!over(i)) continue
+    const s = st[i], u = units[i], at = { ...s }, clash = () => { let c = 0; for (let j = 0; j < N; j++) if (j !== i) c += pairBad(i, j); return c }
+    let fit = { over: over(i), cost: Infinity, st: { ...s } }
+    const look = () => { const v = over(i); if (v > fit.over + 1e-9) return; const c = clash() + own(i) + 0.5 * Math.hypot(s.x - at.x, s.y - at.y); if (v < fit.over - 1e-9 || c < fit.cost) fit = { over: v, cost: c, st: { ...s } } }
+    if (u.edge) for (const side of u.edge.sides) { const vert = side === 'left' || side === 'right', from = vert ? area.y0 : area.x0; for (let k = 0; k <= (vert ? H : W); k += 0.5) { Object.assign(s, { side, x: vert ? cx : from + k, y: vert ? from + k : cy }); seat(i); look() } }
+    else for (const k of [0, 1, 2, 3] as Rot[]) { const g = u.g[k].u; for (let x = area.x0 - g[0]; x <= area.x1 - g[2] + 1e-6; x += 1) for (let y = area.y0 - g[1]; y <= area.y1 - g[3] + 1e-6; y += 1) { Object.assign(s, { x, y, k }); look() } }
+    Object.assign(s, fit.st); shifted = true
+  }
+  for (const n of live) segs[n] = tree(n)
+  if (shifted) { best = total(); keep = st.map(q => ({ ...q })) }
   let wire = 0, cross = 0
   for (const n of live) for (const e of segs[n]) wire += e.l
   for (let a = 0; a < live.length; a++) for (let b = a + 1; b < live.length; b++) for (const p of segs[live[a]]) for (const q of segs[live[b]]) if (cr(p, q)) cross++

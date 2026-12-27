@@ -8,6 +8,7 @@ import type { Board, Footprint, Shape, Vec2 } from '../model'
 import { isFiducial, isTestPoint } from '../model'
 import { footprintBox, moveFootprint, rotateFootprint } from '../edit/edit'
 import { padOutline, pointInPoly, rotate } from '../geom'
+import { bareOutline } from '../contour'
 import { isGround } from '../netNames'
 import { setBoardRect } from '../schematic/toBoard'
 
@@ -610,12 +611,12 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
   }
 
   // Lage gegen die echte Kontur prüfen (Außenkontur und Ausschnitte, nicht nur das umschließende Rechteck)
-  const outside: string[] = []
+  const outside: string[] = [], edge = bareOutline(b)
   for (const p of pls) {
     const g = groups[p.g], v = g.vars[p.v]
     v.boxes.forEach((bx, k) => {
       if (k >= g.fis.length) return   // frei gehaltenes Rechteck eines zusammengefassten Teils, kein Bauteil
-      if (!boxInOutline([bx[0] + p.x, bx[1] + p.y, bx[2] + p.x, bx[3] + p.y], b.outline)) outside.push(board.footprints[g.fis[k]].ref)
+      if (!boxInOutline([bx[0] + p.x, bx[1] + p.y, bx[2] + p.x, bx[3] + p.y], edge)) outside.push(board.footprints[g.fis[k]].ref)
     })
   }
   const partBoxes = [...placed].map(i => placeBoxOf(b.footprints[i]))
@@ -623,7 +624,7 @@ export function autoPlace(board: Board, o: PlaceOptions = {}): PlaceResult {
   b.footprints.forEach((f, i) => {
     if (placed.has(i) || !f.ref) return
     const fb = footprintBox(f)
-    if (!boxInOutline(fb, b.outline) || ((isFiducial(f) || isTestPoint(f)) && partBoxes.some(x => touches(fb, x)))) outside.push(f.ref)
+    if (!boxInOutline(fb, edge) || ((isFiducial(f) || isTestPoint(f)) && partBoxes.some(x => touches(fb, x)))) outside.push(f.ref)
   })
   return {
     board: b, w: W, h: H, outside: [...new Set(outside)],
