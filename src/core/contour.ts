@@ -215,7 +215,7 @@ export const guessedOutline = (b: Pick<Board, 'warnings'>): string | undefined =
  * Die Bauform zeichnet sie auf Edge.Cuts, gebohrt und gefräst wird nach dem Umriss – beide müssen dieselbe Stelle meinen.
  */
 export function partLoops(b: Pick<Board, 'outline'>, f: Pick<Footprint, 'graphics'>): number[] {
-  if (b.outline.length < 2) return []
+  if (!(b.outline?.length > 1)) return [] // Hilfsplatinen zum Ausmessen haben keinen Umriss
   const drawn = f.graphics.filter(g => g.layer === 'Edge.Cuts').map(g => g.shape)
   if (!drawn.length) return []
   const lines = drawn.map((s): Vec2[] => s.t === 'line' ? [s.a, s.b] : s.t === 'arc' ? arcPoints(s.a, s.m, s.b, 0.1) : s.t === 'circle' ? [...circlePoints(s.c, s.r, 64), { x: s.c.x + s.r, y: s.c.y }] : [...s.pts, ...s.pts.slice(0, 1)])

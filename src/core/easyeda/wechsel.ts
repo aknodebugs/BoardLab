@@ -1,6 +1,7 @@
 // Hin und Her zwischen EasyEDA Pro und BoardLab: Maße umrechnen, Änderungen von BoardLab für EasyEDA aufbereiten und die Befunde
 // zweier Runden vergleichen. Ohne Dateizugriff und ohne Verbindung (die macht mcp/easyeda).
 // EasyEDA: mil, y nach oben. BoardLab: mm, y nach unten. Winkel zählen in beiden gegen den Uhrzeigersinn.
+import { bareOutline } from '../contour'
 import { arcPoints, distToSegment, rotate } from '../geom'
 import type { Board, Footprint, Pour, Vec2 } from '../model'
 
@@ -118,7 +119,8 @@ export function otherChanges(a: Board, b: Board, skip: (p: Pour) => boolean = ()
     if (values.length) out.push(`Wert oder Bauform anders: ${list(values)}`)
     if (nets.length) out.push(`Netz am Pad anders: ${list(nets)}`)
   }
-  if (a.outline !== b.outline) { const [x, y] = lone(a.outline.slice(1), b.outline.slice(1), sameLine); if (!sameLine(a.outline[0] ?? [], b.outline[0] ?? [])) out.push('Umriss der Platine anders'); say('Ausschnitt', x.length, y.length) }
+  // Löcher und Schlitze eines Bauteils wandern wie seine Sperrbereiche mit ihm
+  if (a.outline !== b.outline) { const [x, y] = lone(bareOutline(a).slice(1), bareOutline(b).slice(1), sameLine); if (!sameLine(a.outline[0] ?? [], b.outline[0] ?? [])) out.push('Umriss der Platine anders'); say('Ausschnitt', x.length, y.length) }
   if (a.copperLayers.join() !== b.copperLayers.join()) out.push(`${a.copperLayers.length} Kupferlagen hier, ${b.copperLayers.length} in EasyEDA`)
   const name = (x: Board, p: Pour) => `${p.trunk ? 'Leistungsfläche' : 'Fläche'} ${x.nets[p.net] || 'ohne Netz'} auf ${p.layer}`, [p, q] = lone(a.pours, b.pours, (x, y) => x === y || x.layer === y.layer && (a.nets[x.net] ?? '') === (b.nets[y.net] ?? '') && sameLine(x.outline, y.outline))
   for (const x of p) if (!skip(x)) out.push(`${name(a, x)} fehlt in EasyEDA`)

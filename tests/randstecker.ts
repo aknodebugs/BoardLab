@@ -7,6 +7,7 @@ import { partBoxes } from '../src/core/design/layout/geo'
 import { boxInOutline } from '../src/core/design/place'
 import { circlePoints, rotate } from '../src/core/geom'
 import { isRectBoard, setBoardRect } from '../src/core/schematic/toBoard'
+import { otherChanges } from '../src/core/easyeda/wechsel'
 import type { Board, Vec2 } from '../src/core/model'
 import { candidates } from '../src/mcp/layout'
 import { Bau } from './golden/kit'
@@ -37,6 +38,11 @@ console.log('Löcher eines Bauteils')
   ok(moveFootprint(own, i, { x: 2, y: 0 }).outline[3] === own.outline[3] && bareOutline(own).length === 2, 'ein Ausschnitt der Platine bleibt, wo er ist')
   const r = muster(40, 30, 0)
   ok(isRectBoard(r) && setBoardRect(r, 50, 40).outline.length === 3, 'Rechteck bleibt Rechteck, neue Größe behält die Löcher der Buchse')
+}
+
+{
+  const b = muster(40, 30, 3), n = moveFootprint(b, at(b), { x: 6, y: 0 })
+  ok(!otherChanges(n, b).length && otherChanges({ ...b, outline: b.outline.slice(0, 1) }, { ...b, outline: [...b.outline, PEG.concat({ x: 0, y: 0 })] }).join().includes('Ausschnitt'), 'Rückweg nach EasyEDA: Die gewanderten Löcher gelten nicht als fremder Ausschnitt, eigene Ausschnitte schon')
 }
 
 console.log('Anordnen')
