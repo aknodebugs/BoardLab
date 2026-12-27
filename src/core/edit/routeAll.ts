@@ -11,6 +11,7 @@ import { checkLayout } from './copper'
 import { autoRouteNet, dropUnusedBones, escapeInterleaved, fanoutPads, stitchIslands, type AutoRouteOptions, type AutoRouteResult } from './pathfind'
 import { refillZones } from './pour'
 import { neckSegments } from '../drc'
+import { padOutline, pointInPoly } from '../geom'
 import { neaten } from './route/neat'
 import { forRouting, netRules, rulesOf } from '../rules'
 import { usualWidth } from './edit'
@@ -125,10 +126,13 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   const x = routeWith(r.board, o)
   return x.open < r.open ? { ...x, passes: r.passes + x.passes, fanout: r.fanout + x.fanout, ms: r.ms + x.ms, work: (r.work ?? 0) + (x.work ?? 0) } : r
 }
-/** Frisch platziert: noch kein Kupfer – oder nur einzelne Bahnen vorab von Hand (Hauptstrom, schnelle Leitungen), die Flächennetze selbst noch ohne und die meisten Netze offen */
+/** Frisch platziert: noch kein Kupfer – oder nur einzelne Bahnen und Vias vorab von Hand (Hauptstrom, schnelle Leitungen, Wärme-Vias), die meisten Netze offen */
 export function unrouted(board: Board): boolean {
   const vias = board.vias.filter(v => !v.stitch), tracks = board.tracks.filter(t => board.copperLayers.includes(t.layer)); if (!vias.length && !tracks.length) return true
-  const poured = new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)); if ([...vias, ...tracks].some(x => poured.has(x.net))) return false
+  const poured = new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net))
+  // Flächennetz: angebunden ist es, wenn an der Hälfte seiner SMD-Pads eine Bahn oder ein Via sitzt. Wärme-Vias in einem Kühlpad allein machen es nicht aus
+  const own = [...vias.map(v => ({ net: v.net, at: [v.at] })), ...tracks.map(t => ({ net: t.net, at: [t.a, t.b] }))].filter(x => poured.has(x.net))
+  if (own.length) { const smd = board.footprints.flatMap(f => f.pads.filter(p => p.type === 'smd' && poured.has(p.net))); if (smd.filter(p => { const o = padOutline(p); return own.some(x => x.net === p.net && x.at.some(q => pointInPoly(q.x, q.y, o))) }).length >= smd.length / 2) return false }
   const pads = new Map<number, number>(); for (const f of board.footprints) for (const p of f.pads) if (p.net > 0 && !poured.has(p.net)) pads.set(p.net, (pads.get(p.net) ?? 0) + 1)
   const all = [...pads].filter(([, k]) => k > 1).length, open = new Set(checkLayout(board).airwires.map(a => a.net).filter(n => !poured.has(n))).size
   return open > all / 2

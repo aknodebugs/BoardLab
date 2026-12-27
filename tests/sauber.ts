@@ -60,7 +60,9 @@ console.log('Bahn vorab von Hand')
   const m = new Mini(40, 30); for (let i = 0; i < 6; i++) m.two('R' + i, 8 + 5 * i, 8, 'S' + i, 'GND').two('C' + i, 8 + 5 * i, 20, 'S' + i, 'GND')
   const g = m.net('GND'), o = [V(0.5, 0.5), V(39.5, 0.5), V(39.5, 29.5), V(0.5, 29.5)], pours = ['F.Cu', 'B.Cu'].map((layer): Pour => ({ layer, net: g, outline: o, clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.4, removeIslands: true, priority: 0 }) as Pour)
   const s0 = m.net('S0'), A = m.board.footprints.filter(f => /^[RC]0$/.test(f.ref)).map(f => f.pads.find(p => p.net === s0)!.at), b = refillZones({ ...m.board, pours, tracks: lay(m.board, s0, 0.3, [A[0].x, A[0].y], [A[1].x, A[1].y]) }).board
-  ok(unrouted(b) && !unrouted({ ...b, vias: [{ at: V(3, 3), d: 0.6, drill: 0.3, net: g }] as Board['vias'] }), 'eine einzelne Bahn macht die Platine nicht zu einer verlegten; ein Masse-Via schon')
+  const gp = b.footprints.flatMap(f => f.pads.filter(p => p.net === g)).map(p => ({ at: { ...p.at }, d: 0.6, drill: 0.3, net: g })) as Board['vias']
+  ok(unrouted(b) && unrouted({ ...b, vias: gp.slice(0, 2) }) && !unrouted({ ...b, vias: gp }), 'eine einzelne Bahn oder zwei Masse-Vias machen die Platine nicht zu einer verlegten; angebundene Masse schon')
+  const two = routeAll({ ...b, vias: gp.slice(0, 2) }, { width: () => 0.25, via: { d: 0.6, drill: 0.3 }, engine: 'neu' }); ok(!two.open && two.fanout >= 10, `mit Vias vorab werden die übrigen Masse-Pads angebunden (${two.fanout})`)
   const r = routeAll(b, { width: () => 0.25, via: { d: 0.6, drill: 0.3 }, engine: 'neu' }); ok(!r.open && r.fanout >= 12 && r.board.tracks.some(t => t.net === s0), `Masse trotzdem angebunden (${r.fanout} Pads)`)
   ok(!untidy(r.board).length && !errs(r.board), 'fertig verlegt ohne unsaubere Stelle und ohne Regelfehler')
 }
