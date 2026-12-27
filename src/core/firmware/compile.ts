@@ -44,8 +44,6 @@ const same = (a: Ty, b: Ty): boolean => a.k === b.k && (a.k === 'int' ? a.b === 
 const show = (t: Ty): string => t.k === 'int' ? t.bool ? 'bool' : t.ch ? 'char' : `${t.u ? 'unsigned ' : ''}int (${t.b} Bit)` : t.k === 'flt' ? t.b === 32 ? 'float' : 'double' : t.k === 'str' ? 'String' : t.k === 'ptr' ? `${show(t.of)}*` : t.k === 'arr' ? `Feld aus ${show(t.of)}` : t.k === 'st' ? t.s.n : t.k === 'fn' ? 'Funktion' : t.k === 'lib' ? t.n || 'Bibliothekswert' : t.k === 'ref' ? show(t.of) : t.k
 const frozen = (t: TN): boolean => t.k === 'name' || t.k === 'ptr' ? !!t.c : t.k === 'fn' ? false : frozen(t.of)
 const behind = (t: TN): boolean => t.k === 'ptr' ? frozen(t.of) : t.k === 'arr' || t.k === 'ref' ? behind(t.of) : false
-/** Was an einer Angabe im Quelltext const ist. Werte aus Bibliotheken sind Attrappen, dort gilt nichts als fest. */
-const fixedOf = (t: TN, ty: Ty): Fixed => ty.k === 'lib' ? {} : { ro: frozen(t), pro: behind(t) }
 const isChar = (t: Ty): t is Int => t.k === 'int' && t.b === 8 && !t.bool
 
 // ---------- Ganzzahlen ----------
@@ -162,6 +160,20 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     // Mit „new" belegter Speicher (in Werten), je Speicherstück für „delete"
     let used = 0
     const heap = new WeakMap<any[], number>()
+    /** Mit typedef angelegte Namen, wie sie im Quelltext stehen: Ein const darin gilt auch dort, wo nur der Name steht */
+    const named = new Map<string, TN>()
+    const plainT = (t: TN): TN => {
+      if (t.k !== 'name') return t.k === 'fn' ? t : { ...t, of: plainT(t.of) }
+      const d = named.get(t.n); return !d ? t : t.c && (d.k === 'name' || d.k === 'ptr') ? { ...d, c: true } : d
+    }
+    const fixedOf = (t: TN, ty: Ty): Fixed => { if (ty.k === 'lib') return {}; const p = plainT(t); return { ro: frozen(p), pro: behind(p) } }
+    /** Ein Zeiger auf Festes (const) darf nicht dorthin, wo durch ihn geschrieben werden kann. Beim ATmega übersetzt die Arduino-Umgebung das trotzdem (-fpermissive). */
+    const noWrite = (x: X, what: string) => {
+      if (!decay(x).pro) return
+      const t = `${what} könnte die Konstante (const) ändern, auf die der Zeiger zeigt.`
+      if (target.id !== 'avr') fail(t + ' Hier muss eine veränderbare Variable stehen, oder der Zeiger wird als const angelegt.')
+      const w = `Zeile ${line}: ${t}`; if (!out.warnings.includes(w)) out.warnings.push(w)
+    }
     const fail = (text: string, at = line): never => { throw new SketchError(at, text) }
     const guard = (at: number, g: () => void) => { try { g() } catch (e) { if (!(e instanceof SketchError)) throw e; err(e.line || at, e.text) } }
 
@@ -384,12 +396,12 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (!fits.length) fail(`„${fs[0].n}" braucht ${[...new Set(fs.map(f => { const min = f.ps.filter(p => !p.def).length; return min === f.ps.length ? String(min) : `${min} bis ${f.ps.length}` }))].join(' oder ')} Angabe(n) in der Klammer, hier stehen ${args.length}.`)
       const fn = fits.length === 1 ? fits[0] : fits.map(f => ({ f, c: xs.reduce((s, x, i) => s + (x ? rank(x, f.ps[i].t) : 0), 0) })).sort((a, b) => a.c - b.c)[0].f
       if (fn.ret.k === 'auto') fail(`Der Rückgabetyp „auto" von „${fn.n}" wird nicht unterstützt.`)
-      const evs = fn.ps.map((p, i) => { const x = xs[i] ?? valueOf(i < args.length ? args[i] : p.def!, p.t.k === 'ref' ? p.t.of : p.t); return param(x, p.t, `„${p.n || i + 1}" von „${fn.n}"`) })
+      const evs = fn.ps.map((p, i) => { const x = xs[i] ?? valueOf(i < args.length ? args[i] : p.def!, p.t.k === 'ref' ? p.t.of : p.t); return param(x, p.t, `„${p.n || i + 1}" von „${fn.n}"`, !!fixedOf(fn.decl.ps[i].t, p.t).pro) })
       if (self) evs.unshift(self)
       return emitCall(() => fn, evs, fn.ret, evs.length)
     }
-    function param(x: X, t: Ty, name: string): Ev {
-      if (t.k !== 'ref') return own(conv(x, t))
+    function param(x: X, t: Ty, name: string, /** Zeiger auf const, oder nicht bekannt */ pro = true): Ev {
+      if (t.k !== 'ref') { if (t.k === 'ptr' && !pro) noWrite(x, `Der Parameter ${name}`); return own(conv(x, t)) }
       if (x.ro && !t.c) fail(`Der Parameter ${name} könnte die übergebene Konstante (const) ändern: Hier muss eine veränderbare Variable stehen, oder der Parameter wird als const angelegt.`)
       if (x.lv && x.lv.k !== 'gs' && (same(x.t, t.of) || x.t.k === 'lib')) return addr(x)
       if (x.t.k === 'st' && t.of.k === 'st' && x.t.s === t.of.s) { const ev = x.ev; return f => new Ptr([ev(f)], 0, 0, 1) }
@@ -421,11 +433,11 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       }
     }
     /** Wert zum Kürzel aus der Funktionstabelle. */
-    const toCode = (c: string, e: Expr): Ev => { if (c === '*') { const x = expr(e); return x.ev } const x = expr(e); if (c === 's' || c === 'a') return text(x); if (c === 'p') { const y = decay(x); if (y.t.k !== 'ptr') fail('Hier wird ein Feld oder Zeiger gebraucht.'); return y.ev } return conv(x, CODE.get(c)!).ev }
+    const toCode = (c: string, e: Expr, n: string): Ev => { if (c === '*') { const x = expr(e); return x.ev } const x = expr(e); if (c === 's' || c === 'a') return text(x); if (c === 'p') { const y = decay(x); if (y.t.k !== 'ptr') fail('Hier wird ein Feld oder Zeiger gebraucht.'); if (n === 'getBytes') noWrite(y, `„${n}()"`); return y.ev } if (c === 'P' && !/^str(chr|str)$/.test(n)) noWrite(decay(x), `„${n}()"`); return conv(x, CODE.get(c)!).ev }
     function apiCall(n: string, a: Api, args: Expr[], self?: Ev): X {
       const at = line, [must, opt = ''] = a.p.split('?'), codes = must + opt
       if (args.length < must.length || args.length > codes.length) fail(`„${n}" braucht ${opt ? `${must.length} bis ${codes.length}` : must.length} Angabe(n) in der Klammer, hier stehen ${args.length}.`)
-      const evs = args.map((e, i) => toCode(codes[i], e)), g = a.f; line = at
+      const evs = args.map((e, i) => toCode(codes[i], e, n)), g = a.f; line = at
       if (self) evs.unshift(self)
       const [p, q, r] = evs, t = a.r === 'x' ? lib(n) : CODE.get(a.r)!
       if (a.w) emit(next => () => rt.behind() ? ~next : next) // erst die Schaltung nachrücken lassen
@@ -641,7 +653,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         case 'cast': {
           const t = resolve(e.t)
           if (e.a.k === 'init') return valueOf(e.a, t)
-          const x = expr(e.a); line = e.line; const y = conv(x, t, true); return { ...y, lv: undefined, ro: undefined, pro: behind(e.t) }
+          const x = expr(e.a); line = e.line; const y = conv(x, t, true); return { ...y, lv: undefined, ro: undefined, pro: behind(plainT(e.t)) }
         }
         case 'make': {
           const t = resolve(e.t)
@@ -744,7 +756,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     function assign(e: Extract<Expr, { k: 'asg' }>): X {
       const x = expr(e.a); line = e.line; changeable(e.a, x)
       if (x.t.k === 'lib') { run((e.b.k === 'init' ? valueOf(e.b, x.t) : expr(e.b)).ev); if (x.lv) { return x } return x }
-      if (!e.op) { const r = valueOf(e.b, x.t); line = e.line; return { t: x.t, ev: store(x, r.ev), lv: x.lv } }
+      if (!e.op) { const r = valueOf(e.b, x.t); line = e.line; if (x.t.k === 'ptr' && !x.pro && (e.a.k === 'id' || e.a.k === 'mem')) noWrite(r, `„${e.a.n}"`); return { t: x.t, ev: store(x, r.ev), lv: x.lv } }
       const b = expr(e.b); line = e.line
       return { t: x.t, ev: update(x, o => binary(e.op, o, b)), lv: x.lv }
     }
@@ -788,7 +800,8 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     const arith = (args: Expr[], n: number, nm: string): { t: Int | Flt; e: Ev[] } => { need(args, n, nm); const xs = args.map(expr), t = xs.slice(1).reduce((t, x) => common(t, x.t), common(xs[0].t, xs[0].t)); return { t, e: xs.map(x => conv(x, t).ev) } }
     const bitX = (b: Expr): Expr => ({ k: 'bin', op: '<<', a: num(1, 'ul'), b, line })
     /** Ziel und Elementgröße für memset/memcpy. */
-    const block = (e: Expr): { t: Ty; ev: Ev; size: number } => { const x = decay(expr(e)); if (x.t.k !== 'ptr') return fail('Hier wird ein Feld oder ein Zeiger gebraucht.'); return { t: x.t.of, ev: x.ev, size: sizeOf(x.t.of) } }
+    const block = (e: Expr, into = ''): { t: Ty; ev: Ev; size: number } => { const x = decay(expr(e)); if (x.t.k !== 'ptr') return fail('Hier wird ein Feld oder ein Zeiger gebraucht.'); if (into) noWrite(x, `„${into}()"`); return { t: x.t.of, ev: x.ev, size: sizeOf(x.t.of) } }
+    const buffer = (e: Expr, n: string): Ev => { const x = decay(expr(e)); noWrite(x, `„${n}()"`); return conv(x, PCHAR).ev }
     const parts = (bytes: number, size: number) => { if (bytes % size) throw new Error(`${bytes} Byte sind kein ganzes Vielfaches der Elementgröße (${size} Byte) – das wird nicht unterstützt.`); return bytes / size }
     // min, max, abs (ATmega) sowie constrain und sq (überall) sind in der Arduino-Umgebung Makros: Was in der Klammer steht, wird
     // dort zwei- bis dreimal ausgerechnet. Bei constrain(regler.schritt(), 0, 255) läuft der Regler also mehrfach – hier genauso.
@@ -834,10 +847,10 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         need(a, 3, 'attachInterrupt'); const p = conv(expr(a[0]), INT).ev, g = conv(expr(a[1]), FN0).ev, m = conv(expr(a[2]), INT).ev
         return { t: VOID, ev: f => { let pin = p(f); if (target.id === 'avr') { if (pin !== 0 && pin !== 1) { rt.note(`attachInterrupt(${pin}): Diesen Interrupt gibt es am ATmega328P nicht. Nur Pin 2 und 3 können das – digitalPinToInterrupt(Pin) verwenden.`); return 0 } pin += 2 } rt.setIrq(pin, g(f), m(f)); return 0 } }
       },
-      sprintf: a => { if (a.length < 2) fail('„sprintf" braucht Puffer und Formattext.'); const d = conv(expr(a[0]), PCHAR).ev, s = formatter(a.slice(1)); return { t: INT, ev: f => { const v = s(f); putStr(d(f), v); return v.length } } },
-      snprintf: a => { if (a.length < 3) fail('„snprintf" braucht Puffer, Größe und Formattext.'); const d = conv(expr(a[0]), PCHAR).ev, n = conv(expr(a[1]), U32).ev, s = formatter(a.slice(2)); return { t: INT, ev: f => { const v = s(f), k = n(f); if (k) putStr(d(f), v.slice(0, k - 1)); return v.length } } },
+      sprintf: a => { if (a.length < 2) fail('„sprintf" braucht Puffer und Formattext.'); const d = buffer(a[0], 'sprintf'), s = formatter(a.slice(1)); return { t: INT, ev: f => { const v = s(f); putStr(d(f), v); return v.length } } },
+      snprintf: a => { if (a.length < 3) fail('„snprintf" braucht Puffer, Größe und Formattext.'); const d = buffer(a[0], 'snprintf'), n = conv(expr(a[1]), U32).ev, s = formatter(a.slice(2)); return { t: INT, ev: f => { const v = s(f), k = n(f); if (k) putStr(d(f), v.slice(0, k - 1)); return v.length } } },
       memset: a => {
-        need(a, 3, 'memset'); const d = block(a[0]), v = conv(expr(a[1]), U8), n = conv(expr(a[2]), U32).ev, z = fresh(d.t); let t = d.t; while (t.k === 'arr') t = t.of
+        need(a, 3, 'memset'); const d = block(a[0], 'memset'), v = conv(expr(a[1]), U8), n = conv(expr(a[2]), U32).ev, z = fresh(d.t); let t = d.t; while (t.k === 'arr') t = t.of
         if (v.c !== 0 && t.k !== 'int') fail('memset mit einem anderen Wert als 0 gibt es nur für Ganzzahlen.')
         const w = t.k === 'int' ? wrapper(t) : undefined, rep: (b: number) => any = t.k === 'int' && t.b === 64 ? b => w!(BigInt(b) * 0x0101010101010101n) : b => w!(b * 0x01010101)
         return { t: VOID, ev: f => { const q = d.ev(f), k = parts(n(f), d.size), b = v.ev(f); for (let i = 0; i < k; i++) { if (w && b) { const o = deref(q, i), fill = (o: any[]) => { for (let j = 0; j < o.length; j++) if (Array.isArray(o[j])) fill(o[j]); else o[j] = rep(b) }; if (Array.isArray(o)) fill(o); else poke(q, i, rep(b)) } else { const o = deref(q, i); if (Array.isArray(o)) copyInto(o, z()); else poke(q, i, z()) } } return 0 } }
@@ -855,7 +868,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       ...Object.fromEntries(['malloc', 'calloc', 'realloc', 'strtok', 'sscanf', 'strtol', 'strtoul', 'qsort', 'setjmp', 'attachInterruptArg'].map(k => [k, () => fail(`„${k}()" wird in der Simulation nicht unterstützt${/alloc/.test(k) ? ' – ein Feld mit fester Größe geht' : ''}.`)]))
     }))
     function copyMem(a: Expr[]): X {
-      need(a, 3, 'memcpy'); const d = block(a[0]), s = block(a[1]), n = conv(expr(a[2]), U32).ev
+      need(a, 3, 'memcpy'); const d = block(a[0], 'memcpy'), s = block(a[1]), n = conv(expr(a[2]), U32).ev
       if (!(same(d.t, s.t) || d.t.k === 'int' && s.t.k === 'int' && d.t.b === s.t.b)) fail(`memcpy zwischen ${show(s.t)} und ${show(d.t)} wird in der Simulation nicht unterstützt.`)
       const w = d.t.k === 'int' ? wrapper(d.t) : undefined
       return { t: VOID, ev: f => { const x = d.ev(f), y = s.ev(f), k = parts(n(f), d.size), v: any[] = []; for (let i = 0; i < k; i++) v.push(clone(deref(y, i))); for (let i = 0; i < k; i++) { const o = deref(x, i); if (Array.isArray(o)) copyInto(o, v[i]); else poke(x, i, w ? w(v[i]) : v[i]) } return 0 } }
@@ -882,6 +895,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       const fix = x && x.c !== undefined && (t.k === 'int' || t.k === 'flt') ? x.c : undefined, c = cst ? fix : undefined
       const slot = stat ? G.push(0) - 1 : tmp(), sym: Sym = { k: 'var', t, slot, glo: stat, c, ...fixedOf(d.t, t) }
       if (d.t.k === 'name' && d.t.n === 'auto' && x?.pro) sym.pro = true
+      else if (x && t.k === 'ptr' && !sym.pro) noWrite(x, `„${d.n}"`)
       if (stat) zero.push([slot, fix !== undefined ? () => fix : fresh(t)])
       if (glo) glob.set(d.n, sym); else ctx.scopes[ctx.scopes.length - 1].set(d.n, sym)
       const ev: Ev = x ? own(x) : fresh(t)
@@ -978,7 +992,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     const early = new Set<VarDecl>(), outside = new Map<string, VarDecl>()
     for (const t of tops) if (t.k === 'var' && t.d.q) outside.set(`${t.d.q}::${t.d.n}`, t.d)
     for (const t of tops) guard(1, () => {
-      if (t.k === 'typedef') { line = t.line; types.set(t.n, resolve(t.t)) }
+      if (t.k === 'typedef') { line = t.line; types.set(t.n, resolve(t.t)); named.set(t.n, plainT(t.t)) }
       else if (t.k === 'enum') {
         const ty = t.base ? resolve(t.base) : INT; types.set(t.n, ty); let v = -1
         for (const i of t.items) { line = i.line; if (i.v) { const x = pure(() => conv(expr(i.v!), I32)); if (x?.c === undefined) fail(`Der Wert von „${i.n}" muss fest sein.`); v = x!.c } else v++; const s: Sym = { k: 'con', t: ty, c: v }; glob.set(`${t.n}::${i.n}`, s); if (!t.cls) { if (glob.has(i.n)) fail(`„${i.n}" gibt es schon.`); glob.set(i.n, s) } }
