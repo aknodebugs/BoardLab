@@ -10,7 +10,7 @@ import { prepare, describe, operatingPoint, powerByPart, type NetState } from '.
 import { linearAt } from '../sim/ac'
 import { icLoad } from '../sim/models'
 import { findSeed } from '../parts/db'
-import type { Translation } from '../sim/translate'
+import { linkOf, type Translation } from '../sim/translate'
 import { valueOf, type SimElem, type SimNetlist } from '../sim/netlist'
 import { railOf } from '../circuit/connectors'
 import { applyFieldEdits, planFieldEdits } from '../schematic/fields'
@@ -95,8 +95,9 @@ export function keepTrials(board: Board, list: Trial[]): { board: Board; notes: 
   if (JSON.stringify(bench) !== JSON.stringify(sanitizeBench(board.bench))) { b = { ...b, bench }; if (!bench) delete b.bench }
   return { board: b, notes }
 }
-/** Netzname ohne den Pfad der Schaltplanseiten („/MCU/VDDA“ → „VDDA“) */
-export const shortNet = (n: string) => n.startsWith('Net-') || n.startsWith('unconnected') ? n : n.slice(n.lastIndexOf('/') + 1) || n
+/** Netzname ohne den Pfad der Schaltplanseiten („/MCU/VDDA“ → „VDDA“); im Verbund bleibt die Platine stehen („Modul:/MCU/VDDA“ → „Modul: VDDA“) */
+export const shortNet = (n: string): string => { const i = n.indexOf(':/'); return i > 0 && !n.slice(0, i).includes('/') ? `${n.slice(0, i)}: ${leafNet(n.slice(i + 2))}` : leafNet(n) }
+const leafNet = (n: string) => n.startsWith('Net-') || n.startsWith('unconnected') ? n : n.slice(n.lastIndexOf('/') + 1) || n
 export function trialText(t: Trial): { what: string; to: string } {
   switch (t.kind) {
     case 'source': return { what: `Spannung an ${shortNet(t.net)}`, to: t.to === null ? 'nicht angeschlossen' : `${de(t.to, 4)} V` }
@@ -340,7 +341,9 @@ export function snapshot(board: Board, sim: BenchSim, lib: PartLibrary = {}, amb
   nl.elems.forEach((e, k) => {
     if (e.meta?.aux) return
     const d = (r = part(e.ref)) => r, db = 'Bauteildatenbank', u = (a: number, b: number) => Math.abs(at(a) - at(b)), i = Math.abs(l.cur[k])
-    if (e.t === 'C') load(e, 'Spannung am Kondensator', u(e.a, e.b), other(e.ref, 'umax')?.to ?? d()?.ratedVoltage, 'V', other(e.ref, 'umax') ? 'ausprobierte Nennspannung' : 'Nennspannung', [e.a, e.b])
+    const link = e.t === 'R' ? linkOf(fp.get(e.ref)?.props) : undefined
+    if (link) load(e, `Strom je ${link.what}`, i, link.amps, 'A', link.from, [e.a, e.b])
+    else if (e.t === 'C') load(e, 'Spannung am Kondensator', u(e.a, e.b), other(e.ref, 'umax')?.to ?? d()?.ratedVoltage, 'V', other(e.ref, 'umax') ? 'ausprobierte Nennspannung' : 'Nennspannung', [e.a, e.b])
     else if (e.t === 'D') {
       load(e, 'Strom durch die Diode', at(e.a) >= at(e.k) ? i : 0, d()?.data?.ifMax, 'A', db, [e.a, e.k])
       // Z-Dioden arbeiten im Durchbruch, dort ist die Sperrspannung keine Grenze
@@ -355,7 +358,7 @@ export function snapshot(board: Board, sim: BenchSim, lib: PartLibrary = {}, amb
   })
   for (const p of power?.parts ?? []) {
     if (!(p.watts > 1e-3)) continue
-    const r = part(p.ref); if (!r) continue
+    const r = part(p.ref); if (!r || linkOf(fp.get(p.ref)?.props)) continue
     const less = lackOf.get(p.ref); if (less) p.doubt ??= lackText(less)
     const cold = r.cls === 'resistor' ? other(p.ref, 'rated')?.to ?? r.ratedPower : undefined, part70 = derate(ambient, r.tMax), rated = cold && Math.max(cold * part70, 1e-6), sink = other(p.ref, 'sink'), rth = sink && r.rthJA ? sinkRth(r, sink.to) : r.rthJA, base = { ref: p.ref, value: val(p.ref), watts: p.watts, tMax: r.tMax, tMaxFrom: r.data?.tjMax !== undefined ? 'Bauteildaten' : 'Richtwert der Bauform', ...(p.doubt ? { doubt: p.doubt } : {}), ...(less ? { atLeast: less } : {}) }
     if (rated) {

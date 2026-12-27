@@ -242,7 +242,7 @@ function measure(id: string, s: Snapshot): { text: string; size: number; state: 
 }
 
 /** Zusätzliche Angaben zur Prüfstandsrechnung; board muss hier das Kupfer enthalten */
-export interface JudgeRequest extends BenchRequest { fw?: FirmwareReport; /** höchstens so lange Vorschläge rechnen (ms) */ budget?: number }
+export interface JudgeRequest extends BenchRequest { /** Verbund: Kupfer prüft jede Platine für sich */ noCopper?: boolean; fw?: FirmwareReport; /** höchstens so lange Vorschläge rechnen (ms) */ budget?: number }
 export interface Judgement { findings: BenchFinding[]; copper: CopperRow[]; /** Wirkung ausprobierter Bahnbreiten, je Änderung */ widths: Record<string, Effect[]>; /** Vorschläge, für die die Zeit nicht reichte */ skipped: number; ms: number }
 
 /** Alle Befunde des Prüfstands: Schaltung, Versorgung, Wärme, Kupfer, Regelschleifen, Firmware und geprüfte Vorschläge */
@@ -252,7 +252,7 @@ export function judgeBench(q: JudgeRequest): Judgement {
   if (s.error) return { findings: own, copper: [], widths: {}, skipped: 0, ms: Date.now() - t0 }
   const board = widenTrials(q.board, trials), findings = [...own], widths: Record<string, Effect[]> = {}
   let copper: CopperRow[] = [], skipped = 0
-  try { copper = copperRows(board, s); findings.push(...copperFindings(copper, board, s)) } catch (e) { findings.push({ id: 'copperfail', state: 'unknown', area: 'Kupfer', title: 'Kupfer nicht beurteilt', text: (e as Error).message }) }
+  if (!q.noCopper) try { copper = copperRows(board, s); findings.push(...copperFindings(copper, board, s)) } catch (e) { findings.push({ id: 'copperfail', state: 'unknown', area: 'Kupfer', title: 'Kupfer nicht beurteilt', text: (e as Error).message }) }
   if (now.sim.tr.netlist.elems.some(e => e.t === 'OP')) try { findings.push(...loopFindings(loopGains(now.sim.tr.netlist))) } catch (e) { findings.push({ id: 'loopfail', state: 'unknown', area: 'Schaltung', title: 'Regelschleifen nicht beurteilt', text: (e as Error).message }) }
   findings.push(...firmwareFindings(q.board, q.fw))
   for (const t of trials) if (t.kind === 'width') {

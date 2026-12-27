@@ -6,10 +6,21 @@ import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { nearBoards } from '../src/main/userFiles'
 import { bodySig } from '../src/core/modelBody'
 import { rulesOf } from '../src/core/rules'
+import { rotate } from '../src/core/geom'
 import { cableReport } from '../src/core/system/cable'
 import { findClashes } from '../src/core/system/clash'
 import { systemNets } from '../src/core/system/links'
-import { absPath, fitPins, freeSpot, layoutSystem, loadSystem, partnersFor, place, relPath, saveSystem, stackGap, type Cable, type Plug, type System } from '../src/core/system/system'
+import { mergeSystem, benchDiff, benchJoin, tagsOf, type SysLink } from '../src/core/system/merge'
+import { PCB_MIN, priceSystem, systemBom, systemBomCsv, systemItems } from '../src/core/system/bom'
+import { systemArchive } from '../src/core/system/archive'
+import { systemReport } from '../src/core/system/report'
+import { runBench } from '../src/core/review/benchState'
+import { judgeBench } from '../src/core/review/findings'
+import { zipEntries, unpack, ZIP_LIMITS } from '../src/core/import/archive'
+import { fabPackage } from '../src/core/export/fabPackage'
+import { releaseBundle } from '../src/core/export/bundle'
+import { loadProject, saveProject } from '../src/core/edit/project'
+import { facing, absPath, fitPins, freeSpot, layoutSystem, loadSystem, partnersFor, place, relPath, saveSystem, stackGap, type Cable, type Plug, type System } from '../src/core/system/system'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -80,6 +91,59 @@ console.log('Was nicht passt')
   const m = new Map([['a', unten], ['b', unten]]); ok(freeSpot(sys([], 1), new Map([['a', unten]]), unten).x > 7 + 25 + 25 && freeSpot({ name: '', boards: [], plugs: [] }, new Map(), unten).x === 0, 'neue Platine kommt daneben, nicht hinein')
   ok(partnersFor(unten, 'J1', unten).join() === 'J1,J5' && stackGap(2.54) === 11 && m.size === 2, 'Vorschlag: gleiche Pinzahl und gleiches Raster')
   ok(fitPins([], unten, unten.footprints[0], false) === null, 'ohne Pins keine Ausrichtung')
+}
+console.log('Abgewinkelte Leisten')
+{
+  // Körper wie bei echten Umrissen: Stiftleiste nach rechts (+x im Bauteil), Buchse nach links
+  const seit = (name: string, l: L[], k = 1): Board => { const b = platine(name, 40, 30, l); return { ...b, footprints: b.footprints.map((f, i) => { const s = /Socket/.test(l[i].lib) ? -1 : 1, q = [{ x: 1.5 * s * k, y: -1.3 }, { x: 10 * s * k, y: 8.9 }].map(p => { const w = rotate({ x: f.side === 'bottom' ? -p.x : p.x, y: p.y }, f.rot); return { x: f.at.x + w.x, y: f.at.y + w.y } }); return { ...f, graphics: [{ layer: 'F.Fab', shape: { t: 'line' as const, a: q[0], b: q[1], w: 0.1 } }] } }) } }
+  const H = 'PinHeader_1x04_P2.54mm_Horizontal', S = 'PinSocket_1x04_P2.54mm_Horizontal', V = ['GND', 'SDA', 'SCL', '+5V'], W = [...V].reverse()
+  const a = seit('a', [{ ref: 'J1', lib: H, x: 30, y: 8 }])
+  for (const rot of [0, 90, 180, 270]) for (const side of ['F', 'B'] as const) {
+    const b = seit('b', [{ ref: 'J2', lib: S, x: 12, y: 12, rot, side }]), m = new Map([['a', a], ['b', b]]), l = layoutSystem(sys([P('J1', 'J2')]), m), p = l.plugs[0], A = l.poses.get('a')!, B = l.poses.get('b')!
+    const at = (x: Board, o: typeof A, n: string) => place(x, o, x.footprints[0].pads.find(q => q.num === n)!.at), d = p.map && Object.entries(p.map).map(([x, y]) => { const u = at(a, A, x), v = at(b, B, y); return Math.hypot(u.x - v.x, u.y - v.y) })
+    const da = facing(a.footprints[0])!, db = facing(b.footprints[0])!, o = { x: 0, y: 0 }, vec = (x: Board, q: typeof A, v: typeof o) => { const s = place(x, q, o), e = place(x, q, v); return { x: e.x - s.x, y: e.y - s.y } }, va = vec(a, A, da), vb = vec(b, B, db), u1 = at(a, A, '1'), v1 = at(b, B, p.map?.['1'] ?? '1')
+    ok(p.ok && !!p.flat && p.guess && d!.length === 4 && d!.every(x => Math.abs(x - 14) < 0.02) && Math.abs(va.x + vb.x) + Math.abs(va.y + vb.y) < 1e-3 && Math.abs((v1.x - u1.x) * va.x + (v1.y - u1.y) * va.y - 14) < 0.02 && Math.abs(B.z) < 1e-9 && B.flip === (side === 'B'), `Buchse ${rot}° ${side === 'F' ? 'oben' : 'unten'}: Platinen liegen Kante an Kante, die Stecker zeigen zueinander`)
+  }
+  ok(facing(platine('x', 20, 20, [{ ref: 'J1', lib: H, x: 5, y: 5 }]).footprints[0]) === null, 'ohne Umriss keine geratene Richtung')
+  const b = seit('b', [{ ref: 'J2', lib: S, x: 12, y: 12, nets: W }]), k = layoutSystem(sys([P('J1', 'J2', { gap: 12 })]), new Map([['a', a], ['b', b]])).plugs[0]; ok(k.ok && !k.guess && k.gap === 12 && Object.keys(k.map!).length === 4, 'eingetragener Abstand gilt')
+  ok(/senkrecht auf der anderen/.test(layoutSystem(sys([P('J1', 'J2')]), new Map([['a', a], ['b', platine('c', 20, 20, [{ ref: 'J2', lib: 'PinSocket_1x04_P2.54mm_Vertical', x: 5, y: 5 }])]])).plugs[0].why ?? ''), 'abgewinkelt auf senkrecht: gesagt statt falsch hingestellt')
+}
+console.log('Gemeinsame Rechnung')
+{
+  const teil = (ref: string, wert: string, lib: string, pads: string[], x: number, y: number) => `(footprint "${lib}" (layer "F.Cu") (at ${x} ${y}) (property "Reference" "${ref}" (at 0 0) (layer "F.SilkS")) (property "Value" "${wert}" (at 0 0) (layer "F.Fab")) ${pads.map((n, i) => `(pad "${i + 1}" smd rect (at 0 ${i * 2.54}) (size 1.7 1.7) (layers "F.Cu") (net ${NETS.indexOf(n) + 1} "${n}"))`).join(' ')})`
+  const mit = (name: string, l: L[], t: string[]): Board => { const b = platine(name, 60, 40, l), x = importKicadPcb(`(kicad_pcb (version 20221018) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "") ${NETS.map((n, i) => `(net ${i + 1} "${n}")`).join(' ')} ${t.join('\n')})`, name); return { ...b, footprints: [...b.footprints, ...x.footprints] } }
+  const V4 = ['GND', '+3V3', '+5V', 'SDA'], R = 'Resistor_SMD:R_2512_6332Metric'
+  const a = mit('Haupt', [{ ref: 'J1', lib: 'PinHeader_1x02_P2.54mm', x: 5, y: 5, cols: 2, nets: ['+5V', 'GND'] }, { ref: 'J2', lib: 'PinSocket_1x04_P2.54mm', x: 30, y: 8, nets: V4 }], [teil('U1', 'AMS1117-3.3', 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', ['GND', '+3V3', '+5V'], 15, 10)])
+  const b = mit('Modul', [{ ref: 'J3', lib: 'PinHeader_1x04_P2.54mm', x: 30, y: 8, side: 'B', nets: V4 }], [teil('R1', '33', R, ['+3V3', 'GND'], 10, 10), teil('R2', '10', R, ['+5V', 'GND'], 20, 10)])
+  const s = { ...sys([{ a: { board: 'a', ref: 'J2' }, b: { board: 'b', ref: 'J3' } }]) }; s.boards = s.boards.map((x, i) => ({ ...x, name: ['Haupt', 'Modul'][i] })); const m = new Map([['a', a], ['b', b]]), l = layoutSystem(s, m)
+  const link: SysLink = { ...l.plugs[0].plug, rows: l.plugs[0].report!.rows, pitch: 2.54 }, g = mergeSystem(s, m, [link]), r = runBench({ board: g.board, state: g.base, trials: [], load: 'typ' }), v = (n: string) => r.now.nets.find(x => x.net === n)?.volts ?? NaN, i = (n: string) => Math.abs(r.now.parts.find(x => x.ref === n)?.amps ?? NaN)
+  ok(r.sources.length === 1 && r.sources[0].net === 'Haupt:/+5V' && !r.now.error, 'gespeist wird nur am freien Stecker der Hauptplatine'); ok(Math.abs(i('U1@Haupt') - i('R1@Modul')) < 1e-6 && i('R1@Modul') > 0.098, 'der Regler der einen Platine versorgt die Last auf der anderen')
+  const ig = i('Kontakt J2.1@Haupt'); ok(Math.abs(ig - i('R1@Modul') - i('R2@Modul')) < 1e-6 && Math.abs(v('Modul:/GND') - 0.02 * ig) < 1e-6, `Massekontakt führt beide Ströme zurück (${(ig * 1000).toFixed(0)} mA) und hebt die Masse des Moduls um ${(v('Modul:/GND') * 1000).toFixed(1)} mV`)
+  const c: Cable = { ...link, mode: 'straight', len: 1000, area: 0.14 } as Cable, k = mergeSystem(s, m, [{ a: link.a, b: link.b, rows: cableReport(a, b, c, 'Modul').rows, pitch: 2.54, cable: c }]), q = runBench({ board: k.board, state: k.base, trials: [], load: 'typ' }), kg = Math.abs(q.now.parts.find(x => x.ref === 'Ader J2.1@Haupt')!.amps!)
+  ok(Math.abs(q.now.nets.find(x => x.net === 'Modul:/GND')!.volts - (0.138 + 0.04) * kg) < 1e-6, 'Kabel: Ader und zwei Kontakte zählen'); ok(q.now.stress.find(x => x.ref === 'Ader J2.1@Haupt')?.limit === 2 && r.now.stress.find(x => x.ref === 'Kontakt J2.1@Haupt')?.limit === 3, 'Strom je Ader und je Kontakt hat seine Grenze')
+  const voll = mergeSystem(s, new Map([['a', a], ['b', { ...b, footprints: b.footprints.map(f => f.ref === 'R2' ? { ...f, value: '1' } : f) }]]), [link]), j = judgeBench({ board: voll.board, state: voll.base, trials: [], load: 'typ', noCopper: true }); ok(j.findings.some(f => f.state === 'error' && /Kontakt J2/.test(f.title + f.text)) && !j.findings.some(f => f.area === 'Kupfer'), 'überlasteter Kontakt ist ein Befund, Kupfer wird hier nicht beurteilt')
+  // Beide Platinen haben im eigenen Prüfstand eine Einspeisung
+  const eigen = mergeSystem(s, new Map([['a', a], ['b', { ...b, bench: { sources: { '+3V3': 3.3, '+5V': 5 }, loads: [{ net: '+3V3', typ: 0.2 }] } }]]), [link]); ok(eigen.base.sources?.['Modul:/+3V3'] === null && eigen.base.sources?.['Modul:/+5V'] === null && eigen.notes.length === 2 && eigen.base.loads?.[0].net === 'Modul:/+3V3', 'was die Hauptplatine speist, bekommt am Modul keine zweite Quelle; Lasten bleiben')
+  const zwei = tagsOf({ boards: [{ ...s.boards[0], name: 'Mein Modul/1' }, { ...s.boards[1], name: 'Mein Modul 1' }] }); ok([...zwei.values()].join() === 'Mein_Modul_1,Mein_Modul_1_2', 'gleich klingende Namen bleiben auseinander')
+  const next = { sources: { ...eigen.base.sources, 'Haupt:/+5V': 5.2 }, loads: [{ net: 'Modul:/+5V', typ: 0.1, ref: 'R2@Modul' }] }, d = benchDiff(eigen.base, next, eigen.tags)!; ok(d.sources?.['a:/+5V'] === 5.2 && Object.keys(d.sources).length === 1 && d.loads?.length === 2 && d.loads[0].ref === 'R2@b', 'gespeichert wird nur die Abweichung, mit der Kennung der Platine')
+  const neu = new Map([['a', 'Neu'], ['b', 'Modul']]), z = benchJoin({ ...eigen.base }, d, neu); ok(z.sources?.['Neu:/+5V'] === 5.2 && z.loads?.length === 1 && z.loads[0].ref === 'R2@Modul', 'nach dem Umbenennen gelten die Angaben weiter, die entfernte Last bleibt entfernt')
+  const mb = { ...s, bench: d }; ok(isDeepStrictEqual(loadSystem(saveSystem(mb)).bench, d), 'der Prüfstand übersteht Speichern und Laden')
+}
+console.log('Stückliste und Archiv')
+{
+  const nr = (b: Board, w: Record<string, [string, string]>): Board => ({ ...b, footprints: b.footprints.map(f => w[f.ref] ? { ...f, value: w[f.ref][0], props: { ...f.props, LCSC: w[f.ref][1] } } : f) }), L = (...r: string[]): L[] => r.map((ref, i) => ({ ref, lib: 'R_0805', x: 5 + 8 * i, y: 5, cols: 2 }))
+  const a = nr(platine('a', 50, 30, L('R1', 'R2', 'C1')), { R1: ['10k', 'C100'], R2: ['10k', 'C100'], C1: ['100n', 'C200'] }), b = nr(platine('b', 50, 30, L('R1', 'C5', 'D1')), { R1: ['10k', 'C100'], C5: ['100nF', 'C200'] })
+  const s: System = { name: 'Gerät: 1', boards: ['Haupt', 'Modul', 'Modul rechts'].map((name, i) => ({ id: 'p' + i, name, path: i ? 'C:\\x\\M.boardlab' : 'C:\\x\\h.boardlab', pose: { x: 0, y: 0, z: 0, rot: 0, flip: false } })), plugs: [] }, m = new Map([['p0', a], ['p1', b], ['p2', b]]), it = systemItems(s, m), l = systemBom(it)
+  ok(it.length === 2 && it[1].ids.join() === 'p1,p2', 'zweimal dieselbe Datei ist eine Platine mit doppelter Stückzahl'); const r = l.find(x => x.lcsc === 'C100')!, k = l.find(x => x.lcsc === 'C200')!
+  ok(r.count === 4 && r.refs.length === 4 && r.per[1].times === 2 && k.count === 3 && k.also?.join() === '100nF', 'gleiche Bestellnummer: eine Zeile, Stück je Gerät stimmt'); ok(l.some(x => !x.lcsc && x.count === 2), 'Teile ohne Nummer stehen auch darin')
+  const p = priceSystem(it, l, 10, c => ({ prices: [{ qty: 1, price: 1 }, { qty: 40, price: 0.5 }], jlc: c === 'C100' ? 'extended' : 'basic' })); ok(Math.abs(p.parts - (40 * 0.5 + 30 * 1)) < 1e-9 && p.fee === 6, 'Staffel nach der ganzen Menge, Rüstgebühr je Platine'); ok(p.pcbs[1].need === 20 && priceSystem(it, l, 1, () => undefined).pcbs[0].order === PCB_MIN, 'Platinen: Bedarf und Mindestmenge')
+  const t = systemBomCsv(l, it, 10, []); ok(t.includes('"Stück für 10 Geräte"') && /"C100";"";"4";"40";"R1 R2";"R1"/.test(t) && t.includes('Leiterplatte Modul'), 'Tabelle mit Spalte je Platine')
+  const pk = await fabPackage(a, { dx: 0.2, date: new Date(2026, 0, 1) }), bu = await releaseBundle(pk, { rev: 'A', date: new Date(2026, 0, 1) }), arch = await systemArchive(s, [{ item: it[0], project: saveProject(a), bundle: bu.zip }, { item: it[1], project: saveProject(b), stop: 'Umriss fehlt' }], { 'Stueckliste_gesamt.csv': t }, new Date(2026, 0, 1))
+  const budget = { left: ZIP_LIMITS.total }, read = new Map(zipEntries(arch.zip).map(f => [f.name, unpack(arch.zip, f, budget)])), txt = (n: string) => new TextDecoder().decode(read.get(n)), back = loadSystem(txt('Gerät_ 1.boardsys'))
+  ok(back.boards.map(x => x.path).join() === './Projekte/Haupt.boardlab,./Projekte/Modul.boardlab,./Projekte/Modul.boardlab' && loadProject(txt('Projekte/Haupt.boardlab')).footprints.length === 3, 'Verbund-Datei verweist auf die Platinen im Archiv, und die lassen sich laden')
+  ok([...read.keys()].some(n => /^Platinen\/Haupt\/Fertigung\/.*_Gerber\.zip$/.test(n)) && /Umriss fehlt/.test(txt('Platinen/Modul/NICHT_BESTELLEN.txt')) && !!read.get('SHA256SUMS.txt'), 'Bestellpaket je Platine; ohne Paket steht der Grund da')
+  const here = process.platform === 'win32' ? 'C:\\g\\G.boardsys' : '/g/G.boardsys'; ok(nearBoards(here, txt('Gerät_ 1.boardsys'), p => /\.boardlab$/.test(p)).length >= 2, 'entpackt öffnet sich der Verbund ohne Rückfrage')
+  const lay = layoutSystem(s, m), rep = systemReport({ sys: s, lay, cables: [], clash: null, nets: systemNets([], x => x), missing: ['Anzeige'], orders: [{ name: 'Haupt', state: 'bereit' }], date: new Date(2026, 0, 1) }); ok(/Nicht geladen .*Anzeige/.test(rep) && /## Zusammenstöße\n\nNicht geprüft/.test(rep), 'Bericht nennt Fehlendes und Ungeprüftes')
 }
 console.log('Kabel')
 {

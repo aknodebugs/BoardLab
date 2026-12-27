@@ -44,6 +44,10 @@ export interface TranslateOptions {
   /** Bausteine ohne eigenes Modell als Stromverbraucher rechnen, wenn ihre Aufnahme bekannt ist (Standard: ja) */
   icLoads?: boolean
 }
+/** Verbindung zwischen zwei Platinen (system/merge.ts): Widerstand und zulässiger Strom eines Kontakts oder einer Kabelader, als Angabe am Bauteil */
+export const LINK_PROP = 'BoardLab-Verbindung'
+export interface LinkData { ohm: number; amps: number; what: 'Kontakt' | 'Ader'; /** Herkunft des zulässigen Stroms */ from: string; est: string }
+export const linkOf = (props: Record<string, string> | undefined): LinkData | undefined => { const t = props?.[LINK_PROP]; if (!t) return undefined; try { const l = JSON.parse(t) as LinkData; return l.ohm > 0 ? l : undefined } catch { return undefined } }
 export type PartStatus = 'simuliert' | 'angenommen' | 'nicht simuliert' | 'ohne Wirkung' | 'nicht bestückt'
 export interface PartReport {
   ref: string; value: string; status: PartStatus
@@ -358,6 +362,8 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     const roleOf = (q: { num: string }) => (p.roles?.[q.num] ?? '').toUpperCase()
     const meta = (what: string, est?: Record<string, string>): Meta => ({ what, ...(est ? { est } : {}) })
 
+    const link = linkOf(p.props)
+    if (link && twoPin) { const est = { R: link.est }; add({ t: 'R', ref: p.ref, a: N(byNum[0]), b: N(byNum[1]), r: link.ohm, meta: meta(link.what, est) }); report(p, 'angenommen', `${link.what} zwischen zwei Platinen als ${de(link.ohm * 1000)} mΩ`, est); continue }
     // ---------- Potentiometer (Schleifer an Pin 2) und temperaturabhängige Widerstände
     const rNum = ohms(p.value.replace(/\b(NTC|PTC|TRIM\w*|POT\w*|LIN|LOG|\d+\s*%).*$/i, '').trim()) ?? ohms(p.value.replace(/\b(NTC|PTC|THERMISTOR|TRIM\w*|POT\w*)\b[-_: ]*/gi, '').replace(/\bB?\s?\d{4}(\s?K)?\b.*$|\s\d+\s*%.*$/i, '').trim())
     if (/^(RV|VR|POT|TRIM|RP|R|P)$/.test(pre) && pads.length === 3 && rNum && /[a-zΩ\d]/i.test(p.value)) {

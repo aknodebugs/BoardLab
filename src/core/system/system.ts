@@ -5,7 +5,8 @@
 // z ist ihre untere Fläche. Lagen gesteckter Platinen stehen nie in der Datei, sie folgen aus der Steckverbindung.
 import type { Board, Footprint, Vec2 } from '../model'
 import { isPin } from '../model'
-import { rotate } from '../geom'
+import { emptyBBox, rotate, shapeBBox } from '../geom'
+import { sanitizeBench, type BenchState } from '../review/benchState'
 import { checkMate, connInfo, isConnector, type MateReport } from '../review/mate'
 
 export const SYSTEM_EXT = 'boardsys'
@@ -21,7 +22,7 @@ export interface Plug {
 }
 /** Kabel zwischen zwei Steckern: Länge in mm, Aderquerschnitt in mm² */
 export interface Cable { a: PlugEnd; b: PlugEnd; mode: 'straight' | 'reverse' | 'custom'; map?: Record<string, string>; len: number; area: number }
-export interface System { name: string; boards: SysBoard[]; plugs: Plug[]; cables?: Cable[] }
+export interface System { name: string; boards: SysBoard[]; plugs: Plug[]; cables?: Cable[]; /** Prüfstand des Verbunds: nur was von den Angaben der Platinen abweicht, Netze als „Kennung:/Netz“ (merge.ts) */ bench?: BenchState }
 
 const num = (v: unknown, d = 0) => typeof v === 'number' && Number.isFinite(v) && Math.abs(v) < 1e5 ? v : d
 const str = (v: unknown) => typeof v === 'string' ? v : ''
@@ -50,7 +51,8 @@ export function loadSystem(text: string): System {
     const map = x.map && typeof x.map === 'object' ? Object.fromEntries(Object.entries(x.map as object).filter((e): e is [string, string] => typeof e[1] === 'string')) : undefined
     cables.push({ a, b, mode: x.mode === 'reverse' || x.mode === 'custom' ? x.mode : 'straight', ...(map ? { map } : {}), len: len > 0 ? len : 200, area: area > 0 ? area : 0.25 })
   }
-  return { name: str(r.name) || 'Verbund', boards, plugs, ...(cables.length ? { cables } : {}) }
+  const bench = sanitizeBench(r.bench)
+  return { name: str(r.name) || 'Verbund', boards, plugs, ...(cables.length ? { cables } : {}), ...(bench ? { bench } : {}) }
 }
 
 // ---------- Pfade: neben der Verbund-Datei relativ, sonst voll ----------
@@ -119,21 +121,53 @@ export function fitPins(a: P[], bBoard: Board, fb: Footprint, flip: boolean, tur
   const { same: _, ...fit } = pick; return { ...fit, both: !!other }
 }
 
-export interface PlugState { plug: Plug; ok: boolean; /** Platinenabstand und ob er nur ein Richtwert ist */ gap: number; guess: boolean; why?: string; both?: boolean; map?: Record<string, string>; report?: MateReport; /** B hängt an A oder umgekehrt; undefined = beide lagen schon fest */ moved?: string }
+/**
+ * Zwei abgewinkelte Leisten: Die Platinen liegen in einer Ebene, Kante an Kante. Abstand der vordersten Pinreihen als Richtwert: bei 2,54 mm
+ * ragt der Kunststoff der Stiftleiste gut 4 mm vor, die Buchse gut 10 mm (Umrisse der KiCad-Bibliothek). Andere Raster nach Verhältnis geschätzt.
+ */
+export const reachGap = (pitch?: number): number => pitch && (pitch < 2.4 || pitch > 2.7) ? Math.round(pitch * 55) / 10 : 14
+/** Wohin ein abgewinkelter Stecker zeigt (Einheitsvektor auf der Platine): von den Pins zur Mitte seines Körpers. null = am Umriss nicht zu erkennen */
+export function facing(f: Footprint): Vec2 | null {
+  const bb = emptyBBox(), pins = pinsOf(f); for (const g of f.graphics) if (/\.(Fab|SilkS|CrtYd)$/.test(g.layer)) shapeBBox(g.shape, bb)
+  if (!(bb.maxX > bb.minX) || !pins.length) return null
+  // im System des Bauteils liegt der Körper genau in einer der vier Richtungen
+  const c = centre(pins), q = rotate({ x: (bb.minX + bb.maxX) / 2 - c.x, y: (bb.minY + bb.maxY) / 2 - c.y }, -f.rot), far = Math.max(Math.abs(q.x), Math.abs(q.y)), side = Math.min(Math.abs(q.x), Math.abs(q.y))
+  if (far < 0.8 || side > 0.5 * far) return null
+  return rotate(Math.abs(q.x) > Math.abs(q.y) ? { x: Math.sign(q.x), y: 0 } : { x: 0, y: Math.sign(q.y) }, f.rot)
+}
+/** Lage von B, wenn zwei abgewinkelte Leisten ineinander stecken; der Grund als Text, wenn es nicht geht */
+function fitFlat(A: Board, pa: Pose, fa: Footprint, B: Board, fb: Footprint, gap: number, through?: 'near' | 'far'): { pose: Pose; map: Record<string, string> } | string {
+  const da = facing(fa), db = facing(fb); if (!da || !db) return `Am Umriss von ${!da ? fa.ref : fb.ref} ist nicht zu erkennen, wohin er zeigt. Die Platine bitte von Hand hinstellen.`
+  const a = pinsOf(fa), b = pinsOf(fb), no = `Die Pins von ${fa.ref} und ${fb.ref} passen nicht zueinander (Raster, Reihen oder Pinzahl).`
+  if (a.length !== b.length || a.length < 2) return no
+  const up = faceUp(fa, pa.flip, through === 'near'), flip = faceUp(fb, false, through === 'far') !== up, zero: Pose = { x: 0, y: 0, z: 0, rot: 0, flip }
+  const turn = (X: Board, p: Pose, d: Vec2) => { const o = place(X, p, { x: 0, y: 0 }), q = place(X, p, d); return { x: q.x - o.x, y: q.y - o.y } }, deg = (v: Vec2) => Math.atan2(-v.y, v.x) * 180 / Math.PI
+  const dir = turn(A, pa, da), rot = (((Math.round((deg({ x: -dir.x, y: -dir.y }) - deg(turn(B, zero, db))) * 1000) / 1000) % 360) + 360) % 360
+  // längs der Leiste (u) und vom Platinenrand her (v)
+  const uv = (l: P[], d: Vec2) => l.map(p => ({ num: p.num, u: p.x * -dir.y + p.y * dir.x, v: p.x * d.x + p.y * d.y })), pA = a.map(p => ({ num: p.num, ...place(A, pa, p) })), pB = b.map(p => ({ num: p.num, ...place(B, { ...zero, rot }, p) }))
+  const x = uv(pA, dir), y = uv(pB, { x: -dir.x, y: -dir.y }), front = (l: { v: number }[]) => Math.max(...l.map(p => p.v)), fx = front(x), fy = front(y), cx = centre(pA), cy = centre(pB), ux = cx.x * -dir.y + cx.y * dir.x, uy = cy.x * -dir.y + cy.y * dir.x
+  const map: Record<string, string> = {}, used = new Set<string>()
+  for (const p of x) { const q = y.find(q => !used.has(q.num) && Math.abs((p.u - ux) - (q.u - uy)) < TOL && Math.abs((fx - p.v) - (fy - q.v)) < TOL); if (!q) return no; used.add(q.num); map[p.num] = q.num }
+  // vorderste Reihe von B liegt um den Abstand vor der von A; längs decken sich die Mitten
+  const along = fx + gap + fy, side = ux - uy, at = { x: dir.x * along - dir.y * side, y: dir.y * along + dir.x * side }
+  return { pose: { x: at.x, y: at.y, z: up ? pa.z + A.thickness - B.thickness : pa.z, rot, flip }, map }
+}
+
+export interface PlugState { plug: Plug; ok: boolean; /** beide abgewinkelt: Platinen in einer Ebene, gap zählt zwischen den vordersten Pinreihen */ flat?: boolean; /** Platinenabstand und ob er nur ein Richtwert ist */ gap: number; guess: boolean; why?: string; both?: boolean; map?: Record<string, string>; report?: MateReport; /** B hängt an A oder umgekehrt; undefined = beide lagen schon fest */ moved?: string }
 export interface Layout { poses: Map<string, Pose>; plugs: PlugState[]; /** Platinen, deren Lage aus einer Steckverbindung folgt */ held: Set<string> }
 
 /** Alle Lagen ausrechnen: freie Platinen wie gespeichert, gesteckte folgen ihrer Gegenplatine */
 export function layoutSystem(s: System, boards: ReadonlyMap<string, Board>): Layout {
   const poses = new Map<string, Pose>(), held = new Set<string>(), state = new Map<Plug, PlugState>(), boardOf = (id: string) => boards.get(id)
   const fp = (e: PlugEnd) => boardOf(e.board)?.footprints.find(f => f.ref === e.ref && isConnector(f))
-  const gapOf = (pl: Plug) => { const b = boardOf(pl.a.board), f = fp(pl.a); return pl.gap ?? stackGap(b && f ? connInfo(b, f).pitch : undefined) }
-  const fail = (pl: Plug, why: string) => state.set(pl, { plug: pl, ok: false, gap: gapOf(pl), guess: pl.gap === undefined, why })
+  const bentAt = (e: PlugEnd) => { const f = fp(e); return !!f && ANGLED.test(`${f.lib} ${f.value}`) }, flat = (pl: Plug) => bentAt(pl.a) && bentAt(pl.b)
+  const gapOf = (pl: Plug) => { const b = boardOf(pl.a.board), f = fp(pl.a); return pl.gap ?? (flat(pl) ? reachGap : stackGap)(b && f ? connInfo(b, f).pitch : undefined) }
+  const fail = (pl: Plug, why: string) => state.set(pl, { plug: pl, ok: false, ...(flat(pl) ? { flat: true } : {}), gap: gapOf(pl), guess: pl.gap === undefined, why })
   const can = s.plugs.filter(pl => {
     const A = boardOf(pl.a.board), B = boardOf(pl.b.board), fa = fp(pl.a), fb = fp(pl.b)
     if (!A || !B) { fail(pl, 'Eine der Platinen ist nicht geladen.'); return false }
     if (!fa || !fb) { fail(pl, `Stecker ${!fa ? pl.a.ref : pl.b.ref} gibt es auf der Platine nicht mehr.`); return false }
-    const bent = [fa, fb].find(f => ANGLED.test(`${f.lib} ${f.value}`))
-    if (bent) { fail(pl, `${bent.ref} ist abgewinkelt. Ausrichten kann BoardLab bisher nur senkrechte Steckverbinder, die Platine bitte von Hand hinstellen.`); return false }
+    if (bentAt(pl.a) !== bentAt(pl.b)) { fail(pl, `${bentAt(pl.a) ? pl.a.ref : pl.b.ref} ist abgewinkelt, ${bentAt(pl.a) ? pl.b.ref : pl.a.ref} nicht: Eine Platine stünde senkrecht auf der anderen. Das kann BoardLab nicht darstellen, die Platinen bitte nebeneinander stellen.`); return false }
     return true
   })
   const mateOf = (pl: Plug, map: Record<string, string>): MateReport | undefined => { try { return checkMate(boardOf(pl.a.board)!, pl.a.ref, boardOf(pl.b.board)!, pl.b.ref, 'custom', map, s.boards.find(b => b.id === pl.b.board)?.name ?? 'Gegenplatine') } catch { return undefined } }
@@ -141,6 +175,11 @@ export function layoutSystem(s: System, boards: ReadonlyMap<string, Board>): Lay
   const hang = (pl: Plug, from: 'a' | 'b'): boolean => {
     const e = pl[from], o = pl[from === 'a' ? 'b' : 'a'], pose = poses.get(e.board)!, E = boardOf(e.board)!, O = boardOf(o.board)!, fe = fp(e)!, fo = fp(o)!, gap = gapOf(pl)
     const up = faceUp(fe, pose.flip, pl.through === from), flip = faceUp(fo, false, pl.through !== undefined && pl.through !== from) === up
+    if (flat(pl)) {
+      const r = fitFlat(E, pose, fe, O, fo, gap, pl.through === undefined ? undefined : pl.through === from ? 'near' : 'far'); if (typeof r === 'string') { fail(pl, r); return false }
+      poses.set(o.board, r.pose); held.add(o.board); const map = from === 'a' ? r.map : Object.fromEntries(Object.entries(r.map).map(([x, y]) => [y, x]))
+      state.set(pl, { plug: pl, ok: true, flat: true, gap, guess: pl.gap === undefined, both: false, map, report: mateOf(pl, map), moved: o.board }); return true
+    }
     const fit = fitPins(pinsOf(fe).map(p => ({ num: p.num, ...place(E, pose, p) })), O, fo, flip, pl.turn)
     if (!fit) { fail(pl, `Die Pins von ${e.ref} und ${o.ref} liegen in keiner Stellung aufeinander (Raster, Reihen oder Pinzahl).`); return false }
     poses.set(o.board, { x: fit.at.x, y: fit.at.y, z: up ? pose.z + E.thickness + gap : pose.z - gap - O.thickness, rot: fit.rot, flip }); held.add(o.board)
@@ -157,6 +196,14 @@ export function layoutSystem(s: System, boards: ReadonlyMap<string, Board>): Lay
   }
   // Übrige Verbindungen zwischen Platinen, die schon liegen: passen sie dazu?
   for (const pl of open) {
+    if (flat(pl)) {
+      const A = boardOf(pl.a.board)!, B = boardOf(pl.b.board)!, now = poses.get(pl.b.board)!, r = fitFlat(A, poses.get(pl.a.board)!, fp(pl.a)!, B, fp(pl.b)!, gapOf(pl), pl.through === undefined ? undefined : pl.through === 'a' ? 'near' : 'far')
+      const p0 = { x: 0, y: 0 }, p = typeof r === 'string' ? p0 : place(B, r.pose, fp(pl.b)!.at), q = place(B, now, fp(pl.b)!.at), off = Math.hypot(p.x - q.x, p.y - q.y)
+      if (typeof r === 'string') fail(pl, r)
+      else if (off > TOL || r.pose.flip !== now.flip || Math.abs(r.pose.z - now.z) > 0.3 || Math.abs(Math.sin((r.pose.rot - now.rot) * Math.PI / 360)) > 0.005) fail(pl, `${pl.a.ref} und ${pl.b.ref} liegen nicht voreinander. Die Platinen hängen schon über eine andere Verbindung zusammen.`)
+      else state.set(pl, { plug: pl, ok: true, flat: true, gap: gapOf(pl), guess: pl.gap === undefined, map: r.map, report: mateOf(pl, r.map) })
+      continue
+    }
     const A = boardOf(pl.a.board)!, B = boardOf(pl.b.board)!, a = pinsOf(fp(pl.a)!).map(p => ({ num: p.num, ...place(A, poses.get(pl.a.board)!, p) })), b = pinsOf(fp(pl.b)!).map(p => ({ num: p.num, ...place(B, poses.get(pl.b.board)!, p) }))
     const map: Record<string, string> = {}; for (const p of a) { const q = b.find(q => Math.hypot(q.x - p.x, q.y - p.y) < TOL); if (q) map[p.num] = q.num }
     const n = Object.keys(map).length, c = Math.hypot(centre(a).x - centre(b).x, centre(a).y - centre(b).y)
