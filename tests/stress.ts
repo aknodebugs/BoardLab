@@ -60,6 +60,7 @@ console.log('Nicht geprüft ist nicht in Ordnung')
   ok(all.filter(p => p.state !== 'nicht geprüft').every(p => !p.missing && p.how && p.source), 'jede entschiedene Probe hat Rechenweg und Quelle')
   ok(all.filter(p => p.state !== 'nicht geprüft' && p.group === 'Kurzschluss').every(p => hasMark(p.source)), 'Kurzschluss: Quelle mit Herkunftsvermerk')
   const x = probe(auf('usbc', b => { fp(b, 'U1').value = 'XYZ-3.3' }), /^Kurzschluss an \+3V3/); ok(!x || x.state === 'nicht geprüft', 'unbekannter Regler: kein Urteil zum Kurzschluss')
+  const eta = auf('buck'); eta.rules = { ...rulesOf(eta), classes: [], netCurrent: { '+5V': 1 } }; ok(stressTest(eta).assumptions.some(a => /85 % Wirkungsgrad \(geschätzt\)/.test(a)), 'geschätzter Wirkungsgrad des Schaltreglers steht bei den Annahmen')
   const o = probe(auf('buck'), /^Kurzschluss an \+12V/)!; ok(o.state === 'nicht geprüft' && /Netzteil/.test(o.missing!) && o.limit! > 1, 'Eingang ohne Sicherung: nicht geprüft, mit dem Strom, ab dem es eng wird')
   const leer = stressTest(schaltung([])); ok(!leer.probes.length && /nicht „in Ordnung"/.test(stressSummary(leer)), 'leere Platine: ausdrücklich kein „in Ordnung"')
 }

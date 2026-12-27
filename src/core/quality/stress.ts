@@ -56,6 +56,7 @@ export interface StressOptions { volts?: Map<number, NetVoltage>; lib?: PartLibr
 
 /** Bahnen dürfen im Fehlerfall heiß werden, das Laminat aber nicht weich: Tg von einfachem FR4 */
 const TG = 130
+/** Wirkungsgrad der Schaltregler, geschätzt */
 const BUCK_ETA = 0.85
 /** Verhalten der Regler bei kurzgeschlossenem Ausgang. Was hier nicht steht, bleibt „nicht geprüft". i = Strom in A, wenn nicht aus regRow */
 const SHORT: { re: RegExp; name: string; how: string; i?: number; src: string }[] = [
@@ -252,7 +253,7 @@ function run(raw: Board, o: StressOptions): StressResult {
     if (fixed.length) return { a: Math.max(...fixed), sure: true, how: `${show(Math.max(...fixed), 'A')} eingetragen` }
     let a = 0, any = false, sure = false; const how: string[] = [], self = regs.find(x => nets.includes(x.g.out!))?.f ?? ({} as Footprint)
     for (const m of nets) { const l = railLoad(c, m, self); if (l) { a += l.a; any = true; how.push(l.how) } }
-    for (const x of regs) if (x.g.inp && nets.includes(x.g.inp) && !nets.includes(x.g.out!)) { const q = demand(x.g.out!, seen), i = q && intake(x, q.a); if (i) { a += i; any = true; how.push(`${x.f.ref} nimmt ${show(i, 'A')} auf`) } }
+    for (const x of regs) if (x.g.inp && nets.includes(x.g.inp) && !nets.includes(x.g.out!)) { const q = demand(x.g.out!, seen), i = q && intake(x, q.a); if (i) { a += i; any = true; how.push(`${x.f.ref} nimmt ${show(i, 'A')} auf`); if (i !== q.a) assume.add(`Schaltregler mit ${BUCK_ETA * 100} % Wirkungsgrad (geschätzt)`) } }
     return any ? { a, sure, how: how.join('; ') } : undefined
   }
   const intake = (x: Reg, i: number) => { const vi = x.g.inp ? c.v(x.g.inp) : undefined, vo = c.v(x.g.out!); return x.g.topo === 'linear' || !x.g.topo && !x.g.sw ? i : vi && vo ? i * vo / (vi * BUCK_ETA) : undefined }
