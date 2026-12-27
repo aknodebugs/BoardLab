@@ -63,6 +63,12 @@ console.log('Ringe wieder einsetzen')
   ok(restoreRings({ ...b, tracks: [tr('In1.Cu', 3, 5, 5, 5, 15)] }).vias[0].bare?.length === 2, 'fremde Bahn bringt keinen Ring zurück')
   const p = restoreRings({ ...b, pours: [pour('In2.Cu', 1)] })
   ok(p.footprints[0].pads[1].bare?.join() === 'In1.Cu' && p.footprints[0].pads[0].bare?.length === 2, 'Vorgabe einer eigenen Fläche zählt schon vor dem Füllen')
+  // wo die Fläche nicht hinkommt, bleibt die Hülse blank: Randstreifen, Ausschnitt, Sperrbereich mit einspringender Ecke
+  const at = (more: Partial<Board>, v = via(5, 5, 1, INNER), edge = 1) => restoreRings(base({ vias: [v], pours: [pour('In2.Cu', 1, { edgeClearance: edge })], ...more })).vias[0].bare?.length ?? 0
+  ok(at({}, via(0.7, 5, 1, INNER)) === 2 && at({}, via(0.9, 5, 1, INNER)) === 1 && at({ outline: [box(0, 0, 40, 30), box(5.8, 2, 10, 8)] }) === 2, 'im Randstreifen neben Kante und Ausschnitt kommt kein Ring zurück')
+  const slot = thru('1', 20, 15, 1, { layers: ['F.Cu', 'B.Cu'], bare: INNER, size: P(8, 2), drill: { d: 6, w: 0.8 } }), U = [P(15, 12), P(25, 12), P(25, 18), P(20.4, 18), P(20.4, 13), P(19.6, 13), P(19.6, 18), P(15, 18)]
+  const ring = (poly: Vec2[]) => restoreRings(base({ footprints: [fp('J1', [slot])], pours: [pour('In2.Cu', 1)], pourCutouts: [{ layer: 'In2.Cu', poly }] })).footprints[0].pads[0].bare?.length
+  ok(ring(box(15, 12, 25, 18)) === 2 && ring(U) === 1, 'Langloch: Ragt die Fläche zwischen seine Enden, bekommt es den Ring')
 }
 
 console.log('Fertigungsdaten')
