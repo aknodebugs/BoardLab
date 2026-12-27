@@ -4,10 +4,12 @@ import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import { analyzeCopper } from '../src/core/edit/copper'
 import { buildRouteGrid, findPath } from '../src/core/edit/pathfind'
-import { initKernels, kernels } from '../src/core/native/kernels'
+import { negotiate } from '../src/core/edit/route/negotiate'
+import { initKernels, kernels, negotiateKernel } from '../src/core/native/kernels'
 import { stepperOf, type ThermalSystem } from '../src/core/thermal/adi'
 import { TAB_N } from '../src/core/thermal/film'
 import type { Board, Track, Vec2 } from '../src/core/model'
+import { Mini } from './fixtures/miniBoard'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} ${m}`); if (!c) failed++ }
@@ -79,9 +81,45 @@ async function main() {
     const bad: Record<number, number>[] = [{ 0: 0 }, { 1: -1 }, { 2: 0 }, { 2: 40 }, { 2: 3 }, { 9: 1, 0: 9, 11: 8 }, { 10: -1 }, { 11: 10 }, { 13: 8 }, { 10: 5, 11: 4 }, { 3: -1 }, { 4: 8 }, { 5: 10 }, { 6: -2 }, { 0: 65536, 1: 65536 }]
     ok(run({}) === 9 && bad.every(o => run(o) === -2) && run({}) === 9, `Wegsuche: ${bad.length} unpassende Fenster, Punkte und Kartengrößen abgewiesen`)
     reset(); raw.pen_buf(5); ok(raw.astar(...a.map((v, i) => i === 15 ? 1 : v)) === -2, 'Aufpreis-Karte falscher Größe wird nicht still übergangen')
+    // 2^30 · 2^30 · 16 ist in 64 Bit gerade 0 und passte scheinbar zu einer leeren Karte
+    raw.grid_buf(0); raw.via_buf(0); raw.pen_buf(0); let huge: number | string; try { huge = raw.astar(2 ** 30, 2 ** 30, 16, ...a.slice(3, 9), 0, ...a.slice(10)) } catch (e) { huge = (e as Error).message }
+    ok(huge === -2, `Raster, dessen Zellenzahl überläuft, wird abgewiesen (${huge})`)
     const g = buildRouteGrid({ ...board, tracks: [], vias: [] }, 1, 0.25, { d: 0.6, drill: 0.3 }), p = board.footprints.flatMap(f => f.pads).filter(q => q.net === 1).map(q => q.at)
     const short = { blocked: g.blocked.map(m => m.slice(0, 5)), cost: 3 }
     const [x, y] = both(() => JSON.stringify(findPath(g, p[0], ['F.Cu'], p[1], ['F.Cu', 'B.Cu'], { vias: true, penalty: short }))); ok(x === y && x !== 'null', 'unvollständige Aufpreis-Karten: gleicher Weg in Rust und TypeScript')
+  }
+
+  // ---------- Verhandelnder Router ----------
+  {
+    const nx = 10, ny = 8, NL = 2, N = nx * ny, A = N * NL
+    // Karten hintereinander: u16 own|occ für n, t, v, w · noVia · soft · hist · ex · bund · lab · mask
+    let size = 0; const room = (b: number) => { const p = size; size += Math.ceil(b / 8) * 8; return p }
+    const M = { nOwn: room(2 * A), nOcc: room(2 * A), tOwn: room(2 * A), tOcc: room(2 * A), vOwn: room(2 * N), vOcc: room(2 * N), noVia: room(2 * N), soft: room(4 * A), hist: room(4 * A), ex: room(A), bund: room(4 * A), lab: room(4 * A), mask: room(A) }
+    const par = [nx, NL, N, 0, nx - 1, 0, ny - 1, 8, 8, 6, 6, 0, 0, -1, 3, 1.4, 4, 20, 2, 0, 0.3, 1, 3, 0.3, 0.3, 18, M.nOwn, M.nOcc, M.tOwn, M.tOcc, M.vOwn, M.vOcc, M.noVia, -1, -1, M.soft, M.hist, M.ex, M.bund, 9, 0, 1.05]
+    const k = negotiateKernel(size)!, start = new Set([nx + 1]), goal = [6 * nx + 8]
+    const run = (o: Record<number, number> = {}, tree = start, goals = goal) => { try { const w = k.search(tree, goals, par.map((v, i) => o[i] ?? v)); return w === undefined ? 'abgewiesen' : w === null ? 'kein Weg' : w.length } catch (e) { return (e as Error).message } }
+    const good = run(), last = size - 8
+    const bad: Record<number, number>[] = [{ 0: 0 }, { 0: -1 }, { 0: 7 }, { 0: NaN }, { 1: 0 }, { 1: 40 }, { 1: 5 }, { 2: 0 }, { 2: 2 ** 31 }, { 2: N * 1000 }, { 3: -1 }, { 4: nx }, { 6: ny }, { 3: 5, 4: 4 }, { 4: NaN }, { 8: 1e9 }, { 14: 70000 }, { 15: NaN }, { 16: Infinity }, { 17: NaN }, { 18: -1 }, { 21: NaN }, { 39: NaN }, { 41: Infinity },
+      ...[26, 27, 28, 29, 30, 31, 32, 35, 36, 37, 38].flatMap(i => [{ [i]: last }, { [i]: -8 }, { [i]: 4e9 }, { [i]: NaN }]), { 26: 1 }, { 35: 2 }, { 33: 0, 34: last }, { 33: 0, 34: -1 }]
+    const wrong = bad.map(o => [JSON.stringify(o), run(o)]).filter(([, w]) => w !== 'abgewiesen')
+    ok(good === 8 && !wrong.length && run() === 8, `Wegsuche des Routers: ${bad.length} unpassende Raster, Fenster, Kosten und Karten abgewiesen${wrong.length ? ': ' + wrong.slice(0, 4).join(' · ') : ''}`)
+    ok([new Set([A]), new Set([-1])].every(t => run({}, t) === 'abgewiesen' && run({ 40: 1 }, start, [...t]) === 'abgewiesen') && run() === 8, 'Start- und Zielzellen außerhalb des Rasters werden abgewiesen')
+    // Stempel und Flächenstücke schreiben: außerhalb des Blocks darf sich nichts ändern
+    const all = () => new Uint8Array(k.buffer(), k.base, size), sum = () => all().reduce((s, v) => s + v, 0)
+    const stamps: number[][] = [[size, 0, nx, ny, 0, 0], [last, 0, nx, ny, 0, 0], [1, 0, nx, ny, 0, 0], [0, size, nx, ny, 0, 0], [0, 4294967295, nx, ny, 0, 0], [0, 0, 0, ny, 0, 0], [0, 0, 65536, 65536, 0, 0], [0, 0, nx, ny, -1, 0], [0, 0, nx, ny, 0, N]]
+    const s0 = sum(), hit = stamps.filter(([m, o, x, y, a, b]) => k.run(m, o, x, y, a, b, 1, 1) !== 0)
+    ok(!hit.length && [NaN, -1].every(r => k.run(0, 0, nx, ny, 0, 0, r, 1) === 0) && sum() === s0 && k.run(M.nOcc, N, nx, ny, 0, 0, 1, 1) === 1 && sum() === s0 + 3 && k.run(M.nOcc, N, nx, ny, 0, 0, 1, -1) === 1 && sum() === s0, 'Belegung außerhalb der Karten wird nicht eingetragen')
+    all().fill(1, M.mask, M.mask + A)
+    const label = (own = M.nOwn, occ = M.nOcc, mask = M.mask, lab = M.lab, x = nx, y = ny, first = 1) => k.label(own, occ, mask, lab, x, y, 3, first)
+    ok(label() === 2 && [label(last), label(M.nOwn, last), label(M.nOwn, M.nOcc, last), label(M.nOwn, M.nOcc, M.mask, last), label(M.nOwn, M.nOcc, M.mask, 2), label(M.nOwn, M.nOcc, M.mask, M.lab, 0), label(M.nOwn, M.nOcc, M.mask, M.lab, 65536, 65536), label(M.nOwn, M.nOcc, M.mask, M.lab, nx, ny, 0), label(M.nOwn, M.nOcc, M.mask, M.lab, nx, ny, 2 ** 31 - 2)].every(v => v === -1) && label() === 2, 'Flächenstücke: Karten außerhalb und Startnummer 0 (endlose Flutung) werden abgewiesen')
+    k.free(); ok(run() === 'abgewiesen' && k.run(0, 0, nx, ny, 0, 0, 1, 1) === 0 && label() === -1, 'nach free() ist jeder Aufruf wirkungslos')
+    ok([0, -1, NaN, 2e9].every(b => negotiateKernel(b) === null) && !!negotiateKernel(8), 'Speicherblock: 0, negative und unbrauchbare Größen ergeben null')
+    negotiateKernel(8)?.free()
+    // Lagennummern über 15 passten nicht in das halbe Byte, das sich die Herkunftslage merkt
+    const many = new Mini(12, 8); many.board.copperLayers = ['F.Cu', ...Array.from({ length: 16 }, (_, i) => `In${i + 1}.Cu`), 'B.Cu']
+    many.part('J1', { x: 2, y: 4 }, [{ n: '1', x: 0, y: 0, net: 'A' }]).part('J2', { x: 10, y: 4 }, [{ n: '1', x: 0, y: 0, net: 'A' }], { side: 'bottom' })
+    const lay = (from: number) => () => { const b = from ? { ...many.board, footprints: [...many.board.footprints].reverse() } : many.board, r = negotiate(b, { nets: [{ net: 1, w: 0.25, wn: 0.25, via: { d: 0.6, drill: 0.3 }, narrow: 2 }], work: 1e6 }); return JSON.stringify([r.left, r.board.vias.length, [...new Set(r.board.tracks.map(t => t.layer))].sort(), r.board.tracks]) }
+    for (const from of [0, 1]) { const [x, y] = both(lay(from)), [left, vias, on] = JSON.parse(x); ok(x === y && !left.length && vias === 1 && on.every((l: string) => /^[FB]\.Cu$/.test(l)), `18 Lagen, Start ${from ? 'unten' : 'oben'}: ein Via, Bahnen nur auf ${on.join(' und ')}, Rust = TypeScript`) }
   }
 
   // ---------- Wärme ----------

@@ -218,7 +218,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     }
   }
   /** occ-Karte einer Klasse (oder die Via-Sperre) um eine Strecke herum ändern */
-  const stampRun = (k: Klass | null, off: number, a: number, b: number, R: number, d: number) => { if (kern) kern.run(k ? k.pOcc : pNoVia, off, nx, ny, a, b, R, d); else runTs(k ? k.occ : noVia, off, a, b, R, d) }
+  const stampRun = (k: Klass | null, off: number, a: number, b: number, R: number, d: number) => { if (!kern?.run(k ? k.pOcc : pNoVia, off, nx, ny, a, b, R, d)) runTs(k ? k.occ : noVia, off, a, b, R, d) }
   const putBund = (off: number, d: number, x: number, y: number) => { if (x >= 0 && y >= 0 && x < nx && y < ny) { const i = off + y * nx + x; if (d > 0 ? bund[i] < 255 : bund[i] > 0) bund[i] += d } }
   const stampBund = (s: Seg, half: number, d: number) => {
     if (s.a === s.b) return
@@ -248,7 +248,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
 
   // ---------- Suche ----------
   // Zustand = (Lage, Zelle, Laufrichtung 0–7, 8 = steht); Arbeitsfelder nur so groß wie das Suchfenster
-  let cap = 0, gs = new Float32Array(0), from = new Uint8Array(0), ep = new Uint16Array(0), epoch = 0, low = new Float32Array(0), lowEp = new Uint16Array(0)
+  let cap = 0, gs = new Float32Array(0), from = new Uint16Array(0), ep = new Uint16Array(0), epoch = 0, low = new Float32Array(0), lowEp = new Uint16Array(0)
   const BK = 1 << 16, head = new Int32Array(BK).fill(-1); let pn = 0, pState = new Int32Array(1 << 18), pNext = new Int32Array(1 << 18)
   const bendC = [0, COST.bend / P, COST.corner / P], exD = COST.exitDiag / P * 0.3, exS = COST.exitSide / P * 0.3
   let pf = 0.6, hard = false, polishing = false, work = 0, diagF = COST.diag, viaF = 1, aim = AIM_POLISH
@@ -295,11 +295,11 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
       const p = kern.search(tree, g, [nx, NL, N, wx0, wx1, wy0, wy1, gx0, gx1, gy0, gy1, near ? 1 : 0, hard ? 1 : 0, startL, t.id, HW, pf * 6, COST.via * viaF * (t.viaFactor ?? 1) / P, t.narrow, polishing ? COST.alone : 0, COST.tight,
         bendC[1], bendC[2], exD, exS, pf * 30, kn.pOwn, kn.pOcc, kt.pOwn, kt.pOcc, kv.pOwn, kv.pOcc, pNoVia, kw ? kw.pOwn : -1, kw ? kw.pOcc : -1, pSoft, pHist, pEx, pBund, SLACK / P, hard || margin > 6 ? 1 : 0, diagF])
       const w = kern.work(); work += w; o.effort?.add(w)
-      bind(); return p
+      bind(); if (p !== undefined) return p // sonst hat der Kern abgelehnt: dieselbe Suche hier
     }
     if ((hard || margin > 6) && !near && !linked(t, tree, goals, wx0, wx1, wy0, wy1)) return null
     const ww = wx1 - wx0 + 1, wh = wy1 - wy0 + 1, wn = ww * wh, S = wn * NL * 9
-    if (S > cap) { cap = S; gs = new Float32Array(S); from = new Uint8Array(S); ep = new Uint16Array(S); low = new Float32Array(S / 9); lowEp = new Uint16Array(S / 9); epoch = 0 }
+    if (S > cap) { cap = S; gs = new Float32Array(S); from = new Uint16Array(S); ep = new Uint16Array(S); low = new Float32Array(S / 9); lowEp = new Uint16Array(S / 9); epoch = 0 }
     if (epoch >= 32700) { ep.fill(0); lowEp.fill(0); epoch = 0 }
     epoch++; const OPEN = epoch * 2, DONE = OPEN + 1
     head.fill(-1); pn = 0; let cur = BK, live = 0
@@ -456,7 +456,7 @@ export function negotiate(board: Board, o: NegOptions): NegResult {
     const ms = masks.get(t)!, pi = planes.indexOf(t); let next = 1, seen = 0
     stamp(t, -1)
     for (const l of ms) {
-      if (kern) { next = kern.label(t.kn.pOwn + l * N * 2, t.kn.pOcc + l * N * 2, pMask[pi] + l * N, pLab + l * N * 4, nx, ny, t.id, next); seen += kern.work(); continue }
+      if (kern) { const to = kern.label(t.kn.pOwn + l * N * 2, t.kn.pOcc + l * N * 2, pMask[pi] + l * N, pLab + l * N * 4, nx, ny, t.id, next); if (to > 0) { next = to; seen += kern.work(); continue } }
       const off = l * N, own = t.kn.own, occ = t.kn.occ, m = mask[pi], st: number[] = []; lab.fill(0, off, off + N)
       for (let c = 0; c < N; c++) {
         const i = off + c; if (!m[i] || lab[i] || occ[i] || (own[i] && own[i] !== t.id)) continue
