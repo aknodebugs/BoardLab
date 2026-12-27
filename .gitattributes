@@ -1,0 +1,3 @@
+# Startdateien mit Sprungmarken: cmd findet sie in Dateien ohne CR nicht zuverlässig, auch nicht im Archiv von GitHub
+*.bat text eol=crlf
+*.cmd text eol=crlf
