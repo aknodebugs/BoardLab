@@ -20,6 +20,7 @@ import { answerDoubt, applyCounts, doubts, overCap, planned, type Doubt } from '
 import { settledBy } from './built'
 import { ledsFor, pixelByVolts, plainStripAmps, stripIn, stripOuts } from './pixels'
 import { saidIn } from './said'
+import { unheard } from './unheard'
 
 export type Prio = 1 | 2
 export interface DesignQuestion extends Question {
@@ -611,6 +612,12 @@ export function openFromAnswers(answers: ReadonlyMap<string, string>): { field: 
     const q = findQ(field)
     if (!q) continue
     const o = leavesOpen(a) && q.suggest !== undefined ? idea(q, '') : pick(q, a)
+    // Aufgabe und Batterie in eigenen Worten sind geplant; offen bleibt nur, was darin niemand zuordnen kann
+    if (!o && (field === 'zweck' || field === 'batterie.art')) {
+      const p = parseRequirements(a).req
+      for (const u of unheard(a, p, planDesign(p), new Map(), [], w => DEVICES.some(d => d.re.test(w))).open) out.push({ field, what: `„${u.quote}"`, hand: u.needs ? `Nötig: ${u.needs}.` : HAND_PART })
+      continue
+    }
     // selbst genannte Temperatur statt der üblichen des Einsatzorts
     const v = field === 'umgebung' ? ambientAnswer(a) : undefined, real = (t: string) => v ? t.replace(/\d+ °C/, `${v} °C`) : t
     if (o?.open) out.push({ field, what: real(o.open), hand: real(o.hand ?? HAND_PART) })
@@ -670,7 +677,9 @@ export function briefing(req0: Requirements, known0: string[], text: string, ans
   const open = (): DesignQuestion[] => {
     if (stopped(o.kept ?? [], planDesign(req).blocking)) return []
     const plan = planDesign(req), out: DesignQuestion[] = [], add = (q: DesignQuestion | undefined) => { if (q && !out.some(x => x.field === q.field) && !o.kept?.includes(q.field)) out.push(q) }
-    const cat = cata().filter(q => (q.prio === 1 || torn.has(q.field)) && !effective.has(q.field))
+    const cat = cata().filter(q => (q.prio === 1 || torn.has(q.field)) && !effective.has(q.field)
+      // „piept, wenn die Truhe zu warm wird": Die Aufgabe steht da, nur fehlt ein Baustein. Das führt die Abdeckung als offenen Punkt
+      && !(q.field === 'zweck' && unheard(text, req, plan, effective, [], w => DEVICES.some(d => d.re.test(w))).open.some(u => u.needs)))
     for (const q of o.ask ?? []) if (!effective.has(q.field)) add(q)
     // Grundfragen zuerst: Ihre Fassung hat mehr Antworten („Bei STM32 bleiben") als die zur Sperre
     for (const q of openQuestions(req, known)) add(dress(q, req, text))

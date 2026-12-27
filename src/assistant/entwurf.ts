@@ -699,7 +699,8 @@ export async function runEntwurf(o: EntwurfOptions, d: EntwurfDeps, emit: (p: En
       const q = briefing(req, known, o.text, devAnswers).questions.find(x => isDeviceQuestion(x.field) && !openQuestions(req, known).some(y => y.field === x.field))
       if (!q) break
       const a = await ask(`${q.question}${q.suggest ? ` (Vorschlag: ${q.suggest})` : ''}`, q.options, { suggest: q.suggest, why: q.why, effects: q.effects }), res = catalogAnswer(req, q.field, a)
-      devAnswers.set(q.field, a)
+      // nicht verstanden: Die Frage bleibt offen und kommt noch einmal, statt mit der Vorgabe weiterzumachen
+      if (res?.understood !== false) devAnswers.set(q.field, a)
       if (res?.note) log(res.note, 'warnung')
       if (res?.understood) { known = [...new Set([...known, ...knownAfter(req, res.req, q.field)])]; req = res.req }
     }

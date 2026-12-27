@@ -55,6 +55,8 @@ head('Unklarer Wunsch')
   for (const t of ['mach mir was für meinen Garten', 'Ersatz für defekte Platine in der Waschmaschine', 'Platine mit Netzteil 12 V']) { const p = plan(t); ok(!p.buildable && asked(p)[0] === 'zweck', `„${t}": erst nach der Aufgabe fragen`) }
   for (const t of ['ESP32 Board mit USB', 'ESP32, 12 V, 2 Relais', '5V 2A Netzteil aus 24V', 'Türöffner mit RFID']) ok(!asked(plan(t)).includes('zweck'), `„${t}": keine Zweckfrage`)
   ok(plan('mach mir was für meinen Garten', { zweck: 'zwei Pumpen mit 12 V schalten' }).requirements.counts.load === 2, 'Antwort in eigenen Worten wird geplant')
+  const own = (z: string) => plan('mach mir was für meinen Garten', { zweck: z }).coverage.open.join(' | ')
+  ok(!/Vorgabe|Pumpen/.test(own('zwei Pumpen mit 12 V schalten')) && /klatscht/.test(own('zwei Pumpen mit 12 V schalten, wenn jemand klatscht')), 'aus der Antwort bleibt nur offen, was nicht umsetzbar ist')
   ok(plan('mach mir was für meinen Garten', { zweck: 'weiß nicht' }).buildable === false, 'ohne brauchbare Antwort bleibt die Frage stehen')
 }
 
