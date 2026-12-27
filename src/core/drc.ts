@@ -175,6 +175,9 @@ const fpName = (f: Footprint) => f.ref || f.value || 'Bauteil'
 /** Pads, die es nur auf Lack oder Lotpaste gibt, sind Öffnungen und kein Kupfer */
 const hasCopper = isPin
 
+/** Steckkäfig (SFP, QSFP) über seinem Stecker: gehört so. Käfig = nur bedrahtete Anschlüsse, alle an einem Netz */
+const caged = (cage: Footprint, plug: Footprint) => /Q?SFP/i.test(`${cage.lib} ${cage.value}`) && /Q?SFP/i.test(`${plug.lib} ${plug.value}`) && cage.pads.length >= 8 && cage.pads.every(p => p.type !== 'smd') && new Set(cage.pads.map(p => p.net)).size === 1 && plug.pads.filter(p => p.type === 'smd').length >= 20
+
 export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcResult {
   board = restoreRings(board)
   const t0 = Date.now()
@@ -519,6 +522,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
         const B = bodies[idx[y]]!
         if (B.box[0] > A.box[2]) break
         if (A.f.side !== B.f.side || B.box[1] > A.box[3] || B.box[3] < A.box[1]) continue
+        if (caged(A.f, B.f) || caged(B.f, A.f)) continue
         let depth = 0
         for (const a of A.pieces) for (const b of B.pieces) depth = Math.max(depth, convexOverlap(a, b))
         // Berührt sich nur der Platzbedarf, geht die Bestückung meist noch. Stecken die Körper ineinander oder sitzt ein Körper auf fremden Pads, geht sie nicht

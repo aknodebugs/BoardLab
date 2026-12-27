@@ -15,6 +15,9 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Viele Paare nebeneinander (HDMI, Ethernet):** Passt ein Paar nicht mehr hinein, probiert der Verleger andere Reihenfolgen und nimmt die beste.
 - **Bestellnummern:** Rollenkürzel wie „-7" am Teilenamen gelten nicht mehr als anderes Teil. Was der Katalog bestätigt hat, steht nicht mehr als ungeprüft da.
 - **Abstände aus EasyEDA:** Neue Leiterbahnen halten den größeren Abstand ein, den EasyEDA neben Vias und Pads verlangt.
+- **Abstand zur Kante aus EasyEDA:** Neue Leiterbahnen halten zu Kante und Ausschnitten den größeren Wert ein, den EasyEDA für Bahnen verlangt.
+- **SFP-Käfig:** Ein Steckkäfig über seinem Stecker gilt nicht mehr als Überlappung.
+- **Leitungen an Koaxbuchsen:** Führt jede Leitung eines Paars zu ihrer eigenen SMA-Buchse, bewertet BoardLab nicht mehr, ob sie nebeneinander laufen. Die Länge zählt weiter. Buchsen für die Platinenkante gelten nicht mehr als falsch bestückt.
 - **ESP32:** Ein ganz offener EN-Pin wird als Fehler gemeldet.
 - **Eigene Abstände von Pads:** Unterschreitungen durch Bahnen, Vias und Pads fallen jetzt ab 0,002 mm auf, bisher erst ab 0,02 mm.
 - **Funkmodule aus EasyEDA** heißen nach ihrem Typ statt „2.4GHz".

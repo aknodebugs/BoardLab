@@ -8,6 +8,9 @@ import { importBoard } from '../src/core/importBoard'
 import { moveFootprint, rotateFootprint } from '../src/core/edit/edit'
 import type { Board } from '../src/core/model'
 import { routePairs } from '../src/core/edit/route/pair'
+import { forRouting } from '../src/core/rules'
+import { runDrc } from '../src/core/drc'
+import { routeMetrics } from '../src/core/quality/routeMetrics'
 import { antennaRules } from '../src/core/review/antenna'
 
 let failed = 0
@@ -87,6 +90,18 @@ async function main() {
       for (const order of [list, [...list].reverse(), [list[1], list[3], list[0], list[2]]]) { const r = routePairs({ ...base, rules: { ...board.rules!, diffPairs: order } }, { nets: nets.map((_, i) => i), via: { d: 0.6, drill: 0.3 } }); ok(r.legs.length === 4 && r.legs.every(l => l.ok), `${order.map(x => x.name).join(', ')}: alle vier als Paar`) }
     }
 
+    console.log('Schnelle Leitungen und Steckkäfig')
+    {
+      const F = (ref: string, lib: string, at: [number, number][], net: (i: number) => number, type: 'smd' | 'thru' = 'smd', size = 0.5): Board['footprints'][number] => ({ ref, value: ref, lib, at: { x: at[0][0], y: at[0][1] }, rot: 0, side: 'top', props: {}, dnp: false, texts: [], models: [], localGraphics: [], graphics: [], pads: at.map(([x, y], i) => ({ num: String(i + 1), type, shape: 'rect', at: { x, y }, local: { x: x - at[0][0], y: y - at[0][1] }, size: { x: size, y: size }, rot: 0, layers: type === 'smd' ? ['F.Cu'] : ['*.Cu'], net: net(i), ...(type === 'thru' ? { drill: { d: size / 2 } } : {}) })) }) as unknown as Board['footprints'][number]
+      const nets = ['', 'GND', 'TD_P', 'TD_N'], base: Board = { ...board, nets, zones: [], pours: [], vias: [], outline: [[{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 60, y: 40 }, { x: 0, y: 40 }]], bbox: { minX: 0, minY: 0, maxX: 60, maxY: 40 }, tracks: [2, 3].map(n => ({ a: { x: 10, y: 10 * (n - 1) }, b: { x: 50, y: 10 * (n - 1) }, w: 0.158, layer: 'F.Cu', net: n })) }
+      const ends = (lib: string): Board => ({ ...base, footprints: [F('U1', 'x:IC', [[10, 10], [10, 20]], i => i + 2), F('J1', lib, [[50, 10], [50, 14]], i => i ? 1 : 2), F('J2', lib, [[50, 20], [50, 24]], i => i ? 1 : 3)] })
+      const m = (lib: string) => routeMetrics(ends(lib)); ok(m('x:CONN-SMD_KH-SMA-KE8-G').pairs[0]?.apart === true && m('x:CONN-SMD_KH-SMA-KE8-G').pairRun.value === null && m('x:PIN').pairRun.value === 0, 'jede Leitung an eigener Koaxbuchse: nicht als Paar bewertet, an Stiften schon')
+      const ring = Array.from({ length: 12 }, (_, i): [number, number] => [10 + (i % 6) * 4, i < 6 ? 5 : 20]), plug = Array.from({ length: 20 }, (_, i): [number, number] => [14 + (i % 10) * 0.8, i < 10 ? 9 : 16])
+      const both = (cage: string) => runDrc({ ...base, tracks: [], footprints: [F('J2', cage, ring, () => 1, 'thru', 1.5), F('J1', 'x:CONN-SMD_SFP-20P', plug, () => 1)] }).violations.filter(v => v.kind === 'overlap').length
+      ok(both('x:TH_SFP-01L') === 0 && both('x:Halter') === 1, 'SFP-Käfig über seinem Stecker gehört so, ein fremdes Teil darüber nicht')
+      const r: Board = { ...base, rules: { ...board.rules!, edge: 0.254, edgeStd: 0.3 } }; ok(forRouting(r).rules!.edge === 0.3 && forRouting({ ...r, rules: { ...r.rules!, edgeStd: undefined, clearanceStd: undefined } }).rules!.edge === 0.254, 'verlegt wird mit dem Kantenabstand, den die Datei für Bahnen nennt')
+    }
+
     console.log('Bestand')
     {
       const { askStock, stockText } = await import('../src/mcp/stock'), home = join(tmp, 'lager'), dir2 = join(home, 'online', 'jlc-parts'); process.env.BOARDLAB_HOME = home; mkdirSync(dir2, { recursive: true })
@@ -137,6 +152,17 @@ rl.on('close', () => process.exit(0))`)
     const k2 = await run('easyeda_check', { discard: true }); ok(k2.r.round === 2 && 'fixed' in k2.r && 'still_open' in k2.r, 'zweite Runde nennt behoben, neu und offen')
     set({ code: { [CHECKK]: { erc: null, drc: null, notes: ['x'] } } }); const k3 = await run('easyeda_check'); ok(k3.r.final === false && (k3.r.not_checked as unknown as string[]).length === 3, 'nicht Geprüftes steht da und zählt nicht als fertig')
     ok(/Vieleck|points|Fläche/.test((await run('easyeda_board', { outline: {} })).e) && /mindestens eine Angabe/.test((await run('easyeda_board')).e), 'Platine: fehlende Angaben werden genannt')
+    {
+      // Texte: Auch nach einem Neustart weiß der Server, welche von ihm sind; sonst blieben die alten neben den neuen stehen
+      const BOARDK = 'startAutoRouting', T = (x: number) => ({ texts: [{ text: 'RX', x, y: 2 }] }); set({ code: { [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] }, [BOARDK]: st, [STATEK]: st } })
+      ok(!(await run('easyeda_board', T(1))).e, 'Text gesetzt')
+      const again = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(again), new Session()); await again.get('easyeda_project')!({ action: 'open', path } as never); await again.get('easyeda_board')!(T(5) as never)
+      const last = calls().filter(c => c.k === BOARDK).pop() as never as { args: { oldTexts: unknown[][]; texts: unknown[][] } }
+      ok(last.args.oldTexts.length === 1 && near(last.args.oldTexts[0][2] as number, 39.37, 0.01) && near(last.args.texts[0][1] as number, 196.85, 0.01), 'nach einem Neustart ersetzt der neue Text den alten')
+      await run('easyeda_board', { keepouts: [{ x: 1, y: 1, width: 5, height: 5, layer: 'F.Cu' }, { x: 9, y: 1, width: 5, height: 5 }], holes: [{ x: 3, y: 3, diameter: 2.7 }] })
+      const k = (calls().filter(c => c.k === BOARDK).pop() as never as { args: { keepouts: { layer: number; rules: number[] }[]; holes: number[][] } }).args
+      ok(k.keepouts[0].layer === 1 && !k.keepouts[0].rules.includes(8) && k.keepouts[1].layer === 12 && k.keepouts[1].rules.includes(8) && near(k.holes[0][2], 106.299, 0.01), 'Sperrfläche für eine Lage oder alle, Loch in mil')
+    }
     process.env.BOARDLAB_EASYEDA = 'aus'; ok(/nicht gefunden/.test(await Easy.connect().then(() => '', x => (x as Error).message)), 'fehlt EasyEDA, sagt es die Meldung mit dem Weg dorthin')
   } finally { rmSync(tmp, { recursive: true, force: true }) }
   console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

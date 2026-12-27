@@ -59,6 +59,8 @@ export function copperFor(b: Board, inner: number[]): { lines: EasyLine[]; vias:
 export const polyFor = (l: Vec2[]): (number | 'L')[] => { const p = l.map(toEasy); return [p[0].x, p[0].y, 'L', ...[...p.slice(1), p[0]].flatMap(q => [q.x, q.y])] }
 
 const STEP = 0.1
+/** EasyEDA legt eng benachbarte Stücke desselben Netzes übereinander (gemessen bis 0,05 mm); die Regelprüfung danach rechnet mit der neuen Lage */
+const SHIFT = 0.06
 /** Länge der Leiterbahnen von a je Netz und Lage, über denen in b keine mindestens gleich breite Bahn desselben Netzes liegt */
 function bare(a: Board, b: Board): Map<string, number> {
   const key = (x: Board, t: Board['tracks'][number]) => `${x.nets[t.net] ?? ''} auf ${t.layer}`, cut = (t: Board['tracks'][number]) => t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
@@ -68,7 +70,7 @@ function bare(a: Board, b: Board): Map<string, number> {
     const p = cut(t), k = key(a, t), l = (have.get(k) ?? []).filter(s => s.w >= t.w - 0.01)
     for (let i = 1; i < p.length; i++) {
       const u = p[i - 1], v = p[i], len = Math.hypot(v.x - u.x, v.y - u.y), n = Math.max(1, Math.ceil(len / STEP)); if (len < CRUMB * MIL) continue
-      for (let j = 0; j < n; j++) { const f = (j + 0.5) / n, q = { x: u.x + (v.x - u.x) * f, y: u.y + (v.y - u.y) * f }; if (!l.some(s => distToSegment(q, s.a, s.b) < 0.02)) out.set(k, (out.get(k) ?? 0) + len / n) }
+      for (let j = 0; j < n; j++) { const f = (j + 0.5) / n, q = { x: u.x + (v.x - u.x) * f, y: u.y + (v.y - u.y) * f }; if (!l.some(s => distToSegment(q, s.a, s.b) < SHIFT)) out.set(k, (out.get(k) ?? 0) + len / n) }
     }
   }
   return out

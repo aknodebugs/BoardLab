@@ -97,7 +97,8 @@ function snap(pts: Vec2[], f: Vec2, e: Vec2): Vec2[] {
   if (pts.length === 2) {
     // gerade durch: seitlicher Rest als kleiner 45°-Versatz in der Mitte
     const off = (pts[1].x - f.x) * -e.y + (pts[1].y - f.y) * e.x, L = dot({ x: pts[1].x - f.x, y: pts[1].y - f.y }, e), k = Math.abs(off)
-    if (k < 1e-4 || L < 3 * k) return [f, add(f, e, L)]
+    // Unter 0,1 mm kein eigener Knick: Das gleicht der Anschluss am Pad mit aus
+    if (k < 0.1 || L < 3 * k) return [f, add(f, e, L)]
     return [f, add(f, e, (L - k) / 2), add(add(f, e, (L + k) / 2), { x: -e.y, y: e.x }, off), pts[1]]
   }
   const x = meet(f, e, pts[1], unit(pts[1], pts[2])); return x ? [f, x, ...pts.slice(2)] : pts

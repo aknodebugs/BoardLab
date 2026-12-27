@@ -117,7 +117,7 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
 }
 /** Nennt die Datei einen eigenen Verlegeabstand (EasyEDA: Bahn neben Via mehr als Bahn neben Bahn), gilt er für alles neue Kupfer; nur was so keinen Weg findet, wird mit dem Mindestabstand verlegt. */
 function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
-  const given = board.rules?.origin && board.rules.clearanceStd ? forRouting(board) : board
+  const given = board.rules?.origin && (board.rules.clearanceStd || board.rules.edgeStd) ? forRouting(board) : board
   if (given === board) return routeWith(board, o)
   const back = (r: RouteAllResult): RouteAllResult => ({ ...r, board: r.board === given ? board : { ...r.board, rules: board.rules } })
   const r = back(routeWith(given, o)); if (!r.open || r.stopped) return r

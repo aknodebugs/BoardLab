@@ -190,6 +190,15 @@ Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benu
 - PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.
 - Netzwerkpfade der Form `\\Rechner\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.
 
+#### EasyEDA Pro und BoardLab im Wechsel
+
+Ist EasyEDA Pro installiert, arbeitet die KI in beiden Programmen: Sie legt die Platine in EasyEDA an, prüft sie in BoardLab, bessert in EasyEDA nach und prüft wieder. Schreib zum Beispiel: „Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn in BoardLab und bessere nach, bis beide keine Fehler melden." Ein zweiter Eintrag ist nicht nötig. Erprobt mit EasyEDA Pro 4.1.128 unter Windows.
+
+- Jede Runde nennt, was behoben, neu und noch offen ist. „Nicht geprüft" zählt nie als fertig.
+- Vor jeder Änderung legt BoardLab eine Sicherung des EasyEDA-Projekts an (Ordner `.boardlab\easyeda` in deinem Benutzerordner). Hast du dort inzwischen selbst gearbeitet, überträgt es nichts und sagt es.
+- Auf Wunsch fragt die KI Bestand und Preis der Teile bei JLCPCB ab. Gesendet werden nur die LCSC-Nummern. Bestellt wird nichts.
+- Es muss ein Projekt im Ordnerformat sein (`.eprj3`). Pinbelegungen vor der Fertigung mit dem Datenblatt vergleichen.
+
 #### Zweiter Weg für Claude: Datei zum Doppelklicken
 
 Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.

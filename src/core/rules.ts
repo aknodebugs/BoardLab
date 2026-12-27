@@ -100,6 +100,8 @@ export interface DesignRules {
   viaRing?: number; holeToHole?: number; holeToCopper?: number
   /** Abstand beim Verlegen, wenn er über dem Minimum clearance liegt; das Minimum nur, wo es sonst keinen Weg gibt */
   clearanceStd?: number
+  /** Abstand zu Kante und Ausschnitten beim Verlegen, wenn die Datei für Bahnen mehr verlangt als edge (EasyEDA: Flächen 0,25, Bahnen 0,3 mm) */
+  edgeStd?: number
   /** Abweichender Kupferabstand an den Pads einzelner Bauteile (Bezeichner → mm), z. B. für Feinraster-Stecker. */
   partClearance?: Record<string, number>
   /** Dauerstrom je Netz in A (Netzname → A); geht der Angabe in der Netzklasse vor. */
@@ -198,7 +200,7 @@ export function sanitizeRules(raw: unknown): DesignRules | undefined {
   const names = (v: unknown) => Array.isArray(v) ? v.filter((n): n is string => typeof n === 'string') : []
   /** Maße, die eine Zahl größer 0 sein müssen (edge und skew dürfen auch 0 sein) */
   const sizes = (o: Record<string, unknown>, keys: string[]) => { for (const k of keys) { const v = o[k]; if (v !== undefined && !(typeof v === 'number' && Number.isFinite(v) && (v > 0 || (v === 0 && (k === 'edge' || k === 'skew' || k === 'tol'))))) delete o[k] } return o }
-  sizes(r, [...MINIMA, 'edge', 'trackStd', 'clearanceStd', 'viaPlating', 'viaRing', 'holeToHole', 'holeToCopper'])
+  sizes(r, [...MINIMA, 'edge', 'edgeStd', 'trackStd', 'clearanceStd', 'viaPlating', 'viaRing', 'holeToHole', 'holeToCopper'])
   const via = (o: Record<string, unknown>) => { const v = o.viaStd as { d?: unknown; drill?: unknown } | undefined; if (o.viaStd !== undefined && !(v && typeof v.d === 'number' && typeof v.drill === 'number' && v.drill > 0 && v.d > v.drill && Number.isFinite(v.d))) delete o.viaStd; return o }
   via(r)
   if (r.mainsOvc !== 2 && r.mainsOvc !== 3) delete r.mainsOvc
@@ -217,12 +219,12 @@ export function rulesOf(board: Board): DesignRules {
   const d = defaultRules(board), r = board.rules
   if (!r) return d
   // abgeleitete Standardmaße gelten nur, solange es keine eigenen Regeln gibt
-  return { ...d, trackStd: undefined, viaStd: undefined, clearanceStd: undefined, ...r, fab: fabById(r.fab) ? r.fab : d.fab, classes: r.classes ?? [] }
+  return { ...d, trackStd: undefined, viaStd: undefined, clearanceStd: undefined, edgeStd: undefined, ...r, fab: fabById(r.fab) ? r.fab : d.fab, classes: r.classes ?? [] }
 }
 /** Platine mit den Regeln fürs Verlegen: Standardabstand statt Minimum (Netzklassen behalten ihren eigenen Abstand). */
 export function forRouting(board: Board): Board {
-  const r = rulesOf(board)
-  return r.clearanceStd && r.clearanceStd > r.clearance + 1e-9 ? { ...board, rules: { ...r, clearance: r.clearanceStd } } : board
+  const r = rulesOf(board), clearance = Math.max(r.clearance, r.clearanceStd ?? 0), edge = Math.max(r.edge, r.edgeStd ?? 0)
+  return clearance > r.clearance + 1e-9 || edge > r.edge + 1e-9 ? { ...board, rules: { ...r, clearance, edge } } : board
 }
 /** Lötstoppsteg bei schwarzem und weißem Lack, 1 oz: JLCPCB nennt 0,13 statt 0,10 mm (jlcpcb.com/capabilities/pcb-capabilities, abgelesen 25.12.2026) */
 const DARK_BRIDGE = 0.13

@@ -31,7 +31,7 @@ function stateOf(path: string): string {
 /** Bis die Projektdateien ruhen: EasyEDA schreibt kurz nach dem Speichern noch */
 async function settled(path: string, ms = 6000): Promise<string> { let was = stateOf(path); for (const t0 = Date.now(); Date.now() - t0 < ms;) { await wait(350); const now = stateOf(path); if (now === was) return now; was = now } return was }
 
-interface Memo { path: string; board?: string; round: Round | null; state: string }
+interface Memo { path: string; board?: string; round: Round | null; state: string; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][] }
 const dirOf = (path: string) => join(homeDir(), 'easyeda', createHash('sha1').update(normalize(path).toLowerCase()).digest('hex').slice(0, 16))
 const KEEP = 12
 /** Sicherung des Projektordners, bevor BoardLab in EasyEDA etwas ändert */
@@ -63,7 +63,7 @@ class Wechsel {
   private setLink(path: string, board?: string): Memo {
     if (this.link && same(this.link.path, path)) { if (board && board !== this.link.board) { this.link.board = board; this.pulled = null } return this.link }
     const m = readJson<Memo>(join(dirOf(path), 'stand.json')); this.pulled = null
-    return this.link = { path, round: m?.round ?? null, state: m?.state ?? '', ...(board ?? m?.board ? { board: board ?? m?.board } : {}) }
+    return this.link = { path, round: m?.round ?? null, state: m?.state ?? '', ...(m?.texts ? { texts: m.texts } : {}), ...(board ?? m?.board ? { board: board ?? m?.board } : {}) }
   }
   private remember() { if (this.link) try { replaceFile(join(dirOf(this.link.path), 'stand.json'), JSON.stringify(this.link)) } catch (e) { console.error('[BoardLab] EasyEDA-Stand:', e) } }
   /** Verknüpftes Projekt; nach einem Neustart des Servers das offene, wenn es aus einem EasyEDA-Ordner kommt */
@@ -134,21 +134,23 @@ class Wechsel {
     })
   }
 
-  async board(a: { sync?: boolean; layers?: number; outline?: { width?: number; height?: number; radius?: number; points?: [number, number][] }; place?: Placed[]; clear?: boolean | string[]; keepouts?: { x: number; y: number; width: number; height: number; parts?: boolean }[]; pours?: { net: string; layer: string }[]; route?: { widths?: Record<string, number>; pairs?: [string, string][]; keep?: boolean } }) {
-    if (!a.sync && !a.layers && !a.outline && !a.place?.length && !a.clear && !a.pours?.length && !a.keepouts && !a.route) throw new Error('easyeda_board braucht mindestens eine Angabe: sync, layers, outline, place, clear, keepouts, pours oder route.')
+  async board(a: { sync?: boolean; layers?: number; outline?: { width?: number; height?: number; radius?: number; points?: [number, number][] }; place?: Placed[]; clear?: boolean | string[]; keepouts?: { x: number; y: number; width: number; height: number; parts?: boolean; layer?: string }[]; holes?: { x: number; y: number; diameter: number }[]; texts?: { text: string; x: number; y: number; height?: number; rotation?: number; side?: 'top' | 'bottom' }[]; pours?: { net: string; layer: string }[]; route?: { widths?: Record<string, number>; pairs?: [string, string][]; keep?: boolean } }) {
+    if (!a.sync && !a.layers && !a.outline && !a.place?.length && !a.clear && !a.pours?.length && !a.keepouts && !a.holes && !a.texts && !a.route) throw new Error('easyeda_board braucht mindestens eine Angabe: sync, layers, outline, place, clear, keepouts, holes, texts, pours oder route.')
     const free = a.outline?.points; if (a.outline && !free && !(a.outline.width && a.outline.height)) throw new Error('outline braucht width und height oder points.')
     if (free && Math.abs(polyArea(free.map(([x, y]) => ({ x, y })))) < 9) throw new Error('outline.points ergibt keine Fläche.')
     return this.at(async (e, id, m) => {
       // Lagen zuerst: Ihre Kennungen braucht die Kupferfläche
       if (a.layers) await e.invoke(id, LAYERS, { board: m.board, n: a.layers })
-      const saved = backup(m.path), before = a.pours?.length || a.route ? await e.invoke<BoardState & { edge: number[] | null }>(id, STATE, { board: m.board }) : null
+      const saved = backup(m.path), before = a.pours?.length || a.route || a.keepouts?.some(k => k.layer) ? await e.invoke<BoardState & { edge: number[] | null }>(id, STATE, { board: m.board }) : null
       const w = a.outline, edge = free ? [mil(Math.min(...free.map(p => p[0]))), -mil(Math.max(...free.map(p => p[1]))), mil(Math.max(...free.map(p => p[0]))), -mil(Math.min(...free.map(p => p[1])))] : w ? [0, -mil(w.height!), mil(w.width!), 0] : before?.edge, inner = before?.inner ?? []
       if (a.pours?.length && !edge) throw new Error('Für eine Kupferfläche fehlt der Umriss der Platine: outline angeben.')
       const layer = (l: string) => { const n = l === 'F.Cu' ? 1 : l === 'B.Cu' ? 2 : inner[Number(/^In(\d+)\.Cu$/.exec(l)?.[1] ?? 0) - 1]; if (!n) throw new Error(`Die Lage ${l} gibt es nicht. Möglich: F.Cu, B.Cu${inner.map((_, i) => `, In${i + 1}.Cu`).join('')}.`); return n }
       const gap = mil(0.5), box = edge && [edge[0] + gap, edge[1] + gap, edge[2] - gap, edge[3] - gap]
       const args = {
         board: m.board, sync: a.sync, clear: a.clear, ...(w ? { outline: free ? { poly: polyFor(free.map(([x, y]) => ({ x, y }))) } : { x: 0, y: 0, w: mil(w.width!), h: mil(w.height!), r: mil(w.radius ?? 0) } } : {}),
-        ...(a.keepouts ? { keepouts: a.keepouts.map(k => ({ box: [mil(k.x), -mil(k.y + k.height), mil(k.x + k.width), -mil(k.y)], rules: [...(k.parts ? [2] : []), 5, 6, 7, 8] })) } : {}),
+        ...(a.texts ? { oldTexts: m.texts ?? [], texts: a.texts.map(t => [t.text, mil(t.x), -mil(t.y), mil(t.height ?? 1), t.side === 'bottom', t.rotation ?? 0] as [string, number, number, number, boolean, number]) } : {}),
+        ...(a.holes ? { holes: a.holes.map(h => [mil(h.x), -mil(h.y), mil(h.diameter)]) } : {}),
+        ...(a.keepouts ? { keepouts: a.keepouts.map(k => ({ box: [mil(k.x), -mil(k.y + k.height), mil(k.x + k.width), -mil(k.y)], layer: k.layer ? layer(k.layer) : 12, rules: [...(k.parts ? [2] : []), 5, 6, 7, ...(k.layer ? [] : [8])] })) } : {}),
         place: a.place?.map(p => ({ ref: p.ref, ...toEasy(p), ...(p.rotation === undefined ? {} : { rot: ((p.rotation % 360) + 360) % 360 }), ...(p.side ? { layer: p.side === 'bottom' ? 2 : 1 } : {}) })),
         ...(a.pours?.length ? { pours: a.pours.map(p => ({ net: p.net, layer: layer(p.layer), poly: [box![0], box![1], 'L', box![2], box![1], box![2], box![3], box![0], box![3], box![0], box![1]] })) } : {}),
         ...(a.route ? { route: { keep: a.route.keep, config: {
@@ -157,6 +159,7 @@ class Wechsel {
         } } } : {}), routeMs: 100_000
       }
       const r = await e.invoke<BoardState & { place?: { moved: number; missing: string[]; locked: string[] }; cleared?: number; routing?: object }>(id, BOARD, args, 170_000)
+      if (a.texts) { m.texts = args.texts!.map(t => [t[0], t[4] ? 4 : 3, t[1], t[2]] as [string, number, number, number]); this.remember() }
       const parts = r.parts.map(p => { const at = fromEasy(p.x, p.y), b = p.box, lo = b && fromEasy(b[0], b[3]), hi = b && fromEasy(b[2], b[1]); return { ref: p.ref, x: r2(at.x), y: r2(at.y), rotation: r2(((p.rot % 360) + 360) % 360), ...(p.layer === 2 ? { side: 'bottom' } : {}), ...(lo && hi ? { box: [r2(lo.x), r2(lo.y), r2(hi.x), r2(hi.y)] } : {}), layer: p.layer } })
       const hit: string[] = []; for (let i = 0; i < parts.length; i++) for (let j = i + 1; j < parts.length; j++) { const [p, q] = [parts[i], parts[j]]; if (p.box && q.box && p.layer === q.layer && p.box[0] < q.box[2] && q.box[0] < p.box[2] && p.box[1] < q.box[3] && q.box[1] < p.box[3]) hit.push(`${p.ref} und ${q.ref}`) }
       return {
@@ -217,7 +220,7 @@ class Wechsel {
         const other = sameLayout(p.base, loadBoardFile(m.path, m.board))
         if (other.length) throw new Error(`Nichts übertragen: In EasyEDA wurde seit dem letzten easyeda_check etwas geändert (${other.slice(0, 4).join('; ')}). Entweder easyeda_check mit discard true (der Stand aus EasyEDA gilt) oder, wenn der Nutzer das will, easyeda_push mit force true (der Stand aus BoardLab gilt).`)
       }
-      const moved = what.includes('placement') ? movedParts(p.base, b, st.parts) : { parts: [], unknown: [] }, cu = what.includes('copper') ? copperFor(b, st.inner) : null
+      const known = new Set(p.base.footprints.map(f => f.ref)), all = what.includes('placement') ? movedParts(p.base, b, st.parts) : { parts: [], unknown: [] }, moved = { ...all, unknown: all.unknown.filter(r => !known.has(r)) }, cu = what.includes('copper') ? copperFor(b, st.inner) : null
       const has = new Set(st.pours), pours = (cu ? b.pours ?? [] : []).filter(q => q.net && b.nets[q.net] && !q.trunk && q.outline.length > 2).map(q => ({ net: b.nets[q.net], layer: q.layer === 'F.Cu' ? 1 : q.layer === 'B.Cu' ? 2 : st.inner[Number(/^In(\d+)/.exec(q.layer)?.[1] ?? 0) - 1], poly: polyFor(q.outline) })).filter(q => q.layer && !has.has(`${q.net} ${q.layer}`))
       if (!moved.parts.length && (!cu || !sameLayout(p.base, b, false).length) && !pours.length) return { transferred: false, note: 'BoardLab und EasyEDA stimmen schon überein.', ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}) }
       const saved = backup(m.path)
@@ -254,11 +257,13 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
     parts: z.array(z.object({ ref, lcsc: z.string().regex(/^C\d{1,12}$/, 'LCSC-Nummer wie "C6186"') }).strict()).max(60).optional().describe('▸neue Teile {ref, lcsc}¦'), nets: z.record(z.string(), pins).optional().describe('{"GND": ["U1.1", "C1.2"]}; statt der Nummer geht der Pinname¦, er trifft alle Pins dieses Namens'),
     unused: pins.optional().describe('Pins mit Absicht frei'), disconnect: pins.optional(), remove: z.array(ref).max(200).optional().describe('¦Teile entfernen'), show: z.array(ref).max(100).optional().describe('Pins dieser Teile zeigen'), all: z.boolean().optional().describe('¦Pins und Netze aller Teile zeigen')
   }, a => w.schematic(a), 'files')
-  tool('easyeda_board', 'Platine in EasyEDA ändern. Ecke links oben 0/0.¦ mm, y nach unten. Reihenfolge innerhalb eines Aufrufs: layers, clear, sync, outline, place, keepouts, pours, route.', {
+  tool('easyeda_board', 'Platine in EasyEDA ändern. Ecke links oben 0/0.¦ mm, y nach unten. Reihenfolge innerhalb eines Aufrufs: layers, clear, sync, outline, place, keepouts, holes, texts, pours, route.', {
     sync: z.boolean().optional().describe('Schaltplan übernehmen'), layers: z.union([z.literal(2), z.literal(4), z.literal(6), z.literal(8)]).optional().describe('Kupferlagen'),
     outline: z.object({ width: z.number().min(3).max(1000).optional(), height: z.number().min(3).max(1000).optional(), radius: z.number().min(0).max(100).optional().describe('Eckenradius'), points: z.array(z.tuple([xy, xy])).min(3).max(600).optional().describe('freie Form als Vieleck in mm, statt width und height') }).strict().optional().describe('▸{width, height, radius} oder {points: [[x, y], …]}¦; ersetzt den Umriss'),
     place: z.array(z.object({ ref, x: xy, y: xy, rotation: z.number().min(-360).max(360).optional(), side: z.enum(['top', 'bottom']).optional() }).strict()).max(500).optional().describe('▸{ref, x, y, rotation, side}¦'), clear: z.union([z.boolean(), z.array(z.string()).max(300)]).optional().describe('Leiterbahnen und Vias löschen¦: true = alle, sonst Netze'),
-    keepouts: z.array(z.object({ x: xy, y: xy, width: z.number().min(0.1).max(1000), height: z.number().min(0.1).max(1000), parts: z.boolean().optional().describe('auch Teile sperren') }).strict()).max(40).optional().describe('▸kupferfreie Rechtecke {x, y, width, height}, z. B. unter einer Antenne¦; ersetzt frühere aus BoardLab'),
+    keepouts: z.array(z.object({ x: xy, y: xy, width: z.number().min(0.1).max(1000), height: z.number().min(0.1).max(1000), parts: z.boolean().optional().describe('auch Teile sperren'), layer: z.string().optional().describe('¦nur diese Lage, z. B. "F.Cu"') }).strict()).max(40).optional().describe('▸kupferfreie Rechtecke {x, y, width, height}, z. B. unter einer Antenne¦; ersetzt frühere aus BoardLab'),
+    holes: z.array(z.object({ x: xy, y: xy, diameter: z.number().min(0.5).max(10) }).strict()).max(40).optional().describe('▸Befestigungslöcher ohne Kupfer {x, y, diameter}¦; ersetzt frühere aus BoardLab'),
+    texts: z.array(z.object({ text: z.string().min(1).max(60), x: xy, y: xy, height: z.number().min(0.7).max(20).optional(), rotation: z.number().min(-360).max(360).optional(), side: z.enum(['top', 'bottom']).optional() }).strict()).max(80).optional().describe('▸Bestückungsdruck {text, x, y, height, rotation, side}, z. B. „CANH" neben der Klemme¦; Lage = Mitte, height Standard 1 mm; ersetzt frühere aus BoardLab'),
     pours: z.array(z.object({ net: z.string(), layer: z.string() }).strict()).max(32).optional().describe('▸Flächen über die ganze Platine {net, layer}¦, z. B. {"net": "GND", "layer": "B.Cu"}'),
     route: z.object({ widths: z.record(z.string(), z.number().min(0.05).max(20)).optional().describe('Netz → Breite in mm'), pairs: z.array(z.array(z.string()).length(2)).max(30).optional().describe('Paare, z. B. [["USB_DP", "USB_DN"]]'), keep: z.boolean().optional().describe('vorhandene Leiterbahnen behalten') }).strict().optional().describe('▸Autorouter von EasyEDA {widths, pairs, keep}¦; route_all von BoardLab und easyeda_push gehen auch')
   }, a => w.board(a as Parameters<Wechsel['board']>[0]), 'files')

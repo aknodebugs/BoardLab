@@ -153,6 +153,7 @@ export function readProRules(objs: RawObj[]): ProRules {
       const out: DesignRules = fileRules(board, {
         clearance: clr(sf), trackWidth, viaDia, viaDrill, edge: Math.min(trackEdge ?? d.edge, pourEdge ?? Infinity), origin: 'aus der EasyEDA-Datei',
         ...((g => g && g > (clr(sf) ?? Infinity) + 1e-6 && g < 0.4 ? { clearanceStd: g } : {})(wideGapOf(sf))),
+        ...(trackEdge && pourEdge !== undefined && trackEdge > pourEdge + 1e-6 ? { edgeStd: trackEdge } : {}),
         ...(w.std ? { trackStd: Math.max(w.std, trackWidth) } : {}),
         ...(v.d && v.drill ? { viaStd: { d: Math.max(v.d, viaDia), drill: Math.max(v.drill, viaDrill) } } : {})
       })

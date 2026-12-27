@@ -143,7 +143,9 @@ export function checkOrderedPart(board: Board | undefined, f: Footprint, p: Cata
   }
   // Bestückungsart
   const smdOnly = f.pads.some(x => x.type === 'smd') && !f.pads.some(x => x.type === 'thru' && isPin(x)), thtOnly = !f.pads.some(x => x.type === 'smd') && f.pads.some(x => x.type === 'thru')
-  if (smdOnly && (THT_PKG.test(pkg) || THT_DESCR.test(descr)) && !/SMD|SMT|gull/i.test(pkg + ' ' + descr)) add('mount', 'stop', `bedrahtetes Teil (${pkg || 'laut Beschreibung'}) auf SMD-Pads`)
+  // Koaxbuchsen für die Platinenkante führt der Katalog als „Plugin", gelötet werden sie auf Pads an beiden Seiten der Kante
+  const edgeCoax = /(?<![A-Z])(?:R?P?-?SMA|SMB|MM?CX|BNC)(?![A-Z]{2})/i.test(`${f.lib} ${f.value}`) && /SMD|edge/i.test(f.lib)
+  if (smdOnly && !edgeCoax && (THT_PKG.test(pkg) || THT_DESCR.test(descr)) && !/SMD|SMT|gull/i.test(pkg + ' ' + descr)) add('mount', 'stop', `bedrahtetes Teil (${pkg || 'laut Beschreibung'}) auf SMD-Pads`)
   if (thtOnly && SMD_PKG.test(pkg)) add('mount', 'stop', `SMD-Teil (${pkg}) auf Durchsteck-Pads`)
   // Herstellernummer: steht eine andere im Projekt, ist LCSC-Nummer oder MPN falsch
   // (bei Widerständen, Kondensatoren, Spulen ist ein gleichwertiges Teil eines anderen Herstellers üblich – dort zählen die Werte)
