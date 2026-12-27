@@ -6,6 +6,7 @@ import { refillZones } from '@core/edit/pour'
 import { checkLayout } from '@core/edit/copper'
 import { api } from './partSource'
 import { saveFile } from './platform'
+import { NumInput } from './numInput'
 
 const mm = (v: number) => String(Math.round(v * 1000) / 1000).replace('.', ',')
 interface Status { ready: boolean; kind: 'jar' | 'exe' | ''; path: string; java: string; toolsDir: string; hint: string }
@@ -69,7 +70,7 @@ export function AutoRouter({ board, apply, finish }: { board: Board; apply(b: Bo
     <summary>Autorouter (Freerouting)</summary>
     <label className="check line"><input type="checkbox" checked={keep} onChange={e => setKeep(e.target.checked)} />Vorhandene Leiterbahnen behalten</label>
     {!!board.pours?.length && <label className="check line" title="Der Router führt Pins dieser Netze nur kurz (bei SMD mit einem Via) an die Fläche, statt sie mit Leiterbahnen zu verbinden"><input type="checkbox" checked={skipPour} onChange={e => setSkipPour(e.target.checked)} />Netze mit Kupferfläche über die Fläche anschließen</label>}
-    <label className="field"><span>Durchgänge höchstens</span><span className="pair"><input type="number" min={1} max={200} value={passes} onChange={e => setPasses(Math.max(1, Math.min(200, +e.target.value || 1)))} /></span></label>
+    <label className="field"><span>Durchgänge höchstens</span><span className="pair"><NumInput min={1} max={200} value={passes} onCommit={n => setPasses(Math.round(n))} /></span></label>
     {d && 'error' in d && <div className="advice err">Die Übergabe an den Router ist nicht möglich: {d.error}</div>}
     {dsn && <div className="hint">{dsn.nets} Netze mit {dsn.pins} Pins gehen an den Router{dsn.planes.length ? `, ${dsn.planes.join(', ')} über die Kupferfläche` : ''}. Verlegt wird mit {mm(dsn.rules.trackWidth)} mm Breite, {mm(dsn.rules.clearance)} mm Abstand und Vias {mm(dsn.rules.viaDia)}/{mm(dsn.rules.viaDrill)} mm{board.rules ? '' : ' (wie die Platine bisher verlegt ist – unter „Regeln“ änderbar)'}; Netzklassen behalten ihre eigenen Werte.</div>}
     <button className="primary wide" disabled={busy || !st?.ready} onClick={run}>{busy ? 'Verlege …' : 'Automatisch verlegen'}</button>

@@ -6,6 +6,7 @@ import type { Transpiled } from '@core/firmware/transpile'
 import { targetOf } from '@core/firmware/target'
 import type { Board } from '@core/model'
 import { BasisNote } from './basisNote'
+import { NumInput } from './numInput'
 import { exampleSketch, gpioFromBoard } from './bench/input'
 import { publishFirmware } from './bench/firmware'
 import { Plot, type Series } from './bench/plot'
@@ -42,7 +43,7 @@ const HOW: Record<ConnPin['how'], string> = { pad: 'aus dem Pad-Namen', net: 'au
 
 /** Zahleneingabe mit Einheit */
 function Num({ value, unit, min = 0, set, title }: { value: number; unit: string; min?: number; set: (v: number) => void; title?: string }) {
-  return <div className="num" title={title}><input type="number" min={min} step="any" value={value} onChange={e => { const v = +e.target.value; if (Number.isFinite(v)) set(Math.max(min, v)) }} /><em>{unit}</em></div>
+  return <div className="num" title={title}><NumInput min={min} step="any" value={value} onCommit={set} /><em>{unit}</em></div>
 }
 
 /** Vorgabe eines Netzes: offen / Quelle (V) / Last (Ω). */
@@ -198,7 +199,7 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
         <button className="primary" disabled={running || live} onClick={runSnap}>{running ? 'Rechne …' : 'Momentaufnahme'}</button>
         <button className={live ? 'primary stop' : ''} disabled={running} onClick={toggleLive}>{live ? '■ Aufnahme stoppen' : '● Laufende Aufnahme'}</button>
       </div>
-      <label className="field" style={{ marginTop: 10 }}><span>Zeitfenster</span><div className="num"><input type="number" min={0.01} step="any" value={windowMs} onChange={e => setWindowMs(Math.max(0.01, +e.target.value))} /><em>ms</em></div></label>
+      <label className="field" style={{ marginTop: 10 }}><span>Zeitfenster</span><div className="num"><NumInput min={0.01} step="any" value={windowMs} onCommit={setWindowMs} /><em>ms</em></div></label>
       <p className="hint">Momentaufnahme rechnet ein Zeitfenster ab dem eingeschwungenen Zustand. Die laufende Aufnahme rechnet fortlaufend weiter – Taster auf der Platine anklicken, die Kurven reagieren sofort.{live ? ` Simulierte Zeit: ${si(simTime, 's')}.` : ''}</p>
       {built.warnings.map((w, k) => <div key={k} className="advice"><b>Hinweis</b>{w}</div>)}
       {failed > 0 && <div className="finding error" role="alert"><b>Nicht in Ordnung: {failed} Zeitschritte ohne Lösung</b><p>An diesen Stellen steht die Schaltung still auf dem letzten gültigen Zustand. Die Werte dieses Laufs nicht verwenden. Meist fehlt einer Stufe ein Modell oder eine Polung stimmt nicht.</p></div>}
