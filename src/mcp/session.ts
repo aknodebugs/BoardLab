@@ -101,6 +101,9 @@ import { pairNotes } from '../core/current/pairNote'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
+import { askStock, codesOf, type Catalog } from './stock'
+import { orderCheck } from '../core/export/order'
+import { bomLines } from '../core/export/jlc'
 import { knownMate } from '../main/userFiles'
 import { readShared } from '../net/heim'
 import { plainName } from '../net/namen'
@@ -2052,7 +2055,8 @@ export class Session {
   private release(qty?: number): ReleaseState {
     // Auftragserfüllung nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante
     const task = this.builtCoverage()
-    return boardRelease(this.need(), { qty: qty ?? this.built?.req.qty, switchLoss: this.switchLoss(), task })
+    const n = qty ?? this.built?.req.qty, b = this.need()
+    return boardRelease(b, { qty: n, switchLoss: this.switchLoss(), task, ...(this.catalog ? { order: orderCheck(b, this.catalog, n) } : {}) })
   }
   /** Layoutnote 0–100, Urteil, harte Sperren und die wichtigsten Verbesserungen. */
   scoreDesign(a: { qty?: number }) {
@@ -2060,6 +2064,19 @@ export class Session {
     if (this.lastScore?.board !== this.board) { if (this.lastScore) this.rounds++; this.lastScore = { board: this.board, score: v.score } }
     return v
   }
+  /** bei JLCPCB abgefragte Teile dieser Sitzung; gilt für die nächsten Prüfungen mit */
+  private catalog?: Catalog
+  /** Bestand und Preise der Teile dieser Platine abfragen */
+  async askStock(qty = 5) {
+    const b = this.need(), codes = codesOf(b), got = await askStock(codes)
+    this.catalog = { ...this.catalog, ...got }
+    const o = orderCheck(b, this.catalog, qty), silent = codes.filter(c => got[c] === undefined), say = (id: string) => o.items.filter(i => i.level !== 'ok' && (i.id === id || i.area === id)).map(i => `${i.title}: ${i.detail}`)
+    const bad = bomLines(b).filter(l => l.lcsc).flatMap(l => { const p = got[l.lcsc!], need = l.refs.length * qty; return p === null || p && p.stock < need ? [`${l.refs.join(', ')} ${l.lcsc}: ${p ? `${p.stock} von ${need}` : 'bei JLCPCB nicht geführt'}`] : [] })
+    const low = bomLines(b).filter(l => l.lcsc).flatMap(l => { const p = got[l.lcsc!], need = l.refs.length * qty; return p && p.stock >= need && p.stock < 5 * need ? [`${l.refs.join(', ')} ${l.lcsc}: noch ${p.stock}, gebraucht ${need}`] : [] })
+    const none = bomLines(b).filter(l => !l.lcsc).flatMap(l => l.refs)
+    return { boards: qty, checked: codes.length - silent.length, available: !bad.length && !silent.length && !none.length, ...(bad.length ? { short: bad } : {}), ...(low.length ? { nearly_gone: low } : {}), ...(silent.length ? { no_answer: silent } : {}), ...(none.length ? { without_number: none.slice(0, 40) } : {}), ...(say('fit').length ? { does_not_fit: say('fit') } : {}), ...(o.cost ? { parts_usd: r2(o.cost.parts), extended_parts: o.cost.extended } : {}), source: `JLCPCB, ${new Date().toISOString().slice(0, 10)} (Antworten bis zu einem Tag alt)` }
+  }
+  async releaseWithStock(a: { qty?: number }) { const stock = await this.askStock(a.qty); return { ...this.releaseCheck(a), stock } }
   /** Schlussprüfung vor der Bestellung */
   releaseCheck(a: { qty?: number }) { const r = this.release(a.qty); this.readyBoard = r.verdict === 'bestellfertig' ? this.board : null; this.pending = r.verdict !== 'bestellfertig' && !r.blockers.length && r.layout.ok ? { board: this.board, todo: r.todo.slice(0, 5) } : null; return releaseView(r) }
   /** Belastungsprobe: Kurzschluss, Eingangsspannung, volle Last … */

@@ -6,6 +6,7 @@ import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } fr
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
 import { compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, mil, movedParts, polyFor, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
+import { askStock, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
 import type { Board, Vec2 } from '../core/model'
@@ -83,7 +84,9 @@ class Wechsel {
     }
     if (a.action === 'search') {
       if (!a.query?.trim()) throw new Error('search braucht query, z. B. "AMS1117-3.3" oder "10uF 0805".')
-      return this.at(async (e, id) => ({ parts: (await e.invoke<{ lcsc: string }[]>(id, SEARCH, { query: a.query!.trim() }, 30_000)).filter(p => /^C\d+$/.test(p.lcsc)).slice(0, 15), hint: 'Mit der LCSC-Nummer (lcsc) in easyeda_schematic setzen. Gehäuse und Werte vorher mit dem Datenblatt vergleichen.' }))
+      const parts = await this.at(async (e, id) => (await e.invoke<{ lcsc: string }[]>(id, SEARCH, { query: a.query!.trim() }, 30_000)).filter(p => /^C\d+$/.test(p.lcsc)).slice(0, 15))
+      const stock = await askStock(parts.map(p => p.lcsc)).catch((): Catalog => ({}))
+      return { parts: parts.map(p => ({ ...p, stock: stockText(stock[p.lcsc]) })), hint: 'Mit der LCSC-Nummer (lcsc) in easyeda_schematic setzen. Nur Teile mit ausreichend Bestand nehmen; Gehäuse und Werte vorher mit dem Datenblatt vergleichen.' }
     }
     if (a.action === 'create') {
       const name = a.name?.trim() ?? ''; if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,59}$/.test(name)) throw new Error('create braucht name aus Buchstaben, Ziffern und Bindestrichen (höchstens 60 Zeichen), z. B. "Lampe-V1".')
@@ -176,7 +179,7 @@ class Wechsel {
   /** In BoardLab geändert, aber noch nicht in EasyEDA? */
   private unsent(m: Memo): string[] { const p = this.pulled, b = this.s.board; return !p || !b || b === p.shown || !same(this.s.file, m.path) ? [] : sameLayout(b, p.shown) }
 
-  async check(a: { limit?: number; discard?: boolean }) {
+  async check(a: { limit?: number; discard?: boolean; boards?: number }) {
     const m = this.need(), lim = a.limit ?? 12, own = this.unsent(m)
     if (own.length && !a.discard) throw new Error(`In BoardLab gibt es Änderungen, die noch nicht in EasyEDA sind: ${own.slice(0, 5).join('; ')}${own.length > 5 ? ' …' : ''}. Zuerst easyeda_push, oder mit discard true verwerfen.`)
     return this.at(async (e, id) => {
@@ -188,13 +191,15 @@ class Wechsel {
         ...(b.schematic ? buildNetlist(b.schematic).issues.filter(i => i.level === 'error').map((i): Point => ({ from: 'Schaltplan', level: 'error', text: i.text })) : []),
         ...ercPoints(r.erc ?? []), ...drcPoints(r.drc ?? []).map(p => p.at ? { ...p, at: at(p.at) } : p)
       ]
+      const stock = a.boards ? await this.s.askStock(a.boards) : undefined
+      for (const t of [...(stock?.short ?? []).map(x => `Nicht genug auf Lager: ${x}`), ...(stock?.nearly_gone ?? []).map(x => `Bestand knapp: ${x}. Ersatz bereithalten`), ...(stock?.does_not_fit ?? [])]) points.push({ from: 'Teilekatalog', level: 'warn', text: t })
       const c = compareRounds(m.round, points), first = !m.round; m.round = c.round; this.remember()
       const run = this.s.runChecks({ limit: 3 }) as { verdict: string; blockers?: string[]; open_points?: string[]; layout_quality: { score: number | null } }
       const order = (l: Point[]) => [...l].sort((x, y) => +(y.level === 'error') - +(x.level === 'error')), view = (l: Point[]) => order(l).slice(0, lim).map(p => ({ from: p.from, level: p.level, text: p.text, ...(p.at ? { at: p.at } : {}) }))
       const errors = [...c.fresh, ...c.stayed].filter(p => p.level === 'error').length, unchecked = [...r.notes, ...(r.erc ? [] : ['Schaltplanprüfung von EasyEDA nicht gelaufen']), ...(r.drc ? [] : ['Platinenprüfung von EasyEDA nicht gelaufen'])]
       const final = !errors && !unchecked.length && run.verdict === 'bestellfertig'
       return {
-        round: c.round.n, final, verdict: run.verdict, errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score,
+        round: c.round.n, final, verdict: run.verdict, errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(stock ? { stock } : {}),
         ...(first ? {} : { fixed: c.fixed.slice(0, 20), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
         ...(first ? {} : { still_open: view(c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }),
         ...(run.blockers?.length ? { blockers: run.blockers } : {}), ...(run.open_points?.length ? { open_points: run.open_points } : {}), ...(unchecked.length ? { not_checked: unchecked } : {}), ...(r.drcTotal && r.drcTotal > 300 ? { easyeda_total: r.drcTotal } : {}),
@@ -258,7 +263,7 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
     route: z.object({ widths: z.record(z.string(), z.number().min(0.05).max(20)).optional().describe('Netz → Breite in mm'), pairs: z.array(z.array(z.string()).length(2)).max(30).optional().describe('Paare, z. B. [["USB_DP", "USB_DN"]]'), keep: z.boolean().optional().describe('vorhandene Leiterbahnen behalten') }).strict().optional().describe('▸Autorouter von EasyEDA {widths, pairs, keep}¦; route_all von BoardLab und easyeda_push gehen auch')
   }, a => w.board(a as Parameters<Wechsel['board']>[0]), 'files')
   tool('easyeda_check', 'Stand aus EasyEDA holen, in beiden Programmen prüfen, mit der letzten Runde vergleichen: fixed, new, still_open.¦ Danach ist die Platine in BoardLab offen; view_board, run_drc, design_review und alle anderen Werkzeuge arbeiten mit ihr. Eigene Angaben aus BoardLab (Netzklassen, Lagenaufbau, Freigaben, Gehäuse) bleiben erhalten.', {
-    limit: z.number().int().min(1).max(60).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12'), discard: z.boolean().optional().describe('Änderungen in BoardLab verwerfen')
+    limit: z.number().int().min(1).max(60).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12'), discard: z.boolean().optional().describe('Änderungen in BoardLab verwerfen'), boards: z.number().int().min(1).max(100000).optional().describe('Bestand der Teile für so viele Platinen bei JLCPCB abfragen')
   }, a => w.check(a))
   tool('easyeda_push', 'Anordnung und Kupfer aus BoardLab nach EasyEDA übertragen und zurücklesen.¦ Schaltplan, Netze und Bauteile selbst ändert nur easyeda_schematic. In EasyEDA ist es ein Rückgängig-Schritt. Wurde dort inzwischen etwas geändert, überträgt BoardLab nichts und sagt es.', {
     what: z.array(z.enum(['placement', 'copper'])).min(1).optional().describe('¦Standard: beides'), force: z.boolean().optional().describe('¦Änderungen in EasyEDA überschreiben, nur wenn der Nutzer es will')

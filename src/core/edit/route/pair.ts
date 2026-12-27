@@ -117,11 +117,40 @@ export function offsetInner(pts: Vec2[], off: number): Vec2[] {
   }
 }
 
-/** Alle Paare der Regeln verlegen, deren Netze noch keine Bahn haben. Was nicht als Paar geht, bleibt für den Router offen. */
-export function routePairs(board: Board, o: { nets: number[]; via: { d: number; drill: number }; effort?: Effort; shouldStop?: () => boolean }): { board: Board; legs: PairLeg[] } {
+interface PairOptions { nets: number[]; /** Abschnitte „Paar|von|nach", die ohnehin nicht gehen */ skip?: ReadonlySet<string>; via: { d: number; drill: number }; effort?: Effort; shouldStop?: () => boolean }
+/**
+ * Alle Paare der Regeln verlegen, deren Netze noch keine Bahn haben. Was nicht als Paar geht, bleibt für den Router offen.
+ * Laufen mehrere Paare nebeneinander (HDMI, Ethernet), entscheidet die Reihenfolge, ob das letzte noch hineinpasst: Bleibt eines
+ * ohne Platz, folgen Versuche mit umgekehrter Reihe und mit den gescheiterten Paaren zuerst; der beste Stand gilt.
+ */
+export function routePairs(board: Board, o: PairOptions): { board: Board; legs: PairLeg[] } {
+  const all = pairsOf(board, rulesOf(board)).filter(x => o.nets.includes(x.p) && o.nets.includes(x.n)), name = (x: (typeof all)[number]) => x.pair.name
+  type Try = ReturnType<typeof pairsInOrder>
+  // Abschnitte, die auch auf der leeren Platine nicht gehen (Buchse dicht am ESD-Schutz, andere Seite): Daran ändert die Reihenfolge nichts
+  const never = new Set<string>(), id = (l: PairLeg) => `${l.pair}|${l.from}|${l.to}`
+  const missed = (r: Try) => new Set(r.legs.filter(l => !l.ok && !never.has(id(l))).map(l => l.pair))
+  const rate = (r: Try) => [r.legs.filter(l => !l.ok).length, r.legs.filter(l => l.why === TWISTED).length, r.board.tracks.slice(board.tracks.length).reduce((s, t) => s + D(t.a, t.b), 0)]
+  const better = (a: Try, c: Try) => { const x = rate(a), y = rate(c); return x[0] !== y[0] ? x[0] < y[0] : x[1] !== y[1] ? x[1] < y[1] : x[2] < y[2] - 0.01 }
+  let best = pairsInOrder(board, o, all); if (all.length < 2 || !missed(best).size) return best
+  const again = { ...o, skip: never }
+  for (const x of all) if (best.legs.some(l => !l.ok && l.pair === name(x) && l.why !== DIFFERENT && l.why !== APART)) for (const l of pairsInOrder(board, o, [x]).legs) if (!l.ok) never.add(id(l))
+  for (const l of best.legs) if (l.why === DIFFERENT || l.why === APART) never.add(id(l))
+  const seen = new Set([all.map(name).join()]), queue = [[...all].reverse()]
+  let last = { r: best, order: all }
+  for (let k = 0; k < 7 && missed(best).size && !o.shouldStop?.(); k++) {
+    let order = queue.shift()
+    if (!order) { const m = missed(last.r); order = [...last.order.filter(x => m.has(name(x))), ...last.order.filter(x => !m.has(name(x)))] }
+    const key = order.map(name).join(); if (seen.has(key)) break
+    seen.add(key); const r = pairsInOrder(board, again, order); if (better(r, best)) best = r
+    last = { r, order }
+  }
+  return best
+}
+const DIFFERENT = 'verschiedene Seiten', APART = 'Pads liegen nicht nebeneinander', TWISTED = 'verdreht: eine Leitung kreuzt vor dem Ziel'
+function pairsInOrder(board: Board, o: PairOptions, order: ReturnType<typeof pairsOf>): { board: Board; legs: PairLeg[] } {
   const rules = rulesOf(board), legs: PairLeg[] = []
   let b = board
-  for (const { pair, p: P, n: N } of pairsOf(board, rules)) {
+  for (const { pair, p: P, n: N } of order) {
     if (!o.nets.includes(P) || !o.nets.includes(N) || b.tracks.some(t => t.net === P || t.net === N) || o.shouldStop?.()) continue
     const nr = netRules(b), w = Math.max(rules.trackWidth, pair.width ?? nr[P].width), gap = Math.max(pair.gap, rules.clearance), W = 2 * w + gap + 0.006, h = (w + gap) / 2 + 0.003   // 3 µm Luft für die Rundung schräger Punkte
     // Stationen: Bauteile, an denen beide Netze liegen; einzelne Pads (je ein Widerstand in P und N) zu zweit
@@ -138,7 +167,7 @@ export function routePairs(board: Board, o: { nets: number[]; via: { d: number; 
     }))
     // zwei einzelne Widerstände oder ein Teil zwischendrin ohne passende Pads: Das Paar geht daran vorbei, die Pads kommen als Stich dazu
     for (let i = chain.length - 1; i > 0 && chain.length > 2; i--) if (!opts[i].length) { chain.splice(i, 1); opts.splice(i, 1) }
-    if (opts.some(x => !x.length)) { legs.push({ pair: pair.name, from: chain[0][0].ref, to: chain[1][0].ref, ok: false, why: 'Pads liegen nicht nebeneinander' }); continue }
+    if (opts.some(x => !x.length)) { legs.push({ pair: pair.name, from: chain[0][0].ref, to: chain[1][0].ref, ok: false, why: APART }); continue }
     // günstigste Folge von Anschlüssen: kurze Wege, Bahnen nicht verdreht, hinein und heraus an verschiedenen Pads
     const legCost = (a: Port, q: Port) => { const A = front(a), B = front(q), d = { x: B.x - A.x, y: B.y - A.y }, l = Math.hypot(d.x, d.y) || 1; return l + (a.layer !== q.layer ? 30 : 0) + (a.pLeft === q.pLeft ? 12 : 0) + (dot(d, a.e) < -0.1 * l ? 5 : 0) + (dot(d, q.e) > 0.1 * l ? 5 : 0) }
     interface Way { c: number; out: Port; path: [Port, Port][] }
@@ -160,7 +189,8 @@ export function routePairs(board: Board, o: { nets: number[]; via: { d: number; 
     const lay = (ts: Track[]) => { b = { ...b, tracks: [...b.tracks, ...ts], edited: true } }
     best.path.forEach(([a, q], i) => {
       const leg: PairLeg = { pair: pair.name, from: chain[i][0].ref, to: chain[i + 1][0].ref, ok: false }; legs.push(leg)
-      if (a.layer !== q.layer) { leg.why = 'verschiedene Seiten'; return }
+      if (a.layer !== q.layer) { leg.why = DIFFERENT; return }
+      if (o.skip?.has(`${leg.pair}|${leg.from}|${leg.to}`)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; return }
       const twisted = a.pLeft === q.pLeft, back = twisted ? 1.2 : 0, lead = 0.25
       const F = front(a), G = front(q, back), M = b.nets.length, probe: Board = { ...b, nets: [...b.nets, '__paar'] }
       const r = negotiate(probe, { nets: [{ net: M, w: W, wn: W, via: o.via, narrow: 0, viaFactor: 1e5, ends: [{ at: add(F, a.e, lead), layer: a.layer, dir: a.e }, { at: add(G, q.e, lead), layer: a.layer, dir: q.e }] }], work: 2e6, effort: o.effort, polish: 0, shouldStop: o.shouldStop })
@@ -179,7 +209,7 @@ export function routePairs(board: Board, o: { nets: number[]; via: { d: number; 
       // erst P gegen die Platine, dann N auch gegen P
       let bad: Track | undefined; for (const net of [P, N]) { bad ??= res.find(t => t.net === net && !cl.free(t.layer, t.a, t.b, t.w, t.net)); for (const t of res) if (t.net === net) cl.addTrack(t) }
       if (bad) { leg.why = `Abstand am ${D(bad.a, a.m) < D(bad.a, q.m) ? 'Anfang' : 'Ende'} zu klein`; return }
-      lay(res); leg.ok = true; if (twisted) leg.why = 'verdreht: eine Leitung kreuzt vor dem Ziel'
+      lay(res); leg.ok = true; if (twisted) leg.why = TWISTED
     })
     for (let i = 1; i < best.path.length; i++) { const inp = best.path[i - 1][1], out = best.path[i][0]; for (const [x, y] of [[inp.p, out.p], [inp.n, out.n]]) if (x !== y && (Math.abs(x.at.x - y.at.x) < 0.01 || Math.abs(x.at.y - y.at.y) < 0.01)) { const t: Track = { layer: inp.layer, a: x.at, b: y.at, w, net: x.net }; if (new Clearance(b).free(t.layer, t.a, t.b, t.w, t.net)) lay([t]) } }
   }

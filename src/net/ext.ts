@@ -345,7 +345,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
         const file = join(ctx.libDir, 'online', 'jlc-parts', code + '.json')
         let none = false
         try {
-          const b = await cached(file, WEEK, async () => {
+          const b = await cached(file, q('fresh') === '1' ? WEEK / 7 : WEEK, async () => {
             if (asked) await new Promise(r => setTimeout(r, 250)) // den Server nicht bedrängen
             asked = true
             const raw = await get(JLC_SEARCH, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keyword: code, currentPage: 1, pageSize: 10 }) })

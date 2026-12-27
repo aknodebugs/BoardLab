@@ -88,7 +88,7 @@ console.log('Eigener Abstand am Pad: Raster rechnet wie der volle Vergleich')
   for (const f of b.footprints) { const p = f.pads[0], [q0, , q2] = padOutline(p); let d = Infinity
     for (const t of b.tracks) d = Math.min(d, Math.max(0, Math.hypot(gap(q0.x, q2.x, t.a.x, t.b.x), gap(q0.y, q2.y, t.a.y, t.a.y)) - 0.1))
     for (const g of b.footprints) if (g !== f && g.pads[0].net !== p.net) { const [r0, , r2] = padOutline(g.pads[0]); d = Math.min(d, Math.hypot(gap(q0.x, q2.x, r0.x, r2.x), gap(q0.y, q2.y, r0.y, r2.y))) }
-    if (d < 0.58 && d >= 0.148) want.set(f.ref, d) }
+    if (d < 0.598 && d >= 0.148) want.set(f.ref, d) }
   const got = new Map(say(b, /eigener Abstand/).map(v => [v.refs![0], v.value!]))
   ok(want.size > 5 && got.size === want.size && [...want].every(([k, d]) => Math.abs((got.get(k) ?? 9) - d) < 1e-6), `${want.size} von Hand gerechnete Stellen, ${got.size} gemeldet, gleiche Werte`)
   const z = base(); z.footprints = [fp('P', [smd('1', 10, 10, 1, 1, 1, { clearance: 0.8 })])]
