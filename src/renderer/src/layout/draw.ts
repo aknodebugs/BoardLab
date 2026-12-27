@@ -5,7 +5,7 @@ import type { DrcResult } from '@core/drc'
 import type { NetLoad } from '@core/current/ampacity'
 import { boardCornerAt, filletCorner } from '@core/edit/fillet'
 import { moveItems, snapAt, type Pick } from '@core/edit/edit'
-import { bundleRoutes, type BundleStart } from '@core/edit/routeTools'
+import type { BundleRoute } from '@core/edit/routeTools'
 import { neckedTracks } from '@core/edit/neck'
 import { toScreen, viewMatrix, type View } from '../viewXform'
 import type { useTestpoints } from '../testpointTool'
@@ -33,7 +33,7 @@ export interface DrawState {
   selPour: number; picks: Pick[]; draft: Vec2[] | null; fillet: { on: boolean; r: number }; cornerHandles: [number, number][]
   meaPts: Vec2[] | null; meaTrack: Track | null; bundle: Bundle | null; diagFirst: boolean; route: Route | null; viaSize: { d: number; drill: number }
   placing: unknown; ghost: { pads: Path2D; silk: Path2D } | null; placeRot: number
-  dragDelta(s: { d: Vec2; fp: number }): Vec2; snapG(p: Vec2): Vec2; bundlePath(b: { path: Vec2[] }, to: Vec2): Vec2[]; bundleGap(starts: BundleStart[]): number
+  dragDelta(s: { d: Vec2; fp: number }): Vec2; snapG(p: Vec2): Vec2; bundlePath(b: { path: Vec2[] }, to: Vec2): Vec2[]; layBundle(b: Bundle, path: Vec2[]): { routes: BundleRoute[]; bad: number }
   crossTarget: RouteTools['crossTarget']; autoVia: RouteTools['autoVia']; routeTarget: RouteTools['routeTarget']; adoptTarget: RouteTools['adoptTarget']; routePts: RouteTools['routePts']
   tps: ReturnType<typeof useTestpoints>; corners: ReturnType<typeof useCornerRound>; labs: ReturnType<typeof useLabels>; skt: ReturnType<typeof useSketch>
 }
@@ -42,7 +42,7 @@ export interface DrawState {
 export function drawLayout(s: DrawState) {
   const { canvas, view, ptr, hover, flashRef, board, geo, hiGeo, grid, hidden, visible, active, show, tool, skLayer, previewColor, selNet, hi, loads, check, netCols, image, again,
     selPour, picks, draft, fillet, cornerHandles, meaPts, meaTrack, bundle, diagFirst, route, viaSize, placing, ghost, placeRot,
-    dragDelta, snapG, bundlePath, bundleGap, crossTarget, autoVia, routeTarget, adoptTarget, routePts, tps, corners, labs, skt } = s
+    dragDelta, snapG, bundlePath, layBundle, crossTarget, autoVia, routeTarget, adoptTarget, routePts, tps, corners, labs, skt } = s
   const c = canvas.current; if (!c) return
   const ctx = c.getContext('2d')!, dpr = window.devicePixelRatio || 1, W = c.clientWidth, H = c.clientHeight
   if (c.width !== Math.round(W * dpr) || c.height !== Math.round(H * dpr)) { c.width = Math.round(W * dpr); c.height = Math.round(H * dpr) }
@@ -127,8 +127,9 @@ export function drawLayout(s: DrawState) {
     ctx.strokeStyle = P.hi; ctx.lineWidth = 2 * px
     for (const q of bundle.starts) { ctx.beginPath(); ctx.arc(q.at.x, q.at.y, 6 * px, 0, Math.PI * 2); ctx.stroke() }
     const pp = h && !(ptr.current?.mode === 'pan') ? bundlePath(bundle, snapG(h)) : bundle.path
-    if (pp.length) for (const r of bundleRoutes(bundle.starts, pp, bundle.gap ?? bundleGap(bundle.starts), diagFirst)) {
-      ctx.strokeStyle = layerColor(board, r.layer); ctx.lineWidth = r.w; ctx.globalAlpha = 0.8; ctx.beginPath(); r.pts.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); ctx.globalAlpha = 1
+    const laid = pp.length ? layBundle(bundle, pp) : null
+    if (laid) for (const r of laid.routes) {
+      ctx.strokeStyle = laid.bad ? P.bad : layerColor(board, r.layer); ctx.lineWidth = r.w; ctx.globalAlpha = 0.8; ctx.beginPath(); r.pts.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.stroke(); ctx.globalAlpha = 1
     }
   }
   // Vorschau beim Verlegen

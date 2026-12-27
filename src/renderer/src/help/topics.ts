@@ -817,7 +817,7 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Bahnen laufen nur **waagerecht, senkrecht oder im 45°-Winkel**. Wird ein Bauteil verschoben, bekommt eine gedehnte Bahn einen 45°-Knick statt eines schiefen Stücks. Andere Winkel lassen sich unter „Regeln und Netzklassen" freischalten.' },
       { p: 'Ein **Via** setzt BoardLab nur dort, wo es den Abstand zu fremdem Kupfer, zu Bohrungen und zur Kante hält; sonst steht unten der Grund. Strg+Klick setzt es trotzdem.' },
       { h: 'Mehrere Bahnen parallel' },
-      { p: 'Mit **Umschalt+Klick** mehrere Startpads sammeln, dann ohne Umschalt weiterklicken: Die Bahnen laufen als Bündel im eingestellten Abstand.' },
+      { p: 'Mit **Umschalt+Klick** mehrere Startpads sammeln, dann ohne Umschalt weiterklicken: Die Bahnen laufen als Bündel im eingestellten Abstand. Rot heißt: Hier kämen sie sich oder fremdem Kupfer zu nah; so übernimmt Enter sie nicht (Umschalt+Enter setzt sie trotzdem).' },
       { tip: 'Oben neben der Breite steht ihre Herkunft: eigene, wie Netz, Netzklasse, wie Platine, Regel, Standard oder diese Bahn.' }
     ],
     see: ['layout-shove', 'layout-open', 'layout-rules', 'layout-current', 'layout-pour'], tour: 'route'
@@ -926,8 +926,8 @@ export const TOPICS: HelpTopic[] = [
     id: 'layout-coords', title: 'Auf genaue Koordinaten setzen', group: 'Layout',
     summary: 'Bauteile, Vias, Texte und Logos per Zahl an eine Stelle setzen oder um einen festen Weg verschieben – mit wählbarem Nullpunkt.',
     body: [
-      { steps: ['Ein Bauteil, ein Via, einen Text oder ein Logo anklicken.', 'Rechts unter **Auswahl** (bzw. bei der Beschriftung) **Position X / Y** eintippen – das Teil springt sofort dorthin. Bei Bauteilen gehen angeschlossene Leiterbahnen mit.', 'Bei Bauteilen auch die **Drehung** als Zahl, z. B. 45°.', 'Mehrere Teile gewählt: Weg in X und Y eintragen und **Verschieben um** – alles wandert genau so weit.'] },
-      { shot: 'layout-coords', caption: 'Kondensator C1 gewählt: Position und Drehung als Zahl', marks: { 1: 'Position X / Y und Drehung – eintippen, das Bauteil springt hin', 2: 'Nullpunkt der Koordinaten', 3: 'Das gewählte Bauteil' } },
+      { steps: ['Ein Bauteil, ein Via, einen Text oder ein Logo anklicken.', 'Rechts unter **Auswahl** (bzw. bei der Beschriftung) **Position X / Y** eintippen, Komma oder Punkt ist gleich. Mit **Enter** oder beim Verlassen des Felds springt das Teil dorthin, Esc verwirft die Eingabe. Bei Bauteilen gehen angeschlossene Leiterbahnen mit.', 'Bei Bauteilen auch die **Drehung** als Zahl, z. B. 45°.', 'Mehrere Teile gewählt: Weg in X und Y eintragen und **Verschieben um** – alles wandert genau so weit.'] },
+      { shot: 'layout-coords', caption: 'Kondensator C1 gewählt: Position und Drehung als Zahl', marks: { 1: 'Position X / Y und Drehung – eintippen, Enter setzt das Bauteil dorthin', 2: 'Nullpunkt der Koordinaten', 3: 'Das gewählte Bauteil' } },
       { list: ['**Nullpunkt** wählen: *Platine links unten* mit y nach oben (Standard), *links oben* mit y nach unten, oder *absolut* wie in der KiCad-Datei.', 'Die Statuszeile unten rechts zeigt die Mausposition im selben Bezug – so lassen sich Maße aus der Gehäusezeichnung direkt übernehmen.', 'Das Bauteil sitzt mit seinem **Ursprung** auf der Koordinate (bei KiCad-Footprints meist die Mitte), Texte mit ihrem Ankerpunkt, Logos mit der Mitte.'] },
       { tip: 'Für Befestigungslöcher, Stecker an der Gehäusekante oder Taster unter einer Frontplatte: Maß aus Fusion ablesen, Nullpunkt „links unten" wählen und eintippen.' }
     ],

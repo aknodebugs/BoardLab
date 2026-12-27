@@ -2,6 +2,7 @@
 // Reine Geometrie auf dem Board-Modell, ohne Oberfläche.
 import type { Board, Track, Vec2 } from '../model'
 import { corner45 } from './edit'
+import { segSeg } from './copper'
 
 const len = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
 const unit = (a: Vec2, b: Vec2): Vec2 => { const l = len(a, b) || 1; return { x: (b.x - a.x) / l, y: (b.y - a.y) / l } }
@@ -47,38 +48,82 @@ export function offsetPolyline(pts: Vec2[], off: number): Vec2[] {
 export interface BundleStart { at: Vec2; net: number; layer: string; w: number }
 export interface BundleRoute { net: number; layer: string; w: number; pts: Vec2[] }
 
+/** Ist ein Stück einer Bahn frei von fremdem Kupfer? Fehlt die Angabe, zählen nur die Bahnen des Bündels untereinander. */
+export type BundleFree = (r: { net: number; layer: string; w: number }, a: Vec2, b: Vec2) => boolean
+/** Verstöße eines Bündels: Bahnen, die sich näher kommen als `gap`, und Stücke, denen fremdes Kupfer im Weg liegt */
+export function bundleClashes(rs: BundleRoute[], gap: number, free?: BundleFree): number {
+  let n = 0
+  for (let i = 0; i < rs.length; i++) {
+    const A = rs[i]
+    if (free) for (let k = 1; k < A.pts.length; k++) if (!free(A, A.pts[k - 1], A.pts[k])) n++
+    for (let j = i + 1; j < rs.length; j++) {
+      const B = rs[j], need = A.w / 2 + gap + B.w / 2 - 1e-4
+      for (let k = 1; k < A.pts.length; k++) for (let m = 1; m < B.pts.length; m++) if (segSeg(A.pts[k - 1], A.pts[k], B.pts[m - 1], B.pts[m]).d < need) n++
+    }
+  }
+  return n
+}
+/**
+ * Bündel entlang `mid`: Jede Bahn läuft ab ihrem Startpunkt in Richtung des ersten Wegstücks, wechselt mit einem 45°-Stück
+ * auf ihren Platz und folgt dem Weg. Wechseln zwei Nachbarn in dieselbe Richtung, liegen die schrägen Stücke nur dann weit
+ * genug auseinander, wenn die vordere früher abbiegt: senkrecht zum Schrägen gemessen bleibt sonst nur Raster/√2.
+ * late: so spät wie möglich abbiegen (bis zum Anfang des Wegs), sonst frühestens `wait` hinter dem letzten Startpunkt.
+ */
+function lead(starts: BundleStart[], mid: Vec2[], u: Vec2, gap: number, late: boolean, wait: number): BundleRoute[] | null {
+  const n = left(u), o = mid[0], along = (p: Vec2) => (p.x - o.x) * u.x + (p.y - o.y) * u.y, side = (p: Vec2) => (p.x - o.x) * n.x + (p.y - o.y) * n.y
+  const l = starts.map((s, i) => ({ s, i, from: along(s.at), t: side(s.at), off: 0, turn: 0 })).sort((a, b) => a.t - b.t || a.i - b.i)
+  // Plätze: Mitte des Bündels liegt auf dem Weg
+  let run = 0
+  l.forEach((q, k) => { if (k) run += l[k - 1].s.w / 2 + gap + q.s.w / 2; q.off = run })
+  for (const q of l) q.off -= run / 2
+  const way = (q: typeof l[number]) => Math.abs(q.off - q.t), first = Math.max(...l.map(q => q.from))
+  for (const q of l) q.turn = late ? -way(q) : Math.max(q.from, first + wait)
+  // Staffelung: „dn" wandert zur kleineren Seite, „up" zur größeren; die jeweils vordere Bahn biegt zuerst ab
+  const slack = (k: number) => Math.SQRT2 * (l[k + 1].off - l[k].off) - (l[k + 1].t - l[k].t)
+  const dir = (q: typeof l[number]) => Math.abs(q.off - q.t) < 1e-9 ? 0 : Math.sign(q.off - q.t)
+  for (let r = 0; r < l.length; r++) for (let k = 0; k + 1 < l.length; k++) {
+    const A = l[k], B = l[k + 1], d = dir(A); if (!d || d !== dir(B)) continue
+    const early = d < 0 ? A : B, then = d < 0 ? B : A
+    if (late) early.turn = Math.min(early.turn, then.turn - slack(k)); else then.turn = Math.max(then.turn, early.turn + slack(k))
+  }
+  if (late && l.some(q => q.turn < q.from - 1e-9)) return null
+  const at = (s: number, t: number) => pt(o.x + u.x * s + n.x * t, o.y + u.y * s + n.y * t), end = Math.max(0, ...l.map(q => q.turn + way(q)))
+  const out: BundleRoute[] = new Array(starts.length)
+  for (const q of l) {
+    const there = q.turn + way(q), line = mid.length > 1 ? offsetPolyline(mid, q.off).slice(1) : [at(end, q.off)]
+    if (mid.length > 1 && there > along(line[0]) + 1e-6) return null // der Platz wäre erst hinter dem ersten Knick erreicht
+    out[q.i] = { net: q.s.net, layer: q.s.layer, w: q.s.w, pts: simplify([q.s.at, at(q.turn, q.t), at(there, q.off), ...line]) }
+  }
+  return out
+}
+
 /**
  * Mehrere Leiterbahnen gemeinsam führen. `path` ist der Weg der Bündelmitte (ab dem Sammelpunkt), `gap` der freie
  * Abstand zwischen benachbarten Bahnen. Jede Bahn läuft von ihrem Startpunkt 45°-geführt auf ihren Platz im Bündel
  * und folgt dann dem Weg. Die Reihenfolge im Bündel richtet sich nach der Lage der Startpunkte – so kreuzt nichts.
+ * Es gilt der erste Einlauf, bei dem alle Bahnen den Abstand halten: am Sammelpunkt einfädeln, sonst gleich hinter den
+ * Startpunkten zusammenrücken und gemeinsam zum Sammelpunkt laufen, zuletzt quer aus einer Reihe heraus. Geht keiner, kommt
+ * der mit den wenigsten Verstößen zurück – ob er taugt, sagt bundleClashes.
  */
-export function bundleRoutes(starts: BundleStart[], path: Vec2[], gap: number, diagFirst = false): BundleRoute[] {
-  const mid = simplify(path)
+export function bundleRoutes(starts: BundleStart[], path: Vec2[], gap: number, diagFirst = false, free?: BundleFree): BundleRoute[] {
+  const mid = simplify(path), half = starts.reduce((s, q) => s + q.w + gap, -gap) / 2
   if (!starts.length || !mid.length) return []
+  // Ein letztes Stück, das kürzer ist als der Versatz der inneren Bahn im Knick, liefe dort rückwärts: Das Bündel endet am Knick davor
+  while (mid.length > 2) { const [a, b, e] = mid.slice(-3), p = unit(a, b), q = unit(b, e), dot = p.x * q.x + p.y * q.y; if (len(b, e) > half * Math.abs(p.x * q.y - p.y * q.x) / Math.max(0.15, 1 + dot) + 0.05) break; mid.pop() }
+  const c = pt(starts.reduce((s, q) => s + q.at.x, 0) / starts.length, starts.reduce((s, q) => s + q.at.y, 0) / starts.length)
   // Richtung am Sammelpunkt: erstes Wegstück, sonst von der Mitte der Startpunkte zum Sammelpunkt (auf 45° gerastet)
-  const c = { x: starts.reduce((s, q) => s + q.at.x, 0) / starts.length, y: starts.reduce((s, q) => s + q.at.y, 0) / starts.length }
-  let u: Vec2
-  if (mid.length > 1) u = unit(mid[0], mid[1])
-  else { const a = Math.round(Math.atan2(mid[0].y - c.y, mid[0].x - c.x) / (Math.PI / 4)) * (Math.PI / 4); u = { x: Math.cos(a), y: Math.sin(a) } }
-  const n = left(u)
-  const order = starts.map((s, i) => ({ s, i, side: (s.at.x - c.x) * n.x + (s.at.y - c.y) * n.y })).sort((a, b) => a.side - b.side || a.i - b.i)
-  // Plätze: Mitte des Bündels liegt auf dem Weg
-  const pos: number[] = []; let run = 0
-  order.forEach((o, k) => { if (k) run += order[k - 1].s.w / 2 + gap + o.s.w / 2; pos.push(run) })
-  const shift = run / 2
-  const out: BundleRoute[] = new Array(starts.length)
-  order.forEach((o, k) => {
-    const off = pos[k] - shift
-    const line = mid.length > 1 ? offsetPolyline(mid, off) : [pt(mid[0].x + n.x * off, mid[0].y + n.y * off)]
-    // Einlauf gestaffelt: Äußere Bahnen treffen etwas später (beim Auffächern früher) auf ihren Platz – sonst lägen die
-    // schrägen Einlaufstücke nur im Abstand Raster/√2 nebeneinander.
-    const side = (o.s.at.x - mid[0].x) * n.x + (o.s.at.y - mid[0].y) * n.y
-    const st = (Math.SQRT2 - 1) * Math.abs(off) * (Math.abs(side) >= Math.abs(off) ? 1 : -1)
-    const join = pt(line[0].x + u.x * st, line[0].y + u.y * st)
-    const knee = corner45(o.s.at, join, diagFirst)
-    out[o.i] = { net: o.s.net, layer: o.s.layer, w: o.s.w, pts: simplify([o.s.at, knee, join, ...(st < 0 ? line : line.slice(1))]) }
-  })
-  return out
+  const snap = (a: number): Vec2 => { const k = Math.round(a / (Math.PI / 4)) * (Math.PI / 4); return { x: Math.cos(k), y: Math.sin(k) } }
+  const u = mid.length > 1 ? unit(mid[0], mid[1]) : snap(Math.atan2(mid[0].y - c.y, mid[0].x - c.x))
+  const span = Math.max(...starts.map(q => len(q.at, c))) + 2 * half + 0.5, WAIT = [0, 0.3, 0.6, 1, 1.5, 2.5, 4]
+  let best: { n: number; rs: BundleRoute[] } | null = null
+  const take = (rs: BundleRoute[] | null) => { if (!rs) return false; const n = bundleClashes(rs, gap, free); if (!best || n < best.n) best = { n, rs }; return !n }
+  const at = (m: Vec2[], dir: Vec2, late: boolean) => late ? take(lead(starts, m, dir, gap, true, 0)) : WAIT.some(w => take(lead(starts, m, dir, gap, false, w)))
+  /** Weg schon ab der Mitte der Startpunkte (über q) */
+  const from = (q: Vec2[], df: boolean) => { const e = q[q.length - 1], m = simplify([...q, corner45(e, mid[0], df), ...mid]); return m.length > 1 && at(m, unit(m[0], m[1]), false) }
+  const done = [!diagFirst, diagFirst].some(late => at(mid, u, late)) || [diagFirst, !diagFirst].some(df => from([c], df))
+    || [0, 1, 2, 3, 4, 5, 6, 7].map(k => snap(k * Math.PI / 4)).sort((a, b) => len(pt(c.x + a.x, c.y + a.y), mid[0]) - len(pt(c.x + b.x, c.y + b.y), mid[0]))
+      .some(v => [span, span * 2].some(h => from([c, pt(c.x + v.x * h, c.y + v.y * h)], diagFirst)))
+  return done || best ? best!.rs : []
 }
 
 export const routesToTracks = (routes: BundleRoute[]): Track[] =>

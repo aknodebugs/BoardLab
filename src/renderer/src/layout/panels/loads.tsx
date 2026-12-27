@@ -8,6 +8,7 @@ import { viaPlatingOf } from '@core/rules'
 import type { CalcPreset, CalcTab } from '../../calcTab'
 import { fmt } from '../../util'
 import type { Tool } from '../geo'
+import { num } from '../fields'
 
 /** Via-Bewertung in Worten: mit Stromverteilung der tatsächliche Strom, sonst nur die Abschätzung (Worst Case) */
 function viaText(n: NetLoad): string {
@@ -37,7 +38,7 @@ export function LoadPanel({ board, onChange, check, loads, cur, setCur, dT, setD
       <summary>Strom je Leiterbahn{check.failed ? ' (nicht geprüft)' : loads.length ? ` (${[...(weak ? [weak + ' zu schmal'] : []), ...(open ? [open + ' nicht bewertet'] : [])].join(', ') || 'passt'})` : ''}</summary>
       <div className="row newnet">
         <select value={cur.net} onChange={e => setCur({ ...cur, net: +e.target.value })}><option value={0}>– Netz wählen –</option>{netOptions}</select>
-        <input type="number" min={0.05} step={0.1} value={cur.a} title="Dauerstrom in A" onChange={e => { const n = parseFloat(e.target.value); if (Number.isFinite(n) && n > 0) setCur({ ...cur, a: n }) }} />
+        {num(cur.a, a => setCur({ ...cur, a }), 0.05, 0.1, 'Dauerstrom in A')}
         <button disabled={!cur.net} onClick={() => onChange({ ...board, rules: setNetCurrent(check.rules, board.nets[cur.net], cur.a) })}>A setzen</button>
       </div>
       <label className="field" title="Um wie viel sich die Leiterbahn gegenüber der Platine erwärmen darf. +10 °C ist der übliche, vorsichtige Wert."><span>Erwärmung bis</span><select value={dT} onChange={e => setDT(+e.target.value)}>{[10, 20, 30].map(k => <option key={k} value={k}>+{k} °C</option>)}</select></label>
