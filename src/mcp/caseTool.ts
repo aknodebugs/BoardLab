@@ -104,7 +104,7 @@ function changed(s0: CaseSettings, a: Args, res: CaseResult): CaseSettings {
     for (const o of a.openings) {
       const at = res.openings.find(x => x.key === o.key)
       if (!at) throw new Error(`Öffnung „${o.key}" gibt es nicht. ${res.openings.length ? `Vorhanden: ${res.openings.map(x => x.key).join(', ')}.` : 'Diese Platine hat keine Stecker, Taster oder LEDs mit Öffnung.'} Öffnungen entstehen aus den Bauteilen; ein freier Ausschnitt ohne Bauteil geht mit cutouts.`)
-      if (o.mode && !at.mode) throw new Error(`Öffnung ${o.key}: mode gibt es hier nicht, nur bei LEDs und Tastern im Deckel.`)
+      if (o.mode && !at.mode) throw new Error(`Öffnung ${o.key}: mode passt nicht hierher, nur zu LEDs und Tastern im Deckel.`)
       if (o.mode && !((at.what === 'led' && (o.mode === 'hole' || o.mode === 'pipe')) || (at.what === 'switch' && (o.mode === 'pass' || o.mode === 'cap')))) throw new Error(`Öffnung ${o.key}: mode "${o.mode}" passt nicht. hole und pipe gelten für LEDs, pass und cap für Taster.`)
       if (o.strain_relief !== undefined && at.what !== 'terminal') throw new Error(`Öffnung ${o.key}: Eine Zugentlastung gibt es nur an Klemmen.`)
       const { label: old, ...rest } = next[o.key] ?? {}, label = o.label === undefined ? old : o.label || undefined
