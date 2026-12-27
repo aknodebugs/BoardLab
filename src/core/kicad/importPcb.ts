@@ -28,6 +28,9 @@ const EDGE_MIN = 0.2
 /** Lagen ohne Kupfer im Formatstand 3 (2013), Nummern 16 bis 28; die Namen standen dort teils übersetzt */
 const TECH3 = ['B.Adhes', 'F.Adhes', 'B.Paste', 'F.Paste', 'B.SilkS', 'F.SilkS', 'B.Mask', 'F.Mask', 'Dwgs.User', 'Cmts.User', 'Eco1.User', 'Eco2.User', 'Edge.Cuts']
 
+/** Womit eine abgeschnittene Datei aufhört */
+const PIECE: Record<string, string> = { footprint: 'einem Bauteil', module: 'einem Bauteil', segment: 'einer Leiterbahn', arc: 'einer Leiterbahn', via: 'einem Via', zone: 'einer Kupferfläche', layers: 'der Lagenliste', setup: 'den Einstellungen', net: 'der Netzliste' }
+
 /** Kleinster Abstand der gefüllten Flächen zum Platinenrand; undefined, wenn alle mehr als 1 mm entfernt sind */
 function edgeGap(outline: Vec2[][], polys: Vec2[][]): number | undefined {
   const cells = new Map<number, [Vec2, Vec2][]>(), K = (x: number, y: number) => (x + 32768) * 65536 + y + 32768
@@ -42,9 +45,15 @@ function edgeGap(outline: Vec2[][], polys: Vec2[][]): number | undefined {
 }
 
 export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOptions = {}): Board {
-  const root = parseSExpr(text)[0]
+  const end = { open: 0 }, all = parseSExpr(text, end), root = all[0]
   if (!Array.isArray(root) || root[0] !== 'kicad_pcb') throw new Error('Keine gültige .kicad_pcb-Datei')
-  const warnings: string[] = [], version = num(child(root, 'version')?.[1], V5)
+  const warnings: string[] = []
+  // Abgebrochene Kopie: Das angefangene letzte Element hat unvollständige Maße und fällt weg, alles danach fehlt ohnehin
+  if (end.open) {
+    const last = end.open > 1 ? root.pop() : undefined, what = Array.isArray(last) ? PIECE[str(last[0])] ?? 'einer Zeichnung oder Angabe' : ''
+    warnings.push(`Die Datei ist abgeschnitten${what ? `, sie endet mitten in ${what}` : ''} – die Klammern gehen nicht auf. Alles danach fehlt, zum Beispiel Bauteile, Leiterbahnen oder Kupferflächen. Bitte neu kopieren oder in KiCad noch einmal speichern und nicht mit diesem Stand bestellen.`)
+  } else if (all.length > 1) warnings.push('In der Datei gehen die Klammern nicht auf: Hinter dem Ende der Platine steht noch etwas, das BoardLab nicht liest. Die Datei ist beschädigt, die Platine kann unvollständig sein. Bitte in KiCad noch einmal speichern.')
+  const version = num(child(root, 'version')?.[1], V5)
   if (version >= V_TRANSFORM) throw new Error(`Diese Datei ist in einem neueren Format als KiCad 10 gespeichert (Stand ${String(version).replace(/^(\d{4})(\d\d)(\d\d)$/, '$3.$2.$1')}). Bauteile sind darin anders abgelegt, BoardLab würde sie falsch setzen. Bitte eine Fassung aus KiCad 10 oder älter öffnen.`)
   if (version > KICAD_10) warnings.push('Die Datei stammt aus einer Entwicklungsversion nach KiCad 10. Neue Elemente darin kennt BoardLab möglicherweise nicht.')
   const project = opts.project ? readKicadProject(opts.project) : undefined

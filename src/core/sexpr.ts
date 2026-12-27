@@ -2,7 +2,8 @@
 import { realOf } from './import/number'
 export type SExpr = string | SExpr[]
 
-export function parseSExpr(src: string): SExpr[] {
+/** end.open: Listen, die am Dateiende noch offen sind (0 = vollständig). Mehr als 0 heißt: Die Datei hört mittendrin auf. */
+export function parseSExpr(src: string, end?: { open: number }): SExpr[] {
   const root: SExpr[] = []
   const stack: SExpr[][] = [root]
   const n = src.length
@@ -47,6 +48,7 @@ export function parseSExpr(src: string): SExpr[] {
       stack[stack.length - 1].push(src.slice(start, i))
     }
   }
+  if (end) end.open = stack.length - 1
   return root
 }
 

@@ -42,6 +42,16 @@ const area = (b: Board, l: string, net: string) => b.zones.filter(z => z.layer =
 /** Ist an dieser Stelle (Koordinaten wie in Altium, y nach oben) Kupfer einer Fläche? */
 const copper = (b: Board, l: string, x: number, y: number) => b.zones.some(z => z.layer === l && z.polys.some((p, i) => pointInPoly(x, -y, p) && !(z.holes?.[i] ?? []).some(h => pointInPoly(x, -y, h))))
 
+console.log('Abgeschnittene Textdatei')
+{
+  const line = (x: number) => rec('Track', { LAYER: 'TOP', NET: 1, X1: mil(x), Y1: mil(5), X2: mil(x + 5), Y2: mil(5), WIDTH: mil(0.25) }), t = new TextDecoder().decode(text([line(5), line(15), line(25)]))
+  const b = (s: string) => importAltiumPcbDoc(new TextEncoder().encode(s), 'Test'), RE = /^Die Datei ist abgeschnitten/, at0 = t.lastIndexOf('|RECORD=')
+  ok(!warned(b(t), RE) && !warned(b(t + '\r\n'), RE) && !warned(b(t.slice(0, at0)), RE), 'vollständig, mit und ohne letztes Zeilenende: kein Hinweis')
+  let silent = 0, odd = 0
+  for (let n = at0 + 1; n < t.length; n++) { const c = b(t.slice(0, n)); if (!warned(c, RE)) silent++; if (c.tracks.length !== 2) odd++ }
+  ok(!silent && !odd, `mitten in der letzten Zeile an jeder Stelle: ${silent}× ohne Hinweis, ${odd}× mit halber Bahn`)
+}
+
 console.log('Platine und Lagen')
 {
   ok(isAltiumPcbDoc(text([])) && !isAltiumPcbDoc(new TextEncoder().encode('(kicad_pcb (version 1))')), 'Textfassung wird erkannt')

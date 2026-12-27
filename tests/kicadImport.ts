@@ -5,6 +5,8 @@ import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { drillPos, padOutline, pointInPoly, polyArea } from '../src/core/geom'
 import { refillZones } from '../src/core/edit/pour'
 import { runDrc } from '../src/core/drc'
+import { importNotes } from '../src/core/import/notes'
+import { orderCheck } from '../src/core/export/order'
 import { textStrokes } from '../src/core/export/strokeFont'
 import { isPin, viaLayers, type Board, type Pad, type Shape, type TextItem, type Vec2 } from '../src/core/model'
 
@@ -43,6 +45,25 @@ ok(/neueren Format als KiCad 10.*16\.06\.2026/.test(err(file('', { v: 20260616 }
   const dev = load('', { v: 20260615 }), ten = load('', { v: V10 })
   ok(dev.footprints.length === 0 && warned(dev, /Entwicklungsversion nach KiCad 10/), '20260615 wird gelesen, mit Hinweis')
   ok(!ten.warnings.length, `KiCad 10 ohne Hinweis (${ten.warnings.join(' | ')})`)
+}
+
+console.log('Abgeschnittene Datei')
+{
+  const full = file(`(segment (start 10 10) (end 20 10) (width 0.3) (layer "F.Cu") (net 1)) (via (at 20 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1)) (segment (start 20 10) (end 30 10) (width 0.3) (layer "B.Cu") (net 1))`)
+  const cut = (n: number) => importKicadPcb(full.slice(0, n), 'test'), RE = /^Die Datei ist abgeschnitten/
+  ok(!warned(cut(full.length), /abgeschnitten|Klammern/), 'vollständige Datei: kein Hinweis')
+  // ab dem Ende der Kontur an jeder Stelle: immer ein Hinweis, nie eine Bahn oder ein Via mit halben Maßen
+  let silent = 0, odd = 0
+  for (let n = full.indexOf('(segment'); n < full.length; n++) {
+    const b = cut(n); if (!warned(b, RE)) silent++
+    if (b.tracks.some(t => !near(t.w, 0.3) || !t.net || !near(Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), 10)) || b.vias.some(v => !near(v.drill, 0.4) || !v.net)) odd++
+  }
+  ok(!silent && !odd, `an jeder Stelle abgeschnitten: ${silent}× ohne Hinweis, ${odd}× mit halben Maßen`)
+  ok(cut(full.indexOf('(via') + 30).tracks.length === 1 && warned(cut(full.indexOf('(via') + 30), /mitten in einem Via/), 'das angefangene Via fällt weg und ist genannt')
+  ok(warned(importKicadPcb(full.replace('(via ', ') (via '), 'test'), /Hinter dem Ende der Platine/), 'überzählige Klammer: Hinweis, dass etwas fehlt')
+  ok(importNotes(cut(full.length - 2).warnings)[0].level === 'wichtig' && importNotes(cut(full.length - 2).warnings)[0].topic === 'Datei', 'steht unter „wichtig"')
+  const item = orderCheck(cut(full.length - 2)).items.find(i => i.id === 'file-broken')
+  ok(item?.level === 'warn' && !orderCheck(cut(full.length)).items.some(i => i.id === 'file-broken'), 'auch die Bestellprüfung nennt es')
 }
 
 // ---------- Lagen ----------

@@ -6,6 +6,7 @@ import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { isFiducial } from '../model'
 import type { Finding } from '../checks'
+import { brokenFile } from '../import/notes'
 import { fiducialNeed } from '../edit/fiducials'
 import { fabBlockerList, isOutlineBlocker } from './gerber'
 import { bomLines, cplCorrection, cplParts, cplToCheck, LCSC_KEY, lcscOf } from './jlc'
@@ -162,6 +163,10 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   area('outline', board.outline.length, `Geschlossen${board.outline.length > 1 ? `, ${n(board.outline.length - 1, 'Ausschnitt', 'Ausschnitte')}` : ''}.`)
   area('data', Math.max(1, copper + pads), 'Gerber und Bohrdaten lassen sich erzeugen.')
   if (!blockers.length && !broken.has('data')) items.push({ level: 'ok', title: 'Fertigungsdaten', detail: 'Gerber und Bohrdaten lassen sich erzeugen; beim Erzeugen wird jede Datei gegen das Layout gegengeprüft.', area: 'data' })
+
+  // Aus einer beschädigten Datei können Teile fehlen, ohne dass die Regelprüfung etwas findet (eine Massefläche etwa)
+  const cut = brokenFile(board.warnings)
+  if (cut) items.push({ level: 'warn', id: 'file-broken', area: 'data', title: 'Die Platinendatei war beim Öffnen unvollständig', detail: cut })
 
   // 2 Regelprüfung
   const rules = rulesOf(board)

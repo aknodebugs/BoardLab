@@ -71,7 +71,7 @@ export function importAltiumPcbDoc(bytes: Uint8Array, name = 'Board'): Board {
   const file = openPcbFile(bytes), recs = file.props('Board6')
   if (!recs.length) throw new Error('In der Datei wurde kein Board gefunden (Stream „Board6" fehlt). Ist es wirklich eine PcbDoc?')
   const bp: Props = Object.assign({}, ...recs)
-  const st = readStack(bp), warnings: string[] = [...st.warnings], allCu = st.copperLayers
+  const st = readStack(bp), warnings: string[] = [...(file.cut ? ['Die Datei ist abgeschnitten, sie endet mitten in einem Satz. Alles danach fehlt. Bitte neu kopieren oder in Altium noch einmal speichern.'] : []), ...st.warnings], allCu = st.copperLayers
   const planeSet = st.planes.map(p => p.layer), signal = allCu.filter(l => !planeSet.includes(l))
   /** Lagen eines Objekts; Objekte auf „Multi-Layer" liegen auf allen Signallagen, unbenutzte Lagen entfallen */
   const layersOf = (id: number): string[] => { if (id === MULTI) return signal; const n = st.name(id); return /^(Mid|Plane|Multi)/.test(n) ? [] : [n] }

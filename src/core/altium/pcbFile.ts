@@ -49,6 +49,8 @@ export interface PcbFile {
   props(dir: string, skip?: number): Props[]
   /** Binäre Sätze mit ihren Teilstücken */
   records(dir: string, cb: (type: number, subs: Part[], b: Uint8Array, dv: DataView) => void): void
+  /** Textfassung: Die letzte Zeile hört mittendrin auf */
+  cut?: boolean
 }
 
 /** Beginnt die Datei wie die Textfassung einer Altium-Platine? */
@@ -56,15 +58,31 @@ export const isAltiumAscii = (b: Uint8Array): boolean => /^\uFEFF?\s*\|RECORD=Bo
 /** Satzart der Textfassung → Name des Stroms in der Binärdatei */
 const STREAM: Record<string, string> = { component: 'components6', componentbody: 'componentbodies6', class: 'classes6', via: 'vias6', text: 'texts6', differentialpair: 'differentialpairs6' }
 
+/**
+ * Endet die Textfassung mitten in einer Zeile? Altium schließt jede Zeile ab. Fehlt das Zeilenende am Schluss, gilt der letzte
+ * Satz als abgebrochen, wenn er mitten in einem Namen oder Wert aufhört oder ihm Angaben fehlen, die alle Sätze seiner Art haben. Netz,
+ * Bauteil und Fläche fehlen auch in vollständigen Sätzen (einzelnes Pad) und zählen dabei nicht; Regeln tragen ohnehin je Art andere.
+ */
+function cutLine(lines: string[]): boolean {
+  const last = lines[lines.length - 1]; if (!last.trim()) return false
+  const kind = (l: string) => /^\W*RECORD=([^|]*)/i.exec(l)?.[1].toUpperCase(), k = kind(last), end = last.slice(last.lastIndexOf('|') + 1), i = end.indexOf('=')
+  if (!k || i < 0 || /^\W*RECORD=/i.test(end)) return true
+  const p = parseProps(last), key = end.slice(0, i).trim().toUpperCase(), v = end.slice(i + 1), like = lines.slice(0, -1).filter(l => kind(l) === k).map(parseProps)
+  if (!like.length) return !v || /\dmi?$|\.$|^(T|TR|TRU|F|FA|FAL|FALS)$/.test(v)
+  return k !== 'RULE' && Object.keys(like[0]).some(x => !(x in p) && !/^(NET|COMPONENT|POLYGON)$/.test(x) && like.every(q => x in q)) || [/mil$/i, /^(TRUE|FALSE)$/i].some(re => !re.test(v) && like.some(q => key in q) && like.every(q => !(key in q) || re.test(q[key])))
+}
+
 function openText(bytes: Uint8Array): PcbFile {
-  const by = new Map<string, Props[]>()
-  for (const line of win.decode(bytes).split(/\r?\n/)) {
+  const by = new Map<string, Props[]>(), lines = win.decode(bytes).split(/\r?\n/)
+  const cut = cutLine(lines)
+  if (cut) lines.pop()
+  for (const line of lines) {
     if (!line.includes('|')) continue
     const p = parseProps(line), k = (p.RECORD ?? '').toLowerCase(); if (!k) continue
     const s = STREAM[k] ?? k + 's6', name = k === 'board' ? 'board6' : s
     if (!by.has(name)) by.set(name, []); by.get(name)!.push(p)
   }
-  return { ascii: true, stream: () => undefined, model: () => undefined, props: dir => by.get(dir.toLowerCase()) ?? [], records: () => {} }
+  return { ascii: true, cut, stream: () => undefined, model: () => undefined, props: dir => by.get(dir.toLowerCase()) ?? [], records: () => {} }
 }
 
 export function openPcbFile(bytes: Uint8Array): PcbFile {
