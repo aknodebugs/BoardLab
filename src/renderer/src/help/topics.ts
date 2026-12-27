@@ -604,7 +604,7 @@ export const TOPICS: HelpTopic[] = [
     summary: 'Bauteile aus der Bibliothek holen, platzieren, drehen und mit Werten versehen.',
     body: [
       { shot: 'schematic', caption: 'Der Schaltplan-Editor', marks: { 1: 'Werkzeuge: Auswahl, Bauteil, Baustein, Draht, Netzname, Versorgung', 2: 'Zeichenfläche – Raster 1,27 mm', 3: 'Prüfung und Netze des Schaltplans', 4: 'Übernahme auf die Platine' } },
-      { steps: ['**Bauteil …** (B) öffnet die Bibliothek. Symbol suchen, „In den Schaltplan setzen" wählen.', 'Das Symbol hängt am Mauszeiger: **R** dreht, **X** spiegelt, ein Klick setzt es ab. Esc beendet.', 'Mit **Auswahl** (S) ein Bauteil anklicken: rechts stehen Bezeichner, Wert und Footprint zum Ändern.', 'Ziehen verschiebt – angeschlossene Drähte gehen mit.', 'Ziehen auf freier Fläche spannt einen **Rahmen** auf und wählt alles darin. Die Ansicht verschiebst du mit der rechten oder mittleren Maustaste.'] },
+      { steps: ['**Bauteil …** (B) öffnet die Bibliothek. Symbol suchen, „In den Schaltplan setzen" wählen.', 'Das Symbol hängt am Mauszeiger: **R** dreht, **X** spiegelt, ein Klick setzt es ab. Esc beendet.', 'Mit **Auswahl** (S) ein Bauteil anklicken: rechts stehen Bezeichner, Wert und Footprint zum Ändern.', 'Ziehen (oder die Pfeiltasten) verschiebt. Die Verbindungen bleiben, wie sie waren: Angeschlossene Drähte gehen mit und werden bei Bedarf neu geführt. Würde ein Zug Netze verbinden oder trennen, bleibt das Bauteil stehen, und unten steht warum.', 'Ziehen auf freier Fläche spannt einen **Rahmen** auf und wählt alles darin. Die Ansicht verschiebst du mit der rechten oder mittleren Maustaste.'] },
       { tip: 'Ohne Footprint kann ein Bauteil nicht auf die Platine. Rechts unter „Auswahl" steht ein Knopf, der die Bibliothek zur Footprint-Wahl öffnet.' }
     ],
     see: ['sch-print', 'sch-wire', 'sch-blocks', 'sch-sync', 'library'], tour: 'design'
@@ -652,13 +652,15 @@ export const TOPICS: HelpTopic[] = [
         '**Pin-Arten gegeneinander:** zwei Ausgänge auf einem Netz, Ausgang gegen Versorgung, zwei Regler-Ausgänge zusammen, Gegentakt-Ausgang an einer Open-Collector-Leitung (Fehler); Ausgang mit bidirektionalem oder Tri-State-Pin (Hinweis). Je Netz erscheint eine Zeile mit den beiden Pins und ihrer Art.',
         '**Versorgung ohne Quelle:** Ein Versorgungspin (VCC, VIN, GND …) hängt an einem Netz, an dem weder ein Regler-Ausgang noch ein Stecker, eine Klemme oder eine Batterie sitzt. Ein Prüfpunkt ist keine Quelle.',
         '**Nur Eingänge:** Ein Netz verbindet ausschließlich Eingänge – niemand legt den Pegel fest. Prüfpunkte zählen nicht als Quelle. Hängt ein Kondensator daran, bleibt die Prüfung still.',
+        '**Kurzschluss über Netznamen:** Masse an einer Versorgung oder zwei verschiedene Spannungen an einem Draht (Fehler). Zwei Namen für dasselbe Netz, etwa AGND und GND, sind ein Hinweis.',
+        '**Fester Ausgang:** Ein Gegentakt-Ausgang liegt direkt an Masse oder an der eigenen Versorgung (Hinweis).',
         '**Beschalteter NC-Pin:** Ein Pin, der laut Symbol frei bleiben muss, ist angeschlossen.',
         '**Offene Pins, einzelne Anschlüsse, lose Drähte, doppelte oder fehlende Bezeichner, fehlende Footprints.**'
       ] },
       { h: 'Kein PWR_FLAG nötig' },
       { p: 'Ein Hilfssymbol an der Versorgung brauchst du nicht. BoardLab erkennt die Quelle selbst: **Stecker, Klemmen und Batterien** speisen ihr Netz, und die Versorgung gilt als weitergereicht über **Sicherung, Drossel, Ferrit, Diode, Widerstand, Schalter, Brücke und Transistor** – also auch hinter einem Verpolschutz oder der Drossel eines Schaltreglers.' },
       { tip: 'Ein Pin, der absichtlich frei bleibt, bekommt mit **✕ offen** eine Marke – dann meldet ihn die Prüfung nicht mehr.' },
-      { warn: 'Die Prüfung stützt sich auf die Pin-Arten aus der Bibliothek. Sind sie dort falsch eingetragen (häufig bei „passiv" gezeichneten Reglern), kann eine Meldung fehlen. Das Datenblatt bleibt maßgeblich.' }
+      { warn: 'Die Prüfung stützt sich auf die Pin-Arten aus der Bibliothek. Sind sie dort falsch eingetragen kann eine Meldung fehlen. Regler, deren Pins alle „passiv" gezeichnet sind, erkennt sie an Typ und Pinnamen. Das Datenblatt bleibt maßgeblich.' }
     ],
     see: ['pin-names', 'sch-wire', 'sch-connect', 'sch-number', 'checks']
   },
@@ -683,7 +685,7 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Nach Löschen, Kopieren und Umbauen haben die Bezeichner Lücken und springen über das Blatt. **Neu nummerieren** zählt je Buchstabe (R, C, U …) wieder von 1 an.' },
       { steps: ['Im Schaltplan rechts unter **Bezeichner** auf **Neu nummerieren …** klicken.', '**zeilenweise** (von oben, in jeder Zeile von links nach rechts) oder **spaltenweise** wählen.', 'Die Liste zeigt jede Änderung (`R7 → R2`). Ein Klick auf eine Zeile springt zum Bauteil.', '**Übernehmen** – oder **Abbrechen**, dann bleibt alles, wie es war.'] },
-      { list: ['Die **Platine zieht mit**: Bauteile behalten Lage, Seite und Kupfer, nur der Name ändert sich. Ein Abgleich ist danach nicht nötig.', 'Mehrteilige Bauteile (U1A, U1B) zählen als eines.', 'Netznamen, die aus einem Bezeichner gebildet sind (`Net-(R7-2)`), werden mit umbenannt – auch in Netzklassen, Längengruppen und Stromangaben.', 'Versorgungssymbole haben keinen Bezeichner und bleiben unberührt.', 'Ein Schritt in **Rückgängig** (Strg+Z) nimmt alles zurück.'] },
+      { list: ['Die **Platine zieht mit**: Bauteile behalten Lage, Seite und Kupfer, nur der Name ändert sich. Ein Abgleich ist danach nicht nötig.', 'Mehrteilige Bauteile (U1A, U1B) zählen als eines.', 'Netznamen, die aus einem Bezeichner gebildet sind (`Net-(R7-2)`), werden mit umbenannt – auch in Netzklassen, Längengruppen und Stromangaben.', '**Freigaben und Eingaben ziehen mit**: hingenommene Meldungen, Leistungen, Kühlkörper, Ströme, Schalter der Simulation, Prüfstand und Inbetriebnahme.', 'Dasselbe gilt, wenn du ein **einzelnes Bauteil umbenennst** (rechts unter „Auswahl"). Liegt der neue Name auf der Platine schon, ändert sich nur der Schaltplan, und das wird gesagt.', 'Versorgungssymbole haben keinen Bezeichner und bleiben unberührt.', 'Ein Schritt in **Rückgängig** (Strg+Z) nimmt alles zurück.'] },
       { tip: 'Erst die Bauteile auf dem Blatt ordnen, dann nummerieren – so findet man R12 später auch neben R11.' }
     ],
     see: ['sch-erc', 'sch-eco', 'sch-basics']
@@ -703,7 +705,7 @@ export const TOPICS: HelpTopic[] = [
       ] },
       { list: [
         '**Gleiche zusammenfassen**: Bauteile mit gleichem Wert und gleicher Bauform stehen in einer Zeile (`R1–R4, R7`). Eine Eingabe gilt dann für alle. Weichen Werte innerhalb ab, steht „(verschieden)" in der Zelle.',
-        '**Positionen** in der Kopfzeile zählen wie die Stückliste: bestückte Bauteile mit gleichem Wert, gleicher Bauform und gleicher LCSC-Nummer sind eine Position. Eine zusammengefasste Zeile mit verschiedenen Nummern sind also mehrere Positionen.',
+        '**Positionen** in der Kopfzeile zählen wie die Stückliste: bestückte Bauteile mit gleichem Wert, gleicher Bauform und gleicher LCSC-Nummer sind eine Position. Die Schreibweise zählt nicht (`10k`, `10 kΩ`). Eine zusammengefasste Zeile mit verschiedenen Nummern sind also mehrere Positionen.',
         '**ohne LCSC-Nr.** zeigt wie die Bestellampel auch Bauteile, deren Nummer nur im Schaltplan steht: Stückliste und Bestellung lesen die Platine.',
         '**Auswahl**: Klick wählt eine Zeile, Umschalt+Klick einen Bereich, Strg+Klick schaltet einzelne Zeilen dazu. Strg+A wählt alle sichtbaren.',
         '**Sortieren**: Klick auf eine Spaltenüberschrift, ein zweiter Klick dreht die Reihenfolge um.',
@@ -727,15 +729,15 @@ export const TOPICS: HelpTopic[] = [
       { shot: 'sch-connect', caption: 'Verbinden per Text und Fähnchen der Live-Prüfung', marks: { 1: 'Verbindungen eintippen, Strg+Enter führt aus', 2: 'Ergebnis je Zeile: ✓ erledigt, ✗ mit Grund', 3: 'Fähnchen am Bauteil: gelb = Hinweis, nah herangezoomt mit Text', 4: 'Auswahl ×N vervielfältigen' } },
       { h: 'Verbinden per Text' },
       { p: 'Rechts unter **Verbinden per Text** eine Zeile je Verbindung eintippen. Pins heißen `Bauteil.Pin` – mit Nummer (`R1.2`) oder Namen (`U1.SDA`, `D1.A`, `D1.K`).' },
-      { list: ['`R1.2 > D1.A` – Draht zwischen zwei Pins (auch `-`, `->` oder Leerzeichen). Der Weg wird automatisch um Bauteile herum geführt.', '`GND: D1.K, U1.GND` – alle Pins an ein Netz. Bei GND, +3V3, +5V, VBUS … setzt BoardLab ein Versorgungssymbol, sonst einen Netznamen.', 'Mehrere Zeilen oder mit `;` getrennt. Liegen zwei Pins weit auseinander, verbindet BoardLab sie über Netznamen statt über einen langen Draht.'] },
+      { list: ['`R1.2 > D1.A` – Draht zwischen zwei Pins (auch `-`, `->`, `→` oder Leerzeichen). Der Weg wird automatisch um Bauteile herum geführt.', '`GND: D1.K, U1.GND` – alle Pins an ein Netz. Heißen mehrere Pins gleich, kommen alle dran; das Ergebnis nennt sie. Netznamen dürfen einen Punkt oder ein Komma enthalten (`+3.3V: …`). Bei GND, +3V3, +5V, VBUS … setzt BoardLab ein Versorgungssymbol, sonst einen Netznamen.', 'Mehrere Zeilen oder mit `;` getrennt. Liegen zwei Pins weit auseinander, verbindet BoardLab sie über Netznamen statt über einen langen Draht.'] },
       { tip: 'Ein Tippfehler bricht nichts ab: Jede Zeile wird einzeln ausgeführt und unten mit ✓ oder ✗ samt Grund gemeldet – bei einem unbekannten Pin stehen die vorhandenen Pins dabei.' },
       { h: 'Vervielfältigen (×N)' },
       { shot: 'sch-dup', caption: 'Eine LED mit Vorwiderstand ×3', marks: { 1: 'Anzahl und Richtung, dann „Kopieren"', 2: 'Kopien mit neuen Bezeichnern R2…R4, D2…D4', 3: 'Jede Kopie hat ihr eigenes Netz (LED_2, LED_A_2 …), GND bleibt gemeinsam' } },
       { steps: ['Mit **Auswahl** auf freier Fläche einen **Rahmen** um die Gruppe ziehen (Umschalt fügt hinzu).', 'Rechts unter „Auswahl" die **Anzahl** eintragen und **→** (nebeneinander) oder **↓** (untereinander) wählen.', '**Kopieren** – Bauteile bekommen neue Bezeichner, Drähte, Netznamen und Versorgung kommen mit.'] },
-      { p: 'Netznamen, die nur innerhalb der Gruppe vorkommen, bekommen je Kopie eine Nummer – sonst wären alle Kopien miteinander verbunden. Netze, die aus der Gruppe hinausführen (ein Bus, ein gemeinsames Signal), bleiben gemeinsam.' },
+      { p: 'Netznamen, die nur innerhalb der Gruppe vorkommen, bekommen je Kopie eine Nummer – sonst wären alle Kopien miteinander verbunden. Versorgung und Netze, die aus der Gruppe hinausführen (ein Bus, ein gemeinsames Signal), bleiben gemeinsam. Nach dem Kopieren steht da, welche Netze gemeinsam sind und welche getrennt.' },
       { h: 'Live-Prüfung am Bauteil' },
       { p: 'Während du zeichnest, prüft BoardLab typische Fehler und zeigt sie als **Fähnchen** direkt am Bauteil. Sie stehen auch in der Liste „Prüfung" (mit ⚑) – ein Klick springt hin.' },
-      { list: ['LED an einer Versorgung **ohne Vorwiderstand**.', 'I²C-Leitung (SDA/SCL) **ohne Pull-up** zur Versorgung.', 'Netz mit Versorgungspins, aber **ohne Quelle** (kein Regler, kein Versorgungssymbol, kein Stecker).', 'IC-Versorgungspin **ohne Abblockkondensator** zu GND.'] }
+      { list: ['LED an einer Versorgung **ohne Vorwiderstand** – auch hinter einem Transistor oder in einer Reihe von LEDs.', 'I²C-Leitung (SDA/SCL) **ohne Pull-up** zur Versorgung. Widerstandsnetzwerke zählen mit; ist ihre Belegung unbekannt, steht dort „nicht geprüft“.', 'Netz mit Versorgungspins, aber **ohne Quelle** (kein Regler, kein Versorgungssymbol, kein Stecker).', 'IC-Versorgungspin **ohne Abblockkondensator** zu GND.'] }
     ],
     see: ['sch-wire', 'sch-blocks']
   },
@@ -767,6 +769,7 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Statt blind zu überschreiben, zeigt BoardLab zuerst jede Abweichung als eigene Zeile. Nur angehakte Zeilen werden übernommen.' },
       { list: ['**hinzufügen** – Bauteil steht im Schaltplan, fehlt auf der Platine. Es landet rechts neben der Platine.', '**entfernen** – Bauteil liegt nur auf der Platine. Standardmäßig **nicht** angehakt, weil das oft Absicht ist (Befestigungslöcher, Testpunkte, Logos).', '**Wert** und **Bauform** – mit **→ Platine** gilt der Schaltplan, mit **→ Schaltplan** wird der Schaltplan an die Platine angepasst (Rückannotation). Eine getauschte Bauform sitzt an derselben Stelle, mit gleicher Drehung und Seite.', '**Netz umbenennen** – alle Pads eines Netzes heißen jetzt anders. Leiterbahnen, Vias und Flächen bleiben angeschlossen, nichts muss neu verlegt werden.', '**Pads in ein anderes Netz** – einzelne Pins wurden umverdrahtet. Hängt an einem solchen Pad eine Leiterbahn, die sonst nirgends hinführt, wandert sie mit. Verbindet sie dagegen noch Pads des alten Netzes, ist die Zeile rot markiert: Bahnen, Vias und Flächen gehen mit der Mehrheit ihrer Pads. Wo Kupfer danach zwei Netze verbindet, nennt es ein Hinweis, und die Regelprüfung zeigt einen Kurzschluss. Diese Bahn neu führen.', 'Netzklasse, Strom, Farbe, Längengruppe und Differenzpaar ziehen beim Umbenennen mit. Zwei vertauschte Netze lassen sich nur zusammen übernehmen.'] },
+      { p: 'Verbindet der Schaltplan Masse mit einer Versorgung oder zwei Spannungen miteinander, steht das rot über der Liste. Übernehmen geht dann erst mit dem Häkchen **Das ist Absicht**.' },
       { tip: 'Strg+Z im Layout oder Schaltplan nimmt den ganzen Abgleich in einem Schritt zurück.' },
       { warn: 'Pins ohne passendes Pad (z. B. Symbol mit Pins A/K, Footprint mit 1/2) stehen unter der Liste. Dann passt Symbol und Footprint nicht zusammen – im Schaltplan den richtigen Footprint wählen.' }
     ],
@@ -1941,7 +1944,7 @@ export const TOPICS: HelpTopic[] = [
     id: 'bom-prices', title: 'Stückliste mit Preisen: je Bauteil und gesamt', group: 'Bestellen',
     summary: 'Die Stückliste zeigt zu jeder Position den Stückpreis, die Summe je Platine und die Summe für die ganze Bestellung – oben zusammengefasst mit Rüstgebühr.',
     body: [
-      { p: 'Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfassung, in der Tabelle hat jede Position drei Preisspalten. Gleiche Bauteile (gleicher Wert, gleiche Bauform, gleiche LCSC-Nummer) sind eine Position.' },
+      { p: 'Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfassung, in der Tabelle hat jede Position drei Preisspalten. Gleiche Bauteile (gleicher Wert, gleiche Bauform, gleiche LCSC-Nummer) sind eine Position, auch wenn der Wert verschieden geschrieben ist. Trägt eine Nummer zwei verschiedene Werte, bleiben es zwei Zeilen, und die Bestellampel meldet es.' },
       { shot: 'bom-prices', caption: 'Stückliste der Demo-Platine mit Preisen für 50 Platinen', marks: { 1: 'Zusammenfassung: Bauteile je Platine, ganze Bestellung, Summe; bei Extended-Teilen dazu die Rüstgebühr', 2: 'Für wie viele Platinen gerechnet wird', 3: 'Je Position: Stückpreis mit Staffel, Summe je Platine (Anzahl × Stückpreis), Summe der Bestellung' } },
       { list: [
         '**Stückpreis**: Preis eines einzelnen Bauteils, mit der Staffel, die für die ganze Bestellung gilt („ab 100 St.“). Wer 4 Widerstände je Platine braucht und 50 Platinen bestellt, bekommt den Preis für 200 Stück.',
@@ -2071,9 +2074,11 @@ export const TOPICS: HelpTopic[] = [
     id: 'library', title: 'Bibliothek: Symbole, Footprints, Online-Teile', group: 'Bibliothek',
     summary: 'KiCad-Bibliothek durchsuchen, Teile von LCSC holen, eigene Bauteile anlegen.',
     body: [
-      { steps: ['**Bibliothek** in der Kopfzeile öffnen.', 'Oben die Quelle wählen: Symbole, Footprints, eigene Bauteile oder die Online-Suche (LCSC).', 'Suchbegriff eingeben – mehrere Wörter grenzen ein (`0603 widerstand`).', 'Rechts die Vorschau; darunter **In den Schaltplan setzen** oder **Auf Platine platzieren**.'] },
+      { steps: ['**Bibliothek** in der Kopfzeile öffnen.', 'Oben die Quelle wählen: Symbole, Footprints, eigene Bauteile oder die Online-Suche (LCSC).', 'Suchbegriff eingeben – mehrere Wörter grenzen ein (`0603 widerstand`). Übliche deutsche Wörter gehen auch, und Bindestriche dürfen fehlen (`SOT23`). Passt nichts ganz, zeigt die Liste Ähnliches.', 'Rechts die Vorschau; darunter **In den Schaltplan setzen** oder **Auf Platine platzieren**.'] },
+      { p: 'Baugrößen wie `0603` sind Zollmaße, wie bei JLCPCB. Bei Bauteilen mit beiden Maßen im Namen steht das Zollmaß in der Liste dabei.' },
+      { p: '**Jetzt aktualisieren** beim JLC-Sortiment ersetzt die gespeicherte Liste erst, wenn die neue da ist. Ohne Netz bleibt der alte Stand, mit Datum.' },
       { tip: 'Ein Teil von LCSC bringt Footprint, Schaltsymbol, 3D-Modell und Teilenummer gleich mit.' },
-      { tip: 'Eigene Bauteile entstehen aus wenigen Angaben (Pinzahl, Raster, Padgröße) – sinnvoll, wenn es das Gehäuse nirgends gibt.' }
+      { tip: 'Eigene Bauteile entstehen aus wenigen Angaben (Pinzahl, Raster, Padgröße) – sinnvoll, wenn es das Gehäuse nirgends gibt. Zweireihig gehen gerade Zahlen, dazu 3 (wie SOT-23) und 5 (wie SOT-23-5); andere über die freie Pad-Tabelle.' }
     ],
     see: ['sch-basics', 'layout-move']
   }
