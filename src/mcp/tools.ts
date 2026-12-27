@@ -59,6 +59,8 @@ export const INSTRUCTIONS = (live: boolean) => [
 ].join('\n')
 
 /** Farbe '¦#rrggbb'; "" entfernt sie */
+/** Hinweise an das KI-Programm: arbeitet außerhalb von BoardLab (EasyEDA, Bestand im Netz) und kann dort Vorhandenes entfernen */
+const OUTSIDE = /^easyeda_|^release_check$/, CLEARS = new Set(['easyeda_schematic', 'easyeda_board', 'easyeda_push'])
 const color = z.union([z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Farbe als "#rrggbb", z. B. "#ff8800"'), z.literal('')])
 const pinList = z.array(z.string()).describe('Pins in der Form "Bezeichner.Pinnummer", z. B. ["R1.2", "U1.3"]')
 type Shape = Record<string, z.ZodTypeAny>
@@ -75,7 +77,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     names.push(name)
     const changes = mode === false || mode === 'replace'
     // eigenständig: unbekannte Angaben ablehnen statt still übergehen; in der App nachsichtig (kleine lokale Modelle)
-    server.registerTool(name, { description, inputSchema: (hooks.live ? shape : z.strictObject(shape)) as T, annotations: { readOnlyHint: mode === true, ...(mode === true ? {} : { destructiveHint: mode === 'replace' }), openWorldHint: false } }, (async (a: unknown, extra?: { requestId?: string | number }) => {
+    server.registerTool(name, { description, inputSchema: (hooks.live ? shape : z.strictObject(shape)) as T, annotations: { readOnlyHint: mode === true, ...(mode === true ? {} : { destructiveHint: mode === 'replace' || CLEARS.has(name) }), openWorldHint: OUTSIDE.test(name) } }, (async (a: unknown, extra?: { requestId?: string | number }) => {
       const say = <R extends { content: object[] }>(r: R): R => { for (const text of hooks.news?.() ?? []) r.content.push({ type: 'text' as const, text }); return r }
       try {
         const call = () => run((a ?? {}) as z.infer<z.ZodObject<T>>) ?? {}

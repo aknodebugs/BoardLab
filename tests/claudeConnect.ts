@@ -77,6 +77,7 @@ try {
     ok((await connectClaude('antigravity', older, want, '')).ok && !!json(was).mcpServers.boardlab && !!json(file(older)).mcpServers.boardlab, 'ältere Fassung mit eigener Datei: beide Stellen')
     ok(JSON.stringify(JSON.parse(snippet(want)).mcpServers.boardlab) === JSON.stringify(want), 'Abschnitt für andere Programme ist gültiges JSON mit demselben Startbefehl')
     ok(aiName('antigravity-client') === 'Antigravity' && aiName('claude-ai') === 'Claude' && aiName('') === 'Claude' && nameAi('Claudes Stand: Claude wartet, Claude Code und Claude-Abo bleiben.', 'Antigravity') === 'Antigravitys Stand: Antigravity wartet, Claude Code und Claude-Abo bleiben.', 'die Oberfläche nennt das Programm, das wirklich arbeitet')
+    ok(aiName(' Mein\n\u202eProgramm ') === 'Mein Programm' && aiName('x'.repeat(200)).length === 30, 'fremder Programmname: ohne Steuerzeichen und kurz')
   }
 
   console.log('Vermittler (hält die Verbindung bei Updates)')

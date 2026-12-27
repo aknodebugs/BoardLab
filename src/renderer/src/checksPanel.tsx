@@ -108,9 +108,11 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
   const importRows = findings.filter(isImport), firstImport = findings.findIndex(isImport)
   // Befunde mit Ort: Klick zeigt die Stelle im Layout, F8 springt zum nächsten
   const where = (f: Finding) => !!onShow && (!!f.at || (f as CheckRow).sch && !!f.refs?.length || !!f.refs?.some(r => board.footprints.some(p => p.ref === r)))
+  // der Ruf von außen (openChecksTab) hängt seit dem Aufbau: Er braucht den Namen der Platine, die jetzt offen ist
+  const nameNow = useRef(board.name); nameNow.current = board.name
   const [cur, setCurRaw] = useState(lastBoard === board.name ? lastCur : -1)
   /** gleich merken: Der Sprung ins Layout baut diese Ansicht im selben Zug ab */
-  const setCur = (i: number) => { lastCur = i; lastBoard = board.name; setCurRaw(i) }
+  const setCur = (i: number) => { lastCur = i; lastBoard = nameNow.current; setCurRaw(i) }
   const setArea = (a: Area) => { lastArea = a; lastCur = -1; setAreaRaw(a); setCur(-1) }
   const show = (i: number) => { setCur(i); onShow?.(findings[i]) }
   const groups = useMemo(() => groupFindings(findings), [findings]), alike = useMemo(() => alikeFindings(findings, groups), [findings, groups])

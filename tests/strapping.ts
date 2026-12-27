@@ -124,6 +124,7 @@ console.log('ESP32')
 {
   const esp = (value: string, pins: Record<string, string>, more: PartDef[] = [], lib?: string) => { const b = build([ic(value, { '3V3': '+3V3', GND: 'GND', ...pins }, 'U1', lib), ...more]); return esp32Rules(b, netVoltages(b)) }
   ok(espChip({ value: 'ESP32-P4NRW32', props: {}, lib: '', ref: 'U1' } as unknown as Footprint) === 'esp32p4' && ESP_RULES.esp32p4.uart.join() === '37,38', 'ESP32-P4 bekannt')
+  ok(esp('ESP32-WROOM-32E', { EN: 'E', IO5: 'B' }).some(x => x.rule === 'esp32-en') && ['ESP32_DEV_BOARD', 'HUZZAH32', 'TTGO LoRa32', 'ESP32-S3-Zero'].every(n => !esp(n, { EN: 'E', IO5: 'B' }).some(x => /nicht angeschlossen/.test(x.title))), 'offener EN-Pin: Fehler am Modul, nicht an fertigen Boards mit eigenem Pull-up')
   ok(esp('ESP32-P4', { GPIO35: 'B' }, [two('R1', '10k', 'B', 'GND')]).some(x => x.rule === 'esp32-strap' && x.severity === 'error'), 'P4: Pull-down an GPIO35 verhindert den Start')
   ok(!esp('ESP32-P4', { GPIO35: 'B' }, [two('R1', '10k', 'B', '+3V3')]).some(x => x.rule === 'esp32-strap'), 'P4: Pull-up an GPIO35 in Ordnung')
   ok(esp('ESP32-WROOM-32E', { IO5: 'B' }, [two('R1', '10k', 'B', 'GND')]).every(x => x.rule !== 'esp32-strap' || x.severity === 'info'), 'ESP32: Pull-down an GPIO5 ändert nur das SDIO-Timing – Hinweis, kein Fehler')

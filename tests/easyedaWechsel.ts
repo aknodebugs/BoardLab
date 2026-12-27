@@ -68,6 +68,8 @@ async function main() {
     ok(pointKey(P('Bahn A ↔ R1 Pad 2: 0,072 mm, verlangt 0,102 mm')) === pointKey(P('Bahn A ↔ R1 Pad 2: 0,09 mm, verlangt 0,102 mm')) && pointKey(P('R1 offen')) !== pointKey(P('R2 offen')) && pointKey(P('3V3 offen')) !== pointKey(P('5V offen')), 'anderer Messwert ist derselbe Befund, anderes Teil oder Netz nicht')
     const one = compareRounds(null, [P('a'), P('b')]), two = compareRounds(one.round, [P('b'), P('c')])
     ok(two.round.n === 2 && two.fixed.join() === 'a' && two.fresh[0].text === 'c' && two.stayed[0].text === 'b', 'behoben, neu, geblieben')
+    const same = [1, 2, 3].map(i => P(`Bahn A ↔ Pad: 0,0${i} mm, verlangt 0,2 mm`)), many = compareRounds(null, same); ok(many.fresh.length === 1 && /\(3-mal\)$/.test(many.fresh[0].text) && compareRounds(many.round, same.slice(0, 1)).stayed.length === 1, 'dreimal derselbe Verstoß: einmal genannt, mit der Zahl')
+    ok(copperFor({ ...board, vias: [{ ...(board.vias[0] ?? { net: 0, d: 0.6, drill: 0.3 }), at: { x: 5, y: 5 }, span: ['B.Cu', 'F.Cu'] }] }, []).vias.length === 1, 'Via von unten nach oben angegeben ist ein normales Via')
     const er = ercPoints([{ rule: 'ONENETNAME', type: 'warn', net: 'GND、3V3', items: [] }, { rule: 'CHECKFLOATPIN', type: 'warn', net: '', items: ['U1.1'] }, { rule: 'CHECKFLOATPIN', type: 'warn', net: '', items: ['U1.2'] }])
     ok(er[0].level === 'error' && /GND und 3V3/.test(er[0].text) && er.length === 2 && /U1\.1, U1\.2/.test(er[1].text), 'zwei Netznamen an einer Leitung sind ein Fehler; offene Pins stehen zusammen')
     const dr = drcPoints([{ type: 'SMD Pad to Track', rule: 'Clearance Error', a: 'Track (VBUS): e292', b: 'SMD Pad (GND): e6e36', is: '0.072mm', min: '>= 0.152mm', layer: 'Top Layer', x: 100, y: -50 }])[0]
