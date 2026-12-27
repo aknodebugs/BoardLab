@@ -4,11 +4,11 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 ## Inhalt
 
-**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
+**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
 **Ansicht:** [3D-Ansicht](#t-view) · [Aussehen und Aufbau der Platine](#t-view-board) · [Beschriftung in der Ansicht: alle Texte in einer Liste](#t-view-labels) · [Echte 3D-Modelle automatisch zuordnen](#t-auto-models) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
 
-**Schaltplan:** [Schaltplan: Bauteile setzen und verschieben](#t-sch-basics) · [Schaltplan ansehen, drucken und als PDF speichern](#t-sch-print) · [Schaltplan: verdrahten, Netze benennen, Versorgung](#t-sch-wire) · [Schaltplan-Prüfung: Pin-Arten, Versorgung, offene Pins](#t-sch-erc) · [Pinnamen: woher sie kommen und warum sie zählen](#t-pin-names) · [Bezeichner neu nummerieren](#t-sch-number) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields) · [Schaltplan schneller: per Text verbinden, vervielfältigen, Live-Prüfung](#t-sch-connect) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Vom Schaltplan auf die Platine](#t-sch-sync) · [Abgleich Schaltplan ↔ Platine (Änderungsliste)](#t-sch-eco)
+**Schaltplan:** [Rechtsklick-Menü und geteilte Ansicht](#t-split-view) · [Schaltplan: Bauteile setzen und verschieben](#t-sch-basics) · [Schaltplan ansehen, drucken und als PDF speichern](#t-sch-print) · [Schaltplan: verdrahten, Netze benennen, Versorgung](#t-sch-wire) · [Schaltplan-Prüfung: Pin-Arten, Versorgung, offene Pins](#t-sch-erc) · [Pinnamen: woher sie kommen und warum sie zählen](#t-pin-names) · [Bezeichner neu nummerieren](#t-sch-number) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields) · [Schaltplan schneller: per Text verbinden, vervielfältigen, Live-Prüfung](#t-sch-connect) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Vom Schaltplan auf die Platine](#t-sch-sync) · [Abgleich Schaltplan ↔ Platine (Änderungsliste)](#t-sch-eco)
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Sacklöcher und verdeckte Vias](#t-blind-vias) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen und Anzeige](#t-layout-layers) · [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
@@ -50,15 +50,30 @@ Das Symbol mit dem geteilten Rechteck oben rechts (oder **Strg+B**) blendet die 
 
 Siehe auch: [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Hilfe und Tutorials benutzen](#t-help) · [Tastenkürzel](#t-shortcuts)
 
+<a id="t-modes"></a>
+### Arbeitsmodi: weniger Schritte in der Leiste
+
+*Oben in der linken Leiste wählst du, welche Schritte zu sehen sind.*
+
+- **Prüfen & Bestellen**: Ansicht, Prüfung, Messen, Stückliste & Export. Für eine fertige Platine.
+- **Entwickeln & Layout**: dazu Schaltplan, Layout, Gehäuse und Strom & Wärme.
+- **Experte / Alles**: alle Schritte, auch EMV.
+
+Ein Modus blendet nur aus. Am Projekt ändert sich nichts, und geprüft wird immer alles. Meldet ein ausgeblendeter Schritt einen **Fehler**, erscheint er trotzdem in der Leiste. Ein Sprung zu einer Stelle und die Suche (**Strg+K**) erreichen weiter jeden Schritt.
+
+Die Nummern der Schritte bleiben in jedem Modus gleich. Die Auswahl merkt sich BoardLab auf diesem Rechner.
+
+Siehe auch: [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Befehlspalette (Strg+K)](#t-palette) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
+
 <a id="t-head-bar"></a>
 ### Kopfleiste: Freigaben, vier Häkchen und Elektrik
 
 *Die Zeile über der Platine zeigt, was freigegeben ist, was die Prüfungen sagen und ob die Leiterbahnen ihren Strom tragen.*
 
-Die Zeile steht in jedem Schritt über der Arbeitsfläche. Ein Klick auf einen Eintrag öffnet eine Karte. **Esc** oder derselbe Knopf schließt sie.
+Die Zeile steht in jedem Schritt über der Arbeitsfläche. Sie zeigt nur den Stand. Ein Klick auf ein Häkchen oder **Elektrik** öffnet den Schritt **Prüfung** an der passenden Stelle. Die **Freigaben** öffnen eine Karte.
 
-![Die Kopfleiste mit geöffneter Karte „Elektrik"](img/head-bar.jpg)
-*Die Kopfleiste mit geöffneter Karte „Elektrik"*
+![Die Kopfleiste, rechts der Reiter „Elektrik" im Schritt Prüfung](img/head-bar.jpg)
+*Die Kopfleiste, rechts der Reiter „Elektrik" im Schritt Prüfung*
 
 **1** Freigaben · **2** Vier Häkchen, daneben der Knopf „Elektrik" · **3** Ströme und Differenzpaare; ein „?" heißt: Angabe fehlt
 
@@ -69,11 +84,11 @@ Die Zeile steht in jedem Schritt über der Arbeitsfläche. Ein Klick auf einen E
 - **Regeln**: Abstände, Leiterbahnen, Sperrbereiche, Netzspannung.
 - **Fertigung**: Bohren, Fräsen, Lötstopp, Druck und Bestücken.
 
-**Grün** heißt: alles geprüft, kein Befund. **Gelb** heißt Warnung, **Rot** heißt Fehler. Ein **Strich** heißt: kein Befund, aber mindestens eine Prüfung ist unvollständig, weil eine Angabe fehlt. Ein **leerer Kreis** heißt: noch nicht geprüft oder nichts zu prüfen. Ein Klick auf einen Befund in der Karte springt zur Stelle.
+**Grün** heißt: alles geprüft, kein Befund. **Gelb** heißt Warnung, **Rot** heißt Fehler. Ein **Strich** heißt: kein Befund, aber mindestens eine Prüfung ist unvollständig, weil eine Angabe fehlt. Ein **leerer Kreis** heißt: noch nicht geprüft oder nichts zu prüfen. In der Prüfung springt ein Klick auf den Befund zur Stelle, **← Prüfung** in der Kopfleiste führt zurück.
 
 #### Elektrik
 
-Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Spannungen und die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.
+Der Reiter zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Spannungen und die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.
 
 - **≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück, bei gerechneten Leistungsflächen mit dem Strom je Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.
 - Neben dem Strom steht seine Herkunft: am Netz eingetragen, aus Strom & Wärme, aus der Simulation oder aus der Netzklasse. Es gilt der größere Wert.
@@ -843,11 +858,18 @@ Die Suche läuft nach dem Öffnen im Hintergrund, in dieser Reihenfolge:
 
 Unter **Ansicht → Modelle** steht „x von y mit echtem Modell". Nicht bestückte Teile, Prüfpunkte, Passermarken, Löcher, Lötbrücken und Logos zählen nicht mit.
 
+#### Woran man Platzhalter erkennt
+
+- Ein **Platzhalter** ist durchscheinend und hat eine orange Kante. Höhe und Form sind aus Bauform und Pads geschätzt.
+- Solange ein Modell gesucht oder geladen wird, steht an seinem Platz nur ein grauer Umriss.
+- Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab.
+- Vor dem Speichern als STEP oder Bild steht dort, wie viele Platzhalter dabei sind.
+
 #### Wenn ein Modell fehlt
 
 - Die Liste der Bauteile ohne echtes Modell nennt je Bauform den Grund.
 - **Datei zuweisen …** gilt für alle Bauteile mit dieser Bauform, auch auf anderen Platinen.
-- **Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Das wird mit dem Projekt gespeichert.
+- **Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Platzhalter. Das wird mit dem Projekt gespeichert.
 - **Erneut suchen** fragt Bibliothek und EasyEDA noch einmal.
 
 Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm.
@@ -996,6 +1018,28 @@ BoardLab schätzt, wie warm es im Gehäuse wird, mit einem Wärmenetz statt eine
 Siehe auch: [3D-Ansicht](#t-view) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
 
 ## Schaltplan
+
+<a id="t-split-view"></a>
+### Rechtsklick-Menü und geteilte Ansicht
+
+*Mit der rechten Maustaste zwischen Schaltplan und Layout springen oder beide nebeneinander zeigen.*
+
+#### Rechtsklick
+
+1. Werkzeug **Auswahl** (S) nehmen und im Layout oder Schaltplan mit der rechten Maustaste auf ein Bauteil, einen Pin, eine Leiterbahn oder einen Draht klicken.
+2. **… im Schaltplan zeigen** und **… im Layout zeigen** springen zum selben Teil oder Netz.
+3. **Netz hervorheben** lässt das Netz in allen Ansichten leuchten.
+4. Ist schon ein zweites Netz gewählt oder am Namen erkannt, lässt sich beides **als Differenzpaar eintragen**.
+
+Ziehen mit der rechten Maustaste verschiebt weiter die Ansicht. Beim Verlegen und Zeichnen bricht der Rechtsklick ab wie bisher.
+
+#### Nebeneinander
+
+1. **Geteilt** in der Leiste des Schaltplans oder das geteilte Fenster in der Leiste des Layouts drücken.
+2. Bearbeitet wird im gewählten Schritt. Die andere Ansicht **läuft mit**: Ein Klick dort wählt aus und zeigt dasselbe Teil oder Netz auf beiden Seiten.
+3. **Hier bearbeiten** oder ein Doppelklick tauscht die Rollen.
+
+Siehe auch: [Layout: Überblick](#t-layout) · [Schaltplan: Bauteile setzen und verschieben](#t-sch-basics) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Längenabgleich und Differenzpaare](#t-layout-length)
 
 <a id="t-sch-basics"></a>
 ### Schaltplan: Bauteile setzen und verschieben
@@ -1911,10 +1955,13 @@ Siehe auch: [Strom je Leiterbahn](#t-layout-current) · [Regeln und Netzklassen]
 
 #### Differenzpaare
 
-1. Heißen Netze wie `USB_DP`/`USB_DM`, `D+`/`D−`, `CANH`/`CANL` oder `…_P`/`…_N`, bietet BoardLab sie als **Paar** an – **übernehmen** drücken.
-2. **Abstand** ist der freie Spalt zwischen den beiden Bahnen, **Breite** die Bahnbreite im Paar (0 = wie eingestellt). Beides liefert der **Rechner** unter Impedanz. Masse neben dem Paar misst BoardLab an der Platine und rechnet sie mit.
-3. Mit dem Werkzeug **Leiterbahn** auf ein Pad des Paars klicken: Der Partner startet am Nachbarpad mit, beide laufen im festen Abstand. Kurz vor dem Ziel mit Doppelklick beenden und die letzten Stücke einzeln verlegen.
-4. **Unterschied bis** ist der erlaubte Längenunterschied; **Angleichen** verlängert das kürzere Netz.
+1. Heißen Netze wie `USB_DP`/`USB_DM`, `D+`/`D−`, `CANH`/`CANL` oder `…_P`/`…_N`, steht das Paar unter **Am Namen erkannt** – **Übernehmen** drücken. Bekannt sind USB, Ethernet, HDMI, PCI Express, MIPI, LVDS, SATA, CAN und RS-485.
+2. Tragen die Netze keine sprechenden Namen, sucht BoardLab nach Pinnamen an Buchse, Übertrager, PHY und Transceiver. Das steht unter **Vermutet, bitte prüfen** und wird nie von allein übernommen.
+3. Von Hand: im Layout je eine Leiterbahn beider Netze auswählen, dann **… als Differenzpaar eintragen**.
+4. **Schnittstelle** und **Zielimpedanz** lassen sich je Paar ändern. Die meisten Zielwerte sind Richtwerte; das Datenblatt des Bausteins geht vor. CAN und RS-485 sind langsam: Länge und Impedanz sind dort auf der Platine unkritisch.
+5. **Abstand** ist der freie Spalt zwischen den beiden Bahnen, **Breite** die Bahnbreite im Paar (0 = wie eingestellt). Beides liefert der **Rechner** unter Impedanz. Masse neben dem Paar misst BoardLab an der Platine und rechnet sie mit.
+6. Mit dem Werkzeug **Leiterbahn** auf ein Pad des Paars klicken: Der Partner startet am Nachbarpad mit, beide laufen im festen Abstand. Kurz vor dem Ziel mit Doppelklick beenden und die letzten Stücke einzeln verlegen.
+7. **Unterschied bis** ist der erlaubte Längenunterschied; **Angleichen** verlängert das kürzere Netz.
 
 > 💡 **Tipp:** Gemessen wird der **Signalweg** von Bauteil zu Bauteil, in Vias der Höhenunterschied der benutzten Lagen. Stichleitungen zu Prüfpunkten, Widerständen und Kondensatoren zählen nicht mit. Hängen mehr als zwei Bauteile am Netz, gilt der längste Weg; der Zeiger auf dem Eintrag zeigt, von wo nach wo. Lässt sich kein eindeutiger Weg bestimmen, steht dort „Summe aller Bahnen“.
 
@@ -2138,12 +2185,12 @@ Siehe auch: [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-a
 <a id="t-net-volts"></a>
 ### Spannung an einem Netz eintragen
 
-*Die Karte „Elektrik" zeigt je Netz die Spannung und woher sie kommt. Eine eigene Angabe geht vor.*
+*Der Reiter „Elektrik" im Schritt Prüfung zeigt je Netz die Spannung und woher sie kommt. Eine eigene Angabe geht vor.*
 
 Viele Prüfungen brauchen die Spannung: Hält der Kondensator sie aus, wird der Widerstand zu warm, passt der Pegel? BoardLab leitet sie aus Netznamen, Reglern und Steckern her. Wo das nicht geht, bleibt die Prüfung offen.
 
-![Spannungen in der Karte „Elektrik"](img/net-volts.jpg)
-*Spannungen in der Karte „Elektrik"*
+![Spannungen im Reiter „Elektrik"](img/net-volts.jpg)
+*Spannungen im Reiter „Elektrik"*
 
 **1** Netz, Spannung und Herkunft · **2** Spannung für ein weiteres Netz eintragen
 
@@ -2166,7 +2213,7 @@ Fehlt eine Angabe, rechnet BoardLab nicht einfach mit einer Annahme weiter. Der 
 #### So wird mehr geprüft
 
 - Versorgungsnetze mit ihrer Spannung benennen: `+12V`, `3V3`.
-- Den Dauerstrom je Netz eintragen, in der Karte **Elektrik** oder unter **Strom je Leiterbahn**.
+- Den Dauerstrom je Netz eintragen, im Reiter **Elektrik** der Prüfung oder unter **Strom je Leiterbahn**.
 - Die Nennspannung in den Wert schreiben: „10 µF 25 V".
 - Mit Schaltplan arbeiten oder eine Datei öffnen, die Pinnamen enthält.
 - Datenblattwerte eintragen oder das Datenblatt einlesen.
@@ -2242,7 +2289,7 @@ Die Probe steht im Schritt **Prüfung** im Reiter **Belastung** und startet auf 
 - **Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung
 - **Last blockiert**, **Einschalten** und **analoge Wege**
 
-Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du in der Karte **Elektrik** je Netz ein.
+Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du im Reiter **Elektrik** je Netz ein.
 
 Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.
 

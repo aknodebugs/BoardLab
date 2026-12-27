@@ -217,9 +217,9 @@ const SHOTS = {
     return { 1: q('.le-count'), 2: q('.dlg .segs'), 3: q('.dlg .stackpic'), 4: q('.dlg .pricebox'), 5: box(all('.dlg label.field')) }`,
   'length': `
     await loadDemo(); await tab('Layout'); await sleep(1500);
-    await fold('Längen'); await click('Paar USB', '.le-side details', 600);
-    let d = await fold('Längen'); const inp = all('input', d).filter(i => !i.type || i.type === 'text');
-    setVal(inp[0], 'PWM'); await sleep(100); setVal(inp[1], 'PWM_*'); await sleep(300);
+    await fold('Längen'); await click('Übernehmen', '.le-side details[open]', 600);
+    let d = await fold('Längen'); const by = p => all('input', d).find(i => i.placeholder.startsWith(p));
+    setVal(by('Neue Gruppe'), 'PWM'); await sleep(100); setVal(by('Netze:'), 'PWM_*'); await sleep(300);
     await click('Gruppe anlegen', '.le-side details', 900);
     d = await fold('Längen');
     const groups = all('.lengroup', d), form = all('.netclass', d).find(x => !x.classList.contains('lengroup')), of = t => groups.find(g => new RegExp(t).test(g.textContent + all('input', g).map(i => i.value).join()));

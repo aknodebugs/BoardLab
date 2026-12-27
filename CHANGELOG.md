@@ -3,7 +3,9 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
-## 0.11.0 (in Arbeit)
+## 0.11.0
+
+Enthält auch alles, was für 0.10.2 vorgesehen war; diese Version ist nicht erschienen.
 
 ### Neu
 - **Platzhalter in 3D sind erkennbar:** Bauteile ohne echtes Modell sind durchscheinend und haben eine orange Kante; solange ein Modell lädt, steht dort nur ein Umriss. Ein Schild zählt echte Modelle und Platzhalter, „Nur Platzhalter hervorheben“ blendet die echten ab.
@@ -15,10 +17,6 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Drei Arbeitsmodi:** „Prüfen & Bestellen“, „Entwickeln & Layout“ und „Experte / Alles“ blenden Schritte der linken Leiste aus. Beim ersten Start fragt BoardLab einmal; wer es schon benutzt, behält alles. Ein Schritt mit Fehlern bleibt immer sichtbar.
 - **Alle Befunde an einer Stelle:** Häkchen und „Elektrik“ in der Kopfleiste zeigen nur noch den Stand und öffnen die Prüfung am passenden Bereich. Dort stehen jetzt auch Schaltplan-Befunde und jede einzelne Stelle der Regelprüfung, dazu ein Knopf zurück aus dem Layout.
 - **Warnung vor dem Speichern** als STEP oder Bild, wenn Platzhalter dabei sind.
-
-## 0.10.2 (in Arbeit)
-
-### Neu
 - **Was vor dem Bestellen noch fehlt, steht am Urteil:** Sind Bestand, Katalogabgleich oder Fertigungsdateien noch nicht geprüft, nennt „Bestellfertig“ das direkt mit.
 - **Platinen mit mehr als 15 Kupferlagen** lassen sich verlegen; bisher brach der Verleger ab.
 
