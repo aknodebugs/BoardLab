@@ -119,7 +119,10 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
     if (v > 60) return open('Netz- und Hochspannung kommt nicht auf die Platine', 'Fertige, geprüfte Geräte außerhalb verwenden; Anschluss durch eine Elektrofachkraft.')
     if (v >= p.vMin * 0.98 && v <= p.vMax * 1.02 || near(nom, v, 0.03)) return yes('Eingangsspannung')
     if (r.rails.some(x => near(x, v, 0.02))) return yes('Versorgungsschiene')
+    if (near(r.motorVoltage, v) && has(c, 'j_esc1')) return taken('Spannung der Motoren; die Regler hängen direkt am Akku, nicht an der Platine')
     if (near(r.motorVoltage, v)) return c.plan.blocks.some(b => /^motor/.test(b.block.id)) ? yes('Motorspannung') : open('kein passender Motortreiber im Plan', 'Fertiges Motortreiber-Modul außen anschließen.')
+    // Regler hängen direkt am Akku, ein Schrittmotortreiber regelt den Strom: Beide Nennspannungen muss die Platine nicht liefern
+    if (/schrittmotor|stepper|nema/.test(around) && has(c, 'stepper') && v < p.vMin) return taken('Nennspannung des Schrittmotors; der Treiber begrenzt den Strom, nicht die Spannung')
     if (near(r.anaRange, v) && has(c, 'ana_in')) return yes('Messbereich der Analogeingänge')
     if (near(r.loadVoltage, v)) return taken('Lastspannung – siehe Hinweise')
     if (/relais|kontakt/.test(around) && v <= 30 && has(c, 'relay')) return taken('Spannung am Relaiskontakt')
