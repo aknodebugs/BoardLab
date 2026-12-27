@@ -20,7 +20,7 @@ import { ampsFromWatts, autoPowers, effectivePowers, type AutoPower } from '../t
 import { netCurrents } from '../current/ampacity'
 import { fetNets, isFet, limitCtx } from '../review/derating'
 import { polarityFet, switchedNets } from '../review/feeds'
-import { isLatching, passiveOf } from '../circuit/kinds'
+import { isLatching, isSwitchPart, passiveOf } from '../circuit/kinds'
 import { simPartOf } from '../sim/translate'
 import { espChip, isMcuName } from '../parts/mcuPins'
 import { GND_RE } from '../netNames'
@@ -1088,7 +1088,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     // Taster
     // K und S stehen auch für Relais und Schütze (Spule an GND): K nur mit eindeutigem Text, Relais nie
     const isButton = (x: Footprint) => { const t = `${x.value} ${x.lib}`; return /^(SW|S|BTN|K)$/.test(prefixOf(x)) && !/rel(ay|ais)|sch(ü|ue)tz|contactor/i.test(t) && (prefixOf(x) !== 'K' || /tast|button|switch|push|tact|(^|[^A-Z])SW[_\d]/i.test(t)) }
-    for (const f of board.footprints.filter(x => placed(x) && isButton(x))) {
+    for (const f of board.footprints.filter(x => placed(x) && (isButton(x) || isSwitchPart(simPartOf(board, x, pkgs.get(x.ref)))))) {
       const ps = realPads(f)
       const nets = [...new Set(ps.map(p => p.net).filter(Boolean))]
       if (nets.length !== 2 || !nets.some(isGnd)) continue

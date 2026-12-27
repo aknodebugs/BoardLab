@@ -254,10 +254,10 @@ function sourced(c: BringupChecklist, name: string) {
   // Knopfzelle: 3 V statt „selbst festlegen"; Schiebeschalter wird umgelegt, nicht gedrückt
   {
     const c = run(make([['BT1', 'CR2032', 'Battery:BatteryHolder_Keystone_3034_1x20mm', [['1', 'BAT'], ['2', 'GND']]], ['U5', 'DS3231MZ', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', [['6', 'BAT'], ['5', 'GND'], ['2', '+5V']]], j('+5V'),
-      ['SW1', 'MSK12C02', 'Button_Switch_SMD:SW_SPDT_PCM12', [['1', 'GND'], ['2', 'MODE']]], ['SW2', 'TS-1187A', 'Button_Switch_SMD:SW_SPST', [['1', 'GND'], ['2', 'KEY']]]]))
+      ['SW1', 'MSK12C02', 'Button_Switch_SMD:SW_SPDT_PCM12', [['1', 'GND'], ['2', 'MODE']]], ['SW2', 'TS-1187A', 'Button_Switch_SMD:SW_SPST', [['1', 'GND'], ['2', 'KEY']]], ['KEY1', 'TS-1187A', 'Button_Switch_SMD:SW_SPST', [['1', 'GND'], ['2', 'BOOT']]]]))
     const s = c.supply.find(x => x.net === 'BAT'), t = (id: string) => steps(c, 'func').find(x => x.id === id)?.text ?? ''
     ok(near(s?.v, 3) && !/selbst festlegen/.test(s?.vText ?? 'selbst festlegen'), `Knopfzelle CR2032: ${s?.vText} einstellen`)
-    ok(/SW1 umlegen/.test(t('if:btn:SW1')) && /SW2 drücken/.test(t('if:btn:SW2')), 'Schiebeschalter umlegen, Taster drücken')
+    ok(/SW1 umlegen/.test(t('if:btn:SW1')) && /SW2 drücken/.test(t('if:btn:SW2')) && /KEY1 drücken/.test(t('if:btn:KEY1')), 'Schiebeschalter umlegen, Taster drücken')
   }
   // Schnittstellen: beide Rollen nötig; Relais ist kein Taster
   {

@@ -371,7 +371,7 @@ function ClearanceCalc({ ctx }: { ctx: Ctx }) {
     {ctx.board && (iec || !mains.length) && <>
       {iec && <>
         <Seg value={s.basic ? 'basis' : 'plus'} options={[['plus', 'verstärkt'], ['basis', 'Basisisolierung']]} onPick={k => set({ basic: k === 'basis' })} />
-        <div className="hint">Regel mit {mm(need)}: Kriechstrecke nach IEC 60664-1, Überspannungskategorie {ovc === 3 ? 'III' : 'II'} aus den Regeln der Platine. Verstärkt, wenn die andere Seite berührbar ist, z. B. über USB oder Taster.</div>
+        <div className="hint">Regel mit {mm(need)}{all[s.col] > iec.creep[s.basic ? 0 : 1] ? ' nach der gewählten Zeile, mehr als die' : ':'} Kriechstrecke nach IEC 60664-1, Überspannungskategorie {ovc === 3 ? 'III' : 'II'} aus den Regeln der Platine. Verstärkt, wenn die andere Seite berührbar ist, z. B. über USB oder Taster.</div>
       </>}
       <label className="check line" title="Setzt auch den Abstand zwischen Netzen derselben Klasse, z. B. L gegen N"><input type="checkbox" checked={s.inner} onChange={e => set({ inner: e.target.checked })} />auch zwischen den Netzen der Klasse</label>
       <ApplyRule ctx={ctx} tab="clearance" newName={iec ? 'Netzspannung' : `${nf(s.volts, 1)} V`} values={k => ({ clearance: need, ...(s.inner && k !== 'base' ? { inner: needIn } : {}), atLeast: true })} />
