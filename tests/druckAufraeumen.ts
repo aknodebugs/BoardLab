@@ -1,0 +1,59 @@
+// Bestückungsdruck von den Pads nehmen: Zeichnungen enden davor, Bezeichner rücken daneben, Zeichen für Pin 1 und Polung bleiben.
+// Start: npx tsx tests/druckAufraeumen.ts
+import './fixtures/heim'
+import { runDrc } from '../src/core/drc'
+import { flipFootprint, rotateFootprint } from '../src/core/edit/edit'
+import { newText } from '../src/core/edit/finish'
+import { tidySilk, tidyText } from '../src/core/edit/silkTidy'
+import { rotate } from '../src/core/geom'
+import type { Board, Graphic, Vec2 } from '../src/core/model'
+import { Session } from '../src/mcp/session'
+import { Bau } from './golden/kit'
+
+let failed = 0
+const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : '  FEHLER  '}${m}`); if (!c) failed++ }
+const near = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y) < 0.01
+const line = (x0: number, y0: number, x1: number, y1: number): Graphic => ({ layer: 'F.SilkS', shape: { t: 'line', a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, w: 0.15 } })
+/** Zeichnung in Koordinaten der Bauform hinzufügen */
+function draw(b: Board, ref: string, l: Graphic[], fresh = false) {
+  const f = b.footprints.find(x => x.ref === ref)!, to = (p: Vec2) => { const r = rotate(p, f.rot); return { x: f.at.x + r.x, y: f.at.y + r.y } }
+  const world = l.map((g): Graphic => ({ ...g, shape: g.shape.t === 'line' ? { ...g.shape, a: to(g.shape.a), b: to(g.shape.b) } : g.shape.t === 'circle' ? { ...g.shape, c: to(g.shape.c) } : g.shape }))
+  f.graphics = [...(fresh ? [] : f.graphics), ...world]; f.localGraphics = [...(fresh ? [] : f.localGraphics), ...l]
+}
+const silk = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' && /Pad/.test(v.text)), refs = (b: Board) => silk(b).flatMap(v => v.refs ?? [])
+{
+  const m = new Bau('Druck', 40, 30)
+  m.put('R=10k', 'R1', 10, 10, 'A B', { rot: 90 }).put('C=100n', 'C1', 20, 10, 'A GND').put('LED=rot', 'D1', 30, 10, 'GND A').put('SMA=SS14', 'D2', 10, 22, 'A B').put('R=1k', 'R2', 25, 22, 'A B', { side: 'bottom' })
+  // Balken quer über beide Pads; Rahmen um den Kondensator dicht am Pad
+  draw(m.b, 'R1', [line(-1.6, 0, 1.6, 0)]); draw(m.b, 'C1', [line(-1.25, -0.55, 1.25, -0.55), line(-1.25, 0.55, 1.25, 0.55)])
+  // Punkt an Pin 1 auf dem Pad (gefüllt) und Kathodenbalken, der nur auf dem Pad liegt
+  draw(m.b, 'D1', [{ layer: 'F.SilkS', shape: { t: 'circle', c: { x: -0.94, y: 0.3 }, r: 0.2, w: 0.1, fill: true } }]); draw(m.b, 'D2', [line(-2, -0.85, -2, 0.85)], true)
+  const i = m.b.footprints.findIndex(f => f.ref === 'C1'); m.b.footprints[i].texts.push(newText('C1', { x: 20.8, y: 10 }, 1, 'F.SilkS'))
+  const b = m.b, r = tidySilk(b), f = (x: Board, ref: string) => x.footprints.find(q => q.ref === ref)!
+  ok(['R1', 'C1', 'D1', 'D2'].every(x => refs(b).includes(x)), 'vorher liegt an vier Bauteilen Druck auf Pads')
+  ok(r.cut.join() === 'R1,C1' && !refs(r.board).some(x => /^(R1|C1)$/.test(x)), `gekürzt: ${r.cut.join()}; danach meldet die Regelprüfung dort nichts mehr`)
+  const rest = f(r.board, 'R1').graphics.slice(-1)[0].shape, own = f(r.board, 'R1'), at = f(b, 'R1').at
+  ok(rest.t === 'line' && near({ x: (rest.a.x + rest.b.x) / 2, y: (rest.a.y + rest.b.y) / 2 }, at) && Math.hypot(rest.a.x - rest.b.x, rest.a.y - rest.b.y) > 0.2, 'das Stück zwischen den Pads bleibt')
+  ok(own.graphics.length === own.localGraphics.length && own.graphics.every((g, k) => { const l = own.localGraphics[k].shape; if (g.shape.t !== 'line' || l.t !== 'line') return true; const p = rotate(l.a, own.rot); return near({ x: own.at.x + p.x, y: own.at.y + p.y }, g.shape.a) }), 'die Zeichnung in der Bauform ist genauso gekürzt')
+  ok(r.moved === 1 && !near(f(r.board, 'C1').texts.slice(-1)[0].at, { x: 20.8, y: 10 }), 'Bezeichner neben das Bauteil gerückt')
+  ok(['D1', 'D2'].every(x => r.left.includes(x) && f(r.board, x).graphics === f(b, x).graphics), `Zeichen für Pin 1 und Polung bleiben und werden genannt: ${r.left.join()}`)
+  ok(/noch auf Pads: D1, D2/.test(tidyText(r)) && r.board.tracks === b.tracks && f(b, 'R1').graphics.slice(-1)[0].shape.t === 'line', 'die Meldung nennt sie; Kupfer und Ausgangsplatine unverändert')
+  const again = tidySilk(r.board); ok(!again.cut.length && !again.moved && again.board === r.board, 'ein zweites Mal ändert nichts')
+  // Unterseite: gewendet und gedreht
+  const k = b.footprints.findIndex(q => q.ref === 'R1'), low = flipFootprint(rotateFootprint(b, k, 30), k), t = tidySilk(low), g = f(t.board, 'R1')
+  ok(t.cut.includes('R1') && !refs(t.board).includes('R1') && g.graphics.length === g.localGraphics.length, 'auch schräg auf der Unterseite')
+  ok(tidyText(tidySilk({ ...b, footprints: [f(b, 'R2')] })) === 'Auf den Pads liegt kein Druck.', 'ohne Befund sagt sie das')
+
+  const s = new Session(); s.board = structuredClone(b); const before = s.runChecks({}) as never as { manufacturing: { helps?: string[] } }
+  ok(!!before.manufacturing.helps?.some(x => x.startsWith('tidy_silk')), 'run_checks nennt den Aufruf')
+  const o = s.tidySilk() as { changed: boolean; still_on_pads?: string[] }
+  ok(o.changed && o.still_on_pads?.join() === 'D1,D2' && !refs(s.board!).includes('R1'), 'Werkzeug ändert die Platine und nennt den Rest'); ok(!(s.tidySilk() as { changed: boolean }).changed, 'und meldet beim zweiten Mal keine Änderung')
+}
+console.log('Passermarken')
+{
+  const fine = (pitch: number) => { const m = new Bau('Marken', 50, 40); m.put('EEP', 'U1', 25, 20, 'A B C GND SDA SCL GND 3V3'); const f = m.fp('U1'); f.pads = f.pads.map(p => { const y = Math.round(p.local.y / 1.27 * 2) / 2 * pitch; return { ...p, size: { x: p.size.x, y: pitch / 2 }, local: { ...p.local, y }, at: { x: p.at.x, y: f.at.y + y } } }); const s = new Session(); s.board = m.b; return s }
+  const helps = (s: Session) => ((s.runChecks({}) as never as { manufacturing: { helps?: string[] } }).manufacturing.helps ?? []).filter(x => x.startsWith('add_fiducials'))
+  const s = fine(0.4); ok(helps(s).length === 1 && /U1/.test(helps(s)[0]), 'Raster 0,4 mm ohne Marken: vorgeschlagen')
+  ok((s.addFiducials({}) as { added: number }).added === 3 && !helps(s).length, 'gesetzt, dann kein Vorschlag mehr'); ok(!helps(fine(1.27)).length, 'Raster 1,27 mm: kein Vorschlag')
+}
+console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

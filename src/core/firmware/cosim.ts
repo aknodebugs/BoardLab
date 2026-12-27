@@ -89,14 +89,15 @@ export const stepLimit = (duration: number) => duration / 1200
 
 export interface FirmwareRun extends BoardSim { serial: string[]; fwError: string; usedPins: number[] }
 
-/** Zeitfenster rechnen, mit oder ohne Firmware. */
-export function runBoard(board: Board, pkgs: Map<string, PkgInfo>, lib: PartLibrary, cfg: CircuitConfig, duration: number, js?: string, onProgress?: (f: number) => void): FirmwareRun {
+/** Zeitfenster rechnen, mit oder ohne Firmware. stop: vorzeitig beenden; duration im Ergebnis sagt, wie weit gerechnet ist. */
+export function runBoard(board: Board, pkgs: Map<string, PkgInfo>, lib: PartLibrary, cfg: CircuitConfig, duration: number, js?: string, onProgress?: (f: number) => void, stop?: () => boolean): FirmwareRun {
   const t0 = Date.now()
   const built = buildCircuit(board, pkgs, lib, cfg, !!js)
   const co = new CoSim(built, js)
   const c = built.circuit, N = 1200, dtS = duration / N
-  const t = new Float32Array(N), v = c.nodes.map(() => new Float32Array(N)), i = c.elems.map(() => new Float32Array(N))
+  let t = new Float32Array(N), v = c.nodes.map(() => new Float32Array(N)), i = c.elems.map(() => new Float32Array(N))
   for (let k = 0; k < N; k++) {
+    if (k && stop?.()) { t = t.slice(0, k); v = v.map(x => x.slice(0, k)); i = i.map(x => x.slice(0, k)); duration = k * dtS; break }
     const s = co.advance((k + 1) * dtS, stepLimit(duration))
     t[k] = (k + 0.5) * dtS
     for (let n = 1; n < c.nodes.length; n++) v[n][k] = s.v[n]

@@ -45,7 +45,8 @@ export function candidates(board: Board, a: PlaceArgs, o: { variants: number; fr
   // Leistungsflächen gibt es nur zu einer Anordnung, die BoardLab selbst gesetzt hat
   if (!arr && !hadFirm) stage = null
   const fit = !held.size && (a.fit ?? true)
-  if (fit && !isRectBoard(b) && a.fit === undefined && b.outline[0]?.length > 4) return candidates(board, { ...a, fit: false }, o)
+  // einen freien Umriss oder eigene Ausschnitte gibt das Gehäuse vor: nur auf ausdrücklichen Wunsch durch ein Rechteck ersetzen
+  if (fit && !isRectBoard(b) && a.fit === undefined && b.outline[0]?.length) return candidates(board, { ...a, fit: false }, o)
   const opt: LayoutOptions = { gap: a.gap, margin: a.margin, fit, seed: a.seed, aspect: a.aspect, width: a.width, height: a.height, fixed: a.fixed, edges, holesFree: a.holesFree, holePitch: a.holePitch, arms, variants: o.variants, from: o.from, known: o.known, work: o.work, onProgress: o.onProgress, shouldStop: o.shouldStop, ...(arr ? { join: [arr.join] } : {}) }
   let list = layoutVariants(arr?.board ?? b, opt)
   if (!o.from && !list.some(l => l.clean) && !(a.fixed ?? []).length && !a.width && !a.height && (fit || isRectBoard(b))) {
@@ -82,8 +83,9 @@ export function smallestFor(board: Board, a: PlaceArgs, w: number, h: number): {
   return l ? { w: l.w, h: l.h } : null
 }
 
+export const bodiesOf = (b: Board) => b.footprints.map((f, fp) => { const x = bodyBox(f); return { minX: x[0], minY: x[1], maxX: x[2], maxY: x[3], side: f.side, fp } })
 /** Bezeichner neben die Bauteile setzen, ohne Pads, Vias und Nachbarteile zu treffen. */
 export function tidyRefs(b: Board): { board: Board; stuck: string[] } {
-  const r = arrangeRefs(b, undefined, b.footprints.map((f, fp) => { const x = bodyBox(f); return { minX: x[0], minY: x[1], maxX: x[2], maxY: x[3], side: f.side, fp } }))
+  const r = arrangeRefs(b, undefined, bodiesOf(b))
   return { board: r.board, stuck: r.stuck }
 }
