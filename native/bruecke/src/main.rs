@@ -207,7 +207,8 @@ impl Bridge {
     /// Zeile vom Server
     fn from_server(&mut self, l: Vec<u8>) {
         self.spoke = true;
-        let id = get(&l, "id").map(<[u8]>::to_vec);
+        // Auch diese Nummer kommt in eigene Zeilen (Formular zurückziehen): nur in gültiger Schreibweise merken
+        let id = get(&l, "id").filter(|v| plain(v)).map(<[u8]>::to_vec);
         if let (Some(id), Some(_)) = (&id, get(&l, "method")) { self.asked.push(id.clone()) }
         if let (Some(id), None) = (id, get(&l, "method")) {
             if id == HELLO {
