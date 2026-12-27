@@ -98,6 +98,23 @@ ok(/Kennzahl 77/.test(importOutline(dxf(sq, '77')).notes.join()) && /keine Einhe
   ok(bu.outline.every(p => Number.isFinite(p.x + p.y)) && near(area(bu.outline), 50), 'Bogen ohne Länge in der Polylinie stört nicht')
 }
 
+console.log('Ausgeblendete Ebenen')
+{
+  const svg = (b: string) => importOutline(`<svg xmlns="http://www.w3.org/2000/svg" width="50mm" height="30mm" viewBox="0 0 50 30">${b}</svg>`)
+  const teil = '<rect x="1" y="1" width="40" height="20"/>', klein = '<rect x="5" y="5" width="4" height="4"/>', gross = '<rect x="0" y="0" width="50" height="30"/>'
+  const only = (o: ReturnType<typeof importOutline>, n: number) => near(o.width, 40) && near(o.height, 20) && !o.cutouts.length && o.notes.some(x => (n === 1 ? /^Ein Element ist .*ausgeblendet/ : new RegExp(`^${n} Elemente sind `)).test(x))
+  ok(only(svg(teil + `<g inkscape:groupmode="layer" style="opacity:1;display:none">${klein}</g>`), 1) && only(svg(`<g style="display:none"><g>${gross}${klein}</g></g>${teil}`), 2), 'ausgeblendete Ebene (style an der Gruppe) ist weder Ausschnitt noch Umriss')
+  ok(only(svg(`${teil}<g display="none">${klein}</g>`), 1) && only(svg(`${teil}<g visibility="hidden">${klein}</g>`), 1), 'ebenso als Attribut display oder visibility')
+  ok(only(svg(`<style>.st0{fill:none} .aus, #b7 { display : none; }</style>${teil}<rect class="st0 aus" x="5" y="5" width="4" height="4"/><g id="b7">${klein}</g>`), 2) && only(svg(`<style><![CDATA[.x{visibility:hidden}]]></style>${teil}<g class="x">${klein}</g>`), 1), 'ebenso über eine Formatvorlage')
+  ok(svg(`${teil}<g visibility="hidden"><rect x="5" y="5" width="4" height="4" visibility="visible"/></g>`).cutouts.length === 1 && svg(`<style>.x{display:none}</style>${teil}<rect class="x" style="display:inline" x="5" y="5" width="4" height="4"/>`).cutouts.length === 1, 'wieder sichtbar Gemachtes zählt')
+  const none = svg(teil + klein); ok(none.cutouts.length === 1 && !none.notes.length, 'ohne Ausgeblendetes kein Hinweis')
+  // DXF: Ebene ausgeschaltet (Farbe negativ), gefroren (70, Bit 1), einzelnes Element unsichtbar (60)
+  const box = (x: number, y: number, w: number, h: number, l: string, more = '') => `0\nLWPOLYLINE\n8\n${l}\n${more}90\n4\n70\n1\n10\n${x}\n20\n${y}\n10\n${x + w}\n20\n${y}\n10\n${x + w}\n20\n${y + h}\n10\n${x}\n20\n${y + h}\n`
+  const tab = (l: [string, number, number][]) => `0\nSECTION\n2\nTABLES\n0\nTABLE\n2\nLAYER\n${l.map(([n, flag, color]) => `0\nLAYER\n2\n${n}\n70\n${flag}\n62\n${color}\n`).join('')}0\nENDTAB\n0\nENDSEC\n`
+  const file = tab([['Teil', 0, 7], ['Hilfe', 0, -3], ['Rahmen', 1, 7]]) + dxf(box(0, 0, 40, 20, 'Teil') + box(5, 5, 4, 4, 'HILFE') + box(-5, -5, 60, 40, 'Rahmen') + box(20, 5, 4, 4, 'Teil', '60\n1\n'))
+  ok(only(importOutline(file), 3), 'DXF: ausgeschaltete und gefrorene Ebenen und unsichtbare Elemente zählen nicht')
+}
+
 console.log('Auf die Platine')
 const b = importBoard('Demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
 const nb = applyOutline(b, s1, { x: b.bbox.minX, y: b.bbox.minY })

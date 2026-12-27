@@ -120,8 +120,26 @@ const attrsOf = (tag: string): Record<string, string> => {
   return a
 }
 
+/** Sichtbarkeit aus den Formatvorlagen (<style>): einfache Angaben je Klasse, Kennung oder Element; mehr nutzen Zeichenprogramme dafür nicht */
+function cssHides(text: string): (name: string, a: Record<string, string>) => { display?: string; visibility?: string } {
+  const rules: { sel: string; display?: string; visibility?: string }[] = []
+  for (const s of text.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)) for (const r of s[1].replace(/<!\[CDATA\[|\]\]>|\/\*[\s\S]*?\*\//g, '').matchAll(/([^{}]+)\{([^{}]*)\}/g)) {
+    const of = (k: string) => new RegExp(`(?:^|;)\\s*${k}\\s*:\\s*([\\w-]+)`, 'i').exec(r[2])?.[1].toLowerCase(), display = of('display'), visibility = of('visibility')
+    if (display || visibility) for (const sel of r[1].split(',')) rules.push({ sel: sel.trim(), display, visibility })
+  }
+  // Kennung geht vor Klasse, Klasse vor Element
+  const rank = (s: string) => s[0] === '#' ? 2 : s[0] === '.' ? 1 : 0
+  rules.sort((a, b) => rank(a.sel) - rank(b.sel))
+  return (name, a) => {
+    const cls = (a.class ?? '').split(/\s+/), out: { display?: string; visibility?: string } = {}
+    for (const r of rules) if (r.sel === '#' + a.id || r.sel.toLowerCase() === name || (r.sel[0] === '.' && cls.includes(r.sel.slice(1)))) { if (r.display) out.display = r.display; if (r.visibility) out.visibility = r.visibility }
+    return out
+  }
+}
+
 function svgStrokes(text: string): { strokes: Vec2[][]; notes: string[] } {
   const notes: string[] = []
+  const css = cssHides(text)
   const src = text.replace(/<!--[\s\S]*?-->/g, '').replace(/<\?[\s\S]*?\?>/g, '').replace(/<!\[CDATA\[[\s\S]*?\]\]>/g, '')
   const root = /<svg\b[^>]*>/i.exec(src); if (!root) throw new Error('Das ist keine SVG-Datei.')
   const ra = attrsOf(root[0]), PX = 25.4 / 96
@@ -141,23 +159,29 @@ function svgStrokes(text: string): { strokes: Vec2[][]; notes: string[] } {
   const stack: M[] = [base]
   /** offene Gruppen; ein schließendes Element ohne Gegenstück zählt nicht, vergessene schließt das nächsthöhere mit */
   const open: string[] = [], HIDDEN = /^(defs|clippath|mask|symbol|pattern|marker)$/
-  let skip = 0, texts = 0, others = 0, stray = 0
+  /** je offener Gruppe: ganz ausgeblendet, und die vererbte Sichtbarkeit (ein Element darin darf sich wieder sichtbar machen) */
+  const off: boolean[] = [], seen: string[] = ['visible']
+  let skip = 0, dark = 0, texts = 0, others = 0, stray = 0, hidden = 0
   for (const m of src.matchAll(/<(\/?)([\w:-]+)\b([^>]*?)(\/?)>/g)) {
     const close = m[1] === '/', name = m[2].replace(/^svg:/, '').toLowerCase(), tree = /^(g|svg|defs|clippath|mask|symbol|pattern|marker|a|switch)$/.test(name)
     if (close) {
       const k = tree ? open.lastIndexOf(name) : -1
-      if (k >= 0) while (open.length > k) { if (HIDDEN.test(open.pop()!)) skip--; stack.pop() } else if (tree) stray++
+      if (k >= 0) while (open.length > k) { if (HIDDEN.test(open.pop()!)) skip--; if (off.pop()) dark--; seen.pop(); stack.pop() } else if (tree) stray++
       continue
     }
     const a = attrsOf(m[0]), t = mul(stack[stack.length - 1], parseTransform(a.transform))
     /** Maß eines Elements in Benutzereinheiten; mit Einheit (width="50mm") über 96 Punkte je Zoll */
     const v = (k: string) => { const mm = lengthMm(a[k]); return mm !== null ? mm / PX : Number.parseFloat(a[k] ?? '0') || 0 }
+    // Angabe im style-Attribut vor Formatvorlage vor einfachem Attribut
+    const st = (k: string) => new RegExp(`(?:^|;)\\s*${k}\\s*:\\s*([\\w-]+)`, 'i').exec(a.style ?? '')?.[1].toLowerCase(), sheet = css(name, a)
+    const gone = (st('display') ?? sheet.display ?? a.display) === 'none', own = st('visibility') ?? sheet.visibility ?? a.visibility, vis = own && own !== 'inherit' ? own : seen[seen.length - 1]
     if (tree) {
-      if (name === 'svg' && stack.length === 1 && m.index === root.index) { stack.push(base); open.push(name); continue }
-      if (m[4] !== '/') { stack.push(name === 'svg' ? mul(mul(t, [1, 0, 0, 1, v('x'), v('y')]), frame(a, 1)) : t); open.push(name); if (HIDDEN.test(name)) skip++ }
+      if (name === 'svg' && stack.length === 1 && m.index === root.index) { stack.push(base); open.push(name); off.push(false); seen.push(vis); continue }
+      if (m[4] !== '/') { stack.push(name === 'svg' ? mul(mul(t, [1, 0, 0, 1, v('x'), v('y')]), frame(a, 1)) : t); open.push(name); off.push(gone); seen.push(vis); if (gone) dark++; if (HIDDEN.test(name)) skip++ }
       continue
     }
-    if (skip || a.display === 'none' || a.visibility === 'hidden') continue
+    if (skip) continue
+    if (dark || gone || vis === 'hidden' || vis === 'collapse') { if (/^(path|rect|circle|ellipse|line|polyline|polygon)$/.test(name)) hidden++; continue }
     if (name === 'text') { texts++; continue }
     if (name === 'use' || name === 'image') { others++; continue }
     const sc = Math.sqrt(Math.abs(t[0] * t[3] - t[1] * t[2])) || 1
@@ -180,11 +204,13 @@ function svgStrokes(text: string): { strokes: Vec2[][]; notes: string[] } {
     for (const s of subs) strokes.push(s.map(p => ap(t, p)))
   }
   if (stray) notes.push(`Die SVG ist fehlerhaft aufgebaut (${stray} schließende Gruppe(n) ohne Anfang) – Maße und Lage der Kontur bitte vergleichen.`)
+  if (hidden) notes.push(hideNote(hidden, 'in der Zeichnung ausgeblendet'))
   if (texts) notes.push(`${texts} Textelement(e) übergangen – Schrift vorher in Pfade umwandeln.`)
   if (others) notes.push(`${others} eingebettete(s) Bild(er) oder Verweis(e) übergangen – vorher in Pfade umwandeln.`)
   return { strokes, notes }
 }
 
+const hideNote = (n: number, why: string) => `${n === 1 ? 'Ein Element ist' : `${n} Elemente sind`} ${why} und ${n === 1 ? 'wurde' : 'wurden'} übergangen.`
 /** $INSUNITS → mm je Einheit. 0 und Unbekanntes gelten als mm, dann mit Hinweis. */
 const DXF_UNIT: Record<number, number> = {
   1: 25.4, 2: 304.8, 3: 1609344, 4: 1, 5: 10, 6: 1000, 7: 1e6, 8: 25.4e-6, 9: 0.0254, 10: 914.4, 11: 1e-7, 12: 1e-6, 13: 1e-3, 14: 100, 15: 1e4, 16: 1e5,
@@ -209,7 +235,15 @@ function dxfStrokes(text: string): { strokes: Vec2[][]; notes: string[] } {
     for (let k = 1; k <= n; k++) { const t = a0 + th * k / n; out.push({ x: c.x + r * Math.cos(t), y: c.y + r * Math.sin(t) }) }
     out[out.length - 1] = b
   }
-  let i = start, skipped = 0
+  // Ausgeschaltete (Farbe negativ) und gefrorene (Kennzeichen 1) Ebenen sind Hilfslinien, die der Zeichner nicht sieht
+  const offLayers = new Set<string>()
+  for (let k = 0; k < start; k++) if (pairs[k][0] === 0 && pairs[k][1] === 'LAYER') {
+    let name = '', dark = false
+    for (k++; k < start && pairs[k][0] !== 0; k++) { const [c, s] = pairs[k]; if (c === 2) name = s.toUpperCase(); else if (c === 62 && Number(s) < 0 || c === 70 && (Number(s) & 1)) dark = true }
+    k--
+    if (dark && name) offLayers.add(name)
+  }
+  let i = start, skipped = 0, hidden = 0
   while (i < pairs.length) {
     if (pairs[i][0] !== 0) { i++; continue }
     const type = pairs[i][1]; let j = i + 1
@@ -218,6 +252,7 @@ function dxfStrokes(text: string): { strokes: Vec2[][]; notes: string[] } {
     const f = (c: number, d = 0) => { const p = g.find(x => x[0] === c); return p ? Number(p[1]) : d }
     if (type === 'ENDSEC') break
     if (f(67) === 1) { i = j; continue } // Papierbereich: Rahmen und Schriftfeld, nicht das Teil
+    if (f(60) === 1 || offLayers.has((g.find(x => x[0] === 8)?.[1] ?? '0').toUpperCase())) { if (/^(LINE|CIRCLE|ARC|LWPOLYLINE|POLYLINE|SPLINE|ELLIPSE|INSERT)$/.test(type)) hidden++; i = j; continue }
     const from = strokes.length
     if (type === 'LINE') strokes.push([{ x: f(10), y: f(20) }, { x: f(11), y: f(21) }])
     else if (type === 'CIRCLE') { const c = { x: f(10), y: f(20) }, r = f(40), pts: Vec2[] = [], n = Math.max(24, arcSteps(r * unit, 2 * Math.PI)); for (let k = 0; k <= n; k++) pts.push({ x: c.x + r * Math.cos(2 * Math.PI * k / n), y: c.y + r * Math.sin(2 * Math.PI * k / n) }); strokes.push(pts) }
@@ -239,6 +274,7 @@ function dxfStrokes(text: string): { strokes: Vec2[][]; notes: string[] } {
     if (type !== 'LINE' && f(230, 1) < 0) for (let k = from; k < strokes.length; k++) strokes[k] = strokes[k].map(p => ({ x: -p.x, y: p.y }))
     i = j
   }
+  if (hidden) notes.push(hideNote(hidden, 'auf einer ausgeschalteten oder gefrorenen Ebene'))
   if (skipped) notes.push(`${skipped} Element(e) (Spline, Ellipse oder Block) übergangen – in der Zeichnung in Linien und Bögen auflösen.`)
   return { strokes: strokes.map(s => s.map(p => ({ x: p.x * unit, y: Y(p.y) * unit }))), notes }
 }
