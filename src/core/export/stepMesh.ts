@@ -152,6 +152,8 @@ export function stepBodies(text: string): { name: string; volume: number; min: V
   return out
 }
 const unstr = (s: string) => s.replace(/\\X2\\([0-9A-F]+)\\X0\\/g, (_, h: string) => h.match(/.{4}/g)!.map(x => String.fromCharCode(parseInt(x, 16))).join('')).replace(/''/g, "'").replace(/\\\\/g, '\\')
+/** So steht ein Name in der Datei: Umlaute sind dort ausgeschrieben */
+export const stepName = (s: string) => unstr(str(s).slice(1, -1))
 
 /** Alle Körper in einer STEP-Datei, in der Lage der Netze (mm) */
 export function meshStep(bodies: MeshBody[], title: string): { text: string; faces: number; solids: number } {
