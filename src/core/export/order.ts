@@ -72,6 +72,8 @@ export interface OrderResult {
   level: OrderLevel; items: OrderItem[]; cost?: OrderCost; assembled: number; byHand: number
   /** je Bereich: bestanden, nicht bestanden oder nicht geprüft. Bereiche, in denen es nichts zu prüfen gibt, fehlen. */
   areas: OrderArea[]
+  /** Bauteile, deren Wert oder Gehäuse der Katalog nicht (ganz) belegt; fehlt ohne Abfrage */
+  unmatched?: string[]
   /** dasselbe Urteil getrennt für die blanke Platine und die Bestückung (fehlt, wenn nichts bestückt wird) */
   scopes: { board: OrderLevel; assembly?: OrderLevel }
   /** freigegebene Warnungen (Board.waivers): zählen nicht mehr, bleiben aber sichtbar */
@@ -278,7 +280,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   }
 
   // 5 Bestand und Kosten (nur mit abgerufenen Teiledaten)
-  let cost: OrderCost | undefined
+  let cost: OrderCost | undefined, unmatched: string[] | undefined
   const fromStock = items.length, ordered = assemble ? smd.filter(f => lcscOf(f.props)) : []
   if (!parts && ordered.length) {
     const why = 'Bestand und Preise sind noch nicht bei LCSC abgefragt. Ob die Nummern zu Wert und Gehäuse passen und lieferbar sind, ist nicht geprüft.'
@@ -310,7 +312,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     if (old.length) items.push({ level: 'warn', id: 'part-lifecycle', objs: old.map(s => s.split(' ')[0]), title: `${old.length} Bauteil${old.length === 1 ? '' : 'e'} läuft aus`.replace(/e läuft/, 'e laufen'), detail: list(old, 5) + ' – für eine Nachbestellung Ersatz einplanen.', refs: oldRefs, go: 'bom' })
     if (silent.length) items.push({ level: 'info', title: `${n(silent.length, 'Teilenummer', 'Teilenummern')} ohne Antwort, nicht gegen den Katalog abgeglichen`, detail: list(silent, 8) + ' – LCSC hat nicht geantwortet. Bestand, Wert und Gehäuse sind nicht geprüft; Abfrage wiederholen.', go: 'bom' })
     const fromFit = items.length, fit = partIssues(board, smd, parts, items), noFit = ordered.length - fit.checked + fit.partly.length
-    mark('fit', fromFit)
+    mark('fit', fromFit); const told = new Set(Object.keys(parts)); unmatched = ordered.filter(f => !told.has(lcscOf(f.props)) || fit.none.includes(f.ref) || fit.partly.includes(f.ref)).map(f => f.ref)
     area('fit', ordered.length - noFit, `Alle ${ordered.length} Bauteile passen in Wert und Gehäuse zu ihrer Nummer.`, { open: noFit, why: `${n(noFit, 'Bauteil', 'Bauteile')} nicht oder nur zum Teil mit den Katalogangaben verglichen.` })
     area('stock', codes.size - unknown, `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.`, { open: unknown, why: `${n(unknown, 'Teilenummer', 'Teilenummern')} ohne Antwort von LCSC.` })
     if (ext) items.push({ level: 'info', title: `${ext} „Extended"-Bauteil${ext === 1 ? '' : 'e'}`, detail: `Je Extended-Teil berechnet JLCPCB eine Rüstpauschale (rund ${JLC_PRICES.extendedFee} $). Wo möglich ein „Basic"-Teil mit gleichem Wert und Gehäuse wählen.`, go: 'bom' })
@@ -365,7 +367,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   const scope = (s: OrderArea['scope']) => worst(areas.filter(a => a.scope === s).map(a => a.level))
   const level = worst([...keep.map(i => i.level), ...areas.map(a => a.level)])
   keep.sort((a, b) => RANK[b.level] - RANK[a.level])
-  return { level, areas, scopes: { board: scope('board'), ...(assemble ? { assembly: scope('assembly') } : {}) }, items: keep, cost, assembled: extra.assembly === false ? 0 : smd.length, byHand: hand.length, waived, drc: { warnings: drc.violations.filter(v => v.severity === 'warn'), waived: drc.waived } }
+  return { level, areas, ...(unmatched ? { unmatched } : {}), scopes: { board: scope('board'), ...(assemble ? { assembly: scope('assembly') } : {}) }, items: keep, cost, assembled: extra.assembly === false ? 0 : smd.length, byHand: hand.length, waived, drc: { warnings: drc.violations.filter(v => v.severity === 'warn'), waived: drc.waived } }
 }
 
 /** Erster Anschluss eines Bauteils (Pin 1 bzw. A1) – für die Bestückungsvorschau. */

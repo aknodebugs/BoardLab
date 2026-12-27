@@ -100,7 +100,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const blockers = score.gates.filter(g => !g.ok).sort((a, b) => +(b.title === MAIN_GATE) - +(a.title === MAIN_GATE)), unchecked = score.gates.filter(g => g.ok && g.checked === false)
   // Schaltungsfehler der Entwurfsprüfung sperren auch dann, wenn die Ampel sie schon nennt – einmal aufgeführt
   const review = designReview(board), wrong = review.filter(f => f.severity === 'error' && f.rule !== 'pinout')
-  const sound = soundness(board, review, { matched: order.areas.some(a => a.id === 'fit' && a.state === 'pass') })
+  const sound = soundness(board, review, { matched: order.areas.some(a => a.id === 'fit' && a.state === 'pass'), unmatched: order.unmatched })
   blockers.push(...sound.gates)
   if (wrong.length && !blockers.some(g => g.title === 'Bestellampel ohne Sperre')) blockers.push({ ok: false, title: 'Schaltung ohne Fehler', detail: wrong.slice(0, 3).map(f => withRefs(f.title, f.refs).slice(0, -1)).join(', ') })
   // Belastungsprobe: Was im normalen Betrieb nicht hält, ist vor dem Bestellen zu lösen; Fehlerfälle entscheidet der Nutzer. Eine nicht bestandene Probe hält „bestellfertig" auf, bis sie gelöst oder mit Begründung hingenommen ist

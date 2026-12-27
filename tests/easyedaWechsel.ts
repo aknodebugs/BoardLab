@@ -7,6 +7,7 @@ import { compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, move
 import { importBoard } from '../src/core/importBoard'
 import { moveFootprint, rotateFootprint } from '../src/core/edit/edit'
 import type { Board } from '../src/core/model'
+import { routePairs } from '../src/core/edit/route/pair'
 import { antennaRules } from '../src/core/review/antenna'
 
 let failed = 0
@@ -75,6 +76,24 @@ async function main() {
     const all = [{ x: 0, y: 0 }, { x: 50, y: 0 }, { x: 50, y: 35 }, { x: 0, y: 35 }], withRf = (polys: Board['zones'][number]['polys'], holes?: Board['zones'][number]['holes']): Board => ({ ...board, outline: [all], footprints: [rf], tracks: [], vias: [], zones: [{ layer: 'B.Cu', net: 1, polys, ...(holes ? { holes } : {}), filled: true }] })
     ok(antennaRules(withRf([all])).some(f => f.rule === 'antenna-copper' && /B\.Cu/.test(f.detail)), 'Massefläche unter der Antenne fällt auf')
     ok(!antennaRules(withRf([all], [[[{ x: 13, y: 4 }, { x: 27, y: 4 }, { x: 27, y: 10.8 }, { x: 13, y: 10.8 }]]])).length, 'freigehaltenes Feld ist in Ordnung')
+
+    console.log('Mehrere Paare nebeneinander')
+    {
+      // Vier Paare aus einer Pinreihe schräg hinüber zu einer zweiten: passt nur, wenn die Reihenfolge stimmt
+      const names = ['CK', 'D0', 'D1', 'D2'], nets = ['', ...names.flatMap(n => [`${n}_P`, `${n}_N`])], at = (x0: number, y: number) => nets.slice(1).map((_, i) => ({ x: x0 + i * 0.5, y }))
+      const fp = (ref: string, l: { x: number; y: number }[]): Board['footprints'][number] => ({ ref, value: ref, lib: 'x:' + ref, at: l[3], rot: 0, side: 'top', props: {}, dnp: false, texts: [], models: [], localGraphics: [], graphics: [], pads: [...l, ...l.map(q => ({ x: q.x, y: q.y + (ref === 'U1' ? -4 : 4) }))].map((q, i) => ({ num: String(i + 1), type: 'smd', shape: 'rect', at: q, local: { x: 0, y: 0 }, size: { x: 0.25, y: 0.6 }, rot: 0, layers: ['F.Cu'], net: i < 8 ? i + 1 : 0 })) }) as unknown as Board['footprints'][number]
+      const base: Board = { ...board, nets, tracks: [], vias: [], zones: [], pours: [], outline: [[{ x: 0, y: 0 }, { x: 40, y: 0 }, { x: 40, y: 30 }, { x: 0, y: 30 }]], bbox: { minX: 0, minY: 0, maxX: 40, maxY: 30 }, footprints: [fp('U1', at(24, 8)), fp('U2', at(10, 18))] }
+      const list = names.map(n => ({ name: n, p: n + '_P', n: n + '_N', gap: 0.2, width: 0.127 }))
+      for (const order of [list, [...list].reverse(), [list[1], list[3], list[0], list[2]]]) { const r = routePairs({ ...base, rules: { ...board.rules!, diffPairs: order } }, { nets: nets.map((_, i) => i), via: { d: 0.6, drill: 0.3 } }); ok(r.legs.length === 4 && r.legs.every(l => l.ok), `${order.map(x => x.name).join(', ')}: alle vier als Paar`) }
+    }
+
+    console.log('Bestand')
+    {
+      const { askStock, stockText } = await import('../src/mcp/stock'), home = join(tmp, 'lager'), dir2 = join(home, 'online', 'jlc-parts'); process.env.BOARDLAB_HOME = home; mkdirSync(dir2, { recursive: true })
+      writeFileSync(join(dir2, 'C11.json'), JSON.stringify({ componentCode: 'C11', componentModelEn: 'X', stockCount: 42, componentLibraryType: 'base', componentPrices: [{ startNumber: 1, productPrice: 0.5 }] }))
+      const got = await askStock(['C11', 'C11']); ok(got.C11?.stock === 42 && Object.keys(got).length === 1, 'Bestand aus der Antwort, jede Nummer einmal')
+      ok(stockText(got.C11) === '42 Stück, basic, ab 0.5 $' && stockText(null) === 'bei JLCPCB nicht geführt' && stockText(undefined) === 'keine Antwort', 'nicht geführt und keine Antwort sind zweierlei')
+    }
 
     console.log('Werkzeuge')
     const fake = join(tmp, 'easyeda.cjs'), log = join(tmp, 'log.jsonl'), answers = join(tmp, 'antworten.json')

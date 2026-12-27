@@ -82,7 +82,7 @@ const ADVICE = new Set(['mlcc-dc-bias', 'cable-tvs', 'reverse-polarity', 'aled-c
 /** „… bei höchstens 13,5 A (93 %)“: Die Reserve ist klein, die Grenze aber eingehalten. Das steht bei den Befunden und hält nichts auf */
 const inLimit = (title: string) => { const m = /\((\d+) %\)$/.exec(title); return !!m && +m[1] <= 100 }
 
-export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** alle Nummern sind online gegen Wert und Gehäuse geprüft */ matched?: boolean } = {}): Soundness {
+export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** alle Nummern sind online gegen Wert und Gehäuse geprüft */ matched?: boolean; /** nach der Abfrage noch offen; fehlt ohne Abfrage */ unmatched?: string[] } = {}): Soundness {
   const gates: ScoreGate[] = [], risks: Doubt[] = []
   const out = besideBoard(b)
   if (out.length) gates.push({ ok: false, title: 'Alles liegt auf der Platine', detail: `${list(out)} ${out.length === 1 ? 'liegt' : 'liegen'} neben der Platine` })
@@ -104,7 +104,7 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   const inner = placeMetrics(b).edge.worst.filter(x => x.value > EDGE_FAR)
   if (inner.length) risks.push({ key: 'Kabelstecker nicht an der Kante', text: `Kabelstecker nicht an der Kante: ${list(inner.map(x => `${x.refs[0]} (${de(x.value)} mm entfernt)`))}. So gewollt?`, marks: Object.fromEntries(inner.map(x => [x.refs[0], x.value])) })
   if (!o.matched) {
-    const nums = b.footprints.filter(f => assemblyKind(f) === 'smd').flatMap(f => checkNumber(f) ?? []), bad = nums.filter(n => n.state === 'falsch'), open = nums.filter(n => n.state === 'unbekannt')
+    const nums = b.footprints.filter(f => assemblyKind(f) === 'smd').flatMap(f => { const n = checkNumber(f); return n && !(n.state === 'unbekannt' && o.unmatched && !o.unmatched.includes(f.ref)) ? [n] : [] }), bad = nums.filter(n => n.state === 'falsch'), open = nums.filter(n => n.state === 'unbekannt')
     if (bad.length) gates.push({ ok: false, title: 'Bestellnummern passen zum Wert', detail: list(bad.map(n => n.text), 3) })
     if (open.length) risks.push({ key: 'Bestellnummer nicht geprüft', text: `Bestellnummer nicht geprüft: ${list(open.map(n => n.text), 8)}. Bei LCSC nachsehen, ob Wert und Gehäuse passen`, marks: each(open.map(n => n.text)) })
   }

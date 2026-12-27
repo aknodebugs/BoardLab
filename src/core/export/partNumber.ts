@@ -102,6 +102,7 @@ function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | u
 /** Reihen, bei denen der Buchstabe hinter der Ziffer ein anderes Teil meint: BAT54 (einzeln, A/C/S = zwei Dioden verschieden verschaltet), CH340
  *  (C mit eingebautem Takt, G nur mit Quarz), MAX809 (Schwellspannung). Ohne ihn ist die Ausführung offen. */
 const VARIANT = /^(?:BAT54[ACS]|CH340[A-Z]|MAX809[JLMRSTZ])/
+const REEL = /(?:-(?:7|13)(?:-F)?|[-_]GE3|-TA1(?:-C)?|-LF(?:-T7)?)$/
 /** Typ aus dem Wert gegen Herstellernummer: ja, nein oder nicht zu entscheiden. Kürzel für Gehäuse und Gurt am Ende dürfen fehlen, eine weitere Ziffer nicht (BZT52C1 ist kein BZT52C10). */
 function sameType(value: string, mpn: string): boolean | undefined {
   // Gurt- und Lieferkürzel (Diodes „-7“, Vishay „-GE3“, Lite-On „-TA1-C“, ProTek „-LF-T7“) sind keine Ausführung; „_C15127“ hängt EasyEDA an den Wert
@@ -109,7 +110,8 @@ function sameType(value: string, mpn: string): boolean | undefined {
   value = value.replace(/,\d{3}$/, '')
   // Wer die Herstellernummer vollständig samt Gurtkürzel einträgt, nennt dasselbe Teil
   if (exact(value) === exact(mpn.replace(/\(.*$|,.*$/, ''))) return true
-  const base = mpn.replace(/\(.*$|,.*$/, '').replace(/(?:-(?:7|13)(?:-F)?|[-_]GE3|-TA1(?:-C)?|-LF(?:-T7)?)$/, ''), have = exact(base).replace(/^SN(?=74)/, '')
+  value = value.trim().replace(REEL, '')
+  const base = mpn.replace(/\(.*$|,.*$/, '').replace(REEL, ''), have = exact(base).replace(/^SN(?=74)/, '')
   // Eine Ziffer dahinter gehört zum Typ (BZT52C1|0), außer die Herstellernummer trennt dort selbst (AMS1117-3.3)
   const cuts = new Set([...base.matchAll(/[^A-Za-z0-9.]/g)].map(m => exact(base.slice(0, m.index)).replace(/^SN(?=74)/, '').length)), fits = (w: string) => w === have || w.length >= 4 && have.startsWith(w) && !(/\d$/.test(w) && /^[\d·]/.test(have.slice(w.length)) && !cuts.has(w.length))
   const whole = exact(value).replace(/^SN(?=74)/, ''), [first, ...rest] = value.trim().split(/[\s/,(]+/), word = exact(first).replace(/^SN(?=74)/, '')
