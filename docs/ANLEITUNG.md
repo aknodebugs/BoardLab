@@ -6,7 +6,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
-**Ansicht:** [3D-Ansicht](#t-view) · [Aussehen und Aufbau der Platine](#t-view-board) · [Beschriftung in der Ansicht: alle Texte in einer Liste](#t-view-labels) · [Echte 3D-Modelle automatisch zuordnen](#t-auto-models) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
+**Ansicht:** [Mehrere Platinen zusammenstecken](#t-system) · [3D-Ansicht](#t-view) · [Aussehen und Aufbau der Platine](#t-view-board) · [Beschriftung in der Ansicht: alle Texte in einer Liste](#t-view-labels) · [Echte 3D-Modelle automatisch zuordnen](#t-auto-models) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
 
 **Schaltplan:** [Rechtsklick-Menü und geteilte Ansicht](#t-split-view) · [Schaltplan: Bauteile setzen und verschieben](#t-sch-basics) · [Schaltplan ansehen, drucken und als PDF speichern](#t-sch-print) · [Schaltplan: verdrahten, Netze benennen, Versorgung](#t-sch-wire) · [Schaltplan-Prüfung: Pin-Arten, Versorgung, offene Pins](#t-sch-erc) · [Pinnamen: woher sie kommen und warum sie zählen](#t-pin-names) · [Bezeichner neu nummerieren](#t-sch-number) · [Bauteiltabelle: Werte, Footprints, LCSC-Nummern und „nicht bestücken"](#t-sch-fields) · [Schaltplan schneller: per Text verbinden, vervielfältigen, Live-Prüfung](#t-sch-connect) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Vom Schaltplan auf die Platine](#t-sch-sync) · [Abgleich Schaltplan ↔ Platine (Änderungsliste)](#t-sch-eco)
 
@@ -770,6 +770,44 @@ Siehe auch: [Tastenkürzel](#t-shortcuts) · [Assistent: in Worten sagen, was ge
 Siehe auch: [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Layout: Überblick](#t-layout) · [Schaltplan: Bauteile setzen und verschieben](#t-sch-basics)
 
 ## Ansicht
+
+<a id="t-system"></a>
+### Mehrere Platinen zusammenstecken
+
+*Mehrere Platinen in einer 3D-Ansicht hinstellen, über ihre Steckverbinder verbinden und prüfen, welche Pins aufeinander treffen.*
+
+1. Unten in der linken Leiste oder über **Strg+K** die Ansicht **Mehrere Platinen** öffnen.
+2. Mit **Platine hinzufügen …** zwei oder mehr Platinen laden. Jede bleibt eine eigene Datei.
+3. Unter **Verbindungen** einen Stecker wählen, dann sein Gegenstück. Was nach Pinzahl und Raster zusammengehört, steht oben und ist mit **passt** markiert.
+4. **Zusammenstecken** richtet die zweite Platine aus. Danach folgt sie der ersten.
+
+#### Was BoardLab dabei prüft
+
+- Ob die Pins in Raster und Reihen wirklich aufeinander liegen.
+- Welcher Pin welchen trifft. Verdrehte Leisten und vertauschte Reihen fallen so auf, samt Kurzschluss und vertauschter Versorgung.
+- Ob eine zweite Steckverbindung zwischen denselben Platinen ebenfalls sitzt, sonst steht der Versatz in Millimetern dabei.
+
+Der **Abstand** zwischen den Platinen ist ein geschätzter Richtwert nach dem Raster. Der genaue Wert steht im Datenblatt der Steckverbinder und lässt sich eintragen.
+
+Ist eine Stiftleiste oben gezeichnet, aber von unten durchgesteckt, unter **Sitz** die Gegenseite wählen. **Um 180° gedreht** dreht die Platine auf dem Stecker.
+
+#### Speichern und ändern
+
+Der Verbund wird als eigene Datei (.boardsys) gespeichert. Darin stehen nur Verweise und Lagen. Änderst du eine Platine, zieht die Ansicht von selbst nach. Am einfachsten liegen alle Dateien in einem Ordner, dann lässt er sich als Ganzes verschieben.
+
+Abgewinkelte Steckverbinder richtet BoardLab noch nicht aus. Solche Platinen bitte von Hand hinstellen: Platine anklicken und ziehen oder die Maße eingeben.
+
+#### Kabel
+
+**Mit Kabel verbinden** verbindet zwei Stecker über eine Leitung. Länge, Querschnitt und Belegung lassen sich ändern. BoardLab rechnet den Spannungsabfall für Hin- und Rückweg und warnt ab 3 %. Der Strom kommt aus den Netzen der Platinen; fehlt er dort, steht „nicht geprüft“ da. Der zulässige Strom je Ader ist ein Richtwert.
+
+#### Zusammenstöße und gemeinsame Netze
+
+**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Bei Platzhaltern oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
+
+**Netze über alle Platinen** zeigt, was über Stecker und Kabel zusammenhängt. Hier fallen Kurzschlüsse, Spannungskonflikte und doppelte Quellen auf, die erst über eine dritte Platine entstehen, und Platinen ohne gemeinsame Masse.
+
+Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Befehlspalette (Strg+K)](#t-palette)
 
 <a id="t-view"></a>
 ### 3D-Ansicht
