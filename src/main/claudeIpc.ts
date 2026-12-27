@@ -62,7 +62,7 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
     return remember(await connect(which, String(seen ?? ''), [...had, r.filePaths[0]]))
   })
   /** Für andere Programme: Abschnitt in die Zwischenablage; zurück kommt der Text zum Ansehen */
-  ipcMain.handle('claude:copy', async () => { const c = await choose(places()), text = snippet(c.entry); clipboard.writeText(text); return { text, ...(c.note ? { note: c.note } : {}) } })
+  ipcMain.handle('claude:copy', async () => { const c = await choose(places()), text = snippet(c.entry); await clipboard.writeText(text); return { text, ...(c.note ? { note: c.note } : {}) } })
   ipcMain.handle('claude:test', (_e, id: unknown) => testClaude(idOf(id), places()))
   ipcMain.handle('claude:reveal', (_e, file: unknown) => { if (typeof file === 'string' && known.has(file) && isFile(file)) { shell.showItemInFolder(file); return true } return false })
   ipcMain.handle('claude:saveBundle', async () => {

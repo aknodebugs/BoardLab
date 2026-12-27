@@ -11,6 +11,7 @@ import { datasheetFile, handleExt, type ExtCtx } from '../net/ext'
 import { fileIn } from '../net/incoming'
 import { readCapped } from '../net/safeFetch'
 import { defaultSettingsFile, readSettings, updateSettings } from '../net/settings'
+import { keepFolder, startAt } from './lastFolder'
 import { setupAssistant } from './assistant'
 import { setupClaude } from './claudeIpc'
 import { setupLiveView, type ProjectFiles } from './liveView'
@@ -125,8 +126,18 @@ function createWindow() {
 
 // Dialoge hängen am Hauptfenster (modal): Solange einer offen ist, lässt sich das Fenster nicht bedienen – sonst könnte
 // z. B. während „Speichern unter …" ein anderes Projekt geöffnet werden.
-const openDialog = (o: Electron.OpenDialogOptions) => mainWin ? dialog.showOpenDialog(mainWin, o) : dialog.showOpenDialog(o)
-const saveDialog = (o: Electron.SaveDialogOptions) => mainWin ? dialog.showSaveDialog(mainWin, o) : dialog.showSaveDialog(o)
+const openDialog = async (given: Electron.OpenDialogOptions) => {
+  const o = { ...given, defaultPath: startAt(settingsFile, given.defaultPath) }
+  const r = await (mainWin ? dialog.showOpenDialog(mainWin, o) : dialog.showOpenDialog(o))
+  if (!r.canceled && !o.properties?.includes('openDirectory')) keepFolder(settingsFile, r.filePaths[0])
+  return r
+}
+const saveDialog = async (given: Electron.SaveDialogOptions) => {
+  const o = { ...given, defaultPath: startAt(settingsFile, given.defaultPath) }
+  const r = await (mainWin ? dialog.showSaveDialog(mainWin, o) : dialog.showSaveDialog(o))
+  if (!r.canceled) keepFolder(settingsFile, r.filePath)
+  return r
+}
 
 /** Stand der geöffneten Projektdateien auf der Platte – vor dem Speichern wird verglichen */
 const fileStates = new FileStates()
