@@ -80,6 +80,12 @@ console.log('Optokoppler')
   rot(o('IN_COM', '1:+24V 2:GND 3:IN_COM', [], '330'), 'opto-current', 'Kathode frei an der Klemme: ungünstigster Fall, und die Meldung sagt es', /IN_COM.*0 V angenommen/)
   // 24 V über 10 kΩ sind 2,28 mA; 680 Ω parallel zur LED nehmen 1,2 V / 680 Ω = 1,76 mA davon weg
   const s = finds(o('GND', '1:+24V 2:GND', [['R3', '680', R, '1:A1 2:GND']], '10k').map((p): P => p[0] === 'R2' ? ['R2', '1k', R, p[3]] : p), 'opto-pull'); ok(s.length === 1 && /515 µA|0,5\d? mA|52\d µA|51\d µA/.test(s[0].title) && !/2,3 mA|2,28 mA/.test(s[0].title), `LED-Strom ohne den Anteil des Nebenwiderstands: ${kurz(s)}`)
+  // ganz ohne Widerstand: 24 V an einer LED mit 1,2 V
+  const d = (a: string, k: string, more: P[] = []): P[] => [NT('+24V'), ['U1', 'PC817', 'Package_DIP:SMDIP-4', `1/A:${a} 2/K:${k} 3/E:GND 4/C:OUT`], ['R2', '10k', R, '1:+3V3 2:OUT'], ...more]
+  const e = rot(d('+24V', 'GND'), 'opto-current', 'LED direkt zwischen 24 V und Masse', /ohne Vorwiderstand/); ok(e?.severity === 'error', 'das ist ein Fehler, keine Warnung')
+  rot(d('+24V', 'KS', [['Q1', 'AO3400A', S23, '1/G:TOR 2/S:GND 3/D:KS'], ['R4', '10k', R, '1:TOR 2:GND']]), 'opto-current', 'LED an 24 V, nur ein Transistor in Reihe', /ohne Vorwiderstand/)
+  still(d('SIG', 'GND', [['J5', 'Eingang', T, '1:SIG 2:GND']]), 'opto-current', 'Signal unbekannter Spannung von einer Klemme'); ok(offen(d('SIG', 'GND', [['J5', 'Eingang', T, '1:SIG 2:GND']]), /kein Vorwiderstand im Kreis/), 'und als nicht geprüft genannt')
+  ok(offen(d('+24V', 'KS', [['D4', 'LED gruen', 'LED_SMD:LED_0603', '1/K:X 2/A:KS'], ['R5', '4k7', R, '1:X 2:GND']]), /in Reihe/), 'zweite LED in Reihe: nicht beurteilt statt behauptet')
   ok(offen([['U1', 'LTV-827', 'Package_DIP:DIP-8', '1/A1:A1 2/K1:GND 3/A2:A2 4/K2:GND 5/E2:GND 6/C2:O2 7/E1:GND 8/C1:O1'], ['R1', '100', R, '1:+24V 2:A1'], NT('+24V')].map(p => p as P), /Strom durch die LED des Optokopplers/) , 'mehrkanaliger Optokoppler: nicht geprüft statt still')
 }
 
@@ -89,6 +95,17 @@ console.log('Messeingänge und 5-V-feste Pins')
   rot(m('RP2350B Modul', '50/GPIO41:+5V'), 'pin-voltage', 'RP2350B: GPIO41 ist ein Messeingang'); ok(offen(m('RP2350B Modul', '31/GPIO26:+5V'), /GPIO26.*5 V/), 'RP2350B: 5 V an GPIO26 sind nicht geprüft, weil nicht belegt'); still(m('RP2350B Modul', '31/GPIO26:+5V'), 'pin-voltage', 'und kein behaupteter Fehler')
   rot(m('Raspberry Pi Pico 2', '31/GPIO26:+5V'), 'pin-voltage', 'Pico 2: GPIO26 ist ein Messeingang')
   rot(m('Arduino Nano RP2040 Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano RP2040 Connect an 5 V'); rot(m('Arduino Nano Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano Connect ohne „RP2040" im Wert'); still(m('Arduino Nano', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Arduino Nano (5 V)')
+}
+
+console.log('Lasten ohne Treiber am Controller')
+{
+  const e = (last: P, more: P[] = []): P[] => [NT('+5V'), ['U2', 'ESP32-S3-WROOM-1-N8', 'RF_Module:ESP32-S3-WROOM-1', '1/GND:GND 2/3V3:+3V3 3/EN:EN 4/IO4:AUS 5/IO5:AUS2'], ['R1', '10k', R, '1:+3V3 2:EN'], ['C1', '1uF', 'C:C_0603', '1:EN 2:GND'], last, ...more], K = 'Relay_THT:Relay_SPDT_SANYOU_SRD_Series_Form_C'
+  const a = rot(e(['K1', 'SRD-05VDC-SL-C', K, '1:COM 2:AUS 3:NO 4:NC 5:GND']), 'pin-load', 'Relais SRD 5 V am Pin', /47,\d mA/); ok(a?.severity === 'error', 'Fehler, keine Warnung')
+  rot(e(['M1', 'Motor 3V', 'x:PinHeader_1x02', '1:AUS 2:AUS2']), 'pin-load', 'Motor zwischen zwei Pins'); rot(e(['BZ1', 'Magnetsummer 5V 16Ohm', 'Buzzer_Beeper:Buzzer_12x9.5RM7.6', '1:AUS 2:GND']), 'pin-load', 'Summer mit 16 Ω', /206 mA/)
+  const b = rot(e(['BZ1', 'Summer', 'Buzzer_Beeper:Buzzer_12x9.5RM7.6', '1:AUS 2:GND']), 'pin-load', 'Summer ohne Angabe'); ok(b?.severity === 'warn', 'Strom nicht bekannt: Warnung')
+  still(e(['BZ1', 'Piezo-Summer', 'x:Buzzer', '1:AUS 2:GND']), 'pin-load', 'Piezo'); still(e(['LS1', 'Lautsprecher 8Ohm', 'x:Speaker', '1:NF 2:GND'], [['R5', '220', R, '1:AUS 2:NF']]), 'pin-load', 'Lautsprecher hinter 220 Ω (14 mA)')
+  still(e(['K1', 'SRD-05VDC-SL-C', K, '1:COM 2:+5V 3:NO 4:NC 5:SP'], [['Q1', 'AO3400A', S23, '1/G:AUS 2/S:GND 3/D:SP'], ['D1', '1N4148W', 'Diode_SMD:D_SOD-123', '1/K:+5V 2/A:SP']]), 'pin-load', 'Relais über einen MOSFET')
+  still(e(['K1', 'SRD-05VDC-SL-C', K, '1:GND 2:+5V 3:AUS 4:NC 5:SP'], [['Q1', 'AO3400A', S23, '1/G:AUS2 2/S:GND 3/D:SP'], ['D1', '1N4148W', 'Diode_SMD:D_SOD-123', '1/K:+5V 2/A:SP']]), 'pin-load', 'Kontakt des Relais an einem Eingang')
 }
 
 console.log('Servos, ULN2003, Zeitgrenze des Laders')
