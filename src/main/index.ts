@@ -5,7 +5,8 @@ import { befores, clearBackup, dropBefore, dropSame, dropShelf, keepBefore, open
 import { Gemerkt } from './gemerkt'
 import { appMenu } from './menu'
 import { existsSync } from 'node:fs'
-import { homedir, hostname, userInfo } from 'node:os'
+import { mkdtemp, rm, writeFile } from 'node:fs/promises'
+import { homedir, hostname, tmpdir, userInfo } from 'node:os'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { datasheetFile, handleExt, type ExtCtx } from '../net/ext'
@@ -312,7 +313,7 @@ process.on('exit', quitUnlock)
 /** Die Oberfläche hat ein Projekt übernommen: mit bekanntem Pfad sperren, sonst (Import, neu, Demo) eigene Sperre freigeben */
 ipcMain.handle('project:stamp', (_e, path: unknown) => knownProject(path) ? fileStates.at(path) : null)
 ipcMain.handle('project:attach', async (_e, path: unknown, back?: unknown, opened?: unknown) => {
-  attachments++
+  attachments++; overLock.clear()
   // eben geöffnet und ins Fenster übernommen (readBoard, claudeFiles.offer); nicht bei Strg+Z oder „Speichern unter …"
   if (opened === true && typeof path === 'string' && fileStates.commit(path)) rememberProject(path)
   // Strg+Z über einen Projektwechsel: Es zählt, was dieses Projekt von der Datei kannte, nicht eine inzwischen geöffnete andere Fassung
@@ -322,6 +323,11 @@ ipcMain.handle('project:attach', async (_e, path: unknown, back?: unknown, opene
   attachedFile = path
   return lockProject(path)
 })
+/** Dateien, deren fremde Fassung schon aufgehoben ist (nur einmal je geöffnetem Projekt, sonst verdrängte jedes Strg+S eine der zehn Fassungen) */
+const overLock = new Set<string>()
+async function keepOther(path: string, text: string) {
+  try { if (await keepBefore(backupDir(), path, text) && mainWin && !mainWin.isDestroyed()) mainWin.webContents.send('backup:changed') } catch (e) { console.error('Fremde Fassung aufheben:', e); throw new Error('Die andere Fassung der Datei ließ sich nicht aufheben, darum ist nichts überschrieben. Bitte „Speichern unter …" mit einem anderen Namen nehmen.') }
+}
 ipcMain.handle('project:save', async (_e, path: unknown, content: string) => {
   if (!knownProject(path)) throw new Error('In diese Datei darf BoardLab nicht direkt schreiben – bitte „Speichern unter …" wählen.')
   const when = await fileStates.changed(path)
@@ -329,13 +335,16 @@ ipcMain.handle('project:save', async (_e, path: unknown, content: string) => {
     const opts = {
       type: 'warning' as const, title: 'Datei wurde inzwischen geändert', buttons: ['Als Kopie speichern …', 'Neu laden', 'Überschreiben', 'Abbrechen'], defaultId: 0, cancelId: 3, noLink: true,
       message: `„${basename(path)}" wurde um ${when.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} von einem anderen Programm gespeichert, zum Beispiel von Claude.`,
-      detail: 'Dieses Fenster kennt den neuen Stand der Datei nicht.\n\n„Als Kopie speichern" behält beide Stände. „Neu laden" zeigt den Stand der Datei; deine nicht gespeicherten Änderungen hier kommen in die Ablage. „Überschreiben" verwirft, was das andere Programm gespeichert hat.'
+      detail: 'Dieses Fenster kennt den neuen Stand der Datei nicht.\n\n„Als Kopie speichern" behält beide Stände. „Neu laden" zeigt den Stand der Datei; deine nicht gespeicherten Änderungen hier kommen in die Ablage. „Überschreiben" ersetzt die Datei; was das andere Programm gespeichert hat, liegt danach unter „Ablage" oben neben „Öffnen".'
     }
     const box = await asks(mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
     if (box.response === 0) return { copy: true }
     if (box.response === 1) return { reload: await readBoard(path) }
     if (box.response !== 2) return false
   }
+  // Der Nutzer überschreibt bewusst, was ein anderer gespeichert hat, oder speichert trotz dessen Sperre: Dessen Fassung bleibt aufgehoben
+  const over = !!when || !overLock.has(fileKey(path)) && !!await foreignLock(path, lockOwner()).catch(() => null)
+  if (over) { await keepOther(path, '\ufeff' + String(content)); overLock.add(fileKey(path)) }
   // writeAtomic reiht mehrere Speichervorgänge derselben Datei hintereinander (schnelles Strg+S)
   const text = '\ufeff' + String(content)
   await writeProject(path, text)
@@ -383,12 +392,13 @@ ipcMain.handle('project:saveAs', async (_e, name: string, content: string) => {
     const opts = {
       type: 'warning' as const, title: 'Datei ist anderswo geöffnet', buttons: ['Trotzdem überschreiben', 'Abbrechen'], defaultId: 1, cancelId: 1, noLink: true,
       message: `„${basename(r.filePath)}" ist seit ${lockTime(other)} auf ${other.host}${other.user ? ` (${other.user})` : ''} geöffnet.`,
-      detail: 'Wenn du jetzt dorthin speicherst, überschreibst du den Stand des anderen – und wer zuletzt speichert, gewinnt. Mit „Abbrechen" bleibt die Datei unberührt; wähle dann „Speichern unter …" mit einem anderen Namen.'
+      detail: 'Wenn du jetzt dorthin speicherst, überschreibst du den Stand des anderen – und wer zuletzt speichert, gewinnt. Seine letzte Fassung hebt BoardLab in der Ablage auf. Mit „Abbrechen" bleibt die Datei unberührt; wähle dann „Speichern unter …" mit einem anderen Namen.'
     }
     const box = await asks(mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
     if (box.response !== 0) return null
   }
   const text = '\ufeff' + String(content)
+  if (other) await keepOther(r.filePath, text)
   await writeProject(r.filePath, text)
   projectFiles.add(fileKey(r.filePath))
   // Gehört das Projekt inzwischen nicht mehr zu dieser Datei (in der Oberfläche gewechselt), ordnet sie mit attach neu zu
@@ -472,16 +482,21 @@ ipcMain.handle('file:saveKicad', async (_e, name: unknown, pcb: unknown, project
 })
 // Bericht (eigenständige HTML-Seite) als PDF: in einem unsichtbaren Fenster ohne Skripte und ohne Netz (Bilder, Stile und
 // Schriften von außen verrieten sonst, dass und wo der Bericht gedruckt wird) laden und drucken lassen
+/** Seiten, die gerade gedruckt werden: Nur sie darf das unsichtbare Fenster laden */
+const pdfPages = new Set<string>()
 ipcMain.handle('file:pdf', async (_e, name: string, html: string) => {
   const r = await saveDialog({ title: 'Als PDF speichern', defaultPath: name, filters: [{ name: 'PDF', extensions: ['pdf'] }] })
   if (r.canceled || !r.filePath) return false
   const offline = session.fromPartition('boardlab-pdf'); lockDown(offline, () => false)
-  offline.webRequest.onBeforeRequest((d, done) => done({ cancel: !d.url.startsWith('data:') }))
+  // Über eine Datei statt einer data:-Adresse: Ab rund 2 MB lädt Chromium die nicht mehr
+  const dir = await mkdtemp(join(tmpdir(), 'boardlab-pdf-')), page = join(dir, 'bericht.html'), url = pathToFileURL(page).href
+  pdfPages.add(url); offline.webRequest.onBeforeRequest((d, done) => done({ cancel: !d.url.startsWith('data:') && !pdfPages.has(d.url) }))
   const w = new BrowserWindow({ show: false, webPreferences: { javascript: false, sandbox: true, session: offline } })
   try {
-    await w.loadURL('data:text/html;charset=utf-8,' + encodeURIComponent(html))
+    await writeFile(page, '\ufeff' + String(html))
+    await w.loadURL(url)
     await writeAtomic(r.filePath, await w.webContents.printToPDF({ pageSize: 'A4', preferCSSPageSize: true, printBackground: true }))
-  } finally { w.destroy() }
+  } catch (e) { throw new Error('Das PDF ließ sich nicht erzeugen: ' + (e as Error).message.slice(0, 200)) } finally { w.destroy(); pdfPages.delete(url); await rm(dir, { recursive: true, force: true }).catch(() => undefined) }
   return true
 })
 

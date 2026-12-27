@@ -16,7 +16,7 @@ import { errText } from './asyncGuard'
 export interface Backup { name: string; time: number; text: string }
 /** Beiseitegelegtes Projekt in der Ablage (nur Desktop, src/main/backupStore.ts) */
 export interface ShelfItem { id: string; name: string; time: number; claude: boolean; /** Datei beschädigt, nichts zurückzuholen; name dann vielleicht '' */ bad?: true; /** der Nutzer hat es ohne Speichern verlassen */ left?: true }
-/** Fassung einer Projektdatei, bevor Claude darin gespeichert hat (nur Desktop) */
+/** Fassung einer Projektdatei, über die Claude oder der Nutzer gespeichert hat (nur Desktop) */
 export interface BeforeItem { id: string; name: string; time: number; file: string }
 /** Sperrdatei eines Projekts, das schon jemand anderes geöffnet hat (siehe src/main/lock.ts) */
 export interface ProjectLock { host: string; user: string; pid: number; since: number; opened?: number }

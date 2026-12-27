@@ -115,7 +115,7 @@ async function same(dir: string, text: string): Promise<ShelfItem[]> {
 export async function dropSame(dir: string, text: string): Promise<void> { for (const x of await same(dir, text)) await dropShelf(dir, x.id) }
 export async function dropShelf(dir: string, id: string): Promise<void> { for (const ext of ['.boardlab', '.json']) await rm(itemFile(dir, id) + ext, { force: true }) }
 
-// ---------- Fassungen vor Claudes Speichern ----------
+// ---------- Fassungen vor dem Überschreiben (Claude speichert, oder der Nutzer überschreibt die Fassung eines anderen) ----------
 // Strg+Z holt eine überschriebene Datei nicht zurück. Darum liegt die Fassung davor hier, nie neben dem Projekt.
 export interface BeforeItem { id: string; name: string; time: number; /** Datei, in der sie stand */ file: string }
 export const BEFORE_MAX = 10

@@ -399,7 +399,7 @@ export function App() {
   const [proj, setProj] = useState(0)
   /** Ablage (nur Desktop): Projekte, an deren Stelle Claude ein anderes gesetzt hat; jedes bleibt, bis der Nutzer es zurückholt oder verwirft */
   const [shelved, setShelved] = useState<ShelfItem[]>([])
-  /** Fassungen von Projektdateien, bevor Claude darin gespeichert hat (nur Desktop) */
+  /** Aufgehobene Fassungen von Projektdateien: Claude oder der Nutzer hat darüber gespeichert (nur Desktop) */
   const [earlier, setEarlier] = useState<BeforeItem[]>([])
   useEffect(() => { void beforeList().then(setEarlier) }, [])
   /** erst wenn das bekannt ist, weiß Claude, ob hier noch Arbeit wartet */
@@ -410,7 +410,7 @@ export function App() {
   const known = useRef<Promise<void>>()
   if (!known.current) known.current = Promise.all([backupRead(), backupRead('parked'), shelfList()]).then(([backup, parked, shelved]) => { waiting.current = { backup, parked, shelved }; setBackup(backup); setParked(parked); setShelved(shelved) }).finally(() => setBackupsKnown(true))
   // BoardLab kann mehrfach offen sein; die Ablage ist dieselbe
-  useEffect(() => onShelfChange(() => void shelfList().then(setShelved)), [])
+  useEffect(() => onShelfChange(() => { void shelfList().then(setShelved); void beforeList().then(setEarlier) }), [])
   /** Eine nicht zurückgeholte Sicherung räumt ihren Platz, statt vom offenen Projekt überschrieben zu werden */
   const keepBackup = useRef<() => Promise<void>>(async () => undefined)
   keepBackup.current = async () => {
@@ -1361,7 +1361,7 @@ export function App() {
       const next = loadProject(b.text.replace(/^\ufeff/, '')), left = await leaving.leave('fassung'); if (!left) return
       setShelfOpen(false)
       adopt(left, next); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
-      notify('Fassung vor Claude geöffnet. „Speichern unter …“ legt sie als eigene Datei ab.', 'info', 8000)
+      notify('Aufgehobene Fassung geöffnet. „Speichern unter …“ legt sie als eigene Datei ab.', 'info', 8000)
     } catch (e) { setError('Die Fassung ließ sich nicht öffnen: ' + ipcMessage(e)); setEarlier(await beforeList()) }
   }
   const [shelfOpen, setShelfOpen] = useState(false)
@@ -1860,7 +1860,7 @@ export function App() {
             {!x.bad && <button onClick={() => void restoreShelf(x)}>Wiederherstellen</button>}<button onClick={() => { if (window.confirm(x.bad ? 'Diesen beschädigten Eintrag verwerfen? Die Datei wird gelöscht.' : `„${x.name}“ endgültig verwerfen? Der nicht gespeicherte Stand ist dann weg.`)) void shelfDrop(x.id).then(shelfList).then(setShelved) }}>Verwerfen</button></div>)}
         </div>}
         {earlier.length > 0 && <details className="earlier" data-help="backup">
-          <summary>{earlier.length === 1 ? 'Eine Fassung' : `${earlier.length} Fassungen`} von Dateien, bevor eine KI darin gespeichert hat</summary>
+          <summary>{earlier.length === 1 ? 'Eine Fassung' : `${earlier.length} Fassungen`} von Dateien, die beim Speichern ersetzt wurden</summary>
           {earlier.map(x => <div key={x.id} className="row"><span title={x.file} style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{x.name} · bis {new Date(x.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}</span>
             <button onClick={() => void openEarlier(x)}>Öffnen</button><button onClick={() => { if (window.confirm(`Aufgehobene Fassung von „${x.name}“ verwerfen? Die Projektdatei selbst bleibt.`)) void beforeDrop(x.id).then(beforeList).then(setEarlier) }}>Verwerfen</button></div>)}
         </details>}
@@ -2083,7 +2083,7 @@ export function App() {
           { id: 'saveas', label: 'Projekt speichern unter …', group: 'Datei', keys: 'Strg+Umschalt+S', hint: 'sichern boardlab neue datei kopie', run: () => void saveBoard(true) }] : []),
         ...(board && !preview ? [{ id: 'close', label: 'Projekt schließen', group: 'Datei', hint: 'startseite zurück', run: () => void closeProject() }] : []),
         ...(keptCount ? [{ id: 'shelf', label: `Ablage: ${keptCount === 1 ? 'ein aufgehobener Stand' : `${keptCount} aufgehobene Stände`}`, group: 'Datei', hint: 'beiseitegelegt nicht gespeichert wiederherstellen sicherung zurückholen', run: () => setShelfOpen(true) }] : []),
-        ...earlier.map((x): Command => ({ id: 'earlier:' + x.id, label: `Fassung vor Claude öffnen: ${x.name}, bis ${new Date(x.time).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`, group: 'Datei', hint: 'sicherung alte fassung claude gespeichert ' + x.file, run: () => void openEarlier(x) })),
+        ...earlier.map((x): Command => ({ id: 'earlier:' + x.id, label: `Ersetzte Fassung öffnen: ${x.name}, bis ${new Date(x.time).toLocaleString('de-DE', { dateStyle: 'short', timeStyle: 'short' })}`, group: 'Datei', hint: 'sicherung alte fassung claude gespeichert ' + x.file, run: () => void openEarlier(x) })),
         ...(board ? VIEW_CMDS.map(([id, tool, label, hint]): Command => ({ id: 'view:' + id, label, group: '3D-Ansicht', hint, run: () => viewTool(tool) })) : []),
         ...(past.length ? [{ id: 'undo', label: 'Rückgängig', group: 'Bearbeiten', keys: 'Strg+Z', hint: 'zurück undo', run: undo }] : []),
         ...(future.length ? [{ id: 'redo', label: 'Wiederherstellen', group: 'Bearbeiten', keys: 'Strg+Y', hint: 'redo vor', run: redo }] : []),

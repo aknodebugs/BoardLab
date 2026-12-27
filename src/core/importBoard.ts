@@ -61,7 +61,11 @@ export function listBoards(fileName: string, bytes: Uint8Array): BoardItem[] {
 /** Liest eine Platine in jedem Format; Teile mit unbrauchbaren Maßen fallen weg und stehen in den Hinweisen (import/usable.ts). */
 export const importBoard = (fileName: string, bytes: Uint8Array, side: SideFiles = {}): Board => dropEmptyPours(dropUnusable(readBoard(fileName, bytes, side)))
 
+const LOST = 'Bitte eine Sicherung öffnen.'
 function readBoard(fileName: string, bytes: Uint8Array, side: SideFiles = {}): Board {
+  // Bricht das Schreiben ab (Absturz, Server weg), bleibt eine leere Datei oder eine aus lauter Nullen zurück
+  if (!bytes.length) throw new Error(`Die Datei ist leer (0 Byte). Vermutlich ist beim Schreiben etwas abgebrochen. ${LOST}`)
+  if (!bytes[0] && !bytes[bytes.length - 1] && bytes.every(b => !b)) throw new Error(`Die Datei enthält nur Nullen, der Inhalt ist verloren. Vermutlich ist beim Schreiben etwas abgebrochen. ${LOST}`)
   // UTF-8-BOM (EF BB BF) vorne abschneiden: BoardLab speichert Projekte mit BOM, andere Editoren tun es auch –
   // sonst erkennt die Formatprüfung am Dateianfang (latin1) die Datei nicht
   if (bytes.length >= 3 && bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) bytes = bytes.subarray(3)
