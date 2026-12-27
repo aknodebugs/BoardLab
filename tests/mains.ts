@@ -203,6 +203,8 @@ console.log('Kurze Namen (L1, L2, N, PE): Netzspannung nur mit Beleg, sonst Rüc
   // L1 kann auch ein LED-Strang oder das Ende einer Drossel sein: neben N allein kein Beleg, aber auch kein Freispruch
   const l1n = mk([['J1', 'Klemme', { 1: ['L1'], 2: ['N'] }], ['J2', 'DC', { 1: ['+5V'], 2: ['GND'] }]])
   ok(see(l1n) === ' | L1,N' && says(l1n).length === 1 && says(l1n)[0].severity === 'warn' && /NICHT geprüft/.test(says(l1n)[0].text), 'L1 und N an einem Stecker ohne weiteren Beleg: Rückfrage – ' + see(l1n))
+  // Schutzleiter an einem anderen Stecker (Gehäuse, Schirm) belegt nichts über L1 und N
+  const fremd = mk([['J1', 'Klemme', { 1: ['L1'], 2: ['N'] }], ['J2', 'Gehäuse', { 1: ['PE'], 2: ['GND'] }]]); ok(see(fremd) === ' | L1,N' && /Offene Frage/.test(says(fremd)[0].text), 'Schutzleiter nur an einem anderen Stecker: Rückfrage – ' + see(fremd))
   ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['L2'], 3: ['L3'], 4: ['N'] }]])) === 'L1,L2,L3,N | ', 'L1, L2, L3 und N: Drehstrom')
   ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['N'] }], ['BR1', 'DB107', { 1: ['L1'], 2: ['N'], 3: ['HV+'], 4: ['HV-'] }]])).startsWith('HV+,HV-,L1,N'), 'L1 und N an einer Gleichrichterbrücke: Netzspannung')
   ok(see(mk([['J1', 'X', { 1: ['L1'], 2: ['N'] }], ['U1', 'HLK-PM01', { 1: ['L1'], 2: ['N'], 3: ['+5V'], 4: ['GND'] }]])) === 'L1,N | ', 'L1 und N an einem Netzteilmodul: Netzspannung')
