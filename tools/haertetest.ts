@@ -6,6 +6,7 @@
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { appOutDirs } from '../src/mcp/files'
 import { Session } from '../src/mcp/session'
 import { sessionRunner } from '../src/assistant/tune'
 import { mergeRequirements, runEntwurf, type EntwurfProgress } from '../src/assistant/entwurf'
@@ -55,7 +56,7 @@ for (const c of cases) {
   const gp = grade(p0.req, c.want), gm = m ? grade(m, c.want) : { pts: 0, max: gp.max, miss: ['Fehler ' + err] }
   const gx = m ? grade(mergeRequirements(m, p0.req, p0.known), c.want) : gp
   // Komplettlauf
-  const s = new Session(), runner = await sessionRunner(s), dir = mkdtempSync(join(tmpdir(), 'haerte-'))
+  const s = new Session(), runner = await sessionRunner(s, appOutDirs()), dir = mkdtempSync(join(tmpdir(), 'haerte-'))
   const asked: string[] = []
   let p: EntwurfProgress | null = null, crash = ''
   const t1 = Date.now()
