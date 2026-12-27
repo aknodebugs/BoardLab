@@ -7,7 +7,8 @@ import { rotate } from '../src/core/geom'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import { cplCheckText, cplCorrection, cplParts, cplRow, cplToCheck, jlcCplCsv, learnCplZero } from '../src/core/export/jlc'
 import { catalogFit, familyZero, isMixed, isPlaced, placementCenter } from '../src/core/export/cplZero'
-import { checkOrderedPart, lifecycleOf, polesOf, type CatalogPart } from '../src/core/export/orderedPart'
+import { baseMpn, bodyFamily } from '../src/core/export/partSpec'
+import { checkOrderedPart, isCoaxJack, lifecycleOf, polesOf, type CatalogPart } from '../src/core/export/orderedPart'
 import { assemblyKind, orderCheck } from '../src/core/export/order'
 import { fabPackage } from '../src/core/export/fabPackage'
 
@@ -161,6 +162,22 @@ console.log('Bestelltes Teil gegen Platine')
   ok(['SOP-8', 'TSOT-23-8', 'TQFP-8', 'VQFN-8', 'TO-252', '0603'].every(pkg => kinds(holes, { descr: 'x', pkg, category: 'x' }).includes('mount/stop')) && !['DIP-8', 'TO-220', 'SIP-8'].some(pkg => kinds(holes, { descr: 'x', pkg, category: 'x' }).includes('mount')), 'SMD-Gehäuse auf Durchsteck-Pads: rot, auch TSOT, TQFP, TO-252 und 0603')
   ok(checkOrderedPart(undefined, c('blau'), cc('100nF 0603')).missing.includes('value'), 'unlesbarer Wert gilt als nicht geprüft')
   ok(polesOf('SOT-23') === 3 && polesOf('SOT-23-5') === 5 && polesOf('LQFP-48(7x7)') === 48 && polesOf('TSSOP-20') === 20 && polesOf('SOT-223') === undefined && polesOf('QFN-32-EP(4x4)') === 32, 'Polzahl aus dem Gehäusenamen')
+  // Dioden heißen in ihrem Gehäuse wie Koaxbuchsen (SMA, SMB): Ein bedrahtetes Teil auf ihren Pads bleibt falsch, die Buchse an der Kante nicht
+  const diode = (ref: string, lib: string, value: string) => ['DO-41', 'DO-15', 'Plugin'].map(pkg => kinds(part(ref, lib, two(2), { value }), { descr: 'x', pkg, category: 'x' })).join('|')
+  ok([['D1', 'Diode_SMD:D_SMA', 'SMAJ5.0A'], ['D1', 'Diode_SMD:D_SMB', 'SMBJ12A'], ['Q7', 'Diode_SMD:D_SMA', 'SS14'], ['D2', 'EasyEDA:SMA_L4.3-W2.6-LS5.2-RD', 'SS14']].every(([r, l, x]) => diode(r, l, x) === 'mount/stop|mount/stop|mount/stop'), 'bedrahtete Diode auf SMA- und SMB-Platz: rot')
+  const jack = part('J1', 'Connector_Coaxial:SMA_Amphenol_132289_EdgeMount', [['1', 0, 0, 1, 4], ['2', -4, 0, 1, 4], ['2', 4, 0, 1, 4]], { value: 'SMA' })
+  ok(kinds(jack, { descr: 'SMA Connector', pkg: 'Plugin', category: 'RF Connectors' }) === '' && isCoaxJack(jack), 'SMA-Buchse für die Platinenkante („Plugin" im Katalog): keine Meldung')
+  // Bauteilart vor dem Wert
+  const res = (value: string, ref = 'R1', lib = 'Resistor_SMD:R_0603_1608Metric') => part(ref, lib, two(), { value }), rr: CatalogPart = { descr: '100mW 10kΩ ±1% 0603 Chip Resistor', pkg: '0603', category: 'Chip Resistor - Surface Mount', mpn: '0603WAF1002T5E' }
+  ok(kinds(res('10k'), cc('18pF ±5% 50V C0G 0603')) === 'value/stop' && kinds(res('CL10C180JB8NNNC'), cc('18pF ±5% 50V C0G 0603')) === 'value/stop' && kinds(c('100n'), rr) === 'value/stop' && kinds(res('10k'), rr) === '', 'Kondensator am Widerstand und umgekehrt: rot, auch ohne lesbaren Wert')
+  ok(kinds(res('0R', 'L1', 'Inductor_SMD:L_0603_1608Metric'), { descr: '0Ω 0603 Chip Resistor', pkg: '0603', category: 'Chip Resistor - Surface Mount' }) === '', '0-Ω-Brücke am Platz einer Drossel: gewollt, wenn sie so im Wert steht')
+  // Anschlüsse auch bei bedrahteten Teilen, Bauform-Familien und Breite bei SOIC
+  const tht = (n: number, lib: string) => part('U1', lib, Array.from({ length: n }, (_, i): P => [String(i + 1), i * 2.54, 0, 1.7, 1.7, { thru: true }]), { value: 'X' }), ic = (lib: string, pkg: string, pads = so8) => { const r = checkOrderedPart(undefined, part('U1', lib, pads, { value: 'X' }), { descr: 'x', pkg, category: 'x' }); return r.issues.map(i => `${i.kind}/${i.level}`).join() || r.missing.join() }
+  ok(kinds(tht(3, 'x:TO-220-3'), { descr: 'x', pkg: 'TO-220-3', category: 'x' }) === '' && kinds(tht(3, 'x:TO-220-3'), { descr: 'x', pkg: 'TO-220-2', category: 'x' }) === 'package/stop' && kinds(tht(2, 'x:TO-220-2'), { descr: 'x', pkg: 'TO-220-3', category: 'x' }) === 'package/stop', 'TO-220 mit 2 und 3 Beinen')
+  ok(checkOrderedPart(undefined, tht(10, 'x:Stift'), { descr: 'x', pkg: 'DIP-8', category: 'x' }).missing.includes('package'), '10 bedrahtete Anschlüsse gegen DIP-8: nicht geprüft statt passend')
+  ok(ic('Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', 'SOP-8') === '' && ic('Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', 'SOIC-8-208mil') === 'package/stop' && ic('Package_SO:SOIC-8_5.23x5.23mm_P1.27mm', 'SOIC-8-208mil') === '' && ic('Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', 'WSON-8(6x5)') === 'package/stop' && ic('Package_SO:TSSOP-8_4.4x3mm_P0.65mm', 'SOIC-8') === 'package/stop', 'gleiche Polzahl, andere Bauform (208 mil, WSON, TSSOP): rot')
+  ok(ic('Package_TO_SOT_SMD:SOT-23', 'SOT-323', sot23) === 'package/stop' && ic('Package_TO_SOT_SMD:SOT-23', 'SOT-23-3L', sot23) === '' && bodyFamily('TSOT-26_L2.9-W1.6') === 'SOT-23' && bodyFamily('PowerPAK SO-8') === undefined && bodyFamily('SC-70-6') === 'SOT-323', 'BAT54W (SOT-323) auf SOT-23: rot; uneinheitliche Namen bleiben offen')
+  ok(baseMpn('BZT52C10-7-F') === 'BZT52C10' && baseMpn('AP63205WU-7') === baseMpn('AP63205WU-13') && baseMpn('IS42S16160J-7') !== baseMpn('IS42S16160J-13'), 'Rollengröße fällt nur bei Diodes Inc. weg, sonst gehört die Zahl zum Typ')
   ok(lifecycleOf({ cycle: 'stop_product' }) === 'abgekündigt' && lifecycleOf({ cycle: 'normal' }) === '' && lifecycleOf({}) === undefined, 'Lebenszyklus: ohne Angabe bleibt er offen')
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nBestückungsliste: alles in Ordnung')

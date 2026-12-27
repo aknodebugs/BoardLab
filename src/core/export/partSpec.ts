@@ -50,7 +50,12 @@ export const fmtSi = (v: number, unit: string) => {
 /** Teilenummer für den Vergleich: groß, ohne Leerzeichen, ohne Verpackungsangabe nach „," oder „#". */
 export const normMpn = (s: string) => s.toUpperCase().replace(/\s+/g, '').split(/[,#(]/)[0]
 /** Grundtyp: zusätzlich ohne übliche Verpackungs-/Bleifrei-Endungen (-TR, /TR, -T1, -7-F, -13-F, -LF, -PBF …). */
-export const baseMpn = (s: string) => normMpn(s).replace(/([-/](TR|T1|T|RL|REEL|LF|PBF|G4|GE3|E3|HF))+$/, '').replace(/-(7|13)-F$/, '')
+export const baseMpn = (s: string) => noReel(normMpn(s).replace(/([-/](TR|T1|T|RL|REEL|LF|PBF|G4|GE3|E3|HF))+$/, ''))
+/** Typnamen von Diodes Inc.: Nur dort heißt „-7“ bzw. „-13“ am Ende Rolle mit 7 oder 13 Zoll (dahinter „-F“: bleifrei). Bei anderen
+ *  Herstellern gehört die Zahl zum Typ (Geschwindigkeit eines Speichers, Polzahl eines Steckers) und darf nicht wegfallen. */
+const DIODES_INC = /^(?:A[HLPSZ]\d|AP[RX]\d|BZ[TX]\d|BA[STVW]\d|BSS\d|BC[PX]?\d|B\d{2,4}[A-Z]?|1N\d|2N7|MMB[DTZ]|MMS[TZ]|MMDT|DM[CGNPT]|DDZ|DFL|DSS|DXT|DZ|ES\d|RS\d|S[123][A-M]|US\d|SBR|SD[MT]?\d|SM[ABC]J|SMF|PAM|PDS|FMMT|FZT|ZX|ZV|ZLD|74[AHL])/
+/** Teilenummer ohne die Rollengröße von Diodes Inc. */
+export const noReel = (s: string) => { const b = s.replace(/-(?:7|13)(?:-F)?$/i, ''); return b !== s && DIODES_INC.test(b.toUpperCase()) ? b : s }
 /** Gehäuse für den Vergleich: groß, nur Buchstaben und Ziffern; SOT-23 = SOT-23-3 = SOT-23-3L, Maßangaben in Klammern weg. */
 export function pkgKey(s: string): string {
   let k = s.toUpperCase().replace(/\(.*?\)/g, '').replace(/[^A-Z0-9]/g, '')
@@ -58,6 +63,24 @@ export function pkgKey(s: string): string {
   return k.replace(/^(SOT\d+)3L$/, '$1')
 }
 /** Gehäuse aus dem Footprint-Namen (EasyEDA „SOT-23-6_L2.9-W1.6…" → „SOT-23-6", KiCad „SOT-23-6" bleibt). */
+/** Bauform-Familie, wenn der Name eine nennt. Verschiedene Familien passen nie auf dieselben Pads; gleich viele Pole sagen darüber nichts
+ *  (SOIC-8 und TSSOP-8, SOT-23 und SOT-323). Namen, die Hersteller uneinheitlich nutzen (TSOP, SM8), bleiben offen; bedrahtete meldet schon die Bestückungsart. */
+export function bodyFamily(text: string): string | undefined {
+  const t = (text.split(':').pop() ?? text).toUpperCase().replace(/[()\s]/g, '_')
+  const sot = /(?<![A-Z])T?(?:SOT|SC)-?(\d{2,3})/.exec(t)
+  if (sot) return ({ 23: 'SOT-23', 25: 'SOT-23', 26: 'SOT-23', 59: 'SOT-23', 74: 'SOT-23', 70: 'SOT-323', 323: 'SOT-323', 353: 'SOT-323', 363: 'SOT-323', 75: 'SOT-523', 416: 'SOT-523', 523: 'SOT-523', 553: 'SOT-553', 563: 'SOT-553', 723: 'SOT-723', 89: 'SOT-89', 143: 'SOT-143', 223: 'SOT-223' } as Record<string, string>)[sot[1]]
+  if (/(?<![A-Z0-9])D2-?PAK|TO-?263/.test(t)) return 'TO-263'
+  if (/(?<![A-Z0-9])D-?PAK|TO-?252/.test(t)) return 'TO-252'
+  if (/POWER-?PAK|PR-?PAK|LFPAK|SUPER_?SO|SO-?8_?FL|ADVANCE/.test(t)) return undefined // tragen „SO-8“ im Namen, sind aber beinlos
+  const m = /(?<![A-Z])([A-Z]*?)(SOIC|SSOP|MSOP|SOP|QFN|DFN|SON|QFP|SO)-?\d/.exec(t); if (!m) return undefined
+  const f = m[2]
+  return f === 'QFP' ? 'QFP' : f === 'QFN' || f === 'DFN' || f === 'SON' ? 'QFN/DFN' : f === 'SSOP' || f === 'MSOP' ? 'SSOP' : /^[HE]?$/.test(m[1]) ? 'SOIC' : undefined
+}
+/** Körperbreite eines SOIC (mm), wenn der Name sie nennt: 150 mil, 208 mil und 300 mil haben alle 1,27 mm Raster und brauchen verschiedene Pads */
+export function soWidth(text: string): number | undefined {
+  const t = text.toUpperCase()
+  return /208[-_ ]?MIL|(?<![\d.])5\.[23]\d*X|W5\.[23]/.test(t) ? 5.3 : /300[-_ ]?MIL|(?<![\d.])7\.5\d*X|W7\.[45]|SO(?:IC|P)?-?\d+W(?![A-Z\d.])/.test(t) ? 7.5 : /150[-_ ]?MIL|(?<![\d.])3\.9\d*X|W3\.[89]|W4\.0/.test(t) ? 3.9 : undefined
+}
 export const pkgFromFootprint = (fp: string) => (fp.split(':').pop() ?? fp).split('_')[0]
 
 export const prefixOf = (ref: string) => (/^[A-Za-z]+/.exec(ref)?.[0] ?? '').toUpperCase()

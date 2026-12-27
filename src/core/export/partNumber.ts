@@ -4,6 +4,7 @@ import { parseFarad, parseHenry, partOhm } from '../circuit/values'
 import { PART_META } from '../design/partMeta.gen'
 import type { Footprint } from '../model'
 import { lcscOf } from './jlc'
+import { noReel } from './partSpec'
 
 /** Nummern aus Bausteinen älterer Versionen, die heute eine andere haben; Herstellernummer aus dem JLC-Sortiment vom 03.12.2026 bzw. dem Baustein buck5v */
 const FORMER: Record<string, string> = { C440198: 'GRM21BR61H106KE43L', C780769: 'AP63203WU' }
@@ -14,8 +15,8 @@ export function ohmOfMpn(mpn: string): number | undefined {
   let m = /^\d{4}W[A-Z\d]{2}(\d{3})([\dJKL])T/.exec(mpn); if (m) return +m[1] * (m[2] === 'J' ? 0.1 : m[2] === 'K' ? 0.01 : m[2] === 'L' ? 0.001 : 10 ** +m[2])
   m = /^RC\d{4}[A-Z]{2}-\d{2}([\dRKM]+)L$/.exec(mpn); return m ? partOhm(m[1]) : undefined
 }
-/** Kemet „C0603C104K5RAC7867“: Bauform, Reihe, Wert, Toleranz, Spannung, Dielektrikum; dahinter nur Gurtkürzel. Gruppen: Bauform, Wert */
-const KEMET = /^C(\d{4})[CFSTX](\d\d)(\d)[A-Z]\d[A-Z]AC/
+/** Kemet „C0603C104K5RAC7867“: Bauform, Reihe, Wert, Toleranz, Spannung, Dielektrikum; dahinter nur Gurtkürzel. Gruppen: Bauform, Wert (zwei), Spannung, Dielektrikum */
+const KEMET = /^C(\d{4})[CFSTX](\d\d)(\d)[A-Z]([\dA-D])([A-Z])AC/
 /** Kapazität aus der Herstellernummer: dreistelliger Code in pF an der üblichen Stelle */
 export function faradOfMpn(mpn: string): number | undefined {
   const m = /^CL\d\d[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^\d{4}(?:B|CG|X|F|N)(\d\d)(\d)[A-Z]\d{3}/.exec(mpn) ?? /^GRM\w{6}[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^TAJ[A-Z](\d\d)(\d)[A-Z]/.exec(mpn) ?? /^CS?\d{4}X\d[A-Z](?:\d[A-Z])?(\d\d)(\d)[A-Z]/.exec(mpn) ?? /^CC\d{4}[A-Z]{2}(?:X[57]R|NPO|Y5V)\d[A-Z]{2}(\d\d)(\d)$/.exec(mpn) ?? KEMET.exec(mpn)?.slice(1)
@@ -44,10 +45,11 @@ const tolOfMpn = (mpn: string) => ({ B: 0.1, D: 0.5, F: 1, G: 2, J: 5 } as Recor
 /** Übliche Belastbarkeit eines Dickschichtwiderstands je Bauform bei 70 °C (Richtwert, W) */
 const SIZE_W: Record<string, number> = { '0201': 0.05, '0402': 0.0625, '0603': 0.1, '0805': 0.125, 1206: 0.25, 1210: 0.5, 2010: 0.75, 2512: 1 }
 /** Dielektrikum eines Kondensators aus der Herstellernummer */
-function dielOfMpn(mpn: string): string | undefined {
+export function dielOfMpn(mpn: string): string | undefined {
   let m = /^CL\d\d([A-Z])/.exec(mpn); if (m) return ({ A: 'X5R', B: 'X7R', C: 'C0G', F: 'Y5V', X: 'X6S' } as Record<string, string>)[m[1]]
   m = /^\d{4}(B|CG|X|F|N)\d{3}/.exec(mpn); if (m) return ({ B: 'X7R', CG: 'C0G', N: 'C0G', X: 'X5R', F: 'Y5V' } as Record<string, string>)[m[1]]
   m = /^GRM\w{3}(R7|R6|5C)/.exec(mpn); if (m) return ({ R7: 'X7R', R6: 'X5R', '5C': 'C0G' } as Record<string, string>)[m[1]]
+  m = KEMET.exec(mpn); if (m) return ({ R: 'X7R', P: 'X5R', G: 'C0G', U: 'Z5U', V: 'Y5V' } as Record<string, string>)[m[5]]
   m = /^C[SC]?\d{4}(?:[A-Z]{2})?(X[5-8][RSTU]|NPO)/.exec(mpn); return m ? m[1] === 'NPO' ? 'C0G' : m[1] : undefined
 }
 /** Gehäuse der Halbleiter und Elkos aus der Liste, dazu Namen anderer Gehäuse: Nennt der Footprint eins davon und nicht das richtige, ist die Nummer offen */
@@ -71,23 +73,24 @@ const TONES = /rot|red|grün|green|blau|blue|gelb|yellow|weiß|white|orange|rgb|
 
 const METRIC: Record<string, string> = { 1005: '0402', 1608: '0603', 2012: '0805', 3216: '1206', 3225: '1210', 4532: '1812', 6332: '2512' }
 const CL_SIZE: Record<string, string> = { '05': '0402', 10: '0603', 21: '0805', 31: '1206', 32: '1210' }, GRM_SIZE: Record<string, string> = { 15: '0402', 18: '0603', 21: '0805', 31: '1206', 32: '1210' }
-/** Spannungsbuchstabe von Samsung (CL-Reihe) und Ziffer von Yageo (CC-Reihe) nach deren Bestellschlüssel, EIA-Kürzel bei TDK und Murata */
+/** Spannungsbuchstabe von Samsung (CL-Reihe) und Ziffer von Yageo (CC-Reihe) nach deren Bestellschlüssel, Ziffer von Kemet ebenso, EIA-Kürzel bei TDK und Murata */
+const KEMET_V: Record<string, number> = { 9: 6.3, 8: 10, 4: 16, 3: 25, 6: 35, 5: 50, 1: 100, 2: 200, A: 250, C: 500, B: 630, D: 1000 }
 const CL_V: Record<string, number> = { R: 4, Q: 6.3, P: 10, O: 16, A: 25, L: 35, B: 50, C: 100, D: 200, E: 250 }, CC_V: Record<string, number> = { 5: 6.3, 6: 10, 7: 16, 8: 25, 9: 50, 0: 100 }, EIA_V: Record<string, number> = { '0J': 6.3, '1A': 10, '1C': 16, '1E': 25, '1V': 35, '1H': 50, '2A': 100 }
 /** Bauform (Zoll) und Nennspannung eines Kondensators aus der Herstellernummer */
-function capOf(mpn: string): { size?: string; volts?: number } {
+export function capOf(mpn: string): { size?: string; volts?: number } {
   let m = /^CL(\d\d)[A-Z]\d{3}[A-Z]([A-Z])/.exec(mpn); if (m) return { size: CL_SIZE[m[1]], volts: CL_V[m[2]] }
   m = /^(\d{4})(?:B|CG|X|F|N)\d{3}[A-Z](\d{3})/.exec(mpn); if (m) return { size: m[1], volts: +m[2].slice(0, 2) * 10 ** (+m[2][2]) }
   m = /^CC(\d{4})[A-Z]{2}(?:X[57]R|NPO|Y5V)(\d)/.exec(mpn); if (m) return { size: m[1], volts: CC_V[m[2]] }
   m = /^GRM(\d\d)\w{3}(\d[A-Z])/.exec(mpn); if (m) return { size: GRM_SIZE[m[1]], volts: EIA_V[m[2]] }
   m = /^C(\d{4})X\d[A-Z](\d[A-Z])/.exec(mpn); if (m) return { size: METRIC[m[1]], volts: EIA_V[m[2]] }
-  m = KEMET.exec(mpn); if (m) return { size: m[1] }
+  m = KEMET.exec(mpn); if (m) return { size: m[1], volts: KEMET_V[m[4]] }
   m = /^CS(\d{4})X\d[A-Z]\d{3}[A-Z](\d{3})/.exec(mpn); if (m) return { size: METRIC[m[1]], volts: +m[2].slice(0, 2) * 10 ** (+m[2][2]) }
   m = /^TAJ[A-Z]\d{3}[A-Z](\d{3})/.exec(mpn); if (m) return { volts: +m[1] }
   m = /^RVT\d+UF(\d+)V/.exec(mpn); if (m) return { volts: +m[1] }
   return {}
 }
 /** Bauform (Zoll) aus dem Footprint-Namen, auch „R0603“ wie bei EasyEDA */
-const sizeOf = (id: string) => /(?:^|[_:]|(?:^|[_:])[RCL])(0201|0402|0603|0805|1206|1210|1812|2010|2512)(?=_|$)/.exec(id)?.[1]
+const sizeOf = (id: string) => /(?:^|[_:]|(?:^|[_:])[RCL])-?(01005|0201|0402|0603|0805|1008|1206|1210|1806|1812|2010|2512)(?=_|$)/.exec(id)?.[1]
 const voltsIn = (v: string) => { const m = /(\d+(?:[.,]\d+)?)\s*([km]?)V(?![A-Za-z])/i.exec(v); return m ? num(m[1]) * (!m[2] ? 1 : /k/i.test(m[2]) ? 1e3 : 1e-3) : undefined }
 /** Teile ohne Typ im Wert (Farbe, Beschriftung, Frequenz): Woran man am Bauteil erkennt, dass die Nummer gemeint ist */
 const KIND: Record<string, RegExp> = {
@@ -100,9 +103,9 @@ function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | u
   m = /^1812L(\d{3})(?:\/(\d+))?/.exec(mpn); return m ? { amps: +m[1] / 100, volts: m[2] ? +m[2] : undefined, body: /1812/ } : undefined
 }
 /** Reihen, bei denen der Buchstabe hinter der Ziffer ein anderes Teil meint: BAT54 (einzeln, A/C/S = zwei Dioden verschieden verschaltet), CH340
- *  (C mit eingebautem Takt, G nur mit Quarz), MAX809 (Schwellspannung). Ohne ihn ist die Ausführung offen. */
-const VARIANT = /^(?:BAT54[ACS]|CH340[A-Z]|MAX809[JLMRSTZ])/
-const REEL = /(?:-(?:7|13)(?:-F)?|[-_]GE3|-TA1(?:-C)?|-LF(?:-T7)?)$/
+ *  (C mit eingebautem Takt, G nur mit Quarz), MAX809 (Schwellspannung), 1N4148W (WS und WT sind kleinere Gehäuse). Ohne ihn ist die Ausführung offen. */
+const VARIANT = /^(?:BAT54[ACSW]|1N4148W[ST]?|CH340[A-Z]|MAX809[JLMRSTZ])/
+const REEL = /(?:[-_]GE3|-TA1(?:-C)?|-LF(?:-T7)?)$/i, unreel = (s: string) => noReel(s).replace(REEL, '')
 /** Typ aus dem Wert gegen Herstellernummer: ja, nein oder nicht zu entscheiden. Kürzel für Gehäuse und Gurt am Ende dürfen fehlen, eine weitere Ziffer nicht (BZT52C1 ist kein BZT52C10). */
 function sameType(value: string, mpn: string): boolean | undefined {
   // Gurt- und Lieferkürzel (Diodes „-7“, Vishay „-GE3“, Lite-On „-TA1-C“, ProTek „-LF-T7“) sind keine Ausführung; „_C15127“ hängt EasyEDA an den Wert
@@ -110,8 +113,8 @@ function sameType(value: string, mpn: string): boolean | undefined {
   value = value.replace(/,\d{3}$/, '')
   // Wer die Herstellernummer vollständig samt Gurtkürzel einträgt, nennt dasselbe Teil
   if (exact(value) === exact(mpn.replace(/\(.*$|,.*$/, ''))) return true
-  value = value.trim().replace(REEL, '')
-  const base = mpn.replace(/\(.*$|,.*$/, '').replace(REEL, ''), have = exact(base).replace(/^SN(?=74)/, '')
+  value = unreel(value.trim())
+  const base = unreel(mpn.replace(/\(.*$|,.*$/, '')), have = exact(base).replace(/^SN(?=74)/, '')
   // Eine Ziffer dahinter gehört zum Typ (BZT52C1|0), außer die Herstellernummer trennt dort selbst (AMS1117-3.3)
   const cuts = new Set([...base.matchAll(/[^A-Za-z0-9.]/g)].map(m => exact(base.slice(0, m.index)).replace(/^SN(?=74)/, '').length)), fits = (w: string) => w === have || w.length >= 4 && have.startsWith(w) && !(/\d$/.test(w) && /^[\d·]/.test(have.slice(w.length)) && !cuts.has(w.length))
   const whole = exact(value).replace(/^SN(?=74)/, ''), [first, ...rest] = value.trim().split(/[\s/,(]+/), word = exact(first).replace(/^SN(?=74)/, '')
@@ -131,6 +134,9 @@ export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'> & { li
   const size = sizeOf(id), ask = asksOf(f.value), body = (have?: string) => size && have && size !== have ? no(`Bauform ${have} statt ${size}`) : undefined
   // Steht die Herstellernummer selbst im Wert, stimmt der Typ; auf den Platz passen muss das Teil trotzdem
   const chip = r !== undefined && c === undefined ? /^(?:RC)?(\d{4})/.exec(mpn)?.[1] : c !== undefined ? capOf(mpn).size : undefined, row = l !== undefined ? /^[A-Z]+\d{3,4}/.exec(mpn)?.[0] : undefined
+  // Zuerst die Bauteilart: Eine Kondensatornummer am Widerstand bleibt falsch, auch wenn dieselbe Nummer im Wert steht
+  const kind = KIND[code] ? undefined : r !== undefined && c === undefined ? 'R' : c !== undefined ? 'C' : l !== undefined ? 'L' : fuseOf(mpn) ? 'F' : 'X', NAME = { R: 'ein Widerstand', C: 'ein Kondensator', L: 'eine Drossel', F: 'eine Sicherung', X: 'ein anderes Teil' }
+  if (kind && kind !== p && (/^[RC]$/.test(p) || kind !== 'X' && kind !== 'F' && OTHER.test(p) && !(kind === 'L' && p === 'FB'))) return no(NAME[kind])
   if (sameType(f.value, mpn)) return body(chip) ?? (wrongBody(mpn, id) || chip && !size || row && !bare(id).includes(row) || fuseOf(mpn)?.body.test(id) === false ? open : good)
   // Zweifarbig oder mit eigener Lastkapazität: Das steht nicht in der Nummer
   if (KIND[code]) return !KIND[code].test(`${f.value} ${id}`) ? no('ein anderes Teil') : new Set(f.value.toLowerCase().match(TONES)).size > 1 || /\d\s*pF/i.test(f.value) ? open : good
@@ -175,7 +181,7 @@ export function sameMeaning(ref: string, a: string, b: string): boolean {
   const x = rcl?.(a), y = rcl?.(b)
   if (x === undefined || y === undefined || !near(x, y)) return false
   // Zusätze wie Spannung oder Leistung machen ein anderes Teil daraus
-  const extra = (t: string) => [...t.toUpperCase().replace(/,/g, '.').matchAll(/\d+(?:\.\d+)?\s*(?:K?V|W)(?![A-Z])/g)].map(m => m[0].replace(/\s/g, '')).sort().join()
+  const extra = (t: string) => [...t.replace(/(\d+)\/(\d+)\s*W/gi, (_, n: string, d: string) => `${+n / +d}W`).matchAll(/(\d+(?:[.,]\d+)?)\s*([km]?)([VW])(?![A-Za-z])/gi)].map(m => +(num(m[1]) * (/k/i.test(m[2]) ? 1e3 : m[2] ? 1e-3 : 1)).toPrecision(6) + m[3].toUpperCase()).sort().join()
   // 1 % und 5 % sind die üblichen Dickschichtwerte, die niemand hinschreibt: Nur wo eine Seite schweigt, gelten sie als dasselbe
   const q = asksOf(a), z = asksOf(b), fine = (t?: number) => t === 1 || t === 5 ? undefined : t, tol = q.pct === undefined || z.pct === undefined ? fine(q.pct) === fine(z.pct) : q.pct === z.pct
   return extra(a) === extra(b) && q.diel === z.diel && q.amps === z.amps && q.special === z.special && tol

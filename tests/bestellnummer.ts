@@ -3,7 +3,7 @@
 import { BLOCKS } from '../src/core/schematic/blocks'
 import { IO_BLOCKS } from '../src/core/design/io'
 import { MODULE_BLOCKS } from '../src/core/design/modules'
-import { checkNumber, faradOfMpn, henryOfMpn, sameMeaning } from '../src/core/export/partNumber'
+import { capOf, checkNumber, dielOfMpn, faradOfMpn, henryOfMpn, sameMeaning } from '../src/core/export/partNumber'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
@@ -45,4 +45,11 @@ ok(['AMS1117-3R3', 'ESP32-S3R8'].every(m => henryOfMpn(m) === undefined) && near
 ok(near(faradOfMpn('C0603C104K5RAC7867'), 100e-9) && near(faradOfMpn('CC0603KRX7R9BB104'), 100e-9) && near(faradOfMpn('CC0603JRNPO9BN390'), 39e-12), 'Kemet: 104 = 100 nF, nicht die Gurtnummer am Ende')
 for (const [ref, a, b, want] of [['R1', '10k 10%', '10k 1%', false], ['R1', '10k 5%', '10k 1%', false], ['R1', '10k 5%', '10k', true], ['R1', '10k 1%', '10k 1 %', true], ['C1', '100n 1kV', '100n', false], ['J1', 'UART', 'SPI', true]] as const)
   ok(sameMeaning(ref, a, b) === want, `${ref}: „${a}" und „${b}" ${want ? 'sind dasselbe Teil' : 'sind verschiedene Teile'}`)
+// Bauteilart vor der Nummer: dieselbe Nummer im Wert macht aus dem Kondensator keinen Widerstand
+for (const [want, ref, value, lib, code] of [['falsch', 'R1', 'CL10C180JB8NNNC', R06, 'C1647'], ['falsch', 'C1', MM, C06, 'C25804'], ['falsch', 'R1', 'SS14', R06, 'C2480'], ['falsch', 'D1', MM, 'Diode_SMD:D_0603_1608Metric', 'C25804'], ['passt', 'C1', 'CL10C180JB8NNNC', C06, 'C1647']] as const)
+  ok(st(ref, value, lib, code) === want, `${ref} mit dem Wert ${value} und ${code}: ${want} – ist ${st(ref, value, lib, code)}`)
+for (const [ref, a, b, want] of [['R1', '10k 250mW', '10k 100mW', false], ['R1', '10k 250mW', '10k 1/4W', true], ['R1', '10k 0,25 W', '10k 250mW', true], ['R1', '10k 100mW', '10k', false], ['C1', '100n 1kV', '100n 1000V', true], ['C1', '1µF 500mV', '1µF 50V', false]] as const)
+  ok(sameMeaning(ref, a, b) === want, `${ref}: „${a}" und „${b}" ${want ? 'sind dasselbe Teil' : 'sind verschiedene Teile'}`)
+// Kemet: Ziffer hinter der Toleranz = Spannung (4 = 16 V, 5 = 50 V), Buchstabe danach = Dielektrikum (R = X7R, G = C0G), nach dem Bestellschlüssel des Herstellers
+ok(capOf('C0603C104K5RAC7867').volts === 50 && capOf('C0805C106K8PACTU').volts === 10 && dielOfMpn('C0603C104K5RAC7867') === 'X7R' && dielOfMpn('C0603C101J5GACTU') === 'C0G' && dielOfMpn('C0805C106K8PACTU') === 'X5R', 'Kemet: Spannung und Dielektrikum aus der Nummer')
 console.log(failed ? `\n${failed} FEHLER` : '\nBestellnummern: alles in Ordnung'); process.exit(failed ? 1 : 0)
