@@ -29,13 +29,14 @@ const MCUS: McuPins[] = [
   { re: /RP2040|PICO(?!.?2)/, name: 'RP2040', adc: /^(GPIO2[6-9](_?ADC\d)?|GP2[6-9]|ADC\d)$/, adcText: 'GPIO26 bis GPIO29 (am Steckmodul bis GPIO28)', src: les('Raspberry Pi RP2040 Datasheet', 'Kap. „GPIO": GPIO26 bis GPIO29 auch als ADC-Eingang'), bus: [] }
 ]
 /** Fertigmodule mit bekannter Pinspannung: Pegel (V), wie weit ein Pin darüber darf, und bei 5-V-festen Pins, wie weit die Messeingänge (ohne diese Eigenschaft) */
-interface ReadyIo { v: number; over: number; adc?: number; src: string }
+interface ReadyIo { v: number; over: number; adc?: number; /** GPIO-Nummern der Messeingänge dazu */ adcPin?: RegExp; src: string }
 const readyIo = (f: Footprint): ReadyIo | undefined => {
   const t = nameOf(f), rp = MCU_SPECS.find(m => m.id === 'rp2040')!.io!, own = (what: string) => `Modulbeschreibung ${what}, Pegel der Anschlüsse; für die genaue Ausführung im Datenblatt nachsehen`
-  if (/PICO.?2|RP2350/.test(t)) return { v: 3.3, over: 2.2, adc: rp.over, src: 'Raspberry Pi RP2350 Datasheet, Kap. 14.8.2: nur Pins mit Kennzeichnung FT vertragen 5 V, die Messeingänge nicht; Zahlen im Datenblatt nachsehen' }
+  // RP2350B (QFN-80, bis GPIO47) misst an GPIO40 bis 47, RP2350A und Pico 2 an GPIO26 bis 29
+  if (/PICO.?2|RP2350/.test(t)) return { v: 3.3, over: 2.2, adc: rp.over, adcPin: /RP2350B/.test(t) || f.pads.some(p => /^GP(IO)?(3\d|4[0-7])(?!\d)/i.test(p.pin ?? '')) ? /ADC|^GP(?:IO)?4[0-7]/ : /ADC|^GP(?:IO)?2[6-9]/, src: 'Raspberry Pi RP2350 Datasheet, Kap. 14.8.2: nur Pins mit Kennzeichnung FT vertragen 5 V, die Messeingänge nicht; Zahlen im Datenblatt nachsehen' }
   if (/PICO/.test(t) || /RP2040/.test(t) && /MODUL|XIAO|ZERO|NANO/i.test(`${f.value} ${f.lib}`)) return { v: 3.3, over: rp.over, src: `${rp.src.doc}, ${rp.src.where}, nachgelesen ${rp.src.checked}` }
   if (/XIAO/.test(t)) return { v: 3.3, over: 0.3, src: own('Seeed XIAO: 3,3 V') }
-  if (/ARDUINO.?NANO/.test(t)) return /33|ESP32|BLE/.test(t) ? { v: 3.3, over: 0.3, src: own('Arduino Nano 33 und Nano ESP32: 3,3 V') } : { v: 5, over: 0.5, src: own('Arduino Nano: 5 V, höchstens Versorgung + 0,5 V') }
+  if (/ARDUINO.?NANO/.test(t)) return /33|ESP32|BLE|CONNECT|MATTER/.test(t) ? { v: 3.3, over: 0.3, src: own('Arduino Nano 33, Nano ESP32, Nano Matter und Nano RP2040 Connect: 3,3 V') } : { v: 5, over: 0.5, src: own('Arduino Nano: 5 V, höchstens Versorgung + 0,5 V') }
   return undefined
 }
 /** Beschriftung der Steckplatinen: D0 … D13, A0 … A7 */
@@ -79,7 +80,7 @@ export function pinRules(x: ValueCtx): void {
       // Hängt ein weiterer Baustein daran, kann es ein Schaltsignal sein (Komparator, digitaler Fühler)
       if (!named && !sensor || near.flatMap(at).some(q => q !== f && c.isIC(q) && !isEsd(q))) continue
       const ok = canAdc(p); if (ok) continue
-      if (ok === undefined) { if (!ready) open.push({ what: 'Analogeingang am Controller', why: 'Pins mit ADC für diesen Typ nicht hinterlegt', ref: f.ref }); continue }
+      if (ok === undefined) { if (!ready || !BOARD_PIN.test(role(f, p))) open.push({ what: 'Analogeingang am Controller', why: 'Pins mit ADC für diesen Typ nicht hinterlegt', ref: f.ref }); continue }
       add('warn', 'pin-function', `${f.ref}: Messsignal ${c.name(p.net)} an ${label(f, p)}, der keinen ADC hat`, `${sensor && !named ? `${sensor.ref} liefert eine veränderliche Spannung. ` : ''}Der Pin liest nur High oder Low, ein Messwert ist so nicht möglich. Einen ADC hat ${f.value} an ${chip ? adc!.pins.map(k => `IO${k}`).slice(0, 12).join(', ') : m!.adcText}${chip && ESP_RULES[chip].adc2.length ? `; ADC2 (${ESP_RULES[chip].adc2.map(k => `IO${k}`).slice(0, 12).join(', ')}) fällt bei eingeschaltetem WLAN aus` : ''}. Signal auf einen dieser Pins legen.`, chip ? ADC_SRC : m!.src, [f.ref], p.at)
     }
 
@@ -111,7 +112,7 @@ export function pinRules(x: ValueCtx): void {
     const spec = mcuSpec(f), sup = Math.min(...f.pads.filter(p => p.net && /^(VDD|3V3|VCC|IOVDD|VDD3P3)/.test(role(f, p))).map(p => rail(p.net) ?? Infinity)), vdd = ready ? ready.v : Number.isFinite(sup) ? sup : undefined
     // Fertigmodul: Die Beschaltung sitzt auf dem Modul, die Grenze an seinen Pins gilt trotzdem
     if (ready) for (const p of f.pads.filter(q => isPin(q) && q.net && !c.gnd(q.net) && isIo(q))) {
-      const v = c.v(p.net), max = ready.v + (ready.adc !== undefined && /ADC|^GP(?:IO)?2[6-9]/.test(role(f, p)) ? ready.adc : ready.over); if (v === undefined || c.volts.get(p.net)!.sources.some(s => s.doubt)) continue
+      const v = c.v(p.net), max = ready.v + (ready.adc !== undefined && ready.adcPin!.test(role(f, p)) ? ready.adc : ready.over); if (v === undefined || c.volts.get(p.net)!.sources.some(s => s.doubt)) continue
       const parts = resAt(p.net).map(r => r.f.ref), how = `${c.name(p.net)} führt ${show(v, 'V')} (${c.volts.get(p.net)!.how})`
       if (v > max + 0.01) add('error', 'pin-voltage', `${f.ref}: ${show(v, 'V')} an ${label(f, p)}, erlaubt sind höchstens ${show(max, 'V')}`, `${how}, die Pins des Moduls arbeiten mit ${show(ready.v, 'V')} und vertragen höchstens ${show(max, 'V')}. Spannungsteiler anpassen oder Pegelwandler vorsehen.`, ready.src, [f.ref, ...parts], p.at)
       else if (v > ready.v * 1.03 && canAdc(p) && c.volts.get(p.net)!.sources.every(s => s.kind === 'teiler')) add('warn', 'pin-voltage', `${f.ref}: ${show(v, 'V')} an ${label(f, p)}, der Messbereich endet bei ${show(ready.v, 'V')}`, `${how}. Darüber zeigt der Eingang nur noch den Endwert, und die Schutzdiode des Pins beginnt zu leiten. Den Teiler so wählen, dass bei der höchsten Eingangsspannung höchstens ${show(ready.v * 0.95, 'V')} anliegen.`, ready.src, [f.ref, ...parts], p.at)
@@ -174,10 +175,11 @@ export function pinRules(x: ValueCtx): void {
       else if (n !== start && (l.isIC(f) && !isEsd(f) || isQ(f)) || /^(D|ZD|DZ)$/.test(prefix(f)) && l.nets(f).some(l.gnd) && (zenerVolts(f) ?? 99) <= vdd + 0.3) return undefined
     }
     if (!up) return undefined
-    // Knotenspannungen durch wiederholtes Mitteln; wenige Knoten, konvergiert sicher
-    const u = new Map(nodes.map(n => [n, 0])), volt = (n: number) => u.get(n) ?? (l.gnd(n) ? 0 : rail(n)!)
-    for (let k = 0; k < 400; k++) for (const n of nodes) { const on = res.filter(r => r.a === n || r.b === n); if (on.length) u.set(n, on.reduce((s, r) => s + volt(r.a === n ? r.b : r.a) / r.ohm, 0) / on.reduce((s, r) => s + 1 / r.ohm, 0)) }
-    return { v: u.get(start)!, up: up.f, rail: up.rail, path: via.get(up.at)!, direct: up.at === start }
+    // Knotengleichungen direkt gelöst: Wiederholtes Mitteln kommt bei 10 Ω hinter 1 MΩ nicht zum Ziel. Jeder Knoten hängt über Widerstände an der Schiene
+    const N = nodes.length, M = nodes.map(() => new Array<number>(N + 1).fill(0))
+    for (const r of res) for (const [x, y] of [[r.a, r.b], [r.b, r.a]]) { const i = nodes.indexOf(x), j = nodes.indexOf(y), g = 1 / r.ohm; if (i < 0) continue; M[i][i] += g; if (j >= 0) M[i][j] -= g; else M[i][N] += g * (l.gnd(y) ? 0 : rail(y)!) }
+    for (let i = N - 1; i > 0; i--) for (let k = 0; k < i; k++) { const q = M[k][i] / M[i][i]; if (q) for (let j = 0; j <= N; j++) M[k][j] -= q * M[i][j] }
+    return { v: M[0][N] / M[0][0], up: up.f, rail: up.rail, path: via.get(up.at)!, direct: up.at === start }
   }
 }
 

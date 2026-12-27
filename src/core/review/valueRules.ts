@@ -76,6 +76,8 @@ const OPTO: [RegExp, number, string][] = [
   [/(PC|EL|K|FOD)-?817|TLP(181|18[0-9]|28[0-9]|29[0-9]|785)|EL357|LTV-?357/, 0.05, `Richtwert 50 mA für Optokoppler dieser Bauart: ${NOT_READ}`]
 ]
 const VF = 1.2, CTR = 0.5
+/** Dieselben Reihen mit zwei oder vier Kanälen: Die Zuordnung der Pins ist nicht hinterlegt */
+const OPTO_MULTI = /(PC|EL|K|LTV-?)8[24]7|TLP\d{3}-[24]/
 /** Versorgungspin eines Bausteins (ohne Ladeanschlüsse, USB-Erkennung und Reglereingänge) */
 const SUP = /^([AD]?V(CC|DD)[A-Z]?\d{0,2}|VDDIO\d?|IOVDD|DVDD|V\+|VCC[AB]|VDD3P3\w*|3V3|VS|VM)$/
 /** Ein Kondensator ab diesem Wert zählt als Abblockung (Richtwert, ein Zehntel der üblichen 100 nF) */
@@ -297,7 +299,7 @@ export function valueRules(x: ValueCtx): void {
   // ---------------------------------------------------------------- Optokoppler: Strom durch die LED, Pull-up am Ausgang
   const field = fieldVolts(board, c)
   for (const f of c.parts) {
-    const row = OPTO.find(([re]) => re.test(text(f))); if (!row || f.pads.filter(isPin).length > 4) continue
+    const row = OPTO.find(([re]) => re.test(text(f))), multi = f.pads.filter(isPin).length > 4; if (multi && (row || OPTO_MULTI.test(text(f)))) open.push({ what: 'Strom durch die LED des Optokopplers', why: 'Bauform mit mehreren Kanälen nicht hinterlegt', ref: f.ref }); if (!row || multi) continue
     // Fehlen die Pinnamen in der Datei, gilt für die 817er-Reihe ihre feste Belegung: 1 Anode, 2 Kathode, 3 Emitter, 4 Kollektor
     const bare = !f.pads.some(p => role(f, p)) && /817/.test(row[0].source) && /817/.test(text(f)), end = (re: RegExp, num: string) => (bare ? f.pads.find(p => p.num === num) : padOf(f, re))?.net
     const a = end(/^(A|ANODE)$/, '1'), k = end(/^(K|CATHODE|KATHODE)$/, '2'), em = end(/^(E|EMITTER)$/, '3'), col = end(/^(C|COL|COLLECTOR)$/, '4'); if (!a || !k || a === k) { if (!f.pads.some(p => role(f, p)) && !bare) open.push({ what: 'Strom durch die LED des Optokopplers', why: 'Pinnamen fehlen', ref: f.ref }); continue }
@@ -315,8 +317,10 @@ export function valueRules(x: ValueCtx): void {
       }
       const ic = at(n).find(q => isMcuName(q) || !!espChip(q)), l = ic ? c.nets(ic).map(rail).filter((q): q is number => q !== undefined) : []; return l.length ? { v: Math.min(...l), how: `Ausgang von ${ic!.ref} an ${show(Math.min(...l), 'V')}` } : undefined
     }
-    const hi = outer(p), lo = c.gnd(m) || at(m).some(isConn) || at(m).some(q => isQ(q) && c.nets(q).some(c.gnd)) || at(m).some(q => c.isIC(q)) ? 0 : nominal(m), rs = ser.reduce((s, r) => s + r.ohm!, 0), leak = across.length ? VF / par(across.map(r => r.ohm!)) : 0, who = ser.map(r => r.f.ref).join(' + ')
-    if (!hi || lo === undefined) { open.push({ what, why: `Signalspannung an ${c.name(p)} nicht bekannt (${who} ist bis ${de(VF + rs * (row[1] + leak), 0)} V ausreichend; mit set_net_voltage eintragen)`, ref: f.ref }); continue }
+    // Eine Schiene an der Kathode zählt mit ihrer Spannung. An einer Klemme ohne bekannte Spannung ist 0 V der ungünstigste Fall
+    const back = rail(m) === undefined ? undefined : nominal(m), free = back === undefined && !c.gnd(m) && at(m).some(isConn), hi = outer(p), lo = c.gnd(m) ? 0 : back ?? (free || at(m).some(q => isQ(q) && c.nets(q).some(c.gnd)) || at(m).some(q => c.isIC(q)) ? 0 : nominal(m)), rs = ser.reduce((s, r) => s + r.ohm!, 0), leak = across.length ? VF / par(across.map(r => r.ohm!)) : 0, who = ser.map(r => r.f.ref).join(' + ')
+    if (!hi || lo === undefined || lo > 0 && hi.v <= lo) { open.push({ what, why: `Signalspannung an ${c.name(p)} nicht bekannt (${who} ist bis ${de(VF + rs * (row[1] + leak), 0)} V ausreichend; mit set_net_voltage eintragen)`, ref: f.ref }); continue }
+    if (lo > 0) hi.how += ` gegen ${c.name(m)} ${show(lo, 'V')}`; else if (free) hi.how += `; ${c.name(m)} an der Klemme mit 0 V angenommen`
     const all = Math.max(0, (hi.v - lo - VF) / Math.max(rs, 0.1)), amps = Math.max(0, all - leak), rmin = (hi.v - lo - VF) / (row[1] + leak)
     if (amps > row[1]) { add('warn', 'opto-current', `${who}: ${show(rs, 'Ω')} vor der LED von ${f.ref} ergeben ${show(amps, 'A')}, erlaubt sind ${show(row[1], 'A')}`, `${hi.how}, Flussspannung etwa ${de(VF)} V${across.length ? `, ${names(across.map(r => r.f))} übernimmt ${show(leak, 'A')}` : ''}. Die LED im Optokoppler brennt durch, ${who} setzt dabei ${show((hi.v - lo - VF) ** 2 / Math.max(rs, 0.1), 'W')} um. Nötig sind mehr als ${show(rmin, 'Ω')}, üblich sind 2 bis 10 mA. Gilt eine kleinere Signalspannung, sie am Netz ${c.name(p)} eintragen.`, `I = (U − Uf) / R; ${row[2]}; Flussspannung als Richtwert`, [...ser.map(r => r.f.ref), f.ref], ser[0].f.at); continue }
     const pull = col && em !== undefined && c.gnd(em) ? resAt(col).filter(r => rail(r.to) !== undefined) : [], vr = pull.length ? rail(pull[0].to)! : 0
@@ -324,7 +328,7 @@ export function valueRules(x: ValueCtx): void {
     // Für ein sicheres Low (0,3 · VCC) muss der Ausgang 70 % der Schiene über den Pull-up ziehen
     const rp = par(pull.map(r => r.ohm!)), want = 0.7 * vr / rp, can = amps * CTR; if (can >= want) continue
     const weak = amps < 1e-3, src = `Low bis 0,3 · VCC am Eingang; I(C) = CTR · I(F), CTR 50 % als kleinste Klasse der Bauart (Richtwert); I = (U − Uf) / R`
-    add('warn', 'opto-pull', weak ? `${who}: ${show(rs, 'Ω')} vor der LED von ${f.ref} lassen nur ${show(all, 'A')} zu` : `${names(pull.map(r => r.f))}: Pull-up ${show(rp, 'Ω')} am Ausgang von ${f.ref} zu klein`, `Der Ausgang muss für ein sicheres Low ${show(want, 'A')} ziehen (${show(vr, 'V')} an ${show(rp, 'Ω')}). ${amps > 0 ? `Durch die LED fließen ${show(amps, 'A')} (${hi.how}), das reicht bei der kleinsten Ausbeute für ${show(can, 'A')}` : `Durch die LED fließt nichts (${hi.how}): ${names(across.map(r => r.f))} übernimmt den ganzen Strom`}. ${c.name(col!)} erreicht nie Low, der Eingang schaltet nicht. ${weak ? 'Einen kleineren Vorwiderstand nehmen' : `Der Pull-up braucht mindestens ${show(0.7 * vr / Math.max(can, 1e-9), 'Ω')}, üblich sind 4,7 bis 10 kΩ`}.`, src, [...(weak ? ser : pull).map(r => r.f.ref), f.ref], (weak ? ser : pull)[0].f.at)
+    add('warn', 'opto-pull', weak ? `${who}: ${show(rs, 'Ω')} vor der LED von ${f.ref} lassen nur ${show(amps, 'A')} durch die LED${across.length ? `, ${names(across.map(r => r.f))} nimmt ${show(Math.min(all, leak), 'A')} weg` : ''}` : `${names(pull.map(r => r.f))}: Pull-up ${show(rp, 'Ω')} am Ausgang von ${f.ref} zu klein`, `Der Ausgang muss für ein sicheres Low ${show(want, 'A')} ziehen (${show(vr, 'V')} an ${show(rp, 'Ω')}). ${amps > 0 ? `Durch die LED fließen ${show(amps, 'A')} (${hi.how}), das reicht bei der kleinsten Ausbeute für ${show(can, 'A')}` : `Durch die LED fließt nichts (${hi.how}): ${names(across.map(r => r.f))} übernimmt den ganzen Strom`}. ${c.name(col!)} erreicht nie Low, der Eingang schaltet nicht. ${weak ? 'Einen kleineren Vorwiderstand nehmen' : `Der Pull-up braucht mindestens ${show(0.7 * vr / Math.max(can, 1e-9), 'Ω')}, üblich sind 4,7 bis 10 kΩ`}.`, src, [...(weak ? ser : pull).map(r => r.f.ref), f.ref], (weak ? ser : pull)[0].f.at)
   }
 
   // ---------------------------------------------------------------- Busabschluss

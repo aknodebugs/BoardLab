@@ -34,6 +34,12 @@ const NC = /^(N\/?C\d*|DNC|DNU|NIC|RSVD|RESERVED)$/, IO = /^(GP)?IO_?\d+|^P[A-K]
 const ANALOG = /^(AVCC|AVDD|VDDA|VCCA|AVDD\d)$/
 const POWERED = (f: Footprint) => /^(J|P|CN|USB|X|K|H)$/.test(prefix(f)), SWITCH = (f: Footprint) => /^(SW|S|BTN|JP|SJ)$/.test(prefix(f)), TP = (f: Footprint) => /^(TP|MP|FID)$/.test(prefix(f))
 
+/** Kühlfläche mit eigener Nummer (Pad 49 am QFN-48): letzte Nummer hinter einer geraden Pinzahl, viel größer als die Anschlüsse */
+function coolPad(f: Footprint, legs: Pad[]): boolean {
+  const n = legs.length - 1, area = (p: Pad) => Math.max(...f.pads.filter(q => q.num === p.num).map(q => q.size.x * q.size.y)), last = legs.find(p => +p.num === n + 1); if (n < 6 || n % 2 || !last) return false
+  const rest = legs.filter(p => p !== last).map(area).sort((a, b) => a - b); return area(last) > 2.5 * rest[n >> 1]
+}
+
 export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx?: LimitCtx; done?: Done[] } = {}): { findings: PhysFinding[]; table: ChipRow[] } {
   const c = o.ctx ?? limitCtx(raw, { volts: o.volts ?? netVoltages(raw) }), board = c.board, done = o.done ?? [], findings: PhysFinding[] = []
   const chips = c.parts.filter(c.isIC), marks = new Map<Footprint, Map<string, PinCheck>>()
@@ -111,8 +117,11 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
           if (s && vp.some(([, p]) => p.num === s[1])) for (const num of s[2]) {
             const p = f.pads.find(q => q.num === num); if (!p?.net) continue
             const up = pulls(p.net).filter(x => at.has(x.to)), mcu = reach(p.net, 100).flatMap(n => c.on(n)).find(x => x.f !== f && c.isIC(x.f) && supplyNets(x.f).some(n => at.has(n)))
-            if (up.length) hits.push({ f, sure: true, u: (up[0].v - 0.7) * (rd ? rd / (rd + (up[0].ohm ?? 0)) : 1), pads: [[f, p], ...vp], text: `${up[0].f.ref} zieht ${c.name(p.net)} an ${from(up[0].to)}; von dort leitet die obere Schutzdiode in ${f.ref} (${f.value}) nach ${c.name(vp[0][1].net)}` })
-            else if (mcu && !soft && (soft = true)) hits.push({ f, sure: false, pads: [[f, p]], text: `${mcu.f.ref} ist ohne USB versorgt; schaltet er den Pull-up an seiner USB-Datenleitung ein, leitet die obere Schutzdiode in ${f.ref} nach VBUS. Die Software darf ihn erst einschalten, wenn VBUS anliegt` })
+            if (up.length) {
+              // Mehrere Pull-ups: Es zählt der, der VBUS am höchsten hebt. Ohne lesbaren Wert ist der Teiler gegen den Ableitwiderstand offen
+              const l = up.map(x => ({ x, u: !rd ? x.v - 0.7 : x.ohm ? (x.v - 0.7) * rd / (rd + x.ohm) : undefined })), top = l.reduce((a, b) => (b.u ?? 0) > (a.u ?? 0) ? b : a), h = (top.u ?? 0) > VSAFE0 ? top : l.find(q => q.u === undefined) ?? top
+              hits.push({ f, sure: h.u !== undefined, u: h.u, pads: [[f, p], ...vp], text: `${h.x.f.ref} zieht ${c.name(p.net)} an ${from(h.x.to)}${h.u === undefined ? ' (Wert nicht lesbar)' : ''}; von dort leitet die obere Schutzdiode in ${f.ref} (${f.value}) nach ${c.name(vp[0][1].net)}` })
+            } else if (mcu && !soft && (soft = true)) hits.push({ f, sure: false, pads: [[f, p]], text: `${mcu.f.ref} ist ohne USB versorgt; schaltet er den Pull-up an seiner USB-Datenleitung ein, leitet die obere Schutzdiode in ${f.ref} nach VBUS. Die Software darf ihn erst einschalten, wenn VBUS anliegt` })
           }
           if (UART_CHIP.test(c.text(f)) && supplyNets(f).length && supplyNets(f).every(n => V.has(n) || !at.has(n))) {
             const p = f.pads.find(q => q.net && /^RXD?$/.test(role(f, q))), tx = p && others(f, p.net).find(x => c.isIC(x.f) && supplyNets(x.f).some(n => at.has(n)))
@@ -138,11 +147,18 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
     bus.set(c.name(n).toUpperCase(), { n, rails })
   }
   const UM = 'NXP UM10204 (I²C-Bus-Spezifikation), Abschnitt 3.1.1 und Bild 3: beide Leitungen über Pull-ups an einer gemeinsamen positiven Versorgung (nachgelesen 2026-12-25)'
+  /** Name ohne SDA/SCL und ohne angehängte Spannung (I2C1_SDA_3V3 → I2C1_*) */
+  const stem = (s: string) => s.replace(/SDA|SCL/g, '*').replace(/_?\d+V\d*$/, ''), sclOf = (name: string) => {
+    // Das Wort kann öfter vorkommen (/SDA_BUS/SDA, SDA_ESDA): jede Stelle einzeln tauschen, die letzte zuerst, dann alle
+    const at = [...name.matchAll(/SDA/g)].map(m => m.index).reverse(), exact = [...at.map(i => `${name.slice(0, i)}SCL${name.slice(i + 3)}`), name.replace(/SDA/g, 'SCL')].find(s => bus.has(s)); if (exact) return bus.get(exact)
+    // Sonst der einzige Partner, der sich nur in der Spannung unterscheidet; mehrere davon sind die Seiten eines Pegelwandlers
+    const l = [...bus].filter(([s]) => stem(s) === stem(name)), scl = l.filter(([s]) => !s.includes('SDA')); return l.length === 2 && scl.length === 1 ? scl[0][1] : undefined
+  }
   for (const [name, b] of bus) {
     const vs = [...b.rails.keys()].map(k => c.v(k)!), refs = [...b.rails.values()].flat().map(f => f.ref), at = c.on(b.n)[0].pad.at, two = (l: Map<number, Footprint[]>) => [...l].map(([k, r]) => `${r.map(f => f.ref).join(', ')} nach ${c.name(k)} (${show(c.v(k)!, 'V')})`).join('; ')
     const all: [Footprint, Pad][] = c.on(b.n).filter(x => c.isIC(x.f)).map(x => [x.f, x.pad])
     if (vs.length > 1 && Math.max(...vs) - Math.min(...vs) > 0.35) { add('warn', 'i2c-rail', `${c.name(b.n)}: Pull-ups an verschiedenen Schienen`, `${two(b.rails)}. Im Ruhezustand liegt die Leitung zwischen beiden Spannungen, und Strom fließt von der höheren in die niedrigere Schiene. Nur einen Pull-up bestücken, an der Schiene des Bausteins mit der niedrigsten Versorgung.`, UM, refs, at, all); continue }
-    const o2 = name.includes('SDA') ? bus.get(name.replace('SDA', 'SCL')) : undefined, w = o2 ? [...o2.rails.keys()].map(k => c.v(k)!) : []
+    const o2 = name.includes('SDA') ? sclOf(name) : undefined, w = o2 ? [...o2.rails.keys()].map(k => c.v(k)!) : []
     if (vs.length === 1 && w.length === 1 && Math.abs(vs[0] - w[0]) > 0.35) add('warn', 'i2c-rail', `${c.name(b.n)} und ${c.name(o2!.n)}: Pull-ups an verschiedenen Spannungen`, `${two(b.rails)}; ${two(o2!.rails)}. Beide Leitungen eines Busses gehören an dieselbe Schiene.`, UM, [...refs, ...[...o2!.rails.values()].flat().map(f => f.ref)], at, all)
     else if (vs.length) for (const [f, p] of all) { const s = supply(f); mark(f, p, s && vs[0] <= s.max + 0.35 ? 'ok' : 'unknown', s ? `Pull-up an ${show(vs[0], 'V')}, Versorgung ${show(s.max, 'V')}` : `Pull-up an ${show(vs[0], 'V')}, Versorgung nicht bekannt`) }
   }
@@ -150,7 +166,7 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
   // ---------------------------------------------------------------- je Chip
   for (const f of chips) {
     const t = c.text(f), P = pads(f), sup = supply(f), named = c.roles(f).size > 0, at = (re: RegExp) => P.filter(p => re.test(role(f, p)) || re.test(p.num))
-    const body = P.filter(p => /^\d+$/.test(p.num) && !/^(EP|EPAD|GNDPAD|PPAD|PAD|THERMAL)$/.test(role(f, p))).length, reg = regulatorNets(board, f, c.gnd, c.roles(f)), data = c.data(f)
+    const legs = P.filter(p => /^\d+$/.test(p.num) && !/^(EP|EPAD|GNDPAD|PPAD|PAD|THERMAL)$/.test(role(f, p))), body = legs.length - (coolPad(f, legs) ? 1 : 0), reg = regulatorNets(board, f, c.gnd, c.roles(f)), data = c.data(f)
 
     // ---------- Logik: unbenutzte Eingänge, Pegel ----------
     const logic = logicInputs(`${f.value} ${f.props.LibRef ?? ''}`, body) ?? logicInputs(t, body)
@@ -196,7 +212,7 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
 
     // ---------- verlangte Kondensatoren ----------
     for (const k of PIN_CAPS) if (k.re.test(t)) {
-      const l = at(k.pin), P1 = l.length ? l : !named && k.num?.[0] === body ? P.filter(p => p.num === k.num![1]) : []
+      const l = at(k.pin), P1 = l.length ? l : k.num?.[0] === body ? P.filter(p => p.num === k.num![1] && !role(f, p)) : []
       for (const p of P1.slice(0, 1)) {
         const to = (m: number) => k.to === 'gnd' ? c.gnd(m) : f.pads.some(q => q.net === m && (k.to as RegExp).test(role(f, q))), own = supplyNets(f), v = c.v(p.net)
         if (k.tied && p.net && own.includes(p.net)) { if (v !== undefined && v > 4) add('error', 'pin-cap', `${pin(f, p)} liegt an ${show(v, 'V')}`, `${k.why} Bei ${show(v, 'V')} Versorgung gehört an den Pin nur ein Kondensator nach Masse.`, k.src, [f.ref], p.at, [[f, p]]); else mark(f, p, v === undefined ? 'unknown' : 'ok', v === undefined ? 'Versorgung nicht bekannt' : 'mit der 3,3-V-Versorgung verbunden'); continue }
