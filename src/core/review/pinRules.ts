@@ -64,6 +64,10 @@ const MODES: Mode[] = [
   { re: /74(AHCT|AHC|LVC|HCT|HC)1G125/, pin: /^(OE|1OE|~?OE)$|^1$/, bad: 'high', hard: true, say: 'Der Ausgang ist damit abgeschaltet (hochohmig), das Signal kommt nicht durch.', todo: 'OE an Masse legen.', src: les('TI SN74AHCT1G125', 'Tab. 7-1 „Function Table"') },
   { re: RS_CHIP, pin: /^DE$/, bad: 'low', say: 'Der Sender ist dauernd abgeschaltet, der Baustein empfängt nur.', todo: 'DE an einen Ausgang des Controllers legen.', src: DIR }, { re: RS_CHIP, pin: /^(N?RE|RE#|\/RE)$/, bad: 'high', say: 'Der Empfänger ist dauernd abgeschaltet.', todo: 'RE an DE oder an Masse legen.', src: DIR }
 ]
+/** Ein- und Ausgang zugleich mit offenem Kollektor: braucht außen einen Pull-up */
+const NEEDS_UP: { re: RegExp; pin: RegExp; say: string; todo: string; src: string }[] = [
+  { re: /VNH5019/, pin: /^EN\/?DIAG_?[AB]$/, say: 'EN/DIAG ist Freigabe und Fehlermeldung in einem und braucht außen einen Widerstand nach Plus. Ohne ihn bleibt die Halbbrücke gesperrt, der Motor läuft nie.', todo: '3,3 kΩ von EN/DIAGA und EN/DIAGB an die Versorgung des Controllers setzen.', src: gelesen('ST VNH5019A-E (DocID15701 Rev. 11)', 'Bild 5: EN/DIAG mit 3,3 kΩ hochgezogen', '2026-12-25') }
+]
 /** Dauerstrom, den ein Portpin sicher liefert (A). Richtwert: Je nach Typ sind 12 bis 40 mA die äußerste Grenze */
 const PIN_AMPS = 0.02
 /** Last mit Spule nach Bezeichner und Bauform; Buchsen nur, wenn ihr Name den Motor nennt und kein Signalstecker ist */
@@ -188,6 +192,13 @@ export function pinRules(x: ValueCtx): void {
       if (!lone && !s!.direct && reach(p.net, 1000).flatMap(at).some(q => q !== f && !isR(q) && !/^(C|TP|D)$/.test(prefix(q)))) continue
       add(k.hard ? 'error' : 'warn', 'mode-pin', `${f.ref} (${f.value}): ${label(f, p)} ${lone ? 'ist offen' : `liegt an ${c.name(p.net)}${s!.volts !== undefined && s!.volts > 0 ? ` (${show(s!.volts, 'V')})` : ''}`}`, `${k.say} ${k.todo}${k.hard ? '' : ' Ist es so gewollt, den Punkt mit Begründung freigeben.'}`, k.src, [f.ref, ...(s?.refs ?? [])], p.at)
     }
+  }
+  // Freigabe, die der Baustein selbst nach Masse ziehen kann: Ohne Pull-up bleibt sie Low
+  for (const f of c.parts) for (const k of NEEDS_UP) {
+    if (!k.re.test(text(f))) continue
+    const vcc = Math.max(0, ...c.nets(f).map(n => rail(n) ?? 0)), bare = f.pads.filter(q => isPin(q) && k.pin.test(role(f, q)) && !(q.net && (rail(q.net) !== undefined || reach(q.net, 1000).some(n => resAt(n).some(r => rail(r.to) !== undefined))))); if (!vcc || !bare.length) continue
+    const mcu = bare.every(p => p.net && at(p.net).some(q => q !== f && isMcu(q)))
+    add(mcu ? 'warn' : 'error', 'mode-pin', `${f.ref} (${f.value}): ${[...new Set(bare.map(p => role(f, p)))].join(' und ')} ohne Pull-up`, `${k.say} ${mcu ? 'Der Pull-up im Controller ist schwach und beim Start aus; nur mit ihm läuft die Brücke unsicher. ' : ''}${k.todo}`, k.src, [f.ref], bare[0].at)
   }
   // Beide Freigaben am Lader auf High: Er trennt den Eingang
   for (const f of c.parts) {

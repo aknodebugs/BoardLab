@@ -113,6 +113,35 @@ console.log('Gate-Grenzen und Versorgung hinter einer Z-Diode')
   ok(vgs(low('BZT52C12'))?.state === 'ok' && vgs(low('BZT52C33'))?.state === 'error', `und das Gate dahinter: ${vgs(low('BZT52C12'))?.value} V in Ordnung, ${vgs(low('BZT52C33'))?.value} V über ±16 V`)
 }
 
+console.log('LED am Statusausgang')
+{
+  const l = (r: string, pin: string, plus = '+5V', chip = 'BQ24074RGTR'): P[] => [NT('+5V'), ['J7', 'Akku', T, '1:+3V3 2:GND'], ['U1', chip, 'x:QFN-16', `13/IN:+5V 8/VSS:GND 1/VDD:+3V3 9/${pin}:STATUS`], ['D1', 'LED rot', 'LED_SMD:LED_0603', '1/K:MITTE 2/A:' + plus], ['R6', r, R, '1:MITTE 2:STATUS']]
+  rot(l('10', 'CHG#'), 'led-resistor', '10 Ω am Ladeausgang', /300 mA/); still(l('1k', 'CHG#'), 'led-resistor', '1 kΩ am Ladeausgang'); rot(l('22', '~{PG}'), 'led-resistor', '22 Ω an PG'); still(l('10', 'ISET'), 'led-resistor', 'anderer Pin: nichts behauptet')
+  const g = (r: string): P[] => [NT('+3V3'), ['U1', 'STM32F103C8T6', 'x:QFP', '1/VDD:+3V3 2/VSS:GND 3/PA5:LED'], ['R6', r, R, '1:LED 2:MITTE'], ['D1', 'LED rot', 'LED_SMD:LED_0603', '1/K:GND 2/A:MITTE']]
+  rot(g('10'), 'led-resistor', 'LED vom Portpin nach Masse über 10 Ω', /130 mA/); still(g('330'), 'led-resistor', 'über 330 Ω')
+}
+
+console.log('Ableitwiderstand am Gate')
+{
+  const q = (rs: P[], drv = '3/IO4:X'): P[] => [NT('+3V3'), ['U5', 'ESP32-C3', 'x:QFN', `1/VDD:+3V3 2/GND:GND ${drv}`], ['Q1', 'AO3401A', S23, '1/G:BAT_GATE 2/S:+3V3 3/D:BATT'], ...rs]
+  const hin = (p: P[]) => designReview(schaltung(p)).filter(f => f.rule === 'gate-bleed')
+  ok(!hin(q([['R8', '1k', R, '1:BAT_GATE 2:GND']])).length, '1 kΩ fest nach Masse, Controller nicht angeschlossen: kein Hinweis'); ok(!hin(q([['R8', '470', R, '1:BAT_GATE 2:GND'], ['R9', '100', R, '1:TREIB 2:BAT_GATE']], '3/IO4:TREIB')).length, '470 Ω nach Masse zählen als Ableitung')
+  ok(hin(q([['R9', '100', R, '1:TREIB 2:BAT_GATE']], '3/IO4:TREIB')).length === 1, 'nur Reihenwiderstand zum Controller: Hinweis bleibt')
+}
+
+console.log('Werte, die um Größenordnungen danebenliegen')
+{
+  const reg = (l: string, v = 'TPS63001DRC'): P[] => [NT('+5V'), ['U2', v, 'x:SON-10', '1/VOUT:+3V3 2/L2:SWB 3/PGND:GND 4/L1:SWA 5/VIN:+5V 6/EN:+5V 9/GND:GND 10/FB:+3V3'], ['L1', l, 'L:L_4x4', '1:SWA 2:SWB']]
+  rot(reg('220uH'), 'coil-value', '220 µH am TPS63001', /zu groß/); still(reg('2.2uH'), 'coil-value', '2,2 µH am TPS63001'); rot(reg('0.22uH'), 'coil-value', '0,22 µH am TPS63001', /zu klein/); still(reg('1.5uH', 'TPS63021DSJ'), 'coil-value', '1,5 µH am TPS63021'); rot(reg('10uH', 'TPS63021DSJ'), 'coil-value', '10 µH am TPS63021'); ok(offen(reg('L?'), /Drossel am Auf-/), 'Drosselwert nicht lesbar: nicht geprüft')
+  const en = (r: string, c: string): P[] => [NT('+3V3'), ['U1', 'ESP32-WROOM-32E', 'RF_Module:ESP32-WROOM-32E', '1/GND:GND 2/3V3:+3V3 3/EN:EN'], ['R1', r, R, '1:+3V3 2:EN'], ['C1', c, 'C:C_0603', '1:EN 2:GND']]
+  still(en('10k', '1uF'), 'enable-delay', '10 kΩ und 1 µF an EN'); rot(en('10M', '1uF'), 'enable-delay', '10 MΩ und 1 µF', /14 s/); rot(en('10k', '100uF'), 'enable-delay', '10 kΩ und 100 µF', /1,4 s/); rot(en('10M', '10nF'), 'enable-delay', '10 MΩ und 10 nF', /hochohmig/); ok(offen(en('DNF?', '1uF'), /Einschaltzeit/), 'Pull-up nicht lesbar: nicht geprüft')
+  const vnh = (up: P[]): P[] => [NT('+12V'), ['J8', 'Logik', T, '1:+3V3 2:GND'], ['U3', 'VNH5019A-E', 'x:SO-30', '1/VCC:+12V 2/GNDA:GND 3/EN/DIAGA:FAULT 4/EN/DIAGB:FAULT 5/OUTA:M1 6/OUTB:M2'], ['U1', 'STM32F103C8T6', 'x:QFP', '1/VDD:+3V3 2/VSS:GND 3/PA5:FAULT'], ...up]
+  rot(vnh([]), 'mode-pin', 'VNH5019 ohne Pull-up an EN/DIAG', /ohne Pull-up/); still(vnh([['R1', '3k3', R, '1:+3V3 2:FAULT']]), 'mode-pin', 'VNH5019 mit 3,3 kΩ')
+  const drv = (rv: string, rg: string, net = 'PWM'): P[] => [NT('+24V'), ['U4', 'MCP1416', 'Package_TO_SOT_SMD:SOT-23-5', `1/NC: 2/VDD:LV 3/IN:${net} 4/GND:GND 5/OUT:${net}_T`], ['R3', rv, R, '1:+24V 2:LV'], ['D4', 'BZT52C12', 'Diode_SMD:D_SOD-123', '1/K:LV 2/A:GND'], ['Q2', 'IRLR3636', 'Package_TO_SOT_SMD:TO-252-2', '1/G:TG 2/D:AUS 3/S:GND'], ['R5', rg, R, `1:${net}_T 2:TG`], ['J2', 'Heizung', T, '1:+24V 2:AUS']]
+  rot(drv('220k', '10'), 'zener-feed', '220 kΩ vor der Versorgung des Gate-Treibers', /µA/); still(drv('2k2', '10'), 'zener-feed', '2,2 kΩ')
+  rot(drv('2k2', '100k'), 'gate-series', '100 kΩ vor dem Gate, PWM', /230 µs/); still(drv('2k2', '10'), 'gate-series', '10 Ω vor dem Gate'); still(drv('2k2', '100k', 'SCHALT'), 'gate-series', '100 kΩ ohne PWM'); ok(offen(drv('2k2', '100k', 'SCHALT'), /Schaltzeit/), 'und als nicht geprüft genannt')
+}
+
 console.log('Taster nach Plus und Pegel an EN')
 {
   const e = (more: P[], en: P[] = [['R1', '10k', R, '1:+3V3 2:EN'], ['C1', '1uF', 'C:C_0603', '1:EN 2:GND']]): P[] => [NT('+5V'), ['U2', 'ESP32-S3-WROOM-1-N8', 'RF_Module:ESP32-S3-WROOM-1', '1/GND:GND 2/3V3:+3V3 3/EN:EN 4/IO4:TASTE'], ...en, ...more], SW = 'Button_Switch_SMD:SW_SPST'

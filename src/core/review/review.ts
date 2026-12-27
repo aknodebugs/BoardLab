@@ -344,8 +344,9 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     if (p.kind !== 'Q' || !isFet(lc, p.f)) continue
     const n = fetNets(lc, p.f).g ?? p.f.pads.find(x => x.num === '1')?.net
     if (!n || isGnd(n) || isRail(n)) continue
-    const reach = [n, ...resTo(n, () => true).filter(r => (r.ohm ?? 0) <= 1000).flatMap(r => other(r, n))]
-    const bleed = reach.some(m => on(m).some(x => x.part.kind === 'R' && (x.part.ohm ?? 1e4) > 1000 && other(x.part, m).some(k => isGnd(k) || isRail(k) || p.nets.includes(k))))
+    // Nur bis zum Treiber: Über Masse und Schienen hängt jedes Bauteil der Platine am Gate. Ein Widerstand dorthin legt das Gate fest, auch ein kleiner
+    const reach = [n, ...resTo(n, () => true).filter(r => (r.ohm ?? 0) <= 1000).flatMap(r => other(r, n)).filter(m => !isGnd(m) && !isRail(m) && !p.nets.includes(m))]
+    const bleed = reach.some(m => on(m).some(x => x.part.kind === 'R' && other(x.part, m).some(k => isGnd(k) || isRail(k) || k !== n && p.nets.includes(k))))
     if (bleed) continue
     const drivers = [...new Set(reach.flatMap(m => on(m).filter(x => x.part.kind === 'IC' && !isEsd(x.part))))]
     if (!drivers.length) continue
@@ -360,6 +361,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     if (!/^(N?RST|N?RESET|RESET_?N|EN|CHIP_?EN|CHIP_PU|CE|SHDN|N?SHUTDOWN)$/i.test(netLeaf(name(n)))) continue
     const ics = partsOn(n, 'IC')
     if (!ics.length || resTo(n, () => true).length) continue
+    if (out.some(f => f.rule === 'esp32-en' && ics.some(i => f.refs?.includes(i.f.ref)))) continue   // EN eines ESP32: steht dort schon, genauer
     // eingebauter Pull-up am Reset-Eingang (nicht am EN eines ESP32-Moduls)
     const own = /RST|RESET/i.test(name(n)) ? ics.map(i => ({ i, h: RESET_PULL.find(r => r.re.test(`${i.f.value} ${i.f.props.LibRef ?? ''} ${mpnOf(i.f.props)}`)) })).find(x => x.h) : undefined
     if (own) { add('ok', 'reset-pull', `${name(n)}: Pull-up in ${own.i.f.ref} eingebaut`, `${own.i.f.ref} (${own.i.f.value}) zieht seinen Reset-Eingang selbst hoch (${own.h!.r}).${capsToGnd(n).length ? '' : ' Ein Kondensator von 100 nF nach GND macht die Leitung gegen Störungen fester.'}`, own.h!.src, [own.i.f.ref], on(n)[0].pad.at); continue }
@@ -587,7 +589,7 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   'reset-pull': ['Fester Pegel an Reset- und Enable-Leitungen', 'ein Widerstand an der Leitung oder ein eingebauter Pull-up'],
   'power-pin': ['Masse- und Versorgungspins der Bausteine', 'Masse an 0 V, Versorgung an Plus, beide angeschlossen'],
   'reg-type': ['Ausgangsspannung laut Typ bzw. Teiler gegen den Netznamen, Freigabe-Eingang', 'höchstens 10 % Abweichung; EN nicht an Masse'],
-  'coil-value': ['Drossel des Abwärtswandlers: Schwankung des Stroms', 'höchstens der größte Ausgangsstrom des Reglers, mindestens 1 % davon (Richtwert)'],
+  'coil-value': ['Drossel des Abwärtswandlers: Schwankung des Stroms', 'höchstens der größte Ausgangsstrom des Reglers, mindestens 1 % davon (Richtwert); Auf-/Abwärtsregler: Bereich des Datenblatts'],
   'module-body': ['Funkmodul: Typ im Wert gegen den Typ des Footprints', 'dieselbe Bauform'],
   'diode-polarity': ['Anode und Kathode der LEDs und Dioden an bekannten Spannungen', 'LED nicht in Sperrrichtung, Diode nicht über der Versorgung'],
   'relay-diode': ['Freilaufdiode an Relaisspulen und anderen geschalteten Lasten', 'eine Diode parallel zur Spule, Kathode an Plus'],
