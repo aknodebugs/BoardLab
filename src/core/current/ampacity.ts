@@ -16,6 +16,7 @@ import type { Basis } from '../calc/basis'
 import { rulesOf, viaPlatingOf, type DesignRules } from '../rules'
 import { neckSegments } from '../drc'
 import { pointInPoly } from '../geom'
+import { wild } from '../wildcard'
 import { trackLen } from '../edit/lengths'
 import { barrelCopper, foil as thick } from './barrel'
 import { viaShare } from './viaShare'
@@ -77,7 +78,7 @@ export interface NetLoad {
 }
 
 const clean = (n: string) => n.replace(/^\//, '')
-const pattern = (p: string) => new RegExp('^' + clean(p.trim()).replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i')
+const pattern = (p: string) => wild(clean(p.trim()))
 
 /** Angegebener Strom je Netz (Index wie board.nets). Eine Angabe am Netz geht der Netzklasse vor. */
 export function netCurrents(board: Board, rules: DesignRules = rulesOf(board)): Map<number, { current: number; from: 'net' | 'class' }> {

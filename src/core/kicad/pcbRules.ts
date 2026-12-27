@@ -4,6 +4,7 @@ import type { Board } from '../model'
 import { fabFor, fileRules, type DesignRules, type DiffPair, type NetClass } from '../rules'
 import { matchStackup, type Dielectric, type StackupRef } from '../stackup'
 import { child, children, num, parseSExpr, str, type SExpr } from '../sexpr'
+import { glob } from '../wildcard'
 
 /** Netzklasse; gap und pairW: Abstand und Breite der Bahnen eines Differenzpaars, prio: Rang bei mehreren Klassen (klein geht vor) */
 interface KicadClass { name: string; nets: string[]; clearance?: number; width?: number; viaD?: number; viaDrill?: number; microDrill?: number; gap?: number; pairW?: number; prio?: number; color?: string }
@@ -62,15 +63,6 @@ export function busMembers(p: string): string[] {
   }
   const g = /^([^\s[\]{}]*)\{([^{}]+)\}$/.exec(p)
   return g && !/[~^_]$/.test(g[1]) ? g[2].split(/[\s,]+/).filter(Boolean).flatMap(busMembers) : [p]
-}
-/** * und ? als Platzhalter für den ganzen Namen – ohne regulären Ausdruck, damit kein Muster den Rechner festhält */
-function glob(p: string, s: string): boolean {
-  let i = 0, j = 0, star = -1, from = 0
-  while (j < s.length) {
-    if (p[i] === '*') { star = i++; from = j } else if (i < p.length && (p[i] === '?' || p[i] === s[j])) { i++; j++ } else if (star >= 0) { i = star + 1; j = ++from } else return false
-  }
-  while (p[i] === '*') i++
-  return i === p.length
 }
 /**
  * Muster einer Netzklasse: Es passt, wenn es als Platzhalter-Muster oder als regulärer Ausdruck auf den Namen passt; Groß und

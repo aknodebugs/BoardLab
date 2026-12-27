@@ -1,6 +1,7 @@
 // Entwurfsregeln: Fertigungsprofil (was der Hersteller kann) + eigene Regeln + Netzklassen.
 // Alle Maße in mm. Die DRC (drc.ts) prüft die Platine gegen diese Regeln.
 import type { Board, Pad } from './model'
+import { wild } from './wildcard'
 
 /** Was ein Hersteller fertigen kann. Werte sind Untergrenzen, sofern nicht anders genannt. */
 export interface FabProfile {
@@ -242,7 +243,7 @@ export function viaPlatingOf(board: Board, rules: DesignRules = rulesOf(board)):
 /** Querschnitt der Hülse in mm²: fertiges Loch, Kupferwand außen herum, π·(d + t)·t wie barrelCopper (current/barrel.ts, dort die Quellen) */
 export const barrelArea = (drill: number, plating: number) => drill > 0 && plating > 0 ? Math.PI * (drill + plating) * plating : 0
 
-export const pattern = (p: string) => new RegExp('^' + p.trim().replace(/^\//, '').replace(/[.+?^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*') + '$', 'i')
+export const pattern = (p: string) => wild(p.trim().replace(/^\//, ''))
 
 /** Aufgelöste Regeln je Netz (Index wie board.nets). Die erste passende Klasse gilt. */
 export interface NetRules { cls: string; inner?: number; /** Abstand gilt über alle Lagen (Trennstrecke) */ allLayers?: boolean; /** Dauerstrom der Klasse in A */ current?: number; clearance: number; trackWidth: number; viaDrill: number; viaDia: number; /** Breite und Via für neue Bahnen (nie unter dem Minimum) */ width: number; via: { d: number; drill: number }; /** Farbe im Layout: eigene Netzfarbe vor Klassenfarbe */ color?: string; /** Partnernetz im Differenzpaar und der Abstand der beiden Bahnen */ pair?: { net: number; gap: number } }
