@@ -10,7 +10,7 @@ import type { Board } from '../model'
 import { failedTitle } from './gateText'
 import { MAIN_GATE, scoreDesign, withRefs, type DesignScore, type ScoreGate } from '../design/score'
 import type { ViaFlowInput } from '../current/ampacity'
-import { CRASHED, type OrderLevel, type OrderResult } from '../export/order'
+import type { OrderLevel, OrderResult } from '../export/order'
 import { designReview } from '../review/review'
 import { layoutQuality, type LayoutQuality } from './quality'
 import { soundness } from './sound'
@@ -113,8 +113,8 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const stops = order.items.filter(i => i.level === 'stop' && !IN_GATES.has(i.area ?? '')).map(i => i.title)
   // Nicht bestandene Prüfungen der Bestellampel, die keine eigene Sperre haben: zu wenig Bestand, unpassende Teile, verfehlte Soll/Ist-Prüfung,
   // Warnungen der Fertigung, Regeln unter der Fertigungsgrenze, auslaufende Teile. Der Strom je Bahn steht schon bei den Vorbehalten der Bewertung.
-  // Eine abgebrochene Teilprüfung hat nichts geprüft: Sie bleibt offen, bis der Nutzer selbst nachgesehen und sie freigegeben hat
-  const failed = order.items.filter(i => i.level === 'warn' && (i.id?.startsWith(CRASHED) || i.area !== 'current' && (i.fails || HOLDS.has(i.id ?? ''))))
+  // Eine abgebrochene Teilprüfung hat nichts geprüft: Sie bleibt offen, bis der Nutzer selbst nachgesehen hat und sie einzeln hinnimmt
+  const failed = order.items.filter(i => i.level === 'warn' && i.area !== 'current' && (i.fails || HOLDS.has(i.id ?? ''))), crashed = order.items.filter(i => i.crashed)
   const pt = (way: PointWay) => (text: string): OpenPoint => ({ text, way, key: text }), dot = (t: string) => t.replace(/\.$/, '')
   // Vorbehalte der Bewertung: Überlappung und Verbindung sind Warnungen mit eigener Freigabe. Eine zu schmale Bahn ist mit dem vollen Netzstrom
   // gerechnet und kann an Abzweigen in Ordnung sein, eine ausgefallene Rechnung lässt sich nicht bauen: beides entscheidet der Nutzer
@@ -130,6 +130,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...(stress?.probes ?? []).filter(p => p.tight && !gone(stressLabel(p.title), probeMarks(p))).map(p => ({ text: `${stressLabel(p.title)} knapp an der Grenze, am Muster messen: ${dot(p.how)}`, way: 'risk' as const, key: `${stressLabel(p.title)} knapp an der Grenze`, marks: probeMarks(p) })),
     ...stops.map(t => pt('bauen')(`Bestellung: ${t}`)),
     ...failed.map(i => pt('warnung')(`Bestellung: ${i.title}${i.detail ? ` – ${dot(i.detail)}` : ''}`)),
+    ...crashed.map(i => ({ text: `Bestellung: ${i.title} – ${dot(i.detail)}`, way: 'risk' as const, key: i.title, single: true })),
     ...(!stress ? [{ text: 'Belastungsprobe: Rechnung ausgefallen, nichts davon ist geprüft', way: 'risk' as const, key: 'Belastungsprobe ausgefallen', single: true }] : []),
     ...unchecked.map(g => ({ text: `${g.title}: ${g.detail}`, way: 'risk' as const, key: `${g.title}: nicht geprüft` }))
   ] as OpenPoint[]).filter(p => p.way === 'bauen' || p.way === 'annahmen' || !gone(p.key, p.marks))

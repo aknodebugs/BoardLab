@@ -30,6 +30,8 @@ export interface OrderItem {
   level: OrderLevel; title: string; detail: string; go?: 'layout' | 'bom' | 'fields' | 'measure'; refs?: string[]; /** Knopf, der das Problem gleich angeht */ fix?: 'fiducials'
   /** Art des Punkts – Teil des Schlüssels einer Freigabe (nur Warnungen haben eine). 'drc-warn' ist die Sammelzeile der Regelprüfung: sie wird über ihre einzelnen Verstöße freigegeben. */
   id?: string
+  /** Teilprüfung mit Programmfehler abgebrochen: nichts davon ist geprüft. Ohne id, damit niemand sie wie eine Warnung freigibt */
+  crashed?: true
   /** Objekte außer refs, an denen der Punkt hängt (Netze, Prüfungen) – ebenfalls Teil des Schlüssels */
   objs?: string[]
   /** Bereich, zu dem der Punkt gehört */
@@ -96,8 +98,6 @@ export const openPoints = (l: readonly (Finding & { points?: number })[]): numbe
 /** Abbildung eines Bestellpunkts auf den Schlüssel einer Freigabe */
 export const orderWaivable = (i: OrderItem) => ({ area: 'order' as const, kind: i.id ?? '', severity: i.level === 'warn' && i.id && i.id !== 'drc-warn' && i.id !== 'dfm-warn' ? 'warn' as const : i.level === 'stop' ? 'error' as const : 'info' as const, title: i.title, objs: [...(i.refs ?? []), ...(i.objs ?? [])] })
 
-/** Kennung einer Teilprüfung, die mit einem Programmfehler abgebrochen ist; dahinter steht ihr Bereich */
-export const CRASHED = 'crash-'
 const RANK: Record<OrderLevel, number> = { ok: 0, info: 1, warn: 2, stop: 3 }
 const refSort = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 const list = (refs: string[], n = 8) => refs.slice(0, n).join(', ') + (refs.length > n ? ` … (${refs.length})` : '')
@@ -154,7 +154,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     catch (e) {
       const why = `${label} ist mit einem Programmfehler abgebrochen (${(e as Error)?.message ?? e}). Das heißt nicht „in Ordnung".`
       for (const id of ids) broken.set(id, why)
-      items.push({ level: 'warn', id: `${CRASHED}${ids[0]}`, area: ids[0], title: `${label}: nicht geprüft`, detail: `${why} Die übrigen Prüfungen sind gelaufen. Vor der Bestellung selbst nachsehen.` })
+      items.push({ level: 'warn', crashed: true, area: ids[0], title: `${label}: nicht geprüft`, detail: `${why} Die übrigen Prüfungen sind gelaufen. Vor der Bestellung selbst nachsehen.` })
       return instead
     }
   }

@@ -29,8 +29,8 @@ console.log('Gescheiterte und ausgefallene Prüfungen')
     ['Warnung der Fertigung', { level: 'warn', id: 'dfm-warn', area: 'rules', title: 'Fertigung und Bestückung: 1 Warnung', detail: 'x' }],
     ['Regeln unter der Fertigungsgrenze', { level: 'warn', id: 'below-fab', area: 'rules', title: 'Regeln unter der Fertigungsgrenze', detail: 'x' }],
     ['auslaufendes Teil', { level: 'warn', id: 'part-lifecycle', area: 'stock', title: '1 Bauteil läuft aus', detail: 'x' }],
-    ['abgebrochene Prüfung der Fertigung', { level: 'warn', id: 'crash-rules', area: 'rules', title: 'Die Prüfung von Fertigung und Bestückung: nicht geprüft', detail: 'x' }],
-    ['abgebrochene Prüfung der Ströme', { level: 'warn', id: 'crash-current', area: 'current', title: 'Die Prüfung der Leiterbahnen auf Strom: nicht geprüft', detail: 'x' }]]
+    ['abgebrochene Prüfung der Fertigung', { level: 'warn', crashed: true, area: 'rules', title: 'Die Prüfung von Fertigung und Bestückung: nicht geprüft', detail: 'x' }],
+    ['abgebrochene Prüfung der Ströme', { level: 'warn', crashed: true, area: 'current', title: 'Die Prüfung der Leiterbahnen auf Strom: nicht geprüft', detail: 'x' }]]
   // Der echte Abgleich: Auf der Platine steht ein anderer Baustein, als hinter der Nummer steckt
   {
     const ic = schaltung([['U1', 'NE5532', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', '1/OUT1:A 2/IN1-:A 3/IN1+:B 4/V-:GND 5/IN2+:C 6/IN2-:D 7/OUT2:D 8/V+:+5V']]); ic.footprints[0].props = { LCSC: 'C7955' }
