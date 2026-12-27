@@ -795,7 +795,12 @@ Ist eine Stiftleiste oben gezeichnet, aber von unten durchgesteckt, unter **Sitz
 
 Der Verbund wird als eigene Datei (.boardsys) gespeichert. Darin stehen nur Verweise und Lagen. Änderst du eine Platine, zieht die Ansicht von selbst nach. Am einfachsten liegen alle Dateien in einem Ordner, dann lässt er sich als Ganzes verschieben.
 
-Abgewinkelte Steckverbinder richtet BoardLab noch nicht aus. Solche Platinen bitte von Hand hinstellen: Platine anklicken und ziehen oder die Maße eingeben.
+![Zwei Platinen gesteckt, eine dritte am Kabel](img/system.jpg)
+*Zwei Platinen gesteckt, eine dritte am Kabel*
+
+**1** Aufbau, Stückliste und Messen · **2** Platine anklicken und ziehen, daneben ziehen dreht das Bild · **3** Die Platinen mit Datei und Zahl der echten 3D-Modelle · **4** Steckverbindung mit Ergebnis der Pinprüfung
+
+Zwei **abgewinkelte** Leisten legt BoardLab Kante an Kante in eine Ebene. Statt des Platinenabstands steht dort der Abstand der vordersten Pinreihen, ebenfalls als Richtwert. Steckt eine abgewinkelte Leiste in einer senkrechten, stünde eine Platine hochkant. Das kann BoardLab nicht zeigen: solche Platinen nebeneinander stellen und zum Rechnen mit einem kurzen Kabel verbinden.
 
 #### Kabel
 
@@ -807,7 +812,24 @@ Abgewinkelte Steckverbinder richtet BoardLab noch nicht aus. Solche Platinen bit
 
 **Netze über alle Platinen** zeigt, was über Stecker und Kabel zusammenhängt. Hier fallen Kurzschlüsse, Spannungskonflikte und doppelte Quellen auf, die erst über eine dritte Platine entstehen, und Platinen ohne gemeinsame Masse.
 
-Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Befehlspalette (Strg+K)](#t-palette)
+#### Gemeinsame Stückliste und Archiv
+
+Der Reiter **Stückliste** fasst gleiche Bestellnummern aller Platinen zusammen und rechnet mit der eingetragenen Zahl der Geräte. Ist dieselbe Datei zweimal im Verbund, zählt sie doppelt. Die Preise sind eine grobe Schätzung ohne Bestückung und Versand.
+
+**Archiv erstellen …** speichert alles in einem ZIP: den Verbund mit allen Platinen, die gemeinsame Stückliste, einen Bericht und je Platine einen Ordner mit ihrem Bestellpaket. Lässt sich eine Platine so nicht bestellen, steht der Grund darunter und im Bericht. Entpackt lässt sich der Verbund daraus wieder öffnen.
+
+#### Alles zusammen messen
+
+![Prüfstand über alle Platinen](img/system-bench.jpg)
+*Prüfstand über alle Platinen*
+
+**1** Bereiche des Prüfstands · **2** Urteil · **3** Strom, Leistung und wärmstes Bauteil des ganzen Geräts · **4** Spannungen, vorne die Platine
+
+Der Reiter **Messen** rechnet alle Platinen als eine Schaltung, zum Beispiel den Regler der einen mit der Last auf der anderen. Jeder Steckkontakt zählt mit 20 mΩ, ein Kabel mit seiner Länge und Ader. Der Strom je Kontakt und je Ader wird gegen einen Richtwert geprüft. Namen tragen die Platine hinten: **R1@Modul** ist R1 auf „Modul“.
+
+Was eine andere Platine schon speist, bekommt keine zweite Einspeisung. Einspeisung, Lasten und Umgebung lassen sich behalten und stehen dann in der Verbund-Datei. Bauteilwerte sind hier nur zum Ausprobieren, geändert werden sie in der Platine selbst. Leiterbahnen prüft jede Platine für sich im Schritt **Messen**.
+
+Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle) · [Befehlspalette (Strg+K)](#t-palette)
 
 <a id="t-view"></a>
 ### 3D-Ansicht
