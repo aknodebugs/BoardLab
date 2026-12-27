@@ -1,5 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePickedBy } from './picked'
+import { ContextMenu, SideHead, type MenuItem, type MenuState } from './contextMenu'
+import { addPair, pairFrom, partnerOf } from '@core/edit/pairMark'
 import { isFiducial, type Board, type Footprint, type Vec2 } from '@core/model'
 import { refillZones } from '@core/edit/pour'
 import type { LibSymbol } from '@core/library/kicadLib'
@@ -69,7 +71,9 @@ function Commit({ value, onCommit, placeholder }: { value: string; onCommit(v: s
 }
 
 /** Schaltplan-Editor: Bauteile setzen, verdrahten, benennen – die Netzliste geht von hier auf die Platine. */
-export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, placing, onPlaced, openLibrary, pickFootprint, goLayout, probe, onProbe, netFocus, onNetFocus, follow }: {
+export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, placing, onPlaced, openLibrary, pickFootprint, goLayout, probe, onProbe, netFocus, onNetFocus, follow, side = false, split, onSplit, onWork }: {
+  /** Geteilte Ansicht: side = läuft nur mit (zeigt und wählt aus), onWork holt sie zum Bearbeiten, onSplit teilt oder schließt */
+  side?: boolean; split?: boolean; onSplit?(): void; onWork?(): void
   /** Claude arbeitet gerade daran: Der Ausschnitt wächst mit, bis jemand selbst zoomt */
   follow?: boolean
   /** „Speichern unter …" (Knopf nur, wenn gesetzt) und die Datei, in die „Projekt speichern" schreibt (für den Tooltip) */
@@ -89,7 +93,9 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
   const view = useRef({ x: 60, y: 40, s: 8 })
   const [tool, setTool] = useState<Tool>('select')
   const [sel, setSel] = useState<SchPick[]>([])
-  usePickedBy(sel.map(p => p.k === 'sym' ? sch.symbols[p.i]?.ref ?? '' : ''), sel.map(p => p.k === 'label' ? sch.labels[p.i]?.text ?? '' : ''))
+  usePickedBy(sel.map(p => p.k === 'sym' ? sch.symbols[p.i]?.ref ?? '' : ''), sel.map(p => p.k === 'label' ? sch.labels[p.i]?.text ?? '' : ''), side)
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const panned = useRef(false)
   const [wire, setWire] = useState<Vec2 | null>(null)
   const [vFirst, setVFirst] = useState(false)
   const [labelText, setLabelText] = useState('')
@@ -114,8 +120,12 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     const i = sch.symbols.findIndex(y => y.ref === ref)
     if (i < 0 || (sel.length === 1 && sel[0].k === 'sym' && sch.symbols[sel[0].i]?.ref === ref)) return
     setSel([{ k: 'sym', i }]); const at = sch.symbols[i].at
-    const t = setTimeout(() => { view.current = { ...view.current, x: at.x, y: at.y, s: Math.max(view.current.s, 12) }; drawRef.current() }, 30)
-    return () => clearTimeout(t)
+    // nicht abbrechen, wenn die eigene Auswahl zurückgemeldet wird; nebeneinander bleibt der Ausschnitt, solange das Teil zu sehen ist
+    setTimeout(() => {
+      const c = canvas.current, v = view.current; if (!c) return
+      if (!split || Math.abs(at.x - v.x) * v.s > c.clientWidth / 2 - 30 || Math.abs(at.y - v.y) * v.s > c.clientHeight / 2 - 70) view.current = { ...v, x: at.x, y: at.y, s: Math.max(v.s, split ? 5 : 12) }
+      drawRef.current()
+    }, 30)
   }, [probe]) // eslint-disable-line react-hooks/exhaustive-deps
   const [eco, setEco] = useState<{ plan: EcoPlan; fps: Map<string, Footprint>; choice: Record<string, boolean>; dir: Record<string, EcoDir> } | null>(null)
   const [ecoDone, setEcoDone] = useState<{ text: string; notes: string[] } | null>(null)
@@ -422,6 +432,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined)
   keys.current = e => {
+    if (side) return // läuft nur mit: Tasten gehören der anderen Ansicht
     const el = e.target as HTMLElement
     if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return
     if (document.querySelector('.dlgback')) return // hinter einem Dialog ändert keine Taste etwas
@@ -511,12 +522,49 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
     tipTimer.current = window.setTimeout(() => setHov({ key, h: u.h, at }), hov ? 60 : 220)
   }
 
+  /** Rechtsklick ohne laufendes Werkzeug */
+  const openMenu = (e: React.MouseEvent) => {
+    const p = toWorld(e), h = under(p)?.h, pk = pickAt(p), name = h?.kind === 'net' ? h.name : '', items: MenuItem[] = [], end = pinEndAt(p)
+    const y = pk?.k === 'sym' && !isPowerDef(sch.defs[sch.symbols[pk.i].def]) ? sch.symbols[pk.i] : null, onNet = !!name && board.nets.some(n => n.toUpperCase() === name.toUpperCase())
+    const before = hotNet >= 0 ? nl.nets[hotNet].name : '', mate = name && before && partnerNet(before, name) ? pairFrom(board, before, name) : null, pair = mate ?? (name ? partnerOf(board, name) : null)
+    if (pk && !picks.some(s => sameSchPick(s, pk))) setSel([pk])
+    if (y) items.push({ id: 'jump', label: `${y.ref} im Layout zeigen`, run: onPcb(y.ref) ? () => { onProbe?.(y.ref); if (!split) goLayout() } : undefined, why: onPcb(y.ref) ? undefined : 'noch nicht auf der Platine' })
+    if (name) {
+      const lit = before === name
+      items.push({ id: 'hi', label: lit ? `Hervorhebung von ${name} aufheben` : `Netz ${name} hervorheben`, run: () => setHot(lit ? '' : name) })
+      items.push({ id: 'netjump', label: 'Netz im Layout zeigen', run: onNet ? () => { setHot(name); if (!split) goLayout() } : undefined, why: onNet ? undefined : 'noch nicht auf der Platine' })
+      if (pair && !side) items.push({ id: 'pair', label: `${pair.p} und ${pair.n} als Differenzpaar eintragen`, run: () => onChange(addPair(board, pair)) })
+    }
+    if (end && h?.kind === 'open' && !side) items.push({ id: 'nc', label: h.marked ? 'Marke „nicht angeschlossen" entfernen' : 'Pin als nicht angeschlossen markieren', run: () => setSch(toggleNc(sch, end)) })
+    items.push({ id: 'fit', label: 'Ganzen Schaltplan zeigen', sep: true, run: fit })
+    if (onSplit && !full) items.push({ id: 'split', label: split ? 'Geteilte Ansicht schließen' : 'Layout daneben zeigen', run: onSplit })
+    tip(null); setMenu({ x: e.clientX, y: e.clientY, title: h?.kind === 'net' ? [h.pin, `Netz ${name}`].filter(Boolean).join(' · ') : h?.kind === 'open' ? h.pin : y ? y.ref : 'Schaltplan', items })
+  }
+  /** Zwei angeklickte Netze taugen als Paar, wenn keins davon Versorgung ist */
+  const partnerNet = (a: string, b: string) => a !== b && ![a, b].some(n => /^[+]\d|^V(CC|DD|SS|IN|BUS|BAT|OUT)/i.test(n))
+  // Beim Wechsel zur mitlaufenden Ansicht endet jedes Werkzeug
+  useEffect(() => { if (side) { pickTool('select'); setMenu(null); setFull(false) } }, [side]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Fläche wird schmaler oder breiter: ein eingepasster Schaltplan bleibt eingepasst
+  useEffect(() => { if (fitted.current !== view.current) return; const t = setTimeout(fit, 60); return () => clearTimeout(t) }, [split, side]) // eslint-disable-line react-hooks/exhaustive-deps
+  // Netz aus dem Layout: ins Bild rücken, wenn kein Anschluss davon zu sehen ist
+  useEffect(() => {
+    if (hotNet < 0 || !netFocus || ptr.current) return
+    const t = setTimeout(() => {
+      const c = canvas.current; if (!c) return
+      const v = view.current, at = nl.nets[hotNet]?.pins.flatMap(q => sch.symbols.filter(y => y.ref === q.ref).flatMap(y => symbolPins(sch, y).filter(x => x.pin.num === q.num).map(x => x.at))) ?? []
+      if (at.length && !at.some(q => Math.abs(q.x - v.x) * v.s < c.clientWidth / 2 && Math.abs(q.y - v.y) * v.s < c.clientHeight / 2)) focus(at[0])
+    }, 60)
+    return () => clearTimeout(t)
+  }, [netFocus]) // eslint-disable-line react-hooks/exhaustive-deps
+
   const down = (e: React.PointerEvent) => {
     const p = toWorld(e)
     tip(null)
     e.currentTarget.setPointerCapture(e.pointerId)
     const base = { sx: e.clientX, sy: e.clientY, moved: false, d: { x: 0, y: 0 }, empty: false }
+    panned.current = false
     if (e.button !== 0) { ptr.current = { ...base, mode: 'pan' }; return }
+    if (side) { const pk = pickAt(p); setSel(pk ? [pk] : []); setHot(nl.nets[netOf(pk)]?.name ?? ''); ptr.current = { ...base, mode: 'pan' }; return }
     if (placing) { place(p); return }
     if (tool === 'wire') { wireClick(p); return }
     if (tool === 'label') { if (!labelText.trim()) { setMsg('Rechts zuerst den Netznamen eintragen.'); return } setMsg(''); setSch(addLabel(sch, target(p).at, labelText)); return }
@@ -547,6 +595,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
   const up = (e: React.PointerEvent) => {
     const s = ptr.current; ptr.current = null
     if (!s) return
+    panned.current = s.mode === 'pan' && s.moved && e.button === 2
     if (s.mode === 'drag' && s.moved) setSch(moveItems(sch, picks, snapGrid(s.d)))
     else if (s.mode === 'box' && !s.moved) { if (!s.add) setSel([]); setHot('') }
     else if (s.mode === 'box' && s.a) { const got = picksInBox(sch, s.a, toWorld(e)); setSel(s.add ? [...picks, ...got.filter(g => !picks.some(q => sameSchPick(q, g)))] : got) }
@@ -586,11 +635,12 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
             : 'Klick auf ein Pin-Ende markiert den Pin als bewusst nicht angeschlossen (erneuter Klick entfernt die Marke).'
 
   return (
-    <div className={full ? 'layoutview schfull' : 'layoutview'}>
+    <div className={'layoutview' + (full ? ' schfull' : split ? side ? ' split side sch' : ' split sch' : '')}>
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
       <div className="layoutstage">
         <canvas ref={canvas} aria-label="Schaltplan" data-help={blk ? 'sch-blocks' : tool === 'wire' || tool === 'label' || tool === 'power' || tool === 'nc' ? 'sch-wire' : 'sch-basics'} className={tool === 'select' && !placing ? '' : 'cross'} onPointerDown={down} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { hover.current = null; tip(null); requestDraw() }}
-          onDoubleClick={e => { if (wire || tool !== 'select' || placing) { setWire(null); return } const pk = pickAt(toWorld(e)), y = pk?.k === 'sym' ? sch.symbols[pk.i] : null; if (y && !isPowerDef(sch.defs[y.def])) showInLayout(y.ref) }} onContextMenu={e => { e.preventDefault(); setWire(null) }} />
-        <div className="viewbar">
+          onDoubleClick={e => { if (side) { onWork?.(); return } if (wire || tool !== 'select' || placing) { setWire(null); return } const pk = pickAt(toWorld(e)), y = pk?.k === 'sym' ? sch.symbols[pk.i] : null; if (y && !isPowerDef(sch.defs[y.def])) showInLayout(y.ref) }} onContextMenu={e => { e.preventDefault(); if (panned.current) { panned.current = false; return } if (wire || placing || tool !== 'select') { setWire(null); return } openMenu(e) }} />
+        {side ? <SideHead title="Schaltplan" onWork={onWork} onSplit={onSplit} /> : <div className="viewbar">
           <button className={tool === 'select' && !placing ? 'on' : ''} onClick={() => pickTool('select')} data-help="sch-basics" title="Auswählen und verschieben (S)">Auswahl</button>
           <button className={placing ? 'on' : ''} onClick={openLibrary} data-help="sch-basics" title="Bauteil aus der Bibliothek setzen (B)">Bauteil …</button>
           <button className={blk ? 'on' : ''} onClick={() => setBlk(blk ? null : { id: BLOCKS[0].id, names: {}, info: '', err: false })} data-help="sch-blocks" title="Fertige Teilschaltung einsetzen: USB-C, Spannungsregler, ESP32 …">Baustein …</button>
@@ -603,19 +653,20 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
           <button disabled={!canRedo} onClick={redo} title="Wiederholen (Strg+Y)">↷</button>
           <span className="sep" />
           <button className="schprintbtn" disabled={!scene.box} onClick={() => setPrinting(true)} data-help="sch-print" title="Schaltplan drucken oder als PDF speichern, A4 oder A3 mit Schriftfeld (Strg+P)"><PrintIcon />Drucken …</button>
-        </div>
+          {onSplit && !full && <button className={split ? 'on' : ''} aria-pressed={!!split} onClick={onSplit} data-help="split-view" title={split ? 'Geteilte Ansicht schließen' : 'Layout daneben zeigen'}>Geteilt</button>}
+        </div>}
         {hov && stageSize() && <HoverCard h={hov.h} at={hov.at} stage={stageSize()!} />}
         {printing && <PrintDialog scene={scene} board={board} onClose={() => setPrinting(false)} onTitle={t => onChange({ ...boardRef.current, titleBlock: Object.values(t).some(Boolean) ? t : undefined })} />}
         {!sch.symbols.length && !placing && <div className="schempty"><b>Noch kein Schaltplan</b>Mit „Bauteil …" Bauteile aus der Bibliothek setzen, mit „Draht" verbinden und rechts „Mit der Platine abgleichen" – die Bauteile landen mit ihren Netzen im Layout.</div>}
         <div className="schbottom">
-          <div className="layouthint" data-help={tool === 'select' ? 'sch-basics' : 'sch-wire'}>{msg ? <b>{msg}</b> : hint}<span ref={coords} /></div>
+          {!side && <div className="layouthint" data-help={tool === 'select' ? 'sch-basics' : 'sch-wire'}>{msg ? <b>{msg}</b> : hint}<span ref={coords} /></div>}
           <div className="schnav">
             {scene.box && mapOn && mapUseful && <MiniMap scene={scene} box={scene.box} hot={hotNet} frame={mapFrame} onGo={(x, y) => { view.current = { ...view.current, x, y }; requestDraw() }} />}
-            <ZoomBar label={pct} onZoom={zoomBy} onFit={fit} full={full} onFull={() => setFull(f => !f)} map={mapOn && mapUseful} mapUseful={mapUseful} onMap={() => { kept.map = !mapOn; setMapOn(!mapOn) }} />
+            <ZoomBar label={pct} onZoom={zoomBy} onFit={fit} full={full} onFull={() => side ? onWork?.() : setFull(f => !f)} map={mapOn && mapUseful} mapUseful={mapUseful} onMap={() => { kept.map = !mapOn; setMapOn(!mapOn) }} />
           </div>
         </div>
       </div>
-      <aside data-help="sch-basics">
+      {!side && <aside data-help="sch-basics">
         {blk && blkDef && <><h3 data-help="sch-blocks">Schaltungsbaustein</h3>
           <select className="search" value={blk.id} onChange={e => setBlk({ id: e.target.value, names: {}, info: '', err: false })}>{BLOCKS.map(b => <option key={b.id} value={b.id}>{b.title}</option>)}</select>
           <div className="hint">{blkDef.descr}</div>
@@ -751,7 +802,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
         <button className="primary wide" onClick={onSave} title={savePath ? `Speichern nach ${savePath} (Strg+S)` : 'Speichern … (Strg+S)'}>Projekt speichern (.boardlab)</button>
         {onSaveAs && <button className="wide" style={{ marginTop: 0 }} onClick={onSaveAs} title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)">Speichern unter …</button>}
         <div className="hint">Schaltplan und Platine stehen zusammen in der Projektdatei.</div>
-      </aside>
+      </aside>}
     </div>
   )
 }

@@ -3,6 +3,7 @@
 import { hasEthernet, suggestPairs } from '../src/core/edit/lengths'
 import { acrossMagnetics, guessPairs } from '../src/core/edit/pairGuess'
 import { kindOfPair, pairKind, polarity } from '../src/core/edit/pairKinds'
+import { addPair, pairFrom, pairOfNet, partnerOf } from '../src/core/edit/pairMark'
 import { planPair } from '../src/core/edit/route/pair'
 import { pairsOf } from '../src/core/quality/common'
 import { sanitizeRules, rulesOf, skewLimit, type DiffPair } from '../src/core/rules'
@@ -64,5 +65,13 @@ console.log('Ohne sprechende Netznamen')
   const bus = guessPairs(schaltung([['U1', 'MAX3485', 'Package_SO:SOIC-8', '6/A:N$1 7/B:N$2 5/GND:GND 8/VCC:+3V3'], ['J1', 'Bus', 'TerminalBlock:TB_1x02', '1:N$1 2:N$2']])); ok(bus.length === 1 && !!bus[0].kind.slow, 'RS-485-Transceiver: A und B, als langsam eingestuft')
   const op = guessPairs(schaltung([['U1', 'LM358', 'Package_SO:SOIC-8', '3/+:N$1 2/-:N$2 1/OUT:N$3 4/V-:GND 8/V+:+5V'], ['R1', '10k', 'Resistor_SMD:R_0603', '1:N$1 2:N$4'], ['R2', '10k', 'Resistor_SMD:R_0603', '1:N$2 2:N$3'], ['LED1', 'LED', 'LED_SMD:LED_0603', '1/K:N$4 2/A:N$3']])); ok(op.length === 0, 'Operationsverstärker, LED: kein Verdacht')
   const taken = { ...b, rules: { ...rulesOf(b), diffPairs: [g[0].pair] } } as Board; ok(guessPairs(taken).length === 3 && pairsOf(taken).some(x => x.listed && x.pair.kind === 'ethernet'), 'übernommenes Paar wird nicht noch einmal vorgeschlagen')
+}
+console.log('Von Hand eintragen')
+{
+  const b = nets('USB_DP', 'USB_DM', 'A', 'B', 'GND', '+5V')
+  const u = pairFrom(b, 'USB_DM', 'USB_DP'); ok(u?.p === 'USB_DP' && u.n === 'USB_DM' && kindOfPair(u)?.id === 'usb2', 'bekannte Namen: Rolle und Schnittstelle stimmen, egal was zuerst gewählt war')
+  const x = pairFrom(b, 'A', 'B')!; ok(x.p === 'A' && x.n === 'B' && !kindOfPair(x), 'fremde Namen: Paar ohne erfundene Schnittstelle')
+  ok(!pairFrom(b, 'A', 'A') && !pairFrom(b, 'A', 'GND') && !pairFrom(b, '', 'A'), 'kein Paar mit sich selbst, mit Masse oder ohne Netz')
+  const c = addPair(b, x); ok(pairOfNet(c, 'b')?.name === x.name && !pairFrom(c, 'A', 'USB_DP') && !partnerOf(c, 'A') && partnerOf(c, 'USB_DP')?.n === 'USB_DM' && !b.rules?.diffPairs?.length, 'vergebene Netze werden nicht noch einmal angeboten, der Partner am Namen schon')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nDifferenzpaare: alles in Ordnung'); process.exit(failed ? 1 : 0)

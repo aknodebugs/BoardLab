@@ -544,6 +544,18 @@ export const TOPICS: HelpTopic[] = [
 
   // ------------------------------------------------------------------ Schaltplan
   {
+    id: 'split-view', title: 'Rechtsklick-Menü und geteilte Ansicht', group: 'Schaltplan',
+    summary: 'Mit der rechten Maustaste zwischen Schaltplan und Layout springen oder beide nebeneinander zeigen.',
+    body: [
+      { h: 'Rechtsklick' },
+      { steps: ['Werkzeug **Auswahl** (S) nehmen und im Layout oder Schaltplan mit der rechten Maustaste auf ein Bauteil, einen Pin, eine Leiterbahn oder einen Draht klicken.', '**… im Schaltplan zeigen** und **… im Layout zeigen** springen zum selben Teil oder Netz.', '**Netz hervorheben** lässt das Netz in allen Ansichten leuchten.', 'Ist schon ein zweites Netz gewählt oder am Namen erkannt, lässt sich beides **als Differenzpaar eintragen**.'] },
+      { p: 'Ziehen mit der rechten Maustaste verschiebt weiter die Ansicht. Beim Verlegen und Zeichnen bricht der Rechtsklick ab wie bisher.' },
+      { h: 'Nebeneinander' },
+      { steps: ['**Geteilt** in der Leiste des Schaltplans oder das geteilte Fenster in der Leiste des Layouts drücken.', 'Bearbeitet wird im gewählten Schritt. Die andere Ansicht **läuft mit**: Ein Klick dort wählt aus und zeigt dasselbe Teil oder Netz auf beiden Seiten.', '**Hier bearbeiten** oder ein Doppelklick tauscht die Rollen.'] }
+    ],
+    see: ['layout', 'sch-basics', 'layout-nets', 'layout-length']
+  },
+  {
     id: 'sch-basics', title: 'Schaltplan: Bauteile setzen und verschieben', group: 'Schaltplan',
     summary: 'Bauteile aus der Bibliothek holen, platzieren, drehen und mit Werten versehen.',
     body: [

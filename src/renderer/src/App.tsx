@@ -178,6 +178,9 @@ export function App() {
   const [spot, setSpot] = useState<{ at?: Vec2; ref?: string; n: number } | null>(null)
   /** In der Netzübersicht hervorgehobenes Netz (Name wie in board.nets); gilt im Layout und in der 3D-Ansicht */
   const [netFocus, setNetFocus] = useState('')
+  /** Schaltplan und Layout nebeneinander; bearbeitet wird im gewählten Schritt, die andere Ansicht läuft mit */
+  const [split, setSplit] = useState(() => recall('boardlab:split') === '1')
+  const toggleSplit = useCallback(() => setSplit(s => { remember('boardlab:split', s ? '0' : '1'); return !s }), [])
   // Lötstoppfarbe und Oberfläche gehören zur Platine: aus der Datei übernommen, änderbar, mit dem Projekt gespeichert
   const style = useMemo(() => styleOf(board?.look), [board?.look])
   const [showParts, setShowParts] = useState(true)
@@ -2042,12 +2045,12 @@ export function App() {
       </main>
       </div>
       </div>
-      {tab === 'layout' && board && <LayoutEditor key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={placing} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)}
+      {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
-      {tab === 'schematic' && board && <SchematicEditor key={board.name + '|' + proj} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={placingSym} onPlaced={() => setPlacingSym(null)} openLibrary={() => { setFpFor(null); setLibOpen(true) }} pickFootprint={ref => { setFpFor(ref); setLibOpen(true) }} goLayout={() => setTab('layout')} probe={probe} onProbe={setProbe} />}
+      {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={board.name + '|' + proj} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+        placing={tab === 'schematic' ? placingSym : null} onPlaced={() => setPlacingSym(null)} openLibrary={() => { setFpFor(null); setLibOpen(true) }} pickFootprint={ref => { setFpFor(ref); setLibOpen(true) }} goLayout={() => setTab('layout')} probe={probe} onProbe={setProbe} />}
       {libOpen && <LibraryBrowser onClose={() => { setLibOpen(false); setFpFor(null) }} onPreview={showLibPart} onPlace={board && !preview ? lf => { setPlacing(lf); setLibOpen(false); setTab('layout') } : undefined}
         onPlaceSymbol={board && !preview ? p => { setPlacingSym(p); setLibOpen(false); setTab('schematic') } : undefined}
         pickFor={fpFor ?? undefined} onPickFootprint={id => {
@@ -2081,6 +2084,7 @@ export function App() {
         ...(chatApi ? [{ id: 'chat', label: 'Assistent groß öffnen', group: 'Assistent', hint: 'chat ki claude lokal', run: () => setChatBig(true) }] : []),
         { id: 'rail', label: narrowPref ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrowPref); remember('boardlab:rail', narrowPref ? 'wide' : 'narrow') } },
         ...(board ? [{ id: 'aside', label: asideOpen ? 'Rechte Seitenleiste ausblenden' : 'Rechte Seitenleiste einblenden', group: 'Ansicht', keys: 'Strg+B', hint: 'panel leiste platz einklappen', run: toggleAside }] : []),
+        ...(board ? [{ id: 'split', label: split ? 'Geteilte Ansicht schließen' : 'Schaltplan und Layout nebeneinander', group: 'Ansicht', hint: 'geteilt split nebeneinander', run: () => { if (!split && tab !== 'layout' && tab !== 'schematic') setTab('layout'); toggleSplit() } }] : []),
         { id: 'theme-system', label: 'Design: dem System folgen', group: 'Ansicht', hint: 'hell dunkel farbe theme modus automatisch', run: () => { themeCtl.set('system'); notify('Design: System (folgt dem Betriebssystem)', 'info') } },
         { id: 'theme-light', label: 'Design: Hell', group: 'Ansicht', hint: 'hell dunkel farbe theme modus tag', run: () => { themeCtl.set('light'); notify('Design: Hell', 'info') } },
         { id: 'theme-dark', label: 'Design: Dunkel', group: 'Ansicht', hint: 'hell dunkel farbe theme modus nacht', run: () => { themeCtl.set('dark'); notify('Design: Dunkel', 'info') } },

@@ -3,6 +3,8 @@ import { NotChecked, safeDrc } from './safeDrc'
 import type { CritiqueItem } from '@core/quality/critique'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePickedBy } from './picked'
+import { ContextMenu, SideHead, type MenuItem, type MenuState } from './contextMenu'
+import { addPair, pairFrom, partnerOf } from '@core/edit/pairMark'
 import type { Board, Vec2 } from '@core/model'
 import { padOutline, pointInPoly } from '@core/geom'
 import { DrcList, RulesEditor } from './rulesPanel'
@@ -73,7 +75,9 @@ export { layerColor }
  */
 const seen = { probe: '', self: '', spot: 0 }
 
-export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows, dirty, raw, follow, marks, onMarksOff }: {
+export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows, dirty, raw, follow, marks, onMarksOff, side = false, split, onSplit, onWork }: {
+  /** Geteilte Ansicht: side = läuft nur mit (zeigt und wählt aus), onWork holt sie zum Bearbeiten, onSplit teilt oder schließt */
+  side?: boolean; split?: boolean; onSplit?(): void; onWork?(): void
   /** Live-Ansicht: Der Ausschnitt wächst mit der Platine mit, bis jemand selbst zoomt */
   follow?: boolean
   /** Nummern der Kritik (Schritt „Prüfung") auf der Platine */
@@ -142,7 +146,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const pickedOn = useRef({ board, sel })
   if (pickedOn.current.board !== board && pickedOn.current.sel === sel && sel.length) { const next = repick(pickedOn.current.board, board, sel); if (next !== sel) setSel(next) }
   pickedOn.current = { board, sel }
-  usePickedBy(sel.map(p => p.k === 'fp' ? board.footprints[p.i]?.ref ?? '' : ''), sel.map(p => p.k === 'track' ? board.nets[board.tracks[p.i]?.net] ?? '' : p.k === 'via' ? board.nets[board.vias[p.i]?.net] ?? '' : ''))
+  usePickedBy(sel.map(p => p.k === 'fp' ? board.footprints[p.i]?.ref ?? '' : ''), sel.map(p => p.k === 'track' ? board.nets[board.tracks[p.i]?.net] ?? '' : p.k === 'via' ? board.nets[board.vias[p.i]?.net] ?? '' : ''), side)
+  const [menu, setMenu] = useState<MenuState | null>(null)
   /** Die nächste Auswahl leuchtet nicht auf (aus dem Schaltplan mitgebracht) */
   const quiet = useRef(false)
   const [route, setRoute] = useState<Route | null>(null)
@@ -230,8 +235,13 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     // Aus dem Schaltplan mitgebrachte Auswahl: wählen und zeigen, aber nicht aufleuchten
     quiet.current = true
     setSel([{ k: 'fp', i }]); setTool('select'); const f = board.footprints[i]
-    const t = setTimeout(() => { view.current = { ...view.current, x: f.at.x, y: f.at.y, s: Math.max(view.current.s, 14) }; requestDraw() }, 30)
-    return () => clearTimeout(t)
+    // nicht abbrechen, wenn die eigene Auswahl zurückgemeldet wird; nebeneinander bleibt der Ausschnitt, solange das Teil zu sehen ist
+    setTimeout(() => {
+      const c = canvas.current; if (!c) return
+      const q = toScreen(view.current, f.at, c.clientWidth, c.clientHeight)
+      if (!split || q.x < 0 || q.y < 60 || q.x > c.clientWidth || q.y > c.clientHeight) view.current = { ...view.current, x: f.at.x, y: f.at.y, s: Math.max(view.current.s, 14) }
+      requestDraw()
+    }, 30)
   }, [probe]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     if (!spot || spot.n === seen.spot) return
@@ -559,6 +569,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
   const keys = useRef<(e: KeyboardEvent) => void>(() => undefined)
   keys.current = e => {
+    if (side) return // läuft nur mit: Tasten gehören der anderen Ansicht
     if (jobRef.current) return // Verlegen läuft: Platine gesperrt
     const el = e.target as HTMLElement
     if (el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) return
@@ -623,12 +634,44 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     return () => { window.removeEventListener('keydown', kd); c.removeEventListener('wheel', wheel) }
   }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
+  /** Netz unter dem Zeiger: Bahn, Via, das Pad des Bauteils oder die Fläche */
+  const netAt = (p: Vec2, pk: Pick | null): { net: number; pad?: string } => {
+    if (pk?.k === 'track') return { net: board.tracks[pk.i].net }
+    if (pk?.k === 'via') return { net: board.vias[pk.i].net }
+    if (pk?.k !== 'fp') return { net: zoneNetAt(p) }
+    const d = board.footprints[pk.i].pads.find(d => d.type !== 'np_thru' && pointInPoly(p.x, p.y, padOutline(d)))
+    return d ? { net: d.net, pad: d.num } : { net: 0 }
+  }
+  /** Rechtsklick ohne laufendes Werkzeug */
+  const openMenu = (e: React.MouseEvent) => {
+    const p = toWorld(e), pk = pickHit(board, p, 4 / view.current.s, visible, active, prefs.pick), { net, pad } = netAt(p, pk), name = board.nets[net] ?? ''
+    const ref = pk?.k === 'fp' ? board.footprints[pk.i].ref : '', items: MenuItem[] = [], before = selNets.filter(n => n !== name)
+    // Auswahl zuerst merken: Sie ist der Partner für das Paar
+    const mate = name && before.length === 1 ? pairFrom(board, before[0], name) : null, pair = mate ?? (name ? partnerOf(board, name) : null)
+    if (pk && !mate && !picks.some(s => samePick(s, pk))) { setSelPour(-1); labs.clear(); setSel([pk]) }
+    const inSch = !!board.schematic?.symbols.some(y => y.ref === ref)
+    if (ref) items.push({ id: 'jump', label: `${ref} im Schaltplan zeigen`, run: inSch ? () => { onProbe?.(ref); if (!split) goSchematic?.() } : undefined, why: inSch ? undefined : 'nicht im Schaltplan' })
+    if (name) {
+      items.push({ id: 'hi', label: hi === net ? `Hervorhebung von ${name} aufheben` : `Netz ${name} hervorheben`, run: () => setHi(hi === net ? 0 : net) })
+      if (!ref) items.push({ id: 'netjump', label: 'Netz im Schaltplan zeigen', run: board.schematic?.symbols.length ? () => { setHi(net); if (!split) goSchematic?.() } : undefined, why: board.schematic?.symbols.length ? undefined : 'kein Schaltplan' })
+      if (pair && !side) items.push({ id: 'pair', label: `${pair.p} und ${pair.n} als Differenzpaar eintragen`, run: () => onChange(addPair(board, pair)) })
+    }
+    if (!side) {
+      if (pk) items.push({ id: 'props', label: 'Eigenschaften', sep: true, run: () => { setTab('props'); setPanelOpen(true) } })
+      if (name) items.push({ id: 'nets', label: 'Länge, Vias und Stand des Netzes', run: () => { setHi(net); setTab('nets'); setPanelOpen(true) } })
+    }
+    items.push({ id: 'fit', label: 'Ganze Platine zeigen', sep: true, run: fit })
+    if (onSplit) items.push({ id: 'split', label: split ? 'Geteilte Ansicht schließen' : 'Schaltplan daneben zeigen', run: onSplit })
+    setMenu({ x: e.clientX, y: e.clientY, title: [ref && (pad ? `${ref}, Pad ${pad}` : ref), name && `Netz ${name}`].filter(Boolean).join(' · ') || 'Platine', items })
+  }
+
   const down = (e: React.PointerEvent) => {
     const p = toWorld(e)
     e.currentTarget.setPointerCapture(e.pointerId)
     const base = { sx: e.clientX, sy: e.clientY, moved: false, d: { x: 0, y: 0 }, fp: -1, empty: false, w0: p, add: e.shiftKey, btn: e.button }
     panned.current = false
     if (e.button !== 0) { ptr.current = { ...base, mode: 'pan' }; return }
+    if (side) { const pk = pickHit(board, p, 4 / view.current.s, visible, active, prefs.pick); setSel(pk ? [pk] : []); setHi(netAt(p, pk).net); ptr.current = { ...base, mode: 'pan' }; return }
     if (placing) { place(p); return }
     if (tool === 'select' && tps.click(p, 8 / view.current.s)) return
     if ((tool === 'select' || (tool === 'outline' && fillet.on && !draft)) && corners.down(p, e)) { requestDraw(); return }
@@ -695,7 +738,10 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     } else if (s.mode === 'corner' && s.moved && hover.current) commit(moveOutlinePoint(board, s.fp, snapG(hover.current)))
     requestDraw()
   }
+  /** Liegt ein Pad des Netzes im Bild? */
+  const netInView = (n: number) => { const c = canvas.current; return !c || board.footprints.some(f => f.pads.some(d => { if (d.net !== n) return false; const q = toScreen(view.current, d.at, c.clientWidth, c.clientHeight); return q.x > 0 && q.y > 0 && q.x < c.clientWidth && q.y < c.clientHeight })) }
   const dbl = (e: React.MouseEvent) => {
+    if (side) { onWork?.(); return }
     if (tool === 'sketch') { skt.dbl(toWorld(e)); return }
     if (tool === 'route') { if (bundle) finishBundle(); setRoute(null); return }
     if (draft) { finishDraft(); return }
@@ -715,6 +761,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const insertMeander = () => { if (!meaTrack || !meaUse || !one) return; const r = meanderTrack(board, one.i, meaUse); if (r.added.length) { commit(r.board); setSel(r.added.map(i => ({ k: 'track' as const, i }))) } }
   const refill = (b: Board) => onChange(fill(b))
   // Jede neue Auswahl leuchtet kurz auf (nicht beim Ziehen und nicht bei sehr großen Auswahlen)
+  // Beim Wechsel zur mitlaufenden Ansicht endet jedes Werkzeug
+  useEffect(() => { if (side) { pickTool('select'); setMenu(null) } }, [side]) // eslint-disable-line react-hooks/exhaustive-deps
   const selKey = picks.map(p => p.k + p.i).join(',')
   useEffect(() => {
     if (!picks.length || picks.length > 400) return
@@ -741,6 +789,9 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
   // Netzübersicht: Netz der Auswahl (Bahnen und Vias auf einem Netz) und alle Bahnen und Vias eines Netzes wählen
   const pickNet = (() => { const ns = new Set(picks.map(p => p.k === 'track' ? board.tracks[p.i]?.net : p.k === 'via' ? board.vias[p.i]?.net : -1)); return ns.size === 1 ? Math.max(0, [...ns][0] ?? 0) : 0 })()
+  // Nebeneinander: Das Netz der gewählten Bahn leuchtet auch im Schaltplan; ein dort gewähltes rückt hier ins Bild
+  useEffect(() => { if (split && !side && pickNet > 0) setHi(pickNet) }, [pickNet, split, side]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (side && hi > 0 && !netInView(hi)) focusNet(hi) }, [hi, side]) // eslint-disable-line react-hooks/exhaustive-deps
   const bigPick = useRef(0)
   const selectNet = (n: number) => {
     const all: Pick[] = [...board.tracks.flatMap((t, i) => t.net === n ? [{ k: 'track' as const, i }] : []), ...board.vias.flatMap((v, i) => v.net === n ? [{ k: 'via' as const, i }] : [])]
@@ -802,8 +853,9 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   if (prefs.pick.activeOnly) locked.push('andere Lagen')
   const lostText = [lost.length ? `ausgeblendet: ${lost.join(', ')}` : '', locked.length ? `gesperrt: ${locked.join(', ')}` : ''].filter(Boolean).join(' · ')
   return (
-    <div className="layoutview le" ref={root}>
-      <LeftPanel tab={prefs.tab} open={panelOpen} compact={compact} w={prefs.w} setTab={setTab} setOpen={setPanelOpen} setW={w => setPrefs(p => ({ ...p, w: Math.min(PANEL_MAX, Math.max(PANEL_MIN, Math.round(w))) }))} sel={picks.length} mark={lostText}>
+    <div className={'layoutview le' + (split ? side ? ' split side pcb' : ' split pcb' : '')} ref={root}>
+      {menu && <ContextMenu menu={menu} onClose={() => setMenu(null)} />}
+      {!side && <LeftPanel tab={prefs.tab} open={panelOpen} compact={compact} w={prefs.w} setTab={setTab} setOpen={setPanelOpen} setW={w => setPrefs(p => ({ ...p, w: Math.min(PANEL_MAX, Math.max(PANEL_MIN, Math.round(w))) }))} sel={picks.length} mark={lostText}>
         {prefs.tab === 'props' ? <>
           <SelectionPanel board={board} commit={commit} picks={picks} one={one} fp={fp} tr={tr} vi={vi} xyFields={xyFields} netName={netName} netOptions={netOptions} setSelWidth={setSelWidth}
             grid={grid} shift={shift} setShift={setShift} origin={origin} setOrigin={setOrigin} rotateSel={rotateSel} flipSel={flipSel} goSchematic={goSchematic} onProbe={onProbe}
@@ -818,17 +870,17 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
           <FilterPanel pick={prefs.pick} toggle={togglePick} setWhole={whole => setPrefs(p => ({ ...p, pick: { ...p.pick, whole } }))} follow={prefs.follow} setFollow={follow => setPrefs(p => ({ ...p, follow }))}
             reset={() => setPrefs(p => ({ ...p, pick: { ...DEFAULTS.pick, whole: p.pick.whole } }))} />
         </>}
-      </LeftPanel>
+      </LeftPanel>}
       <div className="le-mid">
         {!!marks?.length && <div className="le-marks">{marks.length === 1 ? 'Eine Stelle' : `${marks.length} Stellen`} der Kritik<button className="link" onClick={onMarksOff}>ausblenden</button></div>}
       <div className="layoutstage">
         <canvas ref={canvas} data-help={toolHelp} className={tool === 'select' && !placing ? '' : 'cross'} onPointerDown={down} onMouseDown={e => { if (tool === 'sketch' || tool === 'mark') e.preventDefault() }} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { hover.current = null; requestDraw() }}
-          onDoubleClick={dbl} onContextMenu={e => { e.preventDefault(); if (panned.current) { panned.current = false; return } if (tool === 'sketch') { skt.context(toWorld(e)); return } setRoute(null); if (bundle) { setBundle(bundle.path.length ? { ...bundle, path: bundle.path.slice(0, Math.max(0, bundle.path.length - 2)) } : null); return } if (draft) setDraft(draft.length > 1 ? draft.slice(0, -1) : null); else if (tool === 'outline' && !fillet.on) { const o = outlineAt(board, toWorld(e), 7 / view.current.s); if (o && !o.edge) commit(removeOutlinePoint(board, o.i)) } }} />
-        <TopBar board={board} active={active} pickActive={pickLayer} routing={!!route} width={width} info={wInfo} setWidth={w => { setWidth(w); if (route) setRoute({ ...route, w: w || usualWidth(board, route.net) }) }}
+          onDoubleClick={dbl} onContextMenu={e => { e.preventDefault(); if (panned.current) { panned.current = false; return } if (tool === 'sketch') { skt.context(toWorld(e)); return } if (tool === 'select' && !placing && !jobRef.current) { openMenu(e); return } setRoute(null); if (bundle) { setBundle(bundle.path.length ? { ...bundle, path: bundle.path.slice(0, Math.max(0, bundle.path.length - 2)) } : null); return } if (draft) setDraft(draft.length > 1 ? draft.slice(0, -1) : null); else if (tool === 'outline' && !fillet.on) { const o = outlineAt(board, toWorld(e), 7 / view.current.s); if (o && !o.edge) commit(removeOutlinePoint(board, o.i)) } }} />
+        {side ? <SideHead title="Layout" onWork={onWork} onSplit={onSplit} /> : <><TopBar split={split} onSplit={onSplit} board={board} active={active} pickActive={pickLayer} routing={!!route} width={width} info={wInfo} setWidth={w => { setWidth(w); if (route) setRoute({ ...route, w: w || usualWidth(board, route.net) }) }}
           shove={shove} avoid={avoid} setMode={(a, b) => { setShove(a); setAvoid(b) }} grid={grid} setGrid={setGrid} canUndo={canUndo} undo={undo} canRedo={canRedo} redo={redo} fit={fit} turnView={turnView} viewTurn={viewTurn} flipView={flipView} />
         <ToolBar tool={tool} pickTool={pickTool} setSkLayer={setSkLayer} work={work} startText={startText} mark={mark} active={active} placing={placing} openLibrary={openLibrary}
-          canDel={picks.length > 0 || selPour >= 0 || labs.sel.length > 0} del={del} zoom={zoom} />
-        {pill && <div className="layouthint" data-help={toolHelp}>{pill}</div>}
+          canDel={picks.length > 0 || selPour >= 0 || labs.sel.length > 0} del={del} zoom={zoom} /></>}
+        {!side && pill && <div className="layouthint" data-help={toolHelp}>{pill}</div>}
         {tool === 'sketch' && skt.overlay}
         {labs.overlay}
         {corners.overlay}
@@ -837,10 +889,10 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
         {textAt && textScreen && <input className="skedit text" ref={el => { if (el && !el.dataset.f) { el.dataset.f = '1'; grabFocus(el, false) } }} placeholder="Text …" value={textAt.text} style={{ left: textScreen.x - 70, top: textScreen.y - 14 }}
           onChange={e => setTextAt({ ...textAt, text: e.target.value })} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') placeTyped(); else if (e.key === 'Escape') { typed.current = textAt.at; setTextAt(null) } }} onBlur={placeTyped} />}
       </div>
-      <StatusLine board={board} tool={tool} placing={!!placing} picked={picks.length} openProps={() => { setTab('props'); setPanelOpen(true) }} hint={tool === 'select' && !placing ? hint : ''} info={info} hiddenText={lostText} openView={() => { setTab('view'); setPanelOpen(true) }}
-        active={active} grid={grid} coords={coords} open={check.airwires.length} failed={!!check.failed} jump={jump} dirty={dirty} savePath={savePath} />
+      {!side && <StatusLine board={board} tool={tool} placing={!!placing} picked={picks.length} openProps={() => { setTab('props'); setPanelOpen(true) }} hint={tool === 'select' && !placing ? hint : ''} info={info} hiddenText={lostText} openView={() => { setTab('view'); setPanelOpen(true) }}
+        active={active} grid={grid} coords={coords} open={check.airwires.length} failed={!!check.failed} jump={jump} dirty={dirty} savePath={savePath} />}
       </div>
-      <aside className="le-side" data-help="layout">
+      {!side && <aside className="le-side" data-help="layout">
         {tool === 'sketch' && skt.panel}
 
         <h3 data-help="layout-drc">Regelprüfung</h3>
@@ -865,7 +917,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
         <button className="primary wide" onClick={onSave} title={savePath ? `Speichern nach ${savePath} (Strg+S)` : 'Speichern … (Strg+S)'}>Projekt speichern (.boardlab)</button>
         {onSaveAs && <button className="wide" style={{ marginTop: 0 }} onClick={onSaveAs} title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)">Speichern unter …</button>}
         <div className="hint">Die Projektdatei enthält die geänderte Platine und lässt sich später wieder öffnen. Die Originaldatei bleibt unberührt.</div>
-      </aside>
+      </aside>}
     </div>
   )
 }

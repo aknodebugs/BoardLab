@@ -14,7 +14,8 @@ const done = (e: React.ChangeEvent<HTMLSelectElement>) => { if (byMouse) e.curre
 const short = (v: number) => fmt(v, 3).replace(/0+$/, '').replace(/,$/, '')
 export const GRIDS = [0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.27, 2.54]
 
-export function TopBar({ board, active, pickActive, routing, width, info, setWidth, shove, avoid, setMode, grid, setGrid, canUndo, undo, canRedo, redo, fit, turnView, viewTurn, flipView }: {
+export function TopBar({ board, active, pickActive, routing, width, info, setWidth, shove, avoid, setMode, grid, setGrid, canUndo, undo, canRedo, redo, fit, turnView, viewTurn, flipView, split, onSplit }: {
+  split?: boolean; onSplit?(): void
   board: Board; active: string; pickActive(l: string): void; routing: boolean; width: number; info: WidthInfo; setWidth(w: number): void
   shove: boolean; avoid: boolean; setMode(shove: boolean, avoid: boolean): void; grid: number; setGrid(g: number): void
   canUndo: boolean; undo(): void; canRedo: boolean; redo(): void; fit(): void; turnView(deg: number): void; viewTurn: { rot: number; flip: boolean }; flipView(): void
@@ -34,6 +35,7 @@ export function TopBar({ board, active, pickActive, routing, width, info, setWid
       <label className="le-pick" title="Raster: Darauf rasten Bauteile, Knicke und Vias ein"><span className="cap">Raster</span><select {...pickField} aria-label="Raster" value={grid} onChange={e => { setGrid(+e.target.value); done(e) }}>{GRIDS.map(g => <option key={g} value={g}>{short(g)} mm</option>)}</select></label>
     </div>
     <div className="le-grp">
+      {onSplit && <button className={split ? 'ib on' : 'ib'} aria-pressed={!!split} onClick={onSplit} data-help="split-view" title={split ? 'Geteilte Ansicht schließen' : 'Schaltplan daneben zeigen'} aria-label="Geteilte Ansicht"><Glyph name="split" /></button>}
       <button className="ib" onClick={fit} title="Ganze Platine zeigen (F)" aria-label="Einpassen"><Glyph name="fit" /></button>
       <button className="ib" onClick={() => turnView(90)} data-help="layout-view" title={`Ansicht um 90° im Uhrzeigersinn drehen – die Platine bleibt, wie sie ist${viewTurn.rot ? `. Jetzt ${viewTurn.rot}°` : ''}`} aria-label="Ansicht drehen"><Glyph name="turn" />{viewTurn.rot ? <small>{viewTurn.rot}°</small> : null}</button>
       <button className={viewTurn.flip ? 'ib on' : 'ib'} aria-pressed={viewTurn.flip} onClick={flipView} data-help="layout-view" title={viewTurn.flip ? 'Ansicht von unten (gespiegelt) – Klick zeigt die Platine wieder von oben' : 'Platine von unten ansehen – gespiegelt, die untere Lage liegt oben'} aria-label="Von unten ansehen"><Glyph name="flip" />{viewTurn.flip && <small>unten</small>}</button>

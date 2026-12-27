@@ -21,6 +21,7 @@ const G: Record<string, ReactNode> = {
   eye: <><path d="M2.5 12S6 5.5 12 5.5 21.5 12 21.5 12 18 18.5 12 18.5 2.5 12 2.5 12z" /><circle cx="12" cy="12" r="2.8" /></>,
   eyeoff: <><path d="M4 4l16 16M9.5 6A9.5 9.5 0 0 1 12 5.500c6 0 9.5 6.5 9.5 6.500a16 16 0 0 1-3 3.700M6.3 7.600A15.5 15.5 0 0 0 2.5 12S6 18.5 12 18.500a9.6 9.6 0 0 0 4-.9" /></>,
   layers: <><path d="M12 4l9 4.5-9 4.5-9-4.500z" /><path d="M3.5 12.500L12 17l8.5-4.500M3.5 16.500L12 21l8.5-4.5" /></>,
+  split: <><rect x="3.5" y="5" width="17" height="14" rx="2" /><path d="M12 5v14" /></>,
   props: <><path d="M4 7h9M17 7h3M4 17h3M11 17h9" /><circle cx="15" cy="7" r="2" /><circle cx="9" cy="17" r="2" /></>,
   nets: <><circle cx="5" cy="6" r="2" /><circle cx="19" cy="6" r="2" /><circle cx="12" cy="18" r="2" /><path d="M7 6h10M6 8l5 8M18 8l-5 8" /></>,
   fold: <><rect x="3" y="4" width="18" height="16" rx="2" /><path d="M9 4v16M16 9.500L13.5 12l2.5 2.5" /></>,

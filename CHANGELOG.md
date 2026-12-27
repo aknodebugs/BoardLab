@@ -10,6 +10,8 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Differenzpaare für mehr Schnittstellen:** Ethernet, USB 3, HDMI, PCI Express, MIPI, LVDS, SATA und RS-485 werden am Namen erkannt, je mit Zielimpedanz. Ethernet auch über den Übertrager hinweg.
 - **Vermutete Paare:** Ohne sprechende Netznamen schlägt BoardLab Paare nach Pinnamen und Buchsenbelegung vor. Übernommen wird nur, was du anklickst.
 - **Paare von Hand:** zwei Leiterbahnen auswählen und eintragen; Schnittstelle und Zielimpedanz sind änderbar. CAN und RS-485 gelten als unkritisch, ihre Länge wird nicht mehr bemängelt.
+- **Rechtsklick-Menü** in Schaltplan und Layout: zum selben Bauteil oder Netz in der anderen Ansicht springen, Netz hervorheben, Eigenschaften zeigen, als Differenzpaar eintragen. Beim Verlegen bricht der Rechtsklick weiter ab.
+- **Schaltplan und Layout nebeneinander:** Was du auf einer Seite wählst, zeigt auch die andere.
 - **Warnung vor dem Speichern** als STEP oder Bild, wenn Platzhalter dabei sind.
 
 ## 0.10.2 (in Arbeit)
