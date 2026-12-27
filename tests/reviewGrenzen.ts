@@ -11,6 +11,7 @@ import { REV_FETS } from '../src/core/design/entry'
 import { NFETS } from '../src/core/design/loads'
 import { BAT_FETS } from '../src/core/design/modules'
 import { findSeed, seedTypes } from '../src/core/parts/db'
+import { strapChecks } from '../src/core/review/strapping'
 import { diodeEnds } from '../src/core/review/diodes'
 import { feedCurrents } from '../src/core/review/feedCurrent'
 import { ntcOhm } from '../src/core/review/plugRules'
@@ -110,6 +111,24 @@ console.log('Gate-Grenzen und Versorgung hinter einer Z-Diode')
   const low = (z: string): P[] => [NT('+24V'), ['U4', 'MCP1416', 'Package_TO_SOT_SMD:SOT-23-5', '1/NC: 2/VDD:LV 3/IN:PWM 4/GND:GND 5/OUT:TG'], ['R3', '2k2', R, '1:+24V 2:LV'], ['D4', z, 'Diode_SMD:D_SOD-123', '1/K:LV 2/A:GND'], ['C4', '1uF/50V', 'C:C_0603', '1:LV 2:GND'], ['Q2', 'IRLR3636', 'Package_TO_SOT_SMD:TO-252-2', '1/G:TG 2/D:AUS 3/S:GND'], ['J2', 'Heizung', T, '1:+24V 2:AUS']]
   still(low('BZT52C12'), 'chip-supply', 'Gate-Treiber hinter einer Z-Diode 12 V'); rot(low('BZT52C33'), 'chip-supply', 'Gate-Treiber hinter einer Z-Diode 33 V (24 V kommen an)', /24 V.*18 V/)
   ok(vgs(low('BZT52C12'))?.state === 'ok' && vgs(low('BZT52C33'))?.state === 'error', `und das Gate dahinter: ${vgs(low('BZT52C12'))?.value} V in Ordnung, ${vgs(low('BZT52C33'))?.value} V über ±16 V`)
+}
+
+console.log('Taster nach Plus und Pegel an EN')
+{
+  const e = (more: P[], en: P[] = [['R1', '10k', R, '1:+3V3 2:EN'], ['C1', '1uF', 'C:C_0603', '1:EN 2:GND']]): P[] => [NT('+5V'), ['U2', 'ESP32-S3-WROOM-1-N8', 'RF_Module:ESP32-S3-WROOM-1', '1/GND:GND 2/3V3:+3V3 3/EN:EN 4/IO4:TASTE'], ...en, ...more], SW = 'Button_Switch_SMD:SW_SPST'
+  const a = rot(e([['SW1', 'Taster', SW, '1:+5V 2:TASTE'], ['R5', '10k', R, '1:TASTE 2:GND']]), 'esp32-level', 'Taster von 5 V auf IO4', /SW1.*5,0 V/); ok(a?.severity === 'error', 'das ist ein Fehler')
+  still(e([['SW1', 'Taster', SW, '1:+3V3 2:TASTE'], ['R5', '10k', R, '1:TASTE 2:GND']]), 'esp32-level', 'Taster von 3,3 V'); still(e([['SW1', 'Taster', SW, '1:GND 2:TASTE']]), 'esp32-level', 'Taster nach Masse')
+  still(e([['SW1', 'Taster', SW, '1:+5V 2:TT'], ['R5', '10k', R, '1:TT 2:TASTE'], ['R6', '15k', R, '1:TASTE 2:GND']]), 'esp32-level', 'Taster von 5 V über einen Teiler (3 V)')
+  const w = rot(e([['SW1', 'Taster', SW, '1:+5V 2:TT'], ['R5', '10k', R, '1:TT 2:TASTE']]), 'esp32-level', 'Taster von 5 V nur über 10 kΩ'); ok(w?.severity === 'warn', 'Strom begrenzt: Warnung')
+  const en = (l: P[], more: P[] = []) => finds(e(more, l), 'esp32-en')
+  const x = en([['R1', '100k', R, '1:+3V3 2:EN'], ['R9', '10k', R, '1:EN 2:GND'], ['C1', '1uF', 'C:C_0603', '1:EN 2:GND']]); ok(x.length === 1 && x[0].severity === 'error' && /0,30 V/.test(x[0].title), `EN über Teiler bei 0,3 V: ${kurz(x)}`)
+  const y = en([['R1', '10k', R, '1:+3V3 2:EN'], ['R9', '10k', R, '1:EN 2:GND'], ['C1', '1uF', 'C:C_0603', '1:EN 2:GND']]); ok(y.length === 1 && y[0].severity === 'warn', `EN bei 1,65 V: ${kurz(y)}`)
+  const z = en([]); ok(z.length === 1 && z[0].severity === 'error', `EN mit eigenem Netz, aber ohne Gegenstelle: eine Meldung (${kurz(z)})`); const q = en([['TP1', 'TP', 'x:TestPoint', '1:EN']]); ok(q.length === 1 && /Pull-up und ohne/.test(q[0].title), `EN ohne Pull-up und Kondensator: eine Meldung (${kurz(q)})`); ok(!en([['R1', '10k', R, '1:+3V3 2:EN'], ['C1', '1uF', 'C:C_0603', '1:EN 2:GND']]).length, 'EN richtig beschaltet: still')
+  const d = schaltung(e([], [])); d.footprints.find(f => f.ref === 'U2')!.dnp = true; ok(!finds(d, 'esp32-en').length, 'nicht bestücktes Modul wird nicht geprüft')
+  // andere Controller: dieselbe Regel in der Pegelprüfung, und ein Reset zwischen den Schwellen
+  const st = (more: P[], rst = '7/NRST:RST') => schaltung([NT('+3V3'), ['J3', 'Netzteil', T, '1:+12V 2:GND'], ['U1', 'STM32F103C8T6', 'Package_QFP:LQFP-48_7x7mm_P0.5mm', `1/VBAT:+3V3 8/VSSA:GND 9/VDDA:+3V3 23/VSS:GND 24/VDD:+3V3 35/VSS:GND 36/VDD:+3V3 47/VSS:GND 48/VDD:+3V3 44/BOOT0:B0 10/PA0:TASTE ${rst}`], ['R1', '10k', R, '1:B0 2:GND'], ...more])
+  const lv = strapChecks(st([['SW1', 'Taster', SW, '1:+12V 2:TASTE']])).filter(l => l.rule === 'mcu-io-level' && l.state !== 'ok'); ok(lv.length === 1 && lv[0].state === 'error' && /SW1/.test(lv[0].detail), `Taster von 12 V am STM32: ${lv.map(l => l.title).join()}`)
+  const rs = strapChecks(st([['R7', '100k', R, '1:+3V3 2:RST'], ['R8', '20k', R, '1:RST 2:GND']])).filter(l => l.rule === 'mcu-reset'); ok(rs[0]?.state === 'error', `NRST auf 0,55 V: ${rs[0]?.state}, ${rs[0]?.title}`)
 }
 
 console.log('Lasten ohne Treiber am Controller')

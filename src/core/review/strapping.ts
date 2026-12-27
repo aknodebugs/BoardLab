@@ -60,6 +60,21 @@ export function levelAtReset(c: LimitCtx, n: number, self: Footprint, vdd: numbe
   return { kind: volts <= LOW * vdd ? 'low' : volts >= HIGH * vdd ? 'high' : 'gemischt', volts, ...rest }
 }
 
+/** Taster und Schalter: geschlossen verbinden sie ihre Netze */
+const PRESS = /^(SW|S|BTN|TA|KEY)$/
+/** Höchste Spannung, die ein geschlossener Taster an das Netz bringt, direkt oder über einen Widerstand; soft = nur über einen Widerstand ohne Teiler, der den Strom begrenzt */
+export function pressedVolts(c: LimitCtx, n: number): { v: number; ref: string; from: number; soft: boolean; refs: string[] } | undefined {
+  if (!n) return undefined
+  const res = c.on(n).filter(x => prefix(x.f) === 'R' && c.nets(x.f).length === 2).map(x => ({ f: x.f, r: ohmOf(x.f), to: c.far(x.f, n)[0] })), down = res.filter(x => c.gnd(x.to) && x.r)
+  // Eine Diode oder ein anderer Baustein am Netz kann die Spannung begrenzen: Dann gilt nur der direkte Weg als sicher
+  const rd = down.length ? 1 / down.reduce((s, x) => s + 1 / x.r!, 0) : undefined, clamp = c.on(n).some(x => /^(D|ZD|DZ)$/.test(prefix(x.f)))
+  const hits = [{ m: n, r: 0, via: '' }, ...res.filter(x => c.v(x.to) === undefined && x.r !== undefined).map(x => ({ m: x.to, r: x.r!, via: x.f.ref }))].flatMap(w => c.on(w.m).filter(x => PRESS.test(prefix(x.f)) && c.nets(x.f).length <= 3).flatMap(x => c.far(x.f, w.m).flatMap(k => {
+    const u = c.v(k); if (!u || u < 0 || k === n || clamp && w.r > 0) return []
+    return [{ v: w.r > 0 && rd ? u * rd / (w.r + rd) : u, ref: x.f.ref, from: k, soft: w.r > 0 && !rd, refs: [x.f.ref, ...(w.via ? [w.via] : [])] }]
+  })))
+  return hits.sort((a, b) => b.v - a.v)[0]
+}
+
 /** Kondensatoren eines Netzes nach Masse */
 function capsOf(c: LimitCtx, n: number): { refs: string[]; list: Footprint[]; farad: number; open: number } {
   const list = [...new Set(c.on(n).map(x => x.f))].filter(f => /^(C|CE|TC|EC|CP)$/.test(prefix(f)) && c.nets(f).length === 2 && c.far(f, n).some(c.gnd))
@@ -138,6 +153,8 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
     const S = { rule: 'mcu-reset', what: `Reset-Leitung ${m.reset.name}`, unit: 'V', source: srcText(m.reset.src), at: p.at }, x = levelAtReset(c, p.net, f, vdd), cap = p.net ? capsOf(c, p.net) : undefined
     // Ohne internen Pull (nRF, GPIO) sagt ein fester Low-Pegel nichts
     if (x.kind === 'low' && m.reset.rpu) { add(f, { ...S, state: 'error', refs: [f.ref, ...x.refs], title: `${f.ref}: ${m.reset.name} liegt dauernd auf Low`, detail: `${label(p)} ${x.direct ? 'liegt an Masse' : `wird über ${names(x.refs)} nach Masse gezogen`}. Der Controller bleibt im Reset und startet nie.`, todo: 'Verbindung nach Masse entfernen.' }); continue }
+    // Reset wirkt schon weit über Masse: Zwischen den Schwellen startet der Controller mal, mal nicht
+    if (x.kind === 'gemischt' && x.volts !== undefined && (x.up !== undefined || x.direct)) { add(f, { ...S, value: x.volts, state: x.volts <= 0.25 * vdd ? 'error' : 'warn', refs: [f.ref, ...x.refs], title: `${f.ref}: ${m.reset.name} liegt nur auf etwa ${show(x.volts, 'V')}`, detail: `${label(p)} ${x.direct ? `liegt an ${c.name(p.net)}` : `wird über ${names(x.refs)} auf diese Spannung gezogen`}, der ${m.name} läuft an ${show(vdd, 'V')}. ${x.volts <= 0.25 * vdd ? 'Das ist Low: Der Controller bleibt im Reset und startet nie.' : 'Sicher High gilt erst ab ' + show(HIGH * vdd, 'V') + ', dazwischen startet der Controller mal, mal nicht.'}`, todo: 'Den Widerstand nach Masse entfernen.' }); continue }
     if (x.up !== undefined && m.reset.pullMin && x.up < m.reset.pullMin * 0.95) { add(f, { ...S, unit: 'Ω', dir: 'min', value: x.up, limit: m.reset.pullMin, state: 'warn', refs: [f.ref, ...x.refs], title: `${f.ref}: Pull-up an ${m.reset.name} zu klein (${show(x.up, 'Ω')})`, detail: `${m.reset.pullMinWhy} ${m.reset.note}`, todo: '10 kΩ nehmen.' }); continue }
     add(f, { ...S, state: 'ok', detail: `${m.reset.note}${cap?.list.length ? ` Kondensator: ${names(cap.refs)}.` : ' Kein Kondensator an der Leitung.'}` })
   }
@@ -227,18 +244,20 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
     if (rail === undefined) { if (free.length) add(f, { ...S, missing: 'Versorgungsspannung nicht bekannt' }) }
     else {
       const max = rail + m.io.over
-      let seen = 0
+      let seen = 0, pressed = false
       for (const p of free) {
-        const v = c.v(p.net); if (v === undefined) continue
+        // Ein Taster nach Plus legt den Pin beim Drücken an die volle Spannung
+        const own = c.v(p.net), sw = own === undefined || own <= max + 0.01 ? pressedVolts(c, p.net) : undefined, v = sw && sw.v > max + 0.01 ? sw.v : own; if (v === undefined) continue
         seen++
         if (v <= max + 0.01) continue
+        if (v !== own) pressed = true
         const ft = m.io.ft, nam = label(p), hard = ft ? (ft.over !== undefined ? rail + ft.over : ft.max!) : max
-        const D = { ...S, at: p.at, value: v, detail: `${c.name(p.net)} führt ${show(v, 'V')} (${c.volts.get(p.net)!.how}), der ${m.name} läuft an ${show(rail, 'V')}.${ft ? ` ${ft.text}` : ''}`, todo: 'Spannungsteiler oder Pegelwandler vorsehen.' }
-        if (v > hard + 0.01) add(f, { ...D, limit: hard, state: 'error', title: `${f.ref}: ${show(v, 'V')} an ${nam}, erlaubt sind höchstens ${show(hard, 'V')}` })
+        const D = { ...S, at: p.at, value: v, refs: [f.ref, ...(v !== own ? sw!.refs : [])], detail: `${v !== own ? `Ist ${sw!.ref} geschlossen, liegen von ${c.name(sw!.from)} ${show(v, 'V')} an ${c.name(p.net)}` : `${c.name(p.net)} führt ${show(v, 'V')} (${c.volts.get(p.net)!.how})`}, der ${m.name} läuft an ${show(rail, 'V')}.${ft ? ` ${ft.text}` : ''}`, todo: 'Spannungsteiler oder Pegelwandler vorsehen.' }
+        if (v > hard + 0.01) add(f, { ...D, limit: hard, state: v !== own && sw!.soft ? 'warn' : 'error', title: `${f.ref}: ${show(v, 'V')} an ${nam}, erlaubt sind höchstens ${show(hard, 'V')}` })
         else if (ft?.pin && !pinIs(names_.get(p.num)!, ft.pin)) add(f, { ...D, limit: max, state: 'warn', title: `${f.ref}: ${show(v, 'V')} an ${nam}, der nicht sicher 5-V-fest ist` })
         else if (!ft?.pin) add(f, { ...D, value: undefined, limit: max, missing: `${nam} liegt an ${show(v, 'V')}: 5-V-Festigkeit (FT) im Datenblatt nachsehen` })
       }
-      if (seen && !free.some(p => (c.v(p.net) ?? 0) > max + 0.01)) add(f, { ...S, state: 'ok', detail: `${seen} Pins mit bekannter Spannung, höchstens ${show(max, 'V')} erlaubt.` })
+      if (seen && !pressed && !free.some(p => (c.v(p.net) ?? 0) > max + 0.01)) add(f, { ...S, state: 'ok', detail: `${seen} Pins mit bekannter Spannung, höchstens ${show(max, 'V')} erlaubt.` })
     }
   }
 
