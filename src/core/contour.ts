@@ -2,7 +2,7 @@
 // Ausschnitte bestimmen. Zeichnungen sind selten sauber – doppelte Kanten, kleine Lücken, Ritz- und Hilfslinien, die am
 // Umriss anschließen, und Ausschnitte, die über den Rand hinausgehen, dürfen den Umriss nicht verderben.
 import type { Board, Footprint, Shape, Vec2 } from './model'
-import { arcPoints, circlePoints, circleSteps, clipAreas, dist, distToLoop, distToSegment, polyArea } from './geom'
+import { arcPoints, circlePoints, circleSteps, clipAreas, dist, distToLoop, distToSegment, pointInPoly, polyArea } from './geom'
 
 const size = (l: Vec2[]) => Math.abs(polyArea(l))
 /** So weit dürfen Enden auseinanderliegen, damit eine Kontur noch als geschlossen gilt (mm) */
@@ -226,6 +226,15 @@ export function partLoops(b: Pick<Board, 'outline'>, f: Pick<Footprint, 'graphic
 export function bareOutline(b: Pick<Board, 'outline' | 'footprints'>): Vec2[][] {
   const own = b.outline.length < 2 ? undefined : new Set(b.footprints.flatMap(f => partLoops(b, f)))
   return own?.size ? b.outline.filter((_, i) => !own.has(i)) : b.outline
+}
+/**
+ * Neuer Umriss der Platine b, ergänzt um die Ausschnitte ihrer Bauteile: Die Zapfenlöcher einer Buchse gehen mit einem neuen Umriss nicht
+ * verloren. Auch neben dem neuen Umriss bleiben sie beim Bauteil. Wo der neue Umriss schon einen Ausschnitt hat, gilt dieser.
+ */
+export function withPartLoops(b: Pick<Board, 'outline' | 'footprints'>, outline: Vec2[][]): Vec2[][] {
+  const bare = bareOutline(b); if (bare === b.outline) return outline
+  const touch = (p: Vec2[], q: Vec2[]) => p.some(v => pointInPoly(v.x, v.y, q)) || q.some(v => pointInPoly(v.x, v.y, p))
+  return [...outline, ...b.outline.filter(l => !bare.includes(l) && !outline.slice(1).some(c => c === l || touch(c, l)))]
 }
 /** Der Nutzer hat den Umriss selbst gesetzt – die Annahme und ihre Meldung sind erledigt. */
 export const ownOutline = (b: Board): Board => guessedOutline(b) ? { ...b, warnings: b.warnings.filter(w => !GUESS.test(w)) } : b

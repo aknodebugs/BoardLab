@@ -1,11 +1,15 @@
 // Anordnen auf festem Umriss: Stecker bleiben bündig an der Kante, nichts landet neben der Platine, und was ein Bauteil in die Platine
 // schneidet (Zapfenlöcher einer USB-Buchse), wandert mit ihm.  Start: npx tsx tests/randstecker.ts
 import { layoutVariants } from '../src/core/design/layout'
+import { floorplan, type Unit, type UnitG } from '../src/core/design/layout/floor'
 import { bareOutline, partLoops } from '../src/core/contour'
 import { flipFootprint, moveFootprint, removeItems, rotateFootprint, roundedOutline } from '../src/core/edit/edit'
 import { partBoxes } from '../src/core/design/layout/geo'
 import { boxInOutline } from '../src/core/design/place'
-import { circlePoints, rotate } from '../src/core/geom'
+import { applyOutline, circleShape, polyShapes, rectPoints } from '../src/core/edit/outlineShapes'
+import { applyOutline as takeOutline } from '../src/core/import/outlineFile'
+import { outlineToSketch, sketchToOutline } from '../src/core/sketch/build'
+import { circlePoints, pointInPoly, rotate } from '../src/core/geom'
 import { isRectBoard, setBoardRect } from '../src/core/schematic/toBoard'
 import { otherChanges } from '../src/core/easyeda/wechsel'
 import type { Board, Vec2 } from '../src/core/model'
@@ -41,6 +45,17 @@ console.log('Löcher eines Bauteils')
 }
 
 {
+  // neuer Umriss: Die Löcher der Buchse bleiben, eigene Ausschnitte ersetzt der neue
+  const b = muster(40, 30, 0), rect = polyShapes(rectPoints(0, 0, 50, 40), 2), hole = circleShape({ x: 8, y: 30 }, 4)
+  ok([[], [hole]].every(c => { const n = applyOutline(b, rect, c); return n.outline.length === 3 + c.length && pegs({ ...n, outline: [n.outline[0], ...n.outline.slice(1 + c.length)] }) }) && pegs(applyOutline(b, rect, null)), 'neuer Umriss mit eigenen Ausschnitten behält die Zapfenlöcher')
+  const far = moveFootprint(b, at(b), { x: -14, y: -10 }), small = applyOutline(moveFootprint(b, at(b), { x: 14, y: 9 }), polyShapes(rectPoints(0, 0, 20, 16), 0), null)
+  ok(pegs(small) && pegs(moveFootprint(small, at(small), { x: -24, y: -16 })), 'auch wenn die Buchse danach neben der Platine steht')
+  ok(pegs(takeOutline(far, { outline: rectPoints(0, 0, 60, 40), cutouts: [], width: 60, height: 40, open: 0, notes: [] }, { x: 0, y: 0 })), 'eingelesener Umriss (DXF, SVG)')
+  const sk = outlineToSketch(b), moved = moveFootprint(b, at(b), { x: 6, y: 0 }), s = sketchToOutline(moved, sk)
+  ok(s.ok && s.board.outline.length === 3 && pegs(s.board), 'Skizze des Umrisses: keine Löcher am alten Platz')
+}
+
+{
   const b = muster(40, 30, 3), n = moveFootprint(b, at(b), { x: 6, y: 0 })
   ok(!otherChanges(n, b).length && otherChanges({ ...b, outline: b.outline.slice(0, 1) }, { ...b, outline: [...b.outline, PEG.concat({ x: 0, y: 0 })] }).join().includes('Ausschnitt'), 'Rückweg nach EasyEDA: Die gewanderten Löcher gelten nicht als fremder Ausschnitt, eigene Ausschnitte schon')
 }
@@ -61,6 +76,28 @@ for (const [name, corner] of [['Rechteck', 0], ['abgerundete Ecken', 4]] as cons
   // eigener Ausschnitt in einer rechteckigen Platine: Ohne ausdrücklichen Wunsch ersetzt ihn kein neues Rechteck
   const cut = muster(44, 34, 0), k = [{ x: 18, y: 14 }, { x: 26, y: 14 }, { x: 26, y: 20 }, { x: 18, y: 20 }], c = candidates({ ...cut, outline: [...cut.outline, k] }, { all: true }, { variants: 2, follow })[0]
   ok(bareOutline(c.board).length === 2 && !inside(c.board).length, 'Ausschnitt der Platine bleibt und bleibt frei')
+}
+{
+  // Umriss mit Absatz: Vor der Steckseite darf keine Platine stehen, sonst passt kein Kabel hinein
+  const L = [{ x: 0, y: 0 }, { x: 28, y: 0 }, { x: 28, y: 18 }, { x: 14, y: 18 }, { x: 14, y: 26 }, { x: 0, y: 26 }], front = (b: Board) => {
+    const r = partBoxes(j1(b)), m = r.mouth!, u = r.rects[0], vert = m === 'left' || m === 'right', d = { x: m === 'left' ? -1 : m === 'right' ? 1 : 0, y: m === 'top' ? -1 : m === 'bottom' ? 1 : 0 }; let far = 0
+    for (let k = 0; k <= 16; k++) { const p = vert ? { x: m === 'left' ? u[0] : u[2], y: u[1] + (u[3] - u[1]) * k / 16 } : { x: u[0] + (u[2] - u[0]) * k / 16, y: m === 'top' ? u[1] : u[3] }; for (let s = 0.05; s < 40; s += 0.05) if (pointInPoly(p.x + d.x * s, p.y + d.y * s, b.outline[0])) far = Math.max(far, s) }
+    return far
+  }
+  const m = muster(28, 26, 0), l = [1, 2, 3, 4, 5, 6].flatMap(seed => candidates({ ...m, outline: [L, ...m.outline.slice(1)] }, { all: true, seed, edges: { J1: 'bottom' } }, { variants: 2, follow })), far = l.filter(x => x.clean).map(x => front(x.board))
+  ok(far.length >= 6 && far.every(v => v < 1.05), `Umriss mit Absatz: ${far.length} von ${l.length} sauber, vor der Steckseite höchstens ${Math.max(...far).toFixed(1)} mm Platine`)
+}
+{
+  // Dasselbe an der Suche selbst: Das Ziel des Kabels liegt genau am Absatz und zieht den Stecker dorthin; ein verworfener Versuch darf die Wertung nicht verfälschen
+  const box = (w: number, h: number): UnitG[] => [0, 1, 2, 3].map((k): UnitG => { const [a, b] = k % 2 ? [h / 2, w / 2] : [w / 2, h / 2]; return { u: [-a, -b, a, b], rects: [[-a, -b, a, b]], mask: [1], wings: [], bodies: [], pads: [{ net: 1, x: 0, y: 0 }] } })
+  const loop = [{ x: 0, y: 0 }, { x: 60, y: 0 }, { x: 60, y: 20 }, { x: 30, y: 20 }, { x: 30, y: 40 }, { x: 0, y: 40 }], u = (o: object, w: number, h: number) => ({ id: 'u', g: box(w, h), exits: 1, ...o }) as Unit
+  let bad = 0, runs = 0
+  for (let seed = 1; seed <= 40; seed++) {
+    const r = floorplan([u({ edge: { front: 'bottom', sides: ['bottom'], inset: 0 } }, 10, 7), u({ fixed: { x: 30, y: 6, k: 0 } }, 3, 3), u({}, 4, 4)], { x0: 0, y0: 0, x1: 60, y1: 40, loops: [loop] }, { gap: 0.3, margin: 0.5, steps: 400, seed, netW: [0, 3] }), s = r.st[0]
+    if (r.bad) continue
+    runs++; if (s.x + 5 > 30.1 && s.x - 5 < 29.9) bad++
+  }
+  ok(runs > 20 && !bad, `Stecker quer über dem Absatz gilt nie als sauber, und die Suche geht auf (${runs} von 40, davon ${bad} falsch)`)
 }
 {
   // viel zu klein: Es liegt etwas übereinander, das steht da; daneben liegt nichts

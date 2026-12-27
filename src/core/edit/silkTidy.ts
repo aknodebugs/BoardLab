@@ -71,8 +71,8 @@ function crumbs(l: [Vec2, Vec2][]): [Vec2, Vec2][] {
 const local = (f: Footprint, p: Vec2, mir: boolean): Vec2 => { const r = rotate({ x: p.x - f.at.x, y: p.y - f.at.y }, -f.rot); return { x: mir ? -r.x : r.x, y: r.y } }
 const near = (a?: Vec2, b?: Vec2) => !!a && !!b && Math.hypot(a.x - b.x, a.y - b.y) < 0.02
 
-/** Bauteile, die auch verdreht passen und kein gedrucktes Zeichen für Pin 1 oder Polung haben */
-const unmarked = (b: Board): Set<string> => { const l: DfmItem[] = []; polarityCheck(buildCtx(b), l); return new Set(l.filter(i => i.key === 'none').flatMap(i => i.spots ?? []).flatMap(s => s.refs ?? [])) }
+/** Bauteile, die auch verdreht passen: 2 = kein gedrucktes Zeichen für Pin 1 oder Polung, 1 = nach dem Bestücken nicht mehr zu sehen */
+const unmarked = (b: Board): Map<string, number> => { const l: DfmItem[] = []; polarityCheck(buildCtx(b), l); return new Map(l.filter(i => i.key === 'under' || i.key === 'none').flatMap(i => (i.spots ?? []).flatMap(s => s.refs ?? []).map((r): [string, number] => [r, i.key === 'none' ? 2 : 1]))) }
 
 export function tidySilk(b0: Board, bodies: SideBox[] = []): SilkTidy {
   const fab = fabOf(rulesOf(b0), b0), W = Math.max(0.5, ...b0.footprints.flatMap(f => f.graphics.filter(g => /SilkS$/.test(g.layer)).map(g => g.shape.w || 0))), reach = fab.silkToPad + W
@@ -109,7 +109,7 @@ export function tidySilk(b0: Board, bodies: SideBox[] = []): SilkTidy {
   let b: Board = cut.length ? { ...b0, footprints, graphics: drawn ? graphics : b0.graphics, edited: true } : b0
   if (cut.length) {
     // Bestand das Zeichen für Pin 1 oder Polung nur aus dem gekürzten Stück, bleibt die Zeichnung, wie sie war
-    const was = unmarked(b0), lost = new Set([...unmarked(b)].filter(n => !was.has(n)))
+    const was = unmarked(b0), lost = new Set([...unmarked(b)].filter(([n, v]) => v > (was.get(n) ?? 0)).map(([n]) => n))
     if (lost.size) { b = { ...b, footprints: b.footprints.map((f, i) => f !== b0.footprints[i] && lost.has(f.ref) ? b0.footprints[i] : f) }; cut = cut.filter(n => !lost.has(n)); lost.forEach(n => left.add(n)); if (!cut.length) b = b0 }
   }
 

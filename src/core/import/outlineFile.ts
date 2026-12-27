@@ -2,7 +2,7 @@
 // Ergebnis sind geschlossene Konturen in mm, y nach unten; die größte ist der Umriss, alle anderen sind Ausschnitte.
 import type { Board, Shape, Vec2 } from '../model'
 import { arcSteps, distToSegment, polyArea } from '../geom'
-import { boardOutline, chainLoops, ownOutline, uniqueLoops } from '../contour'
+import { boardOutline, chainLoops, ownOutline, uniqueLoops, withPartLoops } from '../contour'
 
 export interface OutlineImport { outline: Vec2[]; cutouts: Vec2[][]; width: number; height: number; open: number; notes: string[] }
 type M = [number, number, number, number, number, number] // a b c d e f
@@ -322,7 +322,7 @@ const fmt = (v: number) => v.toFixed(2).replace('.', ',')
 export function applyOutline(b: Board, o: OutlineImport, at: Vec2): Board {
   const mv = (l: Vec2[]) => l.map(p => ({ x: p.x + at.x, y: p.y + at.y }))
   const outline = [mv(o.outline), ...o.cutouts.map(mv)]
-  return { ...ownOutline(b), outline, bbox: { minX: at.x, minY: at.y, maxX: at.x + o.width, maxY: at.y + o.height }, edited: true }
+  return { ...ownOutline(b), outline: withPartLoops(b, outline), bbox: { minX: at.x, minY: at.y, maxX: at.x + o.width, maxY: at.y + o.height }, edited: true }
 }
 
 /**

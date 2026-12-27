@@ -49,6 +49,11 @@ const silk = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' &&
   const o = s.tidySilk() as { changed: boolean; still_on_pads?: string[] }
   ok(o.changed && o.still_on_pads?.join() === 'D1,D2' && !refs(s.board!).includes('R1'), 'Werkzeug ändert die Platine und nennt den Rest'); ok(!(s.tidySilk() as { changed: boolean }).changed, 'und meldet beim zweiten Mal keine Änderung')
 }
+{
+  // Balken auf dem Pad und ein zweiter unter dem Körper: Fiele der sichtbare weg, wäre die Lage nach dem Bestücken nicht mehr zu prüfen
+  const m = new Bau('Polung', 20, 20); m.put('SMA=SS14', 'D2', 10, 10, 'A B'); draw(m.b, 'D2', [line(-2.4, -0.85, -2.4, 0.85), line(-0.4, -0.5, -0.4, 0.5)], true)
+  const r = tidySilk(m.b); ok(!r.cut.length && r.left.join() === 'D2', 'das einzige nach dem Bestücken sichtbare Polungszeichen bleibt und wird genannt')
+}
 console.log('Passermarken')
 {
   const fine = (pitch: number) => { const m = new Bau('Marken', 50, 40); m.put('EEP', 'U1', 25, 20, 'A B C GND SDA SCL GND 3V3'); const f = m.fp('U1'); f.pads = f.pads.map(p => { const y = Math.round(p.local.y / 1.27 * 2) / 2 * pitch; return { ...p, size: { x: p.size.x, y: pitch / 2 }, local: { ...p.local, y }, at: { x: p.at.x, y: f.at.y + y } } }); const s = new Session(); s.board = m.b; return s }

@@ -31,7 +31,7 @@ export interface Unit {
 }
 export interface Area { x0: number; y0: number; x1: number; y1: number; /** nicht rechteckiger Umriss oder Ausschnitte */ loops?: Vec2[][] }
 export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; /** Zug des Schwerpunkts zur Platinenmitte, ohne die Abstände zu vergrößern */ even?: number; stop?: () => boolean; start?: State[]; /** zum Schluss hereinholen, was über die Platine ragt */ inside?: boolean }
-export interface State { x: number; y: number; k: Rot; side?: Side }
+export interface State { x: number; y: number; k: Rot; side?: Side; /** wie weit die Kante vor einem Stecker vor- und zurückspringt (setzt seat); gehört zur Lage, damit ein verworfener Versuch sie nicht verfälscht */ step?: number }
 export interface FloorResult { st: State[]; cost: number; /** Überdeckung und Überstand (0 = sauber) */ bad: number; wire: number; cross: number; /** Rechenaufwand (geprüfte Netze und Nachbarn), unabhängig von der Uhr */ work: number }
 
 const SIDES: Side[] = ['bottom', 'right', 'top', 'left']
@@ -110,7 +110,6 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   }
 
   // ── Kanteneinheiten: Lage quer zur Kante folgt aus der Seite ──
-  const step = new Float64Array(N)   // wie weit die Kante vor einem Stecker vor- und zurückspringt
   const seat = (i: number) => {
     const e = units[i].edge, s = st[i]
     if (!e || !s.side) return
@@ -118,7 +117,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     const u = units[i].g[s.k].u, vert = s.side === 'left' || s.side === 'right'
     if (vert) s.y = Math.max(area.y0 + o.margin - u[1], Math.min(area.y1 - o.margin - u[3], s.y)); else s.x = Math.max(area.x0 + o.margin - u[0], Math.min(area.x1 - o.margin - u[2], s.x))
     const a = vert ? edgeAt(s.side, s.y + u[1], s.y + u[3]) : edgeAt(s.side, s.x + u[0], s.x + u[2])
-    step[i] = uneven
+    s.step = uneven
     if (s.side === 'left') s.x = a + e.inset - u[0]; else if (s.side === 'right') s.x = a - e.inset - u[2]
     else if (s.side === 'top') s.y = a + e.inset - u[1]; else s.y = a - e.inset - u[3]
   }
@@ -166,8 +165,8 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     const g = units[i].g[st[i].k], x = st[i].x, y = st[i].y, e = units[i].edge
     if (units[i].fixed) return 0
     let s = 0
-    // schräge oder runde Kante: der Stecker sitzt zurück; springt sie um mehr als 5 mm, käme kein Kabel mehr heran
-    if (e && poly) s += step[i] > 5 && e.inset === 0 ? W_BAD * (0.5 + step[i] / 5) : 1.5 * step[i]
+    // schräge oder runde Kante: der Stecker sitzt zurück; springt sie um mehr als 5 mm, käme kein Kabel mehr heran. Schon über 1 mm (Richtwert) stößt der Griff des Kabels an: lieber eine geradere Stelle
+    if (e && poly) { const d = st[i].step ?? 0; s += d > 5 && e.inset === 0 ? W_BAD * (0.5 + d / 5) : 1.5 * d + (e.inset === 0 && !units[i].radio ? 8 * Math.max(0, d - 1) : 0) }
     if (units[i].warm && !e) s += 3 * (Math.max(0, 7 - (g.u[0] + x - area.x0)) + Math.max(0, 7 - (area.x1 - g.u[2] - x)) + Math.max(0, 7 - (g.u[1] + y - area.y0)) + Math.max(0, 7 - (area.y1 - g.u[3] - y)))
     for (const r of g.rects) {
       const b: Box = [r[0] + x, r[1] + y, r[2] + x, r[3] + y]

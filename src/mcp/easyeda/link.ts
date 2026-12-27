@@ -21,13 +21,18 @@ export function installedDirs(text: string): string[] {
     return [val('InstallLocation').replace(/^"|"$/g, ''), val('Inno Setup: App Path'), ...files].filter(d => /^[a-z]:\\/i.test(d))
   })
 }
+/** Schlüssel, in denen eine Suche („reg query … /f") etwas gefunden hat */
+export const hitKeys = (text: string): string[] => [...new Set(text.split(/\r?\n/).filter(l => l.startsWith('HKEY_')).map(l => l.trim()))].slice(0, 12)
 /** Laufwerke dieses Rechners (Ausgabe von „reg query HKLM\\SYSTEM\\MountedDevices"); Netzlaufwerke fehlen dort mit Absicht: Ein getrenntes hielte die Suche lange auf */
 export const localDrives = (text: string): string[] => [...new Set([...text.matchAll(/\\DosDevices\\([A-Z]):/gi)].map(m => m[1].toUpperCase() + ':\\'))].sort()
-const reg = (...args: string[]): string => { try { return execFileSync(systemExe('reg.exe'), ['query', ...args], { encoding: 'latin1', timeout: 4000, windowsHide: true, maxBuffer: 32e6, stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
+/** reg.exe schreibt im Zeichensatz der Konsole (850 oder 437, beide mit denselben Umlauten), nicht in UTF-8: „D:\Müller\EDA" wäre sonst nicht zu finden */
+export const regText = (b: Buffer): string => { const u = b.toString('utf8'); return u.includes('\ufffd') ? b.toString('latin1').replace(/[\x80-\xff]/g, c => ({ '\x84': 'ä', '\x94': 'ö', '\x81': 'ü', '\x8e': 'Ä', '\x99': 'Ö', '\x9a': 'Ü', '\xe1': 'ß', '\x82': 'é' } as Record<string, string>)[c] ?? c) : u }
+const reg = (...args: string[]): string => { try { return regText(execFileSync(systemExe('reg.exe'), ['query', ...args], { timeout: 4000, windowsHide: true, maxBuffer: 32e6, stdio: ['ignore', 'pipe', 'ignore'] })) } catch { return '' } }
 /** Nur wenn die üblichen Ordner nichts ergeben: die Registrierung fragen und die anderen Laufwerke ansehen (zusammen etwa eine halbe Sekunde) */
 function searchEasy(): string {
   const key = 'Microsoft\\Windows\\CurrentVersion\\Uninstall'
-  for (const k of ['HKLM\\SOFTWARE\\WOW6432Node\\', 'HKLM\\SOFTWARE\\', 'HKCU\\SOFTWARE\\']) for (const d of installedDirs(reg(k + key, '/s'))) { const f = inDir(d); if (f) return f }
+  // Erst nach dem Namen suchen, dann nur die Treffer lesen: Alle Einträge auszugeben dauert mit vielen Programmen mehrere Sekunden
+  for (const k of ['HKLM\\SOFTWARE\\WOW6432Node\\', 'HKLM\\SOFTWARE\\', 'HKCU\\SOFTWARE\\']) for (const word of ['easyeda', 'lceda']) for (const hit of hitKeys(reg(k + key, '/s', '/d', '/f', word))) for (const d of installedDirs(reg(hit))) { const f = inDir(d); if (f) return f }
   for (const d of localDrives(reg('HKLM\\SYSTEM\\MountedDevices'))) for (const root of ['', 'Program Files', 'Program Files (x86)', 'Programme']) for (const n of DIRS) { const f = inDir(join(d, root, n)); if (f) return f }
   return ''
 }
