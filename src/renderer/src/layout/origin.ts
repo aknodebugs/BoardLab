@@ -4,7 +4,7 @@ import { recall } from '../store'
 
 /** Platinenecke links unten (y nach oben, wie Fusion/Altium), links oben (y nach unten) oder absolut wie in der Datei */
 export type Origin = 'bl' | 'tl' | 'abs'
-export const boardOrigin = (): Origin => (recall('boardlab:origin') as Origin) || 'bl'
+export const boardOrigin = (): Origin => { const o = recall('boardlab:origin'); return o === 'tl' || o === 'abs' ? o : 'bl' }
 export function originFrame(board: Pick<Board, 'bbox'>, origin: Origin): { toUser(p: Vec2): Vec2; fromUser(u: Vec2): Vec2 } {
   const b = Number.isFinite(board.bbox.minX) ? board.bbox : { minX: 0, minY: 0, maxX: 0, maxY: 0 }
   return {

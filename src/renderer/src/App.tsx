@@ -57,7 +57,7 @@ import { flowInput, mergeFlows, stageFlow } from '@core/design/spreadPaths'
 import { netVoltages } from '@core/review/voltages'
 import { flowCss } from './three/colormap'
 import { sendJob } from './workerJob'
-import { remember } from './store'
+import { recall, remember } from './store'
 import { OWN_UNDO, STEPS, TAB_LABEL, TAB_HELP, TAB_WORDS, normalizeTab, legacyView, type Tab, type FlowView } from './tabs'
 import { useCaseStudio } from './caseStudio'
 import { paintEmc } from './emcPaint'
@@ -1600,12 +1600,12 @@ export function App() {
   const named = peek && (board === stand.current || peek.name !== board?.name) ? peek : board
   const claudeStep = claude.at && board && sameState(board, claudeShown.current) ? claudeTab.current ? stepFor(claude.at.tool, board) : stepFor(claude.at.tool, board) || (board.footprints.length ? 'view' : 'schematic') : ''
   useEffect(() => { if (!claudeStep || (claudeTab.current && claudeTab.current !== tab)) return; claudeTab.current = claudeStep; setTab(claudeStep) }, [claudeStep]) // eslint-disable-line react-hooks/exhaustive-deps
-  const [narrowPref, setNarrow] = useState(() => localStorage.getItem('boardlab:rail') === 'narrow')
+  const [narrowPref, setNarrow] = useState(() => recall('boardlab:rail') === 'narrow')
   // Fenstergröße: in schmalen Fenstern wird die Schrittleiste von selbst schmal, die rechte Leiste klappt zu
   const [vw, setVw] = useState(() => window.innerWidth)
   useEffect(() => { const on = () => setVw(window.innerWidth); window.addEventListener('resize', on); return () => window.removeEventListener('resize', on) }, [])
   const narrow = narrowPref || vw < 1180
-  const [asideOpen, setAsideOpen] = useState(() => { const s = localStorage.getItem('boardlab:aside'); return s ? s === 'open' : window.innerWidth >= 900 })
+  const [asideOpen, setAsideOpen] = useState(() => { const s = recall('boardlab:aside'); return s ? s === 'open' : window.innerWidth >= 900 })
   const toggleAside = useCallback(() => setAsideOpen(o => { remember('boardlab:aside', o ? 'closed' : 'open'); return !o }), [])
   // Kurze Rückmeldungen (Gespeichert, Design gewechselt …); Fehler laufen weiter über `error`
   const [notes, setNotes] = useState<{ id: number; text: string; kind: 'ok' | 'info' }[]>([])
@@ -1750,23 +1750,26 @@ export function App() {
     const t = tourById(id)
     setHelp(null); setAsideOpen(true)
     if (!t) return
+    // Aus einem laufenden Tutorial heraus ein weiteres: Das geparkte Projekt bleibt geparkt, sonst nähme die Demo seinen Platz ein und es käme nicht zurück
+    const held = tourDemo.current !== null && tourDemoDoc.current === docSeq.current ? tourStash.current : null
     if (t.demo) {
       // Während einer Bibliotheks-Vorschau ist das eigentliche Projekt das geparkte
       const own = preview ? back : board, ownClean = preview ? backClean : clean
-      const unsaved = !!own && !sameState(own, ownClean)
+      const unsaved = !held && !!own && !sameState(own, ownClean)
       if (own && unsaved && !window.confirm(`Das Tutorial lädt die Demo-Platine.\n\n„${own.name}“ hat ungespeicherte Änderungen. Sie gehen nicht verloren: BoardLab legt das Projekt beiseite, sichert es in einem eigenen Platz und öffnet es beim Beenden des Tutorials wieder. Stürzt BoardLab ab oder wird es vorher geschlossen, bietet der nächste Start das Projekt zum Wiederherstellen an.\n\nTutorial starten?`)) return
       const left = await leaving.leave('tutorial'); if (!left) return
-      tourStash.current = own ? { board: own, clean: ownClean, filePath: filePathRef.current, base: preview ? modelBase.current.back : modelBase.current.now, tab, past, future, edges: docEdges.current, parked: unsaved } : null
+      tourStash.current = held ?? (own ? { board: own, clean: ownClean, filePath: filePathRef.current, base: preview ? modelBase.current.back : modelBase.current.now, tab, past, future, edges: docEdges.current, parked: unsaved } : null)
       try {
         const d = importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()))
         adopt(left, d, DEMO_POWER); setPreview(false); setBack(null); setLibOpen(false); attach(null)
         tourDemo.current = d; tourDemoDoc.current = docSeq.current
       } catch (e) {
         setError((e as Error).message)
+        if (held) return
         if (tourStash.current?.parked) void backupClear('parked')
         tourStash.current = null; return
       }
-    } else { tourStash.current = null; tourDemo.current = null; tourDemoDoc.current = null }
+    } else if (!held) { tourStash.current = null; tourDemo.current = null; tourDemoDoc.current = null }
     setTour(id)
   }
   const endTour = async () => {

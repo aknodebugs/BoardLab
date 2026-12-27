@@ -9,7 +9,9 @@ import { verdictView } from '../src/renderer/src/verdictJob'
 import { swapSaving } from '../src/renderer/src/swapText'
 import { Asked, sendJob } from '../src/renderer/src/workerJob'
 import { recall, remember } from '../src/renderer/src/store'
-import { plainShape } from '../src/renderer/src/three/layers'
+import { readInputs, withInputs, writeInputs } from '../src/renderer/src/boardInputs'
+import { boardOrigin } from '../src/renderer/src/layout/origin'
+import { faceGeometry, plainShape } from '../src/renderer/src/three/layers'
 import { docTracker } from '../src/assistant/entwurf'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
@@ -18,6 +20,7 @@ import type { Board } from '../src/core/model'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : '  FEHLER  '}${m}`); if (!c) failed++ }
+const thrown = (f: () => unknown) => { try { f(); return '' } catch (e) { return (e as Error).message } }
 
 console.log('Auftrag an einen Thread')
 {
@@ -59,8 +62,21 @@ console.log('Leere Platine und gesperrter Speicher')
   ok(plainShape(none).getPoints().every(p => Number.isFinite(p.x) && Number.isFinite(p.y)) && Math.abs(Math.min(...plainShape(some).getPoints().map(p => p.y)) + 8) < 1e-9, '3D-Form ohne Umriss: umschließendes Rechteck statt Absturz')
   const g = globalThis as { localStorage?: unknown }, was = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
   Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem() { throw new Error('gesperrt') }, setItem() { throw new Error('voll') } } })
+  // Röntgenbild und Lagenauszug rechnen die Bildlage aus demselben Rechteck
+  const flat: Board = { ...some, bbox: { minX: 2, minY: 3, maxX: 12, maxY: 3 } }
+  ok([none, some, flat].every(b => [...faceGeometry(b).attributes.uv.array].every(Number.isFinite)) && [...faceGeometry(some).attributes.uv.array].every(v => v > -1e-6 && v < 1 + 1e-6), 'Bildlage auf der Platine bleibt eine Zahl, auch ohne Umriss und ohne Höhe')
   let threw = false; try { remember('a', 'b') } catch { threw = true }
   ok(!threw && recall('a') === null, 'voller oder gesperrter Speicher hält nichts auf')
+  // ganz gesperrt (Browser mit abgeschalteten Webseitendaten): schon der Griff nach localStorage wirft
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, get() { throw new DOMException('gesperrt', 'SecurityError') } })
+  ok(!thrown(() => { readInputs(some); writeInputs(some, { power: '{"R1":1}' }, 1); withInputs(some); boardOrigin() }) && recall('a') === null, 'gesperrte Webseitendaten: Platine öffnen, Eingaben merken und speichern gehen trotzdem')
+  Object.defineProperty(globalThis, 'localStorage', { configurable: true, value: { getItem: () => 'quatsch' } }); ok(boardOrigin() === 'bl', 'unbekannter Nullpunkt: Ecke links unten')
+  const dir = 'src/renderer/src', src = (readdirSync(dir, { recursive: true }) as string[]).map(f => f.replace(/\\/g, '/')).filter(f => /\.tsx?$/.test(f)).map(f => [f, readFileSync(`${dir}/${f}`, 'utf8')] as const)
+  const raw = src.flatMap(([f, t]) => t.split(/\r?\n/).filter(l => /localStorage\.\w+Item\(/.test(l) && !/\btry\b/.test(l) && !/^const HERE: Store/.test(l)).map(l => f + ': ' + l.trim().slice(0, 80)))
+  ok(!raw.length, `kein ungeschützter Zugriff auf den Speicher${raw.length ? ': ' + raw.join(' | ') : ''}`)
+  // Strg+Z am Fenster: Jeder Schritt, der es selbst behandelt, muss offene Dialoge beachten
+  const undo = src.filter(([, t]) => /window\.addEventListener\('keydown'/.test(t) && /k ===? 'z'|k !== 'z'|\[zy\]/.test(t)).filter(([f]) => f !== 'fieldTable.tsx'), blind = undo.filter(([, t]) => (t.match(/k ===? 'z'|k !== 'z'|\[zy\]/g) ?? []).length > (t.match(/querySelector\('\.dlgback'\)/g) ?? []).length)
+  ok(undo.length >= 5 && !blind.length, `Strg+Z hinter einem offenen Dialog ändert nichts (${undo.length} Ansichten)${blind.length ? ': ' + blind.map(x => x[0]).join(', ') : ''}`)
   if (was) Object.defineProperty(globalThis, 'localStorage', was); else delete g.localStorage
 }
 console.log('Ansichten nachladen')
@@ -71,6 +87,8 @@ console.log('Ansichten nachladen')
   const order: string[] = [], one = (k: string, bad = false) => new Later<unknown>(async () => { order.push(k); if (bad) throw new Error('x') })
   await loadRest([one('a'), one('b', true), one('c')], async () => { order.push('.') })
   ok(order.join('') === '.a.b.c', 'Rest nacheinander in Ruhe, ein Fehler hält die übrigen nicht auf')
+  order.length = 0; const late = await loadRest([one('a')]).then(() => '', e => (e as Error).message)
+  ok(!late && order.join('') === 'a', `Browser ohne requestIdleCallback lädt trotzdem nach${late ? ': ' + late : ''}`)
 }
 {
   // Eine CSS-Datei, die hier fehlt, käme erst mit ihrer Ansicht – hinter styles.css, mit anderem Aussehen je nach Reihenfolge des Öffnens
@@ -80,7 +98,6 @@ console.log('Ansichten nachladen')
   const eager = readFileSync(`${dir}/App.tsx`, 'utf8').split(/\r?\n/).filter(l => /^import (?!type)/.test(l) && /'\.\/(layoutView|schematicView|bomPanel|bench\/workbench|measurePanel|emcPanel|libraryPanel|calcPanel|help\/HelpView|help\/Tour|datasheetPanel)'/.test(l))
   ok(!eager.length, `nachgeladene Ansichten sind nirgends doch fest eingebunden${eager.length ? ': ' + eager.join(' ') : ''}`)
 }
-const thrown = (f: () => unknown) => { try { f(); return '' } catch (e) { return (e as Error).message } }
 console.log('Ersparnis beim Tausch')
 {
   const usd = (v: number) => v + ' $'
@@ -102,6 +119,15 @@ console.log('Unbrauchbare Maße')
   ok(brokenParts(fp)[0]?.what === `Bauteil ${p.ref}`, 'Bauteil ohne brauchbare Lage wird beim Namen genannt')
   const pour = (x: number) => ({ layer, net, poly: [{ x, y: 0 }, { x: 5, y: 0 }, { x: 5, y: 5 }] }), z = (n: number) => ({ layer, net, polys: [], filled: true, pour: n })
   const pz = dropBroken({ ...demo, pours: [pour(NaN), pour(1)], zones: [z(0), z(1)] } as unknown as Board)
+  // Maße, an denen die Prüfung nicht abbricht, sondern still nichts findet
+  const o0 = demo.outline[0], good = demo.pours![0], first = <T,>(l: T[], q: object) => l.map((x, i) => i ? x : { ...x, ...q })
+  const odd: [string, Board, string][] = [
+    ['Umriss', { ...demo, outline: [first(o0, { x: NaN }), ...demo.outline.slice(1)] }, 'Platinenumriss'], ['Ausschnitt', { ...demo, outline: [o0, [{ x: 10, y: 10 }, { x: Infinity, y: 10 }, { x: 12, y: 14 }]] }, 'Ausschnitt 1'],
+    ['Drehung', { ...demo, footprints: first(demo.footprints, { rot: NaN }) }, `Bauteil ${demo.footprints[0].ref || 1}`], ['Drehung eines Textes', { ...demo, texts: first(demo.texts, { rot: Infinity }) }, 'Text 1'],
+    ...(['clearance', 'edgeClearance', 'minWidth'] as const).map((k): [string, Board, string] => [k, { ...demo, pours: [{ ...good, [k]: NaN }] }, `Kupferfläche ${demo.nets[good.net]}`]), ['Abstand zu einem Netz', { ...demo, pours: [{ ...good, netClearance: { 2: Infinity } }] }, `Kupferfläche ${demo.nets[good.net]}`]]
+  for (const [k, b, what] of odd) { const d = safeDrc(b), f = dropBroken(b); ok(brokenParts(b).map(x => x.what).join() === what && !!d.failed && d.errors === 1 && exportBlockers(b).length === 1 && !brokenParts(f).length && !safeDrc(f).failed, `${k} ohne brauchbare Zahl: nicht geprüft, Export gesperrt, löschbar (${brokenParts(b).map(x => x.what).join() || 'nicht erkannt'})`) }
+  const noEdge = dropBroken({ ...demo, outline: [first(o0, { x: NaN }), [{ x: 10, y: 10 }, { x: 14, y: 10 }, { x: 12, y: 14 }]], bbox: { minX: NaN, minY: 0, maxX: NaN, maxY: 9 } })
+  ok(!noEdge.outline.length && Object.values(noEdge.bbox).every(Number.isFinite) && exportBlockers(noEdge).some(t => /Platinenkontur/.test(t)), 'ohne Außenkontur wird kein Ausschnitt zur Platine, der Export bleibt gesperrt')
   ok(pz.pours!.length === 1 && pz.zones.length === 1 && pz.zones[0].pour === 0, 'gelöschte Kupferfläche: Füllungen zeigen weiter auf die richtige')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung')

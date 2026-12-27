@@ -79,17 +79,19 @@ export function wallGeometry(rings: { ring: Vec2[]; y0: number; y1: number; open
   return g
 }
 
+/** Hüllrechteck mit Fläche; fehlt es (leeres oder angefangenes Projekt), ein Nichts von 1 mm */
+const boxOf = (b: Board) => Number.isFinite(b.bbox.minX) && b.bbox.maxX > b.bbox.minX && b.bbox.maxY > b.bbox.minY ? b.bbox : { minX: 0, minY: 0, maxX: 1, maxY: 1 }
 /** Form der Platine ohne Bohrungen, Koordinaten (x, −y); uv über das Hüllrechteck */
 export function plainShape(b: Board): THREE.Shape {
-  // ohne Umriss (leeres oder angefangenes Projekt) das umschließende Rechteck, ohne auch das ein Nichts von 1 mm
-  const bb = Number.isFinite(b.bbox.minX) && b.bbox.maxX > b.bbox.minX && b.bbox.maxY > b.bbox.minY ? b.bbox : { minX: 0, minY: 0, maxX: 1, maxY: 1 }
+  // ohne Umriss das umschließende Rechteck
+  const bb = boxOf(b)
   const first = b.outline[0]?.length >= 3 ? b.outline[0] : [{ x: bb.minX, y: bb.minY }, { x: bb.maxX, y: bb.minY }, { x: bb.maxX, y: bb.maxY }, { x: bb.minX, y: bb.maxY }]
   const v = (r: Vec2[]) => r.map(p => new THREE.Vector2(p.x, -p.y)), s = new THREE.Shape(v(first))
   for (const r of b.outline.slice(1)) if (r.length >= 3) s.holes.push(new THREE.Path(v(r)))
   return s
 }
 export function faceGeometry(b: Board): THREE.ShapeGeometry {
-  const g = new THREE.ShapeGeometry(plainShape(b), 1), pos = g.attributes.position, uv = g.attributes.uv, bb = b.bbox, W = bb.maxX - bb.minX, H = bb.maxY - bb.minY
+  const g = new THREE.ShapeGeometry(plainShape(b), 1), pos = g.attributes.position, uv = g.attributes.uv, bb = boxOf(b), W = bb.maxX - bb.minX, H = bb.maxY - bb.minY
   for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - bb.minX) / W, 1 - (-pos.getY(i) - bb.minY) / H)
   return g
 }

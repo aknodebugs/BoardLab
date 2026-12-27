@@ -55,7 +55,7 @@ export function ViewPanel(p: ModelProps & {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       const k = e.key.toLowerCase(), el = e.target as HTMLElement | null
-      if (!(e.ctrlKey || e.metaKey) || e.altKey || k !== 'z' && k !== 'y' || e.defaultPrevented) return
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || k !== 'z' && k !== 'y' || e.defaultPrevented || document.querySelector('.dlgback')) return
       if (el && (el.tagName === 'TEXTAREA' || el.isContentEditable || el.tagName === 'INPUT' && !/^(checkbox|radio|range|button)$/.test((el as HTMLInputElement).type))) return
       e.preventDefault(); if (k === 'y' || e.shiftKey) hist.current.redo(); else hist.current.undo()
     }

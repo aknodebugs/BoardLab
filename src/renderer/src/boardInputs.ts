@@ -2,6 +2,7 @@
 // Sie gehören zum Inhalt der Platine, nicht zu ihrem Namen: Zwei verschiedene „main.kicad_pcb" dürfen sich keine Werte vererben.
 // Gemerkt werden sie auf diesem Rechner und – ohne Firmware-Quelltext, darin stehen oft Zugangsdaten – in der Projektdatei.
 import type { Board, SavedInputs } from '@core/model'
+import { recall } from './store'
 
 const PRE = 'boardlab:inputs:', MAX = 80
 /** Felder mit ihrem früheren Schlüssel (dort hing nur der Name an) */
@@ -11,6 +12,8 @@ const OLD: [field: string, key: (name: string) => string][] = [
 ]
 const LOCAL_ONLY = new Set(['fw'])
 type Store = Pick<Storage, 'getItem' | 'setItem' | 'removeItem' | 'key' | 'length'>
+/** Speicher dieses Rechners. Ist er gesperrt, wirft schon der Griff nach localStorage: Lesen ergibt dann nichts, Schreiben fängt writeInputs ab */
+const HERE: Store = { getItem: recall, setItem: (k, v) => localStorage.setItem(k, v), removeItem: k => localStorage.removeItem(k), key: i => localStorage.key(i), get length() { return localStorage.length } }
 
 /** Kennung aus Bauteilen (Bezeichner, Wert, Bauform) und Netznamen; Verschieben und Verlegen ändern sie nicht */
 export function boardId(b: Pick<Board, 'footprints' | 'nets'>): string {
@@ -31,7 +34,7 @@ export function cleanInputs(x: unknown): SavedInputs | null {
 const empty = (t: string | undefined) => t === undefined || /^(\{\}|\[\]|null|"")?$/.test(t)
 
 /** Eingaben für eine geöffnete Platine: der jüngere Stand aus Rechner und Projektdatei. old = nur unter dem gleichen Namen gefunden, bitte prüfen. */
-export function readInputs(b: Board, s: Store = localStorage): { v: Record<string, string>; old: boolean } {
+export function readInputs(b: Board, s: Store = HERE): { v: Record<string, string>; old: boolean } {
   const here = parse(s.getItem(PRE + boardId(b))), file = cleanInputs(b.inputs)
   if (here || file) return { v: file && (!here || file.t > here.t) ? { ...Object.fromEntries(Object.entries(here?.v ?? {}).filter(([k]) => LOCAL_ONLY.has(k))), ...file.v } : { ...here!.v }, old: false }
   // Werte früherer Versionen: nur Einträge zu Bauteilen und Netzen, die es hier gibt
@@ -46,7 +49,7 @@ export function readInputs(b: Board, s: Store = localStorage): { v: Record<strin
   return { v, old: Object.entries(v).some(([k, t]) => /^(power|sinks|current)/.test(k) && !empty(t)) }
 }
 /** Merken; ein neuer Zeitstempel nur bei geändertem Inhalt. Die ältesten Platinen fallen aus dem Speicher. */
-export function writeInputs(b: Board, v: Record<string, string>, now: number, s: Store = localStorage): void {
+export function writeInputs(b: Board, v: Record<string, string>, now: number, s: Store = HERE): void {
   const key = PRE + boardId(b), had = parse(s.getItem(key))
   if (!had && Object.values(v).every(empty)) return
   if (had && JSON.stringify(had.v) === JSON.stringify(v)) return
@@ -59,7 +62,7 @@ export function writeInputs(b: Board, v: Record<string, string>, now: number, s:
   } catch { /* Speicher voll oder gesperrt: beim nächsten Start eben die Vorgabe */ }
 }
 /** Platine mit ihren Eingaben für die Projektdatei */
-export function withInputs(b: Board, s: Store = localStorage): Board {
+export function withInputs(b: Board, s: Store = HERE): Board {
   const here = parse(s.getItem(PRE + boardId(b))); if (!here) return b
   const v = Object.fromEntries(Object.entries(here.v).filter(([k, t]) => !LOCAL_ONLY.has(k) && !empty(t)))
   if (!Object.keys(v).length) { if (!b.inputs) return b; const { inputs: _, ...rest } = b; return rest }
