@@ -35,7 +35,7 @@ writeFileSync(fileURLToPath(new URL('../src/core/export/cplTable.gen.ts', import
 // Drehversatz (Grad) der KiCad-Bauform gegen die Nulllage der Katalog-Bauform derselben LCSC-Nummer, aus der Lage der Pads gerechnet.
 // Vergleichsgrundlage: EasyEDA-Bibliothek von JLCPCB/LCSC (https://easyeda.com). Nicht eindeutige Teile fehlen hier und bleiben zu prüfen.
 export const CPL_TABLE: Record<string, number> = {
-${[...rows].map(([k, d]) => `  '${k}': ${d}`).join(',\n')}
+${[...rows].map(([k, d]) => `  '${k.replace(/[\\']/g, '\\$&')}': ${d}`).join(',\n')}
 }
 `)
 console.log(`${rows.size} Teile mit belegter Drehung, davon ${[...rows.values()].filter(d => d).length} mit Versatz.`)
