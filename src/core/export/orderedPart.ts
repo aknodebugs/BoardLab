@@ -2,6 +2,7 @@
 // Leistung, Bestückungsart, Anschlussbelegung und Lebenszyklus – gegen die Katalogangaben von LCSC/JLCPCB.
 // Es wird nur gemeldet, was beide Seiten nennen und was sich widerspricht. Was nicht vergleichbar war, steht in missing.
 import { capVoltage } from '../parts/resolve'
+import { isEdgeCoax } from '../parts/coax'
 import { findSeed } from '../parts/db'
 import { netVoltages, regulatorOut } from '../review/voltages'
 import { isPin } from '../model'
@@ -84,13 +85,6 @@ const THT_PKG = /^(P?DIP|SIP|TO-?92|TO-?220|TO-?247|TO-?126|DO-?41|DO-?35|DO-?15
 const SMD_PKG = /^(SMD|T?SOT|SC-?\d\d|SOIC|H?[TV]?S?SOP|MSOP|[UVWXT]?QFN|[UVWX]?DFN|[UVWX]?SON|[LTH]?QFP|PLCC|BGA|LGA|(?:WL|D)?CSP|WLCSP|SOD|SMA|SMB|SMC|(?:Mini)?MELF|LL-?34|D2?PAK|DO-?21[34]A?|TO-?252|TO-?263|01005|0201|0402|0603|0805|1008|1206|1210|1806|1812|2010|2512)(?![A-Z])/i
 const THT_DESCR = /through.?hole|插件/i
 
-/** Koaxbuchse (SMA, SMB, MCX …) an der Platinenkante. Dioden heißen in denselben Gehäusen SMA und SMB (Diode_SMD:D_SMA, SMAJ5.0A):
- *  Sie haben zwei Anschlüsse, eine Buchse neben dem Mittelleiter mindestens zwei für den Schirm. */
-export function isCoaxJack(f: Footprint): boolean {
-  if (/diode|(?:^|[:_])D[_-]/i.test(f.lib) || /^(?:D|Z|ZD|CR|VD|TVS|LED)$/.test(prefixOf(f.ref)) || f.pads.filter(isPin).length < 3) return false
-  return /(?<![A-Z])(?:R?P?-?SMA|SMB|MM?CX|BNC)(?![A-Z]{2})/i.test(`${f.lib} ${f.value}`)
-}
-
 /** Speicherausbau eines Espressif-Moduls („-N8R8“ = 8 MB Flash, 8 MB PSRAM). Das PSRAM belegt eigene Pins, -N8 und -N8R8 sind also nicht dasselbe Teil */
 const memoryOf = (t: string) => /^ESP32.*-([NH]\d+(?:R\d+V?)?)(?![A-Z0-9])/.exec(t.toUpperCase().trim())?.[1]
 
@@ -162,7 +156,7 @@ export function checkOrderedPart(board: Board | undefined, f: Footprint, p: Cata
   // Bestückungsart
   const smdOnly = f.pads.some(x => x.type === 'smd') && !f.pads.some(x => x.type === 'thru' && isPin(x)), thtOnly = !f.pads.some(x => x.type === 'smd') && f.pads.some(x => x.type === 'thru')
   // Koaxbuchsen für die Platinenkante führt der Katalog als „Plugin", gelötet werden sie auf Pads an beiden Seiten der Kante
-  const edgeCoax = isCoaxJack(f) && /SMD|edge/i.test(f.lib)
+  const edgeCoax = isEdgeCoax(f)
   if (smdOnly && !edgeCoax && (THT_PKG.test(pkg) || THT_DESCR.test(descr)) && !/SMD|SMT|gull/i.test(pkg + ' ' + descr)) add('mount', 'stop', `bedrahtetes Teil (${pkg || 'laut Beschreibung'}) auf SMD-Pads`)
   if (thtOnly && SMD_PKG.test(pkg)) add('mount', 'stop', `SMD-Teil (${pkg}) auf Durchsteck-Pads`)
   // Herstellernummer: steht eine andere im Projekt, ist LCSC-Nummer oder MPN falsch

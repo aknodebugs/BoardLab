@@ -58,7 +58,7 @@ aside:has(> .prpanel) { display: flex; flex-direction: column; overflow: hidden;
 .prsize input { width: 42px; padding: 4px 5px; text-align: right; }
 .prsize select { flex: 1 1 60px; min-width: 0; padding: 4px; font-size: 12px; }
 .prsize button { padding: 4px 9px; flex: none; }
-.prbtns { display: flex; gap: 8px; }
+.prbtns { display: flex; flex-wrap: wrap; gap: 8px; }
 @media (max-width: 1450px) { .prsize { flex-wrap: wrap; } .prsize select { flex-basis: 130px; } }
 .prbtns button { flex: 1 1 auto; white-space: nowrap; }
 @media (max-width: 1250px) { .prbtns button { padding-left: 8px; padding-right: 8px; font-size: 12px; } }

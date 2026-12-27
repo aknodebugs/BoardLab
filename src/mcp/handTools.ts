@@ -25,7 +25,7 @@ export function registerHandTools(tool: ToolFn, s: Session) {
       nc: pins.optional().describe('bewusst offen¦; "U1.*" = alle übrigen von U1'), disconnect: pins.optional().describe('¦Pins lösen (vor nets)'),
       remove: z.array(z.string()).optional().describe('¦Bauteile entfernen, auch Löcher und Prüfpunkte der Platine'), to_board: z.boolean().optional().describe('¦false = Platine nicht nachziehen'), dry_run: dry
     }, a => schematicApply(s, a), 'replace')
-  tool('place_parts', 'Bauteile setzen, viele auf einmal. Je Eintrag ein Ziel: next_to (nächster freier Platz am Pin, richtig gedreht), edge (Stecker mit der Öffnung nach außen), x/y oder dx/dy; mit arrange als Reihe, Raster oder Gruppe. Reihenfolge zählt: erst Stecker und ICs, dann Kleinteile. Was keinen Platz fand, steht in failed, der Rest gilt. Meldet Kollisionen mit Abhilfe und löst Bahnen an bewegten Teilen.',
+  tool('place_parts', 'Bauteile setzen, viele auf einmal. Je Eintrag ein Ziel: next_to (nächster freier Platz am Pin, richtig gedreht), edge (Stecker mit der Öffnung nach außen), x/y oder dx/dy; mit arrange als Reihe, Raster oder Gruppe. Reihenfolge zählt: erst Stecker und ICs, dann Kleinteile. Was keinen Platz fand, steht in failed, der Rest gilt.¦ Meldet Kollisionen mit Abhilfe und löst Bahnen an bewegten Teilen.',
     {
       items: z.array(z.object({
         refs: z.array(z.string()).describe('¦["C1"] oder ["R1-R4"]'), next_to: z.string().optional().describe('"U1.3", "U1:VDD" oder "U1"'), side: edge.optional().describe('¦nur diese Seite von next_to'),
@@ -36,7 +36,7 @@ export function registerHandTools(tool: ToolFn, s: Session) {
         board_side: z.enum(['top', 'bottom']).optional(), lock: z.boolean().optional().describe('¦true = festsetzen, false = lösen')
       }).strict()).min(1).max(500), keep_tracks: z.boolean().optional().describe('¦true = Bahnen liegen lassen'), dry_run: dry
     }, a => placePartsTool(s, a))
-  tool('set_outline', 'Umriss der Platine: Rechteck, Kreis, Vieleck oder Rahmen (Mittelteil mit Armen, z. B. Drohne; nennt die Motorachsen). Rundungen bleiben echte Bögen. Ohne shape nur Ausschnitte ändern.',
+  tool('set_outline', 'Umriss der Platine: Rechteck, Kreis, Vieleck oder Rahmen (Mittelteil mit Armen, z. B. Drohne; nennt die Motorachsen). Ohne shape nur Ausschnitte ändern.¦ Rundungen bleiben echte Bögen.',
     {
       shape: z.enum(['rect', 'circle', 'polygon', 'frame']).optional(), width: pos().optional().describe('¦rect; frame: Mittelteil'), height: pos().optional(), radius: n().min(0).max(700).optional().describe('¦Eckradius'), diameter: pos().optional().describe('¦circle'),
       points: z.array(corner).max(500).optional().describe('polygon¦: Ecken der Reihe nach; via = Punkt auf dem Bogen von der vorigen Ecke'),

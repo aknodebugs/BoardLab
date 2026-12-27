@@ -1,7 +1,7 @@
 // Beschriftung bearbeiten wie in Altium/KiCad: Texte, Bezeichner der Bauteile und Logos anklicken, verschieben,
 // drehen, Größe ändern, Seite wechseln (gespiegelt), sperren. Alles als reine Funktionen auf dem Board –
 // jede Änderung ist ein Rückgängig-Schritt in der App.
-import type { Board, Graphic, LogoItem, Shape, TextItem, Vec2 } from '../model'
+import { maskGrowOf, type Board, type Graphic, type LogoItem, type Shape, type TextItem, type Vec2 } from '../model'
 import { textLines } from '../export/strokeFont'
 import { distToLoop, padOutline, pointInPoly } from '../geom'
 import { logoGraphics, newText, SILK_MIN } from './finish'
@@ -252,7 +252,7 @@ function arrangeOnce(b: Board, pick: Set<number> | undefined, bodies: SideBox[],
   const near: Record<SideBox['side'], Box[]> = { top: [], bottom: [] }, taken: Record<SideBox['side'], Box[]> = { top: [], bottom: [] }
   // Ein Pad stört nur auf den Seiten, auf denen es Kupfer oder eine Öffnung im Lack hat
   for (const f of b.footprints) for (const p of f.pads) {
-    const bx = empty(); for (const q of padOutline(p)) grow(bx, q, 0.15)
+    const bx = empty(), g = 0.15 + Math.max(0, maskGrowOf(p, b.maskExpansion ?? 0.05)); for (const q of padOutline(p)) grow(bx, q, g) // 0,15 mm zur Öffnung im Lack, wie die Regelprüfung
     if (!okBox(bx)) continue
     const on = (s: 'F' | 'B') => p.layers.some(l => l === `${s}.Cu` || l === `${s}.Mask`), top = on('F'), bot = on('B')
     if (top || !bot) near.top.push(bx)

@@ -5,6 +5,7 @@ import type { Board, Cutout, Footprint, Vec2 } from '../../model'
 import { isBanned, isFiducial, isTestPoint } from '../../model'
 import { bodyBox, footprintBox, moveFootprint, rotateFootprint } from '../../edit/edit'
 import { padOutline, polyArea, rotate } from '../../geom'
+import { bareOutline } from '../../contour'
 import { ipc2221Width } from '../../checks'
 import { emptyRect } from '../../quality/placeMetrics'
 import { netCurrents } from '../../current/ampacity'
@@ -70,7 +71,8 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const at = (ref: string) => board.footprints.findIndex(f => f.ref === ref)
   const bb = board.bbox, W0 = bb.maxX - bb.minX, H0 = bb.maxY - bb.minY
   let inRow = 0
-  const plain = isRectBoard(board)
+  // Zapfenlöcher und Schlitze wandern mit ihrem Bauteil; am alten Platz stünden sie den anderen im Weg
+  const plain = isRectBoard(board), bare = bareOutline(board)
   let items: Item[] = [], units: Unit[] = []
   const skip = new Set<number>()
 
@@ -113,7 +115,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     if (q < 0) cache.set(fi, exactGeo(f))
     const others = firm.filter(i => i !== fi).map(i => ({ m: maskOf(board.footprints[i]), r: partBoxes(board.footprints[i]) }))
     const onBoard = (r: Box, d: Rot) => shiftBox(boxTurn(r, q < 0 ? 0 : (q - d + 4) % 4), f.at.x, f.at.y)
-    held.set(fi, { skew: q < 0, far: (r, d) => { const b = onBoard(r, d); return Math.hypot((b[0] + b[2] - bb.minX - bb.maxX) / 2, (b[1] + b[3] - bb.minY - bb.maxY) / 2) }, room: (r, d) => { const b = onBoard(r, d); return boxInOutline([b[0] - 0.3, b[1] - 0.3, b[2] + 0.3, b[3] + 0.3], board.outline) && !others.some(o => [...o.r.rects, ...o.r.wings].some(z => Math.min(z[2], b[2]) - Math.max(z[0], b[0]) > -0.1 && Math.min(z[3], b[3]) - Math.max(z[1], b[1]) > -0.1)) } })
+    held.set(fi, { skew: q < 0, far: (r, d) => { const b = onBoard(r, d); return Math.hypot((b[0] + b[2] - bb.minX - bb.maxX) / 2, (b[1] + b[3] - bb.minY - bb.maxY) / 2) }, room: (r, d) => { const b = onBoard(r, d); return boxInOutline([b[0] - 0.3, b[1] - 0.3, b[2] + 0.3, b[3] + 0.3], bare) && !others.some(o => [...o.r.rects, ...o.r.wings].some(z => Math.min(z[2], b[2]) - Math.max(z[0], b[0]) > -0.1 && Math.min(z[3], b[3]) - Math.max(z[1], b[1]) > -0.1)) } })
   }
   const baseCells = buildCells(board, roles, geo, held), single = inRows(baseCells, false).length, rowed = single < baseCells.length, stacked = rowed && inRows(baseCells, true).length < single
   const hasRf = [...roles.parts.values()].some(p => p.kind === 'rf')
@@ -257,6 +259,8 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   let known = o.known ?? 0   // Flächenfaktor, mit dem die letzte Variante aufging
   const seed0 = seedOf(o.seed) % 100000
   const run = (area: Area, seed: number, st: number, start?: State[], loose = 0, g = gap, m = margin) => { const r = floorplan(units, area, { gap: g, margin: m, loose, steps: st, seed, netW, stop, start, even: fit ? 0.5 : 0 }); used += r.work; return r }
+  /** Geht die Anordnung nicht auf, liegt wenigstens nichts neben der Platine */
+  const inboard = (area: Area, r: ReturnType<typeof run>, seed: number) => { if (!r.bad) return r; const q = floorplan(units, area, { gap: 0.15, margin: Math.min(margin, 0.3), steps: 0, seed, netW, start: r.st, inside: true }); used += q.work; return q }
   const out: LayoutResult[] = [], n = Math.max(1, o.variants ?? 1)
   const aspects = o.aspect ? [o.aspect] : hasRf ? [1.35, 1.1, 1.6, 0.85] : [1.4, 1.15, 1.7, 1]
   const late = () => stop() || (o.work !== undefined && used > o.work)
@@ -270,7 +274,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const seed = seed0 + v * 101 + 1
     if (!fit) {
       if (o.holesFree && !o.holePitch) { holeAt(W0, H0); for (const i of items) if (i.hole) { i.unit.fixed!.x += bb.minX; i.unit.fixed!.y += bb.minY } }
-      const area: Area = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY, ...(plain ? {} : { loops: board.outline }) }
+      const area: Area = { x0: bb.minX, y0: bb.minY, x1: bb.maxX, y1: bb.maxY, ...(plain ? {} : { loops: bare }) }
       const room = Math.abs(polyArea(board.outline[0] ?? [])) / need, loose = Math.max(0, Math.min(1.2, (room - 1.9) / 2))
       let r = run(area, seed, steps * 6, undefined, loose)
       // gibt es schon eine saubere Anordnung, lohnt das lange Nachbessern dieser hier nicht
@@ -287,6 +291,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
         // letzter Versuch vom besten Stand aus, länger
         if (r.bad > 0 && !late()) { const q3 = run(area, seed + 73, steps * 10, r.st, 0, ...tight[2]); if (q3.bad < r.bad) r = q3 }
       }
+      r = inboard(area, r, seed)
       out.push(finish(r.st, W0, H0, r, W0 / H0, seed))
       continue
     }
@@ -325,7 +330,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const [w, h] = known ? [o.width ?? Math.ceil(tw * 2.08) / 2, o.height ?? Math.ceil(th * 2.08) / 2] : [good.w, good.h], area: Area = { x0: 0, y0: 0, x1: w, y1: h }
     holeAt(w, h)
     const c1 = run(area, seed + 50, steps * 5), c2 = run(area, seed + 51, steps * 3, good.st)
-    const r = (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2
+    const r = inboard(area, (c1.bad > 0) !== (c2.bad > 0) ? (c1.bad > 0 ? c2 : c1) : c1.cost <= c2.cost ? c1 : c2, seed)
     out.push(finish(r.st, w, h, r, a, seed))
   }
   for (const r of out) { r.known = known || undefined; r.work = used }
@@ -439,10 +444,10 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     }
     // was feststeht (Löcher, vom Nutzer gesetzt), wird nicht bemängelt
     const still = new Set(items.filter(i => i.unit.fixed).flatMap(i => i.parts.map(p => p.fi)))
-    const outside: string[] = [], boxes = new Map<number, Box[]>()
-    for (const i of placed) { const f = b.footprints[i], bx = partBoxes(f).rects; boxes.set(i, bx); if (!still.has(i) && !bx.every(x => boxInOutline(x, b.outline))) outside.push(f.ref) }
+    const outside: string[] = [], boxes = new Map<number, Box[]>(), edge = bareOutline(b)
+    for (const i of placed) { const f = b.footprints[i], bx = partBoxes(f).rects; boxes.set(i, bx); if (!still.has(i) && !bx.every(x => boxInOutline(x, edge))) outside.push(f.ref) }
     const touch = (x: Box, y: Box) => x[0] < y[2] && x[2] > y[0] && x[1] < y[3] && x[3] > y[1]
-    b.footprints.forEach((f, i) => { if (!placed.has(i) && f.ref && (!boxInOutline(footprintBox(f), b.outline) || ((isFiducial(f) || isTestPoint(f)) && [...boxes.values()].some(l => l.some(x => touch(footprintBox(f), x)))))) outside.push(f.ref) })
+    b.footprints.forEach((f, i) => { if (!placed.has(i) && f.ref && (!boxInOutline(footprintBox(f), edge) || ((isFiducial(f) || isTestPoint(f)) && [...boxes.values()].some(l => l.some(x => touch(footprintBox(f), x)))))) outside.push(f.ref) })
     const over: string[] = []
     if (r.bad > 0) for (const i of placed) for (const j of placed) if (i < j && maskOf(b.footprints[i]) & maskOf(b.footprints[j]) && boxes.get(i)!.some(p => boxes.get(j)!.some(q => Math.min(p[2], q[2]) - Math.max(p[0], q[0]) > 0.02 && Math.min(p[3], q[3]) - Math.max(p[1], q[1]) > 0.02))) over.push(`${b.footprints[i].ref}/${b.footprints[j].ref}`)
     const hole = fit ? emptyRect(b, [...placed].map(i => bodyBox(b.footprints[i])), w * h).share : 0

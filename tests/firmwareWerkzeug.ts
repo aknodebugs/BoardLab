@@ -1,0 +1,38 @@
+// Firmware-Werkzeug für die KI: Pinbelegung lesen, Sketch prüfen, nichts übertragen.  Start: npx tsx tests/firmwareWerkzeug.ts
+import './fixtures/heim'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { runBoard } from '../src/core/firmware/cosim'
+import { emptyConfig } from '../src/core/circuit/build'
+import { classify } from '../src/core/packages'
+import { Files } from '../src/mcp/files'
+import { checkFirmware } from '../src/mcp/firmware'
+import { Bau } from './golden/kit'
+
+let failed = 0
+const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : '  FEHLER  '}${m}`); if (!c) failed++ }
+const dir = mkdtempSync(join(tmpdir(), 'fw-'))
+try {
+  const m = new Bau('Firmware', 60, 40)
+  m.put('WROOM', 'U1', 22, 18, '+3V3 EN - - - - LED TASTER GND - RXD TXD - - - - - - GND').put('R=1k', 'R1', 45, 10, 'LED LED_A').put('LED=rot', 'D1', 50, 10, 'GND LED_A').put('KL', 'J1', 50, 30, '+3V3 GND')
+  const b = m.fertig(), files = new Files([dir]), run = (a: Parameters<typeof checkFirmware>[1]) => checkFirmware(b, a, files) as unknown as Record<string, any>
+  const p = run({}); ok(p.controller?.ref === 'U1' && /C3/.test(p.controller.simulated_as) && p.pins.some((x: any) => x.gpio === 8 && x.net === 'LED') && p.pins.some((x: any) => x.gpio === 9 && x.net === 'TASTER'), 'Pinbelegung: GPIO 8 = LED, GPIO 9 = TASTER')
+  ok(/^nicht geprüft/.test(p.sketch) && p.compiles === undefined, 'ohne Sketch steht „nicht geprüft" da')
+  const good = 'void setup(){ Serial.begin(115200); pinMode(8, OUTPUT); pinMode(3, OUTPUT); Serial.println("bereit"); }\nvoid loop(){ digitalWrite(8, HIGH); delay(5); digitalWrite(8, LOW); delay(5); }'
+  const g = run({ sketch: good, run_ms: 30 })
+  ok(g.compiles === true && g.serial.includes('bereit') && g.simulated_ms === 30, 'Sketch übersetzt und mit der Schaltung gerechnet')
+  ok(g.pins_used.some((x: any) => x.gpio === 8 && x.net === 'LED') && /GPIO 3\b/.test(g.not_on_board) && g.never_touched.some((x: string) => /9 TASTER/.test(x)), 'falscher und vergessener Pin werden genannt')
+  ok(g.not_checked.some((x: string) => /übertragen wird nichts/.test(x)), 'sagt, was nicht geprüft ist')
+  const bad = run({ sketch: 'void setup(){ int x = ; }\nvoid loop(){}' }); ok(bad.compiles === false && bad.errors.length > 0 && bad.serial === undefined && /Nicht gerechnet/.test(bad.not_checked[0]), 'Fehler im Sketch: gemeldet, nicht gerechnet')
+  writeFileSync(join(dir, 'a.ino'), good); writeFileSync(join(dir, 'geheim.txt'), 'x')
+  ok(run({ path: join(dir, 'a.ino'), run_ms: 5 }).compiles === true, 'Datei aus einem freigegebenen Ordner')
+  const err = (a: Parameters<typeof checkFirmware>[1], f = files) => { try { checkFirmware(b, a, f); return '' } catch (e) { return (e as Error).message } }
+  ok(/nur Arduino-Sketche/.test(err({ path: join(dir, 'geheim.txt') })) && /außerhalb der freigegebenen/.test(err({ path: join(dir, 'a.ino') }, new Files([join(dir, 'anders')]))), 'andere Dateiarten und fremde Ordner nicht')
+  ok(/nicht beides/.test(err({ sketch: 'x', path: 'y.ino' })) && /fehlt/.test(err({ run_ms: 5 })), 'widersprüchliche Angaben abgelehnt')
+  let n = 0; const cut = runBoard(b, new Map(b.footprints.map(f => [f.ref, classify(f)])), {}, emptyConfig(), 0.03, good, undefined, () => ++n > 100)
+  ok(cut.result.t.length < 1200 && cut.duration < 0.03 && Math.abs(cut.duration / 0.03 - cut.result.t.length / 1200) < 1e-6 && cut.result.v.every(v => v.length === cut.result.t.length), 'vorzeitig beendet: Dauer und Kurven sagen, wie weit gerechnet ist')
+  const none = checkFirmware(new Bau('Leer', 20, 20).put('R=1k', 'R1', 10, 10, 'A GND').b, { sketch: good }, files) as unknown as Record<string, any>
+  ok(none.controller === null && /kein Controller/.test(none.not_checked[0]), 'ohne Controller: nicht gerechnet, und das steht da')
+} finally { rmSync(dir, { recursive: true, force: true }) }
+console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)
