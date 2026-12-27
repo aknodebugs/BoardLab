@@ -734,7 +734,7 @@ export class Session {
     }
     if (action === 'accept' && keys.length === 1 && keys[0] === 'risk') {
       const r = acceptRisk(b, a.reason ?? '', this.release().decide); this.board = r.board
-      return { accepted: r.accepted, note: 'Steht mit der Begründung bei den Annahmen des Projekts.' }
+      return { accepted: r.accepted, ...(r.left.length ? { still_open: r.left.map(p => p.key), next: singleWay(r.left) } : {}), note: 'Steht mit der Begründung bei den Annahmen des Projekts.' }
     }
     if (action === 'accept' && keys.length === 1 && keys[0] === 'annahmen') {
       const list = b.design?.unseen ?? []; if (!list.length) throw new Error('Keine unbestätigte Annahme offen.')

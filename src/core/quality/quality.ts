@@ -51,7 +51,7 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   if (emc && tied.length < emc.nets.length) notJudged.push('Rückstrom der getrennten Seiten (Optokoppler-Eingänge, Relaiskontakte): Dort liegt absichtlich keine Masse')
   const plain = (label: string, unit: string, value: number | null, worst: Spot[] = []): Metric => ({ label, unit, value: value === null ? null : r2(value, 2), target: {}, ok: null, n: 1, worst })
   // je Schiene eines Bausteins: bis 2 mm voll, ab 8 mm nichts (DECAP_MAX_MM = 6 mm Weg im Kupfer); ohne Kondensator nichts
-  const dn = place.decaps.length + place.decapNone.worst.length
+  const dn = place.decaps.length + (place.decapNone.value ?? place.decapNone.worst.length)
   // am Schaltwandler zählt der schlechteste Ein- oder Ausgangskondensator zur Hälfte: Er geht im Mittel vieler guter 100 nF sonst unter
   const capMean = dn ? place.decaps.reduce((s, d) => s + ramp(d.gap, 2, 8), 0) / dn : 0, capScore = place.powerCaps.length ? (capMean + Math.min(...place.powerCaps.map(d => ramp(d.gap, 3, 10)))) / 2 : capMean
   const M: Record<string, Metric> = {

@@ -9,7 +9,8 @@ import type { Finding } from '../checks'
 import { fiducialNeed } from '../edit/fiducials'
 import { fabBlockerList, isOutlineBlocker } from './gerber'
 import { bomLines, cplCorrection, cplParts, cplToCheck, LCSC_KEY, lcscOf } from './jlc'
-import { isMixed, isPlaced } from './cplZero'
+import { isMixed } from './cplZero'
+import { assemblyKind } from './assembly'
 import { checkOrderedPart, lifecycleOf, type CatalogPart, type PartIssueKind } from './orderedPart'
 import { JLC_PRICES } from './price'
 import { runDrc, DRC_LABEL, type DrcKind, type DrcResult, type Violation } from '../drc'
@@ -21,6 +22,8 @@ import { impedanceOrderHint } from '../stackup'
 import { splitWaived, type Waived } from '../review/waivers'
 import { dfmReport } from '../dfm/findings'
 import { checkName, resultText, targetText, type CheckResult, type SimCheck } from '../review/expect'
+
+export { assemblyKind, type AssemblyKind } from './assembly'
 
 export type OrderLevel = 'ok' | 'info' | 'warn' | 'stop'
 export interface OrderItem {
@@ -94,15 +97,6 @@ export const orderWaivable = (i: OrderItem) => ({ area: 'order' as const, kind: 
 const RANK: Record<OrderLevel, number> = { ok: 0, info: 1, warn: 2, stop: 3 }
 const refSort = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 const list = (refs: string[], n = 8) => refs.slice(0, n).join(', ') + (refs.length > n ? ` … (${refs.length})` : '')
-
-/** Was der Bestücker setzt (SMD und gemischte Teile, in der Bestückungsliste), was von Hand bleibt (bedrahtet) und was gar nicht bestückt wird. */
-export type AssemblyKind = 'smd' | 'hand' | 'none'
-export function assemblyKind(f: Footprint): AssemblyKind {
-  if (isFiducial(f)) return 'none'
-  if (!f.ref || f.dnp || !f.pads.some(p => isPin(p))) return 'none'
-  if (!f.excludeFromPos && isPlaced(f)) return 'smd'
-  return f.excludeFromBom ? 'none' : 'hand'
-}
 
 const priceAt = (p: PartInfo, n: number) => { let v = p.price; for (const t of [...p.prices].sort((a, b) => a.qty - b.qty)) if (n >= t.qty) v = t.price; return v }
 

@@ -22,13 +22,15 @@ export function VerdictHead({ run }: { run: VerdictRun }) {
   const v = run.data
   if (!v) return <p className="hint" data-help="verdict">{run.failed ? 'Gesamturteil: nicht geprüft, die Rechnung ist ausgefallen.' : 'Gesamturteil wird gerechnet …'}</p>
   const n = v.blockers.length + v.todo.length
-  return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}{v.taken.length > 0 && <strong>{TAKEN}. </strong>}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
+  // Während neu gerechnet wird, gilt ein grünes Urteil nicht mehr: Die letzte Änderung kann es umgeworfen haben
+  if (run.busy && v.verdict === 'bestellfertig') return <div className="orderlight verdict warn" data-help="verdict" aria-busy="true"><i /><div><b>Wird neu geprüft</b><span>Vor der letzten Änderung war die Platine bestellfertig.</span></div></div>
+  return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {v.verdict === 'bestellfertig' && v.pending.length > 0 && `Vor dem Bestellen noch offen: ${v.pending.join(', ')}. `}{n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}{v.taken.length > 0 && <strong>{TAKEN}. </strong>}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
 }
 
 /** Freigabe mit Pflichtbegründung: Abweichung vom Wunsch oder hingenommene Gefahr */
 function WishRow({ board, points, risk, onChange }: { board: Board; points: VerdictView['points']; risk?: boolean; onChange(b: Board): void }) {
-  // Angehakt ist zuerst alles außer fehlender Spannung, Strom oder Hauptfunktion: die hakt der Nutzer selbst an. Abgewählte Punkte bleiben offen
-  const [pickOff, setOff] = useState<string[] | null>(null), mine = points.filter((p, i, l) => p.way === (risk ? 'risk' : 'wish') && l.findIndex(q => q.key === p.key) === i), off = pickOff ?? mine.filter(p => p.single).map(p => p.key), chosen = mine.filter(p => !off.includes(p.key))
+  // Angehakt ist zuerst nur kleinere Abweichung vom Wunsch. Fehlende Spannung, Strom, Hauptfunktion und jede Gefahr hakt der Nutzer selbst an. Abgewählte Punkte bleiben offen
+  const [pickOff, setOff] = useState<string[] | null>(null), mine = points.filter((p, i, l) => p.way === (risk ? 'risk' : 'wish') && l.findIndex(q => q.key === p.key) === i), off = pickOff ?? (risk && mine.length > 1 ? mine : mine.filter(p => p.single)).map(p => p.key), chosen = mine.filter(p => !off.includes(p.key))
   const [open, setOpen] = useState(false), [why, setWhy] = useState(''), [err, setErr] = useState('')
   const go = () => { try { onChange(acceptPoints(board, chosen, why).board); setOpen(false); setWhy(''); setOff(null) } catch (e) { setErr((e as Error).message) } }
   return <div className="advice" data-help="design-wish"><b>{risk ? 'Risiken, die du entscheiden musst' : 'Anders gebaut als gewünscht'}</b>

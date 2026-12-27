@@ -2,7 +2,7 @@
 // kein Angebot – JLCPCB ändert Preise und Aktionen laufend. Verbindlich ist nur der Preis im Bestellformular.
 import type { Board } from '../model'
 import { polyArea } from '../geom'
-import { assemblyKind } from './order'
+import { assemblyKind } from './assembly'
 
 /** Gebühren und Staffelwerte in US-Dollar. Quelle: jlcpcb.com (Preisseite, Hilfe „PCB assembly price"), abgelesen 12/2026. */
 export const JLC_PRICES = {

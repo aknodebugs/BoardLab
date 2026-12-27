@@ -1684,9 +1684,11 @@ export function App() {
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
   useEffect(() => {
     const v = verdict.data; if (!v || counts?.failed) return
+    // Während neu gerechnet wird, zeigt der Schritt kein altes Grün
+    if (verdict.busy && v.verdict === 'bestellfertig') { setStepSt(s => ({ ...s, bom: { k: 'open', t: 'Gesamturteil wird neu gerechnet' } })); return }
     const k = v.verdict === 'nicht fertig' ? 'bad' : v.verdict === 'fast fertig' ? 'warn' : 'ok'
     setStepSt(s => ({ ...s, bom: { k, t: `Gesamturteil: ${v.verdict}` }, ...(k === 'bad' || s.checks?.k === 'ok' ? { checks: { k, t: `Gesamturteil: ${v.verdict}${s.checks?.k !== 'ok' && s.checks ? `, ${s.checks.t}` : ''}` } } : {}) }))
-  }, [verdict.data, counts])
+  }, [verdict.data, verdict.busy, counts])
   const electrics = useElectrics(preview ? null : board, curOpts, [curFresh, curResults, flowRes])
   // Strom je Bahn und Via: eigene Rechnung, sonst die des Leistungsteils aus dem Hintergrund
   const viaFlows = useMemo(() => {

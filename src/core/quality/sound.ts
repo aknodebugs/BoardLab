@@ -33,7 +33,7 @@ const isHole = (f: Footprint) => /MountingHole/i.test(`${f.lib} ${f.props.Footpr
 /** Bauteile und Löcher, die ganz neben der Platine liegen */
 export function besideBoard(b: Board): string[] {
   const o = b.outline[0]; if (!o || o.length < 3) return []
-  const on = (p: { x: number; y: number }) => pointInPoly(p.x, p.y, o)
+  const on = (p: { x: number; y: number }) => pointInPoly(p.x, p.y, o) && !b.outline.slice(1).some(h => h.length > 2 && pointInPoly(p.x, p.y, h))
   return b.footprints.filter(f => (f.pads.some(p => p.net > 0) || isHole(f)) && !on(f.at) && !f.pads.some(p => on(p.at))).map(f => f.ref || 'Loch').sort(natural)
 }
 
@@ -77,7 +77,7 @@ export function unknownOutputs(b: Board): { ref: string; text: string }[] {
 }
 
 /** Ratschläge: gut zu wissen, aber kein Grund, eine Bestellung aufzuhalten. Alle anderen Warnungen heißen „so geht es vermutlich nicht". */
-const ADVICE = new Set(['mlcc-dc-bias', 'cable-tvs', 'reverse-polarity', 'aled-cap', 'tantal-hotplug', 'schottky-leak', 'esp32-adc', 'esp32-adc2', 'pin-cap', 'supply-cap', 'i2c-address'])
+const ADVICE = new Set(['mlcc-dc-bias', 'cable-tvs', 'reverse-polarity', 'aled-cap', 'tantal-hotplug', 'schottky-leak', 'esp32-adc', 'esp32-adc2', 'pin-cap', 'supply-cap'])
 
 /** „… bei höchstens 13,5 A (93 %)“: Die Reserve ist klein, die Grenze aber eingehalten. Das steht bei den Befunden und hält nichts auf */
 const inLimit = (title: string) => { const m = /\((\d+) %\)$/.exec(title); return !!m && +m[1] <= 100 }

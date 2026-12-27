@@ -2,7 +2,7 @@
 // Kupfer, für automatisch und von Hand verlegte Platinen gleich. Die Zielbereiche sind Richtwerte aus der Verteilung
 // menschlicher Platinen (Messung vom 25.12.2026), keine Norm. Netze mit großer Fläche (Masse, Versorgungsebene) zählen nicht
 // als Bahnen: Ihre Stücke sind Anbindungen.
-import type { Board, Footprint, Vec2 } from '../model'
+import { viaOn, type Board, type Footprint, type Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
 import { rulesOf } from '../rules'
 import { clean, crosses, D, de, inZone, isSlowPair, isUsb2Pair, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
@@ -212,7 +212,7 @@ export function routeMetrics(board: Board): RouteMetrics {
   const pairList: PairInfo[] = []
   for (const { pair, p, n, listed } of pairsOf(board, rules)) {
     const P = segs.get(p) ?? [], N = segs.get(n) ?? [], lp = P.reduce((s, x) => s + x.len, 0), ln = N.reduce((s, x) => s + x.len, 0); if (lp <= 3 || ln <= 3) continue
-    const lim = Math.max(0.35, pair.gap * 1.5), ni = new SegIndex(N, 1); let c = 0, worst = 0, at = P[0].a
+    const lim = Math.max(0.35, pair.gap * 1.5), ni = new SegIndex(N, Math.max(1, lim + (Math.max(...P.map(x => x.w)) + Math.max(...N.map(x => x.w))) / 2)); let c = 0, worst = 0, at = P[0].a
     for (const s of P) { const k = Math.max(1, Math.round(s.len / 0.2)); let off = 0; for (let i = 0; i < k; i++) { const m = lerp(s.a, s.b, (i + 0.5) / k); if (ni.at(s.layer, m).some(o => distToSegment(m, o.a, o.b) - o.w / 2 - s.w / 2 < lim)) c += s.len / k; else off += s.len / k } if (off > worst) { worst = off; at = mid(s.a, s.b) } }
     const via = (x: number) => (viasOf.get(x) ?? []).length
     // Zwei Pads desselben Netzes am selben Bauteil: Die Strecke dazwischen gibt das Bauteil vor, kein Layout könnte sie koppeln
@@ -260,13 +260,15 @@ export function looseEnds(board: Board, segs = segsByNet(board), pads = netInfo(
   for (const [n, S] of segs) {
     const net = clean(board.nets[n]), ps = pads.get(n) ?? [], vs = vias(n), zs = board.zones.filter(z => z.net === n && z.filled), ix = new SegIndex(S, 0.1)
     const isLoose = (s: Seg, p: Vec2) => !ps.some(x => x.layers.has(s.layer) && (pointInPoly(p.x, p.y, x.poly) || x.poly.some((q, i) => distToSegment(p, q, x.poly[(i + 1) % x.poly.length]) <= s.w / 2)))
-      && !vs.some(v => D(v.at, p) <= v.d / 2 + s.w / 2) && !ix.at(s.layer, p).some(o => o !== s && distToSegment(p, o.a, o.b) <= (o.w + s.w) / 2 - 1e-3 && !(D(o.a, s.a) + D(o.b, s.b) < 1e-3 || D(o.a, s.b) + D(o.b, s.a) < 1e-3)) && !zs.some(z => z.layer === s.layer && inZone(z, p))
+      && !vs.some(v => viaOn(v, s.layer, board) && D(v.at, p) <= v.d / 2 + s.w / 2) && !ix.at(s.layer, p).some(o => o !== s && distToSegment(p, o.a, o.b) <= (o.w + s.w) / 2 - 1e-3 && !(D(o.a, s.a) + D(o.b, s.b) < 1e-3 || D(o.a, s.b) + D(o.b, s.a) < 1e-3)) && !zs.some(z => z.layer === s.layer && inZone(z, p))
     for (const s of S) for (const p of [s.a, s.b]) if (isLoose(s, p)) out.push({ at: p, refs: [], net, layer: s.layer, value: r2(s.len, 1), text: `${net}: Bahn endet ohne Anschluss` })
     if (ground.has(n) || plane.has(n)) continue
     for (const v of vs) {
       if (v.stitch) continue
       const on = new Set<string>(S.filter(s => distToSegment(v.at, s.a, s.b) <= (v.d + s.w) / 2 - 1e-3).map(s => s.layer)); zs.forEach(z => { if (inZone(z, v.at)) on.add(z.layer) })
       ps.forEach(x => { if (pointInPoly(v.at.x, v.at.y, x.poly)) x.layers.forEach(l => on.add(l)) })
+      // ein verdecktes Via erreicht nur seine eigenen Lagen
+      for (const l of on) if (!viaOn(v, l, board)) on.delete(l)
       if (on.size < 2) out.push({ at: v.at, refs: [], net, value: 0.1, text: `${net}: Via verbindet nichts (nur ${on.size === 1 ? 'eine Lage' : 'sich selbst'} angeschlossen)` })
     }
   }

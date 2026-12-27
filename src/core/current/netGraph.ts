@@ -39,7 +39,7 @@ interface Way { pts: Vec2[]; cum: number[]; st: { s: number; n: number }[] }
  * Leitungsnetze der genannten Netze aus den Berührungen des Kupfers (analyzeCopper). rho in Ω·m, plating in mm,
  * cap = Belastbarkeit einer Bahn in A.
  */
-export function netGraphs(board: Board, copper: Copper, nets: Set<number>, rho: number, plating: number, cap: (track: number) => number): Map<number, NetGraph> {
+export function netGraphs(board: Board, copper: Copper, nets: Set<number>, rho: number, plating: number, cap: (track: number) => number, /** Belastbarkeit eines Vias in A; ohne Angabe zählt es als unbegrenzt */ viaCap: (via: number) => number = () => Infinity): Map<number, NetGraph> {
   const { owners, pairs } = copper, out = new Map<number, NetGraph>(), depth = layerDepths(board)
   for (const n of nets) out.set(n, { nodes: 0, edges: [], pads: [], zone: false })
   const add = (g: NetGraph) => g.nodes++
@@ -101,8 +101,8 @@ export function netGraphs(board: Board, copper: Copper, nets: Set<number>, rho: 
   }
   for (const [oi, h] of holes) {
     const v = board.vias[owners[oi].i], g = out.get(owners[oi].net)!, L = [...h.keys()].sort((a, b) => a - b), area = barrelCopper(v.drill, plating)
-    // ohne Hülse (Bohrung 0) verbindet das Via nichts; Belastbarkeit der Vias ist ein Richtwert und zählt hier nicht
-    if (area > 0) for (let i = 1; i < L.length; i++) g.edges.push({ a: h.get(L[i - 1])!, b: h.get(L[i])!, r: rho * 1e3 * Math.abs(depth[L[i]] - depth[L[i - 1]]) / area, cap: Infinity })
+    // ohne Hülse (Bohrung 0) verbindet das Via nichts
+    if (area > 0) for (let i = 1; i < L.length; i++) g.edges.push({ a: h.get(L[i - 1])!, b: h.get(L[i])!, r: rho * 1e3 * Math.abs(depth[L[i]] - depth[L[i - 1]]) / area, cap: viaCap(owners[oi].i) })
   }
   return out
 }

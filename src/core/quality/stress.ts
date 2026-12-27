@@ -7,7 +7,7 @@ import { isPin } from '../model'
 import type { Board, Footprint, Vec2 } from '../model'
 import { ipc2221Current } from '../checks'
 import { analyzeCopper } from '../edit/copper'
-import { VIA_PLATING, netCurrents } from '../current/ampacity'
+import { VIA_PLATING, netCurrents, viaCurrent } from '../current/ampacity'
 import { foil } from '../current/barrel'
 import { maxThrough, netGraphs, type NetGraph } from '../current/netGraph'
 import { neckSegments } from '../drc'
@@ -19,6 +19,7 @@ import { faradOf, ohmOf, resolvePart, type PartLibrary } from '../parts/resolve'
 import { ambientOf, deratingChecks, fetChannel, fetNets, isFet, limitCtx, limitTitle, prefix, railLoad, ratedVolts, show, type LimitCheck, type LimitCtx } from '../review/derating'
 import { CABLE, ENTRY_TEXT, firstStage, fuseRating, galvanicGroups, isPtc, powerChecks, powerEntries, contactRating, type PowerEntry } from '../review/power'
 import { CHARGER_RE } from '../review/chipTables'
+import { relayCoils } from '../review/coil'
 import { diodeEnds, isLedPart } from '../review/diodes'
 import { polarityFet } from '../review/feeds'
 import { isConnector } from '../review/mate'
@@ -110,7 +111,7 @@ function run(raw: Board, o: StressOptions): StressResult {
   const carries = (n: number, rise: number): number | undefined => {
     if (!board.tracks.some(t => t.net === n) && !board.zones.some(z => z.net === n)) return undefined
     const k = `${n}|${rise}`; let g = graphs.get(k)
-    if (!g) { copper ??= analyzeCopper(board, 1e-3); graphs.set(k, g = netGraphs(board, copper, new Set([n]), rhoCu(60), VIA_PLATING, i => { const t = board.tracks[i], w = necks.has(i) ? Math.max(t.w, wide.get(t.net) ?? 0) : t.w; return ipc2221Current(w, foil(board, t.layer), rise, outer(t.layer)) })) }
+    if (!g) { copper ??= analyzeCopper(board, 1e-3); graphs.set(k, g = netGraphs(board, copper, new Set([n]), rhoCu(60), VIA_PLATING, i => { const t = board.tracks[i], w = necks.has(i) ? Math.max(t.w, wide.get(t.net) ?? 0) : t.w; return ipc2221Current(w, foil(board, t.layer), rise, outer(t.layer)) }, i => viaCurrent(board.vias[i].drill, rise))) }
     const x = maxThrough(g.get(n)!, 60); return x === null ? undefined : x
   }
   const hot = TG - amb, weakest = (nets: number[]) => { let w: { n: number; a: number } | undefined, blind = 0; for (const n of nets) { if (c.on(n).length < 2) continue; const a = carries(n, hot); if (a === undefined) blind++; else if (!w || a < w.a) w = { n, a } } return { w, blind } }
@@ -295,14 +296,15 @@ function run(raw: Board, o: StressOptions): StressResult {
           const rs = b.set ? c.on(b.set.net).filter(q => prefix(q.f) === 'R' && c.far(q.f, b.set!.net).some(c.gnd)).map(q => ohmOf(q.f)) : [], direct = !!b.set && c.gnd(b.set.net), title = `Motor an ${outs.map(c.name).join(' und ')} blockiert`
           if (direct || !rs.length || rs.some(r => !r)) { add({ ...S, title, state: 'nicht geprüft', how: direct ? `Die Strombegrenzung von ${label(f)} ist nicht beschaltet (${c.roles(f).get(b.set!.num)} an Masse).` : 'Widerstand der Strombegrenzung nicht lesbar.', source: b.src, missing: direct ? 'Anlaufstrom des Motors' : 'Wert des Widerstands für die Strombegrenzung' }); continue }
           const i = b.k(1 / rs.reduce((s, r) => s! + 1 / r!, 0)!), j = c.on(outs[0]).map(q => q.f).find(q => isConnector(q)), cr = j && contactRating(c, j, c.pk(j).kind === 'terminal' ? 'klemme' : undefined), caps = outs.map(n => carries(n, 20)), cu = caps.some(x => x === undefined) ? undefined : Math.min(...caps as number[])
-          const lim = Math.min(cu ?? Infinity, cr?.a ?? Infinity), who = lim === cr?.a ? `Kontakt von ${j!.ref}` : 'Bahn', how = `${label(f)} begrenzt den Motorstrom auf ${show(i, 'A')}. ${Number.isFinite(lim) ? `Schwächste Stelle: ${who} mit ${lim >= 60 ? 'über 60 A' : show(lim, 'A')}.` : ''}`
+          const lim = Math.min(cu ?? Infinity, cr?.a ?? Infinity), who = lim === cr?.a ? `Kontakt von ${j!.ref}` : 'Bahn oder Via', how = `${label(f)} begrenzt den Motorstrom auf ${show(i, 'A')}. ${Number.isFinite(lim) ? `Schwächste Stelle: ${who} mit ${lim >= 60 ? 'über 60 A' : show(lim, 'A')}.` : ''}`
           add({ ...S, title, refs: [f.ref, ...(j ? [j.ref] : [])], state: lim < i ? 'hält nicht' : cu === undefined ? 'nicht geprüft' : 'hält', value: i, limit: Number.isFinite(lim) ? Math.min(lim, 60) : undefined, how, source: `${b.src}; IPC-2221 mit 20 K${cr ? `; ${cr.from}` : ''}`, missing: lim >= i && cu === undefined ? 'Belastbarkeit der Bahnen (nicht verlegt)' : undefined })
         }
       } else if (/^(K|RL|RLY|REL)$/.test(prefix(f))) {
         const m = relayModel(`${f.value} ${f.lib.split(':').pop()}`), coil = f.pads.filter(p => isPin(p) && p.net).find(p => c.on(p.net).some(q => q.f !== f && isFet(c, q.f) && fetNets(c, q.f).d === p.net)), sw = coil && c.on(coil.net).find(q => q.f !== f && isFet(c, q.f))!.f
         if (!sw) continue
-        const id = c.data(sw)?.idMax, u = Math.max(0, ...c.nets(f).map(n => c.v(n) ?? 0)), i = m && u ? u / m.r : undefined, src = m?.par.R.src ?? 'Datenblatt des Relais nötig'
-        add({ ...S, title: `Spule von ${f.ref} dauernd an`, refs: [f.ref, sw.ref], state: i === undefined || !id ? 'nicht geprüft' : i <= id ? 'hält' : 'hält nicht', value: i, limit: id, how: i !== undefined ? `${show(u, 'V')} an ${show(m!.r, 'Ω')} Spulenwiderstand; ${label(sw)} schaltet ${id ? show(id, 'A') : 'unbekannt viel'}.` : 'Spulenwiderstand nicht bekannt.', source: src, missing: i === undefined ? `Spulenwiderstand von ${f.value}` : !id ? `Drainstrom von ${sw.value}` : undefined })
+        // Spannung an der Spule, nicht an den Kontakten; ist die Schiene nicht eindeutig, bleibt sie offen
+        const rail = relayCoils(c).find(x => x.f === f)?.rail, id = c.data(sw)?.idMax, u = rail ? c.v(rail) ?? 0 : 0, i = m && u ? u / m.r : undefined, src = m?.par.R.src ?? 'Datenblatt des Relais nötig'
+        add({ ...S, title: `Spule von ${f.ref} dauernd an`, refs: [f.ref, sw.ref], state: i === undefined || !id ? 'nicht geprüft' : i <= id ? 'hält' : 'hält nicht', value: i, limit: id, how: i !== undefined ? `${show(u, 'V')} an ${show(m!.r, 'Ω')} Spulenwiderstand; ${label(sw)} schaltet ${id ? show(id, 'A') : 'unbekannt viel'}.` : m ? 'Versorgung der Spule nicht erkennbar.' : 'Spulenwiderstand nicht bekannt.', source: src, missing: i === undefined ? m ? `Spannung an der Spule von ${f.ref}` : `Spulenwiderstand von ${f.value}` : !id ? `Drainstrom von ${sw.value}` : undefined })
       } else if (!c.isIC(f) && isFet(c, f) && fetChannel(c, f) !== 'P') {
         const x = fetNets(c, f); if (!x.sure || !x.d || !x.s || !c.gnd(x.s) || !/MOT|FAN|L(Ü|UE)FTER|PUMP|VENTIL|VALVE|SOLENOID/i.test(`${netLeaf(board.nets[x.d])} ${c.on(x.d).filter(q => isConnector(q.f)).map(q => q.f.value).join(' ')}`)) continue
         add({ ...S, title: `Last an ${c.name(x.d)} blockiert`, state: 'nicht geprüft', limit: c.data(f)?.idMax, how: `${label(f)} schaltet die Last ohne Strombegrenzung; ein blockierter Motor zieht ein Mehrfaches seines Nennstroms.`, source: 'Datenblatt des Motors', missing: 'Anlaufstrom des Motors' })

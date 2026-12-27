@@ -15,8 +15,9 @@ const SMALL = new Set<string>(['led', 'button', 'size'])
 /** Auftrag aus der Platine: unbestätigte Annahmen und nicht Umgesetztes. Angaben des Aufrufers gehen vor. */
 export function boardRelease(board: Board, o: ReleaseInput = {}): ReleaseState {
   const d = board.design; if (!d) return releaseState(board, o)
+  // Steht eine Abweichung trotz Freigabe wieder in der Liste, ist sie schlechter geworden: Dann deckt die Freigabe auch die mit entschiedenen Punkte nicht mehr
   // Bewusste Abweichungen stehen mit eigenem Satz da, nicht noch einmal als „nicht umgesetzt"; Hingenommenes gar nicht mehr
-  const devs = (wishDeviations(board) ?? []).filter(x => x.key !== 'blind'), weak = devs.filter(x => x.key === 'weaker'), hard = devs.filter(x => !isSoft(x)), settled = (board.settled ?? []).map(x => x.key)
+  const devs = (wishDeviations(board) ?? []).filter(x => x.key !== 'blind'), weak = devs.filter(x => x.key === 'weaker'), hard = devs.filter(x => !isSoft(x)), settled = (board.settled ?? []).filter(x => !devs.some(d => d.id === (x.of ?? x.key))).map(x => x.key)
   const all = o.task?.open ?? d.open.map(x => x.split(': ')[0]), open = all.filter(x => !weak.some(w => means(w, x)) && !settled.includes(pointKey(x)))
   const task = open.length === all.length ? o.task ?? { complete: !open.length, open, text: open.length ? `Auftrag teilweise umgesetzt, offen: ${open.join(', ')}` : 'Auftrag umgesetzt, soweit erkannt' }
     : { complete: !open.length, open, text: `${open.length ? `Auftrag teilweise umgesetzt, offen: ${open.join(', ')}` : 'Auftrag umgesetzt, soweit erkannt'}; bewusst anders: ${weak.map(x => x.text).join(', ') || 'mit Begründung hingenommen'}` }
@@ -62,17 +63,18 @@ export function revokePoints(board: Board, keys: readonly string[]): { board: Bo
   return { removed: out.filter(s => !s.of).map(s => s.text ?? s.key), board: out.length ? { ...bare, ...(rest.length ? { settled: rest } : {}), ...(board.design ? { design: { ...board.design, assumptions: board.design.assumptions.filter(a => !notes.includes(a)) } } : {}) } : board }
 }
 /** So wird ein Punkt einzeln freigegeben */
-export const singleWay = (points: readonly Pick<OpenPoint, 'key' | 'text'>[]): string => `Fehlende Spannung, Strom oder Hauptfunktion gibt nur der Nutzer einzeln frei, jeden Punkt mit eigener Begründung: ${points.map(p => `${p.text}: accept_warning action "accept", keys [${JSON.stringify(p.key)}], reason "…"`).join('; ')}`
+export const singleWay = (points: readonly Pick<OpenPoint, 'key' | 'text'>[]): string => `Fehlende Spannung, Strom, Hauptfunktion oder Schutz gibt nur der Nutzer einzeln frei, jeden Punkt mit eigener Begründung: ${points.map(p => `${p.text}: accept_warning action "accept", keys [${JSON.stringify(p.key)}], reason "…"`).join('; ')}`
 /** Kleinere Abweichungen vom Wunsch auf einmal freigeben. Fehlende Spannung, Strom und Hauptfunktionen bleiben offen (left) */
 export function acceptWish(board: Board, reason: string, decide: readonly OpenPoint[] = boardRelease(board).decide): { board: Board; accepted: string[]; left: OpenPoint[] } {
   const all = decide.filter(p => p.way === 'wish'), l = all.filter(p => !p.single), left = all.filter((p, i) => p.single && all.findIndex(q => q.key === p.key) === i); if (!all.length) throw new Error('Keine Abweichung vom Wunsch, die sich freigeben lässt.')
   if (!l.length) throw new Error(`Nichts freigegeben. ${singleWay(left)}`)
   return { ...acceptPoints(board, l, reason), left }
 }
-/** Alle Gefahren auf einmal hinnehmen. Sperren und Abweichungen vom Wunsch bleiben. */
-export function acceptRisk(board: Board, reason: string, decide: readonly OpenPoint[] = boardRelease(board).decide): { board: Board; accepted: string[] } {
-  const l = decide.filter(p => p.way === 'risk'); if (!l.length) throw new Error('Kein Risiko offen, das sich hinnehmen lässt.')
-  return acceptPoints(board, l, reason)
+/** Gefahren auf einmal hinnehmen. Fehlender Schutz (Sicherung, Verpolung, Netzspannung …) bleibt offen (left), ebenso Sperren und Abweichungen vom Wunsch. */
+export function acceptRisk(board: Board, reason: string, decide: readonly OpenPoint[] = boardRelease(board).decide): { board: Board; accepted: string[]; left: OpenPoint[] } {
+  const all = decide.filter(p => p.way === 'risk'), l = all.filter(p => !p.single), left = all.filter((p, i) => p.single && all.findIndex(q => q.key === p.key) === i); if (!all.length) throw new Error('Kein Risiko offen, das sich hinnehmen lässt.')
+  if (!l.length) throw new Error(`Nichts freigegeben. ${singleWay(left)}`)
+  return { ...acceptPoints(board, l, reason), left }
 }
 /** Punkte zu den Schlüsseln aus der Liste: ganz oder am Anfang gleich, aber eindeutig */
 export function pick<T extends { key: string; text?: string }>(list: readonly T[], keys: readonly string[]): { hits: T[]; bad: string[] } {

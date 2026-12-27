@@ -1,0 +1,74 @@
+// „Bestellfertig" darf nichts verschweigen: gescheiterte oder ausgefallene Prüfungen, zu breite Freigaben, Vias als Engstelle.
+//   npx tsx tests/urteilSicher.ts
+import { buildWish, WISHES } from '../tools/bench-design'
+import { orderCheck, type OrderItem, type OrderResult } from '../src/core/export/order'
+import type { Board } from '../src/core/model'
+import { layoutQuality } from '../src/core/quality/quality'
+import { probeMarks, probeWaived, releaseState, type OpenPoint } from '../src/core/quality/release'
+import { soundness } from '../src/core/quality/sound'
+import { stressTest, type Probe } from '../src/core/quality/stress'
+import { acceptPoints, acceptRisk } from '../src/core/quality/verdict'
+import type { ReviewFinding } from '../src/core/review/review'
+import { muster } from './golden/boards'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+const auf = (n: string, tu?: (b: Board) => void) => { const b = muster(n).board; tu?.(b); return b }
+
+console.log('Gescheiterte und ausgefallene Prüfungen')
+{
+  const s = buildWish(WISHES['usb-led']), b: Board = { ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: Math.min(k.current, 0.25) } : k) } }
+  const q = layoutQuality(b), layout = { ...q, score: 90, parts: q.parts.map(p => ({ ...p, score: p.score === null ? null : 90 })) }, task = { complete: true, open: [], text: 'alles' }
+  const all = orderCheck(b).areas.map(a => ({ ...a, state: 'pass' as const })), order = (items: OrderItem[], areas: OrderResult['areas'] = all): OrderResult => ({ ...orderCheck(b), level: 'ok', items, areas }), run = (o: OrderResult, x = b) => releaseState(x, { order: o, task, layout })
+  const clean = run(order([])); ok(clean.verdict === 'bestellfertig' && !clean.pending.length && !/noch offen/.test(clean.text), `ohne Befund: ${clean.text}`)
+  const cases: [string, OrderItem][] = [
+    ['zu wenig Bestand', { level: 'warn', id: 'stock-short', area: 'stock', fails: true, title: 'Bestand reicht nicht für die Stückzahl', detail: 'C1: 3 von 10' }],
+    ['Soll/Ist-Prüfung nicht erfüllt', { level: 'warn', id: 'sim-check', area: 'checks', fails: true, title: 'Prüfung nicht erfüllt: 3,3 V', detail: '2,9 V' }],
+    ['Warnung der Fertigung', { level: 'warn', id: 'dfm-warn', area: 'rules', title: 'Fertigung und Bestückung: 1 Warnung', detail: 'x' }],
+    ['Regeln unter der Fertigungsgrenze', { level: 'warn', id: 'below-fab', area: 'rules', title: 'Regeln unter der Fertigungsgrenze', detail: 'x' }]]
+  for (const [was, item] of cases) { const r = run(order([item])); ok(r.verdict === 'fast fertig' && r.todo.some(t => t.includes(item.title)), `${was} hält „bestellfertig" auf`) }
+  ok(run(order([{ level: 'warn', id: 'both-sides', area: 'placement', title: 'SMD-Bauteile auf beiden Seiten', detail: '' }])).verdict === 'bestellfertig', 'eine bloße Auskunft hält nicht auf')
+  const late = run(order([], all.map(a => a.id === 'files' ? { ...a, state: 'unknown' as const, text: 'Noch nicht erzeugt' } : a)))
+  ok(late.verdict === 'bestellfertig' && late.pending.length === 1 && /Vor dem Bestellen noch offen: /.test(late.text), `Dateien nie erzeugt: ${late.text}`)
+  const r = releaseState(b, { order: order([]), task, layout, stress: null })
+  ok(r.verdict === 'fast fertig' && r.decide.some(p => p.key === 'Belastungsprobe ausgefallen'), 'ausgefallene Belastungsprobe hält auf')
+}
+
+console.log('Freigaben decken nur, was gemeint war')
+{
+  const w = (o: object) => ({ waivers: [{ key: 'x', area: 'review', kind: 'cap-voltage', title: 't', reason: 'weil', date: '', ...o }] }) as unknown as Board, p = (...refs: string[]) => ({ rule: 'cap-voltage', refs })
+  ok(probeWaived(w({ objs: ['C1', 'U1'] }), p('C1')), 'dasselbe Teil: gedeckt')
+  ok(!probeWaived(w({ objs: ['C1', 'U1'] }), p('U1', 'Q9')) && !probeWaived(w({}), p('C1')) && !probeWaived(w({ area: 'drc', objs: ['C1'] }), p('C1')), 'andere Stelle, ohne Teile oder aus einer anderen Prüfung: nicht gedeckt')
+  const pt = (key: string, single?: boolean): OpenPoint => ({ text: key, way: 'risk', key, ...(single ? { single } : {}) }), b = auf('buck')
+  const r = acceptRisk(b, 'geprüft', [pt('Kleinkram'), pt('Eingangssicherung fehlt', true)])
+  ok(r.accepted.join() === 'Kleinkram' && r.left.length === 1, 'fehlender Schutz geht nicht in einer Sammelfreigabe unter')
+  let no = ''; try { acceptRisk(b, 'geprüft', [pt('Eingangssicherung fehlt', true)]) } catch (e) { no = String(e) } ok(/einzeln/.test(no), 'nur Schutz offen: Meldung nennt den Weg einzeln')
+  ok(acceptPoints(b, [pt('Eingangssicherung fehlt', true)], 'Sicherung im Kabel').accepted.length === 1, 'einzeln geht es')
+}
+
+console.log('Schlechter als freigegeben')
+{
+  const m = (value: number) => Object.values(probeMarks({ dir: 'min', unit: 'V', value, limit: 5, refs: ['U1'] } as unknown as Probe))[0]
+  ok(m(1) > m(4) && m(0) > m(0.001) && m(-1) > m(0), 'kleinste Spannung: 0 V und verpolt zählen schlimmer als jeder Rest')
+}
+
+console.log('Vias und Spulen')
+{
+  const via = (drill: number) => stressTest(auf('motor', b => { const n = b.nets.indexOf('OUT1'), t = b.tracks.filter(t => t.net === n).sort((x, y) => Math.hypot(y.b.x - y.a.x, y.b.y - y.a.y) - Math.hypot(x.b.x - x.a.x, x.b.y - x.a.y))[0]
+    // Die Bahn läuft in der Mitte über die andere Lage: zwei Vias tragen den ganzen Motorstrom
+    const m = (k: number) => ({ x: t.a.x + (t.b.x - t.a.x) * k, y: t.a.y + (t.b.y - t.a.y) * k }), layer = t.layer === 'F.Cu' ? 'B.Cu' : 'F.Cu', v = (k: number) => ({ layers: ['F.Cu', 'B.Cu'], at: m(k), d: drill + 0.3, drill, net: n }) as unknown as Board['vias'][number]
+    b.tracks = b.tracks.filter(x => x !== t).concat({ ...t, b: m(0.3) }, { ...t, layer, a: m(0.3), b: m(0.7) }, { ...t, a: m(0.7) }); b.vias.push(v(0.3), v(0.7)) })).probes.find(p => /^Motor an OUT1/.test(p.title))!
+  const small = via(0.2), wide = via(1); ok(small.state === 'hält nicht' && wide.state === 'hält', `Motorstrom über ein einzelnes 0,2-mm-Via: ${small.state}, 1 mm: ${wide.state} (${small.how})`)
+  const coil = (tu?: (b: Board) => void) => stressTest(auf('netz', tu)).probes.find(p => /^Spule/.test(p.title)), base = coil()!, k = auf('netz').footprints.find(f => /^K\d/.test(f.ref))!
+  const high = coil(b => { const f = b.footprints.find(x => x.ref === k.ref)!, on = new Set([...f.pads].map(p => b.nets[p.net])); for (const n of on) if (n && !/5V|GND/i.test(n) && !base.how.includes(n)) b.netVolts = { ...b.netVolts, [n]: { nom: 24, min: 24, max: 24 } } as Board['netVolts'] })
+  ok(!!high && (high.value === undefined || Math.abs(high.value - base.value!) < 1e-6) && high.state !== 'hält nicht', `24 V an den Kontakten ändern den Spulenstrom nicht (${high?.how})`)
+}
+
+console.log('Bus und Ausschnitt')
+{
+  const f = (rule: string): ReviewFinding => ({ severity: 'warn', rule, title: rule, detail: '' }) as ReviewFinding, b = auf('buck')
+  ok(soundness(b, [f('i2c-address'), f('mlcc-dc-bias')]).warnings.map(x => x.rule).join() === 'i2c-address', 'gleiche I²C-Adresse hält auf, ein Ratschlag nicht')
+  const c = b.footprints.find(x => x.pads.some(p => p.net > 0))!, r = 4, xs = c.pads.flatMap(p => [p.at.x, c.at.x]), ys = c.pads.flatMap(p => [p.at.y, c.at.y]), hole = [{ x: Math.min(...xs) - r, y: Math.min(...ys) - r }, { x: Math.max(...xs) + r, y: Math.min(...ys) - r }, { x: Math.max(...xs) + r, y: Math.max(...ys) + r }, { x: Math.min(...xs) - r, y: Math.max(...ys) + r }]
+  ok(soundness({ ...b, outline: [...b.outline, hole] }, []).gates.some(g => g.title === 'Alles liegt auf der Platine' && g.detail.includes(c.ref)), 'Bauteil mitten in einem Ausschnitt liegt nicht auf der Platine')
+}
+console.log(failed ? `\n${failed} Fehler` : '\nUrteil: alles in Ordnung'); process.exit(failed ? 1 : 0)

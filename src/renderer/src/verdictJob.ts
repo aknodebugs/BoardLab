@@ -22,7 +22,7 @@ export interface VerdictView {
   /** was sich mit Begründung freigeben lässt, einzeln */
   points: OpenPoint[]
   score: number | null; parts: { key: string; label: string; score: number | null; detail: string }[]; cappedBy?: string
-  todo: string[]; confirm: string[]; notChecked: string[]; taken: ReleaseState['taken']
+  todo: string[]; confirm: string[]; notChecked: string[]; pending: string[]; taken: ReleaseState['taken']
   items: CritiqueItem[]; rest: number
 }
 export function verdictView({ board, order: o, checks, current }: VerdictInput): VerdictView {
@@ -32,7 +32,7 @@ export function verdictView({ board, order: o, checks, current }: VerdictInput):
   return {
     verdict: s.verdict, text: windowText(s.text), task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: windowText(g.detail) })), wish: wishOpen(board, s.decide).map(windowText), risks: riskOpen(s.decide).map(windowText), points: s.decide,
     score: s.layout.score, parts: s.layout.parts.map(p => ({ key: p.key, label: p.label, score: p.score, detail: p.detail })), ...(s.layout.cappedBy ? { cappedBy: s.layout.cappedBy } : {}),
-    todo: s.todo.map(windowText), confirm: s.confirm.map(windowText), notChecked: s.notChecked.map(windowText), taken: s.taken.map(x => ({ ...x, text: windowText(x.text) })), items, rest
+    todo: s.todo.map(windowText), confirm: s.confirm.map(windowText), notChecked: s.notChecked.map(windowText), pending: s.pending, taken: s.taken.map(x => ({ ...x, text: windowText(x.text) })), items, rest
   }
 }
 
