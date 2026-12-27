@@ -11,7 +11,7 @@ import { neaten, untidy } from '../src/core/edit/route/neat'
 import { planPair, routePairs } from '../src/core/edit/route/pair'
 import { autoRouteNet } from '../src/core/edit/pathfind'
 import { restoreRings } from '../src/core/edit/barrels'
-import { tornPairs, unrouted, workFor, WORK } from '../src/core/edit/routeAll'
+import { routeAll, tornPairs, unrouted, workFor, WORK } from '../src/core/edit/routeAll'
 import { negotiate } from '../src/core/edit/route/negotiate'
 import { trackLen } from '../src/core/edit/lengths'
 import { emptyBoard } from '../src/core/schematic/toBoard'
@@ -42,6 +42,17 @@ console.log('Bohrwand zu fremder Bahn')
   ok(!bad, 'Glätten schiebt keine Bahn an ein Loch heran')
   const r = autoRouteNet(mk(['A', 'B'], [fp('P1', smd('1', 14, 10.75, 1, 0.3)), fp('P2', smd('1', 26, 10.75, 1, 0.3)), fp('J1', thru('1', 20, 10, 2, 1.2, 1))], [], { clearance: 0.1, trackWidth: 0.1 }), 1, { w: 0.2, via: { d: 0.6, drill: 0.3 } })
   ok(!r.open && !kinds(r.board, 'holeCu').length, 'auch die Wegsuche geht mit Abstand um die Bohrung herum')
+}
+
+console.log('Sperrfläche nur für Bahnen auf Innenlagen')
+{
+  // Trennung unter Optokopplern: innen weder Bahn noch Fläche, ein Via darf aber hindurch
+  const L4 = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], area = [P(5, 5), P(35, 5), P(35, 25), P(5, 25)], cut = (layer: string, bans: string[]) => ({ layer, poly: area, bans }) as unknown as NonNullable<Board['pourCutouts']>[number]
+  const b = (cuts: NonNullable<Board['pourCutouts']>) => mk(['A'], [], [], {}, { copperLayers: L4, pourCutouts: cuts }), via = { at: P(20, 15), d: 0.6, drill: 0.3, net: 1 }, inner = b(['In1.Cu', 'In2.Cu'].map(l => cut(l, ['track', 'pour'])))
+  ok(new Clearance(inner).viaFree(via.at, 0.6, 0.3, 1) && !new Clearance(inner).free('In1.Cu', P(10, 15), P(30, 15), 0.2, 1) && !kinds({ ...inner, vias: [via] }, 'keepout').length, 'Via erlaubt, Bahn auf der Innenlage nicht – wie in der Regelprüfung')
+  ok(!new Clearance(b([cut('*', ['track', 'pour'])])).viaFree(via.at, 0.6, 0.3, 1) && !new Clearance(b([cut('In1.Cu', ['via'])])).viaFree(via.at, 0.6, 0.3, 1), 'gesperrte Vias und Sperren über alle Lagen gelten weiter')
+  const wall = mk(['A', 'B'], [fp('P1', smd('1', 8, 15, 1, 0.6)), fp('P2', smd('1', 32, 15, 1, 0.6)), fp('W', smd('1', 20, 15, 2, 0.6, 29))], [], {}, { copperLayers: L4, pourCutouts: ['In1.Cu', 'In2.Cu'].map(l => cut(l, ['track', 'pour'])) }), r = routeAll(wall, { width: () => 0.25, via: { d: 0.6, drill: 0.3 }, engine: 'neu', nets: [1] })
+  ok(!r.open && r.board.vias.length >= 2 && !runDrc(r.board).violations.some(v => v.severity === 'error' && v.kind !== 'open'), `mit Vias unter einer Sperre der Innenlagen hindurch verlegt (${r.board.vias.length} Vias)`)
 }
 
 console.log('Glätten lässt feste Bahnen in Ruhe')

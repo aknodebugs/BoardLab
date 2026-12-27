@@ -10,7 +10,7 @@ import { isPadVia } from '../../drc'
 import { freeCopper } from '../freeCopper'
 
 /** Hindernis: Linienzug (oder gefülltes Vieleck) mit halber Breite r; need = verlangter Abstand, wenn er fest ist */
-interface Obs { net: number; layers: number; pts: Vec2[]; /** Löcher einer gefüllten Fläche */ holes?: Vec2[][]; closed: boolean; fill: boolean; r: number; /** Wärmevia im Pad: zählt beim Fertiger als Via */ small?: boolean; need?: (net: number) => number; hole?: number; track?: Track; via?: Via; box: [number, number, number, number] }
+interface Obs { net: number; layers: number; pts: Vec2[]; /** Löcher einer gefüllten Fläche */ holes?: Vec2[][]; closed: boolean; fill: boolean; r: number; /** Wärmevia im Pad: zählt beim Fertiger als Via */ small?: boolean; /** Sperrfläche einzelner Lagen nur für Bahnen: ein Via darf hindurch */ run?: boolean; need?: (net: number) => number; hole?: number; track?: Track; via?: Via; box: [number, number, number, number] }
 const CELL = 2, EPS = 1e-6
 
 export class Clearance {
@@ -55,7 +55,7 @@ export class Clearance {
     }
     for (const g of freeCopper(b)) { const ls = g.layers.reduce((m, l) => m | 1 << l, 0), n = (m: number) => g.nets.has(m) ? -1e3 : need(0)(m); if (g.poly) this.put({ net: -3, layers: ls, pts: g.poly, closed: true, fill: true, r: 0, need: n }); for (const s of g.segs) this.put({ net: -3, layers: ls, pts: [s.a, s.b], closed: false, fill: false, r: s.r, need: n }) }
     for (const loop of b.outline) this.put({ net: -2, layers: all, pts: loop, closed: true, fill: false, r: 0, need: () => rules.edge })
-    for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track')) this.put({ net: -2, layers: k.layer === '*' ? all : this.bit(k.layer), pts: k.poly, closed: true, fill: true, r: 0, need: () => 0 })
+    for (const k of b.pourCutouts ?? []) if (k.poly.length >= 3 && isBanned(k, 'track')) this.put({ net: -2, layers: k.layer === '*' ? all : this.bit(k.layer), pts: k.poly, closed: true, fill: true, r: 0, need: () => 0, run: k.layer !== '*' })
     for (const s of shellAreas(b)) this.put({ net: -2, layers: this.bit(s.layer), pts: s.poly, closed: true, fill: true, r: 0, need: m => s.nets.has(m) ? -1e3 : 0 })
     // Sperrflächen nur für Vias (Kühlpad-, Näh- und Lagenwechsel-Vias)
     this.noVia = (b.pourCutouts ?? []).filter(k => k.poly.length >= 3 && isBanned(k, 'via'))
@@ -85,7 +85,7 @@ export class Clearance {
     const R = w / 2 + this.reach + cap, box = [Math.min(a.x, b.x) - R, Math.min(a.y, b.y) - R, Math.max(a.x, b.x) + R, Math.max(a.y, b.y) + R], id = ++this.seen
     let best = cap
     this.each(box, k => { for (const o of this.cells.get(k) ?? []) {
-      if (this.stamp.get(o) === id || best < -1 || (skip && o.via === skip)) continue
+      if (this.stamp.get(o) === id || best < -1 || (skip && o.via === skip) || (drill > 0 && o.run)) continue
       this.stamp.set(o, id)
       if (o.box[0] > box[2] || o.box[2] < box[0] || o.box[1] > box[3] || o.box[3] < box[1]) continue
       // gleiche Lage – oder eine andere, über die hinweg die beiden Netze getrennt bleiben
