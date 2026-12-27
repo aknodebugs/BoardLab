@@ -78,7 +78,8 @@ const OUTS: { re: RegExp; pin: RegExp; name: string; i?: [number, number]; max?:
   { re: /DRV8871/i, pin: /^OUT[12]$/, name: 'DRV8871', i: [3.7, 6.4], how: 'schaltet nach 1,5 µs alle Transistoren ab und versucht es alle 3 ms erneut', src: gelesen('TI DRV8871 (SLVSCY9B)', 'IOCP, tOCP, tRETRY, Kap. 7.3.5.2') },
   { re: /DRV8833/i, pin: /^[AB]OUT[12]$/, name: 'DRV8833', i: [2, 3.3], how: 'schaltet die Brücke nach 4 µs ab und versucht es alle 1,35 ms erneut', src: gelesen('TI DRV8833 (SLVSAR1E)', 'IOCP, Kap. 7.3.5.1') },
   { re: /L298/i, pin: /^OUT[1-4]$/, name: 'L298', max: 3, how: 'hat nur einen Übertemperaturschutz, keinen Überstromschutz', src: gelesen('ST L298', '„Absolute Maximum Ratings": 3 A für 100 ms; Merkmale nennen nur „Overtemperature protection"') },
-  { re: /ULN[02]?200[34]/i, pin: /^([1-7]C|OUT?\d)$/, name: 'ULN2003A', max: 0.5, how: 'hat keine Strombegrenzung', src: gelesen('TI ULN2003A (SLRS027T)', '500 mA je Ausgang') }
+  { re: /ULN[02]?200[34]/i, pin: /^([1-7]C|O(UT)?_?[1-7])$/, name: 'ULN2003A', max: 0.5, how: 'hat keine Strombegrenzung', src: gelesen('TI ULN2003A (SLRS027T)', '500 mA je Ausgang') },
+  { re: /ULN[02]?280[34]/i, pin: /^([1-8]C|O(UT)?_?[1-8])$/, name: 'ULN2803A', max: 0.5, how: 'hat keine Strombegrenzung', src: `ULN2803A, 500 mA je Ausgang als Richtwert: ${NOT_READ}` }
 ]
 
 /** Schutzbausteine für Lithium-Zellen: trennen bei Kurzschluss selbst */
