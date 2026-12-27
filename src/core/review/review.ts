@@ -23,6 +23,7 @@ import { diodeRules } from './diodes'
 import { regRow, vrefOf } from '../sim/models'
 import { parseHenry } from '../circuit/values'
 import { wiringRules } from './wiring'
+import { isSolidState } from './coil'
 import { chipReview } from './chipReview'
 import { VALUE_INFO, valueRules } from './valueRules'
 import { GATE_INFO, gateRules } from './gateRules'
@@ -467,7 +468,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   }
   // Relaisspule an einem Transistor: ohne Freilaufdiode zerstört die Abschaltspitze den Transistor
   for (const p of parts) {
-    if (p.f.dnp || !/^(K|RL|RLY|REL|RELAY|RELAIS)$/.test(prefix(p.f)) && !/relay|relais/i.test(`${p.f.value} ${p.f.lib}`) || p.kind === 'IC' || /solid.?state|SSR|opto|photomos/i.test(text(p.f))) continue
+    if (p.f.dnp || !/^(K|RL|RLY|REL|RELAY|RELAIS)$/.test(prefix(p.f)) && !/relay|relais/i.test(`${p.f.value} ${p.f.lib}`) || p.kind === 'IC' || isSolidState(p.f) || /opto/i.test(text(p.f))) continue
     const src = 'Relaishersteller, Hinweise zur Spulenbeschaltung: Freilaufdiode parallel zur Spule, Kathode an Plus'
     for (const n of p.nets) {
       if (volts.get(n)?.sources.some(q => q.kind !== 'diode') || !on(n).some(x => x.part.kind === 'Q' && !/^(B\d?|G\d?|BASE|GATE)$/.test(role(x.part, x.pad))) || resTo(n, () => true).length && !p.nets.some(m => (volt(m) ?? 0) > 0)) continue
