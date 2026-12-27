@@ -180,6 +180,12 @@ const SIDE_KINDS: Partial<Record<PkgKind, Opening['what']>> = { usb: 'usb', jack
 const INTERNAL = new Set(['ufl', 'b2b', 'pogo'])
 /** Steckrichtung in Gehäuse-Lage; undefined = nach oben oder unbekannt */
 function plugDir(f: Footprint, pk: PkgInfo): Vec2 | undefined {
+  // Schiebeschalter mit seitlichem Hebel: Er liegt den Kontakten gegenüber (die Haltelaschen tragen alle dieselbe Nummer)
+  if (pk.style === 'slide' && !pk.flat && SIDE_LEVER.test(`${f.lib} ${f.value}`)) {
+    const l = f.pads.filter(p => p.num && f.pads.filter(q => q.num === p.num).length === 1); if (l.length < 2) return undefined
+    const xs = f.pads.map(p => p.local.x), ys = f.pads.map(p => p.local.y), d = { x: (Math.min(...xs) + Math.max(...xs)) / 2 - l.reduce((s, p) => s + p.local.x, 0) / l.length, y: (Math.min(...ys) + Math.max(...ys)) / 2 - l.reduce((s, p) => s + p.local.y, 0) / l.length }
+    return Math.max(Math.abs(d.x), Math.abs(d.y)) < 0.3 ? undefined : toFrame(rotate(Math.abs(d.x) > Math.abs(d.y) ? { x: Math.sign(d.x), y: 0 } : { x: 0, y: Math.sign(d.y) }, f.rot))
+  }
   if (pk.open === undefined) return undefined
   const a = pk.open * Math.PI / 180
   return toFrame(rotate({ x: Math.cos(a), y: -Math.sin(a) }, f.rot))

@@ -57,6 +57,10 @@ console.log('Schalter, Leisten und Anzeigen')
   const dip = op(r, 'SW2')[0]
   ok(dip?.kind === 'top' && !dip.d && dip.hl! >= 5 && dip.hw! >= 3 && !dip.mode && r.parts.filter(p => /Tastenkappe/.test(p.name)).map(p => p.name).join() === 'Tastenkappe SW3' && !inside(r, 40.01, -24.01, r.levels.zTop - 0.5), 'DIP-Schalter: Ausschnitt in Körpergröße, nur der Taster bekommt eine Kappe')
 
+  // Hebel seitlich, gegenüber den Kontakten: MSK12C02 mit drei Kontakten und vier Haltelaschen
+  const msk = (rot: number, y: number) => part('SW1', 'Schalter:SW-SMD_MSK12C02', 40, y, rot, [-3.3, -0.9, 3.3, 1.95], []).replace(/\)$/, [[-2.25, -1.7, 1], [0.75, -1.7, 2], [2.25, -1.7, 3], [-3.6, -0.6, 4], [-3.6, 1.7, 4], [3.6, 1.7, 4], [3.6, -0.6, 4]].map(([x, v, n]) => `(pad "${n}" smd rect (at ${x} ${v} ${rot}) (size 0.8 0.8) (layers "F.Cu") (net ${n % 2 + 1} "${n % 2 ? 'GND' : 'A'}"))`).join('') + ')')
+  const aus = await run(board(80, 48, [msk(0, 45.5), res])), ein = await run(board(80, 48, [msk(180, 45.5), res]))
+  ok(op(aus, 'SW1')[0]?.on === true && Math.abs(op(aus, 'SW1')[0].n!.y + 1) < 1e-6 && op(ein, 'SW1')[0]?.on !== true, 'Hebel nach außen: Öffnung an, Hebel nach innen: nur vorgeschlagen')
   const angled = (y: number) => part('J1', 'Connector_PinHeader_2.54mm:PinHeader_1x04_P2.54mm_Horizontal', 76.5, y, 0, [1.5, -1.27, 10, 8.89], row(4))
   r = await run(board(80, 48, [angled(18), res])); const h = op(r, 'J1')[0]
   ok(h?.kind === 'side' && h.on && !errors(r).length && free(r, 79, 86, -21.8, 1.2), `abgewinkelte Stiftleiste an der Kante: Öffnung in der Wand ${errors(r).join(' | ')}`)

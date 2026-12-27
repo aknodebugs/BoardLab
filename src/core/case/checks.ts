@@ -331,7 +331,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
       res.push(covers ? { level: 'ok', detail: `${o.ref} (${o.label}): ${fmt(o.width)} × ${fmt(o.z1 - cz0)} mm, Spiel am Wanddurchgang ≥ ${fmt(Math.max(0, -Math.max(...lack)))} mm` } : { level: 'error', detail: `${o.ref}: Öffnung kleiner als der Stecker an der Wand (fehlt bis ${fmt(Math.max(...lack))} mm)`, refs: [o.ref] })
     }
     const off = d.openings.filter(x => !x.on && x.kind === 'side' && x.far === undefined)
-    if (off.length) res.push({ level: 'warn', detail: `ausgeschaltet: ${off.map(x => x.ref).join(', ')} – Stecker an der Kante ohne Öffnung` , refs: off.map(x => x.ref) })
+    if (off.length) res.push({ level: 'warn', detail: `ausgeschaltet: ${off.map(x => x.ref).join(', ')} – an der Kante, aber ohne Öffnung` , refs: off.map(x => x.ref) })
     return res.length ? res : { level: 'ok', detail: 'keine Stecker an der Kante' }
   })
 
