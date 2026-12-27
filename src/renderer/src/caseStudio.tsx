@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type
 import { deflate } from 'pako'
 import type { Board } from '@core/model'
 import { packingOf } from '@core/library/modelData'
-import { normalizeCase, FACE_LABEL, START_NOTES, CASE_MATERIAL_IDS, type CaseAddon, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride, type FanSize, type FanSpeed } from '@core/case/types'
+import { normalizeCase, FACE_LABEL, START_NOTES, CASE_MATERIAL_IDS, type CaseAddon, type CaseCut, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride, type FanSize, type FanSpeed } from '@core/case/types'
 import { INSERTS, INSERT_EXTRA, SCREWS, SCREW_ORIGIN, FDM, FOOT, TAPPING, insertById, fmtMm } from '@core/case/tables'
 import type { CaseResult } from '@core/case/studio'
 import type { CaseCheck } from '@core/case/checks'
@@ -23,7 +23,7 @@ import { saveFile } from './platform'
 export type CaseMode = 'closed' | 'open' | 'board'
 /** Zeile der Merkmalliste mit der Tastatur auslösen; Tasten in Feldern und Schaltern der Zeile bleiben dort */
 const keys = { tabIndex: 0, role: 'button', onKeyDown: (e: KeyboardEvent<HTMLElement>) => { if (e.target === e.currentTarget && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); e.currentTarget.click() } } }
-type Sel = { kind: 'board' | 'holes' | 'tallest' | 'shell' | 'lid' | 'dome' | 'openings' | 'opening' | 'vents' | 'fan' | 'text' | 'feet' | 'tabs' | 'din' | 'addon' | 'foreign' | 'output' | 'heat'; key?: string }
+type Sel = { kind: 'board' | 'holes' | 'tallest' | 'shell' | 'lid' | 'dome' | 'openings' | 'opening' | 'vents' | 'fan' | 'cut' | 'text' | 'feet' | 'tabs' | 'din' | 'addon' | 'foreign' | 'output' | 'heat'; key?: string }
 interface Mesh { position: Float32Array; index: Uint32Array }
 
 const fmt = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: 0, maximumFractionDigits: d })
@@ -320,7 +320,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       {item({ kind: 'shell' }, 'Schale', `Wand ${fmt(s.wall, 2)} · Boden ${fmt(s.floor)} mm`)}
       {item({ kind: 'lid' }, 'Deckel', s.lid === 'screw' ? 'verschraubt' : res?.lidScrew ? 'verschraubt (kein Platz für Haken)' : 'Schnapphaken')}
       {res?.holes.map((h, i) => item({ kind: 'dome', key: h.key }, `Dom ${h.ref ?? i + 1}`, h.thread ? `${res.mount.mode === 'insert' ? res.mount.insertLabel : res.mount.mode === 'tapping' ? 'Kernloch' : 'aus'}` : 'Loch zu klein', <Switch on={h.on} onChange={on => set({ domes: { ...s.domes, [h.key]: { on } } })} />, h.on ? '' : 'off'))}
-      {res?.openings.map(o => item({ kind: 'opening', key: o.key }, `${o.ref} ${o.what === 'terminal-top' ? 'Schrauben' : ''}`, `${o.marks?.map(m => m.text).join(' · ') ?? o.label}${o.kind === 'side' ? ' · Seite' : ' · Deckel'}${o.mode === 'pipe' ? ' · Lichtleiter' : o.mode === 'cap' ? ' · Kappe' : ''}`, <Switch on={o.on} onChange={on => setOv(o.key, { on })} />, o.on ? '' : 'off'))}
+      {res?.openings.map(o => item({ kind: 'opening', key: o.key }, `${o.ref} ${o.what === 'terminal-top' ? 'Schrauben' : o.what === 'window' ? 'Fenster' : ''}`, `${o.marks?.map(m => m.text).join(' · ') ?? o.label}${o.kind === 'side' ? ' · Seite' : o.kind === 'bottom' ? ' · Boden' : ' · Deckel'}${o.mode === 'pipe' ? ' · Lichtleiter' : o.mode === 'cap' ? ' · Kappe' : ''}`, <Switch on={o.on} onChange={on => setOv(o.key, { on })} />, o.on ? '' : 'off'))}
       {item({ kind: 'vents' }, 'Lüftungsschlitze', s.ventsOn ? `${s.vents.length} Reihe(n)` : 'aus', <Switch on={s.ventsOn} onChange={on => set({ ventsOn: on, vents: on && !s.vents.length && res ? res.ventSuggest : s.vents })} />)}
       {item({ kind: 'fan' }, 'Lüfter', s.fan?.on ? `${s.fan.size} mm · ${FACE_LABEL[s.fan.face]}` : 'aus', <Switch on={!!s.fan?.on} onChange={on => set({ fan: { size: 30, face: 'back', u: 0, v: 0, ...s.fan, on } })} />)}
       {(() => {
@@ -329,6 +329,8 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
         return <div key="heat" className={'cfeat' + (sel.kind === 'heat' ? ' on' : '') + (bad ? ' heaterr' : warn ? ' heatwarn' : '')} {...keys} aria-pressed={sel.kind === 'heat'} onClick={() => { setSel({ kind: 'heat' }); if (mode === 'closed') setMode('open') }}>
           <span className="cl">Wärme im Gehäuse<small>{sub}</small></span></div>
       })()}
+      {s.cuts.map(c => item({ kind: 'cut', key: c.id }, 'Ausschnitt', `${FACE_LABEL[c.face]} · ${c.shape === 'circle' ? `Ø ${fmt(c.w)}` : `${fmt(c.w)} × ${fmt(c.h)}`} mm`))}
+      <div className="cfeat add" {...keys} title="Freier Ausschnitt ohne Bauteil: Kabel, Anzeige an einer Leitung, eigener Schalter" onClick={() => { const c: CaseCut = { id: newId('c'), face: 'top', u: 0, v: 0, shape: 'rect', w: 20, h: 10 }; set({ cuts: [...s.cuts, c] }); setSel({ kind: 'cut', key: c.id }) }}>+ Ausschnitt</div>
       {s.texts.map(t => item({ kind: 'text', key: t.id }, `Text „${t.text}"`, `${FACE_LABEL[t.face]} · ${t.mode === 'raised' ? 'erhaben' : 'vertieft'}${t.separate ? ' · eigener Körper' : ''}`))}
       <div className="cfeat add" {...keys} onClick={() => { const t: CaseText = { id: newId('t'), text: board.name.slice(0, 16) || 'BoardLab', face: 'top', u: 0, v: 0, size: 6, rot: 0, depth: 0.6, mode: 'engraved', separate: false }; set({ texts: [...s.texts, t] }); setSel({ kind: 'text', key: t.id }) }}>+ Beschriftung</div>
       {item({ kind: 'feet' }, 'Gummifuß-Mulden', s.feet.on ? `${res?.bom.find(l => /^Gummifuß/.test(l.name))?.qty ?? 0} × Ø 7,9 mm` : 'aus', <Switch on={s.feet.on} onChange={on => set({ feet: { ...s.feet, on } })} />)}
@@ -380,7 +382,13 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
         <p className="hint">Einsatz mit dem Lötkolben (ca. 220–250 °C bei PETG, Startwert) senkrecht einschmelzen, bis er bündig ist. Die Tasche unter dem Einsatz nimmt verdrängtes Material auf.</p>
       </> : null; break
     }
-    case 'tallest': detail = tallest ? <p className="hint">{tallest.ref} ({tallest.label}, {tallest.value}) ist mit {fmt(tallest.z1, 2)} mm das höchste Bauteil. Der Deckel liegt {fmt(s.airTop)} mm darüber (Luft, einstellbar unter „Schale"). Höhen aus den Bauteildaten bzw. geschätzt aus der Bauform.</p> : <p className="hint">Keine Bauteile.</p>; break
+    case 'tallest': detail = tallest ? <><p className="hint">{tallest.ref} ({tallest.label}, {tallest.value}) ist mit {fmt(tallest.z1, 2)} mm das höchste Bauteil. Der Deckel liegt {fmt(s.airTop)} mm darüber (Luft, einstellbar unter „Schale").</p>
+      <table className="tbl"><thead><tr><th>Bauteil</th><th>Höhe mm</th><th>eigene Höhe</th></tr></thead><tbody>
+        {[...res!.boxes].map(b => ({ b, h: b.side === 'top' ? b.z1 : -L!.T - b.z0 })).sort((p, q) => q.h - p.h).filter(({ b }, i) => i < 8 || s.heights[b.ref] !== undefined).map(({ b, h }) => <tr key={b.ref}>
+          <td>{b.ref}<div className="sub">{b.label}{b.side === 'bottom' ? ', unten' : ''}</div></td><td>{fmt(h, 2)}{b.est && <div className="sub warn">geschätzt</div>}</td>
+          <td><NumIn value={s.heights[b.ref]} optional min={0.1} max={200} step={0.5} label={`Eigene Höhe ${b.ref}`} onCommit={v => { const { [b.ref]: _, ...rest } = s.heights; set({ heights: v ? { ...rest, [b.ref]: v } : rest }) }} /></td></tr>)}
+      </tbody></table>
+      <p className="hint">Höhen stammen aus 3D-Modell, Datei, Name oder Baureihe; sonst sind sie geschätzt. Bei „geschätzt“ nachmessen und die Höhe über der Platine eintragen.</p></> : <p className="hint">Keine Bauteile.</p>; break
     case 'shell': detail = <>
       <Num label="Wand" value={s.wall} step={FDM.line} onChange={v => set({ wall: v })} note={startNote('wall')} />
       <p className="hint" style={{ marginTop: -4 }}>{fmt(s.wall / FDM.line, 2)} Linien à {fmt(FDM.line, 2)} mm{Math.abs(s.wall / FDM.line - Math.round(s.wall / FDM.line)) > 0.02 ? ' – kein ganzes Vielfaches' : ''}</p>
@@ -423,22 +431,35 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
           <td>{o.kind === 'side' ? `${fmt(o.width ?? 0)} × ${fmt(o.z1 - o.z0)}` : o.d ? `Ø ${fmt(o.d)}` : `${fmt((o.hl ?? 0) * 2)} × ${fmt((o.hw ?? 0) * 2)}`}</td>
           <td>{o.recess === undefined ? '–' : fmt(o.recess)}</td></tr> })}
       </tbody></table>}
-      <p className="hint">Stecker an der Kante (USB, Hohlstecker, Klemmen, Steckverbinder) bekommen eine Seitenöffnung aus Footprint und 3D-Körper, Stiftleisten an der Kante, Taster und LEDs eine Öffnung im Deckel. Jede Öffnung lässt sich links abschalten und hat eine eigene Beschriftung.</p>
+      <p className="hint">Stecker, liegende Stiftleisten, Schalter und LEDs an der Kante bekommen eine Seitenöffnung aus Footprint und 3D-Körper. Stehende Stiftleisten an der Kante, Taster, Schiebeschalter und LEDs bekommen eine Öffnung im Deckel, Anzeigen ein Fenster, Leisten auf der Unterseite auf Wunsch eine Öffnung im Boden. Jede Öffnung lässt sich links abschalten und hat eine eigene Beschriftung.</p>
     </>; break
     case 'opening': {
       const o = res?.openings.find(x => x.key === sel.key)
       detail = o ? <>
-        <label className="check line"><input type="checkbox" checked={o.on} onChange={e => setOv(o.key, { on: e.target.checked })} />Öffnung {o.kind === 'side' ? 'in der Wand' : 'im Deckel'}</label>
-        <label className="field" title="Leer lassen heißt: keine Schrift. Vorschlag aus Netznamen, Wert und Bezeichner."><span>Beschriftung</span><input value={ov(o.key).label ?? o.marks?.map(m => m.text).join(' ') ?? o.label} onChange={e => setOv(o.key, { label: e.target.value })} /></label>
+        <label className="check line"><input type="checkbox" checked={o.on} onChange={e => setOv(o.key, { on: e.target.checked })} />Öffnung {o.kind === 'side' ? 'in der Wand' : o.kind === 'bottom' ? 'im Boden' : 'im Deckel'}</label>
+        {o.what !== 'window' && o.kind !== 'bottom' && <><label className="field" title="Leer lassen heißt: keine Schrift. Vorschlag aus Netznamen, Wert und Bezeichner."><span>Beschriftung</span><input value={ov(o.key).label ?? o.marks?.map(m => m.text).join(' ') ?? o.label} onChange={e => setOv(o.key, { label: e.target.value })} /></label>
         {ov(o.key).label !== undefined && <button className="link" onClick={() => { const { label: _, ...rest } = ov(o.key); set({ openings: { ...s.openings, [o.key]: rest } }) }}>wieder den Vorschlag nehmen</button>}
-        {s.labels.on && o.what !== 'terminal-top' && <label className="check line"><input type="checkbox" checked={ov(o.key).text !== false} onChange={e => setOv(o.key, { text: e.target.checked })} />Schrift auf das Gehäuse setzen</label>}
+        {s.labels.on && o.what !== 'terminal-top' && <label className="check line"><input type="checkbox" checked={ov(o.key).text !== false} onChange={e => setOv(o.key, { text: e.target.checked })} />Schrift auf das Gehäuse setzen</label>}</>}
         {o.marks?.filter(m => !m.ok).map((m, i) => <p key={i} className="hint warn">Schrift „{m.text}“ fehlt: {m.why}.</p>)}
         {o.recess !== undefined && <p className="hint">{o.recess <= 0 ? `Der Stecker steht ${fmt(-o.recess)} mm über die Wand.` : `Die Steckfläche sitzt ${fmt(o.recess)} mm hinter der Außenwand.`}{o.pocket ? ` Tasche ${fmt(o.pocket.w)} × ${fmt(o.pocket.h)} mm, ${fmt(o.pocket.depth)} mm tief, für ${o.pocket.what} (Richtwert, eigenes Kabel nachmessen).` : ''}</p>}
         <Num label="Spiel ringsum" value={o.clearance} step={0.05} onChange={v => setOv(o.key, { clearance: v })} />
-        {o.what === 'led' && <div className="field"><span>LED</span><Seg value={o.mode === 'pipe' ? 'pipe' : 'hole'} options={[['hole', 'Lichtloch'], ['pipe', 'Lichtleiter']]} onChange={v => setOv(o.key, { mode: v })} /></div>}
-        {o.what === 'switch' && <div className="field"><span>Taster</span><Seg value={o.mode === 'pass' ? 'pass' : 'cap'} options={[['pass', 'Durchführung'], ['cap', 'Tastenkappe']]} onChange={v => setOv(o.key, { mode: v })} /></div>}
+        {o.what === 'led' && o.mode && <div className="field"><span>LED</span><Seg value={o.mode === 'pipe' ? 'pipe' : 'hole'} options={[['hole', 'Lichtloch'], ['pipe', 'Lichtleiter']]} onChange={v => setOv(o.key, { mode: v })} /></div>}
+        {o.what === 'switch' && o.mode && <div className="field"><span>Taster</span><Seg value={o.mode === 'pass' ? 'pass' : 'cap'} options={[['pass', 'Durchführung'], ['cap', 'Tastenkappe']]} onChange={v => setOv(o.key, { mode: v })} /></div>}
         {o.what === 'terminal' && <label className="check line"><input type="checkbox" checked={!!o.strain} onChange={e => setOv(o.key, { strain: e.target.checked })} />Zugentlastung (Kabelbinderhalter unter der Öffnung)</label>}
-        <p className="hint">{o.kind === 'side' ? `Seitenöffnung ${fmt(o.width ?? 0, 2)} × ${fmt(o.z1 - o.z0, 2)} mm` : o.d ? `Bohrung Ø ${fmt(o.d, 2)} mm` : `Ausschnitt ${fmt((o.hl ?? 0) * 2, 2)} × ${fmt((o.hw ?? 0) * 2, 2)} mm`}. {o.what === 'led' && o.mode === 'pipe' ? 'Der Lichtleiter reicht vom Deckel bis 0,3 mm über die LED und wird als eigenes Teil (klar/natur) gedruckt.' : ''}{o.what === 'switch' && o.mode !== 'pass' ? 'Die Tastenkappe sitzt 0,2 mm über dem Taster, ein Kragen unter dem Deckel hält sie.' : ''}</p>
+        <p className="hint">{o.kind === 'side' ? `Seitenöffnung ${fmt(o.width ?? 0, 2)} × ${fmt(o.z1 - o.z0, 2)} mm` : o.d ? `Bohrung Ø ${fmt(o.d, 2)} mm` : `Ausschnitt ${fmt((o.hl ?? 0) * 2, 2)} × ${fmt((o.hw ?? 0) * 2, 2)} mm`}. {o.what === 'led' && o.mode === 'pipe' ? 'Der Lichtleiter reicht vom Deckel bis 0,3 mm über die LED und wird als eigenes Teil (klar/natur) gedruckt.' : ''}{o.what === 'switch' && o.mode === 'cap' ? 'Die Tastenkappe sitzt 0,2 mm über dem Taster, ein Kragen unter dem Deckel hält sie.' : ''}</p>
+      </> : null; break
+    }
+    case 'cut': {
+      const c = s.cuts.find(x => x.id === sel.key), up = (p: Partial<CaseCut>) => set({ cuts: s.cuts.map(x => x.id === sel.key ? { ...x, ...p } : x) })
+      detail = c ? <>
+        {faceSel(c.face, f => up({ face: f }))}
+        <div className="field"><span>Form</span><Seg value={c.shape} options={[['rect', 'Rechteck'], ['circle', 'Kreis']]} onChange={v => up({ shape: v })} /></div>
+        <Num label={c.shape === 'circle' ? 'Durchmesser' : 'Breite'} value={c.w} step={0.5} min={1} max={500} onChange={v => up({ w: v })} />
+        {c.shape === 'rect' && <Num label="Höhe" value={c.h} step={0.5} min={1} max={500} onChange={v => up({ h: v })} />}
+        <Num label="Lage u" value={c.u} step={1} onChange={v => up({ u: v })} />
+        <Num label="Lage v" value={c.v} step={1} onChange={v => up({ v })} />
+        <p className="hint">Freier Ausschnitt durch die Wand, Lage u/v ab Flächenmitte, von außen gesehen. Vor einer Deckelsäule endet er.</p>
+        <button onClick={() => { set({ cuts: s.cuts.filter(x => x.id !== c.id) }); setSel({ kind: 'openings' }) }}>Ausschnitt entfernen</button>
       </> : null; break
     }
     case 'vents': detail = <>
@@ -554,7 +575,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
     <div data-help="case">
       <h2>Gehäuse {busy && <small>rechnet …</small>}</h2>
       <div className="seg" style={{ marginBottom: 8 }}>{([['closed', 'Geschlossen'], ['open', 'Offen'], ['board', 'Platine']] as [CaseMode, string][]).map(([k, l]) => <button key={k} className={mode === k ? 'on' : ''} onClick={() => setMode(k)}>{l}</button>)}</div>
-      {res && <div className="csize"><b>{fmt(res.size.w)} × {fmt(res.size.d)} × {fmt(res.size.h)} mm</b><small>B × T × H außen · {res.parts.length} Teile</small></div>}
+      {res && <div className="csize"><b>{fmt(res.size.w)} × {fmt(res.size.d)} × {fmt(res.size.h)} mm</b><small>B × T × H außen · {res.parts.length} Teile</small>{overFull(res) && <small>mit Anbauten {overFull(res)}</small>}</div>}
       {err && <p className="hint warn">{err}</p>}
       {res?.notes.map((n, i) => <p key={i} className="hint warn">{n}</p>)}
       <div className="cdetail">{detail}</div>
@@ -579,6 +600,9 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
   </div> : null
   return { features, panel, overlay, bom, size: res?.size }
 }
+
+/** Maß samt Laschen, Clip und Kappen, wenn es vom Gehäusekörper abweicht */
+const overFull = (r: Pick<CaseResult, 'size' | 'full'>) => r.full.w - r.size.w > 0.5 || r.full.d - r.size.d > 0.5 || r.full.h - r.size.h > 0.5 ? `${fmtMm(r.full.w)} × ${fmtMm(r.full.d)} × ${fmtMm(r.full.h)} mm` : ''
 
 function meshExtent(m: Mesh): [number, number, number] {
   const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity]

@@ -13,6 +13,8 @@ declare module './derive' {
   interface Opening {
     /** Seitenöffnung: So weit sitzt die Steckfläche hinter der Außenwand (mm) */
     recess?: number
+    /** kurze Stecker (USB-C, Micro-USB): Abstand, der zwischen Buchse und Gehäuse des Gegensteckers bleibt (mm) */
+    gap?: number
     /** Tasche in der Außenwand für das Gehäuse des Gegensteckers: Breite × Höhe × Tiefe (mm) */
     pocket?: { w: number; h: number; depth: number; what: string }
     /** Schrift auf dem Gehäuse; bei Klemmen eine je Pol */
@@ -96,6 +98,8 @@ export const PLUGS = {
   usbC: { w: 12.35, h: 6.5, play: 0.5, what: 'USB-C-Stecker' }, usbMicro: { w: 10.6, h: 8.5, play: 1, what: 'Micro-USB-Stecker' },
   usbA: { w: 16, h: 8, play: 1, what: 'USB-A-Stecker' }, dc: { w: 11, h: 11, play: 1, what: 'Hohlstecker' }
 } as const
+/** So viel (mm) darf zwischen Buchse und Steckergehäuse bleiben, damit ein USB-C- oder Micro-USB-Stecker noch einrastet: Richtwert, die Steckerzunge ist bei USB-C nur rund 6,65 mm lang */
+export const PLUG_GAP = 1
 /** Bauart der USB-Buchse aus Namen und Maßen; undefined = nicht erkannt */
 export function usbType(f: Footprint, b: { hl: number; hw: number; z0: number; z1: number }): 'C' | 'Micro' | 'Mini' | 'A' | 'B' | undefined {
   const t = `${f.lib} ${f.value}`
@@ -120,12 +124,16 @@ export function fitSides(board: Board, d: Derived, distOut: (c: Vec2, n: Vec2) =
     o.recess = Math.round((distOut(o.c, o.n) - front(o, b)) * 100) / 100
     const usb = o.what === 'usb' ? usbType(f, b) : undefined
     const plug = usb === 'C' ? PLUGS.usbC : usb === 'Micro' ? PLUGS.usbMicro : usb === 'A' && b.z1 - b.z0 < 9 ? PLUGS.usbA : o.what === 'jack' && b.z1 - b.z0 >= 5 ? PLUGS.dc : undefined
+    const upright = o.width < o.z1 - o.z0 && usb !== undefined, w = plug ? (upright ? plug.h : plug.w) + plug.play : 0, h = plug ? (upright ? plug.w : plug.h) + plug.play : 0
+    const short = usb === 'C' || usb === 'Micro', needed = w > o.width || h > o.z1 - o.z0
+    if (short && needed) o.gap = Math.max(0, o.recess)
     let depth = Math.min(o.recess - keep, 6)
     if (!pockets || skip.includes(o.key) || !plug || o.recess - keep < 0.4 || o.recess < 1) continue
-    const upright = o.width < o.z1 - o.z0 && usb !== undefined, w = (upright ? plug.h : plug.w) + plug.play, h = (upright ? plug.w : plug.h) + plug.play
     const q = inner(o, Math.max(w, o.width))
     if (wall - depth - (q.max - q.mid) < 0.8) depth = Math.max(depth, wall + 0.15 + q.mid - q.min)
-    if (w > o.width || h > o.z1 - o.z0) o.pocket = { w: Math.max(w, o.width), h: Math.max(h, o.z1 - o.z0), depth, what: plug.what }
+    // Bei dicker Wand bliebe innen so viel stehen, dass ein kurzer Stecker nicht einrastet: dann ebenfalls ganz durch
+    if (short && o.recess - depth > PLUG_GAP) depth = Math.max(depth, wall + 0.15 + q.mid - q.min)
+    if (needed) { o.pocket = { w: Math.max(w, o.width), h: Math.max(h, o.z1 - o.z0), depth, what: plug.what }; if (short) o.gap = Math.max(0, o.recess - depth) }
   }
 }
 

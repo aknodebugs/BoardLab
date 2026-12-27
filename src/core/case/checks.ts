@@ -4,13 +4,13 @@ import type { CrossSection, Manifold } from 'manifold-3d'
 import { viaOn, type Board, type Vec2 } from '../model'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { SNAP_H, boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
-import { wallBody } from './fit'
+import { PLUG_GAP, wallBody } from './fit'
 import { FANS, INSERT_EXTRA, SCREWS } from './tables'
 import { FACE_LABEL, type CaseFace } from './types'
 import { holeName, hooks, lidPath, passages, pcbSolid, pieces, plates, seats, skin, where } from './bodyChecks'
 import { BED, BED_ROOM, fitsBed } from './plates'
 import { mainsOf } from '../safety/mains'
-import { cutDepth, leaveAt, textCS, ventCS, type CaseBuild, type CaseMesh, type CasePart } from './build'
+import { cutCS, cutDepth, leaveAt, textCS, ventCS, type CaseBuild, type CaseMesh, type CasePart } from './build'
 
 export type CheckLevel = 'ok' | 'warn' | 'error' | 'unknown'
 /** origin: woher Grenzwert und Verfahren der Prüfung kommen */
@@ -27,6 +27,7 @@ export const CHECK_ORIGIN: Record<string, string> = {
   free: 'gemessen am fertigen Körper: Prüfkörper 0,25 mm kleiner als der Ausschnitt',
   plates: 'gemessen am fertigen Körper: durchgehende Lücken über 0,7 mm in Boden und Deckelplatte',
   clear: 'gerechnet am Körpermodell; Bauteile als Quader aus Footprint und Höhe (Höhe aus Datenblatt oder Bauform geschätzt); 0,2 mm = eine Druckschicht, Startwert',
+  heights: 'Herkunft der Bauhöhe: 3D-Modell, Datei, Name der Bauform, Baureihe – oder geschätzt; ab dem halben Bauteil Luft zählt eine Schätzung nicht mehr als kritisch (Richtwert)',
   fan: 'gerechnet; Rahmenmaß und Bautiefe der hinterlegten Lüfter (Datenblätter, siehe Wärme im Gehäuse)',
   pcbfit: 'gerechnet am Körpermodell',
   colfloor: 'Länge des Einsatzes laut Hersteller; Tasche 1 mm und Restboden 0,8 mm sind Startwerte',
@@ -38,9 +39,10 @@ export const CHECK_ORIGIN: Record<string, string> = {
   screw: 'Normlängen ISO 4762; Einschraubtiefe laut Einsatz bzw. Richtwert 2 × d bei gewindeformenden Schrauben',
   open: 'gerechnet: Querschnitt des Steckers in der Wand gegen den Ausschnitt',
   breach: 'gerechnet an Schnitten durch die Körper: Lücken in der Wand außerhalb der gewollten Öffnungen',
-  access: 'gerechnet; 8 mm Rücksprung und 25 mm freier Platz vor der Öffnung sind Richtwerte – am eigenen Stecker nachmessen',
+  access: 'gerechnet; 1 mm zwischen Buchse und USB-Stecker, 8 mm Rücksprung und 25 mm freier Platz vor der Öffnung sind Richtwerte – am eigenen Stecker nachmessen',
   limits: 'Vergleich der Angaben mit dem gebauten Gehäuse; übliche Grenzen für FDM-Druck sind Startwerte',
-  vents: 'gerechnet; Steg zwischen Schlitzen mindestens 0,8 mm (zwei Linien), Startwert',
+  cuts: 'gerechnet: Ausschnitt gegen die Fläche',
+  vents: 'offene Fläche gemessen am fertigen Körper; Steg zwischen Schlitzen mindestens 0,8 mm (zwei Linien), Startwert',
   text: 'gerechnet: Umriss der Schrift gegen die Fläche; unter vertiefter Schrift bleiben 0,8 mm (Startwert)',
   enclosed: 'gerechnet: Abstand zur Platinenkante und Steckrichtung aus dem Footprint',
   plate: 'Druckplatte 256 × 256 mm (Bambu X1/P1); andere Drucker: am eigenen Gerät prüfen',
@@ -169,6 +171,14 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     if (!d.boxes.length) return { level: 'unknown', detail: 'konnte nicht prüfen: keine Bauteilkörper bekannt' }
     if (!res.length) res.push({ level: 'ok', detail: `${d.boxes.length} Bauteilkörper frei, kleinster Abstand ${Number.isFinite(minGap) ? fmt(Math.min(minGap, 1)) + (minGap >= 1 ? '+' : '') : '–'} mm (Bauteile als Quader aus Footprint und Höhe)` })
     return res
+  })
+  // 2a. Der Deckel richtet sich nach den höchsten Bauteilen: Ist deren Höhe nur geschätzt, sagt „Deckel geht zu“ wenig
+  run('heights', 'Bauhöhen belegt', () => {
+    const gap = (x: PartBox) => x.side === 'top' ? L.lidInner - x.z1 : x.z0 - L.floorTop, high = (x: PartBox) => x.side === 'top' ? x.z1 : -L.T - x.z0
+    const by = (x: PartBox, y: PartBox) => high(y) - high(x), unsure = d.boxes.filter(x => x.est && high(x) >= 2 && gap(x) < Math.max(b.s.airTop, high(x) / 2)).sort(by), tallest = [...d.boxes].sort(by)[0]
+    return unsure.length
+      ? { level: 'warn', detail: `Bauhöhe nur geschätzt: ${unsure.slice(0, 6).map(x => `${x.ref} (${x.label}) ${fmt(high(x), 1)} mm`).join(', ')}${unsure.length > 6 ? ` und ${unsure.length - 6} weitere` : ''}. Der Deckel sitzt innen ${fmt(L.lidInner, 1)} mm über der Platine; sind die Teile höher, geht er nicht zu. Nachmessen und unter „Höchstes Bauteil“ eintragen.`, refs: unsure.map(x => x.ref) }
+      : { level: 'ok', detail: tallest ? `kein geschätztes Bauteil nah an Deckel oder Boden, höchstes ist ${tallest.ref} mit ${fmt(high(tallest), 1)} mm` : 'keine Bauteile' }
   })
   // 2b. Lüfterkörper (Bautiefe je Baugröße) innen gegen Platine, Bauteile, Dome und Säulen
   if (b.s.fan?.on) run('fan', 'Lüfter hat innen Platz', () => {
@@ -334,6 +344,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     for (const o of on) {
       const deep = (o.recess ?? 0) - (o.pocket?.depth ?? 0)
       if (deep > 8) res.push({ level: 'warn', detail: `${o.ref} sitzt ${fmt(deep, 1)} mm hinter der Außenseite der Wand: Ein Stecker reicht dort kaum hin, die Öffnung führt ins Leere. Stecker an den Rand setzen, dünnere Wand oder Grundriss „Kontur“ wählen.`, refs: [o.ref] })
+      else if ((o.gap ?? 0) > PLUG_GAP + 1e-6) res.push({ level: 'warn', detail: `${o.ref}: Zwischen Buchse und Steckergehäuse bleiben ${fmt(o.gap!, 1)} mm, der Stecker rastet womöglich nicht ein (höchstens etwa ${PLUG_GAP} mm). ${b.s.pockets ? 'Dünnere Wand wählen oder die Buchse weiter an den Rand setzen.' : 'Taschen für Gegenstecker einschalten.'}`, refs: [o.ref] })
       const from = cutDepth(o, Math.max(o.width!, o.pocket?.w ?? 0), b.outer), wide = Math.max(o.width!, o.pocket?.w ?? 0)
       const lane = new w.CrossSection([[[from, -wide / 2], [from + 25, -wide / 2], [from + 25, wide / 2], [from, wide / 2]]]).rotate(Math.atan2(o.n!.y, o.n!.x) * 180 / Math.PI).translate([o.c.x, o.c.y]).intersect(outer)
       if (lane.area() < 0.5) continue
@@ -357,6 +368,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     }
     const tell = (what: string, f: CaseFace, near: string[]) => res.push({ level: 'warn', detail: `${what} (${FACE_LABEL[f]}) ${near.length ? `über oder dicht an Teilen mit Netzspannung (${near.slice(0, 5).join(', ')})` : 'in einem Gehäuse mit Netzspannung'}: Der Berührungsschutz ist nicht geprüft. Draht oder Schraubendreher können hineinreichen.`, refs: near })
     if (b.s.ventsOn) for (const v of b.s.vents) { const q = ventCS(w, v)?.bounds(); if (q) tell(`Lüftungsschlitze ${fmt(v.w, 1)} mm breit`, v.face, face(v.face, v.u + q.min[0], v.u + q.max[0], v.v + q.min[1], v.v + q.max[1])) }
+    for (const c of b.s.cuts) { const q = cutCS(w, c).bounds(); tell('Freier Ausschnitt', c.face, face(c.face, c.u + q.min[0], c.u + q.max[0], c.v + q.min[1], c.v + q.max[1])) }
     if (b.s.fan?.on) { const f = b.s.fan, r = f.size / 2; tell(`Lüfteröffnung Ø ${f.size - 2} mm`, f.face, face(f.face, f.u - r, f.u + r, f.v - r, f.v + r)) }
     return res
   })
@@ -384,13 +396,24 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
       if (!cs) { res.push({ level: 'warn', detail: `${at}: länger als breit angeben, so entsteht kein Schlitz.` }); continue }
       const q = cs.bounds(), [hu, hv] = half(v.face), over = Math.max(v.u + q.max[0] - hu, -(v.u + q.min[0]) - hu, v.v + q.max[1] - hv, -(v.v + q.min[1]) - hv)
       if (over > 1e-6) res.push({ level: 'error', detail: `${at}: ragen ${fmt(over, 1)} mm über die Fläche ${fmt(2 * hu, 0)} × ${fmt(2 * hv, 0)} mm hinaus und zerschneiden das Gehäuse. Weniger, kürzer oder verschieben.` })
+      const open = (b.ventOpen[v.id] ?? []).reduce((a, p) => a + p.area, 0), full = cs.area()
+      if (over <= 1e-6 && open < 0.85 * full) res.push({ level: 'warn', detail: `${at}: Nur ${fmt(open, 0)} von ${fmt(full, 0)} mm² führen nach außen. Den Rest verdecken Deckelsäule, Trennfuge, Dom oder Rand; die Wärmerechnung zählt nur die offene Fläche. Verschieben oder kürzer machen.` })
       if (v.n > 1 && v.pitch - v.w < 0.8) res.push({ level: 'error', detail: `${at}: Zwischen den Schlitzen bleibt ${v.pitch - v.w > 0 ? `nur ein Steg von ${fmt(v.pitch - v.w)} mm` : 'kein Steg'}. Mittenabstand mindestens ${fmt(v.w + 0.8, 1)} mm.` })
     }
     return res.length ? res : { level: 'ok', detail: 'alle Schlitze liegen auf ihrer Fläche, Stege ≥ 0,8 mm' }
   })
+  if (b.s.cuts.length) run('cuts', 'Freie Ausschnitte passen', () => {
+    const res: Omit<CaseCheck, 'id' | 'title'>[] = []
+    for (const c of b.s.cuts) {
+      const q = cutCS(w, c).bounds(), [hu, hv] = half(c.face), over = Math.max(c.u + q.max[0] - hu, -(c.u + q.min[0]) - hu, c.v + q.max[1] - hv, -(c.v + q.min[1]) - hv)
+      if (over > 1e-6) res.push({ level: 'error', detail: `Ausschnitt ${c.shape === 'circle' ? `Ø ${fmt(c.w, 1)}` : `${fmt(c.w, 1)} × ${fmt(c.h, 1)}`} mm (${FACE_LABEL[c.face]}) ragt ${fmt(over, 1)} mm über die Fläche ${fmt(2 * hu, 0)} × ${fmt(2 * hv, 0)} mm hinaus. Kleiner stellen oder verschieben.` })
+    }
+    return res.length ? res : { level: 'ok', detail: 'jeder Ausschnitt liegt auf seiner Fläche' }
+  })
   if (b.s.texts.length) run('text', 'Eigene Schrift passt', () => {
     const res: Omit<CaseCheck, 'id' | 'title'>[] = []
     for (const x of b.shallow) res.push({ level: x.want - x.got > 0.25 ? 'warn' : 'ok', detail: `„${x.text.length > 40 ? x.text.slice(0, 40) + ' …' : x.text}“ ist ${fmt(x.got)} statt ${fmt(x.want)} mm tief: Dahinter müssen 0,8 mm Wand stehen bleiben.` })
+    for (const x of b.hidden) res.push({ level: 'warn', detail: `„${x.text.length > 40 ? x.text.slice(0, 40) + ' …' : x.text}“ ist zu ${fmt(100 * x.part, 0)} % nicht zu sehen: ${x.post ? 'Davor steht eine Deckelsäule' : 'Dort ist keine Wand'}. Verschieben oder kleiner stellen.` })
     for (const t of b.s.texts) {
       const cs = textCS(w, t)
       if (!cs) continue
@@ -426,6 +449,7 @@ function wallBreach(b: CaseBuild, fmt: (v: number, n?: number) => string): Omit<
     allowed.push({ z0: q.o[2] + v0 - M, z1: q.o[2] + v1 + M, c: strip({ x: q.o[0] + q.u[0] * m, y: q.o[1] + q.u[1] * m }, n, -b.s.wall - 2, 2, u1 - u0 + 2 * M) })
   }
   if (b.s.ventsOn) for (const v of b.s.vents) { const q = ventCS(b.wasm, v)?.bounds(); if (q) onFace(v.face, v.u + q.min[0], v.u + q.max[0], v.v + q.min[1], v.v + q.max[1]) }
+  for (const c of b.s.cuts) { const q = cutCS(b.wasm, c).bounds(); onFace(c.face, c.u + q.min[0], c.u + q.max[0], c.v + q.min[1], c.v + q.max[1]) }
   if (b.s.fan?.on) { const f = b.s.fan, r = f.size / 2 + 1; onFace(f.face, f.u - r, f.u + r, f.v - r, f.v + r) }
   for (const t of b.s.texts) { const q = textCS(b.wasm, t)?.rotate(t.rot).bounds(); if (q && t.mode === 'engraved' && t.depth >= b.s.wall - 0.3) onFace(t.face, t.u + q.min[0], t.u + q.max[0], t.v + q.min[1], t.v + q.max[1]) }
   // Fenster der Schnapphaken: 9 mm breit in der Unterschale, dicht unter der Trennfuge

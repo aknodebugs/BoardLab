@@ -12,7 +12,7 @@ export interface CaseResult {
   parts: CasePart[]
   checks: CaseCheck[]
   bom: CaseBomLine[]
-  size: CaseBuild['size']; bounds: CaseBuild['bounds']; faces: Record<CaseFace, FaceFrame>
+  size: CaseBuild['size']; full: CaseBuild['full']; bounds: CaseBuild['bounds']; faces: Record<CaseFace, FaceFrame>
   levels: Levels
   domes: DomeInfo[]; columns: ColumnInfo[]; holes: MountHole[]; openings: Opening[]; boxes: PartBox[]
   mount: { mode: CaseSettings['mount']; insert?: string; insertLabel?: string; hole: number; depth: number; thread: string; domeR: number }
@@ -51,7 +51,7 @@ export async function computeCase(board: Board, settings?: CaseSettings, opts: B
   const { b, checks } = await soundCase(w, board, s, opts)
   const d = b.derived
   return {
-    parts: b.parts, checks, bom: caseBom(b), size: b.size, bounds: b.bounds, faces: b.faces, levels: d.levels,
+    parts: b.parts, checks, bom: caseBom(b), size: b.size, full: b.full, bounds: b.bounds, faces: b.faces, levels: d.levels,
     domes: b.domes, columns: b.columns, holes: d.holes, openings: d.openings, boxes: d.boxes,
     mount: { mode: d.mount.mode, insert: d.mount.insert?.id, insertLabel: d.mount.insert?.label, hole: d.mount.hole, depth: d.mount.depth, thread: d.mount.thread, domeR: d.mount.domeR },
     pcbScrew: pcbScrew(d, b.domes.length), lidScrew: b.lidScrew, ventSuggest: b.ventSuggest, ventOpen: b.ventOpen, notes: b.notes, ms: Date.now() - t0

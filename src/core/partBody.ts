@@ -47,6 +47,9 @@ const hex = (c: string | undefined): [number, number, number] | undefined => {
   return m ? [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255] : undefined
 }
 
+/** Bauhöhe nur geschätzt: aus der Bauform geraten oder an einem Modell gemessen, das nur nach dem Namen ausgesucht ist */
+export const heightGuessed = (f: Footprint, pk: PkgInfo): boolean => !useFileBody(f, pk) && (pk.hFrom === undefined || pk.hFrom === 'est' || pk.hFrom === 'model' && (guessedModel(f) || pk.kind === 'elecTHT' && heightUnsaid(f)))
+
 /** Am echten 3D-Modell gemessene Hülle, so weit sie über die Platine ragt; Anschlussdrähte in den Bohrungen zählen nicht mit. */
 function measuredSpan(f: Footprint, pk: PkgInfo): BodySpan | undefined {
   const b = measuredBody(f)

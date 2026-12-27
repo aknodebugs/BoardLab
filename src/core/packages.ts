@@ -243,6 +243,13 @@ function fromModel(f: Footprint, r: PkgInfo): PkgInfo {
   return { ...out, cx: round((b.minX + b.maxX) / 2), cy: round((b.minY + b.maxY) / 2), l: round(b.maxX - b.minX), w: round(b.maxY - b.minY), from: 'model' }
 }
 
+/** Bauhöhen von Baureihen, die keine Formel aus der Grundfläche trifft: gemessen an den STEP-Modellen der KiCad-Bibliothek, samt Standfläche */
+const SERIES_H: [RegExp, number][] = [
+  [/(?:^|[:_-])IRM-0[23].*SMD/, 16.1], [/(?:^|[:_-])IRM-0[23]/, 15.1], [/(?:^|[:_-])IRM-20/, 24.1], [/(?:^|[:_-])IRM-60/, 29.6],
+  [/HLK-10M/, 22.1], [/HLK-2M/, 19.1], [/HLK-5M/, 18.1], [/HLK-[23]0M/, 23.9], [/HLK-PM/, 15.1],
+  [/(?:^|[:_-])R-78HB[\d.-]*L/, 8.6], [/(?:^|[:_-])R-78H?B/, 17.6], [/(?:^|[:_-])R-78[ES]/, 10.5],
+  [/(?:^|[:_-])DHT-?11(?!\d)/, 15.5], [/(?:^|[:_-])LTSR/, 24], [/LA25-NP/, 16.3], [/LA25-P/, 27.2], [/LEM_HO8-NP/, 12]
+]
 /** Höhe aus der Datei oder aus dem Namen hat Vorrang vor Norm und Schätzung. */
 function withHeight(c: Ctx, r: PkgInfo): PkgInfo {
   const out = { ...r, l: round(r.l), w: round(r.w), h: round(r.h), theta: Math.round(r.theta) }
@@ -253,7 +260,10 @@ function withHeight(c: Ctx, r: PkgInfo): PkgInfo {
   if (c.dim.h && c.dim.h > 0.1 && c.dim.h < 90 && !loose) return { ...out, h: round(c.dim.h), hFrom: 'name' }
   // Feld „Height" vieler Bibliotheken: ersetzt nur eine Schätzung und nur in ihrer Größenordnung (es gibt dort grobe Tippfehler)
   const told = r.hFrom === 'est' ? toldHeight(c.f) : 0
-  return told > r.h * 0.55 && told < r.h * 1.8 ? { ...out, h: round(told), hFrom: 'file' } : out
+  if (told > r.h * 0.55 && told < r.h * 1.8) return { ...out, h: round(told), hFrom: 'file' }
+  // Stromwandler sehen mit ihren zwei Pinreihen wie ein DIP aus, sind aber viel höher
+  const lem = c.full.includes('LEM_') && r.style === 'dip', series = r.hFrom === 'est' || lem ? SERIES_H.find(([re]) => re.test(c.full))?.[1] : undefined
+  return series ? { ...out, h: series, hFrom: 'std' } : lem ? { ...out, hFrom: 'est' } : out
 }
 function toldHeight(f: Footprint): number {
   for (const [k, v] of Object.entries(f.props)) if (/^(?:component)?[ _]?height$/i.test(k)) { const m = /^\s*(\d+(?:[.,]\d+)?)\s*(mm|in|inch|mil)?\s*$/i.exec(v); if (m) return parseFloat(m[1].replace(',', '.')) * (/^in/i.test(m[2] ?? '') ? 25.4 : /^mil/i.test(m[2] ?? '') ? 0.0254 : 1) }

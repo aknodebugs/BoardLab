@@ -102,7 +102,9 @@ try {
   const text = (t: string, size: number, face = 'top') => set({ texts: [{ id: 't1', text: t, face: face as 'top', u: 0, v: 0, size, rot: 0, depth: 0.6, mode: 'engraved', separate: false }] })
   r = await computeCase(plain, text('Sehr langer Text der auf keinen Fall auf den Deckel passt', 60)); ok(of(r, 'text').some(c => /Sehr langer Text.*mm breit/.test(c.detail)), 'zu großer Text: ' + of(r, 'text').map(c => c.detail).join(' | '))
   r = await computeCase(plain, text('Pumpe', 6)); ok(!of(r, 'text').length, 'passender Text: kein Hinweis')
-  r = await computeCase(lb, text('Pumpe', 8, 'right')); ok(of(r, 'text').length === 0, 'L, Text rechts an der Außenwand: kein Hinweis')
+  // Die rechte Wand reicht beim L nur über die oberen 25 mm: Auf Flächenmitte hängt die Schrift zur Hälfte in der Luft
+  r = await computeCase(lb, text('Pumpe', 8, 'right')); ok(of(r, 'text').some(c => /keine Wand/.test(c.detail)), 'L, Text rechts halb neben der Wand: ' + of(r, 'text').map(c => c.detail).join(' | '))
+  { const t = text('Pumpe', 4, 'right'); r = await computeCase(lb, { ...t, texts: [{ ...t.texts[0], u: 17 }] }); ok(of(r, 'text').length === 0, 'L, Text rechts auf der Außenwand: kein Hinweis ' + of(r, 'text').map(c => c.detail).join(' | ')) }
 
   console.log('Über das Werkzeug: Fehler sperren die Datei')
   const srv = new McpServer({ name: 'b', version: '0' }), s = new Session(), c = new Client({ name: 't', version: '1' }); s.files = new Files([root], true); registerTools(srv, s)
