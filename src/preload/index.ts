@@ -7,6 +7,13 @@ contextBridge.exposeInMainWorld('boardlab', {
   openBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:open'),
   initialBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:initial'),
   pickBoard: (): Promise<BoardFile> => ipcRenderer.invoke('board:pick'),
+  // Verbund aus mehreren Platinen (src/main/systemFiles.ts)
+  system: {
+    open: (): Promise<unknown> => ipcRenderer.invoke('system:open'),
+    save: (path: string | null, name: string, text: string, near?: string): Promise<unknown> => ipcRenderer.invoke('system:save', path, name, text, near),
+    allow: (path: string): Promise<boolean> => ipcRenderer.invoke('system:allow', path),
+    times: (paths: string[]): Promise<unknown> => ipcRenderer.invoke('system:times', paths)
+  },
   readBoard: (path: string): Promise<BoardFile> => ipcRenderer.invoke('board:read', path),
   // 3D-Modelle neben der geöffneten Platine; droppedBoard meldet eine hineingezogene Datei an und nennt ihren Pfad
   nearModel: (board: string, rel: string): Promise<{ bytes?: Uint8Array; error?: string } | null> => ipcRenderer.invoke('board:model', board, rel),

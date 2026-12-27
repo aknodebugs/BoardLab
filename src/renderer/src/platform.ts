@@ -42,6 +42,7 @@ interface Api {
   }
   initialBoard?(): Promise<OpenedFile | null>
   pickBoard?(): Promise<OpenedFile | null>
+  system?: { open(): Promise<{ path: string; text: string } | null>; save(path: string | null, name: string, text: string, near?: string): Promise<{ path: string } | { changed: true } | null>; allow(path: string): Promise<boolean>; times(paths: string[]): Promise<(number | null)[]> }
   readBoard?(path: string): Promise<OpenedFile | null>
   openDatasheet?(code: string): Promise<string>
   libraryInfo?(): Promise<LibraryInfo>
@@ -253,6 +254,14 @@ export async function pickOtherBoard(): Promise<OpenedFile | null> {
     if (r && f.path) { const all = mateChoice(); if (r.board === undefined) delete all[f.path]; else all[f.path] = r.board; try { localStorage.setItem(MATE_KEY, JSON.stringify(all)) } catch { /* dann beim nächsten Mal neu wählen */ } }
     return r
   } catch (e) { if (e instanceof ImportStopped) return null; return f /* den Lesefehler meldet, wer die Platine öffnet */ }
+}
+const noSystem = () => { throw new Error('Das geht nur in der Desktop-Anwendung.') }
+/** Verbund-Dateien und die Platinen darin */
+export const systemFiles = {
+  open: async () => api?.system ? api.system.open() : noSystem(),
+  save: async (path: string | null, name: string, text: string, near?: string) => api?.system ? api.system.save(path, name, text, near) : noSystem(),
+  allow: async (path: string) => api?.system?.allow(path) ?? false,
+  times: async (paths: string[]): Promise<(number | null)[]> => api?.system && paths.length ? api.system.times(paths) : paths.map(() => null)
 }
 /** Platinendatei per Pfad lesen (nur Desktop-Anwendung, nur Platinendateien); null = nicht möglich oder nicht gefunden */
 export async function readBoardPath(path: string): Promise<OpenedFile | null> {

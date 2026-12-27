@@ -98,6 +98,7 @@ import { defaultCurrentSettings, type CurrentResult, type CurrentSettings } from
 
 // Reihenfolge: So holt loadRest sie nach dem Start nach, das Häufigste zuerst
 const LayoutEditor = later('Das Layout', () => import('./layoutView').then(m => m.LayoutEditor))
+const SystemView = later('Die Ansicht mehrerer Platinen', () => import('./systemView').then(m => m.SystemView))
 const SchematicEditor = later('Der Schaltplan', () => import('./schematicView').then(m => m.SchematicEditor))
 const BomPanel = later('Die Stückliste', () => import('./bomPanel').then(m => m.BomPanel))
 const Workbench = later('Der Prüfstand', () => import('./bench/workbench').then(m => m.Workbench))
@@ -201,6 +202,8 @@ export function App() {
   const [libOpen, setLibOpen] = useState(false)
   // Rechner (Schublade rechts); Bibliothek und Rechner schließen sich gegenseitig
   const [calc, setCalc] = useState<CalcTab | null>(null)
+  /** Ansicht „Mehrere Platinen“ */
+  const [sysOpen, setSysOpen] = useState(false)
   const [calcPreset, setCalcPreset] = useState<CalcPreset | null>(null)
   useEffect(() => { if (libOpen) setCalc(null) }, [libOpen])
   // Vorschau eines Bibliotheksteils: die zuvor geladene Platine bleibt zum Zurückkehren erhalten
@@ -1901,6 +1904,7 @@ export function App() {
             {g.items.filter(([k]) => tour || stepShown(work.mode, k, tab, stepSt[k]?.k === 'bad')).map(([k, l, note]) => { const n = STEPS.slice(0, gi).reduce((c, x) => c + x.items.length, 0) + g.items.findIndex(x => x[0] === k) + 1
               return <button key={k} className={tab === k ? 'step on' : 'step'} disabled={!board} onClick={() => setTab(k)} data-help={TAB_HELP[k]} data-label={l} title={[narrow ? l : '', stepSt[k] ? (narrow ? ': ' : '') + stepSt[k]!.t : ''].join('') || undefined} aria-current={tab === k ? 'step' : undefined}><i>{n}</i><span><b>{l}</b><small>{stepNote(k, note)}</small></span>{board && !preview && stepSt[k] && <em className={'st ' + stepSt[k]!.k} role="img" aria-label={stepSt[k]!.t} />}</button> })}
           </div>)}
+          <button className="step sysbtn" data-help="system" title="Mehrere Platinen zusammenstecken und als ein Gerät ansehen" onClick={() => setSysOpen(true)}><i>+</i><span><b>Mehrere Platinen</b><small>Zusammenstecken in 3D</small></span></button>
           {!tour && !narrow && work.mode !== 'all' && (() => { const n = STEPS.flatMap(g => g.items).filter(([k]) => !stepShown(work.mode, k, tab, stepSt[k]?.k === 'bad')).length; return n > 0 && <button className="link hiddensteps" onClick={() => setMode('all')}>{n === 1 ? 'Ein Schritt ausgeblendet' : `${n} Schritte ausgeblendet`}, alle zeigen</button> })()}
           {!board && <div className="railhint">Öffne ein Projekt oder lade die Demo-Platine – dann werden die Schritte frei.</div>}
           {board && !preview && !narrow && <div className="stlegend" aria-hidden="true"><span><em className="st ok" />in Ordnung</span><span><em className="st warn" />Warnung</span><span><em className="st bad" />Fehler</span><span><em className="st open" />offen</span></div>}
@@ -2070,6 +2074,7 @@ export function App() {
           if (board && s && fpFor) editBoard({ ...board, schematic: { ...s, symbols: s.symbols.map(y => y.ref === fpFor ? { ...y, footprint: id } : y) } })
           setLibOpen(false); setFpFor(null)
         }} />}
+      {sysOpen && <SystemView open={preview ? null : named ?? board} openPath={preview ? null : filePath} lib={modelLib} onClose={() => setSysOpen(false)} />}
       {calc && <CalcPanel board={preview ? null : board} onChange={editBoard} undo={undo} canUndo={past.length > 0} tab={calc} setTab={setCalc} preset={calcPreset} onClose={() => { setCalc(null); setCalcPreset(null) }} />}
       {palette && <CommandPalette onClose={() => setPalette(false)} onHelp={id => setHelp(id)} onAsk={chatApi ? askAssistant : undefined} commands={[
         ...STEPS.flatMap(g => g.items.map(([k, l, d]): Command => ({ id: 'tab:' + k, label: l, group: 'Schritt', hint: d + ' ' + g.group + (TAB_WORDS[k] ? ' ' + TAB_WORDS[k] : ''), run: () => setTab(k) }))),
@@ -2091,6 +2096,7 @@ export function App() {
           ...(keyOn ? [{ id: 'loadcase', label: `Lastfall wechseln: ${LOAD_LABEL[loadCase === 'typ' ? 'voll' : 'typ']}`, group: 'Prüfen', hint: 'typische last volllast wärme strom', run: () => switchLoad(loadCase === 'typ' ? 'voll' : 'typ') }] : [])
         ] : []),
         { id: 'lib', label: 'Bibliothek', group: 'Werkzeug', hint: 'bauteile symbole footprints suchen', run: () => setLibOpen(true) },
+        { id: 'system', label: 'Mehrere Platinen (Verbund)', group: 'Werkzeug', hint: 'system stapel zusammenstecken stecker buchse baugruppe gerät boardsys', run: () => setSysOpen(true) },
         { id: 'calc', label: 'Rechner', group: 'Werkzeug', hint: 'leiterbahnbreite via impedanz abstand e-reihe spannungsteiler', run: () => { setLibOpen(false); setCalcPreset(null); setCalc(lastCalcTab()) } },
         { id: 'claude', label: 'KI verbinden (MCP) …', group: 'Assistent', hint: 'mit claude verbinden antigravity google gemini cursor mcp claude desktop code anbinden einrichten werkzeuge ki erweiterung mcpb', run: () => setClaudeOpen(true) },
         ...(chatApi ? [{ id: 'chat', label: 'Assistent groß öffnen', group: 'Assistent', hint: 'chat ki claude lokal', run: () => setChatBig(true) }] : []),

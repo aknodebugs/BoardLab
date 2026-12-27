@@ -1,6 +1,7 @@
 // Was die Oberfläche von der Platte lesen lassen und auf die Platte schreiben darf – ohne Electron, damit es sich
 // testen lässt (tests/ext.ts).
-import { resolve } from 'node:path'
+import { dirname, resolve, sep } from 'node:path'
+import { absPath, loadSystem } from '../core/system/system'
 import { readSettings, updateSettings } from '../net/settings'
 
 /** Gleiche Datei, gleicher Schlüssel (Windows unterscheidet Groß- und Kleinschreibung nicht) */
@@ -18,6 +19,12 @@ export const rememberMate = (settingsFile: string, path: string) => updateSettin
   const k = fileKey(path)
   s.matingBoards = [...mates(s.matingBoards).filter(x => x !== k), k].slice(-MATES_MAX)
 })
+
+/** Platinen aus einer Verbund-Datei, die ohne Rückfrage gelesen werden dürfen: im selben Ordner oder darunter */
+export function nearBoards(file: string, text: string, isBoard: (p: string) => boolean): string[] {
+  const dir = fileKey(dirname(file)), inside = dir.endsWith(sep) ? dir : dir + sep
+  return loadSystem(text).boards.map(b => absPath(file, b.path)).filter(p => isBoard(p) && fileKey(p).startsWith(inside))
+}
 
 /**
  * Inhalt einer Datei, die der Nutzer speichert: Text oder Data-URL (Bilder, ZIP, STEP). Nur Tabellen bekommen eine Kennung (BOM) –

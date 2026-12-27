@@ -76,6 +76,8 @@ interface BoardUniforms { uBake: { value: THREE.Texture | null }; uBakeBox: { va
 const NO_CUT = () => new THREE.Vector4(1e9, 1e9, -1e9, -1e9)
 const SIDES = ['top', 'bottom'] as const
 
+/** Fertig gebaute Platine, vom Viewer abgegeben: für Bilder mit mehreren Platinen (systemScene.ts) */
+export interface TakenBoard { root: THREE.Group; thickness: number; center: Vec2; size: Vec2; release(): void }
 export class Viewer {
   renderer: THREE.WebGLRenderer
   scene = new THREE.Scene()
@@ -255,6 +257,16 @@ export class Viewer {
     this.renderer.dispose(); this.renderer.domElement.remove(); this.over.remove()
   }
   invalidate() { this.dirty = true }
+  /** Platine mit Bauteilen herausgeben und das eigene Bild beenden. Der Besitzer ruft release(), wenn er sie nicht mehr braucht */
+  take(): TakenBoard {
+    const b = this.board!, bb = b.bbox
+    this.buildStacks()
+    this.dead = true; cancelAnimationFrame(this.raf); clearTimeout(this.detailTimer); this.ro.disconnect(); this.controls.dispose()
+    if (this.ground) this.ground.visible = false
+    this.scene.remove(this.root); this.keys.forEach(l => l.dispose()); this.env?.dispose()
+    this.renderer.dispose(); this.renderer.forceContextLoss(); this.renderer.domElement.remove(); this.over.remove()
+    return { root: this.root, thickness: b.thickness, center: { x: (bb.minX + bb.maxX) / 2, y: (bb.minY + bb.maxY) / 2 }, size: { x: bb.maxX - bb.minX, y: bb.maxY - bb.minY }, release: () => { this.clearBoard(); this.sinkMat.dispose() } }
+  }
   private resize() {
     const w = this.el.clientWidth, h = this.el.clientHeight
     // ausgeblendet: Größe behalten, sonst würde die Ansicht auf ein winziges Fenster eingepasst

@@ -59,6 +59,21 @@ export const TOPICS: HelpTopic[] = [
     see: ['head-bar', 'palette', 'checks']
   },
   {
+    id: 'system', title: 'Mehrere Platinen zusammenstecken', group: 'Ansicht',
+    summary: 'Mehrere Platinen in einer 3D-Ansicht hinstellen, über ihre Steckverbinder verbinden und prüfen, welche Pins aufeinander treffen.',
+    body: [
+      { steps: ['Unten in der linken Leiste oder über **Strg+K** die Ansicht **Mehrere Platinen** öffnen.', 'Mit **Platine hinzufügen …** zwei oder mehr Platinen laden. Jede bleibt eine eigene Datei.', 'Unter **Steckverbindungen** einen Stecker wählen, dann sein Gegenstück. Was nach Pinzahl und Raster zusammengehört, steht oben und ist mit **passt** markiert.', '**Zusammenstecken** richtet die zweite Platine aus. Danach folgt sie der ersten.'] },
+      { h: 'Was BoardLab dabei prüft' },
+      { list: ['Ob die Pins in Raster und Reihen wirklich aufeinander liegen.', 'Welcher Pin welchen trifft. Verdrehte Leisten und vertauschte Reihen fallen so auf, samt Kurzschluss und vertauschter Versorgung.', 'Ob eine zweite Steckverbindung zwischen denselben Platinen ebenfalls sitzt, sonst steht der Versatz in Millimetern dabei.'] },
+      { p: 'Der **Abstand** zwischen den Platinen ist ein geschätzter Richtwert nach dem Raster. Der genaue Wert steht im Datenblatt der Steckverbinder und lässt sich eintragen.' },
+      { p: 'Ist eine Stiftleiste oben gezeichnet, aber von unten durchgesteckt, unter **Sitz** die Gegenseite wählen. **Um 180° gedreht** dreht die Platine auf dem Stecker.' },
+      { h: 'Speichern und ändern' },
+      { p: 'Der Verbund wird als eigene Datei (.boardsys) gespeichert. Darin stehen nur Verweise und Lagen. Änderst du eine Platine, zieht die Ansicht von selbst nach. Am einfachsten liegen alle Dateien in einem Ordner, dann lässt er sich als Ganzes verschieben.' },
+      { p: 'Abgewinkelte Steckverbinder und Kabel richtet BoardLab noch nicht aus. Solche Platinen bitte von Hand hinstellen: Platine anklicken und ziehen oder die Maße eingeben. Ob sich Bauteile zweier Platinen berühren, wird nicht geprüft.' }
+    ],
+    see: ['checks', 'modes', 'palette']
+  },
+  {
     id: 'head-bar', title: 'Kopfleiste: Freigaben, vier Häkchen und Elektrik', group: 'Einstieg',
     summary: 'Die Zeile über der Platine zeigt, was freigegeben ist, was die Prüfungen sagen und ob die Leiterbahnen ihren Strom tragen.',
     body: [

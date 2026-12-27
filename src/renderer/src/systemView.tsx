@@ -1,0 +1,205 @@
+// Verbund: mehrere Platinen als ein Gerät. Platinen hinzufügen, hinstellen, Stift- und Buchsenleisten zusammenstecken und sehen, welche
+// Pins dabei wirklich aufeinander liegen. Die Platinen bleiben eigene Dateien; ändert sich eine, zieht das Bild nach.
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Board } from '@core/model'
+import { importBoard } from '@core/importBoard'
+import { connectors, pinFnText } from '@core/review/mate'
+import { planModels } from '@core/library/partModels'
+import { absPath, freeSpot, layoutSystem, loadSystem, partnersFor, relPath, saveSystem, SYSTEM_EXT, type Layout, type Plug, type PlugState, type Pose, type System } from '@core/system/system'
+import { NumIn } from './caseFields'
+import { errText, useNow, useOnce } from './asyncGuard'
+import { libraryPlacement, type LibraryModel } from './modelLibrary'
+import { ModelStore } from './modelLoad'
+import { modelSummary, standCount } from './modelRows'
+import { pickOtherBoard, readBoardPath, systemFiles } from './platform'
+import { recall, remember } from './store'
+import { styleOf } from './boardStyle'
+import { SystemScene } from './three/systemScene'
+import { Viewer } from './three/viewer'
+import type { StepMeshData } from './three/stepLook'
+import './systemView.css'
+
+const KEEP = 'boardlab:verbund', EMPTY: System = { name: 'Verbund', boards: [], plugs: [] }
+interface Doc { sys: System; path: string | null; /** zuletzt gespeicherter Inhalt */ saved: string }
+interface Loaded { board?: Board; error?: string; time?: number | null }
+const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase()
+const fileName = (p: string) => p.split(/[\\/]/).pop() ?? p
+const text = (s: System) => saveSystem(s)
+/** Der Verbund überlebt das Schließen des Fensters: Er enthält nur Verweise und Lagen */
+const restore = (): Doc => { try { const d = JSON.parse(recall(KEEP) ?? '') as Doc; return { sys: loadSystem(JSON.stringify({ boardsys: 1, ...d.sys })), path: typeof d.path === 'string' ? d.path : null, saved: String(d.saved ?? '') } } catch { return { sys: EMPTY, path: null, saved: text(EMPTY) } } }
+
+/** Baut eine Platine samt ihrer 3D-Modelle und übergibt sie der Szene; erst mit erzeugten Körpern, dann einmal mit allen Modellen */
+function BoardBody({ id, board, path, lib, scene, onReady }: { id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string): void }) {
+  const [rev, setRev] = useState(0), [store] = useState(() => new ModelStore(() => setRev(r => r + 1))), built = useRef<{ board: Board; full: boolean } | null>(null)
+  useEffect(() => () => store.dispose(), [store])
+  const plan = useMemo(() => planModels(board, store.have, f => libraryPlacement(f, lib)), [board, lib, store, rev]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { store.want(plan.want.values(), { board, lib, base: path }) }, [plan]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    const full = !plan.parts.some(p => p.open) && !store.count('fetch', 'read')
+    if (built.current?.board === board && (built.current.full || !full)) return
+    built.current = { board, full }
+    const el = document.createElement('div'); el.style.cssText = 'position:fixed;left:-4000px;top:0;width:1100px;height:800px;visibility:hidden'; document.body.appendChild(el)
+    try {
+      const v = new Viewer(el), meshes = new Map([...store.files].flatMap(([k, f]): [string, StepMeshData[]][] => f.state === 'ok' ? [[k, f.meshes!]] : [])), sum = modelSummary(plan, new Map(), store.files, false)
+      v.setBoard(board, styleOf(board.look))
+      v.setModels([...plan.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...plan.loose], meshes); v.setBare(sum.bare)
+      scene.set(id, v.take()); onReady(id, full ? standCount(sum).text : 'lädt 3D-Modelle …')
+    } finally { el.remove() }
+  }, [board, plan, rev]) // eslint-disable-line react-hooks/exhaustive-deps
+  return null
+}
+
+export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenster offene Platine: zählt mit ihrem jetzigen Stand, auch ungespeichert */ open: Board | null; openPath: string | null; lib: Record<string, LibraryModel>; onClose(): void }) {
+  const [doc, setDoc] = useState(restore), { sys, path } = doc, past = useRef<System[]>([]), root = useRef<HTMLDivElement>(null), host = useRef<HTMLDivElement>(null)
+  const [scene, setScene] = useState<SystemScene | null>(null), [read, setRead] = useState<Record<string, Loaded>>({}), [pick, setPick] = useState<string | null>(null), [msg, setMsg] = useState(''), [stand, setStand] = useState<Record<string, string>>({}), [bodies, setBodies] = useState(0)
+  const [drag, setDrag] = useState<{ id: string; dx: number; dy: number } | null>(null), once = useOnce(), now = useNow({ doc }), dirty = text(sys) !== doc.saved
+  useEffect(() => { remember(KEEP, JSON.stringify(doc)) }, [doc])
+  const edit = (s: System) => { past.current = [...past.current.slice(-49), sys]; setDoc(d => ({ ...d, sys: s })) }
+  const undo = () => { const s = past.current.pop(); if (s) setDoc(d => ({ ...d, sys: s })) }
+
+  // ---------- Platinen lesen; geänderte Dateien beim Zurückkehren ins Fenster neu ----------
+  const load = useCallback(async (p: string) => {
+    try { const f = await readBoardPath(p), [time] = await systemFiles.times([p]); setRead(r => ({ ...r, [p]: f ? { board: importBoard(f.name, f.bytes, f), time } : { error: 'nicht gefunden oder noch nicht freigegeben' } })) }
+    catch (e) { setRead(r => ({ ...r, [p]: { ...r[p], error: errText(e) } })) }
+  }, [])
+  const asked = useRef(new Set<string>())
+  useEffect(() => { for (const b of sys.boards) if (!asked.current.has(b.path)) { asked.current.add(b.path); void load(b.path) } }, [sys.boards, load])
+  const seen = useRef(read); seen.current = read
+  useEffect(() => {
+    const look = async () => { const l = Object.keys(seen.current).filter(p => seen.current[p].board), t = await systemFiles.times(l); l.forEach((p, i) => { if (t[i] && t[i] !== seen.current[p].time) void load(p) }) }
+    const on = () => void look(); window.addEventListener('focus', on); const t = window.setInterval(on, 5000)
+    return () => { window.removeEventListener('focus', on); window.clearInterval(t) }
+  }, [load])
+  const boards = useMemo(() => new Map(sys.boards.flatMap((b): [string, Board][] => { const x = open && same(b.path, openPath) ? open : read[b.path]?.board; return x ? [[b.id, x]] : [] })), [sys.boards, read, open, openPath])
+  const shown = useMemo(() => !drag ? sys : { ...sys, boards: sys.boards.map(b => b.id === drag.id ? { ...b, pose: { ...b.pose, x: b.pose.x + drag.dx, y: b.pose.y + drag.dy } } : b) }, [sys, drag])
+  const lay = useMemo<Layout>(() => layoutSystem(shown, boards), [shown, boards])
+
+  // ---------- Szene ----------
+  useEffect(() => { const s = new SystemScene(host.current!); setScene(s); root.current?.focus({ preventScroll: true }); return () => { setScene(null); s.dispose() } }, [])
+  useEffect(() => { if (!scene) return; scene.onPick = setPick; scene.pick(pick) }, [scene, pick, bodies])
+  useEffect(() => {
+    if (!scene) return
+    scene.canMove = id => !lay.held.has(id)
+    scene.onMove = (id, dx, dy, done) => { const r = (v: number) => Math.round(v * 2) / 2; if (!done) { setDrag({ id, dx: r(dx), dy: r(dy) }); return } setDrag(null); if (dx || dy) edit({ ...sys, boards: sys.boards.map(b => b.id === id ? { ...b, pose: { ...b.pose, x: b.pose.x + r(dx), y: b.pose.y + r(dy) } } : b) }) }
+  }) // jeweils mit dem neuesten Stand
+  useEffect(() => { if (scene) for (const [id, p] of lay.poses) scene.pose(id, p) }, [scene, lay, bodies])
+  const count = useRef(0)
+  useEffect(() => { if (scene && bodies && [...boards.keys()].every(id => scene.has(id)) && count.current !== boards.size) { count.current = boards.size; scene.fit() } }, [scene, bodies, boards])
+  useEffect(() => { if (scene) for (const id of Object.keys(stand)) if (!boards.has(id)) scene.drop(id) }, [scene, boards, stand])
+  const ready = useCallback((id: string, s: string) => { setStand(x => ({ ...x, [id]: s })); setBodies(n => n + 1) }, [])
+
+  // ---------- Bearbeiten ----------
+  const put = (p: string, name: string, b: Board | null) => {
+    const cur = now.current?.doc.sys ?? sys, x = b ?? read[p]?.board; let n = cur.boards.length + 1; while (cur.boards.some(q => q.id === 'p' + n)) n++
+    if (b && !same(p, openPath)) { asked.current.add(p); void load(p) }
+    setPick('p' + n); edit({ ...cur, boards: [...cur.boards, { id: 'p' + n, path: p, name, pose: x ? freeSpot(cur, boards, x) : { x: 0, y: 0, z: 0, rot: 0, flip: false } }] })
+  }
+  const add = () => once.run(async () => { setMsg(''); try { const f = await pickOtherBoard(); if (!f) return; if (!f.path) { setMsg('Platinen lassen sich nur in der Desktop-Anwendung zu einem Verbund verbinden.'); return } put(f.path, importBoard(f.name, f.bytes, f).name || f.name, importBoard(f.name, f.bytes, f)) } catch (e) { setMsg(`Platine nicht lesbar: ${errText(e)}`) } })
+  const addOpen = () => once.run(async () => { if (!open || !openPath) return; await systemFiles.allow(openPath); put(openPath, open.name || fileName(openPath), open) })
+  const swap = (id: string) => once.run(async () => { const f = await pickOtherBoard().catch(e => { setMsg(errText(e)); return null }); if (!f?.path) return; const cur = now.current?.doc.sys ?? sys; asked.current.add(f.path); await load(f.path); edit({ ...cur, boards: cur.boards.map(b => b.id === id ? { ...b, path: f.path! } : b) }) })
+  const setPose = (id: string, p: Partial<Pose>) => edit({ ...sys, boards: sys.boards.map(b => b.id === id ? { ...b, pose: { ...b.pose, ...p } } : b) })
+  const setPlug = (i: number, p: Plug | null) => {
+    // Gelöst bleibt die Platine, wo sie gerade steht
+    const boards2 = sys.boards.map(b => lay.held.has(b.id) ? { ...b, pose: lay.poses.get(b.id)! } : b)
+    edit({ ...sys, boards: boards2, plugs: p ? sys.plugs.map((x, k) => k === i ? p : x) : sys.plugs.filter((_, k) => k !== i) })
+  }
+  const save = (as = false) => once.run(async () => {
+    setMsg('')
+    const s = sys, f = path && !as ? path : null
+    try {
+      const out = (to: string) => text({ ...s, boards: s.boards.map(b => ({ ...b, path: relPath(to, b.path) })) })
+      const r = await systemFiles.save(f, `${s.name}.${SYSTEM_EXT}`, out(f ?? ''), path ?? undefined)
+      if (!r) return
+      if ('changed' in r) { setMsg('Die Datei wurde inzwischen anderswo geändert. Bitte „Speichern unter …“ nehmen.'); return }
+      // Neuer Ort: Verweise auf Platinen daneben sollen von dort aus stimmen
+      if (!f) await systemFiles.save(r.path, '', out(r.path))
+      setDoc(d => ({ ...d, path: r.path, saved: text(s) }))
+    } catch (e) { setMsg(`Nicht gespeichert: ${errText(e)}`) }
+  })
+  const [leave, setLeave] = useState<null | 'open' | 'new'>(null)
+  const start = (what: 'open' | 'new') => { if (dirty && sys.boards.length) { setLeave(what); return } go(what) }
+  const go = (what: 'open' | 'new') => { setLeave(null); void once.run(async () => {
+    setMsg('')
+    const fresh = (d: Doc) => { past.current = []; asked.current.clear(); setRead({}); setPick(null); count.current = 0; setDoc(d) }
+    if (what === 'new') { fresh({ sys: EMPTY, path: null, saved: text(EMPTY) }); return }
+    try { const f = await systemFiles.open(); if (!f) return; const s = loadSystem(f.text), full = { ...s, boards: s.boards.map(b => ({ ...b, path: absPath(f.path, b.path) })) }; fresh({ sys: full, path: f.path, saved: text(full) }) } catch (e) { setMsg(errText(e)) }
+  }) }
+  const keys = (e: React.KeyboardEvent) => {
+    if (!(e.ctrlKey || e.metaKey) || (e.target as HTMLElement).tagName === 'INPUT') return
+    const k = e.key.toLowerCase(); if (k === 's') { e.preventDefault(); void save(e.shiftKey) } else if (k === 'z') { e.preventDefault(); undo() }
+  }
+  const name = (id: string) => sys.boards.find(b => b.id === id)?.name ?? id
+  const errors = lay.plugs.reduce((n, p) => n + (p.ok ? p.report?.counts.error ?? 0 : 1), 0)
+  return <div className="dlgback sysback"><div className="sysview" ref={root} tabIndex={-1} onKeyDown={keys} onPointerDown={e => { if (!(e.target as HTMLElement).closest('input, select, button')) root.current?.focus({ preventScroll: true }) }} role="dialog" aria-label="Mehrere Platinen" data-help="system">
+    <header>
+      <b>Mehrere Platinen</b><input className="sysname" aria-label="Name des Verbunds" value={sys.name} onChange={e => setDoc(d => ({ ...d, sys: { ...d.sys, name: e.target.value } }))} />
+      <small title={path ?? undefined}>{path ? fileName(path) : 'noch keine Datei'}{dirty ? ' · nicht gespeichert' : ''}</small><span className="grow" />
+      <button onClick={() => start('new')}>Neu</button><button onClick={() => start('open')}>Öffnen …</button><button className={dirty ? 'primary' : ''} disabled={!sys.boards.length} onClick={() => void save()} title="Speichern (Strg+S)">Speichern</button><button disabled={!sys.boards.length} onClick={() => void save(true)}>Speichern unter …</button>
+      <button className="icon" aria-label="Schließen" title="Zurück zur Platine. Der Verbund bleibt hier stehen." onClick={onClose}>✕</button>
+    </header>
+    {leave && <div className="advice sysleave"><b>Der Verbund ist nicht gespeichert.</b> <button onClick={() => { setLeave(null); void save() }}>Speichern …</button> <button onClick={() => go(leave)}>Verwerfen</button> <button onClick={() => setLeave(null)}>Abbrechen</button></div>}
+    <div className="sysbody">
+      <div className="sysstage">
+        <div ref={host} className="syscanvas" />
+        <div className="viewbar"><button onClick={() => scene?.fit('iso')}>3D</button><button onClick={() => scene?.fit('top')}>Oben</button><button onClick={() => scene?.fit('front')}>Seite</button><span className="sep" /><button disabled={!past.current.length} onClick={undo} title="Rückgängig (Strg+Z)">↶</button></div>
+        {!sys.boards.length && <div className="schempty"><b>Noch keine Platine</b>Zwei oder mehr Platinen hinzufügen, dann ihre Stift- und Buchsenleisten zusammenstecken. BoardLab richtet sie aus und prüft, welche Pins aufeinander treffen.</div>}
+        {pick && <div className="layouthint">{lay.held.has(pick) ? `${name(pick)} ist aufgesteckt und folgt der anderen Platine.` : `${name(pick)} ziehen verschiebt sie, daneben ziehen dreht das Bild.`}</div>}
+      </div>
+      <aside>
+        <h2>Platinen</h2>
+        {sys.boards.map(b => <BoardCard key={b.id} b={b} on={pick === b.id} pick={() => setPick(b.id)} board={boards.get(b.id)} error={!boards.has(b.id) ? read[b.path]?.error : undefined} live={same(b.path, openPath)} held={lay.held.has(b.id)} pose={lay.poses.get(b.id) ?? b.pose} stand={stand[b.id]}
+          setPose={p => setPose(b.id, p)} swap={() => void swap(b.id)} remove={() => { setPick(null); edit({ ...sys, boards: sys.boards.filter(x => x.id !== b.id).map(x => lay.held.has(x.id) ? { ...x, pose: lay.poses.get(x.id)! } : x), plugs: sys.plugs.filter(p => p.a.board !== b.id && p.b.board !== b.id) }) }} />)}
+        <button className="wide" onClick={() => void add()}>Platine hinzufügen …</button>
+        {open && openPath && !sys.boards.some(b => same(b.path, openPath)) && <button className="wide" onClick={() => void addOpen()}>Offene Platine „{open.name}“ hinzufügen</button>}
+        {open && !openPath && <p className="hint">Die offene Platine erst speichern, dann lässt sie sich hinzufügen.</p>}
+        {msg && <p className="hint warn" role="alert">{msg}</p>}
+        <h2>Steckverbindungen{errors > 0 && <span className="chip error">{errors} Fehler</span>}</h2>
+        {lay.plugs.map((p, i) => <PlugCard key={i} s={p} name={name} set={x => setPlug(i, x)} />)}
+        <NewPlug sys={sys} boards={boards} pick={pick} name={name} add={p => { edit({ ...sys, plugs: [...sys.plugs, p] }); count.current = 0; setBodies(n => n + 1) }} />
+      </aside>
+    </div>
+    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} />)}
+  </div></div>
+}
+
+function BoardCard({ b, on, pick, board, error, live, held, pose, stand, setPose, swap, remove }: { b: System['boards'][number]; on: boolean; pick(): void; board?: Board; error?: string; live: boolean; held: boolean; pose: Pose; stand?: string; setPose(p: Partial<Pose>): void; swap(): void; remove(): void }) {
+  const f = (k: 'x' | 'y' | 'z' | 'rot', label: string, unit: string) => <label><span>{label}</span><NumIn value={Math.round(pose[k] * 100) / 100} step={k === 'rot' ? 90 : 1} min={-5000} max={5000} label={`${label} von ${b.name ?? b.id}`} onCommit={v => v !== undefined && setPose({ [k]: v })} /><em>{unit}</em></label>
+  return <div className={'selcard syscard' + (on ? ' on' : '')} onClick={pick}>
+    <div className="big">{b.name ?? b.id}<small title={b.path}>{fileName(b.path)}{live ? ' · gerade geöffnet' : ''}</small></div>
+    {error && <p className="hint warn">{error} <button className="link" onClick={swap}>Datei wählen …</button></p>}
+    {board && <p className="hint">{stand ?? 'wird aufgebaut …'}</p>}
+    {on && board && (held ? <p className="hint">Lage folgt aus der Steckverbindung.</p> : <div className="syspose">{f('x', 'X', 'mm')}{f('y', 'Y', 'mm')}{f('z', 'Höhe', 'mm')}{f('rot', 'Drehung', '°')}<label className="chk"><input type="checkbox" checked={pose.flip} onChange={e => setPose({ flip: e.target.checked })} />gewendet</label></div>)}
+    {on && <div className="row"><button onClick={e => { e.stopPropagation(); swap() }}>Andere Datei …</button><button onClick={e => { e.stopPropagation(); remove() }}>Entfernen</button></div>}
+  </div>
+}
+
+function PlugCard({ s, name, set }: { s: PlugState; name(id: string): string; set(p: Plug | null): void }) {
+  const { plug: p, report: r } = s, swapped = s.map && Object.entries(s.map).some(([a, b]) => a !== b), bad = r?.rows.filter(x => x.level === 'error' || x.level === 'warn') ?? []
+  return <div className="selcard syscard">
+    <div className="big">{p.a.ref} ↔ {p.b.ref}<small>{name(p.a.board)} / {name(p.b.board)}</small></div>
+    {!s.ok ? <p className="hint warn">{s.why}</p> : <>
+      <div className="legendrow"><span className={`chip ${r?.counts.error ? 'error' : 'ok'}`}>{r?.counts.error ?? 0} Fehler</span><span className={`chip ${r?.counts.warn ? 'warn' : 'ok'}`}>{r?.counts.warn ?? 0} Warnungen</span></div>
+      <p className="hint">{Object.keys(s.map ?? {}).length} Pins liegen aufeinander. {swapped ? `Die Nummern sind dabei verschieden, zum Beispiel ${Object.entries(s.map!).filter(([a, b]) => a !== b).slice(0, 2).map(([a, b]) => `${a} auf ${b}`).join(', ')}.` : 'Jede Nummer trifft dieselbe Nummer.'}</p>
+      {r && r.mech.filter(m => m.level === 'error' || m.level === 'warn').map((m, i) => <p key={i} className="hint warn">{m.text}</p>)}
+      {r && <details><summary>{bad.length ? `${bad.length} auffällige Pins` : 'Pins ansehen'}</summary><table className="tbl"><thead><tr><th>{p.a.ref}</th><th /><th>{p.b.ref}</th><th /></tr></thead><tbody>{(bad.length ? bad : r.rows).map((x, i) => <tr key={i} title={x.text}><td><b>{x.a || '–'}</b></td><td>{pinFnText(x.fa)}</td><td><b>{x.b ?? '–'}</b></td><td>{pinFnText(x.fb)}<small className={x.level}>{x.text}</small></td></tr>)}</tbody></table></details>}
+    </>}
+    <div className="syspose"><label title="Zwischen den beiden Platinenflächen. Leer gilt der Richtwert nach Raster, genau steht es im Datenblatt der Steckverbinder."><span>Abstand</span><NumIn optional className="wide" value={p.gap} placeholder={`${String(Math.round(s.gap * 10) / 10).replace('.', ',')} geschätzt`} min={0} max={200} step={0.5} label="Platinenabstand" onCommit={gap => { const { gap: _, ...q } = p; set(gap === undefined ? q : { ...q, gap }) }} /><em>mm</em></label>
+      {(s.both || p.turn) && <label className="chk"><input type="checkbox" checked={!!p.turn} onChange={e => set({ ...p, turn: e.target.checked || undefined })} />um 180° gedreht</label>}
+      <label className="field"><span>Sitz</span><select value={p.through ?? ''} onChange={e => { const { through: _, ...q } = p; set(e.target.value ? { ...q, through: e.target.value as 'a' | 'b' } : q) }}><option value="">wie gezeichnet</option><option value="a">{p.a.ref} sitzt auf der Gegenseite</option><option value="b">{p.b.ref} sitzt auf der Gegenseite</option></select></label></div>
+    <div className="row"><button onClick={() => set(null)}>Trennen</button></div>
+  </div>
+}
+
+function NewPlug({ sys, boards, pick, name, add }: { sys: System; boards: ReadonlyMap<string, Board>; pick: string | null; name(id: string): string; add(p: Plug): void }) {
+  const [a, setA] = useState(''), [b, setB] = useState('')
+  const all = useMemo(() => sys.boards.flatMap(x => { const q = boards.get(x.id); return q ? connectors(q).map(f => ({ key: `${x.id}|${f.ref}`, board: x.id, ref: f.ref, value: f.value })) : [] }), [sys.boards, boards])
+  const used = new Set(sys.plugs.flatMap(p => [`${p.a.board}|${p.a.ref}`, `${p.b.board}|${p.b.ref}`])), free = all.filter(x => !used.has(x.key)), A = free.find(x => x.key === a)
+  const fit = useMemo(() => A ? sys.boards.flatMap(x => x.id === A.board || !boards.has(x.id) ? [] : partnersFor(boards.get(A.board)!, A.ref, boards.get(x.id)!).map(r => `${x.id}|${r}`)) : [], [A?.key, boards]) // eslint-disable-line react-hooks/exhaustive-deps
+  const others = free.filter(x => x.board !== A?.board).sort((x, y) => Number(fit.includes(y.key)) - Number(fit.includes(x.key))), B = others.find(x => x.key === b) ?? others.find(x => fit.includes(x.key))
+  if (boards.size < 2) return <p className="hint">Mit zwei Platinen lassen sich hier Steckverbinder verbinden.</p>
+  if (!free.length) return <p className="hint">Kein freier Steckverbinder mehr.</p>
+  const label = (x: typeof free[number]) => `${name(x.board)}: ${x.ref}${x.value && x.value !== x.ref ? ` (${x.value})` : ''}`
+  return <div className="sysnew"><label className="field"><span>Stecker</span><select value={A?.key ?? ''} onChange={e => { setA(e.target.value); setB('') }}><option value="">wählen …</option>{[...free].sort((x, y) => Number(y.board === pick) - Number(x.board === pick)).map(x => <option key={x.key} value={x.key}>{label(x)}</option>)}</select></label>
+    {A && <label className="field"><span>steckt auf</span><select value={B?.key ?? ''} onChange={e => setB(e.target.value)}><option value="">wählen …</option>{others.map(x => <option key={x.key} value={x.key}>{fit.includes(x.key) ? 'passt · ' : ''}{label(x)}</option>)}</select></label>}
+    <button className="wide primary" disabled={!A || !B} onClick={() => { add({ a: { board: A!.board, ref: A!.ref }, b: { board: B!.board, ref: B!.ref } }); setA(''); setB('') }}>Zusammenstecken</button></div>
+}

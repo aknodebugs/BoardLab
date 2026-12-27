@@ -1,0 +1,17 @@
+/* Verbund: eigenes Fenster über der Anwendung */
+.dlgback.sysback { align-items: stretch; justify-content: stretch; background: var(--bg); }
+.sysview { flex: 1; min-width: 0; display: flex; flex-direction: column; outline: none; }
+.sysview > header { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
+.sysview > header small { color: var(--dim); } .sysview .grow { flex: 1; } .sysname { width: 180px; }
+.sysleave { margin: 8px 12px 0; }
+.sysbody { flex: 1; min-height: 0; display: flex; gap: var(--gap); padding: var(--gap); }
+.sysstage { position: relative; flex: 1; min-width: 0; background: var(--vp-bg); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; container-type: inline-size; }
+.syscanvas, .syscanvas canvas { position: absolute; inset: 0; display: block; }
+.sysstage > .layouthint { position: absolute; left: 14px; bottom: 14px; }
+.sysbody > aside { position: static; width: var(--aside); flex: none; overflow-y: auto; padding: 4px 16px 16px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); }
+.sysbody h2 .chip { margin-left: 8px; }
+.syscard { cursor: default; margin-bottom: 8px; } .syscard.on { border-color: var(--accent); }
+.syscard .big small { display: block; font-weight: 400; color: var(--dim); overflow-wrap: anywhere; }
+.syspose { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 8px 0; } .syspose label:not(.field) { display: inline-flex; align-items: center; gap: 6px; } .syspose input[type=text] { width: 84px; } .syspose input.wide { width: 116px; } .syspose em { color: var(--dim); font-style: normal; } .syspose .field { flex: 1 1 100%; }
+.syscard td small { display: block; color: var(--dim); white-space: normal; } .syscard td small.error { color: var(--error); } .syscard td small.warn { color: var(--warn); }
+.sysnew { margin-top: 10px; } .sysnew select { max-width: 230px; }
