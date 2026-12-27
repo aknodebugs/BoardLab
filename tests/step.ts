@@ -52,6 +52,20 @@ console.log('Einfache Platine mit Bohrungen')
   ok(Math.abs(v - want) / want < 0.01, `Volumen ${v.toFixed(1)} mm³ (erwartet ${want.toFixed(1)}): Löcher sind wirklich ausgespart`)
 }
 
+console.log('Langlöcher dicht am Rand und nebeneinander')
+{
+  // 3,5 × 1 mm längs mit 0,7 mm Steg zur Kante, zwei 3 × 1 mm mit 1,5 mm Steg, ein Rundloch 1,2 mm daneben, eins über den Rand
+  const P = (n: string, x: number, y: number, dx: number, rot = 0) => `(pad "${n}" thru_hole oval (at ${x} ${y} ${rot}) (size ${dx + 0.6} 1.6) (drill oval ${dx} 1) (layers "*.Cu" "*.Mask"))`
+  const pcb = (pads: string) => importBoard('t.kicad_pcb', new TextEncoder().encode(`(kicad_pcb (version 20221018) (generator test) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user)) (net 0 "")
+  (footprint "T:J" (layer "F.Cu") (at 0 0) (property "Reference" "J1") (attr through_hole) ${pads}) (gr_rect (start 0 0) (end 40 20) (stroke (width 0.1) (type default)) (fill none) (layer "Edge.Cuts")))`))
+  const s = boardStep(pcb(P('1', 20, 1.2, 3.5) + P('2', 20, 10, 3) + P('3', 20, 12.5, 3) + P('4', 32, 10, 3, 45) + '(pad "5" thru_hole circle (at 20 14.7) (size 1.7 1.7) (drill 1) (layers "*.Cu" "*.Mask"))'), { boxes: false })
+  ok(s.holes === 5 && !s.skipped.length, `alle ${s.holes} Löcher im Körper`)
+  const r = read(s.text), slot = (l: number) => Math.PI * 0.25 + l - 1, v = Math.abs(volume(r.meshes[0])), want = (800 - slot(3.5) - 3 * slot(3) - Math.PI * 0.25) * 1.6
+  ok(r.success && r.meshes.length === 1 && Math.abs(v - want) < 0.5, `Volumen ${v.toFixed(1)} mm³ (erwartet ${want.toFixed(1)})`)
+  const bad = boardLoops(pcb(P('1', 20, 0.4, 3.5) + P('2', 20, 10, 3) + P('3', 20, 10.9, 3)))
+  ok(bad.holes.length === 1 && bad.skipped === 2, 'Langloch über dem Rand und zwei ineinander: weiter ausgelassen')
+}
+
 console.log('Demo-Platine mit Ersatzkörpern')
 const demo = importBoard('Demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))
 {
