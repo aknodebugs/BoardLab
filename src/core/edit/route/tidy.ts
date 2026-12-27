@@ -1,6 +1,6 @@
 // Aufräumen nach der Zellensuche: Bahnenden genau auf die Pad-Mitte, lose Enden weg, Breiten vereinheitlichen.
 // Verschoben wird nur quer zur Bahn und nur, wenn alles danach den verlangten Abstand hält (Clearance).
-import type { Board, Pad, Track, Vec2, Via } from '../../model'
+import { viaOn, type Board, type Pad, type Track, type Vec2, type Via } from '../../model'
 import { corner45 } from '../edit'
 import { distToSegment, padOutline, pointInPoly } from '../../geom'
 import { rulesOf } from '../../rules'
@@ -39,6 +39,8 @@ export function alignPads(board: Board, fresh: Set<Track>, tol: number): { board
       const branch = mine.filter(x => { if (x === o || atF.includes(x)) return false; const c = now.get(x)!; return c.layer === cur.layer && [c.a, c.b].some(q => !eq(q, e, tol) && onSeg(q, e, f)) })
       const onPad = pads.some(q => q.p !== p && q.p.net === p.net && q.ls.includes(cur.layer) && pointInPoly(f.x, f.y, padOutline(q.p)))
       const busy = fixed.some(x => x.layer === cur.layer && [x.a, x.b].some(q => distToSegment(q, e, f) < 0.01)) || pads.some(q => q.p !== p && q.p.net === p.net && eq(q.p.at, f, 1e-6)) || (via && !orig)
+        // ein Via zieht alles mit, was daran hängt: Eine feste Bahn auf einer anderen Lage bliebe sonst im Leeren zurück
+        || (via && fixed.some(x => x.m ? [x.a, x.b].some(q => D(q, f) < 0.01) : distToSegment(f, x.a, x.b) < 0.01))
       let done = false
       if (!busy && !branch.length && !onPad && atF.length === 1) {
         const K = atF[0], k = now.get(K)!, far = eq(k.a, f) ? k.b : k.a, v = dir(f, far), nf = cross(at, u, f, v)
@@ -80,7 +82,7 @@ export function pruneLoose(board: Board, nets?: Set<number>): Board {
     for (const [n, ts] of by) {
       if (nets && !nets.has(n)) continue
       for (const t of ts) if (!t.m) for (const p of [t.a, t.b]) {
-        if ((pads.get(n) ?? []).some(x => x.ls.includes(t.layer) && hit(x.poly, p, t.w / 2)) || (vb.get(n) ?? []).some(v => D(v.at, p) <= (v.d + t.w) / 2)) continue
+        if ((pads.get(n) ?? []).some(x => x.ls.includes(t.layer) && hit(x.poly, p, t.w / 2)) || (vb.get(n) ?? []).some(v => viaOn(v, t.layer, board) && D(v.at, p) <= (v.d + t.w) / 2)) continue
         if (ts.some(o => o !== t && !dead.has(o) && o.layer === t.layer && (o.m ? D(o.a, p) < o.w || D(o.b, p) < o.w : distToSegment(p, o.a, o.b) <= (o.w + t.w) / 2 - 1e-3))) continue
         if (zones.some(z => z.net === n && z.layer === t.layer && z.polys.some((q, i) => pointInPoly(p.x, p.y, q) && !(z.holes?.[i] ?? []).some(h => pointInPoly(p.x, p.y, h))))) continue
         dead.add(t); break
@@ -91,7 +93,7 @@ export function pruneLoose(board: Board, nets?: Set<number>): Board {
       if (v.stitch) continue
       const on = new Set((by.get(n) ?? []).filter(t => t.m || distToSegment(v.at, t.a, t.b) <= (v.d + t.w) / 2 - 1e-3).map(t => t.layer))
       for (const x of pads.get(n) ?? []) if (hit(x.poly, v.at, v.d / 2)) x.ls.forEach(l => on.add(l))
-      if ([...on].filter(l => board.copperLayers.includes(l)).length < 2 && !zones.some(z => z.net === n)) lone.add(v)
+      if ([...on].filter(l => board.copperLayers.includes(l) && viaOn(v, l, board)).length < 2 && !zones.some(z => z.net === n)) lone.add(v)
     }
     if (!dead.size && !lone.size) break
     changed = true; tracks = tracks.filter(t => !dead.has(t)); vias = vias.filter(v => !lone.has(v))
@@ -133,11 +135,11 @@ export function wideRails(board: Board, fresh: Set<Track>): Board {
   return rep.size ? { ...board, tracks: board.tracks.map(t => rep.get(t) ?? t), edited: true } : board
 }
 
-/** Neue Bahnen und Vias, die den Abstand verletzen, wieder entfernen (offen statt Fehler). Grenze wie die Regelprüfung: 2 µm. */
+/** Neue Bahnen und Vias, die den Abstand verletzen, wieder entfernen (offen statt Fehler), Vias auch zu nah an einer Bohrung oder in einem Sperrbereich. Grenze wie die Regelprüfung: 2 µm. */
 export function dropBad(board: Board, tracks: Set<Track>, vias: Set<Via>): { board: Board; nets: number[] } {
-  const cl = new Clearance(board), all = (1 << board.copperLayers.length) - 1, bad = new Set<Track>(), badV = new Set<Via>(), nets = new Set<number>()
+  const cl = new Clearance(board, true), bad = new Set<Track>(), badV = new Set<Via>(), nets = new Set<number>()
   for (const t of tracks) if (cl.slack(1 << board.copperLayers.indexOf(t.layer), t.a, t.b, t.w, t.net, 0.01) < -0.0018) { bad.add(t); nets.add(t.net); cl.removeTrack(t) }
-  for (const v of vias) if (cl.slack(all, v.at, v.at, v.d, v.net, 0.01) < -0.0018) { badV.add(v); nets.add(v.net); cl.removeVia(v) }
+  for (const v of vias) if (cl.viaSlack(v, 0.0018) < -0.0018) { badV.add(v); nets.add(v.net); cl.removeVia(v) }
   return bad.size || badV.size ? { board: { ...board, tracks: board.tracks.filter(t => !bad.has(t)), vias: board.vias.filter(v => !badV.has(v)), edited: true }, nets: [...nets] } : { board, nets: [] }
 }
 

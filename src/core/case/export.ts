@@ -2,7 +2,7 @@
 // und binäres STL je Teil. 3MF nach 3MF-Kernspezifikation; Schrift-Körper stecken als Bauteil im Objekt ihres
 // Trägers (Slicer wie Bambu Studio/PrusaSlicer zeigen sie als Teil, dem ein eigenes Filament zugewiesen werden kann).
 import { zipSync, strToU8 } from 'fflate'
-import { meshStep, stepBodies } from '../export/stepMesh'
+import { meshStep, stepBodies, stepName } from '../export/stepMesh'
 import { arrange, BED } from './plates'
 import { type CaseMesh, type CasePart } from './build'
 import { printTransform } from './checks'
@@ -111,18 +111,21 @@ export function exportStl(part: CasePart): Uint8Array {
 /** Gegenprobe der fertigen STEP-Datei: Volumen (auf 0,5 mm³) und Maße (auf 0,01 mm) je Teil wie im Netz; Text = Abweichung */
 export function stepDiffers(text: string, parts: CasePart[]): string | undefined {
   const f = (v: number) => v.toLocaleString('de-DE', { maximumFractionDigits: 2 }), left = stepBodies(text)
-  for (const p of parts) {
-    const q = p.mesh.position, ix = p.mesh.index, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  // gleichnamige Teile stehen in der Datei ohne Unterschied: Sie werden zusammen verglichen
+  for (const inFile of new Set(parts.map(p => stepName(p.name)))) {
+    const all = parts.filter(p => stepName(p.name) === inFile), name = all[0].name, lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
     let vol = 0
-    for (let i = 0; i < ix.length; i += 3) {
-      const [a, b, c] = [3 * ix[i], 3 * ix[i + 1], 3 * ix[i + 2]]
-      vol += (q[a] * (q[b + 1] * q[c + 2] - q[b + 2] * q[c + 1]) + q[a + 1] * (q[b + 2] * q[c] - q[b] * q[c + 2]) + q[a + 2] * (q[b] * q[c + 1] - q[b + 1] * q[c])) / 6
+    for (const { mesh: { position: q, index: ix } } of all) {
+      for (let i = 0; i < ix.length; i += 3) {
+        const [a, b, c] = [3 * ix[i], 3 * ix[i + 1], 3 * ix[i + 2]]
+        vol += (q[a] * (q[b + 1] * q[c + 2] - q[b + 2] * q[c + 1]) + q[a + 1] * (q[b + 2] * q[c] - q[b] * q[c + 2]) + q[a + 2] * (q[b] * q[c + 1] - q[b + 1] * q[c])) / 6
+      }
+      for (let i = 0; i < q.length; i++) { const k = i % 3; if (q[i] < lo[k]) lo[k] = q[i]; if (q[i] > hi[k]) hi[k] = q[i] }
     }
-    for (let i = 0; i < q.length; i++) { const k = i % 3; if (q[i] < lo[k]) lo[k] = q[i]; if (q[i] > hi[k]) hi[k] = q[i] }
-    const own = left.filter(x => x.name === p.name), v = own.reduce((a, x) => a + x.volume, 0) / Math.max(1, parts.filter(x => x.name === p.name).length)
-    if (!own.length) return `${p.name} fehlt in der Datei.`
-    if (Math.abs(v - vol) > 0.5 && parts.filter(x => x.name === p.name).length === 1) return `${p.name} hat dort ${f(v)} statt ${f(vol)} mm³.`
-    if ([0, 1, 2].some(k => parts.filter(x => x.name === p.name).length === 1 && (Math.abs(Math.min(...own.map(x => x.min[k])) - lo[k]) > 0.01 || Math.abs(Math.max(...own.map(x => x.max[k])) - hi[k]) > 0.01))) return `${p.name} hat dort andere Außenmaße.`
+    const own = left.filter(x => x.name === inFile), v = own.reduce((a, x) => a + x.volume, 0), who = all.length > 1 ? `${name} (${all.length} Teile)` : name
+    if (!own.length) return `${name} fehlt in der Datei.`
+    if (Math.abs(v - vol) > 0.5 * all.length) return `${who} hat dort ${f(v)} statt ${f(vol)} mm³.`
+    if ([0, 1, 2].some(k => Math.abs(Math.min(...own.map(x => x.min[k])) - lo[k]) > 0.01 || Math.abs(Math.max(...own.map(x => x.max[k])) - hi[k]) > 0.01)) return `${who} hat dort andere Außenmaße.`
   }
   return undefined
 }

@@ -1,13 +1,13 @@
 // Prüfungen am Gehäuse. Jede Prüfung liefert ok/Warnung/Fehler – oder „konnte nicht prüfen", wenn die Rechnung selbst
 // scheitert (dann ist das Ergebnis unbekannt, nicht schlecht).
 import type { CrossSection, Manifold } from 'manifold-3d'
-import type { Board, Vec2 } from '../model'
+import { viaOn, type Board, type Vec2 } from '../model'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { SNAP_H, boxCorners, distToBox, pcbScrew, type PartBox } from './derive'
 import { wallBody } from './fit'
 import { FANS, INSERT_EXTRA, SCREWS } from './tables'
 import { FACE_LABEL, type CaseFace } from './types'
-import { holeName, hooks, lidPath, passages, pieces, plates, seats, skin, where } from './bodyChecks'
+import { holeName, hooks, lidPath, passages, pcbSolid, pieces, plates, seats, skin, where } from './bodyChecks'
 import { BED, BED_ROOM, fitsBed } from './plates'
 import { mainsOf } from '../safety/mains'
 import { cutDepth, leaveAt, textCS, ventCS, type CaseBuild, type CaseMesh, type CasePart } from './build'
@@ -117,7 +117,7 @@ export function copperNear(board: Board, at: Vec2, r: number, side: 'top' | 'bot
       if (!own.has(p.net) && distPoly(at, padOutline(p)) < r) out.push({ what: `Pad ${f.ref}.${p.num}`, net: board.nets[p.net] ?? '', exposed: true })
     }
   }
-  for (const v of board.vias) if (!own.has(v.net) && Math.hypot(v.at.x - at.x, v.at.y - at.y) - v.d / 2 < r) out.push({ what: 'Via', net: board.nets[v.net] ?? '', exposed: side === 'top' ? v.tentTop === false : v.tentBottom === false })
+  for (const v of board.vias) if (viaOn(v, cu, board) && !own.has(v.net) && Math.hypot(v.at.x - at.x, v.at.y - at.y) - v.d / 2 < r) out.push({ what: 'Via', net: board.nets[v.net] ?? '', exposed: side === 'top' ? v.tentTop === false : v.tentBottom === false })
   for (const t of board.tracks) if (t.layer === cu && !own.has(t.net) && (t.m ? arcPoints(t.a, t.m, t.b, 0.1) : [t.a, t.b]).some((p, i, q) => i > 0 && distToSegment(at, q[i - 1], p) - t.w / 2 < r)) out.push({ what: 'Leiterbahn', net: board.nets[t.net] ?? '', exposed: false })
   for (const z of board.zones) if (z.layer === cu && !own.has(z.net) && zoneNear(z, at, r)) out.push({ what: 'Kupferfläche', net: board.nets[z.net] ?? '', exposed: false })
   return out
@@ -183,7 +183,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
     const body = b.solids.fan
     if (!body) return { level: 'unknown', detail: 'konnte nicht prüfen: Lüfterbaugröße unbekannt' }
     const hits: string[] = [], refs: string[] = []
-    const pcb = new w.CrossSection([d.outline.map(p => [p.x, p.y] as [number, number])], 'NonZero').extrude(L.T).translate([0, 0, -L.T])
+    const pcb = pcbSolid(b, -L.T, 0)
     if (body.intersect(pcb).volume() > 1e-3) hits.push('Platine')
     for (const x of d.boxes) if (body.intersect(boxSolid(x)).volume() > 1e-3) { hits.push(x.ref); refs.push(x.ref) }
     for (const [name, m] of [['Unterschale (Dome, Säulen)', b.solids.base], ['Deckel (Säulen)', b.solids.lid]] as const) if (body.intersect(m).volume() > 1e-3) hits.push(name)
@@ -193,7 +193,7 @@ export function checkCase(b: CaseBuild, board: Board): CaseCheck[] {
       : { level: 'ok', detail: `Lüfterkörper ${fan.size} × ${fan.size} × ${depth} mm innen frei von Platine und Bauteilen` }
   })
   run('pcbfit', 'Platine passt in die Schale', () => {
-    const pcb = new w.CrossSection([d.outline.map(p => [p.x, p.y] as [number, number])], 'NonZero').extrude(L.T - 0.04).translate([0, 0, -L.T + 0.02])
+    const pcb = pcbSolid(b, -L.T + 0.02, -0.02)
     const a = pcb.intersect(b.solids.base).volume(), l = pcb.intersect(b.solids.lid).volume()
     return a + l > 1e-3 ? { level: 'error', detail: `Platine schneidet ${a > 1e-3 ? 'Unterschale' : 'Deckel'} (${fmt(a + l, 1)} mm³)` } : { level: 'ok', detail: `Spiel ringsum ≥ ${fmt(b.cavity.length ? Math.min(...d.outline.map(p => Math.min(...b.cavity.map(c => distLoop(p, c))))) : 0)} mm` }
   })

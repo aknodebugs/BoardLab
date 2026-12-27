@@ -340,8 +340,7 @@ export async function buildCase(w: ManifoldToplevel, board: Board, s: CaseSettin
       const face: Mat4 = [o.t.x, o.t.y, 0, 0, 0, 0, 1, 0, o.n.x, o.n.y, 0, 0, o.c.x, o.c.y, 0, 1]
       // nur durch die eigene Wand: Bei einspringenden Umrissen stehen Nachbarwand oder Gegenseite im selben Streifen
       const window = (w0: number, za: number, zb: number, rad: number, from: number) => roundRect(w, w0, zb - za, rad).translate([0, (za + zb) / 2]).extrude(Math.max(0.1, cutDepth(o, w0, outerLoops) - from)).translate([0, 0, from]).transform(face)
-      // Rundung nur so weit, dass auch ein eckiger Körper 0,2 mm Luft behält
-      bothCuts.push(window(o.width, z0, o.z1, Math.min(o.what === 'usb' ? 1.6 : 0.8, (o.clearance * Math.SQRT2 - 0.21) / (Math.SQRT2 - 1)), 0))
+      bothCuts.push(window(o.width, z0, o.z1, sideRadius(o), 0))
       if (o.pocket) { const zc = (o.z0 + o.z1) / 2; bothCuts.push(window(o.pocket.w, Math.max(L.z0 + 1, zc - o.pocket.h / 2), Math.min(L.zTop - 1, zc + o.pocket.h / 2), 2, outside - o.pocket.depth)) }
       // endet der Ausschnitt genau an der Trennfuge, dort eckig: Über den runden Ecken stünden sonst messerscharfe Zipfel
       if (Math.abs(o.z1 - zs) < 1e-6) baseCuts.push(window(o.width, zs - 2, zs + 0.01, 0, 0))
@@ -651,6 +650,8 @@ function meshAsIs(w: ManifoldToplevel, mesh: AddonMesh, m: Mat4): Manifold | und
 }
 
 /** Rechteck mit runden Ecken um den Ursprung */
+/** Eckradius eines Wandausschnitts: nur so weit rund, dass auch ein eckiger Körper 0,2 mm Luft behält */
+export const sideRadius = (o: { what?: string; clearance: number }) => Math.min(o.what === 'usb' ? 1.6 : 0.8, (o.clearance * Math.SQRT2 - 0.21) / (Math.SQRT2 - 1))
 export function roundRect(w: ManifoldToplevel, a: number, b: number, rad: number): CrossSection {
   const r = Math.max(0, Math.min(rad, a / 2 - 0.05, b / 2 - 0.05))
   return r < 0.05 ? w.CrossSection.square([a, b], true) : w.CrossSection.square([a - 2 * r, b - 2 * r], true).offset(r, 'Round', 2, 32)

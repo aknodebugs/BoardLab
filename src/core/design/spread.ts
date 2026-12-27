@@ -27,18 +27,18 @@ const NO_THING = /(?:^|[\s-])(?:leds?|pixel\w*|lagen?|davon|dazu|adern?|adrig\w*
 const BESIDE = /(?:min|std|jahre?n?|[a-zäöü]*batterien?|rote[rn]?|grüne[rn]?|gelbe[rn]?|blaue[rn]?|weiße[rn]?|hupen?|magnete?n?|sirenen?|summern?|spulen|neblern?|lichtern?|monate?n?|personen|leute|kinder|kabeln?|netzteil\w*|löchern?|schrauben|adern|farben|seiten|ecken|zellen|batterien|akkus?|versionen|streifen|strips?|ketten|ringen?|stränge?n?|bahnen|leds?|chips?|boards?|exemplare?n?|kontakte?n?|sensoren|signale?n?|werte?n?|bit|pins?|esp32\S*|usb\S*|ws28\S*|bar|gelenken?|schlüsseln?|größen|teilen?|punkten?|schritten?|stufen|dutzend|kan[aä]le?n?|dimmer\w*|servos?|schrittmotor\w*|relais\w*|spannungen|schienen?|geschwindigkeiten|richtungen|zustände?n?|modi|programme?n?)$/i
 /** Was außen hängt und einen Anschluss braucht, ohne dass die Art im Wort steht */
 export const THINGS = /^[a-zäöüß-]*(?:schranken?|sensoren|melder|geber|schalter[n]?|antriebe?n?|kontakte?n?|knöpfen?|tasten|verbraucher[n]?|geräte?n?|dinge[n]?|stück|anschlüsse?n?|klemmen|düsen|sprinkler[n]?|hähnen?|schieber[n]?|klappen|schlösser[n]?|birnen|spots?|weichen)$/i
-interface Item extends MarkItem { at: number; end: number; je: boolean; link: string }
+interface Item extends MarkItem { /** Beginn samt „je" davor */ from: number; at: number; end: number; je: boolean; link: string }
 /** bare: „jeweils Pumpe und Heizstab", auch ohne Zahl eins. Aufzählung ab pos: „2 Relais, 2 Taster und 1 Endschalter" */
 function listAt(t: string, pos: number, bare = false): Item[] {
   const out: Item[] = []; let link = ''
   for (;;) {
     const m = [KIND, STRIPNOUN].map(k => { const r = re(`(${JE})${N}\\s*(?:x\\s*)?\\s${BETWEEN}${k}`, 'iy'); r.lastIndex = pos; return r.exec(t) }).filter(x => !!x).sort((a, b) => a!.index + a![0].length - b!.index - b![0].length)[0]
-    if (m) out.push({ at: m.index + m[1].length, end: m.index + m[0].length, n: num(m[2]), kind: m[m.length - 1], cat: catOf(m[m.length - 1]), je: !!m[1], link })
+    if (m) out.push({ from: m.index, at: m.index + m[1].length, end: m.index + m[0].length, n: num(m[2]), kind: m[m.length - 1], cat: catOf(m[m.length - 1]), je: !!m[1], link })
     else {
       // „mit eigener LED", „je mit Taster": ohne Zahl ist es eins
       const o = re(`(?:mit\\s+)?(?:eine[rnms]?\\s+)?(eigene[rnms]?\\s+)?${KIND}`, 'iy'); o.lastIndex = pos; const x = o.exec(t)
       if (!x || !(x[1] || bare || /^mit\s/i.test(x[0]) && !out.length)) break
-      out.push({ at: x.index, end: x.index + x[0].length, n: 1, kind: x[2], cat: catOf(x[2]), je: false, link })
+      out.push({ from: x.index, at: x.index, end: x.index + x[0].length, n: 1, kind: x[2], cat: catOf(x[2]), je: false, link })
     }
     pos = out[out.length - 1].end
     // „ein Endschalter links und einer rechts"
@@ -88,7 +88,7 @@ export function spread(text: string): { text: string; marks: Mark[]; loose: Loos
     if (hit) { const i = list.findIndex(l => l.at === hit!.at); if (i >= 0) list = list.slice(0, i) }
     // nachgestellt: „ein Taster pro Relais", „Status-LED je Kanal"
     let back = false
-    if (!list.length && named) { const p = re(`(?<![\\wäöüß.,])(?:${N}\\s+${BETWEEN})?${KIND}\\s+$`).exec(text.slice(0, a)); if (p) { back = true; list = [{ at: p.index, end: p.index + p[0].trimEnd().length, n: p[1] ? num(p[1]) : 1, kind: p[p.length - 1], cat: catOf(p[p.length - 1]), je: false, link: '' }]; if (hit && hit.at === p.index) hit = undefined } }
+    if (!list.length && named) { const p = re(`(?<![\\wäöüß.,])(?:${N}\\s+${BETWEEN})?${KIND}\\s+$`).exec(text.slice(0, a)); if (p) { back = true; list = [{ from: p.index, at: p.index, end: p.index + p[0].trimEnd().length, n: p[1] ? num(p[1]) : 1, kind: p[p.length - 1], cat: catOf(p[p.length - 1]), je: false, link: '' }]; if (hit && hit.at === p.index) hit = undefined } }
     if (!list.length) {
       // Strom, Spannung, Länge, LEDs und Maße je Stück sind keine Anzahl; ein unbekanntes Ding mit Zahl schon
       const o = re(`^[^.;,:0-9]{0,24}?(?<![\\wäöüß])${N}${NO_UNIT}\\s+((?:[a-zäöüß-]+e[nrsm]?\\s+)?[a-zäöüß-]{3,})`).exec(text.slice(named ? a + m[0].length + own![0].length : pos))
@@ -115,7 +115,7 @@ export function spread(text: string): { text: string; marks: Mark[]; loose: Loos
       if (!clear && !named && l.link === ',') open = true
       const n = open && !l.je ? l.n : l.n * times!
       if (!clear) mark.unsure.push({ n: l.n, kind: l.kind, cat: l.cat, taken: n, other: open ? l.n * times! : l.n })
-      edits.push({ a: l.je ? text.lastIndexOf('je', l.at) : l.at, b: l.end, s: `${n} ${l.kind}` })
+      edits.push({ a: l.from, b: l.end, s: `${n} ${l.kind}` })
     })
     if (back) edits.push({ a, b: a + m[0].length + (own?.[0].length ?? 0), s: '' })
     // Der Behälter ist verteilt und zählt nicht noch einmal – außer er ist selbst etwas anderes auf der Platine („2 Motoren mit je 2 Endschaltern")

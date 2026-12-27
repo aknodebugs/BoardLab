@@ -69,6 +69,8 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
     const contact = of('relay').filter(f => (f.amps ?? 0) >= 0.5)
     if (contact.length && !coil.length && r.relayAmps === undefined && !decided.has('relayAmps')) r.relayAmps = top(contact, 'amps')
     else if (r.relayAmps === undefined) take('loadCurrent', 'Strom je Lastausgang', ' A', r.loadCurrent, top(coil, 'amps'), k.has('loadCurrent') && amps, v => { r.loadCurrent = v })
+    // Relais auf der Platine gibt es im Baukasten nur ohne andere Lasten daneben: Das gehört zur Freigabe, sonst fehlen sie unbemerkt
+    if (contact.length && coil.length && r.relayAmps === undefined) { const n = contact.reduce((s, f) => s + (f.count ?? 1), 0); assume.push({ field: 'relais.neben', text: `${n > 1 ? `${n} Relais` : 'Relais'} neben anderen Lasten: je ein Lastausgang für ein externes Relais, auf der Platine sitzt keines` }) }
     if (coil.some(f => /pwm|dimm|drehzahl|regel|stufenlos/i.test(f.name ?? ''))) { r.pwm = true; k.add('pwm') }
   }
   const motors = of('motor')
@@ -111,9 +113,9 @@ export function feedFns(req: Requirements, known0: readonly string[], fns: reado
   // Messbereich, Phasenstrom, Modul und Fühlerwert: Was der Satz nennt, steht schon in r
   const sig = top(of('analog'), 'volts')
   if (sig && !k.has('anaRange') && !decided.has('anaRange')) { r.anaRange = sig <= 3.4 ? 3.3 : sig <= 5.1 ? 5 : 10; k.add('anaRange') }
-  const steps = of('stepper'), phase = top(steps, 'amps'), mod = /tmc\s?-?22\d\d|a4988|drv8825/i.exec(steps.map(f => f.name ?? '').join(' '))?.[0].toUpperCase()
+  const steps = of('stepper'), phase = top(steps, 'amps'), mod = /tmc\s?-?22\d\d|a4988|drv8825/i.exec(steps.map(f => f.name ?? '').join(' '))?.[0].toUpperCase().replace(/[\s-]/g, '')
   if (phase && !k.has('stepperCurrent') && !decided.has('stepperCurrent')) { r.stepperCurrent = phase; k.add('stepperCurrent') }
-  if (mod && !k.has('stepperType') && !decided.has('stepperType')) { r.stepperType = mod.startsWith('TMC') ? 'TMC2209' : mod as 'A4988' | 'DRV8825'; k.add('stepperType') }
+  if (mod && !k.has('stepperType') && !decided.has('stepperType')) { r.stepperType = mod.startsWith('TMC') ? 'TMC2209' : mod as 'A4988' | 'DRV8825'; k.add('stepperType'); if (mod.startsWith('TMC') && mod !== 'TMC2209') assume.push({ field: 'stepperType', text: `Schrittmotortreiber: ausgelegt und gerechnet für ein TMC2209-Modul, nicht für das genannte ${mod}. Stiftbelegung und Stromgrenze des ${mod} vor dem Stecken prüfen` }) }
   const probe = ntcIn(of('ntc').map(f => `NTC ${f.name ?? ''}`).join('; '))
   if (probe.ohm && r.ntcOhm === undefined && !decided.has('ntcOhm')) r.ntcOhm = probe.ohm
   if (probe.beta && r.ntcBeta === undefined && !decided.has('ntcBeta')) r.ntcBeta = probe.beta

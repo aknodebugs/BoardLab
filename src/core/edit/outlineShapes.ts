@@ -72,6 +72,9 @@ export function frameShapes(c: Vec2, f: FrameSpec): { shapes: Shape[]; motors: V
   if (f.motorHole && f.padDiameter < f.motorHole + 2) throw new Error(`Um das Motorloch (motor_hole ${mm(f.motorHole)} mm) bleiben weniger als 1 mm Rand: pad_diameter mindestens ${mm(f.motorHole + 2)} mm wählen.`)
   const step = 360 / f.arms, first = f.angle ?? (f.arms % 2 ? 90 : step / 2)
   const motors = Array.from({ length: f.arms }, (_, i) => { const d = rotate({ x: f.span / 2, y: 0 }, first - i * step); return { x: c.x + d.x, y: c.y + d.y } })
+  // schräge Arme an einem breiten Mittelteil: Die Diagonale kann reichen und die Achse trotzdem noch darin liegen
+  const deep = motors.find(m => Math.abs(m.x - c.x) <= f.width / 2 && Math.abs(m.y - c.y) <= f.height / 2)
+  if (deep) throw new Error(`Die Motorachse bei ${mm(deep.x)}/${mm(deep.y)} liegt im Mittelteil ${mm(f.width)} × ${mm(f.height)} mm: span ${mm(f.span)} mm vergrößern oder das Mittelteil verkleinern.`)
   const loop = (s: Shape[]) => chainLoops(s)[0]
   const body = loop(polyShapes(rectPoints(c.x - f.width / 2, c.y - f.height / 2, f.width, f.height), f.radius))
   const parts = [body]

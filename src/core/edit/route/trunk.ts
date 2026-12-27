@@ -1,7 +1,7 @@
 // Versorgung mit hohem Strom als Fläche: Verhandelt wird mit der Sollbreite, an Engstellen darf die Bahn bis TRUNK schmaler
 // werden. Wo das nötig war, legt sich eine Leistungsfläche in Sollbreite um sie. Die Fläche hält den Regelabstand selbst
 // ein und nutzt allen Platz; ob das Kupfer dort breit genug ist, misst die Regelprüfung (stripWidth).
-import type { Board, Track, Vec2, Via, Zone } from '../../model'
+import { viaOn, type Board, type Track, type Vec2, type Via, type Zone } from '../../model'
 import { ipc2221Width } from '../../checks'
 import { CL } from '../../clip'
 import { distToSegment, padOutline, pointInPoly } from '../../geom'
@@ -64,7 +64,7 @@ function addPlate(b: Board, n: number, ts: Track[], w: number, via: { d: number;
   // kräftige Vias zuerst, wo Platz ist
   const sizes = [{ d: 0.8, drill: 0.4 }, via, { d: 0.6, drill: 0.3 }].filter((v, i, l) => v.d <= 1 && v.d >= via.d - 1e-9 || i === l.length - 1).sort((p, q) => q.d - p.d)
   const pads = b.footprints.flatMap(f => f.pads.filter(p => p.net === n && p.type !== 'np_thru'))
-  const joints = [...b.vias.filter(v => v.net === n).map(v => ({ at: v.at, a: viaCurrent(v.drill), d: v.d })), ...pads.filter(p => p.type === 'thru').map(p => ({ at: p.at, a: 99, d: Math.max(p.size.x, p.size.y) }))]
+  const joints = [...b.vias.filter(v => v.net === n && viaOn(v, top, b) && viaOn(v, bot, b)).map(v => ({ at: v.at, a: viaCurrent(v.drill), d: v.d })), ...pads.filter(p => p.type === 'thru').map(p => ({ at: p.at, a: 99, d: Math.max(p.size.x, p.size.y) }))]
   const smd = pads.filter(p => p.type === 'smd').map(p => padOutline(p)), onPad = (c: Vec2, r: number) => smd.some(q => pointInPoly(c.x, c.y, q) || q.some((a, i) => distToSegment(c, a, q[(i + 1) % q.length]) < r))
   const plates = (x: Board, loose = false) => { for (const l of [top, bot]) { const o = ts.filter(t => t.layer !== l); if (o.length) x = withPours(x, n, l, hullOf(o, w), loose) } return x }
   const base = weak(b, n, w).length; let tests = PLATE_TESTS, next = plates(b, true)
@@ -130,7 +130,7 @@ export function stripWidth(board: Board, t: Track, need?: number): number {
   const outer = [board.copperLayers[0], board.copperLayers[board.copperLayers.length - 1]], back = need && outer.includes(t.layer) ? firm.filter(z => z.layer !== t.layer && outer.includes(z.layer)) : []
   // je zusammenhängendem Stück der Gegenseite: nur Vias, die dieses Stück mit dem Kupfer auf der Lage der Bahn verbinden
   const has = (z: Zone, k: number, p: Vec2) => pointInPoly(p.x, p.y, z.polys[k]) && !(z.holes?.[k] ?? []).some(h => pointInPoly(p.x, p.y, h)), here = (p: Vec2) => zs.some(z => z.polys.some((_, k) => has(z, k, p)))
-  const joints = back.length ? [...board.vias.filter(x => x.net === t.net).map(x => ({ at: x.at, a: viaCurrent(x.drill) })), ...board.footprints.flatMap(f => f.pads.filter(p => p.net === t.net && p.type === 'thru').map(p => ({ at: p.at, a: 99 })))].filter(j => Math.min(D(j.at, t.a), D(j.at, t.b)) <= L + PLATE_REACH && (here(j.at) || distToSegment(j.at, t.a, t.b) <= t.w / 2)) : []
+  const joints = back.length ? [...board.vias.filter(x => x.net === t.net && outer.every(l => viaOn(x, l, board))).map(x => ({ at: x.at, a: viaCurrent(x.drill) })), ...board.footprints.flatMap(f => f.pads.filter(p => p.net === t.net && p.type === 'thru').map(p => ({ at: p.at, a: 99 })))].filter(j => Math.min(D(j.at, t.a), D(j.at, t.b)) <= L + PLATE_REACH && (here(j.at) || distToSegment(j.at, t.a, t.b) <= t.w / 2)) : []
   const pieces = joints.length ? back.flatMap(z => z.polys.map((_, k) => ({ z: { ...z, polys: [z.polys[k]], holes: [z.holes?.[k] ?? []] } as Zone, on: joints.filter(j => has(z, k, j.at)) }))).filter(x => x.on.length) : []
   let min = Infinity
   for (let i = 0; i <= n; i++) {

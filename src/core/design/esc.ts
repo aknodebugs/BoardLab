@@ -3,7 +3,7 @@
 import type { BlockNet, BlockPart, CircuitBlock } from '../schematic/blocks'
 
 export const ESC_MAX = 8
-const NUM: Record<string, number> = { zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, acht: 8 }
+const NUM: Record<string, number> = { zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8 }
 /** Rotoren laut Bauart („Hexacopter" = 6, Drohne ohne Zusatz = 4); undefined = kein Fluggerät */
 export function rotorsOf(text: string): number | undefined {
   const t = text.toLowerCase()
@@ -11,7 +11,7 @@ export function rotorsOf(text: string): number | undefined {
 }
 /** Im Wunsch genannte Zahl der Motoren oder Regler: „4 ESC", „sechs bürstenlose Motoren"; „3S LiPo" und „12 V Motoren" zählen nicht */
 export function motorsNamed(text: string): number | undefined {
-  const m = /(?<![\wäöüß.,-])(\d|zwei|drei|vier|fünf|sechs|acht)(?:\s*x\s*|\s+|-)(?!(?:v|a|s|w|mm|kv|ma|g|cm|volt|ampere|watt|zellen?)\b)(?:[a-zäöüß-]+\s+){0,3}?(?:[a-zäöüß-]*motor\w*|escs?\b|regler\w*|brushless|bürstenlos)/.exec(text.toLowerCase())
+  const m = /(?<![\wäöüß.,-])(\d|zwei|drei|vier|fünf|sechs|sieben|acht)(?:\s*x\s*|\s+|-)(?!(?:v|a|s|w|mm|kv|ma|g|cm|volt|ampere|watt|zellen?)\b)(?:[a-zäöüß-]+\s+){0,3}?(?:[a-zäöüß-]*motor\w*|escs?\b|regler\w*|brushless|bürstenlos)/.exec(text.toLowerCase())
   const n = m ? NUM[m[1]] ?? Number(m[1]) : 0
   return n > 0 ? n : undefined
 }

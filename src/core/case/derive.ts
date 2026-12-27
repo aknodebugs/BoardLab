@@ -57,6 +57,8 @@ export interface Derived {
   levels: Levels
   /** Platinenumriss in Gehäuse-Lage (außen, gegen den Uhrzeigersinn) */
   outline: Vec2[]
+  /** Ausschnitte der Platine in Gehäuse-Lage */
+  cutouts: Vec2[][]
   /** Einsatz bzw. Kernloch der Platinendome */
   mount: { mode: CaseSettings['mount']; insert?: InsertType; hole: number; depth: number; thread: Thread; domeR: number }
   /** Einsatz der Deckelsäulen */
@@ -335,7 +337,7 @@ export function deriveCase(board: Board, s: CaseSettings, powers: Record<string,
   }
   if (!outline.length) warnings.push('Die Platine hat keinen Umriss.')
   return {
-    boxes, holes, openings, outline, mount, lidInsert, hot, shafts, enclosed, ...(washer ? { washer } : {}), warnings,
+    boxes, holes, openings, outline, cutouts: board.outline.slice(1).filter(l => l.length >= 3).map(l => l.map(toFrame)), mount, lidInsert, hot, shafts, enclosed, ...(washer ? { washer } : {}), warnings,
     levels: { T, z0, floorTop, split, lidInner, zTop, topParts, bottomParts, tallest: tallestB?.ref }
   }
 }

@@ -2,7 +2,7 @@
 // liegen Schrauben und Köpfe im Material? Gemessen wird an den Körpern selbst, nicht an den Einstellungen, aus denen sie entstanden.
 import type { CrossSection, Manifold, Mat4 } from 'manifold-3d'
 import type { Vec2 } from '../model'
-import { leaveAt, roundRect, textCS, ventCS, type CaseBuild } from './build'
+import { leaveAt, roundRect, sideRadius, textCS, ventCS, type CaseBuild } from './build'
 import { pcbScrew, type PartBox } from './derive'
 import { CLIP_SCREW, SCREWS } from './tables'
 
@@ -16,7 +16,8 @@ export const MIN_SKIN = 0.8
 const boxSolid = (b: CaseBuild, x: PartBox, z0 = x.z0, z1 = x.z1): Manifold => b.wasm.Manifold.cube([2 * x.hl, 2 * x.hw, z1 - z0], true).rotate([0, 0, x.rot]).translate([x.c.x, x.c.y, (z0 + z1) / 2])
 const cyl = (b: CaseBuild, c: Vec2, r: number, z0: number, z1: number) => b.wasm.Manifold.cylinder(z1 - z0, r, r, 40).translate([c.x, c.y, z0])
 const tube = (b: CaseBuild, c: Vec2, r0: number, r1: number, z0: number, z1: number) => cyl(b, c, r1, z0, z1).subtract(cyl(b, c, r0, z0 - 1, z1 + 1))
-const pcbSolid = (b: CaseBuild, z0: number, z1: number) => new b.wasm.CrossSection([b.derived.outline.map(p => [p.x, p.y] as [number, number])], 'NonZero').extrude(z1 - z0).translate([0, 0, z0])
+/** Platine samt ihren Ausschnitten: Was durch einen hindurchgeht, stößt nicht an */
+export const pcbSolid = (b: CaseBuild, z0: number, z1: number) => { const cs = (l: Vec2[]) => new b.wasm.CrossSection([l.map(p => [p.x, p.y] as [number, number])], 'EvenOdd'); return b.derived.cutouts.reduce((s, l) => s.subtract(cs(l)), cs(b.derived.outline)).extrude(z1 - z0).translate([0, 0, z0]) }
 /** Anteil des Prüfkörpers, der im Teil liegt */
 const filled = (part: Manifold, probe: Manifold) => part.intersect(probe).volume() / probe.volume()
 
@@ -123,7 +124,7 @@ export function thinSpots(b: CaseBuild, part: Manifold, mesh: { position: Float3
       // gleichmäßig verteilte Punkte im Dreieck (Kehrwerte der plastischen Zahl)
       let u = (0.5 + k * 0.7548776662466927) % 1, v = (0.5 + k * 0.5698402909980532) % 1; if (u + v > 1) { u = 1 - u; v = 1 - v }
       const [a, c, e] = [3 * ix[3 * i], 3 * ix[3 * i + 1], 3 * ix[3 * i + 2]], q = [0, 1, 2].map(j => p[a + j] + u * (p[c + j] - p[a + j]) + v * (p[e + j] - p[a + j])) as [number, number, number], N = nrm[i]
-      if (text.some(z => Math.abs(z.n[0] * N[0] + z.n[1] * N[1] + z.n[2] * N[2]) < 0.5 && Math.abs((q[0] - z.o[0]) * z.n[0] + (q[1] - z.o[1]) * z.n[1] + (q[2] - z.o[2]) * z.n[2]) < z.deep)) continue
+      if (text.some(z => Math.abs(z.n[0] * N[0] + z.n[1] * N[1] + z.n[2] * N[2]) < 0.5 && Math.abs((q[0] - z.o[0]) * z.n[0] + (q[1] - z.o[1]) * z.n[1] + (q[2] - z.o[2]) * z.n[2]) < z.deep && z.at.some(r => { const [x, y] = [z.u, z.v].map(e => (q[0] - z.o[0]) * e[0] + (q[1] - z.o[1]) * e[1] + (q[2] - z.o[2]) * e[2]); return x > r[0] && x < r[2] && y > r[1] && y < r[3] }))) continue
       const from = [0, 1, 2].map(j => q[j] - N[j] * 1e-3) as [number, number, number], h = part.rayCast(from, [0, 1, 2].map(j => q[j] - N[j] * lim) as [number, number, number]).find(x => x.normal[0] * N[0] + x.normal[1] * N[1] + x.normal[2] * N[2] < -0.8)
       if (!h) continue
       const t = Math.hypot(...[0, 1, 2].map(j => h.position[j] - q[j]))
@@ -138,11 +139,12 @@ export function thinSpots(b: CaseBuild, part: Manifold, mesh: { position: Float3
   }
   return bad > 3 ? { min, area: bad, at } : undefined
 }
-/** Vertiefte Schrift: Die Stege zwischen den Strichen sind dünn, tragen aber nichts */
+/** Vertiefte Schrift: Die Stege zwischen den Strichen sind dünn, tragen aber nichts. at: Rechtecke der Schriften auf der Fläche – daneben ist die Wand eine Wand */
 function textZones(b: CaseBuild) {
-  const z: { o: number[]; n: number[]; deep: number }[] = []
-  if (b.s.labels.on) z.push({ o: b.faces.top.o, n: b.faces.top.n, deep: b.s.labels.depth + 0.05 })
-  for (const t of b.s.texts) z.push({ o: b.faces[t.face].o, n: b.faces[t.face].n, deep: t.depth + 0.05 })
+  type Text = Parameters<typeof textCS>[1]
+  const box = (t: Text) => { const q = textCS(b.wasm, t)?.rotate(t.rot).bounds(); return q ? [[t.u + q.min[0] - 0.2, t.v + q.min[1] - 0.2, t.u + q.max[0] + 0.2, t.v + q.max[1] + 0.2]] : [] }
+  const z = b.s.texts.map(t => ({ ...b.faces[t.face], deep: t.depth + 0.05, at: box(t) }))
+  if (b.s.labels.on) z.push({ ...b.faces.top, deep: b.s.labels.depth + 0.05, at: b.derived.openings.flatMap(o => o.marks ?? []).filter(m => m.ok).flatMap(m => box({ ...m, id: '', face: 'top', depth: b.s.labels.depth, mode: 'engraved', separate: false } as Text)) })
   return z
 }
 export function skin(b: CaseBuild, fmt: Fmt): Found[] {
@@ -201,7 +203,7 @@ export function passages(b: CaseBuild, fmt: Fmt): Found[] {
     let probe: Manifold | undefined
     if (o.kind === 'side' && o.n && o.t && o.width) {
       const end = leaveAt(o.c, o.n, b.outer), z0 = Math.max(o.z0, L.floorTop) + 0.25, z1 = o.z1 - 0.25, w0 = o.width - 0.5, from = Math.max(0, end - Math.max(0, o.recess ?? 0) - 0.5)
-      if (w0 > 0.5 && z1 - z0 > 0.5 && end > from) probe = roundRect(b.wasm, w0, z1 - z0, 1.6).translate([0, (z0 + z1) / 2]).extrude(end - from).translate([0, 0, from]).transform([o.t.x, o.t.y, 0, 0, 0, 0, 1, 0, o.n.x, o.n.y, 0, 0, o.c.x, o.c.y, 0, 1])
+      if (w0 > 0.5 && z1 - z0 > 0.5 && end > from) probe = roundRect(b.wasm, w0, z1 - z0, sideRadius(o)).translate([0, (z0 + z1) / 2]).extrude(end - from).translate([0, 0, from]).transform([o.t.x, o.t.y, 0, 0, 0, 0, 1, 0, o.n.x, o.n.y, 0, 0, o.c.x, o.c.y, 0, 1])
     } else if (o.kind !== 'side') {
       const cs = topCS(b, o)?.offset(-0.2, 'Miter', 2)
       if (cs && !cs.isEmpty()) probe = cs.extrude(L.zTop - L.lidInner + 1).translate([0, 0, L.lidInner - 0.5])

@@ -126,7 +126,7 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   const old = new Set(board.tracks), trunks = (x: Board, plate = false) => addTrunks(x, old, o.width, n => o.viaFor?.(n) ?? o.via, plate)
   if (!r.stopped && fresh && !o.nets) {
     const poured = new Set((board.pours ?? []).map(p => p.net)), pairs = new Set(pairsOf(r.board).flatMap(x => [x.p, x.n])), nr = netRules(r.board), lo = rulesOf(r.board).trackWidth
-    const x = relieve(r.board, old, o.width, n => !poured.has(n) && !pairs.has(n) && o.width(n) <= TRUNK, x => trunks(x), (y, nets) => { const q = routeNegotiated(y, { nets, width: o.width, minWidth: n => Math.min(nr[n]?.trackWidth ?? lo, TRUNK), via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(v => !fv.has(v)))).board).board })
+    const x = relieve(r.board, { tracks: old, vias: v1 }, o.width, n => !poured.has(n) && !pairs.has(n) && o.width(n) <= TRUNK, x => trunks(x), (y, nets) => { const q = routeNegotiated(y, { nets, width: o.width, minWidth: n => Math.min(nr[n]?.trackWidth ?? lo, TRUNK), via: o.via, viaFor: o.viaFor, work: 4e6, effort, pairs: false, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return refillZones(dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(v => !fv.has(v)))).board).board })
     if (x !== r.board) r = { ...r, board: x }
   }
   let b = trunks(r.board, true)
