@@ -71,7 +71,7 @@ function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChec
     }
     // Nulllage aus der Katalog-Bauform merken; wurde die Platine während der Abfrage geändert, bleibt deren Stand
     const learned = learnCplZero(boardNow.current, out); if (learned !== boardNow.current) onChange?.(learned)
-    setParts(out); setBusy(failed ? `${failed} Abfrage(n) ohne Antwort – Verbindung prüfen.` : '')
+    setParts(out); setBusy(failed ? `${failed === 1 ? '1 Abfrage' : `${failed} Abfragen`} ohne Antwort – Verbindung prüfen.` : '')
   }
   return (
     <>

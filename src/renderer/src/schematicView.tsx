@@ -750,7 +750,7 @@ export function SchematicEditor({ board, onChange, undo, redo, canUndo, canRedo,
         <h3 data-help="sch-fields">Bauteile</h3>
         <button className="wide" data-help="sch-fields" onClick={() => { setFieldDone(''); setFieldDlg({}) }}>Alle Bauteile als Tabelle …</button>
         {fieldDone ? <div className="hint"><b>{fieldDone}</b></div>
-          : <div className="hint">Werte, Footprints, LCSC-Nummern und ‚nicht bestücken' für viele Bauteile auf einmal – Schaltplan und Platine zugleich.</div>}
+          : <div className="hint">Werte, Footprints, LCSC-Nummern und „nicht bestücken“ für viele Bauteile auf einmal – Schaltplan und Platine zugleich.</div>}
         {fieldDlg && <FieldTable board={board} select={fieldDlg.select} focus={fieldDlg.focus} filter={fieldDlg.filter} onClose={() => setFieldDlg(null)}
           onApply={(b, text) => { onChange(b); setFieldDlg(null); setFieldDone(text) }} />}
 

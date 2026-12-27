@@ -1,6 +1,14 @@
 // Bedienung des Fensters ohne Fenster: Zahlen eintippen, Dialoge, Texte, Umbruch:  npx tsx tests/uiBedienung.ts
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
+import type { CaseCheck } from '../src/core/case/checks'
+import { releaseName, revOf } from '../src/core/export/bundle'
+import type { Footprint } from '../src/core/model'
+import { critiqueAdvice } from '../src/core/quality/critiqueText'
+import { emptyBoard } from '../src/core/schematic/toBoard'
+import type { AutoPower } from '../src/core/thermal/autoPower'
+import { caseCounts, caseRows } from '../src/renderer/src/caseChecks'
+import { partQuestions } from '../src/renderer/src/partAsk'
 import { BOARD_MAX, BOARD_MIN, settled, typed } from '../src/renderer/src/numInput'
 
 let failed = 0
@@ -26,6 +34,43 @@ console.log('Zahlen eintippen')
   ok(low.value === BOARD_MIN && low.over === 'min' && high.value === BOARD_MAX && high.over === 'max', `Beim Verlassen gilt die Grenze (${BOARD_MIN} bis ${BOARD_MAX} mm), und das Feld meldet sie`)
   ok(settled('', 80, 5).value === 80 && settled('abc', 80, 5).value === 80, 'Ein leeres Feld behält den alten Wert')
   ok(type('0.3', 0.2, 0.05, 9) === 0.3, '„0.3“ lässt sich auch bei einer Untergrenze von 0,05 eintippen')
+}
+
+console.log('Gehäuse: Prüfliste')
+{
+  const c = (level: CaseCheck['level'], title: string): CaseCheck => ({ id: 'x', level, title, detail: '' })
+  const hot = { checks: [{ level: 'error' as const, title: 'D1 zu heiß', detail: 'ca. 94 °C' }, { level: 'warn' as const, unknown: true, title: 'Bauteilgrenze nicht belegt', detail: '' }] }
+  const l = caseRows([c('ok', 'Wand'), c('warn', 'Steg')], hot), n = caseCounts(l)
+  ok(n.error === 1 && n.warn === 1 && n.unknown === 1 && l.some(x => x.title === 'D1 zu heiß'), 'Ein zu heißes Bauteil steht in der Prüfliste und zählt als Fehler')
+  ok(caseCounts(caseRows([c('ok', 'Wand')], null)).unknown === 1 && caseCounts(caseRows([c('ok', 'Wand')], null, 'Abgebrochen')).unknown === 1, 'Ohne Wärmerechnung heißt es „nicht geprüft“, nie „alles ok“')
+}
+
+console.log('Fragen und Texte')
+{
+  const F = (ref: string) => ({ ref, value: 'X', pads: [], lib: '' }) as unknown as Footprint
+  const auto = (ref: string, name: string, ask: string, amp?: object) => ({ ref, how: 'offen', note: '', ...(amp ? { amp } : {}), basis: { method: '', inputs: [{ name, ref, ask, value: '', trust: 'fehlt' }] } }) as unknown as AutoPower
+  const q = (a: AutoPower) => partQuestions([F(a.ref)], [a], {})[0]
+  ok(/Leistung.*Watt/.test(q(auto('D3', 'Strom durch D3', 'Welcher Strom fließt im Betrieb durch D3?')).input.ask!), 'Gibt es nur ein Feld in Watt, fragt BoardLab nach der Leistung')
+  ok(/Strom/.test(q(auto('D3', 'Strom durch D3', 'Welcher Strom fließt im Betrieb durch D3?', { kind: 'vf', v: 0.4, what: '' })).input.ask!), 'Mit Feld in Ampere bleibt die Frage nach dem Strom')
+  ok(/Ruhestrom/.test(q(auto('U1', 'Ruhestrom U1', 'Welcher Ruhestrom steht im Datenblatt?')).input.ask!), 'Ein Feld für den Ruhestrom behält seine Frage')
+  ok(!/Strom nimmt \$\{me\}/.test(src('core/thermal/autoPower.ts')), 'Die Frage zur Leistung eines Bausteins nennt Watt')
+  const advice = critiqueAdvice({ fix: [], note: /'(Kein Werkzeug: in der App „Bezeichner ordnen"\.)'/.exec(src('core/quality/critique.ts'))?.[1] }).join(' ')
+  ok(/^Im Layout/.test(advice) && !/Werkzeug/.test(advice), `Kritik ohne internen Text: ${advice}`)
+  ok(/>Bezeichner ordnen</.test(src('renderer/src/printPanel.tsx')) && /Bezeichner ordnen/.test(src('renderer/src/layout/panels/finish.tsx')), 'Dieselbe Funktion heißt in Ansicht und Layout gleich')
+}
+
+console.log('Dateinamen')
+{
+  const b = { ...emptyBoard('Demo Motortreiber', 20, 20) }
+  ok(releaseName(b, revOf(b)) === 'Demo_Motortreiber_RevA' && revOf({ ...b, titleBlock: { rev: 'C' } }) === 'C', 'Einzeldateien heißen vorn wie das Fertigungspaket')
+}
+
+console.log('Umbruch')
+{
+  const css = src('renderer/src/styles.css')
+  ok(!/^\.jump\b/m.test(css) && /^nav\.jump \{[^}]*flex-wrap: wrap/m.test(css), 'Die Sprungleiste im Export bricht um und trifft die Karten der Befunde nicht')
+  ok(!/\.sub \{[^}]*break-all/.test(css), 'Tabellen brechen nicht mitten in Zahlen um')
+  ok(!/#e7eaf0/.test(src('renderer/src/layerDialog.tsx')), 'Lagennamen nehmen die Schriftfarbe des Designs')
 }
 
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung')

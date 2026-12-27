@@ -136,7 +136,7 @@ function ConnSection({ built, cfg, setCfg, showPart }: { built: BuiltCircuit; cf
   return <>
     <h2>Anschlüsse <small>{built.conns.length} Stecker</small></h2>
     <label className="check line"><input type="checkbox" checked={expert} onChange={e => setCfg({ ...cfg, connExpert: e.target.checked })} />Expertenmodus: jeden Steckerpin einzeln</label>
-    {!expert && resting > 0 && <p className="hint">{resting} Pin-Einstellung(en) aus dem Expertenmodus sind gespeichert und wirken erst wieder, wenn er eingeschaltet ist.</p>}
+    {!expert && resting > 0 && <p className="hint">{resting === 1 ? '1 Pin-Einstellung aus dem Expertenmodus ist' : `${resting} Pin-Einstellungen aus dem Expertenmodus sind`} gespeichert und wirken erst wieder, wenn er eingeschaltet ist.</p>}
     {built.conns.map(c => (
       <div key={c.ref} className="conn">
         <div className="chead"><b>{c.ref}</b><em>{c.title}</em><span title={c.value}>{c.value}</span>{!expert && <button className="link" onClick={() => showPart(c.ref)}>zeigen</button>}</div>

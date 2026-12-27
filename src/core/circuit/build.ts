@@ -566,7 +566,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
   }
   if (![...driven].length) warnings.push('Die Schaltung hat keine Spannungsquelle. Unter „Anschlüsse" eine Einspeisung wählen (z. B. am Versorgungsstecker).')
   const none = parts.filter(p => p.status === 'none' && !/Anschluss|Netzspannung|Schutzbauteil|Schutzdiode|Quarz|nicht bestückt/.test(p.model))
-  if (none.length) warnings.push(`${none.length} Bauteil(e) ohne Simulationsmodell: ${none.slice(0, 8).map(p => p.ref).join(', ')}${none.length > 8 ? ' …' : ''}.`)
+  if (none.length) warnings.push(`${none.length} ${none.length === 1 ? 'Bauteil' : 'Bauteile'} ohne Simulationsmodell: ${none.slice(0, 8).map(p => p.ref).join(', ')}${none.length > 8 ? ' …' : ''}.`)
   return { circuit: { nodes, elems }, parts, netNode, ground, pins, switches, ext, conns, connPins, plugged: [...plugged], warnings }
 }
 

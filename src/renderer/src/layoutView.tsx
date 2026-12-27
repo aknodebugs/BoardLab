@@ -183,7 +183,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const canFill = !!board.pours?.length
   /** Füllt die Kupferflächen neu; bei einem Fehler bleibt die alte Füllung stehen. */
   const fill = (b: Board): Board => {
-    try { const r = refillZones(b); setFillInfo(r.pours + (r.pours === 1 ? ' Fläche' : ' Flächen') + ' in ' + r.ms + ' ms neu gefüllt' + (r.islandsRemoved ? ', ' + r.islandsRemoved + ' Inseln ohne Anschluss entfernt' : '')); return r.board }
+    try { const r = refillZones(b); setFillInfo(r.pours + (r.pours === 1 ? ' Fläche' : ' Flächen') + ' in ' + r.ms + ' ms neu gefüllt' + (r.islandsRemoved ? ', ' + (r.islandsRemoved === 1 ? '1 Insel' : r.islandsRemoved + ' Inseln') + ' ohne Anschluss entfernt' : '') + '.'); return r.board }
     catch (e) { setFillInfo('Füllen fehlgeschlagen: ' + (e as Error).message); return b }
   }
   const commit = (b: Board) => onChange(autoFill && (canFill || b.pours?.length) ? fill(b) : b)
