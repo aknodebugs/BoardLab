@@ -2,20 +2,48 @@
 // Wer BoardLab eingerichtet hat (Claude, Antigravity, Cursor …), braucht für EasyEDA keinen zweiten Eintrag und keine Erweiterung.
 // Je Werkzeugaufruf eine Leitung; die Sitzungen (Fenster) hält EasyEDA selbst offen.
 //   BOARDLAB_EASYEDA   anderes Programm oder Skript (Tests); „aus" = nie verbinden
-import { spawn, type ChildProcess } from 'node:child_process'
+import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, join, normalize } from 'node:path'
-import { isFile } from '../../net/programs'
+import { isFile, systemExe } from '../../net/programs'
 
-export const HOW = 'EasyEDA Pro gibt es kostenlos auf easyeda.com (Desktop-Programm „EasyEDA Pro"). Eine Version mit MCP-Server ist nötig, geprüft ist 4.1.128.'
+export const HOW = 'EasyEDA Pro gibt es kostenlos auf easyeda.com (Desktop-Programm „EasyEDA Pro"). Nötig ist eine Version mit MCP-Server, also 4.1.128 oder neuer (mit 4.1.128 geprüft). Liegt es an einem ungewöhnlichen Ort: den vollen Pfad von easyeda-pro.exe in der Umgebungsvariablen BOARDLAB_EASYEDA angeben.'
 
-/** Wo EasyEDA Pro liegt; '' = nicht gefunden */
-export function findEasy(env: NodeJS.ProcessEnv = process.env): string {
+const DIRS = ['easyeda-pro', 'EasyEDA Pro', 'EasyEDA-Pro', 'EasyEDAPro', 'EasyEDA', 'lceda-pro', 'LCEDA Pro'], EXES = ['easyeda-pro.exe', 'EasyEDA Pro.exe', 'lceda-pro.exe']
+const inDir = (dir: string) => EXES.map(e => join(dir, e)).find(isFile)
+/** Ordner aus den Einträgen der installierten Programme (Ausgabe von „reg query … /s"): So steht der Ort da, den der Nutzer beim Einrichten gewählt hat */
+export function installedDirs(text: string): string[] {
+  return text.split(/\r?\n(?=HKEY_)/).flatMap(block => {
+    const val = (name: string) => new RegExp(`^\\s+${name}\\s+REG_(?:EXPAND_)?SZ\\s+(.+?)\\s*$`, 'mi').exec(block)?.[1] ?? ''
+    if (!/easyeda|lceda/i.test(`${val('DisplayName')} ${val('Publisher')}`)) return []
+    // DisplayIcon und UninstallString nennen eine Datei im Programmordner, auch in Anführungszeichen und mit Zusätzen dahinter
+    const files = ['DisplayIcon', 'UninstallString'].map(n => /^"?([a-z]:\\[^"]*?)\\[^\\"]+\.exe/i.exec(val(n))?.[1] ?? '')
+    return [val('InstallLocation').replace(/^"|"$/g, ''), val('Inno Setup: App Path'), ...files].filter(d => /^[a-z]:\\/i.test(d))
+  })
+}
+/** Laufwerke dieses Rechners (Ausgabe von „reg query HKLM\\SYSTEM\\MountedDevices"); Netzlaufwerke fehlen dort mit Absicht: Ein getrenntes hielte die Suche lange auf */
+export const localDrives = (text: string): string[] => [...new Set([...text.matchAll(/\\DosDevices\\([A-Z]):/gi)].map(m => m[1].toUpperCase() + ':\\'))].sort()
+const reg = (...args: string[]): string => { try { return execFileSync(systemExe('reg.exe'), ['query', ...args], { encoding: 'latin1', timeout: 4000, windowsHide: true, maxBuffer: 32e6, stdio: ['ignore', 'pipe', 'ignore'] }) } catch { return '' } }
+/** Nur wenn die üblichen Ordner nichts ergeben: die Registrierung fragen und die anderen Laufwerke ansehen (zusammen etwa eine halbe Sekunde) */
+function searchEasy(): string {
+  const key = 'Microsoft\\Windows\\CurrentVersion\\Uninstall'
+  for (const k of ['HKLM\\SOFTWARE\\WOW6432Node\\', 'HKLM\\SOFTWARE\\', 'HKCU\\SOFTWARE\\']) for (const d of installedDirs(reg(k + key, '/s'))) { const f = inDir(d); if (f) return f }
+  for (const d of localDrives(reg('HKLM\\SYSTEM\\MountedDevices'))) for (const root of ['', 'Program Files', 'Program Files (x86)', 'Programme']) for (const n of DIRS) { const f = inDir(join(d, root, n)); if (f) return f }
+  return ''
+}
+let last = { at: -Infinity, exe: '' }
+
+/** Wo EasyEDA Pro liegt; '' = nicht gefunden. search: Suche außerhalb der üblichen Ordner (Tests) */
+export function findEasy(env: NodeJS.ProcessEnv = process.env, search?: () => string): string {
   const set = env.BOARDLAB_EASYEDA?.trim()
   if (set !== undefined && set !== '') return set !== 'aus' && isAbsolute(set) && isFile(set) ? set : ''
   if (process.platform !== 'win32') return ''
   const roots = [env.ProgramW6432, env.ProgramFiles, env.LOCALAPPDATA && join(env.LOCALAPPDATA, 'Programs'), env['ProgramFiles(x86)']].filter((d): d is string => !!d && isAbsolute(d))
-  return [...new Set(roots)].flatMap(r => ['easyeda-pro', 'EasyEDA Pro', 'lceda-pro'].map(n => join(r, n, /lceda/.test(n) ? 'lceda-pro.exe' : 'easyeda-pro.exe'))).find(isFile) ?? ''
+  for (const r of new Set(roots)) for (const n of DIRS) { const f = inDir(join(r, n)); if (f) return f }
+  if (search) return search()
+  // kurz merken: Beim Start wird mehrmals gefragt; nach einer Minute zählt eine Installation von eben
+  if (Date.now() - last.at > 60_000 || last.exe && !isFile(last.exe)) last = { at: Date.now(), exe: searchEasy() }
+  return last.exe
 }
 
 export interface EasySession { sessionId: string; status: string; headless: boolean; origin: string; path: string | null; title: string | null }

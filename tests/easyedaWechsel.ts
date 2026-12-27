@@ -145,7 +145,7 @@ rl.on('line', l => { const m = JSON.parse(l); if (m.method === 'initialize') ret
   if (!k) return say(m.id, { ok: false, error: { code: 'X', message: 'unbekannter Code' } }); say(m.id, { ok: true, data: A.code[k] }) })
 rl.on('close', () => process.exit(0))`)
     process.env.BOARDLAB_EASYEDA = fake; process.env.BOARDLAB_HOME = join(tmp, 'heim')
-    const { registerEasyTools } = await import('../src/mcp/easyedaTools'), { Session } = await import('../src/mcp/session'), { findEasy, Easy } = await import('../src/mcp/easyeda/link')
+    const { registerEasyTools } = await import('../src/mcp/easyedaTools'), { Session } = await import('../src/mcp/session'), { findEasy, Easy, installedDirs, localDrives, HOW } = await import('../src/mcp/easyeda/link')
     const tools = new Map<string, (a: never) => unknown>(), s = new Session(), reg = (set: Map<string, unknown>) => ((n: string, _d: string, _s: object, run: unknown) => { set.set(n, run) }) as never
     registerEasyTools(reg(tools), s)
     const run = async (n: string, a: object = {}) => { try { return { r: await tools.get(n)!(a as never) as never as Record<string, never>, e: '' } } catch (x) { return { r: {} as Record<string, never>, e: (x as Error).message } } }
@@ -154,6 +154,16 @@ rl.on('close', () => process.exit(0))`)
     const set = (o: object = {}) => writeFileSync(answers, JSON.stringify({ sessions: [], code: { [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] }, [CHECKK]: { erc: [], drc: [], drcTotal: 0, notes: [] }, [STATEK]: st, [SCHK]: { removed: [], placed: [], connected: 2, unchanged: 0, renamed: [], problems: [], parts: [], erc: [] }, [PUSHK]: { place: { moved: 1, missing: [], locked: [] }, removed: 1, created: 1, tracks: 1, vias: 0 } }, ...o }))
     set(); writeFileSync(log, '')
     ok(findEasy() === fake && [...tools.keys()].length === 5, 'EasyEDA gefunden, fünf Werkzeuge')
+    {
+      // Installationsorte: übliche Ordnernamen, der Ort aus der Registrierung, andere Laufwerke; nie ein Netzlaufwerk
+      const pf = join(tmp, 'Programme'), put = (...p: string[]) => { const d = join(...p); mkdirSync(d, { recursive: true }); return d }, env = { ProgramFiles: pf } as NodeJS.ProcessEnv
+      ok(process.platform !== 'win32' || findEasy(env, () => 'gesucht') === 'gesucht', 'nicht an den üblichen Orten: weitersuchen')
+      const exe = join(put(pf, 'EasyEDA PRO'), 'easyeda-pro.exe'); writeFileSync(exe, ''); ok(process.platform !== 'win32' || findEasy(env, () => '').toLowerCase() === exe.toLowerCase(), 'Ordner „EasyEDA PRO" gefunden')
+      const regText = ['HKEY_LOCAL_MACHINE\\X\\Uninstall\\{1}_is1', '    Inno Setup: App Path    REG_SZ    K:\\Werkzeug\\EDA', '    DisplayName    REG_SZ    EasyEDA Pro 4.1.140', '    InstallLocation    REG_SZ    K:\\Werkzeug\\EDA\\', '', 'HKEY_CURRENT_USER\\X\\Uninstall\\b', '    DisplayName    REG_SZ    EasyEDA Pro', '    UninstallString    REG_SZ    "D:\\Meine Programme\\Eda\\unins000.exe" /SILENT', '', 'HKEY_LOCAL_MACHINE\\X\\Uninstall\\c', '    DisplayName    REG_SZ    Anderes Programm', '    InstallLocation    REG_SZ    C:\\Anderes', '    ModifyPath    REG_SZ    \\\\server\\easyeda'].join('\r\n')
+      ok(installedDirs(regText).join('|') === 'K:\\Werkzeug\\EDA\\|K:\\Werkzeug\\EDA|D:\\Meine Programme\\Eda', 'Ort aus der Registrierung, nur von EasyEDA, auch ohne InstallLocation')
+      ok(localDrives('    \\DosDevices\\C:    REG_BINARY    00\r\n    \\DosDevices\\K:    REG_BINARY    01\r\n    \\??\\Volume{ab}    REG_BINARY    02').join() === 'C:\\,K:\\', 'Laufwerke dieses Rechners')
+      ok(/4\.1\.128 oder neuer/.test(HOW) && /BOARDLAB_EASYEDA/.test(HOW), 'neuere Versionen gelten nicht als fehlend')
+    }
     { const none = new Map<string, unknown>(); process.env.BOARDLAB_EASYEDA = 'aus'; registerEasyTools(reg(none), s); ok(none.size === 1 && none.has('easyeda_project'), 'ohne EasyEDA nur eines, das den Weg erklärt'); process.env.BOARDLAB_EASYEDA = fake }
     ok(/Noch kein EasyEDA-Projekt/.test((await run('easyeda_check')).e), 'ohne Projekt: sagt, was zuerst kommt')
     ok(/Bindestrich/.test((await run('easyeda_project', { action: 'create', name: 'Mein Projekt' })).e), 'unbrauchbarer Name wird abgelehnt, bevor EasyEDA etwas tut')
