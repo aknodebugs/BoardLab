@@ -83,8 +83,6 @@ const IDEAL_H = 0.2
 export const SLOT_DETOUR = 10
 /** Höchstens so viele Schlitze werden je Platine verfolgt */
 const SLOT_MAX = 4000
-/** So viele Via-Paare je Kreuzung werden auf der anderen Lage verfolgt, kürzeste zuerst */
-const WAYS_MAX = 12
 
 const f1 = (v: number, d = 1) => v.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
 
@@ -201,7 +199,7 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
   }
   const step = Math.max(dx, 0.15)
   const run = new Map<number, { under: number[]; len: number[] }>() // je Netz und Lage: Länge mit Fläche auf der Nachbarlage, ganze Länge
-  const slots: SlotCross[] = [], detourOf = detourSearch(nx, ny)
+  const slots: SlotCross[] = [], flood = floodSearch(nx, ny)
   let slotRuns = 0
   const quick = fastNets(board), cellOf = (p: Vec2) => Math.min(ny - 1, Math.max(0, Math.floor((p.y - oy) / dx))) * nx + Math.min(nx - 1, Math.max(0, Math.floor((p.x - ox) / dx)))
   const refZones = layers.map(l => board.zones.filter(q => q.layer === l && !q.tear && ref.has(q.net))), netAt = (l: number, p: Vec2) => refZones[l].find(q => q.polys.some((o, i) => pointInBigPoly(p.x, p.y, o) && !(q.holes?.[i] ?? []).some(h => pointInBigPoly(p.x, p.y, h))))?.net
@@ -210,6 +208,13 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
   const parted = (l: number, a: number, b: number) => { const id = flat[l]; return !!id && id[a] > 0 && id[b] > 0 && id[a] !== id[b] }
   const caps = board.footprints.filter(f => !f.dnp && /^C\d/i.test(f.ref) && f.pads.length === 2 && f.pads[0].net !== f.pads[1].net).map(f => ({ n: [f.pads[0].net, f.pads[1].net], at: { x: (f.pads[0].at.x + f.pads[1].at.x) / 2, y: (f.pads[0].at.y + f.pads[1].at.y) / 2 } }))
   const D = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
+  /** Zelle der Fläche am Via: Manche Füllungen sparen Bohrung oder Wärmefalle aus, dann zählt das nächste Kupfer bis 0,5 mm neben dem Ring */
+  const atVia = (l: number, v: { at: Vec2; d: number }): number => {
+    const c = cellOf(v.at); if (refCu[l][c]) return c
+    const m = Math.ceil((v.d / 2 + 0.5) / dx), x = c % nx, y = (c - x) / nx; let best = c, far = m * m + 1
+    for (let j = Math.max(0, y - m); j <= Math.min(ny - 1, y + m); j++) for (let i = Math.max(0, x - m); i <= Math.min(nx - 1, x + m); i++) { const e = (i - x) ** 2 + (j - y) ** 2; if (e < far && refCu[l][j * nx + i]) { far = e; best = j * nx + i } }
+    return best
+  }
   /**
    * Umweg über eine andere Lage. Der Rückstrom fließt als Spiegelstrom auf der Oberfläche der nächsten Fläche; durch das Kupfer hindurch auf eine
    * entferntere kommt er nicht. Er wechselt nur, wo beide verbunden sind: am Via gleichen Netzes oder über einen Kondensator zwischen den
@@ -224,11 +229,15 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
       if (l === r || (l === li ? dist[l][cellOf(at)] * dx - w / 2 > NEAR : !refCu[l][cellOf(at)])) return
       for (const x of new Set(refZones[l].map(q => q.net))) {
         // Das Via muss auf derselben Seite des Schlitzes liegen: Weg im Kupfer der Bezugslage, nicht Luftlinie
-        const jump = (n: number, p: Vec2) => (n === x ? board.vias.filter(v => v.net === n && D(p, v.at) < SLOT_DETOUR && viaOn(v, layers[l], board) && viaOn(v, layers[r], board)).map(v => ({ at: v.at, d: (detourOf(refCu[r], cellOf(p), cellOf(v.at), SLOT_DETOUR / dx) ?? Infinity) * dx }))
-          : caps.filter(c => c.n.includes(n) && c.n.includes(x)).map(c => ({ at: c.at, d: D(p, c.at) }))).filter(q => q.d < SLOT_DETOUR)
-        const A = jump(a, from), B = A.length ? jump(b, to) : [], ways = A.flatMap(p => B.map(q => ({ p, q, d: p.d + D(p.at, q.at) + q.d }))).filter(y => y.d <= SLOT_DETOUR && y.d < best).sort((u, v) => u.d - v.d)
+        const jump = (n: number, p: Vec2, o: Vec2) => {
+          if (n !== x) return caps.filter(c => c.n.includes(n) && c.n.includes(x)).map(c => ({ at: c.at, there: 0, d: D(p, c.at) })).filter(q => q.d < SLOT_DETOUR)
+          const vs = board.vias.filter(v => v.net === n && D(p, v.at) + D(v.at, o) <= SLOT_DETOUR && viaOn(v, layers[l], board) && viaOn(v, layers[r], board)); if (!vs.length) return []
+          const d = flood(refCu[r], [[cellOf(p), 0]], vs.map(v => atVia(r, v)), SLOT_DETOUR / dx); return vs.flatMap((v, k) => d[k] === undefined ? [] : [{ at: v.at, there: atVia(l, v), d: d[k]! * dx }])
+        }
+        const A = jump(a, from, to), B = A.length ? jump(b, to, from) : []; if (!A.some(p => B.some(q => p.d + D(p.at, q.at) + q.d <= SLOT_DETOUR))) continue
         // zwischen zwei Vias muss die andere Lage selbst durchgehen; am Kondensator beginnt der Weg auf der Außenlage, dort zählt die Luftlinie
-        for (const y of ways.slice(0, WAYS_MAX)) { const d = a === x && b === x ? (detourOf(refCu[l], cellOf(y.p.at), cellOf(y.q.at), SLOT_DETOUR / dx) ?? Infinity) * dx + y.p.d + y.q.d : y.d; if (d < best) best = d; if (best <= SLOT_DETOUR) break }
+        if (a !== x || b !== x) { for (const p of A) for (const q of B) best = Math.min(best, p.d + D(p.at, q.at) + q.d); continue }
+        flood(refCu[l], A.map(p => [p.there, p.d / dx]), B.map(q => q.there), SLOT_DETOUR / dx).forEach((d, k) => { if (d !== undefined) best = Math.min(best, d * dx + B[k].d) })
       }
     })
     return { a, b, d: best }
@@ -236,7 +245,7 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
   /** Lücke unter der Bahn auf der nächsten Bezugslage: der Rückstrom muss um den Schlitz herum oder über eine andere Lage */
   const slotEnd = (t: { net: number; w: number }, li: number, r: number, from: Probe, to: Probe, at: Vec2, width: number) => {
     const two = parted(r, from.c, to.c); if (width < 0.15 && !two || slotRuns++ >= SLOT_MAX) return
-    const d = two ? undefined : detourOf(refCu[r], from.c, to.c, SLOT_DETOUR / dx)
+    const d = two ? undefined : flood(refCu[r], [[from.c, 0]], [to.c], SLOT_DETOUR / dx)[0]
     if (d !== undefined && d * dx <= SLOT_DETOUR) return
     const o = overOther(li, r, from.p, to.p, at, t.w); if (o.d <= SLOT_DETOUR) return
     slots.push({ net: t.net, layer: layers[li], ref: layers[r], at, width, ...(d === undefined ? {} : { detour: d * dx }), ...(quick.has(t.net) ? { fast: true as const } : {}), ...(o.a !== undefined && o.b !== undefined && o.a !== o.b ? { split: [o.a, o.b] as [number, number] } : {}) })
@@ -428,17 +437,18 @@ function joinGaps(segs: EmcSegment[]): RefGap[] {
   return [...sum.values()].map(({ length, big: b }) => ({ net: b.net, layer: b.layer, at: { x: (b.a.x + b.b.x) / 2, y: (b.a.y + b.b.y) / 2 }, length })).sort((a, b) => b.length - a.length)
 }
 
-/** Kürzester Weg im Kupfer einer Lage zwischen zwei Zellen, in Zellen; undefined = länger als max */
-function detourSearch(nx: number, ny: number) {
+/** Kürzeste Wege im Kupfer einer Lage von den Startzellen (mit Vorlauf d) zu jeder Zielzelle, in Zellen; undefined = länger als max */
+function floodSearch(nx: number, ny: number) {
   const mark = new Int32Array(nx * ny), g = new Float32Array(nx * ny)
   let run = 0
-  return (cu: Uint8Array, from: number, to: number, max: number): number | undefined => {
+  return (cu: Uint8Array, from: [cell: number, d: number][], to: number[], max: number): (number | undefined)[] => {
     run++
     // Kübel je halbe Zelle statt Heap: die Schrittweiten sind 1 und 1,414
-    const buckets: number[][] = [[from]]; mark[from] = run; g[from] = 0
+    const buckets: number[][] = [], open = new Set(to), got = new Map<number, number>()
+    for (const [c, d] of from) if (d <= max && !(mark[c] === run && g[c] <= d)) { mark[c] = run; g[c] = d; (buckets[Math.floor(d * 2)] ??= []).push(c) }
     for (let b = 0; b < buckets.length; b++) for (const c of buckets[b] ?? []) {
       const d = g[c]; if (Math.floor(d * 2) !== b) continue
-      if (c === to) return d
+      if (open.delete(c)) { got.set(c, d); if (!open.size) return to.map(t => got.get(t)) }
       const x = c % nx, y = (c - x) / nx
       for (let v = -1; v <= 1; v++) for (let u = -1; u <= 1; u++) {
         if (!u && !v || x + u < 0 || x + u >= nx || y + v < 0 || y + v >= ny) continue
@@ -448,7 +458,7 @@ function detourSearch(nx: number, ny: number) {
         mark[q] = run; g[q] = e; (buckets[Math.floor(e * 2)] ??= []).push(q)
       }
     }
-    return undefined
+    return to.map(t => got.get(t))
   }
 }
 
