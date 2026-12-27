@@ -29,11 +29,13 @@ const MCUS: McuPins[] = [
   { re: /RP2040|PICO(?!.?2)/, name: 'RP2040', adc: /^(GPIO2[6-9](_?ADC\d)?|GP2[6-9]|ADC\d)$/, adcText: 'GPIO26 bis GPIO29 (am Steckmodul bis GPIO28)', src: les('Raspberry Pi RP2040 Datasheet', 'Kap. „GPIO": GPIO26 bis GPIO29 auch als ADC-Eingang'), bus: [] }
 ]
 /** Fertigmodule mit bekannter Pinspannung: Pegel (V), wie weit ein Pin darüber darf, und bei 5-V-festen Pins, wie weit die Messeingänge (ohne diese Eigenschaft) */
-interface ReadyIo { v: number; over: number; adc?: number; /** GPIO-Nummern der Messeingänge dazu */ adcPin?: RegExp; src: string }
+interface ReadyIo { v: number; over: number; adc?: number; /** GPIO-Nummern der Messeingänge dazu */ adcPin?: RegExp; /** Pins, deren Spannungsfestigkeit nicht belegt ist */ unsure?: RegExp; src: string }
 const readyIo = (f: Footprint): ReadyIo | undefined => {
   const t = nameOf(f), rp = MCU_SPECS.find(m => m.id === 'rp2040')!.io!, own = (what: string) => `Modulbeschreibung ${what}, Pegel der Anschlüsse; für die genaue Ausführung im Datenblatt nachsehen`
-  // RP2350B (QFN-80, bis GPIO47) misst an GPIO40 bis 47, RP2350A und Pico 2 an GPIO26 bis 29
-  if (/PICO.?2|RP2350/.test(t)) return { v: 3.3, over: 2.2, adc: rp.over, adcPin: /RP2350B/.test(t) || f.pads.some(p => /^GP(IO)?(3\d|4[0-7])(?!\d)/i.test(p.pin ?? '')) ? /ADC|^GP(?:IO)?4[0-7]/ : /ADC|^GP(?:IO)?2[6-9]/, src: 'Raspberry Pi RP2350 Datasheet, Kap. 14.8.2: nur Pins mit Kennzeichnung FT vertragen 5 V, die Messeingänge nicht; Zahlen im Datenblatt nachsehen' }
+  // RP2350B (QFN-80, bis GPIO47) misst an GPIO40 bis 47, RP2350A und Pico 2 an GPIO26 bis 29 (Raspberry Pi Pico SDK, hardware/adc.h).
+  // Ob GPIO26 bis 29 am RP2350B 5 V vertragen, ist nicht belegt: über 3,3 V deshalb nicht geprüft
+  const big = /RP2350B/.test(t) || f.pads.some(p => /^GP(IO)?(3\d|4[0-7])(?!\d)/i.test(p.pin ?? ''))
+  if (/PICO.?2|RP2350/.test(t)) return { v: 3.3, over: 2.2, adc: rp.over, adcPin: big ? /ADC|^GP(?:IO)?4[0-7]/ : /ADC|^GP(?:IO)?2[6-9]/, ...(big ? { unsure: /^GP(?:IO)?2[6-9]/ } : {}), src: 'Raspberry Pi RP2350 Datasheet, Kap. 14.8.2: nur Pins mit Kennzeichnung FT vertragen 5 V, die Messeingänge nicht; Zahlen im Datenblatt nachsehen' }
   if (/PICO/.test(t) || /RP2040/.test(t) && /MODUL|XIAO|ZERO|NANO/i.test(`${f.value} ${f.lib}`)) return { v: 3.3, over: rp.over, src: `${rp.src.doc}, ${rp.src.where}, nachgelesen ${rp.src.checked}` }
   if (/XIAO/.test(t)) return { v: 3.3, over: 0.3, src: own('Seeed XIAO: 3,3 V') }
   if (/ARDUINO.?NANO/.test(t)) return /33|ESP32|BLE|CONNECT|MATTER/.test(t) ? { v: 3.3, over: 0.3, src: own('Arduino Nano 33, Nano ESP32, Nano Matter und Nano RP2040 Connect: 3,3 V') } : { v: 5, over: 0.5, src: own('Arduino Nano: 5 V, höchstens Versorgung + 0,5 V') }
@@ -114,6 +116,7 @@ export function pinRules(x: ValueCtx): void {
     if (ready) for (const p of f.pads.filter(q => isPin(q) && q.net && !c.gnd(q.net) && isIo(q))) {
       const v = c.v(p.net), max = ready.v + (ready.adc !== undefined && ready.adcPin!.test(role(f, p)) ? ready.adc : ready.over); if (v === undefined || c.volts.get(p.net)!.sources.some(s => s.doubt)) continue
       const parts = resAt(p.net).map(r => r.f.ref), how = `${c.name(p.net)} führt ${show(v, 'V')} (${c.volts.get(p.net)!.how})`
+      if (v <= max + 0.01 && v > ready.v + (ready.adc ?? 0) && ready.unsure?.test(role(f, p))) { open.push({ what: `Spannung an ${f.ref} ${label(f, p)}`, why: `${show(v, 'V')} liegen an; ob der Pin mehr als ${show(ready.v, 'V')} verträgt, im Datenblatt nachsehen`, ref: f.ref }); continue }
       if (v > max + 0.01) add('error', 'pin-voltage', `${f.ref}: ${show(v, 'V')} an ${label(f, p)}, erlaubt sind höchstens ${show(max, 'V')}`, `${how}, die Pins des Moduls arbeiten mit ${show(ready.v, 'V')} und vertragen höchstens ${show(max, 'V')}. Spannungsteiler anpassen oder Pegelwandler vorsehen.`, ready.src, [f.ref, ...parts], p.at)
       else if (v > ready.v * 1.03 && canAdc(p) && c.volts.get(p.net)!.sources.every(s => s.kind === 'teiler')) add('warn', 'pin-voltage', `${f.ref}: ${show(v, 'V')} an ${label(f, p)}, der Messbereich endet bei ${show(ready.v, 'V')}`, `${how}. Darüber zeigt der Eingang nur noch den Endwert, und die Schutzdiode des Pins beginnt zu leiten. Den Teiler so wählen, dass bei der höchsten Eingangsspannung höchstens ${show(ready.v * 0.95, 'V')} anliegen.`, ready.src, [f.ref, ...parts], p.at)
     }
