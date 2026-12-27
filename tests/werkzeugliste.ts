@@ -21,7 +21,9 @@ const call = async (name: string, args: object = {}) => { const r = await c.call
 const tools = (await c.listTools()).tools as unknown as Tool[], names = new Set(tools.map(t => t.name)), list = JSON.stringify(tools), one = (n: string) => tools.find(t => t.name === n)!
 
 console.log('Liste')
-ok(list.length < 45_000, `${tools.length} Werkzeuge, ${list.length} Zeichen (höchstens 45 000)`)
+// Die Werkzeuge für EasyEDA stehen nur da, wo EasyEDA Pro installiert ist, und zählen eigens
+const easy = JSON.stringify(tools.filter(t => t.name.startsWith('easyeda_'))).length
+ok(list.length - easy < 44_500 && easy < 3_800, `${tools.length} Werkzeuge, ${list.length} Zeichen, davon ${easy} für EasyEDA (höchstens 44 500 und 3 800)`)
 // Fassung im Fenster-Assistenten, dazu ein Programm ohne Formulare (ask_user ist dort aus)
 const other = async (hooks: Parameters<typeof registerTools>[2], caps: object) => {
   const sv = new McpServer({ name: 'p', version: '1' }), cl = new Client({ name: 'p', version: '1' }, { capabilities: caps }), [x, y] = InMemoryTransport.createLinkedPair()

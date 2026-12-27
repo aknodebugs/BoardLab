@@ -708,8 +708,9 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     const P = padOutline(p), [x0, y0, x1, y1] = polyBox(P)
     const near = (bx0: number, by0: number, bx1: number, by1: number) => bx1 >= x0 - need && bx0 <= x1 + need && by1 >= y0 - need && by0 <= y1 + need
     const other = (n: number) => !p.net || n !== p.net, zone = [x0 - need, y0 - need, x1 + need, y1 + need] as const
-    let best = Infinity, at = p.at
-    const take = (d: number, q: Vec2) => { if (d < best) { best = d; at = q } }
+    // Gegossene Flächen nähern Kreise mit Vielecken an, das braucht eine Reserve; Bahnen, Vias und Pads sind genau
+    let best = Infinity, at = p.at, spare = 0.002
+    const take = (d: number, q: Vec2, s = 0.002) => { if (d + s < best + spare) { best = d; at = q; spare = s } }
     for (const { t, a, b } of around!.segs(zone)) {
       const h = t.w / 2
       if (!other(t.net) || !lay.includes(t.layer) || !near(Math.min(a.x, b.x) - h, Math.min(a.y, b.y) - h, Math.max(a.x, b.x) + h, Math.max(a.y, b.y) + h)) continue
@@ -726,13 +727,12 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     // Kupferflächen: liegt das Pad in fremdem Kupfer, ist der Abstand 0; sonst zählt der Rand (außen und Aussparungen)
     for (const { z, u, w } of around!.rims(zone)) {
       if (!other(z.net) || !lay.includes(z.layer) || !near(Math.min(u.x, w.x), Math.min(u.y, w.y), Math.max(u.x, w.x), Math.max(u.y, w.y))) continue
-      for (let k = 0, m = P.length - 1; k < P.length; m = k++) { const r = segSeg(u, w, P[m], P[k]); take(r.d, r.p) }
+      for (let k = 0, m = P.length - 1; k < P.length; m = k++) { const r = segSeg(u, w, P[m], P[k]); take(r.d, r.p, 0.02) }
     }
     // Punkt-in-Fläche ist teuer (tausende Ecken): nur, wenn das Ergebnis noch nicht 0 ist
     if (best > 0) for (const k of around!.fills) if (other(k.z.net) && lay.includes(k.z.layer) && p.at.x >= k.box[0] && p.at.x <= k.box[2] && p.at.y >= k.box[1] && p.at.y <= k.box[3]
       && pointInPoly(p.at.x, p.at.y, k.outer) && !k.holes.some(h => pointInPoly(p.at.x, p.at.y, h))) { take(0, p.at); break }
-    // kleine Rundungsreserve: gegossene Flächen nähern Kreise mit Vielecken an
-    if (best >= need - 0.02 || best < rule(p.net).clearance - EPS) continue
+    if (best >= need - spare || best < rule(p.net).clearance - EPS) continue
     // Ersetzt der Wert am Pad die Netzregel, ist er selbst die Regel; sonst ist er ein zusätzlicher Wunsch
     out.push({
       kind: 'clearance', severity: p.clearanceOnly ? 'error' : 'warn', at, layer: lay[0], value: best, limit: need, refs: [f.ref],

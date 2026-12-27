@@ -12,6 +12,7 @@ import { mainsName, netLeaf } from '../netNames'
 import { unitPins } from '../schematic/schematic'
 import { netVoltages, padRoles, regulatorNets, regulatorOut, withNetNames } from './voltages'
 import { fetChannel, fetNets, isFet, limitCtx } from './derating'
+import { antennaRules } from './antenna'
 import { esp32Rules, usbSign } from './esp32'
 import { datasheetFindings } from '../datasheet/limits'
 import { isRead } from '../parts/origin'
@@ -529,6 +530,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
 
   // ---------- ESP32: Strapping, Flash, Eingänge, ADC2, Pegel ----------
   guard('ESP32-Pinregeln', () => esp32Rules(board, volts))
+  guard('Antennenfeld der Funkmodule', () => antennaRules(board))
 
   // ---------- Bauteil-Physik: MLCC-Gleichspannung, Rückspeisung, Logikpegel, Widerstandslast, Schottky, Tantal ----------
   guard('Bauteil-Physik (Keramikkondensatoren, Pegel, Rückspeisung)', () => physicsRules(board, volts))

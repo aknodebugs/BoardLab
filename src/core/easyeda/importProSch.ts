@@ -64,7 +64,9 @@ export function partFields(av: (k: string) => string, da: Rec, devMeta: Rec, ref
   // Am Bauteil steht der Wert oft nur als „Name“ (so zeigt ihn EasyEDA), während Bauteiltyp und Titel noch den der Bibliothek
   // tragen: R39 heißt 120R, sein Typ 1K5. „={…}“ ist eine Vorlage, kein eigener Name.
   const name = av('Name').trim(), own = name && !name.startsWith('=') ? name : ''
-  const value = av('Value') || (PLAIN_VALUE.test(own) ? own : '') || str(da.Value) || own || str(devMeta.title) || pick('Manufacturer Part') || pick('LCSC Part Name')
+  // Bei Funkmodulen steht im Wertfeld der Bibliothek nur die Frequenz („2.4GHz"): Das sagt nicht, welches Teil es ist
+  const freq = /^U/i.test(ref) && /^[\d.,\s]+[GMk]?Hz$/i.test(av('Value') || str(da.Value)) ? pick('Manufacturer Part') : ''
+  const value = freq || av('Value') || (PLAIN_VALUE.test(own) ? own : '') || str(da.Value) || own || str(devMeta.title) || pick('Manufacturer Part') || pick('LCSC Part Name')
   const noPcb = no(pick('Convert to PCB')), noBom = no(pick('Add into BOM'))
   return { value, props, dnp: noPcb || (noBom && OPTION_PART.test(ref)), noPcb, noBom }
 }

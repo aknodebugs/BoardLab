@@ -102,6 +102,11 @@ export function readProRules(objs: RawObj[]): ProRules {
     const m = l.length ? Math.min(...l) : 0
     return m > (clr(c) ?? Infinity) + 1e-6 ? m : undefined
   }
+  /** Abstand, der für jede Paarung aus Leiterbahn, Pad und Via reicht: Damit wird neu verlegt, sonst beanstandet EasyEDA die Bahnen neben Vias */
+  const wideGapOf = (c: Rec | undefined): number | undefined => {
+    const l = list(c?.safeSpacing).flatMap(x => [0, 1, 2, 3, 4, 5, 6].flatMap(a => Array.from({ length: a + 1 }, (_, b) => safe({ safeSpacing: [x] }, num(x.layerId), a, b)))).filter((v): v is number => !!v)
+    return l.length ? Math.max(...l) : undefined
+  }
   const padGap = padGapOf(ctx('SAFE')), WHERE: Record<string, string> = { REGION: 'Gebiet', LAYER: 'Lage', COMPONENT: 'Bauteil', FOOTPRINT: 'Bauform', POUR: 'Kupferfläche' }
   const unused = sels.filter(s => !/^(NET|DIFF_PAIR|EQ_LEN_GRP)$/.test(s.kind) && Object.keys(s.v).some(k => named(s, k))).map(s => `${WHERE[s.kind] ?? s.kind} ${s.name}`.trim())
 
@@ -147,6 +152,7 @@ export function readProRules(objs: RawObj[]): ProRules {
       const viaDia = v.dMin ?? v.d ?? d.viaDia, viaDrill = v.drillMin ?? v.drill ?? d.viaDrill
       const out: DesignRules = fileRules(board, {
         clearance: clr(sf), trackWidth, viaDia, viaDrill, edge: Math.min(trackEdge ?? d.edge, pourEdge ?? Infinity), origin: 'aus der EasyEDA-Datei',
+        ...((g => g && g > (clr(sf) ?? Infinity) + 1e-6 && g < 0.4 ? { clearanceStd: g } : {})(wideGapOf(sf))),
         ...(w.std ? { trackStd: Math.max(w.std, trackWidth) } : {}),
         ...(v.d && v.drill ? { viaStd: { d: Math.max(v.d, viaDia), drill: Math.max(v.drill, viaDrill) } } : {})
       })

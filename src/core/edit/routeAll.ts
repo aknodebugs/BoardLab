@@ -115,7 +115,16 @@ export function routeAll(board: Board, o: RouteAllOptions): RouteAllResult {
     return { board, open: checkLayout(board).airwires.filter(a => !o.nets || o.nets.includes(a.net)).length, passes: 0, fanout: 0, ms: Date.now() - t0, order: [], stopped: true }
   }
 }
+/** Nennt die Datei einen eigenen Verlegeabstand (EasyEDA: Bahn neben Via mehr als Bahn neben Bahn), gilt er für alles neue Kupfer; nur was so keinen Weg findet, wird mit dem Mindestabstand verlegt. */
 function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
+  const given = board.rules?.origin && board.rules.clearanceStd ? forRouting(board) : board
+  if (given === board) return routeWith(board, o)
+  const back = (r: RouteAllResult): RouteAllResult => ({ ...r, board: r.board === given ? board : { ...r.board, rules: board.rules } })
+  const r = back(routeWith(given, o)); if (!r.open || r.stopped) return r
+  const x = routeWith(r.board, o)
+  return x.open < r.open ? { ...x, passes: r.passes + x.passes, fanout: r.fanout + x.fanout, ms: r.ms + x.ms, work: (r.work ?? 0) + (x.work ?? 0) } : r
+}
+function routeWith(board: Board, o: RouteAllOptions): RouteAllResult {
   if ((o.engine ?? engine()) !== 'neu') return routeCore(board, o, new Effort(0))
   const t0 = Date.now(), effort = new Effort(o.work ?? WORK), fresh = !board.vias.some(v => !v.stitch) && !board.tracks.some(t => board.copperLayers.includes(t.layer))
   let r = routeCore(board, { ...o, engine: 'neu' }, effort)

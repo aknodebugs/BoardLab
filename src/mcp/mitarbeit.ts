@@ -176,7 +176,8 @@ export class Mitarbeit {
         return
       }
     }
-    const opens = OPENERS.has(tool)
+    // easyeda_check zeigt die Platine aus EasyEDA: Beim ersten Mal geht BoardLab dafür auf, danach ändert es das offene Projekt
+    const opens = OPENERS.has(tool) || tool === 'easyeda_check' && !this.s.board
     // Ohne eigenes Projekt gibt es noch nichts zu zeigen; braucht das Werkzeug eines, fragt needed() nach dem des Fensters
     if (this.declined && !(this.s.shared && this.s.shared === this.s.board) || !opens && !this.s.board) return
     await this.join(tool, opens, opens, false, opens ? check : undefined)

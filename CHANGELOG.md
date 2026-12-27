@@ -3,9 +3,18 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
-## 0.13.2
+## 0.14.0
+
+### Neu
+- **EasyEDA Pro und BoardLab im Wechsel:** Aus dem Gespräch mit Claude, Antigravity und anderen Programmen lässt sich eine Platine in EasyEDA Pro anlegen, in BoardLab prüfen, in EasyEDA verbessern und wieder prüfen, bis beide keine Fehler mehr melden. Jede Runde nennt, was behoben, neu und noch offen ist. Ein eigener Eintrag für EasyEDA ist nicht nötig: BoardLab findet das Programm selbst (EasyEDA Pro mit eingebautem MCP-Server, geprüft mit 4.1.128).
+- **Zurück nach EasyEDA:** In BoardLab geänderte Anordnung, Leiterbahnen, Vias und Flächen gehen zurück ins EasyEDA-Projekt. BoardLab legt vorher eine Sicherung an, liest danach zurück und vergleicht. Wurde dort inzwischen gearbeitet, überträgt es nichts und sagt es.
+- **Kupfer unter der Antenne:** Flächen, Leiterbahnen und Vias im Antennenfeld eines Funkmoduls werden gemeldet.
 
 ### Verbessert
+- **Abstände aus EasyEDA:** Neue Leiterbahnen halten den größeren Abstand ein, den EasyEDA neben Vias und Pads verlangt.
+- **ESP32:** Ein ganz offener EN-Pin wird als Fehler gemeldet.
+- **Eigene Abstände von Pads:** Unterschreitungen durch Bahnen, Vias und Pads fallen jetzt ab 0,002 mm auf, bisher erst ab 0,02 mm.
+- **Funkmodule aus EasyEDA** heißen nach ihrem Typ statt „2.4GHz".
 - **Stückliste & Export:** Eine Leiste oben springt zu Dateien, Ampel, Bestückung, Stückliste und Fertigern. Sie bleibt beim Rollen stehen.
 - **Status-LEDs mit Aufdruck:** Neue Entwürfe drucken LED1, EIN oder LADEN neben die LED, wenn Platz ist.
 - **Besser lesbar:** Blasse Texte haben in beiden Designs mehr Kontrast, sehr kleine Schrift ist größer.

@@ -57,6 +57,8 @@ const fmtOhm = (o: number) => o >= 1e6 ? `${de(o / 1e6, 2)} MΩ` : o >= 1e3 ? `$
 /** USB-Leitung nach dem Namen: 1 = D+, −1 = D−, 0 = keine */
 export const usbSign = (name: string): number => { const m = /(?:^|[^A-Z0-9])(?:USB\d?_?)?D(?:ATA)?_?([+-]|[PNM])$/.exec(name.toUpperCase().replace(/[~{}]/g, '')); return !m ? 0 : m[1] === '+' || m[1] === 'P' ? 1 : -1 }
 
+/** Fertige Boards mit eigenem Pull-up an EN */
+const DEVBOARD = /DEV-?(KIT|MODULE)|DEVKITC|NODEMCU|LOLIN|WEMOS|D1[ _-]?MINI|SUPER[ _-]?MINI|XIAO|FEATHER|QT[ _-]?PY|FIREBEETLE|M5STAMP|T-?DISPLAY/i
 export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFinding[] {
   const out: EspFinding[] = []
   const nets = board.nets
@@ -99,6 +101,9 @@ export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFin
     const bare = !moduleTable(f) && !/WROOM|WROVER|MINI|PICO|DEV-?KIT|MODU?LE?/.test(espText(f))
     const isFlash = (n: number) => (onNet.get(n) ?? []).some(x => x.f !== f && (/25[QLPRXUHW]\d|FLASH|PSRAM|APS\d{4}|ESP-?PSRAM/i.test(`${x.f.value} ${mpnOf(x.f.props)}`) || /^(N?CS#?|N?CE#?|S?CLK|SCK|S?IO[0-3]|DI|DO|SI|SO|N?WP|N?HOLD)$/i.test((padRoles(board, x.f).get(x.num) ?? '').replace(/[~{}]/g, '').split(/[/(]/)[0])))
     const ownFlash = (n: number) => bare && (isFlash(n) || viaR(n).some(isFlash))
+    // EN ganz ohne Leitung: Nur Entwicklungsboards ziehen ihn selbst hoch. Ohne Netze an den übrigen Pins ist nichts zu beurteilen
+    const en = f.pads.filter(p => gpioOf(names.get(p.num) ?? '', chip) === 'EN'), alone = (n: number) => !n || (onNet.get(n) ?? []).every(x => x.f === f)
+    if (en.length && en.every(p => alone(p.net)) && f.pads.filter(p => p.net).length > 2 && !DEVBOARD.test(espText(f))) add('error', 'esp32-en', 'EN ist nicht angeschlossen', `Der Enable-Pin (Pin ${en[0].num}) darf laut Datenblatt nicht offen bleiben: 10 kΩ nach 3,3 V und 1 µF nach GND, sonst startet der Chip nicht zuverlässig.`, en[0].at)
     for (const pad of f.pads) {
       const nm = names.get(pad.num); if (!nm || !pad.net) continue
       const g = gpioOf(nm, chip), net = pad.net, nn = nets[net] ?? ''
