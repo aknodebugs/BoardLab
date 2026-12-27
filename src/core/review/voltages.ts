@@ -5,6 +5,7 @@
 // höchste (v), für die Anzeige die Nennspannung (nom). Was nicht herleitbar ist, bleibt ohne Eintrag – nie eine Vermutung.
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
+import { mpnOf } from '../export/jlc'
 import { railVoltage } from '../parts/resolve'
 import { findSeed, pinoutFor } from '../parts/db'
 import { partValue } from '../circuit/values'
@@ -136,7 +137,7 @@ export function findMuxes(board: Board): Mux[] {
   const res: Mux[] = []
   for (const f of board.footprints) {
     if (!f.ref || f.dnp) continue
-    const m = MUX.find(e => e.re.test(`${f.value} ${f.props.LibRef ?? ''} ${f.props.MPN ?? ''}`))
+    const m = MUX.find(e => e.re.test(`${f.value} ${f.props.LibRef ?? ''} ${mpnOf(f.props)}`))
     if (!m) continue
     const pads = f.pads.filter(x => isPin(x) && x.net)
     const roles = padRoles(board, f)
