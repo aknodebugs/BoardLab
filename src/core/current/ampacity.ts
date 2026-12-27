@@ -43,6 +43,8 @@ export interface NetLoad {
   needOuter: number; needInner: number
   /** schmalstes Stück und was es trägt */
   minWidth: number; minCap: number
+  /** Lage dieses Stücks: Innenlagen brauchen mehr Breite als Außenlagen */
+  minLayer?: string
   level: LoadLevel
   /** Indizes in board.tracks */
   weak: number[]; tight: number[]
@@ -152,7 +154,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     if (necks.has(i)) { (n.necks ??= []).push(i); if (cap < amps * TIGHT) n.tight.push(i); return }
     // mit gerechnetem Strom zählt das am stärksten ausgelastete Stück, sonst das schmalste
     const less = n.flow ? amps / cap > (worst.get(t.net) ?? -1) : cap < n.minCap
-    if (less) { worst.set(t.net, amps / cap); n.minCap = cap; n.minWidth = t.w; n.at = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 } }
+    if (less) { worst.set(t.net, amps / cap); n.minCap = cap; n.minWidth = t.w; n.minLayer = t.layer; n.at = { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 } }
     if (cap < amps - 1e-9) { n.weak.push(i); n.weakLen += trackLen(t) }
     else if (cap < amps * TIGHT) n.tight.push(i)
   })

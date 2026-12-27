@@ -66,7 +66,7 @@ export function QualityBars({ run }: { run: VerdictRun }) {
   return <section data-help="score-layout"><h2>Layoutnote <small>{v.score === null ? 'nicht bewertbar' : `${v.score} von 100, nötig ${LAYOUT_READY}`}</small></h2>
     <div className="qbars">{v.parts.map(p => { const tone = p.score === null ? 'open' : p.score < PART_READY ? 'bad' : p.score < LAYOUT_READY ? 'warn' : 'ok'
       return <details key={p.key}><summary><span>{p.label}</span><i><em className={tone} style={{ width: `${p.score ?? 0}%` }} /></i><b>{p.score ?? (/nicht vorhanden|kein /.test(p.detail) ? 'entfällt' : 'offen')}</b></summary><p>{p.detail}</p></details> })}</div>
-    {v.cappedBy && <p className="hint">Begrenzt durch den schlechtesten Teil: {v.cappedBy}.</p>}
+    {v.cappedBy && <p className="hint">Begrenzt durch {v.cappedBy}.</p>}
     <p className="hint">Bewertet nur Anordnung und Verlegung. Jeder Teil braucht mindestens {PART_READY}. Ob die Platine fertig ist, sagt das Urteil oben.</p></section>
 }
 

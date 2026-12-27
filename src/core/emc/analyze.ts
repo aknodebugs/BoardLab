@@ -5,11 +5,11 @@
 // sitzen die Abblockkondensatoren nah genug, passt der Lagenaufbau. Dazu ein Abstands-Check zwischen
 // Netzspannung und Kleinspannung (Sicherheit).
 import type { Board, Vec2 } from '../model'
-import { viaLayers } from '../model'
+import { viaLayers, viaOn } from '../model'
 import type { Finding } from '../checks'
 import type { Basis } from '../calc/basis'
 import { Raster } from '../raster'
-import { arcPoints, polyArea } from '../geom'
+import { arcPoints, pointInBigPoly, polyArea } from '../geom'
 import { railVoltage } from '../parts/resolve'
 import { isGround, netLeaf } from '../netNames'
 import { layerDepths, stackupOf } from '../stackup'
@@ -19,6 +19,7 @@ import { trackLength as lengthOf } from '../current/solver'
 import { rasterNets } from './copperPath'
 import { analyzeDecaps, supplyNets, type DecapInfo, type DecapResult } from './decoupling'
 import { analyzeHotLoops, type HotLoop } from './hotLoop'
+import { deadPours, fastNets } from './planes'
 export type { DecapInfo } from './decoupling'
 
 export type RefStatus = 'ok' | 'far' | 'none' | 'mains'
@@ -37,8 +38,9 @@ export interface NetEmc {
 }
 /** Stelle, an der eine Bahn mindestens 2 mm ohne Bezugskupfer läuft */
 export interface RefGap { net: number; layer: string; at: Vec2; length: number }
-/** Schmaler Schlitz (unter 2 mm) in der Bezugsfläche quer zur Bahn; detour = Weg des Rückstroms um den Schlitz, fehlt = länger als SLOT_DETOUR */
-export interface SlotCross { net: number; layer: string; ref: string; at: Vec2; width: number; detour?: number }
+/** Schlitz oder Spalt in der nächsten Bezugsfläche quer zur Bahn; detour = Weg des Rückstroms um den Schlitz, fehlt = länger als SLOT_DETOUR.
+ *  fast = Takt, Bus oder schnelles Paar; split = die zwei Netze, wenn die Bahn von einer Fläche auf eine andere wechselt */
+export interface SlotCross { net: number; layer: string; ref: string; at: Vec2; width: number; detour?: number; fast?: true; split?: [number, number] }
 export interface LayerInfo {
   name: string
   /** Anteil der Platinenfläche mit Kupferflächen aller Netze */
@@ -137,8 +139,10 @@ function trackChains(board: Board, use: (i: number) => boolean): { i: number; ba
   return out
 }
 
-export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcResult {
+export function analyzeEmc(source: Board, onProgress?: (f: number) => void): EmcResult {
   const t0 = Date.now()
+  // Eine Fläche ohne jede Anbindung führt keinen Rückstrom: Sie zählt nicht als Bezug
+  const dead = new Set(deadPours(source).flatMap(d => d.zones)), board = dead.size ? { ...source, zones: source.zones.filter(z => !dead.has(z)) } : source
   const pad = 1
   const W = board.bbox.maxX - board.bbox.minX + 2 * pad, H = board.bbox.maxY - board.bbox.minY + 2 * pad
   const dx = Math.max(0.1, Math.sqrt(W * H / 900000))
@@ -197,11 +201,37 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
   const run = new Map<number, { under: number[]; len: number[] }>() // je Netz und Lage: Länge mit Fläche auf der Nachbarlage, ganze Länge
   const slots: SlotCross[] = [], detourOf = detourSearch(nx, ny)
   let slotRuns = 0
-  /** Lücke direkt unter der Bahn auf der nächsten Bezugslage: der Rückstrom muss um den Schlitz herum */
-  const slotEnd = (t: { net: number; w: number }, li: number, r: number, from: number, to: number, at: Vec2, width: number) => {
+  const quick = fastNets(board), cellOf = (p: Vec2) => Math.min(ny - 1, Math.max(0, Math.floor((p.y - oy) / dx))) * nx + Math.min(nx - 1, Math.max(0, Math.floor((p.x - ox) / dx)))
+  const refZones = layers.map(l => board.zones.filter(q => q.layer === l && !q.tear && ref.has(q.net))), netAt = (l: number, p: Vec2) => refZones[l].find(q => q.polys.some((o, i) => pointInBigPoly(p.x, p.y, o) && !(q.holes?.[i] ?? []).some(h => pointInBigPoly(p.x, p.y, h))))?.net
+  const caps = board.footprints.filter(f => !f.dnp && /^C\d/i.test(f.ref) && f.pads.length === 2 && f.pads[0].net !== f.pads[1].net).map(f => ({ n: [f.pads[0].net, f.pads[1].net], at: { x: (f.pads[0].at.x + f.pads[1].at.x) / 2, y: (f.pads[0].at.y + f.pads[1].at.y) / 2 } }))
+  const D = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
+  /**
+   * Umweg über eine andere Lage. Der Rückstrom fließt als Spiegelstrom auf der Oberfläche der nächsten Fläche; durch das Kupfer hindurch auf eine
+   * entferntere kommt er nicht. Er wechselt nur, wo beide verbunden sind: am Via gleichen Netzes oder über einen Kondensator zwischen den
+   * beiden Netzen. Eine zweite Masselage rettet einen Schlitz also nur, wenn auf beiden Seiten eine solche Stelle nah ist.
+   */
+  const overOther = (li: number, r: number, from: Vec2, to: Vec2, at: Vec2): { a?: number; b?: number; d: number } => {
+    const a = netAt(r, from), b = netAt(r, to); if (a === undefined || b === undefined) return { a, b, d: Infinity }
+    let best = Infinity
+    if (a !== b) for (const c of caps) if (c.n.includes(a) && c.n.includes(b)) best = Math.min(best, D(from, c.at) + D(c.at, to))
+    layers.forEach((_, l) => {
+      if (l === li || l === r || !refCu[l][cellOf(at)]) return
+      for (const x of new Set(refZones[l].map(q => q.net))) {
+        // Das Via muss auf derselben Seite des Schlitzes liegen: Weg im Kupfer der Bezugslage, nicht Luftlinie
+        const jump = (n: number, p: Vec2) => (n === x ? board.vias.filter(v => v.net === n && D(p, v.at) < SLOT_DETOUR && viaOn(v, layers[l], board) && viaOn(v, layers[r], board)).map(v => ({ at: v.at, d: (detourOf(refCu[r], cellOf(p), cellOf(v.at), SLOT_DETOUR / dx) ?? Infinity) * dx }))
+          : caps.filter(c => c.n.includes(n) && c.n.includes(x)).map(c => ({ at: c.at, d: D(p, c.at) }))).filter(q => q.d < SLOT_DETOUR)
+        const B = jump(b, to); if (B.length) for (const p of jump(a, from)) for (const q of B) best = Math.min(best, p.d + D(p.at, q.at) + q.d)
+      }
+    })
+    return { a, b, d: best }
+  }
+  /** Lücke unter der Bahn auf der nächsten Bezugslage: der Rückstrom muss um den Schlitz herum oder über eine andere Lage */
+  const slotEnd = (t: { net: number; w: number }, li: number, r: number, from: Probe, to: Probe, at: Vec2, width: number) => {
     if (width < 0.15 || slotRuns++ >= SLOT_MAX) return
-    const d = detourOf(refCu[r], from, to, SLOT_DETOUR / dx)
-    if (d === undefined || d * dx > SLOT_DETOUR) slots.push({ net: t.net, layer: layers[li], ref: layers[r], at, width, ...(d === undefined ? {} : { detour: d * dx }) })
+    const d = detourOf(refCu[r], from.c, to.c, SLOT_DETOUR / dx)
+    if (d !== undefined && d * dx <= SLOT_DETOUR) return
+    const o = overOther(li, r, from.p, to.p, at); if (o.d <= SLOT_DETOUR) return
+    slots.push({ net: t.net, layer: layers[li], ref: layers[r], at, width, ...(d === undefined ? {} : { detour: d * dx }), ...(quick.has(t.net) ? { fast: true as const } : {}), ...(o.a !== undefined && o.b !== undefined && o.a !== o.b ? { split: [o.a, o.b] as [number, number] } : {}) })
   }
   /** Abtaststellen je Bahnstück: Bezugslage und Kupfer darunter, für die Schlitzsuche entlang des ganzen Zugs */
   interface Probe { r: number; c: number; ds: number; p: Vec2; full: boolean; saved: boolean }
@@ -240,8 +270,10 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
         e.length += ds; e.loopArea += ds * best; e.loopIdeal += ds * Math.min(IDEAL_H, best); rn.len[li] += ds
         if (under) rn.under[li] += ds
         if (status !== 'ok') e.unref += ds
-        // schmale Schlitze: Bezugskupfer endet unter der Bahn und beginnt kurz danach wieder; Kupfer daneben oder auf einer anderen Lage führt den Strom weiter
-        const full = r >= 0 && refCu[r][c] === 1, saved = beside <= NEAR || refCu.some((q, l) => l !== li && l !== r && q[c] === 1)
+        // Schlitze: Bezugskupfer endet unter der Bahn und beginnt danach wieder. Den Strom führt nur weiter, was selbst nächster Nachbar der Bahn ist: Masse daneben,
+        // nicht weiter weg als die Bezugslage, oder die Lage auf der anderen Seite der Bahn (bis zum doppelten Abstand, dort fließt mindestens ein Drittel). Was hinter der Bezugslage liegt, prüft overOther
+        const h = r < 0 ? 0 : Math.abs(z[r] - z[li]), over = r < 0 ? -1 : 2 * li - r
+        const full = r >= 0 && refCu[r][c] === 1, saved = beside <= Math.min(NEAR, h + dx / 2) || Math.abs(r - li) === 1 && over >= 0 && over < L && refCu[over][c] === 1 && Math.abs(z[over] - z[li]) <= 2 * h
         mine.push({ r, c, ds, p: { x, y }, full, saved })
         if (status !== runStatus) {
           const p = { x: a.x + (b.x - a.x) * k / m, y: a.y + (b.y - a.y) * k / m }
@@ -255,13 +287,15 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
   // Ein Schlitz darf an einem Knick beginnen oder enden: Bahnstücke, die Ende an Ende liegen, zählen als ein Zug
   for (const chain of trackChains(board, i => (probes.get(i)?.length ?? 0) > 0)) {
     const t = board.tracks[chain[0].i], li = layers.indexOf(t.layer)
-    let open: { r: number; c: number; len: number; at: Vec2[] } | undefined, last: Probe | undefined
+    let open: { r: number; from: Probe; len: number; at: Vec2[] } | undefined, last: Probe | undefined
     for (const { i, back } of chain) for (const q of back ? probes.get(i)!.slice().reverse() : probes.get(i)!) {
-      if (q.full) {
-        if (open && open.r === q.r) { const a = open.at[(open.at.length - 1) >> 1], b = open.at[open.at.length >> 1]; slotEnd(t, li, q.r, open.c, q.c, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, open.len) }
+      // Über einem breiten Spalt ist eine entferntere Lage die nächste Fläche: Der Rückstrom muss trotzdem hinüber und wieder zurück
+      if (open && !q.saved && q.r >= 0 && Math.abs(z[q.r] - z[li]) > Math.abs(z[open.r] - z[li])) { open.len += q.ds; open.at.push(q.p) }
+      else if (q.full) {
+        if (open && open.r === q.r) { const a = open.at[(open.at.length - 1) >> 1], b = open.at[open.at.length >> 1]; slotEnd(t, li, q.r, open.from, q, { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }, open.len) }
         open = undefined; last = q
       } else if (q.r < 0 || q.saved) { open = undefined; last = undefined }
-      else if (!open && last && last.r === q.r) open = { r: q.r, c: last.c, len: q.ds, at: [q.p] }
+      else if (!open && last && last.r === q.r) open = { r: q.r, from: last, len: q.ds, at: [q.p] }
       else if (open) { open.len += q.ds; open.at.push(q.p) }
     }
   }
@@ -322,9 +356,11 @@ export function analyzeEmc(board: Board, onProgress?: (f: number) => void): EmcR
     if (unrefShare > 0.08) findings.push({ severity: unrefShare > 0.5 ? 'error' : 'warn', category: 'EMV', title: `${Math.round(unrefShare * 100)} % der Bahnlänge ohne Bezugsfläche`, detail: `${amount} haben kein Massekupfer in der Nähe, der Rückstrom muss einen Umweg nehmen. Im Bild rot bzw. orange markiert. ${checked} ${guess}`, at: gapList[0]?.at })
     else findings.push({ severity: 'ok', category: 'EMV', title: 'Bahnen laufen fast durchgehend an einer Bezugsfläche', detail: `Nur ${amount} ohne Bezug. ${checked} Schmale Schlitze stehen in einem eigenen Befund. Nicht geprüft: Masse-Vias neben Lagenwechseln und ob große Versorgungsflächen mit Kondensatoren gut an Masse liegen. ${guess}` })
     if (gapList.length) findings.push({ severity: gaps > 6 ? 'warn' : 'info', category: 'EMV', title: `${gaps} Stelle(n), an denen eine Bahn die Bezugsfläche verlässt`, detail: `Gezählt ab 2 mm zusammenhängender Länge ohne Bezug, die längste ist ${f1(gapList[0].length)} mm (${board.nets[gapList[0].net]} auf ${gapList[0].layer} bei x = ${f1(gapList[0].at.x)} / y = ${f1(gapList[0].at.y)} mm). Betroffen vor allem: ${many(gapList.map(g => board.nets[g.net]))}. Grenze 2 mm geschätzt.`, at: gapList[0].at })
-    if (slots.length) {
-      const s = slots.find(q => q.detour === undefined) ?? slots.reduce((a, b) => b.detour! > a.detour! ? b : a)
-      findings.push({ severity: fast && slots.length > 6 ? 'warn' : 'info', category: 'EMV', title: `${slots.length === 1 ? '1 Kreuzung' : `${slots.length} Kreuzungen`} mit einem Schlitz in der Bezugsfläche`, detail: `Dort trennt meist eine Leiterbahn die Fläche unter dem Signal; der Rückstrom läuft mehr als ${SLOT_DETOUR} mm darum herum. Beispiel: ${board.nets[s.net]} auf ${s.layer} kreuzt einen ${f1(s.width)} mm breiten Schlitz in ${s.ref} bei x = ${f1(s.at.x)} / y = ${f1(s.at.y)} mm. Betroffen vor allem: ${many(slots.map(q => board.nets[q.net]))}. Abhilfe: Bahn in der Massefläche kürzer führen oder die Fläche daneben mit Brücken schließen. Geprüft auf der nächsten Bezugslage bis ${f1(2 * NEAR, 0)} mm Schlitzbreite; Kupfer auf weiteren Lagen gilt als Ausweg. Grenze ${SLOT_DETOUR} mm Umweg geschätzt.${slotRuns > SLOT_MAX ? ` Nur die ersten ${SLOT_MAX} Lücken wurden verfolgt, der Rest ist nicht geprüft.` : ''}`, at: s.at })
+    // Schnelle Signale sind eine Warnung wert, langsame ein Hinweis: Ihr Strom hat kaum Anteile, die der Umweg stört
+    for (const rapid of [true, false]) {
+      const list = slots.filter(q => !!q.fast === rapid && perNet.has(q.net)); if (!list.length) continue
+      const s = list.find(q => q.detour === undefined) ?? list.reduce((a, b) => b.detour! > a.detour! ? b : a), split = list.find(q => q.split)
+      findings.push({ severity: rapid || fast && list.length > 6 ? 'warn' : 'info', category: 'EMV', title: `${rapid ? 'Schnelle Signale: ' : ''}${list.length === 1 ? '1 Kreuzung' : `${list.length} Kreuzungen`} mit einem Schlitz in der Bezugsfläche`, detail: `Der Rückstrom läuft dort mehr als ${SLOT_DETOUR} mm außen herum. Beispiel: ${board.nets[s.net]} auf ${s.layer} kreuzt einen ${f1(s.width)} mm breiten Schlitz in ${s.ref} bei x = ${f1(s.at.x)} / y = ${f1(s.at.y)} mm.${split ? ` Getrennte Flächen: ${board.nets[split.split![0]]} und ${board.nets[split.split![1]]}.` : ''} Betroffen vor allem: ${many(list.map(q => board.nets[q.net]))}. Abhilfe: Bahn über einer durchgehenden Fläche führen, die Fläche mit Brücken schließen oder ${split ? 'einen Kondensator zwischen beiden Flächen' : 'auf beiden Seiten ein Masse-Via'} neben die Kreuzung setzen. Geprüft auf der nächsten Bezugslage, dort fließt der Rückstrom; eine Lage dahinter hilft nur mit Via oder Kondensator auf beiden Seiten. Grenze ${SLOT_DETOUR} mm Umweg geschätzt; schnell oder langsam nach dem Netznamen.${slotRuns > SLOT_MAX ? ` Nur die ersten ${SLOT_MAX} Lücken wurden verfolgt, der Rest ist nicht geprüft.` : ''}`, at: s.at })
     }
   }
   for (const e of nets.slice(0, 3)) if (e.loopArea > 150 && e.loopArea > e.loopIdeal * 8) findings.push({ severity: 'warn', category: 'EMV', title: `Netz ${e.name}: große Stromschleife (${f1(e.loopArea, 0)} mm²)`, detail: `Gerechnet: Bahnlänge mal Abstand zum nächsten Massekupfer, über ${f1(e.length, 0)} mm aufsummiert, davon ${f1(e.unref, 0)} mm ohne Bezugsfläche. Mit durchgehender Masse ${f1(IDEAL_H)} mm darunter wären es ${f1(e.loopIdeal, 0)} mm². Gemeldet ab 150 mm² und dem Achtfachen davon (geschätzt).${assumed}` })

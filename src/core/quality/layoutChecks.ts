@@ -9,6 +9,8 @@ import { netVoltages } from '../review/voltages'
 import { clean, de, type Spot } from './common'
 import { placeMetrics } from './placeMetrics'
 import { routeMetrics } from './routeMetrics'
+import { crystals, RF, rfNear, spotsOfCrystals } from './signals'
+import { deadPours, planeCuts } from '../emc/planes'
 
 /** Weg Regler/Stecker → Verbraucher: ab hier Hinweis bzw. Warnung (mΩ, Richtwerte; menschliche Platinen: Mitte 75, oberes Zehntel 190) */
 export const RAIL_WARN = 200, RAIL_INFO = 120
@@ -35,6 +37,15 @@ export function layoutChecks(board: Board): Finding[] {
     const long = Math.max(x.lenP, x.lenN); if (x.coupled >= 0.35 || long < (x.fast ? 12 : 60)) continue
     add(x.fast ? 'warn' : 'info', `Paar ${x.p}/${x.n} läuft getrennt`, `Nur ${Math.round(100 * x.coupled)} % der Länge (${de(x.lenP)} und ${de(x.lenN)} mm) liegen eng nebeneinander${x.near ? ` (Abstand bis ${de(x.near)} mm)` : ''}, ${x.viasP} und ${x.viasN} Vias. ${x.fast ? 'Die Impedanz stimmt so nicht, und das Paar strahlt mehr ab' : 'Für CAN bis 1 Mbit/s auf kurzer Strecke unkritisch, gekoppelt aber störfester'}. ${x.listed ? '' : 'Am Netznamen erkannt; in den Regeln ist es kein Paar, deshalb prüft die Regelprüfung es nicht. '}Beide Bahnen parallel mit gleicher Via-Zahl führen.`, x.at)
   }
+
+  const name = (n: number) => clean(board.nets[n]), pc = planeCuts(board)
+  if (pc.cuts.length) add('warn', pc.cuts.length === 1 ? `${name(pc.cuts[0].net)} zerschneidet die Masseebene ${pc.cuts[0].layer}` : `${pc.cuts.length} Netze zerschneiden eine Masseebene`, `${join(pc.cuts.map(c => ({ at: c.at, refs: [], value: c.length, text: `${name(c.net)} auf ${c.layer}, ${de(c.length)} mm` })), 6)}. Jede Bahn darin ist ein Schlitz: Der Rückstrom der Signale darüber und darunter muss außen herum. Auf einer Außenlage neu verlegen.`, pc.cuts[0].at)
+  if (pc.supply.length) add('info', 'Signale in einer Versorgungsfläche', `${join(pc.supply.map(c => ({ at: c.at, refs: [], value: c.length, text: `${name(c.net)} auf ${c.layer}, ${de(c.length)} mm` })), 6)}. Für Signale auf der Nachbarlage fehlt dort ein Stück Bezugsfläche; besser auf eine Außenlage legen.`, pc.supply[0].at)
+  for (const m of pc.mixed) add('info', `${m.layer} führt Signale und Masse`, `${de(m.length, 0)} mm Bahnen teilen die Massefüllung. Als Signallage ist das üblich, als durchgehende Masseebene für die Nachbarlagen gilt sie nicht.`)
+  for (const d of deadPours(board)) add('warn', `Kupferfläche ${name(d.net)} auf ${d.layer} hängt an nichts`, `In der Fläche (${de(d.area / 100)} cm²) liegt weder Pad noch Via noch Bahn von ${name(d.net)}. Sie führt keinen Strom, wirkt wie eine Antenne und taugt nicht als Bezugsfläche. Mit Vias anbinden, entfernen oder der Masse geben.`, d.at)
+  for (const s of spotsOfCrystals(crystals(board))) add('warn', `Quarzleitungen an ${s.refs[0]} ungleich lang`, `${s.text}. Die längere bringt mehr Streukapazität und fängt mehr Störungen ein. Quarz so drehen oder setzen, dass beide Wege kurz und etwa gleich lang sind.`, s.at, s.refs)
+  const near = rfNear(board)
+  if (near.length) add('warn', 'Bahnen zu dicht an einer HF-Leitung', `${join(near)}. Verglichen mit der 3-W-Regel (Mitte zu Mitte mindestens ${RF.w} Bahnbreiten); gezählt ab ${RF.min} mm Länge, Masse daneben ist erlaubt. Gegen Flächen und andere Lagen nicht geprüft.`, near[0].at)
 
   const volts = r.rails.length ? netVoltages(board) : undefined
   for (const x of r.rails) {
