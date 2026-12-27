@@ -327,12 +327,15 @@ const mmText = (v: number) => String(Math.round(v * 100) / 100).replace('.', ','
  * Ob das Pad wirklich lose ist, weiß der Aufrufer (die Regelprüfung fragt nur für Pads, die an gar nichts hängen).
  */
 export function whyNoSpoke(board: Board, p: Pad): string {
-  const pour = (board.pours ?? []).find(q => q.net === p.net && p.layers.includes(q.layer) && q.outline.length >= 3 && pointInPoly(p.at.x, p.at.y, q.outline))
-  if (!pour) return ''
+  const at = (board.pours ?? []).findIndex(q => q.net === p.net && p.layers.includes(q.layer) && q.outline.length >= 3 && pointInPoly(p.at.x, p.at.y, q.outline)), pour = board.pours?.[at]
+  // eine Fläche, die (noch) nicht gefüllt ist, kann auch nichts anbinden: Das ist ein anderer Befund
+  const fills = board.zones.filter(z => z.pour === at && z.filled); if (!pour || !fills.length) return ''
   const how = p.join?.how ?? (p.drill ? pour.connect : pour.connectSmd ?? pour.connect), side = Math.min(p.size.x, p.size.y), min = pour.minWidth
   if (how === 'none') return 'Die Fläche schließt dieses Pad laut Vorgabe nicht an. Mit Wärmefallen oder vollflächig anbinden oder eine kurze Bahn ziehen.'
   if (how !== 'relief') return ''
   if (side + SPOKE_OVER < min) return `Das Pad ist mit ${mmText(side)} schmaler als die Mindestbreite der Fläche (${mmText(min)}), ein Steg passt nicht. Mindestbreite senken, Pads vollflächig anbinden oder eine kurze Bahn ziehen.`
+  const near = [padRoom(p, pour.thermalGap + Math.max(pour.clearance, min) + 0.05)]
+  if (!fills.some(z => area(bool('inter', near, zoneCopper(z))) > 1e-3)) return 'Rund um das Pad ist keine Fläche: Bahnen und ihre Abstände schließen die Stelle ein, und Inseln ohne Anschluss werden nicht gefüllt. Ein Via oder eine kurze Bahn setzen oder die Bahnen auseinanderrücken.'
   return `Neben dem Pad ist kein Platz für einen Steg von ${mmText(min)}: Die Fläche hält ${mmText(pour.clearance)} Abstand zu den Nachbarn. Abstand oder Mindestbreite der Fläche senken, Pads vollflächig anbinden oder eine kurze Bahn ziehen.`
 }
 
