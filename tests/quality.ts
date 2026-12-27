@@ -96,7 +96,7 @@ console.log('Beispielplatine')
   ok(a < 300 && p < 300, `${b.footprints.length} Teile: Verlegung ${a.toFixed(0)} ms, Anordnung ${p.toFixed(0)} ms`)
   ok(routeMetrics(b) === r, 'dieselbe Platine wird nur einmal gerechnet')
   const all = Object.values(r).filter(x => x && typeof x === 'object' && 'worst' in x) as RouteMetrics['detour'][]
-  ok(all.every(m => m.worst.every(s => Number.isFinite(s.at.x) && s.text.length > 5)) && all.length === 22, `${all.length} Kennzahlen, jede Stelle mit Ort und Text`)
+  ok(all.every(m => m.worst.every(s => Number.isFinite(s.at.x) && s.text.length > 5)) && all.length === 23, `${all.length} Kennzahlen, jede Stelle mit Ort und Text`)
 }
 if (failed) { console.log(`${failed} Prüfung(en) fehlgeschlagen`); process.exit(1) }
 console.log('Alles in Ordnung')

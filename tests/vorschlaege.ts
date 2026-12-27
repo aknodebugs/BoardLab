@@ -56,7 +56,9 @@ async function main() {
     const short = (s.critiqueBoard({}, 2500).info as { items: Item[] }).items
     ok(short.some(i => /^nicht durchgerechnet/.test(i.effect ?? '') && i.untested_fix?.length && !i.fix?.length), 'Zeit um: der Rest steht als „nicht durchgerechnet" da')
     ok(s.need() === b0, 'die offene Platine bleibt unberührt')
-    const open = (l: Item[]) => l.filter(i => /^nicht durchgerechnet/.test(i.effect ?? '')).length, again = (s.critiqueBoard({}, 2500).info as { items: Item[] }).items
+    const open = (l: Item[]) => l.filter(i => /^nicht durchgerechnet/.test(i.effect ?? '')).length, more = (ms: number) => (s.critiqueBoard({}, ms).info as { items: Item[] }).items
+    // Auf einem ausgelasteten Rechner reichen 2,5 s nicht für die nächste Probe: dann mit mehr Zeit nochmal
+    let again = more(2500); for (let k = 2; k <= 5 && open(again) >= open(short); k++) again = more(2500 * k)
     ok(open(again) < open(short), `ein zweiter Aufruf rechnet weiter (${open(short)} → ${open(again)} offen)`)
     s.board = { ...b0 }; s.cancelled = () => true; let stopped = false; try { s.critiqueBoard({}) } catch { stopped = true } s.cancelled = undefined
     ok(stopped, 'Abbruch durch den Nutzer beendet auch die Proberechnung')

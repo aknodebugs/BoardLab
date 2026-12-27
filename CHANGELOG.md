@@ -12,6 +12,9 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Lieferbarkeit im Gespräch prüfen:** Die KI-Werkzeuge fragen auf Wunsch Bestand und Preis bei JLCPCB ab, schon bei der Teilesuche. Zu wenig, knapp, nicht geführt und „keine Antwort" stehen getrennt da. Gesendet werden nur die LCSC-Nummern.
 
 ### Verbessert
+- **Sauberere Leiterbahnen:** Nach dem Verlegen glättet BoardLab, was unfertig aussieht: Bahnen verlassen Pads durch die Mitte statt an der Kante, springen nicht mehr um weniger als ihre Breite zur Seite, und breite Versorgung läuft gerade an kleinen Pads vorbei. Fast gegenüberliegende Paare laufen in einer Flucht durch. Geändert wird nur, was alle Abstände einhält.
+- **Unsaubere Stellen in der Bewertung:** Was sich nicht glätten ließ, zählt in der Layoutnote und steht mit Ort in den Hinweisen.
+- **Bahnen vorab von Hand:** Liegen schon einzelne Bahnen, bindet „Alles verlegen" Masse und andere Flächen trotzdem an. Bisher blieben ihre Vias dann weg.
 - **Viele Paare nebeneinander (HDMI, Ethernet):** Passt ein Paar nicht mehr hinein, probiert der Verleger andere Reihenfolgen und nimmt die beste.
 - **Bestellnummern:** Rollenkürzel wie „-7" am Teilenamen gelten nicht mehr als anderes Teil. Was der Katalog bestätigt hat, steht nicht mehr als ungeprüft da.
 - **Abstände aus EasyEDA:** Neue Leiterbahnen halten den größeren Abstand ein, den EasyEDA neben Vias und Pads verlangt.

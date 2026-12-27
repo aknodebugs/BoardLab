@@ -11,6 +11,7 @@ import { checkLayout } from './copper'
 import { autoRouteNet, dropUnusedBones, escapeInterleaved, fanoutPads, stitchIslands, type AutoRouteOptions, type AutoRouteResult } from './pathfind'
 import { refillZones } from './pour'
 import { neckSegments } from '../drc'
+import { neaten } from './route/neat'
 import { forRouting, netRules, rulesOf } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
@@ -124,9 +125,17 @@ function routeBest(board: Board, o: RouteAllOptions): RouteAllResult {
   const x = routeWith(r.board, o)
   return x.open < r.open ? { ...x, passes: r.passes + x.passes, fanout: r.fanout + x.fanout, ms: r.ms + x.ms, work: (r.work ?? 0) + (x.work ?? 0) } : r
 }
+/** Frisch platziert: noch kein Kupfer – oder nur einzelne Bahnen vorab von Hand (Hauptstrom, schnelle Leitungen), die Flächennetze selbst noch ohne und die meisten Netze offen */
+export function unrouted(board: Board): boolean {
+  const vias = board.vias.filter(v => !v.stitch), tracks = board.tracks.filter(t => board.copperLayers.includes(t.layer)); if (!vias.length && !tracks.length) return true
+  const poured = new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)); if ([...vias, ...tracks].some(x => poured.has(x.net))) return false
+  const pads = new Map<number, number>(); for (const f of board.footprints) for (const p of f.pads) if (p.net > 0 && !poured.has(p.net)) pads.set(p.net, (pads.get(p.net) ?? 0) + 1)
+  const all = [...pads].filter(([, k]) => k > 1).length, open = new Set(checkLayout(board).airwires.map(a => a.net).filter(n => !poured.has(n))).size
+  return open > all / 2
+}
 function routeWith(board: Board, o: RouteAllOptions): RouteAllResult {
   if ((o.engine ?? engine()) !== 'neu') return routeCore(board, o, new Effort(0))
-  const t0 = Date.now(), effort = new Effort(o.work ?? WORK), fresh = !board.vias.some(v => !v.stitch) && !board.tracks.some(t => board.copperLayers.includes(t.layer))
+  const t0 = Date.now(), effort = new Effort(o.work ?? WORK), fresh = unrouted(board)
   let r = routeCore(board, { ...o, engine: 'neu' }, effort)
   // letzte Sicherung: neues Kupfer, das den Abstand verletzt, bleibt offen statt als Fehler liegen
   const t1 = new Set(board.tracks), v1 = new Set(board.vias), d = dropBad(r.board, new Set(r.board.tracks.filter(t => !t1.has(t))), new Set(r.board.vias.filter(v => !v1.has(v))))
@@ -142,6 +151,8 @@ function routeWith(board: Board, o: RouteAllOptions): RouteAllResult {
   if (!r.stopped) b = viaClusters(b, new Set((b.pours ?? []).filter(p => !p.firm).map(p => p.net)))
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
   if (!r.stopped) b = strengthenVias(b, o.nets && new Set(o.nets))
+  // zum Schluss glätten: Pads durch die Mitte verlassen, kein Versatz unter Bahnbreite; Netze mit Leistungsfläche folgen ihrer Fläche
+  if (!r.stopped) { const firm = new Set((b.pours ?? []).filter(p => p.firm).map(p => p.net)), x = neaten(b, new Set(b.tracks.filter(t => !old.has(t))), firm); if (x !== b) { const y = refillZones(x).board; if (checkLayout(y).airwires.length <= checkLayout(b).airwires.length) b = y } }
   return { ...r, board: b, work: effort.used, ms: Date.now() - t0 }
 }
 function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllResult {
@@ -159,7 +170,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
   // nur nachgebessert, wo das Verlegen sie aufbricht – sonst bekäme ein fertiges Masse-Pad ungefragt Via und Stichleitung.
   // Scheitert das Nachbessern, wird das Netz ab dem nächsten Durchgang doch zuerst angebunden (siehe promoted).
   // (Verbindungs-Vias einer Leistungsfläche setzt schon die Platzierung – sie zählen nicht als „verlegt")
-  const fresh = !board.vias.some(v => !v.stitch) && !board.tracks.some(t => board.copperLayers.includes(t.layer))
+  const fresh = unrouted(board)
   const nets = targets.length && !o.nets && fresh ? [...new Set([...targets, ...pourNets])] : targets
   const guard = targets.length ? pourNets.filter(n => !nets.includes(n)) : []
   // Leistungsflächen (firm) liegen nur dort, wo der Strom fließt: Ihre übrigen Pads (Abgriffe) bekommen Leiterbahnen wie

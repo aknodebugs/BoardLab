@@ -199,16 +199,40 @@ function pairsInOrder(board: Board, o: PairOptions, order: ReturnType<typeof pai
       if (!ts.length || r.board.vias.length > b.vias.length || ts.some(t => t.layer !== a.layer)) { leg.why = 'kein durchgehender Platz für beide Bahnen'; return }
       let c = [ts[0].a, ...ts.map(t => t.b)]
       c = snap(simplify(c), F, a.e); c = snap([...c].reverse(), G, q.e).reverse(); c = simplify(c.map(v => ({ x: r4(v.x), y: r4(v.y) })))
-      const cl = new Clearance(b), res: Track[] = []
-      for (const [net, padA, padQ, side] of [[P, a.p, q.p, a.pLeft ? 1 : -1], [N, a.n, q.n, a.pLeft ? -1 : 1]] as const) {
-        const line = offsetInner(c, side * h)
-        // vom Pad gerade heraus, dann unter 45° auf den Platz im Paar
-        const join = (pad: Pad, at: Vec2, e: Vec2) => { const v = { x: at.x - pad.at.x, y: at.y - pad.at.y }, al = dot(v, e), la = Math.abs(v.x * e.y - v.y * e.x); return [pad.at, add(pad.at, e, Math.max(0, al - la)), at] }
-        const pts = simplify([...join(padA, line[0], a.e), ...line.slice(1, -1), ...(twisted ? [line[line.length - 1]] : join(padQ, line[line.length - 1], q.e).reverse())].map(v => ({ x: r4(v.x), y: r4(v.y) })))
-        for (let k = 1; k < pts.length; k++) if (D(pts[k - 1], pts[k]) > 1e-5) res.push({ layer: a.layer, a: pts[k - 1], b: pts[k], w, net })
-      }
+      const cl = new Clearance(b)
+      const build = (c: Vec2[]): Track[] => { const res: Track[] = []
+        for (const [net, padA, padQ, side] of [[P, a.p, q.p, a.pLeft ? 1 : -1], [N, a.n, q.n, a.pLeft ? -1 : 1]] as const) {
+          const line = offsetInner(c, side * h)
+          // vom Pad gerade heraus, dann unter 45° auf den Platz im Paar
+          const join = (pad: Pad, at: Vec2, e: Vec2) => { const v = { x: at.x - pad.at.x, y: at.y - pad.at.y }, al = dot(v, e), la = Math.abs(v.x * e.y - v.y * e.x); return [pad.at, add(pad.at, e, Math.max(0, al - la)), at] }
+          const pts = simplify([...join(padA, line[0], a.e), ...line.slice(1, -1), ...(twisted ? [line[line.length - 1]] : join(padQ, line[line.length - 1], q.e).reverse())].map(v => ({ x: r4(v.x), y: r4(v.y) })))
+          for (let k = 1; k < pts.length; k++) if (D(pts[k - 1], pts[k]) > 1e-5) res.push({ layer: a.layer, a: pts[k - 1], b: pts[k], w, net })
+        }
+        return res }
       // erst P gegen die Platine, dann N auch gegen P
-      let bad: Track | undefined; for (const net of [P, N]) { bad ??= res.find(t => t.net === net && !cl.free(t.layer, t.a, t.b, t.w, t.net)); for (const t of res) if (t.net === net) cl.addTrack(t) }
+      const clash = (res: Track[]) => { let bad: Track | undefined; for (const net of [P, N]) { bad ??= res.find(t => t.net === net && !cl.free(t.layer, t.a, t.b, t.w, t.net)); for (const t of res) if (t.net === net) cl.addTrack(t) } for (const t of res) cl.removeTrack(t); return bad }
+      // Liegen sich die beiden Anschlüsse fast gegenüber, läuft das Paar in einer Flucht durch; den Rest gleicht das 45°-Stück am breiteren Anschluss aus, statt dass beide Bahnen unterwegs versetzen
+      const sides = [{ f: F, e: a.e, half: D(a.p.at, a.n.at) / 2 }, { f: G, e: q.e, half: D(q.p.at, q.n.at) / 2 }], off = Math.abs((G.x - F.x) * a.e.y - (G.y - F.y) * a.e.x), run = dot({ x: G.x - F.x, y: G.y - F.y }, a.e), flush: Vec2[][] = []
+      if (!twisted && dot(a.e, q.e) < -0.999 && off > 1e-3 && run > off) for (const i of sides[0].half <= sides[1].half ? [0, 1] : [1, 0]) {
+        const me = sides[i], it = sides[1 - i]; if (off > it.half - h - 0.02) continue
+        const end = add(me.f, me.e, run - off), l = [me.f, end].map(v => ({ x: r4(v.x), y: r4(v.y) })); if (run - off > 0.05) flush.push(i ? l.reverse() : l)
+      }
+      // Kleiner Versatz unterwegs (unter Paarbreite): eines der beiden parallelen Stücke auf die Flucht des anderen legen
+      const calm = (l: Vec2[]): Vec2[] => {
+        for (let again = true, k = 0; again && k < 20; k++) {
+          again = false
+          for (let i = 0; i + 3 < l.length && !again; i++) {
+            const u = unit(l[i], l[i + 1]), v = unit(l[i + 2], l[i + 3]), side = Math.abs((l[i + 2].x - l[i].x) * u.y - (l[i + 2].y - l[i].y) * u.x); if (dot(u, v) < 0.9999 || side > W || side < 1e-4) continue
+            const later = i + 4 < l.length ? meet(l[i], u, l[i + 3], unit(l[i + 3], l[i + 4])) : null, sooner = i > 0 ? meet(l[i + 2], v, l[i], unit(l[i - 1], l[i])) : null
+            for (const n of [later && [...l.slice(0, i + 1), later, ...l.slice(i + 4)], sooner && [...l.slice(0, i), sooner, ...l.slice(i + 3)]]) {
+              if (!n || n.some((q, m) => m > 1 && dot(unit(n[m - 2], n[m - 1]), unit(n[m - 1], q)) < 0.5) || clash(build(n))) continue
+              l = simplify(n.map(q => ({ x: r4(q.x), y: r4(q.y) }))); again = true; break
+            }
+          }
+        }
+        return l
+      }
+      const ready = flush.map(build).find(x => !clash(x)), res = ready ?? (clash(build(c)) ? build(c) : build(calm(c))), bad = clash(res)
       if (bad) { leg.why = `Abstand am ${D(bad.a, a.m) < D(bad.a, q.m) ? 'Anfang' : 'Ende'} zu klein`; return }
       lay(res); leg.ok = true; if (twisted) leg.why = TWISTED
     })

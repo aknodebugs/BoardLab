@@ -5,6 +5,7 @@
 import { viaOn, type Board, type Footprint, type Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
 import { rulesOf } from '../rules'
+import { untidy } from '../edit/route/neat'
 import { kindOfPair } from '../edit/pairKinds'
 import { clean, crosses, D, de, inZone, isUsb2Pair, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
 import { netGraph, shortest, withZones, type Edge } from './netGraph'
@@ -17,6 +18,8 @@ export interface RouteMetrics {
   vias: Metric; bends: Metric; back: Metric; longDiag: Metric
   /** Pad schräg bzw. an der langen Seite verlassen */
   padDiag: Metric; padSide: Metric
+  /** Bahn streift die Padkante, springt um weniger als ihre Breite oder ist unterwegs eingeschnürt */
+  untidy: Metric
   /** fremde Bahnen zwischen den Pads zweipoliger Teile */
   between: Metric
   /** Bahnen unter Bausteinen und Modulen auf deren Seite */
@@ -208,6 +211,9 @@ export function routeMetrics(board: Board): RouteMetrics {
     }
   }
 
+  // ---------- unsaubere Stellen ----------
+  const rough = untidy(board).map((x): Spot => ({ at: x.at, refs: x.refs.filter(Boolean), net: name(x.net), layer: x.layer, value: 1, text: x.text }))
+
   // ---------- lose Enden ----------
   const loose = looseEnds(board, segs, pads, viasOf)
 
@@ -240,6 +246,7 @@ export function routeMetrics(board: Board): RouteMetrics {
     longDiag: metric('Schräge Stücke über 10 mm', '%', pct(longDiag, L), { max: 5 }, sig.length, byValue(diagSpots)),
     padDiag: metric('Pad schräg verlassen', '%', pct(exDiag, exits), { max: 20 }, exits, diagExit),
     padSide: metric('Pad an der langen Seite verlassen', '%', pct(exSide, exits), { max: 15 }, exits, sideExit),
+    untidy: metric('Unsaubere Stellen je 100 Verbindungen', '', 100 * rough.length / (conns || 1), { max: 5 }, sig.length ? conns : 0, rough),
     between: metric('Bahnen zwischen Pads kleiner Teile je 100 Verbindungen', '', 100 * between.length / (conns || 1), { max: 1 }, conns, between),
     under: metric('Bahn unter Bausteinen und Modulen', '%', pct(under, L), { max: 3 }, fields.length && sig.length, byValue([...underAt.values()].map(u => ({ at: u.at, refs: [u.ref], net: u.net, layer: u.layer, value: r2(u.l, 1), text: `${u.net} läuft ${de(u.l, 0)} mm unter ${u.ref}` })))),
     underPower: metric('Fremde Bahnen unter Reglern und Schaltern', 'mm', underPower, { max: 0.5 }, sig.length, byValue(powerAt)),
