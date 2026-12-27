@@ -65,6 +65,12 @@ console.log('Empfohlener Randabstand')
   ok(Math.abs((rule(8, 12, 20)?.edgeStd ?? 0) - 0.508) < 1e-6, 'Randabstand: der größte Wert über alle Lagen')
 }
 
+console.log('Pad ohne Netz als Brücke')
+{
+  const b = board(), at = (w: number, net = 2) => { b.footprints = [part('U1', [pad('1', 10, 10, 1), pad('2', 13, 10, net), pad('', 11.5, 10, 0, w, 0.6)])]; return runDrc(b).violations.filter(v => v.kind === 'short').length }
+  ok(at(2.4) === 1 && at(1) === 0 && at(2.4, 1) === 0, 'berührt es zwei Netze, ist das ein Kurzschluss; mit einem Netz oder Abstand nicht')
+}
+
 console.log('Steckkäfig')
 {
   const cage = part('J1', Array.from({ length: 10 }, (_, i) => pad('C' + i, 10 + (i % 2) * 14, 5 + Math.floor(i / 2) * 5, 1, 1.5, 1.5, { type: 'thru', shape: 'circle', drill: { d: 1 }, layers: ['F.Cu', 'B.Cu'] })), { lib: 'SFP_Cage' })

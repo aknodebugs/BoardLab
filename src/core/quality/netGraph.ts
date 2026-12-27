@@ -8,7 +8,7 @@ import { D, inZone, lerp, type NetPad, type Seg } from './common'
 /** len: Weg in mm; w: Breite des Bahnstücks (nur kind 'track') */
 export interface Edge { a: number; b: number; len: number; w: number; layer: string; kind: 'track' | 'join' | 'via' }
 export interface Node { p: Vec2; l: string }
-export interface NetGraph { nodes: Node[]; edges: Edge[]; adj: { to: number; e: number }[][]; /** Knoten je Pad, in der Reihenfolge der Eingabe */ pad: number[]; /** erster Knoten hinter den Bahnknoten */ tracks: number }
+export interface NetGraph { nodes: Node[]; edges: Edge[]; adj: { to: number; e: number }[][]; /** Knoten je Pad, in der Reihenfolge der Eingabe */ pad: number[]; /** erster Knoten hinter den Bahnknoten */ tracks: number; /** Kupferlagen je Via, in der Reihenfolge der Eingabe (Sacklöcher reichen nicht überall hin) */ on: string[][] }
 
 export function netGraph(board: Board, segs: Seg[], vias: Via[], pads: NetPad[]): NetGraph {
   const nodes: Node[] = [], edges: Edge[] = [], cells = new Map<string, number[]>(), C = 0.05
@@ -53,11 +53,11 @@ export function netGraph(board: Board, segs: Seg[], vias: Via[], pads: NetPad[])
   const pad = pads.map(x => {
     const k = nodes.push({ p: x.p.at, l: 'pad' }) - 1, r = Math.hypot(x.p.size.x, x.p.size.y)
     near(x.p.at, r, j => { if (x.layers.has(nodes[j].l) && pointInPoly(nodes[j].p.x, nodes[j].p.y, x.poly)) edges.push({ a: k, b: j, len: D(nodes[j].p, x.p.at), w: 0, layer: nodes[j].l, kind: 'join' }) })
-    vias.forEach((v, i) => { if (pointInPoly(v.at.x, v.at.y, x.poly)) edges.push({ a: k, b: tracks + i, len: D(v.at, x.p.at), w: 0, layer: '', kind: 'join' }) })
+    vias.forEach((v, i) => { if (on[i].some(l => x.layers.has(l)) && pointInPoly(v.at.x, v.at.y, x.poly)) edges.push({ a: k, b: tracks + i, len: D(v.at, x.p.at), w: 0, layer: '', kind: 'join' }) })
     return k
   })
   const adj: NetGraph['adj'] = nodes.map(() => []); edges.forEach((e, i) => { adj[e.a].push({ to: e.b, e: i }); adj[e.b].push({ to: e.a, e: i }) })
-  return { nodes, edges, adj, pad, tracks }
+  return { nodes, edges, adj, pad, tracks, on }
 }
 /** Kürzeste Wege von einem Knoten aus; cost je Kante. from[k] = [Vorgänger, Kante] */
 export function shortest(g: NetGraph, start: number, cost: (e: Edge) => number): { dist: Float64Array; from: [number, number][] } {
@@ -79,7 +79,7 @@ export function withZones(board: Board, g: NetGraph, net: number, pads: NetPad[]
     for (let n = 0; n < g.tracks; n++) if (nodes[n].l === z.layer && inZone(one, nodes[n].p)) link(n)
     // Pads mit Wärmefalle liegen neben der Füllung: Rand des Pads um 0,6 mm nach außen absuchen (Richtwert für Stege)
     pads.forEach((x, n) => { if (x.layers.has(z.layer) && (inZone(one, x.p.at) || x.poly.some(q => { const d = D(q, x.p.at) || 1; return inZone(one, lerp(x.p.at, q, (d + 0.6) / d)) }))) link(g.pad[n]) })
-    for (let n = g.tracks; n < g.nodes.length; n++) if (nodes[n].l === 'via' && inZone(one, nodes[n].p)) link(n)
+    for (let n = g.tracks; n < g.nodes.length; n++) if (nodes[n].l === 'via' && g.on[n - g.tracks].includes(z.layer) && inZone(one, nodes[n].p)) link(n)
   })
   const adj: NetGraph['adj'] = nodes.map(() => []); edges.forEach((e, i) => { adj[e.a].push({ to: e.b, e: i }); adj[e.b].push({ to: e.a, e: i }) })
   return { ...g, nodes, edges, adj }

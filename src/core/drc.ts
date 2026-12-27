@@ -250,6 +250,13 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       }
       out.push({ kind: 'short', severity: 'error', text: `${fpName(f)}: Pad ${A.p.num || '?'} (${netName(A.p.net)}) und Pad ${B.p.num || '?'} (${netName(B.p.net)}) überlappen`, at: B.p.at, layer, value: 0, limit: 0, refs: [f.ref] })
     }
+    // Kupfer ohne Netz ist kein eigener Kurzschluss – verbindet es aber zwei Pads verschiedener Netze, schon
+    for (const q of f.pads) {
+      if (q.net || !hasCopper(q)) continue
+      const poly = padOutline(q), box = polyBox(poly), hit = ps.filter(x => box[0] <= x.box[2] && x.box[0] <= box[2] && box[1] <= x.box[3] && x.box[1] <= box[3] && x.p.layers.some(l => board.copperLayers.includes(l) && q.layers.includes(l)) && (polyPoly(poly, x.poly).d <= 1e-3 || pointInPoly(x.poly[0].x, x.poly[0].y, poly) || pointInPoly(poly[0].x, poly[0].y, x.poly)))
+      const other = hit.find(x => x.p.net !== hit[0].p.net); if (!other) continue
+      out.push({ kind: 'short', severity: 'error', text: `${fpName(f)}: Ein Pad ohne Netz (${q.num || 'ohne Nummer'}) verbindet Pad ${hit[0].p.num || '?'} (${netName(hit[0].p.net)}) und Pad ${other.p.num || '?'} (${netName(other.p.net)})`, at: q.at, layer: board.copperLayers.find(l => q.layers.includes(l)), value: 0, limit: 0, refs: [f.ref] })
+    }
     if (close.n) out.push({ kind: 'clearance', severity: 'warn', text: `${fpName(f)}: Pads verschiedener Netze liegen im Bauteil enger, als der Fertiger zusagt (${mm(fab.space)} mm)${close.n > 1 ? ` – ${close.n} Stellen, kleinster Abstand` : ' –'} ${mm(close.gap)} mm: ${close.what}. Footprint mit dem Datenblatt vergleichen.`, at: close.at, layer: close.layer, value: close.gap, limit: fab.space, refs: [f.ref] })
   })
   // Gezeichnetes Kupfer, das Pads verschiedener Netze verbindet, ohne dass das Bauteil als Netz- oder Lötbrücke gekennzeichnet ist
