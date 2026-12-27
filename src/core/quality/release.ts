@@ -10,7 +10,7 @@ import type { Board } from '../model'
 import { failedTitle } from './gateText'
 import { MAIN_GATE, scoreDesign, withRefs, type DesignScore, type ScoreGate } from '../design/score'
 import type { ViaFlowInput } from '../current/ampacity'
-import type { OrderLevel, OrderResult } from '../export/order'
+import { CRASHED, type OrderLevel, type OrderResult } from '../export/order'
 import { designReview } from '../review/review'
 import { layoutQuality, type LayoutQuality } from './quality'
 import { soundness } from './sound'
@@ -77,7 +77,7 @@ export interface ReleaseInput {
 const IN_GATES = new Set(['connections', 'rules', 'outline', 'data', 'review', 'current'])
 
 /** Warnungen der Bestellampel, die „bestellfertig" aufhalten, bis sie behoben oder freigegeben sind */
-const HOLDS = new Set(['dfm-warn', 'below-fab', 'hdi-vias'])
+const HOLDS = new Set(['dfm-warn', 'below-fab', 'hdi-vias', 'part-lifecycle'])
 /** Was erst kurz vor dem Bestellen entsteht: Bestand, Katalogabgleich, Fertigungsdateien */
 const LATE = new Set(['files', 'stock', 'fit'])
 
@@ -91,7 +91,7 @@ export const stressLabel = (title: string): string => `Belastungsprobe, ${title}
 /** Vergleichsname eines Punkts aus dem Auftrag: ohne Klammer und Weg von Hand, damit Sitzung und gespeichertes Projekt denselben meinen */
 export const pointKey = (t: string): string => t.replace(/^Nicht zugeordnet: /, '').replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '').replace(/(?:\s*\(|:\s).*$/, '').trim() || t
 /** Offenes aus dem Auftrag, das Schaden bedeuten kann: gehört zu den Gefahren, nicht zu den Geschmacksfragen */
-const HARM = /^„[^"]*(?:sicher|schutz|fest|dicht|geschützt|beständig|hemm)|^(?:Einsatz draußen|Galvanische|Tiefentladung|Kurzschlussschutz|Betrieb im Fahrzeug|Nachweis|Schutz gegen|Verpol|Eingangsschutz)|sicherung|(?<!\d)(?:1\d\d|2\d\d|400)\s*V(?![a-zäöü])/i
+const HARM = /^Not-Aus|^„[^"]*(?:sicher|schutz|fest|dicht|geschützt|beständig|hemm)|^(?:Einsatz draußen|Galvanische|Tiefentladung|Kurzschlussschutz|Betrieb im Fahrzeug|Nachweis|Schutz gegen|Verpol|Eingangsschutz)|sicherung|(?<!\d)(?:1\d\d|2\d\d|400)\s*V(?![a-zäöü])/i
 
 export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const score = scoreDesign(board, { qty: o.qty, switchLoss: o.switchLoss, flows: o.flows, order: o.order }), q = o.layout ?? layoutQuality(board, { emc: score.emc ?? null }), order = score.order
@@ -107,13 +107,14 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const gone = (key: string, marks?: Marks) => isSettled(board.settled, key, marks)
   let stress = o.stress ?? undefined; if (o.stress === undefined) try { stress = stressTest(board) } catch { stress = undefined }
   const broken = (stress?.probes ?? []).filter(p => p.state === 'hält nicht' && !gone(stressLabel(p.title), probeMarks(p)) && !probeWaived(board, p)
-    // Schaltungsfehler sperren schon; dieselbe Stelle nicht zweimal nennen
-    && !(p.rule && wrong.some(f => f.rule === p.rule && !!f.refs?.length && f.refs.every(r => p.refs.includes(r)))))
+    // Schaltungsfehler sperren schon; dieselbe Stelle nicht zweimal nennen. Der Fehler muss alle Teile der Probe nennen, sonst fehlt eins in der Liste
+    && !(p.rule && p.refs.length && wrong.some(f => f.rule === p.rule && p.refs.every(r => f.refs?.includes(r)))))
   const low = q.parts.filter(p => p.score !== null && p.score < PART_READY), layoutOk = q.score !== null && q.score >= LAYOUT_READY && !low.length
   const stops = order.items.filter(i => i.level === 'stop' && !IN_GATES.has(i.area ?? '')).map(i => i.title)
   // Nicht bestandene Prüfungen der Bestellampel, die keine eigene Sperre haben: zu wenig Bestand, unpassende Teile, verfehlte Soll/Ist-Prüfung,
-  // Warnungen der Fertigung, Regeln unter der Fertigungsgrenze. Der Strom je Bahn steht schon bei den Vorbehalten der Bewertung
-  const failed = order.items.filter(i => i.level === 'warn' && i.area !== 'current' && (i.fails || HOLDS.has(i.id ?? '')))
+  // Warnungen der Fertigung, Regeln unter der Fertigungsgrenze, auslaufende Teile. Der Strom je Bahn steht schon bei den Vorbehalten der Bewertung.
+  // Eine abgebrochene Teilprüfung hat nichts geprüft: Sie bleibt offen, bis der Nutzer selbst nachgesehen und sie freigegeben hat
+  const failed = order.items.filter(i => i.level === 'warn' && (i.id?.startsWith(CRASHED) || i.area !== 'current' && (i.fails || HOLDS.has(i.id ?? ''))))
   const pt = (way: PointWay) => (text: string): OpenPoint => ({ text, way, key: text }), dot = (t: string) => t.replace(/\.$/, '')
   // Vorbehalte der Bewertung: Überlappung und Verbindung sind Warnungen mit eigener Freigabe. Eine zu schmale Bahn ist mit dem vollen Netzstrom
   // gerechnet und kann an Abzweigen in Ordnung sein, eine ausgefallene Rechnung lässt sich nicht bauen: beides entscheidet der Nutzer
@@ -125,11 +126,11 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...sound.warnings.map(f => pt('warnung')(withRefs(f.title, f.refs))),
     ...score.reservations.map((t): OpenPoint => ({ ...pt(/accept_warning/.test(t) ? 'warnung' : 'risk')(t), ...score.reserve[t] })),
     ...(o.risks ?? []).map(t => /^Schwächer als gewünscht/.test(t) ? { text: t, way: 'wish' as const, key: t.replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '') } : { ...pt('risk')(t), ...(HARM.test(t) ? { single: true } : {}) }),
-    ...broken.map(p => ({ text: `${stressLabel(p.title)}${p.fault ? ' (Fehlerfall, hinnehmen oder absichern)' : ''}: ${dot(p.how)}`, way: 'risk' as const, key: stressLabel(p.title), marks: probeMarks(p) })),
+    ...broken.map(p => ({ text: `${stressLabel(p.title)}${p.fault ? ' (Fehlerfall, hinnehmen oder absichern)' : ''}: ${dot(p.how)}`, way: 'risk' as const, key: stressLabel(p.title), marks: probeMarks(p), ...(p.rule === 'reverse-polarity' ? { single: true } : {}) })),
     ...(stress?.probes ?? []).filter(p => p.tight && !gone(stressLabel(p.title), probeMarks(p))).map(p => ({ text: `${stressLabel(p.title)} knapp an der Grenze, am Muster messen: ${dot(p.how)}`, way: 'risk' as const, key: `${stressLabel(p.title)} knapp an der Grenze`, marks: probeMarks(p) })),
     ...stops.map(t => pt('bauen')(`Bestellung: ${t}`)),
     ...failed.map(i => pt('warnung')(`Bestellung: ${i.title}${i.detail ? ` – ${dot(i.detail)}` : ''}`)),
-    ...(!stress ? [{ text: 'Belastungsprobe: Rechnung ausgefallen, nichts davon ist geprüft', way: 'risk' as const, key: 'Belastungsprobe ausgefallen' }] : []),
+    ...(!stress ? [{ text: 'Belastungsprobe: Rechnung ausgefallen, nichts davon ist geprüft', way: 'risk' as const, key: 'Belastungsprobe ausgefallen', single: true }] : []),
     ...unchecked.map(g => ({ text: `${g.title}: ${g.detail}`, way: 'risk' as const, key: `${g.title}: nicht geprüft` }))
   ] as OpenPoint[]).filter(p => p.way === 'bauen' || p.way === 'annahmen' || !gone(p.key, p.marks))
   const rest = task.open.filter(t => !o.covered?.includes(t))

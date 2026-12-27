@@ -96,6 +96,8 @@ export const openPoints = (l: readonly (Finding & { points?: number })[]): numbe
 /** Abbildung eines Bestellpunkts auf den Schlüssel einer Freigabe */
 export const orderWaivable = (i: OrderItem) => ({ area: 'order' as const, kind: i.id ?? '', severity: i.level === 'warn' && i.id && i.id !== 'drc-warn' && i.id !== 'dfm-warn' ? 'warn' as const : i.level === 'stop' ? 'error' as const : 'info' as const, title: i.title, objs: [...(i.refs ?? []), ...(i.objs ?? [])] })
 
+/** Kennung einer Teilprüfung, die mit einem Programmfehler abgebrochen ist; dahinter steht ihr Bereich */
+export const CRASHED = 'crash-'
 const RANK: Record<OrderLevel, number> = { ok: 0, info: 1, warn: 2, stop: 3 }
 const refSort = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 const list = (refs: string[], n = 8) => refs.slice(0, n).join(', ') + (refs.length > n ? ` … (${refs.length})` : '')
@@ -127,7 +129,8 @@ function partIssues(board: Board, smd: Footprint[], parts: Record<string, PartIn
   }
   for (const [k, g] of by) {
     const [kind, level] = k.split('|') as [PartIssueKind, 'stop' | 'warn']
-    items.push({ level, id: `part-${kind}`, title: ISSUE[kind][0], detail: `${g.text.slice(0, 4).join('; ')}${g.text.length > 4 ? ` … (${g.text.length})` : ''} – ${ISSUE[kind][1]}.`, refs: g.refs, go: 'bom' })
+    // Jeder Widerspruch heißt „nicht bestanden", auch die gelben: Hinter der Nummer steckt ein anderes Teil als auf der Platine, bis es berichtigt oder freigegeben ist
+    items.push({ level, id: `part-${kind}`, ...(level === 'warn' ? { fails: true as const } : {}), title: ISSUE[kind][0], detail: `${g.text.slice(0, 4).join('; ')}${g.text.length > 4 ? ` … (${g.text.length})` : ''} – ${ISSUE[kind][1]}.`, refs: g.refs, go: 'bom' })
   }
   if (none.length) items.push({ level: 'info', title: `${none.length} Bauteil${none.length === 1 ? '' : 'e'} nicht gegen den Katalog abgeglichen`, detail: list(none) + ' – die Abfrage lieferte keine Angaben zu Wert und Gehäuse. Ob die LCSC-Nummer zum Teil passt, ist damit nicht geprüft.', refs: none, go: 'bom' })
   if (partly.length) items.push({ level: 'info', title: `${partly.length} Bauteil${partly.length === 1 ? '' : 'e'} nur zum Teil abgeglichen`, detail: list(partly) + ' – Wert oder Gehäuse ließ sich nicht aus den Katalogangaben lesen; bitte selbst mit der Teilebeschreibung vergleichen.', refs: partly, go: 'bom' })
@@ -151,7 +154,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     catch (e) {
       const why = `${label} ist mit einem Programmfehler abgebrochen (${(e as Error)?.message ?? e}). Das heißt nicht „in Ordnung".`
       for (const id of ids) broken.set(id, why)
-      items.push({ level: 'warn', area: ids[0], title: `${label}: nicht geprüft`, detail: `${why} Die übrigen Prüfungen sind gelaufen. Vor der Bestellung selbst nachsehen.` })
+      items.push({ level: 'warn', id: `${CRASHED}${ids[0]}`, area: ids[0], title: `${label}: nicht geprüft`, detail: `${why} Die übrigen Prüfungen sind gelaufen. Vor der Bestellung selbst nachsehen.` })
       return instead
     }
   }
