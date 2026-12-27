@@ -1235,6 +1235,7 @@ export const TOPICS: HelpTopic[] = [
         '**Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.'
       ] },
       { p: '**Hier nicht geprüft** nennt, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.' },
+      { p: 'Offene Punkte nimmst du mit Begründung hin, mehrere gleichartige auch zusammen. Schutz geht nur einzeln: Not-Aus, Verpolung, Sicherung, offene Versorgung und eine ausgefallene Belastungsprobe. Auch auslaufende Teile, Widersprüche bei der Teilenummer und abgebrochene Prüfungen halten „bestellfertig" auf.' },
       { p: 'Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.' },
       { warn: 'Auch „bestellfertig" ist keine Zusage, dass das Gerät funktioniert. Pinbelegung und Werte mit den Datenblättern vergleichen.' }
     ],
@@ -1321,6 +1322,8 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Geprüft werden Pegel der Startpins, Reset, Versorgungspins mit Kondensatoren, Quarz und Programmieranschluss. Regeln gibt es für STM32 (F0, F1, F3, F4, G0, G4, L4, H74x/H75x), RP2040, RP2350, nRF52832, nRF52840, die üblichen ATmega, CH32V003 und SAMD21. Der ESP32 hat eigene Regeln.' },
       { list: [
         'Beim Start zählen Taster, Brücken und Stecker als offen. Nur Widerstände und feste Verbindungen bestimmen den Pegel.',
+        'Bei der Pegelprüfung zählen Taster als gedrückt: Ein Taster nach 5 V an einem 3,3-V-Pin ist ein Fehler.',
+        'Relais, Motoren und Summer mit Spule brauchen einen Transistor oder Treiber zwischen sich und dem Controller.',
         'Befunde zu BOOT0 gelten nicht, wenn du die Option-Bytes des STM32 geändert hast. Das steht dabei.'
       ] },
       { h: 'Auslastung der Bauteile' },
@@ -1335,7 +1338,7 @@ export const TOPICS: HelpTopic[] = [
         'Zwei Einspeisungen am selben Netz, Verpolschutz, Schutzdiode an Schraubklemmen, Reserve von Linearreglern, niedrigste Spannung des Controllers.'
       ] },
       { h: 'Häufige Fehlerbilder' },
-      { p: 'Dazu kommen vertauschte oder offene Versorgungspins, ein Regler mit falscher Ausgangsspannung für das Netz, EN an Masse, verpolte LEDs und Schutzdioden, eine fehlende Freilaufdiode am Relais, vertauschte USB-Leitungen und falsche Kondensatoren am Quarz. Die meisten davon brauchen Pinnamen.' },
+      { p: 'Dazu kommen vertauschte oder offene Versorgungspins, ein Regler mit falscher Ausgangsspannung für das Netz, EN an Masse, verpolte LEDs und Schutzdioden, eine fehlende Freilaufdiode am Relais oder ein offener COM-Pin am ULN2003, Bauteile und Kupfer unter der Antenne eines Funkmoduls, vertauschte USB-Leitungen und falsche Kondensatoren am Quarz. Die meisten davon brauchen Pinnamen.' },
       { warn: 'Die Anteile an der Reserve sind Richtwerte, keine Normwerte. Die Leitungsdaten für das Einstecken sind Annahmen und stehen im Befund.' }
     ],
     see: ['checks', 'check-open', 'check-esp32', 'check-physics', 'pin-names']
@@ -1346,7 +1349,7 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Die Probe steht im Schritt **Prüfung** im Reiter **Belastung** und startet auf Knopfdruck. Sie ist eine Rechnung, keine Messung.' },
       { list: ['**Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen', '**Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung', '**Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung', '**Last blockiert**, **Einschalten** und **analoge Wege**'] },
-      { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du im Reiter **Elektrik** je Netz ein.' },
+      { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du im Reiter **Elektrik** je Netz ein. Liegt die Eingangsspannung dicht an der Grenze eines Bauteils, brauchst du dort ihren Höchstwert.' },
       { p: 'Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.' }
     ],
     see: ['checks', 'check-open', 'chip-review', 'flow']
