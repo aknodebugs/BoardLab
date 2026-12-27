@@ -1877,7 +1877,7 @@ export function App() {
       <header>
         <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
         <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
-        {board && keptCount > 0 && <button className="opt" onClick={() => setShelfOpen(true)} data-help="backup" title="Beiseitegelegte und nicht gespeicherte Projekte zurückholen"><span>Ablage</span></button>}
+        {board && keptCount > 0 && <button className="opt" onClick={() => setShelfOpen(true)} data-help="backup" title="Beiseitegelegte und nicht gespeicherte Projekte zurückholen" aria-label="Ablage"><Icon name="shelf" /><span className="lbl">Ablage</span></button>}
         {board && !preview && <button className={dirty ? 'save-dirty' : ''} onClick={saveNow} data-help="open" title={filePath ? `Speichert nach ${filePath} (Strg+S)` : 'Als BoardLab-Projekt speichern – fragt nach Ort und Namen (Strg+S)'}><Icon name="save" /><span className="lbl">Speichern</span></button>}
         {board && !preview && saveBusy && <span className="savebusy" role="status" title={`Schreibt noch nach ${filePath ?? 'die Projektdatei'}. Ein weiteres Strg+S ist vorgemerkt und wird danach nachgeholt. Hängt das Netzlaufwerk, sichert „Speichern unter …" sofort an einen anderen Ort.`}>Speichert …</span>}
         {board && !preview && <button className="xopt" onClick={() => void saveBoard(true)} data-help="open" title="Projekt unter neuem Namen oder an anderem Ort speichern (Strg+Umschalt+S)"><Icon name="saveas" /><span className="lbl">Speichern unter …</span></button>}

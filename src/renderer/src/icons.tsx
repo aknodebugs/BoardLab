@@ -5,6 +5,7 @@ const P: Record<string, ReactNode> = {
   open: <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />,
   save: <><path d="M5 3h11l3 3v13a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z" /><path d="M7 3v5h8V3M7 21v-7h10v7" /></>,
   saveas: <><path d="M5 3h11l3 3v6M5 3a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7" /><path d="M7 3v5h8V3M18 15v6M15 18h6" /></>,
+  shelf: <><path d="M4 9h16v10a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z" /><path d="M3 4h18v5H3zM10 13h4" /></>,
   plus: <path d="M12 5v14M5 12h14" />,
   demo: <><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" /><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5" /></>,
   library: <><path d="M5 4h4v16H5zM11 4h4v16h-4z" /><path d="M17.5 5.5l3.2 1-4 13.2-3.2-1z" /></>,
