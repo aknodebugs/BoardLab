@@ -59,6 +59,14 @@ export function polyMeets(poly: Vec2[], r: Rect): boolean {
   return pointInPoly(mid(s).x, mid(s).y, p) || pointInPoly(p[0].x, p[0].y, corners(s)) || loopHits(p, s)
 }
 /** Rechteck ganz auf der Platine (Rand erlaubt) */
+/** Punkt neben der Platine oder in einem Ausschnitt */
+export const besideBoard = (b: Board, p: Vec2): boolean => !!b.outline[0] && b.outline.some((l, i) => pointInPoly(p.x, p.y, l) === i > 0)
+/** Kupfer neben der Platine: Das gibt es auf der fertigen Platine nicht. Mit from nur, was ab diesen Stellen neu dazukam */
+export function strayCopper(b: Board, from: { tracks: number; vias: number } = { tracks: 0, vias: 0 }): { what: string; net: number; at: Vec2; layer?: string }[] {
+  const near = (p: Vec2) => `${Math.round(p.x * 100) / 100}/${Math.round(p.y * 100) / 100}`.replace(/\./g, ',')
+  return [...b.vias.slice(from.vias).filter(v => besideBoard(b, v.at)).map(v => ({ what: `Via bei ${near(v.at)} liegt neben der Platine oder in einem Ausschnitt.`, net: v.net, at: v.at })),
+    ...b.tracks.slice(from.tracks).flatMap(t => { const p = [t.a, t.b].find(q => besideBoard(b, q)); return p ? [{ what: `Bahn bei ${near(p)} liegt neben der Platine oder in einem Ausschnitt.`, net: t.net, at: p, layer: t.layer }] : [] })]
+}
 export function onBoard(b: Board, r: Rect): boolean {
   if (!b.outline[0]) return false
   const s = less(r.box), m = mid(s)

@@ -18,7 +18,8 @@ export function similar<T>(s: Searchable<T>, query: string, limit: number): T[] 
 }
 export function searchLibraryTool(s: Session, a: { query: string; kind: 'symbol' | 'footprint'; limit?: number }): unknown {
   const list = a.query.split('|').map(q => q.trim()).filter(Boolean)
-  if (list.length > 1) return { results: Object.fromEntries(list.slice(0, 20).map(q => [q, searchLibraryTool(s, { ...a, query: q, limit: a.limit ?? 5 })])) }
+  // nicht still kürzen: Ein fehlender Begriff läse sich wie „nichts gefunden"
+  if (list.length > 1) return { ...(list.length > 20 ? { not_searched: list.slice(20), note: 'Je Aufruf höchstens 20 Begriffe; die übrigen in einem weiteren Aufruf suchen.' } : {}), results: Object.fromEntries(list.slice(0, 20).map(q => [q, searchLibraryTool(s, { ...a, query: q, limit: a.limit ?? 5 })])) }
   const r = s.searchLibrary({ ...a, query: list[0] ?? a.query })
   if (r.hits.length) return r
   const idx = s.index(), n = Math.min(a.limit ?? 8, 8)

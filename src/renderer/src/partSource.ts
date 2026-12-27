@@ -1,6 +1,6 @@
 // Woher ein Footprint kommt, entscheidet sein Kürzel: „Bibliothek:Name" (KiCad), „LCSC:C1234" (EasyEDA) oder „Eigene:Name".
 import type { Footprint } from '@core/model'
-import { fpPath, mergeExtends, parseKicadFootprint, parseKicadSymbols, symPath, type LibSymbol } from '@core/library/kicadLib'
+import { baseOf, fpPath, joinChain, parseKicadFootprint, parseKicadSymbols, symPath, type LibSymbol } from '@core/library/kicadLib'
 import { parseEasyeda, parseLcscPart, type EasyedaPart, type OnlinePart } from '@core/library/online'
 import { boxSymbol, easyedaSymbol, type SymSpec } from '@core/library/symgen'
 import { genFootprint, type FpSpec } from '@core/library/fpgen'
@@ -66,9 +66,7 @@ export function loadSymbol(id: string): Promise<LibSymbol> {
   let p = symCache.get(id)
   if (!p) {
     const [lib, name] = splitId(id)
-    const read = async (n: string, chain: string[] = []): Promise<LibSymbol> => {
-      // eine beschädigte Bibliothek kann im Kreis erben
-      if (chain.includes(n)) throw new Error(`Symbol ${lib}:${n} erbt im Kreis (${[...chain, n].join(' → ')}).`)
+    const read = async (n: string): Promise<LibSymbol> => {
       let s: LibSymbol | undefined, status = 0
       for (const file of ['', '*']) {
         const r = await libFile(symPath({ lib, name: n, file }))
@@ -77,9 +75,10 @@ export function loadSymbol(id: string): Promise<LibSymbol> {
         if (s) break
       }
       if (!s) throw new Error(status >= 400 ? `Symbol ${lib}:${n} ließ sich nicht lesen (Fehler ${status}).` : `Symbol ${lib}:${n} fehlt in der Bibliothek`)
-      return s.extends ? mergeExtends(s, await read(s.extends, [...chain, n])) : s
+      return s
     }
-    p = read(name); p.catch(() => symCache.delete(id)); symCache.set(id, p)
+    p = (async () => { const chain = [await read(name)]; for (let b = baseOf(chain, lib); b; b = baseOf(chain, lib)) chain.push(await read(b)); return joinChain(chain) })()
+    p.catch(() => symCache.delete(id)); symCache.set(id, p)
   }
   return p
 }

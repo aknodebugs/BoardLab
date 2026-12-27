@@ -24,7 +24,7 @@ import { netRules, rulesOf, type NetClass } from '../core/rules'
 import { RAIL_THIN, routeMetrics } from '../core/quality/routeMetrics'
 import { feedsToRaise, setDiffPairTool, setNetCurrentTool } from './calc'
 import { similar } from './libSearch'
-import { courtBox } from './handGeo'
+import { besideBoard, courtBox } from './handGeo'
 import { detach, detachForeign, parked, placementProblems, placeParts, type PlaceItem } from './handPlace'
 
 const r1 = (v: number) => Math.round(v * 10) / 10, r2 = (v: number) => Math.round(v * 100) / 100, de = (v: number) => String(r2(v)).replace('.', ',')
@@ -39,12 +39,16 @@ export function whole<T extends object>(s: Session, dry: boolean | undefined, ru
   try { const out = run(); if (dry) return { dry_run: true, ...out }; after = s.need(); return out } finally { s.board = before; s.onBoard = watch; s.board = after }
 }
 
-/** "R1-R4" → R1 … R4; "R1, R2" → beide */
-export function expandRefs(list: string[]): string[] {
-  return list.flatMap(x => x.split(/[,\s]+/)).filter(Boolean).flatMap(x => {
-    const m = /^([A-Za-z_]+)(\d+)-(?:([A-Za-z_]+))?(\d+)$/.exec(x)
-    if (!m || (m[3] && m[3] !== m[1]) || +m[4] < +m[2] || +m[4] - +m[2] > 500) return [x]
-    return Array.from({ length: +m[4] - +m[2] + 1 }, (_, i) => m[1] + (+m[2] + i))
+const RANGE_MAX = 500
+/** "R1-R4" → R1 … R4; "R1, R2" → beide. Auch langer Strich, "..", "bis" und Leerzeichen. known: So heißt schon ein Teil („X1-2" aus einer fremden Datei) */
+export function expandRefs(list: string[], known: (ref: string) => boolean = () => false): string[] {
+  return list.flatMap(x => known(x.trim()) ? [x.trim()] : x.replace(/(\d)\s*(?:[-‐‑–—−]|\.{2,3}|…|\sbis\s)\s*(?=(?:[A-Za-z_]+)?\d)/g, '$1-').split(/[,;\s]+/)).filter(Boolean).flatMap(x => {
+    const m = known(x) ? null : /^([A-Za-z_]+)(\d+)-(?:([A-Za-z_]+))?(\d+)$/.exec(x)
+    if (!m) return [x]
+    if (m[3] && m[3] !== m[1]) throw new Error(`Bereich „${x}": Anfang und Ende gehören zu verschiedenen Arten. Zum Beispiel "${m[1]}${m[2]}-${m[1]}${m[4]}" schreiben oder die Teile einzeln nennen.`)
+    const a = Math.min(+m[2], +m[4]), n = Math.abs(+m[4] - +m[2]) + 1
+    if (n > RANGE_MAX) throw new Error(`Bereich „${x}" umfasst ${n} Teile, möglich sind höchstens ${RANGE_MAX}.`)
+    return Array.from({ length: n }, (_, i) => m[1] + (a + i))
   })
 }
 
@@ -86,7 +90,8 @@ export function schematicApply(s: Session, a: SchematicArgs) {
     const hint = (query: string, kind: 'symbol' | 'footprint') => { try { const i = s.index(), h = (kind === 'symbol' ? similar(i.sym, query.replace(/^[^:]*:/, ''), 3) : similar(i.fp, query.replace(/^[^:]*:/, '').replace(/_/g, ' '), 3)).map(x => `${x.lib}:${x.name}`); return h.length ? ` Ähnlich: ${h.join(', ')}.` : '' } catch { return '' } }
 
     // 1. entfernen und lösen
-    const gone = expandRefs(a.remove ?? [])
+    const has = (r: string) => inSch(r).length > 0 || s.need().footprints.some(f => f.ref === r), refsOf = (l: string[], at: string) => { try { return expandRefs(l, has) } catch (e) { errors.push(at + (e as Error).message); return undefined } }
+    const gone = refsOf(a.remove ?? [], 'remove: ') ?? []
     for (const r of gone) tryIt(() => {
       const f = s.need().footprints.find(x => x.ref === r)
       if (!inSch(r).length && !f) throw new Error(`${r} gibt es weder im Schaltplan noch auf der Platine.`)
@@ -112,9 +117,13 @@ export function schematicApply(s: Session, a: SchematicArgs) {
 
     // 2. Bauteile anlegen oder ändern
     for (const [k, p] of (a.parts ?? []).entries()) {
-      const refs = expandRefs(p.refs), at = `parts[${k}] (${refs.join(', ')}): `
+      const refs = refsOf(p.refs, `parts[${k}]: `); if (!refs) continue
+      const at = `parts[${k}] (${refs.join(', ')}): `
       if (!refs.length) { errors.push(`parts[${k}]: refs fehlt, z. B. ["R1"] oder ["R1-R4"].`); continue }
       const symbol = p.symbol && (SHORT.has(p.symbol) ? 'Device:' + p.symbol : p.symbol), fresh = refs.filter(r => !inSch(r).length), here = refs.filter(r => !fresh.includes(r))
+      // „-" oder „R1–C4" als Name stünde später so in der Stückliste
+      const odd = fresh.filter(r => !/^[A-Za-zÄÖÜäöü_][\wÄÖÜäöü+]*$/.test(r))
+      if (odd.length) { errors.push(`${at}${odd.map(r => `„${r}"`).join(', ')} geht nicht als Bezeichner. Buchstaben und Zahl wie R1, Bereiche als "R1-R4".`); fresh.forEach(r => bad.add(r)); continue }
       if (fresh.length && !symbol) { errors.push(`${at}${fresh.join(', ')} gibt es noch nicht – zum Anlegen symbol angeben, z. B. "Device:R".`); fresh.forEach(r => bad.add(r)); continue }
       const other = symbol ? here.filter(r => inSch(r)[0].def !== symbol) : []
       if (other.length) { errors.push(`${at}${other.join(', ')} ist schon vergeben (${inSch(other[0])[0].def}). Anderen Bezeichner nehmen oder das alte Teil über remove entfernen.`); continue }
@@ -185,7 +194,7 @@ export function schematicApply(s: Session, a: SchematicArgs) {
 export interface PlaceArgs { items: PlaceItem[]; keep_tracks?: boolean; dry_run?: boolean }
 export function placePartsTool(s: Session, a: PlaceArgs) {
   return whole(s, a.dry_run, () => {
-    const items = a.items.map(i => ({ ...i, refs: expandRefs(i.refs) })), want = new Set(items.flatMap(i => i.refs)), has = (r: string) => s.need().footprints.some(f => f.ref === r)
+    const items = a.items.map(i => ({ ...i, refs: expandRefs(i.refs, r => s.need().footprints.some(f => f.ref === r)) })), want = new Set(items.flatMap(i => i.refs)), has = (r: string) => s.need().footprints.some(f => f.ref === r)
     // noch nicht übernommene Bauteile gleich mitnehmen
     if ([...want].some(r => !has(r) && s.sch().symbols.some(y => y.ref === r))) s.syncToBoard()
     const pinOf = (spec: string) => {
@@ -242,9 +251,10 @@ export function setOutlineTool(s: Session, a: OutlineArgs) {
       const box = applyOutline(b, frameShapes({ x: 0, y: 0 }, spec).shapes, []).bbox, r = frameShapes({ x: at.x - box.minX, y: at.y - box.minY }, spec)
       shapes = r.shapes; motors = r.motors; if (r.cuts.length) cuts = [...(cuts ?? []), ...r.cuts]
     }
-    const nb = applyOutline(b, shapes, cuts)
+    const nb = applyOutline(b, shapes, cuts), was = new Set(b.footprints.filter(f => f.ref && !parked(b, f)).map(f => f.ref))
     s.commit(nb.pours?.length ? refillZones(nb).board : nb)
-    const n = s.need(), bb = n.bbox, problems = [...placementProblems(n), ...cutTracks(n)]
+    const n = s.need(), bb = n.bbox, lost = n.footprints.filter(f => was.has(f.ref) && parked(n, f)).map(f => f.ref).sort(natural)
+    const problems = [...(lost.length ? [`${lost.length === 1 ? 'Ein Bauteil liegt' : `${lost.length} Bauteile liegen`} neben der Platine: ${lost.slice(0, 12).join(', ')}${lost.length > 12 ? ' …' : ''}. Umriss vergrößern oder mit place_parts nach innen setzen.`] : []), ...placementProblems(n), ...cutTracks(n)]
     return {
       outline: { x: r2(bb.minX), y: r2(bb.minY), width: r2(bb.maxX - bb.minX), height: r2(bb.maxY - bb.minY), center: { x: r2((bb.minX + bb.maxX) / 2), y: r2((bb.minY + bb.maxY) / 2) }, arcs: shapes.filter(x => x.t !== 'line').length, cutouts: n.outline.length - 1 },
       ...(motors.length ? { motors: motors.map(m => ({ x: r2(m.x), y: r2(m.y) })) } : {}), ...(problems.length ? { problems } : {}),
@@ -264,7 +274,8 @@ export function addHoleTool(s: Session, a: HoleArgs) {
     let nb = b; const refs: string[] = []
     for (const p of spots) { const r = addMountingHole(nb, { x: r2(p.x), y: r2(p.y) }, a.size, keep); nb = r.board; refs.push(r.ref) }
     s.commit(nb)
-    const problems = [...placementProblems(s.need(), new Set(refs)), ...cutTracks(s.need())]
+    const off = refs.filter((_, i) => besideBoard(b, spots[i]))
+    const problems = [...(off.length ? [`${off.join(', ')} ${off.length === 1 ? 'liegt' : 'liegen'} neben der Platine: x und y in mm prüfen, die Platine reicht von ${de(bb.minX)}/${de(bb.minY)} bis ${de(bb.maxX)}/${de(bb.maxY)}.`] : []), ...placementProblems(s.need(), new Set(refs)), ...cutTracks(s.need())]
     return {
       added: Object.fromEntries(refs.map((r, i) => [r, { x: r2(spots[i].x), y: r2(spots[i].y) }])), drill_mm: screw.drill, keepout_mm: keep,
       note: `Durchgangsloch für ${a.size} nach ISO 273 (fein), Sperrzone ${a.keepout ? 'wie angegeben' : 'so groß wie die Scheibe nach ISO 7089'}: dort kein Kupfer und keine Bauteile. Löcher sind festgesetzt; entfernen mit schematic_apply remove.`,
