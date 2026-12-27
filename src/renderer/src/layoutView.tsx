@@ -653,7 +653,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     if (ref) items.push({ id: 'jump', label: `${ref} im Schaltplan zeigen`, run: inSch ? () => { onProbe?.(ref); if (!split) goSchematic?.() } : undefined, why: inSch ? undefined : 'nicht im Schaltplan' })
     if (name) {
       items.push({ id: 'hi', label: hi === net ? `Hervorhebung von ${name} aufheben` : `Netz ${name} hervorheben`, run: () => setHi(hi === net ? 0 : net) })
-      if (!ref) items.push({ id: 'netjump', label: 'Netz im Schaltplan zeigen', run: board.schematic?.symbols.length ? () => { setHi(net); if (!split) goSchematic?.() } : undefined, why: board.schematic?.symbols.length ? undefined : 'kein Schaltplan' })
+      items.push({ id: 'netjump', label: 'Netz im Schaltplan zeigen', run: board.schematic?.symbols.length ? () => { setHi(net); if (!split) goSchematic?.() } : undefined, why: board.schematic?.symbols.length ? undefined : 'kein Schaltplan' })
       if (pair && !side) items.push({ id: 'pair', label: `${pair.p} und ${pair.n} als Differenzpaar eintragen`, run: () => onChange(addPair(board, pair)) })
     }
     if (!side) {

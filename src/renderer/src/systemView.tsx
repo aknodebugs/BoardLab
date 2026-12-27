@@ -48,8 +48,8 @@ const autoKnown = new Map<string, AutoModel>()
 let searching: Promise<unknown> = Promise.resolve()
 /** Was am Netz scheiterte, darf erneut gesucht werden */
 const forgetFailed = () => { for (const [k, v] of autoKnown) if (v.retry) autoKnown.delete(k) }
-function BoardBody({ id, board: raw, path, lib, scene, onReady, again, boxes, steps }: { /** 3D-Modelle je Platine für den STEP-Export */ steps: Map<string, () => ReturnType<typeof stepInputOf>>; /** zählt „Erneut suchen“ */ again: number; id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string, halted: boolean, /** mit am Modell gemessenen Körpern */ measured: Board): void; /** gemessene Hüllen aller Platinen */ boxes: Map<string, Box3 | undefined> }) {
-  const [rev, setRev] = useState(0), [store] = useState(() => new ModelStore(() => setRev(r => r + 1))), built = useRef<{ raw: Board; again: number; n: number } | null>(null)
+function BoardBody({ id, board: raw, path, lib, scene, onReady, again, boxes, steps, only }: { /** nur Platzhalter hervorheben */ only: boolean; /** 3D-Modelle je Platine für den STEP-Export */ steps: Map<string, () => ReturnType<typeof stepInputOf>>; /** zählt „Erneut suchen“ */ again: number; id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string, halted: boolean, /** mit am Modell gemessenen Körpern */ measured: Board): void; /** gemessene Hüllen aller Platinen */ boxes: Map<string, Box3 | undefined> }) {
+  const [rev, setRev] = useState(0), [store] = useState(() => new ModelStore(() => setRev(r => r + 1))), built = useRef<{ raw: Board; again: number; n: number; only: boolean } | null>(null)
   useEffect(() => () => { store.dispose(); steps.delete(id) }, [store, steps, id])
   // Modelle, die nur die Suche kennt, gelten hier für die Anzeige; in die Datei der Platine schreibt der Verbund nichts.
   // stage: 0 = Suche läuft, 1 = die schnellen Treffer sind da, 2 = Suche zu Ende. Jede Stufe baut die Platine höchstens einmal neu
@@ -72,16 +72,16 @@ function BoardBody({ id, board: raw, path, lib, scene, onReady, again, boxes, st
   useEffect(() => {
     // fertig ist eine Stufe erst, wenn ihre Modelle eingelesen sind
     const n = plan.parts.some(p => p.open) || store.count('fetch', 'read') ? 0 : at, full = n === 2
-    if (built.current?.raw === raw && built.current.again === again && built.current.n >= n) return
-    built.current = { raw, again, n }
+    if (built.current?.raw === raw && built.current.again === again && built.current.n >= n && built.current.only === only) return
+    built.current = { raw, again, n: Math.max(n, built.current?.raw === raw && built.current.again === again ? built.current.n : 0), only }
     const el = document.createElement('div'); el.style.cssText = 'position:fixed;left:-4000px;top:0;width:1100px;height:800px;visibility:hidden'; document.body.appendChild(el)
     try {
       const v = new Viewer(el), meshes = new Map([...store.files].flatMap(([k, f]): [string, StepMeshData[]][] => f.state === 'ok' ? [[k, f.meshes!]] : [])), sum = modelSummary(plan, autoKnown, store.files, false)
       v.setBoard(board, styleOf(board.look))
-      v.setModels([...plan.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...plan.loose], meshes); v.setBare(sum.bare)
+      v.setModels([...plan.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...plan.loose], meshes); v.setBare(sum.bare, only)
       scene.set(id, v.take()); onReady(id, full ? standCount(sum).text : 'Suche und lade 3D-Modelle …', full && plan.parts.some(p => !p.use.length && !p.f.dnp && autoKnown.get(autoKey(p.f))?.retry), withBodies(board, plan, store.points, boxes))
     } finally { el.remove() }
-  }, [raw, board, plan, rev, at]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [raw, board, plan, rev, at, only]) // eslint-disable-line react-hooks/exhaustive-deps
   return null
 }
 
@@ -126,7 +126,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
   const count = useRef(0)
   useEffect(() => { if (scene && bodies && [...boards.keys()].every(id => scene.has(id)) && count.current !== boards.size) { count.current = boards.size; scene.fit() } }, [scene, bodies, boards])
   useEffect(() => { if (scene) for (const id of Object.keys(stand)) if (!boards.has(id)) scene.drop(id) }, [scene, boards, stand])
-  const [halted, setHalted] = useState<Record<string, boolean>>({}), [again, setAgain] = useState(0)
+  const [halted, setHalted] = useState<Record<string, boolean>>({}), [again, setAgain] = useState(0), [only, setOnly] = useState(false)
   const [measured, setMeasured] = useState<Record<string, { of: Board; board: Board }>>({}), boxes = useRef(new Map<string, Box3 | undefined>()), nowBoards = useRef(boards); nowBoards.current = boards
   const ready = useCallback((id: string, s: string, h: boolean, m: Board) => { setMeasured(x => ({ ...x, [id]: { of: nowBoards.current.get(id)!, board: m } })); setStand(x => ({ ...x, [id]: s })); setHalted(x => ({ ...x, [id]: h })); setBodies(n => n + 1) }, [])
 
@@ -232,6 +232,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
         <h2>Platinen</h2>
         {sys.boards.map(b => <BoardCard key={b.id} b={b} on={pick === b.id} pick={() => setPick(b.id)} board={boards.get(b.id)} error={!boards.has(b.id) ? read[b.path]?.error : undefined} live={same(b.path, openPath)} held={lay.held.has(b.id)} pose={lay.poses.get(b.id) ?? b.pose} stand={stand[b.id]}
           setPose={p => setPose(b.id, p)} swap={() => void swap(b.id)} remove={() => { setPick(null); edit({ ...sys, boards: sys.boards.filter(x => x.id !== b.id).map(x => lay.held.has(x.id) ? { ...x, pose: lay.poses.get(x.id)! } : x), plugs: sys.plugs.filter(p => p.a.board !== b.id && p.b.board !== b.id), ...(sys.cables ? { cables: sys.cables.filter(p => p.a.board !== b.id && p.b.board !== b.id) } : {}) }) }} />)}
+        {sys.boards.some(b => /Platzhalter/.test(stand[b.id] ?? '')) && <label className="check line" title="Bauteile mit echtem 3D-Modell treten zurück"><input type="checkbox" checked={only} onChange={e => setOnly(e.target.checked)} />Nur Platzhalter hervorheben</label>}
         {sys.boards.some(b => halted[b.id]) && <p className="hint warn">Die Suche nach 3D-Modellen kam nicht bis zum Ende: EasyEDA bremst oder ist nicht erreichbar. <button className="link" onClick={() => { forgetFailed(); setHalted({}); setAgain(n => n + 1) }}>Erneut suchen</button></p>}
         <button className="wide" onClick={() => void add()}>Platine hinzufügen …</button>
         {open && openPath && !sys.boards.some(b => same(b.path, openPath)) && <button className="wide" onClick={() => void addOpen()}>Offene Platine „{open.name}“ hinzufügen</button>}
@@ -247,7 +248,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
         </>}
       </aside>
     </div>
-    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} again={again} boxes={boxes.current} steps={steps.current} />)}
+    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} again={again} boxes={boxes.current} steps={steps.current} only={only} />)}
   </div></div>
 }
 

@@ -502,7 +502,7 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         'Ein **Platzhalter** ist durchscheinend und hat eine orange Kante. Höhe und Form sind aus Bauform und Pads geschätzt.',
         'Solange ein Modell gesucht oder geladen wird, steht an seinem Platz nur ein grauer Umriss.',
-        'Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab.',
+        'Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.',
         'Vor dem Speichern als STEP oder Bild steht dort, wie viele Platzhalter dabei sind.'
       ] },
       { h: 'Wenn ein Modell fehlt' },

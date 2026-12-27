@@ -87,6 +87,7 @@ const CSS = `
 .vtcard .src { font-size: 11px; color: var(--dim); }
 .vtools.low { flex-direction: row; flex-wrap: wrap; max-width: calc(100% - 28px); }
 /* schmales Fenster: Karten unten über die ganze Breite, die Platine rückt darüber */
+.vtcards .vtstand { position: static; flex: none; max-width: none; pointer-events: auto; }
 .vtcards.under { width: auto; max-width: 460px; right: 14px; bottom: 14px; }
 /* niedriges Fenster: Karten rechts über die volle Höhe */
 .vtcards.beside { right: 14px; top: 14px; }
@@ -227,6 +228,11 @@ export function ViewTools({ viewer, board, viewRev, pkgs, selected, onSelect, on
   const cv = viewer?.renderer.domElement
   const s = step === null ? undefined : steps[step]
 
+  /** Schild „12 echte Modelle · 3 Platzhalter“: unten rechts, in schmalen und niedrigen Fenstern über den Karten statt darunter verdeckt */
+  const sign = models && <div className="vtstand" role="status" data-inset="b" data-help="auto-models">
+    {models.on ? <><span>{models.stand > 0 && <i />}{models.text}</span>{models.stand > 0 && <label><input type="checkbox" checked={models.only} onChange={e => models.setOnly(e.target.checked)} />Nur Platzhalter hervorheben</label>}</> : <span>Alle Bauteile gezeichnet (nicht maßgetreu)</span>}
+  </div>
+
   return <>
     <style>{CSS}</style>
     <div ref={root} className={low ? 'vtools low' : 'vtools'} style={{ top: stage.top }} data-inset={low ? 't' : 'l'} data-help="view" role="toolbar" aria-label="Werkzeuge der 3D-Ansicht" aria-orientation={low ? 'horizontal' : 'vertical'}>
@@ -235,11 +241,10 @@ export function ViewTools({ viewer, board, viewRev, pkgs, selected, onSelect, on
         return <button key={t.id} className={on[t.id] ? 'on' : ''} aria-pressed={on[t.id]} aria-label={t.label} disabled={none} title={none ? 'Diese Platine hat keine Sperrbereiche.' : t.tip} onClick={() => toggle(t.id)}><Glyph>{t.icon}</Glyph></button>
       })}
     </div>
-    {models && place !== 'under' && <div className="vtstand" role="status" data-inset="b" data-help="auto-models">
-      {models.on ? <><span>{models.stand > 0 && <i />}{models.text}</span>{models.stand > 0 && <label><input type="checkbox" checked={models.only} onChange={e => models.setOnly(e.target.checked)} />Nur Platzhalter hervorheben</label>}</> : <span>Alle Bauteile gezeichnet (nicht maßgetreu)</span>}
-    </div>}
+    {!(cards && place !== 'left') && sign}
     {cards && <div className={'vtcards ' + place} data-inset={place === 'under' ? 'b' : place === 'beside' ? 'r' : 'l'}
       style={place === 'under' ? { left: low ? 14 : 64, maxHeight: Math.max(110, stage.h * 0.44) } : place === 'beside' ? { maxHeight: stage.h - 28 } : { left: 64, top: stage.top, maxHeight: Math.max(120, stage.h - stage.top - 14) }}>
+      {place !== 'left' && sign}
       {(xray || explode > 0) && card('layers', 'Lagen', <>
         <label className="ln"><input type="checkbox" checked={xray} onChange={e => setXray(e.target.checked)} />Durchsichtig (Röntgenbild)</label>
         <label className="ln">Auseinander<input type="range" min={0} max={1} step={0.02} value={explode} onChange={e => { const v = +e.target.value; if (!explode && v) tilt(); setExplode(v) }} aria-label="Lagen auseinanderziehen" /><b>{pct(explode)}</b></label>

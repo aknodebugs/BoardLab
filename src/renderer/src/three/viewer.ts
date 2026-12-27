@@ -357,6 +357,7 @@ export class Viewer {
     this.modelGeo.clear()
     for (const s of SIDES) { this.bakes[s]?.dispose(); this.bakes[s] = undefined; this.faceUni[s].uBake.value = null; this.faceUni[s].uBakeK.value = 0; this.faceMats[s] = undefined }
     if (this.popLines) { this.popLines.parent?.remove(this.popLines); this.popLines.geometry.dispose(); freeMaterial(this.popLines.material); this.popLines = undefined }
+    this.dropBare()
     this.parts = []; this.boxes = []; this.picked = -1; this.heat = null; this.overlayTex?.dispose(); this.overlayTex = undefined; this.overlayMats = []; this.overlayGrid = ''; this.ground = undefined
     this.labels.delete('heat'); this.placed.clear(); this.snapper = undefined
     if (this.selBox) { this.scene.remove(this.selBox); this.selBox.dispose(); this.selBox = undefined }
@@ -751,9 +752,9 @@ export class Viewer {
     const b = new THREE.Box3(), q = new THREE.Box3(), back = this.pickRoot.matrixWorld.clone().invert(), walk = (o: THREE.Object3D) => { if (o === plug) return; const g = (o as THREE.Mesh).geometry; if (g && o.visible) { if (!g.boundingBox) g.computeBoundingBox(); b.union(q.copy(g.boundingBox!).applyMatrix4(back.clone().multiply(o.matrixWorld))) } o.children.forEach(walk) }
     walk(p.group); return b
   }
+  private dropBare() { for (const l of this.bareLines) { l.parent?.remove(l); l.geometry.dispose(); freeMaterial(l.material) } this.bareLines = [] }
   private markBare() {
-    for (const l of this.bareLines) { l.parent?.remove(l); l.geometry.dispose(); freeMaterial(l.material) }
-    this.bareLines = []
+    this.dropBare()
     const pop = this.pop && new Set(this.pop.steps.slice(0, this.pop.i + 1).flat()), all = this.pop && new Set(this.pop.steps.flat()), P: Record<'load' | 'stand', number[]> = { load: [], stand: [] }
     this.parts.forEach((p, i) => {
       const s = this.bareOf(p), b = s && this.bodyOf(p, i)
