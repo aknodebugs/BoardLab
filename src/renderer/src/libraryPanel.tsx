@@ -93,7 +93,7 @@ export function LibraryBrowser({ onClose, onPreview, onPlace, onPlaceSymbol, pic
         </select>
         <div className="libcount">{idx ? (res.total > res.hits.length ? `${num(res.hits.length)} von ${num(res.total)} Treffern – Suche verfeinern` : `${num(res.total)} Treffer`) + (idx.grund ? ' in der Grundbibliothek' : '') : err ? '' : 'Lade Bibliothek …'}</div>
         <div className="liblist">
-          {idx && !res.total && query.trim() && <div className="hint">{near.length ? 'Kein Eintrag enthält alle Wörter. Ähnlich:' : 'Nichts gefunden. Weniger Wörter oder die englische Bezeichnung versuchen, z. B. „buck 3.3v“ oder „jst ph 2“.'}</div>}
+          {idx && !res.total && query.trim() && <div className="libcount">{near.length ? 'Kein Eintrag enthält alle Wörter. Ähnlich:' : 'Nichts gefunden. Weniger Wörter oder die englische Bezeichnung versuchen, z. B. „buck 3.3v“ oder „jst ph 2“.'}</div>}
           {(res.total ? res.hits : near).map(e => (
             <button key={idOf(e)} className={sel?.kind === kind && sel.id === idOf(e) ? 'libitem on' : 'libitem'} onClick={() => setSel({ kind, id: idOf(e) })}>
               <b>{e.name}</b><i>{e.lib}{'pads' in e ? `${chipSize(e.name) ? ` · Zollmaß ${chipSize(e.name)!.inch}` : ''} · ${e.pads} Pads${e.has3d ? ' · 3D' : ''}` : e.datasheet ? ' · Datenblatt' : ''}</i>
