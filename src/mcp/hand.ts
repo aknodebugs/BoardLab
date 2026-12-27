@@ -242,7 +242,7 @@ export function setOutlineTool(s: Session, a: OutlineArgs) {
       const box = applyOutline(b, frameShapes({ x: 0, y: 0 }, spec).shapes, []).bbox, r = frameShapes({ x: at.x - box.minX, y: at.y - box.minY }, spec)
       shapes = r.shapes; motors = r.motors; if (r.cuts.length) cuts = [...(cuts ?? []), ...r.cuts]
     }
-    const nb = applyOutline(b, shapes, cuts)
+    const nb = applyOutline(b, a.shape ? shapes : null, cuts)
     s.commit(nb.pours?.length ? refillZones(nb).board : nb)
     const n = s.need(), bb = n.bbox, problems = [...placementProblems(n), ...cutTracks(n)]
     return {

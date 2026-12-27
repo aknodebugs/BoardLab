@@ -2,6 +2,7 @@
 // Bemaßungen. Ein Löser (Gauß-Newton mit kleinstmöglicher Bewegung) hält alle Abhängigkeiten ein; eine Rangprüfung
 // der Jacobi-Matrix sagt, welche Elemente vollständig bestimmt sind und ob eine neue Abhängigkeit die Skizze
 // überbestimmen würde. Koordinaten wie auf der Platine: mm, y nach unten.
+import { crossings } from './build'
 
 export interface SkPoint {
   id: number; x: number; y: number
@@ -101,8 +102,12 @@ function writeBack(s: Sketch, v: Vars, x: number[]): Sketch {
 }
 
 type P = { x: number; y: number }
-/** Gleichungen der Skizze als Funktion des Variablenvektors. extra: zusätzliche (z. B. Ziehen). */
-function residuals(s: Sketch, v: Vars, cons: SkConstraint[], extra?: (P: (id: number) => P, out: number[]) => void) {
+/** Gleichungen der Skizze als Funktion des Variablenvektors. extra: zusätzliche (z. B. Ziehen).
+ *  signed: Abstände und Winkel mit Vorzeichen (Seite wie beim ersten Aufruf). Der Betrag hat bei 0 keine Ableitung –
+ *  ein Maß, das gerade 0 ist, sähe sonst wie schon festgelegt aus, und der Löser käme nicht von der Stelle. */
+function residuals(s: Sketch, v: Vars, cons: SkConstraint[], extra?: (P: (id: number) => P, out: number[]) => void, signed = false) {
+  const side = new Map<string, number>()
+  const abs = (key: string, val: number) => { if (!signed) return Math.abs(val); let g = side.get(key); if (g === undefined) side.set(key, g = val < 0 ? -1 : 1); return g * val }
   const pts = new Map(s.points.map(p => [p.id, p]))
   const ents = new Map(s.entities.map(e => [e.id, e]))
   return (x: number[]): number[] => {
@@ -146,7 +151,7 @@ function residuals(s: Sketch, v: Vars, cons: SkConstraint[], extra?: (P: (id: nu
             out.push(cross(u, w) / (len(u) * len(w)))
             break
           }
-          if (e1.t === 'line' || e2.t === 'line') { const [l, k] = e1.t === 'line' ? [c.e1, c.e2] : [c.e2, c.e1]; out.push(Math.abs(lineDist(C(k), L(l))) - R(k)) }
+          if (e1.t === 'line' || e2.t === 'line') { const [l, k] = e1.t === 'line' ? [c.e1, c.e2] : [c.e2, c.e1]; out.push(abs(c.id + 't', lineDist(C(k), L(l))) - R(k)) }
           else { const d = Math.hypot(C(c.e1).x - C(c.e2).x, C(c.e1).y - C(c.e2).y); out.push(c.inner ? d - Math.abs(R(c.e1) - R(c.e2)) : d - (R(c.e1) + R(c.e2))) }
           break
         }
@@ -160,11 +165,14 @@ function residuals(s: Sketch, v: Vars, cons: SkConstraint[], extra?: (P: (id: nu
         case 'midpoint': { const l = L(c.l), p = P(c.p); out.push(p.x - (l.a.x + l.b.x) / 2, p.y - (l.a.y + l.b.y) / 2); break }
         case 'symmetric': { const l = L(c.l), p = P(c.p), q = P(c.q); const m = { x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 }; out.push(lineDist(m, l), dot({ x: q.x - p.x, y: q.y - p.y }, l.d) / len(l.d)); break }
         case 'fix': { const p = P(c.p); out.push(p.x - c.x, p.y - c.y); break }
-        case 'equalOffset': out.push(Math.abs(lineDist(P(c.p), L(c.l))) - Math.abs(lineDist(P(c.q), L(c.k)))); break
-        case 'distance': { const p = P(c.p), q = P(c.q); out.push((c.dir === 'h' ? Math.abs(q.x - p.x) : c.dir === 'v' ? Math.abs(q.y - p.y) : Math.hypot(q.x - p.x, q.y - p.y)) - c.v); break }
-        case 'pointLine': out.push(Math.abs(lineDist(P(c.p), L(c.l))) - c.v); break
+        case 'equalOffset': out.push(abs(c.id + 'p', lineDist(P(c.p), L(c.l))) - abs(c.id + 'q', lineDist(P(c.q), L(c.k)))); break
+        case 'distance': { const p = P(c.p), q = P(c.q); const flat = signed && c.dir === 'a' && !side.has(c.id + 'a') && Math.hypot(q.x - p.x, q.y - p.y) < 1e-9 ? 1 : 0
+          // zwei Punkte aufeinander: Die Richtung ist frei, also nach rechts auseinander
+          if (signed && c.dir === 'a' && !side.has(c.id + 'a')) side.set(c.id + 'a', flat)
+          out.push((c.dir === 'h' || side.get(c.id + 'a') ? abs(c.id + 'h', q.x - p.x) : c.dir === 'v' ? abs(c.id + 'v', q.y - p.y) : Math.hypot(q.x - p.x, q.y - p.y)) - c.v); break }
+        case 'pointLine': out.push(abs(c.id + 'p', lineDist(P(c.p), L(c.l))) - c.v); break
         case 'radius': out.push(R(c.e) - c.v); break
-        case 'angle': { const a = L(c.l1).d, b = L(c.l2).d; out.push(Math.atan2(Math.abs(cross(a, b)), dot(a, b)) - c.v * D2R); break }
+        case 'angle': { const a = L(c.l1).d, b = L(c.l2).d; const w = Math.atan2(abs(c.id + 'w', cross(a, b)), dot(a, b)); out.push((w < -Math.PI / 2 ? w + 2 * Math.PI : w) - c.v * D2R); break }
       }
     }
     extra?.(P, out)
@@ -257,6 +265,8 @@ export function solve(s: Sketch, keep = false): { sketch: Sketch; ok: boolean; e
   }
   const f = residuals(s, v, s.constraints)
   const r = gaussNewton(f, v.x)
+  // Maß gerade 0: mit Vorzeichen lösen, das Ergebnis muss die eigentlichen Gleichungen erfüllen
+  if (!r.ok) { const g = gaussNewton(residuals(s, v, s.constraints, undefined, true), v.x), e = maxAbs(f(g.x)); if (g.ok && e < 1e-6) return { sketch: writeBack(s, v, g.x), ok: true, err: e } }
   return { sketch: r.ok ? writeBack(s, v, r.x) : s, ok: r.ok, err: r.err }
 }
 
@@ -312,7 +322,7 @@ export interface SketchStatus {
 }
 
 export function status(s: Sketch): SketchStatus {
-  const v = varsOf(s), f = residuals(s, v, s.constraints), r0 = f(v.x), n = v.x.length
+  const v = varsOf(s), f = residuals(s, v, s.constraints, undefined, true), r0 = f(v.x), n = v.x.length
   const fixedPts = new Set(s.points.filter(p => p.proj).map(p => p.id)), fixedEnts = new Set<number>()
   if (!n) { for (const e of s.entities) fixedEnts.add(e.id); return { dof: 0, fixedPts, fixedEnts } }
   const J = r0.length ? jacobian(f, v.x, r0) : []
@@ -344,10 +354,10 @@ export function addConstraint(s: Sketch, c: NewConstraint, opts: { asDriven?: bo
   const id = s.next
   const cc = { ...c, id } as SkConstraint
   const before = varsOf(s)
-  const f0 = residuals(s, before, s.constraints), r0 = f0(before.x)
+  const f0 = residuals(s, before, s.constraints, undefined, true), r0 = f0(before.x)
   const rank0 = r0.length && before.x.length ? rref(jacobian(f0, before.x, r0), before.x.length).rank : 0
   const withC = { ...s, constraints: [...s.constraints, cc], next: id + 1 }
-  const f1 = residuals(withC, before, withC.constraints), r1 = f1(before.x)
+  const f1 = residuals(withC, before, withC.constraints, undefined, true), r1 = f1(before.x)
   const rank1 = r1.length && before.x.length ? rref(jacobian(f1, before.x, r1), before.x.length).rank : 0
   if (!(isDim(cc) && cc.driven) && rank1 <= rank0) {
     if (isDim(cc) && opts.asDriven) {
@@ -374,8 +384,13 @@ export function measure(s: Sketch, c: SkConstraint): number {
   }
 }
 
-/** Sollwert einer Bemaßung ändern und lösen. */
+/** Sollwert einer Bemaßung ändern und lösen. Kreuzt sich eine geschlossene Kontur danach selbst, wird das Maß abgelehnt. */
 export function setDimension(s: Sketch, id: number, v: number, show?: 'r' | 'd'): { sketch: Sketch; ok: boolean; why?: string } {
+  const r = moveDimension(s, id, v, show)
+  return r.ok && crossings(r.sketch) > crossings(s) ? { sketch: s, ok: false, why: `Mit ${String(Math.round(v * 1000) / 1000).replace('.', ',')} würde sich die Kontur selbst kreuzen. Maß oder Radien anpassen.` } : r
+}
+/** wie setDimension, aber ohne die Prüfung auf Kreuzungen – für mehrere Maße nacheinander, geprüft wird dann am Schluss */
+export function moveDimension(s: Sketch, id: number, v: number, show?: 'r' | 'd'): { sketch: Sketch; ok: boolean; why?: string } {
   const c = s.constraints.find(k => k.id === id)
   if (!c || !isDim(c)) return { sketch: s, ok: false, why: 'Keine Bemaßung.' }
   if (!(v > 0) && c.t !== 'angle') return { sketch: s, ok: false, why: 'Der Wert muss größer als 0 sein.' }

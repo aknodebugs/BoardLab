@@ -173,5 +173,23 @@ console.log('Kreismuster')
   ok(part.ok && part.sketch.entities.some(e => e.t === 'circle' && near(pt(part.sketch, e.c).y, 10, 1e-4) && near(pt(part.sketch, e.c).x, 0, 1e-4)), 'drei Exemplare über 90°: letztes bei 90°')
 }
 
+console.log('Unmögliche Versätze und Maße')
+{
+  const r = addRect(emptySketch(), { x: 0, y: 0 }, { x: 40, y: 30 })
+  const deep = offset(r.sketch, r.ents, -16)
+  ok(!deep.ok && deep.sketch === r.sketch && /zu groß/.test(deep.why ?? ''), `16 mm nach innen bei 40 × 30 abgelehnt: ${deep.why}`)
+  ok(offset(r.sketch, r.ents, -14.9).ok && offset(r.sketch, r.ents, 16).ok, '14,9 mm nach innen und 16 mm nach außen gehen')
+  let L = emptySketch(); const ids: number[] = []
+  for (const [x, y] of [[0, 0], [80, 0], [80, 25], [35, 25], [35, 60], [0, 60]]) { const p = addPoint(L, { x, y }); L = p.sketch; ids.push(p.id) }
+  const ents = ids.map((a, i) => { const e = addEntity(L, { t: 'line', a, b: ids[(i + 1) % 6] }); L = e.sketch; return e.id })
+  ok(!offset(L, ents, -20).ok && offset(L, ents, -10).ok, 'L-Form: 20 mm nach innen abgelehnt, 10 mm geht')
+  let s = r.sketch
+  const e0 = ent(s, r.ents[0]) as { a: number; b: number }, d = addConstraint(s, { t: 'distance', p: e0.a, q: e0.b, dir: 'a', v: 40, off: { x: 0, y: -5 } }); s = d.sketch
+  for (const i of r.ents) s = filletPoint(s, (ent(s, i) as { a: number }).a, 5).sketch
+  const slim = setDimension(s, d.id!, 8)
+  ok(!slim.ok && slim.sketch === s && /kreuzen/.test(slim.why ?? ''), `Breite 8 mm mit viermal R 5 abgelehnt: ${slim.why}`)
+  ok(setDimension(s, d.id!, 11).ok, 'Breite 11 mm geht')
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nSkizze ändern: alles in Ordnung')
 if (failed) process.exit(1)

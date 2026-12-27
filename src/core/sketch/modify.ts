@@ -3,6 +3,7 @@
 // neue Enden liegen „auf" der schneidenden Kurve, Spiegelbilder sind symmetrisch zur Achse, Kopien gleich groß,
 // Abstände eines Musters hängen an einem einzigen Maß.
 import type { Vec2 } from '../model'
+import { crossings } from './build'
 import { addConstraint, addEntity, addPoint, arcAngles, consRefs, ent, entPoints, isDim, pt, radiusOf, remove, solve, type NewConstraint, type SkConstraint, type SkEntity, type Sketch } from './sketch'
 
 type Line = Extract<SkEntity, { t: 'line' }>
@@ -271,6 +272,7 @@ export function offset(s: Sketch, ids: number[], d: number): ModResult {
   if (!ids.length) return fail(s, 'Erst Linien, Bögen oder Kreise wählen.')
   if (!(Math.abs(d) > 1e-6)) return fail(s, 'Abstand eingeben.')
   let sk = s, made = 0
+  const pairs: [SkEntity, number][] = []
   for (const ch of chains(s, ids)) {
     // Seite: bei geschlossenen Zügen nach außen
     let sign = 1
@@ -352,8 +354,16 @@ export function offset(s: Sketch, ids: number[], d: number): ModResult {
       if (s.constraints.some(c => c.t === 'tangent' && ((c.e1 === a && c.e2 === b) || (c.e1 === b && c.e2 === a)))) add({ t: 'tangent', e1: newIds[i], e2: newIds[j] })
     }
     made += newIds.length
+    ch.items.forEach((o, i) => pairs.push([o.e, newIds[i]]))
   }
-  return finish(s, sk, `${made} Element${made === 1 ? '' : 'e'} um ${nf(Math.abs(d))} mm versetzt${d < 0 ? ' (nach innen)' : ''}.`)
+  const r = finish(s, sk, `${made} Element${made === 1 ? '' : 'e'} um ${nf(Math.abs(d))} mm versetzt${d < 0 ? ' (nach innen)' : ''}.`)
+  // Zu weit versetzt: Eine Kante hätte sich umgedreht oder die Kontur kreuzt sich – dann bleibt nichts Brauchbares übrig
+  const turned = r.ok && pairs.some(([e, id]) => {
+    const f = ent(r.sketch, id)
+    if (e.t === 'line' && f?.t === 'line') return dot(sub(pt(s, e.b), pt(s, e.a)), sub(pt(r.sketch, f.b), pt(r.sketch, f.a))) <= 1e-9
+    return e.t === 'arc' && f?.t === 'arc' && Math.abs(arcAngles(s, e).sw - arcAngles(r.sketch, f).sw) > Math.PI
+  })
+  return turned || (r.ok && crossings(r.sketch) > crossings(s)) ? fail(s, `Der Versatz ${nf(Math.abs(d))} mm ist zu groß für diese Kontur – kleiner wählen oder die andere Seite.`) : r
 }
 
 // ---------------------------------------------------------------- Kopieren (Spiegeln, Muster)

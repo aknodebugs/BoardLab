@@ -3,7 +3,9 @@ import { addConstraint, addEntity, addPoint, drag, emptySketch, measure, parseVa
 import { addRect, filletPoint, loopCurves, outlineToSketch, profiles, projectBoard, sketchToGraphics, sketchToOutline } from '../src/core/sketch/build'
 import { roundedOutline } from '../src/core/edit/edit'
 import { importBoard } from '../src/core/importBoard'
-import type { Vec2 } from '../src/core/model'
+import { applyOutline, curvesOf } from '../src/core/edit/outlineShapes'
+import { chainLoops, distToLoop } from '../src/core/geom'
+import type { Board, Vec2 } from '../src/core/model'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -186,6 +188,42 @@ console.log('Platine: projizieren und Umriss')
   // offene Kontur
   const open = sketchToOutline(b, remove(t, { ents: [t.entities[0].id] }))
   ok(open.ok && /nicht geschlossen/.test(open.text), `offene Linien gemeldet: ${open.text}`)
+}
+
+console.log('Freie Formen bleiben, wie sie sind')
+{
+  const N = 160, form = (f: (t: number) => [number, number]): Vec2[] => Array.from({ length: N }, (_, i) => { const [x, y] = f(2 * Math.PI * i / N); return { x: +x.toFixed(4), y: +y.toFixed(4) } }).filter((p, i, l) => i === 0 || Math.hypot(p.x - l[i - 1].x, p.y - l[i - 1].y) > 0.1)
+  const forms: [string, Vec2[]][] = [
+    ['Herz', form(t => [32 * Math.sin(t) ** 3, -2 * (13 * Math.cos(t) - 5 * Math.cos(2 * t) - 2 * Math.cos(3 * t) - Math.cos(4 * t))])],
+    ['Bohne', form(t => { const r = 25 + 6 * Math.cos(2 * t) + 2 * Math.sin(3 * t); return [r * Math.cos(t), r * Math.sin(t)] })],
+    ['Tropfen', form(t => [30 * Math.cos(t), 20 * Math.sin(t) * Math.sin(t / 2) ** 1.5])],
+    ['fast rund', form(t => [40.2 * Math.cos(t), 39.8 * Math.sin(t)])]
+  ]
+  const apart = (a: Vec2[], b: Vec2[]) => Math.max(...a.map(p => distToLoop(p, b)), ...b.map(p => distToLoop(p, a)))
+  for (const [name, l] of forms) {
+    const xs = l.map(p => p.x), ys = l.map(p => p.y)
+    const b = { footprints: [], graphics: [], warnings: [], tracks: [], vias: [], nets: [''], outline: [l], bbox: { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) } } as unknown as Board
+    const back = sketchToOutline(b, outlineToSketch(b)), d = apart(l, back.board.outline[0]), e = apart(l, chainLoops(curvesOf(l))[0])
+    ok(back.ok && d < 0.05 && e < 0.05, `${name}: über die Skizze ${d.toFixed(3)} mm, als Bögen ${e.toFixed(3)} mm neben dem Umriss`)
+    const cut = applyOutline(b, null, [[{ t: 'circle', c: { x: 0, y: 0 }, r: 2, w: 0.1, fill: false }]])
+    ok(cut.outline.length === 2 && JSON.stringify(cut.outline[0]) === JSON.stringify(l), `${name}: nur ein Loch gesetzt, der Rand bleibt Punkt für Punkt`)
+  }
+}
+
+console.log('Maße, die gerade 0 sind')
+{
+  const P = (k: Sketch, x: number, y: number) => addPoint(k, { x, y })
+  const a = P(emptySketch(), 0, 0), b = P(a.sketch, 20, 0), l = addEntity(b.sketch, { t: 'line', a: a.id, b: b.id }), c = P(l.sketch, 10, 0)
+  const pl = addConstraint(c.sketch, { t: 'pointLine', p: c.id, l: l.id, v: 5, off }, { asDriven: true })
+  ok(pl.ok && !pl.driven && near(measure(pl.sketch, pl.sketch.constraints[0]), 5), 'Punkt liegt auf der Linie: Abstand 5 mm wird angenommen')
+  const q = P(l.sketch, 0, 10), h = addConstraint(q.sketch, { t: 'distance', p: a.id, q: q.id, dir: 'h', v: 5, off }, { asDriven: true })
+  ok(h.ok && !h.driven && near(measure(h.sketch, h.sketch.constraints[0]), 5), 'Punkte senkrecht übereinander: waagerechter Abstand 5 mm wird angenommen')
+  const z = P(l.sketch, 0, 0), y = addConstraint(z.sketch, { t: 'distance', p: a.id, q: z.id, dir: 'a', v: 5, off }, { asDriven: true })
+  ok(y.ok && !y.driven && near(measure(y.sketch, y.sketch.constraints[0]), 5), 'zwei Punkte aufeinander: Abstand 5 mm wird angenommen')
+  const e = P(q.sketch, 20, 10), k = addEntity(e.sketch, { t: 'line', a: q.id, b: e.id }), w = addConstraint(k.sketch, { t: 'angle', l1: l.id, l2: k.id, v: 30, off }, { asDriven: true })
+  ok(w.ok && !w.driven && near(measure(w.sketch, w.sketch.constraints[0]), 30, 1e-4), 'parallele Linien: Winkel 30° wird angenommen')
+  const twice = addConstraint(pl.sketch, { t: 'pointLine', p: c.id, l: l.id, v: 6, off })
+  ok(!twice.ok && /überbestimmen/.test(twice.why ?? ''), 'zweites Maß an derselben Stelle bleibt überbestimmt')
 }
 
 console.log('Messen')
