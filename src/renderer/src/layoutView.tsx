@@ -10,7 +10,7 @@ import type { Board, Vec2 } from '@core/model'
 import { padOutline, pointInPoly } from '@core/geom'
 import { DrcList, RulesEditor } from './rulesPanel'
 import { AutoRouter } from './routePanel'
-import { refillZones } from '@core/edit/pour'
+import { pourNote, refillZones } from '@core/edit/pour'
 import { refPrefixFor, type LibFootprint } from '@core/library/kicadLib'
 import { cornerInfo } from '@core/edit/fillet'
 import { addCutout, addPour, flipFootprint, insertOutlinePoint, moveItems, moveOutlinePoint, newPour, outlineAt, pourAt, removeOutlinePoint, removePour, setOutline, addNet, nextRef, placeFootprint, setPadNet, addTracks, addVia, corner45, removeItems, rotateFootprint, samePick, snapAt, trackPath, trackRun, usualVia, usualWidth, adoptNet, freeNetName, type Pick } from '@core/edit/edit'
@@ -367,7 +367,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   const finishDraft = () => {
     if (!draft) return
     if (draft.length < 3) { setDraft(null); return }
-    if (tool === 'pour') { const nb = addPour(board, newPour(board, active, pourNet, draft)); onChange(fill(nb)); setSelPour(nb.pours!.length - 1) }
+    if (tool === 'pour') { const nb = fill(addPour(board, newPour(board, active, pourNet, draft))); onChange(nb); setSelPour(nb.pours!.length - 1); setMsg(pourNote(nb, nb.pours!.length - 1)) }
     else if (tool === 'outline') commit(setOutline(board, draft))
     else if (tool === 'cutout') commit(addCutout(board, draft))
     setDraft(null); setTool(tool === 'pour' ? 'select' : 'outline')

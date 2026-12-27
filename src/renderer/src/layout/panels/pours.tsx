@@ -1,8 +1,9 @@
 // Layout-Editor, Seitenleiste: Kupferflächen – neue Fläche, ganze Lage, Eigenschaften der gewählten Fläche und Neufüllen
-import type { ReactNode } from 'react'
+import { useMemo, type ReactNode } from 'react'
 import type { Board } from '@core/model'
 import type { Pick } from '@core/edit/edit'
 import { addPour, newPour, rectOutline, updatePour } from '@core/edit/edit'
+import { pourNote } from '@core/edit/pour'
 import { layerName } from '../../util'
 import { layerColor, type Tool } from '../geo'
 import { num } from '../fields'
@@ -13,6 +14,7 @@ export function PourPanel({ board, onChange, fill, refill, tool, pickTool, activ
   canFill: boolean; autoFill: boolean; setAutoFill(b: boolean): void; fillInfo: string; netName(n: number): string; netOptions: ReactNode
 }) {
   const pr = selPour >= 0 ? board.pours?.[selPour] ?? null : null
+  const note = useMemo(() => pr && (autoFill || !board.edited) ? pourNote(board, selPour) : '', [board, selPour, pr, autoFill])
   const pourAll = () => {
     const o = board.outline[0]; if (!o || !Number.isFinite(board.bbox.minX)) return
     const nb = addPour(board, newPour(board, active, pourNet, rectOutline(board.bbox.minX, board.bbox.minY, board.bbox.maxX - board.bbox.minX, board.bbox.maxY - board.bbox.minY)))
@@ -34,6 +36,7 @@ export function PourPanel({ board, onChange, fill, refill, tool, pickTool, activ
       <label className="field"><span>Pads anschließen</span><select value={pr.connect === 'relief' && pr.connectSmd === 'solid' ? 'thru' : pr.connect} onChange={e => refill(updatePour(board, selPour, e.target.value === 'thru' ? { connect: 'relief', connectSmd: 'solid' } : { connect: e.target.value as 'relief' | 'solid' | 'none', connectSmd: undefined }))}><option value="relief">mit Wärmefallen</option><option value="thru">Wärmefallen nur an Durchsteckpads</option><option value="solid">vollflächig</option><option value="none">gar nicht</option></select></label>
       <label className="field"><span>Vorrang</span><span className="pair">{num(pr.priority, v => refill(updatePour(board, selPour, { priority: v })), 0, 1)}<em>höher füllt zuerst</em></span></label>
       <label className="check line"><input type="checkbox" checked={pr.removeIslands} onChange={e => refill(updatePour(board, selPour, { removeIslands: e.target.checked }))} />Inseln ohne Anschluss entfernen</label>
+      {note && <div className="advice">{note}</div>}
       <button className="wide" onClick={del}>Fläche löschen</button>
     </div>}
     {canFill ? <>

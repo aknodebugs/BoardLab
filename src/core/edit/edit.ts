@@ -440,10 +440,16 @@ export const removeCutout = (b: Board, i: number): Board => i > 0 && b.outline[i
 
 // ---------- Kupferflächen ----------
 
+/** Vorrang für eine neue Fläche: über jeder größeren Fläche eines anderen Netzes, in die sie gezeichnet wird – sonst füllte die ältere zuerst und die neue bliebe leer */
+function pourRank(b: Board, layer: string, net: number, outline: Vec2[]): number {
+  const size = (l: Vec2[]) => { let s = 0; for (let i = 0, j = l.length - 1; i < l.length; j = i++) s += l[j].x * l[i].y - l[i].x * l[j].y; return Math.abs(s / 2) }
+  const own = size(outline), meet = (q: Vec2[]) => outline.some(p => pointInPoly(p.x, p.y, q)) || q.some(p => pointInPoly(p.x, p.y, outline))
+  return Math.max(0, ...(b.pours ?? []).filter(q => q.layer === layer && q.net !== net && q.outline.length >= 3 && size(q.outline) > own && meet(q.outline)).map(q => q.priority + 1))
+}
 /** Übliche Vorgaben für eine neue Kupferfläche. */
 export function newPour(b: Board, layer: string, net: number, outline: Vec2[]): Pour {
   const c = Math.max(0.2, b.rules?.clearance ?? 0.2)
-  return { layer, net, outline, clearance: c, edgeClearance: Math.max(0.3, b.rules?.edge ?? 0.3), minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.4, removeIslands: true, priority: 0 }
+  return { layer, net, outline, clearance: c, edgeClearance: Math.max(0.3, b.rules?.edge ?? 0.3), minWidth: 0.2, connect: 'relief', thermalGap: 0.25, spokeWidth: 0.4, removeIslands: true, priority: pourRank(b, layer, net, outline) }
 }
 export const addPour = (b: Board, pour: Pour): Board => pour.outline.length >= 3 ? { ...b, pours: [...(b.pours ?? []), pour], edited: true } : b
 export function updatePour(b: Board, i: number, p: Partial<Pour>): Board {

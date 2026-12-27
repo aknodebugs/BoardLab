@@ -880,7 +880,7 @@ export const TOPICS: HelpTopic[] = [
     id: 'layout-pour', title: 'Kupferflächen und Vias', group: 'Layout',
     summary: 'Masseflächen zeichnen oder über die ganze Platine gießen; Vias verbinden die Lagen.',
     body: [
-      { steps: ['Werkzeug **Fläche**. Rechts Netz (meist GND) und Lage wählen.', '**Ganze Lage** legt die Fläche über die ganze Platine – oder die Ecken einzeln anklicken und mit Doppelklick schließen.', 'Die Fläche hält von selbst Abstand zu fremdem Kupfer und füllt sich nach jeder Änderung neu.', 'Werkzeug **Via**: Klick auf eine Bahn, ein Pad oder in eine Fläche setzt eine Durchkontaktierung.'] },
+      { steps: ['Werkzeug **Fläche**. Rechts Netz (meist GND) und Lage wählen.', '**Ganze Lage** legt die Fläche über die ganze Platine – oder die Ecken einzeln anklicken und mit Doppelklick schließen.', 'Die Fläche hält von selbst Abstand zu fremdem Kupfer und füllt sich nach jeder Änderung neu.', 'Eine kleine Fläche, die du in eine größere eines anderen Netzes zeichnest, füllt zuerst; unter **Vorrang** lässt sich das ändern. Bleibt eine Fläche leer, steht dort der Grund.', 'Werkzeug **Via**: Klick auf eine Bahn, ein Pad oder in eine Fläche setzt eine Durchkontaktierung.'] },
       { tip: 'Eine durchgehende Massefläche auf der Unterseite ist der einfachste Weg zu einer ruhigen Platine. Unter „Feinschliff → Via-Stitching" verbindet BoardLab Flächen auf zwei Lagen im Raster.' }
     ],
     see: ['layout-finish', 'layout-labels', 'emc']

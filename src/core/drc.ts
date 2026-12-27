@@ -11,7 +11,7 @@ import { moreOutlines, selfCross } from './contour'
 import { classesWithoutNet, crossClearance, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
 import { missingChars, textLines } from './export/strokeFont'
 import { padsWithoutPaste } from './export/paste'
-import { fillInside } from './edit/pour'
+import { fillInside, whyNoSpoke } from './edit/pour'
 import { restoreRings } from './edit/barrels'
 import { mainsChecks } from './safety/mains'
 import { splitWaived, type Waived } from './review/waivers'
@@ -298,6 +298,23 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   for (const [i, f] of fine) out.push({ kind: 'clearance', severity: 'warn', text: `${fpName(board.footprints[i])}: ${f.n === 1 ? 'ein Abstand' : f.n + ' Abstände'} unter der Netzregel (kleinster ${mm(f.gap)} mm, Regel ${mm(f.need)} mm). Am Pad ist ein eigener Abstand von ${mm(f.own)} mm hinterlegt, deshalb kein Fehler.`, at: f.at, layer: f.layer, value: f.gap, limit: f.need, refs: [board.footprints[i].ref] })
   if (tight.n) out.push({ kind: 'clearance', severity: 'warn', text: `${tight.n === 1 ? 'Ein Abstand ist' : tight.n + ' Abstände sind'} nach den eigenen Regeln erlaubt, aber enger, als der Fertiger zusagt (${mm(fab.space)} mm) – ${tight.n === 1 ? '' : 'der kleinste '}${mm(tight.gap)} mm: ${tight.what}.`, at: tight.at, layer: tight.layer, value: tight.gap, limit: fab.space, underFab: true })
   for (const a of airwires) out.push({ kind: 'open', severity: 'error', text: Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y) < 0.05 ? `${netName(a.net)}: Lagenwechsel ohne Via – die Enden liegen übereinander, sind aber nicht verbunden` : `${netName(a.net)}: ${mm(Math.hypot(a.a.x - a.b.x, a.a.y - a.b.y), 1)} mm nicht verbunden`, at: { x: (a.a.x + a.b.x) / 2, y: (a.a.y + a.b.y) / 2 } })
+
+  // Pad mitten in der Fläche seines Netzes und doch lose: Ohne den Grund bleibt die offene Verbindung ein Rätsel
+  if (airwires.length && board.pours?.length) {
+    const open = new Set(airwires.map(a => a.net)), root = copper.owners.map((_, i) => i), find = (i: number): number => { while (root[i] !== i) i = root[i] = root[root[i]]; return i }
+    for (const p of copper.pairs) if (p.gap <= 1e-3 && copper.owners[p.a].net === copper.owners[p.b].net) root[find(p.a)] = find(p.b)
+    // gehalten ist, was an einer Bahn, einem Via oder am größten Flächenstück des Netzes hängt; ein Flächenrest zwischen den Pads zählt nicht
+    const held = new Set<number>(), main = new Map<number, { i: number; a: number }>()
+    copper.owners.forEach((o, i) => {
+      if (o.kind === 'track' || o.kind === 'via') held.add(find(i))
+      if (o.kind !== 'zone') return
+      const a = (o.box[2] - o.box[0]) * (o.box[3] - o.box[1]), m = main.get(o.net); if (!m || a > m.a) main.set(o.net, { i, a })
+    })
+    for (const m of main.values()) held.add(find(m.i))
+    const loose = new Map<string, { f: Footprint; p: Pad }[]>()
+    copper.owners.forEach((o, i) => { if (o.kind !== 'pad' || !open.has(o.net) || held.has(find(i)) || o.link !== undefined) return; const f = board.footprints[o.i], p = f.pads[o.j], why = whyNoSpoke(board, p); if (why) loose.set(why, [...(loose.get(why) ?? []), { f, p }]) })
+    for (const [why, l] of loose) out.push({ kind: 'open', severity: 'warn', at: l[0].p.at, refs: [...new Set(l.map(x => x.f.ref))], text: `${l.slice(0, 4).map(x => `${fpName(x.f)} Pad ${x.p.num || '?'}`).join(', ')}${l.length > 4 ? ` und ${l.length - 4} weitere` : ''} (${netName(l[0].p.net)}) ${l.length === 1 ? 'liegt' : 'liegen'} in der Kupferfläche, ${l.length === 1 ? 'ist' : 'sind'} aber nicht angebunden. ${why}` })
+  }
 
   out.push(...mainsChecks(board))
 

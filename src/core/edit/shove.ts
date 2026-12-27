@@ -51,6 +51,16 @@ export function octHull(a: Vec2, b: Vec2, r: number): Vec2[] {
   return hull(pts)
 }
 
+/**
+ * Achteckige Hülle: das kleinste Vieleck um die Punkte, dessen Kanten alle in 45°-Schritten laufen. Die konvexe Hülle über
+ * mehrere Schläuche hätte zwischen zwei nur wenig versetzten Stücken eine schiefe Kante, und die geschobene Bahn läge schief.
+ */
+export function octWrap(pts: Vec2[]): Vec2[] {
+  const n = Array.from({ length: 8 }, (_, k) => ({ x: Math.cos(k * Math.PI / 4), y: Math.sin(k * Math.PI / 4) })), h = n.map(q => Math.max(...pts.map(p => p.x * q.x + p.y * q.y)))
+  const v = n.map((a, k) => { const b = n[(k + 1) % 8], c = h[k], d = h[(k + 1) % 8], den = a.x * b.y - a.y * b.x; return { x: (c * b.y - d * a.y) / den, y: (a.x * d - b.x * c) / den } })
+  return v.filter((p, k) => d2(p, v[(k + 7) % 8]) > 1e-6)
+}
+
 /** Schnitt zweier Strecken als Parameter (t auf ab, u auf cd) oder null. */
 function inter(a: Vec2, b: Vec2, c: Vec2, d: Vec2): { t: number; u: number } | null {
   const rx = b.x - a.x, ry = b.y - a.y, sx = d.x - c.x, sy = d.y - c.y, den = rx * sy - ry * sx
@@ -206,7 +216,7 @@ export function shoveRoute(board: Board, route: ShoveRoute, o: ShoveOptions = {}
       let w = Math.max(...old.filter(u => hitSegs.some(s => segSeg(s.a, s.b, u.a, u.b).d < s.w / 2 + u.w / 2 + c - EPS)).map(u => u.w))
       let d: ReturnType<typeof detour> = null
       for (let k2 = 0; k2 < 4; k2++) {
-        d = detour(run.pts, hull(hitSegs.flatMap(s => octHull(s.a, s.b, s.w / 2 + w / 2 + c + 0.002))), { a: hitSegs[0].a, b: hitSegs[hitSegs.length - 1].b })
+        d = detour(run.pts, octWrap(hitSegs.flatMap(s => octHull(s.a, s.b, s.w / 2 + w / 2 + c + 0.002))), { a: hitSegs[0].a, b: hitSegs[hitSegs.length - 1].b })
         if (!d) return fail('Bahn hängt direkt an einem Pad oder Via neben der neuen Bahn')
         const wide = Math.max(...old.slice(d.from, d.to + 1).map(u => u.w)); if (wide <= w + 1e-9) break
         w = wide
