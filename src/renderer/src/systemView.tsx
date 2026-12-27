@@ -32,12 +32,16 @@ const restore = (): Doc => { try { const d = JSON.parse(recall(KEEP) ?? '') as D
 /** Baut eine Platine samt ihrer 3D-Modelle und übergibt sie der Szene; erst mit erzeugten Körpern, dann einmal mit allen Modellen */
 /** Ergebnisse der Modellsuche je Bauteiltyp, für alle Platinen und solange BoardLab läuft */
 const autoKnown = new Map<string, AutoModel>()
-function BoardBody({ id, board: raw, path, lib, scene, onReady }: { id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string): void }) {
-  const [rev, setRev] = useState(0), [store] = useState(() => new ModelStore(() => setRev(r => r + 1))), built = useRef<{ raw: Board; n: number } | null>(null)
+/** Eine Platine nach der anderen suchen: Alle zugleich bremst EasyEDA sofort aus */
+let searching: Promise<unknown> = Promise.resolve()
+/** Was am Netz scheiterte, darf erneut gesucht werden */
+const forgetFailed = () => { for (const [k, v] of autoKnown) if (v.retry) autoKnown.delete(k) }
+function BoardBody({ id, board: raw, path, lib, scene, onReady, again }: { /** zählt „Erneut suchen“ */ again: number; id: string; board: Board; path: string; lib: Record<string, LibraryModel>; scene: SystemScene; onReady(id: string, stand: string, halted?: boolean): void }) {
+  const [rev, setRev] = useState(0), [store] = useState(() => new ModelStore(() => setRev(r => r + 1))), built = useRef<{ raw: Board; again: number; n: number } | null>(null)
   useEffect(() => () => store.dispose(), [store])
   // Modelle, die nur die Suche kennt, gelten hier für die Anzeige; in die Datei der Platine schreibt der Verbund nichts.
   // stage: 0 = Suche läuft, 1 = die schnellen Treffer sind da, 2 = Suche zu Ende. Jede Stufe baut die Platine höchstens einmal neu
-  const [stage, setStage] = useState({ raw, n: 0 }), at = stage.raw === raw ? stage.n : 0
+  const [stage, setStage] = useState({ raw, again, n: 0 }), at = stage.raw === raw && stage.again === again ? stage.n : 0
   const rawPlan = useMemo(() => planModels(raw, store.have, f => libraryPlacement(f, lib)), [raw, lib, store, rev]) // eslint-disable-line react-hooks/exhaustive-deps
   // Gesucht wird erst, wenn feststeht, welche genannten Modelldateien es hier nicht gibt
   const settled = !rawPlan.parts.some(p => p.open), bare = settled ? rawPlan.parts.filter(p => !p.use.length).map(p => p.f) : [], bareKey = bare.map(f => f.ref).join()
@@ -45,24 +49,24 @@ function BoardBody({ id, board: raw, path, lib, scene, onReady }: { id: string; 
   useEffect(() => {
     if (!settled) return
     let on = true
-    const step = (n: number) => { if (on) setStage(s => s.raw === raw && s.n >= n ? s : { raw, n }) }, cands = bare.filter(f => !f.dnp && !f.drawn && wantsModel(f) && !autoKnown.has(autoKey(f)))
+    const step = (n: number) => { if (on) setStage(s => s.raw === raw && s.again === again && s.n >= n ? s : { raw, again, n }) }, cands = bare.filter(f => !f.dnp && !f.drawn && wantsModel(f) && !autoKnown.has(autoKey(f)))
     if (!cands.length) { step(2); return }
-    void findModels(cands, autoKnown, { isStale: () => !on, onResult: l => { for (const [k, v] of l) autoKnown.set(k, v); step(1) } }).catch(() => { /* ohne Netz bleiben Platzhalter, die Karte zählt sie */ }).finally(() => step(2))
+    const job = searching.then(() => on ? findModels(cands, autoKnown, { isStale: () => !on, onResult: l => { for (const [k, v] of l) autoKnown.set(k, v); step(1) } }) : undefined).catch(() => { /* ohne Netz bleiben Platzhalter, die Karte zählt sie */ }).finally(() => step(2)); searching = job
     return () => { on = false }
-  }, [raw, settled]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [raw, settled, again]) // eslint-disable-line react-hooks/exhaustive-deps
   const plan = useMemo(() => planModels(board, store.have, f => libraryPlacement(f, lib)), [board, lib, store, rev]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { store.want(rawPlan.want.values(), { board: raw, lib, base: path }); store.want(plan.want.values(), { board, lib, base: path }) }, [plan, rawPlan]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     // fertig ist eine Stufe erst, wenn ihre Modelle eingelesen sind
     const n = plan.parts.some(p => p.open) || store.count('fetch', 'read') ? 0 : at, full = n === 2
-    if (built.current?.raw === raw && built.current.n >= n) return
-    built.current = { raw, n }
+    if (built.current?.raw === raw && built.current.again === again && built.current.n >= n) return
+    built.current = { raw, again, n }
     const el = document.createElement('div'); el.style.cssText = 'position:fixed;left:-4000px;top:0;width:1100px;height:800px;visibility:hidden'; document.body.appendChild(el)
     try {
       const v = new Viewer(el), meshes = new Map([...store.files].flatMap(([k, f]): [string, StepMeshData[]][] => f.state === 'ok' ? [[k, f.meshes!]] : [])), sum = modelSummary(plan, autoKnown, store.files, false)
       v.setBoard(board, styleOf(board.look))
       v.setModels([...plan.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...plan.loose], meshes); v.setBare(sum.bare)
-      scene.set(id, v.take()); onReady(id, full ? standCount(sum).text : 'Suche und lade 3D-Modelle …')
+      scene.set(id, v.take()); onReady(id, full ? standCount(sum).text : 'Suche und lade 3D-Modelle …', full && plan.parts.some(p => !p.use.length && !p.f.dnp && autoKnown.get(autoKey(p.f))?.retry))
     } finally { el.remove() }
   }, [raw, board, plan, rev, at]) // eslint-disable-line react-hooks/exhaustive-deps
   return null
@@ -94,7 +98,7 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
   const lay = useMemo<Layout>(() => layoutSystem(shown, boards), [shown, boards])
 
   // ---------- Szene ----------
-  useEffect(() => { const s = new SystemScene(host.current!); setScene(s); root.current?.focus({ preventScroll: true }); return () => { setScene(null); s.dispose() } }, [])
+  useEffect(() => { forgetFailed(); const s = new SystemScene(host.current!); setScene(s); root.current?.focus({ preventScroll: true }); return () => { setScene(null); s.dispose() } }, [])
   useEffect(() => { if (!scene) return; scene.onPick = setPick; scene.pick(pick) }, [scene, pick, bodies])
   useEffect(() => {
     if (!scene) return
@@ -105,7 +109,8 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
   const count = useRef(0)
   useEffect(() => { if (scene && bodies && [...boards.keys()].every(id => scene.has(id)) && count.current !== boards.size) { count.current = boards.size; scene.fit() } }, [scene, bodies, boards])
   useEffect(() => { if (scene) for (const id of Object.keys(stand)) if (!boards.has(id)) scene.drop(id) }, [scene, boards, stand])
-  const ready = useCallback((id: string, s: string) => { setStand(x => ({ ...x, [id]: s })); setBodies(n => n + 1) }, [])
+  const [halted, setHalted] = useState<Record<string, boolean>>({}), [again, setAgain] = useState(0)
+  const ready = useCallback((id: string, s: string, h = false) => { setStand(x => ({ ...x, [id]: s })); setHalted(x => ({ ...x, [id]: h })); setBodies(n => n + 1) }, [])
 
   // ---------- Bearbeiten ----------
   const put = (p: string, name: string, b: Board | null) => {
@@ -168,6 +173,7 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
         <h2>Platinen</h2>
         {sys.boards.map(b => <BoardCard key={b.id} b={b} on={pick === b.id} pick={() => setPick(b.id)} board={boards.get(b.id)} error={!boards.has(b.id) ? read[b.path]?.error : undefined} live={same(b.path, openPath)} held={lay.held.has(b.id)} pose={lay.poses.get(b.id) ?? b.pose} stand={stand[b.id]}
           setPose={p => setPose(b.id, p)} swap={() => void swap(b.id)} remove={() => { setPick(null); edit({ ...sys, boards: sys.boards.filter(x => x.id !== b.id).map(x => lay.held.has(x.id) ? { ...x, pose: lay.poses.get(x.id)! } : x), plugs: sys.plugs.filter(p => p.a.board !== b.id && p.b.board !== b.id) }) }} />)}
+        {sys.boards.some(b => halted[b.id]) && <p className="hint warn">Die Suche nach 3D-Modellen kam nicht bis zum Ende: EasyEDA bremst oder ist nicht erreichbar. <button className="link" onClick={() => { forgetFailed(); setHalted({}); setAgain(n => n + 1) }}>Erneut suchen</button></p>}
         <button className="wide" onClick={() => void add()}>Platine hinzufügen …</button>
         {open && openPath && !sys.boards.some(b => same(b.path, openPath)) && <button className="wide" onClick={() => void addOpen()}>Offene Platine „{open.name}“ hinzufügen</button>}
         {open && !openPath && <p className="hint">Die offene Platine erst speichern, dann lässt sie sich hinzufügen.</p>}
@@ -177,7 +183,7 @@ export function SystemView({ open, openPath, lib, onClose }: { /** im Hauptfenst
         <NewPlug sys={sys} boards={boards} pick={pick} name={name} add={p => { edit({ ...sys, plugs: [...sys.plugs, p] }); count.current = 0; setBodies(n => n + 1) }} />
       </aside>
     </div>
-    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} />)}
+    {scene && sys.boards.map(b => boards.has(b.id) && <BoardBody key={b.id + b.path} id={b.id} board={boards.get(b.id)!} path={b.path} lib={lib} scene={scene} onReady={ready} again={again} />)}
   </div></div>
 }
 
