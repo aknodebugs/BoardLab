@@ -16,8 +16,10 @@ if not defined EV (
 set "RT=%LOCALAPPDATA%\BoardLab\electron-%EV%"
 if not exist "%RT%\electron.exe" (
   echo Richte Laufzeit ein ...
+  rem Seit Electron 42 laedt npm install die Laufzeit nicht mehr mit
+  if not exist "node_modules\electron\dist\electron.exe" call npx --no-install install-electron
   if not exist "node_modules\electron\dist\electron.exe" (
-    echo Electron-Laufzeit fehlt. Bitte "npm install" im Projektordner ausfuehren.
+    echo Electron-Laufzeit fehlt. Bitte "npx install-electron" im Projektordner ausfuehren.
     pause
     exit /b 1
   )

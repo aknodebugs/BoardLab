@@ -95,14 +95,14 @@ const s = "import { l } from 'text'"
     const at = join(dir, 'start mit leer'), local = join(at, 'lokal'), bat = readFileSync(join(root, 'BoardLab starten.bat'), 'utf8')
     ok(!/electron-\d/.test(bat), 'keine feste Electron-Version')
     // der Start selbst nur als Text, der Bau als Meldung
-    put('start mit leer/BoardLab starten.bat', bat.replace(/\r?\n/g, '\r\n').replace(/^start "" /m, 'echo STARTE ').replace(/call npm /g, 'echo NPM '))
+    put('start mit leer/BoardLab starten.bat', bat.replace(/\r?\n/g, '\r\n').replace(/^start "" /m, 'echo STARTE ').replace(/call npm /g, 'echo NPM ').replace(/call npx /g, 'echo NPX '))
     put('start mit leer/tools/build-stale.mjs', 'process.exit(0)'); put('start mit leer/out/main/index.js', 'x')
     const start = () => { const r = spawnSync(systemExe('cmd.exe'), ['/d', '/s', '/c', `""${join(at, 'BoardLab starten.bat')}""`], { cwd: at, env: { ...process.env, LOCALAPPDATA: local }, windowsVerbatimArguments: true, input: '\r\n', encoding: 'utf8', timeout: 30000, windowsHide: true }); return `${r.status} ${r.stdout}` }
     put('start mit leer/node_modules/x', '')
     ok(/^1 Electron fehlt/.test(start()), 'ohne Electron: Meldung statt Fehlstart')
     put('start mit leer/node_modules/electron/package.json', JSON.stringify({ main: 'index.js', name: 'electron', repository: 'https://github.com/electron/electron', version: '98.7.6', scripts: {} }, null, 2))
     const none = start()
-    ok(/Electron-Laufzeit fehlt/.test(none) && !/STARTE/.test(none), 'Laufzeit nicht geladen: Meldung statt Fehlstart')
+    ok(/NPX .*install-electron/.test(none) && /Electron-Laufzeit fehlt/.test(none) && !/STARTE/.test(none), 'Laufzeit nicht geladen: erst nachladen, sonst Meldung statt Fehlstart')
     put('start mit leer/node_modules/electron/dist/electron.exe', 'neu'); put('start mit leer/lokal/BoardLab/electron-33.4.11/electron.exe', 'alt')
     const first = start()
     ok(first.includes(`STARTE "${join(local, 'BoardLab', 'electron-98.7.6', 'electron.exe')}"`) && readFileSync(join(local, 'BoardLab', 'electron-98.7.6', 'electron.exe'), 'utf8') === 'neu', 'neue Electron-Version: eigene Laufzeit, nicht die alte')
