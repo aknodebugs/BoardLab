@@ -67,6 +67,20 @@ console.log('Prüfungen')
   ok(r.errors + r.warnings === r.violations.length && drcSummary(r).length >= 5, `Zusammenfassung: ${drcSummary(r).map(s => `${s.label} ${s.errors + s.warnings}`).join(', ')}`)
 }
 
+console.log('Bestückungsdruck: Zeichnungen der Bibliothek in einer Zeile')
+{
+  // fünf gleiche Teile, deren gezeichneter Rahmen über die eigenen Pads läuft; bei R5 steht dazu der Bezeichner auf dem Pad, bei R4 auf dem Pad von R3
+  const make = (n: number, words: boolean) => {
+    const b = base(), text = (t: string, x: number, y: number) => ({ layer: 'F.SilkS', text: t, at: { x, y }, rot: 0, size: 1, thickness: 0.15, mirror: false })
+    for (let i = 1; i <= n; i++) { const x = -1 + i * 4.5, f = fp(`R${i}`, [smd('1', x - 0.8, 10, 1), smd('2', x + 0.8, 10, 2)]); f.graphics.push({ layer: 'F.SilkS', shape: { t: 'line', a: { x: x - 1, y: 10 }, b: { x: x + 1, y: 10 }, w: 0.15 } }); if (words && i === 5) f.texts.push(text('R5', x - 0.8, 10)); if (words && i === 4) f.texts.push(text('R4', x - 4.5 + 0.8, 10)); b.footprints.push(f) }
+    return runDrc(b).violations.filter(v => v.kind === 'silk')
+  }
+  const five = make(5, false), three = make(3, false), mixed = make(6, true)
+  ok(five.length === 1 && /Bei 5 Bauteilen .*bei 5 davon liegt sie darauf \(R1, R2, R3, R4, R5\)/.test(five[0].text) && five[0].refs!.length === 5 && !five[0].labels, `fünf Teile: eine Zeile – ${five[0]?.text}`)
+  ok(three.length === 3 && three.every(v => /liegt auf 2 Pads/.test(v.text)), 'bis drei Teile stehen einzeln')
+  ok(mixed.length === 3 && mixed.filter(v => v.labels).map(v => `${v.refs}<${v.labels}`).sort().join() === 'R3<R4,R5<R5', `Bezeichner auf Pads bleiben einzeln: ${mixed.map(v => v.text).join(' | ')}`)
+}
+
 console.log('Kupfer ohne Netz: Zeichnungen, Texte, Flächen')
 {
   const tr = (y: number, net: number, x0 = 5, x1 = 15, w = 0.2) => ({ layer: 'F.Cu', a: { x: x0, y }, b: { x: x1, y }, w, net })
@@ -194,6 +208,24 @@ console.log('Bauteilkollision an gedrehten Höfen')
     const at = (x: number, y: number) => { const b = base(); b.footprints = [part('U1', T, deg), part('C1', box(x, y), deg)]; return count(b, 'overlap') }
     ok(at(3.5, 0) === 0 && at(2.5, 0) === 1, `${deg}°: freie Ecke neben dem T ist frei, im Steg wird gemeldet`)
   }
+}
+
+console.log('Pads ohne Ring auf Innenlagen')
+{
+  // Durchsteckpad A, dessen Ring auf In1 fehlt; die gespeicherte Fläche von B geht über die Bohrung: Kurzschluss an der Hülse
+  const thru: Pad = { ...smd('1', 10, 10, 1, 1.7, 1.7), type: 'thru', shape: 'circle', drill: { d: 1 }, layers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu', 'F.Mask', 'B.Mask'] }
+  const sq = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }]
+  const plane = (pad: Pad, hole?: number): Board => {
+    const b = base(); b.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; b.footprints = [fp('J1', [pad])]
+    b.pours = [{ layer: 'In1.Cu', net: 2, outline: sq(2, 2, 38, 28), clearance: 0.2, edgeClearance: 0.3, minWidth: 0.25, connect: 'relief', thermalGap: 0.5, spokeWidth: 0.5, removeIslands: true, priority: 0 }]
+    b.zones = [{ layer: 'In1.Cu', net: 2, polys: [sq(2, 2, 38, 28)], ...(hole ? { holes: [[sq(10 - hole, 10 - hole, 10 + hole, 10 + hole)]] } : {}), filled: true, pour: 0 }]
+    return b
+  }
+  const shorts = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'short')
+  const bare = { ...thru, layers: ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask'], bare: ['In1.Cu', 'In2.Cu'] }, a = shorts(plane(thru)), c = shorts(plane(bare)), slot = shorts(plane({ ...bare, size: { x: 3, y: 1.7 }, drill: { d: 1, w: 2 } }))
+  ok(a.length === 1 && c.length === 1 && c[0].text === a[0].text && /gespeicherten Füllung/.test(c[0].text), `Fläche über der Bohrung ist mit und ohne Ring derselbe Kurzschluss: ${c[0]?.text.slice(0, 60)}`)
+  ok(slot.length === 1, 'ebenso beim Langloch')
+  ok(!shorts(plane(bare, 1)).length, 'ausgesparte Bohrung: kein Kurzschluss')
 }
 
 console.log(failed ? `\n${failed} Fehler` : '\nAlle DRC-Tests bestanden')

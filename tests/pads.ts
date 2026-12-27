@@ -258,7 +258,7 @@ ok(near(r.clearance, 0.2) && near(r.trackWidth, 0.15) && r.origin === 'aus der P
 ok(r.classes?.some(c => near(c.clearance, 0.3) && near(c.trackWidth, 0.2) && c.nets.includes('VCC') && c.nets.includes('GND')) === true && r.classes?.some(c => near(c.clearance, 0.25) && c.nets.join() === 'NETZ_D') === true, 'Netzklasse und Regel für ein einzelnes Netz')
 ok(r.diffPairs?.length === 1 && near(r.diffPairs[0].gap, 0.18) && near(r.diffPairs[0].width, 0.22), 'Differenzpaar mit Abstand und Breite')
 ok(says(b, /1 Abstandsregel\(n\) .* „LEISTUNG" gegen „SIGNALE" 0,6 mm/), 'Regel zwischen zwei Klassen wird genannt')
-ok(says(b, /1 Bauteil\(e\) sind in PADS gegen Verschieben gesperrt/), 'gesperrtes Bauteil wird genannt')
+ok(b.footprints.filter(f => f.locked).length === 1, 'gesperrtes Bauteil bleibt festgesetzt')
 ok(!says(b, /nicht lesbar|kennt BoardLab nicht/), 'nichts blieb unlesbar')
 
 console.log('Maßeinheiten und Dateiversionen')

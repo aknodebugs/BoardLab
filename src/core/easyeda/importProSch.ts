@@ -408,6 +408,7 @@ export function importEasyedaProSchematic(docs: Doc[], opts: { pcbBoard?: string
     for (const _ of other) skipped('Zeichnung/Grafik auf dem Blatt')
     // Bus: Name als Notiz; ein Draht am Bus ohne eigenen Namen hätte hier keine Verbindung – das muss auffallen
     const busNotes: { at: Vec2; text: string }[] = []
+    for (const o of page.objs) if (o.type === 'BUSENTRY') skipped('Busanschluss (gleichnamige Netze sind verbunden, andere bitte vergleichen)')
     for (const o of page.objs) if (o.type === 'BUS') {
       const na = (attrs.get(o.id) ?? []).find(x => x.key === 'NET'), name = str(na?.value).trim(), segs = (lines.get(o.id) ?? []).map(d => [P(d.startX, d.startY), P(d.endX, d.endY)] as [Vec2, Vec2])
       for (const [a, b] of segs) sheetPts.push(a, b)

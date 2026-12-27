@@ -55,7 +55,7 @@ const text = [
   line('PAD_NET', '["PAD_NET","c1","1","e1"]', { padNet: 'VCC' }),
   line('PAD_NET', '["PAD_NET","c1","2","e2"]', { padNet: 'OUT' }),
   JSON.stringify({ type: 'PAD_NET', id: '["PAD_NET","c1","2","e9"]' }) + '|||',
-  line('COMPONENT', 'c2', { layerId: 1, x: 700, y: -250, angle: 0 }),
+  line('COMPONENT', 'c2', { layerId: 1, x: 700, y: -250, angle: 0, locked: true }),
   line('ATTR', 'c2a', { parentId: 'c2', key: 'Footprint', value: 'fp2' }),
   line('ATTR', 'c2b', { parentId: 'c2', key: 'Designator', value: 'J1' }),
   line('PAD_NET', '["PAD_NET","c2","1","e1"]', { padNet: 'OUT' }),
@@ -73,6 +73,7 @@ const b = importEasyedaProText(text, 'Klein')
 ok(b.source === 'easyeda' && b.copperLayers.join() === 'F.Cu,B.Cu' && b.nets.includes('VCC') && b.nets.includes('OUT'), 'zwei Kupferlagen (ungenutzte Innenlage ausgelassen), Netze gelesen')
 ok(near(b.bbox.maxX - b.bbox.minX, 25.4) && near(b.bbox.maxY - b.bbox.minY, 12.7) && b.outline.length === 2, 'Umriss 25,4 × 12,7 mm mit einem Ausschnitt')
 const r1 = b.footprints[0], j1 = b.footprints[1]
+ok(!r1.locked && j1.locked === true, 'in EasyEDA gesperrtes Bauteil bleibt festgesetzt')
 ok(r1.ref === 'R1' && r1.lib === 'EasyEDA:R0603' && r1.value === '10k' && r1.props.LCSC === 'C25804' && r1.props.MPN === '0603WAF1002T5E', 'Bauteil mit Bezeichner, Footprint, Wert und LCSC-Nummer')
 // 90° gegen den Uhrzeigersinn: Pad 1 (links vom Ursprung) liegt danach unterhalb (am Bildschirm), Pad 2 oberhalb
 ok(near(r1.pads[0].at.x, 7.62) && near(r1.pads[0].at.y, 6.35 + 0.762) && near(r1.pads[1].at.y, 6.35 - 0.762) && r1.pads[0].rot === 90, 'Drehung des Bauteils dreht Pad-Lage und Pad selbst')

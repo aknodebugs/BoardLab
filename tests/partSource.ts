@@ -48,6 +48,10 @@ const main = async () => {
   await saveUser('fp', { ...defaultFpSpec('dual'), name: 'SOIC8' }); const had = await loadFootprint('Eigene:SOIC8')
   own = ['soic8']; await saveUser('fp', { ...defaultFpSpec('dual'), name: 'soic8' }, 'SOIC8')
   ok(!!had && await loadFootprint('Eigene:SOIC8') === null && !!await loadFootprint('Eigene:soic8'), 'umbenannter eigener Footprint: der alte Name liefert nichts mehr')
+  // Ohne Angabe des alten Namens: Der Ordner kennt je Name nur eine Datei, gleich wie er geschrieben ist
+  own = ['Buchse']; await saveUser('fp', { ...defaultFpSpec('dual'), name: 'Buchse' }); const alt = await loadFootprint('Eigene:Buchse')
+  own = ['BUCHSE']; await saveUser('fp', { ...defaultFpSpec('dual'), name: 'BUCHSE' })
+  ok(!!alt && await loadFootprint('Eigene:Buchse') === null && !!await loadFootprint('Eigene:BUCHSE'), 'überschrieben in anderer Schreibweise: der alte Stand ist weg')
   const dir = join(import.meta.dirname, '../src/renderer/src')
   const bare = readdirSync(dir).filter(f => /\.tsx?$/.test(f)).flatMap(f => readFileSync(join(dir, f), 'utf8').split('\n').filter(l => /method: 'POST'/.test(l) && !/Content-Type/.test(l)).map(l => f + ': ' + l.trim().slice(0, 80)))
   ok(!bare.length, `kein Auftrag der Oberfläche ohne diese Kopfzeile${bare.length ? ': ' + bare.join(' | ') : ''}`)

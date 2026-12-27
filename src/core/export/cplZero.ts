@@ -53,8 +53,8 @@ export function isMixed(f: Footprint): boolean {
 
 // ---------------------------------------------------------------- Nulllage
 
-/** Bauform aus dem Katalog von EasyEDA/LCSC selbst (Namensschema „SOT-23-5_L2.9-W1.6…", „USB-C-SMD_…", „CASE-D_7343"): ihre Nulllage IST die von JLCPCB. */
-const CATALOG_NAME = /_L\d+(\.\d+)?-W\d|_BD\d|^[A-Z][A-Z0-9-]*-(SMD|TH)_|^CASE-[A-Z]_\d{4}|^LED\d{4}-(R-)?[RF]D/
+/** Bauform aus dem Katalog von EasyEDA/LCSC selbst (Namensschema „SOT-23-5_L2.9-W1.6…", „USB-C-SMD_…", „USB-C_SMD-TYPE-C-…", „CASE-D_7343"): ihre Nulllage IST die von JLCPCB. */
+const CATALOG_NAME = /_L\d+(\.\d+)?-W\d|_BD\d|^[A-Z][A-Z0-9-]*(-(SMD|TH)_|_(SMD|TH)-)|^CASE-[A-Z]_\d{4}|^LED\d{4}-(R-)?[RF]D/
 const CHIP_NAME = /^(C|R|L|F|FB|LED)\d{4}(_|$)/
 export const isCatalogFootprint = (board: Board | undefined, f: Footprint) => { const n = nameOf(f.lib); return CATALOG_NAME.test(n) || (board?.source === 'easyeda' && CHIP_NAME.test(n)) }
 

@@ -373,6 +373,10 @@ export function rulesBelowFab(rules: DesignRules, fab: FabProfile): string[] {
   const one = (who: string, r: Partial<NetClass & DesignRules>) => {
     chk(who, 'Abstand', r.clearance, fab.space); chk(who, 'Leiterbahnbreite', r.trackWidth, fab.track)
     chk(who, 'Via-Bohrung', r.viaDrill, fab.viaDrill); chk(who, 'Via-Durchmesser', r.viaDia, fab.viaDia)
+    // Damit wird neu verlegt. Ringbreite und Abstände der Bohrungen fehlen hier mit Absicht: Dort gilt immer mindestens die Fertigergrenze (limitsOf)
+    if (r.trackStd !== r.trackWidth) chk(who, 'Breite für neue Bahnen', r.trackStd, fab.track)
+    if (r.viaStd?.drill !== r.viaDrill) chk(who, 'Bohrung für neue Vias', r.viaStd?.drill, fab.viaDrill)
+    if (r.viaStd?.d !== r.viaDia) chk(who, 'Durchmesser für neue Vias', r.viaStd?.d, fab.viaDia)
   }
   one('Grundregel', rules); chk('Grundregel', 'Kantenabstand', rules.edge, fab.edge)
   for (const c of rules.classes) { one(`Klasse ${c.name}`, c); chk(`Klasse ${c.name}`, 'Abstand innerhalb der Klasse', c.inner, fab.space) }

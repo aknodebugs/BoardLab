@@ -30,11 +30,11 @@ export const userLib = (fresh = false): Promise<UserLib> => {
 /** from: bisheriger Name, wenn ein vorhandenes Bauteil geändert wird */
 export async function saveUser(kind: 'sym' | 'fp', spec: SymSpec | FpSpec, from?: string): Promise<void> {
   await post('/ext/user/save', { kind, spec, ...(from ? { from } : {}) })
-  userCache = undefined; if (kind === 'fp') for (const n of [spec.name, from]) if (n) fpCache.delete('Eigene:' + n)
+  userCache = undefined; if (kind === 'fp') for (const n of [spec.name, from]) if (n) forgetFp('Eigene:' + n)
 }
 export async function deleteUser(kind: 'sym' | 'fp', name: string): Promise<void> {
   await post('/ext/user/delete', { kind, name })
-  userCache = undefined; if (kind === 'fp') fpCache.delete('Eigene:' + name)
+  userCache = undefined; if (kind === 'fp') forgetFp('Eigene:' + name)
 }
 export const userSymbol = (s: SymSpec): LibSymbol => boxSymbol(s)
 
@@ -87,6 +87,8 @@ export function loadSymbol(id: string): Promise<LibSymbol> {
 // ---------- Footprint zu einem Kürzel ----------
 /** null nur, wenn es den Footprint sicher nicht gibt (404) – ein Aussetzer des Netzlaufwerks darf nicht bis zum Neustart „fehlt" heißen */
 const fpCache = new Map<string, Footprint | null>()
+/** Die Bibliothek unterscheidet Groß- und Kleinschreibung nicht (eine Datei je Name): „Buchse“ ersetzt auch „BUCHSE“ */
+const forgetFp = (id: string) => { for (const k of [...fpCache.keys()]) if (k.toLowerCase() === id.toLowerCase()) fpCache.delete(k) }
 export async function loadFootprint(id: string): Promise<Footprint | null> {
   if (fpCache.has(id)) return fpCache.get(id)!
   let fp: Footprint | null = null, gone = false

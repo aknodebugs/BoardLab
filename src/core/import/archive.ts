@@ -10,7 +10,7 @@ import { isPcadAscii, isPcadBinary, PCAD_BINARY } from '../pcad/importPcad'
 import type { SideFiles } from '../importBoard'
 
 /** Datei im Archiv: Größe ausgepackt und gepackt */
-export interface ZipEntry { name: string; size: number; packed: number; method: number; locked: boolean; offset: number }
+export interface ZipEntry { name: string; size: number; packed: number; method: number; crc: number; locked: boolean; offset: number }
 /** Platine in einem Archiv, wie sie dem Nutzer genannt wird */
 export interface ArchiveBoard { name: string; kind: string; size: number }
 /** Eintrag der Auswahl „Welche Platine öffnen?": id für SideFiles.board; size = Größe der Datei, parts = Zahl der Bauteile (soweit ohne Einlesen bekannt) */
@@ -52,7 +52,7 @@ export function zipEntries(b: Uint8Array): ZipEntry[] {
     let packed = u32(at + 20), size = u32(at + 24), offset = u32(at + 42)
     for (let x = at + 46 + nl; x + 4 <= at + 46 + nl + xl; x += 4 + u16(x + 2)) if (u16(x) === 1) { let k = x + 4; if (size === 0xffffffff) { size = u64(k); k += 8 } if (packed === 0xffffffff) { packed = u64(k); k += 8 } if (offset === 0xffffffff) offset = u64(k) }
     let name: string; try { name = new TextDecoder('utf-8', { fatal: true }).decode(raw) } catch { name = new TextDecoder('latin1').decode(raw) }
-    out.push({ name: name.replace(/\\/g, '/'), size, packed, method: u16(at + 10), locked: (flags & 1) !== 0, offset })
+    out.push({ name: name.replace(/\\/g, '/'), size, packed, method: u16(at + 10), crc: u32(at + 16), locked: (flags & 1) !== 0, offset })
     at += 46 + nl + xl + u16(at + 32)
   }
   return out
@@ -74,8 +74,17 @@ function headOf(b: Uint8Array, f: ZipEntry, n = 2000): string {
   try { new Inflate(c => { if (out.length < n) out += text.decode(c.subarray(0, n)) }).push(raw, raw.length === f.packed) } catch { /* beschädigt: so viel, wie lesbar war */ }
   return out.slice(0, n)
 }
-/** Eine Datei auspacken; budget zählt mit, wie viel schon ausgepackt ist */
+const CRC = Uint32Array.from({ length: 256 }, (_, n) => { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; return c >>> 0 })
+/** Prüfsumme CRC-32, wie sie im Verzeichnis jedes Zip-Archivs steht */
+function crc32(d: Uint8Array): number { let c = 0xffffffff; for (let i = 0; i < d.length; i++) c = CRC[(c ^ d[i]) & 255] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0 }
+/** Eine Datei auspacken und mit ihrer Prüfsumme vergleichen: Ein gekipptes Bit läse sich sonst still als andere Koordinate. budget
+ *  zählt mit, wie viel schon ausgepackt ist */
 export function unpack(b: Uint8Array, f: ZipEntry, budget: { left: number }): Uint8Array {
+  const d = unpackRaw(b, f, budget)
+  if (crc32(d) !== f.crc) throw new Error(BROKEN)
+  return d
+}
+function unpackRaw(b: Uint8Array, f: ZipEntry, budget: { left: number }): Uint8Array {
   guard(f, budget)
   const from = dataAt(b, f)
   budget.left -= f.size

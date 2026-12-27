@@ -16,7 +16,7 @@ import { fabFileInfo, fileFunction, infoByName, isDrillText, isGerberText, roleO
 import { bomLines, cplParts, csvText, jlcCplCsv } from './jlc'
 import { readIpc356 } from './ipc356'
 import { checkForeignHoles, checkForeignImage, diagnose, holesOf, isOwnFile, padPoint, programOf, shifted, shiftOf, voteShift, type NeedHole, type PoolHole } from './fabForeign'
-import { checkDrill, checkImage, checkJob, checkNetlist, expectedRaster, layoutBox, makeRaster, neededRoles, sameFrame, wantedHoles, where, type FileResult } from './verify'
+import { asDrawn, checkDrill, checkImage, checkJob, checkNetlist, expectedRaster, layoutBox, makeRaster, neededRoles, sameFrame, wantedHoles, where, type FileResult } from './verify'
 
 export interface PackageFile { name: string; content: string }
 export interface PackageCheck {
@@ -332,11 +332,13 @@ const isImage = (e: Entry) => ['copper', 'mask', 'paste', 'silk', 'profile'].inc
  */
 export function checkPackage(board: Board, files: PackageFile[], opts: FabOptions = fabOptionsFor(board), dx = 0.05): PackageCheck[] {
   board = restoreRings(board)
-  const nCu = board.copperLayers.length, lead: PackageCheck[] = [], out: PackageCheck[] = [], parts = cplParts(board).length, ext = layoutBox(board), roles = neededRoles(board)
+  const nCu = board.copperLayers.length, parts = cplParts(board).length, lead: PackageCheck[] = [], out: PackageCheck[] = []
   const base = files.map(f => f.name.replace(/^.*[\\/]/, '')), start = commonStart(base.filter((_, i) => isGerberText(files[i].content) || isDrillText(files[i].content)))
   const all = files.map((f, i): Entry => { const name = base[i], info = fabFileInfo(name.slice(start) || name, f.content); return { name, content: f.content, info, own: isOwnFile(f.content), role: info.kind === 'netlist' ? IPC356_ROLE : info.kind === 'job' ? GBRJOB_ROLE : roleOfInfo(info, nCu) } })
   const images = all.filter(isImage), drills = all.filter(e => e.info.kind === 'drill' && (isDrillText(e.content) || isGerberText(e.content))), tech = [...images, ...drills], own = tech.some(e => e.own)
   for (const e of images) e.gerber = readGerber(e.content)
+  board = asDrawn(board, images.find(e => e.role === 'Platinenkontur')?.gerber)
+  const ext = layoutBox(board), roles = neededRoles(board)
   const add = (area: string, r: FileResult, file?: string, count = 1): PackageCheck => { const c: PackageCheck = { area, state: r.state, count, text: r.detail, ...(file ? { file } : {}) }; out.push(c); return c }
 
   // Name und Inhalt müssen dasselbe sagen: Viele Fertiger gehen nach dem Namen

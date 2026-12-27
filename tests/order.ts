@@ -11,6 +11,8 @@ import type { Board } from '../src/core/model'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import { setLayerCount } from '../src/core/edit/layers'
 import { rulesOf } from '../src/core/rules'
+import { runDrc } from '../src/core/drc'
+import { dfmReport } from '../src/core/dfm/findings'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -31,6 +33,11 @@ ok(r.items.some(i => /LCSC/.test(i.title)), 'LCSC-Nummern werden bewertet')
 const u1 = demo.footprints.find(f => f.ref === 'U1')!
 ok(cplCorrection(demo, u1).deg !== 0 && cplCorrection(demo, u1).sure && r.items.some(i => /Drehung/.test(i.title) && i.refs?.includes('U1')), 'Gehäuse mit abweichender JLC-Nulllage werden genannt')
 ok(pinOne(u1)?.num === '1', 'Pin 1 für die Vorschau')
+{ // ein Teil dicht neben dem anderen: Die Warnung der Fertigungsprüfung zählt im Bereich „Regeln" mit
+  const tight = structuredClone(demo), a = tight.footprints.find(f => f.ref === 'R2')!, twin = structuredClone(a); twin.ref = 'R99'; for (const p of [twin, ...twin.pads]) p.at.y += 1.7; tight.footprints.push(twin)
+  const o = orderCheck(tight), d = runDrc(tight), n = dfmReport(tight, d).warnings.length, area = o.areas.find(x => x.id === 'rules')!
+  ok(n > 0 && area.notes === d.warnings + n && area.level !== 'ok', `Anmerkungen im Bereich „Regeln": ${area.notes} = ${d.warnings} der Regelprüfung + ${n} der Fertigungsprüfung`)
+}
 {
   const cplRowOf = (b: typeof demo, ref: string) => jlcCplCsv(b).split('\r\n').find(l => l.startsWith(ref + ','))!.split(',')
   const base = ((u1.rot % 360) + 360) % 360

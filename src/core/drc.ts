@@ -5,12 +5,13 @@ import { PINCH_DT, thinTracks } from './edit/route/pinch'
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
 import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
 import { lengthReport, netSpot } from './edit/lengths'
-import { angleOff, arcPoints, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
+import { angleOff, arcPoints, capsule, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
 import { analyzeCopper, bridgeFinder, GAP_EPS, isBridge, pairLimit, ratsnest, segSeg, shapeSegs, type Airwire, type Owner } from './edit/copper'
 import { moreOutlines, selfCross } from './contour'
 import { classesWithoutNet, crossClearance, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
 import { missingChars, textLines } from './export/strokeFont'
 import { padsWithoutPaste } from './export/paste'
+import { roundCuts } from './export/roundHoles'
 import { fillInside } from './edit/pour'
 import { restoreRings } from './edit/barrels'
 import { mainsChecks } from './safety/mains'
@@ -28,6 +29,7 @@ export interface Violation {
   text: string; at: Vec2
   layer?: string; value?: number; limit?: number; refs?: string[]
   /** nach eigenen Regeln erlaubt, aber unter der Grenze des Fertigers */ underFab?: boolean
+  /** Bestückungsdruck: Bauteile, deren Bezeichner auf oder dicht an Pads steht (dort hilft „Bezeichner ordnen“) */ labels?: string[]
 }
 export interface DrcResult {
   /** offene Verstöße – freigegebene Warnungen (Board.waivers) stehen in `waived`, Fehler sind nie freigegeben */
@@ -254,7 +256,9 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   for (const [i, o] of joins) out.push({ kind: 'short', severity: 'warn', text: `${fpName(board.footprints[i])}: Gezeichnetes Kupfer im Bauteil verbindet ${[...o.allow!].map(netName).join(' und ')}. Gewollt ist das nur bei einer Netzbrücke oder geschlossenen Lötbrücke.`, at: (o.probe ?? o.pts)[0], layer: board.copperLayers[o.layers[0]], refs: [board.footprints[i].ref] })
   /** Pad ganz in einer gefüllten Fläche fremden Netzes: So füllt kein Programm – die gespeicherte Füllung ist älter als das Netz am Pad */
   const stale = (P: Owner, Z: Owner) => {
-    if (P.kind !== 'pad' || Z.kind !== 'zone' || board.zones[Z.i].pour === undefined || !P.poly!.every(q => pointInPoly(q.x, q.y, Z.poly!) && !Z.holes?.some(h => pointInPoly(q.x, q.y, h)))) return ''
+    if (P.kind !== 'pad' || Z.kind !== 'zone' || board.zones[Z.i].pour === undefined) return ''
+    // Auf Lagen ohne Ring ist das Pad nur eine Hülse (Strecke mit Radius, kein Vieleck)
+    if (!(P.poly ?? P.segs?.flatMap(s => capsule(s.a, s.b, s.r)) ?? P.pts).every(q => pointInPoly(q.x, q.y, Z.poly!) && !Z.holes?.some(h => pointInPoly(q.x, q.y, h)))) return ''
     return '. Das Pad liegt ganz in der gespeicherten Füllung; sie ist vermutlich älter als die letzte Änderung am Netz. So gefertigt ist es ein Kurzschluss – Flächen neu füllen und das Netz am Pad prüfen'
   }
   const bridge = bridgeFinder(board), closed = new Map<Footprint, { a: number; b: number; at: Vec2; layer: string }[]>()
@@ -355,6 +359,8 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       }
     }
   })
+  // Runde Ausschnitte kommen als Bohrung ohne Hülse in die Fertigungsdaten; ihren Abstand zum Kupfer prüft der Randabstand
+  for (const c of roundCuts(board)) if (c.d < fab.npthMin - EPS) out.push({ kind: 'drill', severity: 'error', text: `Rundes Loch im Umriss: Bohrung ohne Kupfer ${mm(c.d)} mm, Minimum ${mm(fab.npthMin)} mm`, at: c.at, value: c.d, limit: fab.npthMin })
   {
     const idx = holes.map((_, i) => i).sort((a, b) => holes[a].at.x - holes[b].at.x)
     const maxR = holes.reduce((m, h) => Math.max(m, h.reach), 0)
@@ -599,27 +605,29 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     })
 
     // Bestückungsdruck: Linienbreite, Schrifthöhe, Druck auf freigestellten Pads
-    const lines: { pts: Vec2[]; w: number }[] = []
+    // fi: Bauteil, zu dem die Linie gehört (−1 = Platine); label: gehört zu seinem Bezeichner
+    const lines: { pts: Vec2[]; w: number; fi: number; label?: boolean }[] = []
     let thin = 0, thinAt: Vec2 | undefined, thinMin = Infinity, small = 0, smallAt: Vec2 | undefined, smallMin = Infinity
-    const addShape = (s: Shape) => {
+    const addShape = (s: Shape, fi = -1) => {
       const w = s.w > 0 ? s.w : 0
       // der Rand einer gefüllten Form darf dünn sein
       if (w > 0 && w < fab.silkWidth - EPS && !((s.t === 'circle' || s.t === 'poly') && s.fill)) { thin++; if (w < thinMin) { thinMin = w; thinAt = shapeLines(s)[0]?.[0] } }
-      for (const l of shapeLines(s)) lines.push({ pts: l, w })
+      for (const l of shapeLines(s)) lines.push({ pts: l, w, fi })
     }
-    const addText = (t: Footprint['texts'][number]) => {
+    const addText = (t: Footprint['texts'][number], fi = -1) => {
       if (!t.text.trim()) return
       const s = textLines(t)
       if (s.some(l => l.w > 0 && l.w < fab.silkWidth - EPS)) { thin++; if (s[0].w < thinMin) { thinMin = s[0].w; thinAt = t.at } }
       if (t.size < fab.silkHeight - EPS) { small++; if (t.size < smallMin) { smallMin = t.size; smallAt = t.at } }
-      lines.push(...s)
+      const label = fi >= 0 && t.text === board.footprints[fi].ref
+      for (const l of s) lines.push({ ...l, fi, label })
     }
     for (const g of board.graphics) if (g.layer === silkLayer) addShape(g.shape)
     for (const t of board.texts) if (t.layer === silkLayer) addText(t)
     board.footprints.forEach((f, fi) => {
       if (!inside[fi]) return
-      for (const g of f.graphics) if (g.layer === silkLayer) addShape(g.shape)
-      for (const t of f.texts) if (t.layer === silkLayer) addText(t)
+      for (const g of f.graphics) if (g.layer === silkLayer) addShape(g.shape, fi)
+      for (const t of f.texts) if (t.layer === silkLayer) addText(t, fi)
     })
     const blind = allTexts.filter(t => t.layer === silkLayer).map(t => ({ t, c: missingChars(t) })).filter(x => x.c)
     if (blind.length) out.push({ kind: 'silk', severity: 'warn', at: blind[0].t.at, layer: silkLayer, text: `Bestückungsdruck ${sideName}: ${blind.length === 1 ? 'Ein Text enthält' : blind.length + ' Texte enthalten'} Zeichen, die BoardLab nicht zeichnen kann (${[...new Set(blind.flatMap(x => [...x.c]))].slice(0, 12).join(' ')}) – gedruckt wird dort ein Fragezeichen.` })
@@ -630,7 +638,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       const key = (cx: number, cy: number) => (cx + 20000) * 65536 + (cy + 20000)
       const reach = fab.silkToPad + 0.2
       opens.forEach((o, i) => { for (let cx = Math.floor((o.box[0] - reach) / cell); cx <= Math.floor((o.box[2] + reach) / cell); cx++) for (let cy = Math.floor((o.box[1] - reach) / cell); cy <= Math.floor((o.box[3] + reach) / cell); cy++) { const k = key(cx, cy), a = cells.get(k); if (a) a.push(i); else cells.set(k, [i]) } })
-      const hit = new Map<number, { on: Set<number>; near: Set<number>; worst: number; at: Vec2 }>()
+      const hit = new Map<number, { on: Set<number>; near: Set<number>; worst: number; at: Vec2; /** nicht nur die eigene Zeichnung */ other: boolean; labels: Set<string> }>()
       for (const l of lines) for (let k = 1; k < l.pts.length; k++) {
         const a = l.pts[k - 1], b = l.pts[k], seen = new Set<number>()
         for (let cx = Math.floor(Math.min(a.x, b.x) / cell); cx <= Math.floor(Math.max(a.x, b.x) / cell); cx++) for (let cy = Math.floor(Math.min(a.y, b.y) / cell); cy <= Math.floor(Math.max(a.y, b.y) / cell); cy++) for (const i of cells.get(key(cx, cy)) ?? []) {
@@ -640,15 +648,29 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
           if (Math.min(a.x, b.x) - r > o.box[2] || Math.max(a.x, b.x) + r < o.box[0] || Math.min(a.y, b.y) - r > o.box[3] || Math.max(a.y, b.y) + r < o.box[1]) continue
           const s = segPoly(a, b, o.poly), gap = s.d - l.w / 2
           if (gap >= fab.silkToPad - EPS) continue
-          let h = hit.get(o.fp); if (!h) hit.set(o.fp, h = { on: new Set(), near: new Set(), worst: Infinity, at: s.p })
+          let h = hit.get(o.fp); if (!h) hit.set(o.fp, h = { on: new Set(), near: new Set(), worst: Infinity, at: s.p, other: false, labels: new Set() })
+          if (l.fi !== o.fp || l.label) h.other = true
+          if (l.label) h.labels.add(board.footprints[l.fi].ref)
           if (gap <= 0) h.on.add(i); else h.near.add(i)
           if (gap < h.worst) { h.worst = gap; h.at = s.p }
         }
       }
+      // Zeichnungen aus der Bauteilbibliothek, die über die eigenen Pads reichen: Bei EasyEDA betrifft das fast jedes Teil, am Entwurf
+      // ist nichts zu ändern. Eine Zeile je Seite, sonst gehen Bezeichner und andere Aufdrucke auf Pads darin unter
+      const drawn = [...hit].filter(([, h]) => !h.other)
+      if (drawn.length > 3) {
+        drawn.sort((a, b) => a[1].worst - b[1].worst)
+        const on = drawn.filter(([, h]) => h.on.size).length, refs = drawn.map(([fi]) => fpName(board.footprints[fi])), h = drawn[0][1]
+        out.push({
+          kind: 'silk', severity: 'warn', at: h.at, layer: silkLayer, value: h.worst, limit: fab.silkToPad, refs: drawn.map(([fi]) => board.footprints[fi].ref),
+          text: `Bestückungsdruck ${sideName}: Bei ${drawn.length} Bauteilen reicht die Zeichnung aus der Bibliothek bis an ihre eigenen Pads, näher als ${mm(fab.silkToPad)} mm${on ? `, bei ${on} davon liegt sie darauf` : ''} (${refs.slice(0, 8).join(', ')}${refs.length > 8 ? ` und ${refs.length - 8} weitere` : ''}). Der Fertiger schneidet den Druck dort weg.`
+        })
+        for (const [fi] of drawn) hit.delete(fi)
+      }
       for (const [fi, h] of hit) {
         const f = board.footprints[fi], on = h.on.size, near = [...h.near].filter(i => !h.on.has(i)).length
         out.push({
-          kind: 'silk', severity: 'warn', at: h.at, layer: silkLayer, value: h.worst, limit: fab.silkToPad, refs: [f.ref],
+          kind: 'silk', severity: 'warn', at: h.at, layer: silkLayer, value: h.worst, limit: fab.silkToPad, refs: [f.ref], ...(h.labels.size ? { labels: [...h.labels] } : {}),
           text: on ? `${fpName(f)} (${sideName}): Bestückungsdruck liegt auf ${on} Pad${on === 1 ? '' : 's'} – wird dort weggeschnitten${near ? `, an ${near} weiteren näher als ${mm(fab.silkToPad)} mm` : ''}.`
             : `${fpName(f)} (${sideName}): Bestückungsdruck an ${near} Pad${near === 1 ? '' : 's'} näher als ${mm(fab.silkToPad)} mm (kleinster ${mm(h.worst)} mm).`
         })

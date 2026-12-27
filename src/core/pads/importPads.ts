@@ -261,7 +261,7 @@ export function importPads(text: string, name = 'Board'): Board {
     const fid = pads.length === 1 && pads[0].type === 'smd' && (type?.kind === 'FID' || /FIDUC|(^|[^A-Z])FID([^A-Z]|$)/i.test(dn)), descr = get(DESCR)
     return {
       ref: part.ref, value, lib: dn, ...(descr ? { descr } : {}), at, rot, side: back ? 'bottom' : 'top', pads, graphics: gr, localGraphics: local, texts: tx, models: [], props,
-      dnp, excludeFromBom: out || fid, excludeFromPos: out && !pads.some(p => p.type !== 'np_thru' && p.net) || fid, tht: thru.size > 0 && thru.size >= smd.size, ...(height > 0.02 && height < 200 ? { height: r4(height) } : {}), ...(fid ? { role: 'fiducial' as const } : {})
+      dnp, excludeFromBom: out || fid, excludeFromPos: out && !pads.some(p => p.type !== 'np_thru' && p.net) || fid, tht: thru.size > 0 && thru.size >= smd.size, ...(height > 0.02 && height < 200 ? { height: r4(height) } : {}), ...(fid ? { role: 'fiducial' as const } : {}), ...(part.glued ? { locked: true } : {})
     }
   }
   for (const p of f.parts) footprints.push(buildPart(p))
@@ -393,7 +393,8 @@ export function importPads(text: string, name = 'Board'): Board {
   // Auf Lagen mit gemischten Flächen lässt PADS Ringe ohne Anschluss weg, wenn die Datei das so festlegt
   const mixedPlanes = pf[13] === 'Y' ? mixedLayers(f).map(n => lay.cu(n)).filter((l): l is string => !!l && inner.includes(l)) : []
   if (mixedPlanes.length) out = trimRings(out, { via: () => mixedPlanes, pad: () => mixedPlanes })
-  if (lay.planes.length) {
+  if (lay.planes.length && !out.outline[0]) warnings.push('Die Versorgungslagen sind nicht gefüllt: Der Platinenumriss ist unbrauchbar.')
+  else if (lay.planes.length) {
     // Freistellungen stehen in den Pad-Stapeln
     const anti = [...f.vias.values()].map(v => { const a = viaOf(v.name)?.res.anti; return a ? (a - v.drill) / 2 : 0 }).filter(v => v > 0.02)
     const planes: Pour[] = lay.planes.map(p => ({ layer: p.layer, net: net(p.nets[0] ?? ''), outline: outline[0], clearance: r4(anti.length ? Math.min(...anti) : 0.3), edgeClearance: Math.max(rules.pourEdge, 0.25), minWidth: 0.1, connect: 'relief', thermalGap: 0.25, spokeWidth: r4(par('THERLINEWID') || 0.25), removeIslands: true, priority: 0 }))
@@ -418,7 +419,6 @@ export function importPads(text: string, name = 'Board'): Board {
   if (onAll) warnings.push(`${onAll} Linie(n) und Text(e) auf der Platine stehen in PADS auf „allen Lagen", also auch auf Kupfer und Lack. BoardLab zeigt sie nur auf der Zeichenlage.`)
   if (odd.size) warnings.push(`Pad-Formen auf Lage ${[...odd].sort((a, b) => a - b).join(', ')} sind nicht übernommen: Die Datei sagt nicht, wofür die Lage steht.`)
   if (variants.size) warnings.push(`${variants.size} Bauteil(e) sind nur in einem Teil der Bestückungsvarianten vorgesehen: ${[...variants].slice(0, 12).join(', ')}${variants.size > 12 ? ' …' : ''}. BoardLab zeigt sie bestückt.`)
-  const glued = f.parts.filter(p => p.glued).length; if (glued) warnings.push(`${glued} Bauteil(e) sind in PADS gegen Verschieben gesperrt. BoardLab kennt diese Sperre nicht – sie lassen sich hier bewegen.`)
   if (f.jumpers) warnings.push(`${f.jumpers} Drahtbrücke(n) sind nicht übernommen: Die Verbindung über den Draht fehlt.`)
   if (num(f.params.get('TEARDROP')?.[0]) & 1) warnings.push('In PADS sind Teardrops (tropfenförmige Übergänge an Pads und Vias) eingeschaltet. BoardLab zeigt die Leiterbahnen ohne sie.')
   if (f.tests) miss('Kennzeichnung(en) als Testpunkt', f.tests)

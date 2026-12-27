@@ -11,13 +11,15 @@ const INFO = [
 ]
 /** Etwas fehlt, ist unklar oder lässt sich so nicht fertigen: Darauf dürfen keine Berechnung und keine Bestellung bauen */
 const WICHTIG = /\bfehl(t|en)\b|nicht lesbar|unlesbar|ließ(en)? sich nicht|beschädigt|unvollständig|abgeschnitten|widerspr|nicht zusammen|stimmen nicht|\d+ Abweichung|niemand fertigen|bleiben leer|ist leer|sind nicht gefüllt|aber nicht gefüllt|haben in der Datei keine (Füllung|echte Bohrung)|weggelassen|zu viel Kupfer|neben der Platine|kein Netz zugewiesen|sind offen|(ist|wird) angenommen|um alle Elemente angenommen|Netzspannung|bitte\b[^.]{0,80}\b(prüfen|ansehen|vergleichen|setzen)\b/i
+/** Hinweise, nach denen Teile der Platine fehlen können, weil die Datei selbst beschädigt ist. Darauf achtet auch die Bestellprüfung. */
+export const brokenFile = (warnings: readonly string[]): string | undefined => warnings.find(w => /Datei\b.{0,60}\b(abgeschnitten|beschädigt)|Vermutlich ist sie abgeschnitten|Änderungsprotokolls sind beschädigt/.test(w))
 const TOPICS: [RegExp, string][] = [
   [/^\d+ von \d+ Bauteilen lieg/, 'Bauteile'],
   [/^Auf der Platine steht „/, 'Netzspannung'],
   [/^Zwischen SMD-Pads/, 'Regeln'],
   [/^Abgleich Schaltplan|^Schaltplan\b/, 'Schaltplan'],
   [/^Das Projekt|^Die Fusion-Datei/, 'Projekt'],
-  [/Schlusszeile|Klammern|Änderungsprotokoll|Speicherst[aä]nd|Projektdatei|Entwicklungsversion|Datei stammt|jüngsten Änderungen|Zeile\(n\) im Abschnitt/, 'Datei'],
+  [/Schlusszeile|Klammern|Datei ist abgeschnitten|Änderungsprotokoll|Speicherst[aä]nd|Projektdatei|Entwicklungsversion|Datei stammt|jüngsten Änderungen|Zeile\(n\) im Abschnitt/, 'Datei'],
   [/Umriss(?! und)|Kontur|Nutzen|Trennlinie|Rechteck um alle/, 'Umriss'],
   [/näher als|^Die Entwurfsregeln/, 'Regeln'],
   [/Kupferfläche|Kupferform|Versorgungs(lage|ebene)|Wärmefallen/, 'Kupferflächen'],

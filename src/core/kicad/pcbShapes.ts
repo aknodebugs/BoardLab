@@ -154,7 +154,9 @@ export function parseText(e: SExpr[], raw: string, c: TextCtx, place: (p: Vec2) 
   if (!layer) return undefined
   let rot = num(at?.find((v, i) => i > 2 && typeof v === 'string' && v !== 'unlocked'))
   if (upright && flag(at, 'unlocked') !== true && flag(e, 'unlocked', 3) !== true) { while (rot > 90) rot -= 180; while (rot <= -90) rot += 180 }
-  return textItem(e, layer, showText(raw, c), place(at ? xy(at) : { x: 0, y: 0 }), rot, styleOf(e))
+  const t = textItem(e, layer, showText(raw, c), place(at ? xy(at) : { x: 0, y: 0 }), rot, styleOf(e))
+  // hinter dem Text selbst: Der darf auch „locked“ heißen
+  return flag(e, 'locked', e[0] === 'gr_text' ? 2 : 3) ? { ...t, locked: true } : t
 }
 
 /** Text an Leerzeichen umbrechen, sodass keine Zeile breiter wird als `max` (mm); einzelne lange Wörter bleiben ganz */

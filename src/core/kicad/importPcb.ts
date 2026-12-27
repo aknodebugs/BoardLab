@@ -10,6 +10,7 @@ import { flag, isHidden, oldOverbar, parseDimension, parseShape, parseTable, par
 import { ownPins, readPad, type PadCtx } from './pcbPads'
 import { besideNote, mainsNote } from '../import/boardNotes'
 import { looseEdge } from '../import/looseEdge'
+import { addOuterLayer, outerLayerNote } from '../import/outerLayers'
 import { classDrill, customRules, kicadLook, kicadRules, kicadStackup, readKicadProject } from './pcbRules'
 import { EMBED, embeddedFiles, embeddedSums, kicadPlace, readModels } from './pcbModels'
 
@@ -28,6 +29,9 @@ const EDGE_MIN = 0.2
 /** Lagen ohne Kupfer im Formatstand 3 (2013), Nummern 16 bis 28; die Namen standen dort teils übersetzt */
 const TECH3 = ['B.Adhes', 'F.Adhes', 'B.Paste', 'F.Paste', 'B.SilkS', 'F.SilkS', 'B.Mask', 'F.Mask', 'Dwgs.User', 'Cmts.User', 'Eco1.User', 'Eco2.User', 'Edge.Cuts']
 
+/** Womit eine abgeschnittene Datei aufhört */
+const PIECE: Record<string, string> = { footprint: 'einem Bauteil', module: 'einem Bauteil', segment: 'einer Leiterbahn', arc: 'einer Leiterbahn', via: 'einem Via', zone: 'einer Kupferfläche', layers: 'der Lagenliste', setup: 'den Einstellungen', net: 'der Netzliste' }
+
 /** Kleinster Abstand der gefüllten Flächen zum Platinenrand; undefined, wenn alle mehr als 1 mm entfernt sind */
 function edgeGap(outline: Vec2[][], polys: Vec2[][]): number | undefined {
   const cells = new Map<number, [Vec2, Vec2][]>(), K = (x: number, y: number) => (x + 32768) * 65536 + y + 32768
@@ -42,9 +46,15 @@ function edgeGap(outline: Vec2[][], polys: Vec2[][]): number | undefined {
 }
 
 export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOptions = {}): Board {
-  const root = parseSExpr(text)[0]
+  const end = { open: 0 }, all = parseSExpr(text, end), root = all[0]
   if (!Array.isArray(root) || root[0] !== 'kicad_pcb') throw new Error('Keine gültige .kicad_pcb-Datei')
-  const warnings: string[] = [], version = num(child(root, 'version')?.[1], V5)
+  const warnings: string[] = []
+  // Abgebrochene Kopie: Das angefangene letzte Element hat unvollständige Maße und fällt weg, alles danach fehlt ohnehin
+  if (end.open) {
+    const last = end.open > 1 ? root.pop() : undefined, what = Array.isArray(last) ? PIECE[str(last[0])] ?? 'einer Zeichnung oder Angabe' : ''
+    warnings.push(`Die Datei ist abgeschnitten${what ? `, sie endet mitten in ${what}` : ''} – die Klammern gehen nicht auf. Alles danach fehlt, zum Beispiel Bauteile, Leiterbahnen oder Kupferflächen. Bitte neu kopieren oder in KiCad noch einmal speichern und nicht mit diesem Stand bestellen.`)
+  } else if (all.length > 1) warnings.push('In der Datei gehen die Klammern nicht auf: Hinter dem Ende der Platine steht noch etwas, das BoardLab nicht liest. Die Datei ist beschädigt, die Platine kann unvollständig sein. Bitte in KiCad noch einmal speichern.')
+  const version = num(child(root, 'version')?.[1], V5)
   if (version >= V_TRANSFORM) throw new Error(`Diese Datei ist in einem neueren Format als KiCad 10 gespeichert (Stand ${String(version).replace(/^(\d{4})(\d\d)(\d\d)$/, '$3.$2.$1')}). Bauteile sind darin anders abgelegt, BoardLab würde sie falsch setzen. Bitte eine Fassung aus KiCad 10 oder älter öffnen.`)
   if (version > KICAD_10) warnings.push('Die Datei stammt aus einer Entwicklungsversion nach KiCad 10. Neue Elemente darin kennt BoardLab möglicherweise nicht.')
   const project = opts.project ? readKicadProject(opts.project) : undefined
@@ -71,6 +81,8 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
   const rank = (n: string) => n === 'F.Cu' ? -1 : n === 'B.Cu' ? 1e6 : Number(n.replace(/\D/g, '')) || 0
   cuNames.sort((a, b) => rank(a) - rank(b))
   if (!cuNames.length) cuNames.push('F.Cu', 'B.Cu')
+  const added = addOuterLayer(cuNames)
+  if (added) warnings.push(outerLayerNote(added, cuNames))
   const isCu = (l: string) => cuNames.includes(l), lay = (l: SExpr | undefined, d = '') => { const n = str(l, d); return alias.get(n) ?? n }
   const resolveLayers = (e: SExpr[] | undefined): string[] => {
     const out = new Set<string>()
@@ -274,7 +286,7 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
       dnp: hasAtom(attr, 'dnp') || flag(e, 'dnp', 2) === true,
       excludeFromBom: virtual || hasAtom(attr, 'exclude_from_bom'), excludeFromPos: virtual || hasAtom(attr, 'exclude_from_pos_files'),
       tht: hasAtom(attr, 'through_hole') || (!hasAtom(attr, 'smd') && thru.size > 0 && thru.size >= smd.size),
-      ...(role ? { role } : {}), ...(child(e, 'net_tie_pad_groups') || (version <= 20220815 && /^net tie/i.test(tags)) ? { netTie: true } : {})
+      ...(flag(e, 'locked', 2) ? { locked: true } : {}), ...(role ? { role } : {}), ...(child(e, 'net_tie_pad_groups') || (version <= 20220815 && /^net tie/i.test(tags)) ? { netTie: true } : {})
     }
     const inner = models.some(m => m.path.startsWith(EMBED)) ? embeddedFiles(e) : files, innerSums = inner === files ? sums : embeddedSums(e)
     for (const m of models) {
@@ -343,6 +355,8 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
     outline, bbox, graphics, texts, tracks, vias, zones, pours: pours.length ? pours : undefined, pourCutouts: pourCutouts.length ? pourCutouts : undefined, footprints, nets, warnings, ...(textVars ? { textVars } : {}),
     ...(models3d.length ? { models3d, stepData } : {})
   }
+  // vor den Rechnungen am Umriss: Eine verirrte Ecke in 90 m Entfernung hielte sie minutenlang auf
+  dropUnusable(board)
   const rules = kicadRules(root, board, project)
   if (rules) board.rules = rules
   // Der eigene Abstand eines Pads ersetzt den der Netzklasse, nie den Mindestabstand der Platine
@@ -358,7 +372,6 @@ export function importKicadPcb(text: string, name = 'Board', opts: KicadImportOp
   // Hat in der ganzen Datei keine Fläche eine Füllung, wurde sie nie gefüllt – auch wenn „fill yes" dabeisteht
   if (cleared.length && !zones.some(z => z.pour !== undefined)) { empty = [...empty, ...cleared].sort((a, b) => a - b); cleared = [] }
   if (empty.length) {
-    dropUnusable(board)
     // nicht gefüllte Flächen nach den Regeln der Datei füllen, vorhandene Füllungen bleiben, wie sie sind
     const keep = zones.map(({ pour: _, ...z }) => z), r = refillZones({ ...board, pours: empty.map(i => pours[i]), zones: keep }).board
     board = { ...board, zones: [...zones, ...r.zones.slice(keep.length).map(z => ({ ...z, pour: empty[z.pour!] }))] }

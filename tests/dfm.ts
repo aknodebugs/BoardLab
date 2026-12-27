@@ -197,11 +197,13 @@ console.log('Grenzfälle')
   ok(['K', '+', '-', '1'].every(t => state(txt(t), 'polarity') === 'ok') && hit(txt('Version 3'), 'polarity', 'warn', 'none') && state(txt(' '), 'polarity') === 'open', 'reine Schrift ist Bestückungsdruck: „K", „+", „-" oder „1" am Pad reicht, fremder Text nicht')
   const nah = txt('R7'); nah.footprints.push(R0402('R7', 30, 20))
   ok(hit(nah, 'polarity', 'warn', 'none') && ['PIN1', 'KATHODE'].every(t => state(txt(t), 'polarity') === 'ok'), 'Bezeichner des Nachbarn als freier Text ist kein Polungszeichen, ausgeschriebenes „PIN1" oder „KATHODE" schon')
+  const klein = txt('r7 '), innen = txt('Version 3'); klein.footprints.push(R0402('R7', 30, 20)); innen.footprints[0].texts.push({ layer: 'F.SilkS', text: 'd1', at: { x: 18.4, y: 20 }, rot: 0, size: 1, thickness: 0.15, mirror: false })
+  ok(hit(klein, 'polarity', 'warn', 'none') && hit(innen, 'polarity', 'warn', 'none'), 'auch klein geschrieben („r7", „d1") ist ein Bezeichner kein Polungszeichen')
   // Abbrechlöcher: gerade Reihen ja, Lochkranz und Lochfeld nein
   const bites = (l: { x: number; y: number; d?: number }[][]) => { const b = base(), pads = l.flat().map(q => pad('', q.x, q.y, q.d ?? 0.6, q.d ?? 0.6, 0, { type: 'np_thru', shape: 'circle', drill: { d: q.d ?? 0.6 }, layers: ['F.Mask', 'B.Mask'] })); b.footprints.push(fp('', 'x:LOCH', { x: 0, y: 0 }, pads)); return b }
   const row = (y: number, d2 = 0.6) => [0, 1, 2, 3, 4].map(i => ({ x: 20 + i, y, d: i === 2 ? d2 : 0.6 })), ring = (x: number) => [...Array(8)].map((_, i) => ({ x: x + 1.2 * Math.cos(i * Math.PI / 4), y: 20 + 1.2 * Math.sin(i * Math.PI / 4) })), field = (x: number) => [...Array(16)].map((_, i) => ({ x: x + i % 4, y: 40 + (i >> 2) }))
   const isPanel = (b: Board) => !of(b, 'panel').some(i => i.na)
-  ok(isPanel(bites([row(20), row(40)])) && isPanel(bites([[...row(20), ...row(21.2)], row(40)])) && !isPanel(bites([ring(20), ring(40)])) && !isPanel(bites([field(20), field(40)])), 'Lochreihen (auch doppelte) sind Abbrechstege, Lochkränze und Lochfelder nicht')
+  ok(isPanel(bites([row(20), row(40)])) && isPanel(bites([[...row(20), ...row(21.2)], row(40)])) && !isPanel(bites([ring(20), ring(40)])) && !isPanel(bites([field(20), field(40)])) && !isPanel(bites([[...row(20), ...row(21)], [...row(40), ...row(41)]])), 'Lochreihen (auch doppelte) sind Abbrechstege, Lochkränze und Lochfelder nicht')
   ok(/mit 1 mm \(empfohlen/.test(of(bites([row(20, 1), row(40)]), 'panel').map(i => i.text).join()) && /nur 0,1 mm Steg/.test(of(bites([row(20, 1).map(q => ({ ...q, x: 20 + (q.x - 20) * 0.9 })), row(40)]), 'panel').map(i => i.text).join()), 'ungleiche Löcher einer Reihe: größtes genannt, Steg zwischen den Rändern gemessen')
 }
 

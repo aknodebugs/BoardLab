@@ -7,8 +7,12 @@ import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { importBoard } from '../src/core/importBoard'
 import { demoKicadPcb } from '../src/core/demo'
 import { exportGerbers, fabBlockers, defaultFabOptions, fabOptionsFor } from '../src/core/export/gerber'
-import { renderGerber, readExcellon } from '../src/core/export/gerberRead'
-import { verifyFab, compareWithReference } from '../src/core/export/verify'
+import { readGerber, renderGerber, readExcellon } from '../src/core/export/gerberRead'
+import { profileLoops, verifyFab, compareWithReference } from '../src/core/export/verify'
+import { checkPackage } from '../src/core/export/packageCheck'
+import { roundLoop } from '../src/core/export/roundHoles'
+import { runDrc } from '../src/core/drc'
+import { circlePoints } from '../src/core/geom'
 import { textStrokes } from '../src/core/export/strokeFont'
 import { Raster } from '../src/core/raster'
 
@@ -37,6 +41,27 @@ const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} 
   ok(Math.min(...xs) >= 10 - 1e-9 && Math.max(...xs) < 10 + 3 * 1.2 && Math.abs(Math.min(...ys) - (10 - 1.2)) < 1e-9 && Math.abs(Math.max(...ys) - 10) < 1e-9, `Schrift: „R12" 1,2 mm hoch, ${(Math.max(...xs) - Math.min(...xs)).toFixed(2)} mm breit, auf der Grundlinie`)
   const m = textStrokes({ layer: 'B.SilkS', text: 'R12', at: { x: 10, y: 10 }, rot: 90, size: 1.2, thickness: 0.15, mirror: true, justify: 'left', vAlign: 'bottom' })
   ok(m.lines.flat().every(p => Number.isFinite(p.x) && Math.abs(p.x - 10) < 2 && Math.abs(p.y - 10) < 4), 'Schrift: gedreht und gespiegelt bleibt am Anker')
+}
+
+// ---------- Runde Ausschnitte ----------
+{
+  // Führungslöcher einer Buchse als Kreis im Bauteil (so liefert sie EasyEDA), ein freies Loch, ein großer runder und ein eckiger Ausschnitt
+  const demo = importKicadPcb(demoKicadPcb(), 'Rund'), f = demo.footprints.find(x => x.ref === 'J1')!, ring = (x: number, y: number, d: number, n = 40) => circlePoints({ x, y }, d / 2, n)
+  const box = [{ x: 60, y: 20 }, { x: 62, y: 20 }, { x: 62, y: 22 }, { x: 60, y: 22 }], pins = [ring(20, 20, 0.6), ring(26, 20, 0.6)]
+  const b: Board = { ...demo, tracks: [], vias: [], zones: [], pours: undefined, texts: [], graphics: [], outline: [demo.outline[0], ...pins, ring(40, 20, 3.2), ring(50, 20, 8), box], footprints: [{ ...f, pads: f.pads.filter(p => p.type !== 'np_thru').map(p => ({ ...p, net: 0 })), graphics: pins.map(pts => ({ layer: 'Edge.Cuts', shape: { t: 'poly' as const, pts, w: 0.05, fill: false } })) }] }
+  const files = exportGerbers(b), npth = files.find(x => x.role === 'Bohrungen nicht durchkontaktiert'), holes = npth ? readExcellon(npth.content) : []
+  ok(holes.map(h => h.d.toFixed(2)).join() === '0.60,0.60,3.20', `runde Löcher bis 6,3 mm stehen in der Bohrdatei ohne Hülse: ${holes.map(h => `Ø ${h.d}`).join(', ')}`)
+  const loops = profileLoops(readGerber(files.find(x => x.role === 'Platinenkontur')!.content)).loops.length
+  ok(loops === 3, `in der Kontur bleiben Umriss, Ø 8 mm und das Rechteck (${loops} Linienzüge)`)
+  const bad = [...verifyFab(b, files, fabOptionsFor(b)).filter(r => !r.ok).map(r => `${r.role}: ${r.detail}`), ...checkPackage(b, files).filter(c => c.state === 'fail').map(c => `${c.area}: ${c.text}`)]
+  ok(!bad.length, `Gegenprüfung besteht ${bad.join(' | ')}`)
+  // eine Datei, die die Löcher als Kreis im Umriss führt (andere Programme), gilt weiter
+  const old = files.filter(x => x !== npth).map(x => x.role === 'Platinenkontur' ? { ...x, content: x.content.replace('M02*', b.outline.slice(1, 4).flatMap(l => [...l, l[0]].map((p, i) => `X${Math.round(p.x * 1e6)}Y${Math.round(-p.y * 1e6)}D0${i ? 1 : 2}*`)).join('\n') + '\nM02*') } : x).map(x => ({ ...x, content: x.content.replace(/BoardLab,BoardLab,[\d.]+/, 'BoardLab,BoardLab,0.1.0') }))
+  ok(!checkPackage(b, old).some(c => /Kontur|Bohrungen/.test(c.area) && c.state === 'fail'), 'Paket mit Kreisen im Umriss: Umriss und Bohrungen gelten als richtig')
+  ok(verifyFab(b, files.filter(x => x !== npth), fabOptionsFor(b)).some(r => !r.ok && r.role === 'Bohrungen nicht durchkontaktiert'), 'fehlende Bohrdatei fällt auf')
+  const kinds = runDrc({ ...b, outline: [demo.outline[0], ring(40, 20, 0.4)] }).violations.filter(v => v.kind === 'drill')
+  ok(kinds.length === 1 && /0,4 mm, Minimum 0,5 mm/.test(kinds[0].text), 'rundes Loch unter dem Mindestmaß meldet die Regelprüfung')
+  ok(!roundLoop(ring(0, 0, 3, 8)) && !roundLoop([...ring(0, 0, 3, 40).slice(0, 30)]) && Math.abs(roundLoop(ring(5, 7, 3, 33))!.at.x - 5) < 1e-6, 'Achteck und abgeflachter Kreis sind keine Bohrung')
 }
 
 const check = (b: Board, label: string) => {

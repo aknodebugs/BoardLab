@@ -49,7 +49,8 @@ export function holeCheck(c: Ctx, out: DfmItem[]) {
 const VCUT = /V[- ]?(CUT|SCOR|GROOVE|NUT|RITZ)|RITZ(EN|LINIE)|KERBFR/i
 /**
  * Abbrechsteg: alle Löcher auf einer Geraden oder auf zwei parallelen Reihen links und rechts des Stegs, je mindestens vier.
- * Runde Lochkränze und Lochfelder (Lautsprecher, Mikrofon, Lüftung) sind keiner.
+ * Runde Lochkränze und Lochfelder (Lautsprecher, Mikrofon, Lüftung) sind keiner, auch nicht ein Feld aus nur zwei Reihen: Dort ist der
+ * Abstand der Reihen gleich dem der Löcher. Am Abbrechsteg liegt dazwischen der Steg.
  */
 function isRow(p: Vec2[]): boolean {
   return p.some((q, i) => {
@@ -57,7 +58,10 @@ function isRow(p: Vec2[]): boolean {
     const L = Math.hypot(q.x - p[0].x, q.y - p[0].y); if (L < 1e-6) return false
     const off = p.map(r => ((r.x - p[0].x) * (q.y - p[0].y) - (r.y - p[0].y) * (q.x - p[0].x)) / L).sort((a, b) => a - b), rows: number[][] = []
     for (const v of off) { const r = rows[rows.length - 1]; if (r && v - r[0] < 0.15) r.push(v); else rows.push([v]) }
-    return rows.length <= 2 && rows.every(r => r.length >= 4)
+    if (rows.length > 2 || !rows.every(r => r.length >= 4)) return false
+    if (rows.length === 1) return true
+    const pitch = Math.min(...p.flatMap((r, k) => p.slice(k + 1).map(s => Math.hypot(s.x - r.x, s.y - r.y)))), apart = rows[1][0] - rows[0][0]
+    return Math.abs(apart - pitch) > 0.1
   })
 }
 interface Panel { cuts: { a: Vec2; b: Vec2 }[]; bites: { at: Vec2; d: number }[][]; label: boolean }

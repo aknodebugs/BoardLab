@@ -5,6 +5,10 @@ import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { drillPos, padOutline, pointInPoly, polyArea } from '../src/core/geom'
 import { refillZones } from '../src/core/edit/pour'
 import { runDrc } from '../src/core/drc'
+import { importNotes } from '../src/core/import/notes'
+import { loadProject, saveProject } from '../src/core/edit/project'
+import { exportGerbers } from '../src/core/export/gerber'
+import { orderCheck } from '../src/core/export/order'
 import { textStrokes } from '../src/core/export/strokeFont'
 import { isPin, viaLayers, type Board, type Pad, type Shape, type TextItem, type Vec2 } from '../src/core/model'
 
@@ -45,6 +49,25 @@ ok(/neueren Format als KiCad 10.*16\.06\.2026/.test(err(file('', { v: 20260616 }
   ok(!ten.warnings.length, `KiCad 10 ohne Hinweis (${ten.warnings.join(' | ')})`)
 }
 
+console.log('Abgeschnittene Datei')
+{
+  const full = file(`(segment (start 10 10) (end 20 10) (width 0.3) (layer "F.Cu") (net 1)) (via (at 20 10) (size 0.8) (drill 0.4) (layers "F.Cu" "B.Cu") (net 1)) (segment (start 20 10) (end 30 10) (width 0.3) (layer "B.Cu") (net 1))`)
+  const cut = (n: number) => importKicadPcb(full.slice(0, n), 'test'), RE = /^Die Datei ist abgeschnitten/
+  ok(!warned(cut(full.length), /abgeschnitten|Klammern/), 'vollständige Datei: kein Hinweis')
+  // ab dem Ende der Kontur an jeder Stelle: immer ein Hinweis, nie eine Bahn oder ein Via mit halben Maßen
+  let silent = 0, odd = 0
+  for (let n = full.indexOf('(segment'); n < full.length; n++) {
+    const b = cut(n); if (!warned(b, RE)) silent++
+    if (b.tracks.some(t => !near(t.w, 0.3) || !t.net || !near(Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), 10)) || b.vias.some(v => !near(v.drill, 0.4) || !v.net)) odd++
+  }
+  ok(!silent && !odd, `an jeder Stelle abgeschnitten: ${silent}× ohne Hinweis, ${odd}× mit halben Maßen`)
+  ok(cut(full.indexOf('(via') + 30).tracks.length === 1 && warned(cut(full.indexOf('(via') + 30), /mitten in einem Via/), 'das angefangene Via fällt weg und ist genannt')
+  ok(warned(importKicadPcb(full.replace('(via ', ') (via '), 'test'), /Hinter dem Ende der Platine/), 'überzählige Klammer: Hinweis, dass etwas fehlt')
+  ok(importNotes(cut(full.length - 2).warnings)[0].level === 'wichtig' && importNotes(cut(full.length - 2).warnings)[0].topic === 'Datei', 'steht unter „wichtig"')
+  const item = orderCheck(cut(full.length - 2)).items.find(i => i.id === 'file-broken')
+  ok(item?.level === 'warn' && !orderCheck(cut(full.length)).items.some(i => i.id === 'file-broken'), 'auch die Bestellprüfung nennt es')
+}
+
 // ---------- Lagen ----------
 console.log('Lagen')
 {
@@ -54,6 +77,15 @@ console.log('Lagen')
   { v: V5, cu: '(0 Top signal) (1 Masse signal) (2 Versorgung signal) (31 Bottom signal)' })
   ok(JSON.stringify(b.copperLayers) === '["F.Cu","In1.Cu","In2.Cu","B.Cu"]', `eigene Lagennamen → ${b.copperLayers.join(', ')}`)
   ok(b.tracks.map(t => t.layer).join() === 'F.Cu,In1.Cu,B.Cu', `Leiterbahnen auf ${b.tracks.map(t => t.layer).join(', ')}`)
+  // Datei nur mit der Unterseite: oben bleibt eine leere Lage, das Kupfer kommt als „Kupfer unten" heraus
+  const low = load('(segment (start 5 5) (end 9 5) (width 0.3) (layer "B.Cu") (net 1))' + part('(pad "1" thru_hole circle (at 0 0) (size 2 2) (drill 1) (layers "*.Cu" "*.Mask") (net 1 "A"))'), { cu: '(31 "B.Cu" signal)' })
+  const cuFiles = (b2: Board) => exportGerbers(b2).filter(f => /^Kupfer/.test(f.role)).map(f => `${f.name.split('.').pop()} ${/FileFunction,([^*\n]+)/.exec(f.content)?.[1]} ${/D01\*/.test(f.content) ? 'Bahn' : 'ohne Bahn'}`).join(' | ')
+  ok(low.copperLayers.join() === 'F.Cu,B.Cu' && warned(low, /einseitig \(nur Kupfer unten\)/), `nur B.Cu: ${low.copperLayers.join()} mit Hinweis`)
+  ok(cuFiles(low) === 'GTL Copper,L1,Top ohne Bahn | GBL Copper,L2,Bot Bahn', cuFiles(low))
+  // dasselbe bei einem Projekt, das noch nur mit der Unterseite gespeichert ist
+  const old = loadProject(saveProject({ ...low, copperLayers: ['B.Cu'], warnings: [], footprints: low.footprints.map(f => ({ ...f, pads: f.pads.map(p => ({ ...p, layers: p.layers.filter(l => l !== 'F.Cu') })) })) }))
+  ok(cuFiles(old) === cuFiles(low) && warned(old, /einseitig/) && old.footprints[0].pads[0].layers.includes('F.Cu'), 'gespeichertes Projekt ebenso')
+  ok(load('', { cu: '(0 "F.Cu" signal)' }).copperLayers.join() === 'F.Cu', 'nur F.Cu bleibt eine Lage')
   ok(!b.vias[0].span && b.footprints[0].side === 'bottom', 'durchgehendes Via bleibt durchgehend, Bauteil unten')
   ok(pads(b, 'Q1')[0].layers.join() === 'F.Cu,In1.Cu,In2.Cu,B.Cu,F.Mask,B.Mask', `*.Cu und *.Mask aufgelöst (${pads(b, 'Q1')[0].layers.join()})`)
 }

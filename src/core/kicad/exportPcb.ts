@@ -196,7 +196,7 @@ function build(board: Board, withProject = false): { text: string; report: Kicad
   let nTexts = 0
   for (const t of board.texts) {
     if (!layerOk(t.layer)) { skippedLayers.add(t.layer); continue }
-    out.push(`  (gr_text ${q(t.text)} ${textTail(t, p => p)})`)
+    out.push(`  (gr_text ${q(t.text)}${t.locked ? ' (locked yes)' : ''} ${textTail(t, p => p)})`)
     nTexts++
   }
   const nGr = board.graphics.filter(g => g.layer !== 'Edge.Cuts' && layerOk(g.layer)).length
@@ -223,7 +223,7 @@ function build(board: Board, withProject = false): { text: string; report: Kicad
   board.footprints.forEach((f, fi) => {
     const inv = (p: Vec2): Vec2 => rotate({ x: p.x - f.at.x, y: p.y - f.at.y }, -f.rot)
     const lines: string[] = []
-    lines.push(`  (footprint ${q(f.lib)} (layer ${q(f.side === 'bottom' ? 'B.Cu' : 'F.Cu')}) ${uuid()}`)
+    lines.push(`  (footprint ${q(f.lib)}${f.locked ? ' (locked yes)' : ''} (layer ${q(f.side === 'bottom' ? 'B.Cu' : 'F.Cu')}) ${uuid()}`)
     lines.push(`    ${at(f.at, f.rot)}`)
     // Bezeichner und Wert: an die sichtbare Beschriftung mit genau diesem Text gebunden, sonst ausgeblendet. Die Beschriftungen
     // bleiben in ihrer Reihenfolge (label), gleich ob sie zu einem Feld gehören
@@ -285,6 +285,8 @@ function build(board: Board, withProject = false): { text: string; report: Kicad
   written.push(`${board.footprints.length} Bauteile mit ${padCount} Pads (Lage, Drehung, Werte, Felder wie LCSC/MPN, nicht bestücken)`)
   if (ties) approximated.push(`${ties} Netzbrücke(n) mit mehr als zwei Anschlüssen: alle Anschlüsse gelten als verbunden`)
   if (customPads) approximated.push(`${customPads} Sonderform-Pad(s) nur als Grundfläche (ohne Zusatzformen)`)
+  const heldText = board.footprints.flatMap(f => f.texts).filter(t => t.locked && layerOk(t.layer)).length
+  if (heldText) missing.push(`Sperre an ${heldText} Beschriftung(en) von Bauteilen`)
   if (heights) missing.push(`Bauteilhöhe bei ${heights} Bauteil(en) (KiCad nimmt sie aus dem 3D-Modell)`)
   if (bodies) missing.push(`Einfache Körper aus der Quelldatei bei ${bodies} Bauteil(en) (nur in .boardlab)`)
   if (stacked) written.push(`${stacked} Pad(s) mit eigener Form je Lage`)

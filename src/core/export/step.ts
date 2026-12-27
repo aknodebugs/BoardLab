@@ -4,7 +4,8 @@
 // sonst entsteht ein Ersatzkörper (Quader oder Zylinder) mit den Maßen aus der Gehäuseerkennung.
 // Koordinaten im STEP: x nach rechts, y nach oben (= −y der Platine), z nach oben; Oberseite der Platine bei z = 0.
 import type { Board, Footprint, Vec2 } from '../model'
-import { drillOutline, drillPos } from '../geom'
+import { drillAxis, drillOutline, drillPos } from '../geom'
+import { segSeg } from '../edit/copper'
 import { classify } from '../packages'
 import { bodyPrisms } from '../partBody'
 
@@ -142,8 +143,6 @@ function prism(w: Writer, name: string, outer: Loop, holes: Loop[], z0: number, 
 }
 
 const inPoly = (x: number, y: number, p: Vec2[]) => { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if ((p[i].y > y) !== (p[j].y > y) && x < (p[j].x - p[i].x) * (y - p[i].y) / (p[j].y - p[i].y) + p[i].x) c = !c; return c }
-const segDist = (q: Vec2, a: Vec2, b: Vec2) => { const dx = b.x - a.x, dy = b.y - a.y, l = dx * dx + dy * dy; const t = l ? Math.max(0, Math.min(1, ((q.x - a.x) * dx + (q.y - a.y) * dy) / l)) : 0; return Math.hypot(q.x - a.x - t * dx, q.y - a.y - t * dy) }
-const polyDist = (q: Vec2, p: Vec2[]) => { let d = Infinity; for (let i = 0; i < p.length; i++) d = Math.min(d, segDist(q, p[i], p[(i + 1) % p.length])); return d }
 
 /** Konturen und Bohrungen der Platine im STEP-System; ungültige (sich überschneidende) Löcher werden ausgelassen. */
 export function boardLoops(board: Board, vias = false): { outer: Vec2[]; holes: Loop[]; skipped: number } {
@@ -151,22 +150,26 @@ export function boardLoops(board: Board, vias = false): { outer: Vec2[]; holes: 
   const outer = flip(board.outline[0] ?? [])
   const cut = board.outline.slice(1).map(flip).filter(p => p.length >= 3)
   const holes: Loop[] = cut.map(poly => ({ poly }))
-  type H = { c: Vec2; r: number; loop: Loop }
+  // a–b: Mittellinie des Fräswegs (beim Rundloch derselbe Punkt), r: halbe schmale Seite. Mit dem halben Längsmaß als Umkreis
+  // fielen Langlöcher weg, neben denen noch reichlich Material steht.
+  type H = { a: Vec2; b: Vec2; r: number; loop: Loop }
   const want: H[] = []
   for (const f of board.footprints) for (const p of f.pads) {
     if (!p.drill || p.drill.d <= 0) continue
     const q = drillPos(p), c = { x: q.x, y: -q.y }, w = p.drill.w ?? p.drill.d
-    if (Math.abs(w - p.drill.d) < 1e-3) { want.push({ c, r: p.drill.d / 2, loop: { c, r: p.drill.d / 2 } }); continue }
+    if (Math.abs(w - p.drill.d) < 1e-3) { want.push({ a: c, b: c, r: p.drill.d / 2, loop: { c, r: p.drill.d / 2 } }); continue }
     // Langloch als Polygon (Stadion), Lage folgt der Pad-Drehung
-    want.push({ c, r: Math.max(w, p.drill.d) / 2, loop: { poly: drillOutline(p, 0, 24).map(v => ({ x: v.x, y: -v.y })).reverse() } })
+    const x = drillAxis(p)
+    want.push({ a: { x: x.a.x, y: -x.a.y }, b: { x: x.b.x, y: -x.b.y }, r: x.r, loop: { poly: drillOutline(p, 0, 24).map(v => ({ x: v.x, y: -v.y })).reverse() } })
   }
-  if (vias) for (const v of board.vias) if (!v.span) { const c = { x: v.at.x, y: -v.at.y }; want.push({ c, r: v.drill / 2, loop: { c, r: v.drill / 2 } }) }
+  if (vias) for (const v of board.vias) if (!v.span) { const c = { x: v.at.x, y: -v.at.y }; want.push({ a: c, b: c, r: v.drill / 2, loop: { c, r: v.drill / 2 } }) }
   const taken: H[] = []
   let skipped = 0
-  for (const h of want.sort((a, b) => b.r - a.r)) {
-    const ok = outer.length >= 3 && inPoly(h.c.x, h.c.y, outer) && polyDist(h.c, outer) > h.r + 0.01
-      && cut.every(p => !inPoly(h.c.x, h.c.y, p) && polyDist(h.c, p) > h.r + 0.01)
-      && taken.every(t => Math.hypot(t.c.x - h.c.x, t.c.y - h.c.y) > t.r + h.r + 0.01)
+  const half = (h: H) => h.r + Math.hypot(h.a.x - h.b.x, h.a.y - h.b.y) / 2, free = (h: H, p: Vec2[]) => p.every((q, i) => segSeg(h.a, h.b, q, p[(i + 1) % p.length]).d > h.r + 0.01)
+  for (const h of want.sort((a, b) => half(b) - half(a))) {
+    const ok = outer.length >= 3 && inPoly(h.a.x, h.a.y, outer) && free(h, outer)
+      && cut.every(p => !inPoly(h.a.x, h.a.y, p) && free(h, p))
+      && taken.every(t => segSeg(t.a, t.b, h.a, h.b).d > t.r + h.r + 0.01)
     if (ok) { taken.push(h); holes.push(h.loop) } else skipped++
   }
   return { outer, holes, skipped }

@@ -116,6 +116,7 @@ console.log('Vias, Sperrbereiche, Teardrops, Flächen')
   const cut = b.pourCutouts!.map(c => `${c.layer}:${c.bans}`)
   ok(cut.join(' ') === '*:part *:track,via F.Cu:pour In1.Cu:pour B.Cu:pour *:pour F.Cu:track,part', `Verbote nach Namen und nach alten Nummern, Ebene und Fläche getrennt (${cut.join(' ')})`)
   ok(b.pourCutouts!.every(c => near(area(c.poly), 200 * 200 * MIL * MIL)) && b.warnings.some(w => /Constraint Region/.test(w)) && b.warnings.some(w => /^1 × Sperrbereich ohne lesbares Verbot/.test(w)), 'nur der erste Teilpfad zählt; ohne angekreuztes Verbot wirkungslos, Regelbereiche werden genannt')
+  ok(b.warnings.some(w => /^5 Sperrbereich\(e\) mit mehreren Umrissen/.test(w)), `weitere Umrisse eines Sperrbereichs werden genannt ${b.warnings.filter(w => /mehreren Umrissen/.test(w)).join(' | ')}`)
   const ebene = b.zones.find(z => z.layer === 'In2.Cu')!, frei = ebene.polys.reduce((n, q, i) => n + area(q) - (ebene.holes?.[i] ?? []).reduce((m, h) => m + area(h), 0), 0) / MIL ** 2
   ok(b.zones.some(z => z.tear && z.layer === 'F.Cu' && b.nets[z.net] === 'A') && !b.tracks.length && !b.warnings.some(w => /Teardrop|Versorgungsebene/.test(w)), 'Teardrops übernommen; Trennlinien einer Versorgungsebene sind kein Kupfer')
   // Gebiet 960 × 960 mil mit einer runden Ecke (Winkel in Zehntelgrad) und dem Abstand um das fremde Via v4: 24 mil und ringsum 0,2 mm
@@ -195,6 +196,10 @@ console.log('Regeln je Netz, Einheit, Paste')
   // Via mit 0,15 mm Ring, Lack 0,3 mm über den Rand hinaus zu: Auch bei negativer Pad-Aufweitung steht die Regel in mm
   const shut = (pad: number) => board([rule('SOLDER', 'm', { unit: 'mm', padTopExpan: pad, padBotExpan: pad, viaTopExpan: -0.3, viaBotExpan: -0.3 }, true), row('VIA', 'v', { netName: 'A', centerX: 400, centerY: -200, holeDiameter: 12, viaDiameter: 24 })]).vias[0].tentTop
   ok(shut(0.05) === undefined && shut(-0.05) === undefined, 'negative Lötstopp-Aufweitung in mm wird wie die positive erkannt')
+  ok(shut(0) === undefined, 'ohne Aufweitung an den Pads entscheiden die Vias über die Einheit')
+  // Bohrung zu Bohrung steht unter „Sonstiges": 11,811 mil, bei wirklichen mm 0,3
+  const loch = (v: number, unit: string) => board([rule('SAFE', 's', tab(4, 4), true), rule('OTHER', 'o', { unit, holeClearance: v }, true)]).rules!.holeToHole
+  ok(near(loch(11.811, 'mm')!, 0.3) && near(loch(0.3, 'mm')!, 0.3) && loch(0, 'mm') === undefined, 'Lochabstand aus der Datei')
   const tol = (v: number) => board([rule('TRACK', 't', track(6), true), rule('NET_LENGTH_TOLERANCE', 'l', { unit: 'mm', netLengthTolerance: v }, true), net('A', { equalLengthGroupName: 'G' }), net('B', { equalLengthGroupName: 'G' })]).rules!.lengthGroups![0].tol
   ok(near(tol(1000), 25.4) && near(tol(0.5), 0.5), 'Längentoleranz: 1000 bei „mm" ist mil, 0,5 ist mm')
   // Pastenregel gilt für SMD-Pads ohne eigene Angabe, je Seite der Platine

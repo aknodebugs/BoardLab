@@ -6,6 +6,7 @@ import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { isFiducial } from '../model'
 import type { Finding } from '../checks'
+import { brokenFile } from '../import/notes'
 import { fiducialNeed } from '../edit/fiducials'
 import { fabBlockerList, isOutlineBlocker } from './gerber'
 import { bomLines, cplCorrection, cplParts, cplToCheck, LCSC_KEY, lcscOf } from './jlc'
@@ -124,7 +125,8 @@ function partIssues(board: Board, smd: Footprint[], parts: Record<string, PartIn
     if (!p.descr && !p.pkg && !p.footprint) { none.push(f.ref); continue }
     checked++
     const r = checkOrderedPart(board, f, p, volts)
-    if (r.missing.length && !r.issues.length) partly.push(f.ref)
+    // auch neben einem anderen Befund: Was sich nicht vergleichen ließ, ist nicht geprüft
+    if (r.missing.length) partly.push(f.ref)
     for (const i of r.issues) { const k = `${i.kind}|${i.level}`, g = by.get(k) ?? { refs: [], text: [] }; g.refs.push(f.ref); g.text.push(`${f.ref} (${code}): ${i.text}`); by.set(k, g) }
   }
   for (const [k, g] of by) {
@@ -166,6 +168,10 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   area('data', Math.max(1, copper + pads), 'Gerber und Bohrdaten lassen sich erzeugen.')
   if (!blockers.length && !broken.has('data')) items.push({ level: 'ok', title: 'Fertigungsdaten', detail: 'Gerber und Bohrdaten lassen sich erzeugen; beim Erzeugen wird jede Datei gegen das Layout gegengeprüft.', area: 'data' })
 
+  // Aus einer beschädigten Datei können Teile fehlen, ohne dass die Regelprüfung etwas findet (eine Massefläche etwa)
+  const cut = brokenFile(board.warnings)
+  if (cut) items.push({ level: 'warn', id: 'file-broken', area: 'data', title: 'Die Platinendatei war beim Öffnen unvollständig', detail: cut })
+
   // 2 Regelprüfung
   const rules = rulesOf(board)
   const drc = guard<DrcResult>(['rules', 'connections', 'outline'], 'Die Regelprüfung', () => runDrc(board, rules), { violations: [], errors: 0, warnings: 0, waived: [], airwires: [], openNets: 0, rules, fab: fabOf(rules, board), ms: 0 })
@@ -186,7 +192,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   const nets = [...pins].filter(([k, v]) => k > 0 && v > 1).length
   if (nets) area('connections', nets, `${n(nets, 'Netz', 'Netze')} mit mindestens zwei Anschlüssen: alle verbunden, keine Kurzschlüsse.`)
   else if (copper || pads) area('connections', 0, '', { open: Math.max(1, pins.get(0) ?? 0), why: 'Die Platine enthält keine Netze. Ob Verbindungen fehlen oder etwas kurzgeschlossen ist, lässt sich so nicht feststellen.' })
-  area('rules', copper + pads + board.outline.length, `Keine Fehler (${drc.fab.name}).`, { notes: drc.warnings })
+  area('rules', copper + pads + board.outline.length, `Keine Fehler (${drc.fab.name}).`, { notes: drc.warnings + (dfm?.warnings.length ?? 0) })
 
   // 2a Entwurfsprüfung: Jeder Fehler dort sperrt auch hier – die Platine ließe sich fertigen, würde aber nicht funktionieren
   if (board.footprints.some(f => f.pads.some(p => isPin(p)))) guard(['review'], 'Die Entwurfsprüfung', () => {
@@ -315,7 +321,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
     if (old.length) items.push({ level: 'warn', id: 'part-lifecycle', objs: old.map(s => s.split(' ')[0]), title: `${old.length} Bauteil${old.length === 1 ? '' : 'e'} läuft aus`.replace(/e läuft/, 'e laufen'), detail: list(old, 5) + ' – für eine Nachbestellung Ersatz einplanen.', refs: oldRefs, go: 'bom' })
     if (silent.length) items.push({ level: 'info', title: `${n(silent.length, 'Teilenummer', 'Teilenummern')} ohne Antwort, nicht gegen den Katalog abgeglichen`, detail: list(silent, 8) + ' – LCSC hat nicht geantwortet. Bestand, Wert und Gehäuse sind nicht geprüft; Abfrage wiederholen.', go: 'bom' })
     const fromFit = items.length, fit = partIssues(board, smd, parts, items), noFit = ordered.length - fit.checked + fit.partly.length
-    mark('fit', fromFit); const told = new Set(Object.keys(parts)); unmatched = ordered.filter(f => !told.has(lcscOf(f.props)) || fit.none.includes(f.ref) || fit.partly.includes(f.ref)).map(f => f.ref)
+    mark('fit', fromFit); const told = new Set(Object.keys(parts).filter(k => parts[k])); unmatched = ordered.filter(f => !told.has(lcscOf(f.props)) || fit.none.includes(f.ref) || fit.partly.includes(f.ref)).map(f => f.ref)
     area('fit', ordered.length - noFit, `Alle ${ordered.length} Bauteile passen in Wert und Gehäuse zu ihrer Nummer.`, { open: noFit, why: `${n(noFit, 'Bauteil', 'Bauteile')} nicht oder nur zum Teil mit den Katalogangaben verglichen.` })
     area('stock', codes.size - unknown, `Alle ${codes.size} Teilenummern sind für ${qty} Platinen lieferbar.`, { open: unknown, why: `${n(unknown, 'Teilenummer', 'Teilenummern')} ohne Antwort von LCSC.` })
     if (ext) items.push({ level: 'info', title: `${ext} „Extended"-Bauteil${ext === 1 ? '' : 'e'}`, detail: `Je Extended-Teil berechnet JLCPCB eine Rüstpauschale (rund ${JLC_PRICES.extendedFee} $). Wo möglich ein „Basic"-Teil mit gleichem Wert und Gehäuse wählen.`, go: 'bom' })

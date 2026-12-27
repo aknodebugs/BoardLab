@@ -60,9 +60,9 @@ function schObjs(rs: unknown[][]): Obj[] {
       case 'POLY': push({ points: Array.isArray(r[2]) ? r[2] : [], closed: !!r[3], ...S(r[4]) }); break
       case 'BEZIER': { const p = Array.isArray(r[2]) ? r[2] as number[] : []; const pts: Rec[] = []; for (let i = 0; i + 1 < p.length; i += 2) pts.push({ x: p[i], y: p[i + 1] }); push({ points: pts, ...S(r[3]) }); break }
       case 'TEXT': push({ x: num(r[2]), y: num(r[3]), rotation: num(r[4]), value: str(r[5]), ...(fs.get(str(r[6])) ?? {}) }); break
-      case 'WIRE': {
+      case 'WIRE': case 'BUS': {
         // ein Draht kann aus mehreren Linienzügen bestehen; in der .epru je Strecke ein LINE mit lineGroup = Draht
-        out.push({ type: 'WIRE', id, d: {} })
+        out.push({ type: t, id, d: {} })
         let k = 0
         for (const pl of Array.isArray(r[2]) ? r[2] as unknown[] : []) {
           const p = Array.isArray(pl) ? pl.map(v => num(v)) : []
@@ -70,7 +70,7 @@ function schObjs(rs: unknown[][]): Obj[] {
         }
         break
       }
-      case 'BUS': case 'BUSENTRY': case 'TABLE': case 'OBJ': out.push({ type: t, id, d: {} }); break
+      case 'BUSENTRY': case 'TABLE': case 'OBJ': out.push({ type: t, id, d: {} }); break
       default: break // Kopf, Stile, Leinwand
     }
   }

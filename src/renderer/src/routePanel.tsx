@@ -39,6 +39,12 @@ export function AutoRouter({ board, apply, finish }: { board: Board; apply(b: Bo
     let left = 0
     if (r.board !== now) { const b = refillZones(r.board).board; try { left = checkLayout(b).airwires.length } catch { /* nicht prüfbar: das Layout sagt, warum */ } apply(b); if (left) setRest(true) }
     setLate(null)
+    if (!r.tracks && !r.vias) {
+      let open = 0
+      try { open = checkLayout(now).airwires.length } catch { /* nicht prüfbar: das Layout sagt, warum */ }
+      setMsg({ err: open > 0, text: `Der Router hat keine Leiterbahn geliefert${extra}.${open ? ` ${open === 1 ? 'Eine Verbindung ist' : `${open} Verbindungen sind`} weiter offen. Mögliche Gründe: kein Platz mit diesen Breiten und Abständen, oder das Ergebnis gehört zu einer anderen Platine.` : ' Es war nichts offen.'}${r.unknownNets.length ? ` Unbekannte Netze übergangen: ${r.unknownNets.slice(0, 5).join(', ')}.` : ''}` })
+      return
+    }
     setMsg({ text: `${r.tracks} Leiterbahnstücke und ${r.vias} Vias in ${r.nets} Netzen übernommen${extra}.${left ? ` ${left} offene Verbindung${left === 1 ? '' : 'en'} verlegt BoardLab selbst.` : ''}${r.unknownNets.length ? ` Unbekannte Netze übergangen: ${r.unknownNets.slice(0, 5).join(', ')}.` : ''} Mit Strg+Z lässt sich alles zurücknehmen.` })
   }
   const run = async () => {

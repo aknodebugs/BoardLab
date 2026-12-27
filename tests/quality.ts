@@ -44,6 +44,17 @@ console.log('Pad-Austritt, Bündel, zwischen Pads, unter Bausteinen')
   const g = new Mini(); g.part('U9', { x: 15, y: 12 }, pins); two(g, 'A', 15, 2, 15, 25, 1); g.track('A', [[15, 2], [15, 25]])
   const u = routeMetrics(g.board); ok(near(u.under.value, 100 * 7.3 / 23, 2) && u.under.worst[0].refs[0] === 'U9', `Bahn unter U9: ${u.under.value} % der Länge`)
 }
+{
+  // dieselbe Bahn über die Padkante, einmal an einem Signal, einmal an der Masse mit Fläche: Im Nenner stehen nur die Signalverbindungen
+  const messy = (net: string) => {
+    const m = new Mini(40, 40), big = [{ n: '1', x: 0, y: 0, w: 2.3, h: 4.5, net }], small = [{ n: '1', x: 0, y: 0, w: 1, h: 1, net }]
+    m.part('BT1', { x: 10, y: 30 }, big).part('U1', { x: 20, y: 10 }, small); two(m, 'A', 30, 5, 30, 35, 5); m.track('A', [[30, 5], [30, 35]]).track(net, [[10, 30], [10.6, 30], [11.15, 29.45], [11.15, 18.85], [20, 10]])
+    const b = m.board, n = b.nets.indexOf(net), zone = { layer: 'B.Cu', net: n, polys: [[{ x: 1, y: 1 }, { x: 39, y: 1 }, { x: 39, y: 39 }, { x: 1, y: 39 }]], filled: true }
+    return routeMetrics(net === 'GND' ? { ...b, zones: [...b.zones, zone] } : b).untidy
+  }
+  const s = messy('S'), g = messy('GND')
+  ok(s.value === 50 && s.worst.length === 1 && g.value === 0 && g.worst.length === 1, `unsaubere Stelle am Signal zählt (${s.value} je 100), an der Massefläche wird sie nur genannt (${g.value})`)
+}
 console.log('Paare, Versorgung, lose Enden')
 {
   const pair = (gap: number, dm = 'USB_DM') => { const m = new Mini(); two(m, 'USB_DP', 5, 10, 25, 10, 1); two(m, dm, 5, 10 + gap, 25, 10 + gap, 3); return m.track('USB_DP', [[5, 10], [25, 10]]).track(dm, [[5, 10 + gap], [25, 10 + gap]]).board }

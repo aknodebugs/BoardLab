@@ -400,7 +400,7 @@ console.log('Meldungen bei falschen Dateien')
   ok(/nur Bauteilnamen und Netze/.test(fails('<eagle version="9.6.2"><drawing><board><elements><element name="U1" library="a" package="b" value="c"/></elements><signals><signal name="V"><contactref element="U1" pad="1"/></signal></signals></board></drawing></eagle>')), 'Netzliste ohne Bauformen und Lage')
   const miss = load({ elements: el('U9', 'FEHLT', 10, 10), signals: sig('A', '<wire x1="1" y1="1" x2="9" y2="1" width="0.3" layer="1"/>') })
   ok(miss.warnings.some(w => /fehlt die Bauform in der Datei: U9/.test(w)), 'fehlende Bauform wird genannt')
-  ok(load({ packs: '<package name="R"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package>', elements: el('R1', 'R', 10, 10, 'R0', 'locked="yes"') + el('R2', 'R', 20, 10) }).warnings.some(w => /^1 Bauteil ist in EAGLE gegen Verschieben gesperrt/.test(w)), 'gesperrte Bauteile werden genannt')
+  ok(load({ packs: '<package name="R"><smd name="1" x="0" y="0" dx="1" dy="1" layer="1"/></package>', elements: el('R1', 'R', 10, 10, 'R0', 'locked="yes"') + el('R2', 'R', 20, 10) }).footprints.map(f => !!f.locked).join() === 'true,false', 'gesperrte Bauteile bleiben festgesetzt')
 }
 
 // ---------- echte Dateien ----------

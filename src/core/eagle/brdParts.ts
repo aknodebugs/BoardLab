@@ -5,6 +5,7 @@
 import type { Cutout, Footprint, Pad, Shape, TextItem, Vec2 } from '../model'
 import { add, chainLoops, circlePoints, customPad, distToLoop, innerPoint, keyhole, offsetLoops, padOutline, pointInPoly, polyArea, rotate, shapeAreas, uniteAreas } from '../geom'
 import { segSeg } from '../edit/copper'
+import { usableShape } from '../import/usable'
 import { cuRank, DRAWN, flipId, hatchLines, LAYER, layerId, local, mapShape, norm, num, primOf, rotOf, SYMBOLS, world, yes, type Place, type Prim, type Rot } from './brdFile'
 import { fillText, joinRot, placeText } from './brdText'
 import type { BrdRules } from './brdRules'
@@ -49,8 +50,11 @@ const slotOf = (poly: Vec2[]): Slot => {
 }
 /** Fräskonturen und Fräslinien → Flächen. Breite Striche sind der Weg des Werkzeugs, dünne geschlossene Züge der Rand. */
 export function slotsOf(prims: Prim[]): { slots: Slot[]; open: number } {
-  const slots: Slot[] = [], wires = prims.map(p => p.shape).filter(s => s.t === 'line' || s.t === 'arc')
+  const slots: Slot[] = []
   let open = 0
+  // Eine Zahl weit neben jeder Platine ergäbe Vielecke mit Hunderttausenden Ecken: zählt als Kontur ohne Fläche
+  const n = prims.length; prims = prims.filter(p => usableShape(p.shape)); open += n - prims.length
+  const wires = prims.map(p => p.shape).filter(s => s.t === 'line' || s.t === 'arc')
   for (const p of prims) if (p.shape.t === 'poly' || p.shape.t === 'circle') {
     const s = p.shape, w = s.w >= TOOL_MIN ? s.w : 0, l = s.t === 'circle' ? circlePoints(s.c, s.r + w / 2) : w ? offsetLoops([s.pts], w / 2)[0] ?? s.pts : s.pts
     if (l.length > 2 && areaOf(l) > 1e-3) slots.push(slotOf(l))

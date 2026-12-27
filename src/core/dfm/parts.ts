@@ -199,8 +199,8 @@ export function polarityCheck(c: Ctx, out: DfmItem[]) {
   const silk = { top: new Grid<Vec2[]>(4), bottom: new Grid<Vec2[]>(4) }, sideOf = (l: string): Side | undefined => l === 'F.SilkS' ? 'top' : l === 'B.SilkS' ? 'bottom' : undefined
   for (const g of b.graphics) { const s = sideOf(g.layer); if (s) { const p = strokes(g.shape); if (p.length) silk[s].add(boxOf(p), p) } }
   // Bezeichner stehen in manchen Dateien als freier Text: „R1“ vom Nachbarn ist kein Zeichen für Pin 1
-  const refs = new Set(b.footprints.map(f => f.ref))
-  for (const t of b.texts) { const s = sideOf(t.layer); if (s && isMark(t.text) && !refs.has(t.text.trim())) { const p = textPts(t); if (p.length) silk[s].add(boxOf(p), p) } }
+  const same = (t: string) => t.trim().toUpperCase(), refs = new Set(b.footprints.map(f => same(f.ref)))
+  for (const t of b.texts) { const s = sideOf(t.layer); if (s && isMark(t.text) && !refs.has(same(t.text))) { const p = textPts(t); if (p.length) silk[s].add(boxOf(p), p) } }
   const drawn = (x: Pick<Board, 'graphics' | 'texts'>) => x.graphics.some(g => sideOf(g.layer)) || x.texts.some(t => sideOf(t.layer) && t.text.trim()), any = drawn(b) || b.footprints.some(drawn)
   for (const p of c.parts) {
     const { f, pk } = p, two = POLAR.has(pk.kind), cu = f.pads.filter(q => q.type !== 'np_thru' && q.layers.some(l => l.endsWith('.Cu')))
@@ -213,7 +213,7 @@ export function polarityCheck(c: Ctx, out: DfmItem[]) {
     n++
     const G = 1.3, all = boxOf([...cu.flatMap(q => padOutline(q)), ...p.body.flatMap(s => s.poly)], G)
     const pts = [...f.graphics.filter(g => sideOf(g.layer) === f.side).flatMap(g => strokes(g.shape)),
-      ...f.texts.filter(t => sideOf(t.layer) === f.side && t.text !== f.ref && t.text !== f.value && isMark(t.text)).flatMap(textPts),
+      ...f.texts.filter(t => sideOf(t.layer) === f.side && !refs.has(same(t.text)) && same(t.text) !== same(f.value) && isMark(t.text)).flatMap(textPts),
       ...silk[f.side].near(all).flat().filter(q => q.x > all[0] && q.x < all[2] && q.y > all[1] && q.y < all[3])]
     const left = real.map(d => odd(pts, o, d)), seen = left.map(l => l.filter(q => !p.body.some(s => pointInPoly(q.x, q.y, s.poly) && -pointGap(q, s.poly) > 0.05)))
     const at = f.at, s = { at, refs: [p.name], layer: f.side === 'top' ? 'F.SilkS' : 'B.SilkS' }

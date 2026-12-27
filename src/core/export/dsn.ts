@@ -15,8 +15,18 @@ export interface DsnOptions {
 export interface DsnResult { text: string; nets: number; /** Netze, die über ihre Kupferfläche angeschlossen werden */ planes: string[]; pins: number; /** die Maße, mit denen verlegt wird */ rules: DesignRules }
 
 const um = (mm: number) => String(Math.round(mm * 10000) / 10)
-const q = (s: string) => '"' + s.replace(/"/g, "'") + '"'
-const id = (s: string) => /^[\w.+*#$%&/<>=~@-]+$/.test(s) ? s : q(s)
+/** Das Format kennt kein Anführungszeichen im Namen */
+const bare = (s: string) => s.replace(/"/g, "'")
+const q = (s: string) => '"' + bare(s) + '"'
+/** Mit Bindestrich immer in Anführungszeichen: „MH-1-2" ließe offen, wo der Bezeichner aufhört – der Router findet dann keinen Pin */
+const id = (s: string) => /^[\w.+*#$%&/<>=~@]+$/.test(s) ? s : q(s)
+/** Namen der Reihe nach eindeutig machen: R1, R1 → R1, R1@2 */
+const unique = (names: string[]): string[] => {
+  const used = new Set<string>(), given = new Set(names)
+  return names.map(n => { let u = n; for (let k = 2; used.has(u) || (u !== n && given.has(u)); k++) u = `${n}@${k}`; used.add(u); return u })
+}
+/** Netznamen, wie sie in der Übergabe stehen; beim Einlesen der Antwort gelten dieselben */
+const dsnNets = (b: Board): string[] => unique(b.nets.map((n, i) => bare(n || `Netz_${i}`)))
 const P = (p: Vec2, o: Vec2 = { x: 0, y: 0 }) => `${um(p.x - o.x)} ${um(-(p.y - o.y))}`
 /** Via mit Restring: Vorgaben ohne Ring (Durchmesser kaum über der Bohrung) werden auf Bohrung + 0,3 mm angehoben. */
 const viaFor = (d: number, drill: number) => d < drill + 0.2 ? Math.round((drill + 0.3) * 1000) / 1000 : d
@@ -79,7 +89,9 @@ function areaKeepouts(board: Board): string[] {
 
 export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, pourAsPlane: true }): DsnResult {
   const rules = routeRules(board), nr = netRules(board, rules).map(r => ({ ...r, viaDia: viaFor(r.viaDia, r.viaDrill) }))
-  const cu = board.copperLayers
+  const cu = board.copperLayers, names = dsnNets(board), netName = (n: number) => names[n] ?? `Netz_${n}`
+  // Auf einem Nutzen gibt es R1 mehrfach: Mit demselben Namen hielte der Router alle für ein Bauteil und schlösse ihre Netze kurz
+  const refs = unique(board.footprints.map((f, i) => bare(f.ref || `X${i + 1}`)))
   const L: string[] = []
   const pourNets = new Set(opt.pourAsPlane ? (board.pours ?? []).map(p => p.net).filter(n => n > 0) : [])
   const routed = (n: number) => n > 0
@@ -98,7 +110,7 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
     ? `    (keepout "" (polygon signal 0 ${loop(drillOutline(p, hole))}))`
     : `    (keepout "" (circle signal ${um((p.drill?.d ?? Math.max(p.size.x, p.size.y)) + 2 * hole)} ${P(drillPos(p))}))`)
   L.push(...padKeepouts(board, rules), ...areaKeepouts(board))
-  for (const p of board.pours ?? []) if (pourNets.has(p.net) && cu.includes(p.layer)) L.push(`    (plane ${q(board.nets[p.net])} (polygon ${p.layer} 0 ${[...p.outline, p.outline[0]].map(x => P(x)).join(' ')}))`)
+  for (const p of board.pours ?? []) if (pourNets.has(p.net) && cu.includes(p.layer)) L.push(`    (plane ${q(netName(p.net))} (polygon ${p.layer} 0 ${[...p.outline, p.outline[0]].map(x => P(x)).join(' ')}))`)
   L.push(`    (via ${q(via)})`)
   L.push('    (rule', `      (width ${um(rules.trackWidth)})`, `      (clearance ${um(rules.clearance)})`, `      (clearance ${um(rules.clearance)} (type default_smd))`, `      (clearance ${um(Math.min(rules.clearance, 0.1))} (type smd_smd))`, '    )', '  )')
 
@@ -121,7 +133,7 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
   const pinOf = new Map<string, string>() // "fi:pi" → Bezeichner-Pin
   let pins = 0
   board.footprints.forEach((f, fi) => {
-    const ref = f.ref || `X${fi + 1}`
+    const ref = refs[fi]
     const used = new Map<string, number>(), lines: string[] = []
     f.pads.forEach((p, pi) => {
       if (p.type === 'np_thru' || !(p.type === 'thru' || p.layers.some(l => l.endsWith('.Cu') && cu.includes(l)))) return
@@ -144,7 +156,6 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
   // Netze und Klassen
   const members = new Map<number, string[]>()
   board.footprints.forEach((f, fi) => f.pads.forEach((p, pi) => { const pin = pinOf.get(fi + ':' + pi); if (pin && routed(p.net)) { const l = members.get(p.net) ?? []; l.push(pin); members.set(p.net, l) } }))
-  const netName = (n: number) => board.nets[n] || `Netz_${n}`
   L.push('  (network')
   const nets = [...members.keys()].sort((a, b) => a - b)
   for (const n of nets) L.push(`    (net ${q(netName(n))}`, `      (pins ${members.get(n)!.join(' ')})`, '    )')
@@ -173,7 +184,7 @@ export function exportDsn(board: Board, opt: DsnOptions = { keepWiring: true, po
     for (const v of board.vias) if (routed(v.net)) L.push(`    (via ${q(viaName(board, v.d, v.drill, viaLayers(v, board.copperLayers)))} ${P(v.at)} (net ${q(netName(v.net))}) (type protect))`)
   }
   L.push('  )', ')')
-  return { text: L.join('\n') + '\n', nets: nets.length, planes: [...pourNets].filter(n => members.has(n)).map(netName), pins, rules }
+  return { text: L.join('\n') + '\n', nets: nets.length, planes: [...pourNets].filter(n => members.has(n)).map(n => board.nets[n] || netName(n)), pins, rules }
 }
 
 // ---------- SES einlesen ----------
@@ -189,8 +200,9 @@ const UNIT: Record<string, number> = { um: 0.001, mm: 1, mil: 0.0254, inch: 25.4
  * neue Stücke kommen dazu; sonst wird die Verdrahtung der verlegten Netze durch die des Routers ersetzt.
  */
 export function importSes(board: Board, text: string, opt: { keepWiring: boolean } = { keepWiring: true }): SesResult {
-  const root = parseSExpr(text.replace(/\(\s*string_quote[^)]*\)/g, '')).find(e => isList(e) && e[0] === 'session') as SExpr[] | undefined
+  const end = { open: 0 }, root = parseSExpr(text.replace(/\(\s*string_quote[^)]*\)/g, ''), end).find(e => isList(e) && e[0] === 'session') as SExpr[] | undefined
   if (!root) throw new Error('Das ist keine Specctra-Session (.ses).')
+  if (end.open) throw new Error('Die Session (.ses) ist abgeschnitten – ein Teil der Leiterbahnen fehlt. Bitte im Router noch einmal speichern.')
   const routes = kid(root, 'routes')
   if (!routes) throw new Error('Die Session enthält keine Leiterbahnen (Abschnitt „routes" fehlt).')
   const res = kid(routes, 'resolution') ?? kid(root, 'resolution')
@@ -207,7 +219,7 @@ export function importSes(board: Board, text: string, opt: { keepWiring: boolean
     const d = viaD.get(name) ?? rules.viaDia
     return { d, drill: Math.min(rules.viaDrill, d / 2), ...span }
   }
-  const netIdx = new Map(board.nets.map((n, i) => [n || `Netz_${i}`, i] as const))
+  const netIdx = new Map(dsnNets(board).map((n, i) => [n, i] as const))
   const tracks: Track[] = [], vias: Via[] = [], unknownNets: string[] = [], seenNets = new Set<number>()
   for (const net of kids(kid(routes, 'network_out') ?? [], 'net')) {
     const n = netIdx.get(String(net[1]))

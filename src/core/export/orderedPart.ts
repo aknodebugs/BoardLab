@@ -8,7 +8,8 @@ import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { catalogFit, isCatalogFootprint, type CatalogPin } from './cplZero'
 import { fpName, mpnOf } from './jlc'
-import { baseMpn, DIEL_RANK, dielOf, fmtSi, prefixOf, quantities, same, sizeOf, specOf, tantalCase, tolOf, type OptKind } from './partSpec'
+import { isPadVia } from '../drc'
+import { baseMpn, bodyFamily, DIEL_RANK, dielOf, fmtSi, prefixOf, quantities, same, sizeOf, soWidth, specOf, tantalCase, tolOf, type OptKind } from './partSpec'
 import { parseFarads } from './passiveValues'
 import { partOhm } from '../circuit/values'
 
@@ -48,11 +49,14 @@ function wanted(kind: OptKind, v: string): number | undefined {
   if (kind === 'Ferrit') return quantities(v.replace(/R(?=\s*@)/i, 'Ω'), 'Ω').find(o => o.at)?.v
   return undefined
 }
-/** Polzahl aus dem Gehäusenamen („SOIC-8" → 8, „LQFP-48(7x7)" → 48, „SOT-23" → 3); nur bei Familien, deren Zahl die Pole nennt. */
+const PART_NAME: Record<Exclude<OptKind, 'teil'>, string> = { R: 'ein Widerstand', C: 'ein Kondensator', Tantal: 'ein Tantalkondensator', L: 'eine Drossel', Ferrit: 'ein Ferrit' }
+/** Bedrahtete Reihen, deren angehängte Zahl die Beine zählt („TO-220-3", „TO-92-3L") */
+const TO_THT = /^(?:TO)-?(?:92|126|220[A-Z]{0,2}|247[A-Z]{0,2}|251)-(\d)(?!\d)/
+/** Polzahl aus dem Gehäusenamen („SOIC-8" → 8, „LQFP-48(7x7)" → 48, „SOT-23" → 3, „TO-220-3" → 3); nur bei Familien, deren Zahl die Pole nennt. */
 export function polesOf(pkg: string): number | undefined {
   const t = pkg.toUpperCase().replace(/^.*:/, '')
   if (/^(TSOT|SOT)-?23(?![-_ ]?\d)/.test(t)) return 3
-  const m = /^(?:TSOT|SOT)-?23[-_ ](\d)(?!\d)/.exec(t) ?? /^(?:P|C)?DIP-?(\d{1,2})(?!\d)/.exec(t) ?? /^(?:[HVTMQLEPUWXC]{0,3}(?:SOIC|SSOP|SOP|SO|QFN|DFN|SON|QFP|BGA|LGA))-?(\d{1,3})(?![\d.]*X|\d)/.exec(t)
+  const m = TO_THT.exec(t) ?? /^(?:TSOT|SOT)-?23[-_ ](\d)(?!\d)/.exec(t) ?? /^(?:P|C)?DIP-?(\d{1,2})(?!\d)/.exec(t) ?? /^(?:[HVTMQLEPUWXC]{0,3}(?:SOIC|SSOP|SOP|SO|QFN|DFN|SON|QFP|BGA|LGA))-?(\d{1,3})(?![\d.]*X|\d)/.exec(t)
   return m ? +m[1] : undefined
 }
 /** Abstand der äußersten Pad-Mitten, größeres Maß zuerst */
@@ -77,8 +81,15 @@ function netSpan(board: Board | undefined, f: Footprint, volts?: NetVolts): { v:
   return { v: Math.abs(v[0] - v[1]), net: board.nets[Math.abs(v[0]) >= Math.abs(v[1]) ? l[0] : l[1]] }
 }
 const THT_PKG = /^(P?DIP|SIP|TO-?92|TO-?220|TO-?247|TO-?126|DO-?41|DO-?35|DO-?15|DO-?201)|through.?hole|plug-?in|插件/i
-const SMD_PKG = /^(SMD|T?SOT|SOIC|H?[TV]?S?SOP|MSOP|[UVWX]?QFN|[UVW]?DFN|[LTH]?QFP|BGA|LGA|SOD|SMA|SMB|SMC|D2?PAK|TO-?252|TO-?263|0201|0402|0603|0805|1206|1210|2512)(?![A-Z])/i
+const SMD_PKG = /^(SMD|T?SOT|SC-?\d\d|SOIC|H?[TV]?S?SOP|MSOP|[UVWXT]?QFN|[UVWX]?DFN|[UVWX]?SON|[LTH]?QFP|PLCC|BGA|LGA|(?:WL|D)?CSP|WLCSP|SOD|SMA|SMB|SMC|(?:Mini)?MELF|LL-?34|D2?PAK|DO-?21[34]A?|TO-?252|TO-?263|01005|0201|0402|0603|0805|1008|1206|1210|1806|1812|2010|2512)(?![A-Z])/i
 const THT_DESCR = /through.?hole|插件/i
+
+/** Koaxbuchse (SMA, SMB, MCX …) an der Platinenkante. Dioden heißen in denselben Gehäusen SMA und SMB (Diode_SMD:D_SMA, SMAJ5.0A):
+ *  Sie haben zwei Anschlüsse, eine Buchse neben dem Mittelleiter mindestens zwei für den Schirm. */
+export function isCoaxJack(f: Footprint): boolean {
+  if (/diode|(?:^|[:_])D[_-]/i.test(f.lib) || /^(?:D|Z|ZD|CR|VD|TVS|LED)$/.test(prefixOf(f.ref)) || f.pads.filter(isPin).length < 3) return false
+  return /(?<![A-Z])(?:R?P?-?SMA|SMB|MM?CX|BNC)(?![A-Z]{2})/i.test(`${f.lib} ${f.value}`)
+}
 
 /** Speicherausbau eines Espressif-Moduls („-N8R8“ = 8 MB Flash, 8 MB PSRAM). Das PSRAM belegt eigene Pins, -N8 und -N8R8 sind also nicht dasselbe Teil */
 const memoryOf = (t: string) => /^ESP32.*-([NH]\d+(?:R\d+V?)?)(?![A-Z0-9])/.exec(t.toUpperCase().trim())?.[1]
@@ -91,8 +102,12 @@ export function checkOrderedPart(board: Board | undefined, f: Footprint, p: Cata
   const descr = [p.descr ?? '', ...(p.params ?? []).map(x => x.value)].join(' ')
   const spec = specOf(kind, descr, pkg)
   // Wert
-  const w = wanted(kind, v)
-  if (kind !== 'teil') {
+  const w = wanted(kind, v), post = prefixOf(f.ref), slot = post === 'R' ? 'R' : post === 'C' ? 'C' : post === 'L' ? 'L' : post === 'FB' ? 'Ferrit' : undefined
+  // Bauteilart: Ein Kondensator am Platz eines Widerstands bleibt falsch, auch wenn sich der Wert nicht vergleichen lässt. Drossel und
+  // Ferrit gelten als verwandt, und ein Widerstand (0 Ω) am Platz einer Drossel ist gewollt, wenn er so im Wert steht.
+  const group = (k: OptKind) => k === 'Tantal' ? 'C' : k === 'Ferrit' ? 'L' : k
+  if (slot && kind !== 'teil' && group(kind) !== group(slot) && !(kind === 'R' && w !== undefined && spec.value !== undefined && same(w, spec.value))) add('value', 'stop', `${f.ref} (${v || 'ohne Wert'}) ist ${PART_NAME[slot]}, bestellt würde ${PART_NAME[kind]}${p.mpn ? ` (${p.mpn})` : ''}`)
+  else if (kind !== 'teil') {
     if (w === undefined || spec.value === undefined) missing.push('value')
     else if (!same(w, spec.value)) {
       const off = Math.abs(w - spec.value) / Math.max(Math.abs(w), Math.abs(spec.value))
@@ -129,14 +144,17 @@ export function checkOrderedPart(board: Board | undefined, f: Footprint, p: Cata
     }
   } else if (!pkg || pkg === '-') missing.push('package')
   else {
-    const n = polesOf(pkg)
+    const n = polesOf(pkg), fa = bodyFamily(name), fb = bodyFamily(pkg), wa = soWidth(name), wb = soWidth(pkg)
     if (ta && tb) { if (ta.code !== tb.code) add('package', 'stop', `Bauform ${ta.code} auf der Platine, bestellt würde ${tb.code}`) }
     else if (chipSize || da && db) { /* gleich, siehe oben */ }
+    else if (fa && fb && fa !== fb) add('package', 'stop', `Bauform ${fa} (${name}) auf der Platine, bestellt würde ${pkg}`)
+    else if (fa === 'SOIC' && fb === 'SOIC' && wa && wb && wa !== wb) add('package', 'stop', `Gehäuse ${String(wa).replace('.', ',')} mm breit auf der Platine, bestellt würde ${pkg} mit ${String(wb).replace('.', ',')} mm`)
     // ein Wärmepad zählt mal mit, mal nicht; Wärme-Vias tragen oft eigene Nummern → nur melden, wenn Pole fehlen oder viele zu viel sind
     else if (n !== undefined) {
       // Dazwischen (SOIC-8 mit 10 gelöteten Pads) lässt sich nicht sagen, ob es Teile des Wärmepads sind: offen, nicht in Ordnung
-      const leads = new Set(f.pads.filter(x => isPin(x) && x.type === 'smd').map(x => x.num)).size
-      if (pins < n || (pins > n + 1 && !isCatalogFootprint(board, f) && pins > n * 1.3)) add('package', 'stop', `${name} hat ${pins} Anschlüsse, bestellt würde ${pkg} mit ${n}`)
+      // Kleine Vias im Wärmepad sind keine Beine; bedrahtete TO-Reihen haben kein zusätzliches Pad, dort muss die Zahl stimmen
+      const leads = new Set(f.pads.filter(x => isPin(x) && !isPadVia(f, x)).map(x => x.num)).size
+      if (pins < n || TO_THT.test(pkg.toUpperCase()) && !f.pads.some(x => x.type === 'smd') && leads !== n || (pins > n + 1 && !isCatalogFootprint(board, f) && pins > n * 1.3)) add('package', 'stop', `${name} hat ${pins} Anschlüsse, bestellt würde ${pkg} mit ${n}`)
       else if (leads > n + 1 && !isCatalogFootprint(board, f)) missing.push('package')
     }
     else missing.push('package')
@@ -144,7 +162,7 @@ export function checkOrderedPart(board: Board | undefined, f: Footprint, p: Cata
   // Bestückungsart
   const smdOnly = f.pads.some(x => x.type === 'smd') && !f.pads.some(x => x.type === 'thru' && isPin(x)), thtOnly = !f.pads.some(x => x.type === 'smd') && f.pads.some(x => x.type === 'thru')
   // Koaxbuchsen für die Platinenkante führt der Katalog als „Plugin", gelötet werden sie auf Pads an beiden Seiten der Kante
-  const edgeCoax = /(?<![A-Z])(?:R?P?-?SMA|SMB|MM?CX|BNC)(?![A-Z]{2})/i.test(`${f.lib} ${f.value}`) && /SMD|edge/i.test(f.lib)
+  const edgeCoax = isCoaxJack(f) && /SMD|edge/i.test(f.lib)
   if (smdOnly && !edgeCoax && (THT_PKG.test(pkg) || THT_DESCR.test(descr)) && !/SMD|SMT|gull/i.test(pkg + ' ' + descr)) add('mount', 'stop', `bedrahtetes Teil (${pkg || 'laut Beschreibung'}) auf SMD-Pads`)
   if (thtOnly && SMD_PKG.test(pkg)) add('mount', 'stop', `SMD-Teil (${pkg}) auf Durchsteck-Pads`)
   // Herstellernummer: steht eine andere im Projekt, ist LCSC-Nummer oder MPN falsch
