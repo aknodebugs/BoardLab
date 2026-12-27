@@ -87,7 +87,8 @@ function breps(w: Writer, b: MeshBody): { ids: string[]; faces: number } {
   const edge = (a: number, c: number) => {
     const [i, j] = a < c ? [a, c] : [c, a], key = i + ',' + j
     let e = edges.get(key)
-    if (!e) { const A = at(i), d = sub(at(j), A); edges.set(key, e = w.add(`EDGE_CURVE('',${vertex(i)},${vertex(j)},${w.add(`LINE('',${w.pt(...A)},${w.add(`VECTOR('',${w.dir(...d)},${num(Math.hypot(...d))})`)})`)},.T.)`)) }
+    // fallen die Ecken beim Runden zusammen, bleibt die Kante ohne Länge; eine Richtung (0,0,0) wäre keine gültige STEP-Angabe
+    if (!e) { const A = at(i), d = sub(at(j), A); edges.set(key, e = w.add(`EDGE_CURVE('',${vertex(i)},${vertex(j)},${w.add(`LINE('',${w.pt(...A)},${w.add(`VECTOR('',${w.dir(...(Math.hypot(...d) ? d : [1, 0, 0] as V3))},${num(Math.hypot(...d))})`)})`)},.T.)`)) }
     return w.add(`ORIENTED_EDGE('',*,*,${e},${a < c ? '.T.' : '.F.'})`)
   }
   const face = planes.map(({ n, o, tris }, id) => {
