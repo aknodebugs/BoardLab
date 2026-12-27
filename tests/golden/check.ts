@@ -36,7 +36,7 @@ const ARTEN: Record<string, [RegExp, string][]> = {
   ],
   plan: [
     [/^Netz .*(arbeiten|arbeitet|speisen|hängt an|teilen sich|zieht eine)/, 'pin-arten'], [/darf laut Symbol nicht beschaltet/, 'nc-beschaltet'], [/^(Netz .* hat keine Quelle|Versorgungsnetze ohne Quelle)/, 'ohne-quelle'], [/niemand legt den Pegel fest/, 'pegel-offen'],
-    [/LED ohne Vorwiderstand/, 'led'], [/I²C-Leitung ohne Pull-up/, 'i2c'], [/kein Abblockkondensator/, 'abblock'], [/Symbolzeichnung fehlt/, 'symbol-fehlt'], [/^Die Netze .* verbunden|^Die Netze/, 'netze-verbunden'], [/hat nur einen Anschluss/, 'ein-anschluss'],
+    [/LED ohne Vorwiderstand/, 'led'], [/I²C-Leitung ohne Pull-up/, 'i2c'], [/kein Abblockkondensator/, 'abblock'], [/Symbolzeichnung fehlt/, 'symbol-fehlt'], [/^Die Netze .* verbunden|^Die Netze/, 'netze-verbunden'], [/hat nur einen Anschluss/, 'ein-anschluss'], [/ist ein Ausgang und liegt fest an/, 'ausgang-fest'],
     [/als „nicht angeschlossen" markiert/, 'nc-marke'], [/^Draht ohne Anschluss/, 'draht-lose'], [/hängt an keinem Pin/, 'beschriftung-lose'], [/ist doppelt vergeben/, 'doppelt'], [/nicht angeschlossen/, 'pin-offen']
   ],
   bestellung: [
