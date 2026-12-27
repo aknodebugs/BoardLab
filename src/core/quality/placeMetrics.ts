@@ -9,7 +9,7 @@ import { parseFarad } from '../circuit/values'
 import { bodyBox } from '../edit/edit'
 import { textBox } from '../edit/labels'
 import { isConnector } from '../design/place'
-import { padRoles } from '../review/voltages'
+import { padRoles, regulatorNets } from '../review/voltages'
 import { boxesMeet, boxGap, clean, crosses, D, de, median, metric, mid, netInfo, padBox, r2, type Box, type Metric, type NetPad, type Spot } from './common'
 
 /** Stützkondensator eines Bausteins an einer Schiene: Luftlinie Pad-Rand zu Pad-Rand am günstigsten Pin */
@@ -106,8 +106,10 @@ export function placeMetrics(board: Board): PlaceMetrics {
   // Display-, Fühler- und Busanschlüsse geben die Schiene nur weiter: Dort kommt keine Versorgung herein, die man am Stecker schützen müsste
   const busPin = (n: number) => /^(SDA|SCL|MISO|MOSI|SCK|CS|DATA|LED_DATA|SD_|ISP_|TX|RX|TXD|RXD)/i.test(name(n).replace(/^.*\//, ''))
   const feed = (n: number) => /^(\+?\d+V\d*|V(IN|BAT|CC|SYS|M|SUP|DC|PP)|\+?BAT|DC[_ ]?IN|PWR|SUPPLY)|IN_RAW|VIN|24V|12V/i.test(name(n).replace(/^.*\//, ''))
+  // Was ein Regler der Platine erzeugt, geht an der Klemme hinaus: Dort gehört kein Eingangsschutz hin
+  const made = new Set(fps.filter(f => /^(U|IC|VR)\d/i.test(f.ref)).flatMap(f => regulatorNets(board, f, n => ground.has(n))?.out ?? []))
   for (const f of conns) if (!/USB/i.test(text(f)) && !(of.get(f) ?? []).some(x => busPin(x.p.net)) && (of.get(f)?.length ?? 0) <= 4 && (of.get(f) ?? []).some(x => ground.has(x.p.net))) for (const x of of.get(f) ?? []) {
-    if (!feed(x.p.net)) continue
+    if (!feed(x.p.net) || made.has(x.p.net)) continue
     const { d, y } = gapTo(x, (pads.get(x.p.net) ?? []).filter(y => !connSet.has(y.f))); if (y) entry.push({ at: x.p.at, refs: [f.ref, y.f.ref], net: name(x.p.net), value: r2(d, 1), text: `${f.ref} (${name(x.p.net)}): Das erste Teil ${y.f.ref} liegt ${de(d, 0)} mm entfernt` })
   }
 

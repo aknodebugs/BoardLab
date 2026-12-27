@@ -2,6 +2,7 @@
 // Grenzen der Zusatzregeln (wann nichts behauptet wird).  npx tsx tests/reglerAusgang.ts
 // Sollwerte: Pinbelegung, 1,8 bis 5,5 V, 2 A und 500 mV an FB aus TI TPS63020/21 (SLVS916I); 0,5 V · (1 + 56/10) = 3,3 V
 import './fixtures/heim'
+import { placeMetrics } from '../src/core/quality/placeMetrics'
 import { limitCtx } from '../src/core/review/derating'
 import { powerChecks, powerEntries, regList, madeHere } from '../src/core/review/power'
 import { designReview } from '../src/core/review/review'
@@ -23,6 +24,8 @@ console.log('Auf-/Abwärtsregler')
     ok(role(p(val, pads), 'J3') === 'aus' && role(p(val, pads), 'J1') === 'ein', `${name}: J3 gibt ab, J1 speist ein (${role(p(val, pads), 'J3')}, ${role(p(val, pads), 'J1')})`)
     ok(!reverse(p(val, pads), 'J3') && reverse(p(val, pads), 'J1'), `${name}: kein Verpolschutz am Ausgang verlangt, am Eingang weiter`)
   }
+  // Kritik: „Das erste Teil liegt … entfernt" gilt nur für Eingänge
+  const far = placeMetrics(schaltung(p('TPS63020DSJR', named))).powerIn; ok(!far.worst.some(s => s.refs[0] === 'J3') && far.n > 0, 'Abstand zum ersten Teil wird nur am Eingang bemängelt')
   const b = schaltung(p('TPS63020DSJR', named)), g = regulatorNets(b, b.footprints.find(f => f.ref === 'U2')!), n = (i?: number) => b.nets[i ?? 0]
   ok(n(g?.inp) === '+5V' && n(g?.out) === '3V3' && Math.abs((g?.v ?? 0) - 3.3) < 0.02, `Ein- und Ausgang erkannt, Teiler ergibt ${g?.v?.toFixed(2)} V`)
   const five = schaltung(p('TPS63020DSJR', named).map((x): P => x[0] === 'J1' ? ['J1', 'Netzteil', T, '1:+12V 2:GND'] : [x[0], x[1], x[2], x[3].replaceAll('+5V', '+12V')]))
