@@ -19,6 +19,13 @@ const bare: Board = { ...b, tracks: [], vias: [] }, f = usbFeed(bare, [n], () =>
 ok(f.vias.length === 3 && wide.length === 2 && new Set(wide.map(t => t.layer)).size === 1, `je Seite ein Via, eines am Schutzbaustein, Brücke auf der Gegenseite (${f.vias.length} Vias)`)
 ok(!runDrc(f).violations.some(v => v.kind === 'clearance' || v.kind === 'short'), 'Vorverlegung hält alle Abstände')
 ok(usbFeed(bare, [n], () => 0.4, { d: 0.6, drill: 0.3 }) === bare, 'bei wenig Strom bleibt es beim gewöhnlichen Verlegen')
+// noch keine Bahn auf der Platine: Sperrbereich, Bohrung und fremdes Via im Weg der Brücke zählen trotzdem
+const [v1, v2] = f.vias, mid = { x: (v1.at.x + v2.at.x) / 2, y: (v1.at.y + v2.at.y) / 2 }, sq = (c: { x: number; y: number }, r: number) => [[-r, -r], [r, -r], [r, r], [-r, r]].map(([x, y]) => ({ x: c.x + x, y: c.y + y })), feed = (more: Partial<Board>) => usbFeed({ ...bare, ...more }, [n], () => 1.1, { d: 0.6, drill: 0.3 })
+const clean = (x: Board, ...k: string[]) => !runDrc(x).violations.some(v => v.severity === 'error' && k.includes(v.kind))
+ok(clean(feed({ pourCutouts: [...(bare.pourCutouts ?? []), { layer: wide[0].layer, poly: sq(mid, 0.5), keepout: true, bans: ['track'] }] }), 'keepout'), 'Sperrbereich auf der Gegenseite: keine Brücke hindurch')
+ok(clean(feed({ outline: [...bare.outline, sq(mid, 0.5)] }), 'edge', 'outside'), 'Ausschnitt: keine Brücke darüber')
+const other = b.nets.indexOf('GND'), near1 = feed({ vias: [{ at: mid, d: 0.6, drill: 0.3, net: other }] }); ok(clean(near1, 'short', 'clearance'), 'fremdes Via: keine Brücke darüber')
+const same = feed({ vias: [{ at: { x: v1.at.x + 0.35, y: v1.at.y }, d: 0.45, drill: 0.2, net: n }] }); ok(clean(same, 'holes'), 'Via des eigenen Netzes daneben: Bohrungen halten Abstand')
 // die beiden Buchsen-Vias teilen sich den Strom; eines allein reicht nicht
 const weak = (x: Board) => trackLoads(x, 10).find(l => l.net === n)?.weakVias.length ?? 0
 ok(weak(b) === 0, 'Vias beider Seiten tragen den Strom zusammen')

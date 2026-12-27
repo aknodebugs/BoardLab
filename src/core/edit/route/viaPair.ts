@@ -21,8 +21,11 @@ export function strengthenVias(board: Board, only?: ReadonlySet<number>): Board 
     for (const n of l) for (const i of n.weakVias) {
       const v = b.vias[i]; if ((given.get(v) ?? 0) >= TRIES) continue
       const own = viaCurrent(v.drill, 10, viaPlatingOf(b).mm), I = n.viaAmps?.get(i) ?? n.current, hit = b.tracks.filter(t => t.net === v.net && !t.m && [t.a, t.b].some(p => Math.hypot(p.x - v.at.x, p.y - v.at.y) < Math.max(0.05, v.d / 2)))
-      const rest = new Clearance({ ...b, vias: b.vias.filter(o => o !== v) }), big = v.span ? undefined : BIGGER.find(s => s.drill > v.drill && viaCurrent(s.drill, 10, viaPlatingOf(b).mm) >= I * 1.02 && rest.viaFree(v.at, s.d, s.drill, v.net) && !onPad(b, v.at, s.d / 2))
+      // gegen den Stand dieser Runde: Ein Nachbar kann eben schon größer geworden sein
+      cl.removeVia(v)
+      const big = v.span ? undefined : BIGGER.find(s => s.drill > v.drill && viaCurrent(s.drill, 10, viaPlatingOf(b).mm) >= I * 1.02 && cl.viaFree(v.at, s.d, s.drill, v.net) && !onPad(b, v.at, s.d / 2))
       if (big) { const x: Via = { ...v, d: big.d, drill: big.drill }; swap.set(v, x); mark(x, (given.get(v) ?? 0) + 1); cl.addVia(x); continue }
+      cl.addVia(v)
       let best: { at: Vec2[]; s: typeof SIZES[number]; t: Track; layer: string; w: number; miss: number } | null = null
       for (const t of hit) {
         const far = Math.hypot(t.a.x - v.at.x, t.a.y - v.at.y) > Math.hypot(t.b.x - v.at.x, t.b.y - v.at.y) ? t.a : t.b, L = Math.hypot(far.x - v.at.x, far.y - v.at.y); if (L < 0.5) continue

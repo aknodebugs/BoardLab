@@ -4,7 +4,7 @@
 //   Wärme je Stück q = I² · ρ · l / (w · t), Leitwert G = k · w · t / l, je zur Hälfte an seinen Enden; Knoten am breiten
 //   Kupfer bleiben kalt, die übrigen folgen aus der Wärmebilanz; in der Mitte eines Stücks kommen q / (8 · G) dazu
 import type { Board, Track, Vec2 } from '../../model'
-import { distToSegment, padOutline, pointInPoly } from '../../geom'
+import { arcPoints, distToSegment, padOutline, pointInPoly } from '../../geom'
 import { rhoCu } from '../../calc/copper'
 import { netCurrents } from '../../current/ampacity'
 import { neckSegments } from '../../drc'
@@ -32,10 +32,12 @@ export function pinchHeat(board: Board, weak: Map<Track, number>, amps: (net: nu
     const nodes: Vec2[] = [], node = (p: Vec2) => { let i = nodes.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) < 0.02); if (i < 0) i = nodes.push(p) - 1; return i }
     const edges: { a: number; b: number; g: number; q: number }[] = []; let len = 0
     for (const t of part) {
-      const L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y); if (L < 1e-6) continue; len += L
+      const L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y); if (L < 1e-6) continue
+      // ein Bogen ist länger als seine Sehne und wird entsprechend wärmer
+      const bow = t.m ? arcPoints(t.a, t.m, t.b, 0.05).reduce((s, p, i, q) => i ? s + Math.hypot(p.x - q[i - 1].x, p.y - q[i - 1].y) : 0, 0) / L : 1; len += L * bow
       const at = (p: Vec2) => Math.max(0, Math.min(1, ((p.x - t.a.x) * (t.b.x - t.a.x) + (p.y - t.a.y) * (t.b.y - t.a.y)) / L / L)), cuts = [t.a, t.b, ...part.flatMap(s => s === t ? [] : [s.a, s.b].filter(p => near(t, p)))].map(p => ({ p, f: at(p) })).sort((p, q) => p.f - q.f)
       const A = weak.get(t)! / 1000 * h
-      for (let i = 1; i < cuts.length; i++) { const a = node(cuts[i - 1].p), b = node(cuts[i].p), l = (cuts[i].f - cuts[i - 1].f) * L / 1000; if (a !== b) edges.push({ a, b, g: K_CU * A / Math.max(l, 1e-6), q: I * I * rho * l / A }) }
+      for (let i = 1; i < cuts.length; i++) { const a = node(cuts[i - 1].p), b = node(cuts[i].p), l = (cuts[i].f - cuts[i - 1].f) * L * bow / 1000; if (a !== b) edges.push({ a, b, g: K_CU * A / Math.max(l, 1e-6), q: I * I * rho * l / A }) }
     }
     // breites Kupfer: eine Bahn in Sollbreite oder eine, die in der Leistungsfläche breit genug ist (nicht der Hals am Pad)
     const others = board.tracks.filter(t => t.net === first.net && t.layer === first.layer && !weak.has(t) && !necks.has(t)), cold = nodes.map(p => others.some(t => near(t, p)))

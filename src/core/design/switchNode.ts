@@ -26,9 +26,12 @@ const WIDE = { big: 1.4, small: 0.8 }
 /** Eigene Netzklasse für jeden Schaltknoten, vor den Stromklassen; der Strom der bisherigen Klasse bleibt eingetragen */
 export function wideSwitch(board: Board): Board {
   const rules = rulesOf(board); let classes = rules.classes ?? []
-  converters(board).forEach((c, i) => {
+  const free = () => { for (let i = 1; ; i++) { const n = `Schaltknoten${i > 1 ? ' ' + i : ''}`; if (!classes.some(k => k.name === n)) return n } }
+  converters(board).forEach(c => {
     const net = board.nets[c.sw], old = classes.find(k => k.nets.includes(net)), w = Math.max(old?.trackWidth ?? 0, c.ic.pads.length > 7 ? WIDE.big : WIDE.small)
-    classes = [{ ...old, name: `Schaltknoten${i ? ' ' + (i + 1) : ''}`, nets: [net], trackWidth: w }, ...classes.map(k => k === old ? { ...k, nets: k.nets.filter(n => n !== net) } : k).filter(k => k.nets.length)]
+    // zweimal derselbe Name wäre für die Regeln eine einzige Klasse; ein erneuter Aufruf behält den eigenen
+    const own = old?.nets.length === 1 && /^Schaltknoten( \d+)?$/.test(old.name) ? old.name : free()
+    classes = [{ ...old, name: own, nets: [net], trackWidth: w }, ...classes.map(k => k === old ? { ...k, nets: k.nets.filter(n => n !== net) } : k).filter(k => k.nets.length)]
   })
   return classes === rules.classes ? board : { ...board, rules: { ...rules, classes } }
 }
