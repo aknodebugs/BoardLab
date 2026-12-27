@@ -9,6 +9,7 @@ import { padRoles } from '../review/voltages'
 export function gpioOfPin(name: string, target: Pick<Target, 'id'>): number | undefined {
   const n = name.toUpperCase(), g = /(?:^|[^A-Z])(?:GPIO|IO|GP)_?(\d{1,2})(?!\d)/.exec(n)
   if (g) return +g[1]
+  if (target.id === 'esp8266' && /(?:^|[^A-Z])(?:TOUT|ADC0?|A0)(?![A-Z\d])/.test(n)) return 17 // A0
   const a = target.id === 'avr' && /(?:^|[^A-Z])P([BCD])([0-7])(?!\d)/.exec(n)
   if (a) { const k = +a[2]; return a[1] === 'D' ? k : a[1] === 'B' ? k < 6 ? 8 + k : undefined : k < 6 ? 14 + k : undefined }
   return undefined

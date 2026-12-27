@@ -16,7 +16,7 @@ export type Expr = { line: number } & (
   | { k: 'cast'; t: TN; a: Expr } | { k: 'make'; t: TN; args: Expr[] } | { k: 'szt'; t: TN } | { k: 'sze'; a: Expr }
   | { k: 'init'; items: { n?: string; v: Expr }[] } | { k: 'new'; t: TN; n?: Expr; args: Expr[] } | { k: 'lam'; fn: FnDecl })
 /** q: Klasse davor bei „int Zaehler::anzahl = 7;" (statische Klassenvariable). */
-export interface VarDecl { n: string; t: TN; init?: Expr; args?: Expr[]; stat?: boolean; q?: string; mut?: boolean; line: number }
+export interface VarDecl { n: string; t: TN; init?: Expr; args?: Expr[]; stat?: boolean; q?: string; mut?: boolean; /** im Programmspeicher (PROGMEM), belegt keinen Arbeitsspeicher */ pm?: boolean; line: number }
 export type Stmt = { line: number } & (
   | { k: 'expr'; e: Expr } | { k: 'decl'; ds: VarDecl[] } | { k: 'block'; b: Stmt[] } | { k: 'empty' }
   | { k: 'if'; c: Expr; a: Stmt; b?: Stmt } | { k: 'while'; c: Expr; b: Stmt } | { k: 'do'; c: Expr; b: Stmt }
@@ -102,17 +102,17 @@ export function parse(toks: Tok[]): Top[] {
     return isId(e) && is('=', e + 1)
   }
 
-  interface Spec { t: TN; stat: boolean; con: boolean; ext: boolean; mut: boolean }
+  interface Spec { t: TN; stat: boolean; con: boolean; ext: boolean; mut: boolean; pm: boolean }
   const attrs = () => { for (;;) { if (is('__attribute__') || is('alignas')) { p++; p += skipPar(0) } else if (is('[') && is('[', 1)) p += skipPar(0, '[', ']'); else return } }
   function spec(): Spec {
-    let stat = false, con = false, ext = false, mut = false, name = '', uns = false, sig = false, lng = 0, shrt = false, chr = false, any = false
+    let stat = false, con = false, ext = false, mut = false, pm = false, name = '', uns = false, sig = false, lng = 0, shrt = false, chr = false, any = false
     const line = cur().line
     for (;;) {
       attrs()
       const t = cur()
       if (t.k !== 'id') break
       if (NOT_YET[t.s]) notYet(t.s)
-      if (QUAL.has(t.s)) { p++; if (t.s === 'static') stat = true; if (t.s === 'const' || t.s === 'constexpr') con = true; if (t.s === 'extern') ext = true; if (t.s === 'mutable') mut = true; continue }
+      if (QUAL.has(t.s)) { p++; if (t.s === 'static') stat = true; if (t.s === 'const' || t.s === 'constexpr') con = true; if (t.s === 'extern') ext = true; if (t.s === 'mutable') mut = true; if (t.s === 'PROGMEM') pm = true; continue }
       if (name) break
       if (WORDS.has(t.s)) { p++; any = true; if (t.s === 'unsigned') uns = true; else if (t.s === 'signed') sig = true; else if (t.s === 'long') lng++; else if (t.s === 'short') shrt = true; else if (t.s === 'char') chr = true; continue }
       if (any) { if (t.s === 'double' && lng) { p++; name = 'double' } break }
@@ -130,9 +130,9 @@ export function parse(toks: Tok[]): Top[] {
     }
     if (any && !name) name = chr ? (uns ? 'uint8' : sig ? 'int8' : 'char') : shrt ? (uns ? 'uint16' : 'int16') : lng ? (uns ? 'u' : '') + (lng > 1 ? 'llong' : 'long') : uns ? 'uint' : 'int'
     if (!name) fail(`Hier wird ein Typ erwartet (int, float, String …), gefunden ${show(cur())}.`)
-    return { t: { k: 'name', n: name, line, c: con || undefined }, stat, con, ext, mut }
+    return { t: { k: 'name', n: name, line, c: con || undefined }, stat, con, ext, mut, pm }
   }
-  interface D { n?: string; q?: string; line: number; wrap: (t: TN) => TN; fn?: Param[] }
+  interface D { n?: string; q?: string; pm?: boolean; line: number; wrap: (t: TN) => TN; fn?: Param[] }
   function params(): Param[] { // nach „(" bis einschließlich „)"
     const ps: Param[] = []
     if (is('void') && is(')', 1)) p++
@@ -154,10 +154,10 @@ export function parse(toks: Tok[]): Top[] {
     if (eat('*')) { let c = false; while (is('const') || is('volatile')) { c ||= is('const'); p++ } const d = declr(ctor); return { ...d, wrap: t => d.wrap({ k: 'ptr', of: t, c: c || undefined }) } }
     if (is('&') || is('&&')) { p++; const d = declr(ctor); return { ...d, wrap: t => d.wrap({ k: 'ref', of: t }) } }
     const line = cur().line
-    let inner: D = { line, wrap: t => t }
+    let inner: D = { line, wrap: t => t }, pm = false
     if (is('(') && (is('*', 1) || is('&', 1))) { p++; inner = declr(false); need(')', 'Zeiger auf eine Funktion') }
     else {
-      while (cur().k === 'id' && QUAL.has(cur().s)) p++
+      while (cur().k === 'id' && QUAL.has(cur().s)) pm = toks[p++].s === 'PROGMEM' || pm
       if (isId()) { let n = toks[p++].s, q: string | undefined; while (is('::')) { p++; if (is('~')) fail('Destruktoren werden in der Simulation nicht unterstützt.'); if (is('operator')) notYet('operator'); q = n; n = ident('Name') } named.add(n); inner = { n, q, line, wrap: t => t } }
       else if (is('operator')) notYet('operator')
     }
@@ -168,8 +168,8 @@ export function parse(toks: Tok[]): Top[] {
       else if (is('(') && (!ctor || paramList())) { p++; const ps = params(); if (inner.n && !inner.fn && inner.wrap({ k: 'name', n: '', line }).k === 'name') fn = ps; else suf.push(t => ({ k: 'fn', ret: t, ps })); if (fn) break }
       else break
     }
-    if (!fn) while (cur().k === 'id' && cur().s !== 'const' && QUAL.has(cur().s)) p++ // „tabelle[] PROGMEM = …“
-    return { ...inner, line, fn: fn ?? inner.fn, wrap: t => inner.wrap(suf.reduceRight((a, f) => f(a), t)) }
+    if (!fn) while (cur().k === 'id' && cur().s !== 'const' && QUAL.has(cur().s)) pm = toks[p++].s === 'PROGMEM' || pm // „tabelle[] PROGMEM = …“
+    return { ...inner, line, pm: pm || inner.pm, fn: fn ?? inner.fn, wrap: t => inner.wrap(suf.reduceRight((a, f) => f(a), t)) }
   }
   const paramList = () => is(')', 1) || is('void', 1) && is(')', 2) || isType(1, true) && !(isBuiltin(1) && is('(', 2) && !is('*', 3))
 
@@ -343,7 +343,7 @@ export function parse(toks: Tok[]): Top[] {
     for (;;) {
       const d = declr(true)
       if (!d.n) fail(`Nach dem Typ wird ein Name erwartet, gefunden ${show(cur())}.`)
-      const v: VarDecl = { n: d.n!, t: d.wrap(s.t), stat: s.stat || undefined, line: d.line }
+      const v: VarDecl = { n: d.n!, t: d.wrap(s.t), stat: s.stat || undefined, pm: s.pm || d.pm, line: d.line }
       if (d.fn && is('{')) fail(`Die Funktion „${d.n}" steht innerhalb einer anderen Funktion – davor fehlt eine schließende Klammer „}".`, d.line)
       if (d.fn) { if (!eat(',')) return ds; continue } // Prototyp innerhalb einer Funktion
       if (eat('=')) v.init = is('{') ? initList() : assign()
@@ -433,7 +433,7 @@ export function parse(toks: Tok[]): Top[] {
       const d = declr(true)
       if (!d.n) fail(`Nach dem Typ wird ein Name erwartet, gefunden ${show(cur())}.`)
       if (d.fn) { tops.push({ k: 'fn', f: fnRest(d.n!, d.wrap(s.t), d.fn, d.line, d.q) }); break }
-      const v: VarDecl = { n: d.n!, t: d.wrap(s.t), q: d.q, line: d.line }
+      const v: VarDecl = { n: d.n!, t: d.wrap(s.t), q: d.q, pm: s.pm || d.pm, line: d.line }
       if (eat('=')) v.init = is('{') ? initList() : assign()
       else if (is('{')) v.init = initList()
       else if (eat('(')) v.args = list(')')

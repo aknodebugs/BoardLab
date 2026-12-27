@@ -169,10 +169,18 @@ export class Firmware implements Rt {
     this.note(`digitalWrite(${pin}, …) wirkt nicht: Der Pin ist kein Ausgang. Es fehlt pinMode(${pin}, OUTPUT).`)
   }
   read(pin: number): number { this.usedPins.add(pin); return this.io.read(pin) > this.io.vio / 2 ? 1 : 0 }
-  volts(pin: number): number { this.usedPins.add(pin); return Math.max(0, Math.min(this.io.vio, this.io.read(pin))) }
+  /** Spannung, wie der Analogeingang sie sieht: begrenzt auf seinen Messbereich */
+  volts(pin: number): number {
+    this.usedPins.add(pin)
+    const v = this.io.read(pin), a = this.target.ain, top = a?.full ?? this.io.vio, de = (x: number) => String(+x.toFixed(2)).replace('.', ',')
+    if (a && v > a.ok * 1.01) this.note(a.full ? `Am Analogeingang ${pin} liegen ${de(v)} V an, der ${this.target.name} misst dort nur bis ${de(top)} V. Es fehlt ein Spannungsteiler; zu viel Spannung kann den Eingang beschädigen.`
+      : `Am Analogeingang ${pin} liegen ${de(v)} V an. Der ${this.target.name} misst nur bis ${de(a.ok)} V genau, darüber weicht der echte Wert ab${a.top ? ` und bleibt ab rund ${de(a.top)} V am Anschlag` : ''}.`)
+    return Math.max(0, Math.min(top, v))
+  }
   analog(pin: number): number {
     if (this.target.id === 'avr' && pin < 8) pin += 14 // analogRead(0) meint A0
-    const n = 2 ** this.bits; return Math.min(n - 1, Math.floor(this.volts(pin) / this.io.vio * n))
+    const n = 2 ** this.bits, a = this.target.ain, v = this.volts(pin)
+    return a?.top && v >= a.top ? n - 1 : Math.min(n - 1, Math.floor(v / (a?.full ?? this.io.vio) * n))
   }
   adcRes(b: number): void { if (b >= 1 && b <= 16) this.bits = b; else this.note(`analogReadResolution(${b}) gibt es nicht.`) }
   pwm(pin: number, v: number): void {

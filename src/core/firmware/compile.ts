@@ -15,7 +15,7 @@ type Ev = (f: any[]) => any
 export type Op = (f: any[]) => number
 type Int = { k: 'int'; b: 8 | 16 | 32 | 64; u: boolean; ch?: boolean; bool?: boolean }
 type Flt = { k: 'flt'; b: 32 | 64 }
-export type Ty = Int | Flt | { k: 'void' } | { k: 'str' } | { k: 'ptr'; of: Ty } | { k: 'arr'; of: Ty; n: number } | { k: 'st'; s: Struct } | { k: 'fn'; ret: Ty; ps: Ty[] } | { k: 'lib'; n: string } | { k: 'ref'; of: Ty; c: boolean } | { k: 'auto' }
+export type Ty = Int | Flt | { k: 'void' } | { k: 'str' } | { k: 'ptr'; of: Ty; c?: boolean /* das Ziel ist const */ } | { k: 'arr'; of: Ty; n: number } | { k: 'st'; s: Struct } | { k: 'fn'; ret: Ty; ps: Ty[] } | { k: 'lib'; n: string } | { k: 'ref'; of: Ty; c: boolean } | { k: 'auto' }
 interface Struct { n: string; fields: ({ n: string; t: Ty; init?: Expr; line: number; mut?: boolean } & Fixed)[]; fns: Map<string, Fn[]>; ctors: Fn[] }
 export class Fn {
   code: Op[] = []; lines: number[] = []; tmpl: any[] = []
@@ -29,7 +29,7 @@ interface Fixed { ro?: boolean; pro?: boolean }
 interface X extends Fixed { t: Ty; ev: Ev; c?: any; lv?: Lv; lit?: string; nul?: boolean; idle?: boolean /* Wirkung schon in eigenen Schritten erledigt */ }
 type Sym = { k: 'var'; t: Ty; slot: number; glo: boolean; c?: any } & Fixed | { k: 'con'; t: Ty; c: any } | { k: 'fn'; fs: Fn[] }
 interface Label { pc: number }
-interface Ctx { fn: Fn; scopes: Map<string, Sym>[]; n: number; mk: ((next: number) => Op)[]; lines: number[]; brk: Label[]; cnt: Label[]; outer?: Ctx; auto?: Ty }
+interface Ctx { fn: Fn; scopes: Map<string, Sym>[]; n: number; mk: ((next: number) => Op)[]; lines: number[]; brk: Label[]; cnt: Label[]; outer?: Ctx; auto?: Ty; /** Byte lokaler Variablen: gerade offen und am Höchststand */ mem: number; peak: number }
 export interface Program { errors: string[]; warnings: string[]; functions: string[]; libs: string[]; init?: Fn; setup?: Fn; loop?: Fn }
 
 const VOID: Ty = { k: 'void' }, STRING: Ty = { k: 'str' }, F32: Flt = { k: 'flt', b: 32 }, FN0: Ty = { k: 'fn', ret: VOID, ps: [] }
@@ -157,6 +157,8 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     let unknown = new Set<string>(), hinted = new Set<string>()
     const methods = new Set<string>()
     let cells = 0, line = 1, ctx!: Ctx
+    /** Byte im Arbeitsspeicher: globale Variablen, dazu die Funktion mit den meisten lokalen */
+    let bytes = 0, deep = 0, deepIn = ''
     // Mit „new" belegter Speicher (in Werten), je Speicherstück für „delete"
     let used = 0
     const heap = new WeakMap<any[], number>()
@@ -166,10 +168,13 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (t.k !== 'name') return t.k === 'fn' ? t : { ...t, of: plainT(t.of) }
       const d = named.get(t.n); return !d ? t : t.c && (d.k === 'name' || d.k === 'ptr') ? { ...d, c: true } : d
     }
+    /** Geht unterwegs ein const verloren? Auch weiter hinten: Zeiger auf Zeiger, Feld aus Zeigern. */
+    const loses = (from: Ty, to: Ty | undefined, pro?: boolean): boolean => from.k === 'ptr' && ((pro ?? !!from.c) && !(to?.k === 'ptr' && to.c) || to?.k === 'ptr' && loses(from.of, to.of))
     const fixedOf = (t: TN, ty: Ty): Fixed => { if (ty.k === 'lib') return {}; const p = plainT(t); return { ro: frozen(p), pro: behind(p) } }
     /** Ein Zeiger auf Festes (const) darf nicht dorthin, wo durch ihn geschrieben werden kann. Beim ATmega übersetzt die Arduino-Umgebung das trotzdem (-fpermissive). */
-    const noWrite = (x: X, what: string) => {
-      if (!decay(x).pro) return
+    const noWrite = (x: X, what: string, to?: Ty) => {
+      const y = decay(x), was = to?.k === 'ref' ? to.of : to
+      if (y.t.k !== 'ptr' || was && was.k !== 'ptr' || !loses(y.t, was, y.pro)) return
       const t = `${what} könnte die Konstante (const) ändern, auf die der Zeiger zeigt.`
       if (target.id !== 'avr') fail(t + ' Hier muss eine veränderbare Variable stehen, oder der Zeiger wird als const angelegt.')
       const w = `Zeile ${line}: ${t}`; if (!out.warnings.includes(w)) out.warnings.push(w)
@@ -190,7 +195,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     function resolve(t: TN): Ty {
       switch (t.k) {
         case 'name': { const n = t.n, r = types.get(n) ?? BASE.get(n) ?? (n.includes('::') ? types.get(n.split('::').pop()!) : undefined); if (r) return r; line = t.line; return missing(n, 'Der Typ') }
-        case 'ptr': { const of = resolve(t.of); return of.k === 'lib' || of.k === 'fn' ? of : { k: 'ptr', of } }
+        case 'ptr': { const of = resolve(t.of); return of.k === 'lib' || of.k === 'fn' ? of : { k: 'ptr', of, c: frozen(plainT(t.of)) } }
         case 'ref': { const of = resolve(t.of); return of.k === 'lib' || of.k === 'ref' ? of : { k: 'ref', of, c: frozen(t.of) } }
         case 'arr': {
           const of = resolve(t.of); if (of.k === 'void' || of.k === 'ref') fail('So ein Feld gibt es nicht.')
@@ -242,7 +247,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     // ---------- Umwandlungen ----------
     const con = (t: Ty, c: any): X => ({ t, ev: () => c, c })
     const fold = (x: X, ...from: X[]): X => { if (from.every(y => y.c !== undefined)) try { return con(x.t, x.ev([])) } catch { /* 1 / 0 in einem nie benutzten Zweig: erst beim Ausführen melden */ } return x }
-    const decay = (x: X): X => { if (x.t.k !== 'arr') return x; const ev = x.ev; return { t: { k: 'ptr', of: x.t.of }, pro: x.ro, ev: f => { const a = ev(f); return new Ptr(a, 0, 0, a.length) } } }
+    const decay = (x: X): X => { if (x.t.k !== 'arr') return x; const ev = x.ev; return { t: { k: 'ptr', of: x.t.of, c: !!x.ro }, pro: !!x.ro, ev: f => { const a = ev(f); return new Ptr(a, 0, 0, a.length) } } }
     const libNum = (v: any) => typeof v === 'number' ? v : 0
     /** Wert als Text, so wie String(x) oder „+" ihn schreibt. */
     function text(x: X): Ev {
@@ -301,14 +306,17 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         if (y.t.k === 'lib') { const v = y.ev; return { t: to, ev: isChar(to.of) ? f => { const s = v(f); return litPtr(typeof s === 'string' ? s : '') } : () => null } }
         if (y.t.k === 'ptr') {
           const a = y.t.of, b = to.of
-          if (same(a, b) || b.k === 'void' || a.k === 'void' || a.k === 'int' && b.k === 'int' && a.b === b.b) return { ...y, t: to }
+          if (same(a, b) || b.k === 'void' || a.k === 'void' || a.k === 'int' && b.k === 'int' && a.b === b.b) return { ...y, t: to, pro: y.pro ?? !!y.t.c }
           return fail(`Zeiger auf ${show(a)} als Zeiger auf ${show(b)} zu lesen wird in der Simulation nicht unterstützt.`)
         }
         return fail(`${show(t)} ist kein Zeiger${t.k === 'str' ? ' (dafür .c_str())' : ''}.`)
       }
       if (to.k === 'fn') {
         if (x.nul || t.k === 'lib' || t.k === 'int' && x.c === 0) return { t: to, ev: () => null }
-        if (t.k === 'fn') { if (t.ps.length !== to.ps.length || !t.ps.every((p, i) => same(p, to.ps[i]))) fail('Die Funktion hat andere Parameter, als hier gebraucht werden.'); return { ...x, t: to } }
+        if (t.k === 'fn') { if (t.ps.length !== to.ps.length || !t.ps.every((p, i) => same(p, to.ps[i]))) fail('Die Funktion hat andere Parameter, als hier gebraucht werden.')
+          // Über den Funktionszeiger käme sonst ein Zeiger auf const in eine Funktion, die ihn ohne const nimmt
+          to.ps.forEach((p, i) => noWrite({ t: p, ev: x.ev }, `Der ${i + 1}. Parameter der Funktion`, t.ps[i])); noWrite({ t: t.ret, ev: x.ev }, 'Der Rückgabewert der Funktion', to.ret)
+          return { ...x, t: to } }
         return fail('Hier wird der Name einer Funktion gebraucht (ohne Klammern dahinter).')
       }
       if (to.k === 'st') {
@@ -322,14 +330,14 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     /** Kopie für einen neuen Speicherplatz. */
     const own = (x: X): Ev => x.t.k === 'st' || x.t.k === 'arr' ? f => clone(x.ev(f)) : x.ev
     /** Ausdruck oder Startwerte { … } als Wert eines Typs. */
-    function valueOf(e: Expr, t: Ty): X {
-      if (e.k !== 'init') { if (t.k === 'arr' && isChar(t.of) && e.k === 'str') return { t, ev: chars(e.s, t.n, e.line) } ; const x = expr(e); line = e.line; return conv(x, t) }
+    function valueOf(e: Expr, t: Ty, what = 'Diese Zuweisung'): X {
+      if (e.k !== 'init') { if (t.k === 'arr' && isChar(t.of) && e.k === 'str') return { t, ev: chars(e.s, t.n, e.line) } ; const x = expr(e); line = e.line; if (t.k === 'ptr') noWrite(x, what, t); return conv(x, t) }
       line = e.line
       if (t.k === 'st') return t.s.ctors.length ? make(t.s, e.items.map(i => i.v), true) : { t, ev: aggregate(t, e) }
       if (t.k === 'arr') return { t, ev: aggregate(t, e) }
       if (t.k === 'lib') { for (const i of e.items) run(valueOf(i.v, lib('')).ev); return con(t, 0) }
       if (e.items.length > 1) fail('Hier passt nur ein einzelner Wert.')
-      return e.items.length ? valueOf(e.items[0].v, t) : { t, ev: fresh(t) }
+      return e.items.length ? valueOf(e.items[0].v, t, what) : { t, ev: fresh(t) }
     }
     const chars = (s: string, n: number, at: number): Ev => { if (s.length > n) fail(`Der Text braucht ${s.length + 1} Plätze (mit Nullbyte), das Feld hat ${n}.`, at); return () => { const a = new Array(n).fill(0); for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i) & 255; return a } }
     /** Startwerte { … } auf Felder und Strukturen verteilen, auch ohne innere Klammern. */
@@ -345,7 +353,8 @@ export function compile(source: string, target: Target, rt: Rt): Program {
           if (!same(it.x.t, t)) return fill(t)
         }
         p++
-        return it.x ? own(conv(it.x, t)) : own(valueOf(it.v, t))
+        if (it.x && t.k === 'ptr') noWrite(it.x, 'Dieser Startwert', t)
+        return it.x ? own(conv(it.x, t)) : own(valueOf(it.v, t, 'Dieser Startwert'))
       }
       const fill = (t: Ty): Ev => {
         if (t.k === 'arr') { const es: Ev[] = [], n = t.n; while (es.length < n && p < items.length) es.push(take(t.of)); const rest = fresh(t.of); return f => { const a = es.map(g => g(f)); while (a.length < n) a.push(rest()); return a } }
@@ -396,12 +405,13 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (!fits.length) fail(`„${fs[0].n}" braucht ${[...new Set(fs.map(f => { const min = f.ps.filter(p => !p.def).length; return min === f.ps.length ? String(min) : `${min} bis ${f.ps.length}` }))].join(' oder ')} Angabe(n) in der Klammer, hier stehen ${args.length}.`)
       const fn = fits.length === 1 ? fits[0] : fits.map(f => ({ f, c: xs.reduce((s, x, i) => s + (x ? rank(x, f.ps[i].t) : 0), 0) })).sort((a, b) => a.c - b.c)[0].f
       if (fn.ret.k === 'auto') fail(`Der Rückgabetyp „auto" von „${fn.n}" wird nicht unterstützt.`)
-      const evs = fn.ps.map((p, i) => { const x = xs[i] ?? valueOf(i < args.length ? args[i] : p.def!, p.t.k === 'ref' ? p.t.of : p.t); return param(x, p.t, `„${p.n || i + 1}" von „${fn.n}"`, !!fixedOf(fn.decl.ps[i].t, p.t).pro) })
+      const evs = fn.ps.map((p, i) => { const x = xs[i] ?? valueOf(i < args.length ? args[i] : p.def!, p.t.k === 'ref' ? p.t.of : p.t); return param(x, p.t, `„${p.n || i + 1}" von „${fn.n}"`) })
       if (self) evs.unshift(self)
       return emitCall(() => fn, evs, fn.ret, evs.length)
     }
-    function param(x: X, t: Ty, name: string, /** Zeiger auf const, oder nicht bekannt */ pro = true): Ev {
-      if (t.k !== 'ref') { if (t.k === 'ptr' && !pro) noWrite(x, `Der Parameter ${name}`); return own(conv(x, t)) }
+    function param(x: X, t: Ty, name: string): Ev {
+      noWrite(x, `Der Parameter ${name}`, t)
+      if (t.k !== 'ref') return own(conv(x, t))
       if (x.ro && !t.c) fail(`Der Parameter ${name} könnte die übergebene Konstante (const) ändern: Hier muss eine veränderbare Variable stehen, oder der Parameter wird als const angelegt.`)
       if (x.lv && x.lv.k !== 'gs' && (same(x.t, t.of) || x.t.k === 'lib')) return addr(x)
       if (x.t.k === 'st' && t.of.k === 'st' && x.t.s === t.of.s) { const ev = x.ev; return f => new Ptr([ev(f)], 0, 0, 1) }
@@ -678,7 +688,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
         case 'cond': {
           if (!steps(e.a) && !steps(e.b)) {
             const c = truth(expr(e.c)), a = expr(e.a), b = expr(e.b), t = both(a, b), x = conv(a, t), y = conv(b, t), C = c.ev, A = x.ev, B = y.ev
-            if (c.c !== undefined) return c.c ? { ...x, lv: undefined } : { ...y, lv: undefined }
+            if (c.c !== undefined) return { ...(c.c ? x : y), lv: undefined, pro: t.k === 'ptr' ? !!t.c : undefined }
             return { t, ev: f => C(f) ? A(f) : B(f) }
           }
           // Nur der gewählte Zweig darf laufen. Der Typ steht erst nach beiden Zweigen fest.
@@ -727,7 +737,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (p.k === 'void' && q.k === 'void') return VOID
       if (p.k === 'str' || q.k === 'str') return STRING
       if (a.nul) return q; if (b.nul) return p
-      if (same(p, q) && p.k !== 'int') return p
+      if (same(p, q) && p.k !== 'int') return q.k === 'ptr' && q.c ? q : p
       if (p.k === 'int' && q.k === 'int' && same(p, q) && !p.ch === !q.ch) return p
       if (p.k === 'lib') return q; if (q.k === 'lib') return p
       return p.k === 'ptr' && q.k === 'ptr' ? p : common(p, q)
@@ -736,7 +746,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (e.op === 'delete') { const v = expr(e.a).ev; return { t: VOID, ev: f => { release(v(f)); return 0 } } }
       if (e.op === '&') {
         const x = expr(e.a); if (x.t.k === 'lib' || x.t.k === 'fn') return x
-        return { t: { k: 'ptr', of: x.t }, pro: x.ro, ev: addr(x) }
+        return { t: { k: 'ptr', of: x.t, c: !!x.ro }, pro: !!x.ro, ev: addr(x) }
       }
       const x0 = expr(e.a); line = e.line
       if (e.op === '*') {
@@ -756,7 +766,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     function assign(e: Extract<Expr, { k: 'asg' }>): X {
       const x = expr(e.a); line = e.line; changeable(e.a, x)
       if (x.t.k === 'lib') { run((e.b.k === 'init' ? valueOf(e.b, x.t) : expr(e.b)).ev); if (x.lv) { return x } return x }
-      if (!e.op) { const r = valueOf(e.b, x.t); line = e.line; if (x.t.k === 'ptr' && !x.pro && (e.a.k === 'id' || e.a.k === 'mem')) noWrite(r, `„${e.a.n}"`); return { t: x.t, ev: store(x, r.ev), lv: x.lv } }
+      if (!e.op) { const r = valueOf(e.b, x.t, e.a.k === 'id' || e.a.k === 'mem' ? `„${e.a.n}"` : undefined); line = e.line; return { t: x.t, ev: store(x, r.ev), lv: x.lv } }
       const b = expr(e.b); line = e.line
       return { t: x.t, ev: update(x, o => binary(e.op, o, b)), lv: x.lv }
     }
@@ -891,11 +901,12 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (!glo && d.stat) { guardAt = label(); flag = G.push(0) - 1; zero.push([flag, () => 0]); const g = flag, l = guardAt; emit(n => { const e = l.pc; return () => { if (G[g]) return e; G[g] = 1; return n } }) }
       let x: X | undefined
       if (t.k === 'ref') { const y = expr(init ?? fail(`Der Verweis „${d.n}" braucht eine Variable als Startwert.`)); x = { t, ev: param(y, t, `„${d.n}"`) } } else if (t.k === 'st' && d.args) x = make(t.s, d.args, false)
-      else if (t.k === 'lib') { if (d.args) libCall(t.n, 'new', d.args); else if (init) { const v = valueOf(init, t); x = v } } else if (init) { x = valueOf(init, t); if (t.k === 'auto') { t = x.t; if (t.k === 'void') fail('Diese Funktion liefert keinen Wert (void).') } }
+      else if (t.k === 'lib') { if (d.args) libCall(t.n, 'new', d.args); else if (init) { const v = valueOf(init, t); x = v } } else if (init) { x = valueOf(init, t, `„${d.n}"`); if (t.k === 'auto') { t = x.t; if (t.k === 'void') fail('Diese Funktion liefert keinen Wert (void).') } }
       const fix = x && x.c !== undefined && (t.k === 'int' || t.k === 'flt') ? x.c : undefined, c = cst ? fix : undefined
       const slot = stat ? G.push(0) - 1 : tmp(), sym: Sym = { k: 'var', t, slot, glo: stat, c, ...fixedOf(d.t, t) }
-      if (d.t.k === 'name' && d.t.n === 'auto' && x?.pro) sym.pro = true
-      else if (x && t.k === 'ptr' && !sym.pro) noWrite(x, `„${d.n}"`)
+      if (d.t.k === 'name' && d.t.n === 'auto' && t.k === 'ptr') sym.pro = x?.pro ?? !!t.c
+      // Feste Werte setzt der Übersetzer ein; Konstanten liegen beim ATmega nur mit PROGMEM im Programmspeicher, sonst immer
+      if (c === undefined) { if (stat) { if (!d.pm && (target.int === 16 || !frozen(plainT(d.t)))) bytes += sizeOf(t) } else ctx.peak = Math.max(ctx.peak, ctx.mem += sizeOf(t)) }
       if (stat) zero.push([slot, fix !== undefined ? () => fix : fresh(t)])
       if (glo) glob.set(d.n, sym); else ctx.scopes[ctx.scopes.length - 1].set(d.n, sym)
       const ev: Ev = x ? own(x) : fresh(t)
@@ -903,7 +914,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (!x) construct(t, stat ? () => G[slot] : f => f[slot])
       if (guardAt) { if (ctx.mk.length === n0 + 1) { ctx.mk.length = n0; ctx.lines.length = n0 } else place(guardAt) } // fester Startwert: Merker unnötig
     }
-    const scoped = (g: () => void) => { ctx.scopes.push(new Map()); g(); ctx.scopes.pop() }
+    const scoped = (g: () => void) => { const m = ctx.mem; ctx.scopes.push(new Map()); g(); ctx.scopes.pop(); ctx.mem = m }
     const body = (s: Stmt) => scoped(() => stmt(s))
     function test(e: Expr, yes: Label, no: Label) { const c = truth(expr(e)); line = e.line; if (c.c !== undefined) jump(c.c ? yes : no); else branch(c.ev, yes, no) }
     function loop(b: Stmt, brk: Label, cnt: Label) { ctx.brk.push(brk); ctx.cnt.push(cnt); body(b); ctx.brk.pop(); ctx.cnt.pop() }
@@ -957,7 +968,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
           if (!s.v) { if (t.k !== 'void' && t.k !== 'auto') fail(`„${ctx.fn.n}" muss einen Wert zurückgeben (${show(t)}).`); emit(() => () => { rt.leave(0); return -1 }); return }
           if (t.k === 'void') { const x = expr(s.v); if (x.t.k !== 'void' && x.t.k !== 'lib') fail(`„${ctx.fn.n}" ist als void angelegt und kann keinen Wert zurückgeben.`); run(x.ev); emit(() => () => { rt.leave(0); return -1 }); return }
           let ev: Ev
-          if (t.k === 'auto') { const x = decay(expr(s.v)); t = ctx.fn.ret = x.t; ev = own(x) } else if (t.k === 'ref') { const x = expr(s.v); ev = param(x, t, 'der Rückgabe') } else ev = own(valueOf(s.v, t))
+          if (t.k === 'auto') { const x = decay(expr(s.v)); t = ctx.fn.ret = x.t.k === 'ptr' && x.pro ? { ...x.t, c: true } : x.t; ev = own(x) } else if (t.k === 'ref') { const x = expr(s.v); ev = param(x, t, 'der Rückgabe') } else ev = own(valueOf(s.v, t, `Der Rückgabewert von „${ctx.fn.n}"`))
           line = s.line; emit(() => f => { rt.leave(ev(f)); return -1 }); return
         }
       }
@@ -965,7 +976,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     /** Rumpf einer Funktion übersetzen. */
     function compileFn(fn: Fn, before?: () => void) {
       const saved = ctx, savedLine = line, off = fn.cls ? 1 : 0
-      ctx = { fn, scopes: [new Map()], n: off + fn.ps.length, mk: [], lines: [], brk: [], cnt: [], outer: fn.decl.n.startsWith('(') ? saved : undefined }
+      ctx = { fn, scopes: [new Map()], n: off + fn.ps.length, mk: [], lines: [], brk: [], cnt: [], mem: 0, peak: 0, outer: fn.decl.n.startsWith('(') ? saved : undefined }
       line = fn.decl.line
       fn.ps.forEach((p, i) => { if (p.n) { if (ctx.scopes[0].has(p.n)) fail(`Der Parameter „${p.n}" kommt doppelt vor.`); ctx.scopes[0].set(p.n, { k: 'var', t: p.t, slot: off + i, glo: false, ...fixedOf(fn.decl.ps[i].t, p.t) }) } })
       try {
@@ -976,6 +987,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       if (fn.ret.k === 'auto') fn.ret = VOID
       fn.code = ctx.mk.map((m, i) => m(i + 1)); fn.lines = ctx.lines
       fn.tmpl = new Array(ctx.n).fill(0)
+      if (ctx.peak > deep) { deep = ctx.peak; deepIn = fn.n }
       } finally { ctx = saved }
       line = savedLine
     }
@@ -984,7 +996,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
 
     // ---------- Aufbau in der Reihenfolge des Quelltexts ----------
     const init = new Fn('Start', VOID, [], { n: 'Start', ret: { k: 'name', n: 'void', line: 1 }, ps: [], line: 1 })
-    ctx = { fn: init, scopes: [new Map()], n: 0, mk: [], lines: [], brk: [], cnt: [] }
+    ctx = { fn: init, scopes: [new Map()], n: 0, mk: [], lines: [], brk: [], cnt: [], mem: 0, peak: 0 }
     emit(n => () => { for (const [k, g] of zero) G[k] = g(); return n })
     const structs: Struct[] = [], bodies: { fn: Fn; line: number }[] = []
     for (const t of tops) if (t.k === 'struct') { const s: Struct = { n: t.n, fields: [], fns: new Map(), ctors: [] }; structs.push(s); types.set(t.n, { k: 'st', s }); for (const f of t.fns) if (f.n !== t.n) methods.add(f.n) }
@@ -1026,7 +1038,7 @@ export function compile(source: string, target: Target, rt: Rt): Program {
       line = t.d.line
       const s = glob.get(`${t.d.q}::${t.d.n}`)
       if (s?.k !== 'var') return fail(`„${t.d.q}" hat keine statische Variable „${t.d.n}".`)
-      if (t.d.init && s.t.k !== 'lib') { const ev = own(valueOf(t.d.init, s.t)), slot = s.slot; run(f => { G[slot] = ev(f) }) }
+      if (t.d.init && s.t.k !== 'lib') { const ev = own(valueOf(t.d.init, s.t, `„${t.d.n}"`)), slot = s.slot; run(f => { G[slot] = ev(f) }) }
     })
     for (const s of glob.values()) if (s.k === 'fn') for (const fn of s.fs) { if (fn.decl.body) { if (!out.functions.includes(fn.n)) out.functions.push(fn.n); bodies.push({ fn, line: fn.decl.line }) } }
     // 4. Rümpfe
@@ -1058,6 +1070,12 @@ export function compile(source: string, target: Target, rt: Rt): Program {
     out.init = init; out.setup = main('setup'); out.loop = main('loop')
     if (!out.setup && !out.loop && !out.errors.length) out.errors.push('Weder setup() noch loop() gefunden – ist das ein Arduino-Sketch?')
     else if (!out.setup || !out.loop) out.warnings.push(`${out.setup ? 'loop' : 'setup'}() fehlt – die Arduino-Umgebung würde den Sketch so nicht übersetzen.`)
+    // Ab 75 % warnt auch die Arduino-Umgebung: Stapel, Bibliotheken und beim ATmega die Texte brauchen den Rest
+    const all = bytes + deep, ram = target.ram
+    if (ram && all >= 0.75 * ram) {
+      const n = (v: number) => v.toLocaleString('de-DE'), what = `${target.name}: Die Variablen brauchen ${n(all)} von ${n(ram)} Byte Arbeitsspeicher${deep > 0.1 * all ? `, davon ${n(deep)} die lokalen in „${deepIn}"` : ''}.`
+      out.warnings.push(all > ram ? `${what} Das passt nicht: Auf der Platine stürzt der Sketch ab oder lässt sich nicht übertragen. Die Simulation rechnet trotzdem weiter.` : `${what} Stapel und Bibliotheken brauchen auch Platz – es kann zu Abstürzen kommen.`)
+    }
     if (unknown.size) out.warnings.push(`Aus den Bibliotheken nicht bekannt und deshalb ohne Wirkung (Wert 0): ${[...unknown].slice(0, 12).join(', ')}${unknown.size > 12 ? ` und ${unknown.size - 12} weitere` : ''}.`)
   }
 }
