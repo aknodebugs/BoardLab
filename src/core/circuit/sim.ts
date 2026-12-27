@@ -45,13 +45,13 @@ export type Elem =
   | { t: 'Q'; ref: string; c: number; b: number; e: number; pnp: boolean; bf: number; is: number; br?: number; vaf?: number; ikf?: number } // vaf: Early-Spannung, ikf: Kniestrom (0 = ohne)
   | { t: 'M'; ref: string; d: number; g: number; s: number; p: boolean; vth: number; kp: number; lambda?: number; nvt?: number } // I = kp·((Ugs−vth)·Uds − Uds²/2)·(1+λ·Uds), unter der Schwelle exponentiell mit nvt; Body-Diode eingebaut
   | { t: 'SW'; ref: string; a: number; b: number; closed: boolean; ron: number }
-  | { t: 'REG'; ref: string; in: number; out: number; gnd: number; vset: number; dropout: number; iq: number; eff: number; switching: boolean; boost?: number; bb?: boolean } // boost: Aufwärtswandler, Mindest-Eingangsspannung in V; bb: Auf-/Abwärtswandler, regelt auch bei höherem Eingang
+  | { t: 'REG'; ref: string; in: number; out: number; gnd: number; vset: number; dropout: number; /** Abfall je Ampere und Innenwiderstand am Ausgang */ rdrop?: number; rout?: number; iq: number; eff: number; switching: boolean; boost?: number; bb?: boolean } // boost: Aufwärtswandler, Mindest-Eingangsspannung in V; bb: Auf-/Abwärtswandler, regelt auch bei höherem Eingang
 
 export interface Circuit { nodes: string[]; elems: Elem[] }
 
 // GMIN: Leckleitwert jedes Knotens gegen Masse; GDEV: Leckleitwert gesperrter Halbleiter (kleiner, damit offene Ausgänge auf 0 V liegen)
 const VT = VT_DEFAULT, GMIN = 1e-10, GDEV = 1e-13, ROFF = 1e13, RMIN = 1e-6
-/** Innenwiderstand eines Reglerausgangs, 50 mΩ (geschätzt, wie in core/sim) */
+/** Innenwiderstand eines Reglerausgangs, wenn keiner genannt ist: 50 mΩ (geschätzt, wie in core/sim) */
 const ROUT = 0.05
 /** Eigenverbrauch eines Reglers: unter dieser Eingangsspannung wie ein Widerstand */
 const IQ_V = 1.5
@@ -309,7 +309,7 @@ export class CircuitSim {
   private boostOn(e: Extract<Elem, { t: 'REG' }>, vin: number): number { return Math.min(1, Math.max(0, (vin / e.boost! - 0.9) * 10)) }
   /** Eingangsstrom eines Schaltreglers ohne Eigenverbrauch: Leistungsbilanz Pein = (Uaus + Rout·I)·I/η; fließt der Strom beim Aufwärtswandler nur durch, ist er gleich dem Ausgangsstrom */
   private regIn(e: Extract<Elem, { t: 'REG' }>, vin: number, vo: number, io: number, vset: number): number {
-    const p = (vo + ROUT * io) * io / (e.eff * Math.max(vin, 0.05))
+    const p = (vo + (e.rout ?? ROUT) * io) * io / (e.eff * Math.max(vin, 0.05))
     if (e.boost === undefined || e.bb) return p
     const w = this.boostOn(e, vin) * Math.min(1, Math.max(0, (vset - (vin - 0.4)) * 10))
     return w * p + (1 - w) * io
@@ -397,8 +397,8 @@ export class CircuitSim {
         case 'REG': {
           // Ausgang: Spannungsquelle mit ROUT, liefert nur und sperrt, wenn der Ausgang von außen höher liegt
           const k = this.branch[ei], g0 = this.v(e.gnd), vin = this.v(e.in) - g0, vo = this.v(e.out) - g0, io = -x[k], old = this.on[ei]
-          const boost = e.boost !== undefined, vset = e.vset * scale, tgt = boost ? this.boostSet(e, vin, vset) : vset
-          const lack = tgt - vo - ROUT * io, room = boost ? 1 : vin - e.dropout - ROUT * io - vo // Fehlbetrag zum Sollwert, Reserve bis zum Durchlass
+          const boost = e.boost !== undefined, vset = e.vset * scale, ro = e.rout ?? ROUT, rd = ro + (e.rdrop ?? 0), tgt = boost ? this.boostSet(e, vin, vset) : vset
+          const lack = tgt - vo - ro * io, room = boost ? 1 : vin - e.dropout - rd * io - vo // Fehlbetrag zum Sollwert, Reserve bis zum Durchlass
           let st = 0
           if (old === 0) st = lack > 0 && room > 0 ? (!boost && vin - e.dropout < vset ? 2 : 1) : 0
           else if (io < -ABSTOL) st = 0
@@ -408,7 +408,7 @@ export class CircuitSim {
           this.add(e.out - 1, k, 1); this.add(e.gnd - 1, k, -1)
           if (st === 0) { A[k * size + k] += 1; z[k] = 0 }
           else {
-            this.add(k, e.out - 1, 1); this.add(k, e.gnd - 1, -1); A[k * size + k] -= ROUT
+            this.add(k, e.out - 1, 1); this.add(k, e.gnd - 1, -1); A[k * size + k] -= st === 2 ? rd : ro
             // Steigung des Sollwerts über der Eingangsspannung: 1 im Durchlass, 0 beim Regeln
             const s = st === 2 ? 1 : boost ? (this.boostSet(e, vin + 1e-5, vset) - tgt) / 1e-5 : 0
             this.add(k, e.in - 1, -s); this.add(k, e.gnd - 1, s)

@@ -178,7 +178,8 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
   if (!built) return <><h2 data-help="firmware">Zeitlauf der Platine</h2><div className="advice"><b>Schaltung nicht simulierbar</b>{buildError}</div>{/Massenetz/.test(buildError) && gndPick}</>
   const target = targetOf(built.parts.find(p => built.pins.some(q => q.ref === p.ref))?.value ?? '')
   const wrong = built.pins.filter(p => names.bare.has(p.key) && cfg.gpio?.[p.key] === undefined && p.gpio !== undefined && p.gpio !== names.map[p.key]), hits = built.pins.filter(p => names.map[p.key] !== undefined && p.gpio !== names.map[p.key])
-  const jumper = (ref: string) => /^(JP|SJ|J)\d/i.test(ref) || /jumper|brücke|solder/i.test(built.parts.find(p => p.ref === ref)?.model ?? '')
+  /** Stand eines Kontakts in Worten, wie ihn die Bauteilliste nennt: gedrückt, geschlossen, offen, Stellung 2 */
+  const contact = (ref: string) => /\(([^)]+)\)/.exec(built.parts.find(p => p.ref === ref)?.model ?? '')?.[1] ?? (cfg.closed[ref] ? 'geschlossen' : 'offen')
 
   const setPin = (key: string, patch: Partial<PinCfg>) => setCfg({ ...cfg, pins: { ...cfg.pins, [key]: { ...(cfg.pins[key] ?? { mode: 'in', f: 1000, duty: 0.5 }), ...patch } } })
   const node = (n: string) => n === built.ground ? 0 : built.netNode.get(n)
@@ -234,7 +235,7 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
 
       {built.switches.length > 0 && <>
         <h2>Taster und Schalter</h2>
-        <div className="row">{built.switches.map(s => <button key={s} className={cfg.closed[s] ? 'primary' : ''} onClick={() => toggleSwitch(s)}>{s}: {cfg.closed[s] ? jumper(s) ? 'geschlossen' : 'gedrückt' : 'offen'}</button>)}</div>
+        <div className="row">{built.switches.map(s => <button key={s} className={cfg.closed[s] ? 'primary' : ''} onClick={() => toggleSwitch(s)}>{s}: {contact(s)}</button>)}</div>
         <p className="hint">Auch per Klick auf den Taster in der 3D-Ansicht umschaltbar.</p>
       </>}
 

@@ -60,10 +60,11 @@ export function measure(t: ArrayLike<number>, y: ArrayLike<number>): Measurement
 /** Zahl mit SI-Vorsatz, deutsche Schreibweise. */
 export function si(v: number, unit: string, digits = 3): string {
   if (!Number.isFinite(v)) return '–'
-  const a = Math.abs(v)
+  // erst runden, dann den Vorsatz wählen: 999,95 V sind 1 kV, nicht „1.000 V"
+  const x = +v.toPrecision(digits), a = Math.abs(x)
   if (a < 1e-12) return `0 ${unit}`
   const [f, p] = a >= 1e6 ? [1e6, 'M'] : a >= 1e3 ? [1e3, 'k'] : a >= 1 ? [1, ''] : a >= 1e-3 ? [1e-3, 'm'] : a >= 1e-6 ? [1e-6, 'µ'] : [1e-9, 'n']
-  return `${(+(v / (f as number)).toPrecision(digits)).toLocaleString('de-DE')} ${p}${unit}`
+  return `${(+(x / (f as number)).toPrecision(digits)).toLocaleString('de-DE', { maximumFractionDigits: 3, useGrouping: false })} ${p}${unit}`
 }
 
 /** Spitzenstrom je Element im Zeitfenster. */

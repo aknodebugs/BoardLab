@@ -1096,7 +1096,7 @@ export const TOPICS: HelpTopic[] = [
         'Liegt unter der Bahn keine Kupferfläche, das Häkchen **Unter der Bahn liegt keine Kupferfläche** setzen. BoardLab rechnet dann auch nach den Messungen der IPC-2152 und nimmt die größere Breite.'
       ] },
       { h: 'Via' },
-      { p: '**Bohrung** und Wanddicke eintragen. Der Rechner zeigt, was ein Via dauerhaft trägt und wie viele du für deinen Strom brauchst.' },
+      { p: '**Bohrung** und Wanddicke eintragen. Der Rechner zeigt, was ein Via dauerhaft trägt und wie viele du für deinen Strom brauchst. Vorbelegt ist die Wanddicke, die für diese Platine gilt.' },
       { h: 'Impedanz' },
       { steps: [
         'Den **Lagenaufbau** wählen, bei vier und sechs Lagen die Aufbauten von JLCPCB.',
@@ -1110,10 +1110,11 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**Spannung** eintragen, bei Wechselspannung den Haken setzen. Die Tabelle zeigt den Mindestabstand für Bahnen ohne Lack, blanke Pads und Anschlüsse, Lötstopplack, Schutzlack, Innenlagen und große Höhe. Ein Klick wählt die Zeile.',
         'Für blanke Pads gilt mehr als für Bahnen unter Lack: bei 24 V zum Beispiel 0,25 mm. Unter Lötstopplack verlangt die neuere Ausgabe C von 2023 bei 230 V Wechselspannung 1,6 mm. Diese Spalte stützt sich auf eine Zweitquelle, die Norm selbst lag nicht vor.',
-        'Bei Netzspannung stehen darunter Kriech- und Luftstrecke für Basis- und verstärkte Isolierung: Gerät mit Stecker an 230 V Kriechstrecke 2,5 / 5,0 mm und Luftstrecke 1,5 / 3,0 mm. Fest angeschlossen, zum Beispiel im Schaltschrank, 3,0 / 5,5 mm für beide. Zwischen Außenleitern mit 400 V beträgt die Kriechstrecke 4,0 / 8,0 mm. Das gilt für FR4, Verschmutzungsgrad 2, bis 2000 m Höhe.'
+        'Bei Netzspannung stehen darunter Kriech- und Luftstrecke für Basis- und verstärkte Isolierung: Gerät mit Stecker an 230 V Kriechstrecke 2,5 / 5,0 mm und Luftstrecke 1,5 / 3,0 mm. Fest angeschlossen, zum Beispiel im Schaltschrank, 3,0 / 5,5 mm für beide. Zwischen Außenleitern mit 400 V beträgt die Kriechstrecke 4,0 / 8,0 mm. Das gilt für FR4, Verschmutzungsgrad 2, bis 2000 m Höhe.',
+        'Als Regel übernimmt BoardLab bei Netzspannung mindestens die Kriechstrecke. **verstärkt** gilt, wenn die andere Seite berührbar ist, sonst reicht **Basisisolierung**. Gleichspannung bis 120 V zählt noch als Kleinspannung; ihre Netzklasse heißt nach der Spannung.'
       ] },
       { h: 'E-Reihen und Spannungsteiler' },
-      { p: 'Unter **E-Reihen** einen Wert wie `4k7` eintragen, der Rechner nennt den nächsten Normwert darunter und darüber. Unter **Teiler** stehen passende Paare R1 und R2 mit Abweichung und Querstrom, auch für die Rückführung eines Reglers.' },
+      { p: 'Unter **E-Reihen** einen Wert wie `4k7` eintragen, der Rechner nennt den nächsten Normwert darunter und darüber. Unter **Teiler** stehen passende Paare R1 und R2 mit Abweichung und Querstrom, auch für die Rückführung eines Reglers. Auch sehr ungleiche Teilungen wie 400 V auf 2,5 V gehen. Trifft kein Paar das Ziel oder wird der Teiler warm, steht das darunter.' },
       { h: 'Als Regel übernehmen' },
       { p: 'Ziel wählen: ein Netz, eine Netzklasse oder die Grundregel. Die Liste zeigt vorher, was sich ändert. **Regelprüfung vorher/nachher** zählt die Befunde. Strg+Z im Layout macht es rückgängig.' },
       { p: 'Quellen: IPC-2221A und IPC-2221C (Strom und Abstand), IPC-2152 (Messungen an Bahnen), IEC 60664-1 (Kriech- und Luftstrecken), IEC 60063 (E-Reihen), Lagenaufbauten von JLCPCB.' }
@@ -1495,7 +1496,9 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**≥** vor einem Strom heißt Mindestwert: Der Strom eines Bausteins fehlt.',
         'Ein **?** an einer Spannung heißt unsicher: Am Netz hängt ein Baustein ohne Modell, der es treiben kann. „nicht bekannt" heißt: kein Gleichstrompfad.',
-        'Zahlenfelder nehmen `0,25` oder `250 mA`. Enter übernimmt, Esc verwirft.'
+        'Zahlenfelder nehmen `0,25` oder `250 mA`. Enter übernimmt, Esc verwirft.',
+        'Taster, Schiebeschalter und Steckbrücken lassen sich unter **Schaltung** betätigen; ein Umschalter hat **Stellung 1** und **Stellung 2**. Lötbrücken gelten so, wie ihre Bauform sie zeigt.',
+        'Kennt BoardLab ein Teil nicht, steht es bei den Warnungen: Es fehlt dann in der Rechnung.'
       ] },
       { shot: 'bench', caption: 'Der Prüfstand mit der Demo-Platine: Lastfall, Bereiche und Befunde rechts' },
       { h: 'Ausprobieren' },
@@ -1541,7 +1544,9 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**Unterstützt**: Felder, struct, einfache Klassen, Zeiger, `#define`, `#if`, String, printf, millis, delay, PWM, tone, pulseIn, shiftOut und attachInterrupt.',
         '**Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Zeilennummer.',
-        'delay, millis und PWM stimmen. Die Dauer reiner Rechenbefehle ist ein Richtwert.'
+        'delay, millis und PWM stimmen. Die Dauer reiner Rechenbefehle ist ein Richtwert.',
+        '**Analogeingang**: Ein ESP8266 misst nur bis 1,0 V, mit Teiler auf NodeMCU und D1 mini bis 3,3 V. Der ESP32 misst bis 2,45 V genau (C3 2,5 V, S3 3,1 V). Darüber erscheint ein Hinweis im Monitor.',
+        '**Arbeitsspeicher**: Brauchen die Variablen mehr als drei Viertel davon, erscheint ein Hinweis. Ein ATmega328P hat nur 2048 Byte.'
       ] },
       { warn: 'Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts. Fertige `.bin`- oder `.hex`-Dateien laufen nicht.' },
       { h: 'Steckerpins einzeln einstellen' },
@@ -1557,10 +1562,10 @@ export const TOPICS: HelpTopic[] = [
       { steps: [
         '**Sichtprüfung vor dem Einschalten:** Polung jeder Diode, LED, jedes Elkos und Tantals, Pin 1 jedes Bausteins und Steckers (mit Lage, z. B. „links oben"), Lötbrücken an Bausteinen mit feinem Raster (0,65 mm und enger) oder verdecktem Masse-Pad, nicht bestückte Teile aus der Stückliste.',
         '**Widerstand ohne Spannung:** jedes Versorgungsnetz gegen GND. Als Richtwert steht der Widerstand, den allein die Widerstände der Platine ergeben – ICs, LEDs und Kondensatoren senken den Messwert. Ohne Widerstandspfad: „> einige kΩ (geschätzt)".',
-        '**Erstes Einschalten mit Strombegrenzung:** Einspeisung, Spannung und Strombegrenzung für das Labornetzteil, mit Herleitung: Strom der Simulation und Summe der Verbraucher aus Strom & Wärme (je Verbraucher I = P / U, über die Regler bis zur Einspeisung getragen, bei Schaltreglern über den Wirkungsgrad). Begrenzung = 2 × erwarteter Strom, mindestens 50 mA (Richtwert), höchstens der Netzstrom der Netzklasse.',
-        '**Spannungen, Regler für Regler:** in Versorgungsreihenfolge (Einspeisung, dann jede Stufe), je Netz an einem Prüfpunkt oder am Pin eines Kondensators gegen GND, mit Toleranz und Herkunft – Spannungsteiler am Regler (U = Uref · (1 + Roben/Runten), Uref aus dem Datenblatt), Festspannungsregler, Netzname wie +3V3, USB-Spezifikation oder Simulation.',
+        '**Erstes Einschalten mit Strombegrenzung:** Einspeisung, Spannung und Strombegrenzung für das Labornetzteil, mit Herleitung: Strom der Simulation und Summe der Verbraucher aus Strom & Wärme (je Verbraucher I = P / U, über die Regler bis zur Einspeisung getragen, bei Schaltreglern über den Wirkungsgrad). Begrenzung = 2 × erwarteter Strom, mindestens 50 mA (Richtwert), höchstens der Netzstrom der Netzklasse. Gespeist wird nur an echten Eingängen; Reglerausgänge, Messteiler und Netze hinter einer Diode werden gemessen.',
+        '**Spannungen, Regler für Regler:** in Versorgungsreihenfolge (Einspeisung, dann jede Stufe), je Netz an einem Prüfpunkt oder am Pin eines Kondensators gegen GND, mit Toleranz und Herkunft – Spannungsteiler am Regler (U = Uref · (1 + Roben/Runten), Uref aus dem Datenblatt), Festspannungsregler, Netzname wie +3V3, USB-Spezifikation oder Simulation. Hinter einer Diode ist ihre Flussspannung abgezogen (Richtwert).',
         '**Wärmeprüfung nach einigen Minuten:** die Bauteile mit der höchsten erwarteten Verlustleistung, mit Temperatur aus der Wärmesimulation (falls gelaufen) oder aus P · RθJA.',
-        '**Funktion je Schnittstelle:** USB (VBUS 4,75–5,25 V, Rd an CC1/CC2, Anmeldung am PC), Programmierschnittstellen (SWD, JTAG, UART, USB am Controller – an den Netznamen erkannt), Taster (Pegel gedrückt und losgelassen), LEDs (Betriebsanzeige leuchtet, gesteuerte nur mit Firmware) und übrige Stecker. Ohne Annahmen über die Firmware.'
+        '**Funktion je Schnittstelle:** USB (VBUS 4,75–5,25 V, Rd an CC1/CC2, Anmeldung am PC), Programmierschnittstellen (SWD, JTAG, UART, USB am Controller – an den Netznamen erkannt, UART nur mit Controller auf der Platine), Taster und Schalter (beide Pegel), LEDs (Betriebsanzeige leuchtet, gesteuerte nur mit Firmware) und übrige Stecker. Ohne Annahmen über die Firmware.'
       ] },
       { list: [
         'Je Schritt **✓** in Ordnung, **!** Abweichung, **–** übersprungen; noch einmal klicken nimmt den Haken zurück. **Messwert eintragen** hält den gemessenen Wert fest. Alles wird im Projekt gespeichert.',
@@ -1612,7 +1617,7 @@ export const TOPICS: HelpTopic[] = [
         '**Bestellampel:** Eine nicht erfüllte Prüfung erscheint dort als Warnung, nie als Fehler. Sie lässt sich wie jede Warnung freigeben.',
         'Auch per MCP: `list_checks` und `set_check`; `run_checks` meldet nicht erfüllte Prüfungen.'
       ] },
-      { warn: 'Die Simulation ist ein Modell: Ströme von ICs ohne Modell fehlen, Regler sind ideal. Ein ✓ ersetzt die Messung an der bestückten Platine nicht – dafür gibt es die Inbetriebnahme-Checkliste.' }
+      { warn: 'Die Simulation ist ein Modell: Ströme von ICs ohne Modell fehlen, Regler rechnen mit Richtwerten, Kondensatoren ohne Serienwiderstand (ESR) und Spulen ohne Sättigung. Ein ✓ ersetzt die Messung an der bestückten Platine nicht – dafür gibt es die Inbetriebnahme-Checkliste.' }
     ],
     see: ['measure', 'bringup', 'waivers']
   },

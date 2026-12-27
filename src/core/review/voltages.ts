@@ -6,12 +6,12 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { railVoltage } from '../parts/resolve'
-import { findSeed, pinoutFor } from '../parts/db'
+import { findSeed, pinoutFor, type PartData } from '../parts/db'
 import { partValue } from '../circuit/values'
 import { FB_PIN } from '../circuit/feedback'
 import { fixedVout, regulatorOf } from '../circuit/regulator'
 import { netLeaf } from '../netNames'
-import { ZENER_RE, zenerModel } from '../sim/models'
+import { regRow, ZENER_RE, zenerModel } from '../sim/models'
 import { unitPins } from '../schematic/schematic'
 
 export type SourceKind = 'vorgabe' | 'name' | 'usb' | 'batterie' | 'regler' | 'weiter' | 'diode' | 'umschalter' | 'schaltknoten' | 'teiler'
@@ -68,6 +68,8 @@ export function regulatorOut(text: string): number | undefined {
   let m = t.match(/(?:^|[^0-9])(\d{1,2})V(\d{1,2})(?![0-9])/); if (m) return +`${m[1]}.${m[2]}`
   m = t.match(CODE2); if (m && +m[1] > 0) return +`${m[1]}.${m[2]}`
   m = t.match(/[-_ ](\d{1,2}\.\d{1,2})V?(?![0-9A])/); if (m) return +m[1]
+  // TI TPS736xx, TPS795xx …: die letzten zwei Ziffern sind Zehntelvolt, „01“ heißt einstellbar. ST LF33, LF50, LF80
+  m = t.match(/TPS7\d\d(\d)(\d)(?!\d)/) ?? t.match(/(?<![A-Z0-9])LF(3|5|8)([03])(?=[AC])/); if (m && +m[1] > 0) return +`${m[1]}.${m[2]}`
   m = t.match(/(?:LM|LD|LT|L|MIC|NCV|CS)(?:2596|2575|2576|2574|2595|2594|2940|2937|29150|29300|1085|1086|1084)[A-Z]*[-_ ](\d{1,2})V?$/); if (m) return +m[1]
   return undefined
 }
@@ -92,13 +94,34 @@ export function padRoles(board: Board, f: Footprint): Map<string, string> {
 }
 
 const SW_ROLE = /^(SW|LX|PH|PHASE|VSW)\d?$/
+/** Ladebausteine regeln am Akku, Lastschalter reichen die Spannung nur durch: beide haben VIN und VOUT, sind aber keine Regler */
+const NO_REG = /TP405[46]|MCP7383|TP5100|BQ2\d{3}|CN3\d{3}|LTC40\d\d|TPS2\d{3}|AP21[4-9]\d|AP228\d|AP23[03]\d|SY628|MIC20\d\d|FPF\d|STMPS|RT97\d\d|LOAD.?SWITCH|LASTSCHALTER|LADEBAU|LADEREG|CHARGER/i
+/** Flussspannung einer Diode in der Versorgung (Richtwerte): Schottky 0,2 … 0,45 V, Silizium 0,5 … 1,0 V, je nach Strom und Temperatur */
+export const diodeDrop = (f: Footprint): { min: number; typ: number; max: number } => /SS\d|1N58|BAT|MBR|SB\d|SK\d|B58\d\d|PMEG|RB\d|schottky/i.test(`${f.value} ${f.lib} ${f.descr ?? ''}`) ? { min: 0.2, typ: 0.3, max: 0.45 } : { min: 0.5, typ: 0.7, max: 1 }
+/**
+ * Bauteildaten eines Spannungsreglers, auch wenn er nicht in der Teileliste steht: bekannte Reglerreihe (sim/models.ts), sonst Anschlüsse VIN, VOUT
+ * und GND mit fester Spannung im Typ. Fehlt sie, reicht ein Ausgangsnetz mit Spannung im Namen, wenn der Eingang höher liegt. Eine Stelle für beide Simulationen,
+ * Spannungsverfolgung und Inbetriebnahme. undefined = kein Regler.
+ */
+export function regulatorSeed(p: { ref: string; value: string; lib?: string; props?: Record<string, string>; roles?: Record<string, string>; pads: { num: string; net: string }[]; seed?: PartData }): Partial<PartData> & { cls: 'ldo' | 'switcher'; desc: string } | undefined {
+  if (p.seed) return p.seed.cls === 'ldo' || p.seed.cls === 'switcher' ? { ...p.seed, cls: p.seed.cls, desc: p.seed.desc ?? '' } : undefined
+  if (!/^(U|IC|VR|PS|REG|N|A)$/.test((p.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()) || NO_REG.test(`${p.value} ${p.props?.Description ?? ''}`)) return undefined
+  const text = `${p.value} ${p.props?.LibRef ?? ''}`, row = regRow(text), v = regulatorOut(p.value) ?? regulatorOut(p.props?.LibRef ?? ''), vout = v !== undefined && v > 0 ? { vout: v } : {}
+  if (row) return { cls: row.kind === 'ldo' ? 'ldo' : 'switcher', desc: row.bb ? 'Auf-/Abwärtswandler' : row.kind === 'boost' ? 'Aufwärtswandler' : row.kind === 'buck' ? 'Abwärtswandler' : 'Linearregler', ...vout }
+  const at = (re: RegExp) => [...new Set(p.pads.filter(q => q.net && re.test(p.roles?.[q.num] ?? '')).map(q => q.net))], ins = at(/^P?V?IN\d?$|^VI$/), outs = at(/^V?OUT\d?$|^VO$|^OUTPUT$/), named = (n: string) => railVoltage(n)
+  if (ins.length !== 1 || outs.length !== 1 || ins[0] === outs[0] || !p.pads.some(q => named(q.net) === 0)) return undefined
+  const rail = named(outs[0]), vin = named(ins[0])
+  if (v === undefined ? !(rail && rail > 0 && vin && vin > 1.05 * rail) : v <= 0) return undefined
+  // Schaltregler: ein Schaltknoten am Baustein. Sonst Linearregler, der häufigere Fall bei drei bis fünf Anschlüssen
+  return Object.values(p.roles ?? {}).some(r => SW_ROLE.test(r)) ? { cls: 'switcher', desc: 'Schaltregler', ...vout } : { cls: 'ldo', desc: 'Linearregler', ...vout }
+}
 export interface RegulatorNets { inp?: number; out?: number; topo?: 'linear' | 'buck' | 'boost'; /** Netz des Schaltknotens */ sw?: number; /** Ausgangsspannung laut Typ */ v?: number }
 /**
  * Ein- und Ausgang eines Spannungsreglers (undefined = kein Regler). Darüber entscheidet circuit/regulator.ts – für Simulation, Wärme und
  * Prüfungen gleich. Was es ablehnt (Regler für negative Spannungen), geht hier nur nach eindeutigen Pinnamen; sonst bleibt es offen.
  */
 export function regulatorNets(board: Board, f: Footprint, isGnd = (n: number) => railVoltage(board.nets[n]) === 0, roles = padRoles(board, f)): RegulatorNets | undefined {
-  const seed = findSeed(f.value, f.props.LibRef ?? '', f.lib)
+  const own = findSeed(f.value, f.props.LibRef ?? '', f.lib), seed = own ?? regulatorSeed({ ref: f.ref, value: f.value, lib: f.lib, props: f.props, roles: Object.fromEntries(roles), pads: f.pads.filter(x => isPin(x)).map(x => ({ num: x.num, net: board.nets[x.net] ?? '' })) })
   // Unbekannter Typ: Ein Rückführpin mit Drossel am Schaltknoten verrät den Schaltregler auch ohne Eintrag in der Teileliste
   const isBridge = [...roles.values()].includes('L1') && [...roles.values()].includes('L2')   // Auf-/Abwärtsregler: Drossel zwischen zwei Schaltknoten
   const looks = () => /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) || [...roles.values()].some(r => FB_PIN.test(r)) && ([...roles.values()].some(r => SW_ROLE.test(r)) || isBridge)
@@ -316,7 +339,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
     // Der gemeinsame Anschluss einer Doppeldiode ist das Gegenstück der anderen: Kathode bei BAT54C, Anode bei BAT54A. In Reihe (BAT54S) bleibt es offen
     if (com.length) { if (ks.length && as.length) continue; if (ks.length) as = com; else ks = com }
     if (!ks.length || !as.length || ks.length > 1 && as.length > 1 || as.some(a => ks.includes(a))) continue
-    const drop = /SS\d|1N58|BAT|MBR|SB\d|SK\d|B58\d\d|PMEG|RB\d|schottky/i.test(`${f.value} ${f.lib} ${f.descr ?? ''}`) ? 0.3 : 0.7
+    const drop = diodeDrop(f).typ
     for (const a of as) for (const k of ks) diodes.push({ f, a, k, drop })
   }
   /** Quelle über einen verlustlosen Zweipol; dem Namen des Zielnetzes widersprechende Werte zählen nicht */

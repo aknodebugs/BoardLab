@@ -27,6 +27,7 @@ import type { PkgInfo } from '../packages'
 import { libKey, ohmOf, partRails, resolvePart, resistorRating, type PartLibrary, type ResolvedPart } from '../parts/resolve'
 import { netVoltages, padRoles, regulatorNets, regulatorOut, type NetVoltage, type RegulatorNets } from '../review/voltages'
 import { netCurrents } from '../current/ampacity'
+import { isEsdArray } from '../circuit/kinds'
 import { connPinDefault, type ConnPinCfg } from '../circuit/build'
 import { SCHOTTKY } from '../sim/models'
 import { cleanLoss } from './partPower'
@@ -54,7 +55,7 @@ export interface AutoPower {
   amp?: AmpModel
   /** Strom, mit dem gerechnet wurde (A) */
   current?: number
-  /** Netz (Index), aus dessen Stromvorgabe current stammt */
+  /** Netz (Index), in dessen Strom current schon enthalten ist: aus seiner Vorgabe, bei der Spule eines Aufwärtswandlers das Eingangsnetz */
   currentNet?: number
   /** Schaltregler/Netzteil: Ausgangsspannung und Wirkungsgrad – für den Eingangsstrom (Paus + Verlust)/Uein */
   supply?: { vOut: number; eta: number }
@@ -390,6 +391,9 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     const tooMuch = (s: Series, iMax: number | undefined, what: string): string | undefined => iMax !== undefined && s.i * s.share > iMax && !s.forced
       ? `Vorgabe ${fmtA(s.i)} für ${netName(s.net)} liegt über ${what} ${fmtA(iMax)}: so viel kann nicht durch ${f.ref} fließen, der Netzstrom teilt sich auf` : undefined
 
+    // Schutzdioden mit mehreren Leitungen im Gehäuse sind meist als U bezeichnet und stünden sonst als Baustein ohne bekannte Leistung da
+    const guard: Est = { w: 0, how: 'typisch', note: 'Schutzdiode (TVS/ESD): leitet im Betrieb nicht', basis: { method: 'Schutzdioden leiten nur bei Überspannung', inputs: [] } }
+    if (isEsdArray(f)) return guard
     switch (cls) {
       case 'resistor': {
         const R = ohmOf(f)
@@ -455,7 +459,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         return open(noCurrent(nets, 'LED-Strom'), `Strom durch ${f.ref}`, askI('LED-Strom'), { amp, inputs: [vfIn(f, v)] })
       }
       case 'diode': {
-        if (PROTECTION.test(text)) return { w: 0, how: 'typisch', note: 'Schutzdiode (TVS/ESD): leitet im Betrieb nicht', basis: { method: 'Schutzdioden leiten nur bei Überspannung', inputs: [] } }
+        if (PROTECTION.test(text)) return guard
         if (ZENER.test(text)) return open('Z-Diode: Verlust Uz · I – Strom unbekannt, Leistung eintragen', `Strom durch ${f.ref}`, askI('Strom'))
         const v = diodeInfo(f, r), amp: AmpModel = { kind: 'vi', v: v.nom, what: `Uf = ${de(v.nom)} V${v.trust !== 'geschaetzt' ? '' : ' (geschätzt)'}` }
         const est = v.trust !== 'geschaetzt' ? '' : '; Uf geschätzt'

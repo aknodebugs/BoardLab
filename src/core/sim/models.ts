@@ -131,6 +131,19 @@ export function tvsModel(text: string): DiodeModel | undefined {
     }
   }
 }
+/** Einstellbare Z-Diode (Shunt-Referenz): hält ihren REF-Pin auf vref über der Anode. k = Teilerverhältnis REF/Kathode (1 = REF direkt an der Kathode), rth = Innenwiderstand des Teilers */
+export interface ShuntRef { name: string; vref: number; min: number; max: number; iref: number }
+export function shuntRef(text: string): ShuntRef | undefined {
+  const m = /(?<![A-Z0-9])((?:TL|LM|KA|AZ|SC|CJ|TS|NCP|APL)43[12]|(?:TLV|LMV|TSCA?|APL)43[12])(?!\d)/.exec(text.toUpperCase())
+  if (!m) return undefined
+  return /^(TLV|LMV)/.test(m[1]) ? { name: m[1], vref: 1.24, min: 1.222, max: 1.258, iref: 0.15e-6 } : { name: m[1], vref: 2.495, min: 2.44, max: 2.55, iref: 2e-6 }
+}
+export function shuntModel(r: ShuntRef, k: number, rth: number): DiodeModel {
+  // Kathodenspannung = (Uref + Iref·Rth)/k; der Innenwiderstand von etwa 0,2 Ω wächst mit dem Teiler, als Zuwachs je Faktor e bei 10 mA geschrieben
+  const v = (r.vref + r.iref * rth) / k, rz = 0.2 / k
+  return { kind: 'zener', name: `Referenz ${r.name}, eingestellt auf ${de(v)} V`, el: { ...FWD, bv: v, ibv: 0.01, nvz: Math.max(2e-3, rz * 0.01) },
+    par: { Vz: par(v, `V an der Kathode`, 'richtwert', `Referenz ${de(r.vref)} V und Teiler am REF-Pin; ${RW}. Unter etwa 1 mA Kathodenstrom regelt der Baustein nicht, das wird nicht gerechnet`, r.min / k, r.max / k), Rz: par(rz, 'Ω', 'richtwert', RW) } }
+}
 export const PROTECT_RE = /TVS|ESD|SMAJ|SMBJ|SMCJ|SMDJ|SMF\d|P6KE|P6SMB|P4SMA|1\.5KE|PESD|USBLC|TPD\d|PRTR|SRV05/i
 export const SCHOTTKY = /SS\d|1N58|BAT|BAS([47]0|8[56])|B58[12]\d|\bSR\d{3}|\bSTPS|\bNSR\d|\bSX3\d|MBR|SB\d|SK\d|B5819|PMEG|RB\d|\bB[1-5][2-6]0|SD103|SDM\d|schottky/i
 /** Gleichrichter- und Signaldioden: nach Typ, sonst durch den Vf-Wert der Bauteildatenbank, sonst nach der Bauart */
@@ -334,6 +347,10 @@ const REGS: RegRow[] = [
   { re: /XC6206/, name: 'XC6206', kind: 'ldo', drop0: 0, iq: 1e-6, rout: 0.1, trust: 'richtwert', src: RW },
   { re: /MCP170[02]/, name: 'MCP1700', kind: 'ldo', drop0: 0, iq: 1.6e-6, rout: 0.1, trust: 'richtwert', src: RW },
   { re: /HT73/, name: 'HT73xx', kind: 'ldo', drop0: 0, iq: 4e-6, rout: 0.1, trust: 'richtwert', src: RW },
+  { re: /HT75\d\d/, name: 'HT75xx', kind: 'ldo', drop0: 0, rdrop: 1, iq: 2.5e-6, rout: 0.1, trust: 'richtwert', src: RW },
+  { re: /(?<![A-Z0-9])LF(33|50|80)(?=[AC])/, name: 'LFxx', kind: 'ldo', drop0: 0, rdrop: 0.9, iq: 0.5e-3, rout: 0.02, trust: 'richtwert', src: RW },
+  { re: /AP2114|AP7361/, name: 'LDO 1 A', kind: 'ldo', drop0: 0, rdrop: 0.4, iq: 60e-6, tss: 100e-6, ven: 1, rout: 0.02, trust: 'richtwert', src: RW },
+  { re: /LP5907|SGM2036|RT9193|XC6220|AP2127|AP7333|TPS7(?:3[0-9]|17|[89]\d)\d|TPS7A05/, name: 'LDO bis 0,5 A', kind: 'ldo', drop0: 0, rdrop: 0.7, iq: 50e-6, tss: 100e-6, ven: 1, rout: 0.02, trust: 'richtwert', src: RW },
   { re: /ME6211|RT9013|TLV70|LP2985|MIC5219|MIC5205|AP2210|MCP170/, name: 'LDO', kind: 'ldo', drop0: 0, iq: 50e-6, tss: 100e-6, ven: 1, rout: 0.02, trust: 'richtwert', src: RW },
   { re: /TLV62569(?!\d)/, name: 'TLV62569', kind: 'buck', vref: [0.588, 0.6, 0.612], ilim: [undefined, 3, undefined], iq: 35e-6, tss: 700e-6, uvlo: 2.4, uvhyst: 0.1, ven: 0.95, fsw: 1.5e6, trust: 'richtwert', src: 'wie TLV62568, für 2 A Ausgangsstrom' },
   { re: /TLV62568(?!\d)/, name: 'TLV62568', kind: 'buck', vref: [0.588, 0.6, 0.612], ilim: [undefined, 1.5, undefined], iq: 35e-6, tss: 700e-6, uvlo: 2.4, uvhyst: 0.1, ven: 0.95, fsw: 1.5e6, trust: 'datenblatt', src: `TI TLV62568 (SLVSD89B, 11/2017), Tabelle 6.5 ${GEL}` },
@@ -358,6 +375,16 @@ const REGS: RegRow[] = [
   { re: /TPS5430(?!\d)/, name: 'TPS5430', kind: 'buck', vref: [1.202, 1.221, 1.239], ilim: [4, 5, 6], iq: 3e-3, tss: 8e-3, uvlo: 5.3, uvhyst: 0.33, ven: 1.3, fsw: 500e3, trust: 'richtwert', src: RW },
   // Nur die Referenz ist nachgelesen; die übrigen Größen fehlen und gelten in der Rechnung als geschätzt
   { re: /TPS54302(?!\d)/, name: 'TPS54302', kind: 'buck', vref: [0.581, 0.596, 0.611], vsrc: `TI TPS54302 (SLVSDG6B), Tabelle: VFB 0,581–0,611 V bei 12 V ${GEL}`, trust: 'richtwert', src: RW },
+  // Nur die Referenzspannung, aus allgemeiner Kenntnis der Baureihen (± 2 %, Richtwert): genügt, um einen falschen Teiler zu erkennen
+  { re: /LMR16(?:01|02|03)0(?!\d)/, name: 'LMR16030', kind: 'buck', vref: [0.735, 0.75, 0.765], trust: 'richtwert', src: RW },
+  { re: /LMR140(?:20|30|50)(?!\d)/, name: 'LMR14030', kind: 'buck', vref: [0.735, 0.75, 0.765], trust: 'richtwert', src: RW },
+  { re: /LMR1[46]006(?!\d)/, name: 'LMR16006', kind: 'buck', vref: [0.7497, 0.765, 0.7803], trust: 'richtwert', src: RW },
+  { re: /TPS54202(?!\d)/, name: 'TPS54202', kind: 'buck', vref: [0.5841, 0.596, 0.6079], trust: 'richtwert', src: RW },
+  { re: /TPS5450(?!\d)/, name: 'TPS5450', kind: 'buck', vref: [1.1966, 1.221, 1.2454], trust: 'richtwert', src: RW },
+  { re: /TPS62130(?!\d)/, name: 'TPS62130', kind: 'buck', vref: [0.784, 0.8, 0.816], trust: 'richtwert', src: RW },
+  { re: /LM267[456](?!\d)/, name: 'LM2675', kind: 'buck', vref: [1.1858, 1.21, 1.2342], trust: 'richtwert', src: RW },
+  { re: /XL4005(?!\d)/, name: 'XL4005', kind: 'buck', vref: [0.784, 0.8, 0.816], trust: 'richtwert', src: RW },
+  { re: /TPS61023(?!\d)/, name: 'TPS61023', kind: 'boost', vref: [0.5831, 0.595, 0.6069], trust: 'richtwert', src: RW },
   { re: /LMR3363/, name: 'LMR33630', kind: 'buck', vref: [0.985, 1, 1.015], ilim: [undefined, 4.5, undefined], iq: 25e-6, tss: 4e-3, uvlo: 3.6, uvhyst: 0.6, ven: 1.23, fsw: 400e3, trust: 'richtwert', src: RW },
   { re: /LT1373(?!\d)/, name: 'LT1373', kind: 'boost', vref: [1.23, 1.245, 1.26], ilim: [1.5, 1.9, 2.7], iq: 1e-3, uvlo: 2.4, uvhyst: 0.1, fsw: 250e3, trust: 'richtwert', src: RW },
   { re: /TPS630[0-3][0-2]/, name: 'TPS6300x–TPS6303x', kind: 'boost', bb: true, vref: [0.495, 0.5, 0.505], ilim: [0.9, 1, 1.1], iq: 50e-6, tss: 1e-3, uvlo: 1.8, uvhyst: 0.1, ven: 0.8, fsw: 2.4e6, trust: 'richtwert', src: RW },
@@ -382,6 +409,13 @@ export const I_ADJ = 50e-6
 export function vrefOf(text: string): VrefRow | undefined {
   const r = regRow(text), v = r?.vref; if (!r || !v) return undefined
   return { name: r.name, min: v[0], typ: v[1], max: v[2], trust: r.vsrc || !r.rw?.includes('vref') && r.trust === 'datenblatt' ? 'datenblatt' : 'richtwert', src: r.vsrc ?? r.src, ...(r.kind === 'ldo' ? { iadj: I_ADJ } : {}) }
+}
+/** Elektrische Größen eines Reglers für beide Simulationen: Abfall (V und V je Ampere), Ruhestrom, Innenwiderstand, Wirkungsgrad. seed: Eintrag der Bauteildatenbank */
+export function regElec(row: RegRow | undefined, seed: Partial<PartData> | undefined, sw: boolean, boost: boolean): { drop: number; rdrop: number; iq: number; rout: number; eff: number } {
+  let drop = boost ? 0 : row?.drop0, rdrop = row?.rdrop ?? 0
+  if (!boost && drop !== undefined && !rdrop && !sw && seed?.dropout) rdrop = seed.dropout / (seed.ioutMax || 0.5)
+  drop ??= seed?.dropout || (sw ? 0.5 : 1)
+  return { drop, rdrop, iq: row?.iq ?? (sw ? 2e-3 : 5e-3), rout: row?.rout ?? (sw ? 0.01 : 0.05), eff: sw ? seed?.efficiency ?? 0.85 : 1 }
 }
 export const regRow = (text: string): RegRow | undefined => { const t = text.toUpperCase(), r = REGS.find(x => x.re.test(t)); return r && asRow(r, t) }
 

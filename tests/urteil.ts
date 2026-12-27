@@ -97,6 +97,9 @@ console.log('Befunde, Bausteine, Spannungen, Stufen')
   ok(blockTitle('j_m1') === 'Anschluss M1' && blockTitle('env') === 'Klimasensor' && blockTitle('xyz') === 'xyz', 'Bausteinnamen statt Kennungen')
   const dir = new URL('../src/core/design/', import.meta.url), ids = readdirSync(dir).filter(f => f.endsWith('.ts') && f !== 'questions.ts').flatMap(f => [...readFileSync(new URL(f, dir), 'utf8').matchAll(/\bid: '([a-z]\w*)', title: /g)].map(m => m[1])), bare = [...new Set(ids)].filter(i => blockTitle(i) === i)
   ok(ids.length > 30 && !bare.length, `jeder Baustein des Entwurfs hat einen Namen${bare.length ? ': ' + bare.join(', ') : ''}`)
+  { // aus einer älteren Datei; eintragen lässt sich 0 V nicht
+    const n = voltRows(board).free[0], z = { ...board, netVolts: { [n]: { min: 0, nom: 0, max: 0, source: 'nutzer' as const } } }
+    ok(voltRows(z).known.some(k => k.net === n && k.nom === 0 && k.own) && !voltRows(z).free.includes(n), 'vorhandener Eintrag mit 0 V bleibt sichtbar und lässt sich ändern') }
   const r = voltRows(board), net = r.free[0], set = setNetVoltageTool(board, { net, volts: 12, max: 14 }).board, r2 = voltRows(set)
   ok(r.known.some(k => k.nom === 5) && r.known.some(k => k.nom === 3.3) && !r.known.some(k => k.name === 'GND'), 'hergeleitete Spannungen, ohne Masse')
   ok(r2.known[0].net === net && r2.known[0].own && r2.known[0].hi === 14 && !r2.free.includes(net), 'eigener Eintrag steht oben')

@@ -6,13 +6,13 @@ import type { Board } from '@core/model'
 import { copperResistance, trackCalc, traceCopper, viaCalc } from '@core/calc/trace'
 import { noPlaneBasis, widthNoPlane } from '@core/calc/noPlane'
 import { lineZ, pairZ, widthFor, type LineGeom } from '@core/calc/impedance'
-import { decadeValues, dividerOut, findDivider, formatOhm, nearestE, SERIES_NAMES, type ESeries } from '@core/calc/eseries'
-import { IPC2221_SPACING, mainsAdvice, peakOf, spacingAll, SPACING_COLS, type SpacingCol } from '@core/calc/clearance'
+import { decadeValues, dividerNotes, dividerOut, findDivider, formatOhm, nearestE, SERIES_NAMES, type ESeries } from '@core/calc/eseries'
+import { IPC2221_SPACING, mainsAdvice, mainsSpacing, peakOf, spacingAll, SPACING_COLS, type SpacingCol } from '@core/calc/clearance'
 import { allowedTargets, applyCalc, drcDelta, type CalcApply, type CalcSet, type RuleTab, type RuleTarget, type TargetKind } from '@core/calc/apply'
 import { dielText, layerRole, lineGeometry, setStackup, stackupChoices, stackupOf, STACKUPS, type Dielectric, type LineGeometry } from '@core/stackup'
 import { parseOhms } from '@core/export/passiveValues'
-import { fabOf, rulesOf } from '@core/rules'
-import { netCurrents, roundUpWidth } from '@core/current/ampacity'
+import { fabOf, rulesOf, viaPlatingOf } from '@core/rules'
+import { netCurrents, roundUpWidth, VIA_PLATING } from '@core/current/ampacity'
 import { suggestPairs } from '@core/edit/lengths'
 import { setLayerCount } from '@core/edit/layers'
 import { emptyBoard } from '@core/schematic/toBoard'
@@ -199,16 +199,18 @@ function TrackCalc({ ctx }: { ctx: Ctx }) {
 function ViaCalc({ ctx }: { ctx: Ctx }) {
   const { board } = ctx
   const rules = board ? rulesOf(board) : null, fab = board && rules ? fabOf(rules, board) : null
-  const [s, set] = useStored('via', { drill: 0, plating: 18, length: 0, dT: 10, current: 0, dia: 0 })
+  // wall 0 = Hülsendicke der Platine (eigene Regel, sonst Mittelwert des Fertigers)
+  const [s, set] = useStored('via', { drill: 0, wall: 0, length: 0, dT: 10, current: 0, dia: 0 })
   const drill = s.drill || rules?.viaDrill || 0.3
   const length = s.length || board?.thickness || 1.6
   const minDia = +(drill + 2 * (fab?.viaRing ?? 0.05)).toFixed(3)
   const dia = Math.max(s.dia || +(drill + 0.3).toFixed(2), minDia)
-  const r = viaCalc({ drill, plating: s.plating / 1000, length, dT: s.dT, current: s.current || undefined })
+  const own = board && rules ? viaPlatingOf(board, rules) : { mm: VIA_PLATING, source: 'Mittelwert von JLCPCB' }, wall = s.wall || +(own.mm * 1000).toFixed(1)
+  const r = viaCalc({ drill, plating: wall / 1000, length, dT: s.dT, current: s.current || undefined })
   return <>
     <div className="two">
       <NumRow label="Bohrung" value={drill} unit="mm" onCommit={v => set({ drill: v })} />
-      <NumRow label="Hülse" value={s.plating} unit="µm" onCommit={v => set({ plating: v })} title="Kupferdicke in der Bohrung; 18 µm ist das JLC-Mindestmaß" />
+      <NumRow label="Hülse" value={wall} unit="µm" onCommit={v => set({ wall: Math.abs(v - own.mm * 1000) < 0.05 ? 0 : v })} title={`Kupferdicke in der Bohrung. Diese Platine: ${nf(own.mm * 1000, 1)} µm (${own.source})`} />
       <NumRow label="Länge" value={length} unit="mm" onCommit={v => set({ length: v })} title="Länge der Hülse = Platinendicke" />
       <NumRow label="Strom (optional)" value={s.current} unit="A" allowZero onCommit={v => set({ current: v })} />
     </div>
@@ -354,18 +356,25 @@ function ImpedanceCalc({ ctx }: { ctx: Ctx }) {
 // ---------- 4 Abstand ----------
 
 function ClearanceCalc({ ctx }: { ctx: Ctx }) {
-  const [s, set] = useStored('clr', { volts: 12, ac: false, col: 'B2' as SpacingCol, inner: false })
+  const [s, set] = useStored('clr', { volts: 12, ac: false, col: 'B2' as SpacingCol, inner: false, basic: false })
   const peak = peakOf(Math.abs(s.volts), s.ac), all = spacingAll(peak)
-  const mains = mainsAdvice(Math.abs(s.volts), s.ac)
+  const mains = mainsAdvice(Math.abs(s.volts), s.ac), ovc = ctx.board ? rulesOf(ctx.board).mainsOvc ?? 2 : 2, iec = mainsSpacing(s.volts, s.ac, ovc)
+  // Netzspannung: die Regel bekommt mindestens die Kriechstrecke, die der Hinweis darüber verlangt. Zwischen den Netzen der Klasse (L gegen N) reicht Basisisolierung
+  const need = Math.max(all[s.col], iec?.creep[s.basic ? 0 : 1] ?? 0), needIn = Math.max(all[s.col], iec?.creep[0] ?? 0)
   return <>
     <NumRow label="Spannung" value={s.volts} unit="V" onCommit={v => set({ volts: v })} title="Spannung zwischen den beiden Leitern" />
     <label className="check line"><input type="checkbox" checked={s.ac} onChange={e => set({ ac: e.target.checked })} />Wechselspannung (Effektivwert){s.ac && <em className="calcdim"> · Spitze {nf(peak, 0)} V</em>}</label>
     <table className="tbl calctbl"><tbody>{SPACING_COLS.map(c => <tr key={c.col} {...rowKeys(c.col === s.col, () => set({ col: c.col }), 'Diesen Abstand als Regel vormerken')}><td>{c.label} ({c.col})</td><td>{mm(all[c.col], all[c.col] < 0.1 ? 3 : 2)}</td></tr>)}</tbody></table>
     <div className="hint">{IPC2221_SPACING.source} für {nf(peak, 0)} V Spitze. IPC-2221 ist eine Funktionsregel, keine Sicherheitsnorm.</div>
     {mains.length > 0 && <div className="advice">{mains.map((m, i) => <div key={i}>{m}</div>)}</div>}
-    {ctx.board && <>
+    {ctx.board && mains.length > 0 && !iec && <div className="hint">Über 1000 V legt der Rechner keine Regel an: Der nötige Abstand steht nicht in den hinterlegten Tabellen.</div>}
+    {ctx.board && (iec || !mains.length) && <>
+      {iec && <>
+        <Seg value={s.basic ? 'basis' : 'plus'} options={[['plus', 'verstärkt'], ['basis', 'Basisisolierung']]} onPick={k => set({ basic: k === 'basis' })} />
+        <div className="hint">Regel mit {mm(need)}{all[s.col] > iec.creep[s.basic ? 0 : 1] ? ' nach der gewählten Zeile, mehr als die' : ':'} Kriechstrecke nach IEC 60664-1, Überspannungskategorie {ovc === 3 ? 'III' : 'II'} aus den Regeln der Platine. Verstärkt, wenn die andere Seite berührbar ist, z. B. über USB oder Taster.</div>
+      </>}
       <label className="check line" title="Setzt auch den Abstand zwischen Netzen derselben Klasse, z. B. L gegen N"><input type="checkbox" checked={s.inner} onChange={e => set({ inner: e.target.checked })} />auch zwischen den Netzen der Klasse</label>
-      <ApplyRule ctx={ctx} tab="clearance" newName={s.volts > 50 ? 'Netzspannung' : `${nf(s.volts, 1)} V`} values={k => ({ clearance: all[s.col], ...(s.inner && k !== 'base' ? { inner: all[s.col] } : {}), atLeast: true })} />
+      <ApplyRule ctx={ctx} tab="clearance" newName={iec ? 'Netzspannung' : `${nf(s.volts, 1)} V`} values={k => ({ clearance: need, ...(s.inner && k !== 'base' ? { inner: needIn } : {}), atLeast: true })} />
     </>}
   </>
 }
@@ -420,6 +429,7 @@ function DividerCalc() {
             <td>{formatOhm(h.r1)}</td><td>{formatOhm(h.r2)}</td><td>{nf(vo, 3)} V</td><td>{pct(vo / s.vout - 1, 2)}</td><td>{amps((s.fb ? vo : s.vin) / h.sum)}</td>
           </tr>
         })}</tbody></table>}
+    {ok && dividerNotes(hits, s.fb ? s.vout : s.vin).map(t => <div key={t} className="advice">{t}</div>)}
     <div className="hint">{s.fb ? 'Vout = Vref · (1 + R1/R2); R1 vom Ausgang zum FB-Pin, R2 vom FB-Pin nach Masse.' : 'Vout = Vin · R2/(R1 + R2); R1 oben, R2 unten.'} Toleranz der Widerstände kommt dazu.</div>
     <h4>Prüfen</h4>
     <div className="two">

@@ -53,8 +53,9 @@ export function decadeValues(value: number, series: ESeries): number[] {
 
 /** Widerstand lesbar: 5100 → „5,1 kΩ", 4990 → „4,99 kΩ", 470 → „470 Ω", 1e6 → „1 MΩ". */
 export function formatOhm(v: number): string {
-  const [div, unit] = v >= 1e6 ? [1e6, 'MΩ'] : v >= 1e3 ? [1e3, 'kΩ'] : [1, 'Ω']
-  return (+(v / div).toPrecision(3)).toLocaleString('de-DE', { maximumFractionDigits: 3 }) + ' ' + unit
+  // erst runden, dann die Einheit wählen: 999,9 Ω sind 1 kΩ, nicht „1.000 Ω"
+  const x = +v.toPrecision(3), [div, unit] = x >= 1e6 ? [1e6, 'MΩ'] : x >= 1e3 ? [1e3, 'kΩ'] : [1, 'Ω']
+  return (x / div).toLocaleString('de-DE', { maximumFractionDigits: 3, useGrouping: false }) + ' ' + unit
 }
 
 export interface DividerHit {
@@ -69,25 +70,36 @@ export interface DividerHit {
 
 /**
  * Spannungsteiler aus zwei Normwerten für das Verhältnis ratio = R2/(R1 + R2).
- * Je Mantissenpaar und Dekadenabstand (R2 eine Dekade kleiner, gleich, größer) wird die Dekade gewählt, deren Summe
+ * Der Dekadenabstand zwischen R1 und R2 folgt aus dem Verhältnis (400 V auf 2,5 V: R2 zwei Dekaden kleiner), dazu je eine Dekade
+ * nach beiden Seiten. Je Mantissenpaar und Dekadenabstand wird die Dekade gewählt, deren Summe
  * R1 + R2 logarithmisch am nächsten an sum liegt. Sortiert nach Abweichung, dann nach Nähe zur Summe; gleiche
  * Verhältnisse (2 k/3,9 k und 20 k/39 k) erscheinen nur einmal, mit der Summe näher am Wunsch.
  */
-export function findDivider(a: { ratio: number; series: ESeries; sum: number; rmin?: number; rmax?: number; n?: number }): DividerHit[] {
+export function findDivider(a: DividerWish): DividerHit[] {
+  // Erst nahe an der gewünschten Summe suchen. Reicht das nicht auf 1 % (sehr ungleiche Teilung: der kleine Widerstand läge unter 10 Ω), darf die Summe abweichen
+  const near = searchDivider(a, false); if (near[0] && Math.abs(near[0].err) <= 0.01) return near
+  const wide = searchDivider(a, true); return !near[0] || wide[0] && Math.abs(wide[0].err) < Math.abs(near[0].err) - 1e-9 ? wide : near
+}
+interface DividerWish { ratio: number; series: ESeries; sum: number; rmin?: number; rmax?: number; n?: number }
+function searchDivider(a: DividerWish, anySum: boolean): DividerHit[] {
   const vals = E_VALUES[a.series], rmin = a.rmin ?? 10, rmax = a.rmax ?? 10e6, n = a.n ?? 5
   if (!(a.ratio > 0 && a.ratio < 1) || !(a.sum > 0)) return []
   // Verhältnis und Abweichung hängen nur vom Mantissenpaar ab: erst alle Abweichungen, dann nur die kleinsten ausrechnen
+  const e0 = Math.round(Math.log10(a.ratio / (1 - a.ratio))), steps = [e0 - 1, e0, e0 + 1]
   const pairs = vals.length * vals.length * 3, errs = new Float64Array(pairs)
   let at = 0
-  for (const m1 of vals) for (const m2 of vals) for (const k of [-1, 0, 1]) { const q = m2 * 10 ** k; errs[at++] = Math.abs(q / (m1 + q) / a.ratio - 1) }
+  for (const m1 of vals) for (const m2 of vals) for (const k of steps) { const q = m2 * 10 ** k; errs[at++] = Math.abs(q / (m1 + q) / a.ratio - 1) }
   const sorted = errs.slice().sort()
   const best = (limit: number): DividerHit[] => {
     const all: (DividerHit & { dist: number })[] = []
     let i = 0
-    for (const m1 of vals) for (const m2 of vals) for (const k of [-1, 0, 1]) {
+    for (const m1 of vals) for (const m2 of vals) for (const k of steps) {
       if (errs[i++] > limit) continue
-      const d = Math.round(Math.log10(a.sum / (m1 + m2 * 10 ** k)))
-      for (const dd of [d - 1, d, d + 1]) {
+      // nächste Dekade zur gewünschten Summe, in der beide Werte im erlaubten Bereich liegen
+      const small = Math.min(m1, m2 * 10 ** k), large = Math.max(m1, m2 * 10 ** k), lo = Math.ceil(Math.log10(rmin / small) - 1e-9), hi = Math.floor(Math.log10(rmax / large) + 1e-9)
+      if (lo > hi) continue
+      const d0 = Math.round(Math.log10(a.sum / (m1 + m2 * 10 ** k))), dd = Math.min(hi, Math.max(lo, d0))
+      if (anySum || dd === d0) {
         const r1 = eValue(m1, dd), r2 = eValue(m2, dd + k)
         if (r1 < rmin || r2 < rmin || r1 > rmax || r2 > rmax) continue
         const sum = r1 + r2, ratio = r2 / sum
@@ -110,6 +122,16 @@ export function findDivider(a: { ratio: number; series: ESeries; sum: number; rm
     const hits = best(take >= pairs ? Infinity : sorted[take])
     if (hits.length >= n || take >= pairs) return hits
   }
+}
+
+/** Hinweise zu den Vorschlägen: Verhältnis mit Normwerten nicht erreichbar, viel Verlust im Teiler. u = Spannung über R1 + R2 */
+export function dividerNotes(hits: DividerHit[], u: number): string[] {
+  const out: string[] = [], h = hits[0], pct = (v: number) => (Math.abs(v) * 100).toLocaleString('de-DE', { maximumFractionDigits: 1 })
+  if (!h || Math.abs(h.err) > 0.5) return ['Mit zwei Widerständen zwischen 10 Ω und 10 MΩ geht dieses Verhältnis nicht. Den oberen Widerstand auf mehrere in Reihe aufteilen oder in zwei Stufen teilen.']
+  if (Math.abs(h.err) > 0.03) out.push(`Der beste Vorschlag liegt ${pct(h.err)} % neben dem Ziel. Eine feinere Reihe wählen oder einen Widerstand aus zwei Werten zusammensetzen.`)
+  const p = u * u / h.sum
+  if (p > 0.1) out.push(`Der Teiler setzt ${p.toLocaleString('de-DE', { maximumSignificantDigits: 2 })} W in Wärme um. Für weniger Verlust R1 + R2 größer wählen.`)
+  return out
 }
 
 export interface DividerOut {

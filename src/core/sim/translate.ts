@@ -4,14 +4,16 @@
 // Die Kennwerte je Bauteiltyp stehen in models.ts.
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
+import { classify, type PkgInfo, type PkgKind, type PkgStyle } from '../packages'
 import { parseFarads } from '../export/passiveValues'
 import { parseHenry, partOhm, partValue, type ValueUnit } from '../circuit/values'
+import { arrayPairs, isEsdArray, isSwitchPart, jumperOf, passiveOf, refPrefix as prefixOf, switchOf, twoEnds } from '../circuit/kinds'
 import { ADJ_PIN, adjVout, dividerOf, FB_PIN, fbVout, type Divider } from '../circuit/feedback'
 import { findSeed, type PartData } from '../parts/db'
 import { railVoltage as nameVoltage } from '../parts/resolve'
 import { GND_RE, isEarthName, mainsName } from '../netNames'
 import { caseSize, DC_BIAS, dielectricOf, mlccRetention, type Dielectric } from '../review/physics'
-import { netIndex, padRoles, regulatorOut, netVoltages } from '../review/voltages'
+import { netIndex, padOneIsK, padRoles, regulatorOut, regulatorSeed, netVoltages } from '../review/voltages'
 import { dcWave, VT_DEFAULT, type SimElem, type SimNetlist, type Wave, type Meta } from './netlist'
 import * as M from './models'
 
@@ -24,6 +26,12 @@ export interface SimPart {
   roles?: Record<string, string>
   /** Datenbankeintrag (Regler, MOSFET, Diode …) */
   seed?: PartData
+  /** Gehäuseart und Bauform (packages.ts), nur bei Teilen einer Platine */
+  kind?: PkgKind; style?: PkgStyle
+  /** Widerstandsnetzwerk aus getrennten Widerständen: Pad-Nummern je Widerstand */
+  pairs?: [string, string][]
+  /** Diode ohne Pinnamen aus einer Quelle, die Pad 1 als Anode zählt (KiCad und EasyEDA: Kathode) */
+  anodeFirst?: boolean
 }
 /** to: Bezugsnetz (ohne Angabe die Masse am selben Stecker, sonst die Hauptmasse) */
 export interface SimSource { net: string; v: number; rs?: number; wave?: Wave; to?: string }
@@ -75,7 +83,6 @@ const ohms = (text: string) => partOhm(text) ?? partOhm(partOf(text, /^\d+([.,]\
 const farads = (text: string) => parseFarads(text) ?? parseFarads(partOf(text, /^\d+([.,]\d+)?[pnuµ]F$/i).replace(/[PNU]F$/, u => u[0].toLowerCase() + 'F'))
 /** Steht der Wert nicht im Wertfeld, zählen die Datenfelder der Bibliothek (Resistance, Capacitance, Inductance), dann die Beschreibung */
 const fromFields = (p: SimPart, unit: ValueUnit): { v?: number; from?: string; why?: string } => { const r = partValue({ ref: p.ref, value: p.value, props: p.props ?? {}, descr: '' }, unit); return r.value && !r.value.hz ? { v: r.value.v, from: r.from ?? 'Wertfeld' } : { why: r.why } }
-const prefixOf = (ref: string) => (ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
 /** Schaltregler und davon Aufwärtswandler an der Typnummer oder am Text, falls kein Datenbankeintrag da ist */
 const BOOST = /boost|aufwärts|step[- ]?up|MT3608|TPS61\d|XL6009|SX1308/i
 const SWITCHER = /buck|step[- ]?down|switching|schaltregler|LM259\d|XL(1509|4015|4016)|MP(1584|2307|2315)|TPS5\d{3}|TLV62\d|SY80\d\d|AP63\d|LMR\d/i
@@ -103,7 +110,7 @@ const statusOf = (est: Record<string, string>): PartStatus => Object.values(est)
 export function partsFromBoard(board: Board): SimPart[] {
   return board.footprints.filter(f => f.ref).map(f => simPartOf(board, f))
 }
-export function simPartOf(board: Board, f: Footprint): SimPart {
+export function simPartOf(board: Board, f: Footprint, pk: Pick<PkgInfo, 'kind' | 'style'> = classify(f)): SimPart {
     // Pinnamen der Platinendatei gehen vor der allgemeinen Gehäusebelegung der Bauteildatenbank, der Schaltplan geht vor beiden
     const own = !board.schematic?.symbols.some(s => s.ref === f.ref) && f.pads.some(p => p.pin), roles = own ? new Map<string, string>() : padRoles(board, f), seen = new Set<string>(), pads: SimPart['pads'] = []
     for (const p of f.pads) {
@@ -116,7 +123,8 @@ export function simPartOf(board: Board, f: Footprint): SimPart {
       const name = p.pin || pinInNet(net, f.ref) || (/^[A-Za-z]{1,5}$/.test(p.num) ? p.num : '')
       if (name && !roles.has(p.num)) roles.set(p.num, name.toUpperCase().replace(/~\{|\}|[\s_]/g, ''))
     }
-    return { ref: f.ref, value: f.value, lib: f.lib, props: f.props, dnp: f.dnp, pads, roles: Object.fromEntries(roles), seed: findSeed(f.value, f.props.LibRef ?? '', f.lib) }
+    const pairs = arrayPairs(f.pads.filter(p => isPin(p)), pk)?.map(([a, b]): [string, string] => [a.num, b.num])
+    return { ref: f.ref, value: f.value, lib: f.lib, props: f.props, dnp: f.dnp, pads, roles: Object.fromEntries(roles), seed: findSeed(f.value, f.props.LibRef ?? '', f.lib), kind: pk.kind, ...(pk.style ? { style: pk.style } : {}), ...(pairs ? { pairs } : {}), ...(!/^(kicad|easyeda|boardlab)$/.test(board.source) && !padOneIsK(f.lib) ? { anodeFirst: true } : {}) }
 }
 /** KiCad benennt Netze ohne Beschriftung nach einem Anschluss: „Net-(Q3-B)“ ist Pin B von Q3. „Pad2“ heißt nur: Der Pin hat keinen Namen. */
 function pinInNet(net: string, ref: string): string | undefined {
@@ -183,7 +191,7 @@ function dividerRatio(parts: SimPart[], fb: string, out: string, isGnd: (n: stri
   for (const x of parts) {
     const r = x.dnp ? undefined : ohms(x.value), pads = [...x.pads].sort((a, b) => a.num.localeCompare(b.num, undefined, { numeric: true }))
     if (!r || !(r > 0)) continue
-    if (pads.length === 2 && /^R(ES)?$/.test(prefixOf(x.ref))) edges.push([pads[0].net, pads[1].net, r])
+    if (pads.length === 2 && passiveOf(x) === 'R') edges.push([pads[0].net, pads[1].net, r])
     else if (pads.length === 3 && /^(RV|VR|POT|TRIM|RP|R)$/.test(prefixOf(x.ref))) { const s = pots?.[x.ref] ?? 0.5; edges.push([pads[0].net, pads[1].net, Math.max(r * s, 1)], [pads[1].net, pads[2].net, Math.max(r * (1 - s), 1)]) }
   }
   return dividerOf(edges, fb, out, isGnd, other)
@@ -242,6 +250,13 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     return { model: `nur als Stromverbraucher gerechnet: ${de(m.i.typ)} mA an ${net}; seine Funktion (Ausgänge, Signale) fehlt in der Simulation`, est }
   }
 
+  /** Ein Kontakt (Taster, Schalter, Brücke) nach Einstellung */
+  const contact = (p: SimPart, a: SimPart['pads'][0], b: SimPart['pads'][0], on: boolean, model: string) => {
+    const est = { ron: 'geschätzt: 50 mΩ' }
+    add({ t: 'SW', ref: p.ref, a: node(a.net, p.ref, a.num), b: node(b.net, p.ref, b.num), cp: 0, cn: 0, ron: 0.05, roff: 1e9, vth: 0, mode: on ? 'closed' : 'open', f: 0, duty: 0, delay: 0, pmos: false, meta: { what: `Schalter ${on ? 'geschlossen' : 'offen'}`, est } })
+    report(p, 'angenommen', model, est)
+  }
+
   /** Teil eines Reglermodells: Diese Spule oder Freilaufdiode wird nicht einzeln gerechnet (Kennung → Klartext) */
   const inReg = new Map<string, string>()
   /** im Netz, aber mit unwirklichem Strom (siehe Meta.inside) */
@@ -262,12 +277,12 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     if (!ins.length) ins = find(/^(VCC|VDD|VBUS|VBAT|BAT|V\+)\d?$/).filter(n => !isGnd(n))
     const swNets = find(/^(SW|LX|PH|PHASE|SW\d|LX\d|VSW)$/), adjPin = pads.find(q => ADJ_PIN.test(roleIn(p, q)))
     const gndPad = pads.find(q => q.net && /^(GND|VSS|PGND|AGND|GND\d|EP|PAD|EPAD)$/.test(roleIn(p, q)) && isGnd(q.net)) ?? pads.find(q => isGnd(q.net))
-    const two = (re: RegExp, net: string) => parts.filter(x => !x.dnp && re.test(prefixOf(x.ref)) && x.pads.length === 2 && x.pads.some(q => q.net === net)).map(x => ({ x, other: x.pads.find(q => q.net !== net)?.net ?? '' })).filter(y => y.other && !isGnd(y.other))
+    const two = (re: RegExp, net: string) => parts.filter(x => !x.dnp && re.test(passiveOf(x) ?? prefixOf(x.ref)) && x.pads.length === 2 && x.pads.some(q => q.net === net)).map(x => ({ x, other: x.pads.find(q => q.net !== net)?.net ?? '' })).filter(y => y.other && !isGnd(y.other))
     // Ausgang: eigener Ausgangspin, sonst hinter der Spule (abwärts) bzw. hinter der Diode (aufwärts); der Schaltknoten selbst ist nie der Ausgang
     // LM2596, LM2575, XL1509 …: Der Pin „Output“ ist der Schalterausgang. Dahinter kommt die Spule, geregelt wird erst hinter ihr (dort hängt der Rückführpin)
     const outPin = sw && !boost && !swNets.length ? find(/^(V?OUT|OUTPUT|VO)$/).filter(n => !isGnd(n)) : [], outCoil = outPin.length === 1 ? two(/^L$/, outPin[0]) : []
     if (outCoil.length === 1) {
-      const at = (re: RegExp, a: string, b: (n: string) => boolean) => parts.some(x => !x.dnp && re.test(prefixOf(x.ref)) && x.pads.length === 2 && x.pads.some(q => q.net === a) && x.pads.some(q => q.net !== a && b(q.net)))
+      const at = (re: RegExp, a: string, b: (n: string) => boolean) => parts.some(x => !x.dnp && re.test(passiveOf(x) ?? prefixOf(x.ref)) && x.pads.length === 2 && x.pads.some(q => q.net === a) && x.pads.some(q => q.net !== a && b(q.net)))
       if (at(/^(D|VD)$/, outPin[0], isGnd) || find(/^(V?FB\+?|FEEDBACK|VSENSE|SENSE)$/).includes(outCoil[0].other) || !at(/^C$/, outPin[0], isGnd)) swNets.push(outPin[0])
     }
     let outs = find(/^(P?VOUT|P?OUT|VO|OUTPUT|(V?OUT|VO)\d|TAB)$/).filter(n => !isGnd(n) && !ins.includes(n) && !swNets.includes(n))
@@ -302,13 +317,11 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     else if (railV !== undefined && railV > 0) { vset = railV; est.vset = `geschätzt: aus dem Netznamen ${outNet} (${divider ? `Referenzspannung des Reglers unbekannt; der Teiler passt zu ${de(railV / up)} V` : 'Rückführung nicht auswertbar'})` }
     if (vset === undefined || !(vset > 0)) return fail(fixed !== undefined && fixed < 0 ? 'negative Ausgangsspannung hat kein Modell' : 'Ausgangsspannung nicht bestimmbar (einstellbar, Netzname ohne Spannung)')
     if (railV && railV > 0 && Math.abs(vset / railV - 1) > 0.05) warnings.push(`${p.ref} stellt nach ${useFb || adj ? 'dem Rückführteiler' : 'seiner Typnummer'} ${de(vset)} V ein, das Netz heißt aber ${outNet}. Teiler und Bestückung prüfen.`)
-    let drop = row?.drop0, rdrop = row?.rdrop ?? 0
-    if (boost) drop = 0
-    else if (drop !== undefined && !rdrop && !sw && p.seed?.dropout) { rdrop = p.seed.dropout / (p.seed.ioutMax || 0.5); est.dropout = `Richtwert: ${de(p.seed.dropout)} V bei ${de(p.seed.ioutMax || 0.5)} A (Bauteildatenbank), fällt mit dem Strom` }
-    else if (drop !== undefined) est.dropout = src(rdrop ? `${de(drop + rdrop * 0.5)} V bei 0,5 A` : `${de(drop)} V`, 'dropout')
-    else if (p.seed?.dropout) { drop = p.seed.dropout; est.dropout = `Richtwert: ${de(drop)} V (Bauteildatenbank)` }
-    else { drop = sw ? 0.5 : 1; est.dropout = `geschätzt: ${de(drop)} V Eingangs-Ausgangs-Differenz` }
-    const eff = sw ? p.seed?.efficiency ?? 0.85 : 1
+    const { drop, rdrop, iq: iq0, rout, eff } = M.regElec(row, p.seed, sw, boost)
+    if (boost) { /* kein Abfall */ }
+    else if (row?.drop0 !== undefined && !row.rdrop && !sw && p.seed?.dropout) est.dropout = `Richtwert: ${de(p.seed.dropout)} V bei ${de(p.seed.ioutMax || 0.5)} A (Bauteildatenbank), fällt mit dem Strom`
+    else if (row?.drop0 !== undefined) est.dropout = src(rdrop ? `${de(drop + rdrop * 0.5)} V bei 0,5 A` : `${de(drop)} V`, 'dropout')
+    else est.dropout = p.seed?.dropout ? `Richtwert: ${de(drop)} V (Bauteildatenbank)` : `geschätzt: ${de(drop)} V Eingangs-Ausgangs-Differenz`
     if (sw) est.eff = p.seed?.efficiency ? `Richtwert: ${de(eff * 100)} % (Bauteildatenbank, vom Laststrom abhängig)` : 'geschätzt: Wirkungsgrad 85 %'
     let ilim = row?.ilim?.[1] ?? (p.seed?.ioutMax ? 1.5 * p.seed.ioutMax : undefined)
     if (ilim) est.Ilim = row?.ilim ? src(`${de(ilim)} A${sw ? ' Spitzenstrom im Schalter' : ''}`, 'Ilim') : `geschätzt: ${de(ilim)} A (1,5-facher Nennstrom)`
@@ -321,13 +334,13 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
       // ohne Eingangsspannung bleibt die Obergrenze: mehr als Schalterstrom mal Wirkungsgrad kann am Ausgang nicht ankommen
       else { ilim = ilim * eff; est.Ilim = `geschätzt: am Ausgang höchstens ${de(ilim)} A (Schalterstrom mal Wirkungsgrad; Eingangsspannung unbekannt, wirklich weniger)` }
     }
-    const iq = adj ? iadj : row?.iq ?? (sw ? 2e-3 : 5e-3), tss = row?.tss ?? (sw && !row ? 1e-3 : 0), uvlo = row?.uvlo, rout = row?.rout ?? (sw ? 0.01 : 0.05)
+    const iq = adj ? iadj : iq0, tss = row?.tss ?? (sw && !row ? 1e-3 : 0), uvlo = row?.uvlo
     est.iq = row?.iq ? src(`${de(iq * 1000)} mA`, 'iq') : `geschätzt: ${de(iq * 1000)} mA`
     est.rout = row?.rout ? src(`${de(rout * 1000)} mΩ Lastregelung`, 'rout') : `geschätzt: ${de(rout * 1000)} mΩ (Lastregelung)`
     if (tss) est.tss = row?.tss ? src(`${de(tss * 1000)} ms`, 'tss') : `geschätzt: ${de(tss * 1000)} ms`
     if (uvlo) est.uvlo = src(`${de(uvlo)} V${row?.uvhyst ? '' : ', 0,1 V Hysterese angenommen'}`, 'uvlo')
     const g = adj ? node(adj, p.ref, '') : node(gndPad!.net, p.ref, ''), oN = node(outNet, p.ref, ''), iN = node(inNet, p.ref, '')
-    const e: Extract<SimElem, { t: 'REG' }> = { t: 'REG', ref: p.ref, in: iN, out: oN, gnd: g, vset: adj ? vref! : vset, dropout: drop ?? 0, rdrop, iq, eff, kind, rout, ...(ilim ? { ilim } : {}), ...(ilim && row?.isc && !adj ? { isc: row.isc } : {}), ...(tss ? { tss } : {}), ...(uvlo ? { uvlo, uvhyst: row?.uvhyst ?? 0.1 } : {}), ...(useFb ? { vref, fb: node(fbNet, p.ref, '') } : {}), meta: { what: `${name} → ${de(vset)} V`, est } }
+    const e: Extract<SimElem, { t: 'REG' }> = { t: 'REG', ref: p.ref, in: iN, out: oN, gnd: g, vset: adj ? vref! : vset, dropout: drop, rdrop, iq, eff, kind, rout, ...(ilim ? { ilim } : {}), ...(ilim && row?.isc && !adj ? { isc: row.isc } : {}), ...(tss ? { tss } : {}), ...(uvlo ? { uvlo, uvhyst: row?.uvhyst ?? 0.1 } : {}), ...(useFb ? { vref, fb: node(fbNet, p.ref, '') } : {}), meta: { what: `${name} → ${de(vset)} V`, est } }
     // Freigabepin: nur, wenn ihn ein simuliertes Teil hält – sonst gilt der Regler als eingeschaltet
     const enPad = pads.find(q => /^(EN|CE|ENABLE|EN\/UVLO|RUN|EN\/SYNC|EN\/SS|EN\d)$/.test(roleIn(p, q)))
     if (enPad?.net) {
@@ -343,11 +356,11 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     // Freilaufdiode am Schaltknoten: einzeln gerechnet stünde sie mit 0 A und 0 W da, obwohl sie den größten Teil des Laststroms führt
     if (!boost && swNets.length === 1) for (const x of parts) if (!x.dnp && /^(D|VD)$/.test(prefixOf(x.ref)) && x.pads.length === 2 && x.pads.some(q => q.net === swNets[0]) && x.pads.some(q => isGnd(q.net))) inReg.set(x.ref, `Freilaufdiode im Mittelwertmodell von ${p.ref} enthalten: Sie leitet in der Sperrphase, im Mittel etwa I(${p.ref}) · (1 − Uaus/Uein); ihr Verlust steht bei ${p.ref}`)
     // Aufwärtswandler: Spule und Diode bleiben im Netz (über sie kommt der Eingang an den Ausgang, solange der Regler steht), ihr Strom ist aber nicht der wirkliche
-    if (boost) for (const y of two(/^(L|D|VD)$/, swNets[0] ?? '?')) inside.set(y.x.ref, prefixOf(y.x.ref) === 'L' ? `Spulenstrom fehlt: Im Mittelwertmodell von ${p.ref} fließt er durch den Regler. Wirklich ist es im Mittel der Eingangsstrom von ${p.ref}, dazu die Welligkeit` : `Diodenstrom fehlt: Im Mittelwertmodell von ${p.ref} liefert der Regler den Ausgang. Wirklich fließt im Mittel der Ausgangsstrom I(${p.ref}) durch die Diode, ihr Verlust steht bei ${p.ref}`)
+    if (boost) for (const y of two(/^(L|D|VD)$/, swNets[0] ?? '?')) inside.set(y.x.ref, passiveOf(y.x) === 'L' ? `Spulenstrom fehlt: Im Mittelwertmodell von ${p.ref} fließt er durch den Regler. Wirklich ist es im Mittel der Eingangsstrom von ${p.ref}, dazu die Welligkeit` : `Diodenstrom fehlt: Im Mittelwertmodell von ${p.ref} liefert der Regler den Ausgang. Wirklich fließt im Mittel der Ausgangsstrom I(${p.ref}) durch die Diode, ihr Verlust steht bei ${p.ref}`)
     report(p, statusOf(est), `${name} ${inNet} → ${outNet} ${de(vset)} V, ${sw ? `Mittelwertmodell mit ${de(eff * 100)} % Wirkungsgrad (ohne Schaltwelligkeit)` : 'Eingangsstrom = Ausgangsstrom + Ruhestrom'}; mit ${[ilim && 'Strombegrenzung', tss && 'Sanftanlauf', uvlo && 'Unterspannungsschwelle', e.en !== undefined && 'Freigabepin', useFb && 'echtem Rückführteiler'].filter(Boolean).join(', ') || 'festem Sollwert'}; Regelschwingen wird nicht gerechnet`, est)
   }
   // Regler zuerst: Sie bestimmen, welche Spulen in ihrem Modell aufgehen
-  const isReg = (p: SimPart) => p.seed?.cls === 'ldo' || p.seed?.cls === 'switcher' || !!M.regRow(`${p.value} ${p.props?.LibRef ?? ''}`)
+  const isReg = (p: SimPart) => !!regulatorSeed(p) || !!M.regRow(`${p.value} ${p.props?.LibRef ?? ''}`)
   const order = [...parts.filter(p => !p.dnp && isReg(p)), ...parts.filter(p => p.dnp || !isReg(p))]
 
   for (const p of order) {
@@ -358,6 +371,7 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     const text = textOf(p)
     const twoPin = pads.length === 2
     const byNum = [...pads].sort((x, y) => x.num.localeCompare(y.num, undefined, { numeric: true }))
+    const ends = twoEnds(p) // Zweipol, auch mit mehreren Lötflächen je Seite
     const N = (q: { num: string; net: string }) => node(q.net, p.ref, q.num)
     const roleOf = (q: { num: string }) => (p.roles?.[q.num] ?? '').toUpperCase()
     const meta = (what: string, est?: Record<string, string>): Meta => ({ what, ...(est ? { est } : {}) })
@@ -377,20 +391,40 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
       add({ t: 'R', ref: p.ref, a: N(byNum[0]), b: N(byNum[1]), r: rNum, meta: meta('Temperaturfühler', est) })
       report(p, 'angenommen', `Temperaturabhängiger Widerstand als ${de(rNum)} Ω (Wert bei 25 °C)`, est); continue
     }
+    // ---------- Brücken: Zustand aus der Bauform, sonst als offener Schalter
+    const passive = passiveOf(p), jump = passive ? undefined : jumperOf(p)
+    if (jump && pre !== 'NT' && !/net[-_ ]?tie/i.test(p.lib ?? '')) {
+      const js = jump.join?.map(n => pads.find(q => q.num === n && q.net)).filter((q): q is SimPart['pads'][0] => !!q)
+      if (js && js.length > 1) {
+        const est = { R: 'geschätzt: geschlossene Brücke als 1 mΩ gerechnet' }
+        for (const q of js.slice(1)) add({ t: 'R', ref: p.ref, a: N(js[0]), b: N(q), r: 1e-3, meta: meta('Brücke, geschlossen', est) })
+        report(p, 'angenommen', `Brücke, geschlossen: ${jump.why}`, est); continue
+      }
+      if (!js && ends && ends[0].net && ends[1].net) { contact(p, ends[0], ends[1], !!closed[p.ref], `Brücke (${closed[p.ref] ? 'geschlossen' : 'offen'}): ${jump.why || 'ob sie gesteckt oder gelötet ist, steht nicht in den Platinendaten'}`); continue }
+      report(p, 'nicht simuliert', 'Brücke mit mehreren Stellungen: Welche gilt, steht nicht in den Platinendaten; als offen gerechnet'); continue
+    }
+    // ---------- Widerstandsnetzwerk aus vier getrennten Widerständen
+    const pair = passive || pre === 'RN' || pre === 'RA' || pre === 'RP' ? p.pairs : undefined, ro = pair && ohms(p.value)
+    if (pair && ro !== undefined) {
+      const est = { Belegung: 'geschätzt: vier getrennte Widerstände, Paare nach der Lage der Anschlüsse' }
+      for (const [a, b] of pair) { const x = pads.find(q => q.num === a), y = pads.find(q => q.num === b); if (x && y) add({ t: 'R', ref: p.ref, a: N(x), b: N(y), r: Math.max(ro, 1e-3), meta: meta(`Widerstand ${de(ro)} Ω im Netzwerk`, est) }) }
+      report(p, 'angenommen', `Widerstandsnetzwerk 4 × ${de(ro)} Ω`, est); continue
+    }
+    if (/^(RN|RA)$/.test(pre) && !ends) { report(p, 'nicht simuliert', 'Widerstandsnetzwerk: Welche Anschlüsse über welchen Widerstand verbunden sind, steht nicht in den Platinendaten; es fehlt in der Rechnung'); continue }
     // ---------- Zweipole
-    if (pre === 'R' || pre === 'RES') {
+    if (passive === 'R') {
       const own = ohms(p.value), alt = own === undefined ? fromFields(p, 'Ω') : {}, r = own ?? alt.v
-      if (!twoPin || r === undefined) { report(p, 'nicht simuliert', twoPin ? `Wert „${p.value}“ nicht lesbar${alt.why ? ` (${alt.why})` : ''}; das Bauteil fehlt in der Rechnung` : 'kein Zweipol (Netzwerk/Potentiometer)'); continue }
+      if (!ends || r === undefined) { report(p, 'nicht simuliert', ends ? `Wert „${p.value}“ nicht lesbar${alt.why ? ` (${alt.why})` : ''}; das Bauteil fehlt in der Rechnung` : 'kein Zweipol (Netzwerk/Potentiometer)'); continue }
       const est: Record<string, string> = {}
       let rv = r
       if (r < 1e-6) { rv = 1e-3; est.R = '0-Ω-Brücke als 1 mΩ gerechnet' }
       if (alt.from) est.R = `geschätzt: ${de(r)} Ω aus ${alt.from}, im Wertfeld steht „${p.value}“`
-      add({ t: 'R', ref: p.ref, a: N(byNum[0]), b: N(byNum[1]), r: rv, meta: meta(`Widerstand ${de(r)} Ω`, est) })
+      add({ t: 'R', ref: p.ref, a: N(ends[0]), b: N(ends[1]), r: rv, meta: meta(`Widerstand ${de(r)} Ω`, est) })
       report(p, est.R ? 'angenommen' : 'simuliert', `Widerstand ${de(r)} Ω`, est); continue
     }
-    if (pre === 'C') {
+    if (passive === 'C') {
       const own = farads(p.value)?.value, alt = own === undefined ? fromFields(p, 'F') : {}, c = own ?? alt.v
-      if (!twoPin || c === undefined) { report(p, 'nicht simuliert', twoPin ? `Wert „${p.value}“ nicht lesbar${alt.why ? ` (${alt.why})` : ''}; das Bauteil fehlt in der Rechnung` : 'kein Zweipol'); continue }
+      if (!ends || c === undefined) { report(p, 'nicht simuliert', ends ? `Wert „${p.value}“ nicht lesbar${alt.why ? ` (${alt.why})` : ''}; das Bauteil fehlt in der Rechnung` : 'kein Zweipol'); continue }
       const kind = /tantal|CP_Tant/i.test(text) ? 'tantal' : /CP_|Elko|electrolytic|polymer|EEE-?F|CAP-(TH|SMD)_BD/i.test(text) || c >= 100e-6 ? 'elko' : /film|folie|MKP|MKT|WIMA|\bX2\b/i.test(text) ? 'film' : 'keramik'
       const vm = /(\d+(?:[.,]\d+)?)\s*V\b/i.exec(p.value.replace(/\d+V\d+/, '')), esr = M.esrModel(c, kind, vm ? num(vm[1]) : undefined)
       const est: Record<string, string> = { ESR: estOf(esr), ...(alt.from ? { C: `geschätzt: ${de(c * 1e6)} µF aus ${alt.from}, im Wertfeld steht „${p.value}“` } : {}) }
@@ -405,26 +439,39 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
           else { est.Uhalb = 'geschätzt: Kapazitätsverlust bei Gleichspannung nicht gerechnet (Baugröße unbekannt)'; note = ', ohne Kapazitätsverlust bei Gleichspannung (Baugröße unbekannt)' }
         }
       }
-      add({ t: 'C', ref: p.ref, a: N(byNum[0]), b: N(byNum[1]), c, esr: esr.typ, ...bias, meta: meta(`Kondensator ${de(c * 1e6)} µF`, est) })
+      add({ t: 'C', ref: p.ref, a: N(ends[0]), b: N(ends[1]), c, esr: esr.typ, ...bias, meta: meta(`Kondensator ${de(c * 1e6)} µF`, est) })
       report(p, 'simuliert', `Kondensator ${de(c * 1e6)} µF mit ${de(esr.typ * 1000)} mΩ Serienwiderstand${note}`, est); continue
     }
-    if (pre === 'L') {
+    if (passive === 'L') {
       const own = parseHenries(p.value), alt = own === undefined ? fromFields(p, 'H') : {}, l = own ?? alt.v
-      if (!twoPin || l === undefined) { report(p, 'nicht simuliert', twoPin ? `Wert „${p.value}“ nicht lesbar${alt.why ? ` (${alt.why})` : ''}; die Spule ist in der Rechnung unterbrochen` : 'kein Zweipol (Übertrager): die Schaltung dahinter bekommt in der Rechnung keine Spannung'); if (!twoPin) isolators.push({ ref: p.ref, nodes: pads.map(N) }); continue }
+      if (!ends || l === undefined) { report(p, 'nicht simuliert', ends ? `Wert „${p.value}“ nicht lesbar${alt.why ? ` (${alt.why})` : ''}; die Spule ist in der Rechnung unterbrochen` : 'kein Zweipol (Übertrager): die Schaltung dahinter bekommt in der Rechnung keine Spannung'); if (!ends) isolators.push({ ref: p.ref, nodes: pads.map(N) }); continue }
       const prop = (re: RegExp) => Object.entries(p.props ?? {}).find(([k]) => re.test(k))?.[1] ?? '', est: Record<string, string> = {}
       const dm = /(\d+(?:[.,]\d+)?)\s*(m)?\s*(?:Ω|ohm|R)\b/i.exec(prop(/^(dcr|rdc)/i) || p.value.replace(/^\S+/, '')), im = /(\d+(?:[.,]\d+)?)\s*(m)?A\b/.exec(prop(/^i?sat/i) || p.value)
       const dcr = M.dcrModel(l), rs = dm ? num(dm[1]) * (dm[2] ? 1e-3 : 1) : dcr.typ, isat = im ? num(im[1]) * (im[2] ? 1e-3 : 1) : undefined
       if (!dm) est.rs = estOf(dcr)
       if (alt.from) est.L = `geschätzt: ${de(l * 1e6)} µH aus ${alt.from}, im Wertfeld steht „${p.value}“`
       est.Isat = isat ? `Richtwert: ${de(isat)} A aus dem Bauteilwert als Sättigungsstrom gelesen (30 % Verlust)` : 'geschätzt: Sättigung nicht gerechnet (kein Strom angegeben)'
-      add({ t: 'L', ref: p.ref, a: N(byNum[0]), b: N(byNum[1]), l, rs, ...(isat ? { is: M.satParam(isat) } : {}), meta: meta(`Spule ${de(l * 1e6)} µH`, est) })
+      add({ t: 'L', ref: p.ref, a: N(ends[0]), b: N(ends[1]), l, rs, ...(isat ? { is: M.satParam(isat) } : {}), meta: meta(`Spule ${de(l * 1e6)} µH`, est) })
       report(p, 'angenommen', `Spule ${de(l * 1e6)} µH, ${de(rs * 1000)} mΩ, ${isat ? `Sättigung ab ${de(isat)} A` : 'ohne Sättigung'}`, est); continue
     }
-    if (pre === 'FB' || pre === 'F') {
-      if (!twoPin) { report(p, 'nicht simuliert', 'kein Zweipol'); continue }
-      const est = { R: pre === 'F' ? 'Sicherung: Widerstand nicht angegeben, 50 mΩ angenommen (Auslösen wird nicht gerechnet)' : 'Ferrit: Gleichstromwiderstand nicht angegeben, 100 mΩ angenommen' }
-      add({ t: 'R', ref: p.ref, a: N(byNum[0]), b: N(byNum[1]), r: pre === 'F' ? 0.05 : 0.1, meta: meta(pre === 'F' ? 'Sicherung' : 'Ferrit', est) })
-      report(p, 'angenommen', pre === 'F' ? 'Sicherung als 50 mΩ' : 'Ferrit als 100 mΩ', est); continue
+    if (passive === 'FB' || passive === 'F') {
+      if (!ends) { report(p, 'nicht simuliert', 'kein Zweipol'); continue }
+      const est = { R: passive === 'F' ? 'Sicherung: Widerstand nicht angegeben, 50 mΩ angenommen (Auslösen wird nicht gerechnet)' : 'Ferrit: Gleichstromwiderstand nicht angegeben, 100 mΩ angenommen' }
+      add({ t: 'R', ref: p.ref, a: N(ends[0]), b: N(ends[1]), r: passive === 'F' ? 0.05 : 0.1, meta: meta(passive === 'F' ? 'Sicherung' : 'Ferrit', est) })
+      report(p, 'angenommen', passive === 'F' ? 'Sicherung als 50 mΩ' : 'Ferrit als 100 mΩ', est); continue
+    }
+    // ---------- ESD-Schutzdioden mit mehreren Leitungen: sperren im Betrieb, führen keinen Strom
+    if (pads.length > 2 && isEsdArray(p)) { report(p, 'ohne Wirkung', 'ESD-Schutzdioden: sperren im Normalbetrieb, ihre Begrenzung bei Überspannung wird nicht gerechnet'); continue }
+    // ---------- Einstellbare Z-Diode (TL431)
+    const shunt = M.shuntRef(text)
+    if (shunt && pads.length >= 3) {
+      const at = (re: RegExp) => pads.find(q => q.net && re.test(roleOf(q))), rf = at(/^(REF|R|VREF|ADJ)$/), ka = at(/^(K|C|CATHODE|KATHODE)$/), an = at(/^(A|ANODE)$/)
+      if (!rf || !ka || !an) { report(p, 'nicht simuliert', `Referenz ${shunt.name}: Anschlüsse REF, Kathode und Anode aus den Pinnamen nicht erkennbar; die Spannung dort steht in der Rechnung zu hoch`); continue }
+      const d = rf.net === ka.net ? { k: 1, rth: 0 } : dividerRatio(parts, rf.net, ka.net, n => n === an.net, n => n !== ka.net && nominal(n) !== undefined, o.pots)
+      if (!d) { report(p, 'nicht simuliert', `Referenz ${shunt.name}: REF hängt nicht an einem Teiler von der eigenen Kathode (Regelkreis über einen anderen Baustein), dafür gibt es kein Modell`); continue }
+      const m = M.shuntModel(shunt, d.k, d.rth), est = estAll(m.par)
+      add({ t: 'D', ref: p.ref, a: N(an), k: N(ka), ...m.el, vt: VT_DEFAULT, meta: meta(m.name, est) })
+      report(p, 'angenommen', `${m.name}: als Z-Diode gerechnet, ohne Regelschwingen`, est); continue
     }
     // ---------- Dioden und LEDs
     if (pads.length === 4 && BRIDGE.test(text)) {
@@ -445,7 +492,7 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
       // Anode/Kathode: Pinnamen A/K, sonst KiCad-Regel Pad 1 = Kathode, Pad 2 = Anode
       const pa = pads.find(q => /^(A|ANODE|\+)$/.test(roleOf(q))), pk = pads.find(q => /^(K|C|CATHODE|-)$/.test(roleOf(q)))
       let anode = pa, cath = pk, how = 'Pinnamen'
-      if (!anode || !cath || anode === cath) { cath = byNum[0]; anode = byNum[1]; how = 'angenommen: Pad 1 = Kathode, Pad 2 = Anode (KiCad-Regel)' }
+      if (!anode || !cath || anode === cath) { [cath, anode] = p.anodeFirst ? [byNum[1], byNum[0]] : [byNum[0], byNum[1]]; how = p.anodeFirst ? 'angenommen: Pad 1 = Anode, Pad 2 = Kathode (übliche Zählung dieses Dateiformats)' : 'angenommen: Pad 1 = Kathode, Pad 2 = Anode (KiCad-Regel)' }
       // Polung nur geraten und ein Anschluss an Masse: Eine Diode von der Schiene nach Masse wäre ein Kurzschluss, die Kathode liegt an der Schiene
       // (Freilauf- und Schutzdioden; ältere Bibliotheken zählen Pad 1 = Anode). An negativen Schienen umgekehrt.
       if (how !== 'Pinnamen' && !isLed && isGnd(anode.net) !== isGnd(cath.net)) {
@@ -497,7 +544,7 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     // ---------- Regler
     if (CHARGER.test(text)) { report(p, 'nicht simuliert', 'Ladebaustein: regelt Ladestrom und Ladeschluss, dafür gibt es kein Modell; Akku- und Ladestrom fehlen in der Rechnung'); continue }
     const row = M.regRow(text)
-    if (p.seed?.cls === 'ldo' || p.seed?.cls === 'switcher' || (row && (pre === 'U' || pre === 'IC' || pre === 'VR' || pre === 'PS')) || (pre === 'U' && /regulator|regler|LDO|78\d\d|1117|AP2112|ME6211|MT3608|converter/i.test(text) && !/^(IC|MCU|MODULE)$/i.test(p.seed?.cls ?? ''))) { regulator(p, text, row); continue }
+    if (regulatorSeed(p) || (row && (pre === 'U' || pre === 'IC' || pre === 'VR' || pre === 'PS')) || (pre === 'U' && /regulator|regler|LDO|78\d\d|1117|AP2112|ME6211|MT3608|converter/i.test(text) && !/^(IC|MCU|MODULE)$/i.test(p.seed?.cls ?? ''))) { regulator(p, text, row); continue }
     // ---------- Netzteil-Baugruppen
     if (p.seed?.cls === 'psu') {
       const outs = [...new Set(pads.filter(q => q.net && !isGnd(q.net) && railVoltage(q.net) !== undefined && (railVoltage(q.net) ?? 0) > 0).map(q => q.net))]
@@ -508,11 +555,15 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
       report(p, 'angenommen', `Netzteil als Spannungsquelle an ${outs.join(', ')} (Netzseite wird nicht simuliert)`, est); continue
     }
     // ---------- Schalter, Taster
-    if (/^(SW|S|SWITCH|BTN|TAST)$/.test(pre) && twoPin) {
-      const isClosed = !!closed[p.ref]
-      add({ t: 'SW', ref: p.ref, a: N(byNum[0]), b: N(byNum[1]), cp: 0, cn: 0, ron: 0.05, roff: 1e9, vth: 0, mode: isClosed ? 'closed' : 'open', f: 0, duty: 0, delay: 0, pmos: false, meta: meta(`Schalter ${isClosed ? 'geschlossen' : 'offen'}`, { ron: 'geschätzt: 50 mΩ' }) })
-      report(p, 'angenommen', `Schalter/Taster ${isClosed ? 'geschlossen' : 'offen'} (Einstellung, 50 mΩ geschätzt)`, { ron: 'geschätzt: 50 mΩ' }); continue
+    const swt = switchOf(p)
+    if (swt?.type === 'umschalter') {
+      const second = !!closed[p.ref], est = { ron: 'geschätzt: 50 mΩ', ...(swt.how ? { Belegung: swt.how } : {}) }
+      for (const [q, on] of [[swt.a, !second], [swt.b, second]] as const) if (q.net) add({ t: 'SW', ref: p.ref, a: N(swt.com), b: N(q), cp: 0, cn: 0, ron: 0.05, roff: 1e9, vth: 0, mode: on ? 'closed' : 'open', f: 0, duty: 0, delay: 0, pmos: false, meta: meta(`Umschalter, Anschluss ${swt.com.num}–${q.num} ${on ? 'verbunden' : 'offen'}`, est) })
+      const to = second ? swt.b : swt.a
+      report(p, 'angenommen', `Umschalter in Stellung ${second ? 2 : 1}: ${swt.com.net || `Anschluss ${swt.com.num}`} liegt an ${to.net || `Anschluss ${to.num} (ohne Netz)`} (Einstellung, 50 mΩ geschätzt)`, est); continue
     }
+    if (swt) { contact(p, swt.a, swt.b, !!closed[p.ref], `Schalter/Taster ${closed[p.ref] ? 'geschlossen' : 'offen'} (Einstellung, 50 mΩ geschätzt)`); continue }
+    if (isSwitchPart(p)) { report(p, 'nicht simuliert', 'Schalter mit mehreren Kontakten: Welche Anschlüsse zusammengehören, steht nicht in den Platinendaten; alle Kontakte gelten als offen'); continue }
     // ---------- Operationsverstärker, Komparator, Optokoppler, Relais, Batterie
     const op = pads.length >= 5 ? M.opModel(text) : undefined
     if (op && (pads.length === 8 || pads.length === 14)) {
@@ -571,6 +622,8 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
       for (const n of rest) add({ t: 'R', ref: p.ref, a: node(first.net, p.ref, ''), b: node(n, p.ref, ''), r: 1e-3, meta: meta(`Verbindung ${first.net} – ${n}`, { R: 'Kupferbrücke als 1 mΩ gerechnet' }) })
       report(p, rest.length ? 'angenommen' : 'ohne Wirkung', rest.length ? `Netzverbinder ${first.net} – ${rest.join(', ')} als 1 mΩ` : 'Netzverbinder zwischen Massenetzen'); continue
     }
+    if (p.kind === 'crystalSMD' || p.kind === 'crystalTHT' || /^(Y|XTAL|QZ)$/.test(pre)) { report(p, 'ohne Wirkung', 'Quarz oder Oszillator: Der Takt wird nicht nachgebildet, für Gleichspannungen und Ströme ohne Einfluss'); continue }
+    if (p.kind === 'mech' || !/^(U|IC)$/.test(pre) && pads.every(q => !q.net)) { report(p, 'ohne Wirkung', 'an kein Netz angeschlossen, elektrisch ohne Wirkung'); continue }
     if (/^(TP|H|MH|FID|LOGO|G|MK)$/.test(pre)) { report(p, 'ohne Wirkung', 'Prüfpunkt, Bohrung oder Marke – elektrisch ohne Wirkung'); continue }
     if (/^(J|P|X|CN|USB|CON|BT|JP|SJ)$/.test(pre)) { report(p, 'nicht simuliert', 'Anschluss/Stecker: Einspeisung und Last unter „Versorgung“ vorgeben'); continue }
     const load = supplyLoad(p, text)
@@ -601,9 +654,13 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
   if (o.auto ?? !srcs.length) {
     const connNets = new Set<string>()
     for (const p of parts) if (!p.dnp && /^(J|P|X|CN|USB|CON|BT)$/.test(prefixOf(p.ref))) for (const q of p.pads) if (q.net) connNets.add(q.net)
-    for (const net of nodes.slice(1)) {
-      if (driven.has(net) || !connNets.has(net)) continue
+    const cand = nodes.slice(1).filter(n => connNets.has(n) && !driven.has(n)), live = (n: string) => driven.has(n) || cand.includes(n) && ((o.hints?.[n]?.v ?? 0) > 0 || (railVoltage(n) ?? 0) > 0)
+    /** hinter einer Diode an einer anderen Versorgung: wird von dort gespeist, eine zweite Quelle an dieser Stelle überdeckte Diode und Abfall */
+    const behind = (net: string) => { const k = nodeOf.get(net)!; return elems.some(e => e.t === 'D' && e.k === k && e.a > 0 && !e.bv && !e.meta?.aux && !e.meta?.inside && nodes[e.a] !== net && live(nodes[e.a])) }
+    for (const net of cand) {
+      if (driven.has(net)) continue
       const hint = o.hints?.[net]
+      if (!hint && behind(net)) continue
       if (hint && hint.v > 0) addSource({ net, v: hint.v }, `angenommen: ${hint.how}`, true)
       else {
         const v = railVoltage(net), usb = v === undefined && /(^|[/_])V_?BUS\d?$/i.test(net) // USB-Versorgung ohne Spannung im Namen
@@ -661,6 +718,9 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
   if (tied.length) warnings.push(`Zwischen ${mainGnd} und ${tied.join(', ')} ist keine Verbindung im Schaltplan zu finden; als verbunden angenommen (1 mΩ).`)
   // ---------- Hinweise
   for (const r of reports) if (r.status === 'nicht simuliert' && /^(U|IC)/i.test(r.ref)) warnings.push(`${r.ref} (${r.value}) ist nicht simuliert – sein Strom fehlt, sofern er nicht über eine Last vorgegeben wird.`)
+  // Jedes andere Teil an zwei Netzen, das in der Rechnung fehlt, verfälscht Ströme und Spannungen um sich herum
+  const gone = reports.filter(r => r.status === 'nicht simuliert' && !/^(U|IC|J|P|X|CN|USB|CON|BT)$/.test(prefixOf(r.ref)) && new Set(parts.find(p => p.ref === r.ref)?.pads.map(q => q.net).filter(Boolean)).size > 1).map(r => `${r.ref}${r.value ? ` (${r.value})` : ''}`)
+  if (gone.length) warnings.push(`${gone.slice(0, 8).join(', ')}${gone.length > 8 ? ` und ${gone.length - 8} weitere` : ''}: ohne Modell, ${gone.length === 1 ? 'das Teil fehlt' : 'die Teile fehlen'} in der Rechnung. Ströme und Spannungen an diesen Netzen können falsch sein.`)
   const eaters = reports.filter(r => /^nur als Stromverbraucher/.test(r.model))
   if (eaters.length) warnings.push(`${eaters.map(r => r.ref).join(', ')}: nur als Stromverbraucher mit typischer Aufnahme gerechnet, ihre Funktion fehlt. Genauer wird es mit einer Last je Versorgungsnetz.`)
   if (priv) warnings.push(`${priv} Anschluss${priv === 1 ? '' : 'e'} ohne Netz bleiben offen (schwebend).`)
