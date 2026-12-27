@@ -3,6 +3,25 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.10.2 (in Arbeit)
+
+### Neu
+- **Was vor dem Bestellen noch fehlt, steht am Urteil:** Sind Bestand, Katalogabgleich oder Fertigungsdateien noch nicht geprüft, nennt „Bestellfertig“ das direkt mit.
+- **Platinen mit mehr als 15 Kupferlagen** lassen sich verlegen; bisher brach der Verleger ab.
+
+### Behoben
+- **„Bestellfertig“ verschweigt nichts mehr:** Zu wenig Bestand, eine nicht erfüllte Soll/Ist-Prüfung, Warnungen der Fertigung, Regeln unter der Fertigungsgrenze und eine ausgefallene Belastungsprobe halten das Urteil auf. Während neu gerechnet wird, steht kein altes Grün mehr da.
+- **Freigaben** gelten nur noch für genau die Teile, für die sie gegeben wurden. Fehlender Schutz, etwa eine Sicherung oder ein Verpolschutz, lässt sich nur einzeln freigeben.
+- **Belastungsprobe:** Vias zählen als Engstelle mit. Der Strom der Relaisspule wird aus der Spannung an der Spule gerechnet, nicht aus der an den Kontakten.
+- **Bestellnummern:** Die Baugröße in der Herstellernummer wird mit dem Platz auf der Platine verglichen. Fehlt die genaue Ausführung, heißt es „unbekannt“ statt „passt“. Teile mit 10 % und 1 % Toleranz gelten nicht mehr als dasselbe Teil.
+- **Kosten:** Preise in anderer Währung werden nicht zu Dollar addiert, sondern als unbekannt gezählt.
+- **Schaltungsprüfung:** Der 3,3-V-Ausgang des Pico wird ab 300 mA gemeldet, Akkus werden auch mit voller Ladespannung geprüft, Schaltleistungen im Namen eines Relais gelten nicht als Spulenspannung. Was sich nicht lesen lässt, steht als „nicht geprüft“ da.
+- **Netze L1 und N** führen zur Rückfrage, ob dort Netzspannung liegt.
+- **Unbrauchbarer Umriss:** Die Regelprüfung meldet „nicht geprüft“ und sperrt den Export; bisher sah es fehlerfrei aus.
+- **Import:** Unlesbare Drehungen werden genannt, statt still zu einem falschen Winkel zu werden. Als nicht bestückt gelesene Teile stehen mit Grund unter „Bitte beachten“.
+- **Sicherheit:** Riesige Archive, Verknüpfungen auf fremde Dateien und bestimmte Suchmuster mit vielen Platzhaltern können BoardLab nicht mehr aufhalten.
+- **Tutorial:** Wer aus einem Tutorial ein zweites startet, bekommt sein Projekt danach trotzdem zurück.
+
 ## 0.10.1
 
 ### Neu
