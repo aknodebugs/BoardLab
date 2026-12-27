@@ -17,7 +17,19 @@ await show(B.pcb.uuid, 'Die Platine');
 const P = eda.pcb_MathPolygon, off = await eda.pcb_Document.getCanvasOrigin(), ox = off?.offsetX ?? 0, oy = off?.offsetY ?? 0;
 const comps = async () => (await eda.pcb_PrimitiveComponent.getAll()).filter(c => g(c, 'Designator'));
 const copper = async api => (await api.getAll()).filter(t => { const l = g(t, 'Layer'); return l === undefined || l === 1 || l === 2 || (l >= 15 && l <= 46); });
-const wipe = async nets => { let n = 0; for (const api of [eda.pcb_PrimitiveLine, eda.pcb_PrimitiveArc, eda.pcb_PrimitiveVia]) { const ids = (await copper(api)).filter(t => !nets || nets.includes(g(t, 'Net'))).map(t => g(t, 'PrimitiveId')); if (ids.length) { await api.delete(ids); n += ids.length; } } return n; };
+// Stehen bleibt, was BoardLab nicht wieder anlegen kann oder der Nutzer festgesetzt hat: Gesperrtes, Vias zwischen Innenlagen (ViaType 1)
+// und Vias einer Bauform (Wärmevias unter einem Kühlpad; ihre Kennung ist die des Bauteils mit angehängter Nummer)
+const why = t => g(t, 'PrimitiveLock') ? 'locked' : g(t, 'ViaType') === 1 || g(t, 'DesignRuleBlindViaName') ? 'blind_vias' : /^[0-9a-f]{16}e\d+$/.test(g(t, 'PrimitiveId')) ? 'part_vias' : '';
+const wipe = async nets => { let n = 0; const kept = {}, stay = []; for (const api of [eda.pcb_PrimitiveLine, eda.pcb_PrimitiveArc, eda.pcb_PrimitiveVia]) { const all = (await copper(api)).filter(t => !nets || nets.includes(g(t, 'Net'))), ids = [];
+    for (const t of all) { const k = why(t); if (k) { kept[k] = (kept[k] ?? 0) + 1; stay.push(t); } else ids.push(g(t, 'PrimitiveId')); }
+    if (ids.length) { await api.delete(ids); n += ids.length; } } return { n, kept, stay }; };
+const gone = w => ({ cleared: w.n, ...(Object.keys(w.kept).length ? { kept: w.kept } : {}) });
+/** Liegt das Stück schon auf stehen gebliebenem Kupfer desselben Netzes? Sonst läge es danach doppelt da */
+const offLine = (x, y, t) => { const a = g(t, 'StartX') + ox, b = g(t, 'StartY') + oy, c = g(t, 'EndX') + ox - a, d = g(t, 'EndY') + oy - b, k = Math.max(0, Math.min(1, ((x - a) * c + (y - b) * d) / (c * c + d * d || 1))); return Math.hypot(x - a - c * k, y - b - d * k); };
+const lies = (l, stay) => stay.some(t => g(t, 'StartX') !== undefined && g(t, 'ArcAngle') === undefined && g(t, 'Net') === l[0] && g(t, 'Layer') === l[1] && offLine(l[2], l[3], t) < 0.5 && offLine(l[4], l[5], t) < 0.5);
+const sits = (v, stay) => stay.some(t => g(t, 'X') !== undefined && Math.hypot(g(t, 'X') + ox - v[1], g(t, 'Y') + oy - v[2]) < 0.5);
+/** Mehrere Schritte als ein Rückgängig-Schritt; schlägt einer fehl, ist nichts davon geschehen */
+const asOne = async run => { const id = await Promise.resolve(eda.pcb_Document.beginCommandGroup?.('BoardLab')).then(r => r?.groupId, () => undefined); try { const r = await run(); if (id) await eda.pcb_Document.commitCommandGroup(id); return r; } catch (e) { if (id) await eda.pcb_Document.rollbackCommandGroup?.(id); throw e; } };
 const put = async list => { const all = new Map((await comps()).map(c => [g(c, 'Designator'), c])), miss = [], locked = []; let n = 0;
   for (const p of list) { const c = all.get(p.ref); if (!c) { miss.push(p.ref); continue; }
     const same = Math.abs(g(c, 'X') - p.x + ox) < 0.05 && Math.abs(g(c, 'Y') - p.y + oy) < 0.05 && Math.abs(((g(c, 'Rotation') - (p.rot ?? g(c, 'Rotation'))) % 360 + 540) % 360 - 180) < 0.01 && (!p.layer || g(c, 'Layer') === p.layer);
@@ -26,7 +38,8 @@ const put = async list => { const all = new Map((await comps()).map(c => [g(c, '
   return { moved: n, missing: miss, locked }; };
 const shift = l => l.map((v, i) => typeof v !== 'number' ? v : (i < 3 ? i % 2 === 0 : i % 2 === 1) ? v - ox : v - oy);
 const flood = async list => { const old = await eda.pcb_PrimitivePour.getAll(); let n = 0;
-  for (const p of list) { const ids = old.filter(o => g(o, 'Net') === p.net && g(o, 'Layer') === p.layer).map(o => g(o, 'PrimitiveId')); if (ids.length) await eda.pcb_PrimitivePour.delete(ids);
+  // Ersetzt wird nur die eigene Fläche (Name aus Netz und Lage), nicht eine vom Nutzer gezeichnete desselben Netzes
+  for (const p of list) { const ids = old.filter(o => g(o, 'Net') === p.net && g(o, 'Layer') === p.layer && !g(o, 'PrimitiveLock') && [p.net + ' ' + p.layer, undefined].includes(g(o, 'PourName'))).map(o => g(o, 'PrimitiveId')); if (ids.length) await eda.pcb_PrimitivePour.delete(ids);
     const poly = P.createPolygon(shift(p.poly)); if (!poly || !(await eda.pcb_PrimitivePour.create(p.net, p.layer, poly, 'solid', false, p.net + ' ' + p.layer, n + 1, 8, false))) throw new Error('Die Kupferfläche ' + p.net + ' ließ sich nicht anlegen.'); n++; }
   return n; };
 const rebuild = async () => { try { return (await eda.pcb_PrimitivePour.rebuildAllCopperRegions?.())?.length ?? 0; } catch { return 0; } };
@@ -39,17 +52,18 @@ const STUB = 20, near = (a, b) => Math.abs(a - b) < 0.01, flat = l => Array.isAr
 const segs = w => { const l = flat(g(w, 'Line')), r = []; for (let i = 0; i + 3 < l.length; i += 2) r.push([l[i], l[i + 1], l[i + 2], l[i + 3]]); return r; };
 const on = (x, y, s) => { const [a, b, c, d] = s, k = (c - a) * (y - b) - (d - b) * (x - a), n = Math.hypot(c - a, d - b) || 1; return Math.abs(k) / n < 0.01 && x >= Math.min(a, c) - 0.01 && x <= Math.max(a, c) + 0.01 && y >= Math.min(b, d) - 0.01 && y <= Math.max(b, d) + 0.01; };
 const cross = (s, t) => { if (on(s[0], s[1], t) || on(s[2], s[3], t) || on(t[0], t[1], s) || on(t[2], t[3], s)) return true; const o = (a, b, c, d, x, y) => Math.sign((c - a) * (y - b) - (d - b) * (x - a)); return o(...s, t[0], t[1]) !== o(...s, t[2], t[3]) && o(...t, s[0], s[1]) !== o(...t, s[2], s[3]); };
-const read = async page => { const parts = [], all = await eda.sch_PrimitiveComponent.getAll();
-  for (const c of all) { if (g(c, 'ComponentType') !== 'part') { continue; } const id = g(c, 'PrimitiveId'), b = await eda.sch_Primitive.getPrimitivesBBox([id]);
+const one = async (c, page) => { const id = g(c, 'PrimitiveId'), b = await eda.sch_Primitive.getPrimitivesBBox([id]);
     const pins = (await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(id)).map(p => ({ num: String(g(p, 'PinNumber')), name: String(g(p, 'PinName') ?? ''), x: g(p, 'X'), y: g(p, 'Y'), rot: ((g(p, 'Rotation') % 360) + 360) % 360, nc: !!g(p, 'NoConnected'), raw: p }));
-    parts.push({ page, id, ref: g(c, 'Designator'), value: g(c, 'OtherProperty')?.Value ?? '', lcsc: g(c, 'SupplierId') ?? '', box: b ? [b.minX, b.minY, b.maxX, b.maxY] : [g(c, 'X') - 40, g(c, 'Y') - 40, g(c, 'X') + 40, g(c, 'Y') + 40], pins }); }
+    return { page, id, ref: g(c, 'Designator'), value: g(c, 'OtherProperty')?.Value ?? '', lcsc: g(c, 'SupplierId') ?? '', box: b ? [b.minX, b.minY, b.maxX, b.maxY] : [g(c, 'X') - 40, g(c, 'Y') - 40, g(c, 'X') + 40, g(c, 'Y') + 40], pins }; };
+const read = async page => { const parts = [], all = await eda.sch_PrimitiveComponent.getAll();
+  for (const c of all) if (g(c, 'ComponentType') === 'part') parts.push(await one(c, page));
   const wires = (await eda.sch_PrimitiveWire.getAll()).map(w => ({ id: g(w, 'PrimitiveId'), net: g(w, 'Net') ?? '', segs: segs(w) }));
   const sheet = all.find(c => g(c, 'ComponentType') === 'sheet'), s = sheet ? await eda.sch_Primitive.getPrimitivesBBox([g(sheet, 'PrimitiveId')]) : null;
   return { parts, wires, sheet: s ? [s.minX, s.minY, s.maxX, s.maxY] : [0, 0, 1170, 825] }; };
 const pages = async () => (await eda.dmt_Schematic.getAllSchematicPagesInfo()).filter(p => p.parentSchematicUuid === B.schematic.uuid);
 const dir = r => r === 180 ? [-1, 0] : r === 90 ? [0, 1] : r === 270 ? [0, -1] : [1, 0];
 const netAt = (S, p) => S.wires.find(w => w.segs.some(s => on(p.x, p.y, s)));
-const erc = async () => { await eda.sch_Document.waitForAllDocsConsistent?.(); const r = await eda.sch_Drc.check(true, false, true); return (Array.isArray(r) ? r : []).map(d => ({ rule: d.rule, type: d.type, net: d.net ?? '', items: (d.primitives ?? []).slice(0, 60).map(p => (p.designator ? p.designator + '.' : '') + (p.name ?? '')) })); };
+const erc = async () => { await eda.sch_Document.waitForAllDocsConsistent?.(); const r = await eda.sch_Drc.check(true, false, true); return (Array.isArray(r) ? r : []).slice(0, 501).map(d => ({ rule: d.rule, type: d.type, net: d.net ?? '', items: (d.primitives ?? []).slice(0, 60).map(p => (p.designator ? p.designator + '.' : '') + (p.name ?? '')) })); };
 `
 
 /** Neues Projekt anlegen. Kurz nach dem Start nimmt der Editor den Aufruf an, antwortet aber nie: Darum die eigene Zeitgrenze, wiederholt wird draußen. */
@@ -80,20 +94,31 @@ return l.map(d => ({ lcsc: d.supplierId ?? d.property?.supplierId ?? '', name: d
  * Pin. Jedes Stück muss frei liegen: Zwei Stücke, die sich berühren, verbindet EasyEDA, ohne einen Fehler zu melden.
  */
 export const SCHEMATIC = SCH + String.raw`
-const out = { removed: [], placed: [], connected: 0, unchanged: 0, renamed: [], problems: [], parts: [] };
+const out = { removed: [], placed: [], already: [], left_parts: [], left_pins: 0, connected: 0, unchanged: 0, renamed: [], problems: [], open_pins: [], parts: [] };
+// Viele Programme warten auf ein Werkzeug nur eine Minute: Vorher aufhören und sagen, was noch fehlt. Derselbe Aufruf macht dort weiter
+const T0 = Date.now(), late = () => A.budget > 0 && Date.now() - T0 > A.budget;
 const S = new Map(); for (const p of await pages()) { await show(p.uuid, 'Das Schaltplanblatt'); S.set(p.uuid, await read(p.uuid)); }
 if (!S.size) throw new Error('Der Schaltplan hat kein Blatt.');
 const find = ref => { const l = []; for (const s of S.values()) for (const p of s.parts) if (p.ref === ref) l.push([s, p]); return l; };
 const touched = new Set();
-const cut = async (s, pin, id) => { for (const w of s.wires.filter(w => w.segs.some(q => on(pin.x, pin.y, q)))) { if (s.parts.some(p => p.pins.some(q => !(p.id === id && q === pin) && w.segs.some(z => on(q.x, q.y, z))))) return w; await eda.sch_PrimitiveWire.delete(w.id); s.wires.splice(s.wires.indexOf(w), 1); } return null; };
+// Zuerst alles prüfen, was scheitern kann, dann erst löschen: unbekannte Teilenummern
+const dev = new Map(), fresh = (A.parts ?? []).filter(q => { const l = find(q.ref); if (!l.length || (A.remove ?? []).includes(q.ref)) return true; if (l[0][1].lcsc === q.lcsc) out.already.push(q.ref); else out.problems.push(q.ref + ': gibt es schon (' + (l[0][1].lcsc || 'ohne LCSC-Nummer') + '), nicht noch einmal gesetzt'); return false; });
+if (fresh.length) {
+  const codes = [...new Set(fresh.map(p => p.lcsc))], got = await eda.lib_Device.getByLcscIds(codes), all = Array.isArray(got) ? got : Object.values(got ?? {}).flat();
+  // Ohne eigene Nummer zählt der Platz in der Liste nur, wenn die Antwort zu jeder Nummer genau einen Eintrag hat
+  all.forEach((d, i) => { const k = d?.supplierId ?? d?.property?.supplierId ?? (Array.isArray(got) && got.length === codes.length ? codes[i] : undefined); if (d && k) dev.set(k, d); });
+  const unknown = codes.filter(c => !dev.get(c)); if (unknown.length) throw new Error('Diese LCSC-Nummern kennt die Bibliothek von EasyEDA nicht: ' + unknown.join(', ') + '. Nichts geändert.');
+}
+/** Leitungen an diesem Pin, und die erste davon, an der noch ein anderer Pin hängt */
+const wiresAt = (s, pin) => s.wires.filter(w => w.segs.some(q => on(pin.x, pin.y, q)));
+const shared = (s, pin, id) => wiresAt(s, pin).find(w => s.parts.some(p => p.pins.some(q => !(p.id === id && q === pin) && w.segs.some(z => on(q.x, q.y, z)))));
+const cut = async (s, pin, id) => { const stuck = shared(s, pin, id); if (stuck) return stuck; for (const w of wiresAt(s, pin)) { await eda.sch_PrimitiveWire.delete(w.id); s.wires.splice(s.wires.indexOf(w), 1); } return null; };
 for (const ref of A.remove ?? []) { const l = find(ref); if (!l.length) { out.problems.push(ref + ': nicht im Schaltplan'); continue; } for (const [s, p] of l) { await show(p.page, 'Das Schaltplanblatt'); touched.add(p.page); for (const q of p.pins) await cut(s, q, p.id); await eda.sch_PrimitiveComponent.delete(p.id); s.parts.splice(s.parts.indexOf(p), 1); } out.removed.push(ref); }
-if (A.parts?.length) {
-  const codes = [...new Set(A.parts.map(p => p.lcsc))], got = await eda.lib_Device.getByLcscIds(codes), dev = new Map((Array.isArray(got) ? got : Object.values(got ?? {}).flat()).filter(Boolean).map((d, i) => [d.supplierId ?? codes[i], d]));
-  const raw = Array.isArray(got) && got.length === codes.length ? got : null; if (raw) raw.forEach((d, i) => d && dev.set(codes[i], d));
-  const unknown = codes.filter(c => !dev.get(c)); if (unknown.length) throw new Error('Diese LCSC-Nummern kennt die Bibliothek von EasyEDA nicht: ' + unknown.join(', ') + '. Nichts gesetzt.');
+if (fresh.length) {
   let page = [...S.keys()][0]; await show(page, 'Das Schaltplanblatt');
-  for (const q of A.parts) {
-    if (find(q.ref).length) { out.problems.push(q.ref + ': gibt es schon, nicht noch einmal gesetzt'); continue; }
+  for (const q of fresh) {
+    if (find(q.ref).length) { out.problems.push(q.ref + ': steht zweimal in parts, nur einmal gesetzt'); continue; }
+    if (out.placed.length && late()) { out.left_parts.push(q.ref); continue; }
     const d = dev.get(q.lcsc), probe = await eda.sch_PrimitiveComponent.create({ uuid: d.uuid, libraryUuid: d.libraryUuid }, -3000, -3000, undefined, 0, false, true, true);
     if (!probe) throw new Error(q.ref + ' ließ sich nicht setzen.');
     const id = g(probe, 'PrimitiveId'), b = await eda.sch_Primitive.getPrimitivesBBox([id]), pins = await eda.sch_PrimitiveComponent.getAllPinsByPrimitiveId(id);
@@ -106,32 +131,46 @@ if (A.parts?.length) {
     else if (home === page) await eda.sch_PrimitiveComponent.delete(id);
     else { await eda.sch_PrimitiveComponent.delete(id); await show(home, 'Das Schaltplanblatt'); page = home; }
     const c = await eda.sch_PrimitiveComponent.create({ uuid: d.uuid, libraryUuid: d.libraryUuid }, at[0], at[1], undefined, 0, false, true, true);
+    if (!c) throw new Error(q.ref + ' ließ sich nicht setzen.');
     await eda.sch_PrimitiveComponent.modify(g(c, 'PrimitiveId'), { designator: q.ref }); touched.add(home);
-    S.set(home, await read(home)); out.placed.push(q.ref);
+    // nur das neue Teil dazunehmen: Das ganze Blatt neu zu lesen kostete je Teil rund eine Sekunde
+    S.get(home).parts.push({ ...await one(c, home), ref: q.ref, lcsc: q.lcsc }); out.placed.push(q.ref);
   }
 }
-const pinsOf = key => { const i = key.indexOf('.'), ref = key.slice(0, i), pin = key.slice(i + 1), l = []; for (const [s, p] of find(ref)) for (const q of p.pins) if (q.num === pin) l.push([s, p, q]); if (!l.length) for (const [s, p] of find(ref)) for (const q of p.pins) if (q.name.toLowerCase() === pin.toLowerCase()) l.push([s, p, q]); return l; };
+/** "U1.3", "U1.VOUT", mehrere Nummern "U1.41,40,1" und die Schreibweise aus pins ("U1.41,40,1 GND"). Was es nicht gibt, steht in problems */
+const pinsOf = key => { const i = key.indexOf('.'), ref = key.slice(0, i), pin = key.slice(i + 1).trim(), all = find(ref), none = t => out.problems.push(ref + '.' + t + ': diesen Pin gibt es nicht');
+  const hit = t => { const by = f => all.flatMap(([s, p]) => p.pins.filter(f).map(q => [s, p, q])), l = by(q => q.num === t); return l.length ? l : by(q => q.name.toLowerCase() === t.toLowerCase()); };
+  let l = hit(pin); if (l.length) return l;
+  const head = pin.split(' ')[0]; if (head !== pin) l = hit(head).filter(([, , q]) => q.num === head && q.name.toLowerCase() === pin.slice(head.length).trim().toLowerCase()); if (l.length) return l;
+  if (!head.includes(',')) { none(pin); return []; }
+  for (const t of head.split(',').filter(Boolean)) { const m = hit(t); if (!m.length) none(t); l.push(...m); } return l; };
 let cur = null; const go = async page => { if (cur !== page) { await show(page, 'Das Schaltplanblatt'); cur = page; } touched.add(page); };
-for (const [net, list] of Object.entries(A.nets ?? {})) for (const key of list) {
-  const l = pinsOf(key); if (!l.length) { out.problems.push(key + ': diesen Pin gibt es nicht'); continue; }
-  for (const [s, p, q] of l) {
-    const has = netAt(s, q), id = p.ref + '.' + q.num; if (has?.net === net) { out.unchanged++; continue; }
+const wired = new Set();
+for (const [net, list] of Object.entries(out.left_parts.length ? {} : A.nets ?? {})) for (const key of list) {
+  for (const [s, p, q] of pinsOf(key)) {
+    const has = netAt(s, q), id = p.ref + '.' + q.num; wired.add(p); if (has?.net === net) { out.unchanged++; continue; }
+    if (out.connected && late()) { out.left_pins++; continue; }
     await go(p.page);
-    if (has) { const stuck = await cut(s, q, p.id); if (stuck) { out.problems.push(id + ': hängt mit anderen Pins an einer Leitung „' + stuck.net + '". In EasyEDA umhängen.'); continue; } out.renamed.push(id + ': ' + has.net + ' → ' + net); }
+    const stuck = has && shared(s, q, p.id); if (stuck) { out.problems.push(id + ': hängt mit anderen Pins an einer Leitung „' + stuck.net + '". In EasyEDA umhängen.'); continue; }
+    // Der neue Platz muss feststehen, bevor die alte Leitung weg ist
+    const old = has ? wiresAt(s, q) : [], [dx, dy] = dir(q.rot), free = [STUB, 15, 10, 30, 5].map(len => [q.x, q.y, q.x + dx * len, q.y + dy * len]).filter(z => !s.wires.some(w => !old.includes(w) && w.segs.some(t => cross(z, t))) && !s.parts.some(o => o.pins.some(t => t !== q && on(t.x, t.y, z))));
+    if (!free.length) { out.problems.push(id + ': kein freier Platz für die Leitung. Teil in EasyEDA verschieben.' + (has ? ' Der Pin hängt weiter an „' + has.net + '".' : '')); continue; }
+    if (has) await cut(s, q, p.id);
+    let w = null, z; for (z of free) { w = await eda.sch_PrimitiveWire.create(z, net); if (w) break; }
+    if (!w) { for (const o of old) for (const t of o.segs) { const b = await eda.sch_PrimitiveWire.create(t, o.net); if (b) s.wires.push({ id: g(b, 'PrimitiveId'), net: o.net, segs: [t] }); } out.problems.push(id + ': EasyEDA hat die Leitung nicht angelegt.' + (has ? ' Die alte an „' + has.net + '" ist wiederhergestellt.' : '')); continue; }
     if (q.nc) { q.raw.setState_NoConnected(false); await q.raw.done(); q.nc = false; }
-    const [dx, dy] = dir(q.rot); let done = false;
-    for (const len of [STUB, 15, 10, 30, 5]) { const z = [q.x, q.y, q.x + dx * len, q.y + dy * len];
-      if (s.wires.some(w => w.segs.some(t => cross(z, t))) || s.parts.some(o => o.pins.some(t => t !== q && on(t.x, t.y, z)))) continue;
-      const w = await eda.sch_PrimitiveWire.create(z, net); if (!w) continue; s.wires.push({ id: g(w, 'PrimitiveId'), net, segs: [z] }); out.connected++; done = true; break; }
-    if (!done) out.problems.push(id + ': kein freier Platz für die Leitung. Teil in EasyEDA verschieben.');
+    s.wires.push({ id: g(w, 'PrimitiveId'), net, segs: [z] }); out.connected++; if (has) out.renamed.push(id + ': ' + has.net + ' → ' + net);
   }
 }
-for (const key of A.disconnect ?? []) { const l = pinsOf(key); if (!l.length) out.problems.push(key + ': diesen Pin gibt es nicht'); for (const [s, p, q] of l) { if (!netAt(s, q)) continue; await go(p.page); if (await cut(s, q, p.id)) out.problems.push(key + ': hängt mit anderen Pins an einer Leitung'); } }
-for (const key of A.unused ?? []) { const l = pinsOf(key); if (!l.length) out.problems.push(key + ': diesen Pin gibt es nicht'); for (const [s, p, q] of l) { if (netAt(s, q)) { out.problems.push(key + ': ist angeschlossen, nicht als frei gekennzeichnet'); continue; } if (q.nc) continue; await go(p.page); q.raw.setState_NoConnected(true); await q.raw.done(); q.nc = true; } }
+// Trägt ein Bauteil denselben Anschluss mehrfach (GND an 1, 40 und 41) und hängt nur ein Teil davon am Netz, fällt das sonst erst auf der Platine auf
+if (!out.left_pins) for (const p of wired) { const s = S.get(p.page), by = new Map(); for (const q of p.pins) if (q.name && q.name !== q.num && !/^(n\.?c\.?|dnc)$/i.test(q.name)) by.set(q.name, [...(by.get(q.name) ?? []), q]);
+  for (const [name, l] of by) { const open = l.filter(q => !q.nc && !netAt(s, q)), at = l.find(q => netAt(s, q)); if (at && open.length) out.open_pins.push(p.ref + ': ' + name + ' an Pin ' + open.map(q => q.num).join(', ') + ' ist offen, Pin ' + at.num + ' hängt an ' + (netAt(s, at).net || 'einer Leitung ohne Namen')); } }
+for (const key of A.disconnect ?? []) for (const [s, p, q] of pinsOf(key)) { if (!netAt(s, q)) continue; await go(p.page); if (await cut(s, q, p.id)) out.problems.push(p.ref + '.' + q.num + ': hängt mit anderen Pins an einer Leitung'); }
+for (const key of out.left_parts.length ? [] : A.unused ?? []) for (const [s, p, q] of pinsOf(key)) { if (netAt(s, q)) { out.problems.push(p.ref + '.' + q.num + ': ist angeschlossen, nicht als frei gekennzeichnet'); continue; } if (q.nc) continue; await go(p.page); q.raw.setState_NoConnected(true); await q.raw.done(); q.nc = true; }
 for (const u of touched) { await show(u, 'Das Schaltplanblatt'); await eda.sch_Document.save(); }
 const want = new Set([...out.placed, ...(A.show ?? [])]);
 for (const s of S.values()) for (const p of s.parts) if (want.has(p.ref) || A.all) out.parts.push({ ref: p.ref, value: p.value, lcsc: p.lcsc, pins: p.pins.map(q => [q.num, q.name, netAt(s, q)?.net ?? (q.nc ? '(frei)' : '')]) });
-out.erc = await erc(); return out;`
+out.erc = out.left_parts.length || out.left_pins ? null : await erc(); out.seconds = Math.round((Date.now() - T0) / 1000); return out;`
 
 /** Lage der Teile, Lagen und Umriss; save = vorher sichern, damit die Dateien dem Editor entsprechen */
 export const STATE = PCB + String.raw`
@@ -147,8 +186,12 @@ await pause(300); await eda.pcb_Document.save(); return true;`
 /** Platine einrichten: Schaltplan übernehmen, Umriss, Teile setzen, Flächen, verlegen */
 export const BOARD = PCB + String.raw`
 const out = {};
-if (A.clear) out.cleared = await wipe(A.clear === true ? null : A.clear);
-if (A.sync) { if (!(await eda.pcb_Document.importChanges(undefined, true))) throw new Error('EasyEDA hat den Schaltplan nicht übernommen.'); await pause(300); }
+const nets = A.clear === true ? null : A.clear;
+// Das Übernehmen des Schaltplans bildet in EasyEDA einen eigenen Schritt: Scheitert es, kommt das Gelöschte zurück
+if (A.clear && A.sync) Object.assign(out, gone(await asOne(() => wipe(nets))));
+if (A.sync) { let ok = false, err; try { ok = await eda.pcb_Document.importChanges(undefined, true); } catch (e) { err = e; } if (!ok) { if (out.cleared) await eda.pcb_Document.undoLastCommandGroup?.(); throw err ?? new Error('EasyEDA hat den Schaltplan nicht übernommen.'); } await pause(300); }
+await asOne(async () => {
+if (A.clear && !A.sync) Object.assign(out, gone(await wipe(nets)));
 if (A.outline) { for (const api of [eda.pcb_PrimitivePolyline, eda.pcb_PrimitiveLine, eda.pcb_PrimitiveArc]) { const ids = (await api.getAll()).filter(x => g(x, 'Layer') === 11).map(x => g(x, 'PrimitiveId')); if (ids.length) await api.delete(ids); }
   const r = A.outline; if (!(await eda.pcb_PrimitivePolyline.create('', 11, P.createPolygon(r.poly ? shift(r.poly) : ['R', r.x - ox, r.y - oy, r.w, r.h, 0, r.r ?? 0]), 10, false))) throw new Error('Der Umriss ließ sich nicht anlegen.'); }
 if (A.place?.length) out.place = await put(A.place);
@@ -160,26 +203,25 @@ if (A.texts) { const key = t => [t[0], t[1], Math.round(t[2] / 4), Math.round(t[
   const old = (await eda.pcb_PrimitiveString.getAll()).filter(t => gone.has(key([g(t, 'Text'), g(t, 'Layer'), g(t, 'X') + ox, g(t, 'Y') + oy]))).map(t => g(t, 'PrimitiveId')); if (old.length) await eda.pcb_PrimitiveString.delete(old);
   for (const [t, x, y, h, back, rot] of A.texts) if (!(await eda.pcb_PrimitiveString.create(back ? 4 : 3, x - ox, y - oy, t, 'default', h, Math.max(6, h * 0.15), 5, rot, false, 0, back, false))) throw new Error('Der Text „' + t + '" ließ sich nicht anlegen.'); }
 if (A.pours?.length) out.poured = await flood(A.pours);
+});
 if (A.route) {
   const r = A.route, job = await eda.pcb_Document.startAutoRouting({ optimization: EPCB_AutoRoutingOptimization.ULTRA_FAST, existingPrimitiveMode: r.keep ? EPCB_AutoRoutingExistingPrimitiveMode.KEEP : EPCB_AutoRoutingExistingPrimitiveMode.REMOVE, engineConfig: r.config });
+  if (!job?.jobId) throw new Error('Der Autorouter von EasyEDA ist nicht angelaufen. Umriss, Teile und Flächen sind gesetzt, aber noch nicht gespeichert.');
   let s; const t0 = Date.now(); while (Date.now() - t0 < A.routeMs) { await pause(400); s = await eda.pcb_Document.getAutoJobStatus(job.jobId); if (!/run|pend|queue|wait/i.test(s.state ?? '')) break; }
   if (/run|pend|queue|wait/i.test(s?.state ?? 'run')) { await eda.pcb_Document.cancelAutoJob(job.jobId); s = { ...s, state: 'abgebrochen' }; }
-  out.routing = { state: s.state, seconds: Math.round((Date.now() - t0) / 100) / 10, ...(s.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };
+  out.routing = { state: s?.state ?? 'unbekannt', seconds: Math.round((Date.now() - t0) / 100) / 10, ...(s?.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };
 }
 out.rebuilt = await rebuild(); await eda.pcb_Document.save(); return { ...out, ...(await state()) };`
 
 /** Anordnung, Leiterbahnen, Vias und Flächen von BoardLab übernehmen. Alles in einem Rückgängig-Schritt. */
 export const PUSH = PCB + String.raw`
-const grouped = await Promise.resolve(eda.pcb_Document.beginCommandGroup?.('BoardLab')).then(r => r?.groupId, () => undefined);
-let r; try {
-  const place = await put(A.parts ?? []); let gone = 0, made = 0;
-  if (A.copper) { gone = await wipe();
-    for (const t of A.lines) { if (!(await eda.pcb_PrimitiveLine.create(t[0], t[1], t[2] - ox, t[3] - oy, t[4] - ox, t[5] - oy, t[6], false))) throw new Error('Eine Leiterbahn von ' + t[0] + ' ließ sich nicht anlegen.'); made++; }
-    for (const v of A.vias) { if (!(await eda.pcb_PrimitiveVia.create(v[0], v[1] - ox, v[2] - oy, v[4], v[3]))) throw new Error('Ein Via von ' + v[0] + ' ließ sich nicht anlegen.'); made++; } }
+const r = await asOne(async () => {
+  const place = await put(A.parts ?? []); let w = null, made = 0;
+  if (A.copper) { w = await wipe();
+    for (const t of A.lines) { if (lies(t, w.stay)) continue; if (!(await eda.pcb_PrimitiveLine.create(t[0], t[1], t[2] - ox, t[3] - oy, t[4] - ox, t[5] - oy, t[6], false))) throw new Error('Eine Leiterbahn von ' + t[0] + ' ließ sich nicht anlegen.'); made++; }
+    for (const v of A.vias) { if (sits(v, w.stay)) continue; if (!(await eda.pcb_PrimitiveVia.create(v[0], v[1] - ox, v[2] - oy, v[4], v[3]))) throw new Error('Ein Via von ' + v[0] + ' ließ sich nicht anlegen.'); made++; } }
   if (A.pours?.length) await flood(A.pours);
-  r = { place, removed: gone, created: made };
-  if (grouped) await eda.pcb_Document.commitCommandGroup(grouped);
-} catch (e) { if (grouped) await eda.pcb_Document.rollbackCommandGroup?.(grouped); throw e; }
+  return { place, removed: w?.n ?? 0, created: made, ...(w && Object.keys(w.kept).length ? { kept: w.kept } : {}) }; });
 r.rebuilt = await rebuild(); if (!(await eda.pcb_Document.save())) throw new Error('EasyEDA hat nicht gespeichert.');
 const s = await state(); return { ...r, tracks: s.tracks, vias: s.vias };`
 
@@ -187,7 +229,7 @@ const s = await state(); return { ...r, tracks: s.tracks, vias: s.vias };`
 export const CHECK = SCH + String.raw`
 const r = { erc: null, drc: null, notes: [] };
 for (const p of await pages()) { await show(p.uuid, 'Das Schaltplanblatt'); if (!(await eda.sch_Document.save())) r.notes.push('Der Schaltplan ließ sich nicht speichern.'); }
-try { r.erc = await erc(); } catch (e) { r.notes.push('Schaltplanprüfung: ' + e.message); }
+try { r.erc = await erc(); if (r.erc.length > 500) { r.erc = r.erc.slice(0, 500); r.notes.push('Mehr als 500 Meldungen im Schaltplan, die übrigen sind nicht ausgewertet.'); } } catch (e) { r.notes.push('Schaltplanprüfung: ' + e.message); }
 if (B.pcb) { await show(B.pcb.uuid, 'Die Platine'); if (!(await eda.pcb_Document.save())) r.notes.push('Die Platine ließ sich nicht speichern.');
   // Ohne frisch gerechnete Luftlinien meldet EasyEDA nach Änderungen Leiterbahnen an Vias fälschlich als nicht verbunden
   try { await eda.pcb_Document.startCalculatingRatline?.(); await pause(1000); const l = [], walk = n => { if (n?.explanation || n?.errData) { const q = n.explanation?.param ?? {}; l.push({ type: n.errorObjType ?? n.errorType ?? '', rule: n.errorType ?? '', a: n.obj1?.suffix ? n.obj1.typeName + ' ' + n.obj1.suffix : '', b: n.obj2?.suffix ? n.obj2.typeName + ' ' + n.obj2.suffix : '', is: q.minDistance ?? '', min: q.shouldBe ?? '', layer: n.layer ?? '', x: n.pos?.x, y: n.pos?.y }); } for (const c of n?.list ?? []) walk(c); };
