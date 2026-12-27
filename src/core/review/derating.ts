@@ -16,7 +16,7 @@ import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } f
 import { mainsOf } from '../safety/mains'
 import { icLoad, PROTECT_RE, regRow, tvsModel, ZENER_RE } from '../sim/models'
 import { caseSize, dielectricOf, isTantalMpn, mlccRetention, YAGEO_RC, type PhysFinding } from './physics'
-import { netVoltages, padRoles, regulatorNets, withNetNames, zenerVolts, type NetVoltage } from './voltages'
+import { channelByName, netVoltages, padRoles, regulatorNets, withNetNames, zenerVolts, type NetVoltage } from './voltages'
 
 export type LimitState = 'ok' | 'warn' | 'error' | 'unknown'
 export interface LimitCheck {
@@ -299,7 +299,7 @@ export const VGS_MAX: Record<string, number> = {
 const FET_RE = /MOSFET|N-?MOS|P-?MOS|[NP]-?FET|^(AO[DN]?\d|IRF|IRL|CSD\d|BSS|BSC|BSZ|DM[GNP]\d|FD[NSVB]\d|NTR|N[TV]MFS|NTD\d|PSMN|IP[DBPT]\d|2N700|STP|FQP|SI[0-9RSHZ]\d|SU[DMPBV]\d|SQ[A-Z0-9]\d|BUK|PMV|NVM|HY\d|NCE|TPH|TPN)/i
 const BJT_RE = /NPN|PNP|^(BC\d|MMBT|MMSS|2N[2-6]\d{3}|S[S]?8[05]50|BCX|BD\d|TIP|FMMT|KSC|SBC)/i
 export const isFet = (c: LimitCtx, f: Footprint) => { const d = c.data(f); return d?.cls ? d.cls === 'mosfet' : /^(Q|T|M)$/.test(prefix(f)) && !BJT_RE.test(f.value) && (FET_RE.test(f.value) || [...c.roles(f).values()].some(x => /^(G|GATE)$/.test(x))) }
-export const fetChannel = (c: LimitCtx, f: Footprint): 'N' | 'P' | undefined => c.data(f)?.channel ?? (/P-?MOS|P-?CH|P-?FET|MOSFET_P|P-?Kanal|^(BSS8[34]|SU[DMP]\d+P|IRF9|DMP|AO34(01|07|15)|FDN3(38|60))|^BSC\d+P/i.test(`${f.value} ${f.lib.split(':').pop()}`) ? 'P' : /N-?MOS|N-?CH|N-?FET|MOSFET_N|N-?Kanal/i.test(`${f.value} ${f.lib.split(':').pop()}`) ? 'N' : undefined)
+export const fetChannel = (c: LimitCtx, f: Footprint): 'N' | 'P' | undefined => c.data(f)?.channel ?? channelByName(f)
 /** Gate, Drain, Source als Netze: Pinnamen, sonst die übliche Belegung der Bauform (SOT-23: G S D, TO-220/DPAK: G D S, SO-8/PowerSO-8: S S S G D D D D) */
 export function fetNets(c: LimitCtx, f: Footprint): { g?: number; d?: number; s?: number; sure: boolean } {
   const r = c.roles(f), ps = f.pads.filter(p => isPin(p) && p.net), by = (re: RegExp) => ps.find(p => re.test(r.get(p.num) || p.num.toUpperCase()))?.net

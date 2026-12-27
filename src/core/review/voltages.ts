@@ -72,6 +72,11 @@ export function regulatorOut(text: string): number | undefined {
   return undefined
 }
 
+/** Kanalart eines MOSFETs nach Typenreihe oder Beschreibung, wenn die Bauteildatenbank ihn nicht kennt; undefined = nicht zu erkennen */
+export const channelByName = (f: Footprint): 'N' | 'P' | undefined => { const t = `${f.value} ${f.lib.split(':').pop()}`; return /P-?MOS|P-?CH|P-?FET|MOSFET_P|P-?Kanal|^(BSS8[34]|SU[DMP]\d+P|IRF9|DMP|AO34(01|07|15)|FDN3(38|60))|^BSC\d+P/i.test(t) ? 'P' : /N-?MOS|N-?CH|N-?FET|MOSFET_N|N-?Kanal/i.test(t) ? 'N' : undefined }
+/** Footprint nach KiCad-Muster (D_SMA, LED_0603, Diode_SMD:…), dort ist Pad 1 die Kathode. EasyEDA und LCSC benutzen ähnliche Namen mit eigener Zählung */
+export const padOneIsK = (lib: string) => /(^|:)(D|LED)_/.test(lib) && !/^(easyeda|lcsc)/i.test(lib)
+
 const cleanPin = (n: string) => n.toUpperCase().replace(/[_^]\{([^}]*)\}/g, '$1').replace(/~\{|\}|[\s_]/g, '')
 /** Pin-Rolle je Pad-Nummer: Schaltplan, sonst Pinname aus der Platinendatei; nur wenn beides fehlt, die Gehäusebelegung der Datenbank. */
 export function padRoles(board: Board, f: Footprint): Map<string, string> {
@@ -286,7 +291,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
     && (isSwitch(m) || new Set((on.get(m) ?? []).filter(y => prefix(y.f) === 'Q').map(y => y.f)).size >= 2)))
   /** Drain und Source eines P-Kanal-MOSFETs, dessen Gate direkt oder über einen Widerstand an Masse liegt */
   function passFet(f: Footprint): { a: number; b: number } | undefined {
-    if ((findSeed(f.value, f.props.LibRef ?? '', f.lib)?.channel ?? (/P-?MOS|P-?CH|P-?Kanal/i.test(`${f.value} ${f.lib}`) ? 'P' : 'N')) !== 'P') return undefined
+    if ((findSeed(f.value, f.props.LibRef ?? '', f.lib)?.channel ?? channelByName(f)) !== 'P') return undefined
     const r = roles(f), by = (re: RegExp) => f.pads.find(x => x.net && isPin(x) && re.test(r.get(x.num) || x.num.toUpperCase()))?.net, g = by(/^(G|GATE)$/), a = by(/^(D\d?|DRAIN)$/), b = by(/^(S\d?|SOURCE)$/)
     if (!g || !a || !b || a === b || isGnd(a) || isGnd(b)) return undefined
     return isGnd(g) || (on.get(g) ?? []).some(x => prefix(x.f) === 'R' && netsOf(x.f).some(isGnd)) ? { a, b } : undefined
@@ -303,12 +308,15 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
     if (p !== 'D' || nets.length < 2 || nets.length > 3 || /LED/i.test(`${f.value} ${f.lib}`) || PROTECT.test(`${f.value} ${f.lib}`)) continue
     // Diode: Anode → Kathode nach Pinnamen. Ohne Namen gilt „Pad 1 = Kathode" nur bei Footprints nach KiCad-Muster (D_SMA, Diode_SMD:…);
     // andere Bibliotheken zählen auch andersherum, dort bleibt die Richtung offen
-    const r = roles(f), pads = f.pads.filter(x => isPin(x) && x.net), kc = /(^|:)D_|^Diode_/.test(f.lib)
-    const role = (x: { num: string }) => { const t = r.get(x.num) || x.num; return /^(K\d?|KK|C|-|CATHODE|KATHODE|COM)$/i.test(t) ? 'K' : /^(A\d?|\+|ANODE)$/i.test(t) ? 'A' : kc && !r.size && nets.length === 2 ? x.num === '1' ? 'K' : 'A' : '' }
-    const ks = [...new Set(pads.filter(x => role(x) === 'K').map(x => x.net))], as = [...new Set(pads.filter(x => role(x) === 'A').map(x => x.net))]
-    if (ks.length !== 1 || !as.length || as.includes(ks[0])) continue
+    const r = roles(f), pads = f.pads.filter(x => isPin(x) && x.net), kc = padOneIsK(f.lib) || /^Diode_/.test(f.lib)
+    const role = (x: { num: string }) => { const t = r.get(x.num) || x.num; return /^(K\d?|KK|C|-|CATHODE|KATHODE)$/i.test(t) ? 'K' : /^(A\d?|\+|ANODE)$/i.test(t) ? 'A' : kc && !r.size && nets.length === 2 ? x.num === '1' ? 'K' : 'A' : '' }
+    const side = (w: string) => [...new Set(pads.filter(x => role(x) === w).map(x => x.net))], com = [...new Set(pads.filter(x => /^COM$/i.test(r.get(x.num) || x.num)).map(x => x.net))]
+    let ks = side('K'), as = side('A')
+    // Der gemeinsame Anschluss einer Doppeldiode ist das Gegenstück der anderen: Kathode bei BAT54C, Anode bei BAT54A. In Reihe (BAT54S) bleibt es offen
+    if (com.length) { if (ks.length && as.length) continue; if (ks.length) as = com; else ks = com }
+    if (!ks.length || !as.length || ks.length > 1 && as.length > 1 || as.some(a => ks.includes(a))) continue
     const drop = /SS\d|1N58|BAT|MBR|SB\d|SK\d|B58\d\d|PMEG|RB\d|schottky/i.test(`${f.value} ${f.lib} ${f.descr ?? ''}`) ? 0.3 : 0.7
-    for (const a of as) diodes.push({ f, a, k: ks[0], drop })
+    for (const a of as) for (const k of ks) diodes.push({ f, a, k, drop })
   }
   /** Quelle über einen verlustlosen Zweipol; dem Namen des Zielnetzes widersprechende Werte zählen nicht */
   const over = (t: { f: Footprint }, from: number, to: number): boolean => {
