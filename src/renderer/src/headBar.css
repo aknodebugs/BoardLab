@@ -20,4 +20,27 @@
 .pophead .hdot { width: 22px; height: 22px; margin-top: 1px; stroke-width: 1.8; }
 .pophead b { display: block; font-size: 14.5px; font-weight: 600; line-height: 1.35; }
 .pophead small { display: block; margin-top: 2px; font-size: 12px; line-height: 1.45; color: var(--dim); }
-.headbar .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.headbar .vh, .elpanel .vh { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Arbeitsmodus und Bereiche der Prüfung */
+.modesel { width: 100%; margin: 4px 0 2px; font-weight: 600; }
+.steps .hiddensteps { display: block; padding: 6px 10px; font-size: 12px; text-align: left; }
+.modeask { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 14px 0; text-align: left; }
+.modeask > b, .modeask > small { grid-column: 1 / -1; } .modeask > small { color: var(--dim); }
+.modeask button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; padding: 12px; text-align: left; white-space: normal; }
+.modeask button small { color: var(--dim); font-weight: 400; line-height: 1.4; }
+@media (max-width: 1100px) { .modeask { grid-template-columns: 1fr; } }
+.areas { display: flex; flex-wrap: wrap; gap: 6px; margin: 12px 0 4px; }
+.areas button { display: inline-flex; align-items: center; gap: 5px; padding: 4px 9px; font-size: 12px; border-radius: 99px; }
+.areas button.on { border-color: var(--accent); background: var(--accent-soft); }
+.areas .hdot { width: 14px; height: 14px; } .areas small { color: var(--dim); }
+.hits { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; margin-top: 4px; }
+.finding .hits button.link { margin: 0; padding: 0; text-align: left; white-space: normal; font-size: 12px; line-height: 1.4; }
+aside .elpanel { margin: 0 -16px; } aside .elpanel .pophead { padding-right: 16px; }
+/* im Schritt „Prüfung" ist weniger Platz: Der Balken entfällt, die Zahlenspalten rücken zusammen */
+aside .elpanel h3 { margin: 0 0 6px; padding: 0; border: 0; text-transform: none; letter-spacing: 0; color: var(--text); font-size: 12px; }
+aside .elpanel .eltab:not(.pairs, .volts) :is(th, td):nth-child(5) { display: none; }
+aside .elpanel .eltab .nu { padding-right: 5px; }
+aside .elpanel .eltab:not(.pairs, .volts) th:nth-child(2) { width: 74px; } aside .elpanel .eltab:not(.pairs, .volts) th:nth-child(3) { width: 66px; } aside .elpanel .eltab:not(.pairs, .volts) th:nth-child(4) { width: 58px; } aside .elpanel .eltab:not(.pairs, .volts) th:nth-child(6) { width: 74px; }
+aside .elpanel .eltab.pairs th:nth-child(2) { width: 62px; } aside .elpanel .eltab.pairs th:nth-child(3) { width: 66px; } aside .elpanel .eltab.pairs th:nth-child(4) { width: 66px; } aside .elpanel .eltab.pairs th:nth-child(5) { width: 74px; }
+aside .elpanel .eltab.volts th:nth-child(2) { width: 92px; } aside .elpanel .eltab.volts th:nth-child(3) { width: 130px; } aside .elpanel .eltab.volts th:nth-child(4) { width: 58px; }

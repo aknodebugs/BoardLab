@@ -31,7 +31,9 @@ import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
 import { later, loadRest } from './later'
 import { ClaudeDialog } from './claudeDialog'
-import { openChecksTab } from './checksPanel'
+import { openChecksTab, type ChecksTab } from './checksPanel'
+import { MODE_KEY, MODES, startMode, stepShown, type Mode } from './modes'
+import type { MarkId } from './statusJob'
 import { useVerdict, type OrderFacts } from './verdictJob'
 import { VerdictHead } from './verdictPanel'
 import type { UpdateStatus } from '../../update/types'
@@ -289,6 +291,13 @@ export function App() {
   const otherCase = useRef<LoadSnap | null>(null)
   /** offene Karte der Kopfleiste */
   const [card, setCard] = useState<HeadCard>('')
+  /** Was der Schritt „Prüfung“ gerade zeigt, und ob man von dort aus an eine Stelle gesprungen ist */
+  const [checksAt, setChecksAt] = useState<MarkId | 'el' | ''>(''), [fromCheck, setFromCheck] = useState(false)
+  const goChecks = useCallback((t: ChecksTab, area: MarkId | '' = '') => { setCard(''); openChecksTab(t, area); setTab('checks') }, [setTab])
+  useEffect(() => { if (tab !== 'layout' && tab !== 'schematic') setFromCheck(false) }, [tab])
+  /** Arbeitsmodus: blendet nur Schritte aus. Während einer Tour sind alle da */
+  const [work, setWork] = useState(() => { let used = true; try { used = Object.keys(localStorage).some(k => k.startsWith('boardlab:')) } catch { /* kein Speicher: nicht fragen */ } const s = startMode(recall(MODE_KEY), used); if (s.ask) remember(MODE_KEY, 'ask'); return s })
+  const setMode = useCallback((m: Mode) => { remember(MODE_KEY, m); setWork({ mode: m, ask: false }) }, [])
   // Echte 3D-Modelle: Dateien holen und einlesen (modelLoad.ts); modelRev zählt jeden neuen Stand
   const [modelRev, setModelRev] = useState(0)
   const [models] = useState(() => new ModelStore(() => setModelRev(r => r + 1)))
@@ -653,11 +662,11 @@ export function App() {
   useEffect(() => {
     const v = viewer.current
     if (!v) return
-    const fi = (tab === 'view' || card === 'el') && board && netFocus ? netIndexByName(board, netFocus) : 0
+    const fi = (tab === 'view' || tab === 'checks' && checksAt === 'el') && board && netFocus ? netIndexByName(board, netFocus) : 0
     if (emcShown && board && emc) v.setCanvasOverlay(paintEmc(board, emc, 'top', emcNet, emcLoop), paintEmc(board, emc, 'bottom', emcNet, emcLoop))
     else if (board && fi > 0) { const col = netRules(board)[fi]?.color ?? '#ffd24a'; v.setCanvasOverlay(paintNet(board, fi, 'top', col), paintNet(board, fi, 'bottom', col)) }
     else v.setCanvasOverlay(null, null)
-  }, [emcShown, emc, emcNet, emcLoop, board, tab, netFocus, viewRev, card])
+  }, [emcShown, emc, emcNet, emcLoop, board, tab, netFocus, viewRev, checksAt])
   // ---------- Messen ----------
   const fw = useMemo(() => fwSrc.trim() ? transpile(fwSrc) : null, [fwSrc])
   const fwActive = fwOn && !!fw && fw.errors.length === 0
@@ -1717,9 +1726,10 @@ export function App() {
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
       if (!barRef.current || !(e.ctrlKey || e.metaKey) || !e.shiftKey || e.altKey || document.querySelector('.dlgback')) return
-      const n = /^Digit([1-4])$/.exec(e.code), k: HeadCard = e.code === 'KeyE' ? 'el' : e.code === 'KeyF' ? 'ap' : n ? MARKS[+n[1] - 1].id : ''
+      const n = /^Digit([1-4])$/.exec(e.code), k = e.code === 'KeyE' || e.code === 'KeyF' || n
       if (!k) return
-      e.preventDefault(); e.stopPropagation(); setLibOpen(false); setCard(c => c === k ? '' : k)
+      e.preventDefault(); e.stopPropagation(); setLibOpen(false)
+      if (n) goChecks('befunde', MARKS[+n[1] - 1].id); else if (e.code === 'KeyE') goChecks('elektrik'); else setCard(c => c === 'ap' ? '' : 'ap')
     }
     window.addEventListener('keydown', on, true)
     return () => window.removeEventListener('keydown', on, true)
@@ -1885,11 +1895,13 @@ export function App() {
       <div className="body">
       <nav className="rail">
         <div className="steps">
+          {!narrow && <select className="modesel" data-help="modes" aria-label="Arbeitsmodus" title="Arbeitsmodus: blendet nur Schritte aus, geändert wird nichts" value={work.mode} onChange={e => setMode(e.target.value as Mode)}>{MODES.map(m => <option key={m.id} value={m.id}>{m.label}</option>)}</select>}
           {STEPS.map((g, gi) => <div key={g.group} className="stepgrp">
             <div className="grp">{g.group}{gi === 0 && <button className="mini" title={narrow ? 'Leiste breit zeigen' : 'Leiste schmal machen (mehr Platz für die Platine)'} onClick={() => { setNarrow(!narrowPref); remember('boardlab:rail', narrowPref ? 'wide' : 'narrow') }}>{narrow ? '»' : '«'}</button>}</div>
-            {g.items.map(([k, l, note]) => { const n = STEPS.slice(0, gi).reduce((c, x) => c + x.items.length, 0) + g.items.findIndex(x => x[0] === k) + 1
+            {g.items.filter(([k]) => tour || stepShown(work.mode, k, tab, stepSt[k]?.k === 'bad')).map(([k, l, note]) => { const n = STEPS.slice(0, gi).reduce((c, x) => c + x.items.length, 0) + g.items.findIndex(x => x[0] === k) + 1
               return <button key={k} className={tab === k ? 'step on' : 'step'} disabled={!board} onClick={() => setTab(k)} data-help={TAB_HELP[k]} data-label={l} title={[narrow ? l : '', stepSt[k] ? (narrow ? ': ' : '') + stepSt[k]!.t : ''].join('') || undefined} aria-current={tab === k ? 'step' : undefined}><i>{n}</i><span><b>{l}</b><small>{stepNote(k, note)}</small></span>{board && !preview && stepSt[k] && <em className={'st ' + stepSt[k]!.k} role="img" aria-label={stepSt[k]!.t} />}</button> })}
           </div>)}
+          {!tour && !narrow && work.mode !== 'all' && (() => { const n = STEPS.flatMap(g => g.items).filter(([k]) => !stepShown(work.mode, k, tab, stepSt[k]?.k === 'bad')).length; return n > 0 && <button className="link hiddensteps" onClick={() => setMode('all')}>{n === 1 ? 'Ein Schritt ausgeblendet' : `${n} Schritte ausgeblendet`}, alle zeigen</button> })()}
           {!board && <div className="railhint">Öffne ein Projekt oder lade die Demo-Platine – dann werden die Schritte frei.</div>}
           {board && !preview && !narrow && <div className="stlegend" aria-hidden="true"><span><em className="st ok" />in Ordnung</span><span><em className="st warn" />Warnung</span><span><em className="st bad" />Fehler</span><span><em className="st open" />offen</span></div>}
         </div>
@@ -1900,9 +1912,8 @@ export function App() {
       <div className="work">
       <ClaudeStrip v={claude} open={board && !preview ? named?.name ?? '' : ''} raw={!!peek} onFollow={id => void followClaude(id)} end={endShown} onEnd={() => setClaudeEnd(null)} onSave={saveNow} />
       {weakShown && <WeakLink broken={weakLink.broken} onOpen={() => setClaudeOpen(true)} onLater={weakLink.later} />}
-      {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus}
-        onNote={b => editBoard(b, { view: true })} onVolts={b => editBoard(b)} goChecks={() => { setCard(''); openChecksTab('befunde'); setTab('checks') }} goFlow={() => { setCard(''); setTab('flow') }}
-        show={r => { if (r.sch) { setTab('schematic'); if (r.ref) setProbe(r.ref) } else { setSpot({ ...(r.at ? { at: r.at } : {}), ...(r.ref ? { ref: r.ref } : {}), n: Date.now() }); setTab('layout') } }} />}
+      {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} at={tab === 'checks' ? checksAt : ''}
+        onNote={b => editBoard(b, { view: true })} goChecks={a => goChecks('befunde', a)} goElectric={() => goChecks('elektrik')} back={fromCheck && (tab === 'layout' || tab === 'schematic') ? () => setTab('checks') : undefined} />}
       <main>
         <section className={board ? 'stage' : 'stage blank'}>
           <div className="canvas" ref={host} data-help={board ? TAB_HELP[tab] : 'start'} />
@@ -1912,6 +1923,7 @@ export function App() {
                 <h1>Platine ansehen, prüfen, simulieren</h1>
                 <p>Datei hierher ziehen oder öffnen. Die Platine wird bestückt in 3D dargestellt, auf Fertigbarkeit geprüft und thermisch simuliert – bevor du bestellst.</p>
                 {keptWork}
+                {work.ask && <div className="modeask" role="group" aria-label="Arbeitsmodus wählen"><b>Womit willst du anfangen?</b>{MODES.map(m => <button key={m.id} onClick={() => setMode(m.id)}><b>{m.label}</b><small>{m.about}</small></button>)}<small>Lässt sich links oben jederzeit umstellen.</small></div>}
                 <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={demo}>Demo-Platine laden</button><button data-help="claude-connect" title="BoardLab aus Claude, Antigravity oder einem anderen Programm mit MCP heraus benutzen" onClick={() => setClaudeOpen(true)}>KI verbinden (MCP) …</button></div>
                 {chatApi && <div className="wish">
                   <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer mit ESP32-C3 für einen 12-V-LED-Streifen bis 3 A“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); buildWish() } }} />
@@ -2035,7 +2047,7 @@ export function App() {
                 { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
               ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
-            {tab === 'checks' && <ChecksPanel onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} onVolts={() => setCard('el')} onShow={f => { setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <ChecksPanel onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} counts={counts} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus} onVolts={b => editBoard(b)} goFlow={() => setTab('flow')} onAt={setChecksAt} onShow={f => { setFromCheck(true); if ((f as { sch?: boolean }).sch) { setTab('schematic'); if (f.refs?.[0]) setProbe(f.refs[0]); return } setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
             {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}</div>}
@@ -2073,8 +2085,8 @@ export function App() {
         ...(past.length ? [{ id: 'undo', label: 'Rückgängig', group: 'Bearbeiten', keys: 'Strg+Z', hint: 'zurück undo', run: undo }] : []),
         ...(future.length ? [{ id: 'redo', label: 'Wiederherstellen', group: 'Bearbeiten', keys: 'Strg+Y', hint: 'redo vor', run: redo }] : []),
         ...(barOn ? [
-          { id: 'electric', label: 'Elektrik: Ströme, Abfall und Erwärmung je Netz', group: 'Prüfen', keys: ELECTRIC_KEY, hint: 'netz strom spannungsabfall impedanz differenzpaar übersicht', run: () => setCard('el') },
-          ...MARKS.map((m): Command => ({ id: 'mark:' + m.id, label: `Prüfung ${m.label}: Befunde zeigen`, group: 'Prüfen', keys: m.key, hint: m.about, run: () => setCard(m.id) })),
+          { id: 'electric', label: 'Elektrik: Ströme, Abfall und Erwärmung je Netz', group: 'Prüfen', keys: ELECTRIC_KEY, hint: 'netz strom spannungsabfall impedanz differenzpaar übersicht', run: () => goChecks('elektrik') },
+          ...MARKS.map((m): Command => ({ id: 'mark:' + m.id, label: `Prüfung ${m.label}: Befunde zeigen`, group: 'Prüfen', keys: m.key, hint: m.about, run: () => goChecks('befunde', m.id) })),
           { id: 'approvals', label: 'Freigaben zeigen', group: 'Prüfen', keys: APPROVAL_KEY, hint: 'freigeben genehmigen stand vorgabe schaltplan platzierung leiterbahnen fertigung', run: () => setCard('ap') },
           ...(keyOn ? [{ id: 'loadcase', label: `Lastfall wechseln: ${LOAD_LABEL[loadCase === 'typ' ? 'voll' : 'typ']}`, group: 'Prüfen', hint: 'typische last volllast wärme strom', run: () => switchLoad(loadCase === 'typ' ? 'voll' : 'typ') }] : [])
         ] : []),
@@ -2085,6 +2097,7 @@ export function App() {
         { id: 'rail', label: narrowPref ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrowPref); remember('boardlab:rail', narrowPref ? 'wide' : 'narrow') } },
         ...(board ? [{ id: 'aside', label: asideOpen ? 'Rechte Seitenleiste ausblenden' : 'Rechte Seitenleiste einblenden', group: 'Ansicht', keys: 'Strg+B', hint: 'panel leiste platz einklappen', run: toggleAside }] : []),
         ...(board ? [{ id: 'split', label: split ? 'Geteilte Ansicht schließen' : 'Schaltplan und Layout nebeneinander', group: 'Ansicht', hint: 'geteilt split nebeneinander', run: () => { if (!split && tab !== 'layout' && tab !== 'schematic') setTab('layout'); toggleSplit() } }] : []),
+        ...MODES.map((m): Command => ({ id: 'mode:' + m.id, label: `Arbeitsmodus: ${m.label}`, group: 'Ansicht', hint: 'modus perspektive schritte ausblenden ' + m.about, run: () => setMode(m.id) })),
         { id: 'theme-system', label: 'Design: dem System folgen', group: 'Ansicht', hint: 'hell dunkel farbe theme modus automatisch', run: () => { themeCtl.set('system'); notify('Design: System (folgt dem Betriebssystem)', 'info') } },
         { id: 'theme-light', label: 'Design: Hell', group: 'Ansicht', hint: 'hell dunkel farbe theme modus tag', run: () => { themeCtl.set('light'); notify('Design: Hell', 'info') } },
         { id: 'theme-dark', label: 'Design: Dunkel', group: 'Ansicht', hint: 'hell dunkel farbe theme modus nacht', run: () => { themeCtl.set('dark'); notify('Design: Dunkel', 'info') } },

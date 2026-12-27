@@ -55,7 +55,7 @@ const SHOTS = {
   'head-bar': `
     await loadDemo(); await tab('Ansicht'); await sleep(4000);
     await click('Elektrik', '.headbar', 2500);
-    return { 1: q('.headbar .apstrip'), 2: box([document.querySelector('.headbar .marks'), document.querySelector('.headbar .elbtn')]), 3: q('.headbar table') }`,
+    return { 1: q('.headbar .apstrip'), 2: box([document.querySelector('.headbar .marks'), document.querySelector('.headbar .elbtn')]), 3: q('aside .elpanel table') }`,
   'claude-live': `
     await until(() => document.querySelector('.cstages')); await sleep(2500); await tab('Ansicht'); await sleep(4000);
     return { 1: box(all('.claudestrip > b, .claudestrip > .what')), 2: box([document.querySelector('.claudestrip .note'), btn('Anhalten', '.claudestrip')]), 3: q('.cstages') }`,

@@ -49,11 +49,21 @@ export const TOPICS: HelpTopic[] = [
     see: ['head-bar', 'assistant', 'open', 'help', 'shortcuts'], tour: 'first'
   },
   {
+    id: 'modes', title: 'Arbeitsmodi: weniger Schritte in der Leiste', group: 'Einstieg',
+    summary: 'Oben in der linken Leiste wählst du, welche Schritte zu sehen sind.',
+    body: [
+      { list: ['**Prüfen & Bestellen**: Ansicht, Prüfung, Messen, Stückliste & Export. Für eine fertige Platine.', '**Entwickeln & Layout**: dazu Schaltplan, Layout, Gehäuse und Strom & Wärme.', '**Experte / Alles**: alle Schritte, auch EMV.'] },
+      { p: 'Ein Modus blendet nur aus. Am Projekt ändert sich nichts, und geprüft wird immer alles. Meldet ein ausgeblendeter Schritt einen **Fehler**, erscheint er trotzdem in der Leiste. Ein Sprung zu einer Stelle und die Suche (**Strg+K**) erreichen weiter jeden Schritt.' },
+      { p: 'Die Nummern der Schritte bleiben in jedem Modus gleich. Die Auswahl merkt sich BoardLab auf diesem Rechner.' }
+    ],
+    see: ['head-bar', 'palette', 'checks']
+  },
+  {
     id: 'head-bar', title: 'Kopfleiste: Freigaben, vier Häkchen und Elektrik', group: 'Einstieg',
     summary: 'Die Zeile über der Platine zeigt, was freigegeben ist, was die Prüfungen sagen und ob die Leiterbahnen ihren Strom tragen.',
     body: [
-      { p: 'Die Zeile steht in jedem Schritt über der Arbeitsfläche. Ein Klick auf einen Eintrag öffnet eine Karte. **Esc** oder derselbe Knopf schließt sie.' },
-      { shot: 'head-bar', caption: 'Die Kopfleiste mit geöffneter Karte „Elektrik"', marks: { 1: 'Freigaben', 2: 'Vier Häkchen, daneben der Knopf „Elektrik"', 3: 'Ströme und Differenzpaare; ein „?" heißt: Angabe fehlt' } },
+      { p: 'Die Zeile steht in jedem Schritt über der Arbeitsfläche. Sie zeigt nur den Stand. Ein Klick auf ein Häkchen oder **Elektrik** öffnet den Schritt **Prüfung** an der passenden Stelle. Die **Freigaben** öffnen eine Karte.' },
+      { shot: 'head-bar', caption: 'Die Kopfleiste, rechts der Reiter „Elektrik" im Schritt Prüfung', marks: { 1: 'Freigaben', 2: 'Vier Häkchen, daneben der Knopf „Elektrik"', 3: 'Ströme und Differenzpaare; ein „?" heißt: Angabe fehlt' } },
       { h: 'Vier Häkchen' },
       { list: [
         '**Verbindungen**: offene Verbindungen und Kurzschlüsse.',
@@ -61,9 +71,9 @@ export const TOPICS: HelpTopic[] = [
         '**Regeln**: Abstände, Leiterbahnen, Sperrbereiche, Netzspannung.',
         '**Fertigung**: Bohren, Fräsen, Lötstopp, Druck und Bestücken.'
       ] },
-      { p: '**Grün** heißt: alles geprüft, kein Befund. **Gelb** heißt Warnung, **Rot** heißt Fehler. Ein **Strich** heißt: kein Befund, aber mindestens eine Prüfung ist unvollständig, weil eine Angabe fehlt. Ein **leerer Kreis** heißt: noch nicht geprüft oder nichts zu prüfen. Ein Klick auf einen Befund in der Karte springt zur Stelle.' },
+      { p: '**Grün** heißt: alles geprüft, kein Befund. **Gelb** heißt Warnung, **Rot** heißt Fehler. Ein **Strich** heißt: kein Befund, aber mindestens eine Prüfung ist unvollständig, weil eine Angabe fehlt. Ein **leerer Kreis** heißt: noch nicht geprüft oder nichts zu prüfen. In der Prüfung springt ein Klick auf den Befund zur Stelle, **← Prüfung** in der Kopfleiste führt zurück.' },
       { h: 'Elektrik' },
-      { p: 'Die Karte zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Spannungen und die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.' },
+      { p: 'Der Reiter zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Spannungen und die Differenzpaare mit ihrer Impedanz. Fehlt ein Strom, trägst du ihn direkt in der Zeile ein.' },
       { list: [
         '**≤** vor einem Wert heißt Obergrenze: Gerechnet ist mit dem vollen Netzstrom in jedem Stück, bei gerechneten Leistungsflächen mit dem Strom je Stück. Den wirklichen Verlauf rechnet **Strom & Wärme**.',
         'Neben dem Strom steht seine Herkunft: am Netz eingetragen, aus Strom & Wärme, aus der Simulation oder aus der Netzklasse. Es gilt der größere Wert.',
@@ -1239,10 +1249,10 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'net-volts', title: 'Spannung an einem Netz eintragen', group: 'Prüfen und Simulieren',
-    summary: 'Die Karte „Elektrik" zeigt je Netz die Spannung und woher sie kommt. Eine eigene Angabe geht vor.',
+    summary: 'Der Reiter „Elektrik" im Schritt Prüfung zeigt je Netz die Spannung und woher sie kommt. Eine eigene Angabe geht vor.',
     body: [
       { p: 'Viele Prüfungen brauchen die Spannung: Hält der Kondensator sie aus, wird der Widerstand zu warm, passt der Pegel? BoardLab leitet sie aus Netznamen, Reglern und Steckern her. Wo das nicht geht, bleibt die Prüfung offen.' },
-      { shot: 'net-volts', caption: 'Spannungen in der Karte „Elektrik"', marks: { 1: 'Netz, Spannung und Herkunft', 2: 'Spannung für ein weiteres Netz eintragen' } },
+      { shot: 'net-volts', caption: 'Spannungen im Reiter „Elektrik"', marks: { 1: 'Netz, Spannung und Herkunft', 2: 'Spannung für ein weiteres Netz eintragen' } },
       { steps: ['In der Kopfleiste auf **Elektrik** klicken (**Strg+Umschalt+E**) und zu **Spannungen** gehen.', 'Bei einem Netz auf **ändern** klicken oder unten ein weiteres Netz wählen.', 'Den Nennwert in Volt eintragen. Schwankt die Spannung, auch kleinsten und größten Wert, zum Beispiel 3 und 4,2 V bei einem Akku.', '**Eintragen.** Alle Prüfungen rechnen neu.'] },
       { p: '**löschen** nimmt den Eintrag zurück, dann gilt wieder die Herleitung. Der Eintrag wird mit dem Projekt gespeichert und gilt auch für Belastungsprobe, Strom & Wärme, Simulation und Inbetriebnahme.' }
     ],
@@ -1256,7 +1266,7 @@ export const TOPICS: HelpTopic[] = [
       { h: 'So wird mehr geprüft' },
       { list: [
         'Versorgungsnetze mit ihrer Spannung benennen: `+12V`, `3V3`.',
-        'Den Dauerstrom je Netz eintragen, in der Karte **Elektrik** oder unter **Strom je Leiterbahn**.',
+        'Den Dauerstrom je Netz eintragen, im Reiter **Elektrik** der Prüfung oder unter **Strom je Leiterbahn**.',
         'Die Nennspannung in den Wert schreiben: „10 µF 25 V".',
         'Mit Schaltplan arbeiten oder eine Datei öffnen, die Pinnamen enthält.',
         'Datenblattwerte eintragen oder das Datenblatt einlesen.'
@@ -1302,7 +1312,7 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Die Probe steht im Schritt **Prüfung** im Reiter **Belastung** und startet auf Knopfdruck. Sie ist eine Rechnung, keine Messung.' },
       { list: ['**Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen', '**Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung', '**Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung', '**Last blockiert**, **Einschalten** und **analoge Wege**'] },
-      { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du in der Karte **Elektrik** je Netz ein.' },
+      { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du im Reiter **Elektrik** je Netz ein.' },
       { p: 'Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.' }
     ],
     see: ['checks', 'check-open', 'chip-review', 'flow']

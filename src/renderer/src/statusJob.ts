@@ -29,6 +29,8 @@ export interface StepCounts { drc: [number, number]; review: [number, number]; c
 
 /** Befunde der Regelprüfung, die an der Fertigung hängen: Bohren, Fräsen, Lötstopp, Paste und Druck. Der Rest sind Regeln. */
 const FAB_KINDS = new Set<DrcKind>(['via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'outside', 'mask', 'paste', 'silk', 'board'])
+/** Bereich (Häkchen), zu dem ein Verstoß der Regelprüfung gehört */
+export const areaOfDrc = (k: DrcKind): MarkId => k === 'short' || k === 'open' ? 'conn' : FAB_KINDS.has(k) ? 'fab' : 'rules'
 const MAX_ROWS = 200
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const RANK = { error: 0, warn: 1, open: 2 }
