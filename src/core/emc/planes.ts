@@ -70,6 +70,8 @@ export function planeCuts(board: Board): PlaneState {
 export interface DeadPour { net: number; layer: string; area: number; at: Vec2; zones: Zone[] }
 /** So viele der Netze mit mindestens zwei Pads müssen Bahnen oder Vias haben, bevor „nicht angebunden" etwas heißt: Vorher kommt der Anschluss noch */
 const ROUTED = 0.8
+/** Kleinere Flächen (mm²) sind Flicken und Reste, keine vergessene Versorgung (Richtwert) */
+const DEAD_MIN = 10
 const deadCache = new WeakMap<Board, DeadPour[]>()
 /** Flächen ohne jede Anbindung – erst nach dem Verlegen, vorher ist keine Fläche angeschlossen */
 export function deadPours(board: Board): DeadPour[] {
@@ -80,12 +82,12 @@ export function deadPours(board: Board): DeadPour[] {
   if (board.tracks.length && need.length && need.filter(n => wired.has(n)).length >= ROUTED * need.length) {
     const items = [...(board.pours ?? []).map((p, i) => ({ net: p.net, layer: p.layer, outer: [p.outline], zones: board.zones.filter(z => z.pour === i) })), ...board.zones.filter(z => !z.tear && z.pour === undefined).map(z => ({ net: z.net, layer: z.layer, outer: z.polys, zones: [z] }))]
     for (const { net, layer, outer, zones } of items) {
-      if (net <= 0) continue
+      const size = outer.reduce((s, p) => s + Math.abs(polyArea(p)), 0); if (net <= 0 || size < DEAD_MIN) continue
       const has = (p: Vec2) => outer.some(q => pointInPoly(p.x, p.y, q))
       if (board.vias.some(v => v.net === net && viaOn(v, layer, board) && has(v.at)) || board.tracks.some(t => t.net === net && t.layer === layer && (has(t.a) || has(t.b)))
         || board.footprints.some(f => f.pads.some(p => p.net === net && p.type !== 'np_thru' && (p.type === 'thru' || p.layers.includes(layer) || p.layers.includes('*.Cu')) && has(p.at)))) continue
       const q = outer.reduce((a, b) => Math.abs(polyArea(b)) > Math.abs(polyArea(a)) ? b : a, outer[0] ?? []); if (!q.length) continue
-      out.push({ net, layer, area: outer.reduce((s, p) => s + Math.abs(polyArea(p)), 0), at: { x: q.reduce((s, p) => s + p.x, 0) / q.length, y: q.reduce((s, p) => s + p.y, 0) / q.length }, zones })
+      out.push({ net, layer, area: size, at: { x: q.reduce((s, p) => s + p.x, 0) / q.length, y: q.reduce((s, p) => s + p.y, 0) / q.length }, zones })
     }
   }
   deadCache.set(board, out); return out
