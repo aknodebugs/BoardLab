@@ -12,7 +12,7 @@ import { isFiducial, isTestPoint } from '../model'
 import { classify, type PkgInfo } from '../packages'
 import { ohmOf, railVoltage, resolvePart, type PartLibrary } from '../parts/resolve'
 import { findSeed } from '../parts/db'
-import { findMuxes, netIndex, netVoltages, padRoles, regulatorNets, regulatorOut, type NetVoltage } from '../review/voltages'
+import { diodeDrop, findMuxes, netIndex, netVoltages, padRoles, regulatorNets, regulatorOut, type NetVoltage } from '../review/voltages'
 import { emptyConfig, parseOhm, simulateBoard, type CircuitConfig } from '../circuit/build'
 import { regRow, vrefOf } from '../sim/models'
 import { autoNet, describeConnectors, type ConnInfo } from '../circuit/connectors'
@@ -20,6 +20,9 @@ import { ampsFromWatts, autoPowers, effectivePowers, type AutoPower } from '../t
 import { netCurrents } from '../current/ampacity'
 import { fetNets, isFet, limitCtx } from '../review/derating'
 import { polarityFet, switchedNets } from '../review/feeds'
+import { isLatching, passiveOf } from '../circuit/kinds'
+import { simPartOf } from '../sim/translate'
+import { espChip, isMcuName } from '../parts/mcuPins'
 import { GND_RE } from '../netNames'
 import { datasheetVref, datasheetVrefConflict } from '../datasheet/limits'
 
@@ -316,7 +319,7 @@ interface Ctx {
   lib: PartLibrary
   isGnd: (n: number) => boolean
   volts: Map<number, NetVoltage>
-  sim?: { volts: Map<string, number>; srcAmps: Map<string, number>; power: Record<string, number>; why: Map<string, string> }
+  sim?: { volts: Map<string, number>; srcAmps: Map<string, number>; power: Record<string, number>; why: Map<string, string>; /** Spannung der Einspeisungen */ src: Map<string, number> }
   conns: ConnInfo[]
   regs: Reg[]
 }
@@ -470,10 +473,10 @@ function runSim(board: Board, pkgs: Map<string, PkgInfo>, lib: PartLibrary, cfg:
       let sum = 0; for (let j = from; j < a.length; j++) sum += a[j]
       srcAmps.set(e.ref.slice(7), Math.abs(sum / Math.max(1, a.length - from)))
     })
-    const why = new Map<string, string>()
+    const why = new Map<string, string>(), src = new Map(s.built.ext.filter(x => x.applied.role === 'source').map(x => [x.net, x.applied.value]))
     for (const x of s.built.ext) if (x.applied.role === 'source') why.set(x.net, x.suggested ? x.why : `im Messen-Tab als Quelle mit ${fmtV(x.applied.value)} eingestellt`)
     if (!srcAmps.size) return undefined
-    return { volts, srcAmps, power: s.power, why }
+    return { volts, srcAmps, power: s.power, why, src }
   } catch { return undefined }
 }
 
@@ -555,13 +558,14 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       rails.set(o, { net: board.nets[o], v: g.v, min: g.min, max: g.max, source: `${g.src} · über ${f.ref} (${pf === 'R' ? 'Brücke' : pf === 'F' ? 'Sicherung' : 'Längsglied'} ohne Spannungsfall)${byName}`, estimated: g.estimated, depth: 99, entry: false, named: nm, via: f.ref, from: board.nets[g.out] })
     }
   }
-  // Einspeisungen aus der Simulation (Stecker mit Quelle)
+  // Einspeisungen aus der Simulation (Stecker mit Quelle). Der Ausgang eines Reglers auf der Platine ist keine: Er wird gemessen, nicht gespeist
+  const fedOnBoard = new Set(c.regs.map(g => g.out))
   if (c.sim) for (const [net, why] of c.sim.why) {
     const n = board.nets.indexOf(net); if (n <= 0) continue
     const r = rails.get(n) ?? { net, v: c.sim.volts.get(net), source: why, estimated: true, depth: 0, entry: true, named: railVoltage(net) }
-    if (switched.has(n) && !/eingestellt/.test(why)) continue
+    if ((switched.has(n) || fedOnBoard.has(n)) && !/eingestellt/.test(why)) continue
     r.entry = true; r.from = undefined; r.via = undefined
-    if (r.v === undefined) r.v = c.sim.volts.get(net)
+    if (r.v === undefined) r.v = c.sim.volts.get(net) ?? c.sim.src.get(net)
     if (/USB 2\.0/.test(why)) { r.min = USB_VBUS.min; r.max = USB_VBUS.max; r.estimated = false; r.source = `${why.replace(/ – als Einspeisung.*$/, '')}; ${USB_VBUS.src}` }
     else if (!given.has(n) && !/^Netzname/.test(r.source) || /eingestellt/.test(why)) r.source = why
     rails.set(n, r)
@@ -577,18 +581,35 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
   }
   for (const cn of conns) for (const p of cn.pins) {
     const n = board.nets.indexOf(p.net)
-    if (n > 0 && !isGnd(n) && (p.role === 'power' || p.role === 'bat' || p.role === 'vbus') && !rails.has(n) && !/^unconnected-/i.test(p.net)) rails.set(n, { net: p.net, source: `${p.label} an ${p.ref} – Spannung nicht im Projekt angegeben`, estimated: true, depth: 0, entry: true })
+    if (n > 0 && !isGnd(n) && (p.role === 'power' || p.role === 'bat' || p.role === 'vbus') && !rails.has(n) && !/^unconnected-/i.test(p.net)) {
+      // Batteriehalter mit genau einem Pluspol gegen Masse: Nennspannung der Zelle (auch ohne Simulation)
+      const bat = p.role === 'bat' && cn.pins.some(x => x.gnd) && new Set(cn.pins.filter(x => x.role === 'bat').map(x => x.net)).size === 1 ? cn.battery : undefined
+      rails.set(n, { net: p.net, v: bat?.v, source: bat ? `Batterie an ${p.ref} – ${bat.why}` : `${p.label} an ${p.ref} – Spannung nicht im Projekt angegeben`, estimated: true, depth: 0, entry: true })
+    }
   }
   for (const [n, cur] of currents) if (!isGnd(n) && !rails.has(n) && cur.current > 0 && board.nets[n]) rails.set(n, { net: board.nets[n], source: `Netzklasse mit ${de(cur.current, 2)} A Netzstrom – Spannung nicht im Projekt angegeben`, estimated: true, depth: 99, entry: false })
   // Reglereingänge ohne Spannung ebenfalls als Versorgung führen
   for (const g of c.regs) if (g.inp !== undefined && !rails.has(g.inp)) rails.set(g.inp, { net: board.nets[g.inp], source: `Eingang von ${g.f.ref} – Spannung nicht im Projekt angegeben`, estimated: true, depth: 99, entry: false })
   // Einspeisung: Netz am Stecker ohne Quelle auf der Platine (nur benannte Spannungen und solche ohne Herkunft)
-  const fedOnBoard = new Set(c.regs.map(g => g.out))
   // Geschaltete Ausgänge (Drain, Kollektor, Treiberausgang) sind nie eine Einspeisung: Ein Netzteil dort treibt Strom rückwärts durch die Body-Diode
   for (const [n, r] of rails) {
     if (switched.has(n)) { if (!r.source.includes('eingestellt')) r.entry = false; continue }
     if (r.entry || r.from || fedOnBoard.has(n)) continue
     if (conns.some(cn => cn.pins.some(p => p.net === r.net))) r.entry = true
+  }
+  // Abgriff nur über Widerstände (Messteiler der Akkuspannung auf dem Stecker): gemessen wird dort, gespeist nicht
+  for (const [n, r] of rails) {
+    if (!r.entry || /eingestellt|USB/.test(r.source)) continue
+    const at = board.footprints.filter(f => placed(f) && !isTestPoint(f) && !connFps.includes(f) && realPads(f).some(p => p.net === n) && !(prefixOf(f) === 'C' && realPads(f).some(p => isGnd(p.net))))
+    const rs = at.filter(f => passiveOf(simPartOf(board, f, pkgs.get(f.ref))) === 'R' && (ohmOf(f) ?? 0) > 100 && realPads(f).length === 2), far = (f: Footprint) => realPads(f).find(p => p.net !== n)?.net ?? 0
+    // Davor liegt eine bekannte Versorgung oder, bei einem Teiler nach Masse, ein Netz, das wie eine heißt (BAT hinter dem Verpolschutz)
+    const split = r.named === undefined && rs.some(f => isGnd(far(f)))
+    const top = rs.find(f => { const o = rails.get(far(f)); return !isGnd(far(f)) && (o ? o.entry || fedOnBoard.has(far(f)) : split && SUPPLY_NAME.test(board.nets[far(f)] ?? '')) })
+    if (!top || at.length > rs.length) continue
+    const up = rails.get(far(top)) ?? { net: board.nets[far(top)], v: undefined, min: undefined, max: undefined }, bot = rs.find(f => isGnd(far(f))), a = ohmOf(top)!, b = bot && ohmOf(bot)
+    r.entry = false; r.from = up.net; r.via = top.ref; r.estimated = true
+    r.source = b ? `Teiler ${top.ref}/${bot!.ref} an ${up.net}` : `über ${top.ref} an ${up.net}`
+    if (b && up.v !== undefined) { const k = b / (a + b); r.v = up.v * k; r.min = up.min !== undefined ? up.min * k : undefined; r.max = up.max !== undefined ? up.max * k : undefined } else if (b) r.v = undefined
   }
   // Versorgungsreihenfolge: von den Einspeisungen aus über Längsglieder (Sicherung, Ferrit, 0 Ω, Diode in Flussrichtung) und Regler
   const edges: { a: number; b: number; via: string; dir: boolean }[] = []
@@ -649,6 +670,19 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       depth.set(y, depth.get(x)! + 1); queue.push(y)
       const r = rails.get(y)
       if (r && !r.entry) { r.depth = depth.get(y)!; r.from = board.nets[x]; r.via = e.via; if (/^über \S+ aus /.test(r.source)) r.source = `über ${e.via} aus ${board.nets[x]}` }
+    }
+  }
+  // Hinter einer Diode fehlt deren Flussspannung: Heißt das Netz wie die Spannung davor (5V hinter D1 aus A_5V), wäre eine gute Platine sonst „zu niedrig"
+  {
+    const list = [...rails.values()].sort((a, b) => a.depth - b.depth), lower = new Set<string>()
+    for (const r of list) {
+      const up = r.from && !r.entry ? rails.get(netIndex(board, r.from)) : undefined, f = r.via ? board.footprints.find(x => x.ref === r.via) : undefined
+      if (!up || !f || up.v === undefined || r.v === undefined || !/^Netzname|^über /.test(r.source)) continue
+      if (prefixOf(f) === 'D' && !/Flussspannung/.test(r.source) && r.v > up.v - 0.15 && r.v < up.v + 0.6) {
+        const d = diodeDrop(f)
+        r.source = `${up.net} (${fmtV(up.v)}) minus Flussspannung von ${f.ref} (${f.value}): ${de(d.min, 2)}–${de(d.max, 2)} V (Richtwert); ${r.source}`
+        r.min = Math.max(0, (up.min ?? up.v) - d.max); r.max = (up.max ?? up.v) - d.min; r.v = up.v - d.typ; r.estimated = true; lower.add(r.net)
+      } else if (lower.has(up.net) && /^(F|FB|JP|R)$/.test(prefixOf(f)) && r.v > up.v) { r.v = up.v; r.min = up.min; r.max = up.max; r.estimated = true; r.source = `über ${f.ref} aus ${up.net}: ${up.source}`; lower.add(r.net) }
     }
   }
   // nicht erreichte: Stufe aus der Herkunft, sonst nach der Spannung
@@ -884,7 +918,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       const n = board.nets.indexOf(e.net)
       const deriv: string[] = []
       let v = e.v, vSource = e.source, vEst = e.estimated
-      if (c.sim?.why.has(e.net)) { v = c.sim.volts.get(e.net) ?? v; vSource = c.sim.why.get(e.net)!; vEst = !/eingestellt/.test(vSource) && !/USB 2\.0/.test(vSource) }
+      if (c.sim?.why.has(e.net)) { v = c.sim.volts.get(e.net) ?? c.sim.src.get(e.net) ?? v; vSource = c.sim.why.get(e.net)!; vEst = !/eingestellt/.test(vSource) && !/USB 2\.0/.test(vSource) }
       let vText = v !== undefined ? fmtV(v) : 'selbst festlegen (im Projekt nicht angegeben)'
       const gv = given.get(n); if (gv && v !== undefined && !/eingestellt/.test(vSource)) { v = gv.nom; vSource = e.source; vEst = false; vText = rangeText(gv) }
       if (e.min !== undefined && e.max !== undefined && /USB/.test(e.source)) vText = `${fmtV(5)} (${de(e.min)}–${de(e.max)} V)`
@@ -1029,7 +1063,9 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     if (jtag.every(x => x.length)) prog.push({ id: 'jtag', name: 'JTAG', nets: jtag.flat() })
     const uart = has(/(^|_)(U\d?_?)?(TXD?|RXD?)(\d)?$|(^|_)UART\d?_(TX|RX)D?$/).filter(x => !/CAN|LIN|RS485|485/.test(netsU[x.i]))
     const uartRole = (r: 'T' | 'R') => uart.some(x => new RegExp(`(^|_)(U\\d?_?)?${r}XD?\\d?$`).test(netsU[x.i]))
-    if (uartRole('T') && uartRole('R')) prog.push({ id: 'uart', name: 'UART', nets: [...uart, ...has(/(^|_)(BOOT|IO0|GPIO0)$/), ...has(/(^|_)(EN|CHIP_EN|RESET|RST|NRST)$/)] })
+    // Ohne Controller auf der Platine sind TXD/RXD nur Leitungen zu einem Treiber oder Stecker
+    const isMcu = (f: Footprint) => placed(f) && (isMcuName(f) || !!espChip(f) || pkgs.get(f.ref)?.kind === 'module' || resolvePart(f, pkgs.get(f.ref) ?? classify(f), lib).cls === 'mcu')
+    if (uartRole('T') && uartRole('R') && board.footprints.some(f => isMcu(f) && f.pads.some(p => uart.some(u => u.i === p.net)))) prog.push({ id: 'uart', name: 'UART', nets: [...uart, ...has(/(^|_)(BOOT|IO0|GPIO0)$/), ...has(/(^|_)(EN|CHIP_EN|RESET|RST|NRST)$/)] })
     const usbD = has(/(^|_)USB_?(DP|DN|DM|D\+|D-)$/)
     const mcu = board.footprints.find(f => placed(f) && (resolvePart(f, pkgs.get(f.ref) ?? classify(f), lib).cls === 'mcu' || pkgs.get(f.ref)?.kind === 'module') && f.pads.some(p => usbD.some(u => u.i === p.net)))
     if (usbD.some(x => /(DP|D\+)$/.test(netsU[x.i])) && usbD.some(x => /(DN|DM|D-)$/.test(netsU[x.i])) && mcu) prog.push({ id: 'usb', name: `USB direkt am Controller ${mcu.ref}`, nets: [...usbD, ...has(/(^|_)(BOOT|IO0|GPIO0|GPIO9)$/)] })
@@ -1060,9 +1096,10 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
       const pu = board.footprints.find(r => placed(r) && prefixOf(r) === 'R' && realPads(r).length === 2 && realPads(r).some(p => p.net === sig) && realPads(r).some(p => (vt.get(p.net)?.v ?? 0) > 0))
       const pv = pu && realPads(pu).map(p => vt.get(p.net)?.v).find(v => (v ?? 0) > 0)
       const pad = ps.find(p => p.net === sig)!
-      steps.push(mk({ id: `if:btn:${f.ref}`, text: `${f.ref} drücken: ${board.nets[sig]} gegen GND messen`, where: [fSpot(f, pad, `${f.ref} Pin ${pad.num} (${board.nets[sig]})`)],
-        expect: { text: `gedrückt 0 V; losgelassen ${pu && pv ? `≈ ${fmtV(pv)} (Pull-up ${pu.ref} ${pu.value})` : 'Pegel des internen Pull-ups (nicht aus dem Projekt bekannt)'}`, source: pu ? `Taster gegen GND, Pull-up ${pu.ref} an ${fmtV(pv!)} (Netzliste)` : 'Taster gegen GND (Netzliste)', estimated: !pu },
-        onFail: 'Pegel ändert sich nicht: Lötstellen des Tasters, Pull-up prüfen.' }))
+      const slide = isLatching(simPartOf(board, f, pkgs.get(f.ref)))
+      steps.push(mk({ id: `if:btn:${f.ref}`, text: `${f.ref} ${slide ? 'umlegen' : 'drücken'}: ${board.nets[sig]} gegen GND messen`, where: [fSpot(f, pad, `${f.ref} Pin ${pad.num} (${board.nets[sig]})`)],
+        expect: { text: `${slide ? 'geschlossen 0 V; offen' : 'gedrückt 0 V; losgelassen'} ${pu && pv ? `≈ ${fmtV(pv)} (Pull-up ${pu.ref} ${pu.value})` : 'Pegel des internen Pull-ups (nicht aus dem Projekt bekannt)'}`, source: `${slide ? 'Schalter' : 'Taster'} gegen GND${pu ? `, Pull-up ${pu.ref} an ${fmtV(pv!)}` : ''} (Netzliste)`, estimated: !pu },
+        onFail: 'Pegel ändert sich nicht: Lötstellen von Taster oder Schalter und Pull-up prüfen.' }))
     }
     // LEDs
     for (const f of board.footprints.filter(x => placed(x) && isLed(x, pkgs.get(x.ref) ?? classify(x)))) {

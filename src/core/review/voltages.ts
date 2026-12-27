@@ -96,6 +96,8 @@ export function padRoles(board: Board, f: Footprint): Map<string, string> {
 const SW_ROLE = /^(SW|LX|PH|PHASE|VSW)\d?$/
 /** Ladebausteine regeln am Akku, Lastschalter reichen die Spannung nur durch: beide haben VIN und VOUT, sind aber keine Regler */
 const NO_REG = /TP405[46]|MCP7383|TP5100|BQ2\d{3}|CN3\d{3}|LTC40\d\d|TPS2\d{3}|AP21[4-9]\d|AP228\d|AP23[03]\d|SY628|MIC20\d\d|FPF\d|STMPS|RT97\d\d|LOAD.?SWITCH|LASTSCHALTER|LADEBAU|LADEREG|CHARGER/i
+/** Flussspannung einer Diode in der Versorgung (Richtwerte): Schottky 0,2 … 0,45 V, Silizium 0,5 … 1,0 V, je nach Strom und Temperatur */
+export const diodeDrop = (f: Footprint): { min: number; typ: number; max: number } => /SS\d|1N58|BAT|MBR|SB\d|SK\d|B58\d\d|PMEG|RB\d|schottky/i.test(`${f.value} ${f.lib} ${f.descr ?? ''}`) ? { min: 0.2, typ: 0.3, max: 0.45 } : { min: 0.5, typ: 0.7, max: 1 }
 /**
  * Bauteildaten eines Spannungsreglers, auch wenn er nicht in der Teileliste steht: bekannte Reglerreihe (sim/models.ts), sonst Anschlüsse VIN, VOUT
  * und GND mit fester Spannung im Typ. Fehlt sie, reicht ein Ausgangsnetz mit Spannung im Namen, wenn der Eingang höher liegt. Eine Stelle für beide Simulationen,
@@ -336,7 +338,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
     // Der gemeinsame Anschluss einer Doppeldiode ist das Gegenstück der anderen: Kathode bei BAT54C, Anode bei BAT54A. In Reihe (BAT54S) bleibt es offen
     if (com.length) { if (ks.length && as.length) continue; if (ks.length) as = com; else ks = com }
     if (!ks.length || !as.length || ks.length > 1 && as.length > 1 || as.some(a => ks.includes(a))) continue
-    const drop = /SS\d|1N58|BAT|MBR|SB\d|SK\d|B58\d\d|PMEG|RB\d|schottky/i.test(`${f.value} ${f.lib} ${f.descr ?? ''}`) ? 0.3 : 0.7
+    const drop = diodeDrop(f).typ
     for (const a of as) for (const k of ks) diodes.push({ f, a, k, drop })
   }
   /** Quelle über einen verlustlosen Zweipol; dem Namen des Zielnetzes widersprechende Werte zählen nicht */

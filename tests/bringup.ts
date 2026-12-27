@@ -237,10 +237,35 @@ function sourced(c: BringupChecklist, name: string) {
     let err = ''; try { run(make([j('+5V'), ['D1', 'LED rot', 'LED_SMD:LED_0603_1608Metric', [['1', 'GND'], ['2', 'LED_A']]], ['R1', '1k', R, [['1', 'LED_A'], ['2', 'LED_A']]]])) } catch (e) { err = String(e) }
     ok(!err, `überbrückter Widerstand an der LED: Checkliste entsteht (${err || 'ohne Fehler'})`)
   }
+  // Gespeist wird nur an echten Eingängen: nicht am Reglerausgang, nicht am Messteiler, nicht hinter einer Diode
+  {
+    const SOT = 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', C = 'Capacitor_SMD:C_0603_1608Metric', H = 'Connector_PinHeader_2.54mm:PinHeader_1x04'
+    const head = (...n: string[]): Parameters<typeof make>[0][number] => ['J2', 'Conn', H, n.map((x, i): [string, string] => [String(i + 1), x])]
+    const psu = (c: BringupChecklist) => c.supply.map(s => s.net).sort().join()
+    // Aufwärts-/Abwärtswandler ohne Simulationsmodell: 3V3 und der Messteiler der Akkuspannung liegen auf dem Stecker
+    const a = run(make([['J1', 'Akku', 'Connector_JST:JST_PH_B2B-PH-K_1x02_P2.00mm_Vertical', [['1', 'VBAT'], ['2', 'GND']]], ['U2', 'TPS63020DSJR', 'Package_SON:VSON-14', [['10', 'VBAT'], ['4', '3V3'], ['3', 'FB'], ['2', 'GND'], ['8', 'L1'], ['6', 'L2']]], ['L1', '1.5uH', 'Inductor_SMD:L_1210_3225Metric', [['1', 'L1'], ['2', 'L2']]],
+      ['R9', '1M', R, [['1', '3V3'], ['2', 'FB']]], ['R10', '180k', R, [['1', 'FB'], ['2', 'GND']]], ['R14', '100k', R, [['1', 'VBAT'], ['2', 'VBAT_M']]], ['R17', '100k', R, [['1', 'VBAT_M'], ['2', 'GND']]], ['C5', '100nF', C, [['1', 'VBAT_M'], ['2', 'GND']]], head('3V3', 'GND', 'VBAT_M')]))
+    ok(psu(a) === 'VBAT', `Akku-Platine: Labornetzteil nur an VBAT, nicht an 3V3 (Ausgang von U2) oder VBAT_M (Teiler): ${psu(a)}`)
+    // Zwei Eingänge über Schottky-Dioden zusammengeführt
+    const d = run(make([['J1', 'Conn', H, [['1', 'A_5V'], ['2', 'GND'], ['3', 'B_5V']]], ['D1', 'B5819W', 'Diode_SMD:D_SOD-123', [['1', '5V'], ['2', 'A_5V']]], ['D2', 'B5819W', 'Diode_SMD:D_SOD-123', [['1', '5V'], ['2', 'B_5V']]], ['U1', 'AMS1117-3.3', SOT, [['1', 'GND'], ['2', '3V3'], ['3', '5V']]], head('5V', 'GND', '3V3')]))
+    const r5 = d.rails.find(r => r.net === '5V'), s5 = steps(d, 'volt').find(s => s.id === 'volt:5V')
+    ok(psu(d) === 'A_5V,B_5V' && near(r5?.v, 4.7) && near(r5?.min, 4.3) && near(r5?.max, 5.05) && !!s5?.expect?.estimated && /minus Flussspannung von D1/.test(s5.expect.source), `hinter der Diode 4,3–5,05 V statt 4,75–5,25 V (${r5?.min}–${r5?.max})`)
+  }
+  // Knopfzelle: 3 V statt „selbst festlegen"; Schiebeschalter wird umgelegt, nicht gedrückt
+  {
+    const c = run(make([['BT1', 'CR2032', 'Battery:BatteryHolder_Keystone_3034_1x20mm', [['1', 'BAT'], ['2', 'GND']]], ['U5', 'DS3231MZ', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', [['6', 'BAT'], ['5', 'GND'], ['2', '+5V']]], j('+5V'),
+      ['SW1', 'MSK12C02', 'Button_Switch_SMD:SW_SPDT_PCM12', [['1', 'GND'], ['2', 'MODE']]], ['SW2', 'TS-1187A', 'Button_Switch_SMD:SW_SPST', [['1', 'GND'], ['2', 'KEY']]]]))
+    const s = c.supply.find(x => x.net === 'BAT'), t = (id: string) => steps(c, 'func').find(x => x.id === id)?.text ?? ''
+    ok(near(s?.v, 3) && !/selbst festlegen/.test(s?.vText ?? 'selbst festlegen'), `Knopfzelle CR2032: ${s?.vText} einstellen`)
+    ok(/SW1 umlegen/.test(t('if:btn:SW1')) && /SW2 drücken/.test(t('if:btn:SW2')), 'Schiebeschalter umlegen, Taster drücken')
+  }
   // Schnittstellen: beide Rollen nötig; Relais ist kein Taster
   {
     const ids = (nets: string[], more: Parameters<typeof make>[0] = []) => steps(run(make([j('+5V'), ['J2', 'Conn', 'Connector_PinHeader_2.54mm:PinHeader_1x04', nets.map((n, i): [string, string] => [String(i + 1), n])], ...more])), 'func').map(s => s.id)
-    ok(!ids(['TX', 'TXD']).includes('if:prog:uart') && ids(['TXD', 'RXD']).includes('if:prog:uart') && ids(['UART1_TX', 'UART1_RX']).includes('if:prog:uart') && ids(['U0TXD', 'U0RXD']).includes('if:prog:uart'), 'UART nur mit Sende- und Empfangsleitung')
+    // Der Adapter liest die Kennung eines Controllers aus: Es muss einer an den Leitungen hängen, nicht nur ein RS-485-Treiber
+    const mcu = (nets: string[], v = 'ATMEGA328P-AU') => ids(nets, [['U7', v, 'Package_QFP:TQFP-32_7x7mm_P0.8mm', [['4', '+5V'], ['3', 'GND'], ...nets.map((n, i): [string, string] => [String(30 + i), n])]]]), uart = (nets: string[]) => mcu(nets).includes('if:prog:uart')
+    ok(!uart(['TX', 'TXD']) && uart(['TXD', 'RXD']) && uart(['UART1_TX', 'UART1_RX']) && uart(['U0TXD', 'U0RXD']), 'UART nur mit Sende- und Empfangsleitung')
+    ok(!ids(['TXD', 'RXD']).includes('if:prog:uart') && !mcu(['TXD', 'RXD'], 'SP3485EN').includes('if:prog:uart'), 'TXD/RXD ohne Controller (nur Treiber oder Stecker): kein Programmierschritt')
     ok(!ids(['SWDIO', 'A_SWDIO']).includes('if:prog:swd') && ids(['SWDIO', 'SWCLK']).includes('if:prog:swd'), 'SWD nur mit Daten und Takt')
     ok(!ids(['TCK', 'A_TCK', 'TMS', 'TDI']).includes('if:prog:jtag') && ids(['TCK', 'TMS', 'TDI', 'TDO']).includes('if:prog:jtag'), 'JTAG nur mit allen vier Leitungen')
     const two = (ref: string, value: string, lib: string): Parameters<typeof make>[0] => [[ref, value, lib, [['1', 'SIG'], ['2', 'GND']]]]
