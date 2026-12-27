@@ -31,6 +31,8 @@ import type { StepMeshData } from './three/stepLook'
 import './systemView.css'
 
 const KEEP = 'boardlab:verbund', EMPTY: System = { name: 'Verbund', boards: [], plugs: [] }
+/** zählt geöffnete Verbünde: Ausprobiertes im Prüfstand gehört zu genau einem, auch über Speichern und Schließen des Fensters hinweg */
+let docNo = 0
 interface Doc { sys: System; path: string | null; /** zuletzt gespeicherter Inhalt */ saved: string }
 interface Loaded { board?: Board; error?: string; time?: number | null }
 const same = (a: string | null | undefined, b: string | null | undefined) => !!a && !!b && a.replace(/\//g, '\\').toLowerCase() === b.replace(/\//g, '\\').toLowerCase()
@@ -160,7 +162,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
   const start = (what: 'open' | 'new') => { if (dirty && sys.boards.length) { setLeave(what); return } go(what) }
   const go = (what: 'open' | 'new') => { setLeave(null); void once.run(async () => {
     setMsg('')
-    const fresh = (d: Doc) => { past.current = []; asked.current.clear(); setRead({}); setPick(null); count.current = 0; setDoc(d) }
+    const fresh = (d: Doc) => { docNo++; past.current = []; asked.current.clear(); setRead({}); setPick(null); count.current = 0; setDoc(d) }
     if (what === 'new') { fresh({ sys: EMPTY, path: null, saved: text(EMPTY) }); return }
     try { const f = await systemFiles.open(); if (!f) return; const s = loadSystem(f.text), full = { ...s, boards: s.boards.map(b => ({ ...b, path: absPath(f.path, b.path) })) }; fresh({ sys: full, path: f.path, saved: text(full) }) } catch (e) { setMsg(errText(e)) }
   }) }
@@ -224,7 +226,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
           {loose.length > 0 && <p className="hint warn">Hier nicht verbunden gerechnet, weil die Verbindung noch nicht stimmt: {loose.join(', ')}.</p>}
           {sys.boards.length > boards.size && <p className="hint warn">Nicht geladen und darum nicht mitgerechnet: {sys.boards.filter(b => !boards.has(b.id)).map(b => b.name ?? b.id).join(', ')}.</p>}
           {merged!.notes.length > 0 && <details><summary>{merged!.notes.length} {merged!.notes.length === 1 ? 'Einspeisung' : 'Einspeisungen'} weggelassen</summary>{merged!.notes.map((t, i) => <p key={i} className="hint">{t}</p>)}</details>}
-          <Workbench system={'verbund:' + (path ?? 'neu')} board={bench} lib={parts} showPart={showPart} undo={past.current.length ? undo : undefined} onChange={b => { const { bench: _, ...rest } = sys, d = benchDiff(merged!.base, b.bench, merged!.tags); edit(d ? { ...rest, bench: d } : rest) }} />
+          <Workbench system={'verbund:' + docNo} board={bench} lib={parts} showPart={showPart} undo={past.current.length ? undo : undefined} onChange={b => { const { bench: _, ...rest } = sys, d = benchDiff(merged!.base, b.bench, merged!.tags); edit(d ? { ...rest, bench: d } : rest) }} />
         </>)}
         {tab === 'build' && <>
         <h2>Platinen</h2>
