@@ -299,6 +299,28 @@ export function testNets(b: Board): number[] {
   const pick = (re: RegExp) => n.filter(x => re.test(x.n)).map(x => x.i)
   return [...new Set([...pick(/^GND$/), ...pick(/^\+3V3$/), ...pick(/^\+5V$/), ...pick(/^VIN$/), ...pick(/^(VBUS|VBAT|VSYS|VSYS_BAT|VMOT)$/), ...pick(/^(ESP_EN|MCU_RST)$/), ...pick(/^(ESP_BOOT|MCU_BOOT)$/)])].slice(0, TP_MAX)
 }
+/** Wofür eine LED steht: Netz hinter ihr oder hinter ihrem Vorwiderstand. '' = nichts Eindeutiges, dann bleibt es beim Bezeichner */
+function ledWord(b: Board, f: Footprint, status: number): string {
+  const near = f.pads.flatMap(p => { const n = bare(b.nets[p.net] ?? ''); if (!n || GND_RE.test(n)) return []; return [n, ...b.footprints.filter(r => /^R\d/.test(r.ref) && r.pads.some(q => q.net === p.net)).flatMap(r => r.pads.filter(q => q.net !== p.net).map(q => bare(b.nets[q.net] ?? '')))] })
+  const nr = near.map(n => /^LED(\d+)$/.exec(n)?.[1]).find(Boolean); if (nr) return status === 1 ? 'STATUS' : 'LED' + nr
+  if (near.includes('PWR_LED')) return 'EIN'
+  if (near.includes('CHG_LED')) return 'LADEN'
+  return ''
+}
+/** Zuletzt und nur auf freie Stellen: Anschlüsse und Bezeichner gehen vor */
+function ledTexts(b0: Board): Board {
+  let b = b0; const leds = b0.footprints.filter(f => /^LED_|:LED/i.test(f.lib)), status = b0.nets.filter(n => /^LED\d+$/.test(bare(n))).length
+  for (const f of leds) {
+    const w = ledWord(b0, f, status); if (!w) continue
+    const layer = f.side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, f.side), box = fpBox(f), c = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
+    const t = [0, 90].flatMap(rot => [0.3, 0.7].flatMap(g => (['top', 'bottom', 'left', 'right'] as const).map(s => {
+      const q = textBox(text(w, { x: 0, y: 0 }, 0.8, layer, rot)), hw = (q.maxX - q.minX) / 2, hh = (q.maxY - q.minY) / 2
+      return text(w, s === 'top' ? { x: c.x, y: box.minY - g - hh } : s === 'bottom' ? { x: c.x, y: box.maxY + g + hh } : { x: s === 'left' ? box.minX - g - hw : box.maxX + g + hw, y: c.y }, 0.8, layer, rot)
+    }))).find(t => ob.free(textBox(t), f.ref) && !ob.between(f.ref, box, textBox(t)))
+    if (t) b = { ...b, texts: [...b.texts, t], edited: true }
+  }
+  return b
+}
 /** Netze, die schon an einem Stecker mit Stiften (Klemme, Stiftleiste) messbar sind, brauchen keinen Prüfpunkt. */
 const probed = (b: Board, net: number) => b.footprints.some(f => (f.role === 'test' || isConnector(f) && !/USB/i.test(f.lib)) && f.pads.some(p => p.net === net && (p.type === 'thru' || f.role === 'test')))
 
@@ -349,7 +371,7 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
     b = socketTexts(terminalTexts(b, rep), rep)
     const bodies: SideBox[] = b.footprints.map((f, fp) => ({ ...solid(f), side: f.side, fp }))
     b = slantRefs(arrangeRefs(b, undefined, bodies).board, rep)
-    b = frontText(b, rep)
+    b = ledTexts(frontText(b, rep))
     // Prüfpunkte mit ihrem Netz beschriften
     for (const f of b.footprints.filter(f => f.role === 'test' && f.props.Auto === 'finish')) {
       const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side), t0 = pinText(b, f.pads[0].net), p = textBox(text(t0, { x: 0, y: 0 }, 0.8, layer)), w = (p.maxX - p.minX) / 2

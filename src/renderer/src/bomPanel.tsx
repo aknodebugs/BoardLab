@@ -33,6 +33,8 @@ const JLC_TITLE = {
 const FROM_LABEL = { tabelle: 'Preistabelle BoardLab', sortiment: 'JLC-Sortiment der Bibliothek', jlc: 'JLCPCB online', online: 'LCSC online' } as const
 const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tippfehler oder abgekündigt? So bestückt JLCPCB das Teil nicht; keine Rüstgebühr in der Summe.'
 
+const JUMPS = [['bom-fab', 'Dateien'], ['bom-order', 'Bestellampel'], ['bom-assembly', 'Bestückung'], ['bom-list', 'Stückliste'], ['bom-fabs', 'Fertiger']] as const
+
 export function BomPanel({ board, go, onChange, caseBom, simChecks, current, step, onFacts }: { /** Stückzahl, Bestand und Dateien fürs Gesamturteil */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme für die Bestellampel */ current?: OrderExtra['current']; /** geladene 3D-Modelle für die STEP-Datei */ step?: StepSource; board: Board; go?(tab: 'layout' | 'measure' | 'case'): void; onChange?(b: Board, o?: { view?: boolean }): void; caseBom?: CaseBomLine[] | null; /** Ergebnis der Soll/Ist-Prüfungen für die Bestellampel */ simChecks?: OrderExtra['checks'] }) {
   const lines = useMemo(() => bomLines(board), [board])
   // Bericht mit Projektdatei: Sie wird mit gespeichert. Lehnt der Nutzer das im Dialog ab, steht es danach in der Meldung.
@@ -95,10 +97,11 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
     <>
       {dlg && onChange && <FieldTable board={board} select={dlg.select} focus={dlg.focus} filter={dlg.filter} onClose={() => setDlg(null)}
         onApply={(b, text) => { onChange(b); setDone({ text, at: dlg.at }); setDlg(null) }} />}
+      <nav className="jump" aria-label="Abschnitte dieser Seite">{JUMPS.map(([id, name]) => <button key={id} onClick={() => document.getElementById(id)?.scrollIntoView({ block: 'start' })}>{name}</button>)}</nav>
       {done?.at === 'order' && <p className="hint ok">{done.text}</p>}
-      <div data-help="bom-fab"><FabExport board={board} step={step} go={go} onChange={onChange} onChecks={setPacked} /></div>
-      <div data-help="bom-order"><OrderLight onFacts={onFacts} board={board} go={go} onChange={onChange} simChecks={simChecks} current={current} files={files} suggestFiducials={onChange ? fid.suggest : undefined} editFields={onChange ? refs => open({ select: refs, filter: 'nolcsc', focus: 'lcsc', at: 'order' }) : undefined} /></div>
-      <div data-help="bom-assembly"><AssemblyPreview board={board} onChange={onChange} fid={onChange ? fid : undefined} /></div>
+      <div id="bom-fab" className="jumpto" data-help="bom-fab"><FabExport board={board} step={step} go={go} onChange={onChange} onChecks={setPacked} /></div>
+      <div id="bom-order" className="jumpto" data-help="bom-order"><OrderLight onFacts={onFacts} board={board} go={go} onChange={onChange} simChecks={simChecks} current={current} files={files} suggestFiducials={onChange ? fid.suggest : undefined} editFields={onChange ? refs => open({ select: refs, filter: 'nolcsc', focus: 'lcsc', at: 'order' }) : undefined} /></div>
+      <div id="bom-assembly" className="jumpto" data-help="bom-assembly"><AssemblyPreview board={board} onChange={onChange} fid={onChange ? fid : undefined} /></div>
       <h2>Einzeldateien</h2>
       <div className="row">
         <button onClick={() => { setKicadMsg(null); void saveFile(`${board.name}_BOM_JLC.csv`, jlcBomCsv(board)).catch(notSaved) }}>BOM (CSV)</button>
@@ -111,7 +114,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
       {(kicad.approximated.length > 0 || kicad.missing.length > 0) && <details className="kicadrep"><summary>{[kicad.approximated.length ? `${kicad.approximated.length} angenähert` : '', kicad.missing.length ? `${kicad.missing.length} nicht enthalten` : ''].filter(Boolean).join(', ')}</summary><ul>{kicad.approximated.map((s, i) => <li key={'a' + i}>Angenähert: {s}</li>)}{kicad.missing.map((s, i) => <li key={'m' + i}>Nicht enthalten: {s}</li>)}</ul></details>}
       {kicadMsg && <p className={kicadMsg.ok ? 'hint ok' : 'hint warn'} role="status">{kicadMsg.text}</p>}
       {missing > 0 && <p className="hint">{missing} Position(en) haben noch keine LCSC-Teilenummer.</p>}
-      <h2>Stückliste <small>{count} Bauteile · {lines.length} Positionen{onChange && <> · <button className="link" data-help="sch-fields" onClick={() => open({ at: 'bom' })} title="Werte, Footprints, LCSC-Nummern und ‚nicht bestücken' in der Bauteiltabelle bearbeiten">Bearbeiten …</button></>}</small></h2>
+      <h2 id="bom-list" className="jumpto">Stückliste <small>{count} Bauteile · {lines.length} Positionen{onChange && <> · <button className="link" data-help="sch-fields" onClick={() => open({ at: 'bom' })} title="Werte, Footprints, LCSC-Nummern und ‚nicht bestücken' in der Bauteiltabelle bearbeiten">Bearbeiten …</button></>}</small></h2>
       {done?.at === 'bom' && <p className="hint ok">{done.text}</p>}
       <div className="bomsum" data-help="bom-prices">
         <div><span>Bauteile je Platine</span><b>{usd(price.perBoard)}</b></div>
@@ -166,7 +169,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
           <p className="hint">Dieselben Kriterien gelten für alle drei Fälle (Extended ersetzen, Nummer vorschlagen, günstiger tauschen). Verglichen: Widerstände (Wert, Baugröße, Toleranz ≤, Leistung ≥), Keramik- und Tantalkondensatoren (Wert, Baugröße, Nennspannung ≥, Dielektrikum C0G ≥ X7R ≥ X5R, nie Y5V; Tantal zusätzlich ESR), Spulen und Ferrite (Wert, Baugröße, Strom ≥, Gleichstromwiderstand ≤). Halbleiter, ICs und alles Übrige nur mit derselben Teilenummer im selben Gehäuse – gleichwertig nur beim selben Hersteller. Die Kenndaten stammen aus den Beschreibungen bei JLCPCB; Teiledaten des bisherigen Teils kommen mit der Online-Abfrage der Preise.</p>
         </>}
       </div>}
-      <FabComparePanel board={board} extended={price.extended} onChange={onChange} />
+      <div id="bom-fabs" className="jumpto" /><FabComparePanel board={board} extended={price.extended} onChange={onChange} />
       {dnp > 0 && <p className="hint">{dnp === 1 ? "1 Bauteil ist als ‚nicht bestücken' markiert und fehlt" : `${dnp} Bauteile sind als ‚nicht bestücken' markiert und fehlen`} in BOM und Bestückungsliste.</p>}
       {board.case && <div data-help="case">
         <h2>Gehäuse-Teile <small>Mechanik, nicht für die Bestückung{caseBom && <> · <button className="link" onClick={() => void saveFile(`${board.name}_Gehaeuse_Stueckliste.csv`, caseBomCsv(caseBom)).catch(notSaved)}>CSV</button></>}</small></h2>

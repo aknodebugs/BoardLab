@@ -32,6 +32,12 @@ const wrong = (b: Board) => misread(b, n => pinText(b, n)), done = (m: Mini) => 
   for (const [i, v] of ['Taster START', 'Taster STOPP', 'Taster'].entries()) m.part(`SW${i + 1}`, { x: 3, y: 5 + 7 * i }, [{ n: '1', x: 0, y: -1.7, net: `BTN${i + 1}` }, { n: '2', x: 0, y: 1.7, net: 'GND' }], { value: v, lib: 'Button_Switch_SMD:SW_SPST_B3U-1000P' })
   const b = done(m); ok(['START', 'STOPP', 'T3'].every(t => has(b, t)) && !wrong(b).length, 'Bedientaster mit ihrer Aufgabe, sonst mit Nummer')
 }
+{
+  const led = (nets: string[]) => { const m = new Mini(40, 30); nets.forEach((n, i) => { m.part(`D${i + 1}`, { x: 10, y: 6 + 8 * i }, [{ n: '1', x: 0, y: 0, net: 'GND' }, { n: '2', x: 1.6, y: 0, net: 'LED_A' + i }], { lib: 'LED_SMD:LED_0603_1608Metric' }); m.part(`R${i + 1}`, { x: 25, y: 6 + 8 * i }, [{ n: '1', x: 0, y: 0, net: 'LED_A' + i }, { n: '2', x: 1.6, y: 0, net: n }], { lib: 'Resistor_SMD:R_0603_1608Metric' }) }); return done(m) }
+  const b = led(['LED1', 'LED2', 'X7']), at = (t: string) => b.texts.find(x => x.auto && x.text === t)?.at
+  ok(Math.abs((at('LED1')?.y ?? 99) - 6) < 3 && Math.abs((at('LED2')?.y ?? 99) - 14) < 3 && !has(b, 'LED3'), 'Status-LEDs mit Nummer am richtigen Teil, unklare ohne Aufdruck')
+  ok(has(led(['LED1']), 'STATUS'), 'einzige Status-LED: STATUS')
+}
 const words = (t: string, n: number) => buttonWords(t, n).join(' ')
 ok(words('Band mit Start und Stopp Taster', 2) === 'START STOPP' && words('Waage, ein Taster für Tara', 1) === 'TARA' && words('Rolladen, Taster: auf, ab, stop', 3) === 'AUF AB STOPP', 'Wörter der Taster aus dem Wunsch')
 ok(words('Uhr mit ein Taster', 1) === 'T1' && words('Start und Stopp Taster', 3) === 'T1 T2 T3', 'kein Artikel als Name, bei anderer Zahl nur Nummern')
