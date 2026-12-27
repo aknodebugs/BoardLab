@@ -109,7 +109,7 @@ export function fabBlockerList(board: Board): FabBlocker[] {
   if (tiny) add('tiny-hole', `${tiny} ${tiny === 1 ? 'Bohrung ist' : 'Bohrungen sind'} in der Datei kleiner als 0,05 mm. So kleine Löcher gibt es nicht – die Lagen wären dort nicht verbunden. Bitte die Bohrung der Vias bzw. Pads eintragen.`)
   if (board.edited) {
     const shorts = checkLayout(board, 0.05).clashes.filter(c => c.short)
-    if (shorts.length) add('short', (shorts.length === 1 ? '1 Kurzschluss' : shorts.length + ' Kurzschlüsse') + ' nach Änderungen im Layout, z. B. ' + shorts[0].what + '. Im Schritt Layout beheben (dort lassen sich auch die Kupferflächen neu füllen).')
+    if (shorts.length) add('short', (shorts.length === 1 ? 'Eine Stelle' : shorts.length + ' Stellen') + ' mit Kurzschluss nach Änderungen im Layout, z. B. ' + shorts[0].what + '. Im Schritt Layout beheben (dort lassen sich auch die Kupferflächen neu füllen).')
   }
   return list
 }
