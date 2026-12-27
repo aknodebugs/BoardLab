@@ -62,7 +62,7 @@ function pinNames(board: Board, f: Footprint, d: Partial<PartData>, isGnd: (n: n
 /** Ausgangsspannung aus der Typenbezeichnung: 7805, K7805, 1117-3.3, „-5.0", „33" bei HT7333/XC6206P332. */
 export function fixedVout(value: string): number | undefined {
   const s = value.toUpperCase().replace(/\s+/g, '')
-  if (/AP63203|TPS630[03]1/.test(s)) return 3.3; if (/AP63205|TPS63002/.test(s)) return 5
+  if (/AP63203|TPS630[0-3]1/.test(s)) return 3.3; if (/AP63205|TPS63002/.test(s)) return 5
   let m = /^(\d{1,2})[.V,](\d{1,2})V?$/.exec(s); if (m) return parseFloat(`${m[1]}.${m[2]}`)
   m = /(?:^|[^0-9])(?:K)?7[89][LMS]?(05|06|08|09|10|12|15|18|24)(?!\d)/.exec(s); if (m) return (/79[LMS]?\d\d/.test(m[0]) ? -1 : 1) * +m[1]
   m = /(?:R-?|^)78E?(\d{1,2}(?:\.\d)?)-/.exec(s); if (m) return +m[1]

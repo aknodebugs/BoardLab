@@ -385,7 +385,9 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
       const is = want === 'V+' ? 'IN' : want === 'V-' ? 'GND' : pinRole(want) ?? want
       // „OUT" für OUT1 oder „E" für einen Kanalnamen ist kein Widerspruch, Masse oder Versorgung auf einem Signalpin schon
       if (want !== 'V+' && want !== 'V-' && !pinRole(want) && got !== 'GND' && !/^(VCC|VDD|V\+)$/i.test(raw!)) return
-      if (got !== is && !(want === 'K' && got === 'C')) bad.push(`Pin ${i + 1}${num !== String(i + 1) ? ` (Pad ${num})` : ''}: Symbol „${raw}", Bauteil ${want}`)
+      // Bei Treiberfeldern heißt der Masseanschluss auch „E" (gemeinsamer Emitter); COM ist dort die Kathode der Freilaufdioden, nicht Masse
+      const same = want === 'COM' ? /^COM/i.test(raw!.trim()) || got !== 'GND' : got === is || want === 'K' && got === 'C' || want === 'GND' && got === 'E' && d.cls === 'ic'
+      if (!same) bad.push(`Pin ${i + 1}${num !== String(i + 1) ? ` (Pad ${num})` : ''}: Symbol „${raw}", Bauteil ${want}`)
     })
     const src = `Bauteildatenbank ${d.mpn}, Gehäuse ${po.pkgName}: Pin 1–${po.pins.length} = ${po.pins.join(', ')}; ${po.src}`
     if (bad.length) add('error', 'pinout', `${p.f.ref} (${d.mpn}): Anschlussbelegung passt nicht zum Bauteil`, `${bad.join('; ')}. Das Schaltplansymbol verbindet die Pads anders, als das bestückte Bauteil sie belegt – die Platine funktioniert so nicht. Ein Symbol mit passender Pin-Reihenfolge wählen (z. B. Q_NMOS_GSD statt _GDS) oder das Bauteil aus der LCSC-Suche mit eigenem Symbol nehmen.`, src, [p.f.ref], p.f.at)

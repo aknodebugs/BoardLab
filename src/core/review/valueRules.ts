@@ -29,7 +29,7 @@ export const hertz = (v: number) => v >= 1e7 ? `${de(v / 1e6, 0)} MHz` : `${de(v
 export const par = (l: number[]) => 1 / l.reduce((s, r) => s + 1 / Math.max(r, 1e-3), 0)
 
 // ---------------------------------------------------------------- Tabellen
-const BQ = 'TI BQ2407x (SLUS810N)', T54 = 'TI TPS54360B (SNVSB93)', T63 = 'TI TPS63000/1/2 (SLVS520C)', AP = 'Diodes AP63200/1/3/5 (DS41326 Rev. 3)'
+const BQ = 'TI BQ2407x (SLUS810N)', T54 = 'TI TPS54360B (SNVSB93)', T63 = 'TI TPS63000/1/2 (SLVS520C)', T632 = 'TI TPS63020/21 (SLVS916I)', AP = 'Diodes AP63200/1/3/5 (DS41326 Rev. 3)'
 /** Schutzbausteine für eine Zelle, deren Ausgang mit High einschaltet: Dahinter gehören N-Kanal-MOSFETs */
 const CELL_GUARD: [RegExp, RegExp, string][] = [[/DW01/, /^(OD|OC)$/, les('DW01A', 'Tab. „Electrical Characteristics": OD und OC liegen eingeschaltet auf VCC, abgeschaltet auf Masse')]]
 /** Bauform: Gruppe → Muster im Footprintnamen. Verwandte Bauformen stehen in einer Gruppe, weil der Wert die Endung oft weglässt */
@@ -59,11 +59,13 @@ const BOOT: [RegExp, number, string][] = [
 ]
 /** Kondensatoren am Ein- und Ausgang laut Datenblatt */
 const REG_CAP: [RegExp, { inp?: number; out?: number }, string][] = [
-  [/AP6320[0135]/, { inp: 1e-5, out: 2.2e-5 }, les(AP, 'Kap. 11 und 12: Eingang mehr als 10 µF, Ausgang 22 bis 68 µF Keramik')], [/TPS6300[0-2]/, { inp: 4.7e-6, out: 1.5e-5 }, les(T63, 'Kap. 8.2.2.3: Eingang mindestens 4,7 µF, Ausgang 15 µF')], [/TPS54360/, { inp: 3e-6 }, les(T54, 'Kap. 8.2.2.6: Eingang mindestens 3 µF wirksam')]
+  [/AP6320[0135]/, { inp: 1e-5, out: 2.2e-5 }, les(AP, 'Kap. 11 und 12: Eingang mehr als 10 µF, Ausgang 22 bis 68 µF Keramik')], [/TPS6300[0-2]/, { inp: 4.7e-6, out: 1.5e-5 }, les(T63, 'Kap. 8.2.2.3: Eingang mindestens 4,7 µF, Ausgang 15 µF')],
+  [/TPS6302[01]/, { inp: 1e-5, out: 6.6e-5 }, gelesen(T632, 'Kap. 8.2.2.3 und 8.2.2.4: Eingang 10 µF, Ausgang dreimal 22 µF', '2026-12-27')], [/TPS54360/, { inp: 3e-6 }, les(T54, 'Kap. 8.2.2.6: Eingang mindestens 3 µF wirksam')]
 ]
 /** Feste und einstellbare Ausführungen: Referenz am Rückführpin bzw. feste Ausgangsspannung */
 const VERSION: { re: RegExp; fix?: number; vref?: number; src: string }[] = [
   { re: /TPS63000/, vref: 0.5, src: les(T63, '„Pin Functions": FB der einstellbaren Ausführung an einen Teiler; Tab. „Electrical Characteristics": VFB 495 bis 505 mV') }, { re: /TPS63001/, fix: 3.3, src: les(T63, '„Pin Functions": bei fester Spannung FB an VOUT') }, { re: /TPS63002/, fix: 5, src: les(T63, '„Pin Functions": bei fester Spannung FB an VOUT') },
+  { re: /TPS63020/, vref: 0.5, src: gelesen(T632, 'Kap. 8.2.3: einstellbar über Teiler zwischen VOUT, FB und GND, 500 mV an FB', '2026-12-27') }, { re: /TPS63021/, fix: 3.3, src: gelesen(T632, '„Pin Functions": bei fester Spannung FB an VOUT', '2026-12-27') },
   { re: /AP6320[01]/, vref: 0.8, src: les(AP, 'AP63200 und AP63201 einstellbar, Referenz 0,8 V') }, { re: /AP63203/, fix: 3.3, src: les(AP, 'AP63203 fest 3,3 V') }, { re: /AP63205/, fix: 5, src: les(AP, 'AP63205 fest 5 V') }
 ]
 /** Versorgungspin hinter einem Filterwiderstand: Strom des Pins und Widerstand der Musterschaltung */

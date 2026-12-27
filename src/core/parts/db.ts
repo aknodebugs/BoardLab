@@ -302,6 +302,7 @@ const SEEDS: Seed[] = [
   { mpn: 'LSM6DS3TR-C', re: /LSM6DS3/, cls: 'ic', desc: 'Lagesensor 6 Achsen, I²C/SPI', vccMin: 1.71, vccMax: 3.6, tjMax: 125, pTyp: 0.003 },
   { mpn: 'BQ24074', re: /BQ2407\d/, cls: 'ic', desc: 'Li-Ion-Laderegler mit Lastpfad', vccMin: 4.35, vccMax: 10.2, vPeak: 28, tjMax: 125, rthJA: 44.5 },
   { mpn: 'TPS63001', re: /TPS6300[0-2]/, cls: 'switcher', desc: 'Auf-/Abwärtsregler 0,8 A aus einer Zelle', vinMax: 5.5, ioutMax: 0.8, efficiency: 0.88, tjMax: 125, rthJA: 46.8 },
+  { mpn: 'TPS63020', re: /TPS6302[01]/, cls: 'switcher', desc: 'Auf-/Abwärtsregler 2 A aus einer Zelle', vinMax: 5.5, ioutMax: 2, efficiency: 0.9, tjMax: 125, rthJA: 41.8 },
   { mpn: 'DW01A', re: /DW01/, cls: 'ic', desc: 'Schutz für eine Lithium-Zelle', vccMax: 10, tjMax: 85, pTyp: 0.00002 },
   { mpn: 'AON7423', re: /AON7423/, cls: 'mosfet', desc: 'P-Kanal-MOSFET 20 V, 4,9 mΩ bei 2,5 V', vdsMax: 20, idMax: 28, rdsOn: 6.5, vgsDrive: 2.5, rthJA: 55, tjMax: 150 },
   { mpn: 'BME280', re: /BME280|BMP280|BME680/, cls: 'ic', desc: 'Umweltsensor I²C/SPI', vccMax: 3.6, tjMax: 85 },
@@ -355,6 +356,7 @@ const PINOUTS: Record<string, Pinout[]> = {
   AT24C: [po(SO8X, 'SO-8/TSSOP-8', 'A0 A1 A2 GND SDA SCL WP VCC', `Microchip AT24C01A…16A (0180Z1), Tab. „Pin Configurations" ${GEL}`)],
   W25Q: [po(SO8W, 'SO-8/WSON-8', 'CS DO WP GND DI CLK HOLD VCC', `Winbond W25Q, ${NICHT}`)], 'W25Q (1,8 V)': [po(SO8W, 'SO-8/WSON-8', 'CS DO WP GND DI CLK HOLD VCC', `Winbond W25Q, ${NICHT}`)],
   PC817: [po(P4, 'DIP-4/SMD-4', 'A K E C', `Sharp PC817, ${NICHT}`)],
+  TPS63020: [po(/SON-?14(?!\d)|DSJ/, 'VSON-14', 'VINA GND FB VOUT VOUT L2 L2 L1 L1 VIN VIN EN PS/SYNC PG', gelesen('TI TPS63020/21 (SLVS916I)', '„Pin Functions"', '2026-12-27'))],
   AP2112K: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], ME6211: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')],
   // aus den unter src genannten Datenblättern, „Pin Functions"
   TLV1117LV: [po(SOT223, 'SOT-223', 'GND OUT IN')], '78M05': [po(TO220, 'TO-220', 'IN GND OUT'), po(DPAK, 'DPAK', 'IN GND OUT')],

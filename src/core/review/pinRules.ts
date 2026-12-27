@@ -5,7 +5,7 @@ import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { netLeaf } from '../netNames'
 import { espChip, ESP_RULES, isMcuName, MCU_SPECS, mcuSpec, pinIs } from '../parts/mcuPins'
-import { NOT_READ } from '../parts/origin'
+import { gelesen, NOT_READ } from '../parts/origin'
 import { ohmOf } from '../parts/resolve'
 import { ADC, ADC_SRC, gpioOf } from './esp32'
 import { fetNets, isFet, limitCtx, prefix, show, type LimitCtx } from './derating'
@@ -60,6 +60,7 @@ const MODES: Mode[] = [
   { re: /INA219/, pin: /^A[01]$/, bad: 'open', i2c: true, say: 'Die Adresse ist damit nicht festgelegt; das Datenblatt kennt nur GND, VS, SDA und SCL.', todo: 'Den Pin an Masse oder VS legen.', src: les('TI INA219', 'Tab. 1 „INA219 Address Pins and Slave Addresses"') },
   { re: /BQ2407\d/, pin: /^CE$/, bad: 'high', say: 'CE auf High schaltet das Laden ab.', todo: 'CE an Masse legen.', src: BQ },
   { re: /TPS6300[0-2]/, pin: /^EN$/, bad: 'low', hard: true, say: 'Der Regler bleibt abgeschaltet.', todo: 'EN an die Eingangsspannung legen.', src: les('TI TPS63000/1/2 (SLVS520C)', '„Pin Functions": EN 1 = ein, 0 = aus') },
+  { re: /TPS6302[01]/, pin: /^EN$/, bad: 'low', hard: true, say: 'Der Regler bleibt abgeschaltet.', todo: 'EN an die Eingangsspannung legen.', src: gelesen('TI TPS63020/21 (SLVS916I)', '„Pin Functions": EN 1 = ein, 0 = aus, darf nicht offen bleiben', '2026-12-27') },
   { re: /74(AHCT|AHC|LVC|HCT|HC)1G125/, pin: /^(OE|1OE|~?OE)$|^1$/, bad: 'high', hard: true, say: 'Der Ausgang ist damit abgeschaltet (hochohmig), das Signal kommt nicht durch.', todo: 'OE an Masse legen.', src: les('TI SN74AHCT1G125', 'Tab. 7-1 „Function Table"') },
   { re: RS_CHIP, pin: /^DE$/, bad: 'low', say: 'Der Sender ist dauernd abgeschaltet, der Baustein empfängt nur.', todo: 'DE an einen Ausgang des Controllers legen.', src: DIR }, { re: RS_CHIP, pin: /^(N?RE|RE#|\/RE)$/, bad: 'high', say: 'Der Empfänger ist dauernd abgeschaltet.', todo: 'RE an DE oder an Masse legen.', src: DIR }
 ]

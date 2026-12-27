@@ -100,13 +100,14 @@ export interface RegulatorNets { inp?: number; out?: number; topo?: 'linear' | '
 export function regulatorNets(board: Board, f: Footprint, isGnd = (n: number) => railVoltage(board.nets[n]) === 0, roles = padRoles(board, f)): RegulatorNets | undefined {
   const seed = findSeed(f.value, f.props.LibRef ?? '', f.lib)
   // Unbekannter Typ: Ein Rückführpin mit Drossel am Schaltknoten verrät den Schaltregler auch ohne Eintrag in der Teileliste
-  const looks = () => /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) || [...roles.values()].some(r => FB_PIN.test(r)) && [...roles.values()].some(r => SW_ROLE.test(r))
+  const isBridge = [...roles.values()].includes('L1') && [...roles.values()].includes('L2')   // Auf-/Abwärtsregler: Drossel zwischen zwei Schaltknoten
+  const looks = () => /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) || [...roles.values()].some(r => FB_PIN.test(r)) && ([...roles.values()].some(r => SW_ROLE.test(r)) || isBridge)
   if (seed ? seed.cls !== 'ldo' && seed.cls !== 'switcher' : !looks()) return undefined
   const pick = (re: RegExp) => [...new Set(f.pads.filter(x => x.net && !isGnd(x.net) && re.test(roles.get(x.num) ?? '')).map(x => x.net))], one = (l: number[]) => l.length === 1 ? l[0] : undefined
   const v = seed?.vout ?? regulatorOut(f.value) ?? regulatorOut(f.props.LibRef ?? ''), swPin = one(pick(SW_ROLE))
   // regulator.ts liest Anschlussnamen vom Pad: die Pinnamen der Platinendatei an die Stelle der Nummer setzen
   const g = f.pads.some(x => x.pin) ? { ...f, pads: f.pads.map(x => x.pin && /^[A-Z]{2,}/i.test(cleanPin(x.pin)) ? { ...x, num: cleanPin(x.pin) } : x) } : f
-  const x = regulatorOf(board, g, { cls: swPin !== undefined ? 'switcher' : 'ldo', desc: '', ...seed, ...(v !== undefined ? { vout: v } : {}) }, isGnd)
+  const x = regulatorOf(board, g, { cls: swPin !== undefined || isBridge ? 'switcher' : 'ldo', desc: isBridge ? 'Auf-/Abwärtsregler' : '', ...seed, ...(v !== undefined ? { vout: v } : {}) }, isGnd)
   if ('why' in x) return { inp: one(pick(/^(IN|VIN|VI|INPUT|PVIN)$/)), out: one(pick(/^(OUT|VOUT|VO|OUTPUT)$/)), sw: swPin, v }
   const coil = x.coil ? board.footprints.find(q => q.ref === x.coil!.replace(/^Drossel /, '')) : undefined, far = x.topo === 'boost' ? x.inp : x.out
   return { inp: x.inp, out: x.out, topo: x.topo, sw: coil?.pads.find(q => q.net && q.net !== far)?.net ?? swPin, v: /^Netzname/.test(x.vsetFrom) ? undefined : x.vset }
