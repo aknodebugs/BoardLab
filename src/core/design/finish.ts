@@ -308,16 +308,19 @@ function ledWord(b: Board, f: Footprint, status: number): string {
   return ''
 }
 /** Zuletzt und nur auf freie Stellen: Anschlüsse und Bezeichner gehen vor */
-function ledTexts(b0: Board): Board {
-  let b = b0; const leds = b0.footprints.filter(f => /^LED_|:LED/i.test(f.lib)), status = b0.nets.filter(n => /^LED\d+$/.test(bare(n))).length
+function ledTexts(b0: Board, rep: FinishReport): Board {
+  let b = b0; const leds = b0.footprints.filter(f => !f.dnp && /^LED_|:LED/i.test(f.lib)), status = b0.nets.filter(n => /^LED\d+$/.test(bare(n))).length
+  const gap = (p: ReturnType<typeof fpBox>, q: ReturnType<typeof fpBox>) => Math.hypot(Math.max(0, p.minX - q.maxX, q.minX - p.maxX), Math.max(0, p.minY - q.maxY, q.minY - p.maxY))
   for (const f of leds) {
     const w = ledWord(b0, f, status); if (!w) continue
     const layer = f.side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, f.side), box = fpBox(f), c = { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 }
     const t = [0, 90].flatMap(rot => [0.3, 0.7].flatMap(g => (['top', 'bottom', 'left', 'right'] as const).map(s => {
       const q = textBox(text(w, { x: 0, y: 0 }, 0.8, layer, rot)), hw = (q.maxX - q.minX) / 2, hh = (q.maxY - q.minY) / 2
       return text(w, s === 'top' ? { x: c.x, y: box.minY - g - hh } : s === 'bottom' ? { x: c.x, y: box.maxY + g + hh } : { x: s === 'left' ? box.minX - g - hw : box.maxX + g + hw, y: c.y }, 0.8, layer, rot)
-    }))).find(t => ob.free(textBox(t), f.ref) && !ob.between(f.ref, box, textBox(t)))
-    if (t) b = { ...b, texts: [...b.texts, t], edited: true }
+    })))
+      // näher an einer anderen LED stünde das Wort bei der falschen
+      .find(t => ob.free(textBox(t), f.ref) && !ob.between(f.ref, box, textBox(t)) && !leds.some(o => o !== f && o.side === f.side && gap(textBox(t), fpBox(o)) < gap(textBox(t), box) + 0.2))
+    if (t) { b = { ...b, texts: [...b.texts, t], edited: true }; rep.texts.push(`${f.ref}: ${w}`) } else rep.missing.push(`${f.ref}: kein Platz für ${w}`)
   }
   return b
 }
@@ -371,7 +374,7 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
     b = socketTexts(terminalTexts(b, rep), rep)
     const bodies: SideBox[] = b.footprints.map((f, fp) => ({ ...solid(f), side: f.side, fp }))
     b = slantRefs(arrangeRefs(b, undefined, bodies).board, rep)
-    b = ledTexts(frontText(b, rep))
+    b = ledTexts(frontText(b, rep), rep)
     // Prüfpunkte mit ihrem Netz beschriften
     for (const f of b.footprints.filter(f => f.role === 'test' && f.props.Auto === 'finish')) {
       const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side), t0 = pinText(b, f.pads[0].net), p = textBox(text(t0, { x: 0, y: 0 }, 0.8, layer)), w = (p.maxX - p.minX) / 2
