@@ -1096,7 +1096,7 @@ export const TOPICS: HelpTopic[] = [
         'Liegt unter der Bahn keine Kupferfläche, das Häkchen **Unter der Bahn liegt keine Kupferfläche** setzen. BoardLab rechnet dann auch nach den Messungen der IPC-2152 und nimmt die größere Breite.'
       ] },
       { h: 'Via' },
-      { p: '**Bohrung** und Wanddicke eintragen. Der Rechner zeigt, was ein Via dauerhaft trägt und wie viele du für deinen Strom brauchst.' },
+      { p: '**Bohrung** und Wanddicke eintragen. Der Rechner zeigt, was ein Via dauerhaft trägt und wie viele du für deinen Strom brauchst. Vorbelegt ist die Wanddicke, die für diese Platine gilt.' },
       { h: 'Impedanz' },
       { steps: [
         'Den **Lagenaufbau** wählen, bei vier und sechs Lagen die Aufbauten von JLCPCB.',
@@ -1110,10 +1110,11 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**Spannung** eintragen, bei Wechselspannung den Haken setzen. Die Tabelle zeigt den Mindestabstand für Bahnen ohne Lack, blanke Pads und Anschlüsse, Lötstopplack, Schutzlack, Innenlagen und große Höhe. Ein Klick wählt die Zeile.',
         'Für blanke Pads gilt mehr als für Bahnen unter Lack: bei 24 V zum Beispiel 0,25 mm. Unter Lötstopplack verlangt die neuere Ausgabe C von 2023 bei 230 V Wechselspannung 1,6 mm. Diese Spalte stützt sich auf eine Zweitquelle, die Norm selbst lag nicht vor.',
-        'Bei Netzspannung stehen darunter Kriech- und Luftstrecke für Basis- und verstärkte Isolierung: Gerät mit Stecker an 230 V Kriechstrecke 2,5 / 5,0 mm und Luftstrecke 1,5 / 3,0 mm. Fest angeschlossen, zum Beispiel im Schaltschrank, 3,0 / 5,5 mm für beide. Zwischen Außenleitern mit 400 V beträgt die Kriechstrecke 4,0 / 8,0 mm. Das gilt für FR4, Verschmutzungsgrad 2, bis 2000 m Höhe.'
+        'Bei Netzspannung stehen darunter Kriech- und Luftstrecke für Basis- und verstärkte Isolierung: Gerät mit Stecker an 230 V Kriechstrecke 2,5 / 5,0 mm und Luftstrecke 1,5 / 3,0 mm. Fest angeschlossen, zum Beispiel im Schaltschrank, 3,0 / 5,5 mm für beide. Zwischen Außenleitern mit 400 V beträgt die Kriechstrecke 4,0 / 8,0 mm. Das gilt für FR4, Verschmutzungsgrad 2, bis 2000 m Höhe.',
+        'Als Regel übernimmt BoardLab bei Netzspannung mindestens die Kriechstrecke. **verstärkt** gilt, wenn die andere Seite berührbar ist, sonst reicht **Basisisolierung**. Gleichspannung bis 120 V zählt noch als Kleinspannung; ihre Netzklasse heißt nach der Spannung.'
       ] },
       { h: 'E-Reihen und Spannungsteiler' },
-      { p: 'Unter **E-Reihen** einen Wert wie `4k7` eintragen, der Rechner nennt den nächsten Normwert darunter und darüber. Unter **Teiler** stehen passende Paare R1 und R2 mit Abweichung und Querstrom, auch für die Rückführung eines Reglers.' },
+      { p: 'Unter **E-Reihen** einen Wert wie `4k7` eintragen, der Rechner nennt den nächsten Normwert darunter und darüber. Unter **Teiler** stehen passende Paare R1 und R2 mit Abweichung und Querstrom, auch für die Rückführung eines Reglers. Auch sehr ungleiche Teilungen wie 400 V auf 2,5 V gehen. Trifft kein Paar das Ziel oder wird der Teiler warm, steht das darunter.' },
       { h: 'Als Regel übernehmen' },
       { p: 'Ziel wählen: ein Netz, eine Netzklasse oder die Grundregel. Die Liste zeigt vorher, was sich ändert. **Regelprüfung vorher/nachher** zählt die Befunde. Strg+Z im Layout macht es rückgängig.' },
       { p: 'Quellen: IPC-2221A und IPC-2221C (Strom und Abstand), IPC-2152 (Messungen an Bahnen), IEC 60664-1 (Kriech- und Luftstrecken), IEC 60063 (E-Reihen), Lagenaufbauten von JLCPCB.' }

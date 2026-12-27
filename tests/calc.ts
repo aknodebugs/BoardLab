@@ -6,8 +6,10 @@ import { viaCurrent } from '../src/core/current/ampacity'
 import { noPlaneBasis, widthNoPlane } from '../src/core/calc/noPlane'
 import { ipc2152Rise } from '../src/core/checks'
 import { lineZ, microstrip, pairFormula, pairZ, stripline, striplineCohn, striplineIpc, striplineSym, widthFor, z01, type LineGeom } from '../src/core/calc/impedance'
-import { decadeValues, dividerOut, E_VALUES, findDivider, formatOhm, nearestE } from '../src/core/calc/eseries'
-import { mainsAdvice, peakOf, spacingFor, SPACING_COLS } from '../src/core/calc/clearance'
+import { si } from '../src/core/circuit/measure'
+import { fmtValue } from '../src/core/circuit/values'
+import { decadeValues, dividerNotes, dividerOut, E_VALUES, findDivider, formatOhm, nearestE } from '../src/core/calc/eseries'
+import { mainsAdvice, mainsSpacing, peakOf, spacingFor, SPACING_COLS } from '../src/core/calc/clearance'
 import { allowedTargets, applyCalc, drcDelta, removePair, upsertClass } from '../src/core/calc/apply'
 import { setStackupTool } from '../src/mcp/calc'
 import { isPlane, layerRole, lineGeometry, setStackup, stackupChoices, stackupOf } from '../src/core/stackup'
@@ -176,6 +178,12 @@ console.log('E-Reihen')
   ok(nearestE(9500, 'E12').value === 10000 && nearestE(2900, 'E6').value === 3300 && nearestE(3900, 'E6').value === 3300 && nearestE(0.47, 'E12').value === 0.47, 'über Dekadengrenzen, logarithmisch, kleine Werte exakt')
   ok(E_VALUES.E96.every((v, i) => Math.round(100 * 10 ** (i / 96)) === Math.round(v * 100)) && E_VALUES.E48.every((v, i) => Math.round(100 * 10 ** (i / 48)) === Math.round(v * 100)), 'E96 und E48 folgen 10^(i/n) mit drei Stellen')
   ok(E_VALUES.E24.length === 24 && [2.7, 3.0, 3.3, 4.7, 8.2].every(v => E_VALUES.E24.includes(v)) && E_VALUES.E6.join() === '1,1.5,2.2,3.3,4.7,6.8', 'E24 mit 2,7 / 3,0 / 3,3 / 4,7 / 8,2; E6 stimmt')
+  ok(formatOhm(999.9) === '1 kΩ' && formatOhm(999900) === '1 MΩ' && formatOhm(998) === '998 Ω' && si(0.9999, 'V') === '1 V' && si(999.95, 'V') === '1 kV' && si(0.0012, 'A') === '1,2 mA' && fmtValue(999.96, 'Ω') === '1 kΩ', 'gerundete Werte tragen die passende Einheit: 999,9 Ω sind 1 kΩ')
+  // alle Normwertpaare durchprobiert: 400 V → 2,5 V mit E96 geht auf 0,11 %, 325 V → 1 V mit E24 auf 0,15 %
+  const brute = (ratio: number, series: 'E24' | 'E96') => { let b = 9; for (const m1 of E_VALUES[series]) for (const m2 of E_VALUES[series]) for (let d = -6; d <= 6; d++) { const q = m2 * 10 ** d; b = Math.min(b, Math.abs(q / (m1 + q) / ratio - 1)) } return b }
+  for (const [ratio, series] of [[2.5 / 400, 'E96'], [1 / 325, 'E24'], [0.999, 'E24'], [0.5, 'E12' as 'E24'], [3.3 / 5, 'E24']] as const) { const h = findDivider({ ratio, series, sum: 20e3 }), b = brute(ratio, series); ok(h.length > 0 && Math.abs(Math.abs(h[0].err) - b) < 1e-9 && h.every(x => x.r1 >= 10 && x.r2 >= 10), `Teiler ${ratio.toPrecision(3)} (${series}): bester Vorschlag ${formatOhm(h[0]?.r1)}/${formatOhm(h[0]?.r2)} mit ${(100 * h[0]?.err).toFixed(3)} %, so gut wie Durchprobieren`) }
+  ok(/geht dieses Verhältnis nicht/.test(dividerNotes(findDivider({ ratio: 1e-7, series: 'E24', sum: 20e3 }), 400)[0]) && /geht dieses Verhältnis nicht/.test(dividerNotes([], 400)[0]), 'unerreichbares Verhältnis: Hinweis statt stiller Abweichung')
+  ok(dividerNotes(findDivider({ ratio: 3.3 / 5, series: 'E24', sum: 20e3 }), 5).length === 0 && /7,9 W|8 W|8,\d W/.test(dividerNotes(findDivider({ ratio: 2.5 / 400, series: 'E96', sum: 20e3 }), 400).join()), '400 V an 20 kΩ: Hinweis auf rund 8 W Verlust')
   ok(formatOhm(5100) === '5,1 kΩ' && formatOhm(4990) === '4,99 kΩ' && formatOhm(470) === '470 Ω' && formatOhm(1e6) === '1 MΩ', `Anzeige: ${formatOhm(5100)}, ${formatOhm(4990)}, ${formatOhm(470)}, ${formatOhm(1e6)}`)
   ok(parseOhms('4k7') === 4700 && parseOhms('5,1 k') === 5100 && parseOhms('5000') === 5000, 'Eingabe 4k7, 5,1 k, 5000')
   ok(decadeValues(5000, 'E12').join() === '1000,1200,1500,1800,2200,2700,3300,3900,4700,5600,6800,8200' && decadeValues(13000, 'E96').includes(13700), 'Werte der Dekade ohne Gleitkomma-Rest')
@@ -224,6 +232,10 @@ console.log('Abstand nach Spannung (IPC-2221A Tab. 6-1)')
   const h = mainsAdvice(400, true), g = mainsAdvice(325, false), x = mainsAdvice(690, true)
   ok(mainsAdvice(24, false).length === 0 && /für 400 V.*4,0 mm.*8,0 mm.*1,5\/3,0 mm/.test(h[0]) && /4,0\/8,0 mm, Luftstrecke 3,0\/5,5 mm/.test(h[1]), '24 V: nichts; 400 V zwischen Außenleitern: Kriechstrecke 4,0/8,0 mm statt der Werte für 250 V')
   ok(/3,3 mm.*6,5 mm/.test(g[0]) && /6,9 mm.*13,8 mm.*3,0\/5,5 mm/.test(x[0]) && /5,5\/8,0 mm/.test(x[1]), 'Zwischenkreis 325 V Gleichspannung 3,3/6,5 mm; 690 V: 6,9/13,8 mm und Luftstrecke eine Stufe höher')
+  // Tab. F.1, Zeile 1000 V: 6 kV (II) und 8 kV (III); Tab. F.2: 5,5/8,0 mm und 8,0/14 mm
+  const k = mainsAdvice(1000, true), s2 = mainsSpacing(1000, true, 2)!, s3 = mainsSpacing(1000, true, 3)!
+  ok(/Luftstrecke 5,5\/8,0 mm/.test(k[0]) && /Luftstrecke 8,0\/14,0 mm/.test(k[1]) && s2.air.join() === '5.5,8' && s3.air.join() === '8,14' && s2.creep.join() === '10,20', '1000 V Wechselspannung: Luftstrecke 5,5/8,0 mm (II) und 8,0/14,0 mm (III)')
+  ok(mainsSpacing(230, true, 2)!.creep.join() === '2.5,5' && mainsSpacing(60, false, 2) === undefined && mainsSpacing(48, true, 2) === undefined && mainsSpacing(1500, false, 2) === undefined, '230 V: Regel mit 2,5 bzw. 5,0 mm; 60 V Gleichspannung ist keine Netzspannung')
   ok(mainsAdvice(1500, false).length === 1 && !/\d,\d mm/.test(mainsAdvice(1500, false)[0]), 'über 1000 V: keine Zahl, Verweis auf die Norm')
   // Tab. 6-1 Spalte A6 (Anschlüsse ohne Lack) und Ausgabe C, Spalte B4 (Lötstopplack)
   ok(spacingFor(12, 'A6') === 0.13 && spacingFor(24, 'A6') === 0.25 && spacingFor(48, 'A6') === 0.4 && spacingFor(p, 'A6') === 1.5, '24 V: blanke Pads 0,25 mm, nicht 0,1 mm wie blanke Bahnen')

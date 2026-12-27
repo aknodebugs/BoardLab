@@ -42,7 +42,7 @@ const de = (v: number) => String(+v.toPrecision(4)).replace('.', ',')
 
 /** Zahl mit SI-Vorsatz und deutschem Komma („4,7 kΩ"). */
 export function fmtValue(v: number, unit: string): string {
-  const a = Math.abs(v)
+  const a = Math.abs(+v.toPrecision(4)) // gerundet, damit aus 999,96 Ω nicht „1000 Ω" wird
   if (!a) return `0 ${unit}`
   const [f, p] = a >= 1e9 ? [1e9, 'G'] : a >= 1e6 ? [1e6, 'M'] : a >= 1e3 ? [1e3, 'k'] : a >= 1 ? [1, ''] : a >= 1e-3 ? [1e-3, 'm'] : a >= 1e-6 ? [1e-6, 'µ'] : a >= 1e-9 ? [1e-9, 'n'] : [1e-12, 'p']
   return `${de(v / (f as number))} ${p}${unit}`

@@ -5,7 +5,7 @@ import { setOuterCopper, thickCopper, thickExtra } from '../core/edit/rings'
 import { trackCalc, traceCopper, viaCalc } from '../core/calc/trace'
 import { lineZ, pairZ, widthFor, type LineGeom } from '../core/calc/impedance'
 import { peakOf, spacingAll, mainsAdvice, IPC2221_SPACING, type SpacingCol } from '../core/calc/clearance'
-import { dividerOut, findDivider, formatOhm, nearestE, SERIES_NAMES, type ESeries } from '../core/calc/eseries'
+import { dividerNotes, dividerOut, findDivider, formatOhm, nearestE, SERIES_NAMES, type ESeries } from '../core/calc/eseries'
 import { applyCalc, removePair } from '../core/calc/apply'
 import { ETCH_RATIO, lineGeometry, setStackup, stackupOf, STACKUPS, type Dielectric } from '../core/stackup'
 import type { Basis } from '../core/calc/basis'
@@ -144,17 +144,17 @@ export function calcResistors(a: CalcResistorsArgs) {
     const n = nearestE(v, series)
     return { series, value_ohm: v, nearest_ohm: n.value, nearest: formatOhm(n.value), error_percent: r(n.err * 100, 2), below_ohm: n.below, above_ohm: n.above }
   }
-  const n = Math.max(1, Math.min(20, a.count ?? 5))
+  const n = Math.max(1, Math.min(20, a.count ?? 5)), noted = (hits: Parameters<typeof dividerNotes>[0], u: number) => { const l = dividerNotes(hits, u); return l.length ? { notes: l } : {} }
   if (a.vref && a.vin && a.vout) throw new Error('Entweder vin + vout (Spannungsteiler) oder vref + vout (Regler-Rückführung) angeben, nicht beides.')
   if (a.vref && a.vout) {
     if (!(a.vout > a.vref)) throw new Error('Bei der Rückführung muss vout größer als vref sein.')
     const hits = findDivider({ ratio: a.vref / a.vout, series, sum: a.sum_ohm ?? 100e3, n })
-    return { series, mode: 'feedback', formula: 'Vout = Vref · (1 + R1/R2); R1 oben (Ausgang → FB), R2 unten (FB → GND)', hits: hits.map(h => ({ r1_ohm: h.r1, r2_ohm: h.r2, r1: formatOhm(h.r1), r2: formatOhm(h.r2), vout: r(a.vref! / h.ratio, 4), error_percent: r((1 / (1 + h.err) - 1) * 100, 3), current_ua: r(a.vref! / h.ratio / h.sum * 1e6, 2) })) }
+    return { series, mode: 'feedback', formula: 'Vout = Vref · (1 + R1/R2); R1 oben (Ausgang → FB), R2 unten (FB → GND)', hits: hits.map(h => ({ r1_ohm: h.r1, r2_ohm: h.r2, r1: formatOhm(h.r1), r2: formatOhm(h.r2), vout: r(a.vref! / h.ratio, 4), error_percent: r((1 / (1 + h.err) - 1) * 100, 3), current_ua: r(a.vref! / h.ratio / h.sum * 1e6, 2) })), ...noted(hits, a.vout) }
   }
   if (a.vin && a.vout !== undefined) {
     if (!(a.vout > 0 && a.vout < a.vin)) throw new Error('Beim Spannungsteiler muss 0 < vout < vin sein.')
     const hits = findDivider({ ratio: a.vout / a.vin, series, sum: a.sum_ohm ?? 20e3, n })
-    return { series, mode: 'divider', formula: 'Vout = Vin · R2/(R1 + R2); R1 oben, R2 unten', hits: hits.map(h => ({ r1_ohm: h.r1, r2_ohm: h.r2, r1: formatOhm(h.r1), r2: formatOhm(h.r2), vout: r(dividerOut(a.vin!, h.r1, h.r2).vout, 4), error_percent: r(h.err * 100, 3), current_ma: r(a.vin! / h.sum * 1000, 4) })) }
+    return { series, mode: 'divider', formula: 'Vout = Vin · R2/(R1 + R2); R1 oben, R2 unten', hits: hits.map(h => ({ r1_ohm: h.r1, r2_ohm: h.r2, r1: formatOhm(h.r1), r2: formatOhm(h.r2), vout: r(dividerOut(a.vin!, h.r1, h.r2).vout, 4), error_percent: r(h.err * 100, 3), current_ma: r(a.vin! / h.sum * 1000, 4) })), ...noted(hits, a.vin) }
   }
   throw new Error('value (nächster Normwert), vin + vout (Spannungsteiler) oder vref + vout (Regler-Rückführung) angeben.')
 }
