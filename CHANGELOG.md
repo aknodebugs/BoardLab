@@ -3,7 +3,7 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
-## 0.10.1 (in Arbeit)
+## 0.10.1
 
 ### Neu
 - **Google Antigravity verbinden:** ein Klick auf „Verbinden“ genügt, wie bei Claude. Der Eintrag gilt für das Programm, die IDE und die Kommandozeile; andere Einträge bleiben, die alte Datei wird gesichert.
