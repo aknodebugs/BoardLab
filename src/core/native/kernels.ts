@@ -18,7 +18,7 @@ export interface KernelExports {
 }
 
 let ex: KernelExports | null | undefined
-const g = globalThis as { BOARDLAB_NO_WASM?: boolean; process?: { env?: Record<string, string | undefined> }; window?: unknown; document?: unknown }
+const g = globalThis as { BOARDLAB_NO_WASM?: boolean; process?: { env?: Record<string, string | undefined>; versions?: { electron?: string } }; window?: unknown; document?: unknown }
 const disabled = () => !!g.BOARDLAB_NO_WASM || g.process?.env?.BOARDLAB_NO_WASM === '1'
 const mainThread = () => typeof g.window !== 'undefined' && typeof g.document !== 'undefined'
 
@@ -35,7 +35,8 @@ export function kernels(): KernelExports | null {
   if (mainThread()) return null // noch nicht asynchron geladen
   // Node: gleich optimiert übersetzen. Sonst übersetzt V8 im Hintergrund nach (Tier-up) – endet der Prozess währenddessen
   // mit process.exit, bricht Node unter Windows mit einem libuv-Fehler ab (Rückgabe 0xC0000409).
-  try { (g.process as { getBuiltinModule?: (m: string) => { setFlagsFromString(s: string): void } } | undefined)?.getBuiltinModule?.('v8')?.setFlagsFromString('--no-liftoff') } catch { /* nur ein Tempo-/Stabilitätshinweis */ }
+  // Nicht in Electron: Dort stürzt ab Version 45 nach dem Umschalten das ganze Programm bei der nächsten größeren Rechnung ab.
+  if (!g.process?.versions?.electron) try { (g.process as { getBuiltinModule?: (m: string) => { setFlagsFromString(s: string): void } } | undefined)?.getBuiltinModule?.('v8')?.setFlagsFromString('--no-liftoff') } catch { /* nur ein Tempo-/Stabilitätshinweis */ }
   try { ex = { ...new WebAssembly.Instance(new WebAssembly.Module(bytes() as BufferSource), {}).exports } as unknown as KernelExports } catch { ex = null }
   return ex
 }

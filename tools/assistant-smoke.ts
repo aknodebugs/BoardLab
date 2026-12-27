@@ -2,7 +2,7 @@
 // startet BoardLab, liest den Anmeldestand, lädt die Demo und ruft die Live-Werkzeuge so auf, wie Claude Code es tut.
 //   npx electron-vite build && npx tsx tools/assistant-smoke.ts [bild.png]
 import { spawn } from 'node:child_process'
-import { mkdtempSync, readFileSync, writeFileSync, existsSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, writeFileSync, existsSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve, dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -75,7 +75,7 @@ try {
   ok(!r.err && typeof JSON.parse(r.text).parts === 'number', 'renumber_refs (Vorschau) antwortet')
   console.log('Automatische Sicherung')
   await sleep(5000)
-  const saved = join(data, 'sicherung', 'stand.boardlab')
+  const dir = join(data, 'sicherung'), saved = join(dir, (existsSync(dir) ? readdirSync(dir) : []).find(f => /\.boardlab$/.test(f)) ?? 'fehlt')
   ok(existsSync(saved) && /"boardlab"/.test(readFileSync(saved, 'utf8').slice(0, 40)), 'ungespeicherter Stand liegt nach wenigen Sekunden als Sicherung im Benutzerordner')
   ok(await js<boolean>(`return !!document.querySelector('.boardname i.dirty')`), 'Punkt am Projektnamen zeigt ungespeicherte Änderungen')
   const bk = await js<{ name: string } | null>(`const b = await window.boardlab.backup.read(); return b && { name: b.name }`)
