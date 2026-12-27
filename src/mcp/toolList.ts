@@ -34,6 +34,11 @@ function slim(s: Schema): Schema {
     else if (k === 'anyOf') out.anyOf = (v as Schema[]).map(slim)
     else out[k] = v
   }
+  // Gemini (Antigravity) lehnt die ganze Liste ab, wenn eine Auswahl Zahlen enthält oder eine Angabe mehrere Arten zugleich nennt
+  if (out.enum?.some(x => typeof x !== 'string')) { out.description = [out.description, `möglich: ${out.enum.join(', ')}`].filter(Boolean).join('; '); delete out.enum }
+  if ('const' in out) { const c = out.const; delete out.const; out.type ??= typeof c; if (typeof c === 'string' && c) out.enum = [c]; else out.description ??= c === '' ? 'leer' : String(c) }
+  const kinds: unknown = out.type
+  if (Array.isArray(kinds)) { delete out.type; out.anyOf = kinds.map(type => ({ type: String(type) })) }
   return out
 }
 

@@ -33,7 +33,22 @@ ok(JSON.stringify(live.tools).length < 45_000 && live.tools.length > 60, `im Fen
 ok(!list.includes('¦'), 'kein Trennzeichen in der Liste')
 ok(short('Breite¦ in mm, Standard 80') === 'Breite' && full('Breite¦ in mm, Standard 80') === 'Breite in mm, Standard 80' && full('kurz¦¦ganz anders') === 'ganz anders' && short('¦nur Hilfe') === '', 'kurz und ausführlich aus einem Text')
 const lost = tools.filter(t => /"(maximum|minimum|pattern|\$schema)"/.test(JSON.stringify(t)))
-ok(!lost.length && JSON.stringify(one('set_layers').inputSchema).includes('"enum":[1,2,4,6]'), 'Grenzen stehen nicht in der Liste, feste Zahlen als Auswahl')
+ok(!lost.length && JSON.stringify(one('set_layers').inputSchema).includes('möglich: 1, 2, 4, 6'), 'Grenzen stehen nicht in der Liste, feste Zahlen in der Beschreibung')
+{
+  // Gemini (Antigravity) weist die ganze Liste ab, wenn eine Angabe davon abweicht
+  const odd: string[] = [], look = (s: unknown, at: string): void => {
+    if (!s || typeof s !== 'object') return
+    const o = s as Record<string, unknown>
+    if (Array.isArray(o.enum) && o.enum.some(x => typeof x !== 'string')) odd.push(at + ' enum')
+    if (Array.isArray(o.type)) odd.push(at + ' type')
+    if (o.type === 'array' && !o.items) odd.push(at + ' items')
+    for (const k of ['const', 'oneOf', 'allOf', '$ref', 'prefixItems']) if (k in o) odd.push(`${at} ${k}`)
+    for (const [k, v] of Object.entries((o.properties ?? {}) as object)) look(v, `${at}.${k}`)
+    look(o.items, at + '[]'); if (Array.isArray(o.anyOf)) o.anyOf.forEach((x, i) => look(x, `${at}|${i}`))
+  }
+  for (const x of [...tools, ...live.tools]) look(x.inputSchema, x.name)
+  ok(!odd.length, `Angaben sind auch für Gemini lesbar${odd.length ? ': ' + odd.join(', ') : ''}`)
+}
 
 const folded = tools.filter(t => JSON.stringify(t).includes('▸')), points = JSON.stringify(one('thermal_compare').inputSchema)
 ok(!folded.length && /"points":\{"type":"array","items":\{"type":"object"\},"description":"je Messpunkt temp_c/.test(points), 'lange Unterlisten stehen zusammengefasst da, ihre Felder nennt der Kurztext')

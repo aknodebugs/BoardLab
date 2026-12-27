@@ -3,6 +3,17 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.10.1 (in Arbeit)
+
+### Neu
+- **Google Antigravity verbinden:** ein Klick auf „Verbinden“ genügt, wie bei Claude. Der Eintrag gilt für das Programm, die IDE und die Kommandozeile; andere Einträge bleiben, die alte Datei wird gesichert.
+- **Andere Programme mit MCP,** zum Beispiel Cursor: „Eintrag kopieren“ legt den fertigen Abschnitt in die Zwischenablage.
+- **Leichter zu finden:** „KI verbinden (MCP)“ steht auf der Startseite, im Assistenten und unter Strg+K.
+- Die Leiste nennt das Programm, das gerade mitarbeitet.
+
+### Behoben
+- Einige Werkzeuge waren so beschrieben, dass Gemini-Modelle sie ablehnen konnten.
+
 ## 0.10.0
 
 Enthält auch alles, was für 0.9.0 vorgesehen war; diese Version ist nicht erschienen.

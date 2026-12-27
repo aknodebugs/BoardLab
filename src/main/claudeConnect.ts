@@ -1,9 +1,9 @@
-// „Mit Claude verbinden": trägt BoardLab als MCP-Server in die Claude-Desktop-App und in Claude Code ein, zeigt den Stand,
+// „KI verbinden (MCP)": trägt BoardLab als MCP-Server in die Claude-Desktop-App, in Claude Code und in Antigravity ein, zeigt den Stand,
 // prüft die Verbindung und nimmt den Eintrag wieder heraus. Reines Node ohne Electron, damit es sich mit erfundenen
 // Profilordnern testen lässt (tests/claudeConnect.ts); die Anbindung an das Fenster steht in claudeIpc.ts.
 //
 // Grundsätze:
-//  – In den Einstellungen von Claude wird nur der Eintrag „boardlab" angefasst. Alles andere bleibt Zeichen für Zeichen stehen
+//  – In den Einstellungen dieser Programme wird nur der Eintrag „boardlab" angefasst. Alles andere bleibt Zeichen für Zeichen stehen
 //    (der Text wird bearbeitet, nicht neu geschrieben); vor jeder Änderung liegt die alte Datei mit Datum daneben.
 //  – Ist die Datei kein gültiges JSON, wird nichts geschrieben, sondern gesagt, wo der Fehler steckt.
 //  – Ein vorhandener Eintrag wird nur ersetzt, wenn der Nutzer genau diesen gesehen hat (seen).
@@ -25,7 +25,9 @@ export const PROCESS_MARK = '--type=boardlab-mcp'
 export interface ServerEntry { command: string; args: string[]; env?: Record<string, string> }
 /** free = kein Eintrag, ok = genau dieses BoardLab, weak = dieses BoardLab, aber ohne Vermittler (die Verbindung endet bei jedem Update), broken = der Eintrag stimmt, aber das Programm darin fehlt, old = anderes/älteres BoardLab, foreign = ganz etwas anderes, blocked = Datei nicht lesbar */
 export type LinkState = 'free' | 'ok' | 'weak' | 'broken' | 'old' | 'foreign' | 'blocked'
-export type ClientId = 'desktop' | 'code'
+export type ClientId = 'desktop' | 'code' | 'antigravity'
+/** Programme, deren Einstellungsdatei BoardLab selbst ändert (Claude Code bekommt den Eintrag über seine Kommandozeile) */
+type FileClient = Exclude<ClientId, 'code'>
 export interface ClientStatus {
   found: boolean
   state: LinkState
@@ -41,6 +43,7 @@ export interface ClientStatus {
 export interface ClaudeStatus {
   desktop: ClientStatus
   code: ClientStatus
+  antigravity: ClientStatus
   /** Startbefehl, der eingetragen würde */
   launch: string
   /** warum sich gerade nichts eintragen lässt (z. B. Server fehlt im Programmordner) */
@@ -128,7 +131,7 @@ export async function chooseEntry(direct: ServerEntry, bundled: string, dir: str
     // Antwortet der Server auch ohne ihn nicht, liegt es nicht am Vermittler
     if (!(await testServer(direct, env, cwd)).ok) return { entry }
   } catch (e) { why = (e as Error).message }
-  return { entry: direct, note: `Das Hilfsprogramm, das die Verbindung bei Updates hält, ließ sich hier nicht starten (${why.replace(/\.$/, '')}). Eingetragen ist der direkte Weg: Nach einem Update von BoardLab muss Claude neu gestartet werden.` }
+  return { entry: direct, note: `Das Hilfsprogramm, das die Verbindung bei Updates hält, ließ sich hier nicht starten (${why.replace(/\.$/, '')}). Eingetragen ist der direkte Weg: Nach einem Update von BoardLab muss das verbundene Programm neu gestartet werden.` }
 }
 
 /** Fehlt etwas, das der Startbefehl braucht? '' = alles da */
@@ -191,7 +194,7 @@ function dirsOf(v: unknown, p: Places): string[] {
 /** Freigegebene Ordner in den Eintrag setzen; nur der übliche Ordner braucht keine Angabe */
 function withDirs(v: Raw, dirs: string[], p: Places): Raw {
   const list = [...new Set(dirs)]
-  if (!list.length) throw new ConfigError('Ein Ordner muss freigegeben bleiben, sonst kann Claude nichts speichern.')
+  if (!list.length) throw new ConfigError('Ein Ordner muss freigegeben bleiben, sonst kann das verbundene Programm nichts speichern.')
   const bad = list.find(d => d.includes(';') || !isAbsolute(d))
   if (bad) throw new ConfigError(`Der Ordner ${bad} lässt sich nicht freigeben (kein voller Pfad oder Strichpunkt im Namen).`)
   const { [DIRS]: _old, ...env } = isObj(v.env) ? v.env : {}
@@ -338,6 +341,30 @@ export async function desktopFiles(p: Places): Promise<string[]> {
   return [...new Set(out)]
 }
 
+/**
+ * Einstellungsdatei von Google Antigravity (Programm, IDE und Kommandozeile teilen sie sich): ~/.gemini/config/mcp_config.json, laut
+ * antigravity.google/docs/mcp. Ältere Fassungen lasen ~/.gemini/antigravity/mcp_config.json; gibt es sie, wird auch dort eingetragen.
+ */
+export async function antigravityFiles(p: Places): Promise<string[]> {
+  const base = join(p.home, '.gemini'), programs = join(p.env.LOCALAPPDATA || join(p.home, 'AppData', 'Local'), 'Programs')
+  const signs = [...['antigravity', 'antigravity-ide', 'antigravity-cli'].map(n => join(base, n)), join(programs, 'antigravity'), join(programs, 'Antigravity IDE')]
+  if (!(await Promise.all(signs.map(exists))).some(Boolean)) return []
+  const before = join(base, 'antigravity', 'mcp_config.json')
+  return [join(base, 'config', 'mcp_config.json'), ...(await exists(before) ? [before] : [])]
+}
+const APP: Record<FileClient, { files: (p: Places) => Promise<string[]>; missing: string; into: string; from: string; restart: string }> = {
+  desktop: {
+    files: desktopFiles, missing: 'Die Claude-Desktop-App wurde auf diesem Rechner nicht gefunden.', into: 'in der Claude-Desktop-App', from: 'aus der Claude-Desktop-App',
+    restart: 'Beende jetzt die Claude-Desktop-App ganz (Rechtsklick auf das Claude-Symbol unten rechts neben der Uhr, dann „Beenden") und starte sie neu.'
+  },
+  antigravity: {
+    files: antigravityFiles, missing: 'Antigravity wurde auf diesem Rechner nicht gefunden.', into: 'in Antigravity', from: 'aus Antigravity',
+    restart: 'Beende jetzt Antigravity ganz und starte es neu. Beim ersten Gebrauch fragt Antigravity, ob es die Werkzeuge von BoardLab benutzen darf.'
+  }
+}
+/** Antigravity bricht ein Werkzeug sonst nach 3 Minuten ab; große Platinen zu verlegen dauert länger */
+const ANTIGRAVITY_SECONDS = 1800
+
 interface Loaded { file: string; bytes: Buffer | null; text: string; bom: boolean; json: Raw }
 async function load(file: string): Promise<Loaded> {
   // Eine Verknüpfung (Symlink) nicht durch eine gewöhnliche Datei ersetzen
@@ -437,8 +464,8 @@ function changeFile(file: string, seen: string, edit: (old: unknown) => Raw | un
 // ---------------------------------------------------------------- Stand
 
 const WORST: LinkState[] = ['ok', 'weak', 'free', 'broken', 'old', 'foreign', 'blocked']
-async function desktopStatus(p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
-  const files = await desktopFiles(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
+async function fileStatus(id: FileClient, p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
+  const files = await APP[id].files(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
   for (const f of files) {
     let state: LinkState
     try {
@@ -448,7 +475,7 @@ async function desktopStatus(p: Places, want: ServerEntry, direct?: ServerEntry)
     if (WORST.indexOf(state) > WORST.indexOf(s.state)) s.state = state
   }
   s.entry = [...seen].join('\n')
-  if (files.length > 1) s.notes.push('Auf diesem Rechner gibt es Claude in zwei Fassungen; BoardLab wird in beiden eingetragen.')
+  if (files.length > 1 && id === 'desktop') s.notes.push('Auf diesem Rechner gibt es Claude in zwei Fassungen; BoardLab wird in beiden eingetragen.')
   return s
 }
 /** Einstellungsdatei von Claude Code – wird hier nur gelesen */
@@ -468,26 +495,28 @@ async function codeStatus(p: Places, want: ServerEntry, direct?: ServerEntry): P
   } catch (e) { s.state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${codeFile(p)}` }
   return s
 }
-/** Einträge „boardlab" aller Claude-Programme; unlesbare Dateien zählen nicht */
+/** Einträge „boardlab" aller Programme; unlesbare Dateien zählen nicht */
 async function entriesOf(p: Places): Promise<Raw[]> {
-  const all = await Promise.all([...(await desktopFiles(p)).map(f => load(f).then(entryOf, () => undefined)), codeEntry(p).then(c => c.entry, () => undefined)])
+  const all = await Promise.all([...(await desktopFiles(p)), ...(await antigravityFiles(p))].map(f => load(f).then(entryOf, () => undefined)).concat(codeEntry(p).then(c => c.entry, () => undefined)))
   return all.filter(isObj)
 }
 export async function claudeStatus(p: Places, want: ServerEntry, bundle?: string, direct?: ServerEntry): Promise<ClaudeStatus> {
-  const [desktop, code, size] = await Promise.all([desktopStatus(p, want, direct), codeStatus(p, want, direct), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])
+  const [desktop, code, antigravity, size] = await Promise.all([fileStatus('desktop', p, want, direct), codeStatus(p, want, direct), fileStatus('antigravity', p, want, direct), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])
   // den Vermittler legt BoardLab erst beim Verbinden hin
   const problem = entryProblem(direct ?? want)
-  return { desktop, code, launch: entryText(want), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
+  return { desktop, code, antigravity, launch: entryText(want), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
 }
 
 // ---------------------------------------------------------------- Verbinden und trennen
 
 const failure = (e: unknown, backups: string[] = []): ConnectResult => ({ ok: false, text: e instanceof ConfigError ? e.message : 'Unerwarteter Fehler: ' + (e as Error).message, backups, notes: [] })
-const RESTART = 'Beende jetzt die Claude-Desktop-App ganz (Rechtsklick auf das Claude-Symbol unten rechts neben der Uhr, dann „Beenden") und starte sie neu.'
 
-async function changeDesktop(p: Places, seen: string, edit: (old: unknown) => Raw | undefined) {
-  const files = await desktopFiles(p)
-  if (!files.length) throw new ConfigError('Die Claude-Desktop-App wurde auf diesem Rechner nicht gefunden.')
+/** Fertiger Abschnitt für die Einstellungen eines Programms, das BoardLab nicht selbst einrichten kann */
+export const snippet = (e: ServerEntry) => JSON.stringify({ mcpServers: { [ENTRY_NAME]: e } }, null, 2)
+
+async function changeFiles(id: FileClient, p: Places, seen: string, edit: (old: unknown) => Raw | undefined) {
+  const files = await APP[id].files(p)
+  if (!files.length) throw new ConfigError(APP[id].missing)
   // Erst alle lesen: Ist eine davon nicht in Ordnung, bleibt auch die andere unberührt
   const olds = await Promise.all(files.map(async f => entryOf(await load(f).catch(e => { throw e instanceof ConfigError ? new ConfigError(`${e.message} Es wurde nichts geändert. Datei: ${f}`) : e }))))
   if ([...new Set(olds.filter(v => v !== undefined).map(entryText))].join('\n') !== seen) throw new ConfigError('Der vorhandene Eintrag „boardlab" hat sich inzwischen geändert. Bitte neu ansehen und dann entscheiden.')
@@ -550,7 +579,10 @@ async function changeCode(p: Places, seen: string, edit: (old: unknown) => Raw |
  * dirs = Ordner, in die geschrieben werden darf; ohne Angabe bleibt die Freigabe, wie sie ist.
  */
 export async function connectClaude(id: ClientId, p: Places, want: ServerEntry, seen: string, dirs?: string[]): Promise<ConnectResult> {
-  const edit = (old: unknown): Raw => { const e = judgeEntry(old, want) === 'ok' ? old as Raw : mergeEntry(old, want); return dirs ? withDirs(e, dirs, p) : e }
+  const edit = (old: unknown): Raw => {
+    const e = judgeEntry(old, want) === 'ok' ? old as Raw : mergeEntry(old, want), t = id === 'antigravity' && e.timeoutSeconds === undefined ? { ...e, timeoutSeconds: ANTIGRAVITY_SECONDS } : e
+    return dirs ? withDirs(t, dirs, p) : t
+  }
   try {
     const problem = entryProblem(want)
     if (problem) throw new ConfigError(problem)
@@ -558,18 +590,18 @@ export async function connectClaude(id: ClientId, p: Places, want: ServerEntry, 
       const r = await changeCode(p, seen, edit)
       return r.ok ? { ...r, text: r.changed ? 'BoardLab ist in Claude Code eingetragen.' : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: 'Beginne in Claude Code ein neues Gespräch; schon offene Gespräche kennen BoardLab noch nicht.' } : r
     }
-    const r = await changeDesktop(p, seen, edit)
+    const r = await changeFiles(id, p, seen, edit)
     if (r.failed) return r.failed
-    return { ok: true, text: r.changed ? 'BoardLab ist in der Claude-Desktop-App eingetragen.' : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: RESTART, backups: r.backups, notes: r.bom ? ['Eine unsichtbare Kennung am Anfang der Datei (BOM) wurde entfernt, weil viele Programme die Datei damit nicht lesen können.'] : [] }
+    return { ok: true, text: r.changed ? `BoardLab ist ${APP[id].into} eingetragen.` : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: APP[id].restart, backups: r.backups, notes: r.bom ? ['Eine unsichtbare Kennung am Anfang der Datei (BOM) wurde entfernt, weil viele Programme die Datei damit nicht lesen können.'] : [] }
   } catch (e) { return failure(e) }
 }
 /** Nur den eigenen Eintrag entfernen */
 export async function disconnectClaude(id: ClientId, p: Places, seen: string): Promise<ConnectResult> {
   try {
     if (id === 'code') { const r = await changeCode(p, seen, () => undefined); return r.ok ? { ...r, text: r.changed ? 'BoardLab ist aus Claude Code entfernt.' : 'Es gab keinen Eintrag von BoardLab.' } : r }
-    const r = await changeDesktop(p, seen, () => undefined)
+    const r = await changeFiles(id, p, seen, () => undefined)
     if (r.failed) return r.failed
-    return { ok: true, text: r.changed ? 'BoardLab ist aus der Claude-Desktop-App entfernt.' : 'Es gab keinen Eintrag von BoardLab.', ...(r.changed ? { next: RESTART } : {}), backups: r.backups, notes: [] }
+    return { ok: true, text: r.changed ? `BoardLab ist ${APP[id].from} entfernt.` : 'Es gab keinen Eintrag von BoardLab.', ...(r.changed ? { next: APP[id].restart } : {}), backups: r.backups, notes: [] }
   } catch (e) { return failure(e) }
 }
 
@@ -629,7 +661,7 @@ export async function testClaude(id: ClientId, p: Places): Promise<TestResult> {
     const cwd = resolve(p.home)
     if (id === 'code') { const { entry } = await codeEntry(p); return entry === undefined ? none : await testServer(entry, p.env, cwd) }
     let last = none
-    for (const f of await desktopFiles(p)) { const v = entryOf(await load(f)); if (v === undefined) return none; last = await testServer(v, p.env, cwd); if (!last.ok) return last }
+    for (const f of await APP[id].files(p)) { const v = entryOf(await load(f)); if (v === undefined) return none; last = await testServer(v, p.env, cwd); if (!last.ok) return last }
     return last
   } catch (e) { return { ...none, text: (e as Error).message } }
 }

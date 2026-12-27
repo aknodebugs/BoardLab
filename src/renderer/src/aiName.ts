@@ -1,0 +1,11 @@
+// Name des Programms, das über MCP mitarbeitet. BoardLab nennt es so, wie der Nutzer es kennt.
+
+/** Kennung aus der Anmeldung (clientInfo.name) → Name für die Oberfläche */
+export function aiName(client: string): string {
+  if (!client || /claude|anthropic|local-agent/i.test(client)) return 'Claude'
+  if (/antigravity/i.test(client)) return 'Antigravity'
+  if (/cursor/i.test(client)) return 'Cursor'
+  return client
+}
+/** „Claude" im Text durch den Namen ersetzen; Produktnamen wie „Claude Code" oder „Claude-Abo" bleiben */
+export const nameAi = (text: string, name: string) => name === 'Claude' ? text : text.replace(/\bClaude(s?)\b(?![- ](?:Code|Desktop|Abo|App|Konto|Erweiterung)\b)/g, (_m, s: string) => name + (s && !/[sxzß]$/i.test(name) ? 's' : ''))

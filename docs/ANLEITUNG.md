@@ -4,7 +4,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 ## Inhalt
 
-**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
+**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
 **Ansicht:** [3D-Ansicht](#t-view) · [Aussehen und Aufbau der Platine](#t-view-board) · [Beschriftung in der Ansicht: alle Texte in einer Liste](#t-view-labels) · [Echte 3D-Modelle automatisch zuordnen](#t-auto-models) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
 
@@ -138,30 +138,34 @@ Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**
 
 > 💡 **Tipp:** Ohne Internet oder ohne Abo: oben im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").
 
-> 💡 **Tipp:** Wer lieber im Claude-Fenster schreibt, verbindet BoardLab mit einem Klick (siehe „Mit Claude verbinden“). Claude arbeitet dann ebenfalls hier im Fenster.
+> 💡 **Tipp:** Wer lieber im Claude-Fenster schreibt, verbindet BoardLab mit einem Klick (siehe „KI verbinden“). Claude arbeitet dann ebenfalls hier im Fenster.
 
-Siehe auch: [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Überblick: so ist BoardLab aufgebaut](#t-start) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Leiterbahnen verlegen](#t-layout-route) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
+Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Überblick: so ist BoardLab aufgebaut](#t-start) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Leiterbahnen verlegen](#t-layout-route) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
 
 <a id="t-claude-connect"></a>
-### Mit Claude verbinden: BoardLab in der Claude-App benutzen
+### KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen
 
-*Ein Klick trägt BoardLab in die Claude-Desktop-App oder in Claude Code ein. Danach schreibst du dort, was du brauchst, BoardLab geht auf, und Claude arbeitet sichtbar darin.*
+*Ein Klick trägt BoardLab in die Claude-Desktop-App, in Claude Code oder in Google Antigravity ein. Danach schreibst du dort, was du brauchst, BoardLab geht auf, und die KI arbeitet sichtbar darin.*
 
-Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" öffnen. Es genügt dein Claude-Abo. Node oder andere Zusatzprogramme brauchst du nicht.
+Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselben Punkt im Assistenten oder **Strg+K** → „KI verbinden". Es gilt dein Konto bei dem Programm, bei Claude genügt das Abo. Node oder andere Zusatzprogramme brauchst du nicht.
 
 #### So geht es
 
-1. Bei der **Claude-Desktop-App** (oder bei **Claude Code**) auf **Verbinden** klicken. Vorher steht da, was genau geändert wird.
-2. Claude ganz beenden – Rechtsklick auf das Symbol neben der Uhr, **Beenden** – und neu starten.
-3. In Claude schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."
+1. Bei deinem Programm (**Claude-Desktop-App**, **Google Antigravity** oder **Claude Code**) auf **Verbinden** klicken. Vorher steht da, was genau geändert wird.
+2. Das Programm ganz beenden – bei Claude mit Rechtsklick auf das Symbol neben der Uhr, **Beenden** – und neu starten.
+3. Dort schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."
 
-- BoardLab ändert nur den Eintrag „boardlab". Die alte Datei der Desktop-App wird vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.
+- BoardLab ändert nur den Eintrag „boardlab". Bei der Desktop-App und bei Antigravity wird die alte Datei vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.
 - **Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.
 - **Trennen** entfernt nur den Eintrag von BoardLab.
 - Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.
 - **Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem Claude arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update Claude neu starten. Steht dort „Hilfsprogramm fehlt“, legt **Verbindung reparieren** es wieder hin.
 - Was Claude ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt Claude den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.
 - Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\BoardLab". Weitere Ordner gibst du im Dialog frei.
+
+**Anderes Programm**, zum Beispiel Cursor: **Eintrag kopieren** legt den fertigen Abschnitt in die Zwischenablage. Füge ihn dort in den MCP-Einstellungen ein und starte das Programm neu. Mit solchen Programmen ist BoardLab nicht erprobt.
+
+Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benutzen dieselben Werkzeuge; die Leiste oben nennt das Programm, das gerade arbeitet.
 
 #### Was Claude damit kann
 
@@ -171,13 +175,13 @@ Auf dem Startbildschirm oder über **Strg+K** → „Mit Claude verbinden …" �
 - PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.
 - Netzwerkpfade der Form `\\Rechner\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.
 
-#### Zweiter Weg: Datei zum Doppelklicken
+#### Zweiter Weg für Claude: Datei zum Doppelklicken
 
 Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.
 
 Beginnt Claude ein Projekt und BoardLab ist zu, geht es von selbst auf. Ist dein Projekt schon offen, fragt die Leiste oben, ob Claude daran mitarbeiten darf (siehe „Mit Claude gemeinsam arbeiten“).
 
-> ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen.
+> ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen, bei einem anderen Programm an dessen Anbieter.
 
 Siehe auch: [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
 
@@ -225,7 +229,7 @@ Arbeitet Claude an einer eigenen Kopie, erscheint ein Hinweis mit **Live ansehen
 
 > 💡 **Tipp:** Claude und BoardLab brauchen beide die neue Fassung, sonst kann das Fenster nur zusehen. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update Claude neu starten.
 
-Siehe auch: [Mit Claude verbinden: BoardLab in der Claude-App benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
+Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
 
 <a id="t-assistant-local"></a>
 ### Lokale KI: Assistent ohne Internet

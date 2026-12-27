@@ -123,7 +123,7 @@ export interface AssistantHandle {
   build: (text: string) => Promise<'chat' | 'entwurf' | ''>
 }
 
-export function AssistantPanel({ context, big, setBig, handle, onBuilt }: { /** Entwurfsfenster nach einem fertigen Entwurf geschlossen */ onBuilt?: () => void; context: string; big: boolean; setBig: (b: boolean) => void; handle?: (h: AssistantHandle) => void }) {
+export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnect }: { /** Fenster „KI verbinden (MCP)" öffnen */ onConnect?: () => void; /** Entwurfsfenster nach einem fertigen Entwurf geschlossen */ onBuilt?: () => void; context: string; big: boolean; setBig: (b: boolean) => void; handle?: (h: AssistantHandle) => void }) {
   const [msgs, setMsgs] = useState<Msg[]>([])
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
@@ -307,6 +307,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt }: { /** 
       </button>}
 
       <div className="amsgs" ref={list}>
+        {onConnect && !msgs.length && <div className="hint" data-help="claude-connect">Lieber direkt in Claude oder Antigravity schreiben? <button className="link" style={{ padding: 0 }} onClick={onConnect}>KI verbinden (MCP) …</button></div>}
         {!chatApi && <div className="anote">Der Assistent läuft in der installierten BoardLab-Anwendung. Er spricht mit Claude über dein Claude-Abo (Programm „Claude Code") – ohne API-Schlüssel und ohne Abrechnung je Aufruf – oder mit einer lokalen KI auf deinem Rechner, und arbeitet direkt an deinem offenen Projekt.</div>}
         {statusErr && <div className="anote err"><b>Stand des Assistenten nicht lesbar.</b> {statusErr}<button className="wide" onClick={() => void check()}>Erneut prüfen</button></div>}
         {chatApi && status && mode === 'claude' && !claudeReady && <div className="anote">

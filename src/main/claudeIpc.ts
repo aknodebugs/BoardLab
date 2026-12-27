@@ -1,16 +1,16 @@
-// „Mit Claude verbinden" im Hauptprozess: verbindet claudeConnect.ts mit dem Fenster (claudeDialog.tsx).
+// „KI verbinden (MCP)" im Hauptprozess: verbindet claudeConnect.ts mit dem Fenster (claudeDialog.tsx).
 // Die Oberfläche nennt nur, was getan werden soll – Pfade und Startbefehl bestimmt immer der Hauptprozess.
 //
 // Zum Testen: BOARDLAB_CLAUDE_HOME=<Ordner> nimmt diesen Ordner als Benutzerprofil (…\AppData\Roaming\Claude, .claude.json);
 // die echten Einstellungen von Claude bleiben dann unberührt.
-import { app, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
+import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { copyFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
 import { join } from 'node:path'
 import { findClaude } from '../assistant/claude'
 import { isFile } from '../net/programs'
 import { homeDir, readJson, replaceFile } from '../net/heim'
-import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, refreshBridge, serverEntry, testClaude, type ClientId, type Places } from './claudeConnect'
+import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, refreshBridge, serverEntry, snippet, testClaude, type ClientId, type Places } from './claudeConnect'
 
 export function setupClaude(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
   const places = (): Places => {
@@ -24,26 +24,29 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
   /** Ließ er sich mit dieser Fassung schon einmal nicht starten, gilt der direkte Weg als in Ordnung */
   const canBridge = () => app.isPackaged && process.platform === 'win32' && isFile(bundled()) && readJson<{ gesperrt?: string }>(stateFile())?.gesperrt !== app.getVersion()
   const entry = () => canBridge() ? bridgeEntry(direct(), join(bridgeDir(), BRIDGE)) : direct()
-  const connect = async (id: ClientId, seen: string, dirs?: string[]): Promise<ConnectResult> => {
-    const p = places()
-    if (!canBridge()) return connectClaude(id, p, direct(), seen, dirs)
+  /** Startbefehl, der hier wirklich läuft; legt den Vermittler dafür hin */
+  const choose = async (p: Places): Promise<Awaited<ReturnType<typeof chooseEntry>>> => {
+    if (!canBridge()) return { entry: direct() }
     const c = await chooseEntry(direct(), bundled(), bridgeDir(), p.env, p.home)
     if (c.note) try { replaceFile(stateFile(), JSON.stringify({ gesperrt: app.getVersion() })) } catch { /* fragt dann noch einmal */ }
-    const r = await connectClaude(id, p, c.entry, seen, dirs)
+    return c
+  }
+  const connect = async (id: ClientId, seen: string, dirs?: string[]): Promise<ConnectResult> => {
+    const p = places(), c = await choose(p), r = await connectClaude(id, p, c.entry, seen, dirs)
     return c.note ? { ...r, notes: [c.note, ...r.notes] } : r
   }
   // Wer ihn schon benutzt, bekommt mit dem Update auch die neue Fassung; ein fehlender kommt wieder hin
   if (app.isPackaged && isFile(bundled())) void refreshBridge(bundled(), bridgeDir(), places()).catch(e => console.error('Vermittler:', e))
   /** .mcpb-Datei: installiert neben dem Server, in der Entwicklung die zuletzt gebaute */
   const bundle = () => app.isPackaged ? join(process.resourcesPath, 'mcp', 'BoardLab-Claude.mcpb') : join(app.getAppPath(), 'dist', `BoardLab-Claude-${app.getVersion()}.mcpb`)
-  const idOf = (v: unknown): ClientId => { if (v !== 'desktop' && v !== 'code') throw new Error('Unbekanntes Programm'); return v }
+  const idOf = (v: unknown): ClientId => { if (v !== 'desktop' && v !== 'code' && v !== 'antigravity') throw new Error('Unbekanntes Programm'); return v }
   /** Nur diese Dateien darf die Oberfläche im Explorer zeigen oder öffnen */
   const known = new Set<string>()
   let saved = ''
 
   ipcMain.handle('claude:status', async () => {
     const s = await claudeStatus(places(), entry(), bundle(), direct())
-    for (const f of [...s.desktop.files, ...s.code.files]) known.add(f)
+    for (const f of [...s.desktop.files, ...s.code.files, ...s.antigravity.files]) known.add(f)
     return s
   })
   const remember = <T extends { backups: string[] }>(r: T) => { for (const f of r.backups) known.add(f); return r }
@@ -53,11 +56,13 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
   ipcMain.handle('claude:folder', async (_e, id: unknown, seen: unknown, remove: unknown): Promise<ConnectResult | null> => {
     const which = idOf(id), p = places(), had = (await claudeStatus(p, entry(), undefined, direct()))[which].dirs, win = getWin()
     if (typeof remove === 'string' && remove) return remember(await connect(which, String(seen ?? ''), had.filter(d => d !== remove)))
-    const o: Electron.OpenDialogOptions = { title: 'Ordner freigeben, in den Claude speichern darf', properties: ['openDirectory', 'createDirectory'] }
+    const o: Electron.OpenDialogOptions = { title: 'Ordner freigeben, in den die KI speichern darf', properties: ['openDirectory', 'createDirectory'] }
     const r = win ? await dialog.showOpenDialog(win, o) : await dialog.showOpenDialog(o)
     if (r.canceled || !r.filePaths[0]) return null
     return remember(await connect(which, String(seen ?? ''), [...had, r.filePaths[0]]))
   })
+  /** Für andere Programme: Abschnitt in die Zwischenablage; zurück kommt der Text zum Ansehen */
+  ipcMain.handle('claude:copy', async () => { const c = await choose(places()), text = snippet(c.entry); clipboard.writeText(text); return { text, ...(c.note ? { note: c.note } : {}) } })
   ipcMain.handle('claude:test', (_e, id: unknown) => testClaude(idOf(id), places()))
   ipcMain.handle('claude:reveal', (_e, file: unknown) => { if (typeof file === 'string' && known.has(file) && isFile(file)) { shell.showItemInFolder(file); return true } return false })
   ipcMain.handle('claude:saveBundle', async () => {

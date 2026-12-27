@@ -137,9 +137,9 @@ function Settings({ api, auth }: { api: UpdateApi; auth: UpdateStatus['auth'] })
 
 /** Was das Update für ein offenes Gespräch in Claude heißt */
 function ClaudeHint({ c }: { c: UpdateClaude }) {
-  return <p className="uclaude"><b>Claude ist gerade mit BoardLab verbunden.</b> {c.held >= c.servers
-    ? 'Die Verbindung hält: Claude wartet während der Installation, danach ist sein Projekt wieder offen.'
-    : 'Der Installer beendet diese Verbindung. Claudes letzter Stand ist gesichert; nach dem Update Claude neu starten. Unter „Mit Claude verbinden“ lässt sich die Verbindung haltbar machen, dann entfällt das.'}</p>
+  return <p className="uclaude"><b>Eine KI ist gerade mit BoardLab verbunden.</b> {c.held >= c.servers
+    ? 'Die Verbindung hält: Sie wartet während der Installation, danach ist ihr Projekt wieder offen.'
+    : 'Der Installer beendet diese Verbindung. Der letzte Stand ist gesichert; nach dem Update das verbundene Programm (Claude, Antigravity …) neu starten. Unter „KI verbinden (MCP)“ lässt sich die Verbindung haltbar machen, dann entfällt das.'}</p>
 }
 
 /** Kleiner Knopf in der Kopfzeile: Version, oder – wenn es etwas gibt – Update-Hinweis bzw. Fortschritt. */
@@ -207,7 +207,7 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
     body = <>
       <h2>{s.phase === 'ready' ? `BoardLab ${o?.version ?? ''} liegt bereit` : s.phase === 'error' ? 'Update unterbrochen' : `Update auf ${o?.version ?? ''}`}</h2>
       <Steps s={s} />
-      {s.waitsFor && <p className="uclaude"><b>Claude arbeitet gerade: {TOOL_LABEL[s.waitsFor] ?? s.waitsFor}.</b> Die Installation beginnt von selbst, sobald dieser Schritt fertig ist.{s.claude && s.claude.held < s.claude.servers ? ' Danach Claude neu starten.' : ''}</p>}
+      {s.waitsFor && <p className="uclaude"><b>Eine KI arbeitet gerade: {TOOL_LABEL[s.waitsFor] ?? s.waitsFor}.</b> Die Installation beginnt von selbst, sobald dieser Schritt fertig ist.{s.claude && s.claude.held < s.claude.servers ? ' Danach das verbundene Programm neu starten.' : ''}</p>}
       <Progress s={s} />
       {s.phase === 'ready' && !s.waitsFor && <p className="hint">{!s.canInstall ? 'Diese Fassung ist nicht installiert (Entwicklungs- oder Testfassung): Der Installer wurde geladen und geprüft, wird hier aber nicht gestartet.' : s.installAt === 'quit' ? 'Wird beim Beenden von BoardLab still installiert. Beim nächsten Start läuft die neue Version.' : 'Bereit zum Neustart.'}</p>}
       {(s.phase === 'error' || s.phase === 'ready') && s.error && <p className="uerr">{s.error}</p>}

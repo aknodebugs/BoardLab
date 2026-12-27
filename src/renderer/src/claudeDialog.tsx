@@ -1,4 +1,4 @@
-// Dialog „Mit Claude verbinden": zeigt, ob die Claude-Desktop-App und Claude Code BoardLab schon kennen, trägt es mit einem
+// Dialog „KI verbinden (MCP)": zeigt, ob die Claude-Desktop-App, Claude Code und Antigravity BoardLab schon kennen, trägt es mit einem
 // Klick ein, prüft die Verbindung und nimmt den Eintrag wieder heraus. Die Arbeit macht der Hauptprozess (src/main/claudeConnect.ts).
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { ClaudeStatus, ClientId, ClientStatus, ConnectResult, LinkState, TestResult } from '../../main/claudeConnect'
@@ -12,6 +12,7 @@ export interface ClaudeApi {
   /** ohne remove: Ordner auswählen und freigeben; null = abgebrochen */
   folder(id: ClientId, seen: string, remove?: string): Promise<ConnectResult | null>
   test(id: ClientId): Promise<TestResult>
+  copy(): Promise<{ text: string; note?: string }>
   saveBundle(): Promise<string | null>
   openBundle(): Promise<string>
   reveal(file: string): Promise<boolean>
@@ -19,10 +20,11 @@ export interface ClaudeApi {
 /** Nur im Windows-Programm vorhanden */
 export const claudeApi = (window as unknown as { boardlab?: { claude?: ClaudeApi } }).boardlab?.claude
 
-const NAME: Record<ClientId, string> = { desktop: 'Claude-Desktop-App', code: 'Claude Code' }
+const NAME: Record<ClientId, string> = { desktop: 'Claude-Desktop-App', code: 'Claude Code', antigravity: 'Google Antigravity' }
 const WHAT: Record<ClientId, string> = {
   desktop: 'Das Programm mit dem Chatfenster – für die meisten der richtige Weg.',
-  code: 'Das Programm zum Programmieren, einzeln oder als „Code" in der Desktop-App.'
+  code: 'Das Programm zum Programmieren, einzeln oder als „Code" in der Desktop-App.',
+  antigravity: 'Das Programm von Google. Der Eintrag gilt auch für die Antigravity-IDE und die Kommandozeile.'
 }
 const STATE: Record<LinkState, { label: string; cls: string; button: string }> = {
   free: { label: 'noch nicht verbunden', cls: '', button: 'Verbinden' },
@@ -35,8 +37,11 @@ const STATE: Record<LinkState, { label: string; cls: string; button: string }> =
 }
 const PLAN: Record<ClientId, string> = {
   desktop: 'BoardLab ergänzt in den Einstellungen der Claude-Desktop-App einen Eintrag „boardlab". Alles andere darin bleibt, wie es ist. Die bisherige Datei wird vorher mit Datum daneben gesichert.',
-  code: 'BoardLab meldet sich über den Befehl von Claude Code unter dem Namen „boardlab" an, für alle Projektordner dieses Benutzers. Andere Einträge bleiben, wie sie sind.'
+  code: 'BoardLab meldet sich über den Befehl von Claude Code unter dem Namen „boardlab" an, für alle Projektordner dieses Benutzers. Andere Einträge bleiben, wie sie sind.',
+  antigravity: 'BoardLab ergänzt in den Einstellungen von Antigravity einen Eintrag „boardlab". Alles andere darin bleibt, wie es ist. Die bisherige Datei wird vorher mit Datum daneben gesichert.'
 }
+/** So heißt, wer darin arbeitet */
+const WHO: Record<ClientId, string> = { desktop: 'Claude', code: 'Claude', antigravity: 'Antigravity' }
 const mb = (n: number) => (n / 1048576).toLocaleString('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }) + ' MB'
 const wrap = { overflowWrap: 'anywhere' as const }
 
@@ -65,18 +70,19 @@ function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId;
     <div className="lswhy">{WHAT[id]}</div>
     {!s.found && <div className="hint">{id === 'desktop'
       ? <>Auf diesem Rechner ist sie nicht eingerichtet. Es gibt sie auf <a href="https://claude.ai/download" target="_blank" rel="noreferrer">claude.ai/download</a>. Danach die App einmal starten und hier „Neu ansehen" drücken.</>
+      : id === 'antigravity' ? 'Auf diesem Rechner nicht gefunden. Nach dem Einrichten Antigravity einmal starten und hier „Neu ansehen" drücken.'
       : 'Auf diesem Rechner nicht gefunden. Wer nur die Desktop-App benutzt, braucht es nicht.'}</div>}
     {s.found && <>
       {s.state === 'blocked' && <Note kind="err" title="BoardLab ändert hier nichts">{s.problem}</Note>}
-      {s.state === 'weak' && <Note kind="warn" title="Bei jedem Update von BoardLab geht die Verbindung verloren">Der Installer beendet dabei auch den Teil von BoardLab, mit dem Claude gerade arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Dafür wird nur der Eintrag „boardlab" geändert, deine freigegebenen Ordner bleiben.</Note>}
-      {s.state === 'broken' && <Note kind="err" title="Claude kann BoardLab gerade nicht starten">Das kleine Hilfsprogramm, über das Claude BoardLab startet, fehlt in deinem Benutzerordner. Vielleicht hat es ein Virenschutz entfernt. „Verbindung reparieren“ legt es wieder hin, am Eintrag und an deinen freigegebenen Ordnern ändert sich nichts.</Note>}
+      {s.state === 'weak' && <Note kind="warn" title="Bei jedem Update von BoardLab geht die Verbindung verloren">Der Installer beendet dabei auch den Teil von BoardLab, mit dem {WHO[id]} gerade arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Dafür wird nur der Eintrag „boardlab" geändert, deine freigegebenen Ordner bleiben.</Note>}
+      {s.state === 'broken' && <Note kind="err" title={`${WHO[id]} kann BoardLab gerade nicht starten`}>Das kleine Hilfsprogramm, über das {WHO[id]} BoardLab startet, fehlt in deinem Benutzerordner. Vielleicht hat es ein Virenschutz entfernt. „Verbindung reparieren“ legt es wieder hin, am Eintrag und an deinen freigegebenen Ordnern ändert sich nichts.</Note>}
       {(s.state === 'old' || s.state === 'foreign') && <Note kind="warn" title={s.state === 'old' ? 'Eingetragen ist ein anderes oder älteres BoardLab' : 'Unter dem Namen „boardlab" ist etwas anderes eingetragen'}>
         <span style={{ whiteSpace: 'pre-line' }}>{s.entry}</span><br />Das wird nur ersetzt, wenn du unten darauf klickst.
       </Note>}
       {!there && s.state !== 'blocked' && <div className="hint" style={{ margin: 0 }}>{PLAN[id]}</div>}
       {s.notes.map(n => <div key={n} className="hint" style={{ margin: 0 }}>{n}</div>)}
       {(s.state === 'ok' || s.state === 'weak') && <div style={{ fontSize: 12.5 }}>
-        <span className="hint">Claude darf speichern im Ordner der geöffneten Platine und in:</span>
+        <span className="hint">{WHO[id]} darf speichern im Ordner der geöffneten Platine und in:</span>
         {s.dirs.map(d => <div key={d} style={{ display: 'flex', gap: 6, alignItems: 'center', ...wrap }}><span style={{ flex: 1, minWidth: 0 }}>{d}</span>
           {s.dirs.length > 1 && <button className="mini" disabled={!!busy} title="Freigabe zurücknehmen" onClick={() => void run('Wird geändert …', () => claudeApi!.folder(id, s.entry, d))}>entfernen</button>}</div>)}
         <button className="link" disabled={!!busy} onClick={() => void run('Ordner wählen …', () => claudeApi!.folder(id, s.entry))}>Weiteren Ordner freigeben …</button>
@@ -108,7 +114,7 @@ function BundleCard({ b }: { b: { name: string; size: number } }) {
   const [file, setFile] = useState(''), [err, setErr] = useState('')
   const save = async () => { setErr(''); try { const f = await claudeApi!.saveBundle(); if (f) setFile(f) } catch (e) { setErr((e as Error).message) } }
   return <div className="selcard" style={{ marginBottom: 0 }}>
-    <div className="lstop"><b>Als Datei zum Doppelklicken</b><span className="chip">{mb(b.size)}</span></div>
+    <div className="lstop"><b>Claude: als Datei zum Doppelklicken</b><span className="chip">{mb(b.size)}</span></div>
     <div className="lswhy" style={{ margin: '6px 0' }}>Für einen anderen Rechner, auch ohne BoardLab: Datei speichern, doppelt anklicken, in der Claude-Desktop-App „Installieren" wählen. Auf diesem Rechner nur einen der beiden Wege benutzen, sonst gibt es alle Werkzeuge doppelt.</div>
     {file && <Note kind="ok" title="Gespeichert" flat={false}>{file}</Note>}
     {err && <Note kind="err" title="Das hat nicht geklappt" flat={false}>{err}</Note>}
@@ -120,6 +126,20 @@ function BundleCard({ b }: { b: { name: string; size: number } }) {
   </div>
 }
 
+/** Cursor, Windsurf, VS Code …: Viele Programme nehmen denselben Abschnitt, legen ihn aber an anderen Stellen ab */
+function OtherCard({ blocked }: { blocked: string }) {
+  const [r, setR] = useState<{ text: string; note?: string } | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const copy = async () => { setErr(''); setBusy(true); try { setR(await claudeApi!.copy()) } catch (e) { setErr(errText(e)) } finally { setBusy(false) } }
+  return <div className="selcard" style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
+    <div className="lstop"><b>Anderes Programm mit MCP</b><span className="chip">zum Einfügen</span></div>
+    <div className="lswhy">Zum Beispiel Cursor. BoardLab kopiert den fertigen Eintrag. In dem Programm die MCP-Einstellungen öffnen und ihn dort einfügen.</div>
+    {r && <Note kind="ok" title="In der Zwischenablage"><div>Stehen dort schon andere Server, nur den Teil „boardlab" zu ihnen setzen. Danach das Programm neu starten.</div>{r.note && <div>{r.note}</div>}
+      <pre style={{ ...wrap, whiteSpace: 'pre-wrap', fontSize: 11.5, margin: '6px 0 0', userSelect: 'text' }}>{r.text}</pre></Note>}
+    {err && <Note kind="err" title="Das hat nicht geklappt">{err}</Note>}
+    <div style={{ marginTop: 'auto' }}><button disabled={busy || !!blocked} title={blocked} onClick={() => void copy()}>{busy ? 'Wird vorbereitet …' : 'Eintrag kopieren'}</button></div>
+  </div>
+}
+
 export function ClaudeDialog({ onClose }: { onClose: () => void }) {
   const [s, setS] = useState<ClaudeStatus | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState<Busy>(null)
   const reload = useCallback(async () => { if (claudeApi) try { setS(await claudeApi.status()); setErr('') } catch (e) { setErr((e as Error).message) } }, [])
@@ -127,18 +147,19 @@ export function ClaudeDialog({ onClose }: { onClose: () => void }) {
   const close = () => { if (!busy) onClose() }
   return <Modal onClose={close}>
     <div className="dlg wide" data-help="claude-connect" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') close() }}>
-      <h2>Mit Claude verbinden</h2>
-      <div className="hint">Danach kannst du Claude in normalen Worten bitten, Platinen zu öffnen, zu prüfen, zu berechnen oder zu entwerfen. Es genügt dein Claude-Abo, zusätzliche Kosten entstehen nicht. BoardLab rechnet auf diesem Rechner; was Claude von einer Platine liest, wird wie jede Nachricht im Gespräch an Claude übertragen.</div>
-      {!claudeApi ? <Note kind="warn" title="Dafür braucht es das Windows-Programm" flat={false}>Im Browser kommt BoardLab nicht an die Einstellungen von Claude heran. Öffne BoardLab als installiertes Programm und dort wieder „Mit Claude verbinden".</Note> : <>
+      <h2>KI verbinden (MCP)</h2>
+      <div className="hint">Danach schreibst du in Claude oder Antigravity in normalen Worten, was du brauchst: Platinen öffnen, prüfen, berechnen oder entwerfen. BoardLab verlangt dafür nichts, es gilt dein Konto bei dem Programm. Gerechnet wird auf diesem Rechner; was die KI von einer Platine liest, wird wie jede Nachricht an ihren Anbieter übertragen.</div>
+      {!claudeApi ? <Note kind="warn" title="Dafür braucht es das Windows-Programm" flat={false}>Im Browser kommt BoardLab nicht an die Einstellungen anderer Programme heran. Öffne BoardLab als installiertes Programm und dort wieder „KI verbinden (MCP)".</Note> : <>
         {!s && !err && <div className="lsload"><span className="spin" /> Es wird nachgesehen, was eingerichtet ist …</div>}
         {err && <Note kind="err" title="Das hat nicht geklappt" flat={false}>{err}</Note>}
         {s && <>
           {s.launchProblem && <Note kind="err" title="Verbinden geht gerade nicht" flat={false}>{s.launchProblem}</Note>}
           <div className="lsrecs" style={{ marginTop: 10, gap: 10 }}>
-            {(['desktop', 'code'] as const).map(id => <Card key={id} id={id} s={s[id]} launch={s.launch} blocked={s.launchProblem ?? ''} busy={busy} setBusy={setBusy} reload={reload} />)}
+            {(['desktop', 'antigravity', 'code'] as const).map(id => <Card key={id} id={id} s={s[id]} launch={s.launch} blocked={s.launchProblem ?? ''} busy={busy} setBusy={setBusy} reload={reload} />)}
+            <OtherCard blocked={s.launchProblem ?? ''} />
           </div>
           {s.bundle && <BundleCard b={s.bundle} />}
-          <div className="hint">Zum Ausprobieren in Claude: „Öffne in BoardLab die Beispielplatine demo und prüfe sie." BoardLab geht dabei von selbst auf, und du siehst jeden Schritt. Ist hier schon ein Projekt offen, fragt BoardLab vorher.</div>
+          <div className="hint">Zum Ausprobieren dort schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie." BoardLab geht dabei von selbst auf, und du siehst jeden Schritt. Ist hier schon ein Projekt offen, fragt BoardLab vorher.</div>
         </>}
       </>}
       <div className="dlgbtns">

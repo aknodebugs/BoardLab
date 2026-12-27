@@ -1,10 +1,11 @@
 // „Mit Claude verbinden": Einträge in erfundenen Profilordnern setzen, ersetzen, entfernen – nie im echten Profil.
 //   npx tsx tests/claudeConnect.ts
 import './fixtures/heim'
+import { aiName, nameAi } from '../src/renderer/src/aiName'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, clearStale, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, installBridge, jsonBreak, judgeEntry, mergeEntry, parseConfig, refreshBridge, serverEntry, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
+import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, clearStale, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, installBridge, jsonBreak, judgeEntry, mergeEntry, parseConfig, refreshBridge, serverEntry, snippet, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -54,6 +55,30 @@ try {
   ok(broken.every(([t, p]) => { try { JSON.parse(t); return false } catch { return jsonBreak(t) === p } }) && samples.every(t => jsonBreak(t) === -1) && jsonBreak(odd) === -1, `${broken.length} kaputte Texte: Fehlerstelle richtig benannt, gültige ohne Befund`)
   ok(['[]', '1', '{"mcpServers":[]}', '{"mcpServers":null}'].every(t => { try { parseConfig(t); return false } catch { return true } }), 'andere Formen als erwartet werden abgelehnt')
 
+  console.log('Antigravity')
+  {
+    const none = profile(); ok(!(await claudeStatus(none, want)).antigravity.found && !(await connectClaude('antigravity', none, want, '')).ok && !existsSync(join(none.home, '.gemini')), 'nicht eingerichtet: nichts angelegt')
+    const fresh = profile(); mkdirSync(join(fresh.local, 'Programs', 'Antigravity IDE'), { recursive: true })
+    const file = (p: Places) => join(p.home, '.gemini', 'config', 'mcp_config.json')
+    put(want.command, 'x'); put(want.args[0], 'x')
+    const a = await connectClaude('antigravity', fresh, want, ''), made = json(file(fresh)).mcpServers.boardlab
+    ok(a.ok && !a.backups.length && made.command === want.command && made.env.ELECTRON_RUN_AS_NODE === '1' && made.timeoutSeconds === 1800 && /Antigravity/.test(a.text + a.next), 'ohne Einstellungsdatei: wird angelegt, mit langer Wartezeit für große Platinen')
+    const p = profile(), text = '{\n  "mcpServers": {\n    "easyeda-pro": {\n      "command": "node",\n      "disabled": true\n    }\n  }\n}\n'
+    mkdirSync(join(p.home, '.gemini', 'antigravity'), { recursive: true }); put(file(p), text)
+    const s = (await claudeStatus(p, want)).antigravity, r = await connectClaude('antigravity', p, want, s.entry), after = (await claudeStatus(p, want)).antigravity
+    ok(s.found && s.state === 'free' && r.ok && r.backups.length === 1 && read(r.backups[0]) === text && json(file(p)).mcpServers['easyeda-pro'].disabled === true && after.state === 'ok', 'anderer Server bleibt unverändert, alte Datei gesichert, danach „verbunden"')
+    ok((await disconnectClaude('antigravity', p, after.entry)).ok && JSON.stringify(json(file(p))) === JSON.stringify(JSON.parse(text)), 'Trennen: wieder wie vorher')
+    put(file(p), ''); ok((await connectClaude('antigravity', p, want, '')).ok && !!json(file(p)).mcpServers.boardlab, 'leere Datei (so legt Antigravity sie an) wird angenommen')
+    put(file(p), '{ "mcpServers": { '); const bad = await connectClaude('antigravity', p, want, ''); ok(!bad.ok && read(file(p)) === '{ "mcpServers": { ', 'kaputte Datei: nichts geändert')
+    const off = profile(); put(file(off), JSON.stringify({ mcpServers: { boardlab: { ...want, disabled: true, timeoutSeconds: 60 } } })); mkdirSync(join(off.home, '.gemini', 'antigravity'), { recursive: true })
+    const o = (await claudeStatus(off, want)).antigravity, on = await connectClaude('antigravity', off, want, o.entry), e = json(file(off)).mcpServers.boardlab
+    ok(o.state === 'old' && on.ok && e.disabled === undefined && e.timeoutSeconds === 60, 'abgeschalteter Eintrag wird wieder eingeschaltet, eigene Wartezeit bleibt')
+    const older = profile(), was = put(join(older.home, '.gemini', 'antigravity', 'mcp_config.json'), '{}')
+    ok((await connectClaude('antigravity', older, want, '')).ok && !!json(was).mcpServers.boardlab && !!json(file(older)).mcpServers.boardlab, 'ältere Fassung mit eigener Datei: beide Stellen')
+    ok(JSON.stringify(JSON.parse(snippet(want)).mcpServers.boardlab) === JSON.stringify(want), 'Abschnitt für andere Programme ist gültiges JSON mit demselben Startbefehl')
+    ok(aiName('antigravity-client') === 'Antigravity' && aiName('claude-ai') === 'Claude' && aiName('') === 'Claude' && nameAi('Claudes Stand: Claude wartet, Claude Code und Claude-Abo bleiben.', 'Antigravity') === 'Antigravitys Stand: Antigravity wartet, Claude Code und Claude-Abo bleiben.', 'die Oberfläche nennt das Programm, das wirklich arbeitet')
+  }
+
   console.log('Vermittler (hält die Verbindung bei Updates)')
   {
     const p = profile(), file = put(join(p.roaming, 'Claude', CFG), JSON.stringify({ mcpServers: { boardlab: { ...want, env: { ...want.env, BOARDLAB_MCP_DIRS: 'D:\\Platinen', BOARDLAB_LIB: 'D:\\Lib' } } } })), home = join(p.home, '.boardlab'), via = bridgeEntry(want, join(home, BRIDGE))
@@ -67,7 +92,7 @@ try {
     // ein Programm, das Windows nicht startet: direkter Weg, und das wird gesagt
     const js = put(join(p.home, 'server.mjs'), `let b='';process.stdin.on('data',d=>{b+=d;for(let i;(i=b.indexOf('\\n'))>=0;){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);if(m.id)console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:m.id===1?{}:{tools:[1]}}))}})`)
     const direct: ServerEntry = { command: process.execPath, args: [js] }, c = await chooseEntry(direct, put(join(p.home, 'mitgeliefert.exe'), 'kein Programm'), home, p.env, p.home)
-    ok(c.entry === direct && /muss Claude neu gestartet werden/.test(c.note ?? ''), 'gesperrt oder defekt: ' + c.note)
+    ok(c.entry === direct && /muss das verbundene Programm neu gestartet werden/.test(c.note ?? ''), 'gesperrt oder defekt: ' + c.note)
   }
 
   console.log('Vermittler erneuern und reparieren')

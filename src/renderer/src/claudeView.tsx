@@ -6,6 +6,7 @@ import { loadProject } from '../../core/edit/project'
 import type { Board } from '../../core/model'
 import type { LiveMeta, LiveNote } from '../../net/liveView'
 import { TOOL_LABEL } from './assistantPanel'
+import { aiName, nameAi } from './aiName'
 import { claudeApi } from './claudeDialog'
 import { usePicked } from './picked'
 import { viewApi } from './platform'
@@ -59,6 +60,7 @@ export function useClaudeView(o: { doc: () => string; free: boolean; /** was ger
   }, [end])
   const follow = useCallback((n: number) => { now.current = { id: n, doc: -1, saved: '', who: 'Claude', mark: cb.current.mark() }; setId(n); setHidden(h => h.filter(x => x !== n)); void viewApi?.follow(n) }, [])
   const withBoard = list.filter(m => m.name && !m.away && m.joint !== 'ja' && m.joint !== 'frage' && !hidden.includes(m.id)).sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)
+  const last = list.reduce<LiveMeta | null>((a, m) => !a || m.at > a.at ? m : a, null); if (last) helper = who(last)
   const at = list.find(m => m.id === id) ?? null, offer = at ? null : withBoard[0] ?? null
   const ask = list.find(m => m.joint === 'frage' && !m.away) ?? null, mate = list.filter(m => m.joint === 'ja' && !m.swap).sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)[0] ?? null
   // Nichts offen und Claude arbeitet gerade: von selbst zusehen. Kurz warten – beim Start kann noch eine Datei aufgehen.
@@ -68,8 +70,11 @@ export function useClaudeView(o: { doc: () => string; free: boolean; /** was ger
 }
 
 export { stepFor }
+/** Wer zuletzt verbunden war. Die Texte sind für Claude geschrieben; arbeitet Antigravity oder ein anderes Programm, setzt say dessen Namen ein */
+let helper = 'Claude'
+export const say = (text: string) => nameAi(text, helper)
 
-const who = (m: LiveMeta) => !m.who || /claude|anthropic|local-agent/i.test(m.who) ? 'Claude' : m.who
+const who = (m: LiveMeta) => aiName(m.who)
 
 /** Hinweis an Claude schreiben; was in Layout oder Schaltplan ausgewählt ist, geht mit */
 function NoteField({ m, doc, idle }: { m: LiveMeta; idle: boolean; /** gemeinsame Arbeit: Kennung des offenen Projekts; ohne: der gezeigte Stand von Claude */ doc?: () => string }) {
@@ -87,7 +92,7 @@ function NoteField({ m, doc, idle }: { m: LiveMeta; idle: boolean; /** gemeinsam
   }
   return <form className="note" onSubmit={e => { e.preventDefault(); send() }}>
     <input value={text} maxLength={2000} aria-label={`Hinweis an ${who(m)}`} placeholder={label ? `Hinweis ${label} …` : `Hinweis an ${who(m)} …`} onChange={e => setText(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') (e.target as HTMLInputElement).blur() }}
-      title="Claude liest den Hinweis vor seinem nächsten Schritt. Ausgewählte Bauteile und Netze gehen mit." />
+      title={say('Claude liest den Hinweis vor dem nächsten Schritt. Ausgewählte Bauteile und Netze gehen mit.')} />
     {text.trim() ? <button type="submit" className="primary">Senden</button> : m.waiting ? <span className="sent">{m.waiting === 1 ? `Hinweis ${idle ? 'wartet' : 'unterwegs'}` : `${m.waiting} Hinweise ${idle ? 'warten' : 'unterwegs'}`}</span> : read ? <span className="sent ok">gelesen</span> : null}
   </form>
 }
@@ -106,8 +111,8 @@ const CLICK_MS = 1200
 function AskButtons({ yes, own, children }: { yes: (on: 'ja' | 'nein') => void; own: string; children: (buttons: ReactNode) => JSX.Element }) {
   const [off, setOff] = useState(true)
   useEffect(() => { if (!off) return; const t = window.setTimeout(() => setOff(false), CLICK_MS); return () => window.clearTimeout(t) }, [off])
-  const say = (on: 'ja' | 'nein') => { if (off) return; setOff(true); yes(on) }
-  return children(<><button className="primary" disabled={off} onClick={() => say('ja')}>Erlauben</button><button disabled={off} onClick={() => say('nein')} title={own || 'Das offene Projekt bleibt, Claude arbeitet daran weiter mit.'}>{own ? 'Eigene Kopie' : 'Projekt behalten'}</button></>)
+  const answer = (on: 'ja' | 'nein') => { if (off) return; setOff(true); yes(on) }
+  return children(<><button className="primary" disabled={off} onClick={() => answer('ja')}>Erlauben</button><button disabled={off} onClick={() => answer('nein')} title={own || say('Das offene Projekt bleibt, Claude arbeitet daran weiter mit.')}>{own ? 'Eigene Kopie' : 'Projekt behalten'}</button></>)
 }
 
 const doingOf = (m: LiveMeta) => (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '')
@@ -135,7 +140,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw, open }: { /*
   if (once) return <div className="claudestrip" role="status" data-help="claude-live">
     <i aria-hidden="true" />
     <b>{once.running ? `${names(v.list, once)} baut ein anderes Projekt` : `${names(v.list, once)} darf hier einmal ein anderes Projekt öffnen`}</b>
-    <span className="what">{once.running ? `${doingOf(once)}. Es erscheint hier, sobald es fertig ist.` : 'Das offene Projekt liest und ändert Claude damit nicht.'}</span>
+    <span className="what">{once.running ? `${doingOf(once)}. Es erscheint hier, sobald es fertig ist.` : say('Das offene Projekt liest und ändert Claude damit nicht.')}</span>
     <button onClick={() => void viewApi?.send(once.id, { t: 'join', on: 'nein' })}>Doch nicht</button>
   </div>
   const mate = !v.at ? v.mate : null, m = v.at ?? mate ?? v.offer
@@ -162,7 +167,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw, open }: { /*
   </div>
   // Nach „Eigene Kopie" oder „Mitarbeit beenden" heißt Claudes Kopie oft wie das offene Projekt; gemeint ist sie, nicht deins
   const sole = !v.at && !mate && (m.joint === 'nein' || !!open && open === m.name)
-  const what = raw && mate && !m.hold ? `Zwischenstand – ${doing}` : m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? 'Angehalten: Claude ändert nichts, bis du fortsetzt.' : m.running ? doing + ' – danach Pause' : 'Pausiert: Claude wartet mit dem nächsten Schritt.' : doing || (v.at || mate ? idle ? `${who(m)} ist gerade nicht am Zug. Schreib im Claude-Chat weiter, dann ${m.waiting ? 'liest er deinen Hinweis' : 'geht es weiter'}.` : 'wartet auf den nächsten Schritt' : sole ? 'Dein Projekt ändert sich nicht.' : `${m.parts} Bauteile`)
+  const what = raw && mate && !m.hold ? `Zwischenstand – ${doing}` : m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? say('Angehalten: Claude ändert nichts, bis du fortsetzt.') : m.running ? doing + ' – danach Pause' : say('Pausiert: Claude wartet mit dem nächsten Schritt.') : doing || (v.at || mate ? idle ? `${who(m)} ist gerade nicht am Zug. Schreib dort im Chat weiter, dann ${m.waiting ? 'wird dein Hinweis gelesen' : 'geht es weiter'}.` : 'wartet auf den nächsten Schritt' : sole ? 'Dein Projekt ändert sich nicht.' : `${m.parts} Bauteile`)
   return <><div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-live">
     <i aria-hidden="true" />
     <b>{mate ? `${names(v.list, m)} arbeitet hier mit` : v.at ? `Live bei ${who(m)}` : sole ? open === m.name ? `${who(m)} arbeitet an einer eigenen Kopie von „${m.name}“` : `${who(m)} arbeitet für sich an „${m.name}“` : `${who(m)} arbeitet an „${m.name}“`}</b>
@@ -172,7 +177,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw, open }: { /*
       <button onClick={() => hold('pause')} title="Der laufende Schritt wird noch fertig, der nächste wartet, bis du fortsetzt.">Pause</button>
       <button className="halt" onClick={() => hold('stop')} title="Bricht den laufenden Schritt sofort ab. Die Platine steht danach wie vor diesem Schritt.">Anhalten</button></>}
     {mate ? <button onClick={() => void viewApi?.send(m.id, { t: 'join', on: 'nein' })} title={`${who(m)} ändert hier dann nichts mehr und arbeitet an einer eigenen Kopie weiter. Dein Projekt bleibt, wie es ist.`}>Mitarbeit beenden</button>
-      : v.at ? <button onClick={v.stop} title="Der gezeigte Stand bleibt offen und gehört dann dir. Claude arbeitet an seiner Kopie weiter.">Nicht mehr folgen</button>
+      : v.at ? <button onClick={v.stop} title={say('Der gezeigte Stand bleibt offen und gehört dann dir. Claude arbeitet an einer eigenen Kopie weiter.')}>Nicht mehr folgen</button>
       : <><button className="primary" onClick={() => onFollow(m.id)}>Live ansehen</button><button className="ghost" aria-label="Hinweis ausblenden" title="Hinweis ausblenden" onClick={() => v.hide(m.id)}>×</button></>}
   </div>{(v.at || mate) && <Stages m={m} />}</>
 }
@@ -181,15 +186,15 @@ const ASKED = 'boardlab:claude-haltbar'
 /** Einmalige Frage: Claude ist eingetragen, verliert die Verbindung aber bei jedem Update. Geändert wird erst im Dialog, nach einem Klick. */
 export function useWeakLink(open: boolean): { show: boolean; /** Claude findet BoardLab gar nicht mehr */ broken: boolean; later: () => void } {
   const [weak, setWeak] = useState(false), [broken, setBroken] = useState(false)
-  useEffect(() => { if (!claudeApi || open) return; let on = true; void claudeApi.status().then(s => { const is = (x: string) => s.desktop.state === x || s.code.state === x; if (on) { setBroken(is('broken')); setWeak(is('weak') && !recall(ASKED)) } }, () => undefined); return () => { on = false } }, [open])
+  useEffect(() => { if (!claudeApi || open) return; let on = true; void claudeApi.status().then(s => { const is = (x: string) => [s.desktop, s.code, s.antigravity].some(c => c?.state === x); if (on) { setBroken(is('broken')); setWeak(is('weak') && !recall(ASKED)) } }, () => undefined); return () => { on = false } }, [open])
   return { show: (weak || broken) && !open, broken, later: () => { if (broken) setBroken(false); else { remember(ASKED, '1'); setWeak(false) } } }
 }
 export function WeakLink({ broken, onOpen, onLater }: { broken: boolean; onOpen: () => void; onLater: () => void }) {
   return <div className="claudestrip" role="status" data-help="claude-connect">
     <i aria-hidden="true" />
-    <b>{broken ? 'Claude kann BoardLab gerade nicht starten' : 'Claude verliert bei jedem Update die Verbindung'}</b>
+    <b>{broken ? 'Deine KI kann BoardLab gerade nicht starten' : 'Deine KI verliert bei jedem Update die Verbindung'}</b>
     <span className="what">{broken ? 'Ein Hilfsprogramm in deinem Benutzerordner fehlt und lässt sich wieder hinlegen.' : 'Mit einem Klick zu beheben: Das Projekt bleibt dann auch bei Updates offen.'}</span>
     <button className="primary" onClick={onOpen}>{broken ? 'Verbindung reparieren …' : 'Verbindung haltbar machen …'}</button>
-    <button onClick={onLater} title="Geht jederzeit über „Mit Claude verbinden“.">Nicht jetzt</button>
+    <button onClick={onLater} title="Geht jederzeit über „KI verbinden (MCP)“.">Nicht jetzt</button>
   </div>
 }

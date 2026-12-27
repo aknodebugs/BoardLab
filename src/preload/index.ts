@@ -118,13 +118,14 @@ contextBridge.exposeInMainWorld('boardlab', {
       ipcRenderer.on('update:flush', h); return () => { ipcRenderer.removeListener('update:flush', h) }
     }
   },
-  // „Mit Claude verbinden": Eintrag in der Claude-Desktop-App und in Claude Code (src/main/claudeIpc.ts)
+  // „KI verbinden (MCP)": Eintrag in der Claude-Desktop-App, in Claude Code und in Antigravity (src/main/claudeIpc.ts)
   claude: {
     status: (): Promise<unknown> => ipcRenderer.invoke('claude:status'),
     connect: (id: string, seen: string): Promise<unknown> => ipcRenderer.invoke('claude:connect', id, seen),
     disconnect: (id: string, seen: string): Promise<unknown> => ipcRenderer.invoke('claude:disconnect', id, seen),
     folder: (id: string, seen: string, remove?: string): Promise<unknown> => ipcRenderer.invoke('claude:folder', id, seen, remove),
     test: (id: string): Promise<unknown> => ipcRenderer.invoke('claude:test', id),
+    copy: (): Promise<unknown> => ipcRenderer.invoke('claude:copy'),
     saveBundle: (): Promise<string | null> => ipcRenderer.invoke('claude:saveBundle'),
     openBundle: (): Promise<string> => ipcRenderer.invoke('claude:openBundle'),
     reveal: (file: string): Promise<boolean> => ipcRenderer.invoke('claude:reveal', file)
