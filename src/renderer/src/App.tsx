@@ -1023,12 +1023,15 @@ export function App() {
     setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null)
   }, [])
   /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */
+  const editDoc = docSeq.current
   const editBoard = useCallback((next: Board, o?: { view?: boolean }) => {
     if (!board || next === board) return
+    // Ein Aufruf aus einem früheren Projekt (spätes Ergebnis, stehen gebliebene Ansicht) darf das offene nicht ersetzen: Strg+S schriebe es in dessen Datei
+    if (docSeq.current !== editDoc) { notifyRef.current('Diese Änderung gehörte zum vorigen Projekt. Sie wurde nicht übernommen.', 'info', 8000); return }
     // unter dem Zwischenstand liegt noch kein Projekt, das sich bearbeiten ließe
     if (board === stand.current) { endPeek.current(); return }
     setPast(p => [...p.slice(-199), board]); setFuture([]); if (!o?.view && !caseOnly(board, next)) dropResults(); showBoard('gleich', next)
-  }, [board, dropResults, showBoard])
+  }, [board, editDoc, dropResults, showBoard])
   editBoardRef.current = editBoard
   /** Das offene Projekt ist ein anderes geworden, ohne dass adopt lief: Auswahl und Ansichten gehören noch zum alten */
   const otherProject = () => { setProj(p => p + 1); setSelected(null); setNetFocus('') }
@@ -2057,11 +2060,12 @@ export function App() {
       </main>
       </div>
       </div>
-      {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={board.name + '|' + proj} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      {/* Zwei Geschwister mit gleichem key hält React nach dem Wechsel für dasselbe: Ein Editor bliebe mit dem alten Projekt stehen */}
+      {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={`pcb|${board.name}|${proj}`} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
-      {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={board.name + '|' + proj} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
+      {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={`sch|${board.name}|${proj}`} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
         placing={tab === 'schematic' ? placingSym : null} onPlaced={() => setPlacingSym(null)} openLibrary={() => { setFpFor(null); setLibOpen(true) }} pickFootprint={ref => { setFpFor(ref); setLibOpen(true) }} goLayout={() => setTab('layout')} probe={probe} onProbe={setProbe} />}
       {libOpen && <LibraryBrowser onClose={() => { setLibOpen(false); setFpFor(null) }} onPreview={showLibPart} onPlace={board && !preview ? lf => { setPlacing(lf); setLibOpen(false); setTab('layout') } : undefined}
         onPlaceSymbol={board && !preview ? p => { setPlacingSym(p); setLibOpen(false); setTab('schematic') } : undefined}
