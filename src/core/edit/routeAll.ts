@@ -156,7 +156,8 @@ function routeWith(board: Board, o: RouteAllOptions): RouteAllResult {
   if (fresh && !o.nets && !r.stopped) b = stitchGround(loadVias(solidLoads(b, o.width), new Set((board.pours ?? []).filter(p => !p.firm).map(p => p.net)), o.width, o.via), o.via)
   if (!r.stopped) b = strengthenVias(b, o.nets && new Set(o.nets))
   // zum Schluss glätten: Pads durch die Mitte verlassen, kein Versatz unter Bahnbreite; Netze mit Leistungsfläche folgen ihrer Fläche
-  if (!r.stopped) { const firm = new Set((b.pours ?? []).filter(p => p.firm).map(p => p.net)), x = neaten(b, new Set(b.tracks.filter(t => !old.has(t))), firm); if (x !== b) { const y = refillZones(x).board; if (checkLayout(y).airwires.length <= checkLayout(b).airwires.length) b = y } }
+  if (!r.stopped) { const firm = new Set((b.pours ?? []).filter(p => p.firm).map(p => p.net)), may = new Set(b.tracks.filter(t => !old.has(t))), was = b; let wires = -1
+    for (const eachNet of [false, true]) { const x = neaten(was, may, firm, eachNet); if (x === was) break; const y = refillZones(x).board; if (wires < 0) wires = checkLayout(was).airwires.length; if (checkLayout(y).airwires.length <= wires) { b = y; break } } }
   return { ...r, board: b, work: effort.used, ms: Date.now() - t0 }
 }
 function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllResult {

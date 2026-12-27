@@ -9,6 +9,7 @@ import { critique, type Step } from '../src/core/quality/critique'
 import { adviceLabel, critiqueAdvice } from '../src/core/quality/critiqueText'
 import { layoutQuality } from '../src/core/quality/quality'
 import { boardRelease } from '../src/core/quality/verdict'
+import { untidy } from '../src/core/edit/route/neat'
 import { registerTools } from '../src/mcp/tools'
 import { Session, setAppLibraryDir } from '../src/mcp/session'
 import { muster } from './golden/boards'
@@ -37,7 +38,8 @@ async function main() {
       if (pre) json(await T.set_net_rules({ rules: [{ nets, name: 'USB', pair_gap: 0.2 }] }))
       const b = s.need(), r = json(await T.reroute_nets({ nets })), q = layoutQuality(s.need()).score!, was = layoutQuality(b).score!
       ok(q >= was && (r.changed || s.need() === b), `${nets.join('/')}${pre ? ' als Paar eingetragen' : ''}: changed ${r.changed}, Note ${was} → ${q}`)
-      ok(r.changed === false && r.after.length_mm === r.before.length_mm && r.rejected?.length_mm > r.before.length_mm, `länger (${r.before.length_mm} → ${r.rejected?.length_mm} mm) ohne Gewinn: nicht übernommen, die verworfene Lage steht dabei`)
+      if (r.changed) { const k = [b, s.need()].map(x => untidy(x).filter(u => r.nets.includes(x.nets[u.net]) || nets.includes(x.nets[u.net])).length); ok(k[1] < k[0], `länger (${r.before.length_mm} → ${r.after.length_mm} mm), dafür sauberer geführt (${k[0]} → ${k[1]} Stellen): übernommen`) }
+      else ok(r.changed === false && r.after.length_mm === r.before.length_mm && r.rejected?.length_mm > r.before.length_mm, `länger (${r.before.length_mm} → ${r.rejected?.length_mm} mm) ohne Gewinn: nicht übernommen, die verworfene Lage steht dabei`)
     }
     s.board = b0
     const better = json(await T.reroute_nets({ nets: ['USB_DP'] }))

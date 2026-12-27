@@ -144,7 +144,7 @@ function beside(a: Track[], b: Track[], gap: number): { share: number; skew: num
   for (const t of a) { const k = Math.max(1, Math.round(len(t) / 0.2)); for (let i = 0; i < k; i++) { const f = (i + 0.5) / k, m = { x: t.a.x + (t.b.x - t.a.x) * f, y: t.a.y + (t.b.y - t.a.y) * f }; if (b.some(o => o.layer === t.layer && distToSegment(m, o.a, o.b) - o.w / 2 - t.w / 2 < lim)) c += len(t) / k } }
   return { share: L ? c / L : 0, skew: Math.abs(L - b.reduce((s, t) => s + len(t), 0)) }
 }
-export function neaten(board: Board, may: ReadonlySet<Track>, skip: ReadonlySet<number> = new Set()): Board {
+export function neaten(board: Board, may: ReadonlySet<Track>, skip: ReadonlySet<number> = new Set(), eachNet = true): Board {
   const pads = padsOf(board), nets = [...new Set([...may].filter(t => t.net > 0 && !t.m && !skip.has(t.net)).map(t => t.net))]; if (!nets.length) return board
   const cl = new Clearance(board), mate = new Map(pairsOf(board).flatMap(x => [[x.p, { n: x.n, gap: x.pair.gap }], [x.n, { n: x.p, gap: x.pair.gap }]] as [number, { n: number; gap: number }][])); let tracks = board.tracks, changed = false
   const mine = new Set(may), net = (l: Track[], k: number) => l.filter(t => t.net === k)
@@ -177,8 +177,8 @@ export function neaten(board: Board, may: ReadonlySet<Track>, skip: ReadonlySet<
     const next = [...tracks.filter(t => t.net !== n || !mine.has(t)), ...cur], b0 = { ...board, tracks }, b1 = { ...board, tracks: next }
     // Paare: Die gemeinsame Führung und die gleiche Länge gehen vor
     const m = mate.get(n), was = m && beside(net(tracks, n), net(tracks, m.n), m.gap), is = m && beside(net(next, n), net(next, m.n), m.gap), pairOk = !check || !was || !is || is.share >= was.share - 0.01 && is.skew <= was.skew + 0.15
-    // Zweite Meinung: Die Luftlinien der ganzen Platine dürfen nicht mehr werden
-    if (pairOk && rate(split(cur)).bad < rate(split(start)).bad && checkLayout(b1).airwires.length <= checkLayout(b0).airwires.length) { tracks = next; changed = true; for (const t of cur) { cl.addTrack(t); mine.add(t) } } else for (const t of start) cl.addTrack(t)
+    // Zweite Meinung: Die Luftlinien der ganzen Platine dürfen nicht mehr werden (eachNet = false: prüft der Aufrufer einmal am Ende)
+    if (pairOk && rate(split(cur)).bad < rate(split(start)).bad && (!eachNet || checkLayout(b1).airwires.length <= checkLayout(b0).airwires.length)) { tracks = next; changed = true; for (const t of cur) { cl.addTrack(t); mine.add(t) } } else for (const t of start) cl.addTrack(t)
     return rate(split(net(tracks, n).filter(t => mine.has(t)))).bad
   }
   /** Paar gemeinsam: Einzeln geglättet liefen die Leitungen kurz auseinander. Ist die Führung danach schlechter, zurück und jede für sich mit Vergleich */
