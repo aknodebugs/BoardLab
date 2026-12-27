@@ -89,6 +89,7 @@ console.log('Stückliste')
   ok(bomLines(bad).length === 5 && c.length === 1 && c[0].lcsc === 'C25804', 'eine Nummer mit zwei Werten: getrennt und als Widerspruch benannt')
   ok(show(board(part('R1', '1M', num), part('R2', '1m', num))) === '1M:R1 1m:R2', '1 MΩ und 1 mΩ kommen nie zusammen')
   ok(bomLines(board(part('R1', '10k', { MPN: 'A-1' }), part('R2', '10k', { MFPN: 'B-2' }))).length === 2, 'zwei Herstellernummern bleiben zwei Zeilen')
+  ok(show(board(part('J1', 'Motor', num), part('J2', 'Akku', num))) === 'Motor / Akku:J1+J2' && show(board(part('J1', 'Motor'), part('J2', 'Akku'))) === 'Motor:J1 Akku:J2', 'Stecker mit eigener Beschriftung: mit Nummer eine Zeile mit beiden Namen, ohne Nummer zwei')
   const ds = (mpn: string) => ({ [mpn]: { mpn } as DsEntry })
   ok(['MPN', 'Manufacturer Part Number', 'Mfr. Part #', 'MFPN'].every(k => datasheetFor({ datasheets: ds('TPS54360') }, part('U1', 'Regler', { [k]: 'TPS54360BDDAR' }))), 'das Datenblatt findet sein Bauteil über jedes dieser Felder')
 }

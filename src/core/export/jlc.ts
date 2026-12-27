@@ -2,7 +2,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { isFiducial } from '../model'
-import { otherValue, sameMeaning, sameOrder } from './partNumber'
+import { otherValue, sameOrder, sameUnnumbered } from './partNumber'
 import { catalogFit, familyZero, isPlaced, placementCenter, type CatalogPin, type CplZero } from './cplZero'
 
 /** Text einer Zelle: Zeilenumbrüche und Tabulatoren werden Leerzeichen (jede Position bleibt eine Zeile); was eine Tabellenkalkulation als
@@ -56,7 +56,7 @@ export function positions<T extends BomItem>(items: T[]): T[][] {
   const groups = new Map<string, T[][]>()
   for (const f of items) {
     const key = JSON.stringify([f.fp, f.lcsc, f.lcsc ? '' : f.mpn.toUpperCase()]), same = groups.get(key) ?? groups.set(key, []).get(key)!
-    const g = same.find(g => g.every(o => bySwitch(o) && bySwitch(f) || o.value === f.value || (f.lcsc ? sameOrder : sameMeaning)(f.ref, o.value, f.value) && o.ref.replace(/\d.*/, '') === f.ref.replace(/\d.*/, '')))
+    const g = same.find(g => g.every(o => bySwitch(o) && bySwitch(f) || o.value === f.value || (f.lcsc ? sameOrder : sameUnnumbered)(f.ref, o.value, f.value) && o.ref.replace(/\d.*/, '') === f.ref.replace(/\d.*/, '')))
     if (g) g.push(f); else same.push([f])
   }
   return [...groups.values()].flat()
@@ -75,7 +75,7 @@ export function bomLines(board: Board): BomLine[] {
     .map(f => ({ ref: f.ref, value: f.value, fp: f.lib.split(':').pop() ?? f.lib, lcsc: lcscOf(f.props), mpn: mpnOf(f.props), f }))
   const lines = positions(parts).map(g => {
     const { fp, lcsc, mpn } = g[0], info = lcsc ? g.find(x => x.mpn)?.mpn : undefined, cls = lcsc ? g.map(x => jlcClassOf(x.f.props)).find(Boolean) : undefined
-    const l: BomLine = { value: bySwitch(g[0]) && g.some(x => x.value !== g[0].value) ? 'Taster' : fullest(g.map(x => x.value)), refs: g.map(x => x.ref), footprint: fp, lcsc, ...(!lcsc && mpn ? { mpn } : {}), ...(info ? { mpnInfo: info } : {}), ...(cls ? { jlcClass: cls } : {}) }
+    const l: BomLine = { value: bySwitch(g[0]) && g.some(x => x.value !== g[0].value) ? 'Taster' : labels(g), refs: g.map(x => x.ref), footprint: fp, lcsc, ...(!lcsc && mpn ? { mpn } : {}), ...(info ? { mpnInfo: info } : {}), ...(cls ? { jlcClass: cls } : {}) }
     return l
   })
   for (const l of lines) l.refs.sort(refSort)
@@ -84,6 +84,8 @@ export function bomLines(board: Board): BomLine[] {
 
 /** Aus mehreren Schreibweisen die mit den meisten Angaben („10k 1%" vor „10k"), sonst die erste */
 const fullest = (values: string[]) => { const n = (t: string) => t.match(/\d+/g)?.length ?? 0; return values.reduce((a, b) => n(b) > n(a) ? b : a) }
+/** Beschriftung an Steckern („Motor", „Akku"): Unter einer Bestellnummer stehen alle da, sonst fehlte eine auf der Liste */
+const labels = (g: BomItem[]) => { const all = [...new Set(g.map(x => x.value))]; return /^(J|X|H|S)\d/.test(g[0].ref) && all.length > 1 ? all.join(' / ') : fullest(g.map(x => x.value)) }
 
 /** Stückliste für JLCPCB. Bestellt wird nach der LCSC-Nummer; die Hersteller-Teilenummer steht dahinter, sobald ein Teil eine hat – zur Kontrolle, und bei Teilen ohne LCSC-Nummer als Einziges, was sie bestimmt. */
 export function jlcBomCsv(board: Board): string {

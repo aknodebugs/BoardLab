@@ -184,6 +184,8 @@ export function sameMeaning(ref: string, a: string, b: string): boolean {
 const RCL: Record<string, (t: string) => number | undefined> = { R: partOhm, C: parseFarad, L: parseHenry }
 /** Zwei lesbare Werte an R, C oder L, die nicht dieselbe Zahl sind */
 export function otherValue(ref: string, a: string, b: string): boolean { const f = RCL[pre(ref)], x = f?.(a), y = f?.(b); return x !== undefined && y !== undefined && !near(x, y) }
+/** Ohne Bestellnummer: Am Taster oder Stecker sagt eine andere Beschriftung nicht, ob es dasselbe Teil ist – dann bleibt es bei zwei Positionen. */
+export const sameUnnumbered = (ref: string, a: string, b: string): boolean => !/^(?:SW|S|J|X|TP|H)$/.test(pre(ref)) && sameMeaning(ref, a, b)
 /** Dieselbe Bestellnummer ist dasselbe Teil: Dort darf eine Seite Spannung, Toleranz oder Bauart weglassen („100n" und „100n 50V"), nur widersprechen darf sie nicht. */
 export function sameOrder(ref: string, a: string, b: string): boolean {
   if (sameMeaning(ref, a, b)) return true
