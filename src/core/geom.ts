@@ -86,6 +86,32 @@ export function pointInPoly(x: number, y: number, p: Vec2[]): boolean {
   return inside
 }
 
+interface Bands { n: number; last: Vec2; y0: number; h: number; at: number[][] }
+const bands = new WeakMap<Vec2[], Bands>()
+/**
+ * Wie pointInPoly, für fertige große Vielecke (gefüllte Masseflächen mit Tausenden Ecken), die oft gefragt werden: Die Kanten liegen
+ * nach Höhe sortiert bereit, gerechnet wird nur mit denen auf Höhe des Punkts. Ergebnis und Rechenweg je Kante sind dieselben.
+ */
+export function pointInBigPoly(x: number, y: number, p: Vec2[]): boolean {
+  if (p.length < 64) return pointInPoly(x, y, p)
+  let b = bands.get(p)
+  if (!b || b.n !== p.length || b.last !== p[p.length - 1]) {
+    let y0 = Infinity, y1 = -Infinity; for (const q of p) { if (q.y < y0) y0 = q.y; if (q.y > y1) y1 = q.y }
+    const k = Math.min(1024, p.length >> 2), h = (y1 - y0) / k
+    if (!(h > 0) || !Number.isFinite(h)) return pointInPoly(x, y, p)
+    const at: number[][] = Array.from({ length: k }, () => []), row = (v: number) => Math.max(0, Math.min(k - 1, Math.floor((v - y0) / h)))
+    for (let i = 0, j = p.length - 1; i < p.length; j = i++) for (let r = row(Math.min(p[i].y, p[j].y)); r <= row(Math.max(p[i].y, p[j].y)); r++) at[r].push(i)
+    bands.set(p, b = { n: p.length, last: p[p.length - 1], y0, h, at })
+  }
+  const r = Math.floor((y - b.y0) / b.h); if (r < 0 || r > b.at.length) return false
+  let inside = false
+  for (const i of b.at[Math.min(r, b.at.length - 1)]) {
+    const a = p[i], c = p[i ? i - 1 : p.length - 1]
+    if ((a.y > y) !== (c.y > y) && x < (c.x - a.x) * (y - a.y) / (c.y - a.y) + a.x) inside = !inside
+  }
+  return inside
+}
+
 export function distToSegment(p: Vec2, a: Vec2, b: Vec2): number {
   const dx = b.x - a.x, dy = b.y - a.y
   const l2 = dx * dx + dy * dy

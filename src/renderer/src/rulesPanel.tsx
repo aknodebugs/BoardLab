@@ -4,7 +4,8 @@ import type { Board, Vec2 } from '@core/model'
 import { DRC_LABEL, DRC_ORDER, drcWaivable, type DrcResult } from '@core/drc'
 import { removeWaiver } from '@core/review/waivers'
 import { WaiveButton } from './waiverUi'
-import { useMemo } from 'react'
+import { useMemo, useState } from 'react'
+import { GAP_ASK, slip } from './numInput'
 import { mainsNets } from '@core/safety/mains'
 import { FAB_PROFILES, HOLE_PLATING_SOURCE, defaultRules, fabById, fabOf, rulesBelowFab, withReserve, type DesignRules, type NetClass } from '@core/rules'
 import './rulesPanel.css'
@@ -86,6 +87,10 @@ export function RulesEditor({ board, rules, onChange }: { board: Board; rules: D
     const own = new Set((rules as Own).own ?? []); for (const [k, v] of Object.entries(p)) if (KEYS.has(k)) { if (v === undefined) own.delete(k); else own.add(k) }
     onChange({ ...rules, ...p, own: own.size ? [...own] : undefined } as Own)
   }
+  // Ein Tippfehler (12 statt 0,12) träfe jedes Netz: ab 2 mm erst nachfragen
+  const [wide, setWide] = useState<{ key: 'clearance' | 'clearanceStd'; v: number } | null>(null), [asked, setAsked] = useState(0)
+  const put = (key: 'clearance' | 'clearanceStd', v: number | undefined) => { setWide(null); setAsked(n => n + 1); set({ [key]: key === 'clearanceStd' && !(v && v > rules.clearance) ? undefined : v }) }
+  const gap = (key: 'clearance' | 'clearanceStd', v: number | undefined) => v !== undefined && v >= GAP_ASK && v > (rules[key] ?? 0) ? setWide({ key, v }) : put(key, v)
   const src = (...keys: RuleKey[]) => <Src board={board} rules={rules} keys={keys} />, strange = board.rules?.fab !== undefined && !fabById(board.rules.fab)
   const setClass = (i: number, p: Partial<NetClass>) => set({ classes: rules.classes.map((c, k) => k === i ? { ...c, ...p } : c) })
   const below = rulesBelowFab(rules, fab)
@@ -97,7 +102,9 @@ export function RulesEditor({ board, rules, onChange }: { board: Board; rules: D
     <p className="hint srckey">Unter jeder Regel steht, woher ein Wert kommt: aus der Datei, vom Fertiger, als Vorgabe oder selbst eingetragen.</p>
     <label className="field"><span>Fertigung</span><select value={fab.id} onChange={e => set({ fab: e.target.value })}>{FAB_PROFILES.map(p => <option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <div className="hint">Grenzen: Bahn/Abstand {de(fab.track)} mm, Via {de(fab.viaDia)}/{de(fab.viaDrill)} mm, Restring Durchsteckpad {de(fab.pthRing)} mm, Kante {de(fab.edge)} mm, Lötstoppsteg {de(fab.maskBridge)} mm, Druck {de(fab.silkWidth)} mm. Quelle: {fab.source}, abgelesen {fab.checked}.</div>
-    <label className="field" title="Links der kleinste erlaubte Abstand (Regelprüfung), rechts der Abstand beim Verlegen – leer = wie links. Der Autorouter geht nur dort auf das Minimum, wo es sonst keinen Weg gibt."><span>Kupferabstand ab / neu{src('clearance', 'clearanceStd')}</span><span className="pair"><Num value={rules.clearance} onCommit={v => v && set({ clearance: v })} /><Num optional value={rules.clearanceStd} placeholder={de(rules.clearance)} onCommit={v => set({ clearanceStd: v && v > rules.clearance ? v : undefined })} /></span></label>
+    <label className="field" title="Links der kleinste erlaubte Abstand (Regelprüfung), rechts der Abstand beim Verlegen – leer = wie links. Der Autorouter geht nur dort auf das Minimum, wo es sonst keinen Weg gibt."><span>Kupferabstand ab / neu{src('clearance', 'clearanceStd')}</span><span className="pair" key={asked}><Num value={rules.clearance} onCommit={v => v && gap('clearance', v)} /><Num optional value={rules.clearanceStd} placeholder={de(rules.clearance)} onCommit={v => gap('clearanceStd', v)} /></span></label>
+    {wide && <div className="advice" role="alert"><b>{de(wide.v)} mm Abstand für alle Netze?</b>Üblich sind 0,1 bis 0,5 mm (Richtwert). So ein Abstand macht fast jede Stelle zum Fehler, und die Prüfung dauert lange. Brauchen nur einzelne Netze mehr Abstand, etwa Netzspannung, unten eine Netzklasse anlegen.
+      <div className="row">{slip(wide.v) !== undefined && <button className="primary" onClick={() => put(wide.key, slip(wide.v)!)}>{de(slip(wide.v))} mm nehmen</button>}<button onClick={() => put(wide.key, wide.v)}>{de(wide.v)} mm übernehmen</button><button onClick={() => { setWide(null); setAsked(n => n + 1) }}>Alten Wert behalten</button></div></div>}
     <label className="field" title="Links die kleinste erlaubte Breite (Regelprüfung), rechts die Breite für neue Bahnen – leer = wie links"><span>Leiterbahn ab / neu{src('trackWidth', 'trackStd')}</span><span className="pair"><Num value={rules.trackWidth} onCommit={v => v && set({ trackWidth: v })} /><Num optional value={rules.trackStd} placeholder={de(rules.trackWidth)} onCommit={v => set({ trackStd: v && v > rules.trackWidth ? v : undefined })} /></span></label>
     <label className="field"><span>Via Ø / Bohrung ab{src('viaDia', 'viaDrill')}</span><span className="pair"><Num value={rules.viaDia} onCommit={v => v && set({ viaDia: v })} /><Num value={rules.viaDrill} onCommit={v => v && set({ viaDrill: v })} /></span></label>
     <label className="field" title="Kupferring um die Bohrung eines Vias. Leer = nur die Grenze des Fertigers; sein Wert gilt immer als Untergrenze"><span>Restring Via ab{src('viaRing')}</span><span className="pair"><Num optional value={rules.viaRing} placeholder={de(fab.viaRing)} onCommit={v => set({ viaRing: v })} /><em>mm</em></span></label>

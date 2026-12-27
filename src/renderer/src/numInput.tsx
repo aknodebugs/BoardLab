@@ -31,3 +31,7 @@ export function NumInput({ value, onCommit, min, max, late, onLimit, ...rest }: 
     onChange={e => { const t = e.target.value; put(t); if (late) return; const n = typed(t, min, max); if (n !== undefined && n !== value) onCommit(n) }}
     onBlur={e => { leave(); rest.onBlur?.(e) }} onKeyDown={e => { if (e.key === 'Enter') leave(); rest.onKeyDown?.(e) }} />
 }
+/** Grundabstand (mm), ab dem nachgefragt wird: das Vierfache des Üblichen; mehr braucht nur Netzspannung, und die gehört in eine Netzklasse. Richtwert */
+export const GAP_ASK = 2
+/** Vermutlich gemeinter Wert, wenn das Komma verrutscht ist: 12 oder 1,2 → 0,12 */
+export const slip = (v: number): number | undefined => [10, 100, 1000].map(k => Math.round(v / k * 1e4) / 1e4).find(x => x >= 0.05 && x <= 0.5)

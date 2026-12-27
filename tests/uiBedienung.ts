@@ -84,5 +84,25 @@ console.log('Umbruch')
   ok(!/#e7eaf0/.test(src('renderer/src/layerDialog.tsx')), 'Lagennamen nehmen die Schriftfarbe des Designs')
 }
 
+console.log('Große Platinen im Hintergrund')
+{
+  const { isBig } = await import('../src/renderer/src/heavyJob'), { HEAVY } = await import('../src/renderer/src/heavyRun'), { importKicadPcb } = await import('../src/core/kicad/importPcb'), { demoKicadPcb } = await import('../src/core/demo')
+  const { GAP_ASK, slip } = await import('../src/renderer/src/numInput'), { rulesOf } = await import('../src/core/rules'), { pointInBigPoly, pointInPoly } = await import('../src/core/geom')
+  const demo = importKicadPcb(demoKicadPcb(), 'Demo'), many = { ...demo, tracks: Array.from({ length: 12 }, () => demo.tracks).flat() }
+  ok(!isBig(demo) && isBig(many) && isBig({ ...demo, rules: { ...rulesOf(demo), clearance: 6 } }), 'kleine Platine sofort, viele Bahnen oder großer Abstand im Hintergrund')
+  const base = { board: demo, pkgs: new Map(), lib: {}, powers: {}, extra: [], result: null, qty: 5 }
+  // Ein- und Ausgang müssen den Weg zum Hintergrund-Thread und zurück unverändert überstehen
+  for (const k of ['drc', 'checks', 'chips', 'order'] as const) {
+    const run = HEAVY[k] as (i: unknown) => unknown, flat = (v: unknown) => JSON.stringify(v, (key, x) => key === 'ms' ? 0 : x instanceof Map || x instanceof Set ? [...x] : x), i = k === 'order' ? { ...base, extra: {} } : base
+    ok(flat(structuredClone(run(structuredClone(i)))) === flat(run(i)), `${k}: im Hintergrund dasselbe Ergebnis wie im Fenster`)
+  }
+  ok(slip(12) === 0.12 && slip(1.5) === 0.15 && slip(20) === 0.2 && slip(8) === 0.08 && GAP_ASK === 2, 'verrutschtes Komma beim Kupferabstand: Vorschlag 0,12 mm')
+  // Vieleck mit vielen Ecken: schneller Weg und einfacher Weg sagen überall dasselbe, auch genau auf Höhe einer Ecke
+  const star = Array.from({ length: 400 }, (_, i) => { const a = i * Math.PI / 200, r = i % 2 ? 6 : 10; return { x: Math.round(r * Math.cos(a) * 100) / 100, y: Math.round(r * Math.sin(a) * 100) / 100 } }); let differ = 0
+  for (let x = -11; x <= 11; x += 0.37) for (let y = -11; y <= 11; y += 0.25) if (pointInBigPoly(x, y, star) !== pointInPoly(x, y, star)) differ++
+  for (const p of star) for (const dx of [-0.01, 0, 0.01]) if (pointInBigPoly(p.x + dx, p.y, star) !== pointInPoly(p.x + dx, p.y, star)) differ++
+  ok(differ === 0, 'großes Vieleck: gleiche Antwort wie beim einfachen Rechenweg')
+}
+
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung')
 process.exit(failed ? 1 : 0)

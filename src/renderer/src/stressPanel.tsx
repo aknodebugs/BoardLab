@@ -1,11 +1,11 @@
-// Karten „Belastungsprobe" und „Chip für Chip" im Schritt „Prüfung". Die Belastungsprobe rechnet bis zu einer Sekunde und startet deshalb auf Knopfdruck.
-import { useEffect, useMemo, useState } from 'react'
+// Karten „Belastungsprobe" und „Chip für Chip" im Schritt „Prüfung". Die Belastungsprobe rechnet auf großen Platinen einige Sekunden und startet deshalb auf Knopfdruck.
+import { useEffect, useState } from 'react'
 import type { Board } from '@core/model'
 import type { Finding } from '@core/checks'
 import type { PartLibrary } from '@core/parts/resolve'
-import { designReview } from '@core/review/review'
-import { chipSummary, chipTable, type ChipRow, type PinState } from '@core/review/chipReview'
-import { PROBE_GROUPS, probeValue, stressSummary, stressTest, type Probe, type ProbeState, type StressResult } from '@core/quality/stress'
+import { runHeavy, useHeavy } from './heavyJob'
+import { chipSummary, type ChipRow, type PinState } from '@core/review/chipReview'
+import { PROBE_GROUPS, probeValue, stressSummary, type Probe, type ProbeState, type StressResult } from '@core/quality/stress'
 
 const CLS: Record<ProbeState, string> = { 'hält': 'ok', 'hält nicht': 'error', 'nicht geprüft': 'open' }
 const PIN: Record<PinState, [cls: string, text: string]> = { ok: ['ok', 'in Ordnung'], warn: ['warn', 'Befund'], error: ['error', 'Befund'], unknown: ['open', 'nicht geprüft'] }
@@ -13,18 +13,18 @@ type Show = ((f: Finding) => void) | undefined
 const jump = (title: string, refs: string[], at?: { x: number; y: number }): Finding => ({ severity: 'info', category: 'Schaltung', title, detail: '', refs, ...(at ? { at } : {}) } as Finding)
 
 export function StressCard({ board, lib, onShow }: { board: Board; lib: PartLibrary; onShow: Show }) {
-  const [res, setRes] = useState<{ board: Board; r: StressResult | null } | null>(null), [busy, setBusy] = useState(false)
+  const [res, setRes] = useState<{ board: Board; r: StressResult | null; why?: string } | null>(null), [busy, setBusy] = useState(false)
   useEffect(() => {
     if (!busy) return
-    const t = setTimeout(() => { try { setRes({ board, r: stressTest(board, Object.keys(lib).length ? { lib } : {}) }) } catch { setRes({ board, r: null }) } setBusy(false) }, 30)
-    return () => clearTimeout(t)
+    // im Hintergrund: Auf großen Platinen stünde das Fenster sonst sekundenlang
+    return runHeavy('stress', { board, lib }, (r, why) => { setRes({ board, r, why }); setBusy(false) })
   }, [busy, board, lib])
   const r = res?.r, old = !!res && res.board !== board
   return <section className="stress" data-help="stress-test">
     <h2>Belastungsprobe</h2>
     <p className="hint">Bringt die Platine rechnerisch an ihre Grenzen: Kurzschluss, falsche Polung, höchste und niedrigste Eingangsspannung, volle Last, blockierter Motor, Einschalten. Keine Messung.</p>
     <button onClick={() => setBusy(true)} disabled={busy}>{busy ? 'Rechnet …' : res ? 'Neu rechnen' : 'Belastungsprobe rechnen'}</button>
-    {res && !r && <p className="hint">Nicht geprüft: Die Rechnung ist ausgefallen.</p>}
+    {res && !r && <p className="hint">Nicht geprüft: Die Rechnung ist ausgefallen{res.why ? ` (${res.why})` : ''}.</p>}
     {r && <>
       {old && <p className="hint stale">Veraltet – die Platine wurde geändert.</p>}
       {r.probes.length ? <div className="cards">
@@ -48,11 +48,13 @@ function ProbeRow({ p, onShow }: { p: Probe; onShow: Show }) {
 }
 
 export function ChipCard({ board, onShow }: { board: Board; onShow: Show }) {
-  const rows = useMemo(() => { try { return chipTable(board, designReview(board)) } catch { return null } }, [board]), [open, setOpen] = useState('')
+  const run = useHeavy('chips', { board }, [board]), rows = run.data?.rows, [open, setOpen] = useState('')
+  if (run.busy && !rows) return <section><h2>Chip für Chip</h2><p className="hint" role="status">Wird geprüft … Bei großen Platinen dauert das einige Sekunden.</p></section>
   if (!rows) return <section><h2>Chip für Chip</h2><p className="hint">Nicht geprüft: Die Prüfung ist ausgefallen.</p></section>
   if (!rows.length) return null
   return <section data-help="chip-review">
     <h2>Chip für Chip</h2>
+    {run.busy && <p className="hint stale" role="status">Wird neu geprüft … Bis dahin steht hier der Stand vor der letzten Änderung.</p>}
     <p className="hint">{chipSummary(rows)}. „In Ordnung" heißt: Die Regel für diesen Anschluss ist erfüllt. Ohne Regel, Pinnamen oder Grenzwert bleibt er ungeprüft.</p>
     <table className="tbl chiptbl">
       <thead><tr><th>Chip</th><th title="geprüfte von allen Anschlüssen">geprüft</th><th>in Ordnung</th><th>Befund</th><th title="nicht geprüft">offen</th></tr></thead>

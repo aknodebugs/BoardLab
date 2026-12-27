@@ -1,7 +1,7 @@
 // Gemeinsames der Kennzahlen (Verlegung und Anordnung): Aufbau eines Messwerts, Netzarten, Paare, kleine Geometrie.
 // Eine Kennzahl ohne messbare Stelle hat den Wert null – nie 0, damit „nicht gemessen" nicht wie „in Ordnung" aussieht.
 import type { Board, Footprint, Pad, Vec2 } from '../model'
-import { arcPoints, padOutline, pointInPoly, polyArea } from '../geom'
+import { arcPoints, padOutline, pointInBigPoly, polyArea } from '../geom'
 import { GND_RE, isGround, netLeaf } from '../netNames'
 import { suggestPairs } from '../edit/lengths'
 import { kindOfPair, NO_PAIR, pairKind } from '../edit/pairKinds'
@@ -92,7 +92,7 @@ export function netInfo(board: Board): NetInfo {
   return out
 }
 const zoneArea = (z: Board['zones'][number]) => z.polys.reduce((s, p, i) => s + Math.abs(polyArea(p)) - (z.holes?.[i] ?? []).reduce((t, h) => t + Math.abs(polyArea(h)), 0), 0)
-export const inZone = (z: Board['zones'][number], p: Vec2) => z.polys.some((q, i) => pointInPoly(p.x, p.y, q) && !(z.holes?.[i] ?? []).some(h => pointInPoly(p.x, p.y, h)))
+export const inZone = (z: Board['zones'][number], p: Vec2) => z.polys.some((q, i) => pointInBigPoly(p.x, p.y, q) && !(z.holes?.[i] ?? []).some(h => pointInBigPoly(p.x, p.y, h)))
 
 /** Bahnstücke je Netz auf Kupferlagen, Bögen in gerade Stücke geteilt */
 export function segsByNet(board: Board): Map<number, Seg[]> {

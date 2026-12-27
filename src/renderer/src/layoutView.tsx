@@ -1,5 +1,6 @@
 import { repick } from './layout/repick'
-import { NotChecked, safeDrc } from './safeDrc'
+import { NotChecked, safeDrc, type Drc } from './safeDrc'
+import { useHeavy } from './heavyJob'
 import type { CritiqueItem } from '@core/quality/critique'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { usePickedBy } from './picked'
@@ -14,7 +15,7 @@ import { refPrefixFor, type LibFootprint } from '@core/library/kicadLib'
 import { cornerInfo } from '@core/edit/fillet'
 import { addCutout, addPour, flipFootprint, insertOutlinePoint, moveItems, moveOutlinePoint, newPour, outlineAt, pourAt, removeOutlinePoint, removePour, setOutline, addNet, nextRef, placeFootprint, setPadNet, addTracks, addVia, corner45, removeItems, rotateFootprint, samePick, snapAt, trackPath, trackRun, usualVia, usualWidth, adoptNet, freeNetName, type Pick } from '@core/edit/edit'
 import { bundleRoutes, meanderTrack, routesToTracks, type BundleStart, type MeanderOptions } from '@core/edit/routeTools'
-import { colorsOnly, forRouting, netRules, rulesOf } from '@core/rules'
+import { colorsOnly, fabOf, forRouting, netRules, rulesOf } from '@core/rules'
 import { netIndexByName, netOnly } from '@core/edit/netOverview'
 import { NetPanel, useNetColors } from './netPanel'
 import { addText, newText } from '@core/edit/finish'
@@ -256,7 +257,13 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
     return () => clearTimeout(t)
   }, [spot?.n]) // eslint-disable-line react-hooks/exhaustive-deps
   const visible = useMemo(() => new Set(board.copperLayers.filter(l => !hidden.has(l))), [board.copperLayers, hidden])
-  const checked = useMemo(() => safeDrc(calc), [calc]), check = useMemo(() => raw && !checked.failed ? { ...checked, violations: [] } : checked, [checked, raw])
+  // Große Platinen prüft der Hintergrund: bis dahin steht der vorige Stand da, die Regeln gelten immer wie gerade eingestellt
+  const drcRun = useHeavy('drc', { board: calc }, [calc])
+  const checked = useMemo((): Drc => {
+    const rules = rulesOf(calc); if (drcRun.data) return drcRun.busy ? { ...drcRun.data, rules } : drcRun.data
+    return { failed: drcRun.why ? `Die Prüfung im Hintergrund ist ausgefallen: ${drcRun.why}` : 'Die Regelprüfung läuft noch.', violations: [], airwires: [], openNets: 0, waived: [], errors: 0, warnings: 0, rules, fab: fabOf(rules, calc), ms: 0 }
+  }, [drcRun.data, drcRun.busy, drcRun.why, calc])
+  const check = useMemo(() => raw && !checked.failed ? { ...checked, violations: [] } : checked, [checked, raw])
   const [dT, setDT] = useState(10)
   const [cur, setCur] = useState({ net: 0, a: 1 })
   const [curInfo, setCurInfo] = useState('')
@@ -896,7 +903,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
         {tool === 'sketch' && skt.panel}
 
         <h3 data-help="layout-drc">Regelprüfung</h3>
-        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>Claude arbeitet gerade daran. Geprüft wird, sobald der Schritt fertig ist.</div> : check.failed ? <NotChecked why={check.failed} board={board} onChange={b => { setSel([]); onChange(b) }} /> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
+        {!raw && drcRun.busy && drcRun.data && <div className="hint stale" role="status">Wird neu geprüft … Bis dahin steht hier der Stand vor der letzten Änderung.</div>}
+        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>Claude arbeitet gerade daran. Geprüft wird, sobald der Schritt fertig ist.</div> : drcRun.busy && !drcRun.data ? <div className="hint" role="status">Wird geprüft … Bei großen Platinen oder großen Abständen dauert das etwas. Bearbeiten geht weiter.</div> : check.failed ? <NotChecked why={check.failed} board={board} onChange={b => { setSel([]); onChange(b) }} /> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
         <RulesEditor board={board} rules={check.rules} onChange={rules => onChange({ ...board, rules }, { view: colorsOnly(check.rules, rules) })} />
         <LoadPanel board={board} onChange={onChange} check={check} loads={loads} cur={cur} setCur={setCur} dT={dT} setDT={setDT} curInfo={curInfo} setCurInfo={setCurInfo} netName={netName} netOptions={netOptions}
           pickTool={pickTool} labs={labs} setSelPour={setSelPour} setSel={setSel} focus={focus} widen={widen} openCalc={openCalc} selNets={selNets} />

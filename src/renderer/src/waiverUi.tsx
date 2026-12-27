@@ -80,7 +80,3 @@ export function WaiverManager({ entries, board, onChange }: { entries: WaiverEnt
   )
 }
 
-/** Befund → Freigabe-Objekt für die Befunde des Bereichs „Prüfung" (Finding aus checks.ts, EMV, Bauteilprüfung, Thermik) */
-export function findingWaivable(f: { severity: Waivable['severity']; category: string; title: string; refs?: string[]; at?: { x: number; y: number } }): Waivable {
-  return { area: 'check', kind: f.category, severity: f.severity, title: f.title, objs: f.refs?.length ? f.refs : [f.title] }
-}

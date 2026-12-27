@@ -3,7 +3,7 @@
 // Rein geometrisch auf den Daten des Board-Modells – Kupferflächen zählen so, wie sie in der Datei gefüllt sind.
 import { isPin, viaOn, type Board, type Footprint, type Shape, type TextItem, type Vec2 } from '../model'
 import { limitsOf, netRules, pairClearance, rulesOf, type DesignRules, type NetRules } from '../rules'
-import { arcPoints, circlePoints, distToSegment, drillAxis, drillPos, padOutline, pointInPoly } from '../geom'
+import { arcPoints, circlePoints, distToSegment, drillAxis, drillPos, padOutline, pointInBigPoly } from '../geom'
 import { copperPairsNative } from '../native/kernels'
 import { textStrokes } from '../export/strokeFont'
 
@@ -53,7 +53,7 @@ const boxOf = (pts: Vec2[], grow = 0): [number, number, number, number] => {
   return [x0 - grow, y0 - grow, x1 + grow, y1 + grow]
 }
 const inFill = (p: Vec2, o: Owner) => !!o.poly && p.x >= o.box[0] && p.x <= o.box[2] && p.y >= o.box[1] && p.y <= o.box[3]
-  && pointInPoly(p.x, p.y, o.poly) && !(o.holes?.some(h => pointInPoly(p.x, p.y, h)))
+  && pointInBigPoly(p.x, p.y, o.poly) && !(o.holes?.some(h => pointInBigPoly(p.x, p.y, h)))
 
 /** Kupfer einer Zeichnung: Strecken mit halber Breite, bei gefüllten Formen dazu das Vieleck */
 export function shapeSegs(s: Shape): { segs: { a: Vec2; b: Vec2; r: number }[]; poly?: Vec2[] } {

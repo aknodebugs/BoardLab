@@ -277,7 +277,9 @@ export function looseEnds(board: Board, segs = segsByNet(board), pads = netInfo(
   const out: Spot[] = [], { ground, plane } = netInfo(board), vias = (n: number) => viasOf ? viasOf.get(n) ?? [] : board.vias.filter(v => v.net === n)
   for (const [n, S] of segs) {
     const net = clean(board.nets[n]), ps = pads.get(n) ?? [], vs = vias(n), zs = board.zones.filter(z => z.net === n && z.filled), ix = new SegIndex(S, 0.1)
-    const isLoose = (s: Seg, p: Vec2) => !ps.some(x => x.layers.has(s.layer) && (pointInPoly(p.x, p.y, x.poly) || x.poly.some((q, i) => distToSegment(p, q, x.poly[(i + 1) % x.poly.length]) <= s.w / 2)))
+    // Hüllkasten zuerst: Masse hat auf großen Platinen Tausende Pads und Stücke
+    const near = ps.map(x => { let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of x.poly) { x0 = Math.min(x0, q.x); y0 = Math.min(y0, q.y); x1 = Math.max(x1, q.x); y1 = Math.max(y1, q.y) } return [x0, y0, x1, y1] })
+    const isLoose = (s: Seg, p: Vec2) => !ps.some((x, k) => x.layers.has(s.layer) && p.x >= near[k][0] - s.w / 2 && p.x <= near[k][2] + s.w / 2 && p.y >= near[k][1] - s.w / 2 && p.y <= near[k][3] + s.w / 2 && (pointInPoly(p.x, p.y, x.poly) || x.poly.some((q, i) => distToSegment(p, q, x.poly[(i + 1) % x.poly.length]) <= s.w / 2)))
       && !vs.some(v => viaOn(v, s.layer, board) && D(v.at, p) <= v.d / 2 + s.w / 2) && !ix.at(s.layer, p).some(o => o !== s && distToSegment(p, o.a, o.b) <= (o.w + s.w) / 2 - 1e-3 && !(D(o.a, s.a) + D(o.b, s.b) < 1e-3 || D(o.a, s.b) + D(o.b, s.a) < 1e-3)) && !zs.some(z => z.layer === s.layer && inZone(z, p))
     for (const s of S) for (const p of [s.a, s.b]) if (isLoose(s, p)) out.push({ at: p, refs: [], net, layer: s.layer, value: r2(s.len, 1), text: `${net}: Bahn endet ohne Anschluss` })
     if (ground.has(n) || plane.has(n)) continue
