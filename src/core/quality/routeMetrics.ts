@@ -5,12 +5,13 @@
 import { viaOn, type Board, type Footprint, type Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
 import { rulesOf } from '../rules'
+import { netLengths } from '../edit/lengths'
 import { untidy } from '../edit/route/neat'
 import { kindOfPair } from '../edit/pairKinds'
 import { clean, crosses, D, de, inZone, isUsb2Pair, lerp, median, metric, mid, netInfo, octile, pairsOf, quantile, r2, SegIndex, segsByNet, type Metric, type NetPad, type Seg, type Spot } from './common'
 import { netGraph, shortest, withZones, type Edge } from './netGraph'
 
-export interface PairInfo { /** jede Leitung hat ihre eigene Koaxbuchse */ apart?: true; name: string; p: string; n: string; /** steht das Paar in den Regeln? */ listed: boolean; /** schnell (USB, Ethernet …) – langsame wie CAN zählen in den Kennzahlen nur, wenn es kein schnelles gibt */ fast: boolean; lenP: number; lenN: number; /** Anteil der Länge, auf dem beide nebeneinander laufen */ coupled: number; /** davon durch Bauteile vorgegeben getrennt (mm): doppelte Kontakte der USB-C-Buchse, Durchlauf durch den Schutzbaustein */ given?: number; viasP: number; viasN: number; skew: number; /** Mitte des längsten ungekoppelten Abschnitts */ at: Vec2 }
+export interface PairInfo { /** jede Leitung hat ihre eigene Koaxbuchse */ apart?: true; name: string; p: string; n: string; /** steht das Paar in den Regeln? */ listed: boolean; /** schnell (USB, Ethernet …) – langsame wie CAN zählen in den Kennzahlen nur, wenn es kein schnelles gibt */ fast: boolean; /** bis zu diesem freien Abstand (mm) zählt eine Stelle als nebeneinander */ near?: number; lenP: number; lenN: number; /** Anteil der Länge, auf dem beide nebeneinander laufen */ coupled: number; /** davon durch Bauteile vorgegeben getrennt (mm): doppelte Kontakte der USB-C-Buchse, Durchlauf durch den Schutzbaustein */ given?: number; viasP: number; viasN: number; skew: number; /** Mitte des längsten ungekoppelten Abschnitts */ at: Vec2 }
 export interface RailInfo { net: string; /** schlechtester Weg zwischen zwei Verbrauchern oder Quellen in mΩ */ ohm: number; from: string; to: string; at: Vec2; /** Bahnlänge und davon unter 0,3 mm Breite */ length: number; thin: number; /** schmalste Stelle auf dem schlechtesten Weg */ narrow: number }
 export interface RouteMetrics {
   /** Umweg je Verbindung (Weg im Kupfer / kürzester 45°-Weg), Mitte und oberes Zehntel */
@@ -53,10 +54,12 @@ export const pairRun = (x: Pick<PairInfo, 'p' | 'lenP' | 'lenN' | 'coupled' | 'g
   const cap = 0.5 + 0.5 * share, tight = clamp01((uncoupled(x) - 5) / 3) // von 5 bis 8 mm gleitend, damit ein Zehntel mehr nicht die halbe Note kostet
   return Math.min(1 - (1 - cap) * tight, Math.max(share, clamp01((PAIR_LOOSE.bad - uncoupled(x)) / (PAIR_LOOSE.bad - PAIR_LOOSE.good))))
 }
+/** Die Ansicht zählt jeden gleichmäßigen Abstand, die Note nur eng geführte Stellen: ohne die Grenze läsen sich beide wie ein Widerspruch */
+const far = (p: Pick<PairInfo, 'near'>) => p.near ? ` (Abstand bis ${de(p.near, 2)} mm)` : ''
 /** Befund in Worten: wie viel nebeneinander liegt und ob das bei dieser Länge etwas ausmacht */
 const runText = (p: PairInfo) => {
   const len = Math.max(p.lenP, p.lenN), share = Math.round(100 * p.coupled)
-  return isUsb2Pair(p.p) && uncoupled(p) < PAIR_LOOSE.bad / 2 ? `läuft nicht als Paar, nur ${share} % nebeneinander; mit ${de(len, 0)} mm so kurz, dass es bei USB 2.0 kaum stört` : `${de(uncoupled(p), 0)} von ${de(len, 0)} mm nicht nebeneinander`
+  return isUsb2Pair(p.p) && uncoupled(p) < PAIR_LOOSE.bad / 2 ? `läuft nicht als Paar, nur ${share} % eng nebeneinander${far(p)}; mit ${de(len, 0)} mm so kurz, dass es bei USB 2.0 kaum stört` : `${de(uncoupled(p), 0)} von ${de(len, 0)} mm nicht eng nebeneinander${far(p)}`
 }
 const uncoupled = (x: Pick<PairInfo, 'lenP' | 'lenN' | 'coupled' | 'given'>) => Math.max(0, Math.max(x.lenP, x.lenN) * (1 - x.coupled) - (x.given ?? 0))
 /** Unter dieser Breite gilt eine Versorgungsbahn als dünn (mm, Richtwert) */
@@ -219,7 +222,9 @@ export function routeMetrics(board: Board): RouteMetrics {
 
   // ---------- Paare ----------
   const pairList: PairInfo[] = []
-  for (const { pair, p, n, listed } of pairsOf(board, rules)) {
+  // Längenunterschied wie im Layout und in der Regelprüfung: der Signalweg von Bauteil zu Bauteil, ohne Abzweige zu Schutzdioden und doppelten Pads
+  const found = pairsOf(board, rules), ways = found.length ? netLengths(board, new Set(found.flatMap(x => [x.p, x.n]))) : []
+  for (const { pair, p, n, listed } of found) {
     const P = segs.get(p) ?? [], N = segs.get(n) ?? [], lp = P.reduce((s, x) => s + x.len, 0), ln = N.reduce((s, x) => s + x.len, 0); if (lp <= 3 || ln <= 3) continue
     const lim = Math.max(0.35, pair.gap * 1.5), ni = new SegIndex(N, Math.max(1, lim + (Math.max(...P.map(x => x.w)) + Math.max(...N.map(x => x.w))) / 2)); let c = 0, worst = 0, at = P[0].a
     for (const s of P) { const k = Math.max(1, Math.round(s.len / 0.2)); let off = 0; for (let i = 0; i < k; i++) { const m = lerp(s.a, s.b, (i + 0.5) / k); if (ni.at(s.layer, m).some(o => distToSegment(m, o.a, o.b) - o.w / 2 - s.w / 2 < lim)) c += s.len / k; else off += s.len / k } if (off > worst) { worst = off; at = mid(s.a, s.b) } }
@@ -228,7 +233,7 @@ export function routeMetrics(board: Board): RouteMetrics {
     const given = board.footprints.reduce((s, f) => { const on = (x: number) => f.pads.filter(q => q.net === x), a = on(p), z = on(n); return a.length === 2 && z.length === 2 ? s + Math.min(D(a[0].at, a[1].at), D(z[0].at, z[1].at)) : s }, 0)
     // Jede Leitung auf ihrer eigenen Koaxbuchse: Dann sind es zwei einzelne 50-Ω-Leitungen, gewollt getrennt; gleich lang müssen sie trotzdem sein
     const coax = (x: number, y: number) => board.footprints.some(f => COAX.test(`${f.lib} ${f.value}`) && f.pads.some(q => q.net === x) && !f.pads.some(q => q.net === y))
-    pairList.push({ ...(coax(p, n) && coax(n, p) ? { apart: true } : {}), given: r2(given, 1), name: pair.name, p: pair.p, n: pair.n, listed, fast: !kindOfPair(pair)?.slow, lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(lp - ln), 2), at })
+    pairList.push({ ...(coax(p, n) && coax(n, p) ? { apart: true } : {}), given: r2(given, 1), name: pair.name, p: pair.p, n: pair.n, listed, fast: !kindOfPair(pair)?.slow, lenP: r2(lp, 1), lenN: r2(ln, 1), coupled: r2(c / Math.max(lp, ln)), viasP: via(p), viasN: via(n), skew: r2(Math.abs(ways[p].total - ways[n].total), 2), near: r2(lim, 2), at })
   }
   const fastPairs = pairList.some(p => p.fast) ? pairList.filter(p => p.fast) : pairList
   const side = fastPairs.filter(p => !p.apart)
@@ -251,8 +256,8 @@ export function routeMetrics(board: Board): RouteMetrics {
     under: metric('Bahn unter Bausteinen und Modulen', '%', pct(under, L), { max: 3 }, fields.length && sig.length, byValue([...underAt.values()].map(u => ({ at: u.at, refs: [u.ref], net: u.net, layer: u.layer, value: r2(u.l, 1), text: `${u.net} läuft ${de(u.l, 0)} mm unter ${u.ref}` })))),
     underPower: metric('Fremde Bahnen unter Reglern und Schaltern', 'mm', underPower, { max: 0.5 }, sig.length, byValue(powerAt)),
     bundle: metric('Gebündelte Bahnlänge', '%', pct(bundle, L), { min: 25 }, sig.length),
-    pairCoupling: metric('Paare: Anteil nebeneinander', '', median(side.map(p => p.coupled)), { min: 0.6 }, side.length, [...side].sort((a, b) => a.coupled - b.coupled).filter(p => p.coupled < 0.6).map(p => pSpot(p, p.coupled, `nur ${Math.round(100 * p.coupled)} % der Länge nebeneinander`))),
-    pairRun: metric('Paare: Führung nebeneinander', '', median(side.map(pairRun)), { min: 0.7 }, side.length, [...side].sort((a, b) => pairRun(a) - pairRun(b)).filter(p => pairRun(p) < 0.7).map(p => pSpot(p, r2(pairRun(p)), runText(p)))),
+    pairCoupling: metric('Paare: Anteil eng nebeneinander', '', median(side.map(p => p.coupled)), { min: 0.6 }, side.length, [...side].sort((a, b) => a.coupled - b.coupled).filter(p => p.coupled < 0.6).map(p => pSpot(p, p.coupled, `nur ${Math.round(100 * p.coupled)} % der Länge eng nebeneinander${far(p)}`))),
+    pairRun: metric('Paare: Note für enge Führung (0 bis 1)', '', median(side.map(pairRun)), { min: 0.7 }, side.length, [...side].sort((a, b) => pairRun(a) - pairRun(b)).filter(p => pairRun(p) < 0.7).map(p => pSpot(p, r2(pairRun(p)), runText(p)))),
     pairVias: metric('Paare: Unterschied der Via-Zahl', '', Math.max(0, ...fastPairs.map(p => Math.abs(p.viasP - p.viasN))), { max: 0 }, fastPairs.length, byValue(fastPairs.filter(p => p.viasP !== p.viasN).map(p => pSpot(p, Math.abs(p.viasP - p.viasN), `${p.viasP} gegen ${p.viasN} Vias`)))),
     pairSkew: metric('Paare: Längenunterschied', 'mm', Math.max(0, ...fastPairs.map(p => p.skew)), { max: 1.25 }, fastPairs.length, byValue(fastPairs.filter(p => p.skew > 1.25).map(p => pSpot(p, p.skew, `${de(p.skew)} mm Längenunterschied`)))),
     railOhm: metric('Versorgung: schlechtester Weg', 'mΩ', rs[0]?.ohm ?? 0, { max: 70 }, rs.length, rs.filter(r => r.ohm > 30).map(r => ({ at: r.at, refs: [...new Set([r.from.split('.')[0], r.to.split('.')[0]])], net: r.net, value: r.ohm, text: `${r.net} ${r.from} → ${r.to}: ${de(r.ohm, 0)} mΩ, schmalste Stelle ${de(r.narrow, 2)} mm` }))),
