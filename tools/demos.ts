@@ -20,8 +20,8 @@ function tidyRefs(b: Board): { board: Board; moved: number; hidden: number } {
   const silk = (l: Label) => /SilkS/.test(labelLayer(b, l) ?? ''), list = allLabels(b).filter(silk)
   const bad = (l: Label, box: Rect) => {
     const layer = labelLayer(b, l)!, side = layer.startsWith('B') ? 'bottom' : 'top'
-    let n = parts.reduce((s, p) => s + (p.side === side ? hit(box, p.r, .1) : 0), 0)
-    for (const o of list) if (o !== l && labelLayer(b, o) === layer) { const q = labelBox(b, o); if (q) n += hit(box, q as Rect, .1) * 3 }
+    let n = parts.reduce((s, p) => s + (p.side === side ? hit(box, p.r, .25) : 0), 0)
+    for (const o of list) if (o !== l && labelLayer(b, o) === layer) { const q = labelBox(b, o); if (q) n += hit(box, q as Rect, .4) * 3 }
     const e = b.bbox; if (box.minX < e.minX + .3 || box.minY < e.minY + .3 || box.maxX > e.maxX - .3 || box.maxY > e.maxY - .3) n += 5
     return n
   }
