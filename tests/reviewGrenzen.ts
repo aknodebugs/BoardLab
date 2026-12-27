@@ -9,6 +9,7 @@ import { relayCoils } from '../src/core/review/coil'
 import { limitCtx } from '../src/core/review/derating'
 import { diodeEnds } from '../src/core/review/diodes'
 import { feedCurrents } from '../src/core/review/feedCurrent'
+import { ntcOhm } from '../src/core/review/plugRules'
 import { designReview, designReviewSplit } from '../src/core/review/review'
 import { netVoltages } from '../src/core/review/voltages'
 import { schaltung, type P } from './fixtures/schaltung'
@@ -46,6 +47,10 @@ console.log('Rückspeisung in VBUS über das Schutz-Array')
   const vb = (p: P[]) => designReview(schaltung(p)).filter(f => f.rule === 'vbus-backfeed')
   const a = vb(u('1k5')); ok(a.length === 1 && a[0].severity === 'warn' && /2(,\d+)? V/.test(a[0].title), `1,5 kΩ gegen 5,1 kΩ: ${kurz(a)}`)
   const b = vb(u('DNF?')); ok(!b.some(f => f.severity === 'warn') && b.some(f => f.severity === 'info'), `Pull-up ohne lesbaren Wert: ${kurz(b)}`)
+  // 0 Ω ist ein lesbarer Wert: 3,3 V − 0,7 V stehen voll an VBUS. Zwei mal 20 kΩ ziehen gemeinsam: 2,6 V · 5,1 / (10 + 5,1) = 0,88 V, einzeln nur 0,53 V
+  const n = vb(u('0')); ok(n.length === 1 && n[0].severity === 'warn' && /2,6 V/.test(n[0].title), `0 Ω: ${kurz(n)}`)
+  const zwei = vb(u('20k', [['R2', '20k', R, '1:+3V3 2:DP']])); ok(zwei.some(f => f.severity === 'warn' && /87\d mV|0,88 V|0,87\d? V/.test(f.title) && /R1/.test(f.detail) && /R2/.test(f.detail)), `zweimal 20 kΩ nebeneinander: ${kurz(zwei)}`); ok(!vb(u('20k')).length, 'einmal 20 kΩ bleibt unter 0,8 V')
+  ok(vb(u('20k', [['R2', '20k', R, '1:+3V3 2:DM']])).some(f => f.severity === 'warn'), 'je 20 kΩ an beiden Datenleitungen: ebenso')
   const z = vb(u('100k', [['R2', '1k', R, '1:+5V_EXT 2:DP']])); ok(z.some(f => f.severity === 'warn' && /R2/.test(f.detail)), `zweiter Pull-up an der höheren Schiene zählt: ${kurz(z)}`)
 }
 
@@ -90,6 +95,8 @@ console.log('Servos, ULN2003, Zeitgrenze des Laders')
 {
   const s = (v: string): P[] => [NT(v), ['J90', 'Servo', 'x:PinHeader_1x03', `1:SERVO1 2:${v} 3:GND`]]
   rot(s('+12V'), 'servo-supply', 'Servo an 12 V', /8,4 V/); still(s('+5V'), 'servo-supply', 'Servo an 5 V')
+  const s2 = (a: string, b: string): P[] => [NT(b), ['J90', 'Servo', 'x:PinHeader_1x04', `1:${a} 2:${b} 3:SERVO1 4:GND`]]
+  rot(s2('+3V3', '+12V'), 'servo-supply', 'erster Stift 3,3 V, zweiter 12 V', /12 V.*8,4 V/); still(s2('+3V3', '+5V'), 'servo-supply', 'erster Stift 3,3 V, zweiter 5 V')
   still([NT('+3V3'), ['J91', 'Leiste', 'x:PinHeader_1x06', '1:SERVO1 2:SERVO2 3:SERVO3 4:SERVO4 5:+3V3 6:GND']], 'servo-supply', 'Leiste zum eigenen Servotreiber mit 3,3-V-Logik')
   const u = (n: number, a: number, lib = 'Package_SO:SOIC-16_3.9x9.9mm_P1.27mm') => schaltung([NT('+12V'), ['U2', 'ULN2003A', lib, [...Array.from({ length: n }, (_, i) => `${16 - i}/${i + 1}C:L${i + 1}`), '8/E:GND', '9/COM:+12V'].join(' ')], ...Array.from({ length: n }, (_, i): P => [`J${i + 10}`, 'Last', T, `1:+12V 2:L${i + 1}`])], Object.fromEntries(Array.from({ length: n }, (_, i) => ['L' + (i + 1), a])))
   // Gerechnet wird mit der eingestellten Umgebung, ohne Angabe 40 °C (vorher fest 25 °C). Von Hand: 7 · 0,2 A · 1,0 V = 1,4 W; 40 + 1,4 · 88,6 = 164 °C;
@@ -110,12 +117,18 @@ console.log('Servos, ULN2003, Zeitgrenze des Laders')
   still(com('', [], ['R9', '1k', R, '1:+5V 2:L1']), 'relay-diode', 'COM offen, nur ein Widerstand am Ausgang'); ok(offen(com('', [], ['J5', 'Ausgang', T, '1:+5V 2:L1']), /Freilaufdioden im ULN2003/), 'COM offen, unbekannte Last an der Klemme: nicht geprüft')
   const t = (r: string, to = 'GND') => [['U1', 'BQ24074RGTR', 'x:QFN-16', '14/TMR:TM 8/VSS:GND 13/IN:+5V'], ['R5', r, R, `1:TM 2:${to}`]] as P[]
   rot(t('100k'), 'charge-timer', 'TMR mit 100 kΩ', /18 bis 72 kΩ/); still(t('68k'), 'charge-timer', 'TMR mit 68 kΩ')
+  still(t('0'), 'charge-timer', 'TMR mit 0 Ω nach Masse: Zeitgrenze abgeschaltet'); ok(!offen(t('0'), /Zeitgrenze/), 'und nichts offen'); rot(t('100'), 'charge-timer', 'TMR mit 100 Ω'); ok(offen(t('47k', '+5V'), /Zeitgrenze.*nicht nach Masse/), 'Widerstand von TMR nach Plus: nicht geprüft')
+  ok(offen([['U1', 'BQ24074RGTR', 'x:QFN-16', '12/ILIM:IL 8/VSS:GND 13/IN:+5V'], ['R5', 'DNF?', R, '1:IL 2:GND']], /ILIM/), 'Widerstand an ILIM nicht lesbar: nicht geprüft')
 }
 
 console.log('NTC')
 {
   const o = (r: string) => [NT('+3V3'), ['TH1', 'NTC 10k', R, '1:+3V3 2:T1'], ['R8', r, R, '1:T1 2:GND']] as P[]
   rot(o('470'), 'ntc-pull', 'Fühler oben, 470 Ω nach Masse', /0,15 V|148/); still(o('10k'), 'ntc-pull', 'Fühler oben, 10 kΩ nach Masse'); still(o('1k'), 'ntc-pull', 'Fühler oben, 1 kΩ nach Masse')
+  const p = (r: string, to = '+3V3') => [...o('470'), ['R7', r, R, `1:${to} 2:T1`]] as P[]
+  ok(offen(p('DNF?'), /Widerstand zum NTC.*parallel/) && !finds(p('DNF?'), 'ntc-pull').length, 'Fühler oben, Widerstand daneben nicht lesbar: nicht geprüft'); still(p('1k'), 'ntc-pull', 'Fühler oben mit 1 kΩ daneben: 909 Ω gegen 470 Ω'); rot(p('100k'), 'ntc-pull', 'Fühler oben mit 100 kΩ daneben, 470 Ω nach Masse'); ok(offen(p('10k', '+5V'), /andere/), 'Widerstand daneben an einer anderen Schiene: nicht geprüft')
+  const w: [string, number | undefined][] = [['NTC 10k', 10e3], ['10kΩ', 10e3], ['100 kOhm', 100e3], ['4k7', 4700], ['10k3950', 10e3], ['NTC 10k B3950K', 10e3], ['NTC B3950K 100k', 100e3], ['1kW', undefined], ['NTC 1kW 5k', 5000], ['MF52', undefined]]
+  for (const [v, x] of w) ok(ntcOhm(v) === x, `Fühler „${v}": ${ntcOhm(v) ?? 'nicht lesbar'}`)
 }
 {
   const n = (r: string, w: string, more: P[] = []) => schaltung([['J4', 'NTC1_X/GND', T, '1:NTC1_X 2:GND'], ['R9', r, R, '1:+3V3 2:NTC1_X'], ...more], {}, w)

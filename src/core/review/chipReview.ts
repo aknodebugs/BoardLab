@@ -89,9 +89,16 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
       return at
     }
     const drain = [...V].flatMap(n => c.on(n).filter(x => isR(x.f) && c.far(x.f, n).some(c.gnd)).map(x => ohm(x.f))).filter((x): x is number => !!x), rd = drain.length ? 1 / drain.reduce((s, r) => s + 1 / r, 0) : undefined
+    /** Spannung an VBUS, wenn mehrere Widerstände zugleich Strom liefern: Σ (U − u) / R = u / Ableitwiderstand; wer unter u liegt, liefert nichts. Ohne Ableitwiderstand gilt die höchste Quelle */
+    const lift = (l: { v: number; ohm: number }[]): number => {
+      if (!rd) return Math.max(...l.map(x => x.v))
+      for (let on = l; ;) { const g = (x: { ohm: number }) => 1 / Math.max(x.ohm, 1e-3), u = on.reduce((s, x) => s + x.v * g(x), 0) / (on.reduce((s, x) => s + g(x), 0) + 1 / rd), next = on.filter(x => x.v > u); if (next.length === on.length || !next.length) return u; on = next }
+    }
     interface Hit { f: Footprint; text: string; u?: number; sure: boolean; pads: [Footprint, Pad][] }
     const scan = (at: Map<number, string>): Hit[] => {
       const hits: Hit[] = [], mine = new Set([...V].flatMap(n => c.on(n).map(x => x.f)))
+      // Widerstände von einer Quelle direkt nach VBUS wirken gemeinsam
+      const direct = [...mine].filter(isR).flatMap(f => { const n = c.nets(f).find(k => !V.has(k) && at.has(k)), v = n && c.v(n), r = ohm(f); return v !== undefined && v !== 0 && r !== undefined ? [{ v, ohm: r }] : [] })
       for (const f of mine) {
         if (f === e.f) continue
         const vp = f.pads.filter(p => V.has(p.net)).map(p => [f, p] as [Footprint, Pad]), from = (n: number) => `${c.name(n)} (${at.get(n)})`
@@ -106,22 +113,26 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
           else if (ch === 'P' && V.has(a) && at.has(k) && polarityFet(c, f, a) !== undefined) hits.push({ f, sure: c.v(k) !== undefined, u: c.v(k), pads: vp, text: `${f.ref} (${f.value}) bleibt eingeschaltet, sein Gate liegt fest an Masse: Strom fließt von ${from(k)} zurück nach ${c.name(a)}` })
         } else if (isR(f)) {
           const n = c.far(f, vp[0][1].net)[0], v = n ? c.v(n) : undefined, r = ohm(f); if (!n || !at.has(n)) continue
-          const load = chips.some(q => q.pads.some(p => V.has(p.net))), u = v !== undefined && r ? v * (rd ?? Infinity) / (r + (rd ?? Infinity)) : undefined, val = rd === undefined ? v : u
+          const load = chips.some(q => q.pads.some(p => V.has(p.net))), u = v !== undefined && r !== undefined ? lift(direct) : undefined, val = rd === undefined ? v : u
           if (val !== undefined && val <= VSAFE0) continue
-          hits.push({ f, sure: r !== undefined && val !== undefined && !load, u: load ? undefined : val, pads: vp, text: `${f.ref} (${r ? show(r, 'Ω') : f.value}) führt von ${from(n)} nach VBUS` })
+          hits.push({ f, sure: r !== undefined && val !== undefined && !load, u: load ? undefined : val, pads: vp, text: `${f.ref} (${r !== undefined ? show(r, 'Ω') : f.value}) führt von ${from(n)} nach VBUS` })
         } else if (c.isIC(f)) {
           const g = regs.find(q => q.f === f)
           if (g && V.has(g.inp) && at.has(g.out) && !CHARGER_RE.test(c.text(f)) && !muxes.some(m => m.f === f)) { const v = c.v(g.out); hits.push({ f, sure: v !== undefined, u: v === undefined ? undefined : v - 0.7, pads: vp, text: `${f.ref} (${f.value}) wird vom Ausgang ${from(g.out)} aus rückwärts gespeist, die Diode im Durchgangstransistor leitet zum Eingang ${c.name(g.inp)}` }) }
           const s = STEER.find(([re]) => re.test(c.text(f)))
           let soft = false
+          const ways: { p: Pad; x: ReturnType<typeof pulls>[number] }[] = []
           if (s && vp.some(([, p]) => p.num === s[1])) for (const num of s[2]) {
             const p = f.pads.find(q => q.num === num); if (!p?.net) continue
             const up = pulls(p.net).filter(x => at.has(x.to)), mcu = reach(p.net, 100).flatMap(n => c.on(n)).find(x => x.f !== f && c.isIC(x.f) && supplyNets(x.f).some(n => at.has(n)))
-            if (up.length) {
-              // Mehrere Pull-ups: Es zählt der, der VBUS am höchsten hebt. Ohne lesbaren Wert ist der Teiler gegen den Ableitwiderstand offen
-              const l = up.map(x => ({ x, u: !rd ? x.v - 0.7 : x.ohm ? (x.v - 0.7) * rd / (rd + x.ohm) : undefined })), top = l.reduce((a, b) => (b.u ?? 0) > (a.u ?? 0) ? b : a), h = (top.u ?? 0) > VSAFE0 ? top : l.find(q => q.u === undefined) ?? top
-              hits.push({ f, sure: h.u !== undefined, u: h.u, pads: [[f, p], ...vp], text: `${h.x.f.ref} zieht ${c.name(p.net)} an ${from(h.x.to)}${h.u === undefined ? ' (Wert nicht lesbar)' : ''}; von dort leitet die obere Schutzdiode in ${f.ref} (${f.value}) nach ${c.name(vp[0][1].net)}` })
-            } else if (mcu && !soft && (soft = true)) hits.push({ f, sure: false, pads: [[f, p]], text: `${mcu.f.ref} ist ohne USB versorgt; schaltet er den Pull-up an seiner USB-Datenleitung ein, leitet die obere Schutzdiode in ${f.ref} nach VBUS. Die Software darf ihn erst einschalten, wenn VBUS anliegt` })
+            ways.push(...up.filter(x => !ways.some(w => w.x.f === x.f)).map(x => ({ p, x })))
+            if (!up.length && mcu && !soft && (soft = true)) hits.push({ f, sure: false, pads: [[f, p]], text: `${mcu.f.ref} ist ohne USB versorgt; schaltet er den Pull-up an seiner USB-Datenleitung ein, leitet die obere Schutzdiode in ${f.ref} nach VBUS. Die Software darf ihn erst einschalten, wenn VBUS anliegt` })
+          }
+          if (ways.length) {
+            // Alle Pull-ups an den Datenleitungen heben VBUS gemeinsam. Fehlt ein Wert, ist nur sicher, was die lesbaren schon schaffen
+            const seen = ways.filter(w => w.x.ohm !== undefined || !rd), dark = ways.filter(w => !seen.includes(w)), k = seen.length ? lift(seen.map(w => ({ v: w.x.v - 0.7, ohm: w.x.ohm ?? 0 }))) : undefined, u = dark.length && (k ?? 0) <= VSAFE0 ? undefined : k, l = u === undefined ? dark : seen
+            const by = [...new Set(l.map(w => w.p.net))].map(n => { const q = l.filter(w => w.p.net === n); return `${q.map(w => w.x.f.ref).join(' und ')} ${q.length === 1 ? 'zieht' : 'ziehen'} ${c.name(n)} an ${[...new Set(q.map(w => from(w.x.to)))].join(' und ')}` }).join(', ')
+            hits.push({ f, sure: u !== undefined, u, pads: [...ways.map((w): [Footprint, Pad] => [f, w.p]), ...vp], text: `${by}${u === undefined ? ' (Wert nicht lesbar)' : ''}; von dort leitet die obere Schutzdiode in ${f.ref} (${f.value}) nach ${c.name(vp[0][1].net)}` })
           }
           if (UART_CHIP.test(c.text(f)) && supplyNets(f).length && supplyNets(f).every(n => V.has(n) || !at.has(n))) {
             const p = f.pads.find(q => q.net && /^RXD?$/.test(role(f, q))), tx = p && others(f, p.net).find(x => c.isIC(x.f) && supplyNets(x.f).some(n => at.has(n)))

@@ -32,6 +32,11 @@ const ULNS: Uln[] = [
 ]
 /** Lasten mit Spule nach Wert, Netz- oder Bauteilname */
 const COIL_LOAD = /RELA[IY]|MOTOR|VENTIL|VALVE|SOLENOID|MAGNET|PUMP/i
+/** Widerstand eines Fühlers bei 25 °C aus dem Wert (Ω): „10k", „4k7", „10k3950", „100 kΩ". „1kW" ist eine Leistung, „B3950K" der B-Wert */
+export function ntcOhm(value: string): number | undefined {
+  const m = /(?<![\d.,]|(?<![A-Z])B[\s=:]*)(\d+(?:[.,]\d+)?)\s*k(?:(\d{1,2})(?!\d))?(?!(?!ohm)[a-z])/i.exec(value); if (!m) return undefined
+  return (m[2] && !/[.,]/.test(m[1]) ? +`${m[1]}.${m[2]}` : parseFloat(m[1].replace(',', '.'))) * 1000
+}
 /** 3V3(OUT) des Pico (A) */
 const PICO_OUT = 0.3
 
@@ -70,7 +75,8 @@ export function plugRules(x: ValueCtx): void {
     // ---------------------------------------------------------------- Servo an zu kleiner Versorgung
     // Eine Leiste mit mehreren Servosignalen führt zu einem eigenen Servotreiber: Ihr Plus ist dessen Logik, nicht die Servos
     if (/servo/i.test(f.value) && !/TREIBER|DRIVER|PCA9685/i.test(f.value) || P.length <= 3 && P.some(p => /^SERVO/i.test(netLeaf(c.name(p.net))))) {
-      const plus = P.find(p => (rail(p.net) ?? 0) > 0), v = plus && rail(plus.net)!
+      // Alle Plus-Stifte: Neben 3,3 V für die Logik kann auf dem nächsten Stift 12 V liegen. Es zählt der höchste
+      const plus = P.filter(p => (rail(p.net) ?? 0) > 0).sort((p, q) => rail(q.net)! - rail(p.net)!)[0], v = plus && rail(plus.net)!
       if (plus && v! > SERVO_MAX * 1.02) add('error', 'servo-supply', `${f.ref}: Servo an ${show(v!, 'V')} (${c.name(plus.net)})`, `Modellbauservos vertragen 4,8 bis 6 V, Hochvolt-Ausführungen bis ${show(SERVO_MAX, 'V')}. An ${c.name(plus.net)} gehen sie kaputt. Einen Abwärtswandler auf 5 oder 6 V vorsehen, der den Anlaufstrom aller Servos liefert.`, 'Übliche Servodaten (z. B. TowerPro SG90 und MG996R: 4,8 V bis 6 V; Hochvolt-Servos für zwei Lithiumzellen), Richtwert', [f.ref], plus.at)
       else if (plus && v! < 4.5) add('warn', 'servo-supply', `${f.ref}: Servo an ${show(v!, 'V')} (${c.name(plus.net)})`, `Modellbauservos brauchen 4,8 bis 6 V und ziehen beim Anlaufen je 0,5 bis 2 A. An ${c.name(plus.net)} laufen sie nicht und reißen die Versorgung des Controllers mit. Plus der Servos an die 5-V-Einspeisung legen, die Steuerleitung bleibt am Controller.`, 'Übliche Servodaten (z. B. TowerPro SG90 und MG996R: 4,8 V bis 6 V), Richtwert', [f.ref], plus.at)
     }
@@ -143,10 +149,12 @@ export function plugRules(x: ValueCtx): void {
   for (const f of c.parts) {
     if (!/^(TH|NTC|RT)$/.test(prefix(f)) || /PTC/i.test(f.value)) continue
     const ends = c.nets(f), top = ends.find(n => (rail(n) ?? 0) > 0), n = ends.find(k => rail(k) === undefined && !c.gnd(k)); if (ends.length !== 2 || !top || !n) continue
-    const low = resAt(n).filter(r => c.gnd(r.to)); if (!low.length || resAt(n).some(r => rail(r.to) !== undefined)) continue
-    const own = /(\d+(?:[.,]\d+)?)\s*k/i.exec(f.value)?.[1], r25 = own ? parseFloat(own.replace(',', '.')) * 1000 : asked, r = 1 / low.reduce((s, q) => s + 1 / (q.ohm ?? NaN), 0)
+    const low = resAt(n).filter(r => c.gnd(r.to)), side = resAt(n).filter(r => rail(r.to) !== undefined); if (!low.length) continue
+    // Widerstand neben dem Fühler: liegt er an derselben Schiene, zählt er mit; an einer anderen verschiebt er den Teiler auf eine Weise, die hier nicht gerechnet wird
+    if (side.some(r => !r.ohm || r.to !== top)) { open.push({ what: 'Widerstand zum NTC', why: side.some(r => r.to !== top) ? 'zweiter Widerstand an einer anderen Versorgung' : 'Widerstand parallel zum Fühler nicht lesbar', ref: side.find(r => !r.ohm || r.to !== top)!.f.ref }); continue }
+    const r25 = ntcOhm(f.value) ?? asked, r = 1 / low.reduce((s, q) => s + 1 / (q.ohm ?? NaN), 0)
     if (!r25 || Number.isNaN(r)) { open.push({ what: 'Widerstand zum NTC', why: r25 ? 'Widerstandswert nicht lesbar' : 'Widerstand des Fühlers bei 25 °C nicht bekannt', ref: low[0].f.ref }); continue }
-    const most = r25 >= 47e3 ? NTC_TOP_HOT : NTC_SPAN[1], share = r25 / (r25 + r); if (share >= NTC_SPAN[0] && share <= most) continue
+    const up = 1 / (1 / r25 + side.reduce((s, q) => s + 1 / q.ohm!, 0)), most = r25 >= 47e3 ? NTC_TOP_HOT : NTC_SPAN[1], share = up / (up + r); if (share >= NTC_SPAN[0] && share <= most) continue
     add('warn', 'ntc-pull', `${names(low.map(q => q.f))}: ${show(r, 'Ω')} passt nicht zum NTC mit ${show(r25, 'Ω')} (${f.ref})`, `Bei 25 °C stehen an ${c.name(n)} ${show((1 - share) * rail(top)!, 'V')} von ${show(rail(top)!, 'V')}. Die Spannung bewegt sich mit der Temperatur kaum, der Messwert wird grob oder steht am Anschlag. Den Widerstand nach Masse in der Größe des Fühlers wählen: ${show(r25, 'Ω')} (0,5- bis 2-fach).`, `Spannungsteiler R(25 °C) / (R + Widerstand), sinnvoll sind ${de(NTC_SPAN[0] * 100, 0)} bis ${de(most * 100, 0)} % am Fühler (Richtwert)`, [...low.map(q => q.f.ref), f.ref], low[0].f.at)
   }
   for (const f of c.parts) {
@@ -156,7 +164,7 @@ export function plugRules(x: ValueCtx): void {
       const n = p.net; if (!n || c.gnd(n) || rail(n) !== undefined || seen.has(n) || !th && !/^(NTC|TH(ERM)?)\d*(_|$)/i.test(netLeaf(c.name(n)))) continue
       seen.add(n)
       const up = resAt(n).filter(r => rail(r.to) !== undefined); if (!up.length || at(n).some(q => q !== f && /^(TH|NTC|RT)$/.test(prefix(q)))) continue
-      const own = th ? /(\d+(?:[.,]\d+)?)\s*k/i.exec(f.value)?.[1] : undefined, r25 = own ? parseFloat(own.replace(',', '.')) * 1000 : asked, r = 1 / up.reduce((s, q) => s + 1 / (q.ohm ?? NaN), 0)
+      const r25 = (th ? ntcOhm(f.value) : undefined) ?? asked, r = 1 / up.reduce((s, q) => s + 1 / (q.ohm ?? NaN), 0)
       if (!r25 || Number.isNaN(r)) { open.push({ what: 'Vorwiderstand des NTC', why: r25 ? 'Widerstandswert nicht lesbar' : 'Widerstand des Fühlers bei 25 °C nicht bekannt', ref: up[0].f.ref }); continue }
       const par = resAt(n).filter(q => c.gnd(q.to)), dark = par.find(q => !q.ohm); if (dark) { open.push({ what: 'Vorwiderstand des NTC', why: 'Widerstand parallel zum Fühler nicht lesbar', ref: dark.f.ref }); continue }
       const top = r25 >= 47e3 ? NTC_TOP_HOT : NTC_SPAN[1], down = par.reduce((s, q) => s + 1 / q.ohm!, 0), low = 1 / (1 / r25 + down), share = low / (low + r)
