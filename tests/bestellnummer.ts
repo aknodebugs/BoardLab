@@ -45,6 +45,9 @@ ok(['AMS1117-3R3', 'ESP32-S3R8'].every(m => henryOfMpn(m) === undefined) && near
 ok(near(faradOfMpn('C0603C104K5RAC7867'), 100e-9) && near(faradOfMpn('CC0603KRX7R9BB104'), 100e-9) && near(faradOfMpn('CC0603JRNPO9BN390'), 39e-12), 'Kemet: 104 = 100 nF, nicht die Gurtnummer am Ende')
 for (const [ref, a, b, want] of [['R1', '10k 10%', '10k 1%', false], ['R1', '10k 5%', '10k 1%', false], ['R1', '10k 5%', '10k', true], ['R1', '10k 1%', '10k 1 %', true], ['C1', '100n 1kV', '100n', false], ['J1', 'UART', 'SPI', true]] as const)
   ok(sameMeaning(ref, a, b) === want, `${ref}: „${a}" und „${b}" ${want ? 'sind dasselbe Teil' : 'sind verschiedene Teile'}`)
+// Baugrößen: auch 01005, 1008 und 1806 und Namen wie „R-0603"
+for (const [want, ref, value, lib, code] of [['passt', 'R1', MM, 'EasyEDA:R-0603_X', 'C25804'], ['falsch', 'R1', MM, 'Resistor_SMD:R_01005_0402Metric', 'C25804'], ['falsch', 'R1', MM, 'EasyEDA:R-0402', 'C25804'], ['falsch', 'R1', MM, 'Lib:R_1806_4516Metric', 'C25804']] as const)
+  ok(st(ref, value, lib, code) === want, `${lib} mit ${code}: ${want} – ist ${st(ref, value, lib, code)}`)
 // Bauteilart vor der Nummer: dieselbe Nummer im Wert macht aus dem Kondensator keinen Widerstand
 for (const [want, ref, value, lib, code] of [['falsch', 'R1', 'CL10C180JB8NNNC', R06, 'C1647'], ['falsch', 'C1', MM, C06, 'C25804'], ['falsch', 'R1', 'SS14', R06, 'C2480'], ['falsch', 'D1', MM, 'Diode_SMD:D_0603_1608Metric', 'C25804'], ['passt', 'C1', 'CL10C180JB8NNNC', C06, 'C1647']] as const)
   ok(st(ref, value, lib, code) === want, `${ref} mit dem Wert ${value} und ${code}: ${want} – ist ${st(ref, value, lib, code)}`)
