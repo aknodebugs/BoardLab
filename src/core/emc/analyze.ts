@@ -142,7 +142,8 @@ function trackChains(board: Board, use: (i: number) => boolean): { i: number; ba
 export function analyzeEmc(source: Board, onProgress?: (f: number) => void): EmcResult {
   const t0 = Date.now()
   // Eine Fläche ohne jede Anbindung führt keinen Rückstrom: Sie zählt nicht als Bezug
-  const dead = new Set(deadPours(source).flatMap(d => d.zones)), board = dead.size ? { ...source, zones: source.zones.filter(z => !dead.has(z)) } : source
+  const dead = new Map<Board['zones'][number], Set<number>>(); for (const { zone, i } of deadPours(source).flatMap(d => d.pieces)) dead.set(zone, (dead.get(zone) ?? new Set()).add(i))
+  const board = dead.size ? { ...source, zones: source.zones.flatMap(z => { const no = dead.get(z); if (!no) return [z]; const on = (_: unknown, i: number) => !no.has(i), polys = z.polys.filter(on); return polys.length ? [{ ...z, polys, holes: z.holes?.filter(on) }] : [] }) } : source
   const pad = 1
   const W = board.bbox.maxX - board.bbox.minX + 2 * pad, H = board.bbox.maxY - board.bbox.minY + 2 * pad
   const dx = Math.max(0.1, Math.sqrt(W * H / 900000))
