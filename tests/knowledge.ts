@@ -1,6 +1,7 @@
 // Wissensbasis: Paket lesen, Abschnitte, Suche (Wort + Vektor), Quiz-Prüfung, Anlernen mit Ankern,
 // Erhalt des Gelernten bei geändertem Grundwissen, eigene Unterlagen, Korrekturen und Entscheidungsfragen.
 //   npx tsx tests/knowledge.ts
+import { spawnSync } from 'node:child_process'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -186,6 +187,13 @@ const cut = (after: number, c: AbortController) => { let n = 0; return (async (u
     B.k.remove('B1'); forgetLearned(B.k.st.learned, 'm'); B.save(); A.save(); ok(ids() === 'A1,alt' && !Object.keys(now().learned).length, 'was ein Fenster entfernt, schreibt das andere nicht zurück')
   }
   ok(existsSync(file) && !readdirSync(dir).some(f => /\.(tmp|sperre)$/.test(f)), 'keine Zwischendateien')
+  // Sperre: eine liegengebliebene hält nicht auf, eine fremde bleibt liegen
+  {
+    const f3 = join(dir, 'sperre.json'), lock = f3 + '.sperre', dead = spawnSync(process.execPath, ['-e', '0']).pid, quick = (id: number) => { writeFileSync(lock, String(id)); const t = performance.now(); knowledgeFile(f3).save(st('x')); return performance.now() - t }
+    const a = quick(dead), b = quick(process.pid); ok(a < 500 && b < 500 && !existsSync(lock), `Sperre eines abgestürzten Programms zählt sofort nicht mehr (${Math.round(a)} ms, ${Math.round(b)} ms)`)
+    const s = st('y'); knowledgeFile(f3).save(Object.assign(Object.create({ toJSON() { writeFileSync(lock, 'fremd'); return { ...this } } }) as typeof s, s))
+    ok(readFileSync(lock, 'utf8') === 'fremd' && !!knowledgeFile(f3).load()?.docs.y, 'die Sperre eines anderen Fensters bleibt liegen'); rmSync(lock)
+  }
   rmSync(dir, { recursive: true, force: true })
 }
 

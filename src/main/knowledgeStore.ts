@@ -1,5 +1,5 @@
 // Wissensbasis auf der Platte und Lernstand je Server und Modell – ohne Electron, damit es sich testen lässt (tests/knowledge.ts).
-import { closeSync, copyFileSync, existsSync, readFileSync, rmSync, statSync, openSync } from 'node:fs'
+import { copyFileSync, existsSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { sha, type KnowledgeState, type LearnState } from '../assistant/knowledge'
 import { replaceFile } from '../net/heim'
 
@@ -41,15 +41,19 @@ export function mergeKnowledge(s: KnowledgeState, disk: KnowledgeState, base: Ma
   return hit
 }
 const pause = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
+const holder = (lock: string) => { try { return readFileSync(lock, 'utf8') } catch { return '' } }
+/** Sperre eines abgestürzten Programms: Seine Nummer gibt es nicht mehr. Die eigene zählt auch dazu, dieses Programm sperrt nie zweimal zugleich */
+const orphan = (id: string) => { if (!/^[1-9]\d*$/.test(id)) return false; if (+id === process.pid) return true; try { process.kill(+id, 0); return false } catch (e) { return (e as NodeJS.ErrnoException).code === 'ESRCH' } }
 /** Lesen, zusammenführen und schreiben am Stück: Solange wartet das andere Fenster (höchstens 3 s; eine liegengebliebene Sperre zählt nach 10 s nicht mehr) */
 function alone<T>(file: string, run: () => T): T {
-  const lock = file + '.sperre'; let held = false
-  for (const t0 = performance.now(); !held && performance.now() - t0 < 3000;) try { closeSync(openSync(lock, 'wx')); held = true } catch (e) {
+  const lock = file + '.sperre', me = String(process.pid); let held = false
+  for (const t0 = performance.now(); !held && performance.now() - t0 < 3000;) try { writeFileSync(lock, me, { flag: 'wx' }); held = true } catch (e) {
     if (!/^(EEXIST|EPERM|EBUSY|EACCES)$/.test((e as NodeJS.ErrnoException).code ?? '')) break
+    if (orphan(holder(lock))) try { rmSync(lock, { force: true }); continue } catch { /* unten warten */ }
     try { if (Date.now() - statSync(lock).mtimeMs > 10_000) rmSync(lock, { force: true }) } catch { /* gerade weg */ }
     pause(20)
   }
-  try { return run() } finally { if (held) rmSync(lock, { force: true }) }
+  try { return run() } finally { if (held && holder(lock) === me) rmSync(lock, { force: true }) }
 }
 /**
  * Speicherdatei, daneben die vorige Fassung (.bak). Ist die Datei kaputt (Absturz, Platte voll), gilt die vorige; die kaputte
