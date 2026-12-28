@@ -258,6 +258,8 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
   const heavy = nets.filter(n => !planes.has(n) && o.width(n) > TRUNK + 1e-6), kept = new Set(board.tracks)
   /** Versorgung, die trotz Fläche zu schmal bliebe */
   const weakOf = (b: Board) => heavy.length ? thinTracks(addTrunks(b, kept, o.width, n => o.viaFor?.(n) ?? o.via, false), o.width).filter(x => !x.short && x.limit > TRUNK).length : 0
+  /** offen: alles der verlegten Netze, von den übrigen Flächen-Netzen nur, was das Verlegen neu aufgebrochen hat */
+  const leftOf = (l: typeof open0) => [...l.filter(a => nets.includes(a.net)), ...guard.flatMap(n => l.filter(a => a.net === n).slice(count.get(n) ?? 0))]
   const run = (ord: string[], neu?: { pitch?: number; pairs?: boolean; slim?: boolean; soft?: number; flip?: boolean; work: number }) => {
     const withBones = bonesOn && !neu
     let b = refillZones(withBones ? esc.board : board).board, fan = 0
@@ -329,9 +331,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
     // aufbricht, bleibt unangetastet.
     let newly = false
     for (const p of guard) if (more(p) > 0 && !promoted.has(p)) { promoted.add(p); newly = true }
-    // offen: alles der verlegten Netze, von den übrigen Flächen-Netzen nur, was das Verlegen neu aufgebrochen hat
-    const left = [...after.filter(a => nets.includes(a.net)), ...guard.flatMap(n => after.filter(a => a.net === n).slice(0, Math.max(0, more(n))))]
-    return { b, left, fan, thin: thin(b), newly, neu }
+    return { b, left: leftOf(after), fan, thin: thin(b), newly, neu }
   }
   // Bahnstücke unter der Sollbreite außerhalb des Halses am Pad – so zählt sie die Regelprüfung als zu schmal
   const thin = (b: Board) => { const nk = neckSegments(b, minW, t => o.width(t.net)); return b.tracks.reduce((s, t, i) => s + (t.net > 0 && t.w < o.width(t.net) - 1e-6 && !nk.has(i) ? 1 : 0), 0) }
@@ -363,7 +363,7 @@ function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllRe
         const lay = (y: Board, ns: number[], led = false) => { const q = routeNegotiated(y, { nets: ns, width: o.width, minWidth: clsW, via: o.via, viaFor: o.viaFor, layerFirst: o.layerFirst, soft: 0.4, pitch: fine, work: 1.2e7, effort, pairs: led, planes: [], shouldStop: o.shouldStop }).board, f = new Set(y.tracks), fv = new Set(y.vias); return dropBad(q, new Set(q.tracks.filter(t => !f.has(t))), new Set(q.vias.filter(z => !fv.has(z)))).board }
         const fill = (y: Board) => refillZones(y).board, again = (y: Board, ns: number[]) => fill(lay(y, ns))
         const from = effort.used, x = mendPairs(r.left.length && !o.nets ? untangle(r.b, own, n => !planes.has(n), movable, again, late) : r.b, own, fast, o.nets ? () => false : (n, far) => !planes.has(n) && !heavy.includes(n) && (far || !pairs.has(n)), lay, fill, () => late() || effort.used > from + effort.limit * MEND)
-        if (x !== r.b) { r.b = x; r.left = checkLayout(x).airwires }
+        if (x !== r.b) { r.b = x; r.left = leftOf(checkLayout(x).airwires) }
       }
       const thin = halted ? 0 : weakOf(r.b), torn = halted || o.quick ? 0 : tornPairs(r.b, fast), less = best ? r.left.length - best.left.length || thin - bestThin || torn - bestTorn : -1
       if (!best || (!halted && (less < 0 || (!less && routeCost(r.b) < routeCost(best.b))))) { best = r; bestOpen = r.left.length; bestThin = thin; bestTorn = torn }

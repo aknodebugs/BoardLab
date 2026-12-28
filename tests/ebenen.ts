@@ -19,6 +19,8 @@ import { routeMetrics } from '../src/core/quality/routeMetrics'
 import { netRules } from '../src/core/rules'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import { angleOff } from '../src/core/geom'
+import { Session } from '../src/mcp/session'
+import { rerouteTool } from '../src/mcp/hand'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -71,6 +73,16 @@ console.log('Andere Wege, auf denen Bahnen entstehen')
   const m = setLayerCount(six, { n: 4, remove: ['In2.Cu', 'In3.Cu'], moveTo: 'In1.Cu' })
   ok(m.ok && !on(m.board, 'In1.Cu', 1) && m.reroute.includes(3), 'Lagen weglassen: Bahnen ziehen nicht in die Masseebene um, sondern werden neu verlegt')
 }
+console.log('Netze neu verlegen')
+{
+  // vorhandener Weg quer durch die Masse; sonst geht es nur unten um eine Wand herum, doppelt so lang
+  const old = { tracks: [T(8, 15, 10, 15, 3), T(10, 15, 30, 15, 3, 'In1.Cu'), T(30, 15, 32, 15, 3)], vias: [10, 30].map(x => ({ at: P(x, 15), ...VIA, net: 3 })) }
+  const part = ['F.Cu', 'B.Cu', 'In2.Cu'].map((l, i) => fp('W' + i, smd('1', 20, 13, 0, 0.6, 25.6, l))), len = (b: Board) => b.tracks.reduce((q, t) => q + Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y), 0)
+  const s = new Session(); s.board = mk([...ends, ...part], old); const r = rerouteTool(s, { nets: ['A'] }) as { changed: boolean; note?: string }, b = s.board!
+  ok(r.changed && !on(b, 'In1.Cu', 1) && len(b) > 1.45 * 24 && !checkLayout(b).airwires.length && !errors(b), `heraus aus der Masseebene, auch wenn der Weg außen herum länger ist (${len(b).toFixed(0)} statt 24 mm)`)
+  const q = new Session(); q.board = mk([...ends, ...wall(['F.Cu', 'B.Cu', 'In2.Cu'])], old); const k = rerouteTool(q, { nets: ['A'] }) as { changed: boolean; note?: string }
+  ok(!k.changed && on(q.board!, 'In1.Cu', 1) === 1 && !!k.note?.includes('In1.Cu'), 'gibt es keinen anderen Weg, bleibt der alte liegen, und der Grund steht dabei')
+}
 console.log('Leere Versorgungsfläche')
 {
   const area = rect(4, 8, 20, 22), b = mk([fp('J1', smd('1', 8, 15, 2, 1.5)), fp('U1', smd('1', 16, 15, 2, 1)), fp('U2', smd('1', 34, 5, 2, 1))], {}, [['In1.Cu', 1], ['In2.Cu', 2, area]])
@@ -93,6 +105,11 @@ console.log('Paare')
   ok(mendPairs(m, { tracks: new Set(), vias: new Set() }, new Set([3, 4]), () => false, () => { throw new Error('unnötig') }, x => x, () => false) === m, 'gut geführtes Paar bleibt, wie es ist')
   const r = routeAll(b, opt({ width: n => nr[n].width })), q = routeMetrics(r.board).pairs[0]
   ok(!r.open && Math.max(q.lenP, q.lenN) < 1.45 * 6 && !errors(r.board), `kurze Verbindung bleibt kurz (${q.lenP}/${q.lenN} mm auf 6 mm)`)
+  // Auswahl von Netzen: Wird darin ein Paar nachgebessert, zählen offene Verbindungen anderer Netze nicht mit
+  const two = { nets: ['', 'USB_DP', 'USB_DN', 'A', 'X', 'E', 'F', 'ETH_TXP', 'ETH_TXN'], copperLayers: ['F.Cu', 'B.Cu'], rules: { diffPairs: [pair, { name: 'ETX', p: 'ETH_TXP', n: 'ETH_TXN', gap: 0.15, width: 0.2 }] } as never }
+  const some = mk([fp('J1', smd('1', 6, 14.7, 1, 0.8, 0.3), smd('2', 6, 15.3, 2, 0.8, 0.3)), fp('U1', smd('1', 29.3, 21.8, 2, 0.8, 0.3), smd('2', 29.3, 22.4, 1, 0.8, 0.3)), fp('Q1', smd('1', 3, 3, 3)), fp('Q2', smd('1', 37, 3, 3)), fp('E1', smd('1', 10, 6, 5), smd('2', 10, 19.1, 6), smd('3', 20, 9.1, 6)), fp('E2', smd('1', 22, 21.4, 5), smd('2', 18.4, 13.5, 6)), fp('J2', smd('1', 10.5, 28, 7, 0.3, 0.8), smd('2', 11.1, 28, 8, 0.3, 0.8)), fp('U2', smd('1', 14.7, 2, 7, 0.3, 0.8), smd('2', 15.3, 2, 8, 0.3, 0.8)), fp('X0', smd('1', 10.6, 12.8, 4, 1.2, 1.8)), fp('X1', smd('1', 9.7, 22, 4, 2.2, 0.7))], two, [])
+  const pick = routeAll(some, opt({ width: () => 0.2, nets: [1, 2, 5, 6, 7, 8] })), rest = checkLayout(pick.board).airwires.filter(a => a.net !== 3 && a.net !== 4).length
+  ok(pick.open === rest && !rest && pick.passes === 1, `Auswahl von Netzen: offen gemeldet wird nur, was dazugehört (${pick.open} offen, ${pick.passes} Durchgang)`)
   // Pads verschieden weit auseinander: der Unterschied ist vorgegeben, kein Riss
   const uneven: Board = { ...b, footprints: [fp('J1', smd('1', 5, 10, 3, 0.4), smd('2', 5, 11, 4, 0.4)), fp('A1', smd('1', 20, 10, 3, 0.4)), fp('A2', smd('1', 30, 11, 4, 0.4))], tracks: [T(5, 10, 20, 10, 3), T(5, 11, 30, 11, 4)] }
   ok(tornPairs(uneven) === 0 && tornPairs({ ...uneven, tracks: [T(5, 10, 5, 2, 3), T(5, 2, 20, 2, 3), T(20, 2, 20, 10, 3), T(5, 11, 30, 11, 4)], footprints: [uneven.footprints[0], uneven.footprints[1], fp('A2', smd('1', 20, 11, 4, 0.4))] }) === 1, 'ungleich weit entfernte Pads gelten nicht als auseinandergerissenes Paar, ein Umweg schon')
