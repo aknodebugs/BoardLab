@@ -5,6 +5,7 @@ import { readFile, stat } from 'node:fs/promises'
 import { ipcMain } from 'electron'
 import { SYSTEM_EXT } from '../core/system/system'
 import { writeAtomic } from './atomic'
+import { stampOf } from './erreichbar'
 import { fileKey, knownMate, nearBoards, rememberMate, systemFor } from './userFiles'
 
 interface Host { openDialog(o: Electron.OpenDialogOptions): Promise<Electron.OpenDialogReturnValue>; saveDialog(o: Electron.SaveDialogOptions): Promise<Electron.SaveDialogReturnValue>; settingsFile: string; isBoardName(p: string): boolean; /** vom Nutzer in diesem Lauf geöffnet */ opened(p: string): boolean }
@@ -12,6 +13,7 @@ interface Host { openDialog(o: Electron.OpenDialogOptions): Promise<Electron.Ope
 export function registerSystemFiles(h: Host) {
   /** Verbund-Dateien dieses Laufs mit dem Zeitstempel, den BoardLab zuletzt gesehen hat: nur in sie wird ohne Dialog geschrieben */
   const known = new Map<string, number>(), filters = [{ name: 'Verbund aus Platinen', extensions: [SYSTEM_EXT] }]
+  // Vor dem Speichern gilt keine Frist: Ohne Antwort wäre eine fremde Änderung nicht zu erkennen
   const time = async (p: string) => (await stat(p).catch(() => null))?.mtimeMs ?? null
   ipcMain.handle('system:open', async () => {
     const r = await h.openDialog({ title: 'Verbund öffnen', filters, properties: ['openFile'] }), path = r.filePaths[0]
@@ -35,5 +37,5 @@ export function registerSystemFiles(h: Host) {
     return { path: to }
   })
   ipcMain.handle('system:allow', (_e, path: unknown) => { if (typeof path !== 'string' || !h.isBoardName(path) || !h.opened(path)) return false; rememberMate(h.settingsFile, path); return true })
-  ipcMain.handle('system:times', (_e, paths: unknown) => Array.isArray(paths) ? Promise.all(paths.slice(0, 50).map(p => knownMate(h.settingsFile, p) ? time(p) : null)) : [])
+  ipcMain.handle('system:times', (_e, paths: unknown) => Array.isArray(paths) ? Promise.all(paths.slice(0, 50).map(p => knownMate(h.settingsFile, p) ? stampOf(p) : null)) : [])
 }

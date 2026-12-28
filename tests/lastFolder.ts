@@ -2,7 +2,7 @@
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { findLibraryPlace, isThere } from '../src/main/erreichbar'
+import { findLibraryPlace, isThere, stampOf } from '../src/main/erreichbar'
 import { keepFolder, startAt } from '../src/main/lastFolder'
 let bad = 0
 const ok = (c: boolean, t: string) => { console.log((c ? 'ok      ' : 'FEHLER  ') + t); if (!c) bad++ }
@@ -32,5 +32,12 @@ try {
     const f = await findLibraryPlace({ saved: 'C:\\weg', usual: ['C:\\da'], grund: 'G' }, at), k = await findLibraryPlace({ saved: 'C:\\da', usual: ['C:\\nix'], grund: 'G' }, at), n = await findLibraryPlace({ saved: '', usual: ['C:\\nix'], grund: '' }, at), e = await findLibraryPlace({ fixed: dead, saved: '', usual: ['C:\\nix'], grund: 'G' }, () => Promise.resolve(null))
     ok(f.dir === 'C:\\da' && f.remember === true && k.dir === 'C:\\da' && !k.remember && n.dir === 'C:\\nix' && e.dir === 'G' && e.waiting === dead, 'sonst wie bisher: eingestellt, üblicher Ort, Vorschlag')
   }
+}
+{
+  // Verbund auf Freigaben, die nicht antworten: jede Runde endet nach der Frist, und je Rechner wartet nur ein Zugriff
+  let n = 0; const never = () => { n++; return new Promise<boolean>(() => undefined) }, t0 = Date.now()
+  const got = [await stampOf('\\\\stumm\\a\\x.boardlab', 60, never), await stampOf('\\\\stumm\\b\\y.boardlab', 60, never), await stampOf('\\\\STUMM\\a\\x.boardlab', 60, never)]
+  if (process.platform === 'win32') ok(got.every(t => t === null) && n === 1 && Date.now() - t0 < 1000, `zwei Freigaben eines stummen Rechners: keine Antwort, ${n} wartender Zugriff`)
+  ok((await stampOf(import.meta.filename))! > 0 && await stampOf(import.meta.filename + '.weg') === null, 'Zeitstempel: vorhandene Datei, fehlende Datei')
 }
 console.log(bad ? `${bad} Fehler` : 'Letzter Ordner: alles in Ordnung'); process.exit(bad ? 1 : 0)

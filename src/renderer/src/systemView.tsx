@@ -112,10 +112,17 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
   }, [])
   const asked = useRef(new Set<string>())
   useEffect(() => { for (const b of sys.boards) if (!asked.current.has(b.path)) { asked.current.add(b.path); void load(b.path) } }, [sys.boards, load])
-  const seen = useRef(read); seen.current = read
+  // Entfernte Platinen loslassen; kommt eine über Rückgängig wieder, liest der Schritt oben sie neu
+  useEffect(() => {
+    const keep = new Set(sys.boards.map(b => b.path)); for (const p of asked.current) if (!keep.has(p)) asked.current.delete(p)
+    setRead(r => Object.keys(r).every(p => keep.has(p)) ? r : Object.fromEntries(Object.entries(r).filter(([p]) => keep.has(p))))
+  }, [sys.boards])
+  const seen = useRef(read), looking = useRef(false); seen.current = read
   useEffect(() => {
     const look = async () => {
-      const l = Object.keys(seen.current); let t: (number | null)[]; try { t = await systemFiles.times(l) } catch { return /* beim nächsten Mal wieder */ }
+      if (looking.current) return
+      looking.current = true
+      const l = Object.keys(seen.current); let t: (number | null)[]; try { t = await systemFiles.times(l) } catch { return /* beim nächsten Mal wieder */ } finally { looking.current = false }
       l.forEach((p, i) => { const s = fileStep(seen.current[p], t[i]); if (s === 'load') void load(p); else if (s) setRead(r => r[p] ? { ...r, [p]: { ...r[p], gone: s === 'gone' } } : r) })
     }
     const on = () => void look(); window.addEventListener('focus', on); const t = window.setInterval(on, 5000)

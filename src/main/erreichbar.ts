@@ -8,12 +8,16 @@ const look = (p: string) => stat(p).then(() => true, () => false)
 const open = new Map<string, { p: Promise<boolean>; since: number }>()
 /** true = da, false = nicht da, null = keine Antwort in der Frist */
 export async function isThere(path: string, ms = 1000, ask: (p: string) => Promise<boolean> = look): Promise<boolean | null> {
-  const root = parse(resolve(path)).root.toLowerCase()
+  // Netzpfad: Antwortet der Rechner nicht, gilt das für alle seine Freigaben
+  const full = resolve(path), root = (/^\\\\[^\\?]+\\/.exec(full)?.[0] ?? parse(full).root).toLowerCase()
   const wait = ({ p, since }: { p: Promise<boolean>; since: number }) => { let t: NodeJS.Timeout; return Promise.race([p, new Promise<null>(r => { t = setTimeout(() => r(null), Math.max(0, since + ms - performance.now())) })]).finally(() => clearTimeout(t)) }
   for (let busy = open.get(root); busy; busy = open.get(root)) if (await wait(busy) === null) return null
   const now = { p: ask(path), since: performance.now() }; open.set(root, now); void now.p.finally(() => { if (open.get(root) === now) open.delete(root) })
   return wait(now)
 }
+
+/** Zeitstempel einer Datei; null = nicht da oder keine Antwort in der Frist */
+export const stampOf = async (path: string, ms?: number, ask?: (p: string) => Promise<boolean>): Promise<number | null> => await isThere(path, ms, ask) ? (await stat(path).catch(() => null))?.mtimeMs ?? null : null
 
 const INDEX = join('index', 'footprints.json')
 /** Der Ort der Bauteilbibliothek; waiting = eingestellter Ordner, der gerade nicht antwortet: Bis dahin gilt dir */
