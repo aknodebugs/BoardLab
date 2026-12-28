@@ -112,7 +112,7 @@ export function deadPours(board: Board): DeadPour[] {
     })
     // Ein Stück, das ein angeschlossenes desselben Netzes berührt, ist selbst angeschlossen
     const dead = new Set(items); for (const c of live) dead.delete(c)
-    for (let k = 0; k < live.length; k++) for (const x of dead) { const c = live[k]; if (x.net === c.net && x.layer === c.layer && (x.zone !== c.zone || !x.zone) && (touches(c, x.loops[0].l, TOUCH, true) || inCopper(x, c.loops[0].l[0]))) { dead.delete(x); live.push(x) } }
+    for (let k = 0; k < live.length; k++) for (const x of dead) { const c = live[k]; if (x.net === c.net && x.layer === c.layer && (touches(c, x.loops[0].l, TOUCH, true) || inCopper(x, c.loops[0].l[0]))) { dead.delete(x); live.push(x) } }
     const alive = new Set(live.map(c => c.group)), groups = new Map<unknown, Piece[]>()
     for (const c of dead) if (c.area >= DEAD_MIN) groups.set(c.group, [...(groups.get(c.group) ?? []), c])
     for (const [g, l] of groups) { const big = l.reduce((a, b) => b.area > a.area ? b : a); out.push({ net: big.net, layer: big.layer, area: l.reduce((s, c) => s + c.area, 0), at: innerPoint(big.loops[0].l), pieces: l.flatMap(c => c.zone ? [{ zone: c.zone, i: c.i }] : []), part: alive.has(g) }) }

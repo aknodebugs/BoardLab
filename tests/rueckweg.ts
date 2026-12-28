@@ -102,6 +102,7 @@ console.log('Kupferflächen ohne Anbindung')
   const isle = (via = false, more: Vec2[][] = []) => { const m = base().via('+5V', 5, 20), net = m.net('+5V'); if (via) m.via('+5V', 45, 20); return { ...m.board, pours: [{ ...newPour(m.board, 'B.Cu', net, rect(0, 0, 60, 40)), removeIslands: false }], zones: [{ layer: 'B.Cu', net, polys: [rect(0, 10, 25, 40), rect(35, 10, 60, 40), ...more], filled: true, pour: 0 }] } }
   const i = deadPours(isle()); ok(i.length === 1 && i[0].part && i[0].area === 750 && i[0].at.x > 35 && i[0].pieces.map(p => p.i).join() === '1' && has(isle(), /^Ein Stück der Kupferfläche \+5V auf B\.Cu hängt an nichts/)?.severity === 'warn' && !deadPours(isle(true)).length, 'lose Insel einer sonst angeschlossenen Fläche gemeldet, mit Via darin nicht')
   ok(!!has(isle(false, [rect(27, 10, 33, 40)]), /^2 Stücke der Kupferfläche \+5V auf B\.Cu hängen an nichts/), 'zwei lose Inseln derselben Fläche: eine Meldung')
+  const abut = isle(false, [rect(25, 10, 35, 40)]); ok(!deadPours(abut).length, 'aneinanderstoßende Vielecke einer Fläche sind ein Stück')
   const pads = (connect: 'relief' | 'solid') => { const m = base(); m.board.tracks = []; for (let k = 0; k < 5; k++) line(m, 'S' + k, [[10, 12 + 5 * k], [50, 12 + 5 * k]]); const fill = (b: Board) => refillZones({ ...b, pours: [{ ...newPour(b, 'F.Cu', m.net('+5V'), rect(1, 1, 59, 39)), connect }] }).board, b = fill(m.board); return b.zones.length > 0 && !deadPours(b).length && deadPours({ ...b, footprints: b.footprints.map(f => /^(J1|U1)$/.test(f.ref) ? { ...f, pads: f.pads.map(p => ({ ...p, layers: ['B.Cu'] })) } : f) }).length === 1 }
   ok(pads('relief') && pads('solid'), 'Pads über Wärmefalle oder voll verbunden: angeschlossen')
   const near = four(); near.zone('GND', 'In1.Cu', 0, 0, 60, 40).zone('GND', 'In2.Cu', 0, 0, 60, 40).via('GND', 3, 3); near.board.zones[0].holes = [[rect(2.9, 2.9, 3.1, 3.1)]]
@@ -123,7 +124,7 @@ console.log('Quarz und HF')
   ok(!rfNear(rf('LORA_ANT', 0.8)).length && !rfNear(rf('LORA_ANT', 0.2, 'GND')).length && !rfNear(rf('RF_EN', 0.2)).length && !rfNear(rf('3V3_RF', 0.2)).length, 'genug Abstand, Masse daneben, Steuerleitung und HF-Versorgung: kein Befund')
   const by = (w: number, gap: number) => rfNear(line(new Mini(), 'RF_OUT', [[5, 10], [50, 10]], 0.3).track('SIG', [[5, 10.15 + gap + w / 2], [50, 10.15 + gap + w / 2]], w).board).length
   ok(by(1, 0.35) === 1 && by(2, 0.45) === 1 && by(0.2, 0.55) === 1 && !by(1, 0.65) && !by(0.2, 0.65) && !by(3, 0.65), 'breite und schmale Nachbarn: es zählt der Abstand der Kanten, zwei Breiten der HF-Bahn')
-  const k = rf('NetL1_2', 0.2); ok(rfNear({ ...k, rules: { ...rulesOf(k), classes: [{ name: 'RF_50', nets: ['NetL1*'] }] } }).length === 1, 'auch über die Netzklasse erkannt')
+  const k = rf('NetL1_2', 0.2); ok(['RF_50', 'Antenna', 'RFpfad'].every(name => rfNear({ ...k, rules: { ...rulesOf(k), classes: [{ name, nets: ['NetL1*'] }] } }).length === 1), 'auch über die Netzklasse erkannt')
 }
 
 console.log('Umweg bei Differenzpaaren')
