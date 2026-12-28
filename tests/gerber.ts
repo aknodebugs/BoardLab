@@ -51,6 +51,10 @@ const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} 
   const b: Board = { ...demo, tracks: [], vias: [], zones: [], pours: undefined, texts: [], graphics: [], outline: [demo.outline[0], ...pins, ring(40, 20, 3.2), ring(50, 20, 8), box], footprints: [{ ...f, pads: f.pads.filter(p => p.type !== 'np_thru').map(p => ({ ...p, net: 0 })), graphics: pins.map(pts => ({ layer: 'Edge.Cuts', shape: { t: 'poly' as const, pts, w: 0.05, fill: false } })) }] }
   const files = exportGerbers(b), npth = files.find(x => x.role === 'Bohrungen nicht durchkontaktiert'), holes = npth ? readExcellon(npth.content) : []
   ok(holes.map(h => h.d.toFixed(2)).join() === '0.60,0.60,3.20', `runde Löcher bis 6,3 mm stehen in der Bohrdatei ohne Hülse: ${holes.map(h => `Ø ${h.d}`).join(', ')}`)
+  { // Loch im Umriss und als Bohrung an derselben Stelle: einmal bohren
+    const pad = { ...f.pads[0], num: '', type: 'np_thru' as const, shape: 'circle' as const, at: { x: 40, y: 20 }, size: { x: 3.2, y: 3.2 }, drill: { d: 3.2 }, layers: [], net: 0 }, both: Board = { ...b, footprints: b.footprints.map(x => ({ ...x, pads: [...x.pads, pad] })) }, out = exportGerbers(both)
+    const d = readExcellon(out.find(x => x.role === 'Bohrungen nicht durchkontaktiert')!.content); ok(d.filter(h => Math.abs(h.d - 3.2) < 0.01).length === 1 && d.length === 3 && profileLoops(readGerber(out.find(x => x.role === 'Platinenkontur')!.content)).loops.length === 3, `Loch im Umriss und als Bohrung steht einmal in der Datei (${d.length})`)
+  }
   const loops = profileLoops(readGerber(files.find(x => x.role === 'Platinenkontur')!.content)).loops.length
   ok(loops === 3, `in der Kontur bleiben Umriss, Ø 8 mm und das Rechteck (${loops} Linienzüge)`)
   const bad = [...verifyFab(b, files, fabOptionsFor(b)).filter(r => !r.ok).map(r => `${r.role}: ${r.detail}`), ...checkPackage(b, files).filter(c => c.state === 'fail').map(c => `${c.area}: ${c.text}`)]
