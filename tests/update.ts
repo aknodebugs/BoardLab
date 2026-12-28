@@ -12,7 +12,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { countWindows, systemExe, windowsByCommand, windowsByName } from '../src/net/programs'
 import { within } from '../src/net/timeLimit'
-import { DEFAULT_REPO, INCOMPLETE_FILE, tokenNames } from '../src/update/core'
+import { DEFAULT_REPO, INCOMPLETE_FILE, incompleteVersion, tokenNames } from '../src/update/core'
 // @ts-expect-error Bauskript ohne Typen
 import { fileVersion, installerInclude } from '../tools/installer-nsh.mjs'
 import {
@@ -34,6 +34,7 @@ ok(setupVersion('BoardLab-Setup-0.3.0-beta.1.exe') === '0.3.0-beta.1' && setupVe
 console.log('Unvollständige Installation')
 {
   const nsh = installerInclude('0.15.0-rc.1')
+  ok(incompleteVersion(/FileWrite \$R0 "([^"]*)"/.exec(nsh)?.[1] ?? '') === '0.15.0-rc.1' && incompleteVersion('') === '' && incompleteVersion('kaputt') === '', 'Der Vermerk des Installers nennt die unvollständige Version')
   ok(['0.15.3', '0.15.3-rc.2', '0.15.3-beta'].map(fileVersion).join() === '0.15.3,0.15.3.2,0.15.3.1', 'Dateiversion: Vorabkennung als vierte Zahl')
   ok(/^!macro customInstall/.test(nsh) && /GetDLLVersion/.test(nsh) && nsh.includes('$R3 == "0.15.0.1"') && installerInclude('0.15.0').includes('$R3 == "0.15.0.0"') && nsh.includes('SetErrorLevel 2') && nsh.includes('\\' + INCOMPLETE_FILE) && !nsh.includes('BoardLab.exe'), 'Der Installer vergleicht die Dateiversion des Programms und vermerkt, wenn es das alte blieb')
 }

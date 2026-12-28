@@ -285,6 +285,8 @@ export interface DownloadOptions {
 
 /** Diese Datei legt der Installer neben app.asar, wenn sich das Programm nicht ersetzen ließ (tools/installer-nsh.mjs) */
 export const INCOMPLETE_FILE = 'update-unvollstaendig.txt'
+/** Version aus diesem Vermerk, leer wenn er unbrauchbar ist */
+export const incompleteVersion = (text: string): string => /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/.exec(text.trim())?.[0] ?? ''
 
 /** Installer im Update-Ordner löschen, für die drop gilt – anderes darin gehört nicht BoardLab und bleibt. Rückgabe: Zahl der gesperrten Dateien. */
 export function dropSetups(dir: string, drop: (version: string, name: string) => boolean): number {
