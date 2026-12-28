@@ -379,10 +379,11 @@ export function codesToAsk(p: BomPrice, a: OnlineAnswers, retry = false): string
 }
 
 /** Warum eine Position keinen Preis hat – je Position für die Anzeige; '' = hat einen Preis. */
-export function gapReason(l: BomPriceLine, a: OnlineAnswers, busy: boolean): string {
+export function gapReason(l: BomPriceLine, a: OnlineAnswers, busy: boolean, off = false): string {
   if (l.unit !== undefined) return ''
   if (!l.lcsc) return 'keine LCSC-Nummer'
   if (l.notAtLcsc) return 'Nummer bei LCSC und JLCPCB unbekannt'
+  if (off && !a.noData.has(l.lcsc)) return 'Online-Abfragen sind ausgeschaltet'
   if (a.failed.has(l.lcsc)) return 'Abfrage ohne Antwort – Verbindung prüfen'
   if (a.noData.has(l.lcsc)) return a.jlc.has(l.lcsc) ? 'JLCPCB und LCSC nennen keinen Preis' : 'LCSC nennt keinen Preis, JLCPCB führt das Teil nicht'
   return busy ? 'wird abgefragt …' : 'noch nicht abgefragt'

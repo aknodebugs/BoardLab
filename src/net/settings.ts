@@ -13,25 +13,27 @@ export interface Settings {
   /** DigiKey-Zugang der Browser-Fassung, die safeStorage nicht hat; ältere Fassungen der Anwendung legten ihn auch so ab */
   digikeyId?: string
   digikeySecret?: string
+  /** true = Online-Abfragen ausgeschaltet (net/offline.ts) */
+  offline?: boolean
   [other: string]: unknown
 }
 
 /** Einstellungen liegen im Benutzerprofil, nicht im Bibliotheksordner. */
 export const defaultSettingsFile = () => join(process.env.APPDATA ?? homedir(), 'BoardLab', 'settings.json')
 
-const parse = (file: string): Settings => {
+export const parseSettings = (file: string): Settings => {
   // ein Editor kann eine Kennung (BOM) davorsetzen – JSON.parse mag sie nicht
   const s = JSON.parse(readFileSync(file, 'utf8').replace(/^\uFEFF/, '')) as Settings
   if (!s || typeof s !== 'object' || Array.isArray(s)) throw new Error('kein Objekt')
   return s
 }
 /** Einstellungen lesen; fehlt die Datei oder ist sie kaputt: leer */
-export function readSettings(file: string): Settings { try { return parse(file) } catch { return {} } }
+export function readSettings(file: string): Settings { try { return parseSettings(file) } catch { return {} } }
 
 /** Einstellungen ändern. Alles, was change nicht anfasst, bleibt stehen; eine unlesbare Datei wird vorher beiseitegelegt. */
 export function updateSettings(file: string, change: (s: Settings) => void): Settings {
   let s: Settings = {}
-  try { s = parse(file) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') try { copyFileSync(file, file + '.defekt') } catch { /* nur Sicherung */ } }
+  try { s = parseSettings(file) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') try { copyFileSync(file, file + '.defekt') } catch { /* nur Sicherung */ } }
   change(s)
   const text = JSON.stringify(s, null, 2), tmp = `${file}.${process.pid}.tmp`
   mkdirSync(dirname(file), { recursive: true })

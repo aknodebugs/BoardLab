@@ -8,6 +8,7 @@ import { parseDigikeySearch, parseJlcSearch, type EasyedaPart, type OnlinePart }
 import { announceSortiment } from '@core/export/bomPrice'
 import { FootprintSvg, SymbolSvg } from './libraryPanel'
 import type { PdfSource } from './pdfPreview'
+import { OfflineNote, useOffline } from './offline'
 
 const num = (n: number) => n.toLocaleString('de-DE')
 const money = (p: OnlinePart, v = p.price) => v > 0 ? `${v.toLocaleString('de-DE', { minimumFractionDigits: 2, maximumFractionDigits: 4 })} ${p.currency}` : '–'
@@ -42,7 +43,8 @@ export function OnlineBrowser({ source, head, onPreview, onPlace, onPlaceSymbol,
       // ohne Netz bleibt das bisherige Sortiment stehen, mit seinem Stand – besser als eine leere Liste
       .catch(e => { setErr(errText(e)); if (refresh) setStock(s => s ?? old) })
   }
-  useEffect(() => { if (source === 'lcsc') loadStock() }, [source]) // eslint-disable-line react-hooks/exhaustive-deps
+  const off = useOffline()
+  useEffect(() => { if (source === 'lcsc') loadStock() }, [source, off]) // eslint-disable-line react-hooks/exhaustive-deps
   const cats = useMemo(() => [...new Set((stock?.hits ?? []).map(h => h.category).filter(Boolean))].sort((a, b) => a.localeCompare(b)), [stock])
   const shown = useMemo(() => {
     if (!stock) return []
@@ -70,6 +72,7 @@ export function OnlineBrowser({ source, head, onPreview, onPlace, onPlaceSymbol,
       <div className="libside">
         {head}
         {source === 'lcsc' && <div className="seg wideSeg"><button className={inStock ? 'on' : ''} onClick={() => { setMode('stock'); setSel(null) }} title="JLCPCB Basic und Preferred: bestückbar ohne bzw. mit geringen Rüstkosten, auch ohne Netz durchsuchbar">Sortiment</button><button className={!inStock ? 'on' : ''} onClick={() => { setMode('all'); setSel(null) }} title="Online im ganzen Katalog suchen">Ganzer Katalog</button></div>}
+        <OfflineNote what="Gesucht wird nur in dem, was schon geladen ist." />
         <div className="row searchrow">
           <input ref={input} className="search" placeholder={inStock ? 'Filtern, z. B. „10k 0603" oder „LDO 3.3"' : source === 'lcsc' ? 'Typ, Wert oder LCSC-Nummer, z. B. „AMS1117-3.3" oder „C6186"' : 'Typ oder Herstellernummer'} value={query}
             onChange={e => setQuery(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !inStock) search() }} disabled={dkReady === false} />
@@ -77,7 +80,7 @@ export function OnlineBrowser({ source, head, onPreview, onPlace, onPlaceSymbol,
         </div>
         {inStock && <><select className="wideSel" value={cat} onChange={e => setCat(e.target.value)}><option value="">Alle Gruppen</option>{cats.map(c => <option key={c} value={c}>{c}</option>)}</select>
           <label className="check line"><input type="checkbox" checked={onlyBasic} onChange={e => setOnlyBasic(e.target.checked)} />Nur Basic (keine Rüstkosten)</label></>}
-        <div className="libcount">{err ? <span className="errtxt">{err}</span> : inStock ? (stock ? `${num(shown.length)} von ${num(stock.hits.length)} Teilen${shown.length > 300 ? ' – die ersten 300' : ''} · Stand ${new Date(stock.built).toLocaleDateString('de-DE')}` : 'Lade Sortiment … beim ersten Mal dauert das etwa eine halbe Minute.') : res ? (res.total > res.hits.length ? `${num(res.hits.length)} von ${num(res.total)} Treffern – Suche verfeinern` : `${num(res.hits.length)} Treffer`) : source === 'lcsc' ? 'Durchsucht den Katalog von LCSC / JLCPCB.' : 'Durchsucht den DigiKey-Katalog.'}</div>
+        <div className="libcount">{err && !off ? <span className="errtxt">{err}</span> : inStock ? (stock ? `${num(shown.length)} von ${num(stock.hits.length)} Teilen${shown.length > 300 ? ' – die ersten 300' : ''} · Stand ${new Date(stock.built).toLocaleDateString('de-DE')}` : off ? 'Das Sortiment ist noch nicht geladen.' : 'Lade Sortiment … beim ersten Mal dauert das etwa eine halbe Minute.') : res ? (res.total > res.hits.length ? `${num(res.hits.length)} von ${num(res.total)} Treffern – Suche verfeinern` : `${num(res.hits.length)} Treffer`) : source === 'lcsc' ? 'Durchsucht den Katalog von LCSC / JLCPCB.' : 'Durchsucht den DigiKey-Katalog.'}</div>
         <div className="liblist">
           {list.map(h => (
             <button key={h.code} className={sel?.code === h.code ? 'libitem on' : 'libitem'} onClick={() => setSel(h)}>

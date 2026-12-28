@@ -15,6 +15,7 @@
 // eine ältere Version installiert), BOARDLAB_UPDATE_DRYRUN=1 (alles außer dem Installer-Start), BOARDLAB_UPDATE_DIR.
 import { app, ipcMain, safeStorage, type BrowserWindow } from 'electron'
 import { execFile, spawn } from 'node:child_process'
+import { assertOnline, OFFLINE_TEXT, offlineNow } from '../net/offline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { alive, maintenanceFile, readJson as readShared, replaceFile } from '../net/heim'
@@ -94,7 +95,7 @@ async function resolveToken(): Promise<{ token?: string; auth: UpdateAuth }> {
   return TOKEN_RE.test(g) ? { token: g, auth: 'gh' } : { auth: 'none' }
 }
 const feedWith = (token?: string): Feed => ({
-  fetch: (u, i) => fetch(u, i), // Nodes fetch: liefert bei redirect: 'manual' die echte Weiterleitung (Ziel prüfen, Schlüssel nicht mitschicken)
+  fetch: async (u, i) => { assertOnline(); return fetch(u, i) }, // Nodes fetch: liefert bei redirect: 'manual' die echte Weiterleitung (Ziel prüfen, Schlüssel nicht mitschicken)
   api: env.BOARDLAB_UPDATE_API || DEFAULT_API,
   repo: env.BOARDLAB_UPDATE_REPO || DEFAULT_REPO,
   token, userAgent: `BoardLab/${current()} (Windows; Update)`, timeoutMs: 15000
@@ -144,6 +145,7 @@ const updating = () => status.phase === 'working' || status.phase === 'ready'
 
 async function runCheck(manual: boolean): Promise<UpdateStatus> {
   if (updating()) return status
+  if (offlineNow()) { cand = null; set({ phase: 'idle', offer: undefined, error: undefined }); if (manual) log(OFFLINE_TEXT + '. Es wird nicht nach Updates gesucht.', 'warn'); return status }
   set({ phase: 'checking', error: undefined })
   log(manual ? 'Suche nach Updates …' : 'Suche beim Start nach Updates …')
   // Kein await vor dem try: wirft resolveToken, bliebe die Phase sonst für immer auf 'checking'
@@ -236,6 +238,7 @@ async function start(when: 'now' | 'quit'): Promise<UpdateStatus> {
   if (status.phase === 'working') return status
   if (status.phase === 'ready') { if (when === 'now') void install(true); else set({ installAt: 'quit' }); return status }
   if (!cand || !status.offer) return status
+  if (offlineNow()) { set({ phase: 'error', error: OFFLINE_TEXT + '. Zum Laden des Updates wieder einschalten.', steps: undefined, progress: undefined }); return status }
   let c = cand
   const offer = status.offer
   // Sofort als beschäftigt markieren: die Prüfung auf weitere Fenster dauert einen Moment, und ein zweiter Klick in

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BomLine } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, importClasses, onSortiment, priceBom, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
 import { api, lcscPart } from './partSource'
+import { useOffline } from './offline'
 
 /** JLC-Sortiment der Bibliothek (offline, mit Lagerbestand): letzter Stand sofort, beim Öffnen der Stückliste neu geladen */
 const sortiment = sortimentLoader(() => api<unknown>('/ext/jlc/stock'))
@@ -38,6 +39,7 @@ export function usePartPrices(lines: BomLine[], boards: number) {
     return (code: string) => bomPriceSource(code, { sortiment: stock, jlc: answers.jlc, online: answers.online, notAtLcsc: answers.notAtLcsc, partClass })
   }, [lines, stock, rev]) // eslint-disable-line react-hooks/exhaustive-deps
   const price = useMemo(() => priceBom(lines, boards, lookup), [lines, boards, lookup])
+  const off = useOffline()
   const fetchOnline = useCallback((retry: boolean) => {
     const codes = codesToAsk(price, answers, retry)
     if (!codes.length) return
@@ -48,5 +50,8 @@ export function usePartPrices(lines: BomLine[], boards: number) {
   // Automatisch: sobald das Sortiment geladen (oder nicht verfügbar) ist, die übrigen Nummern ohne Preis gebündelt abfragen
   const askKey = stockState === 'lädt' ? '' : codesToAsk(price, answers).join(',')
   useEffect(() => { if (askKey) fetchOnline(false) }, [askKey]) // eslint-disable-line react-hooks/exhaustive-deps
-  return { stock, stockState, rev, priceBusy, price, lookup, fetchOnline }
+  // wieder eingeschaltet: was ausgeschaltet scheiterte, noch einmal fragen
+  const was = useRef(off)
+  useEffect(() => { if (was.current && !off) fetchOnline(true); was.current = off }, [off]) // eslint-disable-line react-hooks/exhaustive-deps
+  return { off, stock, stockState, rev, priceBusy, price, lookup, fetchOnline }
 }

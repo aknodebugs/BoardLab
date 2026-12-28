@@ -872,6 +872,8 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 .uver b { font-size: 14px; color: var(--accent); } .uver span { color: var(--dim); font-size: 12px; }
 .uset { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 10px; }
 .uset summary { cursor: pointer; color: var(--dim); font-size: 12.5px; }
+.offsw { margin: 12px 0; }
+.offsw .hint { margin: 4px 0 0 24px; }
 .ucheck { display: flex; gap: 8px; align-items: center; margin: 9px 0; }
 .utoken { margin-top: 10px; }
 .utoken .row { display: flex; gap: 8px; } .utoken .row input { flex: 1; }

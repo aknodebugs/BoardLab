@@ -40,6 +40,7 @@ const MISS: Record<Miss, string> = {
   otherPads: 'Das Modell bei EasyEDA gehört zu einer Bauform mit anderen Pads.',
   paused: 'Die Suche ist angehalten, weil EasyEDA die Abfragen bremst. Sie geht in gut einer Minute von selbst weiter.',
   offline: 'Die Bauteilsuche im Internet ist gerade nicht erreichbar.',
+  off: 'Online-Abfragen sind ausgeschaltet, darum wird das Modell des Herstellers nicht gesucht (Klick auf die Versionsnummer).',
   failed: 'Der Abgleich mit der KiCad-Bibliothek ist fehlgeschlagen.'
 }
 

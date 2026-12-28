@@ -29,6 +29,7 @@ import { canSaveInPlace, onSaveAsks, readAgain, onBackupTrouble, shelfDropSame, 
 import { givenBoards, replacesProject } from '../../assistant/entwurf'
 import { version as APP_VERSION } from '../../../package.json'
 import { UpdateChip, UpdateDialog } from './updateDialog'
+import { OFF_TEXT, setOffline, useOffline } from './offline'
 import { later, loadRest } from './later'
 import { ClaudeDialog } from './claudeDialog'
 import { openChecksTab, type ChecksTab } from './checksPanel'
@@ -614,8 +615,11 @@ export function App() {
     models.drop((_, f) => !!f.retry || all && (f.state === 'bad' || f.state === 'missing'))
     setAutoState({ msg: '', known: new Map(autoKnown.current) })
   }, [models])
+  // Online-Abfragen wieder eingeschaltet: Was daran scheiterte, noch einmal versuchen
+  const off = useOffline(), wasOff = useRef(off)
+  useEffect(() => { if (wasOff.current && !off) retryAuto(false); wasOff.current = off }, [off, retryAuto])
   // EasyEDA bremst oder das Netz war kurz weg: von selbst weitersuchen, aber nicht endlos
-  const autoWaits = !autoState.msg && ([...autoState.known.values()].some(v => v.retry) || [...models.files.values()].some(f => f.retry))
+  const autoWaits = !off && !autoState.msg && ([...autoState.known.values()].some(v => v.retry) || [...models.files.values()].some(f => f.retry))
   useEffect(() => {
     if (!autoWaits || !realModels || autoRun.current.tries >= 4) return
     const t = window.setTimeout(() => { autoRun.current.tries++; retryAuto(false) }, 95_000)
@@ -1882,6 +1886,7 @@ export function App() {
             <button onClick={() => void openEarlier(x)}>Öffnen</button><button onClick={() => { if (window.confirm(`Aufgehobene Fassung von „${x.name}“ verwerfen? Die Projektdatei selbst bleibt.`)) void beforeDrop(x.id).then(beforeList).then(setEarlier) }}>Verwerfen</button></div>)}
         </details>}
   </>
+  const switchOff = (v: boolean) => setOffline(v).then(() => notify(v ? `${OFF_TEXT}. Schon Geladenes bleibt nutzbar.` : 'Online-Abfragen sind eingeschaltet', 'info'), e => setError((e as Error).message))
   const keptCount = shelved.length + earlier.length + (backup ? 1 : 0) + (parked ? 1 : 0)
   return (
     <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || claude.ask?.ask.held || claude.mate || endShown && !claude.ask || weakShown ? ' claudelive' : '') + (stagesOf && !stagesOf.away && stageNow(stagesOf) ? ' claudestages' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
@@ -1902,6 +1907,7 @@ export function App() {
         {board && <div className="boardname" title={board.name}>{board.name}{dirty && <i className="dirty" title={unsafe ? 'Ungespeicherte Änderungen, und die Sicherung im Hintergrund geht gerade nicht. Bitte mit Strg+S speichern.' : 'Ungespeicherte Änderungen – Strg+S speichert. Bis dahin läuft eine Sicherung im Hintergrund mit.'} />}<small>{preview ? 'Vorschau aus der Bibliothek · ' : ''}{!preview && lock ? <span title={lockText(lock)} style={{ color: 'var(--warn)', cursor: 'pointer' }} onClick={() => setLockHidden(false)}>auch auf {lock.host} geöffnet · </span> : null}{fmt(W)} × {fmt(H)} mm · {named!.copperLayers.length} Lagen · {named!.footprints.filter(f => f.ref).length} Bauteile</small></div>}
         <span className="grow" />
         <button className="hsearch" data-help="palette" aria-label="Netze, Bauteile, Befehle und Hilfe durchsuchen" data-tip="Netz, Bauteil, Befehl oder Hilfe suchen (Strg+F)" onClick={() => setPalette(true)}><Icon name="search" /><span className="lbl">Suchen oder Befehl …</span><kbd>Strg K</kbd></button>
+        {off && <button className="uchip warn" data-help="offline" title={`${OFF_TEXT}. Zum Ändern klicken.`} onClick={() => updateApi ? setUpdOpen(true) : void switchOff(false)}>Offline</button>}
         <UpdateChip s={upd} onClick={() => setUpdOpen(true)} />
         {board && <button className={asideOpen ? 'icon asidebtn on' : 'icon asidebtn'} aria-pressed={asideOpen} aria-label="Rechte Seitenleiste ein- oder ausblenden" data-tip={(asideOpen ? 'Seitenleiste ausblenden' : 'Seitenleiste einblenden') + ' (Strg+B)'} onClick={toggleAside}><Icon name="sidebar" /></button>}
         <button className="icon themebtn" aria-label={`Design wechseln, aktuell ${THEME_LABEL[themeCtl.pref]}`} data-tip={`Design: ${THEME_LABEL[themeCtl.pref]} – klicken zum Wechseln`} onClick={cycleTheme}><Icon name={themeCtl.pref === 'system' ? 'auto' : themeCtl.pref === 'light' ? 'sun' : 'moon'} /></button>
@@ -2114,6 +2120,7 @@ export function App() {
         { id: 'lib', label: 'Bibliothek', group: 'Werkzeug', hint: 'bauteile symbole footprints suchen', run: () => setLibOpen(true) },
         { id: 'system', label: 'Mehrere Platinen (Verbund)', group: 'Werkzeug', hint: 'system stapel zusammenstecken stecker buchse baugruppe gerät boardsys', run: () => setSysOpen(true) },
         { id: 'calc', label: 'Rechner', group: 'Werkzeug', hint: 'leiterbahnbreite via impedanz abstand e-reihe spannungsteiler', run: () => { setLibOpen(false); setCalcPreset(null); setCalc(lastCalcTab()) } },
+        { id: 'offline', label: off ? 'Online-Abfragen einschalten' : 'Online-Abfragen ausschalten', group: 'Werkzeug', hint: 'offline internet netz datenschutz lcsc jlcpcb easyeda preise updates sperren', run: () => void switchOff(!off) },
         { id: 'claude', label: 'KI verbinden (MCP) …', group: 'Assistent', hint: 'mit claude verbinden antigravity google gemini cursor mcp claude desktop code anbinden einrichten werkzeuge ki erweiterung mcpb', run: () => setClaudeOpen(true) },
         ...(chatApi ? [{ id: 'chat', label: 'Assistent groß öffnen', group: 'Assistent', hint: 'chat ki claude lokal', run: () => setChatBig(true) }] : []),
         { id: 'rail', label: narrowPref ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrowPref); remember('boardlab:rail', narrowPref ? 'wide' : 'narrow') } },

@@ -12,6 +12,7 @@ import { JLC_PRICES } from '@core/export/price'
 import { releaseName, revOf } from '@core/export/bundle'
 import { applySwaps, CHEAPER_MIN, equalSwaps, optimizeJlc, type OptCandidate, type OptLine } from '@core/export/jlcOptimize'
 import { answers, usePartPrices } from './partPrices'
+import { OfflineNote } from './offline'
 import { exportKicadPcb, exportKicadReport } from '@core/kicad/exportPcb'
 import { boardName } from '@core/importBoard'
 import { ipcMessage, saveFile, saveKicad } from './platform'
@@ -71,7 +72,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
   const open = (d: NonNullable<typeof dlg>) => { setDone(null); setDlg(d) }
   // Preise: Stückpreis je Position (Staffel für die Bestellmenge), Summe je Position, je Platine und für die Bestellung
   const [boards, setBoards] = useState(5)
-  const { stock, stockState, rev, priceBusy, price, fetchOnline } = usePartPrices(lines, boards)
+  const { off, stock, stockState, rev, priceBusy, price, fetchOnline } = usePartPrices(lines, boards)
   // Hinweise aus den berechneten Positionen: ohne Preisangabe, bei LCSC unbekannt – je Nummer genau einer
   const { lcscEmpty, lcscUnknown } = priceGaps(price, answers.noData)
   const failedN = price.lines.filter(l => l.lcsc && l.unit === undefined && answers.failed.has(l.lcsc)).length
@@ -130,8 +131,9 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
         <div><span>Summe Bauteile</span><b className="big">{sum(price.order + price.extendedFee)}</b><small>ohne Leiterplatte und Bestückung{price.priced > 0 && price.priced < lines.length ? ', nur bekannte Preise' : ''}</small></div>
         <label className="field inline"><span>Preise für</span><select value={boards} onChange={e => setBoards(+e.target.value)}>{[1, 2, 5, 10, 20, 30, 50, 100, 250, 500, 1000].map(n => <option key={n} value={n}>{n} Platine{n === 1 ? '' : 'n'}</option>)}</select></label>
       </div>
+      <OfflineNote what="Preise und Bestand kommen nur aus dem, was schon geladen ist." />
       {(price.unpriced > 0 || price.noCode > 0 || price.short > 0 || price.unknownClass > 0 || priceBusy) && <p className="hint">
-        {price.unpriced > 0 && <>{price.unpriced} Position{price.unpriced === 1 ? '' : 'en'} ohne Preis (Grund je Position in der Tabelle){failedN > 0 && <> – <button className="link" disabled={priceBusy.startsWith('Frage')} onClick={() => fetchOnline(true)}>erneut online abfragen</button></>}. </>}
+        {price.unpriced > 0 && <>{price.unpriced} Position{price.unpriced === 1 ? '' : 'en'} ohne Preis (Grund je Position in der Tabelle){failedN > 0 && !off && <> – <button className="link" disabled={priceBusy.startsWith('Frage')} onClick={() => fetchOnline(true)}>erneut online abfragen</button></>}. </>}
         {lcscEmpty.length > 0 && <>{lcscEmpty.length} Teil{lcscEmpty.length === 1 ? '' : 'e'} ohne Preisangabe bei LCSC ({lcscEmpty.slice(0, 6).join(', ')}{lcscEmpty.length > 6 ? ' …' : ''}). </>}
         {lcscUnknown.length > 0 && <span className="warn">{lcscUnknown.length} Nummer{lcscUnknown.length === 1 ? '' : 'n'} bei LCSC unbekannt ({lcscUnknown.slice(0, 6).join(', ')}{lcscUnknown.length > 6 ? ' …' : ''}) – Tippfehler oder abgekündigt? So bestückt JLCPCB {lcscUnknown.length === 1 ? 'das Teil' : 'diese Teile'} nicht; ohne Preis und Rüstgebühr in der Summe.{onChange && <> <button className="link" data-help="sch-fields" onClick={() => open({ select: price.lines.filter(l => lcscUnknown.includes(l.lcsc)).flatMap(l => l.refs), focus: 'lcsc', at: 'bom' })}>Nummer korrigieren …</button></>} </span>}
         {price.noCode > 0 && <>{price.noCode} ohne LCSC-Nummer (nicht in der Summe). </>}
@@ -145,7 +147,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
           <tr key={i}><td>{l.perBoard}</td>
             <td><b>{l.value || '–'}</b> <span className="refs">{l.refs.join(', ')}</span><div className="sub">{l.footprint}</div>
               <div className="lc">{l.lcsc ? <span className="code">{l.lcsc}</span> : <span className="chip warn">LCSC fehlt</span>}{l.jlc && <span className={'jlc ' + l.jlc} title={JLC_TITLE[l.jlc]}>{JLC_LABEL[l.jlc]}</span>}{l.notAtLcsc && <span className="chip warn" title={NOT_AT_LCSC}>unbekannt bei LCSC</span>}</div></td>
-            <td className="pr" title={l.from ? `${FROM_LABEL[l.from]}${l.asOf ? ` (Stand ${l.asOf})` : ''}${l.stock !== undefined ? ` · Lager ${l.stock}` : ''}` : ''}>{l.unit !== undefined ? <>{unitFmt(l.unit)}<div className="sub">ab {l.tier} St.</div></> : l.lcsc ? <span className="sub" title={gapReason(l, answers, priceBusy.startsWith('Frage'))}>kein Preis<br />{gapReason(l, answers, priceBusy.startsWith('Frage'))}</span> : '–'}</td>
+            <td className="pr" title={l.from ? `${FROM_LABEL[l.from]}${l.asOf ? ` (Stand ${l.asOf})` : ''}${l.stock !== undefined ? ` · Lager ${l.stock}` : ''}` : ''}>{l.unit !== undefined ? <>{unitFmt(l.unit)}<div className="sub">ab {l.tier} St.</div></> : l.lcsc ? <span className="sub" title={gapReason(l, answers, priceBusy.startsWith('Frage'), off)}>kein Preis<br />{gapReason(l, answers, priceBusy.startsWith('Frage'), off)}</span> : '–'}</td>
             <td className="pr">{l.lineBoard !== undefined ? <><b>{usd(l.lineBoard)}</b>{l.perBoard > 1 && <div className="sub">{l.perBoard} × {unitFmt(l.unit!)}</div>}</> : '–'}</td>
             <td className="pr">{l.lineOrder !== undefined ? <>{usd(l.lineOrder)}<div className={'sub' + (l.short ? ' warn' : '')} title={l.codeOrder > l.order ? `Dieselbe LCSC-Nummer steht auf mehreren Positionen – Staffel und Lagerbestand gelten für ${l.codeOrder} Stück` : undefined}>{l.order} St.{l.codeOrder > l.order ? ` · Teil gesamt ${l.codeOrder}` : ''}{l.short ? ` · Lager ${l.stock}` : ''}</div></> : '–'}</td></tr>
         ))}</tbody>

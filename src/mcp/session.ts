@@ -107,7 +107,7 @@ import { pairNotes } from '../core/current/pairNote'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
-import { askStock, codesOf, type Catalog } from './stock'
+import { askStock, codesOf, OFF_NOTE, stockOff, type Catalog } from './stock'
 import { orderCheck } from '../core/export/order'
 import { bomLines } from '../core/export/jlc'
 import { knownMate } from '../main/userFiles'
@@ -2142,14 +2142,14 @@ export class Session {
     const b = this.need(), doc = this.docs, codes = [...new Set(codesOf(b))], got = await askStock(codes), all = { ...(doc === this.docs ? this.catalog : {}), ...got }
     // Wechselte das Projekt, während JLCPCB antwortete, gehört die Antwort nicht zum neuen
     if (doc === this.docs) this.catalog = all
-    const o = orderCheck(b, all, qty), silent = codes.filter(c => got[c] === undefined), old = codes.filter(c => got[c]?.asOf), say = (id: string) => o.items.filter(i => i.level !== 'ok' && (i.id === id || i.area === id)).map(i => `${i.title}: ${i.detail}`)
+    const off = stockOff(), o = orderCheck(b, all, qty), silent = codes.filter(c => got[c] === undefined), old = codes.filter(c => got[c]?.asOf), say = (id: string) => o.items.filter(i => i.level !== 'ok' && (i.id === id || i.area === id)).map(i => `${i.title}: ${i.detail}`)
     // Dieselbe Nummer kann in mehreren Zeilen stehen (anderer Wert oder Bauformname): Bestellt wird die Summe
     const sum = new Map<string, string[]>(); for (const l of bomLines(b)) if (l.lcsc) sum.set(l.lcsc, [...(sum.get(l.lcsc) ?? []), ...l.refs])
     const each = (f: (p: Catalog[string] | undefined, need: number, name: string) => string | null) => [...sum].flatMap(([c, refs]) => f(got[c], refs.length * qty, `${refs.join(', ')} ${c}`) ?? [])
     const bad = each((p, need, name) => p === null || p && p.stock < need ? `${name}: ${p ? `${p.stock} von ${need}` : 'bei JLCPCB nicht geführt'}` : null)
     const low = each((p, need, name) => p && p.stock >= need && p.stock < 5 * need ? `${name}: noch ${p.stock}, gebraucht ${need}` : null)
     const none = bomLines(b).filter(l => !l.lcsc).flatMap(l => l.refs)
-    return { boards: qty, checked: codes.length - silent.length - old.length, available: !bad.length && !silent.length && !old.length && !none.length, ...(bad.length ? { short: bad } : {}), ...(low.length ? { nearly_gone: low } : {}), ...(silent.length ? { no_answer: silent } : {}), ...(old.length ? { outdated: old.map(c => `${c}: Stand ${got[c]!.asOf}, JLCPCB antwortet gerade nicht`) } : {}), ...(none.length ? { without_number: none.slice(0, 40) } : {}), ...(say('fit').length ? { does_not_fit: say('fit') } : {}), ...(o.cost ? { parts_usd: r2(o.cost.parts), extended_parts: o.cost.extended } : {}), source: `JLCPCB, ${new Date().toISOString().slice(0, 10)} (Antworten bis zu einem Tag alt${old.length ? ', außer outdated' : ''})` }
+    return { ...(off && (silent.length || old.length) ? { note: OFF_NOTE } : {}), boards: qty, checked: codes.length - silent.length - old.length, available: !bad.length && !silent.length && !old.length && !none.length, ...(bad.length ? { short: bad } : {}), ...(low.length ? { nearly_gone: low } : {}), ...(silent.length ? { no_answer: silent } : {}), ...(old.length ? { outdated: old.map(c => `${c}: Stand ${got[c]!.asOf}, ${off ? 'nicht aufgefrischt' : 'JLCPCB antwortet gerade nicht'}`) } : {}), ...(none.length ? { without_number: none.slice(0, 40) } : {}), ...(say('fit').length ? { does_not_fit: say('fit') } : {}), ...(o.cost ? { parts_usd: r2(o.cost.parts), extended_parts: o.cost.extended } : {}), source: `JLCPCB, ${new Date().toISOString().slice(0, 10)} (Antworten bis zu einem Tag alt${old.length ? ', außer outdated' : ''})` }
   }
   async releaseWithStock(a: { qty?: number }) { const stock = await this.askStock(a.qty); return { ...this.releaseCheck(a), stock } }
   /** Schlussprüfung vor der Bestellung */

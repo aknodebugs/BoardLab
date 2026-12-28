@@ -6,7 +6,7 @@ import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, st
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
 import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, looseTerminals, mil, movedParts, otherChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
-import { askStock, stockText, type Catalog } from './stock'
+import { askStock, OFF_NOTE, stockOff, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
 import type { Board, Pour, Vec2 } from '../core/model'
@@ -114,7 +114,7 @@ class Wechsel {
       if (!a.query?.trim()) throw new Error('search braucht query, z. B. "AMS1117-3.3" oder "10uF 0805".')
       const parts = await this.at(async (e, id) => (await e.invoke<{ lcsc: string }[]>(id, SEARCH, { query: a.query!.trim() }, 30_000)).filter(p => /^C\d+$/.test(p.lcsc)).slice(0, 15))
       const stock = await askStock(parts.map(p => p.lcsc)).catch((): Catalog => ({}))
-      return { parts: parts.map(p => ({ ...p, stock: stockText(stock[p.lcsc]) })), hint: 'Mit der LCSC-Nummer (lcsc) in easyeda_schematic setzen. Nur Teile mit ausreichend Bestand nehmen; Gehäuse und Werte vorher mit dem Datenblatt vergleichen.' }
+      return { parts: parts.map(p => ({ ...p, stock: stockText(stock[p.lcsc]) })), ...(stockOff() ? { note: OFF_NOTE } : {}), hint: 'Mit der LCSC-Nummer (lcsc) in easyeda_schematic setzen. Nur Teile mit ausreichend Bestand nehmen; Gehäuse und Werte vorher mit dem Datenblatt vergleichen.' }
     }
     if (a.action === 'create') {
       const name = a.name?.trim() ?? ''; if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,59}$/.test(name)) throw new Error('create braucht name aus Buchstaben, Ziffern und Bindestrichen (höchstens 60 Zeichen), z. B. "Lampe-V1".')

@@ -12,6 +12,7 @@ import { ChatTurns } from './chatTurns'
 import { findServer, localFetch, parseChoice, probeLocal, runLocalChat, type Message } from '../assistant/local'
 import { detectHardware, hardwareLine, recommend } from '../assistant/hardware'
 import { ollamaState, setupLocalAi } from '../assistant/ollamaSetup'
+import { assertOnline } from '../net/offline'
 import { applyTuning, tune, type Tuning, type TuneProgress } from '../assistant/tune'
 import { DECISION_FORMAT, isDecision } from '../assistant/knowledge'
 import { setupKnowledge } from './knowledge'
@@ -155,7 +156,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     if (!/^[a-z0-9][a-z0-9._:-]{0,80}$/i.test(String(model))) return { ok: false, error: 'Ungültiger Modellname.' }
     setup?.abort(); const ctl = setup = new AbortController()
     const emit = (p: unknown) => { if (win && !win.isDestroyed()) win.webContents.send('local:progress', p) }
-    try { const r = await setupLocalAi(String(model), emit, ctl.signal, localUrl()); return { ok: true, tokensPerSec: r.tokensPerSec } }
+    try { const r = await setupLocalAi(String(model), emit, ctl.signal, localUrl(), () => assertOnline('Für die Einrichtung müssten Ollama oder das Modell geladen werden')); return { ok: true, tokensPerSec: r.tokensPerSec } }
     catch (e) {
       const msg = ctl.signal.aborted ? 'Abgebrochen – ein angefangener Download wird beim nächsten Mal fortgesetzt.' : (e as Error).message
       emit({ step: 'error', text: msg }); return { ok: false, error: msg }

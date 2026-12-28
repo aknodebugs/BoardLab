@@ -17,7 +17,7 @@ import { api } from './partSource'
 
 export type ModelSource = 'easyeda' | 'kicad' | 'none'
 /** Warum die Suche kein (oder kein besseres) Modell brachte; Klartext dazu in modelList.tsx */
-export type Miss = 'noLibrary' | 'noMatch' | 'noNumber' | 'numberUnclear' | 'noShape' | 'noModel' | 'otherPads' | 'paused' | 'offline' | 'failed'
+export type Miss = 'noLibrary' | 'noMatch' | 'noNumber' | 'numberUnclear' | 'noShape' | 'noModel' | 'otherPads' | 'paused' | 'offline' | 'off' | 'failed'
 type Found = NonNullable<Footprint['found']>
 export interface AutoModel { model: Found | null; src: ModelSource; detail: string; miss: Miss[]; lcsc?: string; retry?: boolean }
 
@@ -152,7 +152,7 @@ export async function findModels(cands: Footprint[], known: Map<string, AutoMode
     } catch (e) {
       // Netz weg oder EasyEDA bremst: beim nächsten Anlass erneut versuchen
       const msg = (e as Error).message
-      if (/bremst/.test(msg)) { paused = true; no('paused', 'Suche angehalten: EasyEDA bremst', true) } else no('offline', `online nicht erreichbar (${msg})`, true)
+      if (/bremst/.test(msg)) { paused = true; no('paused', 'Suche angehalten: EasyEDA bremst', true) } else if (/ausgeschaltet/.test(msg)) no('off', msg, true); else no('offline', `online nicht erreichbar (${msg})`, true)
     }
   }
   // zwei zugleich: mehr lässt der Zugang zu EasyEDA ohnehin nicht durch (net/ext.ts)

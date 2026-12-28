@@ -13,6 +13,7 @@ import { NumIn } from './caseFields'
 import { errText } from './asyncGuard'
 import { saveBytes, sizeText } from './fileList'
 import { answers, usePartPrices } from './partPrices'
+import { OfflineNote } from './offline'
 import type { PackJob, PackResult } from './packageWorker'
 import { saveNamed } from './platform'
 import { recall, remember } from './store'
@@ -24,7 +25,7 @@ const usd = (v: number | undefined, d = 2) => v === undefined ? '–' : fmt(v, d
 const COUNT = 'boardlab:verbundStueck'
 export function SystemBom({ sys, boards, cables, report, step }: { sys: System; boards: ReadonlyMap<string, Board>; cables: { c: Cable; wires: number }[]; /** Bericht mit dem Ergebnis je Bestellpaket */ report(orders: { name: string; state: string }[]): string; /** echte 3D-Modelle einer Platine, soweit geladen */ step(id: string): { input: StepExportInput; notes: string[] } | undefined }) {
   const [n, setN] = useState(() => Math.max(1, Math.min(10000, Math.round(+(recall(COUNT) ?? 5)) || 5))), [busy, setBusy] = useState(''), [msg, setMsg] = useState(''), [orders, setOrders] = useState<Order[] | null>(null), [err, setErr] = useState('')
-  const items = useMemo(() => systemItems(sys, boards), [sys.boards, boards]), lines = useMemo(() => systemBom(items), [items]), { lookup, priceBusy, price, fetchOnline, rev } = usePartPrices(lines, n)
+  const items = useMemo(() => systemItems(sys, boards), [sys.boards, boards]), lines = useMemo(() => systemBom(items), [items]), { off, lookup, priceBusy, price, fetchOnline, rev } = usePartPrices(lines, n)
   const p = useMemo(() => priceSystem(items, lines, n, lookup), [items, lines, n, lookup]), worker = useRef<Worker | null>(null), run = useRef(0), missing = sys.boards.filter(b => !boards.has(b.id))
   const stop = () => { run.current++; worker.current?.terminate(); worker.current = null }
   useEffect(() => stop, []) // eslint-disable-line react-hooks/exhaustive-deps
@@ -65,7 +66,7 @@ export function SystemBom({ sys, boards, cables, report, step }: { sys: System; 
     <div className="syspose"><label><span>Geräte</span><NumIn value={n} min={1} max={10000} step={1} label="Anzahl Geräte" onCommit={v => { if (v) { const k = Math.round(v); setN(k); remember(COUNT, String(k)) } }} /></label></div>
     <table className="tbl sysbom"><thead><tr><th>Teil</th><th className="pr">Stück</th><th className="pr">Einzeln</th><th className="pr">Summe</th></tr></thead><tbody>
       {p.bom.lines.map((l, i) => { const x = lines[i]; return <tr key={i}><td><b>{[l.value, ...(x.also ?? [])].join(' / ') || l.footprint}</b><small>{[l.footprint, l.lcsc || l.mpn].filter(Boolean).join(' · ')}</small><small>{x.per.map(q => `${q.name}${q.times > 1 ? ` (${q.times}-mal)` : ''}: ${q.refs.slice(0, 6).join(', ')}${q.refs.length > 6 ? ` und ${q.refs.length - 6} weitere` : ''}`).join(' · ')}</small>{l.short && <small className="warn">Lager reicht nicht: {l.stock} Stück</small>}</td>
-        <td className="pr">{l.order}</td><td className="pr">{l.unit !== undefined ? usd(l.unit, l.unit < 0.1 ? 4 : 2) : <small title={gapReason(l, answers, !!priceBusy)}>{l.lcsc ? 'offen' : 'keine Nr.'}</small>}</td><td className="pr">{usd(l.lineOrder)}</td></tr> })}
+        <td className="pr">{l.order}</td><td className="pr">{l.unit !== undefined ? usd(l.unit, l.unit < 0.1 ? 4 : 2) : <small title={gapReason(l, answers, !!priceBusy, off)}>{l.lcsc ? 'offen' : 'keine Nr.'}</small>}</td><td className="pr">{usd(l.lineOrder)}</td></tr> })}
     </tbody></table>
     <table className="tbl"><tbody>
       <tr><td>Bauteile für {n} {n === 1 ? 'Gerät' : 'Geräte'}{gaps > 0 && <small className="warn">ohne {gaps} {gaps === 1 ? 'Position' : 'Positionen'} ohne Preis</small>}</td><td className="pr">{gaps ? 'mindestens ' : ''}{usd(p.parts)}</td></tr>
@@ -73,7 +74,8 @@ export function SystemBom({ sys, boards, cables, report, step }: { sys: System; 
       {p.fee > 0 && <tr><td>Rüstgebühr für Extended-Teile<small>nur wenn JLCPCB bestückt, je Platine einzeln. Teile zum Durchstecken zählen mit, für sie kann sie entfallen</small></td><td className="pr">{usd(p.fee)}</td></tr>}
       <tr><td><b>Zusammen</b></td><td className="pr"><b>{gaps ? 'mindestens ' : ''}{usd(p.parts + p.pcb + p.fee)}</b></td></tr>
     </tbody></table>
-    <p className="hint">Grobe Schätzung in US-Dollar ohne Bestückung, Versand und Steuern. Verbindlich ist nur der Preis im Bestellformular.{priceBusy ? ` ${priceBusy}` : ''} {failed && !priceBusy && <button className="link" onClick={() => fetchOnline(true)}>Preise erneut abfragen</button>}</p>
+    <OfflineNote what="Preise und Bestand kommen nur aus dem, was schon geladen ist." />
+    <p className="hint">Grobe Schätzung in US-Dollar ohne Bestückung, Versand und Steuern. Verbindlich ist nur der Preis im Bestellformular.{priceBusy ? ` ${priceBusy}` : ''} {failed && !off && !priceBusy && <button className="link" onClick={() => fetchOnline(true)}>Preise erneut abfragen</button>}</p>
     <button className="wide" onClick={() => void saveCsv()}>Stückliste speichern (CSV) …</button>
     <h2>Alles als ein Archiv</h2>
     <p className="hint">Ein ZIP mit dem Verbund, allen Platinen als Projekt, der gemeinsamen Stückliste, dem Bericht und je Platine einem Ordner mit ihrem Bestellpaket. Bei JLCPCB wird jede Platine einzeln bestellt.</p>

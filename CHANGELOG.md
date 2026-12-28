@@ -3,6 +3,12 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.15.2
+
+### Neu
+- **Online-Abfragen ausschalten:** Ein Klick auf die Versionsnummer oben rechts führt zum Schalter, mit Strg+K geht es über das Wort „offline". Danach fragt BoardLab weder Teiledaten, Preise, Datenblätter und 3D-Modelle ab, noch sucht es nach Updates. In der Kopfzeile steht „Offline". Schon Geladenes bleibt nutzbar, Preise und Bestand mit ihrem Datum. Was fehlt, steht mit dem Grund da.
+- **Gilt auch für Claude und andere Programme,** die mit BoardLab arbeiten. Sie sehen, dass Bestand und Preise nicht geprüft sind, und können den Schalter nicht selbst umlegen. Diese Programme selbst und der Claude-Assistent nutzen das Internet weiter.
+
 ## 0.15.1
 
 ### Verbessert

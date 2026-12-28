@@ -278,11 +278,12 @@ export async function testModel(model: string, signal: AbortSignal, base = OLLAM
 }
 
 /** Alles in einem: Ollama sicherstellen, Modell laden, ausprobieren. custom = eigene Adresse aus den Einstellungen */
-export async function setupLocalAi(model: string, emit: Emit, signal: AbortSignal, custom?: string): Promise<{ tokensPerSec: number }> {
+export async function setupLocalAi(model: string, emit: Emit, signal: AbortSignal, custom?: string, /** wirft, wenn nichts geladen werden darf */ mayLoad: () => void = () => undefined): Promise<{ tokensPerSec: number }> {
   emit({ step: 'check', text: 'Ollama wird gesucht …' })
   let base = (await findOllama(custom))?.base ?? null
   if (!base) {
     if (!ollamaPaths().exe) {
+      mayLoad()
       try { await installOllama(emit, signal) } catch (e) {
         if (signal.aborted) throw e
         throw new Error(`${(e as Error).message}\n\n${MANUAL_HINT}`)
@@ -294,7 +295,7 @@ export async function setupLocalAi(model: string, emit: Emit, signal: AbortSigna
   }
   // schon vorhanden: nichts laden – so klappt es auch offline (Ollama würde sonst beim Server nachfragen)
   const have = (await ollamaState(custom)).models.some(m => m === model || m === model + ':latest')
-  if (!have) await pullModel(model, emit, signal, base)
+  if (!have) { mayLoad(); await pullModel(model, emit, signal, base) }
   emit({ step: 'test', text: 'Erster Probelauf (Modell wird in den Grafikspeicher geladen) …' })
   const t = await testModel(model, signal, base)
   emit({ step: 'done', text: `Fertig – ${model} läuft${t.tokensPerSec ? ` mit ${t.tokensPerSec} Wörtern (Token) je Sekunde` : ''}.`, detail: t.text })

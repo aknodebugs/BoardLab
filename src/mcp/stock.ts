@@ -7,8 +7,11 @@ import { parseJlcSearch } from '../core/library/online'
 import type { Board } from '../core/model'
 import { defaultSettingsFile, handleExt } from '../net/ext'
 import { homeDir } from '../net/heim'
+import { isOffline, OFFLINE_TEXT } from '../net/offline'
 
 export type Catalog = Record<string, PartInfo | null>
+/** Hinweis an die KI, wenn Antworten fehlen, weil der Nutzer die Online-Abfragen ausgeschaltet hat */
+export const OFF_NOTE = `${OFFLINE_TEXT}: Bestand und Preise sind nicht geprüft. Der Schalter gehört dem Nutzer (Klick auf die Versionsnummer).`
 /** null = JLCPCB führt die Nummer nicht; fehlt sie im Ergebnis, kam keine Antwort */
 export async function askStock(codes: string[]): Promise<Catalog> {
   const all = [...new Set(codes)], out: Catalog = {}, home = homeDir()
@@ -22,5 +25,6 @@ export async function askStock(codes: string[]): Promise<Catalog> {
   }
   return out
 }
+export const stockOff = (): boolean => isOffline(defaultSettingsFile())
 export const codesOf = (b: Board): string[] => bomLines(b).map(l => l.lcsc).filter((c): c is string => /^C\d{1,12}$/.test(c ?? ''))
-export const stockText = (p: Catalog[string] | undefined): string => p === undefined ? 'keine Antwort' : p === null ? 'bei JLCPCB nicht geführt' : `${p.stock} Stück, ${p.jlc ?? 'extended'}${p.price > 0 ? `, ab ${p.price} ${p.currency ?? '$'}` : ''}${p.asOf ? ` (Stand ${p.asOf}, JLCPCB antwortet gerade nicht)` : ''}`
+export const stockText = (p: Catalog[string] | undefined): string => p === undefined ? 'keine Antwort' : p === null ? 'bei JLCPCB nicht geführt' : `${p.stock} Stück, ${p.jlc ?? 'extended'}${p.price > 0 ? `, ab ${p.price} ${p.currency ?? '$'}` : ''}${p.asOf ? ` (Stand ${p.asOf}, ${stockOff() ? 'nicht aufgefrischt' : 'JLCPCB antwortet gerade nicht'})` : ''}`

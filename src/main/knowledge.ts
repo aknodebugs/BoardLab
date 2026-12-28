@@ -9,6 +9,7 @@ import { packDocs, packVersion, helpDocs } from '../assistant/knowledgeSources'
 import { learn, type LearnMode, type LearnProgress } from '../assistant/learn'
 import { findServer, localFetch, parseChoice } from '../assistant/local'
 import { findOllama, pullModel } from '../assistant/ollamaSetup'
+import { assertOnline } from '../net/offline'
 import { forgetLearned, knowledgeFile, learnKey, learnedFor, learnedView, ownDocId } from './knowledgeStore'
 
 export interface KnowledgeService {
@@ -104,6 +105,7 @@ export function setupKnowledge(getWin: () => BrowserWindow | null, localUrl: () 
   ipcMain.handle('wissen:pullEmbed', async () => {
     pull?.abort(); const ctl = pull = new AbortController()
     try {
+      assertOnline('Das Suchmodell müsste geladen werden')
       const o = await findOllama(localUrl())
       if (!o) return { ok: false, error: 'Ollama läuft nicht – bitte zuerst starten.' }
       await pullModel(EMBED_MODEL, p => send('wissen:pull', p), ctl.signal, o.base); await checkEmbed(); return { ok: true }

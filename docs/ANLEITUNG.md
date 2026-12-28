@@ -4,7 +4,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 ## Inhalt
 
-**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
+**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Online-Abfragen ausschalten](#t-offline) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
 **Ansicht:** [Mehrere Platinen zusammenstecken](#t-system) · [3D-Ansicht](#t-view) · [Aussehen und Aufbau der Platine](#t-view-board) · [Beschriftung in der Ansicht: alle Texte in einer Liste](#t-view-labels) · [Echte 3D-Modelle automatisch zuordnen](#t-auto-models) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
 
@@ -679,6 +679,31 @@ Die Installer liegen öffentlich im Repository `aknodebugs/BoardLab-Releases` �
 > 💡 **Tipp:** Neue Versionen veröffentlicht `npm run release -- <Version>` (z. B. `0.6.0`). Den Text für das Update-Fenster nimmt das Werkzeug aus dem passenden Abschnitt in `CHANGELOG.md`.
 
 Siehe auch: [Automatische Sicherung und Wiederherstellen](#t-backup) · [Überblick: so ist BoardLab aufgebaut](#t-start)
+
+<a id="t-offline"></a>
+### Online-Abfragen ausschalten
+
+*Ein Schalter, mit dem BoardLab selbst nichts mehr ins Internet schickt, zum Beispiel für vertrauliche Projekte.*
+
+1. Oben rechts auf die Versionsnummer klicken.
+2. **Online-Abfragen ausschalten** ankreuzen. Es gilt sofort und bleibt nach einem Neustart so.
+3. In der Kopfzeile steht jetzt **Offline**. Ein Klick darauf führt zurück zum Schalter.
+
+Schneller geht es mit **Strg+K** und dem Wort `offline`.
+
+#### Was dann nicht mehr abgefragt wird
+
+- Teiledaten, Preise, Bestand, Datenblätter und 3D-Modelle bei LCSC, JLCPCB, EasyEDA und DigiKey
+- Updates bei GitHub
+- Ollama und Modelle für die lokale KI
+
+Was schon geladen ist, bleibt nutzbar, Preise und Bestand mit ihrem Datum. Was fehlt, steht als nicht geprüft oder ohne Preis da. Der Schalter gilt auch für Claude, Antigravity und andere Programme, die mit BoardLab arbeiten. Sie können ihn nicht selbst umlegen.
+
+> ⚠️ **Achtung:** Nicht erfasst sind andere Programme: Der Assistent mit Claude, die verbundenen KI-Programme, EasyEDA und dein Browser nutzen das Internet weiter. Soll auch der Assistent offline arbeiten, oben auf **Lokal** umschalten.
+
+> 💡 **Tipp:** Ohne die Suche nach Updates bekommst du auch Fehlerkorrekturen nicht mit. Ab und zu einschalten und nachsehen.
+
+Siehe auch: [Updates: neue Versionen von GitHub](#t-update) · [Bibliothek: Symbole, Footprints, Online-Teile](#t-library) · [Lokale KI: Assistent ohne Internet](#t-assistant-local)
 
 <a id="t-help"></a>
 ### Hilfe und Tutorials benutzen

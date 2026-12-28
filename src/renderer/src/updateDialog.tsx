@@ -6,6 +6,7 @@ import type { UpdateClaude, UpdateNote, UpdateSettings, UpdateStatus, UpdateStep
 import type { UpdateApi } from './platform'
 import { errText } from './asyncGuard'
 import { Modal } from './layerDialog'
+import { OFF_TEXT, OfflineSwitch, useOffline } from './offline'
 
 const STEP_LABEL: Record<UpdateStepId, string> = { download: 'Herunterladen', verify: 'Prüfen', save: 'Arbeit sichern', install: 'Installieren und neu starten' }
 const de = (n: number, d = 1) => n.toLocaleString('de-DE', { minimumFractionDigits: d, maximumFractionDigits: d })
@@ -97,7 +98,7 @@ function Log({ s }: { s: UpdateStatus }) {
   return <div className="ulog lines" ref={ref}>{s.log.slice(-40).map((l, i) => <div key={i} className={l.level}><time>{clock(l.time)}</time>{l.text}</div>)}</div>
 }
 
-function Settings({ api, auth }: { api: UpdateApi; auth: UpdateStatus['auth'] }) {
+function Settings({ api, auth, offline }: { api: UpdateApi; auth: UpdateStatus['auth']; offline?: boolean }) {
   const [st, setSt] = useState<UpdateSettings | null>(null)
   const [token, setToken] = useState('')
   const [msg, setMsg] = useState<{ err: boolean; text: string } | null>(null)
@@ -120,6 +121,7 @@ function Settings({ api, auth }: { api: UpdateApi; auth: UpdateStatus['auth'] })
     : 'keiner'
   return <details className="uset" data-help="update">
     <summary>Einstellungen</summary>
+    {offline && <OfflineSwitch />}
     <label className="ucheck"><input type="checkbox" checked={st.auto} disabled={busy} onChange={e => void save({ auto: e.target.checked })} /> Bei jedem Start nach Updates suchen (nur wenn Internet da ist)</label>
     <label className="ucheck"><input type="checkbox" checked={st.prerelease} disabled={busy} onChange={e => void save({ prerelease: e.target.checked })} /> Auch Vorabversionen (Beta) anbieten</label>
     <div className="utoken">
@@ -156,7 +158,7 @@ export function UpdateChip({ s, onClick }: { s: UpdateStatus | null; onClick: ()
 }
 
 export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateStatus; onClose: () => void }) {
-  const [err, setErr] = useState('')
+  const [err, setErr] = useState(''), off = useOffline()
   const busy = s.phase === 'working'
   const close = () => { if (s.justUpdated || s.failed) void api.seen(); onClose() }
   let body: ReactNode, buttons: ReactNode
@@ -192,7 +194,7 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
       <p className="hint">Möchtest du jetzt aktualisieren? BoardLab lädt den Installer, prüft ihn, sichert ungespeicherte Arbeit und startet danach neu – das dauert meist unter einer Minute.</p>
       {s.skipped === o.version && <p className="hint">Diese Version hattest du übersprungen.</p>}
       {s.error && <p className="uerr">{s.error}</p>}
-      <Settings api={api} auth={s.auth} />
+      <Settings api={api} auth={s.auth} offline />
     </>
     buttons = <>
       {s.skipped === o.version
@@ -224,7 +226,7 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
     </>
   } else {
     // aktuell, offline, Fehler bei der Suche, noch nicht gesucht
-    const line = s.phase === 'checking' ? 'Suche nach Updates …'
+    const line = off ? `${OFF_TEXT}, darum sucht BoardLab auch nicht nach Updates.` : s.phase === 'checking' ? 'Suche nach Updates …'
       : s.phase === 'none' ? `Das ist die neueste Version${s.lastCheck ? ` (geprüft ${ago(s.lastCheck)})` : ''}.`
       : s.phase === 'offline' ? 'GitHub ist gerade nicht erreichbar – kein Internet? Beim nächsten Start sucht BoardLab erneut.'
       : s.phase === 'error' ? 'Die Suche nach Updates hat nicht geklappt.'
@@ -232,13 +234,14 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
     body = <>
       <h2>BoardLab {s.current}</h2>
       <p className="hint">{line}</p>
+      <OfflineSwitch />
       {s.phase === 'error' && s.error && <p className="uerr">{s.error}</p>}
       {s.log.length > 0 && <><h3>Protokoll</h3><Log s={s} /></>}
       <Settings api={api} auth={s.auth} />
     </>
     buttons = <>
       <button onClick={onClose}>Schließen</button>
-      <button className="primary" disabled={s.phase === 'checking'} onClick={() => void api.check()}>Jetzt nach Updates suchen</button>
+      <button className="primary" disabled={off || s.phase === 'checking'} onClick={() => void api.check()}>Jetzt nach Updates suchen</button>
     </>
   }
 

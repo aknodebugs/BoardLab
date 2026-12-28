@@ -12,6 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { datasheetFile, handleExt, type ExtCtx } from '../net/ext'
 import { fileIn } from '../net/incoming'
 import { readCapped } from '../net/safeFetch'
+import { useOfflineFile } from '../net/offline'
 import { defaultSettingsFile, readSettings, updateSettings } from '../net/settings'
 import { findLibraryPlace, isThere, libraryIndexOf } from './erreichbar'
 import { keepFolder, startAt } from './lastFolder'
@@ -39,6 +40,7 @@ const rendererDir = join(here, '../renderer')
 // auch der MCP-Server. Abgeleitete Fassungen wie die Update-Testvariante bekommen eigene Einstellungen, damit sie nie
 // den Bibliotheksordner oder die DigiKey-Zugangsdaten der echten Anwendung lesen oder überschreiben.
 const settingsFile = /^boardlab$/i.test(app.getName()) ? defaultSettingsFile() : join(app.getPath('userData'), 'settings.json')
+useOfflineFile(settingsFile)
 const rememberLibrary = (dir: string) => { try { updateSettings(settingsFile, s => { s.libraryDir = dir }) } catch { /* nur Komfort */ } }
 /**
  * Bauteilbibliothek (KiCad-Footprints, -Symbole, -3D-Modelle, Suchindex). Reihenfolge: BOARDLAB_LIB, der in den

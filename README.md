@@ -217,7 +217,7 @@ Mehr: [Netzübersicht](docs/ANLEITUNG.md#t-layout-nets) · [Bauteiltabelle](docs
 |---|---|
 | ![Meldung „BoardLab 0.2.0 ist da" mit Changelog](docs/img/update-offer.jpg) | ![Update läuft mit Schrittliste und Fortschrittsbalken](docs/img/update.jpg) |
 
-- **Bei jedem Start** fragt BoardLab im Hintergrund auf GitHub nach einer neueren Version – nur, wenn Internet da ist; ohne Verbindung erscheint nichts.
+- **Bei jedem Start** fragt BoardLab im Hintergrund auf GitHub nach einer neueren Version – nur, wenn Internet da ist; ohne Verbindung erscheint nichts. Mit ausgeschalteten Online-Abfragen (Klick auf die Versionsnummer) fragt es gar nicht.
 - **Kurze Meldung mit Changelog:** neue Version, Größe und die Änderungen aller Versionen seit der installierten. *Jetzt aktualisieren*, *Später*, *Beim Beenden installieren* oder *Diese Version überspringen*.
 - **Vier sichtbare Schritte:** Herunterladen (mit MB, Geschwindigkeit, Restzeit; abgebrochene Downloads werden fortgesetzt) → Prüfen (Größe, SHA-512 aus der Prüfdatei des Releases und die SHA-256, die GitHub selbst berechnet) → Arbeit sichern (ungespeicherte Änderungen in die automatische Sicherung) → still installieren und neu starten. Darunter ein Protokoll, was gerade passiert.
 - **Danach** zeigt BoardLab einmal, was neu ist. Lief das Update nicht durch, sagt BoardLab das beim nächsten Start und bietet den Installer mit Oberfläche an.
@@ -474,7 +474,7 @@ immer im Code. Alle Bearbeitungsfunktionen sind rein (neue Platine statt Änderu
 | `src/core/review`, `dfm`, `parts`, `calc`, `sketch`, `library` | Schaltungsregeln, Freigaben, Fertigbarkeit, Bauteildatenbank, Rechner, Skizzen-Löser, KiCad-Bibliothek | `review.ts`, `db.ts`, `sketch.ts`, `kicadLib.ts` | `review.ts`, `parts.ts`, `sketch.ts`, `library.ts` |
 | `src/assistant` | Assistent: Claude Code als Unterprozess (Abo, kein API-Schlüssel), lokale Modelle, Wissensbasis, Entwurfsablauf | `claude.ts`, `local.ts`, `live.ts`, `entwurf.ts`, `knowledge.ts` | `assistant.ts`, `local.ts`, `entwurf.ts` |
 | `src/mcp` | MCP-Server und gemeinsame Werkzeugliste für Assistent und externe KI | `session.ts`, `tools.ts`, `server.ts` | `mcp.ts` |
-| `src/net`, `src/update` | Online-Bauteilquellen; Updates aus GitHub-Releases | `ext.ts`, `core.ts` | `online.ts`, `update.ts` |
+| `src/net`, `src/update` | Online-Bauteilquellen und ihr Ausschalter; Updates aus GitHub-Releases | `ext.ts`, `offline.ts`, `core.ts` | `online.ts`, `offline.ts`, `update.ts` |
 | `src/main`, `src/preload` | Electron-Hauptprozess, Fenster, Dateizugriff | `index.ts`, `assistant.ts`, `update.ts`, `atomic.ts`, `lock.ts` | `project.ts` |
 | `src/renderer` | Oberfläche (React) und 3D (three.js), Hilfe mit F1 | `App.tsx`, `layoutView.tsx`, `layout/`, `routeWorker.ts`, `schematicView.tsx`, `three/viewer.ts`, `help/topics.ts` | `help.ts` |
 | `tools` | Skripte: Bibliothek indizieren, Demo erzeugen, Installer, Release, Hilfebilder, Härtetest | `build-library.ts`, `build-demo.ts`, `dist.mjs`, `release.ts`, `haertetest.ts` | – |

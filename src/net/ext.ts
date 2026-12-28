@@ -16,6 +16,7 @@ import { matchKicad, type MatchItem } from './fpMatch'
 import { existsSync } from 'node:fs'
 import { isFile, onPath } from './programs'
 import { loadPublic, readCapped } from './safeFetch'
+import { assertOnline, isOffline, OfflineError, withOfflineFile } from './offline'
 import { readSettings, updateSettings } from './settings'
 import { deleteUserPart, saveUserPart } from './userParts'
 import { writeAtomic } from '../main/atomic'
@@ -69,6 +70,7 @@ async function keep(file: string, data: Uint8Array | string): Promise<void> {
 }
 const cached = async (file: string, maxAge: number, good: (b: Uint8Array) => boolean, get: () => Promise<Uint8Array>) => (await cachedAt(file, maxAge, good, get)).data
 async function get(url: string, init?: RequestInit): Promise<Uint8Array> {
+  assertOnline()
   const r = await fetch(url, { ...init, headers: { ...HEAD, ...(init?.headers ?? {}) }, signal: AbortSignal.timeout(45000) })
   if (!r.ok) throw new Error(`${new URL(url).host} antwortet mit ${r.status}`)
   return readCapped(r, ANSWER_MAX, 'Die Antwort von ' + new URL(url).host)
@@ -123,6 +125,7 @@ const eeQueue: (() => void)[] = []
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 /** Abfrage bei easyeda.com mit Drossel; wirft bei Sperre sofort (Aufrufer versucht es später wieder). */
 export async function easyedaGet(url: string, init?: RequestInit): Promise<Uint8Array> {
+  assertOnline()
   const paused = () => new Error('EasyEDA bremst gerade (zu viele Abfragen) – später erneut')
   if (easyedaBlocked()) throw paused()
   if (eeActive >= 2) await new Promise<void>(r => eeQueue.push(r)); else eeActive++
@@ -163,7 +166,7 @@ async function partData(ctx: ExtCtx, code: string): Promise<PartData> {
   ])
   const silent = e.status === 'rejected' ? e.reason as Error : undefined, why = silent?.message ?? 'EasyEDA antwortet unerwartet'
   let d: PartData
-  try { d = partAnswer(code, l, e) } catch (err) { if (old) return { ...old, ...(old.easyeda || old.easyedaNone ? {} : { easyedaWhy: why }), ...(fresh ? {} : { stand: new Date(at).toISOString().slice(0, 10) }) }; throw silent && easyedaBlocked() ? silent : err }
+  try { d = partAnswer(code, l, e) } catch (err) { if (old) return { ...old, ...(old.easyeda || old.easyedaNone ? {} : { easyedaWhy: why }), ...(fresh ? {} : { stand: new Date(at).toISOString().slice(0, 10) }) }; throw silent && (silent instanceof OfflineError || easyedaBlocked()) ? silent : err }
   if (d.unknown) return d
   if (!d.easyeda && !d.easyedaNone) return { ...d, easyedaWhy: why }
   await keep(file, JSON.stringify(d))
@@ -218,12 +221,14 @@ export function isLcscUrl(url: string): boolean {
 }
 
 /** Lädt das Datenblatt einmal in den Bibliotheksordner und gibt den Dateipfad zurück. */
-export async function datasheetFile(ctx: ExtCtx, code: string): Promise<string> {
+export const datasheetFile = (ctx: ExtCtx, code: string): Promise<string> => withOfflineFile(ctx.settingsFile, () => loadDatasheet(ctx, code))
+async function loadDatasheet(ctx: ExtCtx, code: string): Promise<string> {
   if (!/^C\d{1,12}$/.test(code)) throw new Error('Ungültige LCSC-Nummer')
   const file = join(ctx.libDir, 'datasheets', code + '.pdf')
   await cached(file, Infinity, isPdf, async () => {
     const url = ((await partData(ctx, code)).lcsc as { pdfUrl?: string } | null)?.pdfUrl
     if (!url || !isLcscUrl(url)) throw new Error('Für dieses Bauteil ist kein Datenblatt hinterlegt')
+    assertOnline()
     const b = await loadPublic(url, { max: PDF_MAX, accept: 'application/pdf', httpsOnly: true, ...(ctx.reachable ? { reachable: ctx.reachable } : {}) })
     if (!isPdf(b)) throw new Error('Die Quelle liefert kein PDF')
     return b
@@ -259,6 +264,7 @@ function digikeyLogin(a: DigikeyAccess): Promise<string> {
   return mine.p
 }
 async function digikeyFresh(a: DigikeyAccess): Promise<string> {
+  assertOnline()
   const r = await fetch('https://api.digikey.com/v1/oauth2/token', {
     method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded' }, signal: AbortSignal.timeout(30000),
     body: new URLSearchParams({ client_id: a.id, client_secret: a.secret, grant_type: 'client_credentials' })
@@ -281,7 +287,8 @@ async function digikeyToken(ctx: ExtCtx): Promise<{ id: string; token: string }>
 }
 
 /** Behandelt eine Anfrage an /ext/… – route ist der Pfad hinter /ext samt Abfrageteil. */
-export async function handleExt(method: string, route: string, body: string, ctx: ExtCtx): Promise<ExtResponse> {
+export const handleExt = (method: string, route: string, body: string, ctx: ExtCtx): Promise<ExtResponse> => withOfflineFile(ctx.settingsFile, () => answerExt(method, route, body, ctx))
+async function answerExt(method: string, route: string, body: string, ctx: ExtCtx): Promise<ExtResponse> {
   try {
     let u: URL
     try { u = new URL('http://x' + route) } catch { return fail('Ungültige Anfrage', 400) }
@@ -292,9 +299,14 @@ export async function handleExt(method: string, route: string, body: string, ctx
       if (!v || typeof v !== 'object') throw Object.assign(new Error('Ungültige Anfrage'), { status: 400 })
       return v as T
     }
-    if (u.pathname === '/status') return json({ digikey: !!digikeyStored(ctx) })
+    if (u.pathname === '/status') return json({ digikey: !!digikeyStored(ctx), offline: isOffline(ctx.settingsFile) })
     if (u.pathname === '/settings' && method === 'POST') {
-      const b = input<{ digikeyId?: string; digikeySecret?: string; freeroutingPath?: string }>()
+      const b = input<{ digikeyId?: string; digikeySecret?: string; freeroutingPath?: string; offline?: boolean }>()
+      if (b.offline !== undefined) {
+        const off = b.offline === true
+        updateSettings(ctx.settingsFile, s => { if (off) s.offline = true; else delete s.offline })
+        return json({ offline: isOffline(ctx.settingsFile) })
+      }
       if (b.freeroutingPath !== undefined) {
         const p = String(b.freeroutingPath).trim().replace(/^"|"$/g, ''), none = () => fail('Diese Datei gibt es nicht: ' + p, 400)
         if (p && p !== readSettings(ctx.settingsFile).freeroutingPath) {
@@ -369,6 +381,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
         const file = join(ctx.libDir, 'online', 'jlc-parts', code + '.json')
         try {
           const { data, stale: from } = await cachedAt(file, q('fresh') === '1' ? WEEK / 7 : WEEK, b => String(parsed(b)?.componentCode ?? '').toUpperCase() === code, async () => {
+            assertOnline()
             if (asked) await new Promise(r => setTimeout(r, 250)) // den Server nicht bedrängen
             asked = true
             const raw = await get(JLC_SEARCH, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ keyword: code, currentPage: 1, pageSize: 10 }) })
@@ -385,7 +398,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
           if (from) stale[code] = from.toISOString().slice(0, 10)
         } catch (e) { (e instanceof NotListed ? missing : failed).push(code) }
       }
-      return json({ data: { componentPageInfo: { list, total: list.length } }, missing, failed, ...(Object.keys(stale).length ? { stale } : {}) })
+      return json({ data: { componentPageInfo: { list, total: list.length } }, missing, failed, ...(isOffline(ctx.settingsFile) ? { offline: true } : {}), ...(Object.keys(stale).length ? { stale } : {}) })
     }
     if (u.pathname === '/part') {
       if (!/^C\d{1,12}$/.test(q('code'))) return fail('Ungültige LCSC-Nummer', 400)
@@ -415,6 +428,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
       }
       let b = previews.get(url)
       if (!b) {
+        assertOnline()
         b = await loadPublic(url, { max: PDF_MAX, accept: 'application/pdf,*/*', ...(ctx.reachable ? { reachable: ctx.reachable } : {}) })
         if (!isPdf(b)) return fail('Unter dieser Adresse liegt kein PDF, sondern eine Webseite. Bitte im Browser öffnen.', 415)
         keepPreview(url, b)
@@ -425,6 +439,7 @@ export async function handleExt(method: string, route: string, body: string, ctx
     if (u.pathname === '/digikey') {
       const kw = q('q').trim().slice(0, 120)
       if (kw.length < 2) return fail('Suchbegriff zu kurz', 400)
+      assertOnline()
       const { id, token } = await digikeyToken(ctx)
       const r = await fetch('https://api.digikey.com/products/v4/search/keyword', {
         method: 'POST', signal: AbortSignal.timeout(45000),

@@ -397,6 +397,20 @@ export const TOPICS: HelpTopic[] = [
     see: ['backup', 'start']
   },
   {
+    id: 'offline', title: 'Online-Abfragen ausschalten', group: 'Einstieg',
+    summary: 'Ein Schalter, mit dem BoardLab selbst nichts mehr ins Internet schickt, zum Beispiel für vertrauliche Projekte.',
+    body: [
+      { steps: ['Oben rechts auf die Versionsnummer klicken.', '**Online-Abfragen ausschalten** ankreuzen. Es gilt sofort und bleibt nach einem Neustart so.', 'In der Kopfzeile steht jetzt **Offline**. Ein Klick darauf führt zurück zum Schalter.'] },
+      { p: 'Schneller geht es mit **Strg+K** und dem Wort `offline`.' },
+      { h: 'Was dann nicht mehr abgefragt wird' },
+      { list: ['Teiledaten, Preise, Bestand, Datenblätter und 3D-Modelle bei LCSC, JLCPCB, EasyEDA und DigiKey', 'Updates bei GitHub', 'Ollama und Modelle für die lokale KI'] },
+      { p: 'Was schon geladen ist, bleibt nutzbar, Preise und Bestand mit ihrem Datum. Was fehlt, steht als nicht geprüft oder ohne Preis da. Der Schalter gilt auch für Claude, Antigravity und andere Programme, die mit BoardLab arbeiten. Sie können ihn nicht selbst umlegen.' },
+      { warn: 'Nicht erfasst sind andere Programme: Der Assistent mit Claude, die verbundenen KI-Programme, EasyEDA und dein Browser nutzen das Internet weiter. Soll auch der Assistent offline arbeiten, oben auf **Lokal** umschalten.' },
+      { tip: 'Ohne die Suche nach Updates bekommst du auch Fehlerkorrekturen nicht mit. Ab und zu einschalten und nachsehen.' }
+    ],
+    see: ['update', 'library', 'assistant-local']
+  },
+  {
     id: 'help', title: 'Hilfe und Tutorials benutzen', group: 'Einstieg',
     summary: 'F1 zeigt die Hilfe zum aktuellen Ort; Tutorials zeigen in der App, wohin du klicken sollst.',
     body: [
