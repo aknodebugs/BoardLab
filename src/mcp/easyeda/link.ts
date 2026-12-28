@@ -124,8 +124,9 @@ export class Easy {
   invoke<T>(session: string, code: string, args: object = {}, ms = 60_000): Promise<T> { return this.call<T>('invoke', { session, code, args, timeout: ms }, ms + 5000) }
   async sessions(): Promise<EasySession[]> { return (await this.call<EasySession[]>('session.list')).filter(s => s.status === 'alive') }
   /** Offenes Fenster dieses Projekts weiterbenutzen, sonst öffnen: Zwei Fenster auf derselben Datei überschrieben sich gegenseitig */
-  async session(path: string, hidden = false): Promise<{ id: string; opened: boolean }> {
-    const at = (await this.sessions()).find(s => s.path && same(s.path, path)); if (at) return { id: at.sessionId, opened: false }
+  /** seen: Es muss ein sichtbares Fenster sein; ist das Projekt nur unsichtbar offen, geht eines auf */
+  async session(path: string, hidden = false, seen = false): Promise<{ id: string; opened: boolean }> {
+    const all = (await this.sessions()).filter(s => s.path && same(s.path, path)), at = all.find(s => !s.headless) ?? (seen ? undefined : all[0]); if (at) return { id: at.sessionId, opened: false }
     return { id: (await this.call<{ sessionId: string }>('open', { path: path.replace(/\\/g, '/'), ...(hidden ? { headless: true } : {}) }, 90_000)).sessionId, opened: true }
   }
   /**

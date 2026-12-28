@@ -63,7 +63,7 @@ export function registerSource(h: Host) {
   ipcMain.handle('easy:front', async (_e, path: unknown) => {
     if (typeof path !== 'string' || !isEasyProject(path) || !h.opened(path)) return false
     if (!await find()) throw new Error('EasyEDA Pro wurde auf diesem Rechner nicht gefunden.')
-    const e = await connect(); try { const { id } = await e.session(path); await e.front(id); return true } finally { e.close() }
+    const e = await connect(); try { const { id } = await e.session(path, false, true); await e.front(id); return true } finally { e.close() }
   })
   ipcMain.handle('easy:show', async (_e, path: unknown, q: unknown) => {
     const a = q as { x: number; y: number; r?: number; board?: string }
@@ -71,7 +71,7 @@ export function registerSource(h: Host) {
     if (!await find()) throw new Error('EasyEDA Pro wurde auf diesem Rechner nicht gefunden.')
     const e = await connect()
     try {
-      const { id, opened } = await e.session(path)
+      const { id, opened } = await e.session(path, false, true)
       // Zuerst nach vorn: Verdeckt zeichnet EasyEDA nichts. Lässt Windows es nicht zu, blinkt das Fenster in der Leiste
       await e.front(id); if (opened) await new Promise(r => setTimeout(r, 1500))
       const r = await e.invoke<{ how: string; parts: string[]; tracks: number; vias: number }>(id, SHOW, { x: a.x, y: a.y, ...(Number.isFinite(a.r) ? { r: a.r } : {}), ...(typeof a.board === 'string' ? { board: a.board } : {}) }, 60_000)

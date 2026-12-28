@@ -115,10 +115,10 @@ class Wechsel {
     if (/\.eprj3$/i.test(this.s.file)) return this.setLink(this.s.file)
     throw new Error('Noch kein EasyEDA-Projekt verbunden. easyeda_project mit action "open" und path (.eprj3) oder action "create" und name aufrufen.')
   }
-  private async at<T>(run: (e: Easy, session: string, m: Memo) => Promise<T>): Promise<T> {
+  private async at<T>(run: (e: Easy, session: string, m: Memo) => Promise<T>, seen = false): Promise<T> {
     const m = this.need(); if (!existsSync(m.path)) { this.link = null; throw new Error(`Das Projekt ${m.path} gibt es nicht mehr.`) }
     m.began ??= Date.now()
-    return withEasy(async e => { const x = await e.session(m.path); if (x.opened) await e.front(x.id); return run(e, x.id, m) })
+    return withEasy(async e => { const x = await e.session(m.path, false, seen); if (x.opened) await e.front(x.id); return run(e, x.id, m) })
   }
 
   /** Dem Nutzer eine Stelle in EasyEDA zeigen: ein Teil oder einen Punkt */
@@ -129,7 +129,7 @@ class Wechsel {
       const at = f ? f.at : { x: a.at![0], y: a.at![1] }
       const p = toEasy(at), far = f ? Math.max(0, ...f.pads.map(q => Math.hypot(q.at.x - at.x, q.at.y - at.y))) : 0; await e.front(id)
       await e.invoke(id, SHOW, { board: m.board, ...p, r: f ? Math.min(1500, Math.max(80, mil(far) + 40)) : 60 }, 60_000); return { shown: place.trim(), note: 'EasyEDA ist nach vorn geholt, die Stelle ist weiß eingekreist. Geändert ist nichts.' }
-    })
+    }, true)
   }
   async project(a: { action: 'status' | 'create' | 'open' | 'search' | 'show'; place?: string; boardlab_edits?: boolean; name?: string; path?: string; board?: string; query?: string }) {
     if (a.action === 'status') {

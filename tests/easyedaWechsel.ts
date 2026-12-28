@@ -278,6 +278,12 @@ rl.on('close', () => process.exit(0))`)
       }
       { const SHOWK = 'generateIndicatorMarkers'; set({ code: code({ [SHOWK]: { how: 'kreis', parts: [], tracks: 1, vias: 0 } }) }); const v = await run('easyeda_project', { action: 'show', place: 'R2' }), c = calls().filter(c => c.k === SHOWK).pop() as never as { args: { x: number; y: number } }
         ok(near(c.args.x, 1100, 0.01) && near(c.args.y, -500, 0.01) && String(v.r.shown) === 'R2', 'Stelle zeigen: in mil und in der Richtung von EasyEDA ' + v.e); ok(/R77 gibt es/.test((await run('easyeda_project', { action: 'show', place: 'R77' })).e) && /braucht place/.test((await run('easyeda_project', { action: 'show' })).e), 'unbekanntes Teil und fehlende Angabe') }
+      {
+        // Nur unsichtbar offen: Zum Zeigen geht ein sichtbares Fenster auf, zum Lesen genügt das unsichtbare
+        const hid = { sessionId: 'h1', status: 'alive', headless: true, origin: 'cli', path, title: '' }, opened = () => calls().filter(c => c.open).length, base = { code: code({ generateIndicatorMarkers: { how: 'kreis', parts: [], tracks: 1, vias: 0 } }) }
+        set({ ...base, sessions: [hid] }); let n = opened(); await run('easyeda_project', { action: 'show', place: 'R2' }); ok(opened() === n + 1, 'nur unsichtbar offen: Zum Zeigen wird ein Fenster geöffnet')
+        set({ ...base, sessions: [hid, { ...hid, sessionId: 'f1', headless: false }] }); n = opened(); await run('easyeda_project', { action: 'show', place: 'R2' }); ok(opened() === n, 'das sichtbare Fenster geht vor')
+      }
       ok(/Es läuft kein/.test((await run('easyeda_board', { route: { stop: true } })).r.note), 'Abbrechen ohne Auftrag')
       ok(/Netz „X"/.test((await run('easyeda_board', { route: { widths: { X: 1 } } })).e), 'unbekanntes Netz')
       const n = count(DRAWK); ok(/schräg/.test((await run('easyeda_board', { tracks: [{ net: 'A', layer: 'B.Cu', points: [[1, 1], [5, 2]] }] })).e) && count(DRAWK) === n, 'schräge Bahn: nichts geändert')
