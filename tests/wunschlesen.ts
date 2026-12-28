@@ -5,6 +5,7 @@ import { finishBoard } from '../src/core/design/finish'
 import { approvesPlan } from '../src/assistant/entwurf'
 import { applyAnswerEx, parseRequirements, withoutMissing } from '../src/core/design/requirements'
 import { Session } from '../src/mcp/session'
+import { unitDigits } from '../src/core/design/numberWords'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -95,6 +96,7 @@ head('Ströme und Stückzahl in Worten')
   const a = plan('ESP32 12V, Pumpe mit drei Ampere')
   ok(a.requirements.loadCurrent === 3 && !a.coverage.open.some(o => /drei|Ampere/i.test(o)), 'drei Ampere: gelesen und nicht noch einmal offen')
   ok(read('ESP32 12V, zwei Pumpen mit je anderthalb Ampere').loadCurrent === 1.5, 'anderthalb Ampere')
+  ok(unitDigits('sechzehn Volt, vierzig Watt und eight amps, zwölf Volt') === '16 Volt, 40 Watt und 8 amps, 12 Volt', 'ausgeschriebene Zahlen vor Volt, Ampere und Watt')
   for (const t of ['ESP32 mit einem halben Ampere LED 12V', 'ESP32 mit einer 0,5A LED 12V', 'ESP32, 12V, eine Power-LED mit einem halben Ampere']) { const r = read(t); ok(r.counts.load === 1 && r.counts.led === 0 && r.loadCurrent === 0.5, `${t}: Lastausgang mit 0,5 A`) }
   ok(read('ESP32, LED mit 20 mA').counts.led === 1 && read('ESP32, 12V 2A Netzteil, LEDs zur Anzeige').counts.load === 0, 'Anzeige-LED und Netzteilstrom bleiben, was sie sind')
   const q = read('ESP32-C3, 5V USB, mit Taster, ich brauche 20 Stück')
