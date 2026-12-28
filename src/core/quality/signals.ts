@@ -44,7 +44,7 @@ export function crystals(board: Board): CrystalInfo[] {
 
 /** HF am Netznamen: Antenne und Signalpfad, keine Steuerleitungen (RF_EN) und keine Versorgung (3V3_RF) */
 export const RF_NAME = /^(?:[A-Z0-9]+_)?(?:ANT|ANTENNA|ANTENNE|RF_?(?:IN|OUT|IO|I|O)|RFIO|LNA_?(?:IN|OUT)|PA_?(?:IN|OUT))(?:_?(?:\d+|50|IN|OUT|[PN+-]))*$|^RF_?\d*$/
-export const RF_CLASS = /(^|[^A-Z])(RF|HF|ANT|ANTENNE|50[ _-]?(?:Ω|OHM))(?![A-Z])/i
+export const RF_CLASS = /^(RF|HF)|(^|[^A-Z])(RF|HF|ANT|ANTENNA|ANTENNE|50[ _-]?(?:Ω|OHM))(?![A-Z])/i
 /** Fremde Bahnen, die auf derselben Lage näher als 3 W neben einer HF-Leitung laufen, schlimmste zuerst. Masse daneben gehört zum Wellenleiter und zählt nicht. */
 export function rfNear(board: Board): Spot[] {
   const res = rulesOf(board).classes.filter(c => RF_CLASS.test(c.name)).flatMap(c => c.nets.filter(n => n.trim()).map(n => wild(clean(n.trim()))))

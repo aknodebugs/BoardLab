@@ -91,6 +91,8 @@ console.log('Leere Versorgungsfläche')
   ok(feedPours(r.board, null, () => 0.25, VIA) === r.board, 'schon angebunden: nichts weiter')
   const both = mk([fp('U1', smd('1', 10, 15, 2, 1)), fp('C1', smd('1', 30, 15, 2, 1))], {}, [['In1.Cu', 2], ['In2.Cu', 2]]), fed = feedPours(both, null, () => 0.5, VIA)
   ok(fed.vias.length === 2 && fed.tracks.length === 2 && !errors(fed), `dasselbe Netz auf zwei Innenlagen: ein Via je Pad erreicht beide (${fed.vias.length} Vias)`)
+  const part = [['In1.Cu', 2, rect(2, 2, 11, 11)], ['In2.Cu', 2]] as [string, number, Vec2[]?][], many = [part, [...part].reverse()].map(l => feedPours(mk([fp('U0', smd('1', 6, 6, 2)), ...[14, 20, 26, 32].map((x, i) => fp(`U${i + 1}`, smd('1', x, 20, 2)))], {}, l), null, () => 0.5, VIA))
+  ok(many.every(x => x.vias.length === 5 && !checkLayout(x).airwires.length && !errors(x)), `kleine und große Fläche desselben Netzes: jedes Pad kommt in die große, in beiden Reihenfolgen (${many.map(x => x.vias.length).join(' und ')} Vias)`)
 }
 console.log('Paare')
 {
@@ -138,7 +140,7 @@ console.log('Antennenleitungen')
   const nets = ['', 'GND', '3V3', 'RF_OUT', 'ANT', 'C', 'RF_TX_EN'], b = mk([fp('U1', smd('1', 5, 15, 3, 0.5)), fp('C1', smd('1', 12, 15, 3, 0.5), smd('2', 13, 15, 4, 0.5)), fp('ANT1', smd('1', 30, 15, 4, 0.8)), fp('H1', { ...smd('1', 3, 3, 1, 1.6), type: 'thru', shape: 'circle', drill: { d: 1 }, layers: L4 })], { nets, tracks: [T(5, 15, 12, 15, 3), T(13, 15, 30, 15, 4)] }, [['F.Cu', 1], ['In1.Cu', 1], ['B.Cu', 1]])
   ok([...rfNets(b)].sort().join() === '3,4', 'Netze bis zur Antenne erkannt, die Steuerleitung daneben nicht')
   const named = (net: string, cls?: string) => { const x = mk([fp('U1', smd('1', 5, 15, 3, 0.5)), fp('U2', smd('1', 30, 15, 3, 0.5))], { nets: ['', 'GND', '3V3', net], rules: cls ? { classes: [{ name: cls, nets: [net] }] } as never : undefined }); return rfNets(x).has(3) }
-  ok(['Antenne', '50 Ohm', 'ANT', 'RF', 'HF-Signale'].every(c => named('FUNK1', c)) && ['ANTENNA', 'ANTENNE', 'LNA_IN'].every(n => named(n)) && !named('FUNK1', 'Signale') && !named('RF_EN') && !named('3V3_RF'), 'HF-Klassen und Namen wie in der Prüfung, Steuerleitung und Versorgung nicht')
+  ok(['Antenne', 'Antenna', '50 Ohm', 'ANT', 'RF', 'HF-Signale', 'RFpfad'].every(c => named('FUNK1', c)) && ['ANTENNA', 'ANTENNE', 'LNA_IN'].every(n => named(n)) && !named('FUNK1', 'Signale') && !named('RF_EN') && !named('3V3_RF'), 'HF-Klassen und Namen wie in der Prüfung, Steuerleitung und Versorgung nicht')
   const f = fence(b, new Set([4]), VIA), g = f.vias.filter(v => v.net === 1), sides = [1, -1].map(s => g.filter(v => (v.at.y - 15) * s > 0).length)
   ok(sides.every(n => n >= 5) && g.every(v => Math.abs(v.at.y - 15) >= 0.125 + 0.5 + 0.3 - 0.01) && !errors(f), `Massezaun auf beiden Seiten mit Abstand (${sides.join(' und ')} Vias)`)
   ok(fence({ ...b, zones: [], pours: [] }, new Set([4]), VIA).vias.length === 0, 'ohne Masseflächen kein Zaun')

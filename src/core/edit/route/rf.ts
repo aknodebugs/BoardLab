@@ -22,7 +22,7 @@ const part = (f: Footprint) => /^(ANT|AE)\d/i.test(f.ref) || f.pads.length <= 4 
 /** Netze der HF-Klassen, dieselben wie in der Prüfung (quality/signals.ts), und alles zwischen Funkbaustein und Antenne: am Antennenteil oder am Namen erkannt, über Bauteile mit zwei Pads (Anpassung) weiterverfolgt. Paare gehören nicht dazu, sie haben eigene Regeln */
 export function rfNets(board: Board): Set<number> {
   const nr = netRules(board), { ground, rails, plane } = netInfo(board), pairs = new Set(pairsOf(board).flatMap(x => [x.p, x.n])), out = new Set<number>(), may = (n: number) => n > 0 && !ground.has(n) && !rails.has(n) && !plane.has(n) && !pairs.has(n)
-  board.nets.forEach((n, i) => { if (may(i) && ([/^(RF|HF)/i, RF_CLASS].some(r => r.test(nr[i]?.cls ?? '')) || NAME.test(netLeaf(n)) || RF_NAME.test(netLeaf(n)))) out.add(i) })
+  board.nets.forEach((n, i) => { if (may(i) && (RF_CLASS.test(nr[i]?.cls ?? '') || NAME.test(netLeaf(n)) || RF_NAME.test(netLeaf(n)))) out.add(i) })
   for (const f of board.footprints) if (part(f)) for (const p of f.pads) if (may(p.net)) out.add(p.net)
   for (let hop = 0; hop < 3; hop++) for (const f of board.footprints) {
     if (!out.size || !/^[CLR]\d/i.test(f.ref)) continue
