@@ -122,7 +122,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
     const look = async () => {
       if (looking.current) return
       looking.current = true
-      const l = Object.keys(seen.current); let t: (number | null)[]; try { t = await systemFiles.times(l) } catch { return /* beim nächsten Mal wieder */ } finally { looking.current = false }
+      const l = Object.keys(seen.current).filter(p => asked.current.has(p)); let t: (number | null)[]; try { t = await systemFiles.times(l) } catch { return /* beim nächsten Mal wieder */ } finally { looking.current = false }
       l.forEach((p, i) => { const s = fileStep(seen.current[p], t[i]); if (s === 'load') void load(p); else if (s) setRead(r => r[p] ? { ...r, [p]: { ...r[p], gone: s === 'gone' } } : r) })
     }
     const on = () => void look(); window.addEventListener('focus', on); const t = window.setInterval(on, 5000)
@@ -238,7 +238,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
       </div>
       <aside className={tab === 'bench' ? 'wide' : ''}>
         <div className="seg small systabs" role="tablist" aria-label="Bereiche des Verbunds">{TABS.map(([k, l]) => <button key={k} role="tab" aria-selected={tab === k} className={tab === k ? 'on' : ''} onClick={() => setTab(k)}>{l}</button>)}</div>
-        {gone.length > 0 && <p className="hint warn" role="alert">Die Datei fehlt: {gone.join(', ')}. Gezeigt und gerechnet wird der zuletzt gelesene Stand. Liegt sie wieder am alten Ort, geht es von selbst weiter.</p>}
+        {gone.length > 0 && <p className="hint warn" role="alert">Die Datei fehlt, oder ihr Laufwerk antwortet nicht: {gone.join(', ')}. Gezeigt und gerechnet wird der zuletzt gelesene Stand. Ist sie wieder da, geht es von selbst weiter.</p>}
         {tab === 'bom' && <SystemBom sys={sys} boards={boards} cables={cables.map((c, i) => ({ c, wires: cabled[i].r?.wires.length ?? 0 }))} report={report} step={id => steps.current.get(id)?.()} />}
         {tab === 'bench' && (!bench ? <p className="hint">Erst Platinen hinzufügen, dann lässt sich der ganze Verbund rechnen.</p> : <>
           <p className="hint">Alle Platinen zusammen gerechnet, jeder Steckkontakt mit 20 mΩ, Kabel mit ihrer Länge und Ader (Richtwerte). Leiterbahnen prüft jede Platine für sich unter „Messen“.</p>
