@@ -3,11 +3,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board, Footprint, Vec2 } from '@core/model'
 import { boardDiff, diffCount, type BoardDiff } from '@core/easyeda/bild'
-import { allChanges, carryOver, compareRounds, cutOff, sameBoard, toEasy, type Point, type Round } from '@core/easyeda/wechsel'
+import { allChanges, carryOver, compareRounds, cutOff, ownChanges, sameBoard, shrunk, toEasy, type Point, type Round } from '@core/easyeda/wechsel'
 import type { ChecksInput } from './checksData'
 import { errText } from './asyncGuard'
 import { runHeavy } from './heavyJob'
-import { readImport } from './importJob'
+import { readAside } from './importJob'
 import { easyApi, sourceApi, type OpenedFile } from './platform'
 
 export const isEasy = (path: string) => /\.eprj3$/i.test(path)
@@ -73,24 +73,26 @@ export function useSource(u: Use) {
   }, [put]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Neuen Stand holen. ask: eigene Änderungen am Layout nicht still ersetzen */
-  const load = async (ask: boolean) => {
-    const r = ref.current; if (!r || running.current || !sourceApi) return
+  /** true: Dieselbe Fassung später noch einmal versuchen, das Lesen selbst ist gescheitert */
+  const load = async (ask: boolean): Promise<boolean> => {
+    const r = ref.current; if (!r || running.current || !sourceApi) return true
     running.current = true; setBusy(true)
     const mine = () => ref.current?.doc === r.doc && now.current.doc() === r.doc && !now.current.preview
     try {
-      const got = await sourceApi.read(r.src.path); if (!mine()) return
-      if (!got) { patch({ trouble: `Die Datei ist gerade nicht erreichbar. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return }
-      const f = { ...got.file, ...(r.src.board !== undefined ? { board: r.src.board } : {}) } as OpenedFile, x = await readImport(f); if (!mine()) return
-      if (!('board' in x)) { patch({ stamp: got.stamp, trouble: 'In der Datei liegen jetzt mehrere Platinen. Bitte neu öffnen und eine auswählen.' }); return }
-      const cur = now.current.board!, s = ref.current!.src, own = allChanges(cur, s.shown).length > 0
-      if (!sameBoard(s.base, x.board)) { patch({ stamp: got.stamp, trouble: 'In der Datei steht jetzt eine andere Platine. Bitte neu öffnen.' }); return }
-      if (cutOff(x.board) && !cutOff(s.base)) { patch({ trouble: `Die Datei ist unvollständig, vermutlich wird sie gerade geschrieben. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return }
+      const got = await sourceApi.read(r.src.path); if (!mine()) return true
+      if (!got) { patch({ trouble: `Die Datei ist gerade nicht erreichbar. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return true }
+      const f = { ...got.file, ...(r.src.board !== undefined ? { board: r.src.board } : {}) } as OpenedFile, x = await readAside(f); if (!mine()) return true
+      if (!('board' in x)) { patch({ stamp: got.stamp, trouble: 'In der Datei liegen jetzt mehrere Platinen. Bitte neu öffnen und eine auswählen.' }); return false }
+      const cur = now.current.board!, s = ref.current!.src, own = ownChanges(cur, s.shown).length > 0
+      if (!sameBoard(s.base, x.board)) { patch({ stamp: got.stamp, trouble: 'In der Datei steht jetzt eine andere Platine. Bitte neu öffnen.' }); return false }
+      if (cutOff(x.board) && !cutOff(s.base)) { patch({ trouble: `Die Datei ist unvollständig, vermutlich wird sie gerade geschrieben. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return false }
+      const lost = shrunk(s.base, x.board); if (lost && ask) { patch({ trouble: `Im neuen Stand fehlen die meisten ${lost}. Ist das so gewollt, auf „Neu laden“ klicken. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return false }
       const same = !allChanges(s.base, x.board).length
-      if (same && !own) { patch({ stamp: got.stamp, at: Date.now(), trouble: '', waits: false, unsaved: false, base: x.board }); return }
-      if (own && ask) { patch({ waits: !same || s.waits, trouble: '' }); if (same) patch({ stamp: got.stamp }); return }
+      if (same && !own) { patch({ stamp: got.stamp, at: Date.now(), trouble: '', waits: false, unsaved: false }); return false }
+      if (own && ask) { patch({ waits: !same || s.waits, trouble: '' }); if (same) patch({ stamp: got.stamp }); return false }
       const next = keepModels(cur, carryOver(cur, x.board, s.base)), n: Source = { ...s, stamp: got.stamp, at: Date.now(), base: x.board, shown: next, before: same ? s.before : s.base, waits: false, trouble: '', unsaved: false }
-      now.current.take(cur, next); put(n, r.doc); await count(r.doc, n, same)
-    } catch (e) { if (mine()) patch({ trouble: `Der neue Stand ließ sich nicht lesen (${errText(e)}). Hier steht der von ${nowText(r.src.at)} Uhr.` }) } finally { running.current = false; setBusy(false) }
+      now.current.take(cur, next); put(n, r.doc); await count(r.doc, n, same); return false
+    } catch (e) { const gone = /EBUSY|EPERM|EACCES|ENOENT|ENETUNREACH|erreichbar/i.test(errText(e)); if (mine()) patch({ trouble: `Der neue Stand ließ sich nicht lesen (${errText(e)}). Hier steht der von ${nowText(r.src.at)} Uhr.` }); return gone } finally { running.current = false; setBusy(false) }
   }
   const loadRef = useRef(load); loadRef.current = load
   // Beim Zurückkehren ins Fenster und alle 5 Sekunden nachsehen; Dateiwächter gehen auf Netzlaufwerken nicht
@@ -104,15 +106,15 @@ export function useSource(u: Use) {
         const s = await sourceApi!.stamp(r.src.path).catch(() => null); if (!on || ref.current?.doc !== r.doc) return
         if (s === '' || s === null) { const t = `Die Datei ist gerade nicht erreichbar. Hier steht der Stand von ${nowText(r.src.at)} Uhr.`; if (ref.current.src.trouble !== t) patch({ trouble: t }) }
         // Eine unlesbare Fassung wird erst wieder versucht, wenn sie sich ändert
-        else if (s !== ref.current.src.stamp && s !== tried) { tried = s; await loadRef.current(true) }
-        else if (s === ref.current.src.stamp && ref.current.src.trouble.startsWith('Die Datei ist gerade nicht')) patch({ trouble: '' })
+        else if (s !== ref.current.src.stamp && s !== tried) { tried = s; if (await loadRef.current(true)) tried = '' }
+        else if (s === ref.current.src.stamp && /^Die Datei ist|ließ sich nicht lesen|fehlen die meisten/.test(ref.current.src.trouble)) patch({ trouble: '' })
       } finally { looking = false }
     }
     const go = () => void look(); window.addEventListener('focus', go); const t = window.setInterval(go, 5000)
     return () => { on = false; window.removeEventListener('focus', go); window.clearInterval(t) }
   }, [live, src?.path]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const own = useMemo(() => live && src && u.board !== src.shown ? allChanges(u.board!, src.shown).length : 0, [live, src?.shown, u.board]) // eslint-disable-line react-hooks/exhaustive-deps
+  const own = useMemo(() => live && src && u.board !== src.shown ? ownChanges(u.board!, src.shown).length : 0, [live, src?.shown, u.board]) // eslint-disable-line react-hooks/exhaustive-deps
   // Note der Runde, sobald das Urteil für genau diesen Stand da ist
   useEffect(() => {
     if (!live || own || u.score === null || !src?.round) return

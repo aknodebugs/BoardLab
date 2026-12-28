@@ -153,9 +153,37 @@ export function sameBoard(a: Board, b: Board): boolean {
 }
 
 /** Angaben, die nur BoardLab kennt: Sie bleiben, wenn der neue Stand aus EasyEDA kommt */
-const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'mates', 'design'] as const
+const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'mates', 'design', 'approvals'] as const
 export function keepOwn(from: Board, to: Board): Board {
   return { ...to, ...Object.fromEntries(OWN.filter(k => from[k] !== undefined && to[k] === undefined).map(k => [k, from[k]])) }
+}
+
+const same = (a: unknown, b: unknown): boolean => {
+  if (a === b) return true
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return (a ?? undefined) === (b ?? undefined)
+  if (Array.isArray(a)) return Array.isArray(b) && a.length === b.length && a.every((x, i) => same(x, b[i]))
+  const x = a as Record<string, unknown>, y = b as Record<string, unknown>; return [...new Set([...Object.keys(x), ...Object.keys(y)])].every(k => same(x[k], y[k]))
+}
+/** Was BoardLab von selbst ergänzt oder nachrechnet (Füllung, Hüllmaß, gefundene 3D-Modelle, Hinweise), ist keine Änderung des Nutzers */
+const AUTO = new Set<string>([...OWN, 'rules', 'warnings', 'name', 'edited', 'bbox', 'zones', 'nets', 'models3d', 'stepData', 'refinish']), AUTO_PART = new Set(['found', 'drawn', 'body'])
+const LABEL: Record<string, string> = { schematic: 'Schaltplan', footprints: 'Bezeichner, Pads oder Sperre an Bauteilen', graphics: 'Zeichnung oder Bestückungsdruck', texts: 'Texte', sketches: 'Skizzen', params: 'Parameter', logos: 'Logos', look: 'Aussehen' }
+/** Alles, was beim Nachladen verloren ginge: auch das, was allChanges nicht vergleicht (Schaltplan, Lage der Bezeichner, Padmaße …). shown: Stand, wie er zuletzt geladen wurde */
+export function ownChanges(now: Board, shown: Board): string[] {
+  if (now === shown) return []
+  const out = allChanges(now, shown), a = now as unknown as Record<string, unknown>, b = shown as unknown as Record<string, unknown>
+  const part = (f: Footprint) => Object.fromEntries(Object.entries(f).filter(([k]) => !AUTO_PART.has(k)))
+  for (const k of new Set([...Object.keys(a), ...Object.keys(b)])) {
+    if (AUTO.has(k) || a[k] === b[k]) continue
+    if (k === 'footprints' ? now.footprints.length === shown.footprints.length && now.footprints.every((f, i) => f === shown.footprints[i] || same(part(f), part(shown.footprints[i]))) : same(a[k], b[k])) continue
+    // Lage, Kupfer und Netze nennt allChanges genauer
+    if (LABEL[k] ? k !== 'footprints' || !out.length : !out.length) out.push(`${LABEL[k] ?? 'Platine'} geändert`)
+  }
+  return out
+}
+/** Fehlt im neuen Stand plötzlich das meiste? Eine leere oder am Zeilenende abgeschnittene Datei sieht sonst aus wie eine fast fehlerfreie Platine */
+export function shrunk(was: Board, now: Board): string {
+  const half = (a: number, b: number) => a > 0 && !b || a >= 20 && b * 2 < a
+  return half(was.footprints.length, now.footprints.length) ? 'Bauteile' : half(was.tracks.length, now.tracks.length) ? 'Leiterbahnen' : ''
 }
 
 /** Neuer Stand aus der Datei, mit allem, was der Nutzer nur in BoardLab eingetragen hat. Eigene Netzklassen und Breiten gelten weiter; die Regeln der Datei nur, solange hier niemand etwas geändert hat (base: Stand, wie er zuletzt aus der Datei kam) */

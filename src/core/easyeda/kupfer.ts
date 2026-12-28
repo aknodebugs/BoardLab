@@ -94,14 +94,17 @@ export function dropSnaps(board: Board, max = 0.05): Board {
   const tracks = board.tracks.filter(t => !stub.has(t) || (now.get(t.net) ?? 0) > (was.get(t.net) ?? 0)); return tracks.length === board.tracks.length ? board : { ...board, tracks }
 }
 /** Große SMD-Pads eines Flächennetzes ohne eigenes Via (Kühlpads) direkt im Pad an die Fläche anbinden: bis zu neun Vias im Abstand von 1,2 mm, notfalls eines dort, wo gerade Platz ist */
-export function padVias(board: Board, wires: { net: number; a: Vec2; b: Vec2 }[]): Board {
-  const planes = new Set(planeNets(board)), size = stdVia(board).d; let b = board
+export function padVias(board: Board, wires: { net: number; a: Vec2; b: Vec2 }[], budget = 12_000): Board {
+  const planes = new Set(planeNets(board)), size = stdVia(board).d, end = Date.now() + budget, gap = size / 2 + rulesOf(board).clearance, all = board.footprints.flatMap(f => f.pads); let b = board
+  // Erst grob gegen fremdes Kupfer aussieben: Die volle Regelprüfung je Stelle dauert auf großen Platinen eine Sekunde
+  const free = (q: Vec2, net: number) => !b.tracks.some(t => t.net !== net && distToSegment(q, t.a, t.b) < t.w / 2 + gap) && !b.vias.some(v => Math.hypot(v.at.x - q.x, v.at.y - q.y) < v.d / 2 + (v.net === net ? size / 2 : gap))
+    && !all.some(o => o.net !== net && Math.abs(o.at.x - q.x) + Math.abs(o.at.y - q.y) < o.size.x + o.size.y + 2 * gap && (l => Math.hypot(Math.max(Math.abs(l.x) - o.size.x / 2, 0), Math.max(Math.abs(l.y) - o.size.y / 2, 0)) < gap - 0.02)(rotate({ x: q.x - o.at.x, y: q.y - o.at.y }, -o.rot)))
   for (const p of board.footprints.flatMap(f => f.pads)) {
     if (p.type !== 'smd' || p.poly || Math.min(p.size.x, p.size.y) < size + 0.4 || !planes.has(board.nets[p.net]) || !p.layers.some(l => board.copperLayers.includes(l))) continue
     const local = (q: Vec2) => rotate({ x: q.x - p.at.x, y: q.y - p.at.y }, -p.rot), inside = (q: Vec2) => { const l = local(q); return Math.abs(l.x) <= p.size.x / 2 + 0.01 && Math.abs(l.y) <= p.size.y / 2 + 0.01 }
     if (!wires.some(w => w.net === p.net && (inside(w.a) || inside(w.b))) || b.vias.some(v => v.net === p.net && inside(v.at))) continue
     const reach = (n: number) => n / 2 - size / 2 - 0.1, grid = (pitch: number) => { const axis = (r: number) => { const k = Math.floor(2 * r / pitch); return Array.from({ length: k + 1 }, (_, i) => (i - k / 2) * pitch) }; return axis(reach(p.size.x)).flatMap(x => axis(reach(p.size.y)).map(y => ({ x, y }))).sort((u, v) => Math.hypot(u.x, u.y) - Math.hypot(v.x, v.y)) }
-    let n = 0; const put = (l: Vec2) => { const d = rotate(l, p.rot); try { b = editCopper(b, { vias: [{ net: board.nets[p.net], x: r3(p.at.x + d.x), y: r3(p.at.y + d.y) }] }); n++ } catch { /* dort ist kein Platz */ } }
+    let n = 0; const put = (l: Vec2) => { const d = rotate(l, p.rot); if (Date.now() > end || !free({ x: p.at.x + d.x, y: p.at.y + d.y }, p.net)) return; try { b = editCopper(b, { vias: [{ net: board.nets[p.net], x: r3(p.at.x + d.x), y: r3(p.at.y + d.y) }] }); n++ } catch { /* dort ist kein Platz */ } }
     for (const l of grid(1.2)) if (n < 9) put(l)
     if (!n) for (const l of grid(0.3)) { put(l); if (n) break }
   }

@@ -44,7 +44,7 @@ export async function stampOfSource(path: string): Promise<string> {
   else { await one(path); if (!out.length) return ''; for (const p of beside(path)) await one(p) }
   return createHash('sha1').update(out.sort().join('\n')).digest('hex')
 }
-/** Stempel, sobald er zweimal hintereinander gleich ist: Vorher schreibt das andere Programm noch */
+/** Stempel, sobald er zweimal hintereinander gleich ist: Vorher schreibt das andere Programm noch. '' = nicht da oder die ganze Zeit in Bewegung */
 export async function quietStamp(path: string, ms = 8000, step = 400): Promise<string> {
-  let was = await stampOfSource(path); for (const t0 = Date.now(); Date.now() - t0 < ms;) { await wait(step); const now = await stampOfSource(path); if (now && now === was) return now; was = now } return was
+  let was = await stampOfSource(path); for (const t0 = Date.now(); Date.now() - t0 < ms;) { await wait(step); const now = await stampOfSource(path); if (now && now === was) return now; was = now } return ''
 }

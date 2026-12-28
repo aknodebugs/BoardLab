@@ -22,7 +22,7 @@ export interface BeforeItem { id: string; name: string; time: number; file: stri
 export interface ProjectLock { host: string; user: string; pid: number; since: number; opened?: number }
 /** Geöffnete Datei; path nur in der Desktop-Anwendung */
 /** project, rules: Inhalt der KiCad-Projektdatei und der eigenen Regeln neben der Platine; board: welche Platine, wenn die Datei mehrere enthält */
-export interface OpenedFile { name: string; path?: string; bytes: Uint8Array; project?: string; rules?: string; schematic?: string; board?: string }
+export interface OpenedFile { name: string; path?: string; bytes: Uint8Array; project?: string; rules?: string; schematic?: string; board?: string; /** Fassung, die gelesen wurde (src/easyeda/stand.ts) */ stamp?: string }
 export type SaveResult = boolean | { copy: true } | { reload: OpenedFile }
 /** EasyEDA Pro auf diesem Rechner (src/main/quelle.ts) */
 export interface EasyProject { name: string; path: string }

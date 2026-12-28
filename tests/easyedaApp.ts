@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { boardDiff, diffCount, diffText } from '../src/core/easyeda/bild'
 import { skewNets, unswapLayers } from '../src/core/easyeda/kupfer'
 import { boardPoints } from '../src/core/easyeda/punkte'
-import { allChanges, carryOver, compareRounds, cutOff } from '../src/core/easyeda/wechsel'
+import { allChanges, carryOver, compareRounds, cutOff, ownChanges, shrunk } from '../src/core/easyeda/wechsel'
 import { moveFootprint } from '../src/core/edit/edit'
 import type { Board } from '../src/core/model'
 import { importBoard } from '../src/core/importBoard'
@@ -32,12 +32,21 @@ const main = async () => {
       let n = 0; const t = setInterval(() => { if (n++ < 6) writeFileSync(pcb, 'x'.repeat(n * 10)) }, 120), s = await quietStamp(eprj, 6000, 300); clearInterval(t)
       ok(readFileSync(pcb, 'utf8').length === 60 && s === await stampOfSource(eprj), 'während des Schreibens wird gewartet') }
     { const t = demoKicadPcb(), read = (s: string) => importBoard('d.kicad_pcb', new TextEncoder().encode(s)) as Board; ok(cutOff(read(t.slice(0, t.length * 0.6 | 0))) && !cutOff(read(t)), 'abgeschnittene Datei gilt nicht als neuer Stand') }
+    { let n = 0; const t = setInterval(() => writeFileSync(pcb, 'y'.repeat(++n)), 60), s = await quietStamp(eprj, 900, 200); clearInterval(t); ok(s === '', 'kommt die Datei nicht zur Ruhe, wird sie nicht gelesen') }
     ok(await settled(eprj) === stateOf(eprj), 'dieselbe Fassung für die Werkzeuge')
 
     console.log('Runden und eigene Angaben')
     const board = importBoard('d.kicad_pcb', new TextEncoder().encode(demoKicadPcb())) as Board, i = board.footprints.findIndex(f => f.ref === 'R1'), moved = moveFootprint(board, i, { x: 3, y: 0 })
     const r1 = compareRounds(null, boardPoints(board)), r2 = compareRounds(r1.round, boardPoints(board)); ok(r2.round.n === 2 && !r2.fixed.length && !r2.fresh.length, 'nichts geändert: nichts behoben, nichts neu')
     const c = checksData({ board, result: null, pkgs: new Map(), lib: {}, powers: {}, extra: [] }), n = checkPoints(c); ok(n.length > 0 && n.every(p => p.level === 'error' || p.level === 'warn') && n.length === c.findings.reduce((s, f) => s + (f.unknown ? 0 : f.hits ? f.hits.filter(h => h.severity === 'error' || h.severity === 'warn').length : Number(f.severity === 'error' || f.severity === 'warn')), 0), 'das Fenster zählt dieselben Befunde, die es zeigt')
+    {
+      // Was beim Nachladen verloren ginge, zählt als eigene Änderung, auch wenn der Abgleich mit EasyEDA es nicht kennt
+      const f0 = board.footprints[i], one = (f: object): Board => ({ ...board, footprints: board.footprints.map((f1, k) => k === i ? { ...f1, ...f } as typeof f1 : f1) })
+      const sch = { ...board, schematic: { symbols: [], wires: [] } as unknown as Board['schematic'] }
+      ok(ownChanges(sch, board).join() === 'Schaltplan geändert' && ownChanges(one({ locked: true }), board).length === 1 && ownChanges(one({ pads: f0.pads.map(p => ({ ...p, size: { x: p.size.x + 0.1, y: p.size.y } })) }), board).length > 0, 'Schaltplan, Sperre und Padmaße')
+      ok(!ownChanges(board, board).length && !ownChanges({ ...board, footprints: board.footprints.map(f => ({ ...f, pads: f.pads.map(p => ({ ...p })) })), waivers: [] }, board).length && !ownChanges(one({ found: { path: 'x' } }), board).length, 'Kopie, Freigaben und gefundene 3D-Modelle zählen nicht')
+      ok(shrunk(board, { ...board, footprints: [] }) === 'Bauteile' && shrunk(board, { ...board, tracks: [] }) === 'Leiterbahnen' && shrunk(board, { ...board, tracks: board.tracks.slice(5) }) === '' && shrunk({ ...board, tracks: [] }, board) === '', 'leerer oder abgeschnittener Stand fällt auf')
+    }
     const mine: Board = { ...board, netVolts: { A: { min: 5, nom: 5, max: 5, source: 'nutzer' } }, rules: { ...board.rules, clearance: 0.3 } as Board['rules'] }, next = carryOver(mine, { ...board, rules: { clearance: 0.1 } as Board['rules'] }, board)
     ok(next.netVolts?.A.nom === 5 && next.rules?.clearance === 0.3, 'Spannungen und eigene Regeln überstehen das Nachladen')
     ok(carryOver(board, { ...board, rules: { clearance: 0.1 } as Board['rules'] }, board).rules?.clearance === 0.1, 'ohne eigene Regeln gelten die neuen aus der Datei')

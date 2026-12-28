@@ -58,6 +58,11 @@ console.log('Flächennetze, Breiten, Rundung')
     }
     const four = { ...whole, copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], pours: [{ ...(whole.pours ?? [])[0], net: sig, layer: 'In1.Cu' }, { ...(whole.pours ?? [])[0], net: gnd, layer: 'In2.Cu' }] } as Board
     ok(planeLayer(four)?.index === 1 && planeLayer(four)?.net === whole.nets[gnd] && planeLayer(whole) === null && planeLayer({ ...four, pours: [] }) === null, 'Masselage innen: Masse vor anderen Netzen, erst ab vier Lagen')
+    {
+      // Unter dem Pad liegt überall fremdes Kupfer: schnell aufgeben statt jede Stelle voll zu prüfen
+      const b1 = { ...whole, zones: [], outline: [box(300, 300, 340, 340)], pours: [{ ...(whole.pours ?? [])[0], net: gnd, layer: low, outline: box(300.5, 300.5, 339.5, 339.5) }], vias: [], tracks: Array.from({ length: 20 }, (_, i) => ({ layer: low, a: { x: 310, y: 315 + i * 0.5 }, b: { x: 330, y: 315 + i * 0.5 }, w: 0.2, net: sig })), footprints: [{ ...whole.footprints[0], ref: 'U9', at: { x: 320, y: 320 }, rot: 0, pads: [pad({ x: 320, y: 320 }, 7.5, 3, 0)] }] } as unknown as Board, at = Date.now()
+      ok(!padVias(b1, [{ net: gnd, a: { x: 320, y: 320 }, b: { x: 326, y: 326 } }]).vias.length && Date.now() - at < 1500, 'kein Platz: ohne Via und ohne lange Suche')
+    }
     const t0 = whole.tracks.find(t => !t.m && t.w >= 0.15 && Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y) > 2)!, stub = { ...t0, b: { x: t0.a.x + 0.026, y: t0.a.y + 0.003 } }, long = { ...t0, b: { x: t0.a.x + 0.3, y: t0.a.y + 0.05 } }, c = dropSnaps({ ...whole, tracks: [...whole.tracks, stub, long] })
     ok(!c.tracks.includes(stub) && c.tracks.includes(long) && c.tracks.length === dropSnaps(whole).tracks.length + 1 && runDrc(c).airwires.length === runDrc(whole).airwires.length, 'Rastreste fallen weg, echte schräge Bahnen bleiben und damit gemeldet')
     const alone = { ...whole, zones: [], pours: [], vias: [], outline: [box(300, 300, 340, 340)], footprints: [], tracks: [{ layer: 'F.Cu', a: { x: 310, y: 310 }, b: { x: 312, y: 310 }, w: 0.2, net: sig }, { layer: 'F.Cu', a: { x: 312, y: 310 }, b: { x: 312.03, y: 310.004 }, w: 0.2, net: sig }, { layer: 'F.Cu', a: { x: 312.03, y: 310.004 }, b: { x: 314, y: 310.004 }, w: 0.2, net: sig }] } as unknown as Board

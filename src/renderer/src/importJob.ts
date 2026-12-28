@@ -45,6 +45,16 @@ function run(op: 'open' | 'list', f: ImportFile): Promise<ImportResult> {
 }
 /** Platine lesen; enthält die Datei mehrere und ist keine gewählt, kommt die Liste zurück */
 export const readImport = (f: ImportFile) => run('open', f)
+/** Neben dem Öffnen her lesen, mit eigenem Thread: Beides bricht sich nicht gegenseitig ab */
+export function readAside(f: ImportFile): Promise<ImportResult> {
+  return new Promise((resolve, reject) => {
+    let w: Worker; try { w = start() } catch (e) { reject(e as Error); return }
+    const end = (run: () => void) => { window.clearTimeout(late); w.terminate(); run() }, late = window.setTimeout(() => end(() => reject(new Error('Das Lesen dauert zu lange.'))), 120_000)
+    w.onmessage = (e: MessageEvent<ImportReply>) => { const m = e.data; end(() => { if ('error' in m) reject(new Error(m.error)); else if ('board' in m) resolve({ board: m.board }); else if ('choice' in m) resolve({ choice: m.choice }); else reject(new Error('Unerwartete Antwort.')) }) }
+    w.onerror = w.onmessageerror = () => end(() => reject(new Error('Der Lesevorgang ist ausgefallen.')))
+    try { w.postMessage(request(0, 'open', f)) } catch (e) { end(() => reject(e as Error)) }
+  })
+}
 /** Nur nachsehen, welche Platinen in der Datei liegen */
 export const findBoards = async (f: ImportFile): Promise<BoardItem[]> => { const r = await run('list', f); return 'choice' in r ? r.choice : [] }
 

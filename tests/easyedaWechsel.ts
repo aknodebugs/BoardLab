@@ -225,6 +225,12 @@ rl.on('close', () => process.exit(0))`)
       ok(/\(A\)/.test(open({ ...g.r, fixed: [] })) && !/\(B\)/.test(open({ ...g.r, fixed: [] })), 'Fehlalarm von EasyEDA fällt weg, die wirklich offene Verbindung bleibt')
       ok(!!copy && copy.headless === true && !existsSync(copy.path), 'nachgeprüft wird unsichtbar an einer Kopie, die danach weg ist')
       set({ kopie: { erc: [], drc: null, drcTotal: 0, notes: ['x'] }, code: { [CHECKK]: first } }); const h = await run('easyeda_check', { limit: 60 }); ok(/\(B\)/.test(open({ ...h.r, fixed: [] })), 'geht die Nachprüfung nicht, bleibt die Meldung stehen')
+      {
+        // Gekürzte Liste: Hinter 300 Fehlalarmen kann Echtes stehen. Dann gilt die Prüfung der Kopie; bleibt eine Liste gekürzt, steht es unter „nicht geprüft"
+        const real = { type: 'Track', rule: 'Clearance Error', a: 'Track (B): e9', b: 'Pad (A): R1_1', is: '0.05mm', min: '0.15mm', x: 70, y: -50 }, many = Array.from({ length: 300 }, () => d('B'))
+        set({ kopie: { erc: [], drc: [real], drcTotal: 1, notes: [] }, code: { [CHECKK]: { ...first, drc: many, drcTotal: 301 } } }); const t = await run('easyeda_check', { limit: 60 }); ok(/verlangt 0,15/.test(JSON.stringify(t.r)) && !/\(B\)/.test(open({ ...t.r, fixed: [] })), 'was hinter den Fehlalarmen stand, kommt zum Vorschein')
+        set({ code: { [CHECKK]: { ...first, drc: [d('A')], drcTotal: 400 } } }); const u = await run('easyeda_check'); ok(u.r.final === false && /nur 1 von 400/.test(JSON.stringify(u.r.not_checked)), 'gekürzte Liste gilt als nicht geprüft')
+      }
       writeFileSync(pcb, old); set()
     }
     ok(/Vieleck|points|Fläche/.test((await run('easyeda_board', { outline: {} })).e) && /mindestens eine Angabe/.test((await run('easyeda_board')).e), 'Platine: fehlende Angaben werden genannt')

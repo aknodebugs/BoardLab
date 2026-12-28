@@ -504,6 +504,7 @@ export function App() {
   }, [adopt, attach])
   /** Datei, die gerade gelesen wird – sichtbar über dem ganzen Fenster, damit nichts Altes mehr bearbeitet wird */
   const [loading, setLoading] = useState<{ name: string; size: number; step: 'lesen' | 'bauen' } | null>(null)
+  const loadingRef = useRef(loading); loadingRef.current = loading
   const openSeq = useRef(0), notifyRef = useRef<(text: string, kind?: 'ok' | 'info', ms?: number) => void>(() => undefined)
   /** Platinendatei öffnen (Dialog, Ablegen, Startdatei): im Hintergrund lesen, bei mehreren Platinen fragen, dann zeigen */
   /** Frage „Speichern / Nicht speichern / Abbrechen", bevor das offene Projekt einem anderen weicht (verlassen.ts) */
@@ -512,7 +513,7 @@ export function App() {
   const sourceBegin = useRef<SourceRun['begin']>(async () => undefined)
   const saveRef = useRef<() => Promise<boolean>>(async () => false), goBackRef = useRef<() => void>(() => undefined)
   const load = useCallback(async (f: OpenedFile, base?: string | null, way: Way = 'oeffnen') => {
-    const seen = f.path && sourceApi && !/\.boardlab$/i.test(f.path) ? sourceApi.stamp(f.path) : null; let picked = f.board
+    const seen = f.path && sourceApi && !/\.boardlab$/i.test(f.path) ? f.stamp ? Promise.resolve(f.stamp) : sourceApi.stamp(f.path) : null; let picked = f.board
     const n = ++openSeq.current, mine = () => openSeq.current === n, step = (s: 'lesen' | 'bauen') => setLoading({ name: f.name, size: f.bytes.length, step: s })
     closeChoice(); setError('')
     try {
@@ -1717,7 +1718,7 @@ export function App() {
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
   const source = useSource({
-    board, preview, doc: () => docSeq.current, hold: () => !!askedRef.current || !!claudeShown.current || !!claude.at || !!claude.mate || !!tour && tour !== 'easyeda' || !!stand.current, notify, checks: async b => { await painted(); const c = checksOf.current; return { ...c, board: b } }, score: verdict.busy || verdict.failed ? null : verdict.data?.score ?? null,
+    board, preview, doc: () => docSeq.current, hold: () => !!askedRef.current || !!loadingRef.current || !!claudeShown.current || !!claude.at || !!claude.mate || !!tour && tour !== 'easyeda' || !!stand.current, notify, checks: async b => { await painted(); const c = checksOf.current; return { ...c, board: b } }, score: verdict.busy || verdict.failed ? null : verdict.data?.score ?? null,
     take: (from, next) => {
       const was = sameState(from, clean); dropResults(); setPast(p => [...p.slice(-199), from]); setFuture([]); setSelected(null); showBoard('gleich', next)
       // Ist hier nichts selbst geändert und keine Projektdatei offen, gibt es auch nichts zu sichern: Der Stand liegt in der fremden Datei

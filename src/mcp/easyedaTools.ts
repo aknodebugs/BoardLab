@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSy
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, carryOver, keepOwn, looseTerminals, mil, movedParts, otherChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
+import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, carryOver, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
 import { pruneLoose } from '../core/edit/route/tidy'
 import { pairKind } from '../core/edit/pairKinds'
 import { badNets, closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
@@ -66,6 +66,8 @@ const BUDGET = 40_000, PEEK = 5000
 /** So oft wird nachgearbeitet, wenn der Autorouter von EasyEDA Netze offen oder zu dicht lässt */
 const REWORK = 2
 /** Ab so vielen offenen Verbindungen erst die schnelle Stufe: Die gründliche allein wurde bei 230 nach 83 Minuten nicht fertig, zusammen brauchen sie knapp 4 (gemessen 28.12.2026) */
+/** Anfang des Ordnernamens für Kopien zum Nachprüfen */
+const COPY = 'boardlab-pruefung-'
 const BIG = 90
 /** Dauert die gründliche Stufe bei einer kleineren Platine länger, geht es genauso weiter; nach LATE ist in jedem Fall Schluss */
 const SLOW = 240_000, LATE = 1_200_000
@@ -335,21 +337,32 @@ class Wechsel {
     return critique(b, releaseState(b), { limit: 6 }).items.map(x => { const change = stepForEasy(x.fix); return { what: x.what, ...(change ? { change } : { change_unknown: 'Kein sicherer Vorschlag.' }), ...(x.note ? { note: noteForEasy(x.note) } : {}) } })
   }
   /** In BoardLab geändert, aber noch nicht in EasyEDA? */
-  private unsent(m: Memo): string[] { const p = this.pulled, b = this.s.board; return !p || !b || b === p.shown || !this.own(m.path) ? [] : allChanges(b, p.shown) }
+  private unsent(m: Memo): string[] { const p = this.pulled, b = this.s.board; return !p || !b || b === p.shown || !this.own(m.path) ? [] : ownChanges(b, p.shown) }
 
   /**
    * EasyEDA 4.1.128 meldet nach dem Verlegen im laufenden Fenster manchmal offene Verbindungen, die es nicht gibt; frisch geöffnet ist derselbe Stand fehlerfrei.
    * Sieht BoardLab ein so gemeldetes Netz als verbunden, prüft EasyEDA eine Kopie der gespeicherten Dateien unsichtbar nach. Weg fällt nur, was es dort selbst nicht mehr meldet
    */
-  private async ghosts(e: Easy, m: Memo, b: Board, drc: EasyDrc[]): Promise<Set<EasyDrc>> {
-    const netOf = (d: EasyDrc) => /connect/i.test(d.rule) ? /\(([^()]*)\)/.exec(d.a || d.b || '')?.[1] ?? '' : '', open = new Set(runDrc(b).airwires.map(w => b.nets[w.net])), odd = drc.filter(d => { const n = netOf(d); return n && !open.has(n) }); if (!odd.length) return new Set()
+  private async verified(e: Easy, m: Memo, b: Board, drc: EasyDrc[], total: number): Promise<{ drc: EasyDrc[]; total: number }> {
+    const was = { drc, total }, netOf = (d: EasyDrc) => /connect/i.test(d.rule) ? /\(([^()]*)\)/.exec(d.a || d.b || '')?.[1] ?? '' : '', open = new Set(runDrc(b).airwires.map(w => b.nets[w.net])), odd = drc.filter(d => { const n = netOf(d); return n && !open.has(n) }); if (!odd.length) return was
     this.s.step?.('EasyEDA prüft eine frische Kopie nach')
-    const tmp = mkdtempSync(join(tmpdir(), 'boardlab-pruefung-')), dir = join(tmp, basename(dirname(m.path))); let id = ''
+    // Reste eines abgebrochenen Laufs: nur eigene Ordner, älter als eine Stunde
+    for (const f of readdirSync(tmpdir()).filter(f => f.startsWith(COPY))) try { const p = join(tmpdir(), f); if (Date.now() - statSync(p).mtimeMs > 3_600_000) rmSync(p, { recursive: true, force: true }) } catch { /* noch in Benutzung */ }
+    const tmp = mkdtempSync(join(tmpdir(), COPY)), dir = join(tmp, basename(dirname(m.path))), copy = join(dir, basename(m.path)); let id = ''
     try {
-      cpSync(dirname(m.path), dir, { recursive: true }); id = (await e.call<{ sessionId: string }>('open', { path: join(dir, basename(m.path)), headless: true }, 90_000)).sessionId
-      const again = (await e.invoke<{ drc: EasyDrc[] | null; drcTotal?: number }>(id, CHECK, { board: m.board }, 90_000)); if (!again.drc || (again.drcTotal ?? 0) > again.drc.length) return new Set()
-      const real = new Set(again.drc.map(netOf)); return new Set(odd.filter(d => !real.has(netOf(d))))
-    } catch { return new Set() } finally { if (id) await e.call('session.close', { session: id, destroy: true }).catch(() => undefined); try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* EasyEDA hält die Kopie noch: Windows räumt den Temp-Ordner auf */ } }
+      mkdirSync(dir); for (const f of [basename(m.path), 'pcb', 'sch', 'panel']) if (existsSync(join(dirname(m.path), f))) cpSync(join(dirname(m.path), f), join(dir, f), { recursive: true })
+      id = (await e.call<{ sessionId: string }>('open', { path: copy, headless: true }, 90_000)).sessionId
+      const r = await e.invoke<{ drc: EasyDrc[] | null; drcTotal?: number }>(id, CHECK, { board: m.board }, 90_000), all = r.drc?.length ?? 0; if (!r.drc) return was
+      // Ist die erste Liste gekürzt, weiß niemand, was hinter den Fehlalarmen stand: Dann zählt die Prüfung der Kopie
+      if (total > drc.length) return { drc: r.drc, total: r.drcTotal ?? all }
+      if ((r.drcTotal ?? 0) > all) return was
+      const real = new Set(r.drc.map(netOf)), gone = new Set(odd.filter(d => !real.has(netOf(d)))); return { drc: drc.filter(d => !gone.has(d)), total: total - gone.size }
+    } catch { return was } finally {
+      // Dauerte das Öffnen zu lange, ist die Kopie womöglich trotzdem noch aufgegangen
+      id ||= (await e.sessions().catch(() => [])).find(s => s.path && s.path.replace(/\\/g, '/').toLowerCase().includes(basename(tmp).toLowerCase()))?.sessionId ?? ''
+      if (id) await e.call('session.close', { session: id, destroy: true }).catch(() => undefined)
+      try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* EasyEDA hält die Kopie noch: Der nächste Lauf räumt sie weg */ }
+    }
   }
 
   async check(a: { limit?: number; discard?: boolean; boards?: number; model?: string }) {
@@ -357,7 +370,8 @@ class Wechsel {
     if (own.length && !a.discard) throw new Error(`In BoardLab gibt es Änderungen, die noch nicht in EasyEDA sind: ${own.slice(0, 5).join('; ')}${own.length > 5 ? ' …' : ''}. ${this.free ? 'Zuerst easyeda_push (Lage, Kupfer und neue Flächen), oder' : 'Gewollte Änderungen mit easyeda_board und easyeda_schematic in EasyEDA anlegen, dann'} mit discard true verwerfen.`)
     return this.at(async (e, id) => {
       const r = await e.invoke<{ erc: EasyErc[] | null; drc: EasyDrc[] | null; drcTotal?: number; notes: string[] }>(id, CHECK, { board: m.board }, 150_000)
-      const b = this.load(m, await settled(m.path)), ghosts = await this.ghosts(e, m, b, r.drc ?? []); if (ghosts.size) { const was = r.drc!.length; r.drc = r.drc!.filter(d => !ghosts.has(d)); r.drcTotal = (r.drcTotal ?? was) - (was - r.drc.length) }
+      const b = this.load(m, await settled(m.path)), cut = r.drc ? await this.verified(e, m, b, r.drc, r.drcTotal ?? r.drc.length) : null; if (cut) { r.drc = cut.drc; r.drcTotal = cut.total }
+      if (r.drc && (r.drcTotal ?? 0) > r.drc.length) r.notes.push(`Platinenprüfung von EasyEDA: nur ${r.drc.length} von ${r.drcTotal} Meldungen ausgewertet. Zuerst diese beheben, dann noch einmal prüfen`)
       const points: Point[] = [
         ...boardPoints(b),
         ...ercPoints(r.erc ?? []), ...drcPoints(r.drc ?? []).map(p => p.at ? { ...p, at: spot(p.at) } : p)

@@ -36,7 +36,8 @@ export function registerSource(h: Host) {
   const connect = () => Easy.connect({ ...process.env, BOARDLAB_EASYEDA: exe })
   const remember = (path: string) => { try { const k = fileKey(path); updateSettings(h.settingsFile, s => { s.easyProjects = [path, ...recentOf(h.settingsFile).filter(p => fileKey(p) !== k)].slice(0, RECENT) }) } catch { /* nur Komfort */ } }
   const recent = async () => (await Promise.all(recentOf(h.settingsFile).map(async p => await isThere(p, 800) ? [{ name: nameOf(p), path: p }] : []))).flat()
-  const openPath = async (path: string) => { const b = await h.open(path); remember(path); return b }
+  // Der Stempel gehört zu dem, was danach gelesen wird: Speichert EasyEDA währenddessen, passt er nicht mehr und es wird nachgeladen
+  const openPath = async (path: string) => { const stamp = await quietStamp(path, 4000) || await stampOfSource(path), b = await h.open(path); remember(path); return { ...b, stamp } }
 
   ipcMain.handle('easy:status', async (): Promise<EasyStatus> => {
     const old = await recent(); if (!await find()) return { installed: false, open: [], recent: old }
@@ -83,7 +84,7 @@ export function registerSource(h: Host) {
   ipcMain.handle('source:stamp', async (_e, path: unknown) => { if (typeof path !== 'string' || !h.opened(path)) return null; const t = await isThere(path, 1500); return t === null ? null : t ? stampOfSource(path) : '' })
   ipcMain.handle('source:read', async (_e, path: unknown) => {
     if (typeof path !== 'string' || !h.opened(path)) return null
-    const stamp = await quietStamp(path); return stamp ? { file: await h.open(path), stamp } : null
+    const stamp = await isThere(path, 1500) ? await quietStamp(path) : ''; return stamp ? { file: await h.open(path), stamp } : null
   })
   const kiFiles = (path: string) => { try { return [join(dirOf(path), 'stand.json'), ...readdirSync(dirOf(path)).filter(f => /^stand-[0-9a-f]+\.json$/.test(f)).map(f => join(dirOf(path), f))] } catch { return [] } }
   /** Rundenstand dieses Fensters, getrennt von dem der KI: Dort zählen zusätzlich die Prüfungen von EasyEDA */
