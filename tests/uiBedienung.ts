@@ -10,7 +10,7 @@ import type { AutoPower } from '../src/core/thermal/autoPower'
 import { caseCounts, caseRows } from '../src/renderer/src/caseChecks'
 import { tabTo } from '../src/renderer/src/dialogFocus'
 import { partQuestions } from '../src/renderer/src/partAsk'
-import { BOARD_MAX, BOARD_MIN, settled, typed } from '../src/renderer/src/numInput'
+import { BOARD_MAX, BOARD_MIN, settled, stepped, typed } from '../src/renderer/src/numInput'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -35,6 +35,11 @@ console.log('Zahlen eintippen')
   ok(low.value === BOARD_MIN && low.over === 'min' && high.value === BOARD_MAX && high.over === 'max', `Beim Verlassen gilt die Grenze (${BOARD_MIN} bis ${BOARD_MAX} mm), und das Feld meldet sie`)
   ok(settled('', 80, 5).value === 80 && settled('abc', 80, 5).value === 80, 'Ein leeres Feld behält den alten Wert')
   ok(type('0.3', 0.2, 0.05, 9) === 0.3, '„0.3“ lässt sich auch bei einer Untergrenze von 0,05 eintippen')
+}
+{
+  const f = src('renderer/src/numInput.tsx')
+  ok(typed('1,5') === 1.5 && settled('1,5', 2).value === 1.5 && !/<input[^>]*type="number"/.test(f), 'Das Zahlenfeld nimmt das Komma, auch wenn Windows englisch eingestellt ist')
+  ok(stepped(0.2, 0.05, 1) === 0.25 && stepped(0.1, 0.05, -1, 0.08) === 0.08 && stepped(200, 1, 1, 1, 200) === 200, 'Pfeiltasten: ein Schritt ohne Rundungsrest, Grenze gilt')
 }
 
 console.log('Gehäuse: Prüfliste')

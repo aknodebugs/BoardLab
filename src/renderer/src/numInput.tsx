@@ -2,7 +2,7 @@
 // einer Untergrenze von 5 schon nach der „1“ eine 5 und am Ende 500.
 import { useRef, useState, type InputHTMLAttributes } from 'react'
 import { FAB_PROFILES } from '@core/rules'
-import { parseDe } from './numText'
+import { deNum, parseDe } from './numText'
 
 /** Größte Kante, die ein hinterlegtes Fertigungsprofil annimmt (core/rules.ts); darüber ist es fast immer ein Tippfehler */
 export const BOARD_MIN = 5, BOARD_MAX = Math.max(...FAB_PROFILES.map(f => f.maxSize[0]))
@@ -16,9 +16,12 @@ export function settled(t: string, old: number, min = -Infinity, max = Infinity)
   return n === undefined ? { value: old } : n < min ? { value: min, over: 'min' } : n > max ? { value: max, over: 'max' } : { value: n }
 }
 
+/** Pfeiltaste: ein Schritt auf oder ab, auf die Grenze gesetzt */
+export const stepped = (value: number, step: number, dir: 1 | -1, min = -Infinity, max = Infinity): number => Math.min(max, Math.max(min, Math.round((value + dir * step) * 1e4) / 1e4))
+
 type Rest = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'min' | 'max' | 'type'>
-/** late: erst beim Verlassen oder mit Enter übernehmen – für Werte, deren Zwischenstände schon etwas umbauen */
-export function NumInput({ value, onCommit, min, max, late, onLimit, ...rest }: Rest & { value: number; onCommit(v: number): void; min?: number; max?: number; late?: boolean; onLimit?(which: 'min' | 'max'): void }) {
+/** Textfeld statt type="number": Das nimmt je nach Sprache von Windows kein Komma an und meldet dann ein leeres Feld. late: erst beim Verlassen oder mit Enter übernehmen – für Werte, deren Zwischenstände schon etwas umbauen */
+export function NumInput({ value, onCommit, min, max, late, onLimit, step, ...rest }: Rest & { value: number; onCommit(v: number): void; min?: number; max?: number; late?: boolean; onLimit?(which: 'min' | 'max'): void }) {
   const [text, setText] = useState<string | null>(null), draft = useRef<string | null>(null)
   const put = (t: string | null) => { draft.current = t; setText(t) }
   const leave = () => {
@@ -27,9 +30,15 @@ export function NumInput({ value, onCommit, min, max, late, onLimit, ...rest }: 
     if (r.over) onLimit?.(r.over)
     if (r.value !== value) onCommit(r.value)
   }
-  return <input {...rest} type="number" min={min} max={max} value={text ?? String(value)}
+  const arrow = (dir: 1 | -1) => { const n = stepped(parseDe(draft.current ?? '') ?? value, typeof step === 'number' ? step : 1, dir, min, max); if (late) put(deNum(n, 12)); else { put(null); if (n !== value) onCommit(n) } }
+  return <input {...rest} type="text" inputMode="decimal" aria-invalid={!!text?.trim() && parseDe(text) === undefined || undefined} value={text ?? deNum(value, 12)}
     onChange={e => { const t = e.target.value; put(t); if (late) return; const n = typed(t, min, max); if (n !== undefined && n !== value) onCommit(n) }}
-    onBlur={e => { leave(); rest.onBlur?.(e) }} onKeyDown={e => { if (e.key === 'Enter') leave(); rest.onKeyDown?.(e) }} />
+    onBlur={e => { leave(); rest.onBlur?.(e) }} onKeyDown={e => {
+      if (e.key === 'Enter') leave()
+      else if (e.key === 'Escape' && draft.current !== null) { e.preventDefault(); e.stopPropagation(); put(null); return }
+      else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); arrow(e.key === 'ArrowUp' ? 1 : -1) }
+      rest.onKeyDown?.(e)
+    }} />
 }
 /** Grundabstand (mm), ab dem nachgefragt wird: das Vierfache des Üblichen; mehr braucht nur Netzspannung, und die gehört in eine Netzklasse. Richtwert */
 export const GAP_ASK = 2
