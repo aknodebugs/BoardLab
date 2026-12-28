@@ -15,7 +15,7 @@ const AMOUNT = '(\\d+(?:[.,]\\d+)?)\\s*-?\\s*(m?)(a|ampere|amps?|milliampere|w|w
 const lamp = (n: string, milli: string, unit: string): boolean => { const v = parseFloat(n.replace(',', '.')) / (milli || /^milli/i.test(unit) ? 1000 : 1); return v >= (/^w/i.test(unit) ? LAMP_W : LAMP_A) }
 const lampWord = (led: string) => /leds$/i.test(led) ? 'LED-Lampen' : 'LED-Lampe'
 const LED = '(?:(?:power|hochleistungs|high-?power|leistungs)[- ]?)?leds?(?![\\wäöüß])(?![- ]?(?:streifen|strips?|stripes?|bänder|band|leisten?|lampen?|leuchten?|strahler|spots?|birnen?|kette|matri|panel|ring|kan[aä]l|dimmer|treiber|pro|je|\\/))'
-const PIXEL = /ws28\d\d|sk68\d\d|neopixel|adressier/i, CLAUSE = /[.;](?!\d)|,(?!\d)|\n|\s(?:und|sowie|oder|dazu|plus)\s/gi
+const PIXEL = /ws28\d\d|sk68\d\d|neopixel|adressier/i, CLAUSE = /[.;](?!\d)|,(?!\d)|\n|\s(?:und|sowie|oder|dazu|plus|neben|zusätzlich|außerdem|[+&])\s/gi
 /** Gehört die LED an dieser Stelle zu adressierbaren LEDs? Im selben Teilsatz immer; „60 LEDs" in einem anderen kann denselben Streifen meinen */
 function pixelLed(s: string, at: number, led: string): boolean {
   if (!PIXEL.test(s)) return false
