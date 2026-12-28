@@ -14,10 +14,10 @@ const MOST = 3, WEAK = 0.35, GAIN = 0.1
 /** Ab diesem Vielfachen des kürzesten Wegs zählt ein Paar als Umweg (Richtwert) */
 export const FAR = 1.45
 
-/** Mangel je schnellem Paar: Nebeneinander, Vias und Längen ungleich; cost dazu Länge, Vias und Umweg */
+/** Mangel je schnellem Paar: Nebeneinander, Vias und Längen ungleich (den Umweg zählt far); cost dazu Länge, Vias und Umweg */
 const rate = (b: Board, nets: ReadonlySet<number>) => routeMetrics(b).pairs.flatMap(x => {
   const p = b.nets.indexOf(x.p), n = b.nets.indexOf(x.n); if (!x.fast || !nets.has(p) || !nets.has(n)) return []
-  const bad = 1 - pairRun(x) + 0.05 * Math.abs(x.viasP - x.viasN) + 0.04 * x.skew; const far = Math.max(0, x.lenP / (direct(b, p) || 1) - FAR, x.lenN / (direct(b, n) || 1) - FAR)
+  const bad = 1 - pairRun({ ...x, detour: undefined }) + 0.05 * Math.abs(x.viasP - x.viasN) + 0.04 * x.skew; const far = Math.max(0, x.lenP / (direct(b, p) || 1) - FAR, x.lenN / (direct(b, n) || 1) - FAR)
   return [{ p, n, bad, /** Umweg: gemeinsam im Bogen geführt, obwohl es kürzer ginge */ loop: far > 0, cost: bad + 0.02 * Math.max(x.lenP, x.lenN) + 0.06 * (x.viasP + x.viasN) + 0.5 * far }]
 })
 export function mendPairs(board: Board, keep: { tracks: Set<Track>; vias: Set<Via> }, nets: ReadonlySet<number>, movable: (n: number, far: boolean) => boolean, route: (b: Board, nets: number[], led: boolean) => Board, fill: (b: Board) => Board, stop: () => boolean): Board {

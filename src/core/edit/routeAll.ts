@@ -17,7 +17,7 @@ import { blunt } from './route/blunt'
 import { forRouting, netRules, rulesOf, skewLimit } from '../rules'
 import { usualWidth } from './edit'
 import { routeNegotiated } from './route/engine'
-import { dropBad } from './route/tidy'
+import { dropBad, pruneLoose } from './route/tidy'
 import { Effort } from './route/effort'
 import { direct, pairsOf } from '../quality/common'
 import { routeMetrics } from '../quality/routeMetrics'
@@ -194,6 +194,9 @@ function routeWith(board: Board, o: RouteAllOptions): RouteAllResult {
   // zum Schluss glätten: Pads durch die Mitte verlassen, kein Versatz unter Bahnbreite; Netze mit Leistungsfläche folgen ihrer Fläche
   if (!r.stopped) { const firm = new Set((b.pours ?? []).filter(p => p.firm).map(p => p.net)), may = new Set(b.tracks.filter(t => !old.has(t))), was = b; let wires = -1
     for (const eachNet of [false, true]) { const n = neaten(was, may, firm, eachNet), x = blunt(n, new Set(n.tracks.filter(t => !old.has(t))), firm); if (x === was) break; const y = refillZones(x).board; if (wires < 0) wires = checkLayout(was).airwires.length; if (checkLayout(y).airwires.length <= wires) { b = y; break } } }
+  // Zusammengelegte Bahnen können ein kurzes Ende übrig lassen, das nirgends mehr hinführt
+  if (!r.stopped && b !== board) { const q = pruneLoose(b, new Set(b.tracks.filter(t => !old.has(t)).map(t => t.net))), left = new Set(q.tracks), now = new Set(b.tracks)
+    if (q !== b && [...old].every(t => !now.has(t) || left.has(t))) { const y = refillZones(q).board; if (checkLayout(y).airwires.length <= checkLayout(b).airwires.length) b = y } }
   return { ...r, board: b, work: effort.used, ms: Date.now() - t0 }
 }
 function routeCore(board: Board, o: RouteAllOptions, effort: Effort): RouteAllResult {

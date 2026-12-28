@@ -386,10 +386,11 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
     const bodies: SideBox[] = b.footprints.map((f, fp) => ({ ...solid(f), side: f.side, fp }))
     b = slantRefs(arrangeRefs(b, undefined, bodies).board, rep)
     b = ledTexts(frontText(b, rep), rep)
-    // Prüfpunkte mit ihrem Netz beschriften
+    // Prüfpunkte mit ihrem Netz beschriften; näher am Nachbarpunkt als am eigenen wäre schlimmer als kein Text
+    const near = padWords(b, n => pinText(b, n))
     for (const f of b.footprints.filter(f => f.role === 'test' && f.props.Auto === 'finish')) {
       const side = f.side, layer = side === 'top' ? 'F.SilkS' : 'B.SilkS', ob = obstacles(b, side), t0 = pinText(b, f.pads[0].net), p = textBox(text(t0, { x: 0, y: 0 }, 0.8, layer)), w = (p.maxX - p.minX) / 2
-      const t = [{ x: 0, y: -1.6 }, { x: 0, y: 1.6 }, { x: 1.2 + w, y: 0 }, { x: -1.2 - w, y: 0 }].map(d => text(t0, { x: f.at.x + d.x, y: f.at.y + d.y }, 0.8, layer)).find(t => ob.free(textBox(t), f.ref))
+      const t = [{ x: 0, y: -1.6 }, { x: 0, y: 1.6 }, { x: 1.2 + w, y: 0 }, { x: -1.2 - w, y: 0 }].map(d => text(t0, { x: f.at.x + d.x, y: f.at.y + d.y }, 0.8, layer)).find(t => ob.free(textBox(t), f.ref) && (readAt(near, { ...t, auto: true })?.word ?? t0) === t0)
       if (t) b = { ...b, texts: [...b.texts, t] }
     }
     b = titleText(b, `${b.name || 'Platine'}  ${o.version ?? 'V1.0'}  ${o.date}`, rep)

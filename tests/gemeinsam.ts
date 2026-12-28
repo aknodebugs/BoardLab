@@ -254,7 +254,8 @@ try {
     // speichern während der Anzeige: der echte Stand
     real = w.board!; const f = join(work, 'mitten.boardlab'); w.onPeek = () => { w.onPeek = null; w.peek = null; w.gate.stop(); writeFileSync(f, saveProject(w.board!)); w.file = f; w.clean = w.board }
     r = await c.tool('route_all', {}); const kept = loadProject(readFileSync(f, 'utf8')); ok(!r.error && kept.tracks.length === real.tracks.length && w.board!.tracks.length !== real.tracks.length, 'Speichern mitten drin schreibt den echten Stand, das Ergebnis kommt danach als Schritt')
-    // Anhalten
+    // Anhalten; der Lauf eben kann alles verbunden haben, dann gäbe es nichts mehr zu zeigen
+    w.edit({ ...w.board!, tracks: [], vias: [] }); await wait(100)
     real = w.board!; n = w.past.length; w.seen = []; w.onPeek = () => { w.onPeek = null; w.rx.send(w.meta.id, { t: 'hold', on: 'stop' }) }
     r = await c.tool('route_all', {}); ok(r.error && await until(() => !w.peek) && w.board === real && w.past.length === n && w.seen.length > 0, 'Anhalten: Der echte Stand steht wieder da'); w.rx.send(w.meta.id, { t: 'hold', on: '' }); await wait(100)
     // Absturz des Servers
