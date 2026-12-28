@@ -15,12 +15,20 @@ const AMOUNT = '(\\d+(?:[.,]\\d+)?)\\s*-?\\s*(m?)(a|ampere|amps?|milliampere|w|w
 const lamp = (n: string, milli: string, unit: string): boolean => { const v = parseFloat(n.replace(',', '.')) / (milli || /^milli/i.test(unit) ? 1000 : 1); return v >= (/^w/i.test(unit) ? LAMP_W : LAMP_A) }
 const lampWord = (led: string) => /leds$/i.test(led) ? 'LED-Lampen' : 'LED-Lampe'
 const LED = '(?:(?:power|hochleistungs|high-?power|leistungs)[- ]?)?leds?(?![\\wäöüß])(?![- ]?(?:streifen|strips?|stripes?|bänder|band|leisten?|lampen?|leuchten?|strahler|spots?|birnen?|kette|matri|panel|ring|kan[aä]l|dimmer|treiber|pro|je|\\/))'
+const PIXEL = /ws28\d\d|sk68\d\d|neopixel|adressier/i, CLAUSE = /[.;](?!\d)|,(?!\d)|\n|\s(?:und|sowie|oder|dazu|plus)\s/gi
+/** Gehört die LED an dieser Stelle zu adressierbaren LEDs? Im selben Teilsatz immer; „60 LEDs" in einem anderen kann denselben Streifen meinen */
+function pixelLed(s: string, at: number, led: string): boolean {
+  if (!PIXEL.test(s)) return false
+  let from = 0, to = s.length
+  for (const m of s.matchAll(CLAUSE)) { if (m.index < at) from = m.index + 1; else { to = m.index; break } }
+  return PIXEL.test(s.slice(from, to)) || /^leds$/i.test(led)
+}
+// Neben adressierbaren LEDs steht „Lampe" statt „LED-Lampe": „LED-Lampe mit …" gilt dort als Name des Geräts (requirements.ts)
 /** „LED mit 0,5 A", „0,5 A LED", „Power-LED 3 W": als LED-Lampe schreiben, dann zählt sie als geschalteter Ausgang */
 export function powerLeds(s: string): string {
-  if (/ws28\d\d|sk68\d\d|neopixel|adressier/i.test(s)) return s
   return s
-    .replace(new RegExp(`(?<![\\wäöüß.,-])${AMOUNT}([\\s-]+)(${LED})`, 'gi'), (m, n: string, k: string, u: string, gap: string, led: string, at: number) => lamp(n, k, u) && !/(?:netzteil|versorgung|sicherung)[^.;]{0,16}$/i.test(s.slice(0, at)) ? m.slice(0, m.length - led.length - gap.length) + gap + lampWord(led) : m)
-    .replace(new RegExp(`(?<![\\wäöüß-])(${LED})(\\s+(?:(?:mit|zu|à|von|zieht|ziehen|braucht|brauchen)\\s+)?(?:(?:je(?:weils)?|ca\\.?|etwa|rund|bis(?:\\s+zu)?|max\\.?)\\s+)*)${AMOUNT}(?![a-zäöüß])(?!\\s*-?\\s*(?:netzteil|versorgung|sicherung))`, 'gi'), (m, led: string, mid: string, n: string, k: string, u: string) => lamp(n, k, u) ? lampWord(led) + m.slice(led.length) : m)
+    .replace(new RegExp(`(?<![\\wäöüß.,-])${AMOUNT}([\\s-]+)(${LED})`, 'gi'), (m, n: string, k: string, u: string, gap: string, led: string, at: number) => lamp(n, k, u) && !pixelLed(s, at, led) && !/(?:netzteil|versorgung|sicherung)[^.;]{0,16}$/i.test(s.slice(0, at)) ? m.slice(0, m.length - led.length - gap.length) + gap + lampWord(led) : m)
+    .replace(new RegExp(`(?<![\\wäöüß-])(${LED})(\\s+(?:(?:mit|zu|à|von|zieht|ziehen|braucht|brauchen)\\s+)?(?:(?:je(?:weils)?|ca\\.?|etwa|rund|bis(?:\\s+zu)?|max\\.?)\\s+)*)${AMOUNT}(?![a-zäöüß])(?!\\s*-?\\s*(?:netzteil|versorgung|sicherung))`, 'gi'), (m, led: string, mid: string, n: string, k: string, u: string, at: number, all: string) => lamp(n, k, u) && !pixelLed(all, at, led) ? (PIXEL.test(all) ? lampWord(led).slice(4) : lampWord(led)) + m.slice(led.length) : m)
 }
 
 /** „12 V auf 5 V 3 A und 3,3 V 1 A, zwei Ausgänge": Die Ausgänge sind die beiden Spannungen, keine geschalteten Lasten */
