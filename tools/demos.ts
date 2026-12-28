@@ -6,6 +6,7 @@ import { gzipSync } from 'node:zlib'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { DEMOS, demoFile } from '../src/core/demos'
 import { allLabels, hideLabels, labelBox, labelLayer, labelLocked, moveLabels, type Label } from '../src/core/edit/labels'
+import { tidySilk } from '../src/core/edit/silkTidy'
 import type { Board, Vec2 } from '../src/core/model'
 
 const from = process.argv[2], to = join('src', 'renderer', 'public', 'demos'), de = (n: number) => String(Math.round(n * 2) / 2).replace('.', ',')
@@ -38,11 +39,11 @@ function tidyRefs(b: Board): { board: Board; moved: number; hidden: number } {
 mkdirSync(to, { recursive: true })
 for (const d of DEMOS) {
   const f = join(from, d.id + '.boardlab'); if (!existsSync(f)) { console.log(d.id, 'nicht im Ordner'); continue }
-  const t = tidyRefs(loadProject(readFileSync(f, 'utf8'))), b = t.board; b.name = d.name; b.warnings = []
+  const silk = tidySilk(loadProject(readFileSync(f, 'utf8'))), t = tidyRefs(silk.board), b = t.board; b.name = d.name; b.warnings = []
   // Manche Symbole nennen den gemeinsamen Emitter eines ULN2003 „E" statt „GND" wie im Datenblatt
   for (const def of Object.values(b.schematic?.defs ?? {})) if (/ULN2003/i.test(JSON.stringify(def).slice(0, 4000))) for (const p of def.pins ?? []) if (p.num === '8' && p.name === 'E') p.name = 'GND'
   // Gefüllte Flächen auf 0,1 µm: spart ein Drittel der Datei
   for (const z of b.zones) for (const l of [...z.polys, ...(z.holes ?? []).flat()]) for (const q of l as { x: number; y: number }[]) { q.x = +q.x.toFixed(4); q.y = +q.y.toFixed(4) }
   const zip = gzipSync(saveProject(b), { level: 9 }); writeFileSync(join(to, demoFile(d.id)), zip)
-  console.log(d.id, `${de(b.bbox.maxX - b.bbox.minX)} × ${de(b.bbox.maxY - b.bbox.minY)} mm`, b.copperLayers.length, 'Lagen', b.footprints.filter(x => x.ref).length, 'Bauteile', zip.length >> 10, 'kB,', t.moved, 'Bezeichner verschoben,', t.hidden, 'ausgeblendet')
+  console.log(d.id, `${de(b.bbox.maxX - b.bbox.minX)} × ${de(b.bbox.maxY - b.bbox.minY)} mm`, b.copperLayers.length, 'Lagen', b.footprints.filter(x => x.ref).length, 'Bauteile', zip.length >> 10, 'kB,', t.moved, 'Bezeichner verschoben,', t.hidden, 'ausgeblendet,', silk.cut.length, 'Zeichnungen gekürzt')
 }

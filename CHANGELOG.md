@@ -11,8 +11,17 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Freie Ausschnitte im Gehäuse** als Rechteck oder Kreis auf jeder Fläche. Anzeigen bekommen ein Fenster im Deckel, Stecker auf der Unterseite auf Wunsch eine Öffnung im Boden. Bauhöhen lassen sich je Bauteil aus dem Datenblatt eintragen.
 - **Große Platinen prüft BoardLab im Hintergrund.** Du kannst weiterarbeiten, solange „Wird geprüft …" dasteht.
 - **Bezeichner ordnen** direkt aus der Prüfliste, wenn sie auf Pads stehen.
+- **Druck auf Pads aufräumen:** Ein Klick kürzt Zeichnungen vor den Pads und rückt Bezeichner daneben. Fehlende Passermarken bei feinem Raster setzt ein Klick direkt beim Befund.
+- **Masse- und Versorgungsebenen bleiben ganz:** „Alles verlegen" führt andere Netze nur noch per Via durch innere Masseebenen und nutzt Versorgungsebenen erst, wenn es sonst keinen Weg gibt. Bleibt etwas offen, steht der Grund dabei. Unter „Regeln" lässt sich die Sperre aufheben.
+- **Neue Prüfungen am Schaltplan:** Lässt sich der Controller programmieren und zurücksetzen? Hat der Quarz am RP2040 seinen Dämpfungswiderstand? Kommt das Funksignal beim Senden und Empfangen bis zur Antenne? Passt die Baugröße im Wert zur Bauform? Fehlen Kondensatoren an Motortreibern?
+- **Firmware im Gespräch:** Claude und andere Programme können die Pinbelegung lesen und einen Sketch auf der Schaltung prüfen. Auf den Controller übertragen sie nichts.
 
 ### Verbessert
+- **Layoutnote:** Signale in einer Masseebene, Bahnen über einen Spalt, Kupferflächen ohne Anschluss, ungleiche Quarzleitungen und zu enge Antennenleitungen werden gemeldet und senken die Note. Ist sie begrenzt, steht der Grund dabei.
+- **Keine falsche Entwarnung bei der Temperatur:** Fehlt von einem Baustein die Verlustleistung, steht „nicht geprüft" mit Namen da. Linearregler werden auch ohne Pinnamen am Typ erkannt und gerechnet.
+- **Paare und Ecken:** Schlecht geführte Paare werden nachgebessert, Umwegschleifen zählen nicht mehr als Gewinn. Es gibt deutlich weniger spitze Winkel. Antennenleitungen bekommen mehr Abstand und einen Zaun aus Masse-Vias.
+- **Automatisch anordnen:** Nichts landet mehr neben der Platine, und Stecker sitzen auch an runden und freien Umrissen an einer passenden Stelle der Kante.
+- **EasyEDA Pro** wird auch auf anderen Laufwerken gefunden, und neuere Versionen werden genauso benutzt.
 - **Verlegen:** Getrennte Eingänge bleiben nicht mehr offen, große Platinen bekommen mehr Versuche, und mehrere Bahnen zusammen halten ihren Abstand. Es entstehen nur noch waagerechte, senkrechte und 45°-Bahnen, auch beim Wegschieben.
 - **Differenzpaare:** Mehr Schreibweisen und Buchsen mit eingebautem Übertrager werden erkannt. Ansicht, Prüfung und Note zeigen denselben Längenunterschied. HDMI-Leitungen bekommen 100 Ω als Ziel.
 - **Regelprüfung:** meldet zu schmale Schlitze und Stege, überstehende Ausschnitte, Löcher zu nah an der Kante, Bauteile in Sperrbereichen und Pads ohne Netz, die zwei Netze verbinden. Bleibt ein Pad lose oder eine Fläche leer, steht der Grund dabei.
@@ -34,6 +43,8 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Start und Speichern:** BoardLab startet auch, wenn das Netzlaufwerk nicht antwortet, und wartet beim Speichern kurz, wenn ein anderes Programm die Datei liest.
 
 ### Behoben
+- **Zapfenlöcher:** Buchsen, die aus dem Katalog neu gesetzt wurden, bekamen ihre Zapfenlöcher nicht in die Bohrdaten. Eingelesene Buchsen ließen sie beim Verschieben am alten Platz. Die Regelprüfung meldet jetzt, wenn solche Löcher fehlen.
+- **Zielbreite für Strombahnen:** Der Hinweis nannte für Innenlagen die Breite der Außenlage.
 - **Geteilte Ansicht:** Nach einem Projektwechsel blieb der alte Editor stehen, und Änderungen konnten im falschen Projekt landen.
 - **LiFePO4-Zellen** landeten am Li-Ion-Lader. Ohne passenden Lader bleibt der Punkt jetzt offen.
 - **Frei geformte Umrisse** wie Herz oder Wolke verformten sich beim Bearbeiten in der Skizze.
