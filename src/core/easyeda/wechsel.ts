@@ -95,15 +95,20 @@ export function sameLayout(a: Board, b: Board, parts = true, copper = true): str
 }
 
 const near = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y) < 0.01
+/** Angaben am Bauteil neben Wert und Bauform: Bestellnummer, Felder, nicht bestücken */
+const fieldsOf = (f: Footprint) => JSON.stringify([!!f.dnp, !!f.excludeFromBom, !!f.excludeFromPos, Object.entries(f.props).sort(([a], [b]) => a < b ? -1 : 1)])
+/** Einstellungen einer Fläche. solidDrill setzt BoardLab beim Anordnen selbst, EasyEDA kennt es nicht: Das ist keine Änderung des Nutzers (looseTerminals) */
+const settingsOf = (p: Pour) => JSON.stringify([p.clearance, p.edgeClearance, p.minWidth, p.connect, p.connectSmd ?? p.connect, p.thermalGap, p.spokeWidth, p.removeIslands, p.islandMin, p.priority, !!p.firm, p.netClearance ?? {}])
 const sameLine = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((p, i) => near(p, b[i]))
-/** Einträge ohne Gegenstück auf der anderen Seite */
-function lone<T>(a: T[] = [], b: T[] = [], eq: (x: T, y: T) => boolean): [here: T[], there: T[]] {
-  if (a === b) return [[], []]
-  const rest = [...b], here = a.filter(x => { const i = rest.findIndex(y => eq(x, y)); if (i >= 0) rest.splice(i, 1); return i < 0 }); return [here, rest]
+/** Einträge ohne Gegenstück auf der anderen Seite, dazu die gefundenen Paare */
+function lone<T>(a: T[] = [], b: T[] = [], eq: (x: T, y: T) => boolean): [here: T[], there: T[], pairs: [T, T][]] {
+  if (a === b) return [[], [], []]
+  const rest = [...b], pairs: [T, T][] = [], here = a.filter(x => { const i = rest.findIndex(y => eq(x, y)); if (i >= 0) pairs.push([x, rest.splice(i, 1)[0]]); return i < 0 }); return [here, rest, pairs]
 }
 /**
  * Alles, was sameLayout nicht vergleicht und was beim Holen des Stands aus EasyEDA verloren ginge: Bauteile, Umriss, Flächen, Sperrbereiche,
- * Texte, Zeichnungen und Netze an den Pads. a = hier, b = EasyEDA. skip: Flächen, die gleich übertragen werden.
+ * Texte, Zeichnungen, Angaben und Netze an den Bauteilen. a = hier, b = EasyEDA. skip: Flächen, die gleich übertragen werden.
+ * Die Füllungen (zones) fehlen mit Absicht: Sie folgen aus Flächen und Kupfer und ändern sich bei jedem Neufüllen.
  */
 export function otherChanges(a: Board, b: Board, skip: (p: Pour) => boolean = () => false): string[] {
   const out: string[] = [], list = (l: string[]) => l.slice(0, 6).join(', ') + (l.length > 6 ? ` und ${l.length - 6} weitere` : ''), say = (what: string, here: number, there: number) => { if (here) out.push(`${what}: ${here} ${here === 1 ? 'fehlt' : 'fehlen'} in EasyEDA`); if (there) out.push(`${what}: ${there} nur in EasyEDA`) }
@@ -112,19 +117,22 @@ export function otherChanges(a: Board, b: Board, skip: (p: Pour) => boolean = ()
     if (fresh.length) out.push(`Bauteil ${list(fresh)} fehlt in EasyEDA`)
     if (gone.length) out.push(`Bauteil ${list(gone)} nur in EasyEDA`)
     const [x, y] = lone(a.footprints.filter(f => !f.ref), b.footprints.filter(f => !f.ref), (p, q) => p === q || p.lib === q.lib && near(p.at, q.at)); say('Bauform ohne Bezeichner (Loch, Marke)', x.length, y.length)
-    const nets: string[] = [], values: string[] = []
+    const nets: string[] = [], values: string[] = [], fields: string[] = []
     for (const f of a.footprints) { const o = f.ref ? was.get(f.ref) : undefined; if (!o || o === f) continue
       if (o.value !== f.value || o.lib !== f.lib) values.push(f.ref)
+      if (fieldsOf(o) !== fieldsOf(f)) fields.push(f.ref)
       f.pads.forEach((p, i) => { const q = o.pads[i]; if (q && q.num === p.num && (a.nets[p.net] ?? '') !== (b.nets[q.net] ?? '')) nets.push(`${f.ref}.${p.num}`) }) }
     if (values.length) out.push(`Wert oder Bauform anders: ${list(values)}`)
+    if (fields.length) out.push(`Angaben am Bauteil anders (Bestellnummer, Felder, nicht bestücken): ${list(fields)}`)
     if (nets.length) out.push(`Netz am Pad anders: ${list(nets)}`)
   }
   // Löcher und Schlitze eines Bauteils wandern wie seine Sperrbereiche mit ihm
   if (a.outline !== b.outline) { const [x, y] = lone(bareOutline(a).slice(1), bareOutline(b).slice(1), sameLine); if (!sameLine(a.outline[0] ?? [], b.outline[0] ?? [])) out.push('Umriss der Platine anders'); say('Ausschnitt', x.length, y.length) }
   if (a.copperLayers.join() !== b.copperLayers.join()) out.push(`${a.copperLayers.length} Kupferlagen hier, ${b.copperLayers.length} in EasyEDA`)
-  const name = (x: Board, p: Pour) => `${p.trunk ? 'Leistungsfläche' : 'Fläche'} ${x.nets[p.net] || 'ohne Netz'} auf ${p.layer}`, [p, q] = lone(a.pours, b.pours, (x, y) => x === y || x.layer === y.layer && (a.nets[x.net] ?? '') === (b.nets[y.net] ?? '') && sameLine(x.outline, y.outline))
+  const name = (x: Board, p: Pour) => `${p.trunk ? 'Leistungsfläche' : 'Fläche'} ${x.nets[p.net] || 'ohne Netz'} auf ${p.layer}`, [p, q, both] = lone(a.pours, b.pours, (x, y) => x === y || x.layer === y.layer && (a.nets[x.net] ?? '') === (b.nets[y.net] ?? '') && sameLine(x.outline, y.outline))
   for (const x of p) if (!skip(x)) out.push(`${name(a, x)} fehlt in EasyEDA`)
   for (const x of q) out.push(`${name(b, x)} nur in EasyEDA`)
+  for (const [x, y] of both) if (x !== y && settingsOf(x) !== settingsOf(y)) out.push(`${name(a, x)}: Einstellungen anders`)
   // Sperrbereiche eines Bauteils wandern mit ihm
   { const [x, y] = lone(a.pourCutouts?.filter(c => !c.part), b.pourCutouts?.filter(c => !c.part), (c, d) => c === d || c.layer === d.layer && sameLine(c.poly, d.poly)); say('Sperrbereich', x.length, y.length) }
   { const [x, y] = lone(a.texts, b.texts, (c, d) => c === d || c.text === d.text && c.layer === d.layer && near(c.at, d.at)); if (x.length) out.push(`Text ${list(x.map(t => `„${t.text}"`))} fehlt in EasyEDA`); if (y.length) out.push(`Text ${list(y.map(t => `„${t.text}"`))} nur in EasyEDA`) }
@@ -133,6 +141,8 @@ export function otherChanges(a: Board, b: Board, skip: (p: Pour) => boolean = ()
   return out
 }
 /** Alles, worin sich zwei Stände unterscheiden */
+/** Flächen, die hier Schraubklemmen voll anbinden, in EasyEDA aber nicht */
+export const looseTerminals = (a: Board, b: Board): string[] => lone(a.pours?.filter(p => p.solidDrill), b.pours?.filter(p => p.solidDrill), (x, y) => x.layer === y.layer && (a.nets[x.net] ?? '') === (b.nets[y.net] ?? ''))[0].map(p => `Fläche ${a.nets[p.net]} auf ${p.layer}: In EasyEDA hängen Schraubklemmen an Stegen, bei hohem Strom dort voll anbinden`)
 export const allChanges = (a: Board, b: Board): string[] => [...sameLayout(a, b), ...otherChanges(a, b)]
 /** Ist das dieselbe Platine in einem anderen Stand (und nicht die zweite im selben Projekt)? Gemessen an den gemeinsamen Bauteilen */
 export function sameBoard(a: Board, b: Board): boolean {

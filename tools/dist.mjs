@@ -3,10 +3,11 @@
 // der fertige Installer wird nach release\ im Projektordner kopiert.
 import { build, Platform } from 'electron-builder'
 import { execFileSync } from 'node:child_process'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { buildBridge } from './bruecke.mjs'
+import { fileVersion, installerInclude } from './installer-nsh.mjs'
 import { makeMcpb } from './mcpb.mjs'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
@@ -36,6 +37,9 @@ if (!existsSync(notices)) throw new Error('resources/THIRD-PARTY-NOTICES.txt feh
 const variant = process.env.BOARDLAB_DIST_VARIANT ? JSON.parse(process.env.BOARDLAB_DIST_VARIANT) : null
 const version = variant?.version ?? pkg.version
 const productName = variant?.productName ?? 'BoardLab'
+// Ohne rcedit trägt die exe die Version von Electron: Der Installer könnte nicht mehr prüfen, ob sie ersetzt wurde
+const plain = !!process.env.BOARDLAB_NO_RCEDIT
+if (plain && !variant) throw new Error('BOARDLAB_NO_RCEDIT geht nur mit einer Testvariante: BoardLab.exe bekäme keine eigene Version')
 const setup = `BoardLab-Setup-${version}.exe`
 // was nach dem Bau dort liegt, ist auch in diesem Lauf entstanden
 rmSync(join(variant?.out ?? out, setup), { force: true })
@@ -47,6 +51,10 @@ console.log(`Claude-Erweiterung: ${claude.file}, ${claude.check.tools} Werkzeuge
 const bridge = buildBridge()
 console.log(`Vermittler ${bridge.version} gebaut`)
 
+const nsh = join(variant?.out ?? out, 'boardlab-installer.nsh')
+mkdirSync(dirname(nsh), { recursive: true })
+writeFileSync(nsh, '\ufeff' + installerInclude(version))
+
 await build({
   projectDir: root,
   targets: Platform.WINDOWS.createTarget('nsis', 1 /* x64 */),
@@ -55,6 +63,7 @@ await build({
     productName,
     copyright: '© 2026 aknodebugs',
     electronVersion,
+    buildVersion: fileVersion(version),
     ...(electronDist ? { electronDist } : {}),
     ...(variant ? { extraMetadata: { name: variant.name, productName, version } } : {}),
     directories: { output: variant?.out ?? out, buildResources: join(root, 'resources') },
@@ -76,8 +85,9 @@ await build({
     ],
     asar: true,
     npmRebuild: false,
-    win: { icon: join(root, 'resources/icon.ico'), ...(process.env.BOARDLAB_NO_RCEDIT ? { signAndEditExecutable: false } : {}) },
+    win: { icon: join(root, 'resources/icon.ico'), ...(plain ? { signAndEditExecutable: false } : {}) },
     nsis: {
+      ...(plain ? {} : { include: nsh }),
       oneClick: false, perMachine: false, allowToChangeInstallationDirectory: true,
       // Der Name muss zur Update-Funktion passen (src/update/core.ts: setupName)
       artifactName: 'BoardLab-Setup-${version}.${ext}', shortcutName: productName,
@@ -89,6 +99,9 @@ await build({
 })
 
 if (!existsSync(join(variant?.out ?? out, setup))) throw new Error('Der Bau hat keinen Installer geliefert: ' + setup)
+const exe = join(variant?.out ?? out, 'win-unpacked', productName + '.exe')
+const stamp = execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item -LiteralPath '${exe.replace(/'/g, "''")}').VersionInfo.FileVersion`], { encoding: 'utf8' }).trim()
+if (!plain && stamp !== fileVersion(version)) throw new Error(`${productName}.exe trägt die Dateiversion ${stamp || '(keine)'} statt ${fileVersion(version)}`)
 if (variant) { console.log('Testvariante: ' + join(variant.out, setup)); process.exit(0) }
 const release = join(root, 'release')
 mkdirSync(release, { recursive: true })

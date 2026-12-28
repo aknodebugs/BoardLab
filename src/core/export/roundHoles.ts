@@ -28,6 +28,8 @@ export function roundCutsAsHoles(b: Board): Board {
   const cuts = roundCuts(b); if (!cuts.length) return b
   const add = new Map<number, Pad[]>(), free: Pad[] = []
   for (const c of cuts) {
+    // Ist das Loch schon als Bohrung da, stünde es sonst zweimal in der Datei
+    if (b.footprints.some(f => f.pads.some(p => p.type === 'np_thru' && p.drill && Math.abs(p.drill.d - c.d) < 0.02 && Math.abs((p.drill.w ?? p.drill.d) - c.d) < 0.02 && Math.hypot(p.at.x - c.at.x, p.at.y - c.at.y) < 0.01))) continue
     const pad: Pad = { num: '', type: 'np_thru', shape: 'circle', at: c.at, local: c.at, rot: 0, size: { x: c.d, y: c.d }, rratio: 0, drill: { d: c.d }, layers: [], net: 0 }
     const near = (p: Vec2) => Math.hypot(p.x - c.at.x, p.y - c.at.y) < 0.01
     const fi = b.footprints.findIndex(f => f.graphics.some(g => g.layer === 'Edge.Cuts' && (g.shape.t === 'circle' ? near(g.shape.c) : g.shape.t === 'poly' && near(roundLoop(g.shape.pts)?.at ?? { x: Infinity, y: 0 }))))

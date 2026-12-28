@@ -4,6 +4,7 @@ import { BLOCKS } from '../src/core/schematic/blocks'
 import { IO_BLOCKS } from '../src/core/design/io'
 import { MODULE_BLOCKS } from '../src/core/design/modules'
 import { capOf, checkNumber, dielOfMpn, faradOfMpn, henryOfMpn, sameMeaning } from '../src/core/export/partNumber'
+import { positions } from '../src/core/export/jlc'
 
 let failed = 0
 const ok = (c: boolean, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
@@ -53,6 +54,8 @@ for (const [want, ref, value, lib, code] of [['falsch', 'R1', 'CL10C180JB8NNNC',
   ok(st(ref, value, lib, code) === want, `${ref} mit dem Wert ${value} und ${code}: ${want} – ist ${st(ref, value, lib, code)}`)
 for (const [ref, a, b, want] of [['R1', '10k 250mW', '10k 100mW', false], ['R1', '10k 250mW', '10k 1/4W', true], ['R1', '10k 0,25 W', '10k 250mW', true], ['R1', '10k 100mW', '10k', false], ['C1', '100n 1kV', '100n 1000V', true], ['C1', '1µF 500mV', '1µF 50V', false]] as const)
   ok(sameMeaning(ref, a, b) === want, `${ref}: „${a}" und „${b}" ${want ? 'sind dasselbe Teil' : 'sind verschiedene Teile'}`)
+for (const [a, b, n] of [['100p 1kV', '100p 1000V X7R', 1], ['100n 50V', '100n 25V', 2], ['100n 0.5kV', '100n 500V X7R', 1]] as const)
+  ok(positions([a, b].map((value, i) => ({ ref: 'C' + (i + 1), value, fp: 'C', lcsc: 'C1', mpn: '' }))).length === n, `„${a}" und „${b}" unter einer Nummer: ${n === 1 ? 'eine Zeile' : 'zwei Zeilen'}`)
 // Kemet: Ziffer hinter der Toleranz = Spannung (4 = 16 V, 5 = 50 V), Buchstabe danach = Dielektrikum (R = X7R, G = C0G), nach dem Bestellschlüssel des Herstellers
 ok(capOf('C0603C104K5RAC7867').volts === 50 && capOf('C0805C106K8PACTU').volts === 10 && dielOfMpn('C0603C104K5RAC7867') === 'X7R' && dielOfMpn('C0603C101J5GACTU') === 'C0G' && dielOfMpn('C0805C106K8PACTU') === 'X5R', 'Kemet: Spannung und Dielektrikum aus der Nummer')
 console.log(failed ? `\n${failed} FEHLER` : '\nBestellnummern: alles in Ordnung'); process.exit(failed ? 1 : 0)

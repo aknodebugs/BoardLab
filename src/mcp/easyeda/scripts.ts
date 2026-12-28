@@ -207,7 +207,7 @@ if (A.pours?.length) out.poured = await flood(A.pours);
 if (A.route) {
   const r = A.route, job = await eda.pcb_Document.startAutoRouting({ optimization: EPCB_AutoRoutingOptimization.ULTRA_FAST, existingPrimitiveMode: r.keep ? EPCB_AutoRoutingExistingPrimitiveMode.KEEP : EPCB_AutoRoutingExistingPrimitiveMode.REMOVE, engineConfig: r.config });
   if (!job?.jobId) throw new Error('Der Autorouter von EasyEDA ist nicht angelaufen. Umriss, Teile und Flächen sind gesetzt, aber noch nicht gespeichert.');
-  let s; const t0 = Date.now(); while (Date.now() - t0 < A.routeMs) { await pause(400); s = await eda.pcb_Document.getAutoJobStatus(job.jobId); if (!/run|pend|queue|wait/i.test(s.state ?? '')) break; }
+  let s; const t0 = Date.now(); while (Date.now() - t0 < A.routeMs) { await pause(400); s = await eda.pcb_Document.getAutoJobStatus(job.jobId); if (!/run|pend|queue|wait/i.test(s?.state ?? '')) break; }
   if (/run|pend|queue|wait/i.test(s?.state ?? 'run')) { await eda.pcb_Document.cancelAutoJob(job.jobId); s = { ...s, state: 'abgebrochen' }; }
   out.routing = { state: s?.state ?? 'unbekannt', seconds: Math.round((Date.now() - t0) / 100) / 10, ...(s?.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };
 }

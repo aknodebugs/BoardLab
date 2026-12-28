@@ -61,6 +61,13 @@ console.log('Platine: Löschen und Übertragen')
   const f = pcb(); await run(BOARD, f.eda, { pours: [{ net: 'GND', layer: 2, poly: [0, 0, 'L', 10, 0, 10, 10, 0, 0] }] }); ok(f.pours.list.map(x => x.raw.PourName).join() === 'Kühlfläche,GND 2', 'eine eigene Fläche des Nutzers im selben Netz bleibt')
 }
 
+console.log('Platine: Autorouter ohne Auskunft')
+{
+  const p = pcb(); let stopped = 0; Object.assign(p.eda.pcb_Document, { startAutoRouting: async () => ({ jobId: 'j' }), getAutoJobStatus: async () => undefined, cancelAutoJob: async () => { stopped++ } })
+  const r = await run(BOARD, p.eda, { route: { keep: true, config: {} }, routeMs: 900 }) as { routing: { state: string } }
+  ok(r.routing.state === 'abgebrochen' && stopped === 1 && p.saves() === 1, 'EasyEDA nennt keinen Stand: abgebrochen gemeldet, der Rest ist gespeichert')
+}
+
 console.log('Schaltplan: erst prüfen, dann löschen')
 {
   let s = sch({ codes: ['C7'] }); ok(/C99.*Nichts geändert/.test(await fail(run(SCHEMATIC, s.eda, { remove: ['R1'], parts: [{ ref: 'R2', lcsc: 'C99' }] }))) && s.refs() === 'R1,U1' && s.wires.log.length === 0, 'unbekannte Teilenummer: Auch das Entfernen findet nicht statt')

@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, mil, movedParts, otherChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
+import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, looseTerminals, mil, movedParts, otherChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
 import { askStock, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
@@ -263,17 +263,19 @@ class Wechsel {
       for (const q of cu ? b.pours ?? [] : []) { const layer = q.layer === 'F.Cu' ? 1 : q.layer === 'B.Cu' ? 2 : st.inner[Number(/^In(\d+)/.exec(q.layer)?.[1] ?? 0) - 1], net = b.nets[q.net]; if (q.net && net && !q.trunk && q.outline.length > 2 && layer && !has.has(`${net} ${layer}`)) { sent.add(q); pours.push({ net, layer, poly: polyFor(q.outline) }) } }
       // Danach gilt der Stand aus EasyEDA: Was dort nicht ankommt, wäre in BoardLab weg. Leistungsflächen legt das Verlegen selbst an, sie stehen nur in der Antwort
       const trunks = (b.pours ?? []).filter(q => q.trunk && !p.shown.pours?.includes(q)), lost = [...otherChanges(b, p.shown, q => sent.has(q) || !!q.trunk), ...(what.includes('placement') ? [] : sameLayout(b, p.shown, true, false)), ...(cu ? [] : sameLayout(b, p.shown, false, true))]
-      if (lost.length && !a.discard) throw new Error(`Nichts übertragen. Diese Änderungen aus BoardLab kämen nicht mit und wären danach hier weg: ${lost.slice(0, 6).join('; ')}${lost.length > 6 ? ` und ${lost.length - 6} weitere` : ''}. Umriss, Löcher, Sperrflächen und Texte mit easyeda_board anlegen, Teile und Netze mit easyeda_schematic. Oder, wenn der Nutzer darauf verzichtet, easyeda_push mit discard true.`)
+      if (lost.length && !a.discard) throw new Error(`Nichts übertragen. Diese Änderungen aus BoardLab kämen nicht mit und wären danach hier weg: ${lost.slice(0, 6).join('; ')}${lost.length > 6 ? ` und ${lost.length - 6} weitere` : ''}. Umriss, Löcher, Sperrflächen und Texte mit easyeda_board anlegen, Teile und Netze mit easyeda_schematic, Angaben an Teilen und Einstellungen von Flächen in EasyEDA selbst. Oder, wenn der Nutzer darauf verzichtet, easyeda_push mit discard true.`)
+      const bad = cu ? runDrc(b).violations.filter(v => v.severity === 'error') : []
       if (!moved.parts.length && (!cu || !sameLayout(p.base, b, false).length) && !pours.length) return { transferred: false, note: 'BoardLab und EasyEDA stimmen schon überein.', ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}) }
       const saved = backup(m.path)
       const r = await e.invoke<{ place: { moved: number; missing: string[]; locked: string[] }; removed: number; created: number; kept?: Kept; tracks: number; vias: number }>(id, PUSH, { board: m.board, parts: moved.parts, copper: !!cu, lines: cu?.lines ?? [], vias: cu?.vias ?? [], pours }, 170_000)
       const state = await settled(m.path), back = loadBoardFile(m.path, m.board), diff = sameLayout(b, back, what.includes('placement'), what.includes('copper'))
-      const skipped = [...cu?.skipped ?? [], ...(cu ? trunks.map(q => `Leistungsfläche ${b.nets[q.net]} auf ${q.layer}: In EasyEDA liegt nur die Leiterbahn, bei hohem Strom dort breiter machen oder eine Fläche anlegen`) : [])]
+      const skipped = [...cu?.skipped ?? [], ...(cu ? trunks.map(q => `Leistungsfläche ${b.nets[q.net]} auf ${q.layer}: In EasyEDA liegt nur die Leiterbahn, bei hohem Strom dort breiter machen oder eine Fläche anlegen`) : []), ...(cu ? looseTerminals(b, p.shown) : [])]
       this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}) }; this.loaded = { docs: this.s.docs, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; m.state = state; this.remember()
       return {
         transferred: true, moved: r.place.moved, ...(cu ? { tracks: r.tracks, vias: r.vias } : {}), ...(pours.length ? { pours: pours.length } : {}), ...(r.place.locked.length ? { locked_in_easyeda: r.place.locked } : {}), ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}),
         ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(skipped.length ? { not_transferred: [...new Set(skipped)] } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}), ...(lost.length ? { discarded: lost.slice(0, 20) } : {}), ...(diff.length ? { differs: diff.slice(0, 10) } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(saved ? { backup: saved } : {}),
-        next: 'easyeda_check prüft den neuen Stand auch mit den Regeln von EasyEDA.'
+        ...(bad.length ? { rule_errors: { total: bad.length, examples: bad.slice(0, 5).map(v => v.text) } } : {}),
+        next: bad.length ? `Die Regelprüfung meldet im übertragenen Stand ${bad.length} Fehler (rule_errors): beheben und erneut übertragen.` : 'easyeda_check prüft den neuen Stand auch mit den Regeln von EasyEDA.'
       }
     })
   }
