@@ -194,12 +194,15 @@ Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benu
 
 #### EasyEDA Pro und BoardLab im Wechsel
 
-Ist EasyEDA Pro installiert, arbeitet die KI in beiden Programmen: Sie legt die Platine in EasyEDA an, prüft sie in BoardLab, bessert in EasyEDA nach und prüft wieder. Schreib zum Beispiel: „Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn in BoardLab und bessere nach, bis beide keine Fehler melden." Ein zweiter Eintrag ist nicht nötig. Erprobt mit EasyEDA Pro 4.1.128 unter Windows, neuere Versionen benutzt BoardLab genauso. Gesucht wird in den üblichen Programmordnern, auf den anderen Laufwerken des Rechners und unter den installierten Programmen.
+Ist EasyEDA Pro installiert, entsteht und ändert sich die Platine dort. BoardLab prüft sie und sagt, was wo zu ändern ist. Du schreibst nur in deinem KI-Programm, zum Beispiel: „Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn mit BoardLab und bessere nach, bis beide keine Fehler melden." Ein zweiter Eintrag ist nicht nötig. Erprobt mit EasyEDA Pro 4.1.128 unter Windows, neuere Versionen benutzt BoardLab genauso. Gesucht wird in den üblichen Programmordnern, auf den anderen Laufwerken des Rechners und unter den installierten Programmen.
 
-- Jede Runde nennt, was behoben, neu und noch offen ist. „Nicht geprüft" zählt nie als fertig.
-- Vor jeder Änderung legt BoardLab eine Sicherung des EasyEDA-Projekts an (Ordner `.boardlab\easyeda` in deinem Benutzerordner). Hast du dort inzwischen selbst gearbeitet, überträgt es nichts und sagt es.
-- Übertragen werden Lage der Teile, Leiterbahnen, Vias und neue Kupferflächen. Umriss, Löcher, Texte und neue Teile legt die KI in EasyEDA an. Bevor etwas davon verloren ginge, hält sie an und nennt es.
-- In EasyEDA **gesperrte** Leiterbahnen und Vias bleiben beim Neuverlegen stehen.
+- **EasyEDA verlegt** mit seinem eigenen Autorouter in der gründlichen Stufe. BoardLab bindet dort danach Masse über Vias an die Kupferfläche an und macht Versorgungsleitungen breiter, wo Platz ist.
+- **Einzelne Stellen** bessert die KI in EasyEDA nach: eine Bahn, ein Via oder ein Stück entfernen. Schräge Bahnen und alles, was die Regelprüfung verletzt, lehnt BoardLab vorher ab.
+- **Dauer:** Kleine Platinen sind in Sekunden verlegt, eine mit Funkmodul und USB in ein bis zwei Minuten. Dicht belegte mit vielen schnellen Paaren können weit über eine Viertelstunde brauchen. Die KI meldet den Fortschritt und kann abbrechen.
+- **BoardLab ändert nichts selbst,** solange ein EasyEDA-Projekt offen ist. Soll BoardLab doch einmal anordnen oder verlegen, sag es ausdrücklich: „Lass BoardLab verlegen." Übertragen werden dann Lage der Teile, Leiterbahnen, Vias und neue Kupferflächen.
+- Jede Runde nennt, was behoben, neu und noch offen ist, und zu jedem Befund die passende Änderung in EasyEDA. „Nicht geprüft" zählt nie als fertig.
+- Vor jeder Änderung legt BoardLab eine Sicherung des EasyEDA-Projekts an (Ordner `.boardlab\easyeda` in deinem Benutzerordner).
+- In EasyEDA **gesperrte** Leiterbahnen und Vias bleiben stehen.
 - Große Schaltpläne entstehen in mehreren Schritten: Nach etwa 40 Sekunden meldet BoardLab den Zwischenstand, die KI setzt dort fort.
 - Auf Wunsch fragt die KI Bestand und Preis der Teile bei JLCPCB ab. Gesendet werden nur die LCSC-Nummern. Bestellt wird nichts.
 - Es muss ein Projekt im Ordnerformat sein (`.eprj3`). Pinbelegungen vor der Fertigung mit dem Datenblatt vergleichen.

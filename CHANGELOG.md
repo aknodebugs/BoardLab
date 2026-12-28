@@ -3,6 +3,20 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.16.0
+
+### Neu
+- **EasyEDA setzt um, BoardLab prüft:** Arbeitest du mit Claude oder einem anderen KI-Programm an einem EasyEDA-Projekt, entsteht und ändert sich die Platine jetzt nur noch in EasyEDA. BoardLab liest sie, prüft sie und nennt zu jedem Befund die passende Änderung dort. BoardLabs eigenes Anordnen und Verlegen gibt es für solche Projekte nur, wenn du es ausdrücklich verlangst. Reine BoardLab-Projekte arbeiten wie bisher.
+- **Einzelne Leiterbahnen und Vias in EasyEDA:** Die KI bessert eine Stelle nach, ohne alles neu zu verlegen. Schräge Bahnen, Kurzschlüsse und zu kleine Abstände lehnt BoardLab ab, bevor etwas gezeichnet wird.
+
+### Verbessert
+- **Verlegen in EasyEDA:** EasyEDAs Autorouter läuft in der gründlichen Stufe, schnelle Paare kommen zuerst. Masse wird über Vias an die Kupferfläche angebunden, Versorgungsleitungen werden breiter, wo Platz ist. Bleibt etwas offen, wird es bis zu zweimal nachverlegt. Dicht belegte Platinen mit vielen schnellen Paaren können sehr lange dauern; der Fortschritt steht in der Antwort.
+- **Schaltplan in EasyEDA:** Netznamen verdecken die Pinnummern nicht mehr.
+
+### Behoben
+- Ein Komparator mit offenem Ausgang (LM393, LM339) am Gate eines MOSFET: BoardLab rechnet mit der Spannung aus dem Widerstandsteiler statt mit der vollen Versorgung.
+- Nach dem Speichern verlangte das Übertragen nach EasyEDA grundlos eine neue Prüfung.
+
 ## 0.15.2
 
 ### Neu

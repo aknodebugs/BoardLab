@@ -92,6 +92,9 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
   // Gatetreiber an 12 V mit Ableitwiderstand nach Masse und Messwiderstand in der Source: Der Controller an 3,3 V hängt nur an GND mit und zählt nicht
   const drv = build(['+12V', 'GND', 'G', 'S', 'OUT', '+3V3', 'PWM'], [['Q1', 'AO3400', { 1: 'G', 2: 'S', 3: 'OUT' }, { lib: SOT }], ['R1', '10k', { 1: 'G', 2: 'GND' }], ['R2', '10m', { 1: 'S', 2: 'GND' }], ['U1', 'TC4427', { 6: '+12V', 3: 'GND', 7: 'G', 2: 'PWM' }], ['U2', 'STM32G030', { 1: '+3V3', 2: 'GND', 3: 'PWM' }]])
   ok(near(is(drv, 'derate-vgs', 'warn', 'AO3400 (±12 V) am 12-V-Gatetreiber')?.value, 12), 'Gate-Spannung = Versorgung des Treibers')
+  const cmp = (rdn?: string) => build(['+12V', 'GND', 'G', 'OUT', 'IN', 'REF'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['R1', '10k', { 1: '+12V', 2: 'G' }], ...(rdn ? [['R2', rdn, { 1: 'G', 2: 'GND' }] as PartDef] : []), ['U1', 'LM393', { 1: 'G', 2: 'IN', 3: 'REF', 4: 'GND', 8: '+12V' }]])
+  ok(near(is(cmp('10k'), 'derate-vgs', 'ok', 'LM393 mit offenem Ausgang, Teiler 10k/10k')?.value, 6), 'Gate-Spannung aus dem Teiler: 6 V, nicht die Versorgung')
+  ok(near(is(cmp(), 'derate-vgs', 'warn', 'LM393 nur mit Pull-up')?.value, 12), 'ohne Teiler liegt die volle Schiene am Gate')
   // P-Kanal-Schalter an 24 V: Gate über R2 und NPN nach Masse, R1 = 100k Gate–Source
   const high = (v: string, mpn: string, r2: string, zen?: string) => build([v, 'OUT', 'GND', 'G', 'K', 'B'], [['Q1', mpn, { 1: 'G', 2: v, 3: 'OUT' }, { lib: SOT }], ['R1', '100k', { 1: v, 2: 'G' }], ['R2', r2, { 1: 'G', 2: 'K' }], ['Q2', 'MMBT3904', { 1: 'B', 2: 'GND', 3: 'K' }, { lib: SOT }], ...(zen ? [['D1', zen, { 1: v, 2: 'G' }] as PartDef] : [])])
   const g = is(high('+24V', 'AO3401', '1k'), 'derate-vgs', 'error', 'AO3401 (±12 V) an 24 V, Gate voll nach Masse', 'Q1')

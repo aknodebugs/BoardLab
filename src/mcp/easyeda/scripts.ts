@@ -152,8 +152,9 @@ for (const [net, list] of Object.entries(out.left_parts.length ? {} : A.nets ?? 
     if (out.connected && late()) { out.left_pins++; continue; }
     await go(p.page);
     const stuck = has && shared(s, q, p.id); if (stuck) { out.problems.push(id + ': hängt mit anderen Pins an einer Leitung „' + stuck.net + '". In EasyEDA umhängen.'); continue; }
+    // Der Netzname beginnt in der Mitte der Leitung und läuft nach rechts bzw. oben. Links und unten am Teil liefe er sonst auf die Pinnummer: dort die Leitung so lang, dass er davor endet
     // Der neue Platz muss feststehen, bevor die alte Leitung weg ist
-    const old = has ? wiresAt(s, q) : [], [dx, dy] = dir(q.rot), free = [STUB, 15, 10, 30, 5].map(len => [q.x, q.y, q.x + dx * len, q.y + dy * len]).filter(z => !s.wires.some(w => !old.includes(w) && w.segs.some(t => cross(z, t))) && !s.parts.some(o => o.pins.some(t => t !== q && on(t.x, t.y, z))));
+    const old = has ? wiresAt(s, q) : [], [dx, dy] = dir(q.rot), room = dx < 0 || dy < 0 ? Math.min(80, Math.ceil((10 * net.length + Math.max(0, 9 * q.num.length - 20) + 2) / 5) * 5) : 0, free = [Math.max(STUB, room), STUB, 15, 10, 30, 5].map(len => [q.x, q.y, q.x + dx * len, q.y + dy * len]).filter(z => !s.wires.some(w => !old.includes(w) && w.segs.some(t => cross(z, t))) && !s.parts.some(o => o.pins.some(t => t !== q && on(t.x, t.y, z))));
     if (!free.length) { out.problems.push(id + ': kein freier Platz für die Leitung. Teil in EasyEDA verschieben.' + (has ? ' Der Pin hängt weiter an „' + has.net + '".' : '')); continue; }
     if (has) await cut(s, q, p.id);
     let w = null, z; for (z of free) { w = await eda.sch_PrimitiveWire.create(z, net); if (w) break; }
@@ -183,7 +184,7 @@ export const LAYERS = PCB + String.raw`
 if (!(await eda.pcb_Layer.setTheNumberOfCopperLayers(A.n))) throw new Error('Die Lagenzahl ließ sich nicht ändern.');
 await pause(300); await eda.pcb_Document.save(); return true;`
 
-/** Platine einrichten: Schaltplan übernehmen, Umriss, Teile setzen, Flächen, verlegen */
+/** Platine einrichten: Schaltplan übernehmen, Umriss, Teile setzen, Flächen */
 export const BOARD = PCB + String.raw`
 const out = {};
 const nets = A.clear === true ? null : A.clear;
@@ -204,13 +205,6 @@ if (A.texts) { const key = t => [t[0], t[1], Math.round(t[2] / 4), Math.round(t[
   for (const [t, x, y, h, back, rot] of A.texts) if (!(await eda.pcb_PrimitiveString.create(back ? 4 : 3, x - ox, y - oy, t, 'default', h, Math.max(6, h * 0.15), 5, rot, false, 0, back, false))) throw new Error('Der Text „' + t + '" ließ sich nicht anlegen.'); }
 if (A.pours?.length) out.poured = await flood(A.pours);
 });
-if (A.route) {
-  const r = A.route, job = await eda.pcb_Document.startAutoRouting({ optimization: EPCB_AutoRoutingOptimization.ULTRA_FAST, existingPrimitiveMode: r.keep ? EPCB_AutoRoutingExistingPrimitiveMode.KEEP : EPCB_AutoRoutingExistingPrimitiveMode.REMOVE, engineConfig: r.config });
-  if (!job?.jobId) throw new Error('Der Autorouter von EasyEDA ist nicht angelaufen. Umriss, Teile und Flächen sind gesetzt, aber noch nicht gespeichert.');
-  let s; const t0 = Date.now(); while (Date.now() - t0 < A.routeMs) { await pause(400); s = await eda.pcb_Document.getAutoJobStatus(job.jobId); if (!/run|pend|queue|wait/i.test(s?.state ?? '')) break; }
-  if (/run|pend|queue|wait/i.test(s?.state ?? 'run')) { await eda.pcb_Document.cancelAutoJob(job.jobId); s = { ...s, state: 'abgebrochen' }; }
-  out.routing = { state: s?.state ?? 'unbekannt', seconds: Math.round((Date.now() - t0) / 100) / 10, ...(s?.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };
-}
 out.rebuilt = await rebuild(); await eda.pcb_Document.save(); return { ...out, ...(await state()) };`
 
 /** Anordnung, Leiterbahnen, Vias und Flächen von BoardLab übernehmen. Alles in einem Rückgängig-Schritt. */
@@ -224,6 +218,44 @@ const r = await asOne(async () => {
   return { place, removed: w?.n ?? 0, created: made, ...(w && Object.keys(w.kept).length ? { kept: w.kept } : {}) }; });
 r.rebuilt = await rebuild(); if (!(await eda.pcb_Document.save())) throw new Error('EasyEDA hat nicht gespeichert.');
 const s = await state(); return { ...r, tracks: s.tracks, vias: s.vias };`
+
+/** Einzelne Bahnen und Vias entfernen (cut) und zeichnen, sonst bleibt alles stehen. Gesperrtes wird nicht entfernt, sondern genannt. */
+export const DRAW = PCB + String.raw`
+const near = (a, b) => Math.abs(a - b) < 0.4;
+const r = await asOne(async () => {
+  let cut = 0, made = 0, locked = 0; const ends = t => [g(t, 'StartX') + ox, g(t, 'StartY') + oy, g(t, 'EndX') + ox, g(t, 'EndY') + oy];
+  const all = await copper(eda.pcb_PrimitiveLine), holes = await eda.pcb_PrimitiveVia.getAll(), drop = async (api, l) => { const ids = [...new Set(l.filter(t => why(t) ? (locked++, false) : true).map(t => g(t, 'PrimitiveId')))]; if (ids.length) { await api.delete(ids); cut += ids.length; } };
+  await drop(eda.pcb_PrimitiveLine, all.filter(t => A.cut.lines.some(c => g(t, 'Net') === c[0] && g(t, 'Layer') === c[1] && (e => near(e[0], c[2]) && near(e[1], c[3]) && near(e[2], c[4]) && near(e[3], c[5]) || near(e[0], c[4]) && near(e[1], c[5]) && near(e[2], c[2]) && near(e[3], c[3]))(ends(t)))));
+  await drop(eda.pcb_PrimitiveVia, holes.filter(t => A.cut.vias.some(c => g(t, 'Net') === c[0] && near(g(t, 'X') + ox, c[1]) && near(g(t, 'Y') + oy, c[2]))));
+  if (locked) throw new Error(locked + ' der betroffenen Leiterbahnen oder Vias sind in EasyEDA gesperrt oder gehören zu einem Bauteil. Nichts geändert.');
+  for (const t of A.lines) { if (!(await eda.pcb_PrimitiveLine.create(t[0], t[1], t[2] - ox, t[3] - oy, t[4] - ox, t[5] - oy, t[6], false))) throw new Error('Eine Leiterbahn von ' + t[0] + ' ließ sich nicht anlegen.'); made++; }
+  for (const v of A.vias) { if (!(await eda.pcb_PrimitiveVia.create(v[0], v[1] - ox, v[2] - oy, v[4], v[3]))) throw new Error('Ein Via von ' + v[0] + ' ließ sich nicht anlegen.'); made++; }
+  return { cut, made }; });
+await rebuild(); if (!(await eda.pcb_Document.save())) throw new Error('EasyEDA hat nicht gespeichert.');
+const s = await state(); return { ...r, tracks: s.tracks, vias: s.vias };`
+
+/**
+ * Autorouter von EasyEDA starten (A.start) oder auf den laufenden Auftrag warten (A.job), höchstens A.wait ms. Benutzt wird die gründliche
+ * Stufe: Die schnelle (ULTRA_FAST) legte an Steckern mit engem Raster Kurzschlüsse. Paare kennt der Router nur, wenn sie in EasyEDA angemeldet sind.
+ */
+export const ROUTE = PCB + String.raw`
+const busy = s => /run|pend|queue|wait/i.test(s?.state ?? ''); let job = A.job;
+if (A.start) {
+  const have = await eda.pcb_Drc.getAllDifferentialPairs(), known = new Set((Array.isArray(have) ? have : []).flatMap(p => [p.positiveNet, p.negativeNet]));
+  for (const [p, n] of A.start.pairs) if (!known.has(p) && !known.has(n) && !(await eda.pcb_Drc.createDifferentialPair(p + '_' + n, p, n))) throw new Error('Das Paar ' + p + '/' + n + ' ließ sich in EasyEDA nicht anmelden.');
+  for (const [p, n] of A.start.drop ?? []) await eda.pcb_Drc.deleteDifferentialPair(p + '_' + n).catch(() => false);
+  const run = () => eda.pcb_Document.startAutoRouting({ optimization: EPCB_AutoRoutingOptimization.COMPLETION, existingPrimitiveMode: EPCB_AutoRoutingExistingPrimitiveMode.KEEP, ...(A.start.ignore.length ? { ignoreNets: A.start.ignore } : {}) });
+  // Direkt nach dem Öffnen oder Zeichnen lehnt EasyEDA den ersten Versuch manchmal ab
+  let r, err; for (let i = 0; i < 3 && !r?.jobId; i++) { if (i) await pause(1500); try { r = await run(); } catch (e) { err = e; } }
+  if (!r?.jobId) throw new Error('Der Autorouter von EasyEDA ist nicht angelaufen' + (err?.message ? ' (' + String(err.message).slice(0, 160) + ')' : '') + '. Vielleicht rechnet in EasyEDA schon einer. Umriss, Teile und Flächen sind gesetzt und gespeichert.');
+  job = r.jobId;
+}
+if (A.stop) { await eda.pcb_Document.cancelAutoJob(job); return { job, state: 'abgebrochen' }; }
+let s; const t0 = Date.now(); do { s = await eda.pcb_Document.getAutoJobStatus(job).catch(() => undefined); if (!s || !busy(s)) break; await pause(400); } while (Date.now() - t0 < A.wait);
+if (!s) return { job, state: 'unbekannt' };
+if (busy(s)) return { job, state: 'läuft', progress: s.progress ?? 0 };
+await rebuild(); await eda.pcb_Document.save();
+return { job, state: s.state, ...(s.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };`
 
 /** Alles speichern und beide Prüfungen von EasyEDA laufen lassen */
 export const CHECK = SCH + String.raw`

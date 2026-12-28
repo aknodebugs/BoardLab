@@ -3,7 +3,7 @@
 import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { BOARD, PUSH, SCHEMATIC } from '../src/mcp/easyeda/scripts'
+import { BOARD, DRAW, PUSH, ROUTE, SCHEMATIC } from '../src/mcp/easyeda/scripts'
 import { Easy } from '../src/mcp/easyeda/link'
 
 let failed = 0
@@ -15,7 +15,7 @@ const item = (o: O) => { const x: O = { PrimitiveId: 'p' + ++seq, ...o }; return
 const id = (x: O) => (x as unknown as { getState_PrimitiveId(): string }).getState_PrimitiveId()
 /** Vorrat einer Objektart; create baut aus den Argumenten ein Objekt */
 const store = (first: ReturnType<typeof item>[], create: (...a: never[]) => O | null) => { const s = { list: first, log: [] as string[], getAll: async () => [...s.list], getAllPrimitiveId: async () => s.list.map(id), delete: async (i: string | string[]) => { s.log.push('delete'); s.list = s.list.filter(x => ![i].flat().includes(id(x))); return true }, create: async (...a: never[]) => { s.log.push('create'); const o = create(...a); if (!o) return undefined; const x = item(o); s.list.push(x); return x } }; return s }
-const run = async (code: string, eda: O, args: O): Promise<O> => await (new (Object.getPrototypeOf(async () => undefined).constructor as FunctionConstructor)('eda', '__CLI__', 'EPCB_AutoRoutingOptimization', 'EPCB_AutoRoutingExistingPrimitiveMode', code) as unknown as (...a: unknown[]) => Promise<O>)(eda, { args }, {}, {})
+const run = async (code: string, eda: O, args: O): Promise<O> => await (new (Object.getPrototypeOf(async () => undefined).constructor as FunctionConstructor)('eda', '__CLI__', 'EPCB_AutoRoutingOptimization', 'EPCB_AutoRoutingExistingPrimitiveMode', code) as unknown as (...a: unknown[]) => Promise<O>)(eda, { args }, { COMPLETION: 'gründlich' }, { KEEP: 'keep' })
 const fail = async (p: Promise<unknown>) => { try { await p; return '' } catch (e) { return (e as Error).message } }
 
 const board = { name: 'Board1', pcb: { uuid: 'pcb' }, schematic: { uuid: 'sch' } }
@@ -61,11 +61,28 @@ console.log('Platine: Löschen und Übertragen')
   const f = pcb(); await run(BOARD, f.eda, { pours: [{ net: 'GND', layer: 2, poly: [0, 0, 'L', 10, 0, 10, 10, 0, 0] }] }); ok(f.pours.list.map(x => x.raw.PourName).join() === 'Kühlfläche,GND 2', 'eine eigene Fläche des Nutzers im selben Netz bleibt')
 }
 
-console.log('Platine: Autorouter ohne Auskunft')
+console.log('Platine: einzelne Bahnen und Vias')
 {
-  const p = pcb(); let stopped = 0; Object.assign(p.eda.pcb_Document, { startAutoRouting: async () => ({ jobId: 'j' }), getAutoJobStatus: async () => undefined, cancelAutoJob: async () => { stopped++ } })
-  const r = await run(BOARD, p.eda, { route: { keep: true, config: {} }, routeMs: 900 }) as { routing: { state: string } }
-  ok(r.routing.state === 'abgebrochen' && stopped === 1 && p.saves() === 1, 'EasyEDA nennt keinen Stand: abgebrochen gemeldet, der Rest ist gespeichert')
+  const p = pcb(), none = { lines: [], vias: [] }, r = await run(DRAW, p.eda, { cut: { lines: [['A', 1, 100, 0, 0, 0, 10]], vias: [['A', 10, 0, 24, 12]] }, lines: [['A', 1, 0, 9, 50, 9, 10]], vias: [['A', 60, 0, 24, 12]] }) as { cut: number; made: number }
+  ok(r.cut === 2 && r.made === 2 && p.lines.list.length === 2 && p.vias.list.length === 4 && p.groups.join() === 'auf,fest' && p.saves() === 1, 'die genannte Bahn (auch verkehrt herum) und das Via weg, Neues da, ein Rückgängig-Schritt')
+  const q = pcb(); ok(/gesperrt/.test(await fail(run(DRAW, q.eda, { cut: { lines: [['A', 1, 0, 0, 100, 0, 10], ['A', 1, 0, 50, 100, 50, 10]], vias: [] }, lines: [], vias: [] }))) && q.lines.list.length === 2 && q.saves() === 0, 'Gesperrtes: nichts geändert, auch das Freie nicht')
+  const v = pcb({ failVia: true }); ok(/Via von A/.test(await fail(run(DRAW, v.eda, { cut: none, lines: [['A', 1, 0, 9, 50, 9, 10]], vias: [['A', 60, 0, 24, 12]] }))) && v.lines.list.length === 2 && v.saves() === 0, 'schlägt es mittendrin fehl, ist alles wie vorher')
+}
+
+console.log('Platine: Autorouter')
+{
+  const setup = (states: (string | undefined)[], have: object[] = []) => {
+    const p = pcb(), seen: O[] = [], made: string[] = []; let stopped = 0, tries = 0
+    Object.assign(p.eda.pcb_Document, { startAutoRouting: async (o: O) => { seen.push(o); if (!tries++) throw new Error('noch nicht'); return { jobId: 'j' } }, getAutoJobStatus: async () => { const state = states.length > 1 ? states.shift() : states[0]; return state && { state, progress: 40 } }, cancelAutoJob: async () => { stopped++ } })
+    Object.assign(p.eda, { pcb_Drc: { getAllDifferentialPairs: async () => have, createDifferentialPair: async (n: string) => { made.push(n); return true } } }); return { p, seen, made, stopped: () => stopped }
+  }
+  const a = setup(['running', 'completed']), r = await run(ROUTE, a.p.eda, { start: { ignore: ['GND'], pairs: [['P', 'N']] }, wait: 5000 }) as { state: string; job: string }
+  ok(r.state === 'completed' && r.job === 'j' && a.seen.length === 2 && a.seen[1].optimization === 'gründlich' && a.seen[1].existingPrimitiveMode === 'keep' && (a.seen[1].ignoreNets as string[]).join() === 'GND' && a.p.saves() === 1, 'gründliche Stufe, Fläche ausgenommen, zweiter Anlauf nach einer Ablehnung, gespeichert')
+  ok(a.made.join() === 'P_N', 'Paar vorher angemeldet')
+  const k = setup(['completed'], [{ positiveNet: 'P', negativeNet: 'N' }]); await run(ROUTE, k.p.eda, { start: { ignore: [], pairs: [['P', 'N']] }, wait: 500 }); ok(!k.made.length && !('ignoreNets' in k.seen[1]), 'schon angemeldetes Paar bleibt')
+  const l = setup(['running']), x = await run(ROUTE, l.p.eda, { job: 'j', wait: 500 }) as { state: string; progress: number }; ok(x.state === 'läuft' && x.progress === 40 && !l.stopped() && l.p.saves() === 0, 'dauert es länger: läuft weiter, nichts abgebrochen')
+  const u = setup([undefined]); ok((await run(ROUTE, u.p.eda, { job: 'weg', wait: 500 }) as { state: string }).state === 'unbekannt', 'EasyEDA kennt den Auftrag nicht mehr: gesagt statt gewartet')
+  const c = setup(['running']); ok((await run(ROUTE, c.p.eda, { job: 'j', stop: true }) as { state: string }).state === 'abgebrochen' && c.stopped() === 1, 'auf Wunsch abgebrochen')
 }
 
 console.log('Schaltplan: erst prüfen, dann löschen')

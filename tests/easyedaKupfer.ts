@@ -1,0 +1,61 @@
+// Kupfer in EasyEDA stellenweise ändern: einzelne Bahnen, Masse-Vias, Lücken, Breiten und die Übersetzung der Korrekturen.  Start: npx tsx tests/easyedaKupfer.ts
+import { closeGaps, copperChange, easeCopper, editCopper, joinPlanes, noteForEasy, planeNets, stepForEasy, widenTracks } from '../src/core/easyeda/kupfer'
+import { runDrc } from '../src/core/drc'
+import { critique } from '../src/core/quality/critique'
+import { releaseState } from '../src/core/quality/release'
+import type { Board, Footprint } from '../src/core/model'
+import { importBoard } from '../src/core/importBoard'
+import { readFileSync } from 'node:fs'
+import { rulesOf } from '../src/core/rules'
+
+let failed = 0
+const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
+const fail = (f: () => unknown): string => { try { f(); return '' } catch (e) { return (e as Error).message } }
+const file = 'demo.kicad_pcb'
+const whole = importBoard(file, new Uint8Array(readFileSync('resources/' + file))) as Board, rules = rulesOf(whole)
+
+console.log('Einzelne Bahnen und Vias (' + file + ')')
+{
+  const t = whole.tracks.find(t => !t.m && whole.nets[t.net] && Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y) > 2)!, net = whole.nets[t.net], mid: [number, number] = [(t.a.x + t.b.x) / 2, (t.a.y + t.b.y) / 2]
+  const cut = editCopper(whole, { remove: [{ net, at: mid }] }), c = copperChange(whole, cut); ok(c.cut.tracks.includes(t) && !c.add.tracks.length, 'die Bahn an einem Punkt entfernt')
+  const back = editCopper(cut, { tracks: c.cut.tracks.map(x => ({ net, layer: x.layer, width: x.w, points: [[x.a.x, x.a.y], [x.b.x, x.b.y]] as [number, number][] })) }); ok(back.tracks.length === whole.tracks.length, 'dieselbe Bahn wieder gezeichnet, ohne Verstoß')
+  ok(/schräg/.test(fail(() => editCopper(whole, { tracks: [{ net, layer: t.layer, points: [[1, 1], [4, 2]] }] }))), 'schräg: abgelehnt')
+  const other = whole.nets.find((n, i) => n && i !== t.net && whole.tracks.some(x => x.net === i))!
+  ok(/Nichts geändert/.test(fail(() => editCopper(whole, { tracks: [{ net: other, layer: t.layer, points: [[t.a.x, t.a.y], [t.b.x, t.b.y]] }] }))), 'Kurzschluss: abgelehnt')
+  ok(/gibt es auf der Platine nicht/.test(fail(() => editCopper(whole, { vias: [{ net: 'GIBTSNICHT', x: 1, y: 1 }] }))) && /Lage/.test(fail(() => editCopper(whole, { tracks: [{ net, layer: 'In9.Cu', points: [[1, 1], [2, 1]] }] }))), 'unbekanntes Netz, unbekannte Lage')
+  ok(/liegt keine/.test(fail(() => editCopper(whole, { remove: [{ net, area: { x: -90, y: -90, width: 1, height: 1 } }] }))), 'dort liegt nichts')
+}
+
+console.log('Flächennetze, Breiten, Rundung')
+{
+  const planes = planeNets(whole); ok(planes.length > 0, 'Netze mit Fläche: ' + planes.join())
+  const ids = new Set(planes.map(n => whole.nets.indexOf(n))), bare: Board = { ...whole, tracks: whole.tracks.filter(t => !ids.has(t.net)), vias: whole.vias.filter(v => !ids.has(v.net)) }
+  const joined = joinPlanes(bare, { width: () => rules.trackWidth, via: { d: rules.viaDia, drill: rules.viaDrill } }), c = copperChange(bare, joined)
+  ok(c.add.vias.length > 0 && [...c.add.tracks, ...c.add.vias].every(x => ids.has(x.net)) && !c.cut.tracks.some(t => !ids.has(t.net)), `Masse angebunden: ${c.add.vias.length} Vias, fremde Netze unberührt`)
+  const errors = (b: Board) => runDrc(b).violations.filter(v => v.severity === 'error' && v.kind !== 'open').length; ok(errors(joined) <= errors(bare), 'ohne neuen Verstoß')
+  const n = whole.tracks.filter(t => !ids.has(t.net)).sort((a, b) => a.w - b.w)[0], name = whole.nets[n.net], w = widenTracks(whole, { [name]: n.w + 0.3 })
+  ok(w.board.tracks.filter(t => t.net === n.net).every(t => t.w >= n.w - 1e-9) && errors(w.board) <= errors(whole) && w.board.tracks.filter(t => t.net !== n.net).every(t => whole.tracks.includes(t)), 'breiter nur, wo Platz ist, sonst nichts verändert')
+  {
+    const seg = (x0: number, x1: number, w = 0.25) => ({ layer: 'F.Cu', a: { x: x0, y: 100 }, b: { x: x1, y: 100 }, w, net: 1 }), wall = { layer: 'F.Cu', a: { x: 104, y: 100.6 }, b: { x: 106, y: 100.6 }, w: 0.2, net: 2 }
+    const b: Board = { ...whole, zones: [], pours: [], footprints: [], vias: [], outline: [[{ x: 80, y: 80 }, { x: 140, y: 80 }, { x: 140, y: 130 }, { x: 80, y: 130 }]], tracks: [seg(95, 100), seg(100, 110), seg(110, 118), wall] }, r = widenTracks(b, { [whole.nets[1]]: 1.2 }), ws = new Set(r.board.tracks.slice(0, 3).map(t => t.w))
+    ok(ws.size === 1 && [...ws][0] > 0.4 && [...ws][0] < 0.75 && r.tight.length === 1 && r.board.tracks[3] === wall, 'eine Engstelle: der ganze Leitungszug wird gleichmäßig so breit, wie sie es zulässt: ' + [...ws])
+  }
+  ok(widenTracks(whole, { [name]: 0.05 }).board === whole, 'nie schmaler')
+  const need = Math.max(rules.clearance, rules.clearanceStd ?? 0), v = (y: number) => ({ at: { x: 105, y }, d: 0.8, drill: 0.3, net: 2 }), tr = (y: number, net: number) => ({ layer: 'F.Cu', a: { x: 100, y }, b: { x: 110, y }, w: 0.254, net })
+  const base: Board = { ...whole, zones: [], pours: [], footprints: [], outline: [[{ x: 90, y: 90 }, { x: 130, y: 90 }, { x: 130, y: 130 }, { x: 90, y: 130 }]], tracks: [tr(100, 1), tr(110, 1), tr(120, 1)], vias: [v(100 + 0.127 + 0.4 + need - 0.002), v(110 + 0.127 + 0.4 + need - 0.05), v(120 + 0.127 + 0.4 + need + 0.02)] }, e = easeCopper(base)
+  ok((e.tracks[0].w < 0.2505 && e.tracks[0].w > 0.24 || e.vias[0].d < 0.7965 && e.vias[0].d > 0.78) && [1, 2].every(i => e.tracks[i].w === 0.254 && e.vias[i].d === 0.8) && easeCopper(e) === e, 'Rundungsrest: Bahn oder Via wenige Tausendstel schmaler; ein echter Verstoß bleibt sichtbar')
+  const f = { ...whole.footprints[0], ref: 'U9', pads: [0, 2].map(x => ({ ...whole.footprints[0].pads[0], num: '9', at: { x: 500 + x, y: 500 }, size: { x: 1, y: 1 }, layers: ['F.Cu'], net: [...ids][0], drill: undefined })) } as unknown as Footprint, g: Board = { ...whole, footprints: [...whole.footprints, f] }, wire = { net: [...ids][0], a: { x: 500, y: 500 }, b: { x: 502, y: 500 } }
+  ok(closeGaps(g, [{ ...wire, b: { x: 520, y: 500 } }]).tracks.length === g.tracks.length, 'weite Lücken bleiben offen und damit gemeldet')
+}
+
+console.log('Korrekturen für EasyEDA')
+{
+  const s = stepForEasy([{ tool: 'place_parts', args: { items: [{ refs: ['C1'], x: 3, y: 4, rotation: 90 }] } }, { tool: 'set_net_rules', args: { rules: [{ nets: ['VCC'], width: 0.4 }] } }, { tool: 'reroute_nets', args: { nets: ['VCC'] } }, { tool: 'route_all', args: { nets: ['GND'] } }])
+  ok(JSON.stringify(s?.args) === '{"clear":["VCC","GND"],"place":[{"ref":"C1","x":3,"y":4,"rotation":90}],"route":{"widths":{"VCC":0.4},"keep":true}}', 'Umsetzen, Breite und Neuverlegen in einem Aufruf')
+  ok(stepForEasy([{ tool: 'auto_place', args: {} }, { tool: 'route_all', args: {} }]) === undefined && stepForEasy([]) === undefined, 'was es dort nicht gibt, wird nicht erfunden')
+  const names = /place_parts|reroute_nets|route_all|check_layout|run_checks|add_track|remove_tracks|add_pour|auto_place|set_layers|snapshot|(?<!easyeda_)schematic_/
+  ok(noteForEasy('mit schematic_apply ergänzen, dann add_via') === 'mit easyeda_schematic ergänzen, dann easyeda_board vias', 'Werkzeugnamen in Hinweisen passen zu EasyEDA')
+  const bare = { ...whole, tracks: whole.tracks.slice(0, 5), vias: [] }, left = [whole, bare].flatMap(b => critique(b, releaseState(b), { limit: 30 }).items.map(i => noteForEasy(i.note ?? ''))).filter(t => names.test(t))
+  ok(!left.length, 'Hinweise nennen keine Werkzeuge von BoardLab: ' + left.slice(0, 2).join(' | '))
+}
+console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

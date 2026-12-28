@@ -194,8 +194,9 @@ export function ercPoints(all: EasyErc[]): Point[] {
 }
 /** Fundstellen der Platinenprüfung; die Koordinaten dort zählen in 10 mil */
 export function drcPoints(l: EasyDrc[]): Point[] {
+  // „verlangt <=": Ein Paar läuft stellenweise weiter auseinander als eingestellt, etwa am Stecker oder im Längenausgleich. Fertigen lässt sich das
   return l.map(d => ({
-    from: 'EasyEDA Platine', level: 'error' as const, ...(d.x !== undefined && d.y !== undefined ? { at: fromEasy(d.x * 10, d.y * 10) } : {}),
+    from: 'EasyEDA Platine', level: /^\s*(<|≤)/.test(d.min ?? '') ? 'warn' as const : 'error' as const, ...(d.x !== undefined && d.y !== undefined ? { at: fromEasy(d.x * 10, d.y * 10) } : {}),
     text: `${/connect/i.test(d.rule) ? 'Verbindung offen: ' : ''}${d.a || d.b ? [who(d.a), who(d.b)].filter(Boolean).join(' ↔ ') : words(d.type)}${d.is ? `: ${d.is.replace('.', ',')}` : ''}${d.min ? `, verlangt ${d.min.replace('.', ',')}` : ''}`
   }))
 }

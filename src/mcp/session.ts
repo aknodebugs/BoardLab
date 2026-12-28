@@ -269,6 +269,8 @@ export class Session {
   onBoard?: (b: Board) => void
   /** zählt hoch, wenn ein anderes Projekt geöffnet oder begonnen wird */
   docs = 0
+  /** Sagt, warum ein änderndes Werkzeug gerade nicht darf: Die offene Platine gehört zu EasyEDA (easyedaTools.ts) */
+  easyLock?: (tool: string) => string | undefined
   /** Stand, der genau so in file steht */
   savedBoard: Board | null = null
   /** so geöffnet und seitdem nicht geändert */

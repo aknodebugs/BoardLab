@@ -179,6 +179,20 @@ rl.on('close', () => process.exit(0))`)
     ok((await run('easyeda_schematic', { nets: { A: ['R1.1', 'R2.2'] } })).r.connected === 2, 'Netze gehen an EasyEDA')
     const save = join(tmp, 'heim', 'easyeda'); ok(existsSync(save) && readdirSync(save).some(d => existsSync(join(save, d, 'sicherung')) && readdirSync(join(save, d, 'sicherung')).length === 1), 'vorher liegt eine Sicherung da')
     const k1 = await run('easyeda_check'); ok(k1.r.round === 1 && s.board?.footprints.length === 2 && Array.isArray(k1.r.findings), 'Prüfung: Platine offen, erste Runde')
+    {
+      // EasyEDA setzt um, BoardLab prüft: Ändernde Werkzeuge und das Übertragen gehen nur, wenn der Nutzer es ausdrücklich will
+      const { EASY_LOCKED } = await import('../src/mcp/easyedaTools')
+      ok(/gehört zu EasyEDA.*easyeda_board/.test(s.easyLock!('route_all') ?? '') && /easyeda_schematic/.test(s.easyLock!('schematic_apply') ?? '') && s.easyLock!('run_checks') === undefined && s.easyLock!('set_net_rules') === undefined, 'Verlegen und Schaltplan in BoardLab gesperrt, Prüfen und Regeln frei')
+      ok(/nur prüft|prüft nur/.test((await run('easyeda_push')).e), 'Übertragen ohne ausdrücklichen Wunsch: nein')
+      const file = s.file; s.file = join(tmp, 'x.boardlab'); ok(!!s.easyLock!('route_all'), 'auch nach dem Speichern als .boardlab bleibt es die Platine von EasyEDA'); s.file = file
+      s.docs++; s.file = join(tmp, 'y.boardlab'); ok(s.easyLock!('route_all') === undefined, 'ein anderes Projekt in BoardLab ist frei'); s.docs--; s.file = file
+      const { registerTools } = await import('../src/mcp/tools'), names: [string, boolean][] = [], probe = new Session()
+      registerTools({ registerTool: (n: string, c: { annotations: { readOnlyHint: boolean } }) => { names.push([n, c.annotations.readOnlyHint]); return {} }, server: { setRequestHandler() { /* nur die Liste */ } } } as never, probe, {})
+      // Neue Werkzeuge müssen sich hier entscheiden: ändert es die Platine (EASY_LOCKED) oder nicht?
+      const free = new Set(['new_project', 'open_project', 'save_project', 'snapshot', 'datasheet_import', 'accept_warning', 'set_check', 'set_rules', 'set_net_class', 'set_net_color', 'build_design', 'export_fab', 'thermal_compare', 'connector_check', 'set_stackup', 'set_diff_pair', 'set_net_current', 'set_net_voltage', 'set_net_rules', 'enclosure', 'easyeda_project', 'easyeda_schematic', 'easyeda_board', 'easyeda_check', 'easyeda_push'])
+      const open = names.filter(([n, ro]) => !ro && !free.has(n) && !EASY_LOCKED.has(n)).map(([n]) => n); ok(!open.length && [...EASY_LOCKED].every(n => names.some(([x]) => x === n)), 'jedes ändernde Werkzeug ist gesperrt oder mit Absicht frei: ' + open.join())
+      await run('easyeda_project', { action: 'open', path, boardlab_edits: true }); ok(s.easyLock!('route_all') === undefined, 'mit boardlab_edits darf BoardLab ändern')
+    }
     ok((await run('easyeda_push')).r.transferred === false, 'ohne Änderung wird nichts übertragen')
     const before = s.board!; s.board = moveFootprint(before, R(before, 'R2'), { x: 2.54, y: 0 })
     ok(/noch nicht in EasyEDA/.test((await run('easyeda_check')).e) && s.board !== before, 'Prüfen überschreibt eigene Änderungen nicht')
@@ -206,7 +220,7 @@ rl.on('close', () => process.exit(0))`)
     ok(/Vieleck|points|Fläche/.test((await run('easyeda_board', { outline: {} })).e) && /mindestens eine Angabe/.test((await run('easyeda_board')).e), 'Platine: fehlende Angaben werden genannt')
     {
       // Texte: Auch nach einem Neustart weiß der Server, welche von ihm sind; sonst blieben die alten neben den neuen stehen
-      const BOARDK = 'startAutoRouting', T = (x: number) => ({ texts: [{ text: 'RX', x, y: 2 }] }); set({ code: { [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] }, [BOARDK]: st, [STATEK]: st } })
+      const BOARDK = 'const nets = A.clear ===', T = (x: number) => ({ texts: [{ text: 'RX', x, y: 2 }] }); set({ code: { [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] }, [BOARDK]: st, [STATEK]: st } })
       ok(!(await run('easyeda_board', T(1))).e, 'Text gesetzt')
       {
         // Lagenzahl ändern: Die Sicherung gehört davor. Der nachgestellte Editor schreibt beim Ändern sofort in die Datei
@@ -228,6 +242,27 @@ rl.on('close', () => process.exit(0))`)
       await run('easyeda_board', { keepouts: [{ x: 1, y: 1, width: 5, height: 5, layer: 'F.Cu' }, { x: 9, y: 1, width: 5, height: 5 }], holes: [{ x: 3, y: 3, diameter: 2.7 }] })
       const k = (calls().filter(c => c.k === BOARDK).pop() as never as { args: { keepouts: { layer: number; rules: number[] }[]; holes: number[][] } }).args
       ok(k.keepouts[0].layer === 1 && !k.keepouts[0].rules.includes(8) && k.keepouts[1].layer === 12 && k.keepouts[1].rules.includes(8) && near(k.holes[0][2], 106.299, 0.01), 'Sperrfläche für eine Lage oder alle, Loch in mil')
+    }
+    {
+      // Verlegen in EasyEDA: läuft über mehrere Aufrufe, danach Vias, Lücken und Breiten; einzelne Bahnen werden vorher geprüft
+      const ROUTEK = 'let job = A.job', DRAWK = 'drop(eda.pcb_PrimitiveLine', code = (o: object) => ({ [LISTK]: { boards: [{ name: 'Board1', schematic: true, pcb: true }] }, ['const nets = A.clear ===']: st, [STATEK]: st, [DRAWK]: { cut: 0, made: 1, tracks: 2, vias: 0 }, ...o }), count = (k: string) => calls().filter(c => c.k === k).length
+      const mine = new Map<string, (a: never) => unknown>(), s2 = new Session(); process.env.BOARDLAB_HOME = join(tmp, 'heim2'); registerEasyTools(reg(mine), s2)
+      const run = async (n: string, a: object = {}) => { try { return { r: await mine.get(n)!(a as never) as never as Record<string, never>, e: '' } } catch (x) { return { r: {} as Record<string, never>, e: (x as Error).message } } }
+      set({ code: code({}) }); await run('easyeda_project', { action: 'open', path })
+      set({ code: code({ [ROUTEK]: { job: 'j7', state: 'läuft', progress: 30 } }) }); const one = await run('easyeda_board', { route: { widths: { B: 0.3 }, pairs: [['A', 'B']] } })
+      const start = (calls().filter(c => c.k === ROUTEK).pop() as never as { args: { start: { pairs: string[][]; ignore: string[] } } }).args.start
+      ok(/rechnet noch \(zuerst die Paare, 30 %/.test(one.r.unfinished) && start.pairs.join() === 'A,B' && Array.isArray(start.ignore), 'dauert das Verlegen länger, steht unfinished da' + one.e)
+      ok(/rechnet noch/.test((await run('easyeda_board', { texts: [] })).e), 'solange er rechnet, ändert nichts anderes die Platine')
+      { const fresh = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(fresh), new Session()); await fresh.get('easyeda_project')!({ action: 'open', path } as never); const on = await fresh.get('easyeda_board')!({ route: {} } as never) as { unfinished?: string }; const a = (calls().filter(c => c.k === ROUTEK).pop() as never as { args: { job?: string; start?: object } }).args; ok(!!on.unfinished && a.job === 'j7' && !a.start, 'nach einem Neustart des Servers wartet er auf denselben Auftrag, statt neu anzufangen') }
+      set({ code: code({ [ROUTEK]: { job: 'j7', state: 'completed' } }) }); const seen = calls().length, two = await run('easyeda_board', { route: {} }), after = calls().slice(seen).filter(c => c.k === ROUTEK) as never as { args: { job?: string; start?: { drop: string[][]; pairs: string[][] } } }[]
+      ok(two.r.routing === 'fertig' && after[0].args.job === 'j7' && !after[0].args.start && count(DRAWK) > 0, 'derselbe Aufruf wartet weiter und macht danach fertig' + two.e)
+      ok(after.length === 4 && after[1].args.start!.drop.join() === 'A,B' && !after[1].args.start!.pairs.length && !after[2].args.start!.drop.length && String(two.r.not_as_pair) === 'A/B' && (two.r.open as unknown as number) > 0, 'was offen blieb, verlegt er noch zweimal für sich, das Paar als einzelne Bahnen; was dann fehlt, steht da')
+      set({ code: code({ [ROUTEK]: { job: 'j8', state: 'failed', error: 'kaputt' } }) }); const bad = await run('easyeda_board', { route: {} }); ok(/nicht fertig geworden \(kaputt\).*Sicherung/.test(bad.e), 'scheitert er, steht der Grund und die Sicherung da')
+      ok(/Es läuft kein/.test((await run('easyeda_board', { route: { stop: true } })).r.note), 'Abbrechen ohne Auftrag')
+      ok(/Netz „X"/.test((await run('easyeda_board', { route: { widths: { X: 1 } } })).e), 'unbekanntes Netz')
+      const n = count(DRAWK); ok(/schräg/.test((await run('easyeda_board', { tracks: [{ net: 'A', layer: 'B.Cu', points: [[1, 1], [5, 2]] }] })).e) && count(DRAWK) === n, 'schräge Bahn: nichts geändert')
+      ok(/eigenen Aufruf/.test((await run('easyeda_board', { remove: [{ net: 'B' }], route: {} })).e), 'einzelne Bahnen nicht zusammen mit dem Autorouter')
+      const add = await run('easyeda_board', { tracks: [{ net: 'A', layer: 'B.Cu', points: [[5, 25], [10, 30]] }] }); ok((add.r.added as unknown as { tracks: number })?.tracks === 1 && count(DRAWK) === n + 1, 'eine Bahn in EasyEDA gezeichnet' + add.e)
     }
     process.env.BOARDLAB_EASYEDA = 'aus'; ok(/nicht gefunden/.test(await Easy.connect().then(() => '', x => (x as Error).message)), 'fehlt EasyEDA, sagt es die Meldung mit dem Weg dorthin')
   } finally { rmSync(tmp, { recursive: true, force: true }) }
