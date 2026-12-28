@@ -86,9 +86,13 @@ function shapeIssues(outline: Vec2[][], fab: FabProfile): ContourIssue[] {
     }
     const hit = narrow([C[i]], slot)[0]; if (hit) thin(widthAt([C[i]], hit.piece, slot), hit.at, 'Ein Ausschnitt')
   })
-  // Einschnitt vom Rand her: was beim Aufweiten und Zurückgehen zuwächst
-  const filled = bool('diff', grow(grow([O], slot / 2), -slot / 2), grow([O], 0.02)).filter((p: Pt[]) => CL.Clipper.Orientation(p) && area([p]) > 0.8 * slot * slot)
-  if (filled.length) { const p = filled[0]; thin(widthAt([p], [p], slot), middle(p), 'Ein Einschnitt im Platinenrand') }
+  // Einschnitt vom Rand her: was beim Aufweiten und Zurückgehen zuwächst; genau so breit wie verlangt passt noch
+  const h = slot / 2 - 0.005, filled = bool('diff', grow(grow([O], h), -h), grow([O], 0.02)).filter((p: Pt[]) => CL.Clipper.Orientation(p) && area([p]) > 0.3 * slot * slot)
+  // Ein großes Stück kann keine Ecke sein. Ein kleineres ist eine kurze Kerbe, wenn es zwei getrennte Ecken des Umrisses enthält; eine spitze Innenecke hat nur eine
+  const big = filled.find((p: Pt[]) => area([p]) > 0.8 * slot * slot), short = big ? undefined : filled.find((p: Pt[]) => { const [g] = grow([p], 0.03), k = g ? O.filter(q => CL.Clipper.PointInPolygon(q, g) !== 0) : []; return k.some((a, i) => k.slice(i + 1).some(b => Math.hypot(a.X - b.X, a.Y - b.Y) > 0.25 * slot * S)) })
+  // beidseits fehlen dem Stück die 0,02 mm von oben
+  if (big) thin(Math.round(100 * widthAt([big], [big], slot) + 4) / 100, middle(big), 'Ein Einschnitt im Platinenrand')
+  if (short) out.push({ severity: 'warn', at: middle(short), limit: slot, text: `Eine kurze Kerbe im Platinenrand ist enger als der Fräser (${mm(slot)} mm) und entsteht so nicht. Breiter zeichnen oder weglassen.` })
   // ---- Stege der Platine ----
   if (clean) {
     const body = bool('diff', [O], C), webs = narrow(body, MIN_WEB)

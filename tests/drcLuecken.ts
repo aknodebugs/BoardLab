@@ -27,6 +27,12 @@ ok(!all({ ...board(), outline: [round(20, 15, 14)], bbox: { minX: 6, maxX: 34, m
   ok(Math.abs((found(board(key), /engsten Stelle/)[0]?.value ?? 9) - 0.4) < 0.02, 'auch, wenn nur ein Teil des Ausschnitts zu schmal ist')
   ok(found(board(round(10, 10, 0.2)), /rundes Loch/).length === 1 && !all(board(round(10, 10, 0.3))).length, 'ein rundes Loch in der Kontur misst sich an der kleinsten Bohrung ohne Kupfer')
 }
+{
+  const rim = (...l: [number, number][]) => found({ ...board(), outline: [[P(0, 0), ...l.map(q => P(...q)), P(40, 0), P(40, 30), P(0, 30)]] }, /Einschnitt im Platinenrand|Kerbe/), notch = (w: number, d: number) => rim([20 - w / 2, 0], [20 - w / 2, d], [20 + w / 2, d], [20 + w / 2, 0])
+  ok([[0.5, 1.4], [0.8, 1.2]].every(([w, d]) => notch(w, d).length === 1 && notch(w, d)[0].severity === 'warn') && !notch(0.5, 0.5).length, `kurze Kerbe schmaler als der Fräser: ${notch(0.5, 1.4)[0]?.text}`)
+  ok(Math.abs(notch(0.5, 5)[0]?.value! - 0.5) < 0.02 && notch(0.5, 5)[0].severity === 'error' && notch(0.8, 5)[0]?.severity === 'warn' && !notch(1, 5).length && !notch(1, 1.4).length, 'langer Einschnitt: Breite stimmt, genau 1 mm ist erlaubt')
+  ok(!rim([15, 0], [20, 5], [25, 0]).length && !rim([18.66, 0], [20, 5], [21.34, 0]).length && !found({ ...board(), outline: [[P(0, 0), P(40, 0), P(40, 15), P(20, 15), P(20, 30), P(0, 30)]] }, /Einschnitt|Kerbe/).length, 'Innenecken, auch spitze, sind keine Kerbe')
+}
 ok(found(board(box(0.2, 10, 5, 3)), /Steg der Platine/)[0]?.severity === 'warn' && found(board(box(0.2, 10, 5, 3)), /Steg der Platine/)[0].value === 0.2 && !found(board(box(0.6, 10, 5, 3)), /Steg/).length, 'dünner Steg zum Rand')
 ok(found(board(box(10, 10, 5, 5), box(15.2, 10, 5, 5)), /Steg der Platine/).length === 1, 'dünner Steg zwischen zwei Ausschnitten')
 ok(found({ ...board(), outline: [[P(0, 0), P(19, 0), P(19, 14.8), P(21, 14.8), P(21, 0), P(40, 0), P(40, 30), P(21, 30), P(21, 15), P(19, 15), P(19, 30), P(0, 30)]] }, /Steg der Platine/).length === 1, 'zwei Hälften, die nur an einem Hals von 0,2 mm hängen')
