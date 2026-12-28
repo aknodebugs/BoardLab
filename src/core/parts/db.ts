@@ -176,6 +176,8 @@ const SEEDS: Seed[] = [
   { mpn: 'TLV702', re: /TLV702|TLV733/, cls: 'ldo', desc: 'LDO 300 mA', vinMax: 5.5, ioutMax: 0.3, dropout: 0.175, tjMax: 125 },
   { mpn: 'TLV757P', re: /TLV75[57]\d\dP|TLV757/, cls: 'ldo', desc: 'LDO 1 A', vinMin: 1.45, vinMax: 5.5, ioutMax: 1, tjMax: 125 },
   { mpn: 'TPS7A05', re: /TPS7A05/, cls: 'ldo', desc: 'LDO 200 mA mit 1 µA Ruhestrom', vinMin: 1.4, vinMax: 5.5, ioutMax: 0.2, tjMax: 125 },
+  { mpn: 'TPS7A20', re: /TPS7A20/, cls: 'ldo', desc: 'Rauscharmer LDO 300 mA', vinMin: 1.6, vinMax: 6, ioutMax: 0.3, tjMax: 125 },
+  { mpn: 'RT9080', re: /RT9080/, cls: 'ldo', desc: 'LDO 600 mA mit 2 µA Ruhestrom', vinMin: 1.2, vinMax: 5.5, ioutMax: 0.6, tjMax: 125 },
   { mpn: 'TPS795', re: /TPS795/, cls: 'ldo', desc: 'Rauscharmer LDO 500 mA', vinMin: 2.7, vinMax: 5.5, ioutMax: 0.5, dropout: 0.11, tjMax: 125 },
   { mpn: 'AP2210', re: /AP2210/, cls: 'ldo', desc: 'LDO 300 mA', vinMin: 2.5, vinMax: 13.2, ioutMax: 0.3, dropout: 0.25, tjMax: 125 },
   { mpn: 'MIC5504', re: /MIC550[1-4]/, cls: 'ldo', desc: 'LDO 300 mA', vinMin: 2.5, vinMax: 5.5, ioutMax: 0.3, tjMax: 125 },
@@ -360,6 +362,7 @@ const PINOUTS: Record<string, Pinout[]> = {
   AP2112K: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], ME6211: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')],
   // aus den unter src genannten Datenblättern, „Pin Functions"
   TLV1117LV: [po(SOT223, 'SOT-223', 'GND OUT IN')], '78M05': [po(TO220, 'TO-220', 'IN GND OUT'), po(DPAK, 'DPAK', 'IN GND OUT')],
+  TPS7A20: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], RT9080: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')],
   TLV757P: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], TPS7A05: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')], MIC5504: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')],
   AP2210: [po(SOT235, 'SOT-23-5', 'IN GND EN BYP OUT')], SPX3819: [po(SOT235, 'SOT-23-5', 'IN GND EN BYP OUT')], LM3490: [po(SOT235, 'SOT-23-5', 'IN GND EN NC OUT')],
   TPS795: [po(/SOT-?223-?6|SOT-?223.*-6\b/, 'SOT-223-6', 'EN IN GND OUT NR GND')],

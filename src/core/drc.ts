@@ -7,7 +7,7 @@ import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn 
 import { lengthReport, netSpot } from './edit/lengths'
 import { angleOff, arcPoints, capsule, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
 import { analyzeCopper, bridgeFinder, GAP_EPS, isBridge, pairLimit, ratsnest, segSeg, shapeSegs, type Airwire, type Owner } from './edit/copper'
-import { moreOutlines, selfCross } from './contour'
+import { bareOutline, moreOutlines, selfCross } from './contour'
 import { classesWithoutNet, crossClearance, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
 import { missingChars, textLines } from './export/strokeFont'
 import { padsWithoutPaste } from './export/paste'
@@ -210,7 +210,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     if (Math.max(bw, bh) > fab.maxSize[0] || Math.min(bw, bh) > fab.maxSize[1]) out.push({ kind: 'board', severity: 'error', text: `Platine ${mm(bw, 1)} × ${mm(bh, 1)} mm ist größer als das Maximum ${fab.maxSize[0]} × ${fab.maxSize[1]} mm.`, at: mid })
     board.outline.forEach((l, i) => { const at = selfCross(l); if (at) out.push({ kind: 'board', severity: 'error', text: `${i ? 'Der Rand eines Ausschnitts' : 'Der Platinenumriss'} kreuzt sich selbst. Was dort Platine ist und was weggefräst wird, ist nicht eindeutig – Umriss im Entwurf berichtigen.`, at }) })
     // Umriss neben der Platine statt Ausschnitt darin: eine zweite Platine
-    const apart = cutouts.filter(c => c.length > 2 && !c.some(p => pointInPoly(p.x, p.y, outer)) && !outer.some(p => pointInPoly(p.x, p.y, c)))
+    const apart = bareOutline(board).slice(1).filter(c => c.length > 2 && !c.some(p => pointInPoly(p.x, p.y, outer)) && !outer.some(p => pointInPoly(p.x, p.y, c)))
     if (apart.length) out.push({ kind: 'board', severity: 'error', text: `${apart.length === 1 ? 'Ein zweiter Umriss liegt' : apart.length + ' weitere Umrisse liegen'} neben der Platine. Gefertigt wird ein Stück je Auftrag – Platinen in eigene Dateien trennen oder als Nutzen anlegen.`, at: apart[0][0] })
     if (!board.outline.some(l => selfCross(l))) for (const c of contourIssues(board, fab)) out.push({ kind: 'board', ...c })
     const more = moreOutlines(board)

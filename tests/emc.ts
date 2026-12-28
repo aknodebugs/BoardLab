@@ -146,8 +146,10 @@ const bad = (r: ReturnType<typeof analyzeEmc>) => r.findings.filter(f => f.sever
   const lang = cross(5, 35), kurz = cross(18, 22), eng = cross(5, 35, 29.8)
   ok(lang.slots?.length === 1 && lang.gaps === 0 && Math.abs(lang.slots[0].at.x - 30) < 0.2 && Math.abs(lang.slots[0].width - 1) < 0.2 && lang.findings.some(f => /Schlitz/.test(f.title)) && eng.slots?.length === 1, 'Schlitz 1 × 30 mm und 0,3 × 30 mm unter der Bahn gemeldet')
   ok(!kurz.slots?.length, 'Schlitz 1 × 4 mm: Umweg etwa 5 mm, kein Befund')
-  const zwei = analyzeEmc(mk({ copperLayers: ['F.Cu', 'In1.Cu', 'B.Cu'], copperThickness: { 'F.Cu': 0.035, 'In1.Cu': 0.035, 'B.Cu': 0.035 }, tracks: [sig], zones: [gnd('In1.Cu', [rect(29.5, 5, 30.5, 35)]), gnd('B.Cu')] }))
-  ok(!zwei.slots?.length, 'zweite Masselage darunter: kein Befund')
+  // Der Rückstrom fließt auf der nächsten Fläche. Eine zweite dahinter nimmt ihn nur auf, wo Vias beide verbinden – ohne sie bleibt der Schlitz ein Schlitz
+  const zwei = (...x: number[]) => analyzeEmc(mk({ copperLayers: ['F.Cu', 'In1.Cu', 'B.Cu'], copperThickness: { 'F.Cu': 0.035, 'In1.Cu': 0.035, 'B.Cu': 0.035 }, tracks: [sig], vias: x.map(x => ({ at: { x, y: 21 }, d: 0.6, drill: 0.3, net: 1 })), zones: [gnd('In1.Cu', [rect(29.5, 5, 30.5, 35)]), gnd('B.Cu')] })).slots?.length
+  ok(zwei() === 1 && zwei(28) === 1 && zwei(10, 50) === 1, 'zweite Masselage darunter ohne Masse-Vias beidseits der Kreuzung: Schlitz bleibt gemeldet')
+  ok(!zwei(28, 32), 'mit Masse-Vias auf beiden Seiten: kein Befund')
   const neben = analyzeEmc(mk({ tracks: [{ ...sig, layer: 'B.Cu' }], zones: [gnd('B.Cu', [rect(4.5, 19.6, 55.5, 20.4)])] }))
   ok(neben.unrefLength === 0 && neben.nets[0].loopArea < 50 * 0.6, `Bahn in der Massefläche, Masse 0,28 mm daneben: Bezug vorhanden, Schleife ${neben.nets[0].loopArea.toFixed(0)} mm²`)
   const frei = [rect(10, 5, 14, 35), rect(40, 5, 44, 35)]

@@ -166,12 +166,12 @@ function pixel(): Bau {
 const K_DC: Record<string, number> = { 'entwurf:warn:reverse-polarity': 1, 'entwurf:warn:cable-tvs': 1 }
 export const BAUER: Record<string, { was: string; bau: () => Bau; hinweise: Record<string, number>; fehlalarm?: Muster['fehlalarm']; nach?: (b: Board) => void }> = {
   led: { was: 'zweilagige LED-Platine', bau: led, hinweise: {} },
-  lagen4: { was: 'vier Lagen mit Flächen', bau: lagen4, hinweise: { 'platine:info:format': 1, 'bestellung:info:format': 1, 'emv:info:abblock-weit': 1, 'entwurf:info:mcu-offen': 1 } },
+  lagen4: { was: 'vier Lagen mit Flächen', bau: lagen4, hinweise: { 'platine:info:format': 1, 'bestellung:info:format': 1, 'emv:info:abblock-weit': 1, 'entwurf:info:mcu-offen': 1, 'platine:warn:quarz-ungleich': 1 } }, // XTAL1 läuft um den Kondensator herum: 14 gegen 5 mm
   blind: { was: 'Sacklöcher', bau: blind, hinweise: { 'drc:warn:via': 1, 'bestellung:stop:blind-vias': 1 } },
   buck: { was: 'Schaltregler', bau: buck, hinweise: { ...K_DC, 'entwurf:warn:mlcc-dc-bias': 1, 'emv:info:hotloop': 1 } },
   netz: { was: 'Netzspannung mit Relais', bau: netz, hinweise: {} },
   usbc: { was: 'USB-C-Gerät', bau: usbc, hinweise: { 'bestellung:info:gemischt': 1 } },
-  funk: { was: 'Funkmodul', bau: funk, hinweise: {} },
+  funk: { was: 'Funkmodul', bau: funk, hinweise: { 'entwurf:info:mcu-access': 1 } },
   motor: { was: 'Motortreiber', bau: motor, hinweise: { 'entwurf:warn:reverse-polarity': 1, 'entwurf:warn:cable-tvs': 1, 'strom:info:tight': 3 } },
   nutzen: { was: 'Nutzen', bau: nutzen, hinweise: {} },
   unten: { was: 'Bauteile unten', bau: unten, hinweise: { 'bestellung:warn:both-sides': 1 } },

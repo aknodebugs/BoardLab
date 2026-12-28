@@ -25,12 +25,12 @@ import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import type { PkgInfo } from '../packages'
 import { libKey, ohmOf, partRails, resolvePart, resistorRating, type PartLibrary, type ResolvedPart } from '../parts/resolve'
-import { netVoltages, padRoles, regulatorNets, regulatorOut, type NetVoltage, type RegulatorNets } from '../review/voltages'
+import { netVoltages, padRoles, regulatorNets, regulatorOut, regulatorSeed, type NetVoltage, type RegulatorNets } from '../review/voltages'
 import { netCurrents } from '../current/ampacity'
 import { isEsdArray } from '../circuit/kinds'
 import { connPinDefault, type ConnPinCfg } from '../circuit/build'
 import { mpnOf } from '../export/jlc'
-import { SCHOTTKY } from '../sim/models'
+import { regRow, SCHOTTKY } from '../sim/models'
 import { cleanLoss } from './partPower'
 import type { Basis, Input } from '../calc/basis'
 import { VF_LO, IQ_UNKNOWN, buckSwitchLoss, coilLoss, dcdcOf, diodeVf, etaAt, icLoss, fetConduction, fetSwitching, gateTimes, iqOf, lossFields, rdsHot, type LossData } from './losses'
@@ -93,6 +93,10 @@ const TJ_HOT = 125
 export const RDS_HOT = rdsHot(30, TJ_HOT)
 /** Restwiderstand einer 0-Ω-Brücke, höchstens 50 mΩ (Datenblatt Yageo RC-Reihe, Jumper). */
 const JUMPER_R = 0.05
+/** So nennt sich ein Linearregler in Typ, Footprint oder Beschreibung */
+const LINEAR = /(?<![A-Z])U?LDO|LINEAR|LOW.?DROP/i
+/** Wandler, Schalter und Module: Pins VIN und VOUT, aber kein Linearregler */
+const NOT_LINEAR = /DC-?DC|STEP.?(UP|DOWN)|BUCK|BOOST|SWITCH|CONVERTER|WANDLER|MODUL|SCHALTREGLER|ISOLAT/i
 /** Leistung (W), unter der ein Bauteil die Platine nicht messbar erwärmt: kein Nachfragen */
 const SMALL = 0.01
 /** Toleranz der Versorgungsspannungen im Bereich */
@@ -346,13 +350,22 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     }
   }
 
+  /** Linearregler, der nicht in der Teileliste steht: bekannte Reihe, oder Pins VIN, VOUT und GND (voltages.ts, regulatorSeed) und ein Name,
+   *  der ihn verrät. Wandlermodule und Ladungspumpen haben dieselben Pins, setzen aber ganz anders um; ohne solchen Namen bleibt der Baustein offen */
+  const isLinear = (f: Footprint): boolean => {
+    if (CHARGER.test(f.value) || NOT_LINEAR.test(`${f.value} ${f.lib} ${f.props.Description ?? ''} ${f.descr ?? ''}`) || f.pads.filter(isPin).length > 10) return false
+    if (regRow(`${f.value} ${f.props.LibRef ?? ''}`)?.kind !== 'ldo' && !LINEAR.test(`${f.value} ${f.lib} ${f.props.Description ?? ''} ${f.descr ?? ''}`)) return false
+    const g = regOf(f); if (g.topo !== 'linear' || g.inp === undefined || g.out === undefined) return false
+    return regulatorSeed({ ref: f.ref, value: f.value, lib: f.lib, props: f.props, roles: Object.fromEntries(padRoles(board, f)), pads: f.pads.filter(isPin).map(p => ({ num: p.num, net: board.nets[p.net] ?? '' })) })?.cls === 'ldo'
+  }
+
   const out: AutoPower[] = []
   for (const f of board.footprints) {
     if (!f.ref || f.dnp) continue
     const pk = pkgs.get(f.ref)
     if (!pk || pk.kind === 'none') continue
     const r = resolvePart(f, pk, lib)
-    const coil = isCoil(f), cls = coil ? 'coil' : r.cls === 'ic' && convOf(f) ? 'switcher' : r.cls
+    const coil = isCoil(f), cls = coil ? 'coil' : r.cls === 'ic' && convOf(f) ? 'switcher' : r.cls === 'ic' && isLinear(f) ? 'ldo' : r.cls
     if (!['resistor', 'led', 'diode', 'mosfet', 'bjt', 'ldo', 'switcher', 'psu', 'ic', 'mcu', 'module', 'coil'].includes(cls)) continue
     const limit = pMaxOf(f, pk, r, ambient)
     const base = { ref: f.ref, ...limit }
@@ -563,7 +576,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const limits = [VTOL_TEXT]
         if (d?.dropout !== undefined && u < d.dropout) limits.push(`Uein − Uaus = ${de(u)} V liegt unter dem nötigen Spannungsabfall ${de(d.dropout)} V: Der Regler hält die Ausgangsspannung bei vollem Strom nicht.`)
         const s = seriesCurrent(oNets, f)
-        if (!s) return open(noCurrent(oNets, 'Ausgangsstrom'), `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', oNets[0]), { amp, inputs })
+        if (!s) return open(`${noCurrent(oNets, 'Ausgangsstrom').replace(/\.$/, '')}. Überschlag: (${de(vIn)} − ${de(vOut)}) V · Iaus, je 100 mA ${fmtW(u * 0.1)}`, `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', oNets[0]), { amp, inputs })
         if (d?.ioutMax !== undefined && s.i > d.ioutMax) return open(`Vorgabe ${fmtA(s.i)} für ${netName(s.net)} liegt über dem Höchststrom ${fmtA(d.ioutMax)} des Reglers: so viel kann er nicht liefern`, `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', s.net), { amp, inputs })
         const vi = Math.abs(vIn), dv = VTOL * vi
         return {

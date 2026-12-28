@@ -1,6 +1,7 @@
 // Prüft die Fräskontur selbst: Ausschnitte, die über den Rand ragen oder sich schneiden, Schlitze schmaler als der Fräser,
 // zu dünne Stege und Löcher ohne Kupfer, die zu nah an der Kante sitzen oder sie anschneiden.
 import type { Board, Vec2 } from './model'
+import { addPartLoops } from './contour'
 import { CL } from './clip'
 import { distToLoop, drillAxis, pointInPoly } from './geom'
 import { segSeg } from './edit/copper'
@@ -53,7 +54,15 @@ export function contourIssues(board: Board, fab: FabProfile): ContourIssue[] {
   if (!board.outline[0] || board.outline[0].length < 3) return []
   const key = `${fab.slotNpth}|${fab.npthMin}`; let m = memo.get(board.outline)
   if (m?.key !== key) memo.set(board.outline, m = { key, issues: shapeIssues(board.outline, fab) })
-  return [...m.issues, ...holeIssues(board)]
+  return [...m.issues, ...holeIssues(board), ...lostLoops(board)]
+}
+/** Löcher und Schlitze, die eine Bauform mitbringt, die aber nicht im Umriss stehen: Gebohrt wird nach dem Umriss, sie würden fehlen */
+function lostLoops(board: Board): ContourIssue[] {
+  const outer = board.outline[0]; if (!outer) return []
+  return board.footprints.flatMap(f => {
+    const lost = addPartLoops(board.outline, f).slice(board.outline.length).filter(l => l.every(p => pointInPoly(p.x, p.y, outer)))
+    return lost.length ? [{ severity: 'error' as const, at: lost[0][0], refs: [f.ref], text: `${f.ref || f.lib}: ${lost.length === 1 ? 'Ein Loch' : `${lost.length} Löcher`} der Bauform ${lost.length === 1 ? 'fehlt' : 'fehlen'} im Umriss und ${lost.length === 1 ? 'würde' : 'würden'} nicht gebohrt. Bauteil löschen und neu setzen.` }] : []
+  })
 }
 function shapeIssues(outline: Vec2[][], fab: FabProfile): ContourIssue[] {
   const outer = outline[0], out: ContourIssue[] = []

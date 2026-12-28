@@ -9,10 +9,11 @@ import { BOARD_EXTENSIONS } from '../core/importBoard'
 import { alive, replaceFile } from '../net/heim'
 
 const WIN = process.platform === 'win32'
-export type ReadKind = 'board' | 'pdf'
+export type ReadKind = 'board' | 'pdf' | 'sketch'
 const KINDS: Record<ReadKind, { ext: string[]; what: string; max: number }> = {
   board: { ext: BOARD_EXTENSIONS.map(e => '.' + e.toLowerCase()), what: 'Platinen- und Projektdateien (BoardLab, KiCad, Altium, EasyEDA, EAGLE, Fusion, PADS, P-CAD, ZIP)', max: 400e6 },
-  pdf: { ext: ['.pdf'], what: 'PDF-Datenblätter', max: 100e6 }
+  pdf: { ext: ['.pdf'], what: 'PDF-Datenblätter', max: 100e6 },
+  sketch: { ext: ['.ino', '.pde', '.cpp', '.h'], what: 'Arduino-Sketche (.ino, .cpp, .h)', max: 1e6 }
 }
 /** Ordner „Dokumente": der übliche – oder der von OneDrive, wenn Windows ihn dorthin verlegt hat und es den üblichen nicht gibt */
 export function documentsDirs(): string[] {

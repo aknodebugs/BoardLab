@@ -59,8 +59,8 @@ const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} 
   const old = files.filter(x => x !== npth).map(x => x.role === 'Platinenkontur' ? { ...x, content: x.content.replace('M02*', b.outline.slice(1, 4).flatMap(l => [...l, l[0]].map((p, i) => `X${Math.round(p.x * 1e6)}Y${Math.round(-p.y * 1e6)}D0${i ? 1 : 2}*`)).join('\n') + '\nM02*') } : x).map(x => ({ ...x, content: x.content.replace(/BoardLab,BoardLab,[\d.]+/, 'BoardLab,BoardLab,0.1.0') }))
   ok(!checkPackage(b, old).some(c => /Kontur|Bohrungen/.test(c.area) && c.state === 'fail'), 'Paket mit Kreisen im Umriss: Umriss und Bohrungen gelten als richtig')
   ok(verifyFab(b, files.filter(x => x !== npth), fabOptionsFor(b)).some(r => !r.ok && r.role === 'Bohrungen nicht durchkontaktiert'), 'fehlende Bohrdatei fällt auf')
-  const kinds = runDrc({ ...b, outline: [demo.outline[0], ring(40, 20, 0.4)] }).violations.filter(v => v.kind === 'drill')
-  ok(kinds.length === 1 && /0,4 mm, Minimum 0,5 mm/.test(kinds[0].text), 'rundes Loch unter dem Mindestmaß meldet die Regelprüfung')
+  const kinds = runDrc({ ...b, outline: [demo.outline[0], ring(40, 20, 0.4)] }).violations.filter(v => /rundes Loch/.test(v.text))
+  ok(kinds.length === 1 && /nur 0,4 mm groß.* ab 0,5 mm/.test(kinds[0].text), 'rundes Loch unter dem Mindestmaß meldet die Regelprüfung')
   ok(!roundLoop(ring(0, 0, 3, 8)) && !roundLoop([...ring(0, 0, 3, 40).slice(0, 30)]) && Math.abs(roundLoop(ring(5, 7, 3, 33))!.at.x - 5) < 1e-6, 'Achteck und abgeflachter Kreis sind keine Bohrung')
 }
 

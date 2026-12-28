@@ -5,7 +5,7 @@ import type { Board, Shape, Vec2 } from '../model'
 import { boardOutline, chainLoops, offsetLoops, polyArea, rotate, unionPolys } from '../geom'
 import { selfCross } from '../contour'
 import { loopCurves } from '../sketch/build'
-import { ownOutline } from '../contour'
+import { bareOutline, ownOutline, withPartLoops } from '../contour'
 
 /** Ecke eines Vielecks; via = Punkt, durch den der Bogen von der vorigen Ecke hierher läuft */
 export interface OutlinePoint extends Vec2 { via?: Vec2 }
@@ -104,11 +104,13 @@ export function applyOutline(b: Board, outer: Shape[] | null, cuts: Shape[][] | 
   const loops = outer ? chainLoops(outer) : b.outline.slice(0, 1)
   if (loops.length !== 1) throw new Error('Der Umriss ist nicht geschlossen oder besteht aus mehreren Teilen.')
   const x = outer && selfCross(loops[0]); if (x) throw new Error(`Der Umriss kreuzt sich selbst bei ${mm(x.x)}/${mm(x.y)}. Eckpunkte der Reihe nach rundherum angeben.`)
-  const cutLoops = cuts ? cuts.map(c => chainLoops(c)[0]) : b.outline.slice(1), r = boardOutline([loops[0], ...cutLoops])
-  if (r.outline.length !== cutLoops.length + 1 || r.outline[0].length !== loops[0].length) throw new Error('Ein Ausschnitt liegt außerhalb der Platine, schneidet den Rand oder einen anderen Ausschnitt. Lage und Maß der Ausschnitte (cutouts) prüfen; [] entfernt alle vorhandenen.')
+  const own = cuts ? cuts.map(c => chainLoops(c)[0]) : bareOutline(b).slice(1), r = boardOutline([loops[0], ...own])
+  if (r.outline.length !== own.length + 1 || r.outline[0].length !== loops[0].length) throw new Error('Ein Ausschnitt liegt außerhalb der Platine, schneidet den Rand oder einen anderen Ausschnitt. Lage und Maß der Ausschnitte (cutouts) prüfen; [] entfernt alle eigenen (Löcher eines Bauteils bleiben bei ihm).')
+  // was ein Bauteil in die Platine schneidet, bleibt bei ihm
+  const cutLoops = withPartLoops(b, [loops[0], ...own]).slice(1)
   const old = b.outline[0], xs = loops[0].map(p => p.x), ys = loops[0].map(p => p.y)
   const same = (l: Vec2[]) => !!old && l.length === old.length && l.every((p, i) => near(p, old[i]))
-  const edge = [...(outer ?? curvesOf(loops[0])), ...(cuts ? cuts.flat() : cutLoops.flatMap(curvesOf))]
+  const edge = [...(outer ?? curvesOf(loops[0])), ...(cuts ? [...cuts.flat(), ...cutLoops.slice(own.length).flatMap(curvesOf)] : cutLoops.flatMap(curvesOf))]
   const { 'Edge.Cuts': _gone, ...sketches } = b.sketches ?? {}
   return {
     ...ownOutline(b), outline: [loops[0], ...cutLoops], bbox: { minX: Math.min(...xs), minY: Math.min(...ys), maxX: Math.max(...xs), maxY: Math.max(...ys) },

@@ -31,7 +31,7 @@ import { isNote, storeNotes, unassignedText } from '../core/design/unheard'
 import { approveText, askText, notYet, showAssumption, showQuestion, stageOf, type Approval, type AskVia } from './stages'
 import { buildFromPlan, planSymbols } from '../core/design/build'
 import { BODY, buildFrame, type FrameBuild } from '../core/design/frame'
-import { candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
+import { bodiesOf, candidates, heldParts, smallestFor, tidyRefs, type Candidate, type PlaceArgs } from './layout'
 import { better as betterLayout } from '../core/design/layout/index'
 import { wideSwitch } from '../core/design/switchNode'
 import { blockedBy } from '../core/design/blocked'
@@ -120,7 +120,9 @@ import { findGrundbibliothek, hasLibraryIndex, isGrundbibliothek } from '../net/
 import { boardOnlyRefs } from '../core/edit/edit'
 import { isFiducial } from '../core/model'
 import { applyTestPoint, testPointFootprint, testPointPlan, tpLibId, TP_SIZES } from '../core/edit/testpoints'
-import { applyFiducials, fiducialFootprint, fiducialPlan, FID_LIB_ID } from '../core/edit/fiducials'
+import { applyFiducials, fiducialFootprint, fiducialNeed, fiducialPlan, FID_LIB_ID } from '../core/edit/fiducials'
+import { checkFirmware, type FirmwareArgs } from './firmware'
+import { tidySilk, tidyText } from '../core/edit/silkTidy'
 import { simRun, simMonteCarlo, simFaults, simSpice, type SimRunArgs, type SimMcArgs, type SimFaultArgs, type SimSpiceArgs } from './sim'
 import { thermalCompare, hotLoop, connectorCheck, type ThermalCompareArgs, type ConnectorCheckArgs } from './checks3'
 import { calcClearance, calcImpedance, calcResistors, calcTrace, setDiffPairTool, setNetCurrentTool, setStackupTool, type CalcClearanceArgs, type CalcImpedanceArgs, type CalcResistorsArgs, type CalcTraceArgs, type SetDiffPairArgs, type SetNetCurrentArgs, type SetStackupArgs } from './calc'
@@ -624,6 +626,9 @@ export class Session {
     // Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte sind Hinweise, keine Sperre
     const run = b.checks?.length ? runSimChecks(b, b.checks) : undefined
     const sum = run ? summarize(run.results) : undefined
+    // was sich mit einem Aufruf erledigt, auch wenn der Befund unter den ersten fehlt
+    const onPads = drc.violations.filter(v => v.kind === 'silk' && v.refs?.length).length, few = fiducialNeed(b).filter(n => n.fine && n.have < 3)
+    const helps = [...(onPads ? ['tidy_silk: Bestückungsdruck liegt auf Pads oder zu nah daran'] : []), ...(few.length ? [`add_fiducials: feines Raster (${few.flatMap(n => n.fineRefs).slice(0, 5).join(', ')}) ohne genug Passermarken; vorher den Nutzer fragen, ob bestückt wird und der Fertiger keinen Rand mit Marken ansetzt`] : [])]
     const rel = this.release(), verdict = rel.verdict, notes = drc.warnings + warns.length + dfm.warnings.length + (sum?.fail ?? 0)
     return {
       verdict, summary: rel.text, ...(rel.blockers.length ? { blockers: rel.blockers.map(g => `${g.title}: ${g.detail}`) } : {}), ...(rel.todo.length ? { open_points: rel.todo } : {}),
@@ -636,6 +641,7 @@ export class Session {
       // Fertigung und Bestückung: was schon in der Regelprüfung steht, fehlt hier; nicht Geprüftes steht ausdrücklich da
       manufacturing: {
         warnings: dfm.warnings.length, hints: dfm.hints.length,
+        ...(helps.length ? { helps } : {}),
         first: [...dfm.warnings, ...dfm.hints].slice(0, lim).map(f => ({ level: f.severity, title: f.title, detail: f.detail, ...(f.at ? { at: { x: r2(f.at.x), y: r2(f.at.y) } } : {}) })),
         not_checked: dfm.open.map(i => i.text)
       },
@@ -957,6 +963,7 @@ export class Session {
   calcResistors(a: CalcResistorsArgs) { return calcResistors(a) }
   // ---------- Schaltungssimulation (Logik in sim.ts; lesen nur)
   simRun(a: SimRunArgs) { return simRun(this.need(), a) }
+  checkFirmware(a: FirmwareArgs) { return checkFirmware(this.need(), a, this.files) }
   simMonteCarlo(a: SimMcArgs) { return simMonteCarlo(this.need(), a) }
   simFaults(a: SimFaultArgs) { return simFaults(this.need(), a) }
   simSpice(a: SimSpiceArgs) { return simSpice(this.need(), a) }
@@ -1044,6 +1051,12 @@ export class Session {
     const before = new Set(b.footprints.map(f => f.ref))
     this.commit(applyFiducials(b, plan, this.loadFootprint(FID_LIB_ID) ?? fiducialFootprint()))
     return { added: plan.items.length, refs: this.need().footprints.map(f => f.ref).filter(r => !before.has(r)), fiducials: items, notes: plan.notes, check: this.summary().layout_check }
+  }
+
+  tidySilk() {
+    const r = tidySilk(this.need(), bodiesOf(this.need())), changed = !!r.cut.length || r.moved > 0
+    if (changed) this.commit(r.board)
+    return { changed, text: tidyText(r), ...(r.stuck.length ? { no_room: r.stuck } : {}), ...(r.left.length ? { still_on_pads: r.left } : {}) }
   }
 
   // ---------- Schaltplan ----------

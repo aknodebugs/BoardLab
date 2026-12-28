@@ -1,8 +1,8 @@
 // Platinenumriss aus gezeichneten Kanten: Striche und Bögen zu geschlossenen Konturen verketten, daraus Außenkante und
 // Ausschnitte bestimmen. Zeichnungen sind selten sauber – doppelte Kanten, kleine Lücken, Ritz- und Hilfslinien, die am
 // Umriss anschließen, und Ausschnitte, die über den Rand hinausgehen, dürfen den Umriss nicht verderben.
-import type { Board, Shape, Vec2 } from './model'
-import { arcPoints, circlePoints, circleSteps, clipAreas, dist, distToLoop, polyArea } from './geom'
+import type { Board, Footprint, Shape, Vec2 } from './model'
+import { arcPoints, circlePoints, circleSteps, clipAreas, dist, distToLoop, distToSegment, pointInPoly, polyArea } from './geom'
 
 const size = (l: Vec2[]) => Math.abs(polyArea(l))
 /** So weit dürfen Enden auseinanderliegen, damit eine Kontur noch als geschlossen gilt (mm) */
@@ -210,5 +210,37 @@ export const moreOutlines = (b: Pick<Board, 'warnings'>): number => { for (const
 const GUESS = /Rechteck um alle (Elemente|Bauteile)|^Board-Form in Altium/
 /** Der Umriss ist nur angenommen: die Meldung dazu, sonst undefined. Danach zu fertigen ergäbe eine falsche Platine. */
 export const guessedOutline = (b: Pick<Board, 'warnings'>): string | undefined => b.warnings.find(w => GUESS.test(w))
+/**
+ * Ausschnitte im Umriss, die ein Bauteil mitbringt (Zapfenlöcher einer USB-Buchse, Schlitz unter einem Relais): Stelle im Umriss je Loch.
+ * Die Bauform zeichnet sie auf Edge.Cuts, gebohrt und gefräst wird nach dem Umriss – beide müssen dieselbe Stelle meinen.
+ */
+export function partLoops(b: Pick<Board, 'outline'>, f: Pick<Footprint, 'graphics'>): number[] {
+  if (!(b.outline?.length > 1)) return [] // Hilfsplatinen zum Ausmessen haben keinen Umriss
+  const drawn = f.graphics.filter(g => g.layer === 'Edge.Cuts').map(g => g.shape)
+  if (!drawn.length) return []
+  const lines = drawn.map((s): Vec2[] => s.t === 'line' ? [s.a, s.b] : s.t === 'arc' ? arcPoints(s.a, s.m, s.b, 0.1) : s.t === 'circle' ? [...circlePoints(s.c, s.r, 64), { x: s.c.x + s.r, y: s.c.y }] : [...s.pts, ...s.pts.slice(0, 1)])
+  const on = (p: Vec2) => lines.some(l => l.some((q, i) => i > 0 && distToSegment(p, l[i - 1], q) < 0.02))
+  return b.outline.flatMap((l, i) => { const step = Math.max(1, Math.floor(l.length / 24)); return i > 0 && l.length > 2 && l.every((p, k) => k % step !== 0 || on(p)) ? [i] : [] })
+}
+/** Umriss samt den Löchern, die ein gerade gesetztes Bauteil in seiner Bauform mitbringt. Offene Züge (gezeichnete Platinenkante) zählen nicht. */
+export function addPartLoops(outline: Vec2[][], f: Pick<Footprint, 'graphics'>): Vec2[][] {
+  const drawn = outline.length ? f.graphics.filter(g => g.layer === 'Edge.Cuts').map(g => g.shape) : []; if (!drawn.length) return outline
+  const had = new Set(partLoops({ outline }, f)), here = (l: Vec2[]) => [...had].some(i => pointInPoly(l[0].x, l[0].y, outline[i]) || outline[i].some(q => pointInPoly(q.x, q.y, l)))
+  const fresh = chainLoops(drawn).filter(l => l.length > 2 && !here(l)); return fresh.length ? [...outline, ...fresh] : outline
+}
+/** Umriss ohne die Ausschnitte der Bauteile: Beim Anordnen wandern sie mit und sind kein Hindernis */
+export function bareOutline(b: Pick<Board, 'outline' | 'footprints'>): Vec2[][] {
+  const own = b.outline.length < 2 ? undefined : new Set(b.footprints.flatMap(f => partLoops(b, f)))
+  return own?.size ? b.outline.filter((_, i) => !own.has(i)) : b.outline
+}
+/**
+ * Neuer Umriss der Platine b, ergänzt um die Ausschnitte ihrer Bauteile: Die Zapfenlöcher einer Buchse gehen mit einem neuen Umriss nicht
+ * verloren. Auch neben dem neuen Umriss bleiben sie beim Bauteil. Wo der neue Umriss schon einen Ausschnitt hat, gilt dieser.
+ */
+export function withPartLoops(b: Pick<Board, 'outline' | 'footprints'>, outline: Vec2[][]): Vec2[][] {
+  const bare = bareOutline(b); if (bare === b.outline) return outline
+  const touch = (p: Vec2[], q: Vec2[]) => p.some(v => pointInPoly(v.x, v.y, q)) || q.some(v => pointInPoly(v.x, v.y, p))
+  return [...outline, ...b.outline.filter(l => !bare.includes(l) && !outline.slice(1).some(c => c === l || touch(c, l)))]
+}
 /** Der Nutzer hat den Umriss selbst gesetzt – die Annahme und ihre Meldung sind erledigt. */
 export const ownOutline = (b: Board): Board => guessedOutline(b) ? { ...b, warnings: b.warnings.filter(w => !GUESS.test(w)) } : b

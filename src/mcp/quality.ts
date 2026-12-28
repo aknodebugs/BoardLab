@@ -16,7 +16,7 @@ export function qualityHints(s: ReleaseState): string[] {
 export function scoreView(s: ReleaseState) {
   const { pointsBeforeGates: _p, checkedPoints: _c, ...facts } = s.score.facts
   return {
-    score: s.layout.score, grade: s.verdict, summary: s.text, ...(s.layout.score === null ? { score_note: 'Layout nicht bewertbar: zu wenig verlegt oder zu messen.' } : s.layout.cappedBy ? { score_note: `Begrenzt durch den schlechtesten Teil: ${s.layout.cappedBy}.` } : {}),
+    score: s.layout.score, grade: s.verdict, summary: s.text, ...(s.layout.score === null ? { score_note: 'Layout nicht bewertbar: zu wenig verlegt oder zu messen.' } : s.layout.cappedBy ? { score_note: `Begrenzt durch ${s.layout.cappedBy}.` } : {}),
     ...(s.task.state === 'unbekannt' ? {} : { coverage: s.task.text }), gates: s.score.gates,
     parts: s.layout.parts.filter(p => p.score !== null || p.key !== 'pairs').map(p => ({ part: p.label, points: p.score ?? 0, max: 100, detail: p.score === null ? `nicht geprüft: ${p.detail.replace(/^nicht bewertet: /, '')}` : p.detail })),
     todo: s.todo, hints: qualityHints(s), facts

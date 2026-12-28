@@ -70,6 +70,8 @@ function applySettings(s: CaseSettings, a: Settings): CaseSettings {
     colors: { ...s.colors, ...has(a.colors ?? {}) }, heat: { ...s.heat, ...has({ ambient: a.ambient_c, lage: a.placement, infill: a.infill }) }
   } as CaseSettings
 }
+/** Eigene Ausschnitte und Bauhöhen: nur nennen, wenn es welche gibt */
+const ownOut = (s: CaseSettings) => ({ ...(s.cuts.length ? { cutouts: s.cuts } : {}), ...(Object.keys(s.heights).length ? { heights: s.heights } : {}) })
 const settingsOut = (s: CaseSettings) => ({
   lid: s.lid, shape: s.shape, mount: s.mount, material: s.material, feet: s.feet.on, wall_tabs: s.tabs.on, din_clip: s.din.on, wall: s.wall, floor: s.floor, top: s.top, clearance: s.clearance, corner_radius: s.cornerR, edge: s.edge, air_top: s.airTop, air_bottom: s.airBottom, pin_length: s.pinLength, split: s.split, lip_height: s.lipH, lip_fit: s.fit,
   dome_wall: s.domeWall, insert: s.insert, lid_insert: s.lidInsert, ribs: s.ribs, rests: s.rest, pockets: s.pockets, opening_clearance: s.openingClearance, labels: s.labels.on, label_size: s.labels.size, label_depth: s.labels.depth, label_inlay: s.labels.separate, ambient_c: s.heat.ambient, infill: s.heat.infill, ...(s.heat.lage ? { placement: s.heat.lage } : {})
@@ -239,13 +241,13 @@ export async function enclosure(s: Session, a: Args): Promise<unknown> {
     const half = a.vents === 'suggest' ? changed(s0, { ...a, vents: undefined }, now.res) : undefined, next = half ? changed(half, { action: 'change', vents: 'suggest' }, (await compute(b, half, false)).res) : changed(s0, a, now.res), done = await compute(b, next, true)
     // erst rechnen, dann übernehmen: Was sich nicht bauen lässt, landet nicht im Projekt
     const board = s.board = { ...b, case: next }; last = { ...done, board }
-    return { changed: JSON.stringify(normalizeCase(b.case)) !== JSON.stringify(next) || !b.case, ...report(board, last), ...(a.openings ? { openings: openingsOut(last) } : {}), ...(next.texts.length && a.texts ? { texts: next.texts } : {}), next: 'Mit action "view" ansehen. Fehler und Warnungen dem Nutzer nennen; Strg+Z im Fenster nimmt die Änderung zurück.' }
+    return { changed: JSON.stringify(normalizeCase(b.case)) !== JSON.stringify(next) || !b.case, ...report(board, last), ...(a.settings?.cutouts || a.settings?.heights ? { settings: ownOut(next) } : {}), ...(a.openings ? { openings: openingsOut(last) } : {}), ...(next.texts.length && a.texts ? { texts: next.texts } : {}), next: 'Mit action "view" ansehen. Fehler und Warnungen dem Nutzer nennen; Strg+Z im Fenster nimmt die Änderung zurück.' }
   }
   const d = await compute(b, normalizeCase(b.case), a.action === 'info')
   if (a.action === 'view') return view(b, d, a)
   if (a.action === 'export') return write(s, b, d, a)
   return {
-    ...report(b, d), settings: { ...settingsOut(d.s), ...(d.s.cuts.length ? { cutouts: d.s.cuts } : {}), ...(Object.keys(d.s.heights).length ? { heights: d.s.heights } : {}) }, openings: openingsOut(d), holes: d.res.holes.map(h => ({ key: h.key, drill: r2(h.drill), thread: h.thread ?? null, dome: h.on })), ...(d.s.texts.length ? { texts: d.s.texts } : {}), ...(d.s.ventsOn ? { vents: d.s.vents } : {}), ...(d.s.fan?.on ? { fan: { ...d.s.fan, curve: fanCurve(d.s.fan).src } } : {}),
+    ...report(b, d), settings: { ...settingsOut(d.s), ...ownOut(d.s) }, openings: openingsOut(d), holes: d.res.holes.map(h => ({ key: h.key, drill: r2(h.drill), thread: h.thread ?? null, dome: h.on })), ...(d.s.texts.length ? { texts: d.s.texts } : {}), ...(d.s.ventsOn ? { vents: d.s.vents } : {}), ...(d.s.fan?.on ? { fan: { ...d.s.fan, curve: fanCurve(d.s.fan).src } } : {}),
     shopping: d.res.bom.filter(l => l.kind === 'kauf').map(l => `${l.qty} × ${l.name}${l.spec ? ` (${l.spec})` : ''}`)
   }
 }

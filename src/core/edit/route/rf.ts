@@ -2,7 +2,7 @@
 import type { Board, Footprint, Via } from '../../model'
 import { pointInPoly } from '../../geom'
 import { isGround, netLeaf } from '../../netNames'
-import { coaxJack } from '../../quality/routeMetrics'
+import { isCoaxJack } from '../../parts/coax'
 import { netInfo, pairsOf } from '../../quality/common'
 import { netRules } from '../../rules'
 import { checkLayout } from '../copper'
@@ -16,7 +16,7 @@ const FENCE = 2.5
 /** Freier Abstand vom Bahnrand zum Via-Ring in Bahnbreiten, damit der Zaun den Wellenwiderstand kaum ändert (Richtwert) */
 const FENCE_W = 2
 const NAME = /^(.*_)?(RF|ANT)(_?(IN|OUT|IO|P|\d{1,3}))*$/
-const part = (f: Footprint) => /^(ANT|AE)\d/i.test(f.ref) || f.pads.length <= 4 && /antenna|antenne/i.test(`${f.lib} ${f.value}`) || coaxJack(f)
+const part = (f: Footprint) => /^(ANT|AE)\d/i.test(f.ref) || f.pads.length <= 4 && /antenna|antenne/i.test(`${f.lib} ${f.value}`) || isCoaxJack(f)
 
 /** Netze der Klasse RF/HF und alles zwischen Funkbaustein und Antenne: am Antennenteil oder am Namen erkannt, über Bauteile mit zwei Pads (Anpassung) weiterverfolgt. Paare gehören nicht dazu, sie haben eigene Regeln */
 export function rfNets(board: Board): Set<number> {

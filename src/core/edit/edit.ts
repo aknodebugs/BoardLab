@@ -3,7 +3,7 @@
 import type { Board, Cutout, Footprint, Pad, Pour, Shape, Track, Vec2, Via } from '../model'
 import { isFiducial, isTestPoint, viaLayers, viaOn } from '../model'
 import { add, angleOff, arcPoints, distToSegment, padOutline, pointInPoly, rotate } from '../geom'
-import { ownOutline } from '../contour'
+import { addPartLoops, ownOutline, partLoops } from '../contour'
 const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y })
 
 export type Pick = { k: 'fp' | 'track' | 'via'; i: number }
@@ -26,7 +26,7 @@ function transformFootprint(b: Board, i: number, d: Vec2, deg: number): Board {
   }
   const footprints = b.footprints.slice(); footprints[i] = nf
   const models3d = f.ref && b.models3d ? b.models3d.map(m => m.ref === f.ref ? { ...m, at: tf(m.at), rot: m.rot + deg } : m) : b.models3d
-  return { ...b, footprints, models3d, ...ownAreas(b, f, tf), edited: true }
+  return { ...b, footprints, models3d, ...ownAreas(b, f, tf), ...ownCuts(b, f, tf), edited: true }
 }
 /** Sperrbereiche, die zu einem Bauteil gehören. Auf einem Nutzen gibt es denselben Bezeichner mehrmals: dann zählt das nächste Bauteil dieses Namens. */
 function ownArea(b: Board, f: Footprint): (c: Cutout) => boolean {
@@ -40,6 +40,8 @@ function ownArea(b: Board, f: Footprint): (c: Cutout) => boolean {
 }
 /** Sperrbereiche, die zu einem Bauteil gehören (Antennenfeld eines Moduls), ziehen mit ihm mit */
 const ownAreas = (b: Board, f: Footprint, to: (p: Vec2) => Vec2, layer = (l: string) => l): Partial<Board> => { const own = ownArea(b, f); return b.pourCutouts?.some(own) ? { pourCutouts: b.pourCutouts.map(c => own(c) ? { ...c, layer: layer(c.layer), poly: c.poly.map(to) } : c) } : {} }
+/** Löcher und Ausfräsungen, die ein Bauteil in die Platine schneidet, ziehen mit ihm mit; gebohrt würde sonst an der alten Stelle */
+const ownCuts = (b: Board, f: Footprint, to: (p: Vec2) => Vec2): Partial<Board> => { const own = partLoops(b, f); return own.length ? { outline: b.outline.map((l, i) => own.includes(i) ? l.map(to) : l) } : {} }
 export const moveFootprint = (b: Board, i: number, d: Vec2) => d.x || d.y ? transformFootprint(b, i, d, 0) : b
 export const rotateFootprint = (b: Board, i: number, deg: number) => transformFootprint(b, i, { x: 0, y: 0 }, deg)
 
@@ -49,12 +51,13 @@ export function removeItems(b: Board, picks: Pick[]): Board {
   const idx = (k: Pick['k']) => new Set(picks.filter(p => p.k === k).map(p => p.i))
   const fp = idx('fp'), tr = idx('track'), vi = idx('via')
   if (!fp.size && !tr.size && !vi.size) return b
-  const refs = new Set([...fp].map(i => b.footprints[i]?.ref).filter(Boolean)), gone = [...fp].flatMap(i => b.footprints[i] ? [ownArea(b, b.footprints[i])] : [])
+  const refs = new Set([...fp].map(i => b.footprints[i]?.ref).filter(Boolean)), gone = [...fp].flatMap(i => b.footprints[i] ? [ownArea(b, b.footprints[i])] : []), cuts = new Set([...fp].flatMap(i => b.footprints[i] ? partLoops(b, b.footprints[i]) : []))
   return {
     ...b, edited: true,
     footprints: fp.size ? b.footprints.filter((_, i) => !fp.has(i)) : b.footprints,
     models3d: fp.size && b.models3d ? b.models3d.filter(m => !m.ref || !refs.has(m.ref)) : b.models3d,
     ...(b.pourCutouts?.some(c => gone.some(own => own(c))) ? { pourCutouts: b.pourCutouts.filter(c => !gone.some(own => own(c))) } : {}),
+    ...(cuts.size ? { outline: b.outline.filter((_, i) => !cuts.has(i)) } : {}),
     tracks: tr.size ? b.tracks.filter((_, i) => !tr.has(i)) : b.tracks,
     vias: vi.size ? b.vias.filter((_, i) => !vi.has(i)) : b.vias
   }
@@ -90,7 +93,7 @@ export function placeFootprint(b: Board, src: Footprint, at: Vec2, rot: number, 
     texts: src.texts.map(t => ({ ...t, text: src.ref && t.text === src.ref ? ref : t.text.replace(/REF\*\*|\$\{REFERENCE\}/g, ref) }))
   }
   const placed = transformFootprint({ ...b, footprints: [...b.footprints, fp] }, b.footprints.length, { x: at.x - src.at.x, y: at.y - src.at.y }, rot)
-  return { ...placed, ...(b.pourCutouts ? { pourCutouts: b.pourCutouts } : {}), edited: true }
+  return { ...placed, outline: addPartLoops(b.outline, placed.footprints[b.footprints.length]), ...(b.pourCutouts ? { pourCutouts: b.pourCutouts } : {}), edited: true }
 }
 /** Legt ein Netz an (oder findet es) und gibt seinen Index zurück. */
 export function addNet(b: Board, name: string): { board: Board; net: number } {
@@ -473,7 +476,7 @@ export function flipFootprint(b: Board, i: number): Board {
   }
   const footprints = b.footprints.slice(); footprints[i] = nf
   const models3d = f.ref && b.models3d ? b.models3d.map(m => m.ref === f.ref ? { ...m, at: mx(m.at), rot: turn(m.rot), side } : m) : b.models3d
-  return { ...b, footprints, models3d, ...ownAreas(b, f, mx, flipLayer), edited: true }
+  return { ...b, footprints, models3d, ...ownAreas(b, f, mx, flipLayer), ...ownCuts(b, f, mx), edited: true }
 }
 
 // ---------- Platinenumriss ----------

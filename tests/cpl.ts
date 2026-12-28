@@ -8,7 +8,8 @@ import { emptyBoard } from '../src/core/schematic/toBoard'
 import { cplCheckText, cplCorrection, cplParts, cplRow, cplToCheck, jlcCplCsv, learnCplZero } from '../src/core/export/jlc'
 import { catalogFit, familyZero, isCatalogFootprint, isMixed, isPlaced, placementCenter } from '../src/core/export/cplZero'
 import { baseMpn, bodyFamily } from '../src/core/export/partSpec'
-import { checkOrderedPart, isCoaxJack, lifecycleOf, polesOf, type CatalogPart } from '../src/core/export/orderedPart'
+import { isCoaxJack, isEdgeCoax } from '../src/core/parts/coax'
+import { checkOrderedPart, lifecycleOf, polesOf, type CatalogPart } from '../src/core/export/orderedPart'
 import { assemblyKind, orderCheck } from '../src/core/export/order'
 import { fabPackage } from '../src/core/export/fabPackage'
 
@@ -171,6 +172,12 @@ console.log('Bestelltes Teil gegen Platine')
   ok([['D1', 'Diode_SMD:D_SMA', 'SMAJ5.0A'], ['D1', 'Diode_SMD:D_SMB', 'SMBJ12A'], ['Q7', 'Diode_SMD:D_SMA', 'SS14'], ['D2', 'EasyEDA:SMA_L4.3-W2.6-LS5.2-RD', 'SS14']].every(([r, l, x]) => diode(r, l, x) === 'mount/stop|mount/stop|mount/stop'), 'bedrahtete Diode auf SMA- und SMB-Platz: rot')
   const jack = part('J1', 'Connector_Coaxial:SMA_Amphenol_132289_EdgeMount', [['1', 0, 0, 1, 4], ['2', -4, 0, 1, 4], ['2', 4, 0, 1, 4]], { value: 'SMA' })
   ok(kinds(jack, { descr: 'SMA Connector', pkg: 'Plugin', category: 'RF Connectors' }) === '' && isCoaxJack(jack), 'SMA-Buchse für die Platinenkante („Plugin" im Katalog): keine Meldung')
+  // eine Frage, eine Antwort: Verlegebewertung und Bestellprüfung urteilen gleich
+  const three: P[] = [['1', 0, 0, 1, 1], ['2', -2, 0, 1, 1], ['2', 2, 0, 1, 1]], coax = (ref: string, lib: string, value: string, pads = three) => isCoaxJack(part(ref, lib, pads, { value }))
+  ok(coax('J1', 'Connector_Coaxial:U.FL_Hirose_U.FL-R-SMT-1_Vertical', 'U.FL') && coax('J2', 'EasyEDA:RPSMA-KE', 'RPSMA') && coax('J3', 'x:RP-SMA', 'Antenne') && coax('RF1', 'EasyEDA:SMA-TH', 'SMA', two(2)) && coax('U5', 'x:BNC', 'Eingang', two(2)) && coax('X1', 'x:K-2.92', '2.92mm'), 'Koaxbuchse erkannt: U.FL, RP-SMA, BNC, 2,92 mm, auch mit einem Schirmpad')
+  ok(!coax('Q7', 'Diode_SMD:D_SMA', 'SS14') && !coax('LED1', 'x:SMA', 'x') && !coax('U5', 'EasyEDA:SMA_L4.3-W2.6-LS5.2-RD', 'SS14', two(2)) && !coax('D1', 'x:SMB', 'SS34') && !coax('J1', 'x:SMAJ', 'SMAJ5.0A') && !coax('J4', 'x:SMART_CARD', 'Karte'), 'Dioden in SMA und SMB sind keine Buchse')
+  ok(!coax('R1', 'Resistor_SMD:R_0603_1608Metric', '2.92k', two(2)) && !coax('U1', 'Package_QFP:LQFP-100_SMD', 'MCXN947') && !coax('U2', 'Package_SO:SOIC-8_SMD', 'SMB347') && !coax('U3', 'x:SOT-23_SMD', 'SMP1302') && !coax('J9', 'PinHeader_1x04_SMD', 'SMB CLK/DAT') && !coax('U4', 'x:SOT_SMD', 'SMBT3904') && coax('E1', 'EasyEDA:SMA-SMD_EDGE', 'SMA-KE', two(2)), 'Zahlenwerte, Bausteine und der SMBus sind keine Koaxbuchse')
+  ok(isEdgeCoax(jack) && !isEdgeCoax(part('J1', 'x:U.FL_SMD', three, { value: 'U.FL' })), 'U.FL gibt es nicht für die Platinenkante: Ein bedrahtetes Teil dort bleibt falsch')
   // Bauteilart vor dem Wert
   const res = (value: string, ref = 'R1', lib = 'Resistor_SMD:R_0603_1608Metric') => part(ref, lib, two(), { value }), rr: CatalogPart = { descr: '100mW 10kΩ ±1% 0603 Chip Resistor', pkg: '0603', category: 'Chip Resistor - Surface Mount', mpn: '0603WAF1002T5E' }
   ok(kinds(res('10k'), cc('18pF ±5% 50V C0G 0603')) === 'value/stop' && kinds(res('CL10C180JB8NNNC'), cc('18pF ±5% 50V C0G 0603')) === 'value/stop' && kinds(c('100n'), rr) === 'value/stop' && kinds(res('10k'), rr) === '', 'Kondensator am Widerstand und umgekehrt: rot, auch ohne lesbaren Wert')

@@ -5,6 +5,7 @@ import type { Board, Footprint, Vec2 } from '@core/model'
 import { classify } from '@core/packages'
 import { addText, newText } from '@core/edit/finish'
 import { arrangeRefs, hideLabels, labelText, printRef, setLabelLock, setTextProps, textBox, type Box, type Label } from '@core/edit/labels'
+import { tidySilk, tidyText } from '@core/edit/silkTidy'
 import { bodyBoxes, filterRows, GROUPS, labelList, partBodies, sortRows, type LabelFilter, type LabelRow, type LabelWarn } from '@core/edit/labelList'
 import { fabOf, rulesOf } from '@core/rules'
 import { Icon } from './icons'
@@ -138,6 +139,11 @@ export function PrintPanel({ board, pkgs, viewer, viewRev, selected, onSelect, o
     const rest = [r.stuck.length ? `${r.stuck.length} ohne freien Platz (${r.stuck.slice(0, 5).join(', ')}${r.stuck.length > 5 ? ' …' : ''})` : '', r.locked ? `${r.locked} gesperrt` : ''].filter(Boolean).join(', ')
     setMsg({ t: r.moved ? `${r.moved} Bezeichner neben ihr Bauteil gesetzt${rest ? `; ${rest}` : ''}.` : rest ? `Nichts verschoben: ${rest}.` : 'Alle Bezeichner stehen schon richtig.', undo: r.moved > 0 })
   }
+  const tidy = () => {
+    const r = tidySilk(board, bodyBoxes(partBodies(board, pk))), done = r.cut.length > 0 || r.moved > 0
+    if (done) onChange(r.board, { view: true })
+    setMsg({ t: tidyText(r), undo: done })
+  }
   const applySize = () => {
     const s = parseFloat(size.replace(',', '.')), w = parseFloat(line.replace(',', '.')), l = (scope === 'sel' ? chosen : shown).filter(r => r.label && r.label.k !== 'logo'), free = l.filter(r => !r.locked)
     const p = { ...(s >= 0.3 && s <= 30 ? { size: s } : {}), ...(w >= 0.05 && w <= 5 ? { thickness: w } : {}) }
@@ -207,6 +213,7 @@ export function PrintPanel({ board, pkgs, viewer, viewRev, selected, onSelect, o
       <div className="prbtns">
         <button className="primary" disabled={!data.printed} onClick={() => arrange()} title="Alle nicht gesperrten Bezeichner neben ihr Bauteil setzen: nicht auf Pads, Bauteilen oder anderen Texten">Bezeichner ordnen</button>
         <button disabled={!badRefs.length} onClick={() => arrange(badRefs)} title="Nur Bezeichner neu setzen, die auf Pads liegen, verdeckt sind, überlappen oder über die Kante ragen">Nur auffällige Namen ({nr(badRefs.length)})</button>
+        <button onClick={tidy} title="Zeichnungen der Bauformen vor den Pads kürzen und Bezeichner von den Pads nehmen. Zeichen für Pin 1 und Polung bleiben">Druck auf Pads aufräumen</button>
       </div>
     </div>
   </div>

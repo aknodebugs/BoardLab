@@ -236,7 +236,7 @@ Mehr: [Anleitung → Updates](docs/ANLEITUNG.md#t-update).
 - **Assistent:** Chatfenster unter der Schrittleiste. Claude arbeitet mit <!--werkzeuge:app-->72<!--/--> BoardLab-Werkzeugen direkt am offenen Projekt (Bausteine setzen, verbinden, auf die Platine übernehmen, alle Verbindungen verlegen, prüfen). Jeder Schritt erscheint sofort und ist ein Rückgängig-Schritt (Strg+Z).
 - **Keine API-Kosten:** Der Assistent startet das Programm *Claude Code* (steckt in der Claude-Desktop-App), das mit dem **Claude-Abo** angemeldet ist. Es gibt keinen API-Schlüssel und keine Abrechnung je Aufruf. BoardLab entfernt API-Schlüssel aus der Umgebung, bricht ab, sobald Claude Code eine API-Abrechnung meldet, und startet bei einer API-Anmeldung gar nicht erst.
 - **Einmal anmelden:** im Assistenten **Mit Claude-Abo anmelden** – das öffnet die Anmeldung von Claude Code im Browser. Danach ist der Punkt neben „Assistent" grün.
-- **Nur BoardLab-Werkzeuge:** kein Dateizugriff, kein Internet, keine Programme. Die Verbindung läuft nur auf dem eigenen Rechner (127.0.0.1) mit einem Schlüssel, der bei jedem Start neu ist.
+- **Nur BoardLab-Werkzeuge:** kein freier Dateizugriff, kein Internet, keine Programme. Geschrieben wird im Gespräch nur in Ordner, die du freigegeben hast. Die Verbindung läuft nur auf dem eigenen Rechner (127.0.0.1) mit einem Schlüssel, der bei jedem Start neu ist.
 
 Mehr: [Anleitung → Überblick](docs/ANLEITUNG.md#t-start) · [Assistent](docs/ANLEITUNG.md#t-assistant).
 

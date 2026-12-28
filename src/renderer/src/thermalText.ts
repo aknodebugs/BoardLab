@@ -19,6 +19,14 @@ export function tjState(p: Pick<PartResult, 'steadyJunction' | 'tMax' | 'basis'>
   return t > 70 ? { cls: 'info', text: 'warm', why: `Grenze ${fmt(p.tMax, 0)} °C, obere Grenze des Bereichs ${fmt(hi, 0)} °C${lack}` } : { cls: 'ok', text: 'ok', why: `Grenze ${fmt(p.tMax, 0)} °C, obere Grenze des Bereichs ${fmt(hi, 0)} °C` }
 }
 
+/** Stand des Schritts „Strom & Wärme" nach der Rechnung. missing = Bauteile ohne bekannte Leistung: Solange eins fehlt, heißt es nie „alles im Rahmen" */
+export function heatState(hot: number, warm: number, missing: string[]): { k: 'ok' | 'warn' | 'bad' | 'open'; t: string } {
+  const n = missing.length, rs = missing.filter(r => /^R\d/i.test(r)), names = [...missing.filter(r => !rs.includes(r)), ...rs]
+  const lack = n ? `${n} Bauteil${n === 1 ? '' : 'e'} nicht geprüft, Leistung unbekannt: ${names.slice(0, 5).join(', ')}${n > 5 ? ` und ${n - 5} weitere` : ''}` : ''
+  if (hot || warm) return { k: hot ? 'bad' : 'warn', t: `${hot ? `${hot} Bauteil${hot === 1 ? '' : 'e'} zu heiß` : `${warm} grenzwertig`}${lack && `; ${lack}`}` }
+  return n ? { k: 'open', t: lack } : { k: 'ok', t: 'Wärme gerechnet, alles im Rahmen' }
+}
+
 export interface PlaneTemp { name: string; max: number; mean: number }
 /** Höchste und mittlere Temperatur je Ebene im Endzustand (Oberseite, Innenlagen, Unterseite) */
 export function planeTemps(r: Pick<ThermalResult, 'fields' | 'layerSteady' | 'inside'>): PlaneTemp[] {

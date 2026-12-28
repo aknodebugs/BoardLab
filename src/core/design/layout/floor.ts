@@ -30,8 +30,8 @@ export interface Unit {
   /** Motoranschluss: gehört an eine Ecke bzw. einen Arm der Platine */ arm?: boolean
 }
 export interface Area { x0: number; y0: number; x1: number; y1: number; /** nicht rechteckiger Umriss oder Ausschnitte */ loops?: Vec2[][] }
-export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; /** Zug des Schwerpunkts zur Platinenmitte, ohne die Abstände zu vergrößern */ even?: number; stop?: () => boolean; start?: State[] }
-export interface State { x: number; y: number; k: Rot; side?: Side }
+export interface FloorOptions { gap: number; margin: number; steps: number; seed: number; netW: number[]; /** Luft auf einer größeren Platine, 0 = knapp: mehr Abstand, Bauteile mittig verteilt */ loose?: number; /** Zug des Schwerpunkts zur Platinenmitte, ohne die Abstände zu vergrößern */ even?: number; stop?: () => boolean; start?: State[]; /** zum Schluss hereinholen, was über die Platine ragt */ inside?: boolean }
+export interface State { x: number; y: number; k: Rot; side?: Side; /** wie weit die Kante vor einem Stecker vor- und zurückspringt (setzt seat); gehört zur Lage, damit ein verworfener Versuch sie nicht verfälscht */ step?: number }
 export interface FloorResult { st: State[]; cost: number; /** Überdeckung und Überstand (0 = sauber) */ bad: number; wire: number; cross: number; /** Rechenaufwand (geprüfte Netze und Nachbarn), unabhängig von der Uhr */ work: number }
 
 const SIDES: Side[] = ['bottom', 'right', 'top', 'left']
@@ -110,7 +110,6 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   }
 
   // ── Kanteneinheiten: Lage quer zur Kante folgt aus der Seite ──
-  const step = new Float64Array(N)   // wie weit die Kante vor einem Stecker vor- und zurückspringt
   const seat = (i: number) => {
     const e = units[i].edge, s = st[i]
     if (!e || !s.side) return
@@ -118,7 +117,7 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     const u = units[i].g[s.k].u, vert = s.side === 'left' || s.side === 'right'
     if (vert) s.y = Math.max(area.y0 + o.margin - u[1], Math.min(area.y1 - o.margin - u[3], s.y)); else s.x = Math.max(area.x0 + o.margin - u[0], Math.min(area.x1 - o.margin - u[2], s.x))
     const a = vert ? edgeAt(s.side, s.y + u[1], s.y + u[3]) : edgeAt(s.side, s.x + u[0], s.x + u[2])
-    step[i] = uneven
+    s.step = uneven
     if (s.side === 'left') s.x = a + e.inset - u[0]; else if (s.side === 'right') s.x = a - e.inset - u[2]
     else if (s.side === 'top') s.y = a + e.inset - u[1]; else s.y = a - e.inset - u[3]
   }
@@ -166,8 +165,8 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     const g = units[i].g[st[i].k], x = st[i].x, y = st[i].y, e = units[i].edge
     if (units[i].fixed) return 0
     let s = 0
-    // schräge oder runde Kante: der Stecker sitzt zurück; springt sie um mehr als 5 mm, käme kein Kabel mehr heran
-    if (e && poly) s += step[i] > 5 && e.inset === 0 ? W_BAD * (0.5 + step[i] / 5) : 1.5 * step[i]
+    // schräge oder runde Kante: der Stecker sitzt zurück; springt sie um mehr als 5 mm, käme kein Kabel mehr heran. Schon über 1 mm (Richtwert) stößt der Griff des Kabels an: lieber eine geradere Stelle
+    if (e && poly) { const d = st[i].step ?? 0; s += d > 5 && e.inset === 0 ? W_BAD * (0.5 + d / 5) : 1.5 * d + (e.inset === 0 && !units[i].radio ? 8 * Math.max(0, d - 1) : 0) }
     if (units[i].warm && !e) s += 3 * (Math.max(0, 7 - (g.u[0] + x - area.x0)) + Math.max(0, 7 - (area.x1 - g.u[2] - x)) + Math.max(0, 7 - (g.u[1] + y - area.y0)) + Math.max(0, 7 - (area.y1 - g.u[3] - y)))
     for (const r of g.rects) {
       const b: Box = [r[0] + x, r[1] + y, r[2] + x, r[3] + y]
@@ -359,7 +358,22 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
   }
   W_BAD = 160
   const last = total(); if (last < best) { best = last; keep = st.map(q => ({ ...q })) }
-  keep.forEach((q, i) => Object.assign(st[i], q)); for (const n of live) segs[n] = tree(n)
+  keep.forEach((q, i) => Object.assign(st[i], q))
+  // Reicht der Platz nicht, liegt lieber etwas übereinander (das meldet die Anordnung) als neben der Platine: Was noch übersteht,
+  // rückt an die Stelle ohne Überstand, die am wenigsten verdeckt; ein Stecker bleibt dabei bündig an einer seiner Kanten
+  const over = (i: number) => { const u = units[i], g = u.g[st[i].k]; let s = 0; for (const r of g.rects) s += Math.max(0, outside([r[0] + st[i].x, r[1] + st[i].y, r[2] + st[i].x, r[3] + st[i].y], u.edge ? Math.min(0, u.edge.inset) : 0) - 0.005); return s }
+  let shifted = false
+  if (o.inside) for (const i of free) {
+    if (!over(i)) continue
+    const s = st[i], u = units[i], at = { ...s }, clash = () => { let c = 0; for (let j = 0; j < N; j++) if (j !== i) c += pairBad(i, j); return c }
+    let fit = { over: over(i), cost: Infinity, st: { ...s } }
+    const look = () => { const v = over(i); if (v > fit.over + 1e-9) return; const c = clash() + own(i) + 0.5 * Math.hypot(s.x - at.x, s.y - at.y); if (v < fit.over - 1e-9 || c < fit.cost) fit = { over: v, cost: c, st: { ...s } } }
+    if (u.edge) for (const side of u.edge.sides) { const vert = side === 'left' || side === 'right', from = vert ? area.y0 : area.x0; for (let k = 0; k <= (vert ? H : W); k += 0.5) { Object.assign(s, { side, x: vert ? cx : from + k, y: vert ? from + k : cy }); seat(i); look() } }
+    else for (const k of [0, 1, 2, 3] as Rot[]) { const g = u.g[k].u; for (let x = area.x0 - g[0]; x <= area.x1 - g[2] + 1e-6; x += 1) for (let y = area.y0 - g[1]; y <= area.y1 - g[3] + 1e-6; y += 1) { Object.assign(s, { x, y, k }); look() } }
+    Object.assign(s, fit.st); shifted = true
+  }
+  for (const n of live) segs[n] = tree(n)
+  if (shifted) { best = total(); keep = st.map(q => ({ ...q })) }
   let wire = 0, cross = 0
   for (const n of live) for (const e of segs[n]) wire += e.l
   for (let a = 0; a < live.length; a++) for (let b = a + 1; b < live.length; b++) for (const p of segs[live[a]]) for (const q of segs[live[b]]) if (cr(p, q)) cross++

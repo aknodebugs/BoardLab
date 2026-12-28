@@ -147,9 +147,9 @@ export const TOPICS: HelpTopic[] = [
       { p: '**Anderes Programm**, zum Beispiel Cursor: **Eintrag kopieren** legt den fertigen Abschnitt in die Zwischenablage. Füge ihn dort in den MCP-Einstellungen ein und starte das Programm neu. Mit solchen Programmen ist BoardLab nicht erprobt.' },
       { p: 'Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benutzen dieselben Werkzeuge; die Leiste oben nennt das Programm, das gerade arbeitet.' },
       { h: 'Was Claude damit kann' },
-      { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
+      { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Einen Arduino-Sketch auf der Schaltung prüfen: Pins gegen Netze, Fehler, serielle Ausgabe. Den Sketch in deinem Fenster liest Claude nicht, weil darin oft Zugangsdaten stehen; gib ihn im Gespräch oder als Datei. Auf den Controller überträgt Claude nichts.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
       { h: 'EasyEDA Pro und BoardLab im Wechsel' },
-      { p: 'Ist EasyEDA Pro installiert, arbeitet die KI in beiden Programmen: Sie legt die Platine in EasyEDA an, prüft sie in BoardLab, bessert in EasyEDA nach und prüft wieder. Schreib zum Beispiel: „Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn in BoardLab und bessere nach, bis beide keine Fehler melden." Ein zweiter Eintrag ist nicht nötig. Erprobt mit EasyEDA Pro 4.1.128 unter Windows.' },
+      { p: 'Ist EasyEDA Pro installiert, arbeitet die KI in beiden Programmen: Sie legt die Platine in EasyEDA an, prüft sie in BoardLab, bessert in EasyEDA nach und prüft wieder. Schreib zum Beispiel: „Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn in BoardLab und bessere nach, bis beide keine Fehler melden." Ein zweiter Eintrag ist nicht nötig. Erprobt mit EasyEDA Pro 4.1.128 unter Windows, neuere Versionen benutzt BoardLab genauso. Gesucht wird in den üblichen Programmordnern, auf den anderen Laufwerken des Rechners und unter den installierten Programmen.' },
       { list: ['Jede Runde nennt, was behoben, neu und noch offen ist. „Nicht geprüft" zählt nie als fertig.', 'Vor jeder Änderung legt BoardLab eine Sicherung des EasyEDA-Projekts an (Ordner `.boardlab\\easyeda` in deinem Benutzerordner). Hast du dort inzwischen selbst gearbeitet, überträgt es nichts und sagt es.', 'Übertragen werden Lage der Teile, Leiterbahnen, Vias und neue Kupferflächen. Umriss, Löcher, Texte und neue Teile legt die KI in EasyEDA an. Bevor etwas davon verloren ginge, hält sie an und nennt es.', 'In EasyEDA **gesperrte** Leiterbahnen und Vias bleiben beim Neuverlegen stehen.', 'Große Schaltpläne entstehen in mehreren Schritten: Nach etwa 40 Sekunden meldet BoardLab den Zwischenstand, die KI setzt dort fort.', 'Auf Wunsch fragt die KI Bestand und Preis der Teile bei JLCPCB ab. Gesendet werden nur die LCSC-Nummern. Bestellt wird nichts.', 'Es muss ein Projekt im Ordnerformat sein (`.eprj3`). Pinbelegungen vor der Fertigung mit dem Datenblatt vergleichen.'] },
       { h: 'Zweiter Weg für Claude: Datei zum Doppelklicken' },
       { p: 'Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.' },
@@ -1203,7 +1203,7 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Passermarken' },
       { p: '**Passermarken** sind blanke Kupferpunkte (1 mm, Lötstopp-Öffnung 2 mm), an denen der Bestückungsautomat die Platine ausrichtet. **Passermarken vorschlagen** setzt je bestückter Seite drei Stück als unsymmetrisches L nah an die Ecken – violett in der Vorschau, **Übernehmen** setzt sie.' },
       { list: ['Um jede Marke bleibt ein Hof frei von Kupfer und Druck; Flächen halten dort Abstand, und die Regelprüfung meldet zu nahes Kupfer.', 'Vorhandene Marken zählen mit. Ist an einer Ecke kein Platz, nennt der Vorschlag den Grund und nimmt die nächste Ecke.'] },
-      { tip: 'Ob ein Fertiger Passermarken verlangt, hängt vom Auftrag ab. Die Bestellampel weist nur bei feinem Raster (z. B. 0,5 mm) darauf hin.' },
+      { tip: 'Ob ein Fertiger Passermarken verlangt, hängt vom Auftrag ab. Die Bestellampel weist nur bei feinem Raster (z. B. 0,5 mm) darauf hin. Unter **Prüfung → Befunde** setzt sie dann auch ein Klick beim Befund.' },
       { warn: 'Prüfpunkte in einer Kupferfläche sind erst nach dem Neufüllen angeschlossen. „Setzen" füllt deshalb immer neu. Eine Fläche mit **Pads anschließen: gar nicht** schließt auch den Prüfpunkt nicht an – dort schlägt BoardLab nur Plätze auf Leiterbahnen und Stichleitungen vor.' }
     ],
     see: ['layout-finish', 'bom-order', 'bom-assembly', 'layout-drc']
@@ -1217,6 +1217,7 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Der Schritt hat vier Reiter: **Urteil** (kann die Platine so bestellt werden?), **Befunde** (die Liste), **Belastung** (die Belastungsprobe) und **Chips** (jeder Anschluss einzeln). Fang mit dem Urteil an.' },
       { shot: 'verdict', caption: 'Schritt „Prüfung" mit dem Gesamturteil', marks: { 1: 'Die vier Reiter', 2: 'Das Gesamturteil', 3: 'Was dafür noch fehlt' } },
       { p: 'Bei großen Platinen rechnet die Prüfung im Hintergrund. Solange steht **Wird geprüft …** da, und du kannst weiterarbeiten.' },
+      { p: 'Liegt Bestückungsdruck auf Pads, nimmt ihn **Druck auf Pads aufräumen** beim Befund herunter: Die Zeichnungen der Bauformen enden vor den Pads, Bezeichner rücken neben ihr Bauteil. Zeichen für Pin 1 und Polung bleiben stehen und werden genannt.' },
       { p: 'Unter **Befunde** stehen oben vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung. **Grenze und Quelle** klappt auf, wogegen geprüft wurde. Trifft derselbe Befund mehrere Bauteile, steht er einmal da, die übrigen dahinter unter „Ebenso". Stehen Bezeichner auf Pads, setzt **Bezeichner ordnen** sie gleich dort neben ihr Bauteil. Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.' },
       { list: [
         '**Fehler**: muss vor der Bestellung weg. Fehler lassen sich nicht freigeben.',
@@ -1260,12 +1261,12 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**Versorgung**: breite, kurze Wege für den Strom und genug Verbindungen zur Masse.',
         '**Stützkondensatoren**: Sie sitzen dicht am Pin, den sie versorgen.',
-        '**Differenzpaare**: USB und CAN laufen als Paar nebeneinander.',
+        '**Differenzpaare**: USB und CAN laufen als Paar nebeneinander, ohne Umweg.',
         '**Rückstrom und Schleifen**: Unter den Signalen liegt Masse, die Stromkreise der Regler sind klein.',
         '**Leitungsführung**: wenig Umwege, keine Bahn zwischen den Pads kleiner Bauteile.',
         '**Anordnung**: Zusammengehöriges steht beisammen, Stecker an der Kante.'
       ] },
-      { p: 'Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note. Die Maus auf einem Teil zeigt, was gemessen wurde.' },
+      { p: 'Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note, ebenso Bahnen in einer inneren Masseebene und schnelle Signale über einem Spalt der Fläche darunter. Die Maus auf einem Teil zeigt, was gemessen wurde.' },
       { p: 'Die Note ist an von Menschen gezeichneten Platinen eingestellt, deren Mitte bei etwa 65 bis 70 Punkten liegt. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft" da.' }
     ],
     see: ['verdict', 'critique', 'layout-length', 'hot-loop']
@@ -1335,8 +1336,17 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         'Beim Start zählen Taster, Brücken und Stecker als offen. Nur Widerstände und feste Verbindungen bestimmen den Pegel.',
         'Bei der Pegelprüfung zählen Taster als gedrückt: Ein Taster nach 5 V an einem 3,3-V-Pin ist ein Fehler.',
+        'RP2040, RP2350, STM32, nRF52 und ESP32 brauchen einen Weg zum Programmieren: Debug-Leitungen an Stecker oder Testpunkt oder einen erreichbaren Bootloader. Ist auch der Reset nicht erreichbar, steht das als Hinweis da.',
+        'Am Quarz von RP2040 und RP2350 gehört 1 kΩ in die Leitung XOUT.',
         'Relais, Motoren und Summer mit Spule brauchen einen Transistor oder Treiber zwischen sich und dem Controller.',
         'Befunde zu BOOT0 gelten nicht, wenn du die Option-Bytes des STM32 geändert hast. Das steht dabei.'
+      ] },
+      { h: 'Funk und Baugröße' },
+      { list: [
+        'Der Weg vom Funkbaustein zur Antenne wird für Senden und Empfangen getrennt verfolgt. Ein Verstärker lässt nur eine Richtung durch.',
+        'HF-Verstärker brauchen ihre Versorgung über eine Drossel, eine Einspeisung in die Antennenleitung dahinter einen Kondensator nach Masse.',
+        'Nennt der Wert eine andere Baugröße als der Footprint (5032 auf 3225), wird das gemeldet.',
+        'Motortreiber: Gemeldet wird, wenn an der Motorversorgung weniger als ein Zehntel der üblichen Kapazität steht.'
       ] },
       { h: 'Auslastung der Bauteile' },
       { list: [
@@ -1362,6 +1372,7 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Die Probe steht im Schritt **Prüfung** im Reiter **Belastung** und startet auf Knopfdruck. Sie ist eine Rechnung, keine Messung.' },
       { list: ['**Kurzschluss**: was den Strom an jeder Schiene begrenzt und ob die Bahnen ihn bis dahin tragen', '**Eingang**: Plus und Minus vertauscht, Spannungsstoß, höchste und niedrigste Eingangsspannung', '**Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung', '**Last blockiert**, **Einschalten** und **analoge Wege**'] },
       { p: 'Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du im Reiter **Elektrik** je Netz ein. Liegt die Eingangsspannung dicht an der Grenze eines Bauteils, brauchst du dort ihren Höchstwert.' },
+      { p: 'Fehlt von einem Baustein, Transistor oder einer Leistungsdiode die Verlustleistung, gibt es keine Entwarnung für die Temperatur der Platine: Sie steht als nicht geprüft da, mit den Namen der fehlenden Teile. Linearregler erkennt BoardLab auch ohne Pinnamen am Typ und rechnet (Uein − Uaus) · Iaus; dafür braucht es den Strom am Ausgangsnetz.' },
       { p: 'Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.' }
     ],
     see: ['checks', 'check-open', 'chip-review', 'flow']
@@ -1825,7 +1836,7 @@ export const TOPICS: HelpTopic[] = [
       ] },
       { list: [
         '**Rückweg der Bahnen**: Jede Signalbahn braucht eine Masse- oder große Versorgungsfläche höchstens 1 mm darunter oder darüber, oder Masse höchstens 1 mm daneben. Ringe mit Nummer sind Lücken.',
-        '**Schlitze**: Trennt eine Leiterbahn die Massefläche unter einem Signal und muss der Rückstrom mehr als 10 mm außen herum, wird die Stelle gemeldet. Rauten mit Nummer sind Schlitze.',
+        '**Schlitze**: Trennt eine Leiterbahn oder ein Spalt die Fläche unter einem Signal und muss der Rückstrom mehr als 10 mm außen herum, wird die Stelle gemeldet, bei Takten, Bussen und schnellen Paaren als Warnung. Eine zweite Masselage dahinter hilft nur mit Masse-Vias auf beiden Seiten. Rauten mit Nummer sind Schlitze.',
         '**Abblockkondensatoren**: Gemessen wird der Weg im Kupfer vom ungünstigsten Versorgungspin zum nächsten geeigneten Kondensator und über Masse zurück. Grenze 6 mm, nach dem Datenblatt eines Controllers; für andere Bausteine ist das ein Richtwert.',
         '**Schaltschleifen der Regler**: siehe „Schaltregler: heiße Schleife".',
         '**Netze, größte Schleife zuerst**: Große Schleifen strahlen ab und fangen Störungen ein.',

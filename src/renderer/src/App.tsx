@@ -81,7 +81,7 @@ import { autoPowers, effectivePowers, userFromEffective } from '@core/thermal/au
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
 import { noEnd, type FlowRun } from './flowRun'
-import { tjState } from './thermalText'
+import { heatState, tjState } from './thermalText'
 import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
 import { previewBoard, type LibFootprint } from '@core/library/kicadLib'
 import { tourById } from './help/tours'
@@ -1685,10 +1685,7 @@ export function App() {
       // Dasselbe Urteil wie in der Tabelle: Die obere Grenze des Bereichs zählt, nicht nur der mittlere Wert
       const by = (c: string) => result.parts.filter(p => tjState(p).cls === c).length, hot = by('error'), warm = by('warn')
       // Bauteile ohne bekannte Leistung fehlen in der Rechnung: Dann ist „alles im Rahmen" nicht geprüft
-      const lost = autoPower.filter(a => a.how === 'offen' && !(a.ref in powers)), rs = lost.filter(a => /^R\d/i.test(a.ref)).length, other = lost.length - rs
-      const miss = [other ? `${other} Bauteil${other === 1 ? '' : 'e'}` : '', rs ? `${rs} Widerst${rs === 1 ? 'and' : 'ände'}` : ''].filter(Boolean).join(' und ')
-      st.flow = hot || warm || !lost.length ? { k: kind(hot, warm), t: hot ? `${hot} Bauteil${hot === 1 ? '' : 'e'} zu heiß` : warm ? `${warm} grenzwertig` : 'Wärme gerechnet, alles im Rahmen' }
-        : { k: 'open', t: `Gerechnet, aber ohne ${miss}: Leistung unbekannt` }
+      st.flow = heatState(hot, warm, autoPower.filter(a => a.how === 'offen' && !(a.ref in powers)).map(a => a.ref))
     }
     else if (flowRes && noEnd(flowRes)) st.flow = { k: 'bad', t: 'Kein Endzustand: Leiterbahn wird immer heißer' }
     else st.flow = { k: 'open', t: 'Noch nicht gerechnet' }

@@ -4,11 +4,13 @@
 // (25.12.2026): Richtwerte, keine Norm. Hohe Noten heißen: Was hier gemessen wird, ist gut – nicht, dass es ein Mensch nicht besser könnte. Was nicht messbar ist, fällt aus der Rechnung und steht in `notJudged`.
 import type { Board, Vec2 } from '../model'
 import { analyzeEmc, type EmcResult } from '../emc/analyze'
+import { planeCuts } from '../emc/planes'
 import { isolatedNets } from '../design/isolation'
 import { READY_MODULE } from '../review/valueRules'
-import { netInfo, r2, type Metric, type Spot } from './common'
+import { clean, de, netInfo, r2, type Metric, type Spot } from './common'
 import { placeMetrics, type PlaceMetrics } from './placeMetrics'
 import { routeMetrics, type RouteMetrics } from './routeMetrics'
+import { crystals, rfNear, spotsOfCrystals } from './signals'
 
 export type QualityKey = 'supply' | 'decap' | 'pairs' | 'return' | 'routing' | 'placement'
 export interface QualityFinding { part: QualityKey; metric: string; at: Vec2; refs: string[]; net?: string; layer?: string; text: string; /** 0–1: wie stark der Messwert die Note drückt */ weight: number }
@@ -17,7 +19,7 @@ export interface LayoutQuality {
   /** 0–100; null = zu wenig messbar */
   score: number | null
   parts: QualityPart[]; findings: QualityFinding[]; notJudged: string[]
-  /** schlechtester Teil, wenn er die Note deckelt */
+  /** was die Note deckelt, passend zu „Begrenzt durch …": der schlechteste Teil oder ein kritischer Befund am Rückweg */
   cappedBy?: string
 }
 /** Die Note liegt höchstens so weit über dem schlechtesten Teil: Ein einzelner grober Mangel verschwindet nicht im Mittel. */
@@ -25,6 +27,9 @@ export const CAP_OVER_WORST = 35
 /** Mindestanteil des Gewichts, der messbar sein muss */
 const MIN_JUDGED = 0.6
 const EMC_MAX_TRACKS = 20000
+/** Deckel bei zerschnittener Masseebene oder schnellen Signalen über einem Spalt: von `top` fallend bis `low` bei 10 mm Bahn in der Ebene (so lang ist der Umweg, ab dem
+ *  auch ein Schlitz gemeldet wird) oder vier Kreuzungen. Richtwerte: Eine Stelle nimmt die Bestnote, viele kosten „bestellfertig" (LAYOUT_READY) */
+export const RETURN_CAP = { top: 85, low: 70, mm: 10, slots: 4 }
 /** Fertigmodule bringen Regler und Stützkondensatoren mit; braucht sonst kein Baustein eine Versorgung, gibt es dort nichts zu bewerten */
 const feedsNothing = (b: Board) => !b.footprints.some(f => /^(U|IC|VR|A|M|MOD)\d/i.test(f.ref) && !f.dnp && f.pads.length >= 3 && !READY_MODULE.test(`${f.value} ${f.lib.split(':').pop()}`))
 
@@ -35,8 +40,8 @@ const PARTS: { key: QualityKey; label: string; weight: number; rules: Rule[] }[]
   { key: 'supply', label: 'Versorgung', weight: 25, rules: [{ m: 'railOhm', good: 90, bad: 300, w: 0.35 }, { m: 'railThin', good: 30, bad: 85, w: 0.45 }, { m: 'gndVias', good: 1, bad: 0, w: 0.2 }] },
   { key: 'decap', label: 'Stützkondensatoren', weight: 15, rules: [{ m: 'decapScore', good: 1, bad: 0, w: 1 }] },
   { key: 'pairs', label: 'Differenzpaare', weight: 15, rules: [{ m: 'pairRun', good: 1, bad: 0, w: 0.7 }, { m: 'pairVias', good: 1, bad: 4, w: 0.15 }, { m: 'pairSkew', good: 2, bad: 10, w: 0.15 }] },
-  { key: 'return', label: 'Rückstrom und Schleifen', weight: 15, rules: [{ m: 'unref', good: 10, bad: 60, w: 0.6 }, { m: 'loopRatio', good: 2.5, bad: 8, w: 0.4 }] },
-  { key: 'routing', label: 'Leitungsführung', weight: 20, rules: [{ m: 'padDiag', good: 25, bad: 60, w: 0.2 }, { m: 'padSide', good: 15, bad: 40, w: 0.1 }, { m: 'untidy', good: 5, bad: 50, w: 0.2 }, { m: 'between', good: 2, bad: 12, w: 0.2 }, { m: 'under', good: 5, bad: 15, w: 0.15 }, { m: 'bundle', good: 30, bad: 5, w: 0.15 }, { m: 'detour90', good: 2.2, bad: 4, w: 0.1 }, { m: 'longDiag', good: 5, bad: 25, w: 0.1 }, { m: 'underPower', good: 0.5, bad: 8, w: 0.15 }] },
+  { key: 'return', label: 'Rückstrom und Schleifen', weight: 15, rules: [{ m: 'unref', good: 10, bad: 60, w: 0.6 }, { m: 'loopRatio', good: 2.5, bad: 8, w: 0.4 }, { m: 'planeCut', good: 0, bad: 10, w: 0.3 }, { m: 'slotCross', good: 0, bad: 4, w: 0.3 }] },
+  { key: 'routing', label: 'Leitungsführung', weight: 20, rules: [{ m: 'padDiag', good: 25, bad: 60, w: 0.2 }, { m: 'padSide', good: 15, bad: 40, w: 0.1 }, { m: 'untidy', good: 5, bad: 50, w: 0.2 }, { m: 'between', good: 2, bad: 12, w: 0.2 }, { m: 'under', good: 5, bad: 15, w: 0.15 }, { m: 'bundle', good: 30, bad: 5, w: 0.15 }, { m: 'detour90', good: 2.2, bad: 4, w: 0.1 }, { m: 'longDiag', good: 5, bad: 25, w: 0.1 }, { m: 'underPower', good: 0.5, bad: 8, w: 0.15 }, { m: 'xtal', good: 1.35, bad: 3, w: 0.15 }, { m: 'rfNear', good: 1, bad: 10, w: 0.15 }] },
   { key: 'placement', label: 'Anordnung', weight: 15, rules: [{ m: 'cohesion', good: 1.8, bad: 5, w: 0.25 }, { m: 'protect', good: 4, bad: 10, w: 0.2 }, { m: 'flyback', good: 5, bad: 14, w: 0.2 }, { m: 'powerIn', good: 10, bad: 25, w: 0.15 }, { m: 'empty', good: 7, bad: 25, w: 0.2 }, { m: 'conLabels', good: 80, bad: 0, w: 0.15 }, { m: 'aligned', good: 45, bad: 15, w: 0.1 }, { m: 'edge', good: 60, bad: 0, w: 0.1 }, { m: 'refsHidden', good: 25, bad: 70, w: 0.1 }] }
 ]
 export interface QualityInput { route?: RouteMetrics; place?: PlaceMetrics; /** schon gerechnetes EMV-Ergebnis; null = Rechnung ausgefallen */ emc?: EmcResult | null }
@@ -54,7 +59,13 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   const dn = place.decaps.length + (place.decapNone.value ?? place.decapNone.worst.length)
   // am Schaltwandler zählt der schlechteste Ein- oder Ausgangskondensator zur Hälfte: Er geht im Mittel vieler guter 100 nF sonst unter
   const capMean = dn ? place.decaps.reduce((s, d) => s + ramp(d.gap, 2, 8), 0) / dn : 0, capScore = place.powerCaps.length ? (capMean + Math.min(...place.powerCaps.map(d => ramp(d.gap, 3, 10)))) / 2 : capMean
+  // Diese vier Werte gibt es nur, wo etwas zu beanstanden ist: Ihr Fehlen hebt keine Note
+  const cuts = planeCuts(board).cuts, cutMm = cuts.reduce((s, c) => s + c.length, 0), slots = (emc?.slots ?? []).filter(s => !apart.has(s.net) && emc!.nets.some(n => n.net === s.net)), quick = slots.filter(s => s.fast).length, xt = spotsOfCrystals(crystals(board)), rf = rfNear(board), bad = (v: number) => v > 0 ? v : null
   const M: Record<string, Metric> = {
+    planeCut: plain('Fremde Bahnen in Masseebenen', 'mm', bad(cutMm), cuts.map(c => ({ at: c.at, refs: [], net: clean(board.nets[c.net]), layer: c.layer, value: c.length, text: `${clean(board.nets[c.net])} zerschneidet auf ${de(c.length)} mm die Masseebene ${c.layer}` }))),
+    // ein langsames Signal zählt ein Viertel eines schnellen
+    slotCross: plain('Bahnen über Spalten der Bezugsfläche', '', bad(quick + 0.25 * (slots.length - quick)), [...slots].sort((a, b) => +!!b.fast - +!!a.fast).slice(0, 8).map(s => ({ at: s.at, refs: [], net: clean(board.nets[s.net]), layer: s.layer, value: s.fast ? 1 : 0.25, text: `${clean(board.nets[s.net])} kreuzt einen Spalt in ${s.ref}` }))),
+    xtal: plain('Quarzleitungen, Verhältnis der Längen', '×', bad(Math.max(0, ...xt.map(s => s.value))), xt), rfNear: plain('Fremde Bahn dicht an HF-Leitungen', 'mm', bad(rf.reduce((s, x) => s + x.value, 0)), rf),
     ...(route as unknown as Record<string, Metric>), ...(place as unknown as Record<string, Metric>),
     decapScore: plain('Kondensatoren nah am Pin', '', dn ? capScore : null, [...place.decapNone.worst, ...place.decap.worst.filter(s => s.value > 2.5)]),
     unref: plain('Bahn ohne Bezugsfläche', '%', has ? 100 * total('unref') / total('length') : null, has ? tied.filter(n => n.unref > 3).sort((a, b) => b.unref - a.unref).slice(0, 5).map(n => ({ at: spotOf(board, n.net), refs: [], net: n.name.replace(/^\//, ''), value: n.unref, text: `${n.name.replace(/^\//, '')}: ${Math.round(n.unref)} mm ohne Massefläche darunter` })) : []),
@@ -81,8 +92,9 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   const need = parts.reduce((s, p) => s + (gone(p) ? 0 : p.weight), 0)
   findings.sort((a, b) => b.weight - a.weight)
   if (W < MIN_JUDGED * need) return { score: null, parts, findings, notJudged }
-  const mean = judged.reduce((s, p) => s + p.score! * p.weight, 0) / W, worst = judged.reduce((a, b) => b.score! < a.score! ? b : a), cap = worst.score! + CAP_OVER_WORST
-  return { score: Math.round(Math.min(mean, cap)), parts, findings, notJudged, ...(cap < mean ? { cappedBy: worst.label } : {}) }
+  const mean = judged.reduce((s, p) => s + p.score! * p.weight, 0) / W, worst = judged.reduce((a, b) => b.score! < a.score! ? b : a), part = worst.score! + CAP_OVER_WORST
+  const sharp = cutMm > 0 || quick > 0 ? RETURN_CAP.top - (RETURN_CAP.top - RETURN_CAP.low) * Math.min(1, cutMm / RETURN_CAP.mm + (quick - 1 + +(cutMm > 0)) / RETURN_CAP.slots) : Infinity, cap = Math.min(part, sharp)
+  return { score: Math.round(Math.min(mean, cap)), parts, findings, notJudged, ...(cap < mean ? { cappedBy: part <= sharp ? `den schlechtesten Teil: ${worst.label}` : cutMm > 0 ? `Bahnen in der Masseebene (${[...new Set(cuts.map(c => clean(board.nets[c.net])))].slice(0, 3).join(', ')})` : 'schnelle Signale über einem Spalt der Bezugsfläche' } : {}) }
 }
 /** Mitte des längsten Bahnstücks eines Netzes – Ort für Befunde, die das ganze Netz betreffen */
 function spotOf(board: Board, net: number): Vec2 {

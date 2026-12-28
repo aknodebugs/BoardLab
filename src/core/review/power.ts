@@ -16,6 +16,7 @@ import { batteryModel, biasHalf, diodeModel, esrModel, PROTECT_RE, regRow, tvsMo
 import { VT_DEFAULT, type SimElem, type SimNetlist } from '../sim/netlist'
 import { startup } from '../sim/studies'
 import { capKind, collector, deratingChecks, fetChannel, fetNets, fieldAmps, isFet, limitCtx, limitFindings, prefix, railLoad, ratedVolts, show, type DeratingProfile, type LimitCheck, type LimitCtx } from './derating'
+import { DEVBOARD } from './esp32'
 import { polarityFet, reverseLoads, switchedNets } from './feeds'
 import { feedCurrents, shortFeeds } from './feedCurrent'
 import { clampCheck } from './clamp'
@@ -436,9 +437,10 @@ export function powerChecks(board: Board, o: { volts?: Map<number, NetVoltage>; 
     add(f, { ...V, value: lo.v, limit: vmin, source: src, state: lo.v >= vmin! ? 'ok' : nom < vmin! ? 'error' : 'warn', inputs: [guess('niedrigste Versorgung', show(lo.v, 'V'), lo.how)], detail: `${c.name(n)} führt ${show(nom, 'V')}, im ungünstigsten Fall ${show(lo.v, 'V')} (${lo.how}). ${f.ref} arbeitet erst ab ${show(vmin!, 'V')} sicher; darunter startet er neu (Brownout) oder läuft falsch.`, todo: 'Versorgung mit mehr Reserve vorsehen, Unterspannungserkennung (Brownout) einschalten oder den Takt senken.' })
     if (!m?.wifi) continue
     // Entwicklungsmodul mit eigenem Regler: Die 3,3 V kommen vom Modul, dort sitzen auch seine Kondensatoren
-    if (!fed && !inputs.some(e => stages.get(e)!.nets.includes(n)) || /DEV-?KIT|NODEMCU|XIAO|D1.?MINI|SUPER.?MINI|ESP32.?CAM|FEATHER|LOLIN/i.test(`${t} ${f.lib}`)) { add(f, { rule: 'mcu-bulk', what: 'Stützkapazität am Funkmodul', unit: 'F', source: m.src, missing: 'Modul vermutlich mit eigenem Regler, Speisung auf der Platine nicht erkannt' }); continue }
-    const sum = c.on(n).filter(q => /^(C|CE|TC|EC|CP)$/.test(prefix(q.f)) && c.nets(q.f).length === 2 && c.nets(q.f).some(c.gnd)).reduce((a, q) => a + (faradOf(q.f) ?? 0), 0)
-    add(f, { rule: 'mcu-bulk', what: 'Stützkapazität am Funkmodul', unit: 'F', dir: 'min', value: sum, limit: 10e-6, state: sum >= 10e-6 ? 'ok' : 'warn', source: 'Espressif, ESP Hardware Design Guidelines, „Power Supply": 10 µF und 100 nF an der 3,3-V-Versorgung', detail: `An ${c.name(n)} stehen ${show(sum, 'F')} (Nennwerte). Beim Senden springt der Strom auf mehrere 100 mA; ohne Stützkondensator bricht die Spannung ein und der Controller startet neu.`, todo: '10 bis 22 µF Keramik dicht an das Modul setzen.' })
+    if (DEVBOARD.test(`${t} ${f.lib}`) || /ESP32.?CAM/i.test(t) || f.pads.some(p => p.type === 'thru') && !fed && !inputs.some(e => stages.get(e)!.nets.includes(n))) { add(f, { rule: 'mcu-bulk', what: 'Stützkapazität am Funkmodul', unit: 'F', source: m.src, missing: 'Modul vermutlich mit eigenem Regler, Speisung auf der Platine nicht erkannt' }); continue }
+    const caps = c.on(n).filter(q => /^(C|CE|TC|EC|CP)$/.test(prefix(q.f)) && c.nets(q.f).length === 2 && c.nets(q.f).some(c.gnd)), sum = caps.reduce((a, q) => a + (faradOf(q.f) ?? 0), 0)
+    if (sum < 10e-6 && caps.some(q => faradOf(q.f) === undefined)) add(f, { rule: 'mcu-bulk', what: 'Stützkapazität am Funkmodul', unit: 'F', source: m.src, missing: 'Kondensatorwert nicht lesbar' })
+    else add(f, { rule: 'mcu-bulk', what: 'Stützkapazität am Funkmodul', unit: 'F', dir: 'min', value: sum, limit: 10e-6, state: sum >= 10e-6 ? 'ok' : 'warn', source: 'Espressif, ESP Hardware Design Guidelines, „Power Supply": 10 µF und 100 nF an der 3,3-V-Versorgung', detail: `An ${c.name(n)} stehen ${show(sum, 'F')} (Nennwerte). Beim Senden springt der Strom auf mehrere 100 mA; ohne Stützkondensator bricht die Spannung ein und der Controller startet neu.`, todo: '10 bis 22 µF Keramik dicht an das Modul setzen.' })
     for (const r of regs) if (r.g.out && root(r.g.out) === root(n)) { const max = c.data(r.f)?.ioutMax, S = { rule: 'mcu-supply', what: 'Strom der Versorgung für das Funkmodul', unit: 'A', dir: 'min' as const, value: max, limit: 0.5, refs: [f.ref, r.f.ref], source: m.src }; if (!max) add(f, { ...S, missing: `Ausgangsstrom von ${r.f.ref} nicht bekannt` }); else add(f, { ...S, state: max >= 0.5 ? 'ok' : 'warn', detail: `${r.f.ref} (${r.f.value}) liefert höchstens ${show(max, 'A')}, empfohlen sind 500 mA für ${f.ref}. Beim Senden bricht die Spannung sonst ein.`, todo: 'Regler mit mindestens 500 mA nehmen.' }) }
   }
   return out

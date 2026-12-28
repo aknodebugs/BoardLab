@@ -4,9 +4,9 @@
 import type { Board, Cutout } from '../../model'
 import { polyArea } from '../../geom'
 import { netInfo } from '../../quality/common'
+import { PLANE_SHARE } from '../../emc/planes'
 
-/** Ab diesem Anteil der Platine ist die Masse auf einer Innenlage eine Ebene und nicht nur ein Flicken (Richtwert) */
-export const PLANE_SHARE = 0.4
+
 
 /**
  * Innenlagen mit Masseebene (supply: auch mit Versorgungsebene). Liegen dort schon mehr fremde Bahnen als Breite plus Höhe der

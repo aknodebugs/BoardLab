@@ -4,7 +4,7 @@
 import type { Board, Graphic, Vec2 } from '../model'
 import { drillPos } from '../geom'
 import { cornerInfo } from '../edit/fillet'
-import { boardOutline, selfCross } from '../contour'
+import { bareOutline, boardOutline, selfCross, withPartLoops } from '../contour'
 import { addConstraint, addEntity, addPoint, arcAngles, emptySketch, ent, entPoints, pt, radiusOf, remove, solve, type NewConstraint, type SkEntity, type Sketch } from './sketch'
 
 type Curve = { t: 'line'; a: Vec2; b: Vec2 } | { t: 'arc'; c: Vec2; a: Vec2; b: Vec2 } | { t: 'circle'; c: Vec2; r: number }
@@ -123,10 +123,10 @@ export function projectBoard(s: Sketch, b: Board, what: { outline?: boolean; hol
   return { sketch: sk, count }
 }
 
-/** Umriss der Platine als bearbeitbare Skizze: Linien, Bögen mit Mittelpunkt, dazu waagerecht/senkrecht und tangential. */
+/** Umriss der Platine als bearbeitbare Skizze: Linien, Bögen mit Mittelpunkt, dazu waagerecht/senkrecht und tangential. Löcher, die ein Bauteil mitbringt, wandern mit ihm und stehen nicht in der Skizze. */
 export function outlineToSketch(b: Board, base: Sketch = emptySketch()): Sketch {
   let s = base
-  for (const loop of b.outline) {
+  for (const loop of bareOutline(b)) {
     const curves = loopCurves(loop)
     const r = addCurves(s, curves, false); s = r.sketch
     s = inferConstraints(s, r.ents)
@@ -292,7 +292,7 @@ export function sketchToOutline(b: Board, s: Sketch): { board: Board; ok: boolea
   for (const q of outer) { bb.minX = Math.min(bb.minX, q.x); bb.minY = Math.min(bb.minY, q.y); bb.maxX = Math.max(bb.maxX, q.x); bb.maxY = Math.max(bb.maxY, q.y) }
   const f = (n: number) => String(Math.round(n * 100) / 100).replace('.', ',')
   const text = `Umriss ${f(bb.maxX - bb.minX)} × ${f(bb.maxY - bb.minY)} mm übernommen` + (cut.length ? `, ${cut.length} ${cut.length === 1 ? 'Ausschnitt' : 'Ausschnitte'}` : '') + '.' + (stray ? ` ${stray} Kontur${stray === 1 ? '' : 'en'} außerhalb des Umrisses ignoriert.` : '') + (joined ? ' Ausschnitte, die sich schneiden oder über den Rand ragen, sind zu einer Kontur zusammengefasst.' : '') + (pr.why ? ' ' + pr.why + ' Offene Linien zählen nicht.' : '')
-  return { board: { ...b, outline: [outer, ...cut], bbox: bb, edited: true }, ok: true, text }
+  return { board: { ...b, outline: withPartLoops(b, [outer, ...cut]), bbox: bb, edited: true }, ok: true, text }
 }
 
 /** Skizze als Grafik auf eine Lage (Bestückungsdruck, Mechanik): Linien, Bögen, Kreise. Ersetzt frühere Skizzengrafik dieser Lage. */

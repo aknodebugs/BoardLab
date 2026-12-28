@@ -25,6 +25,8 @@ import './viewPanel.css'
 import { fmt, typing } from './util'
 import type { Pkgs } from './panelParts'
 import { arrangeRefs } from '@core/edit/labels'
+import { tidySilk, tidyText } from '@core/edit/silkTidy'
+import { applyFiducials, fiducialPlan } from '@core/edit/fiducials'
 import { bodyBoxes, partBodies } from '@core/edit/labelList'
 
 const SEV: Record<Finding['severity'], string> = { error: 'Fehler', warn: 'Warnung', info: 'Hinweis', ok: 'In Ordnung' }
@@ -102,6 +104,14 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
     const rest = [r.stuck.length ? `${r.stuck.length} ohne freien Platz (${r.stuck.slice(0, 5).join(', ')}${r.stuck.length > 5 ? ' …' : ''})` : '', r.locked ? `${r.locked} gesperrt` : ''].filter(Boolean).join(', ')
     setTidied(r.moved ? `${r.moved} Bezeichner neben ihr Bauteil gesetzt${rest ? `; ${rest}` : ''}. Strg+Z nimmt es zurück.` : rest ? `Nichts verschoben: ${rest}.` : 'Alle Bezeichner stehen schon richtig.')
   }
+  /** Druck auf Pads: Zeichnungen davor enden lassen und Bezeichner daneben setzen, in einem Schritt */
+  const tidyAll = () => {
+    const r = tidySilk(board, bodyBoxes(partBodies(board, f => pkgs.get(f.ref)))), done = r.cut.length > 0 || r.moved > 0
+    if (done) onChange?.(r.board)
+    setTidied(tidyText(r) + (done ? ' Strg+Z nimmt es zurück.' : ''))
+  }
+  const [marksSet, setMarksSet] = useState(''), marksPlan = useMemo(() => findings.some(f => (f as DfmFinding).id === 'fiducials' && !(f as CheckRow).unknown) ? fiducialPlan(board) : null, [findings, board])
+  const setFiducials = () => { if (!marksPlan?.items.length) return; onChange?.(applyFiducials(board, marksPlan)); setMarksSet(`${marksPlan.items.length === 1 ? 'Eine Passermarke' : `${marksPlan.items.length} Passermarken`} gesetzt. ${marksPlan.notes.join(' ')} Strg+Z nimmt es zurück.`) }
   /** einzelne Stellen eines Fertigungsbefunds */
   const spots = (f: Finding, i: number) => onShow && (f as CheckRow).hits ? <Hits hits={(f as CheckRow).hits!} onShow={v => { setCur(i); onShow({ ...f, at: v.at, refs: v.refs }) }} /> : onShow && (f as DfmFinding).spots && <Spots spots={(f as DfmFinding).spots} onShow={s => { setCur(i); onShow({ ...f, at: s.at, refs: s.refs }) }} />
   const jump = useRef<(e: KeyboardEvent) => void>(() => undefined)
@@ -153,6 +163,7 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
       {(!area || area === 'more') && !result && (stale?.thermal
         ? <p className="hint stale">Thermische Prüfung veraltet – die Platine wurde geändert. Im Schritt „Strom & Wärme" neu berechnen.</p>
         : <p className="hint">Thermische Prüfung fehlt noch – im Schritt „Strom & Wärme" berechnen, dann erscheinen Überhitzungen hier.</p>)}
+      {marksSet && <p className="hint" role="status">{marksSet}</p>}
       <div className="findings">
         {findings.map((f, i) => groups.has(i) ? groups.get(i) && <GroupRow key={'g' + i} g={groups.get(i)!} rows={findings} cur={cur} canShow={where} onPick={show} board={board} onChange={onChange} sub={spots} /> : alike.get(i) === null ? null : isImport(f) ? i === firstImport && <ImportNotes key="import" inList warnings={importRows.map(x => x.detail)} action={onChange ? n => <WaiveButton items={importRows.filter(x => n.raw.includes(x.detail)).flatMap(x => x.w ? [x.w] : [])} board={board} onChange={onChange} label="Freigeben …" /> : undefined} /> : (
           <div key={i} className={`finding ${f.severity}${where(f) ? ' jump' : ''}${cur === i ? ' cur' : ''}`} onClick={where(f) ? () => show(i) : undefined} title={where(f) ? 'Klick zeigt die Stelle im Layout (F8: nächster Befund)' : undefined} data-help={(f as { rule?: string }).rule?.startsWith('esp32') ? 'check-esp32' : (f as { rule?: string }).rule === 'voltages' ? 'check-voltages' : undefined}>
@@ -162,6 +173,8 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
             {(f.source || (f as CheckRow).checked && f.severity !== 'ok') && <details className="fsrc" onClick={e => e.stopPropagation()}><summary>Grenze und Quelle</summary>{(f as CheckRow).checked && f.severity !== 'ok' && <p className="fsource">Geprüft: {(f as CheckRow).checked}{(f as CheckRow).limit ? ` · Grenze: ${(f as CheckRow).limit}` : ''}</p>}{f.source && <p className="fsource">Quelle: {f.source}</p>}</details>}
             {spots(f, i)}
             {onChange && (f as CheckRow).hits?.some(v => v.labels) && (() => { const refs = [...new Set((f as CheckRow).hits!.flatMap(v => v.labels ?? []))]; return <button title="Setzt diese Bezeichner neben ihr Bauteil, wo sie keine Pads und keine andere Beschriftung überdecken" onClick={e => { e.stopPropagation(); tidy(refs) }}>Bezeichner ordnen ({refs.length})</button> })()}
+            {onChange && (f as CheckRow).drc === 'silk' && (f as CheckRow).hits?.some(v => v.refs?.length) && <button title="Kürzt die Zeichnungen der Bauformen vor den Pads und setzt Bezeichner, die auf Pads liegen, neben ihr Bauteil. Zeichen für Pin 1 und Polung bleiben" onClick={e => { e.stopPropagation(); tidyAll() }}>Druck auf Pads aufräumen</button>}
+            {onChange && (f as DfmFinding).id === 'fiducials' && !(f as CheckRow).unknown && marksPlan && (marksPlan.items.length ? <button title={['Setzt blanke Kupferpunkte nah an die Ecken, an denen der Bestücker die Platine ausrichtet. Vorhandene zählen mit.', ...marksPlan.notes].join(' ')} onClick={e => { e.stopPropagation(); setFiducials() }}>{marksPlan.items.length === 1 ? 'Eine Passermarke' : `${marksPlan.items.length} Passermarken`} setzen</button> : <p className="hint">{marksPlan.notes.join(' ')}</p>)}
             {tidied && (f as CheckRow).drc === 'silk' && <p className="hint" role="status">{tidied}</p>}
             {onChange && f.severity === 'warn' && (f.w || f.bulk?.length) && <WaiveButton items={f.w ? [f.w, ...(alike.get(i) ?? []).flatMap(k => (findings[k] as CheckRow).w ?? [])] : f.bulk!} board={board} onChange={onChange} />}
           </div>
