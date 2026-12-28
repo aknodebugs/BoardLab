@@ -6,7 +6,7 @@ import { demoKicadPcb } from '../src/core/demo'
 import { assemblyKind, openPoints, orderCheck, pinOne, type PartInfo } from '../src/core/export/order'
 import { fabBlockerList } from '../src/core/export/gerber'
 import { jlcCplCsv, cplCorrection } from '../src/core/export/jlc'
-import { bomLines } from '../src/core/export/jlc'
+import { bomLines, numberConflicts } from '../src/core/export/jlc'
 import type { Board } from '../src/core/model'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import { setLayerCount } from '../src/core/edit/layers'
@@ -110,6 +110,9 @@ console.log('Saubere Platine mit Teiledaten')
   // dieselbe Nummer in zwei Positionen: das Lager muss für beide zusammen reichen
   const two = as('4k7')
   ok(orderCheck(two).items.some(i => i.id === 'number-conflict' && i.level === 'warn' && /C25804: .*10k \(R1\).*4k7 \(R2\)/.test(i.detail)), 'eine Nummer mit zwei Werten: gelb, mit beiden Bauteilen')
+  // Widerstand und Kondensator mit derselben Nummer: Eine davon ist falsch. Die 0-Ω-Brücke auf einem Spulenplatz ist keine Verwechslung
+  const clash = (...p: [string, string][]) => numberConflicts(p.map(([ref, value]) => ({ value, refs: [ref], footprint: 'x', lcsc: 'C25804' }))).length
+  ok(clash(['R1', '10k'], ['C1', '100nF']) === 1 && clash(['C1', '100nF'], ['R1', '10k']) === 1 && clash(['L1', '0R'], ['R3', '0R']) === 0 && clash(['R1', '10k'], ['R2', '10k']) === 0 && clash(['R1', '10k'], ['J1', 'x']) === 0, 'eine Nummer an Widerstand und Kondensator: gemeldet')
   const c4 = orderCheck(two, { C25804: part(6, 'extended') }, 5)
   ok(bomLines(two).length === 2 && c4.items.some(i => i.id === 'stock-short' && /6 von 10/.test(i.detail)) && c4.cost?.extended === 1 && c4.cost.extendedFee === 3, `Bestand über alle Positionen summiert, Rüstpauschale nur einmal (${c4.items.find(i => i.id === 'stock-short')?.detail ?? 'keine Meldung'})`)
   ok(orderCheck(two, { C25804: part(10, 'basic') }, 5).items.every(i => i.id !== 'stock-short'), 'genau 10 Stück reichen für 2 × 5')

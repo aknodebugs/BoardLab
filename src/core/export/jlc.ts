@@ -2,7 +2,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { isFiducial } from '../model'
-import { otherValue, sameOrder, sameUnnumbered } from './partNumber'
+import { otherKind, otherValue, sameOrder, sameUnnumbered } from './partNumber'
 import { catalogFit, familyZero, isPlaced, placementCenter, type CatalogPin, type CplZero } from './cplZero'
 
 /** Text einer Zelle: Zeilenumbrüche und Tabulatoren werden Leerzeichen (jede Position bleibt eine Zeile); was eine Tabellenkalkulation als
@@ -63,11 +63,11 @@ export function positions<T extends BomItem>(items: T[]): T[][] {
 }
 /** Am Taster steht als Wert seine Aufgabe (RESET, START): Bestellt wird trotzdem ein Teil in einer Zeile */
 const bySwitch = (f: BomItem) => !!f.lcsc && /^SW\d/.test(f.ref)
-/** Dieselbe LCSC-Nummer an Widerständen, Kondensatoren oder Spulen mit verschiedenen Werten: Mindestens eine Angabe ist falsch. */
+/** Dieselbe LCSC-Nummer an Widerständen, Kondensatoren oder Spulen mit verschiedenen Werten oder an verschiedenen Arten: Mindestens eine Angabe ist falsch. */
 export function numberConflicts(lines: BomLine[]): { lcsc: string; lines: BomLine[] }[] {
   const by = new Map<string, BomLine[]>()
   for (const l of lines) if (l.lcsc) by.set(l.lcsc, [...by.get(l.lcsc) ?? [], l])
-  return [...by].filter(([, ls]) => ls.some((a, i) => ls.slice(i + 1).some(b => otherValue(a.refs[0], a.value, b.value)))).map(([lcsc, lines]) => ({ lcsc, lines }))
+  return [...by].filter(([, ls]) => ls.some((a, i) => ls.slice(i + 1).some(b => otherValue(a.refs[0], a.value, b.value) || otherKind(a.refs[0], a.value, b.refs[0], b.value)))).map(([lcsc, lines]) => ({ lcsc, lines }))
 }
 
 export function bomLines(board: Board): BomLine[] {
