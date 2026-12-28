@@ -26,7 +26,7 @@ import { facing, absPath, fitPins, freeSpot, layoutSystem, loadSystem, partnersF
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
 /** Leiste cols × rows; wie in der KiCad-Bibliothek liegt die zweite Reihe bei Stiften rechts, bei Buchsen links, auf der Unterseite gespiegelt */
-const NETS = ['GND', 'SDA', 'SCL', '+5V', 'TX', '+3V3', 'RX', 'EN']
+const NETS = ['GND', 'SDA', 'SCL', '+5V', 'TX', '+3V3', 'RX', 'EN', '+12V']
 interface L { ref: string; lib: string; x: number; y: number; rot?: number; side?: 'F' | 'B'; cols?: number; rows?: number; nets?: string[]; pitch?: number }
 const platine = (name: string, w: number, h: number, l: L[]): Board => importKicadPcb(`(kicad_pcb (version 20221018) (general (thickness 1.6)) (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))
  (net 0 "") ${NETS.map((n, i) => `(net ${i + 1} "${n}")`).join(' ')}
@@ -193,6 +193,9 @@ console.log('Kabel')
     const gegen = cableReport(mk('J1', '+5V'), mk('J2', '+3V3'), K(), 'B'), offen = cableReport(mk('J1', null), mk('J2', null), K(), 'B'), R = 0.079 + 0.04, m = (r: typeof gegen) => r.wires.find(w => w.net === 'GND')!.amps!, v5 = (r: typeof gegen, n = '+5V') => r.supplies.find(x => x.net === n)!
     ok(Math.abs(m(gegen) - 0.6) < 1e-9 && Math.abs(v5(gegen).total! - R * 1.6) < 1e-9 && Math.abs(v5(gegen, '+3V3').total! - R * (0.4 - 0.6)) < 1e-9 && /zu viel/.test(v5(gegen, '+3V3').text), `gegenläufige Versorgungen: ${m(gegen)} A in der Masse. ${gegen.supplies.map(x => x.text).join(' | ')}`)
     ok(Math.abs(m(offen) - 1.4) < 1e-9 && Math.abs(v5(offen).total! - R * 2.4) < 1e-9 && /Richtung der Ströme nicht bekannt/.test(v5(offen).text), 'Richtung unbekannt: ungünstigster Fall, und das steht dabei')
+    // Drei Versorgungen, eine ohne bekannte Richtung: Das Ergebnis darf nicht davon abhängen, welche zuerst kommt
+    const drei = (l: string[]) => { const n = ['GND', ...l], side = (ref: string, von: string): Board => { const x = platine(ref, 50, 40, [{ ref, lib: 'JST_XH_B4B-XH-A', x: 10, y: 8, nets: n }, { ref: 'J8', lib: 'JST_XH_B4B-XH-A', x: 30, y: 8, nets: n }]); return { ...x, footprints: [...x.footprints, regler(von)], rules: { ...rulesOf(x), netCurrent: { ...rulesOf(x).netCurrent, '+5V': 2, '+3V3': 3, '+12V': 1 } } } }; return cableReport(side('J1', '+5V'), side('J2', '+3V3'), K(), 'B') }
+    const eins = drei(['+5V', '+3V3', '+12V']), um = drei(['+3V3', '+5V', '+12V']); ok(Math.abs(m(eins) - 2) < 1e-9 && Math.abs(m(um) - 2) < 1e-9, `2 A hin, 3 A zurück, 1 A ohne Richtung: ${m(eins)} und ${m(um)} A in der Masse`)
   }
   const rows = (x: Board, y: Board, c: Cable) => cableReport(x, y, c, 'B').rows, nm = (i: string) => i.toUpperCase()
   const nurSig = systemNets([{ ...K(), rows: rows(a, b, K({ mode: 'custom', map: { '3': '3', '4': '4' } })) }], nm); ok(nurSig.findings.length === 1 && /keine gemeinsame Masse/.test(nurSig.findings[0].text), 'Signale ohne gemeinsame Masse'); ok(!systemNets([{ ...K(), rows: rows(a, b, K()) }], nm).findings.length, 'mit Masse: nichts zu melden')

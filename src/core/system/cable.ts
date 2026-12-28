@@ -42,7 +42,8 @@ export function cableReport(boardA: Board, boardB: Board, c: Cable, nameB: strin
   // Woher eine Versorgung kommt, entscheidet, wohin ihr Strom in der Masse zurückfließt: 1 = speist A, −1 = speist B, 0 = unbekannt.
   // Gegenläufige Ströme heben sich in der Masse auf; wo die Richtung nicht feststeht, zählt der ungünstigste Fall
   const dir = (r: MateRow) => Number(!!r.fa.source) - Number(!!r.fb!.source), dark = known.length > 1 && known.some(x => !dir(x.r))
-  const ret = (r?: MateRow) => known.reduce((s, x) => s + x.amps * (!r || !dir(x.r) || !dir(r) ? 1 : dir(x.r) * dir(r)), 0), sure = known.find(x => dir(x.r))?.r, worst = Math.abs(ret(sure))
+  const ret = (r?: MateRow) => known.reduce((s, x) => s + x.amps * (!r || !dir(x.r) || !dir(r) ? 1 : dir(x.r) * dir(r)), 0)
+  const worst = Math.abs(known.reduce((s, x) => s + x.amps * dir(x.r), 0)) + known.reduce((s, x) => s + (dir(x.r) ? 0 : x.amps), 0)
   const wires: CableRow[] = linked.map(r => { const g = r.fa.kind === 'gnd' && r.fb!.kind === 'gnd', i = g ? (known.length ? worst / gnd.length : undefined) : need(r) !== undefined ? need(r)! / wiresOf.get(r.fa.net)! : undefined; return { a: r.a, b: r.b!, net: plain(r.fa.net), ...(i !== undefined ? { amps: i, ...(w ? { drop: i * ohm } : {}) } : {}) } })
   const supplies: CableReport['supplies'] = [...nets.values()].map(({ r, amps, n }) => {
     const v = r.fa.v ?? r.fb!.v, net = plain(r.fa.net)
