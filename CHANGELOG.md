@@ -3,6 +3,33 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.15.1
+
+### Verbessert
+- **Entwurf auf langsamen Rechnern:** Nach dem Anordnen bleibt Zeit zum Verlegen. Bisher kam dort oft eine Platine ganz ohne Leiterbahnen heraus.
+- **Installer:** Hält ein anderes Programm BoardLab.exe offen, versucht er es mehrfach. Gelingt es nicht, meldet er einen Fehler, und BoardLab weist beim nächsten Start darauf hin. Bisher blieb still die alte Datei mit alter Versionsnummer liegen.
+- **EasyEDA im Wechsel:** Geänderte Bestellnummern, Felder, „nicht bestücken" und Einstellungen vorhandener Kupferflächen nennt BoardLab, bevor sie verloren gingen. Werden Leiterbahnen übertragen, steht in der Antwort, ob die Regelprüfung noch Fehler findet.
+- **Urteil im Gespräch:** Eine verfehlte Soll/Ist-Prüfung hält „bestellfertig" auch bei Claude und anderen Programmen auf, wie schon im Fenster. Prüfungen ohne aktuelles Ergebnis stehen als offen da.
+- **Kupferflächen:** Auch einzelne lose Inseln einer sonst angeschlossenen Fläche werden gemeldet.
+- **Antennenleitungen:** Der Abstand zu Nachbarn wird von Kante zu Kante gemessen. Verleger und Prüfung erkennen dieselben Netze, auch bei Klassen wie „Antenna" oder „50 Ohm".
+- **Verlegen:** Eine Versorgung auf zwei Innenlagen wird je Pad nur noch mit einem Via angebunden. Vias halten den Abstand zu getrennten Netzklassen auch dicht an eigenen Pads.
+- **Schnelle Paare über einzelne Koaxbuchsen** werden nach Längenunterschied und Vias bewertet. Die Beispielplatine „SFP+-Prüfadapter" ist dafür neu verlegt: Ihre Paare sind jetzt auf 0,1 mm gleich lang.
+- **Platinenrand:** Kurze Kerben, die der Fräser nicht schafft, werden gemeldet. Lochfelder mitten auf der Platine gelten nicht mehr als Nutzen.
+- **Entwurfsprüfung:** Ein unlesbarer Dämpfungswiderstand am Quarz steht als „nicht geprüft" da, ein viel zu kleiner als Hinweis. Der RP2350B wird auch an den Pinnamen im Schaltplan erkannt.
+- **Wünsche:** Eine Power-LED neben adressierbaren LEDs bekommt ihren eigenen Schaltausgang. Mehr ausgeschriebene Zahlen und „12 volts" werden verstanden.
+- **Zahlenfelder** nehmen das Komma unabhängig von der Sprache von Windows. Esc holt den vorigen Wert zurück, Pfeiltasten ändern ihn in Schritten.
+- **Stückliste und Bestellung:** Dieselbe LCSC-Nummer an Widerstand und Kondensator wird gemeldet. „1kV" und „1000V" stehen in einer Zeile.
+
+### Behoben
+- Ein Loch, das im Umriss und als Bohrung vorhanden ist, wird nur einmal gebohrt.
+- Die Firmware-Prüfung hält ihre Zeitgrenze auch bei sehr schnellen PWM-Signalen ein. Lange Ausgaben werden gekürzt, und das steht dabei.
+- Mehrere Platinen: Der Strom in der Masseader hängt nicht mehr von der Reihenfolge der Versorgungen ab. Entfernte Platinen werden nicht weiter abgefragt, und ein stummes Netzlaufwerk hält nichts mehr auf.
+- „Druck auf Pads aufräumen" hält auch bei breiten Linien Abstand, und beim Drehen mitgeführte Bögen halten ihn auf ganzer Länge.
+- Wer während des Ladens einer Beispielplatine etwas anderes öffnet, behält das zuletzt Geöffnete.
+- Bauteile mit einer Schutzart im Namen (IPX7) gelten nicht mehr als Koaxbuchse.
+- Nach einem Absturz wartet das Speichern der Wissensbasis nicht mehr auf eine liegengebliebene Sperre.
+- „Chip für Chip" nennt den Grund, wenn die Prüfung ausgefallen ist.
+
 ## 0.15.0
 
 ### Neu
