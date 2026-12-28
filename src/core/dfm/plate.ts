@@ -47,6 +47,8 @@ export function holeCheck(c: Ctx, out: DfmItem[]) {
 }
 
 const VCUT = /V[- ]?(CUT|SCOR|GROOVE|NUT|RITZ)|RITZ(EN|LINIE)|KERBFR/i
+/** So nah (mm, Lochrand bis Fräskante) sitzt wenigstens ein Loch einer Abbrechreihe an der Kontur (Richtwert): Der Steg endet beidseits an einem gefrästen Schlitz */
+const BITE_EDGE = 1
 /**
  * Abbrechsteg: alle Löcher auf einer Geraden oder auf zwei parallelen Reihen links und rechts des Stegs, je mindestens vier.
  * Runde Lochkränze und Lochfelder (Lautsprecher, Mikrofon, Lüftung) sind keiner, auch nicht ein Feld aus nur zwei Reihen: Dort ist der
@@ -76,13 +78,14 @@ export function findPanel(c: Ctx): Panel {
     const { a, b: e } = g.shape, dx = Math.abs(a.x - e.x), dy = Math.abs(a.y - e.y)
     if (dy < 0.05 && dx > 0.95 * W && a.y > ob[1] + 0.5 && a.y < ob[3] - 0.5 || dx < 0.05 && dy > 0.95 * H && a.x > ob[0] + 0.5 && a.x < ob[2] - 0.5) if (!cuts.some(q => Math.abs(q.a.x - a.x) + Math.abs(q.a.y - a.y) < 0.2 || Math.abs(q.a.x - e.x) + Math.abs(q.a.y - e.y) < 0.2)) cuts.push({ a, b: e })
   }
-  // Lochreihen: kleine runde Löcher ohne Kupfer in gerader Reihe mit weniger als 1,3 mm Abstand
+  // Lochreihen: kleine runde Löcher ohne Kupfer in gerader Reihe mit weniger als 1,3 mm Abstand, an einer Fräskante. Mitten auf der Platine sind es Lochfelder
+  const loops = [c.outline, ...c.holes], atEdge = (q: { at: Vec2; d: number }) => loops.some(l => distToLoop(q.at, l) - q.d / 2 <= BITE_EDGE)
   const small = b.footprints.flatMap(f => f.pads).filter(p => p.type === 'np_thru' && p.drill && !p.drill.w && p.drill.d >= 0.3 && p.drill.d <= 1).map(p => ({ at: p.at, d: p.drill!.d })), used = new Set<number>()
   small.forEach((_, i) => {
     if (used.has(i)) return
     const row = [i], todo = [i]; used.add(i)
     while (todo.length) { const k = todo.pop()!; small.forEach((q, j) => { if (!used.has(j) && Math.hypot(q.at.x - small[k].at.x, q.at.y - small[k].at.y) < 1.3) { used.add(j); row.push(j); todo.push(j) } }) }
-    if (row.length >= 4 && isRow(row.map(k => small[k].at))) bites.push(row.map(k => small[k]))
+    if (row.length >= 4 && isRow(row.map(k => small[k].at)) && row.some(k => atEdge(small[k]))) bites.push(row.map(k => small[k]))
   })
   return { cuts, bites, label: !!labels.length }
 }

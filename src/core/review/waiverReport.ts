@@ -6,7 +6,7 @@ import type { Board } from '../model'
 import { drcAll, drcWaivable, runDrc } from '../drc'
 import { dfmReport } from '../dfm/findings'
 import { designReviewSplit, reviewWaivable } from './review'
-import { orderCheck, orderWaivable } from '../export/order'
+import { orderCheck, orderWaivable, type OrderResult } from '../export/order'
 import { buildNetlist } from '../schematic/schematic'
 import { schematicLint } from '../schematic/connect'
 import { canWaive, orphanReason, splitWaived, waiverKey, WAIVER_AREA, type Waivable, type Waiver } from './waivers'
@@ -30,15 +30,15 @@ export function ercIssues(board: Board) {
   return [...nl.issues, ...schematicLint(s, nl)]
 }
 
-/** Alle offenen Warnungen, die sich freigeben lassen (Regelprüfung, Entwurfsprüfung, Schaltplanprüfung, Bestellampel), mit Schlüssel */
-export function openWarnings(board: Board): (Waivable & { key: string })[] {
+/** Alle offenen Warnungen, die sich freigeben lassen (Regelprüfung, Entwurfsprüfung, Schaltplanprüfung, Bestellampel), mit Schlüssel. order: schon gerechnete Bestellampel mit Teiledaten und Soll/Ist-Prüfungen */
+export function openWarnings(board: Board, order: Pick<OrderResult, 'items'> = orderCheck(board)): (Waivable & { key: string })[] {
   const all: Waivable[] = []
   const drc = runDrc(board)
   for (const v of drc.violations) all.push(drcWaivable(v))
   for (const f of dfmReport(board, drc).warnings) all.push(...f.waive)
   for (const f of designReviewSplit(board).open) all.push(reviewWaivable(f))
   for (const i of splitWaived(ercIssues(board), board.waivers, ercWaivable).open) all.push(ercWaivable(i))
-  for (const it of orderCheck(board).items) all.push(orderWaivable(it))
+  for (const it of order.items) all.push(orderWaivable(it))
   const seen = new Set<string>(), out: (Waivable & { key: string })[] = []
   for (const w of all) {
     if (!canWaive(w)) continue

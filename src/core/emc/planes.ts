@@ -1,7 +1,8 @@
 // Zustand der Bezugsflächen: Signale, die eine innere Masseebene zerschneiden, Kupferflächen ohne jede Anbindung, und welche Netze
 // schnell genug sind, dass ein unterbrochener Rückweg zählt. Reine Geometrie am verlegten Kupfer.
 import { viaOn, type Board, type Vec2 } from '../model'
-import { arcPoints, padOutline, pointInBigPoly, pointInPoly, polyArea } from '../geom'
+import { arcPoints, innerPoint, padOutline, pointInBigPoly, pointInPoly, polyArea } from '../geom'
+import { segSeg } from '../edit/copper'
 import { isGround, netLeaf, netRole } from '../netNames'
 import { railVoltage } from '../parts/resolve'
 import { kindOfPair, noPair, pairKind, polarity } from '../edit/pairKinds'
@@ -69,41 +70,52 @@ export function planeCuts(board: Board): PlaneState {
   const out = { planes, cuts, supply, mixed }; cutCache.set(board, out); return out
 }
 
-/** Liegen zwei Umrisse aufeinander? Eine Ecke im anderen oder gekreuzte Kanten */
-const overlap = (a: Vec2[], b: Vec2[]): boolean => {
-  if (a.some(p => pointInPoly(p.x, p.y, b)) || b.some(p => pointInPoly(p.x, p.y, a))) return true
-  const side = (p: Vec2, q: Vec2, r: Vec2) => (q.x - p.x) * (r.y - p.y) - (q.y - p.y) * (r.x - p.x)
-  return a.some((p, i) => { const q = a[(i + 1) % a.length]; return b.some((r, k) => { const s = b[(k + 1) % b.length]; return side(p, q, r) * side(p, q, s) < 0 && side(r, s, p) * side(r, s, q) < 0 }) })
+type Box = [number, number, number, number]
+const boxOf = (l: Vec2[], r = 0): Box => { let a = Infinity, b = Infinity, c = -Infinity, d = -Infinity; for (const p of l) { a = Math.min(a, p.x); b = Math.min(b, p.y); c = Math.max(c, p.x); d = Math.max(d, p.y) } return [a - r, b - r, c + r, d + r] }
+const clear = (a: Box, b: Box) => a[0] > b[2] || b[0] > a[2] || a[1] > b[3] || b[1] > a[3]
+/** Zusammenhängendes Stück Kupfer: Außenrand zuerst, dann die Löcher */
+interface Piece { net: number; layer: string; loops: { l: Vec2[]; box: Box }[]; area: number; zone?: Zone; i: number; group: unknown }
+const piece = (net: number, layer: string, l: Vec2[][], group: unknown, zone?: Zone, i = 0): Piece => ({ net, layer, loops: l.map(l => ({ l, box: boxOf(l) })), area: l.reduce((s, p, k) => s + (k ? -1 : 1) * Math.abs(polyArea(p)), 0), group, zone, i })
+const inCopper = (c: Piece, p: Vec2) => !clear([p.x, p.y, p.x, p.y], c.loops[0].box) && c.loops.every(({ l }, k) => pointInBigPoly(p.x, p.y, l) !== k > 0)
+/** Berührt ein Umriss (closed) oder Linienzug mit halber Breite r das Kupfer? Wer frei in einem Loch liegt, berührt es nicht. */
+const touches = (c: Piece, o: Vec2[], r: number, closed: boolean): boolean => {
+  if (clear(boxOf(o, r), c.loops[0].box)) return false
+  if (o.some(p => inCopper(c, p))) return true
+  return o.some((a, i) => { const b = o[i + 1] ?? (closed ? o[0] : a), q = boxOf([a, b], r); return c.loops.some(({ l, box }) => !clear(q, box) && l.some((e, k) => { const f = l[(k + 1) % l.length]; return !clear(q, boxOf([e, f])) && segSeg(a, b, e, f).d <= r })) })
 }
-/** Kupferfläche, die weder Pad noch Via noch Bahn des eigenen Netzes berührt, auch nicht über eine andere Fläche */
-export interface DeadPour { net: number; layer: string; area: number; at: Vec2; zones: Zone[] }
+/** Kupferfläche oder ein Stück davon, das weder Pad noch Via noch Bahn des eigenen Netzes berührt, auch nicht über eine andere Fläche */
+export interface DeadPour { net: number; layer: string; area: number; at: Vec2; /** die losen Stücke: Nummer des Vielecks in der Füllung */ pieces: { zone: Zone; i: number }[]; /** andere Stücke derselben Fläche sind angeschlossen */ part: boolean }
 /** So viele der Netze mit mindestens zwei Pads müssen Bahnen oder Vias haben, bevor „nicht angebunden" etwas heißt: Vorher kommt der Anschluss noch */
 const ROUTED = 0.8
 /** Kleinere Flächen (mm²) sind Flicken und Reste, keine vergessene Versorgung (Richtwert) */
 const DEAD_MIN = 10
+/** So nah (mm) gilt als berührt: Eingelesene Stege einer Wärmefalle enden gerundet genau am Pad, der kleinste Kupferabstand ist ein Mehrfaches davon */
+const TOUCH = 0.03
 const deadCache = new WeakMap<Board, DeadPour[]>()
-/** Flächen ohne jede Anbindung – erst nach dem Verlegen, vorher ist keine Fläche angeschlossen */
+/** Flächen ohne jede Anbindung, je Füllstück – erst nach dem Verlegen, vorher ist keine Fläche angeschlossen */
 export function deadPours(board: Board): DeadPour[] {
   const old = deadCache.get(board); if (old) return old
   const out: DeadPour[] = [], pads = new Map<number, number>(), wired = new Set([...board.tracks.map(t => t.net), ...board.vias.map(v => v.net)])
   for (const f of board.footprints) for (const p of f.pads) if (p.net > 0) pads.set(p.net, (pads.get(p.net) ?? 0) + 1)
   const need = [...pads].filter(([, n]) => n > 1).map(([n]) => n)
   if (board.tracks.length && need.length && need.filter(n => wired.has(n)).length >= ROUTED * need.length) {
-    const items = [...(board.pours ?? []).map((p, i) => ({ net: p.net, layer: p.layer, outer: [p.outline], zones: board.zones.filter(z => z.pour === i) })), ...board.zones.filter(z => !z.tear && z.pour === undefined).map(z => ({ net: z.net, layer: z.layer, outer: z.polys, zones: [z] }))]
-    const loose = items.filter(({ net, layer, outer }) => {
-      if (net <= 0) return false
-      const has = (p: Vec2) => outer.some(q => pointInPoly(p.x, p.y, q)), hit = (o: Vec2[]) => outer.some(q => overlap(o, q))
-      return !(board.vias.some(v => v.net === net && viaOn(v, layer, board) && has(v.at)) || board.tracks.some(t => t.net === net && t.layer === layer && (has(t.a) || has(t.b) || hit(t.m ? arcPoints(t.a, t.m, t.b, 0.3) : [t.a, t.b])))
-        || board.footprints.some(f => f.pads.some(p => p.net === net && p.type !== 'np_thru' && (p.type === 'thru' || p.layers.includes(layer) || p.layers.includes('*.Cu')) && (has(p.at) || hit(padOutline(p))))))
+    const zones = board.zones.filter(z => !z.tear && z.net > 0), poured = new Set(zones.map(z => z.pour))
+    const items = [
+      ...zones.flatMap(z => z.polys.flatMap((p, i) => p.length > 2 ? [piece(z.net, z.layer, [p, ...(z.holes?.[i] ?? []).filter(h => h.length > 2)], z.pour ?? z, z, i)] : [])),
+      // noch nicht gefüllt: der gezeichnete Umriss
+      ...(board.pours ?? []).flatMap((p, i) => p.net > 0 && !poured.has(i) && p.outline.length > 2 ? [piece(p.net, p.layer, [p.outline], i)] : [])
+    ]
+    const live = items.filter(c => {
+      const vias = board.vias.filter(v => v.net === c.net && viaOn(v, c.layer, board)), own = board.footprints.flatMap(f => f.pads.filter(p => p.net === c.net && p.type !== 'np_thru' && (p.type === 'thru' || p.layers.includes(c.layer) || p.layers.includes('*.Cu'))))
+      return vias.some(v => inCopper(c, v.at)) || own.some(p => inCopper(c, p.at)) || vias.some(v => touches(c, [v.at], v.d / 2 + TOUCH, false)) || own.some(p => { const o = padOutline(p), e = c.loops[0].l[0]; return touches(c, o, TOUCH, true) || pointInPoly(e.x, e.y, o) })
+        || board.tracks.some(t => t.net === c.net && t.layer === c.layer && touches(c, t.m ? arcPoints(t.a, t.m, t.b, 0.3) : [t.a, t.b], t.w / 2 + TOUCH, false))
     })
-    // Eine Fläche, die eine angeschlossene desselben Netzes überlappt, ist selbst angeschlossen
-    const dead = new Set(loose), live = items.filter(x => x.net > 0 && !dead.has(x))
-    for (let k = 0; k < live.length; k++) for (const x of dead) if (x.net === live[k].net && x.layer === live[k].layer && x.outer.some(p => live[k].outer.some(q => overlap(p, q)))) { dead.delete(x); live.push(x) }
-    for (const { net, layer, outer, zones } of dead) {
-      const size = outer.reduce((s, p) => s + Math.abs(polyArea(p)), 0); if (size < DEAD_MIN) continue
-      const q = outer.reduce((a, b) => Math.abs(polyArea(b)) > Math.abs(polyArea(a)) ? b : a, outer[0] ?? []); if (!q.length) continue
-      out.push({ net, layer, area: size, at: { x: q.reduce((s, p) => s + p.x, 0) / q.length, y: q.reduce((s, p) => s + p.y, 0) / q.length }, zones })
-    }
+    // Ein Stück, das ein angeschlossenes desselben Netzes berührt, ist selbst angeschlossen
+    const dead = new Set(items); for (const c of live) dead.delete(c)
+    for (let k = 0; k < live.length; k++) for (const x of dead) { const c = live[k]; if (x.net === c.net && x.layer === c.layer && (touches(c, x.loops[0].l, TOUCH, true) || inCopper(x, c.loops[0].l[0]))) { dead.delete(x); live.push(x) } }
+    const alive = new Set(live.map(c => c.group)), groups = new Map<unknown, Piece[]>()
+    for (const c of dead) if (c.area >= DEAD_MIN) groups.set(c.group, [...(groups.get(c.group) ?? []), c])
+    for (const [g, l] of groups) { const big = l.reduce((a, b) => b.area > a.area ? b : a); out.push({ net: big.net, layer: big.layer, area: l.reduce((s, c) => s + c.area, 0), at: innerPoint(big.loops[0].l), pieces: l.flatMap(c => c.zone ? [{ zone: c.zone, i: c.i }] : []), part: alive.has(g) }) }
   }
   deadCache.set(board, out); return out
 }

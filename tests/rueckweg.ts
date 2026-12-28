@@ -12,6 +12,8 @@ import { pairRun, routeMetrics } from '../src/core/quality/routeMetrics'
 import { crystals, rfNear } from '../src/core/quality/signals'
 import { scoreDesign } from '../src/core/design/score'
 import { neededWidth, widenWeak } from '../src/core/current/ampacity'
+import { newPour } from '../src/core/edit/edit'
+import { refillZones } from '../src/core/edit/pour'
 import { rulesOf } from '../src/core/rules'
 import type { Board, Vec2 } from '../src/core/model'
 import { scoreView } from '../src/mcp/quality'
@@ -93,6 +95,18 @@ console.log('Kupferflächen ohne Anbindung')
   ok(!lie(m => m.track('+5V', [[5, 5], [50, 5]], 1).zone('+5V', 'F.Cu', 20, 3, 30, 30)) && !lie(m => m.track('+5V', [[5, 5], [5, 1], [50, 1], [50, 5]], 0.3).zone('+5V', 'F.Cu', 5.2, 4, 15, 14))
     && !lie(m => m.track('+5V', [[5, 5], [5, 2], [50, 2]], 0.3).zone('+5V', 'F.Cu', 0, 0, 10, 10).zone('+5V', 'F.Cu', 9, 3, 20, 12)) && lie(m => m.track('+5V', [[5, 5], [50, 5]], 1).zone('+5V', 'F.Cu', 20, 10, 30, 30)) === 1, 'durchlaufende Bahn, hineinragendes Pad und überlappende Nachbarfläche gelten als Anschluss, daneben liegendes Kupfer nicht')
   const h = (b: Board) => analyzeEmc(b).nets.find(n => n.name === 'CLK')!.loopArea; ok(h(mk()) > 2 * h(mk({ via: true })), 'die lose Fläche zählt nicht als Bezugsfläche')
+  // je Füllstück: Ausschnitt um das eigene Pad, lose Insel, Wärmefalle
+  const base = () => new Mini().part('J1', { x: 5, y: 5 }, [{ n: '1', x: 0, y: 0, net: '+5V' }]).part('U1', { x: 50, y: 5 }, [{ n: '1', x: 0, y: 0, net: '+5V' }]).track('+5V', [[5, 5], [50, 5]], 1)
+  const cut = (x: number, via = false) => { const m = base().zone('+5V', 'B.Cu', 10, 10, 50, 35).part('TP1', { x, y: 25 }, [{ n: '1', x: 0, y: 0, net: '+5V' }], { side: 'bottom' }); holes(m, 'B.Cu', rect(25, 20, 35, 30)); if (via) m.via('+5V', 15, 15); return deadPours(m.board).length }
+  ok(cut(30) === 1 && !cut(30, true) && !cut(25.2) && !cut(25.42), 'Pad frei in einem Ausschnitt ist kein Anschluss; Pad am Rand des Ausschnitts oder Via daneben schon')
+  const isle = (via = false, more: Vec2[][] = []) => { const m = base().via('+5V', 5, 20), net = m.net('+5V'); if (via) m.via('+5V', 45, 20); return { ...m.board, pours: [{ ...newPour(m.board, 'B.Cu', net, rect(0, 0, 60, 40)), removeIslands: false }], zones: [{ layer: 'B.Cu', net, polys: [rect(0, 10, 25, 40), rect(35, 10, 60, 40), ...more], filled: true, pour: 0 }] } }
+  const i = deadPours(isle()); ok(i.length === 1 && i[0].part && i[0].area === 750 && i[0].at.x > 35 && i[0].pieces.map(p => p.i).join() === '1' && has(isle(), /^Ein Stück der Kupferfläche \+5V auf B\.Cu hängt an nichts/)?.severity === 'warn' && !deadPours(isle(true)).length, 'lose Insel einer sonst angeschlossenen Fläche gemeldet, mit Via darin nicht')
+  ok(!!has(isle(false, [rect(27, 10, 33, 40)]), /^2 Stücke der Kupferfläche \+5V auf B\.Cu hängen an nichts/), 'zwei lose Inseln derselben Fläche: eine Meldung')
+  const abut = isle(false, [rect(25, 10, 35, 40)]); ok(!deadPours(abut).length, 'aneinanderstoßende Vielecke einer Fläche sind ein Stück')
+  const pads = (connect: 'relief' | 'solid') => { const m = base(); m.board.tracks = []; for (let k = 0; k < 5; k++) line(m, 'S' + k, [[10, 12 + 5 * k], [50, 12 + 5 * k]]); const fill = (b: Board) => refillZones({ ...b, pours: [{ ...newPour(b, 'F.Cu', m.net('+5V'), rect(1, 1, 59, 39)), connect }] }).board, b = fill(m.board); return b.zones.length > 0 && !deadPours(b).length && deadPours({ ...b, footprints: b.footprints.map(f => /^(J1|U1)$/.test(f.ref) ? { ...f, pads: f.pads.map(p => ({ ...p, layers: ['B.Cu'] })) } : f) }).length === 1 }
+  ok(pads('relief') && pads('solid'), 'Pads über Wärmefalle oder voll verbunden: angeschlossen')
+  const near = four(); near.zone('GND', 'In1.Cu', 0, 0, 60, 40).zone('GND', 'In2.Cu', 0, 0, 60, 40).via('GND', 3, 3); near.board.zones[0].holes = [[rect(2.9, 2.9, 3.1, 3.1)]]
+  ok(!deadPours(line(near, 'GND', [[3, 3], [10, 3]]).board).length, 'Via, dessen Ring über den Rand eines Lochs reicht, zählt als Anschluss')
 }
 
 console.log('Quarz und HF')
@@ -108,7 +122,9 @@ console.log('Quarz und HF')
   const rf = (net: string, gap: number, other = 'SDA') => { const m = new Mini(); line(m, net, [[5, 10], [35, 10]], 0.35); m.track(other, [[12, 10 + 0.35 / 2 + gap + 0.1], [28, 10 + 0.35 / 2 + gap + 0.1]]); return { ...m.board } }
   const near = rfNear(rf('LORA_ANT', 0.2)); ok(near.length === 1 && Math.abs(near[0].value - 16) < 2.5 && /SDA läuft 1\d(,\d)? mm dicht daneben, Abstand 0,2 mm, üblich sind 0,7 mm/.test(near[0].text) && !!has(rf('LORA_ANT', 0.2), /HF-Leitung/), `Bahn dicht neben der Antennenleitung: ${near[0]?.text}`)
   ok(!rfNear(rf('LORA_ANT', 0.8)).length && !rfNear(rf('LORA_ANT', 0.2, 'GND')).length && !rfNear(rf('RF_EN', 0.2)).length && !rfNear(rf('3V3_RF', 0.2)).length, 'genug Abstand, Masse daneben, Steuerleitung und HF-Versorgung: kein Befund')
-  const k = rf('NetL1_2', 0.2); ok(rfNear({ ...k, rules: { ...rulesOf(k), classes: [{ name: 'RF_50', nets: ['NetL1*'] }] } }).length === 1, 'auch über die Netzklasse erkannt')
+  const by = (w: number, gap: number) => rfNear(line(new Mini(), 'RF_OUT', [[5, 10], [50, 10]], 0.3).track('SIG', [[5, 10.15 + gap + w / 2], [50, 10.15 + gap + w / 2]], w).board).length
+  ok(by(1, 0.35) === 1 && by(2, 0.45) === 1 && by(0.2, 0.55) === 1 && !by(1, 0.65) && !by(0.2, 0.65) && !by(3, 0.65), 'breite und schmale Nachbarn: es zählt der Abstand der Kanten, zwei Breiten der HF-Bahn')
+  const k = rf('NetL1_2', 0.2); ok(['RF_50', 'Antenna', 'RFpfad'].every(name => rfNear({ ...k, rules: { ...rulesOf(k), classes: [{ name, nets: ['NetL1*'] }] } }).length === 1), 'auch über die Netzklasse erkannt')
 }
 
 console.log('Umweg bei Differenzpaaren')

@@ -1,7 +1,7 @@
 // Bauteil im Layout drehen oder wenden, und die angeschlossenen Bahnen gehen mit. Das letzte Stück jeder Bahn läuft neu zum Pad;
 // geht das nur durch fremdes Kupfer, wird das Stück gelöst – die Verbindung steht dann als offen da statt als Kurzschluss.
 import type { Board, Pad, Track, Vec2 } from '../model'
-import { padOutline, pointInPoly } from '../geom'
+import { arcPoints, padOutline, pointInPoly } from '../geom'
 import { forRouting } from '../rules'
 import { flipFootprint, rotateFootprint, stretch } from './edit'
 import { buildRouteGrid, routeAround } from './pathfind'
@@ -21,7 +21,7 @@ function follow(was: Board, now: Board, i: number): FollowResult {
   const to = (p: Vec2, k: number, t: Track): Vec2 | null => { if (k < 0) return p; const q = f1.pads[k]; return q.type === 'thru' || q.layers.includes(t.layer) ? Math.hypot(q.at.x - f0.pads[k].at.x, q.at.y - f0.pads[k].at.y) < 1e-6 && pointInPoly(p.x, p.y, padOutline(q)) ? p : q.at : null }
   const touched = new Set(was.tracks.flatMap((_, k) => ends[k][0] >= 0 || ends[k][1] >= 0 ? [k] : []))
   const rest = { ...now, tracks: now.tracks.filter((_, k) => !touched.has(k)) }, cl = new Clearance(rest)
-  const free = (l: Track[]) => l.every(t => { const pts = t.m ? [t.a, t.m, t.b] : [t.a, t.b]; return pts.slice(1).every((p, k) => cl.free(t.layer, pts[k], p, t.w, t.net)) })
+  const free = (l: Track[]) => l.every(t => { const pts = t.m ? arcPoints(t.a, t.m, t.b) : [t.a, t.b]; return pts.slice(1).every((p, k) => cl.free(t.layer, pts[k], p, t.w, t.net)) })
   const tracks: Track[] = [], extra: Track[] = [], done: Track[] = []
   let led = 0, cut = 0
   was.tracks.forEach((t, k) => {

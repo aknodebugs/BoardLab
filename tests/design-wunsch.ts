@@ -100,6 +100,7 @@ const T: [string, Want][] = [
   ['Versorgung 7,5 V, 2 LEDs', { p: '7.5', led: 2 }],
   ['zwölf Volt Netzteil, zwei Relais', { p: '12', load: 2 }],
   ['vierundzwanzig Volt, vier Relais', { p: '24', load: 4 }],
+  ['sechzehn Volt Netzteil, zwei Relais', { p: '16', load: 2 }],
   ['Versorgung 5V0 an Klemme, ESP32', { p: '5' }],
   ['230V Steuerung mit 2 Relais', { miss: 'Netzspannung' }],
   ['220 V Lampe schalten', { miss: 'Netzspannung' }],

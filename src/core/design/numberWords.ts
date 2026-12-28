@@ -3,7 +3,7 @@
 import { N, num } from './spread'
 
 /** Ausgeschriebene Zahlen vor einer Einheit („zwölf Volt", „anderthalb Ampere"). */
-const UNIT_WORDS: Record<string, string> = { ein: '1', zwei: '2', zwo: '2', drei: '3', vier: '4', fünf: '5', sechs: '6', sieben: '7', acht: '8', neun: '9', zehn: '10', elf: '11', zwölf: '12', fünfzehn: '15', achtzehn: '18', zwanzig: '20', vierundzwanzig: '24', dreißig: '30', sechsunddreißig: '36', achtundvierzig: '48', anderthalb: '1,5', eineinhalb: '1,5', zweieinhalb: '2,5', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', nine: '9', ten: '10', twelve: '12', 'twenty-four': '24', 'forty-eight': '48' }
+const UNIT_WORDS: Record<string, string> = { ein: '1', zwei: '2', zwo: '2', drei: '3', vier: '4', fünf: '5', sechs: '6', sieben: '7', acht: '8', neun: '9', zehn: '10', elf: '11', zwölf: '12', dreizehn: '13', vierzehn: '14', fünfzehn: '15', sechzehn: '16', siebzehn: '17', achtzehn: '18', neunzehn: '19', zwanzig: '20', vierundzwanzig: '24', fünfundzwanzig: '25', dreißig: '30', sechsunddreißig: '36', vierzig: '40', achtundvierzig: '48', fünfzig: '50', sechzig: '60', anderthalb: '1,5', eineinhalb: '1,5', zweieinhalb: '2,5', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12', fifteen: '15', twenty: '20', thirty: '30', fifty: '50', 'twenty-four': '24', 'forty-eight': '48' }
 const UNIT_WORD_RE = new RegExp(`(?<![\\wäöüß-])(${Object.keys(UNIT_WORDS).sort((a, b) => b.length - a.length).join('|')})[ -](volt|ampere|amps?|milliampere|watt)(?![a-zäöüß])`, 'gi')
 export const unitDigits = (s: string): string => s
   .replace(/(?<![\wäöüß])(?:ein(?:em|en|es)?\s+)?halbe[sn]?\s+(ampere|volt)(?![a-zäöüß])/gi, '0,5 $1')

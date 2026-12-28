@@ -10,7 +10,7 @@ import { netGraph, shortest } from './netGraph'
 /** Ab dieser Länge (mm), diesem Verhältnis und diesem Unterschied (mm) fallen ungleiche Quarzleitungen auf. Richtwerte: Hersteller verlangen „kurz und
  *  symmetrisch" (ST AN2867), aber keine Zahl; 3 mm Bahn über einer Fläche in 0,2 mm Abstand bringen rund 0,3 pF mehr Last */
 export const XTAL = { long: 8, ratio: 1.35, diff: 3 }
-/** 3-W-Regel: Mitte zu Mitte mindestens die dreifache Bahnbreite (Montrose, „EMC and the Printed Circuit Board"); im Umkreis der eigenen Pads (mm) gibt das Gehäuse den Abstand vor */
+/** 3-W-Regel: Mitte zu Mitte mindestens die dreifache Bahnbreite (Montrose, „EMC and the Printed Circuit Board"), an der Kante gemessen also zwei Bahnbreiten – so zählt auch ein breiter Nachbar richtig; im Umkreis der eigenen Pads (mm) gibt das Gehäuse den Abstand vor */
 export const RF = { w: 3, pad: 1, min: 1 }
 
 const isCrystal = (f: Footprint) => !f.dnp && (/^(Y|XTAL|QZ)\d/i.test(f.ref) || /crystal|quarz|resonator/i.test(f.lib) || /^[XQ]\d/i.test(f.ref) && /crystal|quarz|xtal|\d\s*[MK]HZ/i.test(`${f.value} ${f.lib}`))
@@ -43,8 +43,8 @@ export function crystals(board: Board): CrystalInfo[] {
 }
 
 /** HF am Netznamen: Antenne und Signalpfad, keine Steuerleitungen (RF_EN) und keine Versorgung (3V3_RF) */
-const RF_NAME = /^(?:[A-Z0-9]+_)?(?:ANT|ANTENNA|ANTENNE|RF_?(?:IN|OUT|IO|I|O)|RFIO|LNA_?(?:IN|OUT)|PA_?(?:IN|OUT))(?:_?(?:\d+|50|IN|OUT|[PN+-]))*$|^RF_?\d*$/
-const RF_CLASS = /(^|[^A-Z])(RF|HF|ANT|ANTENNE|50[ _-]?(?:Ω|OHM))(?![A-Z])/i
+export const RF_NAME = /^(?:[A-Z0-9]+_)?(?:ANT|ANTENNA|ANTENNE|RF_?(?:IN|OUT|IO|I|O)|RFIO|LNA_?(?:IN|OUT)|PA_?(?:IN|OUT))(?:_?(?:\d+|50|IN|OUT|[PN+-]))*$|^RF_?\d*$/
+export const RF_CLASS = /^(RF|HF)|(^|[^A-Z])(RF|HF|ANT|ANTENNA|ANTENNE|50[ _-]?(?:Ω|OHM))(?![A-Z])/i
 /** Fremde Bahnen, die auf derselben Lage näher als 3 W neben einer HF-Leitung laufen, schlimmste zuerst. Masse daneben gehört zum Wellenleiter und zählt nicht. */
 export function rfNear(board: Board): Spot[] {
   const res = rulesOf(board).classes.filter(c => RF_CLASS.test(c.name)).flatMap(c => c.nets.filter(n => n.trim()).map(n => wild(clean(n.trim()))))
@@ -57,7 +57,7 @@ export function rfNear(board: Board): Spot[] {
     for (let i = 0; i < k; i++) {
       const p = lerp(s.a, s.b, (i + 0.5) / k); if (own.some(x => D(x.p.at, p) < RF.pad + Math.hypot(x.p.size.x, x.p.size.y) / 2)) continue
       const hit = new Map<number, number>()
-      for (const o of index.at(s.layer, p)) if (o.net !== n && mate.get(n) !== o.net) { const d = distToSegment(p, o.a, o.b); if (d < RF.w * s.w - 1e-3) hit.set(o.net, Math.min(hit.get(o.net) ?? Infinity, d - (s.w + o.w) / 2)) }
+      for (const o of index.at(s.layer, p)) if (o.net !== n && mate.get(n) !== o.net) { const gap = distToSegment(p, o.a, o.b) - (s.w + o.w) / 2; if (gap < (RF.w - 1) * s.w - 1e-3) hit.set(o.net, Math.min(hit.get(o.net) ?? Infinity, gap)) }
       for (const [o, gap] of hit) { if (rf.has(o) && o < n) continue; const key = `${n}|${o}`, e = by.get(key); if (!e) by.set(key, { a: n, b: o, len: s.len / k, gap, at: p, layer: s.layer, w: s.w }); else { e.len += s.len / k; if (gap < e.gap) { e.gap = gap; e.at = p; e.layer = s.layer; e.w = s.w } } }
     }
   }

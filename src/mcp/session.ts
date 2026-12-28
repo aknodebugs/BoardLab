@@ -78,7 +78,7 @@ import { designReview, designReviewSplit } from '../core/review/review'
 import { addWaiver, canWaive, makeWaiver, removeWaiver, WAIVER_AREA } from '../core/review/waivers'
 import { dfmReport } from '../core/dfm/findings'
 import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../core/review/waiverReport'
-import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type Quantity, type SimCheck } from '../core/review/expect'
+import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type ExpectRun, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
 import { planNetVolts, setNetVoltageTool, type SetNetVoltageArgs } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
@@ -625,8 +625,8 @@ export class Session {
     const drc = runDrc(b), hard = (k: string) => drc.violations.filter(v => v.kind === k && v.severity === 'error').length, nl = buildNetlist(this.sch())
     const rv = designReviewSplit(b), review = rv.open, errs = review.filter(f => f.severity === 'error'), warns = review.filter(f => f.severity === 'warn')
     const top = drc.violations.filter(v => v.severity === 'error').slice(0, lim), dfm = dfmReport(b, drc)
-    // Soll/Ist-Prüfungen (Messen → Prüfungen): nicht erfüllte sind Hinweise, keine Sperre
-    const run = b.checks?.length ? runSimChecks(b, b.checks) : undefined
+    // Soll/Ist-Prüfungen (Messen → Prüfungen): Eine verfehlte sperrt nicht, steht aber als offener Punkt im Urteil
+    const run = b.checks?.length ? this.checkRun(b) : undefined
     const sum = run ? summarize(run.results) : undefined
     // was sich mit einem Aufruf erledigt, auch wenn der Befund unter den ersten fehlt
     const onPads = drc.violations.filter(v => v.kind === 'silk' && v.refs?.length).length, few = fiducialNeed(b).filter(n => n.fine && n.have < 3)
@@ -675,9 +675,15 @@ export class Session {
     }
   }
   // ---------- Soll/Ist-Prüfungen und Freigaben ----------
+  private checkRuns = new WeakMap<Board, ExpectRun>()
+  /** Ergebnisse der Soll/Ist-Prüfungen, je Stand der Platine einmal gerechnet. Fällt die Rechnung aus, haben die Prüfungen kein Ergebnis. */
+  private checkRun(b: Board): ExpectRun {
+    let run = this.checkRuns.get(b); if (run) return run
+    try { run = runSimChecks(b, b.checks ?? []) } catch (e) { const error = `Die Rechnung ist ausgefallen: ${(e as Error).message}`; run = { results: (b.checks ?? []).map(c => ({ id: c.id, status: 'unknown', why: error })), simulated: false, ms: 0, error } }
+    this.checkRuns.set(b, run); return run
+  }
   private checkRows(b: Board) {
-    const checks = b.checks ?? []
-    const run = checks.length ? runSimChecks(b, checks) : { results: [], simulated: false, ms: 0 }
+    const checks = b.checks ?? [], run = this.checkRun(b)
     const by = new Map(run.results.map(r => [r.id, r]))
     const unit = (c: SimCheck) => unitOf(c)
     return {
@@ -731,7 +737,7 @@ export class Session {
   acceptWarning(a: { action?: 'list' | 'accept' | 'remove'; keys?: string[]; reason?: string; limit?: number }) {
     const b = this.need(), action = a.action ?? 'list'
     if (action === 'list') {
-      const open = openWarnings(b), ent = waiverEntries(b), lim = a.limit ?? 60, points = waysOf(this.release())
+      const rel = this.release(), open = openWarnings(b, rel.score.order), ent = waiverEntries(b), lim = a.limit ?? 60, points = waysOf(rel)
       return {
         open_points: Object.keys(points).length ? points : undefined, settled: b.settled?.length ? b.settled.filter(x => !x.of).map(x => ({ key: x.key, text: x.text ?? x.key, reason: x.reason })) : undefined,
         open_total: open.length, not_shown: open.length > lim ? open.length - lim : undefined,
@@ -770,11 +776,11 @@ export class Session {
       this.board = confirmAssumptions(b); return { accepted: list, note: 'Annahmen gelten als bestätigt.' }
     }
     // einzelne Punkte des Urteils
-    const one = pick(this.release().decide, keys), alone = one.hits.filter(p => p.single)
+    const rel = this.release(), one = pick(rel.decide, keys), alone = one.hits.filter(p => p.single)
     // Fehlt Spannung, Strom oder eine Hauptfunktion, steht jede Freigabe für sich
     if (alone.length && keys.length > 1) throw new Error(`Nichts freigegeben. ${singleWay(alone)}`)
     if (one.hits.length && !one.bad.length) { const r = acceptPoints(b, one.hits, a.reason ?? ''); this.board = r.board; return { accepted: r.accepted, note: 'Steht mit der Begründung bei den Annahmen des Projekts.' } }
-    const open = openWarnings(b)
+    const open = openWarnings(b, rel.score.order)
     const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
     const bad = wanted.filter(x => !x.w).map(x => x.k)
     if (bad.length) throw new Error(`Keine offene, freigebbare Warnung mit diesem Schlüssel (Fehler lassen sich nie freigeben): ${bad.join(' | ')}`)
@@ -2120,8 +2126,8 @@ export class Session {
   private release(qty?: number): ReleaseState {
     // Auftragserfüllung nur für die Platine, die build_design aus diesem Plan gebaut hat – nicht für eine geöffnete oder eine Planvariante
     const task = this.builtCoverage()
-    const n = qty ?? this.built?.req.qty, b = this.need()
-    return boardRelease(b, { qty: n, switchLoss: this.switchLoss(), task, ...(this.catalog ? { order: orderCheck(b, this.catalog, n) } : {}) })
+    const n = qty ?? this.built?.req.qty, b = this.need(), checks = b.checks?.length ? { list: b.checks, results: this.checkRun(b).results } : undefined
+    return boardRelease(b, { qty: n, switchLoss: this.switchLoss(), task, ...(this.catalog || checks ? { order: orderCheck(b, this.catalog, n, { checks }) } : {}) })
   }
   /** Layoutnote 0–100, Urteil, harte Sperren und die wichtigsten Verbesserungen. */
   scoreDesign(a: { qty?: number }) {
@@ -2197,7 +2203,7 @@ export class Session {
     this.files.write(zip, pkg.zip)
     this.files.write(proj, saveProject(pkg.board ?? b))
     // Freigegebene Warnungen und Soll/Ist-Prüfungen gehören in den Bericht – wer die Fertigung freigibt, sieht, was bewusst hingenommen wurde
-    const accepted = [waiverMarkdown(b), b.checks?.length ? checksMarkdown(b.checks, runSimChecks(b, b.checks).results) : ''].filter(Boolean).join('\n')
+    const accepted = [waiverMarkdown(b), b.checks?.length ? checksMarkdown(b.checks, this.checkRun(b).results) : ''].filter(Boolean).join('\n')
     // Annahmen und nicht Umgesetztes aus dem Entwurf: Wer bestellt, soll sie noch einmal sehen
     const d = b.design, note = d && (d.assumptions.length || d.open.length) ? [`## Auftrag\n${d.wish}`, ...(d.assumptions.length ? ['### Annahmen\n' + d.assumptions.map(x => '- ' + x).join('\n')] : []), ...(d.open.length ? ['### Nicht umgesetzt\n' + d.open.map(x => '- ' + x).join('\n')] : [])].join('\n\n') : ''
     // Belastungsprobe und Chip-Tabelle gehören zu jedem Bericht; fällt eine aus, steht das dort

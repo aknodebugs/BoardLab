@@ -167,7 +167,7 @@ function run(board: Board, o: NegOptions, held: { kern?: ReturnType<typeof negot
       const r = needFar(k.rep, net) + k.half, a = cell({ x: x0 - r, y: y0 - r }), b = cell({ x: x1 + r, y: y1 + r })
       for (let y = Math.floor(a / nx); y <= Math.floor(b / nx); y++) for (let x = a % nx; x <= b % nx; x++) {
         const c = y * nx + x, q = at(c), dx = Math.max(x0 - q.x, 0, q.x - x1), dy = Math.max(y0 - q.y, 0, q.y - y1); if (dx * dx + dy * dy >= r * r) continue
-        if (key[0] === 'v') { if (!k.own[c]) k.own[c] = 1 } else for (let l = 0; l < NL; l++) if (!ls.has(l) && closed(k.own, l, c, net)) k.own[l * N + c] = 1
+        if (key[0] === 'v') { const v = k.own[c]; if (v === 0 || v > 1 && needFar(v - 2, net) > 0) k.own[c] = 1 } else for (let l = 0; l < NL; l++) if (!ls.has(l) && closed(k.own, l, c, net)) k.own[l * N + c] = 1
       }
     }
     for (const f of board.footprints) for (const p of f.pads) if (needFar(p.net, k.rep) > 0) { const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y); block(new Set(layersOf(p)), Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), p.net) }

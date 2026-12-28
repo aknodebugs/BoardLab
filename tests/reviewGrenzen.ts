@@ -17,6 +17,7 @@ import { feedCurrents } from '../src/core/review/feedCurrent'
 import { ntcOhm } from '../src/core/review/plugRules'
 import { designReview, designReviewSplit } from '../src/core/review/review'
 import { netVoltages } from '../src/core/review/voltages'
+import { emptySchematic } from '../src/core/schematic/schematic'
 import { schaltung, type P } from './fixtures/schaltung'
 
 let failed = 0
@@ -98,6 +99,9 @@ console.log('Messeingänge und 5-V-feste Pins')
 {
   const m = (v: string, pads: string, lib = 'Module:Pico'): P[] => [NT('+5V'), ['A1', v, lib, `1/GND:GND 2/3V3:+3V3 ${pads}`]]
   rot(m('RP2350B Modul', '50/GPIO41:+5V'), 'pin-voltage', 'RP2350B: GPIO41 ist ein Messeingang'); ok(offen(m('RP2350B Modul', '31/GPIO26:+5V'), /GPIO26.*5 V/), 'RP2350B: 5 V an GPIO26 sind nicht geprüft, weil nicht belegt'); still(m('RP2350B Modul', '31/GPIO26:+5V'), 'pin-voltage', 'und kein behaupteter Fehler')
+  // Der Wert nennt nur RP2350, die Pinnamen stehen im Schaltplan statt in der Platinendatei
+  const sch = (num: string, name: string) => { const b = schaltung(m('RP2350 Modul', `${num}:+5V 60:GND`).map((p): P => p[0] === 'A1' ? [p[0], p[1], p[2], p[3].replace(/\/[^:]+/g, '')] : p)), pin = (num: string, name: string) => ({ num, name, unit: 0 }); return { ...b, schematic: { ...emptySchematic(), symbols: [{ ref: 'A1', def: 'M', unit: 1 }], defs: { M: { name: 'M', pins: [pin('1', 'GND'), pin('2', '3V3'), pin(num, name), pin('60', 'GPIO47')] } } } } as unknown as Board }
+  rot(sch('50', 'GPIO41'), 'pin-voltage', 'B-Typ an seinen Pinnamen im Schaltplan erkannt'); still(sch('31', 'GPIO26'), 'pin-voltage', 'GPIO26 dort kein behaupteter Fehler'); ok(offen(sch('31', 'GPIO26'), /GPIO26.*5 V/), '… sondern nicht geprüft')
   rot(m('Raspberry Pi Pico 2', '31/GPIO26:+5V'), 'pin-voltage', 'Pico 2: GPIO26 ist ein Messeingang')
   rot(m('Arduino Nano RP2040 Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano RP2040 Connect an 5 V'); rot(m('Arduino Nano Connect', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Nano Connect ohne „RP2040" im Wert'); still(m('Arduino Nano', '5/D2:+5V', 'Module:Arduino_Nano'), 'pin-voltage', 'Arduino Nano (5 V)')
 }
