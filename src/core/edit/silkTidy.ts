@@ -75,7 +75,7 @@ const near = (a?: Vec2, b?: Vec2) => !!a && !!b && Math.hypot(a.x - b.x, a.y - b
 const unmarked = (b: Board): Map<string, number> => { const l: DfmItem[] = []; polarityCheck(buildCtx(b), l); return new Map(l.filter(i => i.key === 'under' || i.key === 'none').flatMap(i => (i.spots ?? []).flatMap(s => s.refs ?? []).map((r): [string, number] => [r, i.key === 'none' ? 2 : 1]))) }
 
 export function tidySilk(b0: Board, bodies: SideBox[] = []): SilkTidy {
-  const fab = fabOf(rulesOf(b0), b0), W = Math.max(0.5, ...b0.footprints.flatMap(f => f.graphics.filter(g => /SilkS$/.test(g.layer)).map(g => g.shape.w || 0))), reach = fab.silkToPad + W
+  const fab = fabOf(rulesOf(b0), b0), W = Math.max(0.5, ...[b0, ...b0.footprints].flatMap(f => f.graphics.filter(g => /SilkS$/.test(g.layer)).map(g => g.shape.w || 0))), reach = fab.silkToPad + W
   const opens = { top: new Opens(b0, 'top', reach), bottom: new Opens(b0, 'bottom', reach) }, sideOf = (l: string): Side | undefined => l === 'F.SilkS' ? 'top' : l === 'B.SilkS' ? 'bottom' : undefined
   // ein Tausendstel mehr als verlangt, damit die Regelprüfung an der Grenze nicht noch einmal meldet
   const gap = (w: number) => Math.min(reach, fab.silkToPad + (w > 0 ? w : 0.12) / 2 + 0.002)

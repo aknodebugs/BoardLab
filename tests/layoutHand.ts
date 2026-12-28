@@ -6,7 +6,7 @@ import { emptyBoard } from '../src/core/schematic/toBoard'
 import type { Board, Footprint, Pad, Track, Vec2 } from '../src/core/model'
 import { defaultRules } from '../src/core/rules'
 import { runDrc } from '../src/core/drc'
-import { angleOff } from '../src/core/geom'
+import { angleOff, arcPoints } from '../src/core/geom'
 import { addPour, addTracks, bodyBox, corner45, moveItems, newPour, removeItems, setPartLock } from '../src/core/edit/edit'
 import { alignParts, distributeParts } from '../src/core/edit/align'
 import { flipParts, turnParts } from '../src/core/edit/follow'
@@ -129,6 +129,15 @@ console.log('Drehen und Wenden')
   b.footprints[0].pads[1].size = P(1, 60); b.footprints[0].pads[1].at = P(22, 14)
   const cut = turnParts(b, [0], 180); ok(cut.cut > 0 && !errs(cut.board).some(v => v.kind === 'short' && /Leiterbahn/.test(v.text)), `kein Weg zum Pad: ${cut.cut} Endstück gelöst statt kurzgeschlossen`)
   b = mk(); const f = flipParts(b, [0]); ok(f.board.footprints[0].side === 'bottom' && !errs(f.board).some(v => v.kind === 'short'), 'gewendet: kein Kurzschluss, SMD-Verbindungen stehen als offen da')
+}
+{
+  // Bogen am gedrehten Bauteil: Neben ihm liegt eine fremde Bahn, die nur der Bogen verletzt, seine Sehnen nicht
+  const b = board(60, 60); b.rules = { ...b.rules!, anyAngle: true }; b.footprints = [part('R1', [pad('1', 20, 10, 1), pad('2', 22, 10, 5)]), part('J2', [pad('1', 42, 30, 5)])]
+  b.tracks = [tr(22, 10, 42, 30, 5, 0.2, { m: P(22 + 20 * Math.SQRT1_2, 30 - 20 * Math.SQRT1_2) })]
+  const r = turnParts(b, [0], 90), t = r.board.tracks.find(t => t.m)!, pts = arcPoints(t.a, t.m!, t.b, 0.05), k = Math.round(pts.length / 4), a = pts[k - 1], c = pts[k + 1], l = Math.hypot(c.x - a.x, c.y - a.y), off = 0.2 + b.rules.clearance / 2
+  const sag = [1, -1].map(s => ({ n: P(-(c.y - a.y) / l * s, (c.x - a.x) / l * s) })).map(({ n }) => ({ n, d: (pts[k].x + n.x - t.m!.x) ** 2 + (pts[k].y + n.y - t.m!.y) ** 2 + (pts[k].x + n.x - t.a.x) ** 2 + (pts[k].y + n.y - t.a.y) ** 2 })).sort((x, y) => y.d - x.d)[0].n, q = P(pts[k].x + sag.x * off, pts[k].y + sag.y * off)
+  const wall = { ...b, tracks: [...b.tracks, tr(q.x, q.y, q.x + 0.05, q.y, 2)] }, w = turnParts(wall, [0], 90), bad = (x: Board) => runDrc(x).violations.filter(v => v.kind === 'clearance').length
+  ok(!!t.m && !bad(wall) && !bad(w.board), `Bogen am gedrehten Bauteil hält den Abstand auch im Bauch (${bad(wall)} vorher, ${bad(w.board)} danach)`)
 }
 
 console.log('Festgesetzte Bauteile')
