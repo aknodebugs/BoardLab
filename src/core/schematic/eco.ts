@@ -5,6 +5,7 @@
 // geht, steht in netChange.ts.
 import type { Board, Footprint } from '../model'
 import { flipFootprint, moveFootprint, placeFootprint, rotateFootprint } from '../edit/edit'
+import { partLoops } from '../contour'
 import { LCSC_KEY, MAN_KEY, MPN_KEY, lcscOf, manufacturerOf, mpnOf, setAliased } from '../export/jlc'
 import type { Netlist, Schematic } from './schematic'
 import { syncToBoard, withPinNames } from './toBoard'
@@ -38,7 +39,8 @@ export function swapFootprint(b: Board, ref: string, id: string, src: Footprint,
   const i = b.footprints.findIndex(f => f.ref === ref)
   if (i < 0) return b
   const old = b.footprints[i]
-  let nb = placeFootprint({ ...b, footprints: b.footprints.filter((_, k) => k !== i) }, src, { x: 0, y: 0 }, 0, old.ref, old.value)
+  const gone = new Set(partLoops(b, old))
+  let nb = placeFootprint({ ...b, outline: gone.size ? b.outline.filter((_, k) => !gone.has(k)) : b.outline, footprints: b.footprints.filter((_, k) => k !== i) }, src, { x: 0, y: 0 }, 0, old.ref, old.value)
   const ni = nb.footprints.length - 1, nf = nb.footprints[ni]
   nb = moveFootprint(nb, ni, { x: old.at.x - nf.at.x, y: old.at.y - nf.at.y })
   if (old.side === 'bottom') nb = flipFootprint(rotateFootprint(nb, ni, 180 - old.rot), ni) // nach dem Wenden: old.rot

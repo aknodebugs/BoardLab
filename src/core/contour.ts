@@ -222,6 +222,12 @@ export function partLoops(b: Pick<Board, 'outline'>, f: Pick<Footprint, 'graphic
   const on = (p: Vec2) => lines.some(l => l.some((q, i) => i > 0 && distToSegment(p, l[i - 1], q) < 0.02))
   return b.outline.flatMap((l, i) => { const step = Math.max(1, Math.floor(l.length / 24)); return i > 0 && l.length > 2 && l.every((p, k) => k % step !== 0 || on(p)) ? [i] : [] })
 }
+/** Umriss samt den Löchern, die ein gerade gesetztes Bauteil in seiner Bauform mitbringt. Offene Züge (gezeichnete Platinenkante) zählen nicht. */
+export function addPartLoops(outline: Vec2[][], f: Pick<Footprint, 'graphics'>): Vec2[][] {
+  const drawn = outline.length ? f.graphics.filter(g => g.layer === 'Edge.Cuts').map(g => g.shape) : []; if (!drawn.length) return outline
+  const had = new Set(partLoops({ outline }, f)), here = (l: Vec2[]) => [...had].some(i => pointInPoly(l[0].x, l[0].y, outline[i]) || outline[i].some(q => pointInPoly(q.x, q.y, l)))
+  const fresh = chainLoops(drawn).filter(l => l.length > 2 && !here(l)); return fresh.length ? [...outline, ...fresh] : outline
+}
 /** Umriss ohne die Ausschnitte der Bauteile: Beim Anordnen wandern sie mit und sind kein Hindernis */
 export function bareOutline(b: Pick<Board, 'outline' | 'footprints'>): Vec2[][] {
   const own = b.outline.length < 2 ? undefined : new Set(b.footprints.flatMap(f => partLoops(b, f)))

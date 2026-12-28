@@ -3,7 +3,7 @@
 import type { Board, Cutout, Footprint, Pad, Pour, Shape, Track, Vec2, Via } from '../model'
 import { isFiducial, isTestPoint, viaLayers, viaOn } from '../model'
 import { add, angleOff, arcPoints, distToSegment, padOutline, pointInPoly, rotate } from '../geom'
-import { ownOutline, partLoops } from '../contour'
+import { addPartLoops, ownOutline, partLoops } from '../contour'
 const sub = (a: Vec2, b: Vec2): Vec2 => ({ x: a.x - b.x, y: a.y - b.y })
 
 export type Pick = { k: 'fp' | 'track' | 'via'; i: number }
@@ -93,7 +93,7 @@ export function placeFootprint(b: Board, src: Footprint, at: Vec2, rot: number, 
     texts: src.texts.map(t => ({ ...t, text: src.ref && t.text === src.ref ? ref : t.text.replace(/REF\*\*|\$\{REFERENCE\}/g, ref) }))
   }
   const placed = transformFootprint({ ...b, footprints: [...b.footprints, fp] }, b.footprints.length, { x: at.x - src.at.x, y: at.y - src.at.y }, rot)
-  return { ...placed, ...(b.pourCutouts ? { pourCutouts: b.pourCutouts } : {}), edited: true }
+  return { ...placed, outline: addPartLoops(b.outline, placed.footprints[b.footprints.length]), ...(b.pourCutouts ? { pourCutouts: b.pourCutouts } : {}), edited: true }
 }
 /** Legt ein Netz an (oder findet es) und gibt seinen Index zurück. */
 export function addNet(b: Board, name: string): { board: Board; net: number } {
