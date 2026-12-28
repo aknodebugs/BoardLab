@@ -78,8 +78,8 @@ const IN_GATES = new Set(['connections', 'rules', 'outline', 'data', 'review', '
 
 /** Warnungen der Bestellampel, die „bestellfertig" aufhalten, bis sie behoben oder freigegeben sind */
 const HOLDS = new Set(['dfm-warn', 'below-fab', 'hdi-vias', 'part-lifecycle'])
-/** Was erst kurz vor dem Bestellen entsteht: Bestand, Katalogabgleich, Fertigungsdateien */
-const LATE = new Set(['files', 'stock', 'fit'])
+/** Was erst kurz vor dem Bestellen entsteht: Bestand, Katalogabgleich, Fertigungsdateien; dazu eigene Soll/Ist-Prüfungen ohne aktuelles Ergebnis */
+const LATE = new Set(['files', 'stock', 'fit', 'checks'])
 
 /** Der Befund der Entwurfsprüfung hinter der Probe ist schon freigegeben – für genau diese Teile, nicht für eine andere Stelle mit derselben Regel */
 export const probeWaived = (board: Board, p: Pick<Probe, 'rule' | 'refs'>): boolean => !!p.rule && p.refs.length > 0 && !!board.waivers?.some(w => w.area === 'review' && w.kind === p.rule && p.refs.every(x => w.objs?.includes(x)))

@@ -51,6 +51,17 @@ async function main() {
     ok(releaseState(b, { order: { ...order, level: 'stop', items: [{ level: 'stop', title: '2 Bauteile ohne LCSC-Nummer', detail: '' }] } }).todo.some(x => /^Bestellung: 2 Bauteile/.test(x)), 'fehlende Bestellnummer hält auf, ohne das Layout schlecht zu nennen')
     ok(releaseState(b, { order }).task.state === 'unbekannt' && releaseState(b, { order }).notChecked.includes('Auftrag'), 'ohne hinterlegten Auftrag: „nicht geprüft", nicht „erfüllt"')
   }
+  console.log('Soll/Ist-Prüfungen im Urteil')
+  {
+    const net = b.nets.find(n => /3V3/.test(n))!, own = s.board!, before = json(await T.release_check({}))
+    const id = json(await T.set_check({ quantity: 'voltage', net, min: 4.9, max: 5.1 })).saved, bad = [await T.release_check({}), await T.run_checks({}), await T.score_design({})].map(json)
+    ok(!before.open_points.some((x: string) => /Prüfung/.test(x)) && [bad[0], bad[1]].every(r => r.open_points.some((x: string) => /Prüfung nicht erfüllt/.test(x))) && bad[0].verdict !== 'bestellfertig' && bad[1].checks.failed === 1, 'verfehlte Prüfung steht auch bei den Werkzeugen als offener Punkt')
+    ok(bad[0].verdict === bad[1].verdict && bad[0].verdict === bad[2].grade, 'und alle nennen dasselbe Urteil')
+    const c = s.board!.checks![0], at = (checks: object) => releaseState(s.board!, { order: orderCheck(s.board!, undefined, undefined, { checks: { list: [c], results: [], ...checks } }) })
+    const has = (r: { pending: string[] }) => r.pending.includes('Soll/Ist-Prüfungen')
+    ok(has(at({ stale: true })) && has(at({ results: [{ id: c.id, status: 'unknown', why: 'kein Modell' }] })) && has(at({})) && !has(at({ results: [{ id: c.id, status: 'ok', actual: 5 }] })) && !has(releaseState(own)), 'veraltet oder ohne Ergebnis: vor dem Bestellen noch offen; erfüllt oder ohne Prüfungen nicht')
+    await T.set_check({ id, remove: true }); ok(!json(await T.release_check({})).open_points.some((x: string) => /Prüfung/.test(x)), 'gelöscht: Punkt ist weg')
+  }
   console.log('Note folgt dem Layout')
   {
     const part = (x: Board, k: string) => layoutQuality(x).parts.find(p => p.key === k)!.score ?? -1
