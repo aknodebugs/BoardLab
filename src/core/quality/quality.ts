@@ -73,8 +73,9 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   }
   const parts = PARTS.map((p): QualityPart => {
     const ms = p.rules.map(r => ({ r, x: M[r.m] })).filter(({ x }) => x?.value !== null && x?.value !== undefined).map(({ r, x }) => ({ r, x, s: ramp(x.value!, r.good, r.bad) })), W = ms.reduce((s, m) => s + m.r.w, 0)
-    const slow = p.key === 'pairs' && !route.pairs.some(x => x.fast)
-    if (W < 0.5 || slow || p.key !== 'placement' && p.key !== 'decap' && !route.measured) return { key: p.key, label: p.label, score: null, weight: p.weight, metrics: [], detail: p.key === 'pairs' ? route.pairs.length ? 'nur langsame Paare (CAN), nicht bewertet' : 'kein Differenzpaar vorhanden' : p.key === 'decap' ? near ? 'nicht bewertet: kein Baustein mit erkannter Versorgung' : 'nicht bewertet: keine Versorgung erkannt' : 'nicht bewertet: zu wenig verlegt oder nichts zu messen' }
+    const fast = p.key === 'pairs' ? route.pairs.filter(x => x.fast) : [], slow = p.key === 'pairs' && !fast.length
+    // Über getrennte Koaxbuchsen läuft ein Paar nicht gekoppelt: Dann zählen Länge und Vias allein
+    if (W < (fast.length && fast.every(x => x.apart) ? 0.25 : 0.5) || slow || p.key !== 'placement' && p.key !== 'decap' && !route.measured) return { key: p.key, label: p.label, score: null, weight: p.weight, metrics: [], detail: p.key === 'pairs' ? fast.length ? 'nicht bewertet: zu wenig verlegt' : route.pairs.length ? 'nur langsame Paare (CAN), nicht bewertet' : 'kein Differenzpaar vorhanden' : p.key === 'decap' ? near ? 'nicht bewertet: kein Baustein mit erkannter Versorgung' : 'nicht bewertet: keine Versorgung erkannt' : 'nicht bewertet: zu wenig verlegt oder nichts zu messen' }
     const mean = ms.reduce((s, m) => s + m.r.w * m.s, 0) / W, low = Math.min(...ms.filter(m => m.r.w >= 0.2).map(m => m.s), 1)
     for (const { r, x, s } of ms) if (s < 0.95) x.worst.forEach((w, i) => findings.push({ part: p.key, metric: r.m, at: w.at, refs: w.refs, net: w.net, layer: w.layer, text: w.text, weight: r2((1 - s) * r.w * p.weight / (1 + i), 3) }))
     const show = [...ms].sort((a, b) => (1 - b.s) * b.r.w - (1 - a.s) * a.r.w).filter((m, i) => i < 3)
@@ -85,7 +86,7 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
     }
   })
   const judged = parts.filter(p => p.score !== null), W = judged.reduce((s, p) => s + p.weight, 0)
-  for (const p of parts) if (p.score === null && p.key !== 'pairs') notJudged.push(`${p.label}: ${p.detail.replace(/^nicht bewertet: /, '')}`)
+  for (const p of parts) if (p.score === null && (p.key !== 'pairs' || route.pairs.some(x => x.fast))) notJudged.push(`${p.label}: ${p.detail.replace(/^nicht bewertet: /, '')}`)
   // Was es auf der Platine nicht gibt, ist kein Prüfmangel: Der Teil entfällt. Für Versorgung und Stützkondensatoren gilt das nur, wenn verlegt ist
   // und kein Baustein da ist, den sie speisen müssten – sonst fehlt die Messung, nicht der Gegenstand
   const bare = route.measured > 0 && route.measured * 2 >= route.connections && feedsNothing(board), gone = (p: QualityPart) => p.score === null && (p.key === 'pairs' || bare && (p.key === 'supply' || p.key === 'decap'))

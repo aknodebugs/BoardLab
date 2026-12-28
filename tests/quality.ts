@@ -1,5 +1,6 @@
 // Kennzahlen der Verlegung und Anordnung an selbst gebauten Platinen mit bekanntem Ergebnis:  npx tsx tests/quality.ts
 import { placeMetrics } from '../src/core/quality/placeMetrics'
+import { layoutQuality } from '../src/core/quality/quality'
 import { pairRun, routeMetrics, type RouteMetrics } from '../src/core/quality/routeMetrics'
 import { isSlowPair, isUsb2Pair, pairsOf } from '../src/core/quality/common'
 import { importBoard } from '../src/core/importBoard'
@@ -63,6 +64,9 @@ console.log('Paare, Versorgung, lose Enden')
   ok(b.pairCoupling.value === 0 && b.pairCoupling.ok === false && c.pairCoupling.value === 0, 'getrennt geführtes Paar erkannt (auch DP/DN)')
   const arms = (lib: string, ref: string) => { const m = new Mini(); two(m, 'RS485_A', 5, 10, 25, 10, 1); two(m, 'RS485_B', 5, 16, 25, 16, 3); m.track('RS485_A', [[5, 10], [25, 10]]).track('RS485_B', [[5, 16], [25, 16]]); for (const [i, n, y] of [[1, 'RS485_A', 10], [2, 'RS485_B', 16]] as const) m.part(ref + i, { x: 15, y }, [{ n: '1', x: 0, y: 0, net: n }, { n: '2', x: 3, y: 0, net: 'GND' }], { lib }); return routeMetrics(m.board).pairs[0] }
   ok(!arms('Diode_SMD:D_SMA', 'D').apart && !arms('Diode_SMD:D_SMB', 'TVS').apart && !!arms('Connector_Coaxial:SMA_Amphenol_EdgeMount', 'J').apart, 'je eine Schutzdiode im SMA-Gehäuse macht aus dem Paar keine zwei Koaxleitungen, je eine SMA-Buchse schon')
+  const coax = (more: number, names = ['TD_P', 'TD_N'], lib = 'Connector_Coaxial:SMA_Amphenol_EdgeMount') => { const m = new Mini(80, 50); names.forEach((n, i) => { const y = 10 + 15 * i, d = i ? more / 2 : 0; m.part('U' + (i + 1), { x: 10, y }, [{ n: '1', x: 0, y: 0, net: n }]).part('J' + (i + 1), { x: 50, y }, [{ n: '1', x: 0, y: 0, net: n }, { n: '2', x: 3, y: 0, net: 'GND' }], { lib }).track(n, d ? [[10, y], [20, y], [20, y + d], [30, y + d], [30, y], [50, y]] : [[10, y], [50, y]]) }); return layoutQuality(m.board).parts.find(p => p.key === 'pairs')! }
+  const even = coax(0), odd = coax(10), slow = coax(0, ['CANH', 'CANL'], 'T:J')
+  ok(even.score! >= 95 && odd.score !== null && odd.score < 80 && /Läng/.test(odd.detail) && slow.score === null && /nur langsame Paare/.test(slow.detail), `schnelles Paar über zwei Koaxbuchsen: Länge und Vias zählen (gleich ${even.score}, 10 mm verschieden ${odd.score}: ${odd.detail}); CAN allein bleibt ohne Note`)
   const l = new Mini(); two(l, 'LOAD1_P', 5, 10, 25, 10, 1); two(l, 'LOAD1_N', 5, 15, 25, 15, 3); two(l, 'CANH', 5, 20, 25, 20, 5); two(l, 'CANL', 5, 25, 25, 25, 7)
   ok(pairsOf(l.board).map(p => p.pair.name).join() === 'CAN', 'Lastausgang P/N ist kein Paar, CAN ist eines')
   const rail = (w: number) => { const m = new Mini(); two(m, '+3V3', 5, 10, 45, 10, 1); return m.track('+3V3', [[5, 10], [45, 10]], w).board }
