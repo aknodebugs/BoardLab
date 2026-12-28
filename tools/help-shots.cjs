@@ -46,6 +46,23 @@ const HELPERS = `
 
 // Je Bild: Ansicht herstellen und die Markierungen (Nummer → Rechteck) zurückgeben
 const SHOTS = {
+  'easy-start': `
+    await until(() => document.querySelectorAll('.easytile li').length > 2); await sleep(600);
+    const t = document.querySelector('.easytile'), l = all('ul', t);
+    return { 1: box([l[0]]), 2: box([t.querySelector('.sub'), l[1]]), 3: box([btn('Projekt wählen', '.easytile')]) }`,
+  'easy-finding': `
+    await until(() => document.querySelector('.easytile li button')); document.querySelector('.easytile li button').click();
+    await until(() => /Befund/.test(document.querySelector('.srcstrip .what')?.textContent ?? '')); await until(() => document.querySelector('.finding .toeasy')); await sleep(5000);
+    const f = document.querySelector('.finding .toeasy').closest('.finding'); f.scrollIntoView({ block: 'center' }); await sleep(500);
+    return { 1: q('.srcstrip'), 2: box([f.querySelector('b'), f.querySelector('.hits') ?? f.querySelector('b')]), 3: box([f.querySelector('.toeasy')]) }`,
+  'easy-round': `
+    await until(() => document.querySelector('.easytile li button')); document.querySelector('.easytile li button').click();
+    await until(() => /Befund/.test(document.querySelector('.srcstrip .what')?.textContent ?? '')); await tab('Layout'); await click('Neu laden', '.srcstrip', 300);
+    await until(() => document.querySelector('.srcstrip .tally')); await click('Änderungen im Bild', '.srcstrip', 1500);
+    return { 1: q('.srcstrip .tally'), 2: box([btn('Änderungen im Bild', '.srcstrip')]), 3: q('.le-diff') }`,
+  'easy-ki': `
+    await until(() => document.querySelector('.claudestrip .tally')); await sleep(2500); await tab('Ansicht'); await sleep(4000);
+    return { 1: box(all('.claudestrip > b, .claudestrip > .tally')), 2: q('.claudestrip > .what'), 3: box([document.querySelector('.claudestrip .note'), btn('Anhalten', '.claudestrip')]) }`,
   'start': `
     await loadDemo(); await tab('Ansicht'); await sleep(4000);
     return { 1: box(['Öffnen…', 'Neu', 'Demo-Platinen', 'Bibliothek'].map(t => btn(t, 'header'))), 2: q('nav.rail .steps'), 3: q('.stage .canvas'), 4: q('main > aside'), 5: q('header .helpbtn'), 6: q('nav.rail .assist') }`,

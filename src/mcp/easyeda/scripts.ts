@@ -3,7 +3,7 @@
 const HEAD = String.raw`
 const A = __CLI__.args ?? {}, g = (o, k) => o['getState_' + k]?.();
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const show = async (u, what) => { const t = await eda.dmt_EditorControl.openDocument(u); if (!t || !(await eda.dmt_EditorControl.waitForDocumentReady(t))) throw new Error(what + ' ließ sich in EasyEDA nicht öffnen.'); await eda.dmt_EditorControl.activateDocument(t); return t; };
+const show = async (u, what) => { const t = await eda.dmt_EditorControl.openDocument(u); if (!t) throw new Error(what + ' ließ sich in EasyEDA nicht öffnen.'); if (!(await eda.dmt_EditorControl.waitForDocumentReady(t, 20000).catch(() => false))) throw new Error(what + ' wird in EasyEDA nicht fertig geladen. Das Projekt dort schließen, neu öffnen und noch einmal versuchen. Hilft das nicht, EasyEDA neu starten.'); await eda.dmt_EditorControl.activateDocument(t); return t; };
 // Gleich nach dem Öffnen meldet der Editor sofort „nicht bereit", statt zu warten
 let ready = false; for (const t0 = Date.now(); !ready && Date.now() - t0 < 25000;) { ready = await eda.dmt_Project.waitForReady(undefined, 5000).catch(() => false); if (!ready) await pause(400); }
 if (!ready) throw new Error('Das Projekt ist in EasyEDA noch nicht fertig geladen. Gleich noch einmal versuchen.');

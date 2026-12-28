@@ -1,7 +1,7 @@
 // Schreibt die Anleitung für GitHub (docs/ANLEITUNG.md) aus denselben Texten wie die F1-Hilfe – mit den Bildern,
 // die `npm run help:shots` samt eingezeichneten Nummern nach docs/img legt. So bleiben Hilfe und Anleitung gleich.
 //   npx tsx tools/docs.ts
-import { existsSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { HELP_GROUPS, TOPICS, type HelpBlock } from '../src/renderer/src/help/topics'
 import { buildPack } from './wissen'
@@ -18,12 +18,14 @@ function block(b: HelpBlock): string {
   if ('tip' in b) return `> 💡 **Tipp:** ${b.tip}`
   if ('warn' in b) return `> ⚠️ **Achtung:** ${b.warn}`
   if ('keys' in b) return ['| Taste | Wirkung |', '|---|---|', ...b.keys.map(([k, v]) => `| \`${k}\` | ${v} |`)].join('\n')
+  if ('pic' in b) { copyFileSync(join(root, 'src/renderer/public/help/bild', b.pic), join(root, 'docs/img/bild', b.pic)); return `![${b.caption}](img/bild/${b.pic})\n*${b.caption}*` }
   const file = `img/${b.shot}.jpg`
   if (!existsSync(join(root, 'docs', file))) return `*(Bild „${b.shot}" fehlt – \`npm run help:shots\`)*`
   const legend = Object.entries(b.marks ?? {}).map(([n, s]) => `**${n}** ${s}`).join(' · ')
   return `![${b.caption ?? b.shot}](${file})\n*${b.caption ?? ''}*${legend ? `\n\n${legend}` : ''}`
 }
 
+mkdirSync(join(root, 'docs/img/bild'), { recursive: true })
 const out: string[] = [
   '# BoardLab – Anleitung mit Bildern', '',
   'Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jedem Bedienelement). Die Bilder stammen aus der laufenden App; die orangen Nummern gehören zur Legende unter dem Bild.', '',

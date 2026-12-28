@@ -1717,7 +1717,7 @@ export function App() {
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
   const source = useSource({
-    board, preview, doc: () => docSeq.current, hold: () => !!askedRef.current || !!claudeShown.current || !!claude.at || !!claude.mate || !!tour || !!stand.current, notify, checks: async b => { await painted(); const c = checksOf.current; return { ...c, board: b } }, score: verdict.busy || verdict.failed ? null : verdict.data?.score ?? null,
+    board, preview, doc: () => docSeq.current, hold: () => !!askedRef.current || !!claudeShown.current || !!claude.at || !!claude.mate || !!tour && tour !== 'easyeda' || !!stand.current, notify, checks: async b => { await painted(); const c = checksOf.current; return { ...c, board: b } }, score: verdict.busy || verdict.failed ? null : verdict.data?.score ?? null,
     take: (from, next) => {
       const was = sameState(from, clean); dropResults(); setPast(p => [...p.slice(-199), from]); setFuture([]); setSelected(null); showBoard('gleich', next)
       // Ist hier nichts selbst geändert und keine Projektdatei offen, gibt es auch nichts zu sichern: Der Stand liegt in der fremden Datei
@@ -2127,6 +2127,8 @@ export function App() {
       {palette && <CommandPalette onClose={() => setPalette(false)} onHelp={id => setHelp(id)} onAsk={chatApi ? askAssistant : undefined} commands={[
         ...STEPS.flatMap(g => g.items.map(([k, l, d]): Command => ({ id: 'tab:' + k, label: l, group: 'Schritt', hint: d + ' ' + g.group + (TAB_WORDS[k] ? ' ' + TAB_WORDS[k] : ''), run: () => setTab(k) }))),
         { id: 'open', label: 'Öffnen …', group: 'Datei', hint: 'KiCad Altium EAGLE Fusion EasyEDA PADS P-CAD Zip laden importieren', run: () => void open() },
+        ...(easyApi ? [{ id: 'easyeda', label: 'EasyEDA-Projekt prüfen …', group: 'Datei', hint: 'easyeda pro eprj3 verbinden wechsel', run: () => void easyApi!.pick().then(f => { if (f) void openEasy(f) }, e => setError(ipcMessage(e))) }] : []),
+        { id: 'easyhelp', label: 'So arbeiten EasyEDA und BoardLab zusammen', group: 'Hilfe', hint: 'easyeda wechsel anleitung f1 claude antigravity mcp', run: () => setHelp('easyeda') },
         { id: 'new', label: 'Neuer Entwurf', group: 'Datei', hint: 'neu leer projekt', run: newProject },
         { id: 'demo', label: 'Beispielplatinen …', group: 'Datei', hint: 'demo muster auswahl wechseln', run: () => setDemoOpen(true) },
         ...DEMOS.map((d): Command => ({ id: 'demo:' + d.id, label: `Beispiel öffnen: ${d.name}`, group: 'Datei', hint: `demo ${d.what} ${d.words}`, run: () => void demo(d) })),

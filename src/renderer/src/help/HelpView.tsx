@@ -56,6 +56,7 @@ function Block({ b }: { b: HelpBlock }) {
   if ('tip' in b) return <div className="helptip"><b>Tipp</b>{rich(b.tip)}</div>
   if ('warn' in b) return <div className="helpwarn"><b>Achtung</b>{rich(b.warn)}</div>
   if ('keys' in b) return <table className="helpkeys"><tbody>{b.keys.map(([k, t], i) => <tr key={i}><td>{k.split('+').map((p, j) => <span key={j}>{j > 0 && '+'}<kbd>{p}</kbd></span>)}</td><td>{rich(t)}</td></tr>)}</tbody></table>
+  if ('pic' in b) return <figure className="helpshot"><div className="shotbox"><img src={`help/bild/${b.pic}`} alt={b.caption} /></div><figcaption>{b.caption}</figcaption></figure>
   return <Shot name={b.shot} caption={b.caption} marks={b.marks} />
 }
 
@@ -72,6 +73,7 @@ export function HelpView({ topic, onTopic, onClose, startTour }: { topic: string
       <div className="helpnav">
         <div className="helpnavhead"><b>Hilfe</b><button className="link" onClick={onClose} title="Schließen (Esc)">✕</button></div>
         <input className="search" placeholder="Hilfe durchsuchen …" value={q} onChange={e => setQ(e.target.value)} autoFocus />
+        <button className={'helpeasy' + (topic.startsWith('easyeda') ? ' on' : '')} onClick={() => onTopic('easyeda')}><b>EasyEDA + BoardLab</b><small>So arbeiten beide zusammen</small></button>
         <div className="helplist">
           {hits ? (hits.length ? hits.map(h => item(h.id, h.title)) : <p className="muted">Nichts gefunden.</p>) : <>
             <div className="helpgroup">Tutorials</div>

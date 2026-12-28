@@ -76,6 +76,17 @@ export const TOURS: Tour[] = [
     ]
   },
   {
+    id: 'easyeda', title: 'EasyEDA-Projekt prüfen', summary: 'Mit deinem eigenen Projekt aus EasyEDA Pro: prüfen, eine Stelle in EasyEDA zeigen lassen, dort ändern und die nächste Runde sehen.', minutes: 4,
+    steps: [
+      { title: 'Zur Startseite', text: 'Öffne dein Projekt in **EasyEDA Pro**. Die Kachel dazu steht auf der Startseite von BoardLab. Ist hier noch ein Projekt offen, schließe es: **Strg+K**, dann „Projekt schließen“.', find: sel('.easytile'), done: () => !!sel('.easytile')() || !!sel('.srcstrip')() },
+      { title: 'Projekt prüfen', text: 'In der Kachel stehen die Projekte, die in EasyEDA offen sind. Klicke bei deinem auf **Prüfen**. Steht es nicht da, nimm **Projekt wählen …**.', find: sel('.easytile'), done: () => !!sel('.srcstrip')() },
+      { title: 'Die Leiste der Verbindung', info: true, tab: 'checks', text: 'Hier steht, aus welchem Programm die Platine kommt, welche **Runde** läuft und wann der Stand gelesen wurde. **Neu laden** brauchst du selten: BoardLab sieht von selbst nach.', find: sel('.srcstrip') },
+      { title: 'In EasyEDA zeigen', info: true, tab: 'checks', text: 'Unter **Befunde** steht an jedem Befund mit einem Ort dieser Knopf. EasyEDA kommt nach vorn, springt an die Stelle und kreist sie ein. Probiere es aus und komm danach hierher zurück.', find: () => btn('In EasyEDA zeigen', 'aside')() ?? sel('main > aside')() },
+      { title: 'Ändern und speichern', info: true, text: 'Ändere in EasyEDA etwas, zum Beispiel ein Teil verschieben, und speichere dort mit **Strg+S**. Wenige Sekunden später zählt die Leiste hier die nächste Runde: **behoben**, **neu**, **offen**.', find: sel('.srcstrip') },
+      { title: 'Was sich geändert hat', info: true, tab: 'checks', text: 'Hier stehen die Befunde einzeln, die behoben oder neu sind, und unter **Verlauf** die Runden davor. Der Knopf **Änderungen im Bild** oben zeichnet neue Bahnen grün, entfernte rot und verschobene Teile mit Pfeil ins Layout.', find: () => sel('.srcrounds')() ?? sel('main > aside')() }
+    ]
+  },
+  {
     id: 'route', title: 'Leiterbahn von Hand verlegen', summary: 'Lädt die Demo-Platine: mit dem Leiterbahn-Werkzeug zwei Pads verbinden, Knicke setzen und die Lage wechseln.', minutes: 4, demo: true,
     steps: [
       { title: 'Die Demo-Platine', info: true, tab: 'view', text: 'Zum Üben ist die **Demo-Platine** geladen. Sie ist fertig verlegt, gleich nimmst du eine Leiterbahn heraus. Ein vorher offenes Projekt ist nur geparkt und kommt beim Beenden zurück.', find: sel('header .boardname') },

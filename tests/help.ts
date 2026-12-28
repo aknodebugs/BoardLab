@@ -18,7 +18,7 @@ for (const t of TOPICS) {
 }
 
 // PFLICHT: Themen, die erklären, woher Zahlen kommen, was geprüft wird und was nicht – sie dürfen nicht verloren gehen
-for (const id of ['head-bar', 'inputs', 'check-open', 'check-wiring', 'check-dfm', 'basis', 'accuracy', 'measure', 'bench-findings', 'firmware', 'losses', 'pin-names', 'blind-vias', 'sch-print', 'kicad-export', 'bom-fab', 'package-check', 'release-bundle', 'view-board', 'view-labels', 'case'])
+for (const id of ['easyeda', 'easyeda-hand', 'easyeda-ki', 'easyeda-fragen', 'head-bar', 'inputs', 'check-open', 'check-wiring', 'check-dfm', 'basis', 'accuracy', 'measure', 'bench-findings', 'firmware', 'losses', 'pin-names', 'blind-vias', 'sch-print', 'kicad-export', 'bom-fab', 'package-check', 'release-bundle', 'view-board', 'view-labels', 'case'])
   if (!topicById(id)) fail.push(`Thema ${id} fehlt`)
 // Was die Entwurfsprüfung nicht sieht, steht vollständig in der Hilfe
 const openText = JSON.stringify(topicById('check-open')?.body)
@@ -41,7 +41,7 @@ const at: [string, string][] = [
   ['approvals.tsx', 'head-bar'], ['headBar.tsx', 'head-bar'], ['electricPanel.tsx', 'head-bar'], ['checkMarks.tsx', 'checks'], ['basisNote.tsx', 'basis'], ['lossFields.tsx', 'losses'],
   ['bench/findings.tsx', 'bench-findings'], ['bench/workbench.tsx', 'bench-findings'], ['bench/workbench.tsx', 'circuit-sim'], ['bench/workbench.tsx', 'firmware'], ['bench/studies.tsx', 'circuit-sim'], ['measurePanel.tsx', 'firmware'],
   ['schematicView.tsx', 'sch-print'], ['packageCheckPanel.tsx', 'package-check'], ['fabPanel.tsx', 'package-check'], ['fabPanel.tsx', 'release-bundle'], ['bomPanel.tsx', 'kicad-export'],
-  ['viewPanel.tsx', 'view-board'], ['viewPanel.tsx', 'view-labels'], ['finishPanel.tsx', 'view-board'], ['printPanel.tsx', 'view-labels'], ['dfmRows.tsx', 'check-dfm'], ['checksPanel.tsx', 'check-open']
+  ['viewPanel.tsx', 'view-board'], ['viewPanel.tsx', 'view-labels'], ['finishPanel.tsx', 'view-board'], ['printPanel.tsx', 'view-labels'], ['dfmRows.tsx', 'check-dfm'], ['checksPanel.tsx', 'check-open'], ['quelleView.tsx', 'easyeda'], ['quelleView.tsx', 'easyeda-hand']
 ]
 for (const [f, id] of at) {
   if (!topicById(id)) fail.push(`F1-Marke ${id}: Thema fehlt`)
@@ -85,6 +85,18 @@ for (const t of TOPICS) for (const b of t.body) if ('shot' in b) {
   // jede Markierung im Bild steht auch in der Legende
   for (const t of TOPICS) for (const b of t.body) if ('shot' in b) for (const k of Object.keys(shots[b.shot]?.marks ?? {})) if (!b.marks || !(k in b.marks)) fail.push(`${t.id}: Bild ${b.shot} – Nummer ${k} steht nicht in der Legende`)
 }
+
+// feste Bilder und Schaubilder: vorhanden, in der Anleitung gleich, nichts liegt herum; Schaubilder beschreiben sich für Vorleseprogramme
+{
+  const used = new Set(TOPICS.flatMap(t => t.body.flatMap(b => 'pic' in b ? [b.pic] : []))), a = join(pub, 'bild'), d = join(here, '..', 'docs', 'img', 'bild')
+  for (const n of used) for (const x of [a, d]) if (!existsSync(join(x, n))) fail.push(`${x}: ${n} fehlt (npx tsx tools/docs.ts)`)
+  for (const n of used) if (existsSync(join(d, n)) && existsSync(join(a, n)) && !readFileSync(join(a, n)).equals(readFileSync(join(d, n)))) fail.push(`docs/img/bild/${n} ist veraltet (npx tsx tools/docs.ts)`)
+  for (const x of [a, d]) for (const n of readdirSync(x)) if (!used.has(n)) fail.push(`${x}: ${n} nutzt kein Thema`)
+  for (const n of used) if (n.endsWith('.svg') && !/<title>[^<]+<\/title><desc>[^<]+<\/desc>/.test(readFileSync(join(a, n), 'utf8'))) fail.push(`${n}: Beschreibung fehlt`)
+}
+// EasyEDA steht gleich nach dem Einstieg und fest oben in der Hilfe; F1 über Kachel, Leiste und Runden führt dorthin
+if (HELP_GROUPS[1] !== 'EasyEDA') fail.push('Gruppe EasyEDA steht nicht an zweiter Stelle')
+if (!/onTopic\('easyeda'\)/.test(readFileSync(join(dir, 'help', 'HelpView.tsx'), 'utf8'))) fail.push('Hilfe: fester Knopf „EasyEDA + BoardLab“ fehlt')
 
 // Tutorials: Schritte vollständig, Ziele beschrieben
 for (const tour of TOURS) {

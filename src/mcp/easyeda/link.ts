@@ -2,7 +2,7 @@
 // Wer BoardLab eingerichtet hat (Claude, Antigravity, Cursor …), braucht für EasyEDA keinen zweiten Eintrag und keine Erweiterung.
 // Je Werkzeugaufruf eine Leitung; die Sitzungen (Fenster) hält EasyEDA selbst offen.
 //   BOARDLAB_EASYEDA   anderes Programm oder Skript (Tests); „aus" = nie verbinden
-import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
+import { execFile, execFileSync, spawn, type ChildProcess } from 'node:child_process'
 import { realpathSync } from 'node:fs'
 import { isAbsolute, join, normalize } from 'node:path'
 import { isFile, systemExe } from '../../net/programs'
@@ -51,6 +51,13 @@ export function findEasy(env: NodeJS.ProcessEnv = process.env, search?: () => st
   return last.exe
 }
 
+/** Holt das Fenster mit diesem Titel nach vorn, auch wenn es minimiert ist. Der Titel kommt über die Umgebung, nie in den Befehl */
+const FRONT = [
+  `Add-Type -Namespace B -Name W -MemberDefinition 'public delegate bool P(System.IntPtr h, System.IntPtr l); [DllImport("user32.dll")] public static extern bool EnumWindows(P p, System.IntPtr l); [DllImport("user32.dll", CharSet=CharSet.Unicode)] public static extern int GetWindowText(System.IntPtr h, System.Text.StringBuilder b, int n); [DllImport("user32.dll")] public static extern bool IsWindowVisible(System.IntPtr h); [DllImport("user32.dll")] public static extern bool IsIconic(System.IntPtr h); [DllImport("user32.dll")] public static extern bool ShowWindow(System.IntPtr h, int n); [DllImport("user32.dll")] public static extern bool SetForegroundWindow(System.IntPtr h);'`,
+  `$script:hit = [System.IntPtr]::Zero`,
+  `[void][B.W]::EnumWindows({ param($h, $l) $b = New-Object System.Text.StringBuilder 1000; [void][B.W]::GetWindowText($h, $b, 1000); if ([B.W]::IsWindowVisible($h) -and $b.ToString() -eq $env:BOARDLAB_TITLE) { $script:hit = $h; $false } else { $true } }, [System.IntPtr]::Zero)`,
+  `if ($script:hit -ne [System.IntPtr]::Zero) { if ([B.W]::IsIconic($script:hit)) { [void][B.W]::ShowWindow($script:hit, 9) }; [void][B.W]::SetForegroundWindow($script:hit); 'gefunden' }`
+].join('; ')
 export interface EasySession { sessionId: string; status: string; headless: boolean; origin: string; path: string | null; title: string | null }
 type Msg = { id?: number; result?: { content?: { type: string; text?: string }[]; isError?: boolean }; error?: { message?: string } }
 /** EasyEDA hat geantwortet, aber abgelehnt */
@@ -120,6 +127,16 @@ export class Easy {
   async session(path: string, hidden = false): Promise<{ id: string; opened: boolean }> {
     const at = (await this.sessions()).find(s => s.path && same(s.path, path)); if (at) return { id: at.sessionId, opened: false }
     return { id: (await this.call<{ sessionId: string }>('open', { path: path.replace(/\\/g, '/'), ...(hidden ? { headless: true } : {}) }, 90_000)).sessionId, opened: true }
+  }
+  /**
+   * Fenster dieses Projekts nach vorn holen. EasyEDA selbst kennt nur „das Fenster", bei mehreren ist es das zuletzt benutzte; dann hilft der
+   * Titel, in dem der Pfad des Projekts steht. Darf scheitern: Windows lässt es nicht immer zu, dann blinkt es in der Leiste
+   */
+  async front(session: string): Promise<void> {
+    const open = (await this.sessions().catch((): EasySession[] => [])).filter(s => !s.headless), title = open.find(s => s.sessionId === session)?.title
+    if (open.length < 2 || !title || process.platform !== 'win32') { await this.call('activate', {}, 8000).catch(() => undefined); return }
+    const done = await new Promise<boolean>(res => execFile(systemExe('WindowsPowerShell\\v1.0\\powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', FRONT], { timeout: 8000, windowsHide: true, env: { ...process.env, BOARDLAB_TITLE: title } }, (e, out) => res(!e && /gefunden/.test(out))))
+    if (!done) await this.call('activate', {}, 8000).catch(() => undefined)
   }
   /** Nur die Leitung; EasyEDA und seine Fenster bleiben offen */
   close() { this.gone ||= 'geschlossen'; for (const w of this.wait.values()) clearTimeout(w.t); this.wait.clear(); try { this.p.stdin!.end() } catch { /* schon zu */ } const t = setTimeout(() => this.p.kill(), 2000); t.unref(); this.p.once('exit', () => clearTimeout(t)); this.p.unref() }

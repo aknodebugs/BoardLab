@@ -117,7 +117,7 @@ class Wechsel {
   private async at<T>(run: (e: Easy, session: string, m: Memo) => Promise<T>): Promise<T> {
     const m = this.need(); if (!existsSync(m.path)) { this.link = null; throw new Error(`Das Projekt ${m.path} gibt es nicht mehr.`) }
     m.began ??= Date.now()
-    return withEasy(async e => run(e, (await e.session(m.path)).id, m))
+    return withEasy(async e => { const x = await e.session(m.path); if (x.opened) await e.front(x.id); return run(e, x.id, m) })
   }
 
   /** Dem Nutzer eine Stelle in EasyEDA zeigen: ein Teil oder einen Punkt */
@@ -126,7 +126,7 @@ class Wechsel {
     return this.at(async (e, id, m) => {
       const b = loadBoardFile(m.path, m.board), f = a.ref ? b.footprints.find(x => x.ref === a.ref) : undefined; if (a.ref && !f) throw new Error(`Das Teil ${a.ref} gibt es auf der Platine nicht.`)
       const at = f ? f.at : { x: a.at![0], y: a.at![1] }
-      const p = toEasy(at), far = f ? Math.max(0, ...f.pads.map(q => Math.hypot(q.at.x - at.x, q.at.y - at.y))) : 0; await e.call('activate', {}, 8000).catch(() => undefined)
+      const p = toEasy(at), far = f ? Math.max(0, ...f.pads.map(q => Math.hypot(q.at.x - at.x, q.at.y - at.y))) : 0; await e.front(id)
       await e.invoke(id, SHOW, { board: m.board, ...p, r: f ? Math.min(1500, Math.max(80, mil(far) + 40)) : 60 }, 60_000); return { shown: place.trim(), note: 'EasyEDA ist nach vorn geholt, die Stelle ist weiß eingekreist. Geändert ist nichts.' }
     })
   }
@@ -417,7 +417,7 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
     unused: pins.optional().describe('absichtlich frei'), disconnect: pins.optional(), remove: z.array(ref).max(200).optional().describe('¦Teile entfernen'), show: z.array(ref).max(100).optional().describe('Pins zeigen'), all: z.boolean().optional().describe('¦Pins und Netze aller Teile zeigen')
   }, a => w.schematic(a), 'files')
   tool('easyeda_board', 'Platine in EasyEDA ändern. Ecke links oben 0/0.¦ mm, y nach unten. Reihenfolge innerhalb eines Aufrufs: layers, clear, sync, outline, place, keepouts, holes, texts, pours, route. tracks, vias und remove gehen nur in einem eigenen Aufruf.', {
-    sync: z.boolean().optional().describe('Schaltplan übernehmen'), layers: z.union([z.literal(2), z.literal(4), z.literal(6), z.literal(8)]).optional().describe('Kupferlagen'),
+    sync: z.boolean().optional().describe('Schaltplan holen'), layers: z.union([z.literal(2), z.literal(4), z.literal(6), z.literal(8)]).optional().describe('Kupferlagen'),
     outline: z.object({ width: z.number().min(3).max(1000).optional(), height: z.number().min(3).max(1000).optional(), radius: z.number().min(0).max(100).optional().describe('Eckenradius'), points: z.array(z.tuple([xy, xy])).min(3).max(600).optional().describe('freie Form als Vieleck in mm, statt width und height') }).strict().optional().describe('▸{width, height, radius} oder {points: [[x, y], …]}¦; ersetzt den Umriss'),
     place: z.array(z.object({ ref, x: xy, y: xy, rotation: z.number().min(-360).max(360).optional(), side: z.enum(['top', 'bottom']).optional() }).strict()).max(500).optional().describe('▸{ref, x, y, rotation, side}¦'), clear: z.union([z.boolean(), z.array(z.string()).max(300)]).optional().describe('Bahnen und Vias löschen¦: true = alle, sonst Netze; Gesperrtes bleibt'),
     keepouts: z.array(z.object({ x: xy, y: xy, width: z.number().min(0.1).max(1000), height: z.number().min(0.1).max(1000), parts: z.boolean().optional().describe('auch Teile sperren'), layer: z.string().optional().describe('¦nur diese Lage, z. B. "F.Cu"') }).strict()).max(40).optional().describe('▸kupferfreie Rechtecke {x, y, width, height}, z. B. unter einer Antenne¦; ersetzt frühere aus BoardLab'),
@@ -429,7 +429,7 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
     remove: z.array(z.object({ net: z.string(), layer: z.string().optional(), at: z.tuple([xy, xy]).optional(), area: z.object({ x: xy, y: xy, width: z.number().positive(), height: z.number().positive() }).strict().optional() }).strict()).max(100).optional().describe('▸Bahnen und Vias eines Netzes entfernen {net, layer, at, area}¦: alle, am Punkt at oder ganz im Rechteck area')
   }, a => w.board(a as Parameters<Wechsel['board']>[0]), 'files')
   tool('easyeda_check', 'Stand aus EasyEDA holen, in beiden Programmen prüfen, mit der letzten Runde vergleichen: fixed, new, still_open; fixes = Änderungen für EasyEDA.¦ Danach ist die Platine in BoardLab offen; view_board, run_drc, design_review und alle prüfenden Werkzeuge arbeiten mit ihr; geändert wird sie in EasyEDA. Eigene Angaben aus BoardLab (Netzklassen, Lagenaufbau, Freigaben, Gehäuse) bleiben erhalten.', {
-    limit: z.number().int().min(1).max(60).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12'), model: z.string().max(40).optional().describe('¦dein Modellname, für den Verlauf im Fenster'), discard: z.boolean().optional().describe('Eigenes in BoardLab verwerfen'), boards: z.number().int().min(1).max(100000).optional().describe('Bestand bei JLCPCB für so viele Platinen')
+    limit: z.number().int().min(1).max(60).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12'), model: z.string().max(40).optional().describe('¦dein Modellname, für den Verlauf im Fenster'), discard: z.boolean().optional().describe('Eigenes verwerfen¦, das nur in BoardLab steht'), boards: z.number().int().min(1).max(100000).optional().describe('Bestand bei JLCPCB für so viele Platinen')
   }, a => w.check(a))
   tool('easyeda_push', 'Nur auf ausdrücklichen Wunsch: Anordnung und Kupfer aus BoardLab nach EasyEDA übertragen.¦ Braucht easyeda_project open mit boardlab_edits. Schaltplan, Netze und Bauteile selbst ändert nur easyeda_schematic. In EasyEDA ist es ein Rückgängig-Schritt. Wurde dort inzwischen etwas geändert, überträgt BoardLab nichts und sagt es. Umriss, Texte, Löcher und neue Teile gehen nicht mit; auch das sagt es vorher. In EasyEDA gesperrte Bahnen bleiben stehen.', {
     what: z.array(z.enum(['placement', 'copper'])).min(1).optional().describe('¦Standard: beides'), force: z.boolean().optional().describe('¦Änderungen in EasyEDA überschreiben, nur wenn der Nutzer es will'), discard: z.boolean().optional().describe('¦verwerfen, was nicht nach EasyEDA geht')

@@ -115,7 +115,7 @@ function AskButtons({ yes, own, children }: { yes: (on: 'ja' | 'nein') => void; 
   return children(<><button className="primary" disabled={off} onClick={() => answer('ja')}>Erlauben</button><button disabled={off} onClick={() => answer('nein')} title={own || say('Das offene Projekt bleibt, Claude arbeitet daran weiter mit.')}>{own ? 'Eigene Kopie' : 'Projekt behalten'}</button></>)
 }
 
-const doingOf = (m: LiveMeta) => (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '')
+const doingOf = (m: LiveMeta) => m.step.startsWith('EasyEDA ') ? stepText(m.step) : (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '')
 /** Schon einige Sekunden nichts mehr von Claude: Es hat seine Antwort fertig, von selbst kommt nichts */
 function useIdle(m: LiveMeta | null): boolean {
   const [, tick] = useState(0), rest = m && !m.running && !m.away ? m.at + 8000 - Date.now() : 0

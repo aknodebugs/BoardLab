@@ -98,17 +98,28 @@ const backup = { read: async slot => slot === 'parked' ? null : { name: 'Demo Mo
 
 // ---------- Gemeinsam arbeiten: Claude verlegt im offenen Fenster gerade die Platine des aufgezeichneten Entwurfs ----------
 const view = () => {
-  const m = { id: 1, who: 'claude-ai', doc: 1, name: 'ESP32-Steuerung', parts: 60, at: now, tool: 'build_design', running: true, step: 'Durchgang 1 von 3, Netz 24V', saved: '', hold: '', stage: 7, away: 0, waiting: 0, joint: 'ja' }
+  const m = { id: 1, who: 'claude-ai', doc: 1, name: 'ESP32-Steuerung', parts: 60, at: now, tool: 'build_design', running: true, step: 'Durchgang 1 von 3, Netz 24V', saved: '', hold: '', stage: 7, away: 0, waiting: 0, joint: 'ja', ...(is('easy-ki') ? { joint: '', tool: 'easyeda_board', step: 'EasyEDA verlegt, 62 %', stage: 0, round: { n: 3, fixed: 4, fresh: 1, open: 7 } } : {}) }
+  // EasyEDA: BoardLab sieht zu, ohne Zwischenstände
+  if (is('easy-ki')) { let show = () => {}; return { list: async () => [m], onList: off, onBoard: cb => { show = cb; return () => {} }, done: () => {}, send: async () => true, follow: async () => { setTimeout(() => show({ id: 1, doc: 1, text: fs.readFileSync(path.join(daten, 'Entwurf.boardlab'), 'utf8') }), 300) } } }
   return { list: async () => [m], onList: off, onBoard: off, done: () => {}, send: async () => true, follow: async () => {},
     onPeek: cb => { setTimeout(() => cb({ id: 1, base: -1, text: fs.readFileSync(path.join(daten, 'Entwurf.boardlab'), 'utf8') }), 800); return () => {} }, peeked: () => {} }
 }
+
+// ---------- EasyEDA: zwei erfundene Projekte; die Platine ist die Beispielplatine in zwei Ständen ----------
+const P = 'C:\\Users\\Werkstatt\\Documents\\EasyEDA-Pro\\projects\\', eprj = n => ({ name: n, path: `${P}${n}\\${n}.eprj3` })
+let runde = 1
+const stand = p => ({ name: 'Motorsteuerung.kicad_pcb', path: p, bytes: new Uint8Array(fs.readFileSync(path.join(daten, `Wechsel ${runde}.kicad_pcb`))) })
+const merk = {}
+const easy = { status: async () => ({ installed: true, open: [eprj('Motorsteuerung'), eprj('Temperatursensor')], recent: [eprj('Netzteil-24V')] }), open: async p => stand(p), pick: async () => null, front: async () => true, show: async () => null }
+const source = { stamp: async () => 's' + runde, read: async p => { runde = 2; return { file: stand(p), stamp: 's2' } }, rounds: async (p, v) => { if (v !== undefined) merk[p] = v; return merk[p] ?? null } }
 
 const u = update()
 contextBridge.exposeInMainWorld('boardlab', {
   ...(is('open-lock') ? { initialBoard: async () => datei(), project } : {}),
   ...(is('backup') ? { backup } : {}),
   ...(u ? { update: u } : {}),
-  ...(is('claude-live') ? { view: view() } : {}),
+  ...(is('claude-live', 'easy-ki') ? { view: view() } : {}),
+  ...(is('easy-start', 'easy-finding', 'easy-round') ? { easy, source } : {}),
   // Mehrere Platinen: die drei Beispielplatinen liegen im Datenordner
   ...(is('system', 'system-bench') ? { readBoard: async p => { const name = path.basename(p); return { name, path: p, bytes: new Uint8Array(fs.readFileSync(path.join(daten, name))) } }, system: { times: async l => l.map(() => 1), allow: async () => true, open: async () => null, save: async () => null } } : {}),
   chat, live: { onRequest: off, reply: () => {} }

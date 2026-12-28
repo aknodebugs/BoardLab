@@ -33,6 +33,9 @@ const want = (k: string) => !only || only === k
 if (want('platinen')) {
   const pcb = demoKicadPcb()
   writeFileSync(join(out, 'Demo Motortreiber.boardlab'), saveProject(importBoard('Demo Motortreiber.kicad_pcb', new TextEncoder().encode(pcb))))
+  // Zwei Stände für den Wechsel mit EasyEDA: im ersten fehlen Bahnen, und ein Teil liegt woanders
+  let n = 0, moved = false; const last = pcb.split(/\r?\n/).filter(l => !/^\s*\(segment /.test(l) || ++n % 9 !== 0).join('\n').replace(/(\(footprint "[^"]*R_[^"]*"[^\n]*?\(at )([\d.]+)( )([\d.]+)/, (_m, a: string, x: string, s: string, y: string) => { moved = true; return a + (Number(x) + 2) + s + (Number(y) + 1.5) })
+  if (!moved) throw new Error('Wechselstand: kein Widerstand gefunden'); writeFileSync(join(out, 'Wechsel 1.kicad_pcb'), last); writeFileSync(join(out, 'Wechsel 2.kicad_pcb'), pcb)
   writeFileSync(join(out, 'Demo ohne Bahnen.kicad_pcb'), pcb.split(/\r?\n/).filter(l => !/^\s*\((segment|via|arc) /.test(l)).join('\n'))
 }
 if (want('platinen')) {

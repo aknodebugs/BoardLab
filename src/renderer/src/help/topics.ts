@@ -13,6 +13,8 @@ export type HelpBlock =
   | { warn: string }
   | { keys: [string, string][] }
   | { shot: string; caption?: string; marks?: Record<number, string> }
+  /** festes Bild oder Schaubild aus public/help/bild (mit Endung), nicht aus der App erzeugt */
+  | { pic: string; caption: string }
 
 export interface HelpTopic {
   id: string; title: string; group: string
@@ -24,7 +26,7 @@ export interface HelpTopic {
   tour?: string
 }
 
-export const HELP_GROUPS = ['Einstieg', 'Ansicht', 'Schaltplan', 'Layout', 'Prüfen und Simulieren', 'Bestellen', 'Bibliothek']
+export const HELP_GROUPS = ['Einstieg', 'EasyEDA', 'Ansicht', 'Schaltplan', 'Layout', 'Prüfen und Simulieren', 'Bestellen', 'Bibliothek']
 
 export const TOPICS: HelpTopic[] = [
   // ------------------------------------------------------------------ Einstieg
@@ -46,7 +48,7 @@ export const TOPICS: HelpTopic[] = [
       ] },
       { tip: 'F1 öffnet die Hilfe immer zu dem, worüber die Maus gerade steht oder was gerade ausgewählt ist. Unter „Tutorials" führt dich BoardLab Schritt für Schritt durch die App.' }
     ],
-    see: ['head-bar', 'assistant', 'open', 'help', 'shortcuts'], tour: 'first'
+    see: ['easyeda', 'head-bar', 'assistant', 'open', 'help', 'shortcuts'], tour: 'first'
   },
   {
     id: 'modes', title: 'Arbeitsmodi: weniger Schritte in der Leiste', group: 'Einstieg',
@@ -148,15 +150,13 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benutzen dieselben Werkzeuge; die Leiste oben nennt das Programm, das gerade arbeitet.' },
       { h: 'Was Claude damit kann' },
       { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Einen Arduino-Sketch auf der Schaltung prüfen: Pins gegen Netze, Fehler, serielle Ausgabe. Den Sketch in deinem Fenster liest Claude nicht, weil darin oft Zugangsdaten stehen; gib ihn im Gespräch oder als Datei. Auf den Controller überträgt Claude nichts.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
-      { h: 'EasyEDA Pro und BoardLab im Wechsel' },
-      { p: 'Ist EasyEDA Pro installiert, entsteht und ändert sich die Platine dort. BoardLab prüft sie und sagt, was wo zu ändern ist. Du schreibst nur in deinem KI-Programm, zum Beispiel: „Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn mit BoardLab und bessere nach, bis beide keine Fehler melden." Ein zweiter Eintrag ist nicht nötig. Erprobt mit EasyEDA Pro 4.1.128 unter Windows, neuere Versionen benutzt BoardLab genauso. Gesucht wird in den üblichen Programmordnern, auf den anderen Laufwerken des Rechners und unter den installierten Programmen.' },
-      { list: ['**EasyEDA verlegt** mit seinem eigenen Autorouter in der gründlichen Stufe. BoardLab bindet dort danach Masse über Vias an die Kupferfläche an und macht Versorgungsleitungen breiter, wo Platz ist.', '**Einzelne Stellen** bessert die KI in EasyEDA nach: eine Bahn, ein Via oder ein Stück entfernen. Schräge Bahnen und alles, was die Regelprüfung verletzt, lehnt BoardLab vorher ab.', '**Dauer:** Kleine Platinen sind in Sekunden verlegt, eine mit Funkmodul und USB in ein bis zwei Minuten. Dicht belegte mit vielen schnellen Paaren können weit über eine Viertelstunde brauchen. Die KI meldet den Fortschritt und kann abbrechen.', '**BoardLab ändert nichts selbst,** solange ein EasyEDA-Projekt offen ist. Soll BoardLab doch einmal anordnen oder verlegen, sag es ausdrücklich: „Lass BoardLab verlegen." Übertragen werden dann Lage der Teile, Leiterbahnen, Vias und neue Kupferflächen.', 'Jede Runde nennt, was behoben, neu und noch offen ist, und zu jedem Befund die passende Änderung in EasyEDA. „Nicht geprüft" zählt nie als fertig.', 'Vor jeder Änderung legt BoardLab eine Sicherung des EasyEDA-Projekts an (Ordner `.boardlab\\easyeda` in deinem Benutzerordner).', 'In EasyEDA **gesperrte** Leiterbahnen und Vias bleiben stehen.', 'Große Schaltpläne entstehen in mehreren Schritten: Nach etwa 40 Sekunden meldet BoardLab den Zwischenstand, die KI setzt dort fort.', 'Auf Wunsch fragt die KI Bestand und Preis der Teile bei JLCPCB ab. Gesendet werden nur die LCSC-Nummern. Bestellt wird nichts.', 'Es muss ein Projekt im Ordnerformat sein (`.eprj3`). Pinbelegungen vor der Fertigung mit dem Datenblatt vergleichen.'] },
+      { tip: 'Ist EasyEDA Pro installiert, arbeitet die KI auf Wunsch dort und prüft mit BoardLab. Wie das geht, steht unter „EasyEDA mit KI“.' },
       { h: 'Zweiter Weg für Claude: Datei zum Doppelklicken' },
       { p: 'Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.' },
       { p: 'Beginnt Claude ein Projekt und BoardLab ist zu, geht es von selbst auf. Ist dein Projekt schon offen, fragt die Leiste oben, ob Claude daran mitarbeiten darf (siehe „Mit Claude gemeinsam arbeiten“).' },
       { warn: 'Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen, bei einem anderen Programm an dessen Anbieter.' }
     ],
-    see: ['claude-live', 'assistant', 'start']
+    see: ['easyeda-ki', 'claude-live', 'assistant', 'start']
   },
   {
     id: 'claude-live', title: 'Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten', group: 'Einstieg',
@@ -448,6 +448,75 @@ export const TOPICS: HelpTopic[] = [
     see: ['help', 'palette', 'layout', 'sch-basics']
   },
 
+  // ------------------------------------------------------------------ EasyEDA
+  {
+    id: 'easyeda', title: 'EasyEDA + BoardLab: so arbeiten sie zusammen', group: 'EasyEDA',
+    summary: 'Gezeichnet wird in EasyEDA Pro, geprüft in BoardLab. Exportieren und importieren musst du dafür nichts.',
+    body: [
+      { p: 'BoardLab findet EasyEDA Pro auf diesem Rechner von selbst und liest das Projekt direkt aus seinem Ordner. Speicherst du in EasyEDA, steht der neue Stand kurz darauf in BoardLab, mit einer Zählung, was behoben, neu und noch offen ist.' },
+      { pic: 'easy-kreislauf.svg', caption: 'Der Kreislauf: ändern, speichern, prüfen, zeigen' },
+      { h: 'Zwei Wege' },
+      { list: ['**Von Hand:** Du änderst in EasyEDA, BoardLab prüft mit. Siehe „EasyEDA von Hand“.', '**Mit KI:** Claude, Antigravity oder ein anderes Programm mit MCP entwirft in EasyEDA, lässt BoardLab prüfen und bessert nach. Siehe „EasyEDA mit KI“.'] },
+      { pic: 'easy-wer.svg', caption: 'Wer spricht mit wem' },
+      { h: 'In einer Minute ausprobieren' },
+      { steps: ['Dein Projekt in **EasyEDA Pro** öffnen.', 'BoardLab starten. Auf der Startseite steht die Kachel **EasyEDA Pro** mit deinem Projekt.', 'Auf **Prüfen** klicken.'] },
+      { shot: 'easy-start', caption: 'Die Startseite mit der Kachel „EasyEDA Pro“', marks: { 1: 'Projekte, die gerade in EasyEDA offen sind. **Prüfen** öffnet sie hier', 2: 'Zuletzt geprüfte Projekte, auch wenn EasyEDA zu ist', 3: 'Ein anderes Projekt wählen: die Datei `.eprj3` im Projektordner' } },
+      { tip: 'Nötig ist die kostenlose Windows-Fassung **EasyEDA Pro ab Version 4.1.128**. Die ältere EasyEDA Standard und die Fassung im Browser haben keine Verbindung; exportierte Dateien von dort öffnet BoardLab trotzdem.' }
+    ],
+    see: ['easyeda-hand', 'easyeda-ki', 'easyeda-fragen', 'open'], tour: 'easyeda'
+  },
+  {
+    id: 'easyeda-hand', title: 'EasyEDA von Hand: prüfen, zeigen, nachbessern', group: 'EasyEDA',
+    summary: 'Klick auf Prüfen, Befund in EasyEDA zeigen lassen, dort ändern und speichern. BoardLab zählt die Runden.',
+    body: [
+      { steps: ['Auf der Startseite in der Kachel **EasyEDA Pro** auf **Prüfen** klicken. Hat das Projekt mehrere Platinen, fragt BoardLab einmal, welche.', 'Im Schritt **Prüfung** stehen die Befunde. **In EasyEDA zeigen** holt EasyEDA nach vorn, springt an die Stelle und kreist sie ein.', 'Dort ändern und mit **Strg+S** speichern.', 'Zurück zu BoardLab: Der neue Stand ist geladen, die Leiste oben zeigt das Ergebnis der Runde.'] },
+      { shot: 'easy-finding', caption: 'Erste Runde: ein Befund mit dem Knopf „In EasyEDA zeigen“', marks: { 1: 'Leiste der Verbindung: Runde, Uhrzeit des gelesenen Stands, Neu laden', 2: 'Der Befund mit seinen Stellen. Ein Klick darauf zeigt sie hier im Layout', 3: 'Springt in EasyEDA an dieselbe Stelle' } },
+      { pic: 'easy-ring.jpg', caption: 'So sieht es danach in EasyEDA aus: herangezoomt, die Stelle weiß eingekreist' },
+      { h: 'Runden' },
+      { p: 'Jedes Speichern mit einer Änderung ist eine neue Runde. **Behoben** sind Befunde, die es nicht mehr gibt, **neu** solche, die vorher nicht da waren, **offen** ist alles, was jetzt noch dasteht. Im Schritt **Prüfung** stehen sie einzeln, unter **Verlauf** auch die Runden davor.' },
+      { shot: 'easy-round', caption: 'Nächste Runde: Zählung und Änderungen im Bild', marks: { 1: 'Behoben, neu und offen', 2: '**Änderungen im Bild** schaltet die Einzeichnung an und aus', 3: 'Farben: grün neu, rot gestrichelt entfernt, Pfeil verschoben' } },
+      { h: 'Was BoardLab dabei nicht tut' },
+      { list: ['BoardLab schreibt nie in dein EasyEDA-Projekt.', 'Änderst du etwas im Layout **von BoardLab**, bleibt das hier und kommt nicht nach EasyEDA. Die Leiste sagt es. Speicherst du danach in EasyEDA, lädt BoardLab nicht ungefragt nach, sondern bietet **Neuen Stand laden** an; **Strg+Z** holt deine Fassung zurück.', 'Angaben, die es nur in BoardLab gibt, bleiben beim Nachladen erhalten: Freigaben, Spannungen und Ströme, eigene Regeln, Gehäuse und gefundene 3D-Modelle.'] },
+      { h: 'KiCad, Altium, EAGLE' },
+      { p: 'Auch eine geöffnete Platine aus einem anderen Programm lädt BoardLab nach dem Speichern dort selbst nach und zählt die Runden. **In EasyEDA zeigen** gibt es nur für EasyEDA. Bei exportierten Dateien wie `.epro2` oder einem Zip musst du neu exportieren und öffnen.' }
+    ],
+    see: ['easyeda', 'easyeda-fragen', 'checks', 'easyeda-ki'], tour: 'easyeda'
+  },
+  {
+    id: 'easyeda-ki', title: 'EasyEDA mit KI: Claude oder Antigravity entwirft, BoardLab prüft', group: 'EasyEDA',
+    summary: 'Du schreibst in deinem KI-Programm, was du brauchst. Die KI arbeitet in EasyEDA und bessert nach, bis die Prüfungen nichts mehr finden.',
+    body: [
+      { h: 'Einmal einrichten' },
+      { steps: ['**EasyEDA Pro** installieren und einmal starten.', 'In BoardLab auf der Startseite **KI verbinden (MCP) …** und bei deinem Programm auf **Verbinden** klicken.', 'Das KI-Programm ganz beenden und neu starten. Ein zweiter Eintrag für EasyEDA ist nicht nötig.'] },
+      { h: 'So schreibst du es' },
+      { list: ['„Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn mit BoardLab und bessere nach, bis beide keine Fehler melden.“', '„Öffne mein EasyEDA-Projekt Lüftersteuerung, prüfe es mit BoardLab und sag mir, was falsch ist. Ändere noch nichts.“', '„Zeig mir in EasyEDA, wo der Kurzschluss liegt.“'] },
+      { shot: 'easy-ki', caption: 'Die Leiste im BoardLab-Fenster, während die KI in EasyEDA arbeitet', marks: { 1: 'Welche KI arbeitet und welche Runde läuft: behoben, neu, offen', 2: 'Was gerade geschieht, hier der Fortschritt des Autorouters', 3: 'Hinweis schreiben, Pause, Anhalten' } },
+      { h: 'Wie es abläuft' },
+      { list: ['**EasyEDA verlegt** mit seinem eigenen Autorouter. BoardLab bindet danach Masse über Vias an die Kupferfläche an und macht Versorgungsleitungen breiter, wo Platz ist.', '**Dauer:** Kleine Platinen sind in Sekunden verlegt, eine mit Funkmodul und USB in ein bis zwei Minuten. Bei großen legt EasyEDA erst alles schnell und danach nur die fehlerhaften Netze gründlich. Gemessen: vier Lagen mit 230 Verbindungen in drei bis vier Minuten. Nach 20 Minuten ist Schluss, dann stehen die offenen Netze da.', 'Auf diesem schnellen Weg liegen **Paare** wie USB oder HDMI als einzelne Bahnen. BoardLab nennt sie; Abstand und Länge dann nachsehen.', '**Einzelne Stellen** bessert die KI in EasyEDA nach. Schräge Bahnen und alles, was die Regelprüfung verletzt, lehnt BoardLab vorher ab.', '**BoardLab ändert nichts selbst,** solange ein EasyEDA-Projekt offen ist. Soll es doch einmal anordnen oder verlegen, sag es ausdrücklich: „Lass BoardLab verlegen.“ Übertragen werden dann Lage der Teile, Leiterbahnen, Vias und neue Kupferflächen.', 'Jede Runde nennt, was behoben, neu und offen ist, und zu jedem Befund die passende Änderung. „Nicht geprüft“ zählt nie als fertig.', 'Vor jeder Änderung legt BoardLab eine Sicherung des EasyEDA-Projekts an (Ordner `.boardlab\\easyeda` in deinem Benutzerordner).', 'In EasyEDA **gesperrte** Leiterbahnen und Vias bleiben stehen.', 'Große Schaltpläne entstehen in mehreren Schritten: Nach etwa 40 Sekunden meldet BoardLab den Zwischenstand, die KI setzt dort fort.', 'Auf Wunsch fragt die KI Bestand und Preis der Teile bei JLCPCB ab. Gesendet werden nur die LCSC-Nummern. Bestellt wird nichts.'] },
+      { h: 'KI-Modelle vergleichen' },
+      { p: 'Gib zwei Modellen dieselbe Aufgabe, jedem in einem neuen Projekt. Öffnest du die Projekte danach über **Prüfen**, steht im Schritt **Prüfung** unter **Verlauf der KI** je Runde: Modell (wenn die KI es nennt), Dauer, Fehler, Warnungen und die Note für das Layout. Ein einzelner Versuch sagt wenig; mehrere Aufgaben sind aussagekräftiger.' }
+    ],
+    see: ['claude-connect', 'claude-live', 'easyeda-hand', 'easyeda-fragen']
+  },
+  {
+    id: 'easyeda-fragen', title: 'EasyEDA: Fragen und Probleme', group: 'EasyEDA',
+    summary: 'Wenn die Kachel nichts findet, nicht nachgeladen wird oder EasyEDA die Stelle nicht zeigt.',
+    body: [
+      { h: 'Die Kachel sagt „Auf diesem Rechner nicht gefunden“' },
+      { p: 'BoardLab sucht in den üblichen Programmordnern, unter den installierten Programmen und auf den anderen Laufwerken dieses Rechners. Gebraucht wird das Programm **EasyEDA Pro ab 4.1.128**. Ein Projekt von einem anderen Rechner öffnest du auch ohne EasyEDA mit **Projekt wählen …**.' },
+      { h: 'Mein Projekt steht nicht in der Kachel' },
+      { list: ['Es muss in EasyEDA geöffnet und einmal gespeichert sein. Wechselst du zurück zu BoardLab, fragt es neu nach.', 'Es muss ein Projekt als **Ordner** auf der Festplatte sein (Datei `.eprj3`). Ältere Projekte in einer einzelnen Datei `.eprj2` öffnest du über **Öffnen…**; auch sie lädt BoardLab nach dem Speichern nach, nur das Zeigen geht dort nicht.'] },
+      { h: 'BoardLab lädt nicht nach' },
+      { list: ['In EasyEDA mit **Strg+S** speichern. Ungespeichertes kann BoardLab nicht lesen. Beim Zeigen vergleicht es die Zahl der Teile, Bahnen und Vias und weist auf Ungespeichertes hin; ein nur verschobenes Teil fällt dabei nicht auf.', 'BoardLab sieht alle fünf Sekunden nach und immer, wenn du ins Fenster wechselst. **Neu laden** in der Leiste holt den Stand sofort.', 'Hast du hier selbst etwas geändert, wartet BoardLab auf deinen Klick auf **Neuen Stand laden**.', 'Arbeitet gerade eine KI in diesem Fenster, zählt nur sie die Runden.'] },
+      { h: 'EasyEDA zeigt die Stelle nicht' },
+      { list: ['EasyEDA zeichnet nur, solange sein Fenster zu sehen ist. BoardLab holt es nach vorn; lässt Windows das nicht zu, blinkt es unten in der Leiste. Einmal darauf klicken und noch einmal zeigen lassen.', 'Der Kreis verschwindet, wenn du die nächste Stelle zeigen lässt oder die Platine in EasyEDA schließt. Gespeichert wird er nicht.'] },
+      { h: 'Geht dabei etwas ins Internet?' },
+      { p: 'Nein. BoardLab spricht mit EasyEDA auf diesem Rechner. EasyEDA selbst kann seine eigenen Dienste nutzen, je nach deiner Einstellung dort.' },
+      { h: 'Die KI sieht EasyEDA nicht' },
+      { p: 'BoardLab sucht EasyEDA beim Start der Verbindung. Nach einer Installation oder einem Update das KI-Programm deshalb ganz beenden und neu starten.' }
+    ],
+    see: ['easyeda', 'easyeda-hand', 'easyeda-ki', 'offline']
+  },
   // ------------------------------------------------------------------ Ansicht
   {
     id: 'view', title: '3D-Ansicht', group: 'Ansicht',
@@ -2127,7 +2196,7 @@ export const TOPICS: HelpTopic[] = [
 ]
 
 export const topicById = (id: string | undefined) => TOPICS.find(t => t.id === id)
-const plain = (b: HelpBlock): string => 'p' in b ? b.p : 'h' in b ? b.h : 'steps' in b ? b.steps.join(' ') : 'list' in b ? b.list.join(' ') : 'tip' in b ? b.tip : 'warn' in b ? b.warn : 'keys' in b ? b.keys.flat().join(' ') : (b.caption ?? '') + ' ' + Object.values(b.marks ?? {}).join(' ')
+const plain = (b: HelpBlock): string => 'p' in b ? b.p : 'h' in b ? b.h : 'steps' in b ? b.steps.join(' ') : 'list' in b ? b.list.join(' ') : 'tip' in b ? b.tip : 'warn' in b ? b.warn : 'keys' in b ? b.keys.flat().join(' ') : 'pic' in b ? b.caption : (b.caption ?? '') + ' ' + Object.values(b.marks ?? {}).join(' ')
 /** Volltextsuche: alle Wörter müssen vorkommen; Treffer im Titel zählen mehr. */
 export function searchTopics(q: string): HelpTopic[] {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean)
