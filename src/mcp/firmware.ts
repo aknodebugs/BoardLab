@@ -48,7 +48,7 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
   }
   if (src === undefined) return { ...out, sketch: 'nicht geprüft: Mit sketch (Text) oder path (.ino) angeben. Den Sketch im Fenster des Nutzers liest BoardLab hier nicht, weil darin oft Zugangsdaten stehen; danach fragen.' }
   const t = transpile(src, target), ok = !t.errors.length
-  const code = { compiles: ok, ...(ok ? {} : { errors: t.errors.slice(0, 20) }), ...(t.warnings.length ? { warnings: t.warnings.slice(0, 20) } : {}), ...(t.libs.length ? { libraries: t.libs } : {}) }
+  const code = { compiles: ok, ...(ok ? {} : { errors: t.errors.slice(0, 20).map(short) }), ...(t.warnings.length ? { warnings: t.warnings.slice(0, 20).map(short) } : {}), ...(t.libs.length ? { libraries: t.libs.map(short) } : {}) }
   const none = (text: string) => ({ ...out, ...code, not_checked: [text] })
   if (!ok) return none('Nicht gerechnet: Der Sketch lässt sich nicht übersetzen. Es gilt der Umfang der Simulation, nicht der eines Arduino-Compilers.')
   if (!mcu || !built) return none(`Nicht mit der Schaltung gerechnet: ${why || 'Auf der Platine ist kein Controller erkannt.'}`)

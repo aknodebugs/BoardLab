@@ -37,6 +37,8 @@ try {
   ok(took < 3000 && fast.duration > 0 && fast.duration < 5 && fast.result.t.length >= 1 && fast.result.t.at(-1)! <= fast.duration && [...fast.result.v, ...fast.result.i].every(x => x.length === fast.result.t.length) && Number.isFinite(fast.result.pAvg[0]), `schnelles PWM: endet nach ${took} ms mitten im Abschnitt, mit mindestens einem Wert`)
   const talk = run({ sketch: 'String s="x"; void setup(){ Serial.begin(115200); for(int i=0;i<17;i++){ s=s+s; } }\nvoid loop(){ Serial.println(s); delay(1); }', run_ms: 100 })
   ok(JSON.stringify(talk).length < 20_000 && talk.serial.length > 0 && /gekürzt/.test(talk.serial_cut) && /Zeichen\)$/.test(talk.serial.at(-1)), `lange serielle Ausgabe: gekürzt, und das steht da (${talk.serial_cut})`)
+  const word = 'x'.repeat(50_000), wrong = run({ sketch: `void setup(){ int a = ${word}; }\nvoid loop(){}` }), odd = run({ sketch: `#include <${word}.h>\nvoid setup(){}\nvoid loop(){}`, run_ms: 5 })
+  ok(wrong.compiles === false && [wrong, odd].every(x => JSON.stringify(x).length < 20_000) && /Zeichen\)$/.test(wrong.errors[0]), 'auch Fehler und Warnungen mit überlangem Text sind gekürzt')
   ok(g.serial_cut === undefined && g.serial.includes('bereit'), 'kurze Ausgabe bleibt, wie sie ist')
   const none = checkFirmware(new Bau('Leer', 20, 20).put('R=1k', 'R1', 10, 10, 'A GND').b, { sketch: good }, files) as unknown as Record<string, any>
   ok(none.controller === null && /kein Controller/.test(none.not_checked[0]), 'ohne Controller: nicht gerechnet, und das steht da')
