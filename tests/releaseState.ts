@@ -57,6 +57,9 @@ async function main() {
     const id = json(await T.set_check({ quantity: 'voltage', net, min: 4.9, max: 5.1 })).saved, bad = [await T.release_check({}), await T.run_checks({}), await T.score_design({})].map(json)
     ok(!before.open_points.some((x: string) => /Prüfung/.test(x)) && [bad[0], bad[1]].every(r => r.open_points.some((x: string) => /Prüfung nicht erfüllt/.test(x))) && bad[0].verdict !== 'bestellfertig' && bad[1].checks.failed === 1, 'verfehlte Prüfung steht auch bei den Werkzeugen als offener Punkt')
     ok(bad[0].verdict === bad[1].verdict && bad[0].verdict === bad[2].grade, 'und alle nennen dasselbe Urteil')
+    const mine = json(await T.accept_warning({ action: 'list' })).open_warnings.filter((w: { title: string }) => /Prüfung nicht erfüllt/.test(w.title)), kept = s.board!
+    ok(mine.length === 1 && json(await T.accept_warning({ action: 'accept', keys: [mine[0]?.key], reason: 'Prüfung mit Absicht zu streng' })).accepted === 1 && !json(await T.release_check({})).open_points.some((x: string) => /Prüfung/.test(x)) && json(await T.accept_warning({ action: 'list' })).accepted.length === 1, 'die verfehlte Prüfung lässt sich mit Begründung freigeben')
+    s.board = kept
     const c = s.board!.checks![0], at = (checks: object) => releaseState(s.board!, { order: orderCheck(s.board!, undefined, undefined, { checks: { list: [c], results: [], ...checks } }) })
     const has = (r: { pending: string[] }) => r.pending.includes('Soll/Ist-Prüfungen')
     ok(has(at({ stale: true })) && has(at({ results: [{ id: c.id, status: 'unknown', why: 'kein Modell' }] })) && has(at({})) && !has(at({ results: [{ id: c.id, status: 'ok', actual: 5 }] })) && !has(releaseState(own)), 'veraltet oder ohne Ergebnis: vor dem Bestellen noch offen; erfüllt oder ohne Prüfungen nicht')

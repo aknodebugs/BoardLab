@@ -735,7 +735,7 @@ export class Session {
   acceptWarning(a: { action?: 'list' | 'accept' | 'remove'; keys?: string[]; reason?: string; limit?: number }) {
     const b = this.need(), action = a.action ?? 'list'
     if (action === 'list') {
-      const open = openWarnings(b), ent = waiverEntries(b), lim = a.limit ?? 60, points = waysOf(this.release())
+      const rel = this.release(), open = openWarnings(b, rel.score.order), ent = waiverEntries(b), lim = a.limit ?? 60, points = waysOf(rel)
       return {
         open_points: Object.keys(points).length ? points : undefined, settled: b.settled?.length ? b.settled.filter(x => !x.of).map(x => ({ key: x.key, text: x.text ?? x.key, reason: x.reason })) : undefined,
         open_total: open.length, not_shown: open.length > lim ? open.length - lim : undefined,
@@ -774,11 +774,11 @@ export class Session {
       this.board = confirmAssumptions(b); return { accepted: list, note: 'Annahmen gelten als bestätigt.' }
     }
     // einzelne Punkte des Urteils
-    const one = pick(this.release().decide, keys), alone = one.hits.filter(p => p.single)
+    const rel = this.release(), one = pick(rel.decide, keys), alone = one.hits.filter(p => p.single)
     // Fehlt Spannung, Strom oder eine Hauptfunktion, steht jede Freigabe für sich
     if (alone.length && keys.length > 1) throw new Error(`Nichts freigegeben. ${singleWay(alone)}`)
     if (one.hits.length && !one.bad.length) { const r = acceptPoints(b, one.hits, a.reason ?? ''); this.board = r.board; return { accepted: r.accepted, note: 'Steht mit der Begründung bei den Annahmen des Projekts.' } }
-    const open = openWarnings(b)
+    const open = openWarnings(b, rel.score.order)
     const wanted = keys.map(k => ({ k, w: open.find(x => x.key === k) }))
     const bad = wanted.filter(x => !x.w).map(x => x.k)
     if (bad.length) throw new Error(`Keine offene, freigebbare Warnung mit diesem Schlüssel (Fehler lassen sich nie freigeben): ${bad.join(' | ')}`)
