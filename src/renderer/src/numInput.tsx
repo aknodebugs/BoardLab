@@ -22,8 +22,9 @@ export const stepped = (value: number, step: number, dir: 1 | -1, min = -Infinit
 type Rest = Omit<InputHTMLAttributes<HTMLInputElement>, 'value' | 'onChange' | 'min' | 'max' | 'type'>
 /** Textfeld statt type="number": Das nimmt je nach Sprache von Windows kein Komma an und meldet dann ein leeres Feld. late: erst beim Verlassen oder mit Enter übernehmen – für Werte, deren Zwischenstände schon etwas umbauen */
 export function NumInput({ value, onCommit, min, max, late, onLimit, step, ...rest }: Rest & { value: number; onCommit(v: number): void; min?: number; max?: number; late?: boolean; onLimit?(which: 'min' | 'max'): void }) {
-  const [text, setText] = useState<string | null>(null), draft = useRef<string | null>(null)
-  const put = (t: string | null) => { draft.current = t; setText(t) }
+  const [text, setText] = useState<string | null>(null), draft = useRef<string | null>(null), start = useRef(value)
+  // start: Wert vor dem Tippen, Esc holt ihn zurück; ohne late ist unterwegs schon übernommen
+  const put = (t: string | null) => { if (draft.current === null) start.current = value; draft.current = t; setText(t) }
   const leave = () => {
     const t = draft.current; if (t === null) return
     put(null); const r = settled(t, value, min, max)
@@ -35,7 +36,7 @@ export function NumInput({ value, onCommit, min, max, late, onLimit, step, ...re
     onChange={e => { const t = e.target.value; put(t); if (late) return; const n = typed(t, min, max); if (n !== undefined && n !== value) onCommit(n) }}
     onBlur={e => { leave(); rest.onBlur?.(e) }} onKeyDown={e => {
       if (e.key === 'Enter') leave()
-      else if (e.key === 'Escape' && draft.current !== null) { e.preventDefault(); e.stopPropagation(); put(null); return }
+      else if (e.key === 'Escape' && draft.current !== null) { e.preventDefault(); e.stopPropagation(); put(null); if (!late && start.current !== value) onCommit(start.current); return }
       else if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { e.preventDefault(); arrow(e.key === 'ArrowUp' ? 1 : -1) }
       rest.onKeyDown?.(e)
     }} />

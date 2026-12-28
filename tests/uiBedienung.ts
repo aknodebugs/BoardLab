@@ -40,6 +40,7 @@ console.log('Zahlen eintippen')
   const f = src('renderer/src/numInput.tsx')
   ok(typed('1,5') === 1.5 && settled('1,5', 2).value === 1.5 && !/<input[^>]*type="number"/.test(f), 'Das Zahlenfeld nimmt das Komma, auch wenn Windows englisch eingestellt ist')
   ok(stepped(0.2, 0.05, 1) === 0.25 && stepped(0.1, 0.05, -1, 0.08) === 0.08 && stepped(200, 1, 1, 1, 200) === 200, 'Pfeiltasten: ein Schritt ohne Rundungsrest, Grenze gilt')
+  ok(/e.key === 'Escape'[^\n]*!late && start.current !== value\) onCommit\(start.current\)/.test(f), 'Esc holt den Wert vor dem Tippen zurück, auch in Feldern, die schon beim Tippen übernehmen')
 }
 
 console.log('Gehäuse: Prüfliste')
