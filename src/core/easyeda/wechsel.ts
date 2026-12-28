@@ -156,6 +156,9 @@ export function keepOwn(from: Board, to: Board): Board {
   return { ...to, ...Object.fromEntries(OWN.filter(k => from[k] !== undefined && to[k] === undefined).map(k => [k, from[k]])) }
 }
 
+/** Neuer Stand aus der Datei, mit allem, was der Nutzer nur in BoardLab eingetragen hat. Eigene Netzklassen und Breiten gelten weiter; die Regeln der Datei nur, solange hier niemand etwas geändert hat (base: Stand, wie er zuletzt aus der Datei kam) */
+export const carryOver = (from: Board, to: Board, base: Board = to): Board => ({ ...keepOwn(from, to), ...(from.rules && JSON.stringify(from.rules) !== JSON.stringify(base.rules) ? { rules: from.rules } : {}) })
+
 // ---------- Befunde zweier Runden ----------
 export interface Point { /** woher: Regelprüfung, Schaltung, Schaltplan, EasyEDA … */ from: string; level: 'error' | 'warn'; text: string; at?: Vec2 }
 export interface Round { n: number; points: { key: string; level: Point['level']; text: string }[] }

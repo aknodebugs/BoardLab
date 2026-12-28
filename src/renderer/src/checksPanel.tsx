@@ -1,4 +1,6 @@
 // Schritt „Prüfung": Befunde aus Regelprüfung, Schaltungsregeln, Bauteilwerten und Wärme an einer Stelle, mit Freigaben.
+import type { SourceRun } from './quelle'
+import { SourceRounds } from './quelleView'
 import { NotChecked } from './safeDrc'
 import type { CheckRow, ChecksData } from './checksData'
 import { useHeavy } from './heavyJob'
@@ -50,12 +52,13 @@ function Hits({ hits, onShow }: { hits: Violation[]; onShow(v: Violation): void 
     {all && hits.length > 500 && <small>Die ersten 500 von {hits.length}.</small>}
   </div>
 }
-export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, counts, electrics, netFocus, setNetFocus, onVolts, goFlow, onAt }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
+export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, counts, electrics, netFocus, setNetFocus, onVolts, goFlow, onAt, source }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
   /** Gesamturteil (verdictJob.ts), Nummern der Kritik im Layout, Netzspannungen eintragen */
   /** wechselt, wenn der Hintergrund die Stromverteilung fertig hat (runChecks nutzt sie) */ flow?: unknown
   verdict: VerdictRun; marks: boolean; setMarks(on: boolean): void
   counts: StepCounts | null; electrics: ElectricsRun; netFocus: string; setNetFocus(n: string): void; onVolts(b: Board): void; goFlow(): void
   /** meldet, welcher Bereich gerade zu sehen ist (Knöpfe der Kopfleiste) */ onAt(a: MarkId | 'el' | ''): void
+  /** die Platine kommt aus einem anderen Programm (quelle.ts) */ source?: SourceRun
   /** Projekt ändern (Freigaben); fehlt es, gibt es keine Knöpfe zum Freigeben */
   onChange?(b: Board): void
   /** Platine selbst ändern (unbrauchbare Teile löschen) */
@@ -112,8 +115,16 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
   }
   const [marksSet, setMarksSet] = useState(''), marksPlan = useMemo(() => findings.some(f => (f as DfmFinding).id === 'fiducials' && !(f as CheckRow).unknown) ? fiducialPlan(board) : null, [findings, board])
   const setFiducials = () => { if (!marksPlan?.items.length) return; onChange?.(applyFiducials(board, marksPlan)); setMarksSet(`${marksPlan.items.length === 1 ? 'Eine Passermarke' : `${marksPlan.items.length} Passermarken`} gesetzt. ${marksPlan.notes.join(' ')} Strg+Z nimmt es zurück.`) }
+  const sub = useRef<{ i: number; at?: { x: number; y: number } } | null>(null)
   /** einzelne Stellen eines Fertigungsbefunds */
-  const spots = (f: Finding, i: number) => onShow && (f as CheckRow).hits ? <Hits hits={(f as CheckRow).hits!} onShow={v => { setCur(i); onShow({ ...f, at: v.at, refs: v.refs }) }} /> : onShow && (f as DfmFinding).spots && <Spots spots={(f as DfmFinding).spots} onShow={s => { setCur(i); onShow({ ...f, at: s.at, refs: s.refs }) }} />
+  const spots = (f: Finding, i: number) => onShow && (f as CheckRow).hits ? <Hits hits={(f as CheckRow).hits!} onShow={v => { sub.current = { i, at: v.at }; setCur(i); onShow({ ...f, at: v.at, refs: v.refs }) }} /> : onShow && (f as DfmFinding).spots && <Spots spots={(f as DfmFinding).spots} onShow={s => { sub.current = { i, at: s.at }; setCur(i); onShow({ ...f, at: s.at, refs: s.refs }) }} />
+  /** in EasyEDA zeigen: die zuletzt gewählte Stelle dieses Befunds, sonst die erste. Der Ort eines Schaltplanbefunds liegt im Schaltplan, dort zählt das Teil */
+  const [easyErr, setEasyErr] = useState('')
+  const toEasy = (f: Finding, i: number) => {
+    if (!source?.src?.easy) return null
+    const r = f as CheckRow, at = r.sch ? undefined : (sub.current?.i === i ? sub.current.at : undefined) ?? f.at ?? r.hits?.[0]?.at ?? (f as DfmFinding).spots?.[0]?.at, refs = f.refs?.filter(x => board.footprints.some(p => p.ref === x)); if (!at && !refs?.length) return null
+    return <button className="toeasy" title="Springt in EasyEDA an diese Stelle und kreist sie ein. Geändert wird dort nichts." onClick={e => { e.stopPropagation(); setEasyErr(''); void source.show({ ...(at ? { at } : {}), ...(refs ? { refs } : {}) }).catch(x => setEasyErr((x as Error).message)) }}>In EasyEDA zeigen</button>
+  }
   const jump = useRef<(e: KeyboardEvent) => void>(() => undefined)
   jump.current = e => {
       // nicht hinter einem offenen Dialog und nicht, während in einem Feld getippt wird (Begründung einer Freigabe)
@@ -144,6 +155,7 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
         {MARKS.map(d => { const m = counts?.marks.find(x => x.id === d.id), n = numOf(m); return <button key={d.id} className={area === d.id ? 'on' : ''} aria-pressed={area === d.id} title={`${markText(m)}\nGeprüft: ${d.about}`} onClick={() => setArea(d.id)}><Dot cls={m?.state ?? 'open'} />{d.label}{n > 0 && <small>{n}</small>}</button> })}
         <button className={area === 'more' ? 'on' : ''} aria-pressed={area === 'more'} title="Bauteilwerte, Wärme, EMV und Hinweise zu den Daten" onClick={() => setArea('more')}>Weitere</button>
       </div>
+      {source?.src && <SourceRounds run={source} />}
       <h2>Prüfergebnis</h2>
       {data.failed && <NotChecked why={data.failed} board={board} onChange={onFix} />}
       {run.why && <NotChecked why={`Die Prüfung im Hintergrund ist ausgefallen: ${run.why}`} />}
@@ -163,15 +175,17 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
       {(!area || area === 'more') && !result && (stale?.thermal
         ? <p className="hint stale">Thermische Prüfung veraltet – die Platine wurde geändert. Im Schritt „Strom & Wärme" neu berechnen.</p>
         : <p className="hint">Thermische Prüfung fehlt noch – im Schritt „Strom & Wärme" berechnen, dann erscheinen Überhitzungen hier.</p>)}
+      {easyErr && <p className="hint stale" role="alert">EasyEDA zeigt die Stelle nicht: {easyErr}</p>}
       {marksSet && <p className="hint" role="status">{marksSet}</p>}
       <div className="findings">
-        {findings.map((f, i) => groups.has(i) ? groups.get(i) && <GroupRow key={'g' + i} g={groups.get(i)!} rows={findings} cur={cur} canShow={where} onPick={show} board={board} onChange={onChange} sub={spots} /> : alike.get(i) === null ? null : isImport(f) ? i === firstImport && <ImportNotes key="import" inList warnings={importRows.map(x => x.detail)} action={onChange ? n => <WaiveButton items={importRows.filter(x => n.raw.includes(x.detail)).flatMap(x => x.w ? [x.w] : [])} board={board} onChange={onChange} label="Freigeben …" /> : undefined} /> : (
+        {findings.map((f, i) => groups.has(i) ? groups.get(i) && <GroupRow key={'g' + i} g={groups.get(i)!} rows={findings} cur={cur} canShow={where} onPick={show} board={board} onChange={onChange} sub={(f, i) => <>{spots(f, i)}{toEasy(f, i)}</>} /> : alike.get(i) === null ? null : isImport(f) ? i === firstImport && <ImportNotes key="import" inList warnings={importRows.map(x => x.detail)} action={onChange ? n => <WaiveButton items={importRows.filter(x => n.raw.includes(x.detail)).flatMap(x => x.w ? [x.w] : [])} board={board} onChange={onChange} label="Freigeben …" /> : undefined} /> : (
           <div key={i} className={`finding ${f.severity}${where(f) ? ' jump' : ''}${cur === i ? ' cur' : ''}`} onClick={where(f) ? () => show(i) : undefined} title={where(f) ? 'Klick zeigt die Stelle im Layout (F8: nächster Befund)' : undefined} data-help={(f as { rule?: string }).rule?.startsWith('esp32') ? 'check-esp32' : (f as { rule?: string }).rule === 'voltages' ? 'check-voltages' : undefined}>
             <div className="fhead"><span className={`chip ${(f as CheckRow).unknown ? 'open' : f.severity}`}>{(f as CheckRow).unknown ? '? nicht geprüft' : SEV[f.severity]}</span><em>{(f as CheckRow).hits ? MARKS.find(m => m.id === (f as CheckRow).area)?.label : f.category}</em></div>
             <b>{f.title}</b>{f.detail && <p>{f.detail}</p>}{alike.get(i) && <p className="alike" onClick={e => e.stopPropagation()}>Ebenso: {alike.get(i)!.map(k => <button key={k} className={'link' + (cur === k ? ' on' : '')} title={findings[k].detail} onClick={() => show(k)}>{findings[k].refs![0]}</button>)}</p>}
             {(f as { rule?: string }).rule === 'voltages' && <button className="link" onClick={e => { e.stopPropagation(); setTab('elektrik') }}>Spannungen ansehen und eintragen …</button>}
             {(f.source || (f as CheckRow).checked && f.severity !== 'ok') && <details className="fsrc" onClick={e => e.stopPropagation()}><summary>Grenze und Quelle</summary>{(f as CheckRow).checked && f.severity !== 'ok' && <p className="fsource">Geprüft: {(f as CheckRow).checked}{(f as CheckRow).limit ? ` · Grenze: ${(f as CheckRow).limit}` : ''}</p>}{f.source && <p className="fsource">Quelle: {f.source}</p>}</details>}
             {spots(f, i)}
+            {toEasy(f, i)}
             {onChange && (f as CheckRow).hits?.some(v => v.labels) && (() => { const refs = [...new Set((f as CheckRow).hits!.flatMap(v => v.labels ?? []))]; return <button title="Setzt diese Bezeichner neben ihr Bauteil, wo sie keine Pads und keine andere Beschriftung überdecken" onClick={e => { e.stopPropagation(); tidy(refs) }}>Bezeichner ordnen ({refs.length})</button> })()}
             {onChange && (f as CheckRow).drc === 'silk' && (f as CheckRow).hits?.some(v => v.refs?.length) && <button title="Kürzt die Zeichnungen der Bauformen vor den Pads und setzt Bezeichner, die auf Pads liegen, neben ihr Bauteil. Zeichen für Pin 1 und Polung bleiben" onClick={e => { e.stopPropagation(); tidyAll() }}>Druck auf Pads aufräumen</button>}
             {onChange && (f as DfmFinding).id === 'fiducials' && !(f as CheckRow).unknown && marksPlan && (marksPlan.items.length ? <button title={['Setzt blanke Kupferpunkte nah an die Ecken, an denen der Bestücker die Platine ausrichtet. Vorhandene zählen mit.', ...marksPlan.notes].join(' ')} onClick={e => { e.stopPropagation(); setFiducials() }}>{marksPlan.items.length === 1 ? 'Eine Passermarke' : `${marksPlan.items.length} Passermarken`} setzen</button> : <p className="hint">{marksPlan.notes.join(' ')}</p>)}

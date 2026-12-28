@@ -20,6 +20,19 @@ contextBridge.exposeInMainWorld('boardlab', {
     allow: (path: string): Promise<boolean> => ipcRenderer.invoke('system:allow', path),
     times: (paths: string[]): Promise<unknown> => ipcRenderer.invoke('system:times', paths)
   },
+  // Platine gehört einem anderen Programm: nachladen, sobald dort gespeichert ist, und Stellen in EasyEDA zeigen (src/main/quelle.ts)
+  easy: {
+    status: (): Promise<unknown> => ipcRenderer.invoke('easy:status'),
+    open: (path: string): Promise<BoardFile> => ipcRenderer.invoke('easy:open', path),
+    pick: (): Promise<BoardFile> => ipcRenderer.invoke('easy:pick'),
+    front: (path: string): Promise<boolean> => ipcRenderer.invoke('easy:front', path),
+    show: (path: string, at: { x: number; y: number; r?: number; board?: string }): Promise<unknown> => ipcRenderer.invoke('easy:show', path, at)
+  },
+  source: {
+    stamp: (path: string): Promise<string | null> => ipcRenderer.invoke('source:stamp', path),
+    read: (path: string): Promise<{ file: BoardFile; stamp: string } | null> => ipcRenderer.invoke('source:read', path),
+    rounds: (path: string, value?: unknown): Promise<unknown> => ipcRenderer.invoke('source:rounds', path, value)
+  },
   readBoard: (path: string): Promise<BoardFile> => ipcRenderer.invoke('board:read', path),
   // 3D-Modelle neben der geöffneten Platine; droppedBoard meldet eine hineingezogene Datei an und nennt ihren Pfad
   nearModel: (board: string, rel: string): Promise<{ bytes?: Uint8Array; error?: string } | null> => ipcRenderer.invoke('board:model', board, rel),

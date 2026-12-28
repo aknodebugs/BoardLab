@@ -30,7 +30,9 @@ export interface LiveFrame { doc: number; name: string; parts: number; text: str
 /** Zwischenstand einer laufenden Rechnung; base = Version des Projekts im Fenster, aus der gerechnet wird */
 export interface LivePeek { base: number; text: string }
 /** Was gerade läuft; saved = Datei, in der genau der letzte Stand steht ('' = nicht gespeichert); hold = vom Nutzer pausiert oder angehalten */
-export interface LiveState { tool: string; running: boolean; step: string; saved: string; hold: '' | 'pause' | 'stop'; /** Stufe des Entwurfs 1 bis 10 (mcp/stages.ts), 0 = unbekannt */ stage: number; /** der letzte Stand ist zu groß zum Mitschicken */ big: boolean }
+/** Runde im Wechsel mit EasyEDA: behobene, neue und offene Befunde */
+export interface LiveRound { n: number; fixed: number; fresh: number; open: number }
+export interface LiveState { /** nur, wenn gerade an einem EasyEDA-Projekt gearbeitet wird */ round?: LiveRound; tool: string; running: boolean; step: string; saved: string; hold: '' | 'pause' | 'stop'; /** Stufe des Entwurfs 1 bis 10 (mcp/stages.ts), 0 = unbekannt */ stage: number; /** der letzte Stand ist zu groß zum Mitschicken */ big: boolean }
 export interface LiveMeta extends LiveState {
   id: number; who: string; doc: number; name: string; parts: number; /** letzte Regung (ms seit 1970) */ at: number
   /** Verbindung ohne Abschied abgerissen (Update, Absturz): seit wann; 0 = verbunden */
@@ -54,6 +56,7 @@ const MAX_LINE = 100e6, MAX_CLIENTS = 24, HELLO_MS = 5000, AWAY_MS = 90_000, TWI
 const str = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : ''
 const num = (v: unknown) => typeof v === 'number' && Number.isFinite(v) ? v : 0
 const hold = (v: unknown): LiveState['hold'] => v === 'pause' || v === 'stop' ? v : ''
+const roundOf = (v: unknown): LiveRound | undefined => { const r = v as LiveRound | null | undefined; return r && typeof r === 'object' && num(r.n) > 0 ? { n: num(r.n), fixed: num(r.fixed), fresh: num(r.fresh), open: num(r.open) } : undefined }
 const texts = (v: unknown) => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string' && !!x).slice(0, 40).map(x => x.slice(0, 80)) : []
 /** Hinweis prüfen und kürzen; null = leer */
 export function cleanNote(v: unknown): LiveNote | null {
@@ -162,7 +165,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
         e.frame = { doc: num(m.doc), name: str(m.name, 200), parts: num(m.parts), text: m.text }
         Object.assign(e.meta, { doc: e.frame.doc, name: e.frame.name, parts: e.frame.parts })
         changed(id, 'board')
-      } else if (m.t === 'state') { Object.assign(e.meta, { tool: str(m.tool, 60), running: m.running === true, step: str(m.step, 200), saved: str(m.saved, 1000), hold: hold(m.hold), stage: Math.max(0, Math.min(10, Math.round(num(m.stage)))), big: m.big === true }); changed(id, 'state') }
+      } else if (m.t === 'state') { Object.assign(e.meta, { tool: str(m.tool, 60), running: m.running === true, step: str(m.step, 200), saved: str(m.saved, 1000), hold: hold(m.hold), stage: Math.max(0, Math.min(10, Math.round(num(m.stage)))), big: m.big === true, round: roundOf(m.round) }); changed(id, 'state') }
       else if (m.t === 'got' && Array.isArray(m.ids)) { const ids = m.ids as unknown[]; e.notes = e.notes.filter(n => !ids.includes(n.id)); e.meta.waiting = e.notes.length; changed(id, 'state') }
       else if (m.t === 'peek' && e.seat && e.able && typeof m.text === 'string') { if (!m.text) calm(id); else if (e.seat.consent === 'ja') { e.peek = { base: num(m.base), text: m.text }; changed(id, 'peek') } }
       else if (m.t === 'ask' && e.seat && e.able) {

@@ -271,6 +271,8 @@ export class Session {
   docs = 0
   /** Sagt, warum ein änderndes Werkzeug gerade nicht darf: Die offene Platine gehört zu EasyEDA (easyedaTools.ts) */
   easyLock?: (tool: string) => string | undefined
+  /** Runde im Wechsel mit EasyEDA, für die Leiste im Fenster (easyedaTools.ts) */
+  easyRound?: { n: number; fixed: number; fresh: number; open: number }
   /** Stand, der genau so in file steht */
   savedBoard: Board | null = null
   /** so geöffnet und seitdem nicht geändert */

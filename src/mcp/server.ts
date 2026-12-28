@@ -30,7 +30,7 @@ import { registerPrompts } from './prompts'
 import { HOLD_MS, Zurufe } from './zuruf'
 import { saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
-import { liveFile, LiveSender, type LiveFrame } from '../net/liveView'
+import { liveFile, LiveSender, type LiveFrame, type LiveRound } from '../net/liveView'
 import { formAsk, FormIds } from './askForm'
 import { Away, Mitarbeit, type DeskCall, type Joined } from './mitarbeit'
 import { Opener } from './oeffnen'
@@ -38,7 +38,7 @@ import { NotTaken } from '../assistant/together'
 import { DeskError } from '../net/liveView'
 
 type Msg = { id?: string | number; method?: string; params?: { name?: string; clientInfo?: { name?: string }; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
-type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame; /** Zwischenstand der laufenden Rechnung im gemeinsamen Fenster */ base?: number } | { t: 'calm' } | { t: 'saved'; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
+type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame; /** Zwischenstand der laufenden Rechnung im gemeinsamen Fenster */ base?: number } | { t: 'calm' } | { t: 'saved'; round?: LiveRound; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
 /** call = Werkzeugaufruf mit laufender Nummer: Über sie bricht der Haupt-Thread genau diesen ab */
 type ToWorker = Msg | { t: 'show' } | { t: 'call'; n: number; m: Msg } | { t: 'desk'; q: number; value?: unknown; error?: { kind: Away['kind']; message: string } }
 interface Job { roots: string[]; shared: Int32Array; id: string }
@@ -135,7 +135,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   })
   registerPrompts(server, session)
   const transport: Transport = { start: async () => undefined, close: async () => undefined, send: async m => {
-    if (!('method' in m)) { show(session.board, true); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
+    if (!('method' in m)) { show(session.board, true); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '', ...(session.easyRound ? { round: session.easyRound } : {}) }) }
     post({ t: 'msg', m: slim(m as Msg) })
     if (!('method' in m)) stage()
   } }
@@ -144,7 +144,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
     if ('t' in m && m.t === 'desk') { const w = asked.get(m.q); asked.delete(m.q); if (m.error) w?.rej(new Away(m.error.kind, m.error.message)); else w?.res(m.value); return }
     if (!('t' in m)) transport.onmessage?.(m as JSONRPCMessage)
     else if (m.t === 'call') { calls.set(m.m.id!, m.n); transport.onmessage?.(m.m as JSONRPCMessage) }
-    else { shown = null; show(session.board, true); stage(); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '' }) }
+    else { shown = null; show(session.board, true); stage(); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '', ...(session.easyRound ? { round: session.easyRound } : {}) }) }
   }
 }
 
@@ -221,7 +221,7 @@ function main() {
     if (m.t === 'calm') { live.calm(); return }
     if (m.t === 'stage') { live.tell({ stage: m.n }); return }
     if (m.t === 'desk') { askWindow(m); return }
-    if (m.t === 'saved') { live.tell({ saved: m.file }); return }
+    if (m.t === 'saved') { live.tell({ saved: m.file, round: m.round }); return }
     if (m.t !== 'msg' || m.m.id === RESTART) return
     if (m.m.method) { const x = forms.out(m.m); if (x) wire(JSON.stringify(x)); return }
     const c = m.m.id !== undefined ? open.get(m.m.id) : undefined

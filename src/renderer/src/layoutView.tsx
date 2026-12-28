@@ -1,3 +1,4 @@
+import type { BoardDiff } from '@core/easyeda/bild'
 import { repick } from './layout/repick'
 import { NotChecked, safeDrc, type Drc } from './safeDrc'
 import { useHeavy } from './heavyJob'
@@ -81,13 +82,15 @@ export { layerColor }
  */
 const seen = { probe: '', self: '', spot: 0 }
 
-export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows, dirty, raw, follow, marks, onMarksOff, side = false, split, onSplit, onWork }: {
+export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, onSave, onSaveAs, savePath, onNotice, placing, onPlaced, openLibrary, probe, onProbe, goSchematic, netFocus, onNetFocus, goView, openCalc, spot, viaFlows, dirty, raw, follow, marks, onMarksOff, diff, onDiffOff, side = false, split, onSplit, onWork }: {
   /** Geteilte Ansicht: side = läuft nur mit (zeigt und wählt aus), onWork holt sie zum Bearbeiten, onSplit teilt oder schließt */
   side?: boolean; split?: boolean; onSplit?(): void; onWork?(): void
   /** Live-Ansicht: Der Ausschnitt wächst mit der Platine mit, bis jemand selbst zoomt */
   follow?: boolean
   /** Nummern der Kritik (Schritt „Prüfung") auf der Platine */
   marks?: CritiqueItem[]; onMarksOff?(): void
+  /** Änderungen seit der letzten Runde aus EasyEDA oder einem anderen Programm */
+  diff?: BoardDiff | null; onDiffOff?(): void
   /** Claude rechnet gerade an diesem Stand: Flächen sind noch nicht neu gefüllt, eine Prüfung meldete lauter Kurzschlüsse, die keine sind */
   raw?: boolean
   /** ungespeicherte Änderungen (Statuszeile); ohne Angabe steht dort „unbekannt" */
@@ -328,7 +331,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   // Gewähltes kurz aufleuchten lassen (drei Pulse); liegt es außerhalb des Bildes, schwenkt die Ansicht hin
   const { flashRef, flash } = useFlash({ board, canvas, view, requestDraw: () => requestDraw() })
 
-  const draw = () => drawLayout({ canvas, view, ptr, hover, flashRef, board, marks, still: calc, geo, hiGeo, grid, hidden, visible, active, show: prefs.show, image: image.current!, again: () => requestDraw(), tool, skLayer, previewColor, selNet, hi, loads, check, netCols,
+  const draw = () => drawLayout({ canvas, view, ptr, hover, flashRef, board, marks, diff, still: calc, geo, hiGeo, grid, hidden, visible, active, show: prefs.show, image: image.current!, again: () => requestDraw(), tool, skLayer, previewColor, selNet, hi, loads, check, netCols,
     selPour, picks, draft, fillet, cornerHandles, meaPts, meaTrack, bundle, diagFirst, route, viaSize, placing, ghost, placeRot,
     dragDelta, snapG, bundlePath, layBundle, crossTarget, autoVia, routeTarget, adoptTarget, routePts, tps, corners, labs, skt })
   const drawRef = useRef(draw); drawRef.current = draw
@@ -916,6 +919,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
       </LeftPanel>}
       <div className="le-mid">
         {!!marks?.length && <div className="le-marks">{marks.length === 1 ? 'Eine Stelle' : `${marks.length} Stellen`} der Kritik<button className="link" onClick={onMarksOff}>ausblenden</button></div>}
+      {diff && <div className="le-marks le-diff"><span><i className="in" />neu</span><span><i className="out" />entfernt</span><span><i className="mv" />verschoben</span><button className="link" onClick={onDiffOff}>ausblenden</button></div>}
       <div className="layoutstage">
         <canvas ref={canvas} data-help={toolHelp} className={tool === 'select' && !placing ? '' : 'cross'} onPointerDown={down} onMouseDown={e => { if (tool === 'sketch' || tool === 'mark') e.preventDefault() }} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { hover.current = null; requestDraw() }}
           onDoubleClick={dbl} onContextMenu={e => { e.preventDefault(); if (panned.current) { panned.current = false; return } if (tool === 'sketch') { skt.context(toWorld(e)); return } if (tool === 'select' && !placing && !jobRef.current) { openMenu(e); return } setRoute(null); if (bundle) { setBundle(bundle.path.length ? { ...bundle, path: bundle.path.slice(0, Math.max(0, bundle.path.length - 2)) } : null); return } if (draft) setDraft(draft.length > 1 ? draft.slice(0, -1) : null); else if (tool === 'outline' && !fillet.on) { const o = outlineAt(board, toWorld(e), 7 / view.current.s); if (o && !o.edge) commit(removeOutlinePoint(board, o.i)) } }} />

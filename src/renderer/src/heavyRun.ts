@@ -6,7 +6,7 @@ import { stressTest } from '@core/quality/stress'
 import { chipTable } from '@core/review/chipReview'
 import { designReview } from '@core/review/review'
 import { waiverEntries } from '@core/review/waiverReport'
-import { checksData, type ChecksInput } from './checksData'
+import { checkPoints, checksData, type ChecksInput } from './checksData'
 import { safeDrc } from './safeDrc'
 
 export interface OrderInput { board: Board; parts?: Record<string, PartInfo | null>; qty: number; extra: OrderExtra }
@@ -16,6 +16,7 @@ export const HEAVY = {
   drc: (i: { board: Board }) => safeDrc(i.board),
   checks: (i: ChecksInput) => checksData(i),
   order,
+  points: (i: ChecksInput) => checkPoints(checksData(i)),
   chips: (i: { board: Board }) => { try { return { rows: chipTable(i.board, designReview(i.board)) } } catch { return { rows: null } } },
   stress: (i: { board: Board; lib: PartLibrary }) => stressTest(i.board, Object.keys(i.lib).length ? { lib: i.lib } : {})
 }

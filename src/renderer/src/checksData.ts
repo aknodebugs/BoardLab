@@ -1,5 +1,6 @@
 // Befunde des Schritts „Prüfung" zusammenstellen: Regelprüfung, Schaltungsregeln, Bauteilwerte, Fertigung und Wärme, dazu die Freigaben.
 // Ohne Oberfläche, damit große Platinen im Hintergrund rechnen können (heavyJob.ts).
+import type { Point } from '@core/easyeda/wechsel'
 import { safeDrc } from './safeDrc'
 import type { Board } from '@core/model'
 import type { PartLibrary } from '@core/parts/resolve'
@@ -61,3 +62,7 @@ export function checksData({ board, result, pkgs, lib, powers, extra }: ChecksIn
   const entries = waiverEntries(board, { check: own.map(findingWaivable), drc: [...drc.violations, ...drc.waived.map(x => x.item)].map(drcWaivable), review: [...rv.open, ...rv.waived.map(x => x.item)].map(reviewWaivable) })
   return { failed: '', findings: sortFindings(open), waived, entries }
 }
+
+/** Fehler und Warnungen einzeln, so wie der Schritt „Prüfung" sie zählt: für den Vergleich zweier Runden (quelle.ts) */
+export const checkPoints = (d: ChecksData): Point[] => d.findings.flatMap((f): Point[] => f.unknown ? [] : f.hits ? f.hits.flatMap((v): Point[] => v.severity === 'error' || v.severity === 'warn' ? [{ from: 'Regelprüfung', level: v.severity, text: v.text, at: v.at }] : [])
+  : f.severity === 'error' || f.severity === 'warn' ? [{ from: f.category, level: f.severity, text: f.title, ...(f.at ? { at: f.at } : {}) }] : [])

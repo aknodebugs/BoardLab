@@ -65,6 +65,14 @@ export function badNets(board: Board): string[] {
   }
   return [...out]
 }
+/** Netze mit Bahnen, die weder gerade noch im 45°-Winkel laufen */
+export const skewNets = (b: Board): string[] => [...new Set(b.tracks.filter(t => { const dx = t.b.x - t.a.x, dy = t.b.y - t.a.y, a = Math.abs(Math.atan2(dy, dx) * 180 / Math.PI) % 45; return !t.m && Math.min(a, 45 - a) > 0.3 && Math.hypot(dx, dy) > 0.05 }).map(t => b.nets[t.net]).filter(Boolean))]
+/** Die schnelle Stufe von EasyEDA (4.1.128) legt auf manchen mehrlagigen Platinen die Bahnen der Unterseite auf die letzte Innenlage und umgekehrt. Getauscht wird nur, wenn dadurch mindestens die Hälfte der Fehler verschwindet; sonst null */
+export function unswapLayers(b: Board): Board | null {
+  const low = b.copperLayers[b.copperLayers.length - 1], inner = b.copperLayers[b.copperLayers.length - 2]; if (b.copperLayers.length < 4) return null
+  const flat = new Set(planeNets(b)), to: Record<string, string> = { [low]: inner, [inner]: low }, next = { ...b, tracks: b.tracks.map(t => to[t.layer] && !flat.has(b.nets[t.net]) ? { ...t, layer: to[t.layer] } : t) }
+  const bad = (x: Board) => runDrc(refilled(x)).violations.filter(v => v.severity === 'error').length, was = bad(b); return was && bad(next) * 2 <= was ? next : null
+}
 /** Pads der Flächennetze über kurze Bahn und Via anbinden. asIs: mit der Füllung aus EasyEDA rechnen, sie fällt an engen Stellen etwas anders aus als die eigene */
 export function joinPlanes(board: Board, routing: Pick<RouteAllOptions, 'width' | 'via' | 'viaFor' | 'layerFirst'>, asIs = false, budget = 15_000): Board {
   const nets = planeNets(board).map(n => board.nets.indexOf(n)); if (!nets.length) return board

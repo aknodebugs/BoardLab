@@ -1,4 +1,5 @@
 // Layout-Editor, Zeichnen: Platine, Strom- und Abstandsmarken, Auswahl, Vorschauen (Verlegen, Bündel, Mäander, Umriss, Bauteil) und Aufleuchten
+import type { BoardDiff } from '@core/easyeda/bild'
 import type { Board, Track, Vec2 } from '@core/model'
 import { arcPoints } from '@core/geom'
 import type { DrcResult } from '@core/drc'
@@ -25,6 +26,7 @@ import type { ShowPrefs } from './prefs'
 export interface DrawState {
   canvas: { readonly current: HTMLCanvasElement | null }; view: { readonly current: View }; ptr: { readonly current: Ptr | null }
   hover: { readonly current: Vec2 | null }; flashRef: { readonly current: Flash | null }
+  /** Änderungen seit der letzten Runde */ diff?: BoardDiff | null
   /** Nummern der Kritik */ marks?: { nr: number; kind: string; at: Vec2 }[]
   board: Board; /** wie board, aber dasselbe Objekt, solange sich nur 3D-Angaben ändern (still.ts) */ still: Board; geo: Geo; hiGeo: Geo | null; grid: number; hidden: Set<string>; visible: Set<string>; active: string; show: ShowPrefs; tool: Tool; skLayer: string
   /** fertiges Bild der Platine und der Wunsch nach einem neuen Zeichnen, wenn die Ansicht ruht */
@@ -179,6 +181,24 @@ export function drawLayout(s: DrawState) {
     ctx.restore(); ctx.globalAlpha = 1
   }
   labs.draw(ctx, px)
+  if (s.diff) {
+    const d = s.diff, IN = '#22c55e', OUT = '#ef4444', MV = '#f59e0b', on = (l: string) => visible.has(l) && !hidden.has(l)
+    ctx.save(); ctx.lineCap = 'round'
+    const draw = (l: typeof d.added, c: string, dash: number[]) => { ctx.strokeStyle = c; ctx.setLineDash(dash); for (const t of l) if (on(t.layer)) { ctx.globalAlpha = 0.9; ctx.lineWidth = Math.max(t.w, 3 * px); ctx.beginPath(); ctx.moveTo(t.a.x, t.a.y); ctx.lineTo(t.b.x, t.b.y); ctx.stroke() } ctx.setLineDash([]) }
+    draw(d.removed, OUT, [5 * px, 5 * px]); draw(d.added, IN, [])
+    ctx.lineWidth = 2.5 * px; for (const [l, c] of [[d.viasOut, OUT], [d.viasIn, IN]] as const) { ctx.strokeStyle = c; for (const q of l) { ctx.beginPath(); ctx.arc(q.at.x, q.at.y, q.d / 2 + 3 * px, 0, Math.PI * 2); ctx.stroke() } }
+    ctx.strokeStyle = MV; ctx.fillStyle = MV
+    for (const m of d.moved) {
+      const a = Math.atan2(m.to.y - m.from.y, m.to.x - m.from.x), len = Math.hypot(m.to.x - m.from.x, m.to.y - m.from.y), h = Math.min(11 * px, len * 0.6)
+      // nur gedreht oder auf die andere Seite gelegt: ein Ring statt eines Pfeils
+      if (len < 0.05) { ctx.beginPath(); ctx.arc(m.to.x, m.to.y, 12 * px, 0, Math.PI * 2); ctx.stroke(); continue }
+      ctx.beginPath(); ctx.moveTo(m.from.x, m.from.y); ctx.lineTo(m.to.x - Math.cos(a) * h * 0.8, m.to.y - Math.sin(a) * h * 0.8); ctx.stroke()
+      ctx.beginPath(); ctx.moveTo(m.to.x, m.to.y); ctx.lineTo(m.to.x - Math.cos(a - 0.45) * h, m.to.y - Math.sin(a - 0.45) * h); ctx.lineTo(m.to.x - Math.cos(a + 0.45) * h, m.to.y - Math.sin(a + 0.45) * h); ctx.fill()
+    }
+    for (const r of d.partsIn) { const f = board.footprints.find(x => x.ref === r); if (f) { const [x0, y0, x1, y1] = bodyBox(f), g = 4 * px; ctx.strokeStyle = IN; ctx.strokeRect(x0 - g, y0 - g, x1 - x0 + 2 * g, y1 - y0 + 2 * g) } }
+    ctx.strokeStyle = OUT; for (const p of d.partsOut) { const g = 8 * px; ctx.beginPath(); ctx.moveTo(p.at.x - g, p.at.y - g); ctx.lineTo(p.at.x + g, p.at.y + g); ctx.moveTo(p.at.x + g, p.at.y - g); ctx.lineTo(p.at.x - g, p.at.y + g); ctx.stroke() }
+    ctx.restore()
+  }
   // Aufleuchten der Auswahl
   const fl = flashRef.current, age = fl ? performance.now() - fl.t0 : Infinity
   if (fl && age < FLASH_MS) {

@@ -7,6 +7,8 @@ import { dirname, join } from 'node:path'
 
 export interface Settings {
   libraryDir?: string
+  /** zuletzt geprüfte EasyEDA-Projekte (.eprj3), das jüngste zuerst */
+  easyProjects?: string[]
   freeroutingPath?: string
   /** DigiKey-Zugang der Desktop-Anwendung, verschlüsselt für dieses Benutzerkonto (Electron safeStorage) */
   digikeySafe?: string

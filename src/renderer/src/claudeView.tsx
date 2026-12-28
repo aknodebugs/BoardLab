@@ -171,6 +171,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw, open }: { /*
   return <><div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-live">
     <i aria-hidden="true" />
     <b>{mate ? `${names(v.list, m)} arbeitet hier mit` : v.at ? `Live bei ${who(m)}` : sole ? open === m.name ? `${who(m)} arbeitet an einer eigenen Kopie von „${m.name}“` : `${who(m)} arbeitet für sich an „${m.name}“` : `${who(m)} arbeitet an „${m.name}“`}</b>
+    {m.round && <span className="tally" title={`Runde ${m.round.n} im Wechsel mit EasyEDA`}><b>Runde {m.round.n}</b>{m.round.n > 1 && <><em className="good">behoben {m.round.fixed}</em><em className={m.round.fresh ? 'bad' : ''}>neu {m.round.fresh}</em></>}<em>offen {m.round.open}</em></span>}
     <span className="what" title={what}>{what}</span>
     {(v.at || mate) && <NoteField key={m.id} m={m} idle={idle} {...(mate ? { doc: v.doc } : {})} />}
     {m.hold ? <button className="primary" onClick={() => hold('')}>Fortsetzen</button> : (v.at || mate) && <>

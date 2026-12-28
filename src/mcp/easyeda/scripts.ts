@@ -244,7 +244,8 @@ if (A.start) {
   const have = await eda.pcb_Drc.getAllDifferentialPairs(), known = new Set((Array.isArray(have) ? have : []).flatMap(p => [p.positiveNet, p.negativeNet]));
   for (const [p, n] of A.start.pairs) if (!known.has(p) && !known.has(n) && !(await eda.pcb_Drc.createDifferentialPair(p + '_' + n, p, n))) throw new Error('Das Paar ' + p + '/' + n + ' ließ sich in EasyEDA nicht anmelden.');
   for (const [p, n] of A.start.drop ?? []) await eda.pcb_Drc.deleteDifferentialPair(p + '_' + n).catch(() => false);
-  const run = () => eda.pcb_Document.startAutoRouting({ optimization: EPCB_AutoRoutingOptimization.COMPLETION, existingPrimitiveMode: EPCB_AutoRoutingExistingPrimitiveMode.KEEP, ...(A.start.ignore.length ? { ignoreNets: A.start.ignore } : {}) });
+  // Die schnelle Stufe kennt ignoreNets nicht, sie nimmt ihre Angaben aus engineConfig
+  const run = () => eda.pcb_Document.startAutoRouting({ optimization: A.start.fast ? EPCB_AutoRoutingOptimization.ULTRA_FAST : EPCB_AutoRoutingOptimization.COMPLETION, existingPrimitiveMode: EPCB_AutoRoutingExistingPrimitiveMode.KEEP, ...(A.start.fast ? { engineConfig: { skipNets: A.start.ignore, grid: { pitch: 2.5 } } } : A.start.ignore.length ? { ignoreNets: A.start.ignore } : {}) });
   // Direkt nach dem Öffnen oder Zeichnen lehnt EasyEDA den ersten Versuch manchmal ab
   let r, err; for (let i = 0; i < 3 && !r?.jobId; i++) { if (i) await pause(1500); try { r = await run(); } catch (e) { err = e; } }
   if (!r?.jobId) throw new Error('Der Autorouter von EasyEDA ist nicht angelaufen' + (err?.message ? ' (' + String(err.message).slice(0, 160) + ')' : '') + '. Vielleicht rechnet in EasyEDA schon einer. Umriss, Teile und Flächen sind gesetzt und gespeichert.');
@@ -256,6 +257,20 @@ if (!s) return { job, state: 'unbekannt' };
 if (busy(s)) return { job, state: 'läuft', progress: s.progress ?? 0 };
 await rebuild(); await eda.pcb_Document.save();
 return { job, state: s.state, ...(s.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };`
+
+/**
+ * Stelle auf der Platine zeigen: hinspringen, heranzoomen, einkreisen. Liest nur und speichert nichts; die Zählung am Ende verrät dem Fenster, ob dort
+ * Ungespeichertes liegt. EasyEDA zeichnet nur, solange sein Fenster zu sehen ist (vorher activate), und malt Marken immer dünn und weiß: darum ein Ring aus mehreren Kreisen
+ */
+export const SHOW = PCB + String.raw`
+const tab = await eda.dmt_EditorControl.openDocument(B.pcb.uuid), x = A.x - ox, y = A.y - oy, r = A.r ?? 80, near = Math.max(r * 3, 300); let how = '';
+await eda.dmt_EditorControl.removeIndicatorMarkers(tab).catch(() => false);
+// zoomToRegion schwenkt in 4.1.128 nur, ohne heranzuzoomen. Der Maßstab von zoomTo hängt vom Fenster ab: einmal messen, dann passend setzen
+const seen = await eda.dmt_EditorControl.zoomTo(x, y, 10, tab).catch(() => false);
+if (seen) { const now = Math.min(Math.abs(seen.right - seen.left), Math.abs(seen.top - seen.bottom)) * 10, k = now / (near * 2); if (now > 0 && (k > 1.3 || k < 0.75)) await eda.dmt_EditorControl.zoomTo(x, y, Math.max(1, Math.min(100, 10 * k)), tab).catch(() => false); }
+try { if (await eda.dmt_EditorControl.generateIndicatorMarkers([0, 1, 2, 3, 4, 5].map(i => ({ type: 'circle', x, y, r: r * (1 + i * 0.02) })), { r: 255, g: 60, b: 60, alpha: 1 }, 4, false, tab)) how = 'kreis'; } catch { /* ältere Fassung: ohne Kreis */ }
+const parts = (await comps()).map(c => g(c, 'Designator'));
+return { how, parts, tracks: (await copper(eda.pcb_PrimitiveLine)).length, vias: (await eda.pcb_PrimitiveVia.getAllPrimitiveId()).length };`
 
 /** Alles speichern und beide Prüfungen von EasyEDA laufen lassen */
 export const CHECK = SCH + String.raw`

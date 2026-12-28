@@ -24,6 +24,11 @@ export interface ProjectLock { host: string; user: string; pid: number; since: n
 /** project, rules: Inhalt der KiCad-Projektdatei und der eigenen Regeln neben der Platine; board: welche Platine, wenn die Datei mehrere enthält */
 export interface OpenedFile { name: string; path?: string; bytes: Uint8Array; project?: string; rules?: string; schematic?: string; board?: string }
 export type SaveResult = boolean | { copy: true } | { reload: OpenedFile }
+/** EasyEDA Pro auf diesem Rechner (src/main/quelle.ts) */
+export interface EasyProject { name: string; path: string }
+export interface EasyStatus { installed: boolean; open: EasyProject[]; recent: EasyProject[]; error?: string }
+/** Antwort nach „In EasyEDA zeigen": was dort gerade auf der Platine liegt, auch Ungespeichertes. Teile: Bezeichner */
+export interface EasyShown { how: string; parts: string[]; tracks: number; vias: number }
 interface Api {
   openBoard(): Promise<OpenedFile | null>
   /** Pfad der geschriebenen Datei, false = abgebrochen */
@@ -43,6 +48,8 @@ interface Api {
   initialBoard?(): Promise<OpenedFile | null>
   pickBoard?(): Promise<OpenedFile | null>
   system?: { open(): Promise<{ path: string; text: string } | null>; save(path: string | null, name: string, text: string, near?: string): Promise<{ path: string } | { changed: true } | null>; allow(path: string): Promise<boolean>; times(paths: string[]): Promise<(number | null)[]> }
+  easy?: { status(): Promise<EasyStatus>; open(path: string): Promise<OpenedFile | null>; pick(): Promise<OpenedFile | null>; front(path: string): Promise<boolean>; show(path: string, at: { x: number; y: number; r?: number; board?: string }): Promise<EasyShown | null> }
+  source?: { stamp(path: string): Promise<string | null>; read(path: string): Promise<{ file: OpenedFile; stamp: string } | null>; rounds(path: string, value?: unknown): Promise<unknown> }
   readBoard?(path: string): Promise<OpenedFile | null>
   openDatasheet?(code: string): Promise<string>
   libraryInfo?(): Promise<LibraryInfo>
@@ -355,6 +362,10 @@ export const onLibraryChange = (cb: () => void): (() => void) => api?.onLibraryC
 export const libraryInfo = async (): Promise<LibraryInfo | null> => (await api?.libraryInfo?.()) ?? null
 export const canChooseLibrary = !!api?.chooseLibrary
 export const chooseLibrary = async (): Promise<LibraryInfo | null> => (await api?.chooseLibrary?.()) ?? null
+
+/** EasyEDA Pro und Platinen, die ein anderes Programm speichert (nur Desktop, quelle.ts) */
+export const easyApi = api?.easy ?? null
+export const sourceApi = api?.source ?? null
 
 /** Update von GitHub (nur in der Desktop-Anwendung). */
 export const updateApi: UpdateApi | null = api?.update ?? null

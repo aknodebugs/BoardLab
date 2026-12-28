@@ -30,6 +30,7 @@ import { BOARD_EXTENSIONS } from '../core/importBoard'
 import { FileStates, type Known } from './fileState'
 import { writeShared } from '../net/heim'
 import { LOCK_REFRESH, acquireLock, foreignLock, refreshLock, releaseLock, releaseLockSync, type LockInfo, type LockOwner } from './lock'
+import { registerSource } from './quelle'
 import { registerSystemFiles } from './systemFiles'
 import { fileContent, fileKey, knownMate, rememberMate } from './userFiles'
 import { readNearModel } from './nearModels'
@@ -188,6 +189,7 @@ ipcMain.handle('board:pick', async () => {
 })
 ipcMain.handle('board:read', async (_e, path: unknown) => knownMate(settingsFile, path) && existsSync(path) ? readBoardFile(path) : null)
 registerSystemFiles({ openDialog, saveDialog, settingsFile, isBoardName, opened: p => openedBoards.has(fileKey(p)) || knownProject(p) })
+registerSource({ openDialog, settingsFile, here, open: async p => { const b = await readBoard(p); openedBoards.add(fileKey(p)); return b }, opened: p => openedBoards.has(fileKey(p)) })
 ipcMain.handle('board:again', async (_e, path: unknown) => typeof path === 'string' && openedBoards.has(fileKey(path)) && await fileStates.stale(path) ? readBoard(path) : null)
 ipcMain.handle('board:initial', async () => {
   if (!initialFile) return null

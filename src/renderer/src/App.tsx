@@ -32,6 +32,11 @@ import { UpdateChip, UpdateDialog } from './updateDialog'
 import { OFF_TEXT, setOffline, useOffline } from './offline'
 import { later, loadRest } from './later'
 import { ClaudeDialog } from './claudeDialog'
+import { isEasy, lastBoardOf, useSource, type SourceRun } from './quelle'
+import { EasyTile, SourceStrip } from './quelleView'
+import { easyApi, readBoardPath, sourceApi } from './platform'
+import { findBoards } from './importJob'
+import type { ChecksInput } from './checksData'
 import { openChecksTab, type ChecksTab } from './checksPanel'
 import { MODE_KEY, MODES, startMode, stepShown, type Mode } from './modes'
 import type { MarkId } from './statusJob'
@@ -504,8 +509,10 @@ export function App() {
   /** Frage „Speichern / Nicht speichern / Abbrechen", bevor das offene Projekt einem anderen weicht (verlassen.ts) */
   const [asked, setAsked] = useState<{ name: string; trouble: Trouble; way: Way; say: (a: Answer) => void } | null>(null)
   askedRef.current = asked
+  const sourceBegin = useRef<SourceRun['begin']>(async () => undefined)
   const saveRef = useRef<() => Promise<boolean>>(async () => false), goBackRef = useRef<() => void>(() => undefined)
   const load = useCallback(async (f: OpenedFile, base?: string | null, way: Way = 'oeffnen') => {
+    const seen = f.path && sourceApi && !/\.boardlab$/i.test(f.path) ? sourceApi.stamp(f.path) : null; let picked = f.board
     const n = ++openSeq.current, mine = () => openSeq.current === n, step = (s: 'lesen' | 'bauen') => setLoading({ name: f.name, size: f.bytes.length, step: s })
     closeChoice(); setError('')
     try {
@@ -516,7 +523,7 @@ export function App() {
         setLoading(null)
         const board = await askBoard(f, r.choice)
         if (board === null || !mine()) return
-        step('lesen'); r = await readImport({ ...f, board })
+        picked = board; step('lesen'); r = await readImport({ ...f, board })
       }
       if (!mine() || !('board' in r)) return
       // Der Aufbau der Ansicht läuft im Fenster selbst: Die Anzeige muss vorher stehen
@@ -530,7 +537,7 @@ export function App() {
         if (!mine()) return
         if (now) { step('lesen'); r = await readImport({ ...f, bytes: now.bytes }); if (!mine() || !('board' in r)) return; await painted() } else if (leaving.ready()) break
       }
-      show(left, r.board, undefined, f.path, base); await painted()
+      show(left, r.board, undefined, f.path, base); void sourceBegin.current(f.path, picked, r.board, seen); await painted()
       const big = importNotes(r.board.warnings).filter(x => x.level === 'wichtig').length
       notifyRef.current(`„${r.board.name}“ geöffnet${big ? ` – ${big === 1 ? 'ein wichtiger Hinweis' : `${big} wichtige Hinweise`} zum Import im Schritt „Ansicht“` : ''}`, big ? 'info' : 'ok')
     } catch (e) { if (mine() && !(e instanceof ImportStopped)) setError((e as Error).message) } finally { if (mine()) setLoading(null) }
@@ -1707,6 +1714,18 @@ export function App() {
   const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState(false)
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
+  // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
+  const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
+  const source = useSource({
+    board, preview, doc: () => docSeq.current, hold: () => !!askedRef.current || !!claudeShown.current || !!claude.at || !!claude.mate || !!tour || !!stand.current, notify, checks: async b => { await painted(); const c = checksOf.current; return { ...c, board: b } }, score: verdict.busy || verdict.failed ? null : verdict.data?.score ?? null,
+    take: (from, next) => {
+      const was = sameState(from, clean); dropResults(); setPast(p => [...p.slice(-199), from]); setFuture([]); setSelected(null); showBoard('gleich', next)
+      // Ist hier nichts selbst geändert und keine Projektdatei offen, gibt es auch nichts zu sichern: Der Stand liegt in der fremden Datei
+      if (was && !filePathRef.current) setClean(next)
+    }
+  })
+  sourceBegin.current = source.begin
+  const sourceShown = !!source.src && !claude.at && !claude.offer && !claude.ask?.ask.held && !claude.mate && !(endShown && !claude.ask) && !weakShown
   useEffect(() => {
     const v = verdict.data; if (!v || counts?.failed) return
     // Während neu gerechnet wird, zeigt der Schritt kein altes Grün
@@ -1765,6 +1784,12 @@ export function App() {
     e.preventDefault(); setDrag(false)
     const files = [...e.dataTransfer.files]
     try { const r = await droppedFiles(files); if (r) await load(r.file, r.base, 'ziehen') } catch (x) { setError(ipcMessage(x)) }
+  }
+  /** EasyEDA-Projekt prüfen: Bei mehreren Platinen gilt die vom letzten Mal */
+  const openEasy = async (f: OpenedFile) => {
+    const last = f.path ? await lastBoardOf(f.path) : undefined; let known = false
+    if (last !== undefined) try { const r = await findBoards(f); known = r.length > 1 && r.some(x => x.id === last) } catch { /* den Fehler meldet das Öffnen */ }
+    await load(known ? { ...f, board: last } : f); setTab('checks'); openChecksTab('befunde')
   }
   const open = async () => { try { const r = await openBoardFile(); if (r) await load(r) } catch (x) { setError(ipcMessage(x)) } }
   const [demoOpen, setDemoOpen] = useState(false)
@@ -1889,7 +1914,7 @@ export function App() {
   const switchOff = (v: boolean) => setOffline(v).then(() => notify(v ? `${OFF_TEXT}. Schon Geladenes bleibt nutzbar.` : 'Online-Abfragen sind eingeschaltet', 'info'), e => setError((e as Error).message))
   const keptCount = shelved.length + earlier.length + (backup ? 1 : 0) + (parked ? 1 : 0)
   return (
-    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || claude.ask?.ask.held || claude.mate || endShown && !claude.ask || weakShown ? ' claudelive' : '') + (stagesOf && !stagesOf.away && stageNow(stagesOf) ? ' claudestages' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
+    <div className={'app' + (board && !preview ? ' hashead' : '') + (claude.at || claude.offer || claude.ask?.ask.held || claude.mate || endShown && !claude.ask || weakShown || sourceShown ? ' claudelive' : '') + (stagesOf && !stagesOf.away && stageNow(stagesOf) ? ' claudestages' : '') + (narrow ? ' narrow' : '') + (asideOpen ? '' : ' noaside')} onDragOver={e => { e.preventDefault(); setDrag(true) }} onDragLeave={() => setDrag(false)} onDrop={onDrop}>
       <header>
         <div className="brand"><span className="logo" /><span className="brandname">BoardLab</span></div>
         <button onClick={open} title="Projekt oder Platine öffnen (KiCad, Altium, EAGLE, Fusion, EasyEDA, PADS, P-CAD, BoardLab)"><Icon name="open" /><span className="lbl">Öffnen…</span></button>
@@ -1934,6 +1959,7 @@ export function App() {
 
       <div className="work">
       <ClaudeStrip v={claude} open={board && !preview ? named?.name ?? '' : ''} raw={!!peek} onFollow={id => void followClaude(id)} end={endShown} onEnd={() => setClaudeEnd(null)} onSave={saveNow} />
+      {sourceShown && <SourceStrip run={source} onHelp={() => setHelp('easyeda-hand')} onError={setError} onOther={() => { const p = source.src?.path; if (p) void (easyApi && isEasy(p) ? easyApi.open(p) : readBoardPath(p)).then(f => f && load(f), e => setError(ipcMessage(e))) }} />}
       {weakShown && <WeakLink broken={weakLink.broken} onOpen={() => setClaudeOpen(true)} onLater={weakLink.later} />}
       {board && !preview && <HeadBar key={proj} board={board} card={card} setCard={setCard} counts={counts} states={approvals} findings={stepFindings} electrics={electrics} at={tab === 'checks' ? checksAt : ''}
         onNote={b => editBoard(b, { view: true })} goChecks={a => goChecks('befunde', a)} goElectric={() => goChecks('elektrik')} back={fromCheck && (tab === 'layout' || tab === 'schematic') ? () => setTab('checks') : undefined} />}
@@ -1947,6 +1973,7 @@ export function App() {
                 <p>Datei hierher ziehen oder öffnen. Die Platine wird bestückt in 3D dargestellt, auf Fertigbarkeit geprüft und thermisch simuliert – bevor du bestellst.</p>
                 {keptWork}
                 {work.ask && <div className="modeask" role="group" aria-label="Arbeitsmodus wählen"><b>Womit willst du anfangen?</b>{MODES.map(m => <button key={m.id} onClick={() => setMode(m.id)}><b>{m.label}</b><small>{m.about}</small></button>)}<small>Lässt sich links oben jederzeit umstellen.</small></div>}
+                <EasyTile onOpen={f => void openEasy(f)} onHelp={() => setHelp('easyeda')} onError={setError} />
                 <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={() => setDemoOpen(true)}>Beispielplatinen laden</button><button data-help="claude-connect" title="BoardLab aus Claude, Antigravity oder einem anderen Programm mit MCP heraus benutzen" onClick={() => setClaudeOpen(true)}>KI verbinden (MCP) …</button></div>
                 {chatApi && <div className="wish">
                   <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer mit ESP32-C3 für einen 12-V-LED-Streifen bis 3 A“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); buildWish() } }} />
@@ -2071,7 +2098,7 @@ export function App() {
                 { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
               ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
-            {tab === 'checks' && <ChecksPanel onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} counts={counts} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus} onVolts={b => editBoard(b)} goFlow={() => setTab('flow')} onAt={setChecksAt} onShow={f => { setFromCheck(true); if ((f as { sch?: boolean }).sch) { setTab('schematic'); if (f.refs?.[0]) setProbe(f.refs[0]); return } setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <ChecksPanel source={source.src ? source : undefined} onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} counts={counts} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus} onVolts={b => editBoard(b)} goFlow={() => setTab('flow')} onAt={setChecksAt} onShow={f => { setFromCheck(true); if ((f as { sch?: boolean }).sch) { setTab('schematic'); if (f.refs?.[0]) setProbe(f.refs[0]); return } setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
             {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}</div>}
@@ -2083,7 +2110,7 @@ export function App() {
       </div>
       {/* Zwei Geschwister mit gleichem key hält React nach dem Wechsel für dasselbe: Ein Editor bliebe mit dem alten Projekt stehen */}
       {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={`pcb|${board.name}|${proj}`} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)}
+        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)} diff={source.picture ? source.diff : null} onDiffOff={() => source.setPicture(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
       {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={`sch|${board.name}|${proj}`} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
