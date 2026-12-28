@@ -10,6 +10,8 @@ import { replaceFile } from '../net/heim'
 /** v null = gelöscht. Der Vermerk bleibt eine Weile, damit der Eintrag nicht aus dem Browser-Speicher eines Fensters zurückkommt */
 interface Item { k: string; v: string | null; t: number }
 const KEY = /^boardlab:[^\u0000-\u001f]{1,300}$/, VALUE_MAX = 5e6, GONE_MAX = 90 * 24 * 3600e3
+/** So viele Vermerke über Gelöschtes bleiben, die jüngsten. Richtwert: Gelesen wird alles vor dem ersten Bild, 5000 kosteten über 2 s */
+const GONE_KEEP = 300
 export class Gemerkt {
   private readonly due = new Map<string, string | null>(); private timer: NodeJS.Timeout | null = null
   constructor(private readonly dir: string, private readonly wait = 250) {}
@@ -17,9 +19,14 @@ export class Gemerkt {
   private read(file: string): Item | null { try { const x = JSON.parse(readFileSync(file, 'utf8')) as Item; return x && typeof x.k === 'string' && KEY.test(x.k) && (x.v === null || typeof x.v === 'string') && Number.isFinite(x.t) ? x : null } catch { return null } }
   /** Alle Einträge; null = gelöscht */
   all(now = Date.now()): Record<string, string | null> {
-    const out: Record<string, string | null> = {}
+    const out: Record<string, string | null> = {}, gone: { f: string; x: Item }[] = []
     let names: string[] = []; try { names = readdirSync(this.dir) } catch { /* noch nichts gemerkt */ }
-    for (const n of names) { if (!/^[0-9a-f]{24}\.json$/.test(n)) continue; const f = join(this.dir, n), x = this.read(f); if (!x) continue; if (x.v === null && now - x.t > GONE_MAX) { try { rmSync(f, { force: true }) } catch { /* nächstes Mal */ } continue } out[x.k] = x.v }
+    for (const n of names) { if (!/^[0-9a-f]{24}\.json$/.test(n)) continue; const f = join(this.dir, n), x = this.read(f); if (!x) continue; if (x.v === null) gone.push({ f, x }); else out[x.k] = x.v }
+    gone.sort((a, b) => b.x.t - a.x.t).forEach(({ f, x }, i) => {
+      if (i < GONE_KEEP && now - x.t <= GONE_MAX) { out[x.k] = null; return }
+      // noch einmal nachsehen: Ein anderes Fenster kann den Eintrag gerade neu geschrieben haben
+      try { const y = this.read(f); if (y?.v === null) rmSync(f, { force: true }); else if (y) out[y.k] = y.v } catch { /* nächstes Mal */ }
+    })
     for (const [k, v] of this.due) out[k] = v
     return out
   }

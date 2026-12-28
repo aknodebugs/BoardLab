@@ -1,5 +1,6 @@
 // Gemerktes der Oberfläche in zwei Fenstern: Beide sind eigene Programme, der Browser-Speicher gehört nur dem ersten.  Start: npx tsx tests/gemerkt.ts
-import { mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { createHash } from 'node:crypto'
+import { mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Gemerkt } from '../src/main/gemerkt'
@@ -23,5 +24,13 @@ try {
   for (const n of readdirSync(dir)) if (/^[0-9a-f]/.test(n)) { writeFileSync(join(dir, n), '{"k":"boa'); break }
   ok(Object.keys(g3.all()).length >= 2, 'eine halbe Datei stört die anderen nicht')
   ok(!('boardlab:weg' in g3.all(Date.now() + 100 * 24 * 3600e3)), 'der Vermerk über Gelöschtes verfällt')
+  {
+    const d2 = join(dir, 'viele'), g = new Gemerkt(d2, 5), t = Date.now(); mkdirSync(d2)
+    const lay = (k: string, v: string | null, at: number) => writeFileSync(join(d2, createHash('sha1').update(k).digest('hex').slice(0, 24) + '.json'), JSON.stringify({ k, v, t: at }))
+    for (let i = 0; i < 350; i++) lay('boardlab:weg' + i, null, t - 1000 + i)
+    for (let i = 0; i < 3; i++) lay('boardlab:da' + i, 'x', t - 9e9)
+    const a = g.all(), n = readdirSync(d2).length, b = g.all()
+    ok(n === 303 && readdirSync(d2).length === 303 && !('boardlab:weg49' in a) && a['boardlab:weg50'] === null && [0, 1, 2].every(i => a['boardlab:da' + i] === 'x') && JSON.stringify(a) === JSON.stringify(b), `nur die jüngsten Vermerke bleiben, Einträge alle (${n} Dateien)`)
+  }
 } finally { rmSync(dir, { recursive: true, force: true }) }
 console.log(failed ? `${failed} FEHLER` : 'Alle Prüfungen bestanden'); process.exit(failed ? 1 : 0)
