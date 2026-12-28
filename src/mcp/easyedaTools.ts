@@ -3,13 +3,14 @@
 // Eigene Anordnung und Leiterbahnen gibt es nur zurück (easyeda_push), wenn der Nutzer das ausdrücklich will.
 // Die Werkzeuge stecken im BoardLab-Server, damit der Ablauf in jedem Programm gleich geht, das BoardLab kennt.
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
 import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, carryOver, keepOwn, looseTerminals, mil, movedParts, otherChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
 import { pruneLoose } from '../core/edit/route/tidy'
 import { pairKind } from '../core/edit/pairKinds'
-import { badNets, closeGaps, copperChange, easeCopper, editCopper, joinPlanes, noteForEasy, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
+import { badNets, closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
 import { askStock, OFF_NOTE, stockOff, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
@@ -253,9 +254,9 @@ class Wechsel {
     return this.at(async (e, id, m) => {
       const t0 = Date.now() - spent, args = { board: m.board }, lost = () => { m.job = undefined; this.remember() }
       const read = async () => { await settled(m.path); return loadBoardFile(m.path, m.board) }
-      const st = await e.invoke<BoardState>(id, STATE, { ...args, save: !m.job })
+      const st = await e.invoke<BoardState>(id, STATE, { ...args, save: !m.job }), quiet = planeLayer(loadBoardFile(m.path, m.board))
       type Run = { job: string; state: string; progress?: number; error?: string }
-      const left = () => Math.max(1000, BUDGET - (Date.now() - t0)), begin = async (ignore: string[], pairs: string[][], drop: string[][], fast = false): Promise<Run> => e.invoke(id, ROUTE, { ...args, start: { ignore, pairs, drop, ...(fast ? { fast } : {}) }, wait: Math.min(PEEK, left()) }, 120_000)
+      const left = () => Math.max(1000, BUDGET - (Date.now() - t0)), begin = async (ignore: string[], pairs: string[][], drop: string[][], fast = false): Promise<Run> => e.invoke(id, ROUTE, { ...args, start: { ignore, pairs, drop, ...(fast ? { fast, ...(quiet && st.inner[quiet.index] ? { plane: { layer: st.inner[quiet.index], net: quiet.net } } : {}) } : {}) }, wait: Math.min(PEEK, left()) }, 120_000)
       // In Stücken warten, damit die Leiste im BoardLab-Fenster den Fortschritt zeigt. Antwortet EasyEDA schneller als bestellt, nicht im Kreis fragen
       const follow = async () => { for (;;) { if (r.state !== 'läuft') return; this.s.step?.(`EasyEDA verlegt, ${Math.round(r.progress ?? 0)} %`); if (left() < 2000) return; const t = Date.now(), wait = Math.min(PEEK, left()); r = await e.invoke(id, ROUTE, { ...args, job: r.job, wait }, 120_000); if (r.state === 'läuft' && Date.now() - t < wait / 2) return } }
       let saved: string | undefined, r: Run
@@ -307,7 +308,8 @@ class Wechsel {
       }
       const job = m.job!; lost()
       const flat = new Set(job.planes.map(n => b.nets.indexOf(n))); await step(pruneLoose(b, new Set(b.nets.map((_, i) => i).filter(i => i > 0 && !flat.has(i)))))
-      if (job.planes.length && runDrc(b).airwires.length) { await step(joinPlanes(b, this.s.routing(b))); await step(closeGaps(b, runDrc(b).airwires)) }
+      if (job.planes.length && runDrc(b).airwires.length) { await step(joinPlanes(b, this.s.routing(b))); await step(padVias(b, runDrc(b).airwires)); await step(closeGaps(b, runDrc(b).airwires)) }
+      await step(dropSnaps(b))
       let tight: string[] = []; if (job.widths) { const w = widenTracks(b, job.widths); tight = w.tight; await step(w.board) }
       await step(easeCopper(b))
       const d = runDrc(b), open = [...new Set(d.airwires.map(x => b.nets[x.net]))]
@@ -335,12 +337,27 @@ class Wechsel {
   /** In BoardLab geändert, aber noch nicht in EasyEDA? */
   private unsent(m: Memo): string[] { const p = this.pulled, b = this.s.board; return !p || !b || b === p.shown || !this.own(m.path) ? [] : allChanges(b, p.shown) }
 
+  /**
+   * EasyEDA 4.1.128 meldet nach dem Verlegen im laufenden Fenster manchmal offene Verbindungen, die es nicht gibt; frisch geöffnet ist derselbe Stand fehlerfrei.
+   * Sieht BoardLab ein so gemeldetes Netz als verbunden, prüft EasyEDA eine Kopie der gespeicherten Dateien unsichtbar nach. Weg fällt nur, was es dort selbst nicht mehr meldet
+   */
+  private async ghosts(e: Easy, m: Memo, b: Board, drc: EasyDrc[]): Promise<Set<EasyDrc>> {
+    const netOf = (d: EasyDrc) => /connect/i.test(d.rule) ? /\(([^()]*)\)/.exec(d.a || d.b || '')?.[1] ?? '' : '', open = new Set(runDrc(b).airwires.map(w => b.nets[w.net])), odd = drc.filter(d => { const n = netOf(d); return n && !open.has(n) }); if (!odd.length) return new Set()
+    this.s.step?.('EasyEDA prüft eine frische Kopie nach')
+    const tmp = mkdtempSync(join(tmpdir(), 'boardlab-pruefung-')), dir = join(tmp, basename(dirname(m.path))); let id = ''
+    try {
+      cpSync(dirname(m.path), dir, { recursive: true }); id = (await e.call<{ sessionId: string }>('open', { path: join(dir, basename(m.path)), headless: true }, 90_000)).sessionId
+      const again = (await e.invoke<{ drc: EasyDrc[] | null; drcTotal?: number }>(id, CHECK, { board: m.board }, 90_000)); if (!again.drc || (again.drcTotal ?? 0) > again.drc.length) return new Set()
+      const real = new Set(again.drc.map(netOf)); return new Set(odd.filter(d => !real.has(netOf(d))))
+    } catch { return new Set() } finally { if (id) await e.call('session.close', { session: id, destroy: true }).catch(() => undefined); try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { /* EasyEDA hält die Kopie noch: Windows räumt den Temp-Ordner auf */ } }
+  }
+
   async check(a: { limit?: number; discard?: boolean; boards?: number; model?: string }) {
     const m = this.need(), lim = a.limit ?? 12, own = this.unsent(m)
     if (own.length && !a.discard) throw new Error(`In BoardLab gibt es Änderungen, die noch nicht in EasyEDA sind: ${own.slice(0, 5).join('; ')}${own.length > 5 ? ' …' : ''}. ${this.free ? 'Zuerst easyeda_push (Lage, Kupfer und neue Flächen), oder' : 'Gewollte Änderungen mit easyeda_board und easyeda_schematic in EasyEDA anlegen, dann'} mit discard true verwerfen.`)
     return this.at(async (e, id) => {
       const r = await e.invoke<{ erc: EasyErc[] | null; drc: EasyDrc[] | null; drcTotal?: number; notes: string[] }>(id, CHECK, { board: m.board }, 150_000)
-      const b = this.load(m, await settled(m.path))
+      const b = this.load(m, await settled(m.path)), ghosts = await this.ghosts(e, m, b, r.drc ?? []); if (ghosts.size) { const was = r.drc!.length; r.drc = r.drc!.filter(d => !ghosts.has(d)); r.drcTotal = (r.drcTotal ?? was) - (was - r.drc.length) }
       const points: Point[] = [
         ...boardPoints(b),
         ...ercPoints(r.erc ?? []), ...drcPoints(r.drc ?? []).map(p => p.at ? { ...p, at: spot(p.at) } : p)

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board, Footprint, Vec2 } from '@core/model'
 import { boardDiff, diffCount, type BoardDiff } from '@core/easyeda/bild'
-import { allChanges, carryOver, compareRounds, sameBoard, toEasy, type Point, type Round } from '@core/easyeda/wechsel'
+import { allChanges, carryOver, compareRounds, cutOff, sameBoard, toEasy, type Point, type Round } from '@core/easyeda/wechsel'
 import type { ChecksInput } from './checksData'
 import { errText } from './asyncGuard'
 import { runHeavy } from './heavyJob'
@@ -84,6 +84,7 @@ export function useSource(u: Use) {
       if (!('board' in x)) { patch({ stamp: got.stamp, trouble: 'In der Datei liegen jetzt mehrere Platinen. Bitte neu öffnen und eine auswählen.' }); return }
       const cur = now.current.board!, s = ref.current!.src, own = allChanges(cur, s.shown).length > 0
       if (!sameBoard(s.base, x.board)) { patch({ stamp: got.stamp, trouble: 'In der Datei steht jetzt eine andere Platine. Bitte neu öffnen.' }); return }
+      if (cutOff(x.board) && !cutOff(s.base)) { patch({ trouble: `Die Datei ist unvollständig, vermutlich wird sie gerade geschrieben. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return }
       const same = !allChanges(s.base, x.board).length
       if (same && !own) { patch({ stamp: got.stamp, at: Date.now(), trouble: '', waits: false, unsaved: false, base: x.board }); return }
       if (own && ask) { patch({ waits: !same || s.waits, trouble: '' }); if (same) patch({ stamp: got.stamp }); return }

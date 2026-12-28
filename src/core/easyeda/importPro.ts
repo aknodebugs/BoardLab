@@ -501,7 +501,8 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
       const a = P(d.startX, d.startY), b = P(d.endX, d.endY), w = Math.max(mm(d.width), 0.01)
       const pts = o.type === 'ARC' ? [a, ...arcTo(a, b, num(d.arcAngle ?? d.angle))] : [a, b], m = pts.length > 2 ? pts[Math.floor(pts.length / 2)] : null
       if (planes.has(lay)) continue // Trennlinie der Versorgungsebene: dort ist gerade kein Kupfer
-      if (isCu(lay)) tracks.push({ layer: lay, a, b, ...(m ? { m } : {}), w, net: net(d.netName) })
+      // Krümel bis 0,1 mil lässt der Autorouter in der Datei liegen; EasyEDA selbst verwirft sie beim Laden (gemessen an 4.1.128)
+      if (isCu(lay)) { if (m || Math.hypot(num(d.endX) - num(d.startX), num(d.endY) - num(d.startY)) > 0.1 + 1e-6) tracks.push({ layer: lay, a, b, ...(m ? { m } : {}), w, net: net(d.netName) }) }
       else if (lay && lay !== '*') { const g: Shape = m ? { t: 'arc', a, m, b, w } : { t: 'line', a, b, w }; if (lay === 'Edge.Cuts') edge.push(g); else graphics.push({ layer: lay, shape: g }) }
     } else if (o.type === 'VIA') {
       const dia = mm(d.viaDiameter), type = str(d.viaType)

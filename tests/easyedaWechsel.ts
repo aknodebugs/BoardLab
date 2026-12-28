@@ -143,10 +143,10 @@ async function main() {
 const say = (id, o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(o) }] } }) + '\\n')
 rl.on('line', l => { const m = JSON.parse(l); if (m.method === 'initialize') return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'x', version: '1' } } }) + '\\n'); if (m.id === undefined) return
   const { path, input } = m.params.arguments, A = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, 'utf8'))
-  if (path === 'activate') return say(m.id, { ok: true, data: { status: 'activated' } }); if (path === 'session.list') return say(m.id, { ok: true, data: A.sessions }); if (path === 'open') { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ open: input }) + '\\n'); return say(m.id, { ok: true, data: { sessionId: 's1' } }) }
+  if (path === 'activate') return say(m.id, { ok: true, data: { status: 'activated' } }); if (path === 'session.list') return say(m.id, { ok: true, data: A.sessions }); if (path === 'open') { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ open: input }) + '\\n'); return say(m.id, { ok: true, data: { sessionId: /boardlab-pruefung-/.test(input.path || '') ? 'kopie' : 's1' } }) }
   const k = Object.keys(A.code).find(k => input.code.includes(k)); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ k, args: input.args }) + '\\n')
   if (A.write && A.write[k]) for (const [f, t] of Object.entries(A.write[k])) fs.writeFileSync(f, t)
-  if (!k) return say(m.id, { ok: false, error: { code: 'X', message: 'unbekannter Code' } }); say(m.id, { ok: true, data: A.code[k] }) })
+  if (!k) return say(m.id, { ok: false, error: { code: 'X', message: 'unbekannter Code' } }); say(m.id, { ok: true, data: input.session === 'kopie' && A.kopie ? A.kopie : A.code[k] }) })
 rl.on('close', () => process.exit(0))`)
     process.env.BOARDLAB_EASYEDA = fake; process.env.BOARDLAB_HOME = join(tmp, 'heim')
     const { registerEasyTools } = await import('../src/mcp/easyedaTools'), { Session } = await import('../src/mcp/session'), { findEasy, Easy, installedDirs, localDrives, hitKeys, regText, HOW } = await import('../src/mcp/easyeda/link')
@@ -217,6 +217,16 @@ rl.on('close', () => process.exit(0))`)
     }
     const k2 = await run('easyeda_check', { discard: true }); ok(k2.r.round === 2 && 'fixed' in k2.r && 'still_open' in k2.r, 'zweite Runde nennt behoben, neu und offen')
     set({ code: { [CHECKK]: { erc: null, drc: null, notes: ['x'] } } }); const k3 = await run('easyeda_check'); ok(k3.r.final === false && (k3.r.not_checked as unknown as string[]).length === 3, 'nicht Geprüftes steht da und zählt nicht als fertig')
+    {
+      // EasyEDA meldet Verbindungen als offen, die BoardLab sieht: Eine frische Kopie entscheidet. Netz A ist auf der Musterplatine wirklich offen
+      const d = (net: string) => ({ type: 'Track', rule: 'Connection Error', a: `Track (${net}): e1`, b: '', x: 70, y: -50 }), first = { erc: [], drc: [d('A'), d('B')], drcTotal: 2, notes: [] }, open = (r: object) => JSON.stringify(r).match(/Verbindung offen: Leiterbahn \((A|B)\)/g)?.sort().join() ?? ''
+      const old = readFileSync(pcb); writeFileSync(pcb, pcbText(1000, [line('l1', 'B', 1, [540, -500, 960, -500])]))
+      writeFileSync(log, ''); set({ kopie: { erc: [], drc: [d('A')], drcTotal: 1, notes: [] }, code: { [CHECKK]: first } }); const g = await run('easyeda_check', { limit: 60 }), copy = calls().find(c => /boardlab-pruefung-/.test(String((c.open as { path?: string } | undefined)?.path)))?.open as { path: string; headless: boolean } | undefined
+      ok(/\(A\)/.test(open({ ...g.r, fixed: [] })) && !/\(B\)/.test(open({ ...g.r, fixed: [] })), 'Fehlalarm von EasyEDA fällt weg, die wirklich offene Verbindung bleibt')
+      ok(!!copy && copy.headless === true && !existsSync(copy.path), 'nachgeprüft wird unsichtbar an einer Kopie, die danach weg ist')
+      set({ kopie: { erc: [], drc: null, drcTotal: 0, notes: ['x'] }, code: { [CHECKK]: first } }); const h = await run('easyeda_check', { limit: 60 }); ok(/\(B\)/.test(open({ ...h.r, fixed: [] })), 'geht die Nachprüfung nicht, bleibt die Meldung stehen')
+      writeFileSync(pcb, old); set()
+    }
     ok(/Vieleck|points|Fläche/.test((await run('easyeda_board', { outline: {} })).e) && /mindestens eine Angabe/.test((await run('easyeda_board')).e), 'Platine: fehlende Angaben werden genannt')
     {
       // Texte: Auch nach einem Neustart weiß der Server, welche von ihm sind; sonst blieben die alten neben den neuen stehen

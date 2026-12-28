@@ -3,7 +3,7 @@
 const HEAD = String.raw`
 const A = __CLI__.args ?? {}, g = (o, k) => o['getState_' + k]?.();
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const show = async (u, what) => { const t = await eda.dmt_EditorControl.openDocument(u); if (!t) throw new Error(what + ' ließ sich in EasyEDA nicht öffnen.'); if (!(await eda.dmt_EditorControl.waitForDocumentReady(t, 20000).catch(() => false))) throw new Error(what + ' wird in EasyEDA nicht fertig geladen. Das Projekt dort schließen, neu öffnen und noch einmal versuchen. Hilft das nicht, EasyEDA neu starten.'); await eda.dmt_EditorControl.activateDocument(t); return t; };
+const show = async (u, what) => { const t = await eda.dmt_EditorControl.openDocument(u); if (!t) throw new Error(what + ' ließ sich in EasyEDA nicht öffnen.'); if (!(await eda.dmt_EditorControl.waitForDocumentReady(t, 20000).catch(() => false))) throw new Error(what + ' wird in EasyEDA nicht fertig geladen. EasyEDA einmal ganz beenden, neu starten und das Projekt wieder öffnen. An der Datei liegt es meist nicht: Eine Kopie des Projektordners geht dann oft sofort auf.'); await eda.dmt_EditorControl.activateDocument(t); return t; };
 // Gleich nach dem Öffnen meldet der Editor sofort „nicht bereit", statt zu warten
 let ready = false; for (const t0 = Date.now(); !ready && Date.now() - t0 < 25000;) { ready = await eda.dmt_Project.waitForReady(undefined, 5000).catch(() => false); if (!ready) await pause(400); }
 if (!ready) throw new Error('Das Projekt ist in EasyEDA noch nicht fertig geladen. Gleich noch einmal versuchen.');
@@ -245,7 +245,7 @@ if (A.start) {
   for (const [p, n] of A.start.pairs) if (!known.has(p) && !known.has(n) && !(await eda.pcb_Drc.createDifferentialPair(p + '_' + n, p, n))) throw new Error('Das Paar ' + p + '/' + n + ' ließ sich in EasyEDA nicht anmelden.');
   for (const [p, n] of A.start.drop ?? []) await eda.pcb_Drc.deleteDifferentialPair(p + '_' + n).catch(() => false);
   // Die schnelle Stufe kennt ignoreNets nicht, sie nimmt ihre Angaben aus engineConfig
-  const run = () => eda.pcb_Document.startAutoRouting({ optimization: A.start.fast ? EPCB_AutoRoutingOptimization.ULTRA_FAST : EPCB_AutoRoutingOptimization.COMPLETION, existingPrimitiveMode: EPCB_AutoRoutingExistingPrimitiveMode.KEEP, ...(A.start.fast ? { engineConfig: { skipNets: A.start.ignore, grid: { pitch: 2.5 } } } : A.start.ignore.length ? { ignoreNets: A.start.ignore } : {}) });
+  const run = () => eda.pcb_Document.startAutoRouting({ optimization: A.start.fast ? EPCB_AutoRoutingOptimization.ULTRA_FAST : EPCB_AutoRoutingOptimization.COMPLETION, existingPrimitiveMode: EPCB_AutoRoutingExistingPrimitiveMode.KEEP, ...(A.start.fast ? { engineConfig: { skipNets: A.start.ignore, grid: { pitch: 2.5 }, ...(A.start.plane ? { layers: [{ id: A.start.plane.layer, use: 'plane', nets: [A.start.plane.net] }] } : {}) } } : A.start.ignore.length ? { ignoreNets: A.start.ignore } : {}) });
   // Direkt nach dem Öffnen oder Zeichnen lehnt EasyEDA den ersten Versuch manchmal ab
   let r, err; for (let i = 0; i < 3 && !r?.jobId; i++) { if (i) await pause(1500); try { r = await run(); } catch (e) { err = e; } }
   if (!r?.jobId) throw new Error('Der Autorouter von EasyEDA ist nicht angelaufen' + (err?.message ? ' (' + String(err.message).slice(0, 160) + ')' : '') + '. Vielleicht rechnet in EasyEDA schon einer. Umriss, Teile und Flächen sind gesetzt und gespeichert.');
@@ -270,7 +270,9 @@ const seen = await eda.dmt_EditorControl.zoomTo(x, y, 10, tab).catch(() => false
 if (seen) { const now = Math.min(Math.abs(seen.right - seen.left), Math.abs(seen.top - seen.bottom)) * 10, k = now / (near * 2); if (now > 0 && (k > 1.3 || k < 0.75)) await eda.dmt_EditorControl.zoomTo(x, y, Math.max(1, Math.min(100, 10 * k)), tab).catch(() => false); }
 try { if (await eda.dmt_EditorControl.generateIndicatorMarkers([0, 1, 2, 3, 4, 5].map(i => ({ type: 'circle', x, y, r: r * (1 + i * 0.02) })), { r: 255, g: 60, b: 60, alpha: 1 }, 4, false, tab)) how = 'kreis'; } catch { /* ältere Fassung: ohne Kreis */ }
 const parts = (await comps()).map(c => g(c, 'Designator'));
-return { how, parts, tracks: (await copper(eda.pcb_PrimitiveLine)).length, vias: (await eda.pcb_PrimitiveVia.getAllPrimitiveId()).length };`
+// Krümel bis 0,1 mil zählt BoardLab nicht mit
+const real = (await copper(eda.pcb_PrimitiveLine)).filter(t => Math.hypot(g(t, 'EndX') - g(t, 'StartX'), g(t, 'EndY') - g(t, 'StartY')) > 0.1 + 1e-6);
+return { how, parts, tracks: real.length, vias: (await eda.pcb_PrimitiveVia.getAllPrimitiveId()).length };`
 
 /** Alles speichern und beide Prüfungen von EasyEDA laufen lassen */
 export const CHECK = SCH + String.raw`

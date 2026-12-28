@@ -1,5 +1,5 @@
 // Kupfer in EasyEDA stellenweise ändern: einzelne Bahnen, Masse-Vias, Lücken, Breiten und die Übersetzung der Korrekturen.  Start: npx tsx tests/easyedaKupfer.ts
-import { closeGaps, copperChange, easeCopper, editCopper, joinPlanes, noteForEasy, planeNets, stepForEasy, widenTracks } from '../src/core/easyeda/kupfer'
+import { closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, stepForEasy, widenTracks } from '../src/core/easyeda/kupfer'
 import { runDrc } from '../src/core/drc'
 import { critique } from '../src/core/quality/critique'
 import { releaseState } from '../src/core/quality/release'
@@ -46,6 +46,23 @@ console.log('Flächennetze, Breiten, Rundung')
   ok((e.tracks[0].w < 0.2505 && e.tracks[0].w > 0.24 || e.vias[0].d < 0.7965 && e.vias[0].d > 0.78) && [1, 2].every(i => e.tracks[i].w === 0.254 && e.vias[i].d === 0.8) && easeCopper(e) === e, 'Rundungsrest: Bahn oder Via wenige Tausendstel schmaler; ein echter Verstoß bleibt sichtbar')
   const f = { ...whole.footprints[0], ref: 'U9', pads: [0, 2].map(x => ({ ...whole.footprints[0].pads[0], num: '9', at: { x: 500 + x, y: 500 }, size: { x: 1, y: 1 }, layers: ['F.Cu'], net: [...ids][0], drill: undefined })) } as unknown as Footprint, g: Board = { ...whole, footprints: [...whole.footprints, f] }, wire = { net: [...ids][0], a: { x: 500, y: 500 }, b: { x: 502, y: 500 } }
   ok(closeGaps(g, [{ ...wire, b: { x: 520, y: 500 } }]).tracks.length === g.tracks.length, 'weite Lücken bleiben offen und damit gemeldet')
+  {
+    // Kühlpad oben, Fläche innen, ein fremdes Signal quer darunter: Vias nur dort, wo Platz ist; gedreht liegen sie auch im Pad
+    const box = (x0: number, y0: number, x1: number, y1: number) => [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }], gnd = whole.nets.indexOf(planeNets(whole)[0]), sig = whole.nets.findIndex((x, i) => i > 0 && x && i !== gnd), low = whole.copperLayers[whole.copperLayers.length - 1]
+    const pad = (at: { x: number; y: number }, x: number, y: number, rot: number) => ({ ...whole.footprints[0].pads[0], num: '43', type: 'smd', shape: 'rect', at, rot, size: { x, y }, layers: ['F.Cu'], net: gnd, drill: undefined, poly: undefined })
+    for (const rot of [0, 90]) {
+      const b0 = { ...whole, zones: [], outline: [box(300, 300, 340, 340)], pours: [{ ...(whole.pours ?? [])[0], net: gnd, layer: low, outline: box(300.5, 300.5, 339.5, 339.5) }], vias: [], tracks: [{ layer: low, a: { x: 310, y: 319.4 }, b: { x: 330, y: 319.4 }, w: 0.2, net: sig }], footprints: [{ ...whole.footprints[0], ref: 'U9', at: { x: 320, y: 320 }, rot, pads: [pad({ x: 320, y: 320 }, 7.5, 3, rot), pad({ x: 326, y: 326 }, 0.5, 0.5, 0)] }] } as unknown as Board
+      const wires = [{ net: gnd, a: { x: 326, y: 326 }, b: { x: 320, y: 320 } }], p = padVias(b0, wires), w = rot ? 3 : 7.5, h = rot ? 7.5 : 3
+      ok(p.vias.length > 0 && p.vias.length <= 9 && p.vias.every(v => v.net === gnd && Math.abs(v.at.x - 320) < w / 2 && Math.abs(v.at.y - 320) < h / 2 && Math.abs(v.at.y - 319.4) > v.d / 2 + 0.1), `Kühlpad ${rot}°: ${p.vias.length} Vias im Pad, das Signal darunter bleibt frei`)
+      ok(padVias(p, wires).vias.length === p.vias.length && padVias(b0, []).vias.length === 0, 'angebundene Pads bekommen keine weiteren')
+    }
+    const four = { ...whole, copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], pours: [{ ...(whole.pours ?? [])[0], net: sig, layer: 'In1.Cu' }, { ...(whole.pours ?? [])[0], net: gnd, layer: 'In2.Cu' }] } as Board
+    ok(planeLayer(four)?.index === 1 && planeLayer(four)?.net === whole.nets[gnd] && planeLayer(whole) === null && planeLayer({ ...four, pours: [] }) === null, 'Masselage innen: Masse vor anderen Netzen, erst ab vier Lagen')
+    const t0 = whole.tracks.find(t => !t.m && t.w >= 0.15 && Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y) > 2)!, stub = { ...t0, b: { x: t0.a.x + 0.026, y: t0.a.y + 0.003 } }, long = { ...t0, b: { x: t0.a.x + 0.3, y: t0.a.y + 0.05 } }, c = dropSnaps({ ...whole, tracks: [...whole.tracks, stub, long] })
+    ok(!c.tracks.includes(stub) && c.tracks.includes(long) && c.tracks.length === dropSnaps(whole).tracks.length + 1 && runDrc(c).airwires.length === runDrc(whole).airwires.length, 'Rastreste fallen weg, echte schräge Bahnen bleiben und damit gemeldet')
+    const alone = { ...whole, zones: [], pours: [], vias: [], outline: [box(300, 300, 340, 340)], footprints: [], tracks: [{ layer: 'F.Cu', a: { x: 310, y: 310 }, b: { x: 312, y: 310 }, w: 0.2, net: sig }, { layer: 'F.Cu', a: { x: 312, y: 310 }, b: { x: 312.03, y: 310.004 }, w: 0.2, net: sig }, { layer: 'F.Cu', a: { x: 312.03, y: 310.004 }, b: { x: 314, y: 310.004 }, w: 0.2, net: sig }] } as unknown as Board
+    ok(dropSnaps(alone).tracks.length === 2, 'überdeckte Nahtstelle: der Rest fällt weg')
+  }
 }
 
 console.log('Korrekturen für EasyEDA')

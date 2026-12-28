@@ -8,6 +8,8 @@ import type { Board, Footprint, Pour, Vec2 } from '../model'
 /** Kürzere Leiterbahnstücke (mil) verwirft EasyEDA beim Anlegen; sie liegen ohnehin im Kupfer der Nachbarn */
 const CRUMB = 0.1
 const MIL = 0.0254, r3 = (v: number) => Math.round(v * 1000) / 1000 || 0
+/** Beim Lesen aufgefallen: Die Datei hört mittendrin auf oder ist beschädigt. Ein solcher Stand zählt nicht als neue Runde */
+export const cutOff = (b: Pick<Board, 'warnings'>): boolean => (b.warnings ?? []).some(w => /abgeschnitten|beschädigt/.test(w))
 export const toEasy = (p: Vec2): Vec2 => ({ x: r3(p.x / MIL), y: r3(-p.y / MIL) })
 export const fromEasy = (x: number, y: number): Vec2 => ({ x: r3(x * MIL), y: r3(-y * MIL) })
 export const mil = (mm: number) => r3(mm / MIL)

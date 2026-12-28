@@ -6,7 +6,7 @@ import { join } from 'node:path'
 import { boardDiff, diffCount, diffText } from '../src/core/easyeda/bild'
 import { skewNets, unswapLayers } from '../src/core/easyeda/kupfer'
 import { boardPoints } from '../src/core/easyeda/punkte'
-import { allChanges, carryOver, compareRounds } from '../src/core/easyeda/wechsel'
+import { allChanges, carryOver, compareRounds, cutOff } from '../src/core/easyeda/wechsel'
 import { moveFootprint } from '../src/core/edit/edit'
 import type { Board } from '../src/core/model'
 import { importBoard } from '../src/core/importBoard'
@@ -31,6 +31,7 @@ const main = async () => {
     { // Halb geschrieben: Der Stempel gilt erst, wenn die Datei ruht
       let n = 0; const t = setInterval(() => { if (n++ < 6) writeFileSync(pcb, 'x'.repeat(n * 10)) }, 120), s = await quietStamp(eprj, 6000, 300); clearInterval(t)
       ok(readFileSync(pcb, 'utf8').length === 60 && s === await stampOfSource(eprj), 'während des Schreibens wird gewartet') }
+    { const t = demoKicadPcb(), read = (s: string) => importBoard('d.kicad_pcb', new TextEncoder().encode(s)) as Board; ok(cutOff(read(t.slice(0, t.length * 0.6 | 0))) && !cutOff(read(t)), 'abgeschnittene Datei gilt nicht als neuer Stand') }
     ok(await settled(eprj) === stateOf(eprj), 'dieselbe Fassung für die Werkzeuge')
 
     console.log('Runden und eigene Angaben')

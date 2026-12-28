@@ -411,6 +411,7 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | Bauteiltabelle: Wert, Footprint, LCSC, Hersteller-Teilenummer, Hersteller, eigene Felder und „nicht bestücken“ für viele Bauteile auf einmal, in Schaltplan und Platine zugleich | fertig |
 | Rechner: Leiterbahnbreite, Via-Strom, Impedanz und Differenzpaar mit JLCPCB-Lagenaufbau, Abstand nach Spannung, E-Reihen, Spannungsteiler – Ergebnis als Regel übernehmen | fertig |
 | Prüfpunkte an Netz (freier Platz auf Bahn, Fläche oder Stich) und Passermarken (Vorschlag je bestückter Seite, freier Hof, Regelprüfung) | fertig |
+| EasyEDA Pro im Wechsel: offene Projekte auf der Startseite, Nachladen beim Speichern, Runden mit behoben/neu/offen, Stelle in EasyEDA zeigen, Änderungen im Bild; Nachladen auch für KiCad, Altium, EAGLE | fertig; erprobt mit EasyEDA Pro 4.1.128 unter Windows |
 | Import EasyEDA Pro (alle Formen) und EasyEDA Standard, mit Schaltplan bei Pro | fertig; Standard an acht, Pro an sechs öffentlichen Platinen und eigenen Projekten mit eigenen Lesern verglichen |
 | Import EAGLE, Fusion Electronics, PADS und P-CAD | fertig; Lage, Netze und Bohrungen mit eigenen Lesern verglichen (14 EAGLE-, 23 PADS-, 1 P-CAD-Platine) |
 | Fertigungspaket prüfen (auch aus anderen Programmen) und Freigabebündel | fertig |

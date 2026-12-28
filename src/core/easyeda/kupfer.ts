@@ -1,7 +1,7 @@
 // Kupfer in EasyEDA stellenweise ändern: einzelne Bahnen und Vias, Masse-Vias, breitere Bahnen. Gerechnet und geprüft wird an dem Stand, den
 // EasyEDA zuletzt gespeichert hat; gezeichnet wird in EasyEDA (mcp/easyeda/scripts.ts, DRAW). Reine Rechnung, keine Verbindung nach draußen.
 import { runDrc } from '../drc'
-import { distToSegment } from '../geom'
+import { angleOff, distToSegment, rotate } from '../geom'
 import { routeAll, type RouteAllOptions } from '../edit/routeAll'
 import type { Board, Track, Vec2, Via } from '../model'
 import type { Step } from '../quality/critique'
@@ -54,6 +54,12 @@ export function editCopper(board: Board, e: CopperEdit): Board {
 
 /** Netze mit Kupferfläche: Sie laufen über die Fläche und Vias, nicht als dünne Bahn */
 export const planeNets = (b: Board): string[] => [...new Set((b.pours ?? []).filter(p => p.net > 0).map(p => b.nets[p.net]))]
+/** Innenlage, die ab vier Lagen als geschlossene Masselage frei bleiben soll: die erste mit einer Fläche, Masse zuerst. index zählt die Innenlagen ab 0 */
+export function planeLayer(b: Board): { index: number; net: string } | null {
+  if (b.copperLayers.length < 4) return null
+  const inner = b.copperLayers.slice(1, -1), all = (b.pours ?? []).filter(p => p.net > 0 && inner.includes(p.layer)).map(p => ({ index: inner.indexOf(p.layer), net: b.nets[p.net] })).sort((x, y) => +/gnd|vss/i.test(y.net) - +/gnd|vss/i.test(x.net) || x.index - y.index)
+  return all[0] ?? null
+}
 /** Signalnetze, die der Router von EasyEDA offen ließ oder zu dicht legte: Sie werden noch einmal für sich verlegt */
 export function badNets(board: Board): string[] {
   const planes = new Set(planeNets(board)), out = new Set<string>(), d = runDrc(strict(board)), add = (n: number) => { const x = board.nets[n]; if (n > 0 && x && !planes.has(x)) out.add(x) }
@@ -80,6 +86,29 @@ export function joinPlanes(board: Board, routing: Pick<RouteAllOptions, 'width' 
   return { ...board, tracks: [...board.tracks.filter(t => !c.cut.tracks.includes(t)), ...c.add.tracks], vias: [...board.vias.filter(v => !c.cut.vias.includes(v)), ...c.add.vias] }
 }
 
+/** Rastreste: Krümel und schräge Stücke von wenigen Hundertsteln, mit denen der Router vom Raster auf die Padmitte springt. Die Bahn überdeckt die Stelle ohnehin; bliebe danach etwas offen, bleiben sie */
+export function dropSnaps(board: Board, max = 0.05): Board {
+  const stub = new Set(board.tracks.filter(t => { const l = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y); return !t.m && (l <= 0.01 || l <= Math.min(max, t.w / 2) && angleOff(t.a, t.b) > 0.3) })); if (!stub.size) return board
+  const wires = (b: Board) => { const m = new Map<number, number>(); for (const w of runDrc(b).airwires) m.set(w.net, (m.get(w.net) ?? 0) + 1); return m }
+  const was = wires(board), now = wires({ ...board, tracks: board.tracks.filter(t => !stub.has(t)) })
+  const tracks = board.tracks.filter(t => !stub.has(t) || (now.get(t.net) ?? 0) > (was.get(t.net) ?? 0)); return tracks.length === board.tracks.length ? board : { ...board, tracks }
+}
+/** Große SMD-Pads eines Flächennetzes ohne eigenes Via (Kühlpads) direkt im Pad an die Fläche anbinden: bis zu neun Vias im Abstand von 1,2 mm, notfalls eines dort, wo gerade Platz ist */
+export function padVias(board: Board, wires: { net: number; a: Vec2; b: Vec2 }[]): Board {
+  const planes = new Set(planeNets(board)), size = stdVia(board).d; let b = board
+  for (const p of board.footprints.flatMap(f => f.pads)) {
+    if (p.type !== 'smd' || p.poly || Math.min(p.size.x, p.size.y) < size + 0.4 || !planes.has(board.nets[p.net]) || !p.layers.some(l => board.copperLayers.includes(l))) continue
+    const local = (q: Vec2) => rotate({ x: q.x - p.at.x, y: q.y - p.at.y }, -p.rot), inside = (q: Vec2) => { const l = local(q); return Math.abs(l.x) <= p.size.x / 2 + 0.01 && Math.abs(l.y) <= p.size.y / 2 + 0.01 }
+    if (!wires.some(w => w.net === p.net && (inside(w.a) || inside(w.b))) || b.vias.some(v => v.net === p.net && inside(v.at))) continue
+    const reach = (n: number) => n / 2 - size / 2 - 0.1, grid = (pitch: number) => { const axis = (r: number) => { const k = Math.floor(2 * r / pitch); return Array.from({ length: k + 1 }, (_, i) => (i - k / 2) * pitch) }; return axis(reach(p.size.x)).flatMap(x => axis(reach(p.size.y)).map(y => ({ x, y }))).sort((u, v) => Math.hypot(u.x, u.y) - Math.hypot(v.x, v.y)) }
+    let n = 0; const put = (l: Vec2) => { const d = rotate(l, p.rot); try { b = editCopper(b, { vias: [{ net: board.nets[p.net], x: r3(p.at.x + d.x), y: r3(p.at.y + d.y) }] }); n++ } catch { /* dort ist kein Platz */ } }
+    for (const l of grid(1.2)) if (n < 9) put(l)
+    if (!n) for (const l of grid(0.3)) { put(l); if (n) break }
+  }
+  return b
+}
+const r3 = (n: number) => Math.round(n * 1000) / 1000
+
 /** Kurze Lücken in Flächennetzen, die nach dem Anbinden bleiben (Felder eines Kühlpads, Inseln der Füllung), mit einer Bahn schließen. Gerechnet wird mit der Füllung aus EasyEDA */
 export function closeGaps(board: Board, wires: { net: number; a: Vec2; b: Vec2 }[], reach = 4): Board {
   const planes = new Set(planeNets(board)); let b = board
@@ -94,16 +123,17 @@ export function closeGaps(board: Board, wires: { net: number; a: Vec2; b: Vec2 }
 /** Der Router von EasyEDA rundet Abstände auf 0,01 mm und unterschreitet damit seine eigene Regel um wenige Tausendstel: Bahn oder Via wird dort um so viel schmaler */
 export function easeCopper(board: Board): Board {
   const r = rulesOf(board), need = Math.max(r.clearance, r.clearanceStd ?? 0), sharp: Board = { ...refilled(forRouting(board)), rules: { ...r, clearance: need + 0.005 } }
+  // Unter die eigene Mindestbreite geht keine Bahn, dann gibt die Bahn oder das Via daneben nach
+  const own = netRules(board), less = (w: number, miss: number) => Math.floor((w - 2 * miss - 1e-6) * 1000) / 1000, least = (t: Track) => Math.max(fabWidth(board), Math.min(t.w, own[t.net]?.width ?? r.trackWidth))
   const thin = new Map<Track, number>(), small = new Map<Via, number>()
   for (const v of runDrc(sharp).violations) {
     if (v.kind !== 'clearance' || v.value === undefined || v.value >= need - 1e-4 || v.value < need - 0.01) continue
-    const miss = need - v.value, t = board.tracks.filter(t => !t.m && (!v.layer || t.layer === v.layer) && distToSegment(v.at, t.a, t.b) < t.w / 2 + need)
+    const miss = need - v.value, t = board.tracks.filter(t => !t.m && (!v.layer || t.layer === v.layer) && distToSegment(v.at, t.a, t.b) < t.w / 2 + need && less(t.w, miss) >= least(t))
     if (t.length) for (const x of t) thin.set(x, Math.max(thin.get(x) ?? 0, miss)); else for (const x of board.vias) if (Math.hypot(x.at.x - v.at.x, x.at.y - v.at.y) < x.d / 2 + need) small.set(x, Math.max(small.get(x) ?? 0, miss))
   }
   if (!thin.size && !small.size) return board
-  const less = (w: number, miss: number) => Math.floor((w - 2 * miss - 1e-6) * 1000) / 1000
   return {
-    ...board, tracks: board.tracks.map(t => { const m = thin.get(t), w = m ? less(t.w, m) : t.w; return m && w >= fabWidth(board) ? { ...t, w } : t }),
+    ...board, tracks: board.tracks.map(t => { const m = thin.get(t), w = m ? less(t.w, m) : t.w; return m && w >= least(t) ? { ...t, w } : t }),
     vias: board.vias.map(v => { const m = small.get(v), d = m ? less(v.d, m) : v.d; return m && d >= r.viaDia && d - v.drill >= 0.2 ? { ...v, d } : v })
   }
 }

@@ -3,6 +3,24 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.17.0
+
+### Neu
+- **EasyEDA und BoardLab von Hand im Wechsel:** Auf der Startseite steht die Kachel „EasyEDA Pro" mit den dort offenen Projekten. Ein Klick auf „Prüfen" genügt, ohne Export und ohne Einstellungen. Speicherst du danach in EasyEDA, lädt BoardLab den neuen Stand von selbst und zählt, was behoben, neu und noch offen ist.
+- **In EasyEDA zeigen:** Am Befund steht ein Knopf. EasyEDA kommt nach vorn, springt an die Stelle und kreist sie ein. In dein Projekt schreibt BoardLab dabei nichts.
+- **Änderungen im Bild:** Nach jeder Runde zeigt das Layout neue Bahnen grün, entfernte rot und verschobene Teile mit Pfeil.
+- **KiCad, Altium, EAGLE:** Auch eine geöffnete Platine aus diesen Programmen lädt nach dem Speichern dort selbst nach und wird in Runden gezählt.
+- **Hilfe (F1):** eigener Bereich „EasyEDA + BoardLab" ganz oben, mit Schaubildern, Bildern und geführtem Tutorial: von Hand, mit KI, Fragen und Probleme.
+- **Mit KI:** Die Leiste im BoardLab-Fenster nennt Runde, behoben, neu und offen sowie den Fortschritt des Autorouters. Die KI kann dir eine Stelle in EasyEDA zeigen. Im Schritt „Prüfung" steht der Verlauf je Runde, mit Dauer, Fehlern, Note und Modell, falls die KI es nennt.
+
+### Verbessert
+- **Große Platinen in EasyEDA:** Ab 90 offenen Verbindungen legt EasyEDA erst alles in der schnellen Stufe und danach nur die fehlerhaften Netze gründlich. Zwei Testplatinen mit vier Lagen, die vorher nach über einer Stunde nicht fertig waren, brauchen jetzt höchstens etwa zwei Minuten. Die erste Innenlage mit Massefläche bleibt dabei möglichst frei. Schnelle Paare liegen auf diesem Weg als einzelne Bahnen; BoardLab nennt sie. Nach 20 Minuten ist Schluss, dann stehen die offenen Netze da.
+- **Nach dem Verlegen in EasyEDA:** Massepads unter Bausteinen bekommen Vias, winzige Reststücke des Autorouters verschwinden.
+- **Fehlalarme von EasyEDA:** Meldet EasyEDA nach dem Verlegen offene Verbindungen, die BoardLab als verbunden sieht, wird eine frisch geöffnete Kopie nachgeprüft.
+
+### Behoben
+- Sind mehrere Projekte in EasyEDA offen, kommt beim Zeigen das richtige Fenster nach vorn.
+
 ## 0.16.0
 
 ### Neu
