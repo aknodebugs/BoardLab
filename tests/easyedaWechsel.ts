@@ -72,9 +72,12 @@ async function main() {
       for (const [name, b, re] of [
         ['neues Bauteil', { ...board, footprints: [...board.footprints, { ...r1, ref: 'R9' }] }, /R9 fehlt in EasyEDA/], ['gelöschtes Bauteil', { ...board, footprints: board.footprints.slice(1) }, /nur in EasyEDA/], ['neue Fläche', { ...board, pours: [area] }, /Fläche A auf B\.Cu fehlt in EasyEDA/],
         ['Umriss', { ...board, outline: board.outline.map(shift) }, /Umriss/], ['Ausschnitt', { ...board, outline: [...board.outline, shift(board.outline[0])] }, /Ausschnitt: 1 fehlt/], ['Text', { ...board, texts: [...board.texts, T] }, /„RX" fehlt/], ['Netz am Pad', { ...board, footprints: board.footprints.map(f => f === r1 ? { ...f, pads: f.pads.map((p, i) => i ? p : { ...p, net: 0 }) } : f) }, /Netz am Pad anders: R1\.1/],
-        ['Loch', { ...board, footprints: [...board.footprints, { ...r1, ref: '', lib: 'Loch' }] }, /Loch/], ['Lagenzahl', { ...board, copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'] }, /4 Kupferlagen/], ['Sperrbereich', { ...board, pourCutouts: [{ layer: 'F.Cu', poly: board.outline[0] }] }, /Sperrbereich/]
+        ['Loch', { ...board, footprints: [...board.footprints, { ...r1, ref: '', lib: 'Loch' }] }, /Loch/], ['Lagenzahl', { ...board, copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'] }, /4 Kupferlagen/], ['Sperrbereich', { ...board, pourCutouts: [{ layer: 'F.Cu', poly: board.outline[0] }] }, /Sperrbereich/],
+        ...([['Bestellnummer', { props: { ...r1.props, LCSC: 'C1' } }], ['nicht bestücken', { dnp: !r1.dnp }], ['nicht in der Bestückungsliste', { excludeFromPos: !r1.excludeFromPos }]] as [string, object][]).map(([n, o]) => [n, { ...board, footprints: board.footprints.map(f => f === r1 ? { ...f, ...o } : f) }, /Angaben am Bauteil anders.*: R1$/])
       ] as [string, Board, RegExp][]) ok(re.test(otherChanges(b, board).join('; ')), `${name} fällt auf`)
       const via = { at: { x: 5, y: 5 }, d: 0.6, drill: 0.3, net: 1 }; ok(sameLayout({ ...board, vias: [{ ...via, span: ['F.Cu', 'In1.Cu'] }] }, { ...board, vias: [via] }).length === 1, 'Via mit anderen Lagen fällt auf')
+      { const on = { ...board, pours: [area] }, off = (o: object) => otherChanges({ ...board, pours: [{ ...area, ...o }] }, on).join('; '); ok(/^Fläche A auf B\.Cu: Einstellungen anders$/.test(off({ clearance: 0.3 })) && /Einstellungen/.test(off({ connect: 'solid' })) && off({}) === '', 'geänderte Einstellungen einer Fläche fallen auf, eine gleiche Fläche nicht') }
+      ok(!otherChanges({ ...board, footprints: board.footprints.map(f => ({ ...f, props: Object.fromEntries(Object.entries(f.props).reverse()) })) }, board).length, 'andere Reihenfolge der Felder ist keine Änderung')
       ok(!otherChanges({ ...board, pours: [area] }, board, () => true).length, 'Flächen, die gleich übertragen werden, zählen nicht')
       ok(sameBoard(board, twin) && !sameBoard(board, { ...board, footprints: board.footprints.map((f, i) => ({ ...f, ref: 'X' + i })) }), 'zweite Platine im selben Projekt wird erkannt')
     }
@@ -190,6 +193,12 @@ rl.on('close', () => process.exit(0))`)
       ok(/Umriss/.test((await run('easyeda_check')).e) && s.board === mine, 'Prüfen überschreibt auch einen eigenen Umriss nicht')
       const no = await run('easyeda_push'); ok(/Nichts übertragen.*Umriss.*discard/.test(no.e) && s.board === mine && calls().filter(c => c.k === PUSHK).length === before2, 'Übertragen nennt vorher, was EasyEDA nicht bekommt')
       s.board = moveFootprint(mine, R(mine, 'R1'), { x: 2.54, y: 0 }); const yes = await run('easyeda_push', { discard: true }); ok(yes.r.transferred === true && /Umriss/.test(JSON.stringify(yes.r.discarded)), 'mit discard wird übertragen und das Verworfene genannt'); s.board = now
+    }
+    {
+      // Kurzschluss im übertragenen Stand: Übertragen wird trotzdem, aber die Antwort nennt ihn
+      const now = s.board!, u = now.footprints[R(now, 'R1')].pads, w = 0.3; s.board = { ...now, tracks: [...now.tracks, { a: u[0].at, b: u[1].at, w, layer: 'F.Cu', net: u[0].net }] }
+      const r = (await run('easyeda_push')).r as unknown as { transferred: boolean; rule_errors?: { total: number; examples: string[] }; next: string }
+      ok(r.transferred && (r.rule_errors?.total ?? 0) > 0 && r.rule_errors!.examples.some(t => /R1/.test(t)) && /rule_errors/.test(r.next), `Verstöße im übertragenen Stand stehen in der Antwort: ${r.rule_errors?.examples.join(' | ')}`); s.board = now
     }
     const k2 = await run('easyeda_check', { discard: true }); ok(k2.r.round === 2 && 'fixed' in k2.r && 'still_open' in k2.r, 'zweite Runde nennt behoben, neu und offen')
     set({ code: { [CHECKK]: { erc: null, drc: null, notes: ['x'] } } }); const k3 = await run('easyeda_check'); ok(k3.r.final === false && (k3.r.not_checked as unknown as string[]).length === 3, 'nicht Geprüftes steht da und zählt nicht als fertig')
