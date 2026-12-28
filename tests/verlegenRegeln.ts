@@ -108,6 +108,15 @@ console.log('Netzklasse über alle Lagen')
     bad += n(r.board) - n(b); open += r.left.length
   }
   ok(!bad && !open, `keine Bahn zu nah über einem Pad der getrennten Klasse (${bad} Verstöße, ${open} offen)`)
+  // Zwei Netze einer Klasse müssen dicht neben den getrennten Pads durchsteigen: Auch die Zellen, die nur einem davon gehören, halten den Abstand
+  let seed = 7, vias = 0; const rnd = () => (seed = (seed * 1103515245 + 12345) % 2147483648) / 2147483648; bad = open = 0
+  for (let s = 0; s < 30; s++) {
+    const under = (y: number) => smd('1', 11.3 + rnd() * 1.2, y + rnd() * 2, 3, 1.5, 1, { layers: ['B.Cu', 'B.Mask'] }), end = (ref: string, x: number, y: number, net: number) => fp(ref, smd('1', x, y, net, 1, 0.8))
+    const b = mk(['A', 'C', 'HV', 'X'], [end('P1', 8, 12, 1), end('P2', 32, 12, 1), end('Q1', 8, 18, 2), end('Q2', 32, 18, 2), fp('H1', under(11)), fp('H2', under(17))], [T(20, 0.5, 20, 29.5, 0.3, 4)], { classes: [{ name: 'HV', nets: ['HV'], clearance: 2, allLayers: true }] })
+    const d = { w: 0.25, wn: 0.25, via: { d: 0.6, drill: 0.3 }, narrow: 2, viaFactor: 1 }, r = negotiate(b, { nets: [{ net: 1, ...d }, { net: 2, ...d }], work: 2e7 }), n = (z: Board) => runDrc(z).violations.filter(v => v.severity === 'error' && v.kind === 'clearance').length
+    bad += n(r.board) - n(b); open += r.left.length; vias += r.board.vias.length
+  }
+  ok(!bad && !open && vias >= 60, `auch keine Vias (${vias} gesetzt, ${bad} Verstöße, ${open} offen)`)
 }
 
 console.log('Vernähen und Teardrops')
