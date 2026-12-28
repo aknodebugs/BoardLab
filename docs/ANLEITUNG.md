@@ -911,7 +911,7 @@ Siehe auch: [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyE
 #### Wie es abläuft
 
 - **EasyEDA verlegt** mit seinem eigenen Autorouter. BoardLab bindet danach Masse über Vias an die Kupferfläche an und macht Versorgungsleitungen breiter, wo Platz ist.
-- **Dauer:** Kleine Platinen sind in Sekunden verlegt, eine mit Funkmodul und USB in ein bis zwei Minuten. Bei großen legt EasyEDA erst alles schnell und danach nur die fehlerhaften Netze gründlich. Gemessen an zwei Platinen mit vier Lagen und 100 bis 230 offenen Verbindungen: höchstens etwa zwei Minuten. Nach 20 Minuten ist Schluss, dann stehen die offenen Netze da.
+- **Dauer:** Kleine Platinen sind in Sekunden verlegt, eine mit Funkmodul und USB in ein bis zwei Minuten. Bei großen legt EasyEDA erst alles schnell und danach nur die fehlerhaften Netze gründlich. Gemessen an zwei Platinen mit vier Lagen und 100 bis 230 offenen Verbindungen: anderthalb bis gut zwei Minuten. Nach 20 Minuten ist Schluss, dann stehen die offenen Netze da.
 - Auf diesem schnellen Weg liegen **Paare** wie USB oder HDMI als einzelne Bahnen. BoardLab nennt sie; Abstand und Länge dann nachsehen.
 - **Einzelne Stellen** bessert die KI in EasyEDA nach. Schräge Bahnen und alles, was die Regelprüfung verletzt, lehnt BoardLab vorher ab.
 - **BoardLab ändert nichts selbst,** solange ein EasyEDA-Projekt offen ist. Soll es doch einmal anordnen oder verlegen, sag es ausdrücklich: „Lass BoardLab verlegen.“ Übertragen werden dann Lage der Teile, Leiterbahnen, Vias und neue Kupferflächen.
