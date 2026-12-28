@@ -27,7 +27,7 @@ export function DemoDialog({ open, onOpen, onClose }: { /** Name der gerade offe
   return createPortal(<div className="dlgback" ref={back} onKeyDown={key} onPointerDown={e => { if (e.target === e.currentTarget) onClose() }}>
     <div className="dlg demos" role="dialog" aria-modal="true" aria-labelledby="demos-t" ref={box}>
       <h2 id="demos-t">Beispielplatinen</h2>
-      <p className="hint">Fertig entworfen und verlegt, mit Schaltplan. Ändern erlaubt: Das Original bleibt, wie es ist.</p>
+      <p className="hint">Fertig entworfen und verlegt. Ändern erlaubt: Das Original bleibt, wie es ist.</p>
       <div className="demogrid">
         {DEMOS.map(d => <button key={d.id} className={'democard' + (d.name === open ? ' on' : '')} onClick={() => onOpen(d)}>
           <span className="demopic">{!bad.has(d.id) && <img src={'demos/' + demoImage(d.id)} alt="" onError={() => setBad(b => new Set(b).add(d.id))} />}{d.name === open && <em>offen</em>}</span>
