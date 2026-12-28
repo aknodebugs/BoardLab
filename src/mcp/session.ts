@@ -159,6 +159,8 @@ interface PlanBody {
 }
 /** Rechenaufwand für alle Anordnungen eines Entwurfs (Einheiten aus layout/floor.ts) */
 const PLACE_WORK = 9e7
+/** Anteil der Aufrufzeit, den build_design dem Verlegen freihält. Richtwert (gemessen 28.12.2026 auf einem schnellen Rechner: Anordnen 24 s, Verlegen 6 bis 11 s, Schluss 3 s von 45 s) */
+const ROUTE_SHARE = 0.4
 /** Rechenaufwand für das Verlegen der Varianten (besuchte Zustände, route/effort.ts) */
 const TRY_WORK = 1.1e8
 /** … davon höchstens für einen Lauf: 8 Ausgänge brauchen rund 0,7e8, mehr brachte dort nur Zeitverlust; Offenes bekommt danach einen eigenen Lauf */
@@ -1822,6 +1824,8 @@ export class Session {
   private builtCoverage(): FullCoverage | undefined { return this.built ? fullCoverage(this.built.req, this.built, this.builtDropped, this.builtAnswers, this.board ?? undefined, this.tight, this.builtGuess) : undefined }
   /** Ganzen Entwurf aufbauen: neues Projekt, Schaltplan aus Bausteinen, Platine, Platzierung, Masseflächen, Netzklassen für Ströme. */
   buildDesign(a: DesignArgs & { route?: boolean; finish?: boolean }) {
+    // ohne Verlegen darf das Anordnen die ganze Zeit haben
+    const keep = this.deadline && a.route !== false ? ROUTE_SHARE * this.rest() : 0
     // ohne Angaben gilt der letzte plan_design – neu gerechnet, damit Antworten des Nutzers seitdem (ask_user) zählen
     const args: DesignArgs | null = a.text || a.requirements ? a : this.lastArgs ? { ...this.lastArgs, ...(a.answers ? { answers: a.answers } : {}), ...(a.drop_missing ? { drop_missing: a.drop_missing } : {}), ...(a.wish_notes ? { wish_notes: a.wish_notes } : {}), ...(a.functions ? { functions: a.functions } : {}) } : null
     const got = args ? this.requirementsOf(args) : null
@@ -1885,7 +1889,7 @@ export class Session {
     // alle Runden der Anordnung teilen sich einen festen Rechenaufwand (keine Uhr), sonst fehlt dem Verlegen die Zeit
     let spent = 0
     const budget = wish.frame ? 0.25 * PLACE_WORK : PLACE_WORK   // am Rahmen kostet ein Schritt mehr: Umriss mit Armen, viele feste Teile
-    const place = (n: number, work: number, from = 0, known?: number) => { const l = this.placeList(sized, n, work, from, known); spent += l[0]?.work ?? 0; return l }, share = () => Math.max(0.1 * budget, budget - spent)
+    const place = (n: number, work: number, from = 0, known?: number) => { const l = this.placeList(sized, n, work, from, known, keep); spent += l[0]?.work ?? 0; return l }, share = () => Math.max(0.1 * budget, budget - spent)
     let list: Candidate[] = [], frame: FrameBuild | null = null
     // Rahmen: Umriss mit Armen, Motorgruppen, Akku, Funkmodul und Lagesensor stehen fest, der Rest ordnet sich ins Mittelteil
     if (wish.frame && wish.w && wish.h) for (const body of BODY) {
@@ -2085,8 +2089,8 @@ export class Session {
     return { plan: next, text: `Pins nach der Lage getauscht (Kreuzungen am Controller ${r.crossBefore} → ${r.crossAfter}): ${next.gpio.filter(g => plan.gpio.find(q => q.signal === g.signal)?.pin !== g.pin).map(g => `${g.signal} → ${g.pin}`).join(', ')}` }
   }
   /** Varianten der Anordnung, beste zuerst (die Platine bleibt unverändert) */
-  private placeList(a: PlaceArgs, variants: number, work: number, from = 0, known?: number): Candidate[] {
-    const list = candidates(this.need(), a, { variants, from, known, work, follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || (!!this.deadline && this.rest() < 2000) })
+  private placeList(a: PlaceArgs, variants: number, work: number, from = 0, known?: number, /** ms, die danach noch übrig sein sollen */ keep = 0): Candidate[] {
+    const list = candidates(this.need(), a, { variants, from, known, work, follow: followOutline, onProgress: t => this.step?.(t), shouldStop: () => !!this.cancelled?.() || (!!this.deadline && this.rest() < Math.max(2000, keep)) })
     if (this.cancelled?.()) throw new Cancelled()
     if (!list.length && !from) throw new Error('Auf der Platine stehen keine Bauteile, die sich anordnen lassen – erst sync_to_board.')
     return list

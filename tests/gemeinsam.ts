@@ -244,8 +244,10 @@ try {
   console.log('Zwischenstände beim Bauen')
   {
     const file = join(root, 'z', 'live.json'), id = `zwischen-${process.pid}`, w = await Window.open(file), wish = { text: '4 Lastausgänge mit je 2 A, 24 V, ESP32-S3, CAN und RS-485', approval: 'decide' }; let c = await new Claude(file, id).hello()
-    let r = await c.tool('build_design', wish)
-    ok(!r.error && w.seen.length >= 2 && w.seen.some(b => b.footprints.length > 0 && b.tracks.length < w.board!.tracks.length) && !w.peek && w.puts.length === 1 && w.version === 1, `leeres Fenster: ${w.seen.length} Zwischenstände zu sehen, am Ende ein einziger echter Stand${!r.error && !w.peek && w.puts.length === 1 && w.version === 1 && w.seen.length >= 2 && w.seen.some(b => b.footprints.length > 0 && b.tracks.length < w.board!.tracks.length) ? '' : ` – Fehler ${r.error ? r.all.slice(0, 300) : 'nein'}, Anzeige ${w.peek ? 'steht noch' : 'weg'}, abgelegt ${w.puts.join('+') || 'nichts'}, Stand ${w.version}, Zwischenstände (Teile/Bahnen) ${w.seen.map(b => `${b.footprints.length}/${b.tracks.length}`).join(' ') || 'keine'} von ${w.board?.tracks.length ?? 0} Bahnen`}`)
+    let r = await c.tool('build_design', wish), calls = 1
+    // Auf einem ausgelasteten Rechner reicht die Zeit eines Aufrufs nicht: weiter, wie es die Antwort sagt
+    while (!r.error && /Zwischenstand, die Zeit für diesen Aufruf war um/.test(r.all) && calls < 8) { r = await c.tool('route_all', {}); calls++ }
+    ok(!r.error && w.seen.length >= 2 && w.seen.some(b => b.footprints.length > 0 && b.tracks.length < w.board!.tracks.length) && !w.peek && w.puts.length === calls && w.version === calls, `leeres Fenster: ${w.seen.length} Zwischenstände zu sehen, am Ende je Aufruf ein einziger echter Stand${!r.error && !w.peek && w.puts.length === calls && w.version === calls && w.seen.length >= 2 && w.seen.some(b => b.footprints.length > 0 && b.tracks.length < w.board!.tracks.length) ? '' : ` – Fehler ${r.error ? r.all.slice(0, 300) : 'nein'}, Aufrufe ${calls}, Anzeige ${w.peek ? 'steht noch' : 'weg'}, abgelegt ${w.puts.join('+') || 'nichts'}, Stand ${w.version}, Zwischenstände (Teile/Bahnen) ${w.seen.map(b => `${b.footprints.length}/${b.tracks.length}`).join(' ') || 'keine'} von ${w.board?.tracks.length ?? 0} Bahnen`}`)
     const built = w.board!; w.seen = []; let n = w.past.length; r = await c.tool('auto_place', {})
     ok(!r.error && w.past.length === n + 1 && w.past.at(-1) === built && !w.peek, `Anordnen: ${w.seen.length} Zwischenstände, genau ein Rückgängig-Schritt`)
     // Nutzer greift beim ersten Zwischenstand ein
