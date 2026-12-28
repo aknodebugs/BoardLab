@@ -4,6 +4,7 @@ import { pointInPoly } from '../../geom'
 import { isGround, netLeaf } from '../../netNames'
 import { isCoaxJack } from '../../parts/coax'
 import { netInfo, pairsOf } from '../../quality/common'
+import { RF_CLASS, RF_NAME } from '../../quality/signals'
 import { netRules } from '../../rules'
 import { checkLayout } from '../copper'
 import { refillZones } from '../pour'
@@ -18,10 +19,10 @@ const FENCE_W = 2
 const NAME = /^(.*_)?(RF|ANT)(_?(IN|OUT|IO|P|\d{1,3}))*$/
 const part = (f: Footprint) => /^(ANT|AE)\d/i.test(f.ref) || f.pads.length <= 4 && /antenna|antenne/i.test(`${f.lib} ${f.value}`) || isCoaxJack(f)
 
-/** Netze der Klasse RF/HF und alles zwischen Funkbaustein und Antenne: am Antennenteil oder am Namen erkannt, über Bauteile mit zwei Pads (Anpassung) weiterverfolgt. Paare gehören nicht dazu, sie haben eigene Regeln */
+/** Netze der HF-Klassen, dieselben wie in der Prüfung (quality/signals.ts), und alles zwischen Funkbaustein und Antenne: am Antennenteil oder am Namen erkannt, über Bauteile mit zwei Pads (Anpassung) weiterverfolgt. Paare gehören nicht dazu, sie haben eigene Regeln */
 export function rfNets(board: Board): Set<number> {
   const nr = netRules(board), { ground, rails, plane } = netInfo(board), pairs = new Set(pairsOf(board).flatMap(x => [x.p, x.n])), out = new Set<number>(), may = (n: number) => n > 0 && !ground.has(n) && !rails.has(n) && !plane.has(n) && !pairs.has(n)
-  board.nets.forEach((n, i) => { if (may(i) && (/^(RF|HF)/i.test(nr[i]?.cls ?? '') || NAME.test(netLeaf(n)))) out.add(i) })
+  board.nets.forEach((n, i) => { if (may(i) && ([/^(RF|HF)/i, RF_CLASS].some(r => r.test(nr[i]?.cls ?? '')) || NAME.test(netLeaf(n)) || RF_NAME.test(netLeaf(n)))) out.add(i) })
   for (const f of board.footprints) if (part(f)) for (const p of f.pads) if (may(p.net)) out.add(p.net)
   for (let hop = 0; hop < 3; hop++) for (const f of board.footprints) {
     if (!out.size || !/^[CLR]\d/i.test(f.ref)) continue

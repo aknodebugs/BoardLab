@@ -45,7 +45,7 @@ export function layoutChecks(board: Board): Finding[] {
   for (const d of deadPours(board)) add('warn', `${d.part ? 'Ein Stück der Kupferfläche' : 'Kupferfläche'} ${name(d.net)} auf ${d.layer} hängt an nichts`, `In ${d.part ? 'diesem Stück' : 'der Fläche'} (${de(d.area / 100)} cm²) liegt weder Pad noch Via noch Bahn von ${name(d.net)}. ${d.part ? 'Es' : 'Sie'} führt keinen Strom, wirkt wie eine Antenne und taugt nicht als Bezugsfläche. Mit Vias anbinden, entfernen oder der Masse geben.`, d.at)
   for (const s of spotsOfCrystals(crystals(board))) add('warn', `Quarzleitungen an ${s.refs[0]} ungleich lang`, `${s.text}. Die längere bringt mehr Streukapazität und fängt mehr Störungen ein. Quarz so drehen oder setzen, dass beide Wege kurz und etwa gleich lang sind.`, s.at, s.refs)
   const near = rfNear(board)
-  if (near.length) add('warn', 'Bahnen zu dicht an einer HF-Leitung', `${join(near)}. Verglichen mit der 3-W-Regel (Mitte zu Mitte mindestens ${RF.w} Bahnbreiten); gezählt ab ${RF.min} mm Länge, Masse daneben ist erlaubt. Gegen Flächen und andere Lagen nicht geprüft.`, near[0].at)
+  if (near.length) add('warn', 'Bahnen zu dicht an einer HF-Leitung', `${join(near)}. Verglichen mit der 3-W-Regel (Kante zu Kante mindestens ${RF.w - 1} Bahnbreiten, bei gleich breiten Bahnen ${RF.w} von Mitte zu Mitte); gezählt ab ${RF.min} mm Länge, Masse daneben ist erlaubt. Gegen Flächen, Pads, Vias und andere Lagen nicht geprüft.`, near[0].at)
 
   const volts = r.rails.length ? netVoltages(board) : undefined
   for (const x of r.rails) {

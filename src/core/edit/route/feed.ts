@@ -17,7 +17,7 @@ export function feedPours(board: Board, nets: ReadonlySet<number> | null, width:
     if (p.firm || p.net <= 0 || nets && !nets.has(p.net) || !inner.includes(p.layer) || p.outline.length < 3) continue
     const inside = (q: Vec2, r = 0) => pointInPoly(q.x, q.y, p.outline) && !p.outline.some((a, i) => distToSegment(q, a, p.outline[(i + 1) % p.outline.length]) < r)
     const own = board.footprints.flatMap(f => f.pads.filter(x => x.net === p.net && x.type !== 'np_thru').map(x => ({ x, f })))
-    if (board.vias.some(v => v.net === p.net && viaOn(v, p.layer, board) && inside(v.at)) || own.some(({ x }) => x.type === 'thru' && inside(x.at))) continue
+    if ([...board.vias, ...vias].some(v => v.net === p.net && viaOn(v, p.layer, board) && inside(v.at)) || own.some(({ x }) => x.type === 'thru' && inside(x.at))) continue
     cl ??= new Clearance(board)
     // größte Pads zuerst: dort fließt der Strom
     let n = 0
