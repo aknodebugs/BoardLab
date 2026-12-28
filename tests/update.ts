@@ -12,7 +12,9 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { countWindows, systemExe, windowsByCommand, windowsByName } from '../src/net/programs'
 import { within } from '../src/net/timeLimit'
-import { DEFAULT_REPO, tokenNames } from '../src/update/core'
+import { DEFAULT_REPO, INCOMPLETE_FILE, tokenNames } from '../src/update/core'
+// @ts-expect-error Bauskript ohne Typen
+import { fileVersion, installerInclude } from '../tools/installer-nsh.mjs'
 import {
   MANIFEST_NAME, UpdateError, candidates, compareVersions, downloadSetup, dropSetups, fetchManifest, installerProblem, listReleases, parseManifest, parseVersion,
   githubSha256, pickUpdate, setupName, setupVersion, toOffer, verifySetup, withOpenAccess, type Feed, type GhRelease
@@ -28,6 +30,13 @@ ok(compareVersions('0.2.0', '0.1.9') > 0 && compareVersions('v1.0.0', '1.0.0') =
 ok(compareVersions('1.0.0-beta.2', '1.0.0-beta.10') < 0 && compareVersions('1.0.0-beta', '1.0.0') < 0 && compareVersions('1.0.0-alpha', '1.0.0-alpha.1') < 0 && compareVersions('1.0.0-alpha.1', '1.0.0-beta') < 0, 'Vorabversionen nach SemVer')
 ok(parseVersion('1.2')?.patch === 0 && parseVersion('neu') === null && parseVersion('1.2.3.4') === null && compareVersions('Mist', '0.0.1') < 0, 'kurze Nummern ergänzt, ungültige stehen unten')
 ok(setupVersion('BoardLab-Setup-0.3.0-beta.1.exe') === '0.3.0-beta.1' && setupVersion('BoardLab-Setup-0.2.0.exe.part') === '0.2.0' && setupVersion('fremd.exe') === null && setupVersion('X-BoardLab-Setup-1.0.0.exe') === null, 'Version aus dem Installer-Namen (zum Aufräumen alter Installer)')
+
+console.log('Unvollständige Installation')
+{
+  const nsh = installerInclude('0.15.0-rc.1')
+  ok(['0.15.3', '0.15.3-rc.2', '0.15.3-beta'].map(fileVersion).join() === '0.15.3,0.15.3.2,0.15.3.1', 'Dateiversion: Vorabkennung als vierte Zahl')
+  ok(/^!macro customInstall/.test(nsh) && /GetDLLVersion/.test(nsh) && nsh.includes('$R3 == "0.15.0.1"') && installerInclude('0.15.0').includes('$R3 == "0.15.0.0"') && nsh.includes('SetErrorLevel 2') && nsh.includes('\\' + INCOMPLETE_FILE) && !nsh.includes('BoardLab.exe'), 'Der Installer vergleicht die Dateiversion des Programms und vermerkt, wenn es das alte blieb')
+}
 
 console.log('Releases auswählen')
 const asset = (id: number, name: string, size = 1000) => ({ id, name, size, url: `API/repos/x/y/releases/assets/${id}`, browser_download_url: `https://github.com/x/y/releases/download/${name}` })

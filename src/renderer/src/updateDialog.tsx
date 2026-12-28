@@ -171,8 +171,9 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
     buttons = <button className="primary" onClick={close}>Weiter</button>
   } else if (s.failed) {
     body = <>
-      <h2>Das Update auf {s.failed.to} wurde nicht installiert</h2>
-      {s.failed.reason
+      <h2>{s.failed.partial ? `Die Installation von ${s.failed.to} ist unvollständig` : `Das Update auf ${s.failed.to} wurde nicht installiert`}</h2>
+      {s.failed.partial ? <p className="hint">BoardLab.exe ließ sich nicht ersetzen, weil ein anderes Programm die Datei offen hielt, zum Beispiel ein Virenscanner oder Claude. Diese Programme schließen und den Installer {s.failed.file ? '' : `von ${s.failed.to} `}noch einmal starten.</p>
+        : s.failed.reason
         ? <p className="hint">BoardLab läuft noch mit {s.current}. Beim Beenden wurde nicht installiert: {s.failed.reason}{s.failed.file ? ' Der geprüfte Installer liegt noch bereit – ein neuer Versuch geht ohne neuen Download.' : ' Ein neuer Versuch lädt das Update noch einmal.'}</p>
         : <p className="hint">BoardLab läuft noch mit {s.current}. Mögliche Gründe: BoardLab ließ sich nicht schließen, ein Virenscanner hat den Installer aufgehalten, oder die Installation wurde abgebrochen. Den Installer kann man auch mit Oberfläche starten – dann zeigt er, woran es hängt.</p>}
       {err && <p className="uerr">{err}</p>}

@@ -63,7 +63,7 @@ export interface UpdateStatus {
   /** Nach einem Update einmalig: von welcher auf welche Version, mit Änderungen */
   justUpdated?: { from: string; to: string; notes: UpdateNote[]; /** vor dem Neustart wurde Ungespeichertes gesichert */ saved?: boolean }
   /** Beim letzten Mal sollte installiert werden, die Version ist aber unverändert */
-  failed?: { to: string; file?: string; /** warum nicht installiert wurde, falls bekannt (z. B. beim Beenden war noch ein Fenster offen) */ reason?: string }
+  failed?: { to: string; file?: string; /** warum nicht installiert wurde, falls bekannt (z. B. beim Beenden war noch ein Fenster offen) */ reason?: string; /** neuer Inhalt, aber das Programm selbst ließ sich nicht ersetzen */ partial?: boolean }
 }
 
 /** Claude arbeitet über eigene Server mit BoardLab; der Installer beendet sie. held: davon hinter dem Vermittler, der die Verbindung hält */

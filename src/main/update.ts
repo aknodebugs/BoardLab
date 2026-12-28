@@ -21,7 +21,7 @@ import { alive, maintenanceFile, readJson as readShared, replaceFile } from '../
 import { claudeServers, onPath, otherWindows } from '../net/programs'
 import { BRIDGE, PROCESS_MARK } from './claudeConnect'
 import {
-  DEFAULT_API, DEFAULT_REPO, UpdateError, candidates, compareVersions, downloadSetup, dropSetups, fetchManifest, githubSha256, installerProblem, listReleases, pickUpdate, toOffer, tokenNames, verifySetup, withOpenAccess,
+  DEFAULT_API, DEFAULT_REPO, UpdateError, candidates, compareVersions, INCOMPLETE_FILE, downloadSetup, dropSetups, fetchManifest, githubSha256, installerProblem, listReleases, pickUpdate, toOffer, tokenNames, verifySetup, withOpenAccess,
   type Candidate, type Feed, type Manifest
 } from '../update/core'
 import type { UpdateAuth, UpdateNote, UpdateSettings, UpdateStatus, UpdateStep, UpdateStepId, UpdateStepState } from '../update/types'
@@ -519,12 +519,18 @@ export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: 
   logFile(`Start ${current()}${process.argv.includes('--updated') ? ' (vom Installer neu gestartet)' : ''}`)
   // Nach einem Update: einmalig zeigen, was neu ist – oder dass es nicht geklappt hat
   // Nichts davon darf den Start aufhalten – Fehler hier landen nur im Protokoll.
+  const partial = app.isPackaged && existsSync(join(process.resourcesPath, INCOMPLETE_FILE))
   try {
     const p = readJson<Pending>(pendingFile())
     // Den Merker wertet nur das Programm aus, das das Update angestoßen hat. Eine Entwicklungsfassung mit demselben
     // Datenordner ließe ihn sonst verschwinden (und zeigte „ist jetzt auf …" für eine Installation, die sie nicht ist).
     if (p && p.exe && p.exe.toLowerCase() !== process.execPath.toLowerCase()) logFile(`Update-Merker gehört zu ${p.exe} – bleibt liegen.`)
-    else if (p) {
+    else if (partial) {
+      // Merker und Installer bleiben für den neuen Versuch liegen, bis die Installation vollständig ist
+      if (p) failedSetup = p
+      status.failed = { to: p?.to ?? current(), partial: true, ...(p && existsSync(p.file) ? { file: p.file } : {}) }
+      logFile(`Die Installation von ${status.failed.to} ist unvollständig: Das Programm selbst ist noch das alte.`)
+    } else if (p) {
       rmSync(pendingFile(), { force: true })
       if (compareVersions(current(), p.to) >= 0) status.justUpdated = { from: p.from, to: p.to, notes: p.notes ?? [], saved: !!p.saved }
       else if (Date.now() - p.time < 2 * 86400000) { failedSetup = p; status.failed = { to: p.to, file: p.file, ...(p.reason ? { reason: p.reason } : {}) } }
@@ -536,7 +542,7 @@ export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: 
   // Alte Installer wegräumen. Direkt nach einem Update läuft der Installer, der BoardLab neu gestartet hat, oft noch
   // ein paar Sekunden aus genau diesem Ordner – seine Datei ist dann gesperrt. Darum in Abständen erneut versuchen.
   // Nur die installierte Anwendung (oder ein Test mit eigenem Ordner) – nicht die Entwicklungsfassung im selben Datenordner.
-  if (app.isPackaged || env.BOARDLAB_UPDATE_DIR) cleanupDownloads(0)
+  if ((app.isPackaged || env.BOARDLAB_UPDATE_DIR) && !partial) cleanupDownloads(0)
 
   ipcMain.handle('update:status', () => status)
   ipcMain.handle('update:check', () => check(true))

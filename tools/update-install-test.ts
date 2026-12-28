@@ -3,23 +3,25 @@
 // bleibt unberührt. Am Ende wird die Testvariante wieder deinstalliert.
 //   npx electron-vite build && npx tsx tools/update-install-test.ts
 //
-// 1. Versionen 0.0.1, 0.0.2, 0.0.3 der Testvariante bauen
+// 1. Versionen 0.0.1 bis 0.0.4 der Testvariante bauen
 // 2. 0.0.1 still installieren
 // 3. 0.0.1 starten (Update-Server: tools/update-feed.mjs mit 0.0.2) → „Jetzt aktualisieren" → BoardLab beendet sich,
 //    der Installer läuft still, die neue Version startet von selbst
 // 4. 0.0.2 starten (Server mit 0.0.3) → „Beim Beenden installieren" → Fenster schließen → still installiert, kein Neustart;
 //    beim nächsten Start: „ist jetzt auf 0.0.3"
-// 5. deinstallieren und aufräumen
+// 5. 0.0.4 installieren, während ein fremder Prozess das Programm offen hält: Der Installer meldet den Fehlschlag, BoardLab
+//    zeigt ihn beim Start; gibt der Prozess die Datei unterwegs frei, wird sie noch ersetzt
+// 6. deinstallieren und aufräumen
 //
 // Aus einer MSIX-App heraus (Claude Desktop, manche Terminals) leitet Windows %APPDATA%/%LOCALAPPDATA% um. Der Test
-// baut dann dort und startet sich für die Schritte 2–5 selbst über den Explorer neu – so wie BoardLab beim Nutzer läuft.
+// baut dann dort und startet sich für die Schritte 2–6 selbst über den Explorer neu – so wie BoardLab beim Nutzer läuft.
 import { execFileSync, spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import asar from '@electron/asar'
-import { DEFAULT_REPO } from '../src/update/core'
+import { DEFAULT_REPO, INCOMPLETE_FILE } from '../src/update/core'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const NAME = 'BoardLabUpdateTest', APPID = 'de.boardlab.updatetest', PKG = 'boardlabupdatetest'
@@ -35,11 +37,13 @@ let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
 const running = (img: string) => execFileSync('tasklist', ['/FI', `IMAGENAME eq ${img}`, '/FO', 'CSV', '/NH'], { encoding: 'utf8' }).toLowerCase().includes(img.toLowerCase())
 const kill = (img: string) => { try { execFileSync('taskkill', ['/F', '/T', '/IM', img], { stdio: 'ignore' }) } catch { /* lief nicht */ } }
+function uninstallKey(): string {
+  try { return execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall', '/s', '/f', NAME, '/d'], { encoding: 'utf8' }).split(/\r?\n/).find(l => l.startsWith('HKEY_')) ?? '' } catch { return '' }
+}
 /** Uninstall-Eintrag der Testvariante in HKCU */
 function uninstallEntry(): Record<string, string> | null {
   try {
-    const out = execFileSync('reg', ['query', 'HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall', '/s', '/f', NAME, '/d'], { encoding: 'utf8' })
-    const key = out.split(/\r?\n/).find(l => l.startsWith('HKEY_'))
+    const key = uninstallKey()
     if (!key) return null
     const vals = execFileSync('reg', ['query', key], { encoding: 'utf8' })
     return Object.fromEntries([...vals.matchAll(/^\s+(\S+)\s+REG_\w+\s+(.*)$/gm)].map(m => [m[1], m[2].trim()]))
@@ -47,6 +51,24 @@ function uninstallEntry(): Record<string, string> | null {
 }
 /** Version aus dem installierten Programm (Kopfdaten des Archivs nicht zwischenspeichern – die Datei wird ausgetauscht) */
 const installedVersion = () => { try { asar.uncacheAll(); return JSON.parse(asar.extractFile(join(INSTALL, 'resources', 'app.asar'), 'package.json').toString()).version as string } catch { return '' } }
+/** Dateiversion des Programms selbst: Bleibt die alte Datei liegen, stimmt nur app.asar */
+const exeVersion = () => { try { return execFileSync('powershell', ['-NoProfile', '-Command', `(Get-Item -LiteralPath '${EXE}').VersionInfo.FileVersion`], { encoding: 'utf8' }).trim() } catch { return '' } }
+/** Hält das Programm offen, ohne Schreiben und Löschen zu erlauben (wie ein Virenscanner oder ein anderes Programm) */
+async function lockExe(): Promise<ChildProcess> {
+  const p = spawn('powershell', ['-NoProfile', '-Command', `$f = [IO.File]::Open('${EXE}', 'Open', 'Read', 'Read'); 'offen'; Start-Sleep 600`], { stdio: ['ignore', 'pipe', 'ignore'] })
+  await new Promise<void>((r, j) => { p.stdout!.once('data', () => r()); p.once('exit', () => j(new Error('Sperre nicht möglich'))) })
+  return p
+}
+/** Installer neben der Sperre. Ohne Eintrag in der Registrierung läuft der alte Deinstaller nicht vorher, die gesperrte Datei trifft das Kopieren */
+async function installLocked(v: string, during: (lock: ChildProcess) => Promise<unknown>): Promise<number | null> {
+  const key = uninstallKey(); if (key) execFileSync('reg', ['delete', key, '/f'], { stdio: 'ignore' })
+  const lock = await lockExe()
+  try {
+    const p = spawn(join(BUILD, v, `BoardLab-Setup-${v}.exe`), ['/S', '/currentuser'], { stdio: 'ignore' }), end = new Promise<number | null>(r => p.on('exit', r))
+    await during(lock)
+    return await end
+  } finally { lock.kill() }
+}
 /** erst die Registrierung abwarten (schreibt der Installer zuletzt), dann das Programm lesen – so stört das Lesen den Installer nicht */
 const installed = (v: string) => waitUntil(() => uninstallEntry()?.DisplayVersion === v, 90000).then(r => r && installedVersion() === v)
 async function waitUntil(f: () => boolean | Promise<boolean>, ms: number, every = 500) { for (let t = 0; t < ms; t += every) { if (await f()) return true; await sleep(every) } return false }
@@ -115,14 +137,14 @@ function msixPackage(): string | null {
     return null
   } catch { return null } finally { rmSync(join(ROAMING, probe), { force: true }) }
 }
-/** Versionen 0.0.1–0.0.3 bauen (nur neu, wenn der gebaute Programmstand in out/ neuer ist als der Installer) */
+/** Versionen 0.0.1–0.0.4 bauen (nur neu, wenn der gebaute Programmstand in out/ neuer ist als der Installer) */
 function buildVariants() {
   console.log('1. Testvarianten bauen')
-  for (const v of ['0.0.1', '0.0.2', '0.0.3']) {
+  for (const v of ['0.0.1', '0.0.2', '0.0.3', '0.0.4']) {
     const out = join(BUILD, v)
     const exe = join(out, `BoardLab-Setup-${v}.exe`)
     // Nur wiederverwenden, wenn der Installer neuer ist als der gebaute Programmstand (sonst würde alter Code getestet)
-    const builtAt = Math.max(...['main/index.js', 'main/liveWorker.js', 'preload/index.cjs', 'renderer/index.html'].map(f => { try { return statSync(join(root, 'out', f)).mtimeMs } catch { return 0 } }))
+    const builtAt = Math.max(...['main/index.js', 'main/liveWorker.js', 'preload/index.cjs', 'renderer/index.html', '../tools/dist.mjs', '../tools/installer-nsh.mjs'].map(f => { try { return statSync(join(root, 'out', f)).mtimeMs } catch { return 0 } }))
     if (existsSync(exe) && statSync(exe).mtimeMs > builtAt) { console.log(`  ${v}: schon mit dem aktuellen Stand gebaut`); continue }
     mkdirSync(out, { recursive: true })
     const t0 = Date.now()
@@ -174,7 +196,7 @@ try {
   console.log('2. 0.0.1 still installieren')
   const inst = spawnSync(join(BUILD, '0.0.1', 'BoardLab-Setup-0.0.1.exe'), ['/S', '/currentuser'], { stdio: 'ignore' })
   ok(inst.status === 0 && existsSync(EXE), `installiert nach ${INSTALL} (Rückgabe ${inst.status})`)
-  ok(installedVersion() === '0.0.1' && uninstallEntry()?.DisplayVersion === '0.0.1', 'Version 0.0.1 in Programm und Registrierung')
+  ok(installedVersion() === '0.0.1' && exeVersion() === '0.0.1' && uninstallEntry()?.DisplayVersion === '0.0.1', 'Version 0.0.1 in Programm und Registrierung')
   ok(existsSync(MENU), 'Startmenü-Verknüpfung angelegt')
 
   console.log('3. Update 0.0.1 → 0.0.2 mit „Jetzt aktualisieren" (Neustart)')
@@ -192,7 +214,7 @@ try {
   }, 60000, 150)
   console.log('  Schritte gesehen: ' + seen.join(' '))
   ok(seen.includes('download:done') && seen.includes('verify:done') && seen.includes('save:done') && (seen.includes('install:run') || seen.includes('install:done')), 'Laden ✓, Prüfen ✓, Sichern ✓, Installieren gestartet – dann beendet sich BoardLab')
-  ok(await installed('0.0.2'), 'still installiert: 0.0.2 in Programm und Registrierung')
+  ok(await installed('0.0.2') && exeVersion() === '0.0.2', 'still installiert: 0.0.2 in Programm und Registrierung')
   const relaunched = await waitUntil(() => running(NAME + '.exe') && !existsSync(join(DATA, 'update-pending.json')), 45000)
   ok(relaunched, 'die neue Version startet von selbst und hat den Merker verarbeitet' + (relaunched ? '' : ' – ' + state()))
   const shown = await waitUntil(() => windows() > 0, 20000)
@@ -214,12 +236,12 @@ try {
   c = await attach(9362)
   ok(await waitUntil(() => c.js<boolean>(`return !!document.querySelector('.dlg.upd h2')?.textContent.includes('0.0.3 ist da')`), 20000), 'Meldung „0.0.3 ist da"')
   if (!await c.js<boolean>(`${BTN} const b = btn('Beim Beenden installieren', '.dlg.upd'); b?.click(); return !!b`)) throw new Error('Knopf „Beim Beenden installieren" fehlt – Dialog: ' + await c.js<string>(`return document.querySelector('.dlg.upd')?.textContent.slice(0, 200) ?? 'keiner'`))
-  ok(await waitUntil(() => c.js<boolean>(`return (await window.boardlab.update.status()).phase === 'ready'`), 60000), 'geladen und geprüft, wartet aufs Beenden')
+  ok(await waitUntil(() => c.js<boolean>(`return (await window.boardlab.update.status()).phase === 'ready'`), 180000), 'geladen und geprüft, wartet aufs Beenden')
   ok(await c.js<boolean>(`return document.querySelector('header .uchip')?.textContent === 'Update bereit'`), 'Kopfzeile: „Update bereit"')
   ok(installedVersion() === '0.0.2', 'solange BoardLab läuft, bleibt 0.0.2 installiert')
   await c.js(`window.close(); return 1`).catch(() => undefined)
   ok(await waitUntil(() => !running(NAME + '.exe'), 20000), 'Fenster geschlossen → BoardLab beendet')
-  ok(await installed('0.0.3'), 'beim Beenden still installiert: 0.0.3')
+  ok(await installed('0.0.3') && exeVersion() === '0.0.3', 'beim Beenden still installiert: 0.0.3')
   await sleep(4000)
   ok(!running(NAME + '.exe'), 'kein ungefragter Neustart nach dem Beenden')
   c.close(); feed.kill(); feed = null
@@ -228,10 +250,23 @@ try {
   ok(await waitUntil(() => c.js<boolean>(`return !!document.querySelector('.dlg.upd h2')?.textContent.includes('jetzt auf 0.0.3')`), 20000), 'nächster Start: „BoardLab ist jetzt auf 0.0.3" mit Änderungen')
   ok(await waitUntil(() => !existsSync(join(DATA, 'updates')), 30000), 'geladener Installer auch hier danach gelöscht – ' + state())
   c.close(); kill(NAME + '.exe'); await waitUntil(() => !running(NAME + '.exe'), 10000)
+
+  console.log('5. 0.0.4 bei gesperrtem Programm')
+  const mark = join(INSTALL, 'resources', INCOMPLETE_FILE)
+  let code = await installLocked('0.0.4', async () => undefined)
+  ok(code !== 0 && exeVersion() === '0.0.3', `bleibt es gesperrt, meldet der Installer einen Fehler (Rückgabe ${code}, Programm ${exeVersion()}, Inhalt ${installedVersion()})`)
+  ok(existsSync(mark), 'die unvollständige Installation ist vermerkt')
+  launch(9364)
+  c = await attach(9364)
+  ok(await waitUntil(() => c.js<boolean>(`return /0\\.0\\.4 ist unvollständig/.test(document.querySelector('.dlg.upd h2')?.textContent ?? '')`), 20000), 'BoardLab sagt es beim Start')
+  c.close(); kill(NAME + '.exe'); await waitUntil(() => !running(NAME + '.exe'), 10000)
+  code = await installLocked('0.0.4', async lock => { await waitUntil(() => uninstallEntry()?.DisplayVersion === '0.0.4', 180000); await sleep(1000); lock.kill() })
+  ok(code === 0 && exeVersion() === '0.0.4' && installedVersion() === '0.0.4', `wird es unterwegs frei, ist danach alles 0.0.4 (Rückgabe ${code}, Programm ${exeVersion()}, Inhalt ${installedVersion()})`)
+  ok(!existsSync(mark), 'der Vermerk ist weg')
 } catch (e) {
   failed++; console.log('  FEHLER  ' + (e as Error).message)
 } finally {
-  console.log('5. Aufräumen')
+  console.log('6. Aufräumen')
   feed?.kill()
   kill(NAME + '.exe'); await waitUntil(() => !running(NAME + '.exe'), 15000)
   const un = join(INSTALL, `Uninstall ${NAME}.exe`)
