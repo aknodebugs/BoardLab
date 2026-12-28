@@ -118,7 +118,13 @@ export function systemRules(x: ValueCtx): void {
       const d = DAMP.find(k => k.re.test(text(f))); if (!d || !c.isIC(f) || READY_MODULE.test(`${f.value} ${f.lib.split(':').pop()}`)) continue
       const xtal = (n: number) => at(n).find(q => q !== f && isXtal(q)), p = f.pads.find(q => isPin(q) && q.net && d.pin.test(role(f, q)))
       if (!p) { if (!f.pads.some(q => d.pin.test(role(f, q))) && c.nets(f).some(n => xtal(n) || resAt(n).some(r => xtal(r.to)))) open.push({ what: 'Dämpfungswiderstand am Quarz', why: 'Pinnamen fehlen', ref: f.ref }); continue }
-      const far = resAt(p.net).filter(r => !c.gnd(r.to) && xtal(r.to)), q = xtal(p.net) ?? far.filter(r => r.ohm !== undefined && r.ohm < 1).map(r => xtal(r.to))[0]; if (!q) continue
+      const far = resAt(p.net).filter(r => !c.gnd(r.to) && xtal(r.to)), q = xtal(p.net) ?? far.filter(r => r.ohm !== undefined && r.ohm < 1).map(r => xtal(r.to))[0]
+      if (!q) {
+        const blind = far.find(r => r.ohm === undefined), low = far.filter(r => r.ohm! < d.ohm / 10).sort((a, b) => a.ohm! - b.ohm!)[0]
+        if (blind) open.push({ what: 'Dämpfungswiderstand am Quarz', why: `Wert von ${blind.f.ref} nicht lesbar`, ref: f.ref })
+        else if (low) { const y = xtal(low.to)!; add('info', 'xtal-damping', `${y.ref}: Dämpfungswiderstand ${low.f.ref} mit ${show(low.ohm!, 'Ω')} statt ${show(d.ohm, 'Ω')}`, `Die Referenzschaltung des ${f.value} setzt ${show(d.ohm, 'Ω')} zwischen Quarz und ${label(f, p)}. Gemeldet wird unter einem Zehntel davon (Richtwert). Ob der Wert zum Quarz passt, zeigt die zulässige Leistung in seinem Datenblatt.`, d.src, [low.f.ref, y.ref], low.f.at) }
+        continue
+      }
       add('warn', 'xtal-damping', `${q.ref}: kein Dämpfungswiderstand zwischen Quarz und ${label(f, p)} von ${f.ref}`, `Die Referenzschaltung des ${f.value} setzt ${show(d.ohm, 'Ω')} in diese Leitung. Er begrenzt die Leistung im Quarz; ohne ihn wird ein kleiner Quarz übersteuert, altert schneller oder schwingt unsauber an. Nennt das Quarz-Datenblatt genug Reserve, den Punkt mit Begründung freigeben.`, d.src, [f.ref, q.ref], q.at)
     }
   }
@@ -229,7 +235,7 @@ const isConnLike = (lib: string) => /USB|conn|header|jack|socket|hdr/i.test(lib)
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const SYSTEM_INFO: Record<string, [checked: string, limit: string]> = {
   'mcu-access': ['Programmierweg und Reset von RP2040, RP2350, STM32, nRF52 und ESP32', 'Debug-Leitungen oder Bootloader über Stecker, Testpunkt oder Taster erreichbar'],
-  'xtal-damping': ['Dämpfungswiderstand am Quarz von RP2040 und RP2350', '1 kΩ in der Leitung XOUT, wie in der Referenzschaltung'],
+  'xtal-damping': ['Dämpfungswiderstand am Quarz von RP2040 und RP2350', '1 kΩ in der Leitung XOUT, wie in der Referenzschaltung; Hinweis unter einem Zehntel davon (Richtwert)'],
   'rf-path': ['HF-Weg zwischen Funkbaustein und Antenne, getrennt für Senden und Empfangen', 'durchgehend; Verstärker nur in ihrer Richtung'],
   'rf-supply': ['Versorgung der HF-Verstärker und Einspeisung in die Antennenleitung', 'Drossel zur Versorgung, dahinter ein Kondensator nach Masse'],
   'part-size': ['Baugröße im Wert von Quarzen, Widerständen, Kondensatoren und Spulen gegen den Footprint', 'dieselbe Baugröße'],

@@ -32,11 +32,11 @@ const MCUS: McuPins[] = [
 ]
 /** Fertigmodule mit bekannter Pinspannung: Pegel (V), wie weit ein Pin darüber darf, und bei 5-V-festen Pins, wie weit die Messeingänge (ohne diese Eigenschaft) */
 interface ReadyIo { v: number; over: number; adc?: number; /** GPIO-Nummern der Messeingänge dazu */ adcPin?: RegExp; /** Pins, deren Spannungsfestigkeit nicht belegt ist */ unsure?: RegExp; src: string }
-const readyIo = (f: Footprint): ReadyIo | undefined => {
+const readyIo = (f: Footprint, role: (f: Footprint, p: Pad) => string): ReadyIo | undefined => {
   const t = nameOf(f), rp = MCU_SPECS.find(m => m.id === 'rp2040')!.io!, own = (what: string) => `Modulbeschreibung ${what}, Pegel der Anschlüsse; für die genaue Ausführung im Datenblatt nachsehen`
   // RP2350B (QFN-80, bis GPIO47) misst an GPIO40 bis 47, RP2350A und Pico 2 an GPIO26 bis 29 (Raspberry Pi Pico SDK, hardware/adc.h).
   // Ob GPIO26 bis 29 am RP2350B 5 V vertragen, ist nicht belegt: über 3,3 V deshalb nicht geprüft
-  const big = /RP2350B/.test(t) || f.pads.some(p => /^GP(IO)?(3\d|4[0-7])(?!\d)/i.test(p.pin ?? ''))
+  const big = /RP2350B/.test(t) || f.pads.some(p => /^GP(IO)?(3\d|4[0-7])(?!\d)/i.test(role(f, p)))
   if (/PICO.?2|RP2350/.test(t)) return { v: 3.3, over: 2.2, adc: rp.over, adcPin: big ? /ADC|^GP(?:IO)?4[0-7]/ : /ADC|^GP(?:IO)?2[6-9]/, ...(big ? { unsure: /^GP(?:IO)?2[6-9]/ } : {}), src: 'Raspberry Pi RP2350 Datasheet, Kap. 14.8.2: nur Pins mit Kennzeichnung FT vertragen 5 V, die Messeingänge nicht; Zahlen im Datenblatt nachsehen' }
   if (/PICO/.test(t) || /RP2040/.test(t) && /MODUL|XIAO|ZERO|NANO/i.test(`${f.value} ${f.lib}`)) return { v: 3.3, over: rp.over, src: `${rp.src.doc}, ${rp.src.where}, nachgelesen ${rp.src.checked}` }
   if (/XIAO/.test(t)) return { v: 3.3, over: 0.3, src: own('Seeed XIAO: 3,3 V') }
@@ -87,7 +87,7 @@ export function pinRules(x: ValueCtx): void {
   const leaf = (n: number) => netLeaf(c.name(n)).toUpperCase(), label = (f: Footprint, p: Pad) => `${role(f, p)} (Pin ${p.num})`, mates = (n: number, f: Footprint) => reach(n, 1000).flatMap(m => c.on(m)).filter(q => q.f !== f)
 
   for (const f of c.parts) {
-    const ready = readyIo(f); if (!isMcu(f) && !ready || !c.isIC(f) && c.pk(f).kind !== 'module' && !ready) continue
+    const ready = readyIo(f, role); if (!isMcu(f) && !ready || !c.isIC(f) && c.pk(f).kind !== 'module' && !ready) continue
     const chip = espChip(f), m = tableOf(f), seen = new Set<string>(), P = f.pads.filter(p => isPin(p) && p.net && role(f, p) && !c.gnd(p.net) && rail(p.net) === undefined && !seen.has(p.num) && !!seen.add(p.num))
     const io = (p: Pad) => chip ? gpioOf(role(f, p), chip) : undefined, isIo = (p: Pad) => ready && BOARD_PIN.test(role(f, p)) || (chip ? typeof io(p) === 'number' : /^(P[A-K]_?\d|GPIO\d|GP\d|ADC\d)/.test(role(f, p)))
 

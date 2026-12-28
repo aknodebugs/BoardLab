@@ -41,6 +41,8 @@ still(dev('ESP32 DevKitC'), 'esp32-en', 'DevKit mit EN am Stecker: Pull-up sitzt
 console.log('Dämpfung am Quarz')
 const y = (x: P[], q = 'XO'): P[] => [...rp([...swd, run_], ' 20/XIN:XIN 21/XOUT:XOUT'), ['Y1', '12MHz', 'Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm', `1:XIN 2:GND 3:${q} 4:GND`], C('C5', '15pF', 'XIN'), C('C6', '15pF', q), ...x]
 still(y([R('R5', '1k', 'XOUT', 'XO')]), 'xtal-damping', '1 kΩ in XOUT'); red(y([], 'XOUT'), 'xtal-damping', /Y1: kein Dämpfungswiderstand.*XOUT/, 'Quarz direkt an XOUT'); red(y([R('R5', '0', 'XOUT', 'XO')]), 'xtal-damping', /Y1/, '0 Ω in XOUT')
+still(y([R('R5', '470', 'XOUT', 'XO')]), 'xtal-damping', '470 Ω in XOUT'); red(y([R('R5', '10', 'XOUT', 'XO')]), 'xtal-damping', /Y1: Dämpfungswiderstand R5 mit 10 Ω statt 1 kΩ/, '10 Ω in XOUT: Hinweis', 'info')
+{ const p = y([R('R5', 'DNF?', 'XOUT', 'XO')]); still(p, 'xtal-damping', 'Widerstand ohne lesbaren Wert: keine Behauptung'); ok(open(p, /Dämpfungswiderstand am Quarz.*R5 nicht lesbar/), '… sondern „nicht geprüft"') }
 
 ok(open([...supply, ['U1', 'RP2040', 'LQFN-56', '1:+3V3 57:GND 20:XIN 21:XOUT 24:A 25:B'], ['Y1', '12MHz', 'Crystal_3225', '1:XIN 2:GND 3:XOUT 4:GND']], /Dämpfungswiderstand am Quarz.*Pinnamen fehlen.*U1/), 'ohne Pinnamen: nicht geprüft')
 
