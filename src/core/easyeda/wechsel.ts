@@ -97,8 +97,8 @@ export function sameLayout(a: Board, b: Board, parts = true, copper = true): str
 const near = (p: Vec2, q: Vec2) => Math.hypot(p.x - q.x, p.y - q.y) < 0.01
 /** Angaben am Bauteil neben Wert und Bauform: Bestellnummer, Felder, nicht bestücken */
 const fieldsOf = (f: Footprint) => JSON.stringify([!!f.dnp, !!f.excludeFromBom, !!f.excludeFromPos, Object.entries(f.props).sort(([a], [b]) => a < b ? -1 : 1)])
-/** Einstellungen einer Fläche */
-const settingsOf = (p: Pour) => JSON.stringify([p.clearance, p.edgeClearance, p.minWidth, p.connect, p.connectSmd ?? p.connect, p.thermalGap, p.spokeWidth, p.removeIslands, p.islandMin, p.priority, !!p.firm, p.solidDrill, p.netClearance ?? {}])
+/** Einstellungen einer Fläche. solidDrill setzt BoardLab beim Anordnen selbst, EasyEDA kennt es nicht: Das ist keine Änderung des Nutzers (looseTerminals) */
+const settingsOf = (p: Pour) => JSON.stringify([p.clearance, p.edgeClearance, p.minWidth, p.connect, p.connectSmd ?? p.connect, p.thermalGap, p.spokeWidth, p.removeIslands, p.islandMin, p.priority, !!p.firm, p.netClearance ?? {}])
 const sameLine = (a: Vec2[], b: Vec2[]) => a.length === b.length && a.every((p, i) => near(p, b[i]))
 /** Einträge ohne Gegenstück auf der anderen Seite, dazu die gefundenen Paare */
 function lone<T>(a: T[] = [], b: T[] = [], eq: (x: T, y: T) => boolean): [here: T[], there: T[], pairs: [T, T][]] {
@@ -141,6 +141,8 @@ export function otherChanges(a: Board, b: Board, skip: (p: Pour) => boolean = ()
   return out
 }
 /** Alles, worin sich zwei Stände unterscheiden */
+/** Flächen, die hier Schraubklemmen voll anbinden, in EasyEDA aber nicht */
+export const looseTerminals = (a: Board, b: Board): string[] => lone(a.pours?.filter(p => p.solidDrill), b.pours?.filter(p => p.solidDrill), (x, y) => x.layer === y.layer && (a.nets[x.net] ?? '') === (b.nets[y.net] ?? ''))[0].map(p => `Fläche ${a.nets[p.net]} auf ${p.layer}: In EasyEDA hängen Schraubklemmen an Stegen, bei hohem Strom dort voll anbinden`)
 export const allChanges = (a: Board, b: Board): string[] => [...sameLayout(a, b), ...otherChanges(a, b)]
 /** Ist das dieselbe Platine in einem anderen Stand (und nicht die zweite im selben Projekt)? Gemessen an den gemeinsamen Bauteilen */
 export function sameBoard(a: Board, b: Board): boolean {

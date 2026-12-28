@@ -5,7 +5,7 @@ import { createHash } from 'node:crypto'
 import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from 'node:fs'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, mil, movedParts, otherChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
+import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, looseTerminals, mil, movedParts, otherChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
 import { askStock, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
@@ -269,7 +269,7 @@ class Wechsel {
       const saved = backup(m.path)
       const r = await e.invoke<{ place: { moved: number; missing: string[]; locked: string[] }; removed: number; created: number; kept?: Kept; tracks: number; vias: number }>(id, PUSH, { board: m.board, parts: moved.parts, copper: !!cu, lines: cu?.lines ?? [], vias: cu?.vias ?? [], pours }, 170_000)
       const state = await settled(m.path), back = loadBoardFile(m.path, m.board), diff = sameLayout(b, back, what.includes('placement'), what.includes('copper'))
-      const skipped = [...cu?.skipped ?? [], ...(cu ? trunks.map(q => `Leistungsfläche ${b.nets[q.net]} auf ${q.layer}: In EasyEDA liegt nur die Leiterbahn, bei hohem Strom dort breiter machen oder eine Fläche anlegen`) : [])]
+      const skipped = [...cu?.skipped ?? [], ...(cu ? trunks.map(q => `Leistungsfläche ${b.nets[q.net]} auf ${q.layer}: In EasyEDA liegt nur die Leiterbahn, bei hohem Strom dort breiter machen oder eine Fläche anlegen`) : []), ...(cu ? looseTerminals(b, p.shown) : [])]
       this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}) }; this.loaded = { docs: this.s.docs, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; m.state = state; this.remember()
       return {
         transferred: true, moved: r.place.moved, ...(cu ? { tracks: r.tracks, vias: r.vias } : {}), ...(pours.length ? { pours: pours.length } : {}), ...(r.place.locked.length ? { locked_in_easyeda: r.place.locked } : {}), ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}),

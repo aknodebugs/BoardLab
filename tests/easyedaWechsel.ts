@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, 
 import { tmpdir } from 'node:os'
 import { unzipSync } from 'fflate'
 import { join } from 'node:path'
-import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, movedParts, otherChanges, pointKey, polyFor, sameBoard, sameLayout, toEasy, type EasyPart, type Point } from '../src/core/easyeda/wechsel'
+import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, looseTerminals, movedParts, otherChanges, pointKey, polyFor, sameBoard, sameLayout, toEasy, type EasyPart, type Point } from '../src/core/easyeda/wechsel'
 import { importBoard } from '../src/core/importBoard'
 import { moveFootprint, rotateFootprint } from '../src/core/edit/edit'
 import type { Board } from '../src/core/model'
@@ -77,6 +77,7 @@ async function main() {
       ] as [string, Board, RegExp][]) ok(re.test(otherChanges(b, board).join('; ')), `${name} fällt auf`)
       const via = { at: { x: 5, y: 5 }, d: 0.6, drill: 0.3, net: 1 }; ok(sameLayout({ ...board, vias: [{ ...via, span: ['F.Cu', 'In1.Cu'] }] }, { ...board, vias: [via] }).length === 1, 'Via mit anderen Lagen fällt auf')
       { const on = { ...board, pours: [area] }, off = (o: object) => otherChanges({ ...board, pours: [{ ...area, ...o }] }, on).join('; '); ok(/^Fläche A auf B\.Cu: Einstellungen anders$/.test(off({ clearance: 0.3 })) && /Einstellungen/.test(off({ connect: 'solid' })) && off({}) === '', 'geänderte Einstellungen einer Fläche fallen auf, eine gleiche Fläche nicht') }
+      { const gnd = { ...board, pours: [area] }, solid: Board = { ...board, pours: [{ ...area, solidDrill: 1.2 }] }; ok(!allChanges(solid, gnd).length && looseTerminals(solid, gnd).length === 1 && !looseTerminals(solid, solid).length && !looseTerminals(gnd, gnd).length, 'vom Anordnen voll angebundene Klemmen sperren den Abgleich nicht, werden aber genannt') }
       ok(!otherChanges({ ...board, footprints: board.footprints.map(f => ({ ...f, props: Object.fromEntries(Object.entries(f.props).reverse()) })) }, board).length, 'andere Reihenfolge der Felder ist keine Änderung')
       ok(!otherChanges({ ...board, pours: [area] }, board, () => true).length, 'Flächen, die gleich übertragen werden, zählen nicht')
       ok(sameBoard(board, twin) && !sameBoard(board, { ...board, footprints: board.footprints.map((f, i) => ({ ...f, ref: 'X' + i })) }), 'zweite Platine im selben Projekt wird erkannt')
