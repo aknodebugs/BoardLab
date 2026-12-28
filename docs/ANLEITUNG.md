@@ -143,7 +143,8 @@ Nichts extra. Der Assistent benutzt **kein API-Konto**, sondern dein vorhandenes
 - Er kennt den offenen Schritt und das gewählte Bauteil. „Dreh das um 90°" genügt.
 - Liegt eine Entscheidung bei dir (welche Variante, welcher Strom, darf etwas weg?), **fragt er nach**: Die Frage steht im Chat mit Antwortknöpfen, du kannst auch frei antworten.
 - Vor riskanten Versuchen merkt er sich einen **Zwischenstand** und kann ihn zurückholen; **Alles prüfen** fasst Layout, Regelprüfung, Schaltplan und Entwurfsprüfung in einem Urteil zusammen.
-- Er hat nur die BoardLab-Werkzeuge: kein Zugriff auf Dateien, kein Internet, keine Programme auf deinem Rechner. Gespeichert wird weiter von dir mit **Strg+S**.
+- Er hat nur die BoardLab-Werkzeuge und startet keine Programme. Damit kann er Fertigungsdaten, Gehäuse und Projekte in **Dokumente/BoardLab** und in den Ordner des offenen Projekts schreiben und dort Platinen und PDF-Datenblätter lesen. Für andere Orte fragt BoardLab dich vorher. Fremde Dateien ersetzt er nicht von sich aus.
+- Ins Internet geht nur die Abfrage von Bestand und Preisen, wenn er sie für die Schlussprüfung braucht. Dabei gehen nur die Bestellnummern an JLCPCB. Dein offenes Projekt speicherst weiter du mit **Strg+S**.
 
 #### Auf dem Startbildschirm
 
@@ -188,14 +189,18 @@ Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benu
 - Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.
 - Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.
 - PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.
+- Einen Arduino-Sketch auf der Schaltung prüfen: Pins gegen Netze, Fehler, serielle Ausgabe. Den Sketch in deinem Fenster liest Claude nicht, weil darin oft Zugangsdaten stehen; gib ihn im Gespräch oder als Datei. Auf den Controller überträgt Claude nichts.
 - Netzwerkpfade der Form `\\Rechner\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.
 
 #### EasyEDA Pro und BoardLab im Wechsel
 
-Ist EasyEDA Pro installiert, arbeitet die KI in beiden Programmen: Sie legt die Platine in EasyEDA an, prüft sie in BoardLab, bessert in EasyEDA nach und prüft wieder. Schreib zum Beispiel: „Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn in BoardLab und bessere nach, bis beide keine Fehler melden." Ein zweiter Eintrag ist nicht nötig. Erprobt mit EasyEDA Pro 4.1.128 unter Windows.
+Ist EasyEDA Pro installiert, arbeitet die KI in beiden Programmen: Sie legt die Platine in EasyEDA an, prüft sie in BoardLab, bessert in EasyEDA nach und prüft wieder. Schreib zum Beispiel: „Entwirf in EasyEDA einen Temperatursensor mit ESP32, prüfe ihn in BoardLab und bessere nach, bis beide keine Fehler melden." Ein zweiter Eintrag ist nicht nötig. Erprobt mit EasyEDA Pro 4.1.128 unter Windows, neuere Versionen benutzt BoardLab genauso. Gesucht wird in den üblichen Programmordnern, auf den anderen Laufwerken des Rechners und unter den installierten Programmen.
 
 - Jede Runde nennt, was behoben, neu und noch offen ist. „Nicht geprüft" zählt nie als fertig.
 - Vor jeder Änderung legt BoardLab eine Sicherung des EasyEDA-Projekts an (Ordner `.boardlab\easyeda` in deinem Benutzerordner). Hast du dort inzwischen selbst gearbeitet, überträgt es nichts und sagt es.
+- Übertragen werden Lage der Teile, Leiterbahnen, Vias und neue Kupferflächen. Umriss, Löcher, Texte und neue Teile legt die KI in EasyEDA an. Bevor etwas davon verloren ginge, hält sie an und nennt es.
+- In EasyEDA **gesperrte** Leiterbahnen und Vias bleiben beim Neuverlegen stehen.
+- Große Schaltpläne entstehen in mehreren Schritten: Nach etwa 40 Sekunden meldet BoardLab den Zwischenstand, die KI setzt dort fort.
 - Auf Wunsch fragt die KI Bestand und Preis der Teile bei JLCPCB ab. Gesendet werden nur die LCSC-Nummern. Bestellt wird nichts.
 - Es muss ein Projekt im Ordnerformat sein (`.eprj3`). Pinbelegungen vor der Fertigung mit dem Datenblatt vergleichen.
 
@@ -382,6 +387,8 @@ Siehe auch: [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenk
 
 *Nach dem Klären der Anforderungen schlägt der Entwurf Ergänzungen vor, an die man leicht nicht denkt – jede mit Begründung, Nutzen, „wann weglassen“ und Mehrkosten je Platine. Du hakst an, was gebaut wird.*
 
+**Was du nennst, wird so gelesen:** „Autobatterie“ und „Bleiakku“ ohne Zahl gelten als 12 V Blei (10,5–14,7 V), „3 AA“ als drei Batterien in Reihe; beide kommen an die Klemme, nie an einen Lader. Steht nur „Batterie“ da, fragt BoardLab nach der Art. Der Lader im Baukasten passt nur zu Li-Ion und LiPo (4,2 V): Bei **LiFePO4** hält der Entwurf an, und ohne diesen Punkt entsteht die Platine ohne Lader und Akkustecker. Nennt der Wunsch keine Aufgabe, kommt zuerst die Frage „Was soll die Platine tun?“.
+
 Die Vorschläge kommen aus festen Regeln, die zum Auftrag passen: **Netzteil-Versorgung** → Eingangsschutz (PTC und TVS-Diode), empfohlen über 14 V, mit Lasten, Motoren, Bus oder im Fahrzeug; **Schalter, Endschalter, Eingänge** → Digitaleingänge mit Optokoppler; **CAN oder RS-485** → Busschutz und der Hinweis auf galvanische Trennung; **ein Mikrocontroller** → Versorgungs- bzw. Akkuspannung messen, Betriebs-LED, Status-LED und Taster; **Frequenz, Impulse, schwache Signale** → Schmitt-Trigger-Eingang, Vorverstärker, SMA-Buchse und Hinweise auf Vorteiler, TCXO oder 16-Bit-ADC.
 
 ![Mitgedacht bei „ESP32 mit CAN und zwei Relais an 24 V“](img/assistant-mitdenken.jpg)
@@ -477,6 +484,7 @@ Beim Anlernen beantwortet das Modell jede Prüffrage mit der Wissensbasis als Na
 - Ändert ein Update einen Abschnitt, behält er seine Fragewege.
 - Nach einem Update steht im Assistenten **Neues Grundwissen seit dem Update – Kurz nachlernen …**. „Kurz“ lernt nur das Neue nach, „Gründlich“ alles bis ins Detail.
 - Vor jedem Speichern wird die vorige Fassung als `wissen.json.bak` gesichert.
+- Zwei BoardLab-Fenster teilen sich die Wissensbasis: Was eines dazulernt, geht im anderen nicht verloren.
 
 #### Eigene Unterlagen und Korrekturen
 
@@ -526,7 +534,7 @@ Siehe auch: [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Lokales
 
 #### Projekt auf dem Netzlaufwerk
 
-Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.boardlab.lock` an und löscht sie beim Schließen wieder. Öffnet jemand die Datei ein zweites Mal – auf einem anderen Rechner oder in einem zweiten BoardLab-Fenster –, erscheint unten ein Hinweis: seit wann, auf welchem Rechner und von wem sie schon geöffnet ist. Wer zuletzt speichert, überschreibt den Stand des anderen. Darum fragt Strg+S dort einmal nach; **Speichern unter …** legt stattdessen eine eigene Datei an und schlägt dafür den bisherigen Namen mit „(Kopie)“ vor. Ist das gewählte Ziel selbst anderswo geöffnet, fragt BoardLab vor dem Überschreiben. Eine fremde Sperre löscht BoardLab nie.
+Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.boardlab.lock` an und löscht sie beim Schließen wieder. Öffnet jemand die Datei ein zweites Mal – auf einem anderen Rechner oder in einem zweiten BoardLab-Fenster –, erscheint unten ein Hinweis: seit wann, auf welchem Rechner und von wem sie schon geöffnet ist. Wer zuletzt speichert, überschreibt den Stand des anderen. Darum fragt Strg+S dort einmal nach; **Speichern unter …** legt stattdessen eine eigene Datei an und schlägt dafür den bisherigen Namen mit „(Kopie)“ vor. Ist das gewählte Ziel selbst anderswo geöffnet, fragt BoardLab vor dem Überschreiben. Ersetzt du den Stand eines anderen, hebt BoardLab dessen Fassung vorher in der **Ablage** auf. Eine fremde Sperre löscht BoardLab nie.
 
 ![Dasselbe Projekt ist schon auf einem anderen Rechner geöffnet](img/open-lock.jpg)
 *Dasselbe Projekt ist schon auf einem anderen Rechner geöffnet*
@@ -555,6 +563,8 @@ Neben einem geöffneten Projekt legt BoardLab eine kleine Sperrdatei `.~<Name>.b
 - **Altium**: „Nicht bestücken" steht in den Varianten des Projekts und fehlt darum. Regeln nur zwischen zwei Netzklassen stehen als Hinweis da und werden nicht geprüft.
 - **Zu große oder beschädigte Dateien** meldet BoardLab, statt sie still mit weniger Bauteilen zu öffnen.
 - **Nutzen aus mehreren Platinen**: Übernommen wird der Umriss einer Platine. Der Hinweis nennt, wie viele Bauteile daneben liegen. Stückliste und Preise zählen sie mit. Besser die einzelne Platine öffnen.
+
+In KiCad, Altium, EAGLE, EasyEDA Pro, PADS oder P-CAD **gesperrte Bauteile** bleiben in BoardLab festgesetzt: Der Assistent und das automatische Anordnen verschieben sie nicht. Mit der Maus lassen sie sich weiter bewegen. In der KiCad-Ausgabe steht die Sperre wieder.
 
 > ⚠️ **Achtung:** Der **kleinste Abstand** aus EAGLE-, PADS- und P-CAD-Dateien gilt für Leiterbahnen, Vias und Durchsteckpads. Erlaubt die Datei zwischen SMD-Pads weniger, prüft BoardLab dort strenger und sagt es im Hinweis.
 
@@ -587,6 +597,7 @@ Manche Angaben stehen nicht in einer Platinendatei: wie viel Watt ein Bauteil ve
 - Verschieben und Verlegen ändern die Zuordnung nicht. Auch eine umbenannte Datei findet ihre Eingaben wieder.
 - Gespeichert werden Leistungen und Ströme für **Typische Last** und **Volllast**, Kühlkörper und die Einstellungen aus dem Schritt Messen.
 - Gibt es auf dem Rechner und in der Projektdatei verschiedene Stände, gilt der jüngere.
+- Sind mehrere BoardLab-Fenster offen, kennen alle dieselben Eingaben.
 - Werte aus älteren Versionen hingen nur am Namen. BoardLab übernimmt sie einmal und bittet dich, sie zu prüfen.
 
 > ⚠️ **Achtung:** Der **Quelltext der Firmware** kommt nicht in die Projektdatei, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). Er bleibt nur auf diesem Rechner. Wer das Projekt weitergibt, muss den Sketch getrennt mitgeben.
@@ -808,7 +819,7 @@ Ist eine Stiftleiste oben gezeichnet, aber von unten durchgesteckt, unter **Sitz
 
 #### Speichern und ändern
 
-Der Verbund wird als eigene Datei (.boardsys) gespeichert. Darin stehen nur Verweise und Lagen. Änderst du eine Platine, zieht die Ansicht von selbst nach. Am einfachsten liegen alle Dateien in einem Ordner, dann lässt er sich als Ganzes verschieben.
+Der Verbund wird als eigene Datei (.boardsys) gespeichert. Darin stehen nur Verweise und Lagen. Änderst du eine Platine, zieht die Ansicht von selbst nach. Fehlt ihre Datei plötzlich, steht das oben, und gezeigt wird der zuletzt gelesene Stand. Am einfachsten liegen alle Dateien in einem Ordner, dann lässt er sich als Ganzes verschieben.
 
 ![Zwei Platinen gesteckt, eine dritte am Kabel](img/system.jpg)
 *Zwei Platinen gesteckt, eine dritte am Kabel*
@@ -819,17 +830,17 @@ Zwei **abgewinkelte** Leisten legt BoardLab Kante an Kante in eine Ebene. Statt 
 
 #### Kabel
 
-**Mit Kabel verbinden** verbindet zwei Stecker über eine Leitung. Länge, Querschnitt und Belegung lassen sich ändern. BoardLab rechnet den Spannungsabfall für Hin- und Rückweg und warnt ab 3 %. Der Strom kommt aus den Netzen der Platinen; fehlt er dort, steht „nicht geprüft“ da. Der zulässige Strom je Ader ist ein Richtwert.
+**Mit Kabel verbinden** verbindet zwei Stecker über eine Leitung. Länge, Querschnitt und Belegung lassen sich ändern. BoardLab rechnet den Spannungsabfall für Hin- und Rückweg samt zwei Steckkontakten je Ader (je 20 mΩ, Richtwert) und warnt ab 3 %. Speisen beide Platinen eine Spannung, fließt in der Masse nur der Unterschied zurück. Fehlt der Querschnitt, fragt BoardLab danach, statt einen anzunehmen. Der Strom kommt aus den Netzen der Platinen; fehlt er dort, steht „nicht geprüft“ da. Der zulässige Strom je Ader ist ein Richtwert.
 
 #### Zusammenstöße und gemeinsame Netze
 
-**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Bei Platzhaltern oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
+**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Durchgesteckte Leisten zählen auf der Seite, auf der sie wirklich sitzen. Bei Platzhaltern, geschätzten Bauhöhen oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
 
 **Netze über alle Platinen** zeigt, was über Stecker und Kabel zusammenhängt. Hier fallen Kurzschlüsse, Spannungskonflikte und doppelte Quellen auf, die erst über eine dritte Platine entstehen, und Platinen ohne gemeinsame Masse.
 
 #### Gemeinsame Stückliste und Archiv
 
-Der Reiter **Stückliste** fasst gleiche Bestellnummern aller Platinen zusammen und rechnet mit der eingetragenen Zahl der Geräte. Ist dieselbe Datei zweimal im Verbund, zählt sie doppelt. Die Preise sind eine grobe Schätzung ohne Bestückung und Versand.
+Der Reiter **Stückliste** fasst gleiche Bestellnummern aller Platinen zusammen und rechnet mit der eingetragenen Zahl der Geräte. Ist dieselbe Datei zweimal im Verbund, zählt sie doppelt. Teile mit derselben Hersteller-Teilenummer stehen auch dann in einer Zeile, wenn nur eine Platine die LCSC-Nummer kennt. Die Preise sind eine grobe Schätzung ohne Bestückung und Versand.
 
 **Archiv erstellen …** speichert alles in einem ZIP: den Verbund mit allen Platinen, die gemeinsame Stückliste, einen Bericht und je Platine einen Ordner mit ihrem Bestellpaket. Lässt sich eine Platine so nicht bestellen, steht der Grund darunter und im Bericht. Entpackt lässt sich der Verbund daraus wieder öffnen.
 
@@ -937,7 +948,7 @@ Unter **Ansicht → Modelle** steht „x von y mit echtem Modell". Nicht bestüc
 
 - Ein **Platzhalter** ist durchscheinend und hat eine orange Kante. Höhe und Form sind aus Bauform und Pads geschätzt.
 - Solange ein Modell gesucht oder geladen wird, steht an seinem Platz nur ein grauer Umriss.
-- Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab.
+- Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.
 - Vor dem Speichern als STEP oder Bild steht dort, wie viele Platzhalter dabei sind.
 
 #### Wenn ein Modell fehlt
@@ -998,7 +1009,7 @@ Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
 
 - **Schale:** Wand 2,25 mm (5 Linien à 0,45 mm), Boden und Deckel 2 mm, 0,5 mm Spiel zur Platine, 2 mm Luft über dem höchsten Bauteil. Das sind Startwerte für FDM mit 0,4-mm-Düse – die Punkte neben den Feldern markieren sie.
 - **Dome:** Jedes Befestigungsloch bekommt einen Dom. Die Platine liegt darauf, die Schraube geht von oben durch die Platine in einen Gewindeeinsatz oder als gewindeformende Schraube direkt in den Kunststoff. Rippen zum Boden sind abschaltbar.
-- **Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe, Drehgeber ein Loch für die Achse. Stecker, die mehrere Millimeter hinter der Kante sitzen, nennt BoardLab mit Namen; ihre Öffnung schaltest du selbst ein. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.
+- **Öffnungen:** USB, Hohlbuchse, RJ45, Stiftleisten und Klemmen an der Kante bekommen eine Öffnung in der Wand, LEDs ein Lichtloch oder einen Lichtleiter, Taster einen Durchbruch oder eine Tastenkappe, Drehgeber ein Loch für die Achse. Stecker, die mehrere Millimeter hinter der Kante sitzen, nennt BoardLab mit Namen; ihre Öffnung schaltest du selbst ein. Liegende Schalter, Taster und LEDs und abgewinkelte Stiftleisten am Rand bekommen eine Öffnung in der Wand, Schiebe- und DIP-Schalter einen Ausschnitt in ihrer Größe, Anzeigen ein Fenster im Deckel. Für Leisten auf der Unterseite lässt sich eine Öffnung im Boden einschalten. Jede Öffnung ist einzeln schaltbar und hat eine eigene Beschriftung.
 - **Folgt der Platine:** Verschiebst du ein Bauteil im Layout, wandert seine Öffnung mit. Eigene Einstellungen bleiben am Bezeichner (z. B. J1) bzw. an der Lage des Lochs hängen und werden mit dem Projekt gespeichert.
 
 ![Offen: Deckel abgehoben, Öffnung J4 gewählt](img/gehaeuse-offen.jpg)
@@ -1010,8 +1021,9 @@ Siehe auch: [3D-Ansicht](#t-view) · [Gehäuse zum Drucken](#t-case)
 
 - **Grundriss**: automatisch, Rechteck oder Kontur der Platine. **Kantenfase** und Eckenradius sind einstellbar.
 - **Platinen ohne Befestigungslöcher** liegen auf Rippen am Rand. Gegenstücke im Deckel halten sie unten. Ist am Rand zu wenig Platz, sagt BoardLab es.
+- **Geschätzte Bauhöhen**: Ist die Höhe des höchsten Bauteils nur geschätzt, nennt die Prüfung **Bauhöhen belegt** es mit Namen. Unter **Höchstes Bauteil** steht die Tabelle der Höhen, dort lässt sich der Wert aus dem Datenblatt eintragen.
 - **Schrift neben den Öffnungen**: BoardLab graviert Namen wie USB-C oder den Netznamen in den Deckel, bei Klemmen je Pol einen. Jede Schrift lässt sich ändern oder abschalten. Fehlt der Platz, steht der Grund da.
-- **Taschen für Gegenstecker**: Aussparungen außen für den Steckerkörper von USB und Hohlbuchse. Bei USB-C sind es 12,85 × 7 mm, der Mindestabstand benachbarter Buchsen aus der USB-C-Spezifikation; das eigene Kabel nachmessen. Bliebe neben einer Tasche nur eine dünne Wand, lässt BoardLab sie weg und sagt es.
+- **Taschen für Gegenstecker**: Aussparungen außen für den Steckerkörper von USB und Hohlbuchse. Bei USB-C sind es 12,85 × 7 mm, der Mindestabstand benachbarter Buchsen aus der USB-C-Spezifikation; das eigene Kabel nachmessen. Bleibt bei USB zwischen Buchse und Stecker mehr als etwa 1 mm (Richtwert), warnt BoardLab, weil der Stecker dann womöglich nicht einrastet. Bliebe neben einer Tasche nur eine dünne Wand, lässt BoardLab sie weg und sagt es.
 
 > ⚠️ **Achtung:** Die Schraubsäulen des Deckels stehen jetzt außerhalb der Platinenecken. Ein Deckel aus einer älteren Version passt nicht auf eine neu gespeicherte Unterschale: beide Teile neu ausgeben und drucken.
 
@@ -1038,6 +1050,7 @@ Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung,
 - **Deckel und Platine lassen sich einsetzen** – der Deckel wird rechnerisch von oben bis in die Endlage abgesenkt; stößt er an einen Stecker, die Platine oder die Unterschale, ist das ein Fehler.
 - **Schnapphaken halten**, **Wandstärke am fertigen Teil** (mindestens 0,8 mm) **Öffnungen frei**, **Boden und Deckel ohne fremde Löcher** und **Schrauben sitzen im Material** – am fertigen Körper gemessen, nicht aus den Einstellungen.
 - **Netzspannung** – liegt sie auf der Platine, steht hier eine Warnung. Den Schutz gegen Berühren prüft BoardLab nicht, auch nicht an Lüftungsschlitzen.
+- **Wärme im Gehäuse** – zählt mit, sobald sie gerechnet ist; vorher steht sie als „nicht geprüft“ da.
 - **Abstand Bauteile ↔ Wand, Deckel, Dome** – Bauteile als Quader aus Footprint und Höhe.
 - **Platine passt** und **wird gehalten** – Spiel ringsum, genug Dome.
 - **Wandstärke ≥ Minimum** (1,2 mm Wand, 0,8 mm Boden) und **Druckbarkeit** (Brücken und Überhänge in Drucklage, grob).
@@ -1047,6 +1060,7 @@ Unter **Befestigungslöcher → Dome** steht die Tabelle der Einsätze. Bohrung,
 #### Merkmale hinzufügen
 
 - **Lüftungsschlitze:** schlägt Reihen über warmen Bauteilen vor (aus der Thermik, sonst aus den Gehäusen der Leistungsbauteile). **Lüfter:** Ausschnitt mit Schraublöchern für 25, 30, 40, 50 oder 60 mm, mit Richtung, Spannung, Drehzahlklasse oder eigenen Datenblattwerten.
+- **Freier Ausschnitt:** Rechteck oder Kreis an beliebiger Stelle in Deckel, Boden oder Wand, zum Beispiel für ein Kabel. BoardLab prüft, dass er auf der Fläche bleibt und nichts anderes zerschneidet.
 - **Beschriftung:** Strichschrift erhaben oder vertieft, wahlweise als eigener Körper für den Mehrfarbdruck.
 - **Gummifuß-Mulden**, **Wandlaschen** zum Anschrauben, **Clip für Hutschiene TS 35** (eigenes Teil), **Zugentlastung** unter Klemmen.
 - **Anbauteil aus STEP:** laden, mit „Fläche anklicken" auf eine Gehäusefläche setzen, verschieben, in 90°-Schritten drehen; vereinigt oder als eigenes Teil. Kollisionen mit Platine und Bauteilen erscheinen unter „Prüfungen".
@@ -1129,7 +1143,7 @@ Siehe auch: [Layout: Überblick](#t-layout) · [Schaltplan: Bauteile setzen und 
 1. **Bauteil …** (B) öffnet die Bibliothek. Symbol suchen, „In den Schaltplan setzen" wählen.
 2. Das Symbol hängt am Mauszeiger: **R** dreht, **X** spiegelt, ein Klick setzt es ab. Esc beendet.
 3. Mit **Auswahl** (S) ein Bauteil anklicken: rechts stehen Bezeichner, Wert und Footprint zum Ändern.
-4. Ziehen verschiebt – angeschlossene Drähte gehen mit.
+4. Ziehen (oder die Pfeiltasten) verschiebt. Die Verbindungen bleiben, wie sie waren: Angeschlossene Drähte gehen mit und werden bei Bedarf neu geführt. Würde ein Zug Netze verbinden oder trennen, bleibt das Bauteil stehen, und unten steht warum.
 5. Ziehen auf freier Fläche spannt einen **Rahmen** auf und wählt alles darin. Die Ansicht verschiebst du mit der rechten oder mittleren Maustaste.
 
 > 💡 **Tipp:** Ohne Footprint kann ein Bauteil nicht auf die Platine. Rechts unter „Auswahl" steht ein Knopf, der die Bibliothek zur Footprint-Wahl öffnet.
@@ -1193,6 +1207,8 @@ Rechts unter **Prüfung** steht jede Auffälligkeit als Zeile; ein Klick springt
 - **Pin-Arten gegeneinander:** zwei Ausgänge auf einem Netz, Ausgang gegen Versorgung, zwei Regler-Ausgänge zusammen, Gegentakt-Ausgang an einer Open-Collector-Leitung (Fehler); Ausgang mit bidirektionalem oder Tri-State-Pin (Hinweis). Je Netz erscheint eine Zeile mit den beiden Pins und ihrer Art.
 - **Versorgung ohne Quelle:** Ein Versorgungspin (VCC, VIN, GND …) hängt an einem Netz, an dem weder ein Regler-Ausgang noch ein Stecker, eine Klemme oder eine Batterie sitzt. Ein Prüfpunkt ist keine Quelle.
 - **Nur Eingänge:** Ein Netz verbindet ausschließlich Eingänge – niemand legt den Pegel fest. Prüfpunkte zählen nicht als Quelle. Hängt ein Kondensator daran, bleibt die Prüfung still.
+- **Kurzschluss über Netznamen:** Masse an einer Versorgung oder zwei verschiedene Spannungen an einem Draht (Fehler). Zwei Namen für dasselbe Netz, etwa AGND und GND, sind ein Hinweis.
+- **Fester Ausgang:** Ein Gegentakt-Ausgang liegt direkt an Masse oder an der eigenen Versorgung (Hinweis).
 - **Beschalteter NC-Pin:** Ein Pin, der laut Symbol frei bleiben muss, ist angeschlossen.
 - **Offene Pins, einzelne Anschlüsse, lose Drähte, doppelte oder fehlende Bezeichner, fehlende Footprints.**
 
@@ -1202,7 +1218,7 @@ Ein Hilfssymbol an der Versorgung brauchst du nicht. BoardLab erkennt die Quelle
 
 > 💡 **Tipp:** Ein Pin, der absichtlich frei bleibt, bekommt mit **✕ offen** eine Marke – dann meldet ihn die Prüfung nicht mehr.
 
-> ⚠️ **Achtung:** Die Prüfung stützt sich auf die Pin-Arten aus der Bibliothek. Sind sie dort falsch eingetragen (häufig bei „passiv" gezeichneten Reglern), kann eine Meldung fehlen. Das Datenblatt bleibt maßgeblich.
+> ⚠️ **Achtung:** Die Prüfung stützt sich auf die Pin-Arten aus der Bibliothek. Sind sie dort falsch eingetragen kann eine Meldung fehlen. Regler, deren Pins alle „passiv" gezeichnet sind, erkennt sie an Typ und Pinnamen. Das Datenblatt bleibt maßgeblich.
 
 Siehe auch: [Pinnamen: woher sie kommen und warum sie zählen](#t-pin-names) · [Schaltplan: verdrahten, Netze benennen, Versorgung](#t-sch-wire) · [Schaltplan schneller: per Text verbinden, vervielfältigen, Live-Prüfung](#t-sch-connect) · [Bezeichner neu nummerieren](#t-sch-number) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
 
@@ -1238,6 +1254,8 @@ Nach Löschen, Kopieren und Umbauen haben die Bezeichner Lücken und springen ü
 - Die **Platine zieht mit**: Bauteile behalten Lage, Seite und Kupfer, nur der Name ändert sich. Ein Abgleich ist danach nicht nötig.
 - Mehrteilige Bauteile (U1A, U1B) zählen als eines.
 - Netznamen, die aus einem Bezeichner gebildet sind (`Net-(R7-2)`), werden mit umbenannt – auch in Netzklassen, Längengruppen und Stromangaben.
+- **Freigaben und Eingaben ziehen mit**: hingenommene Meldungen, Leistungen, Kühlkörper, Ströme, Schalter der Simulation, Prüfstand und Inbetriebnahme.
+- Dasselbe gilt, wenn du ein **einzelnes Bauteil umbenennst** (rechts unter „Auswahl"). Liegt der neue Name auf der Platine schon, ändert sich nur der Schaltplan, und das wird gesagt.
 - Versorgungssymbole haben keinen Bezeichner und bleiben unberührt.
 - Ein Schritt in **Rückgängig** (Strg+Z) nimmt alles zurück.
 
@@ -1264,7 +1282,7 @@ Die **Bauteiltabelle** zeigt jedes Bauteil mit Wert, Footprint, LCSC-Nummer, Her
 5. **Übernehmen** schreibt alles in einem Schritt. **Strg+Z** nimmt es wieder zurück.
 
 - **Gleiche zusammenfassen**: Bauteile mit gleichem Wert und gleicher Bauform stehen in einer Zeile (`R1–R4, R7`). Eine Eingabe gilt dann für alle. Weichen Werte innerhalb ab, steht „(verschieden)" in der Zelle.
-- **Positionen** in der Kopfzeile zählen wie die Stückliste: bestückte Bauteile mit gleichem Wert, gleicher Bauform und gleicher LCSC-Nummer sind eine Position. Eine zusammengefasste Zeile mit verschiedenen Nummern sind also mehrere Positionen.
+- **Positionen** in der Kopfzeile zählen wie die Stückliste: bestückte Bauteile mit gleichem Wert, gleicher Bauform und gleicher LCSC-Nummer sind eine Position. Die Schreibweise zählt nicht (`10k`, `10 kΩ`). Eine zusammengefasste Zeile mit verschiedenen Nummern sind also mehrere Positionen.
 - **ohne LCSC-Nr.** zeigt wie die Bestellampel auch Bauteile, deren Nummer nur im Schaltplan steht: Stückliste und Bestellung lesen die Platine.
 - **Auswahl**: Klick wählt eine Zeile, Umschalt+Klick einen Bereich, Strg+Klick schaltet einzelne Zeilen dazu. Strg+A wählt alle sichtbaren.
 - **Sortieren**: Klick auf eine Spaltenüberschrift, ein zweiter Klick dreht die Reihenfolge um.
@@ -1296,8 +1314,8 @@ Siehe auch: [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschät
 
 Rechts unter **Verbinden per Text** eine Zeile je Verbindung eintippen. Pins heißen `Bauteil.Pin` – mit Nummer (`R1.2`) oder Namen (`U1.SDA`, `D1.A`, `D1.K`).
 
-- `R1.2 > D1.A` – Draht zwischen zwei Pins (auch `-`, `->` oder Leerzeichen). Der Weg wird automatisch um Bauteile herum geführt.
-- `GND: D1.K, U1.GND` – alle Pins an ein Netz. Bei GND, +3V3, +5V, VBUS … setzt BoardLab ein Versorgungssymbol, sonst einen Netznamen.
+- `R1.2 > D1.A` – Draht zwischen zwei Pins (auch `-`, `->`, `→` oder Leerzeichen). Der Weg wird automatisch um Bauteile herum geführt.
+- `GND: D1.K, U1.GND` – alle Pins an ein Netz. Heißen mehrere Pins gleich, kommen alle dran; das Ergebnis nennt sie. Netznamen dürfen einen Punkt oder ein Komma enthalten (`+3.3V: …`). Bei GND, +3V3, +5V, VBUS … setzt BoardLab ein Versorgungssymbol, sonst einen Netznamen.
 - Mehrere Zeilen oder mit `;` getrennt. Liegen zwei Pins weit auseinander, verbindet BoardLab sie über Netznamen statt über einen langen Draht.
 
 > 💡 **Tipp:** Ein Tippfehler bricht nichts ab: Jede Zeile wird einzeln ausgeführt und unten mit ✓ oder ✗ samt Grund gemeldet – bei einem unbekannten Pin stehen die vorhandenen Pins dabei.
@@ -1313,14 +1331,14 @@ Rechts unter **Verbinden per Text** eine Zeile je Verbindung eintippen. Pins hei
 2. Rechts unter „Auswahl" die **Anzahl** eintragen und **→** (nebeneinander) oder **↓** (untereinander) wählen.
 3. **Kopieren** – Bauteile bekommen neue Bezeichner, Drähte, Netznamen und Versorgung kommen mit.
 
-Netznamen, die nur innerhalb der Gruppe vorkommen, bekommen je Kopie eine Nummer – sonst wären alle Kopien miteinander verbunden. Netze, die aus der Gruppe hinausführen (ein Bus, ein gemeinsames Signal), bleiben gemeinsam.
+Netznamen, die nur innerhalb der Gruppe vorkommen, bekommen je Kopie eine Nummer – sonst wären alle Kopien miteinander verbunden. Versorgung und Netze, die aus der Gruppe hinausführen (ein Bus, ein gemeinsames Signal), bleiben gemeinsam. Nach dem Kopieren steht da, welche Netze gemeinsam sind und welche getrennt.
 
 #### Live-Prüfung am Bauteil
 
 Während du zeichnest, prüft BoardLab typische Fehler und zeigt sie als **Fähnchen** direkt am Bauteil. Sie stehen auch in der Liste „Prüfung" (mit ⚑) – ein Klick springt hin.
 
-- LED an einer Versorgung **ohne Vorwiderstand**.
-- I²C-Leitung (SDA/SCL) **ohne Pull-up** zur Versorgung.
+- LED an einer Versorgung **ohne Vorwiderstand** – auch hinter einem Transistor oder in einer Reihe von LEDs.
+- I²C-Leitung (SDA/SCL) **ohne Pull-up** zur Versorgung. Widerstandsnetzwerke zählen mit; ist ihre Belegung unbekannt, steht dort „nicht geprüft“.
 - Netz mit Versorgungspins, aber **ohne Quelle** (kein Regler, kein Versorgungssymbol, kein Stecker).
 - IC-Versorgungspin **ohne Abblockkondensator** zu GND.
 
@@ -1395,6 +1413,8 @@ Statt blind zu überschreiben, zeigt BoardLab zuerst jede Abweichung als eigene 
 - **Pads in ein anderes Netz** – einzelne Pins wurden umverdrahtet. Hängt an einem solchen Pad eine Leiterbahn, die sonst nirgends hinführt, wandert sie mit. Verbindet sie dagegen noch Pads des alten Netzes, ist die Zeile rot markiert: Bahnen, Vias und Flächen gehen mit der Mehrheit ihrer Pads. Wo Kupfer danach zwei Netze verbindet, nennt es ein Hinweis, und die Regelprüfung zeigt einen Kurzschluss. Diese Bahn neu führen.
 - Netzklasse, Strom, Farbe, Längengruppe und Differenzpaar ziehen beim Umbenennen mit. Zwei vertauschte Netze lassen sich nur zusammen übernehmen.
 
+Verbindet der Schaltplan Masse mit einer Versorgung oder zwei Spannungen miteinander, steht das rot über der Liste. Übernehmen geht dann erst mit dem Häkchen **Das ist Absicht**.
+
 > 💡 **Tipp:** Strg+Z im Layout oder Schaltplan nimmt den ganzen Abgleich in einem Schritt zurück.
 
 > ⚠️ **Achtung:** Pins ohne passendes Pad (z. B. Symbol mit Pins A/K, Footprint mit 1/2) stehen unter der Liste. Dann passt Symbol und Footprint nicht zusammen – im Schaltplan den richtigen Footprint wählen.
@@ -1438,7 +1458,11 @@ Siehe auch: [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahn
 4. Ziehen im Leeren spannt einen **Rahmen** auf: nach rechts nur, was ganz darin liegt, nach links auch, was er berührt.
 5. In der Tafel **Eigenschaften** (E) lassen sich Position, Drehung und die Netze der Pads eintragen.
 
-> 💡 **Tipp:** Schon verlegte Leiterbahnen bleiben beim Verschieben am Pad hängen und werden mitgezogen.
+> 💡 **Tipp:** Schon verlegte Leiterbahnen bleiben beim Verschieben, Drehen und Wenden am Pad hängen und werden mitgezogen. Ginge ein Endstück beim Drehen nur durch fremdes Kupfer, löst BoardLab es und zeigt die Verbindung als offen.
+
+- **Ausrichten:** mehrere Bauteile wählen, dann in den Eigenschaften **links**, **rechts**, **oben**, **unten** oder eine **Mitte** anklicken. Ein festgesetztes Bauteil gibt die Linie vor.
+- **Verteilen:** ab drei Bauteilen gleicht **Lücken** die Abstände zwischen dem ersten und dem letzten an.
+- **Festgesetzt:** Der Haken in den Eigenschaften hält ein Bauteil an seinem Platz, z. B. einen Stecker, der zum Gehäuse passen muss. Es trägt dann ein kleines Schloss und lässt sich nicht verschieben, drehen oder löschen, bis der Haken weg ist.
 
 > 💡 **Tipp:** Zuerst Stecker und alles mit fester Lage setzen, dann die großen ICs, zuletzt die Kleinteile dicht an ihre Pins.
 
@@ -1471,7 +1495,7 @@ Ein **Via** setzt BoardLab nur dort, wo es den Abstand zu fremdem Kupfer, zu Boh
 
 #### Mehrere Bahnen parallel
 
-Mit **Umschalt+Klick** mehrere Startpads sammeln, dann ohne Umschalt weiterklicken: Die Bahnen laufen als Bündel im eingestellten Abstand.
+Mit **Umschalt+Klick** mehrere Startpads sammeln, dann ohne Umschalt weiterklicken: Die Bahnen laufen als Bündel im eingestellten Abstand. Rot heißt: Hier kämen sie sich oder fremdem Kupfer zu nah; so übernimmt Enter sie nicht (Umschalt+Enter setzt sie trotzdem).
 
 > 💡 **Tipp:** Oben neben der Breite steht ihre Herkunft: eigene, wie Netz, Netzklasse, wie Platine, Regel, Standard oder diese Bahn.
 
@@ -1560,6 +1584,12 @@ Hat ein Netz eine Kupferfläche auf der anderen Lage (typisch: Masse unten), bek
 
 > 💡 **Tipp:** Alles, was BoardLab selbst verlegt, hält den Regelabstand und bleibt im 45°-Raster. Die Demo-Platine ist genau so entstanden.
 
+#### Innere Masseebenen bleiben frei
+
+Trägt eine Innenlage eine Massefläche über mindestens 40 % der Platine, legt BoardLab dort keine anderen Netze hinein: Jede Bahn schnitte einen Schlitz in den Rückweg der Signale darüber. Vias gehen weiter hindurch. Versorgungsflächen nutzt der Router nur, wenn es sonst keinen Weg gibt. Bleibt deshalb etwas offen, steht es in der Meldung. Bahnen von Hand sind weiter erlaubt; unter **Regeln** gibt **Router darf durch innere Masseebenen** die Ebenen frei.
+
+Eine Versorgungsfläche auf einer Innenlage, zu der noch kein Via führt, bekommt beim Verlegen Vias an den Pads ihres Netzes. Antennenleitungen (Netzklasse **RF** oder am Antennenanschluss erkannt) halten mehr Abstand, wo Platz ist, und bekommen neben sich eine Reihe Masse-Vias.
+
 #### Autorouter (Freerouting)
 
 Der Abschnitt **Autorouter** übergibt die ganze Platine an Freerouting und liest das Ergebnis zurück. Er ist gründlicher, weil er Bahnen auch wieder verdrängt, braucht aber länger.
@@ -1576,7 +1606,8 @@ Siehe auch: [Leiterbahnen verlegen](#t-layout-route) · [Regeln und Netzklassen]
 1. Werkzeug **Fläche**. Rechts Netz (meist GND) und Lage wählen.
 2. **Ganze Lage** legt die Fläche über die ganze Platine – oder die Ecken einzeln anklicken und mit Doppelklick schließen.
 3. Die Fläche hält von selbst Abstand zu fremdem Kupfer und füllt sich nach jeder Änderung neu.
-4. Werkzeug **Via**: Klick auf eine Bahn, ein Pad oder in eine Fläche setzt eine Durchkontaktierung.
+4. Eine kleine Fläche, die du in eine größere eines anderen Netzes zeichnest, füllt zuerst; unter **Vorrang** lässt sich das ändern. Bleibt eine Fläche leer, steht dort der Grund.
+5. Werkzeug **Via**: Klick auf eine Bahn, ein Pad oder in eine Fläche setzt eine Durchkontaktierung.
 
 > 💡 **Tipp:** Eine durchgehende Massefläche auf der Unterseite ist der einfachste Weg zu einer ruhigen Platine. Unter „Feinschliff → Via-Stitching" verbindet BoardLab Flächen auf zwei Lagen im Raster.
 
@@ -1604,7 +1635,7 @@ Siehe auch: [Kupferflächen und Vias](#t-layout-pour) · [Strom je Via](#t-curre
 
 1. Werkzeug **Umriss**.
 2. Rechts Breite, Höhe und Eckenradius eintragen – oder die **Ecken ziehen**. Doppelklick auf eine Kante fügt eine Ecke ein, Rechtsklick entfernt sie.
-3. **Umriss aus SVG oder DXF …** übernimmt eine Zeichnung: Die größte geschlossene Kontur wird der Umriss, alle Konturen darin werden Ausschnitte.
+3. **Umriss aus SVG oder DXF …** übernimmt eine Zeichnung: Die größte geschlossene Kontur wird der Umriss, alle Konturen darin werden Ausschnitte. Ausgeblendete Ebenen und Elemente zählen nicht mit, BoardLab nennt ihre Zahl.
 4. Bei „Zeichnung: Breite" die gewünschte Breite in mm eintragen; 0 übernimmt die Größe aus der Datei.
 
 > 💡 **Tipp:** So lässt sich die Platine passend zum Gehäuse fräsen lassen: Umriss im CAD als DXF ausgeben und hier einlesen.
@@ -1647,14 +1678,14 @@ Siehe auch: [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-ou
 *Bauteile, Vias, Texte und Logos per Zahl an eine Stelle setzen oder um einen festen Weg verschieben – mit wählbarem Nullpunkt.*
 
 1. Ein Bauteil, ein Via, einen Text oder ein Logo anklicken.
-2. Rechts unter **Auswahl** (bzw. bei der Beschriftung) **Position X / Y** eintippen – das Teil springt sofort dorthin. Bei Bauteilen gehen angeschlossene Leiterbahnen mit.
+2. Rechts unter **Auswahl** (bzw. bei der Beschriftung) **Position X / Y** eintippen, Komma oder Punkt ist gleich. Mit **Enter** oder beim Verlassen des Felds springt das Teil dorthin, Esc verwirft die Eingabe. Bei Bauteilen gehen angeschlossene Leiterbahnen mit.
 3. Bei Bauteilen auch die **Drehung** als Zahl, z. B. 45°.
 4. Mehrere Teile gewählt: Weg in X und Y eintragen und **Verschieben um** – alles wandert genau so weit.
 
 ![Kondensator C1 gewählt: Position und Drehung als Zahl](img/layout-coords.jpg)
 *Kondensator C1 gewählt: Position und Drehung als Zahl*
 
-**1** Position X / Y und Drehung – eintippen, das Bauteil springt hin · **2** Nullpunkt der Koordinaten · **3** Das gewählte Bauteil
+**1** Position X / Y und Drehung – eintippen, Enter setzt das Bauteil dorthin · **2** Nullpunkt der Koordinaten · **3** Das gewählte Bauteil
 
 - **Nullpunkt** wählen: *Platine links unten* mit y nach oben (Standard), *links oben* mit y nach unten, oder *absolut* wie in der KiCad-Datei.
 - Die Statuszeile unten rechts zeigt die Mausposition im selben Bezug – so lassen sich Maße aus der Gehäusezeichnung direkt übernehmen.
@@ -1802,6 +1833,7 @@ Siehe auch: [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: B
 - **Rechtsklick auf ein Radiusmaß** schaltet zwischen **R** und **Ø** um.
 - Wäre ein Maß zu viel, bietet BoardLab ein **getriebenes Maß** an (in Klammern) – es zeigt nur an.
 - Andere Radien bleiben beim Ändern eines Maßes erhalten.
+- Ein Maß, mit dem sich die Kontur selbst kreuzen oder umklappen würde, wird abgelehnt.
 
 Siehe auch: [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints)
 
@@ -1812,7 +1844,7 @@ Siehe auch: [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: A
 
 - **Stutzen (K):** Mit der Maus über ein Element fahren – rot ist das Stück bis zu den nächsten Schnittpunkten. Klick entfernt es. Ohne Schnittpunkt verschwindet das ganze Element, ein Kreis wird zum Bogen. Die neuen Enden bleiben auf der schneidenden Kante.
 - **Dehnen (E):** Linie nahe dem Ende anklicken, das wachsen soll – sie verlängert sich bis zur nächsten Kante.
-- **Versatz (O):** Abstand rechts eintragen, dann eine Kontur anklicken; der ganze zusammenhängende Zug wird parallel kopiert. Positiv = nach außen, negativ = nach innen. Ecken werden verlängert, Rundungen bleiben konzentrisch. **Ein** Versatzmaß treibt die ganze Kontur – Doppelklick ändert alle Seiten zugleich.
+- **Versatz (O):** Abstand rechts eintragen, dann eine Kontur anklicken; der ganze zusammenhängende Zug wird parallel kopiert. Positiv = nach außen, negativ = nach innen. Ecken werden verlängert, Rundungen bleiben konzentrisch. Ist der Abstand größer, als die Kontur nach innen hergibt, lehnt BoardLab ihn ab. **Ein** Versatzmaß treibt die ganze Kontur – Doppelklick ändert alle Seiten zugleich.
 - **Spiegeln (M):** Elemente anklicken, Enter, dann die Spiegelachse (eine Linie, gern eine Konstruktionslinie). Das Spiegelbild bleibt symmetrisch: Änderungen am Original wandern mit.
 - **Rechteckmuster:** Elemente anklicken, Anzahl und Abstand in x/y eintragen, „Muster anlegen". Je Richtung trägt ein Maß den Abstand; alle Kopien haben die Größe des Originals.
 - **Kreismuster:** Elemente anklicken, Anzahl und Winkel (360° = rundum) eintragen, Enter, dann den Mittelpunkt (Punkt oder Kreis) anklicken. Teilkreis und Teilung sind bemaßbar.
@@ -1880,6 +1912,9 @@ Die Regelprüfung läuft bei jeder Änderung mit. Oben steht die Summe, darunter
 - **Gelb (Hinweis)**: fertigbar, aber ansehen – etwa knapper Restring, Druck über einem Pad oder eine Leiterbahn, die nicht waagerecht, senkrecht oder 45° läuft.
 - **Vorgabe der Datei**: Die eingelesene Datei verlangt mehr als der Fertiger. Das ist ein Hinweis, solange der Fertiger es bauen kann.
 - Gemeldet werden auch: Löcher ohne Hülse, die fremdes Kupfer anschneiden, Kupfer neben der Platine oder in einem Ausschnitt, Lötpads ohne Öffnung im Lötstopp, ein Umriss, der sich selbst kreuzt, und zwei Vias an einer Stelle.
+- **Fräskontur**: Ausschnitte, die über den Rand ragen oder sich überlappen, Schlitze schmaler als der Fräser (1 mm), Stege der Platine unter 0,5 mm und Löcher ohne Kupfer, die weniger als 0,5 mm vor der Kante sitzen oder sie anschneiden. Die 0,5 mm sind ein Richtwert, keine Angabe des Fertigers.
+- **Abstand zur Kante** hat zwei Werte: den kleinsten erlaubten und den empfohlenen für Leiterbahnen (EasyEDA gibt oft beide vor). Bahnen dazwischen stehen als Hinweis da.
+- Bekommt ein Pad in einer Kupferfläche keinen Steg, steht der Grund dabei.
 
 #### Netzspannung
 
@@ -1913,7 +1948,7 @@ Siehe auch: [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-
 
 1. Im Layout rechts **Regeln und Netzklassen** aufklappen.
 2. Oben die **Fertigung** wählen (Lagenzahl, Kupferdicke). Darunter stehen die Grenzen des Herstellers.
-3. **Kupferabstand**, **Leiterbahn ab / neu**, **Via Ø / Bohrung ab** und **Abstand zur Kante** gelten für alle Netze. Bei der Leiterbahn steht links die schmalste erlaubte Breite (gegen sie prüft die Regelprüfung), rechts die Breite für neue Bahnen.
+3. **Kupferabstand**, **Leiterbahn ab / neu**, **Via Ø / Bohrung ab** und **Abstand zur Kante** gelten für alle Netze. Bei der Leiterbahn steht links die schmalste erlaubte Breite (gegen sie prüft die Regelprüfung), rechts die Breite für neue Bahnen. Beim Kupferabstand fragt BoardLab ab 2 mm nach, ob das wirklich für alle Netze gelten soll.
 4. **Restring Via ab**, **Bohrung zu Bohrung** und **Kupfer zu Bohrung** leer lassen, dann gilt die Grenze des Fertigers.
 5. Unter jeder Regel steht, woher der Wert kommt: aus der Datei, vom Fertiger, als Vorgabe oder von Hand. Fehlt bei KiCad die Projektdatei `.kicad_pro`, erscheint ein Hinweis.
 6. **Beliebige Winkel zulassen** ist normalerweise aus: Leiterbahnen nur in 0°, 45° und 90°.
@@ -1974,7 +2009,7 @@ Der Knopf **Rechner** in der Kopfzeile öffnet eine Tafel am rechten Rand. Sie b
 
 #### Via
 
-**Bohrung** und Wanddicke eintragen. Der Rechner zeigt, was ein Via dauerhaft trägt und wie viele du für deinen Strom brauchst.
+**Bohrung** und Wanddicke eintragen. Der Rechner zeigt, was ein Via dauerhaft trägt und wie viele du für deinen Strom brauchst. Vorbelegt ist die Wanddicke, die für diese Platine gilt.
 
 #### Impedanz
 
@@ -1992,10 +2027,11 @@ Gerechnet wird das elektrische Feld im Querschnitt, mit Lötstopplack und schrä
 - **Spannung** eintragen, bei Wechselspannung den Haken setzen. Die Tabelle zeigt den Mindestabstand für Bahnen ohne Lack, blanke Pads und Anschlüsse, Lötstopplack, Schutzlack, Innenlagen und große Höhe. Ein Klick wählt die Zeile.
 - Für blanke Pads gilt mehr als für Bahnen unter Lack: bei 24 V zum Beispiel 0,25 mm. Unter Lötstopplack verlangt die neuere Ausgabe C von 2023 bei 230 V Wechselspannung 1,6 mm. Diese Spalte stützt sich auf eine Zweitquelle, die Norm selbst lag nicht vor.
 - Bei Netzspannung stehen darunter Kriech- und Luftstrecke für Basis- und verstärkte Isolierung: Gerät mit Stecker an 230 V Kriechstrecke 2,5 / 5,0 mm und Luftstrecke 1,5 / 3,0 mm. Fest angeschlossen, zum Beispiel im Schaltschrank, 3,0 / 5,5 mm für beide. Zwischen Außenleitern mit 400 V beträgt die Kriechstrecke 4,0 / 8,0 mm. Das gilt für FR4, Verschmutzungsgrad 2, bis 2000 m Höhe.
+- Als Regel übernimmt BoardLab bei Netzspannung mindestens die Kriechstrecke. **verstärkt** gilt, wenn die andere Seite berührbar ist, sonst reicht **Basisisolierung**. Gleichspannung bis 120 V zählt noch als Kleinspannung; ihre Netzklasse heißt nach der Spannung.
 
 #### E-Reihen und Spannungsteiler
 
-Unter **E-Reihen** einen Wert wie `4k7` eintragen, der Rechner nennt den nächsten Normwert darunter und darüber. Unter **Teiler** stehen passende Paare R1 und R2 mit Abweichung und Querstrom, auch für die Rückführung eines Reglers.
+Unter **E-Reihen** einen Wert wie `4k7` eintragen, der Rechner nennt den nächsten Normwert darunter und darüber. Unter **Teiler** stehen passende Paare R1 und R2 mit Abweichung und Querstrom, auch für die Rückführung eines Reglers. Auch sehr ungleiche Teilungen wie 400 V auf 2,5 V gehen. Trifft kein Paar das Ziel oder wird der Teiler warm, steht das darunter.
 
 #### Als Regel übernehmen
 
@@ -2030,7 +2066,7 @@ Siehe auch: [Strom je Leiterbahn](#t-layout-current) · [Regeln und Netzklassen]
 
 #### Differenzpaare
 
-1. Heißen Netze wie `USB_DP`/`USB_DM`, `D+`/`D−`, `CANH`/`CANL` oder `…_P`/`…_N`, steht das Paar unter **Am Namen erkannt** – **Übernehmen** drücken. Bekannt sind USB, Ethernet, HDMI, PCI Express, MIPI, LVDS, SATA, CAN und RS-485.
+1. Heißen Netze wie `USB_DP`/`USB_DM`, `D+`/`D−`, `CANH`/`CANL` oder `…_P`/`…_N`, steht das Paar unter **Am Namen erkannt** – **Übernehmen** drücken. Bekannt sind USB, Ethernet, HDMI, PCI Express, MIPI, LVDS, SATA, CAN und RS-485. An einem HDMI-Stecker genügen auch die kurzen Namen wie `CK_P`/`CK_N` und `D0_P`/`D0_N`.
 2. Tragen die Netze keine sprechenden Namen, sucht BoardLab nach Pinnamen an Buchse, Übertrager, PHY und Transceiver. Das steht unter **Vermutet, bitte prüfen** und wird nie von allein übernommen.
 3. Von Hand: im Layout je eine Leiterbahn beider Netze auswählen, dann **… als Differenzpaar eintragen**.
 4. **Schnittstelle** und **Zielimpedanz** lassen sich je Paar ändern. Die meisten Zielwerte sind Richtwerte; das Datenblatt des Bausteins geht vor. CAN und RS-485 sind langsam: Länge und Impedanz sind dort auf der Platine unkritisch.
@@ -2038,7 +2074,7 @@ Siehe auch: [Strom je Leiterbahn](#t-layout-current) · [Regeln und Netzklassen]
 6. Mit dem Werkzeug **Leiterbahn** auf ein Pad des Paars klicken: Der Partner startet am Nachbarpad mit, beide laufen im festen Abstand. Kurz vor dem Ziel mit Doppelklick beenden und die letzten Stücke einzeln verlegen.
 7. **Unterschied bis** ist der erlaubte Längenunterschied; **Angleichen** verlängert das kürzere Netz.
 
-> 💡 **Tipp:** Gemessen wird der **Signalweg** von Bauteil zu Bauteil, in Vias der Höhenunterschied der benutzten Lagen. Stichleitungen zu Prüfpunkten, Widerständen und Kondensatoren zählen nicht mit. Hängen mehr als zwei Bauteile am Netz, gilt der längste Weg; der Zeiger auf dem Eintrag zeigt, von wo nach wo. Lässt sich kein eindeutiger Weg bestimmen, steht dort „Summe aller Bahnen“.
+> 💡 **Tipp:** Gemessen wird der **Signalweg** von Bauteil zu Bauteil, in Vias der Höhenunterschied der benutzten Lagen. Stichleitungen zu Prüfpunkten, Widerständen und Kondensatoren zählen nicht mit. Hängen mehr als zwei Bauteile am Netz, gilt der längste Weg; der Zeiger auf dem Eintrag zeigt, von wo nach wo. Lässt sich kein eindeutiger Weg bestimmen, steht dort „Summe aller Bahnen“. Ansicht, Prüfung und Layoutnote nehmen denselben Wert.
 
 Abweichungen erscheinen auch in der **Regelprüfung** unter „Länge und Paare".
 
@@ -2128,7 +2164,7 @@ Ein **Prüfpunkt** ist ein rundes Kupfer-Pad an einem Netz, an das später eine 
 - Um jede Marke bleibt ein Hof frei von Kupfer und Druck; Flächen halten dort Abstand, und die Regelprüfung meldet zu nahes Kupfer.
 - Vorhandene Marken zählen mit. Ist an einer Ecke kein Platz, nennt der Vorschlag den Grund und nimmt die nächste Ecke.
 
-> 💡 **Tipp:** Ob ein Fertiger Passermarken verlangt, hängt vom Auftrag ab. Die Bestellampel weist nur bei feinem Raster (z. B. 0,5 mm) darauf hin.
+> 💡 **Tipp:** Ob ein Fertiger Passermarken verlangt, hängt vom Auftrag ab. Die Bestellampel weist nur bei feinem Raster (z. B. 0,5 mm) darauf hin. Unter **Prüfung → Befunde** setzt sie dann auch ein Klick beim Befund.
 
 > ⚠️ **Achtung:** Prüfpunkte in einer Kupferfläche sind erst nach dem Neufüllen angeschlossen. „Setzen" füllt deshalb immer neu. Eine Fläche mit **Pads anschließen: gar nicht** schließt auch den Prüfpunkt nicht an – dort schlägt BoardLab nur Plätze auf Leiterbahnen und Stichleitungen vor.
 
@@ -2161,7 +2197,11 @@ Der Schritt hat vier Reiter: **Urteil** (kann die Platine so bestellt werden?), 
 
 **1** Die vier Reiter · **2** Das Gesamturteil · **3** Was dafür noch fehlt
 
-Unter **Befunde** stehen oben vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung. **Grenze und Quelle** klappt auf, wogegen geprüft wurde. Trifft derselbe Befund mehrere Bauteile, steht er einmal da, die übrigen dahinter unter „Ebenso". Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.
+Bei großen Platinen rechnet die Prüfung im Hintergrund. Solange steht **Wird geprüft …** da, und du kannst weiterarbeiten.
+
+Liegt Bestückungsdruck auf Pads, nimmt ihn **Druck auf Pads aufräumen** beim Befund herunter: Die Zeichnungen der Bauformen enden vor den Pads, Bezeichner rücken neben ihr Bauteil. Zeichen für Pin 1 und Polung bleiben stehen und werden genannt.
+
+Unter **Befunde** stehen oben vier Zahlen: **Fehler**, **Warnungen**, **Hinweise** und **nicht geprüft**. Darunter steht jeder Befund mit Erklärung. **Grenze und Quelle** klappt auf, wogegen geprüft wurde. Trifft derselbe Befund mehrere Bauteile, steht er einmal da, die übrigen dahinter unter „Ebenso". Stehen Bezeichner auf Pads, setzt **Bezeichner ordnen** sie gleich dort neben ihr Bauteil. Befunde mit Ort lassen sich **anklicken**: BoardLab springt ins Layout und zoomt auf die Stelle. **F8** geht zum nächsten.
 
 - **Fehler**: muss vor der Bestellung weg. Fehler lassen sich nicht freigeben.
 - **Warnung**: vor der Bestellung klären. Mit Begründung kannst du sie freigeben.
@@ -2193,6 +2233,8 @@ Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verd
 
 **Hier nicht geprüft** nennt, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.
 
+Offene Punkte nimmst du mit Begründung hin, mehrere gleichartige auch zusammen. Schutz geht nur einzeln: Not-Aus, Verpolung, Sicherung, offene Versorgung und eine ausgefallene Belastungsprobe. Auch auslaufende Teile, Widersprüche bei der Teilenummer und abgebrochene Prüfungen halten „bestellfertig" auf.
+
 Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.
 
 > ⚠️ **Achtung:** Auch „bestellfertig" ist keine Zusage, dass das Gerät funktioniert. Pinbelegung und Werte mit den Datenblättern vergleichen.
@@ -2206,12 +2248,12 @@ Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Layoutnote: 
 
 - **Versorgung**: breite, kurze Wege für den Strom und genug Verbindungen zur Masse.
 - **Stützkondensatoren**: Sie sitzen dicht am Pin, den sie versorgen.
-- **Differenzpaare**: USB und CAN laufen als Paar nebeneinander.
+- **Differenzpaare**: USB und CAN laufen als Paar nebeneinander, ohne Umweg.
 - **Rückstrom und Schleifen**: Unter den Signalen liegt Masse, die Stromkreise der Regler sind klein.
 - **Leitungsführung**: wenig Umwege, keine Bahn zwischen den Pads kleiner Bauteile.
 - **Anordnung**: Zusammengehöriges steht beisammen, Stecker an der Kante.
 
-Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note. Die Maus auf einem Teil zeigt, was gemessen wurde.
+Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note, ebenso Bahnen in einer inneren Masseebene und schnelle Signale über einem Spalt der Fläche darunter. Die Maus auf einem Teil zeigt, was gemessen wurde.
 
 Die Note ist an von Menschen gezeichneten Platinen eingestellt, deren Mitte bei etwa 65 bis 70 Punkten liegt. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft" da.
 
@@ -2331,7 +2373,18 @@ Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Pinnamen: wo
 Geprüft werden Pegel der Startpins, Reset, Versorgungspins mit Kondensatoren, Quarz und Programmieranschluss. Regeln gibt es für STM32 (F0, F1, F3, F4, G0, G4, L4, H74x/H75x), RP2040, RP2350, nRF52832, nRF52840, die üblichen ATmega, CH32V003 und SAMD21. Der ESP32 hat eigene Regeln.
 
 - Beim Start zählen Taster, Brücken und Stecker als offen. Nur Widerstände und feste Verbindungen bestimmen den Pegel.
+- Bei der Pegelprüfung zählen Taster als gedrückt: Ein Taster nach 5 V an einem 3,3-V-Pin ist ein Fehler.
+- RP2040, RP2350, STM32, nRF52 und ESP32 brauchen einen Weg zum Programmieren: Debug-Leitungen an Stecker oder Testpunkt oder einen erreichbaren Bootloader. Ist auch der Reset nicht erreichbar, steht das als Hinweis da.
+- Am Quarz von RP2040 und RP2350 gehört 1 kΩ in die Leitung XOUT.
+- Relais, Motoren und Summer mit Spule brauchen einen Transistor oder Treiber zwischen sich und dem Controller.
 - Befunde zu BOOT0 gelten nicht, wenn du die Option-Bytes des STM32 geändert hast. Das steht dabei.
+
+#### Funk und Baugröße
+
+- Der Weg vom Funkbaustein zur Antenne wird für Senden und Empfangen getrennt verfolgt. Ein Verstärker lässt nur eine Richtung durch.
+- HF-Verstärker brauchen ihre Versorgung über eine Drossel, eine Einspeisung in die Antennenleitung dahinter einen Kondensator nach Masse.
+- Nennt der Wert eine andere Baugröße als der Footprint (5032 auf 3225), wird das gemeldet.
+- Motortreiber: Gemeldet wird, wenn an der Motorversorgung weniger als ein Zehntel der üblichen Kapazität steht.
 
 #### Auslastung der Bauteile
 
@@ -2346,7 +2399,7 @@ Geprüft werden Pegel der Startpins, Reset, Versorgungspins mit Kondensatoren, Q
 
 #### Häufige Fehlerbilder
 
-Dazu kommen vertauschte oder offene Versorgungspins, ein Regler mit falscher Ausgangsspannung für das Netz, EN an Masse, verpolte LEDs und Schutzdioden, eine fehlende Freilaufdiode am Relais, vertauschte USB-Leitungen und falsche Kondensatoren am Quarz. Die meisten davon brauchen Pinnamen.
+Dazu kommen vertauschte oder offene Versorgungspins, ein Regler mit falscher Ausgangsspannung für das Netz, EN an Masse, verpolte LEDs und Schutzdioden, eine fehlende Freilaufdiode am Relais oder ein offener COM-Pin am ULN2003, Bauteile und Kupfer unter der Antenne eines Funkmoduls, vertauschte USB-Leitungen und falsche Kondensatoren am Quarz. Die meisten davon brauchen Pinnamen.
 
 > ⚠️ **Achtung:** Die Anteile an der Reserve sind Richtwerte, keine Normwerte. Die Leitungsdaten für das Einstecken sind Annahmen und stehen im Befund.
 
@@ -2364,7 +2417,9 @@ Die Probe steht im Schritt **Prüfung** im Reiter **Belastung** und startet auf 
 - **Alles gleichzeitig an**: Strom je Schiene, Stecker und Bahn, Temperatur der Bauteile bei 40 °C Umgebung
 - **Last blockiert**, **Einschalten** und **analoge Wege**
 
-Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du im Reiter **Elektrik** je Netz ein.
+Bei **nicht geprüft** fehlt eine Angabe, zum Beispiel der Strom an einem Stecker oder der Kurzschlussstrom des Netzteils. Die Probe nennt sie. Ströme und Spannungen trägst du im Reiter **Elektrik** je Netz ein. Liegt die Eingangsspannung dicht an der Grenze eines Bauteils, brauchst du dort ihren Höchstwert.
+
+Fehlt von einem Baustein, Transistor oder einer Leistungsdiode die Verlustleistung, gibt es keine Entwarnung für die Temperatur der Platine: Sie steht als nicht geprüft da, mit den Namen der fehlenden Teile. Linearregler erkennt BoardLab auch ohne Pinnamen am Typ und rechnet (Uein − Uaus) · Iaus; dafür braucht es den Strom am Ausgangsnetz.
 
 Hält etwas im normalen Betrieb nicht, steht es auch im Gesamturteil als offener Punkt. Bei Fehlerfällen entscheidest du, ob du sie hinnimmst.
 
@@ -2554,6 +2609,8 @@ BoardLab baut aus Platine und Schaltplan ein Rechenmodell und rechnet es auf die
 - **≥** vor einem Strom heißt Mindestwert: Der Strom eines Bausteins fehlt.
 - Ein **?** an einer Spannung heißt unsicher: Am Netz hängt ein Baustein ohne Modell, der es treiben kann. „nicht bekannt" heißt: kein Gleichstrompfad.
 - Zahlenfelder nehmen `0,25` oder `250 mA`. Enter übernimmt, Esc verwirft.
+- Taster, Schiebeschalter und Steckbrücken lassen sich unter **Schaltung** betätigen; ein Umschalter hat **Stellung 1** und **Stellung 2**. Lötbrücken gelten so, wie ihre Bauform sie zeigt.
+- Kennt BoardLab ein Teil nicht, steht es bei den Warnungen: Es fehlt dann in der Rechnung.
 
 ![Der Prüfstand mit der Demo-Platine: Lastfall, Bereiche und Befunde rechts](img/bench.jpg)
 *Der Prüfstand mit der Demo-Platine: Lastfall, Bereiche und Befunde rechts*
@@ -2607,6 +2664,8 @@ Der Sketch wird gelesen und Schritt für Schritt gerechnet. Er kann rechnen und 
 - **Unterstützt**: Felder, struct, einfache Klassen, Zeiger, `#define`, `#if`, String, printf, millis, delay, PWM, tone, pulseIn, shiftOut und attachInterrupt.
 - **Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Zeilennummer.
 - delay, millis und PWM stimmen. Die Dauer reiner Rechenbefehle ist ein Richtwert.
+- **Analogeingang**: Ein ESP8266 misst nur bis 1,0 V, mit Teiler auf NodeMCU und D1 mini bis 3,3 V. Der ESP32 misst bis 2,45 V genau (C3 2,5 V, S3 3,1 V). Darüber erscheint ein Hinweis im Monitor.
+- **Arbeitsspeicher**: Brauchen die Variablen mehr als drei Viertel davon, erscheint ein Hinweis. Ein ATmega328P hat nur 2048 Byte.
 
 > ⚠️ **Achtung:** Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts. Fertige `.bin`- oder `.hex`-Dateien laufen nicht.
 
@@ -2625,10 +2684,10 @@ Im Schritt **Messen** oben auf **Inbetriebnahme** umschalten. BoardLab stellt au
 
 1. **Sichtprüfung vor dem Einschalten:** Polung jeder Diode, LED, jedes Elkos und Tantals, Pin 1 jedes Bausteins und Steckers (mit Lage, z. B. „links oben"), Lötbrücken an Bausteinen mit feinem Raster (0,65 mm und enger) oder verdecktem Masse-Pad, nicht bestückte Teile aus der Stückliste.
 2. **Widerstand ohne Spannung:** jedes Versorgungsnetz gegen GND. Als Richtwert steht der Widerstand, den allein die Widerstände der Platine ergeben – ICs, LEDs und Kondensatoren senken den Messwert. Ohne Widerstandspfad: „> einige kΩ (geschätzt)".
-3. **Erstes Einschalten mit Strombegrenzung:** Einspeisung, Spannung und Strombegrenzung für das Labornetzteil, mit Herleitung: Strom der Simulation und Summe der Verbraucher aus Strom & Wärme (je Verbraucher I = P / U, über die Regler bis zur Einspeisung getragen, bei Schaltreglern über den Wirkungsgrad). Begrenzung = 2 × erwarteter Strom, mindestens 50 mA (Richtwert), höchstens der Netzstrom der Netzklasse.
-4. **Spannungen, Regler für Regler:** in Versorgungsreihenfolge (Einspeisung, dann jede Stufe), je Netz an einem Prüfpunkt oder am Pin eines Kondensators gegen GND, mit Toleranz und Herkunft – Spannungsteiler am Regler (U = Uref · (1 + Roben/Runten), Uref aus dem Datenblatt), Festspannungsregler, Netzname wie +3V3, USB-Spezifikation oder Simulation.
+3. **Erstes Einschalten mit Strombegrenzung:** Einspeisung, Spannung und Strombegrenzung für das Labornetzteil, mit Herleitung: Strom der Simulation und Summe der Verbraucher aus Strom & Wärme (je Verbraucher I = P / U, über die Regler bis zur Einspeisung getragen, bei Schaltreglern über den Wirkungsgrad). Begrenzung = 2 × erwarteter Strom, mindestens 50 mA (Richtwert), höchstens der Netzstrom der Netzklasse. Gespeist wird nur an echten Eingängen; Reglerausgänge, Messteiler und Netze hinter einer Diode werden gemessen.
+4. **Spannungen, Regler für Regler:** in Versorgungsreihenfolge (Einspeisung, dann jede Stufe), je Netz an einem Prüfpunkt oder am Pin eines Kondensators gegen GND, mit Toleranz und Herkunft – Spannungsteiler am Regler (U = Uref · (1 + Roben/Runten), Uref aus dem Datenblatt), Festspannungsregler, Netzname wie +3V3, USB-Spezifikation oder Simulation. Hinter einer Diode ist ihre Flussspannung abgezogen (Richtwert).
 5. **Wärmeprüfung nach einigen Minuten:** die Bauteile mit der höchsten erwarteten Verlustleistung, mit Temperatur aus der Wärmesimulation (falls gelaufen) oder aus P · RθJA.
-6. **Funktion je Schnittstelle:** USB (VBUS 4,75–5,25 V, Rd an CC1/CC2, Anmeldung am PC), Programmierschnittstellen (SWD, JTAG, UART, USB am Controller – an den Netznamen erkannt), Taster (Pegel gedrückt und losgelassen), LEDs (Betriebsanzeige leuchtet, gesteuerte nur mit Firmware) und übrige Stecker. Ohne Annahmen über die Firmware.
+6. **Funktion je Schnittstelle:** USB (VBUS 4,75–5,25 V, Rd an CC1/CC2, Anmeldung am PC), Programmierschnittstellen (SWD, JTAG, UART, USB am Controller – an den Netznamen erkannt, UART nur mit Controller auf der Platine), Taster und Schalter (beide Pegel), LEDs (Betriebsanzeige leuchtet, gesteuerte nur mit Firmware) und übrige Stecker. Ohne Annahmen über die Firmware.
 
 - Je Schritt **✓** in Ordnung, **!** Abweichung, **–** übersprungen; noch einmal klicken nimmt den Haken zurück. **Messwert eintragen** hält den gemessenen Wert fest. Alles wird im Projekt gespeichert.
 - Ein Klick auf einen **Messort** (z. B. „C12 Pin 1") zeigt das Bauteil in der Ansicht.
@@ -2679,7 +2738,7 @@ Im Schritt **Messen** oben auf **Prüfungen** umschalten. Eine Prüfung sagt: �
 - **Bestellampel:** Eine nicht erfüllte Prüfung erscheint dort als Warnung, nie als Fehler. Sie lässt sich wie jede Warnung freigeben.
 - Auch per MCP: `list_checks` und `set_check`; `run_checks` meldet nicht erfüllte Prüfungen.
 
-> ⚠️ **Achtung:** Die Simulation ist ein Modell: Ströme von ICs ohne Modell fehlen, Regler sind ideal. Ein ✓ ersetzt die Messung an der bestückten Platine nicht – dafür gibt es die Inbetriebnahme-Checkliste.
+> ⚠️ **Achtung:** Die Simulation ist ein Modell: Ströme von ICs ohne Modell fehlen, Regler rechnen mit Richtwerten, Kondensatoren ohne Serienwiderstand (ESR) und Spulen ohne Sättigung. Ein ✓ ersetzt die Messung an der bestückten Platine nicht – dafür gibt es die Inbetriebnahme-Checkliste.
 
 Siehe auch: [Messen: der Prüfstand](#t-measure) · [Inbetriebnahme-Checkliste](#t-bringup) · [Warnungen freigeben](#t-waivers)
 
@@ -2895,7 +2954,7 @@ Siehe auch: [Wärme: wie warm wird die Platine?](#t-thermal) · [Strom je Via](#
 3. Eine Zeile anklicken zeigt die Stelle mit Ring und Fadenkreuz. Esc hebt die Auswahl auf.
 
 - **Rückweg der Bahnen**: Jede Signalbahn braucht eine Masse- oder große Versorgungsfläche höchstens 1 mm darunter oder darüber, oder Masse höchstens 1 mm daneben. Ringe mit Nummer sind Lücken.
-- **Schlitze**: Trennt eine Leiterbahn die Massefläche unter einem Signal und muss der Rückstrom mehr als 10 mm außen herum, wird die Stelle gemeldet. Rauten mit Nummer sind Schlitze.
+- **Schlitze**: Trennt eine Leiterbahn oder ein Spalt die Fläche unter einem Signal und muss der Rückstrom mehr als 10 mm außen herum, wird die Stelle gemeldet, bei Takten, Bussen und schnellen Paaren als Warnung. Eine zweite Masselage dahinter hilft nur mit Masse-Vias auf beiden Seiten. Rauten mit Nummer sind Schlitze.
 - **Abblockkondensatoren**: Gemessen wird der Weg im Kupfer vom ungünstigsten Versorgungspin zum nächsten geeigneten Kondensator und über Masse zurück. Grenze 6 mm, nach dem Datenblatt eines Controllers; für andere Bausteine ist das ein Richtwert.
 - **Schaltschleifen der Regler**: siehe „Schaltregler: heiße Schleife".
 - **Netze, größte Schleife zuerst**: Große Schleifen strahlen ab und fangen Störungen ein.
@@ -3096,7 +3155,7 @@ Siehe auch: [Preisschätzung und günstigere Teile](#t-bom-price) · [Stücklist
 
 *Die Stückliste zeigt zu jeder Position den Stückpreis, die Summe je Platine und die Summe für die ganze Bestellung – oben zusammengefasst mit Rüstgebühr.*
 
-Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfassung, in der Tabelle hat jede Position drei Preisspalten. Gleiche Bauteile (gleicher Wert, gleiche Bauform, gleiche LCSC-Nummer) sind eine Position.
+Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfassung, in der Tabelle hat jede Position drei Preisspalten. Gleiche Bauteile (gleicher Wert, gleiche Bauform, gleiche LCSC-Nummer) sind eine Position, auch wenn der Wert verschieden geschrieben ist. Trägt eine Nummer zwei verschiedene Werte, bleiben es zwei Zeilen, und die Bestellampel meldet es.
 
 ![Stückliste der Demo-Platine mit Preisen für 50 Platinen](img/bom-prices.jpg)
 *Stückliste der Demo-Platine mit Preisen für 50 Platinen*
@@ -3115,7 +3174,7 @@ Im Schritt **Stückliste & Export** steht über der Stückliste eine Zusammenfas
 - **Preistabelle BoardLab**: JLC-Preise der gängigen Teile, mit Stand – sofort da, ohne Internet.
 - **JLC-Sortiment der Bibliothek**: wenn der Abgleich mit dem JLC-Sortiment heruntergeladen ist, auch Lagerbestand und Basic/Extended.
 - **Online, automatisch**: Positionen, die Sortiment und Preistabelle nicht kennen, fragt die Stückliste beim Öffnen selbst ab – zuerst **JLCPCB** (JLC-Staffel, Lager, Klasse), gebündelt zu je 10 Nummern und Nummer für Nummer mit Pause, dann **LCSC** nur für den Rest. Kostenlos, ohne Anmeldung; Antworten bleiben eine Woche zwischengespeichert. Ein LCSC-Händlerpreis ersetzt nie einen JLC-Preis.
-- Bleibt eine Position ohne Preis, steht der **Grund** in der Zeile: keine LCSC-Nummer, Nummer unbekannt, JLCPCB und LCSC nennen keinen Preis oder Abfrage ohne Antwort (dann **erneut online abfragen**).
+- Ist noch gar kein Preis bekannt, steht als Summe „unbekannt“ da. Bleibt eine Position ohne Preis, steht der **Grund** in der Zeile: keine LCSC-Nummer, Nummer unbekannt, JLCPCB und LCSC nennen keinen Preis oder Abfrage ohne Antwort (dann **erneut online abfragen**).
 - Ist das JLC-Sortiment nicht geladen, gilt die Klasse aus dem Import (EasyEDA: „JLCPCB Part Class"), bis JLCPCB online sie nennt.
 - Die Maus über einem Stückpreis zeigt die Quelle und den Lagerbestand. **Basic** (grün), **Preferred** (blau) und **Extended** (orange) stehen unter der LCSC-Nummer.
 
@@ -3172,7 +3231,7 @@ Siehe auch: [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Dateien fü
 *Alle Dateien in einer Liste, jede nach dem Erzeugen wieder eingelesen und mit der Platine verglichen.*
 
 1. Schritt **Stückliste & Export** öffnen und **Dateien erzeugen und prüfen** drücken.
-2. Jede Zeile zeigt Zustand, Grund und Größe. Das Auge öffnet die Vorschau, die Diskette speichert die Datei.
+2. Jede Zeile zeigt Zustand, Grund und Größe. Das Auge öffnet die Vorschau, die Diskette speichert die Datei. Danach steht da, wohin gespeichert wurde.
 3. **Alle als ZIP** speichern und bei JLCPCB hochladen. Für die Bestückung braucht JLCPCB zusätzlich Stückliste und Bestückungsliste.
 
 ![Dateiliste nach dem Erzeugen](img/fab-files.jpg)
@@ -3181,6 +3240,7 @@ Siehe auch: [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Dateien fü
 **1** Je Datei: Zustand, Größe, Vorschau und Speichern
 
 - Erzeugt werden Gerber, Bohrdateien, Prüfnetzliste, Jobdatei, Stückliste, Bestückungsliste, Zeichnungen als PDF, KiCad-Projekt und STEP.
+- Runde Ausschnitte bis 6,3 mm (Führungslöcher von Buchsen, Haltelöcher) stehen als Bohrung ohne Hülse in der Bohrdatei, nicht als Fräsung im Umriss.
 - Zustände: bereit, mit Hinweis, passt nicht, fehlt etwas, entfällt. Eine Datei, die nicht zur Platine passt, lässt sich nicht speichern.
 - Änderst du danach die Platine, gelten die Dateien als veraltet.
 - Im ZIP liegen auch die Bestellangaben als Text und, wenn eine Drehung nicht belegt ist, die Liste `…_CPL_bitte_pruefen.txt`.
@@ -3243,11 +3303,15 @@ Siehe auch: [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · 
 
 1. **Bibliothek** in der Kopfzeile öffnen.
 2. Oben die Quelle wählen: Symbole, Footprints, eigene Bauteile oder die Online-Suche (LCSC).
-3. Suchbegriff eingeben – mehrere Wörter grenzen ein (`0603 widerstand`).
+3. Suchbegriff eingeben – mehrere Wörter grenzen ein (`0603 widerstand`). Übliche deutsche Wörter gehen auch, und Bindestriche dürfen fehlen (`SOT23`). Passt nichts ganz, zeigt die Liste Ähnliches.
 4. Rechts die Vorschau; darunter **In den Schaltplan setzen** oder **Auf Platine platzieren**.
+
+Baugrößen wie `0603` sind Zollmaße, wie bei JLCPCB. Bei Bauteilen mit beiden Maßen im Namen steht das Zollmaß in der Liste dabei.
+
+**Jetzt aktualisieren** beim JLC-Sortiment ersetzt die gespeicherte Liste erst, wenn die neue da ist. Ohne Netz bleibt der alte Stand, mit Datum.
 
 > 💡 **Tipp:** Ein Teil von LCSC bringt Footprint, Schaltsymbol, 3D-Modell und Teilenummer gleich mit.
 
-> 💡 **Tipp:** Eigene Bauteile entstehen aus wenigen Angaben (Pinzahl, Raster, Padgröße) – sinnvoll, wenn es das Gehäuse nirgends gibt.
+> 💡 **Tipp:** Eigene Bauteile entstehen aus wenigen Angaben (Pinzahl, Raster, Padgröße) – sinnvoll, wenn es das Gehäuse nirgends gibt. Zweireihig gehen gerade Zahlen, dazu 3 (wie SOT-23) und 5 (wie SOT-23-5); andere über die freie Pad-Tabelle.
 
 Siehe auch: [Schaltplan: Bauteile setzen und verschieben](#t-sch-basics) · [Bauteile platzieren und verschieben](#t-layout-move)
