@@ -1766,12 +1766,15 @@ export function App() {
   const [demoOpen, setDemoOpen] = useState(false)
   const demo = async (d: Demo) => {
     setDemoOpen(false); stopLoading()
+    const n = openSeq.current, mine = () => openSeq.current === n
     try {
       // Zuerst lesen: Fehlt die Datei, bleibt das offene Projekt, wo es ist
       const own = d.id === 'motor', b = own ? importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb())) : { ...await fetchDemo(d), name: d.name }
-      const left = await leaving.leave('demo'); if (!left) return
+      // inzwischen etwas anderes geöffnet: Das gilt
+      if (!mine()) return
+      const left = await leaving.leave('demo'); if (!left || !mine()) return
       show(left, b, own ? DEMO_POWER : undefined); setError(''); notify(`Beispielplatine „${d.name}“ geladen`, 'info')
-    } catch (e) { setError((e as Error).message) }
+    } catch (e) { if (mine()) setError((e as Error).message) }
   }
 
   // Tutorial mit Demo-Platine: das offene Projekt (auch ein ungespeichertes) wird geparkt und beim Beenden zurückgeholt

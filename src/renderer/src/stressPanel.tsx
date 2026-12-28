@@ -50,7 +50,7 @@ function ProbeRow({ p, onShow }: { p: Probe; onShow: Show }) {
 export function ChipCard({ board, onShow }: { board: Board; onShow: Show }) {
   const run = useHeavy('chips', { board }, [board]), rows = run.data?.rows, [open, setOpen] = useState('')
   if (run.busy && !rows) return <section><h2>Chip für Chip</h2><p className="hint" role="status">Wird geprüft … Bei großen Platinen dauert das einige Sekunden.</p></section>
-  if (!rows) return <section><h2>Chip für Chip</h2><p className="hint">Nicht geprüft: Die Prüfung ist ausgefallen.</p></section>
+  if (!rows) return <section><h2>Chip für Chip</h2><p className="hint">Nicht geprüft: Die Prüfung ist ausgefallen{run.why ? ` (${run.why})` : ''}.</p></section>
   if (!rows.length) return null
   return <section data-help="chip-review">
     <h2>Chip für Chip</h2>
