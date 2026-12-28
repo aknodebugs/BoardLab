@@ -15,6 +15,16 @@ import type { Files } from './files'
 export interface FirmwareArgs { sketch?: string; path?: string; run_ms?: number }
 /** Rechenzeit, nach der die Aufnahme endet (ms); die Antwort nennt, wie weit sie kam */
 const BUDGET = 20_000
+/** Zeichen je Zeile und insgesamt aus dem seriellen Monitor. Richtwert, damit die Antwort lesbar bleibt */
+const SERIAL_LINE = 300, SERIAL_ALL = 6000
+const short = (s: string) => s.length > SERIAL_LINE ? `${s.slice(0, SERIAL_LINE)} … (+${s.length - SERIAL_LINE} Zeichen)` : s
+/** Die letzten Zeilen; was fehlt oder gekürzt ist, steht dabei. Die Simulation selbst hält höchstens 400 */
+function serialOf(all: string[]) {
+  const serial: string[] = []; let size = 0, cut = 0
+  for (const l of all.slice(-40).reverse()) { const s = short(l); if (serial.length && size + s.length > SERIAL_ALL) break; serial.unshift(s); size += s.length; if (s !== l) cut++ }
+  const left = all.length - serial.length
+  return { serial, ...(cut || left ? { serial_cut: `${cut} Zeilen gekürzt, ${all.length < 400 ? '' : 'mindestens '}${left} ältere weggelassen` } : {}) }
+}
 
 export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
   if (a.sketch !== undefined && a.path) throw new Error('Entweder sketch (Quelltext) oder path (Datei) angeben, nicht beides.')
@@ -46,11 +56,11 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
   const used = [...r.usedPins].sort((x, y) => x - y), missing = map.length ? used.filter(g => !pins.has(g)) : [], idle = map.filter(p => !used.includes(p.gpio))
   const found = simChecks(b, pkgs, {}, r.built, r.result.i, r.power).filter(f => f.severity === 'error' || f.severity === 'warn')
   return {
-    ...out, ...code, simulated_ms: +(r.duration * 1000).toFixed(1), ...(r.duration < want * 0.999 ? { stopped_early: `Nach ${BUDGET / 1000} s Rechenzeit beendet; der Rest ist nicht geprüft.` } : {}),
-    ...(r.fwError ? { sketch_stopped: r.fwError } : {}), pins_used: used.map(g => ({ gpio: g, net: pins.get(g)?.net ?? null })),
+    ...out, ...code, simulated_ms: +(r.duration * 1000).toFixed(r.duration < 1e-3 ? 4 : 1), ...(r.duration < want * 0.999 ? { stopped_early: `Nach ${BUDGET / 1000} s Rechenzeit beendet; der Rest ist nicht geprüft.` } : {}),
+    ...(r.fwError ? { sketch_stopped: short(r.fwError) } : {}), pins_used: used.map(g => ({ gpio: g, net: pins.get(g)?.net ?? null })),
     ...(missing.length ? { not_on_board: `Der Sketch benutzt GPIO ${missing.join(', ')}, auf der Platine ist dort nichts angeschlossen.` } : {}),
     ...(idle.length ? { never_touched: idle.map(p => `GPIO ${p.gpio} ${p.net}`) } : {}),
-    serial: r.serial.slice(-40), ...(found.length ? { findings: found.slice(0, 20).map(f => ({ state: f.severity, title: f.title, text: f.detail, ...(f.refs?.length ? { refs: f.refs } : {}) })) } : {}),
+    ...serialOf(r.serial), ...(found.length ? { findings: found.slice(0, 20).map(f => ({ state: f.severity, title: f.title, text: f.detail, ...(f.refs?.length ? { refs: f.refs } : {}) })) } : {}),
     not_checked: [
       ...(r.result.failed ? [`${r.result.failed} Rechenschritte ohne Lösung: Die Werte sind nicht verlässlich.`] : []),
       'Gilt nur für das gerechnete Zeitfenster ohne Tastendruck. Bibliotheken sind Attrappen: Sensoren, WLAN und Bluetooth liefern feste Werte.', 'Auf den Controller übertragen wird nichts; ob der Sketch in der Arduino-Umgebung übersetzt, ist nicht geprüft.'

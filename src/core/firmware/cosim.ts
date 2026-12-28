@@ -49,11 +49,13 @@ export class CoSim {
     this.sim.operatingPoint()
   }
 
-  /** Bis tEnd rechnen; gibt die Mittelwerte seit dem letzten Aufruf zurück (Knotenspannungen, Elementströme). */
-  advance(tEnd: number, dtMax: number): { v: Float64Array; i: Float64Array } {
+  /** Bis tEnd rechnen; gibt die Mittelwerte seit dem letzten Aufruf zurück (Knotenspannungen, Elementströme). stop: vorher aufhören, sim.time sagt, wo */
+  advance(tEnd: number, dtMax: number, stop?: () => boolean): { v: Float64Array; i: Float64Array } {
     const { sim, fw } = this, c = this.built.circuit
     let guard = 0
     while (sim.time < tEnd - 1e-12 && guard++ < 2_000_000) {
+      // Bei schnellen PWM-Signalen kostet schon ein einziger Abschnitt Minuten
+      if ((guard & 255) === 0 && stop?.()) break
       if (fw && !fw.dead && fw.due <= sim.time + 1e-12) {
         fw.resume(sim.time)
         // Jeder Schritt der Firmware kostet Zeit, deshalb kommt die Schaltung auch bei Endlosschleifen wieder dran
@@ -96,12 +98,16 @@ export function runBoard(board: Board, pkgs: Map<string, PkgInfo>, lib: PartLibr
   const co = new CoSim(built, js)
   const c = built.circuit, N = 1200, dtS = duration / N
   let t = new Float32Array(N), v = c.nodes.map(() => new Float32Array(N)), i = c.elems.map(() => new Float32Array(N))
+  const cut = (n: number, until: number) => { t = t.slice(0, n); v = v.map(x => x.slice(0, n)); i = i.map(x => x.slice(0, n)); duration = until }
+  const dtMax = stepLimit(duration)
   for (let k = 0; k < N; k++) {
-    if (k && stop?.()) { t = t.slice(0, k); v = v.map(x => x.slice(0, k)); i = i.map(x => x.slice(0, k)); duration = k * dtS; break }
-    const s = co.advance((k + 1) * dtS, stepLimit(duration))
-    t[k] = (k + 0.5) * dtS
+    if (k && stop?.()) { cut(k, k * dtS); break }
+    const s = co.advance((k + 1) * dtS, dtMax, stop), end = Math.min(co.sim.time, (k + 1) * dtS), short = end < (k + 1) * dtS - 1e-12
+    t[k] = short ? (k * dtS + end) / 2 : (k + 0.5) * dtS
     for (let n = 1; n < c.nodes.length; n++) v[n][k] = s.v[n]
     for (let e = 0; e < c.elems.length; e++) i[e][k] = s.i[e]
+    // mitten im Abschnitt beendet: Er zählt, so weit er gerechnet ist
+    if (short) { cut(k + 1, end); break }
     if (k % 40 === 0) onProgress?.(k / N)
   }
   const pAvg = co.takePower()
