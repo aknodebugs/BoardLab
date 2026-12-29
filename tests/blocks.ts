@@ -199,7 +199,8 @@ console.log('LCSC-Nummern der Bausteine')
     const GROUND = /^(GND\w*|VSS\w*|AGND|DGND|PGND|EP|EPAD|PAD)$/, SUPPLY = /^(VCC|VDD|VS|3V3)$/
     /** Gleiche Aufgabe des Pins trotz anderer Schreibweise: beide Masse, beide Versorgung (VCC/VDD) oder ein Name ist Anfang oder Ende des anderen (VO/VOUT, IN/VIN) */
     const sameRole = (a: string, b: string) => {
-      const x = pinKey(a), y = pinKey(b)
+      // RP2040, Pin 44: im Datenblatt VREG_VIN, beim Teilelieferanten VREG_IN
+      const [x, y] = [a, b].map(s => pinKey(s).replace(/^VREGVIN$/, 'VREGIN'))
       if (GROUND.test(x) || GROUND.test(y)) return GROUND.test(x) && GROUND.test(y)
       return (SUPPLY.test(x) && SUPPLY.test(y)) || (Math.min(x.length, y.length) >= 2 && (x.startsWith(y) || y.startsWith(x) || x.endsWith(y) || y.endsWith(x)))
     }
