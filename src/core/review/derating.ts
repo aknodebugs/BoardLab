@@ -373,7 +373,9 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
     // Wer zieht das Gate nach unten: Masse, ein Transistor nach Masse oder ein Baustein – direkt oder über einen Widerstand
     const pulls = (n: number) => c.gnd(n) || c.v(n) === undefined && c.on(n).some(q => q.f !== f && (c.isIC(q.f) || /^(Q|T|SW|S|BTN)$/.test(prefix(q.f)) && c.nets(q.f).some(c.gnd)))
     // Alle Wege nach unten können zugleich ziehen: Sie liegen parallel. Ein unlesbarer könnte der stärkste sein
-    const ways = pulls(g) ? [] : res.filter(x => x.to !== s && pulls(x.to)), up = res.filter(x => x.to === s)
+    const ways = pulls(g) ? [] : res.filter(x => x.to !== s && pulls(x.to)), up = res.filter(x => x.to === s || !pulls(x.to) && c.v(x.to) === vs)
+    // Was sonst noch am Gate hängt (Diode, Stecker, Widerstand zu einem unbekannten Netz), könnte stärker nach unten ziehen
+    if (!pulls(g) && (res.some(x => !ways.includes(x) && !up.includes(x)) || c.on(g).some(q => q.f !== f && !/^(R|C|TP|H)$/.test(prefix(q.f)) && !c.nets(q.f).includes(s) && c.roles(q.f).get(q.pad.num) !== 'G'))) return undefined
     if (!pulls(g) && !ways.length || ways.some(x => x.r === undefined)) return undefined
     const together = (l: typeof res) => l.some(x => x.r === 0) ? 0 : 1 / l.reduce((a, x) => a + 1 / x.r!, 0)
     // Ohne lesbaren Widerstand zur Source zählt die volle Spannung

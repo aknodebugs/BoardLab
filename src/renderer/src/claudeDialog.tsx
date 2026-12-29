@@ -67,7 +67,7 @@ function Card({ id, seen, s, launch, blocked, busy, setBusy, reload }: { id: Cli
     setBusy({ id, text }); setRes(null); setTest(null); setSure(false)
     try {
       const r = await job()
-      if (r?.ok) entryChanged(id)
+      if (r?.ok && r.changed !== false) entryChanged(id)
       if (r) { setRes(r); await reload() }
       if (r?.ok && check) { setBusy({ id, text: 'Verbindung wird geprüft …' }); setTest(await claudeApi!.test(id)) }
     } catch (e) { setRes({ ok: false, text: (e as Error).message, backups: [], notes: [] }) } finally { setBusy(null) }

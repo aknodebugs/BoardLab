@@ -3,7 +3,7 @@
 // danach coerceRequirements) oder der Stichwort-Parser hier als Rückfall – kleine lokale Modelle liefern nicht immer
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
-import { RATING, kiloVolts } from './division'
+import { isRated, kiloVolts, thousands } from './division'
 import { ntcIn } from './fnValues'
 import { PIXEL_KEY, pixelByVolts, STRIP_MAX, stripIn, stripOuts, withoutStripOuts } from './pixels'
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
@@ -702,7 +702,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   // Tippfehler in Fachwörtern vorab geradeziehen; der Satz des Nutzers bleibt als summary unverändert
   // Pufferbatterie der Uhr gleich lang ausblenden (die Stellen in raw und t müssen zueinander passen, siehe CAN)
   // „netzteil 5v,60 pro meter,10m": Komma ohne Leerzeichen ist eine Aufzählung, keine Kommazahl
-  const typed = fixTypos(text.trim()).text.replace(/([a-zäöüß%)]),(?=\d)/gi, '$1, ').replace(AA_BARE, (_, n: string, k: string) => `${n} ${k}-Batterien`).replace(AA_AFTER, (_, k: string, n: string) => `${n} ${k}-Batterien`), raw = plainUnits(countOrder(typed)), t0 = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length)), io = readIo(t0, present), t = noSensorOut(t0, io.rest)
+  const typed = fixTypos(thousands(text.trim())).text.replace(/([a-zäöüß%)]),(?=\d)/gi, '$1, ').replace(AA_BARE, (_, n: string, k: string) => `${n} ${k}-Batterien`).replace(AA_AFTER, (_, k: string, n: string) => `${n} ${k}-Batterien`), raw = plainUnits(countOrder(typed)), t0 = raw.toLowerCase().replace(BACKUP_CELL, m => ' '.repeat(m.length)), io = readIo(t0, present), t = noSensorOut(t0, io.rest)
   const r = defaultRequirements(text.trim())
   const known = new Set<string>()
   const f = new Set<Feature>()
@@ -918,7 +918,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     let a = m.index!
     if (NEG_NUM.test(t.slice(Math.max(0, a - 30), a)) || negAfter(t, a, b)) continue   // „nicht 12 V, sondern 24 V", „24 V statt 12 V"
     // über 60 V, aber keine Netzspannung (die steht unter „fehlt im Baukasten"): nennen, statt sie still zu übergehen
-    if (v > 60 && !new RegExp('^(?:' + MAINS_V + ')').test(t.slice(a)) && !RATING.test(t.slice(Math.max(0, a - 25), b + 25))) overVolt.push(v)
+    if (v > 60 && !new RegExp('^(?:' + MAINS_V + ')').test(t.slice(a)) && !isRated(t, a, b)) overVolt.push(v)
     if (!(v > 0 && v <= 60) || ((v === 5 || v === 10) && inSignalRange(t, a))) continue   // „0-10 V" ist ein Signalbereich, „0-24 V" nicht
     if (/(?:±|\+\s*\/\s*-)\s*$/.test(t.slice(Math.max(0, a - 6), a))) continue   // „±12 V": symmetrisch, steht unter „fehlt im Baukasten"
     // Bereich („12-24 V", „9 bis 36 V", „12 V bis 24 V"): eine Angabe – die untere Grenze zählt nicht für sich
@@ -972,8 +972,8 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   const lack = (text: string) => { r.missing = [...new Set([...(r.missing ?? []), text])] }
   if (outMissing.length) lack(outMissingText(outMissing))
   for (const m of t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*kv(?:olt)?(?:ac|dc)?(?![a-zäöüß])/g)) {
-    const v = kiloVolts(m[1]), a = m.index!, b = a + m[0].length
-    if (v && v > 60 && !negAfter(t, a, b) && !NEG_NUM.test(t.slice(Math.max(0, a - 30), a)) && !RATING.test(t.slice(Math.max(0, a - 25), b + 25))) overVolt.push(v)
+    const a = m.index!, b = a + m[0].length, v = kiloVolts(m[1], t.slice(Math.max(0, a - 40), b + 40))
+    if (v && v > 60 && !negAfter(t, a, b) && !NEG_NUM.test(t.slice(Math.max(0, a - 30), a)) && !isRated(t, a, b)) overVolt.push(v)
   }
   if (overVolt.length) lack(overVoltText([...new Set(overVolt)]))
   // Korrektur im Satz („12 V, äh nee, doch 24 V"): die verworfene Angabe zählt nicht

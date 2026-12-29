@@ -5,15 +5,22 @@ import type { DesignPlan } from './plan'
 export const NOT_POSSIBLE = 'Geht mit BoardLab nicht'
 /** Gehört nicht auf die Platine: Netzspannung, Ex-Bereich, vom Assistenten selbst als unmöglich eingeordnet. Nie zum Ergänzen vorschlagen */
 const OUTSIDE = /außerhalb|^Nicht von Hand|^Laut Zuordnung nicht möglich/, MAINS = /netzspannung|hochspannung|stromnetz|lichtnetz|steckdose|schuko|drehstrom|starkstrom|kraftstrom|(?<![\d.,])(?:1[12]0|2[2-5]0|3[89]0|400)\s*(?:\/\s*\d+\s*)?v(?:ac)?(?![a-zäöüß])/i
-/** Wert, der keine Versorgung ist, sondern eine Festigkeit („Isolation 2500 V", „MOSFET 100 V", „ESD 8 kV") */
-export const RATING = /isol|\besd\b|spannungsfest|kondensator|mosfet|\bfet\b|\belko|varistor|\btvs\b|diode|prüfspannung|entladung|\bburst\b|\bsurge\b|stoßspannung|überspannung/i
-/** „1,5 kV"; ab 100 ist es die Drehzahlkonstante eines Motors („2300 KV") */
-export const kiloVolts = (n: string): number | undefined => { const v = Number(n.replace(',', '.')); return v > 0 && v < 100 ? v * 1000 : undefined }
+const PARTS = 'mosfets?|fets?|igbts?|transistor\\w*|kondensator\\w*|elkos?|kerkos?|dioden?|schottky\\w*|varistor\\w*|tvs(?:-dioden?)?', TESTS = 'isolations?(?:spannung|prüfung)?|trennspannung|prüfspannung|spannungsfest\\w*|esd(?:[- ][a-zäöüß]+)?|burst|surge|stoßspannung|kontaktentladung|luftentladung'
+const FILL = '[\\s:,/(]*(?:(?:mit|von|nach|max\\.?|min\\.?|mindestens|iec|en|[\\d.,-]+\\s?(?:[pnuµμm]?f|a|mω|ohm)?', RATED = new RegExp(`(?<![a-zäöüß])(?:(?:${PARTS})${FILL}|für|bis|ab)[\\s:,/(]*)*|(?:${TESTS})${FILL})[\\s:,/(]*)*)$`)
+const RATED_AFTER = new RegExp(`^[-\\s]*(?:${PARTS}|${TESTS})(?![a-zäöüß])`), LIVE = /(?<![a-zäöüß])(?:lädt|laden|aufladen|misst|messen|messung|schaltet|schalten|speist|überwach\w*|betreib\w*|zünd\w*)/, LOAD = /^[-\s]*(?:last|motor|versorgung|netz|eingang|leitung|batterie|akku|heiz|lampe|quelle|schiene|ausgang)/
+/** Gehört die Spannung an der Stelle a–b direkt zu einem Bauteil oder einer Prüfung („MOSFET 100 V", „Isolation 2,5 kV")? Dann ist sie eine Festigkeit. Nur in der Nähe zu stehen genügt nicht: „lädt Kondensator auf 2 kV" */
+export function isRated(text: string, a: number, b: number): boolean {
+  const t = text.toLowerCase(), before = t.slice(Math.max(0, a - 45), a), after = t.slice(b, b + 25)
+  return !LIVE.test(before) && !LOAD.test(after) && (RATED.test(before) || RATED_AFTER.test(after))
+}
+/** „1.000 V" und „1 000 V" sind tausend Volt */
+export const thousands = (t: string): string => t.replace(/(?<![\d.,])([1-9]\d{0,2})((?:\.\d{3})+|(?: 000)+)(?=\s*-?\s*k?v(?:olts?|ac|dc)?(?![a-zäöüß]))/gi, (_, x: string, y: string) => x + y.replace(/[. ]/g, ''))
+/** „1,5 kV" in Volt; undefined: Drehzahlkonstante eines Motors („Motor 2300 KV") */
+export const kiloVolts = (n: string, text = ''): number | undefined => { const v = Number(n.replace(',', '.')); return v >= 100 && /motor|\besc\b|bldc|brushless|bürstenlos|drohn|propeller/i.test(text) ? undefined : v * 1000 }
 /** Netzspannung oder irgendeine Spannung über 60 V */
-export function highVolt(t: string): boolean {
-  if (MAINS.test(t)) return true
-  if (RATING.test(t)) return false
-  return [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(k?)v(?:olt)?\s?(?:ac|dc)?(?![a-zäöüß])/gi)].some(m => (m[2] ? kiloVolts(m[1]) ?? 0 : Number(m[1].replace(',', '.'))) > 60)
+export function highVolt(label: string): boolean {
+  const t = thousands(label); if (MAINS.test(t)) return true
+  return [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(k?)v(?:olts?)?\s?(?:ac|dc)?(?![a-zäöüß])/gi)].some(m => (m[2] ? /KV/.test(m[0]) && Number(m[1]) >= 100 ? 0 : kiloVolts(m[1], t) ?? 0 : Number(m[1].replace(',', '.'))) > 60 && !isRated(t, m.index!, m.index! + m[0].length))
 }
 export interface Division { /** baut build_design; fehlt, solange Pflichtfragen offen sind */ built?: string[]; /** ergänzt die KI danach, mit dem Weg */ add: { what: string; how: string }[]; /** erst mit dem Nutzer klären */ clarify: string[]; not_possible: { what: string; why: string }[]; steps: string }
 /** undefined: Alles steckt im Baukasten, es gibt nichts aufzuteilen */

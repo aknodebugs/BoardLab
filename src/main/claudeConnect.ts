@@ -51,7 +51,7 @@ export interface ClaudeStatus {
   /** mitgelieferte .mcpb-Datei */
   bundle?: { name: string; size: number }
 }
-export interface ConnectResult { ok: boolean; text: string; next?: string; backups: string[]; notes: string[] }
+export interface ConnectResult { ok: boolean; /** Eintrag wirklich geändert */ changed?: boolean; text: string; next?: string; backups: string[]; notes: string[] }
 export interface TestResult { ok: boolean; tools: number; ms: number; text: string }
 
 /** Wo Claude auf diesem Rechner liegt. Für Tests frei setzbar. */
@@ -603,7 +603,7 @@ export async function connectClaude(id: ClientId, p: Places, want: ServerEntry, 
     }
     const r = await changeFiles(id, p, seen, edit)
     if (r.failed) return r.failed
-    return { ok: true, text: r.changed ? `BoardLab ist ${APP[id].into} eingetragen.` : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: APP[id].restart, backups: r.backups, notes: r.bom ? ['Eine unsichtbare Kennung am Anfang der Datei (BOM) wurde entfernt, weil viele Programme die Datei damit nicht lesen können.'] : [] }
+    return { ok: true, changed: !!r.changed, text: r.changed ? `BoardLab ist ${APP[id].into} eingetragen.` : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: APP[id].restart, backups: r.backups, notes: r.bom ? ['Eine unsichtbare Kennung am Anfang der Datei (BOM) wurde entfernt, weil viele Programme die Datei damit nicht lesen können.'] : [] }
   } catch (e) { return failure(e) }
 }
 /** Nur den eigenen Eintrag entfernen */

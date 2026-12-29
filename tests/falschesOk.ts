@@ -39,14 +39,15 @@ const J: P = ['J1', '230VAC', ['AC_L', 'AC_N']]
 
 console.log('Spannungen über 60 V')
 {
-  ok(['480 V', '277 V', '72 V', '100 VAC', '1,5 kV', '400/690 V', 'Steckdose', '230-V-Relais', '230 Volt', '115 V Netzteil', '480 V Motor', 'Schuko Dose', 'Starkstrom'].every(highVolt), 'jede Spannung über 60 V, nicht nur die üblichen Netzspannungen')
-  ok(!['24 V', '60 V', '48 VDC', '12-24 V', 'MOSFET 100 V', 'Isolation 2,5 kV', 'ESD 8 kV', 'Motor 2300 KV', '100 mV', '400 Volumen'].some(highVolt), 'Kleinspannung, Festigkeiten und Motorkennwerte zählen nicht')
+  ok(['480 V', '277 V', '72 V', '100 VAC', '1,5 kV', '400/690 V', 'Steckdose', '230-V-Relais', '230 Volt', '115 V Netzteil', '480 V Motor', 'Schuko Dose', 'Starkstrom', '1.000 V', '1 000 V', '110 kV Leitung', 'misst isoliert 1,5 kV', 'lädt Kondensator auf 2 kV', 'schaltet per MOSFET eine 100 V Last', 'Zündung über Entladung mit 5 kV', 'ESD-Schutz für 480 V Eingang'].every(highVolt), 'jede Spannung über 60 V, nicht nur die üblichen Netzspannungen')
+  ok(!['24 V', '60 V', '48 VDC', '12-24 V', 'MOSFET 100 V', 'Isolation 2,5 kV', 'ESD 8 kV', 'Motor 2300 KV', '2300 KV', '100 mV', '400 Volumen', 'Elko 470 µF 100 V', '100-V-MOSFET', '3.3 V'].some(highVolt), 'Kleinspannung, Festigkeiten und Motorkennwerte zählen nicht')
   ok(!divide({ blocks: [] }, [{ what: '480 V', how: 'Teil suchen' }])!.add.length, 'die Aufteilung schlägt sie nie zum Ergänzen vor')
   type Plan = { division?: { add: { what: string }[]; not_possible: { what: string }[] }; blocking?: string[] }
   const plan = (text: string) => new Session().planDesign({ text } as never) as unknown as Plan
-  for (const [t, what] of [['Schaltung mit ESP32 für 480 V Versorgung', '480 V'], ['ESP32 mit 100 VAC Versorgung', '100 V'], ['ESP32 mit 72 VDC Eingang', '72 V'], ['ESP32 misst Solarstring mit 1,5 kV', '1500 V'], ['24 V Motorsteuerung mit Not-Aus und sicherer Trennung der Versorgung', 'Sichere Trennung'], ['12 V Motorsteuerung mit zertifizierter Sicherheitsfunktion', 'Zertifizierte'], ['24 V Motorsteuerung, zweikanalig redundant, mit Not-Aus', 'Redundante']] as const) {
+  for (const [t, what] of [['Schaltung mit ESP32 für 480 V Versorgung', '480 V'], ['ESP32 mit 100 VAC Versorgung', '100 V'], ['ESP32 mit 72 VDC Eingang', '72 V'], ['ESP32 misst Solarstring mit 1,5 kV', '1500 V'], ['ESP32 mit 24 V Eingang, misst Solarstring mit 1.000 V', '1000 V'], ['ESP32 mit 12 V, Überwachung einer 110 kV Leitung', '110'], ['ESP32 mit 12 V, misst isoliert 1,5 kV', '1500 V'], ['ESP32 mit 12 V, lädt Kondensator auf 2 kV', '2000 V'], ['ESP32 mit 12 V, schaltet per MOSFET eine 100 V Last', '100 V'], ['24 V Motorsteuerung mit Not-Aus und sicherer Trennung der Versorgung', 'Sichere Trennung'], ['12 V Motorsteuerung mit zertifizierter Sicherheitsfunktion', 'Zertifizierte'], ['24 V Motorsteuerung, zweikanalig redundant, mit Not-Aus', 'Redundante']] as const) {
     const d = plan(t).division; ok(d?.not_possible.some(x => x.what.startsWith(what)) && !d.add.some(x => x.what.startsWith(what)), `„${t}": ${what} geht nicht`)
   }
+  for (const t of ['ESP32 mit 12 V Eingang und MOSFET 100 V', 'ESP32 mit 12 V und Elko 100 V', 'ESP32 mit 12 V und Isolation 2500 V', 'ESP32 mit 12 V und zertifiziertem Funkmodul', 'ESP32 mit 12 V und redundanter Datenspeicherung', 'Drohne mit ESP32 und Motoren 2300 KV']) ok(!plan(t).division?.not_possible.length && !plan(t).blocking?.some(b => /60 V/.test(b)), `„${t}" wird nicht gesperrt`)
   ok(/^Mit 4 Lagen/.test(handFor('3 Lagen')) && !/set_layers/.test(handFor('3 Lagen')) && /^Mit 2 Lagen.*count 1/.test(handFor('1 Lage')) && /count 6/.test(handFor('5 Lagen')), 'Lagenzahl: drei werden vier, nicht sechs')
   ok(plan('ESP32 mit LiFePO4-Akku').division?.add.some(x => x.what.startsWith('LiFePO4')) && !plan('ESP32 mit 12 VDC Netzteil').division, 'was von Hand geht, bleibt unter „ergänzen"')
 }
@@ -59,6 +60,11 @@ console.log('Netzspannung hinter Bauteilen')
   const k1 = hot([J, ['K1', 'Relais', ['AC_L', 'OUT', 'SPULE', '+5V'], { pins: ['COM', 'NO', 'COIL1', 'COIL2'] }]]), k2 = hot([J, ['K1', 'Relais', ['AC_L', 'OUT', 'SPULE', '+5V'], { nums: ['11', '14', 'A1', 'A2'] }]]), k3 = hot([J, ['K1', 'Relais', ['AC_L', 'A', 'B', 'C'], { nums: ['11', '12', '13', '14'] }]])
   ok(k1.names === 'AC_L,AC_N,OUT' && k2.names === 'AC_L,AC_N,OUT', 'Relaiskontakt leitet weiter, die Spule nicht: ' + k1.names)
   ok(k3.names === 'AC_L,AC_N', 'bloße Zählung eines Gehäuses gilt nicht als Kontaktbelegung')
+  const nc = 'unconnected-(K1-NC-Pad5)', sureOf = (p: P[], n: string) => hot(p).of(n)?.sure, K: P = ['K1', '', ['AC_L', 'SOFT', nc], { pins: ['COM', 'NO', 'NC'] }], N: P = ['NTC1', '', ['AC_L', 'SOFT']]
+  ok(sureOf([J, K], 'SOFT') && sureOf([J, ['SW1', '', ['AC_L', 'LAMPE', nc]]], 'LAMPE'), 'freier Kontakt macht den anderen nicht unsicher')
+  const W: P = ['SW1', '', ['AC_L', 'SOFT', 'X']], B: P = ['BR1', '', ['SOFT', 'AC_N', '+325V', 'NEG']]; ok([[J, W, N, B], [J, B, N, W], [J, N, W, B]].every(p => sureOf(p, 'SOFT') && sureOf(p, '+325V')), 'sicher bleibt sicher, gleich in welcher Reihenfolge die Teile stehen')
+  const meld = make([J, ['SW1', '', ['AC_L', 'AC_L_SW', 'MELD', 'GND']], ['R1', '1k', ['MELD', '+3V3']]]), mm = mainsOf(meld); ok(mm.hot.get(meld.nets.indexOf('MELD'))?.sure === false && !mm.live.some(l => meld.nets[l.net] === 'GND') && !mainsChecks(meld).some(v => v.severity === 'error' && /MELD/.test(v.text)), 'Meldekontakt am Netzschalter ist eine Frage, kein Fehler')
+  ok(hot([J, ['K1', '', ['AC_L', 'O1', 'O2', '+5V'], { pins: ['COM', 'NO1', 'NO2', 'COIL'] }]]).names === 'AC_L,AC_N,O1,O2' && hot([J, ['K1', '', ['AC_L', 'O1', 'S', '+5V'], { nums: ['13', '14', 'A1', 'A2'] }]]).names === 'AC_L,AC_N,O1', 'ein COM für zwei Schließer, und Kontakte 13/14')
   const br: P = ['BR1', 'MB6S', ['AC_L', 'AC_N', '+400V', 'BUS_N']], z = hot([J, br, ['R1', '0R1', ['BUS_N', 'SENSE']], ['Q1', '', ['G', 'SENSE', 'DRAIN']]])
   ok(['BUS_N', 'SENSE', 'DRAIN'].every(n => z.of(n)?.dc?.volts === 400) && !z.of('AC_L')?.dc, 'Zwischenkreisspannung gilt auch hinter Messwiderstand und Transistor, nicht auf der Wechselspannungsseite')
   const near = (gap: number) => { const b = make([J, br, ['J2', 'USB', ['GND']]]), n = (x: string) => b.nets.indexOf(x), y = 170; b.tracks = [{ layer: 'F.Cu', net: n('+400V'), w: 0.4, a: { x: 60, y }, b: { x: 80, y } }, { layer: 'F.Cu', net: n('GND'), w: 0.4, a: { x: 60, y: y + 0.4 + gap }, b: { x: 80, y: y + 0.4 + gap } }]; return mainsChecks(b).filter(v => /↔/.test(v.text)) }
@@ -75,6 +81,8 @@ console.log('Gate-Spannung')
   ok(n('TBD')?.state === 'unknown', 'unlesbarer Gatewiderstand: nicht geprüft statt in Ordnung')
   const p = (a: string, b: string) => vgs([['Q1', 'AO3401', ['G', '+24V', 'OUT'], { lib }], ['R1', '100k', ['+24V', 'G']], ['R2', a, ['G', 'K1']], ['R3', b, ['G', 'K2']], ['Q2', 'MMBT3904', ['B1', 'GND', 'K1'], { lib }], ['Q3', 'MMBT3904', ['B2', 'GND', 'K2'], { lib }]])
   ok(p('220k', '1k')?.state === 'error' && p('1k', '220k')?.value === p('220k', '1k')?.value, 'P-Kanal: alle Wege nach unten zählen, gleich in welcher Reihenfolge')
+  const more = (x: P[]) => vgs([['Q1', 'AO3401', ['G', '+24V', 'OUT'], { lib }], ['R1', '10k', ['+24V', 'G']], ['R2', '100k', ['G', 'GND']], ...x])?.state
+  ok(more([]) === 'ok' && [[['R3', '1k', ['G', 'M']], ['R4', '1k', ['M', 'K']], ['Q2', 'MMBT3904', ['B', 'GND', 'K'], { lib }]], [['D1', '1N4148', ['K', 'G']], ['Q2', 'MMBT3904', ['B', 'GND', 'K'], { lib }]], [['R3', '1k', ['G', 'EXT']], ['J2', '', ['EXT', 'GND']]]].every(x => more(x as P[]) === 'unknown'), 'P-Kanal: Hängt noch etwas Unbekanntes am Gate, heißt es nicht geprüft')
   ok(p('TBD', '220k')?.state === 'unknown' && p('220k', '220k')?.state !== 'unknown', 'P-Kanal: ein unlesbarer Weg heißt nicht geprüft')
 }
 
@@ -151,7 +159,7 @@ createInterface({ input: process.stdin }).on('line', l => { const m = JSON.parse
     // Die Wartezeit des Aufrufs ist fast verbraucht, wenn die Zeitgrenze greift
     Date.now = () => { if (++calls === 4) skip = 88_500; return now() + skip }
     const a = await board({ route: {} } as never); Date.now = now
-    ok(/Feinschliff/.test(String(a.unfinished)) && JSON.parse(readFileSync(file, 'utf8')).job?.after === 0, 'der erste Aufruf merkt sich, dass nur noch der Feinschliff fehlt')
+    ok(/Feinschliff/.test(String(a.unfinished)) && JSON.parse(readFileSync(file, 'utf8')).job?.after === 0, 'der erste Aufruf merkt sich, dass nur noch der Feinschliff fehlt'); ok(/nach 20 Minuten abgebrochen/.test(String(a.unfinished)) && !/Verlegt ist alles/.test(String(a.unfinished)), 'und behauptet nicht, alles sei verlegt')
     const b = await board({ route: {} } as never).catch((e: Error) => ({ routing: e.message })) as Record<string, unknown>; ok(b.routing === 'fertig', 'der nächste macht dort weiter, statt nach dem abgebrochenen Auftrag zu fragen: ' + b.routing)
   } finally { Date.now = now; for (const [k, v] of [['BOARDLAB_EASYEDA', was.e], ['BOARDLAB_HOME', was.h]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
 }

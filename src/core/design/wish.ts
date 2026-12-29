@@ -1,7 +1,7 @@
 // Ehrliche Abdeckung: Jedes Hauptwort, jede Typnummer und jede Zahl mit Einheit aus dem Wunsch ist umgesetzt, angenommen
 // oder offen – nichts verschwindet still. coverage() in requirements.ts zählt die erkannten Funktionen; hier steht, was der
 // Parser gar nicht verbraucht hat. Zu jedem offenen Punkt gehört der Weg, ihn von Hand zu bauen.
-import { NOT_POSSIBLE, RATING, kiloVolts } from './division'
+import { NOT_POSSIBLE, isRated, kiloVolts, thousands } from './division'
 import { dropLater } from './countOrder'
 import { unitDigits } from './numberWords'
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
@@ -41,6 +41,8 @@ export function onBoard(b: Board | undefined): { holes: number; testPoints: numb
 const MOTORS = ['motor', 'motor_1', 'motor_hv', 'motor_big', 'motor_ls']
 /** Gehört nicht auf diese Platine: steht in der Aufteilung unter „geht nicht", nie unter „ergänzen" */
 const never = (t: string) => `${NOT_POSSIBLE}: ${t}`
+/** Geht es um den Schutz von Menschen? „zertifiziertes Funkmodul" und „redundante Speicherung" nicht */
+const SAFETY = /sicherheits|\bsil\s?-?[1-4]\b|13849|13850|61508|62061|60204|fehlersicher|fail-?\s?safe/
 const EXTERN = never('Sicherheitsrelais oder Schütz außen in die Zuleitung der Antriebe setzen; ein eigener Öffner des Not-Aus-Tasters schaltet es direkt, ohne die Platine.')
 /** Gefahr für Menschen im Spiel: Not-Aus oder Motor */
 const danger = (c: Ctx) => EMERGENCY.test(c.t) || has(c, 'estop', ...MOTORS)
@@ -50,8 +52,8 @@ const CONCEPTS: Concept[] = [
   // Sicherheitsforderungen zuerst: Kein anderer Erkenner darf sie für erfüllt halten (safety.ts)
   { re: CUT, what: 'Sichere Trennung der Versorgung', check: c => danger(c) ? cutOff(c) : has(c, 'relay') ? { what: 'Stromlos schalten', ...yes('Relaiskontakt') } : side('der Stromlosigkeit', 'Relais oder Trennschalter in die Zuleitung setzen.', 'ein Halbleiterschalter sperrt, trennt aber nicht') },
   { re: CUT_LOOSE, what: 'Sichere Trennung der Versorgung', loose: true, check: (c, w) => EMERGENCY.test(c.t) || has(c, 'estop') ? cutOff(c) : /^sicher/.test(w) && danger(c) ? side('der sicheren Abschaltung', EXTERN, 'die Endstufe schaltet über die Firmware ab') : undefined },
-  { re: CERTIFIED, what: 'Zertifizierte Sicherheitsfunktion', check: c => danger(c) ? open('BoardLab baut keine zertifizierte Sicherheitsfunktion', never('Zugelassenes Sicherheitsrelais oder Sicherheitssteuerung außen verwenden.')) : side('der Zertifizierung', never('Prüfstelle oder zugelassene Fertiggeräte einplanen.')) },
-  { re: REDUNDANT, what: 'Redundante Sicherheitsfunktion', check: c => danger(c) ? open('alles ist einkanalig aufgebaut', never('Zugelassenes zweikanaliges Sicherheitsrelais außen verwenden.')) : side('der Ausfallsicherheit', never('Zweiten, unabhängigen Weg außen vorsehen.'), 'alles ist einkanalig aufgebaut') },
+  { re: CERTIFIED, what: 'Zertifizierte Sicherheitsfunktion', check: c => danger(c) ? open('BoardLab baut keine zertifizierte Sicherheitsfunktion', never('Zugelassenes Sicherheitsrelais oder Sicherheitssteuerung außen verwenden.')) : side('der Zertifizierung', SAFETY.test(c.t) ? never('Prüfstelle oder zugelassene Fertiggeräte einplanen.') : 'Prüfstelle oder zugelassene Fertiggeräte einplanen.') },
+  { re: REDUNDANT, what: 'Redundante Sicherheitsfunktion', check: c => danger(c) ? open('alles ist einkanalig aufgebaut', never('Zugelassenes zweikanaliges Sicherheitsrelais außen verwenden.')) : side('der Ausfallsicherheit', SAFETY.test(c.t) ? never('Zweiten, unabhängigen Weg außen vorsehen.') : 'Zweiten, unabhängigen Weg vorsehen.', 'alles ist einkanalig aufgebaut') },
   { re: EXPLOSION, what: 'Explosionsschutz', check: () => open('nur zugelassene Geräte dürfen in diese Umgebung', never('Platine außerhalb des Bereichs anbringen und zugelassene Barrieren verwenden.')) },
   { re: /kurzschluss-?(?:fest|sicher|geschützt|schutz)\w*/g, what: 'Kurzschlussschutz', check: c => /akku|batterie/.test(c.t) && has(c, 'bat_guard', 'bat_fuse') ? yes('Sicherung oder Zellenschutz am Akku') : side('der Kurzschlussfestigkeit', 'Je Ausgang eine Sicherung passend zur Leitung setzen; die Belastungsprobe rechnet den Kurzschluss.') },
   { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= (c.req.board.holes?.n || 2) ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? `auf der Platine sind ${onBoard(c.board).holes || 'keine'}` : 'nach dem Bau prüfen', 'add_hole mit size "M3" und corners 4 (Abstand der Lochmitten vom Rand in mm).') },
@@ -115,11 +117,12 @@ const near = (a: number | undefined, b: number, tol = 0.02) => a !== undefined &
 const EIN: Record<string, number> = { ein: 1, eine: 1, einen: 1, zwei: 2, drei: 3, vier: 4, fünf: 5, sechs: 6, sieben: 7, acht: 8, neun: 9, zehn: 10 }
 
 /** Zahl mit Einheit: gehört sie zu einem Wert der Anforderungen? */
-function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
+function numberState(v: number, unit: string, around: string, c: Ctx, rated = false): Verdict {
   const r = c.req, u = unit.toLowerCase(), p = r.power, nom = p.source === 'usb' ? 5 : p.source === 'battery' ? 3.7 : (p.vMin + p.vMax) / 2
   const miss = (k: 'A' | 'V', why: string, hand: string): Verdict => ({ ...open(why, hand), unmet: k })
   const HAND = 'Wert prüfen und Bauteil oder Regel von Hand anpassen (set_part_fields, set_net_rules).'
-  if (u === 'kv' && (!kiloVolts(String(v)) || RATING.test(around))) return taken(kiloVolts(String(v)) ? 'Prüf- oder Haltespannung, keine Versorgung' : 'Drehzahlkonstante des Motors')
+  if (u === 'kv' && !kiloVolts(String(v), around)) return taken('Drehzahlkonstante des Motors')
+  if (/^(?:k?v|volt)$/.test(u) && rated && (v > 60 || u === 'kv')) return taken('Spannungsfestigkeit, keine Versorgung')
   if (/^(?:k?v|volt)$/.test(u)) {
     if (v > 60 || u === 'kv' && v > 0.06) return open('Netz- und Hochspannung kommt nicht auf die Platine', 'Fertige, geprüfte Geräte außerhalb verwenden; Anschluss durch eine Elektrofachkraft.')
     if (v >= p.vMin * 0.98 && v <= p.vMax * 1.02 || near(nom, v, 0.03)) return yes('Eingangsspannung')
@@ -193,7 +196,7 @@ function known(word: string): boolean {
 
 /** Alles aus dem Wunsch, was coverage() nicht zählt: Zahlen, Typnummern, Begriffe, unbekannte Hauptwörter */
 export function wishItems(text: string, req: Requirements, plan: DesignPlan, answers: ReadonlyMap<string, string> = new Map(), board?: Board): WishItem[] {
-  text = unitDigits(dropLater(text))   // ein späterer Ausbau ist nicht verlangt, er steht bei den Annahmen; „drei Ampere" sind 3 Ampere
+  text = unitDigits(dropLater(thousands(text)))   // ein späterer Ausbau ist nicht verlangt, er steht bei den Annahmen; „drei Ampere" sind 3 Ampere
   const c: Ctx = { t: text.toLowerCase(), req, plan, answers, ...(board ? { board } : {}) }, out: WishItem[] = [], taken2: [number, number][] = []
   const add = (i: WishItem) => { if (!out.some(x => x.what === i.what)) out.push(i) }
   const warm = req.ambient === undefined ? undefined : ambientSaid(text)
@@ -247,7 +250,7 @@ export function wishItems(text: string, req: Requirements, plan: DesignPlan, ans
     if (!free(a, b)) continue
     taken2.push([a, b])
     if (negated(a)) continue
-    add({ what: m[0].trim(), ...numberState(num(m[1]), m[2], c.t.slice(Math.max(0, a - 25), b + 25), c) })
+    add({ what: m[0].trim(), ...numberState(num(m[1]), m[2], c.t.slice(Math.max(0, a - 25), b + 25), c, isRated(c.t, a, b)) })
   }
   for (const m0 of text.matchAll(TYPE)) {
     // „bme680" klein geschrieben ist derselbe Baustein

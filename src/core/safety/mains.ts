@@ -101,14 +101,16 @@ function wiringOf(board: Board) {
   return { enters, lowPin }
 }
 
-/** Kontakte eines Relais je Pol: COM, NO, NC am Pinnamen oder 11, 12, 14 neben A1 und A2. Andere Zählungen bleiben unerkannt */
+/** Kontakte eines Relais je Pol: COM, NO, NC am Pinnamen oder 11, 12, 14 bzw. 13, 14 neben A1 und A2. Andere Zählungen bleiben unerkannt */
 function contacts(f: Footprint): number[][] {
   const iec = ['A1', 'A2'].every(x => f.pads.some(p => p.num.toUpperCase() === x)), pole = new Map<string, Set<number>>()
   for (const p of f.pads) {
     if (!isPin(p) || p.net <= 0) continue
-    const m = /^(?:COM|NO|NC)[-_ ]?(\d?)$/i.exec((p.pin ?? '').trim()) ?? /^(?:COM|NO|NC)[-_ ]?(\d?)$/i.exec(p.num) ?? (iec ? /^([1-4])[1248]$/.exec(p.num) : null)
+    const m = /^(?:COM|NO|NC)[-_ ]?(\d?)$/i.exec((p.pin ?? '').trim()) ?? /^(?:COM|NO|NC)[-_ ]?(\d?)$/i.exec(p.num) ?? (iec ? /^([1-9])[1-8]$/.exec(p.num) : null)
     if (m) pole.set(m[1], (pole.get(m[1]) ?? new Set()).add(p.net))
   }
+  // Ein COM ohne Nummer gehört zu allen Kontakten (COM, NO1, NO2)
+  if (pole.has('') && pole.size > 1) for (const [k, l] of pole) if (k) { for (const n of l) pole.get('')!.add(n); pole.delete(k) }
   return [...pole.values()].filter(s => s.size > 1).map(s => [...s])
 }
 
@@ -141,24 +143,29 @@ export function mainsOf(board: Board): MainsMap {
   const dcOf = (n: number) => { const v = Math.abs(railVoltage(board.nets[n] ?? '') ?? 0); return { ...(v > 60 ? { volts: v } : {}) } }
   // Weiter durch Bauteile, die nicht trennen: Sicherung, Heißleiter, Drossel, geschlossener Schalter und Lötbrücke führen denselben Leiter; hinter
   // Widerstand, Diode, Brücke und Triac liegt die Netzseite. Optokoppler, Relaisspule, Übertrager, Netzteilmodule und Kondensatoren trennen.
+  // „unconnected-(…)" nennt KiCad einen freien Anschluss: Dort hängt nichts weiter
+  const wired = (l: number[]) => l.filter(n => !/^unconnected-\(/i.test(netLeaf(board.nets[n] ?? '')))
   const links = board.footprints.flatMap(f => {
     const p = prefix(f), same = SERIES.test(p), pins = f.pads.filter(q => isPin(q)).length
-    if (/^(K|RL|RLY|REL)$/.test(p)) return contacts(f).map(nets => ({ f, nets, same: true, sw: true, rect: false }))
+    if (/^(K|RL|RLY|REL)$/.test(p)) return contacts(f).map(l => ({ f, nets: wired(l), same: true, sw: false, rect: false }))
     // Kontrolllampe und Gehäusestifte: Netzschalter haben bis zu sechs Anschlüsse
     if ((!same && !LIVE.test(p)) || pins > (SWITCH.test(p) ? 6 : same ? 4 : 5)) return []
-    const nets = padNets(f); return [{ f, nets, same, sw: SWITCH.test(p), rect: nets.some(n => rectifies(f, n)) }]
+    const nets = wired(padNets(f)); return [{ f, nets, same, sw: SWITCH.test(p), rect: nets.some(n => rectifies(f, n)) }]
   })
   for (let grew = true; grew;) {
     grew = false
     for (const { f, nets, same, sw } of links) {
       const src = nets.filter(n => hot.has(n))
       if (!src.length) continue
-      const from = hot.get(src.find(n => hot.get(n)!.dc) ?? src[0])!
+      const from = hot.get(src.find(n => hot.get(n)!.dc) ?? src.find(n => hot.get(n)!.sure) ?? src[0])!, two = nets.length === 2
+      // Schalter mit mehr als zwei Netzen: Welcher Anschluss zu welchem Pol gehört, steht nirgends. Sicher ist es nur, wenn Außen- und Neutralleiter daran liegen
+      const clear = !sw || two || !nets.some(keep) && new Set(src.map(n => hot.get(n)!.role)).size > 1, sure = clear && src.some(n => hot.get(n)!.sure)
       for (const n of nets) {
-        if (hot.has(n) || earth.has(n)) continue
+        // Ein sicherer Weg hebt einen Verdacht auf, gleich in welcher Reihenfolge die Teile stehen
+        const h = hot.get(n); if (h) { if (sure && !h.sure) { h.sure = true; h.why = `über ${f.ref} an ${from.why}`; grew = true } continue }
+        if (earth.has(n) || !clear && keep(n)) continue
         if (keep(n)) { if (!live.some(l => l.net === n)) live.push({ net: n, from: src[0], ref: f.ref }); continue }
-        const two = nets.length === 2
-        hot.set(n, { role: same && two ? from.role : same ? 'L' : 'prim', sure: from.sure && (two || !sw || src.length > 1), why: `über ${f.ref} an ${from.why}`, ...(rectifies(f, n) || from.dc ? { dc: dcOf(n) } : {}) })
+        hot.set(n, { role: same && two ? from.role : same ? 'L' : 'prim', sure, why: `über ${f.ref} an ${from.why}`, ...(rectifies(f, n) || from.dc ? { dc: dcOf(n) } : {}) })
         grew = true
       }
     }
@@ -286,7 +293,7 @@ export function mainsChecks(board: Board): Violation[] {
   }
   for (const l of map.live) {
     const h = hot.get(l.from)!, at = board.footprints.find(f => f.ref === l.ref)?.at ?? { x: board.bbox.minX, y: board.bbox.minY }
-    out.push({ kind: 'mains', severity: 'warn', at, refs: [l.ref], text: `${netName(l.net)} ist nicht vom Stromnetz getrennt: ${l.ref} verbindet es mit ${netName(l.from)} (${h.why}). Alles, was daran hängt – auch USB, Stecker und Taster –, führt dann gefährliche Spannung gegen Erde und darf nicht berührbar sein.` })
+    out.push({ kind: 'mains', severity: 'warn', at, refs: [l.ref], text: `${h.sure ? `${netName(l.net)} ist nicht vom Stromnetz getrennt` : `Offene Frage: Führt ${netName(l.from)} Netzspannung? Dann wäre ${netName(l.net)} nicht vom Stromnetz getrennt`}: ${l.ref} verbindet es mit ${netName(l.from)} (${h.why}). Alles, was daran hängt – auch USB, Stecker und Taster –, führt dann gefährliche Spannung gegen Erde und darf nicht berührbar sein.` })
   }
   return out
 }
