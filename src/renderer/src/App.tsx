@@ -1358,12 +1358,14 @@ export function App() {
   }
   const restoreBackup = async () => {
     const x = waiting.current.backup, left = x && await leaving.leave('sicherung'); if (!x || !left) return
+    stopLoading()
     setShelfOpen(false)
     try { adopt(left, loadProject(x.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); waiting.current.backup = null; setBackup(null); attach(null) } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
   }
   /** Beiseitegelegtes Projekt zurückholen: Es wird zum offenen (ungespeicherten) Projekt und wandert in den Platz 'last' */
   const restoreParked = async () => {
     const x = waiting.current.parked, left = x && await leaving.leave('geparkt'); if (!x || !left) return
+    stopLoading()
     setShelfOpen(false)
     try {
       adopt(left, loadProject(x.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
@@ -1376,6 +1378,7 @@ export function App() {
       const b = await shelfRead(x.id); if (!b) throw new Error('Der Eintrag ist nicht mehr da.')
       const next = loadProject(b.text)
       const left = await leaving.leave('ablage'); if (!left) return
+      stopLoading()
       setShelfOpen(false)
       adopt(left, next); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
       await backupWriteStrict(b.name, b.text); await shelfDrop(x.id); setShelved(await shelfList())
@@ -1386,6 +1389,7 @@ export function App() {
     try {
       const b = await beforeRead(x.id); if (!b) throw new Error('Der Eintrag ist nicht mehr da.')
       const next = loadProject(b.text.replace(/^\ufeff/, '')), left = await leaving.leave('fassung'); if (!left) return
+      stopLoading()
       setShelfOpen(false)
       adopt(left, next); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
       notify('Aufgehobene Fassung geöffnet. „Speichern unter …“ legt sie als eigene Datei ab.', 'info', 8000)
@@ -1399,12 +1403,13 @@ export function App() {
   /** Zurück zur Startseite */
   const closeProject = async () => {
     const left = await leaving.leave('projektZu'); if (!left) return
+    stopLoading()
     adopt(left, emptyBoard('leer')); showBoard(left, null); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null); setAtStart(true)
   }
   /** Neuer Entwurf: leere Platine, Einstieg über den Schaltplan. */
   const [newDlg, setNewDlg] = useState(false)
   const newProject = () => setNewDlg(true)
-  const createProject = async (b: Board) => { setNewDlg(false); const left = await leaving.leave('neu'); if (!left) return; adopt(left, b, {}); setPreview(false); setBack(null); setLibOpen(false); setTab('schematic'); attach(null) }
+  const createProject = async (b: Board) => { setNewDlg(false); const left = await leaving.leave('neu'); if (!left) return; stopLoading(); adopt(left, b, {}); setPreview(false); setBack(null); setLibOpen(false); setTab('schematic'); attach(null) }
 
   // Assistent: Claude arbeitet über die Live-Brücke am offenen Projekt. Jede Änderung ist ein Rückgängig-Schritt.
   const liveRef = useRef({ board, preview, version: 0 })
@@ -1626,7 +1631,7 @@ export function App() {
   const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !claude.ask && !claude.mate && !endShown
   /** Sitzung, deren Stufen unter der Leiste stehen (wie in ClaudeStrip) */
   const stagesOf = claude.ask ? claude.ask.ask.held ? claude.ask : null : claude.at ?? claude.mate
-  const followClaude = async (id: number) => { if (await leaving.leave('zusehen')) claude.follow(id) }
+  const followClaude = async (id: number) => { if (await leaving.leave('zusehen')) { stopLoading(); claude.follow(id) } }
   // Der passende Schritt geht mit auf – bis der Nutzer selbst einen anderen wählt
   /** gezeigt wird ein Zwischenstand: Claude rechnet noch daran */
   const claudeRaw = !!peek || !!claude.at?.running && !!board && shownBoards.current.has(rootOf(board))
@@ -1824,6 +1829,7 @@ export function App() {
       const unsaved = !held && !!own && !sameState(own, ownClean)
       if (own && unsaved && !window.confirm(`Das Tutorial lädt die Demo-Platine.\n\n„${own.name}“ hat ungespeicherte Änderungen. Sie gehen nicht verloren: BoardLab legt das Projekt beiseite, sichert es in einem eigenen Platz und öffnet es beim Beenden des Tutorials wieder. Stürzt BoardLab ab oder wird es vorher geschlossen, bietet der nächste Start das Projekt zum Wiederherstellen an.\n\nTutorial starten?`)) return
       const left = await leaving.leave('tutorial'); if (!left) return
+      stopLoading()
       tourStash.current = held ?? (own ? { board: own, clean: ownClean, filePath: filePathRef.current, base: preview ? modelBase.current.back : modelBase.current.now, tab, past, future, edges: docEdges.current, parked: unsaved } : null)
       try {
         const d = importBoard(DEMO_FILE, new TextEncoder().encode(demoKicadPcb()))

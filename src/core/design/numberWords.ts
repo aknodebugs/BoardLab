@@ -6,6 +6,8 @@ import { N, num } from './spread'
 const UNIT_WORDS: Record<string, string> = { ein: '1', zwei: '2', zwo: '2', drei: '3', vier: '4', fünf: '5', sechs: '6', sieben: '7', acht: '8', neun: '9', zehn: '10', elf: '11', zwölf: '12', dreizehn: '13', vierzehn: '14', fünfzehn: '15', sechzehn: '16', siebzehn: '17', achtzehn: '18', neunzehn: '19', zwanzig: '20', vierundzwanzig: '24', fünfundzwanzig: '25', dreißig: '30', sechsunddreißig: '36', vierzig: '40', achtundvierzig: '48', fünfzig: '50', sechzig: '60', anderthalb: '1,5', eineinhalb: '1,5', zweieinhalb: '2,5', one: '1', two: '2', three: '3', four: '4', five: '5', six: '6', seven: '7', eight: '8', nine: '9', ten: '10', eleven: '11', twelve: '12', fifteen: '15', twenty: '20', thirty: '30', fifty: '50', 'twenty-four': '24', 'forty-eight': '48' }
 const UNIT_WORD_RE = new RegExp(`(?<![\\wäöüß-])(${Object.keys(UNIT_WORDS).sort((a, b) => b.length - a.length).join('|')})[ -](volts?|amperes?|amps?|milliamperes?|watts?)(?![a-zäöüß])`, 'gi')
 export const unitDigits = (s: string): string => s
+  // „LEDs+eine Lampe“: Ohne Leerzeichen hielte die Zählung es für ein Wort; „VIN+5V“ bleibt eine Spannung
+  .replace(/(?<=[a-zäöüß])([+&])(?=[a-zäöüß]|\d+(?![\d.,]*\s*v))/gi, ' $1 ')
   .replace(/(?<![\wäöüß])(?:ein(?:em|en|es)?\s+)?halbe[sn]?\s+(ampere|volt)(?![a-zäöüß])/gi, '0,5 $1')
   .replace(UNIT_WORD_RE, (_, w: string, u: string) => `${UNIT_WORDS[w.toLowerCase()]} ${u}`)
   .replace(/(?<=\d\s*-?\s*)(volt|(?:milli)?ampere|watt)s(?![a-zäöüß])/gi, '$1')
@@ -16,7 +18,7 @@ const AMOUNT = '(\\d+(?:[.,]\\d+)?)\\s*-?\\s*(m?)(a|ampere|amps?|milliampere|w|w
 const lamp = (n: string, milli: string, unit: string): boolean => { const v = parseFloat(n.replace(',', '.')) / (milli || /^milli/i.test(unit) ? 1000 : 1); return v >= (/^w/i.test(unit) ? LAMP_W : LAMP_A) }
 const lampWord = (led: string) => /leds$/i.test(led) ? 'LED-Lampen' : 'LED-Lampe'
 const LED = '(?:(?:power|hochleistungs|high-?power|leistungs)[- ]?)?leds?(?![\\wäöüß])(?![- ]?(?:streifen|strips?|stripes?|bänder|band|leisten?|lampen?|leuchten?|strahler|spots?|birnen?|kette|matri|panel|ring|kan[aä]l|dimmer|treiber|pro|je|\\/))'
-const PIXEL = /ws28\d\d|sk68\d\d|neopixel|adressier/i, CLAUSE = /[.;](?!\d)|,(?!\d)|\n|\s(?:und|sowie|oder|dazu|plus|neben|zusätzlich|außerdem|[+&])\s/gi
+const PIXEL = /ws28\d\d|sk68\d\d|neopixel|adressier/i, CLAUSE = /[.;](?!\d)|,(?!\d)|\n|\s(?:und|sowie|oder|dazu|plus|neben|zusätzlich|außerdem)\s|\s*[+&]\s*/gi
 /** Gehört die LED an dieser Stelle zu adressierbaren LEDs? Im selben Teilsatz immer; „60 LEDs" in einem anderen kann denselben Streifen meinen */
 function pixelLed(s: string, at: number, led: string): boolean {
   if (!PIXEL.test(s)) return false

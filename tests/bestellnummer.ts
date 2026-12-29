@@ -3,7 +3,7 @@
 import { BLOCKS } from '../src/core/schematic/blocks'
 import { IO_BLOCKS } from '../src/core/design/io'
 import { MODULE_BLOCKS } from '../src/core/design/modules'
-import { capOf, checkNumber, dielOfMpn, faradOfMpn, henryOfMpn, sameMeaning } from '../src/core/export/partNumber'
+import { capOf, checkNumber, dielOfMpn, faradOfMpn, henryOfMpn, otherKind, sameMeaning, sameOrder } from '../src/core/export/partNumber'
 import { positions } from '../src/core/export/jlc'
 
 let failed = 0
@@ -24,6 +24,8 @@ for (const [ref, value, lib, code] of [['D1', 'rot', 'LED_SMD:LED_0603_1608Metri
   ok(st(ref, value, lib, code) !== 'passt', `${ref} ${value} mit der Nummer eines ganz anderen Teils: nie „passt"`)
 for (const [ref, a, b, want] of [['R1', '15k', '15 kΩ', true], ['R1', '1k', '1k 1%', true], ['R1', '15k', '33k', false], ['C1', '1µF/25V', '1µF/50V', false], ['D1', 'rot', 'red', true], ['D1', 'rot', 'grün', false], ['SW1', 'RESET', 'Start', true], ['U1', 'AP63200WU', 'AP63205WU', false]] as const)
   ok(sameMeaning(ref, a, b) === want, `${ref}: „${a}" und „${b}" ${want ? 'sind dasselbe Teil' : 'sind verschiedene Teile'}`)
+ok(!sameOrder('C1', '1n 100MV', '1n 100mV') && sameOrder('C1', '1n 2kV', '1n 2KV') && !sameOrder('C1', '1n 1kV', '1n 1V'), 'Spannung: MV ist nicht mV, kV und KV sind gleich')
+ok(!otherKind('L1', '0R', 'R1', '0') && !otherKind('C1', '0R', 'R1', '0R') && otherKind('R1', '10k', 'C1', '100n'), '0-Ω-Brücke auf einem Spulen- oder Kondensatorplatz ist kein Widerspruch')
 // Zusätze und Gehäuse, die ein anderes Teil verlangen (zweite Gegenprüfung)
 const SMA = 'Diode_SMD:D_SMA', S223 = 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', LED = 'LED_SMD:LED_0603_1608Metric'
 for (const [want, ref, value, lib, code] of [['falsch', 'R1', '10k 0,1%', R06, 'C25804'], ['passt', 'R1', '10k 1%', R06, 'C25804'], ['falsch', 'R1', '100 0,5W', R06, 'C22775'], ['falsch', 'C1', '100n C0G', C06, 'C14663'], ['passt', 'C1', '100n X7R', C06, 'C14663'], ['falsch', 'C1', '10µF/25V X7R', C08, 'C15850'],

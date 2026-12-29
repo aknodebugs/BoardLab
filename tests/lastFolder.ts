@@ -36,8 +36,10 @@ try {
 {
   // Verbund auf Freigaben, die nicht antworten: jede Runde endet nach der Frist, und je Rechner wartet nur ein Zugriff
   let n = 0; const never = () => { n++; return new Promise<boolean>(() => undefined) }, t0 = Date.now()
-  const got = [await stampOf('\\\\stumm\\a\\x.boardlab', 60, never), await stampOf('\\\\stumm\\b\\y.boardlab', 60, never), await stampOf('\\\\STUMM\\a\\x.boardlab', 60, never)]
+  const stumm = async () => ({ mtimeMs: +await never() })
+  const got = [await stampOf('\\\\stumm\\a\\x.boardlab', 60, stumm), await stampOf('\\\\stumm\\b\\y.boardlab', 60, stumm), await stampOf('\\\\STUMM\\a\\x.boardlab', 60, stumm)]
   if (process.platform === 'win32') ok(got.every(t => t === null) && n === 1 && Date.now() - t0 < 1000, `zwei Freigaben eines stummen Rechners: keine Antwort, ${n} wartender Zugriff`)
+  { let k = 0; const still = async () => { k++; return new Promise<{ mtimeMs: number }>(() => undefined) }; const l = [await stampOf('\\\\?\\UNC\\still1\\a\\x.boardlab', 40, still), await stampOf('\\\\?\\UNC\\still2\\a\\x.boardlab', 40, still)]; if (process.platform === 'win32') ok(l.every(t => t === null) && k === 2, 'lange Netzpfade: Jeder Rechner zählt für sich') }
   ok((await stampOf(import.meta.filename))! > 0 && await stampOf(import.meta.filename + '.weg') === null, 'Zeitstempel: vorhandene Datei, fehlende Datei')
 }
 console.log(bad ? `${bad} Fehler` : 'Letzter Ordner: alles in Ordnung'); process.exit(bad ? 1 : 0)

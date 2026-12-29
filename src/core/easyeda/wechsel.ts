@@ -145,9 +145,9 @@ export function otherChanges(a: Board, b: Board, skip: (p: Pour) => boolean = ()
   if (a.sketches !== b.sketches && Object.keys(a.sketches ?? {}).length) out.push(`Skizze auf ${list(Object.keys(a.sketches!))} fehlt in EasyEDA`)
   return out
 }
-/** Alles, worin sich zwei Stände unterscheiden */
 /** Flächen, die hier Schraubklemmen voll anbinden, in EasyEDA aber nicht */
 export const looseTerminals = (a: Board, b: Board): string[] => lone(a.pours?.filter(p => p.solidDrill), b.pours?.filter(p => p.solidDrill), (x, y) => x.layer === y.layer && (a.nets[x.net] ?? '') === (b.nets[y.net] ?? ''))[0].map(p => `Fläche ${a.nets[p.net]} auf ${p.layer}: In EasyEDA hängen Schraubklemmen an Stegen, bei hohem Strom dort voll anbinden`)
+/** Alles, worin sich zwei Stände unterscheiden */
 export const allChanges = (a: Board, b: Board): string[] => [...sameLayout(a, b), ...otherChanges(a, b)]
 /** Ist das dieselbe Platine in einem anderen Stand (und nicht die zweite im selben Projekt)? Gemessen an den gemeinsamen Bauteilen */
 export function sameBoard(a: Board, b: Board): boolean {

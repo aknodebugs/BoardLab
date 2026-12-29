@@ -10,7 +10,7 @@ import { checkPoints, checksData, type ChecksInput } from './checksData'
 import { safeDrc } from './safeDrc'
 
 export interface OrderInput { board: Board; parts?: Record<string, PartInfo | null>; qty: number; extra: OrderExtra }
-const order = ({ board, parts, qty, extra }: OrderInput) => { const res = orderCheck(board, parts, qty, extra); return { res, entries: waiverEntries(board, { order: [...res.items, ...res.waived.map(w => w.item)].map(orderWaivable) }) } }
+const order = ({ board, parts, qty, extra }: OrderInput) => { const res = orderCheck(board, parts, qty, extra); return { res, entries: waiverEntries(board, { order: [...res.items, ...res.waived.map(w => w.item)].map(orderWaivable), known: { parts, checks: extra.checks } }) } }
 
 export const HEAVY = {
   drc: (i: { board: Board }) => safeDrc(i.board),

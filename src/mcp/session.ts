@@ -108,7 +108,7 @@ import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
 import { askStock, codesOf, OFF_NOTE, stockOff, type Catalog } from './stock'
-import { orderCheck } from '../core/export/order'
+import { orderCheck, orderWaivable } from '../core/export/order'
 import { bomLines } from '../core/export/jlc'
 import { sharedMate } from '../main/userFiles'
 import { settingsNow } from '../net/offline'
@@ -743,7 +743,7 @@ export class Session {
   acceptWarning(a: { action?: 'list' | 'accept' | 'remove'; keys?: string[]; reason?: string; limit?: number }) {
     const b = this.need(), action = a.action ?? 'list'
     if (action === 'list') {
-      const rel = this.release(), open = openWarnings(b, rel.score.order), ent = waiverEntries(b), lim = a.limit ?? 60, points = waysOf(rel)
+      const rel = this.release(), open = openWarnings(b, rel.score.order), ord = rel.score.order, ent = waiverEntries(b, { order: [...ord.items, ...ord.waived.map(w => w.item)].map(orderWaivable), known: { parts: this.catalog, checks: b.checks?.length ? {} : undefined } }), lim = a.limit ?? 60, points = waysOf(rel)
       return {
         open_points: Object.keys(points).length ? points : undefined, settled: b.settled?.length ? b.settled.filter(x => !x.of).map(x => ({ key: x.key, text: x.text ?? x.key, reason: x.reason })) : undefined,
         open_total: open.length, not_shown: open.length > lim ? open.length - lim : undefined,

@@ -31,7 +31,7 @@ export function NumInput({ value, onCommit, min, max, late, onLimit, step, ...re
     if (r.over) onLimit?.(r.over)
     if (r.value !== value) onCommit(r.value)
   }
-  const arrow = (dir: 1 | -1) => { const n = stepped(parseDe(draft.current ?? '') ?? value, typeof step === 'number' ? step : 1, dir, min, max); if (late) put(deNum(n, 12)); else { put(null); if (n !== value) onCommit(n) } }
+  const arrow = (dir: 1 | -1) => { const n = stepped(parseDe(draft.current ?? '') ?? value, Number(step) > 0 ? Number(step) : 1, dir, min, max); if (late) put(deNum(n, 12)); else { put(null); if (n !== value) onCommit(n) } }
   return <input {...rest} type="text" inputMode="decimal" aria-invalid={!!text?.trim() && parseDe(text) === undefined || undefined} value={text ?? deNum(value, 12)}
     onChange={e => { const t = e.target.value; put(t); if (late) return; const n = typed(t, min, max); if (n !== undefined && n !== value) onCommit(n) }}
     onBlur={e => { leave(); rest.onBlur?.(e) }} onKeyDown={e => {

@@ -101,16 +101,15 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
   const undo = () => { const s = past.current.pop(); if (s) setDoc(d => ({ ...d, sys: { ...s, name: d.sys.name } })) }
 
   // ---------- Platinen lesen; geänderte Dateien beim Zurückkehren ins Fenster neu ----------
-  const loading = useRef(new Set<string>())
+  const loading = useRef(new Set<string>()), asked = useRef(new Set<string>())
   const load = useCallback(async (p: string) => {
     if (loading.current.has(p)) return
     loading.current.add(p); let time: number | null | undefined
     // Zeitstempel vor dem Lesen: Ändert sich die Datei dabei, fällt es beim nächsten Blick auf. Er gilt erst nach dem Lesen, damit eine
     // gesperrte Datei gleich wieder versucht wird, eine unbrauchbare aber erst, wenn sie sich ändert
-    try { const [t] = await systemFiles.times([p]), f = await readBoardPath(p); time = t; const board = f && importBoard(f.name, f.bytes, f); setRead(r => ({ ...r, [p]: board ? { board, time } : { ...r[p], error: 'nicht gefunden oder noch nicht freigegeben', time } })) }
-    catch (e) { const error = errText(e); setRead(r => ({ ...r, [p]: { ...r[p], error, time } })) } finally { loading.current.delete(p) }
+    try { const [t] = await systemFiles.times([p]), f = await readBoardPath(p); time = t; if (!asked.current.has(p)) return /* inzwischen entfernt */; const board = f && importBoard(f.name, f.bytes, f); setRead(r => ({ ...r, [p]: board ? { board, time } : { ...r[p], error: 'nicht gefunden oder noch nicht freigegeben', time } })) }
+    catch (e) { const error = errText(e); if (asked.current.has(p)) setRead(r => ({ ...r, [p]: { ...r[p], error, time } })) } finally { loading.current.delete(p) }
   }, [])
-  const asked = useRef(new Set<string>())
   useEffect(() => { for (const b of sys.boards) if (!asked.current.has(b.path)) { asked.current.add(b.path); void load(b.path) } }, [sys.boards, load])
   // Entfernte Platinen loslassen; kommt eine über Rückgängig wieder, liest der Schritt oben sie neu
   useEffect(() => {
@@ -123,7 +122,7 @@ export function SystemView({ open, openPath, lib, parts, onClose }: { /** Bautei
       if (looking.current) return
       looking.current = true
       const l = Object.keys(seen.current).filter(p => asked.current.has(p)); let t: (number | null)[]; try { t = await systemFiles.times(l) } catch { return /* beim nächsten Mal wieder */ } finally { looking.current = false }
-      l.forEach((p, i) => { const s = fileStep(seen.current[p], t[i]); if (s === 'load') void load(p); else if (s) setRead(r => r[p] ? { ...r, [p]: { ...r[p], gone: s === 'gone' } } : r) })
+      l.forEach((p, i) => { if (!asked.current.has(p)) return; const s = fileStep(seen.current[p], t[i]); if (s === 'load') void load(p); else if (s) setRead(r => r[p] ? { ...r, [p]: { ...r[p], gone: s === 'gone' } } : r) })
     }
     const on = () => void look(); window.addEventListener('focus', on); const t = window.setInterval(on, 5000)
     return () => { window.removeEventListener('focus', on); window.clearInterval(t) }

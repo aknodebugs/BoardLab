@@ -24,7 +24,7 @@ export function feedPours(board: Board, nets: ReadonlySet<number> | null, width:
     for (const { x, f } of own.filter(({ x }) => x.type === 'smd' && inside(x.at)).sort((a, b) => b.x.size.x * b.x.size.y - a.x.size.x * a.x.size.y)) {
       if (n >= MOST) break
       // Das Via einer anderen Innenlage desselben Netzes geht auch durch diese
-      const has = fed.get(x); if (has && inside(has.at)) { n++; continue }
+      const has = fed.get(x); if (has && inside(has.at, rim)) { n++; continue }
       const layer = x.layers.find(l => board.copperLayers.includes(l)); if (!layer) continue
       const o = padOutline(x), out = { x: x.at.x - f.at.x, y: x.at.y - f.at.y }, spots = REACH.flatMap(d => [0, 1, 2, 3, 4, 5, 6, 7].map(k => {
         const u = { x: Math.round(Math.cos(k * Math.PI / 4)), y: Math.round(Math.sin(k * Math.PI / 4)) }, l = Math.hypot(u.x, u.y), e = Math.max(...o.map(q => ((q.x - x.at.x) * u.x + (q.y - x.at.y) * u.y) / l)), s = (e + d + via.d / 2) / l

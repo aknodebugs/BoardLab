@@ -9,7 +9,7 @@ import { designReview, designReviewSplit, reviewWaivable } from '../src/core/rev
 import { orderCheck } from '../src/core/export/order'
 import { runChecks } from '../src/core/checks'
 import { addWaiver, canWaive, makeWaiver, orphanReason, removeWaiver, sanitizeWaivers, splitWaived, waiverKey, POS_TOL, type Waivable } from '../src/core/review/waivers'
-import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../src/core/review/waiverReport'
+import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown, type OrderKnown } from '../src/core/review/waiverReport'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { scoreDesign } from '../src/core/design/score'
 import { moveFootprint } from '../src/core/edit/edit'
@@ -64,6 +64,9 @@ console.log('Regelprüfung: Freigabe überlebt kleine Verschiebung, verwaist bei
   const ent = waiverEntries(back)
   ok(ent.length === 1 && ent[0].state === 'verwaist' && /nicht mehr/.test(ent[0].why ?? ''), 'die Freigabe ist verwaist und wird mit Grund angezeigt')
   ok(waiverEntries(b1)[0].state === 'aktiv', 'solange der Befund besteht: aktiv')
+  // Was nur mit Teiledaten entsteht, ist ohne sie nicht verwaist, sondern nicht prüfbar
+  const wb: Board = { ...board, waivers: addWaiver([], makeWaiver(W({ area: 'order', kind: 'part-lifecycle', title: 'läuft aus', objs: ['C1'] }), 'Restbestand gekauft')) }, at = (known?: OrderKnown) => waiverEntries(wb, { order: [], known })[0]
+  ok(at().state === 'aktiv' && /Teiledaten/.test(at().why ?? '') && at({ parts: { C1: undefined } }).state === 'aktiv' && at({ parts: { C2: {} } }).state === 'aktiv', 'Freigabe zu einem auslaufenden Teil: ohne Antwort zum Teil nicht verwaist'); ok(at({ parts: { C1: { stock: 5 } } }).state === 'verwaist', 'mit Teiledaten und ohne Befund: verwaist')
   ok(removeWaiver(back.waivers, w.key) === undefined, 'verwaiste Freigabe lässt sich entfernen')
   // ohne Objekte: Position – „Regeln unter der Fertigungsgrenze" sitzt an der Platinenecke
   const low = { ...board, rules: { ...(runDrc(board).rules), clearance: 0.01 } }

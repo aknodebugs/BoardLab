@@ -91,7 +91,8 @@ export function capOf(mpn: string): { size?: string; volts?: number } {
 }
 /** Bauform (Zoll) aus dem Footprint-Namen, auch „R0603“ wie bei EasyEDA */
 const sizeOf = (id: string) => /(?:^|[_:]|(?:^|[_:])[RCL])-?(01005|0201|0402|0603|0805|1008|1206|1210|1806|1812|2010|2512)(?=_|$)/.exec(id)?.[1]
-const voltsIn = (v: string) => { const m = /(\d+(?:[.,]\d+)?)\s*([km]?)V(?![A-Za-z])/i.exec(v); return m ? num(m[1]) * (!m[2] ? 1 : /k/i.test(m[2]) ? 1e3 : 1e-3) : undefined }
+const scale = (p?: string) => ({ k: 1e3, K: 1e3, m: 1e-3, M: 1e6 }[p ?? ''] ?? 1)
+const voltsIn = (v: string) => { const m = /(\d+(?:[.,]\d+)?)\s*([km]?)V(?![A-Za-z])/i.exec(v); return m ? num(m[1]) * scale(m[2]) : undefined }
 /** Teile ohne Typ im Wert (Farbe, Beschriftung, Frequenz): Woran man am Bauteil erkennt, dass die Nummer gemeint ist */
 const KIND: Record<string, RegExp> = {
   C2286: /(?=.*\b(?:rot|red)\b)(?=.*LED_0603)/i, C165948: /USB_C_Receptacle_HRO_TYPE-C-31-M-12/i, C231329: /SW_SPST_B3U-1000P/i, C240840: /FanPinHeader_1x04/i, C585350: /Molex_104031/i,
@@ -174,14 +175,14 @@ export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'> & { li
 export function sameMeaning(ref: string, a: string, b: string): boolean {
   const p = pre(ref), rcl = p === 'R' ? partOhm : p === 'C' ? parseFarad : p === 'L' ? parseHenry : undefined, digits = (t: string) => (t.match(/\d+/g) ?? []).join()
   // „1M“ und „1m“ sind verschiedene Werte: Lässt sich gerechnet vergleichen, zählt die Zahl
-  if (exact(a) === exact(b) && (rcl?.(a) === undefined || rcl(a) === rcl(b))) return true
+  if (exact(a) === exact(b) && voltsIn(a) === voltsIn(b) && (rcl?.(a) === undefined || rcl(a) === rcl(b))) return true
   const tone = (t: string) => ({ red: 'rot', green: 'grün', blue: 'blau', yellow: 'gelb', white: 'weiß' })[t.trim().toLowerCase()] ?? t.trim().toLowerCase()
   // Taster und Stecker tragen eine Beschriftung statt eines Werts; Farbe auf Englisch ist dieselbe Farbe
   if (/^(?:SW|S|J|X|TP|H)$/.test(p) && !/\d{3}/.test(a + b) && digits(a) === digits(b) && !/USB|JST|Molex|RJ|Sub|SD|schiebe|kipp|dreh|DIP|encoder/i.test(a + b) || p === 'D' && tone(a) === tone(b)) return true
   const x = rcl?.(a), y = rcl?.(b)
   if (x === undefined || y === undefined || !near(x, y)) return false
   // Zusätze wie Spannung oder Leistung machen ein anderes Teil daraus
-  const extra = (t: string) => [...t.replace(/(\d+)\/(\d+)\s*W/gi, (_, n: string, d: string) => `${+n / +d}W`).matchAll(/(\d+(?:[.,]\d+)?)\s*([km]?)([VW])(?![A-Za-z])/gi)].map(m => +(num(m[1]) * (/k/i.test(m[2]) ? 1e3 : m[2] ? 1e-3 : 1)).toPrecision(6) + m[3].toUpperCase()).sort().join()
+  const extra = (t: string) => [...t.replace(/(\d+)\/(\d+)\s*W/gi, (_, n: string, d: string) => `${+n / +d}W`).matchAll(/(\d+(?:[.,]\d+)?)\s*([km]?)([VW])(?![A-Za-z])/gi)].map(m => +(num(m[1]) * scale(m[2])).toPrecision(6) + m[3].toUpperCase()).sort().join()
   // 1 % und 5 % sind die üblichen Dickschichtwerte, die niemand hinschreibt: Nur wo eine Seite schweigt, gelten sie als dasselbe
   const q = asksOf(a), z = asksOf(b), fine = (t?: number) => t === 1 || t === 5 ? undefined : t, tol = q.pct === undefined || z.pct === undefined ? fine(q.pct) === fine(z.pct) : q.pct === z.pct
   return extra(a) === extra(b) && q.diel === z.diel && q.amps === z.amps && q.special === z.special && tol
@@ -193,7 +194,7 @@ export function otherValue(ref: string, a: string, b: string): boolean { const f
 /** Dieselbe Nummer an verschiedenen Arten (Widerstand und Kondensator). Die 0-Ω-Brücke auf einem Spulenplatz liest sich auf beiden Seiten gleich und zählt nicht. */
 export function otherKind(refA: string, a: string, refB: string, b: string): boolean {
   const f = RCL[pre(refA)], g = RCL[pre(refB)]
-  return !!f && !!g && f !== g && ![f, g].some(h => { const x = h(a), y = h(b); return x !== undefined && y !== undefined && near(x, y) })
+  return !!f && !!g && f !== g && ![f, g, partOhm].some(h => { const x = h(a), y = h(b); return x !== undefined && y !== undefined && near(x, y) })
 }
 /** Nichts als Wert, Toleranz, Spannung, Strom, Leistung und Dielektrikum. Freier Text („10k linear", „10k nur Rev B") kann ein anderes Teil meinen und zählt im Wortlaut. */
 const plainValue = (t: string) => !/[\p{L}\p{N}?!]/u.test(t.replace(/^\s*[\d.,]+\s*(?:meg|[pnuµμmkMGR])?\s*\d*\s*(?:Ω|Ω|Ohm|F|H|R)?(?![A-Za-z])/i, '').replace(/\d+(?:[.,]\d+)?\s*(?:%|k?V|m?A|m?W)(?![A-Za-z])|\d+\/\d+\s*W(?![A-Za-z])|C[0O]G|NP[0O]|X[5-8][RSTU]|Y5V|Z5U/gi, ''))

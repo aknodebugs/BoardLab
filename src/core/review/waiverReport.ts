@@ -48,11 +48,13 @@ export function openWarnings(board: Board, order: Pick<OrderResult, 'items'> = o
   return out
 }
 
-/** Bestellpunkte, die ohne Teiledaten bzw. Prüfergebnisse nicht entstehen – ihre Freigaben lassen sich dort nicht beurteilen */
-const NEEDS_EXTRA = new Set(['stock-short', 'lcsc-missing', 'sim-check'])
+/** Bestellpunkte, die ohne Teiledaten nicht entstehen (Objekte: Bestellnummern) – ihre Freigaben lassen sich dort nicht beurteilen */
+const NEEDS_PARTS = new Set(['stock-short', 'lcsc-missing', 'part-lifecycle'])
+/** Welche Angaben hinter der Bestellampel standen: Antworten zu Bestellnummern (undefined = keine) und gültige Ergebnisse der Soll/Ist-Prüfungen */
+export interface OrderKnown { parts?: Readonly<Record<string, unknown>>; checks?: { stale?: boolean } }
 
 export function waiverEntries(board: Board, extra: {
-  check?: readonly Waivable[]; order?: readonly Waivable[]
+  check?: readonly Waivable[]; order?: readonly Waivable[]; known?: OrderKnown
   /** schon berechnete Befunde (spart das erneute Rechnen) */
   drc?: readonly Waivable[]; review?: readonly Waivable[]
 } = {}): WaiverEntry[] {
@@ -69,7 +71,8 @@ export function waiverEntries(board: Board, extra: {
   return list.map((w): WaiverEntry => {
     const pool = all[w.area]
     if (!pool) return { waiver: w, state: 'aktiv', why: 'Hier nicht prüfbar – wird in der jeweiligen Ansicht zugeordnet.' }
-    if (w.area === 'order' && NEEDS_EXTRA.has(w.kind) && !extra.order) return { waiver: w, state: 'aktiv', why: 'Nur mit abgerufenen Teiledaten bzw. Prüfergebnissen prüfbar.' }
+    const blind = NEEDS_PARTS.has(w.kind) ? !w.objs?.length || w.objs.some(c => extra.known?.parts?.[c] === undefined) : w.kind === 'sim-check' && (!extra.known?.checks || !!extra.known.checks.stale)
+    if (w.area === 'order' && blind && !(extra.order && !orphanReason(w, extra.order))) return { waiver: w, state: 'aktiv', why: 'Nur mit abgerufenen Teiledaten bzw. Prüfergebnissen prüfbar.' }
     const why = orphanReason(w, pool)
     return why ? { waiver: w, state: 'verwaist', why } : { waiver: w, state: 'aktiv' }
   })
