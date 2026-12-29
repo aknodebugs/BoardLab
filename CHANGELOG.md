@@ -11,6 +11,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Bögen in EasyEDA:** Eine gerundete Leiterbahn wird beim Nachbessern wirklich entfernt. Findet BoardLab etwas in EasyEDA nicht wieder, steht es in der Antwort. Unveränderte Bögen bleiben unberührt.
 - **Deine Differenzpaare bleiben:** Beim Verlegen löst BoardLab nur Paare, die es selbst angelegt hat, auch bei gleichem Namen. Geht eines von deinen nicht, wird es genannt.
 - **Verlegen in EasyEDA:** Leere oder doppelt vergebene Netze werden abgelehnt, bevor sich etwas ändert. Sollen vorhandene Bahnen bleiben, lässt auch der Feinschliff sie in Ruhe.
+- **Rundungsreste des Autorouters:** Unterschreitet EasyEDA seinen eigenen Abstand um wenige Tausendstel, gleicht BoardLab das jetzt auch an Bahnen aus, die genau auf Sollbreite liegen, etwa bei USB.
 - **Zwei EasyEDA-Projekte nacheinander:** Angaben aus dem ersten wandern nicht mehr ins zweite.
 - **Gate-Spannung hinter Komparatoren:** Ein Gatewiderstand wird nicht mehr als Teil des Spannungsteilers gerechnet. Ohne Pull-up oder mit negativer Versorgung steht „nicht geprüft" da.
 - **Freigaben zu Bestand und auslaufenden Teilen** gelten ohne abgerufene Teiledaten als nicht prüfbar, nicht mehr als überholt.

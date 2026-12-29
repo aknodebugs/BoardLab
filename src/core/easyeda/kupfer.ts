@@ -145,8 +145,8 @@ export function closeGaps(board: Board, wires: { net: number; a: Vec2; b: Vec2 }
 /** Der Router von EasyEDA rundet Abstände auf 0,01 mm und unterschreitet damit seine eigene Regel um wenige Tausendstel: Bahn oder Via wird dort um so viel schmaler */
 export function easeCopper(board: Board, held: ReadonlySet<number> = NONE): Board {
   const r = rulesOf(board), need = Math.max(r.clearance, r.clearanceStd ?? 0), sharp: Board = { ...refilled(forRouting(board)), rules: { ...r, clearance: need + 0.005 } }
-  // Unter die eigene Mindestbreite geht keine Bahn, dann gibt die Bahn oder das Via daneben nach
-  const own = netRules(board), less = (w: number, miss: number) => Math.floor((w - 2 * miss - 1e-6) * 1000) / 1000, least = (t: Track) => Math.max(fabWidth(board), Math.min(t.w, own[t.net]?.width ?? r.trackWidth))
+  // Unter die Mindestbreite geht keine Bahn, unter die Sollbreite höchstens 2 % (weniger als die Fertigungstoleranz). Sonst gibt die Bahn oder das Via daneben nach
+  const own = netRules(board), less = (w: number, miss: number) => Math.floor((w - 2 * miss - 1e-6) * 1000) / 1000, least = (t: Track) => Math.max(fabWidth(board), Math.min(t.w, Math.max(own[t.net]?.trackWidth ?? 0, 0.98 * (own[t.net]?.width ?? r.trackWidth))))
   const thin = new Map<Track, number>(), small = new Map<Via, number>()
   for (const v of runDrc(sharp).violations) {
     if (v.kind !== 'clearance' || v.value === undefined || v.value >= need - 1e-4 || v.value < need - 0.01) continue
