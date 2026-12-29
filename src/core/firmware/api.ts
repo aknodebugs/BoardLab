@@ -294,6 +294,8 @@ export function constants(t: Target): Record<string, [string, number]> {
     WL_IDLE_STATUS: ['i', 0], WL_NO_SSID_AVAIL: ['i', 1], WL_SCAN_COMPLETED: ['i', 2], WL_CONNECTED: ['i', 3], WL_CONNECT_FAILED: ['i', 4], WL_CONNECTION_LOST: ['i', 5], WL_DISCONNECTED: ['i', 6], WIFI_OFF: ['i', 0], WIFI_STA: ['i', 1], WIFI_AP: ['i', 2], WIFI_AP_STA: ['i', 3]
   }
   for (const [k, p] of Object.entries(t.analog)) c[`A${k}`] = ['B', p]
+  // STM32: PA0 … PG15, dieselben Nummern wie circuit/gpio.ts
+  if (t.id === 'arm') for (let p = 0; p < 7; p++) for (let b = 0; b < 16; b++) c[`P${String.fromCharCode(65 + p)}${b}`] = ['B', 128 + 16 * p + b]
   for (let n = 1; n <= 8; n++) for (let v = 0; v < 1 << n; v++) c['B' + v.toString(2).padStart(n, '0')] = ['i', v] // binary.h: B00111111
   if (t.id === 'esp8266') [16, 5, 4, 0, 2, 14, 12, 13, 15].forEach((p, k) => { c[`D${k}`] = ['B', p] })
   return c

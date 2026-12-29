@@ -5,12 +5,16 @@ import type { Board, Footprint } from '../model'
 import { targetOf, type Target } from '../firmware/target'
 import { padRoles } from '../review/voltages'
 
+/** STM32: Nummer hinter dem Namen PA0 … PG15. Sie liegt über allen Arduino-Nummern: Eine bloße Zahl im Sketch meint je nach Platine einen anderen Pin und trifft darum keinen */
+export const stmPin = (port: string, bit: number) => 128 + 16 * (port.charCodeAt(0) - 65) + bit
 /** GPIO-Nummer aus dem Pinnamen eines Controllers: GPIO24, IO5, GP3 und beim ATmega die Arduino-Nummer (PD0–7 = 0–7, PB0–5 = 8–13, PC0–5 = 14–19) */
 export function gpioOfPin(name: string, target: Pick<Target, 'id'>): number | undefined {
   const n = name.toUpperCase(), g = /(?:^|[^A-Z])(?:GPIO|IO|GP)_?(\d{1,2})(?!\d)/.exec(n)
   if (g) return +g[1]
   if (target.id === 'esp8266' && /(?:^|[^A-Z])(?:TOUT|ADC0?|A0)(?![A-Z\d])/.test(n)) return 17 // A0
   const a = target.id === 'avr' && /(?:^|[^A-Z])P([BCD])([0-7])(?!\d)/.exec(n)
+  const st = target.id === 'arm' && /(?:^|[^A-Z])P([A-G])(\d{1,2})(?!\d)/.exec(n)
+  if (st && +st[2] < 16) return stmPin(st[1], +st[2])
   if (a) { const k = +a[2]; return a[1] === 'D' ? k : a[1] === 'B' ? k < 6 ? 8 + k : undefined : k < 6 ? 14 + k : undefined }
   return undefined
 }

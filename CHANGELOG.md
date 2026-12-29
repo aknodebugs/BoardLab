@@ -10,11 +10,15 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **STM32G431:** schneller Controller mit 170 MHz, zwei Analogwandlern und CAN, zum Beispiel für Regelungen. Der CAN-Bus liegt an PA11/PA12: Am anderen möglichen Pin (PB8, zugleich BOOT0) würde der Chip beim Einschalten in den Bootloader springen.
 - **ESP32-C6:** kleines Funkmodul mit WLAN, Bluetooth, Zigbee und Thread, zum Beispiel für Smart-Home-Geräte.
 
-Alle drei kennen auch die Schaltplanprüfung, die Pinbelegung und die Firmware-Prüfung. Die Pins stammen aus den Datenblättern der Hersteller, die Teile waren am 29.12.2026 bei JLCPCB auf Lager.
+Alle drei kennen auch die Schaltplanprüfung, die Pinbelegung und die Firmware-Prüfung. Die Pins stammen aus den Datenblättern der Hersteller, die Teile waren Ende Dezember 2026 bei JLCPCB auf Lager.
 
 ### Geändert
 - Wer Zigbee, Thread oder Matter wünscht, bekommt den ESP32-C6 vorgeschlagen. Bisher plante BoardLab still einen ESP32-S3, der Zigbee und Thread nicht kann.
 - Fehlt ein gewünschter Controller im Baukasten, steht der ähnlichste jetzt zuerst: beim nRF52840 der ESP32-C6, beim STM32H7 der STM32G431.
+- **Quarz näher am Chip:** Quarz, Vorwiderstand und Lastkondensatoren bekommen ihren Platz jetzt vor den großen Stützkondensatoren. Das gilt für alle Controller mit Quarz.
+- **Kernspannung erkannt:** Hat ein Controller eine eigene Kernspannung (zum Beispiel 1,1 V beim RP2040), rechnen Prüfung und Simulation seine Ausgänge mit der richtigen Versorgung. Bisher meldete BoardLab dort, der MOSFET schalte nicht ein.
+- **Firmware-Prüfung:** Pin-Namen der STM32 wie PB14 sind bekannt, und der ESP32-C6 hat seine eigenen Analogeingänge.
+- Der Hinweis zum Pull-up an IO8 gilt jetzt auch für Platinen mit ESP32-C6.
 - Meldungen zum USB-Anschluss nennen beim RP2040 nicht mehr „USB-Serial/JTAG", das hat nur der ESP32.
 
 ## 0.19.0

@@ -3,6 +3,7 @@
 import type { Footprint } from '../model'
 import { loadKind } from '../design/loads'
 import { espChip, isMcuName } from '../parts/mcuPins'
+import { coreNets } from '../parts/corePins'
 import { NOT_READ } from '../parts/origin'
 import { mosGate } from '../sim/models'
 import { diodeLimits, fetChannel, fetNets, gateVolts, isFet, prefix, show, tvsLimits } from './derating'
@@ -41,7 +42,7 @@ export function gateRules(x: ValueCtx): void {
       const feeds = [{ n: g, r: 0, f: undefined as Footprint | undefined }, ...rs.filter(r => !down.includes(r)).map(r => ({ n: r.to, r: r.ohm ?? NaN, f: r.f }))].flatMap(z => {
         const v = z.f && rail(z.n) !== undefined ? nominal(z.n) : undefined; if (v !== undefined) return [{ ...z, v, who: c.name(z.n) }]
         const ic = drivers(z.n, f)[0]; if (!ic) return []
-        const rails = [...new Set(c.nets(ic).filter(n => rail(n) !== undefined).map(n => nominal(n)!))], mcu = isMcuName(ic) || !!espChip(ic)
+        const inner = coreNets(c.board, ic), rails = [...new Set(c.nets(ic).filter(n => rail(n) !== undefined && !inner.has(n)).map(n => nominal(n)!))], mcu = isMcuName(ic) || !!espChip(ic)
         // Mehrere Versorgungen: Beim Controller treibt die kleinste, bei anderen Bausteinen ist es nicht zu erkennen
         return rails.length && (mcu || Math.max(...rails) <= 1.2 * Math.min(...rails)) ? [{ ...z, v: Math.min(...rails), who: `${ic.ref} an ${show(Math.min(...rails), 'V')}` }] : []
       })

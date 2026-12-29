@@ -127,6 +127,8 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
       s += w
     }
     if (!shared) return 0
+    // Taster an der Auswahlleitung des Flash: Der Widerstand sitzt am Flash, sonst hängt die lange Leitung zum Taster am schnellen Bus
+    if (b.kind === 'button' && /^R\d/i.test(a.ref) && netsOf(a.fi).some(n => /QSPI|FLASH_(?:CS|SS)/i.test(board.nets[n] ?? ''))) return 0.1
     if (a.group === b.group && a.group.includes(':')) s += 3
     if (b.kind === 'conn' || parts.get(b.owner ?? -1)?.kind === 'conn') {
       // Schutz an den Stecker; Schalter und Freilaufdiode an die Klemme ihrer Last
@@ -180,6 +182,11 @@ export function analyse(board: Board, skip: Set<number> = new Set()): Roles {
     ba.owner = bb.fi; ba.link = bs
     if (isXtal(ba.fi)) ba.link = 90
     done.add(ba.fi); size.set(rootOf(bb.fi), (size.get(rootOf(bb.fi)) ?? 0) + 1)
+  }
+  // Quarz, sein Vorwiderstand und die Lastkondensatoren vor den großen Kondensatoren setzen, sonst nehmen die ihm den Platz am Baustein
+  for (const y of parts.values()) if (isXtal(y.fi)) for (const n of netsOf(y.fi)) if (!gnd[n] && !rail[n]) for (const i of on.get(n)!) {
+    const p = parts.get(i); if (!p || p === y || p.kind !== 'pass' || p.owner === undefined) continue
+    p.link = Math.max(p.link, y.owner === i ? 91 : 89)
   }
   return { parts, gnd, rail, mcu }
 }

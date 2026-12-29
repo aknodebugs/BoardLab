@@ -770,6 +770,11 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   if (req.power.source === 'battery' && !/li-?ion|li-?po|18650|21700|zelle/i.test(req.summary) && !effective.has('akku.art') && !effective.has('batterie.art') && !effective.has('sensor.zelle')) out.push({ field: 'power', text: `Akku: eine Li-Ion-Zelle (3,0–4,2 V)${f.has('motor') && req.motorVoltage === undefined ? '; der Motor läuft mit dieser Spannung' : ''}` })
   if (k.has('guess:lead') && req.power.source === 'dc') out.push({ field: 'power', text: `Batterie: ${req.power.vMax > 20 ? '24' : '12'} V Blei (${de(req.power.vMin)}–${de(req.power.vMax)} V), Spannung nicht genannt; im Fahrzeug bei laufendem Motor liegen höhere Spannungen an` })
   if (c?.id === 'stm32f103' && !/f103|blue/i.test(req.summary)) out.push({ field: 'mcu', text: 'Mikrocontroller: STM32F103C8T6 (im Wunsch steht nur „STM32")' })
+  // Bauform, Speicher oder fertige Platine aus dem Wunsch, die der Baustein so nicht hat
+  const said = low(req.summary)
+  if (c?.id === 'stm32g431' && !/g431cb/.test(said)) out.push({ field: 'mcu', text: `Mikrocontroller: STM32G431CBT6, 48 Pins, 128 KB Flash${/g431[a-z]\w/.test(said) ? ' (im Wunsch steht eine andere Ausführung)' : ''}` })
+  if (c?.id === 'esp32c6' && !/mini-?1/.test(said)) out.push({ field: 'mcu', text: `Mikrocontroller: Modul ESP32-C6-MINI-1 mit 4 MB Flash${/wroom/.test(said) ? ', nicht das größere WROOM-1' : ''}` })
+  if (c?.id === 'rp2040') out.push({ field: 'mcu', text: `Mikrocontroller: RP2040 als einzelner Chip mit 16 MB Flash${/zero|xiao|feather|tiny|board|modul/.test(said) ? ', nicht als fertige Platine' : ''}` })
   if (!k.has('qty')) out.push({ field: 'qty', text: `Stückzahl: ${req.qty}` })
   out.push({ field: 'board', text: `Platine: ${req.board.w && req.board.h ? `${plan.board.w} × ${plan.board.h} mm wie gewünscht` : `etwa ${plan.board.w} × ${plan.board.h} mm (Schätzung, kein Gehäusemaß genannt)`}, ${plan.board.layers} Lagen` })
   if (req.board.frame) out.push({ field: 'rahmen', text: `Rahmen: Motoren mit ${de(req.board.frame.motor)} mm Durchmesser${req.board.frame.guessed ? ' (nicht genannt; üblich bei kleinen Glockenankermotoren 716/720)' : ''}, Loch im Halter ${de(req.board.frame.motor + MOTOR_PLAY)} mm, Arme ${ARM_WIDTH} mm breit (Richtwerte, am Muster prüfen); keine Befestigungslöcher` })

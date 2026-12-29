@@ -247,11 +247,11 @@ export function wiringRules(c: WireCtx): void {
       for (const r of l) { const v = Math.max(0, ...far(r, n).map(m => volt(m) ?? 0)); if (v > 4.3 && (r.ohm ?? 1e9) <= 100e3) bad.set(r, n) } }
     if (bad.size) { const [r, n] = [...bad][0], m = far(r, n)[0]; add('warn', 'pull-level', `${[...bad.keys()].slice(0, 4).map(x => x.f.ref).join(', ')}: Pull-up an ${de(volt(m)!)} V an einem Pin von ${p.f.ref}`, `${r.f.ref} (${fmtR(r.ohm!)}) zieht ${name(n)} nach ${name(m)}. ${p.f.value || p.f.ref} arbeitet mit höchstens 3,6 V, seine Pins sind nicht für ${de(volt(m)!)} V ausgelegt. Pull-ups an die Versorgung des Bausteins legen oder einen Pegelwandler einsetzen.`, 'Datenblatt des Bausteins, „Absolute Maximum Ratings": Eingangsspannung höchstens Versorgung + 0,3 bis 0,5 V', [...[...bad.keys()].map(x => x.f.ref), p.f.ref], r.f.at) }
   }
-  // ---------- ESP32-C3: GPIO8 ----------
+  // ---------- ESP32-C3 und -C6: GPIO8 ----------
   for (const p of live) {
-    if (espChip(p.f) !== 'esp32c3') continue
+    const chip = espChip(p.f); if (chip !== 'esp32c3' && chip !== 'esp32c6') continue
     const t = moduleTable(p.f), x = p.f.pads.find(q => /^(GPIO|IO)8$/.test(role(p, q) || t?.[+q.num] || '')); if (!x || x.net && (isRail(x.net) || reachOf(x.net, 1000).some(n => resOn(n).some(r => far(r, n).some(isRail))))) continue
-    add('info', 'esp32-strap', `${p.f.ref}: IO8 ohne Pull-up`, 'IO8 ist beim Einschalten hochohmig. Für den normalen Start ist der Pegel egal; zum Programmieren über die serielle Schnittstelle (IO9 auf Low) muss IO8 High sein. Üblich sind 10 kΩ nach 3,3 V.', 'Espressif ESP32-C3-MINI-1, Tab. 4-1 und 4-3 (Strapping-Pins, Boot Mode)', [p.f.ref], x.at)
+    add('info', 'esp32-strap', `${p.f.ref}: IO8 ohne Pull-up`, 'IO8 ist beim Einschalten hochohmig. Für den normalen Start ist der Pegel egal; zum Programmieren über die serielle Schnittstelle (IO9 auf Low) muss IO8 High sein. Üblich sind 10 kΩ nach 3,3 V.', `Espressif ESP32-${chip === 'esp32c3' ? 'C3' : 'C6'}-MINI-1, Tab. 4-1 und 4-3 (Strapping-Pins, Boot Mode)`, [p.f.ref], x.at)
   }
   // ---------- 1-Wire ----------
   for (const p of live) {

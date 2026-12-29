@@ -36,16 +36,19 @@ export const TARGETS = {
   esp32: esp('ESP32', { 0: 36, 3: 39, 4: 32, 5: 33, 6: 34, 7: 35, 10: 4, 11: 0, 12: 2, 13: 15, 14: 13, 15: 12, 16: 14, 17: 27, 18: 25, 19: 26 }, 2, { CONFIG_IDF_TARGET_ESP32: '1' }),
   esp32s3: { ...esp('ESP32-S3', range(1, 20), 48, { CONFIG_IDF_TARGET_ESP32S3: '1' }), ain: { ok: 3.1, top: 3.1 } },
   esp32c3: { ...esp('ESP32-C3', range(0, 6), 8, { CONFIG_IDF_TARGET_ESP32C3: '1' }), ain: { ok: 2.5 } },
+  // Datenblatt ESP32-C6 v1.6: ADC1 an IO0 bis IO6, größte Dämpfung bis 3,3 V
+  esp32c6: { ...esp('ESP32-C6', range(0, 7), 8, { CONFIG_IDF_TARGET_ESP32C6: '1' }), ain: { ok: 3.3, top: 3.3 } },
   esp8266: { id: 'esp8266', name: 'ESP8266', int: 32, dbl: 64, charU: true, adc: 10, ain: { full: 1, ok: 1 }, ram: 81920, pwmF: 1000, opNs: 100, readNs: 2000, adcNs: 100000, led: 2, analog: { 0: 17 }, defines: { ARDUINO: '10819', ARDUINO_BOARD: '"ESP8266"', ARDUINO_VARIANT: '"esp8266"', ESP8266: '1', ARDUINO_ARCH_ESP8266: '1', F_CPU: '80000000L' } },
   avr: { id: 'avr', name: 'ATmega (AVR)', int: 16, dbl: 32, charU: false, adc: 10, ram: 2048, pwmF: 490, opNs: 625, readNs: 4000, adcNs: 104000, led: 13, analog: range(14, 8), defines: { ARDUINO: '10819', __AVR__: '1', ARDUINO_ARCH_AVR: '1', __AVR_ATmega328P__: '1', ARDUINO_AVR_UNO: '1', F_CPU: '16000000L' } },
   rp2040: { id: 'rp2040', name: 'RP2040', int: 32, dbl: 64, charU: true, adc: 10, ram: 262144, pwmF: 1000, opNs: 64, readNs: 1000, adcNs: 2000, led: 25, analog: range(26, 4), defines: { ARDUINO: '10819', ARDUINO_ARCH_RP2040: '1', PICO_RP2040: '1', F_CPU: '125000000L' } },
   arm: { id: 'arm', name: 'ARM-Controller', int: 32, dbl: 64, charU: true, adc: 10, pwmF: 1000, opNs: 120, readNs: 1000, adcNs: 10000, led: 13, analog: {}, defines: { ARDUINO: '10819', F_CPU: '72000000L' } }
-} satisfies Record<string, Target> as Record<'esp32' | 'esp32s3' | 'esp32c3' | 'esp8266' | 'avr' | 'rp2040' | 'arm', Target>
+} satisfies Record<string, Target> as Record<'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6' | 'esp8266' | 'avr' | 'rp2040' | 'arm', Target>
 
 /** Controller aus Bauteilnamen; ohne Hinweis gilt der ESP32. */
 export function targetOf(text: string): Target {
   const s = text.toUpperCase()
   if (/ESP32-?S[23]/.test(s)) return TARGETS.esp32s3
+  if (/ESP32-?C6(?!\d)/.test(s)) return TARGETS.esp32c6
   if (/ESP32-?[CH]\d|SUPERMINI/.test(s)) return TARGETS.esp32c3
   if (/D1[ _-]?MINI|NODEMCU(?!.*32)/.test(s)) return { ...TARGETS.esp8266, ain: { full: 3.3, ok: 3.3 } }
   if (/ESP8266|ESP-?12|ESP-?0[17]/.test(s)) return TARGETS.esp8266

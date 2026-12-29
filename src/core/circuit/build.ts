@@ -5,6 +5,7 @@ import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import type { PkgInfo } from '../packages'
 import { resolvePart, type PartLibrary } from '../parts/resolve'
+import { coreNets } from '../parts/corePins'
 import { pinoutFor, seedOrigin, type PartData } from '../parts/db'
 import { mainsNets } from '../safety/mains'
 import { GND_RE, isEarthName, netLeaf } from '../netNames'
@@ -261,7 +262,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
         el.push(add({ t: 'REG', ref: f.ref, in: N(vinP), out: supply, gnd: 0, vset: 3.3, dropout: 0.3, iq: 0.002, eff: 1, switching: false }))
         if (v33P.net) driven.add(board.nets[v33P.net])
       } else {
-        const rails = pads.filter(p => p.net && (rv(p.net) ?? 0) > 0)
+        const inner = coreNets(board, f), rails = pads.filter(p => p.net && !inner.has(p.net) && (rv(p.net) ?? 0) > 0)
         const best = rails.sort((a, b) => rv(a.net)! - rv(b.net)!)[0]
         if (best) { supply = N(best); vio = rv(best.net)! }
       }

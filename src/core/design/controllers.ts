@@ -302,7 +302,7 @@ const SPEC_STM32G431: ControllerSpec = {
     { pin: 'PA13', role: 'prog', note: 'SWDIO' }, { pin: 'PA14', role: 'prog', note: 'SWCLK' }, { pin: 'PG10', role: 'reset', note: 'NRST: 100 nF, RESET-Taster, SWD' },
     { pin: 'PB8', role: 'strap', note: 'BOOT0, 10 kΩ nach Masse: Start aus dem Flash' }, { pin: 'PF0', role: 'clock', note: 'Quarz 8 MHz' }, { pin: 'PF1', role: 'clock', note: 'Quarz 8 MHz' },
     { pin: 'PC13', role: 'clock', note: 'höchstens 3 mA' }, { pin: 'PC14', role: 'clock', note: 'Uhrenquarz' }, { pin: 'PC15', role: 'clock', note: 'Uhrenquarz' },
-    { pin: 'PA15', role: 'prog', note: 'nach dem Reset JTAG' }, { pin: 'PB3', role: 'prog', note: 'nach dem Reset JTAG' }, { pin: 'PB4', role: 'prog', note: 'nach dem Reset JTAG; kann 5,1 kΩ nach Masse schalten (USB-C)' }, { pin: 'PB6', role: 'strap', note: 'kann nach dem Reset 5,1 kΩ nach Masse schalten (USB-C)' }
+    { pin: 'PA15', role: 'prog', note: 'nach dem Reset JTAG' }, { pin: 'PB3', role: 'prog', note: 'nach dem Reset JTAG' }, { pin: 'PB4', role: 'prog', note: 'nach dem Reset JTAG; kann 5,1 kΩ nach Masse schalten (USB-C)' }, { pin: 'PB6', role: 'prog', note: 'kann nach dem Reset 5,1 kΩ nach Masse schalten (USB-C)' }
   ],
   open: ['PC13', 'PC14', 'PC15', 'PA15', 'PB3', 'PB4', 'PB6'],
   adc: { vMax: 3.3, text: 'Analogeingänge PA0–PA7, PB0–PB2, PB11, PB12, PB14 und PB15, 12 Bit, Referenz 3,3 V' },
@@ -336,7 +336,7 @@ const SPEC_RP2040: ControllerSpec = {
   prog: 'usb', usbPins: ['USB_DP', 'USB_DM'], can: false,
   count: 'Zähleingang über einen PWM-Block (Kanal B, ungerade GPIOs), zählbar bis in den MHz-Bereich', pwm: '',
   choice: 'RP2040 (QFN-56) mit 16 MB Flash, 12-MHz-Quarz, BOOTSEL- und RESET-Taster, SWD-Stiftleiste, USB direkt am Chip',
-  why: 'Zwei Kerne (Cortex-M0+, 133 MHz), 30 freie GPIOs und programmierbare Schnittstellen (PIO). Als einzelner Chip flacher und bei Stückzahlen günstiger als das Steckmodul Raspberry Pi Pico, mit einer USB-Buchse nach Wahl. Beschaltet nach dem Mindestschaltplan von Raspberry Pi.',
+  why: 'Zwei Kerne (Cortex-M0+, 133 MHz), 30 freie GPIOs und programmierbare Schnittstellen (PIO). Als einzelner Chip flacher als das Steckmodul Raspberry Pi Pico und mit USB-C. Beschaltet nach dem Mindestschaltplan von Raspberry Pi.',
   risks: ['QFN mit 0,4 mm Raster: vom Fertiger bestücken lassen, von Hand kaum zu löten. Leichter geht es mit dem Steckmodul Raspberry Pi Pico.', 'Die GPIOs vertragen nur 3,3 V.', 'Kein Funk und kein CAN. Mit WLAN gibt es den Raspberry Pi Pico W als Steckmodul.', 'Einen anderen Quarz nicht ohne Versuche einsetzen: Raspberry Pi hat die Schaltung auf den ABM8-272-T3 abgestimmt.'],
   source: 'Raspberry Pi RP2040 Datenblatt (RP-008371), Tab. 2, 639, 640, 655 und 658; „Hardware design with RP2040", Kap. 2'
 }
@@ -377,17 +377,18 @@ const NOT_ESP32 = '(?<!esp-?\\s?32[^.;,]{0,20})', NOT_ESP32_AFTER = '(?![^.;,]{0
 export const CONTROLLERS: Controller[] = [
   { id: 'esp32s3', short: 'ESP32-S3', name: 'ESP32-S3-WROOM-1', available: true, block: 'esp32s3', radio: 'WLAN und Bluetooth LE', usb: true, re: '\\besp[- ]?32[- ]?s3\\w*', spec: SPEC_ESP32S3 },
   { id: 'esp32c3', short: 'ESP32-C3', name: 'ESP32-C3-WROOM-02', available: true, block: 'esp32c3', radio: 'WLAN und Bluetooth LE', usb: true, re: '\\besp[- ]?32[- ]?c3\\w*|\\bc3[- ]mini\\b', spec: SPEC_ESP32C3 },
-  { id: 'esp32c6', short: 'ESP32-C6', name: 'ESP32-C6-MINI-1', available: true, block: 'esp32c6', spec: SPEC_ESP32C6, radio: 'WLAN, Bluetooth LE, Zigbee/Thread', usb: true, re: '\\besp[- ]?32[- ]?c6\\w*' },
+  { id: 'esp32c6', short: 'ESP32-C6', name: 'ESP32-C6-MINI-1', available: true, block: 'esp32c6', spec: SPEC_ESP32C6, radio: 'WLAN, Bluetooth LE, Zigbee/Thread', usb: true, re: '\\besp[- ]?32[- ]?c6(?!\\d)\\w*' },
   { id: 'esp32s2', short: 'ESP32-S2', name: 'ESP32-S2 (Modul)', available: false, radio: 'WLAN', usb: true, re: '\\besp[- ]?32[- ]?s2\\w*' },
   // weitere ESP32-Familien ohne Baustein: erkannt und ehrlich gemeldet, statt still als ESP32-S3 gebaut
-  { id: 'esp32other', short: 'ESP32 (andere Variante)', name: 'ESP32-C2/C5/H2/P4, ESP32-PICO, ESP32-CAM, WROVER', available: false, re: '\\besp[- ]?32[- ]?(?:c[25]|h[24]|p4|pico|cam|wrover)\\w*' },
+  { id: 'esp32other', short: 'ESP32 (andere Variante)', name: 'ESP32-C2/C5/C61/H2/P4, ESP32-PICO, ESP32-CAM, WROVER', available: false, re: '\\besp[- ]?32[- ]?(?:c[25]|c61|h[24]|p4|pico|cam|wrover)\\w*' },
   { id: 'esp32wroom32', short: 'ESP32 (WROOM-32)', name: 'ESP32-WROOM-32E', available: true, block: 'esp32wroom32', spec: SPEC_ESP32, radio: 'WLAN und Bluetooth', usb: false, re: '\\besp[- ]?32[- ]?wroom(?:[- ]?32\\w*)?(?![- ]?1)\\b|\\bwroom[- ]?32[a-z]?\\b|\\besp[- ]?32[- ]?dev[- ]?kit\\w*|\\bnodemcu[- ]?(?:esp[- ]?)?32s?\\b|\\blolin[- ]?32\\w*|\\bd1[- ]?mini[- ]?esp[- ]?32\\b|\\besp[- ]?32[- ]?(?:nodemcu|d1[- ]?mini)\\b' },
   { id: 'esp8266', short: 'ESP8266', name: 'ESP8266 (ESP-12F)', available: true, block: 'esp8266', spec: SPEC_ESP8266, radio: 'WLAN', usb: false, re: '\\besp[- ]?8266\\w*|\\besp-?(?:12[efs]?|01s?|07s?)\\b|' + NOT_ESP32 + '(?:\\bnodemcu\\b|\\bd1[- ]?mini\\b|\\bwemos\\b)' + NOT_ESP32_AFTER },
   // Pico 2 / RP2350 ist ein anderer Chip – eigener Eintrag vor dem Pico, damit er nicht still als Pico gebaut wird
   { id: 'rp2350', short: 'Raspberry Pi Pico 2 / RP2350', name: 'RP2350 bzw. Raspberry Pi Pico 2', available: false, usb: true, re: `\\brp235\\d\\w*|\\bpico[- ]?2(?:[- ]?w)?\\b(?![.,]\\d)(?!\\s*(?:x\\b|×|-?kanal|-?fach|-?\\s*(?:v|volt|a|ma|w|watt|mm|cm)(?![a-zäöüß])))(?!\\s+${COUNTED_PART})` },
+  // vor dem Pico: „RP2040 statt Pico" meint den Chip, „Pico (RP2040)" und „RP2040 Pico" das Steckmodul
+  { id: 'rp2040', short: 'RP2040 (Chip)', name: 'RP2040 (QFN-56, direkt auf der Platine)', available: true, block: 'rp2040', spec: SPEC_RP2040, radio: '', usb: true, re: '(?<!\\bpico\\b(?:(?!sondern)[^.;,]){0,20})\\brp[- ]?2040\\b(?!(?:(?!statt|anstelle|wie auf|wie beim|wie der)[^.;,]){0,20}\\bpico\\b)' },
   { id: 'picow', short: 'Raspberry Pi Pico W', name: 'Raspberry Pi Pico W (Steckmodul, RP2040)', available: true, block: 'picow', spec: picoSpec(true), radio: 'WLAN und Bluetooth LE', usb: true, re: '\\bpico[- ]?w\\b' },
   { id: 'pico', short: 'Raspberry Pi Pico', name: 'Raspberry Pi Pico (Steckmodul, RP2040)', available: true, block: 'pico', spec: picoSpec(false), radio: '', usb: true, re: 'raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b|\\bpico\\b[^.;,]{0,20}\\brp[- ]?2040\\b|\\brp[- ]?2040\\b[^.;,]{0,20}\\bpico\\b' },
-  { id: 'rp2040', short: 'RP2040 (Chip)', name: 'RP2040 (QFN-56, direkt auf der Platine)', available: true, block: 'rp2040', spec: SPEC_RP2040, radio: '', usb: true, re: '\\brp[- ]?2040\\b' },
   { id: 'arduino', short: 'Arduino-Platine', name: 'Arduino Uno/Nano/Mega als Steckmodul', available: false, re: '\\barduino[- ](?:uno|nano|mega|micro|leonardo|due|pro[- ]?mini)\\b' },
   // „Arduino" ohne Typ: welche Platine gemeint ist, steht nicht da – nie still einen anderen Controller bauen, sondern fragen
   { id: 'arduinoany', short: 'Arduino (ohne Typ)', name: 'Arduino ohne Angabe der Platine', available: false, re: '\\barduino\\b(?![- ]?(?:ide|kompatib|compatib|programm|sketch|framework|code|bibliothek|librar|core|umgebung|software))' },

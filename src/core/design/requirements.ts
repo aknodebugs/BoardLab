@@ -462,7 +462,7 @@ function hfContext(t: string): boolean {
  * Mikrocontroller – er hat einen eigenen Satz.
  */
 const MCU_BOARD = '\\barduino[- ](?:uno|nano|mega|micro|leonardo|due|pro[- ]?mini)\\b|raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b|\\bteensy\\b'
-const RASPI = 'raspberry[- ]?pi(?![- ]?pico)\\w*|\\braspi\\b|\\brpi\\b'
+const RASPI = '(?<!\\brp2\\d{3}[^.;,]{0,12})raspberry[- ]?pi(?![- ]?pico)(?![\\s-]*\\(?\\s*rp[- ]?2\\d)\\w*|\\braspi\\b|\\brpi\\b'
 /**
  * Fertige Geräte als Ziel oder Verbraucher („5 V für den Raspberry Pi", „Shield für Arduino Uno", „am Raspberry Pi"): Dann
  * soll kein anderer Controller AUF die Platine – die Nennung wird für „fehlt im Baukasten" und für die Frage nach dem
@@ -480,7 +480,7 @@ function namedController(t: string): string | undefined {
 export const controllerInText = (text: string): string | undefined => namedController(text.toLowerCase())
 /** WLAN in allen Schreibweisen („W-LAN", „Wireless LAN", „WiFi") – „LAN" darin ist kein Ethernet. */
 /** Funk nach IEEE 802.15.4. „Thread" allein ist auch ein Gewinde, „matter" auch eine Oberfläche: nur in eindeutiger Umgebung */
-const MESH = 'zigbee(?![- ]?(?:modul|stick|dongle))|802\\.15\\.4|\\bopenthread\\b|\\bthread[- ]?(?:netz|funk|protokoll|border|gerät)|(?:über|per|mit) thread\\b(?= ?(?:,|\\.|$|und (?:zigbee|matter)))'
+const MESH = 'zigbee(?![- ]?(?:modul|stick|dongle))|802\\.15\\.4|\\bopenthread\\b|\\bthread[- ]?(?:netz|funk|protokoll|border|gerät|sensor|schalter|knoten|lampe|leuchte)|(?:über|per|mit) thread\\b(?= ?(?:,|\\.|$|und (?:zigbee|matter)))'
 const MATTER = '\\bmatter[- ](?:fähig|kompatib|gerät|standard|protokoll|schalter|sensor|steckdose|lampe|leuchte|smart|thread|over)|(?:über|per|mit|für) matter\\b(?= ?(?:,|\\.|$|und|an|in|bei))'
 const WLAN = 'wlan|w-lan|wi-?fi|wireless[- ]?lan'
 /** Netzspannung als Zahl – auch alte und fremde Netze (220/380 V, 110–120 V) und Kontaktangaben (250 V). */
@@ -503,7 +503,7 @@ const MISSING: [string, string][] = [
   ['\\be-?paper\\b|\\be-?ink\\b', 'E-Paper: Ein Anschluss für ein E-Paper-Display (SPI) fehlt im Baukasten noch.'],
   // Aufsteckplatinen: Der Rechner darunter ist nur das Zielgerät – was fehlt, sind seine Steckleisten
   ['\\bshields?\\b|aufsteckplatine\\w*|aufsteckboard\\w*|\\bp?hat\\s+(?:für|for)\\s+(?:(?:den|einen|the|a)\\s+)?(?:raspberry|raspi\\b|rpi\\b|pi\\b)', 'Aufsteckplatine (Shield, HAT): Die Steckleisten im Raster von Arduino oder Raspberry Pi fehlen im Baukasten – der Entwurf baut nur eine eigenständige Platine.'],
-  [RASPI, 'Raspberry Pi: Ein Einplatinenrechner und seine 40-polige Steckleiste fehlen im Baukasten – als Steuerung gibt es Mikrocontroller (ESP32, ESP8266, Raspberry Pi Pico, ATmega328P).'],
+  [RASPI, 'Raspberry Pi: Ein Einplatinenrechner und seine 40-polige Steckleiste fehlen im Baukasten – als Steuerung gibt es Mikrocontroller (ESP32, ESP8266, Raspberry Pi Pico, RP2040, ATmega328P, STM32).'],
   ['\\b(?:ne|lm|tlc|icm)[- ]?555\\w*|\\b555(?:er)?[- ]?(?:timer|schaltung|ic)\\b|\\btimer-?ic\\b|multivibrator\\w*|kippstufe\\w*|\\bflip-?flops?\\b|logikgatter\\w*|schieberegister\\w*', 'Timer- und Logikschaltungen (NE555, Kippstufen, Logik-ICs): Solche Bausteine fehlen im Baukasten – Zeitabläufe macht hier die Firmware des ESP32-S3.'],
   ['transistorstufe\\w*|transistorschaltung\\w*|transistorverstärker\\w*|(?:\\d+|zwei|drei|vier)\\s+transistoren\\b|darlington\\w*', 'Transistorstufen: Diskrete Transistorschaltungen fehlen im Baukasten – Lasten schaltet der fertige Lastschalter (N-MOSFET mit Freilaufdiode).'],
   ['\\blora(?:wan)?\\b|\\bsx12[67]\\d\\w*|\\brfm9\\d\\w*', 'LoRa: Ein LoRa-Funkmodul fehlt im Baukasten noch – Funk gibt es nur als WLAN/Bluetooth der Controller (ESP32, ESP8266, Pico W).'],
@@ -527,7 +527,7 @@ const ISENSE_KEY = 'strommess\\w*|stromaufnahme\\w*\\s+(?:messen|erfassen)|(?:st
 const RFID_KEY = '\\brfid\\b|\\bnfc\\b|\\brc522\\b|\\bpn532\\b|rfid-?(?:leser|modul|karte)\\w*'
 const BUILT: [Extra, string, string][] = [['sd', SD_KEY, 'SD-Karte'], ['pixel', PIXEL_KEY, 'Adressierbare LEDs'], ['oled', OLED_KEY, 'Display'], ['env', ENV_KEY, 'Klimasensor'], ['imu', IMU_KEY, 'Lagesensor'], ['isense', ISENSE_KEY, 'Strommessung'], ['rfid', RFID_KEY, 'RFID/NFC']]
 /** SPI auf freien Pins: ESP32 über die GPIO-Matrix, Pico über PIO; beim ESP8266 und ATmega328P liegen die SPI-Pins fest und sind belegt */
-export const sdFits = (mcu: string): boolean => /^(esp32|pico)/.test(mcu)
+export const sdFits = (mcu: string): boolean => /^(esp32|pico|rp2040|stm32g431)/.test(mcu)
 /**
  * „Fehlt im Baukasten" in einem (kleingeschriebenen) Text: found = unverneint genannt; skipped = genannt, aber bewusst
  * nicht gemeldet (verneint, Zielgerät statt Controller, I²C-OLED am I²C-Stecker).

@@ -15,6 +15,7 @@ import { fetChannel, fetNets, isFet, limitCtx } from './derating'
 import { antennaRules } from './antenna'
 import { esp32Rules, espChip, usbSign } from './esp32'
 import { datasheetFindings } from '../datasheet/limits'
+import { coreNets } from '../parts/corePins'
 import { isRead } from '../parts/origin'
 import { inputFamily, physicsRules } from './physics'
 import { limitRules } from './power'
@@ -152,7 +153,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     return [...seen]
   }
   /** Versorgungsspannungen eines Bausteins; ein geteiltes Messsignal (0,3 V) ist keine */
-  const supplies = (p: Part) => p.nets.filter(n => (volt(n) ?? 0) > 0 && !volts.get(n)!.sources.every(q => q.kind === 'teiler')).map(n => volt(n)!)
+  const supplies = (p: Part) => { const inner = coreNets(board, p.f); return p.nets.filter(n => !inner.has(n) && (volt(n) ?? 0) > 0 && !volts.get(n)!.sources.every(q => q.kind === 'teiler')).map(n => volt(n)!) }
   const isEsd = (p: Part) => ESD_RE.test(`${text(p.f)} ${mpnOf(p.f.props)}`)
   const add = (severity: Finding['severity'], rule: string, title: string, detail: string, source: string, refs: string[], at?: Vec2) => out.push({ severity, category: 'Schaltung', rule, title, detail, source, refs, at })
 

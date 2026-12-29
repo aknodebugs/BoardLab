@@ -7,6 +7,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Finding } from '../checks'
+import { coreNets } from '../parts/corePins'
 import { findSeed, pinoutFor } from '../parts/db'
 import { capRating, faradOf, ohmOf } from '../parts/resolve'
 import { unitPins } from '../schematic/schematic'
@@ -165,7 +166,8 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
   }
   /** Versorgungsnetze eines ICs aus den Pin-Namen (VCC, VDD, …) bzw. Pin-Typ power_in mit Spannung > 0. */
   const supplies = (f: Footprint) => {
-    const by = (t: (i: { name: string; type: string }, n: number) => boolean) => [...new Set(f.pads.filter(p => { const i = pinOf(f, p); return p.net && i && !isGnd(p.net) && t(i, p.net) }).map(p => p.net))]
+    const inner = coreNets(board, f)
+    const by = (t: (i: { name: string; type: string }, n: number) => boolean) => [...new Set(f.pads.filter(p => { const i = pinOf(f, p); return p.net && i && !isGnd(p.net) && !inner.has(p.net) && t(i, p.net) }).map(p => p.net))]
     const main = by(i => SUPPLY_NAME.test(i.name))
     return main.length ? main : by((i, n) => SUPPLY_ALT.test(i.name) || i.type === 'power_in' && (v(n) ?? 0) > 0)
   }
