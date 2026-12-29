@@ -150,7 +150,9 @@ export function easeCopper(board: Board, held: ReadonlySet<number> = NONE): Boar
   const thin = new Map<Track, number>(), small = new Map<Via, number>()
   for (const v of runDrc(sharp).violations) {
     if (v.kind !== 'clearance' || v.value === undefined || v.value >= need - 1e-4 || v.value < need - 0.01) continue
-    const miss = need - v.value, t = board.tracks.filter(t => !t.m && !held.has(t.net) && (!v.layer || t.layer === v.layer) && distToSegment(v.at, t.a, t.b) < t.w / 2 + need && less(t.w, miss) >= least(t))
+    // Neben einem Via nennt die Prüfung dessen Mitte
+    const hub = board.vias.find(x => Math.hypot(x.at.x - v.at.x, x.at.y - v.at.y) < 1e-3)
+    const miss = need - v.value, t = board.tracks.filter(t => !t.m && !held.has(t.net) && t.net !== hub?.net && (!v.layer || t.layer === v.layer) && distToSegment(v.at, t.a, t.b) < t.w / 2 + need + (hub ? hub.d / 2 : 0) && less(t.w, miss) >= least(t))
     if (t.length) for (const x of t) thin.set(x, Math.max(thin.get(x) ?? 0, miss)); else for (const x of board.vias) if (!held.has(x.net) && Math.hypot(x.at.x - v.at.x, x.at.y - v.at.y) < x.d / 2 + need) small.set(x, Math.max(small.get(x) ?? 0, miss))
   }
   if (!thin.size && !small.size) return board
