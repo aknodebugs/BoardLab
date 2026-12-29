@@ -329,7 +329,7 @@ class Wechsel {
           const no = new Set(out.map(n => b.nets.indexOf(n))), mix = <T extends { net: number }>(l: T[], was: T[]) => [...l.filter(t => !no.has(t.net)), ...was.filter(t => no.has(t.net))]
           x = await this.draw(e, id, m, st.inner, b, { ...next, tracks: mix(next.tracks, b.tracks), vias: mix(next.vias, b.vias) }, true)
         }
-        if (x?.locked?.length || x?.missing?.length) { m.job!.moved = [...new Set([...m.job!.moved ?? [], ...out, ...x.locked ?? [], ...x.missing ?? []])].filter(n => !m.job!.locked?.includes(n)); this.remember() }
+        if (x?.locked?.length || x?.missing?.length) { m.job!.locked = [...new Set([...m.job!.locked ?? [], ...x.locked ?? []])]; m.job!.moved = [...new Set([...m.job!.moved ?? [], ...out, ...x.locked ?? [], ...x.missing ?? []])].filter(n => !m.job!.locked?.includes(n)); this.remember() }
         if (x && !x.locked && !x.missing) b = await read()
       }
       // Nacharbeit: Was offen blieb oder zu dicht liegt, für sich neu verlegen; ein Paar, das nicht ging, als einzelne Bahnen
@@ -434,7 +434,7 @@ class Wechsel {
         ...boardPoints(b),
         ...ercPoints(r.erc ?? []), ...drcPoints(r.drc ?? []).map(p => p.at ? { ...p, at: spot(p.at) } : p)
       ]
-      const stock = a.boards ? await this.s.askStock(a.boards) : undefined
+      const stock = a.boards ? await this.s.askStock(a.boards).catch((x: Error) => { r.notes.push(`Teileverfügbarkeit nicht geprüft: ${x.message}`); return undefined }) : undefined
       for (const t of [...(stock?.short ?? []).map(x => `Nicht genug auf Lager: ${x}`), ...(stock?.nearly_gone ?? []).map(x => `Bestand knapp: ${x}. Ersatz bereithalten`), ...(stock?.does_not_fit ?? [])]) points.push({ from: 'Teilekatalog', level: 'warn', text: t })
       const c = compareRounds(m.round, points), first = !m.round; m.round = c.round; m.half = half || undefined; m.torn = undefined; this.remember()
       const run = this.s.runChecks({ limit: 3 }) as { verdict: string; blockers?: string[]; open_points?: string[]; layout_quality: { score: number | null } }

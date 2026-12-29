@@ -2159,7 +2159,7 @@ export class Session {
     const none = bomLines(b).filter(l => !l.lcsc).flatMap(l => l.refs)
     return { ...(off && (silent.length || old.length) ? { note: OFF_NOTE } : {}), boards: qty, checked: codes.length - silent.length - old.length, available: !bad.length && !silent.length && !old.length && !none.length, ...(bad.length ? { short: bad } : {}), ...(low.length ? { nearly_gone: low } : {}), ...(silent.length ? { no_answer: silent } : {}), ...(old.length ? { outdated: old.map(c => `${c}: Stand ${got[c]!.asOf}, ${off ? 'nicht aufgefrischt' : 'JLCPCB antwortet gerade nicht'}`) } : {}), ...(none.length ? { without_number: none.slice(0, 40) } : {}), ...(say('fit').length ? { does_not_fit: say('fit') } : {}), ...(o.cost ? { parts_usd: r2(o.cost.parts), extended_parts: o.cost.extended } : {}), source: `JLCPCB, ${new Date().toISOString().slice(0, 10)} (Antworten bis zu einem Tag alt${old.length ? ', außer outdated' : ''})` }
   }
-  async releaseWithStock(a: { qty?: number }) { const stock = await this.askStock(a.qty); return { ...this.releaseCheck(a), stock } }
+  async releaseWithStock(a: { qty?: number }) { const stock = await this.askStock(a.qty).catch((x: Error) => ({ available: false, error: `Teileverfügbarkeit nicht geprüft: ${x.message}` })); return { ...this.releaseCheck(a), stock } }
   /** Schlussprüfung vor der Bestellung */
   releaseCheck(a: { qty?: number }) { const r = this.release(a.qty); this.readyBoard = r.verdict === 'bestellfertig' ? this.board : null; this.pending = r.verdict !== 'bestellfertig' && !r.blockers.length && r.layout.ok ? { board: this.board, todo: r.todo.slice(0, 5) } : null; return releaseView(r) }
   /** Belastungsprobe: Kurzschluss, Eingangsspannung, volle Last … */

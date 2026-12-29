@@ -2,7 +2,7 @@
 import { swapSaving } from './swapText'
 import { AssemblyPreview, OrderLight } from './orderPanel'
 import type { OrderFacts } from './verdictJob'
-import type { OrderExtra } from '@core/export/order'
+import { assemblyKind, type OrderExtra } from '@core/export/order'
 import type { PackageCheck } from '@core/export/packageCheck'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board } from '@core/model'
@@ -116,7 +116,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
       <h2>Einzeldateien</h2>
       <div className="row">
         <button onClick={() => void save('_BOM_JLC.csv', jlcBomCsv(board))}>BOM (CSV)</button>
-        <button data-help="bom-page" onClick={() => void save('_Bestuecken.html', bomPage(board, { project: board.titleBlock?.title || board.name, rev: revOf(board), date: new Date().toLocaleDateString('de-DE') }).html)} title="Eine Seite für den Browser: Position anklicken, die Stellen leuchten auf der Platine, abhaken. Braucht kein Internet.">Interaktive Stückliste (HTML)</button>
+        <button data-help="bom-page" disabled={!board.footprints.some(f => assemblyKind(f) !== 'none')} onClick={() => void save('_Bestuecken.html', bomPage(board, { project: board.titleBlock?.title || board.name, rev: revOf(board), date: new Date().toLocaleDateString('de-DE') }).html)} title="Eine Seite für den Browser: Position anklicken, die Stellen leuchten auf der Platine, abhaken. Braucht kein Internet.">Interaktive Stückliste (HTML)</button>
         <button onClick={() => void save('_CPL_JLC.csv', jlcCplCsv(board)).then(ok => { if (ok) setCplNote(cplCheckText(board)) })}>Bestückung / CPL (CSV)</button>
         <button data-help="kicad-export" onClick={() => void toKicad()} title={[...kicad.approximated.map(s => 'angenähert: ' + s), ...kicad.missing.map(s => 'fehlt: ' + s)].join('\n') || 'Alles wird übernommen.'}>Für KiCad speichern (Platine und Regeln)</button>
       </div>

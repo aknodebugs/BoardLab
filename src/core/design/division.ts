@@ -4,7 +4,7 @@ import type { DesignPlan } from './plan'
 
 export const NOT_POSSIBLE = 'Geht mit BoardLab nicht'
 /** Gehört nicht auf die Platine: Netzspannung, Ex-Bereich, vom Assistenten selbst als unmöglich eingeordnet. Nie zum Ergänzen vorschlagen */
-const OUTSIDE = /außerhalb|^Nicht von Hand|^Laut Zuordnung nicht möglich/, MAINS = /netzspannung|hochspannung|steckdose|drehstrom|(?<![\d.,])(?:1[12]0|2[2-5]0|3[89]0|400)\s*(?:\/\s*\d+\s*)?v(?:ac)?(?![a-zäöüß])/i
+const OUTSIDE = /außerhalb|^Nicht von Hand|^Laut Zuordnung nicht möglich/, MAINS = /netzspannung|hochspannung|stromnetz|lichtnetz|steckdose|schuko|drehstrom|starkstrom|kraftstrom|(?<![\d.,])(?:1[12]0|2[2-5]0|3[89]0|400)\s*(?:\/\s*\d+\s*)?v(?:ac)?(?![a-zäöüß])/i
 /** Wert, der keine Versorgung ist, sondern eine Festigkeit („Isolation 2500 V", „MOSFET 100 V", „ESD 8 kV") */
 export const RATING = /isol|\besd\b|spannungsfest|kondensator|mosfet|\bfet\b|\belko|varistor|\btvs\b|diode|prüfspannung|entladung|\bburst\b|\bsurge\b|stoßspannung|überspannung/i
 /** „1,5 kV"; ab 100 ist es die Drehzahlkonstante eines Motors („2300 KV") */
@@ -21,7 +21,7 @@ export function divide(plan: Pick<DesignPlan, 'blocks'>, byHand: readonly { what
   if (!byHand.length) return undefined
   const no = byHand.filter(h => h.how.startsWith(NOT_POSSIBLE) || OUTSIDE.test(h.how) || highVolt(h.what)), ask = byHand.filter(h => !no.includes(h) && h.how.startsWith('Den Nutzer fragen')), add = byHand.filter(h => !no.includes(h) && !ask.includes(h))
   const count = new Map<string, number>(); for (const b of plan.blocks) count.set(b.block.title, (count.get(b.block.title) ?? 0) + 1)
-  const low = (t: string) => t.toLowerCase(), decided = (h: { what: string }) => !!o.dropped?.some(d => low(d).startsWith(low(h.what)) || low(h.what).startsWith(low(d))), left = [...add, ...no].filter(h => !decided(h)), settled = !o.draft && !ask.length && !left.length
+  const low = (t: string) => t.toLowerCase().replace(/^[„"“]|["“”]$/g, ''), decided = (h: { what: string }) => !!o.dropped?.some(d => low(d).startsWith(low(h.what)) || low(h.what).startsWith(low(d))), left = [...add, ...no].filter(h => !decided(h)), settled = !o.draft && !ask.length && !left.length
   const steps = [
     ...(o.draft ? ['Zuerst die offenen Fragen klären, danach steht hier auch, was BoardLab selbst baut.'] : []),
     ...(settled ? ['Die Aufteilung ist entschieden, nicht noch einmal fragen: build_design.'] : ['Dem Nutzer diese Aufteilung zeigen und fragen, ob er so weitermachen will.',

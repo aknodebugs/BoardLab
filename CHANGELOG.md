@@ -14,12 +14,14 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 ### Behoben
 - **Polung:** Das K und das Plus im Bestückungsplan gibt es ohne Pinnamen nur noch bei Bauformen aus der KiCad-Bibliothek. Ein ähnlicher Name aus EasyEDA oder Altium gilt als „unbekannt".
 - **EasyEDA:** Bricht der Autorouter nach 20 Minuten ab, geht der Feinschliff mit dem nächsten Aufruf weiter. Vorher endete er mit einem Fehler. Beim Ausgleichen von Rundungsresten wird nur noch die Bahn schmaler, die zu dicht liegt.
-- **Freigabe:** Ein Haken für mehrere Teile bleibt, wenn die Liste nur kürzer wird. Vertauschte Kathode und geänderter Schaltplan öffnen ihn wieder. Darum sind Haken aus älteren Versionen nach dem Update einmal neu zu setzen. Ohne Bauteile steht in Freigabe.txt nicht mehr, die Prüfung laufe noch.
+- **Freigabe:** Ein Haken für mehrere Teile bleibt, wenn die Liste nur kürzer wird. Vertauschte Kathode, geänderter Schaltplan und geänderte Regeln oder Spannungen öffnen ihn wieder. Jeder Haken behält den Namen, unter dem er gesetzt wurde. Darum sind Haken aus älteren Versionen nach dem Update einmal neu zu setzen. Ohne Bauteile steht in Freigabe.txt nicht mehr, die Prüfung laufe noch.
 - **Revision gibt es schon:** Ändert sich die Platine, während der Hinweis offen ist, lässt sich das alte Bündel nicht mehr speichern.
 - **KI verbinden:** Nach einer Änderung am Eintrag steht da, dass das Programm noch neu starten muss. Ein Programm ohne Namen gilt nicht mehr als Claude, und die Verbindungsprüfung taucht nicht mehr als Name auf.
 - **Auftrag an die KI:** Er geht nur noch an die Sitzung, deren Platine du gerade siehst.
 - **Assistent:** Lässt sich ein Text nicht senden, steht er wieder im Eingabefeld. „KI verbinden (MCP) …" bleibt auch bei verbundener KI erreichbar.
-- **Stückliste:** Ein Spannungsbereich wie „100nF (0-5V)" gilt nicht mehr als 0-Ω-Brücke, eine doppelt vergebene Bestellnummer fällt damit auf.
+- **Stückliste:** Ein Spannungsbereich wie „100nF (0-5V)" gilt nicht mehr als 0-Ω-Brücke, eine doppelt vergebene Bestellnummer fällt damit auf. Die interaktive Stückliste gibt es nur, wenn etwas zu bestücken ist.
+- **Lagenzahl:** Wünschst du drei Lagen, rät BoardLab zu vier statt zu sechs.
+- **EasyEDA, Nacharbeit:** Liegen zwei Bohrungen zu dicht, werden nur deren Netze neu verlegt. Antwortet die Teileabfrage nicht, läuft die Prüfung trotzdem durch und nennt den Bestand als nicht geprüft.
 
 ## 0.18.1
 

@@ -553,10 +553,10 @@ export function App() {
       // Die Sicherung wenige Sekunden nach der letzten Änderung entfällt mit der Vorschau – Ungespeichertes gleich sichern
       if (board && !sameState(board, clean) && tourDemoDoc.current !== docSeq.current) void backupWrite(board.name, projectText(board))
     }
-    adopt(leaving.now('vorschau').left, previewBoard(lf), {}); setPreview(true); setLibOpen(false); setTab('view')
+    stopLoading(); adopt(leaving.now('vorschau').left, previewBoard(lf), {}); setPreview(true); setLibOpen(false); setTab('view')
   }, [adopt, board, clean, preview, leaving])
   // Zurück zum Projekt: ungespeichert bleibt ungespeichert (adopt allein hielte es für gespeichert)
-  const goBack = useCallback(() => { const { left } = leaving.now('vorschauEnde'); if (back) { adopt(left, back, undefined, modelBase.current.back); setClean(backClean) } else showBoard(left, null); setPreview(false); setBack(null) }, [adopt, back, backClean, leaving, showBoard])
+  const goBack = useCallback(() => { stopLoading(); const { left } = leaving.now('vorschauEnde'); if (back) { adopt(left, back, undefined, modelBase.current.back); setClean(backClean) } else showBoard(left, null); setPreview(false); setBack(null) }, [adopt, back, backClean, leaving, showBoard])
 
   // Zwischenstand, während Claude im Fenster rechnet (claudePeek.ts): liegt nur über der Anzeige von Layout, Schaltplan und Ansicht.
   // board bleibt der echte Stand; ändert er sich, ist die Anzeige im selben Zug weg.

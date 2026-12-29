@@ -83,7 +83,7 @@ const de = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 
 const HAND_HEADER = 'Mit schematic_apply eine Stiftleiste ("Connector_Generic:Conn_01x04") anlegen und freie Controllerpins darauf führen, dann place_parts und route_all.'
 /** Mehr Lagen als der Entwurf plant: 6 gehen nachträglich, mehr kann BoardLab nicht */
-const layersWay = (label: string): string | undefined => { const n = Number(/^(\d+) Lagen?/.exec(label)?.[1]); return !n || n === 2 || n === 4 ? undefined : n <= 6 ? `Mit 4 Lagen bauen, danach set_layers mit count ${n === 1 ? 1 : 6}${n === 3 || n === 5 ? ' (ungerade Lagenzahlen fertigt niemand günstig)' : ''} und route_all.` : `${NOT_POSSIBLE}: höchstens 6 Lagen. Mit 6 Lagen bauen oder das Projekt in einem anderen Programm anlegen und BoardLab nur zum Ansehen und Prüfen nehmen.` }
+const layersWay = (label: string): string | undefined => { const n = Number(/^(\d+) Lagen?/.exec(label)?.[1]); return !n || n === 2 || n === 4 ? undefined : n === 3 ? 'Mit 4 Lagen bauen; ungerade Lagenzahlen fertigt niemand günstig.' : n <= 6 ? `Mit ${n === 1 ? 2 : 4} Lagen bauen, danach set_layers mit count ${n === 1 ? 1 : 6}${n === 5 ? ' (ungerade Lagenzahlen fertigt niemand günstig)' : ''} und route_all.` : `${NOT_POSSIBLE}: höchstens 6 Lagen. Mit 6 Lagen bauen oder das Projekt in einem anderen Programm anlegen und BoardLab nur zum Ansehen und Prüfen nehmen.` }
 const HAND_PART = 'Teil suchen (search_library), mit schematic_apply setzen und nach Datenblatt verdrahten, dann place_parts und route_all.'
 const HAND_APP = 'im BoardLab-Fenster ergänzen'
 

@@ -6,12 +6,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readDemo } from '../src/core/demos'
 import { divide, highVolt } from '../src/core/design/division'
+import { handFor } from '../src/core/design/questions'
 import { runDrc } from '../src/core/drc'
-import { easeCopper } from '../src/core/easyeda/kupfer'
+import { badNets, easeCopper } from '../src/core/easyeda/kupfer'
 import { polarityOf } from '../src/core/export/assemblyPlan'
 import { otherKind } from '../src/core/export/partNumber'
 import { loadProject, saveProject } from '../src/core/edit/project'
-import { sign, signStates, signSum } from '../src/core/export/signoff'
+import { cleanSignoff, sign, signedBy, signoffText, signStates, signSum } from '../src/core/export/signoff'
 import type { Board, Footprint, Pad } from '../src/core/model'
 import { deratingChecks } from '../src/core/review/derating'
 import { rulesOf } from '../src/core/rules'
@@ -38,7 +39,7 @@ const J: P = ['J1', '230VAC', ['AC_L', 'AC_N']]
 
 console.log('Spannungen über 60 V')
 {
-  ok(['480 V', '277 V', '72 V', '100 VAC', '1,5 kV', '400/690 V', 'Steckdose'].every(highVolt), 'jede Spannung über 60 V, nicht nur die üblichen Netzspannungen')
+  ok(['480 V', '277 V', '72 V', '100 VAC', '1,5 kV', '400/690 V', 'Steckdose', '230-V-Relais', '230 Volt', '115 V Netzteil', '480 V Motor', 'Schuko Dose', 'Starkstrom'].every(highVolt), 'jede Spannung über 60 V, nicht nur die üblichen Netzspannungen')
   ok(!['24 V', '60 V', '48 VDC', '12-24 V', 'MOSFET 100 V', 'Isolation 2,5 kV', 'ESD 8 kV', 'Motor 2300 KV', '100 mV', '400 Volumen'].some(highVolt), 'Kleinspannung, Festigkeiten und Motorkennwerte zählen nicht')
   ok(!divide({ blocks: [] }, [{ what: '480 V', how: 'Teil suchen' }])!.add.length, 'die Aufteilung schlägt sie nie zum Ergänzen vor')
   type Plan = { division?: { add: { what: string }[]; not_possible: { what: string }[] }; blocking?: string[] }
@@ -46,6 +47,7 @@ console.log('Spannungen über 60 V')
   for (const [t, what] of [['Schaltung mit ESP32 für 480 V Versorgung', '480 V'], ['ESP32 mit 100 VAC Versorgung', '100 V'], ['ESP32 mit 72 VDC Eingang', '72 V'], ['ESP32 misst Solarstring mit 1,5 kV', '1500 V'], ['24 V Motorsteuerung mit Not-Aus und sicherer Trennung der Versorgung', 'Sichere Trennung'], ['12 V Motorsteuerung mit zertifizierter Sicherheitsfunktion', 'Zertifizierte'], ['24 V Motorsteuerung, zweikanalig redundant, mit Not-Aus', 'Redundante']] as const) {
     const d = plan(t).division; ok(d?.not_possible.some(x => x.what.startsWith(what)) && !d.add.some(x => x.what.startsWith(what)), `„${t}": ${what} geht nicht`)
   }
+  ok(/^Mit 4 Lagen/.test(handFor('3 Lagen')) && !/set_layers/.test(handFor('3 Lagen')) && /^Mit 2 Lagen.*count 1/.test(handFor('1 Lage')) && /count 6/.test(handFor('5 Lagen')), 'Lagenzahl: drei werden vier, nicht sechs')
   ok(plan('ESP32 mit LiFePO4-Akku').division?.add.some(x => x.what.startsWith('LiFePO4')) && !plan('ESP32 mit 12 VDC Netzteil').division, 'was von Hand geht, bleibt unter „ergänzen"')
 }
 
@@ -85,6 +87,14 @@ console.log('Polung und Bestellnummern')
   ok(['0', '0R', '0-Ohm', '0 Ω 1%', 'Jumper 0', '0 1/8W'].every(v => !otherKind('C1', v, 'R1', '0R')), 'eine wirkliche 0-Ω-Brücke schon')
 }
 
+console.log('Bohrungen zu dicht')
+{
+  // Raster aus Vias; nur zwei liegen zu dicht, weiter außen liegen andere spiegelbildlich dazu
+  const b = make([]), via = (x: number, y: number, n: string) => ({ at: { x, y }, d: 0.45, drill: 0.3, net: b.nets.push(n) - 1 }) as Board['vias'][number]
+  b.vias = [via(50, 50, 'A'), via(50.4, 50, 'B'), via(48, 50, 'C'), via(52.4, 50, 'D'), via(50.2, 48, 'E'), via(50.2, 52, 'F')]
+  const l = badNets(b).sort().join(); ok(l === 'A,B', 'nur die beiden Netze an der Stelle: ' + l)
+}
+
 console.log('Rundungsreste beim Verlegen')
 {
   const b = make([['R1', '10k', ['A']]]), at = b.footprints[0].pads[0].at, B = b.nets.push('B') - 1
@@ -105,6 +115,11 @@ async function bestaetigungen(): Promise<void> {
   ok(signSum(d(['A', 'K'])) !== signSum(d(['K', 'A'])), 'vertauschte Kathode öffnet die Haken')
   const y = b.schematic?.symbols[0]; ok(y && signSum(b) !== signSum({ ...b, schematic: { ...b.schematic!, symbols: [{ ...y, value: y.value + 'x' }, ...b.schematic!.symbols.slice(1)] } }), 'geänderter Schaltplan auch')
   ok(all.length && all.every(x => signSum(loadProject(saveProject(x))) === signSum(x)), `${all.length} Beispielplatinen: Prüfsumme bleibt über Speichern und Öffnen gleich`)
+  ok([{ rules: { ...rulesOf(b), clearance: 0.31 } }, { netVolts: { X: { min: 1, nom: 1, max: 1, source: 'nutzer' as const } } }, { pairTargets: { X: { ohm: 77 } } }].every(o => signSum({ ...b, ...o }) !== signSum(b)), 'geänderte Regeln und Spannungen öffnen die Haken')
+  const list = (x: Board) => signoffText('P', 'A', new Date(0), { verdict: 'v', states: signStates(x, ['Eins', 'Zwei']), by: x.signoff?.by, blockers: [], todo: [], notChecked: [] }), two = sign(signedBy(sign(signedBy(b, 'Anna'), 'Eins', true, 1), 'Ben'), 'Zwei', true, 2)
+  ok(/Freigegeben von: Anna, Ben/.test(list(two)) && /Eins \(.*, Anna\)/.test(list(two)) && /Zwei \(.*, Ben\)/.test(list(two)), 'jeder Haken behält den Namen, unter dem er gesetzt wurde')
+  ok(/Freigegeben von: Anna\r/.test(list(signedBy(sign(b, 'Eins', true, 1), 'Anna'))) && signStates(loadProject(saveProject(two)), ['Eins'])[0].by === 'Anna', 'Name nach dem Anhaken eingetragen gilt auch, und er übersteht das Speichern')
+  ok(!/[\u202e\x1b]/.test(list(sign(signedBy(b, 'A\u202eB\x1b[1m'), 'Eins', true, 1))) && cleanSignoff({ items: [{ text: 'x'.repeat(9000), at: 1, sum: 's' }] })!.items[0].text.length === 2000, 'Steuerzeichen und überlange Texte kommen nicht in Freigabe.txt')
   const again = loadProject(saveProject(s)), third = loadProject(saveProject(again)); ok(at(again, 'U1, U2').at === 1 && at(third, 'U1, U2').at === 1, 'Speichern und Öffnen öffnet sie nicht')
 }
 

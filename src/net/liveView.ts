@@ -201,7 +201,8 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
       const e = all.get(id); if (!e) return false
       if (order.t === 'join') { if (!e.seat || (order.on !== 'ja' && order.on !== 'nein')) return false; void e.seat.decide(order.on, order.n).catch(x => console.error('Mitarbeit:', x)); return true }
       if (order.t === 'note') { if (order.doc !== undefined && !e.seat?.covers(order.doc)) return false; const note = cleanNote(order.note); if (!note || e.notes.length >= NOTES_MAX) return false; e.notes.push(note); e.meta.waiting = e.notes.length; order = { t: 'note', note }; changed(id, 'state') }
-      if (!e.sock) return false
+      // Ein Hinweis liegt bereit und geht nach dem Wiederverbinden hinaus
+      if (!e.sock) return order.t === 'note'
       e.sock.write(JSON.stringify(order) + '\n'); return true
     },
     touch: () => { used = Date.now(); for (const e of all.values()) if (e.able) e.sock?.write(JSON.stringify({ t: 'used', at: used } satisfies Reply) + '\n') },

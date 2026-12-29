@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Board } from '@core/model'
 import { assemblyPlan } from '@core/export/assemblyPlan'
-import { sign, signStates, signSum, stockView, type SignText } from '@core/export/signoff'
+import { sign, signedBy, signStates, signSum, stockView, type SignText } from '@core/export/signoff'
 import { failedTitle } from '@core/quality/gateText'
 import { LABEL } from './fileList'
 import { Modal } from './layerDialog'
@@ -37,7 +37,7 @@ export function ReleasePage({ board, r, rows, off, busy, fields, mask, clash, on
   const pic = useMemo(() => 'data:image/svg+xml;utf8,' + encodeURIComponent(assemblyPlan(board, side, { project: board.titleBlock?.title || board.name, rev: board.titleBlock?.rev ?? '', date: new Date().toLocaleDateString('de-DE') }).svg), [board, side])
   const stock = useMemo(() => stockView(board, r.facts.parts, r.facts.qty, r.facts.at), [board, r.facts]), bare = r.facts.assembly === false, open = v ? [...lines(v), ...v.todo] : []
   const [by, setBy] = useState(board.signoff?.by ?? '')
-  const keepBy = () => { const t = by.trim().slice(0, 80); if (t !== (board.signoff?.by ?? '')) onChange?.({ ...board, signoff: { items: board.signoff?.items ?? [], ...(t ? { by: t } : {}) } }) }
+  const keepBy = () => { const b = signedBy(board, by); if (b !== board) onChange?.(b) }
   const tone = v ? VERDICT_TONE[v.verdict] : 'warn'
   return <Modal onClose={onClose}><div className="dlg relpage" role="dialog" aria-label="Freigabe" data-help="release-page" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') onClose() }}>
     <div className="rphead"><h2>Freigabe</h2><span className={`rpverdict ${tone}`} aria-busy={r.run.busy}>{r.run.busy ? 'Wird neu geprüft …' : v ? v.verdict : 'nicht geprüft'}</span></div>
@@ -57,7 +57,7 @@ export function ReleasePage({ board, r, rows, off, busy, fields, mask, clash, on
           {stock.at ? <>{stock.gone.length > 0 && <><p className="rpstop">Nicht lieferbar</p><List l={stock.gone} bad /></>}{stock.short.length > 0 && <><p className="rpstop">Zu wenig da</p><List l={stock.short} bad /></>}<p className="hint">{stock.ok} Teile ausreichend da{stock.unknown.length ? `, ${stock.unknown.length} nicht geprüft` : ''}. Bestände ändern sich täglich.</p>{stock.unknown.length > 0 && <details><summary>Nicht geprüft</summary><List l={stock.unknown} first={50} /></details>}{stock.old.length > 0 && <details><summary>{stock.old.length} ältere Auskünfte</summary><List l={stock.old} first={50} /></details>}</>
             : <button onClick={() => go('bom-order')}>Zum Abfragen</button>}</section>}
         <section><h3>Selbst bestätigen <small>{states.length ? `${done} von ${states.length}` : ''}</small></h3>
-          {states.map(s => <label key={s.text} className={'rpcheck' + (s.at ? ' ok' : '')}><input type="checkbox" checked={!!s.at} disabled={!onChange} onChange={e => onChange?.(sign(board, s.text, e.target.checked, Date.now(), sum))} /><span>{s.text}{s.at ? <small>bestätigt {time(s.at)}</small> : s.stale ? <small className="warn">war bestätigt, die Platine ist seitdem geändert</small> : null}</span></label>)}
+          {states.map(s => <label key={s.text} className={'rpcheck' + (s.at ? ' ok' : '')}><input type="checkbox" checked={!!s.at} disabled={!onChange} onChange={e => onChange?.(sign(signedBy(board, by), s.text, e.target.checked, Date.now(), sum))} /><span>{s.text}{s.at ? <small>bestätigt {time(s.at)}{s.by && s.by !== by.trim() ? ` von ${s.by}` : ''}</small> : s.stale ? <small className="warn">war bestätigt, die Platine ist seitdem geändert</small> : null}</span></label>)}
           <label className="rpby"><span>Freigegeben von</span><input value={by} maxLength={80} placeholder="Name" disabled={!onChange} onChange={e => setBy(e.target.value)} onBlur={keepBy} onKeyDown={e => { if (e.key === 'Enter') keepBy() }} /></label>
           <p className="hint">Haken setzt nur du, keine KI. Sie gelten für genau diesen Stand. Offene sperren nichts, sie stehen im Bündel als nicht bestätigt.</p></section>
       </div>

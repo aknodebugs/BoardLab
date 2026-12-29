@@ -80,15 +80,15 @@ export function planeLayer(b: Board): { index: number; net: string } | null {
 /** Signalnetze, die der Router von EasyEDA offen ließ oder zu dicht legte: Sie werden noch einmal für sich verlegt */
 export function badNets(board: Board): string[] {
   const planes = new Set(planeNets(board)), out = new Set<string>(), d = runDrc(strict(board)), add = (n: number) => { const x = board.nets[n]; if (n > 0 && x && !planes.has(x)) out.add(x) }
-  const holes = [...board.vias.map(x => x.at), ...board.footprints.flatMap(f => f.pads.filter(p => p.drill).map(p => p.at))]
+  const holes = [...board.vias.map(x => ({ at: x.at, r: x.drill / 2 })), ...board.footprints.flatMap(f => f.pads.flatMap(p => p.drill ? [{ at: p.at, r: Math.max(p.drill.d, p.drill.w ?? 0) / 2 }] : []))]
   for (const w of d.airwires) add(w.net)
   for (const v of d.violations) if (v.severity === 'error' && (v.kind === 'short' || v.kind === 'clearance' || v.kind === 'edge' || v.kind === 'holeCu' || v.kind === 'keepout')) {
     // Rundungsreste von wenigen Tausendsteln zählen nicht (easeCopper)
     if (v.kind === 'clearance' && v.value !== undefined && v.limit !== undefined && v.limit - v.value < 0.01) continue
     for (const t of board.tracks) if ((!v.layer || t.layer === v.layer) && distToTrack(v.at, t) < t.w / 2 + 0.2) add(t.net)
   } else if (v.severity === 'error' && v.kind === 'holes') {
-    // Der Ort ist die Mitte zwischen den beiden Bohrungen: Das Netz des Vias neu verlegen, das eines Bauteilpads hilft nicht
-    for (const x of board.vias) { const o = { x: 2 * v.at.x - x.at.x, y: 2 * v.at.y - x.at.y }; if (holes.some(h => Math.hypot(h.x - o.x, h.y - o.y) < 0.05)) add(x.net) }
+    // Der Ort ist die Mitte zwischen den beiden Bohrungen: Das Netz des Vias neu verlegen, das eines Bauteilpads hilft nicht. Im Raster liegen weiter weg noch andere Bohrungen spiegelbildlich dazu, gemeint ist das Paar mit dem gemeldeten Abstand
+    for (const x of board.vias) { const o = { x: 2 * v.at.x - x.at.x, y: 2 * v.at.y - x.at.y }; if (holes.some(h => Math.hypot(h.at.x - o.x, h.at.y - o.y) < 0.05 && Math.hypot(x.at.x - o.x, x.at.y - o.y) < (v.value ?? 0) + x.drill / 2 + h.r + 0.05)) add(x.net) }
   }
   return [...out]
 }
