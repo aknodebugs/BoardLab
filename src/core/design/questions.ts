@@ -9,6 +9,7 @@ import { ARM_WIDTH, MOTOR_PLAY, motorSize } from './frame'
 import { availableControllers, controllerById, controllerShort, controllerSpec, isAvailable, MCU_NONE } from './controllers'
 import type { Want } from './built'
 import { BUCK_WARM, buckTemp, fpArea, planDesign, type DesignPlan } from './plan'
+import { NOT_POSSIBLE } from './division'
 import { parseRequirements, applyAnswerEx, blockQuestion, climateProbe, coverage, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, cellsAtTerminal, vagueCells, withoutMissing, PLUG_ONLY, plugAsked, sensorWishes, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
 import { escCount, motorsNamed } from './esc'
@@ -81,6 +82,8 @@ const loads = (n: number, amps?: number) => (r: Requirements): Requirements => (
 const de = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 
 const HAND_HEADER = 'Mit schematic_apply eine Stiftleiste ("Connector_Generic:Conn_01x04") anlegen und freie Controllerpins darauf führen, dann place_parts und route_all.'
+/** Mehr Lagen als der Entwurf plant: 6 gehen nachträglich, mehr kann BoardLab nicht */
+const layersWay = (label: string): string | undefined => { const n = Number(/^(\d+) Lagen?/.exec(label)?.[1]); return !n || n === 2 || n === 4 ? undefined : n <= 6 ? `Mit 4 Lagen bauen, danach set_layers mit count ${n === 1 ? 1 : 6}${n === 3 || n === 5 ? ' (ungerade Lagenzahlen fertigt niemand günstig)' : ''} und route_all.` : `${NOT_POSSIBLE}: höchstens 6 Lagen. Mit 6 Lagen bauen oder das Projekt in einem anderen Programm anlegen und BoardLab nur zum Ansehen und Prüfen nehmen.` }
 const HAND_PART = 'Teil suchen (search_library), mit schematic_apply setzen und nach Datenblatt verdrahten, dann place_parts und route_all.'
 const HAND_APP = 'im BoardLab-Fenster ergänzen'
 
@@ -318,7 +321,7 @@ const HAND_MISSING: Record<string, string> = {
   'Analoge Ein-/Ausgänge': 'Spannungsteiler bzw. Bürde (4–20 mA: 150 Ω ergeben bei 20 mA 3,0 V) und 100 nF an einen freien ADC-Pin, davor eine Schutzdiode.'
 }
 /** Weg von Hand für ein Stichwort aus „fehlt im Baukasten" */
-export const handFor = (label: string): string => Object.entries(HAND_MISSING).find(([k]) => label.startsWith(k))?.[1] ?? HAND_PART
+export const handFor = (label: string): string => layersWay(label) ?? Object.entries(HAND_MISSING).find(([k]) => label.startsWith(k))?.[1] ?? HAND_PART
 
 const radioOf = (r: Requirements) => /bluetooth|\bble\b/i.test(r.summary)
 function exitFor(req: Requirements, text: string): Exit | undefined {

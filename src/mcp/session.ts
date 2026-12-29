@@ -1,5 +1,6 @@
 // Arbeitslogik des MCP-Servers: ein geöffnetes Projekt im Speicher und die Werkzeuge darauf.
 // Ohne MCP-Abhängigkeit, damit sich alles direkt testen lässt. Koordinaten in mm.
+import { divide } from '../core/design/division'
 import { applyRenumber, renamePart, renumberPlan } from '../core/schematic/annotate'
 import { compareLines, compareSchematicBoard } from '../core/schematic/compare'
 import { existsSync, readFileSync, statSync } from 'node:fs'
@@ -1734,6 +1735,7 @@ export class Session {
       ready,
       blocking,
       ...(gaps.length ? { main_missing: gaps } : {}), ...weaker(every),
+      ...(!strict && cov.by_hand.length ? { division: divide(plan, cov.by_hand, draft) } : {}),
       open_questions: questions.map(showQuestion),
       ...(brief?.more ? { more_questions: brief.more } : {}),
       ...(brief ? { device: brief.devices.map(d => d.title).join(', ') } : {}),
@@ -1745,7 +1747,7 @@ export class Session {
         + (keptBlock
           ? `NICHT baubar, und der Nutzer hat entschieden, dabei zu bleiben (${kept.join(', ')}). Nicht noch einmal fragen und nicht bauen: Den Entwurf beenden und dem Nutzer ehrlich sagen, was fehlt (blocking). Will er doch etwas anderes, nennt er es von sich aus – dann plan_design mit answers. `
           : blocking.length
-          ? `${firm.length ? 'NICHT baubar – build_design scheitert, solange blocking nicht leer ist.' : 'Noch NICHT bauen.'} ${ask}${hint}${missingBlocks.length ? ` Was im Baukasten fehlt (${missingBlocks.join(', ')}): den Nutzer fragen, ob ohne diesen Punkt gebaut werden soll – wenn ja, plan_design mit drop_missing ${JSON.stringify(missingBlocks)}.` : ''} Nichts raten; was es gibt, steht in list_capabilities.`
+          ? `${firm.length ? 'So noch NICHT baubar – build_design scheitert, solange blocking nicht leer ist; division nennt den Weg.' : 'Noch NICHT bauen.'} ${ask}${hint}${missingBlocks.length ? ` Was im Baukasten fehlt (${missingBlocks.join(', ')}): den Nutzer fragen, ob ohne diesen Punkt gebaut werden soll – wenn ja, plan_design mit drop_missing ${JSON.stringify(missingBlocks)}.` : ''} Nichts raten; was es gibt, steht in list_capabilities.`
           : questions.length ? 'Noch NICHT bauen. ' + ask
           : (ready ? '' : approveText(this.askVia) + ' ') + unassignedText(cov.unassigned) + 'Passende Ergänzungen (suggestions, Details mit suggest_design) mit Mehrwert und Mehrkosten anbieten; die Auswahl mit suggest_design (pick = neu gewählte, drop = abgewählte) übernehmen, dann plan_design mit den gelieferten requirements und build_design.'),
       ...(brief && !wait ? { assumptions: brief.list.map(showAssumption) } : brief ? { assumptions_later: brief.list.length } : {}),
