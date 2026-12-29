@@ -5,6 +5,7 @@ import type { Board } from '@core/model'
 import { assemblyPlan } from '@core/export/assemblyPlan'
 import { sign, signStates, signSum, stockView, type SignText } from '@core/export/signoff'
 import { failedTitle } from '@core/quality/gateText'
+import { LABEL } from './fileList'
 import { Modal } from './layerDialog'
 import type { Row } from './packageWorker'
 import type { OrderFacts, VerdictRun, VerdictView } from './verdictJob'
@@ -39,12 +40,14 @@ export function ReleasePage({ board, r, rows, off, busy, fields, clash, onChange
   const keepBy = () => { const t = by.trim().slice(0, 80); if (t !== (board.signoff?.by ?? '')) onChange?.({ ...board, signoff: { items: board.signoff?.items ?? [], ...(t ? { by: t } : {}) } }) }
   const tone = v ? VERDICT_TONE[v.verdict] : 'warn'
   return <Modal onClose={onClose}><div className="dlg relpage" role="dialog" aria-label="Freigabe" data-help="release-page" onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') onClose() }}>
-    <header><h2>Freigabe</h2><span className={`rpverdict ${tone}`} aria-busy={r.run.busy}>{r.run.busy ? 'Wird neu geprüft …' : v ? v.verdict : 'nicht geprüft'}</span></header>
+    <div className="rphead"><h2>Freigabe</h2><span className={`rpverdict ${tone}`} aria-busy={r.run.busy}>{r.run.busy ? 'Wird neu geprüft …' : v ? v.verdict : 'nicht geprüft'}</span></div>
     <div className="rpgrid">
       <div className="rpleft">
         <img src={pic} alt={`Bestückungsplan ${side === 'top' ? 'Oberseite' : 'Unterseite'}`} />
         {has && <div className="row">{(['top', 'bottom'] as const).map(s => <button key={s} className={side === s ? 'on' : ''} aria-pressed={side === s} onClick={() => setSide(s)}>{s === 'top' ? 'Oberseite' : 'Unterseite'}</button>)}</div>}
         <div className="rel">{fields}</div>
+        <section><h3>Dateien <small>{rows.length ? '' : 'noch nicht erzeugt'}</small></h3>
+          {rows.length ? <div className="rpfiles">{[...new Set(rows.map(x => x.group))].map(g => { const l = rows.filter(x => x.group === g && x.out.length); return l.length ? <div key={g}><b>{GROUPS.find(x => x[0] === g)?.[1] ?? 'Weitere'}</b>{l.map(x => <span key={x.id} title={`${x.purpose}\n${x.out.join('\n')}`}>{LABEL[x.id] ?? x.id}<small>{x.out.length > 1 ? `${x.out.length} Dateien` : x.out[0].split('.').pop()?.toUpperCase()}</small></span>)}</div> : null })}<div><b>Berichte</b><span>Freigabe mit Bestätigungen und Offenem<small>TXT</small></span><span>Prüfbericht<small>MD</small></span><span>Änderungen, Importhinweise, Prüfsummen<small>TXT</small></span>{board.footprints.some(f => f.pads.length) && <span>Interaktive Stückliste zum Bestücken<small>HTML</small></span>}</div></div> : <button onClick={() => go('bom-fab')}>Zum Erzeugen</button>}</section>
       </div>
       <div className="rpright">
         <section><h3>Offene Punkte <small>{v ? open.length || 'keine' : ''}</small></h3>
@@ -57,8 +60,6 @@ export function ReleasePage({ board, r, rows, off, busy, fields, clash, onChange
           {states.map(s => <label key={s.text} className={'rpcheck' + (s.at ? ' ok' : '')}><input type="checkbox" checked={!!s.at} disabled={!onChange} onChange={e => onChange?.(sign(board, s.text, e.target.checked, Date.now(), sum))} /><span>{s.text}{s.at ? <small>bestätigt {time(s.at)}</small> : s.stale ? <small className="warn">war bestätigt, die Platine ist seitdem geändert</small> : null}</span></label>)}
           <label className="rpby"><span>Freigegeben von</span><input value={by} maxLength={80} placeholder="Name" disabled={!onChange} onChange={e => setBy(e.target.value)} onBlur={keepBy} onKeyDown={e => { if (e.key === 'Enter') keepBy() }} /></label>
           <p className="hint">Haken setzt nur du, keine KI. Sie gelten für genau diesen Stand. Offene sperren nichts, sie stehen im Bündel als nicht bestätigt.</p></section>
-        <section><h3>Dateien <small>{rows.length ? '' : 'noch nicht erzeugt'}</small></h3>
-          {rows.length ? <div className="rpfiles">{[...new Set(rows.map(x => x.group))].map(g => { const l = rows.filter(x => x.group === g && x.out.length); return l.length ? <div key={g}><b>{GROUPS.find(x => x[0] === g)?.[1] ?? 'Weitere'}</b>{l.map(x => <span key={x.id} title={x.out.join('\n')}>{x.purpose || x.id}<small>{x.out.length > 1 ? `${x.out.length} Dateien` : x.out[0].split('.').pop()?.toUpperCase()}</small></span>)}</div> : null })}<div><b>Berichte</b><span>Freigabe mit Bestätigungen und Offenem<small>TXT</small></span><span>Prüfbericht<small>MD</small></span><span>Änderungen, Importhinweise, Prüfsummen<small>TXT</small></span>{board.footprints.some(f => f.pads.length) && <span>Interaktive Stückliste zum Bestücken<small>HTML</small></span>}</div></div> : <button onClick={() => go('bom-fab')}>Zum Erzeugen</button>}</section>
       </div>
     </div>
     {clash}

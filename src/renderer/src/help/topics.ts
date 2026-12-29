@@ -145,8 +145,8 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselben Punkt im Assistenten oder **Strg+K** → „KI verbinden". Es gilt dein Konto bei dem Programm, bei Claude genügt das Abo. Node oder andere Zusatzprogramme brauchst du nicht.' },
       { h: 'So geht es' },
       { steps: ['Bei deinem Programm (**Claude-Desktop-App**, **Google Antigravity** oder **Claude Code**) auf **Verbinden** klicken. Vorher steht da, was genau geändert wird.', 'Das Programm ganz beenden – bei Claude mit Rechtsklick auf das Symbol neben der Uhr, **Beenden** – und neu starten.', 'Dort schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."'] },
-      { list: ['BoardLab ändert nur den Eintrag „boardlab". Bei der Desktop-App und bei Antigravity wird die alte Datei vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.', '**Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.', '**Trennen** entfernt nur den Eintrag von BoardLab.', 'Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.', '**Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem Claude arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update Claude neu starten. Steht dort „Hilfsprogramm fehlt“, legt **Verbindung reparieren** es wieder hin.', 'Was Claude ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt Claude den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.', 'Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\\BoardLab". Weitere Ordner gibst du im Dialog frei.'] },
-      { p: '**Anderes Programm**, zum Beispiel Cursor: **Eintrag kopieren** legt den fertigen Abschnitt in die Zwischenablage. Füge ihn dort in den MCP-Einstellungen ein und starte das Programm neu. Mit solchen Programmen ist BoardLab nicht erprobt.' },
+      { list: ['BoardLab ändert nur den Eintrag „boardlab". Bei der Desktop-App und bei Antigravity wird die alte Datei vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.', 'Unter dem Eintrag steht, ob sich das Programm schon gemeldet hat: „Wartet auf …“ oder „hat sich gemeldet, 15:04“. Erst dann sitzt alles.', '**Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.', '**Trennen** entfernt nur den Eintrag von BoardLab.', 'Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.', '**Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem Claude arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update Claude neu starten. Steht dort „Hilfsprogramm fehlt“, legt **Verbindung reparieren** es wieder hin.', 'Was Claude ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt Claude den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.', 'Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\\BoardLab". Weitere Ordner gibst du im Dialog frei.'] },
+      { p: '**Anderes Programm**, zum Beispiel Cursor: **Auftrag an die KI kopieren** und dort in eine Unterhaltung einfügen. Die KI liest in ihrer eigenen Anleitung nach, zeigt dir die Änderung und trägt BoardLab nach deinem Ja selbst ein. **Nur den Eintrag** kopiert den Abschnitt zum Einfügen von Hand. Danach das Programm neu starten. Mit solchen Programmen ist BoardLab nicht erprobt.' },
       { p: 'Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benutzen dieselben Werkzeuge; die Leiste oben nennt das Programm, das gerade arbeitet.' },
       { h: 'Was Claude damit kann' },
       { list: ['Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.', 'Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.', 'Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.', 'PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.', 'Einen Arduino-Sketch auf der Schaltung prüfen: Pins gegen Netze, Fehler, serielle Ausgabe. Den Sketch in deinem Fenster liest Claude nicht, weil darin oft Zugangsdaten stehen; gib ihn im Gespräch oder als Datei. Auf den Controller überträgt Claude nichts.', 'Netzwerkpfade der Form `\\\\Rechner\\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.'] },
@@ -1366,6 +1366,17 @@ export const TOPICS: HelpTopic[] = [
     see: ['verdict', 'score-layout', 'layout-move', 'layout-route']
   },
   {
+    id: 'fix-brief', title: 'Offene Punkte an die KI geben', group: 'Prüfen und Simulieren',
+    summary: 'Ein Klick macht aus den offenen Punkten einen kurzen Auftrag für Claude oder ein anderes Programm.',
+    body: [
+      { p: 'Unter **Prüfung** und unter **Stückliste & Export** steht bei offenen Punkten **An die KI geben**. Ist gerade eine KI verbunden, schickt **An Claude senden** den Auftrag direkt hin. **Für die KI kopieren** legt ihn in die Zwischenablage, für jedes andere Programm.' },
+      { p: 'Der Auftrag trennt vier Dinge: was die Bestellung sperrt, was anzusehen ist, was hier nicht geprüft ist und was nur du bestätigen kannst. Die KI soll nachfragen, bevor sie Teile oder Funktionen ändert, und keine Warnung ohne dein Ja hinnehmen.' },
+      { list: ['Claude liest den Auftrag beim nächsten Schritt. Wartet es gerade auf dich, schreib dort kurz „weiter“.', 'Gehört die Platine zu EasyEDA, steht im Auftrag, dass dort geändert wird und BoardLab nur prüft.', 'Beim Senden ist die Länge begrenzt. Sperren bleiben immer stehen, der Rest wird gezählt.'] },
+      { warn: 'Gesendet wird nur auf deinen Klick. Was die KI danach ändert, prüft BoardLab neu.' }
+    ],
+    see: ['claude-connect', 'claude-live', 'checks', 'verdict']
+  },
+  {
     id: 'design-wish', title: 'Auftrag und Annahmen: ist gebaut, was du wolltest?', group: 'Prüfen und Simulieren',
     summary: 'Bei Platinen aus dem Entwurf vergleicht BoardLab den Wunsch mit dem, was wirklich auf der Platine ist.',
     body: [
@@ -2162,6 +2173,46 @@ export const TOPICS: HelpTopic[] = [
     see: ['bom-fab', 'release-bundle', 'bom-order']
   },
   {
+    id: 'release-page', title: 'Freigabeseite: alles auf einen Blick, bevor es hinausgeht', group: 'Bestellen',
+    summary: 'Bild, offene Punkte, Teileverfügbarkeit, deine Bestätigungen und die Dateien auf einer Seite.',
+    body: [
+      { steps: [
+        'Unter **Stückliste & Export** die Dateien erzeugen und den Bestand abfragen.',
+        'Bei **Freigabebündel** auf **Freigabe ansehen …** klicken.',
+        'Unter **Selbst bestätigen** abhaken, was du nachgesehen hast, zum Beispiel Drehung und Anschlussbelegung, und deinen Namen eintragen.',
+        '**Bündel speichern …** drücken.'
+      ] },
+      { list: [
+        'Die Haken setzt nur du. Keine KI und kein Werkzeug kann das.',
+        'Ein Haken gilt für genau diesen Stand. Änderst du danach Platine, Bauteile oder Stückliste, ist er wieder offen.',
+        'Offene Haken sperren nichts. Im Bündel steht in `Freigabe.txt`, was bestätigt ist, wann, von wem, und was nicht. Gesperrt ist nur, wenn die Dateien nicht zur Platine passen oder der Export gesperrt ist.',
+        'Beim Bestand steht, wann er abgefragt wurde und für wie viele Platinen. „Nicht geprüft“ heißt nicht, dass genug da ist.'
+      ] },
+      { warn: 'Der Name wird eingetragen, nicht geprüft. Die Freigabe ist eine Notiz für dich und dein Team, keine Unterschrift.' }
+    ],
+    see: ['release-bundle', 'bom-order', 'bom-page', 'verdict']
+  },
+  {
+    id: 'bom-page', title: 'Interaktive Stückliste: von Hand bestücken', group: 'Bestellen',
+    summary: 'Eine HTML-Datei für jeden Browser: Position anklicken, die Stellen leuchten auf der Platine, abhaken.',
+    body: [
+      { steps: [
+        'Unter **Einzeldateien** auf **Interaktive Stückliste (HTML)** klicken und speichern. Im Freigabebündel liegt sie unter `Bestueckung`.',
+        'Die Datei im Browser öffnen, auch auf dem Tablet an der Werkbank.',
+        'Eine Position anklicken: Alle Stellen leuchten. Ein Bauteil im Bild anklicken: Die Position steht in der Liste.',
+        'Abhaken, was sitzt. Oben steht, wie viele Bauteile gesetzt sind.'
+      ] },
+      { list: [
+        'Pfeil hoch und runter wechselt die Position, die Leertaste hakt ab. Ein zweiter Klick auf dasselbe Bauteil hakt nur dieses ab.',
+        'Der Punkt markiert Anschluss 1, ein rotes K die Kathode, ein rotes + den Pluspol. Steht die Polung nicht in den Daten, sagt die Seite das.',
+        'Die Unterseite ist von unten gesehen.',
+        'Die Datei braucht kein Internet und sendet nichts. Die Haken bleiben im Browser des Geräts; eine neue Revision beginnt ohne Haken.'
+      ] },
+      { tip: 'Teile, die nicht bestückt werden, stehen nicht auf der Seite.' }
+    ],
+    see: ['bom-assembly', 'release-page', 'bom-fab']
+  },
+  {
     id: 'release-bundle', title: 'Freigabebündel: ein Stand zum Ablegen', group: 'Bestellen',
     summary: 'Ein ZIP mit allem, was zu einer Revision gehört, samt Prüfbericht, Prüfsummen und Unterschied zum vorigen Stand.',
     body: [
@@ -2169,7 +2220,7 @@ export const TOPICS: HelpTopic[] = [
         'Unter **Freigabebündel** Revision, Projekt und Bearbeiter eintragen.',
         '**Bündel speichern …** drücken.'
       ] },
-      { p: 'Darin stecken die Fertigungsdaten zum Hochladen, Stück- und Bestückungsliste, Bestückungsplan beider Seiten und Schaltplan als PDF, KiCad, STEP, Prüfbericht, Hinweise aus dem Import, Prüfsummen (SHA-256) und der Unterschied zum vorigen Bündel. Der letzte Stand wird im Projekt gespeichert.' },
+      { p: 'Darin stecken die Fertigungsdaten zum Hochladen, Stück- und Bestückungsliste, die interaktive Stückliste, Bestückungsplan beider Seiten und Schaltplan als PDF, KiCad, STEP, die Freigabe mit deinen Bestätigungen, Prüfbericht, Hinweise aus dem Import, Prüfsummen (SHA-256) und der Unterschied zum vorigen Bündel. Der letzte Stand wird im Projekt gespeichert.' },
       { list: [
         'Gibt es die Revision schon und hat sich etwas geändert, warnt BoardLab. Dann eine neue Revision vergeben.',
         'Auch eine andere Drehung, ein weggelassenes Teil oder eine andere Teilenummer zählt als Unterschied.',
@@ -2177,7 +2228,7 @@ export const TOPICS: HelpTopic[] = [
       ] },
       { tip: 'Das Bündel passt gut zu den **Freigaben** in der Kopfleiste: erst alle Schritte ansehen und freigeben, dann das Bündel ablegen.' }
     ],
-    see: ['head-bar', 'bom-fab', 'package-check', 'sch-print']
+    see: ['release-page', 'bom-page', 'head-bar', 'bom-fab', 'package-check', 'sch-print']
   },
 
   // ------------------------------------------------------------------ Bibliothek
