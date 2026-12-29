@@ -44,7 +44,7 @@ export function editCopper(board: Board, e: CopperEdit): Board {
   }
   const nr = netRules(board), base: Board = { ...board, tracks, vias }, more: Track[] = []
   for (const t of e.tracks ?? []) {
-    const n = net(t.net), l = lay(t.layer), w = t.width ?? nr[n]?.width ?? rulesOf(board).trackWidth, least = Math.max(fabWidth(board), nr[n]?.trackWidth ?? 0), had = more.length
+    const n = net(t.net), l = lay(t.layer), least = Math.max(fabWidth(board), nr[n]?.trackWidth ?? 0), w = t.width ?? Math.max(nr[n]?.width ?? rulesOf(board).trackWidth, least), had = more.length
     if (w < least - 1e-6) throw new Error(`Leiterbahn ${t.net}: ${String(w).replace('.', ',')} mm ist zu schmal, mindestens ${String(least).replace('.', ',')} mm. Nichts geändert.`)
     t.points.slice(1).forEach(([x, y], i) => {
       const a = { x: t.points[i][0], y: t.points[i][1] }, dx = Math.abs(x - a.x), dy = Math.abs(y - a.y)

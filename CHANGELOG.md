@@ -9,7 +9,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Online-Abfragen ausschalten:** Der Schalter gilt jetzt auch für Claude aus dem Microsoft Store. Bisher sah Claude dort eine alte Kopie der Einstellungen und fragte über BoardLab weiter online ab. Ein laufender Download (Update, lokale KI) hört beim Ausschalten auf. Ist die Einstellungsdatei beschädigt, bleibt es im Zweifel aus. Ist bei einem KI-Programm noch ein älteres BoardLab eingetragen, steht das am Schalter.
 - **Einzelne Bahnen und Vias in EasyEDA:** Zu schmale Bahnen, zu nahe Bohrungen und kurze, leicht schräge Stücke werden abgelehnt, bevor etwas geschrieben wird. Vias bekommen die Größe ihrer Netzklasse.
 - **Bögen in EasyEDA:** Eine gerundete Leiterbahn wird beim Nachbessern wirklich entfernt. Findet BoardLab etwas in EasyEDA nicht wieder, steht es in der Antwort. Unveränderte Bögen bleiben unberührt.
-- **Deine Differenzpaare bleiben:** Beim Verlegen löst BoardLab nur Paare, die es selbst angelegt hat. Geht eines von deinen nicht, wird es genannt.
+- **Deine Differenzpaare bleiben:** Beim Verlegen löst BoardLab nur Paare, die es selbst angelegt hat, auch bei gleichem Namen. Geht eines von deinen nicht, wird es genannt.
 - **Verlegen in EasyEDA:** Leere oder doppelt vergebene Netze werden abgelehnt, bevor sich etwas ändert. Sollen vorhandene Bahnen bleiben, lässt auch der Feinschliff sie in Ruhe.
 - **Zwei EasyEDA-Projekte nacheinander:** Angaben aus dem ersten wandern nicht mehr ins zweite.
 - **Gate-Spannung hinter Komparatoren:** Ein Gatewiderstand wird nicht mehr als Teil des Spannungsteilers gerechnet. Ohne Pull-up oder mit negativer Versorgung steht „nicht geprüft" da.

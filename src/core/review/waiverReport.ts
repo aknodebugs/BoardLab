@@ -9,6 +9,7 @@ import { designReviewSplit, reviewWaivable } from './review'
 import { orderCheck, orderWaivable, type OrderResult } from '../export/order'
 import { buildNetlist } from '../schematic/schematic'
 import { schematicLint } from '../schematic/connect'
+import { lcscOf } from '../export/jlc'
 import { canWaive, orphanReason, splitWaived, waiverKey, WAIVER_AREA, type Waivable, type Waiver } from './waivers'
 import { checkName, resultText, targetText, bandText, type CheckResult, type SimCheck } from './expect'
 
@@ -48,7 +49,7 @@ export function openWarnings(board: Board, order: Pick<OrderResult, 'items'> = o
   return out
 }
 
-/** Bestellpunkte, die ohne Teiledaten nicht entstehen (Objekte: Bestellnummern) – ihre Freigaben lassen sich dort nicht beurteilen */
+/** Bestellpunkte, die ohne Teiledaten nicht entstehen (Objekte: Bestellnummern und Bezeichner) – ihre Freigaben lassen sich dort nicht beurteilen */
 const NEEDS_PARTS = new Set(['stock-short', 'lcsc-missing', 'part-lifecycle'])
 /** Welche Angaben hinter der Bestellampel standen: Antworten zu Bestellnummern (undefined = keine) und gültige Ergebnisse der Soll/Ist-Prüfungen */
 export interface OrderKnown { parts?: Readonly<Record<string, unknown>>; checks?: { stale?: boolean } }
@@ -68,11 +69,14 @@ export function waiverEntries(board: Board, extra: {
   // Ohne Regelprüfung, damit eine Freigabe nicht verwaist, nur weil die Stelle auch dort steht
   if (list.some(w => w.area === 'dfm')) all.dfm = dfmReport(board).all
   if (extra.check) all.check = [...extra.check]
+  const codes = new Set(board.footprints.map(f => lcscOf(f.props)).filter(Boolean)), known = extra.known
+  /** Fehlt für diesen Bestellpunkt eine Angabe? Nummern, die nicht mehr in der Stückliste stehen, und gelöschte Prüfungen fragt niemand mehr ab */
+  const blindTo = (w: Waiver) => NEEDS_PARTS.has(w.kind) ? !known?.parts || !!w.objs?.some(c => codes.has(c) && known.parts![c] === undefined)
+    : w.kind === 'sim-check' && !!w.objs?.some(id => board.checks?.some(c => c.id === id) && (!known?.checks || !!known.checks.stale || !!extra.order?.some(o => o.kind === 'sim-check-unknown' && o.objs?.includes(id))))
   return list.map((w): WaiverEntry => {
     const pool = all[w.area]
     if (!pool) return { waiver: w, state: 'aktiv', why: 'Hier nicht prüfbar – wird in der jeweiligen Ansicht zugeordnet.' }
-    const blind = NEEDS_PARTS.has(w.kind) ? !w.objs?.length || w.objs.some(c => extra.known?.parts?.[c] === undefined) : w.kind === 'sim-check' && (!extra.known?.checks || !!extra.known.checks.stale)
-    if (w.area === 'order' && blind && !(extra.order && !orphanReason(w, extra.order))) return { waiver: w, state: 'aktiv', why: 'Nur mit abgerufenen Teiledaten bzw. Prüfergebnissen prüfbar.' }
+    if (w.area === 'order' && blindTo(w) && !(extra.order && !orphanReason(w, extra.order))) return { waiver: w, state: 'aktiv', why: 'Nur mit abgerufenen Teiledaten bzw. Prüfergebnissen prüfbar.' }
     const why = orphanReason(w, pool)
     return why ? { waiver: w, state: 'verwaist', why } : { waiver: w, state: 'aktiv' }
   })

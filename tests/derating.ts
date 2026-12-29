@@ -102,6 +102,12 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
   ok(near(is(ser('LM393', [up, ['R2', '10k', { 1: 'G', 2: 'GND' }]]), 'derate-vgs', 'ok', 'Teiler hinter dem Gatewiderstand')?.value, 12 * 10 / 20.1, 0.02), 'Ableitwiderstand am Gate: 5,97 V')
   const vgs = (b: Board) => deratingChecks(b).filter(x => x.rule === 'derate-vgs')
   ok(vgs(ser('LM393', [])).every(x => x.state !== 'ok'), 'offener Ausgang ohne Pull-up: nicht geprüft, nicht in Ordnung'); ok(vgs(ser('LM393', [up, down], ['-12V'])).every(x => x.state !== 'ok'), 'negative Versorgung am Treiber: nicht in Ordnung')
+  // Rückführung zum Eingang, zwei verbundene Ausgänge: Die Schiene darf dabei nicht unter den Tisch fallen
+  const cmpr = (pads: Record<string, string>, more: PartDef[], rail: string) => build([rail, 'GND', 'G', 'OUT', 'IN', 'REF', 'K'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ...more, ['U1', 'LM393', { ...pads, 4: 'GND', 8: rail }]])
+  for (const [n, k, extra] of [['ohne', 'G', []], ['mit', 'K', [['R3', '100', { 1: 'K', 2: 'G' }] as PartDef]]] as [string, string, PartDef[]][]) {
+    const hyst = vgs(cmpr({ 1: k, 2: 'REF', 3: 'IN' }, [['R1', '10k', { 1: '+24V', 2: k }], ['R4', '1M', { 1: k, 2: 'IN' }], ...extra], '+24V'))[0], win = vgs(cmpr({ 1: k, 7: k, 2: 'REF', 3: 'IN' }, [['R1', '10k', { 1: '+24V', 2: k }], ...extra], '+24V'))[0]
+    ok(hyst?.state === 'error' && near(hyst.value, 24), `Hysterese ${n} Gatewiderstand: 24 V an ±12 V ist ein Fehler`); ok(win?.state === 'error' && near(win.value, 24), `Fensterkomparator ${n} Gatewiderstand: ebenso`)
+  }
   ok(near(vgs(ser('LM3930', [up, down]))[0]?.value, 12), 'LM3930 ist kein LM393: volle Schiene')
   // P-Kanal-Schalter an 24 V: Gate über R2 und NPN nach Masse, R1 = 100k Gate–Source
   const high = (v: string, mpn: string, r2: string, zen?: string) => build([v, 'OUT', 'GND', 'G', 'K', 'B'], [['Q1', mpn, { 1: 'G', 2: v, 3: 'OUT' }, { lib: SOT }], ['R1', '100k', { 1: v, 2: 'G' }], ['R2', r2, { 1: 'G', 2: 'K' }], ['Q2', 'MMBT3904', { 1: 'B', 2: 'GND', 3: 'K' }, { lib: SOT }], ...(zen ? [['D1', zen, { 1: v, 2: 'G' }] as PartDef] : [])])

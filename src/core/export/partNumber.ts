@@ -175,14 +175,15 @@ export function checkNumber(f: Pick<Footprint, 'ref' | 'value' | 'props'> & { li
 export function sameMeaning(ref: string, a: string, b: string): boolean {
   const p = pre(ref), rcl = p === 'R' ? partOhm : p === 'C' ? parseFarad : p === 'L' ? parseHenry : undefined, digits = (t: string) => (t.match(/\d+/g) ?? []).join()
   // „1M“ und „1m“ sind verschiedene Werte: Lässt sich gerechnet vergleichen, zählt die Zahl
-  if (exact(a) === exact(b) && voltsIn(a) === voltsIn(b) && (rcl?.(a) === undefined || rcl(a) === rcl(b))) return true
+  const va = voltsIn(a), vb = voltsIn(b)
+  if (exact(a) === exact(b) && (va === undefined || vb === undefined || va === vb) && (rcl?.(a) === undefined || rcl(a) === rcl(b))) return true
   const tone = (t: string) => ({ red: 'rot', green: 'grün', blue: 'blau', yellow: 'gelb', white: 'weiß' })[t.trim().toLowerCase()] ?? t.trim().toLowerCase()
   // Taster und Stecker tragen eine Beschriftung statt eines Werts; Farbe auf Englisch ist dieselbe Farbe
   if (/^(?:SW|S|J|X|TP|H)$/.test(p) && !/\d{3}/.test(a + b) && digits(a) === digits(b) && !/USB|JST|Molex|RJ|Sub|SD|schiebe|kipp|dreh|DIP|encoder/i.test(a + b) || p === 'D' && tone(a) === tone(b)) return true
   const x = rcl?.(a), y = rcl?.(b)
   if (x === undefined || y === undefined || !near(x, y)) return false
   // Zusätze wie Spannung oder Leistung machen ein anderes Teil daraus
-  const extra = (t: string) => [...t.replace(/(\d+)\/(\d+)\s*W/gi, (_, n: string, d: string) => `${+n / +d}W`).matchAll(/(\d+(?:[.,]\d+)?)\s*([km]?)([VW])(?![A-Za-z])/gi)].map(m => +(num(m[1]) * scale(m[2])).toPrecision(6) + m[3].toUpperCase()).sort().join()
+  const extra = (t: string) => [...t.replace(/(\d+)\/(\d+)\s*W/gi, (_, n: string, d: string) => `${+n / +d}W`).matchAll(/(\d+(?:[.,]\d+)?)\s*([km]?)([VW])(?![A-Za-z])/gi)].map(m => +(num(m[1]) * scale(/W/i.test(m[3]) && m[2] === 'M' ? 'm' : m[2])).toPrecision(6) + m[3].toUpperCase()).sort().join()
   // 1 % und 5 % sind die üblichen Dickschichtwerte, die niemand hinschreibt: Nur wo eine Seite schweigt, gelten sie als dasselbe
   const q = asksOf(a), z = asksOf(b), fine = (t?: number) => t === 1 || t === 5 ? undefined : t, tol = q.pct === undefined || z.pct === undefined ? fine(q.pct) === fine(z.pct) : q.pct === z.pct
   return extra(a) === extra(b) && q.diel === z.diel && q.amps === z.amps && q.special === z.special && tol

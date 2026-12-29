@@ -1,7 +1,7 @@
 // Einstellungen im Benutzerprofil (settings.json): Bibliotheksordner, Freerouting, DigiKey-Zugang, Adresse eigener Modelle …
 // Mehrere Stellen ändern dieselbe Datei (Hauptprozess, /ext). Darum immer über updateSettings: lesen, ändern und tauschen
 // in einem Zug, ohne dass im selben Programm etwas dazwischenkommt. Nur für Node/Electron.
-import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { homeDir } from './heim'
@@ -43,10 +43,17 @@ export function readSwitch(file: string): boolean | undefined {
   return v
 }
 
+/** Steht am gemeinsamen Ort etwas Neueres als in dieser Datei? */
+export const outdated = (file: string): boolean => statSync(file).mtimeMs <= statSync(switchFile(file)).mtimeMs
+
 /** Einstellungen ändern. Alles, was change nicht anfasst, bleibt stehen; eine unlesbare Datei wird vorher beiseitegelegt. */
 export function updateSettings(file: string, change: (s: Settings) => void): Settings {
   let s: Settings = {}
-  try { s = parseSettings(file) } catch (e) {
+  try {
+    s = parseSettings(file)
+    // Ein überholtes „aus“ nicht mitschleppen: Neu gespeichert sähe es aus wie gerade eingestellt
+    if (s.offline) try { if (readSwitch(file) === false && outdated(file)) delete s.offline } catch { /* unklar: bleibt aus */ }
+  } catch (e) {
     const code = (e as NodeJS.ErrnoException).code
     // Gesperrt oder nicht erreichbar heißt nicht kaputt: Überschrieben wären alle Einstellungen weg
     if (code && code !== 'ENOENT') throw e

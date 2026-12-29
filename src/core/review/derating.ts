@@ -364,20 +364,26 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
     return clamp({ u, how: `Source an ${c.name(s)} (${show(vs, 'V')}), Gate wird ${path.ref ? `über ${path.ref} ` : ''}nach Masse gezogen${rgs && path.r ? `, Teiler ${show(rgs, 'Ω')} / ${show(path.r, 'Ω')}` : ''}` })
   }
   if (ch === 'N' && vs === 0) {
-    const from = [g, ...res.map(x => x.to)].flatMap(n => n && n !== s && c.v(n) === undefined ? c.on(n).filter(q => c.isIC(q.f)).map(q => q.f) : [])
+    const near = [g, ...res.map(x => x.to)].filter(n => n && n !== s && c.v(n) === undefined), open = (f: Footprint) => OPEN_OUT.exec(f.value + ' ' + mpnOf(f.props))
+    // Komparator mit offenem Kollektor: Er treibt nur an seinen Ausgängen. Hängt er mit einem Eingang am Gate, misst er bloß
+    const pulls = (n: number) => c.on(n).filter(q => { const m = c.isIC(q.f) && open(q.f); return m && (/39/.test(m[0]) ? /^(?:1|2|13|14)$/ : /^[17]$/).test(q.pad.num) }).map(q => q.f)
+    const outs = near.filter(n => pulls(n).length), push = (n: number) => c.on(n).some(q => c.isIC(q.f) && !open(q.f))
+    const from = [...new Set(near.flatMap(n => c.on(n).filter(q => c.isIC(q.f) && (!open(q.f) || pulls(n).includes(q.f))).map(q => q.f)))]
     if (!from.length) return undefined
     const rails = [...new Set(from.flatMap(u => c.nets(u)).map(n => c.v(n) ?? zenerRail(c, n)?.v).filter((x): x is number => x !== undefined && x > 0))]
     // Eine negative Versorgung am Treiber zieht das Gate unter die Source: Dann sagt die positive Schiene allein nichts
     if (from.some(u => c.nets(u).some(n => (c.v(n) ?? 0) < 0))) return undefined
-    // Komparator mit offenem Kollektor: Er zieht nur nach Masse, High kommt allein von den Widerständen, am Gate oder vor dem Gatewiderstand
-    if (from.some(u => OPEN_OUT.test(u.value + ' ' + mpnOf(u.props)))) {
-      const out = res.filter(x => x.to !== s && c.v(x.to) === undefined && c.on(x.to).some(q => c.isIC(q.f)))
-      if (out.length > 1 || from.length > 1 || res.some(x => !x.r || !out.includes(x) && !c.gnd(x.to) && c.v(x.to) === undefined)) return undefined
-      const o = out[0], more = o ? c.on(o.to).filter(q => prefix(q.f) === 'R' && q.f !== o.f).map(q => ({ f: q.f, r: ohmOf(q.f), to: c.far(q.f, o.to)[0] })) : []; if (more.some(x => !x.r || !c.gnd(x.to) && c.v(x.to) === undefined)) return undefined
-      const at = (l: typeof res) => l.reduce((a, x) => ({ g: a.g + 1 / x.r!, i: a.i + (c.gnd(x.to) ? 0 : c.v(x.to)!) / x.r! }), { g: 0, i: 0 }), G = at(res.filter(x => x !== o)), O = at(more), ups = [...res.filter(x => x !== o), ...more].filter(x => (c.v(x.to) ?? 0) > 0); if (!ups.length) return undefined
+    if (outs.length && ![g, ...outs].some(push)) {
+      // Er zieht nur nach Masse, High kommt allein von den Widerständen, am Gate oder vor dem Gatewiderstand
+      const all = (n: number, but?: Footprint) => c.on(n).filter(q => prefix(q.f) === 'R' && q.f !== but).map(q => ({ f: q.f, r: ohmOf(q.f), to: c.far(q.f, n)[0] }))
+      const o = outs.includes(g) ? undefined : res.find(x => outs.includes(x.to)), atG = res.filter(x => x !== o), atO = o ? all(o.to, o.f) : [], side = [...atG, ...atO]
+      const ups = [...side, ...outs.filter(n => n !== g && n !== o?.to).flatMap(n => all(n))].filter(x => (c.v(x.to) ?? 0) > 0); if (!ups.length) return undefined
+      // Unbekannte Netze (Rückführung zum Eingang, Messung) zählen mit der höchsten Schiene: lieber zu hoch als übersehen
+      const top = Math.max(...ups.map(x => c.v(x.to)!), ...rails), at = (l: typeof res) => l.reduce((a, x) => ({ g: a.g + 1 / x.r!, i: a.i + (c.gnd(x.to) ? 0 : c.v(x.to) ?? top) / x.r! }), { g: 0, i: 0 }), G = at(atG), O = at(atO)
       // Ersatzquelle vor dem Gatewiderstand: Sie wirkt über ihren eigenen Widerstand und den Gatewiderstand
-      const k = o && O.g ? 1 / (1 / O.g + o.r!) : 0, u = (G.i + (k ? k * O.i / O.g : 0)) / (G.g + k); if (!Number.isFinite(u)) return undefined
-      return clamp({ u, how: `${from[0].ref} hat einen offenen Ausgang; Gate über ${ups.map(x => x.f.ref).join(', ')} hochgezogen, im Teiler ${show(u, 'V')}` })
+      const k = o && O.g ? 1 / (1 / O.g + (o.r ?? 0)) : 0, u = (G.i + (k ? k * O.i / O.g : 0)) / (G.g + k), sure = outs.length === 1 && [...side, ...(o ? [o] : [])].every(x => x.r) && Number.isFinite(u)
+      const ref = pulls(outs[0])[0].ref, by = ups.map(x => x.f.ref).join(', ')
+      return clamp(sure ? { u, how: `${ref} hat einen offenen Ausgang; Gate über ${by} hochgezogen, im Teiler ${show(u, 'V')}` } : { u: top, how: `${ref} hat einen offenen Ausgang; Gate über ${by} hochgezogen, höchstens ${show(top, 'V')}` })
     }
     // Mehrere Versorgungen am Treiber: Es ist nicht zu erkennen, welche das Gate speist
     if (!rails.length || rails.length > 1 && Math.max(...rails) > 1.2 * Math.min(...rails)) return undefined

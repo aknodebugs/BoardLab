@@ -25,6 +25,7 @@ for (const [ref, value, lib, code] of [['D1', 'rot', 'LED_SMD:LED_0603_1608Metri
 for (const [ref, a, b, want] of [['R1', '15k', '15 kΩ', true], ['R1', '1k', '1k 1%', true], ['R1', '15k', '33k', false], ['C1', '1µF/25V', '1µF/50V', false], ['D1', 'rot', 'red', true], ['D1', 'rot', 'grün', false], ['SW1', 'RESET', 'Start', true], ['U1', 'AP63200WU', 'AP63205WU', false]] as const)
   ok(sameMeaning(ref, a, b) === want, `${ref}: „${a}" und „${b}" ${want ? 'sind dasselbe Teil' : 'sind verschiedene Teile'}`)
 ok(!sameOrder('C1', '1n 100MV', '1n 100mV') && sameOrder('C1', '1n 2kV', '1n 2KV') && !sameOrder('C1', '1n 1kV', '1n 1V'), 'Spannung: MV ist nicht mV, kV und KV sind gleich')
+ok(sameMeaning('U1', 'AMS1117-3.3', 'AMS1117-3.3V') && sameOrder('U1', 'LDO 3.3V', 'LDO 3,3'), 'Ausgangsspannung mit und ohne V ist dasselbe Teil')
 ok(!otherKind('L1', '0R', 'R1', '0') && !otherKind('C1', '0R', 'R1', '0R') && otherKind('R1', '10k', 'C1', '100n'), '0-Ω-Brücke auf einem Spulen- oder Kondensatorplatz ist kein Widerspruch')
 // Zusätze und Gehäuse, die ein anderes Teil verlangen (zweite Gegenprüfung)
 const SMA = 'Diode_SMD:D_SMA', S223 = 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', LED = 'LED_SMD:LED_0603_1608Metric'

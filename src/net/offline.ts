@@ -1,9 +1,8 @@
 // Schalter „Online-Abfragen ausschalten": Danach geht von BoardLab selbst nichts mehr ins Internet. Geprüft wird direkt vor jedem Zugriff und
 // jedes Mal aus der Einstellungsdatei, denn mehrere Programme teilen sie sich (Fenster, KI-Werkzeuge). Nur für Node/Electron.
 import { AsyncLocalStorage } from 'node:async_hooks'
-import { statSync } from 'node:fs'
 import { replaceFile } from './heim'
-import { defaultSettingsFile, parseSettings, readSwitch, switchFile, updateSettings } from './settings'
+import { defaultSettingsFile, outdated, parseSettings, readSwitch, switchFile, updateSettings } from './settings'
 
 export const OFFLINE_TEXT = 'Online-Abfragen sind in BoardLab ausgeschaltet'
 export class OfflineError extends Error { readonly status = 403; constructor(what = '') { super(OFFLINE_TEXT + (what ? `. ${what}` : '')) } }
@@ -15,7 +14,7 @@ export function isOffline(file: string): boolean {
   if (both) return true
   if (both === false) {
     // Dort steht „an". Aus ist es trotzdem, wenn ein älteres BoardLab danach nur seine eigene Datei umgestellt hat
-    try { return parseSettings(file).offline === true && statSync(file).mtimeMs > statSync(switchFile(file)).mtimeMs } catch { return false }
+    try { return parseSettings(file).offline === true && !outdated(file) } catch { return false }
   }
   try { const v = parseSettings(file).offline === true; last.set(file, v); return v } catch (e) {
     if ((e as NodeJS.ErrnoException).code === 'ENOENT') return last.get(file) ?? false
@@ -31,9 +30,17 @@ export function setOffline(file: string, off: boolean): void {
   if (!off) mark()
   last.set(file, off)
 }
-/** Beim Start: den bisherigen Stand an den gemeinsamen Ort schreiben, falls dort noch nichts steht */
+/** Beim Start: den bisherigen Stand an den gemeinsamen Ort schreiben, falls dort noch nichts steht oder ein älteres BoardLab inzwischen ausgeschaltet hat */
 export function shareSwitch(file: string): void {
-  try { const both = switchFile(file); if (both && readSwitch(file) === undefined) replaceFile(both, JSON.stringify({ offline: isOffline(file) })) } catch (e) { console.error('Online-Schalter:', e) }
+  try {
+    const both = switchFile(file); if (!both) return
+    const there = readSwitch(file)
+    if (there === undefined) {
+      // Nur gerade gesperrt heißt nicht ausgeschaltet: Dann beim nächsten Start
+      try { parseSettings(file) } catch (e) { const code = (e as NodeJS.ErrnoException).code; if (code && code !== 'ENOENT') return }
+      replaceFile(both, JSON.stringify({ offline: isOffline(file) }))
+    } else if (!there && isOffline(file)) replaceFile(both, JSON.stringify({ offline: true }))
+  } catch (e) { console.error('Online-Schalter:', e) }
 }
 
 const scope = new AsyncLocalStorage<string>()
