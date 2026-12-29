@@ -9,12 +9,13 @@ import './quelleView.css'
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 
+const brief = (l: string[]) => l.slice(0, 2).join('; ').replace(/ in EasyEDA\b/g, ' dort') + (l.length > 2 ? ` und ${l.length - 2} weitere` : '')
 export function SourceStrip({ run, onHelp, onError, onOther }: { run: SourceRun; onHelp(): void; onError(t: string): void; /** andere Platine desselben Projekts wählen */ onOther?(): void }) {
   const s = run.src; if (!s) return null
   const c = s.round, p = s.program, act = (f: () => Promise<unknown>) => () => void f().catch(e => onError(errText(e)))
-  const note = s.trouble ? s.trouble : s.waits ? `In ${p} liegt ein neuer Stand. Hier hast du selbst etwas geändert (${plural(run.own, 'Punkt', 'Punkte')}); das ersetzt er, Strg+Z holt es zurück.`
+  const note = s.trouble ? s.trouble : s.waits ? `In ${p} liegt ein neuer Stand. Hier hast du selbst etwas geändert (${brief(run.own)}); das ersetzt er, Strg+Z holt es zurück.`
     : s.unsaved ? `In ${p} ist etwas noch nicht gespeichert. Dort Strg+S drücken, dann prüft BoardLab den neuen Stand.`
-    : run.own ? `${plural(run.own, 'eigene Änderung', 'eigene Änderungen')} am Layout nur hier in BoardLab. Nach ${p} kommt das nicht, bitte dort ändern.` : ''
+    : run.own.length ? `Nur hier in BoardLab geändert: ${brief(run.own)}. Nach ${p} kommt das nicht, bitte dort ändern.` : ''
   return <div className={'claudestrip srcstrip' + (note ? ' held' : '')} role="status" data-help="easyeda-hand">
     <i aria-hidden="true" />
     <b title={s.path}>{p}{c ? ` · Runde ${c.n}` : ''} · gelesen {nowText(s.at)}</b>

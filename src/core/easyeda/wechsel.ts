@@ -165,7 +165,7 @@ const same = (a: unknown, b: unknown): boolean => {
   const x = a as Record<string, unknown>, y = b as Record<string, unknown>; return [...new Set([...Object.keys(x), ...Object.keys(y)])].every(k => same(x[k], y[k]))
 }
 /** Was BoardLab von selbst ergänzt oder nachrechnet (Füllung, Hüllmaß, gefundene 3D-Modelle, Hinweise), ist keine Änderung des Nutzers */
-const AUTO = new Set<string>([...OWN, 'rules', 'warnings', 'name', 'edited', 'bbox', 'zones', 'nets', 'models3d', 'stepData', 'refinish']), AUTO_PART = new Set(['found', 'drawn', 'body'])
+const AUTO = new Set<string>([...OWN, 'rules', 'warnings', 'name', 'edited', 'bbox', 'zones', 'nets', 'models3d', 'stepData', 'refinish']), AUTO_PART = new Set(['models', 'found', 'drawn', 'body'])
 const LABEL: Record<string, string> = { schematic: 'Schaltplan', footprints: 'Bezeichner, Pads oder Sperre an Bauteilen', graphics: 'Zeichnung oder Bestückungsdruck', texts: 'Texte', sketches: 'Skizzen', params: 'Parameter', logos: 'Logos', look: 'Aussehen' }
 /** Alles, was beim Nachladen verloren ginge: auch das, was allChanges nicht vergleicht (Schaltplan, Lage der Bezeichner, Padmaße …). shown: Stand, wie er zuletzt geladen wurde */
 export function ownChanges(now: Board, shown: Board): string[] {
@@ -176,7 +176,7 @@ export function ownChanges(now: Board, shown: Board): string[] {
     if (AUTO.has(k) || a[k] === b[k]) continue
     if (k === 'footprints' ? now.footprints.length === shown.footprints.length && now.footprints.every((f, i) => f === shown.footprints[i] || same(part(f), part(shown.footprints[i]))) : same(a[k], b[k])) continue
     // Lage, Kupfer und Netze nennt allChanges genauer
-    if (LABEL[k] ? k !== 'footprints' || !out.length : !out.length) out.push(`${LABEL[k] ?? 'Platine'} geändert`)
+    if (LABEL[k] ? k !== 'footprints' || !out.length : !out.length) out.push(LABEL[k] ?? 'Angaben zur Platine')
   }
   return out
 }

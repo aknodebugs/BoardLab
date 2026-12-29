@@ -43,7 +43,7 @@ const main = async () => {
       // Was beim Nachladen verloren ginge, zählt als eigene Änderung, auch wenn der Abgleich mit EasyEDA es nicht kennt
       const f0 = board.footprints[i], one = (f: object): Board => ({ ...board, footprints: board.footprints.map((f1, k) => k === i ? { ...f1, ...f } as typeof f1 : f1) })
       const sch = { ...board, schematic: { symbols: [], wires: [] } as unknown as Board['schematic'] }
-      ok(ownChanges(sch, board).join() === 'Schaltplan geändert' && ownChanges(one({ locked: true }), board).length === 1 && ownChanges(one({ pads: f0.pads.map(p => ({ ...p, size: { x: p.size.x + 0.1, y: p.size.y } })) }), board).length > 0, 'Schaltplan, Sperre und Padmaße')
+      ok(ownChanges(sch, board).join() === 'Schaltplan' && ownChanges(one({ locked: true }), board).length === 1 && ownChanges(one({ pads: f0.pads.map(p => ({ ...p, size: { x: p.size.x + 0.1, y: p.size.y } })) }), board).length > 0, 'Schaltplan, Sperre und Padmaße')
       ok(!ownChanges(board, board).length && !ownChanges({ ...board, footprints: board.footprints.map(f => ({ ...f, pads: f.pads.map(p => ({ ...p })) })), waivers: [] }, board).length && !ownChanges(one({ found: { path: 'x' } }), board).length, 'Kopie, Freigaben und gefundene 3D-Modelle zählen nicht')
       ok(shrunk(board, { ...board, footprints: [] }) === 'Bauteile' && shrunk(board, { ...board, tracks: [] }) === 'Leiterbahnen' && shrunk(board, { ...board, tracks: board.tracks.slice(5) }) === '' && shrunk({ ...board, tracks: [] }, board) === '', 'leerer oder abgeschnittener Stand fällt auf')
     }

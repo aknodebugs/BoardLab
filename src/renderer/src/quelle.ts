@@ -8,6 +8,7 @@ import type { ChecksInput } from './checksData'
 import { errText } from './asyncGuard'
 import { runHeavy } from './heavyJob'
 import { readAside } from './importJob'
+import { sameState } from './quiet'
 import { easyApi, sourceApi, type OpenedFile } from './platform'
 
 export const isEasy = (path: string) => /\.eprj3$/i.test(path)
@@ -31,7 +32,7 @@ export interface Source {
 }
 interface Use { board: Board | null; preview: boolean; doc: () => number; /** gerade nicht nachladen (Dialog offen, KI arbeitet) */ hold: () => boolean; take(from: Board, next: Board): void; /** Angaben für die Prüfung, sobald sie zu diesem Stand gehören */ checks(b: Board): Promise<ChecksInput>; notify(t: string, k?: 'ok' | 'info', ms?: number): void; /** Note für den gezeigten Stand; null = noch nicht gerechnet */ score: number | null }
 
-const HISTORY = 60
+const HISTORY = 60, NONE: string[] = []
 const nowText = (n: number) => new Date(n).toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })
 export { nowText }
 /** 3D-Modelle, die hier gesucht oder gewählt wurden, gehören zum Bauteil und bleiben */
@@ -83,7 +84,7 @@ export function useSource(u: Use) {
       if (!got) { patch({ trouble: `Die Datei ist gerade nicht erreichbar. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return true }
       const f = { ...got.file, ...(r.src.board !== undefined ? { board: r.src.board } : {}) } as OpenedFile, x = await readAside(f); if (!mine()) return true
       if (!('board' in x)) { patch({ stamp: got.stamp, trouble: 'In der Datei liegen jetzt mehrere Platinen. Bitte neu öffnen und eine auswählen.' }); return false }
-      const cur = now.current.board!, s = ref.current!.src, own = ownChanges(cur, s.shown).length > 0
+      const cur = now.current.board!, s = ref.current!.src, own = !sameState(cur, s.shown) && ownChanges(cur, s.shown).length > 0
       if (!sameBoard(s.base, x.board)) { patch({ stamp: got.stamp, trouble: 'In der Datei steht jetzt eine andere Platine. Bitte neu öffnen.' }); return false }
       if (cutOff(x.board) && !cutOff(s.base)) { patch({ trouble: `Die Datei ist unvollständig, vermutlich wird sie gerade geschrieben. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return false }
       const lost = shrunk(s.base, x.board); if (lost && ask) { patch({ trouble: `Im neuen Stand fehlen die meisten ${lost}. Ist das so gewollt, auf „Neu laden“ klicken. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return false }
@@ -114,10 +115,10 @@ export function useSource(u: Use) {
     return () => { on = false; window.removeEventListener('focus', go); window.clearInterval(t) }
   }, [live, src?.path]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  const own = useMemo(() => live && src && u.board !== src.shown ? ownChanges(u.board!, src.shown).length : 0, [live, src?.shown, u.board]) // eslint-disable-line react-hooks/exhaustive-deps
+  const own = useMemo(() => live && src && !sameState(u.board, src.shown) ? ownChanges(u.board!, src.shown) : NONE, [live, src?.shown, u.board]) // eslint-disable-line react-hooks/exhaustive-deps
   // Note der Runde, sobald das Urteil für genau diesen Stand da ist
   useEffect(() => {
-    if (!live || own || u.score === null || !src?.round) return
+    if (!live || own.length || u.score === null || !src?.round) return
     const value = u.score, t = window.setTimeout(() => keepScore(value), 1500); return () => window.clearTimeout(t)
   }, [u.score, u.board, src?.round, own]) // eslint-disable-line react-hooks/exhaustive-deps
   const keepScore = (value: number) => {
