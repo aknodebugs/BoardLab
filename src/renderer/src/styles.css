@@ -733,11 +733,10 @@ table.nets tr.palrow td, table.nets tr.more td { background: var(--field); color
 /* ---------- Assistent (Chat über das Claude-Abo) ---------- */
 .assist { flex: 1; min-height: 0; min-width: 0; display: flex; flex-direction: column; background: var(--panel); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; }
 .assist.wide { position: fixed; left: var(--gap); top: var(--top); bottom: var(--gap); width: min(460px, 92vw); z-index: 30; box-shadow: 0 24px 70px #000b; border-color: var(--line-strong); }
-.ahead { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; padding: 8px 8px 6px 12px; flex: none; }
+.ahead { display: flex; align-items: center; gap: 7px; padding: 8px 8px 6px 12px; flex: none; }
 .ahead b { font-size: 12.5px; }
-/* Passt nicht alles in eine Zeile (schmale Leiste), rutschen die Knöpfe gemeinsam in die zweite, statt abgeschnitten zu werden */
-.ahead .atools { display: flex; align-items: center; gap: 7px; margin-left: auto; flex: none; }
-.ahead .adot, .ahead .amode { flex: none; }
+.ahead .atools { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.ahead .adot { flex: none; }
 .adot { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
 .adot.ok { background: var(--ok); box-shadow: 0 0 0 3px #4ad38a22; }
 .amsgs { flex: 1; min-height: 0; overflow-y: auto; padding: 4px 10px 8px; display: flex; flex-direction: column; gap: 8px; }
@@ -752,8 +751,21 @@ table.nets tr.palrow td, table.nets tr.more td { background: var(--field); color
 .anote b { color: var(--text); display: block; margin-bottom: 3px; }
 .anote.err { background: var(--error-bg); border-color: var(--error-line); }
 .anote + .anote { margin-top: 8px; }
-/* Umschalter Claude / Lokal im Kopf des Assistenten */
-.amode { display: inline-flex; margin-left: 8px; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
+/* Noch nicht bereit: ein nächster Schritt direkt unter dem Kopf */
+.asetup { flex: 0 1 auto; min-height: 0; overflow-y: auto; padding: 2px 12px 8px; font-size: 12px; line-height: 1.45; color: var(--dim); }
+.asetup > b { display: block; color: var(--text); font-size: 12.5px; }
+.asetup.err > b { color: var(--error); }
+.asetup p { margin: 3px 0 0; overflow-wrap: anywhere; }
+.asetup button.wide { margin: 6px 0 4px; }
+.asetup .link, .asetup a { font-size: 12px; padding: 0; text-align: left; text-decoration: none; }
+.asetup .link:hover, .asetup a:hover { text-decoration: underline; }
+.alinks { display: flex; flex-wrap: wrap; gap: 2px 12px; margin-top: 4px; }
+.asetup .alinks button.link { color: var(--dim); margin: 0; }
+.asetup .alinks button.link:hover { color: var(--text); }
+/* Gesperrt heißt grau, nicht blass orange */
+.assist button.primary:disabled { background: var(--panel2); border-color: var(--line); color: var(--dim); box-shadow: none; opacity: 1; }
+/* Umschalter Claude / Lokal neben der Modellauswahl */
+.amode { display: inline-flex; flex: none; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
 .amode button { border: 0; background: transparent; padding: 2px 9px; font-size: 11.5px; color: var(--dim); border-radius: 6px; }
 .amode button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
 .amode button.on { background: var(--panel2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
@@ -811,14 +823,17 @@ table.nets tr.palrow td, table.nets tr.more td { background: var(--field); color
 .ainput { flex: none; padding: 8px; border-top: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; background: var(--panel2); }
 .ainput textarea, .wish textarea { width: 100%; resize: none; font: inherit; color: var(--text); background: var(--field); border: 1px solid var(--line); border-radius: 9px; padding: 7px 9px; outline: none; line-height: 1.4; }
 .ainput textarea:focus, .wish textarea:focus { border-color: var(--accent); }
-.arow { display: flex; align-items: center; gap: 6px; }
-.arow select { font-size: 11.5px; padding: 3px 4px; flex: 0 1 auto; min-width: 0; max-width: 190px; color: var(--dim); }
-.arow .atag { flex: none; margin-left: 0; }
-.arow button { padding: 5px 12px; }
+.arow { display: flex; align-items: flex-end; gap: 6px; }
+.arow button { flex: none; padding: 6px 12px; }
+.awho { display: flex; align-items: center; gap: 6px; }
+.awho select { font-size: 11.5px; padding: 3px 4px; flex: 1 1 0; min-width: 0; max-width: 220px; color: var(--dim); }
+.awho .atag { flex: none; margin-left: 0; }
+.assist:not(.wide) .awho .atag { display: none; }
 .wish { display: flex; gap: 8px; align-items: stretch; margin-top: 16px; }
 .wish textarea { flex: 1; font-size: 13px; }
 /* Eingabefelder wachsen mit dem Text (und dem Platzhalter) statt zu scrollen; erst sehr lange Texte scrollen */
 .ainput textarea, .wish textarea { field-sizing: content; min-height: 2.6em; max-height: 40vh; overflow-y: auto; }
+.arow textarea { flex: 1; min-width: 0; min-height: 0; }
 .wish button { flex: none; align-self: stretch; }
 
 /* ---------- Feinschliff: Karten, ruhigere Abschnitte ---------- */
@@ -1458,6 +1473,9 @@ aside .check input { margin-top: 2px; flex: none; }
   header button.xopt { display: none; }
 }
 
+/* Bis hier passt im Assistenten der nächste Schritt, aber nicht die Erklärung dazu (steht im Tooltip) */
+@media (max-height: 1000px) { .assist:not(.wide) .asetup.err .amore { display: none; } }
+@media (max-height: 930px) { .assist:not(.wide) .asetup:not(.solo) .amore { display: none; } }
 /* Niedrige Fenster (z. B. 1280 × 720): Schrittleiste wird kompakter, damit alle neun Schritte ohne Scrollen sichtbar bleiben */
 @media (max-height: 820px) {
   .stlegend { display: none; }
@@ -1465,6 +1483,11 @@ aside .check input { margin-top: 2px; flex: none; }
   .step { padding-top: 4px; padding-bottom: 4px; }
   .grp { padding-top: 6px; min-height: 24px; }
   .assistwrap { flex-basis: 170px; }
+  .asetup { padding-bottom: 3px; line-height: 1.4; }
+  .asetup button.wide { margin: 4px 0 2px; padding: 5px 12px; }
+  .assist:not(.wide) .asetup:not(.solo) p { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .alinks { margin-top: 2px; }
+  .assist:not(.wide) .aentwurf span { display: none; }
 }
 /* Wärme: Messung gegen Rechnung */
 details.measure .mform { display: flex; flex-direction: column; gap: 2px; margin: 6px 0; }

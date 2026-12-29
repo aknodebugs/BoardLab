@@ -121,12 +121,12 @@ Der Assistent sitzt links unter der Schrittleiste. Du schreibst, was du brauchst
 ![Der Assistent, angemeldet und bereit](img/assistant.jpg)
 *Der Assistent, angemeldet und bereit*
 
-**1** Kopfzeile: grüner Punkt = mit dem Abo angemeldet; „Neu" beginnt ein neues Gespräch, der Pfeil macht das Fenster groß · **2** Vorschläge zum Anklicken · **3** Eingabe: Enter sendet, Umschalt+Enter macht eine neue Zeile · **4** Welches Claude-Modell arbeitet · **5** Senden – während der Arbeit steht hier „Anhalten" · **6** Die Änderungen erscheinen hier, während Claude arbeitet
+**1** Kopfzeile: grüner Punkt = mit dem Abo angemeldet; „Neu" beginnt ein neues Gespräch, der Pfeil macht das Fenster groß · **2** Vorschläge zum Anklicken · **3** Eingabe: Enter sendet, Umschalt+Enter macht eine neue Zeile · **4** Wer antwortet: Claude oder eine lokale KI, daneben das Modell · **5** Senden – während der Arbeit steht hier „Anhalten" · **6** Die Änderungen erscheinen hier, während Claude arbeitet
 
 #### Einmal einrichten
 
 1. Die **Claude-Desktop-App** oder **Claude Code** muss installiert sein. BoardLab findet das Programm von selbst.
-2. Im Assistenten auf **Mit Claude-Abo anmelden** klicken. Es öffnet sich ein Fenster, das dich im Browser mit deinem Claude-Konto anmeldet.
+2. Im Assistenten auf **Mit Claude-Abo anmelden** klicken. Bis dahin steht dort statt des Eingabefelds nur dieser eine Schritt. Es öffnet sich ein Fenster, das dich im Browser mit deinem Claude-Konto anmeldet.
 3. Nach der Anmeldung wird der Punkt neben „Assistent" grün. Das bleibt so, auch nach einem Neustart.
 
 #### Was kostet das?
@@ -154,7 +154,7 @@ Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**
 
 > ⚠️ **Achtung:** Der Assistent nimmt dir Arbeit ab, nicht die Verantwortung: Pinbelegung, Bauteilwerte und Footprints vor der Bestellung mit dem Datenblatt abgleichen und **Prüfung** sowie **Regelprüfung** ansehen.
 
-> 💡 **Tipp:** Ohne Internet oder ohne Abo: oben im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").
+> 💡 **Tipp:** Ohne Internet oder ohne Abo: unten im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").
 
 > 💡 **Tipp:** Wer lieber im Claude-Fenster schreibt, verbindet BoardLab mit einem Klick (siehe „KI verbinden“). Claude arbeitet dann ebenfalls hier im Fenster.
 
@@ -258,7 +258,7 @@ Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](
 
 *Der Assistent läuft auf Wunsch ganz auf deinem Rechner – im Flugzeug, ohne Anmeldung, ohne Kosten. BoardLab prüft die Grafikkarte, schlägt ein passendes Modell vor und richtet alles mit einem Klick ein.*
 
-Oben im Assistenten schaltest du zwischen **Claude** (über dein Abo, braucht Internet) und **Lokal** um. Lokal rechnet ein freies Sprachmodell auf deiner Grafikkarte; Projekte und Gespräche verlassen den Rechner nicht. Die Werkzeuge sind dieselben, jede Änderung bleibt ein Rückgängig-Schritt.
+Unten im Assistenten schaltest du zwischen **Claude** (über dein Abo, braucht Internet) und **Lokal** um. Lokal rechnet ein freies Sprachmodell auf deiner Grafikkarte; Projekte und Gespräche verlassen den Rechner nicht. Die Werkzeuge sind dieselben, jede Änderung bleibt ein Rückgängig-Schritt.
 
 ![Einrichten: Rechner prüfen, Modell wählen, installieren](img/assistant-local.jpg)
 *Einrichten: Rechner prüfen, Modell wählen, installieren*
@@ -277,7 +277,7 @@ Für die Einrichtung braucht es einmal Internet (das Modell ist 2,5 bis 14 GB gr
 ![Ein Auftrag an das lokale Modell](img/assistant-local-chat.jpg)
 *Ein Auftrag an das lokale Modell*
 
-**1** „Lokal" ist gewählt · **2** Werkzeugaufrufe wie bei Claude – grün heißt erledigt · **3** Gewähltes Modell; „offline" zeigt, dass nichts ins Internet geht
+**1** „Lokal" ist gewählt · **2** Werkzeugaufrufe wie bei Claude – grün heißt erledigt · **3** Gewähltes Modell. Es rechnet auf deinem Rechner, nichts geht ins Internet
 
 #### Welches Modell?
 

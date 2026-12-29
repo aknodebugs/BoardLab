@@ -47,7 +47,7 @@ try {
   console.log('Umschalten und einrichten')
   const click = (sel: string, text: string) => js<boolean>(`const b = [...document.querySelectorAll(${JSON.stringify(sel)})].find(x => x.textContent.trim().startsWith(${JSON.stringify(text)})); if (b) b.click(); await new Promise(r => setTimeout(r, 500)); return !!b`)
   // frischer Benutzerordner: Lokal ist noch nicht gewählt → Umschalter
-  ok(await click('.assist .amode button', 'Lokal'), 'Umschalter „Lokal" im Kopf des Assistenten')
+  ok(await click('.assist .amode button', 'Lokal'), 'Umschalter „Lokal" unten im Assistenten')
   ok(await js<boolean>(`return document.querySelector('.assist .amode button.on')?.textContent === 'Lokal'`), 'Lokal ist aktiv')
   // Einrichtungsdialog über die Modellauswahl („Weiteres Modell einrichten …") öffnen
   await js(`const s = document.querySelector('.assist select'); Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, '+'); s.dispatchEvent(new Event('change', { bubbles: true })); return 1`)

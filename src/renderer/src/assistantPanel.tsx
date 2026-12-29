@@ -192,7 +192,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
   const check = useCallback(async () => { if (!chatApi) return null; try { const s = await chatApi.status(); setStatus(s); setStatusErr(''); return s } catch (e) { setStatusErr(errText(e)); return null } }, [])
   const [statusErr, setStatusErr] = useState('')
   useEffect(() => { void check(); return () => window.clearInterval(poll.current) }, [check])
-  useEffect(() => { const el = list.current; if (el) el.scrollTop = el.scrollHeight }, [msgs, busy])
+  useEffect(() => { const el = list.current; if (el) el.scrollTop = msgs.length ? el.scrollHeight : 0 }, [msgs, busy])
 
   // Ereignisse aus dem laufenden Gespräch
   useEffect(() => chatApi?.onEvent((ev: ChatEvent) => {
@@ -273,15 +273,32 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
   }
   const fresh = () => { cut(); setMsgs([]); setOffer(null) }
 
+  // Solange nichts gesendet werden kann: genau ein nächster Schritt, immer ohne Rollen zu sehen. Erklärungen stehen nur da, wo Platz ist (.amore), sonst im Tooltip
+  const step = (title: string, more: string, main?: ReactNode, o: { sub?: ReactNode; err?: boolean; text?: ReactNode } = {}) => <div className={'asetup' + (o.err ? ' err' : '') + (main ? '' : ' solo')} title={[typeof o.text === 'string' ? o.text : '', more].filter(Boolean).join(' ') || undefined} role={o.err ? 'alert' : 'status'}>
+    <b>{title}</b>{o.text && <p>{o.text}</p>}{more && <p className="amore">{more}</p>}{main}{o.sub}
+    {text.trim() && <p>Dein Text ist gemerkt und steht danach im Eingabefeld.</p>}
+    {chatApi && <div className="alinks">
+      {mode === 'claude' && status && <button className="link" onClick={() => { setMode('local'); if (!locals.length) setSetupOpen(true) }} title={locals.length ? `Auf Lokal umschalten: ${locals.length} Modelle gefunden, ohne Internet und ohne Kosten` : 'Eine KI auf diesem Rechner einrichten, ohne Internet und ohne Kosten'}>Lokale KI …</button>}
+      {onConnect && <button className="link" data-help="claude-connect" onClick={onConnect} title="Lieber direkt in Claude oder Antigravity schreiben">KI verbinden (MCP) …</button>}
+    </div>}
+  </div>
+  const again = (t: string) => <button className="link" onClick={() => void check()}>{t}</button>, signIn = <button className="primary wide" onClick={login}>Mit Claude-Abo anmelden</button>
+  const card = !chatApi ? step('Nur in der installierten App', 'Der Assistent spricht mit Claude über dein Claude-Abo, ohne API-Schlüssel und ohne Abrechnung je Aufruf, oder mit einer lokalen KI auf deinem Rechner. Er arbeitet direkt an deinem offenen Projekt.')
+    : statusErr ? step('Stand des Assistenten nicht lesbar', '', <button className="primary wide" onClick={() => void check()}>Erneut prüfen</button>, { err: true, text: statusErr })
+    : ready ? null
+    : !status ? step(mode === 'local' ? 'Lokale KI wird gesucht …' : 'Anmeldung wird geprüft …', '')
+    : mode === 'local' ? (!locals.length ? step('Lokale KI einrichten', 'BoardLab schlägt ein passendes Modell vor und richtet es ein. Danach geht es auch ohne Internet.', <button className="primary wide" onClick={() => setSetupOpen(true)}>Rechner prüfen und einrichten …</button>, { sub: again('Läuft Ollama schon? Erneut suchen') })
+      : !isLocal(localModel) ? step('Modell wird gewählt …', '')
+      : step('Modell nicht erreichbar', `${localName(localModel)} ist nicht da: Server aus oder Modell gelöscht. Unten ein anderes wählen.`, <button className="primary wide" onClick={() => setSetupOpen(true)}>Lokale KI einrichten …</button>, { sub: again('Erneut suchen') }))
+    : !status.found ? step('Claude Code fehlt', 'Es steckt in der Claude-Desktop-App (Reiter „Code“) oder lässt sich einzeln installieren.', <button className="primary wide" onClick={() => void check()}>Erneut prüfen</button>, { sub: <a href="https://claude.com/product/claude-code" target="_blank" rel="noreferrer">Claude Code installieren</a> })
+    : !status.loggedIn ? step('Einmal anmelden', 'Im Browser mit deinem Claude-Konto, ohne API-Schlüssel. Danach geht es hier von selbst weiter.', signIn, { sub: again('Schon angemeldet? Erneut prüfen') })
+    : step('Gesperrt: Abrechnung je Aufruf', `Angemeldet über „${status.method}“. In Claude Code abmelden, dann mit dem Abo anmelden.`, signIn, { err: true, text: 'Mit dem Abo entstehen keine Kosten.' })
+
   return (
     <section className={big ? 'assist wide' : 'assist'} data-help="assistant">
       <div className="ahead">
         <b>Assistent</b>
         <span className={ready ? 'adot ok' : 'adot'} title={ready ? (localPick ? `Lokales Modell ${localPick.name} über ${localPick.srv} – läuft offline auf diesem Rechner` : `Angemeldet mit dem Claude-Abo${status?.plan ? ` (${status.plan})` : ''} – kein API-Schlüssel`) : 'Noch nicht bereit'} />
-        {chatApi && <div className="amode" role="tablist" title="Wer antwortet">
-          <button role="tab" className={mode === 'claude' ? 'on' : ''} onClick={() => setMode('claude')} title="Claude über dein Abo (Programm Claude Code) – braucht Internet, am stärksten">Claude</button>
-          <button role="tab" className={mode === 'local' ? 'on' : ''} onClick={() => { setMode('local'); void check() }} title="Modell auf diesem Rechner – offline, ohne Kosten">Lokal</button>
-        </div>}
         <div className="atools">
         {chatApi?.entwurfStart && <button className="mini aicon" onClick={() => setEntwurfOpen(true)} title="Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten – der Assistent fragt nach, baut, bewertet und verbessert selbst" aria-label="Entwerfen">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 6h3v4h3M8 6V4.5M11 10v1.5" /><circle cx="5" cy="6" r=".9" fill="currentColor" /><circle cx="11" cy="10" r=".9" fill="currentColor" /></svg>
@@ -307,35 +324,12 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
         <i style={{ width: `${Math.round(tuneRun.done / Math.max(1, tuneRun.total) * 100)}%` }} />
       </button>}
 
+      {card}
       <div className="amsgs" ref={list}>
-        {onConnect && !msgs.length && <div className="hint" data-help="claude-connect">Lieber direkt in Claude oder Antigravity schreiben? <button className="link" style={{ padding: 0 }} onClick={onConnect}>KI verbinden (MCP) …</button></div>}
-        {!chatApi && <div className="anote">Der Assistent läuft in der installierten BoardLab-Anwendung. Er spricht mit Claude über dein Claude-Abo (Programm „Claude Code") – ohne API-Schlüssel und ohne Abrechnung je Aufruf – oder mit einer lokalen KI auf deinem Rechner, und arbeitet direkt an deinem offenen Projekt.</div>}
-        {statusErr && <div className="anote err"><b>Stand des Assistenten nicht lesbar.</b> {statusErr}<button className="wide" onClick={() => void check()}>Erneut prüfen</button></div>}
-        {chatApi && status && mode === 'claude' && !claudeReady && <div className="anote">
-          <b>Ohne Internet arbeiten?</b> Mit einer lokalen KI läuft der Assistent komplett auf diesem Rechner – ohne Anmeldung, ohne Kosten.
-          <button className="wide" onClick={() => { setMode('local'); if (!locals.length) setSetupOpen(true) }}>{locals.length ? `Auf Lokal umschalten (${locals.length} Modelle gefunden)` : 'Lokale KI einrichten …'}</button>
-        </div>}
-        {chatApi && status && mode === 'claude' && !status.found && <div className="anote">
-          <b>Claude Code fehlt.</b> Der Assistent nutzt dein Claude-Abo über das Programm „Claude Code". Es steckt in der Claude-Desktop-App (Reiter „Code") oder lässt sich einzeln installieren: <a href="https://claude.com/product/claude-code" target="_blank" rel="noreferrer">claude.com/product/claude-code</a>
-          <button className="wide" onClick={() => void check()}>Erneut prüfen</button>
-        </div>}
-        {chatApi && status?.found && mode === 'claude' && !status.loggedIn && <div className="anote">
-          <b>Einmal anmelden.</b> Es öffnet sich ein Fenster, das dich im Browser mit deinem Claude-Konto anmeldet (Abo, kein API-Schlüssel). Danach geht es hier von selbst weiter.
-          <button className="primary wide" onClick={login}>Mit Claude-Abo anmelden</button>
-          <button className="link" onClick={() => void check()}>Schon angemeldet? Erneut prüfen</button>
-        </div>}
-        {chatApi && status?.found && mode === 'claude' && status.loggedIn && !status.subscription && <div className="anote err">
-          <b>Anmeldung über API (Abrechnung je Aufruf).</b> Claude Code ist mit „{status.method}" angemeldet. BoardLab startet so kein Gespräch, damit keine Kosten entstehen. In Claude Code abmelden und mit dem Abo neu anmelden.
-          <button className="wide" onClick={login}>Mit Claude-Abo anmelden</button>
-        </div>}
-        {chatApi && status && mode === 'local' && !locals.length && <div className="anote">
-          <b>Lokale KI einrichten</b> BoardLab prüft deinen Rechner, schlägt ein passendes Modell vor und richtet alles mit einem Klick ein (Ollama und Modell). Danach geht der Assistent auch offline.
-          <button className="primary wide" onClick={() => setSetupOpen(true)}>Rechner prüfen und einrichten …</button>
-          <button className="link" onClick={() => void check()}>Ollama oder LM Studio läuft schon? Erneut suchen</button>
-        </div>}
-        {chatApi && status && mode === 'local' && locals.length > 0 && isLocal(localModel) && !localPick && <div className="anote">
-          <b>Modell nicht erreichbar.</b> {localName(localModel)} ist gerade nicht da – Server aus oder Modell gelöscht. Unten ein anderes wählen oder neu einrichten.
-          <button className="wide" onClick={() => setSetupOpen(true)}>Lokale KI einrichten …</button>
+        {ready && !msgs.length && <div className="aideas">
+          {chatApi?.entwurfStart && <button className="aentwurf" onClick={() => setEntwurfOpen(true)}><b>Neue Platine entwerfen …</b><span>vom Wunsch bis zu den Fertigungsdaten, mit Rückfragen und Selbstbewertung</span></button>}
+          {IDEAS.map(t => <button key={t} onClick={() => void send(t)}>{t}</button>)}
+          <div className="hint">Jede Änderung erscheint sofort und lässt sich mit Strg+Z zurücknehmen.</div>
         </div>}
         {localPick && !msgs.length && <div className="hint">Lokales Modell <b>{localPick.name}</b>: läuft offline auf diesem Rechner, ohne Kosten. Lokale Modelle sind langsamer und ungenauer als Claude – kurze, klare Aufträge funktionieren am besten.{localPick.tools === false ? ' Achtung: Dieses Modell kann keine Werkzeuge aufrufen, also nichts am Projekt ändern oder prüfen.' : ''}
           {localPick.tools !== false && <div className="alearn">
@@ -344,11 +338,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
             {(() => { const l = learnedOf(wissen?.learned, localModel); return <button onClick={() => setWissenOpen(true)} title="Elektronik, Bauteile, Layout, Fertigung – Wissen nachschlagen und anlernen">
               <b>Fachwissen</b><span>{l ? `${l.ok} von ${l.total} Prüffragen sitzen` : 'Elektronik, Layout, Fertigung'}</span><i className={l ? (l.outdated ? 'new' : 'ok') : ''}>{l ? (l.outdated ? 'neu nach Update' : 'angelernt') : 'anlernen …'}</i></button> })()}
           </div>}</div>}
-        {ready && !msgs.length && <div className="aideas">
-          <div className="hint">Schreib, was du brauchst. Jede Änderung erscheint sofort und lässt sich mit Strg+Z zurücknehmen.</div>
-          {chatApi?.entwurfStart && <button className="aentwurf" onClick={() => setEntwurfOpen(true)}><b>Neue Platine entwerfen …</b><span>vom Wunsch bis zu den Fertigungsdaten, mit Rückfragen und Selbstbewertung</span></button>}
-          {IDEAS.map(t => <button key={t} onClick={() => void send(t)}>{t}</button>)}
-        </div>}
+        {ready && onConnect && !msgs.length && <div className="hint" data-help="claude-connect">Lieber direkt in Claude oder Antigravity schreiben? <button className="link" style={{ padding: 0 }} onClick={onConnect}>KI verbinden (MCP) …</button></div>}
         {msgs.filter(m => !(m.login && status?.found && !status.loggedIn)).map((m, i) => <div key={i} className={`amsg ${m.role}${m.error ? ' err' : ''}`}>
           {m.parts.map((p, j) => p.k === 'ask'
             ? <AskCard key={j} p={p} onAnswer={a => { chatApi?.answer(p.id, a).catch(e => setMsgs(ms => [...ms, { role: 'note', error: true, parts: [{ k: 'text', text: 'Die Antwort kam nicht an: ' + errText(e) }] }])); setMsgs(ms => ms.map(x => x === m ? { ...x, parts: x.parts.map(q => q === p ? { ...p, answer: a } : q) } : x)) }} />
@@ -372,12 +362,19 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
         {busy && <div className="abusy"><span /><span /><span />arbeitet …</div>}
       </div>
 
-      <div className="ainput">
-        <textarea value={text} rows={big ? 3 : 2} disabled={!ready} placeholder={ready ? 'Was soll gebaut oder geprüft werden?' : chatApi ? (mode === 'local' ? 'Erst lokale KI einrichten …' : 'Erst anmelden – oder auf Lokal umschalten …') : 'Nur in der installierten App'}
-          onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(text) } }} />
-        <div className="arow">
+      {chatApi && <div className="ainput">
+        {(ready || busy) && <div className="arow">
+          <textarea value={text} rows={big ? 3 : 1} placeholder={busy ? 'Nachricht …' : 'Auftrag oder Frage …'} aria-label="Auftrag oder Frage"
+            onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(text) } }} />
+          {busy ? <button onClick={() => void chatApi?.stop()}>Anhalten</button> : <button className="primary" disabled={!text.trim()} onClick={() => void send(text)}>Senden</button>}
+        </div>}
+        <div className="awho">
+          <div className="amode" role="tablist" title="Wer antwortet">
+            <button role="tab" className={mode === 'claude' ? 'on' : ''} onClick={() => setMode('claude')} title="Claude über dein Abo (Programm Claude Code) – braucht Internet, am stärksten">Claude</button>
+            <button role="tab" className={mode === 'local' ? 'on' : ''} onClick={() => { setMode('local'); void check() }} title="Modell auf diesem Rechner – offline, ohne Kosten">Lokal</button>
+          </div>
           {mode === 'claude'
-            ? <select value={claudeModel} title="Welches Claude-Modell arbeitet (zählt zu deinem Abo)" onChange={e => setModel(e.target.value)}>{MODELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
+            ? <select value={claudeModel} title="Welches Claude-Modell arbeitet (zählt zu deinem Abo)" onChange={e => setModel(e.target.value)}>{MODELS.map(([v, l]) => <option key={v} value={v}>{l.replace(/^Claude (?:· )?/, '')}</option>)}</select>
             : <select value={localModel} title="Lokales Modell (läuft offline auf diesem Rechner)" onFocus={() => void check()} onChange={e => { if (e.target.value === '+') setSetupOpen(true); else if (e.target.value === '#tune') setTuneOpen(localModel); else setModel(e.target.value) }}>
               {!localPick && <option value={localModel}>{localModel ? localName(localModel) + ' · nicht erreichbar' : 'kein Modell'}</option>}
               {(status?.local ?? []).filter(s => s.models.length).map(s => <optgroup key={s.id} label={s.name}>
@@ -387,10 +384,8 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
               <option value="+">Weiteres Modell einrichten …</option>
             </select>}
           {localPick && <span className="atag" title="Läuft auf diesem Rechner, ohne Internet und ohne Kosten">offline</span>}
-          <span className="grow" />
-          {busy ? <button onClick={() => void chatApi?.stop()}>Anhalten</button> : <button className="primary" disabled={!ready || !text.trim()} onClick={() => void send(text)}>Senden</button>}
         </div>
-      </div>
+      </div>}
       {entwurfOpen && <EntwurfDialog choice={entwurfChoice} wish={entwurfText} onClose={built => { setEntwurfOpen(false); setEntwurfText(''); if (built) onBuilt?.() }} />}
       {wissenOpen && <WissenDialog choice={localPick ? localModel : ''} onClose={() => { setWissenOpen(false); chatApi?.wissenState().then(setWissen).catch(() => {}) }} />}
       {tuneOpen && <TuneDialog choice={tuneOpen} onClose={() => { setTuneOpen(''); chatApi?.tuneState().then(s => setTuned(s.saved)).catch(() => {}) }} />}

@@ -150,7 +150,7 @@ const SHOTS = {
   'assistant': `
     await loadDemo(); await tab('Layout'); await sleep(1200);
     const a = document.querySelector('nav.rail .assist');
-    return { 1: box([a.querySelector('.ahead')]), 2: box([a.querySelector('.aideas')]), 3: box([a.querySelector('.ainput textarea')]), 4: box([a.querySelector('.arow select')]), 5: box([a.querySelector('.arow button')]), 6: q('.layoutstage canvas') }`,
+    return { 1: box([a.querySelector('.ahead')]), 2: box([a.querySelector('.aideas')]), 3: box([a.querySelector('.ainput textarea')]), 4: box([a.querySelector('.awho')]), 5: box([a.querySelector('.arow button')]), 6: q('.layoutstage canvas') }`,
   'layout-editor': `
     await loadDemo(); await tab('Layout'); await sleep(3000);
     return { 1: q('.layoutview .le-panel'), 2: q('.layoutview .le-top'), 3: q('.layoutview .le-tools'), 4: q('.layoutview .le-status'), 5: q('.layoutview .le-side') }`,
@@ -335,13 +335,13 @@ const SHOTS = {
     return { 1: box([...all('.dlg.upd > h2'), all('.dlg.upd > .hint')[0]]), 2: q('.ulog.notes') }`,
   'assistant-local': `
     await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200);
-    setVal(document.querySelector('.assist .arow select'), [...document.querySelectorAll('.assist .arow select option')].find(o => /einrichten/i.test(o.textContent)).value); await until(() => document.querySelector('.lsrecs')); await sleep(400);
+    setVal(document.querySelector('.assist .awho select'), [...document.querySelectorAll('.assist .awho select option')].find(o => /einrichten/i.test(o.textContent)).value); await until(() => document.querySelector('.lsrecs')); await sleep(400);
     return { 1: q('.lshw'), 2: q('.lsrecs'), 3: box([btn('Schließen', '.dlg')?.parentElement.querySelector('.primary')]), 4: q('.assist .amode') }`,
   'assistant-local-chat': `
     await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist button[title^="Groß über"]').click(); await sleep(600);
     const ta = document.querySelector('.assist .ainput textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Gib dem Netz GND die Farbe #3b82f6 und sag mir dann in einem Satz, wie viele Pads GND hat.'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
     await click('Senden', '.assist', 1500);
-    return { 1: q('.assist .amode'), 2: q('.assist .tcall'), 3: q('.assist .arow') }`,
+    return { 1: q('.assist .amode'), 2: q('.assist .tcall'), 3: q('.assist .awho select') }`,
   'assistant-wissen-chat': `
     await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist button[title^="Groß über"]').click(); await sleep(600);
     const ta = document.querySelector('.assist .ainput textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Soll ich für 12 V auf 3,3 V bei 300 mA einen LDO oder einen Schaltregler nehmen?'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);

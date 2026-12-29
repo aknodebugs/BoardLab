@@ -90,6 +90,19 @@ console.log('Umbruch')
   ok(!/#e7eaf0/.test(src('renderer/src/layerDialog.tsx')), 'Lagennamen nehmen die Schriftfarbe des Designs')
 }
 
+console.log('Assistent in der Schrittleiste')
+{
+  const a = src('renderer/src/assistantPanel.tsx'), css = src('renderer/src/styles.css'), jsx = a.slice(a.indexOf("<section className={big ? 'assist wide'"))
+  const head = jsx.slice(jsx.indexOf('className="ahead"'), jsx.indexOf('className="amsgs"'))
+  ok(!/^\.ahead \{[^}]*flex-wrap: wrap/m.test(css) && !head.includes('className="amode"') && jsx.indexOf('className="amode"') > jsx.indexOf('className="ainput"'), 'Kopf in einer Zeile, der Umschalter steht unten')
+  ok(jsx.indexOf('{card}') > 0 && jsx.indexOf('{card}') < jsx.indexOf('className="amsgs"') && !/Erst anmelden|Ohne Internet arbeiten/.test(a), 'Der nächste Schritt steht vor der Unterhaltung')
+  ok(/\{\(ready \|\| busy\) && <div className="arow">\s*<textarea/.test(jsx) && /busy \? <button.{0,40}chatApi\?\.stop\(\)/.test(jsx), 'Eingabefeld nur, wenn gesendet werden kann; Anhalten bleibt')
+  const card = a.slice(a.indexOf('const step = '), a.indexOf("<section className={big ? 'assist wide'"))
+  ok(['login', 'setSetupOpen(true)', "setMode('local')", 'onConnect', 'claude.com/product/claude-code', 'status.method', 'statusErr'].every(t => card.includes(t)), 'Anmelden, lokale KI, MCP, Installation und Fehlertext sind weiter erreichbar')
+  ok(/Dein Text ist gemerkt/.test(card), 'Ein schon getippter Auftrag gilt nicht als verloren')
+  ok(/\.assist button\.primary:disabled \{[^}]*var\(--panel2\)/.test(css), 'Gesperrtes Senden ist grau')
+}
+
 console.log('Große Platinen im Hintergrund')
 {
   const { isBig } = await import('../src/renderer/src/heavyJob'), { HEAVY } = await import('../src/renderer/src/heavyRun'), { importKicadPcb } = await import('../src/core/kicad/importPcb'), { demoKicadPcb } = await import('../src/core/demo')

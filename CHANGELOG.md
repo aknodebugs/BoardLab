@@ -3,6 +3,15 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.18.1
+
+### Verbessert
+- **Assistent in der Schrittleiste:** Der nächste Schritt, zum Beispiel „Mit Claude-Abo anmelden", steht jetzt immer ohne Rollen da, auch in niedrigen Fenstern. Das Eingabefeld erscheint, sobald du etwas senden kannst. Schon getippter Text bleibt erhalten.
+- Der Kopf passt in eine Zeile. Claude und Lokal wählst du unten neben dem Modell. Gesperrtes „Senden" ist grau.
+
+### Behoben
+- Bei leerem Gespräch beginnt die Liste der Vorschläge oben.
+
 ## 0.18.0
 
 ### Neu
