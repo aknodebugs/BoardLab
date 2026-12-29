@@ -92,23 +92,35 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
   // Gatetreiber an 12 V mit Ableitwiderstand nach Masse und Messwiderstand in der Source: Der Controller an 3,3 V hängt nur an GND mit und zählt nicht
   const drv = build(['+12V', 'GND', 'G', 'S', 'OUT', '+3V3', 'PWM'], [['Q1', 'AO3400', { 1: 'G', 2: 'S', 3: 'OUT' }, { lib: SOT }], ['R1', '10k', { 1: 'G', 2: 'GND' }], ['R2', '10m', { 1: 'S', 2: 'GND' }], ['U1', 'TC4427', { 6: '+12V', 3: 'GND', 7: 'G', 2: 'PWM' }], ['U2', 'STM32G030', { 1: '+3V3', 2: 'GND', 3: 'PWM' }]])
   ok(near(is(drv, 'derate-vgs', 'warn', 'AO3400 (±12 V) am 12-V-Gatetreiber')?.value, 12), 'Gate-Spannung = Versorgung des Treibers')
-  const cmp = (rdn?: string) => build(['+12V', 'GND', 'G', 'OUT', 'IN', 'REF'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['R1', '10k', { 1: '+12V', 2: 'G' }], ...(rdn ? [['R2', rdn, { 1: 'G', 2: 'GND' }] as PartDef] : []), ['U1', 'LM393', { 1: 'G', 2: 'IN', 3: 'REF', 4: 'GND', 8: '+12V' }]])
+  const NC = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [i + 1, ''])), NC8 = NC(8)
+  const cmp = (rdn?: string) => build(['+12V', 'GND', 'G', 'OUT', 'IN', 'REF'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['R1', '10k', { 1: '+12V', 2: 'G' }], ...(rdn ? [['R2', rdn, { 1: 'G', 2: 'GND' }] as PartDef] : []), ['U1', 'LM393', { ...NC8, 1: 'G', 2: 'IN', 3: 'REF', 4: 'GND', 8: '+12V' }]])
   ok(near(is(cmp('10k'), 'derate-vgs', 'ok', 'LM393 mit offenem Ausgang, Teiler 10k/10k')?.value, 6), 'Gate-Spannung aus dem Teiler: 6 V, nicht die Versorgung')
   ok(near(is(cmp(), 'derate-vgs', 'warn', 'LM393 nur mit Pull-up')?.value, 12), 'ohne Teiler liegt die volle Schiene am Gate')
   // Gatewiderstand zwischen Komparator und Gate: Er gehört nicht in den Teiler. 10k hoch, 10k nach Masse am Ausgang, 100 Ω davor
-  const ser = (u: string, more: PartDef[], nets: string[] = []) => build(['+12V', 'GND', 'G', 'OUT', 'IN', 'REF', 'K', ...nets], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['R3', '100', { 1: 'K', 2: 'G' }], ...more, ['U1', u, { 1: 'K', 2: 'IN', 3: 'REF', 4: nets.includes('-12V') ? '-12V' : 'GND', 8: '+12V' }]])
+  const ser = (u: string, more: PartDef[], nets: string[] = []) => build(['+12V', 'GND', 'G', 'OUT', 'IN', 'REF', 'K', ...nets], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['R3', '100', { 1: 'K', 2: 'G' }], ...more, ['U1', u, { ...NC8, 1: 'K', 2: 'IN', 3: 'REF', 4: nets.includes('-12V') ? '-12V' : 'GND', 8: '+12V' }]])
   const up: PartDef = ['R1', '10k', { 1: '+12V', 2: 'K' }], down: PartDef = ['R2', '10k', { 1: 'K', 2: 'GND' }]
   ok(near(is(ser('LM393', [up, down]), 'derate-vgs', 'ok', 'Teiler vor dem Gatewiderstand')?.value, 6), 'mit Gatewiderstand: weiter 6 V')
   ok(near(is(ser('LM393', [up, ['R2', '10k', { 1: 'G', 2: 'GND' }]]), 'derate-vgs', 'ok', 'Teiler hinter dem Gatewiderstand')?.value, 12 * 10 / 20.1, 0.02), 'Ableitwiderstand am Gate: 5,97 V')
   const vgs = (b: Board) => deratingChecks(b).filter(x => x.rule === 'derate-vgs')
   ok(vgs(ser('LM393', [])).every(x => x.state !== 'ok'), 'offener Ausgang ohne Pull-up: nicht geprüft, nicht in Ordnung'); ok(vgs(ser('LM393', [up, down], ['-12V'])).every(x => x.state !== 'ok'), 'negative Versorgung am Treiber: nicht in Ordnung')
   // Rückführung zum Eingang, zwei verbundene Ausgänge: Die Schiene darf dabei nicht unter den Tisch fallen
-  const cmpr = (pads: Record<string, string>, more: PartDef[], rail: string) => build([rail, 'GND', 'G', 'OUT', 'IN', 'REF', 'K'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ...more, ['U1', 'LM393', { ...pads, 4: 'GND', 8: rail }]])
+  const cmpr = (pads: Record<string, string>, more: PartDef[], rail: string) => build([rail, 'GND', 'G', 'OUT', 'IN', 'REF', 'K'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ...more, ['U1', 'LM393', { ...NC8, ...pads, 4: 'GND', 8: rail }]])
   for (const [n, k, extra] of [['ohne', 'G', []], ['mit', 'K', [['R3', '100', { 1: 'K', 2: 'G' }] as PartDef]]] as [string, string, PartDef[]][]) {
     const hyst = vgs(cmpr({ 1: k, 2: 'REF', 3: 'IN' }, [['R1', '10k', { 1: '+24V', 2: k }], ['R4', '1M', { 1: k, 2: 'IN' }], ...extra], '+24V'))[0], win = vgs(cmpr({ 1: k, 7: k, 2: 'REF', 3: 'IN' }, [['R1', '10k', { 1: '+24V', 2: k }], ...extra], '+24V'))[0]
     ok(hyst?.state === 'error' && near(hyst.value, 24), `Hysterese ${n} Gatewiderstand: 24 V an ±12 V ist ein Fehler`); ok(win?.state === 'error' && near(win.value, 24), `Fensterkomparator ${n} Gatewiderstand: ebenso`)
   }
   ok(near(vgs(ser('LM3930', [up, down]))[0]?.value, 12), 'LM3930 ist kein LM393: volle Schiene')
+  // Jeder Ausgang und Eingang einzeln, 24 V über den Pull-up: Am Ausgang ein Fehler, am Eingang keine Aussage über den Treiber
+  const pin = (u: string, n: number, p: string, vcc: string, gnd: string, lib = '') => vgs(build(['+24V', 'GND', 'G', 'OUT'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['R1', '10k', { 1: '+24V', 2: 'G' }], ['U1', u, { ...NC(n), [gnd]: 'GND', [vcc]: '+24V', [p]: 'G' }, { lib }]]))[0]?.state
+  for (const [u, n, outs, vcc, gnd] of [['LM393DR', 8, '1 7', '8', '4'], ['LM193', 8, '1 7', '8', '4'], ['LM293', 8, '1 7', '8', '4'], ['LM2903AVQDRQ1', 8, '1 7', '8', '4'], ['LM339', 14, '1 2 13 14', '3', '12'], ['LM139', 14, '1 2 13 14', '3', '12'], ['LM239', 14, '1 2 13 14', '3', '12'], ['LM2901', 14, '1 2 13 14', '3', '12'], ['LM339BRTER', 16, '13 14 15 16', '1', '12']] as const) {
+    const o = outs.split(' '), rest = Array.from({ length: n }, (_, i) => String(i + 1)).filter(p => p !== vcc && p !== gnd && !o.includes(p)), at = (p: string) => pin(u, n, p, vcc, gnd)
+    ok(o.every(p => at(p) === 'error') && rest.every(p => at(p) !== 'error' && at(p) !== 'ok'), `${u} mit ${n} Anschlüssen: Ausgänge ${outs}, Eingänge treiben nicht`)
+  }
+  ok(pin('LM393', 8, '7', '8', '4', 'Package_TO_SOT_THT:TO-99-8') === 'unknown' && pin('LM339', 20, '1', '3', '12') === 'unknown', 'anderes Gehäuse: Belegung unbekannt, nicht geprüft')
+  // Negative Schiene am Gate: 100k an +5 V, 1k an −24 V ergibt −23,7 V
+  const neg = (u: PartDef, extra: PartDef[] = []) => vgs(build(['+5V', '-24V', 'GND', 'G', 'OUT', 'X'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['R1', '100k', { 1: '+5V', 2: 'G' }], ['R2', '1k', { 1: 'G', 2: '-24V' }], ...extra, u]))[0]
+  const n1 = neg(['U1', 'LM393', { ...NC8, 1: 'G', 4: 'GND', 8: '+5V' }]); ok(n1?.state === 'error' && near(n1.value, 24 - 29 / 101), `negative Schiene über einen Widerstand am Gate: ${n1?.value?.toFixed(1)} V an ±12 V ist ein Fehler`)
+  ok(neg(['U1', 'LM393', { ...NC8, 1: 'G', 4: 'GND', 8: '+5V' }], [['R3', '10k', { 1: 'G', 2: 'X' }]])?.state === 'unknown' && neg(['U1', 'STM32G030', { 1: '+5V', 2: 'GND', 3: 'G' }])?.state === 'unknown', 'mit unbekanntem Netz oder anderem Treiber: nicht geprüft')
   // P-Kanal-Schalter an 24 V: Gate über R2 und NPN nach Masse, R1 = 100k Gate–Source
   const high = (v: string, mpn: string, r2: string, zen?: string) => build([v, 'OUT', 'GND', 'G', 'K', 'B'], [['Q1', mpn, { 1: 'G', 2: v, 3: 'OUT' }, { lib: SOT }], ['R1', '100k', { 1: v, 2: 'G' }], ['R2', r2, { 1: 'G', 2: 'K' }], ['Q2', 'MMBT3904', { 1: 'B', 2: 'GND', 3: 'K' }, { lib: SOT }], ...(zen ? [['D1', zen, { 1: v, 2: 'G' }] as PartDef] : [])])
   const g = is(high('+24V', 'AO3401', '1k'), 'derate-vgs', 'error', 'AO3401 (±12 V) an 24 V, Gate voll nach Masse', 'Q1')

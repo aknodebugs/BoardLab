@@ -192,10 +192,13 @@ export function sameMeaning(ref: string, a: string, b: string): boolean {
 const RCL: Record<string, (t: string) => number | undefined> = { R: partOhm, C: parseFarad, L: parseHenry }
 /** Zwei lesbare Werte an R, C oder L, die nicht dieselbe Zahl sind */
 export function otherValue(ref: string, a: string, b: string): boolean { const f = RCL[pre(ref)], x = f?.(a), y = f?.(b); return x !== undefined && y !== undefined && !near(x, y) }
-/** Dieselbe Nummer an verschiedenen Arten (Widerstand und Kondensator). Die 0-Ω-Brücke auf einem Spulenplatz liest sich auf beiden Seiten gleich und zählt nicht. */
+/** Ausdrücklich ein Widerstandswert: 0, 0R, 10k, 4R7, 100 Ω. Eine nackte Zahl oder „10u“ ist keiner */
+const ohmText = (t: string) => /^\s*(?:0+(?:[.,]0+)?(?![\d.,])\s*(?:(?:R|Ω|Ω|Ohm)(?![A-Za-z]))?(?![A-Za-zµμ])|\d+(?:[.,]\d+)?\s*(?:(?:R|K|k|M|Meg)\d*|[kKMm]?\s*(?:Ω|Ω|Ohm))(?![A-Za-z]))/.test(t) ? partOhm(t) : undefined
+/** Dieselbe Nummer an verschiedenen Arten (Widerstand und Kondensator). Ein Widerstand auf einem Spulen- oder Kondensatorplatz (0-Ω-Brücke) ist auf beiden Seiten dasselbe Teil und zählt nicht. */
 export function otherKind(refA: string, a: string, refB: string, b: string): boolean {
   const f = RCL[pre(refA)], g = RCL[pre(refB)]
-  return !!f && !!g && f !== g && ![f, g, partOhm].some(h => { const x = h(a), y = h(b); return x !== undefined && y !== undefined && near(x, y) })
+  if (!f || !g || f === g) return false
+  const x = ohmText(a), y = ohmText(b); return x === undefined || y === undefined || !near(x, y)
 }
 /** Nichts als Wert, Toleranz, Spannung, Strom, Leistung und Dielektrikum. Freier Text („10k linear", „10k nur Rev B") kann ein anderes Teil meinen und zählt im Wortlaut. */
 const plainValue = (t: string) => !/[\p{L}\p{N}?!]/u.test(t.replace(/^\s*[\d.,]+\s*(?:meg|[pnuµμmkMGR])?\s*\d*\s*(?:Ω|Ω|Ohm|F|H|R)?(?![A-Za-z])/i, '').replace(/\d+(?:[.,]\d+)?\s*(?:%|k?V|m?A|m?W)(?![A-Za-z])|\d+\/\d+\s*W(?![A-Za-z])|C[0O]G|NP[0O]|X[5-8][RSTU]|Y5V|Z5U/gi, ''))
