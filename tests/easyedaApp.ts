@@ -6,7 +6,8 @@ import { join } from 'node:path'
 import { boardDiff, diffCount, diffText } from '../src/core/easyeda/bild'
 import { skewNets, unswapLayers } from '../src/core/easyeda/kupfer'
 import { boardPoints } from '../src/core/easyeda/punkte'
-import { allChanges, carryOver, compareRounds, cutOff, ownChanges, shrunk } from '../src/core/easyeda/wechsel'
+import { allChanges, carryOver, compareRounds, cutOff, ownChanges, sameFile, shrunk } from '../src/core/easyeda/wechsel'
+import { rulesOf } from '../src/core/rules'
 import { moveFootprint } from '../src/core/edit/edit'
 import type { Board } from '../src/core/model'
 import { importBoard } from '../src/core/importBoard'
@@ -46,6 +47,15 @@ const main = async () => {
       ok(ownChanges(sch, board).join() === 'Schaltplan' && ownChanges(one({ locked: true }), board).length === 1 && ownChanges(one({ pads: f0.pads.map(p => ({ ...p, size: { x: p.size.x + 0.1, y: p.size.y } })) }), board).length > 0, 'Schaltplan, Sperre und Padmaße')
       ok(!ownChanges(board, board).length && !ownChanges({ ...board, footprints: board.footprints.map(f => ({ ...f, pads: f.pads.map(p => ({ ...p })) })), waivers: [] }, board).length && !ownChanges(one({ found: { path: 'x' } }), board).length, 'Kopie, Freigaben und gefundene 3D-Modelle zählen nicht')
       ok(shrunk(board, { ...board, footprints: [] }) === 'Bauteile' && shrunk(board, { ...board, tracks: [] }) === 'Leiterbahnen' && shrunk(board, { ...board, tracks: board.tracks.slice(5) }) === '' && shrunk({ ...board, tracks: [] }, board) === '', 'leerer oder abgeschnittener Stand fällt auf')
+    }
+    {
+      // Nur Regeln, Padmaße oder Schaltplan geändert: ein neuer Stand, auch wenn Lage und Kupfer gleich sind
+      const copy = structuredClone(board), pads = { ...copy, footprints: copy.footprints.map((f, k) => k ? f : { ...f, pads: f.pads.map(p => ({ ...p, size: { x: p.size.x * 2, y: p.size.y } })) }) }
+      ok(sameFile(board, copy) && !sameFile(board, pads) && !sameFile(board, { ...copy, rules: { ...rulesOf(board), clearance: 0.31 } }) && !sameFile(board, { ...copy, maskExpansion: 0.07 }), 'Regeln, Padmaße und Lötstopp zählen als neuer Stand')
+      // Lagenaufbau und Farbe sind Angaben aus BoardLab: keine Änderung für EasyEDA, und sie bleiben beim Nachladen
+      const thick = Object.fromEntries(board.copperLayers.map(l => [l, 0.07])), set: Board = { ...board, copperThickness: thick, look: { mask: 'black' } }, next = carryOver(set, copy, board)
+      ok(!ownChanges(set, board).length && next.copperThickness[board.copperLayers[0]] === 0.07 && next.look?.mask === 'black', 'Lagenaufbau und Farbe bleiben')
+      ok(carryOver(board, { ...copy, thickness: 0.8 }, board).thickness === 0.8, 'nicht selbst gewählt: Es gilt die Datei')
     }
     const mine: Board = { ...board, netVolts: { A: { min: 5, nom: 5, max: 5, source: 'nutzer' } }, rules: { ...board.rules, clearance: 0.3 } as Board['rules'] }, next = carryOver(mine, { ...board, rules: { clearance: 0.1 } as Board['rules'] }, board)
     ok(next.netVolts?.A.nom === 5 && next.rules?.clearance === 0.3, 'Spannungen und eigene Regeln überstehen das Nachladen')

@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { Board, Footprint, Vec2 } from '@core/model'
 import { boardDiff, diffCount, type BoardDiff } from '@core/easyeda/bild'
-import { allChanges, carryOver, compareRounds, cutOff, ownChanges, sameBoard, shrunk, toEasy, type Point, type Round } from '@core/easyeda/wechsel'
+import { carryOver, compareRounds, cutOff, ownChanges, sameBoard, sameFile, shrunk, toEasy, type Point, type Round } from '@core/easyeda/wechsel'
 import type { ChecksInput } from './checksData'
 import { errText } from './asyncGuard'
 import { runHeavy } from './heavyJob'
@@ -88,13 +88,14 @@ export function useSource(u: Use) {
       if (!sameBoard(s.base, x.board)) { patch({ stamp: got.stamp, trouble: 'In der Datei steht jetzt eine andere Platine. Bitte neu öffnen.' }); return false }
       if (cutOff(x.board) && !cutOff(s.base)) { patch({ trouble: `Die Datei ist unvollständig, vermutlich wird sie gerade geschrieben. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return false }
       const lost = shrunk(s.base, x.board); if (lost && ask) { patch({ trouble: `Im neuen Stand fehlen die meisten ${lost}. Ist das so gewollt, auf „Neu laden“ klicken. Hier steht der Stand von ${nowText(r.src.at)} Uhr.` }); return false }
-      const same = !allChanges(s.base, x.board).length
+      const same = sameFile(s.base, x.board)
       if (same && !own) { patch({ stamp: got.stamp, at: Date.now(), trouble: '', waits: false, unsaved: false }); return false }
-      if (own && ask) { patch({ waits: !same || s.waits, trouble: '' }); if (same) patch({ stamp: got.stamp }); return false }
+      if (own && ask) { patch({ waits: !same, trouble: '' }); if (same) patch({ stamp: got.stamp }); return false }
       const next = keepModels(cur, carryOver(cur, x.board, s.base)), n: Source = { ...s, stamp: got.stamp, at: Date.now(), base: x.board, shown: next, before: same ? s.before : s.base, waits: false, trouble: '', unsaved: false }
       now.current.take(cur, next); put(n, r.doc); await count(r.doc, n, same); return false
     } catch (e) { const gone = /EBUSY|EPERM|EACCES|ENOENT|ENETUNREACH|erreichbar/i.test(errText(e)); if (mine()) patch({ trouble: `Der neue Stand ließ sich nicht lesen (${errText(e)}). Hier steht der von ${nowText(r.src.at)} Uhr.` }); return gone } finally { running.current = false; setBusy(false) }
   }
+  const untouched = (s: Source) => { const b = now.current.board; return !!b && (sameState(b, s.shown) || !ownChanges(b, s.shown).length) }
   const loadRef = useRef(load); loadRef.current = load
   // Beim Zurückkehren ins Fenster und alle 5 Sekunden nachsehen; Dateiwächter gehen auf Netzlaufwerken nicht
   useEffect(() => {
@@ -106,8 +107,9 @@ export function useSource(u: Use) {
       try {
         const s = await sourceApi!.stamp(r.src.path).catch(() => null); if (!on || ref.current?.doc !== r.doc) return
         if (s === '' || s === null) { const t = `Die Datei ist gerade nicht erreichbar. Hier steht der Stand von ${nowText(r.src.at)} Uhr.`; if (ref.current.src.trouble !== t) patch({ trouble: t }) }
+        // Wartet ein neuer Stand und der Nutzer hat seine Änderung zurückgenommen, geht es von selbst weiter.
         // Eine unlesbare Fassung wird erst wieder versucht, wenn sie sich ändert
-        else if (s !== ref.current.src.stamp && s !== tried) { tried = s; if (await loadRef.current(true)) tried = '' }
+        else if (s !== ref.current.src.stamp && (s !== tried || ref.current.src.waits && untouched(ref.current.src))) { tried = s; if (await loadRef.current(true)) tried = '' }
         else if (s === ref.current.src.stamp && /^Die Datei ist|ließ sich nicht lesen|fehlen die meisten/.test(ref.current.src.trouble)) patch({ trouble: '' })
       } finally { looking = false }
     }

@@ -221,13 +221,17 @@ const s = await state(); return { ...r, tracks: s.tracks, vias: s.vias };`
 
 /** Einzelne Bahnen und Vias entfernen (cut) und zeichnen, sonst bleibt alles stehen. Gesperrtes wird nicht entfernt, sondern genannt. */
 export const DRAW = PCB + String.raw`
-const near = (a, b) => Math.abs(a - b) < 0.4;
+const near = (a, b) => Math.abs(a - b) < 0.4, ends = t => [g(t, 'StartX') + ox, g(t, 'StartY') + oy, g(t, 'EndX') + ox, g(t, 'EndY') + oy];
+const all = await copper(eda.pcb_PrimitiveLine), holes = await eda.pcb_PrimitiveVia.getAll();
+const lines = all.filter(t => A.cut.lines.some(c => g(t, 'Net') === c[0] && g(t, 'Layer') === c[1] && (e => near(e[0], c[2]) && near(e[1], c[3]) && near(e[2], c[4]) && near(e[3], c[5]) || near(e[0], c[4]) && near(e[1], c[5]) && near(e[2], c[2]) && near(e[3], c[3]))(ends(t))));
+const vias = holes.filter(t => A.cut.vias.some(c => g(t, 'Net') === c[0] && near(g(t, 'X') + ox, c[1]) && near(g(t, 'Y') + oy, c[2])));
+// Erst nachsehen, dann anfassen: Gesperrtes bleibt, und zu einer gesperrten Bahn entsteht keine zweite daneben
+const held = [...lines, ...vias].filter(t => why(t));
+if (held.length && A.skip) return { locked: [...new Set(held.map(t => g(t, 'Net')))] };
+if (held.length) throw new Error(held.length + ' der betroffenen Leiterbahnen oder Vias sind in EasyEDA gesperrt oder gehören zu einem Bauteil. Nichts geändert.');
 const r = await asOne(async () => {
-  let cut = 0, made = 0, locked = 0; const ends = t => [g(t, 'StartX') + ox, g(t, 'StartY') + oy, g(t, 'EndX') + ox, g(t, 'EndY') + oy];
-  const all = await copper(eda.pcb_PrimitiveLine), holes = await eda.pcb_PrimitiveVia.getAll(), drop = async (api, l) => { const ids = [...new Set(l.filter(t => why(t) ? (locked++, false) : true).map(t => g(t, 'PrimitiveId')))]; if (ids.length) { await api.delete(ids); cut += ids.length; } };
-  await drop(eda.pcb_PrimitiveLine, all.filter(t => A.cut.lines.some(c => g(t, 'Net') === c[0] && g(t, 'Layer') === c[1] && (e => near(e[0], c[2]) && near(e[1], c[3]) && near(e[2], c[4]) && near(e[3], c[5]) || near(e[0], c[4]) && near(e[1], c[5]) && near(e[2], c[2]) && near(e[3], c[3]))(ends(t)))));
-  await drop(eda.pcb_PrimitiveVia, holes.filter(t => A.cut.vias.some(c => g(t, 'Net') === c[0] && near(g(t, 'X') + ox, c[1]) && near(g(t, 'Y') + oy, c[2]))));
-  if (locked) throw new Error(locked + ' der betroffenen Leiterbahnen oder Vias sind in EasyEDA gesperrt oder gehören zu einem Bauteil. Nichts geändert.');
+  let cut = 0, made = 0; const drop = async (api, l) => { const ids = [...new Set(l.map(t => g(t, 'PrimitiveId')))]; if (ids.length) { await api.delete(ids); cut += ids.length; } };
+  await drop(eda.pcb_PrimitiveLine, lines); await drop(eda.pcb_PrimitiveVia, vias);
   for (const t of A.lines) { if (!(await eda.pcb_PrimitiveLine.create(t[0], t[1], t[2] - ox, t[3] - oy, t[4] - ox, t[5] - oy, t[6], false))) throw new Error('Eine Leiterbahn von ' + t[0] + ' ließ sich nicht anlegen.'); made++; }
   for (const v of A.vias) { if (!(await eda.pcb_PrimitiveVia.create(v[0], v[1] - ox, v[2] - oy, v[4], v[3]))) throw new Error('Ein Via von ' + v[0] + ' ließ sich nicht anlegen.'); made++; }
   return { cut, made }; });

@@ -66,6 +66,8 @@ console.log('Platine: einzelne Bahnen und Vias')
   const p = pcb(), none = { lines: [], vias: [] }, r = await run(DRAW, p.eda, { cut: { lines: [['A', 1, 100, 0, 0, 0, 10]], vias: [['A', 10, 0, 24, 12]] }, lines: [['A', 1, 0, 9, 50, 9, 10]], vias: [['A', 60, 0, 24, 12]] }) as { cut: number; made: number }
   ok(r.cut === 2 && r.made === 2 && p.lines.list.length === 2 && p.vias.list.length === 4 && p.groups.join() === 'auf,fest' && p.saves() === 1, 'die genannte Bahn (auch verkehrt herum) und das Via weg, Neues da, ein Rückgängig-Schritt')
   const q = pcb(); ok(/gesperrt/.test(await fail(run(DRAW, q.eda, { cut: { lines: [['A', 1, 0, 0, 100, 0, 10], ['A', 1, 0, 50, 100, 50, 10]], vias: [] }, lines: [], vias: [] }))) && q.lines.list.length === 2 && q.saves() === 0, 'Gesperrtes: nichts geändert, auch das Freie nicht')
+  const h = pcb(), hr = await run(DRAW, h.eda, { skip: true, cut: { lines: [['A', 1, 0, 0, 100, 0, 10], ['A', 1, 0, 50, 100, 50, 10]], vias: [] }, lines: [['A', 1, 0, 9, 50, 9, 10]], vias: [] }) as { locked?: string[] }
+  ok(hr.locked?.join() === 'A' && h.lines.list.length === 2 && h.saves() === 0, 'mit skip nennt er die Netze mit Gesperrtem und ändert nichts')
   const v = pcb({ failVia: true }); ok(/Via von A/.test(await fail(run(DRAW, v.eda, { cut: none, lines: [['A', 1, 0, 9, 50, 9, 10]], vias: [['A', 60, 0, 24, 12]] }))) && v.lines.list.length === 2 && v.saves() === 0, 'schlägt es mittendrin fehl, ist alles wie vorher')
 }
 
