@@ -46,7 +46,8 @@ try {
   await sleep(st.loggedIn ? 25000 : 7000)
   const chat = await js<string>(`return document.querySelector('.assist .amsgs')?.innerText ?? ''`)
   console.log('  Chatfenster: ' + chat.replace(/\s+/g, ' ').slice(0, 220))
-  ok(st.loggedIn ? chat.length > 0 : /anmelden/i.test(chat), st.loggedIn ? 'Antwort im Chatfenster' : 'nicht angemeldet → Hinweis mit Anmelde-Knopf')
+  const signIn = await js<boolean>(`const b = document.querySelector('.assist .asetup button.primary'), r = b?.getBoundingClientRect(), a = document.querySelector('.assist .asetup')?.getBoundingClientRect(); return !!r && !!a && /anmelden/i.test(b.textContent) && r.top >= a.top && r.bottom <= a.bottom + 1`)
+  ok(st.loggedIn ? chat.length > 0 : signIn, st.loggedIn ? 'Antwort im Chatfenster' : 'nicht angemeldet → Hinweis mit Anmelde-Knopf')
 
   console.log('Live-Werkzeuge (wie Claude Code sie aufruft)')
   const cfgFile = join(data, 'assistant', 'mcp.json')
