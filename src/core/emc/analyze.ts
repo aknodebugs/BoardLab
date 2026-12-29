@@ -326,19 +326,23 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
   }
   // Lagenwechsel: Liegt die neue Bahnlage an einer anderen Fläche, muss auch der Rückstrom hinüber, über ein Via gleichen Netzes oder einen Kondensator
   const returnVias: ReturnVia[] = []; let returnChecked = 0
-  for (const v of board.vias) {
+  // Auch am Durchsteckpad kann eine Bahn die Lage wechseln
+  const joints = [...board.vias.map(v => ({ net: v.net, at: v.at, r: v.d / 2, on: (l: string) => viaOn(v, l, board) })), ...board.footprints.flatMap(f => f.pads.filter(p => p.type === 'thru').map(p => ({ net: p.net, at: p.at, r: Math.max(p.size.x, p.size.y) / 2, on: () => true })))]
+  for (const v of joints) {
     if (!quick.has(v.net) || ref.has(v.net) || mains.has(v.net)) continue
-    const on = new Map<number, { p: Vec2; beside: Set<number> }>()   // Bezugslage → Stelle unter der Bahn, dazu Flächen dicht neben der Bahn auf ihrer eigenen Lage
+    const on = new Map<number, { p: Vec2; beside: Set<number>; own: number }>()   // Bezugslage → Stelle unter der Bahn, dazu Flächen dicht neben der Bahn auf ihrer eigenen Lage
     for (const [ti, l] of probes) {
-      const t = board.tracks[ti]; if (t.net !== v.net || !viaOn(v, t.layer, board)) continue
-      const a = D(t.a, v.at), b = D(t.b, v.at); if (Math.min(a, b) > v.d / 2) continue
-      const q = (a <= b ? l : l.slice().reverse()).find(x => x.full); if (q && !on.has(q.r)) on.set(q.r, { p: q.p, beside: new Set(q.saved ? refZones[layers.indexOf(t.layer)].map(o => o.net) : []) })
+      const t = board.tracks[ti]; if (t.net !== v.net || !v.on(t.layer)) continue
+      const a = D(t.a, v.at), b = D(t.b, v.at); if (Math.min(a, b) > v.r) continue
+      const q = (a <= b ? l : l.slice().reverse()).find(x => x.full); if (q && !on.has(q.r)) on.set(q.r, { p: q.p, beside: new Set(q.saved ? refZones[layers.indexOf(t.layer)].map(o => o.net) : []), own: layers.indexOf(t.layer) })
     }
     const l = [...on]; if (l.length < 2) continue
     returnChecked++
     let worst: ReturnVia | undefined
     for (let i = 1; i < l.length; i++) {
       const [ra, A] = l[i - 1], [rb, B] = l[i], na = netAt(ra, A.p), nb = netAt(rb, B.p); if (na === undefined || nb === undefined) continue
+      // Die neue Bahn liegt in derselben Fläche, die vorher unter oder über ihr war: Der Rückstrom bleibt, wo er ist
+      if (ra === B.own && B.beside.has(na) || rb === A.own && A.beside.has(nb)) continue
       // Netze, die den Rückstrom auf beiden Seiten führen: die Fläche darunter oder die neben der Bahn
       const both = [...new Set([na, ...A.beside])].filter(n => n === nb || B.beside.has(n))
       const near = Math.min(Infinity, ...both.flatMap(n => [...board.vias.filter(x => x.net === n && viaOn(x, layers[ra], board) && viaOn(x, layers[rb], board)).map(x => D(x.at, v.at)), ...board.footprints.flatMap(f => f.pads.filter(q => q.net === n && q.type === 'thru').map(q => D(q.at, v.at)))]),

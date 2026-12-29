@@ -123,6 +123,12 @@ export function addTeardrops(board: Board, o: TeardropOptions = defaultTeardrops
 
 // ---------- Via-Stitching ----------
 
+/** Netze, die nachher mehr offene Verbindungen haben als vorher. Je Netz: Was sich anderswo schließt, wiegt eine neue Lücke nicht auf */
+export function newlyOpen(before: Board, after: Board): number[] {
+  const count = (b: Board) => { const m = new Map<number, number>(); for (const a of checkLayout(b).airwires) m.set(a.net, (m.get(a.net) ?? 0) + 1); return m }, was = count(before)
+  return [...count(after)].filter(([n, k]) => k > (was.get(n) ?? 0)).map(([n]) => n)
+}
+
 export interface StitchOptions {
   net: number
   /** Rasterabstand der Vias (mm) */
@@ -180,7 +186,7 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
     }
   }
   // Fremdes Kupfer jeder Art (Bahnen mit Bögen, Vias, Flächen, Zeichnungen auf Kupfer) hält Abstand
-  const bad = new Set<number>(), n0 = b.vias.length, yields = (x: { kind: string; i: number }) => !!o.through && x.kind === 'zone' && b.zones[x.i]?.pour !== undefined && !b.zones[x.i].tear
+  const bad = new Set<number>(), n0 = b.vias.length, yields = (x: { kind: string; i: number }) => !!o.through && x.kind === 'zone' && b.zones[x.i]?.pour !== undefined && !b.zones[x.i].tear && !b.pours?.[b.zones[x.i].pour!]?.firm && b.copperLayers.indexOf(b.zones[x.i].layer) > 0 && b.copperLayers.indexOf(b.zones[x.i].layer) < b.copperLayers.length - 1
   if (spots.length) {
     const { owners, pairs } = analyzeCopper({ ...b, vias: [...b.vias, ...spots] }, Math.max(rules.clearance, ...nr.map(r => Math.max(r.clearance, r.inner ?? 0))), true, reach, false, (p, q) => p.net !== q.net && ((p.kind === 'via' && p.i >= n0) || (q.kind === 'via' && q.i >= n0)))
     for (const p of pairs) for (const k of [p.a, p.b]) if (owners[k].kind === 'via' && owners[k].i >= n0 && p.gap < pairClearance(nr, owners[p.a].net, owners[p.b].net, rules.clearance) - 1e-6) {
@@ -195,7 +201,7 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
   })
   if (!placed.length) return { board: b, added: 0, reason: 'Kein freier Platz im Raster – kleineres Raster oder kleinere Vias versuchen.' }
   const done = refilled({ ...b, vias: [...b.vias, ...placed], edited: true })
-  if (o.through && checkLayout(done).airwires.length > checkLayout(board).airwires.length) return { board, added: 0, reason: 'So viele Vias würden eine andere Fläche zertrennen – größeres Raster versuchen.' }
+  if (o.through && newlyOpen(board, done).length) return { board, added: 0, reason: 'So viele Vias würden eine andere Fläche zertrennen – größeres Raster versuchen.' }
   return { board: done, added: placed.length }
 }
 

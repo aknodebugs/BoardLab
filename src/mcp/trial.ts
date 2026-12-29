@@ -6,13 +6,14 @@ import type { CritiqueItem, Step } from '../core/quality/critique'
 import { LAYOUT_READY, PART_READY } from '../core/quality/limits'
 import { boardState, compareStates, effectText, resized, type BoardState, type Trial } from '../core/quality/trial'
 import { addPourTool, placePartsTool, rerouteTool, setNetRulesTool } from './hand'
+import { finishCopper } from './layoutTools'
 import { heldParts } from './layout'
 import type { Session } from './session'
 
 /** So lange rechnet critique_board höchstens an Proben (ms) */
 export const TRIAL_MS = 16_000
 const RUN: Record<string, (s: Session, a: never) => unknown> = {
-  place_parts: placePartsTool, reroute_nets: rerouteTool, set_net_rules: setNetRulesTool, add_pour: addPourTool,
+  place_parts: placePartsTool, reroute_nets: rerouteTool, set_net_rules: setNetRulesTool, add_pour: addPourTool, finish_copper: finishCopper,
   route_all: (s, a) => s.routeAll(a), auto_place: (s, a) => s.autoPlace(a), set_stackup: (s, a) => s.setStackup(a)
 }
 export interface TrialInput {

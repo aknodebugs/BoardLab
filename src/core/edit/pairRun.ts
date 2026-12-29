@@ -3,9 +3,10 @@
 import type { Board, Track, Vec2 } from '../model'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { rulesOf, type DiffPair } from '../rules'
-import { kindOfPair } from './pairKinds'
+import { kindOfPair, noPair } from './pairKinds'
+import { isCoaxJack } from '../parts/coax'
 
-export interface Section { layer: string; w: number; gap: number; len: number; at: Vec2; pts: Vec2[]; /** je Punkt: Richtung quer zur Bahn, vom Partner weg */ away: Vec2[] }
+export interface Section { layer: string; w: number; gap: number; len: number; at: Vec2; pts: Vec2[]; /** Länge, für die jeder Punkt steht (mm) */ lens: number[]; /** je Punkt: Richtung quer zur Bahn, vom Partner weg */ away: Vec2[] }
 /** Abschnitte, in denen zwei Netze parallel auf derselben Lage laufen, nach Bahnbreite und freiem Abstand zusammengefasst (längster zuerst). */
 export function coupledRun(board: Board, p: number, n: number): { sections: Section[]; total: number } {
   // Bögen in Sehnen von höchstens 0,02 rad: So gelten zwei Sehnen gleichlaufender Bögen noch als parallel
@@ -33,9 +34,9 @@ export function coupledRun(board: Board, p: number, n: number): { sections: Sect
     for (let i = 1; i < cuts.length; i++) {
       const m = (cuts[i - 1] + cuts[i]) / 2, len = cuts[i] - cuts[i - 1], c = cand.filter(c => c.s0 <= m && c.s1 >= m).sort((x, y) => x.gap - y.gap)[0]; if (!c || len < 1e-6) continue
       const key = `${a.layer}|${c.w.toFixed(2)}|${c.gap.toFixed(2)}`, at = { x: a.a.x + ux * m, y: a.a.y + uy * m }
-      let e = out.get(key); if (!e) out.set(key, e = { layer: a.layer, w: c.w, gap: c.gap, len: 0, at, pts: [], away: [], l1: 0 })
+      let e = out.get(key); if (!e) out.set(key, e = { layer: a.layer, w: c.w, gap: c.gap, len: 0, at, pts: [], lens: [], away: [], l1: 0 })
       e.len += len; if (len > e.l1) { e.l1 = len; e.at = at }
-      for (let k = 0, m = Math.max(1, Math.ceil(len / 0.5)); k < m; k++) { const x = cuts[i - 1] + len * (k + 0.5) / m; e.pts.push({ x: a.a.x + ux * x, y: a.a.y + uy * x }); e.away.push({ x: uy * c.k, y: -ux * c.k }) }
+      for (let k = 0, m = Math.max(1, Math.ceil(len / 0.5)); k < m; k++) { const x = cuts[i - 1] + len * (k + 0.5) / m; e.pts.push({ x: a.a.x + ux * x, y: a.a.y + uy * x }); e.lens.push(len / m); e.away.push({ x: uy * c.k, y: -ux * c.k }) }
     }
   }
   return { sections: [...out.values()].sort((a, b) => b.len - a.len), total }
@@ -45,34 +46,61 @@ export function coupledRun(board: Board, p: number, n: number): { sections: Sect
 const FAN_OUT = 2
 /** Abweichung, die Raster und Rundung erklären (mm), und als Anteil des Sollwerts; beides Richtwerte */
 const TOL = 0.03, TOL_SHARE = 0.2
-/** Kürzer verstimmt es das Paar kaum (mm, Richtwert) */
-const OFF_MIN = 2
+/** Kürzer verstimmt es das Paar kaum (mm, Richtwert); ganz getrennt darf es an Steckern etwas länger laufen */
+const OFF_MIN = 2, APART_MIN = 5
 export interface PairGap {
   /** Länge des ersten Netzes und davon parallel zum zweiten geführt (mm) */
   total: number; parallel: number
   /** Spalt auf dem parallelen Teil ohne die Enden an Pads und Vias (mm); fehlt, wenn nichts bleibt */
   min?: number; avg?: number; max?: number
   /** Länge, auf der er vom Sollwert abweicht, und der längste Abschnitt davon */
-  off: number; worst?: { gap: number; layer: string; at: Vec2; len: number }
+  off: number
+  /** Länge ohne die Enden, davon gemessen, und davon ohne Partner in der Nähe: weiter weg als das Zehnfache der Bahnbreite oder auf einer anderen Lage */
+  free: number; measured: number; apart: number; apartAt?: { at: Vec2; layer: string }
+  worst?: { gap: number; layer: string; at: Vec2; len: number }
 }
 /** Spalt eines verlegten Paars, gemessen von Kante zu Kante */
 export function pairGap(board: Board, pair: DiffPair, p: number, n: number): PairGap {
   const run = coupledRun(board, p, n), ends = board.footprints.flatMap(f => f.pads.filter(q => q.net === p || q.net === n)).map(q => ({ c: q.at, poly: padOutline(q) }))
   const vias = board.vias.filter(v => v.net === p || v.net === n)
   const atEnd = (x: Vec2) => vias.some(v => Math.hypot(v.at.x - x.x, v.at.y - x.y) < v.d / 2 + FAN_OUT) || ends.some(e => Math.hypot(e.c.x - x.x, e.c.y - x.y) < 20 && (pointInPoly(x.x, x.y, e.poly) || e.poly.some((q, i) => distToSegment(x, q, e.poly[(i + 1) % e.poly.length]) < FAN_OUT)))
-  const out: PairGap = { total: run.total, parallel: 0, off: 0 }, tol = Math.max(TOL, pair.gap * TOL_SHARE); let sum = 0, len = 0
+  const out: PairGap = { total: run.total, parallel: 0, off: 0, free: 0, measured: 0, apart: 0 }, tol = Math.max(TOL, pair.gap * TOL_SHARE); let sum = 0, len = 0
   for (const s of run.sections) {
     out.parallel += s.len
-    const free = s.pts.filter(x => !atEnd(x)); if (!free.length) continue
-    const l = s.len * free.length / s.pts.length; sum += s.gap * l; len += l
+    const on = s.pts.map(x => !atEnd(x)), free = s.pts.filter((_, i) => on[i]); if (!free.length) continue
+    const l = s.lens.reduce((v, x, i) => v + (on[i] ? x : 0), 0); sum += s.gap * l; len += l
     out.min = Math.min(out.min ?? Infinity, s.gap); out.max = Math.max(out.max ?? 0, s.gap)
     if (Math.abs(s.gap - pair.gap) > tol) { out.off += l; if (!out.worst || l > out.worst.len) out.worst = { gap: s.gap, layer: s.layer, at: free[free.length >> 1], len: l } }
   }
   if (len) out.avg = sum / len
+  out.measured = len
+  const other = board.tracks.filter(t => t.net === n).map(t => ({ t, pts: t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b] }))
+  for (const t of board.tracks) if (t.net === p) {
+    const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
+    for (let i = 1; i < pts.length; i++) {
+      const a = pts[i - 1], b = pts[i], L = Math.hypot(b.x - a.x, b.y - a.y), m = Math.max(1, Math.ceil(L / 0.5))
+      for (let k = 0; k < m; k++) {
+        const x = { x: a.x + (b.x - a.x) * (k + 0.5) / m, y: a.y + (b.y - a.y) * (k + 0.5) / m }; if (atEnd(x)) continue
+        out.free += L / m
+        if (other.some(o => o.t.layer === t.layer && o.pts.some((q, j) => j > 0 && distToSegment(x, o.pts[j - 1], q) - (t.w + o.t.w) / 2 < 10 * Math.max(t.w, o.t.w)))) continue
+        out.apart += L / m; out.apartAt ??= { at: x, layer: t.layer }
+      }
+    }
+  }
   return out
 }
+/** Läuft ein spürbarer Teil gar nicht nebeneinander? Auf zwei Koaxbuchsen ist das Absicht */
+export function tooFar(board: Board, pair: DiffPair, g: PairGap): boolean {
+  const id = (x: string) => board.nets.findIndex(m => m.replace(/^\//, '').toLowerCase() === x.replace(/^\//, '').toLowerCase()), p = id(pair.p), n = id(pair.n)
+  const own = (x: number, y: number) => board.footprints.some(f => isCoaxJack(f) && f.pads.some(q => q.net === x) && !f.pads.some(q => q.net === y))
+  return g.apart > APART_MIN && g.apart > 0.1 * g.free && !(own(p, n) && own(n, p))
+}
+/** Stimmt der Spalt? undefined, wenn zu wenig vom Weg messbar ist */
+export const gapOk = (board: Board, pair: DiffPair, g: PairGap): boolean | undefined => gapWrong(board, pair, g) ? false : g.free > 0 && g.measured >= 0.5 * g.free ? true : undefined
 /** Muss gemeldet werden? Der Spalt, den BoardLab einem langsamen Bus (CAN, RS-485) selbst einträgt, ist keine Vorgabe */
 export function gapWrong(board: Board, pair: DiffPair, g: PairGap): boolean {
+  // LED+ und LED−, Motor, Versorgung: kein Signalpaar. Ein Spalt, der nur als Voreinstellung in der Datei stand, ist kein Wunsch
+  if (!pair.kind && (noPair(pair.p) || noPair(pair.n)) || pair.stdGap !== undefined && Math.abs(pair.gap - pair.stdGap) < 1e-6) return false
   if (kindOfPair(pair)?.slow && Math.abs(pair.gap - Math.max(0.15, rulesOf(board).clearance)) < 1e-6) return false
-  return g.off > OFF_MIN && g.off > 0.1 * g.parallel
+  return g.off > OFF_MIN && g.off > 0.1 * g.measured || tooFar(board, pair, g)
 }

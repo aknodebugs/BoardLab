@@ -34,6 +34,15 @@ console.log('Spalt im Differenzpaar')
   ok(!gapText(paired(0.37)).length, 'zwei Hundertstel sind Rundung')
   const can = (gap: number) => ({ name: 'CAN', p: 'CANH', n: 'CANL', gap }), c = paired(0.7, can(0.15), 5), own = Math.max(0.15, rulesOf(c).clearance)
   ok(!gapText(paired(0.7, can(own), 5)).length && gapText(paired(0.35, can(0.4), 5)).length === 1, 'CAN: nur ein selbst eingetragener Spalt zählt')
+  ok(runDrc(paired(4)).violations.some(v => /nicht nebeneinander/.test(v.text)) && (measureLayout(open(paired(4)), {}) as any).pairs[0].gap_ok === false, 'ganz getrennt geführt wird erst recht gemeldet')
+  const part = paired(0.35); part.tracks = [line(2, 20), line(3, 20.35, 0.2, 'F.Cu', 5, 14), line(3, 24, 0.2, 'F.Cu', 14, 55), { layer: 'F.Cu', a: { x: 14, y: 20.35 }, b: { x: 14, y: 24 }, w: 0.2, net: 3 } as Track, { layer: 'F.Cu', a: { x: 55, y: 20.35 }, b: { x: 55, y: 24 }, w: 0.2, net: 3 } as Track]
+  ok(runDrc(part).violations.some(v => /nicht nebeneinander/.test(v.text)), 'ein gutes Stück am Anfang täuscht nicht über den Rest')
+  ok(!gapText(paired(0.7, { ...usb, gap: 0.25, stdGap: 0.25 })).length && gapText(paired(0.7, { ...usb, gap: 0.3, stdGap: 0.25 })).length === 1, 'Voreinstellung der Datei ist keine Vorgabe, ein eigener Wert schon')
+  { const led = paired(0.7); led.nets = [...N]; led.nets[2] = 'LED+'; led.nets[3] = 'LED-'; led.rules = { ...led.rules!, diffPairs: [{ name: 'LED', p: 'LED+', n: 'LED-', gap: 0.15 }] }; ok(!gapText(led).length, 'LED+ und LED- sind kein Signalpaar') }
+  const half = paired(0.35); half.tracks = [line(2, 20), line(3, 20.35, 0.2, 'F.Cu', 5, 20)]; const h = measureLayout(open(half), {}) as any
+  ok(/noch nicht verlegt/.test(h.pairs[0].note) && !(finishCopper(open(half), { match_lengths: {} }) as any).changed, 'halb verlegt gilt nicht als verlegt und wird nicht verlängert')
+  const c90 = (r: number, net: number): Track[] => { const q = Math.SQRT1_2 * r; return [{ layer: 'F.Cu', a: { x: 10 + r, y: 10 }, b: { x: 10, y: 10 + r }, m: { x: 10 + q, y: 10 + q }, w: 0.2, net }, { layer: 'F.Cu', a: { x: 10, y: 10 + r }, b: { x: 2, y: 10 + r }, w: 0.2, net }] as Track[] }
+  const arc = mk({ tracks: [...c90(3, 2), ...c90(3.7, 3)] }), ag = pairGap(arc, usb, 2, 3); ok(Math.abs(ag.off - (3 * Math.PI / 2 + 8)) < 0.4, `Bögen zählen mit ihrer Länge: ${ag.off.toFixed(1)} mm (soll 12,7)`)
   const s = mk({ tracks: [line(2, 20, 0.2, 'F.Cu', 5, 8), line(3, 20.7, 0.2, 'F.Cu', 5, 8)], footprints: paired(0.7).footprints }); ok(!gapWrong(s, usb, pairGap(s, usb, 2, 3)), 'Auffächern am Pad zählt nicht')
 }
 
@@ -47,6 +56,9 @@ console.log('Rückweg am Lagenwechsel')
   ok(Math.abs(b([v(40, 20, 1)]).returnVias![0].near! - 10) < 1e-6, 'eines in 10 mm Entfernung nicht')
   ok(b([v(31.5, 20, 1)], 4).returnVias?.length === 1 && b([], 4, [fp('C1', [pad('1', 30, 21, 1), pad('2', 31.5, 21, 4)])]).returnVias?.length === 0, 'zwischen zwei verschiedenen Flächen zählt nur ein Kondensator')
   nets[2] = 'STATUS'; ok(b([]).returnChecked === 0, 'langsame Signale bleiben still')
+  nets[2] = 'SPI_SCK'
+  const two = analyzeEmc(mk({ nets, tracks: [line(2, 20, 0.2, 'F.Cu', 5, 30), line(2, 20, 0.2, 'B.Cu', 30, 55)], vias: [v(30, 20, 2)], zones: [{ ...plane('F.Cu', 1), holes: [[rect(4, 19.7, 30.5, 20.3)]] }, { ...plane('B.Cu', 1), holes: [[rect(29.5, 19.7, 56, 20.3)]] }] })); ok(two.returnVias?.length === 0, 'zwei Lagen: Die Bahn wechselt in die Fläche, an der sie schon lag')
+  const thru = analyzeEmc(mk({ nets, tracks: [line(2, 20, 0.2, 'F.Cu', 5, 30), line(2, 20, 0.2, 'B.Cu', 30, 55)], footprints: [fp('J9', [pad('1', 30, 20, 2, true)])], zones: [plane('In1.Cu', 1), plane('In2.Cu', 1)] }, L4)); ok(thru.returnChecked === 1 && thru.returnVias?.length === 1, 'Lagenwechsel an einem Durchsteckpad zählt auch')
   const same = analyzeEmc(mk({ nets: N, tracks: [line(2, 20, 0.2, 'F.Cu', 5, 30), line(2, 20, 0.2, 'In2.Cu', 30, 55)], vias: [v(30, 20, 2)], zones: [plane('In1.Cu', 1)] }, L4)); ok(same.returnVias?.length === 0, 'gleiche Bezugsfläche auf beiden Seiten: nichts zu melden')
 }
 
@@ -55,6 +67,8 @@ console.log('Vias im Raster')
   const L4 = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], pour = (layer: string, net: number) => ({ layer, net, outline: rect(0.5, 0.5, 59.5, 39.5), clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'solid', thermalGap: 0.25, spokeWidth: 0.4, removeIslands: false, priority: 0 })
   const b = refillZones(mk({ pours: ['F.Cu', 'B.Cu', 'In1.Cu'].map(l => pour(l, 1)).concat(pour('In2.Cu', 4)) as unknown as Board['pours'] }, L4)).board, o = { net: 1, pitch: 6, d: 0.6, drill: 0.3, stagger: true }
   const r = stitchVias(b, { ...o, through: true }); ok(stitchVias(b, o).added === 0 && r.added > 20 && !runDrc(r.board).violations.some(v => v.kind === 'clearance' || v.kind === 'short'), `durch die Versorgungsfläche: ${r.added} Vias, kein Abstandsfehler`)
+  const firm = refillZones({ ...b, pours: [...b.pours!, { ...pour('F.Cu', 4), outline: rect(10, 10, 50, 13), firm: true, priority: 5 }] as unknown as Board['pours'] }).board, fr = stitchVias(firm, { ...o, pitch: 2, through: true }).board.vias
+  ok(fr.length > 50 && !fr.some(x => x.at.x > 10 && x.at.x < 50 && x.at.y > 10 && x.at.y < 13), 'Leistungsflächen und Außenlagen bleiben ganz')
   const s = open(b), t = finishCopper(s, { stitch: { net: 'GND' } }) as { changed: boolean; stitch: { added: number } }, n = s.board!.vias.length
   ok(t.changed && t.stitch.added === n, 'Werkzeug setzt sie')
   const less = finishCopper(s, { stitch: { net: 'GND', pitch: 20 } }) as { changed: boolean; stitch: { reason?: string } }; ok(!less.changed && s.board!.vias.length === n && /statt/.test(less.stitch.reason ?? ''), 'ein gröberes Raster nimmt keine Vias weg')
@@ -70,6 +84,9 @@ console.log('Messen, Beschriften, Längen')
   const t = addTextTool(s, { items: [{ text: '+24V', x: 30, y: 10 }, { text: 'GND', x: 30, y: 30, side: 'bottom', size: 0.5 }] }) as any
   ok(t.added === 2 && s.board!.texts.length === 2 && s.board!.texts[1].mirror === true && /GND/.test(t.too_small), 'Texte auf beiden Seiten, zu kleine genannt')
   ok(throws(() => addTextTool(s, { items: [{ text: 'J1', x: 5, y: 20 }] }), /J1\.1/) && throws(() => addTextTool(s, { items: [{ text: 'X', x: 90, y: 5 }] }), /nicht auf der Platine/) && s.board!.texts.length === 2, 'auf Pads oder neben der Platine wird nichts gesetzt')
+  ok(throws(() => addTextTool(s, { items: [{ text: 'VERSORGUNG 24V', x: 1, y: 5 }] }), /ragt über/) && (addTextTool(s, { items: [{ text: '+24V', x: 30, y: 10 }], dry_run: true }) as any).overlaps.length === 1, 'über den Rand wird abgelehnt, Text auf Text genannt')
+  const one = measureLayout(open(mk({ footprints: [fp('H1', [pad('1', 5, 5, 1)])] })), { nets: ['GND'] }) as any; ok(one.nets[0].routed === null, 'ein einzelnes Pad ist nicht „verlegt"')
+  const twin = measureLayout(open(mk({ footprints: [fp('S1', [pad('1', 5, 5, 1), pad('1', 40, 5, 1), pad('2', 43, 5, 2)])] })), { pads: [['S1.1', 'S1.2']] }) as any; ok(twin.pads[0].center_mm === 3 && /nächste/.test(twin.pads[0].note), 'gleiche Padnummern: das nächste Pad')
   addTextTool(s, { remove: ['GND'] }); ok(s.board!.texts.map(x => x.text).join() === '+24V' && throws(() => addTextTool(s, { remove: ['XYZ'] }), /XYZ/), 'Text entfernen')
   const base = paired(2), u = open({ ...base, tracks: [line(2, 20), { ...line(3, 22), b: { x: 50, y: 22 } }, { ...line(3, 22), a: { x: 50, y: 22 }, b: { x: 52, y: 24 } }, { ...line(3, 24), a: { x: 52, y: 24 }, b: { x: 53, y: 24 } }, { ...line(3, 24), a: { x: 53, y: 24 }, b: { x: 55, y: 22 } }] as Track[] })
   const l = finishCopper(u, { match_lengths: {} }) as any; ok(l.changed && l.match_lengths.nets[0].net === 'USB_DP' && l.match_lengths.nets[0].reached, `kürzere Leitung verlängert: ${l.match_lengths.nets[0].before_mm} → ${l.match_lengths.nets[0].after_mm} mm`)
@@ -82,6 +99,9 @@ console.log('Strom & Wärme und Rückweg als Werkzeug')
   const p = run(2), n = p.nets[0], soll = 1000 * 2 * 1.78e-8 * 0.05 / (0.001 * 35e-6)
   ok(p.steady_state && Math.abs(n.worst_drop_mv - soll) < 0.12 * soll, `Spannungsabfall ${n.worst_drop_mv} mV, von Hand ${soll.toFixed(0)} mV`)
   ok(n.copper_max_c > 25 && p.board_max_c > 25 && Math.abs(n.tightest.a_per_mm2 - 57) < 12, `Stromdichte ${n.tightest.a_per_mm2} A/mm² (von Hand 57), Kupfer ${n.copper_max_c} °C`)
+  ok(/Rückleitung/.test(p.return_missing) && !p.nets[0].problem, 'fehlende Rückleitung wird genannt')
+  const cutOff = powerThermal(open({ ...b, tracks: [line(4, 20, 1, 'F.Cu', 5, 20)] }), { nets: [{ net: '+5V', from: ['J1.1'], to: [{ pads: ['U1.1'], amps: 1 }] }] }) as any; ok(/nicht verbunden/.test(cutOff.nets[0].problem) && cutOff.nets[0].copper_max_c === undefined, 'nicht verbunden: keine Temperatur')
+  ok(/nicht verlegt/.test((returnPaths(open(paired(0.35)), { nets: ['CANH'] }) as any).not_checked[0]), 'Rückweg eines unverlegten Netzes gilt nicht als geprüft')
   const x = run(60); ok(x.steady_state === false && /unbrauchbar/.test(x.warning) && x.board_max_c === undefined, 'viel zu viel Strom: keine Temperatur, sondern eine Warnung')
   ok(throws(() => powerThermal(open(b), {}), /Weder Ströme/) && throws(() => powerThermal(open(b), { nets: [{ net: 'GND', from: ['J1.1'], to: [{ pads: ['U1.1'], amps: 1 }] }] }), /\+5V/), 'fehlende und falsche Angaben werden erklärt')
   ok((returnPaths(open(mk({})), {}) as any).checked === false && (returnPaths(open(paired(0.35)), {}) as any).totals.no_plane > 0, 'Rückweg: ohne Bahnen nicht geprüft, ohne Fläche mit Ort gemeldet')

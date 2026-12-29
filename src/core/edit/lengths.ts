@@ -6,7 +6,7 @@ import { noPair, pairKind, polarity } from './pairKinds'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { netRules, pattern, rulesOf, skewLimit, type DesignRules, type DiffPair, type LengthGroup } from '../rules'
 import { layerDepths } from '../stackup'
-import { segSeg } from './copper'
+import { checkLayout, segSeg } from './copper'
 import { buildRouteGrid, pathFree } from './pathfind'
 import { lockPlanes } from './route/planes'
 import { signalPath, type SignalPath } from './signalPath'
@@ -261,6 +261,8 @@ export interface MatchResult { board: Board; tuned: { net: number; name: string;
  */
 export function matchLengths(board: Board, o: TuneOptions, only?: { group?: string; pair?: string }): MatchResult {
   const tuned: MatchResult['tuned'] = [], tooLong: string[] = []
+  // Ein halb verlegtes Netz ist nicht zu kurz, sondern nicht fertig
+  const open = new Set(checkLayout(board).airwires.map(a => a.net))
   let b = board
   const fix = (net: number, target: number) => {
     const r = tuneNet(b, net, target, o)
@@ -270,7 +272,7 @@ export function matchLengths(board: Board, o: TuneOptions, only?: { group?: stri
   const rules = rulesOf(board)
   for (const g of rules.lengthGroups ?? []) {
     if (only && only.group !== g.name) continue
-    const rep = lengthReport(b, rulesOf(b)).groups.find(x => x.group.name === g.name)
+    const rep = lengthReport(b, rulesOf(b), open).groups.find(x => x.group.name === g.name)
     if (!rep) continue
     // auf die Mitte des Toleranzfensters zielen, wenn das Ziel das längste Netz ist – sonst genau aufs Ziel
     for (const it of rep.items) {
@@ -280,7 +282,7 @@ export function matchLengths(board: Board, o: TuneOptions, only?: { group?: stri
   }
   for (const pr of rules.diffPairs ?? []) {
     if (only && only.pair !== pr.name) continue
-    const rep = lengthReport(b, rulesOf(b)).pairs.find(x => x.pair.name === pr.name)
+    const rep = lengthReport(b, rulesOf(b), open).pairs.find(x => x.pair.name === pr.name)
     if (!rep?.p || !rep.n || rep.ok || rep.p.state === 'open' || rep.n.state === 'open') continue
     const short = rep.p.length < rep.n.length ? rep.p : rep.n
     fix(short.net, Math.max(rep.p.length, rep.n.length) - Math.min(skewLimit(pr) / 2, 0.02))

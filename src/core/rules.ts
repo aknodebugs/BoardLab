@@ -80,7 +80,7 @@ export interface NetClass {
 /** Längengruppe: Netze (Namen oder Muster mit *) sollen auf ±tol gleich lang sein; target 0/leer = längstes Netz der Gruppe. */
 export interface LengthGroup { name: string; nets: string[]; tol: number; target?: number }
 /** Differenzpaar: positives und negatives Netz, freier Abstand zwischen den Bahnen, erlaubter Längenunterschied (ohne Vorgabe gilt der Richtwert SKEW_STD). */
-export interface DiffPair { name: string; p: string; n: string; gap: number; width?: number; skew?: number; /** Schnittstelle (pairKinds), wenn der Netzname sie nicht verrät */ kind?: string }
+export interface DiffPair { name: string; p: string; n: string; gap: number; /** Spalt, der nur aus einer Voreinstellung der Datei stammt; solange gap ihm gleicht, ist er keine Vorgabe */ stdGap?: number; width?: number; skew?: number; /** Schnittstelle (pairKinds), wenn der Netzname sie nicht verrät */ kind?: string }
 /** Richtwert für den Längenunterschied in mm, wenn weder Datei noch Nutzer eine Grenze nennen (0,25 mm sind auf FR4 rund 1,5 bis 1,8 ps) */
 export const SKEW_STD = 0.25
 /** bei langsamen Bussen (CAN, RS-485): 25 mm sind rund 0,17 ns gegen Flanken von einigen ns */

@@ -141,7 +141,7 @@ export function kicadRules(root: SExpr[], board: Board, project?: KicadProject):
     if (clr >= PAIR_MAX && gap < clr) { power.push(`${n} und ${t.other} (${de(gap)} statt ${de(clr)} mm)`); continue }
     const long = t.base.replace(/[_\-.]+$/, '') || n, short = long.split('/').pop() || long
     const name = [short, long, n].find(x => !diffPairs.some(p => p.name === x)) ?? `${n} ${diffPairs.length + 1}`
-    diffPairs.push({ name, p: n, n: t.other, gap: Math.max(gap, least), ...(pairW ? { width: pairW } : {}) })
+    diffPairs.push({ name, p: n, n: t.other, gap: Math.max(gap, least), ...(gap === PAIR_STD.gap ? { stdGap: Math.max(gap, least) } : {}), ...(pairW ? { width: pairW } : {}) })
   }
   if (power.length) board.warnings.push(`KiCad behandelt diese Netze wegen ihrer Namen als Differenzpaar und lässt sie enger zusammen, als ihre Netzklasse verlangt: ${power.slice(0, 4).join(', ')}${power.length > 4 ? ' …' : ''}. BoardLab prüft den Abstand der Netzklasse.`)
   // Restring, Bohrung zu Bohrung und Kupfer zu Bohrung prüft die Regelprüfung selbst (limitsOf in rules.ts)
