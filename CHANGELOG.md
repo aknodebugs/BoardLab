@@ -20,6 +20,9 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 ### Behoben
 - Sind mehrere Projekte in EasyEDA offen, kommt beim Zeigen das richtige Fenster nach vorn.
+- **Gesperrte Leiterbahnen:** Sie bleiben beim Verlegen in EasyEDA, wie sie sind, und halten es nicht mehr auf.
+- **Projekt lädt im EasyEDA-Fenster nicht fertig:** Hat BoardLab das Fenster selbst geöffnet, arbeitet es mit dem unsichtbar geöffneten Projekt weiter.
+- **Gekürzte Prüflisten:** Liefert EasyEDA mehr Meldungen, als BoardLab auswertet, gilt die Platine als nicht vollständig geprüft.
 
 ## 0.16.0
 
