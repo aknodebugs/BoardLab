@@ -14,7 +14,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Mit KI:** Die Leiste im BoardLab-Fenster nennt Runde, behoben, neu und offen sowie den Fortschritt des Autorouters. Die KI kann dir eine Stelle in EasyEDA zeigen. Im Schritt „Prüfung" steht der Verlauf je Runde, mit Dauer, Fehlern, Note und Modell, falls die KI es nennt.
 
 ### Verbessert
-- **Große Platinen in EasyEDA:** Ab 90 offenen Verbindungen legt EasyEDA erst alles in der schnellen Stufe und danach nur die fehlerhaften Netze gründlich. Zwei Testplatinen mit vier Lagen, die vorher nach über einer Stunde nicht fertig waren, brauchen jetzt anderthalb bis gut zwei Minuten. Die erste Innenlage mit Massefläche bleibt dabei möglichst frei. Schnelle Paare liegen auf diesem Weg als einzelne Bahnen; BoardLab nennt sie. Nach 20 Minuten ist Schluss, dann stehen die offenen Netze da.
+- **Große Platinen in EasyEDA:** Ab 90 offenen Verbindungen legt EasyEDA erst alles in der schnellen Stufe und danach nur die fehlerhaften Netze gründlich. Zwei Testplatinen mit vier Lagen, die vorher nach über einer Stunde nicht fertig waren, brauchen jetzt etwa anderthalb bis drei Minuten. Die erste Innenlage mit Massefläche bleibt dabei möglichst frei. Schnelle Paare liegen auf diesem Weg als einzelne Bahnen; BoardLab nennt sie. Nach 20 Minuten ist Schluss, dann stehen die offenen Netze da.
 - **Nach dem Verlegen in EasyEDA:** Massepads unter Bausteinen bekommen Vias, winzige Reststücke des Autorouters verschwinden.
 - **Fehlalarme von EasyEDA:** Meldet EasyEDA nach dem Verlegen offene Verbindungen, die BoardLab als verbunden sieht, wird eine frisch geöffnete Kopie nachgeprüft.
 
