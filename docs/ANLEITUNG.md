@@ -345,7 +345,7 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 
 #### Was der Entwurf baut – und was er meldet
 
-- **Controller:** ESP32-S3, ESP32-C3, ESP32 (WROOM-32E), ESP8266, Raspberry Pi Pico/Pico W, ATmega328P, STM32F103 oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“).
+- **Controller:** ESP32-S3, ESP32-C3, ESP32-C6 (auch Zigbee und Thread), ESP32 (WROOM-32E), ESP8266, Raspberry Pi Pico/Pico W, RP2040 als einzelner Chip, ATmega328P, STM32F103, STM32G431 oder eine reine Versorgungsplatine ohne Controller (z. B. „5-V-Regler von 12 V“).
 - **Versorgung:** USB-C, 5 bis 30 V Gleichspannung mit Verpolschutz oder eine Li-Ion-Zelle mit Laderegler; daraus 3,3 V und 5 V.
 - **Lasten:** Ausgänge gegen Masse oder Plus, auch als PWM-Dimmer, Relais auf der Platine (Kleinspannung bis 30 V, bis 7 A), bis zu vier DC-Motoren, Datenleitung für LED-Streifen.
 - **Signale und Fühler:** CAN, RS-485, I²C-Stecker, USB-Seriell-Wandler, Klima- und Lagesensor, OLED-Anschluss, microSD-Karte, Anschluss für ein RC522-Lesemodul, Strommessung, Taster, Optokoppler-Eingänge.

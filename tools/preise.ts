@@ -48,6 +48,8 @@ for (const c of [...codes].sort((a, b) => +a.slice(1) - +b.slice(1))) {
     const l = JSON.parse(readFileSync(partFile(c), 'utf8')).lcsc
     if (l?.productModel) m = { mpn: l.productModel, maker: l.brandNameEn ?? '', stock: l.stockNumber ?? 0, at: statSync(partFile(c)).mtime.toISOString().slice(0, 10) }
   }
+  // LCSC leer, JLCPCB nicht: Bestückt wird aus dem Lager von JLCPCB
+  if (m && !m.stock && p?.stockCount) m = { ...m, stock: p.stockCount, at: j.built.slice(0, 10) }
   if (!m && p) m = { mpn: p.componentModelEn, maker: p.componentBrandEn ?? '', stock: p.stockCount ?? 0, at: j.built.slice(0, 10) }
   if (m) meta.push(`  ${c}: ${JSON.stringify(m)}`); else unknown.push(c)
 }

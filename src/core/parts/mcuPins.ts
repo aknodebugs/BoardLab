@@ -301,6 +301,7 @@ const C3WROOM02 = '3V3 EN IO4 IO5 IO6 IO7 IO8 IO9 GND IO10 IO20 IO21 IO18 IO19 I
 const gnd = (n: number) => Array(n).fill('GND') as string[]
 const C3MINI1 = [...'GND GND 3V3 NC IO2 IO3 NC EN NC NC GND IO0 IO1 GND NC IO10 NC IO4 IO5 IO6 IO7 IO8 IO9 NC NC IO18 IO19 NC NC RXD0 TXD0 NC NC NC NC'.split(' '), ...gnd(18)]
 const S3MINI1 = [...'GND GND 3V3 IO0 IO1 IO2 IO3 IO4 IO5 IO6 IO7 IO8 IO9 IO10 IO11 IO12 IO13 IO14 IO15 IO16 IO17 IO18 IO19 IO20 IO21 IO26 IO47 IO33 IO34 IO48 IO35 IO36 IO37 IO38 IO39 IO40 IO41 IO42 TXD0 RXD0 IO45 GND GND IO46 EN'.split(' '), ...gnd(20)]
+const C6MINI1 = [...'GND GND 3V3 NC IO2 IO3 NC EN IO4 IO5 GND IO0 IO1 GND IO6 IO7 IO12 IO13 IO14 IO15 NC IO8 IO9 IO18 IO19 IO20 IO21 IO22 IO23 RXD0 TXD0 NC NC NC NC'.split(' '), ...gnd(18)]
 const C6WROOM1 = [...'GND 3V3 EN IO4 IO5 IO6 IO7 IO0 IO1 IO8 IO10 IO11 IO12 IO13 IO9 IO18 IO19 IO20 IO21 IO22 IO23 NC IO15 RXD0 TXD0 IO3 IO2 GND'.split(' '), 'GND']
 export function moduleTable(f: Footprint): string[] | undefined {
   const t = espText(f)
@@ -310,6 +311,7 @@ export function moduleTable(f: Footprint): string[] | undefined {
   if (/ESP32-C3-MINI-1/.test(t)) return C3MINI1
   if (/ESP32-S3-MINI-1/.test(t)) return S3MINI1
   if (/ESP32-C6-WROOM-1/.test(t)) return C6WROOM1
+  if (/ESP32-C6-MINI-1/.test(t)) return C6MINI1
   return undefined
 }
 

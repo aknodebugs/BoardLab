@@ -14,9 +14,12 @@ type Gpio = { signal: string; pin: string; need?: string; allowed?: string[] }[]
 const SHEET: Record<string, Record<string, string[]>> = {
   stm32f103: { USART3: ['PB10', 'PB11'], USART2: ['PA2', 'PA3'], I2C1: ['PB6', 'PB7'], CAN: ['PB8', 'PB9'], SPI1: ['PA5', 'PA6', 'PA7'], SPI2: ['PB13', 'PB14', 'PB15'], TIM1: ['PA8', 'PA9', 'PA10'], TIM3: ['PA6', 'PA7', 'PB0', 'PB1'] },
   pico: { UART0: ['GPIO0', 'GPIO1'], I2C0: ['GPIO4', 'GPIO5'], SPI0: ['GPIO16', 'GPIO20', 'GPIO2', 'GPIO6', 'GPIO18', 'GPIO22', 'GPIO3', 'GPIO7', 'GPIO19'], SPI1: ['GPIO8', 'GPIO12', 'GPIO28_ADC2', 'GPIO10', 'GPIO14', 'GPIO26_ADC0', 'GPIO11', 'GPIO15', 'GPIO27_ADC1'], ...Object.fromEntries(Array.from({ length: 8 }, (_, k) => ['PWM' + k, [2 * k, 2 * k + 1, 2 * k + 16, 2 * k + 17].filter(n => n < 23).map(n => 'GPIO' + n)])) },
+  stm32g431: { USART3: ['PB10', 'PB11'], USART2: ['PA2', 'PA3'], I2C2: ['PA8', 'PA9'], FDCAN1: ['PA11', 'PA12'], SPI1: ['PA5', 'PA6', 'PA7'], SPI2: ['PB13', 'PB14', 'PB15'], TIM1: ['PA8', 'PA9', 'PA10'], TIM3: ['PA6', 'PA7', 'PB0', 'PB1'], TIM4: ['PB7', 'PB9'], TIM15: ['PB14', 'PB15'] },
   atmega328: { USART0: ['PD0', 'PD1'], TWI: ['PC4', 'PC5'], Timer0: ['PD5', 'PD6'], Timer1: ['PB1', 'PB2'] }
 }
 SHEET.picow = SHEET.pico
+SHEET.rp2040 = Object.fromEntries(Object.entries(SHEET.pico).map(([k, v]) => [k, v.map(p => p.replace('_ADC', '/ADC'))]))
+SHEET.rp2040.SPI0.push('GPIO23'); SHEET.rp2040.SPI1.push('GPIO24')
 const pairs = (gpio: Gpio) => signalGroups(gpio.map(g => g.signal)).map(gr => ({ name: [...gr.roles.keys()].join('/'), pins: [...gr.roles.keys()].map(s => gpio.find(g => g.signal === s)!.pin) }))
 const split = (mcu: string, gpio: Gpio) => !SHEET[mcu] ? [] : pairs(gpio).filter(p => !Object.values(SHEET[mcu]).some(u => p.pins.every(x => u.includes(x))))
 const plan = (t: string) => { const r = parseRequirements(t).req; return { mcu: r.mcu, p: planDesign(r) } }
@@ -28,7 +31,7 @@ ok(unitProblems('stm32f103', u({ RS485_TX: 'PB10', RS485_RX: 'PA3' })).some(p =>
 ok(unitProblems('pico', u({ LOAD1: 'GPIO2', LOAD2: 'GPIO18' }, 'pwm')).length === 1 && unitProblems('pico', u({ LOAD1: 'GPIO2', LOAD2: 'GPIO19' }, 'pwm')).length === 0, 'Pico: GPIO2 und GPIO18 sind derselbe PWM-Kanal')
 
 console.log('Pläne')
-for (const mc of ['STM32F103', 'Raspberry Pi Pico', 'ATmega328P', 'ESP32-S3']) for (const t of ['RS485, I2C und 4 LEDs an 12 V', '2 DC-Motoren 9 V je 0,8 A und 2 LEDs, 12 V', 'SD-Karte, RFID-Leser und I2C an 12 V']) {
+for (const mc of ['STM32F103', 'STM32G431', 'RP2040', 'Raspberry Pi Pico', 'ATmega328P', 'ESP32-S3']) for (const t of ['RS485, I2C und 4 LEDs an 12 V', '2 DC-Motoren 9 V je 0,8 A und 2 LEDs, 12 V', 'SD-Karte, RFID-Leser und I2C an 12 V']) {
   const { mcu, p } = plan(`${mc} mit ${t}`); if (p.blocking.length) continue
   const s = split(mcu, p.gpio); ok(!s.length && new Set(p.gpio.map(g => g.pin)).size === p.gpio.length, `${mc} mit ${t}: ${pairs(p.gpio).map(x => `${x.name} an ${x.pins.join('/')}`).join(', ')}${s.length ? ' – getrennt: ' + s.map(x => x.name).join() : ''}`)
 }

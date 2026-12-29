@@ -448,7 +448,7 @@ console.log('Ehrlichkeit: fehlt im Baukasten, Versorgungsplatine, Abdeckung')
     ok(openQuestions(pr.req, pr.known).some(q => q.field === 'mcuAlt' && q.options.includes('ESP32-S3 stattdessen') && q.options.includes('Ohne Mikrocontroller')), `… mit Rückfrage und echten Alternativen: „${t}"`)
   }
   // Arbeitspaket B: Diese Controller gibt es jetzt als Baustein – erkannt, ohne Controller-Sperre und ohne Ersatzfrage
-  for (const [t, id] of [['RP2040 mit USB', 'pico'], ['Dimmer mit ESP8266, 12 V', 'esp8266'], ['Wetterstation mit ESP-12F und I2C', 'esp8266'], ['Sensor mit ESP32-C3, USB-C', 'esp32c3'], ['Platine mit ESP32-WROOM-32E und 4 Tastern, USB-C', 'esp32wroom32'], ['Pico W mit 2 LEDs, USB', 'picow'], ['Steuerung mit ATmega328P und 2 Relais, 12 V', 'atmega328']] as const) {
+  for (const [t, id] of [['RP2040 mit USB', 'rp2040'], ['Dimmer mit ESP8266, 12 V', 'esp8266'], ['Wetterstation mit ESP-12F und I2C', 'esp8266'], ['Sensor mit ESP32-C3, USB-C', 'esp32c3'], ['Platine mit ESP32-WROOM-32E und 4 Tastern, USB-C', 'esp32wroom32'], ['Pico W mit 2 LEDs, USB', 'picow'], ['Steuerung mit ATmega328P und 2 Relais, 12 V', 'atmega328']] as const) {
     const pr = parseRequirements(t), pl = planDesign(pr.req)
     ok(pr.req.mcu === id && pr.known.includes('mcu') && !pr.req.missing?.length && !pl.blocking.some(b => b.startsWith('Mikrocontroller ')) && pl.blocks.some(b => b.block.id === id), `Controller aus dem Katalog baubar: „${t}" → ${pr.req.mcu} (${pl.blocking.map(b => b.slice(0, 40)).join(' | ') || 'keine Sperre'})`)
     ok(!openQuestions(pr.req, pr.known).some(q => q.field === 'mcuAlt'), `… ohne Ersatzfrage: „${t}"`)

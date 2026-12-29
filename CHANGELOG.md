@@ -3,6 +3,20 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.20.0
+
+### Neu
+- **RP2040 als einzelner Chip:** Wer „RP2040" schreibt, bekommt jetzt den Chip direkt auf der Platine, beschaltet nach dem Mindestschaltplan von Raspberry Pi: 16 MB Flash, der empfohlene Quarz, BOOTSEL- und RESET-Taster, USB-C und SWD-Stiftleiste. Das Steckmodul gibt es weiter unter „Raspberry Pi Pico".
+- **STM32G431:** schneller Controller mit 170 MHz, zwei Analogwandlern und CAN, zum Beispiel für Regelungen. Der CAN-Bus liegt an PA11/PA12: Am anderen möglichen Pin (PB8, zugleich BOOT0) würde der Chip beim Einschalten in den Bootloader springen.
+- **ESP32-C6:** kleines Funkmodul mit WLAN, Bluetooth, Zigbee und Thread, zum Beispiel für Smart-Home-Geräte.
+
+Alle drei kennen auch die Schaltplanprüfung, die Pinbelegung und die Firmware-Prüfung. Die Pins stammen aus den Datenblättern der Hersteller, die Teile waren am 29.12.2026 bei JLCPCB auf Lager.
+
+### Geändert
+- Wer Zigbee, Thread oder Matter wünscht, bekommt den ESP32-C6 vorgeschlagen. Bisher plante BoardLab still einen ESP32-S3, der Zigbee und Thread nicht kann.
+- Fehlt ein gewünschter Controller im Baukasten, steht der ähnlichste jetzt zuerst: beim nRF52840 der ESP32-C6, beim STM32H7 der STM32G431.
+- Meldungen zum USB-Anschluss nennen beim RP2040 nicht mehr „USB-Serial/JTAG", das hat nur der ESP32.
+
 ## 0.19.0
 
 ### Neu

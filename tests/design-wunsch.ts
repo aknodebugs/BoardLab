@@ -273,7 +273,7 @@ ok(/24 V/.test(applyAnswerEx(base, 'loadCurrent', '48 W').note ?? ''), 'Leistung
   const e = parseRequirements('ESP32 mit 2 LEDs, USB').req
   ok(checkRequirements(e).some(i => !i.blocking && /ohne Variante.*ESP32-S3/.test(i.text)), '„ESP32" ohne Variante: Hinweis auf den ESP32-S3')
   ok(!checkRequirements(parseRequirements('ESP32-S3 mit 2 LEDs, USB').req).some(i => /ohne Variante/.test(i.text)), 'genannter ESP32-S3: kein Hinweis')
-  ok(checkRequirements(parseRequirements('RP2040 mit 2 LEDs, USB').req).some(i => i.text.startsWith('RP2040')), 'RP2040: Hinweis auf das Steckmodul')
+  ok(checkRequirements(parseRequirements('RP2040 mit 2 LEDs, USB').req).every(i => !i.text.startsWith('RP2040')) && parseRequirements('RP2040 mit 2 LEDs, USB').req.mcu === 'rp2040', 'RP2040: als einzelner Chip geplant')
   ok(controllerFromValue('Raspberry Pi Pico 2')?.id === 'rp2350' && controllerFromValue('Raspberry Pi Pico')?.id === 'pico', 'Modellwert „Raspberry Pi Pico 2" ist nicht der Pico')
 }
 

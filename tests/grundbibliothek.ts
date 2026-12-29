@@ -163,7 +163,7 @@ process.env.BOARDLAB_LIB = GRUND
   ok(s.getSymbol({ id: 'power:GND' }).pins.length === 1 && s.getFootprint({ id: 'TestPoint:TestPoint_Pad_D1.5mm' }).pads.length === 1, 'get_symbol power:GND, get_footprint Prüfpunkt')
   ok(s.searchLibrary({ query: 'ESP32', kind: 'symbol' }).total >= 1 && s.searchLibrary({ query: '0603', kind: 'footprint' }).total >= 2, 'search_library findet die Teile der Bausteine')
   let msg = ''
-  try { s.getSymbol({ id: 'MCU_ST_STM32G4:STM32G431CBTx' }) } catch (e) { msg = (e as Error).message }
+  try { s.getSymbol({ id: 'MCU_ST_STM32H7:STM32H743VITx' }) } catch (e) { msg = (e as Error).message }
   ok(/Grundbibliothek/.test(msg) && /volle/.test(msg), 'fehlendes Bauteil: Meldung nennt die Grundbibliothek und den Weg zur vollen Bibliothek')
 }
 if (savedEnv === undefined) delete process.env.BOARDLAB_LIB; else process.env.BOARDLAB_LIB = savedEnv

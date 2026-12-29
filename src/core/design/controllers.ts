@@ -286,6 +286,86 @@ const SPEC_STM32F103: ControllerSpec = {
   source: 'ST DS5319 Rev 20 (STM32F103x8/xB), Tab. 5'
 }
 
+// STM32G431CBT6 im LQFP-48, Pins und Alternativfunktionen nach ST DS12589 Rev 6, Tab. 12 und 13. Der CAN-Controller liegt auf PA11/PA12 oder PB8/PB9; PB8 ist BOOT0,
+// und die CAN-Leitung liegt in Ruhe auf High: Dort startete der Chip in den Bootloader. Deshalb PA11/PA12, USB im Chip bleibt ungenutzt.
+// PB4 und PB6 können nach dem Reset 5,1 kΩ nach Masse schalten (UCPD, Anm. 6), PA15, PB3 und PB4 sind dann JTAG: alle offen.
+const SPEC_STM32G431: ControllerSpec = {
+  symbol: 'MCU_ST_STM32G4:STM32G431CBTx', footprint: 'Package_QFP:LQFP-48_7x7mm_P0.5mm', supply: 'rail', vMin: 2.0, iPeak: 0.1, iAvg: 0.05,
+  free: [
+    ...pins(['PB13', 'PB5'], STM_IO), ...pins(['PB12', 'PB2', 'PA4', 'PA5'], [...STM_IO, 'adc']),
+    ...pins(['PB14', 'PB15'], [...STM_IO, 'pwm', 'adc'], 'TIM15'), ...pins(['PA6', 'PA7', 'PB0', 'PB1'], [...STM_IO, 'pwm', 'adc'], 'TIM3'), ...pins(['PB7', 'PB9'], [...STM_IO, 'pwm'], 'TIM4'), ...pins(['PA1'], [...STM_IO, 'pwm', 'adc'], 'TIM2'), ...pins(['PA10'], [...STM_IO, 'pwm'], 'TIM1'),
+    ...pins(['PB10'], [...STM_IO, 'tx'], 'USART3 TX'), ...pins(['PB11'], [...STM_IO, 'adc', 'rx'], 'USART3 RX'), ...pins(['PA2'], [...STM_IO, 'adc', 'tx'], 'USART2 TX'), ...pins(['PA3'], [...STM_IO, 'adc', 'rx'], 'USART2 RX'),
+    ...pins(['PA0'], [...STM_IO, 'adc', 'cnt'], 'TIM2_ETR'), ...pins(['PA12'], [...STM_IO, 'cantx'], 'FDCAN1 TX'), ...pins(['PA11'], [...STM_IO, 'canrx'], 'FDCAN1 RX'),
+    ...pins(['PA8'], [...STM_IO, 'pwm', 'sda'], 'I²C2 SDA, TIM1'), ...pins(['PA9'], [...STM_IO, 'pwm', 'scl'], 'I²C2 SCL, TIM1')
+  ],
+  fixed: [
+    { pin: 'PA13', role: 'prog', note: 'SWDIO' }, { pin: 'PA14', role: 'prog', note: 'SWCLK' }, { pin: 'PG10', role: 'reset', note: 'NRST: 100 nF, RESET-Taster, SWD' },
+    { pin: 'PB8', role: 'strap', note: 'BOOT0, 10 kΩ nach Masse: Start aus dem Flash' }, { pin: 'PF0', role: 'clock', note: 'Quarz 8 MHz' }, { pin: 'PF1', role: 'clock', note: 'Quarz 8 MHz' },
+    { pin: 'PC13', role: 'clock', note: 'höchstens 3 mA' }, { pin: 'PC14', role: 'clock', note: 'Uhrenquarz' }, { pin: 'PC15', role: 'clock', note: 'Uhrenquarz' },
+    { pin: 'PA15', role: 'prog', note: 'nach dem Reset JTAG' }, { pin: 'PB3', role: 'prog', note: 'nach dem Reset JTAG' }, { pin: 'PB4', role: 'prog', note: 'nach dem Reset JTAG; kann 5,1 kΩ nach Masse schalten (USB-C)' }, { pin: 'PB6', role: 'strap', note: 'kann nach dem Reset 5,1 kΩ nach Masse schalten (USB-C)' }
+  ],
+  open: ['PC13', 'PC14', 'PC15', 'PA15', 'PB3', 'PB4', 'PB6'],
+  adc: { vMax: 3.3, text: 'Analogeingänge PA0–PA7, PB0–PB2, PB11, PB12, PB14 und PB15, 12 Bit, Referenz 3,3 V' },
+  prog: 'swd', can: true,
+  count: 'Zähleingang TIM2_ETR (PA0), in Hardware gezählt',
+  pwm: 'PWM an PA1, PA6–PA10, PB0, PB1, PB7, PB9, PB14 und PB15.',
+  choice: 'STM32G431CBT6 (LQFP-48, Cortex-M4F, 170 MHz) an 3,3 V mit 8-MHz-Quarz, RESET-Taster und SWD-Stiftleiste',
+  why: 'Schneller Controller ohne Funk für Regelungen: 170 MHz mit Gleitkomma-Einheit, 128 KB Flash, zwei schnelle Analogwandler, CAN FD, Operationsverstärker und Komparatoren im Chip. Programmiert und gedebuggt wird über SWD mit einem ST-LINK.',
+  risks: ['Kein Funk. Der USB-Anschluss des Chips ist hier nicht beschaltet: CAN belegt dieselben Pins (PA11/PA12).', 'Viele Pins vertragen nur 3,3 V: PA0–PA7, PB0–PB2, PB10, PB13 und PB14 sind nicht 5-V-fest.', 'Der Transceiver SN65HVD230 im Baukasten schafft klassisches CAN bis 1 Mbit/s, kein CAN FD.', 'Ein ST-LINK zum Programmieren gehört nicht zur Platine.'],
+  source: 'ST DS12589 Rev 6 (STM32G431x6/x8/xB), Tab. 12 und 13; AN5093 Rev 2'
+}
+
+// RP2040 als einzelner Chip: Raspberry Pi RP2040 Datenblatt (RP-008371), Tab. 2 „GPIO Bank 0 Functions", Pins Tab. 635 ff. UART0 = GPIO0/1, I²C0 = GPIO4/5 zuletzt.
+const SPEC_RP2040: ControllerSpec = {
+  // vMin: USB_VDD braucht 3,135 V (Tab. 655). iPeak: Chip bis rund 60 mA (Tab. 658), Flash bis rund 25 mA, dazu GPIOs; iAvg geschätzt
+  symbol: 'MCU_RaspberryPi:RP2040', footprint: 'Package_DFN_QFN:QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm', supply: 'rail', vMin: 3.135, iPeak: 0.15, iAvg: 0.06,
+  free: [
+    ...[2, 3, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25].map((n): FreePin => ({ pin: 'GPIO' + n, caps: n % 2 ? [...PICO_IO, 'cnt'] : PICO_IO })),
+    ...pins(['GPIO26/ADC0', 'GPIO27/ADC1', 'GPIO28/ADC2', 'GPIO29/ADC3'], [...PICO_IO, 'adc']),
+    { pin: 'GPIO0', caps: [...PICO_IO, 'tx'], note: 'UART0 TX' }, { pin: 'GPIO1', caps: [...PICO_IO, 'rx', 'cnt'], note: 'UART0 RX' },
+    { pin: 'GPIO4', caps: [...PICO_IO, 'sda'], note: 'I²C0 SDA' }, { pin: 'GPIO5', caps: [...PICO_IO, 'scl', 'cnt'], note: 'I²C0 SCL' }
+  ],
+  fixed: [
+    { pin: 'USB_DP', role: 'usb', note: 'über 27 Ω an die Buchse' }, { pin: 'USB_DM', role: 'usb', note: 'über 27 Ω an die Buchse' },
+    { pin: '~{QSPI_SS}', role: 'strap', note: 'Flash; Low beim Reset = USB-Laufwerk (BOOTSEL-Taster über 1 kΩ)' }, ...['QSPI_SCLK', 'QSPI_SD0', 'QSPI_SD1', 'QSPI_SD2', 'QSPI_SD3'].map((pin): FixedPin => ({ pin, role: 'flash', note: 'am Flash' })),
+    { pin: 'XIN', role: 'clock', note: 'Quarz 12 MHz' }, { pin: 'XOUT', role: 'clock', note: 'Quarz 12 MHz über 1 kΩ' }, { pin: 'SWCLK', role: 'prog', note: 'SWD-Stiftleiste' }, { pin: 'SWDIO', role: 'prog', note: 'SWD-Stiftleiste' },
+    { pin: 'RUN', role: 'reset', note: 'Low = Reset; 10 kΩ nach 3,3 V und RESET-Taster' }, { pin: 'TESTEN', role: 'prog', note: 'Werkstest, fest an Masse' }
+  ],
+  open: [],
+  adc: { vMax: 3.3, text: 'vier Analogeingänge (GPIO26–GPIO29), 0 bis 3,3 V' },
+  prog: 'usb', usbPins: ['USB_DP', 'USB_DM'], can: false,
+  count: 'Zähleingang über einen PWM-Block (Kanal B, ungerade GPIOs), zählbar bis in den MHz-Bereich', pwm: '',
+  choice: 'RP2040 (QFN-56) mit 16 MB Flash, 12-MHz-Quarz, BOOTSEL- und RESET-Taster, SWD-Stiftleiste, USB direkt am Chip',
+  why: 'Zwei Kerne (Cortex-M0+, 133 MHz), 30 freie GPIOs und programmierbare Schnittstellen (PIO). Als einzelner Chip flacher und bei Stückzahlen günstiger als das Steckmodul Raspberry Pi Pico, mit einer USB-Buchse nach Wahl. Beschaltet nach dem Mindestschaltplan von Raspberry Pi.',
+  risks: ['QFN mit 0,4 mm Raster: vom Fertiger bestücken lassen, von Hand kaum zu löten. Leichter geht es mit dem Steckmodul Raspberry Pi Pico.', 'Die GPIOs vertragen nur 3,3 V.', 'Kein Funk und kein CAN. Mit WLAN gibt es den Raspberry Pi Pico W als Steckmodul.', 'Einen anderen Quarz nicht ohne Versuche einsetzen: Raspberry Pi hat die Schaltung auf den ABM8-272-T3 abgestimmt.'],
+  source: 'Raspberry Pi RP2040 Datenblatt (RP-008371), Tab. 2, 639, 640, 655 und 658; „Hardware design with RP2040", Kap. 2'
+}
+
+// ESP32-C6-MINI-1: ADC1 = IO0–IO6 (Datenblatt v1.5, Tab. 3-1). IO4/IO5 (SDIO-Flanke), IO8, IO9 und IO15 (JTAG-Quelle) sind Startpins. USB = IO12/IO13.
+const C6_ALL: PinCap[] = ['out', 'in', 'pu', 'pwm', 'sda', 'scl', 'tx', 'rx', 'cnt']
+const SPEC_ESP32C6: ControllerSpec = {
+  symbol: 'RF_Module:ESP32-C6-MINI-1', footprint: 'RF_Module:ESP32-C6-MINI-1', supply: 'rail', vMin: 3.0, iPeak: 0.5, iAvg: 0.1,
+  free: [
+    ...pins(io([7, 14]), C6_ALL), ...pins(io([3, 2, 1, 0]), [...C6_ALL, 'adc']),
+    // MTCK, SDIO-Pins und UART0: interner Pull-up nach dem Reset (ESP32-C6 Series Datasheet v1.6, Tab. „Pin Settings")
+    ...pins(io([18, 19, 20, 21, 22, 23]), C6_ALL, 'beim Start über den internen Pull-up High').map((p): FreePin => ({ ...p, boot: 'high' })), ...pins(io([6]), [...C6_ALL, 'adc'], 'beim Start über den internen Pull-up High').map((p): FreePin => ({ ...p, boot: 'high' })),
+    ...pins(['TXD0'], C6_ALL, 'UART0 TX: gibt beim Start Meldungen aus').map((p): FreePin => ({ ...p, boot: 'high' })), ...pins(['RXD0'], C6_ALL, 'UART0 RX').map((p): FreePin => ({ ...p, boot: 'high' }))
+  ],
+  fixed: [
+    { pin: 'IO8', role: 'strap', note: 'beim Reset High (für den Download nötig), 10 kΩ nach 3,3 V' }, { pin: 'IO9', role: 'strap', note: 'Startart: Low beim Reset = Download; BOOT-Taster und 10 kΩ nach 3,3 V' },
+    { pin: 'IO4', role: 'strap', note: 'MTMS, SDIO-Zeitverhalten' }, { pin: 'IO5', role: 'strap', note: 'MTDI, SDIO-Zeitverhalten' }, { pin: 'IO15', role: 'strap', note: 'wählt die JTAG-Quelle' },
+    { pin: 'IO12', role: 'usb', note: 'USB D−, USB-Serial/JTAG' }, { pin: 'IO13', role: 'usb', note: 'USB D+, USB-Serial/JTAG' }, { pin: 'EN', role: 'reset', note: '10 kΩ / 1 µF und RESET-Taster' }
+  ],
+  open: ['IO4', 'IO5', 'IO15'],
+  adc: { vMax: 3.3, text: 'ADC1 (IO0–IO3, IO6), mit größter Dämpfung bis rund 3,3 V' },
+  prog: 'usb', usbPins: ['IO13', 'IO12'], can: true,
+  count: 'Impulszähler PCNT in Hardware', pwm: 'Der ESP32-C6 hat 6 PWM-Kanäle (LEDC).',
+  choice: 'ESP32-C6-MINI-1-N4 mit Reset-Glied, BOOT- und RESET-Taster, USB direkt am Modul',
+  why: 'Wi-Fi 6 (2,4 GHz), Bluetooth LE und dazu Zigbee, Thread und Matter: der richtige für Smart-Home-Geräte. Ein RISC-V-Kern mit 160 MHz, USB-Serial/JTAG eingebaut. Das kleine Modul (13,2 × 16,6 mm) bringt Antenne, Quarz und 4 MB Flash mit.',
+  risks: ['Die Antenne gehört an die Platinenkante; darunter auf allen Lagen kein Kupfer.', 'Sendespitzen bis rund 0,4 A: 10 µF und 100 nF dicht am 3V3-Pin.', 'IO4, IO5, IO8, IO9 und IO15 legen die Startart fest und bleiben frei von Lasten.', 'Die Anschlüsse liegen unter dem Modul: vom Fertiger bestücken lassen.'],
+  source: 'Espressif ESP32-C6-MINI-1 Datenblatt v1.5 (Tab. 3-1, Kap. 4 und 9) und ESP32-C6 Datenblatt v1.6'
+}
+
 /** Bauteile, die man zählt – „Pico 2 Relais" kann „Pico und 2 Relais" heißen, „4 Stück Relais" ist keine Stückzahl der Platine. */
 export const COUNTED_PART = '(?:(?:dc|status|rote|grüne|gelbe|blaue|weiße|kleine|große|\\d+\\s*-?\\s*v)[\\s-]+)?[a-zäöüß-]*(?:relais|relay|motor|\\bleds?\\b|taster|button|ventil|lüfter|pumpe|lampe|eingäng|ausgäng|optokoppler|sensor|servo|kan[aä]l|outputs?\\b|inputs?\\b|leuchtdiode|streifen|endschalter|klemme|last(?:en)?\\b)'
 /** „Pico 2 Relais" ohne Komma: Ob der Pico 2 (RP2350) oder ein Pico und zwei Relais gemeint sind, steht nicht da. */
@@ -297,7 +377,7 @@ const NOT_ESP32 = '(?<!esp-?\\s?32[^.;,]{0,20})', NOT_ESP32_AFTER = '(?![^.;,]{0
 export const CONTROLLERS: Controller[] = [
   { id: 'esp32s3', short: 'ESP32-S3', name: 'ESP32-S3-WROOM-1', available: true, block: 'esp32s3', radio: 'WLAN und Bluetooth LE', usb: true, re: '\\besp[- ]?32[- ]?s3\\w*', spec: SPEC_ESP32S3 },
   { id: 'esp32c3', short: 'ESP32-C3', name: 'ESP32-C3-WROOM-02', available: true, block: 'esp32c3', radio: 'WLAN und Bluetooth LE', usb: true, re: '\\besp[- ]?32[- ]?c3\\w*|\\bc3[- ]mini\\b', spec: SPEC_ESP32C3 },
-  { id: 'esp32c6', short: 'ESP32-C6', name: 'ESP32-C6 (Modul)', available: false, radio: 'WLAN, Bluetooth LE, Zigbee/Thread', usb: true, re: '\\besp[- ]?32[- ]?c6\\w*' },
+  { id: 'esp32c6', short: 'ESP32-C6', name: 'ESP32-C6-MINI-1', available: true, block: 'esp32c6', spec: SPEC_ESP32C6, radio: 'WLAN, Bluetooth LE, Zigbee/Thread', usb: true, re: '\\besp[- ]?32[- ]?c6\\w*' },
   { id: 'esp32s2', short: 'ESP32-S2', name: 'ESP32-S2 (Modul)', available: false, radio: 'WLAN', usb: true, re: '\\besp[- ]?32[- ]?s2\\w*' },
   // weitere ESP32-Familien ohne Baustein: erkannt und ehrlich gemeldet, statt still als ESP32-S3 gebaut
   { id: 'esp32other', short: 'ESP32 (andere Variante)', name: 'ESP32-C2/C5/H2/P4, ESP32-PICO, ESP32-CAM, WROVER', available: false, re: '\\besp[- ]?32[- ]?(?:c[25]|h[24]|p4|pico|cam|wrover)\\w*' },
@@ -306,7 +386,8 @@ export const CONTROLLERS: Controller[] = [
   // Pico 2 / RP2350 ist ein anderer Chip – eigener Eintrag vor dem Pico, damit er nicht still als Pico gebaut wird
   { id: 'rp2350', short: 'Raspberry Pi Pico 2 / RP2350', name: 'RP2350 bzw. Raspberry Pi Pico 2', available: false, usb: true, re: `\\brp235\\d\\w*|\\bpico[- ]?2(?:[- ]?w)?\\b(?![.,]\\d)(?!\\s*(?:x\\b|×|-?kanal|-?fach|-?\\s*(?:v|volt|a|ma|w|watt|mm|cm)(?![a-zäöüß])))(?!\\s+${COUNTED_PART})` },
   { id: 'picow', short: 'Raspberry Pi Pico W', name: 'Raspberry Pi Pico W (Steckmodul, RP2040)', available: true, block: 'picow', spec: picoSpec(true), radio: 'WLAN und Bluetooth LE', usb: true, re: '\\bpico[- ]?w\\b' },
-  { id: 'pico', short: 'Raspberry Pi Pico', name: 'Raspberry Pi Pico (Steckmodul, RP2040)', available: true, block: 'pico', spec: picoSpec(false), radio: '', usb: true, re: '\\brp2040\\b|raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b' },
+  { id: 'pico', short: 'Raspberry Pi Pico', name: 'Raspberry Pi Pico (Steckmodul, RP2040)', available: true, block: 'pico', spec: picoSpec(false), radio: '', usb: true, re: 'raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b|\\bpico\\b[^.;,]{0,20}\\brp[- ]?2040\\b|\\brp[- ]?2040\\b[^.;,]{0,20}\\bpico\\b' },
+  { id: 'rp2040', short: 'RP2040 (Chip)', name: 'RP2040 (QFN-56, direkt auf der Platine)', available: true, block: 'rp2040', spec: SPEC_RP2040, radio: '', usb: true, re: '\\brp[- ]?2040\\b' },
   { id: 'arduino', short: 'Arduino-Platine', name: 'Arduino Uno/Nano/Mega als Steckmodul', available: false, re: '\\barduino[- ](?:uno|nano|mega|micro|leonardo|due|pro[- ]?mini)\\b' },
   // „Arduino" ohne Typ: welche Platine gemeint ist, steht nicht da – nie still einen anderen Controller bauen, sondern fragen
   { id: 'arduinoany', short: 'Arduino (ohne Typ)', name: 'Arduino ohne Angabe der Platine', available: false, re: '\\barduino\\b(?![- ]?(?:ide|kompatib|compatib|programm|sketch|framework|code|bibliothek|librar|core|umgebung|software))' },
@@ -314,6 +395,7 @@ export const CONTROLLERS: Controller[] = [
   { id: 'atmega', short: 'ATmega (anderer Typ)', name: 'ATmega außer ATmega328P (z. B. ATmega32U4, ATmega2560)', available: false, re: '\\batmega\\w*' },
   { id: 'attiny', short: 'ATtiny', name: 'ATtiny', available: false, re: '\\battiny\\w*' },
   { id: 'stm32f103', short: 'STM32F103', name: 'STM32F103C8T6 (LQFP-48, Cortex-M3)', available: true, block: 'stm32f103', spec: SPEC_STM32F103, radio: '', usb: false, re: '\\bstm32[- ]?f103\\w*|\\bblue[- ]?pill\\b|\\bstm32\\b(?!\\s*black)(?![- ]?[a-z]{1,2}\\d)' },
+  { id: 'stm32g431', short: 'STM32G431', name: 'STM32G431CBT6 (LQFP-48, Cortex-M4F)', available: true, block: 'stm32g431', spec: SPEC_STM32G431, radio: '', usb: false, re: '\\bstm32[- ]?g4(?:31\\w*|xx)?(?![0-9a-z])' },
   { id: 'stm32', short: 'STM32', name: 'STM32/STM8', available: false, re: '\\bstm(?:32|8)\\w*' },
   { id: 'nrf52', short: 'nRF52', name: 'nRF51/nRF52', available: false, re: '\\bnrf5\\d\\w*' },
   { id: 'pic', short: 'PIC', name: 'PIC-Mikrocontroller', available: false, re: '\\bpic(?:1[0268]|32)\\w*' },
@@ -326,6 +408,10 @@ export const CONTROLLERS: Controller[] = [
 export const controllerById = (id: string | undefined): Controller | undefined => CONTROLLERS.find(c => c.id === id)
 /** Controller mit geprüftem Baustein – nur diese stehen in Fragen und Werkzeugen zur Wahl. */
 export const availableControllers = (): Controller[] => CONTROLLERS.filter(c => c.available)
+/** Nächstliegender Ersatz für einen Controller ohne Baustein, nach Funk, Hersteller und Rechenkern */
+const NEAR: Record<string, string[]> = { nrf52: ['esp32c6', 'esp32c3'], stm32: ['stm32g431', 'stm32f103'], rp2350: ['rp2040', 'pico'], esp32s2: ['esp32s3'], esp32other: ['esp32wroom32', 'esp32c6'], arduino: ['atmega328'], arduinoany: ['atmega328'], atmega: ['atmega328'], attiny: ['atmega328'], ch32v: ['stm32f103'], samd: ['rp2040'], teensy: ['stm32g431'] }
+/** Baubare Controller als Ersatz, der ähnlichste zuerst */
+export const replacements = (id: string): Controller[] => { const near = NEAR[id] ?? [], at = (c: Controller) => { const i = near.indexOf(c.id); return i < 0 ? near.length : i }; return [...availableControllers()].sort((a, b) => at(a) - at(b)) }
 /** Gibt es für diese Kennung einen Baustein? 'none' ist keine Controller-Kennung. */
 export const isAvailable = (id: string): boolean => !!controllerById(id)?.available
 /** Kurzer Name zur Kennung; unbekannte Kennungen bleiben, wie sie sind. */

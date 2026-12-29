@@ -66,7 +66,7 @@ export const isAntenna = (f: Footprint) => { const t = fpName(f) + ' ' + f.value
     // fremde Bibliotheken: am Modulnamen; Entwicklungsplatinen (DevKit) und Module mit Antennenstecker nicht
     && (/WROOM|WROVER|ESP32-?[CSH]\d[A-Z0-9]*-MINI|ESP32-MINI|\bESP-?(?:12[EFS]?|07)\b/i.test(t) || RADIO.test(t.replace(/_/g, ' '))) }
 // Stromkette links → rechts: Eingang, Schutz, Regler, MCU, Peripherie (Kennung des Bausteins vor dem Doppelpunkt)
-const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, j_bat: 0, bat_guard: 1, bat_rev: 1, bat_fuse: 1, bat_watch: 2, buckboost3v3: 3, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4, stm32f103: 4 }
+const RANK: Record<string, number> = { usbc: 0, pwr_in: 0, lipo: 1, revpol: 1, j_bat: 0, bat_guard: 1, bat_rev: 1, bat_fuse: 1, bat_watch: 2, buckboost3v3: 3, buck5v: 2, buck3v3: 3, ldo3v3: 3, vsys_feed: 3, esp32s3: 4, esp32wroom32: 4, esp32c3: 4, esp8266: 4, pico: 4, picow: 4, atmega328: 4, stm32f103: 4, stm32g431: 4, rp2040: 4, esp32c6: 4 }
 export const POWER_IN = /^(VBUS|VIN|V_IN|VCC_IN|PWR_IN|\+?VBAT|BAT\+?|VBATT)$/i
 
 const shapeBox = (s: Shape, e: (p: Vec2) => void) => {

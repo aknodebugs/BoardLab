@@ -25,7 +25,7 @@ export interface Target {
 }
 // Messbereiche: ESP8266EX-Datenblatt, Kapitel ADC (TOUT 0 … 1,0 V); NodeMCU und D1 mini haben davor einen Teiler für 3,3 V.
 // ESP32, S3, C3: ESP-IDF, Kapitel ADC, größte Dämpfung (2,45 / 3,1 / 2,5 V); der Anschlag bei 3,1 V ist ein Richtwert.
-// Arbeitsspeicher: Datenblätter von Microchip (ATmega328P 2 KB, 168 1 KB, 32U4 2,5 KB, 2560 8 KB, ATtiny85 512 Byte), ST (STM32F103x8/xB 20 KB) und
+// Arbeitsspeicher: Datenblätter von Microchip (ATmega328P 2 KB, 168 1 KB, 32U4 2,5 KB, 2560 8 KB, ATtiny85 512 Byte), ST (STM32F103x8/xB 20 KB, STM32G431 32 KB) und
 // Raspberry Pi (RP2040 264 KB, davon nutzt der Arduino-Kern 256 KB); ESP32 und ESP8266: die Grenze, die die Arduino-Umgebung nennt.
 const range = (from: number, n: number) => Object.fromEntries(Array.from({ length: n }, (_, k) => [k, from + k]))
 const esp = (name: string, analog: Record<number, number>, led: number, more: Record<string, string>): Target => ({
@@ -55,6 +55,6 @@ export function targetOf(text: string): Target {
     return ram === 2048 ? TARGETS.avr : { ...TARGETS.avr, ram }
   }
   if (/RP2040|RP2350|\bPICO\b/.test(s)) return TARGETS.rp2040
-  if (/STM32|GD32|SAMD|NRF5\d|CH32/.test(s)) return /STM32F103.[8B]/.test(s) ? { ...TARGETS.arm, ram: 20480 } : TARGETS.arm
+  if (/STM32|GD32|SAMD|NRF5\d|CH32/.test(s)) return /STM32G431/.test(s) ? { ...TARGETS.arm, ram: 32768, defines: { ...TARGETS.arm.defines, F_CPU: '170000000L' } } : /STM32F103.[8B]/.test(s) ? { ...TARGETS.arm, ram: 20480 } : TARGETS.arm
   return TARGETS.esp32
 }

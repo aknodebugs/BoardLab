@@ -40,6 +40,8 @@ export const ADC: Partial<Record<EspChip, { pins: number[]; max: number; atten: 
   esp32: { pins: [32, 33, 34, 35, 36, 37, 38, 39, 0, 2, 4, 12, 13, 14, 15, 25, 26, 27], max: 2.45, atten: '11 dB', ranges: '0 dB: 100–950 mV, 2,5 dB: 100–1250 mV, 6 dB: 150–1750 mV, 11 dB: 150–2450 mV' },
   esp32s3: { pins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20], max: 3.1, atten: '12 dB', ranges: '0 dB: 0–950 mV, 2,5 dB: 0–1250 mV, 6 dB: 0–1750 mV, 12 dB: 0–3100 mV' },
   esp32c3: { pins: [0, 1, 2, 3, 4, 5], max: 2.5, atten: '12 dB', ranges: '0 dB: 0–750 mV, 2,5 dB: 0–1050 mV, 6 dB: 0–1300 mV, 12 dB: 0–2500 mV' },
+  // ESP32-C6 Series Datasheet v1.6, Tab. „ADC Calibration Results"
+  esp32c6: { pins: [0, 1, 2, 3, 4, 5, 6], max: 3.3, atten: '12 dB', ranges: '0 dB: 0–1000 mV, 2,5 dB: 0–1300 mV, 6 dB: 0–1900 mV, 12 dB: 0–3300 mV' },
   // Tab. „ADC Calibration Results" der Chip-Datenblätter ESP8684 und ESP32-H2
   esp32c2: { pins: [0, 1, 2, 3, 4], max: 2.8, atten: '12 dB', ranges: '0 dB: 0–950 mV, 12 dB: 0–2800 mV' },
   esp32h2: { pins: [1, 2, 3, 4, 5], max: 3.3, atten: '12 dB', ranges: '0 dB: 0–1000 mV, 2,5 dB: 0–1300 mV, 6 dB: 0–1900 mV, 12 dB: 0–3300 mV' }

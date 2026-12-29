@@ -244,7 +244,7 @@ export function deviations(b: Board, wants: readonly Want[]): Deviation[] {
       case 'rs485': if (!got.rs485) no('RS-485 gewünscht, aber kein Transceiver zwischen Klemme und Controller'); break
       case 'i2c': if (!got.i2c) no('I²C gewünscht, aber SDA oder SCL führt nicht vom Controller zu einem Anschluss oder Sensor'); break
       case 'usbserial': if (!got.usbserial) no('USB-Seriell gewünscht, aber die Datenleitungen der USB-Buchse kommen nicht beim Controller an'); break
-      case 'mcu': { const c = controllerById(w.id), re = c && { esp32s3: /ESP32-S3/i, esp32c3: /ESP32-C3/i, esp32wroom32: /ESP32-WROOM-32/i, esp8266: /ESP-?12/i, atmega328: /ATmega328/i, stm32f103: /STM32F103/i, pico: /Pico/i, picow: /Pico/i }[c.id as string]; if (re && !has(re)) no(`${c!.short} gewünscht, nicht auf der Platine`); break }
+      case 'mcu': { const c = controllerById(w.id), re = c && { esp32s3: /ESP32-S3/i, esp32c3: /ESP32-C3/i, esp32wroom32: /ESP32-WROOM-32/i, esp8266: /ESP-?12/i, atmega328: /ATmega328/i, stm32f103: /STM32F103/i, stm32g431: /STM32G431/i, rp2040: /RP2040/i, esp32c6: /ESP32-C6/i, pico: /Pico/i, picow: /Pico/i }[c.id as string]; if (re && !has(re)) no(`${c!.short} gewünscht, nicht auf der Platine`); break }
       case 'named': no(`Genannt, aber nicht erfüllt: ${w.id}`); break   // beim Bau am Plan festgestellt; weg erst durch neuen Bau oder Freigabe
       case 'missing': no(`Es fehlt: ${w.id}`); break   // Hauptfunktion ohne Baustein (functions.ts), weg erst durch neuen Bau oder Freigabe
       case 'weaker': case 'risk': no(w.id ?? ''); break   // bewusst schwächer gewählt bzw. Gefahr aus dem Plan (hazards.ts): sperrt nicht, hält aber „bestellfertig" auf

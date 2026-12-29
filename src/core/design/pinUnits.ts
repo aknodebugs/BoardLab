@@ -39,7 +39,28 @@ const RP2040: UnitTable = {
   timer: Object.fromEntries([...Array.from({ length: 23 }, (_, i) => i), 26, 27, 28].map(n => [g(n)[0], ['PWM' + (n >> 1 & 7), n & 1 ? 'B' : 'A']])),
   count: Object.fromEntries(Array.from({ length: 23 }, (_, i) => i).filter(n => n & 1).map(n => [g(n)[0], 'PWM' + (n >> 1 & 7)]))
 }
+/** Der einzelne Chip führt alle 30 Pins heraus (Tab. 2 „GPIO Bank 0 Functions") */
+const c = (...n: number[]) => n.map(k => k >= 26 ? `GPIO${k}/ADC${k - 26}` : 'GPIO' + k), ALL30 = Array.from({ length: 30 }, (_, i) => i)
+const RP2040_CHIP: UnitTable = {
+  units: [
+    ['UART0', { tx: c(0, 12, 16, 28), rx: c(1, 13, 17, 29) }], ['UART1', { tx: c(4, 8, 20, 24), rx: c(5, 9, 21, 25) }],
+    ['I2C0', { sda: c(0, 4, 8, 12, 16, 20, 24, 28), scl: c(1, 5, 9, 13, 17, 21, 25, 29) }], ['I2C1', { sda: c(2, 6, 10, 14, 18, 22, 26), scl: c(3, 7, 11, 15, 19, 23, 27) }],
+    ['SPI0', { miso: c(0, 4, 16, 20), sck: c(2, 6, 18, 22), mosi: c(3, 7, 19, 23) }], ['SPI1', { miso: c(8, 12, 24, 28), sck: c(10, 14, 26), mosi: c(11, 15, 27) }]
+  ],
+  timer: Object.fromEntries(ALL30.map(n => [c(n)[0], ['PWM' + (n >> 1 & 7), n & 1 ? 'B' : 'A']])),
+  count: Object.fromEntries(ALL30.filter(n => n & 1).map(n => [c(n)[0], 'PWM' + (n >> 1 & 7)]))
+}
 const TABLES: Record<string, UnitTable> = {
+  rp2040: RP2040_CHIP,
+  // ST DS12589 Rev 6, Tab. 13
+  stm32g431: {
+    units: [
+      ['USART3', { tx: ['PB10'], rx: ['PB11'] }], ['USART2', { tx: ['PA2'], rx: ['PA3'] }], ['USART1', { tx: ['PA9'], rx: ['PA10'] }], ['I2C2', { sda: ['PA8'], scl: ['PA9'] }], ['FDCAN1', { cantx: ['PA12'], canrx: ['PA11'] }],
+      ['SPI2', { sck: ['PB13'], miso: ['PB14'], mosi: ['PB15'] }], ['SPI1', { sck: ['PA5'], miso: ['PA6'], mosi: ['PA7'] }]
+    ],
+    timer: { PA8: ['TIM1', '1'], PA9: ['TIM1', '2'], PA10: ['TIM1', '3'], PA6: ['TIM3', '1'], PA7: ['TIM3', '2'], PB0: ['TIM3', '3'], PB1: ['TIM3', '4'], PA1: ['TIM2', '2'], PB7: ['TIM4', '2'], PB9: ['TIM4', '4'], PB14: ['TIM15', '1'], PB15: ['TIM15', '2'] },
+    count: { PA0: 'TIM2' }
+  },
   pico: RP2040, picow: RP2040,
   stm32f103: {
     units: [

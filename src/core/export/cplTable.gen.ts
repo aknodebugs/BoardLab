@@ -1,9 +1,12 @@
-// Erzeugt von tools/drehtabelle.ts am 2026-12-26 – nicht von Hand ändern.
+// Erzeugt von tools/drehtabelle.ts am 2026-12-29 – nicht von Hand ändern.
 // Drehversatz (Grad) der KiCad-Bauform gegen die Nulllage der Katalog-Bauform derselben LCSC-Nummer, aus der Lage der Pads gerechnet.
 // Vergleichsgrundlage: EasyEDA-Bibliothek von JLCPCB/LCSC (https://easyeda.com). Nicht eindeutige Teile fehlen hier und bleiben zu prüfen.
 export const CPL_TABLE: Record<string, number> = {
+  'C1525|C_0402_1005Metric': 0,
+  'C1548|C_0402_1005Metric': 0,
   'C1620|C_0603_1608Metric': 0,
   'C1671|C_0603_1608Metric': 0,
+  'C2040|QFN-56-1EP_7x7mm_P0.4mm_EP3.2x3.2mm': 0,
   'C2145|SOT-23': 180,
   'C2286|LED_0603_1608Metric': 0,
   'C2480|D_SMA': 0,
@@ -19,6 +22,7 @@ export const CPL_TABLE: Record<string, number> = {
   'C8734|LQFP-48_7x7mm_P0.5mm': 270,
   'C8963|SOIC-8_3.9x4.9mm_P1.27mm': 270,
   'C9965|SOT-23': 180,
+  'C11702|R_0402_1005Metric': 0,
   'C12084|SOIC-8_3.9x4.9mm_P1.27mm': 270,
   'C14663|C_0603_1608Metric': 0,
   'C14877|TQFP-32_7x7mm_P0.8mm': 270,
@@ -48,6 +52,8 @@ export const CPL_TABLE: Record<string, number> = {
   'C23182|R_0603_1608Metric': 0,
   'C23186|R_0603_1608Metric': 0,
   'C23231|R_0603_1608Metric': 0,
+  'C25100|R_0402_1005Metric': 0,
+  'C25744|R_0402_1005Metric': 0,
   'C25803|R_0603_1608Metric': 0,
   'C25804|R_0603_1608Metric': 0,
   'C25810|R_0603_1608Metric': 0,
@@ -64,6 +70,7 @@ export const CPL_TABLE: Record<string, number> = {
   'C48467|Fuse_Littelfuse-NANO2-451_453': 0,
   'C50506|HTSSOP-16-1EP_4.4x5mm_P0.65mm_EP3.4x5mm_Mask2.46x2.31mm_ThermalVias': 270,
   'C51118|SOT-23-5': 270,
+  'C52923|C_0402_1005Metric': 0,
   'C54313|VQFN-16-1EP_3x3mm_P0.5mm_EP1.6x1.6mm_ThermalVias': 0,
   'C57112|C_0603_1608Metric': 0,
   'C65009|D_SMA': 0,
@@ -78,6 +85,7 @@ export const CPL_TABLE: Record<string, number> = {
   'C85100|D_SMC': 0,
   'C87469|SOT-23-8': 180,
   'C92489|Bosch_LGA-8_2.5x2.5mm_P0.65mm_ClockwisePinNumbering': 90,
+  'C97521|SOIC-8_5.3x5.3mm_P1.27mm': 270,
   'C99548|Fuse_Littelfuse-NANO2-451_453': 0,
   'C105366|R_2512_6332Metric': 0,
   'C106218|C_0603_1608Metric': 0,
@@ -94,6 +102,7 @@ export const CPL_TABLE: Record<string, number> = {
   'C460954|D_PowerDI-5': 90,
   'C506582|TO-252-2': 180,
   'C524806|TI_SO-PowerPAD-8_ThermalVias': 270,
+  'C529355|LQFP-48_7x7mm_P0.5mm': 270,
   'C585350|microSD_HC_Molex_104031-0811': 180,
   'C701341|ESP32-WROOM-32E': 270,
   'C967633|LGA-14_3x2.5mm_P0.5mm_LayoutBorder3x4y': 0,
@@ -107,6 +116,8 @@ export const CPL_TABLE: Record<string, number> = {
   'C2934560|ESP32-C3-WROOM-02': 0,
   'C3281500|TO-252-2': 180,
   'C5334380|TO-252-2': 180,
+  'C5736265|ESP32-C6-MINI-1': 0,
   'C19077408|D_SOD-123': 0,
+  'C20625731|Crystal_SMD_3225-4Pin_3.2x2.5mm': 0,
   'C22371361|SOT-23': 180
 }

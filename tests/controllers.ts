@@ -24,13 +24,13 @@ const probe = new Session() as unknown as { loadSymbol(id: string): { pins: SymP
 console.log('Katalog')
 {
   const ids = availableControllers().map(c => c.id).join()
-  ok(ids === 'esp32s3,esp32c3,esp32wroom32,esp8266,picow,pico,atmega328,stm32f103', `baubare Controller: ${ids}`)
+  ok(ids === 'esp32s3,esp32c3,esp32c6,esp32wroom32,esp8266,picow,pico,rp2040,atmega328,stm32f103,stm32g431', `baubare Controller: ${ids}`)
   ok(availableControllers().every(c => !!c.spec) && CONTROLLERS.filter(c => !c.available).every(c => !controllerSpec(c.id)), 'jeder baubare Controller hat Pinregeln, die nicht baubaren keine')
   ok(controllerFromValue('ESP-12F')?.id === 'esp8266' && controllerFromValue('ESP32-C3')?.id === 'esp32c3' && controllerFromValue('Pico W')?.id === 'picow' && controllerFromValue('ATmega328P')?.id === 'atmega328' && controllerFromValue('Wemos D1 mini')?.id === 'esp8266' && controllerFromValue('quatsch') === undefined,
     'Namen aus Antworten und Modell-JSON führen auf die Katalogkennung')
   const P = (t: string) => parseRequirements(t).req.mcu
   ok(P('Wemos D1 mini mit 2 LEDs, USB') === 'esp8266' && P('NodeMCU mit Relais, 12 V') === 'esp8266' && P('ESP32-WROOM-32E mit 2 LEDs, USB') === 'esp32wroom32' && P('ESP32-C3 mit LED, USB-C') === 'esp32c3'
-    && P('RP2040 mit 2 LEDs, USB') === 'pico' && P('Raspberry Pi Pico W mit LED, USB') === 'picow' && P('ATmega328P mit 2 Relais, 12 V') === 'atmega328' && P('Pico 2 W mit LED, USB') === 'rp2350' && P('Pi Pico mit 2 LEDs, USB') === 'pico',
+    && P('RP2040 mit 2 LEDs, USB') === 'rp2040' && P('Platine mit RP2040 Pico und LED, USB') === 'pico' && P('Pico mit RP2040 und LED, USB') === 'pico' && P('STM32G431 mit CAN, 12 V') === 'stm32g431' && P('STM32G474 mit CAN, 12 V') === 'stm32' && P('STM32 mit 2 LEDs, 12 V') === 'stm32f103' && P('ESP32-C6 mit LED, USB-C') === 'esp32c6' && P('Raspberry Pi Pico W mit LED, USB') === 'picow' && P('ATmega328P mit 2 Relais, 12 V') === 'atmega328' && P('Pico 2 W mit LED, USB') === 'rp2350' && P('Pi Pico mit 2 LEDs, USB') === 'pico',
     `Parser erkennt die Controller im Wunschtext (${['Wemos D1 mini mit 2 LEDs, USB', 'Pico 2 W mit LED, USB', 'Pi Pico mit 2 LEDs, USB'].map(P).join(', ')})`)
   ok(expandPinNumbers('[1,15,38,39]').join() === '1,15,38,39' && expandPinNumbers('7').join() === '7' && expandPinNumbers('[1-3,5]').join() === '1,2,3,5', 'gestapelte Pins der KiCad-9-Symbole („[1,15,38,39]") werden zu einzelnen Pins')
 }
@@ -44,7 +44,7 @@ for (const c of availableControllers()) {
   const twice = [...free, ...fixed].filter((n, i, a) => a.indexOf(n) !== i)
   ok(twice.length === 0 && sp.open.every(n => fixed.includes(n)), `${c.short}: kein Pin doppelt, offene Pins sind fest belegte${twice.length ? ' – doppelt: ' + twice.join(', ') : ''}`)
   // was nicht im Katalog steht, darf nur Versorgung, Masse oder „nicht angeschlossen" sein – sonst fehlt ein Pin in den Regeln
-  const rest = sym.pins.filter(p => !free.includes(p.name) && !fixed.includes(p.name) && !(/^(GND|VDDA?|VSSA?|VBAT|VCC|AVCC|3V3|VSYS|VBUS|NC)$/.test(p.name) && /^(power_in|power_out|passive|no_connect)$/.test(p.type)))
+  const rest = sym.pins.filter(p => !free.includes(p.name) && !fixed.includes(p.name) && !(/^(GND|VDDA?|VSSA?|VBAT|VCC|AVCC|3V3|VSYS|VBUS|NC|IOVDD|DVDD|USB_VDD|ADC_AVDD|VREG_VIN|VREG_VOUT|VREF\+)$/.test(p.name) && /^(power_in|power_out|passive|no_connect|input)$/.test(p.type)))
   ok(rest.length === 0, `${c.short}: jeder Signalpin des Symbols ist im Katalog frei oder fest${rest.length ? ' – ohne Regel: ' + rest.map(p => p.name).join(', ') : ''}`)
   const noPad = sym.pins.filter(p => !fp?.pads.some(q => q.num === p.num)).map(p => `${p.name} (${p.num})`)
   ok(!!fp && noPad.length === 0, `${c.short}: jeder Pin hat ein Pad im Footprint ${sp.footprint}${noPad.length ? ' – ohne Pad: ' + noPad.join(', ') : ''}`)
@@ -64,6 +64,9 @@ for (const c of availableControllers()) {
     && !controllerSpec('esp32wroom32')!.free.some(p => /^IO(4|13|14|25|26|27)$/.test(p.pin) && p.caps.includes('adc')),
     'ESP32-WROOM-32E: IO34–39 nur Eingang, Strapping-Pins IO0/2/5/12/15 nie vergeben, ADC2-Pins nicht als Analogeingang (mit WLAN nicht nutzbar)')
   ok(['IO2', 'IO8', 'IO9'].every(p => fixedOf('esp32c3').get(p) === 'strap') && fixedOf('esp32c3').get('IO18') === 'usb' && fixedOf('esp32c3').get('IO19') === 'usb', 'ESP32-C3: IO2/8/9 Startpins, IO18/19 USB')
+  ok(fixedOf('stm32g431').get('PB8') === 'strap' && ['PB4', 'PB6', 'PA15', 'PB3'].every(p => controllerSpec('stm32g431')!.open.includes(p)) && capsOf('stm32g431', 'PA12').includes('cantx') && capsOf('stm32g431', 'PA11').includes('canrx') && !capsOf('stm32g431', 'PB13').includes('adc') && !capsOf('stm32g431', 'PB10').includes('adc') && capsOf('stm32g431', 'PB2').includes('adc'), 'STM32G431: BOOT0 (PB8) nie vergeben, CAN auf PA11/PA12, PB10 und PB13 ohne Analogeingang (DS12589, Tab. 12)')
+  ok(['IO4', 'IO5', 'IO8', 'IO9', 'IO15'].every(p => fixedOf('esp32c6').get(p) === 'strap') && fixedOf('esp32c6').get('IO12') === 'usb' && fixedOf('esp32c6').get('IO13') === 'usb' && ['IO18', 'IO23', 'IO6'].every(p => controllerSpec('esp32c6')!.free.find(x => x.pin === p)?.boot === 'high'), 'ESP32-C6: fünf Startpins, USB an IO12/IO13, SDIO-Pins und MTCK beim Start High')
+  ok(controllerSpec('rp2040')!.free.length === 30 && controllerSpec('rp2040')!.free.filter(p => p.caps.includes('adc')).length === 4 && !controllerSpec('rp2040')!.can, 'RP2040: 30 freie GPIOs, vier davon analog, kein CAN')
   ok(['GPIO26_ADC0', 'GPIO27_ADC1', 'GPIO28_ADC2'].every(p => capsOf('pico', p).includes('adc')) && controllerSpec('pico')!.free.filter(p => p.caps.includes('adc')).length === 3 && controllerSpec('pico')!.supply === 'module', 'Pico: drei ADC-Pins (GPIO26–28), Steckmodul mit eigenem Regler')
   ok(capsOf('atmega328', 'ADC6').join() === 'adc' && capsOf('atmega328', 'ADC7').join() === 'adc' && ['PD3', 'PD5', 'PD6', 'PB1', 'PB2'].every(p => capsOf('atmega328', p).includes('pwm')) && !capsOf('atmega328', 'PD2').includes('pwm')
     && capsOf('atmega328', 'PC4').includes('sda') && capsOf('atmega328', 'PC5').includes('scl'), 'ATmega328P: ADC6/7 nur analog, PWM auf PD3/PD5/PD6/PB1/PB2, I²C auf PC4/PC5')
@@ -85,7 +88,7 @@ console.log('Pinvergabe nach Fähigkeiten und ehrliche Grenzen')
   const r1 = kOhm(vs.parts.find(x => x.key === 'R1')!.value!), r2 = kOhm(vs.parts.find(x => x.key === 'R2')!.value!), vPin = 26.4 * 1.15 * r2 / (r1 + r2)
   ok(vPin > 0.5 && vPin <= 1.0, `ESP8266, 24 V: Teiler ${r1} kΩ / ${r2} kΩ – bei 26,4 V + 15 % liegen ${vPin.toFixed(2)} V am ADC (Grenze 1,0 V)`)
   const blockOf = (t: string) => plan(t).pl.blocking.join(' | ')
-  ok(/^CAN-Bus: Der ESP8266 hat keinen CAN-Controller.*ESP32-S3, ESP32-C3, ESP32 \(WROOM-32\), STM32F103\.$/.test(blockOf('ESP8266 mit CAN-Bus und 2 LEDs, 12 V')) && /keinen CAN-Controller/.test(blockOf('Raspberry Pi Pico mit CAN, 12 V')) && /keinen CAN-Controller/.test(blockOf('ATmega328P mit CAN, 12 V')),
+  ok(/^CAN-Bus: Der ESP8266 hat keinen CAN-Controller.*ESP32-S3, ESP32-C3, ESP32-C6, ESP32 \(WROOM-32\), STM32F103, STM32G431\.$/.test(blockOf('ESP8266 mit CAN-Bus und 2 LEDs, 12 V')) && /keinen CAN-Controller/.test(blockOf('Raspberry Pi Pico mit CAN, 12 V')) && /keinen CAN-Controller/.test(blockOf('ATmega328P mit CAN, 12 V')),
     'CAN an ESP8266, Pico und ATmega328P: ehrlich gesperrt, mit den Controllern, die CAN können')
   ok(/hat keinen Funk.*Raspberry Pi Pico W/.test(blockOf('Raspberry Pi Pico mit WLAN und 2 LEDs, USB')) && /hat keinen Funk/.test(blockOf('ATmega328P mit Bluetooth und LED, 12 V')) && plan('Raspberry Pi Pico W mit WLAN und 2 LEDs, USB').pl.blocking.length === 0,
     'WLAN/Bluetooth an Pico und ATmega328P: gesperrt; am Pico W baubar')
@@ -118,7 +121,10 @@ console.log('Je Controller ein Entwurf vom Text bis zur verlegten Platine')
     ['picow', 'Raspberry Pi Pico W mit 2 LEDs über USB'],
     ['pico', 'Raspberry Pi Pico mit RS485, 3 LEDs und I2C an 12 V'],
     ['atmega328', 'ATmega328P mit 2 Relais, I2C und 2 Tastern an 12 V'],
-    ['stm32f103', 'STM32F103 mit CAN, I2C und 2 LEDs an 24 V']
+    ['stm32f103', 'STM32F103 mit CAN, I2C und 2 LEDs an 24 V'],
+    ['stm32g431', 'STM32G431 mit CAN, I2C und 2 LEDs an 24 V'],
+    ['rp2040', 'RP2040 mit RS485, 3 LEDs und I2C an 12 V'],
+    ['esp32c6', 'ESP32-C6 mit I2C-Sensor und 2 LEDs, USB-C']
   ]
   for (const [id, text] of cases) {
     const p = parseRequirements(text), plan = planDesign(p.req), sp = controllerSpec(id)!

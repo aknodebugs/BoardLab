@@ -58,7 +58,7 @@ const BODY: [RegExp, RegExp][] = [
   [/^(?:AO340\dA|MMBT|BAV99|BAT54S|MAX809|SSM3K2615R|PSM712)/, /SOT-?23(?!-?[568])/i], [/^(?:IRLR|SUD50|SQD50)/, /TO-?252|DPAK/i], [/^AMS1117/, /SOT-?223/i], [/^RVT\d+UF/, /CP_Elec|SMD,?D\d/i],
   // Kürzel der Hersteller im Teilnamen: TI „DBV“ und Microchip „OT“ = SOT-23-5, TI „D“ und MaxLinear „EN“ = SOIC-8, TI „DCN“ = SOT-23-8, ST „T6“ = LQFP, Atmel „AU“ = TQFP
   [/^(?:SN74\w+DBV|MCP141[56]T-E\/OT|AP2112K)/, /SOT-?23-?5|SOT-?25/i], [/^(?:USBLC6-2SC6|DW01A|AP6320\dWU)/, /SOT-?23-?6|SOT-?26/i], [/^INA219AIDCN/, /SOT-?23-?8/i],
-  [/^(?:SN65HVD230D|SP3485EN)/, /(?<![A-Z])SO(?:IC|P)?-?8(?!\d)/i], [/^CH340C/, /(?<![A-Z])SO(?:IC|P)?-?16(?!\d)/i], [/^STM32F103C8T6/, /QFP-?48/i], [/^ATMEGA328P-AU/, /QFP-?32/i]
+  [/^(?:SN65HVD230D|SP3485EN)/, /(?<![A-Z])SO(?:IC|P)?-?8(?!\d)/i], [/^CH340C/, /(?<![A-Z])SO(?:IC|P)?-?16(?!\d)/i], [/^STM32(?:F103C8|G431CB)T6/, /QFP-?48/i], [/^RP2040/, /QFN-?56/i], [/^W25Q\d+JVS/, /(?<![A-Z])SO(?:IC|P)?-?8(?!\d)/i], [/^ATMEGA328P-AU/, /QFP-?32/i]
 ]
 const BODY_NAME = /SM[ABC](?![A-Z])|SOD-?\d+|SOT-?\d+|TO-?\d+|DO-?\d+|[DQ]FN|QFP|DIP|SOIC|SOP|PowerDI/i
 /** Gehäusebuchstabe der Tantalreihe TAJ → Grundfläche (EIA 535, 0,1 mm) */
@@ -96,7 +96,7 @@ const voltsIn = (v: string) => { const m = /(\d+(?:[.,]\d+)?)\s*([km]?)V(?![A-Za
 /** Teile ohne Typ im Wert (Farbe, Beschriftung, Frequenz): Woran man am Bauteil erkennt, dass die Nummer gemeint ist */
 const KIND: Record<string, RegExp> = {
   C2286: /(?=.*\b(?:rot|red)\b)(?=.*LED_0603)/i, C165948: /USB_C_Receptacle_HRO_TYPE-C-31-M-12/i, C231329: /SW_SPST_B3U-1000P/i, C240840: /FanPinHeader_1x04/i, C585350: /Molex_104031/i,
-  C2682775: /(?=.*\b8(?:[.,]0+)?\s*MHz)(?=.*3225-4Pin)/i, C105366: /(?=.*\b10\s*mΩ)(?=.*2512)/i, C424093: /MCP73831-?T?-?2/i, C2653552: /VNH5019A/i
+  C20625731: /(?=.*\b12(?:[.,]0+)?\s*MHz)(?=.*3225-4Pin)/i, C2682775: /(?=.*\b8(?:[.,]0+)?\s*MHz)(?=.*3225-4Pin)/i, C105366: /(?=.*\b10\s*mΩ)(?=.*2512)/i, C424093: /MCP73831-?T?-?2/i, C2653552: /VNH5019A/i
 }
 /** Sicherung: Nennstrom und Spannung aus der Nummer („0451005.MRL“ = 5 A, „1812L050/30PR“ = 0,5 A bis 30 V) */
 function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | undefined {

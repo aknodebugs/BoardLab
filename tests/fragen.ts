@@ -116,7 +116,7 @@ ok(true, 'durchgespielt')
 }
 
 console.log('Gewünschter Controller wird nie still ersetzt')
-for (const t of ['STM32F4 mit USB-C', 'stm32 blackpill mit 2 leds usb', 'Platine mit STM32F407 und CAN, 12 V, entscheide selbst', 'mach was mit nem STM32G431, usb, mir egal was, entscheide du']) {
+for (const t of ['STM32F4 mit USB-C', 'stm32 blackpill mit 2 leds usb', 'Platine mit STM32F407 und CAN, 12 V, entscheide selbst', 'mach was mit nem STM32H743, usb, mir egal was, entscheide du']) {
   const s = new Session(), p = plan(s, t), e = refused(s, { approval: 'decide' })
   ok(p.requirements.mcu === 'stm32' && p.open_questions.some(q => q.field === 'mcuAlt') && /Nicht gebaut/.test(e), `„${t}": bleibt STM32, fragt, baut nicht – auch nicht mit „entscheide selbst"`)
 }

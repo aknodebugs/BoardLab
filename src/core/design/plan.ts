@@ -157,7 +157,7 @@ function ldoLowDrop(): CircuitBlock {
 /** Belegte Fläche je Footprint (Gehäuse samt Pads, ungefähr Courtyard) in mm – für die Startgröße genügt das.
  *  TO-252 zählt mit seiner Kühlfläche: 16 × 16 mm ergeben mit dem Faktor 2,5 der Flächenschätzung rund 1 Zoll² Kupfer je MOSFET. */
 const FP_SIZE: [RegExp, number, number][] = [
-  [/ESP32-S3-WROOM-1/, 19, 26.5], [/ESP32-WROOM-32E/, 19, 26.5], [/ESP32-C3-WROOM-02/, 19, 21], [/ESP-12E/, 17, 25], [/RaspberryPi_Pico/, 23, 53],
+  [/ESP32-S3-WROOM-1/, 19, 26.5], [/ESP32-WROOM-32E/, 19, 26.5], [/ESP32-C3-WROOM-02/, 19, 21], [/ESP32-C6-MINI-1/, 15, 18.5], [/QFN-56/, 11, 11], [/LQFP-48/, 11, 11], [/ESP-12E/, 17, 25], [/RaspberryPi_Pico/, 23, 53],
   [/TQFP-32/, 10, 10], [/PinHeader_2x03/, 6, 8.5], [/USB_C_Receptacle/, 9.5, 8], [/SOT-223/, 8.4, 7.4], [/SOIC-16/, 7.4, 10.4], [/SOIC-8/, 7.4, 5.4],
   [/HTSSOP-16/, 7, 5.6], [/L_Cenker_CKCS5040/, 5.5, 4.5], [/D_SMA/, 6.5, 3.2], [/D_SOD-123/, 4.4, 2.2], [/SW_SPST_B3U/, 4, 3.4],
   [/Crystal_SMD_3225/, 4, 3.3], [/TO-252/, 16, 16], [/TSOT-23|SOT-23/, 3.6, 3.4], [/_1206_/, 4.6, 2.3], [/_0805_/, 3.4, 1.9], [/_0603_/, 3, 1.5]
@@ -369,9 +369,9 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       add(blk('usbc'), `Nur Programmier- und Datenanschluss des ${MC}; VBUS versorgt die Schaltung nicht (keine Rückspeisung in den PC)`)
       usbData = true
       decisions.push({
-        topic: 'Programmieranschluss', choice: `USB-C-Buchse nur für Daten (USB-Serial/JTAG des ${MC}), VBUS bleibt von der Versorgung getrennt`,
-        why: `Der ${MC} programmiert und debuggt direkt über USB (${isS3 ? 'IO19/IO20' : spec!.usbPins!.slice().reverse().join('/')}), ein USB-Seriell-Wandler entfällt. Getrenntes VBUS verhindert, dass das Netzteil in den PC zurückspeist.`,
-        alternatives: [isS3 ? 'Stiftleiste für UART0 (TXD0/RXD0, EN, IO0) mit externem Adapter – spart die Buchse' : 'Stiftleiste für UART0 mit externem Adapter – spart die Buchse', 'VBUS über eine Diode mit VIN verbinden, wenn die Platine auch nur am USB laufen soll'],
+        topic: 'Programmieranschluss', choice: `USB-C-Buchse nur für Daten (${req.mcu === 'rp2040' ? 'USB' : 'USB-Serial/JTAG'} des ${MC}), VBUS bleibt von der Versorgung getrennt`,
+        why: `Der ${MC} ${req.mcu === 'rp2040' ? 'wird' : 'programmiert und debuggt'} direkt über USB ${req.mcu === 'rp2040' ? 'geladen ' : ''}(${isS3 ? 'IO19/IO20' : spec!.usbPins!.slice().reverse().join('/')}), ein USB-Seriell-Wandler entfällt. Getrenntes VBUS verhindert, dass das Netzteil in den PC zurückspeist.`,
+        alternatives: [req.mcu === 'rp2040' ? 'nur die SWD-Stiftleiste mit einem Debugger, die Buchse entfällt' : isS3 ? 'Stiftleiste für UART0 (TXD0/RXD0, EN, IO0) mit externem Adapter – spart die Buchse' : 'Stiftleiste für UART0 mit externem Adapter – spart die Buchse', 'VBUS über eine Diode mit VIN verbinden, wenn die Platine auch nur am USB laufen soll'],
         risks: ['Ohne Netzteil läuft die Platine am USB nicht – zum Programmieren muss die Klemme versorgt sein.']
       })
     }
@@ -545,7 +545,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     else if (spec!.prog === 'swd') decisions.push({
       topic: 'Programmieranschluss', choice: 'SWD-Stiftleiste 5-polig (3,3 V, SWCLK, GND, SWDIO, RESET) im Baustein des Controllers',
       why: 'SWD programmiert und debuggt mit zwei Leitungen; die Reihenfolge entspricht der SWD-Leiste der Nucleo-Platinen von ST.',
-      alternatives: ['Serieller Bootloader im ROM über USART1 (PA9/PA10), dafür BOOT0 auf High legen'], risks: ['Nicht jedes ST-LINK-Kabel hat diese Reihenfolge: nach Aufdruck verdrahten.']
+      alternatives: req.mcu === 'stm32f103' ? ['Serieller Bootloader im ROM über USART1 (PA9/PA10), dafür BOOT0 auf High legen'] : ['Serieller Bootloader im ROM, dafür BOOT0 (PB8) beim Reset auf High legen'], risks: ['Nicht jedes ST-LINK-Kabel hat diese Reihenfolge: nach Aufdruck verdrahten.']
     })
     else if (spec!.prog === 'isp') decisions.push({
       topic: 'Programmieranschluss', choice: 'ISP-Stecker 2 × 3 (MISO, VCC, SCK, MOSI, RESET, GND) im Baustein des Controllers',
@@ -553,10 +553,10 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
       alternatives: ['Bootloader einmal über ISP brennen, danach seriell über PD0/PD1 laden (solange diese Pins frei sind)'], risks: ['Programmiergerät auf 3,3 V stellen.']
     })
     if (f.has('usb-serial') && !bridge) decisions.push(usbMcu || moduleMcu ? {
-      topic: 'USB-Seriell', choice: usbMcu ? `Kein CH340 – Programmieren und serielle Ausgabe über das eingebaute USB-Serial/JTAG des ${MC}` : `Kein CH340 – die USB-Buchse des ${MC} ist zugleich serielle Schnittstelle`,
+      topic: 'USB-Seriell', choice: usbMcu ? `Kein CH340 – Programmieren und serielle Ausgabe über das eingebaute ${req.mcu === 'rp2040' ? 'USB' : 'USB-Serial/JTAG'} des ${MC}` : `Kein CH340 – die USB-Buchse des ${MC} ist zugleich serielle Schnittstelle`,
       why: `Der ${MC} meldet sich am PC selbst als serielle Schnittstelle (CDC) und kann darüber geflasht werden; ein zweiter Chip brächte nur Kosten und Fläche.`,
       alternatives: usbMcu ? ['CH340C an UART0, wenn die Firmware die USB-Pins anders nutzt oder ein automatischer Reset ohne Treiberwechsel nötig ist'] : [],
-      risks: [usbMcu ? 'Hängt die Firmware oder ist USB umkonfiguriert, hilft nur der BOOT-Taster (BOOT halten, RESET drücken).' : 'Hängt die Firmware, hilft BOOTSEL beim Einstecken.']
+      risks: [usbMcu ? 'Hängt die Firmware oder ist USB umkonfiguriert, hilft nur der BOOT-Taster (am RP2040 BOOTSEL): halten, RESET drücken.' : 'Hängt die Firmware, hilft BOOTSEL beim Einstecken.']
     } : {
       topic: 'USB-Seriell', choice: 'Kein USB-Seriell-Wandler auf der Platine – nicht eingesetzt',
       why: `Der ${MC} hat nur eine serielle Schnittstelle, und die braucht hier RS-485. Programmiert wird über den ISP-Stecker.`,
@@ -565,7 +565,7 @@ export function planDesign(req: Requirements, pins: Record<string, string> = {})
     })
     if (f.has('crystal')) decisions.push(isS3
       ? { topic: 'Takt', choice: 'Kein zusätzlicher Quarz', why: 'Das Modul enthält den 40-MHz-Quarz bereits.', alternatives: ['32,768-kHz-Uhrenquarz an IO15/IO16 (XTAL_32K_P/N, fest vorgegeben), wenn eine genaue Echtzeituhr im Tiefschlaf gebraucht wird – beide Pins müssen dafür aus der GPIO-Vergabe genommen werden'], risks: [] }
-      : { topic: 'Takt', choice: 'Kein zusätzlicher Quarz', why: /^(atmega328|stm32f103)$/.test(req.mcu) ? `Der 8-MHz-Quarz gehört schon zur Grundbeschaltung des ${MC}.` : 'Das Modul enthält seinen Quarz bereits.', alternatives: [], risks: [] })
+      : { topic: 'Takt', choice: 'Kein zusätzlicher Quarz', why: req.mcu === 'rp2040' ? 'Der 12-MHz-Quarz gehört schon zur Grundbeschaltung des RP2040.' : /^(atmega328|stm32f103|stm32g431)$/.test(req.mcu) ? `Der 8-MHz-Quarz gehört schon zur Grundbeschaltung des ${MC}.` : 'Das Modul enthält seinen Quarz bereits.', alternatives: [], risks: [] })
   } else {
     if (f.has('usb-serial')) {
       if (usbData) {

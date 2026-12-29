@@ -189,7 +189,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   ok(tools.some(t => t.name === 'list_capabilities'), 'Werkzeug list_capabilities vorhanden')
   const cap = await call('list_capabilities')
   const capIds = cap.controllers_available.map((c: { id: string }) => c.id).join()
-  ok(capIds === 'esp32s3,esp32c3,esp32wroom32,esp8266,picow,pico,atmega328,stm32f103' && cap.controllers_not_available.includes('STM32') && !cap.controllers_not_available.includes('ESP8266') && cap.load_outputs.max_current_a === 6.5 && /Plus schalten \(High-Side/.test(cap.load_outputs.switch) && /SUD50P04-08.*bei 12 V bis \d/.test(cap.load_outputs.high_side) && /MCP1415/.test(cap.load_outputs.pwm) && /Wechselspannung/.test(cap.supply_tree) && JSON.stringify(cap).length < 6000,
+  ok(capIds === 'esp32s3,esp32c3,esp32c6,esp32wroom32,esp8266,picow,pico,rp2040,atmega328,stm32f103,stm32g431' && cap.controllers_not_available.includes('STM32') && !cap.controllers_not_available.includes('ESP8266') && cap.load_outputs.max_current_a === 6.5 && /Plus schalten \(High-Side/.test(cap.load_outputs.switch) && /SUD50P04-08.*bei 12 V bis \d/.test(cap.load_outputs.high_side) && /MCP1415/.test(cap.load_outputs.pwm) && /Wechselspannung/.test(cap.supply_tree) && JSON.stringify(cap).length < 6900,
     `list_capabilities: echte Controllerliste (${capIds}), Grenzen der Lastausgänge, kurz (${JSON.stringify(cap).length} Zeichen)`)
   const c8 = await call('list_capabilities', { controller: 'esp8266' })
   ok(c8.id === 'esp8266' && c8.pins.some((p: string) => /^GPIO4: frei – .*PWM/.test(p)) && c8.pins.some((p: string) => /^ADC: frei – ADC/.test(p)) && c8.pins.some((p: string) => /^GPIO15: fest – Startart/.test(p)) && /UART0/.test(c8.programming) && c8.can === false,
@@ -206,7 +206,7 @@ console.log('Entwurf über MCP: Sperren, Rückfragen und Antworten')
   const fields = p1.open_questions.map((q: { field: string }) => q.field).sort().join()
   ok(fields === 'mcuAlt' && p1.requirements.mcu === 'stm32' && p1.requirements.loadCurrent === 6 && p1.requirements.switchSide === 'high' && p1.requirements.pwm === true, `Rückfrage nur zur Sperre, die bleibt (${fields}); Anforderungen vollständig`)
   const e1 = await fails('build_design', {})
-  ok(/Nicht gebaut/.test(e1) && /im Chat/.test(e1) && !/ask_user/.test(e1) && /field "mcuAlt"/.test(e1) && /Verfügbare Controller: ESP32-S3, .*ESP8266.*ATmega328P, STM32F103\./.test(e1) && !/ATtiny|Arduino|RP2350|nRF/.test(e1), 'build_design am blockierten Plan: klare Meldung mit Rückfragen und echter Controllerliste, keine erfundene Auswahl; ask_user wird nicht genannt, weil es hier nicht angemeldet ist')
+  ok(/Nicht gebaut/.test(e1) && /im Chat/.test(e1) && !/ask_user/.test(e1) && /field "mcuAlt"/.test(e1) && /Verfügbare Controller: ESP32-S3, .*ESP8266.*ATmega328P, STM32F103, STM32G431\./.test(e1) && !/ATtiny|Arduino|RP2350|nRF/.test(e1), 'build_design am blockierten Plan: klare Meldung mit Rückfragen und echter Controllerliste, keine erfundene Auswahl; ask_user wird nicht genannt, weil es hier nicht angemeldet ist')
   // eigene Antwort des Nutzers, die nicht baubar ist: ehrlich nicht übernommen
   const p2 = await call('plan_design', { text: T, answers: { mcuAlt: 'STM32F4' } })
   ok(p2.buildable === false && p2.answers_not_understood?.[0]?.field === 'mcuAlt' && /noch nicht/.test(p2.answers_not_understood[0].why) && p2.requirements.mcu === 'stm32', 'Antwort „STM32": nicht still ersetzt, als nicht übernommen gemeldet (mit Grund)')
