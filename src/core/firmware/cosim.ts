@@ -9,7 +9,7 @@ import type { PartLibrary } from '../parts/resolve'
 import { CircuitSim, dc, nextEdge, type Elem, type SimResult } from '../circuit/sim'
 import { buildCircuit, type BoardSim, type BuiltCircuit, type CircuitConfig } from '../circuit/build'
 import { Firmware } from './runtime'
-import { targetOf } from './target'
+import { gpioLabel, targetOf } from './target'
 
 type VElem = Extract<Elem, { t: 'V' }>
 
@@ -35,7 +35,7 @@ export class CoSim {
         target: targetOf(built.parts.find(p => p.ref === built.pins[0]?.ref)?.value ?? ''),
         drive: (gpio, wave, pull) => {
           const p = byGpio.get(gpio)
-          if (!p) { if (!missing.has(gpio)) { missing.add(gpio); this.serial.push(`[Simulation] GPIO ${gpio} ist auf der Platine nicht angeschlossen.`) } return }
+          if (!p) { if (!missing.has(gpio)) { missing.add(gpio); this.serial.push(`[Simulation] ${gpioLabel(gpio)} ist auf der Platine nicht angeschlossen.`) } return }
           if (wave) { p.el.wave = wave; p.el.rs = 30 }
           else if (pull) { p.el.wave = dc(pull === 'up' ? vio : 0); p.el.rs = 45e3 }
           else { p.el.wave = dc(0); p.el.rs = 1e9 }

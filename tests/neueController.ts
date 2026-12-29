@@ -4,7 +4,7 @@ import { controllerSpec } from '../src/core/design/controllers'
 import { planDesign } from '../src/core/design/plan'
 import { checkRequirements, parseRequirements } from '../src/core/design/requirements'
 import { constants } from '../src/core/firmware/api'
-import { TARGETS, targetOf } from '../src/core/firmware/target'
+import { gpioLabel, gpioName, TARGETS, targetOf } from '../src/core/firmware/target'
 import type { Board } from '../src/core/model'
 import { coreNets } from '../src/core/parts/corePins'
 import { Session } from '../src/mcp/session'
@@ -33,6 +33,7 @@ for (const m of ['RP2040', 'STM32G431', 'ESP32-C6']) for (const x of ['SD-Karte 
 console.log('Firmware')
 ok(targetOf('ESP32-C6-MINI-1-N4').name === 'ESP32-C6' && targetOf('ESP32-C3').name === 'ESP32-C3' && TARGETS.esp32c6.analog[6] === 6 && 'CONFIG_IDF_TARGET_ESP32C6' in TARGETS.esp32c6.defines, 'ESP32-C6: eigenes Ziel mit A0 bis A6')
 {
+  ok(gpioName(stmPin('B', 14)) === 'PB14' && gpioLabel(stmPin('A', 0)) === 'PA0' && gpioLabel(5) === 'GPIO 5', 'STM32: Meldungen nennen PB14, keine Nummer')
   const g4 = targetOf('STM32G431CBT6'), c = constants(g4)
   ok(gpioOfPin('PB14', g4) === stmPin('B', 14) && c.PB14[1] === stmPin('B', 14) && gpioOfPin('PA0', g4) === c.PA0[1] && gpioOfPin('PB16', g4) === undefined && !('PB14' in constants(TARGETS.esp32)), 'STM32: PA0 und PB14 heißen im Sketch und auf der Platine gleich')
 }

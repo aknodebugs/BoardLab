@@ -1,5 +1,6 @@
 // Prüfstand, Teile ohne Oberfläche: Zahleneingabe, GPIO-Zuordnung aus Pinnamen, Beispiel-Sketch. Getestet in tests/findings.ts.
 import { gpioOfPin } from '@core/circuit/gpio'
+import { gpioLabel, gpioName } from '@core/firmware/target'
 import type { Board } from '@core/model'
 import type { BuiltCircuit } from '@core/circuit/build'
 import { targetOf, type Target } from '@core/firmware/target'
@@ -38,10 +39,10 @@ export function exampleSketch(built: BuiltCircuit, target: Target): string {
   let outs = withGpio.filter(p => /PWM|DIM|OUT|CH\d|LED\d|GATE/i.test(p.net) && p !== led && p !== btn)
   if (!outs.length) outs = withGpio.filter(p => p !== led && p !== btn).slice(0, 2)
   const n = Math.max(1, outs.length)
-  return `// Beispiel für diese Platine (${target.name}): ${outs.map(p => `GPIO ${p.gpio} = ${p.net}`).join(', ')}${btn ? `, Taster an GPIO ${btn.gpio}` : ''}
-const int outPins[] = {${outs.map(p => p.gpio).join(', ') || '2'}};
+  return `// Beispiel für diese Platine (${target.name}): ${outs.map(p => `${gpioLabel(p.gpio!)} = ${p.net}`).join(', ')}${btn ? `, Taster an ${gpioLabel(btn.gpio!)}` : ''}
+const int outPins[] = {${outs.map(p => gpioName(p.gpio!)).join(', ') || '2'}};
 const int NUM = ${n};
-${btn ? `const int BTN_PIN = ${btn.gpio};\n` : ''}${led ? `const int LED_PIN = ${led.gpio};\n` : ''}int mode = 1;            // 0 = aus, 1 = dimmen, 2 = voll an
+${btn ? `const int BTN_PIN = ${gpioName(btn.gpio!)};\n` : ''}${led ? `const int LED_PIN = ${gpioName(led.gpio!)};\n` : ''}int mode = 1;            // 0 = aus, 1 = dimmen, 2 = voll an
 bool lastBtn = HIGH;
 int phase = 0;
 

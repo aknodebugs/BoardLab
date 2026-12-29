@@ -61,3 +61,8 @@ export function targetOf(text: string): Target {
   if (/STM32|GD32|SAMD|NRF5\d|CH32/.test(s)) return /STM32G431/.test(s) ? { ...TARGETS.arm, ram: 32768, defines: { ...TARGETS.arm.defines, F_CPU: '170000000L' } } : /STM32F103.[8B]/.test(s) ? { ...TARGETS.arm, ram: 20480 } : TARGETS.arm
   return TARGETS.esp32
 }
+
+/** Name eines GPIO in Sketch und Meldung: STM32 „PB14", sonst die Nummer */
+export const gpioName = (n: number) => n >= 128 ? `P${String.fromCharCode(65 + ((n - 128) >> 4))}${(n - 128) & 15}` : String(n)
+/** „GPIO 5" oder „PB14" */
+export const gpioLabel = (n: number) => n >= 128 ? gpioName(n) : `GPIO ${n}`

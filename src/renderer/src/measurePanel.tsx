@@ -10,6 +10,7 @@ import { NumInput } from './numInput'
 import { exampleSketch, gpioFromBoard } from './bench/input'
 import { publishFirmware } from './bench/firmware'
 import { Plot, type Series } from './bench/plot'
+import { gpioName } from '@core/firmware/target'
 import './bench/bench.css'
 
 export interface ScopeData { t: Float32Array; v: Float32Array[]; i: Float32Array[] }
@@ -257,7 +258,7 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
             <thead><tr><th>Pad</th><th>Netz</th><th>GPIO</th></tr></thead>
             <tbody>{built.pins.map(p => (
               <tr key={p.key}><td><b>{p.key}</b></td><td>{p.net}</td>
-                <td><div className="num"><input type="number" min={0} max={48} value={p.gpio ?? ''} placeholder="–" onChange={e => { const g = { ...(cfg.gpio ?? {}) }; if (e.target.value === '') delete g[p.key]; else g[p.key] = +e.target.value; setCfg({ ...cfg, gpio: g }) }} />{(p.guessed || wrong.includes(p)) && <span className="chip warn">{p.guessed ? 'Annahme' : 'nur Pad-Nummer'}</span>}</div></td></tr>
+                <td>{p.gpio !== undefined && p.gpio >= 128 ? gpioName(p.gpio) : <div className="num"><input type="number" min={0} max={48} value={p.gpio ?? ''} placeholder="–" onChange={e => { const g = { ...(cfg.gpio ?? {}) }; if (e.target.value === '') delete g[p.key]; else g[p.key] = +e.target.value; setCfg({ ...cfg, gpio: g }) }} />{(p.guessed || wrong.includes(p)) && <span className="chip warn">{p.guessed ? 'Annahme' : 'nur Pad-Nummer'}</span>}</div>}</td></tr>
             ))}</tbody>
           </table>
           <p className="hint">Die GPIO-Nummer im Sketch wird über diese Tabelle dem Pad auf der Platine zugeordnet. Sie wird aus dem Pad-Namen gelesen{built.pins.some(p => p.guessed) ? '; bei diesem Board sind die Pads durchnummeriert, die Zuordnung folgt der üblichen DevKit-Belegung – bitte prüfen' : ''}. Die Momentaufnahme startet den Sketch jedes Mal neu ab setup().</p>

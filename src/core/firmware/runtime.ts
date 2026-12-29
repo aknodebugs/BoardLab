@@ -6,7 +6,7 @@ import { dc, type Wave } from '../circuit/sim'
 import type { Rt } from './api'
 import { compile, Fn, type Op } from './compile'
 import { fromBytes } from './lexer'
-import { TARGETS, type Target } from './target'
+import { gpioName, TARGETS, type Target } from './target'
 
 export interface FwIO {
   vio: number
@@ -166,7 +166,7 @@ export class Firmware implements Rt {
     const m = this.mode.get(pin)
     if (m === 1 || m === 4) { this.drop(pin); this.level(pin); return }
     if (this.target.id === 'avr') { this.io.drive(pin, null, v ? 'up' : undefined); if (m === undefined) this.note(`digitalWrite(${pin}, …) ohne pinMode(${pin}, OUTPUT): Der Pin ist ein Eingang und schaltet nur den schwachen Pull-up.`); return }
-    this.note(`digitalWrite(${pin}, …) wirkt nicht: Der Pin ist kein Ausgang. Es fehlt pinMode(${pin}, OUTPUT).`)
+    this.note(`digitalWrite(${gpioName(pin)}, …) wirkt nicht: Der Pin ist kein Ausgang. Es fehlt pinMode(${gpioName(pin)}, OUTPUT).`)
   }
   read(pin: number): number { this.usedPins.add(pin); return this.io.read(pin) > this.io.vio / 2 ? 1 : 0 }
   /** Spannung, wie der Analogeingang sie sieht: begrenzt auf seinen Messbereich */
