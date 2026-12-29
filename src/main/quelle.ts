@@ -1,12 +1,12 @@
 // Die offene Platine gehört einem anderen Programm (EasyEDA Pro, KiCad …): BoardLab bemerkt, wenn dort gespeichert wird, und zeigt Stellen in
 // EasyEDA. Hier wird nur gelesen; in das Projekt des Nutzers schreibt dieses Modul nie.
 import { execFile } from 'node:child_process'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { basename, join } from 'node:path'
 import { Worker } from 'node:worker_threads'
 import { app, ipcMain } from 'electron'
-import { dirOf, isEasyProject, quietStamp, stampOfSource } from '../easyeda/stand'
-import { Easy, findEasy, jobRuns, type EasySession } from '../mcp/easyeda/link'
+import { dirOf, isEasyProject, kiFiles, quietStamp, stampOfSource } from '../easyeda/stand'
+import { Easy, findEasy, workOf, type EasySession } from '../mcp/easyeda/link'
 import { SHOW } from '../mcp/easyeda/scripts'
 import type { BoardFile } from '../mcp/boardFile'
 import { readJson, replaceFile } from '../net/heim'
@@ -25,16 +25,16 @@ export const recentOf = (file: string): string[] => { const l = readSettings(fil
 
 export function registerSource(h: Host) {
   let exe = '', asked: Promise<string> | null = null, seen = new Set<string>()
-  /** Die üblichen Ordner gleich, den Rest einmal je Programmlauf im Hintergrund */
+  /** Die üblichen Ordner gleich, den Rest im Hintergrund. Nichts gefunden gilt zehn Minuten: Die Suche geht über alle Laufwerke, und die Startseite fragt alle paar Sekunden */
   const find = (): Promise<string> => {
     if (exe && existsSync(exe)) return Promise.resolve(exe)
     exe = findEasy(process.env, () => ''); if (exe) return Promise.resolve(exe)
-    return asked ??= new Promise<string>(ok => { const res = (p: string) => { if (!p) asked = null; ok(p) }; try { const w = new Worker(join(h.here, 'easyWorker.js')); w.once('message', (p: string) => { res(exe = p); void w.terminate() }); w.once('error', () => res('')); w.once('exit', () => res('')) } catch { res('') } })
+    return asked ??= new Promise<string>(ok => { const res = (p: string) => { if (!p) setTimeout(() => { asked = null }, 600_000).unref(); ok(p) }; try { const w = new Worker(join(h.here, 'easyWorker.js')); w.once('message', (p: string) => { res(exe = p); void w.terminate() }); w.once('error', () => res('')); w.once('exit', () => res('')) } catch { res('') } })
   }
   // BOARDLAB_EASYEDA kann ein Skript sein (Tests): Das läuft immer. Sonst startet eine bloße Nachfrage EasyEDA nicht
   const runs = (): Promise<boolean> => /\.[cm]?js$/i.test(exe) ? Promise.resolve(true) : new Promise(res => execFile(systemExe('tasklist.exe'), ['/NH', '/FO', 'CSV', '/FI', `IMAGENAME eq ${basename(exe)}`], { timeout: 5000, windowsHide: true }, (e, out) => res(!e && /\.exe/i.test(out))))
   /** Eigene unsichtbare Sitzung und laufendes Verlegen, wie sie der KI-Teil gemerkt hat (mcp/easyedaTools.ts) */
-  const workOf = (path: string): [string | undefined, boolean] => { const l = kiFiles(path).map(f => readJson<{ hidden?: string; job?: { at?: number } }>(f)); return [l.find(m => m?.hidden)?.hidden, l.some(m => jobRuns(m?.job))] }
+  const work = (path: string) => workOf(kiFiles(path).map(f => readJson<object>(f)))
   const connect = () => Easy.connect({ ...process.env, BOARDLAB_EASYEDA: exe })
   const remember = (path: string) => { try { const k = fileKey(path); updateSettings(h.settingsFile, s => { s.easyProjects = [path, ...recentOf(h.settingsFile).filter(p => fileKey(p) !== k)].slice(0, RECENT) }) } catch { /* nur Komfort */ } }
   const recent = async () => (await Promise.all(recentOf(h.settingsFile).map(async p => await isThere(p, 800) ? [{ name: nameOf(p), path: p }] : []))).flat()
@@ -66,7 +66,7 @@ export function registerSource(h: Host) {
   ipcMain.handle('easy:front', async (_e, path: unknown) => {
     if (typeof path !== 'string' || !isEasyProject(path) || !h.opened(path)) return false
     if (!await find()) throw new Error('EasyEDA Pro wurde auf diesem Rechner nicht gefunden.')
-    const e = await connect(); try { const { id } = await e.visible(path, ...workOf(path)); await e.front(id); return true } finally { e.close() }
+    const e = await connect(); try { const { id } = await e.visible(path, work(path)); await e.front(id); return true } finally { e.close() }
   })
   ipcMain.handle('easy:show', async (_e, path: unknown, q: unknown) => {
     const a = q as { x: number; y: number; r?: number; board?: string }
@@ -74,7 +74,7 @@ export function registerSource(h: Host) {
     if (!await find()) throw new Error('EasyEDA Pro wurde auf diesem Rechner nicht gefunden.')
     const e = await connect()
     try {
-      const { id, opened } = await e.visible(path, ...workOf(path))
+      const { id, opened } = await e.visible(path, work(path))
       // Zuerst nach vorn: Verdeckt zeichnet EasyEDA nichts. Lässt Windows es nicht zu, blinkt das Fenster in der Leiste
       await e.front(id); if (opened) await new Promise(r => setTimeout(r, 1500))
       const r = await e.invoke<{ how: string; parts: string[]; tracks: number; vias: number }>(id, SHOW, { x: a.x, y: a.y, ...(Number.isFinite(a.r) ? { r: a.r } : {}), ...(typeof a.board === 'string' ? { board: a.board } : {}) }, 60_000)
@@ -88,7 +88,6 @@ export function registerSource(h: Host) {
     if (typeof path !== 'string' || !h.opened(path)) return null
     const stamp = await isThere(path, 1500) ? await quietStamp(path) : ''; return stamp ? { file: await h.open(path), stamp } : null
   })
-  const kiFiles = (path: string) => { try { return [join(dirOf(path), 'stand.json'), ...readdirSync(dirOf(path)).filter(f => /^stand-[0-9a-f]+\.json$/.test(f)).map(f => join(dirOf(path), f))] } catch { return [] } }
   /** Rundenstand dieses Fensters, getrennt von dem der KI: Dort zählen zusätzlich die Prüfungen von EasyEDA */
   const roundFile = (path: string) => join(dirOf(path), 'fenster.json')
   ipcMain.handle('source:rounds', (_e, path: unknown, value?: unknown) => {

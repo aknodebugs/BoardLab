@@ -131,13 +131,13 @@ export class Easy {
   }
   /**
    * Sichtbares Fenster zum Zeigen. Ist das Projekt nur unsichtbar offen, gäbe es danach zwei Stände: Die eigene Sitzung (own) geht vorher zu, solange
-   * sie nicht rechnet (busy). Eine fremde bleibt, wie sie ist: Darin kann ein anderes Programm des Nutzers arbeiten
+   * sie nicht arbeitet (busy). Eine fremde bleibt, wie sie ist: Darin kann ein anderes Programm des Nutzers arbeiten
    */
-  async visible(path: string, own?: string, busy = false): Promise<{ id: string; opened: boolean; closed?: boolean }> {
+  async visible(path: string, { own, busy }: { own: readonly string[]; busy: boolean }): Promise<{ id: string; opened: boolean; closed?: boolean }> {
     const all = (await this.sessions()).filter(s => s.path && same(s.path, path)); let closed = false
     if (all.length && all.every(s => s.headless)) {
-      if (busy) throw new Error('EasyEDA verlegt dieses Projekt gerade unsichtbar im Hintergrund. Ein zweites Fenster würde das stören. Zeigen geht, sobald das Verlegen fertig ist.')
-      if (all.length === 1 && all[0].sessionId === own) { await this.call('session.close', { session: own, destroy: true }); closed = true }
+      if (busy) throw new Error('Die KI arbeitet an diesem Projekt gerade unsichtbar in EasyEDA. Ein zweites Fenster würde das stören. Zeigen geht, sobald sie fertig ist. Ist sie es längst, lass sie das Verlegen abschließen oder abbrechen.')
+      if (all.length === 1 && own.includes(all[0].sessionId)) { await this.call('session.close', { session: all[0].sessionId, destroy: true }); closed = true }
     }
     return { ...await this.session(path, false, true), ...(closed ? { closed } : {}) }
   }
@@ -154,6 +154,11 @@ export class Easy {
   /** Nur die Leitung; EasyEDA und seine Fenster bleiben offen */
   close() { this.gone ||= 'geschlossen'; for (const w of this.wait.values()) clearTimeout(w.t); this.wait.clear(); try { this.p.stdin!.end() } catch { /* schon zu */ } const t = setTimeout(() => this.p.kill(), 2000); t.unref(); this.p.once('exit', () => clearTimeout(t)); this.p.unref() }
 }
-/** Läuft der gemerkte Auftrag noch? Nach einer halben Stunde ist er liegen geblieben */
-export const jobRuns = (j?: { at?: number; after?: number } | null): boolean => !!j && Date.now() - (j.at ?? 0) < 1_800_000
+/**
+ * Was der KI-Teil je Platine gemerkt hat: selbst geöffnete unsichtbare Sitzungen und ob darin gerade etwas läuft. Ein Verlegen gilt bis zum
+ * Feinschliff als offen, denn das Ergebnis des Autorouters steht bis dahin nur in der Sitzung; nach einer halben Stunde ohne Aufruf ist es liegen geblieben
+ */
+export function workOf(memos: readonly ({ hidden?: string; using?: number; job?: { at?: number; seen?: number; after?: number } } | null)[], now = Date.now()): { own: string[]; busy: boolean } {
+  return { own: memos.flatMap(m => m?.hidden ? [m.hidden] : []), busy: memos.some(m => !!m && (now - (m.using ?? 0) < 300_000 || !!m.job && m.job.after === undefined && now - (m.job.seen ?? m.job.at ?? 0) < 1_800_000)) }
+}
 export async function withEasy<T>(run: (e: Easy) => Promise<T>): Promise<T> { const e = await Easy.connect(); try { return await run(e) } finally { e.close() } }

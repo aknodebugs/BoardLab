@@ -121,6 +121,15 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
   const neg = (u: PartDef, extra: PartDef[] = []) => vgs(build(['+5V', '-24V', 'GND', 'G', 'OUT', 'X'], [['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['R1', '100k', { 1: '+5V', 2: 'G' }], ['R2', '1k', { 1: 'G', 2: '-24V' }], ...extra, u]))[0]
   const n1 = neg(['U1', 'LM393', { ...NC8, 1: 'G', 4: 'GND', 8: '+5V' }]); ok(n1?.state === 'error' && near(n1.value, 24 - 29 / 101), `negative Schiene über einen Widerstand am Gate: ${n1?.value?.toFixed(1)} V an ±12 V ist ein Fehler`)
   ok(neg(['U1', 'LM393', { ...NC8, 1: 'G', 4: 'GND', 8: '+5V' }], [['R3', '10k', { 1: 'G', 2: 'X' }]])?.state === 'unknown' && neg(['U1', 'STM32G030', { 1: '+5V', 2: 'GND', 3: 'G' }])?.state === 'unknown', 'mit unbekanntem Netz oder anderem Treiber: nicht geprüft')
+  {
+    // Pull-up vor dem Gatewiderstand, dahinter 10k an −30 V: gesperrt −10 V, leitend −15 V. Es zählt der schlimmere Zustand
+    const N = ['+12V', '-30V', '-24V', '+5V', 'GND', 'G', 'K', 'OUT'], Q: PartDef = ['Q1', 'AO3400', { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib: SOT }], lm = (v: string): PartDef => ['U1', 'LM393', { ...NC8, 1: 'K', 4: 'GND', 8: v }]
+    const both = vgs(build(N, [Q, ['R1', '1k', { 1: '+12V', 2: 'K' }], ['R3', '10k', { 1: 'K', 2: 'G' }], ['R2', '10k', { 1: 'G', 2: '-30V' }], lm('+12V')]))[0]; ok(both?.state === 'error' && near(both.value, 15), `leitender Ausgang ist der schlimmere Zustand: ${both?.value?.toFixed(1)} V`)
+    const mcu = vgs(build(N, [Q, ['R3', '100', { 1: 'K', 2: 'G' }], ['R2', '1k', { 1: 'K', 2: '-24V' }], ['U1', 'STM32G030', { 1: '+5V', 2: 'GND', 3: 'K' }]]))[0]; ok(mcu?.state === 'unknown', 'negative Schiene vor dem Gatewiderstand: nicht geprüft')
+    // Unbekannte Belegung stört nicht, wenn ein anderer Baustein treibt; nur die benutzten Pads genügen beim Achtpoler
+    const drv2 = vgs(build(N, [Q, ['R1', '10k', { 1: 'G', 2: 'GND' }], ['U1', 'TC4427', { 6: '+12V', 3: 'GND', 7: 'G' }], ['U2', 'LM339', { INP: 'G', VCC: '+12V', GND: 'GND' }]]))[0]; ok(near(drv2?.value, 12) && drv2?.state === 'warn', 'Treiber an 12 V, ein Komparator misst mit')
+    const half = vgs(build(['+24V', 'GND', 'G', 'OUT'], [Q, ['R1', '10k', { 1: '+24V', 2: 'G' }], ['U1', 'LM393', { 1: 'G', 4: 'GND', 8: '+24V' }, { lib: 'X:SOTO5_SO-8' }]]))[0]; ok(half?.state === 'error', 'Achtpoler mit nur den benutzten Pads')
+  }
   // P-Kanal-Schalter an 24 V: Gate über R2 und NPN nach Masse, R1 = 100k Gate–Source
   const high = (v: string, mpn: string, r2: string, zen?: string) => build([v, 'OUT', 'GND', 'G', 'K', 'B'], [['Q1', mpn, { 1: 'G', 2: v, 3: 'OUT' }, { lib: SOT }], ['R1', '100k', { 1: v, 2: 'G' }], ['R2', r2, { 1: 'G', 2: 'K' }], ['Q2', 'MMBT3904', { 1: 'B', 2: 'GND', 3: 'K' }, { lib: SOT }], ...(zen ? [['D1', zen, { 1: v, 2: 'G' }] as PartDef] : [])])
   const g = is(high('+24V', 'AO3401', '1k'), 'derate-vgs', 'error', 'AO3401 (±12 V) an 24 V, Gate voll nach Masse', 'Q1')

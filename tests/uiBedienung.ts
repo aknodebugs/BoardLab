@@ -107,6 +107,7 @@ console.log('Große Platinen im Hintergrund')
     const { runHeavy } = await import('../src/renderer/src/heavyJob'), g = globalThis as { Worker?: unknown }, was = g.Worker; g.Worker = class { postMessage() { /* antwortet nie */ } terminate() { /* weg */ } }
     const got: string[] = [], late: string[] = []; runHeavy('points', base as never, (o, why) => got.push(`${o} ${why}`)); const stop = runHeavy('points', base as never, () => late.push('x')); stop(); runHeavy('points', { ...base, board: { ...demo, nets: [...demo.nets] } } as never, () => undefined); await new Promise(r => setTimeout(r, 10)); g.Worker = was
     ok(got.length === 1 && /^null .*verdrängt/.test(got[0]) && !late.length, 'verdrängte Rechnung meldet sich ab, eine abbestellte nicht')
+    g.Worker = class { postMessage() { /* antwortet nie */ } terminate() { /* weg */ } }; const mid: string[] = []; for (const n of ['a', 'b', 'c']) runHeavy('points', base as never, (_o, why) => mid.push(n + ' ' + why)); await new Promise(r => setTimeout(r, 10)); g.Worker = was; ok(mid.length === 1 && /^b .*verdrängt/.test(mid[0]), 'auch ein Wartender, den ein jüngerer ersetzt')
   }
   ok(slip(12) === 0.12 && slip(1.5) === 0.15 && slip(20) === 0.2 && slip(8) === 0.08 && GAP_ASK === 2, 'verrutschtes Komma beim Kupferabstand: Vorschlag 0,12 mm')
   // Vieleck mit vielen Ecken: schneller Weg und einfacher Weg sagen überall dasselbe, auch genau auf Höhe einer Ecke

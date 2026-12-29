@@ -192,13 +192,18 @@ export function sameMeaning(ref: string, a: string, b: string): boolean {
 const RCL: Record<string, (t: string) => number | undefined> = { R: partOhm, C: parseFarad, L: parseHenry }
 /** Zwei lesbare Werte an R, C oder L, die nicht dieselbe Zahl sind */
 export function otherValue(ref: string, a: string, b: string): boolean { const f = RCL[pre(ref)], x = f?.(a), y = f?.(b); return x !== undefined && y !== undefined && !near(x, y) }
-/** Ausdrücklich ein Widerstandswert: 0, 0R, 10k, 4R7, 100 Ω. Eine nackte Zahl oder „10u“ ist keiner */
-const ohmText = (t: string) => /^\s*(?:0+(?:[.,]0+)?(?![\d.,])\s*(?:(?:R|Ω|Ω|Ohm)(?![A-Za-z]))?(?![A-Za-zµμ])|\d+(?:[.,]\d+)?\s*(?:(?:R|K|k|M|Meg)\d*|[kKMm]?\s*(?:Ω|Ω|Ohm))(?![A-Za-z]))/.test(t) ? partOhm(t) : undefined
+/** 0-Ω-Brücke: 0, 0R, 0r0, 0E, 0 ohm, „Jumper 0R" */
+const zeroOhm = (t: string) => /(?:^|[\s/(])0+(?:[.,]0+)?\s*(?:[RrE]0*|\u03a9|\u2126|[oO][hH][mM][sS]?)?(?![\w.,\u00b5\u03bc])/.test(t)
+/** Ausdrücklich ein Widerstandswert: 10k, 4R7, R10, 100 Ω, 10kohm. Eine nackte Zahl oder „10u" ist keiner */
+const ohmText = (t: string) => /(?:^|[\s/(])(?:[Rr]\d+|\d*[.,]?\d+\s*(?:[RrE]\d*|[kKM]\d*[RrE]?|[kKM]?\s*(?:\u03a9|\u2126|[oO][hH][mM][sS]?)))(?![\w\u00b5\u03bc])/.test(t) ? partOhm(t) : undefined
 /** Dieselbe Nummer an verschiedenen Arten (Widerstand und Kondensator). Ein Widerstand auf einem Spulen- oder Kondensatorplatz (0-Ω-Brücke) ist auf beiden Seiten dasselbe Teil und zählt nicht. */
 export function otherKind(refA: string, a: string, refB: string, b: string): boolean {
   const f = RCL[pre(refA)], g = RCL[pre(refB)]
   if (!f || !g || f === g) return false
-  const x = ohmText(a), y = ohmText(b); return x === undefined || y === undefined || !near(x, y)
+  if (zeroOhm(a) && zeroOhm(b)) return false
+  // Sonst muss eines der beiden wirklich ein Widerstand sein: „4R7" an Spule und Kondensator sind 4,7 µH und 4,7 pF
+  if (f !== partOhm && g !== partOhm) return true
+  const x = f === partOhm ? partOhm(a) : ohmText(a), y = g === partOhm ? partOhm(b) : ohmText(b); return x === undefined || y === undefined || !near(x, y)
 }
 /** Nichts als Wert, Toleranz, Spannung, Strom, Leistung und Dielektrikum. Freier Text („10k linear", „10k nur Rev B") kann ein anderes Teil meinen und zählt im Wortlaut. */
 const plainValue = (t: string) => !/[\p{L}\p{N}?!]/u.test(t.replace(/^\s*[\d.,]+\s*(?:meg|[pnuµμmkMGR])?\s*\d*\s*(?:Ω|Ω|Ohm|F|H|R)?(?![A-Za-z])/i, '').replace(/\d+(?:[.,]\d+)?\s*(?:%|k?V|m?A|m?W)(?![A-Za-z])|\d+\/\d+\s*W(?![A-Za-z])|C[0O]G|NP[0O]|X[5-8][RSTU]|Y5V|Z5U/gi, ''))

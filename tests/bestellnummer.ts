@@ -28,6 +28,12 @@ ok(!sameOrder('C1', '1n 100MV', '1n 100mV') && sameOrder('C1', '1n 2kV', '1n 2KV
 ok(sameMeaning('U1', 'AMS1117-3.3', 'AMS1117-3.3V') && sameOrder('U1', 'LDO 3.3V', 'LDO 3,3'), 'Ausgangsspannung mit und ohne V ist dasselbe Teil')
 ok(!otherKind('L1', '0R', 'R1', '0') && !otherKind('C1', '0R', 'R1', '0R') && otherKind('R1', '10k', 'C1', '100n'), '0-Ω-Brücke auf einem Spulen- oder Kondensatorplatz ist kein Widerspruch')
 ok(otherKind('L1', '10u', 'C1', '10u') && otherKind('L1', '100', 'C1', '100') && otherKind('L1', '4u7', 'C1', '4u7') && !otherKind('C1', '10k', 'R1', '10k') && !otherKind('L1', '0', 'C1', '0R'), 'gleicher Text an Spule und Kondensator ist nicht dasselbe Teil')
+{
+  const zero = ['0', '0R', '0r', '0r0', '0R0', '0E', '0ohm', '0OHM', '0 Ohms', '0 Ω', 'Jumper 0R', 'DNP 0R', '0R 1%'], res = ['100ohm', '100 ohm', '100 ohms', '10kohm', '10KOHM', '100r', '100R', 'R10', '.1R', '4R7', '10k', '1M']
+  ok(zero.every(z => !otherKind('L1', z, 'C1', z) && !otherKind('L1', z, 'R1', z)), 'Nullbrücken in jeder Schreibweise: ' + zero.filter(z => otherKind('L1', z, 'C1', z)))
+  ok(res.every(z => !otherKind('L1', z, 'R1', z)), 'Widerstand auf einem Spulenplatz: ' + res.filter(z => otherKind('L1', z, 'R1', z)))
+  ok(['4R7', '2R2', '1R0', '10u', '100', '100n'].every(z => otherKind('L1', z, 'C1', z)) && ['10u', '100n', '100'].every(z => otherKind('C1', z, 'R1', z)) && otherKind('C1', '10k', 'R1', '4k7'), 'Spule und Kondensator bleiben verschiedene Teile')
+}
 // Zusätze und Gehäuse, die ein anderes Teil verlangen (zweite Gegenprüfung)
 const SMA = 'Diode_SMD:D_SMA', S223 = 'Package_TO_SOT_SMD:SOT-223-3_TabPin2', LED = 'LED_SMD:LED_0603_1608Metric'
 for (const [want, ref, value, lib, code] of [['falsch', 'R1', '10k 0,1%', R06, 'C25804'], ['passt', 'R1', '10k 1%', R06, 'C25804'], ['falsch', 'R1', '100 0,5W', R06, 'C22775'], ['falsch', 'C1', '100n C0G', C06, 'C14663'], ['passt', 'C1', '100n X7R', C06, 'C14663'], ['falsch', 'C1', '10µF/25V X7R', C08, 'C15850'],

@@ -79,6 +79,7 @@ export function planeLayer(b: Board): { index: number; net: string } | null {
 /** Signalnetze, die der Router von EasyEDA offen ließ oder zu dicht legte: Sie werden noch einmal für sich verlegt */
 export function badNets(board: Board): string[] {
   const planes = new Set(planeNets(board)), out = new Set<string>(), d = runDrc(strict(board)), add = (n: number) => { const x = board.nets[n]; if (n > 0 && x && !planes.has(x)) out.add(x) }
+  const holes = [...board.vias.map(x => x.at), ...board.footprints.flatMap(f => f.pads.filter(p => p.drill).map(p => p.at))]
   for (const w of d.airwires) add(w.net)
   for (const v of d.violations) if (v.severity === 'error' && (v.kind === 'short' || v.kind === 'clearance' || v.kind === 'edge' || v.kind === 'holeCu' || v.kind === 'keepout')) {
     // Rundungsreste von wenigen Tausendsteln zählen nicht (easeCopper)
@@ -86,7 +87,7 @@ export function badNets(board: Board): string[] {
     for (const t of board.tracks) if ((!v.layer || t.layer === v.layer) && distToTrack(v.at, t) < t.w / 2 + 0.2) add(t.net)
   } else if (v.severity === 'error' && v.kind === 'holes') {
     // Der Ort ist die Mitte zwischen den beiden Bohrungen: Das Netz des Vias neu verlegen, das eines Bauteilpads hilft nicht
-    for (const x of board.vias) if (Math.hypot(x.at.x - v.at.x, x.at.y - v.at.y) < x.drill / 2 + Math.max(0, v.value ?? 0) + 0.3) add(x.net)
+    for (const x of board.vias) { const o = { x: 2 * v.at.x - x.at.x, y: 2 * v.at.y - x.at.y }; if (holes.some(h => Math.hypot(h.x - o.x, h.y - o.y) < 0.05)) add(x.net) }
   }
   return [...out]
 }

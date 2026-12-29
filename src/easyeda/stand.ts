@@ -31,6 +31,8 @@ export async function settled(path: string, ms = 6000): Promise<string> { let wa
 /** Ordner mit Runden und Sicherungen eines EasyEDA-Projekts */
 export const dirOf = (path: string) => join(homeDir(), 'easyeda', createHash('sha1').update(normalize(path).toLowerCase()).digest('hex').slice(0, 16))
 
+/** Gemerkte Stände der KI zu diesem Projekt, je Platine einer (mcp/easyedaTools.ts) */
+export const kiFiles = (path: string): string[] => { try { return readdirSync(dirOf(path)).filter(f => /^stand(?:-[0-9a-f]+)?\.json$/.test(f)).map(f => join(dirOf(path), f)) } catch { return [] } }
 /** Dateien neben einer KiCad-Platine, die zu ihr gehören */
 const beside = (path: string) => /\.kicad_pcb$/i.test(path) ? ['.kicad_pro', '.kicad_dru'].map(e => path.replace(/\.kicad_pcb$/i, e)) : /\.eprj2?$/i.test(path) ? [path + '-wal'] : []
 /** Billiger Stempel aus Zeit und Größe, ohne die Dateien zu lesen; '' = nicht da. Ob das Laufwerk antwortet, klärt der Aufrufer (main/erreichbar.ts) */

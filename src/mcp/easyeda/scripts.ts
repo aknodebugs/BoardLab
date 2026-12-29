@@ -258,7 +258,7 @@ if (A.start) {
     if (!(await eda.pcb_Drc.createDifferentialPair(p + '_' + n, p, n))) throw new Error('Das Paar ' + p + '/' + n + ' ließ sich in EasyEDA nicht anmelden.');
     made.push(p + '_' + n);
   }
-  for (const n of A.start.own ?? []) if (!list.some(x => x.name === n)) ended.push(n);
+  if (Array.isArray(have)) for (const n of A.start.own ?? []) if (!made.includes(n) && !list.some(x => x.name === n)) ended.push(n);
   for (const [p, n] of A.start.drop ?? []) { const x = both(p, n); if (!x) continue; if (A.start.own?.includes(x.name)) { if (await eda.pcb_Drc.deleteDifferentialPair(x.name).catch(() => false)) ended.push(x.name); } else mine.push(p + '/' + n + ' (Paar ' + x.name + ')'); }
   // Die schnelle Stufe kennt ignoreNets nicht, sie nimmt ihre Angaben aus engineConfig
   const run = () => eda.pcb_Document.startAutoRouting({ optimization: A.start.fast ? EPCB_AutoRoutingOptimization.ULTRA_FAST : EPCB_AutoRoutingOptimization.COMPLETION, existingPrimitiveMode: EPCB_AutoRoutingExistingPrimitiveMode.KEEP, ...(A.start.fast ? { engineConfig: { skipNets: A.start.ignore, grid: { pitch: 2.5 }, ...(A.start.plane ? { layers: [{ id: A.start.plane.layer, use: 'plane', nets: [A.start.plane.net] }] } : {}) } } : A.start.ignore.length ? { ignoreNets: A.start.ignore } : {}) });

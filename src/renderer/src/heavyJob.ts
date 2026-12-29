@@ -24,7 +24,7 @@ class Line {
   add(j: Job) {
     // eine andere Platine: auf die bisherige wartet niemand mehr
     if (this.now && this.now.nets !== j.nets) this.stop()
-    if (this.now) { this.next = j; return }
+    if (this.now) { const old = this.next; this.next = j; if (old?.gone) queueMicrotask(() => old.gone!()); return }
     this.start(j)
   }
   drop(j: Job) { if (this.next === j) this.next = null }
