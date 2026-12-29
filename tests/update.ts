@@ -12,7 +12,7 @@ import { setFlagsFromString } from 'node:v8'
 import { runInNewContext } from 'node:vm'
 import { countWindows, systemExe, windowsByCommand, windowsByName } from '../src/net/programs'
 import { within } from '../src/net/timeLimit'
-import { DEFAULT_REPO, INCOMPLETE_FILE, incompleteVersion, tokenNames } from '../src/update/core'
+import { DEFAULT_REPO, INCOMPLETE_FILE, incompleteVersion, tokenNames, uncheckedToken } from '../src/update/core'
 // @ts-expect-error Bauskript ohne Typen
 import { fileVersion, installerInclude } from '../tools/installer-nsh.mjs'
 import {
@@ -30,6 +30,13 @@ ok(compareVersions('0.2.0', '0.1.9') > 0 && compareVersions('v1.0.0', '1.0.0') =
 ok(compareVersions('1.0.0-beta.2', '1.0.0-beta.10') < 0 && compareVersions('1.0.0-beta', '1.0.0') < 0 && compareVersions('1.0.0-alpha', '1.0.0-alpha.1') < 0 && compareVersions('1.0.0-alpha.1', '1.0.0-beta') < 0, 'Vorabversionen nach SemVer')
 ok(parseVersion('1.2')?.patch === 0 && parseVersion('neu') === null && parseVersion('1.2.3.4') === null && compareVersions('Mist', '0.0.1') < 0, 'kurze Nummern ergänzt, ungültige stehen unten')
 ok(setupVersion('BoardLab-Setup-0.3.0-beta.1.exe') === '0.3.0-beta.1' && setupVersion('BoardLab-Setup-0.2.0.exe.part') === '0.2.0' && setupVersion('fremd.exe') === null && setupVersion('X-BoardLab-Setup-1.0.0.exe') === null, 'Version aus dem Installer-Namen (zum Aufräumen alter Installer)')
+
+console.log('Neuer Zugangsschlüssel ohne Prüfung')
+{
+  const no = { kind: 'offline', message: 'Keine Verbindung.' }
+  ok(/bisherige bleibt/.test(uncheckedToken(no, true, false)) && /bisherige bleibt/.test(uncheckedToken({ ...no, kind: 'timeout' }, true, false)), 'ein vorhandener wird nicht ungeprüft ersetzt')
+  ok(uncheckedToken(no, false, false) === '' && /ausgeschaltet/.test(uncheckedToken(no, false, true)) && uncheckedToken({ kind: 'auth', message: 'abgelehnt' }, false, false) === 'abgelehnt', 'der erste darf ohne Verbindung hinein, abgelehnte und bei „Online aus" nicht')
+}
 
 console.log('Unvollständige Installation')
 {

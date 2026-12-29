@@ -1548,7 +1548,7 @@ export function App() {
       if (!at) {
         // leeres Fenster (oder der gezeigte Stand dieser Sitzung): Ab jetzt gehört das Projekt diesem Fenster
         claude.joined(); claudeShown.current = null; claudeTab.current = ''
-        adopt(leaving.now('claude').left, next, undefined, o.base); setPreview(false); setBack(null); setLibOpen(false); setNewDlg(false); attach(o.file || null, undefined, true); if (!o.clean) setClean(null)
+        stopLoading(); adopt(leaving.now('claude').left, next, undefined, o.base); setPreview(false); setBack(null); setLibOpen(false); setNewDlg(false); attach(o.file || null, undefined, true); if (!o.clean) setClean(null)
         const to = stepFor(p.tool, next) || (next.footprints.length ? 'view' : 'schematic'); mateTab.current = to; setTab(to)
         version = L.version + 1; liveRef.current = { board: next, preview: false, version }
       } else {
@@ -1605,7 +1605,7 @@ export function App() {
       // selbst etwas geändert oder ein anderes Projekt geöffnet: nichts überschreiben
       if (claudeShown.current && (!fromClaude(L.board) || L.preview)) return false
       shownBoards.current.add(rootOf(next))
-      if (fresh) { adopt(leaving.now('zusehen').left, next); setPreview(false); setBack(null); setLibOpen(false); attach(null) }
+      if (fresh) { stopLoading(); adopt(leaving.now('zusehen').left, next); setPreview(false); setBack(null); setLibOpen(false); attach(null) }
       // Gesichert wird der Stand bei Claude; hier gespeichert (Datei bekannt) gilt er wieder als geändert
       else { dropResults(); setPast([]); setFuture([]); showBoard('gleich', next); if (!filePathRef.current) setClean(next) }
       claudeShown.current = next
@@ -1862,7 +1862,7 @@ export function App() {
     // Ein anderes, ungespeichertes Projekt rückt in die Ablage; der Platz 'parked' wird frei, denn das zurückgeholte ist wieder offen
     const left = await leaving.leave('tutorialEnde')
     if (!left) { if (s.parked) setParked({ name: s.board.name, time: Date.now(), text: projectText(s.board) }); return }
-    adopt(left, s.board, undefined, s.base); setClean(s.clean); setPast(s.past); setFuture(s.future); docEdges.current = s.edges
+    stopLoading(); adopt(left, s.board, undefined, s.base); setClean(s.clean); setPast(s.past); setFuture(s.future); docEdges.current = s.edges
     setPreview(false); setBack(null); attach(s.filePath); setTab(s.tab)
     if (s.parked) try { await backupWriteStrict(s.board.name, projectText(s.board)); await backupClear('parked') } catch { /* bleibt in seinem Platz, bis das Sichern wieder geht */ }
   }

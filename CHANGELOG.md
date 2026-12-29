@@ -3,6 +3,19 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.17.2
+
+### Behoben
+- **Gate-Spannung mit negativer Schiene:** Zieht ein Widerstand das Gate eines MOSFETs ins Negative, zählt jetzt der Betrag. Bisher stand bei −23,7 V an einem ±12-V-Typ „in Ordnung" da. Lässt sich die Spannung nicht sicher bestimmen, heißt es „nicht geprüft".
+- **Komparatoren am Gate:** Die Ausgänge von LM393, LM2903, LM339, LM2901 und ihren Verwandten kommen aus den Pintabellen des Herstellers, passend zur Anschlusszahl. Bei anderen Gehäusen heißt es „nicht geprüft".
+- **Gleicher Wert, falsches Teil:** Steht dieselbe Bestellnummer an einer Spule mit 10 µH und einem Kondensator mit 10 µF, wird das wieder gemeldet. 0-Ω-Brücken bleiben erlaubt.
+- **Verlegen in EasyEDA:** BoardLab weiß auch nach einem Neustart, welche Differenzpaare es selbst angelegt hat. Bricht ein Schritt des Feinschliffs ab, wird er einmal wiederholt und sonst genannt. Sollen vorhandene Bahnen bleiben, gilt das auch für Netze, die nur Vias haben, und beim Verbreitern. Liegt das Kupfer nicht mehr so, wie BoardLab es gelesen hat, steht das Netz in der Antwort. Die Zeitgrenze für Paare zählt je Durchgang.
+- **Stelle in EasyEDA zeigen:** Während BoardLab dort unsichtbar verlegt, geht kein zweites Fenster mit altem Stand mehr auf.
+- **Nachladen aus EasyEDA und KiCad:** Wechselst du die Platine während der Prüfung, bleibt das Nachladen nicht mehr stehen. Halb geschriebene Dateien zählen nicht als Runde. Große EasyEDA-Projekte werden schneller gelesen.
+- **Freigaben:** Freigaben zu Teilen gelten ohne abgerufene Teiledaten als nicht prüfbar, und der Bericht nennt den Grund.
+- **GitHub-Schlüssel:** Ohne Verbindung ersetzt ein neuer, ungeprüfter Schlüssel nie den vorhandenen.
+- **Meldungen:** Sind Online-Abfragen ausgeschaltet, sagt die Bestellprüfung das, statt auf die Verbindung zu verweisen.
+
 ## 0.17.1
 
 ### Behoben

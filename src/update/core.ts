@@ -135,6 +135,9 @@ export function parseManifest(text: string, c: Candidate): Manifest {
 
 // ---------------------------------------------------------------- GitHub
 
+/** Ein neuer Zugangsschlüssel ließ sich bei GitHub nicht prüfen: Fehlertext, oder '' = trotzdem speichern (es ist noch keiner da, der verloren ginge) */
+export const uncheckedToken = (e: { kind: string; message: string }, has: boolean, off: boolean): string =>
+  e.kind !== 'offline' && e.kind !== 'timeout' ? e.message : off ? 'Die Online-Abfragen wurden gerade ausgeschaltet. Der Schlüssel ist nicht geprüft und nicht gespeichert.' : has ? `${e.message} Der neue Schlüssel ist nicht geprüft, der bisherige bleibt.` : ''
 export type UpdateErrorKind = 'offline' | 'timeout' | 'notfound' | 'auth' | 'ratelimit' | 'http' | 'manifest' | 'download' | 'checksum' | 'cancelled' | 'disk'
 export class UpdateError extends Error {
   constructor(public kind: UpdateErrorKind, message: string) { super(message) }

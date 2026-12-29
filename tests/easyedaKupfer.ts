@@ -1,5 +1,5 @@
 // Kupfer in EasyEDA stellenweise ändern: einzelne Bahnen, Masse-Vias, Lücken, Breiten und die Übersetzung der Korrekturen.  Start: npx tsx tests/easyedaKupfer.ts
-import { checkWish, closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, stepForEasy, widenTracks } from '../src/core/easyeda/kupfer'
+import { badNets, checkWish, closeGaps, copperChange, copperNets, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, stepForEasy, widenTracks } from '../src/core/easyeda/kupfer'
 import { runDrc } from '../src/core/drc'
 import { critique } from '../src/core/quality/critique'
 import { releaseState } from '../src/core/quality/release'
@@ -54,7 +54,10 @@ console.log('Flächennetze, Breiten, Rundung')
     const b: Board = { ...whole, zones: [], pours: [], footprints: [], vias: [], outline: [[{ x: 80, y: 80 }, { x: 140, y: 80 }, { x: 140, y: 130 }, { x: 80, y: 130 }]], tracks: [seg(95, 100), seg(100, 110), seg(110, 118), wall] }, r = widenTracks(b, { [whole.nets[1]]: 1.2 }), ws = new Set(r.board.tracks.slice(0, 3).map(t => t.w))
     ok(ws.size === 1 && [...ws][0] > 0.4 && [...ws][0] < 0.75 && r.tight.length === 1 && r.board.tracks[3] === wall, 'eine Engstelle: der ganze Leitungszug wird gleichmäßig so breit, wie sie es zulässt: ' + [...ws])
   }
+  { const h = { ...whole, zones: [], pours: [], footprints: [], tracks: [], outline: [[{ x: 90, y: 90 }, { x: 130, y: 90 }, { x: 130, y: 130 }, { x: 90, y: 130 }]], vias: [{ at: { x: 100, y: 100 }, d: 0.6, drill: 0.3, net: n.net }, { at: { x: 100.35, y: 100 }, d: 0.6, drill: 0.3, net: n.net }] }; ok(badNets(h).includes(name) && !badNets({ ...h, vias: h.vias.map((v, i) => ({ ...v, at: { x: 100 + 5 * i, y: 100 } })) }).includes(name), 'Bohrungen zu dicht beieinander: Das Netz wird nachgearbeitet') }
   ok(widenTracks(whole, { [name]: 0.05 }).board === whole, 'nie schmaler')
+  { const r = widenTracks(whole, { [name]: 1 }, new Set([whole.nets.indexOf(name)])); ok(r.board === whole && r.kept?.join() === name, 'vorhandene Bahnen, die bleiben sollen, werden nicht breiter, und das steht da') }
+  ok(copperNets({ ...whole, tracks: [], vias: [{ at: { x: 1, y: 1 }, d: 0.6, drill: 0.3, net: 2 }] }).join() === whole.nets[2], 'ein Netz nur mit Vias zählt als verlegt')
   const need = Math.max(rules.clearance, rules.clearanceStd ?? 0), v = (y: number) => ({ at: { x: 105, y }, d: 0.8, drill: 0.3, net: 2 }), tr = (y: number, net: number) => ({ layer: 'F.Cu', a: { x: 100, y }, b: { x: 110, y }, w: 0.254, net })
   const base: Board = { ...whole, zones: [], pours: [], footprints: [], outline: [[{ x: 90, y: 90 }, { x: 130, y: 90 }, { x: 130, y: 130 }, { x: 90, y: 130 }]], tracks: [tr(100, 1), tr(110, 1), tr(120, 1)], vias: [v(100 + 0.127 + 0.4 + need - 0.002), v(110 + 0.127 + 0.4 + need - 0.05), v(120 + 0.127 + 0.4 + need + 0.02)] }, e = easeCopper(base)
   ok((e.tracks[0].w < 0.2505 && e.tracks[0].w > 0.24 || e.vias[0].d < 0.7965 && e.vias[0].d > 0.78) && [1, 2].every(i => e.tracks[i].w === 0.254 && e.vias[i].d === 0.8) && easeCopper(e) === e, 'Rundungsrest: Bahn oder Via wenige Tausendstel schmaler; ein echter Verstoß bleibt sichtbar')

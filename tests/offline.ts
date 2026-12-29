@@ -81,6 +81,8 @@ try {
   const known = ['src/net/ext.ts', 'src/net/safeFetch.ts', 'src/main/update.ts', 'src/update/core.ts', 'src/assistant/ollamaSetup.ts', 'src/assistant/local.ts', 'src/assistant/knowledge.ts']
   const walk = (d: string): string[] => readdirSync(d).flatMap(n => { const p = `${d}/${n}`; return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(n) && !/\.gen\.ts$/.test(n) ? [p] : [] })
   const out = ['src/net', 'src/main', 'src/mcp', 'src/update', 'src/assistant', 'src/core', 'src/easyeda'].flatMap(walk).filter(p => /(?<![\w.])(?:fetch|f)\(\s*[`'"a-zA-Z]|https?\.(?:get|request)\(|: http\)\.get\(/.test(readFileSync(p, 'utf8').replace(/^\s*(?:\/\/|\*).*$/gm, '')) && /\bfetch\b|node:https?/.test(readFileSync(p, 'utf8')))
+  // Oberfläche und Vorschaltskript holen nur eigene Dateien und das, was der Hauptprozess durch den Schalter lässt
+  const face = ['src/renderer/src', 'src/preload'].flatMap(walk).filter(p => /(?:fetch|WebSocket|EventSource|\.open)\(\s*(?:'(?:GET|POST)',\s*)?[`'"](?:https?|wss?):|XMLHttpRequest|sendBeacon/.test(readFileSync(p, 'utf8'))); ok(!face.length, 'kein direkter Netzzugriff aus der Oberfläche' + face.map(x => ' ' + x))
   ok(!out.filter(p => !known.includes(p)).length, 'keine unbekannte Stelle mit Netzzugriff' + out.filter(p => !known.includes(p)).map(x => ' ' + x))
 } finally {
   globalThis.fetch = real; http.get = webs[0]; https.get = webs[1]; resetEasyedaThrottle()

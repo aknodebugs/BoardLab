@@ -22,6 +22,7 @@ import { alive, maintenanceFile, readJson as readShared, replaceFile } from '../
 import { claudeServers, onPath, otherWindows } from '../net/programs'
 import { BRIDGE, PROCESS_MARK } from './claudeConnect'
 import {
+  uncheckedToken,
   DEFAULT_API, DEFAULT_REPO, UpdateError, candidates, compareVersions, INCOMPLETE_FILE, incompleteVersion, downloadSetup, dropSetups, fetchManifest, githubSha256, installerProblem, listReleases, pickUpdate, toOffer, tokenNames, verifySetup, withOpenAccess,
   type Candidate, type Feed, type Manifest
 } from '../update/core'
@@ -484,8 +485,8 @@ async function saveSettings(p: { auto?: boolean; prerelease?: boolean; token?: s
     // Ungeprüft gespeichert ersetzte ein Tippfehler einen Schlüssel, der funktioniert
     if (offlineNow()) return { settings: settingsOf(), error: OFFLINE_TEXT + '. Zum Prüfen des Schlüssels wieder einschalten.' }
     try { await listReleases(feedWith(t)) } catch (e) {
-      const err = e as UpdateError
-      if (err.kind !== 'offline' && err.kind !== 'timeout') return { settings: settingsOf(), error: err.message }
+      const no = uncheckedToken(e as UpdateError, !!stored().token, offlineNow())
+      if (no) return { settings: settingsOf(), error: no }
     }
     patch.token = safeStorage.encryptString(t).toString('base64')
   }

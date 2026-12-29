@@ -1,3 +1,4 @@
+import { errText } from './asyncGuard'
 import { brokenParts, exportBlockers, NotChecked } from './safeDrc'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { isPin } from '@core/model'
@@ -60,17 +61,18 @@ function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChec
   useEffect(() => { setBusy(''); return () => { run.current++ } }, [codeKey])
   const fetchParts = async () => {
     const out: Record<string, (PartInfo & Pick<Parameters<typeof learnCplZero>[1][string] & object, 'footprint' | 'pins'>) | null> = {}
-    let failed = 0
+    let failed = 0, off = ''
     const mine = ++run.current
     for (let i = 0; i < codes.length; i++) {
       setBusy(`Frage LCSC ab … ${i + 1} / ${codes.length}`)
       try { const d = await lcscPart(codes[i]); out[codes[i]] = d.part ? { ...d.part, footprint: d.ee?.lf?.footprint, pins: d.ee?.pins } : null }
-      catch { failed++ }
+      catch (e) { failed++; if (/ausgeschaltet/.test(errText(e))) off = errText(e) }
       if (mine !== run.current) return
+      if (off) break
     }
     // Nulllage aus der Katalog-Bauform merken; wurde die Platine während der Abfrage geändert, bleibt deren Stand
     const learned = learnCplZero(boardNow.current, out); if (learned !== boardNow.current) onChange?.(learned)
-    setParts(out); setBusy(failed ? `${failed === 1 ? '1 Abfrage' : `${failed} Abfragen`} ohne Antwort – Verbindung prüfen.` : '')
+    setParts(out); setBusy(off ? `${off}. Nicht geprüft.` : failed ? `${failed === 1 ? '1 Abfrage' : `${failed} Abfragen`} ohne Antwort – Verbindung prüfen.` : '')
   }
   if (!res) return <><h2>Bestellampel</h2>{check.why ? <NotChecked why={`Die Prüfung im Hintergrund ist ausgefallen: ${check.why}`} /> : <p className="hint" role="status">Wird geprüft … Bei großen Platinen dauert das einige Sekunden.</p>}</>
   return (

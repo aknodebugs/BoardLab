@@ -120,6 +120,7 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
   const spots = (f: Finding, i: number) => onShow && (f as CheckRow).hits ? <Hits hits={(f as CheckRow).hits!} onShow={v => { sub.current = { i, at: v.at }; setCur(i); onShow({ ...f, at: v.at, refs: v.refs }) }} /> : onShow && (f as DfmFinding).spots && <Spots spots={(f as DfmFinding).spots} onShow={s => { sub.current = { i, at: s.at }; setCur(i); onShow({ ...f, at: s.at, refs: s.refs }) }} />
   /** in EasyEDA zeigen: die zuletzt gewählte Stelle dieses Befunds, sonst die erste. Der Ort eines Schaltplanbefunds liegt im Schaltplan, dort zählt das Teil */
   const [easyErr, setEasyErr] = useState('')
+  useEffect(() => { setEasyErr('') }, [source?.src?.path])
   const toEasy = (f: Finding, i: number) => {
     if (!source?.src?.easy) return null
     const r = f as CheckRow, at = r.sch ? undefined : (sub.current?.i === i ? sub.current.at : undefined) ?? f.at ?? r.hits?.[0]?.at ?? (f as DfmFinding).spots?.[0]?.at, refs = f.refs?.filter(x => board.footprints.some(p => p.ref === x)); if (!at && !refs?.length) return null

@@ -16,7 +16,7 @@ export function isBig(board: Board): boolean {
   return n * (1 + wide * wide) > 2500
 }
 
-type Job = { input: unknown; nets: string[]; done(out: unknown, why?: string): void }
+type Job = { input: unknown; nets: string[]; done(out: unknown, why?: string): void; /** Eine andere Platine hat den Auftrag verdrängt, ein Ergebnis kommt nicht mehr */ gone?(): void }
 class Line {
   private w: Worker | null = null; private now: Job | null = null; private next: Job | null = null; private id = 0
   constructor(private kind: HeavyKind) {}
@@ -28,7 +28,7 @@ class Line {
     this.start(j)
   }
   drop(j: Job) { if (this.next === j) this.next = null }
-  private stop() { this.w?.terminate(); this.w = null; this.now = this.next = null }
+  private stop() { this.w?.terminate(); this.w = null; const l = [this.now, this.next]; this.now = this.next = null; for (const j of l) if (j?.gone) queueMicrotask(() => j.gone!()) }
   private start(j: Job) {
     this.now = j; const id = ++this.id
     const end = (out: unknown, why?: string) => { if (id !== this.id) return; const n = this.next; this.now = this.next = null; j.done(out, why); if (n) this.start(n) }
@@ -46,10 +46,11 @@ const lineOf = (k: HeavyKind) => lines.get(k) ?? lines.set(k, new Line(k)).get(k
 /** Eingebettete 3D-Modelle (oft viele MB) spielen für die Prüfung keine Rolle; die Stromverteilung kennt nur das Fenster */
 const pack = <K extends HeavyKind>(input: HeavyIn[K]) => ({ ...input, board: { ...input.board, stepData: undefined, models3d: undefined }, stage: stageFlow(input.board) })
 
+export const GONE = 'von einer anderen Platine verdrängt'
 /** Einmal im Hintergrund rechnen (auf Knopfdruck). Rückgabe: Abbruch */
 export function runHeavy<K extends HeavyKind>(kind: K, input: HeavyIn[K], done: (out: HeavyOut[K] | null, why?: string) => void): () => void {
   let on = true
-  const j: Job = { input: pack(input), nets: input.board.nets, done: (o, why) => { if (on) done(o as HeavyOut[K] | null, why) } }
+  const j: Job = { input: pack(input), nets: input.board.nets, done: (o, why) => { if (on) done(o as HeavyOut[K] | null, why) }, gone: () => { if (on) done(null, GONE) } }
   lineOf(kind).add(j); return () => { on = false; lineOf(kind).drop(j) }
 }
 

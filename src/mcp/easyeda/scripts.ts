@@ -248,7 +248,7 @@ const s = await state(); return { ...r, tracks: s.tracks, vias: s.vias };`
  * Stufe: Die schnelle (ULTRA_FAST) legte an Steckern mit engem Raster Kurzschlüsse. Paare kennt der Router nur, wenn sie in EasyEDA angemeldet sind.
  */
 export const ROUTE = PCB + String.raw`
-const busy = s => /run|pend|queue|wait/i.test(s?.state ?? ''), mine = [], made = []; let job = A.job;
+const busy = s => /run|pend|queue|wait/i.test(s?.state ?? ''), mine = [], made = [], ended = []; let job = A.job;
 if (A.start) {
   // A.start.own nennt die Paare, die BoardLab selbst angemeldet hat. Alle anderen gehören dem Nutzer, auch bei gleichem Namen: Daran hängen Regeln und Längengruppen, sie bleiben
   const have = await eda.pcb_Drc.getAllDifferentialPairs(), list = Array.isArray(have) ? have : [], of = n => list.find(p => p.positiveNet === n || p.negativeNet === n), both = (p, n) => { const x = of(p); return x && x === of(n) ? x : null; };
@@ -258,7 +258,8 @@ if (A.start) {
     if (!(await eda.pcb_Drc.createDifferentialPair(p + '_' + n, p, n))) throw new Error('Das Paar ' + p + '/' + n + ' ließ sich in EasyEDA nicht anmelden.');
     made.push(p + '_' + n);
   }
-  for (const [p, n] of A.start.drop ?? []) { const x = both(p, n); if (!x) continue; if (A.start.own?.includes(x.name)) await eda.pcb_Drc.deleteDifferentialPair(x.name).catch(() => false); else mine.push(p + '/' + n + ' (Paar ' + x.name + ')'); }
+  for (const n of A.start.own ?? []) if (!list.some(x => x.name === n)) ended.push(n);
+  for (const [p, n] of A.start.drop ?? []) { const x = both(p, n); if (!x) continue; if (A.start.own?.includes(x.name)) { if (await eda.pcb_Drc.deleteDifferentialPair(x.name).catch(() => false)) ended.push(x.name); } else mine.push(p + '/' + n + ' (Paar ' + x.name + ')'); }
   // Die schnelle Stufe kennt ignoreNets nicht, sie nimmt ihre Angaben aus engineConfig
   const run = () => eda.pcb_Document.startAutoRouting({ optimization: A.start.fast ? EPCB_AutoRoutingOptimization.ULTRA_FAST : EPCB_AutoRoutingOptimization.COMPLETION, existingPrimitiveMode: EPCB_AutoRoutingExistingPrimitiveMode.KEEP, ...(A.start.fast ? { engineConfig: { skipNets: A.start.ignore, grid: { pitch: 2.5 }, ...(A.start.plane ? { layers: [{ id: A.start.plane.layer, use: 'plane', nets: [A.start.plane.net] }] } : {}) } } : A.start.ignore.length ? { ignoreNets: A.start.ignore } : {}) });
   // Direkt nach dem Öffnen oder Zeichnen lehnt EasyEDA den ersten Versuch manchmal ab
@@ -269,10 +270,10 @@ if (A.start) {
 }
 if (A.stop) { await eda.pcb_Document.cancelAutoJob(job); return { job, state: 'abgebrochen' }; }
 let s; const t0 = Date.now(); do { s = await eda.pcb_Document.getAutoJobStatus(job).catch(() => undefined); if (!s || !busy(s)) break; await pause(400); } while (Date.now() - t0 < A.wait);
-if (!s) return { job, state: 'unbekannt', mine, made };
-if (busy(s)) return { job, state: 'läuft', progress: s.progress ?? 0, mine, made };
+if (!s) return { job, state: 'unbekannt', mine, made, gone: ended };
+if (busy(s)) return { job, state: 'läuft', progress: s.progress ?? 0, mine, made, gone: ended };
 await rebuild(); await eda.pcb_Document.save();
-return { job, state: s.state, mine, made, ...(s.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };`
+return { job, state: s.state, mine, made, gone: ended, ...(s.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };`
 
 /**
  * Stelle auf der Platine zeigen: hinspringen, heranzoomen, einkreisen. Liest nur und speichert nichts; die Zählung am Ende verrät dem Fenster, ob dort

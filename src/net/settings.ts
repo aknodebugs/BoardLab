@@ -43,8 +43,8 @@ export function readSwitch(file: string): boolean | undefined {
   return v
 }
 
-/** Steht am gemeinsamen Ort etwas Neueres als in dieser Datei? */
-export const outdated = (file: string): boolean => statSync(file).mtimeMs <= statSync(switchFile(file)).mtimeMs
+/** Steht am gemeinsamen Ort etwas Neueres als in dieser Datei? Bei gleicher Zeit nicht: Dann gilt im Zweifel „aus“ */
+export const outdated = (file: string): boolean => statSync(file).mtimeMs < statSync(switchFile(file)).mtimeMs
 
 /** Einstellungen ändern. Alles, was change nicht anfasst, bleibt stehen; eine unlesbare Datei wird vorher beiseitegelegt. */
 export function updateSettings(file: string, change: (s: Settings) => void): Settings {

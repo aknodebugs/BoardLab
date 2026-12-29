@@ -6,7 +6,7 @@ import { boardDiff, diffCount, type BoardDiff } from '@core/easyeda/bild'
 import { carryOver, compareRounds, cutOff, ownChanges, sameBoard, sameFile, shrunk, toEasy, type Point, type Round } from '@core/easyeda/wechsel'
 import type { ChecksInput } from './checksData'
 import { errText } from './asyncGuard'
-import { runHeavy } from './heavyJob'
+import { GONE, runHeavy } from './heavyJob'
 import { readAside } from './importJob'
 import { sameState } from './quiet'
 import { easyApi, sourceApi, type OpenedFile } from './platform'
@@ -50,19 +50,24 @@ export const lastBoardOf = async (path: string): Promise<string | undefined> => 
 export function useSource(u: Use) {
   const [src, setSrc] = useState<Source | null>(null), [busy, setBusy] = useState(false), [picture, setPicture] = useState(false)
   const now = useRef(u); now.current = u
-  const ref = useRef<{ src: Source; doc: number } | null>(null), running = useRef(false)
+  const ref = useRef<{ src: Source; doc: number } | null>(null), running = useRef(false), line = useRef<Promise<unknown>>(Promise.resolve())
+  /** Rundenstand lesen, ändern und schreiben immer am Stück: Sonst überschriebe eine Note eine inzwischen gezählte Runde */
+  const inTurn = <T,>(run: () => Promise<T>): Promise<T> => { const p = line.current.then(run, run); line.current = p.catch(() => undefined); return p }
   const put = useCallback((s: Source | null, doc = now.current.doc()) => { ref.current = s ? { src: s, doc } : null; setSrc(s) }, [])
   const live = !!src && !!u.board && !u.preview && ref.current?.doc === u.doc()
   const patch = (o: Partial<Source>) => { const r = ref.current; if (r) put({ ...r.src, ...o }, r.doc) }
 
   /** Befunde des Stands zählen und mit der Runde davor vergleichen; derselbe Stand zählt nicht zweimal */
   const count = async (doc: number, s: Source, same: boolean) => {
-    const file = keptOf(await sourceApi?.rounds(s.path).catch(() => null)), k = file.boards[boardKey(s.board)], input = await now.current.checks(s.shown), points = await pointsOf(input); if (ref.current?.doc !== doc || ref.current.src.base !== s.base) return
+    const points = await pointsOf(await now.current.checks(s.shown)), here = () => ref.current?.doc === doc && ref.current.src.base === s.base; if (!here()) return
+    await inTurn(async () => {
+    const file = keptOf(await sourceApi?.rounds(s.path).catch(() => null)), k = file.boards[boardKey(s.board)]; if (!here()) return
     const again = !!k?.round && (k.stamp === s.stamp || same), c = compareRounds(again ? { ...k.round!, n: k.round!.n - 1 } : k?.round ?? null, points), errors = points.filter(p => p.level === 'error').length, open = points.length
     const fixed = again ? k.fixed : c.fixed, fresh = again ? [...c.fresh, ...c.stayed].filter(p => k.fresh.includes(p.text)) : c.fresh, past = [...(k?.past ?? []).filter(p => p.n !== c.round.n), { n: c.round.n, at: s.at, errors, warnings: open - errors }].slice(-HISTORY)
     const first = c.round.n === 1; patch({ round: { n: c.round.n, first, fixed: first ? [] : fixed, fresh: first ? [] : fresh, open }, past, ki: file.ki?.[boardKey(s.board)] ?? (s.board === undefined ? Object.values(file.ki ?? {})[0] : undefined) ?? [] })
     await sourceApi?.rounds(s.path, { board: s.board, boards: { ...file.boards, [boardKey(s.board)]: { stamp: s.stamp, round: c.round, fixed: first ? [] : fixed, fresh: first ? [] : fresh.map(p => p.text), past } } } satisfies KeptFile).catch(() => undefined)
     if (!again && !first) now.current.notify(`Runde ${c.round.n}: ${fixed.length} behoben, ${fresh.length} neu, ${open} offen`, fresh.length ? 'info' : 'ok', 6000)
+    })
   }
   /** Eine Datei wurde gerade geöffnet */
   const begin = useCallback(async (path: string | undefined, board: string | undefined, b: Board, seen: Promise<string | null> | null) => {
@@ -70,7 +75,7 @@ export function useSource(u: Use) {
     if (!sourceApi || !path || /\.boardlab$/i.test(path) || isExport(path)) { put(null); return }
     const stamp = await seen?.catch(() => null); if (!stamp || now.current.doc() !== doc) { if (now.current.doc() === doc) put(null); return }
     const s: Source = { path, easy: isEasy(path), program: programOf(path), ...(board !== undefined ? { board } : {}), at: Date.now(), stamp, base: b, shown: b, before: null, round: null, past: [], ki: [], waits: false, trouble: '', unsaved: false }
-    put(s, doc); await count(doc, s, false).catch(e => patch({ trouble: errText(e) }))
+    put(s, doc); await count(doc, s, false).catch(e => { if (ref.current?.doc === doc && ref.current.src.base === b && errText(e) !== GONE) patch({ trouble: errText(e) }) })
   }, [put]) // eslint-disable-line react-hooks/exhaustive-deps
 
   /** Neuen Stand holen. ask: eigene Änderungen am Layout nicht still ersetzen */
@@ -93,7 +98,7 @@ export function useSource(u: Use) {
       if (own && ask) { patch({ waits: !same, trouble: '' }); if (same) patch({ stamp: got.stamp }); return false }
       const next = keepModels(cur, carryOver(cur, x.board, s.base)), n: Source = { ...s, stamp: got.stamp, at: Date.now(), base: x.board, shown: next, before: same ? s.before : s.base, waits: false, trouble: '', unsaved: false }
       now.current.take(cur, next); put(n, r.doc); await count(r.doc, n, same); return false
-    } catch (e) { const gone = /EBUSY|EPERM|EACCES|ENOENT|ENETUNREACH|erreichbar/i.test(errText(e)); if (mine()) patch({ trouble: `Der neue Stand ließ sich nicht lesen (${errText(e)}). Hier steht der von ${nowText(r.src.at)} Uhr.` }); return gone } finally { running.current = false; setBusy(false) }
+    } catch (e) { if (errText(e) === GONE) return true; const gone = /EBUSY|EPERM|EACCES|ENOENT|ENETUNREACH|erreichbar/i.test(errText(e)); if (mine()) patch({ trouble: `Der neue Stand ließ sich nicht lesen (${errText(e)}). Hier steht der von ${nowText(r.src.at)} Uhr.` }); return gone } finally { running.current = false; setBusy(false) }
   }
   const untouched = (s: Source) => { const b = now.current.board; return !!b && (sameState(b, s.shown) || !ownChanges(b, s.shown).length) }
   const loadRef = useRef(load); loadRef.current = load
@@ -127,7 +132,7 @@ export function useSource(u: Use) {
     const r = ref.current; if (!r?.src.round) return
     const n = r.src.round.n, last = r.src.past.find(p => p.n === n); if (!last || last.score === value) return
     const past = r.src.past.map(p => p.n === n ? { ...p, score: value } : p); patch({ past })
-    void sourceApi?.rounds(r.src.path).then(v => { const f = keptOf(v), k = f.boards[boardKey(r.src.board)]; if (k) return sourceApi?.rounds(r.src.path, { ...f, boards: { ...f.boards, [boardKey(r.src.board)]: { ...k, past } } }) }).catch(() => undefined)
+    void inTurn(async () => { const f = keptOf(await sourceApi?.rounds(r.src.path)), k = f.boards[boardKey(r.src.board)]; if (k) await sourceApi?.rounds(r.src.path, { ...f, boards: { ...f.boards, [boardKey(r.src.board)]: { ...k, past: k.past.map(p => p.n === n ? { ...p, score: value } : p) } } }) }).catch(() => undefined)
   }
 
   const diff: BoardDiff | null = useMemo(() => { if (!live || !src?.before) return null; const d = boardDiff(src.before, src.base); return diffCount(d) ? d : null }, [live, src?.before, src?.base])

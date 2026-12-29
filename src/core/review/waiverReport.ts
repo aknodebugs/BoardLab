@@ -49,8 +49,8 @@ export function openWarnings(board: Board, order: Pick<OrderResult, 'items'> = o
   return out
 }
 
-/** Bestellpunkte, die ohne Teiledaten nicht entstehen (Objekte: Bestellnummern und Bezeichner) – ihre Freigaben lassen sich dort nicht beurteilen */
-const NEEDS_PARTS = new Set(['stock-short', 'lcsc-missing', 'part-lifecycle'])
+/** Bestellpunkte, die ohne Teiledaten nicht entstehen (Objekte: Bestellnummern oder Bezeichner) – ihre Freigaben lassen sich dort nicht beurteilen */
+const NEEDS_PARTS = /^(?:stock-short|lcsc-missing|part-.+)$/
 /** Welche Angaben hinter der Bestellampel standen: Antworten zu Bestellnummern (undefined = keine) und gültige Ergebnisse der Soll/Ist-Prüfungen */
 export interface OrderKnown { parts?: Readonly<Record<string, unknown>>; checks?: { stale?: boolean } }
 
@@ -69,9 +69,9 @@ export function waiverEntries(board: Board, extra: {
   // Ohne Regelprüfung, damit eine Freigabe nicht verwaist, nur weil die Stelle auch dort steht
   if (list.some(w => w.area === 'dfm')) all.dfm = dfmReport(board).all
   if (extra.check) all.check = [...extra.check]
-  const codes = new Set(board.footprints.map(f => lcscOf(f.props)).filter(Boolean)), known = extra.known
+  const codeOf = new Map(board.footprints.flatMap(f => { const c = lcscOf(f.props); return c ? [[c, c], [f.ref, c]] as const : [] })), known = extra.known
   /** Fehlt für diesen Bestellpunkt eine Angabe? Nummern, die nicht mehr in der Stückliste stehen, und gelöschte Prüfungen fragt niemand mehr ab */
-  const blindTo = (w: Waiver) => NEEDS_PARTS.has(w.kind) ? !known?.parts || !!w.objs?.some(c => codes.has(c) && known.parts![c] === undefined)
+  const blindTo = (w: Waiver) => NEEDS_PARTS.test(w.kind) ? !known?.parts || !!w.objs?.some(o => { const c = codeOf.get(o); return !!c && known.parts![c] === undefined })
     : w.kind === 'sim-check' && !!w.objs?.some(id => board.checks?.some(c => c.id === id) && (!known?.checks || !!known.checks.stale || !!extra.order?.some(o => o.kind === 'sim-check-unknown' && o.objs?.includes(id))))
   return list.map((w): WaiverEntry => {
     const pool = all[w.area]
@@ -92,7 +92,7 @@ export function waiverMarkdown(board: Board, entries: readonly WaiverEntry[] = w
   const L: string[] = [`# Freigegebene Warnungen – ${board.name}`, '', `${act.length} Warnung${act.length === 1 ? '' : 'en'} bewusst hingenommen${orp.length ? `, ${orp.length} Freigabe${orp.length === 1 ? '' : 'n'} ohne passenden Befund (verwaist)` : ''}. Fehler lassen sich nicht freigeben und stehen nie in dieser Liste.`, '']
   const table = (es: readonly WaiverEntry[]) => {
     L.push('| Bereich | Warnung | Begründung | Freigegeben |', '|---|---|---|---|')
-    for (const e of es) L.push(`| ${WAIVER_AREA[e.waiver.area]} | ${cell(e.waiver.title)}${e.waiver.objs?.length && e.waiver.area !== 'erc' ? ` (${cell(e.waiver.objs.join(', '))})` : ''} | ${cell(e.waiver.reason)} | ${day(e.waiver.date)} |`)
+    for (const e of es) L.push(`| ${WAIVER_AREA[e.waiver.area]} | ${cell(e.waiver.title)}${e.waiver.objs?.length && e.waiver.area !== 'erc' ? ` (${cell(e.waiver.objs.join(', '))})` : ''} | ${cell(e.waiver.reason)}${e.state === 'aktiv' && e.why ? ` **Nicht geprüft:** ${cell(e.why)}` : ''} | ${day(e.waiver.date)} |`)
     L.push('')
   }
   if (act.length) table(act)

@@ -146,11 +146,12 @@ const say = (id, o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id,
 rl.on('line', l => { const m = JSON.parse(l); if (m.method === 'initialize') return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'x', version: '1' } } }) + '\\n'); if (m.id === undefined) return
   const { path, input } = m.params.arguments, A = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, 'utf8'))
   if (path === 'activate') return say(m.id, { ok: true, data: { status: 'activated' } }); if (path === 'session.list') return say(m.id, { ok: true, data: A.sessions }); if (path === 'open') { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ open: input }) + '\\n'); return say(m.id, { ok: true, data: { sessionId: /boardlab-pruefung-/.test(input.path || '') ? 'kopie' : A.stuck && !input.headless ? 'klemmt' : 's1' } }) }
+  if (path === 'session.close') fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ close: input.session }) + '\\n')
   if (!input.code) return say(m.id, { ok: true, data: {} })
   const k = Object.keys(A.code).find(k => input.code.includes(k)); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ k, args: input.args }) + '\\n')
   if (A.write && A.write[k]) for (const [f, t] of Object.entries(A.write[k])) fs.writeFileSync(f, t)
   if (input.session === 'klemmt' || A.stuck === 'nutzer') return say(m.id, { ok: false, error: { code: 'X', message: 'Die Platine wird in EasyEDA nicht fertig geladen.' } })
-  if (!k) return say(m.id, { ok: false, error: { code: 'X', message: 'unbekannter Code' } }); say(m.id, { ok: true, data: input.session === 'kopie' && A.kopie ? A.kopie : A.code[k] }) })
+  if (!k) return say(m.id, { ok: false, error: { code: 'X', message: 'unbekannter Code' } }); if (typeof A.code[k] === 'string' && A.code[k][0] === '!') return say(m.id, { ok: false, error: { code: 'X', message: A.code[k].slice(1) } }); say(m.id, { ok: true, data: input.session === 'kopie' && A.kopie ? A.kopie : A.code[k] }) })
 rl.on('close', () => process.exit(0))`)
     process.env.BOARDLAB_EASYEDA = fake; process.env.BOARDLAB_HOME = join(tmp, 'heim')
     const { registerEasyTools } = await import('../src/mcp/easyedaTools'), { Session } = await import('../src/mcp/session'), { findEasy, Easy, installedDirs, localDrives, hitKeys, regText, HOW } = await import('../src/mcp/easyeda/link')
@@ -277,6 +278,17 @@ rl.on('close', () => process.exit(0))`)
       set({ code: code({ [ROUTEK]: { job: 'j7', state: 'completed' } }) }); const seen = calls().length, two = await run('easyeda_board', { route: {} }), after = calls().slice(seen).filter(c => c.k === ROUTEK) as never as { args: { job?: string; start?: { drop: string[][]; pairs: string[][] } } }[]
       ok(two.r.routing === 'fertig' && after[0].args.job === 'j7' && !after[0].args.start && count(DRAWK) > 0, 'derselbe Aufruf wartet weiter und macht danach fertig' + two.e)
       ok(after.length === 4 && after[1].args.start!.drop.join() === 'A,B' && !after[1].args.start!.pairs.length && !after[2].args.start!.drop.length && String(two.r.not_as_pair) === 'A/B' && (two.r.open as unknown as number) > 0, 'was offen blieb, verlegt er noch zweimal für sich, das Paar als einzelne Bahnen; was dann fehlt, steht da')
+      {
+        // Alles Gemerkte überlebt einen Neustart des Servers, auch die Herkunft der Paare; Aufgelöstes wird gestrichen
+        const { dirOf } = await import('../src/easyeda/stand'), files = () => readdirSync(dirOf(path)).filter(f => /^stand.*json$/.test(f)).map(f => join(dirOf(path), f)), edit = (o: object) => { for (const p of files()) writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, 'utf8')), ...o })) }
+        const anew = async () => { const t = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(t), new Session()); await t.get('easyeda_project')!({ action: 'open', path } as never); return async (a: object) => { try { return { r: await t.get('easyeda_board')!(a as never) as Record<string, string>, e: '' } } catch (x) { return { r: {} as Record<string, string>, e: (x as Error).message } } } }
+        edit({ made: ['P_N', 'Q_R'], probe: 1, job: undefined }); let go = await anew(); set({ code: code({ [ROUTEK]: { job: 'j20', state: 'läuft', progress: 1, made: ['A_B'], gone: ['Q_R'] } }) }); await go({ route: {} })
+        const own = (calls().filter(c => c.k === ROUTEK && (c.args as { start?: object }).start).pop() as never as { args: { start: { own: string[] } } }).args.start.own, now = JSON.parse(readFileSync(files()[0], 'utf8')) as { made: string[]; probe: number }
+        ok(own.join() === 'P_N,Q_R' && now.made.join() === 'P_N,A_B' && now.probe === 1, 'eigene Paare bleiben nach einem Neustart bekannt, aufgelöste fallen weg')
+        // Ein Schritt des Feinschliffs scheitert: einmal wiederholen, dann auslassen und nennen
+        edit({ job: { id: 'j21', planes: [], pairs: [], round: 9, at: Date.now() - 5000, after: 5, widths: { B: 0.6 } } }); go = await anew(); set({ code: { ...code({}), [DRAWK]: '!kaputt' } }); const f1 = await go({ route: {} }), left = JSON.parse(readFileSync(files()[0], 'utf8')) as { job?: { after: number; tried: number } }
+        ok(/kaputt/.test(f1.e) && left.job?.after === 5 && left.job.tried === 5, 'gescheiterter Schritt bleibt an der Reihe ' + f1.e); const f2 = await go({ route: {} }); ok(f2.r.routing === 'fertig' && /Bahnen verbreitern/.test(f2.r.not_done), 'beim zweiten Mal ausgelassen und genannt ' + f2.e); edit({ job: undefined })
+      }
       set({ code: code({ [ROUTEK]: { job: 'j8', state: 'failed', error: 'kaputt' } }) }); const bad = await run('easyeda_board', { route: {} }); ok(/nicht fertig geworden \(kaputt\).*Sicherung/.test(bad.e), 'scheitert er, steht der Grund und die Sicherung da')
       {
         // Zu langsam: nach vier Minuten schnelle Stufe, nach zwanzig ist Schluss. Der Beginn steht im gemerkten Stand
@@ -313,6 +325,11 @@ rl.on('close', () => process.exit(0))`)
         // Nur unsichtbar offen: Zum Zeigen geht ein sichtbares Fenster auf, zum Lesen genügt das unsichtbare
         const hid = { sessionId: 'h1', status: 'alive', headless: true, origin: 'cli', path, title: '' }, opened = () => calls().filter(c => c.open).length, base = { code: code({ generateIndicatorMarkers: { how: 'kreis', parts: [], tracks: 1, vias: 0 } }) }
         set({ ...base, sessions: [hid] }); let n = opened(); await run('easyeda_project', { action: 'show', place: 'R2' }); ok(opened() === n + 1, 'nur unsichtbar offen: Zum Zeigen wird ein Fenster geöffnet')
+        // Die eigene unsichtbare Sitzung geht vorher zu, beim Verlegen wird nichts geöffnet
+        { const { dirOf } = await import('../src/easyeda/stand'), edit = (o: object) => { for (const f of readdirSync(dirOf(path)).filter(f => /^stand.*json$/.test(f))) { const p = join(dirOf(path), f); writeFileSync(p, JSON.stringify({ ...JSON.parse(readFileSync(p, 'utf8')), ...o })) } }, show = async () => { const t = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(t), new Session()); await t.get('easyeda_project')!({ action: 'open', path } as never); try { await t.get('easyeda_project')!({ action: 'show', place: 'R2' } as never); return '' } catch (x) { return (x as Error).message } }
+          edit({ hidden: 'h1', job: { id: 'j', planes: [], pairs: [], round: 1, at: Date.now() } }); set({ ...base, sessions: [hid] }); n = opened(); const busy = await show(); ok(/verlegt dieses Projekt gerade/.test(busy) && opened() === n, 'während unsichtbar verlegt wird, geht kein zweites Fenster auf ' + busy)
+          edit({ hidden: 'h1', job: undefined }); const from = calls().length; await show(); const l = calls().slice(from) as never as { open?: object; close?: string }[], shut = l.findIndex(c => c.close === 'h1'), up = l.findIndex(c => c.open); ok(shut >= 0 && up > shut, 'eigene unsichtbare Sitzung: erst schließen, dann das Fenster öffnen')
+          edit({ hidden: undefined }); const at = calls().length; await show(); ok(!(calls().slice(at) as never as { close?: string }[]).some(c => c.close), 'eine fremde unsichtbare Sitzung bleibt offen') }
         set({ ...base, sessions: [hid, { ...hid, sessionId: 'f1', headless: false }] }); n = opened(); await run('easyeda_project', { action: 'show', place: 'R2' }); ok(opened() === n, 'das sichtbare Fenster geht vor')
       }
       ok(/Es läuft kein/.test((await run('easyeda_board', { route: { stop: true } })).r.note), 'Abbrechen ohne Auftrag')

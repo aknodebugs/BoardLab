@@ -84,6 +84,9 @@ export function badNets(board: Board): string[] {
     // Rundungsreste von wenigen Tausendsteln zählen nicht (easeCopper)
     if (v.kind === 'clearance' && v.value !== undefined && v.limit !== undefined && v.limit - v.value < 0.01) continue
     for (const t of board.tracks) if ((!v.layer || t.layer === v.layer) && distToTrack(v.at, t) < t.w / 2 + 0.2) add(t.net)
+  } else if (v.severity === 'error' && v.kind === 'holes') {
+    // Der Ort ist die Mitte zwischen den beiden Bohrungen: Das Netz des Vias neu verlegen, das eines Bauteilpads hilft nicht
+    for (const x of board.vias) if (Math.hypot(x.at.x - v.at.x, x.at.y - v.at.y) < x.drill / 2 + Math.max(0, v.value ?? 0) + 0.3) add(x.net)
   }
   return [...out]
 }
@@ -147,7 +150,7 @@ export function easeCopper(board: Board, held: ReadonlySet<number> = NONE): Boar
   const r = rulesOf(board), need = Math.max(r.clearance, r.clearanceStd ?? 0), sharp: Board = { ...refilled(forRouting(board)), rules: { ...r, clearance: need + 0.005 } }
   // Unter die Mindestbreite geht keine Bahn, unter die Sollbreite höchstens 2 % (weniger als die Fertigungstoleranz). Sonst gibt die Bahn oder das Via daneben nach
   const own = netRules(board), less = (w: number, miss: number) => Math.floor((w - 2 * miss - 1e-6) * 1000) / 1000, least = (t: Track) => Math.max(fabWidth(board), Math.min(t.w, Math.max(own[t.net]?.trackWidth ?? 0, 0.98 * (own[t.net]?.width ?? r.trackWidth))))
-  const thin = new Map<Track, number>(), small = new Map<Via, number>()
+  const ring = 2 * Math.max(0.1, limitsOf(r, board).viaRing), thin = new Map<Track, number>(), small = new Map<Via, number>()
   for (const v of runDrc(sharp).violations) {
     if (v.kind !== 'clearance' || v.value === undefined || v.value >= need - 1e-4 || v.value < need - 0.01) continue
     // Neben einem Via nennt die Prüfung dessen Mitte
@@ -158,7 +161,7 @@ export function easeCopper(board: Board, held: ReadonlySet<number> = NONE): Boar
   if (!thin.size && !small.size) return board
   return {
     ...board, tracks: board.tracks.map(t => { const m = thin.get(t), w = m ? less(t.w, m) : t.w; return m && w >= least(t) ? { ...t, w } : t }),
-    vias: board.vias.map(v => { const m = small.get(v), d = m ? less(v.d, m) : v.d; return m && d >= r.viaDia && d - v.drill >= 0.2 ? { ...v, d } : v })
+    vias: board.vias.map(v => { const m = small.get(v), d = m ? less(v.d, m) : v.d; return m && d >= (own[v.net]?.viaDia ?? r.viaDia) && d - v.drill >= ring ? { ...v, d } : v })
   }
 }
 
@@ -174,8 +177,11 @@ function runsOf(b: Board, only: ReadonlySet<Track>): Track[][] {
   }
   return out
 }
+/** Netze, die schon Leiterbahnen oder Vias haben */
+export const copperNets = (b: Board): string[] => [...new Set([...b.tracks, ...b.vias].map(x => b.nets[x.net]))].filter(Boolean)
 /** Schmalere Bahnen der genannten Netze breiter machen, wo Platz ist, je Leitungszug gleichmäßig. tight: Netze, bei denen Engstellen schmaler bleiben */
-export function widenTracks(board: Board, widths: Record<string, number>): { board: Board; tight: string[] } {
+export function widenTracks(board: Board, widths: Record<string, number>, held: ReadonlySet<number> = NONE): { board: Board; tight: string[]; /** Netze, deren Bahnen bleiben sollten */ kept?: string[] } {
+  const kept = Object.keys(widths).filter(n => held.has(board.nets.indexOf(n))); if (kept.length) return { ...widenTracks(board, Object.fromEntries(Object.entries(widths).filter(([n]) => !kept.includes(n)))), kept }
   const want = new Map(Object.entries(widths).map(([n, w]) => [board.nets.indexOf(n), w] as const).filter(([n]) => n > 0))
   const todo = new Set(board.tracks.filter(t => !t.m && (want.get(t.net) ?? 0) > t.w + 1e-3)); if (!todo.size) return { board, tight: [] }
   const old = runDrc(strict(board)).violations, runs = runsOf(board, todo), runOf = new Map(runs.flatMap(r => r.map(t => [t, r] as const)))

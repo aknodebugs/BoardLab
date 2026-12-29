@@ -7,10 +7,10 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSy
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { allChanges, arcsFor, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, carryOver, keepBuild, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
+import { allChanges, arcsFor, compareRounds, copperFor, cutOff, drcPoints, ercPoints, fromEasy, carryOver, keepBuild, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
 import { pruneLoose } from '../core/edit/route/tidy'
 import { pairKind } from '../core/edit/pairKinds'
-import { badNets, checkWish, closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
+import { badNets, checkWish, closeGaps, copperChange, copperNets, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
 import { askStock, OFF_NOTE, stockOff, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
@@ -26,7 +26,7 @@ import { buildNetlist } from '../core/schematic/schematic'
 import { homeDir, readJson, replaceFile } from '../net/heim'
 import { loadBoardFile } from './boardFile'
 import type { ToolFn } from './calcTools'
-import { Easy, findEasy, HOW, withEasy } from './easyeda/link'
+import { Easy, findEasy, HOW, jobRuns, withEasy } from './easyeda/link'
 import { BOARD, CHECK, CREATE, DRAW, FILL, LAYERS, LIST, PUSH, ROUTE, SCHEMATIC, SEARCH, SHOW, STATE } from './easyeda/scripts'
 import { boardPoints, spot } from '../core/easyeda/punkte'
 import { dirOf, settled, stateOf } from '../easyeda/stand'
@@ -37,13 +37,13 @@ const r2 = (v: number) => Math.round(v * 100) / 100, wait = (ms: number) => new 
 const same = (a: string, b: string) => !!a && !!b && normalize(a).toLowerCase() === normalize(b).toLowerCase()
 
 interface PastRound { n: number; at: number; errors: number; warnings: number; score: number | null; /** Sekunden seit der Runde davor */ took?: number; /** Modell, wenn die KI es nennt */ model?: string }
-interface Memo { path: string; board?: string; /** Name der einzigen Platine, solange es nur eine gab: Kommt eine zweite dazu, ist klar, wem dieser Stand gehört */ sole?: string; round: Round | null; state: string; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][]; /** laufender Auftrag des Autorouters und was danach noch zu tun ist */ job?: { id: string; planes: string[]; pairs: string[][]; round: number; /** Paare, die als einzelne Bahnen verlegt sind */ single?: string[]; /** Paare des Nutzers, die nicht aufgelöst wurden */ mine?: string[]; /** Sicherung von vor dem Verlegen */ backup?: string; widths?: Record<string, number>; at: number; /** schnelle Stufe zuerst, danach nur die fehlerhaften Netze gründlich */ fast?: true; /** vorhandene Bahnen sollten bleiben */ keep?: true; /** Netze, die vor dem Verlegen schon Leiterbahnen hatten: Bei keep nimmt die Nacharbeit sie nicht zurück */ held?: string[]; /** Verlegt ist, der Feinschliff läuft: nächster Schritt */ after?: number; tight?: string[]; /** Netze mit gesperrtem Kupfer, die der Feinschliff ausgelassen hat */ locked?: string[]; /** Zeit abgelaufen: Was offen ist, bleibt offen */ late?: true }; /** Differenzpaare, die BoardLab in EasyEDA angemeldet hat (Namen); nur die löst es wieder auf */ made?: string[]; /** Verlauf der Runden */ past?: PastRound[]; /** Beginn der laufenden Runde */ began?: number }
+interface Memo { path: string; board?: string; /** Name der einzigen Platine, solange es nur eine gab: Kommt eine zweite dazu, ist klar, wem dieser Stand gehört */ sole?: string; round: Round | null; state: string; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][]; /** laufender Auftrag des Autorouters und was danach noch zu tun ist */ job?: { id: string; planes: string[]; pairs: string[][]; round: number; /** Paare, die als einzelne Bahnen verlegt sind */ single?: string[]; /** Paare des Nutzers, die nicht aufgelöst wurden */ mine?: string[]; /** Sicherung von vor dem Verlegen */ backup?: string; widths?: Record<string, number>; at: number; /** Beginn der laufenden Runde des Autorouters */ since?: number; /** dieser Schritt des Feinschliffs ist schon einmal gescheitert */ tried?: number; /** Schritte, die zweimal scheiterten */ failed?: string[]; /** Netze, deren Kupfer nicht mehr so lag, wie gelesen */ moved?: string[]; /** Netze, die wegen keep nicht breiter wurden */ narrow?: string[]; /** schnelle Stufe zuerst, danach nur die fehlerhaften Netze gründlich */ fast?: true; /** vorhandene Bahnen sollten bleiben */ keep?: true; /** Netze, die vor dem Verlegen schon Leiterbahnen hatten: Bei keep nimmt die Nacharbeit sie nicht zurück */ held?: string[]; /** Verlegt ist, der Feinschliff läuft: nächster Schritt */ after?: number; tight?: string[]; /** Netze mit gesperrtem Kupfer, die der Feinschliff ausgelassen hat */ locked?: string[]; /** Zeit abgelaufen: Was offen ist, bleibt offen */ late?: true }; /** Differenzpaare, die BoardLab in EasyEDA angemeldet hat (Namen); nur die löst es wieder auf */ made?: string[]; /** unsichtbare Sitzung, die BoardLab selbst geöffnet hat, weil das Fenster nicht fertig lud */ hidden?: string; /** die gezählte Runde beruht auf einer beschädigten Datei */ half?: boolean; /** Verlauf der Runden */ past?: PastRound[]; /** Beginn der laufenden Runde */ began?: number }
 const standFile = (board: string) => `stand-${createHash('sha1').update(board).digest('hex').slice(0, 8)}.json`
 /** So viele Sicherungen bleiben, zusammen höchstens so groß; die jüngste immer */
 const KEEP = 12, KEEP_MAX = 1e9
 /** Sicherung des Projektordners, bevor BoardLab in EasyEDA etwas ändert */
 function backup(path: string): string | undefined {
-  const z = eprj3Board(path); if (!z) return undefined
+  const z = eprj3Board(path, 1); if (!z) return undefined
   const dir = join(dirOf(path), 'sicherung'), hash = createHash('sha1').update(stateOf(path)).digest('hex').slice(0, 8); mkdirSync(dir, { recursive: true })
   const old = readdirSync(dir).filter(f => f.endsWith('.zip')).sort(), there = old.find(f => f.includes(hash)); if (there) return join(dir, there)
   const d = new Date(), p2 = (n: number) => String(n).padStart(2, '0'), file = join(dir, `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}_${p2(d.getHours())}-${p2(d.getMinutes())}-${p2(d.getSeconds())}_${hash}.zip`)
@@ -95,7 +95,9 @@ class Wechsel {
   /** Runden und gesetzte Texte gehören zu einer Platine, nicht zum Projekt. stand.json merkt sich, welche zuletzt dran war */
   private memo(path: string, board?: string): Memo {
     const last = readJson<Memo>(join(dirOf(path), 'stand.json')), name = board ?? last?.board, m = name ? readJson<Memo>(join(dirOf(path), standFile(name))) ?? (last && (last.board ?? last.sole ?? name) === name ? last : null) : last
-    return { path, round: m?.round ?? null, state: m?.state ?? '', ...(m?.texts ? { texts: m.texts } : {}), ...(m?.job ? { job: m.job } : {}), ...(m?.past ? { past: m.past } : {}), ...(m?.began ? { began: m.began } : {}), ...(!name && m?.sole ? { sole: m.sole } : {}), ...(name ? { board: name } : {}) }
+    // Alles übernehmen statt aufzählen: Ein vergessenes Feld ginge beim nächsten Speichern verloren
+    const { path: _, board: __, sole, ...rest } = m ?? {} as Partial<Memo>
+    return { ...rest, path, round: rest.round ?? null, state: rest.state ?? '', ...(!name && sole ? { sole } : {}), ...(name ? { board: name } : {}) }
   }
   /** Nur wenn der Nutzer es ausdrücklich will, ändert BoardLab hier selbst (easyeda_project open mit boardlab_edits) */
   private free = false
@@ -123,12 +125,16 @@ class Wechsel {
     const m = this.need(); if (!existsSync(m.path)) { this.link = null; throw new Error(`Das Projekt ${m.path} gibt es nicht mehr.`) }
     m.began ??= Date.now()
     return withEasy(async e => {
-      const x = await e.session(m.path, false, seen); if (x.opened) { this.windows.add(x.id); await e.front(x.id) }
+      const x: { id: string; opened: boolean; closed?: boolean } = seen ? await e.visible(m.path, m.hidden, jobRuns(m.job)) : await e.session(m.path), had = m.job?.id; if (seen && x.closed) { m.hidden = undefined; this.remember() } if (x.opened) { this.windows.add(x.id); await e.front(x.id) }
       try { return await run(e, x.id, m) } catch (err) {
         // EasyEDA 4.1.128 bekommt ein Projekt im Fenster manchmal dauerhaft nicht fertig geladen, unsichtbar aber sofort. Ein Fenster des Nutzers bleibt unangetastet
         if (seen || !this.windows.has(x.id) || !/wird in EasyEDA nicht fertig geladen/.test((err as Error).message)) throw err
         this.windows.delete(x.id); this.s.step?.('EasyEDA lädt das Fenster nicht fertig und arbeitet unsichtbar weiter')
-        await e.call('session.close', { session: x.id, destroy: true }); return run(e, (await e.session(m.path, true)).id, m)
+        // Bleibt das Fenster offen, darf kein zweites aufgehen; zu sagen ist dann, warum es klemmte
+        await e.call('session.close', { session: x.id, destroy: true }).catch(() => { throw err })
+        // Ein Auftrag aus dem geschlossenen Fenster ist dort mit weg
+        if (m.job && m.job.id !== had) m.job = undefined
+        const h = await e.session(m.path, true); if (h.opened) m.hidden = h.id; this.remember(); return run(e, h.id, m)
       }
     })
   }
@@ -268,8 +274,8 @@ class Wechsel {
       const t0 = Date.now() - spent, args = { board: m.board }, lost = () => { m.job = undefined; this.remember() }
       const read = async () => { await settled(m.path); return loadBoardFile(m.path, m.board) }
       const st = await e.invoke<BoardState>(id, STATE, { ...args, save: !m.job }), quiet = planeLayer(loadBoardFile(m.path, m.board))
-      type Run = { job: string; state: string; progress?: number; error?: string; mine?: string[]; made?: string[] }
-      const left = () => Math.max(1000, BUDGET - (Date.now() - t0)), begin = async (ignore: string[], pairs: string[][], drop: string[][], fast = false): Promise<Run> => { const x = await e.invoke<Run>(id, ROUTE, { ...args, start: { ignore, pairs, drop, own: m.made ?? [], ...(fast ? { fast, ...(quiet && st.inner[quiet.index] ? { plane: { layer: st.inner[quiet.index], net: quiet.net } } : {}) } : {}) }, wait: Math.min(PEEK, left()) }, 120_000); if (x.made?.length) m.made = [...new Set([...m.made ?? [], ...x.made])]; return x }
+      type Run = { job: string; state: string; progress?: number; error?: string; mine?: string[]; made?: string[]; gone?: string[] }
+      const left = () => Math.max(1000, BUDGET - (Date.now() - t0)), begin = async (ignore: string[], pairs: string[][], drop: string[][], fast = false): Promise<Run> => { const x = await e.invoke<Run>(id, ROUTE, { ...args, start: { ignore, pairs, drop, own: m.made ?? [], ...(fast ? { fast, ...(quiet && st.inner[quiet.index] ? { plane: { layer: st.inner[quiet.index], net: quiet.net } } : {}) } : {}) }, wait: Math.min(PEEK, left()) }, 120_000); if (x.made?.length || x.gone?.length) m.made = [...new Set([...m.made ?? [], ...x.made ?? []])].filter(n => !x.gone?.includes(n)); return x }
       // In Stücken warten, damit die Leiste im BoardLab-Fenster den Fortschritt zeigt. Antwortet EasyEDA schneller als bestellt, nicht im Kreis fragen
       const follow = async () => { for (;;) { if (r.state !== 'läuft') return; this.s.step?.(`EasyEDA verlegt, ${Math.round(r.progress ?? 0)} %`); if (left() < 2000) return; const t = Date.now(), wait = Math.min(PEEK, left()); r = await e.invoke(id, ROUTE, { ...args, job: r.job, wait }, 120_000); if (r.state === 'läuft' && Date.now() - t < wait / 2) return } }
       let saved = m.job?.backup ?? before, r: Run
@@ -289,19 +295,19 @@ class Wechsel {
         const pairs = [...(a.pairs ?? [])]
         for (const p of [...rulesOf(b).diffPairs ?? [], ...suggestPairs(b), ...guessPairs(b).map(g => g.pair)]) if (b.nets.includes(p.p) && b.nets.includes(p.n) && !pairs.some(q => q.includes(p.p) || q.includes(p.n)) && !BUS_PAIR.test(p.kind ?? pairKind(p.p)?.id ?? '')) pairs.push([p.p, p.n])
         // Paare zuerst, solange der Weg frei ist: Zusammen mit allem anderen blieben sie oft offen
-        const fast = runDrc(planes.length ? await read() : b).airwires.length >= BIG, first = pairs.length ? b.nets.filter(n => n && !pairs.some(p => p.includes(n))) : planes, more = { ...(a.widths ? { widths: a.widths } : {}), ...(a.keep ? { keep: true as const, held: [...new Set(b.tracks.map(t => b.nets[t.net]))].filter(Boolean) } : {}), ...(saved ? { backup: saved } : {}), at }
+        const fast = runDrc(planes.length ? await read() : b).airwires.length >= BIG, first = pairs.length ? b.nets.filter(n => n && !pairs.some(p => p.includes(n))) : planes, more = { ...(a.widths ? { widths: a.widths } : {}), ...(a.keep ? { keep: true as const, held: copperNets(b) } : {}), ...(saved ? { backup: saved } : {}), at, since: Date.now() }
         r = await (fast ? begin(planes, [], [], true) : begin(first, pairs, []))
         m.job = fast ? { id: r.job, planes, pairs: [], round: 1, fast, ...(pairs.length ? { single: pairs.map(p => p.join('/')) } : {}), ...more } : { id: r.job, planes, pairs, round: pairs.length ? 0 : 1, ...more }; if (r.mine?.length) m.job.mine = r.mine; this.remember()
       }
       const waiting = () => ({ unfinished: `Der Autorouter von EasyEDA rechnet noch (${m.job!.fast && m.job!.round === 1 ? 'schnelle Stufe, ' : m.job!.round > 1 ? `Nacharbeit ${m.job!.round - 1}, ` : m.job!.round ? '' : 'zuerst die Paare, '}${Math.round(r.progress ?? 0)} %, seit ${Math.round((Date.now() - m.job!.at) / 1000)} s). Kein Fehler.`, ...late, ...(saved ? { backup: saved } : {}), next: 'easyeda_board nur mit route: {} noch einmal aufrufen; BoardLab wartet weiter.' + (Date.now() - m.job!.at > 600_000 ? ' Das dauert bei dicht belegten Platinen sehr lange. Dem Nutzer sagen und ihn wählen lassen: weiter warten, mit route: {"stop": true} abbrechen und mehr Platz oder Lagen geben, oder BoardLab verlegen lassen (easyeda_project mit boardlab_edits).' : '') })
       const stopped = () => { lost(); return new Error(`Der Autorouter von EasyEDA ist nicht fertig geworden (${r.error ?? r.state}).${saved ? ` Die Sicherung von vorher: ${saved}` : ''}`) }
       await follow()
-      const age = () => Date.now() - m.job!.at, cancel = () => e.invoke(id, ROUTE, { ...args, job: m.job!.id, stop: true }, 60_000)
+      const age = () => Date.now() - m.job!.at, slow = () => Date.now() - (m.job!.since ?? m.job!.at) > SLOW, cancel = () => e.invoke(id, ROUTE, { ...args, job: m.job!.id, stop: true }, 60_000)
       if (r.state === 'läuft' && age() > LATE) { await cancel(); m.job!.late = true; this.remember(); r = { job: r.job, state: 'completed' } }
-      else if (r.state === 'läuft' && !m.job!.fast && age() > SLOW) {
+      else if (r.state === 'läuft' && !m.job!.fast && slow()) {
         // Bis hier hat EasyEDA in dieser Runde nichts gesetzt: dieselbe Platine mit der schnellen Stufe noch einmal
         const j: NonNullable<Memo['job']> = m.job!; await cancel(); r = await begin(j.planes, [], j.pairs, true)
-        m.job = { ...j, id: r.job, fast: true, round: 1, pairs: [], single: [...(j.single ?? []), ...j.pairs.map(p => p.join('/')).filter(p => !r.mine?.some(x => x.startsWith(p + ' ')))], mine: [...new Set([...j.mine ?? [], ...r.mine ?? []])] }; this.remember()
+        m.job = { ...j, id: r.job, since: Date.now(), fast: true, round: 1, pairs: [], single: [...(j.single ?? []), ...j.pairs.map(p => p.join('/')).filter(p => !r.mine?.some(x => x.startsWith(p + ' ')))], mine: [...new Set([...j.mine ?? [], ...r.mine ?? []])] }; this.remember()
       }
       if (r.state === 'läuft') return waiting()
       if (r.state !== 'completed') throw stopped()
@@ -311,10 +317,11 @@ class Wechsel {
         let x = await this.draw(e, id, m, st.inner, b, next, true)
         const out = [...x?.locked ?? [], ...x?.missing ?? []]
         if (out.length) {
-          m.job!.locked = [...new Set([...m.job!.locked ?? [], ...x!.locked ?? []])]; this.remember(); if (whole) return
+          m.job!.locked = [...new Set([...m.job!.locked ?? [], ...x!.locked ?? []])]; if (x!.missing?.length) m.job!.moved = [...new Set([...m.job!.moved ?? [], ...x!.missing])]; this.remember(); if (whole) return
           const no = new Set(out.map(n => b.nets.indexOf(n))), mix = <T extends { net: number }>(l: T[], was: T[]) => [...l.filter(t => !no.has(t.net)), ...was.filter(t => no.has(t.net))]
           x = await this.draw(e, id, m, st.inner, b, { ...next, tracks: mix(next.tracks, b.tracks), vias: mix(next.vias, b.vias) }, true)
         }
+        if (x?.locked?.length || x?.missing?.length) { m.job!.moved = [...new Set([...m.job!.moved ?? [], ...out, ...x.locked ?? [], ...x.missing ?? []])].filter(n => !m.job!.locked?.includes(n)); this.remember() }
         if (x && !x.locked && !x.missing) b = await read()
       }
       // Nacharbeit: Was offen blieb oder zu dicht liegt, für sich neu verlegen; ein Paar, das nicht ging, als einzelne Bahnen
@@ -325,7 +332,7 @@ class Wechsel {
         // Nach den Paaren ist alles andere noch offen: nur Paare zurücknehmen, die nicht gingen
         const nets = j.round ? own(bad) : own(bad.filter(n => j.pairs.some(p => p.includes(n)))), away = nets.filter(n => !j.held?.includes(n))
         if (away.length) await e.invoke(id, BOARD, { ...args, clear: away }, 170_000)
-        r = await begin(j.planes, [], drop); m.job = { ...j, id: r.job, round: j.round + 1, pairs: j.pairs.filter(p => !drop.includes(p)), single: [...(j.single ?? []), ...drop.map(p => p.join('/')).filter(p => !r.mine?.some(x => x.startsWith(p + ' ')))], mine: [...new Set([...j.mine ?? [], ...r.mine ?? []])] }; this.remember()
+        r = await begin(j.planes, [], drop); m.job = { ...j, id: r.job, since: Date.now(), round: j.round + 1, pairs: j.pairs.filter(p => !drop.includes(p)), single: [...(j.single ?? []), ...drop.map(p => p.join('/')).filter(p => !r.mine?.some(x => x.startsWith(p + ' ')))], mine: [...new Set([...j.mine ?? [], ...r.mine ?? []])] }; this.remember()
         await follow()
         if (r.state === 'läuft') return waiting()
         if (r.state !== 'completed') throw stopped()
@@ -336,16 +343,22 @@ class Wechsel {
       const finish: (() => Promise<void> | undefined)[] = [
         () => step(pruneLoose(b, new Set(b.nets.map((_, i) => i).filter(i => i > 0 && !flat.has(i))))),
         () => gaps().length ? step(joinPlanes(b, this.s.routing(b))) : undefined, () => { const l = gaps(); return l.length ? step(padVias(b, l)) : undefined }, () => { const l = gaps(); return l.length ? step(closeGaps(b, l)) : undefined },
-        () => step(dropSnaps(b, held)), () => { if (!job.widths) return; const w = widenTracks(b, job.widths); job.tight = w.tight; return step(w.board) }, () => step(easeCopper(b, held))
+        () => step(dropSnaps(b, held)), () => { if (!job.widths) return; const w = widenTracks(b, job.widths, held); job.tight = w.tight; job.narrow = w.kept; return step(w.board) }, () => step(easeCopper(b, held))
       ]
+      const WHAT = ['lose Enden entfernen', 'an Flächen anbinden', 'Vias in Kühlpads', 'Lücken in Flächen schließen', 'Reststücke entfernen', 'Bahnen verbreitern', 'Rundungsreste ausgleichen']
       for (let i = job.after ?? 0, first = job.after; i < finish.length; i++) {
         if (i !== first && left() < (b.tracks.length > 400 ? 15_000 : 3000)) return { unfinished: `Verlegt ist alles, der Feinschliff läuft noch (Schritt ${i + 1} von ${finish.length}).`, ...late, next: 'easyeda_board nur mit route: {} noch einmal aufrufen.' }
-        this.s.step?.(`EasyEDA verlegt, Feinschliff ${i + 1} von ${finish.length}`); job.after = i + 1; this.remember(); await finish[i]()
+        this.s.step?.(`EasyEDA verlegt, Feinschliff ${i + 1} von ${finish.length}`); job.after = i + 1; this.remember()
+        // Vorher gemerkt, damit ein zweiter Aufruf während des Schritts ihn nicht doppelt macht. Scheitert er, kommt er einmal noch dran
+        try { await finish[i]() } catch (x) {
+          if (job.tried !== i) { job.after = i; job.tried = i; this.remember(); throw x }
+          job.failed = [...job.failed ?? [], WHAT[i]]; this.remember()
+        }
       }
       lost(); const tight = job.tight ?? []
       const d = runDrc(b), open = [...new Set(d.airwires.map(x => b.nets[x.net]))]
       return {
-        routing: 'fertig', seconds: Math.round((Date.now() - job.at) / 1000), tracks: b.tracks.length, vias: b.vias.length, open: d.airwires.length, ...(open.length ? { open_nets: open.slice(0, 20) } : {}), ...(job.late ? { stopped: `Nach ${Math.round(LATE / 60_000)} Minuten abgebrochen. Die offenen Netze hat der Autorouter von EasyEDA nicht geschafft.` } : {}), ...(tight.length ? { narrower_in_places: tight } : {}), ...(job.single?.length ? { not_as_pair: job.single } : {}), ...(job.mine?.length ? { your_pairs: `Diese Paare hat der Nutzer in EasyEDA angelegt, sie bleiben bestehen: ${job.mine.join(', ')}. Ist eines noch offen, dort Platz schaffen oder das Paar in EasyEDA auflösen.` } : {}), ...late, ...(job.locked?.length ? { locked_copper: `Gesperrte Leiterbahnen blieben, wie sie sind. Nicht nachgebessert: ${job.locked.join(', ')}` } : {}), ...(saved ? { backup: saved } : {}),
+        routing: 'fertig', seconds: Math.round((Date.now() - job.at) / 1000), tracks: b.tracks.length, vias: b.vias.length, open: d.airwires.length, ...(open.length ? { open_nets: open.slice(0, 20) } : {}), ...(job.late ? { stopped: `Nach ${Math.round(LATE / 60_000)} Minuten abgebrochen. Die offenen Netze hat der Autorouter von EasyEDA nicht geschafft.` } : {}), ...(tight.length ? { narrower_in_places: tight } : {}), ...(job.single?.length ? { not_as_pair: job.single } : {}), ...(job.mine?.length ? { your_pairs: `Diese Paare hat der Nutzer in EasyEDA angelegt, sie bleiben bestehen: ${job.mine.join(', ')}. Ist eines noch offen, dort Platz schaffen oder das Paar in EasyEDA auflösen.` } : {}), ...late, ...(job.failed?.length ? { not_done: `Zweimal gescheitert und ausgelassen: ${job.failed.join(', ')}. easyeda_check zeigt, was offen ist.` } : {}), ...(job.moved?.length ? { not_touched_up: `Das Kupfer lag nicht mehr so, wie BoardLab es gelesen hatte. Nicht nachgebessert: ${job.moved.join(', ')}` } : {}), ...(job.narrow?.length ? { kept_width: `Wegen keep nicht breiter gemacht: ${job.narrow.join(', ')}` } : {}), ...(job.locked?.length ? { locked_copper: `Gesperrte Leiterbahnen blieben, wie sie sind. Nicht nachgebessert: ${job.locked.join(', ')}` } : {}), ...(saved ? { backup: saved } : {}),
         next: open.length ? 'Offene Netze: Teile im Weg versetzen (place) und mit route neu verlegen, oder die Stelle mit tracks und vias selbst schließen.' : 'easyeda_check prüft den Stand.'
       }
     })
@@ -376,8 +389,10 @@ class Wechsel {
     const was = { drc, total }, netOf = (d: EasyDrc) => /connect/i.test(d.rule) ? /\(([^()]*)\)/.exec(d.a || d.b || '')?.[1] ?? '' : '', open = new Set(runDrc(b).airwires.map(w => b.nets[w.net])), odd = drc.filter(d => { const n = netOf(d); return n && !open.has(n) }); if (!odd.length) return was
     this.s.step?.('EasyEDA prüft eine frische Kopie nach')
     // Reste eines abgebrochenen Laufs: nur eigene Ordner, älter als eine Stunde
-    for (const f of readdirSync(tmpdir()).filter(f => f.startsWith(COPY))) try { const p = join(tmpdir(), f); if (Date.now() - statSync(p).mtimeMs > 3_600_000) rmSync(p, { recursive: true, force: true }) } catch { /* noch in Benutzung */ }
-    const tmp = mkdtempSync(join(tmpdir(), COPY)), dir = join(tmp, basename(dirname(m.path))), copy = join(dir, basename(m.path)); let id = ''
+    let old: string[] = []; try { old = readdirSync(tmpdir()).filter(f => f.startsWith(COPY)) } catch { /* nicht lesbar */ }
+    for (const f of old) try { const p = join(tmpdir(), f); if (Date.now() - statSync(p).mtimeMs > 3_600_000) rmSync(p, { recursive: true, force: true }) } catch { /* noch in Benutzung */ }
+    let tmp: string; try { tmp = mkdtempSync(join(tmpdir(), COPY)) } catch { return was }
+    const dir = join(tmp, basename(dirname(m.path))), copy = join(dir, basename(m.path)); let id = ''
     try {
       mkdirSync(dir); for (const f of [basename(m.path), 'pcb', 'sch', 'panel']) if (existsSync(join(dirname(m.path), f))) cpSync(join(dirname(m.path), f), join(dir, f), { recursive: true })
       id = (await e.call<{ sessionId: string }>('open', { path: copy, headless: true }, 90_000)).sessionId
@@ -399,7 +414,11 @@ class Wechsel {
     if (own.length && !a.discard) throw new Error(`In BoardLab gibt es Änderungen, die noch nicht in EasyEDA sind: ${own.slice(0, 5).join('; ')}${own.length > 5 ? ' …' : ''}. ${this.free ? 'Zuerst easyeda_push (Lage, Kupfer und neue Flächen), oder' : 'Gewollte Änderungen mit easyeda_board und easyeda_schematic in EasyEDA anlegen, dann'} mit discard true verwerfen.`)
     return this.at(async (e, id) => {
       const r = await e.invoke<{ erc: EasyErc[] | null; drc: EasyDrc[] | null; drcTotal?: number; notes: string[] }>(id, CHECK, { board: m.board }, 150_000)
-      const b = this.load(m, await settled(m.path)), cut = r.drc ? await this.verified(e, m, b, r.drc, r.drcTotal ?? r.drc.length) : null; if (cut) { r.drc = cut.drc; r.drcTotal = cut.total }
+      const state = await settled(m.path)
+      // Halb geschrieben gelesen: Als Runde gezählt, sähe Fehlendes wie behoben aus
+      const half = cutOff(loadBoardFile(m.path, m.board)); if (half && m.round && !m.half) throw new Error('Die Platinendatei ist unvollständig, vermutlich schreibt EasyEDA sie gerade. Nichts gezählt. In ein paar Sekunden noch einmal prüfen; bleibt es so, das Projekt in EasyEDA speichern.')
+      const b = this.load(m, state), cut = r.drc ? await this.verified(e, m, b, r.drc, r.drcTotal ?? r.drc.length) : null; if (cut) { r.drc = cut.drc; r.drcTotal = cut.total }
+      if (half) r.notes.push('Die Platinendatei ist teilweise beschädigt. Was fehlt, ist nicht geprüft')
       if (r.drc && (r.drcTotal ?? 0) > r.drc.length) r.notes.push(`Platinenprüfung von EasyEDA: nur ${r.drc.length} von ${r.drcTotal} Meldungen ausgewertet. Zuerst diese beheben, dann noch einmal prüfen`)
       const points: Point[] = [
         ...boardPoints(b),
@@ -407,7 +426,7 @@ class Wechsel {
       ]
       const stock = a.boards ? await this.s.askStock(a.boards) : undefined
       for (const t of [...(stock?.short ?? []).map(x => `Nicht genug auf Lager: ${x}`), ...(stock?.nearly_gone ?? []).map(x => `Bestand knapp: ${x}. Ersatz bereithalten`), ...(stock?.does_not_fit ?? [])]) points.push({ from: 'Teilekatalog', level: 'warn', text: t })
-      const c = compareRounds(m.round, points), first = !m.round; m.round = c.round; this.remember()
+      const c = compareRounds(m.round, points), first = !m.round; m.round = c.round; m.half = half || undefined; this.remember()
       const run = this.s.runChecks({ limit: 3 }) as { verdict: string; blockers?: string[]; open_points?: string[]; layout_quality: { score: number | null } }
       const order = (l: Point[]) => [...l].sort((x, y) => +(y.level === 'error') - +(x.level === 'error')), view = (l: Point[]) => order(l).slice(0, lim).map(p => ({ from: p.from, level: p.level, text: p.text, ...(p.at ? { at: p.at } : {}) }))
       const errors = [...c.fresh, ...c.stayed].filter(p => p.level === 'error').length, unchecked = [...r.notes, ...(r.erc ? [] : ['Schaltplanprüfung von EasyEDA nicht gelaufen']), ...(r.drc ? [] : ['Platinenprüfung von EasyEDA nicht gelaufen'])]

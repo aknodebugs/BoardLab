@@ -102,6 +102,12 @@ console.log('Große Platinen im Hintergrund')
     const run = HEAVY[k] as (i: unknown) => unknown, flat = (v: unknown) => JSON.stringify(v, (key, x) => key === 'ms' ? 0 : x instanceof Map || x instanceof Set ? [...x] : x), i = k === 'order' ? { ...base, extra: {} } : base
     ok(flat(structuredClone(run(structuredClone(i)))) === flat(run(i)), `${k}: im Hintergrund dasselbe Ergebnis wie im Fenster`)
   }
+  {
+    // Eine andere Platine verdrängt die Rechnung: Wer auf Knopfdruck wartet, erfährt es, sonst hinge das Nachladen für immer
+    const { runHeavy } = await import('../src/renderer/src/heavyJob'), g = globalThis as { Worker?: unknown }, was = g.Worker; g.Worker = class { postMessage() { /* antwortet nie */ } terminate() { /* weg */ } }
+    const got: string[] = [], late: string[] = []; runHeavy('points', base as never, (o, why) => got.push(`${o} ${why}`)); const stop = runHeavy('points', base as never, () => late.push('x')); stop(); runHeavy('points', { ...base, board: { ...demo, nets: [...demo.nets] } } as never, () => undefined); await new Promise(r => setTimeout(r, 10)); g.Worker = was
+    ok(got.length === 1 && /^null .*verdrängt/.test(got[0]) && !late.length, 'verdrängte Rechnung meldet sich ab, eine abbestellte nicht')
+  }
   ok(slip(12) === 0.12 && slip(1.5) === 0.15 && slip(20) === 0.2 && slip(8) === 0.08 && GAP_ASK === 2, 'verrutschtes Komma beim Kupferabstand: Vorschlag 0,12 mm')
   // Vieleck mit vielen Ecken: schneller Weg und einfacher Weg sagen überall dasselbe, auch genau auf Höhe einer Ecke
   const star = Array.from({ length: 400 }, (_, i) => { const a = i * Math.PI / 200, r = i % 2 ? 6 : 10; return { x: Math.round(r * Math.cos(a) * 100) / 100, y: Math.round(r * Math.sin(a) * 100) / 100 } }); let differ = 0

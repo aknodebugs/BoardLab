@@ -130,6 +130,18 @@ export class Easy {
     return { id: (await this.call<{ sessionId: string }>('open', { path: path.replace(/\\/g, '/'), ...(hidden ? { headless: true } : {}) }, 90_000)).sessionId, opened: true }
   }
   /**
+   * Sichtbares Fenster zum Zeigen. Ist das Projekt nur unsichtbar offen, gäbe es danach zwei Stände: Die eigene Sitzung (own) geht vorher zu, solange
+   * sie nicht rechnet (busy). Eine fremde bleibt, wie sie ist: Darin kann ein anderes Programm des Nutzers arbeiten
+   */
+  async visible(path: string, own?: string, busy = false): Promise<{ id: string; opened: boolean; closed?: boolean }> {
+    const all = (await this.sessions()).filter(s => s.path && same(s.path, path)); let closed = false
+    if (all.length && all.every(s => s.headless)) {
+      if (busy) throw new Error('EasyEDA verlegt dieses Projekt gerade unsichtbar im Hintergrund. Ein zweites Fenster würde das stören. Zeigen geht, sobald das Verlegen fertig ist.')
+      if (all.length === 1 && all[0].sessionId === own) { await this.call('session.close', { session: own, destroy: true }); closed = true }
+    }
+    return { ...await this.session(path, false, true), ...(closed ? { closed } : {}) }
+  }
+  /**
    * Fenster dieses Projekts nach vorn holen. EasyEDA selbst kennt nur „das Fenster", bei mehreren ist es das zuletzt benutzte; dann hilft der
    * Titel, in dem der Pfad des Projekts steht. Darf scheitern: Windows lässt es nicht immer zu, dann blinkt es in der Leiste
    */
@@ -142,4 +154,6 @@ export class Easy {
   /** Nur die Leitung; EasyEDA und seine Fenster bleiben offen */
   close() { this.gone ||= 'geschlossen'; for (const w of this.wait.values()) clearTimeout(w.t); this.wait.clear(); try { this.p.stdin!.end() } catch { /* schon zu */ } const t = setTimeout(() => this.p.kill(), 2000); t.unref(); this.p.once('exit', () => clearTimeout(t)); this.p.unref() }
 }
+/** Läuft der gemerkte Auftrag noch? Nach einer halben Stunde ist er liegen geblieben */
+export const jobRuns = (j?: { at?: number; after?: number } | null): boolean => !!j && Date.now() - (j.at ?? 0) < 1_800_000
 export async function withEasy<T>(run: (e: Easy) => Promise<T>): Promise<T> { const e = await Easy.connect(); try { return await run(e) } finally { e.close() } }

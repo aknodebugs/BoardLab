@@ -26,8 +26,9 @@ function walk(dir: string, re: RegExp, out: string[] = [], depth = 0): string[] 
  * wählt SideFiles.board. file ist die Platinendatei (die größte .epcb2) bzw. die .eprj3, wenn das Projekt nur einen
  * Schaltplan hat. Eine Arbeitsdatei .eprj2/.eprj kommt mit den Änderungen zurück, die bei laufender EasyEDA erst in der
  * Datei „…-wal" daneben stehen. Bei allen anderen Dateien null.
+ * level: 0 = nur zusammenfassen, das Lesen soll das Fenster nicht aufhalten; Sicherungen werden gepackt (1).
  */
-export function eprj3Board(path: string): { file: string, bytes: Uint8Array } | null {
+export function eprj3Board(path: string, level: 0 | 1 = 0): { file: string, bytes: Uint8Array } | null {
   if (/\.eprj2?$/i.test(path)) {
     const db = new Uint8Array(readFileSync(path)), wal = path + '-wal'
     // Lässt sich das Protokoll nicht lesen, bleibt der Vermerk in der Datei stehen und der Import weist darauf hin
@@ -41,5 +42,5 @@ export function eprj3Board(path: string): { file: string, bytes: Uint8Array } | 
   if ([...pcbs, ...schs].reduce((s, f) => s + statSync(f).size, 0) > 800e6) throw new Error('Der Projektordner ist zu groß (über 800 MB).')
   const files: Record<string, Uint8Array> = { [basename(path)]: new Uint8Array(readFileSync(path)) }
   for (const f of [...pcbs, ...schs]) files[relative(root, f).split(/[\\/]/).join('/')] = new Uint8Array(readFileSync(f))
-  return { file: pcbs[0] ?? path, bytes: zipSync(files, { level: 1 }) }
+  return { file: pcbs[0] ?? path, bytes: zipSync(files, { level }) }
 }
