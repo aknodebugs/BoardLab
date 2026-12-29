@@ -184,7 +184,6 @@ export interface ChatApi {
   tuneForget(key: string): Promise<void>
   onTuneProgress(cb: (p: TuneProgress) => void): () => void
   status(): Promise<ChatStatus>
-  login(): Promise<boolean>
   send(text: string, resume?: string, model?: string): Promise<boolean>
   stop(): Promise<void>
   onEvent(cb: (ev: ChatEvent) => void): () => void

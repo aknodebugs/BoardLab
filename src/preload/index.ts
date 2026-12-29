@@ -89,7 +89,6 @@ contextBridge.exposeInMainWorld('boardlab', {
   // Assistent: Gespräch mit Claude Code (Abo des Nutzers) und Live-Zugriff auf das offene Projekt
   chat: {
     status: (): Promise<unknown> => ipcRenderer.invoke('chat:status'),
-    login: (): Promise<boolean> => ipcRenderer.invoke('chat:login'),
     send: (text: string, resume?: string, model?: string): Promise<boolean> => ipcRenderer.invoke('chat:send', text, resume, model),
     stop: (): Promise<void> => ipcRenderer.invoke('chat:stop'),
     answer: (id: string, text: string): Promise<void> => ipcRenderer.invoke('chat:answer', id, text),

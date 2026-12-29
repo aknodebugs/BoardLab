@@ -66,7 +66,7 @@ const entwurf = () => {
 
 const chat = {
   status: async () => ({ found: true, loggedIn: true, subscription: true, method: 'claude.ai', local: lokal ? [server] : [] }),
-  login: async () => true, send, stop: async () => {}, answer: async () => {}, onEvent: cb => { onEvent = cb; return () => {} },
+  send, stop: async () => {}, answer: async () => {}, onEvent: cb => { onEvent = cb; return () => {} },
   localInfo: async () => B.lokal, localSetup: async () => ({ ok: false }), localCancel: async () => {}, onLocalProgress: off,
   tune: async () => ({ ok: false }), tuneStop: async () => {}, tuneForget: async () => {}, onTuneProgress: off,
   tuneState: async () => ({ running: is('assistant-tune') ? tune() : null, last: null, saved: {} }),

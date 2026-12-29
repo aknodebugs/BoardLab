@@ -4,7 +4,7 @@ import { app, ipcMain, shell, type BrowserWindow } from 'electron'
 import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import { isInside } from '../net/incoming'
-import { authStatus, findClaude, openLogin, runChat, type ChatEvent } from '../assistant/claude'
+import { authStatus, findClaude, runChat, type ChatEvent } from '../assistant/claude'
 import { ASSISTANT_PROMPT, LOCAL_PROMPT, liveToolRunner, mcpConfigFor, type LiveBridge } from '../assistant/live'
 import { startLiveWorker, type LiveHost } from './liveHost'
 import { askWindow } from './askWindow'
@@ -102,7 +102,6 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     const [claude, local] = await Promise.all([e ? authStatus(e).then(a => ({ found: true, path: e, ...a })) : Promise.resolve({ found: false }), probeLocal(localUrl())])
     return { ...claude, local: local.map(l => ({ id: l.server.id, name: l.server.name, base: l.server.base, models: l.models })) }
   })
-  ipcMain.handle('chat:login', () => { const e = exe(); if (e) openLogin(e); return !!e })
   ipcMain.handle('chat:send', async (_e, text: string, resume?: string, model?: string) => {
     const win = getWin()
     if (!win) return false

@@ -1,6 +1,7 @@
 // Chatfenster „Assistent": schreibt mit Claude über das Programm Claude Code, das mit dem Claude-Abo des Nutzers
 // angemeldet ist – kein API-Schlüssel, keine Abrechnung je Aufruf. Claude arbeitet über die BoardLab-Werkzeuge
 // direkt am offenen Projekt; jede Änderung erscheint sofort und ist ein Rückgängig-Schritt.
+import { useSeen } from './aiSeen'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { chatApi, type ChatEvent, type ChatStatus, type EntwurfProgress, type LearnProgress, type LocalModelInfo, type TuneProgress, type Tuning, type WissenState } from './platform'
 import { later } from './later'
@@ -29,7 +30,7 @@ function AskCard({ p, onAnswer }: { p: Extract<Part, { k: 'ask' }>; onAnswer: (t
     <div className="aaskfree"><input value={t} placeholder="Oder eigene Antwort …" onChange={e => setT(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter' && t.trim()) say(t.trim()) }} /><button className="primary" disabled={!t.trim()} onClick={() => say(t.trim())}>Antworten</button></div>
   </div>
 }
-interface Msg { role: 'user' | 'assistant' | 'note'; parts: Part[]; error?: boolean; login?: boolean }
+interface Msg { role: 'user' | 'assistant' | 'note'; parts: Part[]; error?: boolean }
 
 /** Antwort korrigieren: landet als Korrektur in der Wissensbasis und hat bei ähnlichen Fragen Vorrang */
 function CorrectBox({ question, answer, onDone }: { question: string; answer: string; onDone: (ok: boolean, msg: string) => void }) {
@@ -187,11 +188,10 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
   const setMode = (m: 'claude' | 'local') => { if (m !== mode) swap(); setModeRaw(m); remember('boardlab:chatMode', m) }
   const session = useRef('')
   const list = useRef<HTMLDivElement>(null)
-  const poll = useRef(0)
 
   const check = useCallback(async () => { if (!chatApi) return null; try { const s = await chatApi.status(); setStatus(s); setStatusErr(''); return s } catch (e) { setStatusErr(errText(e)); return null } }, [])
   const [statusErr, setStatusErr] = useState('')
-  useEffect(() => { void check(); return () => window.clearInterval(poll.current) }, [check])
+  useEffect(() => { void check() }, [check])
   useEffect(() => { const el = list.current; if (el) el.scrollTop = msgs.length ? el.scrollHeight : 0 }, [msgs, busy])
 
   // Ereignisse aus dem laufenden Gespräch
@@ -199,7 +199,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     if (hush.on) return
     if (ev.type === 'start') { session.current = ev.session; return }
     if (ev.type === 'done') { if (ev.session) session.current = ev.session; setBusy(false); if (!ev.ok && ev.text) setMsgs(m => [...m, { role: 'note', parts: [{ k: 'text', text: ev.text }] }]); return }
-    if (ev.type === 'error') { setBusy(false); if (ev.login) { void check(); setMsgs(m => m.filter(x => !x.login)) } setMsgs(m => [...m, { role: 'note', error: true, login: ev.login, parts: [{ k: 'text', text: ev.text }] }]); return }
+    if (ev.type === 'error') { setBusy(false); if (ev.login) void check(); setMsgs(m => [...m, { role: 'note', error: true, parts: [{ k: 'text', text: ev.text }] }]); return }
     setMsgs(m => {
       const out = m.slice(), last = out[out.length - 1]
       const cur: Msg = last?.role === 'assistant' ? { ...last, parts: last.parts.slice() } : { role: 'assistant', parts: [] }
@@ -216,6 +216,14 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
   }), [check, hush])
 
   const claudeReady = !!status?.found && !!status.loggedIn && !!status.subscription
+  // Claude Code meldet sich außerhalb an; nach der Rückkehr ins Fenster nachsehen, höchstens alle 20 s
+  useEffect(() => {
+    if (mode !== 'claude' || claudeReady) return
+    let last = 0; const look = () => { if (Date.now() - last > 20_000) { last = Date.now(); void check() } }
+    window.addEventListener('focus', look); return () => window.removeEventListener('focus', look)
+  }, [mode, claudeReady, check])
+  /** gerade über MCP verbundenes Programm */
+  const seen = useSeen(), mate = Object.values(seen).filter(s => s.on).sort((x, y) => y.at - x.at)[0]
   const locals: (LocalModelInfo & { srv: string })[] = (status?.local ?? []).flatMap(s => s.models.map(m => ({ ...m, srv: s.name })))
   const localPick = isLocal(model) ? locals.find(m => `local:${m.server}:${m.name}` === model) : undefined
   // gewähltes lokales Modell ist weg (Server aus) → still auf Claude zurück, sonst bleibt der Chat gesperrt
@@ -265,12 +273,6 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     else void chatApi!.entwurfState().then(s => setEntwurfDone(!!s?.revisable)).catch(() => {})
   })
 
-  const login = async () => {
-    try { await chatApi?.login() } catch (e) { setMsgs(m => [...m, { role: 'note', error: true, parts: [{ k: 'text', text: 'Anmelden nicht möglich: ' + errText(e) }] }]); return }
-    window.clearInterval(poll.current)
-    let n = 0
-    poll.current = window.setInterval(async () => { const s = await check(); if (s?.loggedIn || ++n > 60) window.clearInterval(poll.current) }, 4000)
-  }
   const fresh = () => { cut(); setMsgs([]); setOffer(null) }
 
   // Solange nichts gesendet werden kann: genau ein nächster Schritt, immer ohne Rollen zu sehen. Erklärungen stehen nur da, wo Platz ist (.amore), sonst im Tooltip
@@ -279,26 +281,25 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     {text.trim() && <p>Dein Text ist gemerkt und steht danach im Eingabefeld.</p>}
     {chatApi && <div className="alinks">
       {mode === 'claude' && status && <button className="link" onClick={() => { setMode('local'); if (!locals.length) setSetupOpen(true) }} title={locals.length ? `Auf Lokal umschalten: ${locals.length} Modelle gefunden, ohne Internet und ohne Kosten` : 'Eine KI auf diesem Rechner einrichten, ohne Internet und ohne Kosten'}>Lokale KI …</button>}
-      {onConnect && <button className="link" data-help="claude-connect" onClick={onConnect} title="Lieber direkt in Claude oder Antigravity schreiben">KI verbinden (MCP) …</button>}
+      {onConnect && (mode === 'local' || !status) && <button className="link" data-help="claude-connect" onClick={onConnect} title="Lieber direkt in Claude oder Antigravity schreiben">KI verbinden (MCP) …</button>}
     </div>}
   </div>
-  const again = (t: string) => <button className="link" onClick={() => void check()}>{t}</button>, signIn = <button className="primary wide" onClick={login}>Mit Claude-Abo anmelden</button>
+  const again = (t: string) => <button className="link" onClick={() => void check()}>{t}</button>
   const card = !chatApi ? step('Nur in der installierten App', 'Der Assistent spricht mit Claude über dein Claude-Abo, ohne API-Schlüssel und ohne Abrechnung je Aufruf, oder mit einer lokalen KI auf deinem Rechner. Er arbeitet direkt an deinem offenen Projekt.')
     : statusErr ? step('Stand des Assistenten nicht lesbar', '', <button className="primary wide" onClick={() => void check()}>Erneut prüfen</button>, { err: true, text: statusErr })
     : ready ? null
-    : !status ? step(mode === 'local' ? 'Lokale KI wird gesucht …' : 'Anmeldung wird geprüft …', '')
+    : !status ? step(mode === 'local' ? 'Lokale KI wird gesucht …' : 'Wird geprüft …', '')
     : mode === 'local' ? (!locals.length ? step('Lokale KI einrichten', 'BoardLab schlägt ein passendes Modell vor und richtet es ein. Danach geht es auch ohne Internet.', <button className="primary wide" onClick={() => setSetupOpen(true)}>Rechner prüfen und einrichten …</button>, { sub: again('Läuft Ollama schon? Erneut suchen') })
       : !isLocal(localModel) ? step('Modell wird gewählt …', '')
       : step('Modell nicht erreichbar', `${localName(localModel)} ist nicht da: Server aus oder Modell gelöscht. Unten ein anderes wählen.`, <button className="primary wide" onClick={() => setSetupOpen(true)}>Lokale KI einrichten …</button>, { sub: again('Erneut suchen') }))
-    : !status.found ? step('Claude Code fehlt', 'Es steckt in der Claude-Desktop-App (Reiter „Code“) oder lässt sich einzeln installieren.', <button className="primary wide" onClick={() => void check()}>Erneut prüfen</button>, { sub: <a href="https://claude.com/product/claude-code" target="_blank" rel="noreferrer">Claude Code installieren</a> })
-    : !status.loggedIn ? step('Einmal anmelden', 'Im Browser mit deinem Claude-Konto, ohne API-Schlüssel. Danach geht es hier von selbst weiter.', signIn, { sub: again('Schon angemeldet? Erneut prüfen') })
-    : step('Gesperrt: Abrechnung je Aufruf', `Angemeldet über „${status.method}“. In Claude Code abmelden, dann mit dem Abo anmelden.`, signIn, { err: true, text: 'Mit dem Abo entstehen keine Kosten.' })
+    : mate ? step(`Verbunden mit ${mate.name}`, '', undefined, { text: `Schreib in ${mate.name}, was du brauchst. BoardLab arbeitet hier sichtbar mit.` })
+    : step('In Claude schreiben', 'Einmal verbinden, dann schreibst du in Claude oder Antigravity und BoardLab arbeitet hier sichtbar mit. Schon verbunden? Schreib einfach dort.', onConnect && <button className="primary wide" data-help="claude-connect" onClick={onConnect}>KI verbinden (MCP) …</button>)
 
   return (
     <section className={big ? 'assist wide' : 'assist'} data-help="assistant">
       <div className="ahead">
         <b>Assistent</b>
-        <span className={ready ? 'adot ok' : 'adot'} title={ready ? (localPick ? `Lokales Modell ${localPick.name} über ${localPick.srv} – läuft offline auf diesem Rechner` : `Angemeldet mit dem Claude-Abo${status?.plan ? ` (${status.plan})` : ''} – kein API-Schlüssel`) : 'Noch nicht bereit'} />
+        <span className={ready || mate ? 'adot ok' : 'adot'} title={ready ? (localPick ? `Lokales Modell ${localPick.name} über ${localPick.srv} – läuft offline auf diesem Rechner` : `Angemeldet mit dem Claude-Abo${status?.plan ? ` (${status.plan})` : ''} – kein API-Schlüssel`) : mate ? `${mate.name} ist über MCP verbunden` : 'Noch nicht bereit'} />
         <div className="atools">
         {chatApi?.entwurfStart && <button className="mini aicon" onClick={() => setEntwurfOpen(true)} title="Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten – der Assistent fragt nach, baut, bewertet und verbessert selbst" aria-label="Entwerfen">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 6h3v4h3M8 6V4.5M11 10v1.5" /><circle cx="5" cy="6" r=".9" fill="currentColor" /><circle cx="11" cy="10" r=".9" fill="currentColor" /></svg>
@@ -339,7 +340,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
               <b>Fachwissen</b><span>{l ? `${l.ok} von ${l.total} Prüffragen sitzen` : 'Elektronik, Layout, Fertigung'}</span><i className={l ? (l.outdated ? 'new' : 'ok') : ''}>{l ? (l.outdated ? 'neu nach Update' : 'angelernt') : 'anlernen …'}</i></button> })()}
           </div>}</div>}
         {ready && onConnect && !msgs.length && <div className="hint" data-help="claude-connect">Lieber direkt in Claude oder Antigravity schreiben? <button className="link" style={{ padding: 0 }} onClick={onConnect}>KI verbinden (MCP) …</button></div>}
-        {msgs.filter(m => !(m.login && status?.found && !status.loggedIn)).map((m, i) => <div key={i} className={`amsg ${m.role}${m.error ? ' err' : ''}`}>
+        {msgs.map((m, i) => <div key={i} className={`amsg ${m.role}${m.error ? ' err' : ''}`}>
           {m.parts.map((p, j) => p.k === 'ask'
             ? <AskCard key={j} p={p} onAnswer={a => { chatApi?.answer(p.id, a).catch(e => setMsgs(ms => [...ms, { role: 'note', error: true, parts: [{ k: 'text', text: 'Die Antwort kam nicht an: ' + errText(e) }] }])); setMsgs(ms => ms.map(x => x === m ? { ...x, parts: x.parts.map(q => q === p ? { ...p, answer: a } : q) } : x)) }} />
             : p.k === 'text'
@@ -348,7 +349,6 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
               <summary><i />{TOOL_LABEL[p.name] ?? p.name}<span>{toolDetail(p.input)}</span></summary>
               {p.result && <pre>{p.result.length > 1500 ? p.result.slice(0, 1500) + ' …' : p.result}</pre>}
             </details>)}
-          {m.login && <button className="primary wide" onClick={login}>Mit Claude-Abo anmelden</button>}
           {m.role === 'assistant' && !busy && i === msgs.length - 1 && chatApi?.wissenCorrect && <CorrectBox
             question={[...msgs.slice(0, i)].reverse().find(x => x.role === 'user')?.parts.map(p => p.k === 'text' ? p.text : '').join(' ') ?? ''}
             answer={m.parts.map(p => p.k === 'text' ? p.text : '').join(' ')}
@@ -374,7 +374,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
             <button role="tab" className={mode === 'local' ? 'on' : ''} onClick={() => { setMode('local'); void check() }} title="Modell auf diesem Rechner – offline, ohne Kosten">Lokal</button>
           </div>
           {mode === 'claude'
-            ? <select value={claudeModel} title="Welches Claude-Modell arbeitet (zählt zu deinem Abo)" onChange={e => setModel(e.target.value)}>{MODELS.map(([v, l]) => <option key={v} value={v}>{l.replace(/^Claude (?:· )?/, '')}</option>)}</select>
+            ? claudeReady && <select value={claudeModel} title="Welches Claude-Modell arbeitet (zählt zu deinem Abo)" onChange={e => setModel(e.target.value)}>{MODELS.map(([v, l]) => <option key={v} value={v}>{l.replace(/^Claude (?:· )?/, '')}</option>)}</select>
             : <select value={localModel} title="Lokales Modell (läuft offline auf diesem Rechner)" onFocus={() => void check()} onChange={e => { if (e.target.value === '+') setSetupOpen(true); else if (e.target.value === '#tune') setTuneOpen(localModel); else setModel(e.target.value) }}>
               {!localPick && <option value={localModel}>{localModel ? localName(localModel) + ' · nicht erreichbar' : 'kein Modell'}</option>}
               {(status?.local ?? []).filter(s => s.models.length).map(s => <optgroup key={s.id} label={s.name}>

@@ -6,7 +6,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 ## 0.18.1
 
 ### Verbessert
-- **Assistent in der Schrittleiste:** Der nächste Schritt, zum Beispiel „Mit Claude-Abo anmelden", steht jetzt immer ohne Rollen da, auch in niedrigen Fenstern. Das Eingabefeld erscheint, sobald du etwas senden kannst. Schon getippter Text bleibt erhalten.
+- **Assistent in der Schrittleiste:** Der nächste Schritt steht jetzt immer ohne Rollen da, auch in niedrigen Fenstern. Statt der Anmeldung führt das Feld direkt zu **KI verbinden (MCP)**; ist Claude oder Antigravity verbunden, steht das dort. Ist Claude Code schon mit deinem Abo angemeldet, geht der Chat hier wie bisher. Das Eingabefeld erscheint, sobald du etwas senden kannst, und schon getippter Text bleibt erhalten.
 - Der Kopf passt in eine Zeile. Claude und Lokal wählst du unten neben dem Modell. Gesperrtes „Senden" ist grau.
 
 ### Behoben

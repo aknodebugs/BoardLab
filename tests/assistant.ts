@@ -8,7 +8,7 @@ import { connect } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import type { Board } from '../src/core/model'
-import { authStatus, billedMethod, chatArgs, cleanEnv, loginSpec, newParseState, parseAuth, parseLine, runChat, type ChatEvent } from '../src/assistant/claude'
+import { authStatus, billedMethod, chatArgs, cleanEnv, newParseState, parseAuth, parseLine, runChat, type ChatEvent } from '../src/assistant/claude'
 import { mcpConfigFor, startLiveServer, type LiveBridge } from '../src/assistant/live'
 import { cmdArg, killTree, launchSpec, shimTarget, startProgram } from '../src/net/programs'
 import { miniPdf } from './fixtures/minipdf'
@@ -68,7 +68,7 @@ const done = all[all.length - 1] as { type: string; ok: boolean; seconds: number
 ok(done.type === 'done' && done.ok && done.seconds === 4.2 && done.session === 's1', 'Abschluss mit Dauer und Gesprächskennung')
 st = newParseState()
 ev = [...parseLine(J({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text', text: 'Not logged in · Please run /login' }] } }), st), ...parseLine(J({ type: 'result', is_error: true, result: 'Not logged in · Please run /login' }), st)]
-ok(ev.length === 1 && ev[0].type === 'error' && (ev[0] as { login?: boolean }).login === true, 'nicht angemeldet: ein Hinweis mit Anmelde-Knopf, kein englischer Rohtext')
+ok(ev.length === 1 && ev[0].type === 'error' && (ev[0] as { login?: boolean }).login === true, 'nicht angemeldet: ein deutscher Hinweis, kein englischer Rohtext')
 
 if (process.platform === 'win32') {
   console.log('Programme hinter .cmd-Dateien (npm)')
@@ -113,13 +113,6 @@ else console.log(JSON.stringify(process.argv.slice(2)))
   const bad: ChatEvent[] = []
   await runChat({ exe: own, prompt: 'x', mcpConfig: '%APPDATA%.json', systemFile: 's.txt', cwd: dir }, e => bad.push(e)).done
   ok(bad.length === 1 && bad[0].type === 'error' && /ließ sich nicht starten/.test(bad[0].text), 'nicht sicher aufrufbar: Meldung statt Absturz')
-  // Anmeldefenster: derselbe Aufruf, hier ohne neues Fenster und ohne offen zu bleiben
-  const odd = join(dir, "100% ^ & o'k"); mkdirSync(odd); const out = join(dir, 'login.txt')
-  writeFileSync(join(odd, 'claude.cmd'), `@echo off\r\n>"${out}" echo %*\r\n`)
-  const l = loginSpec(join(odd, 'claude.cmd'))
-  const c = spawn(l.file, l.args.map(x => x.replace('"Claude anmelden"', '"Claude anmelden" /b').replace(' /k ', ' /c ')), { env: l.env, stdio: 'ignore', windowsHide: true, windowsVerbatimArguments: true })
-  ok(await until(() => existsSync(out) && /auth login --claudeai/.test(readFileSync(out, 'utf8'))), 'Anmeldefenster startet genau das gefundene Programm, auch mit Sonderzeichen im Pfad')
-  killTree(c)
   await wait(200); rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }
 

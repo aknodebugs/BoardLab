@@ -114,20 +114,19 @@ Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprü
 <a id="t-assistant"></a>
 ### Assistent: in Worten sagen, was gebaut werden soll
 
-*Chatfenster links unten. Claude arbeitet über dein Claude-Abo direkt am offenen Projekt – ohne API-Schlüssel und ohne Abrechnung je Aufruf.*
+*Feld links unten. Von hier verbindest du Claude oder Antigravity, oder du chattest mit einer KI auf deinem Rechner. Ohne API-Schlüssel und ohne Abrechnung je Aufruf.*
 
 Der Assistent sitzt links unter der Schrittleiste. Du schreibst, was du brauchst – „Baue eine Platine mit ESP32-S3, USB-C und 3,3-V-Regler", „Prüfe Schaltplan und Layout", „Verlege alle offenen Verbindungen" – und Claude erledigt es mit denselben Werkzeugen, die du auch von Hand bedienst. Jeder Schritt erscheint sofort in der App.
 
-![Der Assistent, angemeldet und bereit](img/assistant.jpg)
-*Der Assistent, angemeldet und bereit*
+![Der Assistent, bereit für Aufträge](img/assistant.jpg)
+*Der Assistent, bereit für Aufträge*
 
-**1** Kopfzeile: grüner Punkt = mit dem Abo angemeldet; „Neu" beginnt ein neues Gespräch, der Pfeil macht das Fenster groß · **2** Vorschläge zum Anklicken · **3** Eingabe: Enter sendet, Umschalt+Enter macht eine neue Zeile · **4** Wer antwortet: Claude oder eine lokale KI, daneben das Modell · **5** Senden – während der Arbeit steht hier „Anhalten" · **6** Die Änderungen erscheinen hier, während Claude arbeitet
+**1** Kopfzeile: grüner Punkt = bereit oder über MCP verbunden; „Neu" beginnt ein neues Gespräch, der Pfeil macht das Fenster groß · **2** Vorschläge zum Anklicken · **3** Eingabe: Enter sendet, Umschalt+Enter macht eine neue Zeile · **4** Wer antwortet: Claude oder eine lokale KI, daneben das Modell · **5** Senden – während der Arbeit steht hier „Anhalten" · **6** Die Änderungen erscheinen hier, während Claude arbeitet
 
-#### Einmal einrichten
+#### Zwei Wege
 
-1. Die **Claude-Desktop-App** oder **Claude Code** muss installiert sein. BoardLab findet das Programm von selbst.
-2. Im Assistenten auf **Mit Claude-Abo anmelden** klicken. Bis dahin steht dort statt des Eingabefelds nur dieser eine Schritt. Es öffnet sich ein Fenster, das dich im Browser mit deinem Claude-Konto anmeldet.
-3. Nach der Anmeldung wird der Punkt neben „Assistent" grün. Das bleibt so, auch nach einem Neustart.
+- **In Claude schreiben:** **KI verbinden (MCP) …** trägt BoardLab einmal in Claude oder Antigravity ein. Danach schreibst du dort, und BoardLab arbeitet hier sichtbar mit. Ist das Programm verbunden, steht das im Feld.
+- **Hier schreiben:** Unten auf **Lokal** umschalten, dann antwortet ein Modell auf deinem Rechner. Mit Claude geht der Chat hier nur, wenn das Programm **Claude Code** auf diesem Rechner schon mit deinem Abo angemeldet ist. BoardLab erkennt das von selbst, der Punkt neben „Assistent" wird grün.
 
 #### Was kostet das?
 
@@ -135,7 +134,7 @@ Nichts extra. Der Assistent benutzt **kein API-Konto**, sondern dein vorhandenes
 
 - BoardLab entfernt vor jedem Start alle API-Schlüssel aus der Umgebung des Programms.
 - Meldet Claude Code trotzdem eine Abrechnung über einen API-Schlüssel, bricht BoardLab das Gespräch sofort ab.
-- Ist Claude Code mit einem API-Konto statt mit dem Abo angemeldet, startet BoardLab gar kein Gespräch und sagt dir das.
+- Ist Claude Code mit einem API-Konto statt mit dem Abo angemeldet, startet BoardLab gar kein Gespräch.
 
 #### So arbeitet er
 
@@ -150,7 +149,7 @@ Nichts extra. Der Assistent benutzt **kein API-Konto**, sondern dein vorhandenes
 
 #### Auf dem Startbildschirm
 
-Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an. Ohne Anmeldung und ohne lokales Modell öffnet sich mit deinem Text das Fenster **Neue Platine entwerfen**; das kommt ohne Sprachmodell aus.
+Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an. Ohne Claude Code und ohne lokales Modell öffnet sich mit deinem Text das Fenster **Neue Platine entwerfen**; das kommt ohne Sprachmodell aus.
 
 > ⚠️ **Achtung:** Der Assistent nimmt dir Arbeit ab, nicht die Verantwortung: Pinbelegung, Bauteilwerte und Footprints vor der Bestellung mit dem Datenblatt abgleichen und **Prüfung** sowie **Regelprüfung** ansehen.
 

@@ -151,7 +151,7 @@ Mehr: [Ecken abrunden](docs/ANLEITUNG.md#t-layout-fillet) · [Beschriftung bearb
 |---|---|
 | ![Dialog „Lokale KI einrichten" mit Grafikkarte, Modellen und Empfehlung](docs/img/assistant-local.jpg) | ![Lokales Modell färbt das Netz GND und zählt die Pads](docs/img/assistant-local-chat.jpg) |
 
-- **Umschalter Claude / Lokal** oben im Assistenten. Lokal rechnet ein freies Modell auf dem eigenen Rechner: im Flugzeug, ohne Anmeldung, ohne Kosten, Projekte verlassen den Rechner nicht. Werkzeuge, Live-Änderungen und Strg+Z sind dieselben wie bei Claude.
+- **Umschalter Claude / Lokal** unten im Assistenten. Lokal rechnet ein freies Modell auf dem eigenen Rechner: im Flugzeug, ohne Anmeldung, ohne Kosten, Projekte verlassen den Rechner nicht. Werkzeuge, Live-Änderungen und Strg+Z sind dieselben wie bei Claude.
 - **Rechner prüfen:** BoardLab liest Grafikkarte und Grafikspeicher (Windows-Registry, nvidia-smi; Mac: gemeinsamer Speicher), Arbeitsspeicher und freien Platz und sagt je Modell, ob es ganz auf die Grafikkarte passt, teils in den Arbeitsspeicher muss oder nur auf dem Prozessor läuft. Empfohlen wird das größte Modell, das flüssig läuft (gpt-oss 20B, Qwen3 14B/8B/4B).
 - **Ein Klick installiert:** Ollama wird von ollama.com geladen, die Signatur geprüft, ohne Administratorrechte installiert und gestartet; danach lädt das Modell mit Fortschrittsbalken und ein Test misst die Geschwindigkeit. Schon vorhandene Modelle werden ohne Download verwendet.
 - **Auch LM Studio, llama.cpp und Jan** werden gefunden, wenn ihr Server läuft.
@@ -235,7 +235,7 @@ Mehr: [Anleitung → Updates](docs/ANLEITUNG.md#t-update).
 - **Schrittleiste:** Die Arbeitsschritte stehen links in ihrer Reihenfolge – *Entwurf* (Schaltplan, Layout, Ansicht), *Prüfen und simulieren* (Prüfung, Messen, Thermik, Strom, EMV), *Fertigen* (Stückliste & Export). Unter jedem Namen steht der Stand; die Leiste lässt sich zu einer Nummernspalte zusammenklappen.
 - **Assistent:** Chatfenster unter der Schrittleiste. Claude arbeitet mit <!--werkzeuge:app-->74<!--/--> BoardLab-Werkzeugen direkt am offenen Projekt (Bausteine setzen, verbinden, auf die Platine übernehmen, alle Verbindungen verlegen, prüfen). Jeder Schritt erscheint sofort und ist ein Rückgängig-Schritt (Strg+Z).
 - **Keine API-Kosten:** Der Assistent startet das Programm *Claude Code* (steckt in der Claude-Desktop-App), das mit dem **Claude-Abo** angemeldet ist. Es gibt keinen API-Schlüssel und keine Abrechnung je Aufruf. BoardLab entfernt API-Schlüssel aus der Umgebung, bricht ab, sobald Claude Code eine API-Abrechnung meldet, und startet bei einer API-Anmeldung gar nicht erst.
-- **Einmal anmelden:** im Assistenten **Mit Claude-Abo anmelden** – das öffnet die Anmeldung von Claude Code im Browser. Danach ist der Punkt neben „Assistent" grün.
+- **Bereit ohne Einrichten:** Ist Claude Code auf dem Rechner schon mit dem Abo angemeldet, erkennt BoardLab das, und der Punkt neben „Assistent" ist grün. Sonst führt das Feld zu **KI verbinden (MCP)** oder zur lokalen KI.
 - **Nur BoardLab-Werkzeuge:** kein freier Dateizugriff, kein Internet, keine Programme. Geschrieben wird im Gespräch nur in Ordner, die du freigegeben hast. Die Verbindung läuft nur auf dem eigenen Rechner (127.0.0.1) mit einem Schlüssel, der bei jedem Start neu ist.
 
 Mehr: [Anleitung → Überblick](docs/ANLEITUNG.md#t-start) · [Assistent](docs/ANLEITUNG.md#t-assistant).

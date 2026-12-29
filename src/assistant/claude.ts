@@ -135,7 +135,7 @@ export function parseLine(line: string, st: ParseState): ChatEvent[] {
   }
   if (m.type === 'result') {
     const text = String(m.result ?? ''), bad = !!m.is_error
-    if (bad && /not logged in|\/login|authentication_error|OAuth token/i.test(text)) return [{ type: 'error', login: true, text: 'Claude Code ist nicht angemeldet. Einmal mit dem Claude-Abo anmelden – dann geht es hier weiter.' }]
+    if (bad && /not logged in|\/login|authentication_error|OAuth token/i.test(text)) return [{ type: 'error', login: true, text: 'Claude Code ist auf diesem Rechner nicht angemeldet. Schreib stattdessen in Claude: „KI verbinden (MCP)“ richtet das ein.' }]
     if (bad && /usage limit|rate limit|limit reached/i.test(text)) return [{ type: 'error', text: 'Das Nutzungslimit deines Claude-Abos ist gerade erreicht: ' + text }]
     return [{ type: 'done', ok: !bad, text: bad ? text : '', session: String(m.session_id ?? st.session), turns: Number(m.num_turns ?? 0), seconds: Math.round(Number(m.duration_ms ?? 0) / 100) / 10 }]
   }
@@ -196,21 +196,4 @@ export function runChat(o: ChatOptions, emit: (e: ChatEvent) => void): { stop: (
   child.stdin!.on('error', () => undefined)
   child.stdin!.end(o.prompt, 'utf8')
   return { stop: () => { if (!finished) { end({ type: 'done', ok: false, text: 'Angehalten.', session: st.session }); stopProgram(child) } }, done }
-}
-
-/**
- * Aufruf für das Anmeldefenster. Windows: Der Pfad geht als Umgebungsvariable mit und wird erst im neuen Fenster eingesetzt
- * (verzögerte Erweiterung, !…!) – so deutet cmd.exe kein Zeichen darin. Der Fenstertitel braucht Anführungszeichen, sonst
- * hält „start" das erste Wort für das Programm. macOS: Der Pfad ist ein Argument des Skripts, nicht Teil davon.
- */
-export function loginSpec(exe: string): { file: string; args: string[]; env: NodeJS.ProcessEnv } {
-  const env = cleanEnv(), cmd = systemExe('cmd.exe')
-  if (WIN) return { file: cmd, args: ['/d', '/v:off', '/s', '/c', `"start "Claude anmelden" "${cmd}" /d /v:on /s /k ""!BOARDLAB_CLAUDE!" auth login --claudeai""`], env: { ...env, BOARDLAB_CLAUDE: exe } }
-  if (process.platform === 'darwin') return { file: '/usr/bin/osascript', args: ['-e', 'on run argv', '-e', 'set c to quoted form of (item 1 of argv) & " auth login --claudeai"', '-e', 'tell application "Terminal" to do script c', '-e', 'end run', exe], env }
-  return { file: 'x-terminal-emulator', args: ['-e', exe, 'auth', 'login', '--claudeai'], env }
-}
-/** Anmeldefenster öffnen: Claude Code fragt im Browser nach dem Abo-Konto. Der Nutzer meldet sich selbst an. */
-export function openLogin(exe: string): void {
-  const l = loginSpec(exe)
-  spawn(l.file, l.args, { env: l.env, detached: true, stdio: 'ignore', windowsVerbatimArguments: WIN }).on('error', () => undefined).unref()
 }
