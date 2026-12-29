@@ -14,9 +14,9 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Sacklöcher und verdeckte Vias](#t-blind-vias) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen und Anzeige](#t-layout-layers) · [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Spannung an einem Netz eintragen](#t-net-volts) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Offene Punkte an die KI geben](#t-fix-brief) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Spannung an einem Netz eintragen](#t-net-volts) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
 
-**Bestellen:** [Für KiCad speichern: Platine und Regeln](#t-kicad-export) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau, Drehung und Pin 1](#t-bom-assembly) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-package-check) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
+**Bestellen:** [Für KiCad speichern: Platine und Regeln](#t-kicad-export) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau, Drehung und Pin 1](#t-bom-assembly) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-package-check) · [Freigabeseite: alles auf einen Blick, bevor es hinausgeht](#t-release-page) · [Interaktive Stückliste: von Hand bestücken](#t-bom-page) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
 
 **Bibliothek:** [Bibliothek: Symbole, Footprints, Online-Teile](#t-library)
 
@@ -174,6 +174,7 @@ Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselbe
 3. Dort schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."
 
 - BoardLab ändert nur den Eintrag „boardlab". Bei der Desktop-App und bei Antigravity wird die alte Datei vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.
+- Unter dem Eintrag steht, ob sich das Programm schon gemeldet hat: „Wartet auf …“ oder „hat sich gemeldet, 15:04“. Erst dann sitzt alles.
 - **Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.
 - **Trennen** entfernt nur den Eintrag von BoardLab.
 - Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.
@@ -181,7 +182,7 @@ Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselbe
 - Was Claude ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt Claude den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.
 - Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\BoardLab". Weitere Ordner gibst du im Dialog frei.
 
-**Anderes Programm**, zum Beispiel Cursor: **Eintrag kopieren** legt den fertigen Abschnitt in die Zwischenablage. Füge ihn dort in den MCP-Einstellungen ein und starte das Programm neu. Mit solchen Programmen ist BoardLab nicht erprobt.
+**Anderes Programm**, zum Beispiel Cursor: **Auftrag an die KI kopieren** und dort in eine Unterhaltung einfügen. Die KI liest in ihrer eigenen Anleitung nach, zeigt dir die Änderung und trägt BoardLab nach deinem Ja selbst ein. **Nur den Eintrag** kopiert den Abschnitt zum Einfügen von Hand. Danach das Programm neu starten. Mit solchen Programmen ist BoardLab nicht erprobt.
 
 Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benutzen dieselben Werkzeuge; die Leiste oben nennt das Programm, das gerade arbeitet.
 
@@ -2447,6 +2448,23 @@ Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verd
 
 Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route)
 
+<a id="t-fix-brief"></a>
+### Offene Punkte an die KI geben
+
+*Ein Klick macht aus den offenen Punkten einen kurzen Auftrag für Claude oder ein anderes Programm.*
+
+Unter **Prüfung** und unter **Stückliste & Export** steht bei offenen Punkten **An die KI geben**. Ist gerade eine KI verbunden, schickt **An Claude senden** den Auftrag direkt hin. **Für die KI kopieren** legt ihn in die Zwischenablage, für jedes andere Programm.
+
+Der Auftrag trennt vier Dinge: was die Bestellung sperrt, was anzusehen ist, was hier nicht geprüft ist und was nur du bestätigen kannst. Die KI soll nachfragen, bevor sie Teile oder Funktionen ändert, und keine Warnung ohne dein Ja hinnehmen.
+
+- Claude liest den Auftrag beim nächsten Schritt. Wartet es gerade auf dich, schreib dort kurz „weiter“.
+- Gehört die Platine zu EasyEDA, steht im Auftrag, dass dort geändert wird und BoardLab nur prüft.
+- Beim Senden ist die Länge begrenzt. Sperren bleiben immer stehen, der Rest wird gezählt.
+
+> ⚠️ **Achtung:** Gesendet wird nur auf deinen Klick. Was die KI danach ändert, prüft BoardLab neu.
+
+Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
+
 <a id="t-design-wish"></a>
 ### Auftrag und Annahmen: ist gebaut, was du wolltest?
 
@@ -2462,6 +2480,10 @@ BoardLab zählt nach: zwei gewünschte Relais, zwei gebaute Relais. Passt es nic
 
 - Die Platine ändern, bis es passt.
 - **So lassen …** anklicken und kurz begründen, zum Beispiel „ein Relais reicht". Die Begründung steht danach bei den Annahmen, im Projekt und im Bericht.
+
+#### Mehr, als der Baukasten kann
+
+Entwirfst du über Claude oder eine andere KI, bekommt sie bei solchen Wünschen eine Aufteilung: was BoardLab selbst baut, was sie danach mit Teilen aus der Bibliothek ergänzt, was sie dich fragen soll und was nicht geht. 6 Lagen entstehen nachträglich, 8 Lagen gehen nicht. Von der KI Ergänztes kennt BoardLab nicht aus dem Baukasten; vergleiche es mit den Datenblättern.
 
 > ⚠️ **Achtung:** Gezählt wird nur, was BoardLab aus deinem Text sicher lesen konnte. Wünsche ohne Zahl oder klaren Namen prüfst du selbst.
 
@@ -3444,6 +3466,44 @@ Siehe auch: [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-packag
 
 Siehe auch: [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
 
+<a id="t-release-page"></a>
+### Freigabeseite: alles auf einen Blick, bevor es hinausgeht
+
+*Bild, offene Punkte, Teileverfügbarkeit, deine Bestätigungen und die Dateien auf einer Seite.*
+
+1. Unter **Stückliste & Export** die Dateien erzeugen und den Bestand abfragen.
+2. Bei **Freigabebündel** auf **Freigabe ansehen …** klicken.
+3. Unter **Selbst bestätigen** abhaken, was du nachgesehen hast, zum Beispiel Drehung und Anschlussbelegung, und deinen Namen eintragen.
+4. **Bündel speichern …** drücken.
+
+- Die Haken setzt nur du. Keine KI und kein Werkzeug kann das.
+- Ein Haken gilt für genau diesen Stand. Änderst du danach Platine, Bauteile oder Stückliste, ist er wieder offen.
+- Offene Haken sperren nichts. Im Bündel steht in `Freigabe.txt`, was bestätigt ist, wann, von wem, und was nicht. Gesperrt ist nur, wenn die Dateien nicht zur Platine passen oder der Export gesperrt ist.
+- Beim Bestand steht, wann er abgefragt wurde und für wie viele Platinen. „Nicht geprüft“ heißt nicht, dass genug da ist.
+
+> ⚠️ **Achtung:** Der Name wird eingetragen, nicht geprüft. Die Freigabe ist eine Notiz für dich und dein Team, keine Unterschrift.
+
+Siehe auch: [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Interaktive Stückliste: von Hand bestücken](#t-bom-page) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
+
+<a id="t-bom-page"></a>
+### Interaktive Stückliste: von Hand bestücken
+
+*Eine HTML-Datei für jeden Browser: Position anklicken, die Stellen leuchten auf der Platine, abhaken.*
+
+1. Unter **Einzeldateien** auf **Interaktive Stückliste (HTML)** klicken und speichern. Im Freigabebündel liegt sie unter `Bestueckung`.
+2. Die Datei im Browser öffnen, auch auf dem Tablet an der Werkbank.
+3. Eine Position anklicken: Alle Stellen leuchten. Ein Bauteil im Bild anklicken: Die Position steht in der Liste.
+4. Abhaken, was sitzt. Oben steht, wie viele Bauteile gesetzt sind.
+
+- Pfeil hoch und runter wechselt die Position, die Leertaste hakt ab. Ein zweiter Klick auf dasselbe Bauteil hakt nur dieses ab.
+- Der Punkt markiert Anschluss 1, ein rotes K die Kathode, ein rotes + den Pluspol. Steht die Polung nicht in den Daten, sagt die Seite das.
+- Die Unterseite ist von unten gesehen.
+- Die Datei braucht kein Internet und sendet nichts. Die Haken bleiben im Browser des Geräts; eine neue Revision beginnt ohne Haken.
+
+> 💡 **Tipp:** Teile, die nicht bestückt werden, stehen nicht auf der Seite.
+
+Siehe auch: [Bestückungsvorschau, Drehung und Pin 1](#t-bom-assembly) · [Freigabeseite: alles auf einen Blick, bevor es hinausgeht](#t-release-page) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab)
+
 <a id="t-release-bundle"></a>
 ### Freigabebündel: ein Stand zum Ablegen
 
@@ -3452,7 +3512,7 @@ Siehe auch: [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fr
 1. Unter **Freigabebündel** Revision, Projekt und Bearbeiter eintragen.
 2. **Bündel speichern …** drücken.
 
-Darin stecken die Fertigungsdaten zum Hochladen, Stück- und Bestückungsliste, Bestückungsplan beider Seiten und Schaltplan als PDF, KiCad, STEP, Prüfbericht, Hinweise aus dem Import, Prüfsummen (SHA-256) und der Unterschied zum vorigen Bündel. Der letzte Stand wird im Projekt gespeichert.
+Darin stecken die Fertigungsdaten zum Hochladen, Stück- und Bestückungsliste, die interaktive Stückliste, Bestückungsplan beider Seiten und Schaltplan als PDF, KiCad, STEP, die Freigabe mit deinen Bestätigungen, Prüfbericht, Hinweise aus dem Import, Prüfsummen (SHA-256) und der Unterschied zum vorigen Bündel. Der letzte Stand wird im Projekt gespeichert.
 
 - Gibt es die Revision schon und hat sich etwas geändert, warnt BoardLab. Dann eine neue Revision vergeben.
 - Auch eine andere Drehung, ein weggelassenes Teil oder eine andere Teilenummer zählt als Unterschied.
@@ -3460,7 +3520,7 @@ Darin stecken die Fertigungsdaten zum Hochladen, Stück- und Bestückungsliste, 
 
 > 💡 **Tipp:** Das Bündel passt gut zu den **Freigaben** in der Kopfleiste: erst alle Schritte ansehen und freigeben, dann das Bündel ablegen.
 
-Siehe auch: [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-package-check) · [Schaltplan ansehen, drucken und als PDF speichern](#t-sch-print)
+Siehe auch: [Freigabeseite: alles auf einen Blick, bevor es hinausgeht](#t-release-page) · [Interaktive Stückliste: von Hand bestücken](#t-bom-page) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-package-check) · [Schaltplan ansehen, drucken und als PDF speichern](#t-sch-print)
 
 ## Bibliothek
 

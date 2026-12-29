@@ -3,6 +3,15 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.18.0
+
+### Neu
+- **Offene Punkte an die KI geben:** Ein Klick macht aus den offenen Punkten einen kurzen Auftrag, getrennt nach Sperren, Ansehen, nicht geprüft und „musst du bestätigen". Ist eine KI verbunden, geht er direkt hin, sonst in die Zwischenablage.
+- **Verbinden ohne Rätselraten:** Unter jedem Eintrag steht „Wartet auf …" oder „hat sich gemeldet" mit Uhrzeit. Für andere Programme gibt es einen Text zum Einfügen: Die KI dort zeigt die Änderung und trägt BoardLab nach deinem Ja selbst ein.
+- **Freigabeseite:** Bild, offene Punkte, Teileverfügbarkeit mit Datum, deine Bestätigungen und alle Dateien auf einer Seite. Die Haken setzt nur du, und sie gelten nur für genau diesen Stand. Im Bündel liegt dazu `Freigabe.txt`.
+- **Interaktive Stückliste:** Eine HTML-Datei zum Bestücken von Hand, ohne Internet. Position anklicken, die Stellen leuchten auf der Platine, abhaken.
+- **Wünsche über den Baukasten hinaus:** Statt nur „nicht baubar" nennt der Entwurf eine Aufteilung: was BoardLab baut, was die KI danach ergänzt und was nicht geht. 6 Lagen entstehen nachträglich, 8 Lagen gehen nicht.
+
 ## 0.17.2
 
 ### Behoben

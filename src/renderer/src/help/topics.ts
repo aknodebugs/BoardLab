@@ -1385,6 +1385,8 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Abweichung vom Wunsch' },
       { p: 'BoardLab zählt nach: zwei gewünschte Relais, zwei gebaute Relais. Passt es nicht, sperrt das die Bestellung. Zwei Wege führen weiter:' },
       { list: ['Die Platine ändern, bis es passt.', '**So lassen …** anklicken und kurz begründen, zum Beispiel „ein Relais reicht". Die Begründung steht danach bei den Annahmen, im Projekt und im Bericht.'] },
+      { h: 'Mehr, als der Baukasten kann' },
+      { p: 'Entwirfst du über Claude oder eine andere KI, bekommt sie bei solchen Wünschen eine Aufteilung: was BoardLab selbst baut, was sie danach mit Teilen aus der Bibliothek ergänzt, was sie dich fragen soll und was nicht geht. 6 Lagen entstehen nachträglich, 8 Lagen gehen nicht. Von der KI Ergänztes kennt BoardLab nicht aus dem Baukasten; vergleiche es mit den Datenblättern.' },
       { warn: 'Gezählt wird nur, was BoardLab aus deinem Text sicher lesen konnte. Wünsche ohne Zahl oder klaren Namen prüfst du selbst.' }
     ],
     see: ['assistant-entwurf', 'verdict', 'waivers']
