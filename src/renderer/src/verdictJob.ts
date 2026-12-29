@@ -38,8 +38,12 @@ export function verdictView({ board, order: o, checks, current }: VerdictInput):
 
 export interface VerdictAnswer { out: VerdictView | null; why?: string }
 export interface VerdictRun { data: VerdictView | null; /** wird gerade neu gerechnet; data ist dann der vorige Stand */ busy: boolean; failed: boolean; /** Grund, wenn die Rechnung ausgefallen ist */ why?: string }
+/** Bestätigungen des Nutzers ändern am Urteil nichts */
+const signOnly = (a: Board, b: Board) => (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'signoff' || a[k] === b[k])
 /** Rechnet kurz nach der letzten Änderung. key: was außer der Platine das Urteil ändert. */
-export function useVerdict(board: Board | null, make: () => Omit<VerdictInput, 'board'>, key: unknown[]): VerdictRun {
+export function useVerdict(now: Board | null, make: () => Omit<VerdictInput, 'board'>, key: unknown[]): VerdictRun {
+  const kept = useRef(now); if (now && kept.current && now !== kept.current && signOnly(kept.current, now)) { /* gleiche Platine */ } else kept.current = now
+  const board = kept.current
   const [st, setSt] = useState<VerdictRun & { nets?: string[] }>({ data: null, busy: false, failed: false }), input = useRef(make); input.current = make
   useEffect(() => {
     if (!board) { setSt({ data: null, busy: false, failed: false }); return }

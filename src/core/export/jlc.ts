@@ -70,16 +70,18 @@ export function numberConflicts(lines: BomLine[]): { lcsc: string; lines: BomLin
   return [...by].filter(([, ls]) => ls.some((a, i) => ls.slice(i + 1).some(b => otherValue(a.refs[0], a.value, b.value) || otherKind(a.refs[0], a.value, b.refs[0], b.value)))).map(([lcsc, lines]) => ({ lcsc, lines }))
 }
 
-export function bomLines(board: Board): BomLine[] {
+export const bomLines = (board: Board): BomLine[] => bomGroups(board).map(g => g.line)
+/** Zeilen der Stückliste mit ihren Bauteilen: Doppelt vergebene Bezeichner lassen sich über den Namen nicht zurücksuchen */
+export function bomGroups(board: Board): { line: BomLine; parts: Footprint[] }[] {
   const parts = board.footprints.filter(f => !(f.excludeFromBom || f.dnp || !f.ref || !f.pads.some(p => isPin(p)) || isFiducial(f)))
     .map(f => ({ ref: f.ref, value: f.value, fp: f.lib.split(':').pop() ?? f.lib, lcsc: lcscOf(f.props), mpn: mpnOf(f.props), f }))
   const lines = positions(parts).map(g => {
     const { fp, lcsc, mpn } = g[0], info = lcsc ? g.find(x => x.mpn)?.mpn : undefined, cls = lcsc ? g.map(x => jlcClassOf(x.f.props)).find(Boolean) : undefined
     const l: BomLine = { value: bySwitch(g[0]) && g.some(x => x.value !== g[0].value) ? 'Taster' : labels(g), refs: g.map(x => x.ref), footprint: fp, lcsc, ...(!lcsc && mpn ? { mpn } : {}), ...(info ? { mpnInfo: info } : {}), ...(cls ? { jlcClass: cls } : {}) }
-    return l
+    l.refs.sort(refSort)
+    return { line: l, parts: g.map(x => x.f).sort((a, b) => refSort(a.ref, b.ref)) }
   })
-  for (const l of lines) l.refs.sort(refSort)
-  return lines.sort((a, b) => refSort(a.refs[0], b.refs[0]))
+  return lines.sort((a, b) => refSort(a.line.refs[0], b.line.refs[0]))
 }
 
 /** Aus mehreren Schreibweisen die mit den meisten Angaben („10k 1%" vor „10k"), sonst die erste */

@@ -3,9 +3,9 @@ import { runInNewContext } from 'node:vm'
 import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { demoKicadPcb } from '../src/core/demo'
 import type { Board } from '../src/core/model'
-import { bomLines } from '../src/core/export/jlc'
+import { bomLines, cplCorrection, cplKey, cplParts } from '../src/core/export/jlc'
 import { bomPage } from '../src/core/export/bomPage'
-import { cleanSignoff, sign, signoffText, signStates, stockView } from '../src/core/export/signoff'
+import { cleanSignoff, sign, signoffText, signStates, signSum, stockView } from '../src/core/export/signoff'
 import { openPackage, releaseBundle } from '../src/core/export/bundle'
 import { fabPackage } from '../src/core/export/fabPackage'
 import { loadProject, saveProject } from '../src/core/edit/project'
@@ -22,6 +22,12 @@ async function main() {
   ok(!signStates(sign(s, confirm[0], false), confirm)[0].at && sign(moved, confirm[1], true).signoff!.items.length === 1, 'zurücknehmen; alte Stände fallen weg')
   const back = loadProject(saveProject({ ...s, signoff: { ...s.signoff!, by: 'Muster' } })); ok(signStates(back, confirm)[0].at === T && back.signoff?.by === 'Muster', 'übersteht Speichern und Laden')
   ok(cleanSignoff({ items: 'x' }) === null && cleanSignoff({ items: [{ text: 1 }, { text: 'a', at: 1, sum: 's' }] })!.items.length === 1, 'Unlesbares fällt weg')
+  const G = 'Größe mit dem Gehäuse vergleichen', W = '1 freigegebene Warnungen noch einmal ansehen', H = '1 hingenommene Punkte noch einmal ansehen: x'
+  const all4 = [confirm[0], G, W, H].reduce((x, t) => sign(x, t, true, T), { ...b, waivers: [{ key: 'a' }], settled: [{ key: 'p' }] } as unknown as Board), open = (x: Board) => signStates(x, [confirm[0], G, W, H]).map(q => q.at ? 1 : 0).join('')
+  ok(open(all4) === '1111' && open({ ...all4, case: { wall: 3 } } as unknown as Board) === '1011' && open({ ...all4, waivers: [{ key: 'b' }] } as unknown as Board) === '1101' && open({ ...all4, settled: [{ key: 'q' }] } as unknown as Board) === '1110', 'Gehäuse, Verzicht oder Hingenommenes geändert: genau dieser Haken fällt')
+  const f0 = cplParts(b).find(f => cplCorrection(b, f).deg === 0)!, coded = { ...b, footprints: b.footprints.map(f => f === f0 ? { ...f, props: { ...f.props, LCSC: 'C1' } } : f) }, cs = sign(coded, confirm[0], true, T), key = cplKey(coded.footprints[b.footprints.indexOf(f0)])
+  ok(!!signStates({ ...cs, cplZero: { [key]: 0 } }, confirm)[0].at && !signStates({ ...cs, cplZero: { [key]: 90 } }, confirm)[0].at, 'gelernte Nulllage zählt nur, wenn sich die Drehung in der Datei ändert')
+  ok(!!signStates(s, confirm, signSum(s))[0].at && !signStates(s, confirm, signSum(s, 0.1))[0].at, 'geänderte Lötstopp-Aufweitung öffnet die Haken')
   console.log('Bestand')
   const l = bomLines(b), codes = [...new Set(l.map(x => x.lcsc).filter(Boolean))], P = (stock: number) => ({ stock, prices: [], price: 0 }) as never
   const none = stockView(b, undefined, 5), all = stockView(b, Object.fromEntries(codes.map(c => [c, P(1e6)])), 5, T), bad = stockView(b, Object.fromEntries(codes.map((c, i) => [c, i === 0 ? P(0) : i === 1 ? P(1) : i === 2 ? null : P(1e6)])), 5, T)
@@ -33,7 +39,12 @@ async function main() {
   ok(/\[x\] Drehung ansehen \(/.test(text) && /\[ \] Belegung vergleichen/.test(text) && /\[ \] Alt \(war bestätigt/.test(text) && text.indexOf('[ ] Belegung') > text.indexOf('NICHT bestätigt'), 'Bestätigtes und nicht Bestätigtes getrennt')
   ok(/Freigabe Demo X, Revision B/.test(text) && /Freigegeben von: Muster/.test(text) && /- Verbindung offen/.test(text) && /- Auftrag/.test(text), 'Name, Sperren und nicht Geprüftes')
   ok(/nicht abgefragt/.test(signoffText('A', 'A', new Date(T), { verdict: 'x', states: [], blockers: [], todo: [], notChecked: [], stock: none })) && /kein Name eingetragen/.test(signoffText('A', 'A', new Date(T), { verdict: 'x', states: [], blockers: [], todo: [], notChecked: [] })), 'ohne Abfrage und ohne Namen steht das da')
+  const unk = signoffText('A', 'A', new Date(T), { verdict: 'nicht geprüft', unknown: true, bare: true, states: [], by: 'Muster', blockers: [], todo: [], notChecked: ['Gesamturteil'], stock: bad })
+  ok(!/nichts offen|\n  nichts\r?\n\r?\nOffen/.test(unk) && (unk.match(/nicht ermittelt/g) ?? []).length === 3 && /entfällt, nur die blanke/.test(unk) && !/Freigegeben von/.test(unk) && /Nichts bestätigt, eingetragener Name: Muster/.test(unk), 'ohne Urteil steht nie „nichts“ da, ohne Haken keine Freigabe')
   console.log('Interaktive Stückliste')
+  const two = b.footprints.filter(f => f.ref && f.pads.length > 2).slice(0, 2), dup = { ...b, footprints: b.footprints.map(f => f === two[0] ? { ...f, ref: 'J9', value: 'XT60' } : f === two[1] ? { ...f, ref: 'J9', value: 'Klemme' } : f) }, dh = bomPage(dup, { project: 'D', rev: 'A', date: '' })
+  ok(/<b>XT60<\/b>/.test(dh.html) && /<b>Klemme<\/b>/.test(dh.html) && dh.parts === bomLines(b).reduce((k, q) => k + q.refs.length, 0), 'gleicher Bezeichner, zwei Werte: zwei Positionen')
+  const kOf = (x: Board) => /"key":"([^"]+)"/.exec(bomPage(x, { project: 'D', rev: 'A', date: '' }).html)![1]; ok(kOf(b) !== kOf({ ...b, footprints: b.footprints.map(f => ({ ...f, side: 'bottom' as const })) }), 'andere Seite: eigene Haken')
   const info = { project: 'Demo </script><b>', rev: 'A', date: '02.01.2026' }, evil = { ...b, footprints: b.footprints.map(f => f.ref !== l[0].refs[0] ? f : { ...f, value: '"><img src=x onerror=alert(1)></script>' }) }, { html, parts } = bomPage(evil, info), n = l.reduce((k, q) => k + q.refs.length, 0)
   ok(parts === n && (html.match(/<g class="t"/g) ?? []).length === n && (html.match(/data-l="/g) ?? []).length === bomLines(evil).length, `${n} Bauteile, jedes genau einmal im Bild und in der Liste`)
   ok(!/https?:|src=x onerror=alert\(1\)>|<img/.test(html.replace(/&#\d+;/g, '')) && /default-src 'none'/.test(html) && (html.match(/<\/script>/g) ?? []).length === 2, 'keine Adresse, nichts wird nachgeladen, fremder Text bleibt Text')

@@ -39,10 +39,11 @@ export async function deleteUser(kind: 'sym' | 'fp', name: string): Promise<void
 export const userSymbol = (s: SymSpec): LibSymbol => boxSymbol(s)
 
 // ---------- LCSC ----------
-export interface LcscData { part: OnlinePart | null; ee: EasyedaPart; sym: LibSymbol | null }
+export interface LcscData { part: OnlinePart | null; ee: EasyedaPart; sym: LibSymbol | null; /** abgerufen (ms seit 1970) */ at: number }
 const lcscCache = new Map<string, Promise<LcscData>>()
 /** Katalogdaten, Footprint und Schaltsymbol zu einer LCSC-Nummer. Der Footprint trägt Nummer und Herstellerbezeichnung. */
-export function lcscPart(code: string): Promise<LcscData> {
+export function lcscPart(code: string, /** ältere Antworten als so viele ms neu holen */ maxAge = Infinity): Promise<LcscData> {
+  if (maxAge !== Infinity) { const was = lcscCache.get(code); if (was) return was.catch(() => null).then(d => { if (d && Date.now() - d.at <= maxAge) return d; if (lcscCache.get(code) === was) lcscCache.delete(code); return lcscPart(code) }) }
   let p = lcscCache.get(code)
   if (!p) {
     p = api<{ lcsc: unknown; easyeda: unknown; stand?: string }>('/ext/part?code=' + encodeURIComponent(code)).then(d => {
@@ -53,7 +54,7 @@ export function lcscPart(code: string): Promise<LcscData> {
       const sym = d.easyeda ? easyedaSymbol(d.easyeda, code) : null
       if (ee.lf) ee.lf = { ...ee.lf, footprint: { ...ee.lf.footprint, value: part?.mpn || ee.lf.footprint.value, props: { ...ee.lf.footprint.props, LCSC: code, ...(part?.mpn ? { MPN: part.mpn } : {}), ...(part?.manufacturer ? { Manufacturer: part.manufacturer } : {}), FootprintId: 'LCSC:' + code } } }
       if (sym && part) { sym.props.Datasheet = part.datasheet; if (part.mpn) sym.props.Value = part.mpn; if (part.descr) sym.props.Description = part.descr }
-      return { part, ee, sym }
+      return { part, ee, sym, at: Date.now() }
     })
     p.catch(() => lcscCache.delete(code))
     lcscCache.set(code, p)

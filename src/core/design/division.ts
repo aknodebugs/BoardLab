@@ -3,14 +3,21 @@
 import type { DesignPlan } from './plan'
 
 export const NOT_POSSIBLE = 'Geht mit BoardLab nicht'
+/** Gehört nicht auf die Platine: Netzspannung, Ex-Bereich, vom Assistenten selbst als unmöglich eingeordnet. Nie zum Ergänzen vorschlagen */
+const OUTSIDE = /außerhalb|^Nicht von Hand|^Laut Zuordnung nicht möglich/, MAINS = /netzspannung|hochspannung|steckdose|drehstrom|(?<![\d.,])(?:1[12]0|2[2-5]0|3[89]0|400)\s*(?:\/\s*\d+\s*)?v(?:ac)?(?![a-zäöüß])/i
 export interface Division { /** baut build_design; fehlt, solange Pflichtfragen offen sind */ built?: string[]; /** ergänzt die KI danach, mit dem Weg */ add: { what: string; how: string }[]; /** erst mit dem Nutzer klären */ clarify: string[]; not_possible: { what: string; why: string }[]; steps: string }
 /** undefined: Alles steckt im Baukasten, es gibt nichts aufzuteilen */
-export function divide(plan: Pick<DesignPlan, 'blocks'>, byHand: readonly { what: string; how: string }[], /** Pflichtfragen offen: Bausteine stehen noch nicht fest */ draft = false): Division | undefined {
+export function divide(plan: Pick<DesignPlan, 'blocks'>, byHand: readonly { what: string; how: string }[], o: { /** Pflichtfragen offen: Bausteine stehen noch nicht fest */ draft?: boolean; /** schon mit drop_missing weggelassen */ dropped?: readonly string[] } = {}): Division | undefined {
   if (!byHand.length) return undefined
-  const no = byHand.filter(h => h.how.startsWith(NOT_POSSIBLE)), ask = byHand.filter(h => h.how.startsWith('Den Nutzer fragen')), add = byHand.filter(h => !no.includes(h) && !ask.includes(h))
+  const no = byHand.filter(h => h.how.startsWith(NOT_POSSIBLE) || OUTSIDE.test(h.how) || MAINS.test(h.what)), ask = byHand.filter(h => !no.includes(h) && h.how.startsWith('Den Nutzer fragen')), add = byHand.filter(h => !no.includes(h) && !ask.includes(h))
   const count = new Map<string, number>(); for (const b of plan.blocks) count.set(b.block.title, (count.get(b.block.title) ?? 0) + 1)
-  return {
-    ...(draft ? {} : { built: [...count].map(([t, n]) => n > 1 ? `${n} × ${t}` : t) }), add: add.map(({ what, how }) => ({ what, how })), clarify: ask.map(h => h.what), not_possible: no.map(h => ({ what: h.what, why: h.how })),
-    steps: `${draft ? 'Zuerst die offenen Fragen klären, danach steht hier auch, was BoardLab selbst baut. ' : ''}Dem Nutzer diese Aufteilung zeigen und fragen, ob er so weitermachen will. Erst danach plan_design mit drop_missing für die Punkte unter add${no.length ? ' und not_possible' : ''} und build_design.${add.length ? ' Dann jeden Punkt aus add einzeln ergänzen, jedes Teil mit Datenblatt und Bestand, und danach run_checks. Was so ergänzt ist, hat niemand außer dir geprüft: Das dem Nutzer sagen.' : ''}`
-  }
+  const low = (t: string) => t.toLowerCase(), decided = (h: { what: string }) => !!o.dropped?.some(d => low(d).startsWith(low(h.what)) || low(h.what).startsWith(low(d))), left = [...add, ...no].filter(h => !decided(h)), settled = !o.draft && !ask.length && !left.length
+  const steps = [
+    ...(o.draft ? ['Zuerst die offenen Fragen klären, danach steht hier auch, was BoardLab selbst baut.'] : []),
+    ...(settled ? ['Die Aufteilung ist entschieden, nicht noch einmal fragen: build_design.'] : ['Dem Nutzer diese Aufteilung zeigen und fragen, ob er so weitermachen will.',
+      ...(ask.length ? ['Die Punkte unter clarify dabei klären und über wish_notes zuordnen.'] : []), ...(left.length ? [`Erst danach plan_design mit drop_missing für ${left.map(h => h.what).join(', ')}, soweit sie in blocking stehen, dann build_design.`] : ['Erst danach build_design.'])]),
+    ...(add.length ? ['Aus add nur ergänzen, was der Nutzer haben will, jeden Punkt einzeln, jedes Teil mit Datenblatt und Bestand, und danach run_checks. Was so ergänzt ist, hat niemand außer dir geprüft: Das dem Nutzer sagen.'] : []),
+    ...(no.length ? ['Punkte unter not_possible nicht auf der Platine nachbauen, auch nicht als Behelf.'] : [])
+  ].join(' ')
+  return { ...(o.draft ? {} : { built: [...count].map(([t, n]) => n > 1 ? `${n} × ${t}` : t) }), add: add.map(({ what, how }) => ({ what, how })), clarify: ask.map(h => h.what), not_possible: no.map(h => ({ what: h.what, why: h.how })), steps }
 }

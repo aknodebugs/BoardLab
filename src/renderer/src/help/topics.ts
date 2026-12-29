@@ -1371,7 +1371,7 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Unter **Prüfung** und unter **Stückliste & Export** steht bei offenen Punkten **An die KI geben**. Ist gerade eine KI verbunden, schickt **An Claude senden** den Auftrag direkt hin. **Für die KI kopieren** legt ihn in die Zwischenablage, für jedes andere Programm.' },
       { p: 'Der Auftrag trennt vier Dinge: was die Bestellung sperrt, was anzusehen ist, was hier nicht geprüft ist und was nur du bestätigen kannst. Die KI soll nachfragen, bevor sie Teile oder Funktionen ändert, und keine Warnung ohne dein Ja hinnehmen.' },
-      { list: ['Claude liest den Auftrag beim nächsten Schritt. Wartet es gerade auf dich, schreib dort kurz „weiter“.', 'Gehört die Platine zu EasyEDA, steht im Auftrag, dass dort geändert wird und BoardLab nur prüft.', 'Beim Senden ist die Länge begrenzt. Sperren bleiben immer stehen, der Rest wird gezählt.'] },
+      { list: ['Claude liest den Auftrag beim nächsten Schritt. Wartet es gerade auf dich, schreib dort kurz „weiter“.', 'Gehört die Platine zu EasyEDA, steht im Auftrag, dass dort geändert wird und BoardLab nur prüft.', 'Beim Senden ist die Länge begrenzt. Sperren werden zuletzt gekürzt, und was fehlt, ist gezählt.'] },
       { warn: 'Gesendet wird nur auf deinen Klick. Was die KI danach ändert, prüft BoardLab neu.' }
     ],
     see: ['claude-connect', 'claude-live', 'checks', 'verdict']

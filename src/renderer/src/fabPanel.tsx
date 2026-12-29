@@ -59,7 +59,7 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
   const [rev, setRev] = useState(() => revOf(board))
   useEffect(() => { if (tb?.rev) setRev(tb.rev) }, [tb?.rev])
   const [project, setProject] = useState(tb?.title ?? board.name), [author, setAuthor] = useState(tb?.author ?? '')
-  const now = useNow({ board, onChange }), worker = useRef<Worker | null>(null), wait = useRef(new Asked<PackResult>())
+  const now = useNow({ board, onChange, release }), worker = useRef<Worker | null>(null), wait = useRef(new Asked<PackResult>())
   const stop = () => { worker.current?.terminate(); worker.current = null; wait.current.clear() }
   const live = useRef(built); live.current = built
   useEffect(() => {
@@ -100,9 +100,13 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
     return () => window.clearTimeout(t)
   }, [rev, project, author, busy]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  // Ein schon gepacktes Bündel enthält die alten Bestätigungen
+  useEffect(() => setClash(null), [board.signoff])
   const stale = !!built && (!sameForFab(built.base, board) || built.mask !== mask)
   const off = busy ? 'Bitte warten' : !built ? 'Erst erzeugen' : stale ? 'Die Platine wurde seitdem geändert – erst neu erzeugen' : undefined
-  const offPack = off ?? (built!.blockers.length ? 'Der Export ist gesperrt' : built!.ok ? undefined : 'Mindestens eine Datei passt nicht zur Platine')
+  const ownMask = mask !== undefined && Math.abs(mask - std) > 1e-9 ? mask : undefined
+  // Das Urteil steht in Freigabe.txt: erst fertig rechnen lassen
+  const offPack = off ?? (release?.run.busy ? 'Wird neu geprüft …' : undefined) ?? (built!.blockers.length ? 'Der Export ist gesperrt' : built!.ok ? undefined : 'Mindestens eine Datei passt nicht zur Platine')
   const blockers = useMemo(() => exportBlockers(board), [board]), broken = useMemo(() => brokenParts(board).length > 0, [board]), n = built ? countChecks(built.contents) : null
 
   const put = async (name: string, data: Uint8Array) => { try { const ok = await saveBytes(name, data); if (ok) setNote(`Gespeichert: ${ok}`); return ok } catch (e) { setErr('Speichern fehlgeschlagen: ' + errText(e)); return false } }
@@ -122,7 +126,7 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
     if (offPack || !r.trim()) return
     const last = board.release
     setErr(''); setNote(''); setClash(null); setBusy('Bündel wird gepackt …')
-    ask({ op: 'bundle', titles: titles(r), last, ...(release ? { sign: signText(now.current?.board ?? board, release) } : {}) }, 'bundle', x => { setBusy(''); if (last && last.rev === r.trim() && x.bundle.diff.length) setClash(x.bundle); else void keepBundle(x.bundle) })
+    ask({ op: 'bundle', titles: titles(r), last, ...(release ? { sign: signText(now.current?.board ?? board, now.current?.release ?? release, ownMask) } : {}) }, 'bundle', x => { setBusy(''); if (last && last.rev === r.trim() && x.bundle.diff.length) setClash(x.bundle); else void keepBundle(x.bundle) })
   }
   const check = async (f: File | undefined) => {
     if (!f) return
@@ -145,7 +149,7 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
         <label><span>Bearbeiter</span><input value={author} maxLength={40} placeholder="–" onChange={e => setAuthor(e.target.value)} /></label>
 </div>
   const clashBox = clash && <div className="advice" role="alert" style={{ marginBottom: 0 }}><b>Revision {clash.state.rev} gibt es schon mit anderem Inhalt</b><ul>{clash.diff.slice(0, 6).map((d, i) => <li key={i}>{d}</li>)}{clash.diff.length > 6 && <li>und {clash.diff.length - 6} weitere</li>}</ul>
-        <div className="row"><button className="primary" onClick={() => { const r = nextRev(rev.trim()); setRev(r); bundle(r) }}>Als Revision {nextRev(rev.trim())} speichern</button><button onClick={() => void keepBundle(clash)}>Trotzdem als {clash.state.rev}</button></div></div>
+        <div className="row"><button className="primary" disabled={!!offPack} onClick={() => { const r = nextRev(rev.trim()); setRev(r); bundle(r) }}>Als Revision {nextRev(rev.trim())} speichern</button><button onClick={() => void keepBundle(clash)}>Trotzdem als {clash.state.rev}</button></div></div>
 
   return <>
     <h2>Dateien für die Fertigung <small>{head[0]}</small></h2>
@@ -173,7 +177,7 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
     {built && <><h2 data-help="package-check">Zurückgelesen und verglichen</h2><PackageChecks checks={built.contents} name="Eigenes Paket" go={go ? () => go('layout') : undefined} /></>}
 
     <h2 data-help="release-bundle">Freigabebündel <small>{board.release ? `zuletzt Revision ${board.release.rev || 'ohne Angabe'}, ${new Date(board.release.date).toLocaleDateString('de-DE')}` : 'noch keines gespeichert'}</small></h2>
-    {page && release && <ReleasePage board={board} r={release} rows={built && !stale ? built.rows : []} off={offPack ?? (rev.trim() ? undefined : 'Revision eintragen')} busy={busy} fields={titleFields} clash={clashBox} onChange={onChange && (b => onChange(b, { view: true }))} onSave={() => bundle()} onClose={() => setPage(false)} go={id => { setPage(false); setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'start' })) }} />}
+    {page && release && <ReleasePage board={board} r={release} rows={built && !stale ? built.rows : []} off={offPack ?? (rev.trim() ? undefined : 'Revision eintragen')} busy={busy} fields={titleFields} mask={ownMask} clash={clashBox} onChange={onChange && (b => onChange(b, { view: true }))} onSave={() => bundle()} onClose={() => setPage(false)} go={id => { setPage(false); setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'start' })) }} />}
     <div className="rel" data-help="release-bundle">
       {titleFields}
       <div className="row">{release && <button className="primary" onClick={() => setPage(true)} title="Bild, offene Punkte, Bestand, Bestätigungen und Dateien auf einer Seite">Freigabe ansehen …</button>}<button className={release ? '' : 'primary'} disabled={!!offPack || !rev.trim()} title={offPack ?? (rev.trim() ? 'Alles zu diesem Stand in einem ZIP' : 'Revision eintragen')} onClick={() => bundle()}>Bündel speichern …</button></div>

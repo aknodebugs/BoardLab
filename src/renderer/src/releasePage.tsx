@@ -15,9 +15,9 @@ import './releasePage.css'
 export interface ReleaseFacts { run: VerdictRun; facts: OrderFacts }
 const lines = (v: VerdictView) => v.blockers.map(b => `${failedTitle(b.title)}: ${b.detail}`)
 /** Was davon ins Bündel geht (Freigabe.txt) */
-export function signText(board: Board, r: ReleaseFacts): SignText {
-  const v = r.run.busy ? null : r.run.data, states = signStates(board, v?.confirm ?? [])
-  return { verdict: v ? v.verdict : r.run.failed ? 'nicht geprüft, die Rechnung ist ausgefallen' : 'nicht geprüft, die Prüfung lief beim Speichern noch', states, by: board.signoff?.by, blockers: v ? lines(v) : [], todo: v?.todo ?? [], notChecked: v ? v.notChecked : ['Gesamturteil'], stock: stockView(board, r.facts.parts, r.facts.qty, r.facts.at) }
+export function signText(board: Board, r: ReleaseFacts, mask?: number): SignText {
+  const v = r.run.busy ? null : r.run.data, states = signStates(board, v ? v.confirm : board.signoff?.items.map(i => i.text) ?? [], signSum(board, mask))
+  return { verdict: v ? v.verdict : r.run.failed ? 'nicht geprüft, die Rechnung ist ausgefallen' : 'nicht geprüft, die Prüfung lief beim Speichern noch', states, ...(v ? {} : { unknown: true }), ...(r.facts.assembly === false ? { bare: true } : {}), by: board.signoff?.by, blockers: v ? lines(v) : [], todo: v?.todo ?? [], notChecked: v ? v.notChecked : ['Gesamturteil'], stock: stockView(board, r.facts.parts, r.facts.qty, r.facts.at) }
 }
 
 const GROUPS: [Row['group'], string][] = [['fab', 'Fertigung'], ['assembly', 'Bestückung'], ['draw', 'Zeichnungen'], ['cad', 'CAD']]
@@ -28,11 +28,11 @@ function List({ l, bad, first = 4 }: { l: readonly string[]; bad?: boolean; firs
   return <ul className={bad ? 'bad' : ''}>{(all ? l : l.slice(0, first)).map((t, i) => <li key={i}>{t}</li>)}{!all && l.length > first && <li className="more"><button className="link" onClick={() => setAll(true)}>{l.length - first} weitere zeigen</button></li>}</ul>
 }
 
-export function ReleasePage({ board, r, rows, off, busy, fields, clash, onChange, onSave, onClose, go }: {
+export function ReleasePage({ board, r, rows, off, busy, fields, mask, clash, onChange, onSave, onClose, go }: {
   board: Board; r: ReleaseFacts; /** erzeugte Dateien; leer = noch keine */ rows: Row[]; /** Grund, warum noch nicht gespeichert werden kann */ off?: string; busy: string
-  /** Revision, Projekt, Bearbeiter */ fields: ReactNode; clash?: ReactNode; onChange?(b: Board): void; onSave(): void; onClose(): void; /** zu einem Abschnitt der Seite dahinter */ go(id: string): void
+  /** Revision, Projekt, Bearbeiter */ fields: ReactNode; /** von Hand geänderte Lötstopp-Aufweitung */ mask?: number; clash?: ReactNode; onChange?(b: Board): void; onSave(): void; onClose(): void; /** zu einem Abschnitt der Seite dahinter */ go(id: string): void
 }) {
-  const v = r.run.data, sum = useMemo(() => signSum(board), [board]), states = signStates(board, v?.confirm ?? [], sum), done = states.filter(s => s.at).length
+  const v = r.run.data, sum = useMemo(() => signSum(board, mask), [board, mask]), states = signStates(board, v?.confirm ?? [], sum), done = states.filter(s => s.at).length
   const [side, setSide] = useState<'top' | 'bottom'>('top'), has = board.footprints.some(f => f.side === 'bottom' && f.pads.length)
   const pic = useMemo(() => 'data:image/svg+xml;utf8,' + encodeURIComponent(assemblyPlan(board, side, { project: board.titleBlock?.title || board.name, rev: board.titleBlock?.rev ?? '', date: new Date().toLocaleDateString('de-DE') }).svg), [board, side])
   const stock = useMemo(() => stockView(board, r.facts.parts, r.facts.qty, r.facts.at), [board, r.facts]), bare = r.facts.assembly === false, open = v ? [...lines(v), ...v.todo] : []

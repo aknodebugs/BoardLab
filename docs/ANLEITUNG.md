@@ -2459,7 +2459,7 @@ Der Auftrag trennt vier Dinge: was die Bestellung sperrt, was anzusehen ist, was
 
 - Claude liest den Auftrag beim nächsten Schritt. Wartet es gerade auf dich, schreib dort kurz „weiter“.
 - Gehört die Platine zu EasyEDA, steht im Auftrag, dass dort geändert wird und BoardLab nur prüft.
-- Beim Senden ist die Länge begrenzt. Sperren bleiben immer stehen, der Rest wird gezählt.
+- Beim Senden ist die Länge begrenzt. Sperren werden zuletzt gekürzt, und was fehlt, ist gezählt.
 
 > ⚠️ **Achtung:** Gesendet wird nur auf deinen Klick. Was die KI danach ändert, prüft BoardLab neu.
 

@@ -1735,7 +1735,7 @@ export class Session {
       ready,
       blocking,
       ...(gaps.length ? { main_missing: gaps } : {}), ...weaker(every),
-      ...(!strict && cov.by_hand.length ? { division: divide(plan, cov.by_hand, draft) } : {}),
+      ...(!strict && !keptBlock && cov.by_hand.length ? { division: divide(plan, cov.by_hand, { draft, dropped: this.planDropped }) } : {}),
       open_questions: questions.map(showQuestion),
       ...(brief?.more ? { more_questions: brief.more } : {}),
       ...(brief ? { device: brief.devices.map(d => d.title).join(', ') } : {}),

@@ -27,6 +27,7 @@ export function fixBrief(i: FixInput, max = Infinity): string {
   ].join('\n')
   const text = () => [top, ...lists.flatMap((l, k) => l.length ? [[heads[k], ...l.slice(0, left[k]).map(t => '- ' + t), ...(left[k] < l.length ? [more(l.length - left[k])] : [])].join('\n')] : []), how].join('\n\n')
   // Von hinten nach vorn kürzen, je Liste bleibt zuerst ein Punkt als Beispiel stehen
-  for (const min of [1, 0]) for (let k = 3; k >= 0; k--) while (left[k] > min && text().length > max) left[k]--
+  // Sperren zuletzt: Eher fallen alle anderen Beispiele weg
+  for (const [k, min] of [[3, 1], [2, 1], [1, 1], [3, 0], [2, 0], [1, 0], [0, 0]]) while (left[k] > min && text().length > max) left[k]--
   return text().slice(0, max === Infinity ? undefined : max)
 }

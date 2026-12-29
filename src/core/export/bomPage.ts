@@ -6,7 +6,7 @@ import { padOutline } from '../geom'
 import { footprintBox } from '../edit/edit'
 import { sumOf } from '../review/approvals'
 import { pinOne, polarityOf, type PlanInfo } from './assemblyPlan'
-import { bomLines, lcscOf } from './jlc'
+import { bomGroups } from './jlc'
 import { assemblyKind } from './order'
 
 const n = (v: number) => String(Math.round(v * 1000) / 1000)
@@ -37,15 +37,13 @@ function drawing(b: Board, side: Side, parts: Footprint[], id: ReadonlyMap<Footp
 
 /** Seite zum Bestücken; parts = Zahl der Bauteile darauf (0 = es gibt nichts zu bestücken) */
 export function bomPage(board: Board, info: PlanInfo): { html: string; parts: number } {
-  const byRef = new Map<string, Footprint[]>(); for (const f of board.footprints) if (assemblyKind(f) !== 'none' && f.ref) byRef.set(f.ref, [...byRef.get(f.ref) ?? [], f])
   const id = new Map<Footprint, number>(), all: Footprint[] = [], lines: (Line & { ids: number[] })[] = []
-  for (const l of bomLines(board)) {
-    // Doppelt vergebene Bezeichner (Nutzen) stehen mehrfach in der Zeile: jedes Bauteil genau einmal
-    const fs = [...new Set(l.refs)].flatMap(r => byRef.get(r) ?? []).filter(f => !id.has(f) && (f.value === l.value || l.refs.includes(f.ref))); if (!fs.length) continue
+  for (const { line: l, parts } of bomGroups(board)) {
+    const fs = parts.filter(f => assemblyKind(f) !== 'none'); if (!fs.length) continue
     for (const f of fs) { id.set(f, all.length); all.push(f) }
     lines.push({ value: l.value, fp: l.footprint, code: l.lcsc || l.mpn || '', hand: fs.some(f => assemblyKind(f) === 'hand'), parts: fs.map(f => ({ ref: f.ref, side: f.side, hint: hintOf(f) })), ids: fs.map(f => id.get(f)!) })
   }
-  const sides = (['top', 'bottom'] as const).filter(s => s === 'top' || all.some(f => f.side === s)), key = 'boardlab-bestuecken-' + sumOf([board.name, info.rev, lines.map(l => [l.value, l.code, l.parts.map(p => p.ref)])])
+  const sides = (['top', 'bottom'] as const).filter(s => s === 'top' || all.some(f => f.side === s)), key = 'boardlab-bestuecken-' + sumOf([info.project || board.name, info.rev, lines.map(l => [l.value, l.code, l.ids.map(i => [all[i].ref, all[i].side, n(all[i].at.x), n(all[i].at.y)])])])
   const rows = lines.map((l, i) => `<tr data-l="${i}" tabindex="0"><td><input type="checkbox" aria-label="${esc(l.value)} erledigt"></td><td class="q">${l.parts.length}</td><td><b>${esc(l.value)}</b><small>${esc(l.fp)}${l.code ? ` · ${esc(l.code)}` : ' · ohne Teilenummer'}${l.hand ? ' · von Hand löten' : ''}</small><span class="refs">${l.parts.map((p, k) => `<button data-p="${l.ids[k]}" title="${esc([p.side === 'top' ? 'Oberseite' : 'Unterseite', p.hint].filter(Boolean).join(', '))}">${esc(p.ref)}</button>`).join('')}</span></td></tr>`).join('')
   const data = JSON.stringify({ key, parts: lines.flatMap((l, i) => l.parts.map((p, k) => ({ i: l.ids[k], l: i, s: p.side, r: p.ref, h: p.hint }))) }).replace(/</g, '\\u003c').replace(/[\u2028\u2029]/g, ' ')
   const title = `${info.project || board.name} · Revision ${info.rev || 'nicht angegeben'}`
@@ -87,7 +85,7 @@ $('#n').textContent=done.size;$('#bar').style.width=(D.parts.length?100*done.siz
 const pick=(l,i)=>{cur=l;one=i===undefined?-1:i;const p=i===undefined?by[l]:by[l].filter(x=>x.i===i),on=$('svg.on'),s=on&&p.some(x=>x.s===on.dataset.s)?on.dataset.s:p[0].s;side(s);const other=p.filter(x=>x.s!==s).length,h=[...new Set(p.map(x=>x.h).filter(Boolean))];$('#hint').textContent=[p.length===1?p[0].r:p.length+' Stellen',...h,other?other+' davon auf der anderen Seite':''].filter(Boolean).join(' · ');draw();rows[l].scrollIntoView({block:'nearest'})};
 const set=(l,i)=>{const p=i===undefined?by[l]:by[l].filter(x=>x.i===i),all=p.every(x=>done.has(x.i));p.forEach(x=>all?done.delete(x.i):done.add(x.i));keep();draw()};
 rows.forEach((r,l)=>r.addEventListener('click',e=>{if(e.target.matches('input')){e.preventDefault();setTimeout(()=>{pick(l);set(l)})}else if(e.target.dataset.p!==undefined){const i=+e.target.dataset.p;if(one===i)set(l,i);else pick(l,i)}else pick(l)}));
-A('.t').forEach(g=>g.addEventListener('click',()=>{const i=+g.dataset.i,l=D.parts.find(p=>p.i===i).l;if(one===i)set(l,i);else pick(l,i)}));A('.side').forEach(b=>b.addEventListener('click',()=>side(b.dataset.s)));
+A('.t').forEach(g=>g.addEventListener('click',()=>{const i=+g.dataset.i,l=D.parts.find(p=>p.i===i).l;if(one===i)set(l,i);else{pick(l,i);if(rows[l].hidden){$('#find').value='';pick(l,i)}}}));A('.side').forEach(b=>b.addEventListener('click',()=>side(b.dataset.s)));
 $('#find').addEventListener('input',draw);$('#todo').addEventListener('change',draw);$('#reset').addEventListener('click',()=>{if(done.size&&confirm('Alle Haken löschen?')){done.clear();keep();draw()}});
-document.addEventListener('keydown',e=>{if(e.target.matches('input[type=search],button'))return;const v=rows.map((r,l)=>r.hidden?-1:l).filter(l=>l>=0);if(!v.length)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const k=v.indexOf(cur),d=e.key==='ArrowDown'?1:-1;pick(v[Math.max(0,Math.min(v.length-1,k<0?0:k+d))])}else if(e.key===' '&&cur>=0){e.preventDefault();one>=0?set(cur,one):set(cur)}});
+document.addEventListener('keydown',e=>{const T=e.target,R=T.closest('tr[data-l]');if(T.matches('input[type=search]')||e.key===' '&&T.matches('input,button'))return;const L=R?+R.dataset.l:cur;const v=rows.map((r,l)=>r.hidden?-1:l).filter(l=>l>=0);if(!v.length)return;if(e.key==='ArrowDown'||e.key==='ArrowUp'){e.preventDefault();const k=v.indexOf(L),d=e.key==='ArrowDown'?1:-1;const g=v[Math.max(0,Math.min(v.length-1,k<0?0:k+d))];pick(g);rows[g].focus({preventScroll:true})}else if(e.key===' '&&v.includes(L)){e.preventDefault();if(L!==cur)pick(L);one>=0?set(L,one):set(L)}});
 side('top');draw()})()`
