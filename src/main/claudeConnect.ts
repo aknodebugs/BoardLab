@@ -515,6 +515,16 @@ const failure = (e: unknown, backups: string[] = []): ConnectResult => ({ ok: fa
 /** Fertiger Abschnitt für die Einstellungen eines Programms, das BoardLab nicht selbst einrichten kann */
 export const snippet = (e: ServerEntry) => JSON.stringify({ mcpServers: { [ENTRY_NAME]: e } }, null, 2)
 
+/** Auftrag an ein Programm, das BoardLab nicht kennt: Es trägt sich selbst ein, zeigt die Änderung aber vorher */
+export const setupText = (e: ServerEntry) => [
+  'Trage bitte BoardLab als MCP-Server in dem Programm ein, in dem ich dir gerade schreibe.', '', 'Der Eintrag:', '```json', snippet(e), '```', '',
+  '1. Lies zuerst in der Anleitung dieses Programms nach, in welcher Datei oder mit welchem Befehl es MCP-Server einträgt. Bist du nicht sicher, frag mich, statt zu raten.',
+  '2. Zeig mir die Datei und die genaue Änderung und warte auf mein Ja.',
+  `3. Sichere die Datei vorher daneben. Ergänze nur „${ENTRY_NAME}“, alle anderen Einträge bleiben, wie sie sind.`,
+  '4. Erwartet das Programm eine andere Schreibweise (etwa „servers“ statt „mcpServers“, oder TOML), übernimm Befehl, Argumente und Umgebung unverändert.',
+  '5. Sag mir, was ich danach neu starten muss. Zum Testen rufst du dann list_capabilities von boardlab auf.'
+].join('\n')
+
 async function changeFiles(id: FileClient, p: Places, seen: string, edit: (old: unknown) => Raw | undefined) {
   const files = await APP[id].files(p)
   if (!files.length) throw new ConfigError(APP[id].missing)

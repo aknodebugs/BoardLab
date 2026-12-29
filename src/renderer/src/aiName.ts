@@ -9,5 +9,7 @@ export function aiName(client: string): string {
   if (/cursor/i.test(client)) return 'Cursor'
   return client
 }
+/** Zu welchem Programm im Dialog „KI verbinden" gehört diese Anmeldung? */
+export const clientOf = (client: string): 'desktop' | 'code' | 'antigravity' | 'other' => /antigravity/i.test(client) ? 'antigravity' : /claude[-_ ]?code/i.test(client) ? 'code' : !client.trim() || aiName(client) === 'Claude' ? 'desktop' : 'other'
 /** „Claude" im Text durch den Namen ersetzen; Produktnamen wie „Claude Code" oder „Claude-Abo" bleiben */
 export const nameAi = (text: string, name: string) => name === 'Claude' ? text : text.replace(/\bClaude(s?)\b(?![- ](?:Code|Desktop|Abo|App|Konto|Erweiterung)\b)/g, (_m, s: string) => name + (s && !/[sxzß]$/i.test(name) ? 's' : ''))

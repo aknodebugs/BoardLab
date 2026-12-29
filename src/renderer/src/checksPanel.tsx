@@ -21,6 +21,7 @@ import { GroupRow, Spots } from './dfmRows'
 import { ReviewBrief } from './aiReview'
 import { ImportNotes } from './importNotes'
 import { ChipCard, StressCard } from './stressPanel'
+import { FixBriefCard, type AiTarget } from './fixBriefCard'
 import { CritiqueCard, QualityBars, VerdictDetails, VerdictHead } from './verdictPanel'
 import type { VerdictRun } from './verdictJob'
 import './viewPanel.css'
@@ -52,7 +53,7 @@ function Hits({ hits, onShow }: { hits: Violation[]; onShow(v: Violation): void 
     {all && hits.length > 500 && <small>Die ersten 500 von {hits.length}.</small>}
   </div>
 }
-export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, counts, electrics, netFocus, setNetFocus, onVolts, goFlow, onAt, source }: { board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
+export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, counts, electrics, netFocus, setNetFocus, onVolts, goFlow, onAt, source, ai }: { /** verbundene KI, die einen Auftrag annimmt */ ai?: AiTarget | null; board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
   /** Gesamturteil (verdictJob.ts), Nummern der Kritik im Layout, Netzspannungen eintragen */
   /** wechselt, wenn der Hintergrund die Stromverteilung fertig hat (runChecks nutzt sie) */ flow?: unknown
   verdict: VerdictRun; marks: boolean; setMarks(on: boolean): void
@@ -143,6 +144,7 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
       <div className="vptabs" role="tablist" aria-label="Prüfung" ref={bar} onKeyDown={keys}>{TABS.map(t => <button key={t.k} role="tab" data-help={t.help} aria-selected={tab === t.k} tabIndex={tab === t.k ? 0 : -1} className={tab === t.k ? 'on' : ''} title={`${t.title} (Pfeiltasten links und rechts)`} onClick={() => setTab(t.k)}>{t.label}</button>)}</div>
       {tab === 'urteil' && <>
         <VerdictHead run={verdict} />
+        <FixBriefCard run={verdict} name={board.name} easy={!!source?.src?.easy} ai={ai ?? null} />
         <VerdictDetails run={verdict} board={board} onChange={onChange} />
         <CritiqueCard run={verdict} board={board} marks={marks} setMarks={setMarks} onShow={onShow && (i => { setMarks(true); onShow({ severity: 'info', category: 'Layout', title: i.what, detail: i.why, refs: i.refs, at: i.at }) })} />
         <QualityBars run={verdict} />

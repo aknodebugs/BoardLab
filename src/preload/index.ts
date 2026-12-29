@@ -153,7 +153,7 @@ contextBridge.exposeInMainWorld('boardlab', {
     disconnect: (id: string, seen: string): Promise<unknown> => ipcRenderer.invoke('claude:disconnect', id, seen),
     folder: (id: string, seen: string, remove?: string): Promise<unknown> => ipcRenderer.invoke('claude:folder', id, seen, remove),
     test: (id: string): Promise<unknown> => ipcRenderer.invoke('claude:test', id),
-    copy: (): Promise<unknown> => ipcRenderer.invoke('claude:copy'),
+    copy: (how?: unknown): Promise<unknown> => ipcRenderer.invoke('claude:copy', how === 'auftrag' ? 'auftrag' : undefined),
     saveBundle: (): Promise<string | null> => ipcRenderer.invoke('claude:saveBundle'),
     openBundle: (): Promise<string> => ipcRenderer.invoke('claude:openBundle'),
     reveal: (file: string): Promise<boolean> => ipcRenderer.invoke('claude:reveal', file)

@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { findClaude } from '../assistant/claude'
 import { isFile } from '../net/programs'
 import { homeDir, readJson, replaceFile } from '../net/heim'
-import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, refreshBridge, serverEntry, snippet, testClaude, type ClientId, type Places } from './claudeConnect'
+import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, refreshBridge, serverEntry, setupText, snippet, testClaude, type ClientId, type Places } from './claudeConnect'
 
 export function setupClaude(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
   const places = (): Places => {
@@ -61,8 +61,8 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
     if (r.canceled || !r.filePaths[0]) return null
     return remember(await connect(which, String(seen ?? ''), [...had, r.filePaths[0]]))
   })
-  /** Für andere Programme: Abschnitt in die Zwischenablage; zurück kommt der Text zum Ansehen */
-  ipcMain.handle('claude:copy', async () => { const c = await choose(places()), text = snippet(c.entry); await clipboard.writeText(text); return { text, ...(c.note ? { note: c.note } : {}) } })
+  /** Für andere Programme: Abschnitt oder fertiger Auftrag an die KI in die Zwischenablage; zurück kommt der Text zum Ansehen */
+  ipcMain.handle('claude:copy', async (_e, how: unknown) => { const c = await choose(places()), text = how === 'auftrag' ? setupText(c.entry) : snippet(c.entry); await clipboard.writeText(text); return { text, ...(c.note ? { note: c.note } : {}) } })
   ipcMain.handle('claude:test', (_e, id: unknown) => testClaude(idOf(id), places()))
   ipcMain.handle('claude:reveal', (_e, file: unknown) => { if (typeof file === 'string' && known.has(file) && isFile(file)) { shell.showItemInFolder(file); return true } return false })
   ipcMain.handle('claude:saveBundle', async () => {

@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { ClaudeStatus, ClientId, ClientStatus, ConnectResult, LinkState, TestResult } from '../../main/claudeConnect'
 import { Modal } from './layerDialog'
 import { errText } from './asyncGuard'
+import { seenSince, useSeen, type Seen } from './aiSeen'
 
 export interface ClaudeApi {
   status(): Promise<ClaudeStatus>
@@ -12,7 +13,8 @@ export interface ClaudeApi {
   /** ohne remove: Ordner auswählen und freigeben; null = abgebrochen */
   folder(id: ClientId, seen: string, remove?: string): Promise<ConnectResult | null>
   test(id: ClientId): Promise<TestResult>
-  copy(): Promise<{ text: string; note?: string }>
+  /** auftrag: Text, mit dem sich ein anderes Programm selbst einträgt */
+  copy(how?: 'auftrag'): Promise<{ text: string; note?: string }>
   saveBundle(): Promise<string | null>
   openBundle(): Promise<string>
   reveal(file: string): Promise<boolean>
@@ -53,7 +55,11 @@ function Note({ kind, title, children, flat = true }: { kind: 'ok' | 'err' | 'wa
 }
 
 type Busy = { id: ClientId; text: string } | null
-function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId; s: ClientStatus; launch: string; blocked: string; busy: Busy; setBusy: (b: Busy) => void; reload: () => Promise<void> }) {
+/** Hat sich das Programm bei diesem Fenster schon gemeldet? Erst das zeigt, dass alles sitzt */
+function Contact({ name, seen }: { name: string; seen?: Seen }) {
+  return <div className={'aiwait' + (seen?.on ? ' on' : '')} role="status"><i aria-hidden="true" />{seen ? seen.on ? `${name} hat sich gemeldet, ${seenSince(seen)}` : `${name} war um ${seenSince(seen)} verbunden, gerade nicht` : `Wartet auf ${name}. Das Programm neu starten und dort eine neue Unterhaltung beginnen.`}</div>
+}
+function Card({ id, seen, s, launch, blocked, busy, setBusy, reload }: { id: ClientId; seen?: Seen; s: ClientStatus; launch: string; blocked: string; busy: Busy; setBusy: (b: Busy) => void; reload: () => Promise<void> }) {
   const [res, setRes] = useState<ConnectResult | null>(null), [test, setTest] = useState<TestResult | null>(null), [sure, setSure] = useState(false)
   const st = STATE[s.state], mine = busy?.id === id, there = s.state !== 'free' && s.state !== 'blocked'
   const run = async (text: string, job: () => Promise<ConnectResult | null>, check = false) => {
@@ -92,6 +98,7 @@ function Card({ id, s, launch, blocked, busy, setBusy, reload }: { id: ClientId;
         <button className="link" disabled={!!busy} onClick={() => void run('Ordner wählen …', () => claudeApi!.folder(id, s.entry))}>Weiteren Ordner freigeben …</button>
       </div>}
 
+      {(s.state === 'ok' || s.state === 'weak') && <Contact name={WHO[id] === 'Claude' ? NAME[id] : WHO[id]} seen={seen} />}
       {mine && <div className="lsload" style={{ padding: 0 }}><span className="spin" /> {busy!.text}</div>}
       {res && <Note kind={res.ok ? 'ok' : 'err'} title={res.ok ? res.text : 'Das hat nicht geklappt'}>{res.ok ? res.next : res.text}
         {res.notes.map(n => <div key={n}>{n}</div>)}
@@ -131,21 +138,22 @@ function BundleCard({ b }: { b: { name: string; size: number } }) {
 }
 
 /** Cursor, Windsurf, VS Code …: Viele Programme nehmen denselben Abschnitt, legen ihn aber an anderen Stellen ab */
-function OtherCard({ blocked }: { blocked: string }) {
-  const [r, setR] = useState<{ text: string; note?: string } | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
-  const copy = async () => { setErr(''); setBusy(true); try { setR(await claudeApi!.copy()) } catch (e) { setErr(errText(e)) } finally { setBusy(false) } }
+function OtherCard({ blocked, seen }: { blocked: string; seen?: Seen }) {
+  const [r, setR] = useState<{ text: string; note?: string; auto?: boolean } | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false)
+  const copy = async (auto = false) => { setErr(''); setBusy(true); try { setR({ ...await claudeApi!.copy(auto ? 'auftrag' : undefined), auto }) } catch (e) { setErr(errText(e)) } finally { setBusy(false) } }
   return <div className="selcard" style={{ margin: 0, display: 'flex', flexDirection: 'column', gap: 8, minWidth: 0 }}>
     <div className="lstop"><b>Anderes Programm mit MCP</b><span className="chip">zum Einfügen</span></div>
-    <div className="lswhy">Zum Beispiel Cursor. BoardLab kopiert den fertigen Eintrag. In dem Programm die MCP-Einstellungen öffnen und ihn dort einfügen.</div>
-    {r && <Note kind="ok" title="In der Zwischenablage"><div>Stehen dort schon andere Server, nur den Teil „boardlab" zu ihnen setzen. Danach das Programm neu starten.</div>{r.note && <div>{r.note}</div>}
-      <pre style={{ ...wrap, whiteSpace: 'pre-wrap', fontSize: 11.5, margin: '6px 0 0', userSelect: 'text' }}>{r.text}</pre></Note>}
+    <div className="lswhy">Zum Beispiel Cursor. Am einfachsten trägt die KI BoardLab selbst ein: Text kopieren, dort in eine Unterhaltung einfügen, die gezeigte Änderung ansehen und bestätigen. Von Hand geht es auch, in den MCP-Einstellungen des Programms.</div>
+    {(r || seen) && <Contact name={seen ? seen.name : 'das Programm'} seen={seen} />}
+    {r && <Note kind="ok" title="In der Zwischenablage"><div>{r.auto ? 'In dem anderen Programm in eine Unterhaltung einfügen und absenden. Es zeigt dir die Änderung, bevor es etwas einträgt.' : 'Stehen dort schon andere Server, nur den Teil „boardlab" zu ihnen setzen. Danach das Programm neu starten.'}</div>{r.note && <div>{r.note}</div>}
+      <pre style={{ ...wrap, whiteSpace: 'pre-wrap', fontSize: 11.5, margin: '6px 0 0', userSelect: 'text', maxHeight: 180, overflow: 'auto' }}>{r.text}</pre></Note>}
     {err && <Note kind="err" title="Das hat nicht geklappt">{err}</Note>}
-    <div style={{ marginTop: 'auto' }}><button disabled={busy || !!blocked} title={blocked} onClick={() => void copy()}>{busy ? 'Wird vorbereitet …' : 'Eintrag kopieren'}</button></div>
+    <div style={{ marginTop: 'auto', display: 'flex', gap: 8, flexWrap: 'wrap' }}><button className="primary" disabled={busy || !!blocked} title={blocked} onClick={() => void copy(true)}>{busy ? 'Wird vorbereitet …' : 'Auftrag an die KI kopieren'}</button><button disabled={busy || !!blocked} title={blocked || 'Zum Einfügen von Hand'} onClick={() => void copy()}>Nur den Eintrag</button></div>
   </div>
 }
 
 export function ClaudeDialog({ onClose }: { onClose: () => void }) {
-  const [s, setS] = useState<ClaudeStatus | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState<Busy>(null)
+  const [s, setS] = useState<ClaudeStatus | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState<Busy>(null), seen = useSeen()
   const reload = useCallback(async () => { if (claudeApi) try { setS(await claudeApi.status()); setErr('') } catch (e) { setErr((e as Error).message) } }, [])
   useEffect(() => { void reload() }, [reload])
   const close = () => { if (!busy) onClose() }
@@ -159,8 +167,8 @@ export function ClaudeDialog({ onClose }: { onClose: () => void }) {
         {s && <>
           {s.launchProblem && <Note kind="err" title="Verbinden geht gerade nicht" flat={false}>{s.launchProblem}</Note>}
           <div className="lsrecs" style={{ marginTop: 10, gap: 10 }}>
-            {(['desktop', 'antigravity', 'code'] as const).map(id => <Card key={id} id={id} s={s[id]} launch={s.launch} blocked={s.launchProblem ?? ''} busy={busy} setBusy={setBusy} reload={reload} />)}
-            <OtherCard blocked={s.launchProblem ?? ''} />
+            {(['desktop', 'antigravity', 'code'] as const).map(id => <Card key={id} id={id} seen={seen[id]} s={s[id]} launch={s.launch} blocked={s.launchProblem ?? ''} busy={busy} setBusy={setBusy} reload={reload} />)}
+            <OtherCard blocked={s.launchProblem ?? ''} seen={seen.other} />
           </div>
           {s.bundle && <BundleCard b={s.bundle} />}
           <div className="hint">Zum Ausprobieren dort schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie." BoardLab geht dabei von selbst auf, und du siehst jeden Schritt. Ist hier schon ein Projekt offen, fragt BoardLab vorher.</div>

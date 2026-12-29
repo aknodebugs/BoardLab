@@ -42,6 +42,8 @@ import { MODE_KEY, MODES, startMode, stepShown, type Mode } from './modes'
 import type { MarkId } from './statusJob'
 import { useVerdict, type OrderFacts } from './verdictJob'
 import { VerdictHead } from './verdictPanel'
+import { FixBriefCard, type AiTarget } from './fixBriefCard'
+import { aiName } from './aiName'
 import type { UpdateStatus } from '../../update/types'
 import { AssistantPanel, type AssistantHandle } from './assistantPanel'
 import { buildNetlist, isPowerDef } from '@core/schematic/schematic'
@@ -1628,6 +1630,8 @@ export function App() {
   // Selbst etwas geändert oder eine andere Datei geöffnet: gleich nicht mehr folgen, nicht erst beim nächsten Stand
   useEffect(() => { if (claudeShown.current && !fromClaude(board)) claude.left(); else claude.opened() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
   const endShown = claudeEnd && board && sameState(board, claudeEnd.board) && (claudeEnd.saved || dirty) ? claudeEnd : null
+  /** Wer einen Auftrag annehmen kann: die gezeigte Sitzung oder die, die am offenen Projekt mitarbeitet */
+  const aiTo: AiTarget | null = claude.at && !claude.at.away ? { id: claude.at.id, who: aiName(claude.at.who) } : claude.mate && !claude.mate.away ? { id: claude.mate.id, who: aiName(claude.mate.who), doc: claude.doc() } : null
   const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !claude.ask && !claude.mate && !endShown
   /** Sitzung, deren Stufen unter der Leiste stehen (wie in ClaudeStrip) */
   const stagesOf = claude.ask ? claude.ask.ask.held ? claude.ask : null : claude.at ?? claude.mate
@@ -2105,10 +2109,10 @@ export function App() {
                 { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
               ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
-            {tab === 'checks' && <ChecksPanel source={source.src ? source : undefined} onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} counts={counts} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus} onVolts={b => editBoard(b)} goFlow={() => setTab('flow')} onAt={setChecksAt} onShow={f => { setFromCheck(true); if ((f as { sch?: boolean }).sch) { setTab('schematic'); if (f.refs?.[0]) setProbe(f.refs[0]); return } setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
+            {tab === 'checks' && <ChecksPanel ai={aiTo} source={source.src ? source : undefined} onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} counts={counts} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus} onVolts={b => editBoard(b)} goFlow={() => setTab('flow')} onAt={setChecksAt} onShow={f => { setFromCheck(true); if ((f as { sch?: boolean }).sch) { setTab('schematic'); if (f.refs?.[0]) setProbe(f.refs[0]); return } setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
-            {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}</div>}
+            {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}<FixBriefCard run={verdict} name={board.name} easy={!!source.src?.easy} ai={aiTo} /></div>}
             {tab === 'bom' && <BomPanel onFacts={setOrderFacts} key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} current={orderCur} step={() => stepModels(true)} />}
           </aside>
         )}
