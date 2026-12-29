@@ -143,9 +143,11 @@ async function main() {
 const say = (id, o) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id, result: { content: [{ type: 'text', text: JSON.stringify(o) }] } }) + '\\n')
 rl.on('line', l => { const m = JSON.parse(l); if (m.method === 'initialize') return process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: { protocolVersion: '2025-03-26', capabilities: {}, serverInfo: { name: 'x', version: '1' } } }) + '\\n'); if (m.id === undefined) return
   const { path, input } = m.params.arguments, A = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, 'utf8'))
-  if (path === 'activate') return say(m.id, { ok: true, data: { status: 'activated' } }); if (path === 'session.list') return say(m.id, { ok: true, data: A.sessions }); if (path === 'open') { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ open: input }) + '\\n'); return say(m.id, { ok: true, data: { sessionId: /boardlab-pruefung-/.test(input.path || '') ? 'kopie' : 's1' } }) }
+  if (path === 'activate') return say(m.id, { ok: true, data: { status: 'activated' } }); if (path === 'session.list') return say(m.id, { ok: true, data: A.sessions }); if (path === 'open') { fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ open: input }) + '\\n'); return say(m.id, { ok: true, data: { sessionId: /boardlab-pruefung-/.test(input.path || '') ? 'kopie' : A.stuck && !input.headless ? 'klemmt' : 's1' } }) }
+  if (!input.code) return say(m.id, { ok: true, data: {} })
   const k = Object.keys(A.code).find(k => input.code.includes(k)); fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify({ k, args: input.args }) + '\\n')
   if (A.write && A.write[k]) for (const [f, t] of Object.entries(A.write[k])) fs.writeFileSync(f, t)
+  if (input.session === 'klemmt' || A.stuck === 'nutzer') return say(m.id, { ok: false, error: { code: 'X', message: 'Die Platine wird in EasyEDA nicht fertig geladen.' } })
   if (!k) return say(m.id, { ok: false, error: { code: 'X', message: 'unbekannter Code' } }); say(m.id, { ok: true, data: input.session === 'kopie' && A.kopie ? A.kopie : A.code[k] }) })
 rl.on('close', () => process.exit(0))`)
     process.env.BOARDLAB_EASYEDA = fake; process.env.BOARDLAB_HOME = join(tmp, 'heim')
@@ -293,6 +295,10 @@ rl.on('close', () => process.exit(0))`)
       { const SHOWK = 'generateIndicatorMarkers'; set({ code: code({ [SHOWK]: { how: 'kreis', parts: [], tracks: 1, vias: 0 } }) }); const v = await run('easyeda_project', { action: 'show', place: 'R2' }), c = calls().filter(c => c.k === SHOWK).pop() as never as { args: { x: number; y: number } }
         ok(near(c.args.x, 1100, 0.01) && near(c.args.y, -500, 0.01) && String(v.r.shown) === 'R2', 'Stelle zeigen: in mil und in der Richtung von EasyEDA ' + v.e); ok(/R77 gibt es/.test((await run('easyeda_project', { action: 'show', place: 'R77' })).e) && /braucht place/.test((await run('easyeda_project', { action: 'show' })).e), 'unbekanntes Teil und fehlende Angabe') }
       {
+        // Fenster lädt nicht fertig: Ein selbst geöffnetes weicht dem unsichtbaren, eines des Nutzers bleibt stehen
+        { const list = { code: code({}), sessions: [] }, from = calls().length; set({ ...list, stuck: true }); const k = await run('easyeda_board', { texts: [] }), l = calls().slice(from).filter(c => c.open) as never as { open: { headless?: boolean } }[]
+          ok(!k.e && l.length === 2 && !l[0].open.headless && !!l[1].open.headless, 'hängendes Fenster: weiter mit einem unsichtbaren ' + k.e)
+          const at = calls().length; set({ ...list, stuck: 'nutzer', sessions: [{ sessionId: 'u1', status: 'alive', headless: false, origin: 'desktop', path, title: '' }] }); ok(/nicht fertig geladen/.test((await run('easyeda_board', { texts: [] })).e) && !calls().slice(at).some(c => c.open), 'ein Fenster des Nutzers wird nicht geschlossen') }
         // Nur unsichtbar offen: Zum Zeigen geht ein sichtbares Fenster auf, zum Lesen genügt das unsichtbare
         const hid = { sessionId: 'h1', status: 'alive', headless: true, origin: 'cli', path, title: '' }, opened = () => calls().filter(c => c.open).length, base = { code: code({ generateIndicatorMarkers: { how: 'kreis', parts: [], tracks: 1, vias: 0 } }) }
         set({ ...base, sessions: [hid] }); let n = opened(); await run('easyeda_project', { action: 'show', place: 'R2' }); ok(opened() === n + 1, 'nur unsichtbar offen: Zum Zeigen wird ein Fenster geöffnet')

@@ -117,10 +117,20 @@ class Wechsel {
     if (/\.eprj3$/i.test(this.s.file)) return this.setLink(this.s.file)
     throw new Error('Noch kein EasyEDA-Projekt verbunden. easyeda_project mit action "open" und path (.eprj3) oder action "create" und name aufrufen.')
   }
+  /** Fenster, die dieser Server selbst geöffnet hat */
+  private windows = new Set<string>()
   private async at<T>(run: (e: Easy, session: string, m: Memo) => Promise<T>, seen = false): Promise<T> {
     const m = this.need(); if (!existsSync(m.path)) { this.link = null; throw new Error(`Das Projekt ${m.path} gibt es nicht mehr.`) }
     m.began ??= Date.now()
-    return withEasy(async e => { const x = await e.session(m.path, false, seen); if (x.opened) await e.front(x.id); return run(e, x.id, m) })
+    return withEasy(async e => {
+      const x = await e.session(m.path, false, seen); if (x.opened) { this.windows.add(x.id); await e.front(x.id) }
+      try { return await run(e, x.id, m) } catch (err) {
+        // EasyEDA 4.1.128 bekommt ein Projekt im Fenster manchmal dauerhaft nicht fertig geladen, unsichtbar aber sofort. Ein Fenster des Nutzers bleibt unangetastet
+        if (seen || !this.windows.has(x.id) || !/wird in EasyEDA nicht fertig geladen/.test((err as Error).message)) throw err
+        this.windows.delete(x.id); this.s.step?.('EasyEDA lädt das Fenster nicht fertig und arbeitet unsichtbar weiter')
+        await e.call('session.close', { session: x.id, destroy: true }); return run(e, (await e.session(m.path, true)).id, m)
+      }
+    })
   }
 
   /** Dem Nutzer eine Stelle in EasyEDA zeigen: ein Teil oder einen Punkt */
