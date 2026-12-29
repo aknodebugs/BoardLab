@@ -689,7 +689,7 @@ Schneller geht es mit **Strg+K** und dem Wort `offline`.
 - Updates bei GitHub
 - Ollama und Modelle für die lokale KI
 
-Was schon geladen ist, bleibt nutzbar, Preise und Bestand mit ihrem Datum. Was fehlt, steht als nicht geprüft oder ohne Preis da. Der Schalter gilt auch für Claude, Antigravity und andere Programme, die mit BoardLab arbeiten. Sie können ihn nicht selbst umlegen.
+Was schon geladen ist, bleibt nutzbar, Preise und Bestand mit ihrem Datum. Was fehlt, steht als nicht geprüft oder ohne Preis da. Der Schalter gilt auch für Claude, Antigravity und andere Programme, die mit BoardLab arbeiten. Sie können ihn nicht selbst umlegen. Ist dort noch ein älteres BoardLab eingetragen, steht ein Hinweis am Schalter: unter **KI verbinden (MCP)** den Eintrag erneuern.
 
 > ⚠️ **Achtung:** Nicht erfasst sind andere Programme: Der Assistent mit Claude, die verbundenen KI-Programme, EasyEDA und dein Browser nutzen das Internet weiter. Soll auch der Assistent offline arbeiten, oben auf **Lokal** umschalten.
 
