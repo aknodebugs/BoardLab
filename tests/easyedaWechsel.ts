@@ -1,9 +1,9 @@
 // Wechsel zwischen EasyEDA Pro und BoardLab ohne EasyEDA: Umrechnung, Übertragung, Vergleich zweier Runden und die Werkzeuge gegen einen
 // nachgestellten EasyEDA-Server (gleiche Leitung und Antwortform wie easyeda-pro.exe --mcp stdio).  Start: npx tsx tests/easyedaWechsel.ts
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { unzipSync } from 'fflate'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, keepOwn, looseTerminals, movedParts, otherChanges, pointKey, polyFor, sameBoard, sameLayout, toEasy, type EasyPart, type Point } from '../src/core/easyeda/wechsel'
 import { importBoard } from '../src/core/importBoard'
 import { moveFootprint, rotateFootprint } from '../src/core/edit/edit'
@@ -94,6 +94,8 @@ async function main() {
     ok(er[0].level === 'error' && /GND und 3V3/.test(er[0].text) && er.length === 2 && /U1\.1, U1\.2/.test(er[1].text), 'zwei Netznamen an einer Leitung sind ein Fehler; offene Pins stehen zusammen')
     const dr = drcPoints([{ type: 'SMD Pad to Track', rule: 'Clearance Error', a: 'Track (VBUS): e292', b: 'SMD Pad (GND): e6e36', is: '0.072mm', min: '>= 0.152mm', layer: 'Top Layer', x: 100, y: -50 }])[0]
     ok(dr.text === 'Leiterbahn (VBUS) ↔ Pad (GND): 0,072mm, verlangt >= 0,152mm' && near(dr.at!.x, 25.4) && near(dr.at!.y, 12.7), 'Fundstelle von EasyEDA in mm und auf Deutsch')
+    const top = (rule: string, min: string) => drcPoints([{ type: 'Track to Track', rule, a: '', b: '', is: '5mm', min, layer: '', x: 0, y: 0 }])[0].level
+    ok(top('Differential Pair Error', '<=0.254mm') === 'warn' && top('Hole Size Error', '<=6.3mm') === 'error' && top('Differential Pair Error', '>= 0.1mm') === 'error', 'nur der Längenunterschied im Paar ist eine Warnung, andere Höchstwerte bleiben Fehler')
 
     console.log('Antennenfeld')
     const S = 1.5, rf = { ref: 'U1', value: 'ESP32-C3-MINI-1-N4', lib: 'EasyEDA:WIRELM-SMD_ESP32-C3-MINI-1', at: { x: 20, y: 15 }, rot: 0, side: 'top', props: {}, dnp: false, texts: [], models: [], localGraphics: [], graphics: [{ layer: 'F.SilkS', w: 0.1, shape: { t: 'poly', pts: [{ x: 14, y: 5 }, { x: 26, y: 5 }, { x: 26, y: 22 }, { x: 14, y: 22 }] } }],
@@ -283,6 +285,15 @@ rl.on('close', () => process.exit(0))`)
         set({ code: code({ [ROUTEK]: { job: 'j9', state: 'läuft', progress: 5 } }) }); old(300_000); let go = await fresh(), from = calls().length; const r = await go('easyeda_board', { route: {} }), st9 = calls().slice(from).filter(c => c.k === ROUTEK) as never as { args: { stop?: boolean; start?: { fast?: boolean; drop: string[][] } } }[]
         ok(/schnelle Stufe/.test(r.unfinished) && st9.some(c => c.args.stop) && st9.some(c => c.args.start?.fast && c.args.start.drop.join() === 'A,B'), 'dauert die gründliche Stufe zu lange, geht es mit der schnellen weiter')
         old(1_300_000, { fast: true, pairs: [] }); go = await fresh(); from = calls().length; const x = await go('easyeda_board', { route: {} }); ok(x.routing === 'fertig' && /Nach 20 Minuten abgebrochen/.test(x.stopped) && Number(x.open) > 0 && !(calls().slice(from) as never as { args?: { start?: object } }[]).some(c => c.args?.start), 'nach zwanzig Minuten ist Schluss, offene Netze stehen da')
+      }
+      {
+        // Projekt A geprüft und als .boardlab gespeichert, dann B geöffnet: Nichts von A darf nach B wandern, und A bleibt so lange gesperrt
+        const s3 = new Session(), t3 = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(t3), s3); set({ code: { ...code({}), [CHECKK]: { erc: [], drc: [], drcTotal: 0, notes: [] } } })
+        const other = join(tmp, 'B'), pathB = join(other, 'B.eprj3'); cpSync(dirname(path), other, { recursive: true }); renameSync(join(other, basename(path)), pathB)
+        await t3.get('easyeda_project')!({ action: 'open', path } as never); await t3.get('easyeda_check')!({} as never)
+        s3.board = { ...s3.board!, netVolts: { A: { min: 1, nom: 1, max: 1, source: 'nutzer' } } }; s3.file = join(tmp, 'a.boardlab')
+        await t3.get('easyeda_project')!({ action: 'open', path: pathB } as never); const still = s3.easyLock!('route_all'); await t3.get('easyeda_check')!({} as never)
+        ok(!!still && s3.board!.netVolts === undefined && /B\.eprj3$/.test(s3.file), 'Projektwechsel: Angaben von A bleiben bei A')
       }
       {
         // Feinschliff: gesperrtes Kupfer hält das Verlegen nicht auf; ein begonnener geht nach einem Neustart weiter, ohne den Autorouter zu fragen

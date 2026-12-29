@@ -7,10 +7,10 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSy
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { allChanges, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, carryOver, keepBuild, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
+import { allChanges, arcsFor, compareRounds, copperFor, drcPoints, ercPoints, fromEasy, carryOver, keepBuild, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
 import { pruneLoose } from '../core/edit/route/tidy'
 import { pairKind } from '../core/edit/pairKinds'
-import { badNets, closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
+import { badNets, checkWish, closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
 import { askStock, OFF_NOTE, stockOff, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
@@ -37,7 +37,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100, wait = (ms: number) => new 
 const same = (a: string, b: string) => !!a && !!b && normalize(a).toLowerCase() === normalize(b).toLowerCase()
 
 interface PastRound { n: number; at: number; errors: number; warnings: number; score: number | null; /** Sekunden seit der Runde davor */ took?: number; /** Modell, wenn die KI es nennt */ model?: string }
-interface Memo { path: string; board?: string; /** Name der einzigen Platine, solange es nur eine gab: Kommt eine zweite dazu, ist klar, wem dieser Stand gehört */ sole?: string; round: Round | null; state: string; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][]; /** laufender Auftrag des Autorouters und was danach noch zu tun ist */ job?: { id: string; planes: string[]; pairs: string[][]; round: number; /** Paare, die als einzelne Bahnen verlegt sind */ single?: string[]; widths?: Record<string, number>; at: number; /** schnelle Stufe zuerst, danach nur die fehlerhaften Netze gründlich */ fast?: true; /** vorhandene Bahnen sollten bleiben */ keep?: true; /** Netze, die vor dem Verlegen schon Leiterbahnen hatten: Bei keep nimmt die Nacharbeit sie nicht zurück */ held?: string[]; /** Verlegt ist, der Feinschliff läuft: nächster Schritt */ after?: number; tight?: string[]; /** Netze mit gesperrtem Kupfer, die der Feinschliff ausgelassen hat */ locked?: string[]; /** Zeit abgelaufen: Was offen ist, bleibt offen */ late?: true }; /** Verlauf der Runden */ past?: PastRound[]; /** Beginn der laufenden Runde */ began?: number }
+interface Memo { path: string; board?: string; /** Name der einzigen Platine, solange es nur eine gab: Kommt eine zweite dazu, ist klar, wem dieser Stand gehört */ sole?: string; round: Round | null; state: string; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][]; /** laufender Auftrag des Autorouters und was danach noch zu tun ist */ job?: { id: string; planes: string[]; pairs: string[][]; round: number; /** Paare, die als einzelne Bahnen verlegt sind */ single?: string[]; /** Paare des Nutzers, die nicht aufgelöst wurden */ mine?: string[]; /** Sicherung von vor dem Verlegen */ backup?: string; widths?: Record<string, number>; at: number; /** schnelle Stufe zuerst, danach nur die fehlerhaften Netze gründlich */ fast?: true; /** vorhandene Bahnen sollten bleiben */ keep?: true; /** Netze, die vor dem Verlegen schon Leiterbahnen hatten: Bei keep nimmt die Nacharbeit sie nicht zurück */ held?: string[]; /** Verlegt ist, der Feinschliff läuft: nächster Schritt */ after?: number; tight?: string[]; /** Netze mit gesperrtem Kupfer, die der Feinschliff ausgelassen hat */ locked?: string[]; /** Zeit abgelaufen: Was offen ist, bleibt offen */ late?: true }; /** Verlauf der Runden */ past?: PastRound[]; /** Beginn der laufenden Runde */ began?: number }
 const standFile = (board: string) => `stand-${createHash('sha1').update(board).digest('hex').slice(0, 8)}.json`
 /** So viele Sicherungen bleiben, zusammen höchstens so groß; die jüngste immer */
 const KEEP = 12, KEEP_MAX = 1e9
@@ -90,7 +90,7 @@ class Wechsel {
   constructor(private readonly s: Session) {}
 
   /** Platine, deren Stand gerade im BoardLab-Projekt steht: Ein EasyEDA-Projekt kann zwei enthalten */
-  private loaded: { docs: number; board?: string } | null = null
+  private loaded: { docs: number; path: string; board?: string } | null = null
 
   /** Runden und gesetzte Texte gehören zu einer Platine, nicht zum Projekt. stand.json merkt sich, welche zuletzt dran war */
   private memo(path: string, board?: string): Memo {
@@ -100,11 +100,11 @@ class Wechsel {
   /** Nur wenn der Nutzer es ausdrücklich will, ändert BoardLab hier selbst (easyeda_project open mit boardlab_edits) */
   private free = false
   /** Das offene Projekt ist diese EasyEDA-Platine, auch wenn der Stand inzwischen als .boardlab gespeichert ist */
-  private own(path: string): boolean { return !!this.s.board && (same(this.s.file, path) || !!this.loaded && this.loaded.docs === this.s.docs) }
+  private own(path: string): boolean { return !!this.s.board && (same(this.s.file, path) || !!this.loaded && this.loaded.docs === this.s.docs && same(this.loaded.path, path)) }
   /** Gehört das offene Projekt zu EasyEDA, ändert BoardLab es nicht: Sonst laufen zwei Stände auseinander */
   lock(tool: string): string | undefined {
-    if (this.free || !EASY_LOCKED.has(tool) || !this.s.board || !(this.link ? this.own(this.link.path) : /\.eprj3$/i.test(this.s.file))) return undefined
-    return `${tool} ändert hier nichts: Diese Platine gehört zu EasyEDA und wird dort geändert, BoardLab prüft sie nur. ${/^schematic_|^place_block$|^set_part|^renumber|^datasheet/.test(tool) ? 'Teile und Netze: easyeda_schematic.' : 'Teile setzen, verlegen, einzelne Bahnen und Vias, Umriss, Löcher, Texte und Flächen: easyeda_board.'} Danach easyeda_check. Will der Nutzer ausdrücklich, dass BoardLab es selbst macht: easyeda_project mit action "open", path und boardlab_edits true.`
+    if (this.free || !EASY_LOCKED.has(tool) || !this.s.board || !(this.loaded?.docs === this.s.docs || /\.eprj3$/i.test(this.s.file))) return undefined
+    return `${tool} ändert hier nichts: Diese Platine gehört zu EasyEDA und wird dort geändert, BoardLab prüft sie nur. ${/^schematic_|^place_block$|^set_part|^renumber/.test(tool) ? 'Teile und Netze: easyeda_schematic.' : /^add_test_point$|^add_fiducials$|^tidy_silk$/.test(tool) ? 'Prüfpunkte, Passermarken und Beschriftung legt der Nutzer in EasyEDA selbst an, Texte gehen mit easyeda_board.' : 'Teile setzen, verlegen, einzelne Bahnen und Vias, Umriss, Löcher, Texte und Flächen: easyeda_board.'} Danach easyeda_check. Will der Nutzer ausdrücklich, dass BoardLab es selbst macht: easyeda_project mit action "open", path und boardlab_edits true.`
   }
   private setLink(path: string, board?: string): Memo {
     if (this.link && same(this.link.path, path) && (!board || board === this.link.board)) return this.link
@@ -213,13 +213,14 @@ class Wechsel {
     if (single) return this.copper(a)
     // Nur verlegen: ohne den Umweg über das Einrichten
     if (a.route && !rest.length) return this.route(a.route)
-    if (a.route) { const { route, ...first } = a, t0 = Date.now(), r = await this.board(first) as { overlapping?: string[]; next?: string }; if (r.overlapping) return { ...r, not_routed: 'Teile überdecken sich, darum ist nichts verlegt.' }; const { next: _, ...done } = r; return { ...done, ...await this.route(route, Date.now() - t0) } }
+    if (a.route) { const { route, ...first } = a, t0 = Date.now(), r = await this.board(first) as { overlapping?: string[]; next?: string }; if (r.overlapping) return { ...r, not_routed: 'Teile überdecken sich, darum ist nichts verlegt.' }; const { next: _, ...done } = r; return { ...done, ...await this.route(route, Date.now() - t0, (r as { backup?: string }).backup) } }
     const free = a.outline?.points; if (a.outline && !free && !(a.outline.width && a.outline.height)) throw new Error('outline braucht width und height oder points.')
     if (free && Math.abs(polyArea(free.map(([x, y]) => ({ x, y })))) < 9) throw new Error('outline.points ergibt keine Fläche.')
     return this.at(async (e, id, m) => {
       // Sicherung vor allem anderen; der Editor speichert vorher, damit sie auch seinen Stand enthält
       await e.invoke(id, STATE, { board: m.board, save: true }); await settled(m.path); const saved = backup(m.path)
       const undone = (x: unknown): never => { throw new Error(`${(x as Error).message}${saved ? ` Die Sicherung von vorher: ${saved}` : ''}`) }
+      if (a.pours?.length && !a.sync) { const nets = loadBoardFile(m.path, m.board).nets, no = a.pours.find(p => nets.indexOf(p.net) < 1); if (no) throw new Error(`Das Netz „${no.net}" gibt es auf der Platine nicht. Nichts geändert.`) }
       // Lagen zuerst: Ihre Kennungen braucht die Kupferfläche
       if (a.layers) await e.invoke(id, LAYERS, { board: m.board, n: a.layers }).catch(undone)
       const before = a.pours?.length || a.keepouts?.some(k => k.layer) ? await e.invoke<BoardState & { edge: number[] | null }>(id, STATE, { board: m.board }) : null
@@ -233,7 +234,7 @@ class Wechsel {
         ...(a.holes ? { holes: a.holes.map(h => [mil(h.x), -mil(h.y), mil(h.diameter)]) } : {}),
         ...(a.keepouts ? { keepouts: a.keepouts.map(k => ({ box: [mil(k.x), -mil(k.y + k.height), mil(k.x + k.width), -mil(k.y)], layer: k.layer ? layer(k.layer) : 12, rules: [...(k.parts ? [2] : []), 5, 6, 7, ...(k.layer ? [] : [8])] })) } : {}),
         place: a.place?.map(p => ({ ref: p.ref, ...toEasy(p), ...(p.rotation === undefined ? {} : { rot: ((p.rotation % 360) + 360) % 360 }), ...(p.side ? { layer: p.side === 'bottom' ? 2 : 1 } : {}) })),
-        ...(a.pours?.length ? { pours: a.pours.map(p => ({ net: p.net, layer: layer(p.layer), poly: [box![0], box![1], 'L', box![2], box![1], box![2], box![3], box![0], box![3], box![0], box![1]] })) } : {})
+        ...(a.pours?.length ? { pours: a.pours.filter((p, i, l) => l.findIndex(q => q.net === p.net && q.layer === p.layer) === i).map(p => ({ net: p.net, layer: layer(p.layer), poly: [box![0], box![1], 'L', box![2], box![1], box![2], box![3], box![0], box![3], box![0], box![1]] })) } : {})
       }
       const r = await e.invoke<BoardState & { place?: { moved: number; missing: string[]; locked: string[] }; cleared?: number; kept?: Kept }>(id, BOARD, args, 170_000).catch(undone)
       if (a.texts) { m.texts = args.texts!.map(t => [t[0], t[4] ? 4 : 3, t[1], t[2]] as [string, number, number, number]); this.remember() }
@@ -248,10 +249,10 @@ class Wechsel {
   }
 
   /** Ändert Kupfer in EasyEDA so, dass aus dem Stand a der Stand b wird */
-  private async draw(e: Easy, id: string, m: Memo, inner: number[], a: Board, b: Board, skip = false): Promise<{ tracks: number; vias: number; locked?: string[] } | null> {
-    const c = copperChange(a, b), cut = copperFor({ ...a, ...c.cut }, inner), add = copperFor({ ...b, ...c.add }, inner)
-    if (!cut.lines.length && !cut.vias.length && !add.lines.length && !add.vias.length) return null
-    return e.invoke(id, DRAW, { board: m.board, cut: { lines: cut.lines, vias: cut.vias }, lines: add.lines, vias: add.vias, ...(skip ? { skip } : {}) }, 170_000)
+  private async draw(e: Easy, id: string, m: Memo, inner: number[], a: Board, b: Board, skip = false): Promise<{ tracks: number; vias: number; locked?: string[]; missing?: string[] } | null> {
+    const c = copperChange(a, b), arcs = arcsFor({ ...a, ...c.cut }, inner), cut = copperFor({ ...a, vias: c.cut.vias, tracks: c.cut.tracks.filter(t => !t.m) }, inner), add = copperFor({ ...b, ...c.add }, inner)
+    if (!cut.lines.length && !arcs.length && !cut.vias.length && !add.lines.length && !add.vias.length) return null
+    return e.invoke(id, DRAW, { board: m.board, cut: { lines: cut.lines, vias: cut.vias, ...(arcs.length ? { arcs } : {}) }, lines: add.lines, vias: add.vias, ...(skip ? { skip } : {}) }, 170_000)
   }
   private async copper(a: CopperEdit) {
     return this.at(async (e, id, m) => {
@@ -262,16 +263,17 @@ class Wechsel {
     })
   }
   /** Verlegen in EasyEDA: Pads der Flächennetze an die Fläche, Autorouter für den Rest, danach Reste und Breiten. Rechnet er länger, geht es mit demselben Aufruf weiter */
-  private async route(a: RouteWish, spent = 0) {
+  private async route(a: RouteWish, spent = 0, before?: string) {
     return this.at(async (e, id, m) => {
       const t0 = Date.now() - spent, args = { board: m.board }, lost = () => { m.job = undefined; this.remember() }
       const read = async () => { await settled(m.path); return loadBoardFile(m.path, m.board) }
       const st = await e.invoke<BoardState>(id, STATE, { ...args, save: !m.job }), quiet = planeLayer(loadBoardFile(m.path, m.board))
-      type Run = { job: string; state: string; progress?: number; error?: string }
+      type Run = { job: string; state: string; progress?: number; error?: string; mine?: string[] }
       const left = () => Math.max(1000, BUDGET - (Date.now() - t0)), begin = async (ignore: string[], pairs: string[][], drop: string[][], fast = false): Promise<Run> => e.invoke(id, ROUTE, { ...args, start: { ignore, pairs, drop, ...(fast ? { fast, ...(quiet && st.inner[quiet.index] ? { plane: { layer: st.inner[quiet.index], net: quiet.net } } : {}) } : {}) }, wait: Math.min(PEEK, left()) }, 120_000)
       // In Stücken warten, damit die Leiste im BoardLab-Fenster den Fortschritt zeigt. Antwortet EasyEDA schneller als bestellt, nicht im Kreis fragen
       const follow = async () => { for (;;) { if (r.state !== 'läuft') return; this.s.step?.(`EasyEDA verlegt, ${Math.round(r.progress ?? 0)} %`); if (left() < 2000) return; const t = Date.now(), wait = Math.min(PEEK, left()); r = await e.invoke(id, ROUTE, { ...args, job: r.job, wait }, 120_000); if (r.state === 'läuft' && Date.now() - t < wait / 2) return } }
-      let saved: string | undefined, r: Run
+      let saved = m.job?.backup ?? before, r: Run
+      const late = m.job && (a.pairs?.length || a.keep !== undefined && a.keep !== !!m.job.keep || a.widths && JSON.stringify(a.widths) !== JSON.stringify(m.job.widths)) ? { ignored: 'Der Autorouter lief schon: Neue Angaben (widths, pairs, keep) gelten erst beim nächsten Verlegen.' } : {}
       if (m.job?.after !== undefined) {
         if (a.stop) { lost(); return { routing: 'fertig', note: 'Verlegt ist alles, der Feinschliff ist abgebrochen.', next: 'easyeda_check prüft den Stand.' } }
         r = { job: m.job.id, state: 'completed' }
@@ -279,9 +281,7 @@ class Wechsel {
         r = await e.invoke(id, ROUTE, { ...args, job: m.job.id, stop: a.stop, wait: Math.min(PEEK, left()) }, 120_000)
         if (a.stop) { lost(); return { routing: 'abgebrochen', note: 'Was der Autorouter bis dahin gerechnet hatte, verwirft EasyEDA. Schon gesetzte Vias stehen noch.', next: 'easyeda_board mit route verlegt neu.' } }
       } else {
-        await settled(m.path); saved = backup(m.path)
-        const known = loadBoardFile(m.path, m.board).nets
-        for (const n of [...Object.keys(a.widths ?? {}), ...(a.pairs ?? []).flat()]) if (!known.includes(n)) throw new Error(`Das Netz „${n}" gibt es auf der Platine nicht. Nichts geändert.`)
+        await settled(m.path); checkWish(loadBoardFile(m.path, m.board).nets, a); saved ??= backup(m.path)
         if (!a.keep) await e.invoke(id, BOARD, { ...args, clear: true }, 170_000)
         const b = await read(), planes = planeNets(b), at = Date.now()
         if (planes.length) await this.draw(e, id, m, st.inner, b, joinPlanes(b, this.s.routing(b)))
@@ -289,11 +289,11 @@ class Wechsel {
         const pairs = [...(a.pairs ?? [])]
         for (const p of [...rulesOf(b).diffPairs ?? [], ...suggestPairs(b), ...guessPairs(b).map(g => g.pair)]) if (b.nets.includes(p.p) && b.nets.includes(p.n) && !pairs.some(q => q.includes(p.p) || q.includes(p.n)) && !BUS_PAIR.test(p.kind ?? pairKind(p.p)?.id ?? '')) pairs.push([p.p, p.n])
         // Paare zuerst, solange der Weg frei ist: Zusammen mit allem anderen blieben sie oft offen
-        const fast = runDrc(planes.length ? await read() : b).airwires.length >= BIG, first = pairs.length ? b.nets.filter(n => n && !pairs.some(p => p.includes(n))) : planes, more = { ...(a.widths ? { widths: a.widths } : {}), ...(a.keep ? { keep: true as const, held: [...new Set(b.tracks.map(t => b.nets[t.net]))].filter(Boolean) } : {}), at }
+        const fast = runDrc(planes.length ? await read() : b).airwires.length >= BIG, first = pairs.length ? b.nets.filter(n => n && !pairs.some(p => p.includes(n))) : planes, more = { ...(a.widths ? { widths: a.widths } : {}), ...(a.keep ? { keep: true as const, held: [...new Set(b.tracks.map(t => b.nets[t.net]))].filter(Boolean) } : {}), ...(saved ? { backup: saved } : {}), at }
         r = await (fast ? begin(planes, [], [], true) : begin(first, pairs, []))
-        m.job = fast ? { id: r.job, planes, pairs: [], round: 1, fast, ...(pairs.length ? { single: pairs.map(p => p.join('/')) } : {}), ...more } : { id: r.job, planes, pairs, round: pairs.length ? 0 : 1, ...more }; this.remember()
+        m.job = fast ? { id: r.job, planes, pairs: [], round: 1, fast, ...(pairs.length ? { single: pairs.map(p => p.join('/')) } : {}), ...more } : { id: r.job, planes, pairs, round: pairs.length ? 0 : 1, ...more }; if (r.mine?.length) m.job.mine = r.mine; this.remember()
       }
-      const waiting = () => ({ unfinished: `Der Autorouter von EasyEDA rechnet noch (${m.job!.fast && m.job!.round === 1 ? 'schnelle Stufe, ' : m.job!.round > 1 ? `Nacharbeit ${m.job!.round - 1}, ` : m.job!.round ? '' : 'zuerst die Paare, '}${Math.round(r.progress ?? 0)} %, seit ${Math.round((Date.now() - m.job!.at) / 1000)} s). Kein Fehler.`, ...(saved ? { backup: saved } : {}), next: 'easyeda_board nur mit route: {} noch einmal aufrufen; BoardLab wartet weiter.' + (Date.now() - m.job!.at > 600_000 ? ' Das dauert bei dicht belegten Platinen sehr lange. Dem Nutzer sagen und ihn wählen lassen: weiter warten, mit route: {"stop": true} abbrechen und mehr Platz oder Lagen geben, oder BoardLab verlegen lassen (easyeda_project mit boardlab_edits).' : '') })
+      const waiting = () => ({ unfinished: `Der Autorouter von EasyEDA rechnet noch (${m.job!.fast && m.job!.round === 1 ? 'schnelle Stufe, ' : m.job!.round > 1 ? `Nacharbeit ${m.job!.round - 1}, ` : m.job!.round ? '' : 'zuerst die Paare, '}${Math.round(r.progress ?? 0)} %, seit ${Math.round((Date.now() - m.job!.at) / 1000)} s). Kein Fehler.`, ...late, ...(saved ? { backup: saved } : {}), next: 'easyeda_board nur mit route: {} noch einmal aufrufen; BoardLab wartet weiter.' + (Date.now() - m.job!.at > 600_000 ? ' Das dauert bei dicht belegten Platinen sehr lange. Dem Nutzer sagen und ihn wählen lassen: weiter warten, mit route: {"stop": true} abbrechen und mehr Platz oder Lagen geben, oder BoardLab verlegen lassen (easyeda_project mit boardlab_edits).' : '') })
       const stopped = () => { lost(); return new Error(`Der Autorouter von EasyEDA ist nicht fertig geworden (${r.error ?? r.state}).${saved ? ` Die Sicherung von vorher: ${saved}` : ''}`) }
       await follow()
       const age = () => Date.now() - m.job!.at, cancel = () => e.invoke(id, ROUTE, { ...args, job: m.job!.id, stop: true }, 60_000)
@@ -309,12 +309,13 @@ class Wechsel {
       // Gesperrtes Kupfer bleibt liegen: Netze damit lässt der Schritt aus; geht er nur im Ganzen (whole), entfällt er
       const step = async (next: Board, whole = false): Promise<void> => {
         let x = await this.draw(e, id, m, st.inner, b, next, true)
-        if (x?.locked) {
-          m.job!.locked = [...new Set([...m.job!.locked ?? [], ...x.locked])]; this.remember(); if (whole) return
-          const no = new Set(x.locked.map(n => b.nets.indexOf(n))), mix = <T extends { net: number }>(l: T[], was: T[]) => [...l.filter(t => !no.has(t.net)), ...was.filter(t => no.has(t.net))]
+        const out = [...x?.locked ?? [], ...x?.missing ?? []]
+        if (out.length) {
+          m.job!.locked = [...new Set([...m.job!.locked ?? [], ...x!.locked ?? []])]; this.remember(); if (whole) return
+          const no = new Set(out.map(n => b.nets.indexOf(n))), mix = <T extends { net: number }>(l: T[], was: T[]) => [...l.filter(t => !no.has(t.net)), ...was.filter(t => no.has(t.net))]
           x = await this.draw(e, id, m, st.inner, b, { ...next, tracks: mix(next.tracks, b.tracks), vias: mix(next.vias, b.vias) }, true)
         }
-        if (x && !x.locked) b = await read()
+        if (x && !x.locked && !x.missing) b = await read()
       }
       // Nacharbeit: Was offen blieb oder zu dicht liegt, für sich neu verlegen; ein Paar, das nicht ging, als einzelne Bahnen
       const wrong = () => [...new Set([...badNets(b), ...(m.job!.fast ? skewNets(b) : [])])].filter(n => !m.job!.held?.includes(n))
@@ -324,27 +325,27 @@ class Wechsel {
         // Nach den Paaren ist alles andere noch offen: nur Paare zurücknehmen, die nicht gingen
         const nets = j.round ? own(bad) : own(bad.filter(n => j.pairs.some(p => p.includes(n)))), away = nets.filter(n => !j.held?.includes(n))
         if (away.length) await e.invoke(id, BOARD, { ...args, clear: away }, 170_000)
-        r = await begin(j.planes, [], drop); m.job = { ...j, id: r.job, round: j.round + 1, pairs: j.pairs.filter(p => !drop.includes(p)), single: [...(j.single ?? []), ...drop.map(p => p.join('/'))] }; this.remember()
+        r = await begin(j.planes, [], drop); m.job = { ...j, id: r.job, round: j.round + 1, pairs: j.pairs.filter(p => !drop.includes(p)), single: [...(j.single ?? []), ...drop.map(p => p.join('/')).filter(p => !r.mine?.some(x => x.startsWith(p + ' ')))], mine: [...new Set([...j.mine ?? [], ...r.mine ?? []])] }; this.remember()
         await follow()
         if (r.state === 'läuft') return waiting()
         if (r.state !== 'completed') throw stopped()
         b = await read()
       }
       // Feinschliff in Schritten: Auf großen Platinen dauert er länger als ein Aufruf warten darf, dann geht es mit dem nächsten Schritt weiter
-      const job: NonNullable<Memo['job']> = m.job!, flat = new Set([...job.planes, ...job.held ?? []].map(n => b.nets.indexOf(n))), gaps = () => job.planes.length ? runDrc(b).airwires : []
+      const job: NonNullable<Memo['job']> = m.job!, flat = new Set([...job.planes, ...job.held ?? []].map(n => b.nets.indexOf(n))), held = new Set((job.held ?? []).map(n => b.nets.indexOf(n))), gaps = () => job.planes.length ? runDrc(b).airwires : []
       const finish: (() => Promise<void> | undefined)[] = [
         () => step(pruneLoose(b, new Set(b.nets.map((_, i) => i).filter(i => i > 0 && !flat.has(i))))),
         () => gaps().length ? step(joinPlanes(b, this.s.routing(b))) : undefined, () => { const l = gaps(); return l.length ? step(padVias(b, l)) : undefined }, () => { const l = gaps(); return l.length ? step(closeGaps(b, l)) : undefined },
-        () => step(dropSnaps(b)), () => { if (!job.widths) return; const w = widenTracks(b, job.widths); job.tight = w.tight; return step(w.board) }, () => step(easeCopper(b))
+        () => step(dropSnaps(b, held)), () => { if (!job.widths) return; const w = widenTracks(b, job.widths); job.tight = w.tight; return step(w.board) }, () => step(easeCopper(b, held))
       ]
       for (let i = job.after ?? 0, first = job.after; i < finish.length; i++) {
-        if (i !== first && left() < (b.tracks.length > 400 ? 15_000 : 3000)) return { unfinished: `Verlegt ist alles, der Feinschliff läuft noch (Schritt ${i + 1} von ${finish.length}).`, next: 'easyeda_board nur mit route: {} noch einmal aufrufen.' }
+        if (i !== first && left() < (b.tracks.length > 400 ? 15_000 : 3000)) return { unfinished: `Verlegt ist alles, der Feinschliff läuft noch (Schritt ${i + 1} von ${finish.length}).`, ...late, next: 'easyeda_board nur mit route: {} noch einmal aufrufen.' }
         this.s.step?.(`EasyEDA verlegt, Feinschliff ${i + 1} von ${finish.length}`); job.after = i + 1; this.remember(); await finish[i]()
       }
       lost(); const tight = job.tight ?? []
       const d = runDrc(b), open = [...new Set(d.airwires.map(x => b.nets[x.net]))]
       return {
-        routing: 'fertig', seconds: Math.round((Date.now() - job.at) / 1000), tracks: b.tracks.length, vias: b.vias.length, open: d.airwires.length, ...(open.length ? { open_nets: open.slice(0, 20) } : {}), ...(job.late ? { stopped: `Nach ${Math.round(LATE / 60_000)} Minuten abgebrochen. Die offenen Netze hat der Autorouter von EasyEDA nicht geschafft.` } : {}), ...(tight.length ? { narrower_in_places: tight } : {}), ...(job.single?.length ? { not_as_pair: job.single } : {}), ...(job.locked?.length ? { locked_copper: `Gesperrte Leiterbahnen blieben, wie sie sind. Nicht nachgebessert: ${job.locked.join(', ')}` } : {}), ...(saved ? { backup: saved } : {}),
+        routing: 'fertig', seconds: Math.round((Date.now() - job.at) / 1000), tracks: b.tracks.length, vias: b.vias.length, open: d.airwires.length, ...(open.length ? { open_nets: open.slice(0, 20) } : {}), ...(job.late ? { stopped: `Nach ${Math.round(LATE / 60_000)} Minuten abgebrochen. Die offenen Netze hat der Autorouter von EasyEDA nicht geschafft.` } : {}), ...(tight.length ? { narrower_in_places: tight } : {}), ...(job.single?.length ? { not_as_pair: job.single } : {}), ...(job.mine?.length ? { your_pairs: `Diese Paare hat der Nutzer in EasyEDA angelegt, sie bleiben bestehen: ${job.mine.join(', ')}. Ist eines noch offen, dort Platz schaffen oder das Paar in EasyEDA auflösen.` } : {}), ...late, ...(job.locked?.length ? { locked_copper: `Gesperrte Leiterbahnen blieben, wie sie sind. Nicht nachgebessert: ${job.locked.join(', ')}` } : {}), ...(saved ? { backup: saved } : {}),
         next: open.length ? 'Offene Netze: Teile im Weg versetzen (place) und mit route neu verlegen, oder die Stelle mit tracks und vias selbst schließen.' : 'easyeda_check prüft den Stand.'
       }
     })
@@ -356,7 +357,7 @@ class Wechsel {
     // Eigene Angaben (Lagenaufbau, Freigaben, Messwerte) gehören zu einer Platine: nicht auf die zweite im selben Projekt übertragen
     const here = file && (this.loaded?.docs === s.docs ? this.loaded.board === m.board : !m.board || sameBoard(s.board!, base))
     if (here) s.board = carryOver(s.board!, base, this.pulled?.base); else s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) })
-    this.loaded = { docs: s.docs, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base, shown: s.board!, state }; m.state = state
+    this.loaded = { docs: s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base, shown: s.board!, state }; m.state = state
     return s.board!
   }
   /** Was in EasyEDA zu ändern ist: die Layoutkritik mit ihren Aufrufen, übersetzt für easyeda_board */
@@ -448,7 +449,7 @@ class Wechsel {
       const r = await e.invoke<{ place: { moved: number; missing: string[]; locked: string[] }; removed: number; created: number; kept?: Kept; tracks: number; vias: number }>(id, PUSH, { board: m.board, parts: moved.parts, copper: !!cu, lines: cu?.lines ?? [], vias: cu?.vias ?? [], pours }, 170_000)
       const state = await settled(m.path), back = loadBoardFile(m.path, m.board), diff = sameLayout(b, back, what.includes('placement'), what.includes('copper'))
       const skipped = [...cu?.skipped ?? [], ...(cu ? trunks.map(q => `Leistungsfläche ${b.nets[q.net]} auf ${q.layer}: In EasyEDA liegt nur die Leiterbahn, bei hohem Strom dort breiter machen oder eine Fläche anlegen`) : []), ...(cu ? looseTerminals(b, p.shown) : [])]
-      this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}), ...keepBuild(b, back, p.base) }; this.loaded = { docs: this.s.docs, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; m.state = state; this.remember()
+      this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}), ...keepBuild(b, back, p.base) }; this.loaded = { docs: this.s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; m.state = state; this.remember()
       return {
         transferred: true, moved: r.place.moved, ...(cu ? { tracks: r.tracks, vias: r.vias } : {}), ...(pours.length ? { pours: pours.length } : {}), ...(r.place.locked.length ? { locked_in_easyeda: r.place.locked } : {}), ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}),
         ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(skipped.length ? { not_transferred: [...new Set(skipped)] } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}), ...(lost.length ? { discarded: lost.slice(0, 20) } : {}), ...(diff.length ? { differs: diff.slice(0, 10) } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(saved ? { backup: saved } : {}),
@@ -482,8 +483,8 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
     keepouts: z.array(z.object({ x: xy, y: xy, width: z.number().min(0.1).max(1000), height: z.number().min(0.1).max(1000), parts: z.boolean().optional().describe('auch Teile sperren'), layer: z.string().optional().describe('¦nur diese Lage, z. B. "F.Cu"') }).strict()).max(40).optional().describe('▸kupferfreie Rechtecke {x, y, width, height}, z. B. unter einer Antenne¦; ersetzt frühere aus BoardLab'),
     holes: z.array(z.object({ x: xy, y: xy, diameter: z.number().min(0.5).max(10) }).strict()).max(40).optional().describe('▸Befestigungslöcher ohne Kupfer {x, y, diameter}¦; ersetzt frühere aus BoardLab'),
     texts: z.array(z.object({ text: z.string().min(1).max(60), x: xy, y: xy, height: z.number().min(0.7).max(20).optional(), rotation: z.number().min(-360).max(360).optional(), side: z.enum(['top', 'bottom']).optional() }).strict()).max(80).optional().describe('▸Bestückungsdruck {text, x, y, height, rotation, side}, z. B. „CANH" neben der Klemme¦; Lage = Mitte, height Standard 1 mm; ersetzt frühere aus BoardLab'),
-    pours: z.array(z.object({ net: z.string(), layer: z.string() }).strict()).max(32).optional().describe('▸Flächen über die ganze Platine {net, layer}¦, z. B. {"net": "GND", "layer": "B.Cu"}'),
-    route: z.object({ widths: z.record(z.string(), z.number().min(0.05).max(20)).optional().describe('Netz → Breite in mm'), pairs: z.array(z.array(z.string()).length(2)).max(30).optional().describe('Paare, z. B. [["USB_DP", "USB_DN"]]¦; am Namen erkannte kommen von selbst dazu'), keep: z.boolean().optional().describe('vorhandene behalten'), stop: z.boolean().optional().describe('¦laufenden Autorouter abbrechen') }).strict().optional().describe('▸Autorouter von EasyEDA {widths, pairs, keep}¦, gründliche Stufe; Netze mit Fläche bekommen Vias. Steht unfinished in der Antwort: noch einmal nur mit route {}'),
+    pours: z.array(z.object({ net: z.string().min(1), layer: z.string() }).strict()).max(32).optional().describe('▸Flächen über die ganze Platine {net, layer}¦, z. B. {"net": "GND", "layer": "B.Cu"}'),
+    route: z.object({ widths: z.record(z.string(), z.number().min(0.05).max(20)).optional().describe('Netz → Breite in mm'), pairs: z.array(z.array(z.string().min(1)).length(2)).max(30).optional().describe('Paare, z. B. [["USB_DP", "USB_DN"]]¦; am Namen erkannte kommen von selbst dazu'), keep: z.boolean().optional().describe('vorhandene behalten'), stop: z.boolean().optional().describe('¦laufenden Autorouter abbrechen') }).strict().optional().describe('▸Autorouter von EasyEDA {widths, pairs, keep}¦, gründliche Stufe; Netze mit Fläche bekommen Vias. Steht unfinished in der Antwort: noch einmal nur mit route {}'),
     tracks: z.array(z.object({ net: z.string(), layer: z.string(), width: z.number().min(0.05).max(20).optional(), points: z.array(z.tuple([xy, xy])).min(2).max(200) }).strict()).max(100).optional().describe('▸einzelne Bahnen {net, layer, width, points: [[x, y], …]}¦, nur 0/45/90°, vorher geprüft'), vias: z.array(z.object({ net: z.string(), x: xy, y: xy }).strict()).max(300).optional().describe('▸{net, x, y}¦ in Standardgröße'),
     remove: z.array(z.object({ net: z.string(), layer: z.string().optional(), at: z.tuple([xy, xy]).optional(), area: z.object({ x: xy, y: xy, width: z.number().positive(), height: z.number().positive() }).strict().optional() }).strict()).max(100).optional().describe('▸Bahnen und Vias eines Netzes entfernen {net, layer, at, area}¦: alle, am Punkt at oder ganz im Rechteck area')
   }, a => w.board(a as Parameters<Wechsel['board']>[0]), 'files')

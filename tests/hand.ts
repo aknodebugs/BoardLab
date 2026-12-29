@@ -101,6 +101,7 @@ ok(r.error || (r.json.failed.length === 1 && /U7/.test(r.json.failed[0])), 'unbe
 console.log('Netzregeln, verlegen, neu verlegen')
 r = await call('set_net_rules', { rules: [{ nets: ['VCC'], current: 1 }, { nets: ['GND'], pour: ['bottom'] }] })
 ok(!r.error && s.need().pours?.length === 1, 'Strom und Fläche in einem Aufruf')
+{ const n = s.need().pours?.length; s.easyLock = t => t === 'add_pour' ? 'gesperrt' : undefined; const f = await call('set_net_rules', { rules: [{ nets: ['GND'], pour: ['top'] }] }), w = await call('set_net_rules', { rules: [{ nets: ['VCC'], width: 0.3 }], dry_run: true }); ok(f.error && /easyeda_board pours/.test(f.text) && s.need().pours?.length === n && !w.error, 'EasyEDA-Projekt: keine Fläche über die Netzregeln, Breite geht'); s.easyLock = undefined }
 r = await call('set_net_rules', { rules: [{ nets: ['GIBTSNICHT'], width: 1 }] }); ok(r.error && /Vorhanden:/.test(r.text), 'unbekanntes Netz: vorhandene genannt')
 r = await call('route_all'); ok(!r.error && r.json.open_after === 0, 'alles verbunden')
 const others = () => JSON.stringify(s.need().tracks.filter(t => s.need().nets[t.net] !== 'DIS')); was = others()

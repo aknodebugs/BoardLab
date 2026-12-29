@@ -154,7 +154,7 @@ for (const [net, list] of Object.entries(out.left_parts.length ? {} : A.nets ?? 
     const stuck = has && shared(s, q, p.id); if (stuck) { out.problems.push(id + ': hängt mit anderen Pins an einer Leitung „' + stuck.net + '". In EasyEDA umhängen.'); continue; }
     // Der Netzname beginnt in der Mitte der Leitung und läuft nach rechts bzw. oben. Links und unten am Teil liefe er sonst auf die Pinnummer: dort die Leitung so lang, dass er davor endet
     // Der neue Platz muss feststehen, bevor die alte Leitung weg ist
-    const old = has ? wiresAt(s, q) : [], [dx, dy] = dir(q.rot), room = dx < 0 || dy < 0 ? Math.min(80, Math.ceil((10 * net.length + Math.max(0, 9 * q.num.length - 20) + 2) / 5) * 5) : 0, free = [Math.max(STUB, room), STUB, 15, 10, 30, 5].map(len => [q.x, q.y, q.x + dx * len, q.y + dy * len]).filter(z => !s.wires.some(w => !old.includes(w) && w.segs.some(t => cross(z, t))) && !s.parts.some(o => o.pins.some(t => t !== q && on(t.x, t.y, z))));
+    const old = has ? wiresAt(s, q) : [], [dx, dy] = dir(q.rot), room = dx < 0 || dy < 0 ? Math.min(80, Math.ceil((10 * net.length + Math.max(0, 9 * q.num.length - 20) + 2) / 5) * 5) : 0, most = Math.max(STUB, room), free = [...new Set([most, 60, 40, 30, STUB, 15, 10, 5])].filter(n => n <= most).map(len => [q.x, q.y, q.x + dx * len, q.y + dy * len]).filter(z => !s.wires.some(w => !old.includes(w) && w.segs.some(t => cross(z, t))) && !s.parts.some(o => o.pins.some(t => t !== q && on(t.x, t.y, z))));
     if (!free.length) { out.problems.push(id + ': kein freier Platz für die Leitung. Teil in EasyEDA verschieben.' + (has ? ' Der Pin hängt weiter an „' + has.net + '".' : '')); continue; }
     if (has) await cut(s, q, p.id);
     let w = null, z; for (z of free) { w = await eda.sch_PrimitiveWire.create(z, net); if (w) break; }
@@ -222,16 +222,19 @@ const s = await state(); return { ...r, tracks: s.tracks, vias: s.vias };`
 /** Einzelne Bahnen und Vias entfernen (cut) und zeichnen, sonst bleibt alles stehen. Gesperrtes wird nicht entfernt, sondern genannt. */
 export const DRAW = PCB + String.raw`
 const near = (a, b) => Math.abs(a - b) < 0.4, ends = t => [g(t, 'StartX') + ox, g(t, 'StartY') + oy, g(t, 'EndX') + ox, g(t, 'EndY') + oy];
-const all = await copper(eda.pcb_PrimitiveLine), holes = await eda.pcb_PrimitiveVia.getAll();
-const lines = all.filter(t => A.cut.lines.some(c => g(t, 'Net') === c[0] && g(t, 'Layer') === c[1] && (e => near(e[0], c[2]) && near(e[1], c[3]) && near(e[2], c[4]) && near(e[3], c[5]) || near(e[0], c[4]) && near(e[1], c[5]) && near(e[2], c[2]) && near(e[3], c[3]))(ends(t))));
-const vias = holes.filter(t => A.cut.vias.some(c => g(t, 'Net') === c[0] && near(g(t, 'X') + ox, c[1]) && near(g(t, 'Y') + oy, c[2])));
+// miss: Gesuchtes, das hier nicht liegt. Dann hat sich die Platine seit dem Lesen geändert, und Neues käme zum Alten dazu
+const miss = [], find = (all, want, hit) => { const out = new Set(); for (const c of want) { const l = all.filter(t => g(t, 'Net') === c[0] && hit(t, c)); if (!l.length) miss.push(c[0]); for (const t of l) out.add(t); } return [...out]; };
+const same = (t, c) => g(t, 'Layer') === c[1] && (e => near(e[0], c[2]) && near(e[1], c[3]) && near(e[2], c[4]) && near(e[3], c[5]) || near(e[0], c[4]) && near(e[1], c[5]) && near(e[2], c[2]) && near(e[3], c[3]))(ends(t));
+const lines = find(await copper(eda.pcb_PrimitiveLine), A.cut.lines, same), arcs = A.cut.arcs?.length ? find(await copper(eda.pcb_PrimitiveArc), A.cut.arcs, same) : [];
+const vias = find(await eda.pcb_PrimitiveVia.getAll(), A.cut.vias, (t, c) => near(g(t, 'X') + ox, c[1]) && near(g(t, 'Y') + oy, c[2]));
 // Erst nachsehen, dann anfassen: Gesperrtes bleibt, und zu einer gesperrten Bahn entsteht keine zweite daneben
-const held = [...lines, ...vias].filter(t => why(t));
-if (held.length && A.skip) return { locked: [...new Set(held.map(t => g(t, 'Net')))] };
+const held = [...lines, ...arcs, ...vias].filter(t => why(t));
+if ((held.length || miss.length) && A.skip) return { locked: [...new Set(held.map(t => g(t, 'Net')))], missing: [...new Set(miss)] };
+if (miss.length) throw new Error('Kupfer von ' + [...new Set(miss)].join(', ') + ' liegt in EasyEDA nicht mehr so da, wie BoardLab es gelesen hat. Nichts geändert. Zuerst easyeda_check, dann noch einmal.');
 if (held.length) throw new Error(held.length + ' der betroffenen Leiterbahnen oder Vias sind in EasyEDA gesperrt oder gehören zu einem Bauteil. Nichts geändert.');
 const r = await asOne(async () => {
   let cut = 0, made = 0; const drop = async (api, l) => { const ids = [...new Set(l.map(t => g(t, 'PrimitiveId')))]; if (ids.length) { await api.delete(ids); cut += ids.length; } };
-  await drop(eda.pcb_PrimitiveLine, lines); await drop(eda.pcb_PrimitiveVia, vias);
+  await drop(eda.pcb_PrimitiveLine, lines); await drop(eda.pcb_PrimitiveArc, arcs); await drop(eda.pcb_PrimitiveVia, vias);
   for (const t of A.lines) { if (!(await eda.pcb_PrimitiveLine.create(t[0], t[1], t[2] - ox, t[3] - oy, t[4] - ox, t[5] - oy, t[6], false))) throw new Error('Eine Leiterbahn von ' + t[0] + ' ließ sich nicht anlegen.'); made++; }
   for (const v of A.vias) { if (!(await eda.pcb_PrimitiveVia.create(v[0], v[1] - ox, v[2] - oy, v[4], v[3]))) throw new Error('Ein Via von ' + v[0] + ' ließ sich nicht anlegen.'); made++; }
   return { cut, made }; });
@@ -243,11 +246,16 @@ const s = await state(); return { ...r, tracks: s.tracks, vias: s.vias };`
  * Stufe: Die schnelle (ULTRA_FAST) legte an Steckern mit engem Raster Kurzschlüsse. Paare kennt der Router nur, wenn sie in EasyEDA angemeldet sind.
  */
 export const ROUTE = PCB + String.raw`
-const busy = s => /run|pend|queue|wait/i.test(s?.state ?? ''); let job = A.job;
+const busy = s => /run|pend|queue|wait/i.test(s?.state ?? ''), mine = []; let job = A.job;
 if (A.start) {
-  const have = await eda.pcb_Drc.getAllDifferentialPairs(), known = new Set((Array.isArray(have) ? have : []).flatMap(p => [p.positiveNet, p.negativeNet]));
-  for (const [p, n] of A.start.pairs) if (!known.has(p) && !known.has(n) && !(await eda.pcb_Drc.createDifferentialPair(p + '_' + n, p, n))) throw new Error('Das Paar ' + p + '/' + n + ' ließ sich in EasyEDA nicht anmelden.');
-  for (const [p, n] of A.start.drop ?? []) await eda.pcb_Drc.deleteDifferentialPair(p + '_' + n).catch(() => false);
+  // Von hier angemeldete Paare heißen „P_N". Alle anderen hat der Nutzer angelegt: Daran hängen Regeln und Längengruppen, sie bleiben
+  const have = await eda.pcb_Drc.getAllDifferentialPairs(), list = Array.isArray(have) ? have : [], of = n => list.find(p => p.positiveNet === n || p.negativeNet === n), both = (p, n) => { const x = of(p); return x && x === of(n) ? x : null; };
+  for (const [p, n] of A.start.pairs) {
+    if (both(p, n)) continue;
+    const other = of(p) ?? of(n); if (other) { mine.push(p + '/' + n + ' (schon im Paar ' + other.name + ')'); continue; }
+    if (!(await eda.pcb_Drc.createDifferentialPair(p + '_' + n, p, n))) throw new Error('Das Paar ' + p + '/' + n + ' ließ sich in EasyEDA nicht anmelden.');
+  }
+  for (const [p, n] of A.start.drop ?? []) { const x = both(p, n); if (!x) continue; if (x.name === p + '_' + n) await eda.pcb_Drc.deleteDifferentialPair(x.name).catch(() => false); else mine.push(p + '/' + n + ' (Paar ' + x.name + ')'); }
   // Die schnelle Stufe kennt ignoreNets nicht, sie nimmt ihre Angaben aus engineConfig
   const run = () => eda.pcb_Document.startAutoRouting({ optimization: A.start.fast ? EPCB_AutoRoutingOptimization.ULTRA_FAST : EPCB_AutoRoutingOptimization.COMPLETION, existingPrimitiveMode: EPCB_AutoRoutingExistingPrimitiveMode.KEEP, ...(A.start.fast ? { engineConfig: { skipNets: A.start.ignore, grid: { pitch: 2.5 }, ...(A.start.plane ? { layers: [{ id: A.start.plane.layer, use: 'plane', nets: [A.start.plane.net] }] } : {}) } } : A.start.ignore.length ? { ignoreNets: A.start.ignore } : {}) });
   // Direkt nach dem Öffnen oder Zeichnen lehnt EasyEDA den ersten Versuch manchmal ab
@@ -257,10 +265,10 @@ if (A.start) {
 }
 if (A.stop) { await eda.pcb_Document.cancelAutoJob(job); return { job, state: 'abgebrochen' }; }
 let s; const t0 = Date.now(); do { s = await eda.pcb_Document.getAutoJobStatus(job).catch(() => undefined); if (!s || !busy(s)) break; await pause(400); } while (Date.now() - t0 < A.wait);
-if (!s) return { job, state: 'unbekannt' };
-if (busy(s)) return { job, state: 'läuft', progress: s.progress ?? 0 };
+if (!s) return { job, state: 'unbekannt', mine };
+if (busy(s)) return { job, state: 'läuft', progress: s.progress ?? 0, mine };
 await rebuild(); await eda.pcb_Document.save();
-return { job, state: s.state, ...(s.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };`
+return { job, state: s.state, mine, ...(s.error ? { error: String(s.error.message ?? s.error).slice(0, 300) } : {}) };`
 
 /**
  * Stelle auf der Platine zeigen: hinspringen, heranzoomen, einkreisen. Liest nur und speichert nichts; die Zählung am Ende verrät dem Fenster, ob dort

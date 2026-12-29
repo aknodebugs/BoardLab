@@ -1,12 +1,13 @@
 // Kupfer in EasyEDA stellenweise ändern: einzelne Bahnen, Masse-Vias, Lücken, Breiten und die Übersetzung der Korrekturen.  Start: npx tsx tests/easyedaKupfer.ts
-import { closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, stepForEasy, widenTracks } from '../src/core/easyeda/kupfer'
+import { checkWish, closeGaps, copperChange, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, stepForEasy, widenTracks } from '../src/core/easyeda/kupfer'
 import { runDrc } from '../src/core/drc'
 import { critique } from '../src/core/quality/critique'
 import { releaseState } from '../src/core/quality/release'
 import type { Board, Footprint } from '../src/core/model'
 import { importBoard } from '../src/core/importBoard'
 import { readFileSync } from 'node:fs'
-import { rulesOf } from '../src/core/rules'
+import { arcsFor } from '../src/core/easyeda/wechsel'
+import { netRules, rulesOf } from '../src/core/rules'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -24,6 +25,19 @@ console.log('Einzelne Bahnen und Vias (' + file + ')')
   ok(/Nichts geändert/.test(fail(() => editCopper(whole, { tracks: [{ net: other, layer: t.layer, points: [[t.a.x, t.a.y], [t.b.x, t.b.y]] }] }))), 'Kurzschluss: abgelehnt')
   ok(/gibt es auf der Platine nicht/.test(fail(() => editCopper(whole, { vias: [{ net: 'GIBTSNICHT', x: 1, y: 1 }] }))) && /Lage/.test(fail(() => editCopper(whole, { tracks: [{ net, layer: 'In9.Cu', points: [[1, 1], [2, 1]] }] }))), 'unbekanntes Netz, unbekannte Lage')
   ok(/liegt keine/.test(fail(() => editCopper(whole, { remove: [{ net, area: { x: -90, y: -90, width: 1, height: 1 } }] }))), 'dort liegt nichts')
+  {
+    // Leere Ecke: Nur die neue Bahn selbst kann hier etwas verletzen
+    const corner = [{ x: 300, y: 300 }, { x: 340, y: 300 }, { x: 340, y: 340 }, { x: 300, y: 340 }], v0 = netRules(whole)[t.net].via, b: Board = { ...whole, zones: [], pours: [], footprints: [], outline: [corner], tracks: [], vias: [{ at: { x: 310, y: 310 }, ...v0, net: t.net }] }, layer = 'F.Cu'
+    const via = (x: number, y = 310) => fail(() => editCopper(b, { vias: [{ net, x, y }] })), line = (points: [number, number][], width?: number, on = b) => fail(() => editCopper(on, { tracks: [{ net, layer, points, ...(width ? { width } : {}) }] }))
+    ok(/übereinander/.test(via(310)) && /auseinander/.test(via(310 + v0.drill + 0.1)) && !via(314), 'Via doppelt oder mit der Bohrung zu nah am eigenen Nachbarn: abgelehnt')
+    ok(/zu schmal/.test(line([[320, 320], [325, 320]], 0.05)) && !line([[320, 320], [325, 320]]), 'zu schmale Bahn: abgelehnt')
+    ok(/schräg/.test(line([[320, 320], [320.012, 320.0272]])) && /schräg/.test(line([[320, 320], [321, 320.01]])) && /keine Strecke/.test(line([[320, 320], [320, 320]])) && /kürzer/.test(line([[320, 320], [325, 320], [325.0015, 320.0034]])) && !line([[320, 320], [325, 325], [325, 329]]), 'kurze schräge Stummel und Bahnen ohne Länge: abgelehnt')
+    const two = { ...b, vias: [...b.vias, { ...b.vias[0], at: { x: 310 + v0.drill + 0.05, y: 310 } }] }; ok(!line([[320, 320], [325, 320]], undefined, two), 'ein vorhandener Mangel anderswo hält nichts auf')
+    const arc = { layer, a: { x: 315, y: 320 }, m: { x: 320, y: 315 }, b: { x: 325, y: 320 }, w: 0.2, net: t.net }, r: Board = { ...b, tracks: [arc] }, at = (x: number, y: number) => fail(() => editCopper(r, { remove: [{ net, layer, at: [x, y] }] }))
+    ok(!at(320, 315) && /liegt keine/.test(at(320, 320)), 'ein Bogen wird auf dem Bogen getroffen, nicht auf der Sehne')
+    const c2 = copperChange(r, { ...r, tracks: [{ ...arc }] }), cut = arcsFor(r, []); ok(!c2.cut.tracks.length && !c2.add.tracks.length && cut.length === 1 && cut[0][1] === 1, 'unveränderte Bögen werden nicht angefasst')
+  }
+  const wish = (a: Parameters<typeof checkWish>[1]) => fail(() => checkWish(['', 'A', 'B', 'C'], a)); ok(/leer/.test(wish({ pairs: [['', 'A']] })) && /zwei verschiedene/.test(wish({ pairs: [['A', 'A']] })) && /zwei Paaren/.test(wish({ pairs: [['A', 'B'], ['B', 'C']] })) && /leer/.test(wish({ widths: { '': 1 } })) && !wish({ widths: { A: 1 }, pairs: [['A', 'B']] }), 'Angaben zum Verlegen vorher geprüft')
 }
 
 console.log('Flächennetze, Breiten, Rundung')

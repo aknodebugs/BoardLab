@@ -58,6 +58,9 @@ export function copperFor(b: Board, inner: number[]): { lines: EasyLine[]; vias:
   }
   return { lines, vias, arcs, skipped: [...new Set(skipped)] }
 }
+/** Bögen, wie sie in EasyEDA liegen: Netz, Lage und Enden. Zum Löschen; angelegt werden von hier nur Geraden */
+export type EasyArc = [net: string, layer: number, x1: number, y1: number, x2: number, y2: number]
+export const arcsFor = (b: Board, inner: number[]): EasyArc[] => b.tracks.flatMap(t => { if (!t.m) return []; const [l] = copperFor({ ...b, tracks: [{ ...t, m: undefined }], vias: [] }, inner).lines; return l ? [l.slice(0, 6) as unknown as EasyArc] : [] })
 /** Vieleck in der Schreibweise von EasyEDA: x, y, 'L', x, y, … (geschlossen) */
 export const polyFor = (l: Vec2[]): (number | 'L')[] => { const p = l.map(toEasy); return [p[0].x, p[0].y, 'L', ...[...p.slice(1), p[0]].flatMap(q => [q.x, q.y])] }
 
@@ -235,9 +238,9 @@ export function ercPoints(all: EasyErc[]): Point[] {
 }
 /** Fundstellen der Platinenprüfung; die Koordinaten dort zählen in 10 mil */
 export function drcPoints(l: EasyDrc[]): Point[] {
-  // „verlangt <=": Ein Paar läuft stellenweise weiter auseinander als eingestellt, etwa am Stecker oder im Längenausgleich. Fertigen lässt sich das
+  // „verlangt <=": Ein Paar läuft stellenweise weiter auseinander als eingestellt, etwa am Stecker oder im Längenausgleich. Fertigen lässt sich das. Andere Höchstwerte (etwa eine zu große Bohrung) bleiben Fehler
   return l.map(d => ({
-    from: 'EasyEDA Platine', level: /^\s*(<|≤)/.test(d.min ?? '') ? 'warn' as const : 'error' as const, ...(d.x !== undefined && d.y !== undefined ? { at: fromEasy(d.x * 10, d.y * 10) } : {}),
+    from: 'EasyEDA Platine', level: /^\s*(<|≤)/.test(d.min ?? '') && /differential|pair/i.test(d.rule) ? 'warn' as const : 'error' as const, ...(d.x !== undefined && d.y !== undefined ? { at: fromEasy(d.x * 10, d.y * 10) } : {}),
     text: `${/connect/i.test(d.rule) ? 'Verbindung offen: ' : ''}${d.a || d.b ? [who(d.a), who(d.b)].filter(Boolean).join(' ↔ ') : words(d.type)}${d.is ? `: ${d.is.replace('.', ',')}` : ''}${d.min ? `, verlangt ${d.min.replace('.', ',')}` : ''}`
   }))
 }

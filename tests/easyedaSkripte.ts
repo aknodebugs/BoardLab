@@ -22,16 +22,16 @@ const board = { name: 'Board1', pcb: { uuid: 'pcb' }, schematic: { uuid: 'sch' }
 const common = (): O => ({
   dmt_EditorControl: { openDocument: async () => 't', waitForDocumentReady: async () => true, activateDocument: async () => undefined }, dmt_Project: { waitForReady: async () => true }, dmt_Board: { getAllBoardsInfo: async () => [board] }
 })
-function pcb(o: { failVia?: boolean; failSync?: boolean } = {}) {
+function pcb(o: { failVia?: boolean; failSync?: boolean; arcs?: O[] } = {}) {
   const line = (net: string, a: number[], more: O = {}) => item({ Net: net, Layer: 1, StartX: a[0], StartY: a[1], EndX: a[2], EndY: a[3], LineWidth: 10, ...more }), via = (net: string, x: number, more: O = {}) => item({ Net: net, X: x, Y: 0, ViaType: 0, ...more })
   const lines = store([line('A', [0, 0, 100, 0]), line('A', [0, 50, 100, 50], { PrimitiveLock: true })], (net: string, layer: number, a: number, b: number, c: number, d: number) => ({ Net: net, Layer: layer, StartX: a, StartY: b, EndX: c, EndY: d }))
   const vias = store([via('A', 10), via('A', 20, { PrimitiveLock: true }), via('A', 30, { ViaType: 1 }), via('A', 40, { PrimitiveId: 'abcdef0123456789e12' })], (net: string, x: number, y: number) => o.failVia ? null : { Net: net, X: x, Y: y })
   const pours = store([item({ Net: 'GND', Layer: 2, PourName: 'GND 2' }), item({ Net: 'GND', Layer: 2, PourName: 'Kühlfläche' })], (net: string, layer: number, _p: never, _f: never, _s: never, name: string) => ({ Net: net, Layer: layer, PourName: name }))
-  const groups: string[] = [], none = store([], () => ({})); let back: (() => void) | null = null, saved = 0
+  const groups: string[] = [], none = store((o.arcs ?? []).map(a => item({ Net: 'A', Layer: 1, StartX: 0, StartY: 200, EndX: 100, EndY: 300, ArcAngle: 90, LineWidth: 10, ...a })), () => ({})); let back: (() => void) | null = null, saved = 0
   const keep = () => { const l = [...lines.list], v = [...vias.list], p = [...pours.list]; return () => { lines.list = l; vias.list = v; pours.list = p } }
   const eda = { ...common(), pcb_MathPolygon: { createPolygon: (x: unknown) => x }, pcb_Primitive: { getPrimitivesBBox: async () => null }, pcb_Layer: { getAllLayers: async () => [] }, pcb_PrimitiveComponent: { getAll: async () => [] }, pcb_PrimitiveLine: lines, pcb_PrimitiveArc: none, pcb_PrimitiveVia: vias, pcb_PrimitivePour: { ...pours, getAll: () => pours.getAll(), delete: (x: string[]) => pours.delete(x), rebuildAllCopperRegions: async () => [] }, pcb_PrimitivePolyline: none,
     pcb_Document: { getCanvasOrigin: async () => ({ offsetX: 0, offsetY: 0 }), beginCommandGroup: async () => { groups.push('auf'); back = keep(); return { groupId: 'g' } }, commitCommandGroup: async () => { groups.push('fest'); return true }, rollbackCommandGroup: async () => { groups.push('zurück'); back?.(); return true }, undoLastCommandGroup: async () => { groups.push('rückgängig'); back?.(); return true }, importChanges: async () => !o.failSync, save: async () => { saved++; return true } } }
-  return { eda, lines, vias, pours, groups, saves: () => saved }
+  return { eda, lines, arcs: none, vias, pours, groups, saves: () => saved }
 }
 /** Schaltplan mit U1 (GND an 1, 40 und 41, dazu VCC und NC) und R1; Leitungen: U1.VCC an „ALT", R1.1 und R1.2 gemeinsam an „X" */
 function sch(o: { noWire?: string; codes?: string[]; slow?: number } = {}) {
@@ -68,20 +68,27 @@ console.log('Platine: einzelne Bahnen und Vias')
   const q = pcb(); ok(/gesperrt/.test(await fail(run(DRAW, q.eda, { cut: { lines: [['A', 1, 0, 0, 100, 0, 10], ['A', 1, 0, 50, 100, 50, 10]], vias: [] }, lines: [], vias: [] }))) && q.lines.list.length === 2 && q.saves() === 0, 'Gesperrtes: nichts geändert, auch das Freie nicht')
   const h = pcb(), hr = await run(DRAW, h.eda, { skip: true, cut: { lines: [['A', 1, 0, 0, 100, 0, 10], ['A', 1, 0, 50, 100, 50, 10]], vias: [] }, lines: [['A', 1, 0, 9, 50, 9, 10]], vias: [] }) as { locked?: string[] }
   ok(hr.locked?.join() === 'A' && h.lines.list.length === 2 && h.saves() === 0, 'mit skip nennt er die Netze mit Gesperrtem und ändert nichts')
+  const arcs = [['A', 1, 100, 300, 0, 200]], one = pcb({ arcs: [{}] }), ar = await run(DRAW, one.eda, { cut: { lines: [], vias: [], arcs }, lines: [], vias: [] }) as { cut: number }
+  ok(ar.cut === 1 && !one.arcs.list.length, 'ein Bogen wird als Bogen gefunden und entfernt, auch verkehrt herum')
+  const two = pcb({ arcs: [{ PrimitiveLock: true }] }); ok(/gesperrt/.test(await fail(run(DRAW, two.eda, { cut: { lines: [], vias: [], arcs }, lines: [], vias: [] }))) && two.arcs.list.length === 1, 'ein gesperrter Bogen bleibt')
+  const gone = pcb(), want = { cut: { lines: [['A', 1, 0, 0, 100, 0, 10], ['A', 1, 0, 77, 100, 77, 10]], vias: [] }, lines: [['A', 1, 0, 9, 50, 9, 10]], vias: [] }
+  ok(/nicht mehr so da/.test(await fail(run(DRAW, gone.eda, want))) && gone.lines.list.length === 2 && (await run(DRAW, gone.eda, { ...want, skip: true }) as { missing: string[] }).missing.join() === 'A' && gone.saves() === 0, 'was in EasyEDA nicht mehr daliegt, wird genannt statt übergangen')
   const v = pcb({ failVia: true }); ok(/Via von A/.test(await fail(run(DRAW, v.eda, { cut: none, lines: [['A', 1, 0, 9, 50, 9, 10]], vias: [['A', 60, 0, 24, 12]] }))) && v.lines.list.length === 2 && v.saves() === 0, 'schlägt es mittendrin fehl, ist alles wie vorher')
 }
 
 console.log('Platine: Autorouter')
 {
   const setup = (states: (string | undefined)[], have: object[] = []) => {
-    const p = pcb(), seen: O[] = [], made: string[] = []; let stopped = 0, tries = 0
+    const p = pcb(), seen: O[] = [], made: string[] = [], away: string[] = []; let stopped = 0, tries = 0
     Object.assign(p.eda.pcb_Document, { startAutoRouting: async (o: O) => { seen.push(o); if (!tries++) throw new Error('noch nicht'); return { jobId: 'j' } }, getAutoJobStatus: async () => { const state = states.length > 1 ? states.shift() : states[0]; return state && { state, progress: 40 } }, cancelAutoJob: async () => { stopped++ } })
-    Object.assign(p.eda, { pcb_Drc: { getAllDifferentialPairs: async () => have, createDifferentialPair: async (n: string) => { made.push(n); return true } } }); return { p, seen, made, stopped: () => stopped }
+    Object.assign(p.eda, { pcb_Drc: { getAllDifferentialPairs: async () => have, createDifferentialPair: async (n: string) => { made.push(n); return true }, deleteDifferentialPair: async (n: string) => { away.push(n); return true } } }); return { p, seen, made, away, stopped: () => stopped }
   }
   const a = setup(['running', 'completed']), r = await run(ROUTE, a.p.eda, { start: { ignore: ['GND'], pairs: [['P', 'N']] }, wait: 5000 }) as { state: string; job: string }
   ok(r.state === 'completed' && r.job === 'j' && a.seen.length === 2 && a.seen[1].optimization === 'gründlich' && a.seen[1].existingPrimitiveMode === 'keep' && (a.seen[1].ignoreNets as string[]).join() === 'GND' && a.p.saves() === 1, 'gründliche Stufe, Fläche ausgenommen, zweiter Anlauf nach einer Ablehnung, gespeichert')
   ok(a.made.join() === 'P_N', 'Paar vorher angemeldet')
   const k = setup(['completed'], [{ positiveNet: 'P', negativeNet: 'N' }]); await run(ROUTE, k.p.eda, { start: { ignore: [], pairs: [['P', 'N']] }, wait: 500 }); ok(!k.made.length && !('ignoreNets' in k.seen[1]), 'schon angemeldetes Paar bleibt')
+  const d = setup(['completed'], [{ name: 'P_N', positiveNet: 'P', negativeNet: 'N' }, { name: 'USB', positiveNet: 'DP', negativeNet: 'DM' }]), dr = await run(ROUTE, d.p.eda, { start: { ignore: [], pairs: [['DP', 'X']], drop: [['P', 'N'], ['DP', 'DM']] }, wait: 500 }) as { mine: string[] }
+  ok(d.away.join() === 'P_N' && !d.made.length && dr.mine.length === 2 && /DP\/X.*USB/.test(dr.mine[0]) && /DP\/DM.*USB/.test(dr.mine[1]), 'eigene Paare aufgelöst, das Paar des Nutzers bleibt und wird genannt')
   const l = setup(['running']), x = await run(ROUTE, l.p.eda, { job: 'j', wait: 500 }) as { state: string; progress: number }; ok(x.state === 'läuft' && x.progress === 40 && !l.stopped() && l.p.saves() === 0, 'dauert es länger: läuft weiter, nichts abgebrochen')
   const u = setup([undefined]); ok((await run(ROUTE, u.p.eda, { job: 'weg', wait: 500 }) as { state: string }).state === 'unbekannt', 'EasyEDA kennt den Auftrag nicht mehr: gesagt statt gewartet')
   const c = setup(['running']); ok((await run(ROUTE, c.p.eda, { job: 'j', stop: true }) as { state: string }).state === 'abgebrochen' && c.stopped() === 1, 'auf Wunsch abgebrochen')

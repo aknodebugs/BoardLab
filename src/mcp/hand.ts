@@ -297,6 +297,8 @@ export function keepCurrents(b: Board, was: Map<string, number>, nets: string[])
 }
 export interface NetRuleArgs { rules: { nets: string[]; current?: number; width?: number; clearance?: number; via_drill?: number; via_diameter?: number; name?: string; inner_clearance?: number; pair_gap?: number; pair_skew?: number; pour?: string[]; color?: string; remove?: boolean }[]; dry_run?: boolean }
 export function setNetRulesTool(s: Session, a: NetRuleArgs) {
+  // Breite, Strom und Paare sind Vorgaben fürs Prüfen; eine Fläche ist Kupfer, und das entsteht bei einem EasyEDA-Projekt dort
+  if (a.rules.some(r => r.pour?.length) && s.easyLock?.('add_pour')) throw new Error('Nichts geändert: Diese Platine gehört zu EasyEDA. Flächen dort anlegen (easyeda_board pours), danach easyeda_check. Breite, Strom und Paare gehen hier ohne pour.')
   return whole(s, a.dry_run, () => {
     const out: string[] = [], notes: string[] = [], errors: string[] = []
     const list = [...a.rules], told = new Set<string>()

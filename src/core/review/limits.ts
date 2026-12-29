@@ -26,14 +26,14 @@ export const derate = (ambient: number, tMax: number) => ambient <= 70 ? 1 : Mat
 /** Flächen nach einer Änderung am Kupfer neu füllen; ohne eigene Flächenregeln bleibt die Platine, wie sie ist */
 export const refilled = (b: Board): Board => { if (!b.pours?.length) return b; try { return refillZones(b).board } catch { return b } }
 
-const NEAR = new Set<DrcKind>(['short', 'mains', 'keepout', 'clearance', 'edge', 'holeCu', 'outside', 'mask'])
-/** Regelprüfung vor und nach einer Kupferänderung: Verstöße, die neu sind oder schlimmer wurden */
-export function newViolations(before: Violation[], after: Board): { n: number; text: string } {
+export const NEAR: ReadonlySet<DrcKind> = new Set<DrcKind>(['short', 'mains', 'keepout', 'clearance', 'edge', 'holeCu', 'outside', 'mask'])
+/** Regelprüfung vor und nach einer Kupferänderung: Verstöße, die neu sind oder schlimmer wurden. kinds: welche Arten zählen (bei allen gilt: kleinerer Wert ist schlimmer) */
+export function newViolations(before: Violation[], after: Board, kinds = NEAR): { n: number; text: string; bad: Violation[] } {
   const key = (v: Violation) => `${v.kind}|${v.layer ?? ''}|${v.text.replace(/\d+(?:[.,]\d+)?/g, '#')}`, old = new Map<string, number[]>()
-  for (const v of before) if (NEAR.has(v.kind)) old.set(key(v), [...(old.get(key(v)) ?? []), v.value ?? 0].sort((a, b) => a - b))
+  for (const v of before) if (kinds.has(v.kind)) old.set(key(v), [...(old.get(key(v)) ?? []), v.value ?? 0].sort((a, b) => a - b))
   const bad: Violation[] = [], now = new Map<string, Violation[]>()
-  for (const v of runDrc(after).violations) if (NEAR.has(v.kind)) now.set(key(v), [...(now.get(key(v)) ?? []), v])
+  for (const v of runDrc(after).violations) if (kinds.has(v.kind)) now.set(key(v), [...(now.get(key(v)) ?? []), v])
   for (const [k, l] of now) { const o = old.get(k) ?? []; l.sort((a, b) => (a.value ?? 0) - (b.value ?? 0)).forEach((v, i) => { if (i >= o.length || (v.value ?? 0) < o[i] - 1e-3) bad.push(v) }) }
-  const kinds = [...new Set(bad.map(v => v.kind))]
-  return { n: bad.length, text: bad.length ? `${bad.length} ${bad.length === 1 ? 'Verstoß' : 'Verstöße'} in der Regelprüfung (${kinds.map(k => DRC_LABEL[k]).join(', ')}), zuerst: ${bad[0].text}` : '' }
+  const what = [...new Set(bad.map(v => v.kind))]
+  return { bad, n: bad.length, text: bad.length ? `${bad.length} ${bad.length === 1 ? 'Verstoß' : 'Verstöße'} in der Regelprüfung (${what.map(k => DRC_LABEL[k]).join(', ')}), zuerst: ${bad[0].text}` : '' }
 }
