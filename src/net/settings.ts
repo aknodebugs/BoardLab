@@ -3,7 +3,8 @@
 // in einem Zug, ohne dass im selben Programm etwas dazwischenkommt. Nur für Node/Electron.
 import { copyFileSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join } from 'node:path'
+import { dirname, join, resolve } from 'node:path'
+import { homeDir } from './heim'
 
 export interface Settings {
   libraryDir?: string
@@ -32,10 +33,30 @@ export const parseSettings = (file: string): Settings => {
 /** Einstellungen lesen; fehlt die Datei oder ist sie kaputt: leer */
 export function readSettings(file: string): Settings { try { return parseSettings(file) } catch { return {} } }
 
+/** Der Online-Schalter liegt zusätzlich am gemeinsamen Ort: Aus einem Store-Paket heraus gestartet, sähe ein KI-Programm in AppData womöglich nur eine alte Kopie. '' = eigene Einstellungsdatei (Tests, Testvariante) */
+export const switchFile = (file: string): string => resolve(file).toLowerCase() === resolve(defaultSettingsFile()).toLowerCase() ? join(homeDir(), 'netz.json') : ''
+/** true = aus, false = an, undefined = dort steht nichts. Unlesbares wirft */
+export function readSwitch(file: string): boolean | undefined {
+  const f = switchFile(file); if (!f) return undefined
+  let t: string; try { t = readFileSync(f, 'utf8') } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return undefined; throw e }
+  const v = (JSON.parse(t) as { offline?: unknown } | null)?.offline; if (typeof v !== 'boolean') throw new Error('netz.json ist beschädigt')
+  return v
+}
+
 /** Einstellungen ändern. Alles, was change nicht anfasst, bleibt stehen; eine unlesbare Datei wird vorher beiseitegelegt. */
 export function updateSettings(file: string, change: (s: Settings) => void): Settings {
   let s: Settings = {}
-  try { s = parseSettings(file) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') try { copyFileSync(file, file + '.defekt') } catch { /* nur Sicherung */ } }
+  try { s = parseSettings(file) } catch (e) {
+    const code = (e as NodeJS.ErrnoException).code
+    // Gesperrt oder nicht erreichbar heißt nicht kaputt: Überschrieben wären alle Einstellungen weg
+    if (code && code !== 'ENOENT') throw e
+    if (!code) {
+      try { copyFileSync(file, file + '.defekt') } catch { /* nur Sicherung */ }
+      // Ob hier „offline" stand, ist verloren: Im Zweifel bleibt es aus. Der Schalter selbst (change) kann das aufheben
+      let known: boolean | undefined; try { known = readSwitch(file) } catch { /* auch kaputt */ }
+      if (known !== false) s.offline = true
+    }
+  }
   change(s)
   const text = JSON.stringify(s, null, 2), tmp = `${file}.${process.pid}.tmp`
   mkdirSync(dirname(file), { recursive: true })

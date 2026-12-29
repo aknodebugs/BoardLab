@@ -27,10 +27,11 @@ export function replaceFile(file: string, data: string | Uint8Array, mode = 0o60
 export function readJson<T>(file: string): T | null { try { return JSON.parse(readFileSync(file, 'utf8')) as T } catch { return null } }
 
 /** Was der MCP-Server vom Fenster wissen muss (früher las er dessen Einstellungen in AppData). Nie Zugangsdaten. */
-export interface Shared { libraryDir?: string; /** Ort des installierten Programms, damit Claude es öffnen kann (mcp/oeffnen.ts) */ app?: string }
+export interface Shared { libraryDir?: string; /** Ort des installierten Programms, damit Claude es öffnen kann (mcp/oeffnen.ts) */ app?: string; /** Gegenplatinen, die der Nutzer im Fenster selbst gewählt hat (main/userFiles.ts) */ matingBoards?: string[] }
 const sharedFile = (env?: NodeJS.ProcessEnv) => join(homeDir(env), 'gemeinsam.json')
 export const readShared = (env?: NodeJS.ProcessEnv): Shared => { const s = readJson<Shared>(sharedFile(env)); return s && typeof s === 'object' ? s : {} }
-export function writeShared(s: Shared) { try { if (JSON.stringify(readShared()) !== JSON.stringify(s)) replaceFile(sharedFile(), JSON.stringify(s)) } catch (e) { console.error('Gemeinsame Angaben:', e) } }
+/** Ersetzt nur, was genannt ist; undefined nimmt eine Angabe heraus */
+export function writeShared(part: Shared) { try { const s: Shared = { ...readShared(), ...part }; if (JSON.stringify(readShared()) !== JSON.stringify(s)) replaceFile(sharedFile(), JSON.stringify(s)) } catch (e) { console.error('Gemeinsame Angaben:', e) } }
 
 /** Läuft der Prozess auf diesem Rechner noch? (EPERM: läuft, gehört aber jemand anderem) */
 export function alive(pid: number): boolean {

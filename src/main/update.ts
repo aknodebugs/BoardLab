@@ -15,7 +15,7 @@
 // eine ältere Version installiert), BOARDLAB_UPDATE_DRYRUN=1 (alles außer dem Installer-Start), BOARDLAB_UPDATE_DIR.
 import { app, ipcMain, safeStorage, type BrowserWindow } from 'electron'
 import { execFile, spawn } from 'node:child_process'
-import { assertOnline, OFFLINE_TEXT, offlineNow } from '../net/offline'
+import { assertOnline, OFFLINE_TEXT, offlineNow, whileOnline } from '../net/offline'
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, rmdirSync, statSync, writeFileSync } from 'node:fs'
 import { basename, dirname, join, sep } from 'node:path'
 import { alive, maintenanceFile, readJson as readShared, replaceFile } from '../net/heim'
@@ -270,11 +270,11 @@ async function start(when: 'now' | 'quit'): Promise<UpdateStatus> {
       }
     })
     step('download', 'run', `${manifest.file} · ${mb(manifest.size)}`)
-    const d = await downloadSetup({
-      feed, asset: c.setup, manifest, dir: downloadDir(), signal,
+    const d = await whileOnline(signal, s => downloadSetup({
+      feed, asset: c.setup, manifest, dir: downloadDir(), signal: s,
       onProgress: p => set({ progress: p }),
       onLog: (t, l) => log(t, l)
-    })
+    }))
     // Prüfsummen ignorieren das Abbrechen – also danach nachsehen, sonst ginge es trotz „Abbrechen" weiter bis zum Neustart
     if (signal.aborted) throw new UpdateError('cancelled', 'Abgebrochen.')
     step('download', 'done', d.cached ? `${manifest.file} lag schon bereit` : `${manifest.file} · ${mb(manifest.size)} geladen`)
@@ -481,6 +481,8 @@ async function saveSettings(p: { auto?: boolean; prerelease?: boolean; token?: s
     const t = p.token.trim()
     if (!TOKEN_RE.test(t)) return { settings: settingsOf(), error: 'Das sieht nicht wie ein GitHub-Zugangsschlüssel aus (beginnt meist mit github_pat_ oder ghp_).' }
     if (!safeStorage.isEncryptionAvailable()) return { settings: settingsOf(), error: 'Windows kann den Schlüssel hier nicht verschlüsselt ablegen – stattdessen die Umgebungsvariable BOARDLAB_GITHUB_TOKEN setzen.' }
+    // Ungeprüft gespeichert ersetzte ein Tippfehler einen Schlüssel, der funktioniert
+    if (offlineNow()) return { settings: settingsOf(), error: OFFLINE_TEXT + '. Zum Prüfen des Schlüssels wieder einschalten.' }
     try { await listReleases(feedWith(t)) } catch (e) {
       const err = e as UpdateError
       if (err.kind !== 'offline' && err.kind !== 'timeout') return { settings: settingsOf(), error: err.message }

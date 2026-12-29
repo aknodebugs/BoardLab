@@ -6,12 +6,14 @@
 import { parentPort, workerData } from 'node:worker_threads'
 import { startLiveServer, type LiveBridge } from '../assistant/live'
 import { setAppLibraryDir } from '../mcp/session'
+import { useOfflineFile } from '../net/offline'
 import type { FromWorker, ToWorker, WorkerInit } from './liveHost'
 
 const port = parentPort
 if (!port) throw new Error('liveWorker läuft nur als Arbeits-Thread.')
 const init = workerData as WorkerInit
 if (init.libraryDir) setAppLibraryDir(init.libraryDir)
+if (init.settingsFile) useOfflineFile(init.settingsFile)
 
 const post = (m: FromWorker) => port.postMessage(m)
 let seq = 0

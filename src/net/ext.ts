@@ -16,7 +16,7 @@ import { matchKicad, type MatchItem } from './fpMatch'
 import { existsSync } from 'node:fs'
 import { isFile, onPath } from './programs'
 import { loadPublic, readCapped } from './safeFetch'
-import { assertOnline, isOffline, OfflineError, withOfflineFile } from './offline'
+import { assertOnline, isOffline, OfflineError, setOffline, withOfflineFile } from './offline'
 import { readSettings, updateSettings } from './settings'
 import { deleteUserPart, saveUserPart } from './userParts'
 import { writeAtomic } from '../main/atomic'
@@ -253,7 +253,8 @@ const storeDigikey = (ctx: ExtCtx, a: DigikeyAccess | null) => updateSettings(ct
 let digikeySession: (DigikeyAccess & { token: string; until: number }) | null = null
 /** laufende Anmeldung: Mehrere Suchen zugleich (Vergleich einer ganzen Stückliste) melden sich nur einmal an */
 let digikeyPending: (DigikeyAccess & { p: Promise<string> }) | null = null
-function digikeyLogin(a: DigikeyAccess): Promise<string> {
+async function digikeyLogin(a: DigikeyAccess): Promise<string> {
+  assertOnline()
   const c = digikeySession, w = digikeyPending
   if (c && c.id === a.id && c.secret === a.secret && c.until > Date.now()) return Promise.resolve(c.token)
   if (w && w.id === a.id && w.secret === a.secret) return w.p
@@ -303,8 +304,8 @@ async function answerExt(method: string, route: string, body: string, ctx: ExtCt
     if (u.pathname === '/settings' && method === 'POST') {
       const b = input<{ digikeyId?: string; digikeySecret?: string; freeroutingPath?: string; offline?: boolean }>()
       if (b.offline !== undefined) {
-        const off = b.offline === true
-        updateSettings(ctx.settingsFile, s => { if (off) s.offline = true; else delete s.offline })
+        if (typeof b.offline !== 'boolean') return fail('offline muss true oder false sein.', 400)
+        setOffline(ctx.settingsFile, b.offline)
         return json({ offline: isOffline(ctx.settingsFile) })
       }
       if (b.freeroutingPath !== undefined) {

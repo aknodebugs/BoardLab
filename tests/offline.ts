@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { gapReason, emptyAnswers, type BomPriceLine } from '../src/core/export/bomPrice'
 import { datasheetFile, easyedaBlocked, handleExt, resetEasyedaThrottle, type ExtCtx } from '../src/net/ext'
-import { assertOnline, isOffline, offlineNow, useOfflineFile } from '../src/net/offline'
+import { assertOnline, isOffline, offlineNow, OfflineError, setOffline, shareSwitch, useOfflineFile, whileOnline } from '../src/net/offline'
 import { readSettings, updateSettings } from '../src/net/settings'
 
 let failed = 0
@@ -51,8 +51,23 @@ try {
   ok(calls === 0, `kein einziger Netzzugriff (${calls})`)
 
   // Einstellungsdatei nicht lesbar: im Zweifel geht nichts hinaus
+  {
+    // Store-Paket: Das KI-Programm sieht in AppData eine alte Kopie ohne Schalter, am gemeinsamen Ort steht der echte Stand
+    const heim = join(dir, 'ki'), netz = join(heim, 'netz.json'), older = (f: string) => utimesSync(f, new Date(Date.now() - 60_000), new Date(Date.now() - 60_000)); mkdirSync(heim, { recursive: true })
+    writeFileSync(file, '{}'); writeFileSync(netz, '{"offline":true}'); calls = 0; ok(stockOff() && Object.keys(await askStock(['C77'])).length === 0 && calls === 0, 'alte Kopie der Einstellungen: Der gemeinsame Schalter gilt, kein Netzzugriff')
+    writeFileSync(netz, '{ halb'); ok(isOffline(file), 'gemeinsamer Schalter beschädigt: aus')
+    writeFileSync(netz, '{"offline":false}'); writeFileSync(file, '{ kaputt'); ok(!isOffline(file), 'dort steht „an": Eine kaputte alte Datei hält nichts fest')
+    writeFileSync(file, '{"offline":true}'); older(netz); ok(isOffline(file), 'ein älteres BoardLab hat danach ausgeschaltet: aus'); older(file); writeFileSync(netz, '{"offline":false}'); ok(!isOffline(file), 'eine ältere Angabe „aus" ist überholt')
+    writeFileSync(file, '{"freeroutingPath":"x"}'); setOffline(file, true); ok(isOffline(file) && readSettings(file).offline === true && readSettings(file).freeroutingPath === 'x' && /true/.test(readFileSync(netz, 'utf8')), 'Umlegen schreibt beide Stellen')
+    setOffline(file, false); ok(!isOffline(file) && !('offline' in readSettings(file)), 'und wieder zurück'); rmSync(netz); writeFileSync(file, '{"offline":true}'); shareSwitch(file); ok(/true/.test(readFileSync(netz, 'utf8')), 'beim ersten Start kommt der bisherige Stand an den gemeinsamen Ort')
+    ok((await ask('/settings', 'POST', '{"offline":"ja"}')).status === 400 && isOffline(file), 'unverständliche Angabe schaltet nichts ein')
+    setOffline(file, true); rmSync(netz); writeFileSync(file, '{ kaputt'); updateSettings(file, s => { s.libraryDir = 'C:/x' }); ok(isOffline(file) && readSettings(file).libraryDir === 'C:/x', 'kaputte Datei: Unbeteiligtes Speichern schaltet nicht ein')
+    // Unterwegs umgelegt: Ein laufender Download hört auf und nennt den Grund
+    setOffline(file, false); useOfflineFile(file); const run = whileOnline(new AbortController().signal, s => new Promise((_, no) => s.addEventListener('abort', () => no(new Error('Verbindung weg')))), assertOnline, 20).then(() => null, e => e as Error); setOffline(file, true); ok(await run instanceof OfflineError, 'Schalter während eines Downloads: abgebrochen, mit Grund')
+    const { stockText } = await import('../src/mcp/stock'); ok(/nicht geprüft/.test(stockText(undefined)), 'ohne Antwort steht „nicht geprüft" da'); writeFileSync(file, '{"offline":true}')
+  }
   useOfflineFile(file); ok(offlineNow(), 'gilt auch für Updates und Modelle der Anwendung')
-  writeFileSync(file, '{ kaputt'); ok(isOffline(file), 'kaputte Datei: der letzte Stand gilt')
+  rmSync(join(dir, 'ki', 'netz.json'), { force: true }); writeFileSync(file, '{ kaputt'); ok(isOffline(file), 'kaputte Datei: der letzte Stand gilt')
   const neu = join(dir, 'neu.json'); writeFileSync(neu, '{'); ok(isOffline(neu), 'kaputte Datei ohne bekannten Stand: ausgeschaltet')
   writeFileSync(file, '{"offline":true}'); await set({ offline: false }); ok(!offlineNow() && !('offline' in readSettings(file)), 'wieder eingeschaltet')
   let open = true; try { assertOnline() } catch { open = false } ok(open, 'danach ist der Weg frei')
@@ -63,7 +78,7 @@ try {
   // Neue Netzzugriffe müssen durch den Schalter: Jede Datei mit einem Aufruf nach außen ist hier bekannt
   const known = ['src/net/ext.ts', 'src/net/safeFetch.ts', 'src/main/update.ts', 'src/update/core.ts', 'src/assistant/ollamaSetup.ts', 'src/assistant/local.ts', 'src/assistant/knowledge.ts']
   const walk = (d: string): string[] => readdirSync(d).flatMap(n => { const p = `${d}/${n}`; return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(n) && !/\.gen\.ts$/.test(n) ? [p] : [] })
-  const out = ['src/net', 'src/main', 'src/mcp', 'src/update', 'src/assistant'].flatMap(walk).filter(p => /(?<![\w.])(?:fetch|f)\(\s*[`'"a-zA-Z]|https?\.(?:get|request)\(|: http\)\.get\(/.test(readFileSync(p, 'utf8').replace(/^\s*(?:\/\/|\*).*$/gm, '')) && /\bfetch\b|node:https?/.test(readFileSync(p, 'utf8')))
+  const out = ['src/net', 'src/main', 'src/mcp', 'src/update', 'src/assistant', 'src/core', 'src/easyeda'].flatMap(walk).filter(p => /(?<![\w.])(?:fetch|f)\(\s*[`'"a-zA-Z]|https?\.(?:get|request)\(|: http\)\.get\(/.test(readFileSync(p, 'utf8').replace(/^\s*(?:\/\/|\*).*$/gm, '')) && /\bfetch\b|node:https?/.test(readFileSync(p, 'utf8')))
   ok(!out.filter(p => !known.includes(p)).length, 'keine unbekannte Stelle mit Netzzugriff' + out.filter(p => !known.includes(p)).map(x => ' ' + x))
 } finally {
   globalThis.fetch = real; http.get = webs[0]; https.get = webs[1]; resetEasyedaThrottle()

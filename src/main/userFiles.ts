@@ -3,7 +3,8 @@
 import { realpathSync } from 'node:fs'
 import { dirname, resolve, sep } from 'node:path'
 import { absPath, loadSystem, relPath, saveSystem } from '../core/system/system'
-import { readSettings, updateSettings } from '../net/settings'
+import { readShared } from '../net/heim'
+import { readSettings, switchFile, updateSettings } from '../net/settings'
 
 /** Gleiche Datei, gleicher Schlüssel (Windows unterscheidet Groß- und Kleinschreibung nicht) */
 export const fileKey = (p: string) => { const r = resolve(p); return process.platform === 'win32' ? r.toLowerCase() : r }
@@ -16,6 +17,8 @@ export const fileKey = (p: string) => { const r = resolve(p); return process.pla
 const MATES_MAX = 300
 const mates = (l: unknown) => Array.isArray(l) ? l.filter((x): x is string => typeof x === 'string') : []
 export const knownMate = (settingsFile: string, path: unknown): path is string => typeof path === 'string' && mates(readSettings(settingsFile).matingBoards).includes(fileKey(path))
+/** Dasselbe für die KI-Werkzeuge: Sie lesen den gemeinsamen Ort, in AppData sähen sie womöglich eine alte Kopie */
+export const sharedMate = (path: string, settingsFile: string): boolean => { const l = switchFile(settingsFile) ? readShared().matingBoards : undefined; return l ? mates(l).includes(fileKey(path)) : knownMate(settingsFile, path) }
 export const rememberMate = (settingsFile: string, path: string) => updateSettings(settingsFile, s => {
   const k = fileKey(path)
   s.matingBoards = [...mates(s.matingBoards).filter(x => x !== k), k].slice(-MATES_MAX)

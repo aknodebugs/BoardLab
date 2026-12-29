@@ -8,6 +8,7 @@ import {
   applyFieldEdits, BASE_FIELDS, changeText, customFieldKeys, fieldLabel, fieldText, groupRows, isHiddenProp, lacksLcsc, partRows, planFieldEdits, planLines, positionCount, refRange,
   type FieldEdit, type FieldKey, type PartRow
 } from '@core/schematic/fields'
+import { errText } from './asyncGuard'
 import { Modal } from './layerDialog'
 import { pendingCell } from './schematic/pendingCell'
 import { refillZones } from '@core/edit/pour'
@@ -309,8 +310,8 @@ export function FieldTable({ board, onApply, onClose, select, focus, filter }: {
     const byCode = new Map<string, string[]>()
     for (const x of lcscRefs) { const c = rowsBy.get(x)!.lcsc.trim().toUpperCase(); byCode.set(c, [...(byCode.get(c) ?? []), x]) }
     const codes = [...byCode.keys()]
-    let failed = 0, filled = 0
-    for (let i = 0; i < codes.length; i++) {
+    let failed = 0, filled = 0, why = ''
+    for (let i = 0; i < codes.length && !why; i++) {
       setBusy(`Frage LCSC ab … ${i + 1} / ${codes.length} (${LCSC_HINT})`)
       try {
         const p = (await lcscPart(codes[i])).part
@@ -320,10 +321,11 @@ export function FieldTable({ board, onApply, onClose, select, focus, filter }: {
         if (p.mpn) edit(refs, 'mpn', p.mpn)
         if (p.manufacturer) edit(refs, 'manufacturer', p.manufacturer)
         filled += refs.length
-      } catch { failed++ }
+      } catch (e) { failed++; if (/ausgeschaltet/.test(errText(e))) why = errText(e) }
     }
     if (!alive.current) return
     setBusy('')
+    if (why) { setMsg(`${why}. ${filled ? `Eingetragen für ${filled} ${filled === 1 ? 'Bauteil' : 'Bauteile'}, der Rest ist nicht abgefragt.` : 'Nichts abgefragt.'}`); return }
     setMsg(`LCSC-Daten für ${filled} ${filled === 1 ? 'Bauteil' : 'Bauteile'} in den Entwurf eingetragen${failed ? ` – ${failed} ${failed === 1 ? 'Nummer' : 'Nummern'} ohne Antwort, Verbindung oder Nummer prüfen` : ''}.`)
   }
   // Übernehmen: Footprints für den Bauform-Tausch laden, dann auf dem AKTUELLEN Stand neu planen und anwenden

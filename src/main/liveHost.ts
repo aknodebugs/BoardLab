@@ -5,10 +5,11 @@ import { Worker } from 'node:worker_threads'
 import { existsSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { settingsNow } from '../net/offline'
 import { startLiveServer, type LiveBridge, type LiveServer } from '../assistant/live'
 import { libraryDir, type SessionMemo } from '../mcp/session'
 
-export interface WorkerInit { libraryDir: string; ask: boolean; knowledge: boolean; memo?: SessionMemo | null }
+export interface WorkerInit { libraryDir: string; /** Einstellungsdatei mit dem Online-Schalter */ settingsFile: string; ask: boolean; knowledge: boolean; memo?: SessionMemo | null }
 /** Gedächtnis der letzten Sitzung: Ein neu gestarteter Arbeits-Thread (nach Anhalten oder Abbrechen) übernimmt es. */
 let lastMemo: SessionMemo | null = null
 export type ToWorker =
@@ -50,7 +51,7 @@ export async function startLiveWorker(bridge: LiveBridge, o: { file?: string; ex
   }
   if (!existsSync(file)) return inProcess('Datei fehlt: ' + file)
 
-  const init: WorkerInit = { libraryDir: currentLibrary(), ask: !!bridge.ask, knowledge: !!bridge.knowledge, memo: lastMemo }
+  const init: WorkerInit = { libraryDir: currentLibrary(), settingsFile: settingsNow(), ask: !!bridge.ask, knowledge: !!bridge.knowledge, memo: lastMemo }
   let worker: Worker
   try { worker = new Worker(file, { workerData: init, name: 'boardlab-live', ...(o.execArgv ? { execArgv: o.execArgv } : {}) }) }
   catch (e) { return inProcess((e as Error).message) }

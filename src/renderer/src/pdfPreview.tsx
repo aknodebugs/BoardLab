@@ -87,7 +87,8 @@ export function PdfPreview({ src, onClose }: { src: PdfSource; onClose(): void }
   const toLibrary = () => once.run(async () => {
     setSaved('Lege ab …')
     const r = await fetch('/ext/datasheet?code=' + encodeURIComponent(src.code ?? '')).catch(() => null)
-    setSaved(r?.ok ? 'liegt in der Bibliothek' : 'Ablegen fehlgeschlagen')
+    const why = r && !r.ok ? (await r.json().catch(() => null) as { error?: string } | null)?.error : ''
+    setSaved(r?.ok ? 'liegt in der Bibliothek' : 'Ablegen fehlgeschlagen' + (why ? ': ' + why : ''))
   })
   const link = webLink(src.url)
 

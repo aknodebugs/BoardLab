@@ -9,6 +9,7 @@ import { pipeline } from 'node:stream'
 import { handleExt } from './src/net/ext'
 import { findGrundbibliothek, hasLibraryIndex, libraryDataDir } from './src/net/grundbibliothek'
 import { fileIn, foreignRequest, readBody } from './src/net/incoming'
+import { shareSwitch } from './src/net/offline'
 import { defaultSettingsFile } from './src/net/settings'
 
 export const libraryDir = () => {
@@ -25,6 +26,7 @@ const end = (res: ServerResponse, status: number, text: string) => { res.statusC
  */
 export function libraryRoutes(o: { settingsFile?: string; lib?: () => string } = {}): { ext: Connect.NextHandleFunction; lib: Connect.NextHandleFunction } {
   const settingsFile = o.settingsFile ?? defaultSettingsFile(), lib = o.lib ?? libraryDir
+  shareSwitch(settingsFile)
   const own = (handle: (req: Connect.IncomingMessage, res: ServerResponse) => Promise<void> | void): Connect.NextHandleFunction => (req, res) => {
     const why = foreignRequest(req.method ?? 'GET', req.headers)
     if (why) { end(res, 403, 'Nicht erlaubt: ' + why); return }

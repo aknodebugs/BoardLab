@@ -12,7 +12,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import { datasheetFile, handleExt, type ExtCtx } from '../net/ext'
 import { fileIn } from '../net/incoming'
 import { readCapped } from '../net/safeFetch'
-import { useOfflineFile } from '../net/offline'
+import { shareSwitch, useOfflineFile } from '../net/offline'
 import { defaultSettingsFile, readSettings, updateSettings } from '../net/settings'
 import { findLibraryPlace, isThere, libraryIndexOf } from './erreichbar'
 import { keepFolder, startAt } from './lastFolder'
@@ -41,7 +41,7 @@ const rendererDir = join(here, '../renderer')
 // auch der MCP-Server. Abgeleitete Fassungen wie die Update-Testvariante bekommen eigene Einstellungen, damit sie nie
 // den Bibliotheksordner oder die DigiKey-Zugangsdaten der echten Anwendung lesen oder überschreiben.
 const settingsFile = /^boardlab$/i.test(app.getName()) ? defaultSettingsFile() : join(app.getPath('userData'), 'settings.json')
-useOfflineFile(settingsFile)
+useOfflineFile(settingsFile); shareSwitch(settingsFile)
 const rememberLibrary = (dir: string) => { try { updateSettings(settingsFile, s => { s.libraryDir = dir }) } catch { /* nur Komfort */ } }
 /**
  * Bauteilbibliothek (KiCad-Footprints, -Symbole, -3D-Modelle, Suchindex). Reihenfolge: BOARDLAB_LIB, der in den
@@ -77,7 +77,7 @@ const useLibrary = (dir: string) => {
   libraryDir = dir; libraryGrund = isGrundbibliothek(dir); setAppLibraryDir(dir)
   // Der MCP-Server, den Claude startet, nimmt denselben Ordner; findet das Fenster nur die mitgelieferte, sucht er selbst.
   // Dazu der Ort des Programms: Als Erweiterung (.mcpb) läuft er nicht daraus und könnte es sonst nicht öffnen.
-  if (/^boardlab$/i.test(app.getName())) writeShared({ ...(libraryWaits ? { libraryDir: libraryWaits } : libraryGrund ? {} : { libraryDir: dir }), ...(app.isPackaged ? { app: process.execPath } : {}) })
+  if (/^boardlab$/i.test(app.getName())) writeShared({ libraryDir: libraryWaits || (libraryGrund ? undefined : dir), matingBoards: readSettings(settingsFile).matingBoards as string[] | undefined, ...(app.isPackaged ? { app: process.execPath } : {}) })
 }
 
 // Die Oberfläche läuft unter app://boardlab statt file:// – nur so dürfen Hintergrund-Threads
@@ -184,7 +184,7 @@ ipcMain.handle('board:pick', async () => {
     properties: ['openFile']
   })
   if (r.canceled || !r.filePaths[0]) return null
-  try { rememberMate(settingsFile, r.filePaths[0]) } catch { /* dann beim nächsten Öffnen neu wählen */ }
+  try { const s = rememberMate(settingsFile, r.filePaths[0]); if (/^boardlab$/i.test(app.getName())) writeShared({ matingBoards: s.matingBoards as string[] }) } catch { /* dann beim nächsten Öffnen neu wählen */ }
   return readBoardFile(r.filePaths[0])
 })
 ipcMain.handle('board:read', async (_e, path: unknown) => knownMate(settingsFile, path) && existsSync(path) ? readBoardFile(path) : null)

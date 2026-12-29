@@ -4,7 +4,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BomLine } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, importClasses, onSortiment, priceBom, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
 import { api, lcscPart } from './partSource'
-import { useOffline } from './offline'
+import { offlineKnown, useOffline } from './offline'
 
 /** JLC-Sortiment der Bibliothek (offline, mit Lagerbestand): letzter Stand sofort, beim Öffnen der Stückliste neu geladen */
 const sortiment = sortimentLoader(() => api<unknown>('/ext/jlc/stock'))
@@ -44,7 +44,7 @@ export function usePartPrices(lines: BomLine[], boards: number) {
     const codes = codesToAsk(price, answers, retry)
     if (!codes.length) return
     // Gescheitert heißt: keine verwertbare Antwort (Netz, Server) – die Nummer bleibt offen; erneut nur auf Klick
-    asking = asking.then(() => fetchOnlinePrices(codes, answers, priceIo, t => { if (shown.current) setPriceBusy(t) })).catch(() => undefined)
+    asking = asking.then(() => offlineKnown).then(() => fetchOnlinePrices(codes, answers, priceIo, t => { if (shown.current) setPriceBusy(t) })).catch(() => undefined)
       .then(() => { if (!shown.current) return; setPriceBusy(''); setRev(r => r + 1) })
   }, [price])
   // Automatisch: sobald das Sortiment geladen (oder nicht verfügbar) ist, die übrigen Nummern ohne Preis gebündelt abfragen

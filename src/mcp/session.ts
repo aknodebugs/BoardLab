@@ -110,7 +110,8 @@ import { defaultSettingsFile } from '../net/ext'
 import { askStock, codesOf, OFF_NOTE, stockOff, type Catalog } from './stock'
 import { orderCheck } from '../core/export/order'
 import { bomLines } from '../core/export/jlc'
-import { knownMate } from '../main/userFiles'
+import { sharedMate } from '../main/userFiles'
+import { settingsNow } from '../net/offline'
 import { readShared } from '../net/heim'
 import { plainName } from '../net/namen'
 import type { FileStamp } from '../net/gemeinsam'
@@ -202,8 +203,9 @@ export function libraryDir(o: { settingsFile?: string; near?: string } = {}): st
   const lib = process.env.BOARDLAB_LIB?.trim()
   if (lib && !lib.includes('${')) return resolve(lib)
   // zuerst, was das Fenster dem Server nennt (%USERPROFILE%\.boardlab) – aus Claude heraus gestartet kann AppData eine alte Kopie zeigen
-  const told = o.settingsFile ? '' : readShared().libraryDir; if (typeof told === 'string' && told && existsSync(told)) return told
-  try { const s = JSON.parse(readFileSync(o.settingsFile ?? defaultSettingsFile(), 'utf8').replace(/^﻿/, '')); if (typeof s.libraryDir === 'string' && existsSync(s.libraryDir)) return s.libraryDir } catch { /* keine Einstellungen */ }
+  const both = o.settingsFile ? {} : readShared(), told = both.libraryDir; if (typeof told === 'string' && told && existsSync(told)) return told
+  // Hat das Fenster dort schon geschrieben, gilt das: In AppData stünde für den Server womöglich ein alter Ordner
+  if (!Object.keys(both).length) try { const s = JSON.parse(readFileSync(o.settingsFile ?? defaultSettingsFile(), 'utf8').replace(/^﻿/, '')); if (typeof s.libraryDir === 'string' && existsSync(s.libraryDir)) return s.libraryDir } catch { /* keine Einstellungen */ }
   const near = o.near ?? resolve(here, '../../..', 'BoardLab-Bibliothek')
   if (hasLibraryIndex(near)) return near
   // Quelltext liegt unter src/mcp, gebündelt unter out/main – beide zwei Ebenen unter dem Projektordner; im Claude-Paket liegt sie daneben
@@ -895,7 +897,7 @@ export class Session {
   /** Steckverbinder zwischen Platinen; die Gegenplatine wird nur gelesen */
   connectorCheck(a: ConnectorCheckArgs) {
     // Frei ist nur, was der Nutzer in der App selbst als Gegenplatine gewählt hat (Einstellungen) – der Pfad im Projekt allein beweist das nicht
-    const r = connectorCheck(this.need(), a, path => this.load(this.files.read(path, 'board', knownMate(defaultSettingsFile(), path))))
+    const r = connectorCheck(this.need(), a, path => this.load(this.files.read(path, 'board', sharedMate(path, settingsNow()))))
     if (r.board) this.board = r.board
     return r.out
   }
