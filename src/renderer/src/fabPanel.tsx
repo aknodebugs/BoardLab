@@ -100,8 +100,8 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
     return () => window.clearTimeout(t)
   }, [rev, project, author, busy]) // eslint-disable-line react-hooks/exhaustive-deps
 
-  // Ein schon gepacktes Bündel enthält die alten Bestätigungen
-  useEffect(() => setClash(null), [board.signoff])
+  // Ein schon gepacktes Bündel gilt nur für den Stand, die Angaben und das Urteil von vorhin
+  useEffect(() => setClash(null), [board, mask, rev, project, author, release?.run.data, release?.facts])
   const stale = !!built && (!sameForFab(built.base, board) || built.mask !== mask)
   const off = busy ? 'Bitte warten' : !built ? 'Erst erzeugen' : stale ? 'Die Platine wurde seitdem geändert – erst neu erzeugen' : undefined
   const ownMask = mask !== undefined && Math.abs(mask - std) > 1e-9 ? mask : undefined
@@ -119,7 +119,8 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
     setClash(null)
     const saved = await put(b.name, b.zip); if (!saved) return
     // erst nach dem Speichern merken, und auf dem heutigen Stand der Platine
-    const c = now.current; c?.onChange?.({ ...c.board, release: b.state, titleBlock: { ...c.board.titleBlock, rev: b.state.rev || undefined } }, { view: true })
+    const c = now.current; if (c && (!live.current || !sameForFab(live.current.base, c.board))) { setNote(`Gespeichert: ${saved}. Die Platine wurde währenddessen geändert: Das Bündel zeigt den Stand davor, die Revision ist nicht übernommen.`); return }
+    c?.onChange?.({ ...c.board, release: b.state, titleBlock: { ...c.board.titleBlock, rev: b.state.rev || undefined } }, { view: true })
     setNote(`Gespeichert: ${saved} mit ${b.files.length} Dateien. ${b.diff.length ? `Gegenüber dem vorigen Bündel: ${b.diff.length} ${b.diff.length === 1 ? 'Unterschied' : 'Unterschiede'} (steht in Aenderungen.txt).` : ''}`)
   }
   const bundle = (r = rev) => {
@@ -149,7 +150,7 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
         <label><span>Bearbeiter</span><input value={author} maxLength={40} placeholder="–" onChange={e => setAuthor(e.target.value)} /></label>
 </div>
   const clashBox = clash && <div className="advice" role="alert" style={{ marginBottom: 0 }}><b>Revision {clash.state.rev} gibt es schon mit anderem Inhalt</b><ul>{clash.diff.slice(0, 6).map((d, i) => <li key={i}>{d}</li>)}{clash.diff.length > 6 && <li>und {clash.diff.length - 6} weitere</li>}</ul>
-        <div className="row"><button className="primary" disabled={!!offPack} onClick={() => { const r = nextRev(rev.trim()); setRev(r); bundle(r) }}>Als Revision {nextRev(rev.trim())} speichern</button><button onClick={() => void keepBundle(clash)}>Trotzdem als {clash.state.rev}</button></div></div>
+        <div className="row"><button className="primary" disabled={!!offPack} onClick={() => { const r = nextRev(rev.trim()); setRev(r); bundle(r) }}>Als Revision {nextRev(rev.trim())} speichern</button><button disabled={!!offPack} onClick={() => void keepBundle(clash)}>Trotzdem als {clash.state.rev}</button></div></div>
 
   return <>
     <h2>Dateien für die Fertigung <small>{head[0]}</small></h2>

@@ -3,6 +3,7 @@
 // sie stehen im Freigabebündel als nicht bestätigt (Freigabe.txt).
 import type { Board } from '../model'
 import { digest, sumOf } from '../review/approvals'
+import { polarityOf } from './assemblyPlan'
 import { bomLines, cplCorrection, cplParts } from './jlc'
 import type { PartInfo } from './order'
 
@@ -13,15 +14,21 @@ export function cleanSignoff(v: unknown): Signoff | null {
   if (!isObj(v) || !Array.isArray(v.items)) return null
   return { ...(typeof v.by === 'string' && v.by.trim() ? { by: v.by.trim().slice(0, 80) } : {}), items: v.items.filter((x): x is Signoff['items'][number] => isObj(x) && typeof x.text === 'string' && typeof x.sum === 'string' && Number.isFinite(x.at)).slice(0, 100).map(x => ({ text: x.text, at: x.at, sum: x.sum })) }
 }
-/** Stand der Fertigungsdaten. Von der Drehung zählt, was in der Bestückungsliste steht, nicht die gelernte Tabelle dahinter; mask = von Hand geänderte Lötstopp-Aufweitung */
-export const signSum = (b: Board, mask?: number): string => sumOf([digest({ ...b, cplRot: undefined, cplZero: undefined }, 'fab'), cplParts(b).map(f => [f.ref, f.at.x, f.at.y, cplCorrection(b, f).deg]), mask ?? null])
+/** Stand der Fertigungsdaten, dazu Polung (Bestückungsplan) und Schaltplan (Schaltplan.pdf). Von der Drehung zählt, was in der Bestückungsliste steht, nicht die gelernte Tabelle dahinter; mask = von Hand geänderte Lötstopp-Aufweitung */
+export const signSum = (b: Board, mask?: number): string => sumOf([digest({ ...b, cplRot: undefined, cplZero: undefined }, 'fab'), cplParts(b).map(f => [f.ref, f.at.x, f.at.y, cplCorrection(b, f).deg]), mask ?? null, b.footprints.map(f => { const p = polarityOf(f); return p && p !== 'unknown' ? [f.ref, p.mark, p.pad.num] : p ?? null }), b.schematic ?? null])
 /** Prüfsumme je Bestätigung: dazu das, was in den Fertigungsdaten nicht steht, aber im Text gemeint ist */
 const sumFor = (b: Board, text: string, base: string): string => sumOf([base, /Gehäuse/.test(text) ? b.case ?? null : null, /freigegebene Warnung/.test(text) ? b.waivers ?? null : null, /hingenommen/.test(text) ? b.settled ?? null : null])
 export interface SignState { text: string; /** bestätigt für genau diesen Stand */ at?: number; /** war bestätigt, die Platine ist seitdem geändert */ stale?: true }
-export const signStates = (b: Board, confirm: readonly string[], base = signSum(b)): SignState[] => confirm.map(text => { const x = b.signoff?.items.find(i => i.text === text); return !x ? { text } : x.sum === sumFor(b, text, base) ? { text, at: x.at } : { text, stale: true } })
+/** „Drehung ansehen: U1, U2" deckt auch „Drehung ansehen: U2": Wird die Liste kürzer, ist alles darin schon angesehen. Gekürzte Listen („…") zählen nur im Wortlaut */
+function covers(had: string, text: string): boolean {
+  if (had === text) return true
+  const split = (t: string) => { const m = /^([^:]+): ([A-Za-z]+\d+(?:, [A-Za-z]+\d+)*)$/.exec(t); return m && { what: m[1], refs: m[2].split(', ') } }, a = split(had), b = split(text)
+  return !!a && !!b && a.what === b.what && b.refs.every(r => a.refs.includes(r))
+}
+export const signStates = (b: Board, confirm: readonly string[], base = signSum(b)): SignState[] => confirm.map(text => { const l = b.signoff?.items.filter(i => covers(i.text, text)) ?? [], x = l.find(i => i.sum === sumFor(b, i.text, base)) ?? l.find(i => i.text === text); return !x ? { text } : x.sum === sumFor(b, text, base) ? { text, at: x.at } : { text, stale: true } })
 export function sign(b: Board, text: string, on: boolean, now = Date.now(), base = signSum(b)): Board {
   // Bestätigungen früherer Stände fallen dabei weg, sie gelten ohnehin nicht mehr
-  const items = (b.signoff?.items ?? []).filter(i => i.text !== text && i.sum === sumFor(b, i.text, base)); if (on) items.push({ text, at: now, sum: sumFor(b, text, base) })
+  const items = (b.signoff?.items ?? []).filter(i => !covers(i.text, text) && i.sum === sumFor(b, i.text, base)); if (on) items.push({ text, at: now, sum: sumFor(b, text, base) })
   return { ...b, signoff: { ...b.signoff, items } }
 }
 

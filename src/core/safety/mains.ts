@@ -62,7 +62,7 @@ function mainsPart(f: Footprint): boolean {
  *  nach Wechselspannung aussieht (ACIN1, AC_L), und auch dann nur als Verdacht. */
 const varistor = (f: Footprint, board: Board) => /^(MOV|VDR|VARISTOR)\b/i.test(f.value.trim()) && f.pads.filter(isPin).length <= 4 && padNets(f).length >= 2 && padNets(f).some(n => !!mainsName(board.nets[n] ?? ''))
 /** Kondensator über die Trennstelle (Y-Kondensator): verbindet nicht galvanisch */
-const SERIES = /^(F|FU|NTC|RT|TH|L|FL|LF|CMC|DR)$/, LIVE = /^(R|D|BR|GR|ZD|Q|TR|TY|TRIAC|SCR)$/
+const SWITCH = /^(SW|S|JP)$/, SERIES = /^(F|FU|NTC|RT|TH|L|FL|LF|CMC|DR|SW|S|JP)$/, LIVE = /^(R|D|BR|GR|ZD|Q|TR|TY|TRIAC|SCR)$/
 
 /** Teile, über die nichts auf die Platine kommt. Alles andere (Klemme, Sicherung, Relais, Übertrager, Lötpunkt, unbekannt) kann Netzspannung zuführen. */
 const INNER = /^(R|RN|RA|RP|C|CP|CE|CN?A|L|FB|D|ZD|DZ|LED|Q|U|IC|Y|XTAL|FID)$/
@@ -101,6 +101,17 @@ function wiringOf(board: Board) {
   return { enters, lowPin }
 }
 
+/** Kontakte eines Relais je Pol: COM, NO, NC am Pinnamen oder 11, 12, 14 neben A1 und A2. Andere Zählungen bleiben unerkannt */
+function contacts(f: Footprint): number[][] {
+  const iec = ['A1', 'A2'].every(x => f.pads.some(p => p.num.toUpperCase() === x)), pole = new Map<string, Set<number>>()
+  for (const p of f.pads) {
+    if (!isPin(p) || p.net <= 0) continue
+    const m = /^(?:COM|NO|NC)[-_ ]?(\d?)$/i.exec((p.pin ?? '').trim()) ?? /^(?:COM|NO|NC)[-_ ]?(\d?)$/i.exec(p.num) ?? (iec ? /^([1-4])[1248]$/.exec(p.num) : null)
+    if (m) pole.set(m[1], (pole.get(m[1]) ?? new Set()).add(p.net))
+  }
+  return [...pole.values()].filter(s => s.size > 1).map(s => [...s])
+}
+
 export function mainsOf(board: Board): MainsMap {
   const hot = new Map<number, HotNet>(), earth = new Set<number>(), live: MainsMap['live'] = []
   const named = board.nets.map((n, i) => i && n ? mainsName(n) : null)
@@ -128,29 +139,39 @@ export function mainsOf(board: Board): MainsMap {
   const buffered = new Set(board.footprints.filter(f => /^C$/.test(prefix(f))).flatMap(padNets))
   const rectifies = (f: Footprint, n: number) => /^(BR|GR)$/.test(prefix(f)) || (/^(D|DB)$/.test(prefix(f)) && (padNets(f).length >= 3 || buffered.has(n)))
   const dcOf = (n: number) => { const v = Math.abs(railVoltage(board.nets[n] ?? '') ?? 0); return { ...(v > 60 ? { volts: v } : {}) } }
-  // Weiter durch Bauteile, die nicht trennen: Sicherung, Heißleiter, Drossel führen denselben Leiter; hinter Widerstand,
-  // Diode, Brücke und Triac liegt die Netzseite. Optokoppler, Relais, Übertrager, Netzteilmodule und Kondensatoren trennen.
+  // Weiter durch Bauteile, die nicht trennen: Sicherung, Heißleiter, Drossel, geschlossener Schalter und Lötbrücke führen denselben Leiter; hinter
+  // Widerstand, Diode, Brücke und Triac liegt die Netzseite. Optokoppler, Relaisspule, Übertrager, Netzteilmodule und Kondensatoren trennen.
+  const links = board.footprints.flatMap(f => {
+    const p = prefix(f), same = SERIES.test(p), pins = f.pads.filter(q => isPin(q)).length
+    if (/^(K|RL|RLY|REL)$/.test(p)) return contacts(f).map(nets => ({ f, nets, same: true, sw: true, rect: false }))
+    // Kontrolllampe und Gehäusestifte: Netzschalter haben bis zu sechs Anschlüsse
+    if ((!same && !LIVE.test(p)) || pins > (SWITCH.test(p) ? 6 : same ? 4 : 5)) return []
+    const nets = padNets(f); return [{ f, nets, same, sw: SWITCH.test(p), rect: nets.some(n => rectifies(f, n)) }]
+  })
   for (let grew = true; grew;) {
     grew = false
-    for (const f of board.footprints) {
-      const p = prefix(f), same = SERIES.test(p), further = LIVE.test(p)
-      if ((!same && !further) || f.pads.filter(q => isPin(q)).length > (same ? 4 : 5)) continue
-      const nets = padNets(f), src = nets.filter(n => hot.has(n))
+    for (const { f, nets, same, sw } of links) {
+      const src = nets.filter(n => hot.has(n))
       if (!src.length) continue
-      const from = hot.get(src[0])!
+      const from = hot.get(src.find(n => hot.get(n)!.dc) ?? src[0])!
       for (const n of nets) {
         if (hot.has(n) || earth.has(n)) continue
         if (keep(n)) { if (!live.some(l => l.net === n)) live.push({ net: n, from: src[0], ref: f.ref }); continue }
         const two = nets.length === 2
-        hot.set(n, { role: same && two ? from.role : same ? 'L' : 'prim', sure: from.sure, why: `über ${f.ref} an ${from.why}`, ...(rectifies(f, n) || (same && from.dc) ? { dc: dcOf(n) } : {}) })
+        hot.set(n, { role: same && two ? from.role : same ? 'L' : 'prim', sure: from.sure && (two || !sw || src.length > 1), why: `über ${f.ref} an ${from.why}`, ...(rectifies(f, n) || from.dc ? { dc: dcOf(n) } : {}) })
         grew = true
       }
     }
   }
-  // Nennt eine Seite des Gleichrichters ihre Spannung (+325V), gilt sie auch für die andere (Minus des Zwischenkreises)
-  for (const f of board.footprints) if (/^(BR|GR|DB?)$/.test(prefix(f))) {
-    const l = padNets(f).flatMap(n => hot.get(n)?.dc ?? []), volts = Math.max(0, ...l.map(d => d.volts ?? 0))
-    if (volts) for (const d of l) d.volts ??= volts
+  // Nennt ein Netz des Zwischenkreises seine Spannung (+325V), gilt sie auch für die andere Seite des Gleichrichters und hinter Messwiderstand,
+  // Diode und Transistor, solange ein Netz nicht selbst eine nennt
+  const own = new Set([...hot].filter(([, x]) => x.dc?.volts).map(([n]) => n))
+  for (let grew = true; grew;) {
+    grew = false
+    for (const { nets, rect } of links) {
+      const volts = Math.max(0, ...nets.map(n => hot.get(n)?.dc?.volts ?? 0)); if (!volts) continue
+      for (const n of nets) { const h = hot.get(n); if (!h || own.has(n) || (h.dc?.volts ?? 0) >= volts || !h.dc && (rect || h.role !== 'prim')) continue; h.dc = { volts }; grew = true }
+    }
   }
   return { hot, earth, live, unclear: [] }
 
@@ -167,7 +188,7 @@ export function mainsOf(board: Board): MainsMap {
 export const mainsNets = (board: Board): Set<number> => new Set(mainsOf(board).hot.keys())
 
 const EPS = 0.002
-const mm = (v: number, d = 2) => v.toFixed(d).replace(/\.?0+$/, '').replace('.', ',') || '0'
+const mm = (v: number, d = 2) => (d ? v.toFixed(d).replace(/\.?0+$/, '') : v.toFixed(0)).replace('.', ',')
 
 /** Kupferpaare rund um die Netzspannung, einmal gerechnet für Regelprüfung und EMV */
 function mainsPairs(board: Board, hot: Map<number, HotNet>, reach: number): Copper {
@@ -211,7 +232,7 @@ export function mainsChecks(board: Board): Violation[] {
   /** Grenzen und Normstelle eines Paars: hinter dem Gleichrichter die Spannung, die der Netzname nennt */
   const at = (h: number, o: number) => { const v = Math.max(hot.get(h)?.dc?.volts ?? 0, hot.get(o)?.dc?.volts ?? 0); return v > 250 ? { L: mainsLimits(ovc, v), norm: norm.replace('250 V', mm(v, 0) + ' V Gleichspannung laut Netzname') } : { L, norm } }
   const phase = (n: number) => { const r = hot.get(n)?.role; return r === 'L1' || r === 'L2' || r === 'L3' ? r : undefined }
-  const copper = mainsPairs(board, hot, Math.max(L.creepReinforced, ...[...hot.values()].map(x => x.dc?.volts ? mainsLimits(ovc, x.dc.volts).creepReinforced : 0)))
+  const reach = Math.max(L.creepReinforced, ...[...hot.values()].map(x => x.dc?.volts ? mainsLimits(ovc, x.dc.volts).creepReinforced : 0)), copper = mainsPairs(board, hot, reach)
   const surface = new Surface(board, SLOT_MIN)
   const prims = new Map<number, Prim[]>()
   const prim = (i: number) => { let p = prims.get(i); if (!p) prims.set(i, p = primsOf(board, copper.owners[i])); return p }
@@ -257,7 +278,7 @@ export function mainsChecks(board: Board): Violation[] {
       break
     }
   }
-  out.push(...[...seen.values()].map(({ rank, ...v }) => v), ...edgeWraps(board, copper, hot, needs, prim))
+  out.push(...[...seen.values()].map(({ rank, ...v }) => v), ...edgeWraps(board, copper, hot, needs, prim, reach))
   const open = [...hot].filter(([, x]) => x.dc && !x.dc.volts).map(([n]) => n)
   if (open.length) {
     const p = board.footprints.flatMap(f => f.pads).find(q => q.net === open[0])
@@ -271,10 +292,10 @@ export function mainsChecks(board: Board): Violation[] {
 }
 
 /** Kriechstrecken über den Rand der Platine (Kante, Ausschnitt, Bohrung) von der Ober- auf die Unterseite */
-function edgeWraps(board: Board, copper: Copper, hot: Map<number, HotNet>, needs: (h: number, o: number, sameHot: boolean) => { creep: number; severity: 'error' | 'warn'; text: (w: string, n: number) => string }[], prim: (i: number) => Prim[]): Violation[] {
+function edgeWraps(board: Board, copper: Copper, hot: Map<number, HotNet>, needs: (h: number, o: number, sameHot: boolean) => { creep: number; severity: 'error' | 'warn'; text: (w: string, n: number) => string }[], prim: (i: number) => Prim[], reach: number): Violation[] {
   const last = board.copperLayers.length - 1, T = board.thickness || 1.6
   if (last < 1) return []
-  const max = mainsLimits(3).creepReinforced - T
+  const max = Math.max(mainsLimits(3).creepReinforced, reach) - T
   if (max <= 0) return []
   const pts = Surface.rimPoints(board)
   // Kupferteile der beiden Außenlagen in Kantennähe, je Randpunkt der kleinste Abstand je Netz

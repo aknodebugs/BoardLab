@@ -248,13 +248,15 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
       setEntwurfDone(false)
     }
     setOffer(null)
-    if (!isLocal(model)) { const s = status?.loggedIn ? status : await check(); if (!s?.found || !s.loggedIn || !s.subscription) return }
+    // Lässt sich nichts senden, kommt der Text zurück ins Eingabefeld, vor das, was dort inzwischen steht
+    const back = () => setText(x => !x.trim() || x.trim() === t ? t : `${t}\n${x}`)
+    if (isLocal(model)) { if (!localPick) { back(); return } } else { const s = status?.loggedIn ? status : await check(); if (!s?.found || !s.loggedIn || !s.subscription) { back(); return } }
     await hush.settled()
     setMsgs(m => [...m, { role: 'user', parts: [{ k: 'text', text: t }] }]); setText(''); setBusy(true)
     let ok = false, why = ''
     try { ok = await chatApi.send(context ? `(Stand in der App: ${context})\n\n${t}` : t, session.current || undefined, model || undefined) } catch (e) { why = ' ' + errText(e) }
     if (!ok) { setBusy(false); setMsgs(m => [...m, { role: 'note', error: true, parts: [{ k: 'text', text: (isLocal(model) ? 'Das lokale Modell ließ sich nicht ansprechen – läuft der Server noch?' : 'Claude Code ließ sich nicht starten.') + why }] }]) }
-  }), [busy, status, check, context, model, entwurfDone, hush, once])
+  }), [busy, status, check, context, model, !!localPick, entwurfDone, hush, once])
   const able = async () => { if (isLocal(model)) return !!localPick; const s = status?.loggedIn ? status : await check(); return !!s?.found && !!s.loggedIn && !!s.subscription }
   const toDesign = (t: string) => { setEntwurfText(t); setEntwurfOpen(true) }
   useEffect(() => {
@@ -281,7 +283,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     {text.trim() && <p>Dein Text ist gemerkt und steht danach im Eingabefeld.</p>}
     {chatApi && <div className="alinks">
       {mode === 'claude' && status && <button className="link" onClick={() => { setMode('local'); if (!locals.length) setSetupOpen(true) }} title={locals.length ? `Auf Lokal umschalten: ${locals.length} Modelle gefunden, ohne Internet und ohne Kosten` : 'Eine KI auf diesem Rechner einrichten, ohne Internet und ohne Kosten'}>Lokale KI …</button>}
-      {onConnect && (mode === 'local' || !status) && <button className="link" data-help="claude-connect" onClick={onConnect} title="Lieber direkt in Claude oder Antigravity schreiben">KI verbinden (MCP) …</button>}
+      {onConnect && (mode === 'local' || !status || !!mate || !!statusErr) && <button className="link" data-help="claude-connect" onClick={onConnect} title="Lieber direkt in Claude oder Antigravity schreiben">KI verbinden (MCP) …</button>}
     </div>}
   </div>
   const again = (t: string) => <button className="link" onClick={() => void check()}>{t}</button>
@@ -292,7 +294,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     : mode === 'local' ? (!locals.length ? step('Lokale KI einrichten', 'BoardLab schlägt ein passendes Modell vor und richtet es ein. Danach geht es auch ohne Internet.', <button className="primary wide" onClick={() => setSetupOpen(true)}>Rechner prüfen und einrichten …</button>, { sub: again('Läuft Ollama schon? Erneut suchen') })
       : !isLocal(localModel) ? step('Modell wird gewählt …', '')
       : step('Modell nicht erreichbar', `${localName(localModel)} ist nicht da: Server aus oder Modell gelöscht. Unten ein anderes wählen.`, <button className="primary wide" onClick={() => setSetupOpen(true)}>Lokale KI einrichten …</button>, { sub: again('Erneut suchen') }))
-    : mate ? step(`Verbunden mit ${mate.name}`, '', undefined, { text: `Schreib in ${mate.name}, was du brauchst. BoardLab arbeitet hier sichtbar mit.` })
+    : mate ? step(`Verbunden mit ${mate.name}`, '', undefined, { text: `Schreib dort, was du brauchst. BoardLab arbeitet hier sichtbar mit.` })
     : step('In Claude schreiben', 'Einmal verbinden, dann schreibst du in Claude oder Antigravity und BoardLab arbeitet hier sichtbar mit. Schon verbunden? Schreib einfach dort.', onConnect && <button className="primary wide" data-help="claude-connect" onClick={onConnect}>KI verbinden (MCP) …</button>)
 
   return (

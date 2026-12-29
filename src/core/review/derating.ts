@@ -7,6 +7,7 @@ import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Input, Trust } from '../calc/basis'
 import { netCurrents } from '../current/ampacity'
+import { KICAD_CP } from '../pkgNames'
 import { mpnOf } from '../export/jlc'
 import { classify, type PkgInfo } from '../packages'
 import { partValue } from '../circuit/values'
@@ -181,7 +182,7 @@ export function plusPad(c: LimitCtx, f: Footprint): { pad: Pad; how: 'Pinname' |
   if (plus.length === 1) return { pad: plus[0], how: 'Pinname' }
   if (minus.length === 1 && ps.length === 2) return { pad: ps.find(p => p !== minus[0])!, how: 'Pinname' }
   const one = ps.find(p => p.num === '1'); if (!one) return undefined
-  return { pad: one, how: /(^|:)CP_/.test(f.lib) ? 'Bibliothek' : 'vermutet' }
+  return { pad: one, how: KICAD_CP.test(f.lib) ? 'Bibliothek' : 'vermutet' }
 }
 function capacitors(c: LimitCtx, add: ReturnType<typeof collector>) {
   for (const f of c.parts) {
@@ -363,7 +364,7 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
   const clamp = (x: { u: number; how: string }) => { const z = zen && zenerVolts(zen); return z && z < x.u ? { u: z, how: `${zen!.ref} begrenzt auf ${show(z, 'V')}` } : x }
   if (vg !== undefined && vs !== undefined && !c.sw(s)) return clamp({ u: Math.abs(vg - vs), how: `Gate ${c.name(g)} ${show(vg, 'V')}, Source ${c.name(s)} ${show(vs, 'V')}` })
   if (vs === undefined) return undefined
-  const rgs = res.find(x => x.to === s)?.r, around = [...new Set([g, ...res.map(x => x.to)])].filter(n => n && n !== s && c.v(n) === undefined)
+  const around = [...new Set([g, ...res.map(x => x.to)])].filter(n => n && n !== s && c.v(n) === undefined)
   /** Widerstände zu einer negativen Schiene, am Gate oder vor dem Gatewiderstand */
   const down = around.flatMap(n => c.on(n).filter(q => prefix(q.f) === 'R' && (c.v(c.far(q.f, n)[0]) ?? 0) < 0).map(q => q.f)), below = down.length > 0
   if (ch === 'P' && vs > 0) {
@@ -371,9 +372,14 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
     if (below) return undefined
     // Wer zieht das Gate nach unten: Masse, ein Transistor nach Masse oder ein Baustein – direkt oder über einen Widerstand
     const pulls = (n: number) => c.gnd(n) || c.v(n) === undefined && c.on(n).some(q => q.f !== f && (c.isIC(q.f) || /^(Q|T|SW|S|BTN)$/.test(prefix(q.f)) && c.nets(q.f).some(c.gnd)))
-    const path = pulls(g) ? { r: 0, ref: '' } : res.filter(x => x.to !== s && x.r !== undefined && pulls(x.to)).map(x => ({ r: x.r!, ref: x.f.ref }))[0]
-    if (!path) return undefined
-    const u = rgs ? vs * rgs / (rgs + path.r) : vs
+    // Alle Wege nach unten können zugleich ziehen: Sie liegen parallel. Ein unlesbarer könnte der stärkste sein
+    const ways = pulls(g) ? [] : res.filter(x => x.to !== s && pulls(x.to)), up = res.filter(x => x.to === s)
+    if (!pulls(g) && !ways.length || ways.some(x => x.r === undefined)) return undefined
+    const together = (l: typeof res) => l.some(x => x.r === 0) ? 0 : 1 / l.reduce((a, x) => a + 1 / x.r!, 0)
+    // Ohne lesbaren Widerstand zur Source zählt die volle Spannung
+    const rgs = up.length && up.every(x => x.r !== undefined) ? together(up) : undefined, path = { r: ways.length ? together(ways) : 0, ref: ways.map(x => x.f.ref).join(', ') }
+    if (rgs === 0 && !path.r) return undefined
+    const u = rgs !== undefined ? vs * rgs / (rgs + path.r) : vs
     return clamp({ u, how: `Source an ${c.name(s)} (${show(vs, 'V')}), Gate wird ${path.ref ? `über ${path.ref} ` : ''}nach Masse gezogen${rgs && path.r ? `, Teiler ${show(rgs, 'Ω')} / ${show(path.r, 'Ω')}` : ''}` })
   }
   if (ch === 'N' && vs === 0) {
@@ -391,14 +397,14 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
     if (outs.length && ![g, ...outs].some(push)) {
       // Er zieht nur nach Masse, High kommt allein von den Widerständen, am Gate oder vor dem Gatewiderstand
       const all = (n: number, but?: Footprint) => c.on(n).filter(q => prefix(q.f) === 'R' && q.f !== but).map(q => ({ f: q.f, r: ohmOf(q.f), to: c.far(q.f, n)[0] }))
-      const o = outs.includes(g) ? undefined : res.find(x => outs.includes(x.to)), atG = res.filter(x => x !== o), atO = o ? all(o.to, o.f) : [], side = [...atG, ...atO]
+      const o = outs.includes(g) ? undefined : res.find(x => outs.includes(x.to)), atG = res.filter(x => x !== o), atO = o ? all(o.to, o.f) : [], side = [...atG, ...atO], known = [...side, ...(o ? [o] : [])].every(x => x.r !== undefined)
       const ups = [...side, ...outs.filter(n => n !== g && n !== o?.to).flatMap(n => all(n))].filter(x => (c.v(x.to) ?? 0) > 0); if (!ups.length) return undefined
       // Zieht ein Widerstand zu einer negativen Schiene, wäre die höchste Schiene keine Obergrenze mehr: nur mit lauter bekannten Netzen rechnen
-      if (below && (down.some(f => !side.some(x => x.f === f)) || outs.length > 1 || side.some(x => !x.r || !c.gnd(x.to) && c.v(x.to) === undefined))) return undefined
-      // Unbekannte Netze (Rückführung zum Eingang, Messung) zählen mit der höchsten Schiene: lieber zu hoch als übersehen
-      const top = Math.max(...ups.map(x => c.v(x.to)!), ...rails), at = (l: typeof res) => l.reduce((a, x) => ({ g: a.g + 1 / x.r!, i: a.i + (c.gnd(x.to) ? 0 : c.v(x.to) ?? top) / x.r! }), { g: 0, i: 0 }), G = at(atG), O = at(atO)
+      if (below && (down.some(f => !side.some(x => x.f === f)) || outs.length > 1 || !known || side.some(x => !c.gnd(x.to) && c.v(x.to) === undefined))) return undefined
+      // Eine 0-Ω-Brücke zählt als 1 mΩ. Unbekannte Netze (Rückführung zum Eingang, Messung) zählen mit der höchsten Schiene: lieber zu hoch als übersehen
+      const top = Math.max(...ups.map(x => c.v(x.to)!), ...rails), ohm = (x: typeof res[number]) => x.r || 1e-3, at = (l: typeof res) => l.reduce((a, x) => ({ g: a.g + 1 / ohm(x), i: a.i + (c.gnd(x.to) ? 0 : c.v(x.to) ?? top) / ohm(x) }), { g: 0, i: 0 }), G = at(atG), O = at(atO)
       // Ersatzquelle vor dem Gatewiderstand: Sie wirkt über ihren eigenen Widerstand und den Gatewiderstand
-      const k = o && O.g ? 1 / (1 / O.g + (o.r ?? 0)) : 0, high = (G.i + (k ? k * O.i / O.g : 0)) / (G.g + k), low = o?.r ? G.i / (G.g + 1 / o.r) : 0, u = Math.abs(low) > Math.abs(high) ? low : high, sure = outs.length === 1 && [...side, ...(o ? [o] : [])].every(x => x.r) && Number.isFinite(u)
+      const k = o && O.g ? 1 / (1 / O.g + ohm(o)) : 0, high = (G.i + (k ? k * O.i / O.g : 0)) / (G.g + k), low = o ? G.i / (G.g + 1 / ohm(o)) : 0, u = Math.abs(low) > Math.abs(high) ? low : high, sure = outs.length === 1 && known && Number.isFinite(u)
       const ref = pulls(outs[0])[0].ref, by = ups.map(x => x.f.ref).join(', ')
       return clamp(sure ? { u: Math.abs(u), how: `${ref} hat einen offenen Ausgang; Gate über ${by} ${u === high ? 'hochgezogen' : 'beschaltet, bei leitendem Ausgang'}, im Teiler ${show(u, 'V')}` } : { u: top, how: `${ref} hat einen offenen Ausgang; Gate über ${by} hochgezogen, höchstens ${show(top, 'V')}` })
     }

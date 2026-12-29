@@ -1,6 +1,7 @@
 // Kupfer in EasyEDA stellenweise ändern: einzelne Bahnen und Vias, Masse-Vias, breitere Bahnen. Gerechnet und geprüft wird an dem Stand, den
 // EasyEDA zuletzt gespeichert hat; gezeichnet wird in EasyEDA (mcp/easyeda/scripts.ts, DRAW). Reine Rechnung, keine Verbindung nach draußen.
 import { runDrc, type DrcKind } from '../drc'
+import { analyzeCopper } from '../edit/copper'
 import { angleOff, arcPoints, distToSegment, rotate } from '../geom'
 import { routeAll, type RouteAllOptions } from '../edit/routeAll'
 import type { Board, Track, Vec2, Via } from '../model'
@@ -152,12 +153,15 @@ export function easeCopper(board: Board, held: ReadonlySet<number> = NONE): Boar
   // Unter die Mindestbreite geht keine Bahn, unter die Sollbreite höchstens 2 % (weniger als die Fertigungstoleranz). Sonst gibt die Bahn oder das Via daneben nach
   const own = netRules(board), less = (w: number, miss: number) => Math.floor((w - 2 * miss - 1e-6) * 1000) / 1000, least = (t: Track) => Math.max(fabWidth(board), Math.min(t.w, Math.max(own[t.net]?.trackWidth ?? 0, 0.98 * (own[t.net]?.width ?? r.trackWidth))))
   const ring = 2 * Math.max(0.1, limitsOf(r, board).viaRing), thin = new Map<Track, number>(), small = new Map<Via, number>()
+  // Nur Kupfer, das selbst zu dicht liegt: Neben einem Pad beginnt oft auch eine Bahn seines eigenen Netzes, die niemandem zu nahe kommt
+  const cu = analyzeCopper(sharp, need, true, undefined, false, (a, b) => a.net !== b.net), close = new Set<Track | Via>()
+  for (const p of cu.pairs) if (p.gap < need - 1e-4 && p.gap >= need - 0.01) for (const o of [cu.owners[p.a], cu.owners[p.b]]) { const x = o.kind === 'track' ? board.tracks[o.i] : o.kind === 'via' ? board.vias[o.i] : undefined; if (x) close.add(x) }
   for (const v of runDrc(sharp).violations) {
     if (v.kind !== 'clearance' || v.value === undefined || v.value >= need - 1e-4 || v.value < need - 0.01) continue
     // Neben einem Via nennt die Prüfung dessen Mitte
     const hub = board.vias.find(x => Math.hypot(x.at.x - v.at.x, x.at.y - v.at.y) < 1e-3)
-    const miss = need - v.value, t = board.tracks.filter(t => !t.m && !held.has(t.net) && t.net !== hub?.net && (!v.layer || t.layer === v.layer) && distToSegment(v.at, t.a, t.b) < t.w / 2 + need + (hub ? hub.d / 2 : 0) && less(t.w, miss) >= least(t))
-    if (t.length) for (const x of t) thin.set(x, Math.max(thin.get(x) ?? 0, miss)); else for (const x of board.vias) if (!held.has(x.net) && Math.hypot(x.at.x - v.at.x, x.at.y - v.at.y) < x.d / 2 + need) small.set(x, Math.max(small.get(x) ?? 0, miss))
+    const miss = need - v.value, t = board.tracks.filter(t => close.has(t) && !t.m && !held.has(t.net) && t.net !== hub?.net && (!v.layer || t.layer === v.layer) && distToSegment(v.at, t.a, t.b) < t.w / 2 + need + (hub ? hub.d / 2 : 0) && less(t.w, miss) >= least(t))
+    if (t.length) for (const x of t) thin.set(x, Math.max(thin.get(x) ?? 0, miss)); else for (const x of board.vias) if (close.has(x) && !held.has(x.net) && Math.hypot(x.at.x - v.at.x, x.at.y - v.at.y) < x.d / 2 + need) small.set(x, Math.max(small.get(x) ?? 0, miss))
   }
   if (!thin.size && !small.size) return board
   return {

@@ -3,6 +3,7 @@
 // danach coerceRequirements) oder der Stichwort-Parser hier als Rückfall – kleine lokale Modelle liefern nicht immer
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
+import { RATING, kiloVolts } from './division'
 import { ntcIn } from './fnValues'
 import { PIXEL_KEY, pixelByVolts, STRIP_MAX, stripIn, stripOuts, withoutStripOuts } from './pixels'
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT } from './controllers'
@@ -677,8 +678,6 @@ function sourceRange(t: string, v: number | undefined, cells: number): { vMin: n
   if (/bordnetz|\bkfz\b|\bpkw\b|\blkw\b|\bim\s+auto\b|\bin\s+(?:the|a)\s+car\b|zigarettenanzünder|automotive/.test(t) && !/netzteil/.test(t) && (v === 12 || v === 24)) return v === 12 ? { vMin: 9, vMax: 16 } : { vMin: 16, vMax: 32 }
   return undefined
 }
-/** Wert, der keine Eingangsspannung ist, sondern eine Festigkeit („Isolation 2500 V", „MOSFET 100 V"). */
-const RATING = /isol|\besd\b|spannungsfest|kondensator|mosfet|\bfet\b|\belko|varistor|\btvs\b|diode|prüfspannung/
 const overVoltText = (vs: number[]) => `${vs.map(v => String(v).replace('.', ',')).join(' V, ')} V: Der Entwurf baut nur Kleinspannung bis 60 V, die Regler im Baukasten vertragen höchstens 32 V am Eingang.`
 /** „3 AA", „3x AAA", „AA x4": Mignon- und Micro-Zellen, auch ohne das Wort Batterie (nur groß geschrieben) */
 const AA_BARE = /(?<![\wäöüß.,-])(\d{1,2}|zwei|drei|vier|fünf|sechs|acht)\s*(?:[x×]\s*|stück\s+)?(AAA?)(?![\wäöüß]|[\s-]*(?:batter|zelle|akku|cell|alkali))/g, AA_AFTER = /(?<![\wäöüß])(AAA?)\s*[x×]\s*(\d{1,2})(?![\wäöüß]|[.,]\d)/g
@@ -919,7 +918,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     let a = m.index!
     if (NEG_NUM.test(t.slice(Math.max(0, a - 30), a)) || negAfter(t, a, b)) continue   // „nicht 12 V, sondern 24 V", „24 V statt 12 V"
     // über 60 V, aber keine Netzspannung (die steht unter „fehlt im Baukasten"): nennen, statt sie still zu übergehen
-    if (v > 60 && v <= 1500 && !new RegExp('^(?:' + MAINS_V + ')').test(t.slice(a)) && !RATING.test(t.slice(Math.max(0, a - 25), b + 25))) overVolt.push(v)
+    if (v > 60 && !new RegExp('^(?:' + MAINS_V + ')').test(t.slice(a)) && !RATING.test(t.slice(Math.max(0, a - 25), b + 25))) overVolt.push(v)
     if (!(v > 0 && v <= 60) || ((v === 5 || v === 10) && inSignalRange(t, a))) continue   // „0-10 V" ist ein Signalbereich, „0-24 V" nicht
     if (/(?:±|\+\s*\/\s*-)\s*$/.test(t.slice(Math.max(0, a - 6), a))) continue   // „±12 V": symmetrisch, steht unter „fehlt im Baukasten"
     // Bereich („12-24 V", „9 bis 36 V", „12 V bis 24 V"): eine Angabe – die untere Grenze zählt nicht für sich
@@ -972,6 +971,10 @@ export function parseRequirements(text: string): { req: Requirements; known: str
   }
   const lack = (text: string) => { r.missing = [...new Set([...(r.missing ?? []), text])] }
   if (outMissing.length) lack(outMissingText(outMissing))
+  for (const m of t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*kv(?:olt)?(?:ac|dc)?(?![a-zäöüß])/g)) {
+    const v = kiloVolts(m[1]), a = m.index!, b = a + m[0].length
+    if (v && v > 60 && !negAfter(t, a, b) && !NEG_NUM.test(t.slice(Math.max(0, a - 30), a)) && !RATING.test(t.slice(Math.max(0, a - 25), b + 25))) overVolt.push(v)
+  }
   if (overVolt.length) lack(overVoltText([...new Set(overVolt)]))
   // Korrektur im Satz („12 V, äh nee, doch 24 V"): die verworfene Angabe zählt nicht
   for (let i = vinCand.length - 2; i >= 0; i--) {

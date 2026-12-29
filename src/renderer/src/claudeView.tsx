@@ -60,7 +60,8 @@ export function useClaudeView(o: { doc: () => string; free: boolean; /** was ger
   }, [end])
   const follow = useCallback((n: number) => { now.current = { id: n, doc: -1, saved: '', who: 'Claude', mark: cb.current.mark() }; setId(n); setHidden(h => h.filter(x => x !== n)); void viewApi?.follow(n) }, [])
   const withBoard = list.filter(m => m.name && !m.away && m.joint !== 'ja' && m.joint !== 'frage' && !hidden.includes(m.id)).sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)
-  const last = list.reduce<LiveMeta | null>((a, m) => !a || m.at > a.at ? m : a, null); if (last) helper = who(last)
+  // boardlab-…: die eigene Verbindungsprüfung
+  const last = list.filter(m => !/^boardlab-/.test(m.who)).reduce<LiveMeta | null>((a, m) => !a || m.at > a.at ? m : a, null); if (last) helper = who(last)
   const at = list.find(m => m.id === id) ?? null, offer = at ? null : withBoard[0] ?? null
   const ask = list.find(m => m.joint === 'frage' && !m.away) ?? null, mate = list.filter(m => m.joint === 'ja' && !m.swap).sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)[0] ?? null
   // Nichts offen und Claude arbeitet gerade: von selbst zusehen. Kurz warten – beim Start kann noch eine Datei aufgehen.

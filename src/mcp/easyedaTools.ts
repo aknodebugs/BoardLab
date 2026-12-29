@@ -286,6 +286,7 @@ class Wechsel {
       const follow = async () => { for (;;) { if (r.state !== 'läuft') return; this.s.step?.(`EasyEDA verlegt, ${Math.round(r.progress ?? 0)} %`); if (left() < 2000) return; const t = Date.now(), wait = Math.min(PEEK, left()); r = await e.invoke(id, ROUTE, { ...args, job: r.job, wait }, 120_000); if (r.state === 'läuft' && Date.now() - t < wait / 2) return } }
       if (m.job) { m.job.seen = Date.now(); this.remember() }
       let saved = m.job?.backup ?? before, r: Run
+      const resumed = m.job?.after
       const late = m.job && (a.pairs?.length || a.keep !== undefined && a.keep !== !!m.job.keep || a.widths && JSON.stringify(a.widths) !== JSON.stringify(m.job.widths)) ? { ignored: 'Der Autorouter lief schon: Neue Angaben (widths, pairs, keep) gelten erst beim nächsten Verlegen.' } : {}
       if (m.job?.after !== undefined) {
         if (a.stop) { lost(); return { routing: 'fertig', note: 'Verlegt ist alles, der Feinschliff ist abgebrochen.', next: 'easyeda_check prüft den Stand.' } }
@@ -310,7 +311,7 @@ class Wechsel {
       const stopped = () => { lost(); return new Error(`Der Autorouter von EasyEDA ist nicht fertig geworden (${r.error ?? r.state}).${saved ? ` Die Sicherung von vorher: ${saved}` : ''}`) }
       await follow()
       const age = () => Date.now() - m.job!.at, slow = () => Date.now() - (m.job!.since ?? m.job!.at) > SLOW, cancel = () => e.invoke(id, ROUTE, { ...args, job: m.job!.id, stop: true }, 60_000)
-      if (r.state === 'läuft' && age() > LATE) { await cancel(); m.job!.late = true; this.remember(); r = { job: r.job, state: 'completed' } }
+      if (r.state === 'läuft' && age() > LATE) { await cancel(); m.job!.late = true; m.job!.after = 0; this.remember(); r = { job: r.job, state: 'completed' } }
       else if (r.state === 'läuft' && !m.job!.fast && slow()) {
         // Bis hier hat EasyEDA in dieser Runde nichts gesetzt: dieselbe Platine mit der schnellen Stufe noch einmal
         const j: NonNullable<Memo['job']> = m.job!; await cancel(); r = await begin(j.planes, [], j.pairs, true)
@@ -353,8 +354,10 @@ class Wechsel {
         () => step(dropSnaps(b, held)), () => { if (!job.widths) return; const w = widenTracks(b, job.widths, held); job.tight = w.tight; job.narrow = w.kept; return step(w.board) }, () => step(easeCopper(b, held))
       ]
       const WHAT = ['lose Enden entfernen', 'an Flächen anbinden', 'Vias in Kühlpads', 'Lücken in Flächen schließen', 'Reststücke entfernen', 'Bahnen verbreitern', 'Rundungsreste ausgleichen']
-      for (let i = job.after ?? 0, first = job.after; i < finish.length; i++) {
-        if (i !== first && left() < (b.tracks.length > 400 ? 15_000 : 3000)) return { unfinished: `Verlegt ist alles, der Feinschliff läuft noch (Schritt ${i + 1} von ${finish.length}).`, ...late, next: 'easyeda_board nur mit route: {} noch einmal aufrufen.' }
+      // Ab hier geht es ohne den Autorouter weiter: Der nächste Aufruf darf nicht nach dessen Auftrag fragen
+      if (job.after === undefined) { job.after = 0; this.remember() }
+      for (let i = job.after; i < finish.length; i++) {
+        if (i !== resumed && left() < (b.tracks.length > 400 ? 15_000 : 3000)) return { unfinished: `Verlegt ist alles, der Feinschliff läuft noch (Schritt ${i + 1} von ${finish.length}).`, ...late, next: 'easyeda_board nur mit route: {} noch einmal aufrufen.' }
         this.s.step?.(`EasyEDA verlegt, Feinschliff ${i + 1} von ${finish.length}`); job.after = i + 1; this.remember()
         // Vorher gemerkt, damit ein zweiter Aufruf während des Schritts ihn nicht doppelt macht. Scheitert er, kommt er einmal noch dran
         try { await finish[i]() } catch (x) {

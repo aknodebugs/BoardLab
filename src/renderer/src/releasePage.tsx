@@ -17,7 +17,7 @@ const lines = (v: VerdictView) => v.blockers.map(b => `${failedTitle(b.title)}: 
 /** Was davon ins Bündel geht (Freigabe.txt) */
 export function signText(board: Board, r: ReleaseFacts, mask?: number): SignText {
   const v = r.run.busy ? null : r.run.data, states = signStates(board, v ? v.confirm : board.signoff?.items.map(i => i.text) ?? [], signSum(board, mask))
-  return { verdict: v ? v.verdict : r.run.failed ? 'nicht geprüft, die Rechnung ist ausgefallen' : 'nicht geprüft, die Prüfung lief beim Speichern noch', states, ...(v ? {} : { unknown: true }), ...(r.facts.assembly === false ? { bare: true } : {}), by: board.signoff?.by, blockers: v ? lines(v) : [], todo: v?.todo ?? [], notChecked: v ? v.notChecked : ['Gesamturteil'], stock: stockView(board, r.facts.parts, r.facts.qty, r.facts.at) }
+  return { verdict: v ? v.verdict : !board.footprints.length ? 'nicht geprüft, die Platine hat keine Bauteile' : r.run.failed ? 'nicht geprüft, die Rechnung ist ausgefallen' : 'nicht geprüft, die Prüfung lief beim Speichern noch', states, ...(v ? {} : { unknown: true }), ...(r.facts.assembly === false ? { bare: true } : {}), by: board.signoff?.by, blockers: v ? lines(v) : [], todo: v?.todo ?? [], notChecked: v ? v.notChecked : ['Gesamturteil'], stock: stockView(board, r.facts.parts, r.facts.qty, r.facts.at) }
 }
 
 const GROUPS: [Row['group'], string][] = [['fab', 'Fertigung'], ['assembly', 'Bestückung'], ['draw', 'Zeichnungen'], ['cad', 'CAD']]
@@ -51,7 +51,7 @@ export function ReleasePage({ board, r, rows, off, busy, fields, mask, clash, on
       </div>
       <div className="rpright">
         <section><h3>Offene Punkte <small>{v ? open.length || 'keine' : ''}</small></h3>
-          {!v ? <p className="hint">{r.run.failed ? `Die Prüfung ist ausgefallen${r.run.why ? `: ${r.run.why}` : ''}.` : 'Wird geprüft …'}</p> : <>{v.blockers.length > 0 && <><p className="rpstop">Sperrt die Bestellung</p><List l={lines(v)} bad /></>}{v.todo.length > 0 && <List l={v.todo} />}
+          {!v ? <p className="hint">{r.run.failed ? `Die Prüfung ist ausgefallen${r.run.why ? `: ${r.run.why}` : ''}.` : board.footprints.length ? 'Wird geprüft …' : 'Die Platine hat keine Bauteile, ein Gesamturteil gibt es dafür nicht.'}</p> : <>{v.blockers.length > 0 && <><p className="rpstop">Sperrt die Bestellung</p><List l={lines(v)} bad /></>}{v.todo.length > 0 && <List l={v.todo} />}
             {v.notChecked.length > 0 && <details><summary>{v.notChecked.length} Punkte hier nicht geprüft</summary><List l={v.notChecked} first={50} /></details>}</>}</section>
         {!bare && <section><h3>Teileverfügbarkeit <small>{stock.at ? `abgefragt am ${time(stock.at)} für ${stock.boards} Platinen` : 'noch nicht abgefragt'}</small></h3>
           {stock.at ? <>{stock.gone.length > 0 && <><p className="rpstop">Nicht lieferbar</p><List l={stock.gone} bad /></>}{stock.short.length > 0 && <><p className="rpstop">Zu wenig da</p><List l={stock.short} bad /></>}<p className="hint">{stock.ok} Teile ausreichend da{stock.unknown.length ? `, ${stock.unknown.length} nicht geprüft` : ''}. Bestände ändern sich täglich.</p>{stock.unknown.length > 0 && <details><summary>Nicht geprüft</summary><List l={stock.unknown} first={50} /></details>}{stock.old.length > 0 && <details><summary>{stock.old.length} ältere Auskünfte</summary><List l={stock.old} first={50} /></details>}</>

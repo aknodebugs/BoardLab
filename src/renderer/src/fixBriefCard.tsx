@@ -21,7 +21,7 @@ export function FixBriefCard({ run, name, easy, ai }: { run: VerdictRun; name: s
   const send = async () => {
     if (!ai) return
     setBusy(true)
-    const ok = await viewApi?.send(ai.id, { t: 'note', note: { id: `${Date.now().toString(36)}-offen`, text: fixBrief(i, NOTE_MAX) }, ...(ai.doc ? { doc: ai.doc } : {}) }).catch(() => false)
+    const ok = await viewApi?.send(ai.id, { t: 'note', note: { id: `${Date.now().toString(36)}-offen`, text: fixBrief(i, NOTE_MAX) }, ...(ai.doc !== undefined ? { doc: ai.doc } : {}) }).catch(() => false)
     setBusy(false); setSaid(ok ? { ok: true, text: `Liegt bereit. ${ai.who} liest ihn beim nächsten Schritt. Wartet ${ai.who} gerade auf dich, schreib dort kurz „weiter“.` } : { ok: false, text: `${ai.who} hat den Auftrag nicht angenommen. Mit „Für die KI kopieren“ geht es trotzdem.` })
   }
   return <div className="advice" data-help="fix-brief"><b>{n === 1 ? 'Einen offenen Punkt' : `${n} offene Punkte`} an die KI geben</b>

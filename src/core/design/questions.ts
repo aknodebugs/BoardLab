@@ -9,7 +9,7 @@ import { ARM_WIDTH, MOTOR_PLAY, motorSize } from './frame'
 import { availableControllers, controllerById, controllerShort, controllerSpec, isAvailable, MCU_NONE } from './controllers'
 import type { Want } from './built'
 import { BUCK_WARM, buckTemp, fpArea, planDesign, type DesignPlan } from './plan'
-import { NOT_POSSIBLE } from './division'
+import { NOT_POSSIBLE, highVolt } from './division'
 import { parseRequirements, applyAnswerEx, blockQuestion, climateProbe, coverage, controllerInText, checkRequirements, LIMITS, RELAY_STD_A, sharedLoadLimit, missingLabel, normalizeRequirements, openQuestions, cellsAtTerminal, vagueCells, withoutMissing, PLUG_ONLY, plugAsked, sensorWishes, type Extra, type Feature, type Question, type Requirements } from './requirements'
 import { mixedLoads } from './relay'
 import { escCount, motorsNamed } from './esc'
@@ -114,7 +114,7 @@ export const DEVICES: Device[] = [
         ]
       },
       { field: 'esc.bec', prio: 2, question: 'Woher bekommt die Platine ihren Strom, und was ist mit den 5 V an den ESC-Steckern?', why: 'Viele Regler geben am mittleren Pin 5 V aus (BEC). Mehrere davon dürfen nie verbunden sein.', suggest: 0, match: [/eigen|klemme|akku|nicht|offen/, /\bbec\b|\besc 1\b/], when: (_t, r) => !!r.esc, options: [{ text: 'eigene Versorgung der Platine, 5 V der ESC nicht verbunden', effect: 'mittlerer Pin offen', set: r => { const { escBec: _b, ...o } = r; return o } }, { text: 'BEC von ESC 1 (5 V) versorgt die Platine', effect: 'keine Versorgungsklemme; nur für Regler mit BEC, mindestens 1 A (Richtwert)', set: r => ({ ...r, escBec: true, power: { source: 'dc', vMin: 4.5, vMax: 5.5 } }) }] },
-      { field: 'esc.rahmen', prio: 1, question: 'Wie wird die Steuerplatine befestigt?', why: 'Mit fertigen Reglern sitzt die Platine auf einem gekauften Rahmen; das Lochbild gibt ihre Größe vor.', suggest: 0, match: [/frei|egal|4 löcher/, /30[,.]?5/, /25[,.]?5/, /selbst|platine (?:ist|soll|als|wird)/], when: (_t, r) => !!r.esc && !(r.board.w && r.board.h), options: [{ text: 'freie Größe, 4 Löcher M3 in den Ecken', set: r => ({ ...r, board: { ...r.board, holes: r.board.holes?.pitch ? r.board.holes : { n: 4, d: 'M3' } } }) }, { text: 'Lochbild 30,5 × 30,5 mm', effect: 'Platine höchstens etwa 38 × 38 mm – eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 38, h: 38, holes: { n: 4, d: 'M3', pitch: 30.5 } } }) }, { text: 'Lochbild 25,5 × 25,5 mm', effect: 'Platine höchstens etwa 34 × 34 mm – sehr eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 34, h: 34, holes: { n: 4, d: 'M3', pitch: 25.5 } } }) }, { text: 'Die Platine soll selbst der Rahmen sein', open: 'Rahmen mit Armen für bürstenlose Motoren', hand: 'Den Rahmen mit Armen baut BoardLab nur für kleine Bürstenmotoren mit Schaltern auf der Platine. Für bürstenlose Motoren einen gekauften Rahmen nehmen.' }] },
+      { field: 'esc.rahmen', prio: 1, question: 'Wie wird die Steuerplatine befestigt?', why: 'Mit fertigen Reglern sitzt die Platine auf einem gekauften Rahmen; das Lochbild gibt ihre Größe vor.', suggest: 0, match: [/frei|egal|4 löcher/, /30[,.]?5/, /25[,.]?5/, /selbst|platine (?:ist|soll|als|wird)/], when: (_t, r) => !!r.esc && !(r.board.w && r.board.h), options: [{ text: 'freie Größe, 4 Löcher M3 in den Ecken', set: r => ({ ...r, board: { ...r.board, holes: r.board.holes?.pitch ? r.board.holes : { n: 4, d: 'M3' } } }) }, { text: 'Lochbild 30,5 × 30,5 mm', effect: 'Platine höchstens etwa 38 × 38 mm – eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 38, h: 38, holes: { n: 4, d: 'M3', pitch: 30.5 } } }) }, { text: 'Lochbild 25,5 × 25,5 mm', effect: 'Platine höchstens etwa 34 × 34 mm – sehr eng für ein Funkmodul.', set: r => ({ ...r, board: { ...r.board, w: 34, h: 34, holes: { n: 4, d: 'M3', pitch: 25.5 } } }) }, { text: 'Die Platine soll selbst der Rahmen sein', open: 'Rahmen mit Armen für bürstenlose Motoren', hand: `${NOT_POSSIBLE}: Den Rahmen mit Armen baut BoardLab nur für kleine Bürstenmotoren mit Schaltern auf der Platine. Für bürstenlose Motoren einen gekauften Rahmen nehmen.` }] },
       { field: 'drohne.imu', prio: 2, question: 'Woher kommt die Lageregelung?', why: 'Ohne Lagesensor (Beschleunigung und Drehrate) fliegt sie nicht stabil.', suggest: 0, options: [{ text: 'Lagesensor direkt auf der Platine (LSM6DS3TR-C)', effect: 'sechs Achsen am I²C-Bus; mit I²C ist die Regelrate auf etwa 1 kHz begrenzt (Richtwert)', set: withX('imu') }, { text: 'Lagesensor als Modul am I²C-Stecker', effect: 'Modul fest und möglichst in der Mitte befestigen', set: withF('i2c') }] },
       { field: 'drohne.funk', prio: 2, question: 'Womit wird gesteuert?', why: 'Reichweite und Anschluss.', suggest: 0, options: [{ text: 'Handy über WLAN', effect: 'kurze Reichweite, kein weiteres Teil', set: withF('wifi') }, { text: 'Fernsteuerung mit Empfänger', open: 'Anschluss für den RC-Empfänger', hand: HAND_HEADER }] },
       { field: 'drohne.akkustand', prio: 2, question: 'Akkuspannung messen?', why: 'Damit sie rechtzeitig landet und der Akku nicht tiefentladen wird.', suggest: 0, options: [{ text: 'Ja, Akkuspannung messen', set: withX('vsense') }, { text: 'Nein, Akkustand nicht messen', info: true, effect: 'kein Schutz vor Tiefentladung' }] }
@@ -310,7 +310,7 @@ const INSTEAD: Record<string, Opt[]> = {
   Display: [{ text: 'OLED mit I²C am I²C-Stecker (4 Pins)', effect: 'fertiges Modul, kein weiterer Baustein nötig', set: withF('i2c') }],
   'Timer- und Logikschaltungen': [{ text: 'Zeitablauf in der Firmware des Controllers', set: r => isAvailable(r.mcu) ? r : { ...r, mcu: 'esp32c3' } }],
   'LiFePO4-Zelle': [{ text: 'Li-Ion- oder LiPo-Zelle statt LiFePO4 nehmen (Ladeschluss 4,2 V)', effect: 'der Lader passt dann zur Zelle; eine LiFePO4-Zelle darf nie an diesen Anschluss', set: oneCell }],
-  Netzspannung: [{ text: 'nur Kleinspannung auf der Platine, Netzseite mit fertigen geprüften Geräten', effect: '230 V kommen nicht auf die Platine: fertiges Netzteil, geprüftes Relais- oder Messmodul im Gehäuse, Anschluss durch eine Elektrofachkraft', drop: 'Netzspannung' }]
+  Netzspannung: [{ text: 'nur Kleinspannung auf der Platine, Netzseite mit fertigen geprüften Geräten', effect: 'Netzspannung und alles über 60 V kommt nicht auf die Platine: fertiges Netzteil, geprüftes Relais- oder Messmodul im Gehäuse, Anschluss durch eine Elektrofachkraft', drop: 'Netzspannung' }]
 }
 const HAND_MISSING: Record<string, string> = {
   'LiFePO4-Zelle': 'Laderegler mit 3,65 V Ladeschluss und Zellenschutz für LiFePO4 nach Datenblatt setzen oder ein fertiges, passendes Lademodul außen verwenden. Die Zelle nie an einen Li-Ion-Lader (4,2 V) anschließen.',
@@ -321,19 +321,19 @@ const HAND_MISSING: Record<string, string> = {
   'Analoge Ein-/Ausgänge': 'Spannungsteiler bzw. Bürde (4–20 mA: 150 Ω ergeben bei 20 mA 3,0 V) und 100 nF an einen freien ADC-Pin, davor eine Schutzdiode.'
 }
 /** Weg von Hand für ein Stichwort aus „fehlt im Baukasten" */
-export const handFor = (label: string): string => layersWay(label) ?? Object.entries(HAND_MISSING).find(([k]) => label.startsWith(k))?.[1] ?? HAND_PART
+export const handFor = (label: string): string => layersWay(label) ?? (highVolt(label) ? HAND_MISSING.Netzspannung : undefined) ?? Object.entries(HAND_MISSING).find(([k]) => label.startsWith(k))?.[1] ?? HAND_PART
 
 const radioOf = (r: Requirements) => /bluetooth|\bble\b/i.test(r.summary)
 function exitFor(req: Requirements, text: string): Exit | undefined {
   const label = req.missing?.includes(text) ? missingLabel(text) : ''
   if (label) {
-    const cap = /höchstens (\d+) /.exec(text), ac = label.startsWith('Netzspannung'), key = Object.keys(INSTEAD).find(k => label.startsWith(k))
+    const cap = /höchstens (\d+) /.exec(text), ac = highVolt(label), key = ac ? 'Netzspannung' : Object.keys(INSTEAD).find(k => label.startsWith(k))
     const wrap = (o: Opt): Opt => ({ ...o, set: r => { const n = dropMissing(r, label); return o.set ? o.set(n) : n } })
     const own = key ? INSTEAD[key].map(wrap) : []
     return {
       field: 'exit.fehlt.' + label, must: ac,
       question: cap ? `${text.split(': ')[1] ?? text}` : `${label}: Dafür gibt es keinen fertigen Baustein. Wie weiter?`,
-      why: ac ? 'Netzspannung ist lebensgefährlich; der Entwurf baut nur Kleinspannung.' : text.slice(text.indexOf(':') + 1).trim().slice(0, 220),
+      why: ac ? 'Netzspannung und Spannungen über 60 V sind lebensgefährlich; der Entwurf baut nur Kleinspannung.' : text.slice(text.indexOf(':') + 1).trim().slice(0, 220),
       options: [...own, ...(ac ? [] : [wrap({ text: cap ? `mit ${cap[1]} bauen` : `ohne ${label} bauen, von Hand ergänzen`, effect: label === 'LiFePO4-Zelle' ? 'kein Lader und kein Akkuanschluss auf der Platine, Versorgung über USB-C; bleibt als „nicht umgesetzt" stehen' : 'bleibt als „nicht umgesetzt" stehen', drop: label })]), STOP]
     }
   }

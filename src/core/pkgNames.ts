@@ -108,3 +108,7 @@ export function chipCode(name: string): string | undefined {
   for (const m of s.matchAll(/(?:^|[^0-9.])(\d{4})(?![0-9.])/g)) if (METRIC[m[1]] && !/^0/.test(m[1])) return METRIC[m[1]]
   return undefined
 }
+
+/** Namen der KiCad-Bibliotheken samt Doppelpunkt: Nur dort ist Pad 1 die Kathode bzw. der Pluspol. „LED_0603" oder „CP_Elec_5x5" allein kann aus jeder Quelle stammen */
+export const KICAD_K = /^(?:Diode|LED)_(?:SMD|THT):/
+export const KICAD_CP = /^Capacitor_(?:SMD|THT|Tantalum_SMD):CP_/

@@ -3,6 +3,7 @@
 import { isFiducial, isPin, type Board, type Footprint, type Pad, type Shape, type Side, type Vec2 } from '../model'
 import { padOutline } from '../geom'
 import { classify } from '../packages'
+import { KICAD_CP, KICAD_K } from '../pkgNames'
 import { footprintBox } from '../edit/edit'
 import { assemblyKind } from './order'
 import { bomLines } from './jlc'
@@ -29,9 +30,9 @@ export function polarityOf(f: Footprint): Polarity {
     if (/bidir|bi-?directional/i.test(`${f.value} ${f.descr ?? ''}`) || pads.every(p => /^A[12]$/i.test((p.pin ?? '').trim())) || /^(P?\d?SM[A-DFJ]*\d|SMAJ|SMBJ|SMCJ|P6KE|1\.5KE)[\d.]*CA/i.test(f.value.trim())) return undefined
     const k = named(/^(K|C|KATHODE|CATHODE|-)$/i); if (k) return { pad: k, mark: 'K' }
     const a = named(/^(A|ANODE|\+)$/i); if (a) { const o = pads.find(p => p.num !== a.num); if (o) return { pad: o, mark: 'K' } }
-    const one = pads.find(p => p.num === '1'); return one && /^(Diode_|LED_)/i.test(f.lib) ? { pad: one, mark: 'K' } : 'unknown'
+    const one = pads.find(p => p.num === '1'); return one && KICAD_K.test(f.lib) ? { pad: one, mark: 'K' } : 'unknown'
   }
-  if (cap || cell) { const p = named(/^(\+|P|PLUS|POS)$/i) ?? (/^Capacitor_\w+:CP/i.test(f.lib) ? pads.find(x => x.num === '1') : undefined); return p ? { pad: p, mark: '+' } : 'unknown' }
+  if (cap || cell) { const p = named(/^(\+|P|PLUS|POS)$/i) ?? (KICAD_CP.test(f.lib) ? pads.find(x => x.num === '1') : undefined); return p ? { pad: p, mark: '+' } : 'unknown' }
   return undefined
 }
 

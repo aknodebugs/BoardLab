@@ -1,6 +1,7 @@
 // Ehrliche Abdeckung: Jedes Hauptwort, jede Typnummer und jede Zahl mit Einheit aus dem Wunsch ist umgesetzt, angenommen
 // oder offen – nichts verschwindet still. coverage() in requirements.ts zählt die erkannten Funktionen; hier steht, was der
 // Parser gar nicht verbraucht hat. Zu jedem offenen Punkt gehört der Weg, ihn von Hand zu bauen.
+import { NOT_POSSIBLE, RATING, kiloVolts } from './division'
 import { dropLater } from './countOrder'
 import { unitDigits } from './numberWords'
 import { controllerInText, coverage, LIMITS, loadLimit, parseRequirements, type Coverage, type Requirements } from './requirements'
@@ -38,7 +39,9 @@ export function onBoard(b: Board | undefined): { holes: number; testPoints: numb
 }
 
 const MOTORS = ['motor', 'motor_1', 'motor_hv', 'motor_big', 'motor_ls']
-const EXTERN = 'Sicherheitsrelais oder Schütz außen in die Zuleitung der Antriebe setzen; ein eigener Öffner des Not-Aus-Tasters schaltet es direkt, ohne die Platine.'
+/** Gehört nicht auf diese Platine: steht in der Aufteilung unter „geht nicht", nie unter „ergänzen" */
+const never = (t: string) => `${NOT_POSSIBLE}: ${t}`
+const EXTERN = never('Sicherheitsrelais oder Schütz außen in die Zuleitung der Antriebe setzen; ein eigener Öffner des Not-Aus-Tasters schaltet es direkt, ohne die Platine.')
 /** Gefahr für Menschen im Spiel: Not-Aus oder Motor */
 const danger = (c: Ctx) => EMERGENCY.test(c.t) || has(c, 'estop', ...MOTORS)
 const cutOff = (c: Ctx) => open('der Not-Aus sperrt nur die Steuereingänge, die Treiber bleiben an der Versorgung', EXTERN)
@@ -47,16 +50,16 @@ const CONCEPTS: Concept[] = [
   // Sicherheitsforderungen zuerst: Kein anderer Erkenner darf sie für erfüllt halten (safety.ts)
   { re: CUT, what: 'Sichere Trennung der Versorgung', check: c => danger(c) ? cutOff(c) : has(c, 'relay') ? { what: 'Stromlos schalten', ...yes('Relaiskontakt') } : side('der Stromlosigkeit', 'Relais oder Trennschalter in die Zuleitung setzen.', 'ein Halbleiterschalter sperrt, trennt aber nicht') },
   { re: CUT_LOOSE, what: 'Sichere Trennung der Versorgung', loose: true, check: (c, w) => EMERGENCY.test(c.t) || has(c, 'estop') ? cutOff(c) : /^sicher/.test(w) && danger(c) ? side('der sicheren Abschaltung', EXTERN, 'die Endstufe schaltet über die Firmware ab') : undefined },
-  { re: CERTIFIED, what: 'Zertifizierte Sicherheitsfunktion', check: c => danger(c) ? open('BoardLab baut keine zertifizierte Sicherheitsfunktion', 'Zugelassenes Sicherheitsrelais oder Sicherheitssteuerung außen verwenden.') : side('der Zertifizierung', 'Prüfstelle oder zugelassene Fertiggeräte einplanen.') },
-  { re: REDUNDANT, what: 'Redundante Sicherheitsfunktion', check: c => danger(c) ? open('alles ist einkanalig aufgebaut', 'Zugelassenes zweikanaliges Sicherheitsrelais außen verwenden.') : side('der Ausfallsicherheit', 'Zweiten, unabhängigen Weg außen vorsehen.', 'alles ist einkanalig aufgebaut') },
-  { re: EXPLOSION, what: 'Explosionsschutz', check: () => open('nur zugelassene Geräte dürfen in diese Umgebung', 'Platine außerhalb des Bereichs anbringen und zugelassene Barrieren verwenden.') },
+  { re: CERTIFIED, what: 'Zertifizierte Sicherheitsfunktion', check: c => danger(c) ? open('BoardLab baut keine zertifizierte Sicherheitsfunktion', never('Zugelassenes Sicherheitsrelais oder Sicherheitssteuerung außen verwenden.')) : side('der Zertifizierung', never('Prüfstelle oder zugelassene Fertiggeräte einplanen.')) },
+  { re: REDUNDANT, what: 'Redundante Sicherheitsfunktion', check: c => danger(c) ? open('alles ist einkanalig aufgebaut', never('Zugelassenes zweikanaliges Sicherheitsrelais außen verwenden.')) : side('der Ausfallsicherheit', never('Zweiten, unabhängigen Weg außen vorsehen.'), 'alles ist einkanalig aufgebaut') },
+  { re: EXPLOSION, what: 'Explosionsschutz', check: () => open('nur zugelassene Geräte dürfen in diese Umgebung', never('Platine außerhalb des Bereichs anbringen und zugelassene Barrieren verwenden.')) },
   { re: /kurzschluss-?(?:fest|sicher|geschützt|schutz)\w*/g, what: 'Kurzschlussschutz', check: c => /akku|batterie/.test(c.t) && has(c, 'bat_guard', 'bat_fuse') ? yes('Sicherung oder Zellenschutz am Akku') : side('der Kurzschlussfestigkeit', 'Je Ausgang eine Sicherung passend zur Leitung setzen; die Belastungsprobe rechnet den Kurzschluss.') },
   { re: /(?:befestigungs|montage|schraub)l[oö]ch\w*|(?:befestigungs)?bohrung\w*|\bm[2-5]\b(?:[- ]?(?:löcher|loch|schrauben?|bohrung\w*))?/g, what: 'Befestigungslöcher', check: c => onBoard(c.board).holes >= (c.req.board.holes?.n || 2) ? yes(`${onBoard(c.board).holes} auf der Platine`) : open(c.board ? `auf der Platine sind ${onBoard(c.board).holes || 'keine'}` : 'nach dem Bau prüfen', 'add_hole mit size "M3" und corners 4 (Abstand der Lochmitten vom Rand in mm).') },
   { re: /(?:prüf|test|mess)punkt\w*|test[- ]?points?/g, what: 'Prüfpunkte', check: c => onBoard(c.board).testPoints ? yes(`${onBoard(c.board).testPoints} gesetzt`) : open('noch nicht gesetzt', 'Nach dem Bau add_test_point für jede Versorgung, GND und wichtige Signale.') },
   { re: /beschriftung\w*|beschriftet\w*|aufdruck\w*|\blogo\b|version\s*\d+(?:[.,]\d+)?/g, what: 'Beschriftung', check: c => onBoard(c.board).texts ? taken('Texte sind auf der Platine – Wortlaut prüfen') : open('noch kein Text auf der Platine', 'Im BoardLab-Fenster Text auf die Lage F.SilkS setzen.') },
   { re: /tiefentlad\w*|unterspannungsabschalt\w*|schutzschaltung\w*|zellenschutz\w*|\bbms\b|dw01\w*/g, what: 'Tiefentladeschutz', check: c => has(c, 'bat_guard') ? yes('Zellenschutz DW01A') : open('kein Zellenschutz im Plan', 'Zelle mit eingebauter Schutzschaltung verwenden.') },
   { re: /strom-?mess\w*|strom\s+messen|\bina\d{3}\w*|energiemess\w*|leistungsmess\w*|stromsensor\w*/g, what: 'Strommessung', check: c => has(c, 'isense') ? yes('Messwiderstand und Messbaustein in der Versorgung') : open('nicht vorgesehen (nur bei Versorgung über die Klemme)', 'INA219 mit Messwiderstand in die Plusleitung setzen und an SDA/SCL legen, oder ein fertiges INA219-Modul am I²C-Stecker verwenden.') },
-  { re: /not-?\s?(?:aus|halt|stopp?)(?![a-zäöüß])|e-?stop\b|emergency[- ]stop|pilztaster\w*|not-?taster\w*/g, what: 'Not-Aus-Eingang', check: c => has(c, 'estop') ? yes('eigener Eingang') : open('fehlt im Baukasten', 'Der Not-Aus gehört in die Versorgung der Antriebe und muss sie ohne Firmware trennen (Schütz oder Sicherheitsrelais außen); zusätzlich ein Eingang als Meldung an den Controller.') },
+  { re: /not-?\s?(?:aus|halt|stopp?)(?![a-zäöüß])|e-?stop\b|emergency[- ]stop|pilztaster\w*|not-?taster\w*/g, what: 'Not-Aus-Eingang', check: c => has(c, 'estop') ? yes('eigener Eingang') : open('fehlt im Baukasten', never('Der Not-Aus gehört in die Versorgung der Antriebe und muss sie ohne Firmware trennen (Schütz oder Sicherheitsrelais außen); zusätzlich ein Eingang als Meldung an den Controller.')) },
   { re: /ohne\s+(?:zu\s+|eigene?s?\s+)?(?:programmier\w*|firmware|software|coden|code\b)|nichts\s+programmier\w*|nicht\s+programmier\w*/g, what: 'Betrieb ohne Programmieren', check: c => c.req.mcu === 'none' ? yes('kein Controller auf der Platine') : open('der Controller tut ohne eigene Firmware nichts', 'Schaltung ohne Controller planen (requirements mcu none) oder dem Nutzer sagen, dass eine Firmware aufgespielt werden muss.') },
   { re: /(?:temperatur\w*\s+(?:mit|über|per)\s+(?:einem\s+)?)?(?:\bntc\b(?:[\s-]*\d+\s?k\w*)?|thermistor\w*|\bpt-?\s?1000?\b|kaltleiter\w*|heißleiter\w*)/g, what: 'NTC-Eingang', check: c => { const g = ntcGap(c.plan, c.req.ntcOhm); return g ? open(g.what.replace(/^NTC-Eingang /, ''), g.how) : has(c, 'ntc_in') ? yes(`Spannungsteiler am ADC-Pin${c.req.ntcBeta ? `, B-Wert ${c.req.ntcBeta} in die Firmware eintragen` : ''}`) : open('fehlt im Baukasten', 'NTC mit 10 kΩ als Teiler zwischen 3,3 V und GND, 100 nF, an einen ADC-Pin. ' + PART) } },
   { re: /drehgeber\w*|encoder\w*|inkrementalgeber\w*/g, what: 'Drehgeber', check: c => has(c, 'encoder') ? yes('Eingänge A und B') : open('fehlt im Baukasten', 'Zwei Eingänge mit 10 kΩ Pull-up und 10 nF, dazu ein Tastereingang. ' + PART) },
@@ -116,8 +119,9 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
   const r = c.req, u = unit.toLowerCase(), p = r.power, nom = p.source === 'usb' ? 5 : p.source === 'battery' ? 3.7 : (p.vMin + p.vMax) / 2
   const miss = (k: 'A' | 'V', why: string, hand: string): Verdict => ({ ...open(why, hand), unmet: k })
   const HAND = 'Wert prüfen und Bauteil oder Regel von Hand anpassen (set_part_fields, set_net_rules).'
-  if (/^(?:v|volt)$/.test(u)) {
-    if (v > 60) return open('Netz- und Hochspannung kommt nicht auf die Platine', 'Fertige, geprüfte Geräte außerhalb verwenden; Anschluss durch eine Elektrofachkraft.')
+  if (u === 'kv' && (!kiloVolts(String(v)) || RATING.test(around))) return taken(kiloVolts(String(v)) ? 'Prüf- oder Haltespannung, keine Versorgung' : 'Drehzahlkonstante des Motors')
+  if (/^(?:k?v|volt)$/.test(u)) {
+    if (v > 60 || u === 'kv' && v > 0.06) return open('Netz- und Hochspannung kommt nicht auf die Platine', 'Fertige, geprüfte Geräte außerhalb verwenden; Anschluss durch eine Elektrofachkraft.')
     if (v >= p.vMin * 0.98 && v <= p.vMax * 1.02 || near(nom, v, 0.03)) return yes('Eingangsspannung')
     if (r.rails.some(x => near(x, v, 0.02))) return yes('Versorgungsschiene')
     if (near(r.motorVoltage, v) && has(c, 'j_esc1')) return taken('Spannung der Motoren; die Regler hängen direkt am Akku, nicht an der Platine')
@@ -161,7 +165,7 @@ function numberState(v: number, unit: string, around: string, c: Ctx): Verdict {
   if (/^(?:ohm|ω)$/.test(u)) return open('Widerstandswert nicht verwendet', 'Bauteilwert mit set_part_fields setzen.')
   return open('Angabe nicht verwendet', HAND)
 }
-const UNIT = /(?<![a-wyzäöüß\d.,-]|[a-zäöüß]x)(-?\d+(?:[.,]\d+)?)\s*-?\s*(volt|v|milliampere|ampere|amps?|mah|ah|ma|a|watt|mw|kw|w|mm|cm|meter|m|°c|grad|khz|mhz|ghz|hz|ohm|Ω|sekunden?|sek|minuten?|min|stunden?|std|h|tagen?|tage?|wochen?|monaten?|monate?|jahren?|jahre?)(?![\wäöüß°])/gi
+const UNIT = /(?<![a-wyzäöüß\d.,-]|[a-zäöüß]x)(-?\d+(?:[.,]\d+)?)\s*-?\s*(volt|kv|v|milliampere|ampere|amps?|mah|ah|ma|a|watt|mw|kw|w|mm|cm|meter|m|°c|grad|khz|mhz|ghz|hz|ohm|Ω|sekunden?|sek|minuten?|min|stunden?|std|h|tagen?|tage?|wochen?|monaten?|monate?|jahren?|jahre?)(?![\wäöüß°])/gi
 /** „potentialfrei" meint bei Relais und Schaltern nur den trockenen Kontakt; eine getrennte Seite verlangt erst „galvanisch" oder ein potentialfreier Eingang oder Bus */
 const dryOnly = (t: string): boolean => /poten[tz]ialfrei/.test(t) && !/galvanisch|poten[tz]ialfrei\w*\s+(?:\w+\s+)?(?:eing[aä]ng|bus|can|rs-?485|signal|versorgung|spannung)/.test(t)
 /** Welche geplante Funktion genau n-mal vorkommt */

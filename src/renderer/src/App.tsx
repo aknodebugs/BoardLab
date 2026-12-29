@@ -1631,7 +1631,7 @@ export function App() {
   useEffect(() => { if (claudeShown.current && !fromClaude(board)) claude.left(); else claude.opened() }, [board]) // eslint-disable-line react-hooks/exhaustive-deps
   const endShown = claudeEnd && board && sameState(board, claudeEnd.board) && (claudeEnd.saved || dirty) ? claudeEnd : null
   /** Wer einen Auftrag annehmen kann: die gezeigte Sitzung oder die, die am offenen Projekt mitarbeitet */
-  const aiTo: AiTarget | null = claude.at && !claude.at.away ? { id: claude.at.id, who: aiName(claude.at.who) } : claude.mate && !claude.mate.away ? { id: claude.mate.id, who: aiName(claude.mate.who), doc: claude.doc() } : null
+  const aiTo: AiTarget | null = claude.at && !claude.at.away && board && sameState(board, claudeShown.current) ? { id: claude.at.id, who: aiName(claude.at.who) } : claude.mate && !claude.mate.away ? { id: claude.mate.id, who: aiName(claude.mate.who), doc: claude.doc() } : null
   const weakLink = useWeakLink(claudeOpen), weakShown = weakLink.show && !claude.at && !claude.offer && !claude.ask && !claude.mate && !endShown
   /** Sitzung, deren Stufen unter der Leiste stehen (wie in ClaudeStrip) */
   const stagesOf = claude.ask ? claude.ask.ask.held ? claude.ask : null : claude.at ?? claude.mate

@@ -192,8 +192,8 @@ export function sameMeaning(ref: string, a: string, b: string): boolean {
 const RCL: Record<string, (t: string) => number | undefined> = { R: partOhm, C: parseFarad, L: parseHenry }
 /** Zwei lesbare Werte an R, C oder L, die nicht dieselbe Zahl sind */
 export function otherValue(ref: string, a: string, b: string): boolean { const f = RCL[pre(ref)], x = f?.(a), y = f?.(b); return x !== undefined && y !== undefined && !near(x, y) }
-/** 0-Ω-Brücke: 0, 0R, 0r0, 0E, 0 ohm, „Jumper 0R" */
-const zeroOhm = (t: string) => /(?:^|[\s/(])0+(?:[.,]0+)?\s*(?:[RrE]0*|\u03a9|\u2126|[oO][hH][mM][sS]?)?(?![\w.,\u00b5\u03bc])/.test(t)
+/** 0-Ω-Brücke: 0, 0R, 0r0, 0E, 0 ohm, „Jumper 0R". Ein Bereich („0-5V"), „0%" oder „0 V" ist keine */
+const zeroOhm = (t: string) => /(?:^|[\s/(])0+(?:[.,]0+)?(?:\s*-?\s*(?:[RrE]0*|\u03a9|\u2126|[oO][hH][mM][sS]?)(?![\w.,\u00b5\u03bc])|(?![\w.,\u00b5\u03bc])(?!\s*(?:[-\u2013\u2014%\u2026~]|\.\.|bis\b|to\b|m?[VA]\b|\u00b0)))/.test(t)
 /** Ausdrücklich ein Widerstandswert: 10k, 4R7, R10, 100 Ω, 10kohm. Eine nackte Zahl oder „10u" ist keiner */
 const ohmText = (t: string) => /(?:^|[\s/(])(?:[Rr]\d+|\d*[.,]?\d+\s*(?:[RrE]\d*|[kKM]\d*[RrE]?|[kKM]?\s*(?:\u03a9|\u2126|[oO][hH][mM][sS]?)))(?![\w\u00b5\u03bc])/.test(t) ? partOhm(t) : undefined
 /** Dieselbe Nummer an verschiedenen Arten (Widerstand und Kondensator). Ein Widerstand auf einem Spulen- oder Kondensatorplatz (0-Ω-Brücke) ist auf beiden Seiten dasselbe Teil und zählt nicht. */

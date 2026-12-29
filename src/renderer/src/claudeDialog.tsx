@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import type { ClaudeStatus, ClientId, ClientStatus, ConnectResult, LinkState, TestResult } from '../../main/claudeConnect'
 import { Modal } from './layerDialog'
 import { errText } from './asyncGuard'
-import { seenSince, useSeen, type Seen } from './aiSeen'
+import { entryChanged, needsRestart, seenSince, useSeen, type Seen } from './aiSeen'
 
 export interface ClaudeApi {
   status(): Promise<ClaudeStatus>
@@ -56,7 +56,8 @@ function Note({ kind, title, children, flat = true }: { kind: 'ok' | 'err' | 'wa
 
 type Busy = { id: ClientId; text: string } | null
 /** Hat sich das Programm bei diesem Fenster schon gemeldet? Erst das zeigt, dass alles sitzt */
-function Contact({ name, seen }: { name: string; seen?: Seen }) {
+function Contact({ name, seen, restart }: { name: string; seen?: Seen; /** Eintrag geändert, die neue Sitzung fehlt noch */ restart?: boolean }) {
+  if (restart) return <div className="aiwait" role="status"><i aria-hidden="true" />{seen?.on ? `${name} läuft noch mit dem alten Eintrag.` : `Wartet auf ${name}.`} Das Programm neu starten und dort eine neue Unterhaltung beginnen.</div>
   return <div className={'aiwait' + (seen?.on ? ' on' : '')} role="status"><i aria-hidden="true" />{seen ? seen.on ? `${name} hat sich gemeldet, ${seenSince(seen)}` : `${name} war um ${seenSince(seen)} verbunden, gerade nicht` : `Wartet auf ${name}. Das Programm neu starten und dort eine neue Unterhaltung beginnen.`}</div>
 }
 function Card({ id, seen, s, launch, blocked, busy, setBusy, reload }: { id: ClientId; seen?: Seen; s: ClientStatus; launch: string; blocked: string; busy: Busy; setBusy: (b: Busy) => void; reload: () => Promise<void> }) {
@@ -66,6 +67,7 @@ function Card({ id, seen, s, launch, blocked, busy, setBusy, reload }: { id: Cli
     setBusy({ id, text }); setRes(null); setTest(null); setSure(false)
     try {
       const r = await job()
+      if (r?.ok) entryChanged(id)
       if (r) { setRes(r); await reload() }
       if (r?.ok && check) { setBusy({ id, text: 'Verbindung wird geprüft …' }); setTest(await claudeApi!.test(id)) }
     } catch (e) { setRes({ ok: false, text: (e as Error).message, backups: [], notes: [] }) } finally { setBusy(null) }
@@ -98,7 +100,7 @@ function Card({ id, seen, s, launch, blocked, busy, setBusy, reload }: { id: Cli
         <button className="link" disabled={!!busy} onClick={() => void run('Ordner wählen …', () => claudeApi!.folder(id, s.entry))}>Weiteren Ordner freigeben …</button>
       </div>}
 
-      {(s.state === 'ok' || s.state === 'weak') && <Contact name={WHO[id] === 'Claude' ? NAME[id] : WHO[id]} seen={seen} />}
+      {(s.state === 'ok' || s.state === 'weak') && <Contact name={WHO[id] === 'Claude' ? NAME[id] : WHO[id]} seen={seen} restart={needsRestart(id, seen)} />}
       {mine && <div className="lsload" style={{ padding: 0 }}><span className="spin" /> {busy!.text}</div>}
       {res && <Note kind={res.ok ? 'ok' : 'err'} title={res.ok ? res.text : 'Das hat nicht geklappt'}>{res.ok ? res.next : res.text}
         {res.notes.map(n => <div key={n}>{n}</div>)}

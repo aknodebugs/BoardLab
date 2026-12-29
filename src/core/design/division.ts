@@ -5,11 +5,21 @@ import type { DesignPlan } from './plan'
 export const NOT_POSSIBLE = 'Geht mit BoardLab nicht'
 /** Gehört nicht auf die Platine: Netzspannung, Ex-Bereich, vom Assistenten selbst als unmöglich eingeordnet. Nie zum Ergänzen vorschlagen */
 const OUTSIDE = /außerhalb|^Nicht von Hand|^Laut Zuordnung nicht möglich/, MAINS = /netzspannung|hochspannung|steckdose|drehstrom|(?<![\d.,])(?:1[12]0|2[2-5]0|3[89]0|400)\s*(?:\/\s*\d+\s*)?v(?:ac)?(?![a-zäöüß])/i
+/** Wert, der keine Versorgung ist, sondern eine Festigkeit („Isolation 2500 V", „MOSFET 100 V", „ESD 8 kV") */
+export const RATING = /isol|\besd\b|spannungsfest|kondensator|mosfet|\bfet\b|\belko|varistor|\btvs\b|diode|prüfspannung|entladung|\bburst\b|\bsurge\b|stoßspannung|überspannung/i
+/** „1,5 kV"; ab 100 ist es die Drehzahlkonstante eines Motors („2300 KV") */
+export const kiloVolts = (n: string): number | undefined => { const v = Number(n.replace(',', '.')); return v > 0 && v < 100 ? v * 1000 : undefined }
+/** Netzspannung oder irgendeine Spannung über 60 V */
+export function highVolt(t: string): boolean {
+  if (MAINS.test(t)) return true
+  if (RATING.test(t)) return false
+  return [...t.matchAll(/(?<![\d.,])(\d+(?:[.,]\d+)?)\s*-?\s*(k?)v(?:olt)?\s?(?:ac|dc)?(?![a-zäöüß])/gi)].some(m => (m[2] ? kiloVolts(m[1]) ?? 0 : Number(m[1].replace(',', '.'))) > 60)
+}
 export interface Division { /** baut build_design; fehlt, solange Pflichtfragen offen sind */ built?: string[]; /** ergänzt die KI danach, mit dem Weg */ add: { what: string; how: string }[]; /** erst mit dem Nutzer klären */ clarify: string[]; not_possible: { what: string; why: string }[]; steps: string }
 /** undefined: Alles steckt im Baukasten, es gibt nichts aufzuteilen */
 export function divide(plan: Pick<DesignPlan, 'blocks'>, byHand: readonly { what: string; how: string }[], o: { /** Pflichtfragen offen: Bausteine stehen noch nicht fest */ draft?: boolean; /** schon mit drop_missing weggelassen */ dropped?: readonly string[] } = {}): Division | undefined {
   if (!byHand.length) return undefined
-  const no = byHand.filter(h => h.how.startsWith(NOT_POSSIBLE) || OUTSIDE.test(h.how) || MAINS.test(h.what)), ask = byHand.filter(h => !no.includes(h) && h.how.startsWith('Den Nutzer fragen')), add = byHand.filter(h => !no.includes(h) && !ask.includes(h))
+  const no = byHand.filter(h => h.how.startsWith(NOT_POSSIBLE) || OUTSIDE.test(h.how) || highVolt(h.what)), ask = byHand.filter(h => !no.includes(h) && h.how.startsWith('Den Nutzer fragen')), add = byHand.filter(h => !no.includes(h) && !ask.includes(h))
   const count = new Map<string, number>(); for (const b of plan.blocks) count.set(b.block.title, (count.get(b.block.title) ?? 0) + 1)
   const low = (t: string) => t.toLowerCase(), decided = (h: { what: string }) => !!o.dropped?.some(d => low(d).startsWith(low(h.what)) || low(h.what).startsWith(low(d))), left = [...add, ...no].filter(h => !decided(h)), settled = !o.draft && !ask.length && !left.length
   const steps = [
