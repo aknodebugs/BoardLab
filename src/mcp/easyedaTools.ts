@@ -80,7 +80,7 @@ const keptText = (k: Kept) => [k.locked && `${k.locked} gesperrte Leiterbahnen o
 interface BoardState { parts: EasyPart[]; tracks: number; vias: number; pours: string[]; inner: number[] }
 
 /** Werkzeuge, die Schaltplan, Anordnung oder Kupfer ändern: gesperrt, solange die offene Platine zu EasyEDA gehört. Regeln, Freigaben, Prüfungen und Export bleiben frei */
-export const EASY_LOCKED = new Set(['set_layers', 'add_inner_planes', 'place_block', 'schematic_add_part', 'schematic_connect', 'schematic_disconnect', 'schematic_mark_unconnected', 'schematic_set_part', 'schematic_remove_part', 'schematic_apply', 'renumber_refs', 'sync_to_board', 'set_part_fields', 'move_component', 'auto_place', 'place_parts', 'set_board_size', 'set_outline', 'add_hole', 'add_pour', 'route_all', 'reroute_nets', 'add_track', 'remove_tracks', 'add_via', 'add_test_point', 'add_fiducials', 'tidy_silk'])
+export const EASY_LOCKED = new Set(['set_layers', 'add_inner_planes', 'place_block', 'schematic_add_part', 'schematic_connect', 'schematic_disconnect', 'schematic_mark_unconnected', 'schematic_set_part', 'schematic_remove_part', 'schematic_apply', 'renumber_refs', 'sync_to_board', 'set_part_fields', 'move_component', 'auto_place', 'place_parts', 'set_board_size', 'set_outline', 'add_hole', 'add_pour', 'route_all', 'reroute_nets', 'add_track', 'remove_tracks', 'add_via', 'add_test_point', 'add_fiducials', 'tidy_silk', 'add_text', 'finish_copper'])
 
 class Wechsel {
   /** Projekt in EasyEDA, mit dem gerade gearbeitet wird */

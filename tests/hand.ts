@@ -36,7 +36,7 @@ ok(['schematic_apply', 'place_parts', 'set_outline', 'add_hole', 'set_net_rules'
 ok(Object.entries(REPLACED).every(([old, neu]) => !names.has(old) && names.has(neu)), 'ersetzte Einzelwerkzeuge stehen nicht in der Liste, ihr Ersatz schon')
 // ohne die Werkzeuge für EasyEDA: Sie stehen nur da, wo das Programm installiert ist
 const listed = JSON.stringify(tools.filter(t => !t.name.startsWith('easyeda_'))).length
-ok(listed < 45_000, `Liste ${listed} Zeichen (höchstens 45 000)`)
+ok(listed < 46_800, `Liste ${listed} Zeichen (höchstens 46 800)`)
 
 console.log('Schaltplan in einem Aufruf')
 await call('new_project', { name: 'Handprobe' })

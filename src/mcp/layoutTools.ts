@@ -1,0 +1,169 @@
+// MCP-Werkzeuge für den letzten Schliff und zum Nachmessen: Text, Vias im Raster, Tropfen, Längen, echte Maße, Rückstromwege, Strom & Wärme.
+// Die Rechnungen sind dieselben wie in der App; hier nur Ein- und Ausgabe.
+import { z } from 'zod'
+import type { Session } from './session'
+import type { ToolFn } from './calcTools'
+import type { Board, Pad, Vec2 } from '../core/model'
+import { addTeardrops, addText, newText, SILK_MIN, stitchCount, stitchVias } from '../core/edit/finish'
+import { lengthReport, matchLengths, netLengths } from '../core/edit/lengths'
+import { gapWrong, pairGap } from '../core/edit/pairRun'
+import { analyzeCopper, checkLayout, segSeg } from '../core/edit/copper'
+import { refillZones } from '../core/edit/pour'
+import { padOutline, pointInPoly } from '../core/geom'
+import { netRules, rulesOf, skewLimit } from '../core/rules'
+import { analyzeEmc, RETURN_VIA, SLOT_DETOUR } from '../core/emc/analyze'
+import { netCurrents } from '../core/current/ampacity'
+import { simulateCoupled } from '../core/current/coupled'
+import type { CurrentTerminal } from '../core/current/solver'
+import { defaultThermalSettings } from '../core/thermal/solver'
+import { calibSettings, powerAssumptions } from '../core/thermal/partPower'
+import { isGround } from '../core/netNames'
+import { boardPowers } from './checks3'
+
+const r = (v: number, d = 3) => +v.toFixed(d), at = (p: Vec2) => ({ x: r(p.x, 2), y: r(p.y, 2) })
+const de = (v: number, d = 2) => String(+v.toFixed(d)).replace('.', ',')
+/** nur melden, was neu hinzukam */
+const clashText = (b: Board) => new Set(checkLayout(b, 'rules').clashes.map(c => `${c.what} (${c.layer}, x ${de(c.at.x)}, y ${de(c.at.y)})`))
+
+export interface TextArgs { items?: { text: string; x: number; y: number; size?: number; side?: 'top' | 'bottom'; rotation?: number }[]; remove?: string[]; dry_run?: boolean }
+export function addTextTool(s: Session, a: TextArgs) {
+  let b = s.need(); const low: string[] = [], over: string[] = [], gone = (a.remove ?? []).map(t => t.trim())
+  const had = b.texts.length, silk = (t: Board['texts'][number]) => /\.Silk/i.test(t.layer) && gone.includes(t.text.trim())
+  if (gone.length) { const none = gone.filter(t => !b.texts.some(x => silk(x) && x.text.trim() === t)); if (none.length) throw new Error(`Diesen Text gibt es nicht: ${none.join(', ')}. Vorhanden: ${[...new Set(b.texts.map(t => t.text))].slice(0, 30).join(', ') || 'keiner'}.`); b = { ...b, texts: b.texts.filter(t => !silk(t)), edited: true } }
+  if (!a.items?.length && !gone.length) throw new Error('items oder remove angeben.')
+  const removed = had - b.texts.length
+  a.items?.forEach((t, i) => {
+    if (!t.text.trim()) throw new Error(`items[${i}]: Der Text ist leer.`)
+    if (!b.outline[0] || !pointInPoly(t.x, t.y, b.outline[0]) || b.outline.slice(1).some(h => pointInPoly(t.x, t.y, h))) throw new Error(`items[${i}] „${t.text}": x ${de(t.x)}, y ${de(t.y)} liegt nicht auf der Platine.`)
+    const size = t.size ?? 1, layer = t.side === 'bottom' ? 'B.SilkS' : 'F.SilkS'; if (size < SILK_MIN.height) low.push(t.text)
+    // Grob mit dem Kasten der Schrift: Ein Zeichen ist rund so breit wie hoch
+    const turn = (t.rotation ?? 0) * Math.PI / 180, hw = t.text.trim().length * size / 2, hh = size / 2, c = Math.abs(Math.cos(turn)), q = Math.abs(Math.sin(turn)), W = hw * c + hh * q, H = hw * q + hh * c, side = t.side ?? 'top'
+    const hit = b.footprints.flatMap(f => f.pads.filter(p => p.type !== 'smd' || (f.side === side)).filter(p => { const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y); return Math.min(...xs) < t.x + W && Math.max(...xs) > t.x - W && Math.min(...ys) < t.y + H && Math.max(...ys) > t.y - H }).map(p => `${f.ref}.${p.num}`))
+    if (hit.length) over.push(`„${t.text}" liegt auf ${hit.slice(0, 4).join(', ')}`)
+    b = addText(b, newText(t.text.trim(), { x: t.x, y: t.y }, size, layer, t.rotation ?? 0))
+  })
+  if (over.length) throw new Error(`Nichts gesetzt: ${over.join('; ')}. Der Fertiger schneidet Druck auf Pads weg, den Text daneben setzen.`)
+  if (!a.dry_run) s.commit(b)
+  return { ...(a.dry_run ? { dry_run: true } : {}), added: a.items?.length ?? 0, ...(removed ? { removed } : {}), ...(low.length ? { too_small: `Unter ${de(SILK_MIN.height)} mm Höhe nicht sicher lesbar: ${low.join(', ')}` } : {}) }
+}
+
+export interface FinishArgs { stitch?: { net: string; pitch?: number }; teardrops?: boolean; match_lengths?: { max_amplitude?: number }; dry_run?: boolean }
+export function finishCopper(s: Session, a: FinishArgs) {
+  if (!a.stitch && !a.teardrops && !a.match_lengths) throw new Error('Angeben, was getan werden soll: match_lengths, stitch oder teardrops.')
+  const b0 = s.need(), before = clashText(b0); let b = b0; const out: Record<string, unknown> = {}
+  // Reihenfolge: erst die Bahnen, dann Vias, zuletzt die Übergänge an deren Enden
+  if (a.match_lengths) {
+    const m = matchLengths(b, { maxAmp: a.match_lengths.max_amplitude ?? 3 }); b = m.board
+    out.match_lengths = { nets: m.tuned.map(t => ({ net: t.name, before_mm: r(t.before, 2), after_mm: r(t.after, 2), reached: t.reached, ...(t.reason ? { reason: t.reason } : {}) })), ...(m.tooLong.length ? { too_long: m.tooLong } : {}), ...(!m.tuned.length && !m.tooLong.length ? { note: 'Kein verlegtes Paar und keine Gruppe außerhalb der Toleranz.' } : {}) }
+  }
+  if (a.stitch) {
+    const net = s.net(a.stitch.net), via = netRules(b)[net]?.via ?? { d: rulesOf(b).viaDia, drill: rulesOf(b).viaDrill }
+    const v = stitchVias(b, { net, pitch: a.stitch.pitch ?? 5, d: via.d, drill: via.drill, stagger: true, through: true }), old = stitchCount(b, net)
+    // Das neue Raster ersetzt das alte: Weniger Vias als vorher wären ein Rückschritt
+    const fine = v.board.vias.length > b.vias.length; if (fine) b = v.board
+    out.stitch = { added: fine ? v.added : 0, ...(old ? { before: old } : {}), ...(!fine ? { reason: v.added ? `Mit diesem Raster wären es nur ${v.added} statt ${old} Vias. Kleineres Raster angeben.` : v.reason ?? '' } : {}) }
+  }
+  if (a.teardrops) { const t = addTeardrops(b); if (t.added) b = t.board; out.teardrops = { added: t.added, no_room: t.skipped } }
+  if (b !== b0 && b.pours?.length) b = refillZones(b).board
+  const fresh = b === b0 ? [] : [...clashText(b)].filter(x => !before.has(x))
+  // Verstößt das Ergebnis gegen die Regeln, bleibt die Platine, wie sie war
+  if (fresh.length) return { changed: false, problems: fresh.slice(0, 10), note: 'Nicht übernommen, es entstünden neue Abstandsfehler.', tried: out }
+  if (b !== b0 && !a.dry_run) s.commit(b)
+  return { changed: b !== b0 && !a.dry_run, ...(a.dry_run ? { dry_run: true } : {}), ...out }
+}
+
+const padOf = (b: Board, name: string): { ref: string; pad: Pad } => {
+  const k = name.lastIndexOf('.'), f = b.footprints.find(x => x.ref === name.slice(0, k)), pad = f?.pads.find(p => p.num === name.slice(k + 1))
+  if (!f || !pad) throw new Error(`Pad ${name} gibt es nicht. Schreibweise: "U1.3".`)
+  return { ref: f.ref, pad }
+}
+/** Abstand zweier Pads von Kante zu Kante; 0 bei Überdeckung */
+function padGap(a: Pad, b: Pad): number {
+  const A = padOutline(a), B = padOutline(b); if (pointInPoly(A[0].x, A[0].y, B) || pointInPoly(B[0].x, B[0].y, A)) return 0
+  let d = Infinity; A.forEach((p, i) => B.forEach((q, j) => { d = Math.min(d, segSeg(p, A[(i + 1) % A.length], q, B[(j + 1) % B.length]).d) })); return d
+}
+export interface MeasureArgs { nets?: string[]; pads?: string[][] }
+/** Suchweite für das nächste fremde Kupfer (mm) */
+const REACH = 1
+export function measureLayout(s: Session, a: MeasureArgs) {
+  const b = s.need(), rules = rulesOf(b), out: Record<string, unknown> = {}
+  if (a.nets?.length) {
+    const ids = [...new Set(a.nets.map(n => s.net(n)))], set = new Set(ids), L = netLengths(b, set), open = new Set(checkLayout(b).airwires.map(w => w.net))
+    const { owners, pairs } = analyzeCopper(b, REACH, true, n => set.has(n) ? REACH : 0, true, (p, q) => p.net !== q.net && (set.has(p.net) || set.has(q.net)))
+    out.nets = ids.map(n => {
+      const T = b.tracks.filter(t => t.net === n), widths = [...new Set(T.map(t => r(t.w)))].sort((x, y) => x - y)
+      let c: (typeof pairs)[number] | undefined; for (const p of pairs) if (owners[p.a].net !== owners[p.b].net && (owners[p.a].net === n || owners[p.b].net === n) && (!c || p.gap < c.gap)) c = p
+      const other = c && owners[owners[c.a].net === n ? c.b : c.a]
+      return { net: s.netName(n), routed: !open.has(n), length_mm: r(L[n].total, 2), ...(L[n].path ? { measured: `${L[n].path!.from} → ${L[n].path!.to}` } : { measured: 'Summe aller Bahnen und Vias' }), widths_mm: widths, vias: b.vias.filter(v => v.net === n).length, by_layer_mm: Object.fromEntries(Object.entries(L[n].byLayer).map(([k, v]) => [k, r(v, 2)])),
+        nearest_copper: c && other ? { gap_mm: r(Math.max(0, c.gap)), to: other.net ? s.netName(other.net) : 'Kupfer ohne Netz', layer: b.copperLayers[c.layer], at: at(c.at) } : `keines näher als ${REACH} mm` }
+    })
+  }
+  const list = lengthReport(b, { ...rules, lengthGroups: [] }).pairs.filter(p => p.p && p.n && (!a.nets?.length || [p.p.net, p.n.net].some(n => a.nets!.some(x => s.net(x) === n))))
+  if (list.length && !(a.pads?.length && !a.nets?.length)) out.pairs = list.map(p => {
+    if (!p.p || !p.n || p.p.state === 'open' || p.n.state === 'open') return { name: p.pair.name, note: 'noch nicht verlegt' }
+    const g = pairGap(b, p.pair, p.p.net, p.n.net)
+    return { name: p.pair.name, nets: [p.p.name, p.n.name], length_mm: [r(p.p.length, 2), r(p.n.length, 2)], skew_mm: r(p.skew, 2), skew_limit_mm: skewLimit(p.pair), vias: [p.p.vias, p.n.vias], gap_wanted_mm: p.pair.gap,
+      ...(g.avg !== undefined ? { gap_min_mm: r(g.min!), gap_avg_mm: r(g.avg), gap_max_mm: r(g.max!) } : { note: 'Läuft abseits der Pads nirgends parallel, der Spalt ist nicht messbar.' }), parallel_percent: Math.round(100 * Math.min(1, g.parallel / g.total)), off_gap_mm: r(g.off, 1), gap_ok: g.avg === undefined ? null : !gapWrong(b, p.pair, g), ...(g.worst ? { worst: { gap_mm: r(g.worst.gap), layer: g.worst.layer, at: at(g.worst.at) } } : {}) }
+  })
+  if (a.pads?.length) out.pads = a.pads.map(([x, y]) => { const p = padOf(b, x), q = padOf(b, y); return { from: x, to: y, edge_mm: r(padGap(p.pad, q.pad), 2), center_mm: r(Math.hypot(p.pad.at.x - q.pad.at.x, p.pad.at.y - q.pad.at.y), 2), same_net: !!p.pad.net && p.pad.net === q.pad.net } })
+  if (!Object.keys(out).length) throw new Error('Nichts zu messen: nets oder pads angeben. Differenzpaare sind keine angelegt.')
+  return out
+}
+
+export function returnPaths(s: Session, a: { nets?: string[]; limit?: number }) {
+  const b = s.need(), want = a.nets?.length ? new Set(a.nets.map(n => s.net(n))) : null, lim = a.limit ?? 40, e = analyzeEmc(b), on = <T extends { net: number }>(l: T[] | undefined) => (l ?? []).filter(x => !want || want.has(x.net))
+  if (e.totalLength <= 0) return { checked: false, note: 'Keine Signalbahnen, der Rückweg ist nicht geprüft.' }
+  const gaps = on(e.gapList), slots = on(e.slots), vias = on(e.returnVias), first = <T>(l: T[]) => l.slice(0, lim)
+  return {
+    reference: e.returnNets,
+    no_plane: first(gaps).map(g => ({ net: s.netName(g.net), layer: g.layer, length_mm: r(g.length, 1), at: at(g.at) })), slots: first(slots).map(q => ({ net: s.netName(q.net), fast: !!q.fast, layer: q.layer, plane: q.ref, width_mm: r(q.width, 2), detour_mm: q.detour === undefined ? `über ${SLOT_DETOUR}` : r(q.detour, 1), ...(q.split ? { between: q.split.map(n => s.netName(n)) } : {}), at: at(q.at) })),
+    layer_changes: first(vias).map(v => ({ net: s.netName(v.net), planes: v.refs.map((l, i) => `${l} ${s.netName(v.planes[i])}`), missing: v.planes[0] === v.planes[1] ? 'Via im Netz der Flächen' : 'Kondensator zwischen den Flächen', nearest_mm: v.near === undefined ? null : r(v.near, 1), at: at(v.at) })), totals: { no_plane: gaps.length, slots: slots.length, layer_changes: vias.length, ...(want ? {} : { layer_changes_checked: e.returnChecked ?? 0 }) },
+    note: `Aus der Geometrie, keine Feldsimulation. Lagenwechsel nur für schnelle Signale, Verbindung der Flächen höchstens ${RETURN_VIA} mm entfernt (Richtwert).`
+  }
+}
+
+export interface PowerArgs { nets?: { net: string; from: string[]; to: { pads: string[]; amps: number }[] }[]; powers?: Record<string, number>; ambient_c?: number }
+/** Zellen je Netz und für die Platine: genug für die engste Stelle, in wenigen Sekunden gerechnet */
+const CELLS = 25_000
+export function powerThermal(s: Session, a: PowerArgs) {
+  const b = s.need(), ambient = a.ambient_c ?? 25, terms: Record<string, CurrentTerminal[]> = {}
+  for (const ref of Object.keys(a.powers ?? {})) if (!b.footprints.some(f => f.ref === ref)) throw new Error(`powers: Bauteil ${ref} gibt es nicht.`)
+  for (const n of a.nets ?? []) {
+    const net = s.net(n.net), key = b.nets[net], take = (name: string) => { const p = padOf(b, name); if (p.pad.net !== net) throw new Error(`Pad ${name} liegt nicht an ${n.net}, sondern an ${p.pad.net ? s.netName(p.pad.net) : 'keinem Netz'}.`); return { ref: p.ref, pad: p.pad.num } }
+    if (terms[key]) throw new Error(`Netz ${n.net} steht zweimal in nets.`)
+    terms[key] = [...n.from.map(p => ({ ...take(p), role: 'source' as const, current: 0 })), ...n.to.flatMap(t => t.pads.map(p => ({ ...take(p), role: 'load' as const, current: t.amps / t.pads.length })))]
+  }
+  const { auto, eff, pp } = boardPowers(b, a.powers ?? {}, ambient), nets = Object.keys(terms), left = [...netCurrents(b)].filter(([n]) => !terms[b.nets[n]] && !isGround(b.nets[n])).map(([n, c]) => `${s.netName(n)} (${de(c.current)} A)`)
+  if (!nets.length && !pp.length) throw new Error('Weder Ströme noch Verlustleistungen bekannt: nets mit from und to angeben oder powers (W je Bauteil).')
+  if (!b.outline[0]?.length) throw new Error('Die Platine hat noch keinen Umriss (set_outline).')
+  const c = simulateCoupled(b, terms, nets, pp, { maxCells: CELLS, copperTemp: 40 }, calibSettings({ ...defaultThermalSettings, ambient, maxCells: CELLS }, [])), t = c.thermal, valid = c.converged || !c.results.length
+  let hot = -1; for (let k = 0; k < t.steady.length; k++) if (t.inside[k] && (hot < 0 || t.steady[k] > t.steady[hot])) hot = k
+  const lost = auto.filter(x => x.how === 'offen').map(x => x.ref)
+  return {
+    ambient_c: ambient, steady_state: valid, ...(valid ? {} : { warning: 'Kein stabiler Endzustand: Das Kupfer erwärmt sich immer weiter. Die Temperaturen sind unbrauchbar, der Strom ist für dieses Kupfer zu hoch.' }),
+    nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
+      tightest: { a_per_mm2: r(q.maxJ, 1), layer: q.maxJLayer, at: at(q.maxJAt) }, ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
+    ...(c.errors.length ? { not_calculated: c.errors.map(x => `${x.net}: ${x.message}`) } : {}),
+    ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),
+      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax ? 'unsicher' : 'ok' })) } : {}),
+    assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.'
+  }
+}
+
+export function registerLayoutTools(tool: ToolFn, s: Session) {
+  const n = () => z.number(), dry = z.boolean().optional().describe('nur vorrechnen'), names = z.array(z.string()).max(100)
+  tool('add_text', 'Text auf den Bestückungsdruck setzen: Klemmen beschriften, Polarität, Revision.¦ Text auf Pads wird abgelehnt.', {
+    items: z.array(z.object({ text: z.string().max(80), x: n().describe('¦Mitte in mm'), y: n(), size: z.number().min(0.5).max(20).optional().describe('¦Höhe in mm, Standard 1'), side: z.enum(['top', 'bottom']).optional(), rotation: n().min(-360).max(360).optional() }).strict()).min(1).max(100).optional().describe('▸je Text text, x, y (Mitte, mm), size (Höhe, Standard 1), side, rotation'), remove: z.array(z.string()).max(100).optional().describe('¦Texte mit genau diesem Wortlaut entfernen (vor items)'), dry_run: dry
+  }, a => addTextTool(s, a))
+  tool('finish_copper', 'Letzter Schliff am Kupfer: Masse-Vias im Raster (stitch), Paare und Gruppen auf gleiche Länge bringen (match_lengths), Tropfen an Pads und Vias (teardrops).¦ Entstünden Abstandsfehler, bleibt alles wie vorher. Gesetzte Vias im Raster und Tropfen werden beim nächsten Aufruf ersetzt.', {
+    stitch: z.object({ net: z.string(), pitch: z.number().min(0.5).max(50).optional().describe('¦Raster in mm, Standard 5') }).strict().optional(), match_lengths: z.object({ max_amplitude: z.number().min(0.2).max(20).optional().describe('¦größter Ausschlag der Schleifen in mm, Standard 3') }).strict().optional(), teardrops: z.boolean().optional(), dry_run: dry
+  }, a => finishCopper(s, a))
+  tool('measure_layout', 'Echte Maße des Layouts als Zahlen: je Netz Länge, Bahnbreiten und nächstes fremdes Kupfer, je Differenzpaar Spalt und Längenunterschied, Abstand zwischen zwei Pads.¦ Ohne Angabe alle Paare.', {
+    nets: names.optional(), pads: z.array(z.array(z.string()).length(2)).max(100).optional().describe('[["C4.1", "U3.3"]]')
+  }, a => measureLayout(s, a), true)
+  tool('return_paths', 'Rückstromwege (EMV) mit Ort: Bahnen ohne Bezugsfläche, Schlitze darin, Lagenwechsel schneller Signale ohne Masse-Via.', { nets: names.optional(), limit: z.number().int().min(1).max(200).optional() }, a => returnPaths(s, a), true)
+  tool('power_thermal', 'Strom & Wärme wie in der App: Spannungsabfall, engste Stelle, Strom je Via, Temperatur von Kupfer und Bauteilen.¦ Verlustleistungen ohne powers berechnet oder geschätzt; Ströme nur für die Netze in nets.', {
+    nets: z.array(z.object({ net: z.string(), from: z.array(z.string()).min(1), to: z.array(z.object({ pads: z.array(z.string()).min(1), amps: z.number().positive().max(1000) }).strict()).min(1) }).strict()).max(12).optional().describe('▸je Netz net, from ["J1.1"] (Quelle), to [{pads: ["U1.3"], amps: 2}]'),
+    powers: z.record(z.string(), z.number().min(0).max(1000)).optional().describe('W je Bauteil'), ambient_c: z.number().min(-60).max(150).optional()
+  }, a => powerThermal(s, a), true)
+}

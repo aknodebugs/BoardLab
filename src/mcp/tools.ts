@@ -8,6 +8,7 @@ import { Shot, type Session } from './session'
 import { registerCalcTools, type ToolMode } from './calcTools'
 import { registerSimTools } from './simTools'
 import { KEEP_LIVE, REPLACED, registerHandTools } from './handTools'
+import { registerLayoutTools } from './layoutTools'
 import { addPourTool } from './hand'
 import { registerCaseTool } from './caseTool'
 import { registerEasyTools } from './easyedaTools'
@@ -309,6 +310,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     sketch: z.string().max(200_000).optional().describe('¦Quelltext'), path: z.string().optional().describe('.ino-Datei'), run_ms: z.number().positive().max(5000).optional().describe('¦gerechnetes Zeitfenster in ms, Standard 100')
   }, a => s.checkFirmware(a), true)
   registerHandTools(tool, s)
+  registerLayoutTools(tool, s)
   registerCaseTool(tool, s)
   // Im eingebauten Assistenten nicht: Dort gehört das Projekt der App, nicht EasyEDA
   if (!hooks.live) registerEasyTools(tool, s)

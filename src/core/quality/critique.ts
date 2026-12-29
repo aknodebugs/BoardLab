@@ -128,7 +128,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
     } else if (x.metric === 'powerIn') { const t = near(x.refs[0], n); if (t) ({ fix, note } = move(x.refs[1], n, t)); note = `Besser den Stecker ${x.refs[0]} neben den Eingang der Versorgung setzen oder die ganze Eingangsgruppe mitnehmen.${note ? ' ' + note : ''}` }
     else if (x.metric === 'cohesion' || x.metric === 'protect' || x.metric === 'flyback') { const t = near(x.refs[1], n); if (t) ({ fix, note } = move(x.refs[0], n, t)) }
     else if (x.part === 'supply') {
-      if (x.metric === 'gndVias' || n < 1) note = 'Kein Werkzeug für viele Vias auf einmal: in der App „Via-Stitching", einzeln add_via.'
+      if (x.metric === 'gndVias' || n < 1) { if (n > 0) fix = [{ tool: 'finish_copper', args: { stitch: { net: name(n) } } }]; note = 'Setzt Vias im Raster; die Masse braucht dafür Flächen auf mindestens zwei Lagen.' }
       else {
         const r = nr[n], a = cur.get(n)?.current, w = Math.max(RAIL_WIDTH, r?.width ?? 0, a ? Math.ceil(neededWidth(board, 'F.Cu', a) * 20) / 20 : 0), named = r?.cls && board.rules?.classes.find(c => c.name === r.cls)
         // Die Breite gilt für die ganze Klasse: Jedes schmalere Netz darin muss mit neu verlegt werden, sonst steht es danach als Regelfehler da
@@ -147,7 +147,7 @@ export function critique(board: Board, state: ReleaseState, o: { limit?: number 
       if (g && !poured) fix = [{ tool: 'add_pour', args: { layer: goal, net: name(g) } }]; else if (n > 0) fix = reroute([n])
     } else if (x.metric === 'edge') { const f = by.get(x.refs[0]); if (f) { const t = toEdge(board, f); fix = [{ tool: 'place_parts', args: { items: [{ refs: [t.ref], x: t.x, y: t.y }] } }, { tool: 'route_all', args: {} }]; note = 'Vorher prüfen, ob an der Kante Platz ist und der Stecker nach außen zeigt.' } }
     else if (x.metric === 'empty') { const fixed = board.design?.want?.some(w => w.key === 'size'); fix = [{ tool: 'auto_place', args: fixed ? {} : { fit: true } }, { tool: 'route_all', args: {} }]; note = `Setzt alle Bauteile neu – vorher snapshot save.${fixed ? ' Das Maß ist vom Nutzer vorgegeben: Platine nicht verkleinern, die freie Fläche darf bleiben.' : ''}` }
-    else if (x.metric === 'conLabels') note = 'Kein Werkzeug: Texte in der App im Layout mit „Text" auf den Bestückungsdruck setzen.'
+    else if (x.metric === 'conLabels') note = 'Mit add_text neben die Anschlüsse schreiben, was dort anliegt.'
     else if (x.metric === 'refsHidden') note = 'Kein Werkzeug: in der App „Bezeichner ordnen".'
     else if (x.metric === 'aligned') continue
     else if (n > 0 && !planeNet(n)) { fix = reroute([n]); note = SAME_WAY }

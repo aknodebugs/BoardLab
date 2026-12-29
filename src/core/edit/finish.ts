@@ -4,7 +4,7 @@ import { isBanned, type Board, type Graphic, type TextItem, type Vec2, type Via,
 import { viaRing } from './barrels'
 import { circlePoints, distToLoop, distToSegment, drillAxis, padOutline, pointInPoly } from '../geom'
 import { limitsOf, netRules, padClearance, pairClearance, rulesOf } from '../rules'
-import { analyzeCopper, segSeg } from './copper'
+import { analyzeCopper, checkLayout, segSeg } from './copper'
 import { refillZones } from './pour'
 import { Clearance } from './route/clear'
 import { importLoops } from '../import/outlineFile'
@@ -130,6 +130,8 @@ export interface StitchOptions {
   d: number; drill: number
   /** jede zweite Reihe um ein halbes Raster versetzen */
   stagger: boolean
+  /** auch durch fremde Flächen mit Vorgabe (Versorgung auf einer Innenlage): Sie weichen beim Neufüllen aus. Trennt das eine Verbindung auf, wird nichts gesetzt */
+  through?: boolean
 }
 
 export const removeStitching = (b: Board, net = 0): Board => b.vias.some(v => v.stitch && (!net || v.net === net)) ? { ...b, vias: b.vias.filter(v => !(v.stitch && (!net || v.net === net))), edited: true } : b
@@ -178,10 +180,13 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
     }
   }
   // Fremdes Kupfer jeder Art (Bahnen mit Bögen, Vias, Flächen, Zeichnungen auf Kupfer) hält Abstand
-  const bad = new Set<number>(), n0 = b.vias.length
+  const bad = new Set<number>(), n0 = b.vias.length, yields = (x: { kind: string; i: number }) => !!o.through && x.kind === 'zone' && b.zones[x.i]?.pour !== undefined && !b.zones[x.i].tear
   if (spots.length) {
     const { owners, pairs } = analyzeCopper({ ...b, vias: [...b.vias, ...spots] }, Math.max(rules.clearance, ...nr.map(r => Math.max(r.clearance, r.inner ?? 0))), true, reach, false, (p, q) => p.net !== q.net && ((p.kind === 'via' && p.i >= n0) || (q.kind === 'via' && q.i >= n0)))
-    for (const p of pairs) for (const k of [p.a, p.b]) if (owners[k].kind === 'via' && owners[k].i >= n0 && p.gap < pairClearance(nr, owners[p.a].net, owners[p.b].net, rules.clearance) - 1e-6) bad.add(owners[k].i - n0)
+    for (const p of pairs) for (const k of [p.a, p.b]) if (owners[k].kind === 'via' && owners[k].i >= n0 && p.gap < pairClearance(nr, owners[p.a].net, owners[p.b].net, rules.clearance) - 1e-6) {
+      const o = owners[k === p.a ? p.b : p.a]; if (yields(o)) continue
+      bad.add(owners[k].i - n0)
+    }
   }
   const placed: Via[] = []
   spots.forEach((s, i) => {
@@ -189,7 +194,9 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
     placed.push(s)
   })
   if (!placed.length) return { board: b, added: 0, reason: 'Kein freier Platz im Raster – kleineres Raster oder kleinere Vias versuchen.' }
-  return { board: refilled({ ...b, vias: [...b.vias, ...placed], edited: true }), added: placed.length }
+  const done = refilled({ ...b, vias: [...b.vias, ...placed], edited: true })
+  if (o.through && checkLayout(done).airwires.length > checkLayout(board).airwires.length) return { board, added: 0, reason: 'So viele Vias würden eine andere Fläche zertrennen – größeres Raster versuchen.' }
+  return { board: done, added: placed.length }
 }
 
 // ---------- Beschriftung und Logo ----------

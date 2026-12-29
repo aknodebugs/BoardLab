@@ -5,6 +5,7 @@ import { PINCH_DT, thinTracks } from './edit/route/pinch'
 import type { Board, Footprint, Pad, Shape, Vec2 } from './model'
 import { isBanned, isFiducial, isPin, isTestPoint, maskGrowOf, viaLayers, viaOn } from './model'
 import { lengthReport, netSpot } from './edit/lengths'
+import { gapWrong, pairGap } from './edit/pairRun'
 import { angleOff, arcPoints, capsule, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
 import { analyzeCopper, bridgeFinder, GAP_EPS, isBridge, pairLimit, ratsnest, segSeg, shapeSegs, type Airwire, type Owner } from './edit/copper'
 import { bareOutline, moreOutlines, selfCross } from './contour'
@@ -722,6 +723,11 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
         kind: 'length', severity: 'warn', at: netSpot(board, (p.p.length < p.n.length ? p.p : p.n).net), value: p.skew, limit: skewLimit(p.pair),
         text: `Differenzpaar ${p.pair.name}: ${p.p.name} ${mm(p.p.length, 2)} mm, ${p.n.name} ${mm(p.n.length, 2)} mm – Unterschied ${mm(p.skew, 2)} mm, ${p.pair.skew === undefined ? 'Richtwert' : 'erlaubt'} ${mm(skewLimit(p.pair), 2)} mm.`
       })
+      if (!p.missing && p.p && p.n && p.p.state !== 'open' && p.n.state !== 'open') {
+        const g = pairGap(board, p.pair, p.p.net, p.n.net), w = g.worst
+        if (w && gapWrong(board, p.pair, g)) out.push({ kind: 'length', severity: 'warn', at: w.at, layer: w.layer, value: w.gap, limit: p.pair.gap,
+          text: `Differenzpaar ${p.pair.name}: Der Spalt weicht auf ${mm(g.off, 1)} mm vom eingetragenen Wert ab, am längsten mit ${mm(w.gap, 2)} statt ${mm(p.pair.gap, 2)} mm. Damit ändert sich die Impedanz.` })
+      }
     }
   }
 

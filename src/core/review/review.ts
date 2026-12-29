@@ -393,8 +393,10 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
       if (!same) bad.push(`Pin ${i + 1}${num !== String(i + 1) ? ` (Pad ${num})` : ''}: Symbol „${raw}", Bauteil ${want}`)
     })
     const src = `Bauteildatenbank ${d.mpn}, Gehäuse ${po.pkgName}: Pin 1–${po.pins.length} = ${po.pins.join(', ')}; ${po.src}`
-    if (bad.length) add('error', 'pinout', `${p.f.ref} (${d.mpn}): Anschlussbelegung passt nicht zum Bauteil`, `${bad.join('; ')}. Das Schaltplansymbol verbindet die Pads anders, als das bestückte Bauteil sie belegt – die Platine funktioniert so nicht. Ein Symbol mit passender Pin-Reihenfolge wählen (z. B. Q_NMOS_GSD statt _GDS) oder das Bauteil aus der LCSC-Suche mit eigenem Symbol nehmen.`, src, [p.f.ref], p.f.at)
-    else if (known >= 2) add('ok', 'pinout', `${p.f.ref} (${d.mpn}): Anschlussbelegung passt`, `Die Pin-Namen des Schaltplansymbols stimmen mit der ${isRead(po.src) ? 'im Datenblatt nachgelesenen' : 'üblichen, nicht im Datenblatt nachgelesenen'} Belegung überein (${po.pkgName}).`, src, [p.f.ref], p.f.at)
+    // Reihen teilen sich einen Eintrag (AP63200 und AP63203): Der Typ auf der Platine steht vorn, der Eintrag dahinter
+    const who = d.like ? `${d.like}, geprüft mit den Daten von ${d.mpn}` : d.mpn
+    if (bad.length) add('error', 'pinout', `${p.f.ref} (${who}): Anschlussbelegung passt nicht zum Bauteil`, `${bad.join('; ')}. Das Schaltplansymbol verbindet die Pads anders, als das bestückte Bauteil sie belegt – die Platine funktioniert so nicht. Ein Symbol mit passender Pin-Reihenfolge wählen (z. B. Q_NMOS_GSD statt _GDS) oder das Bauteil aus der LCSC-Suche mit eigenem Symbol nehmen.`, src, [p.f.ref], p.f.at)
+    else if (known >= 2) add('ok', 'pinout', `${p.f.ref} (${who}): Anschlussbelegung passt`, `Die Pin-Namen des Schaltplansymbols stimmen mit der ${isRead(po.src) ? 'im Datenblatt nachgelesenen' : 'üblichen, nicht im Datenblatt nachgelesenen'} Belegung überein (${po.pkgName}).`, src, [p.f.ref], p.f.at)
   }
 
   // ---------- Versorgungspins, Regler, Polung: Fehler, die nur an der Pinrolle zu sehen sind ----------

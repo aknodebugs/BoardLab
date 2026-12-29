@@ -34,7 +34,7 @@ export function FinishPanel({ board, commit, onChange, fin, setFin, stitchNet, v
       <label className="field"><span>Raster</span><span className="pair">{num(fin.pitch, pitch => setFin({ ...fin, pitch }), 0.8, 0.5)}<em>mm · Via {fmt(viaSize.d, 2)}/{fmt(viaSize.drill, 2)}</em></span></label>
       <label className="check line"><input type="checkbox" checked={fin.stagger} onChange={e => setFin({ ...fin, stagger: e.target.checked })} />Reihen versetzen</label>
       <div className="row">
-        <button disabled={!stitchNet} onClick={() => { const r = stitchVias(board, { net: stitchNet, pitch: fin.pitch, d: viaSize.d, drill: viaSize.drill, stagger: fin.stagger }); onChange(r.board); setFin({ ...fin, info: r.added ? `${r.added} Vias für ${netName(stitchNet)} gesetzt.` : (r.reason ?? 'Keine Vias gesetzt.') }) }}>Vias setzen</button>
+        <button disabled={!stitchNet} onClick={() => { const r = stitchVias(board, { net: stitchNet, pitch: fin.pitch, d: viaSize.d, drill: viaSize.drill, stagger: fin.stagger, through: true }); onChange(r.board); setFin({ ...fin, info: r.added ? `${r.added} Vias für ${netName(stitchNet)} gesetzt.` : (r.reason ?? 'Keine Vias gesetzt.') }) }}>Vias setzen</button>
         <button disabled={!stitchCount(board, stitchNet)} onClick={() => { commit(removeStitching(board, stitchNet)); setFin({ ...fin, info: 'Stitching-Vias entfernt.' }) }}>Entfernen</button>
       </div>
       <div className="hint">Verbindet die Flächen des Netzes auf zwei Lagen im Raster – nur dort, wo das Via auf jeder Lage den Regelabstand hält. Maße aus „Via Ø / Bohrung".</div>

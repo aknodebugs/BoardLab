@@ -41,6 +41,8 @@ export interface RefGap { net: number; layer: string; at: Vec2; length: number }
 /** Schlitz oder Spalt in der nächsten Bezugsfläche quer zur Bahn; detour = Weg des Rückstroms um den Schlitz, fehlt = länger als SLOT_DETOUR.
  *  fast = Takt, Bus oder schnelles Paar; split = die zwei Netze, wenn die Bahn von einer Fläche auf eine andere wechselt */
 export interface SlotCross { net: number; layer: string; ref: string; at: Vec2; width: number; detour?: number; fast?: true; split?: [number, number] }
+/** Lagenwechsel eines schnellen Signals, bei dem auch die Bezugsfläche wechselt; near = Weg zur nächsten Verbindung der beiden Flächen, fehlt = keine */
+export interface ReturnVia { net: number; at: Vec2; refs: [string, string]; /** Netze der beiden Flächen; verschieden = es braucht einen Kondensator statt eines Vias */ planes: [number, number]; near?: number }
 export interface LayerInfo {
   name: string
   /** Anteil der Platinenfläche mit Kupferflächen aller Netze */
@@ -66,6 +68,8 @@ export interface EmcResult {
   decapSkipped?: DecapResult['skipped']
   gapList?: RefGap[]
   slots?: SlotCross[]
+  /** Lagenwechsel schneller Signale ohne nahe Verbindung der Bezugsflächen; returnChecked = so viele wurden geprüft */
+  returnVias?: ReturnVia[]; returnChecked?: number
   mains?: MainsInfo
   /** Schaltschleifen der Schaltregler (Hot-Loop, siehe hotLoop.ts) */
   hotLoops: HotLoop[]
@@ -81,6 +85,8 @@ export const NEAR = 1
 const IDEAL_H = 0.2
 /** Umweg des Rückstroms um einen Schlitz, ab dem er gemeldet wird (mm, geschätzt) */
 export const SLOT_DETOUR = 10
+/** So nah muss neben dem Lagenwechsel eines schnellen Signals eine Verbindung der Bezugsflächen liegen (mm, Richtwert) */
+export const RETURN_VIA = 3
 /** Höchstens so viele Schlitze werden je Platine verfolgt */
 const SLOT_MAX = 4000
 
@@ -318,6 +324,29 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
       else if (open) { open.len += q.ds; open.at.push(q.p) }
     }
   }
+  // Lagenwechsel: Liegt die neue Bahnlage an einer anderen Fläche, muss auch der Rückstrom hinüber, über ein Via gleichen Netzes oder einen Kondensator
+  const returnVias: ReturnVia[] = []; let returnChecked = 0
+  for (const v of board.vias) {
+    if (!quick.has(v.net) || ref.has(v.net) || mains.has(v.net)) continue
+    const on = new Map<number, { p: Vec2; beside: Set<number> }>()   // Bezugslage → Stelle unter der Bahn, dazu Flächen dicht neben der Bahn auf ihrer eigenen Lage
+    for (const [ti, l] of probes) {
+      const t = board.tracks[ti]; if (t.net !== v.net || !viaOn(v, t.layer, board)) continue
+      const a = D(t.a, v.at), b = D(t.b, v.at); if (Math.min(a, b) > v.d / 2) continue
+      const q = (a <= b ? l : l.slice().reverse()).find(x => x.full); if (q && !on.has(q.r)) on.set(q.r, { p: q.p, beside: new Set(q.saved ? refZones[layers.indexOf(t.layer)].map(o => o.net) : []) })
+    }
+    const l = [...on]; if (l.length < 2) continue
+    returnChecked++
+    let worst: ReturnVia | undefined
+    for (let i = 1; i < l.length; i++) {
+      const [ra, A] = l[i - 1], [rb, B] = l[i], na = netAt(ra, A.p), nb = netAt(rb, B.p); if (na === undefined || nb === undefined) continue
+      // Netze, die den Rückstrom auf beiden Seiten führen: die Fläche darunter oder die neben der Bahn
+      const both = [...new Set([na, ...A.beside])].filter(n => n === nb || B.beside.has(n))
+      const near = Math.min(Infinity, ...both.flatMap(n => [...board.vias.filter(x => x.net === n && viaOn(x, layers[ra], board) && viaOn(x, layers[rb], board)).map(x => D(x.at, v.at)), ...board.footprints.flatMap(f => f.pads.filter(q => q.net === n && q.type === 'thru').map(q => D(q.at, v.at)))]),
+        ...(na === nb ? [] : caps.filter(c => c.n.includes(na) && c.n.includes(nb)).map(c => D(c.at, v.at))))
+      if (near > RETURN_VIA && (!worst || near > (worst.near ?? Infinity))) worst = { net: v.net, at: v.at, refs: [layers[ra], layers[rb]], planes: [na, nb], ...(Number.isFinite(near) ? { near } : {}) }
+    }
+    if (worst) returnVias.push(worst)
+  }
   // Antennenspulen und -strahler sollen keine Masse unter sich haben: nicht mitzählen, aber nennen. Eine Speiseleitung über Masse bleibt drin
   const aerial = [...perNet.values()].filter(e => /(^|[^A-Z])(ANT|ANTENNA|ANTENNE|NFC|RFID|COIL|SPULE)(?![A-Z])/.test(netLeaf(e.name)) && e.unref > e.length / 2)
   for (const e of aerial) perNet.delete(e.net)
@@ -373,8 +402,10 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
     if (!hasPlane) findings.push({ severity: fast || !hasRef ? 'error' : 'warn', category: 'EMV', title: 'Keine Massefläche vorhanden', detail: 'Geprüft: Kupferflächen aller Lagen auf Masse- und große Versorgungsnetze. Jeder Signalstrom sucht sich seinen Rückweg über Leiterbahnen – große Schleifen, hohe Abstrahlung und Störempfindlichkeit. Mindestens eine Seite als durchgehende Massefläche gießen.' })
     const amount = `${f1(unrefLength, 0)} von ${f1(totalLength, 0)} mm${supplyLen > 0 ? ` (davon Versorgungsleitungen ${f1(supplyUnref, 0)} von ${f1(supplyLen, 0)} mm)` : ''}`
     if (unrefShare > 0.08) findings.push({ severity: unrefShare > 0.5 ? 'error' : 'warn', category: 'EMV', title: `${Math.round(unrefShare * 100)} % der Bahnlänge ohne Bezugsfläche`, detail: `${amount} haben kein Massekupfer in der Nähe, der Rückstrom muss einen Umweg nehmen. Im Bild rot bzw. orange markiert. ${checked} ${guess}`, at: gapList[0]?.at })
-    else findings.push({ severity: 'ok', category: 'EMV', title: 'Bahnen laufen fast durchgehend an einer Bezugsfläche', detail: `Nur ${amount} ohne Bezug. ${checked} Schmale Schlitze stehen in einem eigenen Befund. Nicht geprüft: Masse-Vias neben Lagenwechseln und ob große Versorgungsflächen mit Kondensatoren gut an Masse liegen. ${guess}` })
+    else findings.push({ severity: 'ok', category: 'EMV', title: 'Bahnen laufen fast durchgehend an einer Bezugsfläche', detail: `Nur ${amount} ohne Bezug. ${checked} Schmale Schlitze stehen in einem eigenen Befund. Nicht geprüft: ob große Versorgungsflächen mit Kondensatoren gut an Masse liegen. ${guess}` })
     if (gapList.length) findings.push({ severity: gaps > 6 ? 'warn' : 'info', category: 'EMV', title: `${gaps} Stelle(n), an denen eine Bahn die Bezugsfläche verlässt`, detail: `Gezählt ab 2 mm zusammenhängender Länge ohne Bezug, die längste ist ${f1(gapList[0].length)} mm (${board.nets[gapList[0].net]} auf ${gapList[0].layer} bei x = ${f1(gapList[0].at.x)} / y = ${f1(gapList[0].at.y)} mm). Betroffen vor allem: ${many(gapList.map(g => board.nets[g.net]))}. Grenze 2 mm geschätzt.`, at: gapList[0].at })
+    const jumps = returnVias.filter(q => perNet.has(q.net))
+    if (jumps.length) { const q = jumps[0]; findings.push({ severity: 'warn', category: 'EMV', title: `Schnelle Signale: ${jumps.length === 1 ? '1 Lagenwechsel' : `${jumps.length} Lagenwechsel`} ohne nahen Weg für den Rückstrom`, detail: `Mit der Lage wechselt dort auch die Bezugsfläche, der Rückstrom findet aber keinen kurzen Weg hinüber. Beispiel: ${board.nets[q.net]} bei x = ${f1(q.at.x)} / y = ${f1(q.at.y)} mm, von ${q.refs[0]} (${board.nets[q.planes[0]]}) nach ${q.refs[1]} (${board.nets[q.planes[1]]}), ${q.near === undefined ? 'keine Verbindung vorhanden' : `die nächste Verbindung ist ${f1(q.near)} mm entfernt`}. Betroffen: ${many(jumps.map(x => board.nets[x.net]))}. Abhilfe: ${jumps.some(x => x.planes[0] === x.planes[1]) ? 'ein Via im Netz der Flächen direkt neben das Signal-Via setzen' : ''}${jumps.some(x => x.planes[0] === x.planes[1]) && jumps.some(x => x.planes[0] !== x.planes[1]) ? '; ' : ''}${jumps.some(x => x.planes[0] !== x.planes[1]) ? 'zwischen zwei verschiedenen Flächen einen Kondensator daneben setzen oder die Lage nicht wechseln' : ''}. Grenze ${RETURN_VIA} mm (Richtwert).`, at: q.at }) }
     // Schnelle Signale sind eine Warnung wert, langsame ein Hinweis: Ihr Strom hat kaum Anteile, die der Umweg stört
     for (const rapid of [true, false]) {
       const list = slots.filter(q => !!q.fast === rapid && perNet.has(q.net)); if (!list.length) continue
@@ -425,7 +456,7 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
   onProgress?.(1)
   const order = { error: 0, warn: 1, info: 2, ok: 3 }
   findings.sort((a, b) => order[a.severity] - order[b.severity])
-  return { dx, ox, oy, nx, ny, returnNets, segments, nets, totalLength, unrefLength, gaps, loopArea, loopIdeal, layers: layerInfo, stackVerdict, decaps, decapSkipped: dec.skipped, gapList, slots, mains: mainsInfo, hotLoops, findings, basis, ms: Date.now() - t0 }
+  return { dx, ox, oy, nx, ny, returnNets, segments, nets, totalLength, unrefLength, gaps, loopArea, loopIdeal, layers: layerInfo, stackVerdict, decaps, decapSkipped: dec.skipped, gapList, slots, returnVias, returnChecked, mains: mainsInfo, hotLoops, findings, basis, ms: Date.now() - t0 }
 }
 
 /** Zusammenhängende Stücke eines Netzes (gemeinsame Endpunkte, auch über ein Via) zu je einer Stelle zusammenfassen */

@@ -89,6 +89,7 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
   is(low('+12V', 'AO3400'), 'derate-current', 'unknown', 'ohne eingetragenen Strom')
   is(low('+12V', 'AO3400', 2), 'derate-current', 'ok', '2 A durch AO3400 (5,7 A)')
   is(low('+12V', '2N7002', 2), 'derate-current', 'error', '2 A durch 2N7002 (0,3 A)')
+  is(low('+12V', 'SSM3K2615R', 0.6), 'derate-current', 'ok', '0,6 A durch SSM3K2615R (2 A)'); is(low('+12V', 'SSM3K2615R', 1.4), 'derate-current', 'warn', '1,4 A durch SSM3K2615R: der Strom ist erlaubt, die Wärme nicht')
   // Gatetreiber an 12 V mit Ableitwiderstand nach Masse und Messwiderstand in der Source: Der Controller an 3,3 V hängt nur an GND mit und zählt nicht
   const drv = build(['+12V', 'GND', 'G', 'S', 'OUT', '+3V3', 'PWM'], [['Q1', 'AO3400', { 1: 'G', 2: 'S', 3: 'OUT' }, { lib: SOT }], ['R1', '10k', { 1: 'G', 2: 'GND' }], ['R2', '10m', { 1: 'S', 2: 'GND' }], ['U1', 'TC4427', { 6: '+12V', 3: 'GND', 7: 'G', 2: 'PWM' }], ['U2', 'STM32G030', { 1: '+3V3', 2: 'GND', 3: 'PWM' }]])
   ok(near(is(drv, 'derate-vgs', 'warn', 'AO3400 (±12 V) am 12-V-Gatetreiber')?.value, 12), 'Gate-Spannung = Versorgung des Treibers')

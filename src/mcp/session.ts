@@ -860,7 +860,10 @@ export class Session {
     // eine große Schaltung füllt als Text die ganze Antwort – dann nur auf ausdrücklichen Wunsch
     const big = a.brief === undefined && circuit.length > 20_000
     const found = designReview(b), chips = chipTable(b, found)
+    // Ein Strom kann laut Datenblatt erlaubt sein und das Teil auf dieser Platine trotzdem zu heiß werden: Das rechnet die Belastungsprobe
+    const hot = stressTest(b).probes.filter(p => p.group === 'Alles gleichzeitig an' && p.unit === '°C' && p.state === 'hält nicht').map(p => `${p.title}: ${p.how}`)
     return {
+      ...(hot.length ? { too_hot: hot } : {}),
       ...(chips.length ? { chips: { summary: chipSummary(chips), rows: chips.slice(0, 40).map(r => `${r.ref} ${r.value}: ${r.pins} Anschlüsse, ${r.ok} in Ordnung, ${r.bad} Befund, ${r.unknown} nicht geprüft`) } } : {}),
       findings: found.map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),

@@ -2244,7 +2244,7 @@ Siehe auch: [Strom je Leiterbahn](#t-layout-current) · [Regeln und Netzklassen]
 
 > 💡 **Tipp:** Gemessen wird der **Signalweg** von Bauteil zu Bauteil, in Vias der Höhenunterschied der benutzten Lagen. Stichleitungen zu Prüfpunkten, Widerständen und Kondensatoren zählen nicht mit. Hängen mehr als zwei Bauteile am Netz, gilt der längste Weg; der Zeiger auf dem Eintrag zeigt, von wo nach wo. Lässt sich kein eindeutiger Weg bestimmen, steht dort „Summe aller Bahnen“. Ansicht, Prüfung und Layoutnote nehmen denselben Wert.
 
-Abweichungen erscheinen auch in der **Regelprüfung** unter „Länge und Paare".
+Abweichungen erscheinen auch in der **Regelprüfung** unter „Länge und Paare". Sie misst dort auch den **Abstand der beiden Bahnen** und meldet, wenn er auf mehr als 2 mm vom eingetragenen Wert abweicht. An Pads und Vias darf das Paar auffächern. Bei langsamen Bussen wie CAN zählt der Abstand nur, wenn du ihn selbst eingetragen hast.
 
 Siehe auch: [Leiterbahnen verlegen](#t-layout-route) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc)
 

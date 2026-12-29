@@ -23,7 +23,7 @@ const tools = (await c.listTools()).tools as unknown as Tool[], names = new Set(
 console.log('Liste')
 // Die Werkzeuge für EasyEDA stehen nur da, wo EasyEDA Pro installiert ist, und zählen eigens
 const easy = JSON.stringify(tools.filter(t => t.name.startsWith('easyeda_'))).length
-ok(list.length - easy < 44_500 && easy < 4_000, `${tools.length} Werkzeuge, ${list.length} Zeichen, davon ${easy} für EasyEDA (höchstens 44 500 und 4 000)`)
+ok(list.length - easy < 46_800 && easy < 4_000, `${tools.length} Werkzeuge, ${list.length} Zeichen, davon ${easy} für EasyEDA (höchstens 46 800 und 4 000)`)
 // Fassung im Fenster-Assistenten, dazu ein Programm ohne Formulare (ask_user ist dort aus)
 const other = async (hooks: Parameters<typeof registerTools>[2], caps: object) => {
   const sv = new McpServer({ name: 'p', version: '1' }), cl = new Client({ name: 'p', version: '1' }, { capabilities: caps }), [x, y] = InMemoryTransport.createLinkedPair()
@@ -31,7 +31,7 @@ const other = async (hooks: Parameters<typeof registerTools>[2], caps: object) =
   return { tools: (await cl.listTools()).tools as unknown as Tool[], help: async (tool: string) => { const r = await cl.callTool({ name: 'tool_help', arguments: { tool } }) as { isError?: boolean; content: { text?: string }[] }; return { error: !!r.isError, text: r.content[0]?.text ?? '' } } }
 }
 const live = await other({ live: true, ask: async () => '', knowledge: async () => [] }, {}), plain = await other({ feedback: true, form: async () => undefined }, {})
-ok(JSON.stringify(live.tools).length < 45_000 && live.tools.length > 60, `im Fenster: ${live.tools.length} Werkzeuge, ${JSON.stringify(live.tools).length} Zeichen (höchstens 45 000)`)
+ok(JSON.stringify(live.tools).length < 47_800 && live.tools.length > 60, `im Fenster: ${live.tools.length} Werkzeuge, ${JSON.stringify(live.tools).length} Zeichen (höchstens 47 800)`)
 ok(!list.includes('¦'), 'kein Trennzeichen in der Liste')
 ok(tools.every(t => !t.name.startsWith('easyeda_') || t.annotations.openWorldHint === true) && !one('easyeda_push')?.annotations.readOnlyHint && ['easyeda_schematic', 'easyeda_board', 'easyeda_push'].every(n => !one(n) || one(n).annotations.destructiveHint === true) && one('release_check').annotations.openWorldHint === true && one('set_rules').annotations.openWorldHint === false, 'Hinweise für das KI-Programm: was nach draußen geht und dort löschen kann')
 ok(short('Breite¦ in mm, Standard 80') === 'Breite' && full('Breite¦ in mm, Standard 80') === 'Breite in mm, Standard 80' && full('kurz¦¦ganz anders') === 'ganz anders' && short('¦nur Hilfe') === '', 'kurz und ausführlich aus einem Text')

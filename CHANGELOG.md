@@ -3,6 +3,20 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.19.0
+
+### Neu
+- **Abstand im Leitungspaar:** Die Regelprüfung misst bei USB, Ethernet, CAN und anderen Paaren, ob die beiden Bahnen den eingetragenen Abstand halten. Bisher verglich sie nur die Längen.
+- **Rückstrom am Lagenwechsel:** Wechselt ein schnelles Signal die Lage und damit seine Bezugsfläche, prüft die EMV-Analyse, ob daneben ein Masse-Via oder ein Kondensator sitzt.
+- **KI kann nachmessen:** Claude und andere Programme bekommen echte Bahnbreiten, Längen, Abstände und den Spalt der Paare als Zahlen, statt sie aus dem Bild zu schätzen.
+- **KI rechnet Strom & Wärme:** Spannungsabfall, engste Stelle, Strom je Via und Temperaturen, mit derselben Rechnung wie in der App.
+- **KI macht den Feinschliff:** Klemmen beschriften, Masse-Vias im Raster, Paare auf gleiche Länge und Tropfen an Pads. Entstünden dabei Abstandsfehler, bleibt die Platine, wie sie war.
+
+### Behoben
+- **Via-Stitching:** Lag auf einer Innenlage eine Versorgungsfläche, fand BoardLab nirgends Platz. Jetzt weicht die Fläche den neuen Vias aus.
+- **Strom am MOSFET:** Erlaubt das Datenblatt den Strom, wird der Transistor dabei aber zu heiß, steht dort eine Warnung statt „in Ordnung".
+- **Typvarianten:** Prüft BoardLab ein Bauteil mit den Daten eines verwandten Typs, etwa AP63200 mit denen des AP63203, steht das jetzt dabei.
+
 ## 0.18.2
 
 ### Sicherheit

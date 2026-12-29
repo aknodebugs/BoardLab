@@ -49,7 +49,9 @@ export interface PartData {
   src?: string
   /** Felder, die im Dokument unter src nachgelesen sind; alle übrigen Werte sind Richtwerte */
   read?: (keyof PartData)[]
-  /** Felder aus der eigenen Bibliothek des Nutzers (withOwn) */
+  /** Felder aus der eigenen Bibliothek des Nutzers (withOwn) */
+  /** Typ, nach dem gefragt wurde, wenn der Eintrag für einen verwandten steht (AP63200 → Daten des AP63203) */
+  like?: string
   own?: (keyof PartData)[]
   note?: string
   /** Anschlussbelegung je Gehäuse laut Datenblatt */
@@ -446,7 +448,8 @@ function lookSeed(texts: string[]): PartData | undefined {
     const s = t.toUpperCase().replace(/\s+/g, '')
     if (s.length < 3 && s !== 'M7') continue   // „M7" ist der volle Name der SMD-Bauform der 1N4007
     for (const seed of SEEDS) if (seed.re.test(s)) {
-      const { re: _re, ...data } = seed, e = EVIDENCE.find(([re]) => re.test(s)), d: PartData = { ...data, ...VARIANTS[seed.mpn]?.of(s) }
+      const { re: _re, ...data } = seed, e = EVIDENCE.find(([re]) => re.test(s)), d: PartData = { ...data, ...VARIANTS[seed.mpn]?.of(s) }, hit = seed.re.exec(s)![0], name = (d.mpn ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), plain = hit.replace(/[^A-Z0-9]/g, '')
+      if (/\d/.test(plain) && !name.startsWith(plain) && !plain.startsWith(name)) d.like = hit
       return { ...d, src: e?.[2] ?? NOT_READ, read: e && isRead(e[2]) ? e[1].split(' ').filter(k => d[k as keyof PartData] !== undefined) as (keyof PartData)[] : [] }
     }
   }
@@ -454,10 +457,10 @@ function lookSeed(texts: string[]): PartData | undefined {
 }
 export const seedCount = SEEDS.length
 /** Herkunft eines Werts der Datenbank für Rechenbasis und Befundtext: „datenblatt“ nur, wenn genau dieses Feld nachgelesen ist */
-export function seedOrigin(d: Pick<Partial<PartData>, 'mpn' | 'src' | 'read' | 'own'>, ...keys: (keyof PartData)[]): { trust: Input['trust']; source: string } {
+export function seedOrigin(d: Pick<Partial<PartData>, 'mpn' | 'src' | 'read' | 'own' | 'like'>, ...keys: (keyof PartData)[]): { trust: Input['trust']; source: string } {
   if (keys.length && keys.every(k => d.own?.includes(k))) return { trust: 'eingabe', source: 'eigene Bauteilbibliothek' }
   const ok = keys.length > 0 && isRead(d.src) && keys.every(k => d.read?.includes(k))
-  return { trust: ok ? 'datenblatt' : 'richtwert', source: `Bauteildatenbank ${d.mpn ?? ''} (${ok ? d.src : NOT_READ})` }
+  return { trust: ok ? 'datenblatt' : 'richtwert', source: `Bauteildatenbank ${d.mpn ?? ''}${d.like ? `, angewandt auf ${d.like}` : ''} (${ok ? d.src : NOT_READ})` }
 }
 /** Alle Muster und Typen für die Prüfung der Vermerke (tests/partSources.ts) */
 export const seedTypes = SEEDS.map(s => ({ mpn: s.mpn, cls: s.cls }))

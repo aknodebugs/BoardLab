@@ -92,7 +92,7 @@ try {
   ok(!long.length, `Beschreibungen kurz (längste ${Math.max(...tools.map(t => t.description.length))} Zeichen)${long.length ? ': ' + long.map(t => t.name).join(', ') : ''}`)
   // Die Werkzeuge für den Wechsel mit EasyEDA kommen nur dazu, wo EasyEDA Pro installiert ist; sie haben ihre eigene Grenze
   const own = JSON.stringify(tools.filter(t => !t.name.startsWith('easyeda_'))).length, extra = JSON.stringify(tools).length - own
-  ok(own < 45_000 && extra < 4000, `ganze Werkzeugliste ${own} Zeichen (höchstens 45 000), dazu EasyEDA ${extra} (höchstens 4 000)`)
+  ok(own < 46_800 && extra < 4000, `ganze Werkzeugliste ${own} Zeichen (höchstens 46 800), dazu EasyEDA ${extra} (höchstens 4 000)`)
   ok(tools.find(t => t.name === 'view_board')?.annotations.readOnlyHint === true && tools.find(t => t.name === 'export_fab')?.annotations.readOnlyHint === false && tools.find(t => t.name === 'save_project')?.annotations.readOnlyHint === false, 'nur lesende Werkzeuge sind so gekennzeichnet; Speichern und Export nicht')
 
   console.log('Platine öffnen und ansehen')

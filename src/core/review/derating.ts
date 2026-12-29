@@ -3,6 +3,7 @@
 // überschritten, oder nicht geprüft (Angabe fehlt). „Nicht geprüft" wird immer mitgezählt und nie als in Ordnung ausgegeben.
 // Werte kommen aus den gemeinsamen Lesern (circuit/values.ts, parts/resolve.ts), Grenzen aus parts/db.ts, den Feldern des Bauteils oder
 // einem hier genannten Datenblatt; der geforderte Anteil der Grenze (Profil) ist eine Entwurfsregel und als Richtwert gekennzeichnet.
+import { fetConduction, rdsHot } from '../thermal/losses'
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Input, Trust } from '../calc/basis'
@@ -460,8 +461,11 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       else if (!gm) add(f, { ...G, value: gv.u, missing: NO_LIM, source: gs })
       else add(f, { ...G, value: gv.u, limit: gm, source: gs, detail: `${gv.how}: ${show(gv.u, 'V')} zwischen Gate und Source, erlaubt sind ±${gm} V. Darüber schlägt das Gate-Oxid durch, der Transistor ist sofort defekt.`, todo: `Gate-Spannung mit Widerstandsteiler oder Z-Diode (Gate–Source) begrenzen oder einen Typ mit höherer Gate-Spannung nehmen.` })
       const i = through(c, [x.d, x.s]), I = { rule: 'derate-current', what: 'Drain-Strom', unit: 'A', share: c.prof.semiI, source: `${d?.idMax ? origin(d, 'idMax').source : 'Datenblatt nötig'}: ID max (bei Leistungstypen für 25 °C Gehäuse; in der Praxis begrenzt die Wärme früher); ${rule}` }
+      // Überschlag mit dem Wärmewiderstand des Datenblatts; die Wärmerechnung der Platine (Belastungsprobe) ist genauer
+      const w = i !== undefined && d?.rdsOn ? fetConduction(i, d.rdsOn / 1000 * rdsHot(d.vdsMax, d.tjMax ?? 150)) : undefined, heat = w !== undefined && d?.rthJA ? { w, tj: c.prof.ambient + w * d.rthJA } : undefined
       if (i === undefined) add(f, { ...I, limit: d?.idMax, missing: NO_I, inputs: askAmps(c, [x.d, x.s]) })
       else if (!d?.idMax) add(f, { ...I, value: i, missing: NO_LIM })
+      else if (heat && heat.tj > (d.tjMax ?? 150) && i <= d.idMax) add(f, { ...I, state: 'warn', value: i, limit: d.idMax, detail: `Den Strom von ${show(i, 'A')} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ohne Kühlkörper auf einer Prüfplatine rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
       else add(f, { ...I, value: i, limit: d.idMax, detail: `${show(i, 'A')} am Netz eingetragen, erlaubt sind ${show(d.idMax, 'A')}.`, todo: 'Stärkeren Typ nehmen oder parallel schalten; Verlustwärme unter „Wärme" prüfen.' })
     } else if (d?.cls === 'bjt') {
       const n = c.nets(f), r = c.roles(f), by = (re: RegExp) => f.pads.find(q => q.net && re.test(r.get(q.num) || q.num.toUpperCase()))?.net, cn = by(/^(C|COLLECTOR)$/), en = by(/^(E|EMITTER)$/)
