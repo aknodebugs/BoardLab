@@ -24,7 +24,7 @@ const probe = new Session() as unknown as { loadSymbol(id: string): { pins: SymP
 console.log('Katalog')
 {
   const ids = availableControllers().map(c => c.id).join()
-  ok(ids === 'esp32s3,esp32c3,esp32c6,esp32wroom32,esp8266,picow,pico,rp2040,atmega328,stm32f103,stm32g431', `baubare Controller: ${ids}`)
+  ok(ids === 'esp32s3,esp32c3,esp32c6,esp32wroom32,esp8266,rp2040,picow,pico,atmega328,stm32f103,stm32g431', `baubare Controller: ${ids}`)
   ok(availableControllers().every(c => !!c.spec) && CONTROLLERS.filter(c => !c.available).every(c => !controllerSpec(c.id)), 'jeder baubare Controller hat Pinregeln, die nicht baubaren keine')
   ok(controllerFromValue('ESP-12F')?.id === 'esp8266' && controllerFromValue('ESP32-C3')?.id === 'esp32c3' && controllerFromValue('Pico W')?.id === 'picow' && controllerFromValue('ATmega328P')?.id === 'atmega328' && controllerFromValue('Wemos D1 mini')?.id === 'esp8266' && controllerFromValue('quatsch') === undefined,
     'Namen aus Antworten und Modell-JSON führen auf die Katalogkennung')
