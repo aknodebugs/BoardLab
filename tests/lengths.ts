@@ -45,13 +45,15 @@ ok(sug.length === 1 && sug[0].p === 'USB_DP' && sug[0].n === 'USB_DM' && sug[0].
 console.log('Prüfen gegen Gruppe und Paar')
 let rules = { ...rulesOf(b), lengthGroups: [{ name: 'Bus', nets: ['D*'], tol: 0.5 }], diffPairs: [{ ...sug[0], skew: 0.2 }] }
 b = { ...b, rules }
+// Das Paar liegt hier mit Absicht weit auseinander; die Meldung dazu prüft nachmessen.ts
+const APART = /Spalt|nebeneinander/
 {
   const r = lengthReport(b)
   const g = r.groups[0]
   ok(g.items.length === 3 && Math.abs(g.target - 45) < 1e-6, `Gruppe Bus: 3 Netze, Ziel = längstes = ${f2(g.target)} mm`)
   ok(g.items.filter(i => i.state === 'short').length === 2 && !g.ok, 'D1 und D2 zu kurz')
   ok(!r.pairs[0].ok && Math.abs(r.pairs[0].skew - 3) < 1e-6, `Paar USB: Unterschied ${f2(r.pairs[0].skew)} mm`)
-  const drc = runDrc(b).violations.filter(v => v.kind === 'length')
+  const drc = runDrc(b).violations.filter(v => v.kind === 'length' && !APART.test(v.text))
   ok(drc.length === 3, `Regelprüfung meldet 3 Längenhinweise (${drc.length})`)
 }
 
@@ -72,7 +74,7 @@ const before = errs(b)
   ok(r.pairs[0].ok, `Paar USB danach in Toleranz: Unterschied ${f2(r.pairs[0].skew)} mm`)
   const e = errs(m.board)
   ok(Object.keys(e).every(k => (e[k] ?? 0) <= (before[k] ?? 0)), 'keine neuen Fehler (Abstand zu GND, Paarpartner): ' + JSON.stringify(e))
-  ok(runDrc(m.board).violations.filter(v => v.kind === 'length').length === 0, 'keine Längenhinweise mehr')
+  ok(runDrc(m.board).violations.filter(v => v.kind === 'length' && !APART.test(v.text)).length === 0, 'keine Längenhinweise mehr')
   // Mäander hält zum fremden Netz GND den Regelabstand – das sagt die DRC oben; zusätzlich: liegt D2 noch über y = 13 ± 2?
   const d2 = m.board.tracks.filter(t => t.net === N('D2'))
   ok(d2.every(t => Math.max(t.a.y, t.b.y) <= 16 - 0.2 - rulesOf(b).clearance - 0.1 + 1e-6), 'D2-Mäander bleibt vor der GND-Bahn')
