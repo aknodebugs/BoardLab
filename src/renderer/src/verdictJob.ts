@@ -10,7 +10,7 @@ import { boardRelease, riskOpen, wishOpen } from '@core/quality/verdict'
 import type { OpenPoint, ReleaseState } from '@core/quality/release'
 
 /** Was die Bestellansicht zusätzlich weiß: Stückzahl, Bestand, geprüfte Dateien, nur blanke Platine */
-export interface OrderFacts { parts?: Record<string, PartInfo | null>; qty: number; files?: OrderExtra['files']; assembly?: boolean }
+export interface OrderFacts { parts?: Record<string, PartInfo | null>; /** wann der Bestand abgefragt wurde (ms seit 1970) */ at?: number; qty: number; files?: OrderExtra['files']; assembly?: boolean }
 export interface VerdictInput { board: Board; order: OrderFacts; checks?: OrderExtra['checks']; current?: OrderExtra['current'] }
 export interface VerdictView {
   verdict: ReleaseState['verdict']; text: string

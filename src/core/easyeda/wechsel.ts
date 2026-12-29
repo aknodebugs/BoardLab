@@ -156,7 +156,7 @@ export function sameBoard(a: Board, b: Board): boolean {
 }
 
 /** Angaben, die nur BoardLab kennt: Sie bleiben, wenn der neue Stand aus EasyEDA kommt */
-const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'mates', 'design', 'approvals'] as const
+const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'signoff', 'mates', 'design', 'approvals'] as const
 export function keepOwn(from: Board, to: Board): Board {
   return { ...to, ...Object.fromEntries(OWN.filter(k => from[k] !== undefined && to[k] === undefined).map(k => [k, from[k]])) }
 }

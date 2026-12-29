@@ -147,7 +147,7 @@ const lockText = (l: ProjectLock) => {
 
 /** Unterscheiden sich zwei Stände nur in Netz-/Klassenfarben? Dann bleiben Rechenergebnisse gültig. */
 /** Unterscheiden sich zwei Stände nur in den Gehäuse-Einstellungen (und deren STEP-Daten), im Aussehen oder in den 3D-Modellen der Bauteile? Platine und Rechnungen bleiben dann gültig. */
-const caseOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'case' || k === 'stepData' || k === 'bringup' || k === 'checks' || k === 'waivers' || k === 'approvals' || k === 'look' || a[k] === b[k] || k === 'footprints' && sameParts(a.footprints, b.footprints))
+const caseOnly = (a: Board, b: Board) => a !== b && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'case' || k === 'stepData' || k === 'bringup' || k === 'checks' || k === 'waivers' || k === 'approvals' || k === 'signoff' || k === 'look' || a[k] === b[k] || k === 'footprints' && sameParts(a.footprints, b.footprints))
 const viewOnly = (a: Board, b: Board) => caseOnly(a, b) ||
   a.rules !== b.rules && (Object.keys({ ...a, ...b }) as (keyof Board)[]).every(k => k === 'rules' || a[k] === b[k]) && colorsOnly(rulesOf(a), rulesOf(b))
 
@@ -2113,7 +2113,7 @@ export function App() {
             {tab === 'checks' && <MatePanel board={board} onChange={b => editBoard(b, { view: true })} />}
             {tab === 'bom' && !preview && <ApprovalReminder states={approvals} open={() => setCard('ap')} />}
             {tab === 'bom' && !preview && <div><VerdictHead run={verdict} />{verdict.data && verdict.data.verdict !== 'bestellfertig' && <button className="link" onClick={() => { openChecksTab('urteil'); setTab('checks') }}>Offene Punkte ansehen</button>}<FixBriefCard run={verdict} name={board.name} easy={!!source.src?.easy} ai={aiTo} /></div>}
-            {tab === 'bom' && <BomPanel onFacts={setOrderFacts} key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} current={orderCur} step={() => stepModels(true)} />}
+            {tab === 'bom' && <BomPanel release={{ run: verdict, facts: orderFacts }} onFacts={setOrderFacts} key={proj} board={board} go={setTab} onChange={editBoard} caseBom={caseStudio.bom} simChecks={orderChecks} current={orderCur} step={() => stepModels(true)} />}
           </aside>
         )}
       </main>

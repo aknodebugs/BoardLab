@@ -6,6 +6,7 @@ import { checkPackage, readCsv, type PackageCheck } from '@core/export/packageCh
 import { openPackage, releaseBundle, releaseDiff, releaseName, releaseState, type Bundle, type BundleExtra, type ReleaseState } from '@core/export/bundle'
 import { assemblyPlan, type PlanInfo } from '@core/export/assemblyPlan'
 import { systemArchive, type ArchivePart, type SystemArchive } from '@core/system/archive'
+import type { SignText } from '@core/export/signoff'
 import type { System } from '@core/system/system'
 import { svgPdf } from '@core/export/svgPdf'
 import type { StepExportInput } from '@core/export/step'
@@ -21,7 +22,7 @@ export interface Titles { rev: string; project: string; author: string }
 export type PackJob =
   | { op: 'build'; board: Board; mask: number; titles: Titles; step?: StepExportInput }
   | { op: 'check'; board: Board; zip: Uint8Array }
-  | { op: 'bundle'; titles: Titles; last?: ReleaseState }
+  | { op: 'bundle'; titles: Titles; last?: ReleaseState; sign?: SignText }
   | { op: 'draw'; titles: Titles }
   | { op: 'compare'; board: Board; refs: Reference[] }
   | { op: 'preview'; name: string }
@@ -116,7 +117,7 @@ self.onmessage = async (e: MessageEvent<(PackJob | { op: 'file'; name: string })
       const own: Drawn = { pdf: new Map(), svg: new Map() }, rows = drawings(pkg.board, j.titles, own), extra: BundleExtra[] = [], plan = rows.find(r => r.id === 'Schaltplan'), sch = plan?.name
       if (sch) extra.push({ path: `Zeichnungen/${sch}`, data: own.pdf.get(sch)! })
       for (const [name, data] of made) if (/\.(kicad_pcb|kicad_pro|step)$/i.test(name)) extra.push({ path: `CAD/${name}`, data })
-      post({ op: 'bundle', bundle: await releaseBundle(pkg, { rev: j.titles.rev, project: j.titles.project, author: j.titles.author, date: new Date(), last: j.last }, extra, sch && plan!.reason ? [`Schaltplan: ${plan!.reason}`] : []) })
+      post({ op: 'bundle', bundle: await releaseBundle(pkg, { rev: j.titles.rev, project: j.titles.project, author: j.titles.author, date: new Date(), last: j.last, sign: j.sign }, extra, sch && plan!.reason ? [`Schaltplan: ${plan!.reason}`] : []) })
     } else if (j.op === 'draw') { if (!pkg) throw new Error('Die Dateien sind nicht mehr da. Bitte neu erzeugen.'); const next: Drawn = { pdf: new Map(), svg: new Map() }, rows = drawings(pkg.board, j.titles, next); drawn = next; post({ op: 'draw', rows }) }
     else if (j.op === 'compare') { const p = pkg ?? await fabPackage(j.board, { dx: 0.2 }); post({ op: 'compare', list: compareWithReference(p.board, p.data.filter((f): f is FabFile => !!f.role), j.refs), skipped: referenceFiles(p.board, j.refs).skipped }) }
     else if (j.op === 'system') post({ op: 'system', archive: await systemArchive(j.sys, j.parts, j.texts, new Date()) })

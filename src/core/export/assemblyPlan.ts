@@ -13,7 +13,7 @@ export interface AssemblyPlan { svg: string; parts: number; /** Offenes zum Blat
 export type Polarity = { pad: Pad; mark: 'K' | '+' } | 'unknown' | undefined
 
 /** Anschluss 1 nur, wenn ein Pad so heißt – das erste Pad der Datei ist keiner (Transistor mit B, C, E) */
-const pinOne = (f: Footprint) => f.pads.find(p => isPin(p) && p.num === '1') ?? f.pads.find(p => isPin(p) && /^A0?1(B12)?$/i.test(p.num))
+export const pinOne = (f: Footprint) => f.pads.find(p => isPin(p) && p.num === '1') ?? f.pads.find(p => isPin(p) && /^A0?1(B12)?$/i.test(p.num))
 const prefix = (f: Footprint) => /^[A-Za-z]+/.exec(f.ref)?.[0].toUpperCase() ?? ''
 /** Belegt ist die Polung durch Pin- oder Padnamen (K, +) oder durch die Vereinbarung der KiCad-Bibliothek: Pad 1 = Kathode bzw. Pluspol */
 export function polarityOf(f: Footprint): Polarity {

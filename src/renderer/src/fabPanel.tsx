@@ -1,5 +1,6 @@
 // Stückliste & Export → „Dateien": erzeugen, zurücklesen, einzeln oder zusammen speichern, fertige Pakete prüfen, Freigabebündel.
 // Gerechnet wird in packageWorker.ts; hier stehen nur Ergebnisse. Jedes Ergebnis merkt sich den Stand der Platine, zu dem es gehört.
+import { ReleasePage, signText, type ReleaseFacts } from './releasePage'
 import { brokenParts, exportBlockers } from './safeDrc'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Board } from '@core/model'
@@ -18,7 +19,7 @@ import { Asked } from './workerJob'
 import { fmt } from './util'
 
 /** Diese Angaben ändern nichts an den erzeugten Dateien */
-const BESIDE = new Set<string>(['titleBlock', 'release', 'edited', 'approvals', 'bringup', 'bench', 'thermalMeasure', 'fabCompare', 'mates', 'models3d', 'stepData', 'footprints'])
+const BESIDE = new Set<string>(['titleBlock', 'release', 'signoff', 'edited', 'approvals', 'bringup', 'bench', 'thermalMeasure', 'fabCompare', 'mates', 'models3d', 'stepData', 'footprints'])
 const LOOKS = new Set<string>(['models', 'found', 'body', 'solids', 'drawn', 'height', 'loss'])
 /** Gilt ein Ergebnis noch? Verglichen wird, was in die Dateien eingeht; Bearbeiten ersetzt nur die geänderten Teile. */
 export function sameForFab(a: Board, b: Board): boolean {
@@ -44,7 +45,7 @@ const overview = (b: Board): [string, string][] => [
   ['Stückliste', 'mit Teilenummern'], ['Bestückungsliste', 'Lage und Drehung für den Automaten'], ['Zeichnungen', 'Bestückungsplan beider Seiten und Schaltplan als PDF'], ['KiCad-Projekt', 'Platine und Entwurfsregeln, bearbeitbar'], ['STEP', 'Platine mit Bauteilen in 3D']
 ]
 
-export function FabExport({ board, onChange, go, onChecks, step }: { step?: StepSource; board: Board; onChange?(b: Board, o?: { view?: boolean }): void; go?(tab: 'layout' | 'case'): void; /** Ergebnis der Gegenprüfung mit dem Stand, zu dem es gehört (für die Bestellampel) */ onChecks?(r: { checks: readonly PackageCheck[]; base: Board } | null): void }) {
+export function FabExport({ board, onChange, go, onChecks, step, release }: { /** Urteil und Bestand für die Freigabeseite */ release?: ReleaseFacts; step?: StepSource; board: Board; onChange?(b: Board, o?: { view?: boolean }): void; go?(tab: 'layout' | 'case'): void; /** Ergebnis der Gegenprüfung mit dem Stand, zu dem es gehört (für die Bestellampel) */ onChecks?(r: { checks: readonly PackageCheck[]; base: Board } | null): void }) {
   const std = fabOptionsFor(board).maskExpansion
   const [maskText, setMaskText] = useState(() => fmt(std, 3)), mask = maskText === fmt(std, 3) ? std : maskValue(maskText)
   useEffect(() => setMaskText(fmt(std, 3)), [std])
@@ -53,7 +54,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   const [pack, setPack] = useState<{ name: string; base: Board; checks?: PackageCheck[]; diff?: { rev: string; date: string; lines: string[] } } | null>(null)
   const [cmp, setCmp] = useState<{ base: Board; list: RefCompare[]; skipped: { name: string; why: string }[] } | null>(null)
   const [prev, setPrev] = useState<{ name: string; label: string; view?: Preview; error?: string } | null>(null)
-  const [clash, setClash] = useState<Bundle | null>(null)
+  const [clash, setClash] = useState<Bundle | null>(null), [page, setPage] = useState(false)
   const tb = board.titleBlock
   const [rev, setRev] = useState(() => revOf(board))
   useEffect(() => { if (tb?.rev) setRev(tb.rev) }, [tb?.rev])
@@ -121,7 +122,7 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
     if (offPack || !r.trim()) return
     const last = board.release
     setErr(''); setNote(''); setClash(null); setBusy('Bündel wird gepackt …')
-    ask({ op: 'bundle', titles: titles(r), last }, 'bundle', x => { setBusy(''); if (last && last.rev === r.trim() && x.bundle.diff.length) setClash(x.bundle); else void keepBundle(x.bundle) })
+    ask({ op: 'bundle', titles: titles(r), last, ...(release ? { sign: signText(now.current?.board ?? board, release) } : {}) }, 'bundle', x => { setBusy(''); if (last && last.rev === r.trim() && x.bundle.diff.length) setClash(x.bundle); else void keepBundle(x.bundle) })
   }
   const check = async (f: File | undefined) => {
     if (!f) return
@@ -137,6 +138,14 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
   }
   const moreCase = board.case && go ? <button className="link" onClick={() => go('case')}>Zum Gehäuse</button> : go ? <button className="link" onClick={() => go('case')}>Gehäuse anlegen</button> : undefined
   const head: [string, FileMark] = !built ? ['Noch nicht erzeugt', 'wait'] : !built.ok ? ['So nicht bestellen', 'wrong'] : stale ? ['Veraltet – neu erzeugen', 'notes'] : [n!.unknown ? 'Dateien passen, nicht alles geprüft' : 'Dateien passen zur Platine', n!.unknown ? 'notes' : 'ready']
+
+  const titleFields = <div className="f3">
+        <label><span>Revision</span><input value={rev} maxLength={12} aria-invalid={!rev.trim()} onChange={e => { setRev(e.target.value); setClash(null) }} /></label>
+        <label><span>Projekt</span><input value={project} maxLength={80} onChange={e => setProject(e.target.value)} /></label>
+        <label><span>Bearbeiter</span><input value={author} maxLength={40} placeholder="–" onChange={e => setAuthor(e.target.value)} /></label>
+</div>
+  const clashBox = clash && <div className="advice" role="alert" style={{ marginBottom: 0 }}><b>Revision {clash.state.rev} gibt es schon mit anderem Inhalt</b><ul>{clash.diff.slice(0, 6).map((d, i) => <li key={i}>{d}</li>)}{clash.diff.length > 6 && <li>und {clash.diff.length - 6} weitere</li>}</ul>
+        <div className="row"><button className="primary" onClick={() => { const r = nextRev(rev.trim()); setRev(r); bundle(r) }}>Als Revision {nextRev(rev.trim())} speichern</button><button onClick={() => void keepBundle(clash)}>Trotzdem als {clash.state.rev}</button></div></div>
 
   return <>
     <h2>Dateien für die Fertigung <small>{head[0]}</small></h2>
@@ -164,16 +173,12 @@ export function FabExport({ board, onChange, go, onChecks, step }: { step?: Step
     {built && <><h2 data-help="package-check">Zurückgelesen und verglichen</h2><PackageChecks checks={built.contents} name="Eigenes Paket" go={go ? () => go('layout') : undefined} /></>}
 
     <h2 data-help="release-bundle">Freigabebündel <small>{board.release ? `zuletzt Revision ${board.release.rev || 'ohne Angabe'}, ${new Date(board.release.date).toLocaleDateString('de-DE')}` : 'noch keines gespeichert'}</small></h2>
+    {page && release && <ReleasePage board={board} r={release} rows={built && !stale ? built.rows : []} off={offPack ?? (rev.trim() ? undefined : 'Revision eintragen')} busy={busy} fields={titleFields} clash={clashBox} onChange={onChange && (b => onChange(b, { view: true }))} onSave={() => bundle()} onClose={() => setPage(false)} go={id => { setPage(false); setTimeout(() => document.getElementById(id)?.scrollIntoView({ block: 'start' })) }} />}
     <div className="rel" data-help="release-bundle">
-      <div className="f3">
-        <label><span>Revision</span><input value={rev} maxLength={12} aria-invalid={!rev.trim()} onChange={e => { setRev(e.target.value); setClash(null) }} /></label>
-        <label><span>Projekt</span><input value={project} maxLength={80} onChange={e => setProject(e.target.value)} /></label>
-        <label><span>Bearbeiter</span><input value={author} maxLength={40} placeholder="–" onChange={e => setAuthor(e.target.value)} /></label>
-      </div>
-      <div className="row"><button className="primary" disabled={!!offPack || !rev.trim()} title={offPack ?? (rev.trim() ? 'Alles zu diesem Stand in einem ZIP' : 'Revision eintragen')} onClick={() => bundle()}>Bündel speichern …</button></div>
-      <p className="hint" style={{ marginBottom: 0 }}>Ein ZIP zum Ablegen: Fertigungsdaten zum Hochladen, Stück- und Bestückungsliste, Bestückungspläne und Schaltplan als PDF, KiCad und STEP, Prüfbericht, Importhinweise, Prüfsummen (SHA-256) und der Unterschied zum vorigen Bündel.</p>
-      {clash && <div className="advice" role="alert" style={{ marginBottom: 0 }}><b>Revision {clash.state.rev} gibt es schon mit anderem Inhalt</b><ul>{clash.diff.slice(0, 6).map((d, i) => <li key={i}>{d}</li>)}{clash.diff.length > 6 && <li>und {clash.diff.length - 6} weitere</li>}</ul>
-        <div className="row"><button className="primary" onClick={() => { const r = nextRev(rev.trim()); setRev(r); bundle(r) }}>Als Revision {nextRev(rev.trim())} speichern</button><button onClick={() => void keepBundle(clash)}>Trotzdem als {clash.state.rev}</button></div></div>}
+      {titleFields}
+      <div className="row">{release && <button className="primary" onClick={() => setPage(true)} title="Bild, offene Punkte, Bestand, Bestätigungen und Dateien auf einer Seite">Freigabe ansehen …</button>}<button className={release ? '' : 'primary'} disabled={!!offPack || !rev.trim()} title={offPack ?? (rev.trim() ? 'Alles zu diesem Stand in einem ZIP' : 'Revision eintragen')} onClick={() => bundle()}>Bündel speichern …</button></div>
+      <p className="hint" style={{ marginBottom: 0 }}>Ein ZIP zum Ablegen: Fertigungsdaten zum Hochladen, Stück- und Bestückungsliste, Bestückungspläne und Schaltplan als PDF, KiCad und STEP, interaktive Stückliste zum Bestücken, Freigabe mit Bestätigungen, Prüfbericht, Importhinweise, Prüfsummen (SHA-256) und der Unterschied zum vorigen Bündel.</p>
+      {!page && clashBox}
     </div>
 
     <h2 data-help="package-check">Fertiges Paket prüfen</h2>

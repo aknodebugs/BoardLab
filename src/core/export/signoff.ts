@@ -1,0 +1,49 @@
+// Bestätigungen des Nutzers vor dem Bestellen („Drehung angesehen", „Belegung verglichen"). Sie gelten genau für den Stand, für den sie gesetzt
+// wurden: Ändert sich etwas an den Fertigungsdaten, ist der Haken wieder offen. Kein Werkzeug setzt sie, nur die Oberfläche. Offene sperren nichts,
+// sie stehen im Freigabebündel als nicht bestätigt (Freigabe.txt).
+import type { Board } from '../model'
+import { digest, sumOf } from '../review/approvals'
+import { bomLines } from './jlc'
+import type { PartInfo } from './order'
+
+export interface Signoff { /** Name, wie ihn der Nutzer eingetragen hat */ by?: string; items: { text: string; at: number; /** Prüfsumme des Stands */ sum: string }[] }
+const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
+/** null: unlesbar */
+export function cleanSignoff(v: unknown): Signoff | null {
+  if (!isObj(v) || !Array.isArray(v.items)) return null
+  return { ...(typeof v.by === 'string' && v.by.trim() ? { by: v.by.trim().slice(0, 80) } : {}), items: v.items.filter((x): x is Signoff['items'][number] => isObj(x) && typeof x.text === 'string' && typeof x.sum === 'string' && Number.isFinite(x.at)).slice(0, 100).map(x => ({ text: x.text, at: x.at, sum: x.sum })) }
+}
+export const signSum = (b: Board): string => sumOf(digest(b, 'fab'))
+export interface SignState { text: string; /** bestätigt für genau diesen Stand */ at?: number; /** war bestätigt, die Platine ist seitdem geändert */ stale?: true }
+export const signStates = (b: Board, confirm: readonly string[], sum = signSum(b)): SignState[] => confirm.map(text => { const x = b.signoff?.items.find(i => i.text === text); return !x ? { text } : x.sum === sum ? { text, at: x.at } : { text, stale: true } })
+export function sign(b: Board, text: string, on: boolean, now = Date.now(), sum = signSum(b)): Board {
+  // Bestätigungen früherer Stände fallen dabei weg, sie gelten ohnehin nicht mehr
+  const items = (b.signoff?.items ?? []).filter(i => i.text !== text && i.sum === sum); if (on) items.push({ text, at: now, sum })
+  return { ...b, signoff: { ...b.signoff, items } }
+}
+
+export interface StockView { /** wann abgefragt (ms seit 1970); fehlt = noch nicht */ at?: number; boards: number; short: string[]; gone: string[]; /** Antwort oder Nummer fehlt */ unknown: string[]; ok: number; /** Teile mit älterer Auskunft */ old: string[] }
+/** Teileverfügbarkeit je Position: reicht der Bestand für die Stückzahl? */
+export function stockView(b: Board, parts: Readonly<Record<string, PartInfo | null>> | undefined, boards: number, at?: number): StockView {
+  const v: StockView = { ...(parts && at ? { at } : {}), boards, short: [], gone: [], unknown: [], ok: 0, old: [] }
+  const need = new Map<string, { n: number; name: string }>()
+  for (const l of bomLines(b)) { const name = `${l.refs.slice(0, 4).join(', ')}${l.refs.length > 4 ? ' …' : ''} (${l.value})`; if (!l.lcsc) { v.unknown.push(`${name}: ohne LCSC-Nummer`); continue } const o = need.get(l.lcsc); need.set(l.lcsc, { n: (o?.n ?? 0) + l.refs.length * boards, name: o ? `${o.name}, ${name}` : name }) }
+  for (const [code, x] of need) {
+    const p = parts?.[code]; if (!p) { v.unknown.push(`${x.name}, ${code}: ${parts && code in parts ? 'nicht im Katalog' : 'nicht abgefragt'}`); continue }
+    if (p.asOf) v.old.push(`${x.name}, ${code}: Stand ${p.asOf}`)
+    if (p.stock <= 0) v.gone.push(`${x.name}, ${code}`); else if (p.stock < x.n) v.short.push(`${x.name}, ${code}: ${p.stock} da, ${x.n} nötig`); else v.ok++
+  }
+  return v
+}
+
+export interface SignText { verdict: string; states: SignState[]; by?: string; blockers: readonly string[]; todo: readonly string[]; notChecked: readonly string[]; stock?: StockView }
+const when = (t: number) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
+/** Freigabe.txt im Bündel */
+export function signoffText(name: string, rev: string, date: Date, s: SignText): string {
+  const one = (t: string) => t.replace(/\s+/g, ' ').trim(), part = (title: string, l: readonly string[], none: string) => [title, ...(l.length ? l.map(t => '  - ' + one(t)) : ['  ' + none]), ''], yes = s.states.filter(x => x.at), no = s.states.filter(x => !x.at), k = s.stock
+  return [`Freigabe ${one(name)}, Revision ${one(rev) || 'nicht angegeben'}`, `Gespeichert am ${when(date.getTime())}`, `Freigegeben von: ${s.by ? one(s.by) : 'kein Name eingetragen'}`, `Urteil von BoardLab: ${one(s.verdict)}`, '',
+    'Selbst bestätigt', ...(yes.length ? yes.map(x => `  [x] ${one(x.text)} (${when(x.at!)})`) : ['  nichts']), '',
+    'NICHT bestätigt', ...(no.length ? no.map(x => `  [ ] ${one(x.text)}${x.stale ? ' (war bestätigt, die Platine ist seitdem geändert)' : ''}`) : ['  nichts offen']), '',
+    ...part('Sperrt die Bestellung', s.blockers, 'nichts'), ...part('Offen, vor dem Bestellen ansehen', s.todo, 'nichts'), ...part('Hier nicht geprüft', s.notChecked, 'nichts'),
+    'Teileverfügbarkeit', ...(k?.at ? [`  Abgefragt am ${when(k.at)} für ${k.boards} Platinen. Bestände ändern sich täglich.`, `  ${k.ok} Teile ausreichend da`, ...k.gone.map(t => '  - NICHT LIEFERBAR: ' + one(t)), ...k.short.map(t => '  - ZU WENIG: ' + one(t)), ...k.unknown.map(t => '  - nicht geprüft: ' + one(t)), ...k.old.map(t => '  - ältere Auskunft: ' + one(t))] : ['  nicht abgefragt']), ''].join('\r\n')
+}

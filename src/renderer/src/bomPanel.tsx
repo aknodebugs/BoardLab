@@ -10,6 +10,8 @@ import { bomLines, cplCheckText, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, onSortiment, priceBom, priceGaps, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
 import { JLC_PRICES } from '@core/export/price'
 import { releaseName, revOf } from '@core/export/bundle'
+import { bomPage } from '@core/export/bomPage'
+import type { ReleaseFacts } from './releasePage'
 import { applySwaps, CHEAPER_MIN, equalSwaps, optimizeJlc, type OptCandidate, type OptLine } from '@core/export/jlcOptimize'
 import { answers, usePartPrices } from './partPrices'
 import { OfflineNote } from './offline'
@@ -37,7 +39,7 @@ const NOT_AT_LCSC = 'LCSC liefert zu dieser Nummer keinen Katalogeintrag – Tip
 
 const JUMPS = [['bom-fab', 'Dateien'], ['bom-order', 'Ampel'], ['bom-assembly', 'Bestückung'], ['bom-list', 'Stückliste'], ['bom-fabs', 'Fertiger']] as const
 
-export function BomPanel({ board, go, onChange, caseBom, simChecks, current, step, onFacts }: { /** Stückzahl, Bestand und Dateien fürs Gesamturteil */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme für die Bestellampel */ current?: OrderExtra['current']; /** geladene 3D-Modelle für die STEP-Datei */ step?: StepSource; board: Board; go?(tab: 'layout' | 'measure' | 'case'): void; onChange?(b: Board, o?: { view?: boolean }): void; caseBom?: CaseBomLine[] | null; /** Ergebnis der Soll/Ist-Prüfungen für die Bestellampel */ simChecks?: OrderExtra['checks'] }) {
+export function BomPanel({ board, go, onChange, caseBom, simChecks, current, step, onFacts, release }: { /** Urteil und Bestand für die Freigabeseite */ release?: ReleaseFacts; /** Stückzahl, Bestand und Dateien fürs Gesamturteil */ onFacts?(f: OrderFacts): void; /** gerechnete Ströme für die Bestellampel */ current?: OrderExtra['current']; /** geladene 3D-Modelle für die STEP-Datei */ step?: StepSource; board: Board; go?(tab: 'layout' | 'measure' | 'case'): void; onChange?(b: Board, o?: { view?: boolean }): void; caseBom?: CaseBomLine[] | null; /** Ergebnis der Soll/Ist-Prüfungen für die Bestellampel */ simChecks?: OrderExtra['checks'] }) {
   const lines = useMemo(() => bomLines(board), [board])
   // Bericht mit Projektdatei: Sie wird mit gespeichert. Lehnt der Nutzer das im Dialog ab, steht es danach in der Meldung.
   const [cplNote, setCplNote] = useState('')
@@ -108,12 +110,13 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
         onApply={(b, text) => { onChange(b); setDone({ text, at: dlg.at }); setDlg(null) }} />}
       <nav className="jump" aria-label="Abschnitte dieser Seite">{JUMPS.map(([id, name]) => <button key={id} onClick={() => document.getElementById(id)?.scrollIntoView({ block: 'start' })}>{name}</button>)}</nav>
       {done?.at === 'order' && <p className="hint ok">{done.text}</p>}
-      <div id="bom-fab" className="jumpto" data-help="bom-fab"><FabExport board={board} step={step} go={go} onChange={onChange} onChecks={setPacked} /></div>
+      <div id="bom-fab" className="jumpto" data-help="bom-fab"><FabExport board={board} step={step} go={go} onChange={onChange} onChecks={setPacked} release={release} /></div>
       <div id="bom-order" className="jumpto" data-help="bom-order"><OrderLight onFacts={onFacts} board={board} go={go} onChange={onChange} simChecks={simChecks} current={current} files={files} suggestFiducials={onChange ? fid.suggest : undefined} editFields={onChange ? refs => open({ select: refs, filter: 'nolcsc', focus: 'lcsc', at: 'order' }) : undefined} /></div>
       <div id="bom-assembly" className="jumpto" data-help="bom-assembly"><AssemblyPreview board={board} onChange={onChange} fid={onChange ? fid : undefined} /></div>
       <h2>Einzeldateien</h2>
       <div className="row">
         <button onClick={() => void save('_BOM_JLC.csv', jlcBomCsv(board))}>BOM (CSV)</button>
+        <button data-help="bom-page" onClick={() => void save('_Bestuecken.html', bomPage(board, { project: board.titleBlock?.title || board.name, rev: revOf(board), date: new Date().toLocaleDateString('de-DE') }).html)} title="Eine Seite für den Browser: Position anklicken, die Stellen leuchten auf der Platine, abhaken. Braucht kein Internet.">Interaktive Stückliste (HTML)</button>
         <button onClick={() => void save('_CPL_JLC.csv', jlcCplCsv(board)).then(ok => { if (ok) setCplNote(cplCheckText(board)) })}>Bestückung / CPL (CSV)</button>
         <button data-help="kicad-export" onClick={() => void toKicad()} title={[...kicad.approximated.map(s => 'angenähert: ' + s), ...kicad.missing.map(s => 'fehlt: ' + s)].join('\n') || 'Alles wird übernommen.'}>Für KiCad speichern (Platine und Regeln)</button>
       </div>

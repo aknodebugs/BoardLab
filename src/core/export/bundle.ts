@@ -11,11 +11,13 @@ import { lcscOf, mpnOf } from './jlc'
 import { FINISH_LABEL, MASK_LABEL, orderText } from '../edit/look'
 import { fileText, type PackageCheck, type PackageFile } from './packageCheck'
 import { svgPdf } from './svgPdf'
+import { bomPage } from './bomPage'
+import { signoffText, type SignText } from './signoff'
 import { fabBaseName, type FabPackage } from './fabPackage'
 import { cleanRelease, type ReleaseState } from './release'
 export type { ReleaseState }
 
-export interface BundleInfo { rev: string; date: Date; project?: string; author?: string; /** voriges Bündel (Projekt oder altes ZIP) */ last?: ReleaseState }
+export interface BundleInfo { rev: string; date: Date; project?: string; author?: string; /** voriges Bündel (Projekt oder altes ZIP) */ last?: ReleaseState; /** Bestätigungen, offene Punkte und Bestand für Freigabe.txt */ sign?: SignText }
 /** zusätzliche Dateien: Schaltplan-PDF, KiCad, STEP */
 export interface BundleExtra { path: string; data: Uint8Array }
 export interface Bundle { name: string; zip: Uint8Array; state: ReleaseState; diff: string[]; files: string[]; notes: string[] }
@@ -114,9 +116,11 @@ export async function releaseBundle(pkg: FabPackage, info: BundleInfo, extra: Bu
     if (pdf.lost.length) notes.push(`Bestückungsplan ${name}: im PDF nicht darstellbar: ${pdf.lost.join(', ')}.`)
     notes.push(...plan.notes.map(t => `${side === 'top' ? 'Oberseite' : 'Unterseite'}: ${t}`))
   }
+  const page = bomPage(b, { project: info.project || b.name, rev: info.rev, date: day, author: info.author }); if (page.parts) put(`Bestueckung/${base}_Bestuecken.html`, page.html)
   for (const e of extra) put(e.path, e.data)
   notes.push(...hints)
   const state = await releaseState(b, pkg, info.rev, date), diff = info.last ? releaseDiff(info.last, state) : []
+  if (info.sign) put('Freigabe.txt', bom + signoffText(info.project || b.name, info.rev, date, info.sign))
   put('Pruefbericht.md', bom + checkReport(b, pkg, info.rev, date))
   put('Importhinweise.txt', bom + importText(b))
   put('Aenderungen.txt', bom + (info.last ? [`Unterschied zu Revision ${info.last.rev || 'ohne Angabe'} vom ${new Date(info.last.date).toLocaleString('de-DE')}:`, '', ...(diff.length ? diff.map(d => '- ' + d) : ['Kein Unterschied: Bauteile und Fertigungsdateien sind gleich.'])] : ['Erstes Bündel dieser Platine, es gibt keinen früheren Stand zum Vergleichen.']).join('\r\n'))
@@ -146,6 +150,6 @@ export async function openPackage(zip: Uint8Array): Promise<{ files: PackageFile
     bad.push(...[...want.keys()].filter(k => !top.some(f => f.name === k)).map(k => k + ' (fehlt)'))
     sums = bad.length ? { area: 'Prüfsummen', kind: 'sums', state: 'fail', count: bad.length, file: 'SHA256SUMS.txt', text: `Seit dem Erstellen verändert: ${bad.slice(0, 6).join(', ')}${bad.length > 6 ? ` und ${bad.length - 6} weitere` : ''}` } : { area: 'Prüfsummen', kind: 'sums', state: 'ok', count: want.size, file: 'SHA256SUMS.txt', text: `alle ${want.size} Dateien des Bündels unverändert` }
   } else if (own) sums = { area: 'Prüfsummen', kind: 'sums', state: 'unknown', count: 1, text: 'nicht geprüft: SHA256SUMS.txt fehlt im Bündel. Ob nach dem Erstellen etwas geändert wurde, lässt sich nicht feststellen.' }
-  const files = top.filter(f => !own || /^(Fertigung|Bestueckung)\//.test(f.name) && !/\.txt$/i.test(f.name)).flatMap(f => /\.zip$/i.test(f.name) ? read(f.data).map(x => ({ name: x.name, content: fileText(x.data) })) : [{ name: f.name, content: fileText(f.data) }])
+  const files = top.filter(f => !own || /^(Fertigung|Bestueckung)\//.test(f.name) && !/\.(?:txt|html)$/i.test(f.name)).flatMap(f => /\.zip$/i.test(f.name) ? read(f.data).map(x => ({ name: x.name, content: fileText(x.data) })) : [{ name: f.name, content: fileText(f.data) }])
   return { files, ...(own ? { state: own } : {}), ...(sums ? { sums } : {}) }
 }

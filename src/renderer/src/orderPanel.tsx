@@ -51,7 +51,8 @@ function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChec
   useEffect(() => { setParts(undefined) }, [codes.join(',')]) // eslint-disable-line react-hooks/exhaustive-deps
   const [bare, setBare] = useState(false), canBare = useMemo(() => board.footprints.some(f => assemblyKind(f) === 'smd'), [board])
   const check = useHeavy('order', { board, parts, qty, extra: { checks: simChecks, current, files, assembly: !bare } }, [board, parts, qty, simChecks, current, files, bare]), res = check.data?.res, cover = coverage(res?.areas ?? [])
-  useEffect(() => { onFacts?.({ parts, qty, files, assembly: !bare }) }, [parts, qty, files, bare]) // eslint-disable-line react-hooks/exhaustive-deps
+  const asked = useRef(0)
+  useEffect(() => { onFacts?.({ parts, ...(parts ? { at: asked.current } : {}), qty, files, assembly: !bare }) }, [parts, qty, files, bare]) // eslint-disable-line react-hooks/exhaustive-deps
   const est = useMemo(() => priceEstimate(board, qty, res?.cost?.extended ?? 0), [board, qty, res?.cost?.extended])
   const total = est.board.usd + (est.assembly ? est.assembly.setup + est.assembly.stencil + est.assembly.jointFee : 0) + (res?.cost ? res.cost.parts + res.cost.extendedFee : 0)
   const usd = (v: number) => fmt(v, 2) + ' $'
@@ -72,7 +73,7 @@ function OrderCheck({ board, go, onChange, suggestFiducials, editFields, simChec
     }
     // Nulllage aus der Katalog-Bauform merken; wurde die Platine während der Abfrage geändert, bleibt deren Stand
     const learned = learnCplZero(boardNow.current, out); if (learned !== boardNow.current) onChange?.(learned)
-    setParts(out); setBusy(off ? `${off}. Nicht geprüft.` : failed ? `${failed === 1 ? '1 Abfrage' : `${failed} Abfragen`} ohne Antwort – Verbindung prüfen.` : '')
+    asked.current = Date.now(); setParts(out); setBusy(off ? `${off}. Nicht geprüft.` : failed ? `${failed === 1 ? '1 Abfrage' : `${failed} Abfragen`} ohne Antwort – Verbindung prüfen.` : '')
   }
   if (!res) return <><h2>Bestellampel</h2>{check.why ? <NotChecked why={`Die Prüfung im Hintergrund ist ausgefallen: ${check.why}`} /> : <p className="hint" role="status">Wird geprüft … Bei großen Platinen dauert das einige Sekunden.</p>}</>
   return (

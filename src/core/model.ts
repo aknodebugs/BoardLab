@@ -257,6 +257,8 @@ export interface Board {
   thermalMeasure?: import('./thermal/measure').ThermalMeasureState
   /** Stand des zuletzt gespeicherten Freigabebündels (Revision, Bauteile, Prüfsummen) – Grundlage für „Unterschied zum vorigen Bündel" */
   release?: import('./export/release').ReleaseState
+  /** Bestätigungen des Nutzers vor dem Bestellen, je mit der Prüfsumme des Stands (export/signoff.ts) */
+  signoff?: import('./export/signoff').Signoff
   /** Steckverbinder zu anderen Platinen: Verweis auf die Gegenplatine (Pfad) und Pin-Zuordnung */
   mates?: import('./review/mate').MateRef[]
 }
