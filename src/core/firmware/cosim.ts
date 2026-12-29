@@ -49,11 +49,14 @@ export class CoSim {
     this.sim.operatingPoint()
   }
 
+  /** Die letzte Rechnung brach ab, weil die Schritte ausgingen, nicht die Zeit */
+  spent = false
   /** Bis tEnd rechnen; gibt die Mittelwerte seit dem letzten Aufruf zurück (Knotenspannungen, Elementströme). stop: vorher aufhören, sim.time sagt, wo */
   advance(tEnd: number, dtMax: number, stop?: () => boolean): { v: Float64Array; i: Float64Array } {
     const { sim, fw } = this, c = this.built.circuit
-    let guard = 0
-    while (sim.time < tEnd - 1e-12 && guard++ < 2_000_000) {
+    let guard = 0; this.spent = false
+    while (sim.time < tEnd - 1e-12) {
+      if (guard++ >= STEPS) { this.spent = true; break }
       // Bei schnellen PWM-Signalen kostet schon ein einziger Abschnitt Minuten
       if ((guard & 255) === 0 && stop?.()) break
       if (fw && !fw.dead && fw.due <= sim.time + 1e-12) {
@@ -86,10 +89,12 @@ export class CoSim {
   }
 }
 
+/** So viele Schritte höchstens je Abschnitt */
+const STEPS = 2_000_000
 /** Größter sinnvoller Schritt außerhalb von PWM-Flanken. */
 export const stepLimit = (duration: number) => duration / 1200
 
-export interface FirmwareRun extends BoardSim { serial: string[]; fwError: string; usedPins: number[] }
+export interface FirmwareRun extends BoardSim { serial: string[]; fwError: string; usedPins: number[]; /** warum vor dem Ende Schluss war: abgebrochen oder zu viele Schritte je Abschnitt */ cutBy?: 'stop' | 'steps' }
 
 /** Zeitfenster rechnen, mit oder ohne Firmware. stop: vorzeitig beenden; duration im Ergebnis sagt, wie weit gerechnet ist. */
 export function runBoard(board: Board, pkgs: Map<string, PkgInfo>, lib: PartLibrary, cfg: CircuitConfig, duration: number, js?: string, onProgress?: (f: number) => void, stop?: () => boolean): FirmwareRun {
@@ -98,7 +103,7 @@ export function runBoard(board: Board, pkgs: Map<string, PkgInfo>, lib: PartLibr
   const co = new CoSim(built, js)
   const c = built.circuit, N = 1200, dtS = duration / N
   let t = new Float32Array(N), v = c.nodes.map(() => new Float32Array(N)), i = c.elems.map(() => new Float32Array(N))
-  const cut = (n: number, until: number) => { t = t.slice(0, n); v = v.map(x => x.slice(0, n)); i = i.map(x => x.slice(0, n)); duration = until }
+  let cutBy: FirmwareRun['cutBy']; const cut = (n: number, until: number) => { cutBy = co.spent ? 'steps' : 'stop'; t = t.slice(0, n); v = v.map(x => x.slice(0, n)); i = i.map(x => x.slice(0, n)); duration = until }
   const dtMax = stepLimit(duration)
   for (let k = 0; k < N; k++) {
     if (k && stop?.()) { cut(k, k * dtS); break }
@@ -115,5 +120,5 @@ export function runBoard(board: Board, pkgs: Map<string, PkgInfo>, lib: PartLibr
   const power: Record<string, number> = {}
   for (const p of built.parts) { let s = 0; for (const e of p.elems) s += pAvg[e] * (p.lossFactor ?? 1); if (s > 1e-6) power[p.ref] = s }
   onProgress?.(1)
-  return { built, result, duration, power, serial: co.serial, fwError: co.fw?.error ?? '', usedPins: [...(co.fw?.usedPins ?? [])] }
+  return { built, result, duration, power, serial: co.serial, fwError: co.fw?.error ?? '', usedPins: [...(co.fw?.usedPins ?? [])], ...(cutBy ? { cutBy } : {}) }
 }

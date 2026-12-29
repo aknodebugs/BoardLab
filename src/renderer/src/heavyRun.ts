@@ -17,7 +17,7 @@ export const HEAVY = {
   checks: (i: ChecksInput) => checksData(i),
   order,
   points: (i: ChecksInput) => checkPoints(checksData(i)),
-  chips: (i: { board: Board }) => { try { return { rows: chipTable(i.board, designReview(i.board)) } } catch { return { rows: null } } },
+  chips: (i: { board: Board }) => { try { return { rows: chipTable(i.board, designReview(i.board)) } } catch (e) { return { rows: null, why: (e as Error).message } } },
   stress: (i: { board: Board; lib: PartLibrary }) => stressTest(i.board, Object.keys(i.lib).length ? { lib: i.lib } : {})
 }
 export type HeavyKind = keyof typeof HEAVY

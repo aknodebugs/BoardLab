@@ -346,7 +346,7 @@ export function zenerRail(c: LimitCtx, n: number, rail: (n: number) => number | 
   const top = Math.max(...from.map(r => rail(r.to)!)); return { z, from, v: Math.min(zenerVolts(z)!, top), top }
 }
 /** Zweifach- und Vierfachkomparatoren mit offenem Kollektor (TI SLCS005, SLCS006) */
-const OPEN_OUT = /LM(?:[123]39|[123]93|290[13])/i
+const OPEN_OUT = /(?<![A-Z0-9])LM(?:[123]39|[123]93|290[13])(?!\d)/i
 /** Betragsmäßig größte Gate-Source-Spannung aus der Beschaltung; undefined, wenn sie sich nicht sicher ergibt */
 export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: 'N' | 'P' | undefined): { u: number; how: string } | undefined {
   const vs = c.near(s), vg = c.v(g), res = c.on(g).filter(q => prefix(q.f) === 'R').map(q => ({ f: q.f, r: ohmOf(q.f), to: c.far(q.f, g)[0] }))
@@ -367,10 +367,16 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
     const from = [g, ...res.map(x => x.to)].flatMap(n => n && n !== s && c.v(n) === undefined ? c.on(n).filter(q => c.isIC(q.f)).map(q => q.f) : [])
     if (!from.length) return undefined
     const rails = [...new Set(from.flatMap(u => c.nets(u)).map(n => c.v(n) ?? zenerRail(c, n)?.v).filter((x): x is number => x !== undefined && x > 0))]
-    // Komparator mit offenem Kollektor: Er zieht nur nach Masse, High kommt allein von den Widerständen. Unbekannte Netze zählen mit der höchsten Schiene
-    const ups = res.filter(x => (c.v(x.to) ?? 0) > 0)
-    if (ups.length && res.every(x => x.r) && from.every(u => OPEN_OUT.test(u.value + ' ' + mpnOf(u.props)))) {
-      const top = Math.max(...ups.map(x => c.v(x.to)!), ...rails), sum = res.reduce((l, x) => l + 1 / x.r!, 0), u = res.reduce((l, x) => l + (c.gnd(x.to) ? 0 : c.v(x.to) ?? top) / x.r!, 0) / sum
+    // Eine negative Versorgung am Treiber zieht das Gate unter die Source: Dann sagt die positive Schiene allein nichts
+    if (from.some(u => c.nets(u).some(n => (c.v(n) ?? 0) < 0))) return undefined
+    // Komparator mit offenem Kollektor: Er zieht nur nach Masse, High kommt allein von den Widerständen, am Gate oder vor dem Gatewiderstand
+    if (from.some(u => OPEN_OUT.test(u.value + ' ' + mpnOf(u.props)))) {
+      const out = res.filter(x => x.to !== s && c.v(x.to) === undefined && c.on(x.to).some(q => c.isIC(q.f)))
+      if (out.length > 1 || from.length > 1 || res.some(x => !x.r || !out.includes(x) && !c.gnd(x.to) && c.v(x.to) === undefined)) return undefined
+      const o = out[0], more = o ? c.on(o.to).filter(q => prefix(q.f) === 'R' && q.f !== o.f).map(q => ({ f: q.f, r: ohmOf(q.f), to: c.far(q.f, o.to)[0] })) : []; if (more.some(x => !x.r || !c.gnd(x.to) && c.v(x.to) === undefined)) return undefined
+      const at = (l: typeof res) => l.reduce((a, x) => ({ g: a.g + 1 / x.r!, i: a.i + (c.gnd(x.to) ? 0 : c.v(x.to)!) / x.r! }), { g: 0, i: 0 }), G = at(res.filter(x => x !== o)), O = at(more), ups = [...res.filter(x => x !== o), ...more].filter(x => (c.v(x.to) ?? 0) > 0); if (!ups.length) return undefined
+      // Ersatzquelle vor dem Gatewiderstand: Sie wirkt über ihren eigenen Widerstand und den Gatewiderstand
+      const k = o && O.g ? 1 / (1 / O.g + o.r!) : 0, u = (G.i + (k ? k * O.i / O.g : 0)) / (G.g + k); if (!Number.isFinite(u)) return undefined
       return clamp({ u, how: `${from[0].ref} hat einen offenen Ausgang; Gate über ${ups.map(x => x.f.ref).join(', ')} hochgezogen, im Teiler ${show(u, 'V')}` })
     }
     // Mehrere Versorgungen am Treiber: Es ist nicht zu erkennen, welche das Gate speist

@@ -56,7 +56,7 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
   const used = [...r.usedPins].sort((x, y) => x - y), missing = map.length ? used.filter(g => !pins.has(g)) : [], idle = map.filter(p => !used.includes(p.gpio))
   const found = simChecks(b, pkgs, {}, r.built, r.result.i, r.power).filter(f => f.severity === 'error' || f.severity === 'warn')
   return {
-    ...out, ...code, simulated_ms: +(r.duration * 1000).toFixed(r.duration < 1e-3 ? 4 : 1), ...(r.duration < want * 0.999 ? { stopped_early: `Nach ${BUDGET / 1000} s Rechenzeit beendet; der Rest ist nicht geprüft.` } : {}),
+    ...out, ...code, simulated_ms: +(r.duration * 1000).toFixed(r.duration < 1e-3 ? 4 : 1), ...(r.duration < want * 0.999 ? { stopped_early: `${r.cutBy === 'steps' ? 'Zu viele Schaltflanken in kurzer Zeit: vorzeitig beendet' : `Nach ${BUDGET / 1000} s Rechenzeit beendet`}; der Rest ist nicht geprüft.` } : {}),
     ...(r.fwError ? { sketch_stopped: short(r.fwError) } : {}), pins_used: used.map(g => ({ gpio: g, net: pins.get(g)?.net ?? null })),
     ...(missing.length ? { not_on_board: `Der Sketch benutzt GPIO ${missing.join(', ')}, auf der Platine ist dort nichts angeschlossen.` } : {}),
     ...(idle.length ? { never_touched: idle.map(p => `GPIO ${p.gpio} ${p.net}`) } : {}),
