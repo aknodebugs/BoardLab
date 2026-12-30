@@ -9,7 +9,7 @@ import { viaLayers, viaOn } from '../model'
 import type { Finding } from '../checks'
 import type { Basis } from '../calc/basis'
 import { Raster } from '../raster'
-import { arcPoints, pointInBigPoly, polyArea } from '../geom'
+import { arcPoints, distToSegment, pointInBigPoly, polyArea } from '../geom'
 import { railVoltage } from '../parts/resolve'
 import { isGround, netLeaf } from '../netNames'
 import { layerDepths, stackupOf } from '../stackup'
@@ -87,6 +87,8 @@ const IDEAL_H = 0.2
 export const SLOT_DETOUR = 10
 /** So nah muss neben dem Lagenwechsel eines schnellen Signals eine Verbindung der Bezugsflächen liegen (mm, Richtwert) */
 export const RETURN_VIA = 3
+/** So weit neben einem Via kann seine Aussparung in den Flächen reichen (mm, Richtwert) */
+const ANTI_PAD = 2
 /** Höchstens so viele Schlitze werden je Platine verfolgt */
 const SLOT_MAX = 4000
 
@@ -328,13 +330,16 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
   const returnVias: ReturnVia[] = []; let returnChecked = 0
   // Auch am Durchsteckpad kann eine Bahn die Lage wechseln
   const joints = [...board.vias.map(v => ({ net: v.net, at: v.at, r: v.d / 2, on: (l: string) => viaOn(v, l, board) })), ...board.footprints.flatMap(f => f.pads.filter(p => p.type === 'thru').map(p => ({ net: p.net, at: p.at, r: Math.max(p.size.x, p.size.y) / 2, on: () => true })))]
+  /** Berührt die Bahn das Via, auch mitten auf ihrer Länge (Abzweig)? */
+  const meets = (t: Board['tracks'][number], v: { at: Vec2; r: number }) => { const p = t.m ? arcPoints(t.a, t.m, t.b, 0.3) : [t.a, t.b]; return p.some((q, i) => i > 0 && distToSegment(v.at, p[i - 1], q) <= v.r) }
   for (const v of joints) {
     if (!quick.has(v.net) || ref.has(v.net) || mains.has(v.net)) continue
     const on = new Map<number, { p: Vec2; beside: Set<number>; own: number }>()   // Bezugslage → Stelle unter der Bahn, dazu Flächen dicht neben der Bahn auf ihrer eigenen Lage
     for (const [ti, l] of probes) {
-      const t = board.tracks[ti]; if (t.net !== v.net || !v.on(t.layer)) continue
-      const a = D(t.a, v.at), b = D(t.b, v.at); if (Math.min(a, b) > v.r) continue
-      const q = (a <= b ? l : l.slice().reverse()).find(x => x.full); if (q && !on.has(q.r)) on.set(q.r, { p: q.p, beside: new Set(q.saved ? refZones[layers.indexOf(t.layer)].map(o => o.net) : []), own: layers.indexOf(t.layer) })
+      const t = board.tracks[ti]; if (t.net !== v.net || !v.on(t.layer) || !meets(t, v)) continue
+      // Von der Durchkontaktierung weg gesehen. In der Aussparung um sie herum ist schon die nächste Fläche dahinter zu sehen: Bis ANTI_PAD zählt die nächstgelegene Lage
+      const seen = l.filter(x => x.full).map(x => ({ x, d: D(x.p, v.at) })).sort((x, y) => x.d - y.d), far = (r: number) => Math.abs(z[r] - z[layers.indexOf(t.layer)])
+      const q = seen.filter(x => x.d <= v.r + ANTI_PAD).reduce<typeof seen[number] | undefined>((m, x) => !m || far(x.x.r) < far(m.x.r) - 1e-9 ? x : m, undefined)?.x ?? seen[0]?.x; if (q && !on.has(q.r)) on.set(q.r, { p: q.p, beside: new Set(q.saved ? refZones[layers.indexOf(t.layer)].map(o => o.net) : []), own: layers.indexOf(t.layer) })
     }
     const l = [...on]; if (l.length < 2) continue
     returnChecked++
@@ -358,7 +363,8 @@ export function analyzeEmc(source: Board, onProgress?: (f: number) => void): Emc
   // Lagenwechsel: nur Lagen der Hülse (Sacklöcher und verdeckte Vias reichen nicht durch), auf denen das Netz sie auch berührt
   const touch = new Map<string, Set<string>>(), at = (n: number, p: Vec2) => `${n}|${Math.round(p.x * 50)}|${Math.round(p.y * 50)}`
   for (const t of board.tracks) for (const p of [t.a, t.b]) { const k = at(t.net, p); if (!touch.has(k)) touch.set(k, new Set()); touch.get(k)!.add(t.layer) }
-  for (const v of board.vias) { const e = perNet.get(v.net); if (e && viaLayers(v, layers).filter(l => touch.get(at(v.net, v.at))?.has(l) || board.zones.some(q => q.net === v.net && q.layer === l && !q.tear)).length > 1) e.layerChanges++ }
+  const ofNet = new Map<number, Board['tracks']>(); for (const t of board.tracks) { const l = ofNet.get(t.net); if (l) l.push(t); else ofNet.set(t.net, [t]) }
+  for (const v of board.vias) { const e = perNet.get(v.net); if (e && viaLayers(v, layers).filter(l => touch.get(at(v.net, v.at))?.has(l) || ofNet.get(v.net)?.some(t => t.layer === l && meets(t, { at: v.at, r: v.d / 2 })) || board.zones.some(q => q.net === v.net && q.layer === l && !q.tear)).length > 1) e.layerChanges++ }
   // Unterbrechungen: zusammenhängende Stücke ohne Bezug, die zusammen mindestens 2 mm lang sind
   const gapList = joinGaps(segments.filter(s => perNet.has(s.net) && (s.status === 'far' || s.status === 'none'))).filter(g => g.length >= 2)
   for (const g of gapList) perNet.get(g.net)!.gaps++

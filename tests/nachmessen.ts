@@ -55,6 +55,13 @@ console.log('Rückweg am Lagenwechsel')
   ok(b([v(31.5, 20, 1)]).returnVias?.length === 0 && b([v(31.5, 20, 1)]).returnChecked === 1, 'Masse-Via 1,5 mm daneben genügt')
   ok(Math.abs(b([v(40, 20, 1)]).returnVias![0].near! - 10) < 1e-6, 'eines in 10 mm Entfernung nicht')
   ok(b([v(31.5, 20, 1)], 4).returnVias?.length === 1 && b([], 4, [fp('C1', [pad('1', 30, 21, 1), pad('2', 31.5, 21, 4)])]).returnVias?.length === 0, 'zwischen zwei verschiedenen Flächen zählt nur ein Kondensator')
+  // Um das Via ist jede Fläche ausgespart: Durch das Loch der oberen Fläche ist schon die untere zu sehen, die Bahn hängt trotzdem an der oberen
+  const ring = (r: number) => Array.from({ length: 24 }, (_, i) => ({ x: 30 + r * Math.cos(i * Math.PI / 12), y: 20 + r * Math.sin(i * Math.PI / 12) })), hole = (layer: string, net: number, r: number) => ({ ...plane(layer, net), holes: [[ring(r)]] })
+  const anti = (lower: number, more: Board['vias'], ro = 0.6, ru = 0.6) => analyzeEmc(mk({ nets, tracks: [line(2, 20, 0.2, 'F.Cu', 5, 30), line(2, 20, 0.2, 'B.Cu', 30, 55)], vias: [v(30, 20, 2), ...more], zones: [hole('In1.Cu', 1, ro), hole('In2.Cu', lower, ru)] }, L4))
+  for (const [ro, ru] of [[0.6, 0.6], [1.2, 0.45], [0.45, 1.2], [1.5, 0.3], [0.3, 1.5]]) ok(anti(1, [], ro, ru).returnVias?.length === 1 && anti(1, [v(32, 20, 1)], ro, ru).returnVias?.length === 0, `Aussparung um das Via ${ro}/${ru} mm: gemeldet ohne, still mit Masse-Via`)
+  // Das Via sitzt mitten auf der unteren Bahn (Abzweig), nicht an ihrem Ende
+  const tee = (w: Board['vias']) => analyzeEmc(mk({ nets, tracks: [line(2, 20, 0.2, 'F.Cu', 5, 30), line(2, 20, 0.2, 'B.Cu', 10, 55)], vias: [v(30, 20, 2), ...w], zones: [plane('In1.Cu', 1), plane('In2.Cu', 1)] }, L4))
+  ok(tee([]).returnChecked === 1 && tee([]).returnVias?.length === 1 && tee([v(31.5, 20, 1)]).returnVias?.length === 0, 'Abzweig mitten auf einer Bahn zählt als Lagenwechsel')
   nets[2] = 'STATUS'; ok(b([]).returnChecked === 0, 'langsame Signale bleiben still')
   nets[2] = 'SPI_SCK'
   const two = analyzeEmc(mk({ nets, tracks: [line(2, 20, 0.2, 'F.Cu', 5, 30), line(2, 20, 0.2, 'B.Cu', 30, 55)], vias: [v(30, 20, 2)], zones: [{ ...plane('F.Cu', 1), holes: [[rect(4, 19.7, 30.5, 20.3)]] }, { ...plane('B.Cu', 1), holes: [[rect(29.5, 19.7, 56, 20.3)]] }] })); ok(two.returnVias?.length === 0, 'zwei Lagen: Die Bahn wechselt in die Fläche, an der sie schon lag')
