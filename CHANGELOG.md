@@ -3,6 +3,29 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.20.1
+
+### Behoben
+- **Kernspannung am Controller:** Hängt der Pin für die Kernspannung an 3,3 V oder einer anderen höheren Schiene, meldet die Prüfung das als Fehler. Das gilt für RP2040, RP2350, STM32 und ESP32. Bisher blieb es still.
+- **Kein falscher Verdacht bei „DVDD":** Bei Bausteinen ohne eigenen Kern, etwa Wandlern mit getrennter Digitalversorgung, gilt DVDD wieder als normale Versorgung. Pegel, Ströme und Simulation rechnen dort mit der richtigen Spannung.
+- **STM32G431:** Die Prüfung findet den Reset-Pin auch unter PG10 (beim STM32G0 unter PF2) und nennt für BOOT0 den richtigen Pin PB8. Drei Stützkondensatoren überlappten sich, jetzt haben sie Abstand.
+- **RP2040, USB:** Die Prüfung folgt den Datenleitungen durch die Vorwiderstände und den Überspannungsschutz bis zur Buchse und prüft den Wert der Widerstände.
+- **ESP32-C6:** Das Feld der Antenne reicht jetzt ganz bis zum Rand des Moduls, vorher fehlten dort 0,7 mm. IO4 und IO5 zählen zu den Startpins, der serielle Anschluss liegt an IO16/IO17, und der Takt ist mit 160 MHz angesetzt (auch beim ESP32-C3).
+- **IO8 am ESP32-C3 und -C6:** Fehlen die Pinnamen, prüft BoardLab jetzt das richtige Pad des Moduls.
+- **Wünsche:** „Matter over Thread" und „Thread und WLAN" werden verstanden. Wer den RP2040 „ohne Pico" schreibt, bekommt den Chip statt des Steckmoduls.
+- **Spannungen im Wunsch:** „110 KV", „1 050 V" und Zahlen mit geschütztem Leerzeichen werden richtig gelesen, zum Beispiel aus einem Datenblatt kopiert. Sehr lange Zeichenreihen lassen BoardLab nicht mehr hängen.
+- **Via-Stitching:** Passt mit dem neuen Raster kein einziges Via, bleiben die vorhandenen stehen. Bisher waren sie danach weg.
+- **Abstand im Leitungspaar:** Macht nur die zweite Bahn einen Umweg, wird das jetzt genauso gemeldet wie bei der ersten. Stammt der Abstand nur aus einer Voreinstellung der Datei, gilt eine Abweichung als nicht beurteilt statt als „in Ordnung". Läuft ein schnelles Paar ganz getrennt, steht das auch dann da.
+- **Rückstrom am Lagenwechsel:** Die EMV-Analyse erkennt auch Vias, die mitten auf einer Bahn sitzen, und kommt mit großen Aussparungen um das Via zurecht.
+- **Freigabe:** Wird ein Sperrbereich verschoben, ergänzt oder entfernt, sind die Haken wieder offen. Unsichtbare Steuerzeichen im Namen fallen weg. Haken auf Platinen mit Sperrbereichen sind nach dem Update einmal neu zu setzen.
+- **KI rechnet Strom & Wärme:** Die angegebenen Ströme gelten auch für die Verluste der Bauteile, etwa einer Diode im Strompfad. Bisher zählten dort nur die Ströme aus den Regeln.
+
+### Geändert
+- **Strom am MOSFET:** Bleibt ein SMD-Transistor nur mit viel Kupfer kühl genug, warnt die Prüfung. Bisher galt der Wert des Datenblatts, das meist auf einer großen Kupferfläche misst.
+- **Bestückungsdruck:** Fertige Entwürfe haben keine Striche unter 0,15 mm mehr. Dünnere drucken viele Fertiger unsauber oder gar nicht. Zeichnungen der Bauteile enden vor den Pads.
+- **Antennenbuchse gewünscht:** BoardLab sagt bei den Annahmen, dass es das Modul mit Antenne auf der Platine nimmt.
+- **Firmware-Prüfung:** Beispielprogramme lassen Pins für Quarz, USB und Programmierung frei. In der Werkbank lassen sich Pins auch als PB14 eingeben.
+
 ## 0.20.0
 
 ### Neu
