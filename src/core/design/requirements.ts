@@ -480,10 +480,12 @@ function namedController(t: string): string | undefined {
 export const controllerInText = (text: string): string | undefined => namedController(text.toLowerCase())
 /** WLAN in allen Schreibweisen („W-LAN", „Wireless LAN", „WiFi") – „LAN" darin ist kein Ethernet. */
 /** Funk nach IEEE 802.15.4. „Thread" allein ist auch ein Gewinde, „matter" auch eine Oberfläche: nur in eindeutiger Umgebung */
-const SMART = '(?:wlan|w-lan|wi-?fi|bluetooth|\\bble\\b|zigbee|\\bmatter\\b|smart[- ]?home|home[- ]?assistant|homekit|\\bfunk)', THREAD = '(?<!\\b(?:ein|eine[mnrs]?|eigene[mnrs]?|je|pro|zwei|\\d+) )\\bthread\\b(?!(?:[- ]?safe|[- ]?pool|s\\b| ?m\\d))'
-/** „Thread und WLAN", „Smart-Home-Sensor mit Thread": ein Funkwort im selben Satz macht es eindeutig */
-const THREAD_NEAR = `(?<=${SMART}[^.;]{0,60})${THREAD}|${THREAD}(?=[^.;]{0,60}${SMART})`
-const MESH = 'zigbee(?![- ]?(?:modul|stick|dongle))|802\\.15\\.4|\\bopenthread\\b|\\bthread[- ]?(?:netz|funk|protokoll|border|gerät|sensor|schalter|knoten|lampe|leuchte)|(?:über|per|mit|via|over) thread\\b(?= ?(?:,|\\.|$|und (?:zigbee|matter)))|' + THREAD_NEAR
+const RADIO = '(?:wlan|w-lan|wi-?fi|bluetooth(?:[- ]le)?|\\bble\\b|zigbee|\\bmatter\\b)', AND = '(?:\\s*[,/+&]\\s*|\\s+(?:und|oder|sowie|and|or)\\s+)(?:(?:mit|auch|über|per|via|with)\\s+)?'
+/** Was auf „Thread" folgen darf, wenn das Funknetz gemeint ist: „Thread auf Kern 1", „Thread liest", „Thread M3" sind Programm oder Gewinde */
+const THREAD = '\\bthread\\b(?=\\s*(?:$|[.;:!?)/+&]|,(?!\\s*(?:der|die|das|welcher|which|that)\\b)|(?:und|oder|sowie|and|or)\\b|(?:mit|with)\\s(?!\\w*\\s*(?:prio|queue|mutex|stack|semaph|delay))))'
+/** Nur direkt neben einem anderen Funkwort („Thread und WLAN", „Matter over Thread") oder mit Verhältniswort hinter Smart Home. Ein „M3 Thread" oder „separater Thread" irgendwo im Satz zählt nicht */
+const THREAD_NEAR = `\\bmatter\\s+(?:over|über|via|per|mit|with)\\s+thread\\b|(?<=${RADIO}${AND})${THREAD}|(?<=^|[,;.:(]\\s*|\\b(?:mit|und|oder|über|via|per|with|and|or|over)\\s+)(?<!gehäuse\\w*\\s+(?:mit|with)\\s+)\\bthread(?=${AND}${RADIO})|(?<=(?:smart[- ]?home|home[- ]?assistant|homekit)[^.,;]{0,40}\\s(?:mit|über|via|per|und|with|and|over)\\s+)${THREAD}`
+const MESH = 'zigbee(?![- ]?(?:modul|stick|dongle))|802\\.15\\.4|\\bopenthread\\b|\\bthread[- ]?(?:netz|funk|protokoll|border|gerät|sensor|schalter|knoten|lampe|leuchte)|(?<!gehäuse )(?:über|per|mit|via|over) thread\\b(?= ?(?:,|\\.|$|und (?:zigbee|matter)))|' + THREAD_NEAR
 const MATTER = '\\bmatter[- ](?:fähig|kompatib|gerät|standard|protokoll|schalter|sensor|steckdose|lampe|leuchte|smart|thread|over)|(?:über|per|mit|für) matter\\b(?= ?(?:,|\\.|$|und|an|in|bei))'
 const WLAN = 'wlan|w-lan|wi-?fi|wireless[- ]?lan'
 /** Netzspannung als Zahl – auch alte und fremde Netze (220/380 V, 110–120 V) und Kontaktangaben (250 V). */
