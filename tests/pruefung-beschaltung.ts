@@ -54,6 +54,9 @@ const ledq = (r: string): P[] => [esp('26/IO4:IO4'), ['Q1', '2N7002', 'SOT-23', 
 pair('LED über Transistor, 100 Ω an 12 V', /led-resistor:D1: etwa 100 mA/, ledq('2.2k'), ledq('100'))
 const c3 = (r: boolean): P[] => [['U1', 'ESP32-C3-WROOM-02', 'ESP32-C3-WROOM-02', '1/3V3:+3V3 2/EN:EN 3/IO4: 4/IO5: 5/IO6: 6/IO7: 7/IO8:IO8 8/IO9:IO9 9/GND:GND 10/IO10: 11/RXD:RXD 12/TXD:TXD'], ...(r ? [R('R5', '10k', 'IO8', '+3V3')] : []), R('R6', '10k', 'IO9', '+3V3'), ['J4', 'Boot', 'Conn', '1:IO8 2:IO9 3:GND'], ...base]
 pair('ESP32-C3 GPIO8 ohne Pull-up', /info:esp32-strap:U1: IO8 ohne Pull-up/, c3(true), c3(false))
+// Ohne Pinnamen gilt die Anschlusstabelle des Moduls: IO8 ist Pad 22, nicht das Pad davor oder dahinter
+const c6 = (pad: number): P[] => [['U1', 'ESP32-C6-MINI-1-N4', 'RF_Module:ESP32-C6-MINI-1', `1:GND 2:GND 3:+3V3 8:EN 11:GND 14:GND 21: 22:${pad === 22 ? 'S8' : ''} 23:${pad === 23 ? 'S8' : 'BOOT'} 30:RXD 31:TXD`], R('R5', '10k', 'S8', '+3V3'), R('R6', '10k', 'BOOT', '+3V3'), ['J4', 'Boot', 'Conn', '1:S8 2:BOOT 3:GND'], ...base]
+pair('ESP32-C6-MINI-1 ohne Pinnamen: Pull-up an Pad 22 zählt für IO8', /info:esp32-strap:U1: IO8 ohne Pull-up/, c6(22), c6(23))
 const en5 = (v: string): P[] => [esp(''), ...base.filter(x => x[0] !== 'R1'), R('R1', '10k', 'EN', v)]
 pair('EN eines ESP32 an 5 V gezogen', /pull-level:R1/, en5('+3V3'), en5('+5V'))
 const am = (v: string): P[] => [['J1', 'Klemme', 'TerminalBlock', `1:${v} 2:GND`], ['U2', 'AMS1117-3.3', 'SOT-223', `1/GND:GND 2/VO:+3V3 3/VI:${v}`], C('C5', '10uF 50V', v, 'GND'), ...base]

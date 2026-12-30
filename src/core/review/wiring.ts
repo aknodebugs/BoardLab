@@ -4,7 +4,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, TextItem, Vec2 } from '../model'
 import { findSeed } from '../parts/db'
-import { mcuSpec, isMcuName, espChip, moduleTable } from '../parts/mcuPins'
+import { mcuSpec, isMcuName, espChip, ESP_RULES, espText, moduleTable } from '../parts/mcuPins'
 import { mpnOf } from '../export/jlc'
 import { netLeaf } from '../netNames'
 import { isSolidState, relayCoils } from './coil'
@@ -250,8 +250,8 @@ export function wiringRules(c: WireCtx): void {
   // ---------- ESP32-C3 und -C6: GPIO8 ----------
   for (const p of live) {
     const chip = espChip(p.f); if (chip !== 'esp32c3' && chip !== 'esp32c6') continue
-    const t = moduleTable(p.f), x = p.f.pads.find(q => /^(GPIO|IO)8$/.test(role(p, q) || t?.[+q.num] || '')); if (!x || x.net && (isRail(x.net) || reachOf(x.net, 1000).some(n => resOn(n).some(r => far(r, n).some(isRail))))) continue
-    add('info', 'esp32-strap', `${p.f.ref}: IO8 ohne Pull-up`, 'IO8 ist beim Einschalten hochohmig. Für den normalen Start ist der Pegel egal; zum Programmieren über die serielle Schnittstelle (IO9 auf Low) muss IO8 High sein. Üblich sind 10 kΩ nach 3,3 V.', `Espressif ESP32-${chip === 'esp32c3' ? 'C3' : 'C6'}-MINI-1, Tab. 4-1 und 4-3 (Strapping-Pins, Boot Mode)`, [p.f.ref], x.at)
+    const t = moduleTable(p.f), x = p.f.pads.find(q => /^(GPIO|IO)8$/.test(role(p, q) || t?.[+q.num - 1] || '')); if (!x || x.net && (isRail(x.net) || reachOf(x.net, 1000).some(n => resOn(n).some(r => far(r, n).some(isRail))))) continue
+    add('info', 'esp32-strap', `${p.f.ref}: IO8 ohne Pull-up`, 'IO8 ist beim Einschalten hochohmig. Für den normalen Start ist der Pegel egal; zum Programmieren über die serielle Schnittstelle (IO9 auf Low) muss IO8 High sein. Üblich sind 10 kΩ nach 3,3 V.', /-MINI-1/.test(espText(p.f)) ? `Espressif ESP32-${chip === 'esp32c3' ? 'C3' : 'C6'}-MINI-1, Tab. 4-1 und 4-3 (Strapping-Pins, Boot Mode)` : ESP_RULES[chip].src, [p.f.ref], x.at)
   }
   // ---------- 1-Wire ----------
   for (const p of live) {
