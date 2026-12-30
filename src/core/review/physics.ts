@@ -7,7 +7,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Finding } from '../checks'
-import { coreNets } from '../parts/corePins'
+import { coreNets, ioNets } from '../parts/corePins'
 import { findSeed, pinoutFor } from '../parts/db'
 import { capRating, faradOf, ohmOf } from '../parts/resolve'
 import { unitPins } from '../schematic/schematic'
@@ -289,7 +289,8 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
           if (dr.f === rx.f || !isIC(dr.f) || LEVEL_SHIFTER.test(allText(dr.f))) continue
           const di = pinOf(dr.f, dr.pad)
           if (!di || !DRIVES.has(di.type) || (ri.type === 'bidirectional' && di.type !== 'output')) continue
-          const ds = supplies(dr.f).map(m => v(m)!).filter(x => x > 0)
+          // Hat der Treiber eine eigene Versorgung für seine Pins, bestimmt sie den High-Pegel, nicht der Analogteil
+          const io = ioNets(board, dr.f), ds = (io.size ? [...io] : supplies(dr.f)).map(m => v(m) ?? 0).filter(x => x > 0)
           if (!ds.length) continue
           const vd = Math.max(...ds), key = `${dr.f.ref}>${rx.f.ref}@${n}`
           if (seen.has(key)) continue

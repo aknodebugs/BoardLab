@@ -7,6 +7,7 @@ import type { Board, Footprint, Pad } from '../model'
 import { boardDivider, fbVout, FB_PIN } from '../circuit/feedback'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { opModel, SCHOTTKY, vrefOf } from '../sim/models'
+import { coreNets, ioNets } from '../parts/corePins'
 import { espChip } from '../parts/mcuPins'
 import { fetChannel, fetNets, isFet, limitCtx, prefix, show, type LimitCtx } from './derating'
 import { diodeEnds, isBidir, isLedPart } from './diodes'
@@ -64,8 +65,10 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
   /** Widerstände vom Netz zu einem festen Pegel */
   const pulls = (n: number) => reach(n).flatMap(m => c.on(m).filter(x => isR(x.f)).flatMap(x => c.far(x.f, m).filter(k => c.gnd(k) || (c.v(k) ?? 0) > 0).map(k => ({ f: x.f, ohm: ohm(x.f), to: k, v: c.v(k)! }))))
   const teiler = (n: number) => c.volts.get(n)?.sources.every(s => s.kind === 'teiler') ?? false
-  const supplyNets = (f: Footprint) => { const l = [...new Set(f.pads.filter(p => p.net && SUP.test(role(f, p)) && !c.gnd(p.net)).map(p => p.net))]; return l.length ? l : c.roles(f).size ? [] : c.nets(f).filter(n => (c.v(n) ?? 0) > 0 && !teiler(n)) }
-  const supply = (f: Footprint) => { const l = supplyNets(f).map(c.v); return l.length && l.every(v => v !== undefined) ? { min: Math.min(...l as number[]), max: Math.max(...l as number[]) } : undefined }
+  const supplyNets = (f: Footprint) => { const inner = coreNets(board, f), l = [...new Set(f.pads.filter(p => p.net && SUP.test(role(f, p)) && !c.gnd(p.net) && !inner.has(p.net)).map(p => p.net))]; return l.length ? l : c.roles(f).size ? [] : c.nets(f).filter(n => (c.v(n) ?? 0) > 0 && !teiler(n)) }
+  /** Netze, die den High-Pegel der Ausgänge bestimmen: eigene Versorgung der Pins, sonst alle Versorgungen */
+  const pinNets = (f: Footprint) => { const l = [...ioNets(board, f)].filter(n => !c.gnd(n)); return l.length ? l : supplyNets(f) }
+  const supply = (f: Footprint, nets = supplyNets(f)) => { const l = nets.map(c.v); return l.length && l.every(v => v !== undefined) ? { min: Math.min(...l as number[]), max: Math.max(...l as number[]) } : undefined }
   const same = (a?: number, b?: number) => a !== undefined && b !== undefined && Math.abs(a - b) <= 0.31
 
   // ---------------------------------------------------------------- USB: VBUS vor dem Anstecken
@@ -191,10 +194,10 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
         const net = reach(p.net), rest = net.flatMap(m => c.on(m)).filter(x => x.f !== f && !isR(x.f) && !/^C/.test(prefix(x.f)) && !TP(x.f)), ics = rest.filter(x => c.isIC(x.f)), up = pulls(p.net)
         if (!rest.length && !up.length) { mark(f, p, 'unknown', 'kein treibender Baustein erkennbar'); continue }
         if (rest.every(x => POWERED(x.f) || SWITCH(x.f)) && !up.length) { mark(f, p, 'unknown', 'führt nur zu einem Stecker oder Schalter, ohne festen Ruhepegel auf der Platine'); continue }
-        const vs = ics.map(x => supply(x.f))
+        const vs = ics.map(x => supply(x.f, pinNets(x.f)))
         if (!fam || !ics.length || vs.some(x => !x) || rest.length !== ics.length) { mark(f, p, 'unknown', fam ? 'Pegel des Treibers nicht bekannt' : 'Eingangsschwelle bei dieser Versorgung nicht hinterlegt'); continue }
         const top = Math.max(...vs.map(x => x!.max))
-        if (top < fam.vih && !up.some(x => x.v >= fam.vih) && !ics.some(x => supplyNets(x.f).length > 1)) { const who = ics[0].f; if (!has(/^(logic|aled)-level$/, who.ref, f.ref)) add('warn', 'logic-level', `${who.ref} (${show(top, 'V')}) → ${pin(f, p)}: High wird nicht sicher erkannt`, `An ${c.name(p.net)} liegt kein Baustein mit mehr als ${show(top, 'V')} Versorgung. ${fam.fam} an ${show(sup!.min, 'V')} verlangt für High mindestens ${show(fam.vih, 'V')}. Abhilfe: 74HCT oder 74AHCT an derselben Stelle, oder ein Pegelwandler.`, fam.src, [who.ref, f.ref], p.at, [[f, p]]); else mark(f, p, 'warn', 'High-Pegel zu niedrig') }
+        if (top < fam.vih && !up.some(x => x.v >= fam.vih) && !ics.some(x => pinNets(x.f).length > 1)) { const who = ics[0].f; if (!has(/^(logic|aled)-level$/, who.ref, f.ref)) add('warn', 'logic-level', `${who.ref} (${show(top, 'V')}) → ${pin(f, p)}: High wird nicht sicher erkannt`, `An ${c.name(p.net)} liegt kein Baustein mit mehr als ${show(top, 'V')} Versorgung. ${fam.fam} an ${show(sup!.min, 'V')} verlangt für High mindestens ${show(fam.vih, 'V')}. Abhilfe: 74HCT oder 74AHCT an derselben Stelle, oder ein Pegelwandler.`, fam.src, [who.ref, f.ref], p.at, [[f, p]]); else mark(f, p, 'warn', 'High-Pegel zu niedrig') }
         else if (top >= fam.vih) mark(f, p, 'ok', `Pegel bis ${show(top, 'V')}, nötig ${show(fam.vih, 'V')}`)
       }
     }

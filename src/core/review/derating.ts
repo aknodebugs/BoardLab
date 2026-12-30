@@ -13,6 +13,7 @@ import { mpnOf } from '../export/jlc'
 import { classify, type PkgInfo } from '../packages'
 import { partValue } from '../circuit/values'
 import { findSeed, pinoutFor, seedOrigin as origin, withOwn, type PartData } from '../parts/db'
+import { coreNets } from '../parts/corePins'
 import { isRead, NOT_READ } from '../parts/origin'
 import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } from '../parts/resolve'
 import { netRole } from '../netNames'
@@ -394,7 +395,7 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
     if (!near.some(push) && near.some(n => c.on(n).some(q => c.isIC(q.f) && open(q.f) && !openOuts(q.f)))) return undefined
     const from = [...new Set(near.flatMap(n => c.on(n).filter(q => c.isIC(q.f) && (!open(q.f) || pulls(n).includes(q.f))).map(q => q.f)))]
     if (!from.length) return undefined
-    const rails = [...new Set(from.flatMap(u => c.nets(u)).map(n => c.v(n) ?? zenerRail(c, n)?.v).filter((x): x is number => x !== undefined && x > 0))]
+    const rails = [...new Set(from.flatMap(u => { const inner = coreNets(c.board, u); return c.nets(u).filter(n => !inner.has(n)) }).map(n => c.v(n) ?? zenerRail(c, n)?.v).filter((x): x is number => x !== undefined && x > 0))]
     // Eine negative Versorgung am Treiber zieht das Gate unter die Source: Dann sagt die positive Schiene allein nichts
     if (from.some(u => c.nets(u).some(n => (c.v(n) ?? 0) < 0))) return undefined
     if (outs.length && ![g, ...outs].some(push)) {

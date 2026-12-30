@@ -256,13 +256,14 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
     if (d?.cls === 'module' || d?.cls === 'mcu') {
       const vinP = pads.find(p => /^(5V|VIN|VBUS|VUSB|V5|\+5V)$/i.test(p.num)), v33P = pads.find(p => /^(3V3|3\.3V|3V|VDD|VCC)$/i.test(p.num))
       const el: number[] = []
+      const inner = coreNets(board, f)
       let vio = 3.3, supply = 0
       if (d.cls === 'module' && vinP && vinP.net && v33P) {
         supply = nodeOfNet(v33P.net, f.ref, v33P.num)
         el.push(add({ t: 'REG', ref: f.ref, in: N(vinP), out: supply, gnd: 0, vset: 3.3, dropout: 0.3, iq: 0.002, eff: 1, switching: false }))
         if (v33P.net) driven.add(board.nets[v33P.net])
       } else {
-        const inner = coreNets(board, f), rails = pads.filter(p => p.net && !inner.has(p.net) && (rv(p.net) ?? 0) > 0)
+        const rails = pads.filter(p => p.net && !inner.has(p.net) && (rv(p.net) ?? 0) > 0)
         const best = rails.sort((a, b) => rv(a.net)! - rv(b.net)!)[0]
         if (best) { supply = N(best); vio = rv(best.net)! }
       }
@@ -271,7 +272,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
       if (supply) el.push(add({ t: 'I', ref: f.ref, a: supply, b: 0, i: use.typ / 1000, vmin: 0.8 * vio }))
       const gpios = gpioOfPart(board, f)
       for (const p of pads) {
-        if (!p.net || isGnd(p.net) || rv(p.net) !== undefined || p === vinP || p === v33P) continue
+        if (!p.net || isGnd(p.net) || inner.has(p.net) || rv(p.net) !== undefined || p === vinP || p === v33P) continue
         const key = `${f.ref}.${p.num}`
         // GPIO-Nummer: aus dem Pin- oder Pad-Namen (IO5, GPIO5, D5) – bei DevKit-Boards mit durchnummerierten Pads aus der Belegungstabelle
         const devkit = /DEVKIT/i.test(f.value + f.lib) && pads.length === 30 && pads.every(q => /^\d+$/.test(q.num))

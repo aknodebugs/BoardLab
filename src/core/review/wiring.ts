@@ -4,6 +4,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, TextItem, Vec2 } from '../model'
 import { findSeed } from '../parts/db'
+import { coreNets } from '../parts/corePins'
 import { mcuSpec, isMcuName, espChip, ESP_RULES, espText, moduleTable } from '../parts/mcuPins'
 import { mpnOf } from '../export/jlc'
 import { netLeaf } from '../netNames'
@@ -157,7 +158,7 @@ export function wiringRules(c: WireCtx): void {
   /** Statusausgang eines Laders, Reglers oder Wächters: offen, solange nichts zu melden ist, sonst nach Masse geschaltet */
   const STATUS = /^N?(CHG|CHRG|CHARGE|STDBY|DONE|STAT\d?|PG|PGOOD|POWERGOOD|FAULT|FLT|ALERT|INT|IRQ|LBO|ACOK)$/
   const status = (n: number) => on(n).find(x => x.part.kind === 'IC' && !x.part.f.dnp && STATUS.test(role(x.part, x.pad).toUpperCase().replace(/~\{|\}|[#/\s_]/g, '')))
-  const railMin = (p: Part) => { const l = p.nets.map(volt).filter((v): v is number => v !== undefined && v > 1.5); return l.length ? Math.min(...l) : undefined }
+  const railMin = (p: Part) => { const inner = coreNets(board, p.f), l = p.nets.filter(n => !inner.has(n)).map(volt).filter((v): v is number => v !== undefined && v > 1.5); return l.length ? Math.min(...l) : undefined }
   for (const p of live) {
     if (p.kind !== 'LED' || p.nets.length !== 2) continue
     const src = 'Abschätzung I = (U − Uf) / R mit Uf ≈ 2,0 V (rot, gelb, grün klassisch) bzw. 3,0 V (blau, weiß, reingrün); genauen Uf und Höchststrom aus dem LED-Datenblatt nehmen'

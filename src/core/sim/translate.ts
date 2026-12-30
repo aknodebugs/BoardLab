@@ -11,6 +11,7 @@ import { arrayPairs, isEsdArray, isSwitchPart, jumperOf, passiveOf, refPrefix as
 import { ADJ_PIN, adjVout, dividerOf, FB_PIN, fbVout, type Divider } from '../circuit/feedback'
 import { findSeed, type PartData } from '../parts/db'
 import { railVoltage } from '../parts/resolve'
+import { coreNetsOf } from '../parts/corePins'
 import { GND_RE, isEarthName, mainsName, netRole } from '../netNames'
 import { caseSize, DC_BIAS, dielectricOf, mlccRetention, type Dielectric } from '../review/physics'
 import { netIndex, padOneIsK, padRoles, regulatorOut, regulatorSeed, netVoltages } from '../review/voltages'
@@ -167,11 +168,12 @@ export function transistorOf(p: SimPart): { bjt: boolean; pins: [string, string,
  * Versorgungsnetz mit der kleinsten Spannung im Namen (byName) – so rechnet auch circuit/build.ts.
  */
 export function supplyNet(p: SimPart, isGnd: (n: string) => boolean, nominal: (n: string) => number | undefined): { net: string; byName?: boolean } | undefined {
-  const vp = p.pads.filter(q => q.net && !isGnd(q.net) && /^(VDD|VCC|VS|VIN|IN|VBUS|VBAT|DVDD|AVDD|IOVDD|VDDIO|VCCIO|VDDA|3V3|3\.3V|5V|V\+|VM|VMOT|VDD\d+|VDD3P3\w*|REGIN)\d?$/.test((p.roles?.[q.num] ?? '').toUpperCase()))
+  const inner = coreNetsOf(p.pads.map(q => ({ name: p.roles?.[q.num] ?? '', net: q.net })))
+  const vp = p.pads.filter(q => q.net && !inner.has(q.net) && !isGnd(q.net) && /^(VDD|VCC|VS|VIN|IN|VBUS|VBAT|DVDD|AVDD|IOVDD|VDDIO|VCCIO|VDDA|3V3|3\.3V|5V|V\+|VM|VMOT|VDD\d+|VDD3P3\w*|REGIN)\d?$/.test((p.roles?.[q.num] ?? '').toUpperCase()))
   const net = [...new Set(vp.map(q => q.net))].sort((x, y) => Number(nominal(y) !== undefined) - Number(nominal(x) !== undefined))[0]
   if (net) return { net }
   if (p.seed?.cls !== 'mcu' || p.pads.some(q => /[A-Z]{2}/i.test(p.roles?.[q.num] ?? ''))) return undefined
-  const rail = [...new Set(p.pads.map(q => q.net))].filter(n => n && !isGnd(n) && (nominal(n) ?? 0) > 0).sort((x, y) => nominal(x)! - nominal(y)!)[0]
+  const rail = [...new Set(p.pads.map(q => q.net))].filter(n => n && !inner.has(n) && !isGnd(n) && (nominal(n) ?? 0) > 0).sort((x, y) => nominal(x)! - nominal(y)!)[0]
   return rail ? { net: rail, byName: true } : undefined
 }
 /** Übersetzen direkt aus einer Platine inkl. Spannungsverfolgung als Hinweis für die Einspeisung */

@@ -4,6 +4,7 @@
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { netLeaf } from '../netNames'
+import { coreNets } from '../parts/corePins'
 import { espChip, ESP_RULES, isMcuName, MCU_SPECS, mcuSpec, pinIs } from '../parts/mcuPins'
 import { gelesen, NOT_READ } from '../parts/origin'
 import { ohmOf } from '../parts/resolve'
@@ -133,7 +134,7 @@ export function pinRules(x: ValueCtx): void {
     }
 
     // ---------------------------------------------------------------- Pull-up an zu hoher Spannung hinter einem Serienwiderstand
-    const spec = mcuSpec(f), sup = Math.min(...f.pads.filter(p => p.net && /^(VDD|3V3|VCC|IOVDD|VDD3P3)/.test(role(f, p))).map(p => rail(p.net) ?? Infinity)), vdd = ready ? ready.v : Number.isFinite(sup) ? sup : undefined
+    const spec = mcuSpec(f), inner = coreNets(c.board, f), sup = Math.min(...f.pads.filter(p => p.net && !inner.has(p.net) && /^(VDD|3V3|VCC|IOVDD|VDD3P3)/.test(role(f, p))).map(p => rail(p.net) ?? Infinity)), vdd = ready ? ready.v : Number.isFinite(sup) ? sup : undefined
     // Fertigmodul: Die Beschaltung sitzt auf dem Modul, die Grenze an seinen Pins gilt trotzdem
     if (ready) for (const p of f.pads.filter(q => isPin(q) && q.net && !c.gnd(q.net) && isIo(q))) {
       const v = c.v(p.net), max = ready.v + (ready.adc !== undefined && ready.adcPin!.test(role(f, p)) ? ready.adc : ready.over); if (v === undefined || c.volts.get(p.net)!.sources.some(s => s.doubt)) continue
