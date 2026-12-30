@@ -6,6 +6,8 @@ import { checkRequirements, parseRequirements } from '../src/core/design/require
 import { constants } from '../src/core/firmware/api'
 import { gpioLabel, gpioName, TARGETS, targetOf } from '../src/core/firmware/target'
 import type { Board } from '../src/core/model'
+import type { BuiltCircuit } from '../src/core/circuit/build'
+import { exampleSketch, parseGpio } from '../src/renderer/src/bench/input'
 import { coreNets } from '../src/core/parts/corePins'
 import { Session } from '../src/mcp/session'
 
@@ -36,6 +38,26 @@ ok(targetOf('ESP32-C6-MINI-1-N4').name === 'ESP32-C6' && targetOf('ESP32-C3').na
   ok(gpioName(stmPin('B', 14)) === 'PB14' && gpioLabel(stmPin('A', 0)) === 'PA0' && gpioLabel(5) === 'GPIO 5', 'STM32: Meldungen nennen PB14, keine Nummer')
   const g4 = targetOf('STM32G431CBT6'), c = constants(g4)
   ok(gpioOfPin('PB14', g4) === stmPin('B', 14) && c.PB14[1] === stmPin('B', 14) && gpioOfPin('PA0', g4) === c.PA0[1] && gpioOfPin('PB16', g4) === undefined && !('PB14' in constants(TARGETS.esp32)), 'STM32: PA0 und PB14 heißen im Sketch und auf der Platine gleich')
+}
+
+{
+  const c6 = targetOf('ESP32-C6-MINI-1-N4'), pin = (n: string, v: string) => gpioOfPin(n, targetOf(v))
+  ok(pin('TXD0', 'ESP32-C6-MINI-1-N4') === 16 && pin('RXD0', 'ESP32-C6-MINI-1-N4') === 17 && pin('TXD0', 'ESP32-S3-WROOM-1') === 43 && pin('U0RXD', 'ESP32-C3') === 20 && pin('TXD0', 'ESP32-WROOM-32E') === 1, 'TXD0 und RXD0 am Modul haben ihre GPIO-Nummer')
+  ok(pin('TXD0', 'ESP32-H2-MINI-1') === undefined && pin('TXD', 'STM32G431CBT6') === undefined && pin('TX_EN', 'ESP32-C6') === undefined, 'UART0 eines anderen Chips wird nicht geraten')
+  ok(c6.defines.F_CPU === '160000000L' && TARGETS.esp32c3.defines.F_CPU === '160000000L' && TARGETS.esp32s3.defines.F_CPU === '240000000L' && c6.opNs > TARGETS.esp32.opNs, 'C3 und C6 rechnen mit 160 MHz, ESP32 und S3 mit 240 MHz')
+  ok(gpioLabel(200, c6) === 'GPIO 200' && gpioName(200, c6) === '200' && gpioLabel(200, targetOf('STM32G431CBT6')) === 'PE8', 'GPIO 200 heißt nur beim STM32 PE8')
+  const g4 = targetOf('STM32G431CBT6'); ok(parseGpio('PB14', g4) === stmPin('B', 14) && parseGpio(' pa0 ', g4) === stmPin('A', 0) && parseGpio('14', g4) === undefined && parseGpio('IO7', c6) === 7 && parseGpio('12', c6) === 12 && parseGpio('', c6) === null && parseGpio('x', c6) === undefined, 'GPIO-Tabelle: PB14 beim STM32, Nummern beim ESP32')
+}
+console.log('Beispiel-Sketch')
+{
+  const sketch = (v: string, nets: [string, number][], b?: Board) => { const s = exampleSketch({ pins: nets.map(([net, gpio], i) => ({ key: 'U1.' + i, ref: 'U1', pad: String(i), net, gpio })) } as unknown as BuiltCircuit, targetOf(v), b); return { outs: /outPins\[\] = \{(.*)\}/.exec(s)![1], btn: /BTN_PIN = (\w+)/.exec(s)?.[1], led: /LED_PIN = (\w+)/.exec(s)?.[1], s } }
+  const A = (n: number) => stmPin('A', n), B = (n: number) => stmPin('B', n), F = (n: number) => stmPin('F', n)
+  const g = sketch('STM32G431CBT6', [['STM_OSC_IN', F(0)], ['STM_OSC_OUT', F(1)], ['MCU_RST', stmPin('G', 10)], ['CAN_RX', A(11)], ['CAN_TX', A(12)], ['SWDIO', A(13)], ['SWCLK', A(14)], ['LED1', B(5)], ['STM_BOOT0', B(8)], ['LED2', B(9)]])
+  ok(g.outs === 'PB9' && g.btn === undefined && g.led === 'PB5', `STM32G431: dimmt LED2, fasst SWD, Quarz und Startpin nicht an (${g.outs}, Taster ${g.btn})`)
+  const one = sketch('STM32G431CBT6', [['N1', A(13)], ['N2', A(14)], ['LED1', B(5)], ['CAN_RX', A(11)]]); ok(one.outs === 'PB5' && !one.led, 'nur eine LED: Sie wird gedimmt, keine Busleitung und kein SWD-Pin')
+  const c6 = sketch('ESP32-C6-MINI-1-N4', [['LED1', 0], ['USB_DM', 12], ['USB_DP', 13], ['ESP_IO8', 8], ['ESP_BOOT', 9], ['SDA', 19], ['SCL', 23]]); ok(c6.outs === '0', `ESP32-C6: USB, Startpins und I²C bleiben unberührt (${c6.outs})`)
+  const no = sketch('STM32G431CBT6', [['CAN_RX', A(11)], ['CAN_TX', A(12)]]); ok(/kein freier Ausgang erkannt/.test(no.s), 'kein freier Ausgang: Der Sketch sagt es')
+  ok(sketch('RP2040', [['BTN1', 8], ['PWM_A', 9], ['SW1', 10]]).btn === '8' && sketch('RP2040', [['SW1', 10], ['PWM_A', 9]]).btn === '10', 'Taster werden weiter erkannt')
 }
 
 console.log('Platine')

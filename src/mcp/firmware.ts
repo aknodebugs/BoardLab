@@ -4,10 +4,9 @@
 import { readFileSync } from 'node:fs'
 import { buildCircuit, emptyConfig, type BuiltCircuit } from '../core/circuit/build'
 import { gpioOfPart } from '../core/circuit/gpio'
-import { gpioLabel, gpioName } from '../core/firmware/target'
 import { simChecks } from '../core/circuit/measure'
 import { runBoard } from '../core/firmware/cosim'
-import { targetOf } from '../core/firmware/target'
+import { gpioLabel, gpioName, targetOf } from '../core/firmware/target'
 import { transpile } from '../core/firmware/transpile'
 import type { Board } from '../core/model'
 import { classify } from '../core/packages'
@@ -40,7 +39,7 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
   // ein GPIO kann auf mehreren Pads liegen
   const pins = new Map<number, { net: string; pad: string; guessed?: boolean }>()
   if (built) { for (const p of built.pins) if (p.gpio !== undefined && !pins.has(p.gpio)) pins.set(p.gpio, { net: p.net, pad: p.pad, ...(p.guessed ? { guessed: true } : {}) }) } else if (mcu) for (const [num, g] of gpioOfPart(b, mcu)) { const net = b.nets[mcu.pads.find(p => p.num === num)?.net ?? 0]; if (net) pins.set(g, { net, pad: num }) }
-  const map = [...pins].sort((x, y) => x[0] - y[0]).map(([gpio, p]) => ({ gpio, ...(gpio >= 128 ? { name: gpioName(gpio) } : {}), ...p }))
+  const map = [...pins].sort((x, y) => x[0] - y[0]).map(([gpio, p]) => ({ gpio, ...(gpio >= 128 ? { name: gpioName(gpio, target) } : {}), ...p }))
   const out = {
     controller: mcu ? { ref, value: mcu.value, simulated_as: target.name, int_bits: target.int, adc_bits: target.adc } : null, pins: map,
     ...(others.length ? { other_controllers: `Weitere Controller, hier nicht betrachtet: ${others.join(', ')}` } : {}),
@@ -58,8 +57,8 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
   const found = simChecks(b, pkgs, {}, r.built, r.result.i, r.power).filter(f => f.severity === 'error' || f.severity === 'warn')
   return {
     ...out, ...code, simulated_ms: +(r.duration * 1000).toFixed(r.duration < 1e-3 ? 4 : 1), ...(r.duration < want * 0.999 ? { stopped_early: `${r.cutBy === 'steps' ? 'Zu viele Schaltflanken in kurzer Zeit: vorzeitig beendet' : `Nach ${BUDGET / 1000} s Rechenzeit beendet`}; der Rest ist nicht geprüft.` } : {}),
-    ...(r.fwError ? { sketch_stopped: short(r.fwError) } : {}), pins_used: used.map(g => ({ gpio: g, ...(g >= 128 ? { name: gpioName(g) } : {}), net: pins.get(g)?.net ?? null })),
-    ...(missing.length ? { not_on_board: `Der Sketch benutzt ${missing.map(gpioLabel).join(', ')}, auf der Platine ist dort nichts angeschlossen.` } : {}),
+    ...(r.fwError ? { sketch_stopped: short(r.fwError) } : {}), pins_used: used.map(g => ({ gpio: g, ...(g >= 128 && target.id === 'arm' ? { name: gpioName(g) } : {}), net: pins.get(g)?.net ?? null })),
+    ...(missing.length ? { not_on_board: `Der Sketch benutzt ${missing.map(g => gpioLabel(g, target)).join(', ')}, auf der Platine ist dort nichts angeschlossen.` } : {}),
     ...(idle.length ? { never_touched: idle.map(p => `${gpioLabel(p.gpio)} ${p.net}`) } : {}),
     ...serialOf(r.serial), ...(found.length ? { findings: found.slice(0, 20).map(f => ({ state: f.severity, title: f.title, text: f.detail, ...(f.refs?.length ? { refs: f.refs } : {}) })) } : {}),
     not_checked: [

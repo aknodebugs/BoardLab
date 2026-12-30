@@ -1,16 +1,15 @@
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import type { Finding } from '@core/checks'
 import { connPinDefault, type BuiltCircuit, type CircuitConfig, type ConnInfo, type ConnPin, type ConnPinCfg, type ExtCfg, type ExtNet, type PinCfg } from '@core/circuit/build'
 import { measure, si } from '@core/circuit/measure'
 import type { Transpiled } from '@core/firmware/transpile'
-import { targetOf } from '@core/firmware/target'
+import { gpioName, targetOf, type Target } from '@core/firmware/target'
 import type { Board } from '@core/model'
 import { BasisNote } from './basisNote'
 import { NumInput } from './numInput'
-import { exampleSketch, gpioFromBoard } from './bench/input'
+import { exampleSketch, gpioFromBoard, parseGpio } from './bench/input'
 import { publishFirmware } from './bench/firmware'
 import { Plot, type Series } from './bench/plot'
-import { gpioName } from '@core/firmware/target'
 import './bench/bench.css'
 
 export interface ScopeData { t: Float32Array; v: Float32Array[]; i: Float32Array[] }
@@ -153,6 +152,14 @@ function ConnSection({ built, cfg, setCfg, showPart }: { built: BuiltCircuit; cf
   </>
 }
 
+/** GPIO eines Anschlusses: Nummer, beim STM32 der Name (PB14). Übernommen wird beim Verlassen oder mit Enter; Unverständliches bleibt rot stehen */
+function GpioInput({ value, target, onChange }: { value?: number; target: Target; onChange(v: number | null): void }) {
+  const [text, setText] = useState<string | null>(null), v = text === null ? undefined : parseGpio(text, target)
+  const take = () => { if (text === null || v === undefined) return; setText(null); if (v !== (value ?? null)) onChange(v) }
+  return <input type="text" aria-label="GPIO" placeholder="–" aria-invalid={text !== null && v === undefined || undefined} value={text ?? (value === undefined ? '' : gpioName(value, target))}
+    onChange={e => setText(e.target.value)} onBlur={take} onKeyDown={e => { if (e.key === 'Enter') take(); else if (e.key === 'Escape') setText(null) }} />
+}
+
 export function MeasurePanel({ board, built, buildError, data, live, running, runSnap, toggleLive, windowMs, setWindowMs, cfg, setCfg, probes, setProbes, red, black, setRed, setBlack, selected, toggleSwitch, power, applyPowers, findings, simTime, failed, fwSrc, setFwSrc, fwOn, setFwOn, fw, fwActive, serial, fwError, showPart }: {
   showPart: (ref: string) => void
   /** für Pinnamen und die Auswahl des Massenetzes */
@@ -246,7 +253,7 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
         <textarea className="code" spellCheck={false} rows={fwSrc ? 12 : 4} placeholder={'Arduino-Sketch hier einfügen (setup / loop) oder Datei laden …'} value={fwSrc} onChange={e => setFwSrc(e.target.value)} />
         <div className="row">
           <label className="filebtn">Datei laden …<input type="file" accept=".ino,.cpp,.c,.h,.txt" onChange={async e => { const f = e.target.files?.[0]; if (f) { setFwSrc(await f.text()); setFwOn(true) } e.target.value = '' }} /></label>
-          <button onClick={() => { setFwSrc(exampleSketch(built, target)); setFwOn(true) }}>Beispiel für diese Platine</button>
+          <button onClick={() => { setFwSrc(exampleSketch(built, target, board)); setFwOn(true) }}>Beispiel für diese Platine</button>
           <label className="check"><input type="checkbox" checked={fwOn} disabled={!fwSrc.trim()} onChange={e => setFwOn(e.target.checked)} />ausführen</label>
         </div>
         {fw?.errors.map((x, k) => <div key={k} className="advice err"><b>Sketch nicht ausführbar</b>{x}</div>)}
@@ -258,7 +265,7 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
             <thead><tr><th>Pad</th><th>Netz</th><th>GPIO</th></tr></thead>
             <tbody>{built.pins.map(p => (
               <tr key={p.key}><td><b>{p.key}</b></td><td>{p.net}</td>
-                <td>{p.gpio !== undefined && p.gpio >= 128 ? gpioName(p.gpio) : <div className="num"><input type="number" min={0} max={48} value={p.gpio ?? ''} placeholder="–" onChange={e => { const g = { ...(cfg.gpio ?? {}) }; if (e.target.value === '') delete g[p.key]; else g[p.key] = +e.target.value; setCfg({ ...cfg, gpio: g }) }} />{(p.guessed || wrong.includes(p)) && <span className="chip warn">{p.guessed ? 'Annahme' : 'nur Pad-Nummer'}</span>}</div>}</td></tr>
+                <td><div className="num"><GpioInput value={p.gpio} target={target} onChange={v => { const g = { ...(cfg.gpio ?? {}) }; if (v === null) delete g[p.key]; else g[p.key] = v; setCfg({ ...cfg, gpio: g }) }} />{(p.guessed || wrong.includes(p)) && <span className="chip warn">{p.guessed ? 'Annahme' : 'nur Pad-Nummer'}</span>}</div></td></tr>
             ))}</tbody>
           </table>
           <p className="hint">Die GPIO-Nummer im Sketch wird über diese Tabelle dem Pad auf der Platine zugeordnet. Sie wird aus dem Pad-Namen gelesen{built.pins.some(p => p.guessed) ? '; bei diesem Board sind die Pads durchnummeriert, die Zuordnung folgt der üblichen DevKit-Belegung – bitte prüfen' : ''}. Die Momentaufnahme startet den Sketch jedes Mal neu ab setup().</p>

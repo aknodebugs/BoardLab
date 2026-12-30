@@ -1,9 +1,8 @@
 // Prüfstand, Teile ohne Oberfläche: Zahleneingabe, GPIO-Zuordnung aus Pinnamen, Beispiel-Sketch. Getestet in tests/findings.ts.
-import { gpioOfPin } from '@core/circuit/gpio'
-import { gpioLabel, gpioName } from '@core/firmware/target'
+import { gpioOfPin, stmPin } from '@core/circuit/gpio'
 import type { Board } from '@core/model'
 import type { BuiltCircuit } from '@core/circuit/build'
-import { targetOf, type Target } from '@core/firmware/target'
+import { gpioLabel, gpioName, targetOf, type Target } from '@core/firmware/target'
 import { padRoles } from '@core/review/voltages'
 
 const PRE: Record<string, number> = { n: 1e-9, µ: 1e-6, u: 1e-6, m: 1e-3, '': 1, k: 1e3, M: 1e6 }
@@ -30,19 +29,38 @@ export function gpioFromBoard(board: Board, built: BuiltCircuit): { map: Record<
   return { map, bare }
 }
 
-/** Beispiel-Sketch passend zu den Pins der Platine: PWM-Ausgänge dimmen, Taster schaltet um. */
-export function exampleSketch(built: BuiltCircuit, target: Target): string {
+/** Eingabe in der GPIO-Tabelle: „12", „IO12" oder beim STM32 „PB14"; null = leer, undefined = nicht zu verstehen */
+export function parseGpio(text: string, target: Target): number | null | undefined {
+  const t = text.trim(); if (!t) return null
+  if (target.id === 'arm') { const g = gpioOfPin(t, target); return g !== undefined && g >= 128 ? g : undefined }
+  return /^\d{1,2}$/.test(t) ? +t : gpioOfPin(t, target)
+}
+
+/** Netze, die kein Beispiel treiben oder als Taster lesen darf: Programmieren, Quarz, Reset und Startart, Flash, USB */
+const RESERVED = /SW_?(DIO|CLK|D|O)$|JT(AG|MS|CK|DI|DO)|OSC|XTAL|(^|_)X(IN|OUT|[NP])$|RESET|(^|_)N?RST|(^|_)(EN|CHIP_PU)$|BOOT|STRAP|QSPI|FLASH|USB|(^|_)D(\+|-|[PMN])$|^(ESP|RP|STM)_/i
+/** Leitungen, an denen ein anderer Baustein treibt oder ein Protokoll läuft: nie als Ausgang wackeln */
+const BUS = /(^|_)(TXD?|RXD?|SDA|SCL|SCK|CLK|MISO|MOSI|CS|NSS|SS|INT|IRQ|DE|RE|SDI|SDO|DIN|DOUT)\d*$|CAN|RS485|UART|I2C|SPI/i
+/** STM32: PA13 und PA14 sind SWD, auch wenn ihr Netz neutral heißt */
+const held = (target: Target, gpio: number) => target.id === 'arm' && (gpio === stmPin('A', 13) || gpio === stmPin('A', 14))
+
+/**
+ * Beispiel-Sketch passend zu den Pins der Platine: PWM-Ausgänge dimmen, Taster schaltet um. Programmier-, Quarz- und Busleitungen fasst er
+ * nicht an; bleibt kein Ausgang übrig, dimmt er die Status-LED. board: findet Quarze und Taster auch hinter neutralen Netznamen.
+ */
+export function exampleSketch(built: BuiltCircuit, target: Target, board?: Board): string {
   const esp = target.id === 'esp32'
-  const withGpio = built.pins.filter(p => p.gpio !== undefined)
-  const btn = withGpio.find(p => /BTN|BUTTON|TAST|SW|KEY/i.test(p.net))
-  const led = withGpio.find(p => /^(LED|STATUS)/i.test(p.net))
-  let outs = withGpio.filter(p => /PWM|DIM|OUT|CH\d|LED\d|GATE/i.test(p.net) && p !== led && p !== btn)
-  if (!outs.length) outs = withGpio.filter(p => p !== led && p !== btn).slice(0, 2)
-  const n = Math.max(1, outs.length)
-  return `// Beispiel für diese Platine (${target.name}): ${outs.map(p => `${gpioLabel(p.gpio!)} = ${p.net}`).join(', ')}${btn ? `, Taster an ${gpioLabel(btn.gpio!)}` : ''}
-const int outPins[] = {${outs.map(p => gpioName(p.gpio!)).join(', ') || '2'}};
+  const at = (net: string, re: RegExp) => { const n = board?.nets.indexOf(net) ?? -1; return n > 0 && !!board!.footprints.some(f => re.test(f.ref) && f.pads.some(q => q.net === n)) }
+  const withGpio = built.pins.filter(p => p.gpio !== undefined && !RESERVED.test(p.net) && !held(target, p.gpio) && !at(p.net, /^(Y|X|XTAL)\d/i))
+  const btn = withGpio.find(p => /BTN|BUTTON|TAST|KEY|SWITCH|SCHALT|(^|_)SW\d*$/i.test(p.net))
+  let led = withGpio.find(p => /^(LED|STATUS)/i.test(p.net) && !BUS.test(p.net) && p !== btn)
+  let outs = withGpio.filter(p => /PWM|DIM|OUT|CH\d|LED\d|GATE/i.test(p.net) && !BUS.test(p.net) && p !== led && p !== btn)
+  if (!outs.length && led) { outs = [led]; led = undefined }
+  if (!outs.length) outs = withGpio.filter(p => !BUS.test(p.net) && p !== btn && !at(p.net, /^(SW|S|BTN|KEY)\d/i)).slice(0, 2)
+  const n = Math.max(1, outs.length), pn = (g: number) => gpioName(g, target), pl = (g: number) => gpioLabel(g, target)
+  return `// Beispiel für diese Platine (${target.name}): ${outs.map(p => `${pl(p.gpio!)} = ${p.net}`).join(', ') || 'kein freier Ausgang erkannt, die Pin-Nummer unten selbst eintragen'}${btn ? `, Taster an ${pl(btn.gpio!)}` : ''}
+const int outPins[] = {${outs.map(p => pn(p.gpio!)).join(', ') || (target.id === 'arm' ? 'PA0' : '2')}};
 const int NUM = ${n};
-${btn ? `const int BTN_PIN = ${gpioName(btn.gpio!)};\n` : ''}${led ? `const int LED_PIN = ${gpioName(led.gpio!)};\n` : ''}int mode = 1;            // 0 = aus, 1 = dimmen, 2 = voll an
+${btn ? `const int BTN_PIN = ${pn(btn.gpio!)};\n` : ''}${led ? `const int LED_PIN = ${pn(led.gpio!)};\n` : ''}int mode = 1;            // 0 = aus, 1 = dimmen, 2 = voll an
 bool lastBtn = HIGH;
 int phase = 0;
 

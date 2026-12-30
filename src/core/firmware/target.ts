@@ -21,24 +21,27 @@ export interface Target {
   opNs: number; readNs: number; adcNs: number
   led: number
   analog: Record<number, number> // A0, A1 … → Pin-Nummer
+  /** GPIO von UART0 (TX, RX): Module beschriften diese Pins mit TXD0 und RXD0 statt mit der Nummer */
+  uart?: [number, number]
   defines: Record<string, string>
 }
 // Messbereiche: ESP8266EX-Datenblatt, Kapitel ADC (TOUT 0 … 1,0 V); NodeMCU und D1 mini haben davor einen Teiler für 3,3 V.
+// Takt (Datenblätter von Espressif): ESP32 und S3 240 MHz, C3 und C6 160 MHz. UART0: 1/3, 43/44, 21/20 und 16/17.
 // ESP32, S3, C3: ESP-IDF, Kapitel ADC, größte Dämpfung (2,45 / 3,1 / 2,5 V); der Anschlag bei 3,1 V ist ein Richtwert.
 // Arbeitsspeicher: Datenblätter von Microchip (ATmega328P 2 KB, 168 1 KB, 32U4 2,5 KB, 2560 8 KB, ATtiny85 512 Byte), ST (STM32F103x8/xB 20 KB, STM32G431 32 KB) und
 // Raspberry Pi (RP2040 264 KB, davon nutzt der Arduino-Kern 256 KB); ESP32 und ESP8266: die Grenze, die die Arduino-Umgebung nennt.
 const range = (from: number, n: number) => Object.fromEntries(Array.from({ length: n }, (_, k) => [k, from + k]))
-const esp = (name: string, analog: Record<number, number>, led: number, more: Record<string, string>): Target => ({
-  id: 'esp32', name, int: 32, dbl: 64, charU: true, adc: 12, ain: { ok: 2.45, top: 3.1 }, ram: 327680, pwmF: 1000, opNs: 33, readNs: 2000, adcNs: 10000, led, analog,
-  defines: { ARDUINO: '10819', ARDUINO_BOARD: '"ESP32"', ARDUINO_VARIANT: '"esp32"', ESP32: '1', ESP_PLATFORM: '1', ARDUINO_ARCH_ESP32: '1', ESP_ARDUINO_VERSION_MAJOR: '3', ESP_ARDUINO_VERSION_MINOR: '0', ESP_ARDUINO_VERSION_PATCH: '0', ESP_ARDUINO_VERSION: '196608', F_CPU: '240000000L', ...more }
+const esp = (name: string, analog: Record<number, number>, led: number, uart: [number, number], more: Record<string, string>, mhz = 240): Target => ({
+  id: 'esp32', name, int: 32, dbl: 64, charU: true, adc: 12, ain: { ok: 2.45, top: 3.1 }, ram: 327680, pwmF: 1000, opNs: Math.round(8000 / mhz), readNs: 2000, adcNs: 10000, led, uart, analog,
+  defines: { ARDUINO: '10819', ARDUINO_BOARD: '"ESP32"', ARDUINO_VARIANT: '"esp32"', ESP32: '1', ESP_PLATFORM: '1', ARDUINO_ARCH_ESP32: '1', ESP_ARDUINO_VERSION_MAJOR: '3', ESP_ARDUINO_VERSION_MINOR: '0', ESP_ARDUINO_VERSION_PATCH: '0', ESP_ARDUINO_VERSION: '196608', F_CPU: `${mhz}000000L`, ...more }
 })
 export const TARGETS = {
-  esp32: esp('ESP32', { 0: 36, 3: 39, 4: 32, 5: 33, 6: 34, 7: 35, 10: 4, 11: 0, 12: 2, 13: 15, 14: 13, 15: 12, 16: 14, 17: 27, 18: 25, 19: 26 }, 2, { CONFIG_IDF_TARGET_ESP32: '1' }),
-  esp32s3: { ...esp('ESP32-S3', range(1, 20), 48, { CONFIG_IDF_TARGET_ESP32S3: '1' }), ain: { ok: 3.1, top: 3.1 } },
-  esp32c3: { ...esp('ESP32-C3', range(0, 6), 8, { CONFIG_IDF_TARGET_ESP32C3: '1' }), ain: { ok: 2.5 } },
+  esp32: esp('ESP32', { 0: 36, 3: 39, 4: 32, 5: 33, 6: 34, 7: 35, 10: 4, 11: 0, 12: 2, 13: 15, 14: 13, 15: 12, 16: 14, 17: 27, 18: 25, 19: 26 }, 2, [1, 3], { CONFIG_IDF_TARGET_ESP32: '1' }),
+  esp32s3: { ...esp('ESP32-S3', range(1, 20), 48, [43, 44], { CONFIG_IDF_TARGET_ESP32S3: '1' }), ain: { ok: 3.1, top: 3.1 } },
+  esp32c3: { ...esp('ESP32-C3', range(0, 6), 8, [21, 20], { CONFIG_IDF_TARGET_ESP32C3: '1' }, 160), ain: { ok: 2.5 } },
   // Datenblatt ESP32-C6 v1.6: ADC1 an IO0 bis IO6, größte Dämpfung bis 3,3 V
-  esp32c6: { ...esp('ESP32-C6', range(0, 7), 8, { CONFIG_IDF_TARGET_ESP32C6: '1' }), ain: { ok: 3.3, top: 3.3 } },
-  esp8266: { id: 'esp8266', name: 'ESP8266', int: 32, dbl: 64, charU: true, adc: 10, ain: { full: 1, ok: 1 }, ram: 81920, pwmF: 1000, opNs: 100, readNs: 2000, adcNs: 100000, led: 2, analog: { 0: 17 }, defines: { ARDUINO: '10819', ARDUINO_BOARD: '"ESP8266"', ARDUINO_VARIANT: '"esp8266"', ESP8266: '1', ARDUINO_ARCH_ESP8266: '1', F_CPU: '80000000L' } },
+  esp32c6: { ...esp('ESP32-C6', range(0, 7), 8, [16, 17], { CONFIG_IDF_TARGET_ESP32C6: '1' }, 160), ain: { ok: 3.3, top: 3.3 } },
+  esp8266: { id: 'esp8266', name: 'ESP8266', int: 32, dbl: 64, charU: true, adc: 10, ain: { full: 1, ok: 1 }, ram: 81920, pwmF: 1000, opNs: 100, readNs: 2000, adcNs: 100000, led: 2, uart: [1, 3], analog: { 0: 17 }, defines: { ARDUINO: '10819', ARDUINO_BOARD: '"ESP8266"', ARDUINO_VARIANT: '"esp8266"', ESP8266: '1', ARDUINO_ARCH_ESP8266: '1', F_CPU: '80000000L' } },
   avr: { id: 'avr', name: 'ATmega (AVR)', int: 16, dbl: 32, charU: false, adc: 10, ram: 2048, pwmF: 490, opNs: 625, readNs: 4000, adcNs: 104000, led: 13, analog: range(14, 8), defines: { ARDUINO: '10819', __AVR__: '1', ARDUINO_ARCH_AVR: '1', __AVR_ATmega328P__: '1', ARDUINO_AVR_UNO: '1', F_CPU: '16000000L' } },
   rp2040: { id: 'rp2040', name: 'RP2040', int: 32, dbl: 64, charU: true, adc: 10, ram: 262144, pwmF: 1000, opNs: 64, readNs: 1000, adcNs: 2000, led: 25, analog: range(26, 4), defines: { ARDUINO: '10819', ARDUINO_ARCH_RP2040: '1', PICO_RP2040: '1', F_CPU: '125000000L' } },
   arm: { id: 'arm', name: 'ARM-Controller', int: 32, dbl: 64, charU: true, adc: 10, pwmF: 1000, opNs: 120, readNs: 1000, adcNs: 10000, led: 13, analog: {}, defines: { ARDUINO: '10819', F_CPU: '72000000L' } }
@@ -49,7 +52,9 @@ export function targetOf(text: string): Target {
   const s = text.toUpperCase()
   if (/ESP32-?S[23]/.test(s)) return TARGETS.esp32s3
   if (/ESP32-?C6(?!\d)/.test(s)) return TARGETS.esp32c6
-  if (/ESP32-?[CH]\d|SUPERMINI/.test(s)) return TARGETS.esp32c3
+  if (/ESP32-?C3|SUPERMINI/.test(s)) return TARGETS.esp32c3
+  // C2, H2 …: verwandter Kern, aber UART0 liegt an anderen Pins
+  if (/ESP32-?[CH]\d/.test(s)) return { ...TARGETS.esp32c3, uart: undefined }
   if (/D1[ _-]?MINI|NODEMCU(?!.*32)/.test(s)) return { ...TARGETS.esp8266, ain: { full: 3.3, ok: 3.3 } }
   if (/ESP8266|ESP-?12|ESP-?0[17]/.test(s)) return TARGETS.esp8266
   if (/ESP32|WROOM|WROVER|DEVKIT/.test(s)) return TARGETS.esp32
@@ -62,7 +67,7 @@ export function targetOf(text: string): Target {
   return TARGETS.esp32
 }
 
-/** Name eines GPIO in Sketch und Meldung: STM32 „PB14", sonst die Nummer */
-export const gpioName = (n: number) => n >= 128 ? `P${String.fromCharCode(65 + ((n - 128) >> 4))}${(n - 128) & 15}` : String(n)
+/** Name eines GPIO in Sketch und Meldung: STM32 „PB14", sonst die Nummer. t: Controller des Sketches; beim ESP32 ist 200 nur eine falsche Zahl */
+export const gpioName = (n: number, t?: Pick<Target, 'id'>) => n >= 128 && (!t || t.id === 'arm') ? `P${String.fromCharCode(65 + ((n - 128) >> 4))}${(n - 128) & 15}` : String(n)
 /** „GPIO 5" oder „PB14" */
-export const gpioLabel = (n: number) => n >= 128 ? gpioName(n) : `GPIO ${n}`
+export const gpioLabel = (n: number, t?: Pick<Target, 'id'>) => gpioName(n, t).startsWith('P') ? gpioName(n, t) : `GPIO ${n}`

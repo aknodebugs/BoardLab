@@ -28,14 +28,14 @@ export class CoSim {
       const byGpio = new Map<number, { el: VElem; node: number }>()
       for (const p of built.pins) if (p.gpio !== undefined && p.elem !== undefined) byGpio.set(p.gpio, { el: c.elems[p.elem] as VElem, node: p.node })
       const vio = built.pins[0]?.vio ?? 3.3
-      const missing = new Set<number>()
+      const missing = new Set<number>(), target = targetOf(built.parts.find(p => p.ref === built.pins[0]?.ref)?.value ?? '')
       this.fw = new Firmware(js, {
         vio,
         // Breite von int, Auflösung von analogRead() und PWM-Vorgaben richten sich nach dem Controller der Platine
-        target: targetOf(built.parts.find(p => p.ref === built.pins[0]?.ref)?.value ?? ''),
+        target,
         drive: (gpio, wave, pull) => {
           const p = byGpio.get(gpio)
-          if (!p) { if (!missing.has(gpio)) { missing.add(gpio); this.serial.push(`[Simulation] ${gpioLabel(gpio)} ist auf der Platine nicht angeschlossen.`) } return }
+          if (!p) { if (!missing.has(gpio)) { missing.add(gpio); this.serial.push(`[Simulation] ${gpioLabel(gpio, target)} ist auf der Platine nicht angeschlossen.`) } return }
           if (wave) { p.el.wave = wave; p.el.rs = 30 }
           else if (pull) { p.el.wave = dc(pull === 'up' ? vio : 0); p.el.rs = 45e3 }
           else { p.el.wave = dc(0); p.el.rs = 1e9 }
