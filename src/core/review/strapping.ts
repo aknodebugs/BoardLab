@@ -116,6 +116,11 @@ export function strapChecks(board: Board, o: { volts?: Map<number, NetVoltage>; 
 }
 
 type Add = ReturnType<typeof collector>
+/** Netze hinter einem Ferrit oder einem Widerstand bis 1 Ω (0-Ω-Brücke), auch über mehrere */
+function through0(c: LimitCtx, n: number): number[] {
+  const seen = new Set([n]); for (const k of seen) for (const { f } of c.on(k)) if (c.nets(f).length === 2 && (/^(FB|NT)$/.test(prefix(f)) || prefix(f) === 'R' && (ohmOf(f) ?? Infinity) <= 1)) for (const j of c.far(f, k)) if (!c.gnd(j)) seen.add(j)
+  seen.delete(n); return [...seen]
+}
 const ESD_CHIP = /USBLC|SRV05|TPD\dE|TPD\dS|PRTR5V|IP4\d{3}|ESD|TVS|PESD|RCLAMP|SP05/i
 /** Gegenseite einer Leitung im Schutzbaustein: gleichnamiger Anschluss (I/O1 an zwei Pins) an einem anderen Netz */
 function lineOut(c: LimitCtx, f: Footprint, num: string): number | undefined {
@@ -194,7 +199,7 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
       if (s.core) {
         // Kernspannung: nie an eine Schiene, auch nicht an die der Ein- und Ausgänge
         const V = { rule: 'mcu-core-rail', what: `Spannung an ${s.name}`, unit: 'V', source: srcText(s.core.src), at: mine[0].at, limit: s.core.max }, rail = m.supply.filter(q => !q.core).find(q => find(q.pin).some(p => p.net === n))
-        const own = (m.core ?? []).some(q => find(q.pin).some(p => p.net === n)) || c.on(n).some(x => prefix(x.f) === 'L')
+        const own = (m.core ?? []).some(q => find(q.pin).some(p => p.net === n)) || c.on(n).some(x => prefix(x.f) === 'L') || through0(c, n).some(k => (m.core ?? []).some(q => find(q.pin).some(p => p.net === k)))
         if (rail || v !== undefined && v > s.core.nom * CORE_TOP) add(f, { ...V, value: v, state: 'error', title: `${f.ref}: ${s.name} liegt an ${c.name(n)}${v !== undefined ? ` (${show(v, 'V')})` : ''}, vorgesehen sind höchstens ${show(s.core.max ?? s.core.nom, 'V')}`, detail: `${mine.map(label).join(', ')}${rail ? ` und ${rail.name} hängen am selben Netz` : ''}. ${s.why} Für diese Spannung ist der Kern nicht gebaut, er kann beim ersten Einschalten kaputtgehen.`, todo: `${s.name} von ${c.name(n)} trennen und an den Ausgang des eingebauten Reglers legen.` })
         else if (v === undefined && !own) add(f, { ...V, missing: `${s.name} hängt nicht am eingebauten Regler, die Spannung von ${c.name(n)} ist nicht bekannt` })
         else if (v !== undefined && s.core.max !== undefined && v > s.core.max + 1e-6) add(f, { ...V, value: v, state: 'warn', title: `${f.ref}: ${show(v, 'V')} an ${s.name}, vorgesehen sind höchstens ${show(s.core.max, 'V')}`, detail: `${s.why} ${c.name(n)} führt ${show(v, 'V')}.`, todo: 'Die Kernspannung auf den Bereich im Datenblatt einstellen.' })
