@@ -71,6 +71,11 @@ const silk = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' &&
   ok(!silk(done).length, 'fertiger Entwurf: Zeichnungen enden vor den Pads')
   ok(thin(m.b) === 1 && !thin(done) && done.footprints.every(f => [...f.graphics, ...f.localGraphics].every(g => g.layer !== 'F.SilkS' || !(g.shape.w > 0 && g.shape.w < 0.15) || 'fill' in g.shape && g.shape.fill)), 'fertiger Entwurf: alle Striche im Druck mindestens 0,15 mm, auch in der Bauform')
 }
+{
+  // Rahmen um einen Lötjumper: Läge die ganze Zeichnung zu dicht an den Pads, bliebe nach dem Kürzen nichts übrig
+  const m = new Bau('Jumper', 20, 20); m.put('R=1k', 'R1', 10, 10, 'A B'); draw(m.b, 'R1', [line(-1.4, 0, -0.7, 0), line(0.7, 0, 1.4, 0)], true)
+  const r = tidySilk(m.b), f = r.board.footprints.find(x => x.ref === 'R1')!; ok(f.graphics.some(g => g.layer === 'F.SilkS') && r.left.includes('R1') && !r.cut.includes('R1'), 'eine Zeichnung, von der nichts übrig bliebe, bleibt stehen und wird genannt')
+}
 console.log('Passermarken')
 {
   const fine = (pitch: number) => { const m = new Bau('Marken', 50, 40); m.put('EEP', 'U1', 25, 20, 'A B C GND SDA SCL GND 3V3'); const f = m.fp('U1'); f.pads = f.pads.map(p => { const y = Math.round(p.local.y / 1.27 * 2) / 2 * pitch; return { ...p, size: { x: p.size.x, y: pitch / 2 }, local: { ...p.local, y }, at: { x: p.at.x, y: f.at.y + y } } }); const s = new Session(); s.board = m.b; return s }

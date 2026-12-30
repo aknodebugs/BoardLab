@@ -107,6 +107,8 @@ export function tidySilk(b0: Board, bodies: SideBox[] = []): SilkTidy {
       changed = true
       for (const s of parts) if (s.t === 'line') { graphics.push({ ...g, shape: s }); if (twin) locals.push({ ...old, shape: { ...s, a: local(f, s.a, mir!), b: local(f, s.b, mir!) } }) }
     })
+    // Bliebe gar nichts übrig (Rahmen um einen Lötjumper), ist eine Zeichnung dicht am Pad besser als keine
+    if (changed && !graphics.some(g => sideOf(g.layer))) { left.add(nameOf(f)); return f }
     if (changed) cut.push(nameOf(f))
     return changed ? { ...f, graphics, localGraphics: twin ? locals : f.localGraphics } : f
   })
