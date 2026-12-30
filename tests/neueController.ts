@@ -37,6 +37,8 @@ for (const m of ['RP2040', 'STM32G431', 'ESP32-C6']) for (const x of ['SD-Karte 
   ok(fpArea('Resistor_SMD:R_0402_1005Metric') < 4 && fpArea('Capacitor_SMD:C_0402_1005Metric') < 4, 'Startgröße: Ein 0402-Teil zählt mit rund 2 mm², nicht mit 16')
   const says = (t: string) => { const p = parseRequirements(t); return fixedAssumptions(p.req, [...p.known], planDesign(p.req)).map(a => a.text).filter(x => /Antennenbuchse/.test(x)) }
   for (const t of ['ESP32-C6-MINI-1U mit LED, USB-C', 'ESP32-S3-WROOM-1U mit LED, USB-C', 'ESP32-C3 mit externer Antenne, USB-C']) ok(says(t).length === 1, `${t}: Die Annahmen nennen die Antenne auf dem Modul`)
+  for (const t of ['ESP32-C6 mit LED, ohne externe Antenne, USB-C', 'ESP32-C6 mit LED, keine externe Antenne, USB-C', 'ESP32-C6 mit LED, externe Antenne nicht nötig, USB-C', 'ESP32-C6 mit LED, kein u.FL, USB-C', 'ESP32-C6 mit LED, ohne u.FL oder Antennenbuchse, USB-C', 'ESP32-C6 mit LED, keine Antennenbuchse, USB-C', 'ESP32-C6 with LED, no u.FL, USB-C']) ok(!says(t).length, `${t}: kein Hinweis`)
+  ok(says('ESP32-C6 mit LED, ohne Display, externe Antenne, USB-C').length === 1, 'eine Verneinung vor etwas anderem zählt nicht')
   ok(!says('ESP32-C6-MINI-1 mit LED, USB-C').length && !says('ESP32-WROOM-32E mit LED, 12 V').length, 'ohne diesen Wunsch steht nichts dazu da')
 }
 
@@ -54,7 +56,10 @@ ok(targetOf('ESP32-C6-MINI-1-N4').name === 'ESP32-C6' && targetOf('ESP32-C3').na
   ok(pin('TXD0', 'ESP32-H2-MINI-1') === undefined && pin('TXD', 'STM32G431CBT6') === undefined && pin('TX_EN', 'ESP32-C6') === undefined, 'UART0 eines anderen Chips wird nicht geraten')
   ok(c6.defines.F_CPU === '160000000L' && TARGETS.esp32c3.defines.F_CPU === '160000000L' && TARGETS.esp32s3.defines.F_CPU === '240000000L' && c6.opNs > TARGETS.esp32.opNs, 'C3 und C6 rechnen mit 160 MHz, ESP32 und S3 mit 240 MHz')
   ok(gpioLabel(200, c6) === 'GPIO 200' && gpioName(200, c6) === '200' && gpioLabel(200, targetOf('STM32G431CBT6')) === 'PE8', 'GPIO 200 heißt nur beim STM32 PE8')
-  const g4 = targetOf('STM32G431CBT6'); ok(parseGpio('PB14', g4) === stmPin('B', 14) && parseGpio(' pa0 ', g4) === stmPin('A', 0) && parseGpio('14', g4) === undefined && parseGpio('IO7', c6) === 7 && parseGpio('12', c6) === 12 && parseGpio('', c6) === null && parseGpio('x', c6) === undefined, 'GPIO-Tabelle: PB14 beim STM32, Nummern beim ESP32')
+  const g4 = targetOf('STM32G431CBT6'); ok(parseGpio('PB14', g4) === stmPin('B', 14) && parseGpio(' pa0 ', g4) === stmPin('A', 0) && parseGpio('14', g4) === 14 && parseGpio('PA16', g4) === undefined && parseGpio('IO7', c6) === 7 && parseGpio('12', c6) === 12 && parseGpio('', c6) === null && parseGpio('x', c6) === undefined, 'GPIO-Tabelle: PB14 beim STM32, Nummern beim ESP32')
+  const nrf = targetOf('nRF52840'), sam = targetOf('ATSAMD21G18A')
+  ok(parseGpio('13', nrf) === 13 && parseGpio('P0.13', nrf) === 13 && parseGpio('p1.05', nrf) === 37 && parseGpio('P0.40', nrf) === undefined, 'GPIO-Tabelle beim nRF52: P0.13, P1.05 und Nummern')
+  ok(gpioName(parseGpio('PB23', sam)!, sam) === 'PB23' && gpioName(parseGpio('PA15', sam)!, sam) === 'PA15' && parseGpio('48', sam) === 48 && parseGpio('PB40', sam) === undefined && gpioOfPin('PA17', sam) === parseGpio('PA17', sam), 'GPIO-Tabelle beim SAMD21: PB23 und Nummern')
 }
 console.log('Beispiel-Sketch')
 {

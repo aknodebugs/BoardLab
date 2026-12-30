@@ -29,11 +29,13 @@ export function gpioFromBoard(board: Board, built: BuiltCircuit): { map: Record<
   return { map, bare }
 }
 
-/** Eingabe in der GPIO-Tabelle: „12", „IO12" oder beim STM32 „PB14"; null = leer, undefined = nicht zu verstehen */
+/** Eingabe in der GPIO-Tabelle: „12", „IO12" beim STM32 und SAMD „PB14", beim nRF52 „P0.13"; null = leer, undefined = nicht zu verstehen */
 export function parseGpio(text: string, target: Target): number | null | undefined {
   const t = text.trim(); if (!t) return null
-  if (target.id === 'arm') { const g = gpioOfPin(t, target); return g !== undefined && g >= 128 ? g : undefined }
-  return /^\d{1,2}$/.test(t) ? +t : gpioOfPin(t, target)
+  if (/^\d{1,2}$/.test(t)) return +t
+  // nRF52: „P0.13", „P1.05". Nordic zählt durch, 32 je Port
+  const nrf = target.id === 'arm' && /^P([01])\.(\d{1,2})$/i.exec(t); if (nrf) return +nrf[2] < 32 ? 32 * +nrf[1] + +nrf[2] : undefined
+  return gpioOfPin(t, target)
 }
 
 /** Netze, die kein Beispiel treiben oder als Taster lesen darf: Programmieren, Quarz, Reset und Startart, Flash, USB */

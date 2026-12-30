@@ -23,6 +23,8 @@ export interface Target {
   analog: Record<number, number> // A0, A1 … → Pin-Nummer
   /** GPIO von UART0 (TX, RX): Module beschriften diese Pins mit TXD0 und RXD0 statt mit der Nummer */
   uart?: [number, number]
+  /** Pins je Port bei Namen wie PA0, wenn es nicht 16 sind (SAMD: PA00 bis PB31) */
+  port?: number
   defines: Record<string, string>
 }
 // Messbereiche: ESP8266EX-Datenblatt, Kapitel ADC (TOUT 0 … 1,0 V); NodeMCU und D1 mini haben davor einen Teiler für 3,3 V.
@@ -63,11 +65,12 @@ export function targetOf(text: string): Target {
     return ram === 2048 ? TARGETS.avr : { ...TARGETS.avr, ram }
   }
   if (/RP2040|RP2350|\bPICO\b/.test(s)) return TARGETS.rp2040
-  if (/STM32|GD32|SAMD|NRF5\d|CH32/.test(s)) return /STM32G431/.test(s) ? { ...TARGETS.arm, ram: 32768, defines: { ...TARGETS.arm.defines, F_CPU: '170000000L' } } : /STM32F103.[8B]/.test(s) ? { ...TARGETS.arm, ram: 20480 } : TARGETS.arm
+  if (/SAMD/.test(s)) return { ...TARGETS.arm, port: 32 }
+  if (/STM32|GD32|NRF5\d|CH32/.test(s)) return /STM32G431/.test(s) ? { ...TARGETS.arm, ram: 32768, defines: { ...TARGETS.arm.defines, F_CPU: '170000000L' } } : /STM32F103.[8B]/.test(s) ? { ...TARGETS.arm, ram: 20480 } : TARGETS.arm
   return TARGETS.esp32
 }
 
 /** Name eines GPIO in Sketch und Meldung: STM32 „PB14", sonst die Nummer. t: Controller des Sketches; beim ESP32 ist 200 nur eine falsche Zahl */
-export const gpioName = (n: number, t?: Pick<Target, 'id'>) => n >= 128 && (!t || t.id === 'arm') ? `P${String.fromCharCode(65 + ((n - 128) >> 4))}${(n - 128) & 15}` : String(n)
+export const gpioName = (n: number, t?: Pick<Target, 'id'>) => n >= 512 && (!t || t.id === 'arm') ? `P${String.fromCharCode(65 + ((n - 512) >> 5))}${(n - 512) & 31}` : n >= 128 && (!t || t.id === 'arm') ? `P${String.fromCharCode(65 + ((n - 128) >> 4))}${(n - 128) & 15}` : String(n)
 /** „GPIO 5" oder „PB14" */
 export const gpioLabel = (n: number, t?: Pick<Target, 'id'>) => gpioName(n, t).startsWith('P') ? gpioName(n, t) : `GPIO ${n}`
