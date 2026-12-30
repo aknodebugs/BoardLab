@@ -1,6 +1,7 @@
 // Stellen, an denen Schweigen oder „in Ordnung" falsch wäre: Netzspannung hinter Schaltern, Spannungen über 60 V im Wunsch, Gate-Spannung,
 // Polung fremder Bauformen, Bestätigungen vor dem Bestellen, Fortsetzen nach abgebrochenem Autorouter.
 //   npx tsx tests/falschesOk.ts
+import { checkRequirements, parseRequirements } from '../src/core/design/requirements'
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -40,7 +41,11 @@ const J: P = ['J1', '230VAC', ['AC_L', 'AC_N']]
 console.log('Spannungen über 60 V')
 {
   ok(['480 V', '277 V', '72 V', '100 VAC', '1,5 kV', '400/690 V', 'Steckdose', '230-V-Relais', '230 Volt', '115 V Netzteil', '480 V Motor', 'Schuko Dose', 'Starkstrom', '1.000 V', '1 000 V', '110 kV Leitung', 'misst isoliert 1,5 kV', 'lädt Kondensator auf 2 kV', 'schaltet per MOSFET eine 100 V Last', 'Zündung über Entladung mit 5 kV', 'ESD-Schutz für 480 V Eingang'].every(highVolt), 'jede Spannung über 60 V, nicht nur die üblichen Netzspannungen')
-  ok(!['24 V', '60 V', '48 VDC', '12-24 V', 'MOSFET 100 V', 'Isolation 2,5 kV', 'ESD 8 kV', 'Motor 2300 KV', '2300 KV', '100 mV', '400 Volumen', 'Elko 470 µF 100 V', '100-V-MOSFET', '3.3 V'].some(highVolt), 'Kleinspannung, Festigkeiten und Motorkennwerte zählen nicht')
+  ok(!['24 V', '60 V', '48 VDC', '12-24 V', 'MOSFET 100 V', 'Isolation 2,5 kV', 'ESD 8 kV', 'Motor 2300 KV', '2300 KV', '100 mV', '400 Volumen', 'Elko 470 µF 100 V', '100-V-MOSFET', '3.3 V', 'Motor 110 KV', '920KV', '48\u00a0V'].some(highVolt), 'Kleinspannung, Festigkeiten und Motorkennwerte zählen nicht')
+  { const l = ['110 KV', '380 KV', '300 KV Leitung', '1\u00a0000 V', '1\u202f000 V', '1 050 V', '10 000 000 V', '230\u00a0V']; ok(l.every(highVolt), 'Hochspannung in anderer Schreibweise: ' + (l.filter(x => !highVolt(x)).join(' | ') || 'erkannt')) }
+  { const said = (t: string) => checkRequirements(parseRequirements(t).req).map(i => i.text).join(' '); ok(['Laderegler 1\u00a0000 V', 'Laderegler 1\u202f000 V', 'Laderegler 1 000 V'].every(t => /^1000 V:/.test(said(t))) && /^1050 V:/.test(said('Messgerät für 1 050 V')), 'Tausendertrennung mit jedem Leerzeichen: 1 050 V sind nicht 50 V') }
+  { const slow = ['mosfet ' + '-'.repeat(27), 'esd ' + '1.'.repeat(14), 'mosfet ' + ' ,'.repeat(14), 'kondensator ' + 'mit '.repeat(9), 'isolation ' + '(/:'.repeat(12)].map(p => { const t0 = Date.now(); highVolt(p + 'x 100 V'); return Date.now() - t0 }); ok(Math.max(...slow) < 200, `lange Strich- und Zeichenreihen vor einer Spannung bremsen nicht (${Math.max(...slow)} ms)`) }
+  ok(!['ESD-TVS-Diode 100 V', 'MOSFET mit max. 100 V', 'Kondensator 2,2 nF 100 V', 'ESD nach IEC 61000-4-2, 8 kV', 'Kondensatoren für bis 100 V'].some(highVolt), 'Festigkeiten mit Beiwerk bleiben Festigkeiten')
   ok(!divide({ blocks: [] }, [{ what: '480 V', how: 'Teil suchen' }])!.add.length, 'die Aufteilung schlägt sie nie zum Ergänzen vor')
   type Plan = { division?: { add: { what: string }[]; not_possible: { what: string }[] }; blocking?: string[] }
   const plan = (text: string) => new Session().planDesign({ text } as never) as unknown as Plan
