@@ -88,6 +88,7 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
   is(low('+12V', 'AO3400'), 'derate-vgs', 'ok', 'Gate mit 3,3 V vom Controller, erlaubt ±12 V')
   is(low('+12V', 'AO3400'), 'derate-current', 'unknown', 'ohne eingetragenen Strom')
   is(low('+12V', 'AO3400', 2), 'derate-current', 'ok', '2 A durch AO3400 (5,7 A)')
+  is(low('+12V', 'AO3400', 4), 'derate-current', 'warn', '4 A durch AO3400: unter 75 % des erlaubten Stroms, mit wenig Kupfer trotzdem zu heiß'); is(low('+12V', 'AO3400', 3), 'derate-current', 'ok', '3 A durch AO3400')
   is(low('+12V', '2N7002', 2), 'derate-current', 'error', '2 A durch 2N7002 (0,3 A)')
   is(low('+12V', 'SSM3K2615R', 0.6), 'derate-current', 'ok', '0,6 A durch SSM3K2615R (2 A)'); is(low('+12V', 'SSM3K2615R', 1.4), 'derate-current', 'warn', '1,4 A durch SSM3K2615R: der Strom ist erlaubt, die Wärme nicht')
   // Gatetreiber an 12 V mit Ableitwiderstand nach Masse und Messwiderstand in der Source: Der Controller an 3,3 V hängt nur an GND mit und zählt nicht
