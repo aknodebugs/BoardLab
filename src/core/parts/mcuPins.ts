@@ -20,9 +20,10 @@ export interface StartPin {
   src: PinSource
 }
 /** Versorgungspin. farad = Kondensator je Pin, extra = zusätzlich je Netz oder Gehäuse */
-export interface SupplyPin { pin: RegExp; name: string; must: boolean; farad?: number; extra?: number; why: string; src: PinSource }
+export interface SupplyPin { pin: RegExp; name: string; must: boolean; farad?: number; extra?: number; /** Kernspannung statt Hauptversorgung: Nennwert und höchster Betriebswert (V) */ core?: CoreVolt; why: string; src: PinSource }
+export interface CoreVolt { nom: number; max?: number; src: PinSource }
 /** Ausgang eines eingebauten Reglers: Kondensator Pflicht, nie von außen speisen */
-export interface CorePin { pin: RegExp; name: string; /** Summe nach Zahl der getrennten Netze */ farad?: { one: number; each: number }; why: string; bypass?: RegExp; src: PinSource }
+export interface CorePin { pin: RegExp; name: string; /** Summe nach Zahl der getrennten Netze */ farad?: { one: number; each: number }; /** Nennspannung dieses Ausgangs (V) */ volt?: number; why: string; bypass?: RegExp; src: PinSource }
 export interface McuSpec {
   id: string; name: string; re: RegExp; not?: RegExp
   start: StartPin[]
@@ -63,7 +64,8 @@ const DS405 = (w: string) => src('ST Datenblatt STM32F405xx/407xx', w, `${ST}dat
 const DS031 = (w: string) => src('ST Datenblatt STM32G031x4/x6/x8', w, `${ST}datasheet/stm32g031g8.pdf`)
 const SWD = [/^(PA13|SWDIO|JTMS|TMS)$/, /^(PA14|SWCLK|JTCK|TCK)$/]
 const BOOT_WHY = 'BOOT0 wird beim Reset gelesen: Low startet das eigene Programm aus dem Flash, High startet den eingebauten Bootloader bzw. den RAM – das eigene Programm läuft dann nicht.'
-const nrst = (s: PinSource): McuSpec['reset'] => ({ pin: /^NRST$/, name: 'NRST', rpu: [25e3, 55e3], note: 'Ein Pull-up ist eingebaut. ST empfiehlt 100 nF von NRST nach Masse gegen Störimpulse.', src: s })
+const NRST_NOTE = 'Ein Pull-up ist eingebaut. ST empfiehlt 100 nF von NRST nach Masse gegen Störimpulse.', NRST_GPIO = 'Als gewöhnlicher GPIO arbeitet der Pin erst, wenn die Options-Bits das festlegen und geladen sind.'
+const nrst = (s: PinSource): McuSpec['reset'] => ({ pin: /^NRST$/, name: 'NRST', rpu: [25e3, 55e3], note: NRST_NOTE, src: s })
 const vdd = (s: PinSource, bulk: number | undefined): SupplyPin => ({ pin: /^VDD(_?\d+|IO\d?|IOX?)?$/, name: 'VDD', must: true, farad: 100e-9, extra: bulk, why: `Je VDD-Pin 100 nF Keramik${bulk ? `, dazu einmal je Gehäuse mindestens ${String(bulk * 1e6).replace('.', ',')} µF` : ''}.`, src: s })
 const vdda = (s: PinSource, extra?: number): SupplyPin => ({ pin: /^VDDA$/, name: 'VDDA', must: true, extra, why: 'VDDA versorgt Wandler, Oszillatoren und Reset. Der Pin muss auch ohne ADC an Plus liegen.', src: s })
 const vbat = (s: PinSource): SupplyPin => ({ pin: /^VBAT$/, name: 'VBAT', must: true, why: 'Ohne Batterie gehört VBAT an VDD.', src: s })
@@ -73,6 +75,7 @@ const io4 = (s: PinSource): McuSpec['io'] => ({ over: 0.3, ft: { over: 4, text: 
 const RP2040 = (w: string) => src('Raspberry Pi „Hardware design with RP2040"', w, 'https://pip-assets.raspberrypi.com/categories/814-rp2040/documents/RP-008279-DS-2-hardware-design-with-rp2040.pdf')
 const RP2350 = (w: string) => src('Raspberry Pi „Hardware design with RP2350"', w, 'https://pip-assets.raspberrypi.com/categories/1214-rp2350/documents/RP-008280-DS-2-hardware-design-with-rp2350.pdf')
 const RP2040DS = src('Raspberry Pi „RP2040 Datasheet"', 'Kap. 5.5.3.1 „Absolute Maximum Ratings" und Kap. 5.5.4 (Versorgung)', 'https://pip-assets.raspberrypi.com/categories/814-rp2040/documents/RP-008371-DS-3-rp2040-datasheet.pdf')
+const RP2350DS = src('Raspberry Pi „RP2350 Datasheet"', 'Kap. 14.9 „Electrical specifications", Tab. 1441 „Power Supply Specifications"', 'https://pip-assets.raspberrypi.com/categories/1214-rp2350/documents/RP-008373-DS-2-rp2350-datasheet.pdf')
 const SS_WHY = 'QSPI_SS ist zugleich Chip-Select des Flash und Boot-Pin: Low beim Start führt in den USB-Bootloader (BOOTSEL) statt ins eigene Programm.'
 
 // ---------------------------------------------------------------- Nordic, Microchip, WCH
@@ -125,7 +128,7 @@ export const MCU_SPECS: McuSpec[] = [
     start: [{ pin: /^BOOT0$/, name: 'BOOT0', need: 'low', why: BOOT_WHY, openBad: true, src: AN4488('Kap. „Boot configuration"') }],
     reset: nrst(AN4488('Kap. „Reset", und Datenblatt STM32F405 „NRST pin characteristics"')),
     supply: [vdd(AN4488('Kap. „Power supply scheme"'), 4.7e-6), vdda(AN4488('Kap. „Power supply scheme"'), 1e-6), vbat(AN4488('Kap. „Power supply scheme"'))],
-    core: [{ pin: /^VCAP_?\d?$/, name: 'VCAP', farad: { one: 4.7e-6, each: 2.2e-6 }, bypass: /^BYPASS_?REG$/, why: 'Am Ausgang des eingebauten 1,2-V-Reglers müssen 2 × 2,2 µF sitzen, bei nur einem VCAP-Pin 1 × 4,7 µF. Ohne sie startet der Kern nicht oder stürzt ab.', src: AN4488('Kap. „Power supply scheme"') }],
+    core: [{ pin: /^VCAP_?\d?$/, name: 'VCAP', farad: { one: 4.7e-6, each: 2.2e-6 }, volt: 1.2, bypass: /^BYPASS_?REG$/, why: 'Am Ausgang des eingebauten 1,2-V-Reglers müssen 2 × 2,2 µF sitzen, bei nur einem VCAP-Pin 1 × 4,7 µF. Ohne sie startet der Kern nicht oder stürzt ab.', src: AN4488('Kap. „Power supply scheme"') }],
     prog: { name: 'SWD (PA13 SWDIO, PA14 SWCLK)', pins: SWD, src: AN4488('Kap. „Debug management"') },
     vddMax: { v: 4, src: DS405('Tab. 11 „Voltage characteristics"') }, io: io4(DS405('Tab. 11 „Voltage characteristics"')),
     pkgs: [
@@ -137,7 +140,8 @@ export const MCU_SPECS: McuSpec[] = [
   {
     id: 'stm32g0', name: 'STM32G0', re: /STM32G0[0-9A-F]{2}/,
     start: [],
-    reset: { ...nrst(AN5096('Kap. „Reset", und Datenblatt STM32G031 „NRST pin characteristics"'))!, pin: /^NRST$/ },
+    // Bibliotheken nennen den Pin oft nur nach seinem GPIO (PF2); ab Werk ist er der Reset
+    reset: { ...nrst(AN5096('Kap. „Reset", und Datenblatt STM32G031 „NRST pin characteristics"'))!, pin: /^(NRST|PF2)$/, name: 'NRST (PF2)', note: `${NRST_NOTE} ${NRST_GPIO}` },
     supply: [{ ...vdd(AN5096('Kap. „Decoupling"'), undefined), pin: /^(VDD|VDDA|VDDIO\d?)$/, name: 'VDD/VDDA' }, vbat(AN5096('Kap. „Power supplies"'))],
     prog: { name: 'SWD (PA13 SWDIO, PA14 SWCLK/BOOT0)', pins: SWD, src: DS031('Tab. 12 „Pin assignment and description"') },
     vddMax: { v: 4, src: DS031('Tab. 18 „Voltage characteristics"') }, io: io4(DS031('Tab. 18 „Voltage characteristics"')),
@@ -146,7 +150,8 @@ export const MCU_SPECS: McuSpec[] = [
   {
     id: 'stm32g4', name: 'STM32G4', re: /STM32G4[0-9A-F]{2}/,
     start: [{ pin: /^(BOOT0|PB8)$/, name: 'PB8/BOOT0', need: 'low', why: `${BOOT_WHY} PB8 ist zugleich I²C-Leitung: Ein I²C-Pull-up an PB8 führt beim Start in den Bootloader.`, openBad: true, option: 'Das Options-Bit nSWBOOT0 kann den Pin abschalten.', src: AN5093('Tab. 5 „Boot modes"') }],
-    reset: { ...nrst(AN5093('Kap. „Reset" (100 nF, zum Stromsparen bis 10 nF)'))! },
+    // Datenblatt STM32G431 (DS12589 Rev 6), Tab. 12: „PG10-NRST". Manche Bibliotheken nennen den Pin nur PG10
+    reset: { ...nrst(AN5093('Kap. „Reset" (100 nF, zum Stromsparen bis 10 nF)'))!, pin: /^(NRST|PG10)$/, name: 'NRST (PG10)', note: `${NRST_NOTE} ${NRST_GPIO}` },
     supply: [vdd(AN5093('Kap. „Decoupling"'), undefined), vdda(AN5093('Kap. „Decoupling"')), vbat(AN5093('Kap. „Power supplies"'))],
     prog: { name: 'SWD (PA13 SWDIO, PA14 SWCLK)', pins: SWD, src: AN5093('Kap. „Debug management"') },
     gaps: 'Grenzspannung der Pins'
@@ -164,7 +169,7 @@ export const MCU_SPECS: McuSpec[] = [
     start: [{ pin: /^BOOT0?$/, name: 'BOOT0', need: 'low', why: 'Der BOOT-Pin wählt beim Reset zwischen zwei Startadressen aus den Options-Bytes. In der üblichen Einstellung startet Low das eigene Programm, High den Bootloader.', openBad: true, option: 'Die Startadressen lassen sich in den Options-Bytes ändern.', src: AN4938('Kap. 5.2 „Boot pin connection"') }],
     reset: { ...nrst(AN4938('Kap. „Reset"'))! },
     supply: [vdd(AN4938('Kap. „Power supplies"'), 4.7e-6), vdda(AN4938('Kap. „Power supplies"'), 1e-6), vbat(AN4938('Kap. „Power supplies"'))],
-    core: [{ pin: /^VCAP_?[12]?$/, name: 'VCAP', farad: { one: 2.2e-6, each: 2.2e-6 }, why: 'Mit eingeschaltetem LDO braucht jeder VCAP-Pin 2,2 µF mit kleinem ESR (unter 100 mΩ).', src: AN4938('Kap. „Power supplies"') }],
+    core: [{ pin: /^VCAP_?[12]?$/, name: 'VCAP', farad: { one: 2.2e-6, each: 2.2e-6 }, volt: 1.2, why: 'Mit eingeschaltetem LDO braucht jeder VCAP-Pin 2,2 µF mit kleinem ESR (unter 100 mΩ).', src: AN4938('Kap. „Power supplies"') }],
     prog: { name: 'SWD (PA13 SWDIO, PA14 SWCLK)', pins: SWD, src: AN4938('Kap. „Debug management"') },
     gaps: 'Grenzspannung der Pins'
   },
@@ -177,9 +182,9 @@ export const MCU_SPECS: McuSpec[] = [
       { pin: /^USB_?(VDD|IOVDD)$/, name: 'USB_VDD', must: true, farad: 100e-9, why: 'Versorgung des USB-Teils.', src: RP2040('Kap. 2.1.2 „Decoupling capacitors"') },
       { pin: /^ADC_?AVDD$/, name: 'ADC_AVDD', must: true, why: 'Analogversorgung.', src: RP2040('Kap. 2.1.2 „Decoupling capacitors"') },
       { pin: /^VREG_?V?IN$/, name: 'VREG_VIN', must: true, extra: 1e-6, why: 'Der eingebaute Regler braucht 1 µF am Eingang.', src: RP2040('Kap. 2.1.3 „Internal voltage regulator"') },
-      { pin: /^DVDD$/, name: 'DVDD', must: true, why: 'Kernspannung 1,1 V, kommt vom Ausgang des eingebauten Reglers (VREG_VOUT).', src: RP2040('Kap. 2.1.3 „Internal voltage regulator"') }
+      { pin: /^DVDD$/, name: 'DVDD', must: true, core: { nom: 1.1, max: 1.16, src: { ...RP2040DS, where: 'Kap. 5.6 „Power Supplies", Tab. 655', checked: '2026-12-30' } }, why: 'Kernspannung 1,1 V, kommt vom Ausgang des eingebauten Reglers (VREG_VOUT).', src: RP2040('Kap. 2.1.3 „Internal voltage regulator"') }
     ],
-    core: [{ pin: /^VREG_?V?OUT$/, name: 'VREG_VOUT', farad: { one: 1e-6, each: 1e-6 }, why: 'Der eingebaute 1,1-V-Regler braucht 1 µF am Ausgang.', src: RP2040('Kap. 2.1.3 „Internal voltage regulator"') }],
+    core: [{ pin: /^VREG_?V?OUT$/, name: 'VREG_VOUT', farad: { one: 1e-6, each: 1e-6 }, volt: 1.1, why: 'Der eingebaute 1,1-V-Regler braucht 1 µF am Ausgang.', src: RP2040('Kap. 2.1.3 „Internal voltage regulator"') }],
     crystal: { pin: /^(XIN|XOUT)$/, mhz: 12, load: '15 pF je Seite, 1 kΩ in der XOUT-Leitung (für den dort genannten Quarz)', src: RP2040('Kap. 2.3 „Crystal oscillator"') },
     usb: { pin: /^USB_?D[PM+-]$/, ohm: 27, src: RP2040('Kap. 2.4.1 „USB"') },
     prog: { name: 'SWD (SWDIO, SWCLK) oder USB über BOOTSEL', pins: [/^(SWDIO|SWD)$/, /^SWCLK$/], src: RP2040('Schaltplan im Anhang') },
@@ -194,7 +199,7 @@ export const MCU_SPECS: McuSpec[] = [
       { pin: /^IOVDD$/, name: 'IOVDD', must: true, farad: 100e-9, why: 'Je Versorgungspin 100 nF; nur zwei nebeneinander liegende Pins teilen sich einen.', src: RP2350('Kap. 2.2.1 „Decoupling capacitors"') },
       { pin: /^VREG_?VIN$/, name: 'VREG_VIN', must: true, extra: 4.7e-6, why: 'Eingang des eingebauten Schaltreglers, 4,7 µF.', src: RP2350('Kap. 2.1 „New on-chip voltage regulator"') },
       { pin: /^VREG_?AVDD$/, name: 'VREG_AVDD', must: true, extra: 4.7e-6, why: 'Empfindliche Analogversorgung des Reglers: über 33 Ω mit 4,7 µF filtern.', src: RP2350('Kap. 2.1 „New on-chip voltage regulator"') },
-      { pin: /^DVDD$/, name: 'DVDD', must: true, extra: 4.7e-6, why: 'Kernspannung 1,1 V; am Reglerausgang hinter der Spule (3,3 µH) 4,7 µF.', src: RP2350('Kap. 2.1 „New on-chip voltage regulator"') }
+      { pin: /^DVDD$/, name: 'DVDD', must: true, extra: 4.7e-6, core: { nom: 1.1, max: 1.16, src: { ...RP2350DS, checked: '2026-12-30' } }, why: 'Kernspannung 1,1 V; am Reglerausgang hinter der Spule (3,3 µH) 4,7 µF.', src: RP2350('Kap. 2.1 „New on-chip voltage regulator"') }
     ],
     crystal: { pin: /^(XIN|XOUT)$/, mhz: 12, src: RP2350('Kap. 4.1 „Recommended crystal"') },
     prog: { name: 'SWD (SWDIO, SWCLK) oder USB über BOOTSEL', pins: [/^(SWDIO|SWD)$/, /^SWCLK$/], src: RP2350('Kap. 5.3 „Debug connector"') },
@@ -207,8 +212,8 @@ export const MCU_SPECS: McuSpec[] = [
       reset: { pin: /^(NRESET|RESET)$/, name: 'nRESET', note: `${t === '832' ? 'P0.21' : 'P0.18'} ist ein normaler GPIO und wird erst durch die Einstellung im Chip zum Reset-Pin.`, src: pin },
       supply: [{ pin: /^VDD(_?\d+)?$/, name: 'VDD', must: true, why: 'Versorgung.', src: pin }, ...(t === '840' ? [{ pin: /^VDDH$/, name: 'VDDH', must: true, why: 'Hochvolteingang; ohne Hochvoltbetrieb an VDD legen.', src: pin }] : [])],
       core: [
-        { pin: /^DEC[1-4]$/, name: 'DEC1 bis DEC4', why: 'Die DEC-Pins sind Anschlüsse der eingebauten Regler und brauchen je einen Kondensator nach Masse. Die Werte stehen in der Referenzschaltung des Gehäuses.', src: pin },
-        ...(t === '840' ? [{ pin: /^DECUSB$/, name: 'DECUSB', farad: { one: 4.7e-6, each: 4.7e-6 }, why: 'Ausgang des eingebauten USB-Reglers, 4,7 µF.', src: src('Nordic nWP-030, „nRF52840 decoupling", und nRF52840 Product Specification', '„Reference circuitry", Stückliste (C20)', 'https://docs.nordicsemi.com/r/bundle/nwp_030/page/wp/nwp_030/nrf52840_decoupling.html') }] : [])
+        { pin: /^DEC[1-4]$/, name: 'DEC1 bis DEC4', volt: 1.3, why: 'Die DEC-Pins sind Anschlüsse der eingebauten Regler und brauchen je einen Kondensator nach Masse. Die Werte stehen in der Referenzschaltung des Gehäuses.', src: pin },
+        ...(t === '840' ? [{ pin: /^DECUSB$/, name: 'DECUSB', farad: { one: 4.7e-6, each: 4.7e-6 }, volt: 3.3, why: 'Ausgang des eingebauten USB-Reglers, 4,7 µF.', src: src('Nordic nWP-030, „nRF52840 decoupling", und nRF52840 Product Specification', '„Reference circuitry", Stückliste (C20)', 'https://docs.nordicsemi.com/r/bundle/nwp_030/page/wp/nwp_030/nrf52840_decoupling.html') }] : [])
       ],
       crystal: { pin: /^XC[12]$/, mhz: 32, ...(t === '832' ? { load: '12 pF je Seite in der Referenzschaltung' } : {}), src: pin },
       prog: { name: 'SWD (SWDIO, SWDCLK)', pins: [/^SWDIO$/, /^SWDCLK$/], src: pin },
@@ -229,7 +234,7 @@ export const MCU_SPECS: McuSpec[] = [
   {
     id: 'atmega32u4', name: 'ATmega16U4/32U4', re: /ATMEGA(16|32)U4/, start: [], reset: { ...avrReset!, note: `${avrReset!.note} HWB (PE2) startet nur dann den USB-Bootloader, wenn die Fuse HWBE gesetzt ist und der Pin beim Reset Low ist.` },
     supply: [...avrSupply(M32U4('Kap. 2.2 „Pin Descriptions"')), { pin: /^UVCC$/, name: 'UVCC', must: true, why: 'Eingang des USB-Reglers.', src: M32U4('Kap. 2.2.11') }],
-    core: [{ pin: /^UCAP$/, name: 'UCAP', farad: { one: 1e-6, each: 1e-6 }, why: 'Ausgang des USB-Reglers, 1 µF (± 10 %).', src: M32U4('Kap. 2.2.12 und USB-Kapitel') }],
+    core: [{ pin: /^UCAP$/, name: 'UCAP', farad: { one: 1e-6, each: 1e-6 }, volt: 3.3, why: 'Ausgang des USB-Reglers, 1 µF (± 10 %).', src: M32U4('Kap. 2.2.12 und USB-Kapitel') }],
     prog: { name: 'ISP (MOSI, MISO, SCK, RESET) oder USB', pins: ISP, src: M32U4('Kap. „Serial Downloading"') },
     gaps: 'Grenzspannung der Pins',
     pkgs: [{ re: /QFP-?44|QFN-?44|TQFP/, pads: [44, 45], pins: list('2:UVCC 3:D- 4:D+ 5:UGND 6:UCAP 7:VBUS 9:PB1/SCK 10:PB2/MOSI 11:PB3/MISO 13:RESET 14:VCC 15:GND 16:XTAL2 17:XTAL1 23:GND 24:AVCC 33:PE2/HWB 34:VCC 35:GND 43:GND 44:AVCC'), src: M32U4('Kap. 1 „Pin Configurations"') }]
@@ -250,7 +255,7 @@ export const MCU_SPECS: McuSpec[] = [
       { pin: /^(VDDIO\d?|VDDIN)$/, name: 'VDDIO/VDDIN', must: true, farad: 100e-9, why: 'Je Pin 100 nF, dazu 10 µF.', src: D21('Kap. 45.2.1 „Power Supply Connections", Tab. 45-1', 'GUID-74EC8507-643E-46DF-BD95-B6F216114DC5') },
       { pin: /^VDDANA$/, name: 'VDDANA', must: true, why: 'Analogversorgung, 100 nF und 10 µF, Ferrit gegen Störungen von VDD.', src: D21('Kap. 45.2.1 „Power Supply Connections", Tab. 45-1', 'GUID-74EC8507-643E-46DF-BD95-B6F216114DC5') }
     ],
-    core: [{ pin: /^VDDCORE$/, name: 'VDDCORE', farad: { one: 1e-6, each: 1e-6 }, why: 'Ausgang des eingebauten Kernreglers, 1 µF. Mit weniger bricht die Kernspannung ein.', src: D21('Kap. 45.2.1, Tab. 45-1', 'GUID-74EC8507-643E-46DF-BD95-B6F216114DC5') }],
+    core: [{ pin: /^VDDCORE$/, name: 'VDDCORE', farad: { one: 1e-6, each: 1e-6 }, volt: 1.2, why: 'Ausgang des eingebauten Kernreglers, 1 µF. Mit weniger bricht die Kernspannung ein.', src: D21('Kap. 45.2.1, Tab. 45-1', 'GUID-74EC8507-643E-46DF-BD95-B6F216114DC5') }],
     prog: { name: 'SWD (PA31 SWDIO, PA30 SWCLK)', pins: [/^(PA31|SWDIO)$/, /^(PA30|SWCLK)$/], src: D21('Kap. 45.7', 'GUID-2CC34F12-9BEE-4C34-AC8C-F4EBA4C934C9') },
     gaps: 'Grenzspannung der Pins'
   }
@@ -373,12 +378,14 @@ export const ESP_RULES: Record<EspChip, EspRules> = {
   esp32c6: {
     name: 'ESP32-C6',
     strap: {
+      4: { need: 'any', why: 'GPIO4 (MTMS) wählt mit GPIO5 die Taktflanken, wenn der Chip selbst als SDIO-Karte arbeitet. Für den normalen Start ist der Pegel egal.' },
+      5: { need: 'any', why: 'GPIO5 (MTDI) wählt mit GPIO4 die Taktflanken, wenn der Chip selbst als SDIO-Karte arbeitet. Für den normalen Start ist der Pegel egal.' },
       8: { need: 'high', why: 'GPIO8 muss für den Download-Modus high sein.', pulldownBad: true },
       9: { need: 'high', why: 'GPIO9 low beim Start = Download-Modus (BOOT-Taster).', pulldownBad: true },
       15: { need: 'any', why: 'GPIO15 wählt die JTAG-Quelle.' }
     },
     flash: [24, 25, 26, 27, 28, 29, 30], inputOnly: [], adc2: [], usb: [12, 13], uart: [16, 17],
-    src: 'Espressif ESP32-C6 Datenblatt, Kap. „Strapping Pins"'
+    src: 'Espressif ESP32-C6 Datenblatt v1.6, Kap. 3 „Boot Configurations", Tab. 3-1, 3-3 und 3-4'
   },
   esp32c2: {
     name: 'ESP32-C2',

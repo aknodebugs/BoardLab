@@ -102,7 +102,7 @@ export function systemRules(x: ValueCtx): void {
       }
       const nm = pinNames(c, f, m!); if (typeof nm === 'string') { open.push({ what, why: nm, ref: f.ref }); continue }
       const name = (p: Pad) => nm.names.get(p.num) ?? '', one = (re: RegExp) => pads(f, name, re)[0], src = srcText(m!.prog.src), swd = m!.prog.pins.map(one); if (swd.some(p => !p)) { open.push({ what, why: 'Debug-Pins nicht gefunden', ref: f.ref }); continue }
-      const debug = swd.every(p => touch(f, p!.net)), chipOn = swd.every(p => touch(f, p!.net, true)), pins = swd.map(p => name(p!)).join(' und '), rp = /^rp2/.test(m!.id), boot = rp ? one(/^QSPI_?(SS|CS)(_?N)?$/) : /^stm32/.test(m!.id) ? one(/^BOOT0$/) : undefined, key = !!boot && touch(f, boot.net, !rp)
+      const debug = swd.every(p => touch(f, p!.net)), chipOn = swd.every(p => touch(f, p!.net, true)), pins = swd.map(p => name(p!)).join(' und '), rp = /^rp2/.test(m!.id), boot = rp ? one(/^QSPI_?(SS|CS)(_?N)?$/) : /^stm32/.test(m!.id) ? one(m!.start[0]?.pin ?? /^BOOT0$/) : undefined, key = !!boot && touch(f, boot.net, !rp)
       const usb = !rp || pads(f, name, /^USB_?D[PM+-]$/).length > 1 && pads(f, name, /^USB_?D[PM+-]$/).every(p => touch(f, p.net, true))
       // Ein anderer Baustein an beiden Debug-Leitungen kann der Programmierer sein; sicher ist das nicht
       if (!debug && !(key && usb) && chipOn) open.push({ what, why: `${pins} führen nur zu einem anderen Baustein`, ref: f.ref })

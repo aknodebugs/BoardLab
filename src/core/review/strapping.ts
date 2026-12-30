@@ -14,6 +14,8 @@ import type { NetVoltage } from './voltages'
 const inp = (name: string, value: string, trust: Trust, x: Partial<Input> = {}): Input => ({ name, value, trust, ...x })
 /** Sicher Low bis 10 %, sicher High ab 70 % der Versorgung. Dazwischen ist der Pegel nicht bei allen Typen zugesichert (BOOT0 hat eigene, engere Schwellen). */
 const LOW = 0.1, HIGH = 0.7
+/** Ab diesem Vielfachen der Nennspannung hängt ein Kernanschluss sicher an einer fremden Schiene (Richtwert). Darunter liegen einstellbare Kernregler, z. B. 1,3 V bei nominell 1,1 V */
+const CORE_TOP = 1.25
 /** Serienwiderstand, hinter dem ein weiterer Widerstand noch als Pull zählt */
 const SERIES = 1000
 
@@ -114,6 +116,12 @@ export function strapChecks(board: Board, o: { volts?: Map<number, NetVoltage>; 
 }
 
 type Add = ReturnType<typeof collector>
+const ESD_CHIP = /USBLC|SRV05|TPD\dE|TPD\dS|PRTR5V|IP4\d{3}|ESD|TVS|PESD|RCLAMP|SP05/i
+/** Gegenseite einer Leitung im Schutzbaustein: gleichnamiger Anschluss (I/O1 an zwei Pins) an einem anderen Netz */
+function lineOut(c: LimitCtx, f: Footprint, num: string): number | undefined {
+  const roles = c.roles(f), key = (n: string) => (roles.get(n) ?? '').toUpperCase().replace(/^IN|^OUT|[^A-Z0-9+-]/g, ''), own = f.pads.find(p => p.num === num)
+  return key(num) ? f.pads.find(p => p.net && p.net !== own?.net && key(p.num) === key(num) && !c.gnd(p.net) && c.v(p.net) === undefined)?.net : undefined
+}
 function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>, table: boolean, add: Add) {
   const find = (re: RegExp) => f.pads.filter(p => isPin(p) && pinIs(names_.get(p.num) ?? '', re))
   const label = (p: Pad) => `${names_.get(p.num)} (Pin ${p.num})`
@@ -149,6 +157,8 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
   }
 
   // ---------- Reset ----------
+  // Beim nRF52 ist der Reset ein gewöhnlicher GPIO und darf anders heißen
+  if (m.reset && !/^nrf/.test(m.id) && !find(m.reset.pin).length) add(f, { rule: 'mcu-reset', what: `Reset-Leitung ${m.reset.name}`, unit: 'V', source: srcText(m.reset.src), missing: 'Pin nicht gefunden' })
   if (m.reset) for (const p of uniq(find(m.reset.pin)).slice(0, 1)) {
     const S = { rule: 'mcu-reset', what: `Reset-Leitung ${m.reset.name}`, unit: 'V', source: srcText(m.reset.src), at: p.at }, x = levelAtReset(c, p.net, f, vdd), cap = p.net ? capsOf(c, p.net) : undefined
     // Ohne internen Pull (nRF, GPIO) sagt ein fester Low-Pegel nichts
@@ -181,7 +191,15 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
     for (const n of new Set(l.filter(p => !lone.includes(p)).map(p => p.net))) {
       const mine = l.filter(p => p.net === n), v = c.near(n)
       if (c.gnd(n)) { if (s.name !== 'VBAT') add(f, { ...S, at: mine[0].at, state: 'error', title: `${f.ref}: ${s.name} liegt an Masse`, detail: `${mine.map(label).join(', ')}. ${s.why}`, todo: 'Mit der Versorgung verbinden.' }); continue }
-      if (m.vddMax && !/^(VDDH|DVDD)$/.test(s.name)) {
+      if (s.core) {
+        // Kernspannung: nie an eine Schiene, auch nicht an die der Ein- und Ausgänge
+        const V = { rule: 'mcu-core-rail', what: `Spannung an ${s.name}`, unit: 'V', source: srcText(s.core.src), at: mine[0].at, limit: s.core.max }, rail = m.supply.filter(q => !q.core).find(q => find(q.pin).some(p => p.net === n))
+        const own = (m.core ?? []).some(q => find(q.pin).some(p => p.net === n)) || c.on(n).some(x => prefix(x.f) === 'L')
+        if (rail || v !== undefined && v > s.core.nom * CORE_TOP) add(f, { ...V, value: v, state: 'error', title: `${f.ref}: ${s.name} liegt an ${c.name(n)}${v !== undefined ? ` (${show(v, 'V')})` : ''}, vorgesehen sind höchstens ${show(s.core.max ?? s.core.nom, 'V')}`, detail: `${mine.map(label).join(', ')}${rail ? ` und ${rail.name} hängen am selben Netz` : ''}. ${s.why} Für diese Spannung ist der Kern nicht gebaut, er kann beim ersten Einschalten kaputtgehen.`, todo: `${s.name} von ${c.name(n)} trennen und an den Ausgang des eingebauten Reglers legen.` })
+        else if (v === undefined && !own) add(f, { ...V, missing: `${s.name} hängt nicht am eingebauten Regler, die Spannung von ${c.name(n)} ist nicht bekannt` })
+        else if (v !== undefined && s.core.max !== undefined && v > s.core.max + 1e-6) add(f, { ...V, value: v, state: 'warn', title: `${f.ref}: ${show(v, 'V')} an ${s.name}, vorgesehen sind höchstens ${show(s.core.max, 'V')}`, detail: `${s.why} ${c.name(n)} führt ${show(v, 'V')}.`, todo: 'Die Kernspannung auf den Bereich im Datenblatt einstellen.' })
+        else add(f, { ...V, value: v, state: 'ok', detail: v !== undefined ? `${c.name(n)} führt ${show(v, 'V')}.` : `${c.name(n)} kommt vom eingebauten Regler.` })
+      } else if (m.vddMax && s.name !== 'VDDH') {
         const V = { rule: 'mcu-supply-max', what: `Spannung an ${s.name}`, unit: 'V', source: srcText(m.vddMax.src), at: mine[0].at }
         if (v === undefined) add(f, { ...V, limit: m.vddMax.v, missing: 'Netzspannung nicht bekannt' })
         else add(f, { ...V, value: v, limit: m.vddMax.v, state: v > m.vddMax.v ? 'error' : 'ok', detail: `${c.name(n)} führt ${show(v, 'V')} (${c.volts.get(n)?.how ?? 'über Messwiderstand'}). Darüber geht der ${m.name} kaputt.` })
@@ -208,13 +226,14 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
   // ---------- Ausgänge der eingebauten Regler ----------
   for (const s of m.core ?? []) {
     const l = uniq(find(s.pin)); if (!l.length) continue
-    const S = { rule: 'mcu-core-cap', what: `Kondensator an ${s.name}`, unit: 'F', source: srcText(s.src) }
-    if (s.bypass && find(s.bypass).some(p => p.net && (c.near(p.net) ?? 0) > 0)) { add(f, { ...S, missing: 'eingebauter Regler ist abgeschaltet (BYPASS_REG an Plus)' }); continue }
+    const S = { rule: 'mcu-core-cap', what: `Kondensator an ${s.name}`, unit: 'F', source: srcText(s.src) }, tooHigh = (n: number) => { const v = n ? c.near(n) : undefined; return s.volt !== undefined && v !== undefined && v > s.volt * CORE_TOP ? v : undefined }
+    if (!l.some(p => tooHigh(p.net)) && s.bypass && find(s.bypass).some(p => p.net && (c.near(p.net) ?? 0) > 0)) { add(f, { ...S, missing: 'eingebauter Regler ist abgeschaltet (BYPASS_REG an Plus)' }); continue }
     const nets = [...new Set(l.map(p => p.net))]
     for (const n of nets) {
       const p = l.find(x => x.net === n)!, nam = l.filter(x => x.net === n).map(label).join(', '), cap = n ? capsOf(c, n) : undefined
-      const reg = n ? c.on(n).some(x => x.f === f && pinIs(names_.get(x.pad.num) ?? '', m.supply[0].pin)) : false
-      if (reg) { add(f, { ...S, at: p.at, state: 'error', title: `${f.ref}: ${nam} liegt an der Versorgung`, detail: `${s.why} Der Pin ist ein Ausgang mit eigener, niedrigerer Spannung. Mit ${c.name(n)} verbunden, wird der Kern überlastet.`, todo: 'Verbindung trennen, nur den Kondensator anschließen.' }); continue }
+      // Am selben Netz wie ein Versorgungspin oder an einer Schiene, die deutlich über der Nennspannung des Ausgangs liegt. Ausgänge mit 3,3 V (UCAP, DECUSB) dürfen an 3,3 V liegen
+      const high = tooHigh(n), reg = n ? high !== undefined || c.on(n).some(x => x.f === f && m.supply.some((q, i) => !q.core && (!i || (s.volt ?? 3.3) < 2) && pinIs(names_.get(x.pad.num) ?? '', q.pin))) : false
+      if (reg) { add(f, { ...S, at: p.at, state: 'error', title: `${f.ref}: ${nam} liegt an der Versorgung`, detail: `${s.why} Der Pin ist ein Ausgang mit eigener, niedrigerer Spannung${s.volt ? ` (etwa ${show(s.volt, 'V')})` : ''}. Mit ${c.name(n)}${high !== undefined ? ` (${show(high, 'V')})` : ''} verbunden, wird der Kern überlastet.`, todo: 'Verbindung trennen, nur den Kondensator anschließen.' }); continue }
       if (!cap?.list.length) {
         // DEC-Pins mancher Gehäuse sind unbenutzt oder mit einem anderen DEC-Pin verbunden – ohne Referenzwert nur eine Warnung
         add(f, { ...S, at: p.at, state: s.farad ? 'error' : 'warn', title: `${f.ref}: ${nam} ohne Kondensator`, detail: s.why, todo: `${s.farad ? show(nets.length === 1 && l.length === 1 ? s.farad.one : s.farad.each, 'F') : 'Kondensator laut Referenzschaltung'} dicht an den Pin nach Masse setzen.` }); continue
@@ -229,8 +248,22 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
   // ---------- USB-Serienwiderstände ----------
   if (m.usb) for (const p of uniq(find(m.usb.pin))) {
     if (!p.net || c.on(p.net).length < 2) continue
-    const con = c.on(p.net).filter(x => /^(J|P|CN|CON|USB|X)$/.test(prefix(x.f))).map(x => x.f.ref)
-    add(f, { rule: 'mcu-usb', what: 'Serienwiderstand der USB-Leitung', unit: 'Ω', at: p.at, source: srcText(m.usb.src), refs: [f.ref, ...con], state: con.length ? 'warn' : 'ok', title: con.length ? `${f.ref}: USB-Datenleitungen ohne Serienwiderstand an ${names(con)}` : undefined, detail: `Die USB-Pins brauchen je ${m.usb.ohm} Ω in Reihe, dicht am Chip, damit die Leitung zur Impedanz von USB passt.`, todo: `${m.usb.ohm} Ω in jede Datenleitung setzen.` })
+    // Den Weg zum Stecker verfolgen, auch durch einen Schutzbaustein mit getrennten Ein- und Ausgängen. Widerstände nach Plus oder Masse liegen nicht in Reihe
+    const nets = [p.net], con: string[] = [], ser: { f: Footprint; ohm?: number }[] = []
+    for (const n of nets) for (const x of c.on(n)) {
+      if (x.f === f) continue
+      const pre = prefix(x.f), far = c.far(x.f, n).filter(k => !c.gnd(k) && c.v(k) === undefined)
+      if (/^(J|P|CN|CON|USB|X)$/.test(pre)) con.push(x.f.ref)
+      else if (/^(R|RN)$/.test(pre)) { if (c.nets(x.f).length > 2) ser.push({ f: x.f }); else if (far.length) ser.push({ f: x.f, ohm: ohmOf(x.f) }) }
+      else if (/^(D|U|IC|TVS)$/.test(pre) && ESD_CHIP.test(`${x.f.value} ${x.f.lib}`)) { const k = lineOut(c, x.f, x.pad.num); if (k && !nets.includes(k)) nets.push(k) }
+    }
+    const U = { rule: 'mcu-usb', what: 'Serienwiderstand der USB-Leitung', unit: 'Ω', at: p.at, source: srcText(m.usb.src), refs: [f.ref, ...new Set([...ser.map(x => x.f.ref), ...con])], limit: m.usb.ohm, detail: `Die USB-Pins brauchen je ${m.usb.ohm} Ω in Reihe, dicht am Chip, damit die Leitung zur Impedanz von USB passt.`, todo: `${m.usb.ohm} Ω in jede Datenleitung setzen.` }, r = ser[0]?.ohm
+    if (con.length) add(f, { ...U, state: 'warn', title: `${f.ref}: USB-Datenleitungen ohne Serienwiderstand an ${names(con)}` })
+    else if (!ser.length) add(f, { ...U, missing: `an ${label(p)} hängt kein Serienwiderstand, und der Weg zum Stecker ist nicht zu erkennen` })
+    else if (ser.length > 1 || r === undefined) add(f, { ...U, missing: `Wert oder Beschaltung von ${names(ser.map(x => x.f.ref))} nicht eindeutig` })
+    // Übliche Abweichung: 22 bis 33 Ω sitzen auf vielen Platinen (Richtwert)
+    else if (r < 0.7 * m.usb.ohm || r > 1.5 * m.usb.ohm) add(f, { ...U, value: r, state: 'warn', title: `${ser[0].f.ref}: ${show(r, 'Ω')} in der USB-Leitung, verlangt sind ${m.usb.ohm} Ω` })
+    else add(f, { ...U, value: r, state: 'ok' })
   }
 
   // ---------- Quarz ----------
