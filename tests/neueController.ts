@@ -1,7 +1,8 @@
 // RP2040, STM32G431 und ESP32-C6 in Erkennung, Plan, Simulation und Firmware-Prüfung:  npx tsx tests/neueController.ts
 import { gpioOfPin, stmPin } from '../src/core/circuit/gpio'
 import { controllerSpec } from '../src/core/design/controllers'
-import { planDesign } from '../src/core/design/plan'
+import { fpArea, planDesign } from '../src/core/design/plan'
+import { fixedAssumptions } from '../src/core/design/questions'
 import { checkRequirements, parseRequirements } from '../src/core/design/requirements'
 import { constants } from '../src/core/firmware/api'
 import { gpioLabel, gpioName, TARGETS, targetOf } from '../src/core/firmware/target'
@@ -30,6 +31,13 @@ for (const m of ['RP2040', 'STM32G431', 'ESP32-C6']) for (const x of ['SD-Karte 
   ok(/STM32G431 hat USB, es ist hier aber nicht beschaltet/.test(t) && !/STM32G431 hat kein USB/.test(t), 'STM32G431: Der Plan behauptet nicht, der Chip habe kein USB')
   ok(controllerSpec('stm32g431')!.fixed.filter(p => p.role === 'strap').map(p => p.pin).join() === 'PB8', 'STM32G431: Nur PB8 legt die Startart fest')
   ok(/ESP32-C6 hat nur zwei RMT-Sendekanäle/.test(JSON.stringify(plan('ESP32-C6 mit 3 LED-Streifen WS2812B je 20 LEDs, 5 V'))), 'ESP32-C6: Hinweis ab dem dritten LED-Streifen')
+}
+
+{
+  ok(fpArea('Resistor_SMD:R_0402_1005Metric') < 4 && fpArea('Capacitor_SMD:C_0402_1005Metric') < 4, 'Startgröße: Ein 0402-Teil zählt mit rund 2 mm², nicht mit 16')
+  const says = (t: string) => { const p = parseRequirements(t); return fixedAssumptions(p.req, [...p.known], planDesign(p.req)).map(a => a.text).filter(x => /Antennenbuchse/.test(x)) }
+  for (const t of ['ESP32-C6-MINI-1U mit LED, USB-C', 'ESP32-S3-WROOM-1U mit LED, USB-C', 'ESP32-C3 mit externer Antenne, USB-C']) ok(says(t).length === 1, `${t}: Die Annahmen nennen die Antenne auf dem Modul`)
+  ok(!says('ESP32-C6-MINI-1 mit LED, USB-C').length && !says('ESP32-WROOM-32E mit LED, 12 V').length, 'ohne diesen Wunsch steht nichts dazu da')
 }
 
 console.log('Firmware')
@@ -69,6 +77,7 @@ console.log('Platine')
   const fw = s.checkFirmware({ sketch: 'void setup(){pinMode(6,OUTPUT);digitalWrite(6,HIGH);}\nvoid loop(){delay(10);}', run_ms: 20 } as never), all = JSON.stringify([s.runChecks({}), s.designReview({} as never)])
   ok(!/schaltet nicht ein|1,1 V am Gate|an 1,1 V/.test(all), 'RP2040 mit Relais: kein Alarm wegen 1,1 V am Gate')
   ok((fw as { compiles?: boolean }).compiles === true, 'Sketch läuft gegen die Platine')
+  { const ep = u.pads.find(p => p.num === '57')!, n = b.vias.filter(v => v.net === ep.net && Math.abs(v.at.x - ep.at.x) < ep.size.x / 2 && Math.abs(v.at.y - ep.at.y) < ep.size.y / 2).length; ok(n >= 4, `RP2040: ${n} Masse-Vias im Kühlpad, dem einzigen Masseanschluss des Chips`) }
   const at = (r: RegExp) => b.footprints.find(f => r.test(f.value))!.at, d = (p: { x: number; y: number }, q: { x: number; y: number }) => Math.hypot(p.x - q.x, p.y - q.y)
   const net = (n: string) => b.nets.indexOf(n), r = b.footprints.find(f => /^R\d/.test(f.ref) && f.pads.some(p => p.net === net('RP_BOOT')))!
   ok(d(at(/^12MHz/), u.at) < 10.5, `Quarz ${d(at(/^12MHz/), u.at).toFixed(1)} mm neben der Chipmitte`)

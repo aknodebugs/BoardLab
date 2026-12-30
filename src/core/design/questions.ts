@@ -774,6 +774,8 @@ export function fixedAssumptions(req: Requirements, known: string[], plan: Desig
   const said = low(req.summary)
   if (c?.id === 'stm32g431' && !/g431cb/.test(said)) out.push({ field: 'mcu', text: `Mikrocontroller: STM32G431CBT6, 48 Pins, 128 KB Flash${/g431[a-z]\w/.test(said) ? ' (im Wunsch steht eine andere Ausführung)' : ''}` })
   if (c?.id === 'esp32c6' && !/mini-?1/.test(said)) out.push({ field: 'mcu', text: `Mikrocontroller: Modul ESP32-C6-MINI-1 mit 4 MB Flash${/wroom/.test(said) ? ', nicht das größere WROOM-1' : ''}` })
+  // Die Ausführungen mit Buchse (…-1U, …-02U, …-32UE) sind nicht im Baukasten: sagen, statt still die Antenne auf dem Modul zu nehmen
+  if (c?.radio && /^esp/.test(c.id) && /(?:mini|wroom)-?\s?(?:1|02|32)ue?(?![a-z0-9])|\bu\.?fl\b|\bipe?x\b|antennenbuchse|antennenstecker|extern\w* antenne|antenne extern/.test(said)) out.push({ field: 'mcu.antenne', text: `Antenne: auf dem Modul ${c.name}, nicht die Ausführung mit Antennenbuchse aus dem Wunsch. Eine äußere Antenne lässt sich an diesem Modul nicht anschließen` })
   if (c?.id === 'rp2040') out.push({ field: 'mcu', text: `Mikrocontroller: RP2040 als einzelner Chip mit 16 MB Flash${/zero|xiao|feather|tiny|board|modul/.test(said) ? ', nicht als fertige Platine' : ''}` })
   if (!k.has('qty')) out.push({ field: 'qty', text: `Stückzahl: ${req.qty}` })
   out.push({ field: 'board', text: `Platine: ${req.board.w && req.board.h ? `${plan.board.w} × ${plan.board.h} mm wie gewünscht` : `etwa ${plan.board.w} × ${plan.board.h} mm (Schätzung, kein Gehäusemaß genannt)`}, ${plan.board.layers} Lagen` })

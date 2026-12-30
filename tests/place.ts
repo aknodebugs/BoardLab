@@ -252,6 +252,10 @@ const results: string[] = []
     const c6 = antennaArea(moveFootprint({ footprints: [{ ...loadFp('RF_Module:ESP32-C6-MINI-1')!, props: { FootprintId: 'RF_Module:ESP32-C6-MINI-1' } }] } as unknown as Board, 0, { x, y }).footprints[0])!, h = Math.max(...c6.map(p => p.y)) - Math.min(...c6.map(p => p.y))
     ok(Math.abs(h - 5.4) < 0.01, `ESP32-C6-MINI-1 bei ${x}/${y}: Antennenfeld reicht bis zur Trennlinie (${h.toFixed(1)} von 5,4 mm)`)
   }
+  // Bausteine mit festen Plätzen: Sperrkonturen (F.CrtYd) dürfen sich nicht überlappen. Funkmodule haben eine Kontur mit Antennenflügeln und passen nicht in ein Rechteck
+  const crt = (p: CircuitBlock['parts'][number]) => { const f = /^RF_Module/.test(p.footprint) ? null : loadFp(p.footprint), pts = (f?.graphics ?? []).filter(x => /CrtYd/.test(x.layer)).flatMap(x => x.shape.t === 'line' ? [x.shape.a, x.shape.b] : x.shape.t === 'poly' ? x.shape.pts : []).map(q => rotate(q, p.board[2])); return pts.length ? [Math.min(...pts.map(q => q.x)) + p.board[0], Math.min(...pts.map(q => q.y)) + p.board[1], Math.max(...pts.map(q => q.x)) + p.board[0], Math.max(...pts.map(q => q.y)) + p.board[1]] : null }
+  const lap = BLOCKS.flatMap(k => { const l = k.parts.map(p => ({ k: p.key, b: crt(p) })); return l.flatMap((x, i) => l.slice(0, i).filter(z => x.b && z.b && Math.min(x.b[2], z.b[2]) - Math.max(x.b[0], z.b[0]) > 0.005 && Math.min(x.b[3], z.b[3]) - Math.max(x.b[1], z.b[1]) > 0.005).map(z => `${k.id}: ${z.k}/${x.k}`)) })
+  ok(!lap.length, `Bausteine: keine überlappenden Plätze${lap.length ? ' – ' + lap.join(', ') : ''}`)
   const w1 = loadFp('RF_Module:ESP32-S3-WROOM-1')!, aa = antennaArea({ ...w1, props: { FootprintId: 'RF_Module:ESP32-S3-WROOM-1' } })!
   ok(JSON.stringify(boxOfPts(aa)) === JSON.stringify([-9, -12.75, 9, -6.75]), `Antennenfeld ESP32-S3-WROOM-1 lokal = Fab-Feld bis zur Trennlinie (${boxOfPts(aa).join(', ')})`)
   // 7. fit:false: Überschreiten wird bestraft, Prüfung gegen die echte Kontur
