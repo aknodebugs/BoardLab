@@ -146,17 +146,17 @@ export const stitchCount = (b: Board, net = 0) => b.vias.reduce((n, v) => n + (v
 /**
  * Setzt Vias im Raster überall dort, wo Kupferflächen des Netzes auf mindestens zwei Lagen übereinanderliegen und
  * das Via auf jeder Lage den Regelabstand zu fremdem Kupfer, zu anderen Bohrungen und zur Platinenkante einhält.
- * Früher gesetzte Stitching-Vias dieses Netzes werden ersetzt; danach werden die Flächen neu gefüllt.
+ * Früher gesetzte Stitching-Vias dieses Netzes werden ersetzt; danach werden die Flächen neu gefüllt. Passt kein einziges neues Via, bleiben die alten.
  */
 export function stitchVias(board: Board, o: StitchOptions): { board: Board; added: number; reason?: string } {
   // Vias in einer Leistungsfläche desselben Netzes gehören zu ihr (Rückstrom des Schalters) und bleiben
   const firm = (board.pours ?? []).filter(p => p.firm && p.net === o.net), held = firm.length ? board.vias.filter(v => v.stitch && v.net === o.net && firm.some(p => pointInPoly(v.at.x, v.at.y, p.outline))) : [], r0 = removeStitching(board, o.net), b = held.length ? { ...r0, vias: [...r0.vias, ...held] } : r0
-  if (!o.net || !(o.pitch > 0) || !(o.d > o.drill) || !b.outline[0]) return { board: b, added: 0, reason: 'Netz, Raster und Via-Maße angeben.' }
+  if (!o.net || !(o.pitch > 0) || !(o.d > o.drill) || !b.outline[0]) return { board, added: 0, reason: 'Netz, Raster und Via-Maße angeben.' }
   const rules = rulesOf(b), nr = netRules(b, rules), fab = limitsOf(rules, b), R = o.d / 2
   const clrOf = (net: number) => nr[net]?.clearance ?? rules.clearance, reach = (n: number) => Math.max(clrOf(n), nr[n]?.inner ?? 0)
   const own = new Map<string, Zone[]>()
   for (const z of b.zones) if (z.filled && z.layer.endsWith('.Cu') && z.net === o.net && !z.tear) { const l = own.get(z.layer) ?? []; l.push(z); own.set(z.layer, l) }
-  if (own.size < 2) return { board: b, added: 0, reason: 'Das Netz braucht Kupferflächen auf mindestens zwei Lagen – erst die Flächen anlegen und füllen.' }
+  if (own.size < 2) return { board, added: 0, reason: 'Das Netz braucht Kupferflächen auf mindestens zwei Lagen – erst die Flächen anlegen und füllen.' }
   const inZone = (z: Zone, p: Vec2, margin: number) => z.polys.some((poly, i) => pointInPoly(p.x, p.y, poly) && distToLoop(p, poly) >= margin && !(z.holes?.[i] ?? []).some(h => pointInPoly(p.x, p.y, h) || distToLoop(p, h) < margin))
   const keep = (b.pourCutouts ?? []).filter(k => isBanned(k, 'via') && k.poly.length >= 3)
   const pads = b.footprints.flatMap(f => f.pads.map(p => ({ p, own: p.net === o.net && p.type !== 'np_thru', poly: padOutline(p) })).map(x => {
@@ -199,7 +199,7 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
     if (bad.has(i) || [...b.vias, ...placed].some(v => { const d = len(s.at, v.at); return d < (o.drill + v.drill) / 2 + holeVia || (v.net === o.net && d < R + v.d / 2 + 0.1) })) return
     placed.push(s)
   })
-  if (!placed.length) return { board: b, added: 0, reason: 'Kein freier Platz im Raster – kleineres Raster oder kleinere Vias versuchen.' }
+  if (!placed.length) return { board, added: 0, reason: 'Kein freier Platz im Raster – kleineres Raster oder kleinere Vias versuchen.' }
   const done = refilled({ ...b, vias: [...b.vias, ...placed], edited: true })
   if (o.through && newlyOpen(board, done).length) return { board, added: 0, reason: 'So viele Vias würden eine andere Fläche zertrennen – größeres Raster versuchen.' }
   return { board: done, added: placed.length }

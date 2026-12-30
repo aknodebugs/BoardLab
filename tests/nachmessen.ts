@@ -67,6 +67,7 @@ console.log('Vias im Raster')
   const L4 = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'], pour = (layer: string, net: number) => ({ layer, net, outline: rect(0.5, 0.5, 59.5, 39.5), clearance: 0.2, edgeClearance: 0.3, minWidth: 0.2, connect: 'solid', thermalGap: 0.25, spokeWidth: 0.4, removeIslands: false, priority: 0 })
   const b = refillZones(mk({ pours: ['F.Cu', 'B.Cu', 'In1.Cu'].map(l => pour(l, 1)).concat(pour('In2.Cu', 4)) as unknown as Board['pours'] }, L4)).board, o = { net: 1, pitch: 6, d: 0.6, drill: 0.3, stagger: true }
   const r = stitchVias(b, { ...o, through: true }); ok(stitchVias(b, o).added === 0 && r.added > 20 && !runDrc(r.board).violations.some(v => v.kind === 'clearance' || v.kind === 'short'), `durch die Versorgungsfläche: ${r.added} Vias, kein Abstandsfehler`)
+  { const l = stitchVias(r.board, { ...o, pitch: 80, through: true }); ok(l.added === 0 && !!l.reason && l.board === r.board, `Raster größer als die Platine: Die ${r.added} alten Vias bleiben stehen`) }
   const firm = refillZones({ ...b, pours: [...b.pours!, { ...pour('F.Cu', 4), outline: rect(10, 10, 50, 13), firm: true, priority: 5 }] as unknown as Board['pours'] }).board, fr = stitchVias(firm, { ...o, pitch: 2, through: true }).board.vias
   ok(fr.length > 50 && !fr.some(x => x.at.x > 10 && x.at.x < 50 && x.at.y > 10 && x.at.y < 13), 'Leistungsflächen und Außenlagen bleiben ganz')
   const s = open(b), t = finishCopper(s, { stitch: { net: 'GND' } }) as { changed: boolean; stitch: { added: number } }, n = s.board!.vias.length
