@@ -117,6 +117,11 @@ console.log('Strom & Wärme und Rückweg als Werkzeug')
   ok(p.steady_state && Math.abs(n.worst_drop_mv - soll) < 0.12 * soll, `Spannungsabfall ${n.worst_drop_mv} mV, von Hand ${soll.toFixed(0)} mV`)
   ok(n.copper_max_c > 25 && p.board_max_c > 25 && Math.abs(n.tightest.a_per_mm2 - 57) < 12, `Stromdichte ${n.tightest.a_per_mm2} A/mm² (von Hand 57), Kupfer ${n.copper_max_c} °C`)
   ok(/Rückleitung/.test(p.return_missing) && !p.nets[0].problem, 'fehlende Rückleitung wird genannt')
+  // Diode im Weg: Ihr Verlust folgt dem angegebenen Strom, nicht der Vorgabe in den Regeln
+  const di = mk({ nets: ['', '+5V', 'VOUT', 'GND'], tracks: [line(1, 20, 1, 'F.Cu', 5, 28), line(2, 20, 1, 'F.Cu', 32, 55)], footprints: [fp('J1', [pad('1', 5, 20, 1)]), { ...fp('D1', [pad('1', 32, 20, 2), pad('2', 28, 20, 1)]), value: 'SS34', lib: 'Diode_SMD:D_SMA' }, fp('J2', [pad('1', 55, 20, 2)])] })
+  const hot = (amps: number, rule?: number) => (powerThermal(open({ ...di, ...(rule ? { rules: { ...rulesOf(di), netCurrent: { '+5V': rule, VOUT: rule } } } : {}) }), { nets: [{ net: '+5V', from: ['J1.1'], to: [{ pads: ['D1.2'], amps }] }, { net: 'VOUT', from: ['D1.1'], to: [{ pads: ['J2.1'], amps }] }] }) as any).parts?.find((x: any) => x.ref === 'D1')?.power_w ?? 0
+  const w = [hot(2), hot(2, 0.2), hot(0.2, 2)]; ok(w[0] > 0.6 && w[0] < 1.2 && Math.abs(w[1] - w[0]) < 1e-6 && w[2] < 0.15, `Verlust der Diode folgt dem angegebenen Strom: ${w.join(' / ')} W`)
+  ok(throws(() => powerThermal(open(b), { nets: [{ net: '+5V', from: ['J1.1'], to: [{ pads: ['J1.1'], amps: 1 }] }] }), /zugleich/), 'Quelle und Last am selben Pad: Fehler statt 0 W')
   const cutOff = powerThermal(open({ ...b, tracks: [line(4, 20, 1, 'F.Cu', 5, 20)] }), { nets: [{ net: '+5V', from: ['J1.1'], to: [{ pads: ['U1.1'], amps: 1 }] }] }) as any; ok(/nicht verbunden/.test(cutOff.nets[0].problem) && cutOff.nets[0].copper_max_c === undefined, 'nicht verbunden: keine Temperatur')
   ok(/nicht verlegt/.test((returnPaths(open(paired(0.35)), { nets: ['CANH'] }) as any).not_checked[0]), 'Rückweg eines unverlegten Netzes gilt nicht als geprüft')
   const x = run(60); ok(x.steady_state === false && /unbrauchbar/.test(x.warning) && x.board_max_c === undefined, 'viel zu viel Strom: keine Temperatur, sondern eine Warnung')

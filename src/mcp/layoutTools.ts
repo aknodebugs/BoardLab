@@ -139,8 +139,11 @@ export function powerThermal(s: Session, a: PowerArgs) {
     const net = s.net(n.net), key = b.nets[net], take = (name: string) => { const p = padOf(b, name); if (p.pad.net !== net) throw new Error(`Pad ${name} liegt nicht an ${n.net}, sondern an ${p.pad.net ? s.netName(p.pad.net) : 'keinem Netz'}.`); return { ref: p.ref, pad: p.pad.num } }
     if (terms[key]) throw new Error(`Netz ${n.net} steht zweimal in nets.`)
     terms[key] = [...n.from.map(p => ({ ...take(p), role: 'source' as const, current: 0 })), ...n.to.flatMap(t => t.pads.map(p => ({ ...take(p), role: 'load' as const, current: t.amps / t.pads.length })))]
+    const both = n.to.flatMap(t => t.pads).find(p => n.from.includes(p)); if (both) throw new Error(`Pad ${both} steht in ${n.net} zugleich in from und to. So flösse kein Strom durch das Kupfer.`)
   }
-  const { auto, eff, pp } = boardPowers(b, a.powers ?? {}, ambient), nets = Object.keys(terms), left = [...netCurrents(b)].filter(([n]) => !terms[b.nets[n]]).map(([n, c]) => `${s.netName(n)} (${de(c.current)} A)`)
+  // Die Ströme aus nets gelten auch für die Verluste der Bauteile an diesen Netzen, nicht nur für das Kupfer
+  const own = rulesOf(b), amps = Object.fromEntries((a.nets ?? []).map(n => [b.nets[s.net(n.net)], n.to.reduce((x, t) => x + t.amps, 0)])), fed = { ...b, rules: { ...own, netCurrent: { ...own.netCurrent, ...amps } } }
+  const { auto, eff, pp } = boardPowers(fed, a.powers ?? {}, ambient), nets = Object.keys(terms), left = [...netCurrents(b)].filter(([n]) => !terms[b.nets[n]]).map(([n, c]) => `${s.netName(n)} (${de(c.current)} A)`)
   if (!nets.length && !pp.length) throw new Error('Weder Ströme noch Verlustleistungen bekannt: nets mit from und to angeben oder powers (W je Bauteil).')
   if (!b.outline[0]?.length) throw new Error('Die Platine hat noch keinen Umriss (set_outline).')
   const c = simulateCoupled(b, terms, nets, pp, { maxCells: CELLS, copperTemp: 40 }, calibSettings({ ...defaultThermalSettings, ambient, maxCells: CELLS }, [])), t = c.thermal, valid = c.converged || !c.results.length
