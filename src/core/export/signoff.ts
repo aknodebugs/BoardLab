@@ -9,14 +9,16 @@ import { bomLines, cplCorrection, cplParts } from './jlc'
 import type { PartInfo } from './order'
 
 export interface Signoff { /** Name, wie ihn der Nutzer eingetragen hat */ by?: string; items: { text: string; at: number; /** Prüfsumme des Stands */ sum: string; /** wer beim Setzen eingetragen war */ by?: string }[] }
+/** Name für die Anzeige: Steuerzeichen und Zeichen für die Schreibrichtung fallen weg, sonst stünde im Bündel ein anderer Name als auf dem Schirm */
+const cleanName = (t: string): string => t.replace(/[\p{C}\s]+/gu, ' ').trim().slice(0, 80)
 const isObj = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v)
 /** null: unlesbar */
 export function cleanSignoff(v: unknown): Signoff | null {
   if (!isObj(v) || !Array.isArray(v.items)) return null
-  return { ...(typeof v.by === 'string' && v.by.trim() ? { by: v.by.trim().slice(0, 80) } : {}), items: v.items.filter((x): x is Signoff['items'][number] => isObj(x) && typeof x.text === 'string' && typeof x.sum === 'string' && Number.isFinite(x.at)).slice(0, 100).map(x => ({ text: x.text.slice(0, 2000), at: x.at, sum: x.sum.slice(0, 80), ...(typeof x.by === 'string' && x.by.trim() ? { by: x.by.trim().slice(0, 80) } : {}) })) }
+  return { ...(typeof v.by === 'string' && cleanName(v.by) ? { by: cleanName(v.by) } : {}), items: v.items.filter((x): x is Signoff['items'][number] => isObj(x) && typeof x.text === 'string' && typeof x.sum === 'string' && Number.isFinite(x.at)).slice(0, 100).map(x => ({ text: x.text.slice(0, 2000), at: x.at, sum: x.sum.slice(0, 80), ...(typeof x.by === 'string' && cleanName(x.by) ? { by: cleanName(x.by) } : {}) })) }
 }
-/** Stand der Fertigungsdaten, dazu Polung (Bestückungsplan), Schaltplan (Schaltplan.pdf) und die Regeln und Spannungen, nach denen geprüft wurde. Von der Drehung zählt, was in der Bestückungsliste steht, nicht die gelernte Tabelle dahinter; mask = von Hand geänderte Lötstopp-Aufweitung */
-export const signSum = (b: Board, mask?: number): string => sumOf([digest({ ...b, cplRot: undefined, cplZero: undefined }, 'fab'), cplParts(b).map(f => [f.ref, f.at.x, f.at.y, cplCorrection(b, f).deg]), mask ?? null, b.footprints.map(f => { const p = polarityOf(f); return p && p !== 'unknown' ? [f.ref, p.mark, p.pad.num] : p ?? null }), b.schematic ?? null, rulesOf(b), b.netVolts ?? null, b.pairTargets ?? null])
+/** Stand der Fertigungsdaten, dazu Polung (Bestückungsplan), Schaltplan (Schaltplan.pdf) und die Regeln und Spannungen, nach denen geprüft wurde. Von der Drehung zählt, was in der Bestückungsliste steht, nicht die gelernte Tabelle dahinter; mask = von Hand geänderte Lötstopp-Aufweitung. Sperrbereiche zählen mit, sobald es welche gibt: Sie bestimmen, wo Kupfer und Teile liegen dürfen */
+export const signSum = (b: Board, mask?: number): string => sumOf([digest({ ...b, cplRot: undefined, cplZero: undefined }, 'fab'), cplParts(b).map(f => [f.ref, f.at.x, f.at.y, cplCorrection(b, f).deg]), mask ?? null, b.footprints.map(f => { const p = polarityOf(f); return p && p !== 'unknown' ? [f.ref, p.mark, p.pad.num] : p ?? null }), b.schematic ?? null, rulesOf(b), b.netVolts ?? null, b.pairTargets ?? null, ...(b.pourCutouts?.length ? [digest(b, 'routing')['Sperrbereiche']] : [])])
 /** Prüfsumme je Bestätigung: dazu das, was in den Fertigungsdaten nicht steht, aber im Text gemeint ist */
 const sumFor = (b: Board, text: string, base: string): string => sumOf([base, /Gehäuse/.test(text) ? b.case ?? null : null, /freigegebene Warnung/.test(text) ? b.waivers ?? null : null, /hingenommen/.test(text) ? b.settled ?? null : null])
 export interface SignState { text: string; /** bestätigt für genau diesen Stand */ at?: number; by?: string; /** war bestätigt, die Platine ist seitdem geändert */ stale?: true }
@@ -35,7 +37,7 @@ export function sign(b: Board, text: string, on: boolean, now = Date.now(), base
 
 /** Name eintragen: Er gilt für Haken ohne Namen und alle künftigen. Was jemand anders bestätigt hat, bleibt dessen Haken */
 export function signedBy(b: Board, name: string): Board {
-  const by = name.trim().slice(0, 80), was = b.signoff?.by; if (by === (was ?? '')) return b
+  const by = cleanName(name), was = b.signoff?.by; if (by === (was ?? '')) return b
   return { ...b, signoff: { items: (b.signoff?.items ?? []).map(i => { const x = i.by ?? was ?? by; return x ? { ...i, by: x } : i }), ...(by ? { by } : {}) } }
 }
 

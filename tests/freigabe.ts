@@ -5,7 +5,7 @@ import { demoKicadPcb } from '../src/core/demo'
 import type { Board } from '../src/core/model'
 import { bomLines, cplCorrection, cplKey, cplParts } from '../src/core/export/jlc'
 import { bomPage } from '../src/core/export/bomPage'
-import { cleanSignoff, sign, signoffText, signStates, signSum, stockView } from '../src/core/export/signoff'
+import { cleanSignoff, sign, signedBy, signoffText, signStates, signSum, stockView } from '../src/core/export/signoff'
 import { openPackage, releaseBundle } from '../src/core/export/bundle'
 import { fabPackage } from '../src/core/export/fabPackage'
 import { loadProject, saveProject } from '../src/core/edit/project'
@@ -28,6 +28,11 @@ async function main() {
   const f0 = cplParts(b).find(f => cplCorrection(b, f).deg === 0)!, coded = { ...b, footprints: b.footprints.map(f => f === f0 ? { ...f, props: { ...f.props, LCSC: 'C1' } } : f) }, cs = sign(coded, confirm[0], true, T), key = cplKey(coded.footprints[b.footprints.indexOf(f0)])
   ok(!!signStates({ ...cs, cplZero: { [key]: 0 } }, confirm)[0].at && !signStates({ ...cs, cplZero: { [key]: 90 } }, confirm)[0].at, 'gelernte Nulllage zählt nur, wenn sich die Drehung in der Datei ändert')
   ok(!!signStates(s, confirm, signSum(s))[0].at && !signStates(s, confirm, signSum(s, 0.1))[0].at, 'geänderte Lötstopp-Aufweitung öffnet die Haken')
+  const zone = (x: number) => ({ layer: '*', poly: [{ x, y: 1 }, { x: x + 5, y: 1 }, { x: x + 5, y: 6 }], bans: ['track', 'via'] }), kept = { ...b, pourCutouts: [zone(1), zone(20)] } as unknown as Board, ks = sign(kept, confirm[0], true, T)
+  ok(!!signStates(ks, confirm)[0].at && !signStates({ ...ks, pourCutouts: [zone(2), zone(20)] } as unknown as Board, confirm)[0].at && !signStates({ ...ks, pourCutouts: [] }, confirm)[0].at && !signStates({ ...s, pourCutouts: [zone(1)] } as unknown as Board, confirm)[0].at, 'Sperrbereich verschoben, entfernt oder neu: Der Haken ist wieder offen')
+  ok(!!signStates({ ...ks, pourCutouts: [zone(20), zone(1)] } as unknown as Board, confirm)[0].at, 'nur andere Reihenfolge der Sperrbereiche: Der Haken bleibt')
+  const turned = 'Eva\u202eretsuM', nm = [signedBy(b, turned).signoff?.by, cleanSignoff({ by: turned, items: [{ text: 'a', at: 1, sum: 's', by: '\u2066Eva' }] })?.by, cleanSignoff({ items: [{ text: 'a', at: 1, sum: 's', by: '\u2066Eva' }] })?.items[0].by]
+  ok(nm.join('|') === 'Eva retsuM|Eva retsuM|Eva' && signedBy(b, ' \u200f ').signoff?.by === undefined, 'Zeichen für die Schreibrichtung im Namen fallen weg')
   console.log('Bestand')
   const l = bomLines(b), codes = [...new Set(l.map(x => x.lcsc).filter(Boolean))], P = (stock: number) => ({ stock, prices: [], price: 0 }) as never
   const none = stockView(b, undefined, 5), all = stockView(b, Object.fromEntries(codes.map(c => [c, P(1e6)])), 5, T), bad = stockView(b, Object.fromEntries(codes.map((c, i) => [c, i === 0 ? P(0) : i === 1 ? P(1) : i === 2 ? null : P(1e6)])), 5, T)
