@@ -4,6 +4,7 @@ import './fixtures/heim'
 import { runDrc } from '../src/core/drc'
 import { flipFootprint, rotateFootprint } from '../src/core/edit/edit'
 import { newText } from '../src/core/edit/finish'
+import { finishBoard } from '../src/core/design/finish'
 import { tidySilk, tidyText } from '../src/core/edit/silkTidy'
 import { rotate } from '../src/core/geom'
 import type { Board, Graphic, Vec2 } from '../src/core/model'
@@ -62,6 +63,12 @@ const silk = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' &&
     const r = tidySilk(m.b), gap = Math.min(...r.board.graphics.flatMap(g => g.shape.t === 'line' && g.layer === 'F.SilkS' ? [g.shape.a, g.shape.b].flatMap(p => pads.map(q => Math.abs(p.x - q.at.x) - q.size.x / 2 - w / 2)) : []))
     ok(silk(m.b).length > 0 && !silk(r.board).length && gap >= 0.15, `Linie mit ${w} mm Breite quer über ein Bauteil: ${gap.toFixed(2)} mm Abstand zum Pad`)
   }
+}
+{
+  // Ein fertiger Entwurf darf keine Striche enthalten, die der Fertiger nicht druckt (Bauformen aus der Bibliothek haben 0,12 mm)
+  const m = new Bau('Strich', 40, 30); m.put('R=10k', 'R1', 12, 10, 'A B').put('SMA=SS14', 'D1', 28, 12, 'A B'); draw(m.b, 'R1', [{ ...line(-0.3, 0.7, 0.3, 0.7), shape: { t: 'line', a: { x: -0.3, y: 0.7 }, b: { x: 0.3, y: 0.7 }, w: 0.12 } }])
+  const thin = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' && /dünner als/.test(v.text)).length, done = finishBoard(m.b, { date: '2026', testpoints: false, fiducials: false } as never).board
+  ok(thin(m.b) === 1 && !thin(done) && done.footprints.every(f => [...f.graphics, ...f.localGraphics].every(g => g.layer !== 'F.SilkS' || !(g.shape.w > 0 && g.shape.w < 0.15) || 'fill' in g.shape && g.shape.fill)), 'fertiger Entwurf: alle Striche im Druck mindestens 0,15 mm, auch in der Bauform')
 }
 console.log('Passermarken')
 {

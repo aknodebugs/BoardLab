@@ -74,6 +74,13 @@ const near = (a?: Vec2, b?: Vec2) => !!a && !!b && Math.hypot(a.x - b.x, a.y - b
 /** Bauteile, die auch verdreht passen: 2 = kein gedrucktes Zeichen für Pin 1 oder Polung, 1 = nach dem Bestücken nicht mehr zu sehen */
 const unmarked = (b: Board): Map<string, number> => { const l: DfmItem[] = []; polarityCheck(buildCtx(b), l); return new Map(l.filter(i => i.key === 'under' || i.key === 'none').flatMap(i => (i.spots ?? []).flatMap(s => s.refs ?? []).map((r): [string, number] => [r, i.key === 'none' ? 2 : 1]))) }
 
+/** Zeichnungen der Bauformen auf die kleinste druckbare Strichbreite bringen: KiCad-Bauformen haben 0,12 mm, Fertiger verlangen 0,15 mm. Gefüllte Formen bleiben */
+export function printableSilk(b: Board): Board {
+  const min = fabOf(rulesOf(b), b).silkWidth, thin = (g: Graphic) => /\.SilkS$/.test(g.layer) && !filled(g.shape) && g.shape.w > 0 && g.shape.w < min - 1e-9, up = (l: Graphic[]) => l.some(thin) ? l.map(g => thin(g) ? { ...g, shape: { ...g.shape, w: min } } : g) : l
+  const footprints = b.footprints.map(f => { const graphics = up(f.graphics), localGraphics = up(f.localGraphics); return graphics === f.graphics && localGraphics === f.localGraphics ? f : { ...f, graphics, localGraphics } })
+  return footprints.some((f, i) => f !== b.footprints[i]) ? { ...b, footprints } : b
+}
+
 export function tidySilk(b0: Board, bodies: SideBox[] = []): SilkTidy {
   const fab = fabOf(rulesOf(b0), b0), W = Math.max(0.5, ...[b0, ...b0.footprints].flatMap(f => f.graphics.filter(g => /SilkS$/.test(g.layer)).map(g => g.shape.w || 0))), reach = fab.silkToPad + W
   const opens = { top: new Opens(b0, 'top', reach), bottom: new Opens(b0, 'bottom', reach) }, sideOf = (l: string): Side | undefined => l === 'F.SilkS' ? 'top' : l === 'B.SilkS' ? 'bottom' : undefined

@@ -6,6 +6,7 @@ import type { Board, Footprint, Side, TextItem, Vec2 } from '../model'
 import { applyFiducials, fiducialNeed, fiducialPlan } from '../edit/fiducials'
 import { bodyBox, footprintBox } from '../edit/edit'
 import { newText } from '../edit/finish'
+import { printableSilk } from '../edit/silkTidy'
 import { arrangeRefs, hideLabels, isRefText, textBox, type Box, type SideBox } from '../edit/labels'
 import { applyTestPoint, testPointPlan } from '../edit/testpoints'
 import { padOutline } from '../geom'
@@ -395,5 +396,6 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
     }
     b = titleText(b, `${b.name || 'Platine'}  ${o.version ?? 'V1.0'}  ${o.date}`, rep)
   }
+  b = printableSilk(b)
   return { board: b, report: rep }
 }
