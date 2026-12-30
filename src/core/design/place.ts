@@ -213,7 +213,8 @@ export function antennaArea(f: Footprint): Vec2[] | null {
   let sep = -Infinity
   for (const [a, b] of lines) {
     if (Math.abs(a.y - b.y) > 1e-3 || Math.abs(a.x - b.x) < 0.9 * (x1 - x0)) continue
-    if (a.y > y0 + 0.5 && a.y <= py - 0.3) sep = Math.max(sep, a.y)
+    // Liegt die Linie genau auf der Grenze (ESP32-C6-MINI-1), darf die Rundung der Kommazahlen sie nicht verwerfen
+    if (a.y > y0 + 0.5 && a.y <= py - 0.3 + 1e-6) sep = Math.max(sep, a.y)
   }
   const yb = sep > -Infinity ? sep : py - 1
   const mir = mirrored(f)

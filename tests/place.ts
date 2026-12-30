@@ -247,6 +247,11 @@ const results: string[] = []
   ok(tg.edge === tbs, `Klemme: Drahteinführung (+y lokal) zeigt zur Kante ${tg.edge} (${tbs})`)
   const u1 = loadFp('RF_Module:ESP32-S3-WROOM-1U')!
   ok(antennaArea({ ...u1, props: { FootprintId: 'RF_Module:ESP32-S3-WROOM-1U' } }) === null, 'ESP32-…-1U (Antennenstecker): kein Antennenfeld, keine Antennen-Gruppe')
+  // Trennlinie des Feldes und Abstand zu den ersten Pads liegen beim C6 genau auf der Grenze: Rundung darf das Feld nicht verkürzen (Soll 5,4 mm)
+  for (const [x, y] of [[0, 0], [20.6, 11]]) {
+    const c6 = antennaArea(moveFootprint({ footprints: [{ ...loadFp('RF_Module:ESP32-C6-MINI-1')!, props: { FootprintId: 'RF_Module:ESP32-C6-MINI-1' } }] } as unknown as Board, 0, { x, y }).footprints[0])!, h = Math.max(...c6.map(p => p.y)) - Math.min(...c6.map(p => p.y))
+    ok(Math.abs(h - 5.4) < 0.01, `ESP32-C6-MINI-1 bei ${x}/${y}: Antennenfeld reicht bis zur Trennlinie (${h.toFixed(1)} von 5,4 mm)`)
+  }
   const w1 = loadFp('RF_Module:ESP32-S3-WROOM-1')!, aa = antennaArea({ ...w1, props: { FootprintId: 'RF_Module:ESP32-S3-WROOM-1' } })!
   ok(JSON.stringify(boxOfPts(aa)) === JSON.stringify([-9, -12.75, 9, -6.75]), `Antennenfeld ESP32-S3-WROOM-1 lokal = Fab-Feld bis zur Trennlinie (${boxOfPts(aa).join(', ')})`)
   // 7. fit:false: Überschreiten wird bestraft, Prüfung gegen die echte Kontur
