@@ -117,9 +117,10 @@ console.log('Längenunterschied im Paar')
 {
   const b = (skew?: number) => base({ footprints: [fp('J1', [pad('1', 5, 5, 4), pad('2', 5, 10, 5)]), fp('J2', [pad('1', 15, 5, 4), pad('2', 15.4, 10, 5)])], tracks: [tr(4, 5, 5, 15, 5), tr(5, 5, 10, 15.4, 10)] }, { diffPairs: [{ name: 'USB', p: 'USB_P', n: 'USB_N', gap: 0.2, ...(skew !== undefined ? { skew } : {}) }] })
   ok(skewLimit({ name: '', p: '', n: '', gap: 0.2 }) === 0.25 && skewLimit({ name: '', p: '', n: '', gap: 0.2, skew: 0 }) === 0, 'ohne Vorgabe 0,25 mm, eine Vorgabe von 0 bleibt 0')
-  const std = found(b(), 'length')
+  // Die beiden Bahnen liegen 5 mm auseinander; auch das wird gemeldet, hier geht es um den Längenunterschied
+  const skew = (x: Board) => found(x, 'length').filter(v => /Unterschied/.test(v.text)), std = skew(b())
   ok(std.length === 1 && std[0].severity === 'warn' && /Unterschied 0,4 mm, Richtwert 0,25 mm/.test(std[0].text), 'nennt die Datei keine Grenze, heißt sie in der Meldung Richtwert – ' + std[0]?.text)
-  ok(/erlaubt 0,1 mm/.test(found(b(0.1), 'length')[0]?.text ?? '') && !found(b(0.5), 'length').length, 'mit Vorgabe: „erlaubt", und 0,5 mm gehen')
+  ok(/erlaubt 0,1 mm/.test(skew(b(0.1))[0]?.text ?? '') && !skew(b(0.5)).length, 'mit Vorgabe: „erlaubt", und 0,5 mm gehen')
 }
 
 console.log('Regeln unter der Fertigungsgrenze')
