@@ -74,6 +74,13 @@ export function pairGap(board: Board, pair: DiffPair, p: number, n: number): Pai
   }
   if (len) out.avg = sum / len
   out.measured = len
+  // Von beiden Bahnen aus gesehen: Macht nur eine einen Umweg, fehlt der anderen dort kein Partner
+  const P = alone(board, p, n, atEnd), N = alone(board, n, p, atEnd)
+  return { ...out, ...(N.apart > P.apart ? N : P) }
+}
+/** Länge der Bahnen von p abseits der Pads und davon ohne Bahn von n in der Nähe */
+function alone(board: Board, p: number, n: number, atEnd: (x: Vec2) => boolean): Pick<PairGap, 'free' | 'apart' | 'apartAt'> {
+  const out: Pick<PairGap, 'free' | 'apart' | 'apartAt'> = { free: 0, apart: 0 }
   const other = board.tracks.filter(t => t.net === n).map(t => ({ t, pts: t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b] }))
   for (const t of board.tracks) if (t.net === p) {
     const pts = t.m ? arcPoints(t.a, t.m, t.b, 0.2) : [t.a, t.b]
@@ -95,12 +102,17 @@ export function tooFar(board: Board, pair: DiffPair, g: PairGap): boolean {
   const own = (x: number, y: number) => board.footprints.some(f => isCoaxJack(f) && f.pads.some(q => q.net === x) && !f.pads.some(q => q.net === y))
   return g.apart > APART_MIN && g.apart > 0.1 * g.free && !(own(p, n) && own(n, p))
 }
-/** Stimmt der Spalt? undefined, wenn zu wenig vom Weg messbar ist */
-export const gapOk = (board: Board, pair: DiffPair, g: PairGap): boolean | undefined => gapWrong(board, pair, g) ? false : g.free > 0 && g.measured >= 0.5 * g.free ? true : undefined
-/** Muss gemeldet werden? Der Spalt, den BoardLab einem langsamen Bus (CAN, RS-485) selbst einträgt, ist keine Vorgabe */
+/** Ist der Spalt eine Vorgabe des Nutzers? Eine Voreinstellung der Datei und der Spalt, den BoardLab einem langsamen Bus (CAN, RS-485) selbst einträgt, sind keine */
+export function gapWanted(board: Board, pair: DiffPair): boolean {
+  if (pair.stdGap !== undefined && Math.abs(pair.gap - pair.stdGap) < 1e-6) return false
+  return !(kindOfPair(pair)?.slow && Math.abs(pair.gap - Math.max(0.15, rulesOf(board).clearance)) < 1e-6)
+}
+/** Stimmt der Spalt? undefined, wenn zu wenig vom Weg messbar ist oder er von einem Wert abweicht, den niemand vorgegeben hat */
+export const gapOk = (board: Board, pair: DiffPair, g: PairGap): boolean | undefined => gapWrong(board, pair, g) ? false : g.free > 0 && g.measured >= 0.5 * g.free && (gapWanted(board, pair) || g.off <= OFF_MIN) ? true : undefined
+/** Muss gemeldet werden? Ohne Vorgabe zählt die Weite des Spalts nicht, wohl aber, dass ein schnelles Paar gar nicht nebeneinander läuft */
 export function gapWrong(board: Board, pair: DiffPair, g: PairGap): boolean {
-  // LED+ und LED−, Motor, Versorgung: kein Signalpaar. Ein Spalt, der nur als Voreinstellung in der Datei stand, ist kein Wunsch
-  if (!pair.kind && (noPair(pair.p) || noPair(pair.n)) || pair.stdGap !== undefined && Math.abs(pair.gap - pair.stdGap) < 1e-6) return false
-  if (kindOfPair(pair)?.slow && Math.abs(pair.gap - Math.max(0.15, rulesOf(board).clearance)) < 1e-6) return false
+  // LED+ und LED−, Motor, Versorgung: kein Signalpaar
+  if (!pair.kind && (noPair(pair.p) || noPair(pair.n))) return false
+  if (!gapWanted(board, pair)) return !!kindOfPair(pair) && !kindOfPair(pair)!.slow && tooFar(board, pair, g)
   return g.off > OFF_MIN && g.off > 0.1 * g.measured || tooFar(board, pair, g)
 }

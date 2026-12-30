@@ -6,7 +6,7 @@ import type { ToolFn } from './calcTools'
 import type { Board, Pad, Vec2 } from '../core/model'
 import { addTeardrops, addText, newlyOpen, newText, SILK_MIN, stitchCount, stitchVias } from '../core/edit/finish'
 import { lengthReport, matchLengths, netLengths } from '../core/edit/lengths'
-import { gapOk, pairGap } from '../core/edit/pairRun'
+import { gapOk, gapWanted, pairGap } from '../core/edit/pairRun'
 import { analyzeCopper, checkLayout, segSeg } from '../core/edit/copper'
 import { refillZones } from '../core/edit/pour'
 import { padOutline, pointInPoly } from '../core/geom'
@@ -109,7 +109,7 @@ export function measureLayout(s: Session, a: MeasureArgs) {
     if (!p.p || !p.n || p.p.state === 'open' || p.n.state === 'open') return { name: p.pair.name, note: 'noch nicht verlegt' }
     const g = pairGap(b, p.pair, p.p.net, p.n.net)
     return { name: p.pair.name, nets: [p.p.name, p.n.name], length_mm: [r(p.p.length, 2), r(p.n.length, 2)], skew_mm: r(p.skew, 2), skew_limit_mm: skewLimit(p.pair), vias: [p.p.vias, p.n.vias], gap_wanted_mm: p.pair.gap,
-      ...(g.avg !== undefined ? { gap_min_mm: r(g.min!), gap_avg_mm: r(g.avg), gap_max_mm: r(g.max!) } : { note: 'Läuft abseits der Pads nirgends parallel, der Spalt ist nicht messbar.' }), parallel_percent: Math.round(100 * Math.min(1, g.parallel / g.total)), off_gap_mm: r(g.off, 1), ...(g.apart > 0 ? { apart_mm: r(g.apart, 1) } : {}), gap_ok: gapOk(b, p.pair, g) ?? null, ...(g.worst ? { worst: { gap_mm: r(g.worst.gap), layer: g.worst.layer, at: at(g.worst.at) } } : {}) }
+      ...(g.avg !== undefined ? { gap_min_mm: r(g.min!), gap_avg_mm: r(g.avg), gap_max_mm: r(g.max!) } : { note: 'Läuft abseits der Pads nirgends parallel, der Spalt ist nicht messbar.' }), parallel_percent: Math.round(100 * Math.min(1, g.parallel / g.total)), off_gap_mm: r(g.off, 1), ...(g.apart > 0 ? { apart_mm: r(g.apart, 1) } : {}), gap_ok: gapOk(b, p.pair, g) ?? null, ...(gapWanted(b, p.pair) ? {} : { gap_wanted_note: 'Voreinstellung, keine Vorgabe: Eine Abweichung wird nicht gemeldet. Die Impedanz mit calc_impedance prüfen.' }), ...(g.worst ? { worst: { gap_mm: r(g.worst.gap), layer: g.worst.layer, at: at(g.worst.at) } } : {}) }
   })
   if (a.pads?.length) out.pads = a.pads.map(([x, y]) => { const all = (k: string) => { const f = padOf(b, k), l = b.footprints.filter(o => o.ref === f.ref).flatMap(o => o.pads.filter(z => z.num === f.pad.num)); return l.map(pad => ({ pad })) }, P = all(x), Q = all(y), best = P.flatMap(p => Q.filter(q => q.pad !== p.pad).map(q => ({ p, q, d: padGap(p.pad, q.pad) }))).sort((m, n) => m.d - n.d)[0]; if (!best) throw new Error(`${x} und ${y} sind dasselbe Pad.`); const { p, q } = best; return { from: x, to: y, edge_mm: r(padGap(p.pad, q.pad), 2), center_mm: r(Math.hypot(p.pad.at.x - q.pad.at.x, p.pad.at.y - q.pad.at.y), 2), ...(P.length > 1 || Q.length > 1 ? { note: 'Pads mit gleicher Nummer: Gemessen ist das nächste Paar.' } : {}), same_net: !!p.pad.net && p.pad.net === q.pad.net } })
   if (!Object.keys(out).length) throw new Error('Nichts zu messen: nets oder pads angeben. Differenzpaare sind keine angelegt.')

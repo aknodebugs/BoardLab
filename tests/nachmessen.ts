@@ -38,6 +38,15 @@ console.log('Spalt im Differenzpaar')
   const part = paired(0.35); part.tracks = [line(2, 20), line(3, 20.35, 0.2, 'F.Cu', 5, 14), line(3, 24, 0.2, 'F.Cu', 14, 55), { layer: 'F.Cu', a: { x: 14, y: 20.35 }, b: { x: 14, y: 24 }, w: 0.2, net: 3 } as Track, { layer: 'F.Cu', a: { x: 55, y: 20.35 }, b: { x: 55, y: 24 }, w: 0.2, net: 3 } as Track]
   ok(runDrc(part).violations.some(v => /nicht nebeneinander/.test(v.text)), 'ein gutes Stück am Anfang täuscht nicht über den Rest')
   ok(!gapText(paired(0.7, { ...usb, gap: 0.25, stdGap: 0.25 })).length && gapText(paired(0.7, { ...usb, gap: 0.3, stdGap: 0.25 })).length === 1, 'Voreinstellung der Datei ist keine Vorgabe, ein eigener Wert schon')
+  // Voreinstellung: Die Weite ist kein Fehler, aber auch nicht „in Ordnung"; ein getrennt geführtes USB-Paar wird trotzdem gemeldet
+  const std = { ...usb, gap: 0.25, stdGap: 0.25 }, m1 = (b: Board) => (measureLayout(open(b), {}) as any).pairs[0]
+  ok(m1(paired(0.7, std)).gap_ok === null && /keine Vorgabe/.test(m1(paired(0.7, std)).gap_wanted_note) && m1(paired(0.45, std)).gap_ok === true, 'abweichender Spalt ohne Vorgabe: nicht beurteilt statt in Ordnung')
+  ok(runDrc(paired(4, std)).violations.some(v => /nicht nebeneinander/.test(v.text)) && m1(paired(4, std)).gap_ok === false, 'getrennt geführtes USB-Paar mit Voreinstellung wird gemeldet')
+  ok(!runDrc(paired(4, can(own), 5)).violations.some(v => /nicht nebeneinander/.test(v.text)), 'langsamer Bus ohne Vorgabe bleibt still')
+  // Nur eine der beiden Bahnen macht einen Umweg: dasselbe Ergebnis, gleich welche
+  const loop = (net: number, y: number, s: number): Track[] => { const L = (x0: number, y0: number, x1: number, y1: number): Track => ({ layer: 'F.Cu', a: { x: x0, y: y0 }, b: { x: x1, y: y1 }, w: 0.2, net }) as Track; return [L(5, y, 30, y), L(30, y, 30, y + s * 15), L(30, y + s * 15, 30.5, y + s * 15), L(30.5, y + s * 15, 30.5, y), L(30.5, y, 55, y)] }
+  const oneP = paired(0.35), oneN = paired(0.35); oneP.tracks = [...loop(2, 20, -1), line(3, 20.35)]; oneN.tracks = [line(2, 20), ...loop(3, 20.35, 1)]
+  const far = [oneP, oneN].map(b => pairGap(b, usb, 2, 3).apart); ok(far[0] > 20 && Math.abs(far[0] - far[1]) < 1 && [oneP, oneN].every(b => runDrc(b).violations.some(v => /nicht nebeneinander/.test(v.text))), `Umweg der zweiten Bahn zählt wie der der ersten (${far.map(x => x.toFixed(1)).join(' und ')} mm)`)
   { const led = paired(0.7); led.nets = [...N]; led.nets[2] = 'LED+'; led.nets[3] = 'LED-'; led.rules = { ...led.rules!, diffPairs: [{ name: 'LED', p: 'LED+', n: 'LED-', gap: 0.15 }] }; ok(!gapText(led).length, 'LED+ und LED- sind kein Signalpaar') }
   const half = paired(0.35); half.tracks = [line(2, 20), line(3, 20.35, 0.2, 'F.Cu', 5, 20)]; const h = measureLayout(open(half), {}) as any
   ok(/noch nicht verlegt/.test(h.pairs[0].note) && !(finishCopper(open(half), { match_lengths: {} }) as any).changed, 'halb verlegt gilt nicht als verlegt und wird nicht verlängert')
