@@ -443,8 +443,12 @@ function through(c: LimitCtx, nets: number[]): number | undefined {
 }
 const askAmps = (c: LimitCtx, n: number[]): Input[] => n.filter(x => !c.gnd(x) && c.amps(x) === undefined).map(x => inp(`Strom ${c.name(x)}`, '', 'fehlt', { net: c.board.nets[x], ask: `Welcher Strom fließt über ${c.name(x)}? Unter „Strom" am Netz eintragen.` }))
 /** Datenblätter messen RθJA bei SMD-Gehäusen meist auf 1 Zoll² Kupfer. Auf der kleinsten Padfläche liegt er höher: TI CSD18540Q5B (SLPS488B, S. 4) 125 statt 50 K/W, SOT-23 nach onsemi AN-1025
- *  270 statt 160 K/W (bei 0,4 Zoll²). Gerechnet wird mit dem Doppelten (Richtwert); Werte über 200 K/W sind schon für die kleine Fläche angegeben */
-const fewCu = (rth: number): number => rth > 200 ? rth : 2 * rth
+ *  270 statt 160 K/W (bei 0,4 Zoll²). Gerechnet wird mit dem Doppelten (Richtwert); Werte über 200 K/W sind schon für die kleine Fläche angegeben.
+ *  Bei TO-220, TO-247 und TO-92 gilt der Wert frei stehend, auch wenn die Bauform auf der Platine ein D²PAK ist; bei eigenen Werten ist nicht bekannt, wie gemessen wurde. Beides bleibt, wie es ist */
+const STANDS = /\bTO-?(?:220|247|92|264|3P)/i
+const fewCu = (d: Partial<PartData>): number => d.rthJA! > 200 || STANDS.test(d.desc ?? '') || d.own?.includes('rthJA') ? d.rthJA! : 2 * d.rthJA!
+/** Worauf sich RθJA bezieht, für den Text */
+const rthAt = (d: Partial<PartData>): string => d.own?.includes('rthJA') ? 'mit dem eingetragenen Wärmewiderstand' : STANDS.test(d.desc ?? '') ? 'nach dem Wärmewiderstand für frei stehenden Einbau' : 'auf der Prüfplatine des Herstellers'
 function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
   const rule = `Reserve als Richtwert (NASA EEE-INST-002: Transistoren und Dioden 70–80 % der Grenzwerte)`
   for (const f of c.parts) {
@@ -468,12 +472,14 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       // Überschlag mit dem Wärmewiderstand des Datenblatts; die Wärmerechnung der Platine (Belastungsprobe) ist genauer
       // Parallele Transistoren teilen sich den Strom; am Schaltknoten fließt er nur einen Teil der Zeit, dort gilt der Überschlag nicht
       const twins = c.parts.filter(q => isFet(c, q) && q.value === f.value && fetNets(c, q).d === x.d && fetNets(c, q).s === x.s).length || 1
-      const w = i !== undefined && d?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(i / twins, d.rdsOn / 1000 * rdsHot(d.vdsMax, d.tjMax ?? 150)) : undefined, heat = w !== undefined && d?.rthJA ? { w, tj: c.prof.ambient + w * d.rthJA } : undefined
+      // Ab hier zählt überall der Strom je Transistor, sonst würde die Meldung mit steigendem Strom milder
+      const each = (i ?? 0) / twins, split = twins > 1 ? ` je Transistor (${show(i ?? 0, 'A')} auf ${twins} parallele, gleichmäßig verteilt angenommen)` : ''
+      const w = i !== undefined && d?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(each, d.rdsOn / 1000 * rdsHot(d.vdsMax, d.tjMax ?? 150)) : undefined, heat = w !== undefined && d?.rthJA ? { w, tj: c.prof.ambient + w * d.rthJA } : undefined
       if (i === undefined) add(f, { ...I, limit: d?.idMax, missing: NO_I, inputs: askAmps(c, [x.d, x.s]) })
-      else if (!d?.idMax) add(f, { ...I, value: i, missing: NO_LIM })
-      else if (heat && heat.tj > (d.tjMax ?? 150) && i <= d.idMax) add(f, { ...I, state: 'warn', value: i, limit: d.idMax, detail: `Den Strom von ${show(i, 'A')} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ohne Kühlkörper auf einer Prüfplatine rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
-      else if (heat && i / twins <= d.idMax && f.pads.some(q => q.type === 'smd') && c.prof.ambient + heat.w * fewCu(d.rthJA!) > (d.tjMax ?? 150)) add(f, { ...I, state: 'warn', value: i, limit: d.idMax, title: `${f.ref} (${f.value}): ${show(i, 'A')} nur mit viel Kupfer am Drain`, detail: `Den Strom erlaubt das Datenblatt. ${show(heat.w, 'W')} Verlust ergeben auf der Prüfplatine des Herstellers rund ${Math.round(heat.tj)} °C im Chip, mit wenig Kupfer am Drain rund ${Math.round(c.prof.ambient + heat.w * fewCu(d.rthJA!))} °C (Richtwert), erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Unter „Wärme" (power_thermal) mit dem Kupfer dieser Platine nachrechnen; mehr Fläche am Drain oder einen Typ mit kleinerem RDS(on) nehmen.' })
-      else add(f, { ...I, value: i, limit: d.idMax, detail: `${show(i, 'A')} am Netz eingetragen, erlaubt sind ${show(d.idMax, 'A')}.`, todo: 'Stärkeren Typ nehmen oder parallel schalten; Verlustwärme unter „Wärme" prüfen.' })
+      else if (!d?.idMax) add(f, { ...I, value: each, missing: NO_LIM })
+      else if (heat && heat.tj > (d.tjMax ?? 150) && each <= d.idMax) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ohne Kühlkörper ${rthAt(d)} rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
+      else if (heat && each <= d.idMax && f.pads.some(q => q.type === 'smd') && c.prof.ambient + heat.w * fewCu(d) > (d.tjMax ?? 150)) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, title: `${f.ref} (${f.value}): ${show(each, 'A')} nur mit viel Kupfer am Drain`, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt. ${show(heat.w, 'W')} Verlust ergeben auf der Prüfplatine des Herstellers rund ${Math.round(heat.tj)} °C im Chip, mit wenig Kupfer am Drain rund ${Math.round(c.prof.ambient + heat.w * fewCu(d))} °C (Richtwert), erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Unter „Wärme" (power_thermal) mit dem Kupfer dieser Platine nachrechnen; mehr Fläche am Drain oder einen Typ mit kleinerem RDS(on) nehmen.' })
+      else add(f, { ...I, value: each, limit: d.idMax, detail: `${show(each, 'A')}${split || ' am Netz eingetragen'}, erlaubt sind ${show(d.idMax, 'A')}.`, todo: 'Stärkeren Typ nehmen oder parallel schalten; Verlustwärme unter „Wärme" prüfen.' })
     } else if (d?.cls === 'bjt') {
       const n = c.nets(f), r = c.roles(f), by = (re: RegExp) => f.pads.find(q => q.net && re.test(r.get(q.num) || q.num.toUpperCase()))?.net, cn = by(/^(C|COLLECTOR)$/), en = by(/^(E|EMITTER)$/)
       const V = { rule: 'derate-vce', what: 'Kollektor-Emitter-Spannung', unit: 'V', share: c.prof.semiV, source: `${origin(d, 'vceMax').source}: VCEO; ${rule}` }

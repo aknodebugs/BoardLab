@@ -89,6 +89,15 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
   is(low('+12V', 'AO3400'), 'derate-current', 'unknown', 'ohne eingetragenen Strom')
   is(low('+12V', 'AO3400', 2), 'derate-current', 'ok', '2 A durch AO3400 (5,7 A)')
   is(low('+12V', 'AO3400', 4), 'derate-current', 'warn', '4 A durch AO3400: unter 75 % des erlaubten Stroms, mit wenig Kupfer trotzdem zu heiß'); is(low('+12V', 'AO3400', 3), 'derate-current', 'ok', '3 A durch AO3400')
+  // Mehr Strom darf nie milder beurteilt werden, auch nicht bei parallelen Transistoren (dort zählt der Strom je Transistor)
+  const many = (mpn: string, n: number, i: number, lib = SOT) => build(['+12V', 'OUT', 'GND', 'G', '+3V3'], [...Array.from({ length: n }, (_, k): [string, string, Record<number, string>, { lib: string }] => [`Q${k + 1}`, mpn, { 1: 'G', 2: 'GND', 3: 'OUT' }, { lib }]), ['L1', '100u', { 1: '+12V', 2: 'OUT' }]], { OUT: i }), D2 = 'Package_TO_SOT_SMD:TO-263-2', cur = (b: Board) => one(b, 'derate-current', 'Q1')
+  const rank = ['ok', 'warn', 'error']
+  for (const [mpn, n, top, lib] of [['AO3400', 1, 8, SOT], ['AO3400', 2, 16, SOT], ['AO3400', 4, 30, SOT], ['2N7002', 2, 2, SOT], ['SSM3K2615R', 2, 6, SOT], ['IRF3205S', 1, 90, D2], ['IRF3205S', 2, 170, D2], ['IRLR7843', 2, 70, 'Package_TO_SOT_SMD:TO-252-2']] as [string, number, number, string][]) {
+    const l = Array.from({ length: 80 }, (_, k) => rank.indexOf(cur(many(mpn, n, top * (k + 1) / 80, lib))!.state)); ok(l[0] === 0 && l[79] === 2 && l.every((x, k) => x >= 0 && (!k || x >= l[k - 1])), `${n}× ${mpn} bis ${top} A: Urteil wird mit dem Strom nur strenger (${l.join('')})`)
+  }
+  const two = cur(many('AO3400', 2, 6)), five = cur(many('AO3400', 2, 11)); ok(two?.state === 'ok' && near(two.value, 3) && /6 A auf 2 parallele/.test(two.detail ?? '') && five?.state === 'warn' && near(five.value, 5.5), `2× AO3400: gerechnet wird mit dem Strom je Transistor (${two?.value} und ${five?.value} A)`)
+  // RθJA der TO-220-Typen gilt frei stehend und wird für den D²PAK nicht verdoppelt; der Text nennt keine Prüfplatine
+  const d2 = cur(many('IRF3205S', 1, 9, D2)), d2hot = cur(many('IRF3205S', 1, 14, D2)); ok(d2?.state === 'ok' && d2hot?.state === 'warn' && /frei stehend/.test(d2hot.detail ?? '') && !/Prüfplatine/.test(d2hot.detail ?? ''), `D²PAK mit TO-220-Wert: ${d2?.state} bei 9 A, ${d2hot?.state} bei 14 A`)
   is(low('+12V', '2N7002', 2), 'derate-current', 'error', '2 A durch 2N7002 (0,3 A)')
   is(low('+12V', 'SSM3K2615R', 0.6), 'derate-current', 'ok', '0,6 A durch SSM3K2615R (2 A)'); is(low('+12V', 'SSM3K2615R', 1.4), 'derate-current', 'warn', '1,4 A durch SSM3K2615R: der Strom ist erlaubt, die Wärme nicht')
   // Gatetreiber an 12 V mit Ableitwiderstand nach Masse und Messwiderstand in der Source: Der Controller an 3,3 V hängt nur an GND mit und zählt nicht
