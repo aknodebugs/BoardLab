@@ -373,6 +373,9 @@ export const PICO_2_WHAT = new RegExp(`\\bpico[- ]?2\\s+${COUNTED_PART}`)
 /** Platinennamen, die es mit ESP8266 und mit ESP32 gibt („NodeMCU ESP32", „Wemos D1 mini ESP32", „Lolin32") – der Chip entscheidet. */
 const NOT_ESP32 = '(?<!esp-?\\s?32[^.;,]{0,20})', NOT_ESP32_AFTER = '(?![^.;,]{0,20}(?:esp-?\\s?32|lolin-?32|\\bs[23]\\b|\\bc3\\b|32s\\b))'
 
+/** Zwischen „RP2040" und „Pico": Mit einem dieser Wörter ist der Pico gerade nicht gemeint („RP2040 ohne Pico", „RP2040 nicht als Pico", „RP2040 wie auf dem Pico") */
+const NO_PICO = '(?:\\bstatt|\\banstatt|\\banstelle|\\bohne|\\bkein\\w*|\\bnicht)', TO_PICO = `(?:(?!${NO_PICO}|wie auf|wie beim|wie der)[^.;,]){0,20}`
+
 /** Reihenfolge = Erkennungsreihenfolge: genaue Bezeichnungen vor allgemeinen. */
 export const CONTROLLERS: Controller[] = [
   { id: 'esp32s3', short: 'ESP32-S3', name: 'ESP32-S3-WROOM-1', available: true, block: 'esp32s3', radio: 'WLAN und Bluetooth LE', usb: true, re: '\\besp[- ]?32[- ]?s3\\w*', spec: SPEC_ESP32S3 },
@@ -386,9 +389,9 @@ export const CONTROLLERS: Controller[] = [
   // Pico 2 / RP2350 ist ein anderer Chip – eigener Eintrag vor dem Pico, damit er nicht still als Pico gebaut wird
   { id: 'rp2350', short: 'Raspberry Pi Pico 2 / RP2350', name: 'RP2350 bzw. Raspberry Pi Pico 2', available: false, usb: true, re: `\\brp235\\d\\w*|\\bpico[- ]?2(?:[- ]?w)?\\b(?![.,]\\d)(?!\\s*(?:x\\b|×|-?kanal|-?fach|-?\\s*(?:v|volt|a|ma|w|watt|mm|cm)(?![a-zäöüß])))(?!\\s+${COUNTED_PART})` },
   // vor dem Pico: „RP2040 statt Pico" meint den Chip, „Pico (RP2040)" und „RP2040 Pico" das Steckmodul
-  { id: 'rp2040', short: 'RP2040 (Chip)', name: 'RP2040 (QFN-56, direkt auf der Platine)', available: true, block: 'rp2040', spec: SPEC_RP2040, radio: '', usb: true, re: '(?<!\\bpico\\b(?:(?!sondern)[^.;,]){0,20})\\brp[- ]?2040\\b(?!(?:(?!statt|anstelle|wie auf|wie beim|wie der)[^.;,]){0,20}\\bpico\\b)' },
+  { id: 'rp2040', short: 'RP2040 (Chip)', name: 'RP2040 (QFN-56, direkt auf der Platine)', available: true, block: 'rp2040', spec: SPEC_RP2040, radio: '', usb: true, re: `(?<!(?<!${NO_PICO}\\s+(?:als\\s+|raspberry[- ]?pi[- ]?){0,2})\\bpico\\b(?:(?!sondern)[^.;,]){0,20})\\brp[- ]?2040\\b(?!${TO_PICO}\\bpico\\b)` },
   { id: 'picow', short: 'Raspberry Pi Pico W', name: 'Raspberry Pi Pico W (Steckmodul, RP2040)', available: true, block: 'picow', spec: picoSpec(true), radio: 'WLAN und Bluetooth LE', usb: true, re: '\\bpico[- ]?w\\b' },
-  { id: 'pico', short: 'Raspberry Pi Pico', name: 'Raspberry Pi Pico (Steckmodul, RP2040)', available: true, block: 'pico', spec: picoSpec(false), radio: '', usb: true, re: 'raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b|\\bpico\\b[^.;,]{0,20}\\brp[- ]?2040\\b|\\brp[- ]?2040\\b[^.;,]{0,20}\\bpico\\b' },
+  { id: 'pico', short: 'Raspberry Pi Pico', name: 'Raspberry Pi Pico (Steckmodul, RP2040)', available: true, block: 'pico', spec: picoSpec(false), radio: '', usb: true, re: 'raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b|\\bpico\\b[^.;,]{0,20}\\brp[- ]?2040\\b|' + `\\brp[- ]?2040\\b${TO_PICO}\\bpico\\b` },
   { id: 'arduino', short: 'Arduino-Platine', name: 'Arduino Uno/Nano/Mega als Steckmodul', available: false, re: '\\barduino[- ](?:uno|nano|mega|micro|leonardo|due|pro[- ]?mini)\\b' },
   // „Arduino" ohne Typ: welche Platine gemeint ist, steht nicht da – nie still einen anderen Controller bauen, sondern fragen
   { id: 'arduinoany', short: 'Arduino (ohne Typ)', name: 'Arduino ohne Angabe der Platine', available: false, re: '\\barduino\\b(?![- ]?(?:ide|kompatib|compatib|programm|sketch|framework|code|bibliothek|librar|core|umgebung|software))' },

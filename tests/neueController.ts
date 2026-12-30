@@ -15,7 +15,7 @@ const mcu = (t: string) => parseRequirements(t).req.mcu
 const plan = (t: string) => planDesign(parseRequirements(t).req)
 
 console.log('Erkennung')
-for (const [t, id] of [['RP2040 statt Pico, 2 LEDs, USB-C', 'rp2040'], ['RP2040-Chip wie auf dem Pico, USB-C', 'rp2040'], ['kein Pico, sondern RP2040, USB', 'rp2040'], ['Pico (RP2040) mit LED, USB', 'pico'], ['Raspberry Pi Pico mit RP2040, USB', 'pico'], ['Pico statt RP2040, USB', 'pico'], ['Pico W mit LED, USB', 'picow'], ['ESP32-C6-WROOM-1 mit LED, USB-C', 'esp32c6'], ['ESP32-C61 mit 2 LEDs, USB-C', 'esp32other']] as const) ok(mcu(t) === id, `${t}: ${mcu(t)}`)
+for (const [t, id] of [['RP2040 statt Pico, 2 LEDs, USB-C', 'rp2040'], ['RP2040-Chip wie auf dem Pico, USB-C', 'rp2040'], ['kein Pico, sondern RP2040, USB', 'rp2040'], ['Pico (RP2040) mit LED, USB', 'pico'], ['Raspberry Pi Pico mit RP2040, USB', 'pico'], ['Pico statt RP2040, USB', 'pico'], ['RP2040 ohne Pico, 2 LEDs, USB-C', 'rp2040'], ['RP2040 nicht als Pico, 2 LEDs, USB-C', 'rp2040'], ['RP2040, keinen Pico, USB', 'rp2040'], ['ohne Pico mit RP2040, USB', 'rp2040'], ['RP2040 als Pico mit LED, USB', 'pico'], ['Pico mit RP2040 ohne Relais, USB', 'pico'], ['Pico W mit LED, USB', 'picow'], ['ESP32-C6-WROOM-1 mit LED, USB-C', 'esp32c6'], ['ESP32-C61 mit 2 LEDs, USB-C', 'esp32other']] as const) ok(mcu(t) === id, `${t}: ${mcu(t)}`)
 for (const t of ['Raspberry Pi RP2040 mit 2 LEDs, USB-C', 'Mikrocontroller von Raspberry Pi (RP2040), USB-C']) ok(mcu(t) === 'rp2040' && !checkRequirements(parseRequirements(t).req).length, `${t}: kein Einplatinenrechner`)
 
 console.log('Plan')
