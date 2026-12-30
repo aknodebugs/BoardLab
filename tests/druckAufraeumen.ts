@@ -66,8 +66,9 @@ const silk = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' &&
 }
 {
   // Ein fertiger Entwurf darf keine Striche enthalten, die der Fertiger nicht druckt (Bauformen aus der Bibliothek haben 0,12 mm)
-  const m = new Bau('Strich', 40, 30); m.put('R=10k', 'R1', 12, 10, 'A B').put('SMA=SS14', 'D1', 28, 12, 'A B'); draw(m.b, 'R1', [{ ...line(-0.3, 0.7, 0.3, 0.7), shape: { t: 'line', a: { x: -0.3, y: 0.7 }, b: { x: 0.3, y: 0.7 }, w: 0.12 } }])
+  const m = new Bau('Strich', 40, 30); m.put('R=10k', 'R1', 12, 10, 'A B').put('SMA=SS14', 'D1', 28, 12, 'A B'); draw(m.b, 'R1', [{ ...line(-0.3, 0.7, 0.3, 0.7), shape: { t: 'line', a: { x: -0.3, y: 0.7 }, b: { x: 0.3, y: 0.7 }, w: 0.12 } }, line(-1.25, -0.55, 1.25, -0.55)])
   const thin = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' && /dünner als/.test(v.text)).length, done = finishBoard(m.b, { date: '2026', testpoints: false, fiducials: false } as never).board
+  ok(!silk(done).length, 'fertiger Entwurf: Zeichnungen enden vor den Pads')
   ok(thin(m.b) === 1 && !thin(done) && done.footprints.every(f => [...f.graphics, ...f.localGraphics].every(g => g.layer !== 'F.SilkS' || !(g.shape.w > 0 && g.shape.w < 0.15) || 'fill' in g.shape && g.shape.fill)), 'fertiger Entwurf: alle Striche im Druck mindestens 0,15 mm, auch in der Bauform')
 }
 console.log('Passermarken')

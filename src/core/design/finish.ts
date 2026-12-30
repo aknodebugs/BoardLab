@@ -6,7 +6,7 @@ import type { Board, Footprint, Side, TextItem, Vec2 } from '../model'
 import { applyFiducials, fiducialNeed, fiducialPlan } from '../edit/fiducials'
 import { bodyBox, footprintBox } from '../edit/edit'
 import { newText } from '../edit/finish'
-import { printableSilk } from '../edit/silkTidy'
+import { printableSilk, tidySilk } from '../edit/silkTidy'
 import { arrangeRefs, hideLabels, isRefText, textBox, type Box, type SideBox } from '../edit/labels'
 import { applyTestPoint, testPointPlan } from '../edit/testpoints'
 import { padOutline } from '../geom'
@@ -396,6 +396,7 @@ export function finishBoard(board: Board, o: FinishOptions): { board: Board; rep
     }
     b = titleText(b, `${b.name || 'Platine'}  ${o.version ?? 'V1.0'}  ${o.date}`, rep)
   }
-  b = printableSilk(b)
+  // Druckbare Strichbreite; breitere Striche enden dann vor den Pads, statt dass der Fertiger sie dort abschneidet
+  b = tidySilk(printableSilk(b), b.footprints.map((f, fp) => ({ ...solid(f), side: f.side, fp }))).board
   return { board: b, report: rep }
 }
