@@ -2468,14 +2468,16 @@ Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verd
 
 *Ein kurzes Urteil über Anordnung und Verlegung, wie es ein erfahrener Entwickler abgeben würde: was gut gelöst ist, was sich zu ändern lohnt und warum.*
 
-Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit einem von drei Urteilen: **sinnvoll**, **mit Schwächen** oder **überarbeiten**. Darunter folgen höchstens zehn Punkte, der folgenschwerste zuerst. Eine gute Platine hat keinen oder wenige.
+Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit einem Urteil: **sinnvoll**, **mit Schwächen** oder **überarbeiten**. Fehlen noch Leitungen, steht dort **noch nicht fertig verlegt**. Darunter folgen höchstens zehn Punkte, der folgenschwerste zuerst. Eine gute Platine hat keinen oder wenige.
 
-- **Was geprüft wird:** Kondensatoren am Pin und am Schaltregler, Quarz, Stecker an der Kante, Weg der Versorgung vom Stecker bis zum Regler, Fühler neben warmen Teilen, Schutzbauteile, Platz um die Schrauben, Umwege, Masseebene, Paare und die Sauberkeit der Leitungen.
+- **Was geprüft wird:** Kondensatoren am Pin und am Schaltregler, Quarz, Stecker an der Kante, Weg der Versorgung vom Stecker bis zum Regler, Fühler neben warmen Teilen, Kupfer an der Antenne, Messleitungen am Schaltknoten, Schutzbauteile, Platz um die Schrauben, Umwege, Masseflächen, Paare und die Sauberkeit der Leitungen.
+- **Aus den übrigen Prüfungen** kommen Verstöße der Regelprüfung und zu schwache Bahnen dazu. Damit ist „sinnvoll“ ausgeschlossen. Den Schaltplan beurteilt das Gutachten nicht.
 - **Jeder Punkt** nennt die Stelle, die Folge und einen Vorschlag. Die Nummer springt ins Layout.
 - **Kleinigkeiten** sind gesammelt und eingeklappt. Sie lohnen nur, wenn du ohnehin daran arbeitest.
 - **Gut gelöst** nennt nur, was gemessen wurde.
+- **Nicht beurteilt** nennt, was auf der Platine vorhanden ist, sich hier aber nicht prüfen ließ, mit dem Grund. Oft fehlt der Strom: Trag ihn im Layout unter „Strom je Leiterbahn“ ein, dann wird die Versorgung gerechnet.
 
-> ⚠️ **Achtung:** Die Grenzen sind Richtwerte, geeicht an guten Platinen, keine Norm. Manches hat einen Grund, den BoardLab nicht kennt, etwa das Gehäuse. Das Gutachten sperrt die Bestellung nie. Was sich nicht beurteilen ließ, steht darunter.
+> ⚠️ **Achtung:** Die Grenzen sind Richtwerte, geeicht an guten Platinen, keine Norm. Manches hat einen Grund, den BoardLab nicht kennt, etwa das Gehäuse. Das Gutachten sperrt die Bestellung nie.
 
 > 💡 **Tipp:** Über „KI verbinden“ bekommt jede KI dasselbe Gutachten und kann die Punkte mit dir durchgehen.
 
