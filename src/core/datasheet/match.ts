@@ -1,9 +1,10 @@
 // Gehört dieses PDF zu diesem Bauteil? Es muss die Teilenummer oder ihre Baureihe wirklich nennen, sonst wird es verworfen: Ein falsches
-// Datenblatt ist schlimmer als keines. Erwähnt ein Blatt das Teil nur nebenbei („Ersatz für LM358“), zählt das nicht.
+// Datenblatt ist schlimmer als keines. Erwähnt ein Blatt das Teil nur nebenbei (Gegentyp, Nachfolger, Vergleichstabelle), zählt das nicht: subject.ts entscheidet, wovon es handelt.
 import type { DsPageText } from './types'
 import type { SheetPart } from './parts'
 import { bare, stemOf } from './sources'
 import { dskey } from './store'
+import { inSpan, subjectOf } from './subject'
 
 export type MatchLevel = 'genau' | 'familie' | 'reihe' | 'nutzer'
 export const LEVEL_TEXT: Record<MatchLevel, string> = { genau: 'nennt die Teilenummer', familie: 'nennt den Typ, Ausführung oder Gehäuse steht im Bestellschlüssel', reihe: 'Datenblatt der Baureihe', nutzer: 'von dir zugeordnet' }
@@ -48,6 +49,19 @@ const fits = (w: string, key: string): boolean => {
   if (w.length > key.length) return false
   for (let i = 0; i < w.length; i++) if (w[i] !== '?' && w[i] !== key[i]) return false
   return w.replace(/\?/g, '').length >= 3
+}
+
+/** Zerlegt eine Nummer in Buchstaben davor und Typzahl; bei „SN74HC132“ zählt die Logikfamilie zu den Buchstaben */
+const typeOf = (s: string): { abc: string; num: string } => { const l = s.match(/^([A-Z]*)[57]4([A-Z]*)(\d+)/); return l ? { abc: l[1] + '74' + l[2], num: l[3] } : { abc: s.match(/^\d?[A-Z]+/)?.[0] ?? '', num: s.replace(/^\d?[A-Z]+/, '').match(/^\d+/)?.[0] ?? '' } }
+/** Gehört eine Nummer aus einer Tabelle zum Gegenstand des Blatts? „SMMBT2222AL“ zu „MMBT2222LT1“ ja, eine Diode aus der Stückliste nicht */
+function related(w: string, title: string[], same = false): boolean {
+  const a = typeOf(w)
+  return !title.length || title.some(t0 => {
+    const t = t0.replace(/\?.*$/, ''), b = typeOf(t); if (t.length < 3) return false
+    if ((w.startsWith(t) || t.startsWith(w)) && t.length >= 4 || (t.length >= 6 && w.includes(t))) return true
+    if (!a.num || !b.num || !(a.abc === b.abc || (b.abc.length >= 2 && a.abc.endsWith(b.abc)))) return false
+    return same ? a.num === b.num : a.num.length === b.num.length && a.num[0] === b.num[0]
+  })
 }
 
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
@@ -125,20 +139,38 @@ export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages
   if (key.length < 3) return { ok: false, why: 'Das Bauteil hat keine Teilenummer, mit der sich das PDF vergleichen lässt.' }
   const all = pages.map(p => p.text).join('\n'), words = wordsOf(pages, title), pkg = packageOf(part.pkg, all)
   const done = (level: MatchLevel, w: { raw: string; page: number }, rest = '', open = ''): MatchResult => ({ ok: true, match: { level, found: w.raw, page: w.page, ...(rest ? { rest } : {}), ...(open ? { open } : {}), ...(pkg ? { pkg } : {}) } })
+  // Handelt das Blatt überhaupt von unserem Teil? Sonst reicht keine Erwähnung, auch nicht oben auf der ersten Seite
+  const about = subjectOf(pages, title), more = (w: string) => { const r = w.slice(key.length); return w.startsWith(key) && !/^\d|\d{3}/.test(r) && !/^(?:LV|HV|LP|MV)/.test(r) }
+  const inRow = about.spans.some(s => inSpan(key, s) || inSpan(key.replace(PACKING, ''), s))
+  // Der Titel sagt „LM324LV“: Dann ist der LM324 im Text der gewöhnliche Verwandte
+  const cousin = !about.title.some(s => fits(s, key)) && about.title.some(s => s.startsWith(key) && /^(?:LV|HV|LP|MV)/.test(s.slice(key.length)))
+    // „ESP32-C6-WROOM-1“ ist ein Modul: Der Chip darin (ESP32-C6, ESP32-C6FH4) hat ein eigenes Datenblatt mit anderen Grenzwerten
+    || about.title.some(s => { const m = s.match(/^(.*?\d[A-Z]?\d?)([A-Z]{4,})\d/); return !!m && /[AEIOU]/.test(m[2]) && m[1].length >= 4 && key.startsWith(m[1]) && !key.startsWith(m[1] + m[2].slice(0, 4)) })
+    // „-EP“ ist die Ausführung für erweiterten Temperaturbereich mit eigenem Blatt
+    || (/-EP$/i.test(part.mpn) && !about.title.some(s => /EP$/.test(s)))
+  const mine = !cousin && (inRow || about.title.some(s => fits(s, key) || more(s) || (s.startsWith(stem) && s[stem.length] === '?')
+    // „MC7900“, „MC78M00“: Bei Festspannungsreglern steht 00 für die Spannung
+    || (/7[89][A-Z]?00/.test(s) && fits(s.replace(/(7[89][A-Z]?)00.*$/, '$1??'), key))) || [...about.rows, ...about.tables].some(w => related(w, about.title, !about.rows.has(w)) && (more(w) || (w.length >= stem.length && fits(w, key)) || (stem.length >= 6 && about.rows.has(w) && w.startsWith(stem) && !/^\d/.test(w.slice(stem.length))))))
+  const aside = !mine && about.clear, titles = new Set(about.title)
+  // „BC547A, B, C“ nennt auch den BC547C, nur nicht ausgeschrieben
+  for (const t of titles) if (!t.includes('?') && !words.some(w => w.key.startsWith(t))) words.push({ raw: t, key: t, page: 1, head: true, aside: false })
+  // Der Titel kennt nur eine spätere Fassung („SN74LVC245A“, wir haben „SN74LVC245“): Auch wenn der Text den kurzen Namen benutzt, beschreibt er die Fassung mit A
+  const heads = about.title.filter(more), later = new Set(heads.map(t => t.slice(key.length))), own = about.title.some(t => fits(t, key)) || (!later.has('A') && (about.rows.has(key) || about.tables.has(key))) || inRow
+  if (!aside && !own && later.size === 1 && /^[A-Z]$/.test([...later][0]) && !LONE.test([...later][0]) && !/^[GTR]$/.test([...later][0])) return done('familie', words.find(w => w.key === heads[0]) ?? { raw: about.name, page: 1 }, '', part.mpn)
   // 1. die ganze Nummer, auch wenn das PDF sie mit Bindestrich oder Leerzeichen trennt
   const exact = words.filter(w => !w.aside && (w.key === key || (first.length >= 5 && w.key === first)))
   // … aber nie als Anfang eines längeren Namens: In „AO3400A“ steht nicht der AO3400
   const spaced = new RegExp(`(?<![A-Za-z0-9])${[...key].join('[^A-Za-z0-9\\n]{0,2}')}(?![-‑–]?[A-Za-z0-9])`, 'i')
   const loose = exact.length ? [] : pages.filter(p => key.length >= 6 && dskey(p.text).includes(key) && p.text.split('\n').some(l => !ASIDE.test(l) && spaced.test(l)))
   const enough = (l: Word[]) => l.some(w => w.head) || new Set(l.map(w => w.page)).size >= 2 || l.length >= 3 || pages.length <= 3
-  if (exact.length && (enough(exact) || key.length >= 8)) return done('genau', exact.find(w => w.head) ?? exact[0], key.startsWith(exact[0].key) ? key.slice(exact[0].key.length) : '')
-  if (loose.length) return done('genau', { raw: part.mpn, page: loose[0].page })
+  if (!aside && exact.length && (enough(exact) || key.length >= 8)) return done('genau', exact.find(w => w.head) ?? exact[0], key.startsWith(exact[0].key) ? key.slice(exact[0].key.length) : '')
+  if (!aside && loose.length) return done('genau', { raw: part.mpn, page: loose[0].page })
   // „QSL2512...18“: Reihe mit Zusatz am Ende. Es gilt nur für Teile, die so enden
   const both = words.flatMap(w => { const g = w.raw.match(/^([A-Za-z0-9-]{4,}?)(?:\.{2,}|…)([A-Z0-9]{1,4})$/), a = g ? dskey(g[1]) : ''; return g && a.length >= Math.min(stem.length, 5) && key.startsWith(a) && key.endsWith(g[2]) && key.length > a.length + g[2].length ? [{ w, a, name: g[1] }] : [] })
-  if (both.length && enough(both.map(x => x.w))) { const x = both[0], rest = key.slice(x.a.length); return done('familie', x.w, rest, unexplained(rest, x.name, words, all)) }
+  if (!aside && both.length && enough(both.map(x => x.w))) { const x = both[0], rest = key.slice(x.a.length); return done('familie', x.w, rest, unexplained(rest, x.name, words, all)) }
   // 2. der Typ ohne Gehäuse und Verpackung, auch mit Platzhaltern (STM32G431xB)
   const begins = words.filter(w => !w.aside && w.key.length >= Math.min(stem.length, 5) && fits(w.key, key) && w.key.length >= stem.length)
-  if (stem.length >= 4 && begins.length && enough(begins)) {
+  if (!aside && stem.length >= 4 && begins.length && enough(begins)) {
     // Steht nur ein Platzhalter für unseren Typ da („TPS6290x“), beschreiben die Werte vielleicht einen anderen der Reihe
     const exact = begins.filter(w => !w.key.slice(0, stem.length).includes('?')), wild = !exact.length && !words.some(w => w.key.startsWith(stem))
     const best = (exact.length ? exact : begins).reduce((a, b) => b.key.length > a.key.length || (b.key.length === a.key.length && b.head && !a.head) ? b : a)
@@ -146,28 +178,35 @@ export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages
     // TLV1117LV33 ist nicht der TLV1117, 74LVC… nicht 74HC…: Solche Kürzel hinter der Zahl machen einen anderen Typ daraus
     if (OTHER_TYPE.test(rest)) return { ok: false, why: `Das PDF nennt ${best.raw}, aber nicht ${part.mpn}.` }
     // Nennen Titel und Kopfzeilen unseren Typ nicht und das Blatt ihn auch sonst kaum („pin-to-pin compatible with TPS62140“, „PCM5100“ nur neben „PCM5100A“), beschreibt das Blatt einen anderen
-    const top = wordsOf([{ page: 2, text: pages[0].text.split('\n').slice(0, 14).join('\n') }], title), named = top.some(w => !w.aside && w.key.length >= 3 && /\d/.test(w.key) && (fits(w.key, key) || w.key.startsWith(key))) || (new Set(begins.map(w => w.page)).size >= 3 && !top.some(w => w.key.startsWith(stem) && /^[A-Z]/.test(w.key.slice(stem.length)))) || !top.some(w => /\d{2}/.test(w.key) && w.key.slice(0, 3) === key.slice(0, 3))
+    const top = wordsOf([{ page: 2, text: pages[0].text.split('\n').slice(0, 14).join('\n') }], title), named = top.some(w => !w.aside && w.key.length >= 3 && /\d/.test(w.key) && (fits(w.key, key) || w.key.startsWith(key))) || about.title.some(s => fits(s, key)) || (new Set(begins.map(w => w.page)).size >= 3 && !top.some(w => w.key.startsWith(stem) && /^[A-Z]/.test(w.key.slice(stem.length)))) || !top.some(w => /\d{2}/.test(w.key) && w.key.slice(0, 3) === key.slice(0, 3))
     if (rest.length <= 10) return done('familie', best, rest, wild || !named ? stem : unexplained(rest, best.raw, words, all))
   }
   // Das Blatt nennt eine längere Fassung desselben Typs (Bestellnummern LM358DR2G, wir haben LM358)
   const longer = words.filter(w => !w.aside && w.key.startsWith(key) && !/^\d/.test(w.key.slice(key.length)))
-  if (key.length >= 5 && longer.length && enough(longer)) {
+  if (!aside && key.length >= 5 && longer.length && enough(longer)) {
     // Dahinter darf nur Gehäuse oder Verpackung stehen: Der AO3400A ist nicht der AO3400
     const plain = longer.find(w => !unexplained(w.key.slice(key.length), part.mpn, [], all) || LONE.test(w.key.slice(key.length).replace(PACKING, '')))
     return done('familie', plain ?? longer.find(w => w.head) ?? longer[0], '', plain ? '' : part.mpn)
   }
-  // 3. Baureihe: MMSZ5221B … MMSZ5259B, wenn mindestens drei Geschwister derselben Bauart im Blatt stehen und keines anders heißt
+  // 3. Baureihe: MMSZ5221B … MMSZ5259B, wenn Titel oder Bestelltabelle mindestens zwei Geschwister derselben Bauart nennen
+  if (inRow) return done('reihe', words.find(w => w.head && about.spans.some(s => w.key.startsWith(s.pre))) ?? { raw: about.name, page: 1 })
   const m = stem.match(/^([A-Z]{2,}\d*?)(\d{2,3})$/)
   if (m && m[1].length >= 3) {
-    const kin = words.filter(w => new RegExp(`^${m[1]}[\\d?]{${m[2].length}}`).test(w.key)), names = new Set(kin.map(w => w.key.slice(0, stem.length)))
+    const kin = words.filter(w => (!about.clear || titles.has(w.key) || (about.rows.has(w.key) && related(w.key, about.title))) && new RegExp(`^${m[1]}[\\d?]{${m[2].length}}`).test(w.key)), names = new Set(kin.map(w => w.key.slice(0, stem.length)))
     const nums = [...names].map(n => Number(n.slice(m[1].length))).filter(Number.isFinite), me = Number(m[2])
     if (names.size >= 2 && enough(kin) && (kin.some(w => w.key.includes('?')) || (Math.min(...nums) <= me && me <= Math.max(...nums)))) return done('reihe', kin.find(w => w.head) ?? kin[0])
   }
   for (const s of SERIES) {
     const hit = part.mpn.trim().match(s.mpn); if (!hit) continue
+    // „MMBT2222A“ sieht aus wie Kürzel und Baugröße; nennt der Titel „MMBT2907A“, ist es ein anderer Typ
+    if (hit[2] && about.title.some(t => new RegExp(`^${hit[1]}\\d{2,}`).test(t) && !t.startsWith(hit[1] + hit[2])) && !about.title.some(t => t.startsWith(hit[1] + hit[2]))) continue
     const says = s.says(hit)
     if (says.every(re => re.test(all))) { const pg = pages.find(p => says[says.length - 1].test(p.text)) ?? pages[0]; return done('reihe', { raw: s.name(hit), page: pg.page }) }
   }
+  // Der Kopf nennt die Reihe mit Platzhalter („TPS6284x“): vielleicht eine Ausführung davon, sicher ist es nicht
+  const wide = aside ? words.find(w => w.head && !w.aside && w.key.includes('?') && w.key.length >= stem.length && fits(w.key, key) && about.title.some(t => fits(w.key, t))) : undefined
+  if (wide) return done('familie', wide, '', stem)
+  if (aside && (exact.length || loose.length || begins.length || words.some(w => w.key === key))) return { ok: false, why: `Das PDF erwähnt ${part.mpn} nur nebenbei, es beschreibt ${about.name}.` }
   const says = words.find(w => w.head && /\d{2}/.test(w.raw) && /[A-Za-z]{2}/.test(w.raw) && !/^(\d{4}-\d\d|rev|ds|doc|rohs|iso|aec)/i.test(w.raw))
   return { ok: false, why: `Das PDF nennt ${part.mpn} nicht${says ? ` (oben steht „${says.raw.slice(0, 30)}“)` : ''}.` }
 }
