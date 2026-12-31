@@ -2434,13 +2434,13 @@ Feste Regeln finden nur, wofür es eine Regel gibt. Einen falschen Widerstand, e
 1. Dein KI-Programm mit BoardLab verbinden und die Platine öffnen.
 2. Schreiben: „Prüf die Platine mit review_board bis zum Bericht." Programme, die Vorlagen anzeigen (MCP-Prompts), bieten dafür **gefuehrte_pruefung** an.
 3. Die KI bekommt wenige Zeilen auf einmal: Anschluss, Werte, von BoardLab gerechnete Spannungen und Zeiten, dazu eine Frage. Sie antwortet je Zeile mit in Ordnung, Fehler, Risiko oder unklar.
-4. BoardLab prüft genannte Bauteile, Pins, Netze, Werte und zitierte Meldungen gegen die Platine und weist Erfundenes zurück. Jeder Fund kommt einmal zur Gegenprobe zurück. Am Ende steht der Bericht.
+4. Zu einem Mangel nennt die KI Stelle und Soll. Den Ist-Wert setzt BoardLab selbst aus dem Projekt ein, falsche Angaben weist es zurück. Jeder Fund kommt einmal zur Gegenprobe zurück, berichtigte Urteile bleiben sichtbar. Am Ende steht der Bericht.
 
 Die Antworten stehen im Gesamturteil und in der Freigabe unter **Von der KI beurteilt**, getrennt von den Befunden von BoardLab. Findet die KI einen Fehler oder ein Risiko, bleibt die Platine „fast fertig", bis du ihn behebst oder mit Begründung hinnimmst.
 
 Änderst du ein Teil, seine Beschaltung, eine Spannung, einen Strom oder das Kupfer daran, ist die Frage wieder offen. Widersprechen sich zwei Urteile, bleibt das frühere daneben stehen, und du entscheidest. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.
 
-> ⚠️ **Achtung:** BoardLab prüft, ob der genannte Zustand auf der Platine stimmt. Ob ein Grenzwert aus dem Datenblatt stimmt, den nur die KI nennt, kann es nicht prüfen; im Bericht steht dann „laut KI". Sieh dort selbst nach.
+> ⚠️ **Achtung:** Geprüft ist nur der Ist-Wert, der mit „laut BoardLab" dasteht. Vorgaben „laut KI" und alles unter „Aussage der KI, nicht geprüft" musst du selbst nachsehen. Ein „ok" der KI zählt nicht, wenn BoardLab an diesem Teil oder Netz einen Mangel meldet.
 
 Für kleine Modelle gibt es ein Werkzeugprofil mit nur 15 Werkzeugen: beim Eintrag in deinem KI-Programm die Umgebungsvariable BOARDLAB_PROFIL auf pruefen setzen oder --profil=pruefen anhängen. Ohne Angabe bleiben alle Werkzeuge.
 

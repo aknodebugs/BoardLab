@@ -154,7 +154,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
 
   // beantwortet der Haupt-Thread (server.ts), damit es auch während einer Rechnung und einer Pause geht; hier nur die Beschreibung
   if (hooks.feedback) tool('get_user_feedback', 'Hinweise des Nutzers aus dem BoardLab-Fenster abholen: wenn eine Antwort nutzer_hinweis enthält oder er pausiert hat.¦ Nennt auch gewählte Bauteile oder Netze und ob er pausiert hat.',
-    { wait_s: z.number().min(0).max(40).optional().describe('¦so lange auf einen Hinweis warten, Standard 0') }, () => ({ notes: [] }), true)
+    { cancel: z.boolean().optional().describe('true = Auftrag abbrechen'), wait_s: z.number().min(0).max(40).optional().describe('¦so lange auf einen Hinweis warten, Standard 0') }, () => ({ notes: [] }), true)
 
   if (hooks.feedback) tool('open_boardlab', 'BoardLab-Fenster öffnen oder um Mitarbeit am dort offenen Projekt bitten; nennt Projekt und Auswahl des Nutzers.', {}, () => hooks.window?.open(), 'files')
 
