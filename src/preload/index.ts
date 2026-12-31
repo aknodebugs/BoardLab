@@ -45,6 +45,12 @@ contextBridge.exposeInMainWorld('boardlab', {
   openDatasheet: (code: string): Promise<string> => ipcRenderer.invoke('datasheet:open', code),
   saveFile: (name: string, content: string, isDataUrl = false): Promise<string | false> => ipcRenderer.invoke('file:save', name, content, isDataUrl),
   saveKicad: (name: string, pcb: string, project: string): Promise<{ name: string; project: boolean } | null> => ipcRenderer.invoke('file:saveKicad', name, pcb, project),
+  // Vorhandenes arduino-cli zum Übersetzen von Sketchen (src/main/arduino.ts)
+  arduino: {
+    stand: (chip?: string): Promise<unknown> => ipcRenderer.invoke('arduino:stand', chip),
+    uebersetze: (a: { src: string; chip: string; takt: number }): Promise<unknown> => ipcRenderer.invoke('arduino:uebersetze', a),
+    abbrechen: (): Promise<void> => ipcRenderer.invoke('arduino:abbrechen')
+  },
   savePdf: (name: string, html: string): Promise<boolean> => ipcRenderer.invoke('file:pdf', name, html),
   // Projektdatei: direkt in die bekannte Datei speichern, „Speichern unter …", Sperre auf dem Netzlaufwerk
   project: {

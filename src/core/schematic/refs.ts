@@ -31,6 +31,7 @@ export function renameSim<C extends object>(cfg: C, m: RefMap): C {
   if (isObj(c.ext)) out.ext = keys(c.ext, ofNet(m))
   for (const k of ['pins', 'gpio', 'connPins', 'closed', 'flip', 'pinmap']) if (isObj(c[k])) out[k] = keys(c[k] as Record<string, unknown>, ofPin(m))
   if (typeof c.gnd === 'string') out.gnd = ofNet(m)(c.gnd)
+  if (typeof c.fwRef === 'string') out.fwRef = m.refs.get(c.fwRef) ?? c.fwRef
   return out as C
 }
 /** Gespeicherte Eingaben (Texte mit JSON, siehe renderer/boardInputs.ts); Firmware-Quelltext bleibt, wie er ist */

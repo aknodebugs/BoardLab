@@ -311,8 +311,9 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     a => s.connectorCheck(a))
   registerCalcTools(tool, s)
   registerSimTools(tool, s)
-  tool('check_firmware', 'Arduino-Sketch auf der Schaltung prüfen: Übersetzung, GPIO gegen Netze, serielle Ausgabe. Ohne Sketch nur die Pinbelegung.¦ Rechnet im Programm wie der Bereich „Firmware" im Prüfstand und überträgt nichts auf einen Controller.', {
-    sketch: z.string().max(200_000).optional().describe('¦Quelltext'), path: z.string().optional().describe('.ino-Datei'), run_ms: z.number().positive().max(5000).optional().describe('¦gerechnetes Zeitfenster in ms, Standard 100')
+  tool('check_firmware', 'Sketch oder fertiges Programm auf der Schaltung prüfen: GPIO gegen Netze, serielle Ausgabe.¦ Fertige Programme: AVR (.hex, .elf) und RP2040 (.uf2, .elf). Ohne Code nur die Pinbelegung. Rechnet im Programm wie der Bereich „Firmware" im Prüfstand und überträgt nichts auf einen Controller.', {
+    sketch: z.string().max(200_000).optional().describe('¦Quelltext'), path: z.string().optional().describe('¦.ino, .hex, .elf, .uf2 oder .zip'), run_ms: z.number().positive().max(5000).optional().describe('¦gerechnetes Zeitfenster in ms, Standard 100'),
+    controller: z.string().optional().describe('¦Bezeichner, wenn mehrere Controller auf der Platine sitzen'), mhz: z.number().optional().describe('¦Takt für ein fertiges AVR-Programm; sonst vom Quarz der Platine')
   }, a => s.checkFirmware(a), true)
   registerHandTools(tool, s)
   registerLayoutTools(tool, s)

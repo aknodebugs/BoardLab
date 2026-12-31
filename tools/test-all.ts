@@ -31,7 +31,7 @@ const TIMEOUT: Record<string, number> = { entwurf: 900, beispielwuensche: 600, g
 const MAY_SKIP: Record<string, string> = {
   online: 'Internet', datenblaetterNetz: 'Internet', freerouting: 'Programm Freerouting', bringup: 'eigene Platinen (BOARDLAB_BRINGUP_DIR)', easyedaSchematic: 'eigene Projekte (BOARDLAB_EASYEDA_DIR)', hotLoop: 'eigene Projekte (BOARDLAB_EASYEDA_DIR)',
   datasheet: 'eigene Datenblätter (BOARDLAB_DATASHEET_DIR)', drc: 'eigene Altium-Platinen', jlcOptimize: 'JLC-Sortiment und eigene Platine', bomprice: 'JLC-Sortiment', blocks: 'JLC-Sortiment', parts: 'JLC-Sortiment',
-  step: '3D-Modelle der vollen Bibliothek', pinout: 'volle KiCad-Bibliothek', mcpb: 'Electron für Windows', mcpWire: 'Electron', models: 'Rechte für Verknüpfungen', bruecke: 'Rust unter Windows'
+  step: '3D-Modelle der vollen Bibliothek', pinout: 'volle KiCad-Bibliothek', mcpb: 'Electron für Windows', mcpWire: 'Electron', models: 'Rechte für Verknüpfungen', bruecke: 'Rust unter Windows', arduinoCli: 'Arduino IDE'
 }
 /** Diese Tests vergleichen mit der vollen Bibliothek; der Auszug im Projekt reicht ihnen nicht */
 const FULL_LIB = new Set(['pinout'])

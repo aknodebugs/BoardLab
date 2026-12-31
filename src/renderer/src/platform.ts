@@ -29,7 +29,15 @@ export interface EasyProject { name: string; path: string }
 export interface EasyStatus { installed: boolean; open: EasyProject[]; recent: EasyProject[]; error?: string }
 /** Antwort nach „In EasyEDA zeigen": was dort gerade auf der Platine liegt, auch Ungespeichertes. Teile: Bezeichner */
 export interface EasyShown { how: string; parts: string[]; tracks: number; vias: number }
+/** Arduino-Umgebung auf diesem Rechner; grund: warum sie für den Controller nicht geht */
+export interface ArduinoStand { version: string; kern: string; grund: string }
+export interface ArduinoApi {
+  stand(chip?: string): Promise<ArduinoStand | null>
+  uebersetze(a: { src: string; chip: string; takt: number }): Promise<{ ok: boolean; hex?: Uint8Array; fehler: string[]; warnungen: string[]; womit: string }>
+  abbrechen(): Promise<void>
+}
 interface Api {
+  arduino?: ArduinoApi
   openBoard(): Promise<OpenedFile | null>
   /** Pfad der geschriebenen Datei, false = abgebrochen */
   saveFile(name: string, content: string, isDataUrl?: boolean): Promise<string | false>
@@ -216,6 +224,9 @@ export interface LibraryInfo { dir: string; found: boolean; grund?: boolean; /**
 /** Datei, mit der das Programm gestartet wurde (nur in der Desktop-Anwendung). */
 export const initialBoardFile = async () => (await api?.initialBoard?.()) ?? null
 const api = (window as unknown as { boardlab?: Api }).boardlab
+
+/** nur in der Desktop-Anwendung */
+export const arduinoCli = api?.arduino
 
 const isBoardFile = (name: string) => new RegExp(`\\.(${BOARD_EXTENSIONS.join('|')})$`, 'i').test(name)
 /** Aus mehreren gewählten oder abgelegten Dateien die Platine heraussuchen, dazu bei KiCad Projektdatei und eigene Regeln, bei EAGLE den Schaltplan */
