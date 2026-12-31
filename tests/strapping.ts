@@ -86,6 +86,14 @@ console.log('STM32')
   is(f4('VC1', 'VC2', [two('C8', '2.2u', 'VC1', 'GND')]), 'mcu-core-cap', 'error', 'F4: VCAP_2 ohne Kondensator')
   is(f4('VC1', 'VC2', [two('C8', '100n', 'VC1', 'GND'), two('C9', '2.2u', 'VC2', 'GND')]), 'mcu-core-cap', 'warn', 'F4: 100 nF statt 2,2 µF')
   is(f4('+3V3', 'VC2', [two('C9', '2.2u', 'VC2', 'GND')]), 'mcu-core-cap', 'error', 'F4: VCAP an der Versorgung')
+  const at = (b: Board, rule: string, re: RegExp, m: string) => { const l = all(b, rule).filter(x => x.state === 'error'); ok(l.some(x => re.test(x.title ?? '')), `${m}: ${l.map(x => x.title).join(' | ') || 'nichts'}`) }
+  at(f4('GND', 'GND', []), 'mcu-core-cap', /an Masse/, 'F4: beide VCAP an Masse ist ein Kurzschluss, kein fehlender Kondensator')
+  at(f4('VC1', 'VC2', [two('R9', '0', 'VC1', 'GND'), two('C8', '2.2u', 'VC1', 'GND'), two('C9', '2.2u', 'VC2', 'GND')]), 'mcu-core-cap', /über R9 an Masse/, 'F4: VCAP über 0 Ω an Masse, trotz Kondensator')
+  // ATmega32U4: Bei 3,3 V gehört UCAP an VCC, bei 5 V zerstört das den USB-Teil
+  const u4 = (v: string, u: string, more: PartDef[] = []) => build([ic('ATmega32U4-AU', { VCC: v, 'VCC#2': v, AVCC: v, UVCC: v, UCAP: u, GND: 'GND', UGND: 'GND', RESET: '', PB1: '', PB2: '', PB3: '' }), two('C1', '100n', v, 'GND'), two('C2', '100n', v, 'GND'), two('C3', '100n', v, 'GND'), two('C4', '1u', v, 'GND'), ...more])
+  const cap = (b: Board) => all(b, 'mcu-core-cap').map(x => x.state).join(); ok(cap(u4('+3V3', '+3V3')) === 'ok', `32U4 an 3,3 V, UCAP an VCC: in Ordnung (${cap(u4('+3V3', '+3V3'))})`)
+  is(u4('+5V', '+5V'), 'mcu-core-cap', 'error', '32U4 an 5 V, UCAP an VCC'); is(u4('+5V', 'UC', [two('C5', '1u', 'UC', 'GND')]), 'mcu-core-cap', 'ok', '32U4 an 5 V, UCAP nur mit Kondensator')
+  is(u4('VSYS_X', 'VSYS_X'), 'mcu-core-cap', 'unknown', '32U4, UCAP an VCC mit unbekannter Spannung: nicht geprüft')
 }
 
 console.log('Gehäusetabelle ohne Pinnamen')
@@ -97,6 +105,9 @@ console.log('Gehäusetabelle ohne Pinnamen')
 
 console.log('RP2040, SAMD21, ATmega, nRF52, CH32V003')
 {
+  for (const [n, z] of [['0 Ω', two('R9', '0', 'DV', 'GND')], ['Ferrit', two('FB1', '600R', 'DV', 'GND')], ['1 Ω', two('R9', '1', 'DV', 'GND')]] as const) { const l = strapChecks(build([ic('RP2040', { IOVDD: '+3V3', 'IOVDD#2': '+3V3', USB_VDD: '+3V3', ADC_AVDD: '+3V3', VREG_VIN: '+3V3', VREG_VOUT: '+1V1', DVDD: 'DV', GND: 'GND' }), two('C1', '1u', '+1V1', 'GND'), two('C2', '100n', 'DV', 'GND'), z])).filter(x => /DVDD/.test(x.title ?? x.what)); ok(l.some(x => x.state === 'error' && /an Masse/.test(x.title!)) && !l.some(x => x.rule === 'mcu-core-rail' && x.state === 'ok'), `DVDD über ${n} an Masse: ${l.filter(x => x.state === 'error').map(x => x.title).join(' | ') || 'kein Fehler'}`) }
+  { const l = strapChecks(build([f1({ VDD: 'VX' }), ...caps, two('C9', '100n', 'VX', 'GND'), two('R9', '0', 'VX', 'GND')])); ok(l.some(x => x.state === 'error' && /VDD liegt über R9 an Masse/.test(x.title ?? '')), 'STM32: VDD-Pin über 0 Ω an Masse') }
+  { const l = strapChecks(build([f1({ VDD: 'VX' }), ...caps, two('C9', '100n', 'VX', 'GND'), two('R9', '0', 'VX', '+3V3')])); ok(!l.some(x => /an Masse/.test(x.title ?? '')), 'STM32: VDD-Pin über 0 Ω an 3,3 V ist kein Kurzschluss') }
   const rp = (x: Record<string, string> = {}) => ic('RP2040', { IOVDD: '+3V3', 'IOVDD#2': '+3V3', USB_VDD: '+3V3', ADC_AVDD: '+3V3', VREG_VIN: '+3V3', VREG_VOUT: '+1V1', DVDD: '+1V1', QSPI_SS: 'SS', USB_DP: 'DP', USB_DM: 'DM', XIN: 'XI', XOUT: 'XO', SWCLK: 'SWCLK', SWDIO: 'SWDIO', GND: 'GND', ...x })
   const fl: PartDef = ['U2', 'W25Q16', { 1: 'SS', 8: '+3V3', 4: 'GND' }], c11 = two('C9', '1u', '+1V1', 'GND'), y12: PartDef = ['Y1', '12MHz', { 1: 'XI', 2: 'XO' }]
   is(build([rp(), fl, c11, ...caps, y12]), 'mcu-boot', 'ok', 'QSPI_SS nur am Flash')

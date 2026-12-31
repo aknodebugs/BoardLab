@@ -3,29 +3,35 @@
 import type { Board, Footprint } from '../model'
 import { padRoles } from '../review/voltages'
 
-/** Nur mit eigener Kernspannung denkbar: RP2040 VREG_VOUT, RP2350 VREG_LX, STM32 VCAP, SAMD VDDCORE, nRF52 DEC1 bis DEC6 und DECUSB */
-const CORE_PIN = /^(VREG_?V?OUT|VREG_?LX|VCAP_?\d*|VCORE|VDD_?CORE|DEC\d|DECUSB)$/i
-/** DVDD ist zweideutig: beim RP2040 und bei Audio-Codecs der Kern, bei vielen Wandlern die Versorgung der Digitalpins (AVDD 5 V, DVDD 3,3 V) */
-const DIGITAL = /^DVDD\d?$/i
+/** Nur mit eigener Kernspannung denkbar: RP2040 VREG_VOUT, RP2350 VREG_LX, STM32 VCAP, SAMD VDDCORE, nRF52 DEC1 bis DEC6 und DECUSB, ATmega32U4 UCAP (USB-Regler), FPGA VCCINT, PSoC VCCD */
+const CORE_PIN = /^(VREG_?V?OUT|VREG_?LX|VCAP_?\d*|UCAP|VCORE|VDD_?CORE|VCC_?INT|VCCD\d?|DEC\d(_?(DEC)?\d)?|DECUSB)$/i
+/** DVDD ist zweideutig: beim RP2040 und bei Audio-Codecs der Kern, bei vielen Wandlern die Versorgung der Digitalpins (AVDD 5 V, DVDD 3,3 V). Ebenso DCVDD und VDDD */
+const DIGITAL = /^(DVDD|DCVDD|VDDD)\d?$/i
+/** Analogteil oder Endstufe mit eigener Versorgung: Daneben speist DVDD die Digitalpins */
+const OTHER_PART = /^(AVDD|VDDA|AVCC|PVDD|PVCC|HVDD|SPKVDD|VM)\d?$/i
 /** eigene Versorgung der Ein- und Ausgänge; VDDIO2 des STM32 speist nur einzelne Ports und zählt darum nicht */
 const IO_PIN = /^(IOVDD\d?|QSPI_?IOVDD|VDD_?IO[01]?|VCC_?IO\d?|VIO|DBVDD|OVDD)$/i
 const SUPPLY = /^(IOVDD|VDD\w*|VCC\w*|3V3|USB_?VDD|ADC_?AVDD|VREG_?V?IN)$/i
 const clean = (n: string | undefined) => (n ?? '').replace(/[~{}]/g, '').toUpperCase()
+/** Ein Pin mit mehreren Namen („DEC4/DEC6") ist nur dann ein Kernpin, wenn es alle seine Namen sind */
+const isCore = (n: string) => n !== '' && n.split(/[/,]/).every(t => CORE_PIN.test(t.trim())), hasName = (n: string, re: RegExp) => n.split(/[/,]/).some(t => re.test(t.trim()))
 
 export interface NamedPin<N> { name: string; net: N }
-/** Kernspannungsnetze aus Pinname und Netz. DVDD zählt nur, wenn der Baustein einen eigenen Regler dafür hat oder seine Pins an einem anderen Netz gespeist werden */
+/** Kernspannungsnetze aus Pinname und Netz. DVDD zählt nur, wenn es am eigenen Regler hängt oder die Pins an einem anderen Netz gespeist werden: Ein VCAP-Pin allein sagt nichts über DVDD */
 export function coreNetsOf<N>(pins: readonly NamedPin<N>[]): Set<N> {
-  const l = pins.filter(p => p.net).map(p => ({ name: clean(p.name), net: p.net })), core = new Set(l.filter(p => CORE_PIN.test(p.name)).map(p => p.net)), own = pins.some(p => CORE_PIN.test(clean(p.name)))
-  for (const p of l) if (DIGITAL.test(p.name) && (own || l.some(q => IO_PIN.test(q.name) && q.net !== p.net))) core.add(p.net)
+  const l = pins.filter(p => p.net).map(p => ({ name: clean(p.name), net: p.net })), core = new Set(l.filter(p => isCore(p.name)).map(p => p.net)), io = l.filter(q => hasName(q.name, IO_PIN)).map(q => q.net)
+  for (const p of l) if (hasName(p.name, DIGITAL) && io.length && !io.includes(p.net)) core.add(p.net)
   // Speist das Netz zugleich einen anderen Versorgungspin, ist es eine Schiene und kein Kernnetz
-  for (const p of l) if (core.has(p.net) && SUPPLY.test(p.name) && !CORE_PIN.test(p.name)) core.delete(p.net)
+  for (const p of l) if (core.has(p.net) && (hasName(p.name, SUPPLY) || hasName(p.name, IO_PIN)) && !isCore(p.name) && !DIGITAL.test(p.name)) core.delete(p.net)
   return core
 }
-/** Netze, an denen die Ein- und Ausgänge hängen, wenn die Pinnamen es sagen: eigene IO-Versorgung, sonst DVDD neben AVDD. Leer = nicht zu erkennen */
+/** Netze, an denen die Ein- und Ausgänge hängen, wenn die Pinnamen es sagen: eigene IO-Versorgung, sonst DVDD neben AVDD oder PVDD. Leer = nicht zu erkennen */
 export function ioNetsOf<N>(pins: readonly NamedPin<N>[]): Set<N> {
-  const l = pins.filter(p => p.net).map(p => ({ name: clean(p.name), net: p.net })), core = coreNetsOf(pins), of = (re: RegExp) => new Set(l.filter(p => re.test(p.name) && !core.has(p.net)).map(p => p.net)), io = of(IO_PIN)
-  return io.size ? io : l.some(p => /^AVDD\d?$/.test(p.name)) ? of(DIGITAL) : new Set()
+  const l = pins.filter(p => p.net).map(p => ({ name: clean(p.name), net: p.net })), core = coreNetsOf(pins), of = (re: RegExp) => new Set(l.filter(p => hasName(p.name, re) && !core.has(p.net)).map(p => p.net)), io = of(IO_PIN)
+  return io.size ? io : l.some(p => hasName(p.name, OTHER_PART)) ? of(DIGITAL) : new Set()
 }
 const named = (board: Board, f: Footprint): NamedPin<number>[] => { const roles = padRoles(board, f); return f.pads.map(p => ({ name: roles.get(p.num) ?? '', net: p.net })) }
 export const coreNets = (board: Board, f: Footprint): Set<number> => coreNetsOf(named(board, f))
 export const ioNets = (board: Board, f: Footprint): Set<number> => ioNetsOf(named(board, f))
+/** Welche dieser Netze können die Ein- und Ausgänge speisen? Die eigene IO-Versorgung, wenn sie zu erkennen ist, sonst alle außer der Kernspannung */
+export const pinSupplies = (board: Board, f: Footprint, nets: readonly number[]): number[] => { const io = ioNets(board, f), inner = coreNets(board, f); return nets.filter(n => io.size ? io.has(n) : !inner.has(n)) }
