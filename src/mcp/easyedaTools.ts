@@ -585,13 +585,13 @@ class Wechsel {
   /** Vorgaben aus einer früheren Sitzung, die beim letzten Lesen dazukamen */
   private restored: string[] = []
   /** gespeicherte Vorgaben, deren Netz es nicht mehr gibt */
-  private lost: string[] = []; private merged: string[] = []; /** auf umbenannte Netze gewandert */ private renamed: string[] = []; /** vorher zurückgelegt, gilt wieder */ private back: string[] = []
+  private lost: string[] = []; private merged: string[] = []; /** auf umbenannte Netze gewandert */ private renamed: string[] = []; /** vorher zurückgelegt, gilt wieder */ private revived: string[] = []
   /** Stand aus EasyEDA lesen und ins offene Projekt übernehmen */
   private load(m: Memo, state: string): Board {
     const s = this.s, base = loadBoardFile(m.path, m.board), file = this.own(m.path)
     // Eigene Angaben (Lagenaufbau, Freigaben, Messwerte) gehören zu einer Platine: nicht auf die zweite im selben Projekt übertragen
     const here = file && (this.loaded?.docs === s.docs ? this.loaded.board === m.board : !m.board || sameBoard(s.board!, base))
-    this.reading = true; this.restored = []; this.lost = []; this.merged = []; this.renamed = []; this.back = []
+    this.reading = true; this.restored = []; this.lost = []; this.merged = []; this.renamed = []; this.revived = []
     try {
       if (here) {
         s.board = carryOver(s.board!, base, this.pulled?.base)
@@ -607,7 +607,7 @@ class Wechsel {
   }
   private take(m: Memo, w: Restored, first: boolean) {
     if (w.said.length) { if (first) this.s.adopt(w.board); else this.s.board = w.board }
-    if (first) this.restored = w.said; this.lost = w.lost; this.merged = w.merged; this.renamed = w.renamed; this.back = w.back
+    if (first) this.restored = w.said; this.lost = w.lost; this.merged = w.merged; this.renamed = w.renamed; this.revived = w.back
     if (m.inputs) { const { waiting: _, ...rest } = m.inputs; m.inputs = w.waiting ? { ...rest, waiting: w.waiting } : rest }
   }
   /** Was in EasyEDA zu ändern ist: die Layoutkritik mit ihren Aufrufen, übersetzt für easyeda_board */
@@ -677,7 +677,7 @@ class Wechsel {
       const final = !errors && !unchecked.length && run.verdict === 'bestellfertig' && !work
       return {
         ...(work ? this.mine === m || elsewhere(work) ? { running: `${this.mine === m ? runningText(work) : BUSY_ELSEWHERE} Offene Netze in dieser Prüfung sagen noch nichts.` } : { interrupted: brokenText(work) } : {}),
-        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.renamed.length ? { renamed: `Vorgaben sind mit ihrem Netz gewandert: ${this.renamed.slice(0, 20).join(', ')}${this.renamed.length > 20 ? ' …' : ''}. Stimmt das nicht, am richtigen Netz neu eintragen.` } : {}), ...(this.back.length ? { back: `Zurückgelegte Vorgaben gelten wieder: ${this.back.join(', ')}.` } : {}), ...(this.lost.length ? { not_restored: `Zurückgelegt, nicht gelöscht: ${this.lost.join(', ')}. Das Netz ist nicht mehr zu erkennen, oder die Lagenzahl ist eine andere. Taucht es wieder auf, gilt die Vorgabe von selbst wieder. Sonst mit dem Nutzer klären, am heutigen Netz neu eintragen und danach easyeda_check mit drop_waiting: true.` } : {}), ...(this.merged.length ? { conflict: `Widersprüchliche Vorgaben: ${this.merged.join('; ')}. Sind die Netze absichtlich verbunden? Sonst ist es ein Kurzschluss. Mit dem Nutzer klären und den richtigen Wert eintragen; der andere bleibt zurückgelegt, bis die Netze wieder getrennt sind oder easyeda_check mit drop_waiting: true ihn verwirft.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(b.tracks.length ? { layout_opinion: opinionLines(b) } : {}), ...(stock ? { stock } : {}),
+        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.renamed.length ? { renamed: `Vorgaben sind mit ihrem Netz gewandert: ${this.renamed.slice(0, 20).join(', ')}${this.renamed.length > 20 ? ' …' : ''}. Stimmt das nicht, am richtigen Netz neu eintragen.` } : {}), ...(this.revived.length ? { back: `Zurückgelegte Vorgaben gelten wieder: ${this.revived.join(', ')}.` } : {}), ...(this.lost.length ? { not_restored: `Zurückgelegt, nicht gelöscht: ${this.lost.join(', ')}. Das Netz ist nicht mehr zu erkennen, oder die Lagenzahl ist eine andere. Taucht es wieder auf, gilt die Vorgabe von selbst wieder. Sonst mit dem Nutzer klären, am heutigen Netz neu eintragen und danach easyeda_check mit drop_waiting: true.` } : {}), ...(this.merged.length ? { conflict: `Widersprüchliche Vorgaben: ${this.merged.join('; ')}. Sind die Netze absichtlich verbunden? Sonst ist es ein Kurzschluss. Mit dem Nutzer klären und den richtigen Wert eintragen; der andere bleibt zurückgelegt, bis die Netze wieder getrennt sind oder easyeda_check mit drop_waiting: true ihn verwirft.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(b.tracks.length ? { layout_opinion: opinionLines(b) } : {}), ...(stock ? { stock } : {}),
         ...(first ? {} : { fixed: c.fixed.slice(0, 20), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
         ...(first ? {} : { still_open: view(c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }),
         ...(run.blockers?.length ? { blockers: run.blockers } : {}), ...(run.open_points?.length ? { open_points: run.open_points } : {}), ...(unchecked.length ? { not_checked: unchecked } : {}), ...(fixes.length ? { fixes } : {}), ...(r.drcTotal && r.drcTotal > 300 ? { easyeda_total: r.drcTotal } : {}),
