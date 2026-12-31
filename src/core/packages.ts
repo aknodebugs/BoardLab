@@ -36,6 +36,8 @@ export type PkgStyle =
   | 'hc49' | 'cylinder' | 'ceramic' | 'osc'
   | 'holder' | 'clip' | 'coin' | 'cell' | 'castellated' | 'antenna'
   | 'standoff' | 'shield' | 'heatsink' | 'loop'
+  /** Schraubanschluss aus gebogenem Blech oder Vollmetall, eingelötet (Bolzenklemme für hohe Ströme) */
+  | 'bolt'
 
 /** Herkunft eines Maßes: am geladenen 3D-Modell gemessen, Datei (Umriss, Höhe, 3D-Körper), Name der Bauform, Normgehäuse/Baureihe, Schätzung */
 export type PkgFrom = 'model' | 'file' | 'name' | 'std' | 'est'
@@ -225,8 +227,20 @@ export function classify(f: Footprint): PkgInfo {
   const silk = layerBox(f, '.SilkS'), crt = layerBox(f, '.CrtYd')
   if (plausible(silk, lay)) c.hint = silk
   else if (boxOk(crt) && plausible(grown(crt, -0.25), lay)) c.hint = grown(crt, -0.25)
-  const r = recognise(c)
+  const r = boltTerminal(c, recognise(c))
   return r.kind === 'none' ? r : fromModel(f, withHeight(c, r))
+}
+
+/**
+ * Eingelöteter Schraubanschluss („PCB Welding Terminal"): Die Bauform nennt nur Maße und Beine. Ohne Angabe der Bibliothek zählt, dass ein
+ * bedrahtetes Teil mit drei und mehr großen Beinen, die alle am selben Netz liegen, nichts anderes sein kann als ein Stück Metall. Die
+ * Art (Stecker oder unbekannt) bleibt, es ändert sich nur das Aussehen.
+ */
+function boltTerminal(c: Ctx, r: PkgInfo): PkgInfo {
+  if (r.kind !== 'tht' && r.kind !== 'connector' && r.kind !== 'generic' || r.style && r.style !== 'box' || r.flat || c.lay.smd || !c.lay.pins.length) return r
+  const pins = c.lay.pins.map(p => p.p), told = /WELD(?:ING)? TERMINAL|SOLDER(?:ING)? TERMINAL|SCREW LUG|THREADED TERMINAL/.test(normName(`${c.f.props.Description ?? ''} ${c.f.descr ?? ''}`).replace(/[-_]/g, ' '))
+  const one = pins.length >= 3 && pins[0].net > 0 && pins.every(p => p.net === pins[0].net) && pins.every(p => (p.drill?.w ?? p.drill?.d ?? 0) >= 1.4 || (p.drill?.d ?? 0) >= 1.4) && /^(?:J|X|P|CN|TB|KL|K)[A-Z]{0,2}$/.test(c.ref)
+  return told || one ? { ...r, style: 'bolt', label: 'Schraubanschluss', h: Math.min(12, Math.max(4, Math.min(r.l, r.w) * 0.85)), hFrom: 'est' } : r
 }
 
 /**
@@ -257,7 +271,9 @@ function withHeight(c: Ctx, r: PkgInfo): PkgInfo {
   // Buchsen- und Stiftleisten, USB: „H7.45" im Namen ist dort ein Einbaumaß, und Quelldaten nennen oft die Pinlänge
   const loose = r.kind === 'header' || r.kind === 'socket' || r.kind === 'usb' || r.kind === 'xt' || r.kind === 'mech' || r.style === 'b2b'
   if (own && own > 0.1 && own < 90 && (!loose || own > r.h * 0.6 && own < r.h * 1.8)) return { ...out, h: round(own), hFrom: 'file' }
-  if (c.dim.h && c.dim.h > 0.1 && c.dim.h < 90 && !loose) return { ...out, h: round(c.dim.h), hFrom: 'name' }
+  // „TO-220AB-3_L10.4-W4.6-H9.2" misst den Kunststoff, nicht die Höhe des stehenden Teils
+  const upright = r.kind === 'to220' && !r.flat && (c.dim.h ?? 0) < r.h * 0.8
+  if (c.dim.h && c.dim.h > 0.1 && c.dim.h < 90 && !loose && !upright) return { ...out, h: round(c.dim.h), hFrom: 'name' }
   // Feld „Height" vieler Bibliotheken: ersetzt nur eine Schätzung und nur in ihrer Größenordnung (es gibt dort grobe Tippfehler)
   const told = r.hFrom === 'est' ? toldHeight(c.f) : 0
   if (told > r.h * 0.55 && told < r.h * 1.8) return { ...out, h: round(told), hFrom: 'file' }

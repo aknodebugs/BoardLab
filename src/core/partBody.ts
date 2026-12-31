@@ -24,6 +24,7 @@ export function useFileBody(f: Footprint, pk: PkgInfo): boolean {
 const DARK: [number, number, number] = [0.12, 0.12, 0.13], METAL: [number, number, number] = [0.74, 0.75, 0.77], WHITE: [number, number, number] = [0.92, 0.91, 0.87]
 /** Körperfarbe für vereinfachte Darstellungen (0…1) */
 export function bodyColor(pk: PkgInfo): [number, number, number] {
+  if (pk.style === 'bolt') return METAL
   switch (pk.kind) {
     case 'chipC': return [0.74, 0.65, 0.5]
     case 'chipLED': case 'led5050': return [0.93, 0.93, 0.88]
