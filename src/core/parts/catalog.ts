@@ -37,6 +37,11 @@ const ranges = (t: string): [number, number][] => [...t.matchAll(/(?<![\d.~-])(\
 const plain = (t: string) => t.replace(/[-±]?\d+(?:\.\d+)?\s*[a-zA-Zµμ]*\s*[~～]\s*[-+]?\d+(?:\.\d+)?\s*[a-zA-Zµμ]+/g, ' ').replace(/±\s*\d+(?:\.\d+)?\s*[a-zA-Z]+/g, ' ').replace(/\d+(?:\.\d+)?\s*[a-zA-Zµμ]*Ω?@\S*/g, ' ')
 const all = (t: string, u: string) => quantities(plain(t), u).map(x => x.v).filter(v => v > 0)
 const max = (l: number[]) => l.length ? Math.max(...l) : undefined, min = (l: number[]) => l.length ? Math.min(...l) : undefined
+/** Eingangsbereich eines Wandlers. Stehen zwei Bereiche da, ist beim Abwärtswandler der mit der Referenz (0,5 bis 1,3 V) als Anfang der Ausgang; sonst ist es nicht zuzuordnen */
+function inputRange(t: string): [number, number] | undefined {
+  const l = ranges(t).filter((r, i, a) => a.findIndex(q => q[0] === r[0] && q[1] === r[1]) === i); if (l.length < 2) return l[0]
+  const out = l.filter(r => r[0] >= 0.5 && r[0] <= 1.3), rest = l.filter(r => !out.includes(r)); return /Buck(?!-?\s?Boost)|Step-?\s?down/i.test(t) && !/Boost|Step-?\s?up/i.test(t) && rest.length === 1 ? rest[0] : undefined
+}
 export function readCatalog(n: CatalogNote): CatalogLimits {
   const t = `${n.descr ?? ''}`.replace(/(\d),(\d)/g, '$1.$2'), c = n.category || t, V = all(t, 'V'), A = all(t, 'A').filter(a => a >= 0.01), only = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
   if (/Resettable Fuse|Disposable fuse|(^|\W)Fuses?(\W|$)/i.test(c) && !/holder/i.test(c)) return only({ amps: min(A), volts: min(V) })
@@ -47,7 +52,7 @@ export function readCatalog(n: CatalogNote): CatalogLimits {
   if (/Bipolar|BJT/i.test(c)) { const v = max(V); return v && v >= 10 ? { part: only({ cls: 'bjt' as const, vceMax: v, icMax: max(A), polarity: /PNP/.test(t) ? 'PNP' as const : /NPN/.test(t) ? 'NPN' as const : undefined }) } : {} }
   if (/Schottky|Switching Diode|Fast Recovery|High Efficiency|Diodes - General|Rectifier/i.test(c) && !/Bridge/i.test(c)) { const v = max(V); return v && v >= 10 ? { part: only({ cls: 'diode' as const, vrrm: v, ifMax: min(A) }) } : {} }
   if (/Linear|LDO|Low Drop/i.test(c)) { const v = max(V); return v ? { part: only({ vinMax: v, ioutMax: max(A) }) } : {} }
-  if (/DC-DC Converter|Charge Pump/i.test(c)) { const r = ranges(t)[0]; return r ? { part: only({ vinMin: r[0], vinMax: r[1], ioutMax: max(A) }) } : {} }
+  if (/DC-DC Converter|Charge Pump/i.test(c)) { const r = inputRange(t); return r ? { part: only({ vinMin: r[0], vinMax: r[1], ioutMax: max(A) }) } : {} }
   if (/Terminal Block|Header|Battery Connector|Power Connector/i.test(c)) return only({ amps: min(A.filter(a => a >= 0.1)) })
   return {}
 }

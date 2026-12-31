@@ -1,0 +1,114 @@
+// Falsche Entwarnungen: Jede Ausnahme von einer Warnung braucht eine geprüfte Bedingung. Je Fall einer, in dem gewarnt werden muss, und einer, der
+// zu Recht still bleibt.   npx tsx tests/entwarnung.ts
+import { netCurrents, trackLoads } from '../src/core/current/ampacity'
+import { smallDiode } from '../src/core/current/loadPath'
+import { setNetVoltageTool } from '../src/core/design/netVolts'
+import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
+import { thinTracks } from '../src/core/edit/route/pinch'
+import { ipc2221Width } from '../src/core/checks'
+import type { Board, Footprint } from '../src/core/model'
+import { readCatalog } from '../src/core/parts/catalog'
+import { valueCoverage } from '../src/core/quality/coverage'
+import { boardRelease } from '../src/core/quality/verdict'
+import { designReview } from '../src/core/review/review'
+import { guidedBlocks, guidedState, judge } from '../src/core/review/guided'
+import { releaseView } from '../src/mcp/quality'
+import { schaltung, type P } from './fixtures/schaltung'
+
+let failed = 0
+const ok = (c: unknown, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
+const R6 = 'Resistor_SMD:R_0603_1608Metric', R8 = 'Resistor_SMD:R_0805_2012Metric', C = 'Capacitor_SMD:C_0805_2012Metric', SOT = 'Package_TO_SOT_SMD:SOT-23', J = (net: string, ref = 'J1'): P => [ref, 'Klemme', 'TerminalBlock', `1:${net} 2:GND`]
+const V = (b: Board, l: Record<string, number>) => Object.entries(l).reduce((s, [net, volts]) => setNetVoltageTool(s, { net, volts }).board, b)
+const has = (b: Board, rule: string) => designReview(b).filter(x => x.rule === rule).sort((a, z) => ['error', 'warn', 'info'].indexOf(a.severity) - ['error', 'warn', 'info'].indexOf(z.severity))[0]
+const is = (b: Board, rule: string, want: string | undefined, m: string) => { const f = has(b, rule); ok(f?.severity === want, `${m}: ${f ? `${f.severity} – ${f.title}` : 'still'}`) }
+const openAt = (b: Board, re: RegExp) => designReview(b).some(x => x.rule === 'review-offen' && re.test(x.detail))
+const at = (b: Board, ref: string, num: string) => b.footprints.find(f => f.ref === ref)!.pads.find(p => p.num === num)!.at
+const move = (f: Footprint, dx: number, dy: number) => { f.at = { x: f.at.x + dx, y: f.at.y + dy }; f.pads = f.pads.map(p => ({ ...p, at: { x: p.at.x + dx, y: p.at.y + dy } })) }
+
+console.log('Fläche als Umweg')
+{
+  const box = (w: number, neck = 0) => { const h = w / 2, k = neck / 2; return neck ? [[9, -h], [30, -h], [30, -k], [40, -k], [40, -h], [61, -h], [61, h], [40, h], [40, k], [30, k], [30, h], [9, h]] : [[9, -h], [61, -h], [61, h], [9, h]] }
+  const run = (amps: number, zone: number, neck = 0) => {
+    const b = schaltung([['J1', 'Klemme', 'TB', '1:BUS 2:GND'], ['Q1', 'IRF540N', 'TO-220', '1/G:G 2/D:BUS 3/S:GND']], { BUS: amps }), n = b.nets.indexOf('BUS')
+    for (const [ref, x] of [['J1', 10], ['Q1', 60]] as const) { const f = b.footprints.find(q => q.ref === ref)!, p = f.pads.find(q => q.net === n)!; move(f, x - p.at.x, 50 - p.at.y) }
+    b.tracks.push({ layer: 'F.Cu', a: { x: 10, y: 50 }, b: { x: 60, y: 50 }, w: 0.5, net: n }); if (zone) b.zones.push({ net: n, layer: 'F.Cu', filled: true, polys: [box(zone, neck).map(([x, y]) => ({ x, y: 50 + y }))] } as never)
+    return trackLoads(b).find(l => l.name === 'BUS')!
+  }
+  ok(run(20, 0).level === 'weak', '0,5 mm allein an 20 A: zu schmal'); ok(run(20, 1).level === 'weak', 'Fläche 1 mm daneben trägt selbst nur 2,4 A: zu schmal'); ok(run(20, 10, 0.6).level === 'weak', 'Fläche 10 mm mit Hals 0,6 mm: zu schmal')
+  const wide = run(8, 12); ok(wide.level !== 'weak' && wide.basis!.limits!.some(t => /Flächen des Netzes/.test(t)), 'Fläche 12 mm an 8 A trägt den Strom: Bahn darin zählt nicht, die Grenze der Rechnung steht dabei')
+}
+console.log('Was als Last gilt')
+{
+  const cap: P = ['C1', '100nF 100V', C, '1:BUS 2:GND'], q: P = ['Q1', 'IRF540N', 'TO-220', '1/G:G 2/D:BUS 3/S:GND']
+  /** breite Bahn zwischen den ersten beiden, 0,25 mm zum dritten Teil */
+  const run = (parts: P[], amps: number, mid: [string, string], last: [string, string]) => {
+    const b = schaltung([J('BUS'), ...parts, cap], { BUS: amps }), n = b.nets.indexOf('BUS'); move(b.footprints.find(f => f.ref === last[0])!, 0, 30)
+    b.tracks.push({ layer: 'F.Cu', a: at(b, 'J1', '1'), b: at(b, ...mid), w: 8, net: n }, { layer: 'F.Cu', a: at(b, ...mid), b: at(b, ...last), w: 0.25, net: n }); return trackLoads(b).find(l => l.name === 'BUS')!.level
+  }
+  const res = (v: string, lib = 'R_TO-220') => run([q, ['R1', v, lib, '1:BUS 2:X']], 10, ['Q1', '2'], ['R1', '1']); ok(res('2R2 50W') === 'weak', 'Bremswiderstand 2,2 Ω 50 W an 10 A: 0,25 mm zu schmal'); ok(res('10k', R6) !== 'weak', '10 kΩ 0603 ist keine Last')
+  const led = (v: string, lib: string, a: number) => run([['RS1', '0.1R', 'R_2512', '1:BUS 2:X'], ['LED1', v, lib, '1/A:BUS 2/K:Y']], a, ['RS1', '1'], ['LED1', '1']); ok(led('LED COB 3A', 'LED', 3) === 'weak', 'Leistungs-LED 3 A: zu schmal'); ok(led('gruen', 'LED_SMD:LED_0603_1608Metric', 3) !== 'weak', 'Anzeige-LED 0603 ist keine Last')
+  const dio = (v: string, a: number) => run([q, ['D1', v, 'TO-220-2', '1/K:BUS 2/A:X']], a, ['Q1', '2'], ['D1', '1']); ok(dio('MUR1560', 12) === 'weak' && dio('S10MC', 11) === 'weak', 'MUR1560 (15 A) und S10MC (10 A) tragen den Strom: zu schmal'); ok(dio('SS14', 12) !== 'weak', 'SS14 (1 A) kann es nicht')
+  const amps = (l: string[]) => l.map(v => smallDiode({ value: v } as Footprint)).join(); ok(amps(['SS34', 'SS310', 'SS1040', 'MUR1560', 'MUR3060PT', 'MUR460', 'S10MC', 'S15KC', 'B1045', 'SK1545', 'ES1D', 'US1M', '1N4148W', 'B5819W']) === '3,3,10,15,30,4,10,15,10,15,1,1,0.3,1', `Strom aus dem Namen: ${amps(['SS34', 'MUR1560', 'S10MC'])}`)
+  const clamp = (far: P[]) => run([q, ['D1', 'MUR1560', 'TO-220-2', '1/K:CL 2/A:BUS'], ['C5', '100uF 63V', 'CP', '1:CL 2:GND'], ...far], 10, ['Q1', '2'], ['D1', '2'])
+  ok(clamp([['R5', '47Ω 35W', 'R_TO-220', '1:CL 2:+12V']]) !== 'weak', 'Klemmdiode auf einen Kondensator, den 47 Ω 35 W entladen: höchstens 0,9 A'); ok(clamp([['J5', 'Klemme', 'TB', '1:CL 2:GND']]) === 'weak', 'dieselbe Diode zu einer Klemme: Last')
+  ok(run([q, ['U3', 'TPS25982', 'QFN', '1/IN:BUS 2/OUT:X 3/GATE:G3 4/GND:GND']], 10, ['Q1', '2'], ['U3', '1']) === 'weak', 'Schalter mit eingebautem Transistor führt die Last')
+}
+console.log('Dünne Bahn ohne breites Kupfer')
+{
+  const run = (w: number, len: number, a: number) => {
+    const b = schaltung([['R1', '0.1R', R6, '1:X 2:N'], ['Q1', 'AO3400A', SOT, '1/G:G 2/S:GND 3/D:N']], { N: a }), n = b.nets.indexOf('N'), p = at(b, 'R1', '2'), f = b.footprints.find(q => q.ref === 'Q1')!, d = at(b, 'Q1', '3'); move(f, p.x + len - d.x, p.y - d.y)
+    b.tracks.push({ layer: 'F.Cu', a: p, b: at(b, 'Q1', '3'), w, net: n }); return { level: trackLoads(b)[0].level, drc: thinTracks(b, () => ipc2221Width(a, 0.035, 10, true)) }
+  }
+  const hot = run(0.3, 4, 3); ok(hot.level === 'weak' && hot.drc[0] && !hot.drc[0].short, `0,3 × 4 mm zwischen zwei Pads an 3 A: Fehler, ${hot.drc[0]?.heat?.dT.toFixed(0)} K`); ok(run(0.25, 3, 1).drc[0]?.short, 'knapp darunter (12 K in Luft gerechnet): Warnung'); ok(!run(0.3, 4, 0.9).drc.length, '0,3 mm an 0,9 A: still')
+}
+console.log('Referenz als Regler oder als Überwachung')
+{
+  const fly = (out: P[]) => schaltung([J('+12V'), ['R1', '38.3k', R6, '1:+12V 2:REF'], ['R2', '10k', R6, '1:REF 2:GND'], ['U1', 'TL431', SOT, '1/REF:REF 2/K:KA 3/A:GND'], ['C1', '470uF 16V', 'Capacitor_SMD:CP_Elec_10x10', '1:+12V 2:GND'], ['U2', 'PC817', 'DIP-4', '1/A:LEDA 2/K:KA 3/E:PGND 4/C:FBP'], ['R3', '1k', R6, '1:+12V 2:LEDA'], ...out])
+  is(fly([]), 'trip-level', undefined, 'über Optokoppler zurück'); is(fly([['U3', 'UC3843', 'SOIC-8', '1/COMP:FBP 2/FB:PGND 5/GND:PGND 7/VCC:+15P']]), 'trip-level', undefined, 'Optokoppler an COMP eines Reglers'); is(fly([['U3', 'STM32G030K6T6', 'LQFP-32', '4/VDD:+3V3 5/VSS:PGND 7/PA0:FBP']]), 'trip-level', 'warn', 'Optokoppler meldet an einen Controller: Überwachung')
+  const pass = (e: string, c: string) => schaltung([J('+12V'), ['Q1', 'BD139', 'TO-126', `1/E:${e} 2/C:${c} 3/B:KB`], ['R3', '1k', R6, '1:+12V 2:KB'], ['U1', 'TL431', SOT, '1/REF:REF 2/K:KB 3/A:GND'], ['R1', '10k', R6, '1:+5V 2:REF'], ['R2', '10k', R6, '1:REF 2:GND'], ['C1', '100uF 10V', 'Capacitor_SMD:CP_Elec_6.3x7.7', '1:+5V 2:GND']])
+  is(pass('+5V', '+12V'), 'trip-level', undefined, 'mit Längstransistor: ein Regler'); is(pass('AUS', '+5V'), 'trip-level', 'warn', 'Transistor hinter der gemessenen Schiene: Überwachung an der Betriebsspannung')
+}
+console.log('Geführte Prüfung')
+{
+  const mk = () => { const b = schaltung([J('+12V'), ['U1', 'TPS54202DDCR', 'SOT-23-6', '1/GND:GND 2/SW:SW 3/VIN:+12V 4/FB:FB 5/EN:+12V 6/BOOT:BST'], ['L1', '10uH', 'L', '1:SW 2:VLOG'], ['C1', '22uF 10V', C, '1:VLOG 2:GND'], ['R1', '45.3k', R6, '1:VLOG 2:FB'], ['R2', '10k', R6, '1:FB 2:GND'], ['U2', 'STM32G030K6T6', 'LQFP-32', '4/VDD:VLOG 5/VSS:GND 7/PA0:X']], { '+12V': 2 }), n = b.nets.indexOf('+12V'); b.tracks.push({ layer: 'F.Cu', a: at(b, 'J1', '1'), b: at(b, 'U1', '3'), w: 1, net: n }); return b }
+  const all = (b: Board) => judge(b, guidedBlocks(b).flatMap(x => x.points).map(p => ({ id: p.id, verdict: 'in Ordnung' as const, reason: 'verglichen und passt soweit', source: 'Datenblatt' })), 'Modell'), j = all(mk())
+  const ed = (m: string, f: (b: Board) => void, want: string[]) => { const x = structuredClone(j); f(x); const s = guidedState(x).stale.map(a => a.id); ok(want.length ? want.every(w => s.includes(w)) : !s.length, `${m}: ${s.join(', ') || 'nichts offen'}`) }
+  ed('Strom 2 auf 20 A', x => { x.rules = { ...x.rules!, netCurrent: { '+12V': 20 } } }, ['U1.strom']); ed('Strom gelöscht', x => { x.rules = { ...x.rules!, netCurrent: {} } }, ['U1.strom']); ed('Kupfer halb so dick', x => { x.copperThickness = { ...x.copperThickness, 'F.Cu': 0.0175 } }, ['U1.strom'])
+  ed('Teiler verstellt, Regler gibt mehr aus', x => { x.footprints.find(f => f.ref === 'R1')!.value = '68k' }, ['U1.beschaltung', 'U2.spannungen']); ed('Netz heißt jetzt +48V', x => { x.nets[x.nets.indexOf('+12V')] = '+48V' }, ['U1.spannungen']); ed('Kondensator nur noch 4 V', x => { x.footprints.find(f => f.ref === 'C1')!.value = '22uF 4V' }, ['Schienen.schienen'])
+  ed('Netzname ohne Spannung neu', x => { x.nets[x.nets.indexOf('SW')] = '$1N77' }, [])
+  const id = 'U1.typ', bad = judge(mk(), [{ id, verdict: 'Fehler', reason: 'falsche Variante bestellt', source: 'Datenblatt' }], 'Modell A'), good = judge(bad, [{ id, verdict: 'in Ordnung', reason: 'passt eigentlich doch gut', source: 'Fachwissen' }], 'BoardLab'), pt = boardRelease(good).points.find(p => /Widerspruch/.test(p.text))
+  ok(pt && /falsche Variante/.test(pt.text) && /Modell A/.test(pt.text) && !/BoardLab\)/.test(pt.text), 'ein „in Ordnung" löscht das „Fehler" eines anderen nicht: Der Widerspruch steht im Urteil'); const x = structuredClone(bad); x.footprints.find(f => f.ref === 'U1')!.value = 'TPS54302DDCR'
+  ok(!boardRelease(judge(x, [{ id, verdict: 'in Ordnung', reason: 'neuer Typ passt zum Datenblatt', source: 'Datenblatt' }])).points.some(p => /Widerspruch/.test(p.text)), 'nach der Änderung ist es kein Widerspruch mehr')
+}
+console.log('Abdeckung')
+{
+  const cap: P = ['C1', '10uF 25V X7R', 'Capacitor_SMD:C_1206_3216Metric', '1:+12V 2:GND'], b = schaltung([J('+12V'), ['U1', 'XYZ9999', 'QFN-24', '1/VM:+12V 2/GND:GND 3/OUT1:A 4/OUT2:B 5/IN:X'], ['R1', '10k', R8, '1:+12V 2:GND'], cap]), c = valueCoverage(b), r = boardRelease(b)
+  ok(c.share < 1 && c.unknown.join() === 'U1' && r.notChecked.some(t => /XYZ9999/.test(t)), c.text); const only = schaltung([J('VBUS2'), ['U1', 'XYZ9999', 'QFN-24', '1/VM:VBUS2 2/GND:GND 3/OUT1:A']]), v = releaseView(boardRelease(only)) as { limits_checked: { percent: number | null } }
+  ok(v.limits_checked.percent === null && /Kein Grenzwert/.test(valueCoverage(only).text), 'nichts geprüft: kein Prozentwert'); ok(valueCoverage(schaltung([J('+12V'), ['R1', '10k', R8, '1:+12V 2:GND'], cap])).unknown.length === 0, 'ohne unbekannte Bausteine fehlt der Zusatz')
+}
+console.log('Vorgaben am richtigen Netz')
+{
+  const base = schaltung([['J1', 'K', 'TB', '1:$1N5 2:GND'], ['J2', 'K', 'TB', '1:$1N6 2:GND'], ['R1', '1k', R6, '1:$1N5 2:$1N6']]), set = V(base, { $1N5: 48 }), i = JSON.parse(JSON.stringify(inputsOf({ ...set, rules: { ...set.rules!, netCurrent: { $1N5: 3 } } }, base)))
+  const swap: Board = { ...base, nets: base.nets.map(n => n === '$1N5' ? '$1N6' : n === '$1N6' ? '$1N5' : n) }, w = withInputs(swap, i); ok(w.board.netVolts?.$1N6?.nom === 48 && !w.board.netVolts.$1N5 && netCurrents(w.board).get(swap.nets.indexOf('$1N6'))?.current === 3, 'EasyEDA vergibt die Namen anders: 48 V und 3 A bleiben an J1')
+  const gone = withInputs({ ...base, nets: base.nets.map(n => n === '$1N5' ? 'NEU' : n), footprints: base.footprints.filter(f => f.ref === 'J2') }, i); ok(!gone.said.length && gone.lost.join().includes('$1N5 (48 V)') && !gone.board.netVolts, `Netz verschwunden: nicht angewendet, genannt (${gone.lost.join(', ')})`)
+  ok(withInputs(base, i).board.netVolts?.$1N5?.nom === 48 && withInputs(V(schaltung([J('+12V')]), {}), { netVolts: { '+12V': { min: 11, nom: 12, max: 13, source: 'nutzer' } } } as never).board.netVolts?.['+12V'].nom === 12, 'unverändert oder ältere Vorgabe mit eigenem Namen: gilt weiter')
+}
+console.log('Einzelne Regeln')
+{
+  const mcu = (rail: string): P => ['U2', 'STM32F103C8T6', 'LQFP-48', Array.from({ length: 48 }, (_, i) => i === 0 ? `1/VBAT:${rail}` : i === 23 ? `24/VDD_1:${rail}` : i === 22 ? '23/VSS_1:GND' : i === 8 ? `9/VDDA:${rail}` : i === 7 ? '8/VSSA:GND' : i === 43 ? '44/BOOT0:GND' : `${i + 1}/PA${i}:P${i}`).join(' ')]
+  const lm = (r2: string) => schaltung([J('+12V'), ['U1', 'LM317', 'SOT-223', '1/ADJ:ADJ 2/OUT:VLOG 3/IN:+12V'], ['R1', '240', R6, '1:VLOG 2:ADJ'], ['R2', r2, R6, '1:ADJ 2:GND'], mcu('VLOG')]); is(lm('510'), 'fb-range', 'error', 'LM317 stellt 3,93 V an einem Controller bis 3,6 V ein'); is(lm('390'), 'fb-range', undefined, '3,28 V'); ok(!openAt(lm('390'), /an ADJ gerechnet/), 'ADJ ist damit beurteilt, kein offener Punkt')
+  const lg = (t: string, r = '10k', p = '+5V') => schaltung([J(p), J('+3V3', 'J2'), ['U1', t, 'SOIC-16', '3/1A:EIN 2/1Y:Y 8/GND:GND 1/VCC:+3V3'], ['R2', r, R6, `1:EIN 2:${p}`], ['J3', 'Stecker', 'PinHeader', '1:EIN 2:GND']])
+  is(lg('74HC4050D'), 'logic-input', undefined, '74HC4050 ist für höhere Eingänge gebaut'); is(lg('74HC14', '220k'), 'logic-input', undefined, '220 kΩ: 5 µA über die Schutzdiode'); is(lg('74HC14'), 'logic-input', 'info', '10 kΩ: 0,1 mA'); is(lg('74HC14', '1k', '+12V'), 'logic-input', 'warn', '1 kΩ an 12 V: 8 mA')
+  const esp = (c: string) => schaltung([J('+3V3'), ['U1', 'ESP32-WROOM-32E', 'ESP32-WROOM-32', '1/GND:GND 2/3V3:+3V3 3/EN:EN 25/IO0:IO0 35/TXD0:TX 34/RXD0:RX'], ['R1', '10k', R6, '1:+3V3 2:EN'], ['C1', c, C, '1:EN 2:GND'], ['Q1', 'S8050', SOT, '1/B:B1 2/E:RTS 3/C:EN']]); is(esp('1uF'), 'en-delay', undefined, '1 µF'); is(esp('4.7uF'), 'en-delay', 'info', '4,7 µF: der zweite Versuch reicht'); is(esp('47uF'), 'en-delay', 'warn', '47 µF: auch der zweite reicht nicht')
+  const buck = (c: string, lib: string) => schaltung([J('+48V'), ['U1', 'TPS54360B', 'SO-8', '1/BOOT:BST 2/VIN:+48V 3/EN:+48V 4/RT:RT 5/FB:FB 6/COMP:CO 7/GND:GND 8/SW:SW'], ['L1', '10uH 5A', 'L', '1:SW 2:+5V'], ['C1', c, lib, '1:+48V 2:GND']]); is(buck('10uF 100V X7R', 'Capacitor_SMD:C_1210_3225Metric'), 'mlcc-dc-bias', 'warn', '10 µF 1210 an 48 V: 1,6 µF wirksam, verlangt sind 3 µF wirksam')
+  is(schaltung([J('+48V'), ['U1', 'TPS54360B', 'SO-8', '1/BOOT:BST 2/VIN:+48V 3/EN:+48V 4/RT:RT 5/FB:FB 6/COMP:CO 7/GND:GND 8/SW:SW'], ['L1', '10uH 5A', 'L', '1:SW 2:+5V'], ...['C1', 'C2', 'C3'].map((r): P => [r, '10uF 100V X7R', 'Capacitor_SMD:C_1210_3225Metric', '1:+48V 2:GND'])]), 'mlcc-dc-bias', 'info', 'drei davon reichen')
+  const g = (r: string, t: string): P => [r, t, 'SOIC-20', `1/A1:A${r} 2/1Y1:X 10/GND:GND 20/VCC:+5V 19/1OE:OE${r}`], two = (t: string) => schaltung([J('+5V'), g('U1', t), g('U2', t)]); for (const t of ['74LVC16244', 'SN74LVTH162244', '74HC173', '74HC299', '74HC670', '74LS47']) is(two(t), 'output-conflict', undefined, `${t}, abschaltbar oder offen`); is(two('74HC04'), 'output-conflict', 'error', '74HC04 treibt immer')
+  const pump = (c2: string, c4 = '1uF 16V') => schaltung([J('+5V'), ['U1', 'MAX232DR', 'SOIC-16', '1/C1+:C1P 2/V+:VPL 3/C1-:C1M 4/C2+:C2P 5/C2-:C2M 6/V-:VMI 15/GND:GND 16/VCC:+5V'], ['C1', '1uF 6.3V', C, '1:C1P 2:C1M'], ['C2', c2, C, '1:C2P 2:C2M'], ['C3', '1uF 16V', C, '1:VPL 2:GND'], ['C4', c4, C, '1:GND 2:VMI']]); is(pump('1uF 6.3V'), 'pump-cap', 'warn', 'zweite Stufe sieht 10 V'); is(pump('1uF 16V', '1uF 6.3V'), 'pump-cap', 'warn', 'Speicher an −10 V'); is(pump('1uF 16V'), 'pump-cap', undefined, 'alle passend')
+  const cat = (descr: string) => readCatalog({ code: 'C1', category: 'DC-DC Converters', descr }).part; ok(cat('0.8V~22V 3A 4.5V~24V Step-down type SOT-23-6')?.vinMin === 4.5 && cat('0.8V~22V 3A 4.5V~24V Step-down type')?.vinMax === 24, 'Katalogtext mit zwei Bereichen: der Eingang'); ok(!cat('3V~12V 2A 5V~24V Boost')?.vinMax && cat('5V 3A Buck 4.5V~36V')?.vinMax === 36, 'nicht zuzuordnen: nichts gelesen; ein Bereich: wie bisher')
+  const H = (p: P[]) => schaltung([['J1', '230VAC', 'TB', '1:AC_L 2:AC_N'], ...p, ['PS1', 'HLK-PM01', 'PSU', '1/AC:AC_LF 2/AC:AC_N 3/-VO:GND 4/+VO:+5V']]); is(H([['RT1', 'NTC 10D-9', 'R_Disc', '1:AC_L 2:AC_LF']]), 'mains-fuse', 'warn', 'nur Heißleiter vor dem Netzteil'); is(H([['SW1', 'Schalter', 'SW', '1:AC_L 2:AC_LF']]), 'mains-fuse', 'warn', 'nur Schalter'); is(H([['F1', 'T1A 250V', 'Fuse', '1:AC_L 2:AC_LF']]), 'mains-fuse', undefined, 'mit Sicherung'); is(H([['RF1', '10R 2W Fusible', 'R_Axial', '1:AC_L 2:AC_LF']]), 'mains-fuse', undefined, 'mit Sicherungswiderstand')
+  const half: P[] = [J('+48V'), ['Q1', 'IRF540N', 'TO-220', '1/G:GH 2/D:+48V 3/S:M'], ['Q2', 'IRF540N', 'TO-220', '1/G:GL 2/D:M 3/S:GND'], ['J3', 'K', 'TB', '1:+12V 2:GND'], ['R1', '2.2', R8, '1:BR 2:VB'], ['C1', '1uF 25V', C, '1:VB 2:M'], ['U1', 'IR2104', 'SOIC-8', '1/VCC:+12V 4/COM:GND 5/LO:GL 6/VS:M 7/HO:GH 8/VB:VB']]; is(schaltung([...half, ['D1', 'SS14', 'Diode_SMD:D_SMA', '1/K:BR 2/A:+12V']]), 'boot-diode', 'error', '40-V-Diode mit Widerstand dahinter an 48 V'); is(schaltung([...half, ['D1', 'ES1D', 'Diode_SMD:D_SMA', '1/K:BR 2/A:+12V']]), 'boot-diode', undefined, '200-V-Diode')
+  const cmp = (hy: string, u = 'LM393') => schaltung([J('+24V'), ['J2', 'K', 'TB', '1:+5V 2:GND'], ['U1', u, 'SOIC-8', '1/OUT1:AUS 2/IN1-:REF 3/IN1+:MESS 4/GND:GND 5/IN2+:GND 6/IN2-:+5V 7/OUT2: 8/VCC:+5V'], ['R1', '150k', R6, '1:+24V 2:MESS'], ['R2', '10k', R6, '1:MESS 2:GND'], ['R3', '10k', R6, '1:+5V 2:REF'], ['R4', '10k', R6, '1:REF 2:GND'], ['C1', '470uF 35V', 'Capacitor_SMD:CP_Elec_10x10', '1:+24V 2:GND'], ...(hy ? [['R5', hy, R6, '1:MESS 2:AUS'] as P] : [])])
+  is(cmp('1M'), 'trip-level', 'warn', 'Schwelle 40 V über 35 V, mit Hysterese'); is(cmp('', 'LMV393'), 'trip-level', 'warn', 'LMV393 hat dieselbe Belegung')
+}
+if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
+console.log('\nalle Prüfungen bestanden')

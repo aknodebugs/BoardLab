@@ -5,10 +5,11 @@
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { analyzeCopper } from '../edit/copper'
-import { pointInPoly } from '../geom'
 import { padArea } from '../export/paste'
-import { ohmOf } from '../parts/resolve'
-import { padRoles } from '../review/voltages'
+import { classify } from '../packages'
+import { ohmOf, resistorRating } from '../parts/resolve'
+import { findSeed } from '../parts/db'
+import { netVoltages, padRoles, regulatorNets } from '../review/voltages'
 
 export interface LoadPath { tracks: Set<number>; vias: Set<number>; /** Schlüssel: Teil.Pad */ pads: Set<string> }
 const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
@@ -20,8 +21,25 @@ const CLAMP = /TVS|ESD|SMAJ|SMBJ|SMCJ|SMF\d|SM8S|P6KE|1\.5KE|5KP|PESD|USBLC|SRV0
 /** Kleinsignaltransistoren schalten Gates und Anzeigen, nicht die Last */
 const SMALL_BJT = /MMBT|PMBT|BC8[0-9]{2}|2N[23]\d{3}|DT[AC]\d|S8[05]50|SS8[05]50|MMUN/i
 
-/** Dauerstrom kleiner Dioden aus dem Namen (A); alles andere gilt als groß genug */
-export const smallDiode = (f: Footprint) => /^(1N4148|1N914|LL4148|BA[VSTLW]\d|RB\d|SD103)/i.test(f.value) ? 0.3 : +(/^(?:ES|US|RS|SS|SK|S|MUR|SM|B)(\d)[A-Z\d]{1,3}(?!\d)/i.exec(f.value)?.[1] ?? 1e9)
+const DIODE_A = new Set([0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 40, 60, 80]), DIODE_V = new Set([20, 30, 35, 40, 45, 50, 60, 80, 90, 100, 120, 150, 200])
+/**
+ * Dauerstrom kleiner Dioden aus dem Namen (A); was sich nicht eindeutig lesen lässt, gilt als groß genug (1e9), damit kein Laststromweg verschwindet.
+ * Reihen: S, ES, US, RS mit Buchstabe für die Spannung („S10MC" = 10 A); MUR und Schottky mit Strom und Spannung in einer Zahl („SK1045" = 10 A, 45 V;
+ * „SS310" = 3 A, 100 V; „MUR1560" = 15 A, 600 V). Passen mehrere Aufteilungen, gilt der größere Strom.
+ */
+export const smallDiode = (f: Footprint) => {
+  const v = f.value.trim().toUpperCase()
+  if (/^(1N4148|1N914|LL4148|BA[VSTLW]\d|SD103|RB(4|5[12]|7)\d)/.test(v)) return 0.3
+  if (/^(1N581[789]|1N400\d|SM400[1-7]|B5819|M[1-7]$)/.test(v)) return 1
+  const l = /^(?:ES|US|RS|S)(\d{1,2})[A-M](?!\d)/.exec(v); if (l) return DIODE_A.has(+l[1]) ? +l[1] : 1e9
+  const m = /^(MUR|SS|SK|B)(\d{2,5})(?!\d)/.exec(v); if (!m) return 1e9
+  const fits = [1, 2].flatMap(k => { const a = +m[2].slice(0, k), r = m[2].slice(k), u = m[1] === 'MUR' || r.length === 1 ? +r * 10 : +r; return r && r[0] !== '0' && DIODE_A.has(a) && (m[1] === 'MUR' ? u >= 50 && u <= 1200 && (r.length === 2 || r === '100' || r === '120') : (DIODE_V.has(u) || DIODE_V.has(10 * u))) ? [a] : [] })
+  return fits.length ? Math.max(...fits) : 1e9
+}
+/** Größter Strom, den dieser Widerstand dauernd aushält (A): √(P/R) mit seiner Nennleistung; ohne lesbaren Wert unbegrenzt */
+export const resistorAmps = (f: Footprint) => { const o = ohmOf(f); return o === undefined || o <= 0 ? 1e9 : Math.sqrt(resistorRating(f, classify(f)) / o) }
+/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert) */
+const indicator = (f: Footprint) => /0402|0603|0805|1206|LED_D[35]|D[35]\.0mm|[35]mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b/i.test(f.value)
 /** Treiber: Ein Anschluss führt direkt oder über einen Widerstand an das Gate eines MOSFETs. Sein Versorgungs- und Masseanschluss trägt nur den Gatestrom */
 function drivers(board: Board): Set<Footprint> {
   const had = driverMemo.get(board); if (had) return had
@@ -37,18 +55,47 @@ const driverMemo = new WeakMap<Board, Set<Footprint>>()
 const BIG_NET = 60
 const finePitch = (f: Footprint) => { const l = f.pads.filter(p => p.type === 'thru'); return l.length > 1 && l.length <= 4 && Math.min(...l.slice(1).map(p => Math.hypot(p.at.x - l[0].at.x, p.at.y - l[0].at.y))) <= 5.1 }
 
+const onNets = new WeakMap<Board, Map<number, Footprint[]>>()
+/**
+ * Dauerstrom, den die übrigen Teile auf der anderen Seite eines Zweipols führen können (A): ein Kondensator keinen, ein Widerstand √(P/R), alles andere
+ * beliebig viel. Die Klemmdiode eines Übertragers lädt nur einen Kondensator, den ein Widerstand entleert: Mehr als er abführt, fließt nicht.
+ */
+export function farAmps(board: Board, f: Footprint, net: number): number {
+  const l = [...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))], o = l.find(n => n !== net); if (l.length !== 2 || !o) return 1e9
+  let on = onNets.get(board); if (!on) { onNets.set(board, on = new Map()); for (const g of board.footprints) if (!g.dnp) for (const n of new Set(g.pads.filter(p => p.net && isPin(p)).map(p => p.net))) on.set(n, [...(on.get(n) ?? []), g]) }
+  if ((on.get(o)?.length ?? 0) < 2) return 1e9 // die andere Seite ist noch nicht angeschlossen
+  let s = 0; for (const g of on.get(o) ?? []) {
+    if (g === f || /^(C|TP|H|MH|FID)$/.test(prefix(g))) continue
+    const m = new Set(g.pads.filter(p => p.net && isPin(p)).map(p => p.net)); if (prefix(g) === prefix(f) && m.size === 2 && m.has(net)) continue // gleiche Diode daneben
+    s += /^R[A-Z]?$/.test(prefix(g)) ? resistorAmps(g) : 1e9
+  }
+  return s
+}
+const volts = new WeakMap<Board, ReturnType<typeof netVoltages>>()
+/** Größter Strom eines Spannungsreglers an diesem Netz (A) aus seinem Höchststrom; am Eingang eines Abwärtswandlers im Verhältnis der Spannungen, mit 80 % Wirkungsgrad. undefined = kein Regler oder Daten fehlen */
+export function regAmps(board: Board, f: Footprint, net: number): number | undefined {
+  const i = findSeed(f.value, f.props?.LibRef ?? '', f.lib)?.ioutMax; if (!i) return undefined
+  const g = regulatorNets(board, f); if (!g || g.inp !== net && g.out !== net && g.sw !== net) return undefined
+  if (g.inp !== net) return i
+  let v = volts.get(board); if (!v) volts.set(board, v = netVoltages(board))
+  const vi = v.get(net)?.v, vo = g.out === undefined ? undefined : v.get(g.out)?.v ?? g.v; return g.topo === 'buck' && vi && vo && vi > vo ? i * vo / vi / 0.8 : g.topo === 'boost' ? undefined : i
+}
 /** Trägt dieses Pad den Laststrom seines Netzes? amps = Strom des Netzes: Wer davon nicht einmal ein Zehntel verträgt, liegt an einem Abzweig */
-function carries(board: Board, f: Footprint, roles: Map<string, string>, p: Pad, amps = 0): boolean {
+export function carries(board: Board, f: Footprint, roles: Map<string, string>, p: Pad, amps = 0): boolean {
   if (f.dnp) return false
   const k = prefix(f), r = (roles.get(p.num) ?? '').toUpperCase().replace(/~\{|\}|[\s_]/g, '')
-  if (/^(TP|H|MH|FID|LED|LD|Y|X|LOGO)$/.test(k)) return false
-  if (/^R[A-Z]?$/.test(k)) { const o = ohmOf(f); return o === undefined || o <= 1 }
+  if (/^(TP|H|MH|FID|Y|X|LOGO)$/.test(k)) return false
+  if (/^(LED|LD)$/.test(k)) return !indicator(f) || amps <= 0.3
+  // Ein Widerstand ist Last, wenn er nach Wert und Nennleistung wenigstens ein Zehntel des Netzstroms aushält (Bremswiderstand, Heizung, Messwiderstand)
+  if (/^R[A-Z]?$/.test(k)) { const o = ohmOf(f); return o === undefined || o <= 1 || amps > 0 && resistorAmps(f) >= amps / 10 }
   // Eine Lötfläche trägt etwa 5 A je mm² (Richtwert): Reicht sie nicht für ein Zehntel des Netzstroms, ist es ein Nebenverbraucher
   if (p.type === 'smd' && amps > 0 && 5 * f.pads.filter(q => q.net === p.net).reduce((s, q) => s + padArea(q), 0) < amps / 10) return false
   // Auch der Elko führt nur den Wechselanteil, nicht den Dauerstrom des Netzes
   if (k === 'C') return false
-  if (/^(D|CR|ZD|VR)$/.test(k)) return !CLAMP.test(`${f.value} ${f.lib}`) && smallDiode(f) >= amps / 10
+  if (/^(D|CR|ZD|VR)$/.test(k)) return !CLAMP.test(`${f.value} ${f.lib}`) && smallDiode(f) >= amps / 10 && (!(amps > 0) || farAmps(board, f, p.net) >= amps / 10)
   if (/^(Q|T|M)$/.test(k)) return !SMALL_BJT.test(f.value) && !GATE.test(r) && p.num.toUpperCase() !== 'G' && !drivers(board).has(f)
+  // Ein Schalter mit eingebautem Transistor (Eingang und Ausgang am selben Baustein) führt die Last, auch wenn er zusätzlich ein Gate treibt. Hängt an seinem Gate-Ausgang ein Transistor, ist er dessen Steuerung
+  if (/^(U|IC)$/.test(k) && /^(V?IN|V?OUT)\d?$/.test(r) && !drivers(board).has(f) && !f.pads.some(q => q.net && DRIVES.test((roles.get(q.num) ?? '').toUpperCase()) && board.footprints.some(g => /^(Q|T|M)$/.test(prefix(g)) && g.pads.some(x => x.net === q.net))) && [/^V?IN\d?$/, /^V?OUT\d?$/].every(re => [...roles.values()].some(n => re.test(n.toUpperCase())))) return true
   if (/^(U|IC)$/.test(k)) return ![...roles.values()].some(n => DRIVES.test(n.toUpperCase().replace(/~\{|\}|[\s_]/g, ''))) && !SENSES.test(r) && !drivers(board).has(f)
   if (/^(J|P|CN|X[A-Z]?|K)$/.test(k) && amps > BIG_NET && finePitch(f)) return false
   return true
@@ -90,46 +137,6 @@ function joined(adj: number[][], from: number, count: number): boolean {
   const seen = new Set([from]); for (const v of seen) for (const w of adj[v]) seen.add(w)
   for (let i = 1; i < count; i++) if (!seen.has(from + i)) return false
   return true
-}
-
-/**
- * Dünne Stücke (Bahnen oder Vias), neben denen anderes Kupfer dieselben Lastanschlüsse verbindet: Nimmt man alle zugleich weg, hängen die Lasten
- * weiter zusammen. Durch so ein Stück muss der Strom nicht, es ist kein Nadelöhr. Bleibt eine Lücke, zählen alle dünnen Stücke auf einem Weg hinüber.
- * across: Leistungsflächen (Pour.firm), die ein dünnes Stück der Länge nach begleiten und dort schon mitgemessen sind. Sie gelten so wenig wie das Stück selbst als Umweg.
- */
-export function bypassed(board: Board, net: number, thin: ReadonlySet<number>, kind: 'track' | 'via', amps = 0, across = false): Set<number> {
-  const out = new Set<number>(); if (!thin.size) return out
-  // Ohne zwei bekannte Lastanschlüsse gibt es keinen Weg zu beurteilen: Dann gilt jedes Stück
-  if (board.footprints.filter(f => f.pads.some(p => p.net === net && isPin(p) && carries(board, f, padRoles(board, f), p, amps))).length < 2) return out
-  const cu = analyzeCopper(board, 0.01, false, undefined, false, undefined, net), n = cu.owners.length, adj: number[][] = Array.from({ length: n }, () => [])
-  for (const p of cu.pairs) if (p.gap <= 1e-3 && cu.owners[p.a].net === net && cu.owners[p.b].net === net) { adj[p.a].push(p.b); adj[p.b].push(p.a) }
-  cu.owners.forEach((o, i) => { if (o.link !== undefined) { adj[i].push(o.link); adj[o.link].push(i) } })
-  const mid = across && kind === 'track' ? [...thin].map(i => board.tracks[i]).map(t => ({ layer: t.layer, x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 })) : []
-  const along = (o: (typeof cu.owners)[number]) => { const z0 = o.kind === 'zone' && mid.length ? board.zones[o.i] : undefined, z = z0?.pour !== undefined && board.pours?.[z0.pour]?.firm ? z0 : undefined, q = z?.polys[o.j ?? 0]; return !!z && !!q && mid.some(m => m.layer === z.layer && pointInPoly(m.x, m.y, q) && !z.holes?.[o.j ?? 0]?.some(h => pointInPoly(m.x, m.y, h))) }
-  const own = cu.owners.map(o => o.kind === kind && o.net === net && thin.has(o.i)), slim = cu.owners.map((o, i) => own[i] || o.net === net && along(o)), comp = new Int32Array(n).fill(-1), load: boolean[] = []; let c = 0
-  // Zusammenhängende Stücke ohne die dünnen, danach die dünnen unter sich
-  for (const pass of [false, true]) for (let s = 0; s < n; s++) {
-    if (comp[s] >= 0 || slim[s] !== pass || cu.owners[s].net !== net) continue
-    const stack = [s]; comp[s] = c; load[c] = false
-    while (stack.length) {
-      const v = stack.pop()!, o = cu.owners[v]; if (o.kind === 'pad' && !load[c]) { const f = board.footprints[o.i], p = f.pads[o.j!]; load[c] = isPin(p) && carries(board, f, padRoles(board, f), p, amps) }
-      for (const w of adj[v]) if (comp[w] < 0 && slim[w] === pass) { comp[w] = c; stack.push(w) }
-    }
-    c++
-  }
-  // Pads desselben Bauteils mit gleichem Netz sind innen verbunden (Drain-Fahne und Drain-Beine)
-  const mate = new Map<string, number>(), root = Array.from({ length: c }, (_, i) => i), find = (x: number): number => root[x] === x ? x : root[x] = find(root[x])
-  cu.owners.forEach((o, i) => { if (o.kind !== 'pad' || comp[i] < 0) return; const k = String(o.i), m = mate.get(k); if (m === undefined) mate.set(k, comp[i]); else if (load[comp[i]] || load[m]) root[find(comp[i])] = find(m) })
-  // Graph der Verbünde: Wer mit der gemeinsamen Quelle aller Verbünde mit Lastanschluss auf einem Kreis liegt, liegt zwischen zwei Lasten
-  const good = new Set(load.flatMap((l, i) => l ? [find(i)] : [])), src = c, net2: Set<number>[] = Array.from({ length: c + 1 }, () => new Set()), link = (a: number, b: number) => { if (a !== b) { net2[a].add(b); net2[b].add(a) } }
-  cu.owners.forEach((_, i) => { if (comp[i] >= 0) for (const w of adj[i]) if (comp[w] >= 0) link(find(comp[i]), find(comp[w])) })
-  for (const g of good) link(g, src)
-  const on = onCycleWith(net2.map(x => [...x]), src)
-  // Ein Stück Kupfer ohne Verbindung zu zwei Lastanschlüssen ist nicht fertig verlegt und lässt sich nicht ausnehmen
-  const lone = (from: number) => { const seen = new Set([from]), refs = new Set<number>(); for (const v of seen) for (const w of net2[v]) if (w !== src) seen.add(w); cu.owners.forEach((o, i) => { if (o.kind === 'pad' && comp[i] >= 0 && seen.has(find(comp[i])) && load[comp[i]]) refs.add(o.i) }); return refs.size < 2 }
-  const memo = new Map<number, boolean>()
-  cu.owners.forEach((o, i) => { if (!own[i]) return; const k = find(comp[i]); if (on.has(k)) return; if (!memo.has(k)) memo.set(k, lone(k)); if (!memo.get(k)) out.add(o.i) })
-  return out
 }
 
 /** Alle Knoten, die mit s in einem zweifach zusammenhängenden Stück liegen (Hopcroft/Tarjan, ohne Rekursion) */

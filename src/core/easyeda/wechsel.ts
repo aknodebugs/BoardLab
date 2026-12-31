@@ -203,7 +203,8 @@ export const keepBuild = (from: Board, to: Board, base: Board): Partial<Board> =
 
 // ---------- Vorgaben je Projekt ----------
 /** Was die Prüfung braucht und EasyEDA nicht kennt: eingetragene Spannungen, Ströme und Netzklassen, Lagenaufbau, dazu die Urteile der geführten Prüfung (sie hängen am Fingerabdruck der Teile). Freigaben gehören nicht dazu, sie gelten für einen Stand */
-export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets' | 'judged'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number }
+export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets' | 'judged'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number
+  /** Anschlüsse (Teil.Pin) je Netz mit einer Vorgabe: EasyEDA vergibt Namen wie $1N5 neu, der Name allein führt an die falsche Leitung */ pins?: Record<string, string[]> }
 const BUILD = ['stackup', 'copperThickness', 'thickness'] as const
 export function inputsOf(b: Board, base: Board): Inputs | undefined {
   const out: Inputs = {}, was = rulesOf(base) as unknown as Record<string, unknown>
@@ -211,17 +212,41 @@ export function inputsOf(b: Board, base: Board): Inputs | undefined {
   if (BUILD.some(k => out[k] !== undefined)) out.layers = b.copperLayers.length
   const rules = b.rules ? Object.fromEntries(Object.entries(b.rules).filter(([k, v]) => v !== undefined && !same(v, was[k]))) : {}
   if (Object.keys(rules).length) out.rules = rules as Partial<DesignRules>
+  const named = [...Object.keys(out.netVolts ?? {}), ...Object.keys(out.rules?.netCurrent ?? {}), ...(out.rules?.classes ?? []).flatMap(c => c.nets)], pins: Record<string, string[]> = {}
+  if (named.length) { const at = netPins(b); for (const k of new Set(named)) { const l = at.get(leaf(k)); if (l) pins[k] = l.slice(0, PINS_MAX) } if (Object.keys(pins).length) out.pins = pins }
   return Object.keys(out).length ? out : undefined
 }
-/** Gespeicherte Vorgaben auf den frisch gelesenen Stand legen; said nennt sie. Der Lagenaufbau gilt nur bei gleicher Lagenzahl */
-export function withInputs(b: Board, i?: Inputs): { board: Board; said: string[] } {
-  if (!i) return { board: b, said: [] }
-  const said: string[] = [], n = (k: number, one: string, more: string) => `${k} ${k === 1 ? one : more}`, build = i.layers === b.copperLayers.length, volts = Object.keys(i.netVolts ?? {}).length, amps = Object.keys(i.rules?.netCurrent ?? {}).length
+const leaf = (n: string) => n.replace(/^\//, '').toLowerCase(), PINS_MAX = 60
+/** Anschlüsse je Netzname (ohne führenden Schrägstrich, klein geschrieben) */
+function netPins(b: Board): Map<string, string[]> {
+  const out = new Map<string, Set<string>>()
+  for (const f of b.footprints) for (const p of f.pads) if (p.net && f.ref && p.num) { const k = leaf(b.nets[p.net] ?? ''), s = out.get(k) ?? new Set(); s.add(`${f.ref}.${p.num}`); out.set(k, s) }
+  return new Map([...out].map(([k, s]) => [k, [...s].sort()]))
+}
+/**
+ * Netz zu einem gespeicherten Namen auf dem neuen Stand: das, an dem die meisten der damaligen Anschlüsse hängen, mindestens die Hälfte der noch vorhandenen.
+ * undefined, wenn sich keines wiedererkennen lässt. Ältere Vorgaben ohne Anschlüsse gelten nur für einen selbst vergebenen Namen, den es noch gibt.
+ */
+function netFinder(b: Board, pins: Inputs['pins']): (name: string) => string | undefined {
+  const at = netPins(b), real = new Map(b.nets.map(n => [leaf(n), n])), where = new Map<string, string>(); for (const [k, l] of at) for (const p of l) where.set(p, k)
+  return name => {
+    const k = leaf(name), old = pins?.[name]?.filter(p => where.has(p)); if (!old?.length) return pins?.[name] || !real.has(k) || !pins && /^\$/.test(name) ? undefined : name
+    const n = new Map<string, number>(); for (const p of old) n.set(where.get(p)!, (n.get(where.get(p)!) ?? 0) + 1)
+    const best = [...n].sort((x, y) => y[1] - x[1] || Number(y[0] === k) - Number(x[0] === k))[0]; return best[1] * 2 < old.length ? undefined : best[0] === k ? name : real.get(best[0])?.replace(/^\//, '')
+  }
+}
+/** Gespeicherte Vorgaben auf den frisch gelesenen Stand legen; said nennt sie, lost die Netze, die es nicht mehr gibt. Der Lagenaufbau gilt nur bei gleicher Lagenzahl */
+export function withInputs(b: Board, i?: Inputs): { board: Board; said: string[]; lost: string[] } {
+  if (!i) return { board: b, said: [], lost: [] }
+  const find = netFinder(b, i.pins), lost: string[] = [], moved = <T,>(o: Record<string, T> | undefined, unit: (v: T) => string): Record<string, T> | undefined => o && Object.fromEntries(Object.entries(o).flatMap(([k, v]) => { const n = find(k); if (n === undefined) lost.push(`${k} (${unit(v)})`); return n === undefined ? [] : [[n, v]] }))
+  const de = (v: number) => String(+v.toFixed(3)).replace('.', ','), netVolts = moved(i.netVolts, v => `${de(v.nom)} V`), netCurrent = moved(i.rules?.netCurrent, v => `${de(v)} A`)
+  const classes = i.rules?.classes?.map(c => ({ ...c, nets: c.nets.map(n => i.pins?.[n] ? find(n) ?? n : n) }))
+  const said: string[] = [], n = (k: number, one: string, more: string) => `${k} ${k === 1 ? one : more}`, build = i.layers === b.copperLayers.length, volts = Object.keys(netVolts ?? {}).length, amps = Object.keys(netCurrent ?? {}).length
   if (volts) said.push(n(volts, 'Spannung', 'Spannungen')); if (amps) said.push(n(amps, 'Strom', 'Ströme')); if (i.rules && Object.keys(i.rules).some(k => k !== 'netCurrent')) said.push('Regeln und Netzklassen')
   if (build) said.push('Lagenaufbau')
   if (i.pairTargets) said.push('Leitungspaare')
   if (i.judged?.length) said.push(n(i.judged.length, 'Urteil der geführten Prüfung', 'Urteile der geführten Prüfung'))
-  return { said, board: { ...b, ...(i.netVolts ? { netVolts: i.netVolts } : {}), ...(i.pairTargets ? { pairTargets: i.pairTargets } : {}), ...(i.judged ? { judged: i.judged } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules } } : {}) } }
+  return { said, lost, board: { ...b, ...(netVolts && volts ? { netVolts } : {}), ...(i.pairTargets ? { pairTargets: i.pairTargets } : {}), ...(i.judged ? { judged: i.judged } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules, ...(netCurrent ? { netCurrent: amps ? netCurrent : undefined } : {}), ...(classes ? { classes } : {}) } } : {}) } }
 }
 
 // ---------- Befunde zweier Runden ----------

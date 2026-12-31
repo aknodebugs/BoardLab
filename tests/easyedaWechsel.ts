@@ -206,6 +206,12 @@ rl.on('close', () => process.exit(0))`)
       const a = await fresh(); ok(/1 Spannung, 1 Strom.*Lagenaufbau/.test(a.said) && a.s2.board!.netVolts?.[net]?.nom === 24 && a.s2.board!.rules?.netCurrent?.[net] === 3 && a.s2.board!.copperThickness['F.Cu'] === 0.07, 'neue Sitzung: Spannung, Strom und Lagenaufbau sind wieder da: ' + a.said)
       ok(a.s2.untouched(a.s2.board!), 'und gelten nicht als ungespeicherte Änderung')
       s.setNetVoltage({ net }); s.setNetCurrent({ net }); s.setStackup({ outer_um: 35 }); const c = await fresh(); ok(!c.s2.board!.netVolts?.[net] && !/Spannung|Strom/.test(c.said), 'gelöschte Vorgaben bleiben gelöscht')
+      // Urteile allein genügen, um gespeichert zu werden
+      s.board = { ...s.board!, judged: [{ id: 'U1.typ', verdict: 'Fehler', reason: 'falsche Variante bestellt', source: 'Test', date: '', print: 'x', refs: [] }] }; const j = await fresh(); ok(j.s2.board!.judged?.length === 1 && /1 Urteil/.test(j.said), 'nur ein Urteil eingetragen: neue Sitzung hat es: ' + j.said)
+      // Am selben Pfad neu angelegt: Die Vorgaben des gelöschten Projekts gelten nicht
+      s.setNetVoltage({ net, volts: 24 }); const { CREATE, FILL } = await import('../src/mcp/easyeda/scripts'), piece = (t: string) => t.trim().split('\n').map(l => l.trim()).sort((x, y) => y.length - x.length)[0]
+      const told = JSON.parse(readFileSync(answers, 'utf8')) as { code: object }; set({ code: { ...told.code, [piece(CREATE)]: { id: 'neu' }, [piece(FILL)]: { folder: tmp, name: 'Muster' } } }); const t = new Map<string, (a: never) => unknown>(), s3 = new Session(); registerEasyTools(reg(t), s3)
+      const made = await t.get('easyeda_project')!({ action: 'create', name: 'Muster' } as never) as { created?: string }, n = await fresh(); ok(made.created === path && !n.said && !n.s2.board!.netVolts && !n.s2.board!.judged, 'neu angelegtes Projekt am selben Pfad erbt nichts' + (n.said ? ': ' + n.said : '')); set(); s.board = { ...s.board!, judged: undefined }; s.setNetVoltage({ net })
     }
     ok((await run('easyeda_push')).r.transferred === false, 'ohne Änderung wird nichts übertragen')
     const before = s.board!; s.board = moveFootprint(before, R(before, 'R2'), { x: 2.54, y: 0 })

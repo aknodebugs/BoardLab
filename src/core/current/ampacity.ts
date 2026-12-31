@@ -11,7 +11,7 @@
 // Fläche. Zuerst wird aber die Aufteilung im Widerstandsnetz des Kupfers gerechnet (viaShare.ts); der Verbund nach Abstand gilt nur,
 // wo Speisung und Last nicht zu erkennen sind.
 import { PINCH_CALM, thinTracks } from '../edit/route/pinch'
-import { bypassed, loadPaths } from './loadPath'
+import { loadPaths } from './loadPath'
 import type { Board, Vec2 } from '../model'
 import { ipc2152Rise, ipc2221Current, ipc2221Limits, ipc2221Width } from '../checks'
 import type { Basis } from '../calc/basis'
@@ -21,12 +21,18 @@ import { pointInPoly } from '../geom'
 import { wild } from '../wildcard'
 import { trackLen } from '../edit/lengths'
 import { barrelCopper, foil as thick } from './barrel'
-import { viaShare } from './viaShare'
+import { relieved, viaShare } from './viaShare'
 
 /** Reserve, unter der ein Stück als „knapp" gilt (trägt weniger als 1,25 × Netzstrom). */
 export const TIGHT = 1.25
 /** Der Strom je Via aus dem Widerstandsnetz ist der ungünstigste Fall: Bis 10 % darüber (etwa 12 statt 10 K) ist das Via knapp, nicht zu schwach (Richtwert) */
 const NET_SLACK = 1.1
+/**
+ * Steckt ein Via auf beiden Seiten in Flächen, führen diese seine Wärme ab: Die Hülse eines 0,3-mm-Vias wird bei 3 A nur rund 0,5 K wärmer als die Flächen
+ * (I²·ρ·L²/(8·λ·A²), 1,6 mm lang, 18 µm Kupfer). Die Kurve der IPC-2221 gilt für eine freie Bahn. Erlaubt wird das 2,5-Fache (Richtwert, mit Reserve für den
+ * Strom, der sich in der Fläche zum Via zusammenzieht)
+ */
+const PLANE_GAIN = 2.5
 /** Standard-Hülsendicke in mm (JLCPCB-Mittelwert, Quelle in rules.ts); je Platine gilt viaPlatingOf(board) */
 export { JLC_HOLE_PLATING as VIA_PLATING } from '../rules'
 /** Abstand in mm, bis zu dem Vias eines Netzes als ein Verbund (Via-Feld) gelten */
@@ -151,7 +157,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   // Breiter geht es am Pad oft nicht, und auf so kurzer Strecke führt das Pad die Wärme ab. Sie gelten als knapp, nicht
   // als zu schmal – sonst zeigte „schmalste Stelle" auf den Hals am SOT-23-Pad statt auf das echte Nadelöhr.
   const needOf = (t: Board['tracks'][number]) => { const n = out.get(t.net); return n && !n.area ? ipc2221Width(n.current, thick(board, t.layer), dT, isOuter(board, t.layer)) : 0 }
-  for (const n of out.values()) if (!n.area && !n.flow) { const l = new Set(board.tracks.flatMap((t, i) => t.net === n.net && ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer)) < n.current - 1e-9 ? [i] : [])); if (l.size) aside.set(n.net, bypassed(board, n.net, l, 'track', n.current)) }
+  for (const n of out.values()) if (!n.area && !n.flow) { const l = new Set(board.tracks.flatMap((t, i) => t.net === n.net && ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer)) < n.current - 1e-9 ? [i] : [])); if (l.size) aside.set(n.net, relieved(board, n.net, l, n.current, cur, viaPlatingOf(board, rules).mm, dT)) }
   const necks = out.size ? neckSegments(board, rules.trackWidth, needOf) : new Set<number>()
   board.tracks.forEach((t, i) => {
     const n = out.get(t.net); if (!n || !n.flow && (idle(t.net, i, 'tracks') || aside.get(t.net)?.has(i))) return
@@ -178,24 +184,23 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   const caps = board.vias.map(v => viaCurrent(v.drill, dT, plating))
   // Verbund je Via (nur ohne Stromverteilung gebraucht): Vias desselben Netzes, über Abstände ≤ VIA_GROUP verkettet
   let group: Int32Array | undefined
-  // Vias neben anderem Kupfer, das dieselben Anschlüsse verbindet (bedrahtete Pads, weitere Vias mit genug Querschnitt), sind kein Nadelöhr
-  const beside = new Map<number, Set<number>>()
-  for (const n of out.values()) if (!n.area && !flows?.nets.has(n.net)) { const l = new Set(board.vias.flatMap((v, i) => v.net === n.net && caps[i] < n.current - 1e-9 ? [i] : [])); if (l.size) beside.set(n.net, bypassed(board, n.net, l, 'via', n.current)) }
   // Reicht ein einzelnes Via nicht für den ganzen Netzstrom, wird die Aufteilung im Widerstandsnetz gerechnet
   const share = new Map<number, Map<number, number>>()
-  for (const n of out.values()) if (!n.viaSolved && !flows?.pending?.has(n.net) && board.vias.some((v, i) => v.net === n.net && !idle(v.net, i, 'vias') && !beside.get(v.net)?.has(i) && caps[i] < n.current - 1e-9)) {
+  for (const n of out.values()) if (!n.viaSolved && !flows?.pending?.has(n.net) && board.vias.some((v, i) => v.net === n.net && !idle(v.net, i, 'vias') && caps[i] < n.current - 1e-9)) {
     const r = viaShare(board, n.net, n.current, cur, plating); if (r) { share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
   }
   const groupCap = new Map<number, number>()
+  /** Steckt das Via auf wenigstens zwei Lagen in einer gefüllten Fläche seines Netzes? */
+  const inPlanes = (v: Board['vias'][number]) => new Set(board.zones.filter(z => z.net === v.net && z.filled && z.polys.some((q, k) => pointInPoly(v.at.x, v.at.y, q) && !z.holes?.[k]?.some(h => pointInPoly(v.at.x, v.at.y, h)))).map(z => z.layer)).size > 1
   board.vias.forEach((v, i) => {
-    const n = out.get(v.net); if (!n || !flows?.nets.has(v.net) && (idle(v.net, i, 'vias') || beside.get(v.net)?.has(i))) return
+    const n = out.get(v.net); if (!n || !flows?.nets.has(v.net) && idle(v.net, i, 'vias')) return
     const cap = caps[i]
     if (n.area && !n.viaSolved) { if (cap < n.current - 1e-9) n.open!.vias.push(i); return }
     n.viaCap = Math.min(n.viaCap, cap)
     if (n.viaSolved) {
       const a = (n.viaNet ? share.get(v.net)! : flows!.amps).get(i) ?? 0
       if (!n.viaMax || a > n.viaMax.amps) n.viaMax = { i, amps: a, cap }
-      if (a > cap * (n.viaNet ? NET_SLACK : 1) + 1e-9) n.weakVias.push(i)
+      if (a > cap * (n.viaNet ? NET_SLACK * (a > cap && inPlanes(v) ? PLANE_GAIN : 1) : 1) + 1e-9) n.weakVias.push(i)
       return
     }
     if (cap >= n.current - 1e-9) return
@@ -224,6 +229,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
       inputs: [{ name: 'Strom', value: `${de(n.current)} A`, trust: 'eingabe', source: n.from === 'net' ? 'für dieses Netz angegeben' : 'aus der Netzklasse', net: n.name }],
       limits: [
         ...(n.area && !n.flow ? [`Leistungsfläche: ${n.open!.tracks.length} Bahnen und ${n.open!.vias.length} Vias außerhalb der Fläche sind nicht bewertet`] : []),
+        ...(!n.flow && board.zones.some(z => z.net === n.net && z.filled) ? ['Ob die Flächen des Netzes selbst an jeder Stelle breit genug sind, ist hier nicht geprüft – das zeigt „Strom & Wärme"'] : []),
         ...(n.viaNet ? ['Strom je Via aus dem Widerstandsnetz, ungünstigste Speisung und Last; Flächen angenähert (geschätzt)'] : []),
         // Breite Bahnen: Die Kurven der IPC-2221 setzen Kupfer auf der Gegenseite voraus (coupled.ts, trackHeat)
         ...(n.level !== 'weak' && r > 1.5 * dT ? [`Schmalste Bahn ${de(t.w)} mm: Liegt keine Kupferfläche darunter, wird sie nach den Messungen der IPC-2152 rund ${r.toFixed(0)} K warm – „Strom & Wärme" rechnen`] : []),

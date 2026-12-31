@@ -21,6 +21,7 @@ export function guidedReview(board: Board, a: GuidedArgs): { board?: Board; out:
       ...(show ?? { blocks: blocks.map(b => ({ id: b.id, title: b.title, open: left(b), of: b.points.length })) }),
       ...(a.list || !show ? { judged_by_ai: s.done.map(judgedText), note: `${JUDGED_BY}. Diese Urteile zählen nicht zu den Befunden von BoardLab.` } : {}),
       ...(s.faults.length || s.risks.length ? { found: [...s.faults, ...s.risks].map(x => `${x.id} – ${x.verdict}: ${x.reason}`) } : {}),
+      ...(s.split.length ? { contradiction: s.split.map(x => `${x.id}: früher ${x.against!.verdict} – ${x.against!.reason}`) } : {}),
       next: show && s.open.length ? HOW : 'Alle Fragen sind beurteilt. Dem Nutzer Fehler, Risiken und nicht Beurteilbares nennen, getrennt von den Befunden aus design_review; danach release_check. Ändert sich ein Teil, wird seine Frage wieder offen.'
     }
   }

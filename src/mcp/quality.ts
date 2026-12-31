@@ -54,7 +54,7 @@ export function waysOf(s: Pick<ReleaseState, 'points' | 'decide'>): Partial<Reco
 /** release_check: die feste Schlussprüfung */
 export function releaseView(s: ReleaseState) {
   return {
-    verdict: s.verdict, summary: s.text, limits_checked: { percent: Math.round(s.coverage.share * 100), checked: s.coverage.checked, total: s.coverage.total, ...(s.coverage.power.open.length ? { power_parts_open: s.coverage.power.missing } : {}) },
+    verdict: s.verdict, summary: s.text, limits_checked: { percent: s.coverage.checked ? Math.min(s.coverage.share < 1 ? 99 : 100, Math.round(s.coverage.share * 100)) : null, ...(s.coverage.unknown.length ? { parts_without_limits: s.coverage.unknown } : {}), checked: s.coverage.checked, total: s.coverage.total, ...(s.coverage.power.open.length ? { power_parts_open: s.coverage.power.missing } : {}) },
     task: { state: s.task.state, ...(s.task.open.length ? { open: s.task.open } : {}), text: s.task.text },
     blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
