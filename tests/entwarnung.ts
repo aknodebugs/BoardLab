@@ -80,6 +80,17 @@ console.log('Dünne Bahn ohne breites Kupfer')
   }
   const hot = run(0.3, 4, 3); ok(hot.level === 'weak' && hot.drc[0] && !hot.drc[0].short, `0,3 × 4 mm zwischen zwei Pads an 3 A: Fehler, ${hot.drc[0]?.heat?.dT.toFixed(0)} K`); ok(run(0.25, 3, 1).drc[0]?.short, 'knapp darunter (12 K in Luft gerechnet): Warnung'); ok(!run(0.3, 4, 0.9).drc.length, '0,3 mm an 0,9 A: still')
 }
+console.log('Stück am Rand einer breiten Bahn')
+{
+  /** breiter Stamm 1,3 mm ab x 30, am Anfang senkrecht 0,4 mm hinauf (gerade bis zum Rand des Stamms) und weiter zu einem Pad; mid: der Abzweig sitzt mitten auf dem Stamm */
+  const run = (up: number, mid = false, out = 0.5) => {
+    const b = schaltung([['J1', 'Klemme', 'TB', '1:SW 2:GND'], ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:SW 3/S:GND']], { SW: 3 }), n = b.nets.indexOf('SW'), x0 = mid ? 36 : 30, put = (ref: string, num: string, x: number, y: number) => { const f = b.footprints.find(q => q.ref === ref)!, p = f.pads.find(q => q.num === num)!; move(f, x - p.at.x, y - p.at.y); p.type = 'smd'; p.layers = ['F.Cu']; p.size = { x: 0.6, y: 0.4 } }
+    put('J1', '1', 45, 50); put('Q1', '2', x0 - out, 50 - up); const t = (ax: number, ay: number, bx: number, by: number, w: number) => b.tracks.push({ layer: 'F.Cu', a: { x: ax, y: ay }, b: { x: bx, y: by }, w, net: n })
+    t(30, 50, 45, 50, 1.3); t(x0, 50 - up, x0, 50, 0.4); t(x0 - out, 50 - up, x0, 50 - up, 0.4); return thinTracks(b, k => k === n ? 1.3 : 0, undefined, true)
+  }
+  const edge = run(0.651, false, 2.5); ok(edge.length > 0 && edge.every(x => x.short && !x.heat?.alone), `am Anfang des Stamms bleibt das Stück verbunden: ${edge.map(x => x.heat?.dT.toFixed(1) + ' K').join(', ')}`)
+  const a = run(4, true).map(x => x.heat!.dT), z = run(4).map(x => x.heat!.dT); ok(Math.max(...a) < Math.max(...z) && Math.max(...a) > 10, `mitten im Stamm zählt erst ab dessen Rand (${Math.max(...a).toFixed(0)} statt ${Math.max(...z).toFixed(0)} K), 4 mm bleiben zu lang`)
+}
 console.log('Kurzes Stück mit gerechnetem Strom')
 {
   /** J1 links, Q1 rechts, beide in Flächen auf F.Cu mit 1 mm Spalt, darüber ein Steg der Breite w; bridge: dazu eine durchgehende Fläche auf B.Cu, k Vias je Seite */
