@@ -129,7 +129,8 @@ import { isFiducial } from '../core/model'
 import { applyTestPoint, testPointFootprint, testPointPlan, tpLibId, TP_SIZES } from '../core/edit/testpoints'
 import { applyFiducials, fiducialFootprint, fiducialNeed, fiducialPlan, FID_LIB_ID } from '../core/edit/fiducials'
 import { checkFirmware, type FirmwareArgs } from './firmware'
-import { tidySilk, tidyText } from '../core/edit/silkTidy'
+import { silkNote } from '../core/edit/silkWidth'
+import { tidied, tidySilk, tidyText } from '../core/edit/silkTidy'
 import { simRun, simMonteCarlo, simFaults, simSpice, type SimRunArgs, type SimMcArgs, type SimFaultArgs, type SimSpiceArgs } from './sim'
 import { thermalCompare, hotLoop, connectorCheck, type ThermalCompareArgs, type ConnectorCheckArgs } from './checks3'
 import { calcClearance, calcImpedance, calcResistors, calcTrace, setDiffPairTool, setNetCurrentTool, setStackupTool, type CalcClearanceArgs, type CalcImpedanceArgs, type CalcResistorsArgs, type CalcTraceArgs, type SetDiffPairArgs, type SetNetCurrentArgs, type SetStackupArgs } from './calc'
@@ -1115,7 +1116,7 @@ export class Session {
   }
 
   tidySilk() {
-    const r = tidySilk(this.need(), bodiesOf(this.need())), changed = !!r.cut.length || r.moved > 0
+    const r = tidySilk(this.need(), bodiesOf(this.need())), changed = tidied(r)
     if (changed) this.commit(r.board)
     return { changed, text: tidyText(r), ...(r.stuck.length ? { no_room: r.stuck } : {}), ...(r.left.length ? { still_on_pads: r.left } : {}) }
   }
@@ -2278,6 +2279,7 @@ export class Session {
     return {
       ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${[...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...stop.map(i => i.title), ...rel.todo])].slice(0, 8).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(replaced.length ? { replaced: `Ersetzt wurden vorhandene Dateien, die nicht aus dieser Sitzung stammen: ${replaced.join(', ')}. Dem Nutzer sagen.` } : {}), ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
       ...(pkg.refilled ? { refilled: 'Die Füllung der Kupferflächen war veraltet oder fehlte. Die Dateien und das gespeicherte Projekt enthalten die neue, die hier offene Platine noch die alte.' } : {}),
+      ...(pkg.silk ? { silk: silkNote(pkg.silk) } : {}),
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
       order: { level: pkg.order.level, items: [...stop, ...rest].slice(0, 8).map(i => `${i.title}: ${i.detail}`) },
       ...(b.waivers?.length ? { accepted_warnings: b.waivers.length } : {}),

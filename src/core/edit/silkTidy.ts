@@ -10,11 +10,13 @@ import { polarityCheck } from '../dfm/parts'
 import { buildCtx, type DfmItem } from '../dfm/types'
 import { textLines } from '../export/strokeFont'
 import { arrangeRefs, isRefText, type SideBox } from './labels'
+import { ownSilk, printableSilk, silkMin, thinSilk } from './silkWidth'
 
 export interface SilkTidy {
   board: Board
   /** Bauteile, deren Zeichnung gekürzt ist */ cut: string[]
   /** Bezeichner neben ihr Bauteil gesetzt / ohne freien Platz / gesperrt */ moved: number; stuck: string[]; locked: number
+  /** Linien und Schriften, die auf die kleinste druckbare Breite gebracht sind / die auf einer Platine aus einem anderen Programm zu dünn bleiben */ widened: number; thin: number; /** kleinste druckbare Breite (mm) */ min: number
   /** Hier liegt weiter Druck auf Pads: gefüllte Zeichen, andere Texte, Logos */ left: string[]
 }
 /** Reststücke, die kürzer sind, druckt kein Fertiger sauber (Richtwert, etwa eine Linienbreite) */
@@ -74,14 +76,9 @@ const near = (a?: Vec2, b?: Vec2) => !!a && !!b && Math.hypot(a.x - b.x, a.y - b
 /** Bauteile, die auch verdreht passen: 2 = kein gedrucktes Zeichen für Pin 1 oder Polung, 1 = nach dem Bestücken nicht mehr zu sehen */
 const unmarked = (b: Board): Map<string, number> => { const l: DfmItem[] = []; polarityCheck(buildCtx(b), l); return new Map(l.filter(i => i.key === 'under' || i.key === 'none').flatMap(i => (i.spots ?? []).flatMap(s => s.refs ?? []).map((r): [string, number] => [r, i.key === 'none' ? 2 : 1]))) }
 
-/** Zeichnungen der Bauformen auf die kleinste druckbare Strichbreite bringen: KiCad-Bauformen haben 0,12 mm, Fertiger verlangen 0,15 mm. Gefüllte Formen bleiben */
-export function printableSilk(b: Board): Board {
-  const min = fabOf(rulesOf(b), b).silkWidth, thin = (g: Graphic) => /\.SilkS$/.test(g.layer) && !filled(g.shape) && g.shape.w > 0 && g.shape.w < min - 1e-9, up = (l: Graphic[]) => l.some(thin) ? l.map(g => thin(g) ? { ...g, shape: { ...g.shape, w: min } } : g) : l
-  const footprints = b.footprints.map(f => { const graphics = up(f.graphics), localGraphics = up(f.localGraphics); return graphics === f.graphics && localGraphics === f.localGraphics ? f : { ...f, graphics, localGraphics } })
-  return footprints.some((f, i) => f !== b.footprints[i]) ? { ...b, footprints } : b
-}
-
-export function tidySilk(b0: Board, bodies: SideBox[] = []): SilkTidy {
+export function tidySilk(given: Board, bodies: SideBox[] = []): SilkTidy {
+  // Erst die Breite, dann die Lücke: Ein breiterer Strich endet früher vor dem Pad
+  const dull = thinSilk(given), own = ownSilk(given), b0: Board = own && dull ? { ...printableSilk(given), edited: true } : given
   const fab = fabOf(rulesOf(b0), b0), W = Math.max(0.5, ...[b0, ...b0.footprints].flatMap(f => f.graphics.filter(g => /SilkS$/.test(g.layer)).map(g => g.shape.w || 0))), reach = fab.silkToPad + W
   const opens = { top: new Opens(b0, 'top', reach), bottom: new Opens(b0, 'bottom', reach) }, sideOf = (l: string): Side | undefined => l === 'F.SilkS' ? 'top' : l === 'B.SilkS' ? 'bottom' : undefined
   // ein Tausendstel mehr als verlangt, damit die Regelprüfung an der Grenze nicht noch einmal meldet
@@ -128,12 +125,14 @@ export function tidySilk(b0: Board, bodies: SideBox[] = []): SilkTidy {
   b = r.board
   b.footprints.forEach(f => { if (!r.stuck.includes(f.ref) && f.texts.some(onPad)) left.add(nameOf(f)) })
   if (b.texts.some(onPad)) left.add('Text der Platine')
-  return { board: b, cut, moved: r.moved, stuck: r.stuck, locked: r.locked, left: [...left] }
+  return { board: b, cut, moved: r.moved, stuck: r.stuck, locked: r.locked, widened: own ? dull : 0, thin: own ? 0 : dull, min: silkMin(given), left: [...left] }
 }
+/** Hat das Aufräumen etwas geändert? */
+export const tidied = (r: SilkTidy): boolean => r.cut.length > 0 || r.moved > 0 || r.widened > 0
 /** Ergebnis in einem Satz, für Oberfläche und Werkzeug */
 export function tidyText(r: SilkTidy): string {
-  const few = (l: string[]) => l.slice(0, 5).join(', ') + (l.length > 5 ? ' …' : ''), n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
-  const did = [r.cut.length ? `Zeichnung an ${n(r.cut.length, 'Bauteil', 'Bauteilen')} vor den Pads gekürzt` : '', r.moved ? `${r.moved} Bezeichner neben ihr Bauteil gesetzt` : ''].filter(Boolean).join(', ')
-  const rest = [r.stuck.length ? `ohne freien Platz: ${few(r.stuck)}` : '', r.locked ? `${r.locked} gesperrt` : '', r.left.length ? `noch auf Pads: ${few(r.left)} (Zeichen für Pin 1 oder Polung und andere Texte bleiben stehen)` : ''].filter(Boolean).join('; ')
+  const few = (l: string[]) => l.slice(0, 5).join(', ') + (l.length > 5 ? ' …' : ''), n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`, mm = (v: number) => v.toFixed(2).replace('.', ',')
+  const did = [r.cut.length ? `Zeichnung an ${n(r.cut.length, 'Bauteil', 'Bauteilen')} vor den Pads gekürzt` : '', r.moved ? `${r.moved} Bezeichner neben ihr Bauteil gesetzt` : '', r.widened ? `${n(r.widened, 'Linie oder Schrift', 'Linien und Schriften')} auf ${mm(r.min)} mm verbreitert` : ''].filter(Boolean).join(', ')
+  const rest = [r.stuck.length ? `ohne freien Platz: ${few(r.stuck)}` : '', r.locked ? `${r.locked} gesperrt` : '', r.left.length ? `noch auf Pads: ${few(r.left)} (Zeichen für Pin 1 oder Polung und andere Texte bleiben stehen)` : '', r.thin ? `${n(r.thin, 'Linie oder Schrift', 'Linien und Schriften')} dünner als ${mm(r.min)} mm (der Druck stammt aus einem anderen Programm und bleibt, wie er ist)` : ''].filter(Boolean).join('; ')
   return `${did || (rest ? 'Nichts geändert' : 'Auf den Pads liegt kein Druck')}${rest ? `; ${rest}` : ''}.`
 }

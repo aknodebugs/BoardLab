@@ -1,6 +1,7 @@
 // Fertigungspaket im Hintergrund: erzeugen und zurücklesen, ein fertiges Paket prüfen, das Freigabebündel packen und
 // Dateien für die Vorschau zeichnen. Bei großen Platinen dauert das 10 s und mehr, so lange bliebe sonst das Fenster stehen.
 import type { Board } from '@core/model'
+import { silkNote } from '@core/edit/silkWidth'
 import { boardForFab, fabFiles, fabPackage, type FabFileEntry, type FabPackage } from '@core/export/fabPackage'
 import { checkPackage, readCsv, type PackageCheck } from '@core/export/packageCheck'
 import { openPackage, releaseBundle, releaseDiff, releaseName, releaseState, type Bundle, type BundleExtra, type ReleaseState } from '@core/export/bundle'
@@ -80,7 +81,7 @@ async function build(j: Extract<PackJob, { op: 'build' }>): Promise<Built> {
   const list = fabFiles(p.board, { checks: p.contents, data: p.data, step: j.step, keep: (id, name, text) => { made.set(name, raw(name, text)); outs.set(id, [...(outs.get(id) ?? []), name]) } })
   const rows: Row[] = list.map(r => ({ ...r, out: outs.get(r.id) ?? (r.name && made.has(r.name) ? [r.name] : []), preview: !!r.name && made.has(r.name) && !outs.has(r.id) }))
   // Zeichnungen zwischen Bestückung und CAD-Dateien; scheitert eine, bleiben die Fertigungsdaten trotzdem da
-  const notes: string[] = []
+  const notes: string[] = p.silk ? [silkNote(p.silk)] : []
   try { const i = rows.findIndex(r => r.group === 'cad'); rows.splice(i < 0 ? rows.length : i, 0, ...drawings(p.board, j.titles, drawn)) } catch (e) { notes.push(`Zeichnungen ließen sich nicht erzeugen: ${(e as Error).message}`) }
   pkg = p
   return { ok: p.ok, blockers: p.blockers, contents: p.contents, refilled: p.refilled, zip: p.zip, files: p.files, rows, notes, stops: p.order.items.filter(i => i.level === 'stop').map(i => i.title), ...(p.refilled ? { zones: p.board.zones } : {}) }

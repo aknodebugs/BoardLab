@@ -5,7 +5,11 @@ import { runDrc } from '../src/core/drc'
 import { flipFootprint, rotateFootprint } from '../src/core/edit/edit'
 import { newText } from '../src/core/edit/finish'
 import { finishBoard } from '../src/core/design/finish'
-import { tidySilk, tidyText } from '../src/core/edit/silkTidy'
+import { tidied, tidySilk, tidyText } from '../src/core/edit/silkTidy'
+import { silkNote } from '../src/core/edit/silkWidth'
+import { fabPackage } from '../src/core/export/fabPackage'
+import { exportGerbers, fabOptionsFor } from '../src/core/export/gerber'
+import { checkPackage } from '../src/core/export/packageCheck'
 import { rotate } from '../src/core/geom'
 import type { Board, Graphic, Vec2 } from '../src/core/model'
 import { Session } from '../src/mcp/session'
@@ -70,6 +74,19 @@ const silk = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' &&
   const thin = (b: Board) => runDrc(b).violations.filter(v => v.kind === 'silk' && /dünner als/.test(v.text)).length, done = finishBoard(m.b, { date: '2026', testpoints: false, fiducials: false } as never).board
   ok(!silk(done).length, 'fertiger Entwurf: Zeichnungen enden vor den Pads')
   ok(thin(m.b) === 1 && !thin(done) && done.footprints.every(f => [...f.graphics, ...f.localGraphics].every(g => g.layer !== 'F.SilkS' || !(g.shape.w > 0 && g.shape.w < 0.15) || 'fill' in g.shape && g.shape.fill)), 'fertiger Entwurf: alle Striche im Druck mindestens 0,15 mm, auch in der Bauform')
+}
+{
+  // Zu dünner Druck auf der eigenen Platine: Aufräumen verbreitert ihn; die Ausgabe tut es für sich, ohne das Projekt anzufassen
+  const thin: Graphic = { ...line(10, 5, 20, 5), shape: { t: 'line', a: { x: 10, y: 5 }, b: { x: 20, y: 5 }, w: 0.12 } }
+  const make = (source: Board['source']) => { const m = new Bau('Fein', 40, 30); m.put('R=10k', 'R1', 12, 12, 'A B'); draw(m.b, 'R1', [{ ...line(-0.3, 0.7, 0.3, 0.7), shape: { t: 'line', a: { x: -0.3, y: 0.7 }, b: { x: 0.3, y: 0.7 }, w: 0.1 } }], true); m.b.graphics.push(thin); m.b.texts.push({ ...newText('klein', { x: 25, y: 20 }, 1, 'F.SilkS'), thickness: 0.1 }); return { ...m.b, source } }
+  const w = (b: Board) => [...b.footprints.flatMap(f => [...f.graphics, ...f.localGraphics]), ...b.graphics].filter(g => g.layer === 'F.SilkS').map(g => g.shape.w).concat(b.texts.map(t => t.thickness))
+  const holes = (b: Board) => [...exportGerbers(b).find(f => f.name.endsWith('.GTO'))!.content.matchAll(/%ADD\d+C,([\d.]+)/g)].map(m => +m[1])
+  const own = make('boardlab'), r = tidySilk(own); ok(w(r.board).every(x => x >= 0.15) && r.widened === 3 && /3 Linien und Schriften auf 0,15 mm verbreitert/.test(tidyText(r)), `eigene Platine: ${tidyText(r)}`)
+  ok(tidySilk(r.board).board === r.board && !tidied(tidySilk(r.board)), 'zweites Aufräumen ändert nichts')
+  const was = JSON.stringify(own); ok(Math.min(...holes(own)) >= 0.15 && JSON.stringify(own) === was, `Ausgabe druckbar (kleinste Blende ${Math.min(...holes(own))} mm), Projekt unverändert`)
+  const far = make('easyeda'), f = tidySilk(far); ok(JSON.stringify(w(f.board)) === JSON.stringify(w(far)) && f.thin === 3 && !f.widened && /aus einem anderen Programm/.test(tidyText(f)) && Math.min(...holes(far)) === 0.1, `fremde Platine bleibt, wie sie ist, und es steht da: ${tidyText(f)}`)
+  const [a, b] = [await fabPackage(own, { dx: 0.2 }), await fabPackage(far, { dx: 0.2 })]; ok(!!a.silk?.own && a.silk.n === 3 && a.board === own && a.ok === (a.blockers.length === 0) && !b.silk!.own && /unverändert hinaus/.test(silkNote(b.silk!)) && a.checks.every(c => c.ok), `Fertigungspaket nennt beides: ${silkNote(a.silk!)}`)
+  const past = exportGerbers(own, { ...fabOptionsFor(own), silkAsDrawn: true }), again = checkPackage(own, past.map(f => ({ name: f.name, content: f.content })), undefined, 0.2).filter(c => /druck/i.test(c.area)); ok(Math.min(...[...past.find(f => f.name.endsWith('.GTO'))!.content.matchAll(/%ADD\d+C,([\d.]+)/g)].map(m => +m[1])) === 0.1 && again.length > 0 && again.every(c => c.state !== 'fail'), 'ein älteres Paket mit gezeichneter Breite gilt nicht als falsch')
 }
 {
   // Rahmen um einen Lötjumper: Läge die ganze Zeichnung zu dicht an den Pads, bliebe nach dem Kürzen nichts übrig
