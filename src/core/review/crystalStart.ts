@@ -31,8 +31,7 @@ export function crystalStart(x: ValueCtx): void {
     if (pair !== undefined && pair > 60e-12) continue // Einheit verwechselt: Das meldet xtal-caps
     // ---------------------------------------------------------------- Lastkondensatoren gegen die Lastkapazität
     if (!own && pair !== undefined) {
-      if (k.cl === undefined) open.push({ what: 'Lastkapazität des Quarzes', why: `nicht bekannt, die Kondensatoren ergeben etwa ${cap(pair + STRAY_MID)}`, ref: y.ref })
-      else {
+      if (k.cl !== undefined) {
         const lo = pair + STRAY[0], hi = pair + STRAY[1], off = k.cl > hi ? 1 - hi / k.cl : k.cl < lo ? lo / k.cl - 1 : 0, want = 2 * Math.max(k.cl - STRAY_MID, 1e-12)
         if (off > LOAD_NOTE) add(off > LOAD_WARN ? 'warn' : 'info', 'xtal-load', `${y.ref}: Lastkondensatoren ergeben ${de(lo * 1e12, 0)} bis ${de(hi * 1e12, 0)} pF, der Quarz verlangt ${cap(k.cl)}`, `${caps.map(f => `${f.ref} ${f.value}`).join(' und ')} liegen in Reihe, das sind ${cap(pair)}; dazu kommen 2 bis 7 pF Streukapazität. ${lo > k.cl ? 'Zu viel Last macht den Takt zu langsam und erschwert das Anschwingen.' : 'Zu wenig Last macht den Takt zu schnell.'}${slow ? ' An einem Uhrenquarz gehen so mehrere Sekunden am Tag verloren.' : ''} Passend sind etwa ${cap(want)} je Seite.`, `C1·C2/(C1+C2) + Streukapazität; Streukapazität ${NOT_READ}; Lastkapazität: ${k.src}`, [y.ref, ...caps.map(f => f.ref)], y.at)
       }
@@ -40,7 +39,9 @@ export function crystalStart(x: ValueCtx): void {
     // ---------------------------------------------------------------- Kritische Steilheit gegen den Oszillator des Controllers
     const row = OSC.find(o => o.re.test(text(ic)) && !!o.slow === slow), cl = Math.max(k.cl ?? 0, pair !== undefined && !own ? pair + STRAY_MID : 0)
     const miss = [k.hz === undefined && 'Frequenz', k.esr === undefined && 'ESR des Quarzes', !cl && 'Lastkapazität', !row && `Steilheit des Oszillators in ${ic.value}`].filter(Boolean)
-    if (miss.length || !row) { open.push({ what, why: `${miss.join(' und ')} nicht bekannt`, ref: y.ref }); continue }
+    // Ein Punkt je Quarz: Die fehlende Lastkapazität steht mit in der Liste
+    if (!own && pair !== undefined && k.cl === undefined) miss.push(`Lastkapazität des Quarzes (die Kondensatoren ergeben etwa ${cap(pair + STRAY_MID)})`)
+    if (miss.length || !row) { open.push({ what, why: `${miss.join(', ')} nicht bekannt`, ref: y.ref }); continue }
     const rv = drive.reduce((s, d) => s + d.ohm, 0), need = (c0: number) => critical(k.hz!, k.esr! + rv, c0, cl) * (row.kind === 'gm' ? MARGIN : 1), range = k.c0 !== undefined ? [k.c0, k.c0] : C0_GUIDE[slow ? 'slow' : 'fast'], [lo, hi] = range.map(need), top = row.gm[row.gm.length - 1], low = row.gm[0]
     const calc = `${show(k.esr!, 'Ω')}${rv ? ` und ${show(rv, 'Ω')} Vorwiderstand` : ''}, ${cap(cl)} Last, C0 ${k.c0 !== undefined ? cap(k.c0) : `${cap(range[0])} bis ${cap(range[1])} (Richtwert)`}`, amount = lo === hi ? siemens(lo) : `${siemens(lo)} bis ${siemens(hi)}`
     const says = `Bei ${k.hz! >= 1e6 ? `${de(k.hz! / 1e6, 3)} MHz` : `${de(k.hz! / 1e3, 3)} kHz`}, ${calc} verlangt der Quarz ${row.kind === 'gm' ? `mit Sicherheit ${MARGIN} eine Steilheit von` : 'eine kritische Steilheit von'} ${amount}. ${ic.ref} (${ic.value}) ${row.kind === 'gm' ? `bringt mindestens ${siemens(top)}` : `erlaubt höchstens ${siemens(top)} (Sicherheit schon eingerechnet)`}${row.gm.length > 1 ? ` in der höchsten Stufe` : ''}.`
