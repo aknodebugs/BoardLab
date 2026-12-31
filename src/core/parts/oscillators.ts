@@ -16,7 +16,7 @@ export interface OscRow {
 export const MARGIN = 5
 const st = (doc: string, place: string) => gelesen(`ST ${doc}`, place, '2026-12-31'), LSE4 = [0.5e-6, 0.75e-6, 1.7e-6, 2.7e-6]
 export const OSC: OscRow[] = [
-  { re: /STM32G4[34]1/, kind: 'krit', gm: [1.5e-3], src: st('DS12589 Rev 6', 'Tab. 40 „HSE oscillator characteristics", Gm') }, { re: /STM32G4[34]1/, slow: true, kind: 'krit', gm: LSE4, by: 'LSEDRV', src: st('DS12589 Rev 6', '„LSE oscillator characteristics", Gmcritmax') },
+  { re: /STM32G431/, kind: 'krit', gm: [1.5e-3], src: st('DS12589 Rev 6', 'Tab. 40 „HSE oscillator characteristics", Gm') }, { re: /STM32G431/, slow: true, kind: 'krit', gm: LSE4, by: 'LSEDRV', src: st('DS12589 Rev 6', '„LSE oscillator characteristics", Gmcritmax') },
   { re: /STM32G031/, kind: 'krit', gm: [1.5e-3], src: st('DS12992 Rev 4', '„HSE oscillator characteristics", Gm') }, { re: /STM32G031/, slow: true, kind: 'krit', gm: LSE4, by: 'LSEDRV', src: st('DS12992 Rev 4', '„LSE oscillator characteristics", Gmcritmax') },
   { re: /STM32F103.[8B]/, kind: 'gm', gm: [25e-3], src: st('DS5319 Rev 20', 'Tab. 22 „HSE 4-16 MHz oscillator characteristics", gm') }, { re: /STM32F103.[8B]/, slow: true, kind: 'gm', gm: [5e-6], src: st('DS5319 Rev 20', '„LSE oscillator characteristics", gm') },
   { re: /STM32F030/, kind: 'gm', gm: [10e-3], src: st('DS9773 Rev 5', '„HSE oscillator characteristics", gm') }, { re: /STM32F030/, slow: true, kind: 'gm', gm: [5e-6, 8e-6, 15e-6, 25e-6], by: 'LSEDRV', src: st('DS9773 Rev 5', '„LSE oscillator characteristics", gm') },

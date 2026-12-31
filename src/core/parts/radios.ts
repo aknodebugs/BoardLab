@@ -14,7 +14,7 @@ export const RADIOS: RadioRow[] = [
 /** Wo Frequenzbereich und Name des Funkanschlusses nachgelesen sind. Alles andere in RADIOS stammt aus Erfahrung */
 const les = (doc: string, place: string) => gelesen(doc, place, '2026-12-31'), READ: [RegExp, string][] = [
   [/SX126[12]/, les('Semtech SX1261/2 (DS.SX1261-2.W.APP Rev. 1.2)', 'S. 1: 150 bis 960 MHz; S. 12: RFI_P, RFI_N, RFO')], [/CC1101/, les('TI CC1101 (SWRS061I)', 'S. 1: 300-348, 387-464, 779-928 MHz; S. 21: RF_P, RF_N')], [/(?<![A-Z])MAX-?M10S/, les('u-blox MAX-M10S', 'S. 6: 1575,42 MHz; S. 9 und 12: RF_IN, 50 Ω')],
-  [/STM32WB55/, les('ST DS11929 Rev 18', 'S. 24: RF1; S. 87: 2402 bis 2480 MHz')], [/STM32WBA5[24]/, les('ST DS14127 Rev 10', 'S. 74, Pinliste: RF')], [/NRF54L(15|10|05)/, les('Nordic nRF54L15 (docs.nordicsemi.com)', 'Pin assignments: ANT, 2,4 GHz')], [/NRF52840/, les('Nordic nRF52840 (docs.nordicsemi.com)', 'Pin assignments: ANT')],
+  [/STM32WB55/, les('ST DS11929 Rev 18', 'S. 24: RF1; S. 87: 2402 bis 2480 MHz')], [/STM32WBA52/, les('ST DS14127 Rev 10', 'S. 74, Pinliste: RF')], [/NRF54L(15|10|05)/, les('Nordic nRF54L15 (docs.nordicsemi.com)', 'Pin assignments: ANT, 2,4 GHz')], [/NRF52840/, les('Nordic nRF52840 (docs.nordicsemi.com)', 'Pin assignments: ANT')],
   [/ESP32-?S3/, les('Espressif ESP32-S3 Datasheet v2.2', 'S. 16: LNA_IN; S. 70: 2412 bis 2484 MHz')], [/ESP32-?C3/, les('Espressif ESP32-C3 Datasheet v2.5', 'S. 16: LNA_IN; S. 60: 2412 bis 2484 MHz')], [/ESP32(?!-?[SCHP]\d)/, les('Espressif ESP32 Datasheet v5.3', 'S. 17: LNA_IN; S. 53: 2412 bis 2484 MHz')],
   [/ESP8684|ESP32-?C2/, les('Espressif ESP8684 Datasheet v2.3', 'S. 15: ANT; S. 48: 2412 bis 2484 MHz')], [/ESP8266/, les('Espressif ESP8266EX Datasheet v7.1', 'S. 7: 2,4 bis 2,5 GHz; S. 9: LNA')]
 ]

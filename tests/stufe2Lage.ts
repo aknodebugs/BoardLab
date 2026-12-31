@@ -16,7 +16,7 @@ type Out = ReturnType<Bench['run']>
 const found = (o: Out, re: RegExp, m: string) => ok(o.hits.some(h => re.test(h)), `${m}: ${o.hits.find(h => re.test(h)) ?? `nichts (${o.hits.join(' | ') || o.open.join(' | ')})`}`)
 const quiet = (o: Out, m: string) => ok(!o.hits.length, `still, ${m}${o.hits.length ? `: ${o.hits.join(' | ')}` : ''}`)
 /** Dritter Ausgang: kein Befund, aber mit Grund unter „nicht geprüft" */
-const dark = (o: Out, re: RegExp, m: string) => ok(!o.hits.length && o.open.some(h => re.test(h)), `offen, ${m}: ${o.hits.join(' | ') || (o.open.find(h => re.test(h)) ?? 'nichts, auch nicht offen').slice(0, 190)}`)
+const dark = (o: Out, re: RegExp, m: string) => ok(!o.hits.length && o.open.some(h => re.test(h)), `offen, ${m}: ${o.hits.join(' | ') || (o.open.find(h => re.test(h)) ?? (o.open.length ? `anderer Grund: ${o.open.join(' | ')}` : 'nichts, auch nicht offen')).slice(0, 190)}`)
 const clean = (o: Out, m: string) => ok(!o.hits.length && !o.open.length, `in Ordnung, ${m}${o.hits.length + o.open.length ? `: ${[...o.hits, ...o.open].join(' | ')}` : ''}`)
 learnCatalog([{ code: 'C910001', descr: '24A 2P 7.62mm Screw Terminal Blocks', category: 'Screw Terminal Blocks' }, { code: 'C910002', descr: '60V 100A 3mΩ@10V N-channel MOSFETs', category: 'MOSFETs' }])
 

@@ -6,6 +6,8 @@ import { setNetVoltageTool } from '../src/core/design/netVolts'
 import type { Board } from '../src/core/model'
 import { rulesOf } from '../src/core/rules'
 import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
+import { gelesen } from '../src/core/parts/origin'
+import { DEAD } from '../src/core/parts/stageParts'
 import { bottleneck } from '../src/core/current/bottleneck'
 import { kelvin } from '../src/core/quality/kelvin'
 import { sensorPlace } from '../src/core/quality/sensorPlace'
@@ -103,7 +105,8 @@ trial('Brücke im Reset', driveRules, () => {
 
 // ================================================================ Schaltzeit gegen Totzeit, Bootstrap am selben Treiber
 /** wahre Totzeit (s), kleinster Wert */
-const DT = [['IR2104', 400e-9], ['IRS2184', 280e-9], ['IRS2109', 400e-9], ['IRS20957S', 8e-9], ['IR2108', 200e-9], ['LM5109', 0], ['XYZ2104X', 60e-9]] as const, QG = { C920001: { q: 170e-9, ciss: 7.5e-9 }, C920002: { q: 12e-9, ciss: 800e-12 }, '': { q: 300e-9, ciss: 15e-9 } }
+DEAD.push({ re: /TESTDRV1/, min: 400e-9, max: 650e-9, sink: 0.27, how: 'höchstens', src: gelesen('Prüfbaustein', 'erdacht, gilt nur in diesem Test') })
+const DT = [['TESTDRV1', 400e-9], ['IR2104', 400e-9], ['IRS2184', 280e-9], ['IRS2109', 400e-9], ['IRS20957S', 8e-9], ['IR2108', 200e-9], ['LM5109', 0], ['XYZ2104X', 60e-9]] as const, QG = { C920001: { q: 170e-9, ciss: 7.5e-9 }, C920002: { q: 12e-9, ciss: 800e-12 }, '': { q: 300e-9, ciss: 15e-9 } }
 const half = (): { b: Board; t: { off: number; on: number }[]; dead: number; boot: number; q: number; clear: boolean } => {
   const [ic, dead] = pick(DT), r = logBetween(1, 120), t: { off: number; on: number }[] = [], parts: P[] = [['U1', ic, 'SOIC-8', '1/VCC:+12V 2/IN:PWM 4/COM:GND 5/LO:LO 6/VS:M 7/HO:HO 8/VB:VB']], codes: Record<string, Record<string, string>> = {}; let clear = true
   const kind = pick(['none', 'none', 'fast', 'slow', 'blank', 'pnp', 'cap'] as const), k0 = pick(['C920001', 'C920002', 'C920001', '']) as keyof typeof QG
@@ -115,7 +118,7 @@ const half = (): { b: Board; t: { off: number; on: number }[]; dead: number; boo
     t.push({ off: off * (q.q / 10 + extra) * Math.log(12 / 4), on: on * (q.ciss + extra) * Math.log(12 / 8) })
   }
   const boot = logBetween(2e-9, 5e-6), where = pick(['M', 'M', 'M', 'M', 'GND', 'HO', '']); if (where) parts.push(['C1', farads(boot), C, `1:VB 2:${where}`]); parts.push(['L1', '10uH', L, '1:M 2:AUS'])
-  return { b: props(volts(schaltung(parts), { '+12V': 12, '+24V': 24 }), codes), t, dead, boot: where === 'M' ? boot : 0, q: QG[k0].q, clear: clear && k0 === 'C920002' && ic === 'IR2104' }
+  return { b: props(volts(schaltung(parts), { '+12V': 12, '+24V': 24 }), codes), t, dead, boot: where === 'M' ? boot : 0, q: QG[k0].q, clear: clear && k0 === 'C920002' && ic === 'TESTDRV1' }
 }
 trial('Schaltzeit gegen Totzeit', timing, () => {
   const h = half(), need = [h.t[0].off - h.t[1].on, h.t[1].off - h.t[0].on], over = need.map(q => q > 1.1 * h.dead && q > 1e-9), why = over.some(Boolean) ? `das Abschalten braucht ${(Math.max(...need) * 1e9).toFixed(0)} ns, die Totzeit ist ${(h.dead * 1e9).toFixed(0)} ns` : undefined

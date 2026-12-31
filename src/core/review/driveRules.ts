@@ -39,9 +39,9 @@ const OPEN_LOGIC = new Set(['05', '06', '07']), TRI = new Set(['125', '126', '24
 /** Anschlüsse der Programmierschnittstelle am STM32 haben im Reset einen eigenen Widerstand von etwa 40 kΩ: PA13 nach oben, PA14 nach unten, bei Typen mit JTAG auch PA15 und PB4 nach oben */
 const SWD = 'PA13 mit Pull-up, PA14 mit Pull-down', JTAG = 'PA13, PA15 und PB4 mit Pull-up, PA14 mit Pull-down', day = '2026-12-31'
 const DEBUG: { re: RegExp; jtag: boolean; src: string }[] = [
-  { re: /STM32G4/, jtag: true, src: gelesen('ST DS12589 Rev 6', `S. 60, Fußnote zur Pinliste: im Reset ${JTAG}`, day) }, { re: /STM32L4/, jtag: true, src: gelesen('ST DS11451 Rev 4', `S. 54, Fußnote zur Pinliste: im Reset ${JTAG}`, day) },
-  { re: /STM32F10/, jtag: true, src: gelesen('ST AN2586 Rev 8', `Kap. 5.3.3: im Reset ${JTAG}`, day) }, { re: /STM32G0/, jtag: false, src: gelesen('ST DS12992 Rev 4', `S. 39, Fußnote zur Pinliste: im Reset ${SWD}`, day) },
-  { re: /STM32F0/, jtag: false, src: gelesen('ST DS9773 Rev 5', `S. 33, Fußnote zur Pinliste: im Reset ${SWD}`, day) }, { re: /STM32/, jtag: true, src: `STM32 im Reset: ${JTAG}: ${UNREAD}` }
+  { re: /STM32G431/, jtag: true, src: gelesen('ST DS12589 Rev 6', `S. 60, Fußnote zur Pinliste: im Reset ${JTAG}`, day) }, { re: /STM32L432/, jtag: true, src: gelesen('ST DS11451 Rev 4', `S. 54, Fußnote zur Pinliste: im Reset ${JTAG}`, day) },
+  { re: /STM32F10/, jtag: true, src: gelesen('ST AN2586 Rev 8', `Kap. 5.3.3: im Reset ${JTAG}`, day) }, { re: /STM32G031/, jtag: false, src: gelesen('ST DS12992 Rev 4', `S. 39, Fußnote zur Pinliste: im Reset ${SWD}`, day) },
+  { re: /STM32F030/, jtag: false, src: gelesen('ST DS9773 Rev 5', `S. 33, Fußnote zur Pinliste: im Reset ${SWD}`, day) }, { re: /STM32[CGFLU]0/, jtag: false, src: `STM32 mit Cortex-M0 im Reset: ${SWD}: ${UNREAD}` }, { re: /STM32/, jtag: true, src: `STM32 im Reset: ${JTAG}: ${UNREAD}` }
 ]
 const debugPull = (t: string, r: string): { level: 'L' | 'H'; src: string } | undefined => { const d = DEBUG.find(q => q.re.test(t)); if (!d) return undefined; return /^PA14(?!\d)/.test(r) ? { level: 'L', src: d.src } : /^PA13(?!\d)/.test(r) || d.jtag && /^(PA15|PB4)(?!\d)/.test(r) ? { level: 'H', src: d.src } : undefined }
 /** Bis zu dieser Spannung zwischen Gate und Source sperrt jeder übliche MOSFET (V, Richtwert); ab der größten Schwelle des Typs leitet er, ohne Datenblattwert ab VTH_ANY */

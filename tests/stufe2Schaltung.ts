@@ -4,6 +4,8 @@
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import type { Board } from '../src/core/model'
 import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
+import { gelesen } from '../src/core/parts/origin'
+import { DEAD } from '../src/core/parts/stageParts'
 import { channels } from '../src/core/review/channels'
 import { critical, crystalStart } from '../src/core/review/crystalStart'
 import { limitCtx } from '../src/core/review/derating'
@@ -32,7 +34,7 @@ type Out = ReturnType<typeof run>
 const found = (o: Out, re: RegExp, m: string) => ok(o.hits.some(h => re.test(h)), `${m}: ${o.hits.find(h => re.test(h)) ?? `nichts (${o.hits.join(' | ') || o.open.join(' | ')})`}`)
 const quiet = (o: Out, m: string) => ok(!o.hits.length, `still, ${m}${o.hits.length ? `: ${o.hits.join(' | ')}` : ''}`)
 /** Dritter Ausgang: kein Befund, aber mit Grund unter „nicht geprüft" */
-const dark = (o: Out, re: RegExp, m: string) => ok(!o.loud.length && o.open.some(h => re.test(h)), `offen, ${m}: ${o.hits.join(' | ') || (o.open.find(h => re.test(h)) ?? 'nichts, auch nicht offen').slice(0, 170)}`)
+const dark = (o: Out, re: RegExp, m: string) => ok(!o.loud.length && o.open.some(h => re.test(h)), `offen, ${m}: ${o.hits.join(' | ') || (o.open.find(h => re.test(h)) ?? (o.open.length ? `anderer Grund: ${o.open.join(' | ')}` : 'nichts, auch nicht offen')).slice(0, 170)}`)
 /** geprüft und in Ordnung: weder Befund noch offener Punkt */
 const clean = (o: Out, m: string) => ok(!o.hits.length && !o.open.length, `in Ordnung, ${m}${o.hits.length + o.open.length ? `: ${[...o.hits, ...o.open].join(' | ')}` : ''}`)
 /** In Ordnung, soweit es die Schaltung hergibt: Offen bleibt nur die Leitung, die noch niemand verlegt hat */
@@ -63,7 +65,7 @@ quiet(run(driveRules, half('GND', 'GND'), { '+3V3': 3.3, '+12V': 12 }), 'beide G
 // Ein Treiber, den niemand kennt, ist nie „low": Der Ableitwiderstand entscheidet dann nichts
 const one = (v: string, i: string, o: string, pd = true, ctl = 'SG3525A'): P[] => [['U1', ctl, 'SOIC-16', '11/OUTPUTA:PA 12/GND:GND 15/VCC:+12V'], ['U2', v, 'SOIC-8', `2/${i}:PA 3/GND:GND 6/VDD:+12V 7/${o}:GA`], ['R1', '10', R, '1:GA 2:G1'], FET('Q1', 'G1', 'D1', 'GND'), ...(pd ? [['R3', '10k', R, '1:G1 2:GND']] as P[] : []), ['T1', 'Übertrager', 'Transformer', '1:D1 2:+12V 4:S1 5:S2']], P12 = { '+12V': 12 }
 for (const [v, i, o] of [['XYZ4711', 'IN', 'VO'], ['SI8233', 'VIA', 'VOA'], ['HCPL-3120', 'ANODE', 'VO'], ['XYZ4711', 'CTL', 'GATE'], ['XYZ4711', '2', '7']]) dark(run(driveRules, one(v, i, o), P12), /Wirkungsrichtung von U2/, `${v} (${i} → ${o}) mit Ableitwiderstand`)
-clean(run(driveRules, one('UCC27524', 'INA', 'OUTA'), P12), 'bekannter Treiber mit Ableitwiderstand')
+clean(run(driveRules, one('UCC27524A', 'INA', 'OUTA'), P12), 'bekannter Treiber mit Ableitwiderstand'); dark(run(driveRules, one('MIC4420', 'INA', 'OUTA'), P12), /aus Erfahrung, nicht nachgelesen/, 'gleiche Bauart anderer Hersteller, Blatt nicht gelesen')
 // Controller ohne Treiber dazwischen
 const direct = (ctl: string): P[] => [['U1', ctl, 'SOIC-16', '11/OUTPUTA:PA 14/OUTPUTB:PB 12/GND:GND 15/VCC:+12V'], ['R1', '10', R, '1:PA 2:G1'], ['R2', '10', R, '1:PB 2:G2'], FET('Q1', 'G1', 'D1', 'GND'), FET('Q2', 'G2', 'D2', 'GND'), ['T1', 'Übertrager', 'Transformer', '1:D1 2:+12V 3:D2 4:S1 5:S2']]
 found(run(driveRules, direct('SG3527A'), P12), /^error gate-rest U1: Q1, Q2/, 'SG3527 direkt an zwei N-Kanal'); clean(run(driveRules, direct('SG3525A'), P12), 'SG3525 direkt an zwei N-Kanal')
@@ -98,8 +100,11 @@ const nt = run(timing, hb('22', 'LM5109'), V12, { Q1: 'C900001', Q2: 'C900001' }
 const nq = run(timing, [...hb('10').slice(0, 3), FET('Q1', 'G1', 'VP', 'MITTE', 'XYZ123'), FET('Q2', 'G2', 'MITTE', 'GND', 'XYZ123'), ['L1', '10uH', L, '1:MITTE 2:AUS']], V12); ok(!nq.hits.length && nq.open.length, `unbekannter Transistor: ${nq.open.join(' | ')}`)
 
 // Diode am Gate: Kathode am Treiber macht das Abschalten schnell, andersherum das Einschalten
-const dio = (off: boolean): P[] => { const e = (h: string, g: string) => off ? `1/K:${h} 2/A:${g}` : `1/K:${g} 2/A:${h}`; return [...hb('47', 'IR2104'), ['D1', '1N4148W', 'SOD-123', e('HO', 'G1')], ['D2', '1N4148W', 'SOD-123', e('LO', 'G2')]] }, Q170 = { Q1: 'C900001', Q2: 'C900001' }
-found(run(timing, dio(false), V12, Q170), /^warn gate-time/, '47 Ω mit verkehrter Diode: schnell ein, langsam aus'); dark(run(timing, dio(true), V12, Q170), /kleinsten Treiberstrom von 270 mA dauert das Abschalten bis zu \d+ ns/, '47 Ω mit Diode, 170 nC: Der Treiber selbst ist zu schwach'); clean(run(timing, dio(true), V12, { Q1: 'C900002', Q2: 'C900002' }), '47 Ω mit Diode zum schnellen Abschalten, 12 nC')
+const Q12 = { Q1: 'C900002', Q2: 'C900002' }, dio = (off: boolean, ic = 'IR2104'): P[] => { const e = (h: string, g: string) => off ? `1/K:${h} 2/A:${g}` : `1/K:${g} 2/A:${h}`; return [...hb('47', ic), ['D1', '1N4148W', 'SOD-123', e('HO', 'G1')], ['D2', '1N4148W', 'SOD-123', e('LO', 'G2')]] }, Q170 = { Q1: 'C900001', Q2: 'C900001' }
+found(run(timing, dio(false), V12, Q170), /^warn gate-time/, '47 Ω mit verkehrter Diode: schnell ein, langsam aus'); dark(run(timing, dio(true), V12, Q170), /sperrt in \d.* ns, U1 hält 400 ns Totzeit ein; .*nicht hinterlegt/, '47 Ω mit Diode am IR2104, 170 nC: Treiberstrom nicht hinterlegt'); dark(run(timing, dio(true), V12, Q12), /sperrt in \d.* ns, U1 hält 400 ns Totzeit ein; .*nicht hinterlegt/, 'dasselbe mit 12 nC')
+// „In Ordnung" braucht den kleinsten Treiberstrom. Dafür steht hier ein erdachter Treiber, seine Werte gelten nur im Test
+DEAD.push({ re: /TESTDRV1/, min: 400e-9, max: 650e-9, sink: 0.27, how: 'höchstens', src: gelesen('Prüfbaustein', 'erdacht') }, { re: /TESTDRV2/, min: 400e-9, max: 650e-9, sink: 0.27, how: 'höchstens', src: 'Prüfbaustein: aus Erfahrung, nicht nachgelesen' })
+clean(run(timing, dio(true, 'TESTDRV1'), V12, Q12), 'Treiber mit bekanntem Strom, 47 Ω mit Diode, 12 nC'); dark(run(timing, dio(true, 'TESTDRV1'), V12, Q170), /kleinsten Treiberstrom von 270 mA dauert das Abschalten bis zu \d+ ns/, 'derselbe Treiber mit 170 nC: Er selbst ist zu schwach'); dark(run(timing, dio(true, 'TESTDRV2'), V12, Q12), /aus Erfahrung, nicht nachgelesen/, 'dieselben Werte ohne Beleg')
 found(run(timing, hb('27', 'IR2104'), V12, Q170), /^info gate-time .*sichert nur 400 ns/, 'zwischen kleinster und größter Totzeit: Hinweis'); found(run(timing, hb('2.2'), V12, Q170), /^info gate-time .*kleinsten Stufe nur 8 ns/, 'Treiber mit Stufen: nötige Stufe als Hinweis'); clean(run(timing, hb('4.7', 'DRV8323RS'), V12, Q170), 'Treiber misst die Gate-Spannung und wartet selbst'); dark(run(timing, hb('4.7', 'IR2108'), V12, Q170), /IR2108 ist aber aus Erfahrung, nicht nachgelesen/, 'nicht nachgelesene Totzeit setzt nichts auf in Ordnung')
 
 console.log('--- Anlaufstrom')
@@ -116,7 +121,7 @@ quiet(run(tripCurrent, trip('1.5k'), { '+5V': 5, GRENZE: 0.65 }, { RS1: 'C900005
 const tn = run(tripCurrent, trip('10k', 'XYZ240'), { '+5V': 5 }); dark(tn, /XYZ240 nicht hinterlegt/, 'unbekannter Verstärker')
 // Abschaltung je Puls: Für die Wärme zählt der Effektivwert, nicht der Scheitel
 const peak = (o: string, ctl = 'UC3844'): P[] => [['U1', ctl, 'SOIC-8', '3/ISENSE:CS 5/GND:GND 6/OUTPUT:G 7/VCC:+12V'], ['RS1', o, 'Resistor_SMD:R_2512_6332Metric', '1:SRC 2:GND'], ['R1', '1k', R, '1:SRC 2:CS'], ['C1', '470pF', C, '1:CS 2:GND'], FET('Q1', 'G', 'D', 'SRC'), ['T1', 'Sperrwandler', 'Transformer', '1:D 2:+12V 4:S1 5:S2']]
-dark(run(tripCurrent, peak('0.1'), P12, { RS1: 'C900010' }), /1,67 W bis 5 W/, 'UC3844, 0,1 Ω 2 W: je nach Stromform, kein Fehlalarm'); clean(run(tripCurrent, peak('0.1'), P12, { RS1: 'C900012' }, {}, { SRC: 3 }), '0,1 Ω 6 W reicht bei jeder Stromform, Betriebsstrom 3 A'); dark(run(tripCurrent, peak('0.1'), P12, { RS1: 'C900012' }), /10 A gerechnet, Betriebsstrom an SRC nicht eingetragen/, 'dasselbe ohne eingetragenen Strom')
+dark(run(tripCurrent, peak('0.1'), P12, { RS1: 'C900010' }), /1,67 W bis 5 W/, 'UC3844, 0,1 Ω 2 W: je nach Stromform, kein Fehlalarm'); clean(run(tripCurrent, peak('0.1'), P12, { RS1: 'C900012' }, {}, { SRC: 3 }), '0,1 Ω 6 W reicht bei jeder Stromform, Betriebsstrom 3 A'); dark(run(tripCurrent, peak('0.1').map((p): P => [p[0], p[1].replace('UC3844', 'KA3844'), p[2], p[3]]), P12, { RS1: 'C900012' }, {}, { SRC: 3 }), /KA3844 ist aber aus Erfahrung/, 'dasselbe mit dem Nachbau, Blatt nicht gelesen'); dark(run(tripCurrent, peak('0.1'), P12, { RS1: 'C900012' }), /10 A gerechnet, Betriebsstrom an SRC nicht eingetragen/, 'dasselbe ohne eingetragenen Strom')
 found(run(tripCurrent, peak('0.22'), P12, { RS1: 'C900011' }), /^warn trip-current U1: .*RS1 verträgt weniger/, 'UC3844, 0,22 Ω 250 mW'); dark(run(tripCurrent, peak('0.1', 'UC3843'), P12), /Nennleistung/, 'UC3843 an 0,1 Ω ohne Nennleistung: 10 A gerechnet')
 // Komparator am Messwiderstand: Eine große Hysterese ändert die Schwelle kaum, eine kleine schon
 const comp = (o: string, hyst?: string): P[] => [['RS1', o, 'Resistor_SMD:R_2512_6332Metric', '1:SH 2:GND'], FET('Q1', 'G', 'VM', 'SH'), ['R5', '1k', R, '1:SH 2:P'], ['U2', 'LM393', 'SOIC-8', '1/OUT1:AUS 2/IN1-:GRENZE 3/IN1+:P 4/GND:GND 5/IN2+:GND 6/IN2-:GND 7/OUT2: 8/VCC:+5V'], ['R1', '10k', R, '1:+5V 2:GRENZE'], ['R2', '10k', R, '1:GRENZE 2:GND'], ...(hyst ? [['R6', hyst, R, '1:P 2:AUS']] as P[] : [])], C5 = { '+5V': 5 }

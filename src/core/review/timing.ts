@@ -18,7 +18,7 @@ import { regulatorNets } from './voltages'
 const DRIVE = 12, VTH = 3
 /** Um so viel muss die gerechnete Überlappung die Totzeit übertreffen, bevor gewarnt wird: Gate-Ladung und Schwelle streuen um etwa 20 % (Richtwert) */
 const SPREAD = 1.2
-const ns = (t: number) => t >= 1e-6 ? `${de(t * 1e6, 1)} µs` : `${de(t * 1e9, 0)} ns`
+const ns = (t: number) => t >= 1e-6 ? `${de(t * 1e6, 1)} µs` : `${de(t * 1e9, t < 10e-9 ? 1 : 0)} ns`
 const DRIVES = /^(H[OIG]|LO|LG|[HL]O_?[A-C1-3]|G[HL]_?[A-C1-3]|[HL]G(ATE)?\d?|DR[HL]\d?|TG\d?|BG\d?|[UL]GATE\d?|DRV[HL]\d?|OUT[HL]?_?[A-D1-4]?)$/
 
 /** Kapazität (F), die der Treiber bis zur Ansteuerspannung laden muss, samt Eingangskapazität und Schwelle; undefined = Daten fehlen */
@@ -69,7 +69,7 @@ export const timing = judged([{ what, rules: ['gate-time'], of: bridgeGates }, {
     // Abschalten: von der vollen Ansteuerung bis unter die Schwelle. Der andere Transistor beginnt erst zu leiten, wenn sein Gate die Schwelle erreicht
     const t = calc.map(z => ({ ...z, off: z.r.off * (z.r.gates * z.l.ceff + z.r.extra) * Math.log(vg / Math.min(z.l.vth, vg * 0.6)), on: z.r.on * (z.r.gates * z.l.ciss + z.r.extra) * Math.log(vg / (vg - Math.min(z.l.vth, vg * 0.6))) }))
     const slow = t.reduce((a, z) => z.off > a.off ? z : a), lead = rest.length ? 0 : Math.min(...t.map(z => z.on)), need = slow.off - lead, row = drv && deadRow(text(drv))
-    if (!row) { miss(us, `Totzeit ${drv ? `von ${drv.value} ` : ''}nicht bekannt, gerechnet werden mindestens ${ns(Math.max(need, 0))} gebraucht`); continue }
+    if (!row) { miss(us, `Totzeit ${drv ? `von ${drv.value} ` : ''}nicht bekannt; das Abschalten dauert gerechnet mindestens ${ns(slow.off)}`); continue }
     // „In Ordnung" nur, wenn beide Seiten gerechnet sind und derselbe Baustein sie gegeneinander verriegelt
     const both: Need[] = [[!rest.length, `${names([...new Set(rest.map(q => q.f))])} gegenüber nicht gerechnet`], [drivers.every(d => d === drv), 'beide Seiten hängen an verschiedenen Treibern, eine gemeinsame Totzeit gibt es dann nicht'], [b.hi.every(q => q.ch) && b.lo.every(q => q.ch), 'Kanalart nicht bekannt'], [all.every(q => q.sure && !q.guess), 'Belegung der Transistoren nur angenommen']], sure = (l: Need[]) => us.forEach(q => prove({ ref: q.f.ref, id: q.id }, [...both, ...l]))
     // Baustein mit eigener Messung der Gate-Spannung: Langsames Abschalten verlängert die Totzeit von selbst; zu langsam meldet er als Gate-Fehler
@@ -83,7 +83,8 @@ export const timing = judged([{ what, rules: ['gate-time'], of: bridgeGates }, {
     }
     // Längste Zeit: Gate-Ladung durch den kleinsten Treiberstrom, dazu der Widerstand
     const late = Math.max(...t.map(z => z.off + z.r.gates * z.l.ceff * vg / (row.sink ?? 1)))
-    sure([[isRead(row.src), `reicht rechnerisch (${ns(Math.max(need, 0))} von ${ns(row.min)}), die Totzeit von ${drv!.value} ist aber ${UNREAD}`], [row.sink, `reicht mit dem Gate-Widerstand allein (${ns(Math.max(need, 0))} von ${ns(row.min)}); der Strom, mit dem ${drv!.value} das Gate entlädt, ist nicht hinterlegt`], [!row.sink || late <= row.min, `mit dem kleinsten Treiberstrom von ${show(row.sink ?? 0, 'A')} dauert das Abschalten bis zu ${ns(late)}, ${drv!.ref} sichert ${ns(row.min)} Totzeit zu`], [vcc !== undefined, `Versorgung von ${drv!.ref} nicht bekannt, gerechnet mit ${DRIVE} V`]])
+    const rc = `der Gate-Widerstand allein sperrt in ${ns(slow.off)}, ${drv!.ref} hält ${ns(row.min)} Totzeit ein`
+    sure([[isRead(row.src), `${rc}; diese Totzeit von ${drv!.value} ist aber ${UNREAD}`], [row.sink, `${rc}; der Strom, mit dem ${drv!.value} das Gate entlädt, ist nicht hinterlegt`], [!row.sink || late <= row.min, `mit dem kleinsten Treiberstrom von ${show(row.sink ?? 0, 'A')} dauert das Abschalten bis zu ${ns(late)}, ${drv!.ref} sichert ${ns(row.min)} Totzeit zu`], [vcc !== undefined, `Versorgung von ${drv!.ref} nicht bekannt, gerechnet mit ${DRIVE} V`]])
   }
 
   // ---------------------------------------------------------------- Anlaufzeit gegen die Ladekapazität
