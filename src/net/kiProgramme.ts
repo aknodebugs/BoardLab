@@ -75,3 +75,12 @@ export const UNTRIED = 'Ort und Form des Eintrags stehen so in der Anleitung des
 
 /** Warum ChatGPT im Browser fehlt und was stattdessen geht */
 export const CHATGPT_WEB = 'ChatGPT im Browser und auf dem Handy kann kein Programm auf deinem Rechner starten. Es bräuchte eine Adresse im Internet, und deine Platinendaten liefen darüber. Das richtet BoardLab nicht ein. Mit demselben Konto geht es über die ChatGPT-App für den Rechner oder über Codex.'
+
+/**
+ * Umgebungsvariable im Eintrag: für welches Programm BoardLab ihn geschrieben hat. Der Server reicht sie an das Fenster weiter; nur so ist
+ * sicher, dass eine Sitzung wirklich aus diesem Eintrag kommt. Der Name, mit dem sich ein Programm meldet, sagt das nicht: Es kann BoardLab
+ * auch aus einem anderen Profil, über die Adresse oder über einen von Hand eingefügten Eintrag starten.
+ */
+export const VIA = 'BOARDLAB_PROGRAMM'
+/** Wert von VIA für Sitzungen über die Adresse auf diesem Rechner (main/httpAnschluss.ts) */
+export const VIA_HTTP = 'adresse'

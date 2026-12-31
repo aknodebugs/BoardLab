@@ -17,7 +17,7 @@ import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path
 import { pathToFileURL } from 'node:url'
 import { cleanEnv } from '../assistant/claude'
 import { isFile, killTree, launchSpec, onPath, startProgram, stopProgram } from '../net/programs'
-import { CLIENT, CLIENT_IDS, type ClientId } from '../net/kiProgramme'
+import { CLIENT, CLIENT_IDS, VIA, type ClientId } from '../net/kiProgramme'
 import { writeAtomic } from './atomic'
 import { editToml, readToml, TomlError, TomlForm, TomlRaw } from './tomlEdit'
 
@@ -38,6 +38,8 @@ export interface ClientStatus {
   entry: string
   /** Dateien, die geändert würden (Claude Code: die Datei, die dessen Kommandozeile ändert) */
   files: string[]
+  /** Der Eintrag trägt die Kennung dieses Programms: Seine Sitzungen sind im Fenster sicher zu erkennen. Einträge früherer Fassungen haben sie nicht, gelten aber weiter. */
+  marked: boolean
   problem?: string
   notes: string[]
   /** Ordner, in die der eingetragene Server schreiben darf (src/mcp/files.ts); der erste gilt für neue Dateien */
@@ -182,6 +184,10 @@ export function mergeEntry(old: unknown, want: ServerEntry): Raw {
   const { command: _c, args: _a, env: _e, disabled: _d, enabled: _n, ...rest } = old, all = { ...env, ...want.env }
   return { command: want.command, args: want.args, ...(Object.keys(all).length ? { env: all } : {}), ...rest }
 }
+
+/** Eintrag mit der Kennung des Programms, für das er gilt */
+export const marked = <T extends { env?: unknown }>(v: T, id: ClientId) => ({ ...v, env: { ...(isObj(v.env) ? v.env : {}), [VIA]: id } })
+const isMarked = (v: unknown, id: ClientId) => isObj(v) && isObj(v.env) && v.env[VIA] === id
 
 /** Umgebungsvariable mit den freigegebenen Ordnern, mit ; getrennt (rootsFrom in src/mcp/files.ts) */
 const DIRS = 'BOARDLAB_MCP_DIRS'
@@ -616,11 +622,11 @@ function geminiNotes(root: Raw): string[] {
   return shut ? ['In den Einstellungen der Gemini CLI steht unter „mcp“ eine Liste erlaubter oder gesperrter Server, die BoardLab ausschließt. Diese Liste ändert BoardLab nicht.'] : []
 }
 async function fileStatus(id: FileClient, p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
-  const files = await APP[id].files(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
+  const files = await APP[id].files(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, marked: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
   for (const f of files) {
     let state: LinkState
     try {
-      const l = await load(f, APP[id].form), v = entryOf(l); state = judge(v, want, direct)
+      const l = await load(f, APP[id].form), v = entryOf(l); state = judge(v, want, direct); s.marked &&= isMarked(v, id)
       if (id === 'gemini') s.notes.push(...geminiNotes(l.root))
       if (v !== undefined) { if (!seen.size) s.dirs = dirsOf(v, p); seen.add(entryText(v)) }
     } catch (e) { state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${f}` }
@@ -638,11 +644,11 @@ async function codeEntry(p: Places): Promise<{ entry: unknown; local: number }> 
   return { entry: entryOf(l), local: projects.filter(x => isObj(x) && isObj(x.mcpServers) && x.mcpServers[ENTRY_NAME] !== undefined).length }
 }
 async function codeStatus(p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
-  const s: ClientStatus = { found: !!p.claudeExe, state: 'free', entry: '', files: [codeFile(p)], notes: [], dirs: [usualDir(p)] }
+  const s: ClientStatus = { found: !!p.claudeExe, marked: false, state: 'free', entry: '', files: [codeFile(p)], notes: [], dirs: [usualDir(p)] }
   if (!s.found) return s
   try {
     const c = await codeEntry(p)
-    s.state = judge(c.entry, want, direct); s.entry = entryText(c.entry); s.dirs = dirsOf(c.entry, p)
+    s.state = judge(c.entry, want, direct); s.marked = isMarked(c.entry, 'code'); s.entry = entryText(c.entry); s.dirs = dirsOf(c.entry, p)
     if (c.local) s.notes.push(`${c.local === 1 ? 'Ein Projektordner hat' : c.local + ' Projektordner haben'} in Claude Code einen eigenen Eintrag „boardlab". Er gilt dort weiterhin und wird hier nicht geändert.`)
   } catch (e) { s.state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${codeFile(p)}` }
   return s
@@ -657,7 +663,7 @@ export async function claudeStatus(p: Places, want: ServerEntry, bundle?: string
   const [list, size] = await Promise.all([Promise.all(CLIENT_IDS.map(async id => [id, await (id === 'code' ? codeStatus(p, want, direct) : fileStatus(id, p, want, direct))] as const)), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])
   // den Vermittler legt BoardLab erst beim Verbinden hin
   const problem = entryProblem(direct ?? want)
-  return { ...Object.fromEntries(list) as Record<ClientId, ClientStatus>, launch: entryText(want), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
+  return { ...Object.fromEntries(list) as Record<ClientId, ClientStatus>, launch: entryText(marked(want, CLIENT_IDS[0])), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
 }
 
 // ---------------------------------------------------------------- Verbinden und trennen
@@ -743,7 +749,7 @@ async function changeCode(p: Places, seen: string, edit: (old: unknown) => Raw |
  */
 export async function connectClaude(id: ClientId, p: Places, want: ServerEntry, seen: string, dirs?: string[]): Promise<ConnectResult> {
   const edit = (old: unknown): Raw => {
-    const e = judgeEntry(old, want) === 'ok' ? old as Raw : mergeEntry(old, want), own = id === 'code' ? {} : APP[id].own, t = { ...e, ...Object.fromEntries(Object.entries(own).filter(([k]) => e[k] === undefined)) }
+    const e: Raw = marked(judgeEntry(old, want) === 'ok' ? old as Raw : mergeEntry(old, want), id), own = id === 'code' ? {} : APP[id].own, t = { ...e, ...Object.fromEntries(Object.entries(own).filter(([k]) => e[k] === undefined)) }
     return dirs ? withDirs(t, dirs, p) : t
   }
   try {
