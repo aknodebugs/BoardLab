@@ -5,6 +5,7 @@
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { analyzeCopper } from '../edit/copper'
+import { padOutline, pointInPoly } from '../geom'
 import { padArea } from '../export/paste'
 import { classify } from '../packages'
 import { ohmOf, resistorRating } from '../parts/resolve'
@@ -135,6 +136,12 @@ export function loadPaths(board: Board, nets: ReadonlySet<number>, amps?: Readon
   }
   const m = kept.get(board) ?? new Map<string, Map<number, LoadPath>>(); m.set(key, out); kept.set(board, m)
   return out
+}
+
+/** Liegt die Bahn ganz im Pad ihres Netzes, ist dessen Kupfer der Weg, nicht sie */
+export const inOwnPad = (board: Board, t: Board['tracks'][number]): boolean => {
+  const pts = [t.a, { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, t.b]
+  return !t.m && board.footprints.some(f => f.pads.some(p => p.net === t.net && p.layers.includes(t.layer) && Math.hypot(p.at.x - t.a.x, p.at.y - t.a.y) <= Math.hypot(p.size.x, p.size.y) && (o => pts.every(q => pointInPoly(q.x, q.y, o)))(padOutline(p))))
 }
 
 /** Sind die Knoten from bis from+count−1 untereinander verbunden? */

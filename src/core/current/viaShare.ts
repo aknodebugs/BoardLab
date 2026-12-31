@@ -257,7 +257,7 @@ function potential(ea: Int32Array, eb: Int32Array, g: Float64Array, D: Float64Ar
 }
 
 /** Bis 10 % über der Belastbarkeit (etwa 12 statt 10 K) gilt eine im Widerstandsnetz gerechnete Bahn noch als ausreichend: Gerechnet ist der ungünstigste Fall (Richtwert) */
-const SPARE_SLACK = 1.1
+export const SPARE_SLACK = 1.1
 /**
  * Dünne Bahnen, die ihren Strom tragen: Im Widerstandsnetz bleibt der ungünstigste Strom durch sie, in Flächen der durch den ganzen Querschnitt an ihrer
  * Stelle, in dem, was dieses Kupfer trägt. Das gilt neben breitem Kupfer und am Abzweig zu einem Teil, das weniger aufnimmt. Lässt es sich nicht rechnen,
@@ -265,7 +265,10 @@ const SPARE_SLACK = 1.1
  */
 export function relieved(board: Board, net: number, thin: ReadonlySet<number>, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, dT = 10): Set<number> {
   if (!thin.size) return new Set()
-  // alle Bahnen des Netzes auf einmal fragen: Die Rechnung wird für beide Prüfungen und die Vias nur einmal gebraucht
-  const r = viaShare(board, net, amps, cur, plating, board.tracks.flatMap((t, i) => t.net === net ? [i] : []), dT); if (!r) return new Set()
-  return new Set([...thin].filter(i => r.tracks.has(i) && r.tracks.get(i)! <= SPARE_SLACK))
+  const r = trackShare(board, net, amps, cur, plating, dT); if (!r) return new Set()
+  return new Set([...thin].filter(i => r.has(i) && r.get(i)! <= SPARE_SLACK))
 }
+/** Auslastung je Bahn des Netzes aus dem Widerstandsnetz (Strom im ungünstigsten Fall durch Belastbarkeit); null = nicht lösbar */
+export const trackShare = (board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, dT = 10): Map<number, number> | null =>
+  // alle Bahnen des Netzes auf einmal fragen: Die Rechnung wird für beide Prüfungen und die Vias nur einmal gebraucht
+  viaShare(board, net, amps, cur, plating, board.tracks.flatMap((t, i) => t.net === net ? [i] : []), dT)?.tracks ?? null
