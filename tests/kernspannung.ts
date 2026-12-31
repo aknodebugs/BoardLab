@@ -58,7 +58,7 @@ console.log('Pegel')
   const vcap = adc('+3V3', '+5V').map((t, i) => i === 3 ? t + ' 20/VCAP1:CA 21/VCAP2:CB' : t) as P
   ok(lv(vcap).some(x => /U1 \(3,3 V\)/.test(x)), 'Wandler mit VCAP-Pins und DVDD 3,3 V treibt 74HC04 an 5 V: Pegel zu niedrig'); ok(!lv(vcap, '+3V3').length, 'derselbe an 3,3 V: in Ordnung')
   // Empfänger mit eigener Versorgung der Pins: Es zählt VCCIO, nicht VCC
-  const rx = (io: string): P => hc('+5V').map((t, i) => i === 3 ? `${t} 15/VCCIO:${io}` : t) as P, to = (io: string) => list(build([['U1', 'STM32F103C8T6', 'LQFP-48', '1/VDD:+3V3 8/VSS:GND 10/PA0:SIG'], rx(io), ...rails])).filter(x => /logic-level/.test(x))
+  const rx = (io: string): P => hc('+5V').map((t, i) => i === 3 ? `${t} 15/VCCIO:${io}` : t) as P, to = (io: string) => list(build([rp('SIG'), rx(io), ...rails])).filter(x => /logic-level/.test(x))
   ok(to('+5V').length === 1, `Empfänger ganz an 5 V: Pegel zu niedrig (${to('+5V').length})`); ok(!to('+3V3').length, 'Empfänger mit VCCIO 3,3 V: in Ordnung')
 }
 console.log('Ströme und Spannungen am Controllerpin')
