@@ -21,6 +21,12 @@ export function registerPrompts(server: McpServer, s: Session): void {
     `Reihenfolge: project_summary, ${look()} (Bild wirklich ansehen), run_checks, design_review, net_overview. Achte auf Versorgung (Fläche oder dünne Kette?), Stützkondensatoren am Pin, USB- und CAN-Paare, Umwege, Bahnen unter dem Funkmodul, Stecker an der Kante.`,
     'Nenn mir zuerst die wichtigsten Mängel mit Ort und Folge und frag, was du ändern darfst.', FIX, 'Speichere eine geänderte Fassung nur, wenn ich zustimme.'
   ].join('\n')))
+  if (has('guided_review')) server.registerPrompt('gefuehrte_pruefung', { title: 'Geführte Prüfung', description: 'Block für Block gegen die Datenblätter prüfen; BoardLab stellt Daten und Fragen zusammen' }, () => user([
+    'Mach mit der offenen Platine den geführten Prüfdurchgang.', '',
+    'Ruf guided_review ohne Angaben auf. Beantworte jede Frage des Blocks: Vergleich die Daten Pin für Pin mit dem Datenblatt des genauen Typs, rechne Teiler, Schwellen und Zeiten nach und nenn die Quelle. Hast du kein Datenblatt, schreib „Fachwissen, nicht nachgeschlagen" oder „nicht beurteilbar".',
+    'Schick die Urteile mit guided_review answers und arbeite den nächsten Block ab, bis keiner mehr offen ist. Wo es um Lage oder Leitungsverlauf geht, sieh dir die Stelle mit view_board an.',
+    'Nenn mir danach getrennt: was du gefunden hast, was BoardLab gefunden hat und was niemand prüfen konnte. Ändere nichts ohne mein Ja.'
+  ].join('\n')))
   server.registerPrompt('fertigungsfreigabe', { title: 'Fertigungsfreigabe', description: 'Letzte Prüfung vor der Bestellung' }, () => user([
     'Prüf die offene Platine vor der Bestellung.', '',
     `Führe ${final()} aus, dazu run_drc, design_review und parts_table. Sieh dir das Bild mit view_board von oben und unten an.`,

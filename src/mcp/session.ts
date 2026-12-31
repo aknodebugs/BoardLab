@@ -81,6 +81,7 @@ import { dfmReport } from '../core/dfm/findings'
 import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../core/review/waiverReport'
 import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type ExpectRun, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
+import { guidedReview, type GuidedArgs } from './guided'
 import { planNetVolts, setNetVoltageTool, type SetNetVoltageArgs } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
@@ -873,6 +874,7 @@ export class Session {
   }
 
   // ---------- Entwurfsprüfung ----------
+  guidedReview(a: GuidedArgs) { const r = guidedReview(this.need(), a); if (r.board) this.board = r.board; return r.out }
   designReview(a: { brief?: boolean }) {
     // Der Text entsteht immer: Dabei fällt eine Platine mit unbrauchbaren Maßen auf, die sonst ohne Befund durchginge
     const b = this.need(), circuit = reviewBrief(b)

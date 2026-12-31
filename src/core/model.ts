@@ -247,6 +247,8 @@ export interface Board {
   inputs?: SavedInputs
   /** Freigegebene Warnungen mit Begründung (Fehler lassen sich nie freigeben) */
   waivers?: import('./review/waivers').Waiver[]
+  /** Urteile des geführten Prüfdurchgangs (KI oder Mensch), getrennt von den eigenen Befunden (review/guided.ts) */
+  judged?: import('./review/guided').Judged[]
   /** Freigaben der Arbeitsschritte durch den Nutzer: Zeitpunkt und Prüfsummen des freigegebenen Stands (review/approvals.ts) */
   approvals?: import('./review/approvals').Approvals
   /** Datenblätter je Bauteiltyp (Schlüssel: Teilenummer in Großbuchstaben und Ziffern): automatisch gelesener Auszug mit Seiten und Zitaten, nicht das PDF */

@@ -54,6 +54,8 @@ export function renameMentions(b: Board, m: RefMap): Board {
     const n = { ...w, title: text(w.title), reason: text(w.reason), ...(w.area === 'dfm' ? { kind: text(w.kind) } : {}), ...(w.objs ? { objs: w.objs.map(text).sort() } : {}) }
     return w.objs?.length ? { ...n, key: waiverKey({ ...n, severity: 'warn' }) } : n
   })
+  // Der Fingerabdruck enthält die Bezeichner: Nach dem Umbenennen sind diese Fragen wieder offen, das Urteil bleibt als Vorlage lesbar
+  if (b.judged) out.judged = b.judged.map(j => ({ ...j, id: text(j.id), reason: text(j.reason), refs: j.refs.map(text) }))
   if (b.settled) out.settled = b.settled.map(s => ({ ...s, key: text(s.key), ...(s.text ? { text: text(s.text) } : {}), ...(s.of ? { of: text(s.of) } : {}), ...(s.note ? { note: text(s.note) } : {}) }))
   if (b.inputs) out.inputs = { ...b.inputs, v: renameInputs(b.inputs.v, m) }
   if (b.bench) out.bench = {

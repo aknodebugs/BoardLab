@@ -157,7 +157,7 @@ export function sameBoard(a: Board, b: Board): boolean {
 }
 
 /** Angaben, die nur BoardLab kennt: Sie bleiben, wenn der neue Stand aus EasyEDA kommt */
-const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'signoff', 'mates', 'design', 'approvals'] as const
+const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'judged', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'signoff', 'mates', 'design', 'approvals'] as const
 export function keepOwn(from: Board, to: Board): Board {
   return { ...to, ...Object.fromEntries(OWN.filter(k => from[k] !== undefined && to[k] === undefined).map(k => [k, from[k]])) }
 }
@@ -202,12 +202,12 @@ export const carryOver = (from: Board, to: Board, base: Board = to): Board => ({
 export const keepBuild = (from: Board, to: Board, base: Board): Partial<Board> => Object.fromEntries((['stackup', 'copperThickness', 'thickness', 'look'] as const).filter(k => from[k] !== undefined && !same(from[k], base[k]) && (k === 'look' || same(from.copperLayers, to.copperLayers))).map(k => [k, from[k]]))
 
 // ---------- Vorgaben je Projekt ----------
-/** Was die Prüfung braucht und EasyEDA nicht kennt: eingetragene Spannungen, Ströme und Netzklassen, Lagenaufbau. Freigaben gehören nicht dazu, sie gelten für einen Stand */
-export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number }
+/** Was die Prüfung braucht und EasyEDA nicht kennt: eingetragene Spannungen, Ströme und Netzklassen, Lagenaufbau, dazu die Urteile der geführten Prüfung (sie hängen am Fingerabdruck der Teile). Freigaben gehören nicht dazu, sie gelten für einen Stand */
+export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets' | 'judged'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number }
 const BUILD = ['stackup', 'copperThickness', 'thickness'] as const
 export function inputsOf(b: Board, base: Board): Inputs | undefined {
   const out: Inputs = {}, was = rulesOf(base) as unknown as Record<string, unknown>
-  for (const k of ['netVolts', 'pairTargets', ...BUILD] as const) if (b[k] !== undefined && !same(b[k], base[k])) Object.assign(out, { [k]: b[k] })
+  for (const k of ['netVolts', 'pairTargets', 'judged', ...BUILD] as const) if (b[k] !== undefined && !same(b[k], base[k])) Object.assign(out, { [k]: b[k] })
   if (BUILD.some(k => out[k] !== undefined)) out.layers = b.copperLayers.length
   const rules = b.rules ? Object.fromEntries(Object.entries(b.rules).filter(([k, v]) => v !== undefined && !same(v, was[k]))) : {}
   if (Object.keys(rules).length) out.rules = rules as Partial<DesignRules>
@@ -220,7 +220,8 @@ export function withInputs(b: Board, i?: Inputs): { board: Board; said: string[]
   if (volts) said.push(n(volts, 'Spannung', 'Spannungen')); if (amps) said.push(n(amps, 'Strom', 'Ströme')); if (i.rules && Object.keys(i.rules).some(k => k !== 'netCurrent')) said.push('Regeln und Netzklassen')
   if (build) said.push('Lagenaufbau')
   if (i.pairTargets) said.push('Leitungspaare')
-  return { said, board: { ...b, ...(i.netVolts ? { netVolts: i.netVolts } : {}), ...(i.pairTargets ? { pairTargets: i.pairTargets } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules } } : {}) } }
+  if (i.judged?.length) said.push(n(i.judged.length, 'Urteil der geführten Prüfung', 'Urteile der geführten Prüfung'))
+  return { said, board: { ...b, ...(i.netVolts ? { netVolts: i.netVolts } : {}), ...(i.pairTargets ? { pairTargets: i.pairTargets } : {}), ...(i.judged ? { judged: i.judged } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules } } : {}) } }
 }
 
 // ---------- Befunde zweier Runden ----------

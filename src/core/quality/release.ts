@@ -47,6 +47,8 @@ export interface ReleaseState {
   taken: { text: string; reason: string; key: string }[]
   /** hier nicht geprüft – kein „in Ordnung" */
   notChecked: string[]
+  /** Von der KI im geführten Prüfdurchgang beurteilt: getrennt von allem, was BoardLab selbst geprüft hat */
+  judged: string[]
   /** Wie viele Grenzwerte der Bauteile gerechnet sind */
   coverage: ValueCoverage
   /** gehört unmittelbar vor die Bestellung und ist noch nicht erledigt: Bestand, Katalogabgleich, Fertigungsdateien */
@@ -74,6 +76,10 @@ export interface ReleaseInput {
   reopened?: string[]
   /** Gefahren und bewusste Abweichungen, die noch niemand mit Begründung hingenommen hat */
   risks?: string[]
+  /** Lücken, die nicht aus der Platine kommen: ausstehender geführter Prüfdurchgang */
+  gaps?: string[]
+  /** Urteile des geführten Prüfdurchgangs, nur zum Anzeigen */
+  judged?: string[]
   /** Annahmen, die der Nutzer noch nicht bestätigt hat */
   assumptions?: string[]
 }
@@ -166,7 +172,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...(taken.length ? [`${taken.length} hingenommene Punkte noch einmal ansehen: ${taken.map(x => pointKey(x.text)).slice(0, 6).join(', ')}${taken.length > 6 ? ' …' : ''}`] : [])
   ]
   const notChecked = [
-    ...(task.state === 'unbekannt' ? ['Auftrag'] : []), ...(sound.coverage.share < 1 ? [sound.coverage.text] : []), ...q.notJudged,
+    ...(task.state === 'unbekannt' ? ['Auftrag'] : []), ...(sound.coverage.share < 1 ? [sound.coverage.text] : []), ...(o.gaps ?? []), ...q.notJudged,
     ...score.coverage.open.map(x => `${x}: nicht oder nur teilweise geprüft`),
     ...order.areas.filter(a => a.state === 'unknown').map(a => `${a.label}: ${a.text}`), ...pinsNotChecked(board),
     // hingenommen heißt nicht geprüft
@@ -179,6 +185,6 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${failedTitle(blockers[0].title)}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
     verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.') + (verdict === 'bestellfertig' && pending.length ? ` Vor dem Bestellen noch offen: ${pending.join(', ')}.` : '') + (sound.coverage.doubt ? ` Grenzwerte der Bauteile nur zu ${Math.round(sound.coverage.share * 100)} % geprüft.` : '') + (taken.length ? ` ${TAKEN}.` : ''),
-    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, decide, confirm, taken, notChecked: [...new Set(notChecked)], coverage: sound.coverage, pending, stress, score
+    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, decide, confirm, taken, notChecked: [...new Set(notChecked)], judged: o.judged ?? [], coverage: sound.coverage, pending, stress, score
   }
 }

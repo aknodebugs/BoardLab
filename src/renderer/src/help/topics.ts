@@ -1335,7 +1335,24 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.' },
       { warn: 'Auch „bestellfertig" ist keine Zusage, dass das Gerät funktioniert. Pinbelegung und Werte mit den Datenblättern vergleichen.' }
     ],
-    see: ['checks', 'score-layout', 'critique', 'design-wish', 'check-open', 'bom-order']
+    see: ['checks', 'guided-review', 'score-layout', 'critique', 'design-wish', 'check-open', 'bom-order']
+  },
+  {
+    id: 'guided-review', title: 'Geführte Prüfung mit einer KI', group: 'Prüfen und Simulieren',
+    summary: 'BoardLab legt Block für Block vor, was zu beurteilen ist. Eine verbundene KI vergleicht es mit den Datenblättern und trägt ihr Urteil ein.',
+    body: [
+      { p: 'Feste Regeln finden nur, wofür es eine Regel gibt. Einen falschen Widerstand, einen vertauschten Anschluss oder die falsche Variante eines Bausteins erkennt eher, wer das Datenblatt daneben legt. Dafür ist dieser Durchgang da.' },
+      { steps: [
+        'Claude oder ein anderes Programm mit BoardLab verbinden und die Platine öffnen.',
+        'Schreiben: „Mach den geführten Prüfdurchgang." In Claude Code gibt es dafür auch die Vorlage **gefuehrte_pruefung**.',
+        'Die KI bekommt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen und offene Punkte mit einer Frage dazu. Sie antwortet mit Urteil, Begründung und Quelle.'
+      ] },
+      { p: 'Die Antworten stehen im Gesamturteil und in der Freigabe unter **Von der KI beurteilt**, getrennt von den Befunden von BoardLab. Findet die KI einen Fehler oder ein Risiko, bleibt die Platine „fast fertig", bis du ihn behebst oder mit Begründung hinnimmst.' },
+      { p: 'Änderst du ein Teil, seine Beschaltung oder das Kupfer daran, ist die Frage wieder offen. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.' },
+      { warn: 'Es ist das Urteil der KI, nicht das von BoardLab. Sieh bei wichtigen Punkten selbst in das genannte Datenblatt.' },
+      { tip: 'BoardLab ruft dafür selbst keine KI auf. Es geht mit jedem Programm, das sich mit BoardLab verbinden lässt, auch mit lokalen Modellen.' }
+    ],
+    see: ['verdict', 'check-open', 'waivers', 'release-page']
   },
   {
     id: 'score-layout', title: 'Layoutnote: wie gut ist die Platine gezeichnet?', group: 'Prüfen und Simulieren',

@@ -5,6 +5,7 @@ import { emptyBBox, shapeBBox } from '../geom'
 import { dropEmptyPours, dropUnusable, trimSpecs } from '../import/usable'
 import { addOuterLayer, outerLayerNote } from '../import/outerLayers'
 import { sanitizeChecks } from '../review/expect'
+import { sanitizeJudged } from '../review/guided'
 import { sanitizeWaivers } from '../review/waivers'
 import { sanitizeDatasheets } from '../datasheet/store'
 import { sanitizeFabCompare } from '../export/fabCompare'
@@ -181,6 +182,7 @@ export function loadProject(text: string, migrations: Migrations = MIGRATIONS): 
   const checks = sanitizeChecks(b.checks), waivers = sanitizeWaivers(b.waivers)
   if (checks) b.checks = checks; else delete b.checks
   if (waivers) b.waivers = waivers; else delete b.waivers
+  const judged = sanitizeJudged(b.judged); if (judged) b.judged = judged; else delete b.judged
   // Datenblätter (0.7.1): ältere Projekte haben keine, kaputte Einträge fallen weg
   const datasheets = sanitizeDatasheets(b.datasheets)
   if (datasheets) b.datasheets = datasheets; else delete b.datasheets

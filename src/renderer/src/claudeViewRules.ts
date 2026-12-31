@@ -8,7 +8,7 @@ export function stageNow(m: { tool: string; running: boolean; step: string; stag
     case 'plan_design': return Math.max(1, Math.min(3, m.stage))
     case 'build_design': return /durchgang|netz|verleg/i.test(m.step) ? 7 : /anordn|platz/i.test(m.step) ? 6 : 4
     case 'schematic_apply': case 'schematic_add_part': case 'schematic_connect': case 'place_block': case 'sync_to_board': return 4
-    case 'design_review': return 5
+    case 'design_review': case 'guided_review': return 5
     case 'auto_place': case 'place_parts': case 'move_component': case 'set_outline': return m.stage > 7 ? m.stage : 6
     case 'route_all': case 'reroute_nets': case 'add_track': return m.stage > 7 ? m.stage : 7
     case 'critique_board': return Math.max(8, m.stage)

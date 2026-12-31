@@ -1,0 +1,187 @@
+// Geführter Prüfdurchgang: BoardLab stellt je Funktionsblock zusammen, was zu beurteilen ist (Beschaltung, Werte, gerechnete Spannungen, Engstellen,
+// Messabgriffe, Fühler, offene Punkte), und stellt dazu feste Fragen. Beurteilen muss sie, wer das Datenblatt kennt: eine verbundene KI oder ein Mensch.
+// BoardLab ruft selbst keine KI auf. Die Antworten stehen im Projekt (Board.judged), getrennt von den eigenen Befunden, mit dem Fingerabdruck der
+// betroffenen Teile: Ändert sich daran etwas, ist die Frage wieder offen.
+import type { Board, Footprint, Pad } from '../model'
+import { isPin } from '../model'
+import { lcscOf, mpnOf } from '../export/jlc'
+import { netLeaf } from '../netNames'
+import { ohmOf } from '../parts/resolve'
+import { isConnector } from './mate'
+import { deratingChecks, isFet, limitCtx, prefix, show, type LimitCtx } from './derating'
+import { designReview, openPoints } from './review'
+import { tools } from './valueRules'
+
+export type JudgeVerdict = 'in Ordnung' | 'Fehler' | 'Risiko' | 'nicht beurteilbar'
+export const VERDICTS: JudgeVerdict[] = ['in Ordnung', 'Fehler', 'Risiko', 'nicht beurteilbar']
+export interface Judged {
+  /** Block.Thema, z. B. „U2.beschaltung" */
+  id: string
+  verdict: JudgeVerdict
+  /** Pflicht: woran das Urteil hängt */
+  reason: string
+  /** Pflicht außer bei „nicht beurteilbar": Datenblatt mit Stelle, Rechnung oder ausdrücklich Fachwissen */
+  source?: string
+  /** wer geurteilt hat, soweit genannt */
+  by?: string
+  date: string
+  /** Stand der betroffenen Teile und des Kupfers beim Urteil */
+  print: string
+  refs: string[]
+}
+export type Topic = 'typ' | 'beschaltung' | 'spannungen' | 'strom' | 'messung' | 'fuehler' | 'schutz' | 'luecken'
+export interface GuidedPoint { id: string; topic: Topic; question: string; data: string[]; refs: string[]; print: string }
+export interface GuidedBlock { id: string; title: string; points: GuidedPoint[] }
+
+const QUESTION: Record<Topic, string> = {
+  typ: 'Ist der bestückte Typ der richtige? Buchstaben im Namen mit dem Datenblatt vergleichen (invertierend, feste oder einstellbare Ausführung, Spannungsklasse) und die Pinfolge des Gehäuses gegen die Pads.',
+  beschaltung: 'Stimmt jeder Anschluss mit der Beschaltung im Datenblatt überein? Je Pin das richtige Netz, je Bauteil der richtige Wert und die richtige Seite (Bootstrap, Rückführung, Kompensation, Zeitglieder, Pull-ups, vertauschte Paare).',
+  spannungen: 'Liegt jede Spannung im erlaubten Bereich des Anschlusses, auch mit Toleranz und bei kleinster und größter Versorgung? Schwellen für Freigabe, Abschaltung und Rückführung nachrechnen.',
+  strom: 'Trägt das Kupfer den Strom an der engsten Stelle, und sind gleiche Kanäle gleich aufgebaut? Reichen Vias und Kühlfläche für die Verlustleistung?',
+  messung: 'Wird genau das gemessen, was gemessen werden soll? Der Abgriff gehört an die Pads des Messwiderstands, nicht in den Laststromweg; Polarität und Wert gegen Verstärkung und Schwelle prüfen.',
+  fuehler: 'Sitzt der Fühler an der Stelle, deren Temperatur zählt, und passt sein Widerstand zum Eingang?',
+  schutz: 'Schützt das Bauteil den richtigen Anschluss, ist es richtig herum, und stört es nicht (Kapazität an schnellen oder Funkleitungen, Durchlassspannung über dem Grenzwert dahinter)?',
+  luecken: 'Das konnte BoardLab nicht prüfen. Fehlende Angabe im Datenblatt nachsehen und jeden Punkt beurteilen.'
+}
+/** So viele Zeilen Daten je Frage: Der Block muss auch in das Fenster eines kleinen Modells passen */
+const LINES = 60, PEERS = 6
+
+/** kurzer Prüfwert über Text (FNV-1a, zweimal mit anderem Start: 64 Bit reichen, es ist kein Schutz gegen Absicht) */
+const hash = (t: string): string => [0x811c9dc5, 0x01000193].map(s => { let h = s; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36) }).join('')
+const r2 = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
+const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
+const short = (l: string[], n = LINES) => l.length > n ? [...l.slice(0, n), `… ${l.length - n} weitere Zeilen gekürzt`] : l
+
+/** Fingerabdruck der Teile: Wert, Typ, Gehäuse, Bestückung und wer an denselben Netzen hängt. Netznamen zählen nicht, EasyEDA vergibt sie neu. */
+function partPrint(b: Board, refs: string[], members: Map<number, string>): string {
+  return refs.slice().sort(natural).map(r => { const f = b.footprints.find(q => q.ref === r); return f ? [r, f.value, mpnOf(f.props), lcscOf(f.props), f.lib.split(':').pop(), f.dnp ? 'x' : '', ...f.pads.filter(isPin).map(p => `${p.num}=${members.get(p.net) ?? ''}`)].join('|') : r }).join('\n')
+}
+/** Fingerabdruck der Lage: Bauteile und Kupfer dieser Netze */
+function layoutPrint(b: Board, refs: string[], nets: number[]): string {
+  const s = new Set(nets), n = (v: number) => v.toFixed(2)
+  return [...refs.slice().sort(natural).map(r => { const f = b.footprints.find(q => q.ref === r); return f ? `${r}@${n(f.at.x)},${n(f.at.y)},${f.rot},${f.side}` : r }),
+    ...b.tracks.filter(t => s.has(t.net)).map(t => `${t.layer}${n(t.a.x)},${n(t.a.y)},${n(t.b.x)},${n(t.b.y)},${n(t.w)}`).sort(), ...b.vias.filter(v => s.has(v.net)).map(v => `v${n(v.at.x)},${n(v.at.y)},${n(v.drill)}`).sort(),
+    ...b.zones.filter(z => s.has(z.net)).map(z => `z${z.layer}${z.polys.map(p => `${p.length}:${n(p.reduce((a, q) => a + q.x, 0))},${n(p.reduce((a, q) => a + q.y, 0))}`).join(';')}`).sort()].join('\n')
+}
+
+const SENSOR = /^(RT|NTC|TH)$/, HOT = /^(Q|U|IC|L|D|T)$/
+const isShunt = (f: Footprint) => /^R/.test(prefix(f)) && f.pads.filter(isPin).length >= 2 && (ohmOf(f) ?? 9) <= 0.5 && (ohmOf(f) ?? 0) > 0
+const isClamp = (f: Footprint) => /TVS|ESD|SM[ABCF]J?\d|PESD|USBLC|SRV05|P6KE|BZ[TXV]|MMSZ|PTVS|TPD\d/i.test(`${f.value} ${f.lib}`) && /^(D|ZD|DZ|TVS|U|CR|VR)$/.test(prefix(f))
+
+const memo = new WeakMap<Board, GuidedBlock[]>()
+/** Alle Funktionsblöcke der Platine mit ihren Fragen */
+export function guidedBlocks(board: Board): GuidedBlock[] {
+  const had = memo.get(board); if (had) return had
+  const c: LimitCtx = limitCtx(board), { text, role, isR, isC, at, names } = tools(c), found = designReview(board), out: GuidedBlock[] = []
+  const members = new Map<number, string>(); for (const f of board.footprints) for (const p of f.pads) if (p.net && isPin(p)) members.set(p.net, (members.get(p.net) ?? '') + `${f.ref}.${p.num},`)
+  for (const [n, t] of members) members.set(n, hash(t.split(',').sort().join()))
+  const volts = Object.entries(board.netVolts ?? {}).map(([k, v]) => `${k}${v.min}/${v.nom}/${v.max}`).sort().join()
+  const vt = (n: number) => { const v = c.volts.get(n); return !v ? '' : v.v === 0 ? 'Masse' : `${v.min !== undefined && v.min !== v.v ? `${show(v.min, 'V')} bis ` : ''}${show(v.v, 'V')}${v.derived ? ` (${v.how})` : ''}` }
+  const val = (f: Footprint) => `${f.ref}${f.value ? ` ${f.value}` : ''}${f.dnp ? ' (nicht bestückt)' : ''}`
+  /** Was an einem Netz hängt, mit Wert und der anderen Seite der Zweipoler */
+  const peers = (n: number, self: Footprint) => { const l = at(n).filter(f => f !== self); return l.length > PEERS ? `${l.slice(0, 3).map(val).join(', ')} … (${l.length} Teile)` : l.map(f => { const far = c.nets(f).length === 2 ? c.far(f, n)[0] : undefined; return far ? `${val(f)} → ${c.name(far)}` : `${val(f)}${c.on(n).filter(q => q.f === f).slice(0, 2).map(q => role(f, q.pad)).filter(Boolean).map(r => `.${r}`).join('')}` }).join(', ') || 'sonst nichts' }
+  const taken = new Set<string>()
+  const point = (block: string, topic: Topic, data: string[], refs: string[], nets?: number[]): GuidedPoint => {
+    const l = [...new Set(refs)], d = [...new Set(data)]
+    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: short(d), refs: l, print: hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets) : '') + (topic === 'spannungen' || topic === 'luecken' ? volts : '') + (topic === 'luecken' ? l.join() : '')) }
+  }
+  /** Teile, die nur zu diesem Baustein gehören: an seinen Signalnetzen, bis zu zwei Schritte weit, ohne Versorgungen */
+  const around = (f: Footprint) => {
+    const own = new Set<Footprint>([f]), nets = new Set(c.nets(f)), busy = (n: number) => c.gnd(n) || at(n).length > PEERS
+    for (const n of [...nets]) if (!busy(n)) for (const q of at(n)) if (!c.isIC(q) && !isConnector(q)) { own.add(q); if (isR(q) || isC(q) || c.nets(q).length === 2) for (const m of c.far(q, n)) if (!busy(m)) for (const k of at(m)) if (isR(k) || isC(k) || /^(L|D|FB)$/.test(prefix(k)) || isFet(c, k)) own.add(k) }
+    // Stützkondensatoren an der Versorgung zählen, wenn sie näher als 8 mm liegen
+    for (const n of nets) if (!c.gnd(n) && busy(n)) for (const q of at(n)) if (isC(q) && Math.hypot(q.at.x - f.at.x, q.at.y - f.at.y) < 8) own.add(q)
+    return [...own]
+  }
+  const layout = (nets: number[]) => nets.flatMap(n => {
+    const t = board.tracks.filter(q => q.net === n), v = board.vias.filter(q => q.net === n), z = board.zones.filter(q => q.net === n), a = c.amps(n); if (!t.length && !v.length && !z.length) return []
+    const thin = t.length ? t.reduce((x, y) => y.w < x.w ? y : x) : undefined
+    return [`${c.name(n)}: ${a !== undefined ? `${show(a, 'A')} eingetragen` : 'Strom nicht eingetragen'}, ${z.length ? `Fläche auf ${[...new Set(z.map(q => q.layer))].join(', ')}` : 'keine Fläche'}${thin ? `, schmalste Bahn ${r2(thin.w)} mm bei x ${r2((thin.a.x + thin.b.x) / 2)}, y ${r2((thin.a.y + thin.b.y) / 2)} auf ${thin.layer}` : ''}, ${v.length} ${v.length === 1 ? 'Via' : 'Vias'}`]
+  })
+  const missing = new Map<string, Set<string>>(); for (const x of deratingChecks(board, { ctx: c })) if (x.missing) { const k = `${x.what} – ${x.missing}`; (missing.get(k) ?? missing.set(k, new Set()).get(k)!).add(x.ref) }
+  const lacks = [...openPoints.get(board) ?? [], ...[...missing].map(([k, r]): [string, string[]] => [k, [...r]])]
+  const gaps = (refs: string[]) => { const s = new Set(refs); return lacks.flatMap(([k, r]) => { const l = r.filter(x => s.has(x)).sort(natural); return l.length ? [`${k}: ${l.slice(0, 12).join(', ')}${l.length > 12 ? ` und ${l.length - 12} weitere` : ''}`] : [] }) }
+  const power = (n: number) => !c.gnd(n) && ((c.amps(n) ?? 0) >= 1 || c.sw(n))
+
+  const chips = c.parts.filter(f => (c.isIC(f) || c.pk(f).kind === 'module') && f.pads.filter(isPin).length >= 3).sort((a, b) => natural(a.ref, b.ref))
+  for (const f of chips) {
+    const own = around(f), refs = own.map(q => q.ref), id = f.ref, pts: GuidedPoint[] = [], pins = f.pads.filter((p, i, l) => isPin(p) && l.findIndex(q => q.num === p.num) === i); own.forEach(q => taken.add(q.ref))
+    const pinout = found.find(x => x.rule === 'pinout' && x.refs?.includes(f.ref)), label = (p: Pad) => `${p.num}${role(f, p) ? ` ${role(f, p)}` : ''}`
+    pts.push(point(id, 'typ', [`${val(f)}, Teilenummer ${mpnOf(f.props) || 'nicht angegeben'}${lcscOf(f.props) ? ` (${lcscOf(f.props)})` : ''}, Gehäuse ${f.lib.split(':').pop()}`, ...(f.props.Description ? [`Beschreibung: ${f.props.Description.slice(0, 160)}`] : []), `Pins laut Symbol: ${pins.map(label).join(', ')}`, pinout ? `BoardLab: ${pinout.title}` : 'BoardLab hat für diesen Typ keine Belegung hinterlegt, die Pinfolge ist nicht geprüft.'], [f.ref]))
+    const seen = new Set<number>()
+    pts.push(point(id, 'beschaltung', pins.flatMap(p => { if (!p.net) return [`Pin ${label(p)}: offen`]; if (c.gnd(p.net) || seen.has(p.net)) return []; seen.add(p.net); const v = vt(p.net); return [`Pin ${pins.filter(q => q.net === p.net).map(label).join(' + ')} an ${c.name(p.net)}${v ? ` (${v})` : ''}: ${peers(p.net, f)}`] }).concat([`An Masse: ${pins.filter(p => p.net && c.gnd(p.net)).map(label).join(', ') || 'kein Pin'}`]), refs))
+    const lv = pins.filter((p, i, l) => p.net && !c.gnd(p.net) && c.volts.get(p.net) && l.findIndex(q => q.net === p.net) === i).map(p => { const v = c.volts.get(p.net)!; return `Pin ${label(p)}: ${vt(p.net)}${v.sources.every(s => s.kind === 'teiler') ? ', aus einem Teiler gerechnet' : ''}` }), d = c.data(f), lim = d && [d.vccMin && `Versorgung ab ${show(d.vccMin, 'V')}`, d.vccMax && `Versorgung bis ${show(d.vccMax, 'V')}`, d.vinMax && `Eingang bis ${show(d.vinMax, 'V')}`, d.vPeak && `Spitze bis ${show(d.vPeak, 'V')}`].filter(Boolean)
+    if (lv.length) pts.push(point(id, 'spannungen', [...lv, lim?.length ? `BoardLab kennt: ${lim.join(', ')}` : 'BoardLab kennt für diesen Typ keine Grenzwerte.'], refs))
+    const pn = c.nets(f).filter(power); if (pn.length) pts.push(point(id, 'strom', [...layout(pn), `${f.ref} liegt bei x ${r2(f.at.x)}, y ${r2(f.at.y)}`], [f.ref], pn))
+    const g = gaps(refs); if (g.length) pts.push(point(id, 'luecken', g, refs))
+    out.push({ id, title: `${val(f)} mit ${own.length - 1} Teilen`, points: pts })
+  }
+  // Leistungstransistoren, die zu keinem Baustein gehören
+  const alone = c.parts.filter(f => /^(Q|T)$/.test(prefix(f)) && !taken.has(f.ref)).sort((a, b) => natural(a.ref, b.ref))
+  if (alone.length) {
+    const own = [...new Set(alone.flatMap(around))], refs = own.map(f => f.ref); out.push({ id: 'Transistoren', title: `Transistoren ohne Baustein: ${names(alone.slice(0, 8)).replace(/ ∥ /g, ', ')}${alone.length > 8 ? ' …' : ''}`, points: [
+      point('Transistoren', 'beschaltung', alone.map(f => `${val(f)}: ${f.pads.filter(p => p.net && isPin(p)).map(p => `${role(f, p) || p.num} an ${c.name(p.net)}${vt(p.net) ? ` (${vt(p.net)})` : ''}: ${peers(p.net, f)}`).join(' | ')}`), refs), ...(gaps(refs).length ? [point('Transistoren', 'luecken', gaps(refs), refs)] : [])] })
+  }
+  const shunts = c.parts.filter(isShunt)
+  if (shunts.length) {
+    const nets = [...new Set(shunts.flatMap(c.nets))], sense = shunts.flatMap(s => c.nets(s).map(n => {
+      const pad = s.pads.find(p => p.net === n)!, l = c.on(n).filter(q => q.f !== s && (c.isIC(q.f) || isR(q.f) && !isShunt(q.f))).map(q => ({ q, d: Math.hypot(q.pad.at.x - pad.at.x, q.pad.at.y - pad.at.y) })).sort((a, b) => a.d - b.d).slice(0, 4)
+      // Wo die Messleitung das Netz verlässt: das dem Fühleranschluss nächste Ende einer Bahn, die an breitem Kupfer beginnt, liegt im Bild; hier zählt der Abstand
+      return `${val(s)} Seite ${c.name(n)}${c.gnd(n) ? ' (Masse)' : ''}, Pad bei x ${r2(pad.at.x)}, y ${r2(pad.at.y)}: ${l.map(({ q, d }) => `${q.f.ref}${role(q.f, q.pad) ? `.${role(q.f, q.pad)}` : ''} in ${r2(d)} mm`).join(', ') || 'keine Messleitung'}`
+    }))
+    out.push({ id: 'Strommessung', title: `Messwiderstände ${shunts.map(f => f.ref).slice(0, 8).join(', ')}`, points: [point('Strommessung', 'messung', [...sense, 'Den Verlauf der Messleitungen mit view_board (nets, around) ansehen.'], [...shunts.map(f => f.ref), ...nets.filter(n => !c.gnd(n)).flatMap(n => at(n).filter(c.isIC).map(f => f.ref))], nets.filter(n => !c.gnd(n)))] })
+  }
+  const sensors = c.parts.filter(f => SENSOR.test(prefix(f)) || /NTC|KTY|TMP\d|LM75|DS18B20|PT100/i.test(text(f)))
+  if (sensors.length) out.push({ id: 'Temperatur', title: `Temperaturfühler ${sensors.map(f => f.ref).join(', ')}`, points: [point('Temperatur', 'fuehler', sensors.map(s => {
+    const l = c.parts.filter(f => f !== s && HOT.test(prefix(f)) && (isFet(c, f) || c.pk(f).kind === 'dpak' || c.pk(f).kind === 'to220' || /^L$/.test(prefix(f)) || c.isIC(f) && c.nets(f).some(power))).map(f => ({ f, d: Math.hypot(f.at.x - s.at.x, f.at.y - s.at.y) })).sort((a, b) => a.d - b.d).slice(0, 4)
+    return `${val(s)} bei x ${r2(s.at.x)}, y ${r2(s.at.y)}, ${s.side === 'top' ? 'oben' : 'unten'}, an ${c.nets(s).filter(n => !c.gnd(n)).map(c.name).join(', ')}: nächste mögliche Wärmequellen ${l.map(x => `${val(x.f)} in ${r2(x.d)} mm`).join(', ') || 'keine'}`
+  }), sensors.map(f => f.ref), [])] })
+  const clamps = c.parts.filter(isClamp)
+  if (clamps.length) out.push({ id: 'Schutz', title: `Schutzbauteile ${clamps.map(f => f.ref).slice(0, 8).join(', ')}${clamps.length > 8 ? ' …' : ''}`, points: [point('Schutz', 'schutz', clamps.map(f => `${val(f)}: ${f.pads.filter(p => p.net && isPin(p)).filter((p, i, l) => l.findIndex(q => q.net === p.net) === i).map(p => `${role(f, p) || p.num} an ${c.name(p.net)}${vt(p.net) ? ` (${vt(p.net)})` : ''}${c.gnd(p.net) ? '' : `, dort ${peers(p.net, f)}`}`).join(' | ')}`), clamps.map(f => f.ref))] })
+  const plugs = c.parts.filter(f => isConnector(f)).sort((a, b) => natural(a.ref, b.ref))
+  if (plugs.length) out.push({ id: 'Anschluesse', title: `Stecker und Klemmen ${plugs.map(f => f.ref).slice(0, 8).join(', ')}`, points: [point('Anschluesse', 'beschaltung', plugs.map(f => `${val(f)}: ${f.pads.filter(isPin).filter((p, i, l) => l.findIndex(q => q.num === p.num) === i).slice(0, 24).map(p => `${p.num} ${p.net ? netLeaf(c.name(p.net)) : 'offen'}`).join(', ')}`), plugs.map(f => f.ref))] })
+  memo.set(board, out); return out
+}
+
+/** zu kurz, um etwas zu begründen */
+const REASON_MIN = 12
+export interface AnswerIn { id: string; verdict: JudgeVerdict; reason: string; source?: string }
+/** Urteile eintragen. Wirft mit dem Grund, wenn eines unvollständig ist; dann wird keins übernommen */
+export function judge(board: Board, answers: readonly AnswerIn[], by?: string, date = new Date().toISOString()): Board {
+  const points = new Map(guidedBlocks(board).flatMap(b => b.points.map(p => [p.id, p] as const))), clean = (t: string | undefined, n: number) => (t ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
+  const fresh = answers.map((a): Judged => {
+    const p = points.get(a.id); if (!p) throw new Error(`Die Frage ${a.id} gibt es nicht. Die Kennungen stehen im Block unter id.`)
+    if (!VERDICTS.includes(a.verdict)) throw new Error(`${a.id}: verdict muss eines von ${VERDICTS.join(', ')} sein.`)
+    const reason = clean(a.reason, 1200), source = clean(a.source, 300); if (reason.length < REASON_MIN) throw new Error(`${a.id}: Eine Begründung gehört dazu (reason): was verglichen wurde und mit welchem Ergebnis.`)
+    if (a.verdict !== 'nicht beurteilbar' && !source) throw new Error(`${a.id}: source fehlt. Datenblatt mit Stelle nennen, die Rechnung, oder ehrlich „Fachwissen, nicht nachgeschlagen". Geht nichts davon: verdict „nicht beurteilbar".`)
+    return { id: a.id, verdict: a.verdict, reason, ...(source ? { source } : {}), ...(by?.trim() ? { by: clean(by, 60) } : {}), date, print: p.print, refs: p.refs }
+  })
+  const ids = new Set(fresh.map(a => a.id)); return { ...board, judged: [...(board.judged ?? []).filter(a => !ids.has(a.id)), ...fresh] }
+}
+
+export interface GuidedState { total: number; /** beurteilt und noch gültig */ done: Judged[]; /** Kennungen ohne gültiges Urteil */ open: string[]; /** beurteilt, aber seitdem geändert */ stale: Judged[]; faults: Judged[]; risks: Judged[]; unclear: Judged[] }
+export function guidedState(board: Board): GuidedState {
+  const pts = guidedBlocks(board).flatMap(b => b.points), by = new Map((board.judged ?? []).map(a => [a.id, a])), done: Judged[] = [], stale: Judged[] = [], open: string[] = []
+  for (const p of pts) { const a = by.get(p.id); if (a && a.print === p.print) done.push(a); else { open.push(p.id); if (a) stale.push(a) } }
+  return { total: pts.length, done, open, stale, faults: done.filter(a => a.verdict === 'Fehler'), risks: done.filter(a => a.verdict === 'Risiko'), unclear: done.filter(a => a.verdict === 'nicht beurteilbar') }
+}
+/** Vorsatz, der ein fremdes Urteil von den eigenen Befunden trennt */
+export const JUDGED_BY = 'Von der KI beurteilt, nicht von BoardLab geprüft'
+export const judgedText = (a: Judged): string => `${JUDGED_BY}: ${a.id} – ${a.verdict}: ${a.reason}${a.source ? ` (${a.source})` : ''}`
+/** Für Urteil und Freigabe: Fehler und Risiken der KI, dazu die Lücke */
+export function guidedRelease(board: Board): { risks: string[]; gap: string[]; judged: string[] } {
+  // Ohne ein einziges Urteil muss niemand die Blöcke rechnen: Die Lücke steht fest
+  if (!board.judged?.length) return { risks: [], judged: [], gap: ['Geführter Prüfdurchgang: Noch niemand hat Typen, Beschaltung und Werte gegen die Datenblätter gehalten (guided_review, mit einer verbundenen KI)'] }
+  const s = guidedState(board), rest = [...(s.open.length ? [`${s.open.length} offen${s.stale.length ? `, davon ${s.stale.length} seit dem Urteil geändert` : ''}`] : []), ...(s.unclear.length ? [`${s.unclear.length} nicht beurteilbar`] : [])]
+  return { risks: [...s.faults, ...s.risks].map(judgedText), judged: s.done.map(a => `${a.id} – ${a.verdict}: ${a.reason}${a.source ? ` (${a.source})` : ''}${a.by ? ` [${a.by}]` : ''}`), gap: [`Geführter Prüfdurchgang: ${s.done.length - s.unclear.length} von ${s.total} Fragen von der KI beurteilt${rest.length ? `, ${rest.join(', ')}` : ''}. Das ist das Urteil der KI, keine Prüfung durch BoardLab`] }
+}
+
+/** Urteile aus einem geladenen Projekt: Unlesbares fällt weg */
+export function sanitizeJudged(raw: unknown): Judged[] | undefined {
+  if (!Array.isArray(raw)) return undefined
+  const s = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : '', out = raw.flatMap((x): Judged[] => {
+    const o = (x ?? {}) as Partial<Judged>; if (!s(o.id, 80) || !VERDICTS.includes(o.verdict as JudgeVerdict) || !s(o.reason, 1200).trim() || !s(o.print, 40)) return []
+    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), date: s(o.date, 40), print: s(o.print, 40), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [] }]
+  })
+  return out.length ? out : undefined
+}

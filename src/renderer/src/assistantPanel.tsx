@@ -63,7 +63,7 @@ export const TOOL_LABEL: Record<string, string> = {
   parts_table: 'Bauteiltabelle lesen', set_part_fields: 'Bauteilfelder setzen',
   schematic_remove_part: 'Bauteil entfernen', schematic_netlist: 'Schaltplan prüfen', sync_to_board: 'Auf die Platine übernehmen', renumber_refs: 'Neu nummerieren',
   list_components: 'Bauteile lesen', list_nets: 'Netze lesen', move_component: 'Bauteil setzen', set_board_size: 'Platinengröße',
-  route_all: 'Alle verlegen', add_track: 'Leiterbahn', remove_tracks: 'Bahnen entfernen', add_via: 'Via', check_layout: 'Layout prüfen', design_review: 'Entwurf prüfen', run_checks: 'Alles prüfen', view_board: 'Platine ansehen', snapshot: 'Zwischenstand',
+  route_all: 'Alle verlegen', add_track: 'Leiterbahn', remove_tracks: 'Bahnen entfernen', add_via: 'Via', check_layout: 'Layout prüfen', design_review: 'Entwurf prüfen', guided_review: 'Geführte Prüfung', run_checks: 'Alles prüfen', view_board: 'Platine ansehen', snapshot: 'Zwischenstand',
   add_test_point: 'Prüfpunkt', add_fiducials: 'Passermarken', tidy_silk: 'Bestückungsdruck', check_firmware: 'Firmware prüfen',
   schematic_apply: 'Schaltplan bauen', place_parts: 'Bauteile setzen', set_outline: 'Platinenumriss', add_hole: 'Befestigungslöcher', set_net_rules: 'Netzregeln', reroute_nets: 'Netze neu verlegen',
   tool_help: 'Hilfe zum Werkzeug', enclosure: 'Gehäuse', easyeda_project: 'EasyEDA-Projekt', easyeda_schematic: 'Schaltplan in EasyEDA', easyeda_board: 'Platine in EasyEDA', easyeda_check: 'Mit EasyEDA prüfen', easyeda_push: 'Nach EasyEDA übertragen', run_drc: 'Regelprüfung', get_rules: 'Regeln lesen', set_rules: 'Regeln ändern', set_net_class: 'Netzklasse',

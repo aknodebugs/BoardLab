@@ -3,6 +3,7 @@
 import type { Board, Settled } from '../model'
 import { isSoft, wishDeviations, type Deviation } from '../design/built'
 import { sameValue } from '../design/functions'
+import { guidedRelease } from '../review/guided'
 import { pointKey, releaseState, type OpenPoint, type ReleaseInput, type ReleaseState } from './release'
 
 /** „Heizbett: 15 A gewünscht …" als Abweichung und „15 A je Lastausgang" als offener Punkt sind derselbe Sachverhalt */
@@ -14,6 +15,7 @@ const means = (d: Pick<Deviation, 'id' | 'text'>, open: string): boolean => {
 const SMALL = new Set<string>(['led', 'button', 'size'])
 /** Auftrag aus der Platine: unbestätigte Annahmen und nicht Umgesetztes. Angaben des Aufrufers gehen vor. */
 export function boardRelease(board: Board, o: ReleaseInput = {}): ReleaseState {
+  const ai = guidedRelease(board); o = { ...o, ...(ai.risks.length ? { risks: [...(o.risks ?? []), ...ai.risks] } : {}), gaps: [...(o.gaps ?? []), ...ai.gap], judged: ai.judged }
   const d = board.design; if (!d) return releaseState(board, o)
   // Steht eine Abweichung trotz Freigabe wieder in der Liste, ist sie schlechter geworden: Dann deckt die Freigabe auch die mit entschiedenen Punkte nicht mehr
   // Bewusste Abweichungen stehen mit eigenem Satz da, nicht noch einmal als „nicht umgesetzt"; Hingenommenes gar nicht mehr

@@ -37,6 +37,8 @@ import { PIN_INFO, pinRules } from './pinRules'
 import { SYSTEM_INFO, systemRules } from './systemRules'
 export { REVIEW_BLIND, REVIEW_BLIND_TITLE, type BlindSpot } from './blind'
 
+/** Was bei der Beschaltung offen blieb, ungekürzt: Punkt mit Grund und seine Teile (guided.ts) */
+export const openPoints = new WeakMap<Board, [string, string[]][]>()
 export interface ReviewFinding extends Finding {
   rule: string; source: string
   /** was geprüft wurde und womit verglichen wird – für jede Regel gesetzt (RULE_INFO) */
@@ -578,7 +580,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   if (open.length) {
     const g = new Map<string, Set<string>>()
     for (const o of open) { const k = `${o.what} – ${o.why}`; (g.get(k) ?? g.set(k, new Set()).get(k)!).add(o.ref) }
-    const rows = [...g].sort((a, b) => b[1].size - a[1].size)
+    const rows = [...g].sort((a, b) => b[1].size - a[1].size); openPoints.set(raw, rows.map(([k, r]) => [k, [...r]]))
     out.push({ severity: 'info', category: 'Schaltung', rule: 'review-offen', unknown: true, points: g.size, title: `Beschaltung: ${g.size === 1 ? '1 Punkt' : `${g.size} Punkte`} nicht geprüft`, detail: `Dafür fehlen Angaben, das heißt nicht „in Ordnung". ${rows.slice(0, 12).map(([k, r]) => `${k}: ${[...r].slice(0, 6).join(', ')}${r.size > 6 ? ` und ${r.size - 6} weitere` : ''}`).join('; ')}${rows.length > 12 ? `; ${rows.length - 12} weitere` : ''}.`, source: 'Bauteilwerte, Pinnamen und Netznamen der Platine', refs: [...new Set(open.map(o => o.ref))].slice(0, 20) })
   }
   for (const f of out) { const i = RULE_INFO[f.rule]; f.checked ??= i?.[0] ?? (/-(offen|ok)$/.test(f.rule) ? f.title.split(':')[0] : undefined); f.limit ??= i?.[1] ?? (/-(offen|ok)$/.test(f.rule) ? 'je Punkt, siehe Einzelprüfung' : undefined); if (/-offen$/.test(f.rule) || f.severity === 'info' && /nicht geprüft/.test(f.title)) f.unknown = true }
