@@ -41,6 +41,9 @@ const typed = (p: ErcPin) => `${pinText(p)} [${TYPE_NAME[p.type] ?? p.type}]`
 /** Unverträglichkeit zweier Pins. Mehrere gleichnamige Pins desselben Teils (z. B. zwei VOUT-Beine eines Reglers) gehören zusammen. */
 /** Reglerausgang, den der Hersteller bei 3,3 V Versorgung an die Versorgung legen lässt: V3 des CH340 (WCH CH340, Datenblatt 1, Pin V3) */
 const tiedOut = (p: ErcPin) => p.name === 'V3' && /CH340/i.test(p.value ?? '')
+/** Komparatoren mit offenem Kollektor oder Drain, deren Symbol oft nur „Ausgang“ sagt: Mehrere an einer Leitung sind Absicht. Typen nach TI-Datenblättern (allgemeine Kenntnis, nicht nachgelesen) */
+const OPEN_OUT = /(?<![A-Z0-9])(LM[123](11|39|93)|LM290[13]|LMV(331|339|393|7235)|TLV170[124])(?!\d)/i
+const openOut = (p: ErcPin) => p.type === 'output' && OPEN_OUT.test(p.value ?? '')
 const pairClash = (a: ErcPin, b: ErcPin) =>
   tiedOut(a) || tiedOut(b) ? undefined : a.ref === b.ref && a.type === b.type && a.name === b.name && a.name && a.name !== '~' && a.unit === b.unit ? undefined : clashOf(a.type, b.type)
 /** Weitere Pins, die am selben Netz ebenfalls einen Fehler verursachen: Wer nur das genannte Paar trennt, hätte sonst noch einen Kurzschluss. */
@@ -114,7 +117,8 @@ function feeds(nets: ErcNet[]): number[] {
 }
 
 /** Prüft die Netze eines Schaltplans. Netze mit einem einzigen Pin meldet der Aufrufer schon als „nicht angeschlossen". */
-export function ercCheck(nets: ErcNet[]): ErcIssue[] {
+export function ercCheck(all: ErcNet[]): ErcIssue[] {
+  const nets = all.some(n => n.pins.some(openOut)) ? all.map(n => n.pins.some(openOut) ? { ...n, pins: n.pins.map(p => openOut(p) ? { ...p, type: 'open_collector' } : p) } : n) : all
   const out: ErcIssue[] = []
   // 1) Pin-Arten, die sich nicht vertragen – je Netz die schwerste Paarung einmal
   for (const n of nets) {

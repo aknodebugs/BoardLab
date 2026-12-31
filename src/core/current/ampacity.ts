@@ -25,6 +25,8 @@ import { viaShare } from './viaShare'
 
 /** Reserve, unter der ein Stück als „knapp" gilt (trägt weniger als 1,25 × Netzstrom). */
 export const TIGHT = 1.25
+/** Der Strom je Via aus dem Widerstandsnetz ist der ungünstigste Fall: Bis 10 % darüber (etwa 12 statt 10 K) ist das Via knapp, nicht zu schwach (Richtwert) */
+const NET_SLACK = 1.1
 /** Standard-Hülsendicke in mm (JLCPCB-Mittelwert, Quelle in rules.ts); je Platine gilt viaPlatingOf(board) */
 export { JLC_HOLE_PLATING as VIA_PLATING } from '../rules'
 /** Abstand in mm, bis zu dem Vias eines Netzes als ein Verbund (Via-Feld) gelten */
@@ -193,7 +195,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     if (n.viaSolved) {
       const a = (n.viaNet ? share.get(v.net)! : flows!.amps).get(i) ?? 0
       if (!n.viaMax || a > n.viaMax.amps) n.viaMax = { i, amps: a, cap }
-      if (a > cap + 1e-9) n.weakVias.push(i)
+      if (a > cap * (n.viaNet ? NET_SLACK : 1) + 1e-9) n.weakVias.push(i)
       return
     }
     if (cap >= n.current - 1e-9) return

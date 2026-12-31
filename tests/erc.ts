@@ -14,6 +14,7 @@ const has = (nets: ErcNet[], re: RegExp, level?: 'error' | 'warn') => ercCheck(n
 
 console.log('Pin-Arten')
 ok(has([net('A', pin('U1', '1', 'output'), pin('U2', '1', 'output'))], /zwei Ausgänge/, 'error'), 'Ausgang gegen Ausgang: Fehler')
+{ const two = (v: string) => [net('AUS', { ...pin('U1', '1', 'output', 'OUT'), value: v }, { ...pin('U2', '1', 'output', 'OUT'), value: v }, pin('R1', '1', 'passive'))]; ok(!has(two('LMV7235M5X'), /./, 'error') && !has(two('LM393DR'), /./, 'error') && has(two('LMV7239M5X'), /zwei Ausgänge/, 'error'), 'Komparatoren mit offenem Drain dürfen eine Leitung teilen, Gegentakt nicht') }
 ok(has([net('A', pin('U1', '1', 'output'), pin('U2', '5', 'power_out'))], /gegen eine Versorgung/, 'error'), 'Ausgang gegen Versorgungsausgang: Fehler')
 ok(has([net('+5V', pin('U1', '3', 'power_out', 'VO'), pin('U2', '3', 'power_out', 'VO'))], /zwei Versorgungsausgänge/, 'error'), 'zwei Regler auf einem Netz: Fehler')
 ok(!has([net('+5V', pin('U1', '2', 'power_out', 'VO'), pin('U1', '4', 'power_out', 'VO'), pin('U2', '1', 'power_in', 'VCC'))], /Versorgungsausgänge/), 'zwei gleichnamige Ausgangsbeine desselben Reglers: in Ordnung')

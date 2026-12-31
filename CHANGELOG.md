@@ -28,6 +28,7 @@ Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener f
 - **Fertigungspaket:** Nach einer Änderung am Lagenaufbau meldete die Paketprüfung Abweichungen, die es nicht gab, und zählte Bohrungen doppelt.
 - **Keine falsche Beruhigung:** „Schützt die Zelle" steht nur noch da, wenn die Schalter richtig angeschlossen sind. Vias im Kühlpad gelten nicht mehr pauschal als üblich.
 - **Falsche Meldungen entfernt:** SPI3 am STM32G431, Messeingänge GPIO36 und GPIO39 am ESP32, Klemmen an Motorphasen als Einspeisung, LED gegen Plus an einem Startpin, Umschaltung zwischen zwei Quellen. Vertauschte CAN-Leitungen werden am Treiber gemeldet, wenn der Controller stimmt.
+- **Komparatoren an einer Leitung:** Bausteine mit offenem Ausgang (LM393, LMV7235) dürfen sich eine Leitung teilen, auch wenn ihr Symbol nur „Ausgang" sagt.
 - **Akkuhalter:** BoardLab erkennt sie auch ohne sprechenden Namen, die Probe mit verpoltem Akku fällt nicht mehr still weg.
 - **Leistungsteile am Kühlkörper:** Stehen Transistoren in einer Reihe am Rand, heißt es ohne Angabe zum Kühlkörper „nicht geprüft" statt „zu heiß".
 - **Simulation:** Ein TL431 oder TLV431, dessen Messeingang an der Versorgung hängt, schaltet jetzt an seiner Schwelle. Bisher rechnete BoardLab ihn als feste Z-Diode.
