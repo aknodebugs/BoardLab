@@ -83,6 +83,8 @@ export interface NetLoad {
   viaNet?: boolean
   /** Strom je Via (Index in board.vias) dazu */
   viaAmps?: Map<number, number>
+  /** weakVias sind nur zu schwach, wenn kleine Verbraucher ihren Höchststrom wirklich ziehen: Warnung, kein Hindernis */
+  viaSoft?: true
   /** mit Stromverteilung: höchster Strom durch ein Via (A), welches (Index in board.vias) und was es trägt (A) */
   viaMax?: { i: number; amps: number; cap: number }
   /** Vias (Index in board.vias), die mehr als das Doppelte ihres Tabellenwerts führen und nur durch die Flächen kühl bleiben, mit Strom (A), Tabellenwert (A) und gerechneter Erwärmung (K) */
@@ -201,9 +203,9 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   // Verbund je Via (nur ohne Stromverteilung gebraucht): Vias desselben Netzes, über Abstände ≤ VIA_GROUP verkettet
   let group: Int32Array | undefined
   // Reicht ein einzelnes Via nicht für den ganzen Netzstrom, wird die Aufteilung im Widerstandsnetz gerechnet
-  const share = new Map<number, Map<number, number>>()
+  const share = new Map<number, Map<number, number>>(), soft = new Map<number, Set<number>>()
   for (const n of out.values()) if (!n.viaSolved && !flows?.pending?.has(n.net) && board.vias.some((v, i) => v.net === n.net && !idle(v.net, i, 'vias') && caps[i] < n.current - 1e-9)) {
-    const r = viaShare(board, n.net, n.current, cur, plating); if (r) { share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
+    const r = viaShare(board, n.net, n.current, cur, plating); if (r) { soft.set(n.net, r.soft.vias); share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
   }
   const groupCap = new Map<number, number>()
   /**
@@ -243,6 +245,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     n.viaGroupCap = Math.min(n.viaGroupCap ?? Infinity, groupCap.get(g)!)
     if (groupCap.get(g)! < n.current - 1e-9) n.weakVias.push(i)
   })
+  for (const n of out.values()) if (n.viaNet && n.weakVias.length && n.weakVias.every(i => soft.get(n.net)?.has(i))) n.viaSoft = true
   for (const n of out.values()) {
     const viaTight = n.viaSolved && !!n.viaMax && n.viaMax.amps * TIGHT > n.viaMax.cap
     n.level = n.weak.length ? 'weak' : n.tight.length || n.weakVias.length || viaTight ? 'tight' : 'ok'

@@ -13,6 +13,7 @@
 // Jeder Wert trägt „geschaetzt" oder „richtwert" und einen Bereich ab 0, nie „Datenblatt".
 import type { Basis, Input } from '../calc/basis'
 import { isPin, type Board, type Footprint } from '../model'
+import { drivesGate } from '../current/loadPath'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { icDraw, type IcDraw } from '../parts/icDraw'
 import { opModel, zenerModel } from '../sim/models'
@@ -264,7 +265,7 @@ export function roughModel(c: RoughCtx) {
     if (l.length > 2) { const l2 = l.map(n => Math.min(flow(n, f, 'in'), flow(n, f, 'out'))).sort((x, y) => x - y), i = l2.slice(0, -1).reduce((s, x) => s + x, 0), u = Math.max(...l.flatMap(x => l.map(y => span(x, y)))); return Number.isFinite(i) ? est(f, u * i / 4, 0.3 * i, `zusammen höchstens ${mA(i)} an allen Anschlüssen`, 'Strom aus den Nachbarn; mit einem Widerstand in Reihe entsteht am Transistor höchstens U · I / 4') : undefined }
     const [a, b] = l, i = through(f, a, b, true), u = span(a, b), x = c.info(f)
     // Treiberstufe vor einem Gate: Sie setzt höchstens die Umladeenergie um
-    const g = c.cls(f) === 'bjt' ? l.flatMap(n => gates(n)) : []
+    const g = c.cls(f) === 'bjt' && drivesGate(board, f) ? l.flatMap(n => gates(n)) : []
     if (g.length) { const q = charge(g), h = hzAt(l[0], g), v = Math.min(20, u); return est(f, q.max * v * h.max, q.typ * v * h.typ / 2, `Umladen von ${g.map(y => y.ref).slice(0, 4).join(', ')}: Qg · U · f mit ${h.known ? '' : 'angenommenen '}${de(h.typ / 1000, 0)} kHz`, 'Qg · U · f der angesteuerten Gates', [], h.known ? [] : ['Schaltfrequenz nicht bekannt, angesetzt sind bis 400 kHz.'], h.known ? undefined : g) }
     // Längstransistor vor einer bekannten Schiene: Er führt, was deren Verbraucher ziehen
     const e = c.cls(f) === 'bjt' ? l.find(n => role(f, n).some(r => /^E/.test(r)) && known[n]) : undefined, use = e === undefined ? undefined : load(e, f)

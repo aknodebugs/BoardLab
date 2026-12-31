@@ -11,7 +11,7 @@ import { netCurrents, planesAt, SPREAD_R } from '../../current/ampacity'
 import { barrelCopper, foil } from '../../current/barrel'
 import { layerDepths } from '../../stackup'
 import { inOwnPad, loadPaths } from '../../current/loadPath'
-import { SPARE_SLACK, trackShare } from '../../current/viaShare'
+import { SPARE_SLACK, shareOf } from '../../current/viaShare'
 import { neckSegments } from '../../drc'
 import { rulesOf, viaPlatingOf, type DesignRules } from '../../rules'
 import { stripWidth } from './trunk'
@@ -100,7 +100,7 @@ function offWide(wide: Track[], t: Track): Track {
 
 /** Messunsicherheit in einer Fläche (mm): Ihre Rundungen bestehen aus Sehnen, die bis zu 0,01 mm je Seite innen liegen */
 const AREA_TOL = 0.02
-export interface Thin { t: Track; /** nutzbare Kupferbreite und verlangte Breite, mm */ w: number; limit: number; /** gerechneter Strom (A), wenn er unter dem des Netzes liegt, und die Breite, die er braucht (mm) */ share?: { amps: number; need: number }; /** kurze Engstelle, deren Erwärmung unter PINCH_DT bleibt */ short: boolean; heat?: { dT: number; len: number; /** kein breites Kupfer angeschlossen: gerechnet als lange Bahn in Luft */ alone?: boolean } }
+export interface Thin { t: Track; /** nutzbare Kupferbreite und verlangte Breite, mm */ w: number; limit: number; /** gerechneter Strom (A), wenn er unter dem des Netzes liegt, und die Breite, die er braucht (mm) */ share?: { amps: number; need: number }; /** Nur zu schmal, wenn kleine Verbraucher ihren Höchststrom wirklich ziehen */ soft?: true; /** kurze Engstelle, deren Erwärmung unter PINCH_DT bleibt */ short: boolean; heat?: { dT: number; len: number; /** kein breites Kupfer angeschlossen: gerechnet als lange Bahn in Luft */ alone?: boolean } }
 /** Bahnen, an denen das Kupfer schmaler als die Netzregel ist; Hälse am Pad ausgenommen, Leistungsflächen mitgemessen */
 export function thinTracks(board: Board, need: (net: number) => number, rules: DesignRules = rulesOf(board), /** auch Engstellen, die keine Meldung wert sind */ all = false): Thin[] {
   const necks = neckSegments(board, rules.trackWidth, t => need(t.net)), thin = new Map<Track, number>()
@@ -113,15 +113,15 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
   // Mess- und Steuerabzweige führen den Netzstrom nicht. Das gilt nur, wenn die Sollbreite aus dem Strom kommt: Eine Breite, die jemand ausdrücklich verlangt, gilt überall
   const amps = netCurrents(board, rules), cu = board.copperThickness?.[board.copperLayers[0]] ?? 0.035, nets = new Set([...thin.keys()].map(t => t.net).filter(n => { const a = amps.get(n)?.current; return !!a && need(n) <= ipc2221Width(a, cu, PINCH_DT, true) + 0.11 }))
   /** Strom durch das Stück: der volle Netzstrom, oder weniger, wo ihn das Widerstandsnetz im ungünstigsten Fall belegt */
-  const part = new Map<Track, number>(), I0 = (n: number) => amps.get(n)?.current
+  const part = new Map<Track, number>(), soft = new Set<Track>(), I0 = (n: number) => amps.get(n)?.current
   if (nets.size) {
     const paths = loadPaths(board, nets); for (const t of [...thin.keys()]) if (paths.get(t.net) && !paths.get(t.net)!.tracks.has(board.tracks.indexOf(t))) thin.delete(t)
     // Liegt breites Kupfer daneben, das dieselben Anschlüsse verbindet, muss der Strom nicht durch das dünne Stück
     const at = new Map(board.tracks.map((t, i) => [t, i]))
     for (const n of nets) {
       const l = [...thin.keys()].filter(t => t.net === n); if (!l.length) continue
-      const share = trackShare(board, n, I0(n) ?? 0, amps, viaPlatingOf(board, rules).mm); if (!share) continue
-      for (const t of l) { const s = share.get(at.get(t)!); if (s === undefined) continue; if (s <= SPARE_SLACK) thin.delete(t); else part.set(t, Math.min(I0(n)!, s * ipc2221Current(thin.get(t)!, board.copperThickness?.[t.layer] ?? 0.035, PINCH_DT, t.layer === board.copperLayers[0] || t.layer === board.copperLayers[board.copperLayers.length - 1]))) }
+      const got = shareOf(board, n, I0(n) ?? 0, amps, viaPlatingOf(board, rules).mm), share = got?.tracks; if (!share) continue
+      for (const t of l) { const s = share.get(at.get(t)!); if (got.soft.tracks.has(at.get(t)!)) soft.add(t); if (s === undefined) continue; if (s <= SPARE_SLACK) thin.delete(t); else part.set(t, Math.min(I0(n)!, s * ipc2221Current(thin.get(t)!, board.copperThickness?.[t.layer] ?? 0.035, PINCH_DT, t.layer === board.copperLayers[0] || t.layer === board.copperLayers[board.copperLayers.length - 1]))) }
     }
     if (!thin.size) return []
   }
@@ -134,5 +134,5 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
   if ([...thin.keys()].some(t => !heat.has(t))) for (const [t, h] of pinchHeat(board, cut(new Map([...thin, ...slim])), I, new Set(), new Set(short.keys()))) { const o = from.get(t) ?? t; if (thin.has(o) && !heat.has(o)) heat.set(o, h) }
   // Beide Rechnungen sind obere Grenzen, die kleinere gilt: Wärmeleitung ins breite Kupfer ohne Luft, oder die Erwärmung einer langen Bahn in ruhender Luft (IPC-2221), die obere Grenze
   for (const [t, w] of thin) { const i = I(t); if (!i) continue; const dT = longRise(i, w, board.copperThickness?.[t.layer] ?? 0.035, t.layer === board.copperLayers[0] || t.layer === board.copperLayers[board.copperLayers.length - 1]); if (dT < (heat.get(t)?.dT ?? Infinity)) heat.set(t, { dT, len: Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), alone: true }) }
-  return [...thin].filter(([t]) => all || !((heat.get(t)?.dT ?? 99) <= PINCH_CALM && t.w >= rules.trackWidth - 1e-6)).map(([t, w]) => { const h = heat.get(t), a = part.get(t); return { t, w, limit: need(t.net), ...(a && a < I0(t.net)! * 0.99 ? { share: { amps: a, need: ipc2221Width(a, board.copperThickness?.[t.layer] ?? 0.035, PINCH_DT, t.layer === board.copperLayers[0] || t.layer === board.copperLayers[board.copperLayers.length - 1]) } } : {}), heat: h, short: !!h && h.dT <= SOFT_DT && t.w >= rules.trackWidth - 1e-6 } })
+  return [...thin].filter(([t]) => all || !((heat.get(t)?.dT ?? 99) <= PINCH_CALM && t.w >= rules.trackWidth - 1e-6)).map(([t, w]) => { const h = heat.get(t), a = part.get(t); return { t, w, limit: need(t.net), ...(a && a < I0(t.net)! * 0.99 ? { share: { amps: a, need: ipc2221Width(a, board.copperThickness?.[t.layer] ?? 0.035, PINCH_DT, t.layer === board.copperLayers[0] || t.layer === board.copperLayers[board.copperLayers.length - 1]) } } : {}), ...(soft.has(t) ? { soft: true as const } : {}), heat: h, short: !!h && h.dT <= SOFT_DT && t.w >= rules.trackWidth - 1e-6 } })
 }
