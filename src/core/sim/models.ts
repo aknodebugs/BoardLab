@@ -194,9 +194,9 @@ const PMOS = /P[-_ ]?(CH|KANAL|MOS)|PMOS|\bIR[FL][A-Z]{0,2}9\d|IRF[RU]?(4905|521
 export interface MosModel { name: string; pmos: boolean; el: { k: number; vt0: number; lambda: number; nvt: number; /** Bahnwiderstand in Ω, liegt am Drain */ r0: number }; cgs: number; cgd: number; cds: number; body: DiodeEl; par: Record<string, Par> }
 const NVT = 1.5 * VT_DEFAULT
 /** Kleinste Gate-Spannung mit zugesichertem Rds(on) und größte Schwelle eines MOSFET-Typs */
-export function mosGate(text: string): { spec: number; mohm: number; vth: number; read: boolean; src: string } | undefined {
+export function mosGate(text: string): { spec: number; mohm: number; vth: number; /** kleinste Schwelle: darunter leitet kein Exemplar mehr als den Prüfstrom */ vmin: number; read: boolean; src: string } | undefined {
   const r = MOSFETS.find(x => x.re.test(text.toUpperCase())); if (!r?.ron.length) return undefined
-  const low = r.ron.reduce((a, b) => b[0] < a[0] ? b : a); return { spec: low[0], mohm: low[2] ?? low[1], vth: r.vth[2], read: r.trust === 'datenblatt', src: r.src }
+  const low = r.ron.reduce((a, b) => b[0] < a[0] ? b : a); return { spec: low[0], mohm: low[2] ?? low[1], vth: r.vth[2], vmin: r.vth[0], read: r.trust === 'datenblatt', src: r.src }
 }
 /** Kanalwerte aus Schwelle (bei ith) und Rds(on): R(Ugs) = r0 + 1/(k·(Ugs − vt0)), durch den höchsten und niedrigsten Ugs-Punkt; mit nur einem Punkt je zur Hälfte Kanal und Bahn. */
 export function fitMos(vth: number, ith: number, ron: [number, number][]): { k: number; vt0: number; r0: number } {

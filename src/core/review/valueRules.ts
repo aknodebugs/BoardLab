@@ -33,7 +33,7 @@ export const par = (l: number[]) => 1 / l.reduce((s, r) => s + 1 / Math.max(r, 1
 // ---------------------------------------------------------------- Tabellen
 const BQ = 'TI BQ2407x (SLUS810N)', T54 = 'TI TPS54360B (SNVSB93)', T63 = 'TI TPS63000/1/2 (SLVS520C)', T632 = 'TI TPS63020/21 (SLVS916I)', AP = 'Diodes AP63200/1/3/5 (DS41326 Rev. 3)'
 /** Schutzbausteine für eine Zelle, deren Ausgang mit High einschaltet: Dahinter gehören N-Kanal-MOSFETs */
-const CELL_GUARD: [RegExp, RegExp, string][] = [[/DW01/, /^(OD|OC)$/, les('DW01A', 'Tab. „Electrical Characteristics": OD und OC liegen eingeschaltet auf VCC, abgeschaltet auf Masse')]]
+export const CELL_GUARD: [RegExp, RegExp, string][] = [[/DW01/, /^(OD|OC)$/, les('DW01A', 'Tab. „Electrical Characteristics": OD und OC liegen eingeschaltet auf VCC, abgeschaltet auf Masse')]]
 /** Bauform: Gruppe → Muster im Footprintnamen. Verwandte Bauformen stehen in einer Gruppe, weil der Wert die Endung oft weglässt */
 const BODY: [string, RegExp][] = [
   ['SOT-23', /SOT-?(23|323|346|523|723)(?!\d)(?!-?[4-8](?!\d))|SC-?(59|70|75|89)(?!\d)|TO-?236/i], ['TO-252', /TO-?252|(^|[^A-Z0-9])D-?PAK/i], ['TO-220', /TO-?(220|262|263|247)|D2-?PAK/i], ['TO-92', /TO-?92(?!\d)/i], ['SO-8', /(^|[^A-Z])SO(IC|P)?-?8(?!\d)/i],

@@ -229,7 +229,9 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
   board.nets.forEach((name, n) => { const v = n ? railVoltage(name) : undefined; if (v !== undefined) named.set(n, v) })
   // Der Eintrag im Projekt geht dem Namen vor, auch an VSS (negative Schiene eines Treibers) und an einem Bezug, der nicht GND heißt
   const said = new Map(Object.entries(board.netVolts ?? {}).map(([k, x]) => [netIndex(board, k), x] as const).filter(([n]) => n > 0))
-  for (const [n, x] of said) if (!x.nom) named.set(n, 0); else if (named.get(n) === 0) named.delete(n)
+  // 0 V mit Bereich nach beiden Seiten ist der Schaltknoten einer Endstufe an ± Versorgung, keine Masse
+  const swings = (x: { min: number; max: number }) => x.min < 0 && x.max > 0
+  for (const [n, x] of said) if (!x.nom && !swings(x)) named.set(n, 0); else if (named.get(n) === 0) named.delete(n)
   const how0 = new Map<number, { how: string; refs?: string[] }>()
   // P12 und N12: ±12 V, wenn an beiden ein Stützkondensator nach Masse hängt. Allein heißen so auch Pins und Leiter
   const byLeaf = new Map(board.nets.map((s, n) => [netLeaf(s), n] as const)), zero = (n: number) => named.get(n) === 0
@@ -263,7 +265,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
   for (const [n, v] of named) put(n, 'name', { v, nom: v, how: 'Netzname', kind: 'name', ...how0.get(n) })
   // Eintrag im Projekt (Entwurfsplan oder Nutzer): geht Namen und Herleitung vor
   for (const [n, x] of said) {
-    if (!x.nom) continue
+    if (!x.nom && !swings(x)) continue
     const low = Math.abs(x.min) > Math.abs(x.max), nm = at.get(n)?.get('name')
     put(n, 'vorgabe', { v: low ? x.min : x.max, nom: x.nom, min: low ? x.max : x.min, how: x.source === 'plan' ? 'Entwurfsplan' : 'Angabe des Nutzers', kind: 'vorgabe' })
     if (nm && !agree(nm.v, x.nom)) nm.doubt = true
