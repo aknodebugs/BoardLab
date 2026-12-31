@@ -18,6 +18,7 @@ import { cleanUrl, isPartNumber, looksLikeNumber, sheetParts, sheetUrlOf, type S
 import { nodePdfLib } from '../src/core/datasheet/pdfNode'
 import { readSheet } from '../src/core/datasheet/reading'
 import { autoUrl, betterUrl, makerUrls, pdfLinkIn, stemOf } from '../src/core/datasheet/sources'
+import { buildLines } from '../src/core/datasheet/text'
 import type { DsValue, Quantity } from '../src/core/datasheet/values'
 import { sheetsTool } from '../src/mcp/datenblaetter'
 import { Session } from '../src/mcp/session'
@@ -111,6 +112,36 @@ try {
     ok(own.m.ok && !own.m.match.open && val(own.v, 'pd')?.max === 1, 'das Teil ohne Zusatz bekommt 1 W aus seinem Blatt')
   }
 
+  console.log('Wovon handelt das Blatt?')
+  {
+    const vceo = table(600, 'Absolute Maximum Ratings', [['VCEO', 'Collector-Emitter Voltage', '', '', '', '60', 'V'], ['VEBO', 'Emitter-Base Voltage', '', '', '', '6', 'V']])
+    const pnp: PageSpec[] = [[T(50, 760, 'QMBT2907A', 16), T(50, 740, '60V PNP SMALL-SIGNAL TRANSISTOR'), T(50, 720, 'Features'), T(50, 705, 'Ideal for low power amplification and switching'), T(50, 690, 'Complementary NPN Type Available (QMBT2222A)'), ...vceo],
+      [T(50, 760, 'Ordering Information', 12), ...row(740, [[50, 'Part Number'], [250, 'Case'], [400, 'Packaging']]), ...row(725, [[50, 'QMBT2907A-7-F'], [250, 'SOT23'], [400, '3000/Tape & Reel']])]]
+    const no = async (p: PageSpec[], mpn: string) => { const r = await read(p, mpn); return !r.m.ok && !r.v.length }, yes = async (p: PageSpec[], mpn: string) => { const r = await read(p, mpn); return r.m.ok && !r.m.match.open && r.v.length > 0 }
+    ok(await no(pnp, 'QMBT2222A') && await no(pnp, 'QMBT2222A-7-F') && await yes(pnp, 'QMBT2907A') && await yes(pnp, 'QMBT2907A-7-F'), 'Gegentyp auf der ersten Seite: nicht sein Datenblatt')
+    const w = await read(pnp, 'QMBT2222A'); ok(!w.m.ok && /nur nebenbei/.test(w.m.why) && /QMBT2907A/.test(w.m.why), `der Grund nennt, wovon das Blatt handelt: ${w.m.ok ? '' : w.m.why}`)
+    const vin = table(600, 'Recommended Operating Conditions', [['VIN', 'Input voltage', '', '6', '', '36', 'V']])
+    const old: PageSpec[] = [[T(50, 760, 'NOT RECOMMENDED FOR NEW DESIGN'), T(50, 745, 'USE QAL8860 OR QAL8861'), T(50, 730, 'QAL8805', 16), T(50, 715, 'HIGH EFFICIENCY BUCK LED DRIVER'), T(50, 700, 'Description'), T(50, 685, 'The QAL8805 is a hysteretic mode converter.'), ...vin]]
+    ok(await no(old, 'QAL8860') && await no(old, 'QAL8861') && await yes(old, 'QAL8805'), 'Nachfolger im Kopf: nicht sein Datenblatt')
+    const cmp: PageSpec[] = [[T(50, 760, 'QPS54331 3-A Step-Down Converter', 16), T(50, 745, '1 Features'), T(50, 730, 'New products (QPS5148 and QPS5149) are available'), ...vin],
+      [T(50, 760, 'The QPS54331 belongs to a family of converters.'), T(50, 740, 'Table 2. Comparison of family devices', 12), ...row(725, [[50, 'Part'], [200, 'Current'], [300, 'Frequency']]), ...row(710, [[50, 'QPS54231'], [200, '2 A'], [300, '570 kHz']]), ...row(695, [[50, 'QPS54332'], [200, '3.5 A'], [300, '1 MHz']])],
+      [T(50, 760, 'Typical Application'), T(50, 740, 'The circuit uses a QBAT54 diode, SOT-23, and a QPS54332.'), T(50, 725, 'QPS54332 and QPS54231 have the same pinout.')]]
+    ok((await Promise.all(['QPS54332', 'QPS54231', 'QPS5148', 'QBAT54'].map(m => no(cmp, m)))).every(Boolean) && await yes(cmp, 'QPS54331'), 'Vergleichstabelle, neue Produkte und Anwendungsschaltung: nicht deren Datenblatt')
+    // Und umgekehrt: Was der Titel oder die Bestelltabelle nennt, gilt weiter
+    const many: PageSpec[] = [[T(50, 760, 'QC846ALT1G Series', 16), T(50, 745, 'General Purpose Transistors'), T(50, 730, 'Features'), ...vceo],
+      [T(50, 760, 'ORDERING INFORMATION', 12), ...row(745, [[50, 'Device'], [250, 'Package'], [400, 'Shipping']]), ...row(730, [[50, 'QC846ALT1G'], [250, 'SOT-23'], [400, '3000 / Tape & Reel']]), ...row(715, [[50, 'QC847CLT1G'], [250, 'SOT-23'], [400, '3000 / Tape & Reel']]), ...row(700, [[50, 'SQC846ALT1G'], [250, 'SOT-23'], [400, '3000 / Tape & Reel']])]]
+    ok(await yes(many, 'QC847CLT1G') && await yes(many, 'SQC846ALT1G'), 'Ausführungen aus der Bestelltabelle gelten')
+    const pair: PageSpec[] = [[T(50, 760, 'QN3903, QN3904', 16), T(50, 745, 'General Purpose Transistors'), T(50, 730, 'Features'), ...vceo]], abbr: PageSpec[] = [[T(50, 760, 'QC546B, QC547A, B, C', 16), T(50, 745, 'Amplifier Transistors'), T(50, 730, 'Features'), ...vceo]]
+    ok(await yes(pair, 'QN3904') && await yes(abbr, 'QC547C') && await no(abbr, 'QC557C'), 'alle Typen des Titels gelten, auch abgekürzte')
+    const span: PageSpec[] = [[T(50, 760, 'QS32 THRU QS3200', 16), T(50, 745, 'Schottky Rectifier'), T(50, 730, 'Features'), ...table(600, 'Characteristics', [['QS34', '', '', '', '', '40', 'V'], ['QS36', '', '', '', '', '60', 'V']])]]
+    ok((await read(span, 'QS34')).m.ok && !(await read(span, 'QS16')).m.ok, 'Reihe „von … bis“ im Titel')
+    ok(!(await read(reg('QX324LV'), 'QX324')).v.length && !(await read([[...reg('QN74C245A')[0], T(50, 700, 'QN74C245 is a bus transceiver.')], reg('QN74C245A')[1]], 'QN74C245')).v.length, 'andere Fassung im Titel (LV, A): keine Werte für die gewöhnliche')
+    const mod: PageSpec[] = [[T(50, 760, 'QSP32-Q6-WROOM-1', 16), T(50, 745, 'Datasheet'), T(50, 730, 'Module that contains the QSP32-Q6 chip'), ...vin], [T(50, 760, 'Ordering Information', 12), ...row(740, [[50, 'Ordering Code'], [250, 'Chip Embedded']]), ...row(725, [[50, 'QSP32-Q6-WROOM-1-N8'], [250, 'QSP32-Q6']])]]
+    ok(await no(mod, 'QSP32-Q6') && await yes(mod, 'QSP32-Q6-WROOM-1-N8'), 'Blatt eines Moduls: nicht das des Chips darin')
+    const l = new SheetLoader({ libDir: dir, settingsFile: settings }, { store: new SheetStore(join(dir, 'paar')) }), got = await l.importPdf(miniPdf(pnp), 'q.pdf', [part('QMBT2907A-7-F'), part('QMBT2222A-7-F')])
+    ok(got.taken.map(t => t.mpn).join() === 'QMBT2907A-7-F', 'hineingezogen auf eine Platine mit beiden Transistoren: nur für den richtigen')
+  }
+
   console.log('Werte lesen')
   {
     const { v } = await read(fet(), 'QX3400'), r10 = val(v, 'rds_on', 'VGS=10V'), r45 = val(v, 'rds_on', 'VGS=4.5V')
@@ -156,6 +187,17 @@ try {
     ok(far.m.ok && !!far.m.match.open && !far.v.length, '„T“ vor der Rolle ist eine andere Bauform, keine Verpackung')
     const near = await read([[T(50, 760, 'QXP130 Step-Down Converter', 14), T(50, 740, 'Testdatenblatt, Werte erfunden. Pin-to-pin compatible with the QXP140 and QXP150.'), ...table(700, 'Recommended Operating Conditions', [['VIN', 'Input voltage', '', '3', '', '17', 'V']])]], 'QXP140')
     ok(!near.v.length, 'ein Typ, den das Blatt nur als Verwandten nennt, bekommt keine Werte')
+    const grade: PageSpec[] = [[T(50, 760, 'QLV431', 16), T(50, 745, 'Shunt Regulator'), T(50, 730, 'Description'), ...table(700, 'Electrical Characteristics', [['VREF', 'Reference Voltage', 'QLV431A', '1.228', '1.24', '1.252', 'V'], ['', '', 'QLV431B', '1.234', '1.24', '1.246', 'V'], ['', '', 'QLV431T', '1.2375', '1.24', '1.2425', 'V']])]]
+    const vr = async (m: string) => (await read(grade, m)).v.filter(x => x.q === 'vref').map(x => x.max).join()
+    ok(await vr('QLV431') === '' && await vr('QLV431B') === '1.246', `ohne Gütebuchstaben keine Referenz, sonst die eigene (${await vr('QLV431')}|${await vr('QLV431B')})`)
+    const ldo: PageSpec[] = [[T(50, 760, 'QP2112', 16), T(50, 745, 'CMOS LDO, fixed output voltage'), T(50, 730, 'Description'), T(50, 715, 'Testdatenblatt, Werte erfunden. QP2112K-1.2 und QP2112K-3.3 im SOT25.')], ...[['1.2', '2.5'], ['3.3', '4.3']].map(([o, i]) => [T(50, 760, 'Electrical Characteristics', 12), ...table(740, `QP2112-${o} Electrical Characteristics`, [['IQ', 'Quiescent Current', `VIN = ${i}V, IOUT = 0mA`, '', '55', '80', 'uA'], ['IOUT', 'Output Current', `VIN = ${i}V`, '', '', '600', 'mA']])])]
+    const iq = (await read(ldo, 'QP2112K-3.3')).v.filter(x => x.q === 'iq'); ok(iq.length === 1 && /4\.3/.test(iq[0].cond ?? ''), `nur die Tabelle der eigenen Ausgangsspannung (${iq.map(x => x.cond).join(' | ')})`)
+    const it = (x: number, str: string, font: string) => ({ str, x, y: 700, w: str.length * 5, h: 9, font })
+    const mu = buildLines([it(50, '250', 'a'), it(68, '\x03', 's'), it(73, 'A', 'a'), it(120, '25', 'a'), it(133, '\x03', 's'), it(138, 'C', 'a')])[0].text
+    ok(/^250 µA/.test(mu) && !/µC/.test(mu), `verlorenes µ aus der Symbolschrift: 250 µA, nicht 250 A (${JSON.stringify(mu)})`)
+    const sp = buildLines([it(50, 'VDS=30\x03V,', 'a'), it(120, 'ID=150', 'a'), it(150, '\x03', 'a'), it(155, 'A', 'a')])[0].text; ok(!/µ/.test(sp), `dasselbe Zeichen als Leerzeichen bleibt eins (${JSON.stringify(sp)})`)
+    const rows4: PageSpec[] = [[T(50, 760, 'QCP1117', 16), T(50, 745, 'Positive Fixed Voltage Regulators'), T(50, 730, 'Description'), T(50, 715, 'Testdatenblatt, Werte erfunden. QCP1117-3.3 im SOT-223.'), ...table(700, 'Electrical Characteristics', [['Quiescent Current', '', '', '', '', '', 'mA'], ['1.5 V (Vin = 11.5 V)', '', '', '', '3.6', '10'], ['1.8 V (Vin = 11.8 V)', '', '', '', '4.2', '10'], ['3.3 V (Vin = 15 V)', '', '', '', '6.0', '10']])]]
+    const q4 = (await read(rows4, 'QCP1117-3.3')).v.filter(x => x.q === 'iq'); ok(q4.every(x => x.typ === 0.006), `Zeilen je Ausgangsspannung: nie die einer anderen (${q4.map(x => x.typ).join('|')})`)
     const all = await readSheet(lib, miniPdf(cmp), [{ key: 'X', mpn: 'QXC393DR' }]), none = await readSheet(lib, miniPdf(step), [{ key: 'X', mpn: 'QXS2596-12' }])
     ok(all.matches.X.ok && none.gaps.X.some(g => g.q === 'vref' && g.page === 1 && /Adjustable/i.test(g.why)), `weggelassen mit Grund und Seite (${none.gaps.X.map(g => g.why).join()})`)
   }
