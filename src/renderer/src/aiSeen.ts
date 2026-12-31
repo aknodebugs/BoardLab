@@ -4,7 +4,7 @@ import type { LiveMeta } from '../../net/liveView'
 import { seenFrom, type Seen, type SeenBy } from './aiSeenState'
 import { viewApi } from './platform'
 
-export { seenSince, wayText, type Seen } from './aiSeenState'
+export { assistDot, seenSince, wayText, type Seen } from './aiSeenState'
 let now: SeenBy = {}
 /** Sitzungen, die beim Ändern des Eintrags schon liefen; bleibt über das Schließen des Dialogs hinaus gemerkt */
 const before = new Map<keyof SeenBy, number[]>()

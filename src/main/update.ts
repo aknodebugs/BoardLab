@@ -20,6 +20,7 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, renam
 import { basename, dirname, join, sep } from 'node:path'
 import { alive, maintenanceFile, readJson as readShared, replaceFile } from '../net/heim'
 import { claudeServers, onPath, otherWindows } from '../net/programs'
+import { beforeQuit } from './beenden'
 import { BRIDGE, PROCESS_MARK } from './claudeConnect'
 import {
   uncheckedToken,
@@ -574,12 +575,9 @@ export function setupUpdater(getWin: () => BrowserWindow | null, getLibraryDir: 
   // Beim Beenden: laufenden Download abbrechen (das Geladene bleibt für den nächsten Versuch) bzw. bereitliegendes Update installieren
   app.on('will-quit', () => { abort?.abort() })
   // Das Beenden kurz anhalten, bis der Installer wirklich gestartet ist (Prüfung auf weitere Fenster dauert ~1 s)
-  let quitInstall = false
-  app.on('will-quit', e => {
-    if (quitInstall || !(status.phase === 'ready' && status.installAt === 'quit' && canInstall() && !launched)) return
-    quitInstall = true
-    e.preventDefault()
+  beforeQuit(app, () => {
+    if (!(status.phase === 'ready' && status.installAt === 'quit' && canInstall() && !launched)) return null
     setTimeout(() => app.exit(0), 15000).unref?.()
-    void install(false).catch(err => logFile(`Installation beim Beenden: ${(err as Error).message}`)).finally(() => app.quit())
-  })
+    return install(false).catch(err => logFile(`Installation beim Beenden: ${(err as Error).message}`))
+  }, 15000)
 }

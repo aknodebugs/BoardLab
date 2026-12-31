@@ -9,7 +9,7 @@
 export type Raw = Record<string, unknown>
 export const isObj = (v: unknown): v is Raw => !!v && typeof v === 'object' && !Array.isArray(v) && !(v instanceof TomlRaw)
 /** Wert ohne Gegenstück in JSON (Datum, Kommazahl, sehr große Zahl): bleibt in seiner Schreibweise */
-export class TomlRaw { constructor(readonly toml: string) {} }
+export class TomlRaw { constructor(readonly toml: string) {} toString() { return this.toml } }
 export class TomlError extends Error {
   constructor(readonly text: string, readonly pos: number, why: string) {
     const before = text.slice(0, pos).split('\n')
@@ -22,6 +22,19 @@ interface Statement { head: boolean; path: string[]; /** Zeilenanfang */ start: 
 interface Doc { root: Raw; list: Statement[] }
 
 const BARE = /[A-Za-z0-9_-]+/y
+const CONT = /\\[ \t]*\r?\n(?:[ \t]|\r?\n)*/y
+/** Einzelner Wert bis zum nächsten Trennzeichen; ein Datum darf vor der Uhrzeit ein Leerzeichen haben */
+const WORD = /[^\s,\]}#]+(?: \d\d:\d\d[^\s,\]}#]*)?/y
+const DATE = /^(\d{4})-(\d\d)-(\d\d)(?:[Tt ](.+))?$/, TIME = /^(\d\d):(\d\d)(?::(\d\d)(?:\.\d+)?)?([Zz]|[+-](\d\d):(\d\d))?$/
+/** Datum, Uhrzeit oder beides, auch nach dem Kalender möglich */
+function isTime(s: string): boolean {
+  const d = DATE.exec(s), rest = d ? d[4] : s
+  if (d) { const [y, m, day] = [+d[1], +d[2], +d[3]]; if (m < 1 || m > 12 || day < 1 || day > new Date(Date.UTC(2000 + y % 400, m, 0)).getUTCDate()) return false }
+  if (rest === undefined) return true
+  const t = TIME.exec(rest)
+  // 60 Sekunden gibt es: Schaltsekunde. Einen Zeitversatz hat nur, was auch ein Datum hat
+  return !!t && +t[1] < 24 && +t[2] < 60 && +(t[3] ?? 0) <= 60 && (!t[4] || !!d) && +(t[5] ?? 0) < 24 && +(t[6] ?? 0) < 60
+}
 const plain = (): Raw => Object.create(null) as Raw
 const ESC: Record<string, string> = { b: '\b', t: '\t', n: '\n', f: '\f', r: '\r', '"': '"', '\\': '\\' }
 
@@ -32,7 +45,7 @@ export function readToml(text: string): Doc {
   let i = 0
   const fail = (why: string, at = i): never => { throw new TomlError(text, at, why) }
   const blank = () => { while (text[i] === ' ' || text[i] === '\t') i++ }
-  const comment = () => { if (text[i] === '#') while (i < n && text[i] !== '\n') { if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(text[i])) fail('Steuerzeichen im Kommentar'); i++ } }
+  const comment = () => { if (text[i] === '#') while (i < n && text[i] !== '\n' && !text.startsWith('\r\n', i)) { if (/[\u0000-\u0008\u000b-\u001f\u007f]/.test(text[i])) fail('Steuerzeichen im Kommentar'); i++ } }
   const newline = () => { if (text[i] === '\n') { i++; return true } if (text[i] === '\r' && text[i + 1] === '\n') { i += 2; return true } return false }
   /** Rest der Zeile: nur Leerraum und Kommentar */
   const lineEnd = () => { blank(); comment(); if (i < n && !newline()) fail('hier endet die Zeile nicht wie erwartet') }
@@ -61,9 +74,14 @@ export function readToml(text: string): Doc {
           const hex = text.slice(i + 2, i + 2 + size), code = /^[\da-fA-F]+$/.test(hex) && hex.length === size ? parseInt(hex, 16) : -1
           if (code < 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) fail('unbekanntes Zeichen hinter \\')
           out += String.fromCodePoint(code); i += 2 + size
-        } else if (e in ESC) { out += ESC[e]; i += 2 } else if (long && /^\\[ \t]*\r?\n/.test(text.slice(i, i + 200))) {
-          i++; while (i < n && /\s/.test(text[i])) i++
-        } else fail('unbekanntes Zeichen hinter \\')
+          continue
+        }
+        if (e in ESC) { out += ESC[e]; i += 2; continue }
+        // Zeile endet mit \\: Leerraum bis zum nächsten Zeichen zählt nicht mit. Nur Leerzeichen, Tabulator und Zeilenende, kein anderer Leerraum
+        CONT.lastIndex = i
+        const m = long ? CONT.exec(text) : null
+        if (!m) fail('unbekanntes Zeichen hinter \\')
+        i += m![0].length
         continue
       }
       if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/.test(c) || (c === '\r' && text[i + 1] !== '\n')) fail('Steuerzeichen im Text')
@@ -86,14 +104,15 @@ export function readToml(text: string): Doc {
     }
   }
   const scalar = (): unknown => {
-    const m = /^[^\s,\]}#]+(?: \d\d:\d\d[^\s,\]}#]*)?/.exec(text.slice(i, i + 200))?.[0] ?? ''
+    WORD.lastIndex = i
+    const m = WORD.exec(text)?.[0] ?? ''
     if (!m) fail('hier fehlt ein Wert')
     const at = i
     i += m.length
     if (m === 'true' || m === 'false') return m === 'true'
     if (/^[+-]?(?:0|[1-9](?:_?\d)*)$/.test(m)) { const v = Number(m.replace(/_/g, '')); return Number.isSafeInteger(v) ? v : new TomlRaw(m) }
-    if (/^0x[\da-f](?:_?[\da-f])*$/i.test(m) || /^0o[0-7](?:_?[0-7])*$/.test(m) || /^0b[01](?:_?[01])*$/.test(m) || /^[+-]?(?:inf|nan)$/.test(m) ||
-      /^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/.test(m) || /^\d{4}-\d\d-\d\d(?:[Tt ]\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:[Zz]|[+-]\d\d:\d\d)?)?$/.test(m) || /^\d\d:\d\d(?::\d\d(?:\.\d+)?)?$/.test(m)) return new TomlRaw(m)
+    if (/^0x[\da-fA-F](?:_?[\da-fA-F])*$/.test(m) || /^0o[0-7](?:_?[0-7])*$/.test(m) || /^0b[01](?:_?[01])*$/.test(m) || /^[+-]?(?:inf|nan)$/.test(m) ||
+      /^[+-]?(?:0|[1-9](?:_?\d)*)(?:\.\d(?:_?\d)*)?(?:[eE][+-]?\d(?:_?\d)*)?$/.test(m) || isTime(m)) return new TomlRaw(m)
     return fail('unbekannter Wert', at)
   }
   let depth = 0

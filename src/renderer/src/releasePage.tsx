@@ -3,6 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Board } from '@core/model'
 import { assemblyPlan } from '@core/export/assemblyPlan'
+import { hasBomPage } from '@core/export/bomPage'
 import { sign, signedBy, signStates, signSum, stockView, type SignText } from '@core/export/signoff'
 import { failedTitle } from '@core/quality/gateText'
 import { LABEL } from './fileList'
@@ -47,7 +48,7 @@ export function ReleasePage({ board, r, rows, off, busy, fields, mask, clash, on
         {has && <div className="row">{(['top', 'bottom'] as const).map(s => <button key={s} className={side === s ? 'on' : ''} aria-pressed={side === s} onClick={() => setSide(s)}>{s === 'top' ? 'Oberseite' : 'Unterseite'}</button>)}</div>}
         <div className="rel">{fields}</div>
         <section><h3>Dateien <small>{rows.length ? '' : 'noch nicht erzeugt'}</small></h3>
-          {rows.length ? <div className="rpfiles">{[...new Set(rows.map(x => x.group))].map(g => { const l = rows.filter(x => x.group === g && x.out.length); return l.length ? <div key={g}><b>{GROUPS.find(x => x[0] === g)?.[1] ?? 'Weitere'}</b>{l.map(x => <span key={x.id} title={`${x.purpose}\n${x.out.join('\n')}`}>{LABEL[x.id] ?? x.id}<small>{x.out.length > 1 ? `${x.out.length} Dateien` : x.out[0].split('.').pop()?.toUpperCase()}</small></span>)}</div> : null })}<div><b>Berichte</b><span>Freigabe mit Bestätigungen und Offenem<small>TXT</small></span><span>Prüfbericht<small>MD</small></span><span>Änderungen, Importhinweise, Prüfsummen<small>TXT</small></span>{board.footprints.some(f => f.pads.length) && <span>Interaktive Stückliste zum Bestücken<small>HTML</small></span>}</div></div> : <button onClick={() => go('bom-fab')}>Zum Erzeugen</button>}</section>
+          {rows.length ? <div className="rpfiles">{[...new Set(rows.map(x => x.group))].map(g => { const l = rows.filter(x => x.group === g && x.out.length); return l.length ? <div key={g}><b>{GROUPS.find(x => x[0] === g)?.[1] ?? 'Weitere'}</b>{l.map(x => <span key={x.id} title={`${x.purpose}\n${x.out.join('\n')}`}>{LABEL[x.id] ?? x.id}<small>{x.out.length > 1 ? `${x.out.length} Dateien` : x.out[0].split('.').pop()?.toUpperCase()}</small></span>)}</div> : null })}<div><b>Berichte</b><span>Freigabe mit Bestätigungen und Offenem<small>TXT</small></span><span>Prüfbericht<small>MD</small></span><span>Änderungen, Importhinweise, Prüfsummen<small>TXT</small></span>{hasBomPage(board) && <span>Interaktive Stückliste zum Bestücken<small>HTML</small></span>}</div></div> : <button onClick={() => go('bom-fab')}>Zum Erzeugen</button>}</section>
       </div>
       <div className="rpright">
         <section><h3>Offene Punkte <small>{v ? open.length || 'keine' : ''}</small></h3>

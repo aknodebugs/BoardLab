@@ -247,7 +247,7 @@ export interface Kept {
   assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; /** Antworten, die BoardLab selbst angenommen hat */ builtGuess?: string[]; rounds: number; score: number | null; ready: boolean
   plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
   /** genau dieser Stand ist im BoardLab-Fenster offen (mitarbeit.ts) */ shared?: boolean
-  /** Lage gegenüber dem Fenster; bleibt beim Zurücksetzen, wie sie ist */ window?: DeskMemo; /** so sah file aus, als es gelesen oder geschrieben wurde */ stamp?: FileStamp | null
+  /** Lage gegenüber dem Fenster; bleibt beim Zurücksetzen, wie sie ist */ window?: DeskMemo; /** EasyEDA-Projekt; ebenso */ easy?: Session['easy']; /** so sah file aus, als es gelesen oder geschrieben wurde */ stamp?: FileStamp | null
 }
 /** Was die Mitarbeit im Fenster über einen Neustart des Servers hinweg wissen muss. declined = „Eigene Kopie" gewählt; files = Dateien des Nutzers, die dabei offen waren */
 export interface DeskMemo { declined: boolean; files: string[] }
@@ -284,6 +284,16 @@ export class Session {
   docs = 0
   /** Sagt, warum ein änderndes Werkzeug gerade nicht darf: Die offene Platine gehört zu EasyEDA (easyedaTools.ts) */
   easyLock?: (tool: string) => string | undefined
+  /** EasyEDA-Projekt dieses Gesprächs; übersteht einen Neustart des Rechenteils (sitzung.ts) */
+  easy?: { path: string; board?: string; free?: true }
+  /** Änderung in EasyEDA (server.ts). step: mitten darin, niemand bricht jetzt ab; open: Auf der Platine fehlt noch etwas. Wirft Cancelled, wenn der Aufruf vorher schon abgebrochen war */
+  hold?: (step: boolean, open: boolean) => void
+  /** Wartet auf den laufenden Aufruf niemand mehr? */
+  unheard?: () => boolean
+  /** Unterbrochenes und Nachgeholtes in EasyEDA, für die nächste Antwort */
+  easyNews?: () => string[]
+  /** Der Server geht zu Ende: Angefangenes in EasyEDA schnell heil machen */
+  easyEnd?: () => void
   /** Runde im Wechsel mit EasyEDA, für die Leiste im Fenster (easyedaTools.ts) */
   easyRound?: { n: number; fixed: number; fresh: number; open: number }
   /** Stand, der genau so in file steht */
@@ -361,7 +371,7 @@ export class Session {
     return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), homes: [...this.homes], exports: [...this.exports], snaps: [...this.snaps].sort((a, b) => +!!b[1].auto - +!!a[1].auto), memo: this.exportMemo(), questions: this.lastQuestions,
       assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, builtGuess: this.builtGuess, rounds: this.rounds,
       score: this.lastScore && this.lastScore.board === this.now ? this.lastScore.score : null, ready: !!this.now && this.readyBoard === this.now,
-      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), window: { ...this.window, files: [...this.window.files] }, stamp: this.stamp }
+      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), window: { ...this.window, files: [...this.window.files] }, ...(this.easy ? { easy: this.easy } : {}), stamp: this.stamp }
   }
   reset(k: Kept) {
     this.now = k.board; if (k.board) this.onBoard?.(k.board)

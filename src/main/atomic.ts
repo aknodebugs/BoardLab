@@ -55,11 +55,18 @@ async function inWords(e: unknown, file: string, swapping: boolean): Promise<Err
     : busy ? `In den Ordner ${dirname(file)} darf BoardLab nicht schreiben.` : ''
   return why ? Object.assign(new Error(why, { cause: e }), { code: c }) : e as Error
 }
-async function writeOnce(file: string, data: string | Uint8Array, check?: () => void) {
+/**
+ * Rechte der neuen Datei (Linux, macOS): die der bisherigen. Sonst wäre eine Einstellungsdatei mit Zugangsdaten, die nur ihr Besitzer lesen
+ * durfte, nach dem Tausch für alle lesbar. Unter Windows erbt sie die Rechte des Ordners.
+ */
+export const modeFor = (had: { mode: number } | null, fresh?: number, platform: NodeJS.Platform = process.platform): number | undefined => platform === 'win32' ? undefined : had ? had.mode & 0o777 : fresh
+async function writeOnce(file: string, data: string | Uint8Array, check?: () => void, fresh?: number) {
   const tmp = tempNameOf(file); let swapping = false
   try {
-    const h = await open(tmp, 'w')
+    const mode = modeFor(await stat(file).catch(() => null), fresh), h = await open(tmp, 'w', mode)
     try {
+      // was die Voreinstellung (umask) beim Anlegen weggenommen hat
+      if (mode !== undefined) await h.chmod(mode)
       await h.writeFile(data)
       // Auf den Datenträger zwingen, bevor getauscht wird: sonst kann nach Stromausfall oder Absturz des Dateiservers die
       // Umbenennung schon gelten, der Inhalt aber fehlen (leere Datei unter dem Projektnamen). Kann ein Laufwerk das
@@ -77,11 +84,11 @@ async function writeOnce(file: string, data: string | Uint8Array, check?: () => 
  * in der Reihenfolge der Aufrufe – der letzte gewinnt, nie stehen zwei Stände gemischt in der Datei. Ein Fehler trifft
  * nur den eigenen Aufruf, nicht die folgenden.
  * check läuft unmittelbar vor jedem Tauschversuch, auch nach dem Warten auf ein anderes Programm: Wirft es, bleibt die Datei,
- * wie sie ist. So fällt auf, wenn sie sich inzwischen geändert hat.
+ * wie sie ist. So fällt auf, wenn sie sich inzwischen geändert hat. fresh = Rechte, falls es die Datei noch nicht gibt (Linux, macOS).
  */
-export function writeAtomic(file: string, data: string | Uint8Array, check?: () => void): Promise<void> {
+export function writeAtomic(file: string, data: string | Uint8Array, check?: () => void, fresh?: number): Promise<void> {
   const k = keyOf(file)
-  const run = (queues.get(k) ?? Promise.resolve()).then(() => writeOnce(file, data, check))
+  const run = (queues.get(k) ?? Promise.resolve()).then(() => writeOnce(file, data, check, fresh))
   const tail = run.catch(() => {})
   queues.set(k, tail)
   void tail.then(() => { if (queues.get(k) === tail) queues.delete(k) })
