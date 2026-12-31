@@ -95,7 +95,7 @@ function joined(adj: number[][], from: number, count: number): boolean {
 /**
  * Dünne Stücke (Bahnen oder Vias), neben denen anderes Kupfer dieselben Lastanschlüsse verbindet: Nimmt man alle zugleich weg, hängen die Lasten
  * weiter zusammen. Durch so ein Stück muss der Strom nicht, es ist kein Nadelöhr. Bleibt eine Lücke, zählen alle dünnen Stücke auf einem Weg hinüber.
- * across: Flächen, die ein dünnes Stück der Länge nach begleiten und dort schon mitgemessen sind. Sie gelten so wenig wie das Stück selbst als Umweg.
+ * across: Leistungsflächen (Pour.firm), die ein dünnes Stück der Länge nach begleiten und dort schon mitgemessen sind. Sie gelten so wenig wie das Stück selbst als Umweg.
  */
 export function bypassed(board: Board, net: number, thin: ReadonlySet<number>, kind: 'track' | 'via', amps = 0, across = false): Set<number> {
   const out = new Set<number>(); if (!thin.size) return out
@@ -105,7 +105,7 @@ export function bypassed(board: Board, net: number, thin: ReadonlySet<number>, k
   for (const p of cu.pairs) if (p.gap <= 1e-3 && cu.owners[p.a].net === net && cu.owners[p.b].net === net) { adj[p.a].push(p.b); adj[p.b].push(p.a) }
   cu.owners.forEach((o, i) => { if (o.link !== undefined) { adj[i].push(o.link); adj[o.link].push(i) } })
   const mid = across && kind === 'track' ? [...thin].map(i => board.tracks[i]).map(t => ({ layer: t.layer, x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 })) : []
-  const along = (o: (typeof cu.owners)[number]) => { const z = o.kind === 'zone' && mid.length ? board.zones[o.i] : undefined, q = z?.polys[o.j ?? 0]; return !!z && !!q && mid.some(m => m.layer === z.layer && pointInPoly(m.x, m.y, q) && !z.holes?.[o.j ?? 0]?.some(h => pointInPoly(m.x, m.y, h))) }
+  const along = (o: (typeof cu.owners)[number]) => { const z0 = o.kind === 'zone' && mid.length ? board.zones[o.i] : undefined, z = z0?.pour !== undefined && board.pours?.[z0.pour]?.firm ? z0 : undefined, q = z?.polys[o.j ?? 0]; return !!z && !!q && mid.some(m => m.layer === z.layer && pointInPoly(m.x, m.y, q) && !z.holes?.[o.j ?? 0]?.some(h => pointInPoly(m.x, m.y, h))) }
   const own = cu.owners.map(o => o.kind === kind && o.net === net && thin.has(o.i)), slim = cu.owners.map((o, i) => own[i] || o.net === net && along(o)), comp = new Int32Array(n).fill(-1), load: boolean[] = []; let c = 0
   // Zusammenhängende Stücke ohne die dünnen, danach die dünnen unter sich
   for (const pass of [false, true]) for (let s = 0; s < n; s++) {
