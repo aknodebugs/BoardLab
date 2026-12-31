@@ -50,6 +50,8 @@ const QUESTION: Record<Topic, string> = {
 }
 /** So viele Zeilen Daten je Frage: Der Block muss auch in das Fenster eines kleinen Modells passen */
 const LINES = 60, PEERS = 6
+/** Kürzel je Lücke im Fingerabdruck: Länge und Höchstzahl */
+const MARK = 6, MARKS_MAX = 200, PRINT_MAX = 40 + MARK * MARKS_MAX
 
 /** kurzer Prüfwert über Text (FNV-1a, zweimal mit anderem Start: 64 Bit reichen, es ist kein Schutz gegen Absicht) */
 const hash = (t: string): string => [0x811c9dc5, 0x01000193].map(s => { let h = s; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36) }).join('')
@@ -87,9 +89,9 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   /** Was an einem Netz hängt, mit Wert und der anderen Seite der Zweipoler */
   const peers = (n: number, self: Footprint) => { const l = at(n).filter(f => f !== self); return l.length > PEERS ? `${l.slice(0, 3).map(val).join(', ')} … (${l.length} Teile)` : l.map(f => { const far = c.nets(f).length === 2 ? c.far(f, n)[0] : undefined; return far ? `${val(f)} → ${c.name(far)}` : `${val(f)}${c.on(n).filter(q => q.f === f).slice(0, 2).map(q => role(f, q.pad)).filter(Boolean).map(r => `.${r}`).join('')}` }).join(', ') || 'sonst nichts' }
   const taken = new Set<string>()
-  const point = (block: string, topic: Topic, data: string[], refs: string[], nets?: number[], /** gerechnete Spannungen, auf denen das Urteil beruht */ on: number[] = []): GuidedPoint => {
+  const point = (block: string, topic: Topic, data: string[], refs: string[], nets?: number[], /** gerechnete Spannungen, auf denen das Urteil beruht */ on: number[] = [], /** je Lücke ein Kürzel (gapMarks) */ marks: string[] = []): GuidedPoint => {
     const l = [...new Set(refs)], d = [...new Set(data)]
-    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: short(d), refs: l, print: hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets) : '') + on.map(n => { const v = c.volts.get(n); return v ? [v.min, v.nom, v.v].map(x => x === undefined ? '' : x.toFixed(3)).join('/') : '-' }).join() + (topic === 'luecken' ? d.map(plainNets).sort().join('\n') : '')) }
+    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: short(d), refs: l, print: hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets) : '') + on.map(n => { const v = c.volts.get(n); return v ? [v.min, v.nom, v.v].map(x => x === undefined ? '' : x.toFixed(3)).join('/') : '-' }).join() + (topic === 'luecken' && !marks.length ? d.map(plainNets).sort().join('\n') : '')) + (marks.length ? `;${marks.join('')}` : '') }
   }
   /** Teile, die nur zu diesem Baustein gehören: an seinen Signalnetzen, bis zu zwei Schritte weit, ohne Versorgungen */
   const around = (f: Footprint) => {
@@ -107,6 +109,8 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   const missing = new Map<string, Set<string>>(); for (const x of deratingChecks(board, { ctx: c })) if (x.missing) { const k = `${x.what} – ${x.missing}`; (missing.get(k) ?? missing.set(k, new Set()).get(k)!).add(x.ref) }
   const lacks = [...openPoints.get(board) ?? [], ...[...missing].map(([k, r]): [string, string[]] => [k, [...r]])]
   const gaps = (refs: string[]) => { const s = new Set(refs); return lacks.flatMap(([k, r]) => { const l = r.filter(x => s.has(x)).sort(natural); return l.length ? [`${k}: ${l.slice(0, 12).join(', ')}${l.length > 12 ? ` und ${l.length - 12} weitere` : ''}`] : [] }) }
+  /** Lücken einzeln: Weiß BoardLab später mehr (Katalog, Datenblatt), gilt das Urteil über die größere Liste weiter, kommt eine Lücke dazu, nicht */
+  const gapMarks = (refs: string[]) => { const s = new Set(refs), l = lacks.flatMap(([k, r]) => r.filter(x => s.has(x)).map(x => hash(`${plainNets(k.split(' – ')[0])}|${x}`).slice(0, MARK).padEnd(MARK, '-'))).sort(); return l.length > MARKS_MAX ? [] : l }
   const power = (n: number) => !c.gnd(n) && ((c.amps(n) ?? 0) >= 1 || c.sw(n))
 
   const chips = c.parts.filter(f => (c.isIC(f) || c.pk(f).kind === 'module') && f.pads.filter(isPin).length >= 3).sort((a, b) => natural(a.ref, b.ref))
@@ -119,14 +123,14 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
     const lv = pins.filter((p, i, l) => p.net && !c.gnd(p.net) && c.volts.get(p.net) && l.findIndex(q => q.net === p.net) === i).map(p => { const v = c.volts.get(p.net)!; return `Pin ${label(p)}: ${vt(p.net)}${v.sources.every(s => s.kind === 'teiler') ? ', aus einem Teiler gerechnet' : ''}` }), d = c.data(f), lim = d && [d.vccMin && `Versorgung ab ${show(d.vccMin, 'V')}`, d.vccMax && `Versorgung bis ${show(d.vccMax, 'V')}`, d.vinMax && `Eingang bis ${show(d.vinMax, 'V')}`, d.vPeak && `Spitze bis ${show(d.vPeak, 'V')}`].filter(Boolean)
     if (lv.length) pts.push(point(id, 'spannungen', [...lv, lim?.length ? `BoardLab kennt: ${lim.join(', ')}` : 'BoardLab kennt für diesen Typ keine Grenzwerte.'], refs, undefined, pins.map(p => p.net)))
     const pn = c.nets(f).filter(power); if (pn.length) pts.push(point(id, 'strom', [...layout(pn), `${f.ref} liegt bei x ${r2(f.at.x)}, y ${r2(f.at.y)}`], [f.ref], pn))
-    const g = gaps(refs); if (g.length) pts.push(point(id, 'luecken', g, refs))
+    const g = gaps(refs); if (g.length) pts.push(point(id, 'luecken', g, refs, undefined, [], gapMarks(refs)))
     out.push({ id, title: `${val(f)} mit ${own.length - 1} Teilen`, points: pts })
   }
   // Leistungstransistoren, die zu keinem Baustein gehören
   const alone = c.parts.filter(f => /^(Q|T)$/.test(prefix(f)) && !taken.has(f.ref)).sort((a, b) => natural(a.ref, b.ref))
   if (alone.length) {
     const own = [...new Set(alone.flatMap(around))], refs = own.map(f => f.ref); out.push({ id: 'Transistoren', title: `Transistoren ohne Baustein: ${names(alone.slice(0, 8)).replace(/ ∥ /g, ', ')}${alone.length > 8 ? ' …' : ''}`, points: [
-      point('Transistoren', 'beschaltung', alone.map(f => `${val(f)}: ${f.pads.filter(p => p.net && isPin(p)).map(p => `${role(f, p) || p.num} an ${c.name(p.net)}${vt(p.net) ? ` (${vt(p.net)})` : ''}: ${peers(p.net, f)}`).join(' | ')}`), refs), ...(gaps(refs).length ? [point('Transistoren', 'luecken', gaps(refs), refs)] : [])] })
+      point('Transistoren', 'beschaltung', alone.map(f => `${val(f)}: ${f.pads.filter(p => p.net && isPin(p)).map(p => `${role(f, p) || p.num} an ${c.name(p.net)}${vt(p.net) ? ` (${vt(p.net)})` : ''}: ${peers(p.net, f)}`).join(' | ')}`), refs), ...(gaps(refs).length ? [point('Transistoren', 'luecken', gaps(refs), refs, undefined, [], gapMarks(refs))] : [])] })
   }
   const shunts = c.parts.filter(isShunt)
   if (shunts.length) {
@@ -162,7 +166,7 @@ export function judge(board: Board, answers: readonly AnswerIn[], by?: string, d
   const earlier = new Map((board.judged ?? []).map(j => [j.id, j]))
   /** Ein „in Ordnung" löscht ein früheres „Fehler" zum selben Stand nicht, es widerspricht ihm */
   const clash = (id: string, verdict: JudgeVerdict, print: string): Pick<Judged, 'against'> => {
-    const j = earlier.get(id); if (!j || j.print !== print || verdict === 'Fehler') return {}
+    const j = earlier.get(id); if (!j || !samePrint(j.print, print) || verdict === 'Fehler') return {}
     if (j.verdict === 'Fehler' || j.verdict === 'Risiko' && verdict !== 'Risiko') return { against: { verdict: j.verdict, reason: j.reason, ...(j.by ? { by: j.by } : {}) } }
     return j.against ? { against: j.against } : {}
   }
@@ -176,30 +180,38 @@ export function judge(board: Board, answers: readonly AnswerIn[], by?: string, d
   const ids = new Set(fresh.map(a => a.id)); return { ...board, judged: [...(board.judged ?? []).filter(a => !ids.has(a.id)), ...fresh] }
 }
 
+/** Gilt das Urteil noch? Bei Lücken dürfen welche wegfallen, aber keine dazukommen */
+function samePrint(judged: string, now: string): boolean {
+  if (judged === now) return true
+  const [a, old] = judged.split(';'), [b, cur] = now.split(';'); if (a !== b || !old || !cur) return false
+  const had = new Set(old.match(new RegExp(`.{${MARK}}`, 'g'))); return (cur.match(new RegExp(`.{${MARK}}`, 'g')) ?? []).every(m => had.has(m))
+}
 export interface GuidedState { total: number; /** beurteilt und noch gültig */ done: Judged[]; /** Kennungen ohne gültiges Urteil */ open: string[]; /** beurteilt, aber seitdem geändert */ stale: Judged[]; faults: Judged[]; risks: Judged[]; unclear: Judged[]; /** Urteile, die einem früheren „Fehler" oder „Risiko" widersprechen */ split: Judged[] }
 export function guidedState(board: Board): GuidedState {
   const pts = guidedBlocks(board).flatMap(b => b.points), by = new Map((board.judged ?? []).map(a => [a.id, a])), done: Judged[] = [], stale: Judged[] = [], open: string[] = []
-  for (const p of pts) { const a = by.get(p.id); if (a && a.print === p.print) done.push(a); else { open.push(p.id); if (a) stale.push(a) } }
+  for (const p of pts) { const a = by.get(p.id); if (a && samePrint(a.print, p.print)) done.push(a); else { open.push(p.id); if (a) stale.push(a) } }
   return { total: pts.length, done, open, stale, faults: done.filter(a => a.verdict === 'Fehler'), risks: done.filter(a => a.verdict === 'Risiko'), unclear: done.filter(a => a.verdict === 'nicht beurteilbar'), split: done.filter(a => a.against) }
 }
 /** Vorsatz, der ein fremdes Urteil von den eigenen Befunden trennt */
 export const JUDGED_BY = 'Von der KI beurteilt, nicht von BoardLab geprüft'
 export const judgedText = (a: Judged): string => `${JUDGED_BY}: ${a.id} – ${a.verdict}: ${a.reason}${a.source ? ` (${a.source})` : ''}`
 /** Für Urteil und Freigabe: Fehler und Risiken der KI, dazu die Lücke */
+/** Was Arbeit macht, steht oben */
+const ORDER: JudgeVerdict[] = ['Fehler', 'Risiko', 'nicht beurteilbar', 'in Ordnung']
 export function guidedRelease(board: Board): { risks: string[]; gap: string[]; judged: string[] } {
   // Ohne ein einziges Urteil muss niemand die Blöcke rechnen: Die Lücke steht fest
   if (!board.judged?.length) return { risks: [], judged: [], gap: ['Geführter Prüfdurchgang: Noch niemand hat Typen, Beschaltung und Werte gegen die Datenblätter gehalten (guided_review, mit einer verbundenen KI)'] }
   const s = guidedState(board), rest = [...(s.open.length ? [`${s.open.length} offen${s.stale.length ? `, davon ${s.stale.length} seit dem Urteil geändert` : ''}`] : []), ...(s.unclear.length ? [`${s.unclear.length} nicht beurteilbar`] : [])]
   const torn = s.split.filter(a => a.verdict === 'in Ordnung' || a.verdict === 'nicht beurteilbar').map(a => `${JUDGED_BY}: ${a.id} – Widerspruch: zuerst ${a.against!.verdict} (${a.against!.by ?? 'ohne Name'}): ${a.against!.reason}; danach ${a.verdict} (${a.by ?? 'ohne Name'}): ${a.reason}${a.source ? ` (${a.source})` : ''}. Der Nutzer entscheidet`)
-  return { risks: [...[...s.faults, ...s.risks].map(judgedText), ...torn], judged: s.done.map(a => `${a.id} – ${a.verdict}: ${a.reason}${a.source ? ` (${a.source})` : ''}${a.by ? ` [${a.by}]` : ''}`), gap: [`Geführter Prüfdurchgang: ${s.done.length - s.unclear.length} von ${s.total} Fragen von der KI beurteilt${rest.length ? `, ${rest.join(', ')}` : ''}. Das ist das Urteil der KI, keine Prüfung durch BoardLab`] }
+  return { risks: [...[...s.faults, ...s.risks].map(judgedText), ...torn], judged: [...s.done].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict)).map(a => `${a.id} – ${a.verdict}: ${a.reason}${a.source ? ` (${a.source})` : ''}${a.by ? ` [${a.by}]` : ''}`), gap: [`Geführter Prüfdurchgang: ${s.done.length - s.unclear.length} von ${s.total} Fragen von der KI beurteilt${rest.length ? `, ${rest.join(', ')}` : ''}. Das ist das Urteil der KI, keine Prüfung durch BoardLab`] }
 }
 
 /** Urteile aus einem geladenen Projekt: Unlesbares fällt weg */
 export function sanitizeJudged(raw: unknown): Judged[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const s = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : '', out = raw.flatMap((x): Judged[] => {
-    const o = (x ?? {}) as Partial<Judged>; if (!s(o.id, 80) || !VERDICTS.includes(o.verdict as JudgeVerdict) || !s(o.reason, 1200).trim() || !s(o.print, 40)) return []
-    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), ...(VERDICTS.includes(o.against?.verdict as JudgeVerdict) && s(o.against?.reason, 1200) ? { against: { verdict: o.against!.verdict, reason: s(o.against!.reason, 1200), ...(s(o.against!.by, 60) ? { by: s(o.against!.by, 60) } : {}) } } : {}), date: s(o.date, 40), print: s(o.print, 40), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [] }]
+    const o = (x ?? {}) as Partial<Judged>; if (!s(o.id, 80) || !VERDICTS.includes(o.verdict as JudgeVerdict) || !s(o.reason, 1200).trim() || !s(o.print, PRINT_MAX)) return []
+    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), ...(VERDICTS.includes(o.against?.verdict as JudgeVerdict) && s(o.against?.reason, 1200) ? { against: { verdict: o.against!.verdict, reason: s(o.against!.reason, 1200), ...(s(o.against!.by, 60) ? { by: s(o.against!.by, 60) } : {}) } } : {}), date: s(o.date, 40), print: s(o.print, PRINT_MAX), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [] }]
   })
   return out.length ? out : undefined
 }
