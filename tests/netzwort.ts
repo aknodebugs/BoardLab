@@ -33,13 +33,14 @@ console.log('Nennspannung eines Teils')
 for (const t of RATED) { const a = highVolt(t), b = held(wish(t)), c = held(wish2(t)); if (a || b || c) ok(false, `keine Netzspannung: „${t}" (Stichwort ${a}, eigener Satz ${b}, im Satz ${c})`) }
 ok(RATED.length >= 40, `${RATED.length} Sätze mit Nennspannungen durchgegangen`)
 
-for (const t of ['ESP32 mit 12 V Eingang und MOSFET 100 V', '24 V am Eingang, MOSFET 250 V', 'Versorgung mit 24 V und Elko 400 V', 'USB-C, 5 V, Kondensator 250 V 10 nF']) ok(!held(t), `Kleinspannung genannt, dazu ein Nennwert: „${t}" läuft durch`)
+for (const t of ['ESP32 mit 12 V Eingang und MOSFET 100 V', '24 V am Eingang, MOSFET 250 V', 'Versorgung mit 24 V und Elko 400 V', 'USB-C, 5 V, Kondensator 250 V 10 nF', 'Motorsteuerung 48 V mit MOSFET 100 V', '24 V, 2 Relais und eine Pumpe, MOSFET 100 V']) ok(!held(t), `Kleinspannung genannt, dazu ein Nennwert: „${t}" läuft durch`)
 console.log('Netzhinweis an beliebiger Stelle')
 {
   const HINT = ['AC', 'ac', 'a.c.', '~', '50 Hz', '60Hz', 'Wechselspannung', 'Wechselstrom', 'am Netz', 'Netz', 'netzseitig', 'Außenleiter', 'Aussenleiter', 'Neutralleiter', 'Gleichrichter', 'Zwischenkreis', 'Steckdose', 'Schuko', 'Triac', 'Drehstrom', 'mains', 'rectifier', 'outlet', 'DC link']
   const LOAD = ['Netzteil', 'Phase', 'Phasen', 'Dimmer', 'dimmbar', 'Leuchte', 'Lampe', 'Licht', 'Glühbirne', 'Gluehbirne', 'schalten', 'schaltet', 'geschaltet', 'Schalter', 'Pumpe', 'Magnetventil', 'Ventilator', 'Heizung', 'Kompressor', 'Motor', 'Schütz', 'Schuetz', 'Relais', 'Last', 'Verbraucher', 'Umrichter', 'Boiler', 'Trafo', 'load', 'heater', 'switch', 'lamp']
   const n = +(process.argv[2] ?? 6000), rnd = zufall(+(process.argv[3] ?? 17)), pick = <T,>(l: readonly T[]) => l[Math.floor(rnd() * l.length)], miss: string[] = []
-  const puls = (t: string) => /^ESD.*kV/.test(t)
+  /** Entladungen in kV und Werte unter 110 V sind keine Netzspannung: Dort sperren die eindeutigen Netzhinweise, nicht jede Last */
+  const puls = (t: string) => /^ESD.*kV|(?<!\d)100[ -]?V/.test(t)
   for (let i = 0; i < n; i++) {
     const t = pick(RATED), h = pick(puls(t) ? HINT : [...HINT, ...LOAD]), w = t.split(/ (?!k?V)/), k = Math.floor(rnd() * (w.length + 1)), joint = pick([' ', ', ', ' – ', '; ', '. ']), at = rnd()
     // innerhalb des Satzes zwischen zwei Wörtern (nicht zwischen Zahl und Einheit), davor oder dahinter

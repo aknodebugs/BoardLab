@@ -60,7 +60,8 @@ export function isRated(text: string, a: number, b: number): boolean {
   const pre = t.slice(Math.max(0, a - 70), a), pulse = kilo && new RegExp(`${EDGE}(?:${PULSE})${STOP}[^.;]{0,40}$`).test(pre)
   if (HARD.test(flat(t))) return false
   if (pulse && BEFORE.test(pre)) return true
-  if (SOFT.test(flat(t))) return false
+  // Unter 110 V ist es keine Netzspannung: „Motorsteuerung 48 V mit MOSFET 100 V" ist üblich, dort muss nur die Zahl selbst am Bauteil hängen
+  if (volts >= 110 && SOFT.test(flat(t))) return false
   const w = boundTo(t, a, b); if (!w || FEEDS.test(t.slice(0, w.from).split(/[,.;:!?\n]/).pop()!.replace(LOWPAIR, ' '))) return false
   if (new RegExp(`^(?:${GUARD})$`).test(w.word) && [...`${text.slice(a, b)} `.matchAll(MAINS_NUM)].length) return false
   if (/(?<![a-zäöüß\d])[xy][12](?![a-zäöüß\d])/.test(t)) return false
