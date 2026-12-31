@@ -112,8 +112,9 @@ export function thresholds(x: ValueCtx): void {
 
   /**
    * Regelt die Referenz diese Schiene? Entweder steuert ihre Kathode einen Stelltransistor, dessen Ausgang die Schiene ist (die andere Seite führt mehr
-   * Spannung), – beim NPN der Emitter, beim PNP der Kollektor –, oder einen Optokoppler, dessen Ausgang an die Rückführung eines Reglers geht. Geht er an etwas anderes Bekanntes, meldet er nur: dann ist
-   * es eine Überwachung. Ohne erkennbares Ziel gilt er als Rückführung, wenn der Sollwert auf 5 % zur Schiene passt.
+   * Spannung), – beim NPN der Emitter, beim PNP der Kollektor –, oder einen Optokoppler, dessen Ausgang an die Rückführung eines Reglers geht. Geht er an etwas anderes (Freigabe,
+   * Gate, Transistor, Klemme, Relais), meldet er nur: dann ist es eine Überwachung. Hängt dort außer Widerständen und Kondensatoren nichts, gilt er als Rückführung,
+   * wenn der Sollwert auf 5 % zur Schiene passt.
    */
   const regulates = (rail0: number, hops: number[], set: number): boolean => {
     const vn = nominal(rail0), l = [...new Set(hops.flatMap(at))]
@@ -124,7 +125,8 @@ export function thresholds(x: ValueCtx): void {
     return l.some(q => { if (!OPTO_ANY.test(text(q)) || !q.pads.some(p => p.net && hops.includes(p.net) && /^(A|K|ANODE|CATHODE|KATHODE|C)$/.test(role(q, p)) || p.net && hops.includes(p.net) && /^[12]$/.test(p.num))) return false
       const out = c.nets(q).filter(n => !hops.includes(n) && !c.gnd(n) && rail(n) === undefined && q.pads.some(p => p.net === n && (/^(C|E|COLLECTOR|EMITTER|VO|OUT)$/.test(role(q, p)) || +p.num > 2))), seen = [...out]; for (const n of seen) for (const f of at(n)) if (isR(f) && seen.length < 6) for (const m of c.far(f, n)) if (!c.gnd(m) && rail(m) === undefined && !seen.includes(m)) seen.push(m)
       const pins = seen.flatMap(n => at(n).filter(f => f !== q && c.isIC(f)).flatMap(f => f.pads.filter(p => p.net === n).map(p => role(f, p)))), loop = pins.some(x => /^(FB|FB\d|COMP|COMP\d|VFB|INV|EA-?|EAIN|VC|ITH|FEEDBACK|VSENSE|1?IN-|OPTO|CTL?|CONTROL)$/.test(x))
-      return loop || !pins.length && vn !== undefined && Math.abs(set - vn) < 0.05 * vn })
+      const other = seen.some(n => at(n).some(f => f !== q && !isR(f) && !isC(f) && prefix(f) !== 'TP'))
+      return loop || !other && vn !== undefined && Math.abs(set - vn) < 0.05 * vn })
   }
   // Einstellbare Referenz mit REF an einer fremden Schiene: Sie schaltet dort als Komparator mit fester Schwelle. Am eigenen Ausgang ist sie eine Z-Diode
   for (const f of c.parts) {

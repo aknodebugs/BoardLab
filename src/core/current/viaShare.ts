@@ -13,37 +13,44 @@ import { isConnector } from '../design/place'
 import { GND_RE } from '../netNames'
 import { rhoCu } from '../calc/copper'
 import { ohmOf } from '../parts/resolve'
+import { icDraw } from '../parts/icDraw'
+import { mpnOf } from '../export/jlc'
 import { ipc2221Current } from '../checks'
 import { barrelCopper, foil } from './barrel'
-import { carries, farAmps, regAmps, resistorAmps, smallDiode } from './loadPath'
+import { viaCurrent } from './ampacity'
+import { carries, drawAmps, LOAD_A, regAmps } from './loadPath'
 import { padRoles } from '../review/voltages'
 
-const PROTECT = /TVS|ESD|SMAJ|SMBJ|SMCJ|USBLC|PSM712|SRV05|PRTR/i
+/** Pins eines Bausteins, über die kein Laststrom fließt: Steuerung, Messung, Gate-Ansteuerung, Hilfsspannung */
+const SIGNAL = /^(~?\{?)(EN|ENABLE|IN[1-4AB]?|[HL]IN[A-D1-4]?|PWM|FB|VFB|COMP|SS|RT|CT|PG|PGOOD|FAULT|FLT|N?FAULT|N?SLEEP|N?RESET|RST|DIR|STEP|MODE|MS\d|SDA|SCL|SCK|MOSI|MISO|SDI|SDO|CS|TX|RX|TXD|RXD|IO\d+|GPIO\d+|P[A-K]\d+|VREF|REF|BST|BOOT|CB|VCP|CP[HL]?\d?|IS|ISEN.*|SENSE.*|CS[PN]|ILIM|IPROPI|G[HL]?[A-C]?|HO|LO|GATE.*|HG|LG|TG|BG|DRV[HL]|NC|SYNC|INT|ADJ|SET|UVLO|OVP?|TIMER)\d?\}?$/
 /** Baustein ohne bekannte Ströme an seinen übrigen Pins: höchstens so viel (A, Richtwert – Funkmodul beim Senden rund 0,5 A) */
 const LOGIC = 0.6
 /** mehr Knoten werden nicht gerechnet: dann gilt „nicht bewertet" */
 const MAX_NODES = 32000
 
 /** Strom, den ein Teil über dieses Netz höchstens führt (A) */
-function carry(board: Board, f: Footprint, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, /** für Bausteine nichts annehmen: ohne belegte Grenze der volle Strom */ strict = false): number {
+function carry(board: Board, f: Footprint, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, /** für Bausteine nichts annehmen: ohne belegte Grenze der volle Strom */ strict = false, byPad = true): number {
   // Messleitung, Gate-Ansteuerung, Anzeige oder zu kleine Lötfläche: kein Ziel des Netzstroms (dieselbe Regel wie beim Laststromweg)
-  const roles = padRoles(board, f); if (!f.pads.some(p => p.net === net && carries(board, f, roles, p, amps))) return 0
-  const far = /^D\d/i.test(f.ref) ? farAmps(board, f, net) : 1e9; if (far < amps) amps = far
-  const id = `${f.value} ${f.lib}`
-  if (/^(C|TP|FID|SW|Y|X|JP|H)\d/i.test(f.ref) || (PROTECT.test(id) && !isConnector(f))) return 0
-  const known = [...new Set(f.pads.map(p => p.net))].filter(n => n > 0 && n !== net && !GND_RE.test(board.nets[n] ?? '')).flatMap(n => cur.get(n)?.current ?? [])
-  if (/^R\d/i.test(f.ref)) return /^\s*(0?[.,]\d+|\d+\s*m|R\d+|0R|0)\s*(Ω|ohm|$|\/| )/i.test(f.value) ? amps : resistorAmps(f) >= amps / 10 ? Math.min(amps, resistorAmps(f)) : 0
-  if (/USB/i.test(f.lib)) return amps
-  if (/^U\d/i.test(f.ref)) { const r = regAmps(board, f, net); if (r !== undefined) return Math.min(amps, r); if (strict && !known.length) return amps; const s = known.reduce((a, b) => a + b, 0); return Math.min(amps, Math.max(LOGIC, known.length > 2 ? s / 2 : Math.max(0, ...known))) }
+  // Kein Teil führt mehr als seine belegte Obergrenze; ohne eine gilt der volle Netzstrom
+  const roles = padRoles(board, f), most = (pad: boolean) => Math.max(0, ...f.pads.filter(p => p.net === net).map(p => drawAmps(board, f, roles, p, pad)))
+  // Die Lötfläche ist nur ein Richtwert: Sie zählt, wenn sie den Netzstrom deutlich nicht führt
+  let top = most(byPad); if (byPad && top > amps / 3) top = most(false); if (top <= 0) return 0
+  amps = Math.min(amps, top)
+  const id = `${f.value} ${f.lib}`, others = [...new Set(f.pads.map(p => p.net))].filter(n => n > 0 && n !== net && !GND_RE.test(board.nets[n] ?? ''))
+  const known = others.flatMap(n => cur.get(n)?.current ?? [])
+  if (/^R[A-Z]?\d/i.test(f.ref) || /USB/i.test(f.lib)) return amps
+  if (/^U\d/i.test(f.ref)) { const r = regAmps(board, f, net); if (r !== undefined) return Math.min(amps, r); if (strict && (!known.length || known.length < others.filter(n => f.pads.some(p => p.net === n && !SIGNAL.test((roles.get(p.num) ?? '').toUpperCase()))).length) && !icDraw(`${f.value} ${mpnOf(f.props ?? {})}`)?.sure) return amps; const s = known.reduce((a, b) => a + b, 0); return Math.min(amps, Math.max(LOGIC, known.length > 2 ? s / 2 : Math.max(0, ...known))) }
   // Sicherung: ihr Nennwert, beim rückstellenden PTC etwa das Doppelte (Auslösestrom, Richtwert)
   if (/^F\d/i.test(f.ref)) { const m = /([\d.,]+)\s*(m?)A\b/.exec(f.value), a = m ? +m[1].replace(',', '.') * (m[2] ? 1e-3 : 1) * (/PTC|Poly/i.test(id) ? 2 : 1) : amps; return Math.min(amps, a || amps, ...(known.length ? [Math.max(...known)] : [])) }
-  // Diode ohne bekannten Strom dahinter: Zener am Gatter, LED
-  if (!known.length) return /^D\d/i.test(f.ref) ? /ZENER|BZ[TXV]|MMSZ|LED|1N47/i.test(id) || smallDiode(f) < amps / 10 ? 0 : Math.min(amps, smallDiode(f)) : amps
+  if (!known.length) return amps
+  // Stecker, Relais und andere Teile mit mehreren Wegen: Der bekannte Strom eines ihrer Netze begrenzt die übrigen nicht, er kann hier ebenso eingespeist werden
+  if (strict && (isConnector(f) || !/^[QTMDLF]/i.test(f.ref) && others.length > 1)) return amps
   return Math.min(amps, isConnector(f) ? known.reduce((a, b) => a + b, 0) : Math.max(...known))
 }
 
 export interface ViaShare { /** ungünstigster Strom je Via (Index in board.vias), A */ vias: Map<number, number>
-  /** ungünstigste Auslastung je gefragter Bahn (Index in board.tracks): Strom durch das Kupfer an ihrer Stelle, geteilt durch das, was es trägt */ tracks: Map<number, number> }
+  /** ungünstigste Auslastung je gefragter Bahn (Index in board.tracks): Strom durch das Kupfer an ihrer Stelle, geteilt durch das, was es trägt */ tracks: Map<number, number>
+  /** Bahnen und Vias, die nur zu schwach sind, wenn kleine Verbraucher (unter dem halben Netzstrom) ihren Höchststrom auch wirklich ziehen: gemeldet, aber kein Fehler */ soft: { tracks: Set<number>; vias: Set<number> } }
 const cache = new WeakMap<Board['vias'], { b: Board; net: number; amps: number; dT: number; ask: Set<number>; r: ViaShare | null }[]>()
 /** Ströme der Vias eines Netzes; null, wenn sie sich so nicht bestimmen lassen (keine Speisung oder Last erkennbar, Netz offen oder zu groß) */
 export function viaShare(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, /** Bahnen, deren Auslastung gefragt ist */ ask: readonly number[] = [], dT = 10): ViaShare | null {
@@ -188,16 +195,19 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
   for (const e of edges) if (e.r < 1e-9) par[find(e.a)] = find(e.b)
   const net2 = edges.filter(e => e.r >= 1e-9).map(e => ({ ...e, a: find(e.a), b: find(e.b) })).filter(e => e.a !== e.b)
   // gleiche Leistungsteile zwischen denselben Netzen liegen parallel (mehrere MOSFETs als Verpolschutz) und führen den Strom gemeinsam
+  // Nehmen alle Teile zusammen den angegebenen Strom nicht ab, stimmt eine der Grenzen nicht: Dann gelten die aus der Lötfläche nicht, und reicht das nicht, gar keine
+  const reach = (pad: boolean) => [...parts.keys()].filter(i => !held.has(i)).map(i => carry(board, board.footprints[i], net, amps, cur, true, pad)).sort((a, b) => b - a).slice(1).reduce((a, b) => a + b, 0) >= 0.95 * amps, byPad = reach(true), fits = byPad || reach(false)
   const load: { at: number[]; a: number; /** Strom ohne Annahmen über Bausteine, für die Bahnen */ sure: number; /** Baustein, dessen Strom nur angenommen ist */ soft: boolean }[] = [], twins = new Map<string, typeof load[number]>()
   for (const [i, ns] of parts) {
     if (held.has(i)) continue
-    const f = board.footprints[i], a = carry(board, f, net, amps, cur), sure = carry(board, f, net, amps, cur, true), here = [...new Set(ns.map(find))]; if (Math.max(a, sure) <= 0.01) continue
+    const f = board.footprints[i], a = carry(board, f, net, amps, cur, false, byPad), sure = fits ? carry(board, f, net, amps, cur, true, byPad) : a > 0 ? amps : 0, here = [...new Set(ns.map(find))]; if (Math.max(a, sure) <= 0.01) continue
     // Am Transistor zählen Drain und Source: Jeder darf seinen eigenen Gate-Widerstand haben. Parallele Messwiderstände teilen sich den Strom nach ihrem Leitwert
     const roles = padRoles(board, f), own = /^Q/i.test(f.ref) ? f.pads.filter(p => p.net === net || carries(board, f, roles, p)) : f.pads, ohm = /^R/i.test(f.ref) ? ohmOf(f) : undefined, weight = ohm ? Math.max(1, Math.min(8, Math.round(0.01 / ohm))) : 1
     const key = /^(R[A-Z]?|[QDLF])\d/i.test(f.ref) ? `${ohm ? 'R' : f.value}|${[...new Set(own.map(p => p.net))].filter(n => n > 0).sort((x, y) => x - y).join()}` : f.ref + i, t = twins.get(key), mine = Array.from({ length: weight }, () => here).flat()
     if (t) { t.at = [...t.at, ...mine]; if (ohm) { const top = Math.min(amps, ...own.flatMap(p => p.net !== net && p.net > 0 && !GND_RE.test(board.nets[p.net] ?? '') ? cur.get(p.net)?.current ?? [] : [])); t.a = Math.min(top, t.a + a); t.sure = Math.min(top, t.sure + sure) } } else { const t = { at: mine, a, sure, soft: /^U\d/i.test(f.ref) && a <= LOGIC + 1e-9 }; twins.set(key, t); load.push(t) }
   }
-  if (load.length < 2) return null
+  // Nur kleine Teile neben einer einzigen Last: Wohin der Strom fließt, ist nicht zu erkennen
+  if (load.filter(x => Math.max(x.a, x.sure) >= LOAD_A).length < 2) return null
   // Führen die bekannten Teile den angegebenen Strom nicht, entnimmt oder speist ihn einer der Bausteine: dann jeder bis zum vollen Strom
   const hard = load.filter(x => !x.soft).map(x => x.a).sort((a, b) => b - a)
   if (hard.length < 2 || hard.slice(1).reduce((a, b) => a + b, 0) + LOGIC * (load.length - hard.length) < 0.95 * amps) for (const x of load) if (x.soft) x.a = amps
@@ -232,12 +242,17 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
     }
     return r
   }
+  const main = (x: typeof load[number]) => x.sure >= amps / 2, many = load.filter(main).length > 1, soft: ViaShare['soft'] = { tracks: new Set(), vias: new Set() }
   for (const [v, I] of worst(new Set(vias.map(x => x.v)), x => x.a)) out.set(v, I)
+  if (many) { for (const [v, I] of worst(new Set(vias.map(x => x.v)), x => main(x) ? x.a : 0)) if (I <= viaCurrent(board.vias[v].drill, dT, plating)) soft.vias.add(v) }
   // Für Bahnen ohne Annahmen über Bausteine: Eine wird nur ausgenommen, wenn der Strom belegt klein ist
+  // Bahnen mit höchstens einer Anschlussstelle (offenes Ende) und solche, deren Enden am selben Pad liegen, führen nichts
+  for (const [oi, w] of ways) { const o = owners[oi], ends = new Set(w.st.map(x => find(x.n))); if (ask.has(o.i) && !buried.has(`${oi}/${o.layers[0]}`) && ends.size < 2) load0.set(o.i, 0) }
   const sure = worst(probes.map(p => p.key), x => x.sure); for (const p of probes) load0.set(p.track, Math.max(load0.get(p.track) ?? 0, (sure.get(p.key) ?? 0) / p.cap))
+  if (many) { const firm = worst(probes.map(p => p.key), x => main(x) ? x.sure : 0), hard = new Set(probes.filter(p => (firm.get(p.key) ?? 0) > p.cap * SPARE_SLACK).map(p => p.track)); for (const p of probes) if (!hard.has(p.track)) soft.tracks.add(p.track) }
   // Zuschlag für das grobe Raster, über 1 mm Zellweite mit ihrer Wurzel größer (Richtwert), nur an Vias in Flächen; nie mehr als der ganze Netzstrom
   for (const [oi, h] of holes) if ([...h.keys()].some(l => sunk.has(`${oi}/${l}`))) out.set(owners[oi].i, Math.min(amps, SHEET_ADD * Math.max(1, H) ** 0.5 * out.get(owners[oi].i)!))
-  return { vias: out, tracks: load0 }
+  return { vias: out, tracks: load0, soft }
 }
 
 /** Knotenpotentiale für 1 A, gleich verteilt auf die Knoten at, Knoten 0 geerdet (konjugierte Gradienten, Diagonale als Vorkonditionierer) */
@@ -256,8 +271,8 @@ function potential(ea: Int32Array, eb: Int32Array, g: Float64Array, D: Float64Ar
   return null
 }
 
-/** Bis 10 % über der Belastbarkeit (etwa 12 statt 10 K) gilt eine im Widerstandsnetz gerechnete Bahn noch als ausreichend: Gerechnet ist der ungünstigste Fall (Richtwert) */
-export const SPARE_SLACK = 1.1
+/** So weit über der Belastbarkeit gilt eine im Widerstandsnetz gerechnete Bahn noch als ausreichend: nur die Rundung der Rechnung. Trägt sie ihren Strom nicht, wird sie gemeldet */
+export const SPARE_SLACK = 1 + 1e-6
 /**
  * Dünne Bahnen, die ihren Strom tragen: Im Widerstandsnetz bleibt der ungünstigste Strom durch sie, in Flächen der durch den ganzen Querschnitt an ihrer
  * Stelle, in dem, was dieses Kupfer trägt. Das gilt neben breitem Kupfer und am Abzweig zu einem Teil, das weniger aufnimmt. Lässt es sich nicht rechnen,
@@ -269,6 +284,7 @@ export function relieved(board: Board, net: number, thin: ReadonlySet<number>, a
   return new Set([...thin].filter(i => r.has(i) && r.get(i)! <= SPARE_SLACK))
 }
 /** Auslastung je Bahn des Netzes aus dem Widerstandsnetz (Strom im ungünstigsten Fall durch Belastbarkeit); null = nicht lösbar */
-export const trackShare = (board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, dT = 10): Map<number, number> | null =>
+export const trackShare = (board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, dT = 10): Map<number, number> | null => shareOf(board, net, amps, cur, plating, dT)?.tracks ?? null
+export const shareOf = (board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, dT = 10): ViaShare | null =>
   // alle Bahnen des Netzes auf einmal fragen: Die Rechnung wird für beide Prüfungen und die Vias nur einmal gebraucht
-  viaShare(board, net, amps, cur, plating, board.tracks.flatMap((t, i) => t.net === net ? [i] : []), dT)?.tracks ?? null
+  viaShare(board, net, amps, cur, plating, board.tracks.flatMap((t, i) => t.net === net ? [i] : []), dT)

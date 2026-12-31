@@ -6,6 +6,7 @@ import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { autoPowers, unproven, type AutoPower } from '../src/core/thermal/autoPower'
 import { lossOf, partPowers, setLoss } from '../src/core/thermal/partPower'
 import { learnCatalog, readCatalog } from '../src/core/parts/catalog'
+import { stressTest } from '../src/core/quality/stress'
 import { askAll, netAsks, partQuestions } from '../src/renderer/src/partAsk'
 import { schaltung, type P } from './fixtures/schaltung'
 
@@ -57,9 +58,24 @@ console.log('Keine falsche Beruhigung')
 {
   const b = schaltung([['J1', 'Klemme', 'TerminalBlock', '1:+24V 2:GND'], ['J2', 'Klemme', 'TerminalBlock', '1:OUT 2:GND'], ['Q1', 'BD139', 'Package_TO_SOT_THT:TO-126-3_Vertical', '1/E:OUT 2/C:+24V 3/B:B'], ['U1', 'LM358', SO8, '8/V+:+24V 4/V-:GND 1/OUT1:B 2/IN1-:OUT 3/IN1+:R']]), r = run(b), q = r.by('Q1')
   ok(unproven(q) && r.q.some(x => x.refs[0] === 'Q1'), `Längstransistor an einer Klemme: unbewiesen und gefragt – ${says(q)}`)
-  const small = run(schaltung([['J1', 'Klemme', 'TerminalBlock', '1:+24V 2:GND'], ['J2', 'Klemme', 'TerminalBlock', '1:OUT 2:GND'], ['Q1', 'MMBT3904', SOT, '1/B:B 2/E:GND 3/C:OUT']])), s = small.by('Q1'); ok(s.vague === 'klein' && unproven(s) && !small.q.length, `kleiner Transistor an einer Klemme: keine Frage, aber auch kein Freispruch – ${says(s)}`)
-  const pp = partPowers({ Q1: s.w! }, {}, [s], new Map()); ok(near(pp[0].pHi, 2 * s.w!), 'die Nennleistung als Grenze geht nicht als Messbereich in die Temperatur ein')
+  const small = run(schaltung([['J1', 'Klemme', 'TerminalBlock', '1:+24V 2:GND'], ['J2', 'Klemme', 'TerminalBlock', '1:OUT 2:GND'], ['Q1', 'MMBT3904', SOT, '1/B:B 2/E:GND 3/C:OUT'], ['J3', 'Klemme', 'TerminalBlock', '1:EXT 2:GND'], ['R1', '100', R6, '1:EXT 2:+24V']])), s = small.by('R1'); ok(small.q.some(x => x.refs[0] === 'Q1') && unproven(small.by('Q1')), 'kleiner Transistor vor einer unbekannten Last: Frage bleibt'); ok(s.vague === 'klein' && unproven(s) && !small.q.some(x => x.refs[0] === 'R1'), `kleiner Widerstand an einer Klemme: keine Frage, aber auch kein Freispruch – ${says(s)}`)
+  const pp = partPowers({ R1: s.w! }, {}, [s], new Map()); ok(near(pp[0].pHi, 2 * s.w!), 'die Nennleistung als Grenze geht nicht als Messbereich in die Temperatur ein')
   const over = run(schaltung([['J1', 'Klemme', 'TerminalBlock', '1:+12V 2:GND'], ['U1', '78L05', SOT, '1/OUT:+5V 2/GND:GND 3/IN:+12V'], ['J2', 'Klemme', 'TerminalBlock', '1:+5V 2:GND']], { '+5V': 2 })).by('U1'); ok(over.how === 'offen' && /Höchststrom/.test(over.note), `Vorgabe über dem Höchststrom: kein Schätzwert stattdessen – ${says(over)}`)
+}
+console.log('Nur eine belegte Obergrenze schließt die Frage')
+{
+  const K = (n: string, v = 'Klemme'): P => ['J2', v, 'TerminalBlock', `1:${n} 2:GND`], J1: P = ['J1', 'Klemme', 'TerminalBlock', '1:+24V 2:GND'], asks = (parts: P[], ref: string) => { const r = run(schaltung([J1, ...parts])), a = r.by(ref); return { q: r.q.some(x => x.refs.includes(ref)), a, s: `${says(a)}` } }
+  const amp = (v: string, out: P[]) => asks([['U1', v, 'Package_TO_SOT_THT:TO-220-5', '1/IN+:A 2/IN-:B 3/V-:GND 5/V+:+24V 4/OUT:LS'], ...out], 'U1')
+  for (const v of ['OPA548', 'OPA541AP', 'LM675', 'XYAMP1']) { const x = amp(v, [K('LS', 'Lautsprecher 4 Ohm')]); ok(x.q && unproven(x.a), `${v} an einer Lautsprecherklemme: Frage bleibt – ${x.s}`) }
+  const buf = asks([['U1', 'OPA197', SO8, '3/IN+:A 2/IN-:B 4/V-:GND 7/V+:+24V 6/OUT:B'], ['R1', '10k', R6, '1:B 2:GND']], 'U1'); ok(!buf.q && !unproven(buf.a), `OPA197 mit 10 kΩ am Ausgang: belegt klein, keine Frage – ${buf.s}`)
+  const br = (v: string, lib: string) => asks([['J3', 'AC', 'TerminalBlock', '1:AC1 2:AC2'], ['D1', v, lib, '1/+:+35V 2/AC1:AC1 3/AC2:AC2 4/-:GND'], ['C1', '4700uF 50V', 'CP', '1:+35V 2:GND'], K('+35V')], 'D1'); for (const [v, l] of [['GBU8K', 'Diode_THT:Diode_Bridge_GBU'], ['KBPC3510', 'KBPC'], ['MB10S', 'TO-269AA']]) { const x = br(v, l); ok(x.q && unproven(x.a), `Brückengleichrichter ${v} ohne Strom: Frage bleibt`) }
+  for (const [v, l] of [['5m', 'R_2512'], ['0R05', 'R_0603_1608Metric'], ['47R 5W', 'R_Axial']]) { const x = asks([['R1', v, l, '1:+24V 2:LS'], K('LS')], 'R1'); ok(x.q && unproven(x.a), `Widerstand ${v} vor einer Klemme ohne Strom: Frage bleibt – ${x.s}`) }
+  const sw = asks([['Q1', 'BD139', 'TO-126', '1/E:X 2/C:+24V 3/B:B'], ['U2', 'XYZ9', 'QFN', '1/VDD:X 2/GND:GND 3/OUT:Y'], ['C2', '10uF 50V', 'C_1210', '1:X 2:GND'], ['R2', '470', R6, '1:X 2:G'], ['Q2', 'AO3400A', SOT, '1/G:G 2/S:GND 3/D:Y']], 'Q1'); ok(sw.q && unproven(sw.a), `Transistor speist einen Baustein und nebenbei ein Gate: kein Gate-Treiber, Frage bleibt – ${sw.s}`)
+  const led = (v: string) => asks([['LED1', v, 'LED_1206', '1/A:+24V 2/K:LS'], K('LS')], 'LED1'); ok(led('weiss 350mA').q && !led('rot').q, 'LED 350 mA im 1206: Frage bleibt, Anzeige-LED nicht')
+  ok(asks([['R1', '47R 5W', 'R_Axial', '1:+24V 2:LS'], K('LS')], 'R1').a.basis!.hi === 5, 'aus „5W" wird die Grenze 5 W'); ok(!asks([['R1', '10k', R6, '1:+24V 2:LS'], K('LS')], 'R1').q, '10 kΩ 0603 an einer Klemme: keine Frage')
+  const all = (parts: P[], v: Record<string, number> = {}) => stressTest(volt(schaltung([J1, ...parts]), v)).probes.filter(p => /Temperatur/.test(p.title))
+  const o = all([['U1', 'OPA548', 'Package_TO_SOT_THT:TO-220-7', '1/IN+:A 2/IN-:B 3/V-:GND 5/V+:+24V 4/OUT:LS'], K('LS', 'Motor'), ['R1', '10k', R6, '1:+24V 2:GND']]); ok(o.some(p => p.state === 'nicht geprüft' && p.refs.includes('U1')) && !o.some(p => p.state === 'hält' && p.refs.includes('U1')), 'Belastungsprobe: Verstärker mit unbekannter Last steht als nicht geprüft da')
+  const g = all([['U1', 'OPA197', SO8, '7/V+:+24V 4/V-:GND 6/OUT:X 2/IN-:X 3/IN+:Y'], ['R1', '100k', R6, '1:X 2:Y'], ['R2', '10k', R6, '1:+24V 2:GND']]); ok(g.some(p => p.state === 'nicht geprüft' && p.refs.includes('U1') && /geschätzt/.test(p.title)) && g.some(p => p.state === 'hält' && p.refs.includes('R2')), 'eine Schätzung bestätigt keine Temperatur, eine Rechnung schon')
 }
 console.log('Spannungsfrage')
 {

@@ -1,7 +1,7 @@
 // Entwurfsprüfung auf Schaltungsebene: typische Beschaltungsfehler aus der Netzliste der Platine erkennen.
 // Jede Regel nennt ihre Quelle (Norm, Spezifikation oder Datenblatt), damit sich der Befund nachprüfen lässt.
 // Arbeitet auf Bezeichnern, Werten, Pad-Nummern und Netznamen – Pin-Namen kommen aus dem Schaltplan, falls vorhanden.
-import { isPin } from '../model'
+import { isPin, withProps } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Finding } from '../checks'
 import { faradOf, ohmOf } from '../parts/resolve'
@@ -120,6 +120,7 @@ const RESET_PULL = [
 export const reviewWaivable = (f: ReviewFinding) => ({ area: 'review' as const, kind: f.rule, severity: f.severity, title: f.title, objs: f.refs, at: f.at })
 /** Befunde der Entwurfsprüfung: offene und – getrennt – freigegebene Warnungen (Board.waivers) */
 export function designReviewSplit(board: Board): { open: ReviewFinding[]; waived: Waived<ReviewFinding>[] } {
+  withProps(board)
   return splitWaived(designReviewRaw(board), board.waivers, reviewWaivable)
 }
 /** Offene Befunde der Entwurfsprüfung; freigegebene Warnungen fehlen hier (siehe designReviewSplit). */

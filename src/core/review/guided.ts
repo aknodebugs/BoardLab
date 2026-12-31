@@ -45,7 +45,7 @@ const QUESTION: Record<Topic, string> = {
   strom: 'Trägt das Kupfer den Strom an der engsten Stelle, und sind gleiche Kanäle gleich aufgebaut? Reichen Vias und Kühlfläche für die Verlustleistung?',
   messung: 'Wird genau das gemessen, was gemessen werden soll? Der Abgriff gehört an die Pads des Messwiderstands, nicht in den Laststromweg; Polarität und Wert gegen Verstärkung und Schwelle prüfen.',
   fuehler: 'Sitzt der Fühler an der Stelle, deren Temperatur zählt, und passt sein Widerstand zum Eingang?',
-  schutz: 'Schützt das Bauteil den richtigen Anschluss, ist es richtig herum, und stört es nicht (Kapazität an schnellen oder Funkleitungen, Durchlassspannung über dem Grenzwert dahinter)?',
+  schutz: 'Schützt das Bauteil den richtigen Anschluss, passt es zu Spannung und Strom dort (Sperrspannung, Nennstrom einer Sicherung), ist es richtig herum, und stört es nicht (Kapazität an schnellen oder Funkleitungen, Durchlassspannung über dem Grenzwert dahinter)?',
   luecken: 'Das konnte BoardLab nicht prüfen. Fehlende Angabe im Datenblatt nachsehen und jeden Punkt beurteilen.'
 }
 /** So viele Zeilen Daten je Frage: Der Block muss auch in das Fenster eines kleinen Modells passen */
@@ -89,9 +89,9 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   /** Was an einem Netz hängt, mit Wert und der anderen Seite der Zweipoler */
   const peers = (n: number, self: Footprint) => { const l = at(n).filter(f => f !== self); return l.length > PEERS ? `${l.slice(0, 3).map(val).join(', ')} … (${l.length} Teile)` : l.map(f => { const far = c.nets(f).length === 2 ? c.far(f, n)[0] : undefined; return far ? `${val(f)} → ${c.name(far)}` : `${val(f)}${c.on(n).filter(q => q.f === f).slice(0, 2).map(q => role(f, q.pad)).filter(Boolean).map(r => `.${r}`).join('')}` }).join(', ') || 'sonst nichts' }
   const taken = new Set<string>()
-  const point = (block: string, topic: Topic, data: string[], refs: string[], nets?: number[], /** gerechnete Spannungen, auf denen das Urteil beruht */ on: number[] = [], /** je Lücke ein Kürzel (gapMarks) */ marks: string[] = []): GuidedPoint => {
+  const point = (block: string, topic: Topic, data: string[], refs: string[], nets?: number[], /** gerechnete Spannungen, auf denen das Urteil beruht */ on: number[] = [], /** je Lücke ein Kürzel (gapMarks) */ marks: string[] = [], /** weitere Angaben, die in der Frage stehen und das Urteil tragen */ facts: string[] = []): GuidedPoint => {
     const l = [...new Set(refs)], d = [...new Set(data)]
-    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: short(d), refs: l, print: hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets) : '') + on.map(n => { const v = c.volts.get(n); return v ? [v.min, v.nom, v.v].map(x => x === undefined ? '' : x.toFixed(3)).join('/') : '-' }).join() + (topic === 'luecken' && !marks.length ? d.map(plainNets).sort().join('\n') : '')) + (marks.length ? `;${marks.join('')}` : '') }
+    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: short(d), refs: l, print: hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets) : '') + on.map(n => { const v = c.volts.get(n); return v ? [v.min, v.nom, v.v].map(x => x === undefined ? '' : x.toFixed(3)).join('/') : '-' }).join() + facts.join('\n') + (topic === 'luecken' && !marks.length ? d.map(plainNets).sort().join('\n') : '')) + (marks.length ? `;${marks.join('')}` : '') }
   }
   /** Teile, die nur zu diesem Baustein gehören: an seinen Signalnetzen, bis zu zwei Schritte weit, ohne Versorgungen */
   const around = (f: Footprint) => {
@@ -141,13 +141,15 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
     }))
     out.push({ id: 'Strommessung', title: `Messwiderstände ${shunts.map(f => f.ref).slice(0, 8).join(', ')}`, points: [point('Strommessung', 'messung', [...sense, 'Den Verlauf der Messleitungen mit view_board (nets, around) ansehen.'], [...shunts.map(f => f.ref), ...nets.filter(n => !c.gnd(n)).flatMap(n => at(n).filter(c.isIC).map(f => f.ref))], nets.filter(n => !c.gnd(n)))] })
   }
+  /** eingetragener Strom eines Netzes für den Fingerabdruck */
+  const ampsAt = (nets: number[]) => nets.map(n => c.amps(n)?.toFixed(3) ?? '-')
   const sensors = c.parts.filter(f => SENSOR.test(prefix(f)) || /NTC|KTY|TMP\d|LM75|DS18B20|PT100/i.test(text(f)))
+  const sources = (s: Footprint) => c.parts.filter(f => f !== s && HOT.test(prefix(f)) && (isFet(c, f) || c.pk(f).kind === 'dpak' || c.pk(f).kind === 'to220' || /^L$/.test(prefix(f)) || c.isIC(f) && c.nets(f).some(power))).map(f => ({ f, d: Math.hypot(f.at.x - s.at.x, f.at.y - s.at.y) })).sort((a, b) => a.d - b.d).slice(0, 4)
   if (sensors.length) out.push({ id: 'Temperatur', title: `Temperaturfühler ${sensors.map(f => f.ref).join(', ')}`, points: [point('Temperatur', 'fuehler', sensors.map(s => {
-    const l = c.parts.filter(f => f !== s && HOT.test(prefix(f)) && (isFet(c, f) || c.pk(f).kind === 'dpak' || c.pk(f).kind === 'to220' || /^L$/.test(prefix(f)) || c.isIC(f) && c.nets(f).some(power))).map(f => ({ f, d: Math.hypot(f.at.x - s.at.x, f.at.y - s.at.y) })).sort((a, b) => a.d - b.d).slice(0, 4)
-    return `${val(s)} bei x ${r2(s.at.x)}, y ${r2(s.at.y)}, ${s.side === 'top' ? 'oben' : 'unten'}, an ${c.nets(s).filter(n => !c.gnd(n)).map(c.name).join(', ')}: nächste mögliche Wärmequellen ${l.map(x => `${val(x.f)} in ${r2(x.d)} mm`).join(', ') || 'keine'}`
-  }), sensors.map(f => f.ref), [])] })
-  const clamps = c.parts.filter(isClamp)
-  if (clamps.length) out.push({ id: 'Schutz', title: `Schutzbauteile ${clamps.map(f => f.ref).slice(0, 8).join(', ')}${clamps.length > 8 ? ' …' : ''}`, points: [point('Schutz', 'schutz', clamps.map(f => `${val(f)}: ${f.pads.filter(p => p.net && isPin(p)).filter((p, i, l) => l.findIndex(q => q.net === p.net) === i).map(p => `${role(f, p) || p.num} an ${c.name(p.net)}${vt(p.net) ? ` (${vt(p.net)})` : ''}${c.gnd(p.net) ? '' : `, dort ${peers(p.net, f)}`}`).join(' | ')}`), clamps.map(f => f.ref))] })
+    const l = sources(s); return `${val(s)} bei x ${r2(s.at.x)}, y ${r2(s.at.y)}, ${s.side === 'top' ? 'oben' : 'unten'}, an ${c.nets(s).filter(n => !c.gnd(n)).map(c.name).join(', ')}: nächste mögliche Wärmequellen ${l.map(x => `${val(x.f)} in ${r2(x.d)} mm`).join(', ') || 'keine'}`
+  }), sensors.map(f => f.ref), [], [], [], sensors.map(s => sources(s).map(x => `${val(x.f)}@${x.d.toFixed(1)}`).join()))] })
+  const clamps = c.parts.filter(f => isClamp(f) || /^(F|FU)$/.test(prefix(f)) && c.nets(f).length === 2)
+  if (clamps.length) out.push({ id: 'Schutz', title: `Schutzbauteile ${clamps.map(f => f.ref).slice(0, 8).join(', ')}${clamps.length > 8 ? ' …' : ''}`, points: [point('Schutz', 'schutz', clamps.map(f => `${val(f)}: ${f.pads.filter(p => p.net && isPin(p)).filter((p, i, l) => l.findIndex(q => q.net === p.net) === i).map(p => `${role(f, p) || p.num} an ${c.name(p.net)}${[vt(p.net), c.amps(p.net) !== undefined && !c.gnd(p.net) ? show(c.amps(p.net)!, 'A') : ''].filter(Boolean).map((t, i) => i ? `, ${t}` : t).join('').replace(/^(.+)$/, ' ($1)')}${c.gnd(p.net) ? '' : `, dort ${peers(p.net, f)}`}`).join(' | ')}`), clamps.map(f => f.ref), undefined, clamps.flatMap(c.nets), [], ampsAt(clamps.flatMap(c.nets)))] })
   // Kondensatoren an den Versorgungen: Sonst fiele ein Tausch gegen eine kleinere Nennspannung bei keiner Frage auf
   const railOf = (f: Footprint) => { const l = c.nets(f); return l.length === 2 && l.some(c.gnd) ? l.find(n => !c.gnd(n) && (c.volts.get(n) !== undefined || busyNet(n))) : undefined }, busyNet = (n: number) => at(n).length > PEERS
   const caps = c.parts.filter(f => isC(f) && railOf(f) !== undefined)
