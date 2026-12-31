@@ -104,6 +104,19 @@ export function falseQuote(text: string, said: string): string | undefined {
 /** Aus „nicht geprüft" oder einer fehlenden Angabe einen Mangel machen */
 export const gapAsFault = (text: string): boolean => /nicht (?:von BoardLab )?(?:geprüft|hinterlegt|eingetragen|bekannt|angegeben)|ungeprüft|unbekannt|fehlende[rn]? (?:Angabe|Berechnung|Prüfung|Daten|Information)|keine (?:Angabe|Berechnung|Information|Daten)|(?:Angabe|Datenblatt|Berechnung|Prüfung) fehl(?:t|en)/i.test(text)
 
+const FLAW = /\bKurzschluss(?![\wäöüß-])|\bfalsch(?:e[nmrs]?)?\b|\bvertauscht|\bverpolt|(?:grenz|maxim|zulässig|höchst|erlaubt|absolut)[^,;]*(?:überschritten|überschreitet)|überschreitet[^,;]*(?:grenz|maxim|zulässig|höchst|erlaubt)|überlastet|unterdimensioniert|\bzu (?:hoch|niedrig|klein|groß|gering|wenig|schwach|nah|weit)\b|\bfehl(?:t|en)\b|\bverletzt\b|\bunzulässig/i
+/** „nicht korrekt" ist selbst ein Mangel, jede andere Verneinung hebt einen auf */
+const NOTGOOD = /\bnicht (?:korrekt|richtig|zulässig|ausreichend|eingehalten)\b/i, DENY = /\b(?:kein\w*|nicht|nichts|nie|niemals|ohne|weder|noch|statt|ausgeschlossen|wäre\w*|würde\w*|falls|wenn|bei|gegen|vor)\b/i
+/** Nennt die Begründung eines „ok" selbst einen Mangel? Satzteil für Satzteil, damit eine Verneinung nur ihren eigenen Teil deckt */
+export function namesFlaw(why: string): string | undefined {
+  for (const part of why.split(/[,;:!?]\s|\.\s|\s[–-]\s|\b(?:aber|sondern|obwohl|jedoch|allerdings|trotzdem)\b/i)) {
+    if (NOTGOOD.test(part)) return part.trim()
+    // „kein Kurzschluss und der Pull-up fehlt": „kein" gilt nur bis zum „und"
+    for (const p of /\bkein\w*\b/i.test(part) ? part.split(/\bund\b/i) : [part]) if (FLAW.test(p) && !DENY.test(p)) return p.trim()
+  }
+  return undefined
+}
+
 // ---------------------------------------------------------------- Meldungen nur mit Nummer
 /** Mangel ab Warnung, den BoardLab wirklich meldet */
 export const isReport = (f: ReviewFinding | undefined): f is ReviewFinding => !!f && (f.severity === 'error' || f.severity === 'warn') && !f.unknown
@@ -187,8 +200,8 @@ export function checkFault(x: Facts, a: Claim, seen: string, said: string, line?
   const { c } = x, no = (t: string): Checked => ({ no: t }), form = (t: string): Checked => ({ no: t, form: true }), told = a.is?.trim() ?? '', should = a.should?.trim() ?? ''
   const spot = spotOf(x, a, line); if (!spot) return form('place fehlt: ein Pin (U2.5), ein Bauteil (R7) oder ein Netz.')
   if (gapAsFault(`${told} ${should} ${a.why}`)) return no('„Nicht geprüft" oder eine fehlende Angabe ist kein Mangel. Nimm state "unklar".')
+  const more = spot.split(/[,;]|\+\s|\s\+|\/(?=[A-Za-z]+\d+[.:])|\s(?:und|and)\s/).map(t => t.trim()).filter(Boolean), first = more.length > 1 ? placeOf(x, more[0]) : ''; if (more.length > 1 && (typeof placeOf(x, more[1]) !== 'string' || typeof first !== 'string' && first.f && pinHit(x, first.f, more[1]))) return form('Nur eine Stelle je Fund: place nennt mehrere. Die wichtigste nennen.')
   const p = placeOf(x, spot); if (typeof p === 'string') return no(`${p}.`)
-  const more = spot.split(/[,;+]|\s(?:und|and)\s/).filter(t => t.trim()); if (more.length > 1 && typeof placeOf(x, more[1]) !== 'string') return form('Nur eine Stelle je Fund: place nennt mehrere. Die wichtigste nennen.')
   const text = `${told} ${a.why} ${a.source ?? ''}`, names = unknownNames(x, text, `${seen} ${should}`); if (names.length) return no(`${names.slice(0, 3).join('; ')}.`)
   const q = falseQuote(text, said); if (q) return no(`BoardLab hat das nicht gemeldet: „${q.slice(0, 80)}". Nur zitieren, was in den Daten steht.`)
   const cite = citeError(x, `${text} ${should}`, p.ref); if (cite) return no(cite)
