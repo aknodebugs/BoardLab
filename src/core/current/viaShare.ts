@@ -22,7 +22,7 @@ const PROTECT = /TVS|ESD|SMAJ|SMBJ|SMCJ|USBLC|PSM712|SRV05|PRTR/i
 /** Baustein ohne bekannte Ströme an seinen übrigen Pins: höchstens so viel (A, Richtwert – Funkmodul beim Senden rund 0,5 A) */
 const LOGIC = 0.6
 /** mehr Knoten werden nicht gerechnet: dann gilt „nicht bewertet" */
-const MAX_NODES = 20000
+const MAX_NODES = 32000
 
 /** Strom, den ein Teil über dieses Netz höchstens führt (A) */
 function carry(board: Board, f: Footprint, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, /** für Bausteine nichts annehmen: ohne belegte Grenze der volle Strom */ strict = false): number {
@@ -56,8 +56,12 @@ export function viaShare(board: Board, net: number, amps: number, cur: ReadonlyM
 const SHEET_ADD = 1.06
 /** Zellen aller Flächen eines Netzes zusammen und Grenzen der Zellgröße (mm) */
 /** So viele Zellen höchstens: Masseflächen über 100 cm² bekommen größere Zellen als 1 mm, sonst dauert die Rechnung Minuten */
-const CELLS_MAX = 12000
+const CELLS_MAX = 20000
 const CELLS = 3000, CELL = [0.2, 1] as const
+/** So nah (mm) an den Pads einer Klemme sitzt die Schiene, die sie hält */
+const HOLD = 2.5
+/** Stromschiene auf der Platine: alle Pads an diesem Netz, und der Name sagt es */
+export const isBar = (f: Footprint, net: number) => f.pads.length > 1 && f.pads.every(p => !p.net || p.net === net) && f.pads.some(p => p.net === net) && /strom-?schiene|sammelschiene|kupferschiene|bus-?\s?bar|lasche\b.*\bCu\b/i.test(`${f.value} ${f.lib} ${f.props?.Description ?? ''}`)
 function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, ask: ReadonlySet<number>, dT: number): ViaShare | null {
   const { owners, pairs } = analyzeCopper(board, 1e-3, false, undefined, true, undefined, net), depth = layerDepths(board), rho = rhoCu(60)
   let nodes = 0; const node = () => nodes++, edges: { a: number; b: number; r: number; via?: number; track?: number }[] = []
@@ -169,6 +173,15 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
   // Kontaktwiderstand (höchstens 40 mΩ nach USB-C-Spezifikation, gerechnet mit 20 mΩ, geschätzt): Der Strom teilt sich fast gleich auf
   const parts = new Map<number, number[]>()
   { const by = new Map<string, number>(), plug = new Map<number, number>(); for (const [oi, n] of pads) { const o = owners[oi], f = board.footprints[o.i], usb = /USB/i.test(f.lib); if (usb) { let c = plug.get(o.i); if (c === undefined) { plug.set(o.i, c = node()); parts.set(o.i, [c]) } edges.push({ a: c, b: n, r: 0.02 }); continue } const k = `${o.i}/${f.pads[o.j].num}`, m = by.get(k); if (m === undefined) by.set(k, n); else edges.push({ a: m, b: n, r: 0 }); parts.set(o.i, [...(parts.get(o.i) ?? []), n]) } }
+  // Aufgelötete oder aufgeschraubte Stromschiene: verbindet ihre Pads (Widerstand aus dem Querschnitt im Text, sonst 0,1 mΩ je 100 mm, Richtwert) und ist selbst keine Last.
+  // Klemmen, in denen sie steckt, hängen mit 50 µΩ Übergang (Richtwert) an ihr
+  const held = new Set<number>()
+  for (const [bi, f] of board.footprints.entries()) if (isBar(f, net)) {
+    held.add(bi); const l = [...pads].filter(([oi]) => owners[oi].i === bi).map(([oi, n]) => ({ n, at: owners[oi].pts[0] })), sizes = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(`${f.value} ${f.props?.Description ?? ''}`), cross = sizes ? +sizes[1].replace(',', '.') * +sizes[2].replace(',', '.') : 0
+    const [x0, x1, y0, y1] = [Math.min(...l.map(p => p.at.x)), Math.max(...l.map(p => p.at.x)), Math.min(...l.map(p => p.at.y)), Math.max(...l.map(p => p.at.y))]; l.sort((a, b) => x1 - x0 > y1 - y0 ? a.at.x - b.at.x : a.at.y - b.at.y)
+    for (let i = 1; i < l.length; i++) edges.push({ a: l[i - 1].n, b: l[i].n, r: Math.max(1e-6, Math.hypot(l[i].at.x - l[i - 1].at.x, l[i].at.y - l[i - 1].at.y) * (cross >= 1 ? rho * 1e3 / cross : 1e-6)) })
+    for (const [oi, n] of pads) { const g = board.footprints[owners[oi].i]; if (owners[oi].i === bi || g.pads.some(p => p.net !== net && p.net > 0)) continue; const c = l.reduce((a, b) => { const d = (q: typeof a) => Math.hypot(q.at.x - owners[oi].pts[0].x, q.at.y - owners[oi].pts[0].y); return d(b) < d(a) ? b : a }), xs = g.pads.map(p => p.at.x), ys = g.pads.map(p => p.at.y); if (c.at.x > Math.min(...xs) - HOLD && c.at.x < Math.max(...xs) + HOLD && c.at.y > Math.min(...ys) - HOLD && c.at.y < Math.max(...ys) + HOLD) edges.push({ a: c.n, b: n, r: 5e-5 }) }
+  }
   if (!nodes || nodes > MAX_NODES) return null
   // widerstandslose Verbindungen zusammenfassen
   const par = Int32Array.from({ length: nodes }, (_, i) => i), find = (i: number): number => { while (par[i] !== i) { par[i] = par[par[i]]; i = par[i] } return i }
@@ -177,11 +190,12 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
   // gleiche Leistungsteile zwischen denselben Netzen liegen parallel (mehrere MOSFETs als Verpolschutz) und führen den Strom gemeinsam
   const load: { at: number[]; a: number; /** Strom ohne Annahmen über Bausteine, für die Bahnen */ sure: number; /** Baustein, dessen Strom nur angenommen ist */ soft: boolean }[] = [], twins = new Map<string, typeof load[number]>()
   for (const [i, ns] of parts) {
+    if (held.has(i)) continue
     const f = board.footprints[i], a = carry(board, f, net, amps, cur), sure = carry(board, f, net, amps, cur, true), here = [...new Set(ns.map(find))]; if (Math.max(a, sure) <= 0.01) continue
     // Am Transistor zählen Drain und Source: Jeder darf seinen eigenen Gate-Widerstand haben. Parallele Messwiderstände teilen sich den Strom nach ihrem Leitwert
     const roles = padRoles(board, f), own = /^Q/i.test(f.ref) ? f.pads.filter(p => p.net === net || carries(board, f, roles, p)) : f.pads, ohm = /^R/i.test(f.ref) ? ohmOf(f) : undefined, weight = ohm ? Math.max(1, Math.min(8, Math.round(0.01 / ohm))) : 1
     const key = /^(R[A-Z]?|[QDLF])\d/i.test(f.ref) ? `${ohm ? 'R' : f.value}|${[...new Set(own.map(p => p.net))].filter(n => n > 0).sort((x, y) => x - y).join()}` : f.ref + i, t = twins.get(key), mine = Array.from({ length: weight }, () => here).flat()
-    if (t) { t.at = [...t.at, ...mine]; if (ohm) { t.a = Math.min(amps, t.a + a); t.sure = Math.min(amps, t.sure + sure) } } else { const t = { at: mine, a, sure, soft: /^U\d/i.test(f.ref) && a <= LOGIC + 1e-9 }; twins.set(key, t); load.push(t) }
+    if (t) { t.at = [...t.at, ...mine]; if (ohm) { const top = Math.min(amps, ...own.flatMap(p => p.net !== net && p.net > 0 && !GND_RE.test(board.nets[p.net] ?? '') ? cur.get(p.net)?.current ?? [] : [])); t.a = Math.min(top, t.a + a); t.sure = Math.min(top, t.sure + sure) } } else { const t = { at: mine, a, sure, soft: /^U\d/i.test(f.ref) && a <= LOGIC + 1e-9 }; twins.set(key, t); load.push(t) }
   }
   if (load.length < 2) return null
   // Führen die bekannten Teile den angegebenen Strom nicht, entnimmt oder speist ihn einer der Bausteine: dann jeder bis zum vollen Strom

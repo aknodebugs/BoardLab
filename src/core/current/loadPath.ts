@@ -55,6 +55,9 @@ const driverMemo = new WeakMap<Board, Set<Footprint>>()
 const BIG_NET = 60
 const finePitch = (f: Footprint) => { const l = f.pads.filter(p => p.type === 'thru'); return l.length > 1 && l.length <= 4 && Math.min(...l.slice(1).map(p => Math.hypot(p.at.x - l[0].at.x, p.at.y - l[0].at.y))) <= 5.1 }
 
+const BACK = /ZENER|BZ[TXV]|MMSZ|1N47|TVS|SM[ABCF8]J?\d|P6KE|ESD/i
+/** Anode (A) oder Kathode (K) dieser Diode an einem Netz, soweit die Pinnamen es sagen */
+const side = (board: Board, f: Footprint, net: number): string | undefined => { const r = padRoles(board, f), l = new Set(f.pads.filter(p => p.net === net && isPin(p)).map(p => /^(A|ANODE)\d?$/i.test(r.get(p.num) ?? '') ? 'A' : /^(K|C|CATHODE|KATHODE)\d?$/i.test(r.get(p.num) ?? '') ? 'K' : '')); return l.size === 1 ? [...l][0] || undefined : undefined }
 const onNets = new WeakMap<Board, Map<number, Footprint[]>>()
 /**
  * Dauerstrom, den die übrigen Teile auf der anderen Seite eines Zweipols führen können (A): ein Kondensator keinen, ein Widerstand √(P/R), alles andere
@@ -67,6 +70,8 @@ export function farAmps(board: Board, f: Footprint, net: number): number {
   let s = 0; for (const g of on.get(o) ?? []) {
     if (g === f || /^(C|TP|H|MH|FID)$/.test(prefix(g))) continue
     const m = new Set(g.pads.filter(p => p.net && isPin(p)).map(p => p.net)); if (prefix(g) === prefix(f) && m.size === 2 && m.has(net)) continue // gleiche Diode daneben
+    // Dioden, die mit derselben Seite an diesem Netz hängen, speisen es ebenfalls: Eine nimmt der anderen keinen Strom ab (Z- und Schutzdioden leiten auch rückwärts)
+    if (/^D/.test(prefix(f)) && /^D/.test(prefix(g)) && !BACK.test(`${f.value} ${g.value}`)) { const x = side(board, f, o), y = side(board, g, o); if (x && x === y) continue }
     s += /^R[A-Z]?$/.test(prefix(g)) ? resistorAmps(g) : 1e9
   }
   return s
