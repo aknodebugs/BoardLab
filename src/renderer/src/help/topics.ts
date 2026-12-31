@@ -1330,15 +1330,17 @@ export const TOPICS: HelpTopic[] = [
     see: ['verdict', 'critique', 'check-open', 'stress-test', 'chip-review', 'check-dfm', 'check-wiring', 'check-voltages', 'waivers', 'bom-order']
   },
   {
-    id: 'verdict', title: 'Gesamturteil: nicht fertig, fast fertig oder bestellfertig', group: 'Prüfen und Simulieren',
+    id: 'verdict', title: 'Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig', group: 'Prüfen und Simulieren',
     summary: 'Ein Satz für die ganze Platine. Er steht in der Prüfung, bei Stückliste & Export, im Entwurfsfenster und bei einer verbundenen KI gleich.',
     body: [
       { list: [
         '**Nicht fertig**: Etwas sperrt, zum Beispiel eine offene Verbindung, ein Fehler der Regelprüfung oder zu schmales Kupfer für den Strom. So nicht bestellen.',
+        '**Schaltung nicht beurteilt**: Nichts sperrt, aber zu den Leistungsteilen oder zu Schaltern für hohe Spannung fehlen Ströme und Spannungen. Geprüft ist dann nur die Fertigung. Das Urteil nennt die Netze, deren Angaben am meisten klären. Trag sie unter „Strom & Wärme“ ein.',
         '**Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.',
         '**Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.'
       ] },
-      { p: '**Hier nicht geprüft** nennt, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.' },
+      { p: 'Was **Strom & Wärme** gerechnet hat, zählt mit: Fließt der Strom an einer Stelle viel zu dicht, sperrt das. Änderst du das Kupfer dieses Netzes, bleibt der Punkt offen, bis du neu rechnest.' },
+      { p: '**Hier nicht geprüft** nennt, nach Thema zusammengefasst, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.' },
       { p: 'Offene Punkte nimmst du mit Begründung hin, mehrere gleichartige auch zusammen. Schutz geht nur einzeln: Not-Aus, Verpolung, Sicherung, offene Versorgung und eine ausgefallene Belastungsprobe. Auch auslaufende Teile, Widersprüche bei der Teilenummer und abgebrochene Prüfungen halten „bestellfertig" auf.' },
       { p: 'Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.' },
       { warn: 'Auch „bestellfertig" ist keine Zusage, dass das Gerät funktioniert. Pinbelegung und Werte mit den Datenblättern vergleichen.' }

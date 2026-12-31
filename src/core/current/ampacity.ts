@@ -10,7 +10,7 @@
 // Stelle) zusammen den Netzstrom nicht trägt – das einzelne Via als Lagenwechsel einer Bahn, nicht das Via-Feld unter einer
 // Fläche. Zuerst wird aber die Aufteilung im Widerstandsnetz des Kupfers gerechnet (viaShare.ts); der Verbund nach Abstand gilt nur,
 // wo Speisung und Last nicht zu erkennen sind.
-import { PINCH_CALM, thinTracks } from '../edit/route/pinch'
+import { pinchCalm, thinTracks } from '../edit/route/pinch'
 import { inOwnPad, loadPaths } from './loadPath'
 import { withProps, type Board, type Vec2 } from '../model'
 import { ipc2152Rise, ipc2221Current, ipc2221Limits, ipc2221Width } from '../checks'
@@ -193,7 +193,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   })
   // Kurze Engstelle zwischen breitem Kupfer, deren Erwärmung nachgerechnet klein bleibt (pinch.ts): knapp, nicht zu schmal
   if ([...out.values()].some(n => n.weak.length && !n.flow)) {
-    const short = new Set(thinTracks(board, (n, l) => { const c = out.get(n)?.current; return c ? ipc2221Width(c, thick(board, l), dT, isOuter(board, l)) : 0 }, rules, true).filter(x => x.short && (x.heat?.dT ?? 99) <= PINCH_CALM).map(x => board.tracks.indexOf(x.t)))
+    const short = new Set(thinTracks(board, (n, l) => { const c = out.get(n)?.current; return c ? ipc2221Width(c, thick(board, l), dT, isOuter(board, l)) : 0 }, rules, true).filter(x => x.short && pinchCalm(x)).map(x => board.tracks.indexOf(x.t)))
     for (const n of out.values()) if (!n.flow && n.weak.some(i => short.has(i))) {
       const fine = n.weak.filter(i => short.has(i)); n.weak = n.weak.filter(i => !short.has(i)); n.tight.push(...fine); n.weakLen = n.weak.reduce((s, i) => s + trackLen(board.tracks[i]), 0)
     }

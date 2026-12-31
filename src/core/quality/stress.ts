@@ -3,6 +3,7 @@
 // (review/derating.ts), Reglerdaten (sim/models.ts), Leitungsnetz (current/netGraph.ts) und Wärmerechnung (thermal/). Fehlt ein Grenzwert,
 // bleibt die Probe „nicht geprüft" und nennt ihn. Netzteil und Kabel kennt die Platine nicht: Ohne Sicherung lässt sich ein Kurzschluss
 // am Eingang deshalb nicht beurteilen, nur sagen, ab welchem Strom es eng wird.
+import { BoardMemo } from '../memo'
 import { cellText } from '../parts/battery'
 import { isPin, withProps } from '../model'
 import type { Board, Footprint, Vec2 } from '../model'
@@ -92,11 +93,11 @@ const CELL_GUARD = /DW01|DW03|FS8205|S-?82[1-6]\d|BQ297|AP91\d\d|XB[4-8]\d{3}|HY
 /** Übliche Toleranz eines Netzteils nach oben (Richtwert) */
 const SUPPLY_TOL = 1.05
 interface Reg { f: Footprint; g: RegulatorNets }
-const cache = new WeakMap<Board, Map<string, StressResult>>()
+const cache = new BoardMemo<Map<string, StressResult>>()
 /** Ergebnis je Platine gemerkt: release_check, Bericht und Oberfläche fragen nacheinander */
 export function stressTest(board: Board, o: StressOptions = {}): StressResult {
   withProps(board); o = { ...o, ambient: o.ambient ?? ambientOf(board) }
-  const key = `${o.thermal !== false}|${o.ambient}`, m = cache.get(board) ?? cache.set(board, new Map()).get(board)!, own = o.volts || o.lib
+  const key = `${o.thermal !== false}|${o.ambient}`, m = cache.get(board) ?? cache.set(board, new Map()), own = o.volts || o.lib
   if (!own && m.has(key)) return m.get(key)!
   const r = run(board, o); if (!own) m.set(key, r); return r
 }

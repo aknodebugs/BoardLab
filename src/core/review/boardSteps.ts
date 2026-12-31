@@ -1,6 +1,7 @@
 // Schrittweise Prüfung für jede KI, auch eine kleine: Aus den Blöcken des geführten Durchgangs (guided.ts) werden kleine Aufgaben. Jede Zeile bringt die
 // Beschaltung, die schon gerechneten Zahlen und eine Frage mit. Eine Antwort gilt nur mit Beleg (evidence.ts); jeder Fund kommt einmal zur Gegenprobe
 // zurück. Das Ergebnis steht in Board.judged, dort lesen es auch release_check und das Fenster. „Nicht geprüft" wird nie zu „in Ordnung".
+import { BoardMemo } from '../memo'
 import type { Board, Footprint } from '../model'
 import { isPin } from '../model'
 import { neededWidth } from '../current/ampacity'
@@ -81,7 +82,7 @@ function fbSum(c: LimitCtx, t: ReturnType<typeof tools>, f: Footprint, n: number
   return [`Mit der Referenz ${show(v.typ, 'V')} (${v.trust === 'datenblatt' ? 'Datenblatt' : 'Richtwert'}) stellt der Teiler ${show(v.typ * (1 + up[0].ohm! / par(dn.map(r => r.ohm!))), 'V')} an ${c.name(up[0].to)} ein`]
 }
 
-const memo = new WeakMap<Board, Plan>()
+const memo = new BoardMemo<Plan>()
 /** Alle Schritte der Platine. Sie hängen nur an der Platine, nicht an den Antworten: Nummern und Zeilen bleiben beim Weiterarbeiten gleich */
 export function reviewPlan(board: Board): Plan {
   const had = memo.get(board); if (had) return had

@@ -1,6 +1,7 @@
 // Nennwerte aus dem Katalogtext des bestellten Teils (JLCPCB/LCSC): Spannung, Strom, Leistung. Der Text nennt nur Zahlen mit Einheit, nicht was sie
 // bedeuten; gelesen wird darum je Warengruppe nur, was dort eindeutig ist. Alles daraus gilt als Richtwert („aus Katalog"), nie als Datenblattwert.
 // Geladen wird hier nichts: Wer den Katalog gefragt hat (Stückliste, Bestandsabfrage), legt die Antworten mit learnCatalog ab.
+import { newKnowledge } from '../memo'
 import { lcscOf } from '../export/jlc'
 import type { Footprint } from '../model'
 import { quantities } from '../export/partSpec'
@@ -18,11 +19,12 @@ export function learnCatalog(list: readonly (Partial<CatalogNote> | Record<strin
     if (!o.descr || NOTES.get(code)?.descr === o.descr) continue
     NOTES.set(code, o); READ.delete(code); n++
   }
+  if (n) newKnowledge()
   return n
 }
 /** Alles bisher Gelernte, für einen Hintergrund-Thread */
 export const catalogNotes = (): CatalogNote[] => [...NOTES.values()]
-export const forgetCatalog = () => { NOTES.clear(); READ.clear() }
+export const forgetCatalog = () => { NOTES.clear(); READ.clear(); newKnowledge() }
 export const catalogNote = (f: Pick<Footprint, 'props'>): CatalogNote | undefined => { const c = lcscOf(f.props); return c ? NOTES.get(c.toUpperCase()) : undefined }
 
 export interface CatalogLimits {

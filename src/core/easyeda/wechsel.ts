@@ -158,7 +158,7 @@ export function sameBoard(a: Board, b: Board): boolean {
 }
 
 /** Angaben, die nur BoardLab kennt: Sie bleiben, wenn der neue Stand aus EasyEDA kommt */
-const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'judged', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'signoff', 'mates', 'design', 'approvals'] as const
+const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'judged', 'measured', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'signoff', 'mates', 'design', 'approvals'] as const
 export function keepOwn(from: Board, to: Board): Board {
   return { ...to, ...Object.fromEntries(OWN.filter(k => from[k] !== undefined && to[k] === undefined).map(k => [k, from[k]])) }
 }
@@ -222,7 +222,7 @@ export const keepBuild = (from: Board, to: Board, base: Board): Partial<Board> =
 
 // ---------- Vorgaben je Projekt ----------
 /** Was die Prüfung braucht und EasyEDA nicht kennt: eingetragene Spannungen, Ströme und Netzklassen, Lagenaufbau, dazu die Urteile der geführten Prüfung (sie hängen am Fingerabdruck der Teile). Freigaben gehören nicht dazu, sie gelten für einen Stand */
-export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets' | 'judged'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number
+export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets' | 'judged' | 'measured'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number
   /** Anschlüsse (Teil.Pin) je Netz mit einer Vorgabe: EasyEDA vergibt Namen wie $1N5 neu, der Name allein führt an die falsche Leitung */ pins?: Record<string, string[]>
   /** Netze (+, −) je Leitungspaar mit eigenem Zielwert: Auch dessen Name hängt am Netznamen */ pairs?: Record<string, [string, string]>
   /** Teile dieser Anschlüsse [Bauform, Wert, x, y, Unterseite]: Nach einer neuen Nummerierung erkennt man sie an ihrem Platz */ parts?: Record<string, [string, string, number, number, 0 | 1]>
@@ -232,7 +232,7 @@ const BUILD = ['stackup', 'copperThickness', 'thickness'] as const
 /** before: die bisher gemerkten Vorgaben. Findet sich zu einem Namen heute kein Anschluss, gelten die von damals weiter */
 export function inputsOf(b: Board, base: Board, before?: Inputs): Inputs | undefined {
   const out: Inputs = {}, was = rulesOf(base) as unknown as Record<string, unknown>
-  for (const k of ['netVolts', 'pairTargets', 'judged', ...BUILD] as const) if (b[k] !== undefined && !same(b[k], base[k])) Object.assign(out, { [k]: b[k] })
+  for (const k of ['netVolts', 'pairTargets', 'judged', 'measured', ...BUILD] as const) if (b[k] !== undefined && !same(b[k], base[k])) Object.assign(out, { [k]: b[k] })
   if (BUILD.some(k => out[k] !== undefined)) out.layers = b.copperLayers.length
   const rules = b.rules ? Object.fromEntries(Object.entries(b.rules).filter(([k, v]) => v !== undefined && !same(v, was[k]))) : {}
   if (Object.keys(rules).length) out.rules = rules as Partial<DesignRules>
@@ -362,7 +362,7 @@ export function withInputs(b: Board, i?: Inputs): Restored {
   if (build) said.push('Lagenaufbau'); else if (own) { lost.push(`Lagenaufbau${i.layers ? ` für ${i.layers} Lagen` : ''}`); for (const k of [...BUILD, 'layers'] as const) if (i[k] !== undefined) Object.assign(aside, { [k]: i[k] }) }
   if (pairs) said.push('Leitungspaare')
   if (i.judged?.length) said.push(n(i.judged.length, 'Urteil der geführten Prüfung', 'Urteile der geführten Prüfung'))
-  const board: Board = { ...b, ...(netVolts && volts ? { netVolts } : {}), ...(pairs ? { pairTargets: targets } : {}), ...(i.judged ? { judged: i.judged } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules, ...(netCurrent ? { netCurrent: amps ? netCurrent : undefined } : {}), ...(classes ? { classes } : {}), ...more } } : {}) }
+  const board: Board = { ...b, ...(netVolts && volts ? { netVolts } : {}), ...(pairs ? { pairTargets: targets } : {}), ...(i.judged ? { judged: i.judged } : {}), ...(i.measured ? { measured: i.measured } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules, ...(netCurrent ? { netCurrent: amps ? netCurrent : undefined } : {}), ...(classes ? { classes } : {}), ...more } } : {}) }
   const mine = parked(aside, i), old = i.waiting ? revive(board, i.waiting, build) : undefined, waiting = mine && old?.waiting ? joinInputs(mine, old.waiting) : mine ?? old?.waiting
   for (const [a, z] of old?.moved ?? []) moved.set(a, z)
   return { board: old?.board ?? board, said: [...said, ...(old?.back.length ? ['Zurückgelegtes'] : [])], lost: [...new Set([...lost, ...old?.lost ?? []])], merged: [...merged, ...old?.merged ?? []], renamed: [...moved].map(([a, z]) => `${a} → ${z}`), back: old?.back ?? [], ...(waiting ? { waiting } : {}) }

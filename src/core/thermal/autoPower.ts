@@ -239,15 +239,16 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     return `${what} unbekannt${named.length ? ` (keine Vorgabe für ${named.join(', ')})` : ''} – in den Regeln vorgeben (Layout, Strom je Leiterbahn) oder hier eintragen.`
   }
   /** Strom durch ein Bauteil in Reihe. Hängt am Netz außer ihm nur ein weiteres Bauteil, fließt der Netzstrom sicher hindurch (forced);
-   *  sonst gilt der kleinste vorgegebene Strom seiner Netze als Obergrenze. Gleiche Bauteile parallel teilen sich den Strom. */
+   *  sonst gilt der kleinste vorgegebene Strom seiner Netze als Obergrenze. Gleiche Bauteile parallel teilen sich den Strom, Widerstände im Verhältnis ihrer Leitwerte. */
   const seriesCurrent = (nets: number[], f: Footprint): Series | undefined => {
-    const twins = nets.length < 2 ? [] : (onNet.get(nets[0]) ?? []).filter(g => g !== f && prefix(g) === prefix(f) && g.value === f.value && nets.every(n => g.pads.some(p => p.net === n)))
+    const twins = nets.length < 2 ? [] : (onNet.get(nets[0]) ?? []).filter(g => g !== f && prefix(g) === prefix(f) && (g.value === f.value || /^R/.test(prefix(f)) && !!ohmOf(f) && !!ohmOf(g)) && nets.every(n => g.pads.some(p => p.net === n)))
+    const own = /^R/.test(prefix(f)) ? 1 / (ohmOf(f) || Infinity) : 0, part = own > 0 ? own / twins.reduce((s, g) => s + 1 / (ohmOf(g) || Infinity), own) : 1 / (twins.length + 1)
     let best: Series | undefined
     for (const n of nets) {
       const i = isGnd(n) && !nets.every(isGnd) ? undefined : iOf(n)
       if (i === undefined || !(i > 0)) continue
       const forced = dcOn(n, f).filter(g => !twins.includes(g)).length === 1
-      if (!best || forced && !best.forced || forced === best.forced && i < best.i) best = { i, net: n, forced, share: 1 / (twins.length + 1) }
+      if (!best || forced && !best.forced || forced === best.forced && i < best.i) best = { i, net: n, forced, share: part }
     }
     return best
   }
@@ -511,7 +512,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     if (cls === 'diode') return PROTECTION.test(f.value) ? undefined : limits.diode(f, diodeInfo(f, r).hi)
     if (cls === 'mosfet' || cls === 'bjt') return limits.transistor(f)
     if (cls === 'ldo') {
-      const g = regOf(f), vi = g.inp !== undefined ? vOf(g.inp) : undefined, vo = g.out !== undefined ? vOf(g.out) : undefined, l = g.out !== undefined ? limits.load(g.out, f) : undefined; if (vi === undefined || vo === undefined || !l || Math.abs(vi) <= Math.abs(vo)) return undefined
+      const g = regOf(f), vi = g.inp !== undefined ? vOf(g.inp) : undefined, vo = g.out !== undefined ? vOf(g.out) : undefined, l = g.out !== undefined ? limits.load(g.out, f) : undefined; if (vi === undefined || vo === undefined || !l || Math.abs(vi) <= Math.abs(vo) || vi * vo < 0) return undefined
       const u = Math.abs(vi) - Math.abs(vo), iq = iqOf(`${f.value} ${r.data?.mpn ?? ''}`), w = u * l.typ + Math.abs(vi) * (iq?.typ ?? 1) / 1000, hi = u * 1.05 * Math.min(l.max, r.data?.ioutMax ?? Infinity) + Math.abs(vi) * (iq?.max ?? IQ_UNKNOWN) / 1000
       return { w: Math.min(w, hi), hi, note: `(${de(vi)} − ${de(vo)}) V · ${fmtA(l.typ)}, höchstens ${fmtA(l.max)}: Summe der Verbraucher an ${netName(g.out!)}${l.who.length ? ` (${l.who.slice(0, 6).join(', ')})` : ''}`, basis: { method: '(Uein − Uaus) · Iaus, Iaus aus der üblichen Stromaufnahme aller Verbraucher', lo: 0, hi, inputs: [inV(g.inp!), inV(g.out!), { name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: 'geschaetzt', ref: f.ref, source: 'Summe der Verbraucher, Richtwerte je Bausteinart' }] } }
     }

@@ -11,7 +11,7 @@ import { netInfo } from '../src/core/quality/common'
 import { placeMetrics } from '../src/core/quality/placeMetrics'
 import { routeMetrics } from '../src/core/quality/routeMetrics'
 import { rulesOf } from '../src/core/rules'
-import { opinionLines, opinionView } from '../src/mcp/quality'
+import { opinionShort as opinionLines, opinionView } from '../src/mcp/quality'
 import { Bench } from './fixtures/bench'
 import { Mini } from './fixtures/miniBoard'
 

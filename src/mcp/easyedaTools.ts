@@ -17,7 +17,7 @@ import { polyArea } from '../core/geom'
 import type { Board, Pour, Vec2 } from '../core/model'
 import { suggestPairs } from '../core/edit/lengths'
 import { guessPairs } from '../core/edit/pairGuess'
-import { opinionLines } from './quality'
+import { opinionShort } from './quality'
 import { critique } from '../core/quality/critique'
 import { releaseState } from '../core/quality/release'
 import { refilled } from '../core/review/limits'
@@ -105,7 +105,7 @@ class Wechsel {
   keepInputs(b: Board) {
     const p = this.pulled, m = this.link; if (this.reading || !p || !m || !this.own(m.path) || p.told === b) return
     const was = p.told ?? p.shown; p.told = b
-    if ((['netVolts', 'stackup', 'copperThickness', 'thickness', 'pairTargets', 'judged', 'rules'] as const).every(k => was[k] === b[k])) return
+    if ((['netVolts', 'stackup', 'copperThickness', 'thickness', 'pairTargets', 'judged', 'measured', 'rules'] as const).every(k => was[k] === b[k])) return
     const i = this.withWaiting(inputsOf(b, p.base, m.inputs), m); if (JSON.stringify(i) === JSON.stringify(m.inputs)) return
     m.inputs = i; this.remember()
   }
@@ -717,7 +717,7 @@ class Wechsel {
       const final = !errors && !unchecked.length && run.verdict === 'bestellfertig' && !work
       return {
         ...(work ? this.mine === m || elsewhere(work) ? { running: `${this.mine === m ? runningText(work) : BUSY_ELSEWHERE} Offene Netze in dieser Prüfung sagen noch nichts.` } : { interrupted: brokenText(work) } : {}),
-        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.renamed.length ? { renamed: `Vorgaben sind mit ihrem Netz gewandert: ${this.renamed.slice(0, 20).join(', ')}${this.renamed.length > 20 ? ' …' : ''}. Stimmt das nicht, am richtigen Netz neu eintragen.` } : {}), ...(this.revived.length ? { back: `Zurückgelegte Vorgaben gelten wieder: ${this.revived.join(', ')}.` } : {}), ...(this.lost.length ? { not_restored: `Zurückgelegt, nicht gelöscht: ${this.lost.join(', ')}. Das Netz ist nicht mehr zu erkennen, oder die Lagenzahl ist eine andere. Taucht es wieder auf, gilt die Vorgabe von selbst wieder. Sonst mit dem Nutzer klären, am heutigen Netz neu eintragen und danach easyeda_check mit drop_waiting: true.` } : {}), ...(this.merged.length ? { conflict: `Widersprüchliche Vorgaben: ${this.merged.join('; ')}. Sind die Netze absichtlich verbunden? Sonst ist es ein Kurzschluss. Mit dem Nutzer klären und den richtigen Wert eintragen; der andere bleibt zurückgelegt, bis die Netze wieder getrennt sind oder easyeda_check mit drop_waiting: true ihn verwirft.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(b.tracks.length ? { layout_opinion: opinionLines(b) } : {}), ...(stock ? { stock } : {}),
+        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.renamed.length ? { renamed: `Vorgaben sind mit ihrem Netz gewandert: ${this.renamed.slice(0, 20).join(', ')}${this.renamed.length > 20 ? ' …' : ''}. Stimmt das nicht, am richtigen Netz neu eintragen.` } : {}), ...(this.revived.length ? { back: `Zurückgelegte Vorgaben gelten wieder: ${this.revived.join(', ')}.` } : {}), ...(this.lost.length ? { not_restored: `Zurückgelegt, nicht gelöscht: ${this.lost.join(', ')}. Das Netz ist nicht mehr zu erkennen, oder die Lagenzahl ist eine andere. Taucht es wieder auf, gilt die Vorgabe von selbst wieder. Sonst mit dem Nutzer klären, am heutigen Netz neu eintragen und danach easyeda_check mit drop_waiting: true.` } : {}), ...(this.merged.length ? { conflict: `Widersprüchliche Vorgaben: ${this.merged.join('; ')}. Sind die Netze absichtlich verbunden? Sonst ist es ein Kurzschluss. Mit dem Nutzer klären und den richtigen Wert eintragen; der andere bleibt zurückgelegt, bis die Netze wieder getrennt sind oder easyeda_check mit drop_waiting: true ihn verwirft.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(b.tracks.length ? { layout_opinion: opinionShort(b, run.open_points) } : {}), ...(stock ? { stock } : {}),
         ...(first ? {} : { fixed: c.fixed.slice(0, 20), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
         ...(first ? {} : { still_open: view(c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }),
         ...(run.blockers?.length ? { blockers: run.blockers } : {}), ...(run.open_points?.length ? { open_points: run.open_points } : {}), ...(unchecked.length ? { not_checked: unchecked } : {}), ...(fixes.length ? { fixes } : {}), ...(r.drcTotal && r.drcTotal > 300 ? { easyeda_total: r.drcTotal } : {}),

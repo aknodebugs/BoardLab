@@ -16,7 +16,8 @@ import { INSTRUCTIONS, registerTools } from '../mcp/tools'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import type { ToolDef, ToolRunner } from './local'
-import { together } from './together'
+import { NotTaken, together } from './together'
+import { NOTES } from '../mcp/calcTools'
 
 /** Verbindung zur Oberfläche, in der das Projekt geöffnet ist. */
 export interface LiveBridge {
@@ -48,7 +49,8 @@ export async function startLiveServer(bridge: LiveBridge, o: { memo?: SessionMem
       // abwarten: Manche Werkzeuge lesen erst eine Datei (datasheet_import) – ihre Änderung gibt es erst danach
       let out: Awaited<T>
       try { out = await run() } finally { try { bridge.memo?.(session.exportMemo()) } catch { /* Gedächtnis ist Zugabe */ } }
-      return changes && session.board && session.board !== before ? await shared.push(name, before, docs, out) : out
+      if (!changes || !session.board || session.board === before) return out
+      try { return await shared.push(name, before, docs, out) } catch (e) { if (NOTES.has(name) && e instanceof NotTaken) return out; throw e }
     })
     queue = job.catch(() => undefined)
     return job as Promise<T>

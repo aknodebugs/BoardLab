@@ -214,8 +214,8 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       const who = g.refs.length > 1 ? `${g.refs.slice(0, 4).join(', ')}${g.refs.length > 4 ? ' …' : ''}` : g.refs[0]
       const pct = Math.round(g.r * 100), bigger = BIGGER[g.size]
       const big = bigger ? mlccRetention(g.c, bigger, g.diel, g.u) : undefined
-      // Ist der Bedarf des Reglers nicht bekannt, bleibt es eine Warnung: Ob der Rest reicht, hat niemand geprüft
-      add(short || need?.have === undefined && g.reg.length ? 'warn' : 'info', 'mlcc-dc-bias', `${who}: ${fmtC(g.c)} ${g.size} behält bei ${de(g.u)} V nur etwa ${pct} %`,
+      // Gewarnt wird, wenn der bekannte Bedarf des Reglers verfehlt ist. Ist er nicht hinterlegt, sagt der Hinweis das; ein Verlust allein ist kein Fehler
+      add(short ? 'warn' : 'info', 'mlcc-dc-bias', `${who}: ${fmtC(g.c)} ${g.size} behält bei ${de(g.u)} V nur etwa ${pct} %`,
         `Keramikkondensatoren der Klasse 2 verlieren unter Gleichspannung Kapazität. Richtwert für ${g.size} ${g.diel}${g.assumed ? ' (Dielektrikum nicht angegeben – X5R angenommen, ungünstigster der üblichen Typen)' : ''}${g.rated ? `, ${de(g.rated, 1)} V Nennspannung` : ''} an ${g.nets}: wirksam etwa ${fmtC(g.c * g.r)} statt ${fmtC(g.c)} (bei 25 °C, ohne Toleranz und Alterung).` +
         (need?.have !== undefined ? ` Der Regler ${need.ref} braucht dort ${fmtC(need.f)} (${need.src}); mit allen Kondensatoren des Netzes sind etwa ${fmtC(need.have)} wirksam${short ? `, ${need.real ? 'also weniger als verlangt.' : 'also weniger als die Hälfte: Die Regelung kann schwingen.'}` : '.'}`
           : g.reg.length ? ` Der Kondensator sitzt am Regler ${g.reg.join(', ')}. Dessen Mindestkapazität ist hier nicht hinterlegt und nicht geprüft; sie muss nach dem Verlust noch erreicht werden.` : ` In einem Filter steigt die Eckfrequenz im selben Verhältnis (hier etwa auf das ${de(1 / g.r, 1)}-Fache).`) +

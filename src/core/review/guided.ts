@@ -2,6 +2,7 @@
 // Messabgriffe, Fühler, offene Punkte), und stellt dazu feste Fragen. Beurteilen muss sie, wer das Datenblatt kennt: eine verbundene KI oder ein Mensch.
 // BoardLab ruft selbst keine KI auf. Die Antworten stehen im Projekt (Board.judged), getrennt von den eigenen Befunden, mit dem Fingerabdruck der
 // betroffenen Teile: Ändert sich daran etwas, ist die Frage wieder offen.
+import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { lcscOf, mpnOf } from '../export/jlc'
@@ -96,7 +97,7 @@ const SENSOR = /^(RT|NTC|TH)$/, HOT = /^(Q|U|IC|L|D|T)$/
 const isShunt = (f: Footprint) => /^R/.test(prefix(f)) && f.pads.filter(isPin).length >= 2 && (ohmOf(f) ?? 9) <= 0.5 && (ohmOf(f) ?? 0) > 0
 const isClamp = (f: Footprint) => /TVS|ESD|SM[ABCF]J?\d|PESD|USBLC|SRV05|P6KE|BZ[TXV]|MMSZ|PTVS|TPD\d/i.test(`${f.value} ${f.lib}`) && /^(D|ZD|DZ|TVS|U|CR|VR)$/.test(prefix(f))
 
-const memo = new WeakMap<Board, GuidedBlock[]>()
+const memo = new BoardMemo<GuidedBlock[]>()
 /** Alle Funktionsblöcke der Platine mit ihren Fragen */
 export function guidedBlocks(board: Board): GuidedBlock[] {
   const had = memo.get(board); if (had) return had
