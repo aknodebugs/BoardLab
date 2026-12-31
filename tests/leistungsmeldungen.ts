@@ -8,9 +8,10 @@ import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { checkOrderedPart } from '../src/core/export/orderedPart'
 import type { Board, Footprint, Track } from '../src/core/model'
 import { classify } from '../src/core/packages'
-import { soundness } from '../src/core/quality/sound'
+import { barNeeded, soundness } from '../src/core/quality/sound'
 import { designReview } from '../src/core/review/review'
 import { padRoles } from '../src/core/review/voltages'
+import { rulesOf } from '../src/core/rules'
 import { ercCheck } from '../src/core/schematic/erc'
 import { autoPowers } from '../src/core/thermal/autoPower'
 import { schaltung, type P } from './fixtures/schaltung'
@@ -32,12 +33,14 @@ console.log('Parallele Messwiderstände teilen den Strom nach ihrem Leitwert')
 console.log('Hals am schmalen Anschluss')
 {
   /** Bahn von einem 0,35-mm-Anschluss bis zur 1,3-mm-Bahn: len mm lang */
-  const neck = (len: number, amps: number, padW = 0.35) => {
+  const neck = (len: number, amps: number, padW = 0.35, plane?: (x: number, y: number) => { x0: number; x1: number }) => {
     const b = schaltung([['U1', 'TPA3118D2', 'HTSSOP-32', '1/OUT:SW 2/GND:GND'], ['L1', '10uH 5A', 'L', '1:SW 2:OUT'], J('OUT')], { SW: amps }), n = b.nets.indexOf('SW'), p = b.footprints[0].pads[0], q = b.footprints[1].pads[0]; p.size = { x: padW, y: 1.7 }; q.size = { x: 3, y: 3 }
     q.at = { x: p.at.x + len + 6, y: p.at.y + 6 }; const m = { x: p.at.x + len, y: p.at.y }, k = { x: q.at.x, y: m.y }
-    b.tracks.push(...([[p.at, m, 0.35], [m, k, 1.3], [k, q.at, 1.3]] as const).map(([a, c, w]): Track => ({ layer: 'F.Cu', a, b: c, w, net: n }))); return trackLoads(b).find(l => l.name === 'SW')!
+    b.tracks.push(...([[p.at, m, 0.35], [m, k, 1.3], [k, q.at, 1.3]] as const).map(([a, c, w]): Track => ({ layer: 'F.Cu', a, b: c, w, net: n }))); if (plane) { const { x0, x1 } = plane(p.at.x, len), y = p.at.y; b.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; b.zones.push({ net: b.nets.indexOf('GND'), layer: 'In1.Cu', filled: true, polys: [[{ x: x0, y: y - 4 }, { x: x1, y: y - 4 }, { x: x1, y: y + 4 }, { x: x0, y: y + 4 }]] } as never) }
+    return trackLoads(b).find(l => l.name === 'SW')!
   }
   ok(!neck(2.2, 2.7).weak.length, 'gerechnet unter 10 K und nicht schmaler als der Anschluss: nicht zu schmal'); ok(neck(5, 2.7).weak.length > 0, '5 mm lang, über 10 K: gemeldet'); ok(neck(3.1, 2.7, 2).weak.length > 0, 'breiter Anschluss, schmale Bahn: gemeldet')
+  ok(neck(3.3, 2.7).weak.length > 0 && !neck(3.3, 2.7, 0.35, (x, l) => ({ x0: x - 2, x1: x + l + 2 })).weak.length, 'Massefläche auf der Nachbarlage kühlt den Hals: nicht mehr zu schmal'); ok(neck(3.3, 2.7, 0.35, (x, l) => ({ x0: x - 2, x1: x + l - 0.5 })).weak.length > 0, 'Fläche reicht nicht unter den ganzen Hals: gemeldet')
 }
 console.log('Stromschiene laut Aufdruck')
 {
@@ -45,6 +48,9 @@ console.log('Stromschiene laut Aufdruck')
   const b = (text: string, two = true) => { const x = schaltung([['X1', 'M5', 'TH-4', '1:PGND 2:PGND'], ['X2', 'M5', 'TH-4', two ? '1:PGND 2:PGND' : '1:PGND 2:GND']]); x.footprints.forEach(thru); x.texts.push({ text, at: { x: 1, y: 1 }, size: 1, rot: 0, layer: 'F.SilkS' } as never); return x }, n = (x: Board) => x.nets.indexOf('PGND')
   const bar = b('STROMSCHIENE PGND  Cu 12 x 3'); ok(printedBar(bar, n(bar))?.cross === 36 && printedBar(bar, n(bar))!.at.length === 2, 'zwei Klemmen und der Name im Aufdruck: Schiene mit 36 mm²')
   for (const [x, m] of [[b('STROMSCHIENE PGND2'), 'anderes Netz im Aufdruck'], [b('PGND'), 'nur der Netzname'], [b('STROMSCHIENE PGND', false), 'nur eine Klemme ganz an diesem Netz']] as const) ok(!printedBar(x, n(x)), `${m}: keine Schiene`)
+  // Zwei Klemmen an 0,5 mm Kupfer: Mit der Schiene reicht es, ohne sie nicht. Das steht als offener Punkt da, denn die Schiene fehlt in der Stückliste
+  const need = (text: string, w: number) => { const x = b(text); x.rules = { ...rulesOf(x), netCurrent: { PGND: 40 } }; const [p, q] = x.footprints.map(f => f.pads[0].at); x.tracks.push({ layer: 'F.Cu', a: p, b: { x: q.x, y: p.y }, w, net: n(x) }, { layer: 'F.Cu', a: { x: q.x, y: p.y }, b: q, w, net: n(x) }); return x }
+  const lack = need('STROMSCHIENE PGND  Cu 12 x 3', 0.5); ok(barNeeded(lack).length === 1 && soundness(lack, designReview(lack)).risks.some(r => /Stromschiene/.test(r.key) && r.single), `nur mit Schiene genug Kupfer: ${barNeeded(lack)[0]?.text}`); ok(!barNeeded(need('STROMSCHIENE PGND  Cu 12 x 3', 60)).length, 'Kupfer reicht auch ohne Schiene: nichts'); ok(!barNeeded(need('PGND', 0.5)).length, 'keine Schiene im Aufdruck: die Breitenprüfung meldet selbst')
 }
 console.log('Fläche mit schmaler Lücke daneben: Der Strom jenseits der Lücke gehört nicht zum Hals')
 {

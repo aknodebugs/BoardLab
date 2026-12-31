@@ -59,7 +59,7 @@ export function releaseView(s: ReleaseState) {
     blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
     ...(s.stress ? { stress_test: { summary: stressSummary(s.stress), fails: s.stress.probes.filter(p => p.state === 'hält nicht').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`) } } : {}),
-    order: s.order, open_points: s.todo, ...(s.points.length || s.decide.length ? { how_to_close: waysOf(s) } : {}), ...(s.taken.length ? { accepted_not_solved: s.taken.map(({ text, reason }) => ({ text, reason })) } : {}), user_must_confirm: s.confirm, ...(s.judged.length ? { judged_by_ai: s.judged } : {}), not_checked: s.notChecked,
+    order: s.order, open_points: s.todo, ...(s.points.length || s.decide.length ? { how_to_close: waysOf(s) } : {}), ...(s.taken.length ? { accepted_not_solved: s.taken.map(({ text, reason }) => ({ text, reason })) } : {}), user_must_confirm: s.confirm, ...(s.judged.length ? { judged_by_ai: s.judged } : {}), not_checked: s.notChecked, ...(s.coverage.topics.length ? { not_checked_details: 'einzeln: design_review mit open: true' } : {}),
     next: s.verdict === 'bestellfertig' ? `${s.taken.length ? 'accepted_not_solved, ' : ''}user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.` : nextAfterRelease(s)
   }
 }

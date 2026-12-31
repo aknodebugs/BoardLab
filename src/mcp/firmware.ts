@@ -26,6 +26,12 @@ function serialOf(all: string[]) {
   return { serial, ...(cut || left ? { serial_cut: `${cut} Zeilen gekürzt, ${all.length < 400 ? '' : 'mindestens '}${left} ältere weggelassen` } : {}) }
 }
 
+/** Befunde, die der gerechnete Sketch an der Platine zeigt; sie gehören ins Gesamturteil */
+export const firmwareNotes = (o: { findings?: { state: string; title: string }[]; not_on_board?: string; sketch_stopped?: string }): { text: string; level: 'warn' | 'error' }[] => [
+  ...(o.sketch_stopped ? [{ text: `Der Sketch bricht ab: ${o.sketch_stopped}`, level: 'error' as const }] : []), ...(o.not_on_board ? [{ text: o.not_on_board, level: 'warn' as const }] : []),
+  ...(o.findings ?? []).map(f => ({ text: f.title, level: f.state === 'error' ? 'error' as const : 'warn' as const }))
+]
+
 export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
   if (a.sketch !== undefined && a.path) throw new Error('Entweder sketch (Quelltext) oder path (Datei) angeben, nicht beides.')
   const src = a.path ? readFileSync(files.read(a.path, 'sketch'), 'utf8') : a.sketch

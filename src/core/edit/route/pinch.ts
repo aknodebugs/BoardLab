@@ -10,6 +10,7 @@ import { ipc2221Current, ipc2221Width } from '../../checks'
 import { netCurrents, planesAt, SPREAD_R } from '../../current/ampacity'
 import { barrelCopper, foil } from '../../current/barrel'
 import { layerDepths } from '../../stackup'
+import { K_FR4_Z } from '../../thermal/solver'
 import { inOwnPad, loadPaths } from '../../current/loadPath'
 import { SPARE_SLACK, shareOf } from '../../current/viaShare'
 import { neckSegments } from '../../drc'
@@ -45,6 +46,19 @@ function viaSink(board: Board, net: number, layer: string, p: Vec2, I: number): 
   return { g: 1 / (L / (K_CU * A) + ln / (2 * Math.PI * K_CU * t)), q: I * I * rho * (L / A + ln / (4 * Math.PI * t)) }
 }
 /**
+ * Liegt die Bahn auf ganzer Länge über einer gefüllten Fläche eines anderen Netzes auf der Nachbarlage (eine des eigenen führt selbst Strom und ist warm), leitet das FR4 dazwischen ihre Wärme dorthin:
+ * λ·w/h je Meter (W/(m·K)), ohne die Streuung am Rand, also zu wenig. Die Fläche selbst gilt als kalt: Eine kurze Engstelle setzt einige zehn Milliwatt um
+ */
+function intoPlane(board: Board, t: Track, w: number): number {
+  const L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), i = board.copperLayers.indexOf(t.layer); if (t.m || L < 1e-6 || i < 0) return 0
+  const depth = layerDepths(board), ux = (t.b.x - t.a.x) / L, uy = (t.b.y - t.a.y) / L, n = Math.max(2, Math.ceil(L / 0.4)), spots = Array.from({ length: n + 1 }, (_, k) => k / n * L).flatMap(s => [-w / 2, 0, w / 2].map(d => ({ x: t.a.x + ux * s - uy * d, y: t.a.y + uy * s + ux * d })))
+  return [i - 1, i + 1].reduce((sum, k) => {
+    const l = board.copperLayers[k]; if (!l) return sum
+    const fills = board.zones.filter(z => z.layer === l && z.filled && z.net > 0 && z.net !== t.net), in1 = (p: Vec2) => fills.some(z => z.polys.some((q, j) => pointInPoly(p.x, p.y, q) && !z.holes?.[j]?.some(h => pointInPoly(p.x, p.y, h))))
+    const h = Math.abs(depth[k] - depth[i]) - (foil(board, l) + foil(board, t.layer)) / 2; return h > 0.03 && spots.every(in1) ? sum + K_FR4_Z * w / h : sum
+  }, 0)
+}
+/**
  * Erwärmung je zusammenhängender Engstelle. weak: zu schmale Bahnen mit ihrer nutzbaren Breite; amps: Strom des Netzes.
  * Fehlt einer Bahn der Eintrag im Ergebnis, ist nichts gerechnet: kein Strom bekannt oder kein breites Kupfer angeschlossen.
  */
@@ -58,20 +72,22 @@ export function pinchHeat(board: Board, weak: Map<Track, number>, amps: (t: Trac
     const h = (board.copperThickness?.[first.layer] ?? 0.035) / 1000, rho = rhoCu(60)
     // Knoten: Enden der Stücke und Stellen, an denen ein anderes Stück einmündet
     const nodes: Vec2[] = [], node = (p: Vec2) => { let i = nodes.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) < 0.02); if (i < 0) i = nodes.push(p) - 1; return i }
-    const edges: { a: number; b: number; g: number; q: number }[] = []; let len = 0
+    const edges: { a: number; b: number; g: number; q: number }[] = [], down = new Map<number, number>(); let len = 0
     for (const t of part) {
       const L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y); if (L < 1e-6) continue
       // ein Bogen ist länger als seine Sehne und wird entsprechend wärmer
       const bow = t.m ? arcPoints(t.a, t.m, t.b, 0.05).reduce((s, p, i, q) => i ? s + Math.hypot(p.x - q[i - 1].x, p.y - q[i - 1].y) : 0, 0) / L : 1; len += L * bow
       const at = (p: Vec2) => Math.max(0, Math.min(1, ((p.x - t.a.x) * (t.b.x - t.a.x) + (p.y - t.a.y) * (t.b.y - t.a.y)) / L / L)), cuts = [t.a, t.b, ...part.flatMap(s => s === t ? [] : [s.a, s.b].filter(p => near(t, p)))].map(p => ({ p, f: at(p) })).sort((p, q) => p.f - q.f)
-      const A = weak.get(t)! / 1000 * h, I = amps(t)!
-      for (let i = 1; i < cuts.length; i++) { const a = node(cuts[i - 1].p), b = node(cuts[i].p), l = (cuts[i].f - cuts[i - 1].f) * L * bow / 1000; if (a !== b) edges.push({ a, b, g: K_CU * A / Math.max(l, 1e-6), q: I * I * rho * l / A }) }
+      const A = weak.get(t)! / 1000 * h, I = amps(t)!, out1 = intoPlane(board, t, weak.get(t)!)
+      // Mit Wärmeabfluss nach unten fällt die Temperatur nicht mehr als Parabel ab: feiner teilen
+      if (out1) for (let i = cuts.length - 1; i > 0; i--) { const f0 = cuts[i - 1].f, f1 = cuts[i].f, n = Math.ceil((f1 - f0) * L / 0.25); for (let k = n - 1; k > 0; k--) { const f = f0 + (f1 - f0) * k / n; cuts.splice(i, 0, { p: { x: t.a.x + (t.b.x - t.a.x) * f, y: t.a.y + (t.b.y - t.a.y) * f }, f }) } }
+      for (let i = 1; i < cuts.length; i++) { const a = node(cuts[i - 1].p), b = node(cuts[i].p), l = (cuts[i].f - cuts[i - 1].f) * L * bow / 1000; if (a !== b) { edges.push({ a, b, g: K_CU * A / Math.max(l, 1e-6), q: I * I * rho * l / A }); if (out1) for (const n of [a, b]) down.set(n, (down.get(n) ?? 0) + out1 * l / 2) } }
     }
     // breites Kupfer: eine Bahn in Sollbreite oder eine, die in der Leistungsfläche breit genug ist (nicht der Hals am Pad)
     const others = board.tracks.filter(t => t.net === first.net && t.layer === first.layer && !weak.has(t) && !same.has(t) && !necks.has(t)), cold = nodes.map(p => others.some(t => near(t, p)) || inPlane(board, first.net, first.layer, p))
     const top = Math.max(...part.map(t => amps(t)!)), sink = nodes.map((p, i) => cold[i] ? undefined : viaSink(board, first.net, first.layer, p, top))
     if (!cold.includes(true) && !sink.some(Boolean)) continue
-    const T = nodes.map(() => 0), G = nodes.map(() => 0), Q = nodes.map(() => 0); sink.forEach((s, i) => { if (s) { G[i] += s.g; Q[i] += s.q } }); for (const e of edges) { G[e.a] += e.g; G[e.b] += e.g; Q[e.a] += e.q / 2; Q[e.b] += e.q / 2 }
+    const T = nodes.map(() => 0), G = nodes.map(() => 0), Q = nodes.map(() => 0); sink.forEach((s, i) => { if (s) { G[i] += s.g; Q[i] += s.q } }); for (const [i, g] of down) G[i] += g; for (const e of edges) { G[e.a] += e.g; G[e.b] += e.g; Q[e.a] += e.q / 2; Q[e.b] += e.q / 2 }
     for (let k = 0; k < 4000; k++) { let d = 0; const S = Q.slice(); for (const e of edges) { S[e.a] += e.g * T[e.b]; S[e.b] += e.g * T[e.a] } for (let i = 0; i < T.length; i++) if (!cold[i] && G[i]) { const v = S[i] / G[i]; d = Math.max(d, Math.abs(v - T[i])); T[i] = v } if (d < 1e-4) break }
     // ohne Weg zum breiten Kupfer ist nichts gerechnet
     const seen = new Set(nodes.map((_, i) => i).filter(i => cold[i] || sink[i])); for (let more = true; more;) { more = false; for (const e of edges) if (seen.has(e.a) !== seen.has(e.b)) { seen.add(e.a); seen.add(e.b); more = true } }

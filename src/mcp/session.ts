@@ -75,7 +75,8 @@ import { refillZones } from '../core/edit/pour'
 import { besideBoard, strayCopper } from './handGeo'
 import { DRC_ORDER, runDrc, drcSummary, type DrcKind } from '../core/drc'
 import { mainsLimits, mainsNets } from '../core/safety/mains'
-import { designReview, designReviewSplit } from '../core/review/review'
+import { designReview, designReviewSplit, openPoints } from '../core/review/review'
+import { valueCoverage } from '../core/quality/coverage'
 import { addWaiver, canWaive, makeWaiver, removeWaiver, WAIVER_AREA } from '../core/review/waivers'
 import { dfmReport } from '../core/dfm/findings'
 import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../core/review/waiverReport'
@@ -124,7 +125,8 @@ import { boardOnlyRefs } from '../core/edit/edit'
 import { isFiducial } from '../core/model'
 import { applyTestPoint, testPointFootprint, testPointPlan, tpLibId, TP_SIZES } from '../core/edit/testpoints'
 import { applyFiducials, fiducialFootprint, fiducialNeed, fiducialPlan, FID_LIB_ID } from '../core/edit/fiducials'
-import { checkFirmware, type FirmwareArgs } from './firmware'
+import { checkFirmware, firmwareNotes, type FirmwareArgs } from './firmware'
+import { noteTool } from '../core/current/measured'
 import { tidySilk, tidyText } from '../core/edit/silkTidy'
 import { simRun, simMonteCarlo, simFaults, simSpice, type SimRunArgs, type SimMcArgs, type SimFaultArgs, type SimSpiceArgs } from './sim'
 import { thermalCompare, hotLoop, connectorCheck, type ThermalCompareArgs, type ConnectorCheckArgs } from './checks3'
@@ -875,7 +877,7 @@ export class Session {
 
   // ---------- Entwurfsprüfung ----------
   guidedReview(a: GuidedArgs) { const r = guidedReview(this.need(), a); if (r.board) this.board = r.board; return r.out }
-  designReview(a: { brief?: boolean }) {
+  designReview(a: { brief?: boolean; open?: boolean }) {
     // Der Text entsteht immer: Dabei fällt eine Platine mit unbrauchbaren Maßen auf, die sonst ohne Befund durchginge
     const b = this.need(), circuit = reviewBrief(b)
     // eine große Schaltung füllt als Text die ganze Antwort – dann nur auf ausdrücklichen Wunsch
@@ -887,6 +889,7 @@ export class Session {
       ...(hot.length ? { too_hot: hot } : {}),
       ...(chips.length ? { chips: { summary: chipSummary(chips), rows: chips.slice(0, 40).map(r => `${r.ref} ${r.value}: ${r.pins} Anschlüsse, ${r.ok} in Ordnung, ${r.bad} Befund, ${r.unknown} nicht geprüft`) } } : {}),
       findings: found.map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
+      ...(a.open ? { open_points: [...valueCoverage(b).topics.map(t => ({ need: t.need, how: t.how, points: t.points, checks: t.checks })), ...((l: [string, string[]][]) => l.length ? [{ need: 'Beschaltung', how: 'mit dem Datenblatt vergleichen', points: l.length, checks: l.map(([k, parts]) => ({ check: k.split(' – ')[0], missing: k.split(' – ').slice(1).join(' – '), parts })) }] : [])(openPoints.get(b) ?? [])] } : {}),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
       ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, circuit })
     }
@@ -1002,7 +1005,11 @@ export class Session {
   calcResistors(a: CalcResistorsArgs) { return calcResistors(a) }
   // ---------- Schaltungssimulation (Logik in sim.ts; lesen nur)
   simRun(a: SimRunArgs) { return simRun(this.need(), a) }
-  checkFirmware(a: FirmwareArgs) { return checkFirmware(this.need(), a, this.files) }
+  checkFirmware(a: FirmwareArgs) {
+    const out = checkFirmware(this.need(), a, this.files), ref = out.controller?.ref
+    if (ref && 'pins_used' in out) this.board = noteTool(this.need(), 'Firmware', ref, firmwareNotes(out))
+    return out
+  }
   simMonteCarlo(a: SimMcArgs) { return simMonteCarlo(this.need(), a) }
   simFaults(a: SimFaultArgs) { return simFaults(this.need(), a) }
   simSpice(a: SimSpiceArgs) { return simSpice(this.need(), a) }

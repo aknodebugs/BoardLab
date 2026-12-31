@@ -5,7 +5,9 @@ import type { Session } from './session'
 
 type Shape = Record<string, z.ZodTypeAny>
 /** Was ein Werkzeug anfasst: true = liest nur; false = ändert das Projekt; 'replace' = ersetzt oder entfernt darin etwas; 'files' = schreibt Dateien, das Projekt bleibt */
-export type ToolMode = boolean | 'files' | 'replace'
+export type ToolMode = boolean | 'files' | 'replace' | 'note'
+/** Rechnen nur und legen das Ergebnis für das Gesamturteil an der Platine ab: Hat der Nutzer sie inzwischen geändert, gilt die Antwort trotzdem */
+export const NOTES = new Set(['power_thermal', 'check_firmware'])
 export type ToolFn = <T extends Shape>(name: string, description: string, shape: T, run: (a: z.infer<z.ZodObject<T>>) => unknown, mode?: ToolMode) => void
 
 export function registerCalcTools(tool: ToolFn, s: Session) {

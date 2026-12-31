@@ -91,6 +91,7 @@ import { autoPowers, effectivePowers, knownPowers, userFromEffective } from '@co
 import { useCatalogNotes } from './partPrices'
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
+import { measuredOf, mergeMeasured, type Measured } from '@core/current/measured'
 import { noEnd, type FlowRun } from './flowRun'
 import { heatState, tjState } from './thermalText'
 import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
@@ -294,6 +295,8 @@ export function App() {
   const [curProgress, setCurProgress] = useState<number | null>(null)
   /** letzter gemeinsamer Lauf (core/current/coupled.ts), auch wenn es keinen Endzustand gibt */
   const [flowRes, setFlowRes] = useState<FlowRun | null>(null)
+  /** engste Stellen und zu heiße Teile der letzten Rechnung, mit der Kennung des Kupfers von damals (core/current/measured.ts) */
+  const [flowSeen, setFlowSeen] = useState<Measured | null>(null)
   const [runKind, setRunKind] = useState<RunKind>('zusammen')
   /** laufende Rechnung und die letzte mit Wärme; again wird mit dem nächsten Stand der Platine neu gestartet */
   const running = useRef<RunKind | null>(null), lastRun = useRef<RunKind | null>(null), again = useRef<RunKind | null>(null)
@@ -983,12 +986,12 @@ export function App() {
       if (both) {
         const r = e.data.res as FlowRun, good = r.state === 'ok' || r.state === 'ohne'
         running.current = null
-        setFlowRes(r); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
+        setFlowRes(r); setFlowSeen(measuredOf(board, r.coupled)); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
         if (r.thermal) showHeat(r.thermal); else { setResult(null); setBaseline(null); setPlaying(false) }
         return
       }
       const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
-      setFlowRes(null); setCurResults(results); setCurErrors(errors); setCurSig(sig)
+      setFlowRes(null); setFlowSeen(measuredOf(board, { results, temps: [], converged: true })); setCurResults(results); setCurErrors(errors); setCurSig(sig)
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
@@ -1044,7 +1047,7 @@ export function App() {
     worker.current?.terminate(); curWorker.current?.terminate(); simWorker.current?.terminate()
     { const h = haveRes.current; if (h.thermal || h.emc) setStaleRes(s => ({ thermal: s.thermal || h.thermal, emc: s.emc || h.emc })) }
     running.current = again.current = null
-    setResult(null); setFlowRes(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setCurResults([]); setCurErrors([]); setCurSig(''); setCurProgress(null); setEmc(null); setEmcNet(null)
+    setResult(null); setFlowRes(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setFlowSeen(null); setCurResults([]); setCurErrors([]); setCurSig(''); setCurProgress(null); setEmc(null); setEmcNet(null)
     setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null)
   }, [])
   /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */
@@ -1731,7 +1734,9 @@ export function App() {
   // Ein Gesamturteil für Prüfung, Schrittleiste und Bestellansicht; Stückzahl, Bestand und Dateien kommen aus der Bestellansicht dazu
   const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState(false)
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
-  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
+  // Was „Strom & Wärme“ gerade gefunden hat, gehört ins Urteil, auch ohne Endzustand
+  const judgedBoard = useMemo(() => board && flowSeen ? { ...board, measured: mergeMeasured(board.measured, flowSeen) } : board, [board, flowSeen])
+  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : judgedBoard, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
   const source = useSource({
@@ -1748,7 +1753,7 @@ export function App() {
     const v = verdict.data; if (!v || counts?.failed) return
     // Während neu gerechnet wird, zeigt der Schritt kein altes Grün
     if (verdict.busy && v.verdict === 'bestellfertig') { setStepSt(s => ({ ...s, bom: { k: 'open', t: 'Gesamturteil wird neu gerechnet' } })); return }
-    const k = v.verdict === 'nicht fertig' ? 'bad' : v.verdict === 'fast fertig' ? 'warn' : 'ok'
+    const k = v.verdict === 'nicht fertig' ? 'bad' : v.verdict === 'bestellfertig' ? 'ok' : 'warn'
     setStepSt(s => ({ ...s, bom: { k, t: `Gesamturteil: ${v.verdict}` }, ...(k === 'bad' || s.checks?.k === 'ok' ? { checks: { k, t: `Gesamturteil: ${v.verdict}${s.checks?.k !== 'ok' && s.checks ? `, ${s.checks.t}` : ''}` } } : {}) }))
   }, [verdict.data, verdict.busy, counts])
   const electrics = useElectrics(preview ? null : board, curOpts, [curFresh, curResults, flowRes])

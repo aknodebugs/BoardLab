@@ -196,7 +196,7 @@ Nachtrag: ${n}`
         </div>)}</div>
         {/* fertig: zuerst das Ergebnis, der Verlauf auf Klick */}
         {s && <div className="escore">
-          <div className={'ebig ' + (s.grade === 'bestellfertig' ? 'ok' : s.grade === 'fast fertig' ? 'mid' : 'bad')} title="Die Layoutnote bewertet nur Anordnung und Verlegung. Das Urteil berücksichtigt auch Sperren, Auftrag und Bestellung."><strong>{s.grade[0].toUpperCase() + s.grade.slice(1)}</strong><span>Layoutnote {s.score === null ? 'nicht bewertbar' : `${fmt(s.score)} von 100`}</span></div>
+          <div className={'ebig ' + (s.grade === 'bestellfertig' ? 'ok' : s.grade === 'nicht fertig' ? 'bad' : 'mid')} title="Die Layoutnote bewertet nur Anordnung und Verlegung. Das Urteil berücksichtigt auch Sperren, Auftrag und Bestellung."><strong>{s.grade[0].toUpperCase() + s.grade.slice(1)}</strong><span>Layoutnote {s.score === null ? 'nicht bewertbar' : `${fmt(s.score)} von 100`}</span></div>
           <div className="eparts">{s.parts.map(x => <div key={x.part} title={x.detail}><span>{x.part}</span><i><em style={{ width: `${Math.round(x.points / Math.max(0.01, x.max) * 100)}%` }} /></i><small>{x.points === 0 && /nicht geprüft/i.test(x.detail) ? 'ungeprüft' : `${fmt(x.points)}/${x.max}`}</small></div>)}</div>
         </div>}
         {s && scoreBasis(s) && <div className="hint">{scoreBasis(s)}</div>}

@@ -1,0 +1,97 @@
+// Das Gesamturteil kennt jeden Befund: Was eine einzelne Prüfung warnt, steht auch dort. Dazu die Stromdichte aus power_thermal, Befunde an Sketch
+// und Gegenplatine, „Schaltung nicht beurteilt“ und die gebündelte Liste „nicht geprüft“.   npx tsx tests/urteilVollstaendig.ts
+import { loadProject, saveProject } from '../src/core/edit/project'
+import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
+import { mergeMeasured, measuredState, noteTool, partKey, tightJudge, type CopperNote } from '../src/core/current/measured'
+import { copperKey } from '../src/core/quality/kelvin'
+import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
+import { orderCheck } from '../src/core/export/order'
+import { setNetCurrentTool } from '../src/mcp/calc'
+import { setNetVoltageTool } from '../src/core/design/netVolts'
+import type { Board, Track } from '../src/core/model'
+import { valueCoverage } from '../src/core/quality/coverage'
+import { acceptPoints, boardRelease } from '../src/core/quality/verdict'
+import { powerThermal } from '../src/mcp/layoutTools'
+import { Session } from '../src/mcp/session'
+import { verdictView } from '../src/renderer/src/verdictJob'
+import { BAUER, muster } from './golden/boards'
+import { befunde } from './golden/check'
+import { FEHLER } from './golden/faults'
+import type { Katalog } from './golden/kit'
+import { schaltung, type P } from './fixtures/schaltung'
+
+let failed = 0
+const ok = (c: unknown, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
+
+console.log('Kein Befund, den nur eine einzelne Prüfung kennt')
+{
+  const lines = (b: Board, k: Katalog) => { const s = boardRelease(b, { order: orderCheck(b, k, 5) }); return [...s.blockers.map(g => `${g.title}: ${g.detail}`), ...s.todo, ...s.confirm].filter(t => !/^(Bestellnummer nicht geprüft|Drehung in der|Anschlussbelegung der)/.test(t)) }
+  /** steht mit derselben Überschrift da, oder jedes genannte Teil und Netz kommt in einem anderen Punkt vor (derselbe Sachverhalt, anders benannt), oder die Zeile des Bereichs kürzt ab */
+  const known = (l: string[], text: string, key: string) => {
+    const [title, more = ''] = text.split(' – '), all = l.join('\n'); if (all.includes(title.slice(0, 40)) || more.length > 20 && all.includes(more.slice(0, 32))) return true
+    const names = title.match(/\b(?:[A-Z]{1,3}\d+|[A-Z]+_[A-Z0-9_]+)\b|\+\d+V\d?/g) ?? /^([A-Z][A-Z0-9_]*):/.exec(title)?.slice(1) ?? []; if (names.length && names.every(n => all.includes(n))) return true
+    return /^drc:/.test(key) ? /Regelprüfung|Verbindungen|Kurzschl|neben der Platine/.test(all) : /^vergleich:/.test(key) ? /Schaltplan und Platine|Netzliste|doppelt/.test(all) : l.some(t => /^Ansehen:.*weitere/.test(t))
+  }
+  const miss = new Map<string, string>(); let seen = 0
+  for (const name of ['led', 'plan', 'buck', 'motor'].filter(n => BAUER[n])) {
+    const m = muster(name), had = new Set(befunde(m.board, m.katalog).map(f => f.key + f.text)), l0 = lines(m.board, m.katalog)
+    for (const f of befunde(m.board, m.katalog)) if (/:(warn|error|stop):/.test(f.key) && !known(l0, f.text, f.key)) miss.set(f.key, `${name}: ${f.text.slice(0, 140)}`)
+    for (const [i, f] of FEHLER.filter(f => f.auf === name && f.tu).entries()) if (i % 2 === 0) {
+      const k = structuredClone(m.katalog), b0 = structuredClone(m.board), b = f.tu!(b0, k) ?? b0, l = lines(b, k); seen++
+      for (const x of befunde(b, k)) if (/:(warn|error|stop):/.test(x.key) && !had.has(x.key + x.text) && !known(l, x.text, x.key)) miss.set(x.key, `${name}, ${f.was}: ${x.text.slice(0, 140)}`)
+    }
+  }
+  ok(!miss.size, `${seen} eingebaute Fehler, alle Warnungen stehen im Urteil${[...miss].map(([k, t]) => `\n          ${k}: ${t}`).join('')}`)
+}
+
+console.log('Stromdichte aus power_thermal')
+/** drei gleiche Phasen, Bahnbreite je Phase */
+const phases = (w: number[]) => {
+  const b = schaltung(w.flatMap((_, i): P[] => [[`J${2 * i + 1}`, 'Klemme', 'TB', `1:PH${i} 2:GND`], [`J${2 * i + 2}`, 'Klemme', 'TB', `1:PH${i} 2:GND`]])), at = (r: string) => b.footprints.find(f => f.ref === r)!.pads[0]
+  w.forEach((x, i) => { const a = at(`J${2 * i + 1}`), c = at(`J${2 * i + 2}`); a.at = { x: 10, y: 10 + 15 * i }; c.at = { x: 60, y: 10 + 15 * i }; for (const p of [a, c]) p.size = { x: 6, y: 8 }; const l = (x0: number, x1: number, m: number): Track => ({ layer: 'F.Cu', a: { x: x0, y: 10 + 15 * i }, b: { x: x1, y: 10 + 15 * i }, w: m, net: b.nets.indexOf(`PH${i}`) }); b.tracks.push(l(10, 29, 8), l(29, 41, x), l(41, 60, 8)) })
+  b.outline = [[{ x: 0, y: 0 }, { x: 80, y: 0 }, { x: 80, y: 60 }, { x: 0, y: 60 }]]; b.bbox = { minX: 0, minY: 0, maxX: 80, maxY: 60 }; return b
+}
+{
+  const s = new Session(), ask = { nets: [0, 1, 2].map(i => ({ net: `PH${i}`, from: [`J${2 * i + 1}.1`], to: [{ pads: [`J${2 * i + 2}.1`], amps: 15 }] })), powers: {} }, run = (w: number[]) => { s.board = phases(w); return powerThermal(s, ask) as { nets: { net: string; tightest: { state: string; a_per_mm2: number } }[] } }
+  const bad = run([8, 8, 0.6]), t = bad.nets.find(n => n.net === 'PH2')!.tightest, g = () => boardRelease(s.board!).blockers.find(x => x.title === 'Kupfer trägt den Strom'); ok(t.state === 'zu hoch' && /PH2/.test(g()?.detail ?? '') && /fehlt vermutlich Kupfer/.test(g()?.detail ?? ''), `Hals an PH2: ${t.a_per_mm2} A/mm², sperrt: ${g()?.detail.slice(0, 160)}`)
+  const texts = [JSON.stringify((s.runChecks({}) as { blockers?: string[] }).blockers), JSON.stringify((s.releaseCheck({}) as { blockers: string[] }).blockers), JSON.stringify(verdictView({ board: s.board!, order: { qty: 5 } }).blockers)]; ok(texts.every(x => /Kupfer trägt den Strom/.test(x ?? '')), 'dieselbe Sperre in run_checks, release_check und im Fenster')
+  ok(/PH2/.test(measuredState(loadProject(saveProject(s.board!))).gates[0]?.detail ?? ''), 'bleibt nach Speichern und Öffnen'); const base = { ...s.board!, measured: undefined }; ok(/PH2/.test(measuredState(withInputs(base, inputsOf(s.board!, base)!).board).gates[0]?.detail ?? ''), 'und nach dem Abgleich mit EasyEDA')
+  const wide: Board = { ...s.board!, tracks: s.board!.tracks.map(x => x.w === 0.6 ? { ...x, w: 8 } : x) }, st = measuredState(wide); ok(!st.gates.length && /nicht neu gerechnet: PH2/.test(st.risks[0]?.text ?? ''), `Kupfer geändert: ${st.risks[0]?.text}`)
+  s.board = wide; powerThermal(s, ask); ok(!measuredState(s.board).gates.length && !measuredState(s.board).risks.length, 'neu gerechnet: erledigt'); run([8, 8, 8]); ok(!measuredState(s.board!).gates.length && !measuredState(s.board!).risks.length, 'gleiche Phasen: still')
+  const less = setNetCurrentTool(setNetCurrentTool((run([8, 8, 0.6]), s.board!), { net: 'PH2', current: 1 }).board, { net: 'PH0', current: 1 }).board; ok(!measuredState(less).gates.length, 'eingetragen ist nur 1 A: Die Dichte zählt im Verhältnis')
+  const note = (x: Partial<CopperNote>): CopperNote => ({ net: 'PH0', amps: 15, j: 222, layer: 'F.Cu', x: 1, y: 1, key: copperKey(s.board!, s.board!.nets.indexOf('PH0')), ...x }), of = (x: Partial<CopperNote>) => measuredState({ ...s.board!, measured: { copper: [note(x)], parts: [] } })
+  ok(!of({ rise: 8 }).gates.length && !of({ rise: 8 }).risks.length && of({ rise: 8 }).confirm.length === 1, '222 A/mm² am Anschluss, örtlich 8 K: nur ansehen'); ok(of({ rise: 45 }).risks.length === 1 && !of({ rise: 45 }).gates.length, 'örtlich 45 K: offener Punkt'); ok(of({ j: 437 }).gates.length === 1, '437 A/mm²: sperrt')
+  ok(!of({ j: 437, bar: 'Stromschiene PH0' }).gates.length && of({ j: 437, bar: 'Stromschiene PH0' }).open.length === 1, 'mit Stromschiene laut Aufdruck: nicht geprüft'); ok(of({ j: 100, loose: true }).gates.length === 1, 'kein Endzustand: sperrt'); ok(tightJudge({ net: 'A', j: 200, amps: 5, rise: 8 }, []).state === 'prüfen' && tightJudge({ net: 'A', j: 200, amps: 5 }, []).state === 'zu hoch', 'ohne Temperatur bleibt es „zu hoch“')
+  ok(mergeMeasured({ copper: [note({ net: 'X' }), note({})], parts: [] }, { copper: [note({ j: 1 })], parts: [] })!.copper.map(q => q.j).join() === '222,1', 'eine neue Rechnung ersetzt nur ihre Netze')
+  const hot = (chip: number, up?: number) => measuredState({ ...s.board!, measured: { copper: [], parts: [{ ref: 'J1', w: 2, chip, ...(up ? { up } : {}), limit: 125, key: partKey(s.board!, s.board!.footprints.find(f => f.ref === 'J1')!) }] } })
+  ok(hot(117, 140).confirm.some(t => /Nahe an der Grenztemperatur/.test(t)) && !hot(117, 140).risks.length, '117 von 125 °C, ungünstig gerechnet darüber: am Muster messen'); ok(hot(140).risks.length === 1, '140 von 125 °C: offener Punkt')
+}
+console.log('Befunde mit Sketch oder Gegenplatine')
+{
+  const b = phases([8]), x = noteTool(b, 'Stecker', 'J1', [{ text: 'Pin 1: +5V trifft auf GND', level: 'error' }]), r = boardRelease(x); ok(r.points.some(p => p.key === 'Stecker J1: Befund' && p.single), 'Spannungskonflikt am Stecker steht im Urteil'); ok(!noteTool(x, 'Stecker', 'J1', []).measured, 'ohne Befund verschwindet er')
+  const y = { ...x, footprints: x.footprints.map(f => f.ref === 'J1' ? { ...f, value: 'andere' } : f) }; ok(measuredState(y).open.some(t => /Stecker J1: seit der Änderung/.test(t)) && !measuredState(y).risks.length, 'Stecker geändert: nicht neu geprüft')
+}
+
+console.log('Schaltung nicht beurteilt')
+{
+  const FET = 'Package_TO_SOT_SMD:SOT-23', T = 'TO-220', half = (n: number, t = 'IRF540N'): Board => schaltung([['J1', 'Klemme', 'TB', '1:VIN 2:GND'], ...Array.from({ length: n }, (_, i): P[] => [[`Q${2 * i + 1}`, t, T, `1/G:GH${i} 2/D:VIN 3/S:SW${i}`], [`Q${2 * i + 2}`, t, T, `1/G:GL${i} 2/D:SW${i} 3/S:GND`]]).flat()])
+  const big = half(3), c = valueCoverage(big), given = [0, 1, 2].reduce((b, i) => setNetCurrentTool(b, { net: `SW${i}`, current: 10 }).board, setNetCurrentTool(setNetVoltageTool(big, { net: 'VIN', volts: 24 }).board, { net: 'VIN', current: 10 }).board)
+  ok(c.unjudged?.some(t => /Strom auf VIN/.test(t)) && c.unjudged.join().match(/VIN|SW\d/g)!.length <= 5, `sechs Leistungs-MOSFETs ohne Angaben: ${c.unjudged?.join(' und ')}`); ok(!valueCoverage(given).unjudged, 'mit Strom und Spannung: beurteilt')
+  ok(!valueCoverage(half(1)).unjudged, 'zwei Leistungsteile für 100 V: kein eigenes Urteil'); learnCatalog([{ code: 'C900600', category: 'MOSFETs', descr: 'N-channel 600V 10A 4V 750mΩ@10V' }])
+  const mains = schaltung([['J1', 'Klemme', 'TB', '1:DC 2:GND'], ['Q1', 'XYZ10N60', T, '1/G:G 2/D:SW 3/S:GND'], ['L1', '1mH', 'L', '1:DC 2:SW']]); mains.footprints[1].props.LCSC = 'C900600'; const hv = valueCoverage(mains), sw = valueCoverage(setNetVoltageTool(setNetVoltageTool(mains, { net: 'SW', volts: 400 }).board, { net: 'DC', volts: 400 }).board); forgetCatalog()
+  ok(hv.unjudged?.some(t => /Spannung an/.test(t)), `ein 600-V-Schalter ohne Netzspannung: ${hv.unjudged?.join(' und ')}`); ok(!sw.unjudged, 'mit 400 V eingetragen: beurteilt')
+  const small = schaltung([['J1', 'Klemme', 'TB', '1:+12V 2:GND'], ...[1, 2, 3, 4].flatMap((i): P[] => [[`Q${i}`, 'AO3400A', FET, `1/G:G${i} 2/S:GND 3/D:OUT${i}`], [`K${i}`, 'Relais 12V', 'Relay', `1:+12V 2:OUT${i}`]])]), v = [1, 2, 3, 4].reduce((b, i) => setNetVoltageTool(b, { net: `OUT${i}`, volts: 12 }).board, small); ok(!valueCoverage(v).unjudged || valueCoverage(v).share < 0.45, 'vier Relaistreiber mit geprüfter Sperrspannung: beurteilt, solange der Rest überwiegend geprüft ist')
+  // Urteil ohne Sperre: Layout und Bestellung sind hier nicht der Punkt
+  const rel = (b: Board) => boardRelease(b, { order: { ...orderCheck(b), level: 'ok', items: [], areas: orderCheck(b).areas.map(a => ({ ...a, state: 'pass' as const })) } })
+  const r = rel(big); ok(r.verdict !== 'fast fertig' && r.verdict !== 'bestellfertig', `Urteil ohne Angaben: ${r.verdict}`); ok(r.points.some(p => p.key === 'Leistungsteile nicht geprüft' && p.single), 'als Punkt, den der Nutzer einzeln hinnehmen kann')
+  const m = muster('led'), clean = boardRelease(m.board, { order: orderCheck(m.board, m.katalog, 5) })
+  ok(clean.verdict !== 'nicht beurteilt', `kleine Platine ohne Leistungsteile: ${clean.verdict}`); const taken = acceptPoints(big, r.points.filter(p => p.key === 'Leistungsteile nicht geprüft'), 'am Muster gemessen').board; ok(!rel(taken).points.some(p => p.key === 'Leistungsteile nicht geprüft'), 'hingenommen: kein offener Punkt mehr')
+}
+
+console.log('„Nicht geprüft“ gebündelt')
+{
+  const many = schaltung([['J1', 'Klemme', 'TB', '1:VIN 2:GND'], ...Array.from({ length: 60 }, (_, i): P[] => [[`R${i + 1}`, '10k', 'Resistor_SMD:R_0805_2012Metric', `1:N${i} 2:N${i + 1}`], [`C${i + 1}`, '1uF', 'Capacitor_SMD:C_0805_2012Metric', `1:N${i} 2:GND`]]).flat(), ...Array.from({ length: 8 }, (_, i): P => [`Q${i + 1}`, 'IRFB3206', 'TO-220', `1/G:N${i} 2/D:VIN 3/S:N${i + 20}`])])
+  const c = valueCoverage(many), n = c.topics.reduce((s, t) => s + t.points, 0), r = boardRelease(many); ok(n > 150 && r.notChecked.length <= 11, `${n} Einzelpunkte in ${r.notChecked.length} Zeilen`); ok(c.topics[0].power > 0 && /Leistungsteil/.test(c.topics[0].text), `oben die Leistungsteile: ${c.topics[0].text}`); ok(r.notChecked.every(t => t.length < 900), `keine Zeile über 900 Zeichen (${Math.max(...r.notChecked.map(t => t.length))})`)
+  const s = new Session(); s.board = many; const d = s.designReview({ open: true }) as { open_points?: { checks: { parts: string[] }[] }[] }; ok(d.open_points!.flatMap(t => t.checks).some(x => x.parts.length === 60), 'Einzelheiten auf Abruf: alle 60 Teile')
+}
+if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }

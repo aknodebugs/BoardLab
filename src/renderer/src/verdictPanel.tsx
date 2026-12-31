@@ -11,8 +11,8 @@ import type { VerdictRun, VerdictView } from './verdictJob'
 import { boardOrigin, originFrame } from './layout/origin'
 import './verdictPanel.css'
 
-export const VERDICT_TONE: Record<VerdictView['verdict'], 'ok' | 'warn' | 'stop'> = { bestellfertig: 'ok', 'fast fertig': 'warn', 'nicht fertig': 'stop' }
-const MEANS: Record<VerdictView['verdict'], string> = { bestellfertig: 'Bestellfertig, soweit sich das hier prüfen lässt', 'fast fertig': 'Nichts ist falsch, aber es ist noch etwas zu klären', 'nicht fertig': 'So nicht bestellen' }
+export const VERDICT_TONE: Record<VerdictView['verdict'], 'ok' | 'warn' | 'stop'> = { bestellfertig: 'ok', 'fast fertig': 'warn', 'nicht beurteilt': 'warn', 'nicht fertig': 'stop' }
+const MEANS: Record<VerdictView['verdict'], string> = { bestellfertig: 'Bestellfertig, soweit sich das hier prüfen lässt', 'fast fertig': 'Nichts ist falsch, aber es ist noch etwas zu klären', 'nicht beurteilt': 'Die Fertigung ist geprüft, die Schaltung noch nicht', 'nicht fertig': 'So nicht bestellen' }
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 /** Stellen in der Zählung des Layouts: derselbe Nullpunkt wie in dessen Feldern und Statuszeile */
@@ -24,7 +24,7 @@ export function VerdictHead({ run }: { run: VerdictRun }) {
   const n = v.blockers.length + v.todo.length
   // Während neu gerechnet wird, gilt ein grünes Urteil nicht mehr: Die letzte Änderung kann es umgeworfen haben
   if (run.busy && v.verdict === 'bestellfertig') return <div className="orderlight verdict warn" data-help="verdict" aria-busy="true"><i /><div><b>Wird neu geprüft</b><span>Vor der letzten Änderung war die Platine bestellfertig.</span></div></div>
-  return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {v.verdict === 'bestellfertig' && v.pending.length > 0 && `Vor dem Bestellen noch offen: ${v.pending.join(', ')}. `}{n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}{v.taken.length > 0 && <strong>{TAKEN}. </strong>}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
+  return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{v.asks ? 'Schaltung nicht beurteilt' : cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {!!v.asks?.length && `Es fehlen ${v.asks.join(' und ')}. `}{v.verdict === 'bestellfertig' && v.pending.length > 0 && `Vor dem Bestellen noch offen: ${v.pending.join(', ')}. `}{n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}{v.taken.length > 0 && <strong>{TAKEN}. </strong>}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
 }
 
 /** Freigabe mit Pflichtbegründung: Abweichung vom Wunsch oder hingenommene Gefahr */

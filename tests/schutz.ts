@@ -10,7 +10,7 @@ import { designReview } from '../src/core/review/review'
 import { powerEntries } from '../src/core/review/power'
 import { limitCtx } from '../src/core/review/derating'
 import { netVoltages } from '../src/core/review/voltages'
-import { tightJudge } from '../src/mcp/layoutTools'
+import { tightJudge } from '../src/core/current/measured'
 import { Session } from '../src/mcp/session'
 import { schaltung, type P } from './fixtures/schaltung'
 

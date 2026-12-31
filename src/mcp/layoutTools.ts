@@ -15,9 +15,11 @@ import { analyzeEmc, RETURN_VIA, SLOT_DETOUR } from '../core/emc/analyze'
 import { fastNets } from '../core/emc/planes'
 import { netCurrents } from '../core/current/ampacity'
 import { simulateCoupled } from '../core/current/coupled'
+import { measuredOf, mergeMeasured, tightJudge, type CopperNote, type Tight } from '../core/current/measured'
 import type { CurrentTerminal } from '../core/current/solver'
 import { defaultThermalSettings } from '../core/thermal/solver'
 import { calibSettings, powerAssumptions } from '../core/thermal/partPower'
+import { withCalib } from '../core/thermal/measure'
 import { isGround } from '../core/netNames'
 import { boardPowers } from './checks3'
 
@@ -134,17 +136,8 @@ export interface PowerArgs { nets?: { net: string; from: string[]; to: { pads: s
 const CELLS = 25_000
 /** So viele Netze rechnet power_thermal auf einmal */
 const NETS_MAX = 12
-/** Stromdichte im Kupfer (A/mm²): bis DENSE unauffällig, über HOT auch als kurze Engstelle zu viel. Richtwerte: Fläche und Bahn für 10 K liegen bei 20 bis 60 A/mm² */
-const DENSE = 60, HOT = 150
-/** So viel Mal so dicht wie das ruhigste Netz mit gleichem Strom fällt eine Engstelle auf */
-const ODD = 5
-/** Urteil zur engsten Stelle: gegen die Richtwerte und gegen die Netze mit demselben Strom (Phasen, Halbbrücken) */
-export function tightJudge(q: { net: string; j: number; amps: number }, all: { net: string; j: number; amps: number }[]): { state: 'unauffällig' | 'prüfen' | 'zu hoch'; why: string } {
-  const like = all.filter(x => x.net !== q.net && q.amps > 0 && Math.abs(x.amps - q.amps) <= 0.1 * q.amps).sort((x, y) => x.j - y.j)[0], odd = like && q.j > ODD * like.j && q.j > DENSE / 2
-  const cmp = odd ? ` ${like.net} mit demselben Strom kommt auf ${de(like.j, 0)} A/mm²: Hier fehlt vermutlich Kupfer.` : ''
-  return q.j > HOT ? { state: 'zu hoch', why: `${de(q.j, 0)} A/mm², als kurze Engstelle sind höchstens ${HOT} A/mm² vertretbar (Richtwert).${cmp} Breiter verbinden oder über mehrere Lagen führen.` }
-    : q.j > DENSE || odd ? { state: 'prüfen', why: `${de(q.j, 0)} A/mm², dauerhaft üblich sind bis ${DENSE} A/mm² (Richtwert).${cmp} In Ordnung nur, wenn die Stelle kurz ist und copper_max_c passt.` } : { state: 'unauffällig', why: `${de(q.j, 0)} A/mm² liegt unter ${DENSE} A/mm² (Richtwert).` }
-}
+/** Urteil zur engsten Stelle für die Antwort; mit einer Stromschiene laut Aufdruck ist nur das Kupfer der Platine gerechnet */
+const tellTight = (q: Tight, bar: string | undefined, all: Tight[]): { state: string; why: string } => { const { state, why } = tightJudge(q, all); return bar && state !== 'unauffällig' ? { state: 'nicht beurteilt', why: `${why} Der Aufdruck nennt eine Stromschiene („${bar}“), sie ist nicht mitgerechnet.` } : { state, why } }
 
 export function powerThermal(s: Session, a: PowerArgs) {
   // Zu viele Netze auf einmal: die mit dem größten Strom zuerst, den Rest nennen statt abzubrechen
@@ -163,14 +156,18 @@ export function powerThermal(s: Session, a: PowerArgs) {
   const { auto, eff, pp } = boardPowers(fed, a.powers ?? {}, ambient), nets = Object.keys(terms), left = [...netCurrents(b)].filter(([n]) => !terms[b.nets[n]]).map(([n, c]) => `${s.netName(n)} (${de(c.current)} A)`)
   if (!nets.length && !pp.length) throw new Error('Weder Ströme noch Verlustleistungen bekannt: nets mit from und to angeben oder powers (W je Bauteil).')
   if (!b.outline[0]?.length) throw new Error('Die Platine hat noch keinen Umriss (set_outline).')
-  const c = simulateCoupled(b, terms, nets, pp, { maxCells: CELLS, copperTemp: 40 }, calibSettings({ ...defaultThermalSettings, ambient, maxCells: CELLS }, [])), t = c.thermal, valid = c.converged || !c.results.length
+  const c = simulateCoupled(b, terms, nets, pp, { maxCells: CELLS, copperTemp: 40 }, withCalib(calibSettings({ ...defaultThermalSettings, ambient, maxCells: CELLS }, []), b.thermalMeasure?.calib)), t = c.thermal, stable = c.converged || !c.results.length
+  // Fehlt das Kupfer zwischen Quelle und Last, fließt in der Rechnung nichts. Eine Temperatur ohne diesen Strom ist kein Ergebnis
+  const cut = c.results.filter(q => q.loads.some(l => !l.connected)).map(q => q.net.replace(/^\//, '')), valid = stable && !cut.length
+  // Für das Gesamturteil festhalten: Was hier auffällt, darf nicht nur in dieser Antwort stehen
+  const seen = measuredOf(b, c), note = (n: CopperNote): Tight => ({ net: n.net.replace(/^\//, ''), j: n.j, amps: n.amps, ...(n.rise !== undefined ? { rise: n.rise } : {}) }), kept2 = mergeMeasured(b.measured, seen); if (JSON.stringify(kept2) !== JSON.stringify(b.measured)) s.board = { ...b, measured: kept2 }
   let hot = -1; for (let k = 0; k < t.steady.length; k++) if (t.inside[k] && (hot < 0 || t.steady[k] > t.steady[hot])) hot = k
   const noReturn = nets.length > 0 && !nets.some(n => isGround(n)), dead = (q: (typeof c.results)[number]) => !q.loads.some(l => l.connected)
   const lost = auto.filter(x => x.how === 'offen' || x.vague === 'offen').map(x => x.ref), small = auto.filter(x => x.vague === 'klein').length
   return {
-    ambient_c: ambient, steady_state: valid, ...(valid ? {} : { warning: 'Kein stabiler Endzustand: Das Kupfer erwärmt sich immer weiter. Die Temperaturen sind unbrauchbar, der Strom ist für dieses Kupfer zu hoch.' }),
+    ambient_c: ambient, steady_state: cut.length ? null : valid, ...(valid ? {} : { warning: [...(cut.length ? [`${cut.join(', ')}: Quelle und Last nicht verbunden. Der Strom fehlt in der Rechnung, deshalb keine Temperaturen. Erst verlegen oder Flächen füllen.`] : []), ...(stable ? [] : [...c.warnings, 'Die Temperaturen sind unbrauchbar.'])].join(' ') }), ...(b.thermalMeasure?.calib ? { calibrated: true } : {}),
     nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
-      ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { tightest: { a_per_mm2: r(q.maxJ, 1), layer: q.maxJLayer, at: at(q.maxJAt), ...tightJudge({ net: q.net.replace(/^\//, ''), j: q.maxJ, amps: q.totalCurrent }, c.results.filter(x => !dead(x)).map(x => ({ net: x.net.replace(/^\//, ''), j: x.maxJ, amps: x.totalCurrent }))) }, ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })) }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
+      ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { ...(n => n && { tightest: { a_per_mm2: r(n.j, 1), layer: n.layer, at: at(n), ...tellTight(note(n), n.bar, seen.copper.map(note)) } })(seen.copper.find(x => x.net === q.net)), ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })) }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
     ...(later.length ? { next_call: `Mehr als ${NETS_MAX} Netze auf einmal: gerechnet sind die mit dem größten Strom. Noch offen, bitte in einem zweiten Aufruf: ${later.join(', ')}.` } : {}),
     ...(c.errors.length ? { not_calculated: c.errors.map(x => `${x.net}: ${x.message}`) } : {}),
     ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),
@@ -195,5 +192,5 @@ export function registerLayoutTools(tool: ToolFn, s: Session) {
   tool('power_thermal', 'Strom & Wärme wie in der App: Spannungsabfall, engste Stelle, Strom je Via, Temperatur von Kupfer und Bauteilen.¦ Verlustleistungen ohne powers berechnet oder geschätzt; Ströme nur für die Netze in nets.', {
     nets: z.array(z.object({ net: z.string(), from: z.array(z.string()).min(1), to: z.array(z.object({ pads: z.array(z.string()).min(1), amps: z.number().positive().max(1000) }).strict()).min(1) }).strict()).max(100).optional().describe('▸je Netz net, from ["J1.1"] (Quelle), to [{pads: ["U1.3"], amps: 2}]'),
     powers: z.record(z.string(), z.number().min(0).max(1000)).optional().describe('W je Bauteil'), ambient_c: z.number().min(-60).max(150).optional()
-  }, a => powerThermal(s, a), true)
+  }, a => powerThermal(s, a), 'note')
 }
