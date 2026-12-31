@@ -11,7 +11,7 @@ const PLAIN_MAX = 0.1, HEARD_MAX = 1
 export const SENSE_MAX = 10
 /** Filterwiderstand zwischen Messwiderstand und Eingang (Ω, Richtwert) */
 export const FILTER_MAX = 1e4
-export const PLUS = /^(SP[A-D1-3]?|CSP\d?|CS\+|IN\+|\+IN|IN_?P[A-D1-3]?|VIN\+|RS\+|SENSE\+|SENSE_?P|SNS\+|ISENP?\d?|ISNSP?\d?|IS\+|IS_?P|ISENSE\+?|ISENSE_?[AB12]|CS\d?|IN\d?\+|\d?IN\+|SENSE_?[AB12]|BR[AB]|LSS_?[AB12]|RS_?[AB]|SNS|SENSE)$/, MINUS = /^(SN[A-D1-3]?|CSN\d?|CS-|IN-|-IN|IN_?N[A-D1-3]?|VIN-|RS-|SENSE-|SENSE_?N|SNS-|ISENN\d?|ISNSN\d?|IS-|IS_?N|ISENSE-|IN\d?-|\d?IN-)$/
+export const PLUS = /^(SP[A-D1-3]?|CSP\d?|CS\+|IN\+|\+IN|V?IN_?P[A-D1-3]?|VIN\+|RS\+|SENSE\+|SENSE_?P|SNS\+|ISENP?\d?|ISNSP?\d?|IS\+|IS_?P|ISENSE\+?|ISENSE_?[AB12]|CS\d?|IN\d?\+|\d?IN\+|SENSE_?[AB12]|BR[AB]|LSS_?[AB12]|RS_?[AB]|SNS|SENSE)$/, MINUS = /^(SN[A-D1-3]?|CSN\d?|CS-|IN-|-IN|V?IN_?N[A-D1-3]?|VIN-|RS-|SENSE-|SENSE_?N|SNS-|ISENN\d?|ISNSN\d?|IS-|IS_?N|ISENSE-|IN\d?-|\d?IN-)$/
 /** Hier fließt der Laststrom des Bausteins selbst zum Messwiderstand: Strom- und Messweg sind derselbe Anschluss */
 export const THROUGH = /^(SENSE_?[AB12]|BR[AB]|LSS_?[AB12]|RS_?[AB])$/
 /** Misst dieser Anschluss den Strom? Plus- oder Minuseingang, fester Grenzwert oder Komparatoreingang */

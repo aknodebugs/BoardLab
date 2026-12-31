@@ -10,7 +10,7 @@ import { layerDepths } from '../stackup'
 import { UNREAD } from '../parts/origin'
 import { isFet, prefix } from './derating'
 import { judged } from './outcome'
-import { isolators, isOpto } from './subjects'
+import { isolators, isOpto, twoSided } from './subjects'
 import { de, tools } from './valueRules'
 
 /** Wie viel Abstand nötig ist, hängt an der Spannung zwischen den Massen, und die kennt niemand von selbst. Unter einem Viertel des Padabstands ist die Lücke aber
@@ -94,7 +94,7 @@ export const isoGap = judged([{ what, rules: ['iso-gap'], of: isolators }], x =>
     add(bad ? 'warn' : 'info', 'iso-gap', `Trennung ${an} zu ${bn}: Kupfer nur ${de(near.gap, 2)} mm auseinander, ${names(e.by.slice(0, 3))} hat ${de(e.gap, 1)} mm`, `${nn(near.a)} und ${nn(near.b)} kommen sich bei x ${de(near.at.x, 1)}, y ${de(near.at.y, 1)} auf ${board.copperLayers[near.layer] ?? ''} auf ${de(near.gap, 2)} mm nahe. Die beiden Massen sind sonst nur über ${names(e.by.slice(0, 5))} verbunden, deren Anschlüsse ${de(e.gap, 1)} mm auseinander liegen. So bestimmt die Leiterbahn, wie viel Spannung die Trennung hält, nicht der Baustein. Unter den Bausteinen und entlang der Trennlinie auf allen Lagen mindestens ${de(e.gap, 1)} mm frei lassen. Ist die Trennung nur gegen Störungen gedacht, genügt weniger: Meldung dann mit Begründung freigeben.`, 'Abstand im Kupfer gemessen; Vergleich mit dem kleinsten Padabstand der Isolatoren', e.by.map(f => f.ref), near.at)
   }
   // Sieht nach Isolator aus, ist aber nicht hinterlegt. Hängen beide Massen zusammen (AGND und GND am Wandler), ist nichts zu trennen
-  for (const f of isolators(x)) if (!isol.includes(f) && !open.some(o => o.ref === f.ref)) prove(f.ref, [[new Set(c.nets(f).filter(n => grounds.includes(n)).map(root)).size === 1, `${f.value} hat zwei Massen oder Versorgungen wie ein Isolator, ist aber nicht als solcher bekannt`]])
+  for (const f of isolators(x)) if (!isol.includes(f) && !open.some(o => o.ref === f.ref)) prove(f.ref, [[!twoSided(c, f) && new Set(c.nets(f).filter(n => grounds.includes(n)).map(root)).size === 1, `${f.value} hat zwei Massen oder Versorgungen wie ein Isolator, ist aber nicht als solcher bekannt`]])
 })
 /** Kleinster Abstand zweier getrennter Padumrisse: Er liegt immer an einer Ecke */
 function edge(a: Vec2[], b: Vec2[]): number { const one = (p: Vec2[], q: Vec2[]) => Math.min(...p.map(v => Math.min(...q.map((w, i) => distToSegment(v, w, q[(i + 1) % q.length]))))); return Math.min(one(a, b), one(b, a)) }

@@ -1,5 +1,6 @@
 // Zeitverhalten der Leistungsstufen: Schaltzeit aus Gate-Ladung und Gate-Widerstand gegen die Totzeit, Anlaufzeit gegen die Ladekapazität am Ausgang.
-// Gerechnet wird die kürzeste mögliche Zeit (ohne den Innenwiderstand des Treibers): Reicht die Totzeit schon damit nicht, reicht sie nie.
+// Für Befunde zählt die kürzeste mögliche Zeit (ohne den Innenwiderstand des Treibers): Reicht die Totzeit schon damit nicht, reicht sie nie. Für „in Ordnung" zählt die
+// längste, mit dem kleinsten Strom, den der Treiber laut Datenblatt liefert.
 import { faradOf, ohmOf } from '../parts/resolve'
 import { deadRow, gateCharge, pwmRow, SOFT } from '../parts/stageParts'
 import { isRead, UNREAD } from '../parts/origin'
@@ -80,7 +81,9 @@ export const timing = judged([{ what, rules: ['gate-time'], of: bridgeGates }, {
       const step = row.steps?.find(q => q[1] >= need)
       add('info', 'gate-time', `${[...new Set(t.filter(z => z.off - lead > row.min).map(z => z.q.f.ref))].join(', ')}: braucht ${ns(need)} Totzeit, ${drv!.ref} sichert ${row.steps ? 'in der kleinsten Stufe ' : ''}nur ${ns(row.min)} zu`, `${calcText} ${row.steps ? step ? `Sicher reicht es ab der Stufe ${ns(step[0])}, sie hält mindestens ${ns(step[1])} ein (Stufen: ${row.steps.map(q => ns(q[0])).join(', ')}). Diese Einstellung am Baustein prüfen.` : `Keine der Stufen (${row.steps.map(q => ns(q[0])).join(', ')}) sichert das zu, auch die längste nur ${ns(row.steps[row.steps.length - 1][1])}.` : `${need > row.max ? `Rechnerisch reicht auch die größte Totzeit von ${ns(row.max)} nicht ganz; Gate-Ladung und Schwelle streuen um etwa 20 %.` : 'Ein Exemplar am unteren Ende der Streuung lässt beide Transistoren kurz gemeinsam leiten.'} Den Gate-Widerstand etwas verkleinern.`}`, `${row.src}; ${slow.l.src}`, [...new Set([...us.map(q => q.f.ref), ...rs.map(f => f.ref), drv!.ref])]); continue
     }
-    sure([[isRead(row.src), `reicht rechnerisch (${ns(Math.max(need, 0))} von ${ns(row.min)}), die Totzeit von ${drv!.value} ist aber ${UNREAD}`], [vcc !== undefined, `Versorgung von ${drv!.ref} nicht bekannt, gerechnet mit ${DRIVE} V`]])
+    // Längste Zeit: Gate-Ladung durch den kleinsten Treiberstrom, dazu der Widerstand
+    const late = Math.max(...t.map(z => z.off + z.r.gates * z.l.ceff * vg / (row.sink ?? 1)))
+    sure([[isRead(row.src), `reicht rechnerisch (${ns(Math.max(need, 0))} von ${ns(row.min)}), die Totzeit von ${drv!.value} ist aber ${UNREAD}`], [row.sink, `reicht mit dem Gate-Widerstand allein (${ns(Math.max(need, 0))} von ${ns(row.min)}); der Strom, mit dem ${drv!.value} das Gate entlädt, ist nicht hinterlegt`], [!row.sink || late <= row.min, `mit dem kleinsten Treiberstrom von ${show(row.sink ?? 0, 'A')} dauert das Abschalten bis zu ${ns(late)}, ${drv!.ref} sichert ${ns(row.min)} Totzeit zu`], [vcc !== undefined, `Versorgung von ${drv!.ref} nicht bekannt, gerechnet mit ${DRIVE} V`]])
   }
 
   // ---------------------------------------------------------------- Anlaufzeit gegen die Ladekapazität

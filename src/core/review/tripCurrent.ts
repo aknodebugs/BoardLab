@@ -86,6 +86,7 @@ export const tripCurrent = judged([{ what, rules: ['trip-current'], of: lowOhms 
     }
     const want = c.amps(n); if (want && want > lo) add('warn', 'trip-current', `${t.by.ref}: schaltet schon bei ${show(lo, 'A')} ab, ${c.name(n)} führt ${show(want, 'A')}`, `${say} Eingetragen sind ${show(want, 'A')} an ${c.name(n)}: Der Schutz löst im Betrieb aus.`, src[0], refs, f0.at)
   }
+  for (const f of lowOhms(x)) if (!shunt(f)) open.push({ what, why: `${show(ohmOf(f) ?? 0, 'Ω')}, aber kein Messeingang erkannt; ob es ein Messwiderstand ist, steht nicht fest`, ref: f.ref })
 })
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */

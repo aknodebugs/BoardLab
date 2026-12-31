@@ -99,7 +99,7 @@ const nq = run(timing, [...hb('10').slice(0, 3), FET('Q1', 'G1', 'VP', 'MITTE', 
 
 // Diode am Gate: Kathode am Treiber macht das Abschalten schnell, andersherum das Einschalten
 const dio = (off: boolean): P[] => { const e = (h: string, g: string) => off ? `1/K:${h} 2/A:${g}` : `1/K:${g} 2/A:${h}`; return [...hb('47', 'IR2104'), ['D1', '1N4148W', 'SOD-123', e('HO', 'G1')], ['D2', '1N4148W', 'SOD-123', e('LO', 'G2')]] }, Q170 = { Q1: 'C900001', Q2: 'C900001' }
-found(run(timing, dio(false), V12, Q170), /^warn gate-time/, '47 Ω mit verkehrter Diode: schnell ein, langsam aus'); clean(run(timing, dio(true), V12, Q170), '47 Ω mit Diode zum schnellen Abschalten')
+found(run(timing, dio(false), V12, Q170), /^warn gate-time/, '47 Ω mit verkehrter Diode: schnell ein, langsam aus'); dark(run(timing, dio(true), V12, Q170), /kleinsten Treiberstrom von 270 mA dauert das Abschalten bis zu \d+ ns/, '47 Ω mit Diode, 170 nC: Der Treiber selbst ist zu schwach'); clean(run(timing, dio(true), V12, { Q1: 'C900002', Q2: 'C900002' }), '47 Ω mit Diode zum schnellen Abschalten, 12 nC')
 found(run(timing, hb('27', 'IR2104'), V12, Q170), /^info gate-time .*sichert nur 400 ns/, 'zwischen kleinster und größter Totzeit: Hinweis'); found(run(timing, hb('2.2'), V12, Q170), /^info gate-time .*kleinsten Stufe nur 8 ns/, 'Treiber mit Stufen: nötige Stufe als Hinweis'); clean(run(timing, hb('4.7', 'DRV8323RS'), V12, Q170), 'Treiber misst die Gate-Spannung und wartet selbst'); dark(run(timing, hb('4.7', 'IR2108'), V12, Q170), /IR2108 ist aber aus Erfahrung, nicht nachgelesen/, 'nicht nachgelesene Totzeit setzt nichts auf in Ordnung')
 
 console.log('--- Anlaufstrom')

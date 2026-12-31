@@ -21,7 +21,7 @@ export const isController = (f: Footprint) => isMcuName(f) || !!espChip(f)
 // ---------------------------------------------------------------- Quarz: zwei Signalpins, keine Versorgung
 const XTAL_NAME = /CRYSTAL|QUARZ|XTAL|RESONATOR|HC-?49|32[.,]768|(?<![A-Z])OSC[-_]|(?<![A-Z\d.,])\d+([.,]\d+)?\s*[MK]HZ/, XTAL_PIN = /^(OSC|XTAL|XT|X)_?(32K?_?)?[A-Z]{0,3}_?(IN|OUT|[INOPQ12])?$|OSC(32)?_?(IN|OUT)|XTAL/
 export function looksCrystal(c: Ctx, f: Footprint): boolean {
-  const n = c.nets(f), p = pins(f).length; if (p < 2 || p > 4 || /^(R|C|L|FB|D|LED|TP|J|P|CN|K|F|SW|H|JP|NT)$/.test(prefix(f))) return false
+  const n = c.nets(f), p = pins(f).length; if (p < 2 || p > 4 || /^(R|RN|RT|RV|VR|VAR|MOV|NTC|PTC|TH|C|L|FB|D|LED|ZD|TP|J|P|CN|K|F|SW|H|JP|NT|BZ|LS|BT|ANT|AE|M)$/.test(prefix(f))) return false
   const live = n.filter(q => !c.gnd(q)); if (live.length !== 2 || live.some(q => (c.v(q) ?? 0) !== 0 && !c.sw(q)) || roles(c, f).some(({ r }) => /^(VCC|VDD|OUT|OE|E\/?D|ST|CLK|G|GATE|B|BASE|D|S)$/.test(r))) return false
   const text = `${nameOf(f)} ${f.lib.toUpperCase()}`; if (/OSCILLATOR|TCXO|VCXO|MEMS/.test(text) && !/CRYSTAL/.test(text)) return false
   if (XTAL_NAME.test(text) || /^(Y|X|XT|XTAL|QZ)$/.test(prefix(f))) return true
@@ -53,7 +53,7 @@ const filtered = (c: Ctx, n: number, not: Footprint) => [n, ...c.on(n).filter(q 
 export function lowOhms(x: ValueCtx): Footprint[] {
   const c = x.limits; return c.parts.filter(f => { const o = isRes(c, f) ? ohmOf(f) : undefined; return o !== undefined && o > 0 && (o < 1 || o <= SENSE_MAX && c.nets(f).some(c.gnd) && c.nets(f).some(n => !c.gnd(n) && c.on(n).some(q => sensing(c, q.f, c.roles(q.f).get(q.pad.num) ?? '', q.pad.num)))) })
 }
-const POWER = /^(P?V(IN|CC|DD|M|S|BB|BAT|MOT|SUP|OUT|CP|S\d)[A-Z\d]*|[AD]VDD|IN\d?|OUT.*|SW\d?|LX\d?|PH(ASE)?\d?|P?GND.*|A?GND|EP|SL[A-D\d]?|LS[A-D\d]?|SH[A-D\d]?|S\d?|D\d?|VDRAIN|EN|NC|FB\d?|VSENSE)$/
+const POWER = /^(P?V(IN(?!_?[PN+-])|CC|DD|M|S|BB|BAT|MOT|SUP|OUT|CP|S\d)[A-Z\d]*|[AD]VDD|IN\d?|OUT.*|SW\d?|LX\d?|PH(ASE)?\d?|P?GND.*|A?GND|EP|SL[A-D\d]?|LS[A-D\d]?|SH[A-D\d]?|S\d?|D\d?|VDRAIN|EN|NC|FB\d?|VSENSE)$/
 /** Anschlüsse eines Bausteins an einem der beiden Enden, die messen können; der Rückweg über Masse zählt nicht */
 const listeners = (c: Ctx, f: Footprint): Footprint[] => [...new Set(c.nets(f).filter(n => !c.gnd(n)).flatMap(n => filtered(c, n, f)).flatMap(n => c.on(n)).filter(q => chipLike(c, q.f) && !POWER.test((c.roles(q.f).get(q.pad.num) ?? '').toUpperCase())).map(q => q.f))]
 export const tapped = (x: ValueCtx): Footprint[] => lowOhms(x).filter(f => listeners(x.limits, f).length > 0)
@@ -68,10 +68,12 @@ export function senseChips(x: ValueCtx): Footprint[] {
 export const DRAIN_NAME = /^[N/#]?_?(FAULT|FLT|PGOOD|PG|POK|PWRGD|PWR_?GOOD|POWER_?GOOD|ALERT|ALRT|SMBALERT|OTW|OCTW)(_?N|B)?\d?#?$/, DRAIN_LOOSE = /^[N/#]?_?(FO|DIAG|STAT\d?|CHRG|CHG|STDBY|DONE|OS|LBO|RESET|RST|MR_?OUT|IRQ|INT\d?|WAKE)(_?N|B)?\d?#?$/
 /** Überwachungsbausteine: Ihr RESET ist ein Ausgang */
 const GUARD_IC = /MCP1[0-3]\d|TPS3[78]\d|TLV80[39]|MAX80\d|MAX81\d|ADM80\d|APX80\d|LM80[89]|STM8\d\d|BD4\d|CAT8\d\d|NCP30\d|XC61|SUPERVISOR|RESET.?IC/
+/** Unklare Ausgangsart: RESET und INT zählen nur an kleinen Bausteinen und Überwachern, an großen sind es Eingänge oder umschaltbare Ausgänge */
+export const drainLoose = (c: Ctx, f: Footprint, r: string) => DRAIN_LOOSE.test(r) && (!/RESET|RST|INT|IRQ|WAKE/.test(r) || pins(f).length <= 5 || GUARD_IC.test(nameOf(f)))
 export function drains(x: ValueCtx): Footprint[] {
   const c = x.limits; return c.parts.filter(f => chipLike(c, f) && !isController(f) && roles(c, f).some(({ p, r }) => {
     if (c.gnd(p.net) || !c.on(p.net).some(q => q.f !== f && chipLike(c, q.f))) return false
-    return DRAIN_NAME.test(r) || DRAIN_LOOSE.test(r) && (!/RESET|RST|INT|IRQ/.test(r) || pins(f).length <= 5 || GUARD_IC.test(nameOf(f)))
+    return DRAIN_NAME.test(r) || drainLoose(c, f, r)
   }))
 }
 export const bootChips = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => { const r = roles(c, f); return chipLike(c, f) && !isController(f) && !r.some(q => /^(SW|LX|PH|PHASE|VSW)\d?$/.test(q.r)) && r.some(q => /^(C?BOOT(STRAP)?|BSTR?P?|BST|BS[PN][LR]?|HB|VB)[A-D1-4]?[+-]?$/.test(q.r) && !c.gnd(q.p.net)) && r.some(q => /^(HO|HG|VS|HS|SH|OUT|DRVH|[UH]GATE)/.test(q.r)) }) }
@@ -79,12 +81,16 @@ export const transformers = (x: ValueCtx): Footprint[] => { const c = x.limits; 
 
 // ---------------------------------------------------------------- Funkbaustein
 export const RF_NAME = /(^|[^A-Z])RF|RF(IN|OUT|IO|[OINP])?\d?($|[^A-Z])|^ANT|ANT$|[_-]ANT|LNA|PA_?BOOST/, RF_CONTROL = /EN|SW|SEL|CTRL|CTL|VDD|VCC|VR_|GND|TCXO|DIO|VREG/
+/** HF-Umschalter: Teil des Wegs, kein Funkbaustein */
+export const RF_SWITCH = /PE4\d{3,4}|SKY13\d{3}|BGS1\d|AS1[678]\d-|RFSW|RTC66\d\d|UPG2\d{3}|MXD8\d{3}|HMC(190|349|544|849)|RF.?SWITCH|SPDT/
 /** Funkbaustein nach dem Pin: Ein HF-Anschluss führt nach außen. Module mit eingebauter Antenne haben keinen */
-export const radios = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => chipLike(c, f) && roles(c, f).some(({ p, r }) => RF_NAME.test(r) && !RF_CONTROL.test(r) && !c.gnd(p.net) && c.v(p.net) === undefined && c.on(p.net).some(q => q.f !== f))) }
+export const radios = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => chipLike(c, f) && !RF_SWITCH.test(nameOf(f)) && !/^(FL|BAL)$/.test(prefix(f)) && roles(c, f).some(({ p, r }) => RF_NAME.test(r) && !RF_CONTROL.test(r) && !c.gnd(p.net) && c.v(p.net) === undefined && c.on(p.net).some(q => q.f !== f))) }
 
 // ---------------------------------------------------------------- Isolator: zwei Massen am Baustein, zwei Versorgungen mit Nummer, oder LED und Transistor
 export const isOpto = (c: Ctx, f: Footprint) => { const r = roles(c, f).map(q => q.r); return pins(f).length <= 6 && [/^(A|AN|ANODE)$/, /^(K|CATHODE)$/, /^(C|COLLECTOR)$/, /^(E|EMITTER)$/].every(q => r.some(v => q.test(v))) }
-export const looksIsolating = (c: Ctx, f: Footprint) => { const r = roles(c, f).map(q => q.r), pair = (a: RegExp, b: RegExp) => r.some(q => a.test(q)) && r.some(q => b.test(q)); return !isFet(c, f) && (isOpto(c, f) || chipLike(c, f) && (new Set(c.nets(f).filter(c.gnd)).size > 1 || pair(/^P?GND_?(1|A|I|IN|P)$/, /^P?GND_?(2|B|O|OUT|S|ISO)$/) || pair(/^VSS?_?1$/, /^VSS?_?2$/))) }
+/** Zwei Seiten mit Nummer oder Kennung am Baustein: GND1/GND2, VSS1/VSS2. AGND und DGND eines Wandlers sind das nicht */
+export const twoSided = (c: Ctx, f: Footprint) => { const r = roles(c, f).map(q => q.r), pair = (a: RegExp, b: RegExp) => r.some(q => a.test(q)) && r.some(q => b.test(q)); return isOpto(c, f) || pair(/^P?GND_?(1|A|I|IN|P)$/, /^P?GND_?(2|B|O|OUT|S|ISO)$/) || pair(/^VSS?_?1$/, /^VSS?_?2$/) }
+export const looksIsolating = (c: Ctx, f: Footprint) => !isFet(c, f) && (isOpto(c, f) || chipLike(c, f) && (new Set(c.nets(f).filter(c.gnd)).size > 1 || twoSided(c, f)))
 export const isolators = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => looksIsolating(c, f)) }
 
 // ---------------------------------------------------------------- Temperaturfühler, dessen Name etwas benennt

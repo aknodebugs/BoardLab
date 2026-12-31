@@ -9,7 +9,7 @@ import { gateCharge, SINGLES } from '../parts/stageParts'
 import { prefix, show } from './derating'
 import { judged } from './outcome'
 import { isShunt } from './shunts'
-import { bootChips, chipLike, DRAIN_LOOSE, DRAIN_NAME, drains, senseChips, supplyOf, transformers } from './subjects'
+import { bootChips, chipLike, drainLoose, DRAIN_NAME, drains, senseChips, supplyOf, transformers } from './subjects'
 import { switchesOf } from './switches'
 import { cap, tools } from './valueRules'
 
@@ -62,7 +62,7 @@ export const pairRules = judged([{ what: SENSE, rules: ['sense-swap'], of: sense
     }
     // ---------------------------------------------------------------- Ausgang mit offenem Drain
     for (const p of pins) {
-      const r = bare(role(f, p)).toUpperCase(), comp = OPEN_COMP.test(t) && COMP_OUT.test(r), gate = OPEN_LOGIC.test(t) && /^\d?Y\d?$/.test(r), maybe = DRAIN_LOOSE.test(r); if (isMcuName(f) || espChip(f) || !DRAIN_NAME.test(r) && !comp && !gate && !maybe) continue
+      const r = bare(role(f, p)).toUpperCase(), comp = OPEN_COMP.test(t) && COMP_OUT.test(r), gate = OPEN_LOGIC.test(t) && /^\d?Y\d?$/.test(r), maybe = drainLoose(c, f, r); if (isMcuName(f) || espChip(f) || !DRAIN_NAME.test(r) && !comp && !gate && !maybe) continue
       const others = at(p.net).filter(q => q !== f && !/^(TP|H|MH)$/.test(prefix(q))); if (!others.length || c.gnd(p.net) || rail(p.net) !== undefined) continue
       // Widerstand zur Versorgung: Wert lesbar, Spannung bekannt und nicht höher als die der Gegenstelle
       const ups = resAt(p.net).filter(q => !c.gnd(q.to)), up = ups.find(q => q.ohm === undefined || q.ohm <= PULL_MAX), net = others.find(q => /^(R|RN)/.test(prefix(q)) && c.nets(q).length > 2)

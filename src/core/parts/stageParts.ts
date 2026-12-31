@@ -41,14 +41,14 @@ export const pwmRow = (text: string): PwmRow | undefined => PWM.find(r => r.re.t
 
 /** Halbbrückentreiber mit eigener Totzeit (s). min: So wenig kann es sein, in der kleinsten Stufe am unteren Ende der Streuung; max: so viel höchstens.
  *  steps: einstellbare Stufen als [Nennwert, zugesicherter Mindestwert]. gate: Der Baustein misst die Gate-Spannung und schaltet erst um, wenn der andere sperrt; so lange wartet er mindestens */
-export interface DeadRow { re: RegExp; min: number; max: number; steps?: [number, number][]; gate?: number; how: string; src: string }
+export interface DeadRow { re: RegExp; min: number; max: number; steps?: [number, number][]; gate?: number; /** kleinster Strom (A), mit dem der Treiber das Gate entlädt: Ohne ihn ist die längste Schaltzeit nicht bekannt */ sink?: number; how: string; src: string }
 const IR = (doc: string, v: string) => les(`Infineon ${doc}`, `S. 3 „Dynamic Electrical Characteristics": Deadtime ${v} ns`)
 export const DEAD: DeadRow[] = [
   { re: /IRS20957/, min: 8e-9, max: 110e-9, steps: [[15e-9, 8e-9], [25e-9, 15e-9], [35e-9, 20e-9], [80e-9, 50e-9]], how: 'in der längsten der vier Stufen höchstens', src: les('Infineon IRS20957S', 'S. 8 „Dynamic Electrical Characteristics": DT1 8/15/22 ns, DT2 15/25/35 ns, DT3 20/35/50 ns, DT4 50/80/110 ns') },
   { re: /IRS2092/, min: 5e-9, max: 155e-9, steps: [[25e-9, 5e-9], [40e-9, 20e-9], [65e-9, 40e-9], [105e-9, 65e-9]], how: 'in der längsten Stufe höchstens', src: les('Infineon AUIRS2092S', 'S. 9/10: DT1 25, DT2 40, DT3 65, DT4 105 ns, über die Temperatur 5 bis 155 ns') },
-  { re: /IRS?2104(?!\d)/, min: 400e-9, max: 650e-9, how: 'höchstens', src: IR('IR2104 (PD60046-S) und IRS2104 (PD60267)', '400/520/650') }, { re: /IRS?2103(?!\d)/, min: 400e-9, max: 650e-9, how: 'höchstens', src: IR('IRS2103 (PD60263)', '400/520/650') },
+  { re: /IRS?2104(?!\d)/, min: 400e-9, max: 650e-9, sink: 0.27, how: 'höchstens', src: IR('IR2104 (PD60046-S) und IRS2104 (PD60267)', '400/520/650') + '; IO- mindestens 270 mA' }, { re: /IRS?2103(?!\d)/, min: 400e-9, max: 650e-9, how: 'höchstens', src: IR('IRS2103 (PD60263)', '400/520/650') },
   { re: /IRS?2109(?!\d)/, min: 400e-9, max: 680e-9, how: 'höchstens', src: IR('IRS2109 (PD60261)', '400/540/680') }, { re: /IRS?2108(?!\d)/, min: 400e-9, max: 680e-9, how: 'höchstens etwa', src: `Infineon IR2108, Totzeit wie beim IRS2109 angenommen: ${UNREAD}` },
-  { re: /IRS?2183(?!\d)/, min: 280e-9, max: 520e-9, how: 'höchstens', src: IR('IRS2183 (PD60265)', '280/400/520') }, { re: /IRS?2184(?!\d)/, min: 280e-9, max: 520e-9, how: 'höchstens', src: IR('IRS2184 (PD60252)', '280/400/520') },
+  { re: /IRS?2183(?!\d)/, min: 280e-9, max: 520e-9, sink: 1.8, how: 'höchstens', src: IR('IRS2183 (PD60265)', '280/400/520') + '; IO- mindestens 1,8 A (IR2183)' }, { re: /IRS?2184(?!\d)/, min: 280e-9, max: 520e-9, how: 'höchstens', src: IR('IRS2184 (PD60252)', '280/400/520') },
   { re: /DRV832[03]/, min: 50e-9, max: 400e-9, gate: 500e-9, how: 'in der längsten Stufe', src: les('TI DRV832x (SLVSDJ3D)', 'Kap. 8.3.1.4.2: Totzeit nach gemessener Gate-Spannung; S. 15: TDRIVE ab 500 ns, DEAD_TIME 50 bis 400 ns, Ausführung H fest 100 ns') }
 ]
 export const deadRow = (text: string): DeadRow | undefined => DEAD.find(r => r.re.test(text))

@@ -99,7 +99,7 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
     return (/^L$/.test(prefix(f)) ? coilOf(mpnOf(f.props))?.amps : undefined) ?? catalogLimits(f)?.amps
   }
   const door = (f: Footprint) => /^(J|P|CN|X[A-Z]?|BT|TB)$/.test(prefix(f))
-  interface Row { net: number; ends: End[]; /** parallele Teile gleicher Art speisen gemeinsam ein, sie versorgen sich nicht gegenseitig */ src: End[]; loads: End[]; neck: Neck; carry: number; amps?: number; /** voller Nennstrom des schwächeren Endes */ full?: number; from?: string; sign: string; fill: boolean; /** Leistungsteile, die in der Rechnung fehlen */ minor: Footprint[] }
+  interface Row { net: number; ends: End[]; /** parallele Teile gleicher Art speisen gemeinsam ein, sie versorgen sich nicht gegenseitig */ src: End[]; loads: End[]; neck: Neck; carry: number; amps?: number; /** voller Nennstrom des schwächeren Endes */ full?: number; from?: string; sign: string; fill: boolean; /** Leistungsteile, die in der Rechnung fehlen */ minor: Footprint[]; /** Fläche oder eingetragener Strom: Hier wird eine Antwort erwartet */ must: boolean }
   const rows: Row[] = [], cand: Omit<Row, 'neck' | 'carry'>[] = [], lost: typeof cand = [], blank: Row[] = []
   const paths = loadPaths(board, nets)
   for (const net of nets) {
@@ -110,17 +110,17 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
     const fills = board.zones.filter(z => z.net === net), inFill = (p: Pad) => fills.some(z => (p.type === 'thru' || p.layers.includes(z.layer)) && z.polys.some(q => pointInPoly(p.at.x, p.at.y, q)))
     const ends = [...by].map(([f, pads]) => ({ f, pads, area: pads.reduce((s, p) => s + p.size.x * p.size.y, 0) })).sort((p, q) => +door(q.f) - +door(p.f) || q.area - p.area), power = ends.filter(e => LOADED.test(prefix(e.f)) || /^R/.test(prefix(e.f)) && (ohmOf(e.f) ?? 9) < 1), big = ends.filter(e => e.area >= BIG_PAD)
     // Zwei große Anschlüsse bestimmen den Weg. Sonst zählen an Flächen und Netzen mit eingetragenem Strom auch kleine: Reglerbausteine und Spulen haben oft unter 3 mm²
-    const must = wanted.find(q => q.net === net), use = big.length > 1 ? big : must ? power.slice(0, MOST) : []; if (use.length < 2) { if (must) say(net, must.ref, `in ${c.name(net)} nur ein Anschluss erkannt, der Strom führt`); continue }
+    const must = wanted.find(q => q.net === net), kinds = new Set(big.map(e => `${prefix(e.f)}|${e.f.value}`)), use = big.length > 1 ? power.filter(e => big.includes(e) || kinds.has(`${prefix(e.f)}|${e.f.value}`)).concat(big.filter(e => !power.includes(e))) : must ? power.slice(0, MOST) : []; if (use.length < 2) { if (must) say(net, must.ref, `in ${c.name(net)} nur ein Anschluss erkannt, der Strom führt`); continue }
     const fill = use.filter(e => e.pads.some(inFill)).length > 1
     // Vergleichsstrom: Eingabe, sonst das schwächere Ende. Beide Enden müssen bekannt sein, und eine Klemme allein sagt nichts über den Strom der Schaltung
     const own = given.get(net)?.current, groups = new Map<string, End[]>(); for (const e of use) { const k = `${prefix(e.f)}|${e.f.value}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(e) }
     const caps = [...groups.values()].map(g => ({ g, i: cap(g[0].f) })).flatMap(q => q.i ? [{ e: q.g, i: q.i * (door(q.g[0].f) || isFet(c, q.g[0].f) ? 1 : q.g.length) }] : []), inside = caps.some(q => !door(q.e[0].f)), low = caps.sort((p, q) => p.i - q.i)[0]
     const amps = own ?? (groups.size === caps.length && inside && caps.length > 1 ? low.i * SHARE : undefined), from = own ? `eingetragen sind ${de(own, 1)} A` : amps ? `${names(low.e.map(e => e.f))} (${low.e[0].f.value}) ist für ${de(low.i, 1)} A gebaut` : undefined
     const lead = [...groups.values()].find(g => g.includes(use[0]))!, src = groups.size > 1 ? lead : [use[0]], loads = use.filter(e => !src.includes(e))
-    cand.push({ net, ends: [...src, ...loads], src, loads, minor: power.filter(e => !use.includes(e)).map(e => e.f), amps, ...(own ? {} : amps ? { full: low.i } : {}), from, sign: [...groups].map(([k, g]) => `${k}×${g.length}`).sort().join(), fill })
+    cand.push({ net, must: !!must, ends: [...src, ...loads], src, loads, minor: power.filter(e => !use.includes(e)).map(e => e.f), amps, ...(own ? {} : amps ? { full: low.i } : {}), from, sign: [...groups].map(([k, g]) => `${k}×${g.length}`).sort().join(), fill })
   }
   for (const q of cand) {
-    const peers = cand.filter(o => o !== q && o.sign === q.sign); if (!q.fill && !peers.some(o => o.fill) && !given.has(q.net)) continue
+    const peers = cand.filter(o => o !== q && o.sign === q.sign); if (!q.fill && !peers.some(o => o.fill) && !q.must) continue
     const neck = neckOf(board, q.net, q.src, q.loads); if (neck && neck.r > 0) rows.push({ ...q, neck, carry: neck.carry }); else lost.push(q)
   }
   const most = (q: Row) => Math.min(q.carry, q.neck.via ?? Infinity)

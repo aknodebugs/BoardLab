@@ -13,7 +13,7 @@ import { lineGeometry } from '../stackup'
 import { pointInPoly } from '../geom'
 import { prefix } from './derating'
 import { judged, type Need } from './outcome'
-import { chipLike, radios, RF_CONTROL, RF_NAME } from './subjects'
+import { chipLike, radios, RF_CONTROL, RF_NAME, RF_SWITCH } from './subjects'
 import { cap, de, tools, type ValueCtx } from './valueRules'
 
 const Z0 = 50
@@ -22,7 +22,7 @@ const Z0 = 50
 const SERIES = 2.5, SHUNT = 0.25
 /** Reflexion durch eine Leitung mit falschem Wellenwiderstand: ab hier Warnung (Rückflussdämpfung unter 14 dB) bzw. Hinweis (unter 20 dB), Richtwerte */
 const REFLECT = 0.2, REFLECT_INFO = 0.1
-const SWITCH = /PE4\d{3,4}|SKY13\d{3}|BGS1\d|AS1[678]\d-|RFSW|RTC66\d\d|UPG2\d{3}|MXD8\d{3}|HMC(190|349|544|849)|RF.?SWITCH|SPDT/, CONTROL = /^(V|V\d|VC\d?|VCTL\d?|VCTRL\d?|CTRL?.*|CTL\d?|C?EN\w*|V(DD|CC|BAT)\d?|SEL\w*|MODE|LS|N?SHDN?|GND.*)$/, COMMON = /^(RF_?C(OM(MON)?)?|COM|ANT(ENNA)?)$/
+const CONTROL = /^(V|V\d|VC\d?|VCTL\d?|VCTRL\d?|CTRL?.*|CTL\d?|C?EN\w*|V(DD|CC|BAT)\d?|SEL\w*|MODE|LS|N?SHDN?|GND.*)$/, COMMON = /^(RF_?C(OM(MON)?)?|COM|ANT(ENNA)?)$/
 const ANTENNA = /(^|[^A-Z])ANT(ENNA|ENNE|\d|[^A-Z]|$)|ANTENNE|(?<![A-Z])SMA(?![A-Z])|U\.?FL|I-?PE?X|MMCX|MCX|BNC|HFL|COAX/i
 const ohm = (x: number) => x >= 99.5 ? `${de(x, 0)} Ω` : `${de(x, x < 10 ? 1 : 0)} Ω`, mhz = (f: number) => f >= 1000 ? `${de(f / 1000, 2)} GHz` : `${de(f, 0)} MHz`
 
@@ -75,7 +75,7 @@ export const rfPath = judged([{ what, rules: ['rf-value'], of: radios }, { what:
     for (const n of nets) for (const { f: g, pad } of c.on(n)) {
       if (g === a || antenna(g) || isEsd(g)) continue
       if (own.some(o => o.f === g)) { met = true; continue }
-      if (isR(g) || isC(g) || isL(g) || /^(FL|BAL|T)$/.test(prefix(g)) || SWITCH.test(text(g))) { for (const m of c.far(g, n)) if (!cold(m) && !nets.includes(m) && nets.length < 24) nets.push(m) } else if (chipLike(c, g) && (sure || RF_NAME.test(role(g, pad))) && !met) { met = true; open.push({ what, why: `${g.value} an ${a.ref} nicht hinterlegt: Arbeitsfrequenz und Funkanschluss unbekannt, Bauteilwerte und Leitung sind nicht gerechnet`, ref: g.ref }) }
+      if (isR(g) || isC(g) || isL(g) || /^(FL|BAL|T)$/.test(prefix(g)) || RF_SWITCH.test(text(g))) { for (const m of c.far(g, n)) if (!cold(m) && !nets.includes(m) && nets.length < 24) nets.push(m) } else if (chipLike(c, g) && (sure || RF_NAME.test(role(g, pad))) && !met) { met = true; open.push({ what, why: `${g.value} an ${a.ref} nicht hinterlegt: Arbeitsfrequenz und Funkanschluss unbekannt, Bauteilwerte und Leitung sind nicht gerechnet`, ref: g.ref }) }
     }
   }
   for (const { f, row } of own) {
@@ -91,7 +91,7 @@ export const rfPath = judged([{ what, rules: ['rf-value'], of: radios }, { what:
       if (g === f || antenna(g)) continue
       if (isR(g) || isC(g) || isL(g)) { join(n, c.far(g, n)[0], g); continue }
       if (isEsd(g) || /^(D|TP|TVS)$/.test(prefix(g)) || own.some(o => o.f === g)) continue
-      if (SWITCH.test(text(g))) { const rf = g.pads.filter(q => q.net && role(g, q) && !CONTROL.test(role(g, q))), com = rf.find(q => COMMON.test(role(g, q)))?.net; if (com && rf.some(q => q.net === n)) for (const m of n === com ? rf.map(q => q.net) : [com]) join(n, m, g); else blind.add(g); continue }
+      if (RF_SWITCH.test(text(g))) { const rf = g.pads.filter(q => q.net && role(g, q) && !CONTROL.test(role(g, q))), com = rf.find(q => COMMON.test(role(g, q)))?.net; if (com && rf.some(q => q.net === n)) for (const m of n === com ? rf.map(q => q.net) : [com]) join(n, m, g); else blind.add(g); continue }
       if (c.nets(g).length <= 6) { for (const m of c.far(g, n)) if (/^(FL|T|BAL|U)$/.test(prefix(g))) join(n, m, g); blind.add(g) }
     }
     const out = new Set(ants.flatMap(a => c.nets(a)).filter(n => !c.gnd(n) && nets.includes(n))); if (!out.size) { open.push({ what, why: blind.size ? `Weg von ${f.value} hinter ${[...blind].slice(0, 2).map(g => g.ref).join(', ')} nicht verfolgt` : `Weg von ${f.value} zur Antenne nicht gefunden`, ref: f.ref }); continue }
@@ -106,7 +106,7 @@ export const rfPath = judged([{ what, rules: ['rf-value'], of: radios }, { what:
     // Mehrere Bänder möglich und nur in einem davon schlecht: Die Platine muss sagen, welches gemeint ist
     const gray = (g: Footprint[], r: { m: number; x: number }[]) => `${g.map(q => q.ref).join(' ∥ ')} (${g.map(value).join(' ∥ ')}) passt nicht in jedem Band: ${r.map(q => `${mhz(q.m)} ${ohm(q.x)}`).join(', ')}. Band angeben, z. B. „868 MHz“ im Wert der Antenne`
     for (const l of inline) {
-      const g = l.parts.filter(q => isC(q) || isL(q)); if (l.parts.every(q => SWITCH.test(text(q))) || l.parts.some(q => isR(q) && (ohmOf(q) ?? 1e9) <= BRIDGE)) continue
+      const g = l.parts.filter(q => isC(q) || isL(q)); if (l.parts.every(q => RF_SWITCH.test(text(q))) || l.parts.some(q => isR(q) && (ohmOf(q) ?? 1e9) <= BRIDGE)) continue
       if (!g.length || g.length !== l.parts.length) { gaps.push(`${l.parts.filter(q => !g.includes(q)).map(q => `${q.ref} (${q.value})`).join(', ')} in Reihe im HF-Weg nicht gerechnet`); continue }
       const xs = bands.map(m => ({ m, b: suscept(g, m) })); if (xs.some(q => q.b === undefined)) { gaps.push(`Wert von ${g.map(q => q.ref).join(', ')} nicht lesbar`); continue }
       const r = xs.map(q => ({ m: q.m, x: q.b ? Math.abs(1 / q.b) : Infinity })), key = g.map(q => q.ref).join(); if (told.has(key)) continue

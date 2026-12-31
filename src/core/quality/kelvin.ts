@@ -72,6 +72,7 @@ export const kelvin = judged([{ what, rules: ['kelvin'], of: tapped }], x => {
     }
     if (!bad) prove(f.ref, [[!single, `${all[hot][0].ic.value} misst gegen seine eigene Masse, der Weg zurück über das Massekupfer ist nicht gerechnet`]])
   }
+  for (const f of tapped(x)) if (!shunt(f)) open.push({ what, why: `${de(ohmOf(f) ?? 0, 2)} Ω an ${c.name(c.nets(f).find(n => !c.gnd(n))!)}, aber kein Messeingang erkannt`, ref: f.ref })
   return
 
   /** Widerstand (Ω) des Laststromkupfers zwischen dem Pad des Messwiderstands und dem Abgriff */

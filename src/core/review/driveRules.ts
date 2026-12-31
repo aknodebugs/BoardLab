@@ -16,7 +16,9 @@ import { faradOf } from '../parts/resolve'
 
 /** L und H: fester Pegel; Z: niemand treibt und kein Widerstand legt den Pegel fest; undefined: nicht zu erkennen */
 export type Level = 'L' | 'H' | 'Z' | undefined
-export interface Trace { level: Level; /** Stufen vom Gate zurück zum Steuerausgang, z. B. „U2 (UCC27523D, invertiert)" */ way: string[]; refs: string[]; /** Bauteil am Anfang der Kette und warum es ruht */ from?: { f: Footprint; what: 'pwm' | 'mcu' | 'pull' }; /** warum es nicht weitergeht */ why?: string; /** Bauteil, dessen Wirkungsrichtung fehlt */ stuck?: Footprint; src: string[]; /** alle Stufen im Datenblatt nachgelesen */ sure: boolean; /** Netz und Spannung (V), auf denen dieser Pegel liegt: 3,3 V sind für einen P-Kanal an 12 V kein „high" */ tie?: Tie; /** High-Pegel, den der Controller im Betrieb ausgibt */ push?: Tie; /** Teil am Gate, das den Pegel ebenfalls bestimmen könnte: Dann ist nichts in Ordnung */ loose?: string; /** Schalter der Ansteuerung, durch die der Weg läuft */ units?: string[] }
+export interface Trace { level: Level; /** Stufen vom Gate zurück zum Steuerausgang, z. B. „U2 (UCC27523D, invertiert)" */ way: string[]; refs: string[]; /** Bauteil am Anfang der Kette und warum es ruht */ from?: { f: Footprint; what: 'pwm' | 'mcu' | 'pull' }; /** warum es nicht weitergeht */ why?: string; /** Bauteil, dessen Wirkungsrichtung fehlt */ stuck?: Footprint; src: string[]; /** alle Stufen im Datenblatt nachgelesen */ sure: boolean; /** Netz und Spannung (V), auf denen dieser Pegel liegt: 3,3 V sind für einen P-Kanal an 12 V kein „high" */ tie?: Tie; /** High-Pegel, den der Controller im Betrieb ausgibt */ push?: Tie; /** Teil am Gate, das den Pegel ebenfalls bestimmen könnte: Dann ist nichts in Ordnung */ loose?: string; /** Schalter der Ansteuerung, durch die der Weg läuft */ units?: string[]; /** Widerstand (Ω), über den ein High-Pegel kommt, wenn ihn nur ein Pull-up festlegt: Eine LED oder Basis braucht Strom */ ohm?: number }
+/** So viel Strom braucht die LED eines Optokopplers sicher (A); kleinste Stromverstärkung eines Schalttransistors (Richtwerte) */
+const LED_AMPS = 1e-3, BETA = 50
 interface Tie { n?: number; v?: number }
 /** Widerstand, der noch als Reihenwiderstand der Ansteuerung zählt; darüber legt er nur den Ruhepegel fest (Richtwert) */
 const SERIES = 1000
@@ -87,13 +89,13 @@ export function tracer(x: Pick<ValueCtx, 'limits'>): (q: Pick<Switch, 'f' | 'g' 
     if (rail(net) !== undefined) return { level: 'H', way: [`fest an ${c.name(net)}`], refs: [], src: [], sure: true, tie: to(net) }
     // Netz samt allem hinter kleinen Widerständen, danach auch hinter Dioden: Eine Diode zieht nur in eine Richtung
     const open = (n: number) => !c.gnd(n) && rail(n) === undefined && (c.v(n) ?? 0) >= 0 && n !== own?.s, grow = (l: number[], ok: (f: Footprint, n: number) => boolean) => { for (const n of l) for (const f of at(n)) if (f !== self && c.nets(f).length === 2 && ok(f, n)) { const m = c.far(f, n)[0]; if (open(m) && !l.includes(m) && l.length < 12) l.push(m) } return l }
-    const near = (f: Footprint, n: number) => isR(f) && (resAt(n).find(r => r.f === f)?.ohm ?? 1e9) <= SERIES || /^(FB|NT)$/.test(prefix(f)), nets = grow([net], near), wide = grow([...nets], (f, n) => near(f, n) || /^(D|ZD)$/.test(prefix(f)))
+    const near = (f: Footprint, n: number) => isR(f) && (resAt(n).find(r => r.f === f)?.ohm ?? 1e9) <= SERIES || /^(FB|NT|F)$/.test(prefix(f)), nets = grow([net], near), wide = grow([...nets], (f, n) => near(f, n) || /^(D|ZD)$/.test(prefix(f)))
     const found: (Trace & { far: boolean })[] = [], odd: { f: Footprint; pin: string }[] = [], loose: string[] = [], rest = pulled(nets, own)
     for (const n of wide) for (const { f, pad } of c.on(n)) {
       if (f === self && !units.some(u => u.f === f && u.g !== net && (u.d === n || u.s === n)) || f.dnp) continue
       const t = text(f), r = clean(f, pad), kind = prefix(f), add = (q: Trace) => found.push({ ...q, far: !nets.includes(n) })
       // Was den Pegel in Ruhe nicht bestimmt: Widerstände (oben gerechnet), Kondensatoren, Dioden, Messpunkte
-      if (isR(f) || /^(C|D|ZD|FB|NT|TP|H|MH|FID)$/.test(kind)) { if (kind === 'D' && c.nets(f).length > 2) loose.push(`${f.ref} (${f.value}) hängt mit mehreren Netzen am Gate`); continue }
+      if (isR(f) || /^(C|D|ZD|FB|NT|F|TP|H|MH|FID)$/.test(kind)) { if (kind === 'D' && c.nets(f).length > 2) loose.push(`${f.ref} (${f.value}) hängt mit mehreren Netzen am Gate`); continue }
       const mine = units.filter(u => u.f === f)
       if (mine.length) {
         for (const u of mine) {
@@ -112,7 +114,8 @@ export function tracer(x: Pick<ValueCtx, 'limits'>): (q: Pick<Switch, 'f' | 'g' 
       if (oa && ok && oc && oe && f.pads.filter(isPin).length <= 6) {
         if (n !== oc && n !== oe) { loose.push(`LED von ${f.ref} hängt am Gate`); continue }
         const a = walk(oa, f, depth + 1), k = walk(ok, f, depth + 1), lit = a.level === 'H' && k.level === 'L' ? true : a.level === 'L' || a.level === 'Z' || k.level === 'H' || k.level === 'Z' ? false : undefined, o = n === oc ? oe : oc, by = a.from ? a : k
-        add({ ...by, sure: a.sure && k.sure || (lit === false && by.sure), loose: a.loose ?? k.loose, level: lit === undefined ? undefined : lit ? c.gnd(o) || (c.v(o) ?? 0) < 0 ? 'L' : rail(o) !== undefined ? 'H' : undefined : rest.level, tie: lit ? to(o) : rest.tie, way: [...by.way, `${f.ref} (${f.value}, ${lit ? 'leitet' : 'sperrt'})`, ...(!lit && rest.ref ? [`${rest.ref} zieht nach ${rest.level === 'L' ? 'low' : 'high'}`] : [])], refs: [f.ref, ...by.refs, ...(!lit && rest.ref ? [rest.ref] : [])] }); continue
+        const weak = lit && a.ohm !== undefined && ((a.tie?.v ?? 0) - 1.3) / a.ohm < LED_AMPS ? `LED von ${f.ref} bekommt in Ruhe nur ${show(Math.max((a.tie?.v ?? 0) - 1.3, 0) / a.ohm, 'A')}, ob sie leuchtet, steht nicht fest` : undefined
+        add({ ...by, ohm: undefined, sure: a.sure && k.sure || (lit === false && by.sure), loose: weak ?? a.loose ?? k.loose, level: lit === undefined ? undefined : lit ? c.gnd(o) || (c.v(o) ?? 0) < 0 ? 'L' : rail(o) !== undefined ? 'H' : undefined : rest.level, tie: lit ? to(o) : rest.tie, way: [...by.way, `${f.ref} (${f.value}, ${lit ? 'leitet' : 'sperrt'})`, ...(!lit && rest.ref ? [`${rest.ref} zieht nach ${rest.level === 'L' ? 'low' : 'high'}`] : [])], refs: [f.ref, ...by.refs, ...(!lit && rest.ref ? [rest.ref] : [])] }); continue
       }
       if (/^(Q|T)$/.test(kind)) {
         const by = (re: RegExp) => f.pads.find(p => p.net && re.test(role(f, p)))?.net, b = by(/^(B|BASE)$/), k = by(/^(C|COLLECTOR)$/), e = by(/^(E|EMITTER)$/); if (!b || !k || !e) { odd.push({ f, pin: r || `Pin ${pad.num}` }); continue }
@@ -120,7 +123,7 @@ export function tracer(x: Pick<ValueCtx, 'limits'>): (q: Pick<Switch, 'f' | 'g' 
         const lo = (m: number) => c.gnd(m) || (c.v(m) ?? 1) < 0, hi = (m: number) => rail(m) !== undefined
         // Folger: Ein NPN mit dem Kollektor an der Versorgung hebt nur, ein PNP nach Masse senkt nur. Die andere Richtung braucht einen Partner oder einen Widerstand
         if (n === e) { const up = walk(b, f, depth + 1), can: Level = hi(k) ? 'H' : lo(k) || k === own?.s ? 'L' : undefined, pair = at(n).some(q => q !== f && /^(Q|T)$/.test(prefix(q)) && !isFet(c, q)); if (!can) loose.push(`${f.ref}: Kollektor an ${c.name(k)}, Wirkung nicht verfolgt`); add({ ...up, level: up.level === can || pair || rest.level === up.level ? up.level : up.level && rest.level === 'Z' ? 'Z' : up.level === undefined ? undefined : rest.level, way: [...up.way, `${f.ref} (Folger)`], refs: [f.ref, ...up.refs] }) }
-        else if (lo(e) || hi(e)) { const up = walk(b, f, depth + 1), on = up.level === 'Z' ? false : up.level ? up.level === (lo(e) ? 'H' : 'L') : undefined; add({ ...up, ...(on === false && rest.why ? { why: rest.why } : {}), level: on === undefined ? undefined : on ? lo(e) ? 'L' : 'H' : rest.level, tie: on ? to(e) : rest.tie, way: [...up.way, `${f.ref} (kehrt um)`], refs: [f.ref, ...up.refs] }) }
+        else if (lo(e) || hi(e)) { const up = walk(b, f, depth + 1), on = up.level === 'Z' ? false : up.level ? up.level === (lo(e) ? 'H' : 'L') : undefined, need = Math.max(...resAt(n).map(q => Math.abs(c.v(q.to) ?? 0) / (q.ohm || 1)), 0), weak = on && up.ohm !== undefined && BETA * Math.abs((up.tie?.v ?? 0) - (c.v(e) ?? 0)) / up.ohm < need ? `Basisstrom von ${f.ref} über ${show(up.ohm, 'Ω')} reicht nicht sicher zum Durchschalten` : undefined; add({ ...up, ohm: undefined, loose: weak ?? up.loose, ...(on === false && rest.why ? { why: rest.why } : {}), level: on === undefined ? undefined : on ? lo(e) ? 'L' : 'H' : rest.level, tie: on ? to(e) : rest.tie, way: [...up.way, `${f.ref} (kehrt um)`], refs: [f.ref, ...up.refs] }) }
         else loose.push(`${f.ref}: Emitter an ${c.name(e)}, Wirkung nicht verfolgt`)
         continue
       }
@@ -133,7 +136,7 @@ export function tracer(x: Pick<ValueCtx, 'limits'>): (q: Pick<Switch, 'f' | 'g' 
         if (i && rest.level === 'Z') { add({ level: i.level, tie: i.level === 'L' ? low0 : supply(f), way: [`${f.ref} (${f.value}) ${r} zieht im Reset selbst nach ${i.level === 'L' ? 'low' : 'high'}`], refs: [f.ref], from: { f, what: 'mcu' }, src: [i.src], sure: isRead(i.src) }); continue }
         // Hochohmige Ruhe setzt sich gegen interne Widerstände nur mit einem kräftigen äußeren durch
         const weak = (rest.ohm ?? 0) > FIRM && (i ? i.level !== rest.level : !st) ? `${rest.ref} ist mit ${show(rest.ohm!, 'Ω')} zu schwach, um sicher gegen einen internen Widerstand von ${f.ref} im Reset zu gewinnen` : undefined
-        add({ level: rest.level, tie: rest.tie, push: supply(f), loose: weak, ...(rest.why ? { why: rest.why } : {}), way: [`${f.ref} (${f.value}) im Reset hochohmig${rest.ref ? `, ${rest.ref} zieht ${rest.level === 'L' ? 'nach low' : 'nach high'}` : ''}`], refs: [f.ref, ...(rest.ref ? [rest.ref] : [])], from: { f, what: 'mcu' }, src: [], sure: true }); continue
+        add({ level: rest.level, tie: rest.tie, push: supply(f), ohm: rest.ohm, loose: weak, ...(rest.why ? { why: rest.why } : {}), way: [`${f.ref} (${f.value}) im Reset hochohmig${rest.ref ? `, ${rest.ref} zieht ${rest.level === 'L' ? 'nach low' : 'nach high'}` : ''}`], refs: [f.ref, ...(rest.ref ? [rest.ref] : [])], from: { f, what: 'mcu' }, src: [], sure: true }); continue
       }
       if (!r || /^\d+$/.test(r)) { odd.push({ f, pin: `Pin ${pad.num}` }); continue }
       if (SINGLES.test(t) && !LOGIC.test(t)) { if (/IN|^[+-]|^V|GND/.test(r)) continue; return dead(`${f.ref} (${f.value}) schaltet nach seinen Eingängen, der Ruhepegel folgt nicht aus der Schaltung`) }
@@ -165,7 +168,7 @@ export function tracer(x: Pick<ValueCtx, 'limits'>): (q: Pick<Switch, 'f' | 'g' 
     const what = odd.length ? `Wirkungsrichtung von ${odd[0].f.ref} (${odd[0].f.value}, ${odd[0].pin}) nicht hinterlegt` : undefined
     if (what && found.every(q => q.from?.what === 'mcu')) return dead(what, odd[0].f)
     const note = loose[0] ?? what
-    if (!found.length) return rest.level === 'L' || rest.level === 'H' ? { level: rest.level, tie: rest.tie, way: [`${rest.ref} zieht nach ${rest.level === 'L' ? 'low' : 'high'}`], refs: [rest.ref!], src: [], sure: true, loose: note, from: { f: c.parts.find(f => f.ref === rest.ref)!, what: 'pull' } } : { level: rest.level, way: [], refs: [], why: note ?? rest.why ?? 'keine Ansteuerung gefunden', src: [], sure: false }
+    if (!found.length) return rest.level === 'L' || rest.level === 'H' ? { level: rest.level, tie: rest.tie, way: [`${rest.ref} zieht nach ${rest.level === 'L' ? 'low' : 'high'}`], refs: [rest.ref!], src: [], sure: true, loose: note, ohm: rest.ohm, from: { f: c.parts.find(f => f.ref === rest.ref)!, what: 'pull' } } : { level: rest.level, way: [], refs: [], why: note ?? rest.why ?? 'keine Ansteuerung gefunden', loose: note, src: [], sure: false }
     const lv = new Set(found.map(f => f.level)); if (lv.size > 1) return dead('mehrere Ansteuerungen mit verschiedenem Ruhepegel')
     // Hinter einer Diode wirkt ein Ausgang nur in eine Richtung: Ohne passenden Widerstand steht der Pegel nicht fest
     const best = found.find(f => f.level === undefined) ?? found.sort((a, b) => +(b.from?.what === 'pwm') - +(a.from?.what === 'pwm'))[0], half = found.every(q => q.far) && best.level !== rest.level ? 'Ansteuerung nur über eine Diode, die andere Richtung legt nichts fest' : undefined
@@ -193,7 +196,7 @@ function winding(x: ValueCtx, q: Switch): { f: Footprint; hard: boolean } | unde
 }
 
 export const driveRules = judged([{ what: TOPIC, rules: ['gate-rest'], of: gates }], x => {
-  const { limits: c, add, open, prove } = x, trace = tracer(x), all = switchesOf(c)
+  const { limits: c, add, open, prove } = x, trace = tracer(x), all = switchesOf(c), { at, rail } = tools(c)
   for (const g of gates(x)) if (!all.some(q => q.id === (g.id ?? g.ref))) open.push({ what: TOPIC, why: 'Art des Transistors nicht erkannt', ref: g.ref })
   const memo = new Map<string, Trace>(), stage = all.filter((q): q is Switch & { g: number; d: number; s: number } => {
     if (q.g && q.d && q.s && q.d !== q.s) return true
@@ -242,11 +245,14 @@ export const driveRules = judged([{ what: TOPIC, rules: ['gate-rest'], of: gates
     const s = { ref: q.f.ref, id: q.id }, unclear = q.why ?? (q.t.stuck ? `${q.t.why}: im Datenblatt nachsehen, ob der Ausgang dem Eingang folgt oder umgekehrt steht` : q.t.why ?? 'Ruhepegel nicht festgelegt')
     // Ein Schalter in der Ansteuerung ist geprüft, wenn der Pegel dahinter feststeht
     if (inner.has(q.id)) { const users = stage.filter(o => o.t.units?.includes(q.id)); prove(s, [[users.every(o => o.on !== undefined), users.find(o => o.on === undefined)?.why ?? users.find(o => o.on === undefined)?.t.why ?? unclear], [users.every(o => safe(o)), `gehört zur Ansteuerung von ${title(users)}, die nicht sicher erkannt ist`]]); continue }
-    const mates = partners(q), way = [...new Set(q.t.refs)].slice(0, 3).join(', ')
+    const coil = [q.d, q.s].filter(n => !c.gnd(n)).flatMap(at).find(f => /^(L|T|TR|XF)$/.test(prefix(f)) && !isFet(c, f)), mates = partners(q), way = [...new Set(q.t.refs)].slice(0, 3).join(', ')
     prove(s, [
       [q.ch, 'Kanalart nicht bekannt'], [q.on !== undefined, unclear], [!q.t.loose, q.t.loose ?? ''],
       [q.sure, 'Belegung von Gate, Drain und Source nur nach der Bauform angenommen'], [!q.guess, 'Kanalart im Doppelgehäuse nur aus der Beschaltung geschlossen'],
       [q.t.sure, `${q.on ? 'leitet' : 'sperrt'} rechnerisch, der Weg über ${way} ist aber ${UNREAD}`],
+      [!q.on || !q.short, `leitet dauernd, aber nicht voll: ${q.t.way[q.t.way.length - 1] ?? ''}`],
+      // Leitet er dauernd und hängt eine Spule daran, darf nur ein Filter zwischen zwei bekannten Schienen dort sitzen
+      [!q.on || !coil || rail(q.d) !== undefined && rail(q.s) !== undefined, `leitet dauernd, ${coil?.ref} hängt daran; ob das ein Filter ist oder die Spule in die Sättigung geht, steht nicht fest`],
       // Eingeschaltet durch einen Widerstand allein, ohne dass etwas steuert (Verpolschutz): gewollt. Untere Schalter nur, wenn der obere nachweislich sperrt
       [!q.on || !mates.length || mates.every(o => o.on === false && safe(o)), `leitet in Ruhe; ob ${title(mates)} darüber dann sperrt, steht nicht fest`]
     ])
