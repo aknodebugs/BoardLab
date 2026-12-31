@@ -1,12 +1,13 @@
-// Belege prüfen: Was eine KI über die Platine schreibt, wird gegen das Projekt gehalten, bevor es als Fund zählt. Geprüft werden genannte Bauteile, Pins,
-// Netze, Zahlen und Meldungen von BoardLab. Schwache Modelle erfinden all das; ein erfundener Beleg liest sich wie ein echter.
-// Grenzwerte aus dem Datenblatt kann das nicht bestätigen: Sie bleiben als „laut KI" gekennzeichnet.
+// Belege prüfen: Eine Behauptung über die Platine wird nicht im Text gesucht, sondern gebunden: Stelle (Teil, Pin oder Netz) und Größe nennt die KI, den
+// Ist-Wert setzt BoardLab selbst aus dem Projekt ein. Eine Zahl der KI, die davon abweicht, weist die Antwort zurück; sie gelangt nie in den geprüften Teil.
+// Was sich nicht binden lässt, bleibt „Aussage der KI, nicht geprüft". Eine Grenze gilt nur mit der Kennung eines BoardLab-Felds (G…), sonst „laut KI".
 import type { Board, Footprint } from '../model'
 import { isPin } from '../model'
 import { mpnOf } from '../export/jlc'
 import { netLeaf } from '../netNames'
 import { faradOf, ohmOf } from '../parts/resolve'
-import { show, type LimitCtx } from './derating'
+import { show, type LimitCheck, type LimitCtx } from './derating'
+import type { ReviewFinding } from './review'
 
 export interface Quantity { v: number; unit: string }
 const PRE: Record<string, number> = { p: 1e-12, n: 1e-9, µ: 1e-6, μ: 1e-6, u: 1e-6, m: 1e-3, k: 1e3, K: 1e3, M: 1e6, G: 1e9 }
@@ -52,13 +53,15 @@ export interface Facts {
   /** Wörter aus Typen, Pin- und Netznamen: sehen aus wie Bezeichner, sind aber keine */
   words: Set<string>
   most: number
+  /** Grenzwerte mit Zahl: G1 ist der erste */ limits: LimitCheck[]
+  /** Meldungen von BoardLab: M1 ist die erste */ found: ReviewFinding[]
 }
 const flat = (t: string) => t.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim()
-export function factsOf(c: LimitCtx): Facts {
+export function factsOf(c: LimitCtx, limits: LimitCheck[] = [], found: ReviewFinding[] = []): Facts {
   const refs = new Map<string, Footprint>(), nets = new Map<string, number>(), words = new Set<string>(), add = (t: string) => { for (const w of t.toUpperCase().split(/[^A-Z\d_]+/)) { if (w) words.add(w); for (const x of w.split('_')) if (x) words.add(x) } }
   for (const f of c.board.footprints) { if (!f.ref) continue; refs.set(f.ref.toUpperCase(), f); add(`${f.value} ${mpnOf(f.props)} ${f.lib} ${f.props.Description ?? ''}`); for (const r of c.roles(f).values()) add(r) }
   c.board.nets.forEach((n, i) => { if (!i || !n) return; nets.set(n.replace(/^\//, '').toUpperCase(), i); const l = netLeaf(n).toUpperCase(); if (!nets.has(l)) nets.set(l, i); add(n) })
-  return { c, refs, nets, words, most: Math.max(99, ...[...refs.keys()].map(r => +(/\d+$/.exec(r)?.[0] ?? 0))) }
+  return { c, limits, found, refs, nets, words, most: Math.max(99, ...[...refs.keys()].map(r => +(/\d+$/.exec(r)?.[0] ?? 0))) }
 }
 export const netOf = (x: Facts, name: string): number | undefined => x.nets.get(name.trim().replace(/^\//, '').toUpperCase())
 const pinHit = (x: Facts, f: Footprint, pin: string) => {
@@ -101,79 +104,143 @@ export function falseQuote(text: string, said: string): string | undefined {
 /** Aus „nicht geprüft" oder einer fehlenden Angabe einen Mangel machen */
 export const gapAsFault = (text: string): boolean => /nicht (?:von BoardLab )?(?:geprüft|hinterlegt|eingetragen|bekannt|angegeben)|ungeprüft|unbekannt|fehlende[rn]? (?:Angabe|Berechnung|Prüfung|Daten|Information)|keine (?:Angabe|Berechnung|Information|Daten)|(?:Angabe|Datenblatt|Berechnung|Prüfung) fehl(?:t|en)/i.test(text)
 
+// ---------------------------------------------------------------- Meldungen nur mit Nummer
+/** Mangel ab Warnung, den BoardLab wirklich meldet */
+export const isReport = (f: ReviewFinding | undefined): f is ReviewFinding => !!f && (f.severity === 'error' || f.severity === 'warn') && !f.unknown
+const CITES = /BoardLab[^.;]{0,30}?\b(?:meldet|meldete|gemeldet|warnt|bestätigt|Meldung|Befund|Fehler|Warnung)|(?:Meldung|Befund)\w* (?:von|aus|in) BoardLab|laut BoardLab/i
+/** Beruft sich der Text auf BoardLab, muss die Meldung mit ihrer Nummer genannt sein, wirklich bestehen und zum Teil gehören */
+export function citeError(x: Facts, text: string, ref?: string): string | undefined {
+  const about = x.found.flatMap((f, i) => isReport(f) && (!ref || f.refs?.includes(ref)) ? [`M${i + 1}`] : []), have = about.length ? `${ref ? `Zu ${ref}` : 'Vorhanden'}: ${about.slice(0, 8).join(', ')}.` : ref ? `Zu ${ref} hat BoardLab nichts gemeldet.` : 'BoardLab hat nichts gemeldet.'
+  const screw = /schraub|gewinde|bohrung|befestigungsloch/i.test(text) && !/BoardLab|Meldung/i.test(text), nums = screw ? [] : [...text.matchAll(/(?<![\w.])M\s?(\d{1,4})(?![\w])/g)].filter(m => !x.words.has(`M${m[1]}`) && !x.refs.has(`M${m[1]}`))
+  for (const m of nums) {
+    const f = x.found[+m[1] - 1]; if (!isReport(f)) return `Eine Meldung M${m[1]} gibt es nicht. ${have}`
+    if (ref && f.refs?.length && !f.refs.includes(ref)) return `M${m[1]} betrifft ${f.refs.slice(0, 4).join(', ')}, nicht ${ref}. ${have}`
+  }
+  return !nums.length && CITES.test(text) && !/(?<!\w)G\d+(?!\w)/.test(text) ? `Meldungen von BoardLab nur mit ihrer Nummer nennen (M…). ${have}` : undefined
+}
+/** Genannte Meldungen im Wortlaut von BoardLab */
+export const cited = (x: Facts, text: string): string[] => [...new Set([...text.matchAll(/(?<![\w.])M\s?(\d{1,4})(?![\w])/g)].map(m => +m[1]))].flatMap(n => isReport(x.found[n - 1]) ? [`M${n}: ${x.found[n - 1].title}`] : [])
+
+// ---------------------------------------------------------------- Ist-Wert aus dem Projekt
+interface Range { lo: number; hi: number; nom?: number; how: string }
+const spread = (r: Range, unit: string) => near(r.lo, r.hi, 0.002) ? show(r.hi, unit) : `${show(r.lo, unit)} bis ${show(r.hi, unit)}`
+/** Spannung eines Netzes, wie BoardLab sie kennt oder rechnet */
+function netVolts(c: LimitCtx, n: number): Range | undefined {
+  const v = c.volts.get(n); if (!v) return undefined
+  if (v.v === 0 && !v.min) return { lo: 0, hi: 0, how: 'Masse' }
+  // Teiler: kleinster Wert bei kleinster Versorgung, wenn genau eine Versorgung speist
+  let low = v.min; if (low === undefined && v.sources.length && v.sources.every(s => s.kind === 'teiler')) { const up = [...new Set(c.on(n).filter(q => /^R/i.test(q.f.ref)).flatMap(q => c.far(q.f, n)))].filter(k => !c.gnd(k)).map(k => c.volts.get(k)); if (up.length === 1 && up[0]?.min !== undefined && up[0].v > 0) low = v.v * up[0].min / up[0].v }
+  return { lo: Math.min(low ?? v.v, v.v), hi: Math.max(low ?? v.v, v.v), nom: v.nom, how: c.sw(n) ? 'Schaltknoten, höchster Wert' : v.how }
+}
+/** Hauptwert eines Widerstands, Kondensators oder einer Spule */
+function partValue(f: Footprint): Quantity | undefined {
+  const o = /^(R|RN|RS)\d/i.test(f.ref) ? ohmOf(f) : undefined, c = /^C\d/i.test(f.ref) ? faradOf(f) : undefined, l = /^L\d/i.test(f.ref) ? quantities(f.value).find(q => q.unit === 'H') : undefined
+  return o !== undefined ? { v: o, unit: 'Ω' } : c !== undefined ? { v: c, unit: 'F' } : l
+}
+/** Vorgabe lesen: Ober- und Untergrenze oder ein einzelner Wert. Text = Grund, warum es nicht geht */
+export function limitOf(should: string, unit: string): { lo: number; hi: number; exact?: number } | string {
+  const text = should.replace(/(\d)\s*(?:–|—|-|\.\.\.?|…|bis(?: zu)?)\s*(\d+(?:[.,]\d+)?)(\s*(?:[pnuµμmkKMG]?(?:Ohm|ohm|Ω|Ω|V|A|F|H)))/g, '$1$3 bis $2$3'), l = quantities(text).filter(q => q.unit === unit)
+  if (!l.length) return `should braucht eine Zahl in ${unit}, z. B. "höchstens 5 ${unit}".`
+  if (l.length > 2) return 'should nennt mehr als zwei Zahlen. Eine Grenze oder ein Bereich genügt.'
+  if (l.length === 2 && !/\d[^\d]*\b(?:bis|und)\b/i.test(text)) return 'should nennt zwei Zahlen. Nur die Vorgabe nennen, den Ist-Wert setzt BoardLab ein.'
+  if (l.length === 2) return { lo: Math.min(l[0].v, l[1].v), hi: Math.max(l[0].v, l[1].v) }
+  const t = text.replace(/nicht (?:über|mehr als|größer(?: als)?|höher(?: als)?)|kein(?:e|en)? höhere\w*/gi, 'höchstens').replace(/nicht (?:unter|weniger als|kleiner(?: als)?|niedriger(?: als)?)/gi, 'mindestens')
+  const max = /höchst|max|unter|kleiner|weniger|bis|≤|</i.test(t), min = /mindest|min\b|minimal|über|größer|mehr|\bab\b|≥|>/i.test(t); if (max && min) return 'should ist nicht eindeutig: „höchstens …" oder „mindestens …" schreiben.'
+  return max ? { lo: -Infinity, hi: l[0].v } : min ? { lo: l[0].v, hi: Infinity } : { lo: l[0].v, hi: l[0].v, exact: l[0].v }
+}
+
 // ---------------------------------------------------------------- Fund prüfen
-export type FaultKind = 'Grenzwert' | 'Wert' | 'Anschluss' | 'fehlt' | 'Typ' | 'Lage'
-export const KINDS: FaultKind[] = ['Grenzwert', 'Wert', 'Anschluss', 'fehlt', 'Typ', 'Lage']
+/** Größe, um die es geht. „Sonstiges" lässt sich nicht nachsehen */
+export type FaultKind = 'Spannung' | 'Wert' | 'Netz' | 'Strom' | 'fehlt' | 'Typ' | 'Sonstiges'
+export const KINDS: FaultKind[] = ['Spannung', 'Wert', 'Netz', 'Strom', 'fehlt', 'Typ', 'Sonstiges']
 export interface Claim { kind?: FaultKind; place?: string; is?: string; should?: string; calc?: string; why: string; source?: string }
-export interface Checked { /** Grund der Zurückweisung */ no?: string; /** nachgerechnet */ calc?: string; /** Die Vorgabe steht in den Daten von BoardLab, nicht nur beim Modell */ backed?: boolean; /** Zahlen, die nur vom Modell kommen */ own: string[] }
-
-const known = (l: Quantity[], q: Quantity) => l.some(k => k.unit === q.unit && near(Math.abs(k.v), Math.abs(q.v)))
-const text2 = (q: Quantity) => show(q.v, q.unit)
-/** Zahlen im Text, die weder in den Daten stehen noch gerechnet sind */
-const foreign = (text: string, have: Quantity[]) => [...new Set(quantities(text).filter(q => q.v !== 0 && !known(have, q)).map(text2))]
-const partQty = (f: Footprint): Quantity[] => { const o = /^(R|RN|RS|FB)/i.test(f.ref) ? ohmOf(f) : undefined, c = /^C/i.test(f.ref) ? faradOf(f) : undefined; return [...quantities(f.value), ...(o !== undefined ? [{ v: o, unit: 'Ω' }] : []), ...(c !== undefined ? [{ v: c, unit: 'F' }] : [])] }
-
-/** Rechnung prüfen: Ergebnis und Zahlen, die in den Daten nicht vorkommen */
-function sums(calc: string | undefined, have: Quantity[]): { value?: number; error?: string; loose: string[]; /** eingesetzte Zahlen */ used: number[] } {
-  if (!calc?.trim()) return { loose: [], used: [] }
-  const r = evaluate(calc); if ('error' in r) return { error: r.error, loose: [], used: [] }
-  const ok = (v: number) => [1, 2, 3, 4, 100].includes(v) || have.some(k => [1, 1e3, 1e6, 1e9, 1e12, 1e-3, 1e-6].some(s => near(Math.abs(k.v), v * s)))
-  return { value: r.value, used: r.used, loose: [...new Set(r.used.filter(v => !ok(v)).map(v => String(+v.toPrecision(4)).replace('.', ',')))] }
+export interface Checked {
+  /** Grund der Zurückweisung */ no?: string; /** Es fehlt nur die Form, widerlegt ist nichts */ form?: boolean
+  /** Stelle, wie sie auf der Platine heißt */ place?: string
+  /** Ist-Zustand, von BoardLab eingesetzt; fehlt er, ist die Aussage nicht geprüft */ is?: string
+  /** Grenze aus einem BoardLab-Feld, im Wortlaut von BoardLab */ limit?: string
+  /** Rechnung der KI: nachgerechnet, die eingesetzten Zahlen nicht geprüft */ calc?: string
 }
 /** Bauart hinter einem „fehlt …" */
-const CLASS: [RegExp, RegExp, string][] = [[/kondens|elko|entkopp|abblock|stütz|\d\s*[µunp]F/i, /^C/, 'ein Kondensator'], [/widerst|pull|abschluss|terminier|\d\s*(?:k|Ω|Ohm)/i, /^R/, 'ein Widerstand'], [/diode|TVS|ESD|schutz/i, /^(D|ZD|TVS|U)/, 'ein Schutzbauteil oder eine Diode'], [/spule|drossel|ferrit/i, /^(L|FB)/, 'eine Drossel'], [/sicherung/i, /^F\d/, 'eine Sicherung']]
+const GUARD = /ESD|TVS|USBLC|PRTR|TPD\d|SP0\d|SRV05|SM[ABCF]J|P6KE|BZX|ZENER/i
+const CLASS: [RegExp, (f: Footprint) => boolean, string][] = [[/kondens|elko|entkopp|abblock|stütz|\d\s*[µunp]F/i, f => /^C\d/.test(f.ref), 'Kondensator'], [/widerst|pull|abschluss|terminier|\d\s*(?:k|Ω|Ohm)/i, f => /^R/.test(f.ref), 'Widerstand'], [/diode|TVS|ESD|schutz|ableiter|SM[ABCF]J/i, f => /^(D|ZD|TVS|RV)\d/.test(f.ref) || GUARD.test(f.value), 'Diode oder Schutzbauteil'], [/spule|drossel|ferrit/i, f => /^(L|FB)\d/.test(f.ref), 'Drossel oder Ferrit'], [/sicherung/i, f => /^F\d/.test(f.ref), 'Sicherung']]
 
-/** Gemeinsame Prüfung jeder Aussage: Namen und Zitate */
-function talk(x: Facts, text: string, seen: string, said: string): string | undefined {
-  const names = unknownNames(x, text, seen); if (names.length) return `${names.slice(0, 3).join('; ')}.`
-  const q = falseQuote(text, said); return q ? `BoardLab hat das nicht gemeldet: „${q.slice(0, 80)}". Nur zitieren, was in den Daten steht.` : undefined
+const worked = (calc?: string): string | undefined => { if (!calc?.trim()) return undefined; const r = evaluate(calc); return 'error' in r ? undefined : `${calc.split('=')[0].trim()} = ${+r.value.toPrecision(4)}`.replace(/(\d)\.(\d)/g, '$1,$2') }
+/** Aussage „in Ordnung": Sie bleibt immer die Aussage der KI. Zurück geht nur, was erfundene Teile, Pins oder Meldungen nennt */
+export function checkOk(x: Facts, a: Claim, seen: string, said: string, ref?: string): Checked {
+  const text = `${a.why} ${a.source ?? ''}`, names = unknownNames(x, text, seen).filter(n => !/^Ein Netz/.test(n)), q = falseQuote(text, said), cite = citeError(x, text, ref)
+  if (names.length) return { no: `${names.slice(0, 3).join('; ')}.` }
+  if (q) return { no: `BoardLab hat das nicht gemeldet: „${q.slice(0, 80)}".` }
+  if (cite) return { no: cite }
+  return gapAsFault(a.why) ? { no: 'Was nicht geprüft oder nicht bekannt ist, ist nicht „ok". Nimm state "unklar".' } : {}
 }
-/** Aussage „in Ordnung": Namen müssen stimmen, Rechnungen aufgehen; Zahlen aus dem Wissen des Modells werden nur vermerkt */
-export function checkOk(x: Facts, a: Claim, seen: string, said: string): Checked {
-  const have = quantities(seen), no = talk(x, `${a.why} ${a.source ?? ''}`, seen, said), s = sums(a.calc, have)
-  if (no) return { no, own: [] }
-  if (s.error) return { no: `calc lässt sich nicht rechnen: ${s.error}.`, own: [] }
-  if (gapAsFault(a.why)) return { no: 'Was nicht geprüft oder nicht bekannt ist, ist nicht „ok". Nimm state "unklar".', own: [] }
-  return { own: [...foreign(a.why, s.value !== undefined ? [...have, ...quantities(a.why).filter(q => near(Math.abs(q.v), Math.abs(s.value!)))] : have), ...s.loose], ...(s.value !== undefined ? { calc: `${a.calc!.split('=')[0].trim()} = ${+s.value.toPrecision(4)}`.replace(/(\d)\.(\d)/g, '$1,$2') } : {}) }
-}
-/** Aussage „Fehler" oder „Risiko": Stelle, Ist-Zustand und Rechnung müssen am Projekt nachweisbar sein */
+/** Aussage „Fehler" oder „Risiko": an Stelle und Größe binden und den Ist-Wert selbst einsetzen */
 export function checkFault(x: Facts, a: Claim, seen: string, said: string): Checked {
-  const own: string[] = [], fail = (no: string): Checked => ({ no, own: [] }), { c } = x
-  if (!a.kind || !KINDS.includes(a.kind)) return fail(`kind fehlt: ${KINDS.join(', ')}.`)
-  if (!a.place?.trim()) return fail('place fehlt: das Bauteil, der Pin (U2.5) oder das Netz.')
-  if (!a.should?.trim()) return fail('should fehlt: was dort stehen müsste.')
-  if (gapAsFault(`${a.is ?? ''} ${a.should} ${a.why}`)) return fail('„Nicht geprüft" oder eine fehlende Angabe ist kein Mangel. Nimm state "unklar".')
-  const spots = a.place.split(/[,;]|\s(?:und|and)\s/).map(t => t.trim()).filter(Boolean).map(t => placeOf(x, t)), lost = spots.find((s): s is string => typeof s === 'string'); if (lost) return fail(`${lost}.`)
-  const at = spots as Place[], p0 = at[0], no = talk(x, `${a.is ?? ''} ${a.why} ${a.source ?? ''}`, seen + ` ${a.should}`, said); if (no) return fail(no)
-  const have = [...quantities(seen), ...at.flatMap(s => s.f ? partQty(s.f) : [])], s = sums(a.calc, have); if (s.error) return fail(`calc lässt sich nicht rechnen: ${s.error}.`)
-  const is = quantities(a.is ?? ''), want = quantities(a.should), calcd = (q: Quantity) => s.value !== undefined && near(Math.abs(q.v), Math.abs(s.value), 0.05)
-  const calc = s.value !== undefined ? `${a.calc!.split('=')[0].trim()} = ${+s.value.toPrecision(4)}`.replace(/(\d)\.(\d)/g, '$1,$2') : undefined
-  const wrong = is.find(q => !known(have, q) && !calcd(q) && !s.used.some(v => near(Math.abs(q.v), v))); if (wrong) return fail(s.value !== undefined ? `${text2(wrong)} stimmt nicht: ${calc}.` : `${text2(wrong)} steht nicht in den Daten. Die Rechnung mit calc mitschicken (nur Zahlen und + − × ÷) oder den Wert aus den Daten nehmen.`)
-  const stray = foreign(a.why, [...have, ...is, ...want]).filter(t => !quantities(t).some(q => calcd(q) || s.used.some(v => near(Math.abs(q.v), v)))); if (stray.length) return fail(`${stray.slice(0, 3).join(', ')} ist nicht belegt: weder in den Daten noch in calc. Weglassen oder mit calc rechnen.`)
-  if (s.loose.length) own.push(...s.loose)
-  let backed = want.length > 0 && want.every(q => known(quantities(seen), q))
-  if (a.kind === 'Grenzwert') {
-    const v = is[0], l = want.filter(q => q.unit === v?.unit); if (!v || !l.length) return fail('Bei Grenzwert gehören zu is und should je eine Zahl mit derselben Einheit, z. B. is "24 V", should "höchstens 18 V".')
-    const max = /höchst|max|unter|kleiner|bis|≤|</i.test(a.should), min = /mindest|min\b|minimal|über|größer|\bab\b|≥|>/i.test(a.should); if (l.length < 2 && max === min) return fail('should muss sagen, ob es eine Obergrenze oder Untergrenze ist: „höchstens …" oder „mindestens …".')
-    const lo = l.length > 1 ? Math.min(l[0].v, l[1].v) : min ? l[0].v : -Infinity, hi = l.length > 1 ? Math.max(l[0].v, l[1].v) : max ? l[0].v : Infinity
-    if (is.filter(q => q.unit === v.unit).every(q => q.v <= hi && q.v >= lo)) return fail(`${text2(v)} verletzt „${a.should.trim().slice(0, 60)}" nicht.`)
-  } else if (a.kind === 'Wert') {
-    if (!p0.f) return fail('Bei Wert ist place ein Bauteil, z. B. R7.')
-    const real = partQty(p0.f); if (is.length && real.length && !is.some(q => known(real, q) || calcd(q))) return fail(`${p0.ref} hat den Wert ${p0.f.value || 'ohne Angabe'}, nicht ${a.is}.`)
-    const same = want.filter(q => real.some(k => k.unit === q.unit)); if (same.length && same.every(q => known(real, q))) return fail(`${p0.ref} hat genau diesen Wert (${p0.f.value}). Geht es um das Netz, nimm kind "Anschluss" und als place den Pin.`)
-  } else if (a.kind === 'Anschluss') {
-    if (!p0.pin) return fail('Bei Anschluss ist place ein Pin, z. B. U2.5.')
-    const real = p0.net ? c.name(p0.net) : 'offen', told = a.is?.trim() ? netOf(x, a.is.trim().replace(/^(?:an|auf|Netz)\s+/i, '').split(/[\s,(]/)[0]) : undefined
-    if (told !== undefined && told !== p0.net) return fail(`${p0.text} liegt an ${real}, nicht an ${a.is}.`)
-    const to = netOf(x, a.should.trim().replace(/^(?:an|auf|nach|Netz)\s+/i, '').split(/[\s,(]/)[0]); if (to !== undefined && to === p0.net) return fail(`${p0.text} liegt schon an ${real}.`)
-    if (!p0.net && p0.f && /^(N\/?C|DNC|NIC)/i.test(c.roles(p0.f).get(p0.pin) ?? '')) return fail(`${p0.text} ist laut Pinname nicht belegt und darf offen sein.`)
-  } else if (a.kind === 'fehlt') {
-    const k = CLASS.find(([re]) => re.test(a.should!)), nets = [...new Set(at.flatMap(s => s.net ? [s.net] : s.f ? c.nets(s.f).filter(n => !c.gnd(n)) : []))]
-    if (!k) backed = false
-    else { const there = nets.flatMap(n => c.on(n)).map(q => q.f).filter((f, i, l) => k[1].test(f.ref) && !at.some(s => s.ref === f.ref) && l.indexOf(f) === i); if (there.length) return fail(`${k[2]} ist dort vorhanden: ${there.slice(0, 5).map(f => `${f.ref} ${f.value}`).join(', ')}${there.length > 5 ? ' …' : ''}. Ist der Wert falsch, nimm kind "Wert".`) }
+  const { c } = x, no = (t: string): Checked => ({ no: t }), form = (t: string): Checked => ({ no: t, form: true }), told = a.is?.trim() ?? '', should = a.should?.trim() ?? ''
+  if (!a.place?.trim()) return form('place fehlt: ein Pin (U2.5), ein Bauteil (R7) oder ein Netz.')
+  if (gapAsFault(`${told} ${should} ${a.why}`)) return no('„Nicht geprüft" oder eine fehlende Angabe ist kein Mangel. Nimm state "unklar".')
+  const p = placeOf(x, a.place); if (typeof p === 'string') return no(`${p}.`)
+  const more = a.place.split(/[,;+]|\s(?:und|and)\s/).filter(t => t.trim()); if (more.length > 1 && typeof placeOf(x, more[1]) !== 'string') return form('Nur eine Stelle je Fund: place nennt mehrere. Die wichtigste nennen.')
+  const text = `${told} ${a.why} ${a.source ?? ''}`, names = unknownNames(x, text, `${seen} ${should}`); if (names.length) return no(`${names.slice(0, 3).join('; ')}.`)
+  const q = falseQuote(text, said); if (q) return no(`BoardLab hat das nicht gemeldet: „${q.slice(0, 80)}". Nur zitieren, was in den Daten steht.`)
+  const cite = citeError(x, `${text} ${should}`, p.ref); if (cite) return no(cite)
+  const role = p.f && p.pin ? c.roles(p.f).get(p.pin) : undefined, place = p.pin && role && role !== p.pin ? `${p.text} (${role})` : p.text, calc = worked(a.calc), done = (is: string): Checked => ({ place, is, ...(calc ? { calc } : {}) }), open: Checked = { place, ...(calc ? { calc } : {}) }
+
+  // Grenze aus einem Feld von BoardLab: Dann kommen Ist und Soll beide von dort
+  const field = /^\W*(?:(?:BoardLab|Grenze|Feld)\W*)*G(\d+)\b/i.exec(should) ?? /(?:^|BoardLab\W*|Grenze\W*|Feld\W*)G(\d+)\b/i.exec(a.source ?? '')
+  if (field) {
+    const l = x.limits[+field[1] - 1], id = `G${field[1]}`; if (!l) return no(`Ein Feld ${id} gibt es nicht. Kennungen stehen in den Daten hinter „Grenze".`)
+    if (p.ref !== l.ref) return no(`${id} gehört zu ${l.ref} (${l.what}), nicht zu ${p.text}.`)
+    const limit = `${l.dir === 'max' ? 'höchstens' : 'mindestens'} ${show(l.limit!, l.unit)}`, bad = (t: string) => quantities(t).some(k => k.unit !== l.unit || !near(k.v, l.limit!) && !near(k.v, l.value!))
+    if (bad(should.replace(/G\d+/g, '')) || bad(told)) return no(`${id} heißt: ${l.what} ${show(l.value!, l.unit)}, ${limit}.`)
+    if (l.state === 'ok') return no(`${id} ist eingehalten: ${l.what} ${show(l.value!, l.unit)}, ${limit}.`)
+    return { place: l.ref, is: `${l.what} ${show(l.value!, l.unit)}`, limit: `${limit} (${id})` }
   }
-  for (const q of want) if (!known(have, q)) own.push(text2(q))
-  return { own: [...new Set(own)], backed, ...(calc ? { calc } : {}) }
+  if (!a.kind || !KINDS.includes(a.kind)) return form(`kind fehlt: ${KINDS.join(', ')}.`)
+  if (!should) return form('should fehlt: was dort stehen müsste.')
+
+  if (a.kind === 'Spannung' || a.kind === 'Strom') {
+    const unit = a.kind === 'Spannung' ? 'V' : 'A', two = p.f && !p.pin ? c.nets(p.f) : [], n = p.net ?? (unit === 'V' && two.length === 2 && two.some(c.gnd) ? two.find(k => !c.gnd(k)) ?? two[0] : undefined)
+    if (p.pin && !p.net) return no(`${p.text} ist offen, dort liegt nichts an.`)
+    if (n === undefined) return form(`Bei ${a.kind} ist place ein Pin oder ein Netz, z. B. U2.5.`)
+    const lim = limitOf(should, unit); if (typeof lim === 'string') return form(lim); if (lim.exact !== undefined) return form('should muss sagen, ob es eine Obergrenze oder Untergrenze ist: „höchstens …" oder „mindestens …".')
+    const amps = unit === 'A' ? c.amps(n) : undefined, r = unit === 'V' ? netVolts(c, n) : amps === undefined ? undefined : { lo: amps, hi: amps, how: 'eingetragener Strom' }; if (!r) return open
+    const real = `${spread(r, unit)} an ${c.name(n)}`, l = quantities(told)
+    if (told && (!l.length || l.some(k => k.unit !== unit || ![r.lo, r.hi, r.nom ?? r.hi].some(v => near(k.v, v))))) return no(`Dort sind es nach BoardLab ${real} (${r.how}), nicht „${told.slice(0, 60)}". is weglassen, BoardLab setzt den Wert ein.`)
+    if (r.hi <= lim.hi && r.lo >= lim.lo) return no(`BoardLab kennt dort ${real}. Das verletzt „${should.slice(0, 60)}" nicht.`)
+    return done(`${real} (${r.how})`)
+  }
+  if (a.kind === 'Wert') {
+    if (!p.f || p.pin) return form('Bei Wert ist place ein Bauteil, z. B. R7.')
+    const f = p.f, own = partValue(f), same = (t: string) => flat(t) === flat(f.value); if (!f.value && !own) return open
+    if (!own) return told && !same(told) ? no(`${f.ref} hat den Wert ${f.value}, nicht „${told.slice(0, 60)}".`) : same(should) ? no(`${f.ref} hat genau diesen Wert (${f.value}).`) : done(f.value)
+    const real = show(own.v, own.unit), l = quantities(told); if (told && !same(told) && (!l.length || l.some(k => k.unit !== own.unit || !near(k.v, own.v)))) return no(`${f.ref} hat den Wert ${real}, nicht „${told.slice(0, 60)}". is weglassen, BoardLab setzt den Wert ein.`)
+    const lim = limitOf(should, own.unit); if (typeof lim === 'string') return form(lim)
+    if (lim.exact !== undefined ? near(lim.exact, own.v) : own.v <= lim.hi && own.v >= lim.lo) return no(`${f.ref} hat ${real}. Das passt schon zu „${should.slice(0, 60)}". Geht es um das Netz, nimm kind "Netz" und als place den Pin.`)
+    return done(real)
+  }
+  if (a.kind === 'Netz') {
+    if (!p.pin) return form('Bei Netz ist place ein Pin, z. B. U2.5.')
+    const n = p.net ?? 0, real = n ? c.gnd(n) ? `Masse (${c.name(n)})` : c.name(n) : 'offen', bare = (t: string) => t.replace(/^(?:(?:ist|liegt|hängt|geht|mit|an|auf|nach|am|dem|Netz)\s+)+/i, '').replace(/[.\s]+$/, ''), OPEN = /^(?:offen|unverbunden|nicht (?:verbunden|angeschlossen)|NC|N\/C)$/i, MASS = /^(?:Masse|GND)$/i
+    const hits = (t: string) => OPEN.test(t) ? !n : MASS.test(t) ? !!n && (c.gnd(n) || netOf(x, t) === n) : !!n && netOf(x, t) === n
+    if (told && !hits(bare(told))) return no(`${p.text} ist ${n ? `an ${real}` : 'offen'}, nicht „${told.slice(0, 60)}". is weglassen, BoardLab setzt das Netz ein.`)
+    if (hits(bare(should).split(/[\s,(]/)[0]) || hits(bare(should))) return no(`${p.text} ist schon ${n ? `an ${real}` : 'offen'}.`)
+    if (!n && /^(N\/?C|DNC|NIC)/i.test(role ?? '')) return no(`${p.text} ist laut Pinname nicht belegt und darf offen sein.`)
+    return done(n ? `an ${real}` : 'offen')
+  }
+  if (a.kind === 'fehlt') {
+    const k = CLASS.find(([re]) => re.test(should)), nets = p.net ? [p.net] : p.f && !p.pin ? c.nets(p.f).filter(n => !c.gnd(n)) : []; if (!k) return open
+    if (!nets.length || nets.length > 3) return form('Bei fehlt ist place der Pin oder das Netz, an dem das Bauteil fehlt, z. B. U2.5.')
+    const there = nets.flatMap(n => c.on(n)).map(q => q.f).filter((f, i, l) => k[1](f) && f.ref !== p.ref && l.indexOf(f) === i); if (there.length) return no(`${k[2]} ist dort vorhanden: ${there.slice(0, 5).map(f => `${f.ref} ${f.value}`).join(', ')}${there.length > 5 ? ' …' : ''}. Ist der Wert falsch, nimm kind "Wert".`)
+    return done(`an ${nets.map(c.name).join(', ')} sitzt kein Bauteil der Art ${k[2]}`)
+  }
+  if (a.kind === 'Typ') {
+    if (!p.f) return form('Bei Typ ist place ein Bauteil, z. B. U2.')
+    const names = [p.f.value, mpnOf(p.f.props)].filter((t): t is string => !!t).map(flat); if (!names.length) return open
+    if (told && !names.includes(flat(told))) return no(`${p.f.ref} ist ${p.f.value}, nicht „${told.slice(0, 60)}".`); if (names.includes(flat(should))) return no(`${p.f.ref} ist schon ${p.f.value}.`)
+    return done(p.f.value || mpnOf(p.f.props)!)
+  }
+  return open
 }
 /** Alles, was BoardLab zu dieser Platine gemeldet hat, als ein Text für den Zitatvergleich */
 export const saidText = (l: readonly { title: string; detail?: string }[], more: readonly string[] = []): string => [...l.map(f => `${f.title} ${f.detail ?? ''}`), ...more].join('\n')

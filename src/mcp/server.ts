@@ -262,6 +262,8 @@ function main() {
     // wartet auf den Nutzer, nicht auf eine Rechnung: gleich antworten und das Formular zurückziehen
     if (c.name === 'ask_user') { open.delete(rid); send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: rid } } as Msg); if (by === 'nutzer') fail(rid, 'ask_user: Der Nutzer hat im BoardLab-Fenster angehalten, das Formular ist zurückgezogen und nicht beantwortet. Mit get_user_feedback (wait_s 40) warten oder ihn im Gespräch fragen.'); done(); return }
     c.by = by
+    // Das Programm hat schon eine Auftragsnummer: Unter ihr muss der Abbruch stehen, sonst hieße es dort für immer „rechnet"
+    const job = by === 'claude' ? jobOf.get(rid) : undefined; if (job) { jobOf.delete(rid); jobs.done(job, { isError: true, content: [{ type: 'text', text: `${c.name} (Auftrag ${job}) wurde abgebrochen, es gibt kein Ergebnis.${c.landed ? ' Die Änderung stand da schon im Fenster: mit project_summary nachsehen.' : ''}` }] }) }
     Atomics.store(shared, STOPS + c.n % STOP_SLOTS, c.n)
     live.tell({ running: busy(), step: '' })
     // Wartet er nur auf das Fenster (Zustimmung, Stand), endet das gleich
@@ -358,7 +360,9 @@ function main() {
       return
     }
     if (name === 'get_result') {
-      const a = (m.params as { arguments?: { job?: unknown; wait_s?: unknown } }).arguments, s = Number(a?.wait_s ?? 40), off = new AbortController(); waits.set(rid, off)
+      const a = (m.params as { arguments?: { job?: unknown; wait_s?: unknown; cancel?: unknown } }).arguments, s = Number(a?.wait_s ?? 40), off = new AbortController(), key = String(a?.job ?? '').trim().toUpperCase()
+      if (a?.cancel === true) for (const [call, j] of [...jobOf]) if (j === key) cancel(call, 'claude')
+      waits.set(rid, off)
       void jobs.take(String(a?.job ?? ''), 1000 * (Number.isFinite(s) ? Math.max(0, Math.min(40, s)) : 40), off.signal).then(r => { waits.delete(rid); if (off.signal.aborted) return; out({ id: rid, result: 'result' in r ? r.result : 'error' in r ? { isError: true, content: [{ type: 'text', text: r.error }] } : { content: [{ type: 'text', text: JSON.stringify(r.info) }] } }) })
       return
     }

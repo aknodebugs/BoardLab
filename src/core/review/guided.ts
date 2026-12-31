@@ -39,12 +39,17 @@ export interface Judged {
 }
 export type LineState = 'ok' | 'Fehler' | 'Risiko' | 'unklar'
 export const LINE_STATES: LineState[] = ['ok', 'Fehler', 'Risiko', 'unklar']
-/** Eine Zeile der schrittweisen Prüfung. Zu Fehler und Risiko gehören Stelle, Ist und Soll */
+/** Eine Zeile der schrittweisen Prüfung. Zu Fehler und Risiko gehört die Stelle */
 export interface JudgedLine {
-  key: string; text: string; state: LineState; why: string; source?: string
-  kind?: string; place?: string; is?: string; should?: string; /** von BoardLab nachgerechnet */ calc?: string
-  /** Die Vorgabe steht in den Daten von BoardLab */ backed?: boolean; /** Zahlen, die nur von der KI kommen */ own?: string[]
-  /** in der Gegenprobe bestätigt */ twice?: boolean; /** Fund in der Gegenprobe zurückgenommen */ withdrawn?: boolean; /** zweimal ohne Beleg beantwortet */ refused?: boolean
+  key: string; text: string; state: LineState; /** Aussage der KI, nie geprüft */ why: string; source?: string
+  kind?: string; place?: string
+  /** Ist-Zustand, von BoardLab aus dem Projekt eingesetzt; fehlt er, ist der ganze Fund nur eine Aussage der KI */ is?: string
+  /** Ist-Zustand laut KI, wenn BoardLab ihn nicht nachsehen kann */ told?: string
+  /** Vorgabe laut KI */ should?: string; /** Grenze aus einem Feld von BoardLab */ limit?: string
+  /** Rechnung der KI, eingesetzte Zahlen nicht geprüft */ calc?: string
+  /** genannte Meldungen im Wortlaut von BoardLab */ cites?: string[]
+  /** in der Gegenprobe bestätigt */ twice?: boolean; /** Fund in der Gegenprobe zurückgenommen */ withdrawn?: boolean; /** zweimal unbrauchbar beantwortet */ refused?: boolean
+  /** ersetzte Urteile, das älteste zuerst: bleiben sichtbar */ earlier?: { state: LineState; text: string }[]
 }
 export type Topic = 'typ' | 'beschaltung' | 'spannungen' | 'schienen' | 'strom' | 'messung' | 'fuehler' | 'schutz' | 'luecken'
 export interface GuidedPoint { id: string; topic: Topic; question: string; data: string[]; refs: string[]; print: string }
@@ -224,7 +229,8 @@ export function guidedRelease(board: Board): { risks: string[]; gap: string[]; j
 function sanitizeLine(raw: unknown): JudgedLine[] {
   const o = (raw ?? {}) as Record<string, unknown>, s = (k: string, n: number) => typeof o[k] === 'string' ? { [k]: (o[k] as string).slice(0, n) } : {}, f = (k: string) => o[k] === true ? { [k]: true } : {}
   if (typeof o.key !== 'string' || typeof o.why !== 'string' || !LINE_STATES.includes(o.state as LineState)) return []
-  return [{ text: '', ...s('key', 120), ...s('text', 400), state: o.state, ...s('why', 1000), ...s('source', 300), ...s('kind', 20), ...s('place', 100), ...s('is', 200), ...s('should', 200), ...s('calc', 300), ...f('backed'), ...f('twice'), ...f('withdrawn'), ...f('refused'), ...(Array.isArray(o.own) ? { own: o.own.filter(x => typeof x === 'string').slice(0, 6) } : {}) } as unknown as JudgedLine]
+  const earlier = Array.isArray(o.earlier) ? o.earlier.flatMap(x => x && LINE_STATES.includes(x.state) && typeof x.text === 'string' ? [{ state: x.state as LineState, text: x.text.slice(0, 700) as string }] : []).slice(-5) : []
+  return [{ text: '', ...s('key', 120), ...s('text', 400), state: o.state, ...s('why', 1000), ...s('source', 300), ...s('kind', 20), ...s('place', 100), ...s('is', 300), ...s('told', 200), ...s('should', 200), ...s('limit', 120), ...s('calc', 300), ...f('twice'), ...f('withdrawn'), ...f('refused'), ...(Array.isArray(o.cites) ? { cites: o.cites.filter(x => typeof x === 'string').slice(0, 4).map(x => (x as string).slice(0, 300)) } : {}), ...(earlier.length ? { earlier } : {}) } as unknown as JudgedLine]
 }
 /** Urteile aus einem geladenen Projekt: Unlesbares fällt weg */
 export function sanitizeJudged(raw: unknown): Judged[] | undefined {
