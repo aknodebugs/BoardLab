@@ -23,10 +23,10 @@ export function silkNote({ n, min, own }: SilkOut): string {
 export const ownSilk = (b: Pick<Board, 'source'>): boolean => b.source === 'boardlab'
 /** Zeichnungen und Schriften auf die kleinste druckbare Strichbreite bringen. Gefüllte Formen und Logos bleiben */
 export function printableSilk(b: Board): Board { return widen(b, false) }
-/** Druck, wie er in die Fertigungsdaten geht: auf eigenen Platinen in druckbarer Breite, auch wo die Zeichnung keine nennt */
+/** Druck, wie er in die Fertigungsdaten geht: auf eigenen Platinen in druckbarer Breite, auch wo die Zeichnung keine nennt und am Rand gefüllter Zeichen (sonst beanstandet der Fertiger die dünne Blende) */
 export const fabSilk = (b: Board): Board => ownSilk(b) ? widen(b, true) : b
 function widen(b: Board, bare: boolean): Board {
-  const min = silkMin(b), thin = (g: Graphic) => thinLine(g, min) || bare && SILK.test(g.layer) && !g.logo && !(g.shape.w > 0) && !((g.shape.t === 'circle' || g.shape.t === 'poly') && g.shape.fill), wide = (l: Graphic[]) => l.some(thin) ? l.map(g => thin(g) ? { ...g, shape: { ...g.shape, w: min } } : g) : l, bold = (l: TextItem[]) => l.some(t => thinText(t, min)) ? l.map(t => thinText(t, min) ? { ...t, thickness: min } : t) : l
+  const min = silkMin(b), thin = (g: Graphic) => thinLine(g, min) || bare && SILK.test(g.layer) && !g.logo && (g.shape.t === 'poly' && g.shape.fill ? g.shape.w > 0 && g.shape.w < min - 1e-9 : !(g.shape.w > 0) && !(g.shape.t === 'circle' && g.shape.fill)), wide = (l: Graphic[]) => l.some(thin) ? l.map(g => thin(g) ? { ...g, shape: { ...g.shape, w: min } } : g) : l, bold = (l: TextItem[]) => l.some(t => thinText(t, min)) ? l.map(t => thinText(t, min) ? { ...t, thickness: min } : t) : l
   const footprints = b.footprints.map(f => { const graphics = wide(f.graphics), localGraphics = wide(f.localGraphics), texts = bold(f.texts); return graphics === f.graphics && localGraphics === f.localGraphics && texts === f.texts ? f : { ...f, graphics, localGraphics, texts } })
   const graphics = wide(b.graphics), texts = bold(b.texts)
   return graphics !== b.graphics || texts !== b.texts || footprints.some((f, i) => f !== b.footprints[i]) ? { ...b, graphics, texts, footprints } : b
