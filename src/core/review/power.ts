@@ -3,6 +3,7 @@
 // Schutz an langen Leitungen, Reglerreserve und Mindestspannung der Controller. Form der Ergebnisse wie in derating.ts: Wert, Grenze,
 // Quelle und in Ordnung / nicht in Ordnung / nicht geprüft. Kabel und Netzteil kennt die Platine nicht – ihre Werte sind Annahmen,
 // stehen im Befund und führen höchstens zu einer Warnung.
+import { cellText } from '../parts/battery'
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import type { Basis, Input } from '../calc/basis'
@@ -63,7 +64,7 @@ export function galvanicGroups(c: LimitCtx): (n: number) => number {
 }
 function kindOf(c: LimitCtx, f: Footprint): EntryKind | undefined {
   const k = c.pk(f).kind, t = `${f.value} ${f.lib}`
-  if (prefix(f) === 'BT' || k === 'battery' || c.nets(f).some(n => c.volts.get(n)?.sources.some(s => s.kind === 'batterie' && s.refs?.includes(f.ref)))) return 'batterie'
+  if (prefix(f) === 'BT' || k === 'battery' || cellText(c.board, f) !== undefined || c.nets(f).some(n => c.volts.get(n)?.sources.some(s => s.kind === 'batterie' && s.refs?.includes(f.ref)))) return 'batterie'
   if (/^(NT|TP|H|MH)$/.test(prefix(f)) || k === 'mech' || /^crystal/.test(k) || !isConnector(f)) return undefined
   if (k === 'usb' || /USB/i.test(t)) return 'usb'
   if (/barrel|DC.?JACK|(^|[^A-Z])DC-?00\d|PJ-0|hohlstecker|DCJ/i.test(t)) return 'buchse'

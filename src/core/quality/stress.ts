@@ -3,6 +3,7 @@
 // (review/derating.ts), Reglerdaten (sim/models.ts), Leitungsnetz (current/netGraph.ts) und Wärmerechnung (thermal/). Fehlt ein Grenzwert,
 // bleibt die Probe „nicht geprüft" und nennt ihn. Netzteil und Kabel kennt die Platine nicht: Ohne Sicherung lässt sich ein Kurzschluss
 // am Eingang deshalb nicht beurteilen, nur sagen, ab welchem Strom es eng wird.
+import { cellText } from '../parts/battery'
 import { isPin } from '../model'
 import type { Board, Footprint, Vec2 } from '../model'
 import { ipc2221Current } from '../checks'
@@ -147,7 +148,7 @@ function run(raw: Board, o: StressOptions): StressResult {
       return
     }
     if (e.kind === 'batterie') {
-      const b = batteryModel(`${e.f.value} ${e.f.lib}`), i = b && b.v / b.ri, open = /18650|HOLDER|HALTER|AA|21700|KEYSTONE/i.test(`${e.f.value} ${e.f.lib}`)
+      const b = batteryModel(`${cellText(c.board, e.f) ?? e.f.value} ${e.f.lib}`), i = b && b.v / b.ri, open = /18650|HOLDER|HALTER|AA|21700|KEYSTONE/i.test(`${cellText(c.board, e.f) ?? e.f.value} ${e.f.lib}`)
       if (i && w && open && !guardIc && i > w.a) add({ ...S, state: 'hält nicht', value: i, limit: w.a, how: `${extra}${b!.name}: ${show(b!.v, 'V')} / ${show(b!.ri, 'Ω')} Innenwiderstand. ${cu}. Auf der Platine trennt nichts.`, source: `${b!.par.Ri?.src ?? 'Innenwiderstand als Richtwert'}; ${CU}` })
       else add({ ...S, state: 'nicht geprüft', value: i, limit: w?.a, how: `${extra}${b ? `${b.name} kann etwa ${show(i!, 'A')} liefern. ` : ''}${cu}. ${guardIc ? `${label(guardIc)} schützt die Zelle.` : 'Auf der Platine sitzt keine Sicherung.'}`, source: CU, missing: b ? 'Abschaltstrom der Schutzschaltung am Akku' : 'Kurzschlussstrom des Akkus' })
       return

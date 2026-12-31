@@ -21,9 +21,8 @@ export function gpioOf(name: string, chip: EspChip): number | 'EN' | 'FLASH' | u
   const n = name.toUpperCase().replace(/~\{|\}|\s/g, '')
   if (/^(EN|CHIP_PU|CHIP_EN|RST|RESET)$/.test(n)) return 'EN'
   if (/^(SD[0-3]|CMD|CLK|SHD\/SD2|SWP\/SD3|SCS\/CMD|SCK\/CLK|SDO\/SD0|SDI\/SD1|SPI\w*)$/.test(n)) return 'FLASH'
-  if (n === 'SENSOR_VP') return 36
-  if (n === 'SENSOR_VN') return 39
-  const io = n.match(/(?:^|\/)(?:GPIO|IO)0*(\d+)/); if (io) return +io[1]
+  const io = n.match(/(?:^|[/(_-])(?:GPIO|IO)0*(\d+)/); if (io) return +io[1]
+  const sv = chip === 'esp32' && /^S(?:ENSOR)?_?V([PN])$|^V([PN])$/.exec(n); if (sv) return (sv[1] ?? sv[2]) === 'P' ? 36 : 39
   // UART0 und USB nur, wo der Chip sie hat: „D+" auf einem Board mit klassischem ESP32 gehört zum USB-Seriell-Wandler, nicht zu GPIO20
   const R = RULES[chip]
   if (/^U?0?RXD0?$|^RXD0\/|^RX0?$/.test(n)) return R.uart[1]

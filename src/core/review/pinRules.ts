@@ -16,6 +16,7 @@ import { zenerVolts } from './voltages'
 import { isSolidState } from './coil'
 import { relayModel } from '../sim/models'
 
+const mix = (a: string[], b: string[], c: string[]) => a.flatMap(x => b.flatMap(y => c.map(z => [x, y, z])))
 const RM = les('ST RM0008 (Rev. 21)', 'Kap. 9.3 „Alternate function I/O and debug configuration"'), DS = les('ST DS5319 (Rev. 20) STM32F103x8/xB', 'Tab. 5 „Pin definitions"'), G431 = les('ST DS12589 (Rev. 6) STM32G431', 'Tab. 12 und 13 „Alternate function"'), M328 = les('Microchip ATmega48A…328P (DS40002061B)', 'Kap. „Alternate Port Functions"')
 /** Fest zugeordnete Funktionen: je Schnittstelle alle erlaubten Pinpaare, Reihenfolge wie in sig */
 interface Bus { what: string; sig: string[]; sets: string[][]; /** ohne diese Pins geht es gar nicht (sonst nur langsam per Software) */ hard?: boolean; src: string }
@@ -28,9 +29,10 @@ const MCUS: McuPins[] = [
     { what: 'SPI', sig: ['SCK', 'MISO', 'MOSI'], sets: [['PA5', 'PA6', 'PA7'], ['PB3', 'PB4', 'PB5'], ['PB13', 'PB14', 'PB15']], src: `${RM}, Tab. 56; ${DS}` }] },
   { re: /STM32G431C/, name: 'STM32G431 (48 Pins)', adc: /^(PA[0-7]|PB(0|1|2|11|12|14|15)|PF[01])$/, adcText: 'PA0 bis PA7, PB0 bis PB2, PB11, PB12, PB14, PB15, PF0 und PF1', src: G431, bus: [
     { what: 'CAN', sig: ['CAN_TX', 'CAN_RX'], sets: [['PA12', 'PA11'], ['PB9', 'PB8']], hard: true, src: G431 },
-    { what: 'USART', sig: ['UART_TX', 'UART_RX'], sets: [['PA9', 'PA10'], ['PB6', 'PB7'], ['PA2', 'PA3'], ['PA14', 'PA15'], ['PB3', 'PB4'], ['PB10', 'PB11'], ['PB9', 'PB8'], ['PB11', 'PB10']], src: G431 },
-    { what: 'I²C', sig: ['SDA', 'SCL'], sets: [['PB7', 'PB8'], ['PB9', 'PB8'], ['PB7', 'PA15'], ['PB9', 'PA15'], ['PA14', 'PA15'], ['PA8', 'PA9'], ['PB5', 'PA8']], src: G431 },
-    { what: 'SPI', sig: ['SCK', 'MISO', 'MOSI'], sets: [['PA5', 'PA6', 'PA7'], ['PB3', 'PB4', 'PB5'], ['PB13', 'PB14', 'PB15']], src: G431 }] },
+    { what: 'USART', sig: ['UART_TX', 'UART_RX'], sets: [['PA9', 'PA10'], ['PB6', 'PB7'], ['PA2', 'PA3'], ['PA14', 'PA15'], ['PB3', 'PB4'], ['PB10', 'PB11'], ['PB9', 'PB8'], ['PB11', 'PB10'], ['PC10', 'PC11'], ['PC4', 'PA10'], ['PC4', 'PB7']], src: G431 },
+    { what: 'I²C', sig: ['SDA', 'SCL'], sets: [['PB7', 'PB8'], ['PB9', 'PB8'], ['PB7', 'PA15'], ['PB9', 'PA15'], ['PA14', 'PA15'], ['PA8', 'PA9'], ['PB5', 'PA8'], ['PC11', 'PA8'], ['PF0', 'PA9'], ['PA8', 'PC4'], ['PF0', 'PC4']], src: G431 },
+    { what: 'SPI', sig: ['SCK', 'MISO', 'MOSI'], // SPI1, SPI2 und SPI3: Jede Leitung hat eigene Ausweichpins, alle Kombinationen innerhalb eines SPI sind erlaubt
+      sets: [...mix(['PA5', 'PB3'], ['PA6', 'PB4'], ['PA7', 'PB5']), ...mix(['PB13', 'PF1'], ['PB14', 'PA10'], ['PB15', 'PA11']), ...mix(['PC10', 'PB3'], ['PC11', 'PB4'], ['PB5'])], src: `${G431}; Ausweichpins mit dem KiCad-Symbol STM32G431C_6-8-B_Ux verglichen` }] },
   { re: /ATMEGA(48|88|168|328)/, name: 'ATmega328P', adc: /^(PC[0-5]|ADC\d)$/, adcText: 'PC0 bis PC5, im TQFP auch ADC6 und ADC7', src: M328, none: ['CAN'], bus: [
     { what: 'USART', sig: ['UART_TX', 'UART_RX'], sets: [['PD1', 'PD0']], src: M328 }, { what: 'I²C', sig: ['SDA', 'SCL'], sets: [['PC4', 'PC5']], src: M328 }, { what: 'SPI', sig: ['SCK', 'MISO', 'MOSI'], sets: [['PB5', 'PB4', 'PB3']], src: M328 }] },
   // Digitale Schnittstellen kann der RP2040 mit PIO an jeden Pin legen

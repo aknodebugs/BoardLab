@@ -6,6 +6,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { mpnOf } from '../export/jlc'
+import { cellText } from '../parts/battery'
 import { catalogLimits } from '../parts/catalog'
 import { railVoltage } from '../parts/resolve'
 import { findSeed, pinoutFor, type PartData } from '../parts/db'
@@ -286,12 +287,13 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
         if (pad.net && (/^VBUS\d?$/.test(nm) || (typeC ? /^[AB](4|9)([AB](4|9))?$/i.test(pad.num) : pad.num === '1' && !r.size))) put(pad.net, f.ref, { v: 5, nom: 5, how: `USB-VBUS an ${f.ref}`, kind: 'usb', refs: [f.ref] })
       }
     }
-    if (p === 'BT' || /battery|akku|li-?ion|lipo|18650/i.test(text)) {
+    const cell = p === 'BT' || /battery|akku|li-?ion|lipo|18650/i.test(text) ? '' : cellText(board, f)
+    if (cell !== undefined) {
       // Pluspol: benannter Pin, sonst benanntes Netz (BAT+), sonst Pad 1 – aber nie ein Netz, das Masse ist oder „minus" heißt
       const minus = (n: number) => isGnd(n) || /(-|NEG|MINUS)$/.test(netLeaf(board.nets[n])), r = roles(f), pads = f.pads.filter(x => x.net && isPin(x))
       const plus = pads.find(x => /^(\+.*|V?BAT\+|P\+|POS(ITIVE)?|PLUS)$/i.test(r.get(x.num) ?? '') || x.num === '+') ?? pads.find(x => /^\+?V?BAT(T(ERY)?)?\d?\+$|^BAT(T)?_?(POS|PLUS)$/.test(netLeaf(board.nets[x.net])))
         ?? pads.find(x => x.num === '1' && !minus(x.net)) ?? (pads.some(x => x.num === '1' && minus(x.net)) ? pads.find(x => x.num === '2' && !minus(x.net)) : undefined)
-      const b = batteryVolts(`${f.value} ${f.lib.split(':').pop() ?? ''} ${f.props.Description ?? ''}`)
+      const b = batteryVolts(cell || cellText(board, f) || `${f.value} ${f.lib.split(':').pop() ?? ''} ${f.props.Description ?? ''}`)
       if (plus && b) put(plus.net, f.ref, { v: b.v, nom: b.nom, how: `Akku/Batterie ${f.ref}${b.li ? ` (voll geladen${b.note})` : ''}`, kind: 'batterie', refs: [f.ref] })
     }
     const seed = findSeed(f.value, f.props.LibRef ?? '', f.lib)

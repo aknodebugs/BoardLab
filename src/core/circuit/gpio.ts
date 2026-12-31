@@ -12,6 +12,8 @@ export function gpioOfPin(name: string, target: Pick<Target, 'id' | 'uart' | 'po
   const n = name.toUpperCase(), g = /(?:^|[^A-Z])(?:GPIO|IO|GP)_?(\d{1,2})(?!\d)/.exec(n)
   if (g) return +g[1]
   const u = target.uart && /^(?:U0?)?(TX|RX)D?0?$/.exec(n); if (u) return target.uart![u[1] === 'TX' ? 0 : 1]
+  // Messeingänge des ESP32 mit eigenem Namen (ESP32 Datasheet, Tab. „Pin Description“: SENSOR_VP = GPIO36, SENSOR_VN = GPIO39)
+  const s = target.id === 'esp32' && /^S(?:ENSOR)?_?V([PN])$|^V([PN])$/.exec(n); if (s) return (s[1] ?? s[2]) === 'P' ? 36 : 39
   if (target.id === 'esp8266' && /(?:^|[^A-Z])(?:TOUT|ADC0?|A0)(?![A-Z\d])/.test(n)) return 17 // A0
   const a = target.id === 'avr' && /(?:^|[^A-Z])P([BCD])([0-7])(?!\d)/.exec(n)
   const st = target.id === 'arm' && /(?:^|[^A-Z])P([A-G])(\d{1,2})(?!\d)/.exec(n)
