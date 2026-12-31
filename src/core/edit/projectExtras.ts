@@ -91,7 +91,7 @@ export function cleanExtras(b: Board): number {
   }
   const only = <T>(good: (v: unknown) => boolean) => (v: unknown) => good(v) ? v as T : (lose(1), undefined)
   set('maskExpansion', only(fin))
-  set('look', only(v => isObj(v) && opt(v.mask, str) && opt(v.finish, f => f === 'enig' || f === 'hasl')))
+  set('look', only(v => isObj(v) && opt(v.mask, str) && opt(v.finish, f => f === 'enig' || f === 'hasl') && opt(v.edgePlating, f => typeof f === 'boolean')))
   set('titleBlock', v => entries(v, str, lose))
   set('textVars', v => entries(v, str, lose))
   set('pairTargets', v => entries(v, (x): x is { ohm: number; tol?: number } => isObj(x) && fin(x.ohm) && x.ohm > 0 && opt(x.tol, fin), lose))
