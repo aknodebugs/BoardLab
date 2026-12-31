@@ -11,7 +11,7 @@ import { allChanges, arcsFor, compareRounds, copperFor, cutOff, drcPoints, ercPo
 import { pruneLoose } from '../core/edit/route/tidy'
 import { pairKind } from '../core/edit/pairKinds'
 import { badNets, checkWish, closeGaps, copperChange, copperNets, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
-import { askStock, OFF_NOTE, stockOff, stockText, type Catalog } from './stock'
+import { askStock, learnKept, OFF_NOTE, stockOff, stockText, type Catalog } from './stock'
 import { runDrc } from '../core/drc'
 import { polyArea } from '../core/geom'
 import type { Board, Pour, Vec2 } from '../core/model'
@@ -432,11 +432,13 @@ class Wechsel {
       const b = this.load(m, state), cut = r.drc ? await this.verified(e, m, b, r.drc, r.drcTotal ?? r.drc.length) : null; if (cut) { r.drc = cut.drc; r.drcTotal = cut.total }
       if (half) r.notes.push('Die Platinendatei ist teilweise beschädigt. Was fehlt, ist nicht geprüft')
       if (r.drc && (r.drcTotal ?? 0) > r.drc.length) r.notes.push(`Platinenprüfung von EasyEDA: nur ${r.drc.length} von ${r.drcTotal} Meldungen ausgewertet. Zuerst diese beheben, dann noch einmal prüfen`)
+      // Zuerst der Katalog: Nennspannung und Nennstrom der bestellten Teile stehen dort
+      learnKept(b)
+      const stock = a.boards ? await this.s.askStock(a.boards).catch((x: Error) => { r.notes.push(`Teileverfügbarkeit nicht geprüft: ${x.message}`); return undefined }) : undefined
       const points: Point[] = [
         ...boardPoints(b),
         ...ercPoints(r.erc ?? []), ...drcPoints(r.drc ?? []).map(p => p.at ? { ...p, at: spot(p.at) } : p)
       ]
-      const stock = a.boards ? await this.s.askStock(a.boards).catch((x: Error) => { r.notes.push(`Teileverfügbarkeit nicht geprüft: ${x.message}`); return undefined }) : undefined
       for (const t of [...(stock?.short ?? []).map(x => `Nicht genug auf Lager: ${x}`), ...(stock?.nearly_gone ?? []).map(x => `Bestand knapp: ${x}. Ersatz bereithalten`), ...(stock?.does_not_fit ?? [])]) points.push({ from: 'Teilekatalog', level: 'warn', text: t })
       const c = compareRounds(m.round, points), first = !m.round; m.round = c.round; m.half = half || undefined; m.torn = undefined; this.remember()
       const run = this.s.runChecks({ limit: 3 }) as { verdict: string; blockers?: string[]; open_points?: string[]; layout_quality: { score: number | null } }

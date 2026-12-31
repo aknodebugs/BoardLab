@@ -6,6 +6,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { mpnOf } from '../export/jlc'
+import { catalogLimits } from '../parts/catalog'
 import { railVoltage } from '../parts/resolve'
 import { findSeed, pinoutFor, type PartData } from '../parts/db'
 import { partValue } from '../circuit/values'
@@ -76,7 +77,7 @@ export function regulatorOut(text: string): number | undefined {
 }
 
 /** Kanalart eines MOSFETs nach Typenreihe oder Beschreibung, wenn die Bauteildatenbank ihn nicht kennt; undefined = nicht zu erkennen */
-export const channelByName = (f: Footprint): 'N' | 'P' | undefined => { const t = `${f.value} ${f.lib.split(':').pop()}`; return /P-?MOS|P-?CH|P-?FET|MOSFET_P|P-?Kanal|^(BSS8[34]|SU[DMP]\d+P|IRF9|DMP|AO34(01|07|15)|FDN3(38|60))|^BSC\d+P/i.test(t) ? 'P' : /N-?MOS|N-?CH|N-?FET|MOSFET_N|N-?Kanal/i.test(t) ? 'N' : undefined }
+export const channelByName = (f: Footprint): 'N' | 'P' | undefined => { const t = `${f.value} ${f.lib.split(':').pop()}`; return /P-?MOS|P-?CH|P-?FET|MOSFET_P|P-?Kanal|^(BSS8[34]|SU[DMP]\d+P|IRF9|DMP|AO34(01|07|15)|FDN3(38|60))|^BSC\d+P/i.test(t) ? 'P' : /N-?MOS|N-?CH|N-?FET|MOSFET_N|N-?Kanal/i.test(t) ? 'N' : catalogLimits(f)?.part?.channel }
 /** Footprint nach KiCad-Muster (D_SMA, LED_0603, Diode_SMD:…), dort ist Pad 1 die Kathode. EasyEDA und LCSC benutzen ähnliche Namen mit eigener Zählung */
 export const padOneIsK = (lib: string) => /(^|:)(D|LED)_/.test(lib) && !/^(easyeda|lcsc)/i.test(lib)
 

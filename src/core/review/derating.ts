@@ -9,7 +9,10 @@ import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Input, Trust } from '../calc/basis'
 import { netCurrents } from '../current/ampacity'
 import { KICAD_CP } from '../pkgNames'
-import { mpnOf } from '../export/jlc'
+import { PART_META } from '../design/partMeta.gen'
+import { lcscOf, mpnOf } from '../export/jlc'
+import { capOf } from '../export/partNumber'
+import { catalogLimits } from '../parts/catalog'
 import { classify, type PkgInfo } from '../packages'
 import { partValue } from '../circuit/values'
 import { findSeed, pinoutFor, seedOrigin as origin, withOwn, type PartData } from '../parts/db'
@@ -117,7 +120,8 @@ export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?:
     on: n => at.get(n) ?? [], nets, far: (f, n) => nets(f).filter(x => x !== n),
     pk: f => { let p = pks.get(f); if (!p) pks.set(f, p = classify(f)); return p },
     roles: f => { let r = rl.get(f); if (!r) rl.set(f, r = padRoles(board, f)); return r },
-    data: f => { const s = findSeed(f.value, f.props.LibRef ?? '', f.lib.split(':').pop() ?? ''), own = o.lib?.[libKey(f.value)]; return withOwn(s, own) },
+    data: f => { const s = findSeed(f.value, f.props.LibRef ?? '', f.lib.split(':').pop() ?? ''), own = o.lib?.[libKey(f.value)]; const d = withOwn(s, own), k = catalogLimits(f), more = k?.part && Object.fromEntries(Object.entries(k.part).filter(([x]) => (d as Record<string, unknown> | undefined)?.[x] === undefined))
+      return more && Object.keys(more).length && (!d?.cls || !k!.part!.cls || d.cls === k!.part!.cls) ? { ...d, ...more, cat: Object.keys(more) as (keyof PartData)[], catCode: k!.code } : d },
     text: f => `${f.value} ${f.lib.split(':').pop() ?? ''} ${f.props.LibRef ?? ''} ${mpnOf(f.props)}`,
     amps: n => cur.get(n)?.current,
     isIC: f => /^(U|IC|VR)$/.test(prefix(f)),
@@ -146,7 +150,7 @@ const NO_V = 'Netzspannung nicht bekannt', NO_I = 'Strom nicht eingetragen', NO_
 const voltIn = (c: LimitCtx, n: number): Input => { const x = c.volts.get(n); return x ? inp(`Spannung ${c.name(n)}`, show(x.v, 'V'), x.derived ? 'gerechnet' : 'platine', { source: x.how, net: c.board.nets[n] }) : inp(`Spannung ${c.name(n)}`, '', 'fehlt', { net: c.board.nets[n], ask: `Welche Spannung führt ${c.name(n)}? Netz eindeutig benennen, z. B. „+5V".` }) }
 
 /** Spannung zwischen zwei Netzen; tragen beide laut Namen dieselbe, zählt der Fall, dass eine Seite aus ist oder auf Masse gezogen wird */
-const between = (a: number, b: number) => { const d = Math.abs(a - b); return d < 0.05 ? Math.max(Math.abs(a), Math.abs(b)) : d }
+export const between = (a: number, b: number) => { const d = Math.abs(a - b); return d < 0.05 ? Math.max(Math.abs(a), Math.abs(b)) : d }
 
 // ---------------------------------------------------------------- Kondensatoren
 export type CapKind = 'keramik' | 'elko' | 'tantal' | 'polymer' | 'folie'
@@ -158,9 +162,15 @@ export function capKind(c: LimitCtx, f: Footprint): CapKind {
   if (/film|folie|MKP|MKT|MKS|(^|[^A-Z0-9])[XY][12]([^A-Z0-9]|$)|C_Rect|C_Axial/i.test(t)) return 'folie'
   return 'keramik'
 }
-/** Nennspannung: gemeinsamer Leser, sonst die Angabe im Footprintnamen („…100V47UF…") */
+/** Nennspannung des bestellten Teils: aus dem Bestellschlüssel des Herstellers, sonst aus dem Katalogtext */
+export function orderedVolts(f: Footprint): { v: number; from: string } | undefined {
+  const mpn = (mpnOf(f.props) || PART_META[lcscOf(f.props) ?? '']?.mpn || f.value).toUpperCase().replace(/\s+/g, ''), n = capOf(mpn).volts; if (n) return { v: n, from: `aus Teilenummer ${mpn}` }
+  const k = catalogLimits(f); return k?.volts ? { v: k.volts, from: `aus Katalog (${k.code})` } : undefined
+}
+/** Nennspannung: gemeinsamer Leser, sonst das bestellte Teil, sonst die Angabe im Footprintnamen („…100V47UF…") */
 export function ratedVolts(f: Footprint): { v: number; from: string } | undefined {
   const r = capRating(f); if (r) return { v: r, from: 'Wert oder Bauteilfeld' }
+  const o = orderedVolts(f); if (o) return o
   const m = /(?<![\d.])(\d{1,3}(?:\.\d)?)V\d+(?:\.\d+)?UF/i.exec(f.lib.split(':').pop() ?? ''); return m ? { v: +m[1], from: 'Footprintname' } : undefined
 }
 const CAP: Record<CapKind, { key: 'mlcc' | 'elko' | 'tantal' | 'polymer'; what: string; src: string }> = {
@@ -273,11 +283,11 @@ function resistors(c: LimitCtx, add: ReturnType<typeof collector>) {
   for (const f of c.parts) {
     if (prefix(f) !== 'R') continue
     const r = ohmOf(f), n = c.nets(f); if (r === undefined || r < 0.05 || n.length !== 2) continue
-    const size = resSize(f), lim = size ? RES_V[size] : undefined, x = resistorVolts(c, f, hot)
-    const V = { rule: 'derate-rvolt', what: 'Spannung am Widerstand', unit: 'V', share: c.prof.resV, source: `${YAGEO}: höchste Betriebsspannung je Baugröße; bei Netzspannung zählt der Effektivwert. Hochspannungstypen vertragen mehr.` }
+    const size = resSize(f), kat = catalogLimits(f), tab = size ? RES_V[size] : undefined, lim = tab && kat?.volts ? { ...tab, u: kat.volts, over: Math.max(tab.over, kat.volts) } : tab, x = resistorVolts(c, f, hot)
+    const V = { rule: 'derate-rvolt', what: 'Spannung am Widerstand', unit: 'V', share: c.prof.resV, source: kat?.volts ? `Betriebsspannung aus Katalog (${kat.code}); bei Netzspannung zählt der Effektivwert.` : `${YAGEO}: höchste Betriebsspannung je Baugröße; bei Netzspannung zählt der Effektivwert. Hochspannungstypen vertragen mehr.` }
     const pn = size && (YAGEO_RC[size as keyof typeof YAGEO_RC]?.p ?? RES_V[size]?.p), own = /\d\s*m?W\b|\d\/\d\s*W/i.test(f.value), thru = f.pads.some(p => p.type === 'thru')
-    const rated = own || thru ? resistorRating(f, c.pk(f)) : pn || undefined, allowed = rated && resPowerAt(rated, c.prof.ambient)
-    const P = { rule: 'derate-rpower', what: 'Leistung am Widerstand', unit: 'W', share: c.prof.resP, source: `${own ? 'Nennleistung aus dem Wert' : thru ? 'Nennleistung nach Bauform (Richtwert)' : `${YAGEO}: Nennleistung bis 70 °C, linear auf 0 bei 155 °C`}; Auslastung höchstens ${Math.round(c.prof.resP * 100)} % (Richtwert, NASA EEE-INST-002)` }
+    const rated = own ? resistorRating(f, c.pk(f)) : kat?.watts ?? (thru ? resistorRating(f, c.pk(f)) : pn || undefined), allowed = rated && resPowerAt(rated, c.prof.ambient)
+    const P = { rule: 'derate-rpower', what: 'Leistung am Widerstand', unit: 'W', share: c.prof.resP, source: `${own ? 'Nennleistung aus dem Wert' : kat?.watts ? `Nennleistung aus Katalog (${kat.code})` : thru ? 'Nennleistung nach Bauform (Richtwert)' : `${YAGEO}: Nennleistung bis 70 °C, linear auf 0 bei 155 °C`}; Auslastung höchstens ${Math.round(c.prof.resP * 100)} % (Richtwert, NASA EEE-INST-002)` }
     // Impuls: Widerstand lädt einen Kondensator nach Masse (Einschaltstrombegrenzung, RC-Glied an einer Versorgung)
     for (const [src, cn] of [[n[0], n[1]], [n[1], n[0]]]) {
       const us = c.v(src); if (!us || us <= 0 || c.volts.get(cn)?.sources.some(s => !['weiter', 'teiler', 'name'].includes(s.kind))) continue
@@ -562,7 +572,7 @@ function regulators(c: LimitCtx, add: ReturnType<typeof collector>) {
     if (g.topo !== 'buck' && g.topo !== 'boost' || !g.sw || !g.inp) continue
     const L = c.on(g.sw).map(q => q.f).find(x => /^(L|DR)$/.test(prefix(x)) && c.nets(x).length === 2); if (!L) continue
     coils.add(L)
-    const h = partValue(L, 'H').value, vi = c.v(g.inp), vo = c.v(g.out), isat = fieldAmps(L, /sat/i), amp = isat ?? h?.amps ?? fieldAmps(L, /current|strom/i), fsw = row?.fsw
+    const h = partValue(L, 'H').value, vi = c.v(g.inp), vo = c.v(g.out), isat = fieldAmps(L, /sat/i), amp = isat ?? h?.amps ?? fieldAmps(L, /current|strom/i) ?? catalogLimits(L)?.amps, fsw = row?.fsw
     const S = { rule: 'derate-isat', what: 'Spitzenstrom der Speicherdrossel', unit: 'A', share: c.prof.isat, refs: [L.ref, f.ref], source: `ΔI = Uaus · (1 − Uaus/Uein) / (L · f) beim Abwärtswandler, Uein · (1 − Uein/Uaus) / (L · f) beim Aufwärtswandler${row?.fsw ? `; Schaltfrequenz ${row.src}` : ''}; Reserve als Richtwert` }
     if (!h || !fsw || !vi || !vo || vi <= 0 || vo <= 0) { add(L, { ...S, limit: amp, missing: !fsw ? 'Schaltfrequenz des Reglers nicht bekannt' : !h ? 'Induktivität nicht lesbar' : NO_V }); continue }
     const buck = vo < vi, dI = buck ? vo * (1 - vo / vi) / (h.v * fsw) : vi * (1 - vi / vo) / (h.v * fsw), peak = (io: number) => (buck ? io : io * vo / (0.9 * vi)) + dI / 2
@@ -582,7 +592,7 @@ function regulators(c: LimitCtx, add: ReturnType<typeof collector>) {
     }
   }
   for (const f of c.parts) if (/^(L|FB)$/.test(prefix(f)) && !coils.has(f) && c.nets(f).length === 2 && c.nets(f).some(n => (c.v(n) ?? 0) > 0)) {
-    const n = c.nets(f), i = through(c, n), amp = partValue(f, 'H').value?.amps ?? partValue(f, 'Ω').value?.amps ?? fieldAmps(f, /current|strom/i), I = { rule: 'derate-current', what: 'Strom durch Spule oder Ferrit', unit: 'A', share: c.prof.isat, source: 'Nennstrom aus Wert oder Bauteilfeld; Reserve als Richtwert, weil Ferrite schon weit unter dem Nennstrom an Wirkung verlieren' }
+    const n = c.nets(f), i = through(c, n), amp = partValue(f, 'H').value?.amps ?? partValue(f, 'Ω').value?.amps ?? fieldAmps(f, /current|strom/i) ?? catalogLimits(f)?.amps, I = { rule: 'derate-current', what: 'Strom durch Spule oder Ferrit', unit: 'A', share: c.prof.isat, source: 'Nennstrom aus Wert oder Bauteilfeld; Reserve als Richtwert, weil Ferrite schon weit unter dem Nennstrom an Wirkung verlieren' }
     if (i === undefined || !amp) add(f, { ...I, value: i, limit: amp, missing: i === undefined ? NO_I : 'Nennstrom fehlt', inputs: askAmps(c, n) })
     else add(f, { ...I, value: i, limit: amp, detail: `${show(i, 'A')} eingetragen, Nennstrom ${show(amp, 'A')}.`, todo: 'Typ mit höherem Nennstrom nehmen.' })
   }

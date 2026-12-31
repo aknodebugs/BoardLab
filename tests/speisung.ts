@@ -118,7 +118,7 @@ console.log('Eingetragene Netzspannungen')
   // Projektdatei
   const back = loadProject(saveProject(b))
   ok(JSON.stringify(back.netVolts) === JSON.stringify(b.netVolts), 'gespeichert und wieder geladen')
-  const bad = loadProject(saveProject({ ...b, netVolts: { VIN_EXT: b.netVolts!.VIN_EXT, A: { min: 5, nom: 3, max: 1, source: 'plan' }, B: { min: 1, nom: 'x', max: 2, source: 'plan' }, C: { min: 1, nom: 1, max: 1, source: 'fremd' }, D: { min: 0, nom: 0, max: 0, source: 'nutzer' } } as unknown as Board['netVolts'] }))
+  const bad = loadProject(saveProject({ ...b, netVolts: { VIN_EXT: b.netVolts!.VIN_EXT, A: { min: 5, nom: 3, max: 1, source: 'plan' }, B: { min: 1, nom: 'x', max: 2, source: 'plan' }, C: { min: 1, nom: 1, max: 1, source: 'fremd' }, D: { min: -1, nom: 0, max: 1, source: 'nutzer' } } as unknown as Board['netVolts'] }))
   ok(Object.keys(bad.netVolts ?? {}).join() === 'VIN_EXT' && bad.warnings.some(w => /4 Einträge/.test(w)), 'unlesbare Einträge fallen weg und werden gezählt')
   ok(loadProject(saveProject({ ...b, netVolts: 'x' as unknown as Board['netVolts'] })).netVolts === undefined && loadProject(saveProject(build(chain))).netVolts === undefined, 'kaputtes Feld verschwindet, alte Projekte bleiben ohne')
   // Netz umbenannt: Der Eintrag zieht mit

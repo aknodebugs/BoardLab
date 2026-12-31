@@ -6,6 +6,7 @@ import type { BomLine } from './jlc'
 import { JLC_PRICES } from './price'
 import { JLC_PART_PRICES, JLC_PRICES_BUILT } from '../design/prices.gen'
 import { parseJlcSearch, type OnlinePart } from '../library/online'
+import { learnCatalog } from '../parts/catalog'
 
 /** JLC-Bestückungsklasse: Basic und Preferred (Economic) ohne Rüstgebühr, Extended mit einmaliger Rüstgebühr je Teil. */
 export type JlcClass = 'basic' | 'preferred' | 'extended'
@@ -349,6 +350,7 @@ export async function fetchOnlinePrices(codes: string[], a: OnlineAnswers, io: P
     let r: unknown
     try { r = await io.jlc(chunk) } catch { for (const c of chunk) a.failed.add(c); continue }
     const hits = new Map(parseJlcSearch(r).hits.map(h => [h.code, h]))
+    learnCatalog([...hits.values()])
     const stale = (r as { stale?: Record<string, string> }).stale ?? {}
     const failed = new Set(Array.isArray((r as { failed?: unknown }).failed) ? (r as { failed: string[] }).failed : [])
     for (const c of chunk) {

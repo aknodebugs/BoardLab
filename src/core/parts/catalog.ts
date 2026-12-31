@@ -1,0 +1,58 @@
+// Nennwerte aus dem Katalogtext des bestellten Teils (JLCPCB/LCSC): Spannung, Strom, Leistung. Der Text nennt nur Zahlen mit Einheit, nicht was sie
+// bedeuten; gelesen wird darum je Warengruppe nur, was dort eindeutig ist. Alles daraus gilt als Richtwert („aus Katalog"), nie als Datenblattwert.
+// Geladen wird hier nichts: Wer den Katalog gefragt hat (Stückliste, Bestandsabfrage), legt die Antworten mit learnCatalog ab.
+import { lcscOf } from '../export/jlc'
+import type { Footprint } from '../model'
+import { quantities } from '../export/partSpec'
+import type { PartData } from './db'
+
+export interface CatalogNote { code: string; mpn?: string; descr?: string; pkg?: string; category?: string }
+const NOTES = new Map<string, CatalogNote>(), READ = new Map<string, CatalogLimits>()
+/** Antworten des Katalogs merken: Treffer der Suche oder die Rohantwort von JLCPCB */
+export function learnCatalog(list: readonly (Partial<CatalogNote> | Record<string, unknown> | null | undefined)[]): number {
+  let n = 0; const s = (x: unknown) => typeof x === 'string' ? x : ''
+  for (const e of list) {
+    if (!e) continue
+    const x = e as Record<string, unknown>, code = (s(x.code) || s(x.componentCode)).toUpperCase(); if (!/^C\d{1,12}$/.test(code)) continue
+    const o: CatalogNote = { code, mpn: s(x.mpn) || s(x.componentModelEn), descr: s(x.descr) || s(x.describe) || s(x.erpComponentName), pkg: s(x.pkg) || s(x.componentSpecificationEn), category: s(x.category) || s(x.componentTypeEn) }
+    if (!o.descr || NOTES.get(code)?.descr === o.descr) continue
+    NOTES.set(code, o); READ.delete(code); n++
+  }
+  return n
+}
+/** Alles bisher Gelernte, für einen Hintergrund-Thread */
+export const catalogNotes = (): CatalogNote[] => [...NOTES.values()]
+export const forgetCatalog = () => { NOTES.clear(); READ.clear() }
+export const catalogNote = (f: Pick<Footprint, 'props'>): CatalogNote | undefined => { const c = lcscOf(f.props); return c ? NOTES.get(c.toUpperCase()) : undefined }
+
+export interface CatalogLimits {
+  /** Kondensator, Sicherung, Widerstand: Nennspannung (V) */ volts?: number
+  /** Nennstrom (A): Sicherung (PTC: Haltestrom), Spule (kleinster genannter Strom), Steckverbinder */ amps?: number
+  /** Widerstand: Nennleistung (W) */ watts?: number
+  /** Halbleiter und Regler, Felder wie in der Bauteildatenbank */ part?: Partial<PartData>
+}
+/** „4,5V~28V" → [4,5; 28] */
+const ranges = (t: string): [number, number][] => [...t.matchAll(/(?<![\d.~-])(\d+(?:\.\d+)?)\s*V\s*[~～]\s*(\d+(?:\.\d+)?)\s*V(?![A-Za-z])/g)].map(m => [+m[1], +m[2]])
+/** Der Text ohne Bereiche, ± und Werte bei einer Bedingung (500uA@40V, 1kA@10/1000us, 20A（IFSM）) */
+const plain = (t: string) => t.replace(/[-±]?\d+(?:\.\d+)?\s*[a-zA-Zµμ]*\s*[~～]\s*[-+]?\d+(?:\.\d+)?\s*[a-zA-Zµμ]+/g, ' ').replace(/±\s*\d+(?:\.\d+)?\s*[a-zA-Z]+/g, ' ').replace(/\d+(?:\.\d+)?\s*[a-zA-Zµμ]*Ω?@\S*/g, ' ')
+const all = (t: string, u: string) => quantities(plain(t), u).map(x => x.v).filter(v => v > 0)
+const max = (l: number[]) => l.length ? Math.max(...l) : undefined, min = (l: number[]) => l.length ? Math.min(...l) : undefined
+export function readCatalog(n: CatalogNote): CatalogLimits {
+  const t = `${n.descr ?? ''}`.replace(/(\d),(\d)/g, '$1.$2'), c = n.category || t, V = all(t, 'V'), A = all(t, 'A').filter(a => a >= 0.01), only = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
+  if (/Resettable Fuse|Disposable fuse|(^|\W)Fuses?(\W|$)/i.test(c) && !/holder/i.test(c)) return only({ amps: min(A), volts: min(V) })
+  if (/Capacitor/i.test(c)) return only({ volts: V.length && new Set(V).size === 1 ? V[0] : undefined })
+  if (/Resistor/i.test(c) && !/Potentiometer|Variable|Network|Array|Thermistor|Varistor/i.test(c)) return only({ watts: max(quantities(t, 'W').map(x => x.v)), volts: max(V.filter(v => v >= 10)) })
+  if (/Inductor|Ferrite Bead/i.test(c)) return only({ amps: min(A) })
+  if (/MOSFET/i.test(c)) { const id = max(A), ch = /P-?\s?Channel/i.test(t) ? 'P' as const : /N-?\s?Channel/i.test(t) ? 'N' as const : undefined, v = max(V); return v && v >= 8 ? { part: only({ cls: 'mosfet' as const, vdsMax: v, idMax: id, channel: ch }) } : {} }
+  if (/Bipolar|BJT/i.test(c)) { const v = max(V); return v && v >= 10 ? { part: only({ cls: 'bjt' as const, vceMax: v, icMax: max(A), polarity: /PNP/.test(t) ? 'PNP' as const : /NPN/.test(t) ? 'NPN' as const : undefined }) } : {} }
+  if (/Schottky|Switching Diode|Fast Recovery|High Efficiency|Diodes - General|Rectifier/i.test(c) && !/Bridge/i.test(c)) { const v = max(V); return v && v >= 10 ? { part: only({ cls: 'diode' as const, vrrm: v, ifMax: min(A) }) } : {} }
+  if (/Linear|LDO|Low Drop/i.test(c)) { const v = max(V); return v ? { part: only({ vinMax: v, ioutMax: max(A) }) } : {} }
+  if (/DC-DC Converter|Charge Pump/i.test(c)) { const r = ranges(t)[0]; return r ? { part: only({ vinMin: r[0], vinMax: r[1], ioutMax: max(A) }) } : {} }
+  if (/Terminal Block|Header|Battery Connector|Power Connector/i.test(c)) return only({ amps: min(A.filter(a => a >= 0.1)) })
+  return {}
+}
+/** Nennwerte des bestellten Teils laut Katalog; undefined, solange niemand danach gefragt hat */
+export function catalogLimits(f: Pick<Footprint, 'props'>): CatalogLimits & { code: string } | undefined {
+  const n = catalogNote(f); if (!n) return undefined
+  let r = READ.get(n.code); if (!r) READ.set(n.code, r = readCatalog(n)); return { ...r, code: n.code }
+}

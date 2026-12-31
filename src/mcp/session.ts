@@ -108,7 +108,7 @@ import { pairNotes } from '../core/current/pairNote'
 import { liftRings } from '../core/edit/rings'
 import { netRules } from '../core/rules'
 import { defaultSettingsFile } from '../net/ext'
-import { askStock, codesOf, OFF_NOTE, stockOff, type Catalog } from './stock'
+import { askStock, codesOf, learnKept, OFF_NOTE, stockOff, type Catalog } from './stock'
 import { orderCheck, orderWaivable } from '../core/export/order'
 import { bomLines } from '../core/export/jlc'
 import { sharedMate } from '../main/userFiles'
@@ -417,6 +417,7 @@ export class Session {
   // ---------- Projekt ----------
   need(): Board {
     if (!this.board) throw new NoProject('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.' + (this.earlier?.hint() ?? ''))
+    learnKept(this.board)
     return this.board
   }
   sch(): Schematic { return this.need().schematic ?? emptySchematic() }

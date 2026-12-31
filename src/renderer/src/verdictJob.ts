@@ -4,6 +4,7 @@ import { safeDrc } from './safeDrc'
 import { useEffect, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import { orderCheck, type OrderExtra, type PartInfo } from '@core/export/order'
+import { catalogNotes, learnCatalog, type CatalogNote } from '@core/parts/catalog'
 import { critique, type CritiqueItem } from '@core/quality/critique'
 import { windowText } from '@core/quality/critiqueText'
 import { boardRelease, riskOpen, wishOpen } from '@core/quality/verdict'
@@ -11,7 +12,7 @@ import type { OpenPoint, ReleaseState } from '@core/quality/release'
 
 /** Was die Bestellansicht zusätzlich weiß: Stückzahl, Bestand, geprüfte Dateien, nur blanke Platine */
 export interface OrderFacts { parts?: Record<string, PartInfo | null>; /** wann der Bestand abgefragt wurde (ms seit 1970) */ at?: number; qty: number; files?: OrderExtra['files']; assembly?: boolean }
-export interface VerdictInput { board: Board; order: OrderFacts; checks?: OrderExtra['checks']; current?: OrderExtra['current'] }
+export interface VerdictInput { board: Board; order: OrderFacts; checks?: OrderExtra['checks']; current?: OrderExtra['current']; /** Katalogtexte, die das Fenster schon kennt */ notes?: CatalogNote[] }
 export interface VerdictView {
   verdict: ReleaseState['verdict']; text: string
   task: ReleaseState['task']; blockers: { title: string; detail: string }[]
@@ -25,7 +26,8 @@ export interface VerdictView {
   todo: string[]; confirm: string[]; notChecked: string[]; pending: string[]; taken: ReleaseState['taken']
   items: CritiqueItem[]; rest: number
 }
-export function verdictView({ board, order: o, checks, current }: VerdictInput): VerdictView {
+export function verdictView({ board, order: o, checks, current, notes }: VerdictInput): VerdictView {
+  learnCatalog(notes ?? [])
   // Nicht prüfbar: kein Urteil (und nicht erst lange an unmöglichen Maßen rechnen)
   const no = safeDrc(board).failed; if (no) throw new Error(no)
   const s = boardRelease(board, { qty: o.qty, order: orderCheck(board, o.parts, o.qty, { checks, current, files: o.files, assembly: o.assembly }) }), { items, rest } = critique(board, s)
@@ -55,7 +57,7 @@ export function useVerdict(now: Board | null, make: () => Omit<VerdictInput, 'bo
         w = new Worker(new URL('./verdictWorker.ts', import.meta.url), { type: 'module' })
         w.onerror = e => end(null, e.message); w.onmessageerror = () => end(null)
         w.onmessage = (e: MessageEvent<VerdictAnswer>) => end(e.data.out, e.data.why)
-        w.postMessage({ ...input.current(), board: { ...board, stepData: undefined, models3d: undefined } } satisfies VerdictInput)
+        w.postMessage({ ...input.current(), board: { ...board, stepData: undefined, models3d: undefined }, notes: catalogNotes() } satisfies VerdictInput)
       } catch (e) { end(null, e instanceof Error ? e.message : String(e)) }
     }, 900)
     return () => { over = true; window.clearTimeout(t); w?.terminate() }

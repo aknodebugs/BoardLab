@@ -75,18 +75,22 @@ const METRIC: Record<string, string> = { 1005: '0402', 1608: '0603', 2012: '0805
 const CL_SIZE: Record<string, string> = { '05': '0402', 10: '0603', 21: '0805', 31: '1206', 32: '1210' }, GRM_SIZE: Record<string, string> = { 15: '0402', 18: '0603', 21: '0805', 31: '1206', 32: '1210' }
 /** Spannungsbuchstabe von Samsung (CL-Reihe) und Ziffer von Yageo (CC-Reihe) nach deren Bestellschlüssel, Ziffer von Kemet ebenso, EIA-Kürzel bei TDK und Murata */
 const KEMET_V: Record<string, number> = { 9: 6.3, 8: 10, 4: 16, 3: 25, 6: 35, 5: 50, 1: 100, 2: 200, A: 250, C: 500, B: 630, D: 1000 }
-const CL_V: Record<string, number> = { R: 4, Q: 6.3, P: 10, O: 16, A: 25, L: 35, B: 50, C: 100, D: 200, E: 250 }, CC_V: Record<string, number> = { 5: 6.3, 6: 10, 7: 16, 8: 25, 9: 50, 0: 100 }, EIA_V: Record<string, number> = { '0J': 6.3, '1A': 10, '1C': 16, '1E': 25, '1V': 35, '1H': 50, '2A': 100 }
+const CL_V: Record<string, number> = { R: 4, Q: 6.3, P: 10, O: 16, A: 25, L: 35, B: 50, C: 100, D: 200, E: 250 }, CC_V: Record<string, number> = { 5: 6.3, 6: 10, 7: 16, 8: 25, 9: 50, 0: 100, A: 200, B: 500 }, EIA_V: Record<string, number> = { '0J': 6.3, '1A': 10, '1C': 16, '1E': 25, '1V': 35, '1H': 50, '1J': 63, '1K': 80, '2A': 100, '2D': 200, '2E': 250, '2J': 630, '2W': 450 }
 /** Bauform (Zoll) und Nennspannung eines Kondensators aus der Herstellernummer */
 export function capOf(mpn: string): { size?: string; volts?: number } {
   let m = /^CL(\d\d)[A-Z]\d{3}[A-Z]([A-Z])/.exec(mpn); if (m) return { size: CL_SIZE[m[1]], volts: CL_V[m[2]] }
   m = /^(\d{4})(?:B|CG|X|F|N)\d{3}[A-Z](\d{3})/.exec(mpn); if (m) return { size: m[1], volts: +m[2].slice(0, 2) * 10 ** (+m[2][2]) }
-  m = /^CC(\d{4})[A-Z]{2}(?:X[57]R|NPO|Y5V)(\d)/.exec(mpn); if (m) return { size: m[1], volts: CC_V[m[2]] }
+  m = /^CC(\d{4})[A-Z]{2}(?:X[57]R|NPO|Y5V)([\dAB])/.exec(mpn); if (m) return { size: m[1], volts: CC_V[m[2]] }
   m = /^GRM(\d\d)\w{3}(\d[A-Z])/.exec(mpn); if (m) return { size: GRM_SIZE[m[1]], volts: EIA_V[m[2]] }
   m = /^C(\d{4})X\d[A-Z](\d[A-Z])/.exec(mpn); if (m) return { size: METRIC[m[1]], volts: EIA_V[m[2]] }
   m = KEMET.exec(mpn); if (m) return { size: m[1], volts: KEMET_V[m[4]] }
   m = /^CS(\d{4})X\d[A-Z]\d{3}[A-Z](\d{3})/.exec(mpn); if (m) return { size: METRIC[m[1]], volts: +m[2].slice(0, 2) * 10 ** (+m[2][2]) }
   m = /^TAJ[A-Z]\d{3}[A-Z](\d{3})/.exec(mpn); if (m) return { volts: +m[1] }
-  m = /^RVT\d+UF(\d+)V/.exec(mpn); if (m) return { volts: +m[1] }
+  // Dreistelliger Spannungscode wie beim Wert (250 = 25 V, 251 = 250 V): TCC0402X7R224K250, C1206N222K251
+  m = /^TCC(\d{4})[A-Z\d]{3}\d{3}[A-Z](\d{3})/.exec(mpn) ?? /^C(\d{4})[BNX]\d{3}[A-Z](\d{3})T/.exec(mpn); if (m) return { size: m[1], volts: +m[2].slice(0, 2) * 10 ** (+m[2][2]) }
+  // Elkos, die ihre Spannung ausschreiben: RVT470UF25V, XT470UF16V, NXA63V1000M, 35YXJ2200M; Panasonic EEHZS1H221 mit dem EIA-Kürzel (1H = 50 V)
+  m = /^[A-Z]{2,4}\d+(?:\.\d+)?UF(\d+(?:\.\d)?)V/.exec(mpn) ?? /^[A-Z]{2,4}(4|6\.3|\d{2,3})V\d+M/.exec(mpn) ?? /^(\d+(?:\.\d)?)(?:YX[A-Z]|ZL[A-Z]?|PX|ZA|TXW|MXC)\d+M/.exec(mpn) ?? /^RVT(1[ACEVHJ])\d{3}M/.exec(mpn); if (m) return { volts: EIA_V[m[1]] ?? +m[1] }
+  m = /^EE[A-Z][A-Z\d-]{1,4}?(\d[A-Z])\d{3}/.exec(mpn); if (m) return { volts: EIA_V[m[1]] }
   return {}
 }
 /** Bauform (Zoll) aus dem Footprint-Namen, auch „R0603“ wie bei EasyEDA */
@@ -99,8 +103,9 @@ const KIND: Record<string, RegExp> = {
   C20625731: /(?=.*\b12(?:[.,]0+)?\s*MHz)(?=.*3225-4Pin)/i, C2682775: /(?=.*\b8(?:[.,]0+)?\s*MHz)(?=.*3225-4Pin)/i, C105366: /(?=.*\b10\s*mΩ)(?=.*2512)/i, C424093: /MCP73831-?T?-?2/i, C2653552: /VNH5019A/i
 }
 /** Sicherung: Nennstrom und Spannung aus der Nummer („0451005.MRL“ = 5 A, „1812L050/30PR“ = 0,5 A bis 30 V) */
-function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | undefined {
-  let m = /^0451(\d{3})\./.exec(mpn); if (m) return { amps: +m[1], body: /451/ }
+export function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | undefined {
+  // Littelfuse: Reihe und dreistelliger Strom mit Komma (0452005. = 5 A, 0452.500 = 0,5 A, 045201.5 = 1,5 A); 0215 bis 0218 sind 5 × 20 mm für 250 V
+  let m = /^0(45[1-4]|21[5-8])(\d{3}\.|\.\d{3}|\d{1,2}\.\d)/.exec(mpn); if (m) return { amps: +m[2], ...(m[1][0] === '2' ? { volts: 250 } : {}), body: m[1][0] === '2' ? /21[5-8]|5x20|20x5/i : /45[1-4]/ }
   m = /^1812L(\d{3})(?:\/(\d+))?/.exec(mpn); return m ? { amps: +m[1] / 100, volts: m[2] ? +m[2] : undefined, body: /1812/ } : undefined
 }
 /** Reihen, bei denen der Buchstabe hinter der Ziffer ein anderes Teil meint: BAT54 (einzeln, A/C/S = zwei Dioden verschieden verschaltet), CH340

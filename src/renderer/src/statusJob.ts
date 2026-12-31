@@ -6,6 +6,7 @@ import { DRC_LABEL, DRC_ORDER, type DrcKind, type Violation } from '@core/drc'
 import { dfmReport } from '@core/dfm/findings'
 import { DFM_LABEL } from '@core/dfm'
 import type { Board, Vec2 } from '@core/model'
+import { catalogNotes } from '@core/parts/catalog'
 import { designReviewSplit } from '@core/review/review'
 import { splitWaived } from '@core/review/waivers'
 import { ercIssues, ercWaivable } from '@core/review/waiverReport'
@@ -91,7 +92,7 @@ function begin(j: Job) {
       }
     }
     // Eingebettete 3D-Modelle (oft viele MB) spielen für die Prüfung keine Rolle
-    worker.postMessage({ id: ++id, board: { ...j.board, stepData: undefined } })
+    worker.postMessage({ id: ++id, board: { ...j.board, stepData: undefined }, notes: catalogNotes() })
   } catch { fail() }
 }
 /** null: Der Stand ist überholt oder nicht prüfbar */

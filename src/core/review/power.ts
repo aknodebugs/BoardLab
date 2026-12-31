@@ -8,6 +8,8 @@ import type { Board, Footprint } from '../model'
 import type { Basis, Input } from '../calc/basis'
 import { TERMINALS } from '../design/loads'
 import { mpnOf } from '../export/jlc'
+import { fuseOf } from '../export/partNumber'
+import { catalogLimits } from '../parts/catalog'
 import { netLeaf } from '../netNames'
 import { partValue } from '../circuit/values'
 import { faradOf, ohmOf, type PartLibrary } from '../parts/resolve'
@@ -192,7 +194,8 @@ export function fuseRating(f: Footprint): { amps?: number; volts?: number; i2t?:
   const t = `${f.value} ${mpnOf(f.props)}`, num = (s: string) => +s.replace(',', '.')
   const m = /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*(m?)A(?![a-z²])/i.exec(f.value), code = isPtc(f) ? /(?:SMDC?|MF-[A-Z]+|\d{4}L|RXEF|0ZC[A-Z]\d?)(\d{3})/i.exec(t) : null
   const v = /(?<![\d.,])(\d+(?:[.,]\d+)?)\s*V(?![a-z])/i.exec(f.value), e = Object.entries(f.props ?? {}).find(([k, x]) => x && /i.?[²2^]+.?t|schmelz|melting/i.test(k)), im = e && /(\d+(?:[.,]\d+)?)/.exec(e[1])
-  return { amps: m ? num(m[1]) * (m[2] ? 1e-3 : 1) : code ? +code[1] / 100 : fieldAmps(f, /hold|halte|current|strom/i), volts: v ? num(v[1]) : undefined, i2t: im ? num(im[1]) : undefined }
+  const nr = fuseOf((mpnOf(f.props) || f.value).toUpperCase()), kat = catalogLimits(f)
+  return { amps: m ? num(m[1]) * (m[2] ? 1e-3 : 1) : code ? +code[1] / 100 : fieldAmps(f, /hold|halte|current|strom/i) ?? nr?.amps ?? kat?.amps, volts: v ? num(v[1]) : nr?.volts ?? kat?.volts, i2t: im ? num(im[1]) : undefined }
 }
 /** Zulässiger Strom je Kontakt. Reihen mit bekanntem Katalogwert, sonst Richtwert nach Raster (mate.ts). */
 export function contactRating(c: LimitCtx, f: Footprint, kind?: EntryKind): { a: number; from: string; guess: boolean; total?: boolean } {
@@ -205,6 +208,7 @@ export function contactRating(c: LimitCtx, f: Footprint, kind?: EntryKind): { a:
   const mk = TERMINALS.find(x => f.lib.includes(`${x.series}-`)); if (mk) return { a: mk.amps, from: `Phoenix ${mk.name}, Nennstrom laut Hersteller`, guess: false }
   if (/XT(30|60|90)/.test(t)) { const s = /XT(30|60|90)/.exec(t)![1]; return { a: { '30': 15, '60': 30, '90': 45 }[s]!, guess: false, from: `AMASS XT${s}: Dauerstrom – allgemeine Kenntnis, Datenblatt nicht nachgelesen` } }
   for (const [re, a, from] of J) if (re.test(t)) return { a, from, guess: false }
+  const kat = catalogLimits(f); if (kat?.amps) return { a: kat.amps, from: `aus Katalog (${kat.code})`, guess: false }
   const v = /(?<![\d.])(\d+(?:[.,]\d+)?)\s*A(?![A-Z])/i.exec(f.value); if (v && kind === 'klemme') return { a: +v[1].replace(',', '.'), from: 'Wertfeld', guess: false }
   const ps = f.pads.filter(p => isPin(p)); let pitch = Infinity
   for (let i = 0; i < Math.min(ps.length, 40); i++) for (let j = i + 1; j < Math.min(ps.length, 40); j++) if (ps[i].num !== ps[j].num) { const d = Math.hypot(ps[i].local.x - ps[j].local.x, ps[i].local.y - ps[j].local.y); if (d > 0.05 && d < pitch) pitch = d }

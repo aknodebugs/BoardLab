@@ -53,6 +53,8 @@ export interface PartData {
   /** Typ, nach dem gefragt wurde, wenn der Eintrag für einen verwandten steht (AP63200 → Daten des AP63203) */
   like?: string
   own?: (keyof PartData)[]
+  /** Felder aus dem Katalogtext des bestellten Teils (parts/catalog.ts) und dessen Nummer */
+  cat?: (keyof PartData)[]; catCode?: string
   note?: string
   /** Anschlussbelegung je Gehäuse laut Datenblatt */
   pinout?: Pinout[]
@@ -457,8 +459,9 @@ function lookSeed(texts: string[]): PartData | undefined {
 }
 export const seedCount = SEEDS.length
 /** Herkunft eines Werts der Datenbank für Rechenbasis und Befundtext: „datenblatt“ nur, wenn genau dieses Feld nachgelesen ist */
-export function seedOrigin(d: Pick<Partial<PartData>, 'mpn' | 'src' | 'read' | 'own' | 'like'>, ...keys: (keyof PartData)[]): { trust: Input['trust']; source: string } {
+export function seedOrigin(d: Pick<Partial<PartData>, 'mpn' | 'src' | 'read' | 'own' | 'like' | 'cat' | 'catCode'>, ...keys: (keyof PartData)[]): { trust: Input['trust']; source: string } {
   if (keys.length && keys.every(k => d.own?.includes(k))) return { trust: 'eingabe', source: 'eigene Bauteilbibliothek' }
+  if (keys.some(k => d.cat?.includes(k))) return { trust: 'richtwert', source: `aus Katalog (${d.catCode}, Text ohne Prüfbedingungen, Datenblatt gilt)` }
   const ok = keys.length > 0 && isRead(d.src) && keys.every(k => d.read?.includes(k))
   return { trust: ok ? 'datenblatt' : 'richtwert', source: `Bauteildatenbank ${d.mpn ?? ''}${d.like ? `, angewandt auf ${d.like}` : ''} (${ok ? d.src : NOT_READ})` }
 }

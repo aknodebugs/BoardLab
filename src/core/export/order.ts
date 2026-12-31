@@ -16,6 +16,7 @@ import { checkOrderedPart, lifecycleOf, type CatalogPart, type PartIssueKind } f
 import { JLC_PRICES } from './price'
 import { runDrc, DRC_LABEL, type DrcKind, type DrcResult, type Violation } from '../drc'
 import { fabOf, rulesBelowFab, rulesOf } from '../rules'
+import { learnCatalog } from '../parts/catalog'
 import { designReview, REVIEW_RULES } from '../review/review'
 import { netVoltages, withNetNames } from '../review/voltages'
 import type { PackageCheck } from './packageCheck'
@@ -141,6 +142,7 @@ function partIssues(board: Board, smd: Footprint[], parts: Record<string, PartIn
 }
 
 export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, qty = 5, extra: OrderExtra = {}): OrderResult {
+  if (parts) learnCatalog(Object.values(parts)) // Nennwerte der bestellten Teile für die Entwurfsprüfung
   const board = withNetNames(raw)
   const items: OrderItem[] = []
   /** Was je Bereich geprüft ist. open = nicht geprüft; hängt es an einem Punkt (by), gilt es nach dessen Freigabe als angesehen. */

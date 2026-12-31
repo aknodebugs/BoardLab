@@ -5,6 +5,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Board } from '@core/model'
 import { rulesOf } from '@core/rules'
 import { stageFlow } from '@core/design/spreadPaths'
+import { catalogNotes } from '@core/parts/catalog'
 import { HEAVY, type HeavyIn, type HeavyKind, type HeavyOut } from './heavyRun'
 
 /**
@@ -44,7 +45,7 @@ class Line {
 const lines = new Map<HeavyKind, Line>()
 const lineOf = (k: HeavyKind) => lines.get(k) ?? lines.set(k, new Line(k)).get(k)!
 /** Eingebettete 3D-Modelle (oft viele MB) spielen für die Prüfung keine Rolle; die Stromverteilung kennt nur das Fenster */
-const pack = <K extends HeavyKind>(input: HeavyIn[K]) => ({ ...input, board: { ...input.board, stepData: undefined, models3d: undefined }, stage: stageFlow(input.board) })
+const pack = <K extends HeavyKind>(input: HeavyIn[K]) => ({ ...input, board: { ...input.board, stepData: undefined, models3d: undefined }, stage: stageFlow(input.board), notes: catalogNotes() })
 
 export const GONE = 'von einer anderen Platine verdrängt'
 /** Einmal im Hintergrund rechnen (auf Knopfdruck). Rückgabe: Abbruch */
@@ -60,7 +61,8 @@ const kept = new Map<HeavyKind, Kept>()
 const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x, i) => Object.is(x, b[i]))
 
 /** deps: alles, wovon das Ergebnis abhängt, die Platine eingeschlossen */
-export function useHeavy<K extends HeavyKind>(kind: K, input: HeavyIn[K], deps: unknown[]): HeavyRun<HeavyOut[K]> {
+export function useHeavy<K extends HeavyKind>(kind: K, input: HeavyIn[K], given: unknown[]): HeavyRun<HeavyOut[K]> {
+  const deps = [...given, catalogNotes().length] // neu gelernte Nennwerte ändern die Prüfung
   const board = input.board, big = useMemo(() => typeof Worker !== 'undefined' && isBig(board), [board])
   const direct = useMemo(() => big ? null : (HEAVY[kind] as (i: HeavyIn[K]) => unknown)(input), [big, ...deps]) // eslint-disable-line react-hooks/exhaustive-deps
   const [, wake] = useState(0)
