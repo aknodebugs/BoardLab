@@ -843,6 +843,9 @@ export function effectivePowers(auto: AutoPower[], user: Record<string, number>)
   return out
 }
 
+/** Nur, was belegt oder eng genug geschätzt ist: ohne Werte, die allein die Nennleistung begrenzt. Für Vorschläge, die ein warmes Bauteil voraussetzen */
+export const knownPowers = (auto: AutoPower[], user: Record<string, number>): Record<string, number> => effectivePowers(auto.filter(a => a.vague !== 'offen'), user)
+
 /** Eigene Werte nach einer Änderung der wirksamen Liste (z. B. aus der Gehäuse-Wärme): nur Abweichungen vom automatischen Wert werden eigene. */
 export function userFromEffective(next: Record<string, number>, auto: AutoPower[], user: Record<string, number>): Record<string, number> {
   const a = new Map(auto.filter(x => x.w !== undefined).map(x => [x.ref, x.w!]))
