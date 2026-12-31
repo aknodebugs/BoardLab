@@ -6,13 +6,17 @@
 import type { Board, Track, Vec2 } from '../../model'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../../geom'
 import { rhoCu } from '../../calc/copper'
+import { ipc2221Width } from '../../checks'
 import { netCurrents } from '../../current/ampacity'
+import { loadPaths } from '../../current/loadPath'
 import { neckSegments } from '../../drc'
 import { rulesOf, type DesignRules } from '../../rules'
 import { stripWidth } from './trunk'
 
 /** Zulässige Erwärmung (K) einer Engstelle: dieselben 10 K, aus denen die Strombreite der Netzklasse kommt */
 export const PINCH_DT = 10
+/** Bis hierher (K) ist eine kurze Engstelle keine Meldung wert: die Hälfte des Zulässigen, gerechnet mit dem vollen Netzstrom (Richtwert) */
+export const PINCH_CALM = 5
 /** Wärmeleitfähigkeit von Leiterplattenkupfer, W/(m·K) (Graebner, siehe thermal/solver.ts) */
 const K_CU = 385
 
@@ -67,7 +71,7 @@ function inPad(board: Board, t: Track): Track {
 const AREA_TOL = 0.02
 export interface Thin { t: Track; /** nutzbare Kupferbreite und verlangte Breite, mm */ w: number; limit: number; /** kurze Engstelle, deren Erwärmung unter PINCH_DT bleibt */ short: boolean; heat?: { dT: number; len: number } }
 /** Bahnen, an denen das Kupfer schmaler als die Netzregel ist; Hälse am Pad ausgenommen, Leistungsflächen mitgemessen */
-export function thinTracks(board: Board, need: (net: number) => number, rules: DesignRules = rulesOf(board)): Thin[] {
+export function thinTracks(board: Board, need: (net: number) => number, rules: DesignRules = rulesOf(board), /** auch Engstellen, die keine Meldung wert sind */ all = false): Thin[] {
   const necks = neckSegments(board, rules.trackWidth, t => need(t.net)), thin = new Map<Track, number>()
   for (const [i, t] of board.tracks.entries()) {
     const limit = need(t.net); if (!t.layer.endsWith('.Cu') || t.w >= limit - 1e-6 || necks.has(i)) continue
@@ -75,11 +79,14 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
     const w = stripWidth(board, t, limit); if (w < limit - (w > t.w + 1e-6 ? AREA_TOL : 1e-6)) thin.set(t, w)
   }
   if (!thin.size) return []
-  const amps = netCurrents(board, rules), I = (n: number) => amps.get(n)?.current, slim = new Map([...necks].map(i => board.tracks[i]).map(t => [t, stripWidth(board, t, need(t.net))] as const).filter(([t, w]) => w < need(t.net) - 1e-6))
+  // Mess- und Steuerabzweige führen den Netzstrom nicht. Das gilt nur, wenn die Sollbreite aus dem Strom kommt: Eine Breite, die jemand ausdrücklich verlangt, gilt überall
+  const amps = netCurrents(board, rules), cu = board.copperThickness?.[board.copperLayers[0]] ?? 0.035, nets = new Set([...thin.keys()].map(t => t.net).filter(n => { const a = amps.get(n)?.current; return !!a && need(n) <= ipc2221Width(a, cu, PINCH_DT, true) + 0.11 }))
+  if (nets.size) { const paths = loadPaths(board, nets); for (const t of [...thin.keys()]) if (paths.get(t.net) && !paths.get(t.net)!.tracks.has(board.tracks.indexOf(t))) thin.delete(t); if (!thin.size) return [] }
+  const I = (n: number) => amps.get(n)?.current, slim = new Map([...necks].map(i => board.tracks[i]).map(t => [t, stripWidth(board, t, need(t.net))] as const).filter(([t, w]) => w < need(t.net) - 1e-6))
   // Endet das Stück in einem Pad, trägt dort der Anschluss des Bauteils mit: Gerechnet wird nur bis zum Padrand
   const short = new Map([...thin.keys(), ...slim.keys()].map(t => [t, inPad(board, t)] as const)), from = new Map([...short].map(([t, s]) => [s, t] as const)), cut = (m: Map<Track, number>) => new Map([...m].map(([t, w]) => [short.get(t)!, w] as const))
   const raw = pinchHeat(board, cut(thin), I, new Set(slim.keys())), heat = new Map([...raw].map(([t, h]) => [from.get(t) ?? t, h] as const))
   // liegt zwischen der Engstelle und dem breiten Kupfer noch ein Hals am Pad, wird er mitgerechnet
   if ([...thin.keys()].some(t => !heat.has(t))) for (const [t, h] of pinchHeat(board, cut(new Map([...thin, ...slim])), I, new Set())) { const o = from.get(t) ?? t; if (thin.has(o) && !heat.has(o)) heat.set(o, h) }
-  return [...thin].map(([t, w]) => { const h = heat.get(t); return { t, w, limit: need(t.net), heat: h, short: !!h && h.dT <= PINCH_DT && t.w >= rules.trackWidth - 1e-6 } })
+  return [...thin].filter(([t]) => all || !((heat.get(t)?.dT ?? 99) <= PINCH_CALM && t.w >= rules.trackWidth - 1e-6)).map(([t, w]) => { const h = heat.get(t); return { t, w, limit: need(t.net), heat: h, short: !!h && h.dT <= PINCH_DT && t.w >= rules.trackWidth - 1e-6 } })
 }

@@ -10,6 +10,8 @@
 // Stelle) zusammen den Netzstrom nicht trägt – das einzelne Via als Lagenwechsel einer Bahn, nicht das Via-Feld unter einer
 // Fläche. Zuerst wird aber die Aufteilung im Widerstandsnetz des Kupfers gerechnet (viaShare.ts); der Verbund nach Abstand gilt nur,
 // wo Speisung und Last nicht zu erkennen sind.
+import { PINCH_CALM, thinTracks } from '../edit/route/pinch'
+import { loadPaths } from './loadPath'
 import type { Board, Vec2 } from '../model'
 import { ipc2152Rise, ipc2221Current, ipc2221Limits, ipc2221Width } from '../checks'
 import type { Basis } from '../calc/basis'
@@ -137,6 +139,8 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     if (flows?.tracks && flows.nets.has(i)) n.flow = new Map(board.tracks.flatMap((t, k) => t.net === i && flows.tracks!.has(k) ? [[k, flows.tracks!.get(k)!] as const] : []))
   }
   const worst = new Map<number, number>()
+  // Mess- und Steuerabzweige führen den Netzstrom nicht (loadPath.ts); mit gerechneter Verteilung zählt deren Strom
+  const paths = loadPaths(board, new Set([...out.values()].filter(n => !n.flow).map(n => n.net))), idle = (net: number, i: number, k: 'tracks' | 'vias') => { const p = paths.get(net); return !!p && !p[k].has(i) }
   const firm = board.zones.filter(z => z.pour !== undefined && board.pours?.[z.pour]?.firm && out.has(z.net))
   const inFirm = (net: number, layer: string, p: Vec2) => firm.some(z => z.net === net && z.layer === layer && z.polys.some((q, i) => pointInPoly(p.x, p.y, q) && !z.holes?.[i]?.some(h => pointInPoly(p.x, p.y, h))))
   // Einschnürungen direkt am Pad (kurze schmale Stücke ab der Padmitte, wie sie Router und Editor an kleinen Pads anlegen):
@@ -145,7 +149,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   const needOf = (t: Board['tracks'][number]) => { const n = out.get(t.net); return n && !n.area ? ipc2221Width(n.current, thick(board, t.layer), dT, isOuter(board, t.layer)) : 0 }
   const necks = out.size ? neckSegments(board, rules.trackWidth, needOf) : new Set<number>()
   board.tracks.forEach((t, i) => {
-    const n = out.get(t.net); if (!n) return
+    const n = out.get(t.net); if (!n || !n.flow && idle(t.net, i, 'tracks')) return
     const cap = ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer)), amps = n.flow?.get(i) ?? n.current
     if (n.area && !n.flow) {
       if (cap < n.current - 1e-9 && ![t.a, { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, t.b].every(p => inFirm(t.net, t.layer, p))) n.open!.tracks.push(i)
@@ -158,18 +162,25 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     if (cap < amps - 1e-9) { n.weak.push(i); n.weakLen += trackLen(t) }
     else if (cap < amps * TIGHT) n.tight.push(i)
   })
+  // Kurze Engstelle zwischen breitem Kupfer, deren Erwärmung nachgerechnet klein bleibt (pinch.ts): knapp, nicht zu schmal
+  if ([...out.values()].some(n => n.weak.length && !n.flow)) {
+    const short = new Set(thinTracks(board, n => out.get(n)?.needOuter ?? 0, rules, true).filter(x => x.short && (x.heat?.dT ?? 99) <= PINCH_CALM).map(x => board.tracks.indexOf(x.t)))
+    for (const n of out.values()) if (!n.flow && n.weak.some(i => short.has(i))) {
+      const fine = n.weak.filter(i => short.has(i)); n.weak = n.weak.filter(i => !short.has(i)); n.tight.push(...fine); n.weakLen = n.weak.reduce((s, i) => s + trackLen(board.tracks[i]), 0)
+    }
+  }
   const plating = viaPlatingOf(board, rules).mm
   const caps = board.vias.map(v => viaCurrent(v.drill, dT, plating))
   // Verbund je Via (nur ohne Stromverteilung gebraucht): Vias desselben Netzes, über Abstände ≤ VIA_GROUP verkettet
   let group: Int32Array | undefined
   // Reicht ein einzelnes Via nicht für den ganzen Netzstrom, wird die Aufteilung im Widerstandsnetz gerechnet
   const share = new Map<number, Map<number, number>>()
-  for (const n of out.values()) if (!n.viaSolved && !flows?.pending?.has(n.net) && board.vias.some((v, i) => v.net === n.net && caps[i] < n.current - 1e-9)) {
+  for (const n of out.values()) if (!n.viaSolved && !flows?.pending?.has(n.net) && board.vias.some((v, i) => v.net === n.net && !idle(v.net, i, 'vias') && caps[i] < n.current - 1e-9)) {
     const r = viaShare(board, n.net, n.current, cur, plating); if (r) { share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
   }
   const groupCap = new Map<number, number>()
   board.vias.forEach((v, i) => {
-    const n = out.get(v.net); if (!n) return
+    const n = out.get(v.net); if (!n || !flows?.nets.has(v.net) && idle(v.net, i, 'vias')) return
     const cap = caps[i]
     if (n.area && !n.viaSolved) { if (cap < n.current - 1e-9) n.open!.vias.push(i); return }
     n.viaCap = Math.min(n.viaCap, cap)

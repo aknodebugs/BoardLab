@@ -67,7 +67,7 @@ console.log('Strompfade gerechnet')
   // Bahn und Fläche widersprechen sich nicht: Die Stiche an der Fläche bekommen ihren gerechneten Strom, nicht die 8,5 A des Akkus …
   const card = (x: Board) => netElectrics(x, { impedance: false }).nets.find(n => n.net === bus)!, load = (x: Board) => trackLoads(x, 10, undefined, stageFlow(x)?.flows).find(n => n.net === bus)!
   const stub: Board = refillZones({ ...b, tracks: [...b.tracks, { a: mid, b: { x: mid.x + 2, y: mid.y + 2 }, w: 0.3, layer: 'F.Cu', net: bus }] }).board
-  ok(trackLoads(stub).find(n => n.net === bus)!.weak.length > 0 && !load(stub).weak.length && card(stub).state !== 'fail' && !runChecks(stub).some(f => /VBAT: Leiterbahn zu schmal/.test(f.title)), `Stich in der Fläche: kein Fehlalarm (${card(stub).state}: ${card(stub).why.slice(0, 90)})`)
+  ok(!load(stub).weak.length && card(stub).state !== 'fail' && !runChecks(stub).some(f => /VBAT: Leiterbahn zu schmal/.test(f.title)), `Stich in der Fläche: kein Fehlalarm (${card(stub).state}: ${card(stub).why.slice(0, 90)})`)
   // … und eine dünne Brücke, über die ein Motor wirklich seine 2 A zieht, bleibt gemeldet
   const step = (d: number) => ({ x: mid.x + d / Math.SQRT2, y: mid.y + d / Math.SQRT2 }), via = (d: number) => ({ at: step(d), d: 0.6, drill: 0.3, net: bus }), split = cut(5.6)
   const bridge: Board = refillZones({ ...split, tracks: [...split.tracks, { a: step(-3), b: step(3), w: 0.3, layer: 'B.Cu', net: bus }], vias: [...split.vias, via(-3), via(3)] }).board, br = load(bridge)

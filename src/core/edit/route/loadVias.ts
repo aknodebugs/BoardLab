@@ -1,5 +1,6 @@
 // Lastpfade zur Fläche: Transistor, Diode, Spule oder SMD-Klemme an einem Netz mit hohem Strom bekommt an ihrem Flächen-Pad so
 // viele Vias, wie der Strom verlangt – ein einzelnes 0,3-mm-Via trägt nur rund 1 A (IPC-2221, 10 K).
+import { loadPaths, type LoadPath } from '../../current/loadPath'
 import type { Board, Pad, Track, Vec2, Via } from '../../model'
 import { netCurrents, viaCurrent } from '../../current/ampacity'
 import { ipc2221Current } from '../../checks'
@@ -62,13 +63,16 @@ export function spokeLoads(board: Board, width?: (n: number) => number, filled =
   const pours = (board.pours ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !p.firm && p.net > 0 && board.copperLayers.includes(p.layer)); if (!pours.length) return []
   const cur = netCurrents(board), cu = (l: string) => board.copperThickness?.[l] ?? 0.035, outer = [board.copperLayers[0], board.copperLayers[board.copperLayers.length - 1]]
   const amps = (n: number) => cur.get(n)?.current ?? (width && width(n) >= 0.8 ? ampsOf(width(n), cu(outer[0])) : 0), out: SpokeLoad[] = []
+  const paths = filled && cur.size ? loadPaths(board, new Set(cur.keys())) : new Map<number, LoadPath>()
   for (const f of board.footprints) {
     if (!LOAD.test(f.ref) || f.pads.length > 8) continue
+    // Schutzdiode, Anzeige, Fühler: hängt am Netz, führt den Strom aber nicht
+    const on = f.pads.filter(p => paths.get(p.net)); if (on.length && on.every(p => !paths.get(p.net)!.pads.has(`${f.ref}.${p.num}`))) continue
     // Teil mit nur zwei Netzen (Klemme, Diode, Spule): Durch beide fließt derselbe Strom, höchstens der kleinere der beiden
     const known = [...new Set(f.pads.map(p => p.net))].filter(n => n > 0), a = known.map(amps).filter(x => x > 0); if (!a.length) continue
     const all = known.length === 2 ? Math.min(...a) : Math.max(...a)
     for (const p of f.pads) {
-      if (p.net <= 0 || p.type === 'np_thru') continue
+      if (p.net <= 0 || p.type === 'np_thru' || paths.get(p.net) && !paths.get(p.net)!.pads.has(`${f.ref}.${p.num}`)) continue
       let carry = 0, n = 0, w = 0, solid = false
       for (const { p: q, i } of pours) {
         if (q.net !== p.net || !p.layers.includes(q.layer)) continue
