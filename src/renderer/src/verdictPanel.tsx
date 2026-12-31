@@ -58,7 +58,7 @@ export function VerdictDetails({ run, board, onChange }: { run: VerdictRun; boar
     {d && d.open.length > 0 && <details className="fold" open><summary>Gewünscht, aber nicht umgesetzt ({d.open.length})</summary><ul className="vlist">{d.open.map((a, i) => <li key={i}>{windowText(a)}</li>)}</ul></details>}
     {v.taken.length > 0 && <details className="fold"><summary>Hingenommen, nicht gelöst ({v.taken.length})</summary><ul className="vlist">{v.taken.map((x, i) => <li key={i}>{x.text} <small>Begründung: {x.reason}</small>{onChange && <> <button className="link" title="Der Punkt ist danach wieder offen" onClick={() => onChange(revokePoints(board, [x.key]).board)}>Zurücknehmen</button></>}</li>)}</ul></details>}
     <details className="fold"><summary>Vor dem Bestellen selbst bestätigen ({v.confirm.length})</summary><ul className="vlist">{v.confirm.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
-    {v.judged.length > 0 && <details className="fold" data-help="guided-review"><summary>Von der KI beurteilt ({v.judged.length})</summary><p className="hint">Urteile des geführten Prüfdurchgangs. BoardLab hat sie nicht nachgeprüft.</p><ul className="vlist">{v.judged.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
+    {v.judged.length > 0 && <details className="fold" data-help="guided-review"><summary>Von der KI beurteilt ({v.judged.length})</summary><p className="hint">Urteile der geführten Prüfung. Ob ein Datenblattwert stimmt, hat BoardLab nicht nachgeprüft.</p><ul className="vlist">{v.judged.map((x, i) => <li key={i}>{x}</li>)}</ul></details>}
     <details className="fold"><summary>Hier nicht geprüft ({v.notChecked.length})</summary><ul className="vlist">{v.notChecked.map((x, i) => <li key={i}>{x}</li>)}</ul></details>
   </>
 }
