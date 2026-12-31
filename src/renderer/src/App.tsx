@@ -7,11 +7,13 @@ import { ImportStopped, readImport, stopImport } from './importJob'
 import { ViewTools } from './viewTools'
 import { modelSummary, standCount } from './modelRows'
 import { demoKicadPcb } from '@core/demo'
+import { drawnParts } from '@core/drawnParts'
 import { classify } from '@core/packages'
 import { defaultThermalSettings, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
 import { resolvePart, suggestHeatsink, heatsinkById, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
+import { looseBodies } from './three/bodies/loose'
 import { Viewer, type StepMeshData } from './three/viewer'
-import { applyAuto, autoKey, findModels, wantsModel, type AutoModel } from './modelAuto'
+import { applyAuto, autoKey, findModels, rejectWrong, wantsModel, type AutoModel } from './modelAuto'
 import { defaultTransform, deleteModel, libModelKey, libraryPlacement, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
 import { keepModels, ModelStore } from './modelLoad'
 import { quiet, rootOf, sameParts, sameState } from './quiet'
@@ -576,7 +578,7 @@ export function App() {
   useEffect(() => { if (shownBoard.current && shownStyle.current !== style) { shownStyle.current = style; viewer.current?.setStyle(style) } }, [style])
   // ---------- Echte 3D-Modelle ----------
   /** Welche Modelle jedes Bauteil hat, welche Dateien noch unterwegs sind und welche es hier nicht gibt */
-  const plan = useMemo(() => board ? planModels(board, models.have, f => libraryPlacement(f, modelLib)) : null, [board, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const plan = useMemo(() => board ? planModels(board, models.have, f => libraryPlacement(f, modelLib), models.doubt) : null, [board, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (board && plan) models.want(plan.want.values(), { board, lib: modelLib, base: modelBase.current.now }) }, [plan]) // eslint-disable-line react-hooks/exhaustive-deps
   const placements = useMemo(() => plan ? [...plan.parts.flatMap(p => p.use), ...plan.loose] : [], [plan])
   const stepMeshes = useMemo(() => new Map([...models.files].flatMap(([k, f]): [string, StepMeshData[]][] => f.state === 'ok' ? [[k, f.meshes!]] : [])), [models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -604,6 +606,7 @@ export function App() {
   useEffect(() => {
     const R = autoRun.current
     if (!board || !plan || !realModels || models.count('fetch')) return
+    if (rejectWrong(plan, autoKnown.current)) { setAutoState(s => ({ ...s, known: new Map(autoKnown.current) })); return }
     const bare = new Set(plan.parts.filter(p => !p.open && !p.use.length).map(p => p.f)), next = applyAuto(board, autoState.known, f => bare.has(f))
     if (next !== board) { quietly(board, next); return }
     if (R.busy) return
@@ -617,7 +620,7 @@ export function App() {
       isStale: stale,
       onProgress: msg => { if (!stale()) setAutoState(s => ({ ...s, msg })) },
       // Treffer gesammelt eintragen: Jede Änderung am Projekt rechnet Schaltung und Prüfungen neu
-      onResult: found => { if (stale()) return; for (const [k, v] of found) autoKnown.current.set(k, v); if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
+      onResult: found => { if (stale()) return; for (const [k, v] of found) { if (v.src === 'easyeda' && !autoKnown.current.has(k)) R.tries = 0; autoKnown.current.set(k, v) } if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
     }).catch(e => { if (!stale()) setError('Die Suche nach 3D-Modellen ist gescheitert: ' + (e as Error).message) }).finally(() => { if (!stale()) { R.busy = false; show('') } })
   }, [plan, realModels, autoState.known]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Erneut suchen: alles ohne Herstellermodell, oder nur, was am Netz scheiterte */
@@ -629,7 +632,7 @@ export function App() {
   // Online-Abfragen wieder eingeschaltet: Was daran scheiterte, noch einmal versuchen
   const off = useOffline(), wasOff = useRef(off)
   useEffect(() => { if (wasOff.current && !off) retryAuto(false); wasOff.current = off }, [off, retryAuto])
-  // EasyEDA bremst oder das Netz war kurz weg: von selbst weitersuchen, aber nicht endlos
+  // EasyEDA bremst oder das Netz war kurz weg: von selbst weitersuchen, solange dabei noch Modelle dazukommen, aber nicht endlos
   const autoWaits = !off && !autoState.msg && ([...autoState.known.values()].some(v => v.retry) || [...models.files.values()].some(f => f.retry))
   useEffect(() => {
     if (!autoWaits || !realModels || autoRun.current.tries >= 4) return
@@ -638,12 +641,15 @@ export function App() {
   }, [autoWaits, realModels, autoState, retryAuto])
   // nicht bestückte Bauteile zeigt die 3D-Ansicht ohne Modell (wie die erzeugten Körper); der STEP-Export bleibt vollständig
   // Zwischenstand von Claude in der Ansicht: mit den Modellen, die schon da sind
-  const peekPlan = useMemo(() => peekView ? planModels(peekView, models.have, f => libraryPlacement(f, modelLib)) : null, [peekView, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const peekPlan = useMemo(() => peekView ? planModels(peekView, models.have, f => libraryPlacement(f, modelLib), models.doubt) : null, [peekView, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (peekView && peekPlan) models.want(peekPlan.want.values(), { board: peekView, lib: modelLib, base: modelBase.current.now }) }, [peekPlan]) // eslint-disable-line react-hooks/exhaustive-deps
-  const shownModels = useMemo(() => { const p = peekPlan ?? plan; return p ? [...p.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...p.loose] : [] }, [plan, peekPlan])
-  useEffect(() => { if (board) viewer.current?.setModels(shownModels, stepMeshes) }, [stepMeshes, shownModels, viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const seen = peekView ?? board, [showPrinted, setShowPrinted] = useState(() => recall('boardlab:druckteile') !== '0'), printed = useMemo(() => seen && showPrinted ? drawnParts(seen) : [], [seen?.graphics, seen?.texts, seen?.footprints, showPrinted]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Körper ohne Bauteil: freie 3D-Körper der Datei und Teile, die nur im Bestückungsdruck stehen. Netze nur neu, wenn sich daran etwas ändert */
+  const looseKey = JSON.stringify([printed, seen?.freeBodies ?? []]), loose = useMemo(() => seen ? looseBodies(seen, printed) : null, [looseKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const shownModels = useMemo(() => { const p = peekPlan ?? plan; return p ? [...p.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...p.loose, ...(loose?.models ?? [])] : [] }, [plan, peekPlan, loose])
+  useEffect(() => { if (board) { viewer.current?.setModels(shownModels, loose?.models.length ? new Map([...stepMeshes, ...loose.meshes]) : stepMeshes); viewer.current?.setPrinted(printed) } }, [stepMeshes, shownModels, viewRev, printed]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Welche Bauteile kein echtes Modell haben: eine Zählung für Ansicht, Schild, Bild und STEP */
-  const modelSum = useMemo(() => { const p = peekPlan ?? plan; return p ? modelSummary(p, autoState.known, models.files, !!autoState.msg) : null }, [plan, peekPlan, autoState, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const modelSum = useMemo(() => { const p = peekPlan ?? plan; return p ? modelSummary(p, autoState.known, models.files, !!autoState.msg, undefined, printed) : null }, [plan, printed, peekPlan, autoState, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
   const [bareOnly, setBareOnly] = useState(false)
   // gilt der Platine, an der man sucht: Die nächste zeigt wieder alles normal
   useEffect(() => setBareOnly(false), [proj])
@@ -2065,7 +2071,7 @@ export function App() {
 
         {board && (
           <aside ref={asideRef} data-help={TAB_HELP[tab]}>
-            {tab === 'view' && <ViewPanel key={proj} board={named ?? board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+            {tab === 'view' && <ViewPanel key={proj} board={named ?? board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} showPrinted={showPrinted} setShowPrinted={on => { remember('boardlab:druckteile', on ? '1' : '0'); setShowPrinted(on) }} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
             {tab === 'flow' && <>
               <FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}

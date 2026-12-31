@@ -27,6 +27,7 @@ import { basePpm, FR4, freeCanvases, MASKS, paintSide, type BoardStyle, type Pai
 import { buildPart, partContext, releaseParts } from './parts'
 import { fileBody } from './fileBody'
 import { collect, PartStacks, type BatchItem } from './batch'
+import type { DrawnPart } from '@core/drawnParts'
 import { stepLooks, type Look, type RGB, type StepMeshData } from './stepLook'
 import { groundShadow, KEY_BOTTOM, KEY_TOP, SoftShadow, studioEnv } from './light'
 import { faceGeometry, LayerStack, plainShape, wallGeometry } from './layers'
@@ -545,9 +546,9 @@ export class Viewer {
     const ref = (i: number) => this.parts[i]?.f.ref ?? ''
     const dim = this.dim, ghost = dim !== null ? dim.op : this.stackOpt.xray ? 0.2 : null
     const bare = this.parts.map(p => this.bareOf(p)), only = this.bareOnly && this.realOn && !this.heat
-    // Mit „Nur Platzhalter hervorheben" treten alle anderen zurück. Eigenes Abblenden (Werkzeug, Röntgenbild) geht vor
-    const fade = (i: number) => ghost !== null ? !(dim?.keep.has(ref(i))) : only ? !bare[i] : bare[i] === 'stand'
-    s.state(i => this.partsOn && bare[i] !== 'load' && (!pop || pop.has(ref(i)) || !all!.has(ref(i))), fade, ghost ?? (only ? 0.28 : 0.62), this.heat)
+    // Mit „Nur Ersatzdarstellungen hervorheben" treten alle anderen zurück. Eigenes Abblenden (Werkzeug, Röntgenbild) geht vor
+    const fade = (i: number) => ghost !== null ? !(dim?.keep.has(ref(i))) : only ? !bare[i] : bare[i] === 'load'
+    s.state(i => this.partsOn && (!pop || pop.has(ref(i)) || !all!.has(ref(i))), fade, ghost ?? (only ? 0.28 : 0.5), this.heat)
     for (const l of this.bareLines) l.visible = this.partsOn && !this.heat
     if (moved) { this.renderer.shadowMap.needsUpdate = true; this.bakeDirty = true }
     this.dirty = true
@@ -741,8 +742,9 @@ export class Viewer {
   private bare: ReadonlyMap<number, 'load' | 'stand' | 'drawn'> = new Map()
   private bareOnly = false
   private bareLines: THREE.LineSegments[] = []
-  /** Bauteile ohne echtes Modell kenntlich machen (Platz in Board.footprints): Platzhalter durchscheinend mit farbiger Kante, ladende nur als
-   *  Umriss. only: die echten abblenden, damit die Platzhalter auffallen. Angenommene sehen normal aus, fallen mit only aber auch auf. */
+  /** Bauteile ohne echtes Modell kenntlich machen (Platz in Board.footprints): Der Ersatzkörper steht voll da, ein farbiger Rahmen auf der Platine
+   *  und Winkel an der Oberkante sagen, dass er gezeichnet ist; was noch lädt, scheint durch. only: die echten abblenden, damit die Ersatz-
+   *  darstellungen auffallen. Angenommene sehen normal aus, fallen mit only aber auch auf. */
   setBare(bare: ReadonlyMap<number, 'load' | 'stand' | 'drawn'>, only = false) { this.bare = bare; this.bareOnly = only; this.touchParts() }
   /** Zustand eines Bauteils; im Wärmebild und mit „Echte 3D-Modelle" aus gilt die Kennzeichnung nicht */
   private bareOf(p: PartEntry | undefined) { return p && this.realOn && !this.heat && !p.alt ? this.bare.get(p.at) : undefined }
@@ -753,15 +755,27 @@ export class Viewer {
     walk(p.group); return b
   }
   private dropBare() { for (const l of this.bareLines) { l.parent?.remove(l); l.geometry.dispose(); freeMaterial(l.material) } this.bareLines = [] }
+  /** Nur gedruckte Teile (drawnParts.ts), deren Ersatzkörper mit setModels kommt: Sie bekommen denselben Rahmen */
+  private printed: readonly DrawnPart[] = []
+  setPrinted(l: readonly DrawnPart[]) { if (this.printed !== l) { this.printed = l; this.touchParts() } }
   private markBare() {
     this.dropBare()
+    /** Rahmen am Fuß und Winkel an den Ecken der Oberkante */
+    const frame = (out: number[], X: number[], Z: number[], low: number, high: number) => {
+      const tick = Math.min(X[1] - X[0], Z[1] - Z[0]) * 0.28
+      for (const [i0, j0, i1, j1] of [[0, 0, 1, 0], [1, 0, 1, 1], [1, 1, 0, 1], [0, 1, 0, 0]]) out.push(X[i0], low, Z[j0], X[i1], low, Z[j1])
+      for (const x of [0, 1]) for (const z of [0, 1]) out.push(X[x], high, Z[z], X[x] + (x ? -tick : tick), high, Z[z], X[x], high, Z[z], X[x], high, Z[z] + (z ? -tick : tick))
+    }
     const pop = this.pop && new Set(this.pop.steps.slice(0, this.pop.i + 1).flat()), all = this.pop && new Set(this.pop.steps.flat()), P: Record<'load' | 'stand', number[]> = { load: [], stand: [] }
     this.parts.forEach((p, i) => {
       const s = this.bareOf(p), b = s && this.bodyOf(p, i)
       if (!s || s === 'drawn' && !this.bareOnly || !b || b.isEmpty() || pop && all!.has(p.f.ref) && !pop.has(p.f.ref)) return
-      const y = this.liftOf(i), c = [0, 1, 2, 3, 4, 5, 6, 7].map(k => [k & 1 ? b.max.x : b.min.x, (k & 2 ? b.max.y : b.min.y) + y, k & 4 ? b.max.z : b.min.z])
-      for (const [u, v] of [[0, 1], [1, 3], [3, 2], [2, 0], [4, 5], [5, 7], [7, 6], [6, 4], [0, 4], [1, 5], [2, 6], [3, 7]]) P[s === 'load' ? 'load' : 'stand'].push(...c[u], ...c[v])
+      // Rahmen dort, wo das Teil aufsitzt; Beine in den Bohrungen zählen nicht
+      const y = this.liftOf(i), T = this.board?.thickness ?? 1.6, back = p.f.side === 'bottom', low = back ? Math.min(-T, b.max.y) - 0.02 : Math.max(0, b.min.y) + 0.02, high = back ? b.min.y : b.max.y
+      frame(P[s === 'load' ? 'load' : 'stand'], [b.min.x, b.max.x], [b.min.z, b.max.z], low + y, high + y)
     })
+    // Teile, die nur im Bestückungsdruck stehen
+    if (this.realOn && !this.heat) for (const d of this.printed) { const T = this.board?.thickness ?? 1.6, up = d.side === 'top'; frame(P.stand, [d.at.x - d.l / 2, d.at.x + d.l / 2], [d.at.y - d.w / 2, d.at.y + d.w / 2], up ? 0.02 : -T - 0.02, up ? d.h : -T - d.h) }
     for (const k of ['load', 'stand'] as const) {
       if (!P[k].length) continue
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P[k], 3))

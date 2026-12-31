@@ -18,6 +18,7 @@ export type { PartCtx } from './bodies/part'
 /** Durchsteckteile ohne eigene Bauform-Klasse unterscheiden sich am Aussehen */
 function through(p: Part): void {
   switch (p.pk.style) {
+    case 'bolt': return con.bolt(p)
     case 'dip': return ic.dip(p)
     case 'sip': return ic.sip(p)
     case 'can': return ic.can(p)
