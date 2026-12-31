@@ -7,6 +7,7 @@ import { isRated, kiloVolts, thousands } from './division'
 import { ntcIn } from './fnValues'
 import { PIXEL_KEY, pixelByVolts, STRIP_MAX, stripIn, stripOuts, withoutStripOuts } from './pixels'
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT, replacements } from './controllers'
+import { mitFunkwort } from './funkwort'
 import { REV_PARALLEL, revpolMaxAmps } from './entry'
 import { DRV8871, driverTemp, motorDriver, motorRunAmps } from './modules'
 import { ESC_MAX } from './esc'
@@ -479,13 +480,8 @@ function namedController(t: string): string | undefined {
 /** Nennt der Text ausdrücklich einen Controller aus dem Katalog („ESP8266", „STM32", „ESP32-S3")? Dann dessen Kennung. */
 export const controllerInText = (text: string): string | undefined => namedController(text.toLowerCase())
 /** WLAN in allen Schreibweisen („W-LAN", „Wireless LAN", „WiFi") – „LAN" darin ist kein Ethernet. */
-/** Funk nach IEEE 802.15.4. „Thread" allein ist auch ein Gewinde, „matter" auch eine Oberfläche: nur in eindeutiger Umgebung */
-const RADIO = '(?:wlan|w-lan|wi-?fi|bluetooth(?:[- ]le)?|\\bble\\b|zigbee|\\bmatter\\b)', AND = '(?:\\s*[,/+&]\\s*|\\s+(?:und|oder|sowie|and|or)\\s+)(?:(?:mit|auch|über|per|via|with)\\s+)?'
-/** Was auf „Thread" folgen darf, wenn das Funknetz gemeint ist: „Thread auf Kern 1", „Thread liest", „Thread M3" sind Programm oder Gewinde */
-const THREAD = '\\bthread\\b(?=\\s*(?:$|[.;:!?)/+&]|,(?!\\s*(?:der|die|das|welcher|which|that)\\b)|(?:und|oder|sowie|and|or)\\b|(?:mit|with)\\s(?!\\w*\\s*(?:prio|queue|mutex|stack|semaph|delay))))'
-/** Nur direkt neben einem anderen Funkwort („Thread und WLAN", „Matter over Thread") oder mit Verhältniswort hinter Smart Home. Ein „M3 Thread" oder „separater Thread" irgendwo im Satz zählt nicht */
-const THREAD_NEAR = `\\bmatter\\s+(?:over|über|via|per|mit|with)\\s+thread\\b|(?<=${RADIO}${AND})${THREAD}|(?<=^|[,;.:(]\\s*|\\b(?:mit|und|oder|über|via|per|with|and|or|over)\\s+)(?<!gehäuse\\w*\\s+(?:mit|with)\\s+)\\bthread(?=${AND}${RADIO})|(?<=(?:smart[- ]?home|home[- ]?assistant|homekit)[^.,;]{0,40}\\s(?:mit|über|via|per|und|with|and|over)\\s+)${THREAD}`
-const MESH = 'zigbee(?![- ]?(?:modul|stick|dongle))|802\\.15\\.4|\\bopenthread\\b|\\bthread[- ]?(?:netz|funk|protokoll|border|gerät|sensor|schalter|knoten|lampe|leuchte)|(?<!gehäuse )(?:über|per|mit|via|over) thread\\b(?= ?(?:,|\\.|$|und (?:zigbee|matter)))|' + THREAD_NEAR
+/** Funk nach IEEE 802.15.4. „Thread" ist auch Gewinde und Programmfaden, darum vorher durch mitFunkwort() schicken; „matter" ist auch eine Oberfläche */
+const MESH = 'zigbee(?![- ]?(?:modul|stick|dongle))|802\\.15\\.4'
 const MATTER = '\\bmatter[- ](?:fähig|kompatib|gerät|standard|protokoll|schalter|sensor|steckdose|lampe|leuchte|smart|thread|over)|(?:über|per|mit|für) matter\\b(?= ?(?:,|\\.|$|und|an|in|bei))'
 const WLAN = 'wlan|w-lan|wi-?fi|wireless[- ]?lan'
 /** Netzspannung als Zahl – auch alte und fremde Netze (220/380 V, 110–120 V) und Kontaktangaben (250 V). */
@@ -746,14 +742,14 @@ export function parseRequirements(text: string): { req: Requirements; known: str
     if (r.mcu === 'pico' && PICO_2_WHAT.test(t)) known.add('ask:pico2'); else known.add('mcu')
   }
   // Zigbee, Thread und Matter: das Funkgerät dafür hat nur der ESP32-C6
-  else if (present(t, `${MESH}|${MATTER}`)) { r.mcu = 'esp32c6'; known.add('mcu') }
+  else if (present(mitFunkwort(t), `${MESH}|${MATTER}`)) { r.mcu = 'esp32c6'; known.add('mcu') }
   // allgemeine Stichwörter („ESP32" ohne Variante, „Mikrocontroller", „Steuerung", WLAN …): die Vorgabe. „Arduino" ohne Typ
   // und ESP32-Varianten ohne Baustein stehen im Katalog (nicht baubar → Rückfrage) und landen deshalb nie hier.
   else if (new RegExp(`esp[- ]?32|\\besp\\b|mikrocontroller|micro-?controller|\\bmcu\\b|controller|steuerung|${WLAN}|bluetooth|\\bble\\b|\\biot\\b|firmware|handy|smartphone|\\bapp\\b|heimnetz`).test(noTarget(t).replace(/\barduino\w*/g, ' '))) { r.mcu = 'esp32s3'; known.add('mcu') }
 
   // Funktionen
   // „Funk", „Funkmodul" – aber nicht „Funktion", „funktioniert", „Funktionen"
-  if (present(t, WLAN + '|bluetooth|\\bble\\b|\\bfunk(?!tion)|wireless|\\biot\\b|handy|smartphone|\\bapp\\b|heimnetz|' + MESH + '|' + MATTER)) f.add('wifi')
+  if (present(t, WLAN + '|bluetooth|\\bble\\b|\\bfunk(?!tion)|wireless|\\biot\\b|handy|smartphone|\\bapp\\b|heimnetz|' + MATTER) || present(mitFunkwort(t), MESH)) f.add('wifi')
   if (present(t, 'usb[- ]?(?:(?:to|zu|auf)[- ]?)?(?:seriell|serial|uart)|ch340|ftdi|cp210|uart[- ]?(?:bridge|br[üu]cke|wandler|adapter)')) f.add('usb-serial')
   // „can" ist im Englischen ein Hilfsverb: nur großgeschrieben oder mit Bus/Transceiver/TWAI
   const canAt = [...raw.matchAll(/\bCAN\b/g)].map(m => m.index!)
@@ -1654,7 +1650,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
   else if (f.has('usb-serial') && spec && (spec.prog === 'usb' || spec.prog === 'module')) note(`${mc}: USB ist ${spec.prog === 'usb' ? 'im Chip eingebaut' : 'auf dem Modul vorhanden'} (Programmieren und serielle Ausgabe) – ein USB-Seriell-Wandler ist dafür nicht nötig.`)
   else if (f.has('usb-serial') && spec?.prog === 'isp' && f.has('rs485')) note(`USB-Seriell nicht eingesetzt: Der ${mc} hat nur eine serielle Schnittstelle, und die braucht hier RS-485. Programmiert wird über den ISP-Stecker.`)
   if (f.has('wifi') && req.mcu === 'none') block('WLAN/Bluetooth braucht einen Mikrocontroller.')
-  const mesh = f.has('wifi') && spec && present(req.summary.toLowerCase(), MESH) && !/zigbee/i.test(ctl?.radio ?? '')
+  const mesh = f.has('wifi') && spec && present(mitFunkwort(req.summary.toLowerCase()), MESH) && !/zigbee/i.test(ctl?.radio ?? '')
   if (f.has('wifi') && spec && !ctl?.radio && !mesh) block(`WLAN/Bluetooth: Der ${mc} hat keinen Funk. Controller mit Funk im Baukasten: ${withCap(id => !!controllerById(id)?.radio)}.`)
   else if (f.has('wifi') && spec && /bluetooth|\bble\b/i.test(req.summary) && ctl?.radio && !/bluetooth/i.test(ctl.radio)) block(`Bluetooth: Der ${mc} hat nur ${ctl?.radio}. Controller mit Bluetooth im Baukasten: ${withCap(id => /bluetooth/i.test(controllerById(id)?.radio ?? ''))}.`)
   // Ein Controller ganz ohne Funk ist damit schon genannt: Der Vorschlag mit Zigbee kann auch Bluetooth
