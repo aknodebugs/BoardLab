@@ -53,7 +53,7 @@ export function OpenQuestions({ list, answer, max = 4 }: { list: Question[]; ans
         <li key={q.id} className={`${a.done ? 'done' : ''}${a.wide ? ' wide' : ''}`}>
           <div className="q">{q.input.ask}{a.at}</div>
           <div className="f">{a.field}</div>
-          <small>{a.done ? <>Beantwortet: {a.done}. Gilt ab der nächsten Rechnung.</> : q.input.value ? <>Bisher gerechnet mit {q.input.value} ({trustLabel(q.input.trust)}).{q.effect ? ` Ändert die Temperatur dort um höchstens ${Math.round(q.effect)} K.` : ''}</> : <>Bisher nicht eingerechnet.{q.input.source ? ` ${q.input.source.replace(/\.$/, '')}.` : ''}</>}</small>
+          <small>{a.done ? <>Beantwortet: {a.done}. Gilt ab der nächsten Rechnung.</> : q.input.value ? <>Bisher gerechnet mit {q.input.value} ({trustLabel(q.input.trust)}).{q.effect ? ` Ändert die Temperatur dort um ${q.effect > 100 ? 'mehr als 100 K' : `höchstens ${Math.round(q.effect)} K`}.` : ''}</> : <>Bisher nicht eingerechnet.{q.input.source ? ` ${q.input.source.replace(/\.$/, '')}.` : ''}</>}</small>
         </li>))}</ul>
       {rows.length > max && <button className="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Weniger zeigen' : `Alle ${rows.length} Fragen zeigen`}</button>}
     </section>
