@@ -3,6 +3,7 @@
 // steht in jedem Fall als „nicht beurteilt" da (topicsOf). Befunde der übrigen Prüfungen zu Anordnung, Verlegung, HF und Strom fließen ein.
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isPin } from '../model'
+import { segSeg } from '../edit/copper'
 import { distToSegment, pointInPoly } from '../geom'
 import { netStats } from '../checks'
 import { fabOf, netRules } from '../rules'
@@ -25,6 +26,7 @@ import type { Rule } from '../review/outcome'
 import { rfPath } from '../review/rfPath'
 import type { ValueCtx } from '../review/valueRules'
 import { bottleneck } from '../current/bottleneck'
+import { voltView } from '../safety/voltGap'
 import { kelvin } from './kelvin'
 import { designReview, type ReviewFinding } from '../review/review'
 import { boxesMeet, clean, D, de, lerp, r2, segsByNet, type Box, type netInfo, type Spot } from './common'
@@ -52,35 +54,23 @@ const FAB_KINDS = new Set<DrcKind>(['clearance', 'width', 'via', 'ring', 'drill'
 const SOFT_KINDS = new Set<DrcKind>(['mask', 'paste', 'silk'])
 /** Netzklassen ab diesem Abstand (mm) meinen eine Spannung, nicht die Bequemlichkeit: mehr, als IPC-2221 bis 100 V verlangt. Darunter zählt ein Abstand erst unter TIGHT (Richtwerte) */
 const HV_CLASS = 0.4, TIGHT = 0.13
-/** Gate und Source liegen höchstens so weit auseinander, Bootstrap und Schaltknoten auch (V, übliche Grenze) */
-const VGS = 20
-const SENSE_PIN = /^(V?IN[PN+-]|IN\d?[+-]|CS[PN+-]|I?SENS?E?[PN+-]?|SNS[PN+-]?|RS[+-])$/i, BOOT_PIN = /^(BOOT|BST|CBOOT|VBST|HB|VB)\d?$/i
 /** Teile, deren Kupfer an die Kante gehört: Randstecker, Kontaktfinger, Module mit Halblöchern */
 const EDGE_PART = /conn[-_]|sma|jack|plug|edge|finger|pcie|m\.?2[-_ ]|castell|stamp|halbloch|kantenkontakt/i
 
-/** Größte Spannung zwischen zwei Netzen. Ist nur eine Seite bekannt, zählt die andere als 0 V, außer ein Bauteil bindet sie nah an ein bekanntes Netz (Messleitung, Sicherung, Gate). undefined = beide unbekannt */
-function between({ c, info }: EvidenceCtx): (a: number, b: number) => number | undefined {
-  const own = (n: number): [number, number] | undefined => { if (info.ground.has(n)) return [0, 0]; const v = c.v(n); return v === undefined ? undefined : c.sw(n) ? [Math.min(0, v), Math.max(0, v)] : [v, v] }
-  const fets = c.parts.filter(f => isFet(c, f)).map(f => fetNets(c, f)).filter(t => t.sure && t.g && t.s), tie = new Map<number, { to: number; dv: number }[]>()
-  const bind = (a: number, b: number, dv: number) => { for (const [p, q] of [[a, b], [b, a]]) tie.set(p, [...tie.get(p) ?? [], { to: q, dv }]) }
-  for (const f of c.parts) {
-    const [a, b, more] = c.nets(f); if (!a || !b || more) continue
-    const p = prefix(f), r = p === 'R' ? ohmOf(f) : undefined, pins = (n: number) => c.on(n).filter(q => q.f !== f), sense = (n: number) => pins(n).length > 0 && pins(n).some(q => c.isIC(q.f)) && pins(n).every(q => prefix(q.f) === 'C' || c.isIC(q.f) && SENSE_PIN.test(c.roles(q.f).get(q.pad.num) ?? ''))
-    if (/^(F|FB|NT)$/.test(p) || r !== undefined && (r <= 1 || r <= 1000 && (sense(a) || sense(b)))) bind(a, b, 0)
-    else if (p === 'C' && [a, b].some(n => pins(n).some(q => c.isIC(q.f) && BOOT_PIN.test(c.roles(q.f).get(q.pad.num) ?? '')))) bind(a, b, VGS)
-    if (r !== undefined && r <= 1000) for (const t of fets) for (const [g, o] of [[a, b], [b, a]]) if (t.g === g && o !== t.s) bind(o, t.s!, VGS)
-  }
-  for (const t of fets) bind(t.g!, t.s!, VGS)
-  const span = (n: number) => { const o = own(n); if (o) return o; const l = (tie.get(n) ?? []).flatMap(t => { const q = own(t.to); return q ? [{ q, dv: t.dv }] : [] }).sort((p, q) => p.dv - q.dv)[0]; return l ? [l.q[0] - l.dv, l.q[1] + l.dv] as [number, number] : undefined }
-  return (a, b) => {
-    const p = span(a), q = span(b); if (!p && !q) return undefined
-    const [l, h] = p ?? [0, 0], [m, k] = q ?? [0, 0], dv = tie.get(a)?.filter(t => t.to === b).map(t => t.dv) ?? []; return Math.min(Math.max(Math.abs(h - m), Math.abs(k - l)), ...dv)
-  }
-}
 /** Ergebnis einer Zusammenspiel-Regel mit allen drei Ausgängen: Lob braucht den Nachweis „in Ordnung", den die Befundliste allein nicht trägt */
 function outcome(x: EvidenceCtx, rule: Rule, what: RegExp): { fine: string[]; open: string[]; hit: Set<string> } {
   const open: ValueCtx['open'] = [], hit = new Set<string>(), r = rule({ limits: x.c, open, isEsd: () => false, add: (_s, k) => { hit.add(k) } })
   return { fine: r.fine, open: [...new Set(open.filter(o => what.test(o.what)).map(o => /^\w+\d+:/.test(o.why) ? o.why : `${o.ref}: ${o.why}`))], hit }
+}
+/** So nah beieinander (in der Draufsicht, mm) kann der Grat beim Fräsen oder Ritzen zwei Lagen an der Kante verbinden (Richtwert) */
+const BURR = 1
+/** Kupfer verschiedener Netze, das näher als reach an der Platinenkante liegt, als Strecken je Lage */
+function edgeRuns(b: Board, reach: number): { net: number; layer: string; a: Vec2; b: Vec2 }[] {
+  const out: { net: number; layer: string; a: Vec2; b: Vec2 }[] = [], rim = b.outline.flatMap(l => l.map((p, i) => ({ a: l[(i || l.length) - 1], b: p })))
+  const add = (net: number, layer: string, p: Vec2, q: Vec2, r: number) => { const g = reach + r, x0 = Math.min(p.x, q.x) - g, x1 = Math.max(p.x, q.x) + g, y0 = Math.min(p.y, q.y) - g, y1 = Math.max(p.y, q.y) + g; if (rim.some(e => Math.max(e.a.x, e.b.x) >= x0 && Math.min(e.a.x, e.b.x) <= x1 && Math.max(e.a.y, e.b.y) >= y0 && Math.min(e.a.y, e.b.y) <= y1 && segSeg(p, q, e.a, e.b).d < g)) out.push({ net, layer, a: p, b: q }) }
+  for (const z of b.zones) if (z.filled && z.net && z.layer.endsWith('.Cu')) z.polys.forEach((o, k) => { for (const l of [o, ...(z.holes?.[k] ?? [])]) for (let i = 0, j = l.length - 1; i < l.length; j = i++) add(z.net, z.layer, l[j], l[i], 0) })
+  for (const t of b.tracks) if (t.net && t.layer.endsWith('.Cu')) add(t.net, t.layer, t.a, t.b, t.w / 2)
+  return out
 }
 /** Abstand eines Punktes zur Platinenkante */
 const edgeGap = (b: Board, p: Vec2) => { let d = Infinity; for (const l of b.outline) for (let i = 0, j = l.length - 1; i < l.length; j = i++) d = Math.min(d, distToSegment(p, l[j], l[i])); return d }
@@ -96,16 +86,12 @@ export function otherChecks(x: EvidenceCtx, drc: DrcResult, told: ReadonlySet<Vi
   // Ohne Bahnen kann ein Verstoß nur an der Lage der Teile liegen
   const side = (l: Violation[]) => !board.tracks.length || l.every(v => v.kind === 'overlap') ? 'anordnung' as const : 'verlegung' as const
   // Elektrisch oder Fertigung? Elektrisch sind Kurzschluss, Netzspannung, Trennstrecke, eigener Abstand eines Bauteils, zu schmal für den Strom, ein Loch durch
-  // Kupfer, Kupfer an der Kante und alles unter dem halben Fertigungsmaß. Ein Abstand ist es, wenn er unter IPC-2221 für die Spannung zwischen den Netzen liegt.
+  // Kupfer, Kupfer an der Kante, ein Abstand unter dem Maß für die Spannung und alles unter dem halben Fertigungsmaß.
   const nr = netRules(board, drc.rules), count = new Map<number, number>(); for (const r of nr) count.set(r.clearance, (count.get(r.clearance) ?? 0) + 1)
   const fab = fabOf(drc.rules, board), usual = Math.max(drc.fab.space, drc.rules.clearance, [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0)   // was die meisten Netze verlangen
-  const volt = between(x), known = (n: number) => info.ground.has(n) || c.v(n) !== undefined
-  const live = (v: Violation) => (v.pairs ?? (v.nets ? [{ nets: v.nets, gap: v.value ?? 0, layer: v.layer ?? '' }] : [])).some(({ nets: [a, b], gap, layer }) => {
-    // Im Bauteil gibt der Hersteller die Pads vor: Dort zählt nur, was auf beiden Seiten bekannt ist
-    if (v.pairs && v.refs && !(known(a) && known(b))) return false
-    const u = volt(a, b); if (u !== undefined && u >= 1 && gap < spacingFor(u, isInner(layer) ? 'B1' : 'B4') - 1e-6) return true
-    return !(known(a) && known(b)) && !v.pairs && v.limit! > usual + 1e-6 && (v.limit! >= HV_CLASS || gap < TIGHT - 1e-6)
-  })
+  const known = voltView(c, info.ground)
+  // Was die Spannung verlangt, hat die Regelprüfung schon gerechnet (electric). Ohne bekannte Spannung spricht nur die Netzklasse
+  const live = (v: Violation) => !!v.nets && v.nets.some(n => !known.span(n)) && v.limit! > usual + 1e-6 && (v.limit! >= HV_CLASS || v.value! < TIGHT - 1e-6)
   /** Schirmlaschen und Schrauben: Ihr Ring trägt kein Signal */
   const lug = (f: Footprint, p: Pad) => !p.net || /^(SH\w*|MP\d*|MH?\d*|SHIELD\d*)$/i.test(p.num) || /screw|mount|schraub/i.test(`${f.ref} ${f.lib}`)
   const padAt = (v: Violation) => { for (const f of board.footprints) for (const p of f.pads) if (Math.hypot(p.at.x - v.at.x, p.at.y - v.at.y) < 1e-3) return { p, lug: lug(f, p) } }
@@ -117,20 +103,29 @@ export function otherChecks(x: EvidenceCtx, drc: DrcResult, told: ReadonlySet<Vi
   }
   // Gewollt an der Kante: Randstecker, Halblöcher, Kantenmetallisierung und das Kupfer, das dort an ihren Pads hängt
   const rim = board.footprints.flatMap(f => f.pads.filter(p => p.net && (isConnector(f) || EDGE_PART.test(`${f.lib} ${f.value}`) || !!p.drill && p.type === 'thru' && edgeGap(board, p.at) < Math.max(p.drill.d, p.drill.w ?? 0) / 2)))
+  const wanted = (net: number, at: Vec2) => rim.some(p => p.net === net && Math.hypot(p.at.x - at.x, p.at.y - at.y) <= Math.hypot(p.size.x, p.size.y) / 2 + 0.5)
+  /** Massefläche bündig an der Kante: Nur ein Schönheitsfehler, solange dort auf keiner anderen Lage ein fremdes Netz ebenso ansteht. Sonst verbindet der Grat vom Trennen beide */
+  let rims: ReturnType<typeof edgeRuns> | undefined
+  const bared = (v: Violation) => {
+    if (v.kind !== 'edge' || !v.nets || v.nets[0] !== v.nets[1] || !info.ground.has(v.nets[0]) || !/^Kupferfläche/.test(v.text)) return false
+    rims ??= edgeRuns(board, fab.edge / 2)
+    const own = rims.filter(q => q.net === v.nets![0] && q.layer === v.layer), other = rims.filter(q => !info.ground.has(q.net) && q.layer !== v.layer && !wanted(q.net, q.a))
+    return !other.some(o => own.some(q => segSeg(q.a, q.b, o.a, o.b).d <= BURR))
+  }
   const cut = (v: Violation) => {
     if (v.kind !== 'edge' || v.value === undefined || board.look?.edgePlating || v.value > 0.005 && !half(v)) return false
     if (v.refs) { const p = padAt(v)?.p; return v.value <= 0.005 && !!p?.net && !rim.includes(p) }
-    return !!v.nets?.[0] && !rim.some(p => p.net === v.nets![0] && Math.hypot(p.at.x - v.at.x, p.at.y - v.at.y) <= Math.hypot(p.size.x, p.size.y) / 2 + 0.5)
+    return !!v.nets?.[0] && !wanted(v.nets[0], v.at)
   }
-  const hurts = (v: Violation) => v.kind === 'edge' ? cut(v) : FAB_KINDS.has(v.kind) && !SOFT_KINDS.has(v.kind) && (half(v) || v.kind === 'clearance' && live(v))
+  const hurts = (v: Violation) => v.kind === 'volt' || (v.kind === 'edge' ? cut(v) : FAB_KINDS.has(v.kind) && !SOFT_KINDS.has(v.kind) && (half(v) || v.kind === 'clearance' && live(v)))
   const maker = (v: Violation) => (FAB_KINDS.has(v.kind) || v.kind === 'board' && v.severity === 'error') && v.electric === undefined && !hurts(v)
   const all = drc.violations.filter(v => v.kind !== 'open' && !told.has(v)), made = all.filter(maker), bad = made.filter(v => v.severity === 'error').length
-  const other = all.filter(v => !made.includes(v)), hard = other.filter(v => v.severity === 'error' && v.kind !== 'keepout' || hurts(v)), weak = other.filter(v => !hard.includes(v))
-  const near = weak.filter(v => v.electric || v.kind === 'overlap' && +(/überlappt um (\d+(?:,\d+)?) mm/.exec(v.text)?.[1] ?? '0').replace(',', '.') > OVERLAP || ['short', 'mains', 'keepout', 'outside'].includes(v.kind)), rest = weak.filter(v => !near.includes(v))
+  const other = all.filter(v => !made.includes(v)), hard = other.filter(v => (v.severity === 'error' && v.kind !== 'keepout' || hurts(v)) && !bared(v)), weak = other.filter(v => !hard.includes(v))
+  const near = weak.filter(v => v.electric || v.kind === 'edge' || v.kind === 'overlap' && +(/überlappt um (\d+(?:,\d+)?) mm/.exec(v.text)?.[1] ?? '0').replace(',', '.') > OVERLAP || ['short', 'mains', 'keepout', 'outside'].includes(v.kind)), rest = weak.filter(v => !near.includes(v))
   const kinds = (l: Violation[]) => some([...new Set(l.map(v => v.kind))].map(k => `${DRC_LABEL[k]} (${l.filter(v => v.kind === k).length})`), 4)
   const spots = (l: Violation[]) => l.map((v): Spot => ({ at: v.at, refs: v.refs ?? [], layer: v.layer, value: 1, text: v.text }))
   if (hard.length) x.point({ key: 'regelfehler', part: side(hard), level: 'wichtig', weight: 9, spots: spots(hard), title: hard.length === 1 ? `Regelverstoß: ${DRC_LABEL[hard[0].kind]}` : `${hard.length} Regelverstöße`, what: `${kinds(hard)}. Zum Beispiel: ${hard[0].text}`, why: hard.some(v => v.kind === 'short') ? 'Zwei Netze berühren sich: So geht die Platine nicht.' : hard.every(cut) ? 'Beim Fräsen der Kante wird das Kupfer angeschnitten oder durchtrennt.' : 'So arbeitet die Platine nicht sicher, oder sie lässt sich nicht bestücken.', advice: 'Zuerst beheben, in der Reihenfolge der Regelprüfung im Schritt Layout. Danach erneut ansehen.', veto: true })
-  if (near.length) x.point({ key: 'regelwarnung', part: side(near), level: 'empfehlung', weight: 6, spots: spots(near), title: near.length === 1 ? `Warnung der Regelprüfung: ${DRC_LABEL[near[0].kind]}` : `${near.length} Warnungen der Regelprüfung`, what: `${kinds(near)}. Zum Beispiel: ${near[0].text}`, why: 'Ein Teil oder Kupfer steht, wo es nach den Vorgaben der Platine nicht hingehört, oder eine Engstelle führt viel Strom.', advice: 'Stellen im Schritt Layout ansehen: beheben oder mit Begründung freigeben.', ...(near.some(v => v.kind === 'mains' || v.kind === 'clearance' && v.electric) ? { veto: true as const } : {}) })
+  if (near.length) x.point({ key: 'regelwarnung', part: side(near), level: 'empfehlung', weight: 6, spots: spots(near), title: near.length === 1 ? `Warnung der Regelprüfung: ${DRC_LABEL[near[0].kind]}` : `${near.length} Warnungen der Regelprüfung`, what: `${kinds(near)}. Zum Beispiel: ${near[0].text}`, why: near.every(v => v.kind === 'edge') ? 'Beim Trennen bleibt blankes Kupfer an der Kante, das ausfranst und Gehäuse oder Finger berührt. Bei Masse ist das meist harmlos.' : 'Ein Teil oder Kupfer steht, wo es nach den Vorgaben der Platine nicht hingehört, oder eine Engstelle führt viel Strom.', advice: 'Stellen im Schritt Layout ansehen: beheben oder mit Begründung freigeben.', ...(near.some(v => v.kind === 'mains' || v.kind === 'clearance' && v.electric) ? { veto: true as const } : {}) })
   if (rest.length) x.point({ key: 'regelrest', part: 'verlegung', level: 'hinweis', weight: 1, spots: spots(rest), title: 'Weitere Warnungen der Regelprüfung', small: `Regelprüfung: ${rest.length === 1 ? 'eine Warnung' : `${rest.length} Warnungen`} zu ${kinds(rest)}`, what: '', why: '', advice: '' })
 
   const review = designReview(board), by = new Map<string, ReviewFinding[]>()

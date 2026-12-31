@@ -156,6 +156,12 @@ console.log('Nur mit Nachweis: gut, Mangel oder nicht beurteilt mit Grund')
   ok(!has(over(6), 'regelfehler') && !has(duo('+5V', 'SIG_B', 1, undefined, {}, m => m.part('J9', { x: 5, y: 1.3 }, [{ n: '1', x: 0, y: 0, w: 1.5, h: 2.5, net: '+5V' }], { value: 'Buchse', lib: 'CONN-SMD_4P', body: [2, 2] })), 'regelfehler'), 'Buchse mit Pad 0,05 mm an der Kante: kein Fehlalarm')
   const loch = (net: string) => duo('+5V', 'SIG_B', 1, undefined, {}, m => { m.zone(net, 'B.Cu', 12, 6, 48, 36).part('H1', { x: 30, y: 30 }, [{ n: '', x: 0, y: 0, w: 3.2, h: 3.2, net: '' }], { value: 'Loch', lib: 'MountingHole:M3', thru: 3.2 }); m.board.footprints.at(-1)!.pads[0].type = 'np_thru' as never })
   ok(!has(loch('GND'), 'regelfehler') && /Bohrung zu Kupfer/.test(key(loch('+5V'), 'regelfehler')?.what ?? ''), `Fläche bis ans Schraubloch: bei Masse harmlos (${key(loch('GND'), 'regelfehler')?.what ?? ''}), bei +5 V nicht: ${key(loch('+5V'), 'regelfehler')?.what}`)
+  // Fläche bündig an der Kante: Masse ist eine Empfehlung, solange dort auf keiner anderen Lage ein fremdes Netz ansteht
+  const rand = (...z: [net: string, layer: string, x0: number, x1: number][]) => duo('+5V', 'SIG_B', 1, undefined, {}, m => { for (const [net, layer, x0, x1] of z) m.zone(net, layer, x0, 0, x1, 6) })
+  const gnd = rand(['GND', 'F.Cu', 10, 40]), clash = rand(['GND', 'F.Cu', 10, 40], ['+5V', 'B.Cu', 30, 50]), apart = rand(['GND', 'F.Cu', 10, 20], ['+5V', 'B.Cu', 30, 50])
+  ok(!has(gnd, 'regelfehler') && has(gnd, 'regelwarnung', 'empfehlung') && gutachten(gnd).verdict === 'sinnvoll', `Massefläche bündig an der Kante: ${key(gnd, 'regelwarnung')?.what}`)
+  ok(has(rand(['+5V', 'F.Cu', 10, 40]), 'regelfehler', 'wichtig'), 'Versorgungsfläche an der Kante bleibt ein Mangel')
+  ok(key(clash, 'regelfehler')?.count === 2 && key(apart, 'regelfehler')?.count === 1 && has(apart, 'regelwarnung', 'empfehlung'), 'Masse und +5 V auf zwei Lagen an derselben Kante: beide Mangel; 10 mm auseinander nur +5 V')
   // Eigener Abstand eines Pads
   const wide = duo('SIG_A', 'SIG_B', 1.5, undefined, {}, m => { m.track('SIG_B', [[5, 28], [2.5, 25.5], [2.5, 13]], 0.2) }); for (const f of wide.footprints) f.pads[0].clearance = 3
   ok(!/Kupferabstand/.test(gutachten(wide).fab) && gutachten(wide).verdict !== 'sinnvoll' && gutachten(wide).points.some(p => /eigener Abstand 3 mm/.test(p.what)), `eigener Abstand 3 mm am Pad ist elektrisch: ${gutachten(wide).points.find(p => /^regel/.test(p.key))?.what}`)
