@@ -1381,11 +1381,11 @@ export const TOPICS: HelpTopic[] = [
     id: 'layout-opinion', title: 'Gutachten: Ist die Anordnung sinnvoll?', group: 'Prüfen und Simulieren',
     summary: 'Ein kurzes Urteil über Anordnung und Verlegung, wie es ein erfahrener Entwickler abgeben würde: was gut gelöst ist, was sich zu ändern lohnt und warum.',
     body: [
-      { p: 'Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit einem Urteil: **sinnvoll**, **mit Schwächen** oder **überarbeiten**. Fehlen noch Leitungen, steht dort **noch nicht fertig verlegt**. Darunter folgen höchstens zehn Punkte, der folgenschwerste zuerst. Eine gute Platine hat keinen oder wenige.' },
+      { p: 'Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit einem Urteil: **sinnvoll**, **mit Schwächen** oder **überarbeiten**. Fehlen noch Leitungen, steht dort **noch nicht fertig verlegt**. **Wichtiges offen** heißt: kein Mangel gefunden, aber Versorgung, Schaltschleifen und Wärme eines Leistungsteils ließen sich nicht beurteilen. Darunter folgen höchstens zehn Punkte, der folgenschwerste zuerst. Eine gute Platine hat keinen oder wenige.' },
       { list: [
         '**Was geprüft wird:** Kondensatoren am Pin und am Schaltregler, Quarz, Stecker an der Kante, Weg der Versorgung vom Stecker bis zum Regler, Fühler neben warmen Teilen, Kupfer an der Antenne, Messleitungen am Schaltknoten, Schutzbauteile, Platz um die Schrauben, Umwege, Masseflächen, Paare und die Sauberkeit der Leitungen.',
-        '**Aus den übrigen Prüfungen** kommen elektrische Verstöße dazu: Kurzschluss, zu kleiner Abstand für die Spannung, Kupfer an der Antenne, zu schwache Bahnen. Damit ist „sinnvoll“ ausgeschlossen. Den Schaltplan beurteilt das Gutachten nicht.',
-        '**Fertigung** zählt in einer eigenen Zeile, was unter den Maßen des Fertigers liegt, etwa Restring, Bohrabstand oder Abstand zur Kante. Das ändert das Urteil nicht, die Regelprüfung im Layout zeigt die Stellen.',
+        '**Aus den übrigen Prüfungen** kommen elektrische Verstöße dazu: Kurzschluss, zu kleiner Abstand für die Spannung, Kupfer über oder an der Platinenkante, Kupfer an der Antenne, zu schwache Bahnen, Messabgriff neben dem Messwiderstand. Ist nur eine der beiden Spannungen bekannt, zählt die andere als 0 V. Damit ist „sinnvoll“ ausgeschlossen. Den Schaltplan beurteilt das Gutachten nicht.',
+        '**Fertigung** zählt in einer eigenen Zeile, was unter den Maßen des Fertigers liegt, etwa Restring, Bohrabstand oder Abstand zur Kante. Das ändert das Urteil nicht, solange es mehr als die Hälfte des Maßes ist. Die Regelprüfung im Layout zeigt die Stellen.',
         '**Jeder Punkt** nennt die Stelle, die Folge und einen Vorschlag. Die Nummer springt ins Layout.',
         '**Kleinigkeiten** sind gesammelt und eingeklappt. Sie lohnen nur, wenn du ohnehin daran arbeitest.',
         '**Gut gelöst** nennt nur, was gemessen wurde.',

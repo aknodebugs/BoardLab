@@ -14,7 +14,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Sacklöcher und verdeckte Vias](#t-blind-vias) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen und Anzeige](#t-layout-layers) · [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Geführte Prüfung mit einer KI](#t-guided-review) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Gutachten: Ist die Anordnung sinnvoll?](#t-layout-opinion) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Offene Punkte an die KI geben](#t-fix-brief) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Spannung an einem Netz eintragen](#t-net-volts) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Geführte Prüfung mit einer KI](#t-guided-review) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Gutachten: Ist die Anordnung sinnvoll?](#t-layout-opinion) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Offene Punkte an die KI geben](#t-fix-brief) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Spannung an einem Netz eintragen](#t-net-volts) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Sketch oder fertiges Programm auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
 
 **Bestellen:** [Für KiCad speichern: Platine und Regeln](#t-kicad-export) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau, Drehung und Pin 1](#t-bom-assembly) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-package-check) · [Freigabeseite: alles auf einen Blick, bevor es hinausgeht](#t-release-page) · [Interaktive Stückliste: von Hand bestücken](#t-bom-page) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
 
@@ -606,9 +606,9 @@ Manche Angaben stehen nicht in einer Platinendatei: wie viel Watt ein Bauteil ve
 - Sind mehrere BoardLab-Fenster offen, kennen alle dieselben Eingaben.
 - Werte aus älteren Versionen hingen nur am Namen. BoardLab übernimmt sie einmal und bittet dich, sie zu prüfen.
 
-> ⚠️ **Achtung:** Der **Quelltext der Firmware** kommt nicht in die Projektdatei, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). Er bleibt nur auf diesem Rechner. Wer das Projekt weitergibt, muss den Sketch getrennt mitgeben.
+> ⚠️ **Achtung:** Der **Quelltext der Firmware** bleibt auf diesem Rechner, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). In die Projektdatei kommt er nur, wenn du das bei der Firmware mit dem Haken erlaubst.
 
-Siehe auch: [Platine öffnen, neu beginnen, speichern](#t-open) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Messen: der Prüfstand](#t-measure) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware)
+Siehe auch: [Platine öffnen, neu beginnen, speichern](#t-open) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Messen: der Prüfstand](#t-measure) · [Firmware: Sketch oder fertiges Programm auf der eigenen Schaltung](#t-firmware)
 
 <a id="t-backup"></a>
 ### Automatische Sicherung und Wiederherstellen
@@ -2468,11 +2468,11 @@ Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verd
 
 *Ein kurzes Urteil über Anordnung und Verlegung, wie es ein erfahrener Entwickler abgeben würde: was gut gelöst ist, was sich zu ändern lohnt und warum.*
 
-Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit einem Urteil: **sinnvoll**, **mit Schwächen** oder **überarbeiten**. Fehlen noch Leitungen, steht dort **noch nicht fertig verlegt**. Darunter folgen höchstens zehn Punkte, der folgenschwerste zuerst. Eine gute Platine hat keinen oder wenige.
+Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit einem Urteil: **sinnvoll**, **mit Schwächen** oder **überarbeiten**. Fehlen noch Leitungen, steht dort **noch nicht fertig verlegt**. **Wichtiges offen** heißt: kein Mangel gefunden, aber Versorgung, Schaltschleifen und Wärme eines Leistungsteils ließen sich nicht beurteilen. Darunter folgen höchstens zehn Punkte, der folgenschwerste zuerst. Eine gute Platine hat keinen oder wenige.
 
 - **Was geprüft wird:** Kondensatoren am Pin und am Schaltregler, Quarz, Stecker an der Kante, Weg der Versorgung vom Stecker bis zum Regler, Fühler neben warmen Teilen, Kupfer an der Antenne, Messleitungen am Schaltknoten, Schutzbauteile, Platz um die Schrauben, Umwege, Masseflächen, Paare und die Sauberkeit der Leitungen.
-- **Aus den übrigen Prüfungen** kommen elektrische Verstöße dazu: Kurzschluss, zu kleiner Abstand für die Spannung, Kupfer an der Antenne, zu schwache Bahnen. Damit ist „sinnvoll“ ausgeschlossen. Den Schaltplan beurteilt das Gutachten nicht.
-- **Fertigung** zählt in einer eigenen Zeile, was unter den Maßen des Fertigers liegt, etwa Restring, Bohrabstand oder Abstand zur Kante. Das ändert das Urteil nicht, die Regelprüfung im Layout zeigt die Stellen.
+- **Aus den übrigen Prüfungen** kommen elektrische Verstöße dazu: Kurzschluss, zu kleiner Abstand für die Spannung, Kupfer über oder an der Platinenkante, Kupfer an der Antenne, zu schwache Bahnen, Messabgriff neben dem Messwiderstand. Ist nur eine der beiden Spannungen bekannt, zählt die andere als 0 V. Damit ist „sinnvoll“ ausgeschlossen. Den Schaltplan beurteilt das Gutachten nicht.
+- **Fertigung** zählt in einer eigenen Zeile, was unter den Maßen des Fertigers liegt, etwa Restring, Bohrabstand oder Abstand zur Kante. Das ändert das Urteil nicht, solange es mehr als die Hälfte des Maßes ist. Die Regelprüfung im Layout zeigt die Stellen.
 - **Jeder Punkt** nennt die Stelle, die Folge und einen Vorschlag. Die Nummer springt ins Layout.
 - **Kleinigkeiten** sind gesammelt und eingeklappt. Sie lohnen nur, wenn du ohnehin daran arbeitest.
 - **Gut gelöst** nennt nur, was gemessen wurde.
@@ -2873,7 +2873,7 @@ Die Simulation kennt den Pegel am Pin nicht. Alle Netze dahinter stehen als „u
 
 > ⚠️ **Achtung:** Ein Rechenmodell ersetzt keine Messung am Muster. Unter **Woher die Zahlen kommen** steht, welche Bauteile kein Modell haben und welche Kennwerte geschätzt sind.
 
-Siehe auch: [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Firmware: Arduino-Sketch auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Prüfungen: Soll gegen Ist](#t-expect) · [Wie genau sind die Rechnungen?](#t-accuracy)
+Siehe auch: [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Firmware: Sketch oder fertiges Programm auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Prüfungen: Soll gegen Ist](#t-expect) · [Wie genau sind die Rechnungen?](#t-accuracy)
 
 <a id="t-bench-findings"></a>
 ### Prüfstand: Befunde, Vorschläge und Bericht
@@ -2898,24 +2898,40 @@ Siehe auch: [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) ·
 Siehe auch: [Messen: der Prüfstand](#t-measure) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Inbetriebnahme-Checkliste](#t-bringup)
 
 <a id="t-firmware"></a>
-### Firmware: Arduino-Sketch auf der eigenen Schaltung
+### Firmware: Sketch oder fertiges Programm auf der eigenen Schaltung
 
-*Der Sketch läuft im Programm selbst, schaltet die Pins der Schaltung und schreibt in den seriellen Monitor.*
+*Den Controller anklicken, Code einfügen, hineinziehen oder öffnen und laufen lassen. Er schaltet die Pins der Schaltung und schreibt in den seriellen Monitor.*
 
-1. Im Schritt **Messen** den Bereich **Firmware** wählen.
-2. Den Quelltext eintragen, mit **Datei laden …** holen oder das Beispiel für diese Platine nehmen.
-3. **GPIO-Nummern prüfen**: Die Zuordnung von Nummer zu Pin muss zum Controller passen.
+1. Im Schritt **Messen** den Controller auf der Platine anklicken. Von der **Ansicht** aus führt der Knopf **Firmware …** dorthin.
+2. Code auf das Feld ziehen, mit Strg+V einfügen oder mit **Datei öffnen …** und **Ordner öffnen …** holen. Es darf ein einzelner Sketch sein, ein ganzer Ordner, ein Zip oder ein fertiges Programm.
+3. **Zuordnung der Pins** ansehen: Die Nummern im Code müssen zu den Netzen der Platine passen.
 4. Laufen lassen. **Oszilloskop** und **Multimeter** zeigen Spannungen und Ströme, Taster lassen sich drücken. Der serielle Monitor zeigt die Ausgaben.
+
+#### Fertige Programme
+
+Ein übersetztes Programm läuft Befehl für Befehl, mit Timern, Interrupts und Registern. Unter dem Code steht, womit gerechnet wird.
+
+- **ATmega328P, ATmega2560, ATmega32U4 und ATtiny85**: `.hex` oder `.elf`. In der Arduino IDE entsteht die Datei mit **Sketch → Kompilierte Binärdatei exportieren**. Der Takt kommt vom Quarz der Platine und lässt sich eintragen.
+- **RP2040**: `.uf2` oder `.elf`. Der zweite Prozessorkern fehlt; startet ein Programm ihn, hält es mit einer Meldung an.
+- **ESP32, ESP8266 und STM32** laufen nur als Quelltext. Zu einer solchen Datei nennt BoardLab den Controller, für den sie gedacht ist.
+- Bausteine an I²C und SPI sind nicht nachgebildet. Das Programm bekommt dort keine Antwort, der Monitor nennt die Adresse.
+- Benutzt ein Programm etwas anderes, das BoardLab nicht nachbildet, steht im Monitor **Nicht nachgebildet** mit der Folge. Beim AVR sind das zum Beispiel der Analogkomparator, Input Capture und ein Wandler, den ein Timer auslöst. Was daran hängt, ist nicht geprüft.
+
+Ist die Arduino IDE installiert, kann BoardLab mit ihr übersetzen: unter **Übersetzen mit** die **Arduino-Umgebung** wählen. Das geht für ATmega328P, ATmega2560 und ATmega32U4 mit den Kernen und Bibliotheken, die dort schon da sind. Nachgeladen wird nichts.
+
+#### Quelltext
 
 Der Sketch wird gelesen und Schritt für Schritt gerechnet. Er kann rechnen und Pins schalten, aber nichts an deinem Computer verändern. Gerechnet wird mit den Zahlenregeln des Controllers: ESP32 mit 32 Bit, ATmega mit 16 Bit. `1000 * 60` läuft dort über, `1000L * 60` nicht.
 
 - **Unterstützt**: Felder, struct, einfache Klassen, Zeiger, `#define`, `#if`, String, printf, millis, delay, PWM, tone, pulseIn, shiftOut und attachInterrupt.
-- **Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Zeilennummer.
+- **Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Datei und Zeile. Für AVR und RP2040 hilft dann das fertige Programm.
 - delay, millis und PWM stimmen. Die Dauer reiner Rechenbefehle ist ein Richtwert.
 - **Analogeingang**: Ein ESP8266 misst nur bis 1,0 V, mit Teiler auf NodeMCU und D1 mini bis 3,3 V. Der ESP32 misst bis 2,45 V genau (C3 2,5 V, S3 3,1 V). Darüber erscheint ein Hinweis im Monitor.
 - **Arbeitsspeicher**: Brauchen die Variablen mehr als drei Viertel davon, erscheint ein Hinweis. Ein ATmega328P hat nur 2048 Byte.
 
-> ⚠️ **Achtung:** Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts. Fertige `.bin`- oder `.hex`-Dateien laufen nicht.
+> ⚠️ **Achtung:** Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts.
+
+Die Firmware merkt sich BoardLab auf diesem Rechner. In die Projektdatei kommt sie nur mit dem Haken **mit dem Projekt speichern**, denn im Quelltext stehen oft Kennwörter.
 
 #### Steckerpins einzeln einstellen
 
@@ -2949,11 +2965,19 @@ Siehe auch: [Messen: der Prüfstand](#t-measure) · [Strom & Wärme: Ströme, Ve
 <a id="t-datasheets"></a>
 ### Datenblätter lesen und zitieren
 
-*PDF-Datenblatt lokal einlesen: Absolute-Maximum-Werte, Betriebsbedingungen, Pins und Referenzspannung mit Seite und Zitat – automatisch gelesen, immer zu prüfen.*
+*BoardLab holt die Datenblätter der verbauten Bauteile selbst und liest Kennwerte mit Seite und Zitat – automatisch gelesen, immer zu prüfen. PDFs lassen sich auch hineinziehen.*
 
-Im Schritt **Messen** oben auf **Datenblätter** umschalten. BoardLab liest ein PDF-Datenblatt **auf diesem Rechner** nach Textregeln – ohne KI, ohne Internet, ohne Konto. Gefunden werden die Tabelle der Absolute Maximum Ratings, die empfohlenen Betriebsbedingungen, die Pinbeschreibung, die Referenzspannung (VREF/VFB) sowie Ein-/Ausgangsspannung, Ruhestrom und Schaltfrequenz.
+**Von selbst:** Nach dem Öffnen einer Platine sucht BoardLab im Hintergrund die Datenblätter – über die Adresse im Projekt, den Teilekatalog und die Seiten der Hersteller. Von selbst gehen nur Nummern hinaus, die in einem Feld für Teilenummern stehen (Hersteller- oder LCSC-Nummer), und nur an bekannte Hersteller und Händler. Ausschalten geht unter **Messen → Datenblätter** oder mit dem Schalter für alle Online-Abfragen. Geladenes gilt für alle Projekte und auch ohne Internet.
 
-1. **Teilenummer eintragen** (oder unter „Ohne Datenblatt“ ein Bauteil anklicken) und **PDF wählen …**.
+- **Am Bauteil** (Schritt Ansicht, Bauteil anklicken): Stand, Herkunft und gelesene Werte. Ein Klick auf eine Zeile öffnet das Datenblatt an der Seite, auf der der Wert steht.
+- **Zuordnung:** Ein PDF zählt nur, wenn es das Teil oder seine Baureihe beschreibt. „erwähnt … nur nebenbei“ heißt: Die Nummer steht dort nur als Gegentyp, Nachfolger oder in einer Vergleichstabelle. „Ausführung im Datenblatt nicht gefunden“ heißt: Es kann das Blatt einer Schwesterausführung sein, darum werden keine Werte übernommen. Gilt nur eine einzelne Zeile für eine andere Ausführung, steht sie mit Grund und Seite unter „nicht übernommen“. Ein besser passendes Blatt ersetzt es von selbst, nie umgekehrt. Ein falsches Blatt lässt sich entfernen, es kommt für dieses Teil nicht wieder.
+- **Nicht gefunden:** Manche Seiten geben PDFs nur im Browser heraus. **Im Browser öffnen**, speichern und das PDF hineinziehen – auch mehrere oder einen ganzen Ordner, BoardLab ordnet zu.
+- **„Fragt nach“:** Steht am Bauteil nur eine Beschriftung oder im Projekt eine Adresse auf einem unbekannten Rechner, sendet BoardLab nichts. Ein Knopf zeigt genau, was hinausginge; erst ein Klick sucht danach. Besser ist es, die Teilenummer in der Bauteiltabelle einzutragen.
+- **Ohne Teilenummer** (nur „10k“) lässt sich nichts suchen. Scans ohne Text und Blätter ganzer Baureihen liefern keine Werte.
+
+**Auszug im Projekt:** Im Schritt **Messen** oben auf **Datenblätter** umschalten. BoardLab liest ein PDF-Datenblatt **auf diesem Rechner** nach Textregeln – ohne KI, ohne Internet, ohne Konto. Gefunden werden die Tabelle der Absolute Maximum Ratings, die empfohlenen Betriebsbedingungen, die Pinbeschreibung, die Referenzspannung (VREF/VFB) sowie Ein-/Ausgangsspannung, Ruhestrom und Schaltfrequenz.
+
+1. **Teilenummer eintragen** (oder unter „Ohne Auszug“ ein Bauteil anklicken) und **PDF wählen …**.
 2. **Auszug ansehen:** Jede Zeile nennt Seite, Lesung (hoch, mittel, niedrig) und – per Klick – das gelesene Zitat. Mit dem Suchfeld findet man Begriffe im Datenblatt (deutsch oder englisch, Umlaute und Einheiten egal), mit „Seite ansehen“ die Originalseite.
 3. **Prüfen:** Alle Werte sind **automatisch gelesen – bitte prüfen**. Was BoardLab nicht sicher lesen kann, bleibt weg und steht unter „Hinweise“.
 
