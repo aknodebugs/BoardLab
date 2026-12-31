@@ -173,7 +173,7 @@ Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselbe
 3. Dort schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."
 
 - BoardLab ändert nur den Eintrag „boardlab". Andere Server, eigene Angaben und Kommentare bleiben stehen. Die alte Datei wird vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.
-- Unter dem Eintrag steht, ob sich das Programm schon gemeldet hat: „Wartet auf …“ oder „hat sich gemeldet, 15:04“. Erst dann sitzt alles.
+- Unter dem Eintrag steht, ob sich das Programm schon gemeldet hat: „Wartet auf …“ oder „hat sich gemeldet, 15:04“. „verbunden“ steht erst da, wenn die Sitzung sicher aus diesem Eintrag kommt. Bei Einträgen früherer Fassungen hilft dafür „Eintrag ergänzen“.
 - **Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.
 - **Trennen** entfernt nur den Eintrag von BoardLab.
 - Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.
