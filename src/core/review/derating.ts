@@ -194,7 +194,7 @@ export function plusPad(c: LimitCtx, f: Footprint): { pad: Pad; how: 'Pinname' |
 /** Namen, die eine negative Schiene meinen können, solange weder ihr Wert noch die positive daneben bekannt ist */
 const MAY_BE_NEG = /^(VN\d*|V-|VEE\d*|.*(NEG|MINUS).*|.*-)$/i
 /** Namen, die immer eine Schiene über Masse meinen, auch neben einer negativen */
-const SURE_POS = /^(\+(?!IN|OUT).*|V\+|[ADP]?V(CC|DD)\d*([_ .].*)?|V_?(MOT(OR)?|IN|BUS|BATT?|SYS|M|USB|SOLAR|PV)\d*([_ .].*)?|(BATT?|AKKU)\+?|USB_?5V)$/i
+const SURE_POS = /^(\+(?!IN|OUT).*|V\+|[ADP]?V(CC|DD)\d*([_ .].*)?|V_?(MOT(OR)?|IN|BUS|BATT?|SYS|M|USB|SOLAR|PV|PP?|POS)\d*([_ .].*)?|(BATT?|AKKU)\+?|USB_?5V)$/i
 function capacitors(c: LimitCtx, add: ReturnType<typeof collector>) {
   const below = c.board.nets.some((_, n) => n > 0 && c.minus(n) && c.on(n).length > 0)
   for (const f of c.parts) {
