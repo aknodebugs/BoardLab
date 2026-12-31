@@ -22,13 +22,13 @@
 //   MOSFET              P = I² · Rds(on) bei 125 °C · D, bei PWM dazu ½ · U · I · (tr + tf) · f
 //   Diode               P = Uf(I) · I; am Schaltregler mit Leitanteil 1 − D, im Brückengleichrichter zweimal Uf
 //   Spule               P = I² · DCR
-import { smallDiode } from '../current/loadPath'
+import { farAmps, indicator, smallDiode } from '../current/loadPath'
 import { isConnector } from '../design/place'
 import { isBar } from '../current/viaShare'
 import { catalogLimits, catalogNote } from '../parts/catalog'
 import { roughModel } from './rough'
 import { seedOrigin } from '../parts/db'
-import { isPin } from '../model'
+import { isPin, withProps } from '../model'
 import type { Board, Footprint } from '../model'
 import type { PkgInfo } from '../packages'
 import { libKey, faradOf, ohmOf, partRails, resolvePart, resistorRating, type PartLibrary, type ResolvedPart } from '../parts/resolve'
@@ -168,7 +168,7 @@ function hotLeak(text: string, u: number): { typ: number; max: number; src: stri
 interface Conv { kind: 'buck' | 'boost'; f: Footprint; coil: Footprint; diode?: Footprint; sw: number; inNet: number; outNet: number }
 
 export function autoPowers(input: AutoPowerInput): AutoPower[] {
-  const { board, pkgs, lib = {}, sim } = input
+  const { board, pkgs, lib = {}, sim } = input; withProps(board)
   const ambient = input.ambient ?? 25
   const volts = input.volts ?? netVoltages(board)
   const currents: NonNullable<AutoPowerInput['currents']> = new Map<number, { current: number; from?: 'net' | 'class' | 'schaltung'; how?: string }>(input.currents ?? netCurrents(board))
@@ -417,9 +417,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   /** Temperatur je Watt (K/W) für die Frage, ob eine Angabe etwas ändert: RθJA, bei SMD höchstens Gehäuse plus 40 K/W kleine Platine (Richtwert) */
   const perWatt = (r: ResolvedPart) => r.path === 'air' ? r.sink ? r.ra : r.rthJA ?? 60 : Math.min(r.data?.rthJA ?? Infinity, r.rb + 40)
 
-  type Grob = { w: number; hi: number; note: string; basis: Basis; clockOf?: string[]; /** Schätzwert, nicht nur Obergrenze */ firm?: true }
-  /** Kleine Bauformen, die höchstens so viel abführen (W, SOT-23, SOD-123; Widerstände bis 2512): Nach deren Leistung wird nicht gefragt, sie steht als grobe Schätzung in der Liste */
-  const SMALL_PART = 0.8, SMALL_R = 1
+  type Grob = { w: number; hi: number; note: string; basis: Basis; clockOf?: string[]; /** Schätzwert, nicht nur Obergrenze */ firm?: true; /** Grund, warum die Obergrenze nicht belegt ist */ open?: string }
   /** Unsicherheit (W), unter der nicht gefragt wird: Die Platine merkt sie nicht */
   const SMALL_W = 0.25
   const out: AutoPower[] = []
@@ -438,10 +436,15 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     let res = estimate(f, r, cls, nets)
     // Teilt sich der Netzstrom auf, zählt die Grenze aus der Schaltung, wenn sie enger ist: Eine Klemmdiode führt nicht den Strom des Hauptwegs
     if (res.how === 'berechnet' && res.basis?.lo === 0 && res.w !== undefined && ['diode', 'resistor', 'mosfet', 'bjt'].includes(cls)) {
-      const g = grob(f, r, cls, res); if (g && g.hi < res.w) res = { ...res, how: 'grob', w: g.w, current: undefined, currentNet: undefined, note: `grob geschätzt: ${g.note}`, basis: g.basis }
+      let g = grob(f, r, cls, res)
+      // Ist die Spannung dahinter nicht bekannt, zählt, was die Widerstände auf der anderen Seite aushalten
+      const far = cls === 'diode' && g?.open ? Math.min(...nets.map(n => farAmps(board, f, n))) : Infinity, vf = far < 1e8 ? diodeInfo(f, r).hi : 0
+      if (far < 1e8) g = { w: vf * far / 2, hi: vf * far, note: `Uf · I: ${de(vf)} V mal höchstens ${fmtA(far)}, mehr halten die Widerstände dahinter nicht aus`, basis: { method: 'Uf · I mit dem Nennstrom der Widerstände dahinter', lo: 0, hi: vf * far, inputs: [{ name: `Strom durch ${f.ref}`, value: `höchstens ${fmtA(far)}`, trust: 'geschaetzt', ref: f.ref, source: 'Nennleistung der Widerstände' }] } }
+      if (g && !g.open && g.hi < res.w) res = { ...res, how: 'grob', w: g.w, current: undefined, currentNet: undefined, note: `grob geschätzt: ${g.note}`, basis: g.basis }
     }
     if (res.how === 'offen' && !res.clash) {
-      const g = held(grob(f, r, cls, res), limit.pMax, r, cls !== 'coil' || seriesCurrent(nets, f) === undefined && !convs.some(x => x.coil === f))
+      const rough = grob(f, r, cls, res), g = held(f, rough, limit.pMax, r)
+      if (!g && rough?.open) res = { ...res, note: `${res.note}; ${rough.open}` }
       if (g) res = { ...res, how: 'grob', ...(g.vague ? { vague: g.quiet ? 'klein' as const : 'offen' as const } : {}), w: g.w, note: `grob geschätzt: ${g.note}`, basis: { ...g.basis, inputs: [...(res.basis?.inputs ?? []).filter(i => i.trust === 'fehlt' && i.ask).map(i => { const { ask, ...o } = i; return { ...o, ...(g.quiet ? {} : { ask }), trust: 'geschaetzt' as const, value: `höchstens ${fmtW(g.hi)}` } }), ...(g.basis.inputs ?? [])] } }
     }
     // Was die Temperatur kaum ändert, ist keine Frage wert
@@ -449,7 +452,9 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
       const lo = res.basis?.lo ?? (res.how === 'typisch' ? res.w / 2 : res.w), hi = res.basis?.hi ?? (res.how === 'typisch' ? res.w * 2 : res.w), k = Math.max(hi - res.w, res.w - lo, 0) * perWatt(r), pwm = res.basis?.inputs?.some(i => i.ask && /^Schalt/.test(i.name)) ? pwmGuess(f, res) * perWatt(r) : 0
       res = { ...res, effectK: Math.max(k, pwm) }
       const near = Math.max(hi - res.w!, res.w! - lo) < SMALL_W && !pwm
-      if (hi < SMALL || res.effectK! < ASK_K || near) res = { ...res, basis: res.basis && { ...res.basis, inputs: res.basis.inputs?.map(({ ask: _ask, ...i }) => i) } }
+      // Eine übliche Leistung ist keine Obergrenze, wenn ein Ausgang an eine unbekannte Last führt; die Nennleistung schließt nur bei kleinen Bauformen die Frage
+      const free = res.vague === 'offen' || res.how === 'typisch' && ['ic', 'module', 'psu'].includes(cls) && !!limits.openOut(f)
+      if (!free && (hi < SMALL || res.effectK! < ASK_K || near)) res = { ...res, basis: res.basis && { ...res.basis, inputs: res.basis.inputs?.map(({ ask: _ask, ...i }) => i) } }
     }
     if (sim && sim[f.ref] !== undefined && sim[f.ref] >= 0) {
       const w = sim[f.ref]
@@ -467,19 +472,29 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   /** Schaltverlust, der bei PWM dazukäme: ½ · U · I · 100 ns · 100 kHz (Größenordnung eines Leistungs-MOSFETs), nur für die Entscheidung, ob gefragt wird */
   function pwmGuess(f: Footprint, res: Est): number { return 0.5 * Math.min(uBoard, part(f)?.data?.vdsMax ?? uBoard) * (res.current ?? 0) * 100e-9 * 100e3 }
   /**
-   * Die Schaltung allein grenzt oft schlecht ein (eine Klemme kann alles führen). Dann zählt, was das Bauteil aushält: seine Nennleistung, sonst 100 K
-   * Erwärmung. Ob es überlastet ist, prüfen eigene Regeln. An kleinen Widerständen und Transistoren ist das die ganze Antwort, dort wird nicht gefragt.
+   * Eine Schätzung schließt eine Frage nur, wenn ihre Obergrenze belegt ist: aus der Schaltung (rough.ts, ohne open) oder aus der Nennleistung eines
+   * kleinen Bauteils, dessen Bauform bekannt ist. Der Nennwert sagt nur, was das Bauteil aushält, nicht dass es passt: Darauf stützt sich kein Urteil (vague).
+   * Alles andere bleibt offen; steht die Leistung im Wert, nennt die Schätzung sie als Grenze.
    */
-  function held(g: Grob | undefined, pMax: number | undefined, r: ResolvedPart, may = true): Grob & { quiet?: boolean; vague?: true } | undefined {
-    const top = Math.min(pMax ?? Infinity, 100 / perWatt(r)), quiet = !!g?.clockOf || may && top <= (r.cls === 'resistor' ? SMALL_R : SMALL_PART) && ['resistor', 'diode', 'led', 'bjt', 'mosfet', 'coil', 'other'].includes(r.cls)
-    if (g && (g.hi <= top || g.firm)) return { ...g, quiet }
-    if (!g && !quiet) return undefined
-    // Ein bedrahtetes Leistungsgehäuse sitzt oft am Kühlkörper: Dort begrenzt nur die Schaltung
-    // Eine Grenze, bei der es über 300 K wärmer würde, sagt nichts: Dann bleibt die Leistung offen
-    if (g && r.path === 'air' && !quiet) return g.hi * perWatt(r) <= 300 ? g : undefined
-    g ??= { w: 0.1 * top, hi: top, note: '', basis: { method: '' } }
-    const hi = top, w = Math.min(g.w, quiet ? 0.1 * top : 0.3 * top)
-    return { w, hi, quiet, vague: true, note: `höchstens ${fmtW(hi)}, mehr hält das Bauteil nicht aus; die Schaltung grenzt den Strom nicht enger ein`, basis: { ...g.basis, method: 'Nennleistung des Bauteils als Obergrenze', hi, inputs: [{ name: 'Nennleistung', value: `höchstens ${fmtW(hi)}`, trust: 'geschaetzt' }], limits: [...(g.basis.limits ?? []), 'Ob das Bauteil überlastet ist, zeigt diese Schätzung nicht.'] } }
+  function held(f: Footprint, g: Grob | undefined, pMax: number | undefined, r: ResolvedPart): Grob & { quiet?: boolean; vague?: true } | undefined {
+    // Schalter und Dioden vor einer unbekannten Last (kein Strom herleitbar) und Messwiderstände bis 1 Ω: Dort kann viel fließen, auch im kleinen Gehäuse
+    const wide = r.cls === 'resistor' ? (ohmOf(f) ?? 0) <= 1 && !(g && !g.open && g.hi <= (pMax ?? 0)) : ['diode', 'bjt', 'mosfet'].includes(r.cls) && !g
+    const small = wide ? undefined : smallWatts(f, r), top = Math.min(pMax ?? Infinity, small ?? Infinity, small === undefined ? Infinity : (TJ_HOT + 25 - ambient) / perWatt(r)), fits = !!g && !g.open
+    if (g && fits && (g.hi <= (pMax ?? 100 / perWatt(r)) || g.firm || g.clockOf)) return { ...g, quiet: !!g.clockOf || smallWatts(f, r) !== undefined }
+    if (small === undefined) {
+      // Ein bedrahtetes Leistungsgehäuse sitzt oft am Kühlkörper: Dort begrenzt nur die Schaltung. Bei über 300 K Erwärmung sagt die Grenze nichts
+      if (g && fits && r.path === 'air' && g.hi * perWatt(r) <= 300) return g
+      if (pMax === undefined || r.cls !== 'resistor') return undefined
+    }
+    const w = Math.min(g?.w ?? Infinity, (small === undefined ? 0.3 : 0.1) * top)
+    return { w, hi: top, quiet: small !== undefined, vague: true, note: `höchstens ${fmtW(top)}, mehr hält das Bauteil nicht aus; ${g?.open ?? 'die Schaltung grenzt den Strom nicht enger ein'}`, basis: { ...g?.basis, method: 'Nennleistung des Bauteils als Obergrenze', hi: top, inputs: [{ name: 'Nennleistung', value: `höchstens ${fmtW(top)}`, trust: 'geschaetzt' }], limits: [...(g?.basis.limits ?? []), 'Ob das Bauteil überlastet ist, zeigt diese Schätzung nicht.'] } }
+  }
+  /** Nennleistung kleiner Bauformen (W, höchstens 0,5), wenn Bauteilart und Bauform sicher erkannt sind; undefined = größer oder nicht erkannt */
+  function smallWatts(f: Footprint, r: ResolvedPart): number | undefined {
+    if (r.cls === 'resistor') { const w = resistorRating(f, pkgs.get(f.ref)!); return /(?<!\d)(0201|0402|0603|0805|1206)(?!\d)|MELF|DIN0204|DIN0207/i.test(f.lib) && w <= 0.5 && !/\d\s*W\b/i.test(f.value.replace(/\d\s*mW/gi, '')) || w <= 0.5 && /\d\s*m?W\b|1\/\d+\s*W/i.test(f.value) ? w : undefined }
+    if (r.cls === 'led' && !indicator(f)) return undefined
+    if (!['diode', 'led', 'bjt', 'mosfet', 'coil', 'other'].includes(r.cls)) return undefined
+    return /SOT-?(23|323|353|363|416|457|523|543|553|563|883)(?!\d)|SC-?(59|70|74|75|88|89)(?!\d)|SOD-?(80|123|323|523|882|923)(?!\d)|DO-?35(?!\d)|MINI-?MELF|LL-?34|(?<!\d)(0402|0603|0805|1206)(?!\d)|LED_D[35]/i.test(f.lib) ? 0.5 : undefined
   }
   function grob(f: Footprint, r: ResolvedPart, cls: string, res: Est): Grob | undefined {
     if (cls === 'resistor') return limits.resistor(f)

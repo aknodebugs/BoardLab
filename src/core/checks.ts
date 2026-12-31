@@ -1,8 +1,9 @@
 // Prüfungen auf Board-Ebene: Fertigbarkeit (JLCPCB-Richtwerte), Stromtragfähigkeit, Datenqualität.
-import { isPin } from './model'
+import { isPin, withProps } from './model'
 import type { Board, Footprint, Vec2 } from './model'
 import { foil } from './current/barrel'
 import { neededWidth, trackLoads, viaCurrent } from './current/ampacity'
+import { viaPlatingOf } from './rules'
 import { trackLen } from './edit/lengths'
 import { mainsNets } from './safety/mains'
 import { carriesPower } from './netNames'
@@ -101,6 +102,7 @@ const list = (a: string[], n = 12) => a.slice(0, n).join(', ') + (a.length > n ?
 const mechanical = (f: Footprint) => !!f.noBody || !!f.role || /MountingHole|Fiducial|Logo/i.test(f.lib) || (f.pads.filter(isPin).length < 2 && f.pads.every(p => !p.net))
 
 export function runChecks(board: Board, drcResult?: DrcResult): Finding[] {
+  withProps(board)
   const out: Finding[] = []
   for (const w of board.warnings) out.push({ severity: 'warn', category: 'Daten', title: 'Import-Hinweis', detail: w })
 
@@ -125,7 +127,8 @@ export function runChecks(board: Board, drcResult?: DrcResult): Finding[] {
   for (const l of loads) {
     const src = IPC_SRC + (l.from === 'net' ? '; Strom für das Netz eingegeben' : '; Strom aus der Netzklasse')
     if (l.level === 'weak') out.push({ severity: 'warn', category: 'Strom', title: `${l.name}: Leiterbahn zu schmal für ${de(l.current)} A`, detail: `${l.weak.length} Bahnstücke tragen den Netzstrom nicht, das schwächste (${de(l.minWidth)} mm) nur ${de(l.minCap)} A. Für ${de(l.current)} A braucht es mindestens ${needed(l)}. Angenommen ist, dass der ganze Strom durch jedes Stück fließt – die Verteilung zeigt „Strom & Wärme".`, at: l.at, source: src })
-    if (l.weakVias.length) out.push({ severity: 'warn', category: 'Strom', title: `${l.name}: zu wenige Vias für ${de(l.current)} A`, detail: l.viaNet ? `${l.weakVias.length === 1 ? 'Ein Via führt' : `${l.weakVias.length} Vias führen`} im ungünstigsten Fall bis ${de(l.viaMax!.amps)} A und ${l.weakVias.length === 1 ? 'trägt' : 'tragen'} ab ${de(Math.min(...l.weakVias.map(i => viaCurrent(board.vias[i].drill))))} A (Aufteilung im Kupfer gerechnet, Flächen geschätzt).` : `An ${l.weakVias.length} Vias tragen auch alle im Umkreis zusammen den Netzstrom nicht (ein Via: ${de(l.viaCap)} A).`, at: board.vias[l.weakVias[0]].at, source: src })
+    if (l.weakVias.length) out.push({ severity: 'warn', category: 'Strom', title: `${l.name}: zu wenige Vias für ${de(l.current)} A`, detail: l.viaNet ? `${l.weakVias.length === 1 ? 'Ein Via führt' : `${l.weakVias.length} Vias führen`} im ungünstigsten Fall bis ${de(l.viaMax!.amps)} A und ${l.weakVias.length === 1 ? 'trägt' : 'tragen'} ab ${de(Math.min(...l.weakVias.map(i => viaCurrent(board.vias[i].drill, 10, viaPlatingOf(board).mm))))} A (Aufteilung im Kupfer gerechnet, Flächen geschätzt).` : `An ${l.weakVias.length} Vias tragen auch alle im Umkreis zusammen den Netzstrom nicht (ein Via: ${de(l.viaCap)} A).`, at: board.vias[l.weakVias[0]].at, source: src })
+    if (l.viaLean?.length) { const w = l.viaLean.reduce((a, b) => b.amps / b.cap > a.amps / a.cap ? b : a); out.push({ severity: 'info', category: 'Strom', title: `${l.name}: ${l.viaLean.length === 1 ? 'Via' : `${l.viaLean.length} Vias`} ohne Reserve`, detail: `Im ungünstigsten Fall fließen bis ${de(w.amps)} A durch ein Via, das nach Tabelle ${de(w.cap)} A trägt. Gerechnet bleibt es bei rund ${de(w.rise, 0)} K, weil die Flächen es kühlen. Das gilt nur mit voller Hülsendicke: Bei dünnerer Beschichtung wird es deutlich wärmer. Weitere Vias daneben setzen.`, at: board.vias[w.i].at, source: src }) }
     if (l.area && !l.flow && (l.open!.tracks.length || l.open!.vias.length)) out.push({ severity: 'info', category: 'Strom', title: `${l.name}: nicht vollständig geprüft`, detail: `Die Leistungsfläche trägt den Strom; ${l.open!.tracks.length} Bahnen und ${l.open!.vias.length} Vias daneben trügen den vollen Strom nicht. Wie viel sie führen, zeigt „Strom & Wärme".` })
   }
   const blind: string[] = []
