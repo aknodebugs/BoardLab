@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { CLIENT, CLIENT_IDS, CHATGPT_WEB, clientOf, type ClientId } from '../src/net/kiProgramme'
 import { claudeStatus, connectClaude, disconnectClaude, editConfig, parseConfig, plainJson, testClaude, type Places, type ServerEntry } from '../src/main/claudeConnect'
-import { readToml } from '../src/main/tomlEdit'
+import { editToml, readToml } from '../src/main/tomlEdit'
 
 let failed = 0, n = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -57,6 +57,10 @@ try {
       ok(s.found && s.state === 'free' && s.files.join() === f, 'gefunden, noch nicht verbunden')
       const r = await connectClaude(c.id, p, want, ''), e = servers(read(f)).boardlab
       ok(r.ok && e.command === want.command && e.args.join() === want.args.join() && e.env.ELECTRON_RUN_AS_NODE === '1' && Object.entries(c.own).every(([k, v]) => JSON.stringify(e[k]) === JSON.stringify(v)), 'eingetragen, mit den eigenen Angaben dieses Programms')
+      ok(e.env.BOARDLAB_PROGRAMM === c.id && (await claudeStatus(p, want))[c.id].marked === true, 'der Eintrag trägt die Kennung dieses Programms, daran erkennt das Fenster seine Sitzungen')
+      const bare = plain(e); delete bare.env.BOARDLAB_PROGRAMM; const q = profile(); c.sign(q); put(c.file(q.home), c.id === 'codex' ? editToml('', 'mcp_servers', 'boardlab', bare) : JSON.stringify({ mcpServers: { boardlab: bare } }))
+      const old = (await claudeStatus(q, want))[c.id], up = await connectClaude(c.id, q, want, old.entry), now = (await claudeStatus(q, want))[c.id]
+      ok(old.state === 'ok' && old.marked === false && up.ok && up.changed === true && now.state === 'ok' && now.marked === true, 'früherer Eintrag ohne Kennung bleibt gültig, ein Klick ergänzt sie')
       ok(r.text.includes('BoardLab ist') && r.next === CLIENT[c.id].next && !/claude/i.test(r.text + r.next), 'Meldung nennt dieses Programm, nicht Claude')
       ok((await claudeStatus(p, want))[c.id].state === 'ok' && (await connectClaude(c.id, p, want, (await claudeStatus(p, want))[c.id].entry)).changed === false, 'danach „verbunden“, ein zweites Mal ändert nichts')
     }

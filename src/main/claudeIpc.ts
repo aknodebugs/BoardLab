@@ -11,11 +11,11 @@ import { findClaude } from '../assistant/claude'
 import { isFile } from '../net/programs'
 import { homeDir, readJson, replaceFile } from '../net/heim'
 import { CLIENT_IDS } from '../net/kiProgramme'
-import { type HttpAccess, newKey, startHttp } from './httpAnschluss'
+import { type AccessState, holdAccess, type Saved, startHttp } from './httpAnschluss'
 import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, refreshBridge, serverEntry, setupText, snippet, testClaude, type ClientId, type Places } from './claudeConnect'
 
 /** Stand der Adresse für das Fenster; url '' = läuft hier nicht */
-export interface AccessState { on: boolean; url: string; count: number; problem?: string }
+export type { AccessState }
 
 export function setupClaude(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
   const places = (): Places => {
@@ -71,40 +71,20 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
 
   // Adresse statt Programmstart (httpAnschluss.ts): aus, bis der Nutzer es einschaltet. Anschluss und Kennung bleiben gleich, sonst stimmte
   // der Eintrag im anderen Programm nach jedem Start nicht mehr. Die Kennung verlässt den Hauptprozess nur über die Zwischenablage.
-  interface Saved { on: boolean; port: number; key: string }
   const accessFile = () => join(homeDir(places().env), 'adresse.json')
-  let access: HttpAccess | null = null, trouble = '', step: Promise<unknown> = Promise.resolve()
   const read = (): Saved => { const s = readJson<Partial<Saved>>(accessFile()); return { on: s?.on === true, port: Number.isInteger(s?.port) && s!.port! > 1023 && s!.port! < 65536 ? s!.port! : 0, key: typeof s?.key === 'string' && s.key.length >= 32 ? s.key : '' } }
-  const state = (): AccessState => ({ on: read().on, url: access?.url ?? '', count: access?.count() ?? 0, ...(trouble ? { problem: trouble } : {}) })
-  const open = async (s: Saved) => {
-    const p = places()
-    try {
-      access = await startHttp({ entry: direct(), env: p.env, cwd: p.home, key: s.key, port: s.port, valid: () => { const now = read(); return now.on && now.key === s.key } }); trouble = ''
-      if (access.port !== s.port) replaceFile(accessFile(), JSON.stringify({ ...s, port: access.port }))
-    } catch (e) {
-      access = null
-      trouble = (e as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'Die Adresse ist gerade belegt, meist von einem anderen BoardLab-Fenster. Dort läuft sie weiter. Sonst hilft „Neue Adresse und Kennung“.' : 'Die Adresse ließ sich nicht öffnen: ' + (e as Error).message
-    }
-  }
-  /** Eins nach dem anderen: Zwei schnelle Klicks sollen nicht zwei Server öffnen */
-  const turn = (how: 'an' | 'aus' | 'neu'): Promise<AccessState> => {
-    const r = step.then(async () => {
-      const was = read(), s: Saved = { on: how !== 'aus', port: how === 'neu' ? 0 : was.port, key: how === 'neu' || !was.key ? newKey() : was.key }
-      if (how !== 'an' || !access) { await access?.close(); access = null; trouble = ''; replaceFile(accessFile(), JSON.stringify(s)); if (s.on) await open(s) }
-      return state()
-    })
-    step = r.catch(() => undefined)
-    return r
-  }
-  ipcMain.handle('claude:access', async (_e, how: unknown) => how === 'an' || how === 'aus' || how === 'neu' ? turn(how) : (await step, state()))
+  const access = holdAccess({
+    read, save: s => replaceFile(accessFile(), JSON.stringify(s)),
+    start: s => { const p = places(); return startHttp({ entry: direct(), env: p.env, cwd: p.home, key: s.key, port: s.port, valid: () => { const now = read(); return now.on && now.key === s.key } }) }
+  })
+  ipcMain.handle('claude:access', async (_e, how: unknown) => how === 'an' || how === 'aus' || how === 'neu' ? access.turn(how) : (await access.ready, access.state()))
   ipcMain.handle('claude:accessCopy', async (_e, what: unknown) => {
-    const s = read()
-    if (!access || !s.key) return false
-    await clipboard.writeText(what === 'kennung' ? s.key : what === 'adresse' ? access.url : JSON.stringify({ mcpServers: { boardlab: { type: 'http', url: access.url, headers: { Authorization: 'Bearer ' + s.key } } } }, null, 2))
+    const s = read(), { url } = access.state()
+    if (!url || !s.key) return false
+    await clipboard.writeText(what === 'kennung' ? s.key : what === 'adresse' ? url : JSON.stringify({ mcpServers: { boardlab: { type: 'http', url, headers: { Authorization: 'Bearer ' + s.key } } } }, null, 2))
     return true
   })
-  { const s = read(); if (s.on && s.key) step = open(s) }
-  app.on('will-quit', () => { void access?.close() })
+  app.on('will-quit', () => { void access.close() })
 
   ipcMain.handle('claude:test', (_e, id: unknown) => testClaude(idOf(id), places()))
   ipcMain.handle('claude:reveal', (_e, file: unknown) => { if (typeof file === 'string' && known.has(file) && isFile(file)) { shell.showItemInFolder(file); return true } return false })

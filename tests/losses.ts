@@ -1,7 +1,7 @@
 // Verlustleistung gegen veröffentlichte Rechnungen und Datenblätter (core/thermal/losses und autoPower): Regler, Schaltregler mit Diode
 // und Spule, MOSFET, LED-Ketten, Netzstrom an Widerständen; dazu Herkunft, Bereich und Rückfragen jedes Werts.
 //   npx tsx tests/losses.ts
-import { autoPowers, type AutoPower } from '../src/core/thermal/autoPower'
+import { ASK_K, autoPowers, type AutoPower } from '../src/core/thermal/autoPower'
 import { buckSwitchLoss, coilLoss, diodeVf, fetConduction, fetSwitching, gateTimes, lossFields, rdsHot } from '../src/core/thermal/losses'
 import type { Board, Footprint } from '../src/core/model'
 import type { PkgInfo, PkgKind } from '../src/core/packages'
@@ -58,8 +58,8 @@ console.log('Netzstrom und Widerstände')
   const g = rig([['R1', '10k', R0603, ['+5V', 'SDA'], 'chipR'], IC('U1', 'SDA'), IC('U2', 'SDA'), ['R2', '47', R0603, ['+5V', 'BUS'], 'chipR'], IC('U3', 'BUS'), IC('U4', 'BUS'),
     ['R3', '10', R0603, ['OUT', 'MID'], 'chipR'], ['J1', 'Last', 'X:J', ['MID', 'GND'], 'connector'], IC('U5', 'OUT')], { '+5V': 2, MID: 0.1 }, {}, 'class')
   ok(g('R1').w === 0 && near(g('R1').basis!.hi, 5.25 ** 2 / 1e4), `Pull-up 10 kΩ am 2-A-Netz: 0 W, höchstens ${(g('R1').basis!.hi! * 1e3).toFixed(1)} mW`)
-  ok(g('R2').how === 'offen' && g('R2').w === undefined && /ganze Netz/.test(g('R2').note) && asks(g('R2')).length > 0, `47 Ω am 2-A-Netz: offen mit Frage – ${g('R2').note}`)
-  ok(near(g('R3').w, 0.1) && near(g('R3').basis!.lo, 0.1) && asks(g('R3')).some(x => /Strom MID/.test(x)), `einziger Weg zum Stecker (0,1 A, 10 Ω): 0,1 W – ${g('R3').note}`)
+  ok(g('R2').how === 'grob' && g('R2').vague === 'klein' && g('R2').basis!.hi! <= 0.1 && !asks(g('R2')).length, `47 Ω am 2-A-Netz: höchstens seine Nennleistung, ohne Frage – ${g('R2').note}`)
+  ok(near(g('R3').w, 0.1) && near(g('R3').basis!.lo, 0.1) && !asks(g('R3')).length, `einziger Weg zum Stecker (0,1 A, 10 Ω): 0,1 W – ${g('R3').note}`)
   // einziger Weg, aber 2 A durch 10 kΩ wären 20 kV: die Vorgabe passt nicht, kein Wert
   const v = rig([['R1', '10k', R0603, ['SIG_EN', 'X'], 'chipR'], ['U1', 'XY123', 'X:Y', ['SIG_EN', 'GND', 'X'], 'gullwing']], { SIG_EN: 2 })('R1')
   ok(v.how === 'offen' && /20000 V/.test(v.note), `2 A durch 10 kΩ als einziger Weg: offen – ${v.note}`)
@@ -75,9 +75,9 @@ console.log('LED-Ketten')
   const i = (12 - 3 * 2.0) / 330
   ok(near(g('D2').current, i) && near(g('R1').w, i * i * 330) && near(g('D1').w, 2 * i), `drei rote LEDs in Reihe an 12 V, Messpunkt und Kondensator am Knoten: ${(i * 1e3).toFixed(1)} mA – ${g('D2').note}`)
   const e = g('D1').basis!, iLo = (12 * 0.95 - 3 * 2.6) / 330, iHi = (12 * 1.05 - 3 * 1.7) / 330
-  ok(near(e.lo, 1.7 * iLo) && near(e.hi, 2.6 * iHi) && asks(g('D1')).some(x => /Flussspannung/.test(x)), `Bereich aus ± 5 % und Uf 1,7 … 2,6 V: ${(e.lo! * 1e3).toFixed(0)} … ${(e.hi! * 1e3).toFixed(0)} mW, Uf nachgefragt`)
+  ok(near(e.lo, 1.7 * iLo) && near(e.hi, 2.6 * iHi) && !asks(g('D1')).length, `Bereich aus ± 5 % und Uf 1,7 … 2,6 V: ${(e.lo! * 1e3).toFixed(0)} … ${(e.hi! * 1e3).toFixed(0)} mW, zu wenig für eine Frage`)
   ok(near(g('D4').current, 2e-3) && g('D4').basis!.lo === 0 && /eingeschaltet/.test(g('D4').note), `LED am IC-Pin: (5 − 3) V / 1 kΩ = 2 mA, wenn der Pin einschaltet – ${g('D4').note}`)
-  ok(near(g('D5').current, (12 - 2.5) / 100) && /Q1 eingeschaltet/.test(g('D5').note) && asks(g('D5')).some(x => /Einschaltdauer/.test(x)), `LED über MOSFET, Farbe unbekannt: ${g('D5').note}`)
+  ok(near(g('D5').current, (12 - 2.5) / 100) && /Q1 eingeschaltet/.test(g('D5').note) && g('D5').basis!.inputs!.some(x => /Einschaltdauer/.test(x.name)), `LED über MOSFET, Farbe unbekannt: ${g('D5').note}`)
 }
 
 console.log('Regler')
@@ -92,7 +92,7 @@ console.log('Regler')
   const neg = rig([['U1', 'LM7905', TO220, ['GND', '-12V', '-5V'], 'to220', 10, 4.5]], { '-5V': 0.5 })('U1')
   ok(near(neg.w, 7 * 0.5 + 12 * 0.001), `Negativregler −12 V → −5 V, 0,5 A: ${neg.w} W (3,5 W + 12 V · 1 mA)`)
   const HT = 'Package_TO_SOT_SMD:SOT-89-3', ht = rig([['U1', 'HT7333', HT, ['GND', '+5V', '+3V3'], 'gullwing', 4.5, 2.5]], { '+3V3': 0.1 })('U1')
-  ok(ht.how === 'berechnet' && asks(ht).includes('Ruhestrom U1') && near(ht.basis!.hi, (5.25 - 3.3) * 0.1 + 5.25 * 0.011), `Ruhestrom nicht nachgeschlagen: als Frage und mit bis zu 11 mA im Bereich – ${show(ht)}`)
+  ok(ht.how === 'berechnet' && ht.basis!.inputs!.some(x => x.name === 'Ruhestrom U1' && x.trust === 'fehlt') && near(ht.basis!.hi, (5.25 - 3.3) * 0.1 + 5.25 * 0.011), `Ruhestrom nicht nachgeschlagen: als Lücke genannt und mit bis zu 11 mA im Bereich – ${show(ht)}`)
   const chg = rig([['U1', 'TP4056', 'Package_SO:SOIC-8', ['+5V', 'BAT+', 'GND'], 'gullwing', 5, 4], ['BT1', 'Li-Ion 3.7V', 'X:B', ['BAT+', 'GND'], 'battery']], { 'BAT+': 1 })('U1')
   ok(near(chg.w, 1.3) && chg.basis!.hi! > 2, `Akkulader 5 V, 1 A: Mitte 3,7 V am Akku, leerer Akku 3 V – ${chg.w} W, höchstens ${chg.basis!.hi?.toFixed(2)} W (früher mit vollem Akku 0,8 W)`)
 }
@@ -108,10 +108,10 @@ console.log('Schaltregler')
   ok(b.lo! <= 1.51 && b.hi! >= g('U1').w!, `Bereich des Bausteins ${b.lo!.toFixed(2)} … ${b.hi!.toFixed(2)} W enthält die Datenblattformel (1,51 W)`)
   const h = rig(rows, { '+5V': 3 })
   ok(h('L1').how === 'offen' && asks(h('L1')).includes('DCR L1') && near(h('U1').w, total - pd) && h('U1').basis!.limits!.some(x => /L1 steckt mit im Wert/.test(x)), `ohne DCR: Spule offen mit Frage, ihr Verlust steckt im Baustein (${h('U1').w!.toFixed(2)} W)`)
-  // ohne Wirkungsgrad: kein erfundener Wert, aber die Spanne üblicher Wandler und die Frage mit dem Betriebspunkt
+  // ohne Wirkungsgrad: Schätzwert mit der Spanne üblicher Wandler, so benannt, und die Frage mit dem Betriebspunkt
   const buck: Row[] = [['U1', 'MYBUCK', 'X:SOT-23-6', ['+12V', 'SW', 'GND'], 'gullwing', 2.9, 1.6], ['L1', '4.7uH', 'X:L', ['SW', '+5V'], 'chipL', 6, 6]]
   const u = rig(buck, { '+5V': 2 }, { lib: { MYBUCK: { cls: 'switcher' } } })('U1')
-  ok(u.how === 'offen' && u.w === undefined && near(u.basis!.lo, 10 / 0.95 - 10) && near(u.basis!.hi, 10 / 0.75 - 10) && /12 V → 5 V und 2 A/.test(u.basis!.inputs![0].ask ?? ''), `Schaltregler ohne Wirkungsgrad: offen, ${u.basis!.lo?.toFixed(2)} … ${u.basis!.hi?.toFixed(2)} W – ${u.basis!.inputs![0].ask}`)
+  ok(u.how === 'grob' && near(u.w, 10 / 0.88 - 10) && near(u.basis!.lo, 10 / 0.95 - 10) && near(u.basis!.hi, 10 / 0.75 - 10) && /12 V → 5 V und 2 A/.test(u.basis!.inputs![0].ask ?? ''), `Schaltregler ohne Wirkungsgrad: übliche Spanne, grob geschätzt und gefragt, ${u.basis!.lo?.toFixed(2)} … ${u.basis!.hi?.toFixed(2)} W – ${u.basis!.inputs![0].ask}`)
   const e = rig(buck, { '+5V': 2 }, { lib: { MYBUCK: { cls: 'switcher', efficiency: 0.92 } } })('U1')
   ok(near(e.w, 10 / 0.92 - 10) && e.basis!.inputs![0].trust === 'eingabe', `eigener Wirkungsgrad 92 %: ${e.w?.toFixed(3)} W`)
   // Aufwärtswandler: die Diode trägt den Ausgangsstrom, die Spule den Eingangsstrom (Leistungsbilanz 12,5 V · 0,5 A = 5 V · 1,25 A)
@@ -131,7 +131,7 @@ console.log('MOSFET, Dioden, Spule')
   ok(asks(s('Q1')).some(x => /Schaltfrequenz/.test(x)) && s('Q1').basis!.limits!.some(x => /Schaltverluste sind nicht enthalten/.test(x)), 'ohne Frequenz: fehlende Schaltverluste stehen als Frage und Grenze da')
   ok(s('D1').w === 0 && s('D1').basis!.hi === 1 && asks(s('D1')).length === 1, `Freilaufdiode: Dauerbetrieb 0 W, bei PWM bis 1 W – ${s('D1').note}`)
   const small = rig([['Q1', '2N7002', SOT23, ['G', 'GND', '+12V'], 'gullwing', 2.9, 1.3], J, ['U1', 'A', 'X:Y', ['+12V', 'GND'], 'gullwing']], { '+12V': 5 })('Q1')
-  ok(small.how === 'offen' && /Id,max/.test(small.note), `2N7002 am 5-A-Netz: offen – ${small.note}`)
+  ok(small.how === 'grob' && small.vague === 'klein' && small.basis!.hi! < 1, `2N7002 am 5-A-Netz: nur durch sein Gehäuse begrenzt – ${small.note}`)
   const hv = rig([['Q1', 'IRF840', TO220, ['G', 'M-', 'GND'], 'to220', 10, 4.5], J], { 'M-': 2 })('Q1')
   ok(near(hv.w, 4 * 0.85 * 2), `IRF840 (500 V), 2 A: Rds(on) heiß × 2,0 → ${hv.w} W (früher × 1,5 → 5,1 W)`)
   const br = rig([['D1', 'MB6S', 'Package_TO_SOT_SMD:TO-269AA', ['VDC', 'GND', 'AC1', 'AC2'], 'gullwing', 4.8, 3.8], ['J1', 'Last', 'X:J', ['VDC', 'GND'], 'connector']], { VDC: 0.5 })('D1')
@@ -148,8 +148,11 @@ console.log('Herkunft und Bereich')
 {
   const bad = seen.filter(a => !a.basis || a.w !== undefined && (a.basis.lo !== undefined && a.basis.lo > a.w * (1 + 1e-9) || a.basis.hi !== undefined && a.basis.hi < a.w * (1 - 1e-9)))
   ok(!bad.length, `${seen.length} Einträge: Verfahren vorhanden, Wert im Bereich${bad.map(a => ` ${a.ref} ${a.w} ${a.basis?.lo} ${a.basis?.hi}`)}`)
-  const silent = seen.filter(a => a.how === 'offen' || (a.basis?.hi ?? 1) >= 0.01).flatMap(a => (a.basis!.inputs ?? []).filter(i => (i.trust === 'fehlt' || i.trust === 'geschaetzt') && !i.ask && !/^Pegel/.test(i.name)).map(i => `${a.ref} ${i.name}`))
-  ok(!silent.length, `jede Schätzung und jede Lücke über 10 mW fragt nach ${silent}`)
+  // Offenes fragt immer, eine Schätzung ab 10 K und 0,25 W, die nicht nur an der Baugröße hängt
+  const matters = (a: AutoPower) => a.how === 'offen' || !a.vague && (a.effectK ?? 0) >= ASK_K && Math.max((a.basis?.hi ?? 0) - a.w!, a.w! - (a.basis?.lo ?? a.w!)) >= 0.25
+  const silent = seen.filter(matters).filter(a => (a.basis!.inputs ?? []).some(i => i.trust === 'fehlt' || i.trust === 'geschaetzt')).filter(a => !(a.basis!.inputs ?? []).some(i => i.ask)).map(a => `${a.ref} ${a.note.slice(0, 90)} K${a.effectK}`), small = seen.filter(a => !matters(a) && a.how !== 'offen').flatMap(a => (a.basis?.inputs ?? []).filter(i => i.ask && !/^Schalt|Betriebsart/.test(i.name)).map(i => `${a.ref} ${i.name}`))
+  ok(!small.length, `was die Temperatur kaum ändert, fragt nicht ${small}`)
+  ok(!silent.length, `jede Lücke, die zählt, fragt nach ${silent}`)
   ok(seen.filter(a => a.how === 'offen').every(a => asks(a).length > 0), 'jeder offene Wert stellt eine Frage')
 }
 

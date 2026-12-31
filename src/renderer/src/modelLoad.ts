@@ -3,7 +3,8 @@
 // ein weiteres Modell dazu, laufen nur dessen Datei und Einlesen, der Rest steht schon da.
 import type { Board } from '@core/model'
 import { packingOf } from '@core/library/modelData'
-import { kicadModelFile, modelSpots, type ModelSpot } from '@core/library/partModels'
+import { modelJudge } from '@core/library/modelCheck'
+import { kicadModelFile, modelSpots, type Doubt, type ModelSpot } from '@core/library/partModels'
 import { visibleModels } from '@core/modelBody'
 import type { LibraryModel } from './modelLibrary'
 import type { StepMeshData } from './three/viewer'
@@ -47,6 +48,9 @@ export class ModelStore {
 
   /** true = eingelesen, false = gibt es nicht oder ist unlesbar, undefined = noch offen */
   have = (key: string): boolean | undefined => { const s = this.files.get(key)?.state; return s === 'ok' ? true : s === 'missing' || s === 'bad' ? false : undefined }
+  /** Passt ein geladenes Modell nicht zum Bauteil, der Grund (für planModels) */
+  doubt: Doubt = (f, m, alone) => this.judge(f, m, alone)
+  private judge = modelJudge(k => this.points(k))
   /** Netzpunkte eines Modells zum Messen */
   points = (key: string): Float32Array[] | undefined => this.files.get(key)?.meshes?.map(m => m.position)
   count(...s: FileState[]): number { let n = 0; for (const f of this.files.values()) if (s.includes(f.state)) n++; return n }
@@ -64,7 +68,7 @@ export class ModelStore {
       for (const [k, f] of this.files) if (which(k, f)) { this.files.delete(k); n++ }
       this.queue = this.queue.filter(q => this.files.get(q.f.spot.key) === q.f); this.toRead = this.toRead.filter(f => this.files.get(f.spot.key) === f)
     }
-    if (n) this.tell()
+    if (n) { this.judge = modelJudge(k => this.points(k)); this.tell() }
     return n > 0
   }
   dispose(): void { this.drop(); clearTimeout(this.idle) }

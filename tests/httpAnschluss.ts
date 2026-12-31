@@ -7,7 +7,7 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import { newKey, refused, startHttp } from '../src/main/httpAnschluss'
+import { holdAccess, newKey, refused, startHttp, type Saved } from '../src/main/httpAnschluss'
 import { serverEntry } from '../src/main/claudeConnect'
 
 let failed = 0
@@ -27,10 +27,10 @@ try {
 process.stdin.on('end',()=>process.exit(0));process.stdin.on('data',d=>{b+=d;for(let i;(i=b.indexOf('\\n'))>=0;){const m=JSON.parse(b.slice(0,i));b=b.slice(i+1);
 if(m.method==='initialize')out({id:m.id,result:{protocolVersion:'2025-06-18',capabilities:{tools:{}},serverInfo:{name:'mini',version:'1'}}});
 else if(m.method==='tools/list')out({id:m.id,result:{tools:[{name:'a',inputSchema:{type:'object'}}]}});
-else if(m.method==='tools/call'){if(m.params._meta?.progressToken!==undefined)out({method:'notifications/progress',params:{progressToken:m.params._meta.progressToken,progress:1,message:'läuft'}});if(m.params.name==='ende')process.exit(1);if(m.params.name==='frage'){wait=m.id;out({id:'q1',method:'elicitation/create',params:{message:'Größe?',requestedSchema:{type:'object',properties:{x:{type:'string'}}}}})}else out({id:m.id,result:{content:[{type:'text',text:process.env.BOARDLAB_X+' ä'}]}})}
+else if(m.method==='tools/call'&&m.params.name==='haengt'){}else if(m.method==='tools/call'){if(m.params._meta?.progressToken!==undefined)out({method:'notifications/progress',params:{progressToken:m.params._meta.progressToken,progress:1,message:'läuft'}});if(m.params.name==='ende')process.exit(1);if(m.params.name==='frage'){wait=m.id;out({id:'q1',method:'elicitation/create',params:{message:'Größe?',requestedSchema:{type:'object',properties:{x:{type:'string'}}}}})}else out({id:m.id,result:{content:[{type:'text',text:m.params.name==='weg'?process.env.BOARDLAB_PROGRAMM:process.env.BOARDLAB_X+' ä'}]}})}
 else if(m.id==='q1')out({id:wait,result:{content:[{type:'text',text:'Antwort '+m.result.content.x}]}})}})`)
   const { readFileSync } = await import('node:fs'), started = () => readFileSync(starts, 'utf8').length
-  const s = await startHttp({ entry: { command: process.execPath, args: [mini], env: { BOARDLAB_X: 'da' } }, env: process.env, cwd: dir, key, port: 0 }), good = { Authorization: 'Bearer ' + key }
+  const s = await startHttp({ entry: { command: process.execPath, args: [mini], env: { BOARDLAB_X: 'da' } }, env: { ...process.env, BOARDLAB_PROGRAMM: 'codex' }, cwd: dir, key, port: 0 }), good = { Authorization: 'Bearer ' + key }
   ok(key.length >= 43 && newKey() !== key && s.url === `http://127.0.0.1:${s.port}/mcp`, 'lange zufällige Kennung, Adresse auf diesem Rechner')
   const st = async (h: Record<string, string>, o?: Parameters<typeof ask>[2]) => (await ask(s.port, h, o)).status
   const none = await ask(s.port, {}); ok(none.status === 401 && none.headers['www-authenticate'] === 'Bearer' && !none.text.includes(key), 'ohne Kennung: 401')
@@ -51,6 +51,7 @@ else if(m.id==='q1')out({id:wait,result:{content:[{type:'text',text:'Antwort '+m
   const a = await link(s.url), b = await link(s.url)
   ok(started() === 2 && s.count() === 2 && (await a.listTools()).tools.length === 1, 'zwei Programme zugleich: jedes hat seinen eigenen Server')
   let steps = 0; ok(text(await a.callTool({ name: 'a' }, undefined, { onprogress: () => { steps++ } })) === 'da ä' && steps === 1, 'Werkzeug, Umgebung, Umlaute und Fortschritt kommen an')
+  ok(text(await a.callTool({ name: 'weg' })) === 'adresse', 'der Server weiß, dass er über die Adresse läuft und nicht über den Eintrag eines Programms')
   ok(text(await b.callTool({ name: 'frage' })) === 'Antwort 5 mm', 'Rückfrage des Servers kommt beim Programm an und zurück')
   ok(await a.callTool({ name: 'ende' }, undefined, { timeout: 4000 }).then(() => false, () => true) && s.count() === 1 && text(await b.callTool({ name: 'a' })) === 'da ä', 'endet ein Server, ist nur seine Verbindung weg')
   for (let i = 0; i < 9; i++) await link(s.url)
@@ -58,10 +59,22 @@ else if(m.id==='q1')out({id:wait,result:{content:[{type:'text',text:'Antwort '+m
   await s.close(); ok(await ask(s.port, good).then(() => false, () => true) && s.count() === 0, 'ausgeschaltet: nichts antwortet mehr')
   const t = await startHttp({ entry: { command: process.execPath, args: [mini] }, env: process.env, cwd: dir, key, port: s.port, idle: 300 }); ok(t.port === s.port, 'dieselbe Adresse nach dem Neustart')
   await link(t.url); await new Promise(r => setTimeout(r, 1500)); ok(t.count() === 0, 'ruhende Verbindung endet von selbst')
+  { const c = await link(t.url), stop = new AbortController(), run = c.callTool({ name: 'haengt' }, undefined, { signal: stop.signal }).catch(() => 'ab'); await new Promise(r => setTimeout(r, 1200)); ok(t.count() === 1, 'ein laufender Aufruf hält die Verbindung')
+    stop.abort(); await run; await new Promise(r => setTimeout(r, 1500)); ok(t.count() === 0, 'abgebrochener Aufruf: Die Verbindung ruht danach und endet von selbst') }
   ok(await startHttp({ entry: { command: '', args: [] }, env: {}, cwd: dir, key, port: t.port }).then(() => false, e => (e as NodeJS.ErrnoException).code === 'EADDRINUSE'), 'belegter Anschluss wird gemeldet'); await t.close()
 
   { let on = true; const v = await startHttp({ entry: { command: process.execPath, args: [mini] }, env: process.env, cwd: dir, key, port: 0, valid: () => on }), c = await link(v.url); on = false
     ok(await c.listTools().then(() => false, () => true) && v.count() === 0 && (await ask(v.port, good)).status === 403, 'in einem anderen Fenster ausgeschaltet: gilt sofort'); await v.close() }
+
+  console.log('Zwei Fenster')
+  { const kept: Saved = { on: false, port: 0, key: '' }, hold = () => holdAccess({ read: () => ({ ...kept }), save: x => { Object.assign(kept, x) }, start: x => startHttp({ entry: { command: process.execPath, args: [mini] }, env: process.env, cwd: dir, key: x.key, port: x.port }), every: 200 })
+    const one = hold(), two = hold(), wait = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 50)); return f() }
+    const u = (await one.turn('an')).url; await new Promise(r => setTimeout(r, 600))
+    ok(!!u && two.state().url === '' && /anderen BoardLab-Fenster/.test(two.state().problem ?? ''), 'das zweite Fenster sagt, dass die Adresse woanders läuft')
+    await one.close(); ok(await wait(() => two.state().url === u) && !two.state().problem && (await link(u, kept.key)) !== null, 'erstes Fenster zu: das zweite übernimmt dieselbe Adresse und Kennung')
+    const three = hold(); await three.ready; await three.turn('neu'); ok(await wait(() => two.state().url === '') && three.state().url !== u && three.state().url !== '', 'neue Kennung in einem anderen Fenster: die alte Adresse wird geschlossen')
+    await three.turn('aus'); await new Promise(r => setTimeout(r, 600)); ok(!two.state().url && !three.state().url && !two.state().on, 'ausgeschaltet bleibt ausgeschaltet, auch in den anderen Fenstern')
+    await two.close(); await three.close() }
 
   console.log('Mit dem echten Server')
   const entry = serverEntry({ packaged: false, execPath: process.execPath, resourcesPath: '', projectDir: resolve('.') }), r = await startHttp({ entry, env: process.env, cwd: dir, key, port: 0 })

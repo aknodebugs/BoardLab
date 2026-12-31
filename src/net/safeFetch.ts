@@ -33,14 +33,16 @@ export function isPublicAddress(ip: string): boolean {
  * an der Adresse allein ist nicht zu sehen, dass sie im eigenen Netz stehen.
  */
 export function ownNetworks(nics: ReturnType<typeof networkInterfaces> = networkInterfaces()): (ip: string) => boolean {
-  const own = new BlockList()
+  // Je Art eine Liste: In einer gemeinsamen gilt „::1/64“ (jeder Rechner hat ihn) auch für jede IPv4-Adresse, weil Node diese als ::ffff:a.b.c.d mitprüft –
+  // dann läge das ganze Internet „im eigenen Netz“, und kein Datenblatt ließe sich laden.
+  const own4 = new BlockList(), own6 = new BlockList()
   for (const a of Object.values(nics).flatMap(l => l ?? [])) {
     const v = a.family === 'IPv6' ? 'ipv6' : 'ipv4', given = Number(a.cidr?.split('/')[1]) || (v === 'ipv6' ? 128 : 32)
     // Ein IPv6-Anschluss bekommt meist einen /56-Bereich und verteilt ihn auf mehrere /64-Netze (Heimnetz, Gastnetz)
     const bits = v === 'ipv4' ? Math.max(given, 16) : given > 64 ? 64 : given < 48 ? 48 : Math.max(given - 8, 48)
-    try { own.addSubnet(a.address.split('%')[0], bits, v) } catch { /* unbekannte Schreibweise */ }
+    try { (v === 'ipv6' ? own6 : own4).addSubnet(a.address.split('%')[0], bits, v) } catch { /* unbekannte Schreibweise */ }
   }
-  return ip => { const a = ip.split('%')[0], v = isIP(a); return !!v && own.check(a, v === 6 ? 'ipv6' : 'ipv4') }
+  return ip => { const a = ip.split('%')[0], v = isIP(a); return v === 6 ? own6.check(a, 'ipv6') : v === 4 && own4.check(a, 'ipv4') }
 }
 
 const refuse = (message: string, status = 502) => Object.assign(new Error(message), { status })
@@ -56,6 +58,16 @@ export interface LoadOptions {
   httpsOnly?: boolean
   /** Welche IP-Adressen erlaubt sind (nur für Tests anders als isPublicAddress) */
   reachable?: (ip: string) => boolean
+  /** Kennung statt der eines Browsers: Abrufe, die niemand angeklickt hat, geben sich zu erkennen */
+  agent?: string
+  /** Eigene Größengrenze nach den ersten Bytes (0 = nicht weiter laden), z. B. für Webseiten eine viel kleinere als für PDFs */
+  maxFor?: (first: Uint8Array) => number
+  /** Abbruch von außen, zusätzlich zur Zeitgrenze */
+  signal?: AbortSignal
+  /** erfährt die Adresse nach allen Weiterleitungen */
+  landed?: (url: string) => void
+  /** Zertifikat eines Testservers */
+  ca?: string
 }
 
 function request(u: URL, o: LoadOptions, signal: AbortSignal): Promise<IncomingMessage> {
@@ -75,7 +87,7 @@ function request(u: URL, o: LoadOptions, signal: AbortSignal): Promise<IncomingM
     })
   return new Promise((resolve, reject) => {
     // agent: false – keine Verbindung wiederverwenden, die jemand anders ungeprüft geöffnet hat
-    const opt: RequestOptions = { signal, agent: false, lookup: checked as RequestOptions['lookup'], headers: { ...HEAD, Accept: o.accept ?? '*/*' } }
+    const opt: RequestOptions = { signal, agent: false, lookup: checked as RequestOptions['lookup'], headers: { ...HEAD, ...(o.agent ? { 'User-Agent': o.agent } : {}), Accept: o.accept ?? '*/*' }, ...(o.ca ? { ca: o.ca } : {}) }
     ;(u.protocol === 'https:' ? https : http).get(u, opt, resolve).on('error', reject)
   })
 }
@@ -84,7 +96,7 @@ function request(u: URL, o: LoadOptions, signal: AbortSignal): Promise<IncomingM
 export async function loadPublic(address: string, o: LoadOptions): Promise<Uint8Array> {
   let u: URL
   try { u = new URL(address) } catch { throw refuse('Keine gültige Datenblatt-Adresse', 400) }
-  const signal = AbortSignal.timeout(o.timeout ?? 45000)
+  const late = AbortSignal.timeout(o.timeout ?? 45000), signal = o.signal ? AbortSignal.any([late, o.signal]) : late
   try {
     for (let hop = 0; hop < 8; hop++) {
       const r = await request(u, o, signal), code = r.statusCode ?? 0
@@ -94,8 +106,9 @@ export async function loadPublic(address: string, o: LoadOptions): Promise<Uint8
         u = new URL(Buffer.from(r.headers.location, 'latin1').toString('utf8'), u)
         continue
       }
-      if (code < 200 || code > 299) { r.destroy(); throw refuse(`${u.host} antwortet mit ${code}`) }
-      return await collect(r, o.max, u.host)
+      if (code < 200 || code > 299) { r.destroy(); throw Object.assign(refuse(`${u.host} antwortet mit ${code}`), { answer: code }) }
+      o.landed?.(u.toString())
+      return await collect(r, o.max, u.host, o.maxFor)
     }
     throw refuse(`${u.host} leitet zu oft weiter`)
   } catch (e) {
@@ -106,7 +119,7 @@ export async function loadPublic(address: string, o: LoadOptions): Promise<Uint8
 
 const tooBig = (host: string, max: number) => refuse(`Die Datei von ${host} ist zu groß (Grenze: ${Math.round(max / 1e6)} MB)`, 413)
 /** Antwort bis max Byte einlesen (gezählt wird nach dem Entpacken). */
-async function collect(r: IncomingMessage, max: number, host: string): Promise<Uint8Array> {
+async function collect(r: IncomingMessage, max: number, host: string, maxFor?: (first: Uint8Array) => number): Promise<Uint8Array> {
   if (Number(r.headers['content-length'] ?? 0) > max) { r.destroy(); throw tooBig(host, max) }
   const enc = (r.headers['content-encoding'] ?? '').trim().toLowerCase()
   const unzip = /^(x-)?gzip$/.test(enc) ? createGunzip() : enc === 'deflate' ? createInflate() : enc === 'br' ? createBrotliDecompress() : null
@@ -114,7 +127,7 @@ async function collect(r: IncomingMessage, max: number, host: string): Promise<U
   const src: Readable = unzip ? pipeline(r, unzip, () => undefined) : r
   const parts: Buffer[] = []
   let size = 0
-  for await (const c of src as AsyncIterable<Buffer>) { if ((size += c.length) > max) { r.destroy(); throw tooBig(host, max) } parts.push(c) }
+  for await (const c of src as AsyncIterable<Buffer>) { if (!size && maxFor) max = Math.min(max, maxFor(c)); if ((size += c.length) > max) { r.destroy(); throw tooBig(host, max) } parts.push(c) }
   return Buffer.concat(parts)
 }
 

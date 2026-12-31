@@ -6,7 +6,7 @@ import type { ClaudeStatus, ClientId, ClientStatus, ConnectResult, LinkState, Te
 import { CHATGPT_WEB, CLIENT, CLIENT_IDS, UNTRIED } from '../../net/kiProgramme'
 import { Modal } from './layerDialog'
 import { errText } from './asyncGuard'
-import { entryChanged, needsRestart, seenSince, useSeen, type Seen } from './aiSeen'
+import { entryChanged, needsRestart, seenSince, useSeen, type Seen, wayText } from './aiSeen'
 import './claudeDialog.css'
 
 export interface ClaudeApi {
@@ -54,17 +54,18 @@ function Note({ kind, title, children, flat = true }: { kind: 'ok' | 'err' | 'wa
 
 type Busy = { id: ClientId; text: string } | null
 /** Hat sich das Programm bei diesem Fenster schon gemeldet? Erst das zeigt, dass alles sitzt */
-function Contact({ name, seen, restart }: { name: string; seen?: Seen; /** Eintrag geändert, die neue Sitzung fehlt noch */ restart?: boolean }) {
+function Contact({ name, seen, restart, entry, more }: { name: string; seen?: Seen; /** gehört zu einem Eintrag: sagen, wenn die Sitzung nicht nachweislich daraus kommt */ entry?: boolean; more?: ReactNode; /** Eintrag geändert, die neue Sitzung fehlt noch */ restart?: boolean }) {
   if (restart) return <div className="aiwait" role="status"><i aria-hidden="true" />{seen?.on ? `${name} läuft noch mit dem alten Eintrag.` : `Wartet auf ${name}.`} Das Programm neu starten und dort eine neue Unterhaltung beginnen.</div>
-  return <div className={'aiwait' + (seen?.on ? ' on' : '')} role="status"><i aria-hidden="true" />{seen ? seen.on ? `${name} hat sich gemeldet, ${seenSince(seen)}` : `${name} war um ${seenSince(seen)} verbunden, gerade nicht` : `Wartet auf ${name}. Das Programm neu starten und dort eine neue Unterhaltung beginnen.`}</div>
+  const way = entry ? wayText(seen) : ''
+  return <div className={'aiwait' + (seen?.on && !way ? ' on' : '')} role="status"><i aria-hidden="true" />{seen ? seen.on ? `${name} hat sich gemeldet, ${seenSince(seen)}${way && '.' + way}` : `${name} war um ${seenSince(seen)} verbunden, gerade nicht` : `Wartet auf ${name}. Das Programm neu starten und dort eine neue Unterhaltung beginnen.`}{way && more}</div>
 }
 /** Eine Zeile je Programm; Einzelheiten zum Aufklappen, damit auch acht Programme übersichtlich bleiben */
 function Card({ id, seen, s, launch, blocked, busy, setBusy, reload, quiet }: { /** oben gibt es schon einen Knopf für alle */ quiet: boolean; id: ClientId; seen?: Seen; s: ClientStatus; launch: string; blocked: string; busy: Busy; setBusy: (b: Busy) => void; reload: () => Promise<void> }) {
   const [res, setRes] = useState<ConnectResult | null>(null), [test, setTest] = useState<TestResult | null>(null), [sure, setSure] = useState(false)
   const { name, who, what } = CLIENT[id], st = STATE[s.state], mine = busy?.id === id, there = s.state !== 'free' && s.state !== 'blocked', on = s.state === 'ok' || s.state === 'weak'
   const byUrl = /^http:\/\/(127\.0\.0\.1|localhost):\d+\/mcp$/.test(s.entry)
-  /** Verbunden heißt es erst, wenn sich das Programm mit diesem Eintrag gemeldet hat */
-  const late = needsRestart(id, seen), live = s.state === 'ok' && !!seen?.on && !late
+  /** Verbunden heißt es erst, wenn eine Sitzung nachweislich aus diesem Eintrag kommt */
+  const late = needsRestart(id, seen), live = s.state === 'ok' && !!seen?.on && !!seen.own && !late
   const run = async (text: string, job: () => Promise<ConnectResult | null>, check = false) => {
     setBusy({ id, text }); setRes(null); setTest(null); setSure(false)
     try {
@@ -90,7 +91,7 @@ function Card({ id, seen, s, launch, blocked, busy, setBusy, reload, quiet }: { 
           : <button disabled={!!busy} onClick={() => setSure(true)}>Trennen</button>)}
       </div>
     </div>
-    {on ? <Contact name={who} seen={seen} restart={late} /> : <div className="lswhy">{what}</div>}
+    {on ? <Contact name={who} seen={seen} restart={late} entry more={s.state === 'ok' && !s.marked && <> <button className="link" style={{ padding: 0 }} disabled={!!busy || !!blocked} title="Der Eintrag stammt von einer früheren Fassung. Mit einer Ergänzung kann BoardLab erkennen, welche Sitzung zu ihm gehört." onClick={() => void run('Wird ergänzt …', () => claudeApi!.connect(id, s.entry))}>Eintrag ergänzen</button></>} /> : <div className="lswhy">{what}</div>}
     {s.state === 'blocked' && <Note kind="err" title="BoardLab ändert hier nichts">{s.problem}</Note>}
     {s.state === 'weak' && <Note kind="warn" title="Bei jedem Update von BoardLab geht die Verbindung verloren">Der Installer beendet dabei auch den Teil von BoardLab, mit dem {who} gerade arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Dafür wird nur der Eintrag „boardlab“ geändert, deine freigegebenen Ordner bleiben.</Note>}
     {s.state === 'broken' && <Note kind="err" title={`${who} kann BoardLab gerade nicht starten`}>Das kleine Hilfsprogramm, über das {who} BoardLab startet, fehlt in deinem Benutzerordner. Vielleicht hat es ein Virenschutz entfernt. „Verbindung reparieren“ legt es wieder hin, am Eintrag und an deinen freigegebenen Ordnern ändert sich nichts.</Note>}
@@ -124,6 +125,8 @@ function AccessCard({ blocked }: { blocked: string }) {
   const [s, setS] = useState<AccessState | null>(null), [err, setErr] = useState(''), [busy, setBusy] = useState(false), [said, setSaid] = useState('')
   const go = async (how?: 'an' | 'aus' | 'neu') => { setErr(''); setSaid(''); setBusy(true); try { setS(await claudeApi!.access(how)) } catch (e) { setErr(errText(e)) } finally { setBusy(false) } }
   useEffect(() => { void go() }, [])
+  // Ein anderes Fenster kann die Adresse abgeben oder ausschalten, während der Dialog offen ist
+  useEffect(() => { if (busy) return; const t = setInterval(() => { claudeApi!.access().then(setS, () => undefined) }, 5000); return () => clearInterval(t) }, [busy])
   const copy = async (what: 'eintrag' | 'adresse' | 'kennung', text: string) => { setErr(''); try { if (await claudeApi!.accessCopy(what)) setSaid(text); else setErr('Die Adresse läuft gerade nicht.') } catch (e) { setErr(errText(e)) } }
   return <div className="selcard">
     <div className="lstop"><b>Adresse auf diesem Rechner</b><span className={'chip ' + (s?.url ? 'ok' : 'open')}>{s?.url ? 'an' : 'aus'}</span></div>

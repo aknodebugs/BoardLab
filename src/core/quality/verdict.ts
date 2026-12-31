@@ -1,6 +1,6 @@
 // Ein Urteil für Fenster und Werkzeuge: releaseState mit dem, was in der Platine selbst über den Auftrag steht (Board.design). So sagen
 // Prüfung, Bestellansicht, Schrittleiste, Entwurfsdialog und die Werkzeuge auch nach Speichern und Öffnen dasselbe.
-import type { Board, Settled } from '../model'
+import { withProps, type Board, type Settled } from '../model'
 import { isSoft, wishDeviations, type Deviation } from '../design/built'
 import { sameValue } from '../design/functions'
 import { guidedRelease } from '../review/guided'
@@ -15,6 +15,7 @@ const means = (d: Pick<Deviation, 'id' | 'text'>, open: string): boolean => {
 const SMALL = new Set<string>(['led', 'button', 'size'])
 /** Auftrag aus der Platine: unbestätigte Annahmen und nicht Umgesetztes. Angaben des Aufrufers gehen vor. */
 export function boardRelease(board: Board, o: ReleaseInput = {}): ReleaseState {
+  withProps(board)
   const ai = guidedRelease(board); o = { ...o, ...(ai.risks.length ? { risks: [...(o.risks ?? []), ...ai.risks] } : {}), gaps: [...(o.gaps ?? []), ...ai.gap], judged: ai.judged }
   const d = board.design; if (!d) return releaseState(board, o)
   // Steht eine Abweichung trotz Freigabe wieder in der Liste, ist sie schlechter geworden: Dann deckt die Freigabe auch die mit entschiedenen Punkte nicht mehr

@@ -71,7 +71,7 @@ ok(stepFor('schematic_connect', parts) === 'schematic' && stepFor('route_all', p
 console.log('Echter MCP-Server')
 const frames: LiveFrame[] = [], steps = new Set<string>()
 rx = await startLiveReceiver(file, (id, what) => { if (what === 'board') frames.push(rx.frame(id)!); if (what === 'state') { const m = rx.list().find(x => x.id === id); if (m?.step) steps.add(m.step) } })
-const p = spawn(process.execPath, ['--import', 'tsx', resolve('src/mcp/server.ts'), dir], { env: { ...process.env, BOARDLAB_LIVE_FILE: file, BOARDLAB_LIB: resolve('resources/grundbibliothek') }, windowsHide: true })
+const p = spawn(process.execPath, ['--import', 'tsx', resolve('src/mcp/server.ts'), dir], { env: { ...process.env, BOARDLAB_LIVE_FILE: file, BOARDLAB_PROGRAMM: 'desktop', BOARDLAB_LIB: resolve('resources/grundbibliothek') }, windowsHide: true })
 let buf = '', err = '', n = 0
 const open = new Map<number, (m: { result?: { isError?: boolean; content?: { text?: string }[] } }) => void>()
 p.stderr.on('data', d => { err += d })
@@ -81,7 +81,7 @@ const tool = async (name: string, args: object = {}) => { const r = await ask('t
 try {
   await ask('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'claude-ai', version: '1' } })
   p.stdin.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n')
-  ok(await until(() => rx.list()[0]?.who === 'claude-ai'), 'meldet sich mit Namen an')
+  ok(await until(() => rx.list()[0]?.who === 'claude-ai') && rx.list()[0].via === 'desktop', 'meldet sich mit Namen und dem Eintrag an, aus dem es gestartet ist')
   ok(!frames.length, 'ohne Projekt kein Stand')
   await tool('new_project', { name: 'Live', width: 50, height: 40 }); await until(() => frames.length > 0)
   ok(frames.at(-1)?.name === 'Live' && frames.at(-1)?.parts === 0, 'neues Projekt erscheint')

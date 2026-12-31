@@ -9,15 +9,15 @@
 //  – Ist die Datei nicht gültig (JSON, bei Codex TOML), wird nichts geschrieben, sondern gesagt, wo der Fehler steckt.
 //  – Ein vorhandener Eintrag wird nur ersetzt, wenn der Nutzer genau diesen gesehen hat (seen).
 //  – Claude Code bekommt den Eintrag über seine eigene Kommandozeile; die Datei dahinter wird hier nur gelesen.
-import { constants } from 'node:fs'
+import { constants, readFileSync } from 'node:fs'
 import { randomUUID } from 'node:crypto'
-import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
+import { access, copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { cleanEnv } from '../assistant/claude'
 import { isFile, killTree, launchSpec, onPath, startProgram, stopProgram } from '../net/programs'
-import { CLIENT, CLIENT_IDS, type ClientId } from '../net/kiProgramme'
+import { CLIENT, CLIENT_IDS, VIA, type ClientId } from '../net/kiProgramme'
 import { writeAtomic } from './atomic'
 import { editToml, readToml, TomlError, TomlForm, TomlRaw } from './tomlEdit'
 
@@ -38,6 +38,8 @@ export interface ClientStatus {
   entry: string
   /** Dateien, die geändert würden (Claude Code: die Datei, die dessen Kommandozeile ändert) */
   files: string[]
+  /** Der Eintrag trägt die Kennung dieses Programms: Seine Sitzungen sind im Fenster sicher zu erkennen. Einträge früherer Fassungen haben sie nicht, gelten aber weiter. */
+  marked: boolean
   problem?: string
   notes: string[]
   /** Ordner, in die der eingetragene Server schreiben darf (src/mcp/files.ts); der erste gilt für neue Dateien */
@@ -182,6 +184,10 @@ export function mergeEntry(old: unknown, want: ServerEntry): Raw {
   const { command: _c, args: _a, env: _e, disabled: _d, enabled: _n, ...rest } = old, all = { ...env, ...want.env }
   return { command: want.command, args: want.args, ...(Object.keys(all).length ? { env: all } : {}), ...rest }
 }
+
+/** Eintrag mit der Kennung des Programms, für das er gilt */
+export const marked = <T extends { env?: unknown }>(v: T, id: ClientId) => ({ ...v, env: { ...(isObj(v.env) ? v.env : {}), [VIA]: id } })
+const isMarked = (v: unknown, id: ClientId) => isObj(v) && isObj(v.env) && v.env[VIA] === id
 
 /** Umgebungsvariable mit den freigegebenen Ordnern, mit ; getrennt (rootsFrom in src/mcp/files.ts) */
 const DIRS = 'BOARDLAB_MCP_DIRS'
@@ -555,31 +561,55 @@ async function backupTo(base: string, now: Date, write: (to: string) => Promise<
     }
   }
 }
-const backupOf = (file: string, now: Date) => backupTo(join(dirname(file), basename(file, extname(file))), now, // nicht kopieren: Eine Kopie erbte die Rechte der Vorlage, und darin können Zugangsdaten anderer Programme stehen
-  async to => { try { await writeFile(to, await readFile(file), { mode: 0o600, flag: 'wx' }) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') await rm(to, { force: true }).catch(() => {}); throw e } }, extname(file))
+/** bytes = der gelesene Stand, nicht noch einmal von der Platte */
+const backupOf = (file: string, bytes: Buffer, now: Date) => backupTo(join(dirname(file), basename(file, extname(file))), now, // nicht kopieren: Eine Kopie erbte die Rechte der Vorlage, und darin können Zugangsdaten anderer Programme stehen
+  async to => { try { await writeFile(to, bytes, { mode: 0o600, flag: 'wx' }) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') await rm(to, { force: true }).catch(() => {}); throw e } }, extname(file))
 
-/** Eine Einstellungsdatei ändern: lesen, prüfen, sichern, tauschen, nachlesen */
+/** Die Datei ist nicht mehr die gelesene */
+class Moved extends Error {}
+/** So oft fängt changeFile mit dem neuen Stand von vorn an, wenn ein anderes Programm dazwischen schreibt */
+const ROUNDS = 8
+/**
+ * Eine Einstellungsdatei ändern: lesen, prüfen, sichern, tauschen, nachlesen. Vor jedem Tauschversuch wird der Inhalt noch einmal
+ * verglichen: Hat das Programm (oder ein Editor) dazwischen geschrieben, geht es mit dessen Stand von vorn los. Gesichert ist darum
+ * immer genau der Stand, der ersetzt wurde; kommt es nicht zum Tausch, bleibt auch keine Sicherung liegen.
+ */
 function changeFile(file: string, form: Form, seen: string, edit: (old: unknown) => Raw | undefined, now: Date): Promise<{ backup?: string; changed: boolean; bom: boolean }> {
   return alone(file, async () => {
-    const l = await load(file, form), old = entryOf(l)
-    if (old !== undefined && entryText(old) !== seen) throw new ConfigError('Der vorhandene Eintrag „boardlab" hat sich inzwischen geändert. Bitte neu ansehen und dann entscheiden.')
-    const next = edit(old)
-    if (canon(next) === canon(old) && !(l.bom && next)) return { changed: false, bom: false }
-    const text = canon(next) === canon(old) ? l.text : change(l, next)
-    const backup = l.bytes ? await backupOf(l.file, now) : undefined
-    // Hat das Programm (oder ein Editor) dazwischen geschrieben, gilt dessen Stand – nicht der eben gelesene
-    const again = await readFile(l.file).catch(() => null)
-    if (!!again !== !!l.bytes || (again && l.bytes && !again.equals(l.bytes))) throw new ConfigError('Ein anderes Programm hat die Datei gerade geändert. Es wurde nichts überschrieben, bitte noch einmal versuchen.')
-    // Die unsichtbare Kennung am Dateianfang (BOM) bleibt weg: JSON.parse in Node nimmt sie nicht an
-    for (let i = 0; ; i++) {
-      try { await writeAtomic(l.file, text); break } catch (e) {
-        // Virenscanner oder das Programm selbst lesen gerade: kurz warten
-        if (i < 5 && /^(EPERM|EACCES|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) { await sleep(200); continue }
-        throw new ConfigError(`Die Datei lässt sich nicht schreiben (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}). Ist sie schreibgeschützt oder in einem anderen Programm geöffnet?`)
+    for (let round = 1; ; round++) {
+      const again = async (e: unknown) => { if (round >= ROUNDS) throw e instanceof Moved ? new ConfigError('Ein anderes Programm ändert die Datei gerade immer wieder. Es wurde nichts überschrieben, bitte gleich noch einmal versuchen.') : e; await sleep(150) }
+      let l: Loaded
+      // Eben war die Datei noch in Ordnung (changeFiles): Unlesbar heißt hier, dass gerade jemand schreibt
+      try { l = await load(file, form) } catch (e) { await again(e); continue }
+      const old = entryOf(l)
+      if (old !== undefined && entryText(old) !== seen) throw new ConfigError('Der vorhandene Eintrag „boardlab" hat sich inzwischen geändert. Bitte neu ansehen und dann entscheiden.')
+      const next = edit(old)
+      if (canon(next) === canon(old) && !(l.bom && next)) return { changed: false, bom: false }
+      const text = canon(next) === canon(old) ? l.text : change(l, next)
+      if (l.bytes && !await access(l.file, constants.W_OK).then(() => true, () => false)) throw new ConfigError(`Die Datei „${basename(l.file)}“ ist schreibgeschützt. Es wurde nichts geändert.`)
+      const backup = l.bytes ? await backupOf(l.file, l.bytes, now) : undefined
+      const same = () => {
+        let is: Buffer | null = null
+        try { is = readFileSync(l.file) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e }
+        if (is ? !l.bytes?.equals(is) : l.bytes) throw new Moved()
       }
+      try {
+        // Die unsichtbare Kennung am Dateianfang (BOM) bleibt weg: JSON.parse in Node nimmt sie nicht an
+        for (let i = 0; ; i++) {
+          try { await writeAtomic(l.file, text, same); break } catch (e) {
+            // Virenscanner oder das Programm selbst lesen gerade: kurz warten
+            if (i < 5 && /^(EPERM|EACCES|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) { await sleep(200); continue }
+            throw e instanceof Moved ? e : new ConfigError(`Die Datei lässt sich nicht schreiben (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}). Ist sie schreibgeschützt oder in einem anderen Programm geöffnet?`)
+          }
+        }
+      } catch (e) {
+        if (backup) await rm(backup, { force: true }).catch(() => {})
+        if (!(e instanceof Moved)) throw e
+        await again(e); continue
+      }
+      if ((await readFile(l.file, 'utf8').catch(() => '')) !== text) throw new ConfigError('Nach dem Schreiben steht etwas anderes in der Datei, ein anderes Programm hat sie gleich wieder geändert. Bitte noch einmal versuchen.' + (backup ? ` Der Stand davor liegt in „${basename(backup)}“.` : ''))
+      return { ...(backup ? { backup } : {}), changed: true, bom: l.bom }
     }
-    if ((await readFile(l.file, 'utf8')) !== text) throw new ConfigError('Nach dem Schreiben steht etwas anderes in der Datei. Bitte noch einmal versuchen.')
-    return { ...(backup ? { backup } : {}), changed: true, bom: l.bom }
   })
 }
 
@@ -592,11 +622,11 @@ function geminiNotes(root: Raw): string[] {
   return shut ? ['In den Einstellungen der Gemini CLI steht unter „mcp“ eine Liste erlaubter oder gesperrter Server, die BoardLab ausschließt. Diese Liste ändert BoardLab nicht.'] : []
 }
 async function fileStatus(id: FileClient, p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
-  const files = await APP[id].files(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
+  const files = await APP[id].files(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, marked: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
   for (const f of files) {
     let state: LinkState
     try {
-      const l = await load(f, APP[id].form), v = entryOf(l); state = judge(v, want, direct)
+      const l = await load(f, APP[id].form), v = entryOf(l); state = judge(v, want, direct); s.marked &&= isMarked(v, id)
       if (id === 'gemini') s.notes.push(...geminiNotes(l.root))
       if (v !== undefined) { if (!seen.size) s.dirs = dirsOf(v, p); seen.add(entryText(v)) }
     } catch (e) { state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${f}` }
@@ -614,11 +644,11 @@ async function codeEntry(p: Places): Promise<{ entry: unknown; local: number }> 
   return { entry: entryOf(l), local: projects.filter(x => isObj(x) && isObj(x.mcpServers) && x.mcpServers[ENTRY_NAME] !== undefined).length }
 }
 async function codeStatus(p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
-  const s: ClientStatus = { found: !!p.claudeExe, state: 'free', entry: '', files: [codeFile(p)], notes: [], dirs: [usualDir(p)] }
+  const s: ClientStatus = { found: !!p.claudeExe, marked: false, state: 'free', entry: '', files: [codeFile(p)], notes: [], dirs: [usualDir(p)] }
   if (!s.found) return s
   try {
     const c = await codeEntry(p)
-    s.state = judge(c.entry, want, direct); s.entry = entryText(c.entry); s.dirs = dirsOf(c.entry, p)
+    s.state = judge(c.entry, want, direct); s.marked = isMarked(c.entry, 'code'); s.entry = entryText(c.entry); s.dirs = dirsOf(c.entry, p)
     if (c.local) s.notes.push(`${c.local === 1 ? 'Ein Projektordner hat' : c.local + ' Projektordner haben'} in Claude Code einen eigenen Eintrag „boardlab". Er gilt dort weiterhin und wird hier nicht geändert.`)
   } catch (e) { s.state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${codeFile(p)}` }
   return s
@@ -633,7 +663,7 @@ export async function claudeStatus(p: Places, want: ServerEntry, bundle?: string
   const [list, size] = await Promise.all([Promise.all(CLIENT_IDS.map(async id => [id, await (id === 'code' ? codeStatus(p, want, direct) : fileStatus(id, p, want, direct))] as const)), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])
   // den Vermittler legt BoardLab erst beim Verbinden hin
   const problem = entryProblem(direct ?? want)
-  return { ...Object.fromEntries(list) as Record<ClientId, ClientStatus>, launch: entryText(want), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
+  return { ...Object.fromEntries(list) as Record<ClientId, ClientStatus>, launch: entryText(marked(want, CLIENT_IDS[0])), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
 }
 
 // ---------------------------------------------------------------- Verbinden und trennen
@@ -719,7 +749,7 @@ async function changeCode(p: Places, seen: string, edit: (old: unknown) => Raw |
  */
 export async function connectClaude(id: ClientId, p: Places, want: ServerEntry, seen: string, dirs?: string[]): Promise<ConnectResult> {
   const edit = (old: unknown): Raw => {
-    const e = judgeEntry(old, want) === 'ok' ? old as Raw : mergeEntry(old, want), own = id === 'code' ? {} : APP[id].own, t = { ...e, ...Object.fromEntries(Object.entries(own).filter(([k]) => e[k] === undefined)) }
+    const e: Raw = marked(judgeEntry(old, want) === 'ok' ? old as Raw : mergeEntry(old, want), id), own = id === 'code' ? {} : APP[id].own, t = { ...e, ...Object.fromEntries(Object.entries(own).filter(([k]) => e[k] === undefined)) }
     return dirs ? withDirs(t, dirs, p) : t
   }
   try {

@@ -173,7 +173,7 @@ Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselbe
 3. Dort schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."
 
 - BoardLab ändert nur den Eintrag „boardlab". Andere Server, eigene Angaben und Kommentare bleiben stehen. Die alte Datei wird vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.
-- Unter dem Eintrag steht, ob sich das Programm schon gemeldet hat: „Wartet auf …“ oder „hat sich gemeldet, 15:04“. Erst dann sitzt alles.
+- Unter dem Eintrag steht, ob sich das Programm schon gemeldet hat: „Wartet auf …“ oder „hat sich gemeldet, 15:04“. „verbunden“ steht erst da, wenn die Sitzung sicher aus diesem Eintrag kommt. Bei Einträgen früherer Fassungen hilft dafür „Eintrag ergänzen“.
 - **Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.
 - **Trennen** entfernt nur den Eintrag von BoardLab.
 - Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.
@@ -1016,7 +1016,7 @@ Zwei **abgewinkelte** Leisten legt BoardLab Kante an Kante in eine Ebene. Statt 
 
 #### Zusammenstöße und gemeinsame Netze
 
-**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Durchgesteckte Leisten zählen auf der Seite, auf der sie wirklich sitzen. Bei Platzhaltern, geschätzten Bauhöhen oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
+**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Durchgesteckte Leisten zählen auf der Seite, auf der sie wirklich sitzen. Bei Ersatzdarstellungen, geschätzten Bauhöhen oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
 
 **Netze über alle Platinen** zeigt, was über Stecker und Kabel zusammenhängt. Hier fallen Kurzschlüsse, Spannungskonflikte und doppelte Quellen auf, die erst über eine dritte Platine entstehen, und Platinen ohne gemeinsame Masse.
 
@@ -1126,21 +1126,22 @@ Die Suche läuft nach dem Öffnen im Hintergrund, in dieser Reihenfolge:
 
 Unter **Ansicht → Modelle** steht „x von y mit echtem Modell". Nicht bestückte Teile, Prüfpunkte, Passermarken, Löcher, Lötbrücken und Logos zählen nicht mit.
 
-#### Woran man Platzhalter erkennt
+#### Woran man eine Ersatzdarstellung erkennt
 
-- Ein **Platzhalter** ist durchscheinend und hat eine orange Kante. Höhe und Form sind aus Bauform und Pads geschätzt.
-- Solange ein Modell gesucht oder geladen wird, steht an seinem Platz nur ein grauer Umriss.
-- Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.
-- Vor dem Speichern als STEP oder Bild steht dort, wie viele Platzhalter dabei sind.
+- Eine **Ersatzdarstellung** ist ein gezeichneter Körper mit orangem Rahmen auf der Platine und orangen Winkeln an der Oberkante. Form und Höhe kommen aus Bauform, Pads und den Angaben der Datei, nicht aus einem Modell.
+- Solange ein Modell gesucht oder geladen wird, scheint der Körper durch und hat einen grauen Rahmen.
+- Drosseln, Übertrager und Stromschienen, die nur im Bestückungsdruck stehen, bekommen auch einen Ersatzkörper. Bedingung: Umriss, Bezeichner und Kernform (oder „Cu 12 x 3“) passen zusammen. Abschalten unter **Ansicht → Modelle**. In Stückliste und Prüfung fehlen sie trotzdem, darauf weist die Prüfung hin.
+- Das Schild unten rechts zählt echte Modelle und Ersatzdarstellungen. **Nur Ersatzdarstellungen hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.
+- Vor dem Speichern als STEP oder Bild steht dort, wie viele Ersatzdarstellungen dabei sind.
 
 #### Wenn ein Modell fehlt
 
 - Die Liste der Bauteile ohne echtes Modell nennt je Bauform den Grund.
 - **Datei zuweisen …** gilt für alle Bauteile mit dieser Bauform, auch auf anderen Platinen.
-- **Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Platzhalter. Das wird mit dem Projekt gespeichert.
+- **Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Ersatzdarstellung. Das wird mit dem Projekt gespeichert.
 - **Erneut suchen** fragt Bibliothek und EasyEDA noch einmal.
 
-Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm.
+Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm. Nach dem Laden vergleicht BoardLab das Modell noch einmal mit Bohrungen, Bauhöhe und den Maßen der Platinendatei. Was deutlich abweicht, wird nicht gezeigt.
 
 Gezeichnete Körper gibt es für die üblichen Bauformen, zum Beispiel USB, HDMI, RJ45, D-Sub, JST, Klemmen, Relais, Batteriehalter und Funkmodule. Aufdruck und Farbringe erscheinen nur, wenn der Wert lesbar ist.
 
@@ -2437,7 +2438,7 @@ Feste Regeln finden nur, wofür es eine Regel gibt. Einen falschen Widerstand, e
 
 Die Antworten stehen im Gesamturteil und in der Freigabe unter **Von der KI beurteilt**, getrennt von den Befunden von BoardLab. Findet die KI einen Fehler oder ein Risiko, bleibt die Platine „fast fertig", bis du ihn behebst oder mit Begründung hinnimmst.
 
-Änderst du ein Teil, seine Beschaltung oder das Kupfer daran, ist die Frage wieder offen. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.
+Änderst du ein Teil, seine Beschaltung, eine Spannung, einen Strom oder das Kupfer daran, ist die Frage wieder offen. Widersprechen sich zwei Urteile, bleibt das frühere daneben stehen, und du entscheidest. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.
 
 > ⚠️ **Achtung:** BoardLab prüft, ob der genannte Zustand auf der Platine stimmt. Ob ein Grenzwert aus dem Datenblatt stimmt, den nur die KI nennt, kann es nicht prüfen; im Bericht steht dann „laut KI". Sieh dort selbst nach.
 
@@ -2776,7 +2777,9 @@ Unter einem Rechenwert steht der **Bereich**, in dem der wahre Wert erwartet wir
 - „bisher ok" heißt: gerechnet nur mit den bekannten Leistungen. „ungenau" heißt: Zu diesem Modell ist kein Bereich bekannt.
 - **Veraltet** heißt: Seit der Rechnung hat sich etwas geändert. Neu rechnen.
 
-**Was BoardLab noch wissen möchte** im Schritt Strom & Wärme sammelt die fehlenden Angaben mit einem Eingabefeld. Deine Antworten gelten ab der nächsten Rechnung.
+**Was BoardLab noch wissen möchte** im Schritt Strom & Wärme sammelt die fehlenden Angaben mit einem Eingabefeld, eine Frage je Bauteiltyp, das Wichtigste zuerst. Gefragt wird nur, was die Temperatur dort um mindestens 10 K ändern kann. Deine Antworten gelten ab der nächsten Rechnung.
+
+Die meisten Verluste rechnet BoardLab selbst aus Netzspannungen, Strömen, Datenblatt- und Katalogwerten. „Grob geschätzt" heißt: Fest steht nur eine Obergrenze. Eine Schätzung bestätigt nie, dass die Temperatur hält. Führt ein Ausgang an eine Klemme oder ein unbekanntes Teil, fragt BoardLab nach. Am meisten hilft darum, die Spannung und den Strom der Versorgung einzutragen.
 
 > ⚠️ **Achtung:** Der Bereich deckt bekannte Unsicherheiten ab, keine Fehler im Aufbau: eine falsch eingetragene Leistung, ein falscher Lagenaufbau oder eine schlechte Lötstelle stehen nicht darin.
 
