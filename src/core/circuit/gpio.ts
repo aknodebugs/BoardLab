@@ -40,3 +40,30 @@ export function gpioOfPart(board: Board, f: Footprint): Map<string, number> {
   }
   return out
 }
+
+// ---------- Von Hand eingetragene Nummern ----------
+type GpioCfg = { gpio: Record<string, number>; gpioNr?: 2 }
+/** Nummern eintragen (null löscht). Vermerkt die Zählweise, damit sie beim Laden niemand für alte hält */
+export function setzeGpio<C extends GpioCfg>(cfg: C, neu: Record<string, number | null>): C {
+  const gpio = { ...cfg.gpio }; for (const [k, n] of Object.entries(neu)) if (n === null) delete gpio[k]; else gpio[k] = n
+  return { ...cfg, gpio, gpioNr: 2 }
+}
+/**
+ * Gespeicherte Nummern früherer Versionen auf die heutigen umrechnen. Bis 0.21 zählten alle ARM-Controller gleich: Port A bis G zu je 16 ab 128, beim SAMD Pin 16 bis 31
+ * eines Ports ab 512. Heute liegt dort, wo früher PE0 stand, beim SAMD PA16. Ohne Vermerk der Zählweise gilt darum die alte. Was der Controller nicht hat oder was
+ * keine Nummer war, fällt weg und steht in weg: Es darf nie still auf einen anderen Pin zeigen.
+ */
+export function alteNummern<C extends object>(board: Pick<Board, 'footprints'>, cfg: C): { cfg: C; weg: string[] } {
+  const c = cfg as C & Partial<GpioCfg>, weg: string[] = []
+  if (c.gpioNr === 2 || !c.gpio || typeof c.gpio !== 'object' || Array.isArray(c.gpio) || !Object.keys(c.gpio).length) return { cfg, weg }
+  const gpio: Record<string, number> = {}
+  for (const [key, n] of Object.entries(c.gpio)) {
+    const f = board.footprints.find(x => key.startsWith(x.ref + '.') && x.pads.some(p => p.num === key.slice(x.ref.length + 1))) ?? board.footprints.find(x => x.ref === key.slice(0, key.lastIndexOf('.'))), t = f && targetOf(f.value)
+    if (!Number.isInteger(n) || n < 0) { weg.push(key); continue }
+    if (n < 128 || (t && t.id !== 'arm')) { gpio[key] = n; continue }
+    const oben = n >= 512, port = oben ? n - 512 >> 5 : n - 128 >> 4, bit = oben ? n - 512 & 31 : n - 128 & 15, name = port < 7 && (!oben || bit > 15) ? `P${String.fromCharCode(65 + port)}${bit}` : undefined
+    const nr = t && name ? portPin(t, name[1], bit) : undefined
+    if (nr === undefined) weg.push(name ? `${key} (${name})` : key); else gpio[key] = nr
+  }
+  return { cfg: { ...cfg, gpio, gpioNr: 2, ...(weg.length ? { gpioWeg: weg } : {}) }, weg }
+}

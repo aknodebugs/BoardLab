@@ -282,7 +282,7 @@ export function App() {
     return () => window.removeEventListener('keydown', on, true)
   }, [])
   /** gemerkte Eingaben der offenen Platine je Feld; oldInputs: aus einer früheren Version nur unter dem gleichen Namen gefunden */
-  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false), inputTrail = useRef(new InputTrail())
+  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false), lostPins = useRef<string[]>([]), inputTrail = useRef(new InputTrail())
   const readJson = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? '') as T } catch { return d } }
   const [lib, setLib] = useState<PartLibrary>(() => readJson('boardlab:parts', {}))
   const [sinks, setSinks] = useState<Record<string, string>>({})
@@ -462,6 +462,7 @@ export function App() {
   const endPeek = useRef<() => void>(() => undefined), stand = useRef<Board | null>(null)
   /** Das offene Projekt gehört jetzt zu path (oder zu keiner Datei): der Hauptprozess sperrt sie bzw. gibt die alte Sperre frei */
   const attach = useCallback((path: string | null, /** Vergleichsstand der Datei aus docEdges */ back?: Promise<unknown>, /** eben aus dieser Datei gelesen */ opened = false) => {
+    if (lostPins.current.length) { const l = lostPins.current; lostPins.current = []; window.setTimeout(() => notifyRef.current(`${l.length === 1 ? 'Eine Pin-Zuordnung' : `${l.length} Pin-Zuordnungen`} aus einer früheren Version entfernt, weil dieser Controller den Pin nicht hat: ${l.slice(0, 6).join(', ')}${l.length > 6 ? ' …' : ''}. Bitte unter „Zuordnung der Pins“ neu eintragen.`, 'info', 20000), oldInputs.current ? 5200 : 1200) }
     if (oldInputs.current) { oldInputs.current = false; window.setTimeout(() => notifyRef.current('Eigene Leistungen und Ströme aus einer früheren Version übernommen. Damals zählte nur der Dateiname: Bitte im Schritt „Strom & Wärme“ prüfen, ob sie zu dieser Platine gehören.', 'info'), 1200) }
     const n = ++attachSeq.current
     docSeq.current++
@@ -490,7 +491,7 @@ export function App() {
       let pw = presetPower ?? {}
       const kept = readInputs(b), { v } = kept; inputTrail.current.open(b)
       if (presetPower) { delete v.power; delete v.sinks; kept.old = false } else pw = readText(v.power, {})
-      inputsV.current = v; oldInputs.current = kept.old
+      inputsV.current = v; oldInputs.current = kept.old; lostPins.current = kept.pins
       setPowers(pw); setLoadCase('typ'); otherCase.current = null; setCard('')
       setSinks(readText(v.sinks, {}))
       setBaseline(null)
