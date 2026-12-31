@@ -8,7 +8,7 @@ import { ohmOf } from '../parts/resolve'
 import { vrefOf } from '../sim/models'
 import { chipTable } from './chipReview'
 import { deratingChecks, limitCtx, show, type LimitCheck, type LimitCtx } from './derating'
-import { checkFault, checkOk, factsOf, saidText, type Claim, type Facts, type FaultKind } from './evidence'
+import { checkFault, checkOk, factsOf, placeOf, saidText, type Claim, type Facts, type FaultKind } from './evidence'
 import { guidedBlocks, type GuidedPoint, type Judged, type JudgedLine, type JudgeVerdict, type LineState } from './guided'
 import { designReview, openPoints, type ReviewFinding } from './review'
 import { par, tools } from './valueRules'
@@ -167,7 +167,7 @@ export const TRIES = 2
 export const CHECK_STEP = 'G'
 /** Der Schritt zu einer Kennung; die Gegenprobe heißt G und steht am Ende */
 /** „unklar", nur weil niemand verglichen hat: Der Vergleich ist gerade die Aufgabe */
-export const LAZY = /nicht (?:\S+ ){0,4}(?:verglichen|geprüft|überprüft|nachgeschlagen|abgeglichen)|keine (?:BoardLab-)?Regel|Regelcheck|keine Prüfung/i
+export const LAZY = /nicht (?:\S+ ){0,4}(?:verglichen|geprüft|überprüft|nachgeschlagen|abgeglichen|verifiziert|bestätigt)|(?:Daten|Datenblatt|Angaben?|Informationen?)(?: \S+)? fehl(?:en|t)|keine Daten|unbekannt|keine (?:BoardLab-)?Regel|Regelcheck|keine Prüfung/i
 export function answer(board: Board, stepId: string, answers: readonly LineAnswer[], o: { model?: string; tries: Map<string, number>; date?: string; /** LAZY einmal zurückweisen */ press?: boolean }): Reply {
   const plan = reviewPlan(board), again = stepId.trim().toUpperCase().startsWith(CHECK_STEP), lines = again ? checkLines(board, plan) : linesOf(board, plan).filter(l => l.step.id === stepId.trim() && !l.line.gap)
   if (!lines.length) throw new Error(`Den Schritt ${stepId} gibt es nicht oder die Platine hat sich geändert. review_board ohne Angaben nennt den aktuellen Schritt.`)
@@ -184,11 +184,11 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
     if (l.had && !again || l.whole) { accepted.push(l.z); continue }
     const was = again ? l.had : undefined, why = (a.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 600), source = (a.source ?? was?.source ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
     if (a.state === 'unklar' && o.press && !again && LAZY.test(why) && !o.tries.has(`${l.line.point.id}|${l.line.key}`)) { o.tries.set(`${l.line.point.id}|${l.line.key}`, 0); rejected.push({ line: l.z, why: 'Der Vergleich ist deine Aufgabe. Mit deinem Fachwissen zu diesem Typ und der üblichen Beschaltung entscheiden: ok oder Risiko. Bleibt es unklar, in why nennen, welche Angabe fehlt.' }); continue }
-    if (a.state === 'unklar') { fresh.set(l, { ...base, state: 'unklar', why: why || 'Vom Modell nicht beurteilt', ...(was ? { withdrawn: true } : {}) }); accepted.push(l.z); continue }
+    if (a.state === 'unklar') { fresh.set(l, { ...base, state: 'unklar', why: why || 'Vom Modell nicht beurteilt', ...(was ? { withdrawn: true, place: was.place } : {}) }); accepted.push(l.z); continue }
     if (why.length < 12) { refuse(l, 'why fehlt: in einem Satz, was verglichen wurde und mit welchem Ergebnis.'); continue }
     if (a.state === 'ok') {
       const r = checkOk(plan.facts, { why, source, calc: a.calc }, stepSeen(l.step), plan.said); if (r.no) { refuse(l, r.no); continue }
-      fresh.set(l, { ...base, state: 'ok', why, ...(source ? { source } : {}), ...(r.calc ? { calc: r.calc } : {}), ...(r.own.length ? { own: r.own.slice(0, 6) } : {}), ...(was ? { withdrawn: true } : {}) }); accepted.push(l.z); continue
+      fresh.set(l, { ...base, state: 'ok', why, ...(source ? { source } : {}), ...(r.calc ? { calc: r.calc } : {}), ...(r.own.length ? { own: r.own.slice(0, 6) } : {}), ...(was ? { withdrawn: true, place: was.place } : {}) }); accepted.push(l.z); continue
     }
     // In der Gegenprobe reicht „bleibt dabei"; geprüft ist der Fund schon
     if (was && !a.kind && !a.place) { fresh.set(l, { ...was, state: a.state, twice: true, why: cut(`${was.why} Gegenprobe: ${why}`, 900) }); accepted.push(l.z); continue }
@@ -200,8 +200,18 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
   if (answers.length) for (const l of lines) if (!seenLines.has(l.z) && !l.had !== again && !l.whole) refuse(l, 'keine Antwort zu dieser Zeile.')
   return { board: fresh.size ? store(board, plan, fresh, o.model, o.date) : board, accepted, rejected }
 }
-/** Funde für die Gegenprobe, höchstens vier auf einmal; die Nummern gelten nur dort */
-export const checkLines = (board: Board, plan = reviewPlan(board)): LineAt[] => progress(board, plan).again.slice(0, 4).map((l, i) => ({ ...l, z: `Z${i + 1}` }))
+/** Funde für die Gegenprobe, höchstens vier auf einmal. Die Nummer ist die Stelle in der ganzen Platine und bleibt gleich, wenn ein Fund erledigt ist */
+export function checkLines(board: Board, plan = reviewPlan(board)): LineAt[] {
+  const at = new Map(plan.steps.flatMap(s => s.lines).map((l, i) => [l, `Z${i + 1}`])); return progress(board, plan).again.slice(0, 4).map(l => ({ ...l, z: at.get(l.line)! }))
+}
+/** Wo die Stelle eines Funds wirklich liegt: Kleine Modelle halten einen Widerstand gern für einen anderen */
+export function placeFacts(plan: Plan, l: JudgedLine): string[] {
+  const { c } = plan.facts, peers = (n: number, f?: Footprint) => { const o = [...new Set(c.on(n).filter(q => q.f !== f).map(q => `${q.f.ref}${q.f.value ? ` ${q.f.value}` : ''}${/^(U|Q|J|IC|T)/.test(q.f.ref) ? ` Pin ${c.roles(q.f).get(q.pad.num) || q.pad.num}` : ''}`))]; return o.length > 8 ? `${o.slice(0, 5).join(', ')} … (${o.length} Teile)` : o.join(', ') || 'sonst nichts' }
+  return (l.place ?? '').split(/[,;]|\s(?:und|and)\s/).slice(0, 3).flatMap(t => {
+    const p = placeOf(plan.facts, t); if (typeof p === 'string') return []
+    const nets = p.net !== undefined ? [p.net] : p.f ? c.nets(p.f).slice(0, 4) : []; return [`${p.text}${p.f?.value ? ` (${p.f.value})` : ''} liegt an ${nets.map(n => c.gnd(n) ? 'Masse' : `${c.name(n)}: ${peers(n, p.f)}`).join(' | ') || 'keinem Netz'}`]
+  })
+}
 
 const VERDICT = (l: readonly JudgedLine[]): JudgeVerdict => l.some(x => x.state === 'Fehler') ? 'Fehler' : l.some(x => x.state === 'Risiko') ? 'Risiko' : l.some(x => x.state === 'unklar') ? 'nicht beurteilbar' : 'in Ordnung'
 export const faultText = (l: JudgedLine): string => `${l.place}: ${l.is ? `ist ${l.is}, ` : ''}soll ${l.should}. ${l.why}${l.calc ? ` Rechnung: ${l.calc}.` : ''}`
@@ -223,7 +233,7 @@ export function reviewReport(board: Board, extra: { rules?: string[] } = {}): st
   const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(f => (f.severity === 'error' || f.severity === 'warn') && !f.unknown), ai = p.faults.map(l => l.had!), out: string[] = [], n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
   const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), unsure = p.done.filter(l => l.had?.state === 'unklar'), ok = p.done.filter(l => l.had?.state === 'ok')
   out.push(`# Prüfbericht ${board.name}`, '', `Von BoardLab gemeldet: ${n(own.filter(f => f.severity === 'error').length, 'Fehler', 'Fehler')}, ${n(own.filter(f => f.severity === 'warn').length, 'Warnung', 'Warnungen')}. Von der KI${by ? ` (${by})` : ''} zusätzlich gefunden: ${ai.length}. ${p.open.length ? `Unvollständig: ${n(p.open.length, 'Zeile', 'Zeilen')} von ${p.total} nicht angesehen.` : `Alle ${p.total} Zeilen beantwortet, davon ${unsure.length} nicht beurteilbar.`}`)
-  out.push('', `Belegte Fehler und Warnungen sind nur die ${own.length + ai.length} Punkte in den nächsten beiden Abschnitten${own.length + ai.length ? '' : ', also keine'}. Was unter „Nicht geprüft" steht, ist kein Mangel und gehört in keine Fehlerliste.`)
+  out.push('', `${own.length + ai.length ? `Belegte Fehler und Warnungen stehen nur in den nächsten beiden Abschnitten, zusammen ${own.length + ai.length}.` : 'Belegte Fehler und Warnungen: keine.'} Was unter „Nicht geprüft" steht, ist kein Mangel und gehört in keine Fehlerliste.`)
   out.push('', '## Von BoardLab gemeldet'); if (own.length) own.forEach((f, i) => out.push(`${i + 1}. ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 420)} (Quelle: ${cut(f.source, 160)})`)); else out.push('Keine Fehler oder Warnungen aus der Entwurfsprüfung.')
   if (extra.rules?.length) out.push('', '## Regeln und Fertigung', ...extra.rules.map(r => `- ${r}`))
   out.push('', '## Von der KI gefunden'); if (ai.length) { out.push('Der Ist-Zustand ist gegen die Platine geprüft. Ob die Vorgabe stimmt, steht je Punkt dabei.'); ai.forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${faultText(l)} (Vorgabe: ${l.backed ? 'aus den Daten von BoardLab' : `laut KI, nicht von BoardLab bestätigt, vor einer Änderung im Datenblatt nachsehen`}; Quelle: ${l.source}${l.twice ? '' : '; ohne Gegenprobe'})`)) } else out.push(p.open.length ? 'Bisher nichts.' : 'Nichts, was sich belegen ließ.')
@@ -232,5 +242,14 @@ export function reviewReport(board: Board, extra: { rules?: string[] } = {}): st
   for (const l of unsure.slice(0, 40)) out.push(`- ${l.step.title.split(' mit ')[0]}, ${cut(l.line.text, 90)}: ${cut(l.had!.why, 140)}`); if (unsure.length > 40) out.push(`- ${unsure.length - 40} weitere Zeilen nicht beurteilt`)
   if (p.open.length) out.push(`- ${n(p.open.length, 'Zeile', 'Zeilen')} noch nicht angesehen: ${[...new Set(p.open.map(l => l.step.id))].slice(0, 12).join(', ')}`)
   out.push('', '## Angesehen, nichts zu beanstanden', ok.length ? `${ok.length} Zeilen. Das ist das Urteil der KI, keine Prüfung durch BoardLab. ${n(ok.filter(l => l.had!.own?.length).length, 'Zeile stützt', 'Zeilen stützen')} sich auf Zahlen, die nur von der KI kommen.` : 'Nichts.', '', 'Ob bestellt werden kann, sagt release_check.')
+  return out.join('\n')
+}
+/** Kurzfassung zum wörtlichen Weitergeben: Beim eigenen Zusammenfassen holen kleine Modelle Zurückgewiesenes wieder hervor */
+export function reviewSummary(board: Board): string {
+  const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(f => (f.severity === 'error' || f.severity === 'warn') && !f.unknown), ai = p.faults.map(l => l.had!), unsure = p.done.filter(l => l.had?.state === 'unklar').length, out: string[] = []
+  if (own.length) { out.push('Von BoardLab gemeldet:'); own.slice(0, 12).forEach((f, i) => out.push(`${i + 1}. ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 220)}`)); if (own.length > 12) out.push(`… und ${own.length - 12} weitere, siehe Bericht`) }
+  if (ai.length) { out.push('Von der KI gefunden:'); ai.slice(0, 12).forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${cut(faultText(l), 260)}${l.backed ? '' : ' Vorgabe laut KI, im Datenblatt nachsehen.'}`)); if (ai.length > 12) out.push(`… und ${ai.length - 12} weitere, siehe Bericht`) }
+  if (!own.length && !ai.length) out.push('Kein belegter Fehler und keine belegte Warnung.')
+  out.push(`Nicht geprüft: ${plan.gaps.length} Punkte, zu denen Angaben fehlen, und ${unsure} von ${p.total} Zeilen, die die KI nicht beurteilen konnte. Das ist weder ein Fehler noch „in Ordnung".`, 'Ob bestellt werden kann, entscheidet die Schlussprüfung.')
   return out.join('\n')
 }

@@ -114,11 +114,11 @@ const foreign = (text: string, have: Quantity[]) => [...new Set(quantities(text)
 const partQty = (f: Footprint): Quantity[] => { const o = /^(R|RN|RS|FB)/i.test(f.ref) ? ohmOf(f) : undefined, c = /^C/i.test(f.ref) ? faradOf(f) : undefined; return [...quantities(f.value), ...(o !== undefined ? [{ v: o, unit: 'Ω' }] : []), ...(c !== undefined ? [{ v: c, unit: 'F' }] : [])] }
 
 /** Rechnung prüfen: Ergebnis und Zahlen, die in den Daten nicht vorkommen */
-function sums(calc: string | undefined, have: Quantity[]): { value?: number; error?: string; loose: string[] } {
-  if (!calc?.trim()) return { loose: [] }
-  const r = evaluate(calc); if ('error' in r) return { error: r.error, loose: [] }
+function sums(calc: string | undefined, have: Quantity[]): { value?: number; error?: string; loose: string[]; /** eingesetzte Zahlen */ used: number[] } {
+  if (!calc?.trim()) return { loose: [], used: [] }
+  const r = evaluate(calc); if ('error' in r) return { error: r.error, loose: [], used: [] }
   const ok = (v: number) => [1, 2, 3, 4, 100].includes(v) || have.some(k => [1, 1e3, 1e6, 1e9, 1e12, 1e-3, 1e-6].some(s => near(Math.abs(k.v), v * s)))
-  return { value: r.value, loose: [...new Set(r.used.filter(v => !ok(v)).map(v => String(+v.toPrecision(4)).replace('.', ',')))] }
+  return { value: r.value, used: r.used, loose: [...new Set(r.used.filter(v => !ok(v)).map(v => String(+v.toPrecision(4)).replace('.', ',')))] }
 }
 /** Bauart hinter einem „fehlt …" */
 const CLASS: [RegExp, RegExp, string][] = [[/kondens|elko|entkopp|abblock|stütz|\d\s*[µunp]F/i, /^C/, 'ein Kondensator'], [/widerst|pull|abschluss|terminier|\d\s*(?:k|Ω|Ohm)/i, /^R/, 'ein Widerstand'], [/diode|TVS|ESD|schutz/i, /^(D|ZD|TVS|U)/, 'ein Schutzbauteil oder eine Diode'], [/spule|drossel|ferrit/i, /^(L|FB)/, 'eine Drossel'], [/sicherung/i, /^F\d/, 'eine Sicherung']]
@@ -148,8 +148,8 @@ export function checkFault(x: Facts, a: Claim, seen: string, said: string): Chec
   const have = [...quantities(seen), ...at.flatMap(s => s.f ? partQty(s.f) : [])], s = sums(a.calc, have); if (s.error) return fail(`calc lässt sich nicht rechnen: ${s.error}.`)
   const is = quantities(a.is ?? ''), want = quantities(a.should), calcd = (q: Quantity) => s.value !== undefined && near(Math.abs(q.v), Math.abs(s.value), 0.05)
   const calc = s.value !== undefined ? `${a.calc!.split('=')[0].trim()} = ${+s.value.toPrecision(4)}`.replace(/(\d)\.(\d)/g, '$1,$2') : undefined
-  const wrong = is.find(q => !known(have, q) && !calcd(q)); if (wrong) return fail(s.value !== undefined ? `${text2(wrong)} stimmt nicht: ${calc}.` : `${text2(wrong)} steht nicht in den Daten. Die Rechnung mit calc mitschicken (nur Zahlen und + − × ÷) oder den Wert aus den Daten nehmen.`)
-  const stray = foreign(a.why, [...have, ...is, ...want]).filter(t => !quantities(t).some(calcd)); if (stray.length) return fail(`${stray.slice(0, 3).join(', ')} ist nicht belegt: weder in den Daten noch in calc. Weglassen oder mit calc rechnen.`)
+  const wrong = is.find(q => !known(have, q) && !calcd(q) && !s.used.some(v => near(Math.abs(q.v), v))); if (wrong) return fail(s.value !== undefined ? `${text2(wrong)} stimmt nicht: ${calc}.` : `${text2(wrong)} steht nicht in den Daten. Die Rechnung mit calc mitschicken (nur Zahlen und + − × ÷) oder den Wert aus den Daten nehmen.`)
+  const stray = foreign(a.why, [...have, ...is, ...want]).filter(t => !quantities(t).some(q => calcd(q) || s.used.some(v => near(Math.abs(q.v), v)))); if (stray.length) return fail(`${stray.slice(0, 3).join(', ')} ist nicht belegt: weder in den Daten noch in calc. Weglassen oder mit calc rechnen.`)
   if (s.loose.length) own.push(...s.loose)
   let backed = want.length > 0 && want.every(q => known(quantities(seen), q))
   if (a.kind === 'Grenzwert') {
