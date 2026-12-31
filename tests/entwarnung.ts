@@ -4,6 +4,7 @@ import { netCurrents, trackLoads } from '../src/core/current/ampacity'
 import { farAmps, indicator, inOwnPad, smallDiode } from '../src/core/current/loadPath'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
+import { stageNeed } from '../src/core/design/powerStage'
 import { thinTracks } from '../src/core/edit/route/pinch'
 import { ipc2221Width, runChecks } from '../src/core/checks'
 import { stressTest } from '../src/core/quality/stress'
@@ -80,6 +81,18 @@ console.log('Dünne Bahn ohne breites Kupfer')
     b.tracks.push({ layer: 'F.Cu', a: p, b: at(b, 'Q1', '3'), w, net: n }); return { level: trackLoads(b)[0].level, drc: thinTracks(b, () => ipc2221Width(a, 0.035, 10, true)) }
   }
   const hot = run(0.3, 4, 3); ok(hot.level === 'weak' && hot.drc[0] && !hot.drc[0].short, `0,3 × 4 mm zwischen zwei Pads an 3 A: Fehler, ${hot.drc[0]?.heat?.dT.toFixed(0)} K`); ok(run(0.25, 3, 1).drc[0]?.short, 'knapp darunter (12 K in Luft gerechnet): Warnung'); ok(!run(0.3, 4, 0.9).drc.length, '0,3 mm an 0,9 A: still')
+}
+console.log('Innenlage ohne Angabe der Kupferdicke')
+{
+  // Zwei breite Bahnen auf In1.Cu, dazwischen eine Engstelle 0,4 × 3 mm an 3 A
+  const run = (cu: Record<string, number>) => {
+    const b = schaltung([['J1', 'Klemme', 'TB', '1:BUS 2:GND'], ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND']], { BUS: 3 }), n = b.nets.indexOf('BUS'), t = (x: number, x2: number, w: number) => b.tracks.push({ layer: 'In1.Cu', a: { x, y: 50 }, b: { x: x2, y: 50 }, w, net: n })
+    for (const [r, k, x] of [['J1', '1', 10], ['Q1', '2', 60]] as const) { const f = b.footprints.find(q => q.ref === r)!, p = f.pads.find(q => q.num === k)!; move(f, x - p.at.x, 50 - p.at.y); p.type = 'thru'; p.layers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; p.drill = { d: 1 } as never }
+    b.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; b.copperThickness = cu; t(10, 34, 12); t(34, 37, 0.4); t(37, 60, 12); return thinTracks(b, () => 1.3, undefined, true)[0]?.heat?.dT ?? NaN
+  }
+  const none = run({ 'F.Cu': 0.035, 'B.Cu': 0.035 }), half = run({ 'F.Cu': 0.035, 'In1.Cu': 0.0175, 'In2.Cu': 0.0175, 'B.Cu': 0.035 }), full = run({ 'F.Cu': 0.035, 'In1.Cu': 0.035, 'In2.Cu': 0.035, 'B.Cu': 0.035 })
+  ok(Math.abs(none - half) < 1e-6 && half > 3.5 * full, `gerechnet wird mit 17,5 µm wie überall sonst (${none.toFixed(1)} K, mit 17,5 µm ${half.toFixed(1)} K, mit 35 µm ${full.toFixed(1)} K)`)
+  const bare = schaltung([['J1', 'K', 'TB', '1:A 2:GND']]); bare.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; bare.copperThickness = {}; ok(stageNeed(bare, 'In1.Cu', 5) > 1.9 * stageNeed(bare, 'F.Cu', 5), 'auch die Breite der Leistungsfläche innen')
 }
 console.log('Stück am Rand einer breiten Bahn')
 {
@@ -195,16 +208,19 @@ console.log('Kleiner Verbraucher an einem großen Netz')
 console.log('Viele kleine Teile hinter einer Bahn')
 {
   // Der Abzweig beginnt am Pad des großen Verbrauchers: Sein erstes Stück liegt mit Pad und Stamm auf einem Kreis
-  const run = (count: number, part: (i: number) => P) => {
+  const same: [boolean, string][] = [], run = (count: number, part: (i: number) => P) => {
     const b = schaltung([J('+5V'), ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:+5V 3/S:GND'], ...Array.from({ length: count }, (_, i) => part(i + 1))], { '+5V': 5 }), n = b.nets.indexOf('+5V'), t = (x: number, y: number, x2: number, y2: number, w: number) => b.tracks.push({ layer: 'F.Cu', a: { x, y }, b: { x: x2, y: y2 }, w, net: n })
     const put = (f: Board['footprints'][number], x: number, y: number) => { const p = f.pads.find(q => q.net === n)!; move(f, x - p.at.x, y - p.at.y) }
     put(b.footprints[0], 0, 0); put(b.footprints[1], 40, 0); b.footprints.slice(2).forEach((f, i) => put(f, 40 + i * 15, 80))
     t(0, 0, 40, 0, 8); t(40, 0, 40, 60, 0.3); t(40, 60, 41 + (count - 1) * 15, 60, 8); for (let i = 0; i < count; i++) t(40 + i * 15, 60, 40 + i * 15, 80, 3)
-    return trackLoads(b).find(x => x.name === '+5V')!.weak.includes(1)
+    const r = rulesOf(b); b.rules = { ...r, classes: [{ name: 'Leistung', nets: ['+5V'], trackWidth: ipc2221Width(5, 0.035, 10, true), clearance: 0.2 } as never] }
+    const weak = trackLoads(b).find(x => x.name === '+5V')!.weak.includes(1), drc = thinTracks(b, () => ipc2221Width(5, 0.035, 10, true)).find(x => x.t === b.tracks[1]); same.push([weak, drc ? drc.soft ? 'warn' : 'error' : 'still'])
+    return weak
   }
   const reg = (i: number): P => [`U${i}`, '74HC595', 'SOIC-16', `16/VCC:+5V 8/GND:GND 15/QA:O${i}`], led = (lib: string) => (i: number): P => [`LED${i}`, 'WS2812B', lib, `1/VDD:+5V 2/DOUT:O${i} 3/VSS:GND 4/DIN:O${i - 1}`]
   ok(run(20, reg), '20 Schieberegister (zusammen 1,4 A) über 0,3 mm ab dem Pad: gemeldet'); ok(!run(6, reg), '6 davon (0,4 A): still')
   ok(run(24, led('LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm')) && run(24, led('LED-SMD_4P-L5.0-W5.0-TL_WS2812B')), '24 WS2812B (zusammen 1,4 A) über 0,3 mm: gemeldet, gleich wie das Footprint heißt')
+  ok(same.every(([weak, drc]) => weak === (drc !== 'still')) && same[0][1] === 'warn', `Regelprüfung und Ampel urteilen über den Seitenzweig gleich; beim Höchststrom kleiner Teile als Warnung (${same.map(([w, d]) => `${w ? 'zu schmal' : 'still'}/${d}`).join(', ')})`)
   const lamp = (value: string, lib: string, pads: string) => indicator(schaltung([['LED1', value, lib, pads]]).footprints[0]); ok(lamp('rot', 'LED_THT:LED_D5.0mm', '1/K:GND 2/A:X') && !lamp('LED RGB', 'LED_THT:LED_D5.0mm-4_RGB', '1/R:R 2/A:X 3/G:G 4/B:B') && !lamp('SK6812', 'LED_THT:LED_D5.0mm', '1/K:GND 2/A:X'), '5-mm-LED mit zwei Beinen ist eine Anzeige-LED, RGB und SK6812 nicht')
 }
 console.log('Einzelnes Via zwischen zwei Flächen')

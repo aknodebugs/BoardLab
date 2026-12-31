@@ -5,6 +5,8 @@
 import { isCoaxJack } from '../parts/coax'
 import { viaOn, type Board, type Footprint, type Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
+import { foil } from '../current/barrel'
+import { OUTER_CU } from '../edit/layers'
 import { rulesOf } from '../rules'
 import { netLengths } from '../edit/lengths'
 import { untidy } from '../edit/route/neat'
@@ -101,7 +103,7 @@ export function routeMetrics(board: Board): RouteMetrics {
   const old = cache.get(board); if (old) return old
   const { ground, plane, rails, pads, area } = netInfo(board), segs = segsByNet(board), rules = rulesOf(board), name = (n: number) => clean(board.nets[n])
   const viasOf = new Map<number, Board['vias']>(); for (const v of board.vias) { const l = viasOf.get(v.net); if (l) l.push(v); else viasOf.set(v.net, [v]) }
-  const thick = (l: string) => board.copperThickness[l] || 0.035
+  const thick = (l: string) => foil(board, l) || OUTER_CU
   const ohm = (e: Edge) => e.w > 0 ? RHO * e.len / (e.w * thick(e.layer)) : e.w < 0 ? 1 : e.kind === 'via' ? 0.5 : 0
 
   // ---------- je Verbindung ----------

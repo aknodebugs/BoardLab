@@ -6,6 +6,7 @@ import { ipc2221Width } from '../../checks'
 import { CL } from '../../clip'
 import { distToSegment, padOutline, pointInPoly } from '../../geom'
 import { viaCurrent } from '../../current/ampacity'
+import { foil } from '../../current/barrel'
 import { neckSegments } from '../../drc'
 import { checkLayout } from '../copper'
 import { newPour } from '../edit'
@@ -60,7 +61,7 @@ function weak(b: Board, n: number, w: number): Track[] {
 /** dieselbe Versorgung auf der Gegenseite noch einmal führen und beide Lagen vor und hinter jeder Engstelle mit Vias verbinden */
 function addPlate(b: Board, n: number, ts: Track[], w: number, via: { d: number; drill: number }): Board {
   const top = b.copperLayers[0], bot = b.copperLayers[b.copperLayers.length - 1]; if (top === bot) return b
-  const cu = b.copperThickness?.[top] ?? 0.035, cl = new Clearance(b), vias: Via[] = [], r4 = (v: number) => Math.round(v * 1e4) / 1e4
+  const cu = foil(b, top), cl = new Clearance(b), vias: Via[] = [], r4 = (v: number) => Math.round(v * 1e4) / 1e4
   // kräftige Vias zuerst, wo Platz ist
   const sizes = [{ d: 0.8, drill: 0.4 }, via, { d: 0.6, drill: 0.3 }].filter((v, i, l) => v.d <= 1 && v.d >= via.d - 1e-9 || i === l.length - 1).sort((p, q) => q.d - p.d)
   const pads = b.footprints.flatMap(f => f.pads.filter(p => p.net === n && p.type !== 'np_thru'))
@@ -126,7 +127,7 @@ export function stripWidth(board: Board, t: Track, need?: number): number {
   const firm = board.zones.filter(z => z.net === t.net && z.filled && z.pour !== undefined && board.pours?.[z.pour]?.firm), zs = firm.filter(z => z.layer === t.layer)
   if (!firm.length || t.m) return t.w
   const L = Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y); if (L < 1e-6) return t.w
-  const u = { x: (t.b.x - t.a.x) / L, y: (t.b.y - t.a.y) / L }, v = { x: -u.y, y: u.x }, n = Math.max(1, Math.ceil(L / 0.5)), cu = (l: string) => board.copperThickness?.[l] ?? 0.035
+  const u = { x: (t.b.x - t.a.x) / L, y: (t.b.y - t.a.y) / L }, v = { x: -u.y, y: u.x }, n = Math.max(1, Math.ceil(L / 0.5)), cu = (l: string) => foil(board, l)
   const outer = [board.copperLayers[0], board.copperLayers[board.copperLayers.length - 1]], back = need && outer.includes(t.layer) ? firm.filter(z => z.layer !== t.layer && outer.includes(z.layer)) : []
   // je zusammenhängendem Stück der Gegenseite: nur Vias, die dieses Stück mit dem Kupfer auf der Lage der Bahn verbinden
   const has = (z: Zone, k: number, p: Vec2) => pointInPoly(p.x, p.y, z.polys[k]) && !(z.holes?.[k] ?? []).some(h => pointInPoly(p.x, p.y, h)), here = (p: Vec2) => zs.some(z => z.polys.some((_, k) => has(z, k, p)))
