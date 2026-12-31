@@ -101,6 +101,7 @@ import { CommandPalette, VIEW_CMDS, type Command } from './commandPalette'
 import { Icon } from './icons'
 import { useTheme, THEME_LABEL } from './theme'
 import { countFindings, type StepCounts } from './statusJob'
+import { SheetHost } from './sheets'
 import { HeadBar, ELECTRIC_KEY, type HeadCard } from './headBar'
 import { inverse, renameByRef, renameInputs, renameSim, renameTerms, type RefMap } from '@core/schematic/refs'
 import { InputTrail, readInputs, withInputs } from './boardInputs'
@@ -2114,7 +2115,7 @@ export function App() {
               onChange={b => editBoard(b, { view: true })} showSpot={r => { setSelected(r); viewer.current?.focus(r) }} quickNets={quickNets} /> },
                 { id: 'bringup', label: 'Inbetriebnahme', node: <BringupPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={powers} thermal={result} ambient={settings.ambient}
               onChange={b => editBoard(b, { view: true })} showSpot={s => { setSelected(s.ref); viewer.current?.focus(s.ref) }} /> },
-                { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} onChange={b => editBoard(b, { view: true })} /> }
+                { id: 'datasheets', label: `Datenblätter${board.datasheets ? ` (${Object.keys(board.datasheets).length})` : ''}`, help: 'datasheets', node: <DatasheetPanel board={board} showPart={r => { setSelected(r); setTab('view'); viewer.current?.focus(r) }} onChange={b => editBoard(b, { view: true })} /> }
               ]} />}
             {tab === 'emc' && <EmcPanel board={board} result={emc} run={runEmc} selNet={emcNet} setSelNet={setEmcNet} selLoop={emcLoop} setSelLoop={setEmcLoop} />}
             {tab === 'checks' && <ChecksPanel ai={aiTo} source={source.src ? source : undefined} onFix={b => editBoard(b)} board={board} result={result} pkgs={pkgs} lib={lib} powers={effPowers} extra={emc?.findings ?? NO_FINDINGS} onChange={b => editBoard(b, { view: true })} stale={staleRes} verdict={verdict} flow={electrics.data} marks={marks} setMarks={setMarks} counts={counts} electrics={electrics} netFocus={netFocus} setNetFocus={setNetFocus} onVolts={b => editBoard(b)} goFlow={() => setTab('flow')} onAt={setChecksAt} onShow={f => { setFromCheck(true); if ((f as { sch?: boolean }).sch) { setTab('schematic'); if (f.refs?.[0]) setProbe(f.refs[0]); return } setSpot({ ...(f.at ? { at: f.at } : {}), ...(f.refs?.[0] ? { ref: f.refs[0] } : {}), n: Date.now() }); setTab('layout') }} />}
@@ -2196,6 +2197,7 @@ export function App() {
         <div className="row" style={{ marginTop: 8 }}><button onClick={() => void saveBoard(true)} title="Eigenen Stand als neue Datei speichern (Strg+Umschalt+S)">Speichern unter …</button><button onClick={() => setLockHidden(true)}>Ausblenden</button></div>
       </div>}
       {/* Bleibende Meldungen liegen über der Zeichenfläche: Rechts oben verdeckten sie Reiter und Felder der Seitenleiste, bis man sie schließt */}
+      <SheetHost board={preview ? null : board} />
       {(oldAt >= 0 || found.length > 0 || unsafe) && <div className="toasts stays" role="status" aria-live="polite">
         {unsafe && <div className="toast2 info stay"><Icon name="info" /><span>Die automatische Sicherung geht gerade nicht: BoardLab kann seinen Ordner dafür nicht beschreiben. Nach einem Absturz wäre deine Arbeit weg. Bitte mit Strg+S speichern.</span></div>}
         {found.length > 0 && <div className="toast2 info stay"><Icon name="info" /><span>Nicht gespeicherte Arbeit von vorher: {[...new Set(found)].map(n => `„${n}“`).join(', ')}. Sie liegt in der Ablage.</span><button onClick={() => { setFound([]); setShelfOpen(true) }}>Ablage öffnen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setFound([])}>×</button></div>}

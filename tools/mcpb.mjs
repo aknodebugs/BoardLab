@@ -39,6 +39,8 @@ export async function bundleServer(dir) {
     target: 'node' + NODE_MIN, minify: true, legalComments: 'none', charset: 'utf8', logLevel: 'warning', banner: { js: BANNER },
     define: { __BOARDLAB_VERSION__: JSON.stringify(pkg.version) }
   })
+  // Leseprozess für Datenblätter (src/net/sheetRead.ts): eigene Datei, damit er ohne den ganzen Server startet
+  await build({ absWorkingDir: root, entryPoints: ['src/net/sheetWorker.ts'], outfile: join(dir, 'server', 'sheetWorker.js'), bundle: true, platform: 'node', format: 'esm', target: 'node' + NODE_MIN, minify: true, legalComments: 'none', charset: 'utf8', logLevel: 'warning', banner: { js: BANNER } })
   writeFileSync(join(dir, 'demo.kicad_pcb'), readFileSync(join(root, 'resources', 'demo.kicad_pcb')))
   const demos = join(root, 'src', 'renderer', 'public', 'demos'); mkdirSync(join(dir, 'demos'))
   for (const f of readdirSync(demos)) if (f.endsWith('.gz')) copyFileSync(join(demos, f), join(dir, 'demos', f))

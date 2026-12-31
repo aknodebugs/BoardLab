@@ -11,6 +11,7 @@ import { KEEP_LIVE, REPLACED, registerHandTools } from './handTools'
 import { registerLayoutTools } from './layoutTools'
 import { addPourTool } from './hand'
 import { registerCaseTool } from './caseTool'
+import { registerSheetTool } from './datenblaetter'
 import { registerEasyTools } from './easyedaTools'
 import { searchLibraryTool } from './libSearch'
 import { helpText, slimToolList, type ToolEntry } from './toolList'
@@ -69,7 +70,7 @@ export const INSTRUCTIONS = (live: boolean) => [
 
 /** Farbe '¦#rrggbb'; "" entfernt sie */
 /** Hinweise an das KI-Programm: arbeitet außerhalb von BoardLab (EasyEDA, Bestand im Netz) und kann dort Vorhandenes entfernen */
-const OUTSIDE = /^easyeda_|^release_check$/, CLEARS = new Set(['easyeda_schematic', 'easyeda_board', 'easyeda_push'])
+const OUTSIDE = /^easyeda_|^release_check$|^datasheets$/, CLEARS = new Set(['easyeda_schematic', 'easyeda_board', 'easyeda_push'])
 const color = z.union([z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Farbe als "#rrggbb", z. B. "#ff8800"'), z.literal('')])
 const pinList = z.array(z.string()).describe('Pins in der Form "Bezeichner.Pinnummer", z. B. ["R1.2", "U1.3"]')
 type Shape = Record<string, z.ZodTypeAny>
@@ -220,11 +221,11 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     { group: z.boolean().optional().describe('¦true = gleiche Bauteile zusammenfassen (kürzer)'), ...paging }, a => { const r = s.partsTable(a) as { parts?: unknown[] }; return a.group || !r.parts ? r : { ...r, parts: pageFit(r.parts, a, 'parts_table') } }, true)
   tool('set_part_fields', 'Felder für ein oder mehrere Bauteile auf einmal setzen, in Schaltplan und Platine.¦ Ein anderer Footprint wird an derselben Stelle getauscht; leerer Text löscht ein Feld.',
     { refs: z.array(z.string()).min(1).max(1000).describe('¦Bezeichner, z. B. ["R1", "R2"]'), value: z.string().optional(), footprint: z.string().optional().describe('"Bibliothek:Name"'), lcsc: z.string().optional().describe('¦z. B. "C25804", "" löscht'), mpn: z.string().optional().describe('¦Hersteller-Teilenummer'), manufacturer: z.string().optional().describe('¦Hersteller'), dnp: z.boolean().optional().describe('true = nicht bestücken'), fields: z.record(z.string(), z.string()).optional().describe('¦eigene Felder, z. B. {"Bemerkung": "von Hand"}'), preview: z.boolean().optional().describe('true = nur die Änderungen zeigen') }, a => s.setPartFields(a))
-  tool('datasheet_import', 'PDF-Datenblatt aus einem freigegebenen Ordner lesen (Textregeln, keine KI) und einem Bauteiltyp zuordnen: Grenzwerte, Pins, Referenzspannung mit Seite und Zitat. Werte immer als „automatisch gelesen – bitte prüfen" weitergeben.',
+  tool('datasheet_import', 'PDF-Datenblatt aus einem freigegebenen Ordner lesen und einem Bauteiltyp zuordnen: Grenzwerte, Pins, Referenz. Werte immer als „automatisch gelesen – bitte prüfen" weitergeben.¦ Gelesen wird mit Textregeln, ohne KI; auch Betriebsbedingungen, je mit Seite, Zitat und Konfidenz.',
     { path: z.string().describe('¦Pfad der PDF-Datei'), mpn: z.string().max(100).optional().describe('¦Teilenummer, z. B. "TPS54360"; Standard: aus dem Dokument erkannt') }, a => s.datasheetImport(a))
   tool('datasheet_search', 'In den zugeordneten Datenblättern suchen; Treffer mit Seite und Ausschnitt; ohne query die Liste der Datenblätter.¦ source sagt, ob im Volltext oder nur im gespeicherten Auszug gesucht wurde.',
     { query: z.string().min(2).max(200).optional().describe('¦alle Wörter müssen auf der Seite vorkommen'), mpn: z.string().optional().describe('¦nur dieses Datenblatt'), limit: z.number().int().min(1).max(50).optional().describe('Standard 12') }, a => a.query ? s.datasheetSearch({ ...a, query: a.query }) : { datasheets: s.datasheetList() }, true)
-  tool('datasheet_list', 'Dem Projekt zugeordnete Datenblätter mit Teilenummer, Bauteilen und Umfang des Gelesenen; jetzt datasheet_search ohne query.', {}, () => s.datasheetList(), true)
+  tool('datasheet_list', 'Dem Projekt zugeordnete Datenblätter mit Teilenummer, Bauteilen und Umfang des Gelesenen; jetzt datasheets mit action status.', {}, () => s.datasheetList(), true)
 
   // Platine
   tool('list_components', 'Bauteile auf der Platine mit Lage (mm), Drehung, Seite; mit ref auch die Pads mit Netz¦ (ohne ref bis 40 Bauteile ebenso).', { ref: z.string().optional().describe('¦nur dieses Bauteil'), ...paging }, a => page(s.listComponents(a), a), true)
@@ -331,6 +332,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   registerHandTools(tool, s)
   registerLayoutTools(tool, s)
   registerCaseTool(tool, s)
+  registerSheetTool(tool, s)
   // Im eingebauten Assistenten nicht: Dort gehört das Projekt der App, nicht EasyEDA
   if (!hooks.live) registerEasyTools(tool, s)
   let all: () => Promise<ToolEntry[]> = async () => []

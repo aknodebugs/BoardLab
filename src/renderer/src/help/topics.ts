@@ -1723,11 +1723,19 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'datasheets', title: 'Datenblätter lesen und zitieren', group: 'Prüfen und Simulieren',
-    summary: 'PDF-Datenblatt lokal einlesen: Absolute-Maximum-Werte, Betriebsbedingungen, Pins und Referenzspannung mit Seite und Zitat – automatisch gelesen, immer zu prüfen.',
+    summary: 'BoardLab holt die Datenblätter der verbauten Bauteile selbst und liest Kennwerte mit Seite und Zitat – automatisch gelesen, immer zu prüfen. PDFs lassen sich auch hineinziehen.',
     body: [
-      { p: 'Im Schritt **Messen** oben auf **Datenblätter** umschalten. BoardLab liest ein PDF-Datenblatt **auf diesem Rechner** nach Textregeln – ohne KI, ohne Internet, ohne Konto. Gefunden werden die Tabelle der Absolute Maximum Ratings, die empfohlenen Betriebsbedingungen, die Pinbeschreibung, die Referenzspannung (VREF/VFB) sowie Ein-/Ausgangsspannung, Ruhestrom und Schaltfrequenz.' },
+      { p: '**Von selbst:** Nach dem Öffnen einer Platine sucht BoardLab im Hintergrund die Datenblätter – über die Adresse im Projekt, den Teilekatalog und die Seiten der Hersteller. Von selbst gehen nur Nummern hinaus, die in einem Feld für Teilenummern stehen (Hersteller- oder LCSC-Nummer), und nur an bekannte Hersteller und Händler. Ausschalten geht unter **Messen → Datenblätter** oder mit dem Schalter für alle Online-Abfragen. Geladenes gilt für alle Projekte und auch ohne Internet.' },
+      { list: [
+        '**Am Bauteil** (Schritt Ansicht, Bauteil anklicken): Stand, Herkunft und gelesene Werte. Ein Klick auf eine Zeile öffnet das Datenblatt an der Seite, auf der der Wert steht.',
+        '**Zuordnung:** Ein PDF zählt nur, wenn es das Teil oder seine Baureihe beschreibt. „erwähnt … nur nebenbei“ heißt: Die Nummer steht dort nur als Gegentyp, Nachfolger oder in einer Vergleichstabelle. „Ausführung im Datenblatt nicht gefunden“ heißt: Es kann das Blatt einer Schwesterausführung sein, darum werden keine Werte übernommen. Gilt nur eine einzelne Zeile für eine andere Ausführung, steht sie mit Grund und Seite unter „nicht übernommen“. Ein besser passendes Blatt ersetzt es von selbst, nie umgekehrt. Ein falsches Blatt lässt sich entfernen, es kommt für dieses Teil nicht wieder.',
+        '**Nicht gefunden:** Manche Seiten geben PDFs nur im Browser heraus. **Im Browser öffnen**, speichern und das PDF hineinziehen – auch mehrere oder einen ganzen Ordner, BoardLab ordnet zu.',
+        '**„Fragt nach“:** Steht am Bauteil nur eine Beschriftung oder im Projekt eine Adresse auf einem unbekannten Rechner, sendet BoardLab nichts. Ein Knopf zeigt genau, was hinausginge; erst ein Klick sucht danach. Besser ist es, die Teilenummer in der Bauteiltabelle einzutragen.',
+        '**Ohne Teilenummer** (nur „10k“) lässt sich nichts suchen. Scans ohne Text und Blätter ganzer Baureihen liefern keine Werte.'
+      ] },
+      { p: '**Auszug im Projekt:** Im Schritt **Messen** oben auf **Datenblätter** umschalten. BoardLab liest ein PDF-Datenblatt **auf diesem Rechner** nach Textregeln – ohne KI, ohne Internet, ohne Konto. Gefunden werden die Tabelle der Absolute Maximum Ratings, die empfohlenen Betriebsbedingungen, die Pinbeschreibung, die Referenzspannung (VREF/VFB) sowie Ein-/Ausgangsspannung, Ruhestrom und Schaltfrequenz.' },
       { steps: [
-        '**Teilenummer eintragen** (oder unter „Ohne Datenblatt“ ein Bauteil anklicken) und **PDF wählen …**.',
+        '**Teilenummer eintragen** (oder unter „Ohne Auszug“ ein Bauteil anklicken) und **PDF wählen …**.',
         '**Auszug ansehen:** Jede Zeile nennt Seite, Lesung (hoch, mittel, niedrig) und – per Klick – das gelesene Zitat. Mit dem Suchfeld findet man Begriffe im Datenblatt (deutsch oder englisch, Umlaute und Einheiten egal), mit „Seite ansehen“ die Originalseite.',
         '**Prüfen:** Alle Werte sind **automatisch gelesen – bitte prüfen**. Was BoardLab nicht sicher lesen kann, bleibt weg und steht unter „Hinweise“.'
       ] },

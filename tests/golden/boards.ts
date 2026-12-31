@@ -166,17 +166,17 @@ function pixel(): Bau {
 const K_DC: Record<string, number> = { 'entwurf:warn:reverse-polarity': 1, 'entwurf:warn:cable-tvs': 1 }
 export const BAUER: Record<string, { was: string; bau: () => Bau; hinweise: Record<string, number>; fehlalarm?: Muster['fehlalarm']; nach?: (b: Board) => void }> = {
   led: { was: 'zweilagige LED-Platine', bau: led, hinweise: {} },
-  lagen4: { was: 'vier Lagen mit Flächen', bau: lagen4, hinweise: { 'platine:info:format': 1, 'bestellung:info:format': 1, 'emv:info:abblock-weit': 1, 'entwurf:info:mcu-offen': 1, 'platine:warn:quarz-ungleich': 1 } }, // XTAL1 läuft um den Kondensator herum: 14 gegen 5 mm
-  blind: { was: 'Sacklöcher', bau: blind, hinweise: { 'drc:warn:via': 1, 'bestellung:stop:blind-vias': 1 } },
+  lagen4: { was: 'vier Lagen mit Flächen', bau: lagen4, hinweise: { 'platine:info:format': 1, 'bestellung:info:format': 1, 'emv:info:abblock-weit': 1, 'entwurf:info:mcu-offen': 1, 'entwurf:info:review-offen': 1, 'platine:warn:quarz-ungleich': 1 } }, // review-offen: Der Quarz trägt weder ESR noch Lastkapazität. XTAL1 läuft um den Kondensator herum: 14 gegen 5 mm
+  blind: { was: 'Sacklöcher', bau: blind, hinweise: { 'drc:warn:via': 1, 'bestellung:stop:blind-vias': 1, 'entwurf:info:review-offen': 1 } }, // review-offen: Strom der Versorgungsfläche nicht eingetragen
   buck: { was: 'Schaltregler', bau: buck, hinweise: { ...K_DC, 'entwurf:warn:mlcc-dc-bias': 1, 'emv:info:hotloop': 1 } },
-  netz: { was: 'Netzspannung mit Relais', bau: netz, hinweise: {} },
+  netz: { was: 'Netzspannung mit Relais', bau: netz, hinweise: { 'entwurf:info:review-offen': 1 } }, // review-offen: Das Gate kommt von einem Stecker
   usbc: { was: 'USB-C-Gerät', bau: usbc, hinweise: { 'bestellung:info:gemischt': 1 } },
   funk: { was: 'Funkmodul', bau: funk, hinweise: { 'entwurf:info:mcu-access': 1 } },
   motor: { was: 'Motortreiber', bau: motor, hinweise: { 'entwurf:warn:reverse-polarity': 1, 'entwurf:warn:cable-tvs': 1, 'strom:info:tight': 3 } },
   nutzen: { was: 'Nutzen', bau: nutzen, hinweise: {} },
   unten: { was: 'Bauteile unten', bau: unten, hinweise: { 'bestellung:warn:both-sides': 1 } },
   kante: { was: 'Randkontakte und Schlitz', bau: kante, hinweise: { 'drc:warn:edge': 8 } },
-  plan: { was: 'Schaltplan mit Platine', bau: plan, hinweise: { 'entwurf:info:mlcc-dc-bias': 1 }, nach: b => { b.bench = { sources: { '+12V': 12, EIN: 5 } } } },
+  plan: { was: 'Schaltplan mit Platine', bau: plan, hinweise: { 'entwurf:info:mlcc-dc-bias': 1, 'entwurf:info:review-offen': 1 /* Das Gate kommt von einem Stecker */ }, nach: b => { b.bench = { sources: { '+12V': 12, EIN: 5 } } } },
   pixel: { was: 'LED-Kette und Lüfter am Mikrocontroller', bau: pixel, hinweise: { 'entwurf:info:mcu-offen': 1 } }
 }
 export function muster(name: string): Muster {

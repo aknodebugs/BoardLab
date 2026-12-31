@@ -17,7 +17,7 @@ import { JLC_PRICES } from './price'
 import { runDrc, DRC_LABEL, type DrcKind, type DrcResult, type Violation } from '../drc'
 import { fabOf, rulesBelowFab, rulesOf } from '../rules'
 import { learnCatalog } from '../parts/catalog'
-import { designReview, REVIEW_RULES } from '../review/review'
+import { designReview, reviewedRules } from '../review/review'
 import { netVoltages, withNetNames } from '../review/voltages'
 import type { PackageCheck } from './packageCheck'
 import { impedanceOrderHint } from '../stackup'
@@ -200,7 +200,7 @@ export function orderCheck(raw: Board, parts?: Record<string, PartInfo | null>, 
   if (board.footprints.some(f => f.pads.some(p => isPin(p)))) guard(['review'], 'Die Entwurfsprüfung', () => {
     const review = designReview(board), missing = review.filter(f => /-offen$/.test(f.rule))
     for (const f of review) if (f.severity === 'error') items.push({ level: 'stop', id: `review-${f.rule}`, area: 'review', title: f.title, detail: f.detail, refs: f.refs, go: 'layout' })
-    area('review', REVIEW_RULES.length, `${REVIEW_RULES.length} Regeln ohne Fehler.`, { open: openPoints(missing), why: missing.map(f => f.title).join('; ') + '. Welche Angaben dafür fehlen, steht in der Entwurfsprüfung.', notes: review.filter(f => f.severity === 'warn').length })
+    area('review', reviewedRules(board).length, `${reviewedRules(board).length} Regeln ohne Fehler.`, { open: openPoints(missing), why: missing.map(f => f.title).join('; ') + '. Welche Angaben dafür fehlen, steht in der Entwurfsprüfung.', notes: review.filter(f => f.severity === 'warn').length })
   }, undefined)
 
   // 2b Strom je Leiterbahn: gerechnet wird, was angegeben oder berechnet ist. Versorgungsnetze ohne Strom sind nicht geprüft.

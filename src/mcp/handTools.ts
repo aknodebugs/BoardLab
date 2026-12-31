@@ -8,7 +8,7 @@ import { addHoleTool, placePartsTool, rerouteTool, schematicApply, setNetRulesTo
 export const REPLACED: Record<string, string> = {
   schematic_add_part: 'schematic_apply', schematic_connect: 'schematic_apply', schematic_disconnect: 'schematic_apply', schematic_mark_unconnected: 'schematic_apply', schematic_set_part: 'schematic_apply', schematic_remove_part: 'schematic_apply',
   move_component: 'place_parts', set_board_size: 'set_outline', add_inner_planes: 'add_pour',
-  sim_spice: 'sim_run', sim_montecarlo: 'sim_analyze', sim_faults: 'sim_analyze', datasheet_list: 'datasheet_search',
+  sim_spice: 'sim_run', sim_montecarlo: 'sim_analyze', sim_faults: 'sim_analyze', datasheet_list: 'datasheets', datasheet_search: 'datasheets',
   set_net_class: 'set_net_rules', set_net_current: 'set_net_rules', set_diff_pair: 'set_net_rules', set_net_color: 'set_net_rules',
   guided_review: 'review_board'
 }
