@@ -165,7 +165,7 @@ createInterface({ input: process.stdin }).on('line', l => { const m = JSON.parse
     Date.now = () => { if (++calls === 4) skip = 88_500; return now() + skip }
     const a = await board({ route: {} } as never); Date.now = now
     ok(/Feinschliff/.test(String(a.unfinished)) && JSON.parse(readFileSync(file, 'utf8')).job?.after === 0, 'der erste Aufruf merkt sich, dass nur noch der Feinschliff fehlt'); ok(/nach 20 Minuten abgebrochen/.test(String(a.unfinished)) && !/Verlegt ist alles/.test(String(a.unfinished)), 'und behauptet nicht, alles sei verlegt')
-    const b = await board({ route: {} } as never).catch((e: Error) => ({ routing: e.message })) as Record<string, unknown>; ok(b.routing === 'fertig', 'der nächste macht dort weiter, statt nach dem abgebrochenen Auftrag zu fragen: ' + b.routing)
+    const b = await board({ route: {} } as never).catch((e: Error) => ({ routing: e.message })) as Record<string, unknown>; ok(b.routing === 'abgebrochen' && Number(b.open) > 0, 'der nächste macht dort weiter, statt nach dem abgebrochenen Auftrag zu fragen: ' + b.routing)
   } finally { Date.now = now; for (const [k, v] of [['BOARDLAB_EASYEDA', was.e], ['BOARDLAB_HOME', was.h]] as const) if (v === undefined) delete process.env[k]; else process.env[k] = v; rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) }
 }
 void bestaetigungen().then(autorouter).catch(e => { console.error(e); failed++ }).then(() => { console.log(failed ? `\n${failed} FEHLER` : '\nKein falsches „in Ordnung": alles in Ordnung'); process.exit(failed ? 1 : 0) })

@@ -300,7 +300,7 @@ class Wechsel {
       const resumed = m.job?.after
       const late = m.job && (a.pairs?.length || a.keep !== undefined && a.keep !== !!m.job.keep || a.widths && JSON.stringify(a.widths) !== JSON.stringify(m.job.widths)) ? { ignored: 'Der Autorouter lief schon: Neue Angaben (widths, pairs, keep) gelten erst beim nächsten Verlegen.' } : {}
       if (m.job?.after !== undefined) {
-        const m0 = m.job; if (a.stop) { lost(); return m0?.late ? { routing: 'abgebrochen', note: `Der Autorouter hat nach ${Math.round(LATE / 60_000)} Minuten nicht alles geschafft, der Feinschliff ist auch abgebrochen. Es können Netze offen sein.`, next: 'easyeda_check nennt die offenen Netze.' } : { routing: 'fertig', note: 'Verlegt ist alles, der Feinschliff ist abgebrochen.', next: 'easyeda_check prüft den Stand.' } }
+        const m0 = m.job; if (a.stop) { lost(); return m0?.late ? { routing: 'abgebrochen', note: `Der Autorouter hat nach ${Math.round(LATE / 60_000)} Minuten nicht alles geschafft, der Feinschliff ist auch abgebrochen. Es können Netze offen sein.`, next: 'easyeda_check nennt die offenen Netze.' } : { routing: 'abgebrochen', note: 'Der Autorouter war durch, der Feinschliff ist abgebrochen. Es können Netze offen sein.', next: 'easyeda_check nennt die offenen Netze.' } }
         r = { job: m.job.id, state: 'completed' }
       } else if (m.job) {
         r = await e.invoke(id, ROUTE, { ...args, job: m.job.id, stop: a.stop, wait: Math.min(PEEK, left()) }, 120_000)
@@ -370,7 +370,7 @@ class Wechsel {
       // Ab hier geht es ohne den Autorouter weiter: Der nächste Aufruf darf nicht nach dessen Auftrag fragen
       if (job.after === undefined) { job.after = 0; this.remember() }
       for (let i = job.after; i < finish.length; i++) {
-        if (i !== resumed && left() < (b.tracks.length > 400 ? 15_000 : 3000)) return { unfinished: `${job.late ? `Der Autorouter ist nach ${Math.round(LATE / 60_000)} Minuten abgebrochen, offene Netze stehen am Ende im Ergebnis. Der Feinschliff` : 'Verlegt ist alles, der Feinschliff'} läuft noch (Schritt ${i + 1} von ${finish.length}).`, ...late, next: 'easyeda_board nur mit route: {} noch einmal aufrufen.' }
+        if (i !== resumed && left() < (b.tracks.length > 400 ? 15_000 : 3000)) return { unfinished: `${job.late ? `Der Autorouter ist nach ${Math.round(LATE / 60_000)} Minuten abgebrochen, offene Netze stehen am Ende im Ergebnis. Der Feinschliff` : 'Der Autorouter ist durch, offene Netze stehen am Ende im Ergebnis. Der Feinschliff'} läuft noch (Schritt ${i + 1} von ${finish.length}).`, ...late, next: 'easyeda_board nur mit route: {} noch einmal aufrufen.' }
         this.s.step?.(`EasyEDA verlegt, Feinschliff ${i + 1} von ${finish.length}`); job.after = i + 1; this.remember()
         // Vorher gemerkt, damit ein zweiter Aufruf während des Schritts ihn nicht doppelt macht. Scheitert er, kommt er einmal noch dran
         try { await finish[i]() } catch (x) {
