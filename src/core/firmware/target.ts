@@ -31,6 +31,8 @@ export interface Target {
   pwm?: Record<number, number>
   /** Ports mit Buchstaben (PA0) oder Ziffern (P0.13) und wie viele Pins sie haben. Einzige Quelle dafür: Sketch, Platine, Eingabe und Meldungen fragen portPin() und gpioName() */
   ports?: Record<string, number>
+  /** Kein Eintrag für diesen Controller: Gerechnet wird mit allgemeinen Werten, Pins bleiben ohne Zuordnung */
+  fremd?: true
   /** Anschlüsse zum Programmieren (SWDIO, SWCLK), die auch als GPIO gelten */
   swd?: string[]
   defines: Record<string, string>
@@ -60,6 +62,8 @@ export const TARGETS = {
   arm: { id: 'arm', name: 'ARM-Controller', int: 32, dbl: 64, charU: true, adc: 10, pwmF: 1000, opNs: 120, readNs: 1000, adcNs: 10000, led: 13, analog: {}, ports: ports('ABCDEFGH', 16), swd: ['PA13', 'PA14'], defines: { ARDUINO: '10819', F_CPU: '72000000L' } }
 } satisfies Record<string, Target> as Record<'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6' | 'esp8266' | 'avr' | 'rp2040' | 'arm', Target>
 
+/** Controller, die BoardLab erkennt, aber nicht nachbildet. Sie dürfen nicht als ESP32 durchgehen */
+const FREMD = /\bAT?SAM[A-Z0-9]*\d|\bSAM[A-Z]\d\d|PIC(?:1[0268]|24|32)|DSPIC|STM8|MSP43|MSPM0|\bLPC\d|TEENSY|EF[MR]32|\bR7F|\bXMC\d|\bMK(?:[LEV]\d|\d\d)|APM32|AT32[FLA]|HC32|MM32|PY32|N76E|BL60\d|RTL87|ATMEGA|ATTINY|ARDUINO/
 const AVR_DEF: Record<AvrChip, string[]> = { atmega328p: [], atmega2560: ['__AVR_ATmega2560__', 'ARDUINO_AVR_MEGA2560'], atmega32u4: ['__AVR_ATmega32U4__', 'ARDUINO_AVR_LEONARDO'], attiny85: ['__AVR_ATtiny85__'] }
 /** AVR mit eigener Tabelle: Pins, Speicher und Kennungen des Chips statt der des Uno */
 function avrTarget(chip: AvrChip): Target {
@@ -68,7 +72,7 @@ function avrTarget(chip: AvrChip): Target {
   return { ...TARGETS.avr, name: c.name, chip, ram: c.ram, led: c.led ?? 1, analog: Object.fromEntries(c.analog.map((n, i) => [i, n])), pwm: c.pwm, uart: tiny ? undefined : [1, 0], ...(tiny ? { opNs: 1250, adcNs: 208000 } : {}), defines: { ...d, ...Object.fromEntries(AVR_DEF[chip].map(k => [k, '1'])), ...(tiny ? { F_CPU: '8000000L' } : {}) } }
 }
 
-/** Controller aus Bauteilnamen; ohne Hinweis gilt der ESP32. */
+/** Controller aus Bauteilnamen; ohne jeden Hinweis (Modul ohne Typ) gilt der ESP32, ein anderer Controller bleibt unbekannt */
 export function targetOf(text: string): Target {
   const s = text.toUpperCase()
   if (/ESP32-?S[23]/.test(s)) return TARGETS.esp32s3
@@ -86,12 +90,16 @@ export function targetOf(text: string): Target {
     return { ...TARGETS.avr, ram, chip: undefined }
   }
   if (/RP2040|RP2350|\bPICO\b/.test(s)) return TARGETS.rp2040
-  if (/SAMD/.test(s)) return { ...TARGETS.arm, ports: ports(/SAM[DE]5/.test(s) ? 'ABCD' : 'AB', 32), swd: ['PA30', 'PA31'] }
+  // SAM D, C und L zählen PA und PB, D5x und E5x bis PD (Datenblätter von Microchip, „I/O Multiplexing")
+  if (/SAM(?:[DCL]\d|E5)/.test(s)) return { ...TARGETS.arm, ports: ports(/SAM[DE]5/.test(s) ? 'ABCD' : 'AB', 32), swd: ['PA30', 'PA31'] }
   if (/NRF5\d/.test(s)) return { ...TARGETS.arm, ports: { 0: 32, ...(/NRF52833/.test(s) ? { 1: 10 } : /NRF52840|NRF53/.test(s) ? { 1: 16 } : {}) }, swd: undefined }
   if (/CH32V00/.test(s)) return { ...TARGETS.arm, ports: ports('ACD', 8), swd: ['PD1'] }
   if (/STM32|GD32|CH32/.test(s)) return /STM32G431/.test(s) ? { ...TARGETS.arm, ram: 32768, defines: { ...TARGETS.arm.defines, F_CPU: '170000000L' } } : /STM32F103.[8B]/.test(s) ? { ...TARGETS.arm, ram: 20480 } : TARGETS.arm
+  if (FREMD.test(s)) return { ...TARGETS.arm, name: 'unbekannter Controller', fremd: true, ports: undefined, swd: undefined }
   return TARGETS.esp32
 }
+/** Gibt es GPIO n? Nur beim nRF52 zu entscheiden: Dort steht die Nummer für Port und Pin (32 = P1.00) */
+export const pinDa = (t: Pick<Target, 'ports'>, n: number) => !t.ports || !('0' in t.ports) || portPin(t, String(n >> 5), n & 31) !== undefined
 
 /** Funk- und Zusatzmodule: haben Pins, führen aber keinen eigenen Code des Nutzers aus */
 export const istZusatz = (text: string) => /NRF24|HC-0[56]|SIM800/i.test(text)

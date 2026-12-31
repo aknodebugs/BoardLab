@@ -67,6 +67,8 @@ ok(targetOf('ESP32-C6-MINI-1-N4').name === 'ESP32-C6' && targetOf('ESP32-C3').na
   const FAELLE: [chip: string, da: string[], fehlt: string[]][] = [
     ['ATSAMD21G18A', ['PA0', 'PA15', 'PA16', 'PA31', 'PB0', 'PB15', 'PB16', 'PB23', 'PB31'], ['PA32', 'PC0', 'PB40']],
     ['ATSAMD51J19A', ['PA31', 'PB31', 'PC16', 'PD21'], ['PE0', 'PD32']],
+    ['ATSAME51J19A', ['PA31', 'PB31', 'PC16'], ['PE0']],
+    ['ATSAMC21G18A', ['PA31', 'PB23'], ['PC0']],
     ['STM32G431CBT6', ['PA0', 'PB14', 'PG10', 'PC13'], ['PA16', 'PB23', 'PJ0']],
     ['STM32F407VGT6', ['PH0', 'PH1', 'PE15'], ['PB16']],
     ['CH32V003F4P6', ['PA1', 'PC7', 'PD4'], ['PB0', 'PC8', 'PD15']],
@@ -85,6 +87,13 @@ ok(targetOf('ESP32-C6-MINI-1-N4').name === 'ESP32-C6' && targetOf('ESP32-C3').na
   const nein = ['foo IO7 bar', 'IO7 bar', 'x IO7', 'IO7,', 'IO7/8', 'GPIO 5 6', 'IO 7 oder 8', '7 V', '-7', '7.5', 'IO100', 'FOO_IO7'], ja: [string, number][] = [['IO7', 7], ['io7', 7], ['GPIO7', 7], ['GPIO 7', 7], ['GPIO_7', 7], ['GP7', 7], ['7', 7], ['TXD0', 1], ['SENSOR_VP', 36]]
   ok(nein.every(x => parseGpio(x, esp) === undefined) && ja.every(([x, n]) => parseGpio(x, esp) === n), `GPIO-Tabelle: nur ein ganzer Pinname zählt ${nein.filter(x => parseGpio(x, esp) !== undefined).join(' | ')} ${ja.filter(([x, n]) => parseGpio(x, esp) !== n).join(' | ')}`)
   ok(gpioOfPin('IO7/ADC1_6', esp) === 7 && parseGpio('PB14 (LED)', g4) === undefined, 'Pinnamen der Platine dürfen Zusätze tragen, die Eingabe nicht')
+}
+{
+  // Ein Controller, den BoardLab nicht kennt, ist kein ESP32: keine geratenen Pins, und es steht dabei
+  for (const v of ['ATSAME70Q21', 'PIC18F4550', 'LPC1768', 'MSP430G2553', 'STM8S003F3', 'Teensy 4.0', 'Arduino Nano Every', 'EFM32GG11']) { const t = targetOf(v); ok(t.id !== 'esp32' && t.fremd === true && gpioOfPin('PA5', t) === undefined && gpioOfPin('TXD0', t) === undefined && parseGpio('SENSOR_VP', t) === undefined && !('PA0' in constants(t)) && !('ESP32' in t.defines) && gpioLabel(5, t) === 'GPIO 5', `${v}: nicht als ESP32 gelesen (${t.name})`) }
+  ok(['', 'DOIT DEVKIT V1', 'ESP32-P4', 'ESP32-WROOM-32E', 'Arduino Nano ESP32'].every(v => targetOf(v).id === 'esp32' && !targetOf(v).fremd) && !targetOf('ATSAMD21').fremd && targetOf('Arduino Uno').id === 'avr', 'ESP32 und bekannte Controller bleiben, was sie sind')
+  const nrf = [targetOf('nRF52832'), targetOf('nRF52833'), targetOf('nRF52840'), targetOf('nRF5340')]
+  ok(JSON.stringify(nrf.map(t => ['31', '32', '41', '42', '47', '48'].map(x => parseGpio(x, t) !== undefined ? 1 : 0).join(''))) === JSON.stringify(['100000', '111000', '111110', '111110']), 'nRF52: Auch als bloße Zahl gibt es nur vorhandene Pins')
 }
 console.log('Beispiel-Sketch')
 {
