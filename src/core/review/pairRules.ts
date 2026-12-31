@@ -1,7 +1,7 @@
 // Beschaltung an Messeingängen und Ausgängen, die ohne ein zweites Teil nicht arbeiten: Plus und Minus des Messverstärkers, Bürde am Stromwandler,
 // Pull-up an Ausgängen mit offenem Drain, Bootstrap-Kondensator integrierter Endstufen.
 import { isPin, type Footprint } from '../model'
-import { isMcuName } from '../parts/mcuPins'
+import { espChip, isMcuName } from '../parts/mcuPins'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { netLeaf } from '../netNames'
 import { NOT_READ } from '../parts/origin'
@@ -39,7 +39,7 @@ export function pairRules(x: ValueCtx): void {
       const r = bare(role(f, p)); if (!DRAIN.test(r)) continue
       const others = at(p.net).filter(q => q !== f && !/^(TP|H|MH)$/.test(prefix(q))); if (!others.length || c.gnd(p.net) || rail(p.net) !== undefined) continue
       if (resAt(p.net).some(q => !c.gnd(q.to)) || others.some(q => isR(q) && c.nets(q).length > 2)) continue
-      const mcu = others.find(q => c.isIC(q) && isMcuName(q)), led = others.find(q => /^(D|LED|LD)$/.test(prefix(q))), plug = others.find(isConn), ics = others.filter(q => c.isIC(q)); if (!ics.length && !plug) continue
+      const mcu = others.find(q => (c.isIC(q) || c.pk(q).kind === 'module') && (!!espChip(q) || isMcuName(q))), led = others.find(q => /^(D|LED|LD)$/.test(prefix(q))), plug = others.find(isConn), ics = others.filter(q => c.isIC(q)); if (!ics.length && !plug) continue
       // Gegenstelle mit eigenem Pull-up oder auf einer anderen Platine: nicht zu sehen, also nicht geprüft
       if (plug && !ics.length) { open.push({ what: `Pull-up an ${r}`, why: `kann auf der Gegenseite von ${plug.ref} sitzen`, ref: f.ref }); continue }
       if (!mcu && ics.every(q => q.pads.some(g => g.net === p.net && /^N?_?(EN|ON|RUN|SHDN|SD|ENABLE)\d?$/.test(bare(role(q, g)))))) { open.push({ what: `Pull-up an ${r}`, why: `${ics[0].ref} kann am Freigabe-Eingang selbst einen haben`, ref: f.ref }); continue }

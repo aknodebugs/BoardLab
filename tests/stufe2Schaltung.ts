@@ -116,6 +116,7 @@ quiet(run(pairRules, ct([true, true, true])), 'alle Kanäle mit Bürde')
 quiet(run(pairRules, [['J1', 'CT', 'TB', '1:CT1 2:BIAS'], ['R1', '33', R, '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '8/PA0:CT1 1/VDD:+3V3 2/VSS:GND'], ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']]), 'Wandler an halber Versorgung, Bürde 33 Ω')
 const od = (r: boolean, to: P): P[] => [['U1', 'DRV8323RS', 'QFN-48', '28/nFAULT:NF 2/GND:GND 6/VM:+24V'], to, ...(r ? [['R1', '10k', R, '1:NF 2:+3V3']] as P[] : [])], mcu: P = ['U2', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 25/PB12:NF'], gate: P = ['U2', 'SN74LVC1G08', 'SOT-23-5', '1/A:NF 2/B:EIN 3/GND:GND 5/VCC:+3V3 4/Y:AUS']
 found(run(pairRules, od(false, mcu), V3), /^info open-drain/, 'ohne Pull-up am Controller: Hinweis')
+found(run(pairRules, od(false, ['U2', 'ESP32-S3-WROOM-1', 'ESP32-S3-WROOM-1', '2/3V3:+3V3 1/GND:GND 4/IO4:NF']), V3), /^info open-drain/, 'am ESP32 ebenso nur Hinweis')
 found(run(pairRules, od(false, gate), V3), /^warn open-drain/, 'ohne Pull-up an einem Gatter: Warnung')
 quiet(run(pairRules, od(true, gate), V3), 'mit Pull-up')
 quiet(run(pairRules, [['U1', 'TPS54331D', 'SOIC-8', '4/PG:EN2 7/GND:GND'], ['U2', 'AP2112K-3.3', 'SOT-23-5', '3/EN:EN2 2/GND:GND 1/VIN:+5V 5/VOUT:+3V3']], { '+5V': 5 }), 'Power-Good an einem Freigabe-Eingang: nur offen')
