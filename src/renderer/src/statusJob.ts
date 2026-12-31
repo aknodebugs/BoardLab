@@ -1,6 +1,7 @@
 // Die vier Häkchen über der Ansicht und die Punkte in der Schrittleiste: Beide kommen aus derselben Zählung, damit nie zwei
 // verschiedene Urteile zu sehen sind. Gerechnet wird in einem Hintergrund-Thread; ist er noch beschäftigt, wartet nur der
 // jüngste Stand. Startet der Thread nicht, rechnet das Fenster selbst.
+import { feed } from './partData'
 import { safeDrc } from './safeDrc'
 import { DRC_LABEL, DRC_ORDER, type DrcKind, type Violation } from '@core/drc'
 import { dfmReport } from '@core/dfm/findings'
@@ -92,7 +93,7 @@ function begin(j: Job) {
       }
     }
     // Eingebettete 3D-Modelle (oft viele MB) spielen für die Prüfung keine Rolle
-    worker.postMessage({ id: ++id, board: { ...j.board, stepData: undefined }, notes: catalogNotes() })
+    feed(worker).postMessage({ id: ++id, board: { ...j.board, stepData: undefined }, notes: catalogNotes() })
   } catch { fail() }
 }
 /** null: Der Stand ist überholt oder nicht prüfbar */

@@ -1,5 +1,6 @@
 // Stückliste & Export → „Dateien": erzeugen, zurücklesen, einzeln oder zusammen speichern, fertige Pakete prüfen, Freigabebündel.
 // Gerechnet wird in packageWorker.ts; hier stehen nur Ergebnisse. Jedes Ergebnis merkt sich den Stand der Platine, zu dem es gehört.
+import { feed } from './partData'
 import { ReleasePage, signText, type ReleaseFacts } from './releasePage'
 import { brokenParts, exportBlockers } from './safeDrc'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -75,7 +76,7 @@ export function FabExport({ board, onChange, go, onChecks, step, release }: { /*
     // Dateien zum Speichern kommen alle an, sonst zählt je Art nur der jüngste Auftrag
     const w = worker.current!, bad = (t: string) => { setBusy(''); (fail ?? setErr)(t) }
     const id = wait.current.add(op, r => { if (r.op === 'error') bad(r.error); else done(r as Extract<PackResult, { op: K }>) }, op === 'file')
-    try { w.postMessage({ ...job, id }) } catch (e) { wait.current.answer(id, { op: 'error', of: op as PackJob['op'], error: `Der Auftrag ließ sich nicht übergeben: ${errText(e)}` }) }
+    try { feed(w).postMessage({ ...job, id }) } catch (e) { wait.current.answer(id, { op: 'error', of: op as PackJob['op'], error: `Der Auftrag ließ sich nicht übergeben: ${errText(e)}` }) }
   }
   function listen(w: Worker) {
       w.onmessage = (e: MessageEvent<PackResult & { id: number }>) => { if (worker.current === w) wait.current.answer(e.data.id, e.data) }

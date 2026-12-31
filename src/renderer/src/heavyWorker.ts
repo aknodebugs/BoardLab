@@ -1,4 +1,5 @@
 // Hintergrund-Thread zu heavyJob.ts
+import './partDataIn'
 import { keepStage, waitForStage, type StageFlow } from '@core/design/spreadPaths'
 import type { Board } from '@core/model'
 import { learnCatalog, type CatalogNote } from '@core/parts/catalog'

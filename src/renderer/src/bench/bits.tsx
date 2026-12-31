@@ -1,4 +1,5 @@
 // Kleine Bausteine des Prüfstands: Zustandspunkt, Zahlenfeld mit Dezimalkomma und Vorsatz, Tabellenkopf, Hintergrund-Rechnung.
+import { feed } from '../partData'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { STATE_TEXT } from '@core/review/findings'
 import type { RowState } from '@core/review/benchState'
@@ -50,7 +51,7 @@ export function useJob() {
       over()
       if (d.kind === 'error') fail(d.message || 'unbekannter Rechenfehler'); else done(d.result as T)
     }
-    sendJob(k, m, why => { if (w.current !== k) return; over(); fail(why) })
+    sendJob(feed(k), m, why => { if (w.current !== k) return; over(); fail(why) })
   }
   return { run, stop, busy, prog, err, setErr }
 }

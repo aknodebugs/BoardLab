@@ -207,6 +207,8 @@ export class SheetLoader {
     return { taken: taken.map(p => ({ key: p.key, mpn: p.mpn })), ...(taken.length ? {} : { why: key && no && !no.ok ? no.why : fits.length ? `${file} passt zu ${fits[0].mpn}${fits.length > 1 ? ` und ${fits.length - 1} weiteren` : ''}, dort liegt aber schon ein mindestens so gutes Datenblatt.` : `${file} nennt keines der fehlenden Bauteile.` }) }
   }
 
+  /** Lädt oder wartet gerade etwas? */
+  get running(): boolean { return this.busy.size + this.queue.length > 0 }
   status(parts: SheetPart[], unnamed = 0): SheetSummary {
     const list = parts.map((p): SheetStatus => {
       const r = this.store.get(p.key), base = { key: p.key, mpn: p.mpn || p.lcsc || p.key, refs: p.refs }
@@ -218,7 +220,7 @@ export class SheetLoader {
       return { ...base, state: r ? 'fehlt' : can ? 'offen' : 'frage', ...(offers.length && (r || !can) ? { offers } : {}), ...(r ? { why: whyMissing(r), at: r.at } : {}), ...(page ? { browser: page } : {}) }
     })
     const n = (s: SheetState) => list.filter(x => x.state === s).length
-    return { total: list.length, have: n('da'), busy: n('laedt') + n('wartet'), missing: n('fehlt'), open: n('offen'), asks: n('frage'), unnamed, offline: isOffline(this.ctx.settingsFile), running: this.busy.size + this.queue.length > 0, list }
+    return { total: list.length, have: n('da'), busy: n('laedt') + n('wartet'), missing: n('fehlt'), open: n('offen'), asks: n('frage'), unnamed, offline: isOffline(this.ctx.settingsFile), running: this.running, list }
   }
 }
 

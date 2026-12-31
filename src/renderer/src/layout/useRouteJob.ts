@@ -1,4 +1,5 @@
 // Layout-Editor, Verlegen im Hintergrund: Web Worker starten, Fortschritt und Zwischenstand mitführen, Abbrechen und „Stoppen und behalten“
+import { feed } from '../partData'
 import { useEffect, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import type { RouteAllResult, RouteNetsResult, RouteProgress } from '@core/edit/routeAll'
@@ -84,7 +85,7 @@ export function useRouteJob({ board, onChange, commit, setAutoInfo, onNotice }: 
     // Hintergrund-Faden lässt sich nicht laden (sollte nicht vorkommen): dann wie früher im Vordergrund rechnen
     w.onerror = (e: ErrorEvent) => { e.preventDefault(); if (jobRef.current !== J) return; endJob(true); if (sameState(boardNow.current, J.start)) J.sync() }
     // Lässt sich der Auftrag nicht übergeben (etwa Speicher voll), muss das Fortschrittsfenster wieder weg – es sperrt die Platine
-    try { w.postMessage({ ...msg, board: step ? { ...msg.board, stepData: undefined } : msg.board, stop: sab }) } catch (e) { endJob(true); J.failed('Verlegen nicht gestartet: ' + (e as Error).message) }
+    try { feed(w).postMessage({ ...msg, board: step ? { ...msg.board, stepData: undefined } : msg.board, stop: sab }) } catch (e) { endJob(true); J.failed('Verlegen nicht gestartet: ' + (e as Error).message) }
   }
   return { job, jobRef, live, runJob, cancelJob, keepJob }
 }

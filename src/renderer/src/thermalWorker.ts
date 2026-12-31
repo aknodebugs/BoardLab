@@ -1,3 +1,4 @@
+import './partDataIn'
 import { simulateThermal, type HeatMap, type PartPower, type ThermalSettings } from '@core/thermal/solver'
 import { simulateCurrent, type CurrentSettings, type CurrentTerminal } from '@core/current/solver'
 import { simulateNets } from '@core/current/flow'

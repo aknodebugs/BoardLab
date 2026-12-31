@@ -1,3 +1,4 @@
+import './partDataIn'
 import { verdictView, type VerdictAnswer, type VerdictInput } from './verdictJob'
 
 self.onmessage = (e: MessageEvent<VerdictInput>) => {

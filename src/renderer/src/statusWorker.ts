@@ -1,5 +1,6 @@
 // Zahl der offenen Befunde für die Punkte in der Schrittleiste, im Hintergrund: Bei großen Platinen rechnet die
 // Regelprüfung über eine Sekunde, so lange stünde sonst das Fenster (Aufruf: statusJob.ts).
+import './partDataIn'
 import { stepCounts, type StepCounts } from './statusJob'
 import type { Board } from '@core/model'
 import { learnCatalog, type CatalogNote } from '@core/parts/catalog'

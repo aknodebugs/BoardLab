@@ -1,5 +1,6 @@
 // Rechnet die Schaltungssimulation (Verlauf, Anlauf, Kennlinie, Frequenzgang, Leistungen, Monte-Carlo, Fehleranalyse) im Hintergrund,
 // damit die Oberfläche bedienbar bleibt. Antwort: { kind, result }, zwischendurch { kind: 'progress', f }, bei Fehlern { kind: 'error', message }.
+import './partDataIn'
 import { acSweep, faultAnalysis, loopGains, monteCarlo, operatingPoint, powerByPart, runTraces, startup, sweep, type AcSpan, type McOptions, type FaultOptions, type Probe, type Spec } from '@core/sim/service'
 import type { SimNetlist } from '@core/sim/netlist'
 import { runBench, type BenchRequest } from '@core/review/benchState'

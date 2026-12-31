@@ -1,4 +1,5 @@
 // Verbund, Reiter Stückliste: gleiche Teile aller Platinen in einer Zeile, Kosten für die ganze Stückzahl und das Archiv mit allem
+import { feed } from './partData'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { Board } from '@core/model'
 import { fabOptionsFor } from '@core/export/gerber'
@@ -39,7 +40,7 @@ export function SystemBom({ sys, boards, cables, report, step }: { sys: System; 
     let die: (e: Error) => void = () => undefined; const dead = new Promise<never>((_, no) => { die = no }); dead.catch(() => undefined)
     w.onmessage = (e: MessageEvent<PackResult & { id: number }>) => { wait.answer(e.data.id, e.data) }
     w.onerror = e => die(new Error(e.message || 'Die Rechnung im Hintergrund ist gescheitert.')); w.onmessageerror = () => die(new Error('Die Antwort aus dem Hintergrund kam beschädigt an.'))
-    const ask = <K extends PackResult['op']>(job: PackJob, op: K) => Promise.race([dead, new Promise<Extract<PackResult, { op: K }>>((ok, no) => { const id = wait.add(op, r => r.op === 'error' ? no(new Error(r.error)) : ok(r as Extract<PackResult, { op: K }>), true); w.postMessage({ ...job, id }) })])
+    const ask = <K extends PackResult['op']>(job: PackJob, op: K) => Promise.race([dead, new Promise<Extract<PackResult, { op: K }>>((ok, no) => { const id = wait.add(op, r => r.op === 'error' ? no(new Error(r.error)) : ok(r as Extract<PackResult, { op: K }>), true); feed(w).postMessage({ ...job, id }) })])
     const parts: ArchivePart[] = [], out: Order[] = []; setErr(''); setMsg(''); setOrders(null)
     const one = async (it: SysItem): Promise<ArchivePart> => {
       const b = it.board, part = { item: { name: it.name, ids: it.ids }, project: saveProject(b) }, models = step(it.ids[0]), say = (state: string, bad: boolean) => out.push({ name: it.name, state, bad })
