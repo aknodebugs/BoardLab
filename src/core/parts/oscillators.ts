@@ -35,11 +35,15 @@ export const OSC_PINS: OscPins[] = [
   { re: /STM32H74[23]/, fast: ['PH0', 'PH1'], slow: LSE_PINS, hz: [4e6, 48e6], src: st('DS12110 Rev 11', 'S. 55, 66 und 125') }, { re: /STM32L432/, fast: [], slow: LSE_PINS, hz: [4e6, 48e6], src: st('DS11451 Rev 4', 'S. 51') },
   { re: /RP2040/, fast: ['XIN', 'XOUT'], slow: [], hz: [1e6, 15e6], src: gelesen('Raspberry Pi RP2040 Datasheet', 'S. 211, „Crystal Oscillator (XOSC)"', '2026-12-31') }
 ]
-/** Zu welchem Oszillator ein Anschluss gehört: aus der Tabelle des Bausteins, sonst aus seinem Namen; 'none' = an diesem Anschluss sitzt sicher keiner */
-export function oscPin(row: OscPins | undefined, pin: string): 'fast' | 'slow' | 'none' | undefined {
-  const r = pin.toUpperCase(), l = r.split(/[^A-Z0-9]+/), port = l.find(t => /^P[A-K]\d{1,2}$/.test(t))
-  if (row) { if (l.some(t => row.fast.includes(t))) return 'fast'; if (l.some(t => row.slow.includes(t))) return 'slow'; if (port) return 'none' }
-  return /OSC_?32|XTAL_?32|X32|32K|TOSC|^XL[12]$|^LSE/.test(r) ? 'slow' : /OSC_?(IN|OUT)|XTAL|^X(IN|OUT|I|O|C1|C2)$|HSE/.test(r) ? 'fast' : undefined
+/** Namensteile des Uhrenoszillators und des schnellen Oszillators, ohne Unterstriche. OSCI und OSCO allein sagen nichts: So heißen auch die Pins reiner Uhrenbausteine */
+const SLOW_NAME = /^(E?XTAL|OSC|XIN|XOUT|X)32|^32K|^T?XTAL32|^TOSC\d?$|^XL[12]$|^(RTC|LS?F?)_?(E?XTAL|X\d?|XIN|XOUT|OSC)|^LSE|^SOSC/, FAST_NAME = /^OSC(IN|OUT)$|^E?XTAL([12INOP]|IN|OUT)?$|^X(IN|OUT|I|O|C1|C2)$|^HF?S?E?X(TAL|IN|OUT)|^HSE/
+export type OscKind = 'fast' | 'slow' | 'both' | 'none'
+/** Zu welchem Oszillator ein Anschluss gehört: aus der Tabelle des Bausteins und aus seinem Namen. Trägt er beide Namen (XTAL1/TOSC1), gilt er für beide; 'none' = hier sitzt sicher keiner */
+export function oscPin(row: OscPins | undefined, pin: string): OscKind | undefined {
+  const known = (t: string) => SLOW_NAME.test(t) || FAST_NAME.test(t) || !!row && [...row.fast, ...row.slow].includes(t)
+  // „OSC32_IN" gehört zusammen, „PB6_XTAL1_TOSC1" sind drei Namen
+  const l = pin.toUpperCase().split(/[^A-Z0-9_]+/).filter(Boolean).flatMap(t => known(t.replace(/_/g, '')) ? [t.replace(/_/g, '')] : t.split('_')), slow = l.some(t => SLOW_NAME.test(t) || row?.slow.includes(t)), fast = l.some(t => !SLOW_NAME.test(t) && FAST_NAME.test(t) || row?.fast.includes(t))
+  return slow && fast ? 'both' : slow ? 'slow' : fast ? 'fast' : row && l.some(t => /^P[A-K]\d{1,2}$/.test(t)) ? 'none' : undefined
 }
 /** Bausteine, die die Lastkapazität selbst mitbringen und einstellen */
 export const OWN_LOAD = /STM32W[BL]|NRF53|EFR32|CC13|CC26|ESP32|SI535|DS3231|PCF85[26]3/

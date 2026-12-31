@@ -11,6 +11,7 @@ import { critical, crystalStart } from '../src/core/review/crystalStart'
 import { limitCtx } from '../src/core/review/derating'
 import { driveRules } from '../src/core/review/driveRules'
 import { pairRules } from '../src/core/review/pairRules'
+import { merged } from '../src/core/review/merged'
 import { judged } from '../src/core/review/outcome'
 import { designReview, reviewedRules } from '../src/core/review/review'
 import { rfPath } from '../src/core/review/rfPath'
@@ -188,6 +189,8 @@ found(run(crystalStart, xt('STM32F411CEU6', '8MHz 800Ω 12pF', '16pF').map(p => 
   found(go('STM32G431CBU6', good, 'PC14-OSC32_IN', 'PC15-OSC32_OUT'), /^warn xtal-pin .*Uhrenquarz/, 'schneller Quarz am Uhrenoszillator'); found(go('STM32G431CBU6', '32.768kHz 50kΩ 7pF', 'PF0-OSC_IN', 'PF1-OSC_OUT'), /^warn xtal-pin .*schnellen Quarz/, 'Uhrenquarz am schnellen Oszillator'); found(go('STM32F103C8T6', good, 'PA0', 'PA1'), /^warn xtal-pin .*kein Oszillator/, 'Quarz an gewöhnlichen Portpins')
   found(go('XYZ32', good, 'OSC32_IN', 'OSC32_OUT'), /^warn xtal-pin/, 'unbekannter Controller, der Pinname sagt es'); quiet(go('ATmega328P', '32.768kHz 50kΩ 12.5pF', 'XTAL1', 'XTAL2'), 'Uhrenquarz am einzigen Oszillator eines AVR')
   found(go('STM32F411CEU6', '32MHz 40Ω 12pF', 'PH0', 'PH1'), /^warn xtal-range .*32 MHz/, '32 MHz am STM32F411'); quiet(go('STM32F411CEU6', '25MHz 20Ω 10pF', 'PH0-OSC_IN', 'PH1-OSC_OUT'), '25 MHz am STM32F411'); found(go('RP2040', '25MHz 40Ω 10pF', 'XIN', 'XOUT'), /^warn xtal-range/, '25 MHz am RP2040'); quiet(go('RP2040', '12MHz 50Ω 12pF', 'XIN', 'XOUT'), '12 MHz am RP2040')
+  for (const [a, b] of [['PB6(XTAL1/TOSC1)', 'PB7(XTAL2/TOSC2)'], ['PB6(PCINT6/XTAL1/TOSC1)', 'PB7(PCINT7/XTAL2/TOSC2)'], ['PB6/XTAL1/TOSC1', 'PB7/XTAL2/TOSC2'], ['PB6_XTAL1_TOSC1', 'PB7_XTAL2_TOSC2']]) for (const y of ['16MHz 40Ω 12pF', '32.768kHz 50kΩ 12.5pF']) quiet(go('ATmega328P', y, a, b), `${y.split(' ')[0]} an ${a}`)
+  for (const [a, b] of [['GPIO15/XTAL_32K_P', 'GPIO16/XTAL_32K_N'], ['PC14/OSC32_IN/GPIO', 'PC15/OSC32_OUT'], ['RTC_XTAL1', 'RTC_XTAL2'], ['XIN32', 'XOUT32'], ['PG4/TOSC2', 'PG3/TOSC1']]) { found(go('XYZ32', good, a, b), /^warn xtal-pin/, `8 MHz an ${a}`); ok(!go('XYZ32', '32.768kHz 50kΩ 12.5pF', a, b).loud.length, `Uhrenquarz an ${a}`) }
   dark(run(crystalStart, pins('STM32G431CBU6', good, '', ''), V3, {}, { Y1: { C0: '3pF' } }), /nicht hinterlegt/, 'Symbol ohne Pinnamen') }
 
 console.log('--- Messeingänge, Bürde, offener Drain, Bootstrap')
@@ -224,13 +227,21 @@ const burden = (v: string, ct = 'Stromwandler 100A/50mA'): P[] => [['J1', ct, 'K
 found(run(pairRules, burden('1k'), V3), /^warn ct-burden .*70,7 V/, 'Bürde 1 kΩ am Wandler mit 50 mA'); clean(run(pairRules, burden('22'), V3), 'Bürde 22 Ω'); dark(run(pairRules, burden('22', 'SCT-013-000'), V3), /nicht nachgelesen/, 'Sekundärstrom nur aus Erfahrung bekannt')
 
 found(run(pairRules, drv('1uF', []), V24, Q170), /^warn boot-cap U1: keine Bootstrap-Diode/, 'IR2104 ohne Diode'); found(run(pairRules, drv('1uF', [['D9', 'ES1D', 'D_SMA', '1/K:+12V 2/A:VB']]), V24, Q170), /^warn boot-cap D9: .*falsch herum/, 'Diode verdreht'); clean(run(pairRules, drv('1uF', [['D9', 'ES1D', 'D_SMA', '1/K:VX 2/A:+12V'], ['R9', '2.2', R, '1:VX 2:VB']]), V24, Q170), 'Diode mit 2,2 Ω in Reihe')
-clean(run(pairRules, drv('1uF', [], 'UCC27211'), V24, Q170), 'Treiber mit eingebauter Diode'); dark(run(pairRules, drv('1uF', [], 'XYZ2104'), V24, Q170), /ob XYZ2104 eine eingebaute hat/, 'unbekannter Treiber ohne Diode')
+for (const ic of ['UCC27211', 'LM5101A', 'LM5102', 'LM5104', 'LM5105', 'LM5107']) clean(run(pairRules, drv('1uF', [], ic), V24, Q170), `${ic}: Diode eingebaut`); for (const ic of ['LM5106', 'LM5109B', 'LM5113']) found(run(pairRules, drv('1uF', [], ic), V24, Q170), /^warn boot-cap U1: keine Bootstrap-Diode/, `${ic} ohne Diode`); for (const ic of ['LM5109', 'IR2184', 'EG2104', 'FD6288', 'DRV8301']) dark(run(pairRules, drv('1uF', [], ic), V24, Q170), /eine eingebaute hat, ist nicht hinterlegt/, `${ic}: nicht nachgelesen, also offen`)
+{ const hip = (d: P[]): P[] => [['U1', 'HIP4081A', 'SOIC-20', '10/AHB:VB 11/AHO:HO 12/AHS:M 13/ALO:LO 15/VCC:+12V 4/VSS:GND 16/VDD:+12V'], ['R1', '10', R, '1:HO 2:G1'], ['R2', '10', R, '1:LO 2:G2'], FET('Q1', 'G1', '+24V', 'M'), FET('Q2', 'G2', 'M', 'GND'), ['C9', '1uF', C, '1:VB 2:M'], ...d]
+  found(run(pairRules, hip([]), V24, Q170), /^warn boot-cap U1: keine Bootstrap-Diode an AHB/, 'HIP4081A ohne Diode'); clean(run(pairRules, hip([['D9', 'ES1D', 'D_SMA', '1/K:VB 2/A:+12V']]), V24, Q170), 'HIP4081A mit Diode') } dark(run(pairRules, drv('1uF', [], 'XYZ2104'), V24, Q170), /ob XYZ2104 eine eingebaute hat/, 'unbekannter Treiber ohne Diode')
 ok(run(pairRules, csa('MAX4080', 'IN+', 'IN-'), V3).hits.length === 1, 'vertauschte Eingänge werden einmal gemeldet')
 { /** vierpoliger Messwiderstand: große Pads 1 und 4 für den Strom, kleine 2 und 3 zum Messen */
   const four = (a: string, b: string, big = 3): ReturnType<typeof run> => {
     const b0 = schaltung([['U1', 'INA180A1', 'SOT-23-5', `1/OUT:MESS 2/GND:GND 3/IN+:${a} 4/IN-:${b} 5/VS:+3V3`], ['RS1', '1mΩ', 'R_Shunt_4T', '1:+12V 2:S1 3:S2 4:LAST'], ['J1', 'Klemme', 'TB', '1:LAST 2:GND']]), rs = b0.footprints.find(f => f.ref === 'RS1')!, xs = [0, 2, 6, 8]; rs.pads = rs.pads.map((p, i) => ({ ...p, at: { x: xs[i], y: 0 }, local: { x: xs[i], y: 0 }, size: i === 0 || i === 3 ? { x: big, y: big } : { x: 1, y: 1 } }))
     const q = setNetVoltageTool(setNetVoltageTool(b0, { net: '+12V', volts: 12 }).board, { net: '+3V3', volts: 3.3 }).board, hits: string[] = [], open: ValueCtx['open'] = []; pairRules({ limits: limitCtx(q), open, isEsd: () => false, add: (l, r, t) => { hits.push(`${l} ${r} ${t}`) } } as ValueCtx); return { hits, open: open.map(o => `${o.what}: ${o.why}`), loud: hits } }
   found(four('S2', 'S1'), /^warn sense-swap/, 'vierpoliger Messwiderstand vertauscht'); clean(four('S1', 'S2'), 'vierpoliger Messwiderstand richtig'); dark(four('S1', 'S2', 1), /nicht eindeutig/, 'vier gleich große Pads: Zuordnung offen') }
+
+console.log('--- Brücken in Signalleitungen')
+{ const join = (ref: string, v: string, lib = R, a = 'SIG_A', b = 'SIG_B') => { const c = limitCtx(schaltung([['U1', 'XYZ1', 'SOIC-8', `1/IN:${a} 2/GND:GND`], [ref, v, lib, `1:${a} 2:${b}`], ['U2', 'XYZ2', 'SOIC-8', `1/OUT:${b} 2/GND:GND`]])), m = merged(c), n = (r: string) => m.parts.find(f => f.ref === r)!.pads[0].net; return n('U1') === n('U2') }
+  for (const [r, v, lib] of [['R9', '0'], ['R9', '0R'], ['FB1', '600R@100MHz'], ['L1', 'BLM18 Ferrit 600R@100MHz'], ['NT1', 'NetTie'], ['JP1', 'Jumper', 'Jumper:SolderJumper-2_P1.3mm_Bridged']]) ok(join(r, v, lib), `verbindet: ${r} ${v}`)
+  for (const [r, v, lib] of [['L1', '10uH@1MHz'], ['FB1', '10uH@1MHz'], ['R9', '0R NC'], ['R9', '0R/NM'], ['R9', '0 DNP'], ['R9', '1mΩ'], ['JP1', 'Jumper', 'Jumper:SolderJumper-2_Unbridged'], ['JP1', 'Jumper', 'Jumper:SolderJumper-2_P1.3mm_Open']]) ok(!join(r, v, lib), `bleibt getrennt: ${r} ${v} ${lib ?? ''}`)
+  ok(!join('FB1', '600R@100MHz', R, 'VIN_ROH', 'VIN_FILT'), 'Ferrit zwischen zwei Versorgungen ohne bekannte Spannung bleibt getrennt') }
 
 console.log('--- Drei Ausgänge')
 const told: string[] = [], point: ValueCtx['open'] = [], lone = limitCtx(schaltung([['U1', 'X', 'SO-8', '1:A'], ['U2', 'X', 'SO-8', '1:A'], ['U3', 'X', 'SO-8', '1:A'], ['U4', 'X', 'SO-8', '1:A']])), res = judged([{ what: 'Thema', rules: ['r'], of: x => x.limits.parts }], x => { x.add('warn', 'r', 't', 'd', 's', ['U1']); x.prove('U2', [[true, 'a']]); x.prove('U4', [[true, 'a'], [false, 'b'], [false, 'c']]) })({ limits: lone, open: point, isEsd: () => false, add: (_s, _r, _t, _d, _q, refs) => { told.push(...refs) } })

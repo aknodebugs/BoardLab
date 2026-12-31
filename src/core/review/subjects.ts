@@ -77,7 +77,7 @@ export function drains(x: ValueCtx): Footprint[] {
     return DRAIN_NAME.test(r) || drainLoose(c, f, r)
   }))
 }
-export const bootChips = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => { const r = roles(c, f); return chipLike(c, f) && !isController(f) && !r.some(q => /^(SW|LX|PH|PHASE|VSW)\d?$/.test(q.r)) && r.some(q => /^(C?BOOT(STRAP)?|BSTR?P?|BST|BS[PN][LR]?|HB|VB)[A-D1-4]?[+-]?$/.test(q.r) && !c.gnd(q.p.net)) && r.some(q => /^(HO|HG|VS|HS|SH|OUT|DRVH|[UH]GATE)/.test(q.r)) }) }
+export const bootChips = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => { const r = roles(c, f); return chipLike(c, f) && !isController(f) && !r.some(q => /^(SW|LX|PH|PHASE|VSW)\d?$/.test(q.r)) && r.some(q => /^((C?BOOT(STRAP)?|BSTR?P?|BST|BS[PN][LR]?|HB|VB)_?[A-D1-4]?[+-]?|[A-C]HB)$/.test(q.r) && !c.gnd(q.p.net)) && r.some(q => /^([A-C]?HO|HG|VS|[A-C]?HS|SH|OUT|DRVH|[UH]GATE)/.test(q.r)) }) }
 export const transformers = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => !chipLike(c, f) && /^(J|P|CN|X|K|TB|CON|T|TR|CT|L)$/.test(prefix(f)) && c.nets(f).length >= 2 && c.nets(f).length <= 3 && (/(?<![A-Z])CT\d?(?![A-Z])|SCT-?0?\d|STROMWANDLER|CURRENT.?TRANS|ZMCT/.test(`${f.value} ${f.ref}`.toUpperCase()) || c.nets(f).some(n => /(?<![A-Z])CT\d?(?![A-Z])|STROMWANDLER/.test(netLeaf(c.board.nets[n] ?? '').toUpperCase())))) }
 
 // ---------------------------------------------------------------- Funkbaustein
