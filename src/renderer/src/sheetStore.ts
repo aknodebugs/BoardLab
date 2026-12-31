@@ -20,7 +20,7 @@ let now: SheetParts = { parts: [], unnamed: [] }, fingerprint = '', timer = 0, r
 const body = (o: object) => ({ parts: now.parts, unnamed: now.unnamed.length, ...o })
 /** Zur offenen Platine wechseln (null = keine). Ändert sich an den Bauteiltypen nichts, geschieht nichts */
 export function watchSheets(board: Pick<Board, 'footprints'> | null): void {
-  const next = board ? sheetParts(board) : { parts: [], unnamed: [] }, f = next.parts.map(p => `${p.key}:${p.refs.length}:${p.url ?? ''}`).join() + '|' + next.unnamed.length
+  const next = board ? sheetParts(board) : { parts: [], unnamed: [] }, f = next.parts.map(p => `${p.key}:${p.refs.length}:${p.url ?? ''}:${p.guess ? 1 : 0}`).join() + '|' + next.unnamed.length
   if (f === fingerprint) return
   fingerprint = f; now = next; round++; window.clearTimeout(timer)
   if (!next.parts.length) set({ sheets: null, view: null, error: '' }); else void look(true)
@@ -38,7 +38,8 @@ async function take(s: Sheets): Promise<void> {
   if (learnSheets(r.facts)) { const m = new Map(state.facts); for (const x of r.facts) m.set(x.key, x); set({ facts: m }) }
 }
 export async function setSheetsAuto(on: boolean): Promise<void> { await post('/ext/sheets/auto', { on }); if (state.sheets) set({ sheets: { ...state.sheets, auto: on } }); await look(on) }
-export async function loadSheets(keys?: string[]): Promise<void> { const only = keys && new Set(keys); await post('/ext/sheets/load', { parts: only ? now.parts.filter(p => only.has(p.key)) : now.parts, force: true }); await look() }
+/** allow = Beschriftung oder Adresse, die der Nutzer genau so gesehen und angeklickt hat */
+export async function loadSheets(keys?: string[], allow?: string): Promise<void> { const only = keys && new Set(keys); await post('/ext/sheets/load', { parts: only ? now.parts.filter(p => only.has(p.key)) : now.parts, force: true, ...(allow ? { allow } : {}) }); await look() }
 export async function removeSheet(key: string): Promise<void> { await post('/ext/sheets/remove', { key }); const m = new Map(state.facts); m.delete(key); forgetSheets([key]); set({ facts: m }); await look() }
 
 const toBase64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s) }

@@ -64,6 +64,8 @@ export interface LoadOptions {
   maxFor?: (first: Uint8Array) => number
   /** Abbruch von außen, zusätzlich zur Zeitgrenze */
   signal?: AbortSignal
+  /** Darf diese Adresse abgerufen werden? Gilt auch für jede Weiterleitung */
+  allowed?: (u: URL) => boolean
   /** erfährt die Adresse nach allen Weiterleitungen */
   landed?: (url: string) => void
   /** Zertifikat eines Testservers */
@@ -99,6 +101,7 @@ export async function loadPublic(address: string, o: LoadOptions): Promise<Uint8
   const late = AbortSignal.timeout(o.timeout ?? 45000), signal = o.signal ? AbortSignal.any([late, o.signal]) : late
   try {
     for (let hop = 0; hop < 8; hop++) {
+      if (o.allowed && !o.allowed(u)) throw refuse(`${u.host} ist BoardLab nicht bekannt und wird nicht von selbst abgerufen.`, 403)
       const r = await request(u, o, signal), code = r.statusCode ?? 0
       if (code >= 300 && code < 400 && r.headers.location) {
         r.destroy()

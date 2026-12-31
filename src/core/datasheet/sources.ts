@@ -111,6 +111,19 @@ export function makerUrls(p: Pick<SheetPart, 'mpn' | 'maker'>): string[] {
   return [...fixed, ...(m && !m.refuses && m.urls ? m.urls(p.mpn) : [])]
 }
 
+/** Rechner, die BoardLab von selbst anspricht: Hersteller und Händler. Eine Adresse aus einer fremden Platine, die woandershin zeigt, verriete dort Zeitpunkt und Netzadresse des Öffnens */
+const KNOWN = new RegExp(String.raw`(?:^|\.)(?:ti\.com|ti\.com\.cn|st\.com|onsemi\.com|diodes\.com|aosmd\.com|infineon\.com|cypress\.com|allegromicro\.com|bourns\.com|espressif\.com|raspberrypi\.com|bosch-sensortec\.com|vishay\.com|nexperia\.com|nxp\.com|analog\.com|maximintegrated\.com|linear\.com|we-online\.com|littelfuse\.com|silabs\.com|torexsemi\.com|murata\.com|microchip\.com|renesas\.com|rohm\.com|semicon-storage\.com|samsungsem\.com|yageo\.com|kemet\.com|tdk\.com|tdk-electronics\.tdk\.com|panasonic\.com|te\.com|molex\.com|hirose\.com|jst-mfg\.com|jst\.com|amphenol-icc\.com|winbond\.com|gigadevice\.com|wch-ic\.com|wch\.cn|nordicsemi\.com|richtek\.com|monolithicpower\.com|sensirion\.com|melexis\.com|everlighteurope\.com|everlight\.com|osram\.com|ams-osram\.com|kingbright\.com|world-semi\.com|lcsc\.com|szlcsc\.com|jlcpcb\.com|digikey\.com|digikey\.de|mouser\.com|mouser\.de|farnell\.com|rs-online\.com|tme\.eu|reichelt\.de|conrad\.de|conrad\.com|arrow\.com)$`, 'i')
+export const knownHost = (host: string): boolean => KNOWN.test(host)
+/** Abfrageteile, ohne die eine Seite das PDF nicht findet; alles andere („?ordner=…“) bleibt weg */
+const QUERY: Record<string, RegExp> = { productCode: /^C\d{1,12}$/, fileId: /^[0-9a-f]{16,40}$/i, did: /^\d{1,9}$/ }
+/** Adresse, wie sie von selbst abgerufen werden darf; '' = nur auf Klick */
+export function autoUrl(url: string | undefined): string {
+  let u: URL; try { u = new URL(url ?? '') } catch { return '' }
+  if (u.protocol !== 'https:' || !knownHost(u.hostname)) return ''
+  const keep = [...u.searchParams].filter(([k, v]) => QUERY[k]?.test(v)); u.search = keep.length ? new URLSearchParams(keep).toString() : ''
+  return u.toString()
+}
+
 /** Seiten, die das PDF nicht selbst liefern, sondern nur darauf verweisen. Gelesen wird die eine Adresse, mehr nicht; ein Platzhalter der Seite passt nicht ins Muster */
 const SIGNPOSTS: { page: RegExp; link: RegExp }[] = [
   // geprüft 31.12.2026
@@ -130,6 +143,7 @@ export function betterUrl(url: string): string {
 
 /** Wohin „Im Browser öffnen“ führt: die Adresse aus dem Projekt, die Seite des Herstellers, der Katalog, zuletzt nichts */
 export function browserUrl(p: SheetPart, known?: string): string {
-  const m = makerOf(p)
+  // Aus einer bloßen Beschriftung wird auch hier keine Suchadresse
+  const m = p.guess ? undefined : makerOf(p)
   return known && /^https:/.test(known) ? known : m?.page && p.mpn ? m.page(p.mpn) : p.url || (p.lcsc ? `https://www.lcsc.com/product-detail/${p.lcsc}.html` : '')
 }

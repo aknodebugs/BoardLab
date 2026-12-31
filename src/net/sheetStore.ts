@@ -7,7 +7,7 @@ import { gunzipSync, gzipSync } from 'node:zlib'
 import type { SheetMatch } from '../core/datasheet/match'
 import type { SheetSource } from '../core/datasheet/sources'
 import type { DsPageText } from '../core/datasheet/types'
-import type { DsValue } from '../core/datasheet/values'
+import type { DsGap, DsValue } from '../core/datasheet/values'
 import { homeDir, replaceFile } from './heim'
 
 export interface Tried { source: SheetSource; url: string; why: string; /** Adresse, die ein Mensch im Browser wohl öffnen kann */ manual?: true }
@@ -20,6 +20,8 @@ export interface SheetRecord {
   sha?: string; size?: number; pages?: number; truncated?: boolean; title?: string
   source?: SheetSource; url?: string; file?: string
   match?: SheetMatch
+  /** Größen, die im Blatt stehen, aber nicht sicher für diese Ausführung gelten */
+  gaps?: DsGap[]
   reader?: number
   values?: DsValue[]
   /** Was vergeblich versucht wurde */
@@ -31,11 +33,13 @@ export interface SheetRecord {
 }
 export const MAX_STORE = 600e6
 
+/** Gerätenamen von Windows („COM1“, „AUX“) sind auch mit Endung keine Dateinamen; ein Unterstrich kommt in Schlüsseln sonst nicht vor */
+const RESERVED = /^(?:CON|PRN|AUX|NUL|COM\d|LPT\d)$/, fileOf = (key: string) => (RESERVED.test(key) ? key + '_' : key) + '.json'
 const safeKey = (k: string) => /^[A-Z0-9]{3,60}$/.test(k), isSha = (s: unknown): s is string => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s)
 export class SheetStore {
   private seen = new Map<string, { at: number; r: SheetRecord }>()
   constructor(readonly dir = join(homeDir(), 'datenblaetter'), private max = MAX_STORE) {}
-  private recordFile(key: string) { if (!safeKey(key)) throw new Error('Ungültiger Schlüssel'); return join(this.dir, 'teile', key + '.json') }
+  private recordFile(key: string) { if (!safeKey(key)) throw new Error('Ungültiger Schlüssel'); return join(this.dir, 'teile', fileOf(key)) }
   private pdfFile(sha: string) { if (!isSha(sha)) throw new Error('Ungültige Prüfsumme'); return join(this.dir, 'pdf', sha + '.pdf') }
   private textFile(sha: string) { if (!isSha(sha)) throw new Error('Ungültige Prüfsumme'); return join(this.dir, 'text', sha + '.json.gz') }
 
@@ -51,7 +55,7 @@ export class SheetStore {
     } catch { this.seen.delete(key); return undefined }
   }
   put(r: SheetRecord): void { replaceFile(this.recordFile(r.key), JSON.stringify(r)); this.seen.delete(r.key) }
-  all(): SheetRecord[] { try { return readdirSync(join(this.dir, 'teile')).filter(f => f.endsWith('.json')).map(f => this.get(f.slice(0, -5))).filter((r): r is SheetRecord => !!r) } catch { return [] } }
+  all(): SheetRecord[] { try { return readdirSync(join(this.dir, 'teile')).filter(f => f.endsWith('.json')).map(f => this.get(f.slice(0, -5).replace(/_$/, ''))).filter((r): r is SheetRecord => !!r) } catch { return [] } }
 
   hasPdf(sha: string | undefined): boolean { return isSha(sha) && existsSync(this.pdfFile(sha)) }
   pdf(sha: string): Uint8Array | null { try { const f = this.pdfFile(sha), b = readFileSync(f); const now = new Date(); try { utimesSync(f, now, now) } catch { /* nur für die Reihenfolge beim Aufräumen */ } return b } catch { return null } }

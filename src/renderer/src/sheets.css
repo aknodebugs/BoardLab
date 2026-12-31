@@ -18,3 +18,5 @@
 .sheetvals td.sp { white-space: nowrap; text-align: right; }
 .sheetvals tr { cursor: pointer; }
 .sheetvals tr:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.sheetoffer { flex: 1 1 100%; margin: 6px 0; }
+.sheetoffer button { display: block; margin-top: 4px; max-width: 100%; text-align: left; white-space: normal; overflow-wrap: anywhere; }

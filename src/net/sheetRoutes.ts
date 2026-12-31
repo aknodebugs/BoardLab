@@ -1,5 +1,5 @@
 // Datenblätter für das Fenster: /ext/sheets/… (Stand, Laden, Werte, PDF, Hineinziehen, Löschen). Die Oberfläche schickt die Bauteiltypen der
-// offenen Platine; hinaus ins Netz gehen davon nur Teilenummer und Adresse (sheetLoader.ts). Nur für Node/Electron.
+// offenen Platine; was davon hinaus ins Netz darf, entscheidet sheetLoader.ts. Nur für Node/Electron.
 import { cleanUrl, type SheetPart } from '../core/datasheet/parts'
 import type { SheetFacts } from '../core/datasheet/facts'
 import type { ExtCtx, ExtResponse } from './ext'
@@ -27,10 +27,10 @@ export function cleanParts(raw: unknown): SheetPart[] {
     const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>, key = text(o.key, 60)
     if (!/^[A-Z0-9]{3,60}$/.test(key)) return []
     const lcsc = text(o.lcsc, 14), url = cleanUrl(text(o.url, 700)), maker = text(o.maker, 80), pkg = text(o.pkg, 80)
-    return [{ key, mpn: text(o.mpn, 80), refs: Array.isArray(o.refs) ? o.refs.slice(0, 2000).map(r => text(r, 40)) : [], rank: Number(o.rank) || 0, ...(maker ? { maker } : {}), ...(/^C\d{1,12}$/.test(lcsc) ? { lcsc } : {}), ...(url ? { url } : {}), ...(pkg ? { pkg } : {}) }]
+    return [{ key, mpn: text(o.mpn, 80), ...(o.guess === true ? { guess: true as const } : {}), refs: Array.isArray(o.refs) ? o.refs.slice(0, 2000).map(r => text(r, 40)) : [], rank: Number(o.rank) || 0, ...(maker ? { maker } : {}), ...(/^C\d{1,12}$/.test(lcsc) ? { lcsc } : {}), ...(url ? { url } : {}), ...(pkg ? { pkg } : {}) }]
   })
 }
-export const factsOf = (r: SheetRecord | undefined): SheetFacts | null => r?.state === 'da' && r.sha && r.match ? { key: r.key, mpn: r.mpn, sha: r.sha, source: r.source ?? 'nutzer', ...(r.url ? { url: r.url } : {}), ...(r.file ? { file: r.file } : {}), at: r.at, match: r.match, values: r.values ?? [] } : null
+export const factsOf = (r: SheetRecord | undefined): SheetFacts | null => r?.state === 'da' && r.sha && r.match ? { key: r.key, mpn: r.mpn, sha: r.sha, source: r.source ?? 'nutzer', ...(r.url ? { url: r.url } : {}), ...(r.file ? { file: r.file } : {}), at: r.at, match: r.match, values: r.values ?? [], ...(r.gaps?.length ? { gaps: r.gaps } : {}) } : null
 
 const json = (o: unknown, status = 200): ExtResponse => ({ status, type: 'application/json', body: JSON.stringify(o) })
 const bad = (m: string, status = 400) => json({ error: m }, status)
@@ -57,7 +57,7 @@ export async function answerSheets(method: string, u: URL, body: string, ctx: Ex
     if (o.start === true && auto) l.ensure(parts)
     return json({ ...l.status(parts, Number(o.unnamed) || 0), auto: auto ?? null })
   }
-  if (what === 'load') { l.ensure(parts, o.force === true); return json(l.status(parts)) }
+  if (what === 'load') { l.ensure(parts, o.force === true, text(o.allow, 700) || undefined); return json(l.status(parts)) }
   if (what === 'stop') { l.stop(); return json({ ok: true }) }
   if (what === 'facts') return json({ facts: parts.map(p => factsOf(l.store.get(p.key))).filter(Boolean) })
   if (what === 'import') {
