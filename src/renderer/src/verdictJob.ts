@@ -6,6 +6,7 @@ import type { Board } from '@core/model'
 import { orderCheck, type OrderExtra, type PartInfo } from '@core/export/order'
 import { catalogNotes, learnCatalog, type CatalogNote } from '@core/parts/catalog'
 import { critique, type CritiqueItem } from '@core/quality/critique'
+import { gutachten, type Gutachten } from '@core/quality/gutachten'
 import { windowText } from '@core/quality/critiqueText'
 import { boardRelease, riskOpen, wishOpen } from '@core/quality/verdict'
 import type { OpenPoint, ReleaseState } from '@core/quality/release'
@@ -25,16 +26,19 @@ export interface VerdictView {
   score: number | null; parts: { key: string; label: string; score: number | null; detail: string }[]; cappedBy?: string
   todo: string[]; confirm: string[]; notChecked: string[]; judged: string[]; pending: string[]; taken: ReleaseState['taken']
   items: CritiqueItem[]; rest: number
+  /** Gutachten zu Anordnung und Verlegung; fehlt, wenn die Rechnung ausgefallen ist */
+  opinion?: Gutachten
 }
 export function verdictView({ board, order: o, checks, current, notes }: VerdictInput): VerdictView {
   learnCatalog(notes ?? [])
   // Nicht prüfbar: kein Urteil (und nicht erst lange an unmöglichen Maßen rechnen)
   const no = safeDrc(board).failed; if (no) throw new Error(no)
   const s = boardRelease(board, { qty: o.qty, order: orderCheck(board, o.parts, o.qty, { checks, current, files: o.files, assembly: o.assembly }) }), { items, rest } = critique(board, s)
+  let opinion: Gutachten | undefined; try { opinion = gutachten(board) } catch { /* die übrige Prüfung gilt trotzdem */ }
   return {
     verdict: s.verdict, text: windowText(s.text), task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: windowText(g.detail) })), wish: wishOpen(board, s.decide).map(windowText), risks: riskOpen(s.decide).map(windowText), points: s.decide,
     score: s.layout.score, parts: s.layout.parts.map(p => ({ key: p.key, label: p.label, score: p.score, detail: p.detail })), ...(s.layout.cappedBy ? { cappedBy: s.layout.cappedBy } : {}),
-    todo: s.todo.map(windowText), confirm: s.confirm.map(windowText), notChecked: s.notChecked.map(windowText), judged: s.judged, pending: s.pending, taken: s.taken.map(x => ({ ...x, text: windowText(x.text) })), items, rest
+    todo: s.todo.map(windowText), confirm: s.confirm.map(windowText), notChecked: s.notChecked.map(windowText), judged: s.judged, pending: s.pending, taken: s.taken.map(x => ({ ...x, text: windowText(x.text) })), items, rest, ...(opinion ? { opinion } : {})
   }
 }
 

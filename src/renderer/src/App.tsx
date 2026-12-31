@@ -43,7 +43,7 @@ import { openChecksTab, type ChecksTab } from './checksPanel'
 import { MODE_KEY, MODES, startMode, stepShown, type Mode } from './modes'
 import type { MarkId } from './statusJob'
 import { useVerdict, type OrderFacts } from './verdictJob'
-import { VerdictHead } from './verdictPanel'
+import { VerdictHead, type MarkSet } from './verdictPanel'
 import { FixBriefCard, type AiTarget } from './fixBriefCard'
 import { aiName } from './aiName'
 import type { UpdateStatus } from '../../update/types'
@@ -282,7 +282,7 @@ export function App() {
     return () => window.removeEventListener('keydown', on, true)
   }, [])
   /** gemerkte Eingaben der offenen Platine je Feld; oldInputs: aus einer früheren Version nur unter dem gleichen Namen gefunden */
-  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false), inputTrail = useRef(new InputTrail())
+  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false), lostPins = useRef<string[]>([]), inputTrail = useRef(new InputTrail())
   const readJson = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? '') as T } catch { return d } }
   const [lib, setLib] = useState<PartLibrary>(() => readJson('boardlab:parts', {}))
   const [sinks, setSinks] = useState<Record<string, string>>({})
@@ -462,6 +462,7 @@ export function App() {
   const endPeek = useRef<() => void>(() => undefined), stand = useRef<Board | null>(null)
   /** Das offene Projekt gehört jetzt zu path (oder zu keiner Datei): der Hauptprozess sperrt sie bzw. gibt die alte Sperre frei */
   const attach = useCallback((path: string | null, /** Vergleichsstand der Datei aus docEdges */ back?: Promise<unknown>, /** eben aus dieser Datei gelesen */ opened = false) => {
+    if (lostPins.current.length) { const l = lostPins.current; lostPins.current = []; window.setTimeout(() => notifyRef.current(`${l.length === 1 ? 'Eine Pin-Zuordnung' : `${l.length} Pin-Zuordnungen`} aus einer früheren Version entfernt, weil dieser Controller den Pin nicht hat: ${l.slice(0, 6).join(', ')}${l.length > 6 ? ' …' : ''}. Bitte unter „Zuordnung der Pins“ neu eintragen.`, 'info', 20000), oldInputs.current ? 5200 : 1200) }
     if (oldInputs.current) { oldInputs.current = false; window.setTimeout(() => notifyRef.current('Eigene Leistungen und Ströme aus einer früheren Version übernommen. Damals zählte nur der Dateiname: Bitte im Schritt „Strom & Wärme“ prüfen, ob sie zu dieser Platine gehören.', 'info'), 1200) }
     const n = ++attachSeq.current
     docSeq.current++
@@ -490,7 +491,7 @@ export function App() {
       let pw = presetPower ?? {}
       const kept = readInputs(b), { v } = kept; inputTrail.current.open(b)
       if (presetPower) { delete v.power; delete v.sinks; kept.old = false } else pw = readText(v.power, {})
-      inputsV.current = v; oldInputs.current = kept.old
+      inputsV.current = v; oldInputs.current = kept.old; lostPins.current = kept.pins
       setPowers(pw); setLoadCase('typ'); otherCase.current = null; setCard('')
       setSinks(readText(v.sinks, {}))
       setBaseline(null)
@@ -1741,8 +1742,8 @@ export function App() {
     ...(curFresh ? flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? { coupled: flowRes.coupled } : { results: curResults } : {})
   }), [netVolts, flowPlan, curFresh, curResults, flowRes])
   // Ein Gesamturteil für Prüfung, Schrittleiste und Bestellansicht; Stückzahl, Bestand und Dateien kommen aus der Bestellansicht dazu
-  const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState(false)
-  useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
+  const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState<MarkSet>('')
+  useEffect(() => { setOrderFacts({ qty: 5 }); setMarks('') }, [proj])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
@@ -2150,7 +2151,7 @@ export function App() {
       </div>
       {/* Zwei Geschwister mit gleichem key hält React nach dem Wechsel für dasselbe: Ein Editor bliebe mit dem alten Projekt stehen */}
       {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={`pcb|${board.name}|${proj}`} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)} diff={source.picture ? source.diff : null} onDiffOff={() => source.setPicture(false)}
+        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks === 'kritik' ? verdict.data?.items : marks ? verdict.data?.opinion?.points.flatMap(p => p.spots.slice(0, 1).map(s => ({ nr: p.nr, kind: p.level === 'wichtig' ? 'sperre' : 'layout', at: s.at }))) : undefined} onMarksOff={() => setMarks('')} diff={source.picture ? source.diff : null} onDiffOff={() => source.setPicture(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
       {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={`sch|${board.name}|${proj}`} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}

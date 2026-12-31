@@ -970,7 +970,7 @@ export class Session {
     const r = runDrc(this.need()), lim = a.limit ?? 60
     const list = r.violations.filter(v => !a.kind || v.kind === a.kind)
     return {
-      fab: r.fab.name, errors: r.errors, warnings: r.warnings, summary: drcSummary(r),
+      fab: r.fab.name, errors: r.errors, warnings: r.warnings, summary: drcSummary(r), ...(r.notes ? { notes: r.notes.map(n => n.text) } : {}),
       violations: list.slice(0, lim).map(v => ({ kind: v.kind as DrcKind, severity: v.severity, text: v.text, at: { x: r2(v.at.x), y: r2(v.at.y) }, ...(v.layer ? { layer: v.layer } : {}) })),
       ...(list.length > lim ? { not_shown: list.length - lim } : {})
     }

@@ -3,6 +3,7 @@
 // Gemerkt werden sie auf diesem Rechner und in der Projektdatei; die Firmware nur, wenn der
 // Nutzer es anschaltet: Im Quelltext stehen oft Zugangsdaten.
 import { emptyConfig } from '@core/circuit/build'
+import { alteNummern } from '@core/circuit/gpio'
 import { hatInhalt, liesAblage } from '@core/firmware/ablage'
 import type { Board, SavedInputs } from '@core/model'
 import { pullShared } from './gemerkt'
@@ -47,8 +48,16 @@ const nothing = (k: string, t: string) => empty(t) || k === 'sim' && t === JSON.
 const sketch = (e: SavedInputs) => hatInhalt(liesAblage(e.v.fw))
 const entries = (s: Store): [string, Entry][] => { const l: [string, Entry][] = []; for (let i = 0; i < s.length; i++) { const k = s.key(i), e = k?.startsWith(PRE) ? entry(s.getItem(k)) : null; if (e) l.push([k!, e]) } return l.sort((a, c) => c[1].t - a[1].t) }
 
-/** Eingaben für eine geöffnete Platine: der jüngere Stand aus Rechner und Projektdatei. old = nur unter dem gleichen Namen gefunden, bitte prüfen. */
-export function readInputs(b: Board, s: Store = HERE): { v: Record<string, string>; old: boolean } {
+/**
+ * Eingaben für eine geöffnete Platine: der jüngere Stand aus Rechner und Projektdatei. old = nur unter dem gleichen Namen gefunden, bitte prüfen.
+ * pins = von Hand zugeordnete Pins einer früheren Version, die es an diesem Controller nicht gibt und die deshalb wegfielen.
+ */
+export function readInputs(b: Board, s: Store = HERE): { v: Record<string, string>; old: boolean; pins: string[] } {
+  const r = gemerkt(b, s)
+  try { const cfg = JSON.parse(r.v.sim ?? '') as object | null; if (cfg && typeof cfg === 'object') { const n = alteNummern(b, cfg); if (n.cfg !== cfg) return { v: { ...r.v, sim: JSON.stringify(n.cfg) }, old: r.old, pins: n.weg } } } catch { /* nichts gespeichert oder unlesbar */ }
+  return { ...r, pins: [] }
+}
+function gemerkt(b: Board, s: Store): { v: Record<string, string>; old: boolean } {
   const key = PRE + boardId(b); if (s === HERE) pullShared(key)
   const here = parse(s.getItem(key)), file = cleanInputs(b.inputs)
   if (here || file) {

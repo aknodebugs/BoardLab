@@ -22,7 +22,7 @@ import { ReviewBrief } from './aiReview'
 import { ImportNotes } from './importNotes'
 import { ChipCard, StressCard } from './stressPanel'
 import { FixBriefCard, type AiTarget } from './fixBriefCard'
-import { CritiqueCard, QualityBars, VerdictDetails, VerdictHead } from './verdictPanel'
+import { CritiqueCard, OpinionCard, QualityBars, type MarkSet, VerdictDetails, VerdictHead } from './verdictPanel'
 import type { VerdictRun } from './verdictJob'
 import './viewPanel.css'
 import { fmt, typing } from './util'
@@ -56,7 +56,7 @@ function Hits({ hits, onShow }: { hits: Violation[]; onShow(v: Violation): void 
 export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, onShow, onChange, stale, verdict, flow, marks, setMarks, counts, electrics, netFocus, setNetFocus, onVolts, goFlow, onAt, source, ai }: { /** verbundene KI, die einen Auftrag annimmt */ ai?: AiTarget | null; board: Board; result: ThermalResult | null; pkgs: Pkgs; lib: PartLibrary; powers: Record<string, number>; extra: Finding[]; onShow?(f: Finding): void
   /** Gesamturteil (verdictJob.ts), Nummern der Kritik im Layout, Netzspannungen eintragen */
   /** wechselt, wenn der Hintergrund die Stromverteilung fertig hat (runChecks nutzt sie) */ flow?: unknown
-  verdict: VerdictRun; marks: boolean; setMarks(on: boolean): void
+  verdict: VerdictRun; marks: MarkSet; setMarks(on: MarkSet): void
   counts: StepCounts | null; electrics: ElectricsRun; netFocus: string; setNetFocus(n: string): void; onVolts(b: Board): void; goFlow(): void
   /** meldet, welcher Bereich gerade zu sehen ist (Knöpfe der Kopfleiste) */ onAt(a: MarkId | 'el' | ''): void
   /** die Platine kommt aus einem anderen Programm (quelle.ts) */ source?: SourceRun
@@ -146,7 +146,8 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
         <VerdictHead run={verdict} />
         <FixBriefCard run={verdict} name={board.name} easy={!!source?.src?.easy} ai={ai ?? null} />
         <VerdictDetails run={verdict} board={board} onChange={onChange} />
-        <CritiqueCard run={verdict} board={board} marks={marks} setMarks={setMarks} onShow={onShow && (i => { setMarks(true); onShow({ severity: 'info', category: 'Layout', title: i.what, detail: i.why, refs: i.refs, at: i.at }) })} />
+        <OpinionCard run={verdict} board={board} marks={marks === 'gutachten'} setMarks={on => setMarks(on ? 'gutachten' : '')} onShow={onShow && ((p, k) => { const s = p.spots[k]; setMarks('gutachten'); onShow({ severity: 'info', category: 'Layout', title: p.title, detail: s.text, refs: s.refs, at: s.at }) })} />
+        <CritiqueCard run={verdict} board={board} marks={marks === 'kritik'} setMarks={on => setMarks(on ? 'kritik' : '')} onShow={onShow && (i => { setMarks('kritik'); onShow({ severity: 'info', category: 'Layout', title: i.what, detail: i.why, refs: i.refs, at: i.at }) })} />
         <QualityBars run={verdict} />
       </>}
       {tab === 'belastung' && <StressCard board={board} lib={lib} onShow={onShow} />}
