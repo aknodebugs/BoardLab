@@ -1369,7 +1369,23 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note, ebenso Bahnen in einer inneren Masseebene und schnelle Signale über einem Spalt der Fläche darunter. Die Maus auf einem Teil zeigt, was gemessen wurde.' },
       { p: 'Die Note ist an von Menschen gezeichneten Platinen eingestellt, deren Mitte bei etwa 65 bis 70 Punkten liegt. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft" da.' }
     ],
-    see: ['verdict', 'critique', 'layout-length', 'hot-loop']
+    see: ['verdict', 'layout-opinion', 'critique', 'layout-length', 'hot-loop']
+  },
+  {
+    id: 'layout-opinion', title: 'Gutachten: Ist die Anordnung sinnvoll?', group: 'Prüfen und Simulieren',
+    summary: 'Ein kurzes Urteil über Anordnung und Verlegung, wie es ein erfahrener Entwickler abgeben würde: was gut gelöst ist, was sich zu ändern lohnt und warum.',
+    body: [
+      { p: 'Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit einem von drei Urteilen: **sinnvoll**, **mit Schwächen** oder **überarbeiten**. Darunter folgen höchstens zehn Punkte, der folgenschwerste zuerst. Eine gute Platine hat keinen oder wenige.' },
+      { list: [
+        '**Was geprüft wird:** Kondensatoren am Pin und am Schaltregler, Quarz, Stecker an der Kante, Weg der Versorgung vom Stecker bis zum Regler, Fühler neben warmen Teilen, Schutzbauteile, Platz um die Schrauben, Umwege, Masseebene, Paare und die Sauberkeit der Leitungen.',
+        '**Jeder Punkt** nennt die Stelle, die Folge und einen Vorschlag. Die Nummer springt ins Layout.',
+        '**Kleinigkeiten** sind gesammelt und eingeklappt. Sie lohnen nur, wenn du ohnehin daran arbeitest.',
+        '**Gut gelöst** nennt nur, was gemessen wurde.'
+      ] },
+      { warn: 'Die Grenzen sind Richtwerte, geeicht an guten Platinen, keine Norm. Manches hat einen Grund, den BoardLab nicht kennt, etwa das Gehäuse. Das Gutachten sperrt die Bestellung nie. Was sich nicht beurteilen ließ, steht darunter.' },
+      { tip: 'Über „KI verbinden“ bekommt jede KI dasselbe Gutachten und kann die Punkte mit dir durchgehen.' }
+    ],
+    see: ['verdict', 'score-layout', 'critique', 'layout-move', 'hot-loop']
   },
   {
     id: 'critique', title: 'Kritik: die schlechtesten Stellen mit Nummern', group: 'Prüfen und Simulieren',
@@ -1377,10 +1393,10 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { shot: 'critique', caption: 'Die Nummern der Kritik im Layout', marks: { 1: 'Eine Stelle im Layout', 2: 'Nummern ausblenden' } },
       { steps: ['Im Schritt **Prüfung** unter **Urteil** auf eine Nummer klicken. BoardLab springt ins Layout zur Stelle.', 'Der Text sagt, was stört und warum. Darunter steht, was du tun kannst, oft mit einem freien Platz in Millimetern.', 'Nach der Änderung rechnet die Liste neu. Behobenes verschwindet.'] },
-      { p: '**Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt die Layoutnote. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.' },
+      { p: '**Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt nur die Layoutnote; diese Stellen stehen eingeklappt unter **Was die Layoutnote drückt**. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.' },
       { tip: '**Nicht durchgerechnet** heißt: Der Weg liegt nahe, seine Wirkung auf die Layoutnote ist nicht geprüft. Claude rechnet Vorschläge vorher auf einer Kopie der Platine durch und empfiehlt nur, was hilft. Mit **Strg+Z** nimmst du jeden Versuch zurück.' }
     ],
-    see: ['verdict', 'score-layout', 'layout-move', 'layout-route']
+    see: ['verdict', 'layout-opinion', 'score-layout', 'layout-move', 'layout-route']
   },
   {
     id: 'fix-brief', title: 'Offene Punkte an die KI geben', group: 'Prüfen und Simulieren',
