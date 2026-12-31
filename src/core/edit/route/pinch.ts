@@ -115,7 +115,7 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
   /** Strom durch das Stück: der volle Netzstrom, oder weniger, wo ihn das Widerstandsnetz im ungünstigsten Fall belegt */
   const part = new Map<Track, number>(), I0 = (n: number) => amps.get(n)?.current
   if (nets.size) {
-    const paths = loadPaths(board, nets, amps); for (const t of [...thin.keys()]) if (paths.get(t.net) && !paths.get(t.net)!.tracks.has(board.tracks.indexOf(t))) thin.delete(t)
+    const paths = loadPaths(board, nets); for (const t of [...thin.keys()]) if (paths.get(t.net) && !paths.get(t.net)!.tracks.has(board.tracks.indexOf(t))) thin.delete(t)
     // Liegt breites Kupfer daneben, das dieselben Anschlüsse verbindet, muss der Strom nicht durch das dünne Stück
     const at = new Map(board.tracks.map((t, i) => [t, i]))
     for (const n of nets) {

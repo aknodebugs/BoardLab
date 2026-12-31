@@ -12,7 +12,7 @@
 // wo Speisung und Last nicht zu erkennen sind.
 import { PINCH_CALM, thinTracks } from '../edit/route/pinch'
 import { inOwnPad, loadPaths } from './loadPath'
-import type { Board, Vec2 } from '../model'
+import { withProps, type Board, type Vec2 } from '../model'
 import { ipc2152Rise, ipc2221Current, ipc2221Limits, ipc2221Width } from '../checks'
 import type { Basis } from '../calc/basis'
 import { rulesOf, viaPlatingOf, type DesignRules } from '../rules'
@@ -28,6 +28,8 @@ import { relieved, viaShare } from './viaShare'
 export const TIGHT = 1.25
 /** Der Strom je Via aus dem Widerstandsnetz ist der ungünstigste Fall: Bis 10 % darüber (etwa 12 statt 10 K) ist das Via knapp, nicht zu schwach (Richtwert) */
 const NET_SLACK = 1.1
+/** Ab diesem Vielfachen des Tabellenwerts steht ein Via, das nur die Flächen kühlen, als Hinweis da: Eine dünnere Hülse hat dann keine Reserve mehr (Richtwert) */
+const LEAN = 2
 /** In diesem Abstand (mm) muss ringsum an wenigstens 3 von 8 Stellen Kupfer sein, damit eine Fläche ein Via kühlt, und in diesem Umkreis wärmen sich Vias gegenseitig (Richtwerte) */
 const PLANE_R = 2, HEAT_R = 6
 /** Bis zu diesem Radius (mm) zählt die Fläche als Kühlung eines Vias: kleiner als die meisten Leistungsflächen, also vorsichtig */
@@ -83,6 +85,8 @@ export interface NetLoad {
   viaAmps?: Map<number, number>
   /** mit Stromverteilung: höchster Strom durch ein Via (A), welches (Index in board.vias) und was es trägt (A) */
   viaMax?: { i: number; amps: number; cap: number }
+  /** Vias (Index in board.vias), die mehr als das Doppelte ihres Tabellenwerts führen und nur durch die Flächen kühl bleiben, mit Strom (A), Tabellenwert (A) und gerechneter Erwärmung (K) */
+  viaLean?: { i: number; amps: number; cap: number; rise: number }[]
   at?: Vec2
   /** Das Netz hat eine Leistungsfläche (Pour.firm): Sie trägt den Strom, Leiterbahnen und Vias sind Abgriffe und werden hier
    *  nicht bewertet. Ob die Fläche reicht, prüft design/powerStage.ts (powerPaths). */
@@ -137,6 +141,7 @@ export function viaFlowInput(board: Board, results: { net: string; vias: { kind:
 
 /** Bewertung aller Netze mit Stromangabe. dT = zulässige Erwärmung in K; flows = gerechnete Ströme je Via (optional). */
 export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(board), flows?: ViaFlowInput): NetLoad[] {
+  withProps(board)
   const cur = netCurrents(board, rules)
   const out = new Map<number, NetLoad>()
   for (const [net, c] of cur) {
@@ -157,7 +162,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   /** dünne Bahnen neben breitem Kupfer, das dieselben Anschlüsse verbindet */
   const aside = new Map<number, Set<number>>()
   // Mess- und Steuerabzweige führen den Netzstrom nicht (loadPath.ts); mit gerechneter Verteilung zählt deren Strom
-  const paths = loadPaths(board, new Set([...out.values()].filter(n => !n.flow).map(n => n.net)), cur), idle = (net: number, i: number, k: 'tracks' | 'vias') => { const p = paths.get(net); return !!p && !p[k].has(i) }
+  const paths = loadPaths(board, new Set([...out.values()].filter(n => !n.flow).map(n => n.net))), idle = (net: number, i: number, k: 'tracks' | 'vias') => { const p = paths.get(net); return !!p && !p[k].has(i) }
   const firm = board.zones.filter(z => z.pour !== undefined && board.pours?.[z.pour]?.firm && out.has(z.net))
   const inFirm = (net: number, layer: string, p: Vec2) => firm.some(z => z.net === net && z.layer === layer && z.polys.some((q, i) => pointInPoly(p.x, p.y, q) && !z.holes?.[i]?.some(h => pointInPoly(p.x, p.y, h))))
   // Einschnürungen direkt am Pad (kurze schmale Stücke ab der Padmitte, wie sie Router und Editor an kleinen Pads anlegen):
@@ -167,8 +172,11 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   for (const n of out.values()) if (!n.area && !n.flow) { const l = new Set(board.tracks.flatMap((t, i) => t.net === n.net && ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer)) < n.current - 1e-9 ? [i] : [])); if (l.size) aside.set(n.net, relieved(board, n.net, l, n.current, cur, viaPlatingOf(board, rules).mm, dT)) }
   const necks = out.size ? neckSegments(board, rules.trackWidth, needOf) : new Set<number>()
   board.tracks.forEach((t, i) => {
-    const n = out.get(t.net); if (!n || !n.flow && (idle(t.net, i, 'tracks') || aside.get(t.net)?.has(i))) return
-    const cap = ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer)), amps = n.flow?.get(i) ?? n.current
+    const n = out.get(t.net); if (!n) return
+    const cap = ipc2221Current(t.w, thick(board, t.layer), dT, isOuter(board, t.layer)), off = !n.flow && idle(t.net, i, 'tracks'), side = off ? Math.min(n.current, paths.get(t.net)!.side.get(i) ?? 0) : 0
+    // Ein Seitenzweig führt höchstens, was seine kleinen Teile zusammen aufnehmen: Reicht die Bahn dafür, ist er unauffällig
+    if (off ? side <= cap : !n.flow && aside.get(t.net)?.has(i)) return
+    const amps = n.flow?.get(i) ?? (off ? side : n.current)
     if (n.area && !n.flow) {
       if (cap < n.current - 1e-9 && ![t.a, { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, t.b].every(p => inFirm(t.net, t.layer, p))) n.open!.tracks.push(i)
       return
@@ -218,7 +226,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     if (n.viaSolved) {
       const a = (n.viaNet ? share.get(v.net)! : flows!.amps).get(i) ?? 0
       if (!n.viaMax || a > n.viaMax.amps) n.viaMax = { i, amps: a, cap }
-      if (a > cap * (n.viaNet ? NET_SLACK : 1) + 1e-9) { const rise = n.viaNet ? planeRise(v, share.get(v.net)!, i) : undefined; if (rise === undefined || rise > dT * NET_SLACK ** (1 / 0.44)) n.weakVias.push(i) }
+      if (a > cap * (n.viaNet ? NET_SLACK : 1) + 1e-9) { const rise = n.viaNet ? planeRise(v, share.get(v.net)!, i) : undefined; if (rise === undefined || rise > dT * NET_SLACK ** (1 / 0.44)) n.weakVias.push(i); else if (a > LEAN * cap) (n.viaLean ??= []).push({ i, amps: a, cap, rise }) }
       return
     }
     if (cap >= n.current - 1e-9) return

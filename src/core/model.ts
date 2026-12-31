@@ -272,6 +272,8 @@ export interface Board {
 export const isTop = (layer: string) => layer.startsWith('F.')
 export const isBottom = (layer: string) => layer.startsWith('B.')
 /** Elektrischer Anschluss? Löcher ohne Kupfer und Pads, die es nur in Lack, Lotpaste oder als Markierung gibt, sind keiner. */
+/** Bauteile ohne Angaben (Stand aus einem fremden Programm): leere Angaben statt eines Absturzes. Ergänzt an Ort und Stelle, damit Zwischenspeicher je Platine gültig bleiben */
+export const withProps = (board: Board): void => { for (const f of board.footprints) if (!f.props) f.props = {} }
 export const isPin = (p: Pad) => p.type === 'thru' || (p.type !== 'np_thru' && p.layers.some(l => l.endsWith('.Cu')))
 /** Kupferlagen, durch die ein Via geht: alle, beim Sackloch oder verdeckten Via nur die seiner Spanne. */
 export function viaLayers(v: Via, copperLayers: string[]): string[] {
