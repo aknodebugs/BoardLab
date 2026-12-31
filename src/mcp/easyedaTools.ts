@@ -93,7 +93,7 @@ class Wechsel {
   keepInputs(b: Board) {
     const p = this.pulled, m = this.link; if (this.reading || !p || !m || !this.own(m.path) || p.told === b) return
     const was = p.told ?? p.shown; p.told = b
-    if ((['netVolts', 'stackup', 'copperThickness', 'thickness', 'pairTargets', 'judged', 'rules'] as const).every(k => was[k] === b[k])) return
+    if ((['netVolts', 'plugs', 'loadCases', 'stackup', 'copperThickness', 'thickness', 'pairTargets', 'judged', 'rules'] as const).every(k => was[k] === b[k])) return
     const i = inputsOf(b, p.base); if (JSON.stringify(i) === JSON.stringify(m.inputs)) return
     m.inputs = i; this.remember()
   }

@@ -6,6 +6,7 @@ import type { Board, Footprint, Model3D, ModelRef, Pad, TextItem, Vec2 } from '.
 import type { SkConstraint, SkEntity, Sketch } from '../sketch/sketch'
 import { cleanRelease } from '../export/release'
 import { cleanSignoff } from '../export/signoff'
+import { cleanCase, cleanPlug } from '../current/plugInput'
 
 const fin = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
 const str = (v: unknown): v is string => typeof v === 'string'
@@ -96,6 +97,8 @@ export function cleanExtras(b: Board): number {
   set('pairTargets', v => entries(v, (x): x is { ohm: number; tol?: number } => isObj(x) && fin(x.ohm) && x.ohm > 0 && opt(x.tol, fin), lose))
   // Bereich in der falschen Reihenfolge oder ohne Herkunft lässt sich nicht deuten; 0 V gibt es nur als Masse am Netznamen
   set('netVolts', v => entries(v, (x): x is NonNullable<Board['netVolts']>[string] => isObj(x) && fin(x.min) && fin(x.nom) && fin(x.max) && x.min <= x.nom && x.nom <= x.max && (x.nom !== 0 || !x.min && !x.max) && Math.max(Math.abs(x.min), Math.abs(x.max)) <= 1000 && (x.source === 'plan' || x.source === 'nutzer'), lose))
+  set('plugs', v => { if (!isObj(v)) { lose(1); return undefined } return Object.fromEntries(Object.entries(v).flatMap(([k, x]) => { const c = k === '__proto__' ? undefined : cleanPlug(x); if (!c) lose(1); return c ? [[k, c]] : [] })) })
+  set('loadCases', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.map(cleanCase).filter((c): c is NonNullable<typeof c> => !!c); lose(v.length - l.length); return l })
   set('cplRot', v => entries(v, fin, lose))
   set('cplZero', v => entries(v, fin, lose))
   set('stackup', only(v => isObj(v) && str(v.id) && opt(v.diel, l => Array.isArray(l) && l.every(d => isObj(d) && fin(d.h) && fin(d.er) && str(d.kind) && opt(d.material, str)))))

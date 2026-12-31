@@ -364,5 +364,7 @@ export function moveNetSettings(old: Board, b: Board, pairs: { from: string; to:
   const checks = b.checks?.map(c => c.target.kind === 'net' && one(c.target.net) !== c.target.net ? { ...c, target: { ...c.target, net: one(c.target.net) } } : c)
   // eingetragene Spannungen: Der neue Name bekommt sie, wenn er selbst keine hat
   const volts = b.netVolts && Object.entries(b.netVolts), set = volts && Object.fromEntries([...volts.filter(([k]) => !to.has(plain(k)) || keep(k)), ...volts.flatMap(([k, v]) => { const t = to.get(plain(k)); return t !== undefined && (!keep(k) || fresh(t)) && !volts.some(([x]) => plain(x) === plain(t) && !to.has(plain(x))) ? [[t, v] as const] : [] })])
-  return { board: { ...b, ...(next ? { rules: next } : {}), ...(checks ? { checks } : {}), ...(set ? { netVolts: set } : {}) }, notes }
+  // Angaben an den Steckern wandern mit dem Namen; „=Netz“ ist die Vorgabe für eine ganze Schiene, „#T1“ hängt am Bauteil
+  const plugs = b.plugs && Object.fromEntries(Object.entries(b.plugs).map(([k, v]) => { const eq = k.startsWith('='), n = eq ? k.slice(1) : k, t = k.startsWith('#') || keep(n) ? undefined : to.get(plain(n)); return [t === undefined ? k : (eq ? '=' : '') + t, v] }))
+  return { board: { ...b, ...(plugs ? { plugs } : {}), ...(next ? { rules: next } : {}), ...(checks ? { checks } : {}), ...(set ? { netVolts: set } : {}) }, notes }
 }
