@@ -178,7 +178,7 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
   const stepSeen = (s: Step) => [s.info.join('\n'), ...s.lines.flatMap(l => [l.text, ...l.calc]), ...s.messages.map(m => `${m.id} ${m.text}`)].join('\n')
   const refuse = (l: LineAt, why: string, told?: string) => {
     // Eine misslungene Berichtigung nimmt dem früheren Urteil nichts
-    if (l.had && !again) { rejected.push({ line: l.z, why: `${why} Das frühere Urteil „${l.had.state}" bleibt.` }); return }
+    const old = l.had ?? (l.whole ? wholeLine(l) : undefined); if (old && !again) { rejected.push({ line: l.z, why: `${why} Das frühere Urteil „${old.state}" bleibt.` }); return }
     const k = `${again ? 'G' : ''}${l.line.point.id}|${l.line.key}`, n = (o.tries.get(k) ?? 0) + 1; o.tries.set(k, n)
     if (n < TRIES) { rejected.push({ line: l.z, why }); return }
     o.tries.delete(k); fresh.set(l, { key: l.line.key, text: cut(l.line.text, 300), state: 'unklar', why: told ? `${UNPROVEN}: ${cut(told, 260)}` : `Zweimal unbrauchbar beantwortet. ${cut(why, 200)}`, refused: true, ...(l.had ? { withdrawn: true, place: l.had.place, earlier: older(l.had) } : {}) }); rejected.push({ line: l.z, why: `${why} Die Zeile steht jetzt als „nicht beurteilt" im Bericht.` })
@@ -188,8 +188,8 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
   for (const [z, a] of last) {
     const l = lines.find(q => q.z === z); if (!l) { rejected.push({ line: a.line, why: `Diese Zeile gibt es hier nicht. Vorhanden: ${lines.map(q => q.z).join(', ')}.` }); continue }
     seenLines.add(l.z)
-    if (l.whole) { rejected.push({ line: l.z, why: `Nicht übernommen: Der ganze Punkt ${l.whole.id} ist schon mit guided_review beurteilt („${l.whole.verdict}"). Dort berichtigen.` }); continue }
-    const was = l.had, why = (a.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 600), source = (a.source ?? (again ? was?.source : undefined) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
+    // Ein Urteil über den ganzen Punkt lässt sich je Zeile berichtigen: Es bleibt daneben stehen, die übrigen Zeilen sind wieder offen
+    const was = l.had ?? (l.whole ? wholeLine(l) : undefined), why = (a.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 600), source = (a.source ?? (again ? was?.source : undefined) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
     /** Ein neues Urteil ersetzt das alte, das alte bleibt daneben sichtbar */
     const put = (n: JudgedLine) => { fresh.set(l, { ...n, ...(was ? { earlier: older(was), ...(isFault(was.state) && !isFault(n.state) ? { withdrawn: true, place: was.place } : {}) } : {}) }); accepted.push(l.z) }
     if (was && !again && a.state === was.state && !isFault(a.state)) { accepted.push(l.z); continue }
@@ -204,7 +204,7 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
     if (again && was && !a.kind && !a.place) { const cite = checkOk(plan.facts, { why }, stepSeen(l.step), plan.said, l.line.refs[0]).no; if (cite) { refuse(l, cite); continue } fresh.set(l, { ...was, state: a.state, twice: true, why: cut(`${was.why} Gegenprobe: ${why}`, 900), ...(a.state !== was.state ? { earlier: older(was) } : {}) }); accepted.push(l.z); continue }
     const claimed = `${a.state}${a.place ? ` an ${a.place.trim().slice(0, 60)}` : ''}. ${why}`
     if (!source) { refuse(l, 'source fehlt: woher die Vorgabe stammt, z. B. „Datenblatt, Tab. 6.3", ein Feld von BoardLab (G…) oder ehrlich „Fachwissen".', claimed); continue }
-    const r = checkFault(plan.facts, { kind: a.kind, place: a.place, is: a.is, should: a.should, calc: a.calc, why, source }, stepSeen(l.step), plan.said); if (r.no) { refuse(l, r.no, r.form ? claimed : undefined); continue }
+    const r = checkFault(plan.facts, { kind: a.kind, place: a.place, is: a.is, should: a.should, calc: a.calc, why, source }, stepSeen(l.step), plan.said, linePin(l.line)); if (r.no) { refuse(l, r.no, r.form ? claimed : undefined); continue }
     const told = a.is?.replace(/\s+/g, ' ').trim().slice(0, 120), should = a.should?.replace(/\s+/g, ' ').trim().slice(0, 160), cites = cited(plan.facts, `${why} ${source}`)
     if (was && !again && a.state === was.state && was.place === r.place && was.should === should) { accepted.push(l.z); continue }
     const next: JudgedLine = { ...base, state: a.state, why, source, ...(a.kind ? { kind: a.kind } : {}), place: r.place!, ...(r.is ? { is: r.is } : told ? { told } : {}), ...(should ? { should } : {}), ...(r.limit ? { limit: r.limit } : {}), ...(r.calc ? { calc: r.calc } : {}), ...(cites.length ? { cites } : {}), ...(again ? { twice: true } : {}) }
@@ -216,7 +216,11 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
 }
 /** So steht im Bericht alles, was BoardLab nicht nachsehen konnte */
 export const UNPROVEN = 'Aussage der KI, nicht geprüft'
-const older = (l: JudgedLine): NonNullable<JudgedLine['earlier']> => [...(l.earlier ?? []), { state: l.state, text: cut(isFault(l.state) ? faultText(l) : l.why, 600) }].slice(-5)
+/** Der Pin einer Zeile „Pin 5 CS an …" als Stelle */
+const linePin = (l: StepLine): string | undefined => { const m = /^Pin (\S+)/.exec(l.text); return m && l.refs[0] ? `${l.refs[0]}.${m[1]}` : undefined }
+const WHOLE: Record<JudgeVerdict, LineState> = { 'in Ordnung': 'ok', Fehler: 'Fehler', Risiko: 'Risiko', 'nicht beurteilbar': 'unklar' }
+const wholeLine = (l: LineAt): JudgedLine => ({ key: l.line.key, text: l.line.text, state: WHOLE[l.whole!.verdict], why: `ganzer Punkt: ${l.whole!.reason}` })
+const older = (l: JudgedLine): NonNullable<JudgedLine['earlier']> => [...(l.earlier ?? []), { state: l.state, text: cut(isFault(l.state) && l.place ? faultText(l) : l.why, 600) }].slice(-5)
 /** Funde für die Gegenprobe, höchstens vier auf einmal. Die Nummer ist die Stelle in der ganzen Platine und bleibt gleich, wenn ein Fund erledigt ist */
 export function checkLines(board: Board, plan = reviewPlan(board)): LineAt[] {
   const at = new Map(plan.steps.flatMap(s => s.lines).map((l, i) => [l, `Z${i + 1}`])); return progress(board, plan).again.slice(0, 4).map(l => ({ ...l, z: at.get(l.line)! }))
@@ -245,7 +249,7 @@ function store(board: Board, plan: Plan, fresh: Map<LineAt, JudgedLine>, by?: st
     const { p, keys } = want.get(at.line.point.id)!, old = judged.get(p.id), keep = old && samePrint(old.print, p.print) ? (old.lines ?? []).filter(x => x.key !== l.key && keys.includes(x.key)) : [], lines = [...keep, l].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key)), faults = lines.filter(x => isFault(x.state)), over = lines.filter(x => x.state === 'ok' && hit.has(`${p.id}|${x.key}`)), verdict = VERDICT(over.length ? lines.map(x => over.includes(x) ? { ...x, state: 'unklar' as const } : x) : lines)
     const changed = lines.flatMap(x => x.earlier?.length ? [`Berichtigt: ${cut(x.text, 40)} zuerst „${x.earlier.at(-1)!.state}", jetzt „${x.state}".`] : []).slice(0, 4).join(' ')
     const reason = faults.length ? faults.map(faultText).join(' ') : verdict === 'nicht beurteilbar' ? `${over.length ? `BoardLab meldet zu ${over.length} mit „ok" beantworteten Zeilen selbst einen Mangel, das „ok" zählt nicht. ` : ''}${lines.filter(x => x.state === 'unklar').length} von ${keys.length} Zeilen nicht beurteilt: ${lines.filter(x => x.state === 'unklar').map(x => cut(x.text, 60)).slice(0, 4).join('; ')}` : `${lines.length} Zeilen einzeln beurteilt: ${lines.map(x => x.why).join(' ')}`
-    judged.set(p.id, { id: p.id, verdict, reason: cut(`${changed ? `${changed} ` : ''}${reason}`, 1100), source: cut([...new Set((faults.length ? faults : lines).map(x => x.source).filter(Boolean))].join('; ') || 'Schrittweise Prüfung', 280), ...(name ? { by: name } : {}), ...(old?.against && samePrint(old.print, p.print) ? { against: old.against } : {}), date, print: p.print, refs: p.refs, lines, ...(lines.length < keys.length ? { part: true } : {}) })
+    judged.set(p.id, { id: p.id, verdict, reason: cut(`${changed ? `${changed} ` : ''}${reason}`, 1100), source: cut([...new Set((faults.length ? faults : lines).map(x => x.source).filter(Boolean))].join('; ') || 'Schrittweise Prüfung', 280), ...(name ? { by: name } : {}), ...(old?.against && samePrint(old.print, p.print) ? { against: old.against } : old && !old.lines && samePrint(old.print, p.print) && (old.verdict === 'Fehler' || old.verdict === 'Risiko') ? { against: { verdict: old.verdict, reason: old.reason, ...(old.by ? { by: old.by } : {}) } } : {}), date, print: p.print, refs: p.refs, lines, ...(lines.length < keys.length ? { part: true } : {}) })
   }
   return { ...board, judged: [...judged.values()] }
 }
@@ -256,11 +260,16 @@ export function reportedAt(plan: Plan, l: StepLine): boolean {
   const x = plan.facts, { c } = x; let bad = marks.get(plan)
   if (!bad) {
     const refs = new Set<string>(), nets = new Set<number>(), add = (ref: string) => { const f = x.refs.get(ref.toUpperCase()); if (!f) return; refs.add(f.ref); const n = c.nets(f); if (n.length <= 2) for (const k of n) if (!c.gnd(k)) nets.add(k) }
-    for (const f of plan.found) if (isReport(f)) { f.refs?.forEach(add); for (const w of `${f.title} ${f.detail}`.split(/[^\w$+\-./]+/)) { const t = w.replace(/[.\-/]+$/, ''), n = /[A-Z]/i.test(t) && !x.refs.has(t.toUpperCase()) ? netOf(x, t) : undefined; if (n !== undefined && !c.gnd(n)) nets.add(n); if (x.refs.has(t.split('.')[0].toUpperCase())) add(t.split('.')[0]) } }
+    for (const f of plan.found) if (isReport(f)) {
+      f.refs?.forEach(add); for (const w of f.title.split(/\W+/)) add(w)
+      for (const m of `${f.title} ${f.detail}`.matchAll(/Pin ([A-Za-z0-9]+)/g)) { const g = f.refs?.[0] ? x.refs.get(f.refs[0].toUpperCase()) : undefined, q = g?.pads.find(p => p.num === m[1])?.net; if (q && !c.gnd(q)) nets.add(q) }
+      for (const w of `${f.title} ${f.detail}`.split(/[^\w$+\-./]+/)) { const t = w.replace(/[.\-/]+$/, ''), n = /[A-Z]/i.test(t) && !x.refs.has(t.toUpperCase()) ? netOf(x, t) : undefined; if (n !== undefined && !c.gnd(n)) nets.add(n) }
+    }
     for (const k of x.limits) if (k.state === 'warn' || k.state === 'error') { add(k.ref); k.refs.forEach(add) }
     marks.set(plan, bad = { refs, nets })
   }
-  const at = new Set([...l.refs, ...l.text.split(/[^\w]+/)].map(t => x.refs.get(t.toUpperCase())).filter((f): f is Footprint => !!f)); if ([...at].some(f => bad.refs.has(f.ref))) return true
+  // Das eigene Teil der Zeile und kleine Teile daran; ein großer Baustein am anderen Ende gehört zu seinen eigenen Zeilen
+  const at = new Set([...l.refs, ...l.text.split(/[^\w]+/)].map(t => x.refs.get(t.toUpperCase())).filter((f): f is Footprint => !!f && (f.ref === l.refs[0] || c.nets(f).length <= 2))); if ([...at].some(f => bad.refs.has(f.ref))) return true
   const f = l.refs[0] ? x.refs.get(l.refs[0].toUpperCase()) : undefined, head = l.text.split(' an ')[0], pins = f && /^Pin /.test(l.text) ? [...head.matchAll(/(?:^Pin |\+ )(\S+)/g)].flatMap(m => f.pads.filter(p => p.num === m[1]).map(p => p.net)) : [], own = netOf(x, l.text.split(':')[0])
   return [...pins, ...(own !== undefined ? [own] : []), ...[...at].flatMap(g => { const n = c.nets(g); return n.length <= 2 ? n : [] })].some(n => bad.nets.has(n))
 }

@@ -111,7 +111,7 @@ const CITES = /BoardLab[^.;]{0,30}?\b(?:meldet|meldete|gemeldet|warnt|bestätigt
 /** Beruft sich der Text auf BoardLab, muss die Meldung mit ihrer Nummer genannt sein, wirklich bestehen und zum Teil gehören */
 export function citeError(x: Facts, text: string, ref?: string): string | undefined {
   const about = x.found.flatMap((f, i) => isReport(f) && (!ref || f.refs?.includes(ref)) ? [`M${i + 1}`] : []), have = about.length ? `${ref ? `Zu ${ref}` : 'Vorhanden'}: ${about.slice(0, 8).join(', ')}.` : ref ? `Zu ${ref} hat BoardLab nichts gemeldet.` : 'BoardLab hat nichts gemeldet.'
-  const screw = /schraub|gewinde|bohrung|befestigungsloch/i.test(text) && !/BoardLab|Meldung/i.test(text), nums = screw ? [] : [...text.matchAll(/(?<![\w.])M\s?(\d{1,4})(?![\w])/g)].filter(m => !x.words.has(`M${m[1]}`) && !x.refs.has(`M${m[1]}`))
+  const screw = /schraub|gewinde|bohrung|befestigungsloch/i.test(text) && !/BoardLab|Meldung/i.test(text), nums = screw ? [] : [...text.matchAll(/(?<![\w.\-])M(\d{1,4})(?![\w])/g)].filter(m => !x.words.has(`M${m[1]}`) && !x.refs.has(`M${m[1]}`))
   for (const m of nums) {
     const f = x.found[+m[1] - 1]; if (!isReport(f)) return `Eine Meldung M${m[1]} gibt es nicht. ${have}`
     if (ref && f.refs?.length && !f.refs.includes(ref)) return `M${m[1]} betrifft ${f.refs.slice(0, 4).join(', ')}, nicht ${ref}. ${have}`
@@ -119,7 +119,7 @@ export function citeError(x: Facts, text: string, ref?: string): string | undefi
   return !nums.length && CITES.test(text) && !/(?<!\w)G\d+(?!\w)/.test(text) ? `Meldungen von BoardLab nur mit ihrer Nummer nennen (M…). ${have}` : undefined
 }
 /** Genannte Meldungen im Wortlaut von BoardLab */
-export const cited = (x: Facts, text: string): string[] => [...new Set([...text.matchAll(/(?<![\w.])M\s?(\d{1,4})(?![\w])/g)].map(m => +m[1]))].flatMap(n => isReport(x.found[n - 1]) ? [`M${n}: ${x.found[n - 1].title}`] : [])
+export const cited = (x: Facts, text: string): string[] => [...new Set([...text.matchAll(/(?<![\w.\-])M(\d{1,4})(?![\w])/g)].map(m => +m[1]))].flatMap(n => isReport(x.found[n - 1]) ? [`M${n}: ${x.found[n - 1].title}`] : [])
 
 // ---------------------------------------------------------------- Ist-Wert aus dem Projekt
 interface Range { lo: number; hi: number; nom?: number; how: string }
@@ -174,13 +174,21 @@ export function checkOk(x: Facts, a: Claim, seen: string, said: string, ref?: st
   if (cite) return { no: cite }
   return gapAsFault(a.why) ? { no: 'Was nicht geprüft oder nicht bekannt ist, ist nicht „ok". Nimm state "unklar".' } : {}
 }
+/** Stelle der Behauptung. line = Pin, um den es in der Zeile geht: Er gilt, wenn place fehlt, und ein nackter Pinname meint dieses Bauteil */
+function spotOf(x: Facts, a: Claim, line?: string): string {
+  const t = (a.place ?? '').trim(), own = line ? placeOf(x, line) : undefined, of = /^(?:Pin|Pad)?\s*(\S+)\s+(?:von|an|of)\s+([A-Za-z]+\d+)\b/i.exec(t); if (of && x.refs.has(of[2].toUpperCase())) return `${of[2]}.${of[1]}`
+  if (!own || typeof own === 'string' || !own.f) return t
+  if (!t) return line!
+  const bare = t.replace(/^(?:Pin|Pad)\s+/i, ''), p = placeOf(x, bare); if (typeof p !== 'string') return a.kind === 'Netz' && !p.f && p.net === own.net ? line! : bare
+  return /^[\w+\-/#]+$/.test(bare) && pinHit(x, own.f, bare) ? `${own.f.ref}.${bare}` : t
+}
 /** Aussage „Fehler" oder „Risiko": an Stelle und Größe binden und den Ist-Wert selbst einsetzen */
-export function checkFault(x: Facts, a: Claim, seen: string, said: string): Checked {
+export function checkFault(x: Facts, a: Claim, seen: string, said: string, line?: string): Checked {
   const { c } = x, no = (t: string): Checked => ({ no: t }), form = (t: string): Checked => ({ no: t, form: true }), told = a.is?.trim() ?? '', should = a.should?.trim() ?? ''
-  if (!a.place?.trim()) return form('place fehlt: ein Pin (U2.5), ein Bauteil (R7) oder ein Netz.')
+  const spot = spotOf(x, a, line); if (!spot) return form('place fehlt: ein Pin (U2.5), ein Bauteil (R7) oder ein Netz.')
   if (gapAsFault(`${told} ${should} ${a.why}`)) return no('„Nicht geprüft" oder eine fehlende Angabe ist kein Mangel. Nimm state "unklar".')
-  const p = placeOf(x, a.place); if (typeof p === 'string') return no(`${p}.`)
-  const more = a.place.split(/[,;+]|\s(?:und|and)\s/).filter(t => t.trim()); if (more.length > 1 && typeof placeOf(x, more[1]) !== 'string') return form('Nur eine Stelle je Fund: place nennt mehrere. Die wichtigste nennen.')
+  const p = placeOf(x, spot); if (typeof p === 'string') return no(`${p}.`)
+  const more = spot.split(/[,;+]|\s(?:und|and)\s/).filter(t => t.trim()); if (more.length > 1 && typeof placeOf(x, more[1]) !== 'string') return form('Nur eine Stelle je Fund: place nennt mehrere. Die wichtigste nennen.')
   const text = `${told} ${a.why} ${a.source ?? ''}`, names = unknownNames(x, text, `${seen} ${should}`); if (names.length) return no(`${names.slice(0, 3).join('; ')}.`)
   const q = falseQuote(text, said); if (q) return no(`BoardLab hat das nicht gemeldet: „${q.slice(0, 80)}". Nur zitieren, was in den Daten steht.`)
   const cite = citeError(x, `${text} ${should}`, p.ref); if (cite) return no(cite)

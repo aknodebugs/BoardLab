@@ -22,7 +22,7 @@ export function guidedReview(board: Board, a: GuidedArgs): { board?: Board; out:
       ...(a.list || !show ? { judged_by_ai: s.done.map(judgedText), note: `${JUDGED_BY}. Diese Urteile zählen nicht zu den Befunden von BoardLab.` } : {}),
       ...(s.faults.length || s.risks.length ? { found: [...s.faults, ...s.risks].map(x => `${x.id} – ${x.verdict}: ${x.reason}`) } : {}),
       ...(s.split.length ? { contradiction: s.split.map(x => `${x.id}: früher ${x.against!.verdict} – ${x.against!.reason}`) } : {}),
-      next: s.open.length ? show ? HOW : `Noch ${s.open.length} offen: guided_review ohne Angaben liefert den ersten offenen Block.` : 'Alle Fragen sind beurteilt. Dem Nutzer Fehler, Risiken und nicht Beurteilbares nennen, getrennt von den Befunden aus design_review; danach release_check. Ändert sich ein Teil, wird seine Frage wieder offen.'
+      next: s.open.length ? show ? HOW : `Noch ${s.open.length} offen: review_board ohne Angaben liefert den nächsten offenen Schritt.` : 'Alle Fragen sind beurteilt. Dem Nutzer Fehler, Risiken und nicht Beurteilbares nennen, getrennt von den Befunden aus design_review; danach release_check. Ändert sich ein Teil, wird seine Frage wieder offen.'
     }
   }
 }

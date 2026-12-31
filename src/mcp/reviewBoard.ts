@@ -12,7 +12,7 @@ export const reviewShape = (open: boolean) => ({
   step: z.string().max(20).optional().describe('¦Kennung des Schritts, zu dem lines gehört'),
   lines: z.array(z.object({
     line: z.string().describe('"Z1"'), state: z.enum(LINE_STATES as [string, ...string[]]), why: z.string().optional().describe('was verglichen, welches Ergebnis'),
-    kind: z.enum(KINDS as [string, ...string[]]).optional().catch(undefined).describe('nur bei Fehler und Risiko: worum es geht'), place: z.string().optional().describe('eine Stelle: Pin "U2.5", Bauteil "R7" oder Netz'), should: z.string().optional().describe('Soll, z. B. "höchstens 18 V"'),
+    kind: z.enum(KINDS as [string, ...string[]]).optional().catch(undefined).describe('nur bei Fehler und Risiko: worum es geht'), place: z.string().optional().describe('eine Stelle, sonst gilt der Pin der Zeile: Pin "U2.5", Bauteil "R7" oder Netz'), should: z.string().optional().describe('Soll, z. B. "höchstens 18 V"'),
     source: z.string().optional().describe('woher das Soll kommt: Datenblatt mit Stelle, "Fachwissen" oder Feld G… aus den Daten'), is: z.string().optional().describe('weglassen: Den Ist-Wert setzt BoardLab ein'), calc: z.string().optional().describe('Rechnung nur mit Zahlen')
   })).max(40).optional().describe(`${open ? '' : '▸'}je Zeile line, state (ok, Fehler, Risiko, unklar), why; bei Mangel kind, place, should, source`),
   report: z.number().int().min(0).max(99).optional().describe('¦nur für den Bericht: seine Seite, ohne lines')
@@ -68,21 +68,21 @@ export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () =
     else attention = `Dieser Schritt wurde schon gezeigt und ist noch nicht beantwortet. Nicht noch einmal abrufen, sondern jetzt das Werkzeug mit der Antwort aufrufen: review_board mit step "${now}" und lines, ein Eintrag je Zeile.`
   } else if (!a.report) talk.idle = 0
   const plan = reviewPlan(board), p = progress(board, plan), changed = board !== start ? { board } : {}
-  const said = attention ? { attention } : reply ? { ...(reply.accepted.length ? { accepted: reply.accepted } : {}), ...(reply.rejected.length ? { rejected: reply.rejected } : {}) } : {}
+  const said = () => attention ? { attention } : reply ? { ...(reply.accepted.length ? { accepted: reply.accepted } : {}), ...(reply.rejected.length ? { rejected: reply.rejected } : {}) } : {}
   const wantReport = !!a.report && !a.lines?.length && (p.done.length > 0 || a.report > 1 || talk.shown !== '')
-  if (wantReport || !p.open.length && !p.again.length && !(a.step && !reply)) return { ...changed, out: { ...said, ...reportOut(board, a.report || 1, rules, !p.open.length && !p.again.length, talk.refused) } }
+  if (wantReport || !p.open.length && !p.again.length && !(a.step && !reply)) return { ...changed, out: { ...said(), ...reportOut(board, a.report || 1, rules, !p.open.length && !p.again.length, talk.refused) } }
   // Gegenprobe: Funde noch einmal gegen die Daten halten
   if (!p.open.length && (!a.step || !!reply || !!attention || a.step.trim().toUpperCase() === CHECK_STEP)) {
     const l = checkLines(board, plan)
     if (l.length) talk.shown = CHECK_STEP
-    if (l.length) return { ...changed, out: { ...said, progress: `Alle ${p.total} Zeilen beantwortet, Gegenprobe zu ${p.again.length} ${p.again.length === 1 ? 'Fund' : 'Funden'}`, step: CHECK_STEP, title: 'Gegenprobe: Hält der Fund stand?', lines: l.map(x => ({ line: x.z, data: x.line.text, boardlab: [...placeFacts(plan, x.had!), ...x.line.calc], question: `Behauptet wurde (${x.had!.state}): ${faultText(x.had!)} Was in den Daten spricht dagegen? Stimmt die Vorgabe wirklich für diesen Typ?` })), next_call: { tool: 'review_board', arguments: { step: CHECK_STEP, lines: l.map((x, i) => ({ line: x.z, state: i ? '…' : `${x.had!.state} = bleibt dabei | ok = doch in Ordnung | unklar = nicht sicher`, why: '…' })) } }, next: 'Zu jeder Zeile entscheiden und das Werkzeug review_board aufrufen, nicht als Text antworten. Im Zweifel "unklar": Ein falscher Alarm kostet so viel wie ein übersehener Fehler.' } }
+    if (l.length) return { ...changed, out: { ...said(), progress: `Alle ${p.total} Zeilen beantwortet, Gegenprobe zu ${p.again.length} ${p.again.length === 1 ? 'Fund' : 'Funden'}`, step: CHECK_STEP, title: 'Gegenprobe: Hält der Fund stand?', lines: l.map(x => ({ line: x.z, data: x.line.text, boardlab: [...placeFacts(plan, x.had!), ...x.line.calc], question: `Behauptet wurde (${x.had!.state}): ${faultText(x.had!)} Was in den Daten spricht dagegen? Stimmt die Vorgabe wirklich für diesen Typ?` })), next_call: { tool: 'review_board', arguments: { step: CHECK_STEP, lines: l.map((x, i) => ({ line: x.z, state: i ? '…' : `${x.had!.state} = bleibt dabei | ok = doch in Ordnung | unklar = nicht sicher`, why: '…' })) } }, next: 'Zu jeder Zeile entscheiden und das Werkzeug review_board aufrufen, nicht als Text antworten. Im Zweifel "unklar": Ein falscher Alarm kostet so viel wie ein übersehener Fehler.' } }
   }
-  const want = a.step?.trim() && !reply && !attention ? plan.steps.find(s => s.id === a.step!.trim()) : undefined; if (a.step?.trim() && !reply && !want && !attention) throw new Error(`Den Schritt ${a.step} gibt es nicht oder die Platine hat sich geändert. Ohne Angaben kommt der nächste offene.`)
+  const want = a.step?.trim() && !reply && !attention ? plan.steps.find(s => s.id === a.step!.trim()) : undefined; if (a.step?.trim() && !reply && !want && !attention) attention = `Den Schritt „${a.step.slice(0, 20)}" gibt es nicht oder die Platine hat sich geändert. Hier ist der aktuelle Schritt.`
   const at: Step = want ?? p.open[0].step, all = linesOf(board, plan).filter(l => l.step.id === at.id && !l.line.gap), l = want ? all : all.filter(x => !x.had && !x.whole), left = new Set(p.open.map(x => x.step.id)).size
   talk.shown = at.id
   return {
     ...changed, out: {
-      ...said, progress: `Schritt ${plan.steps.indexOf(at) + 1} von ${plan.steps.length}, ${p.done.length} von ${p.total} Zeilen beantwortet`, step: at.id, title: at.title, ...(at.info.length ? { info: at.info } : {}),
+      ...said(), progress: `Schritt ${plan.steps.indexOf(at) + 1} von ${plan.steps.length}, ${p.done.length} von ${p.total} Zeilen beantwortet`, step: at.id, title: at.title, ...(at.info.length ? { info: at.info } : {}),
       lines: l.map(x => ({ ...lineView(x), ...(x.had ? { answered: `${x.had.state}: ${x.had.why}` } : {}) })),
       ...(!p.done.length && !reply && plan.rails.length ? { unknown_supplies: `Spannung nicht bekannt: ${plan.rails.slice(0, 8).join(', ')}. Hat der Nutzer sie genannt, zuerst mit set_net_voltage eintragen und review_board neu aufrufen, dann ist mehr gerechnet. Nicht raten.` } : {}),
       ...(at.messages.length ? { boardlab_found: at.messages, boardlab_found_note: 'Das steht schon im Bericht und muss nicht noch einmal gemeldet werden.' } : {}),
