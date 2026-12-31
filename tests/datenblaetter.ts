@@ -1,21 +1,23 @@
 // Datenblätter von selbst laden: welche Bauteile, welche Adressen, passt das PDF zum Teil, was wird gelesen, Ablage, Grenzen, Schalter, KI-Werkzeug.
 // Alle PDFs entstehen hier (erfundene Werte), geladen wird nur von einem eigenen https-Server auf diesem Rechner. Kein Internet.
 //   npx tsx tests/datenblaetter.ts
-import { existsSync, mkdtempSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import https from 'node:https'
 import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { miniPdf, row, type PageSpec } from './fixtures/minipdf'
+import { pathToFileURL } from 'node:url'
+import { deflateSync } from 'node:zlib'
+import { miniPdf, packedPdf, row, type PageSpec } from './fixtures/minipdf'
 import { testCert } from './fixtures/testcert'
 import { emptyBoard } from '../src/core/schematic/toBoard'
 import type { Board, Footprint } from '../src/core/model'
 import { factOf, forgetSheets, learnSheets, matchText, sheetFact, showRange, showValue, type SheetFacts } from '../src/core/datasheet/facts'
 import { matchSheet } from '../src/core/datasheet/match'
-import { cleanUrl, looksLikeNumber, sheetParts, sheetUrlOf, type SheetPart } from '../src/core/datasheet/parts'
+import { cleanUrl, isPartNumber, looksLikeNumber, sheetParts, sheetUrlOf, type SheetPart } from '../src/core/datasheet/parts'
 import { nodePdfLib } from '../src/core/datasheet/pdfNode'
 import { readSheet } from '../src/core/datasheet/reading'
-import { betterUrl, makerUrls, pdfLinkIn, stemOf } from '../src/core/datasheet/sources'
+import { autoUrl, betterUrl, makerUrls, pdfLinkIn, stemOf } from '../src/core/datasheet/sources'
 import type { DsValue, Quantity } from '../src/core/datasheet/values'
 import { sheetsTool } from '../src/mcp/datenblaetter'
 import { Session } from '../src/mcp/session'
@@ -70,6 +72,16 @@ try {
     ok(cleanUrl('https://nutzer:geheim@example.com/a.pdf') === '' && cleanUrl('file:///C:/x.pdf') === '' && cleanUrl('https://router/a.pdf') === '' && sheetUrlOf({ Datasheet: '~' }) === '', 'Adressen mit Zugangsdaten, Dateien und Gerätenamen zählen nicht')
   }
 
+  console.log('Was von selbst hinausgeht')
+  {
+    const b: Board = { ...emptyBoard('x', 20, 20), footprints: [fp('J1', 'Pumpe_Halle4'), fp('J2', 'Gartentor3'), fp('U1', 'QXR5430'), fp('U2', 'IC', { MPN: 'QXR5431' }), fp('U3', 'QXR5432', { LCSC: 'C12345' }), fp('U4', 'IC', { MPN: 'bitte fragen, Platine_2' })] }
+    const by = new Map(sheetParts(b).parts.map(p => [p.refs[0], p]))
+    ok(['J1', 'J2', 'U1', 'U4'].every(r => by.get(r)?.guess) && !by.get('U2')!.guess, 'nur das Feld für Teilenummern gilt als Nummer, Werte und Beschriftungen nicht')
+    ok(['QXR5430DDAR', '744771115', '1N4148W-7-F', 'BC817-40,215', 'LM2596S-5.0/NOPB', 'MAX31856MUD+T'].every(isPartNumber) && ['Bitte vorher anrufen 2', 'Platine_2', 'a@b.de', '10k', 'https://x.de/1'].every(v => !isPartNumber(v)), 'was im Feld steht, muss auch wie eine Teilenummer aussehen')
+    ok(autoUrl('https://www.ti.com/lit/ds/x.pdf?ordner=Halle&nummer=7') === 'https://www.ti.com/lit/ds/x.pdf' && autoUrl('https://datasheet.lcsc.com/a.pdf?productCode=C12&k=Halle') === 'https://datasheet.lcsc.com/a.pdf?productCode=C12', 'Abfrageteile, die nicht zum Datenblatt gehören, bleiben weg')
+    ok(['https://zaehler.example/a.pdf', 'https://ti.com.example/a.pdf', 'https://nicht-ti.com/a.pdf', 'http://www.ti.com/a.pdf'].every(u => autoUrl(u) === ''), 'fremde Rechner nie von selbst')
+  }
+
   console.log('Adressen')
   ok(makerUrls({ mpn: 'TPS54360BDDAR', maker: 'TI' })[0].startsWith('https://www.ti.com/lit/gpn/tps54360b') && !makerUrls({ mpn: 'XYZ123', maker: 'Unbekannt' }).length, 'Muster nur für bekannte Hersteller')
   ok(betterUrl('https://www.ti.com/cn/lit/ds/symlink/lm358.pdf').includes('ti.com/lit/') && stemOf('TPS54360BDDAR') === 'TPS54360' && stemOf('SN74LVC1G08DBVR') === 'SN74LVC1G08', 'englische Fassung, Typ ohne Gehäusekürzel')
@@ -78,7 +90,7 @@ try {
   console.log('Passt das PDF zum Teil?')
   {
     const a = await read(reg(), 'QXR5430DDAR'), named = await read([...reg(), [T(50, 700, 'QXR5430 Package DDA (HSOIC), DBV (SOT-23)')]], 'QXR5430DDAR')
-    ok(a.m.ok && a.m.match.level === 'familie' && a.m.match.open === 'DDA' && !a.v.length, 'Gehäusekürzel steht nicht im Blatt: Ausführung unklar, keine Werte')
+    ok(a.m.ok && a.m.match.level === 'familie' && a.m.match.open === 'DDAR' && !a.v.length, 'Gehäusekürzel steht nicht im Blatt: Ausführung unklar, keine Werte')
     ok(named.m.ok && !named.m.match.open && named.v.length > 2, 'steht es dort, werden Werte gelesen')
     const other = await read(reg('QXR5450'), 'QXR5430DDAR'); ok(!other.m.ok && /nennt QXR5430DDAR nicht/.test(other.m.why), `fremdes Blatt verworfen: ${other.m.ok ? '' : other.m.why}`)
     const aside = await read([...reg('ABC1234'), [T(50, 700, 'x')], [T(50, 700, 'y')], [T(50, 700, 'Ersatz fuer QXR5430')]], 'QXR5430'); ok(!aside.m.ok, 'nur nebenbei erwähnt zählt nicht')
@@ -122,6 +134,32 @@ try {
     ok(!two.v.some(x => x.q === 'iq' && x.max! < 0.005), `Änderung des Ruhestroms ist nicht der Ruhestrom (${two.v.filter(x => x.q === 'iq').map(x => x.max).join()})`)
   }
 
+  console.log('Werte nur für die eigene Ausführung')
+  {
+    // Ein Blatt für vier Typen: „V devices“, Fassung B, Gehäuse, feste und einstellbare Spannung. Alle Namen und Werte erfunden
+    const cmp: PageSpec[] = [[T(50, 760, 'QXC393, QXC393B, QXC2903, QXC2903V Dual Comparators', 14), T(50, 740, 'Testdatenblatt, Werte erfunden. QXC393 im Gehaeuse SOIC (D) oder TSSOP (PW).'),
+      ...table(700, 'Recommended Operating Conditions', [['VCC', 'Supply voltage', 'Non-V devices', '2', '', '30', 'V'], ['', '', 'V devices', '2', '', '32', 'V']]),
+      ...table(600, 'Recommended Operating Conditions, QXC393B', [['VCC', 'Supply voltage', '', '2', '', '36', 'V']])]]
+    const vin = async (mpn: string) => (await read(cmp, mpn)).v.filter(x => x.q === 'vin').map(x => x.max).join()
+    ok(await vin('QXC393DR') === '30', `ohne V: 30 V, nicht 32 V (${await vin('QXC393DR')})`)
+    ok(await vin('QXC2903VDR') === '32' && await vin('QXC393BDR') === '36', `V-Fassung 32 V, B-Fassung 36 V (${await vin('QXC2903VDR')}, ${await vin('QXC393BDR')})`)
+    const dio: PageSpec[] = [[T(50, 760, 'QXD340 Schottky Rectifier', 14), T(50, 740, 'Testdatenblatt, Werte erfunden. QXD340A in SMA, QXD340U in SMB, QXD340AF in SMA Flat Notch.'),
+      ...table(700, 'Absolute Maximum Ratings', [['VRRM', 'Repetitive peak reverse voltage', '', '', '', '40', 'V'], ['IFSM', 'Surge forward current', 'SMA Flat Notch', '', '', '105', 'A'], ['', '', 'All others', '', '', '75', 'A']])]]
+    const d = await read(dio, 'QXD340U', { pkg: 'SMB' }); ok(d.m.ok && !d.v.some(x => x.q === 'ifsm' && x.max === 105), 'Stoßstrom einer anderen Bauform wird nicht übernommen')
+    const step: PageSpec[] = [[T(50, 760, 'QXS2596 Step-Down Converter', 14), T(50, 740, 'Testdatenblatt, Werte erfunden. QXS2596-ADJ, QXS2596-5.0, QXS2596-12: fixed output voltage versions.'),
+      ...table(700, 'Electrical Characteristics - Adjustable Voltage Version', [['VFB', 'Feedback voltage', '', '1.19', '1.23', '1.27', 'V']])]]
+    ok(!(await read(step, 'QXS2596-12')).v.some(x => x.q === 'vref') && val((await read(step, 'QXS2596-ADJ')).v, 'vref')?.typ === 1.23, 'Referenz der einstellbaren Fassung gilt nicht für feste Spannungen')
+    const bjt: PageSpec[] = [[T(50, 760, 'QXB846 NPN Transistor', 14), T(50, 740, 'Testdatenblatt, Werte erfunden. QXB846 in SOT-23, lang genug fuer die Pruefung.'),
+      ...table(700, 'Electrical Characteristics', [['hFE', 'DC current gain', '', '', '90', '', ''], ['', '', 'IC=2mA, VCE=5V', '110', '180', '220', '']])]]
+    const h = (await read(bjt, 'QXB846')).v.filter(x => x.q === 'hfe'); ok(h.every(x => /2mA/.test(x.cond ?? '')), `Stromverstärkung nur mit dem Strom, für den sie gilt (${h.map(x => `${x.typ} bei ${x.cond}`).join()})`)
+    const far = await read([[T(50, 760, 'QXT3904 NPN Transistor', 14), T(50, 740, 'Testdatenblatt, Werte erfunden. QXT3904 in SOT-23, lang genug fuer die Pruefung.'), ...table(700, 'Absolute Maximum Ratings', [['VCEO', 'Collector-Emitter Voltage', '', '', '', '40', 'V']])]], 'QXT3904T-7-F')
+    ok(far.m.ok && !!far.m.match.open && !far.v.length, '„T“ vor der Rolle ist eine andere Bauform, keine Verpackung')
+    const near = await read([[T(50, 760, 'QXP130 Step-Down Converter', 14), T(50, 740, 'Testdatenblatt, Werte erfunden. Pin-to-pin compatible with the QXP140 and QXP150.'), ...table(700, 'Recommended Operating Conditions', [['VIN', 'Input voltage', '', '3', '', '17', 'V']])]], 'QXP140')
+    ok(!near.v.length, 'ein Typ, den das Blatt nur als Verwandten nennt, bekommt keine Werte')
+    const all = await readSheet(lib, miniPdf(cmp), [{ key: 'X', mpn: 'QXC393DR' }]), none = await readSheet(lib, miniPdf(step), [{ key: 'X', mpn: 'QXS2596-12' }])
+    ok(all.matches.X.ok && none.gaps.X.some(g => g.q === 'vref' && g.page === 1 && /Adjustable/i.test(g.why)), `weggelassen mit Grund und Seite (${none.gaps.X.map(g => g.why).join()})`)
+  }
+
   console.log('Schnittstelle für die Rechnungen')
   {
     const { v } = await read(fet(), 'QX3400'), f = fp('Q1', 'QX3400'), facts: SheetFacts = { key: 'QX3400', mpn: 'QX3400', sha: 'a'.repeat(64), source: 'katalog', at: '2026-01-01T00:00:00Z', match: { level: 'genau', found: 'QX3400', page: 1 }, values: v }
@@ -149,7 +187,7 @@ try {
   })
   await new Promise<void>(r => web.listen(0, '127.0.0.1', r))
   const base = `https://localhost:${(web.address() as AddressInfo).port}`, ctx: ExtCtx = { libDir: join(dir, 'lib'), settingsFile: settings }
-  const loader = (store: string, catalog: Record<string, string> = {}, o: object = {}) => new SheetLoader(ctx, { store: new SheetStore(join(dir, store)), net: { reachable: ip => ip === '127.0.0.1', ca: cert }, gap: 0, clean: u => u, makerUrls: () => [], catalog: async p => catalog[p.key] ? { url: base + catalog[p.key] } : null, ...o })
+  const loader = (store: string, catalog: Record<string, string> = {}, o: object = {}) => new SheetLoader(ctx, { store: new SheetStore(join(dir, store)), net: { reachable: ip => ip === '127.0.0.1', ca: cert }, gap: 0, clean: u => u, auto: u => u ?? '', allowed: () => true, makerUrls: () => [], catalog: async p => catalog[p.key] ? { url: base + catalog[p.key] } : null, ...o })
   const once = async (l: SheetLoader, ps: SheetPart[], force = false) => { l.ensure(ps, force); await l.done(); return l.status(ps).list }
   {
     const l = loader('a', { QX3400: '/weiter' }), [s] = await once(l, [part('QX3400', { url: base + '/fehlt.pdf' })]), r = l.store.get('QX3400')!
@@ -177,6 +215,21 @@ try {
     l.ensure([part('QX3400', { url: base + '/langsam.pdf' })]); l.stop(); await l.done(); ok(l.status([part('QX3400')]).list[0].state === 'offen', 'anhalten bricht ab, ohne es als „nicht gefunden“ zu merken')
   }
 
+  console.log('Erst auf Klick')
+  {
+    const asked: string[] = [], seek = (store: string, o: object = {}) => loader(store, {}, { catalog: async (p: SheetPart) => { asked.push(p.lcsc ?? p.mpn); return null }, ...o })
+    const tag = part('Pumpe_Halle4', { guess: true }), l = seek('f'), [s] = await once(l, [tag], true)
+    ok(!asked.length && s.state === 'frage' && s.offers?.[0].text === 'Pumpe_Halle4' && l.status([tag]).asks === 1, 'Beschriftung: nichts gesendet, BoardLab bietet genau diesen Text an')
+    l.ensure([tag], true, 'Pumpe'); await l.done(); ok(!asked.length, 'nur der angezeigte Text gilt, kein anderer')
+    l.ensure([tag], true, 'Pumpe_Halle4'); await l.done(); ok(asked.join() === 'Pumpe_Halle4', 'nach dem Klick wird genau dieser Text gesucht')
+    await once(l, [tag], true); ok(asked.length === 1, 'die Zustimmung gilt für einen Versuch')
+    asked.length = 0; await once(seek('f2'), [part('Pumpe_Halle4', { guess: true, lcsc: 'C12345' })]); ok(asked.join() === 'C12345', 'mit LCSC-Nummer geht nur diese hinaus')
+    const n = seen.length, spy = part('QX3400', { url: base + '/fet.pdf?ordner=Halle' }), g = seek('g', { auto: undefined, allowed: undefined }), [t] = await once(g, [spy])
+    ok(seen.length === n && t.state === 'fehlt' && t.offers?.some(o => o.kind === 'adresse' && o.text === spy.url) === true, 'fremde Adresse im Projekt: kein Abruf beim Öffnen, sondern ein Knopf mit der ganzen Adresse')
+    const [t2] = await once(seek('g2', { allowed: undefined }), [spy]); ok(seen.length === n && t2.state === 'fehlt', 'auch eine Weiterleitung führt nicht von selbst auf fremde Rechner')
+    g.ensure([spy], true, spy.url); await g.done(); ok(seen.length === n + 1 && g.status([spy]).have === 1, 'nach dem Klick wird sie geladen')
+  }
+
   console.log('Vom Nutzer hineingezogen')
   {
     const l = loader('d'), ps = [part('QX3400'), part('QXR5430')], a = await l.importPdf(PDF, 'blatt.pdf', ps)
@@ -189,6 +242,7 @@ try {
     const s = new SheetStore(join(dir, 'e'), 1000), put = (c: string) => { s.putPdf(c.repeat(64), new Uint8Array(400), [{ page: 1, text: c }]) }
     put('a'); put('b'); s.pdf('b'.repeat(64)); await new Promise(r => setTimeout(r, 30)); s.pdf('a'.repeat(64)); put('c')
     ok(s.hasPdf('a'.repeat(64)) && !s.hasPdf('b'.repeat(64)) && s.hasPdf('c'.repeat(64)) && !!s.texts('b'.repeat(64)), 'Größengrenze: das am längsten unbenutzte PDF geht, sein Text bleibt')
+    s.put({ v: 1, key: 'COM1', mpn: 'COM1', state: 'fehlt', at: '2026-01-01T00:00:00Z' }); ok(!readdirSync(join(dir, 'e', 'teile')).includes('COM1.json') && s.get('COM1')?.mpn === 'COM1' && s.all().some(r => r.key === 'COM1'), 'Gerätenamen von Windows werden nicht zu Dateinamen')
     s.clear(); ok(s.usage().bytes === 0, 'alles löschbar')
     let bad = 0; for (const k of ['../x', 'a', 'x/y']) if (s.get(k) === undefined) bad++; ok(bad === 3, 'Schlüssel können den Ordner nicht verlassen')
   }
@@ -200,6 +254,16 @@ try {
     const why = (p: Promise<unknown>) => p.then(() => '', e => (e as Error).message), job = { bytes: PDF, parts: [{ key: 'X', mpn: 'QX3400' }] }
     ok(readable('C:/B/resources/app.asar/out/main/sheetWorker.js') === 'C:/B/resources/app.asar' && readable('C:/B/server/sheetWorker.js') === 'C:/B/server', 'Leserecht nur für das Programmarchiv oder den eigenen Ordner')
     ok(/vertretbarer Zeit/.test(await why(readSheetFile(job, { file: slow, ms: 800 }))), 'hängender Leser wird beendet')
+    // 400 MB Leerzeichen, einfach und doppelt gepackt: Das PDF selbst ist nur Kilobytes groß
+    const blank = deflateSync(Buffer.alloc(400e6, 32), { level: 6 }), bomb = (s: Uint8Array, f: string) => why(readSheetFile({ ...job, bytes: packedPdf(s, f) }))
+    ok(/zu groß/.test(await bomb(blank, '/FlateDecode')), 'einfach gepackter Riesenstrom: abgebrochen')
+    ok(/zu groß/.test(await bomb(deflateSync(blank), '[/FlateDecode /FlateDecode]')), 'doppelt gepackt ebenso')
+    const guard = join(dir, 'puffer.mjs'); writeFileSync(guard, `import { watchMemory } from ${JSON.stringify(pathToFileURL(join(process.cwd(), 'src', 'net', 'sheetGuard.ts')).href)}
+await watchMemory(300); process.send({ ready: true }); const a = []; for (let i = 0; i < 100; i++) a.push(Buffer.alloc(30e6, 1)); process.send({ ok: true, reading: { zuviel: true } }); setInterval(() => a, 1000)`)
+    ok(/zu groß/.test(await why(readSheetFile(job, { file: guard, ms: 60_000 }))), 'viele Puffer nebeneinander: Der Wächter beendet den Prozess, auch ohne Pause im Lesen')
+    writeFileSync(guard, String(readFileSync(guard)).replace('watchMemory(300)', 'watchMemory(20000)').replace('i < 100', 'i < 3')); ok((await why(readSheetFile(job, { file: guard, ms: 60_000 }))) === '', 'darunter lässt er den Leser in Ruhe')
+    const line = Buffer.from('BT /F 1 Tf 10 700 Td (' + 'QX3400 '.repeat(100) + ') Tj ET\n'), flood = await readSheetFile({ ...job, bytes: packedPdf(deflateSync(Buffer.concat(Array(8000).fill(line))), '/FlateDecode') })
+    ok(flood.truncated && flood.texts.reduce((a, t) => a + t.text.length, 0) <= 250_000, 'sehr viel Text: begrenzt und als gekürzt vermerkt')
     ok(/nicht lesen/.test(await why(readSheetFile(job, { file: fat, mb: 40, ms: 30_000 }))), 'Speichergrenze: nur dieses eine PDF fehlt, BoardLab läuft weiter')
   }
 
@@ -213,9 +277,10 @@ try {
     const im = await post('import', { file: 'a.pdf', data: Buffer.from(PDF).toString('base64'), parts: ps }) as unknown as { taken: unknown[] }; ok(im.taken.length === 1, 'Hineinziehen im Fenster')
     const f = (await post('facts', { parts: ps }) as unknown as { facts: SheetFacts[] }).facts; ok(f.length === 1 && f[0].values.length > 4, 'gelesene Werte für das Fenster')
     const pdf = await handleExt('GET', '/sheets/pdf?sha=' + f[0].sha, '', ctx); ok(pdf.status === 200 && pdf.type === 'application/pdf' && (await handleExt('GET', '/sheets/pdf?sha=../../x', '', ctx)).status === 400, 'PDF nur über die Prüfsumme')
-    const s = new Session(); s.board = { ...emptyBoard('x', 20, 20), footprints: [fp('Q1', 'QX3400'), fp('U2', 'QXR5430'), fp('R1', '10k')] }
-    const st = await sheetsTool(s, { action: 'status' }) as { summary: string; without_part_number: number; not_searched: string[] }
-    ok(st.summary === '1 von 2 Datenblättern' && st.without_part_number === 1 && st.not_searched.join() === 'QXR5430', `Stand für KI: ${st.summary}`)
+    const s = new Session(); s.board = { ...emptyBoard('x', 20, 20), footprints: [fp('Q1', 'QX3400'), fp('U2', 'x', { MPN: 'QXR5430' }), fp('J1', 'Pumpe_Halle4'), fp('R1', '10k')] }
+    const st = await sheetsTool(s, { action: 'status' }) as { summary: string; without_part_number: number; not_searched: string[]; ask_user: { refs: string[]; text: string }[] }
+    ok(st.summary === '1 von 3 Datenblättern' && st.without_part_number === 1 && st.not_searched.join() === 'QXR5430', `Stand für KI: ${st.summary}`)
+    ok(st.ask_user.length === 1 && st.ask_user[0].text === 'Pumpe_Halle4' && st.ask_user[0].refs.join() === 'J1', 'Beschriftung ohne Teilenummer: KI soll nachfragen')
     const vals = await sheetsTool(s, { action: 'values', part: 'q1' }) as { values: { quantity: string; page: number; quote: string }[] }; ok(vals.values.some(v => v.quantity === 'rds_on' && v.page === 1 && !!v.quote), 'Werte mit Seite und Zitat')
     const hit = await sheetsTool(s, { action: 'read', part: 'Q1', query: 'gate charge' }) as { hits: { page: number }[] }, page = await sheetsTool(s, { action: 'read', part: 'Q1', page: 1 }) as { text: string }
     ok(hit.hits[0]?.page === 1 && page.text.includes('QX3400'), 'Textstellen suchen und eine Seite lesen')
