@@ -2,7 +2,7 @@
 //   npx tsx tests/adresse.ts
 import './fixtures/heim'
 import { EventEmitter } from 'node:events'
-import { mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { spawn } from 'node:child_process'
@@ -30,6 +30,8 @@ try {
     const g = fileWith({}), a = savedIn(g); a.change(x => ({ ...x, port: 5000 })); ok(get(g).port === 5000 && a.change(() => null) === null && get(g).port === 5000 && readdirSync(dir).every(x => !/sperre|tmp/.test(x)), 'geändert, nichts bleibt liegen; null ändert nichts')
     const lock = g + '.sperre'; writeFileSync(lock, ''); const old = Date.now() / 1000 - 60; utimesSync(lock, old, old); a.change(x => ({ ...x, port: 5001 })); ok(get(g).port === 5001, 'liegengebliebene Sperre eines Absturzes hält nicht auf')
     writeFileSync(lock, ''); let e = ''; try { a.change(x => x) } catch (x) { e = (x as Error).message } ok(/anderes BoardLab-Fenster/.test(e) && statSync(lock).size === 0, 'ändert ein anderes Fenster gerade, wird gewartet und dann gesagt, warum es nicht geht'); rmSync(lock)
+    writeFileSync(lock, ''); const ahead = Date.now() / 1000 + 3600; utimesSync(lock, ahead, ahead); a.change(x => ({ ...x, port: 5002 })); ok(get(g).port === 5002, 'Sperre mit einem Datum in der Zukunft (Uhr zurückgestellt) gilt als liegengeblieben')
+    mkdirSync(lock); utimesSync(lock, old, old); let e2 = ''; try { a.change(x => ({ ...x, port: 5003 })) } catch (x) { e2 = (x as Error).message } ok(!e2 && get(g).port === 5003 && !existsSync(lock), 'auch ein Ordner an ihrer Stelle hält nicht auf ' + e2)
     // Echte Fenster sind eigene Prozesse: Drei zählen zugleich hoch, keine Änderung darf verloren gehen
     const z = fileWith({ port: 2000 }), code = `import(${JSON.stringify(pathToFileURL(resolve('src/main/adresse.ts')).href)}).then(m=>{const s=m.savedIn(${JSON.stringify(z)});for(let i=0;i<60;i++)s.change(x=>({...x,port:x.port+1}))})`
     const ends = await Promise.all([1, 2, 3].map(() => new Promise(r => spawn(process.execPath, ['--import', 'tsx', '-e', code], { stdio: 'inherit' }).on('close', r)))); ok(ends.every(x => x === 0) && get(z).port === 2180, `drei Prozesse ändern zugleich, nichts geht verloren (${get(z).port - 2000} von 180)`)
@@ -56,6 +58,15 @@ try {
   {
     const m = machine(), f = fileWith({}), h = holdAccess({ store: savedIn(f), start: m.start(5), ...none }); await Promise.all([h.turn('an'), h.turn('neu'), h.turn('aus'), h.turn('an'), h.turn('neu')]); ok(m.open.size === 1 && h.state().url.includes(String(get(f).port)), 'schnelle Klicks hintereinander: ein Server, der gemerkte')
     const c = h.credentials(); ok(c?.key === get(f).key && c.url === h.state().url, 'Adresse und Kennung gehören zusammen'); writeFileSync(f, JSON.stringify({ ...get(f), key: 'x'.repeat(40) })); ok(h.credentials() === null, 'in einem anderen Fenster erneuert: keine Mischung aus alter Adresse und neuer Kennung'); await h.close()
+  }
+  console.log('Schreibgeschützt')
+  {
+    const m = machine(), f = fileWith({}), hold = () => holdAccess({ store: savedIn(f), start: m.start(5), every: 40 }), a = hold(); await a.ready; const b = hold(); await b.ready; chmodSync(f, 0o444)
+    const s = await a.turn('aus').catch((x: Error) => ({ problem: 'Fehler: ' + x.message, on: true, url: '' })); await sleep(400)
+    ok(!m.open.size && !b.state().url && !s.on && !b.state().on && /schreibgeschützt/.test(s.problem ?? '') && !/EPERM|EACCES|rename/.test(s.problem ?? ''), 'ausgeschaltet gilt trotzdem, auch im zweiten Fenster, und es steht auf Deutsch da: ' + s.problem)
+    const c = hold(); await c.ready; await sleep(100); ok(!m.open.size && !c.state().on, 'ein später geöffnetes Fenster schaltet auch nicht wieder ein')
+    const e = await b.turn('an').then(() => '', (x: Error) => x.message), n = await b.turn('neu').then(() => '', (x: Error) => x.message); await sleep(200); ok(/schreibgeschützt/.test(e) && /schreibgeschützt/.test(n) && !/EPERM|EACCES/.test(e + n) && !m.open.size, 'einschalten und erneuern sagen, was zu tun ist: ' + e)
+    chmodSync(f, 0o666); const o = await b.turn('an'); await sleep(200); ok(m.open.size === 1 && !!o.url && !o.problem && !existsSync(f + '.aus'), 'Schreibschutz weg: geht wieder, und nichts bleibt liegen'); await Promise.all([a, b, c].map(x => x.close()))
   }
   console.log('Mehrere Fenster')
   {

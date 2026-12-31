@@ -6,12 +6,13 @@
 //    ausgeschaltet hat, weil es noch mit dem Öffnen beschäftigt war.
 //  – Ein Server, der nicht oder nicht mehr zur Datei passt, wird geschlossen, bevor irgendetwas anderes geschieht.
 import { closeSync, mkdirSync, openSync, readFileSync, rmSync, statSync } from 'node:fs'
-import { dirname } from 'node:path'
+import { createHash } from 'node:crypto'
+import { basename, dirname } from 'node:path'
 import { replaceFile } from '../net/heim'
 import { newKey, type HttpAccess } from './httpAnschluss'
 
 export interface Saved { on: boolean; port: number; key: string }
-export interface Store { read: () => Saved; /** Vom jetzigen Stand aus ändern; null = nichts ändern. Zurück kommt, was geschrieben wurde. Wirft, wenn es nicht geht. */ change: (f: (now: Saved) => Saved | null) => Saved | null }
+export interface Store { read: () => Saved; /** Vom jetzigen Stand aus ändern; null = nichts ändern. Zurück kommt, was geschrieben wurde. Wirft, wenn es nicht geht. */ change: (f: (now: Saved) => Saved | null) => Saved | null; /** was dem Nutzer dazu zu sagen ist; '' = nichts */ note?: () => string }
 export interface AccessState { on: boolean; url: string; count: number; problem?: string }
 export interface AccessHold {
   state: () => AccessState
@@ -26,14 +27,18 @@ export interface AccessHold {
 const OFF: Saved = { on: false, port: 0, key: '' }
 const nap = (ms: number) => { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms) }
 const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? ''
-/** So lange gilt eine Sperre (ms). Gehalten wird sie nur für einmal Lesen und Schreiben; älter ist sie nach einem Absturz liegengeblieben. */
+/** So lange gilt eine Sperre (ms). Gehalten wird sie nur für einmal Lesen und Schreiben; älter ist sie nach einem Absturz liegengeblieben. Liegt ihre Zeit in der Zukunft, wurde die Uhr zurückgestellt: Auch dann hält sie niemand */
 const LOCK_AGE = 10_000
 
 export function savedIn(file: string): Store {
   let last: Saved = OFF
+  // Lässt sich die Datei nicht ändern (Schreibschutz), gilt „aus“ trotzdem in jedem Fenster: Daneben steht, welche Kennung nicht mehr gilt
+  const off = file + '.aus', markOf = (key: string) => createHash('sha256').update(key).digest('hex')
+  const shut = (key: string) => { try { return !!key && readFileSync(off, 'utf8') === markOf(key) } catch { return false } }
+  const locked = (e: unknown) => /^(EPERM|EACCES|EROFS)$/.test(codeOf(e))
   const parse = (): Saved => {
-    const s = JSON.parse(readFileSync(file, 'utf8')) as Partial<Saved> | null, port = s?.port
-    return { on: s?.on === true, port: Number.isInteger(port) && port! > 1023 && port! < 65536 ? port! : 0, key: typeof s?.key === 'string' && s.key.length >= 32 ? s.key : '' }
+    const s = JSON.parse(readFileSync(file, 'utf8')) as Partial<Saved> | null, port = s?.port, key = typeof s?.key === 'string' && s.key.length >= 32 ? s.key : ''
+    return { on: s?.on === true && !shut(key), port: Number.isInteger(port) && port! > 1023 && port! < 65536 ? port! : 0, key }
   }
   const read = (): Saved => {
     for (let i = 0; ; i++) try { return last = parse() } catch (e) {
@@ -45,16 +50,25 @@ export function savedIn(file: string): Store {
   }
   return {
     read,
+    note: () => { const s = read(); return !s.on && shut(s.key) ? `Ausgeschaltet, auch in den anderen Fenstern. Die Datei ${file} ist schreibgeschützt, darum steht es nur daneben. Zum Einschalten oder Erneuern erst den Schreibschutz aufheben (Rechtsklick, Eigenschaften).` : '' },
     change: f => {
       const lock = file + '.sperre'
       mkdirSync(dirname(file), { recursive: true })
       for (let i = 0; ; i++) try { closeSync(openSync(lock, 'wx')); break } catch (e) {
         if (!/^(EEXIST|EPERM|EACCES|EBUSY)$/.test(codeOf(e))) throw e
-        try { if (Date.now() - statSync(lock).mtimeMs > LOCK_AGE) { rmSync(lock, { force: true }); continue } } catch { /* gerade weg */ }
-        if (i >= 40) throw codeOf(e) !== 'EEXIST' ? e : new Error('Ein anderes BoardLab-Fenster ändert die Adresse gerade. Bitte gleich noch einmal versuchen.')
+        try { if (Math.abs(Date.now() - statSync(lock).mtimeMs) > LOCK_AGE) { rmSync(lock, { recursive: true, force: true }); continue } } catch { /* gerade weg */ }
+        if (i >= 40) throw codeOf(e) !== 'EEXIST' ? new Error(`Im Ordner ${dirname(file)} darf BoardLab nichts schreiben (${codeOf(e)}). Rechte oder Schreibschutz des Ordners prüfen.`) : new Error('Ein anderes BoardLab-Fenster ändert die Adresse gerade. Bitte gleich noch einmal versuchen.')
         nap(15)
       }
-      try { const next = f(read()); if (next) { replaceFile(file, JSON.stringify(next)); last = next } return next } finally { try { rmSync(lock, { force: true }) } catch { /* veraltet von selbst */ } }
+      try {
+        const next = f(read()); if (!next) return next
+        try { replaceFile(file, JSON.stringify(next)); try { rmSync(off, { force: true }) } catch { /* gilt nur für die alte Kennung */ } } catch (e) {
+          if (!locked(e)) throw e
+          if (next.on) throw new Error(`Die Datei ${basename(file)} ist schreibgeschützt, BoardLab kann die Adresse nicht speichern. Schreibschutz aufheben (Rechtsklick, Eigenschaften): ${file}`)
+          replaceFile(off, markOf(next.key))
+        }
+        return last = next
+      } finally { try { rmSync(lock, { force: true }) } catch { /* veraltet von selbst */ } }
     }
   }
 }
@@ -72,7 +86,7 @@ export function holdAccess(o: { store: Store; start: (s: Saved) => Promise<HttpA
   /** Ausgeschaltet, aber nicht gespeichert: Dann öffnet zumindest dieses Fenster nicht wieder */
   let shutHere = false
   const fits = (s: Saved) => !!access && s.on && s.key === key && s.port === access.port
-  const state = (): AccessState => ({ on: read().on, url: access?.url ?? '', count: access?.count() ?? 0, ...(trouble ? { problem: trouble } : {}) })
+  const state = (): AccessState => { const problem = trouble || o.store.note?.(); return { on: read().on, url: access?.url ?? '', count: access?.count() ?? 0, ...(problem ? { problem } : {}) } }
   const shut = async () => { const a = access; access = null; await a?.close() }
   const why = (e: unknown) => codeOf(e) === 'EADDRINUSE' ? BUSY : 'Die Adresse ließ sich nicht öffnen: ' + (e as Error).message
 
@@ -116,7 +130,7 @@ export function holdAccess(o: { store: Store; start: (s: Saved) => Promise<HttpA
       if (over) return state()
       if (how === 'aus') {
         // Zu ist zu, auch wenn die Platte voll ist
-        try { change(now => ({ ...now, on: false })); shutHere = false } catch (e) { shutHere = true; throw e } finally { trouble = ''; await shut() }
+        try { change(now => ({ ...now, on: false })); shutHere = false } catch (e) { shutHere = true; throw new Error(`${(e as Error).message} In diesem Fenster ist die Adresse aus. Ist noch ein BoardLab-Fenster offen, kann es sie übernehmen: dort auch ausschalten.`) } finally { trouble = ''; await shut() }
         return state()
       }
       if (how === 'an') change(now => now.key && now.port && !now.on ? { ...now, on: true } : null)
