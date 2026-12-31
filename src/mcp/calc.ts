@@ -1,6 +1,7 @@
 // Rechner für den MCP-Server und den Assistenten: dieselben Funktionen wie im Rechner der App (src/core/calc,
 // src/core/stackup.ts). Die calc_*-Werkzeuge lesen nur und brauchen kein offenes Projekt – außer für eine Lage (layer).
 import type { Board } from '../core/model'
+import { setCopper } from '../core/edit/look'
 import { setOuterCopper, thickCopper, thickExtra } from '../core/edit/rings'
 import { trackCalc, traceCopper, viaCalc } from '../core/calc/trace'
 import { lineZ, pairZ, widthFor, type LineGeom } from '../core/calc/impedance'
@@ -159,12 +160,13 @@ export function calcResistors(a: CalcResistorsArgs) {
   throw new Error('value (nächster Normwert), vin + vout (Spannungsteiler) oder vref + vout (Regler-Rückführung) angeben.')
 }
 
-export interface SetStackupArgs { id?: string; /** Außenkupfer in µm */ outer_um?: 35 | 70; dielectrics?: { h: number; er: number; kind?: 'prepreg' | 'core' }[]; preview?: boolean }
+export interface SetStackupArgs { id?: string; /** Außenkupfer in µm */ outer_um?: 35 | 70; /** Innenkupfer in µm */ inner_um?: 15 | 35 | 70; dielectrics?: { h: number; er: number; kind?: 'prepreg' | 'core' }[]; preview?: boolean }
 /** Lagenaufbau wählen; mit preview nur ansehen. Liefert die neue Platine (oder null bei preview). */
 export function setStackupTool(board: Board, a: SetStackupArgs): { board: Board | null; out: object } {
   a.dielectrics?.forEach((d, i) => { need(d.h, 10, `dielectrics[${i}].h (mm)`); need(d.er, 30, `dielectrics[${i}].er`, 1, true) })
   const diel: Dielectric[] | undefined = a.dielectrics?.map(d => ({ kind: d.kind ?? 'prepreg', h: d.h, er: d.er }))
-  if (!a.id && !a.outer_um) throw new Error('id (Lagenaufbau) oder outer_um (Außenkupfer 35 oder 70 µm) angeben.')
+  if (!a.id && !a.outer_um && !a.inner_um) throw new Error('id (Lagenaufbau), outer_um (Außenkupfer 35 oder 70 µm) oder inner_um (Innenkupfer 15, 35 oder 70 µm) angeben.')
+  if (a.inner_um && board.copperLayers.length < 3) throw new Error('Diese Platine hat keine Innenlagen.')
   const res = a.id ? setStackup(board, a.id, diel) : { board, changes: [] as string[] }
   let price: string | undefined
   if (a.outer_um) {
@@ -172,10 +174,14 @@ export function setStackupTool(board: Board, a: SetStackupArgs): { board: Board 
     const x = setOuterCopper(res.board, a.outer_um)
     res.board = x.board; res.changes = [...res.changes.filter(c => !c.startsWith('Außenkupfer')), `Außenkupfer ${a.outer_um} µm`, ...(x.changed.length ? [`Restring angehoben an ${x.changed.length} Durchsteckpads (${[...new Set(x.changed.map(c => c.ref))].join(', ')})`] : [])]
   }
+  if (a.inner_um) {
+    res.board = setCopper(res.board, 'inner', a.inner_um === 15 ? 0.0152 : a.inner_um / 1000)
+    res.changes = [...res.changes.filter(c => !c.startsWith('Innenkupfer')), `Innenkupfer ${a.inner_um} µm`]
+  }
   const st = stackupOf(res.board)
   return {
     board: a.preview ? null : res.board,
-    out: { applied: !a.preview, ...(price ? { price, note: 'Beim Bestellen 2 oz angeben. Danach route_all: Breiten und Mindestabstände gelten neu.' } : {}), id: st.id, name: st.name, changes: res.changes, dielectrics: st.diel.map(d => ({ kind: d.kind, material: d.material, height_mm: d.h, er: d.er })), choices: Object.keys(STACKUPS).filter(k => STACKUPS[k].layers === board.copperLayers.length) }
+    out: { applied: !a.preview, ...(price ? { price } : {}), ...(a.inner_um && a.inner_um > 15 ? { inner_note: `Innenkupfer ${a.inner_um} µm ist nicht der Standard: beim Bestellen angeben. Mindestbreite und Mindestabstand des Fertigers dafür sind hier nicht hinterlegt und nicht geprüft.` } : {}), ...(price ? { note: 'Beim Bestellen 2 oz angeben. Danach route_all: Breiten und Mindestabstände gelten neu.' } : {}), id: st.id, name: st.name, changes: res.changes, dielectrics: st.diel.map(d => ({ kind: d.kind, material: d.material, height_mm: d.h, er: d.er })), choices: Object.keys(STACKUPS).filter(k => STACKUPS[k].layers === board.copperLayers.length) }
   }
 }
 

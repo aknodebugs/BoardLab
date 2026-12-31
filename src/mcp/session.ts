@@ -53,7 +53,7 @@ import { TRIAL_MS, tryFixes } from './trial'
 import { critiqueView, releaseView, scoreView, stressView, waysOf } from './quality'
 import { stressMarkdown, stressTest } from '../core/quality/stress'
 import { chipMarkdown, chipSummary, chipTable } from '../core/review/chipReview'
-import { boardForFab, fabPackage } from '../core/export/fabPackage'
+import { boardForCompare, fabPackage } from '../core/export/fabPackage'
 import { openPackage } from '../core/export/bundle'
 import { checkPackage, type PackageCheck } from '../core/export/packageCheck'
 import { ipc2221Width } from '../core/checks'
@@ -280,6 +280,8 @@ export class Session {
   savedBoard: Board | null = null
   /** so geöffnet und seitdem nicht geändert */
   private opened: Board | null = null
+  /** Stand, wie er zuletzt aus EasyEDA gelesen wurde (easyedaTools.ts) */
+  read: Board | null = null
   /** Stand, der genau so im BoardLab-Fenster offen ist (mitarbeit.ts) */
   shared: Board | null = null
   window: DeskMemo = { declined: false, files: [] }
@@ -293,7 +295,7 @@ export class Session {
     const gone = new Set([this.file, ...this.window.files].filter(Boolean).map(homeKey))
     for (const f of [this.file, ...this.window.files]) if (f) { this.files.forget(f); this.homes.delete(homeKey(f)) }
     for (const [n, x] of this.snaps) if (x.file && gone.has(homeKey(x.file))) this.snaps.set(n, { ...x, file: '', project: '' })
-    this.file = ''; this.files.project = ''; this.savedBoard = null; this.opened = null; this.stamp = null; this.window.files = []; this.shared = null
+    this.file = ''; this.files.project = ''; this.savedBoard = null; this.opened = null; this.read = null; this.stamp = null; this.window.files = []; this.shared = null
   }
   /** Angaben des Fensters zum offenen Stand: steht so in seiner Datei, seit dem Öffnen nicht geändert */
   inWindow(saved: boolean, clean: boolean) {
@@ -2186,7 +2188,7 @@ export class Session {
     if (extname(p).toLowerCase() !== '.zip') throw new Error(`${basename(p)}: Erwartet wird ein ZIP mit Fertigungsdaten.`)
     const o = await openPackage(new Uint8Array(readFileSync(p)))
     if (!o.files.length) throw new Error(`${basename(p)}: Im ZIP sind keine Dateien.`)
-    const checks = [...(o.sums ? [o.sums] : []), ...checkPackage(boardForFab(b), o.files)], pick = (f: (c: PackageCheck) => boolean) => checks.filter(f).map(c => `${c.area}${c.file ? ` (${c.file})` : ''}: ${c.text}`)
+    const cmp = boardForCompare(b, this.read ?? this.opened), checks = [...(o.sums ? [o.sums] : []), ...checkPackage(cmp.board, o.files), ...(cmp.lifted.length ? [{ area: 'Restring', state: 'fail', layout: true, count: cmp.lifted.length, text: `Für die gewählte Kupferdicke sind die Restringe an ${cmp.lifted.slice(0, 8).join(', ')}${cmp.lifted.length > 8 ? ` und ${cmp.lifted.length - 8} weiteren` : ''} zu schmal. Hier sind sie angehoben, im Paket nicht: im Ursprungsprogramm vergrößern und neu ausgeben` } as PackageCheck] : [])], pick = (f: (c: PackageCheck) => boolean) => checks.filter(f).map(c => `${c.area}${c.file ? ` (${c.file})` : ''}: ${c.text}`)
     const errors = pick(c => c.state === 'fail' && !c.layout), open = pick(c => c.state === 'unknown' && !c.layout), layout = pick(c => !!c.layout), good = checks.filter(c => c.state === 'ok').map(c => c.area)
     return { ok: !errors.length && !open.length && !layout.length && good.length > 0, files: o.files.length, matches: good, errors, not_checked: open, board_defects: layout, ...(o.state ? { bundle_revision: o.state.rev || 'ohne Angabe', bundle_date: o.state.date } : {}) }
   }

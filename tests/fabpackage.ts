@@ -220,6 +220,13 @@ console.log('Freigabebündel')
     const a = await s.checkFabPackage({ path: file }), b = await s.checkFabPackage({ path: bad })
     ok(!a.errors.length && a.matches.includes('Kupfer oben') && a.ok === (!a.not_checked.length && !a.board_defects.length), `check_fab_package: ${a.matches.length} stimmen, ${a.not_checked.length} nicht geprüft, ok = ${a.ok}`)
     ok(!b.ok && b.errors.some(e => /Kupfer oben/.test(e)) && s.board === p.board, 'check_fab_package: fehlende Kupferlage ist ein Fehler, Platine unverändert')
+    // Platine aus einem anderen Programm: Dessen Füllung sieht anders aus als die eigene. Eine andere Kupferdicke füllt nicht neu, eine Leiterbahn schon
+    const fill = p.board.zones.findIndex(z => z.pour !== undefined && z.polys.length), q0 = p.board.zones[fill].polys[0][0], notch = [0, 1.5, 1.5].map((d, i) => ({ x: q0.x + (i ? d : 0), y: q0.y + (i === 2 ? d : 0) }))
+    const theirs = { ...p.board, edited: undefined, zones: p.board.zones.map((z, i) => i === fill ? { ...z, polys: [...z.polys, notch.map(v => ({ x: v.x - 3, y: v.y - 3 }))] } : z) }, pk = join(dir, 'fremd.zip')
+    const { exportGerbers } = await import('../src/core/export/gerber'), { fabOptionsFor } = await import('../src/core/export/gerber'), zf = new JSZip(); for (const f of exportGerbers(theirs, { ...fabOptionsFor(theirs), date: new Date(2026, 0, 2) })) zf.file(f.name, f.content); writeFileSync(pk, await zf.generateAsync({ type: 'uint8array' }))
+    const t = new Session(), cu = async () => (await t.checkFabPackage({ path: pk })).errors.filter(e => /^Kupfer/.test(e)).length; t.board = theirs; t.inWindow(false, true)
+    ok(await cu() === 0, 'fremde Füllung: wie gelesen stimmt das Paket'); t.setStackup({ outer_um: 70 }); ok(t.board !== theirs && await cu() === 0 && (await t.checkFabPackage({ path: pk })).board_defects.some(e => /^Restring/.test(e)), 'nach set_stackup mit 70 µm: weiter keine Abweichung, die zu schmalen Restringe stehen als Mangel der Platine da')
+    t.board = { ...t.board!, tracks: [...t.board!.tracks], edited: true }; ok(await cu() > 0, 'nach einer Änderung am Kupfer: neu gefüllt und verglichen')
   } finally { rmSync(dir, { recursive: true, force: true }) }
 }
 { // Was sich nur in Stück- oder Bestückungsliste ändert, ist ein anderer Stand – dieselbe Revision darf das nicht verschweigen

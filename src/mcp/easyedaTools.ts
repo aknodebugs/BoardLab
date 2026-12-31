@@ -382,7 +382,7 @@ class Wechsel {
     // Eigene Angaben (Lagenaufbau, Freigaben, Messwerte) gehören zu einer Platine: nicht auf die zweite im selben Projekt übertragen
     const here = file && (this.loaded?.docs === s.docs ? this.loaded.board === m.board : !m.board || sameBoard(s.board!, base))
     if (here) s.board = carryOver(s.board!, base, this.pulled?.base); else s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) })
-    this.loaded = { docs: s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base, shown: s.board!, state }; m.state = state
+    this.loaded = { docs: s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base, shown: s.board!, state }; s.read = base; m.state = state
     return s.board!
   }
   /** Was in EasyEDA zu ändern ist: die Layoutkritik mit ihren Aufrufen, übersetzt für easyeda_board */
@@ -482,7 +482,7 @@ class Wechsel {
       const r = await e.invoke<{ place: { moved: number; missing: string[]; locked: string[] }; removed: number; created: number; kept?: Kept; tracks: number; vias: number }>(id, PUSH, { board: m.board, parts: moved.parts, copper: !!cu, lines: cu?.lines ?? [], vias: cu?.vias ?? [], pours }, 170_000)
       const state = await settled(m.path), back = loadBoardFile(m.path, m.board), diff = sameLayout(b, back, what.includes('placement'), what.includes('copper'))
       const skipped = [...cu?.skipped ?? [], ...(cu ? trunks.map(q => `Leistungsfläche ${b.nets[q.net]} auf ${q.layer}: In EasyEDA liegt nur die Leiterbahn, bei hohem Strom dort breiter machen oder eine Fläche anlegen`) : []), ...(cu ? looseTerminals(b, p.shown) : [])]
-      this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}), ...keepBuild(b, back, p.base) }; this.loaded = { docs: this.s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; m.state = state; this.remember()
+      this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}), ...keepBuild(b, back, p.base) }; this.loaded = { docs: this.s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; this.s.read = back; m.state = state; this.remember()
       return {
         transferred: true, moved: r.place.moved, ...(cu ? { tracks: r.tracks, vias: r.vias } : {}), ...(pours.length ? { pours: pours.length } : {}), ...(r.place.locked.length ? { locked_in_easyeda: r.place.locked } : {}), ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}),
         ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(skipped.length ? { not_transferred: [...new Set(skipped)] } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}), ...(lost.length ? { discarded: lost.slice(0, 20) } : {}), ...(diff.length ? { differs: diff.slice(0, 10) } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(saved ? { backup: saved } : {}),

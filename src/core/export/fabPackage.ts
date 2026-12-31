@@ -50,6 +50,22 @@ function needsRefill(board: Board): boolean {
   return pours.some((_, i) => !filled.has(i))
 }
 
+/** Kupfer und Lage wie gelesen: Lagenaufbau, Kupferdicke und Angaben zu Netzen ändern an der Füllung aus der Datei nichts */
+const sameCopper = (a: Board, b: Board) => (['tracks', 'vias', 'zones', 'pours', 'outline', 'pourCutouts', 'graphics', 'copperLayers'] as const).every(k => a[k] === b[k]) && a.footprints.length === b.footprints.length
+  && a.footprints.every((f, i) => { const g = b.footprints[i]; return f === g || f.ref === g.ref && f.side === g.side && f.pads.length === g.pads.length && f.pads.every((p, k) => p.net === g.pads[k].net && Math.hypot(p.at.x - g.pads[k].at.x, p.at.y - g.pads[k].at.y) < 1e-6) })
+
+/**
+ * Die Platine zum Vergleich mit einem fertigen Paket. read: Stand, wie er aus der Datei kam. Ist das Kupfer noch dasselbe, zählt dessen Füllung:
+ * Ein anderes Programm füllt etwas anders, neu gefüllt entstünden Abweichungen, die es nicht gibt. lifted: Bauteile, deren Restringe hier für
+ * dickes Kupfer gewachsen sind; das Paket kennt sie noch nicht.
+ */
+export function boardForCompare(board: Board, read?: Board | null): { board: Board; lifted: string[] } {
+  if (!needsRefill(board) || !read || needsRefill(read) || !sameCopper(board, read)) return { board: boardForFab(board), lifted: [] }
+  const lifted: string[] = [], shape = (f: Board['footprints'][number]) => JSON.stringify(f.pads.map(p => [p.size, p.poly, p.shape]))
+  const footprints = board.footprints.map((f, i) => { const g = read.footprints[i]; if (f.pads === g.pads || shape(f) === shape(g)) return f; lifted.push(f.ref); return { ...f, pads: g.pads } })
+  return { board: lifted.length ? { ...board, footprints } : board, lifted }
+}
+
 /** Die Platine, wie sie in die Fertigung geht: Flächen neu gefüllt, wenn nötig. Bringt das Füllen nichts Neues, bleibt es dieselbe Platine –
  *  sonst hieße es nach jeder Änderung für immer „neu gefüllt", auch wenn die Füllung längst stimmt. */
 export function boardForFab(board: Board): Board {

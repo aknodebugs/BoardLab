@@ -202,6 +202,13 @@ console.log('Paket eines anderen Programms zur selben Platine')
     ok(!!from && from.state === 'ok' && (o.dx ? /100,00 \/ 80,00 mm versetzt/ : /Gleicher Nullpunkt/).test(from.text), say(from)); ok(of(c, /^Verbindungen$/)?.state === 'ok', say(of(c, /^Verbindungen$/)))
   }
   const l = foreign(good, { dx: 0, dy: 0, attr: true })
+  {
+    // Bohrungen der Vias liegen ein zweites Mal als Auszug bei
+    const pth = l.find(f => /^M48/.test(f.content) && !/NPTH/i.test(f.name))!, xy = pth.content.split('\n').filter(x => /^X/.test(x)), half = (f: (x: string, i: number) => string | null) => { let i = 0; return pth.content.split('\n').flatMap(x => /^X/.test(x) ? f(x, i++) ?? [] : [x]).join('\n') }
+    const more = (content: string) => of(checkPackage(full, [...l, { name: pth.name.replace(/(\.\w+)$/, '_Via$1'), content }], fo), /^Bohrungen$/)
+    const same = more(half((x, i) => i % 2 ? x : null)), other = more(half((x, i) => i ? null : x.replace(/X(-?[\d.]+)/, (_, v) => 'X' + (+v + 1.3).toFixed(3))))
+    ok(xy.length > 2 && same?.state !== 'fail' && /Auszug derselben Bohrungen/.test(same?.text ?? ''), say(same)); ok(other?.state === 'fail', say(other))
+  }
   for (const d of damages.filter(d => !/Zoll|Insel|Leiterbahn|zusätzlicher Strich|Öffnung|Paste|gespiegelt|verschoben$|zu groß/.test(d[0]))) caught(full, l, fo, d, 'fremdes Paket')
   // dieselben Schäden im eigenen Paket einbauen und danach umrechnen
   for (const d of damages.filter(d => /insel|Leiterbahn|zusätzlicher Strich|Öffnung|Paste|gespiegelt|verschoben$|zu groß/.test(d[0]) && !/Teil/.test(d[0]))) caught(full, good, fo, [d[0], x => foreign(d[1](x), { dx: 0, dy: 0, attr: true }), d[2], undefined], 'fremdes Paket')

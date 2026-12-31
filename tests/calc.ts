@@ -159,6 +159,8 @@ console.log('Aufbau setzen und speichern')
   const p70 = setStackupTool(b4, { outer_um: 70 }), o70 = p70.out as { price?: string }, back = setStackupTool(p70.board!, { outer_um: 35 })
   ok(p70.board!.copperThickness['F.Cu'] === 0.07 && p70.board!.copperThickness['B.Cu'] === 0.07 && /\d \$ mehr bei 5 Stück/.test(o70.price ?? '') && setStackupTool(b4, { outer_um: 70, preview: true }).board === null, `Außenkupfer 70 µm wählbar: ${o70.price}`)
   ok(back.board!.copperThickness['F.Cu'] === 0.035 && !(back.out as { price?: string }).price, 'zurück auf 35 µm ohne Mehrpreis')
+  const in70 = setStackupTool(b4, { inner_um: 70 }), in15 = setStackupTool(in70.board!, { inner_um: 15 }), inn = (b: typeof b4 | null) => b!.copperLayers.slice(1, -1).map(l => b!.copperThickness[l]); let no = ''; try { setStackupTool({ ...b4, copperLayers: ['F.Cu', 'B.Cu'] }, { inner_um: 70 }) } catch (e) { no = (e as Error).message }
+  ok(inn(in70.board).every(t => t === 0.07) && in70.board!.copperThickness['F.Cu'] !== 0.07 && /nicht geprüft/.test((in70.out as { inner_note?: string }).inner_note ?? '') && inn(in15.board).every(t => t === 0.0152) && /keine Innenlagen/.test(no), 'Innenkupfer 70 µm wählbar, Grenzen des Fertigers als nicht geprüft genannt; zwei Lagen: abgelehnt')
   let threw = false
   try { setStackup(b4, 'JLC06161H') } catch { threw = true }
   ok(threw, 'Aufbau mit falscher Lagenzahl wird abgelehnt')

@@ -394,8 +394,13 @@ export function checkPackage(board: Board, files: PackageFile[], opts: FabOption
     }
   } else if (drills.length) {
     drilled = true
-    const pool: PoolHole[] = [], cut: string[] = [], odd: string[] = []
-    for (const e of drills) {
+    const pool: PoolHole[] = [], cut: string[] = [], odd: string[] = [], again: string[] = []
+    // Manche Programme legen dieselben Bohrungen zweimal bei: einmal alle, einmal nur die Vias. Der Auszug zählt nicht noch einmal
+    const spot = (h: { x: number; y: number; d: number; slot?: Vec2 }) => [h.x, h.y, h.d, h.slot?.x ?? '', h.slot?.y ?? ''].map(v => typeof v === 'number' ? v.toFixed(3) : v).join(':')
+    const sets = drills.map(e => ({ e, all: new Set(holesOf(e.content).holes.map(spot)) })).sort((a, b) => b.all.size - a.all.size), full: typeof sets = []
+    const span = (e: Entry) => `${e.info.from ?? 1}-${e.info.to ?? nCu}-${e.info.plated ?? '?'}`
+    for (const s of sets) if (s.all.size && full.some(f => span(f.e) === span(s.e) && [...s.all].every(k => f.all.has(k)))) again.push(s.e.name); else full.push(s)
+    for (const e of drills.filter(e => !again.includes(e.name))) {
       const f = holesOf(e.content), s = !e.own && !own ? shift : { x: 0, y: 0 }; if (!f.end) cut.push(e.name); if (f.unknown.length) odd.push(`${e.name}: ${f.unknown[0]}`)
       // Sacklöcher und verdeckte Vias haben immer eine Hülse
       const part = e.info.from !== undefined && e.info.to !== undefined && (e.info.from > 1 || e.info.to < nCu) ? { from: e.info.from, to: e.info.to } : {}
@@ -405,6 +410,7 @@ export function checkPackage(board: Board, files: PackageFile[], opts: FabOption
     let why = ''
     if (r.state === 'fail') { const v = voteShift(need.map(h => h.at), pool); if (v && v.share > 0.9 && Math.hypot(v.d.x, v.d.y) > 0.03) why = `Alle Bohrungen sind gegenüber dem Kupfer um ${f2(v.d.x)} / ${f2(-v.d.y)} mm versetzt. ` }
     const res: FileResult = cut.length ? { state: 'fail', detail: `abgeschnitten (Ende M30 fehlt): ${list(cut)}. ${r.detail}` } : r.state !== 'fail' && odd.length ? { state: 'unknown', detail: `nicht vollständig geprüft, nicht verstanden: ${list(odd, 3)}` } : { state: r.state, detail: why + r.detail }
+    if (again.length) res.detail += `. ${list(again)}: Auszug derselben Bohrungen, nicht doppelt gezählt`
     add('Bohrungen', res, drills.length === 1 ? names : undefined, Math.max(1, pool.length))
     for (const h of pool) { const w = r.hits.get(h), plated = h.plated ?? w?.plated ?? true; if (plated) barrels.push({ h, from: (h.from ?? w?.from ?? 1) - 1, to: (h.to ?? w?.last ?? nCu) - 1 }) }
   }
