@@ -107,6 +107,16 @@ function paths(o: unknown, at: string[] = [], out: string[][] = []): string[][] 
 }
 console.log('Unversehrte Platine'); { const b = loadProject(JSON.stringify(good)), e = run(b); ok(!e && !b.warnings.length && drawnParts(b).length === 2 && b.freeBodies!.length === 2, `läuft durch, nichts geht verloren ${e}${b.warnings.join(' ')}`) }
 
+console.log('Nur das kaputte Stück fällt weg')
+{
+  const hurt = (f: (b: any) => void): Board => { const d = structuredClone(good); f(d.board); return loadProject(JSON.stringify(d)) }, seen = (b: Board) => b.warnings.some(w => /unlesbar/.test(w))
+  let b = hurt(x => { x.outline[0].splice(2, 0, null) }); ok(b.outline.length === 2 && b.outline[0].length === 4 && seen(b), 'ein Punkt des Umrisses: Umriss und Ausschnitt bleiben')
+  b = hurt(x => { x.outline[1][0] = { x: 'a' } }); ok(b.outline.length === 2 && b.outline[1].length === 3 && seen(b), 'ein Punkt eines Ausschnitts: der Rest bleibt')
+  b = hurt(x => { x.outline[1] = [null] }); ok(b.outline.length === 1 && b.outline[0].length === 4, 'ein ganzer Ausschnitt: der Umriss bleibt'); b = hurt(x => { x.outline[0] = [null] }); ok(!b.outline.length, 'ohne Umriss gilt kein Ausschnitt als Platine')
+  b = hurt(x => { const s = x.footprints[0].solids; x.footprints[0].solids = [s[0], { ...s[0], pts: [] }, { ...s[0], z1: 9 }] }); ok(b.footprints[0].solids?.length === 2 && seen(b), 'ein Festkörper von dreien: zwei bleiben')
+  b = hurt(x => { x.schematic.notes[0].size = 0 }); ok(b.schematic?.notes?.[0].text === 'Hinweis' && b.schematic.notes[0].size > 0, 'Notiz ohne Schriftgröße: Text bleibt')
+  b = hurt(x => { x.schematic.symbols[0].props.Leistung = 0.25; x.footprints[0].props.Leistung = 0.25 }); ok(b.schematic?.symbols[0].props?.Leistung === '0.25' && b.footprints[0].props.Leistung === '0.25', 'Zahl statt Text in den Angaben: übernommen')
+}
 console.log('Ein Feld beschädigt')
 const all = paths(good.board).filter(p => !only || p.join('.').startsWith(only)), wrong = new Map<string, string[]>(); let n = 0, refused = 0; const t0 = Date.now()
 for (const [i, p] of all.entries()) for (const [k, [name, val]] of BAD.entries()) {

@@ -89,7 +89,7 @@ function repairSchematic(raw: unknown): { sch?: Schematic; lost: number } {
   if (typeof raw !== 'object' || Array.isArray(raw)) return { lost: 1 }
   const s = raw as Partial<Schematic>
   const num = (v: unknown): v is number => fin(v) && Math.abs(v) <= FAR, isPt = (p: unknown): p is Vec2 => !!p && typeof p === 'object' && num((p as Vec2).x) && num((p as Vec2).y), size = (v: unknown) => num(v) && v > 0 && v <= 200, inBody = (p: unknown) => isPt(p) && Math.max(Math.abs(p.x), Math.abs(p.y)) <= BODY
-  const words = (p: unknown): Record<string, string> => p && typeof p === 'object' && !Array.isArray(p) ? Object.fromEntries(Object.entries(p).filter((e): e is [string, string] => typeof e[1] === 'string' || (lost++, false))) : {}
+  const words = (p: unknown): Record<string, string> => p && typeof p === 'object' && !Array.isArray(p) ? Object.fromEntries(Object.entries(p).flatMap(([k, v]): [string, string][] => typeof v === 'string' ? [[k, v]] : typeof v === 'number' && Number.isFinite(v) || typeof v === 'boolean' ? [[k, String(v)]] : (lost++, []))) : {}
   let lost = 0
   const keep = <T>(a: unknown, good: (x: T) => boolean): T[] => { if (!Array.isArray(a)) { lost++; return [] } const o = a.filter(x => !!x && typeof x === 'object' && good(x)); lost += a.length - o.length; return o }
   const str = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
@@ -106,7 +106,7 @@ function repairSchematic(raw: unknown): { sch?: Schematic; lost: number } {
   lost += symbols.filter(y => !defs[y.def]).length
   return { sch: {
     ...s, defs, symbols, wires: keep(s.wires, w => isPt(w.a) && isPt(w.b)), labels: keep(s.labels, l => isPt(l.at) && typeof l.text === 'string'), nc: keep<Vec2>(s.nc, isPt),
-    ...(s.sheets === undefined ? {} : { sheets: keep(s.sheets, q => typeof q.name === 'string' && [q.x0, q.y0, q.x1, q.y1].every(num)) }), ...(s.notes === undefined ? {} : { notes: keep(s.notes, n => isPt(n.at) && typeof n.text === 'string' && size(n.size)) })
+    ...(s.sheets === undefined ? {} : { sheets: keep(s.sheets, q => typeof q.name === 'string' && [q.x0, q.y0, q.x1, q.y1].every(num)) }), ...(s.notes === undefined ? {} : { notes: keep<NonNullable<Schematic['notes']>[number]>(s.notes, n => isPt(n.at) && typeof n.text === 'string').map(n => size(n.size) ? n : (lost++, { ...n, size: 1.27 })) })
   }, lost }
 }
 /**
@@ -134,6 +134,8 @@ function repairBoard(b: Board): void {
   const cu = b.copperThickness && typeof b.copperThickness === 'object' ? b.copperThickness : {}
   b.copperThickness = Object.fromEntries(b.copperLayers.map(l => [l, fin(cu[l]) && cu[l] > 0 ? cu[l] : /^(F|B)\.Cu$/.test(l) ? 0.035 : 0.0175]))
   // ein neues Projekt hat noch keinen Umriss: leere Einträge zählen nicht als verloren
+  // Ein unlesbarer Punkt kostet nur sich selbst, solange der Rest noch eine Fläche ergibt
+  b.outline = (b.outline as unknown[]).map(l => { if (!Array.isArray(l) || l.every(isPt)) return l; const good = l.filter(isPt); if (good.length < 3) return l; lost += l.length - good.length; return good }) as Vec2[][]
   const rim = b.outline[0] as unknown
   b.outline = (b.outline as unknown[]).filter((l): l is Vec2[] => { const good = isLoop(l); if (!good && !(Array.isArray(l) && !l.length)) lost++; return good })
   // Ohne Außenkontur gälte der erste Ausschnitt als Platine

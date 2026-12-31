@@ -72,11 +72,13 @@ function cleanText(t: TextItem, lose: (n: number) => void): TextItem {
   const q = bad ? rest : t
   return str(q.layer) && fin(q.rot) && fin(q.thickness) ? q : { ...q, layer: str(q.layer) ? q.layer : 'F.SilkS', rot: fin(q.rot) ? q.rot : 0, thickness: fin(q.thickness) ? q.thickness : 0.15 }
 }
+/** Zahlen und Ja/Nein in Zusatzangaben sind lesbar, sie stehen nur nicht als Text da */
+const plain = (o: unknown): unknown => isObj(o) && Object.values(o).some(v => fin(v) || typeof v === 'boolean') ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fin(v) || typeof v === 'boolean' ? String(v) : v])) : o
 function cleanPart(f: Footprint, lose: (n: number) => void): Footprint {
-  const g: Footprint = { ...f, pads: f.pads.map(p => cleanPad(p, lose)).filter((p): p is Pad => !!p), texts: f.texts.map(t => cleanText(t, lose)), models: f.models.filter(m => modelRef(m) || (lose(1), false)), props: entries(f.props, str, lose) ?? {} }
+  const g: Footprint = { ...f, pads: f.pads.map(p => cleanPad(p, lose)).filter((p): p is Pad => !!p), texts: f.texts.map(t => cleanText(t, lose)), models: f.models.filter(m => modelRef(m) || (lose(1), false)), props: entries(plain(f.props), str, lose) ?? {} }
   const check = (k: keyof Footprint, good: (v: unknown) => boolean) => { if (!opt(g[k], good)) { lose(1); delete g[k] } }
   check('descr', str); check('height', fin); check('found', m => modelRef(m) && ((m as { src?: unknown }).src === 'kicad' || (m as { src?: unknown }).src === 'easyeda'))
-  check('solids', l => Array.isArray(l) && l.every(s => isObj(s) && area(s.pts) && fin(s.z0) && fin(s.z1) && opt(s.color, str) && opt(s.opacity, fin)))
+  if (Array.isArray(g.solids)) { const l = (g.solids as unknown[]).filter(s => isObj(s) && area(s.pts) && fin(s.z0) && fin(s.z1) && opt(s.color, str) && opt(s.opacity, fin)); if (l.length < g.solids.length) { lose(g.solids.length - l.length); if (l.length) g.solids = l as Footprint['solids']; else delete g.solids } } else check('solids', () => false)
   check('body', b => isObj(b) && str(b.sig) && [b.minX, b.minY, b.maxX, b.maxY, b.z0, b.z1].every(fin))
   check('model3d', m => isObj(m) && str(m.id) && str(m.title) && ([m.size, m.rotate, m.offset] as unknown[]).every(v => Array.isArray(v) && v.length === 3 && v.every(fin)))
   check('role', r => r === 'test' || r === 'fiducial')
