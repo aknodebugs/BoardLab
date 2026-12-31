@@ -512,7 +512,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     if (cls === 'diode') return PROTECTION.test(f.value) ? undefined : limits.diode(f, diodeInfo(f, r).hi)
     if (cls === 'mosfet' || cls === 'bjt') return limits.transistor(f)
     if (cls === 'ldo') {
-      const g = regOf(f), vi = g.inp !== undefined ? vOf(g.inp) : undefined, vo = g.out !== undefined ? vOf(g.out) : undefined, l = g.out !== undefined ? limits.load(g.out, f) : undefined; if (vi === undefined || vo === undefined || !l || Math.abs(vi) <= Math.abs(vo)) return undefined
+      const g = regOf(f), vi = g.inp !== undefined ? vOf(g.inp) : undefined, vo = g.out !== undefined ? vOf(g.out) : undefined, l = g.out !== undefined ? limits.load(g.out, f) : undefined; if (vi === undefined || vo === undefined || !l || Math.abs(vi) <= Math.abs(vo) || vi * vo < 0) return undefined
       const u = Math.abs(vi) - Math.abs(vo), iq = iqOf(`${f.value} ${r.data?.mpn ?? ''}`), w = u * l.typ + Math.abs(vi) * (iq?.typ ?? 1) / 1000, hi = u * 1.05 * Math.min(l.max, r.data?.ioutMax ?? Infinity) + Math.abs(vi) * (iq?.max ?? IQ_UNKNOWN) / 1000
       return { w: Math.min(w, hi), hi, note: `(${de(vi)} − ${de(vo)}) V · ${fmtA(l.typ)}, höchstens ${fmtA(l.max)}: Summe der Verbraucher an ${netName(g.out!)}${l.who.length ? ` (${l.who.slice(0, 6).join(', ')})` : ''}`, basis: { method: '(Uein − Uaus) · Iaus, Iaus aus der üblichen Stromaufnahme aller Verbraucher', lo: 0, hi, inputs: [inV(g.inp!), inV(g.out!), { name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: 'geschaetzt', ref: f.ref, source: 'Summe der Verbraucher, Richtwerte je Bausteinart' }] } }
     }

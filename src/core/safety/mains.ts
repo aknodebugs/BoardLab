@@ -102,7 +102,7 @@ function wiringOf(board: Board) {
 }
 
 /** Kontakte eines Relais je Pol: COM, NO, NC am Pinnamen oder 11, 12, 14 bzw. 13, 14 neben A1 und A2. Andere Zählungen bleiben unerkannt */
-function contacts(f: Footprint): number[][] {
+export function contacts(f: Footprint): number[][] {
   const iec = ['A1', 'A2'].every(x => f.pads.some(p => p.num.toUpperCase() === x)), pole = new Map<string, Set<number>>()
   for (const p of f.pads) {
     if (!isPin(p) || p.net <= 0) continue
