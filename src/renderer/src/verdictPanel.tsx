@@ -79,7 +79,7 @@ export type MarkSet = '' | 'kritik' | 'gutachten'
 export function OpinionCard({ run, board, onShow, marks, setMarks }: { run: VerdictRun; board: Board; onShow?(p: GutachtenPoint, spot: number): void; marks: boolean; setMarks?(on: boolean): void }) {
   const v = run.data, g = v?.opinion, at = inLayout(board); if (!v) return null
   if (!g) return <section data-help="layout-opinion"><h2>Anordnung und Verlegung</h2><p className="hint">Nicht beurteilt: Die Rechnung ist ausgefallen.</p></section>
-  const tone = g.verdict === 'sinnvoll' ? 'ok' : g.verdict === 'überarbeiten' ? 'error' : 'warn'
+  const tone = g.verdict === 'nicht beurteilt' ? 'open' : g.verdict === 'sinnvoll' ? 'ok' : g.verdict === 'überarbeiten' ? 'error' : 'warn'
   return <section className="opinion" data-help="layout-opinion"><h2>Anordnung und Verlegung <span className={`chip ${tone}`}>{g.verdict}</span></h2>
     <p>{g.text}</p>
     {g.points.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}

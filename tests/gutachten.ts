@@ -60,6 +60,7 @@ console.log('Verschlechtert: jede Änderung fällt auf')
   }
   { const g = gutachten(sps); ok(g.points.every(p => p.what && p.why && p.advice && p.spots.length > 0 && p.count >= p.spots.length && p.spots.every(s => Number.isFinite(s.at.x))), 'jeder Punkt nennt Stelle, Folge und Vorschlag') }
 }
+{ const leer = gutachten(new Mini().board), eins = gutachten(new Mini().two('R1', 20, 20, 'A', 'B').board); ok(leer.verdict === 'nicht beurteilt' && eins.verdict === 'nicht beurteilt' && !/sinnvoll/.test(leer.text + eins.text), `nichts messbar heißt nicht „sinnvoll“: ${eins.text}`) }
 console.log('Antwort für die KI')
 {
   const v = opinionView(all.get('steuerung')!) as { verdict: string; points: { if_left: string; at: object[] }[]; good: string[] }, l = opinionLines(all.get('steuerung')!)

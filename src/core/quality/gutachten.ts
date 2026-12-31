@@ -33,7 +33,7 @@ export interface GutachtenPoint {
   spots: Spot[]; count: number; refs: string[]; nets: string[]
 }
 export interface Gutachten {
-  verdict: 'sinnvoll' | 'mit Schwächen' | 'überarbeiten'; /** das Urteil in einem Satz */ text: string
+  verdict: 'sinnvoll' | 'mit Schwächen' | 'überarbeiten' | /** nichts Messbares gefunden, weder gut noch schlecht */ 'nicht beurteilt'; /** das Urteil in einem Satz */ text: string
   points: GutachtenPoint[]; /** Kleinkram, je Art eine Zeile */ minor: string[]; /** was gut gelöst ist, nur Gemessenes */ good: string[]; /** was sich nicht beurteilen ließ */ notJudged: string[]
 }
 export const GUTACHTEN_MAX = 10
@@ -86,11 +86,11 @@ export function gutachten(board: Board): Gutachten {
   const main = out.filter(p => p.level !== 'hinweis'), shown = main.slice(0, GUTACHTEN_MAX), minor = [...main.slice(GUTACHTEN_MAX), ...out.filter(p => p.level === 'hinweis')].map(p => p.small ?? p.title)
   const points = shown.map(({ weight: _w, small: _s, spots, ...p }, i): GutachtenPoint => ({ nr: i + 1, ...p, count: spots.length, spots: spots.slice(0, SPOTS).map(s => ({ ...s, at: { x: r2(s.at.x), y: r2(s.at.y) } })), refs: [...new Set(spots.flatMap(s => s.refs))].filter(Boolean).slice(0, 12), nets: [...new Set(spots.flatMap(s => s.net ? [s.net] : []))].slice(0, 12) }))
   const bad = points.filter(p => p.level === 'wichtig').length, some = points.length - bad
-  const verdict: Gutachten['verdict'] = bad >= 2 || bad && points.length >= 5 ? 'überarbeiten' : bad || some >= 4 ? 'mit Schwächen' : 'sinnvoll'
+  const verdict: Gutachten['verdict'] = bad >= 2 || bad && points.length >= 5 ? 'überarbeiten' : bad || some >= 4 ? 'mit Schwächen' : some || good.length ? 'sinnvoll' : 'nicht beurteilt'
   const text = verdict === 'überarbeiten' ? `So würde ein erfahrener Entwickler die Platine nicht bestellen: ${num(bad)} wichtige Stelle${bad > 1 ? 'n' : ''}${some ? ` und ${num(some)} Empfehlung${some > 1 ? 'en' : ''}` : ''}.`
     : verdict === 'mit Schwächen' ? `Im Kern brauchbar, aber ${bad ? `${num(bad)} Stelle sollte vor dem Bestellen geändert werden` : `${num(some)} Stellen lohnen eine Änderung`}${bad && some ? `, dazu ${num(some)} Empfehlung${some > 1 ? 'en' : ''}` : ''}.`
-    : some ? `Anordnung und Verlegung sind sinnvoll. ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n lohnen' : ' lohnt'} noch einen Blick.` : board.footprints.length ? 'Anordnung und Verlegung sind sinnvoll, nichts Wesentliches zu ändern.' : 'Keine Bauteile auf der Platine.'
-  const res: Gutachten = { verdict, text: R.measured || !board.footprints.length ? text : text.replace('Anordnung und Verlegung sind', 'Die Anordnung ist'), points, minor, good, notJudged }
+    : some ? `Anordnung und Verlegung sind sinnvoll. ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n lohnen' : ' lohnt'} noch einen Blick.` : verdict === 'sinnvoll' ? 'Anordnung und Verlegung sind sinnvoll, nichts Wesentliches zu ändern.' : board.footprints.length ? 'Auf dieser Platine ist zu wenig messbar für ein Urteil über Anordnung und Verlegung.' : 'Noch keine Bauteile auf der Platine, also kein Urteil.'
+  const res: Gutachten = { verdict, text: R.measured || verdict === 'nicht beurteilt' ? text : text.replace('Anordnung und Verlegung sind', 'Die Anordnung ist'), points, minor, good, notJudged }
   cache.set(board, res); return res
 }
 
