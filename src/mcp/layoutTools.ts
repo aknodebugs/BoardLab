@@ -10,6 +10,8 @@ import { gapOk, gapWanted, pairGap } from '../core/edit/pairRun'
 import { analyzeCopper, checkLayout, segSeg } from '../core/edit/copper'
 import { refillZones } from '../core/edit/pour'
 import { padOutline, pointInPoly } from '../core/geom'
+import { runDrc } from '../core/drc'
+import { missingChars, textLines } from '../core/export/strokeFont'
 import { netRules, rulesOf, skewLimit } from '../core/rules'
 import { analyzeEmc, RETURN_VIA, SLOT_DETOUR } from '../core/emc/analyze'
 import { fastNets } from '../core/emc/planes'
@@ -29,9 +31,14 @@ const de = (v: number, d = 2) => String(+v.toFixed(d)).replace('.', ',')
 /** nur melden, was neu hinzukam */
 const clashText = (b: Board) => new Set(checkLayout(b, 'rules').clashes.map(c => `${c.what} (${c.layer}, x ${de(c.at.x)}, y ${de(c.at.y)})`))
 
+/** Kasten um die gezeichnete Schrift */
+const boxOf = (t: Board['texts'][number]) => { const l = textLines(t), x = l.flatMap(q => q.pts.map(p => p.x)), y = l.flatMap(q => q.pts.map(p => p.y)), m = (l[0]?.w ?? 0) / 2; return { x0: Math.min(...x) - m, x1: Math.max(...x) + m, y0: Math.min(...y) - m, y1: Math.max(...y) + m } }
+/** Fehler der Regelprüfung ohne offene Verbindungen (die prüft newlyOpen), je Wortlaut gezählt */
+const drcErrors = (b: Board): Map<string, number> => { const m = new Map<string, number>(); for (const v of runDrc(b).violations) if (v.severity === 'error' && v.kind !== 'open') { const k = `${v.text}`; m.set(k, (m.get(k) ?? 0) + 1) } return m }
+
 export interface TextArgs { items?: { text: string; x: number; y: number; size?: number; side?: 'top' | 'bottom'; rotation?: number }[]; remove?: string[]; dry_run?: boolean }
 export function addTextTool(s: Session, a: TextArgs) {
-  let b = s.need(); const low: string[] = [], over: string[] = [], near: string[] = [], gone = (a.remove ?? []).map(t => t.trim())
+  let b = s.need(); const low: string[] = [], over: string[] = [], near: string[] = [], lost: string[] = [], gone = (a.remove ?? []).map(t => t.trim())
   const had = b.texts.length, silk = (t: Board['texts'][number]) => /\.Silk/i.test(t.layer) && gone.includes(t.text.trim())
   if (gone.length) { const none = gone.filter(t => !b.texts.some(x => silk(x) && x.text.trim() === t)); if (none.length) throw new Error(`Diesen Text gibt es nicht: ${none.join(', ')}. Vorhanden: ${[...new Set(b.texts.map(t => t.text))].slice(0, 30).join(', ') || 'keiner'}.`); b = { ...b, texts: b.texts.filter(t => !silk(t)), edited: true } }
   if (!a.items?.length && !gone.length) throw new Error('items oder remove angeben.')
@@ -40,17 +47,19 @@ export function addTextTool(s: Session, a: TextArgs) {
     if (!t.text.trim()) throw new Error(`items[${i}]: Der Text ist leer.`)
     if (!b.outline[0] || !pointInPoly(t.x, t.y, b.outline[0]) || b.outline.slice(1).some(h => pointInPoly(t.x, t.y, h))) throw new Error(`items[${i}] „${t.text}": x ${de(t.x)}, y ${de(t.y)} liegt nicht auf der Platine.`)
     const size = t.size ?? 1, layer = t.side === 'bottom' ? 'B.SilkS' : 'F.SilkS'; if (size < SILK_MIN.height) low.push(t.text)
-    // Grob mit dem Kasten der Schrift: Ein Zeichen ist rund so breit wie hoch
-    const turn = (t.rotation ?? 0) * Math.PI / 180, hw = 0.45 * t.text.trim().length * size, hh = size / 2, c = Math.abs(Math.cos(turn)), q = Math.abs(Math.sin(turn)), W = hw * c + hh * q, H = hw * q + hh * c, side = t.side ?? 'top'
-    if ([[-1, -1], [1, -1], [1, 1], [-1, 1]].some(([i, j]) => { const x = t.x + i * hw * Math.cos(turn) + j * hh * Math.sin(turn), y = t.y - i * hw * Math.sin(turn) + j * hh * Math.cos(turn); return !pointInPoly(x, y, b.outline[0]) || b.outline.slice(1).some(h => pointInPoly(x, y, h)) })) throw new Error(`„${t.text}" ragt über den Platinenrand (rund ${de(2 * hw, 1)} × ${de(size, 1)} mm). Weiter nach innen setzen oder kleiner schreiben.`)
-    const clash = b.texts.find(o => o.layer === layer && Math.abs(o.at.x - t.x) < W + 0.45 * o.text.length * o.size * Math.abs(Math.cos(o.rot * Math.PI / 180)) + o.size / 2 * Math.abs(Math.sin(o.rot * Math.PI / 180)) && Math.abs(o.at.y - t.y) < H + 0.45 * o.text.length * o.size * Math.abs(Math.sin(o.rot * Math.PI / 180)) + o.size / 2 * Math.abs(Math.cos(o.rot * Math.PI / 180))); if (clash) near.push(`„${t.text}" und „${clash.text}"`)
-    const hit = b.footprints.flatMap(f => f.pads.filter(p => p.type !== 'smd' || (f.side === side)).filter(p => { const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y); return Math.min(...xs) < t.x + W && Math.max(...xs) > t.x - W && Math.min(...ys) < t.y + H && Math.max(...ys) > t.y - H }).map(p => `${f.ref}.${p.num}`))
+    const item = newText(t.text.trim(), { x: t.x, y: t.y }, size, layer, t.rotation ?? 0), ink = textLines(item).flatMap(l => l.pts), m = item.thickness / 2, side = t.side ?? 'top', none = missingChars(item); if (none) lost.push(`${none} in „${t.text.trim()}"`)
+    // Rand mit den Strichen der Schrift selbst: Mehrere Zeilen und schmale Zeichen brauchen ihren wirklichen Platz
+    if (ink.some(p => [[-m, -m], [m, -m], [m, m], [-m, m]].some(([i, j]) => !pointInPoly(p.x + i, p.y + j, b.outline[0]) || b.outline.slice(1).some(h => pointInPoly(p.x + i, p.y + j, h))))) { const q = boxOf(newText(t.text.trim(), { x: 0, y: 0 }, size, layer)); throw new Error(`„${t.text}" ragt über den Platinenrand (rund ${de(q.x1 - q.x0, 1)} × ${de(q.y1 - q.y0, 1)} mm). Weiter nach innen setzen oder kleiner schreiben.`) }
+    const own = boxOf(item), W = (own.x1 - own.x0) / 2, H = (own.y1 - own.y0) / 2, cx = (own.x0 + own.x1) / 2, cy = (own.y0 + own.y1) / 2
+    // auch auf den Bezeichnern und Werten der Bauteile
+    const clash = [...b.texts, ...b.footprints.flatMap(f => f.texts)].find(o => { if (o.layer !== layer || !o.text.trim()) return false; const q = boxOf(o); return q.x0 < own.x1 && q.x1 > own.x0 && q.y0 < own.y1 && q.y1 > own.y0 }); if (clash) near.push(`„${t.text}" und „${clash.text}"`)
+    const hit = b.footprints.flatMap(f => f.pads.filter(p => p.type !== 'smd' || (f.side === side)).filter(p => { const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y); return Math.min(...xs) < cx + W && Math.max(...xs) > cx - W && Math.min(...ys) < cy + H && Math.max(...ys) > cy - H }).map(p => `${f.ref}.${p.num}`))
     if (hit.length) over.push(`„${t.text}" liegt auf ${hit.slice(0, 4).join(', ')}`)
-    b = addText(b, newText(t.text.trim(), { x: t.x, y: t.y }, size, layer, t.rotation ?? 0))
+    b = addText(b, item)
   })
   if (over.length) throw new Error(`Nichts gesetzt: ${over.join('; ')}. Der Fertiger schneidet Druck auf Pads weg, den Text daneben setzen.`)
   if (!a.dry_run) s.commit(b)
-  return { ...(a.dry_run ? { dry_run: true } : {}), added: a.items?.length ?? 0, ...(removed ? { removed } : {}), ...(near.length ? { overlaps: near } : {}), ...(low.length ? { too_small: `Unter ${de(SILK_MIN.height)} mm Höhe nicht sicher lesbar: ${low.join(', ')}` } : {}) }
+  return { ...(a.dry_run ? { dry_run: true } : {}), added: a.items?.length ?? 0, ...(removed ? { removed } : {}), ...(near.length ? { overlaps: near } : {}), ...(lost.length ? { not_printable: `Diese Zeichen hat die Schrift nicht, gedruckt würde ein Fragezeichen: ${lost.join(', ')}` } : {}), ...(low.length ? { too_small: `Unter ${de(SILK_MIN.height)} mm Höhe nicht sicher lesbar: ${low.join(', ')}` } : {}) }
 }
 
 export interface FinishArgs { stitch?: { net: string; pitch?: number }; teardrops?: boolean; match_lengths?: { max_amplitude?: number }; dry_run?: boolean }
@@ -74,8 +83,9 @@ export function finishCopper(s: Session, a: FinishArgs) {
   const fresh = b === b0 ? [] : [...clashText(b)].filter(x => !before.has(x))
   const cut = b === b0 ? [] : newlyOpen(b0, b).map(n => s.netName(n))
   if (cut.length) return { changed: false, opened: cut, note: 'Nicht übernommen, diese Netze wären danach nicht mehr ganz verbunden.', tried: out }
-  // Verstößt das Ergebnis gegen die Regeln, bleibt die Platine, wie sie war
-  if (fresh.length) return { changed: false, problems: fresh.slice(0, 10), note: 'Nicht übernommen, es entstünden neue Abstandsfehler.', tried: out }
+  // Verstößt das Ergebnis gegen die Regeln, bleibt die Platine, wie sie war: Abstände, dazu Bohrungen, Ränder, Sperrflächen und was die Regelprüfung sonst kennt
+  if (b !== b0 && !fresh.length) { const was = drcErrors(b0); for (const [k, n] of drcErrors(b)) if (n > (was.get(k) ?? 0)) fresh.push(k) }
+  if (fresh.length) return { changed: false, problems: fresh.slice(0, 10), note: 'Nicht übernommen, es entstünden neue Fehler in der Regelprüfung.', tried: out }
   if (b !== b0 && !a.dry_run) s.commit(b)
   return { changed: b !== b0 && !a.dry_run, ...(a.dry_run ? { dry_run: true } : {}), ...out }
 }
@@ -90,6 +100,8 @@ function padGap(a: Pad, b: Pad): number {
   const A = padOutline(a), B = padOutline(b); if (pointInPoly(A[0].x, A[0].y, B) || pointInPoly(B[0].x, B[0].y, A)) return 0
   let d = Infinity; A.forEach((p, i) => B.forEach((q, j) => { d = Math.min(d, segSeg(p, A[(i + 1) % A.length], q, B[(j + 1) % B.length]).d) })); return d
 }
+/** Zwei Pads ohne gemeinsame Kupferlage: Der Abstand gilt nur in der Draufsicht */
+const apart = (b: Board, p: Pad, q: Pad): string[] => { const on = (x: Pad) => x.type === 'thru' ? b.copperLayers : b.copperLayers.filter(l => x.layers.includes(l)), a = on(p), z = on(q); return a.length && z.length && !a.some(l => z.includes(l)) ? [`Auf verschiedenen Lagen (${a.join('/')} und ${z.join('/')}): Der Abstand gilt nur in der Draufsicht, dazwischen liegt die Platine.`] : [] }
 export interface MeasureArgs { nets?: string[]; pads?: string[][] }
 /** Suchweite für das nächste fremde Kupfer (mm) */
 const REACH = 1
@@ -114,7 +126,7 @@ export function measureLayout(s: Session, a: MeasureArgs) {
     return { name: p.pair.name, nets: [p.p.name, p.n.name], length_mm: [r(p.p.length, 2), r(p.n.length, 2)], skew_mm: r(p.skew, 2), skew_limit_mm: skewLimit(p.pair), vias: [p.p.vias, p.n.vias], gap_wanted_mm: p.pair.gap,
       ...(g.avg !== undefined ? { gap_min_mm: r(g.min!), gap_avg_mm: r(g.avg), gap_max_mm: r(g.max!) } : { note: 'Läuft abseits der Pads nirgends parallel, der Spalt ist nicht messbar.' }), parallel_percent: Math.round(100 * Math.min(1, g.parallel / g.total)), off_gap_mm: r(g.off, 1), ...(g.apart > 0 ? { apart_mm: r(g.apart, 1) } : {}), gap_ok: gapOk(b, p.pair, g) ?? null, ...(gapWanted(b, p.pair) ? {} : { gap_wanted_note: 'Voreinstellung, keine Vorgabe: Eine Abweichung wird nicht gemeldet. Die Impedanz mit calc_impedance prüfen.' }), ...(g.worst ? { worst: { gap_mm: r(g.worst.gap), layer: g.worst.layer, at: at(g.worst.at) } } : {}) }
   })
-  if (a.pads?.length) out.pads = a.pads.map(([x, y]) => { const all = (k: string) => { const f = padOf(b, k), l = b.footprints.filter(o => o.ref === f.ref).flatMap(o => o.pads.filter(z => z.num === f.pad.num)); return l.map(pad => ({ pad })) }, P = all(x), Q = all(y), best = P.flatMap(p => Q.filter(q => q.pad !== p.pad).map(q => ({ p, q, d: padGap(p.pad, q.pad) }))).sort((m, n) => m.d - n.d)[0]; if (!best) throw new Error(`${x} und ${y} sind dasselbe Pad.`); const { p, q } = best; return { from: x, to: y, edge_mm: r(padGap(p.pad, q.pad), 2), center_mm: r(Math.hypot(p.pad.at.x - q.pad.at.x, p.pad.at.y - q.pad.at.y), 2), ...(P.length > 1 || Q.length > 1 ? { note: 'Pads mit gleicher Nummer: Gemessen ist das nächste Paar.' } : {}), same_net: !!p.pad.net && p.pad.net === q.pad.net } })
+  if (a.pads?.length) out.pads = a.pads.map(([x, y]) => { const all = (k: string) => { const f = padOf(b, k), l = b.footprints.filter(o => o.ref === f.ref).flatMap(o => o.pads.filter(z => z.num === f.pad.num)); return l.map(pad => ({ pad })) }, P = all(x), Q = all(y), best = P.flatMap(p => Q.filter(q => q.pad !== p.pad).map(q => ({ p, q, d: padGap(p.pad, q.pad) }))).sort((m, n) => m.d - n.d)[0]; if (!best) throw new Error(`${x} und ${y} sind dasselbe Pad.`); const { p, q } = best; return { from: x, to: y, edge_mm: r(padGap(p.pad, q.pad), 2), center_mm: r(Math.hypot(p.pad.at.x - q.pad.at.x, p.pad.at.y - q.pad.at.y), 2), ...(notes => notes.length ? { note: notes.join(' ') } : {})([...(P.length > 1 || Q.length > 1 ? ['Pads mit gleicher Nummer: Gemessen ist das nächste Paar.'] : []), ...apart(b, p.pad, q.pad)]), same_net: !!p.pad.net && p.pad.net === q.pad.net } })
   if (!Object.keys(out).length) throw new Error('Nichts zu messen: nets oder pads angeben. Differenzpaare sind keine angelegt.')
   return out
 }
@@ -183,7 +195,7 @@ export function registerLayoutTools(tool: ToolFn, s: Session) {
   tool('add_text', 'Text auf den Bestückungsdruck setzen: Klemmen beschriften, Polarität, Revision.¦ Text auf Pads wird abgelehnt.', {
     items: z.array(z.object({ text: z.string().max(80), x: n().describe('¦Mitte in mm'), y: n(), size: z.number().min(0.5).max(20).optional().describe('¦Höhe in mm, Standard 1'), side: z.enum(['top', 'bottom']).optional(), rotation: n().min(-360).max(360).optional() }).strict()).min(1).max(100).optional().describe('▸je Text text, x, y (Mitte, mm), size (Höhe, Standard 1), side, rotation'), remove: z.array(z.string()).max(100).optional().describe('¦Texte mit genau diesem Wortlaut entfernen (vor items)'), dry_run: dry
   }, a => addTextTool(s, a))
-  tool('finish_copper', 'Letzter Schliff am Kupfer: Masse-Vias im Raster (stitch), gleiche Länge (match_lengths), Tropfen an Pads und Vias (teardrops).¦ Entstünden Abstandsfehler, bleibt alles wie vorher. Gesetzte Vias im Raster und Tropfen werden beim nächsten Aufruf ersetzt.', {
+  tool('finish_copper', 'Letzter Schliff am Kupfer: Masse-Vias im Raster (stitch), gleiche Länge (match_lengths), Tropfen an Pads und Vias (teardrops).¦ Entstünden neue Fehler, bleibt alles wie vorher. Gesetzte Vias im Raster und Tropfen werden beim nächsten Aufruf ersetzt.', {
     stitch: z.object({ net: z.string(), pitch: z.number().min(0.5).max(50).optional().describe('¦Raster in mm, Standard 5') }).strict().optional(), match_lengths: z.object({ max_amplitude: z.number().min(0.2).max(20).optional().describe('¦größter Ausschlag der Schleifen in mm, Standard 3') }).strict().optional(), teardrops: z.boolean().optional(), dry_run: dry
   }, a => finishCopper(s, a))
   tool('measure_layout', 'Echte Maße des Layouts als Zahlen: je Netz Länge, Breiten und nächstes fremdes Kupfer, je Paar Spalt und Längenunterschied, Abstand zweier Pads.¦ Ohne Angabe alle Paare.', {

@@ -23,3 +23,6 @@ export function seenFrom(was: SeenBy, list: readonly (Pick<LiveMeta, 'who' | 'vi
 export const wayText = (s?: Seen) => !s?.on || s.own ? '' : s.http ? ' Es nutzt die Adresse auf diesem Rechner, nicht diesen Eintrag.' : ' Ob über diesen Eintrag oder auf einem anderen Weg, ist nicht zu erkennen.'
 /** Uhrzeit, an einem anderen Tag mit Datum */
 export const seenSince = (s: Seen, now = Date.now()) => new Date(s.at).toLocaleString('de-DE', { ...(new Date(s.at).toDateString() === new Date(now).toDateString() ? {} : { day: '2-digit', month: '2-digit' }), hour: '2-digit', minute: '2-digit' })
+/** Punkt oben im Assistenten: Grün gilt für die Seite, die gerade offen ist. „Lokal“ ohne Modell ist nicht bereit, auch wenn nebenan ein KI-Programm verbunden ist. */
+export const assistDot = (o: { mode: 'claude' | 'local'; ready: boolean; /** verbundenes Programm */ mate?: string; /** womit geantwortet wird */ how: string }): { on: boolean; text: string } =>
+  o.ready ? { on: true, text: o.how } : o.mate && o.mode !== 'local' ? { on: true, text: `${o.mate} ist über MCP verbunden` } : { on: false, text: 'Noch nicht bereit' }

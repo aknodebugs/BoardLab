@@ -19,7 +19,7 @@ import { cleanEnv } from '../assistant/claude'
 import { isFile, killTree, launchSpec, onPath, startProgram, stopProgram } from '../net/programs'
 import { CLIENT, CLIENT_IDS, VIA, type ClientId } from '../net/kiProgramme'
 import { writeAtomic } from './atomic'
-import { editToml, readToml, TomlError, TomlForm, TomlRaw } from './tomlEdit'
+import { editToml, isObj, readToml, TomlError, TomlForm, TomlRaw } from './tomlEdit'
 
 export const ENTRY_NAME = 'boardlab'
 /** Steht hinter dem Server-Skript. Die Update-Funktion zählt Prozesse mit --type= nicht als offenes Fenster (net/programs.ts, windowsByCommand). */
@@ -146,11 +146,10 @@ export function entryProblem(e: ServerEntry): string {
 
 const quote = (s: string) => /^[^\s"]+$/.test(s) ? s : `"${s}"`
 type Raw = Record<string, unknown>
-const isObj = (v: unknown): v is Raw => !!v && typeof v === 'object' && !Array.isArray(v)
 const strings = (v: unknown): string[] => Array.isArray(v) ? v.map(String) : []
 /** Eintrag als eine Zeile. Werte der Umgebung bleiben weg: In fremden Einträgen stehen dort oft Zugangsschlüssel. */
 export function entryText(v: unknown): string {
-  if (!isObj(v)) return v === undefined ? '' : 'unlesbarer Eintrag: ' + JSON.stringify(v).slice(0, 120)
+  if (!isObj(v)) return v === undefined ? '' : 'unlesbarer Eintrag: ' + (v instanceof TomlRaw ? v.toml : JSON.stringify(v)).slice(0, 120)
   if (typeof v.url === 'string') return v.url.replace(/[?#].*$/, '?…').replace(/\/\/[^/@]*@/, '//…@')
   // weder Programm noch Adresse: nur die Namen der Angaben zeigen – leer sähe es aus, als gäbe es keinen Eintrag
   if (typeof v.command !== 'string' || !v.command) return `Eintrag ohne Programm (Angaben: ${Object.keys(v).join(', ') || 'keine'})`
@@ -596,7 +595,7 @@ function changeFile(file: string, form: Form, seen: string, edit: (old: unknown)
       try {
         // Die unsichtbare Kennung am Dateianfang (BOM) bleibt weg: JSON.parse in Node nimmt sie nicht an
         for (let i = 0; ; i++) {
-          try { await writeAtomic(l.file, text, same); break } catch (e) {
+          try { await writeAtomic(l.file, text, same, 0o600); break } catch (e) {
             // Virenscanner oder das Programm selbst lesen gerade: kurz warten
             if (i < 5 && /^(EPERM|EACCES|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) { await sleep(200); continue }
             throw e instanceof Moved ? e : new ConfigError(`Die Datei lässt sich nicht schreiben (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}). Ist sie schreibgeschützt oder in einem anderen Programm geöffnet?`)

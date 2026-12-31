@@ -2,7 +2,7 @@
 import { fixBrief, fixCount, type FixInput } from '../src/core/review/fixBrief'
 import { setupText } from '../src/main/claudeConnect'
 import { clientOf } from '../src/net/kiProgramme'
-import { seenFrom, seenSince } from '../src/renderer/src/aiSeenState'
+import { assistDot, seenFrom, seenSince } from '../src/renderer/src/aiSeenState'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -37,6 +37,9 @@ console.log('Wer hat sich gemeldet')
   ok(!seenFrom({}, [{ who: 'boardlab-verbindungstest', at: 5, away: 0 }], 9).other && /^\d\d:\d\d$/.test(seenSince({ name: '', on: false, at: Date.now() })) && /\d\d\.\d\d\./.test(seenSince({ name: '', on: false, at: Date.now() - 2 * 86_400_000 })), 'eigene Verbindungsprüfung ist kein Programm, gestern steht mit Datum da')
   const x = seenFrom({}, [{ who: ' ', at: 5, away: 0, id: 3 }], 9); ok(!x.desktop && x.other?.on === true && x.other.name === 'KI-Programm ohne Namen' && x.other.ids?.join() === '3' && seenFrom(x, [], 9).other?.ids?.length === 0, 'Programm ohne Namen gilt nicht als Claude')
   ok(seenFrom({}, [{ who: 'cursor-vscode', at: 5, away: 77 }], 9).cursor?.on === false, 'abgerissene Verbindung zählt nicht')
+  const dot = (mode: 'claude' | 'local', o: object = {}) => assistDot({ mode, ready: false, mate: undefined, how: 'Lokales Modell x', ...o })
+  ok(!dot('local', { mate: 'Codex' }).on && /noch nicht bereit/i.test(dot('local', { mate: 'Codex' }).text) && dot('claude', { mate: 'Codex' }).on && /Codex/.test(dot('claude', { mate: 'Codex' }).text), 'Punkt im Assistenten: Ein verbundenes Programm macht die leere Seite „Lokal“ nicht grün')
+  ok(dot('local', { ready: true, mate: 'Codex' }).text === 'Lokales Modell x' && dot('local', { ready: true }).on && !dot('claude').on, 'bereit ist bereit, sonst nicht')
   const way = (who: string, via?: string) => seenFrom({}, [{ who, via, at: 5, away: 0 }], 9), vs = way('Visual Studio Code')
   ok(vs.vscode?.on === true && !vs.vscode.own && !way('openai-agents-sdk').codex?.own && !way('Claude Desktop Proxy').desktop?.own, 'gemeldet ohne Kennung des Eintrags: Name erkannt, aber nicht über diesen Eintrag')
   ok(way('Visual Studio Code', 'vscode').vscode?.own === true && way('irgendein-name', 'gemini').gemini?.own === true && !way('irgendein-name', 'gemini').other, 'aus dem Eintrag gestartet: gilt, auch wenn das Programm anders heißt')

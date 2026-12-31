@@ -3,7 +3,7 @@
 import { isPin, type Board, type Footprint } from '../model'
 import { ownSink } from '../parts/heatsink'
 import { polyArea } from '../geom'
-import { isInner } from '../edit/layers'
+import { foil } from '../current/barrel'
 import { isFet, prefix, type LimitCtx } from '../review/derating'
 import { judged } from '../review/outcome'
 import { namedSensors, sensorWords } from '../review/subjects'
@@ -32,7 +32,7 @@ export function k0(x: number): number {
 /** Ausbreitungslänge (mm) aus Kupferdicke und Bedeckung der Lagen */
 export function spreadLength(b: Board): number {
   const area = Math.max(1, (b.bbox.maxX - b.bbox.minX) * (b.bbox.maxY - b.bbox.minY)), cu = b.copperLayers.reduce((s, l) => {
-    const fill = Math.min(1, b.zones.filter(z => z.layer === l).reduce((q, z) => q + z.polys.reduce((p, o) => p + Math.abs(polyArea(o)), 0), 0) / area); return s + (b.copperThickness?.[l] ?? (isInner(l) ? 0.0152 : 0.035)) * fill
+    const fill = Math.min(1, b.zones.filter(z => z.layer === l).reduce((q, z) => q + z.polys.reduce((p, o) => p + Math.abs(polyArea(o)), 0), 0) / area); return s + foil(b, l) * fill
   }, 0)
   return Math.sqrt((K_CU * cu + K_FR4 * 1.6) * 1e-3 / (2 * H)) * 1e3
 }

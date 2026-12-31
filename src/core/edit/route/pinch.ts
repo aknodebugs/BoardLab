@@ -21,6 +21,7 @@ import { stripWidth } from './trunk'
 export const PINCH_DT = 10
 /** Bis hierher (K) ist eine zu schmale Bahn eine Warnung, darüber ein Fehler: Beide Rechnungen lassen einen Teil der Kühlung weg und liegen darum zu hoch (Richtwert) */
 const SOFT_DT = 15
+const outside = (board: Board, layer: string) => layer === board.copperLayers[0] || layer === board.copperLayers[board.copperLayers.length - 1]
 const longRise = (i: number, w: number, t: number, outer: boolean) => (i / ipc2221Current(w, t, 1, outer)) ** (1 / 0.44)
 /** Bis hierher (K) ist eine kurze Engstelle keine Meldung wert: die Hälfte des Zulässigen, gerechnet mit dem vollen Netzstrom (Richtwert) */
 const PINCH_CALM = 5
@@ -69,7 +70,7 @@ export function pinchHeat(board: Board, weak: Map<Track, number>, amps: (t: Trac
     if (!left.delete(first)) continue
     const part = [first]; for (const t of part) for (const s of left) if (touch(s, t)) { left.delete(s); part.push(s) }
     if (part.some(t => !amps(t))) continue
-    const h = (board.copperThickness?.[first.layer] ?? 0.035) / 1000, rho = rhoCu(60)
+    const h = foil(board, first.layer) / 1000, rho = rhoCu(60)
     // Knoten: Enden der Stücke und Stellen, an denen ein anderes Stück einmündet
     const nodes: Vec2[] = [], node = (p: Vec2) => { let i = nodes.findIndex(q => Math.hypot(q.x - p.x, q.y - p.y) < 0.02); if (i < 0) i = nodes.push(p) - 1; return i }
     const edges: { a: number; b: number; g: number; q: number }[] = [], down = new Map<number, number>(); let len = 0
@@ -122,37 +123,38 @@ function offWide(wide: Track[], t: Track): Track {
 const AREA_TOL = 0.02
 export interface Thin { t: Track; /** nutzbare Kupferbreite und verlangte Breite, mm */ w: number; limit: number; /** gerechneter Strom (A), wenn er unter dem des Netzes liegt, und die Breite, die er braucht (mm) */ share?: { amps: number; need: number }; /** Nur zu schmal, wenn kleine Verbraucher ihren Höchststrom wirklich ziehen */ soft?: true; /** kommt aus einem schmalen Anschluss */ pin?: true; /** kurze Engstelle, deren Erwärmung unter PINCH_DT bleibt */ short: boolean; heat?: { dT: number; len: number; /** kein breites Kupfer angeschlossen: gerechnet als lange Bahn in Luft */ alone?: boolean } }
 /** Bahnen, an denen das Kupfer schmaler als die Netzregel ist; Hälse am Pad ausgenommen, Leistungsflächen mitgemessen */
-export function thinTracks(board: Board, need: (net: number) => number, rules: DesignRules = rulesOf(board), /** auch Engstellen, die keine Meldung wert sind */ all = false): Thin[] {
-  const necks = neckSegments(board, rules.trackWidth, t => need(t.net)), thin = new Map<Track, number>()
+export function thinTracks(board: Board, /** verlangte Breite, bei Bedarf je Lage: Innen ist das Kupfer dünner und kühlt schlechter */ needs: (net: number, layer: string) => number, rules: DesignRules = rulesOf(board), /** auch Engstellen, die keine Meldung wert sind */ all = false): Thin[] {
+  const need = (t: Track) => needs(t.net, t.layer), necks = neckSegments(board, rules.trackWidth, need), thin = new Map<Track, number>()
   for (const [i, t] of board.tracks.entries()) {
-    const limit = need(t.net); if (!t.layer.endsWith('.Cu') || t.w >= limit - 1e-6 || necks.has(i) || inOwnPad(board, t)) continue
+    const limit = need(t); if (!t.layer.endsWith('.Cu') || t.w >= limit - 1e-6 || necks.has(i) || inOwnPad(board, t)) continue
     // in einer Leistungsfläche zählt das Kupfer quer zur Bahn, nicht die Bahn allein
     const w = stripWidth(board, t, limit); if (w < limit - (w > t.w + 1e-6 ? AREA_TOL : 1e-6)) thin.set(t, w)
   }
   if (!thin.size) return []
   // Mess- und Steuerabzweige führen den Netzstrom nicht. Das gilt nur, wenn die Sollbreite aus dem Strom kommt: Eine Breite, die jemand ausdrücklich verlangt, gilt überall
-  const amps = netCurrents(board, rules), cu = board.copperThickness?.[board.copperLayers[0]] ?? 0.035, nets = new Set([...thin.keys()].map(t => t.net).filter(n => { const a = amps.get(n)?.current; return !!a && need(n) <= ipc2221Width(a, cu, PINCH_DT, true) + 0.11 }))
+  const amps = netCurrents(board, rules), top = board.copperLayers[0], nets = new Set([...thin.keys()].map(t => t.net).filter(n => { const a = amps.get(n)?.current; return !!a && needs(n, top) <= ipc2221Width(a, foil(board, top), PINCH_DT, true) + 0.11 }))
   /** Strom durch das Stück: der volle Netzstrom, oder weniger, wo ihn das Widerstandsnetz im ungünstigsten Fall belegt */
   const part = new Map<Track, number>(), soft = new Set<Track>(), I0 = (n: number) => amps.get(n)?.current
   if (nets.size) {
-    const paths = loadPaths(board, nets); for (const t of [...thin.keys()]) if (paths.get(t.net) && !paths.get(t.net)!.tracks.has(board.tracks.indexOf(t))) thin.delete(t)
+    const paths = loadPaths(board, nets), at = new Map(board.tracks.map((t, i) => [t, i])), cap = (t: Track) => ipc2221Current(thin.get(t)!, foil(board, t.layer), PINCH_DT, outside(board, t.layer)), beside = new Set<Track>()
+    // Ein Seitenzweig führt höchstens, was die kleinen Teile dahinter zusammen aufnehmen: Reicht die Bahn dafür, ist sie breit genug (wie in ampacity.ts)
+    for (const t of [...thin.keys()]) { const p = paths.get(t.net), i = at.get(t)!; if (!p || p.tracks.has(i)) continue; const a = Math.min(I0(t.net)!, p.side.get(i) ?? 0); if (a <= cap(t)) thin.delete(t); else { beside.add(t); part.set(t, a); soft.add(t) } }
     // Liegt breites Kupfer daneben, das dieselben Anschlüsse verbindet, muss der Strom nicht durch das dünne Stück
-    const at = new Map(board.tracks.map((t, i) => [t, i]))
     for (const n of nets) {
-      const l = [...thin.keys()].filter(t => t.net === n); if (!l.length) continue
+      const l = [...thin.keys()].filter(t => t.net === n && !beside.has(t)); if (!l.length) continue
       const got = shareOf(board, n, I0(n) ?? 0, amps, viaPlatingOf(board, rules).mm), share = got?.tracks; if (!share) continue
-      for (const t of l) { const s = share.get(at.get(t)!); if (got.soft.tracks.has(at.get(t)!)) soft.add(t); if (s === undefined) continue; if (s <= SPARE_SLACK) thin.delete(t); else part.set(t, Math.min(I0(n)!, s * ipc2221Current(thin.get(t)!, board.copperThickness?.[t.layer] ?? 0.035, PINCH_DT, t.layer === board.copperLayers[0] || t.layer === board.copperLayers[board.copperLayers.length - 1]))) }
+      for (const t of l) { const s = share.get(at.get(t)!); if (got.soft.tracks.has(at.get(t)!)) soft.add(t); if (s === undefined) continue; if (s <= SPARE_SLACK) thin.delete(t); else part.set(t, Math.min(I0(n)!, s * cap(t))) }
     }
     if (!thin.size) return []
   }
-  const slim = new Map([...necks].map(i => board.tracks[i]).map(t => [t, stripWidth(board, t, need(t.net))] as const).filter(([t, w]) => w < need(t.net) - 1e-6))
+  const slim = new Map([...necks].map(i => board.tracks[i]).map(t => [t, stripWidth(board, t, need(t))] as const).filter(([t, w]) => w < need(t) - 1e-6))
   // Endet das Stück in einem Pad, trägt dort der Anschluss des Bauteils mit: Gerechnet wird nur bis zum Padrand, ebenso nur bis zum Rand einer breiten Bahn
-  const broad = (t: Track) => board.tracks.filter(s => s.net === t.net && s.layer === t.layer && !thin.has(s) && !slim.has(s) && s.w >= need(t.net) - 1e-6)
+  const broad = (t: Track) => board.tracks.filter(s => s.net === t.net && s.layer === t.layer && !thin.has(s) && !slim.has(s) && s.w >= need(t) - 1e-6)
   const short = new Map([...thin.keys(), ...slim.keys()].map(t => [t, offWide(broad(t), inPad(board, t))] as const)), from = new Map([...short].map(([t, s]) => [s, t] as const)), I = (s: Track) => { const t = from.get(s) ?? s; return part.get(t) ?? I0(t.net) }, cut = (m: Map<Track, number>) => new Map([...m].map(([t, w]) => [short.get(t)!, w] as const))
   const raw = pinchHeat(board, cut(thin), I, new Set(slim.keys()), new Set(thin.keys())), heat = new Map<Track, NonNullable<Thin['heat']>>([...raw].map(([t, h]) => [from.get(t) ?? t, h] as const))
   // liegt zwischen der Engstelle und dem breiten Kupfer noch ein Hals am Pad, wird er mitgerechnet
   if ([...thin.keys()].some(t => !heat.has(t))) for (const [t, h] of pinchHeat(board, cut(new Map([...thin, ...slim])), I, new Set(), new Set(short.keys()))) { const o = from.get(t) ?? t; if (thin.has(o) && !heat.has(o)) heat.set(o, h) }
   // Beide Rechnungen sind obere Grenzen, die kleinere gilt: Wärmeleitung ins breite Kupfer ohne Luft, oder die Erwärmung einer langen Bahn in ruhender Luft (IPC-2221), die obere Grenze
-  for (const [t, w] of thin) { const i = I(t); if (!i) continue; const dT = longRise(i, w, board.copperThickness?.[t.layer] ?? 0.035, t.layer === board.copperLayers[0] || t.layer === board.copperLayers[board.copperLayers.length - 1]); if (dT < (heat.get(t)?.dT ?? Infinity)) heat.set(t, { dT, len: Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), alone: true }) }
-  return [...thin].map(([t, w]) => ({ t, w, heat: heat.get(t), ...(atPin(board, t, need(t.net)) ? { pin: true as const } : {}) })).filter(x => all || !(pinchCalm(x) && x.t.w >= rules.trackWidth - 1e-6)).map(({ t, w, heat: h, pin }) => { const a = part.get(t); return { t, w, limit: need(t.net), ...(pin ? { pin } : {}), ...(a && a < I0(t.net)! * 0.99 ? { share: { amps: a, need: ipc2221Width(a, board.copperThickness?.[t.layer] ?? 0.035, PINCH_DT, t.layer === board.copperLayers[0] || t.layer === board.copperLayers[board.copperLayers.length - 1]) } } : {}), ...(soft.has(t) ? { soft: true as const } : {}), heat: h, short: !!h && h.dT <= SOFT_DT && t.w >= rules.trackWidth - 1e-6 } })
+  for (const [t, w] of thin) { const i = I(t); if (!i) continue; const dT = longRise(i, w, foil(board, t.layer), outside(board, t.layer)); if (dT < (heat.get(t)?.dT ?? Infinity)) heat.set(t, { dT, len: Math.hypot(t.b.x - t.a.x, t.b.y - t.a.y), alone: true }) }
+  return [...thin].map(([t, w]) => ({ t, w, heat: heat.get(t), ...(atPin(board, t, need(t)) ? { pin: true as const } : {}) })).filter(x => all || !(pinchCalm(x) && x.t.w >= rules.trackWidth - 1e-6)).map(({ t, w, heat: h, pin }) => { const a = part.get(t); return { t, w, limit: need(t), ...(pin ? { pin } : {}), ...(a && a < I0(t.net)! * 0.99 ? { share: { amps: a, need: ipc2221Width(a, foil(board, t.layer), PINCH_DT, outside(board, t.layer)) } } : {}), ...(soft.has(t) ? { soft: true as const } : {}), heat: h, short: !!h && h.dT <= SOFT_DT && t.w >= rules.trackWidth - 1e-6 } })
 }

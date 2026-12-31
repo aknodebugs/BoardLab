@@ -32,6 +32,7 @@ export class CoSim {
       for (const p of eigene) if (p.gpio !== undefined && p.elem !== undefined) byGpio.set(p.gpio, { el: c.elems[p.elem] as VElem, node: p.node })
       const vio = eigene[0]?.vio ?? 3.3
       const missing = new Set<number>(), target = targetOf(built.parts.find(p => p.ref === eigene[0]?.ref)?.value ?? '')
+      if (target.fremd) this.serial.push('[Simulation] Diesen Controller kennt BoardLab nicht. Gerechnet wird mit allgemeinen Werten für 32 Bit; Zeiten, Zahlenbereiche und Pinnamen können abweichen.')
       /** Spannung an Pins, die auf der Platine nirgends hinführen: der eigene Pegel oder der Pull-up */
       const frei = new Map<number, number>()
       this.fw = baueKern(programm, {

@@ -28,7 +28,7 @@ import './viewPanel.css'
 import { fmt, typing } from './util'
 import type { Pkgs } from './panelParts'
 import { arrangeRefs } from '@core/edit/labels'
-import { tidySilk, tidyText } from '@core/edit/silkTidy'
+import { tidied as changedBy, tidySilk, tidyText } from '@core/edit/silkTidy'
 import { applyFiducials, fiducialPlan } from '@core/edit/fiducials'
 import { bodyBoxes, partBodies } from '@core/edit/labelList'
 
@@ -110,7 +110,7 @@ export function ChecksPanel({ onFix, board, result, pkgs, lib, powers, extra, on
   }
   /** Druck auf Pads: Zeichnungen davor enden lassen und Bezeichner daneben setzen, in einem Schritt */
   const tidyAll = () => {
-    const r = tidySilk(board, bodyBoxes(partBodies(board, f => pkgs.get(f.ref)))), done = r.cut.length > 0 || r.moved > 0
+    const r = tidySilk(board, bodyBoxes(partBodies(board, f => pkgs.get(f.ref)))), done = changedBy(r)
     if (done) onChange?.(r.board)
     setTidied(tidyText(r) + (done ? ' Strg+Z nimmt es zurück.' : ''))
   }

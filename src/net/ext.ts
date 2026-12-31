@@ -17,7 +17,7 @@ import { existsSync } from 'node:fs'
 import { homeDir, readJson } from './heim'
 import { isFile, onPath } from './programs'
 import { loadPublic, readCapped } from './safeFetch'
-import { assertOnline, isOffline, OfflineError, setOffline, withOfflineFile } from './offline'
+import { assertOnline, isOffline, OfflineError, setOffline, whileOnline, withOfflineFile } from './offline'
 import { readSettings, updateSettings } from './settings'
 import { deleteUserPart, saveUserPart } from './userParts'
 import { writeAtomic } from '../main/atomic'
@@ -221,6 +221,8 @@ export function isLcscUrl(url: string): boolean {
   try { const u = new URL(url); return u.protocol === 'https:' && /^([a-z0-9-]+\.)*(sz)?lcsc\.com$/i.test(u.hostname) } catch { return false }
 }
 
+/** Datenblatt laden. Das dauert manchmal: Wird der Online-Schalter unterwegs umgelegt, bricht es ab. */
+const loadPdf = (ctx: ExtCtx, url: string, o: { accept: string; httpsOnly?: boolean }) => whileOnline(new AbortController().signal, signal => loadPublic(url, { max: PDF_MAX, ...o, signal, ...(ctx.reachable ? { reachable: ctx.reachable } : {}) }), assertOnline, 250)
 /** Lädt das Datenblatt einmal in den Bibliotheksordner und gibt den Dateipfad zurück. */
 export const datasheetFile = (ctx: ExtCtx, code: string): Promise<string> => withOfflineFile(ctx.settingsFile, () => loadDatasheet(ctx, code))
 async function loadDatasheet(ctx: ExtCtx, code: string): Promise<string> {
@@ -229,8 +231,7 @@ async function loadDatasheet(ctx: ExtCtx, code: string): Promise<string> {
   await cached(file, Infinity, isPdf, async () => {
     const url = ((await partData(ctx, code)).lcsc as { pdfUrl?: string } | null)?.pdfUrl
     if (!url || !isLcscUrl(url)) throw new Error('Für dieses Bauteil ist kein Datenblatt hinterlegt')
-    assertOnline()
-    const b = await loadPublic(url, { max: PDF_MAX, accept: 'application/pdf', httpsOnly: true, ...(ctx.reachable ? { reachable: ctx.reachable } : {}) })
+    const b = await loadPdf(ctx, url, { accept: 'application/pdf', httpsOnly: true })
     if (!isPdf(b)) throw new Error('Die Quelle liefert kein PDF')
     return b
   })
@@ -435,8 +436,7 @@ async function answerExt(method: string, route: string, body: string, ctx: ExtCt
       }
       let b = previews.get(url)
       if (!b) {
-        assertOnline()
-        b = await loadPublic(url, { max: PDF_MAX, accept: 'application/pdf,*/*', ...(ctx.reachable ? { reachable: ctx.reachable } : {}) })
+        b = await loadPdf(ctx, url, { accept: 'application/pdf,*/*' })
         if (!isPdf(b)) return fail('Unter dieser Adresse liegt kein PDF, sondern eine Webseite. Bitte im Browser öffnen.', 415)
         keepPreview(url, b)
       }

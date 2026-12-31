@@ -1,6 +1,6 @@
 // TOML-Einstellungen fremder Programme: nur der eigene Eintrag ändert sich, alles andere bleibt Zeichen für Zeichen stehen.
 //   npx tsx tests/tomlEdit.ts
-import { editToml, readToml, tomlValue, TomlForm, TomlRaw } from '../src/main/tomlEdit'
+import { editToml, readToml, tomlValue, TomlForm, TomlRaw, TomlError } from '../src/main/tomlEdit'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -78,5 +78,13 @@ console.log('Zufallsprobe')
     try { const o = strip(get(t)), a = edit(t, entry), b = edit(a, undefined); if (strip(get(a)) !== o || strip(get(b)) !== o || get(b).mcp_servers?.boardlab || (t.match(/# (K|y|\])/g) ?? []).length !== (b.match(/# (K|y|\])/g) ?? []).length) bad++ } catch (e) { bad++; console.log(String(e), JSON.stringify(t)) }
   }
   ok(!bad, '400 zusammengewürfelte Dateien: fremder Inhalt und Kommentare überstehen Eintragen und Herausnehmen')
+}
+{
+  console.log('Ränder der Schreibweise')
+  const NB = '\u00a0', read = (t: string) => { try { return JSON.stringify(readToml(t).root) } catch (e) { return e instanceof TomlError ? 'nein' : 'Absturz ' + (e as Error).message } }
+  const same: [string, string][] = [[`a = """x\\\n${NB}y"""\n`, `{"a":"x${NB}y"}`], ['a = """x\\\n\ufeffy"""\n', '{"a":"x\ufeffy"}'], ['a = """x\\' + ' '.repeat(300) + '\n  \r\n\t y"""\n', '{"a":"xy"}'], ['a = 1.' + '1'.repeat(250) + ' # lang\nb = 2\n', '{"a":{"toml":"1.' + '1'.repeat(250) + '"},"b":2}'],
+    ['a = 2028-02-29\n', '{"a":{"toml":"2028-02-29"}}'], ['a = 2026-12-31 23:59:60Z\n', '{"a":{"toml":"2026-12-31 23:59:60Z"}}'], ['a = 1 # x\r\nb = 2', '{"a":1,"b":2}']]
+  const bad = same.filter(([t, want]) => read(t) !== want); ok(!bad.length, 'Leerraum, lange Werte und Schaltjahre werden gelesen, wie sie dastehen ' + JSON.stringify(bad.map(([t]) => read(t).slice(0, 80))))
+  const no = ['a = 1 # x\ry\n', 'a = """x\\\n\u000by"""\n', 'a = """x\\\n\ry"""\n', 'a = 0XFF\n', 'a = 2026-13-01\n', 'a = 2026-02-30\n', 'a = 2027-02-29\n', 'a = 2026-01-01T25:00:00\n', 'a = 24:00:00\n', 'a = 10:60:00\n', 'a = 2026-01-01T10:00:00+25:00\n'].filter(t => read(t) !== 'nein'); ok(!no.length, 'Ungültiges wird abgelehnt statt geändert ' + JSON.stringify(no))
 }
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

@@ -3,7 +3,8 @@
 import { netCurrents, trackLoads } from '../src/core/current/ampacity'
 import { farAmps, indicator, inOwnPad, smallDiode } from '../src/core/current/loadPath'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
-import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
+import { carryOver, inputsOf, withInputs } from '../src/core/easyeda/wechsel'
+import { stageNeed } from '../src/core/design/powerStage'
 import { thinTracks } from '../src/core/edit/route/pinch'
 import { ipc2221Width, runChecks } from '../src/core/checks'
 import { stressTest } from '../src/core/quality/stress'
@@ -54,6 +55,7 @@ console.log('Was als Last gilt')
   const led = (v: string, lib: string, a: number) => run([['RS1', '0.1R', 'R_2512', '1:BUS 2:X'], ['LED1', v, lib, '1/A:BUS 2/K:Y']], a, ['RS1', '1'], ['LED1', '1']); ok(led('LED COB 3A', 'LED', 3) === 'weak', 'Leistungs-LED 3 A: zu schmal'); ok(led('gruen', 'LED_SMD:LED_0603_1608Metric', 3) !== 'weak', 'Anzeige-LED 0603 ist keine Last')
   const dio = (v: string, a: number) => run([q, ['D1', v, 'TO-220-2', '1/K:BUS 2/A:X']], a, ['Q1', '2'], ['D1', '1']); ok(dio('MUR1560', 12) === 'weak' && dio('S10MC', 11) === 'weak', 'MUR1560 (15 A) und S10MC (10 A) tragen den Strom: zu schmal'); ok(dio('SS14', 12) === 'weak' && dio('1N4148', 12) !== 'weak', 'SS14 führt 1 A, 0,25 mm tragen 0,88 A: zu schmal; 1N4148 (0,3 A) nicht')
   const amps = (l: string[]) => l.map(v => smallDiode({ value: v } as Footprint)).join(); ok(amps(['SS34', 'SS310', 'SS1040', 'MUR1560', 'MUR3060PT', 'MUR460', 'S10MC', 'S15KC', 'B1045', 'SK1545', 'ES1D', 'US1M', '1N4148W', 'B5819W']) === '3,3,10,15,30,4,10,15,10,15,1,1,0.35,1', `Strom aus dem Namen: ${amps(['SS34', 'MUR1560', 'S10MC'])}`)
+  ok(amps(['B0520W', 'B0530WS', 'B0540WS-7-F', 'MBR0520L', 'B540C', 'B560C', 'SK54']) === '0.5,0.5,0.5,0.5,5,5,5', `führende Null: B0520W ist 0,5 A, B540C 5 A (${amps(['B0520W', 'B0530WS', 'B0540WS-7-F', 'MBR0520L', 'B540C', 'B560C', 'SK54'])})`)
   const clamp = (far: P[]) => run([q, ['D1', 'MUR1560', 'TO-220-2', '1/K:CL 2/A:BUS'], ['C5', '100uF 63V', 'CP', '1:CL 2:GND'], ...far], 10, ['Q1', '2'], ['D1', '2'])
   ok(clamp([['R5', '47Ω 35W', 'R_TO-220', '1:CL 2:+12V']]) !== 'weak', 'Klemmdiode auf einen Kondensator, den 47 Ω 35 W entladen: höchstens 0,9 A'); ok(clamp([['J5', 'Klemme', 'TB', '1:CL 2:GND']]) === 'weak', 'dieselbe Diode zu einer Klemme: Last')
   ok(run([q, ['U3', 'TPS25982', 'QFN', '1/IN:BUS 2/OUT:X 3/GATE:G3 4/GND:GND']], 10, ['Q1', '2'], ['U3', '1']) === 'weak', 'Schalter mit eingebautem Transistor führt die Last')
@@ -80,6 +82,18 @@ console.log('Dünne Bahn ohne breites Kupfer')
     b.tracks.push({ layer: 'F.Cu', a: p, b: at(b, 'Q1', '3'), w, net: n }); return { level: trackLoads(b)[0].level, drc: thinTracks(b, () => ipc2221Width(a, 0.035, 10, true)) }
   }
   const hot = run(0.3, 4, 3); ok(hot.level === 'weak' && hot.drc[0] && !hot.drc[0].short, `0,3 × 4 mm zwischen zwei Pads an 3 A: Fehler, ${hot.drc[0]?.heat?.dT.toFixed(0)} K`); ok(run(0.25, 3, 1).drc[0]?.short, 'knapp darunter (12 K in Luft gerechnet): Warnung'); ok(!run(0.3, 4, 0.9).drc.length, '0,3 mm an 0,9 A: still')
+}
+console.log('Innenlage ohne Angabe der Kupferdicke')
+{
+  // Zwei breite Bahnen auf In1.Cu, dazwischen eine Engstelle 0,4 × 3 mm an 3 A
+  const run = (cu: Record<string, number>) => {
+    const b = schaltung([['J1', 'Klemme', 'TB', '1:BUS 2:GND'], ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND']], { BUS: 3 }), n = b.nets.indexOf('BUS'), t = (x: number, x2: number, w: number) => b.tracks.push({ layer: 'In1.Cu', a: { x, y: 50 }, b: { x: x2, y: 50 }, w, net: n })
+    for (const [r, k, x] of [['J1', '1', 10], ['Q1', '2', 60]] as const) { const f = b.footprints.find(q => q.ref === r)!, p = f.pads.find(q => q.num === k)!; move(f, x - p.at.x, 50 - p.at.y); p.type = 'thru'; p.layers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; p.drill = { d: 1 } as never }
+    b.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; b.copperThickness = cu; t(10, 34, 12); t(34, 37, 0.4); t(37, 60, 12); return thinTracks(b, () => 1.3, undefined, true)[0]?.heat?.dT ?? NaN
+  }
+  const none = run({ 'F.Cu': 0.035, 'B.Cu': 0.035 }), half = run({ 'F.Cu': 0.035, 'In1.Cu': 0.0175, 'In2.Cu': 0.0175, 'B.Cu': 0.035 }), full = run({ 'F.Cu': 0.035, 'In1.Cu': 0.035, 'In2.Cu': 0.035, 'B.Cu': 0.035 })
+  ok(Math.abs(none - half) < 1e-6 && half > 3.5 * full, `gerechnet wird mit 17,5 µm wie überall sonst (${none.toFixed(1)} K, mit 17,5 µm ${half.toFixed(1)} K, mit 35 µm ${full.toFixed(1)} K)`)
+  const bare = schaltung([['J1', 'K', 'TB', '1:A 2:GND']]); bare.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; bare.copperThickness = {}; ok(stageNeed(bare, 'In1.Cu', 5) > 1.9 * stageNeed(bare, 'F.Cu', 5), 'auch die Breite der Leistungsfläche innen')
 }
 console.log('Stück am Rand einer breiten Bahn')
 {
@@ -120,6 +134,10 @@ console.log('Referenz als Regler oder als Überwachung')
   is(ovp('MMBT3906'), 'trip-level', 'warn', 'PNP am Eingang: Überwachung, kein Regler'); is(ovp('XY-UNBEKANNT'), 'trip-level', 'warn', 'Transistor unbekannter Bauart gilt nicht als Regler')
   const pass = (e: string, c: string) => schaltung([J('+12V'), ['Q1', 'BD139', 'TO-126', `1/E:${e} 2/C:${c} 3/B:KB`], ['R3', '1k', R6, '1:+12V 2:KB'], ['U1', 'TL431', SOT, '1/REF:REF 2/K:KB 3/A:GND'], ['R1', '10k', R6, '1:+5V 2:REF'], ['R2', '10k', R6, '1:REF 2:GND'], ['C1', '100uF 10V', 'Capacitor_SMD:CP_Elec_6.3x7.7', '1:+5V 2:GND']])
   is(pass('+5V', '+12V'), 'trip-level', undefined, 'mit Längstransistor: ein Regler'); is(pass('AUS', '+5V'), 'trip-level', 'warn', 'Transistor hinter der gemessenen Schiene: Überwachung an der Betriebsspannung')
+  // P-Kanal als Schalter, gemessen wird dahinter: Liegt die Schwelle über dem Eingang, kann er sie nicht einregeln. Dann ist es eine Abschaltung
+  const off = (top: string, set = 24, drive: P[] = [['Q2', 'MMBT3906', SOT, '1/B:BAS 2/E:EIN 3/C:SPERR'], ['R1', '10k', R6, '1:EIN 2:BAS'], ['R2', '4.7k', R6, '1:BAS 2:KAT'], ['R5', '10k', R6, '1:SPERR 2:GND']]) => { const b = schaltung([J('EIN'), ['Q1', 'AO3401A', SOT, '1/G:SPERR 2/S:EIN 3/D:AUS'], ...drive, ['U1', 'TL431', SOT, '1/REF:REF 2/K:KAT 3/A:GND'], ['R3', top, R6, '1:AUS 2:REF'], ['R4', '1k', R6, '1:REF 2:GND'], ['C1', '10uF 28V', C, '1:AUS 2:GND']]); return set ? setNetVoltageTool(b, { net: 'EIN', volts: set }).board : b }
+  is(off('12k'), 'trip-level', 'warn', 'Schwelle 32 V hinter dem P-Kanal an 24 V: Überwachung, der Kondensator hält 28 V'); is(off('3.8k'), 'trip-level', undefined, 'Sollwert 12 V hinter dem P-Kanal an 24 V: ein Regler')
+  { const o = designReview(off('12k', 0)).filter(f => f.rule === 'review-offen' && /regelt oder überwacht/.test(f.detail)); ok(o.length === 1, `Eingang ohne bekannte Spannung: offen, ob geregelt oder überwacht wird${o.length ? '' : ' – fehlt'}`) }
 }
 console.log('Geführte Prüfung')
 {
@@ -184,6 +202,57 @@ console.log('Vorgaben auf einem neuen Stand aus EasyEDA')
   const two = schaltung([['J1', 'K', 'TB', '1:VA 2:GND'], ['J2', 'K', 'TB', '1:VB 2:GND'], ['R1', '1k', R6, '1:VA 2:VB']]), k = inputsOf(V(two, { VA: 5, VB: 12 }), two), one = structuredClone(two); for (const f of one.footprints) for (const p of f.pads) if (p.net === one.nets.indexOf('VB')) p.net = one.nets.indexOf('VA')
   const m = withInputs(one, k); ok(m.board.netVolts?.VA.nom === 12 && m.merged.length === 1 && /5 V.*12 V/.test(m.merged[0]), `zwei Netze zusammengelegt: der Widerspruch wird genannt (${m.merged[0]})`); ok(!withInputs(two, k).merged.length, 'getrennte Netze: kein Hinweis')
 }
+console.log('Netzklassen, Paare und Längengruppen auf einem neuen Stand aus EasyEDA')
+{
+  const mk = (): Board => { const x = schaltung([['J1', 'K', 'TB', '1:$1N5 2:GND'], ['J2', 'K', 'TB', '1:$1N6 2:VBUS1']]); x.rules = { ...rulesOf(x), classes: [{ name: 'Leistung', nets: ['$1N5', '$1N6', 'VBUS*'], current: 10 } as never], diffPairs: [{ name: 'Paar', p: '$1N5', n: '$1N6', gap: 0.2 }], lengthGroups: [{ name: 'Bus', nets: ['$1N5', '$1N6'], tol: 1 }, { name: 'Rest', nets: ['$1N5'], tol: 1 }] }; return x }
+  const old = mk(), i = JSON.parse(JSON.stringify(inputsOf(old, { ...old, rules: undefined }))), now = { ...mk(), rules: undefined }, keep = withInputs(now, i); ok(!keep.lost.length && keep.board.rules?.classes[0].nets.length === 3, 'unverändert: nichts geht verloren')
+  const moved = withInputs({ ...now, nets: now.nets.map(n => n === '$1N5' ? '$1N9' : n) }, i); ok(!moved.lost.length && moved.board.rules?.classes[0].nets.join() === '$1N9,$1N6,VBUS*' && moved.board.rules.lengthGroups?.[1].nets[0] === '$1N9', 'neuer Name, gleiche Anschlüsse: wandert mit')
+  const w = withInputs({ ...now, nets: now.nets.map(n => n === '$1N5' ? 'NEU' : n), footprints: now.footprints.filter(f => f.ref === 'J2') }, i), r = w.board.rules!, all = JSON.stringify([r.classes, r.diffPairs, r.lengthGroups])
+  ok(!all.includes('$1N5') && r.classes[0].nets.join() === '$1N6,VBUS*' && !r.diffPairs?.length && r.lengthGroups?.length === 1, 'Netz verschwunden: in keiner Klasse, keinem Paar und keiner Gruppe mehr')
+  ok(['Netzklasse Leistung', 'Leitungspaar Paar', 'Längengruppe Bus', 'Längengruppe Rest'].every(t => w.lost.includes(`$1N5 (${t})`)), `und jedes Mal genannt (${w.lost.join(', ')})`)
+  const nameless = withInputs(now, { layers: 2, rules: { ...rulesOf(old), diffPairs: undefined, lengthGroups: undefined, classes: [{ name: 'Leistung', nets: ['$1N7', 'GND'], current: 10 } as never] } } as never); ok(nameless.board.rules?.classes[0].nets.join() === 'GND' && nameless.lost.join() === '$1N7 (Netzklasse Leistung)', 'Vorgabe ohne gemerkte Anschlüsse: toter Name fällt weg und wird genannt')
+}
+console.log('Vorgaben überstehen neue Nummern und neue Namen')
+{
+  const NAMES = ['VBUS', 'USB_P', 'USB_N', '$1N5', 'CLK', 'PWR', '$1N8'], pins = (l: string[]) => l.map((n, k) => `${k + 1}:${n}`).join(' ')
+  // je Netz drei bis vier Anschlüsse; alle Teile an eigenem Platz
+  const mk = (): Board => { const b = schaltung([['U1', 'MCU', 'QFN-8', pins([...NAMES, 'GND'])], ...NAMES.flatMap((n, k): P[] => [[`R${k + 1}`, '1k', R6, `1:${n} 2:${NAMES[(k + 1) % NAMES.length]}`]]), ['J1', 'K', 'TB', pins(['VBUS', 'GND'])]]); b.footprints.forEach((f, k) => move(f, 7 * k, 3 * (k % 5))); return b }
+  const set = (b: Board): Board => ({ ...b, netVolts: { VBUS: { min: 5, nom: 5, max: 5, source: 'nutzer' }, PWR: { min: 48, nom: 48, max: 48, source: 'nutzer' }, $1N5: { min: 12, nom: 12, max: 12, source: 'nutzer' } }, rules: { ...rulesOf(b), netCurrent: { VBUS: 2, $1N8: 3 }, classes: [{ name: 'Leistung', nets: ['VBUS', 'PWR', '$1N5', 'V*'] } as never, { name: 'HF', nets: ['USB_P', 'USB_N'] } as never], diffPairs: [{ name: 'USB', p: 'USB_P', n: 'USB_N', gap: 0.2 }], lengthGroups: [{ name: 'Bus', nets: ['CLK', 'USB_P'], tol: 1 }] } })
+  const rename = (b: Board, m: Record<string, string>): Board => ({ ...b, nets: b.nets.map(n => m[n] ?? n) }), refs = (b: Board, m: Record<string, string>): Board => ({ ...b, footprints: b.footprints.map(f => ({ ...f, ref: m[f.ref] ?? f.ref })) }), J = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T
+  /** jede Vorgabe als „Art Wert → Netz"; Namen durch m übersetzt */
+  const facts = (b: Pick<Board, 'netVolts' | 'rules'>, m: (n: string) => string = n => n): string[] => { const r = b.rules; return [...Object.entries(b.netVolts ?? {}).map(([n, v]) => `V ${v.nom} ${m(n)}`), ...Object.entries(r?.netCurrent ?? {}).map(([n, v]) => `A ${v} ${m(n)}`), ...(r?.classes ?? []).flatMap(c => c.nets.map(n => `K ${c.name} ${m(n)}`)), ...(r?.diffPairs ?? []).map(p => `P ${m(p.p)} ${m(p.n)}`), ...(r?.lengthGroups ?? []).flatMap(g => g.nets.map(n => `G ${g.name} ${m(n)}`))].sort() }
+  const b0 = mk(), set0 = set(b0), i0 = J(inputsOf(set0, b0)!), all = facts(set0), eq = (a: string[], b: string[]) => a.join() === b.join(), RN = Object.fromEntries(b0.footprints.map(f => [f.ref, f.ref.replace(/(\d)$/, '1$1')]))
+  const w1 = withInputs(refs(mk(), RN), i0); ok(eq(facts(w1.board), all) && !w1.lost.length && !w1.waiting, `alle Teile neu nummeriert, Namen gleich: alles gilt weiter ${w1.lost.join()}`)
+  const away = refs(mk(), RN); away.footprints.forEach((f, k) => move(f, 60 - 5 * k, 40)); const w2 = withInputs(away, i0); ok(['VBUS', 'PWR'].every(n => w2.board.netVolts?.[n]) && w2.board.rules!.diffPairs!.length === 1 && w2.lost.every(t => t.startsWith('$')) && w2.waiting?.netVolts?.$1N5, 'neu nummeriert und umgestellt: selbst vergebene Namen gelten, $1N5 wird genannt und zurückgelegt')
+  const N2: Record<string, string> = { VBUS: 'VIN', USB_P: 'D+', USB_N: 'D-', $1N5: '$1N9', PWR: 'HV' }, w3 = withInputs(refs(rename(mk(), N2), RN), i0); ok(eq(facts(w3.board), facts(set0, n => N2[n] ?? n)) && w3.renamed.includes('VBUS → VIN') && !w3.lost.length, 'umbenannt und neu nummeriert zugleich: am Platz erkannt, die Wanderung steht da')
+  const lose = rename(mk(), { PWR: 'X1', USB_N: 'X2' }); lose.footprints = lose.footprints.map((f, k) => ({ ...f, ref: `T${k}`, at: { x: 100 + k, y: 9 } })); const w4 = withInputs(lose, i0), again = withInputs(mk(), J({ ...inputsOf(w4.board, lose, i0)!, waiting: w4.waiting }))
+  ok(w4.lost.includes('PWR (48 V)') && w4.waiting?.netVolts?.PWR?.nom === 48 && !w4.board.netVolts?.PWR, `nicht mehr zu erkennen: genannt und zurückgelegt (${w4.lost.length})`); ok(eq(facts(again.board), all) && again.back.includes('PWR (48 V)') && !again.waiting, `Netz wieder da: gilt von selbst wieder (${again.back.length})`)
+  const split = mk(), nn = split.nets.push('VBUS_F') - 1; split.footprints.filter(f => /U1|R1|J1/.test(f.ref)).forEach(f => f.pads.forEach(p => { if (split.nets[p.net] === 'VBUS') p.net = nn })); ok(withInputs(split, i0).board.netVolts?.VBUS?.nom === 5, 'Netz geteilt: der Name behält die Vorgabe')
+  const one = mk(), pw = one.nets.indexOf('PWR'), vb = one.nets.indexOf('VBUS'); one.footprints.forEach(f => f.pads.forEach(p => { if (p.net === vb) p.net = pw })); one.nets[vb] = 'WEG'; const w5 = withInputs(one, i0), apart = withInputs(mk(), J({ ...inputsOf(w5.board, one, i0)!, waiting: w5.waiting }))
+  ok(w5.board.netVolts?.PWR?.nom === 48 && w5.merged.length === 1 && w5.waiting?.netVolts?.VBUS?.nom === 5 && withInputs(one, J({ ...inputsOf(w5.board, one, i0)!, waiting: w5.waiting })).merged.length === 1, 'zusammengelegt: der höhere Wert gilt, der andere bleibt zurückgelegt und wird weiter genannt'); ok(all.every(f => facts(apart.board).includes(f)), `wieder getrennt: alle Vorgaben wieder an ihrem Netz ${all.filter(f => !facts(apart.board).includes(f)).join()}`)
+  const l4 = withInputs(mk(), { copperThickness: { 'F.Cu': 0.07 }, layers: 4 }); ok(l4.lost.join() === 'Lagenaufbau für 4 Lagen' && l4.waiting?.layers === 4, 'andere Lagenzahl: Der Aufbau wird genannt und zurückgelegt')
+  const here = carryOver(set0, { ...refs(rename(mk(), N2), RN), rules: undefined }, b0); ok(eq(facts(here), facts(set0, n => N2[n] ?? n)), 'in derselben Sitzung umbenannt und neu nummeriert: ebenso')
+
+  // Zufall: mehrere Runden aus Umnummern, Umbenennen, Verschieben, Entfernen. wer[k] = heutiger Name des Netzes k
+  let seed = 11; const rnd = (n: number) => { seed = seed * 48271 % 2147483647; return seed % n }, shuffle = <T,>(l: T[]) => { const o = [...l]; for (let k = o.length - 1; k > 0; k--) { const j = rnd(k + 1); [o[k], o[j]] = [o[j], o[k]] } return o }
+  let wrong = 0, dropped = 0, missed = 0, runs = 0, why = ''
+  for (let t = 0; t < 400; t++) {
+    let i: ReturnType<typeof inputsOf> = J(i0), now = mk(), who = new Map(NAMES.map(n => [n, n]))
+    for (let round = 0; round < 4; round++) {
+      const kind = rnd(6), moveAll = kind === 5; let must = true
+      if (kind !== 0) { const l = now.footprints.map(f => f.ref), r = rnd(2) ? shuffle(l) : l.map((x, k) => `${x[0]}${100 * (round + 1) + k}`); now = refs(now, Object.fromEntries(l.map((x, k) => [x, r[k]]))) }
+      if (kind !== 1 && kind !== 5) { const m: Record<string, string> = {}, d = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]); for (const [k, n] of [...who.values()].entries()) if (n.startsWith('$')) m[n] = `$1N${d[k]}`; else if (kind > 1 && !rnd(3)) m[n] = `NEU_${t}_${round}_${k}`; now = rename(now, m); who = new Map([...who].map(([k, n]) => [k, m[n] ?? n])) }
+      if (moveAll) { now = { ...now, footprints: now.footprints.map(f => ({ ...f, at: { x: f.at.x + 31, y: f.at.y + round + 1 } })) }; must = false }
+      const base = { ...now, rules: undefined }, w = withInputs(base, i), got = facts(w.board), want = facts(set0, n => who.get(n) ?? n), held = facts({ netVolts: w.waiting?.netVolts, rules: w.waiting?.rules } as never)
+      runs++; const bad = got.filter(f => !want.includes(f)), gone = want.length - got.length - held.length
+      // $-Namen sind nach Umnummern und Verschieben zugleich nicht zu erkennen; nur dann darf eine Vorgabe falsch liegen, und nur an einem $-Netz
+      if (bad.some(f => must || !/\$/.test(f))) { wrong++; why ||= `${t}/${round}/${kind}: ${bad.join()}` } if (gone > 0) { dropped++; why ||= `${t}/${round}/${kind}: ${gone} fehlen` } if (must && !i?.waiting && w.waiting) { missed++; why ||= `${t}/${round}/${kind}: ${w.lost.join()}` }
+      if (bad.length || w.waiting) break
+      i = J({ ...inputsOf(w.board, base, i)!, ...(w.waiting ? { waiting: w.waiting } : {}) })
+    }
+  }
+  ok(!wrong && !dropped && !missed, `${runs} zufällige Umnummerierungen und Umbenennungen: keine Vorgabe am falschen Netz (${wrong}), keine verschwunden (${dropped}), keine unnötig zurückgelegt (${missed}) ${why}`)
+}
 console.log('Kleiner Verbraucher an einem großen Netz')
 {
   const run = (p: P[], ref: string) => { const b = schaltung([J('BUS'), ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND'], ...p], { BUS: 20 }), n = b.nets.indexOf('BUS'), r = rulesOf(b); move(b.footprints.find(f => f.ref === 'Q1')!, 60, 0); move(b.footprints.find(f => f.ref === ref)!, 60, 60)
@@ -195,17 +264,21 @@ console.log('Kleiner Verbraucher an einem großen Netz')
 console.log('Viele kleine Teile hinter einer Bahn')
 {
   // Der Abzweig beginnt am Pad des großen Verbrauchers: Sein erstes Stück liegt mit Pad und Stamm auf einem Kreis
-  const run = (count: number, part: (i: number) => P) => {
+  const same: [boolean, string][] = [], run = (count: number, part: (i: number) => P) => {
     const b = schaltung([J('+5V'), ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:+5V 3/S:GND'], ...Array.from({ length: count }, (_, i) => part(i + 1))], { '+5V': 5 }), n = b.nets.indexOf('+5V'), t = (x: number, y: number, x2: number, y2: number, w: number) => b.tracks.push({ layer: 'F.Cu', a: { x, y }, b: { x: x2, y: y2 }, w, net: n })
     const put = (f: Board['footprints'][number], x: number, y: number) => { const p = f.pads.find(q => q.net === n)!; move(f, x - p.at.x, y - p.at.y) }
     put(b.footprints[0], 0, 0); put(b.footprints[1], 40, 0); b.footprints.slice(2).forEach((f, i) => put(f, 40 + i * 15, 80))
     t(0, 0, 40, 0, 8); t(40, 0, 40, 60, 0.3); t(40, 60, 41 + (count - 1) * 15, 60, 8); for (let i = 0; i < count; i++) t(40 + i * 15, 60, 40 + i * 15, 80, 3)
-    return trackLoads(b).find(x => x.name === '+5V')!.weak.includes(1)
+    const r = rulesOf(b); b.rules = { ...r, classes: [{ name: 'Leistung', nets: ['+5V'], trackWidth: ipc2221Width(5, 0.035, 10, true), clearance: 0.2 } as never] }
+    const weak = trackLoads(b).find(x => x.name === '+5V')!.weak.includes(1), drc = thinTracks(b, () => ipc2221Width(5, 0.035, 10, true)).find(x => x.t === b.tracks[1]); same.push([weak, drc ? drc.soft ? 'warn' : 'error' : 'still'])
+    return weak
   }
   const reg = (i: number): P => [`U${i}`, '74HC595', 'SOIC-16', `16/VCC:+5V 8/GND:GND 15/QA:O${i}`], led = (lib: string) => (i: number): P => [`LED${i}`, 'WS2812B', lib, `1/VDD:+5V 2/DOUT:O${i} 3/VSS:GND 4/DIN:O${i - 1}`]
   ok(run(20, reg), '20 Schieberegister (zusammen 1,4 A) über 0,3 mm ab dem Pad: gemeldet'); ok(!run(6, reg), '6 davon (0,4 A): still')
   ok(run(24, led('LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm')) && run(24, led('LED-SMD_4P-L5.0-W5.0-TL_WS2812B')), '24 WS2812B (zusammen 1,4 A) über 0,3 mm: gemeldet, gleich wie das Footprint heißt')
+  ok(same.every(([weak, drc]) => weak === (drc !== 'still')) && same[0][1] === 'warn', `Regelprüfung und Ampel urteilen über den Seitenzweig gleich; beim Höchststrom kleiner Teile als Warnung (${same.map(([w, d]) => `${w ? 'zu schmal' : 'still'}/${d}`).join(', ')})`)
   const lamp = (value: string, lib: string, pads: string) => indicator(schaltung([['LED1', value, lib, pads]]).footprints[0]); ok(lamp('rot', 'LED_THT:LED_D5.0mm', '1/K:GND 2/A:X') && !lamp('LED RGB', 'LED_THT:LED_D5.0mm-4_RGB', '1/R:R 2/A:X 3/G:G 4/B:B') && !lamp('SK6812', 'LED_THT:LED_D5.0mm', '1/K:GND 2/A:X'), '5-mm-LED mit zwei Beinen ist eine Anzeige-LED, RGB und SK6812 nicht')
+  { const l = ['LED_SMD:LED_5.0x5.0mm', 'LED_SMD:LED_3.0 x 3.0 mm', 'LED_SMD:LED_5.0mm x 5.0mm', 'LED_SMD:LED_Cree-XHP50_6.0x5mm'].filter(x => lamp('weiß', x, '1/K:GND 2/A:X')); ok(!l.length && lamp('grün', 'LED:LED-TH_BD5.0mm', '1/K:GND 2/A:X') && lamp('grün', 'LED 3 mm bedrahtet', '1/K:GND 2/A:X') && lamp('grün', 'LED_SMD:LED_0805', '1/K:GND 2/A:X'), `Maß eines SMD-Gehäuses ist kein Durchmesser${l.length ? `: ${l.join(', ')}` : ''}`) }
 }
 console.log('Einzelnes Via zwischen zwei Flächen')
 {

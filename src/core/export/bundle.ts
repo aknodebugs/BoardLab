@@ -1,6 +1,7 @@
 // Freigabebündel: ein ZIP mit allem, was zu einem Stand der Platine gehört – Fertigungsdaten zum Hochladen, Stück- und
 // Bestückungsliste, Bestückungsplan, CAD-Dateien, Prüfbericht, Importhinweise, Prüfsummen und der Unterschied zum vorigen Bündel.
 // Läuft ohne Oberfläche (Worker, MCP, Test).
+import { silkNote } from '../edit/silkWidth'
 import { strToU8, zipSync } from 'fflate'
 import type { Board } from '../model'
 import { importNotes } from '../import/notes'
@@ -86,6 +87,7 @@ export function checkReport(board: Board, pkg: FabPackage, rev: string, date: Da
   return [`# Prüfbericht ${board.name}`, '', `Revision ${rev || 'nicht angegeben'}, erstellt am ${date.toLocaleString('de-DE')} mit BoardLab.`, '',
     stop.length ? `**So nicht bestellen: ${stop.map(i => i.title).join('; ')}.**` : pkg.ok ? 'Die Dateien geben die Platine richtig wieder, und keine Prüfung sperrt die Bestellung. Nicht Geprüftes ist unten genannt.' : '**Mindestens eine Datei passt nicht zur Platine.**', '',
     ...(pkg.refilled ? ['Kupferflächen: Die Füllung in der Platine war veraltet oder fehlte. Die Dateien enthalten die neu berechnete Füllung.', ''] : []),
+    ...(pkg.silk ? [`Druck: ${silkNote(pkg.silk)}`, ''] : []),
     '## Fertigungsdateien, zurückgelesen und mit der Platine verglichen', '', `${num('ok')} stimmen, ${num('fail')} Fehler, ${num('unknown')} nicht geprüft.`, '', ...rows(files), '',
     ...(layout.length ? ['## Mängel der Platine selbst', '', 'Die Dateien geben sie richtig wieder; ändern lässt sich das nur im Layout.', '', ...rows(layout), ''] : []),
     '## Prüfung vor dem Bestellen', '', '| Bereich | Ergebnis | geprüft | nicht geprüft | Befund |', '|---|---|--:|--:|---|', ...pkg.order.areas.map(a => `| ${cell(a.label)} | ${AREA[a.state]} | ${a.checked} | ${a.unchecked} | ${cell(a.text)} |`), '',

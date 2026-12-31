@@ -373,8 +373,12 @@ export const PICO_2_WHAT = new RegExp(`\\bpico[- ]?2\\s+${COUNTED_PART}`)
 /** Platinennamen, die es mit ESP8266 und mit ESP32 gibt („NodeMCU ESP32", „Wemos D1 mini ESP32", „Lolin32") – der Chip entscheidet. */
 const NOT_ESP32 = '(?<!esp-?\\s?32[^.;,]{0,20})', NOT_ESP32_AFTER = '(?![^.;,]{0,20}(?:esp-?\\s?32|lolin-?32|\\bs[23]\\b|\\bc3\\b|32s\\b))'
 
-/** Zwischen „RP2040" und „Pico": Mit einem dieser Wörter ist der Pico gerade nicht gemeint („RP2040 ohne Pico", „RP2040 nicht als Pico", „RP2040 wie auf dem Pico") */
-const NO_PICO = '(?:\\bstatt|\\banstatt|\\banstelle|\\bohne|\\bkein\\w*|\\bnicht|\\bwithout|\\binstead of|\\bnot|\\bno)', TO_PICO = `(?:(?!${NO_PICO}|wie auf|wie beim|wie der)[^.;,]){0,20}`
+/** Das Steckmodul, nicht der Vorsatz („100 pico Farad") und nicht die Bauform („Pico-Blade", „Pico-Sicherung") */
+const PICO = '\\bpico\\b(?![- ](?!(?:mit|und|auf|als|für|am|an|im|in|per|über|statt|with|and|on|as|for)\\b)[\\wäöüß]+[- ](?:stecker|steckverbinder|buchse|kabel|sicherung|connector|cable|fuse))(?![- ]?(?:blade|spox|lock|clasp|ezmate|flex|fuse|sicherung|stecker|steckverbinder|buchse|connector|format|größe|grösse|maße|bauform|formfaktor|footprint|size|form[- ]?factor|farad|ampere|henry|sekunde|coulomb|volt|meter))'
+/** Zwischen „RP2040" und „Pico": Mit einem dieser Wörter ist der Pico gerade nicht gemeint („RP2040 ohne Pico", „RP2040 nicht als Pico", „RP2040 wie auf dem Pico", „RP2040 in der Größe eines Pico") */
+const NO_PICO = '(?:\\bstatt\\b|\\banstatt\\b|\\banstelle\\b|\\bohne\\b|\\bkein\\w*|\\bnicht\\b|\\bwithout\\b|\\binstead of\\b|\\bnot\\b|\\bno\\b|\\bgröße\\b|\\bgrösse\\b|\\bformat\\b|\\bmaßen?\\b|\\bgroß wie\\b|\\bsize of\\b|\\bersatz für\\b|\\bersetzt\\b|\\balternative (?:zum|zu|für|to|for)\\b|\\breplac\\w*(?: for)?\\b)', TO_PICO = `(?:(?!${NO_PICO}|wie auf|wie beim|wie der)[^.;,]){0,20}`
+/** Was zwischen Verneinung und „Pico" stehen darf: Artikel, „als", ein Beiwort, der volle Name */
+const BEFORE_PICO = '(?:(?:als|as|on|auf|von|ein(?:e[nmrs]?)?|de[nmrs]|die|das|an?|the|fertige[nmrs]?|eigene[nmrs]?|separate[nmrs]?|extra|zusätzliche[nmrs]?|raspberry|pi)[\\s-]+){0,4}'
 
 /** Reihenfolge = Erkennungsreihenfolge: genaue Bezeichnungen vor allgemeinen. */
 export const CONTROLLERS: Controller[] = [
@@ -389,9 +393,9 @@ export const CONTROLLERS: Controller[] = [
   // Pico 2 / RP2350 ist ein anderer Chip – eigener Eintrag vor dem Pico, damit er nicht still als Pico gebaut wird
   { id: 'rp2350', short: 'Raspberry Pi Pico 2 / RP2350', name: 'RP2350 bzw. Raspberry Pi Pico 2', available: false, usb: true, re: `\\brp235\\d\\w*|\\bpico[- ]?2(?:[- ]?w)?\\b(?![.,]\\d)(?!\\s*(?:x\\b|×|-?kanal|-?fach|-?\\s*(?:v|volt|a|ma|w|watt|mm|cm)(?![a-zäöüß])))(?!\\s+${COUNTED_PART})` },
   // vor dem Pico: „RP2040 statt Pico" meint den Chip, „Pico (RP2040)" und „RP2040 Pico" das Steckmodul
-  { id: 'rp2040', short: 'RP2040 (Chip)', name: 'RP2040 (QFN-56, direkt auf der Platine)', available: true, block: 'rp2040', spec: SPEC_RP2040, radio: '', usb: true, re: `(?<!(?<!${NO_PICO}\\s+(?:als\\s+|as\\s+|an?\\s+|raspberry[- ]?pi[- ]?){0,2})\\bpico\\b(?:(?!sondern)[^.;,]){0,20})\\brp[- ]?2040\\b(?!${TO_PICO}\\bpico\\b)` },
+  { id: 'rp2040', short: 'RP2040 (Chip)', name: 'RP2040 (QFN-56, direkt auf der Platine)', available: true, block: 'rp2040', spec: SPEC_RP2040, radio: '', usb: true, re: `(?<!(?<!${NO_PICO}\\s+${BEFORE_PICO})${PICO}(?:(?!sondern|ersetzen|durch|replaced)[^.;,]){0,20})\\brp[- ]?2040\\b(?!${TO_PICO}${PICO})` },
   { id: 'picow', short: 'Raspberry Pi Pico W', name: 'Raspberry Pi Pico W (Steckmodul, RP2040)', available: true, block: 'picow', spec: picoSpec(true), radio: 'WLAN und Bluetooth LE', usb: true, re: '\\bpico[- ]?w\\b' },
-  { id: 'pico', short: 'Raspberry Pi Pico', name: 'Raspberry Pi Pico (Steckmodul, RP2040)', available: true, block: 'pico', spec: picoSpec(false), radio: '', usb: true, re: 'raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b|\\bpico\\b[^.;,]{0,20}\\brp[- ]?2040\\b|' + `\\brp[- ]?2040\\b${TO_PICO}\\bpico\\b` },
+  { id: 'pico', short: 'Raspberry Pi Pico', name: 'Raspberry Pi Pico (Steckmodul, RP2040)', available: true, block: 'pico', spec: picoSpec(false), radio: '', usb: true, re: 'raspberry[- ]?pi[- ]?pico\\w*|\\bpi[- ]pico\\b|' + `${PICO}[^.;,]{0,20}\\brp[- ]?2040\\b|\\brp[- ]?2040\\b${TO_PICO}${PICO}` },
   { id: 'arduino', short: 'Arduino-Platine', name: 'Arduino Uno/Nano/Mega als Steckmodul', available: false, re: '\\barduino[- ](?:uno|nano|mega|micro|leonardo|due|pro[- ]?mini)\\b' },
   // „Arduino" ohne Typ: welche Platine gemeint ist, steht nicht da – nie still einen anderen Controller bauen, sondern fragen
   { id: 'arduinoany', short: 'Arduino (ohne Typ)', name: 'Arduino ohne Angabe der Platine', available: false, re: '\\barduino\\b(?![- ]?(?:ide|kompatib|compatib|programm|sketch|framework|code|bibliothek|librar|core|umgebung|software))' },
@@ -403,9 +407,10 @@ export const CONTROLLERS: Controller[] = [
   { id: 'stm32', short: 'STM32', name: 'STM32/STM8', available: false, re: '\\bstm(?:32|8)\\w*' },
   { id: 'nrf52', short: 'nRF52', name: 'nRF51/nRF52', available: false, re: '\\bnrf5\\d\\w*' },
   { id: 'pic', short: 'PIC', name: 'PIC-Mikrocontroller', available: false, re: '\\bpic(?:1[0268]|32)\\w*' },
-  { id: 'samd', short: 'SAMD', name: 'SAMD (z. B. SAMD21)', available: false, re: '\\bsamd\\d\\w*' },
+  { id: 'samd', short: 'SAMD', name: 'SAMD (z. B. SAMD21)', available: false, re: '\\b(?:at)?sam[a-z]\\d\\w*' },
   { id: 'msp430', short: 'MSP430', name: 'MSP430', available: false, re: '\\bmsp430\\w*' },
   { id: 'teensy', short: 'Teensy', name: 'Teensy-Platine', available: false, re: '\\bteensy\\b' },
+  { id: 'andere', short: 'dieser Controller', name: 'GD32, LPC, EFM32, XMC, MSPM0, RA, AT32, APM32', available: false, re: '\\b(?:gd32|lpc\\d|ef[mr]32|xmc\\d|mspm0|r7f|at32[fla]|apm32|hc32|mm32|py32)\\w*' },
   { id: 'ch32v', short: 'CH32V', name: 'CH32V (z. B. CH32V003)', available: false, re: '\\bch32v?\\d\\w*' }
 ]
 
@@ -413,7 +418,7 @@ export const controllerById = (id: string | undefined): Controller | undefined =
 /** Controller mit geprüftem Baustein – nur diese stehen in Fragen und Werkzeugen zur Wahl. */
 export const availableControllers = (): Controller[] => CONTROLLERS.filter(c => c.available)
 /** Nächstliegender Ersatz für einen Controller ohne Baustein, nach Funk, Hersteller und Rechenkern */
-const NEAR: Record<string, string[]> = { nrf52: ['esp32c6', 'esp32c3'], stm32: ['stm32g431', 'stm32f103'], rp2350: ['rp2040', 'pico'], esp32s2: ['esp32s3'], esp32other: ['esp32wroom32', 'esp32c6'], arduino: ['atmega328'], arduinoany: ['atmega328'], atmega: ['atmega328'], attiny: ['atmega328'], ch32v: ['stm32f103'], samd: ['rp2040'], teensy: ['stm32g431'] }
+const NEAR: Record<string, string[]> = { nrf52: ['esp32c6', 'esp32c3'], stm32: ['stm32g431', 'stm32f103'], rp2350: ['rp2040', 'pico'], esp32s2: ['esp32s3'], esp32other: ['esp32wroom32', 'esp32c6'], arduino: ['atmega328'], arduinoany: ['atmega328'], atmega: ['atmega328'], attiny: ['atmega328'], ch32v: ['stm32f103'], samd: ['rp2040'], andere: ['stm32f103', 'stm32g431'], teensy: ['stm32g431'] }
 /** Baubare Controller als Ersatz, der ähnlichste zuerst */
 export const replacements = (id: string): Controller[] => { const near = NEAR[id] ?? [], at = (c: Controller) => { const i = near.indexOf(c.id); return i < 0 ? near.length : i }; return [...availableControllers()].sort((a, b) => at(a) - at(b)) }
 /** Gibt es für diese Kennung einen Baustein? 'none' ist keine Controller-Kennung. */

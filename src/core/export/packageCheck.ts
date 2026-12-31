@@ -367,7 +367,7 @@ export function checkPackage(board: Board, files: PackageFile[], opts: FabOption
   const fresh = own ? new Map(exportGerbers(board, opts).map(f => [f.role, f.content])) : new Map<string, string>()
   const judge = (e: Entry): FileResult => {
     const r = e.own ? checkImage(board, e.role!, e.gerber!, opts, dx, ext) : checkForeignImage(board, e.role!, e.gerber!, opts, dx, ext)
-    if (e.own && r.state === 'ok' && fresh.has(e.role!)) { const n = nudged(e.gerber!, readGerber(fresh.get(e.role!)!)); if (n) return { state: 'fail', detail: n } }
+    if (e.own && r.state === 'ok' && fresh.has(e.role!)) { let n = nudged(e.gerber!, readGerber(fresh.get(e.role!)!)); if (n && /^Bestückungsdruck/.test(e.role!)) { const drawn = exportGerbers(board, { ...opts, silkAsDrawn: true }).find(f => f.role === e.role); if (drawn && !nudged(e.gerber!, readGerber(drawn.content))) n = '' } if (n) return { state: 'fail', detail: n } }
     if (r.state !== 'fail' || !e.gerber!.end || !e.gerber!.objects.length || /^Bestückungsdruck/.test(e.role!)) return r
     const why = diagnose(board, e.role!, e.gerber!, opts, [...roles, 'Platinenkontur'].filter(x => !/^(Bohrungen|Bestückungsdruck)/.test(x)), ext)
     return why ? { ...r, detail: `${why}${why.endsWith('?') ? '' : '.'} ${r.detail[0].toUpperCase()}${r.detail.slice(1)}` } : r
@@ -399,7 +399,8 @@ export function checkPackage(board: Board, files: PackageFile[], opts: FabOption
     const spot = (h: { x: number; y: number; d: number; slot?: Vec2 }) => [h.x, h.y, h.d, h.slot?.x ?? '', h.slot?.y ?? ''].map(v => typeof v === 'number' ? v.toFixed(3) : v).join(':')
     const sets = drills.map(e => ({ e, all: new Set(holesOf(e.content).holes.map(spot)) })).sort((a, b) => b.all.size - a.all.size), full: typeof sets = []
     const span = (e: Entry) => `${e.info.from ?? 1}-${e.info.to ?? nCu}-${e.info.plated ?? '?'}`
-    for (const s of sets) if (s.all.size && full.some(f => span(f.e) === span(s.e) && [...s.all].every(k => f.all.has(k)))) again.push(s.e.name); else full.push(s)
+    // Ein abgeschnittener Auszug ist trotzdem eine kaputte Datei: Er wird unten gemeldet
+    for (const s of sets) if (s.all.size && holesOf(s.e.content).end && full.some(f => span(f.e) === span(s.e) && [...s.all].every(k => f.all.has(k)))) again.push(s.e.name); else full.push(s)
     for (const e of drills.filter(e => !again.includes(e.name))) {
       const f = holesOf(e.content), s = !e.own && !own ? shift : { x: 0, y: 0 }; if (!f.end) cut.push(e.name); if (f.unknown.length) odd.push(`${e.name}: ${f.unknown[0]}`)
       // Sacklöcher und verdeckte Vias haben immer eine Hülse

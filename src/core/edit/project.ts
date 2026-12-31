@@ -83,10 +83,14 @@ const isShape = (s: Shape | undefined): boolean => !!s && typeof s === 'object' 
  * Schaltplan der Projektdatei: Ein kaputter Eintrag würde sonst Schaltplan und Netzliste beim Öffnen abbrechen. Unlesbares fällt weg
  * und wird gezählt; ein Symbol ohne Zeichnung bleibt stehen (seine Angaben sind noch da), nur ohne Pins.
  */
+/** Weiter draußen liegt nichts auf einem Blatt (mm): Mit größeren Zahlen rechnete die Zeichnung, bis der Speicher voll ist. BODY: dasselbe für die Zeichnung eines Symbols */
+const FAR = 1e5, BODY = 2000
 function repairSchematic(raw: unknown): { sch?: Schematic; lost: number } {
   if (raw === undefined || raw === null) return { lost: 0 }
   if (typeof raw !== 'object' || Array.isArray(raw)) return { lost: 1 }
   const s = raw as Partial<Schematic>
+  const num = (v: unknown): v is number => fin(v) && Math.abs(v) <= FAR, isPt = (p: unknown): p is Vec2 => !!p && typeof p === 'object' && num((p as Vec2).x) && num((p as Vec2).y), size = (v: unknown) => num(v) && v > 0 && v <= 200, inBody = (p: unknown) => isPt(p) && Math.max(Math.abs(p.x), Math.abs(p.y)) <= BODY
+  const words = (p: unknown): Record<string, string> => p && typeof p === 'object' && !Array.isArray(p) ? Object.fromEntries(Object.entries(p).flatMap(([k, v]): [string, string][] => typeof v === 'string' ? [[k, v]] : typeof v === 'number' && Number.isFinite(v) || typeof v === 'boolean' ? [[k, String(v)]] : (lost++, []))) : {}
   let lost = 0
   const keep = <T>(a: unknown, good: (x: T) => boolean): T[] => { if (!Array.isArray(a)) { lost++; return [] } const o = a.filter(x => !!x && typeof x === 'object' && good(x)); lost += a.length - o.length; return o }
   const str = (v: unknown) => typeof v === 'string' ? v : typeof v === 'number' ? String(v) : ''
@@ -94,15 +98,16 @@ function repairSchematic(raw: unknown): { sch?: Schematic; lost: number } {
   if (!s.defs || typeof s.defs !== 'object') lost++
   else for (const [k, d] of Object.entries(s.defs)) {
     if (!d || typeof d !== 'object') { lost++; continue }
-    const pins = keep<LibSymbol['pins'][number]>(d.pins, p => isPt(p.at) && fin(p.rot) && fin(p.len)).map(p => typeof p.num === 'string' && typeof p.name === 'string' && fin(p.unit) ? p : { ...p, num: str(p.num), name: str(p.name), unit: fin(p.unit) ? p.unit : 0 })
-    const shapes = keep<LibSymbol['shapes'][number]>(d.shapes, h => h.t === 'rect' ? isPt(h.a) && isPt(h.b) : h.t === 'poly' ? Array.isArray(h.pts) && h.pts.every(isPt) : h.t === 'circle' ? isPt(h.c) && fin(h.r) : isPt(h.at))
-    defs[k] = { ...d, name: str(d.name), props: d.props && typeof d.props === 'object' ? d.props : {}, pins, shapes }
+    const pins = keep<LibSymbol['pins'][number]>(d.pins, p => inBody(p.at) && num(p.rot) && num(p.len) && Math.abs(p.len) <= BODY).map(p => typeof p.num === 'string' && typeof p.name === 'string' && typeof p.type === 'string' && num(p.unit) ? p : { ...p, num: str(p.num), name: str(p.name), type: str(p.type), unit: num(p.unit) ? p.unit : 0 })
+    const shapes = keep<LibSymbol['shapes'][number]>(d.shapes, h => h.t === 'rect' ? inBody(h.a) && inBody(h.b) : h.t === 'poly' ? Array.isArray(h.pts) && h.pts.every(inBody) : h.t === 'circle' ? inBody(h.c) && num(h.r) && h.r >= 0 && h.r <= BODY : inBody(h.at) && typeof h.text === 'string' && size(h.size))
+    defs[k] = { ...d, name: str(d.name), props: words(d.props), units: num(d.units) && d.units >= 1 && d.units <= 200 ? d.units : 1, pins, shapes }
   }
-  const symbols = keep<SchSymbol>(s.symbols, y => typeof y.def === 'string' && isPt(y.at)).map(y => ({ ...y, ref: str(y.ref), value: str(y.value), footprint: str(y.footprint), rot: fin(y.rot) ? y.rot : 0, mirror: !!y.mirror, unit: fin(y.unit) ? y.unit : 1 }))
+  const symbols = keep<SchSymbol>(s.symbols, y => typeof y.def === 'string' && isPt(y.at)).map(y => ({ ...y, ref: str(y.ref), value: str(y.value), footprint: str(y.footprint), rot: num(y.rot) ? y.rot : 0, mirror: !!y.mirror, unit: num(y.unit) ? y.unit : 1 }))
+    .map(y => { const { props, place, ...o } = y, at = place && typeof place === 'object' && typeof place.group === 'string' && [place.x, place.y, place.rot].every(num); if (place && !at) lost++; return { ...o, ...(props === undefined ? {} : { props: words(props) }), ...(at ? { place } : {}) } })
   lost += symbols.filter(y => !defs[y.def]).length
   return { sch: {
     ...s, defs, symbols, wires: keep(s.wires, w => isPt(w.a) && isPt(w.b)), labels: keep(s.labels, l => isPt(l.at) && typeof l.text === 'string'), nc: keep<Vec2>(s.nc, isPt),
-    ...(s.sheets === undefined ? {} : { sheets: keep(s.sheets, q => [q.x0, q.y0, q.x1, q.y1].every(fin)) }), ...(s.notes === undefined ? {} : { notes: keep(s.notes, n => isPt(n.at) && typeof n.text === 'string' && fin(n.size)) })
+    ...(s.sheets === undefined ? {} : { sheets: keep(s.sheets, q => typeof q.name === 'string' && [q.x0, q.y0, q.x1, q.y1].every(num)) }), ...(s.notes === undefined ? {} : { notes: keep<NonNullable<Schematic['notes']>[number]>(s.notes, n => isPt(n.at) && typeof n.text === 'string').map(n => size(n.size) ? n : (lost++, { ...n, size: 1.27 })) })
   }, lost }
 }
 /**
@@ -125,11 +130,17 @@ function repairBoard(b: Board): void {
   if (!SOURCES.includes(b.source)) b.source = 'boardlab'
   const rules = sanitizeRules(b.rules)
   if (rules) b.rules = rules; else delete b.rules
-  if (!fin(b.thickness) || b.thickness <= 0) b.thickness = 1.6
+  // dicker als 50 mm ist keine Platine, sondern eine beschädigte Zahl
+  if (!fin(b.thickness) || b.thickness <= 0 || b.thickness > 50) { if (b.thickness !== undefined) lost++; b.thickness = 1.6 }
   const cu = b.copperThickness && typeof b.copperThickness === 'object' ? b.copperThickness : {}
   b.copperThickness = Object.fromEntries(b.copperLayers.map(l => [l, fin(cu[l]) && cu[l] > 0 ? cu[l] : /^(F|B)\.Cu$/.test(l) ? 0.035 : 0.0175]))
   // ein neues Projekt hat noch keinen Umriss: leere Einträge zählen nicht als verloren
+  // Ein unlesbarer Punkt kostet nur sich selbst, solange der Rest noch eine Fläche ergibt
+  b.outline = (b.outline as unknown[]).map(l => { if (!Array.isArray(l) || l.every(isPt)) return l; const good = l.filter(isPt); if (good.length < 3) return l; lost += l.length - good.length; return good }) as Vec2[][]
+  const rim = b.outline[0] as unknown
   b.outline = (b.outline as unknown[]).filter((l): l is Vec2[] => { const good = isLoop(l); if (!good && !(Array.isArray(l) && !l.length)) lost++; return good })
+  // Ohne Außenkontur gälte der erste Ausschnitt als Platine
+  if (rim && !isLoop(rim) && b.outline.length) { lost += b.outline.length; b.outline = [] }
   const text = (t: TextItem) => isPt(t.at) && typeof t.text === 'string' && fin(t.size), graphic = (g: { layer: string; shape: Shape }) => typeof g.layer === 'string' && isShape(g.shape)
   b.graphics = keep(b.graphics, graphic)
   b.texts = keep(b.texts, text)
@@ -142,19 +153,25 @@ function repairBoard(b: Board): void {
       if (span !== undefined && span !== null && !known) wide++
       return { ...rest, ...(known ? viaSpan(span[0], span[1], b.copperLayers) : {}), ...(on ? { bare: on } : {}) }
     })
-  b.zones = keep<Zone>(b.zones, z => typeof z.layer === 'string' && Array.isArray(z.polys) && z.polys.every(p => Array.isArray(p) && p.every(isPt)) && (z.holes === undefined || (Array.isArray(z.holes) && z.holes.every(h => !h || (Array.isArray(h) && h.every(l => Array.isArray(l) && l.every(isPt))))))).map(netOf)
-  if (b.pours) b.pours = keep(b.pours, p => typeof p.layer === 'string' && isLoop(p.outline)).map(netOf)
-  if (b.pourCutouts) b.pourCutouts = keep(b.pourCutouts, c => typeof c.layer === 'string' && isLoop(c.poly))
-  b.footprints = keep<Footprint>(b.footprints, f => isPt(f.at)).map(f => ({
+  b.zones = keep<Zone>(b.zones, z => typeof z.layer === 'string' && Array.isArray(z.polys) && z.polys.every(p => Array.isArray(p) && p.every(isPt)) && (z.holes === undefined || (Array.isArray(z.holes) && z.holes.every(h => h === null || h === undefined || (Array.isArray(h) && h.every(l => Array.isArray(l) && l.every(isPt))))))).map(netOf)
+  const list = <K extends keyof Board>(k: K): boolean => { if (b[k] === undefined || b[k] === null) { delete b[k]; return false } if (Array.isArray(b[k])) return true; lost++; delete b[k]; return false }
+  if (list('pours')) b.pours = keep(b.pours, p => typeof p.layer === 'string' && isLoop(p.outline)).map(netOf)
+  if (list('pourCutouts')) b.pourCutouts = keep(b.pourCutouts, c => typeof c.layer === 'string' && isLoop(c.poly) && (c.bans === undefined || Array.isArray(c.bans) && c.bans.every(x => typeof x === 'string')))
+  const parts = (l: Footprint[] | undefined): Footprint[] => keep<Footprint>(l, f => isPt(f.at)).map(f => ({
     ...f, ref: typeof f.ref === 'string' ? f.ref : '', value: typeof f.value === 'string' ? f.value : '', lib: typeof f.lib === 'string' ? f.lib : '',
     rot: fin(f.rot) ? f.rot : 0, side: f.side === 'bottom' ? 'bottom' as const : 'top' as const,
     pads: keep<Pad>(f.pads, p => isPt(p.at) && isPt(p.local) && isPt(p.size) && Array.isArray(p.layers)).map(p => { const { bare, pin, ...q } = netOf(p), on = onlyCopper(bare)?.filter(l => !q.layers.includes(l)); return { ...q, num: typeof p.num === 'string' ? p.num : String(p.num ?? ''), rot: fin(p.rot) ? p.rot : 0, ...(on?.length ? { bare: on } : {}), ...(typeof pin === 'string' && pin ? { pin } : {}) } }),
     graphics: keep(f.graphics, graphic), localGraphics: keep(f.localGraphics, graphic), texts: keep(f.texts, text),
     models: Array.isArray(f.models) ? f.models : [], props: f.props && typeof f.props === 'object' ? f.props : {}
   }))
+  b.footprints = parts(b.footprints)
   if (added) for (const f of b.footprints) for (const p of f.pads) if (p.type === 'thru' && !p.layers.includes(added) && !p.bare && p.layers.some(l => b.copperLayers.includes(l))) p.layers = [added, ...p.layers]
   lost += cleanExtras(b)
   const plan = repairSchematic(b.schematic)
+  if (plan.sch?.footprints !== undefined) {
+    const all = plan.sch.footprints as unknown, one = (f: Footprint): Footprint | undefined => { const x = { ...b, footprints: parts([f]) } as Board; lost += cleanExtras(x); return x.footprints[0] }
+    if (all && typeof all === 'object' && !Array.isArray(all)) plan.sch.footprints = Object.fromEntries(Object.entries(all as Record<string, Footprint>).flatMap(([k, f]) => { const g = one(f); return g ? [[k, g]] : [] })); else { lost++; delete plan.sch.footprints }
+  }
   if (plan.sch) b.schematic = plan.sch; else delete b.schematic
   const bb = b.bbox
   if (!bb || ![bb.minX, bb.minY, bb.maxX, bb.maxY].every(fin)) {

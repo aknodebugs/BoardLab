@@ -15,7 +15,7 @@ import { fetChannel, fetNets, isFet, limitCtx } from './derating'
 import { antennaRules } from './antenna'
 import { esp32Rules, espChip, usbSign } from './esp32'
 import { datasheetFindings } from '../datasheet/limits'
-import { coreNets } from '../parts/corePins'
+import { pinSupplies } from '../parts/corePins'
 import { isRead } from '../parts/origin'
 import { inputFamily, physicsRules } from './physics'
 import { limitRules } from './power'
@@ -164,7 +164,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     return [...seen]
   }
   /** Versorgungsspannungen eines Bausteins; ein geteiltes Messsignal (0,3 V) ist keine */
-  const supplies = (p: Part) => { const inner = coreNets(board, p.f); return p.nets.filter(n => !inner.has(n) && (volt(n) ?? 0) > 0 && !volts.get(n)!.sources.every(q => q.kind === 'teiler')).map(n => volt(n)!) }
+  const supplies = (p: Part) => pinSupplies(board, p.f, p.nets).filter(n => (volt(n) ?? 0) > 0 && !volts.get(n)!.sources.every(q => q.kind === 'teiler')).map(n => volt(n)!)
   const isEsd = (p: Part) => ESD_RE.test(`${text(p.f)} ${mpnOf(p.f.props)}`)
   const add = (severity: Finding['severity'], rule: string, title: string, detail: string, source: string, refs: string[], at?: Vec2) => out.push({ severity, category: 'Schaltung', rule, title, detail, source, refs, at })
 
@@ -576,7 +576,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   guard('Nur aufgedruckte Teile', () => {
     for (const d of printedOnly(board)) {
       const bar = d.what === 'bar', name = bar ? `„${d.text[0]}"` : d.ref
-      add('info', 'print-only', `${name} ist nur aufgedruckt, kein Bauteil`, `${name}${bar ? '' : ` („${d.text.join(' · ')}")`} fehlt in Stückliste, Prüfung und Wärmerechnung${d.unsized ? '. Der Querschnitt steht nicht dabei, darum zeigt ihn auch die 3D-Ansicht nicht' : '; die 3D-Ansicht zeigt eine Ersatzdarstellung mit geschätzter Höhe'}. Im Schaltplan als Bauteil anlegen${bar ? '' : ', mit Anschlüssen und Wert,'} oder bei der Bestellung von Hand ergänzen.`, 'Bestückungsdruck', [], d.at)
+      add('info', 'print-only', `${name} ist nur aufgedruckt, kein Bauteil`, `${name}${bar ? '' : ` („${d.text.join(' · ')}")`} fehlt in Stückliste, Prüfung und Wärmerechnung${d.unsized ? `. ${bar ? 'Der Querschnitt steht nicht dabei' : 'Wie viele Kerne gestapelt sind, ist nicht eindeutig'}, darum fehlt das Teil auch in der 3D-Ansicht` : '; die 3D-Ansicht zeigt eine Ersatzdarstellung mit geschätzter Höhe'}. Im Schaltplan als Bauteil anlegen${bar ? '' : ', mit Anschlüssen und Wert,'} oder bei der Bestellung von Hand ergänzen.`, 'Bestückungsdruck', [], d.at)
     }
   })
 

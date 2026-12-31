@@ -37,7 +37,7 @@ export interface CatalogLimits {
 /** „4,5V~28V" → [4,5; 28] */
 const ranges = (t: string): [number, number][] => [...t.matchAll(/(?<![\d.~-])(\d+(?:\.\d+)?)\s*V\s*[~～]\s*(\d+(?:\.\d+)?)\s*V(?![A-Za-z])/g)].map(m => [+m[1], +m[2]])
 /** Der Text ohne Bereiche, ± und Werte bei einer Bedingung (500uA@40V, 1kA@10/1000us, 20A（IFSM）) */
-const plain = (t: string) => t.replace(/[-±]?\d+(?:\.\d+)?\s*[a-zA-Zµμ]*\s*[~～]\s*[-+]?\d+(?:\.\d+)?\s*[a-zA-Zµμ]+/g, ' ').replace(/±\s*\d+(?:\.\d+)?\s*[a-zA-Z]+/g, ' ').replace(/\d+(?:\.\d+)?\s*[a-zA-Zµμ]*Ω?@\S*/g, ' ')
+const plain = (t: string) => t.replace(/[-±]?\d+(?:\.\d+)?\s*[a-zA-Zµμ]*\s*[~～]\s*[-+]?\d+(?:\.\d+)?\s*[a-zA-Zµμ]+/g, ' ').replace(/±\s*\d+(?:\.\d+)?\s*[a-zA-Z]+/g, ' ').replace(/\d+(?:\.\d+)?\s*[a-zA-Zµμ]*Ω?\s*@\s*\S*/g, ' ')
 const all = (t: string, u: string) => quantities(plain(t), u).map(x => x.v).filter(v => v > 0)
 const max = (l: number[]) => l.length ? Math.max(...l) : undefined, min = (l: number[]) => l.length ? Math.min(...l) : undefined
 /** Eingangsbereich eines Wandlers. Stehen zwei Bereiche da, ist beim Abwärtswandler der mit der Referenz (0,5 bis 1,3 V) als Anfang der Ausgang; sonst ist es nicht zuzuordnen */
@@ -46,6 +46,17 @@ function inputRange(t: string): [number, number] | undefined {
   // Ein enger Bereich (4,8 bis 5,2 V) ist die Toleranz eines festen Ausgangs
   const fest = l.filter(r => r[1] / r[0] > 1.15); if (fest.length === 1) return fest[0]
   const out = l.filter(r => r[0] >= 0.5 && r[0] <= 1.3), rest = l.filter(r => !out.includes(r)); return /Buck(?!-?\s?Boost)|Step-?\s?down/i.test(t) && !/Boost|Step-?\s?up/i.test(t) && rest.length === 1 ? rest[0] : undefined
+}
+/**
+ * Eingang eines Linearreglers. Meist steht ein Bereich neben einem Einzelwert: Liegt der Einzelwert darüber, ist er der höchste Eingang und der Bereich der einstellbare
+ * Ausgang („1.25V~12V 18V"), liegt er darin, ist er der feste Ausgang und der Bereich der Eingang („2.5V~16V 3.3V"). Von mehreren Einzelwerten ist der größte der
+ * Eingang. Ein einzelner Wert oder ein einzelner Bereich allein kann auch der Ausgang sein: kein Grenzwert.
+ */
+function ldoInput(t: string, V: number[]): { vinMin?: number; vinMax?: number } {
+  const seen = [...new Set(V)].filter(v => v >= 0.6), top = max(seen), l = ranges(t).filter((r, i, a) => r[1] / r[0] > 1.15 && a.findIndex(q => q[0] === r[0] && q[1] === r[1]) === i), out = (r: [number, number]) => r[0] >= 0.5 && r[0] <= 1.3
+  if (l.length > 1) { const r = l.filter(x => !out(x)); return r.length === 1 && r[0][1] >= (top ?? 0) ? { vinMin: r[0][0], vinMax: r[0][1] } : {} }
+  if (l.length === 1) return top === undefined ? {} : top > l[0][1] ? { vinMax: top } : out(l[0]) ? {} : { vinMin: l[0][0], vinMax: l[0][1] }
+  return seen.length > 1 || top !== undefined && (/Adjustable/i.test(t) || /~/.test(t) && ranges(t).length > 0) ? { vinMax: top } : {}
 }
 /** „11mΩ@10V", „80mΩ@10V、95mΩ@4.5V": Einschaltwiderstand (mΩ) bei der höchsten genannten Gate-Spannung */
 const rdsAt = (t: string): { rdsOn: number; vgsDrive: number } | undefined => [...t.matchAll(/(?<![\d.])(\d+(?:\.\d+)?)\s*(m?)Ω@(\d+(?:\.\d+)?)V/g)].map(m => ({ rdsOn: +m[1] * (m[2] ? 1 : 1000), vgsDrive: +m[3] })).sort((a, b) => b.vgsDrive - a.vgsDrive)[0]
@@ -58,7 +69,7 @@ export function readCatalog(n: CatalogNote): CatalogLimits {
   if (/MOSFET/i.test(c)) { const id = max(A), ch = /P-?\s?Channel/i.test(t) ? 'P' as const : /N-?\s?Channel/i.test(t) ? 'N' as const : undefined, v = max(V); return v && v >= 8 ? only({ part: only({ cls: 'mosfet' as const, vdsMax: v, idMax: id, channel: ch, ...rdsAt(t) }), qg: +(/(?<![\d.])(\d+(?:\.\d+)?)\s*nC(?![\w])/.exec(t)?.[1] ?? 0) || undefined }) : {} }
   if (/Bipolar|BJT/i.test(c)) { const v = max(V); return v && v >= 10 ? { part: only({ cls: 'bjt' as const, vceMax: v, icMax: max(A), polarity: /PNP/.test(t) ? 'PNP' as const : /NPN/.test(t) ? 'NPN' as const : undefined }) } : {} }
   if (/Schottky|Switching Diode|Fast Recovery|High Efficiency|Diodes - General|Rectifier/i.test(c) && !/Bridge/i.test(c)) { const v = max(V); return v && v >= 10 ? { part: only({ cls: 'diode' as const, vrrm: v, ifMax: min(A), vf: ((m?: RegExpExecArray | null) => m ? +m[1] * (m[2] ? 0.001 : 1) : undefined)(/(?<![\d.])(\d+(?:\.\d+)?)\s*(m?)V@\d+(?:\.\d+)?\s*A/.exec(t)) }) } : {} }
-  if (/Linear|LDO|Low Drop/i.test(c)) { const v = max(V); return v ? { part: only({ vinMax: v, ioutMax: max(A) }) } : {} }
+  if (/Linear|LDO|Low Drop/i.test(c)) { const p = only({ ...ldoInput(t, V), ioutMax: max(A) }); return Object.keys(p).length ? { part: p } : {} }
   if (/DC-DC Converter|Charge Pump/i.test(c)) { const r = inputRange(t); return r ? { part: only({ vinMin: r[0], vinMax: r[1], ioutMax: max(A) }) } : {} }
   if (/Terminal Block|Header|Battery Connector|Power Connector/i.test(c)) return only({ amps: min(A.filter(a => a >= 0.1)) })
   return {}

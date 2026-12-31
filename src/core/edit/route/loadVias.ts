@@ -3,6 +3,7 @@
 import { drawAmps, loadPaths, type LoadPath } from '../../current/loadPath'
 import type { Board, Pad, Track, Vec2, Via } from '../../model'
 import { netCurrents, viaCurrent } from '../../current/ampacity'
+import { foil } from '../../current/barrel'
 import { ipc2221Current } from '../../checks'
 import { checkLayout } from '../copper'
 import { pointInPoly } from '../../geom'
@@ -14,7 +15,7 @@ import { ampsOf } from './trunk'
 const LOAD = /^(Q|D|L|F|J)\d/i, MAX = 4, r4 = (v: number) => Math.round(v * 1e4) / 1e4
 
 export function loadVias(board: Board, planes: Set<number>, width: (n: number) => number, via: { d: number; drill: number }): Board {
-  const cur = netCurrents(board), one = viaCurrent(via.drill), t = board.copperThickness?.[board.copperLayers[0]] ?? 0.035, cl = new Clearance(board), tracks: Track[] = [], vias: Via[] = []
+  const cur = netCurrents(board), one = viaCurrent(via.drill), t = foil(board, board.copperLayers[0]), cl = new Clearance(board), tracks: Track[] = [], vias: Via[] = []
   // ohne Stromangabe zählt die verlangte Breite, ab 0,8 mm als Lastpfad (Richtwert)
   const amps = (n: number) => cur.get(n)?.current ?? (width(n) >= 0.8 ? ampsOf(width(n), t) : 0)
   for (const f of board.footprints) if (LOAD.test(f.ref) && f.pads.length <= 8) {
@@ -62,7 +63,7 @@ export interface SpokeLoad { ref: string; pad: Pad; /** Strom durch das Pad und 
  */
 export function spokeLoads(board: Board, width?: (n: number) => number, filled = false): SpokeLoad[] {
   const pours = (board.pours ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !p.firm && p.net > 0 && board.copperLayers.includes(p.layer)); if (!pours.length) return []
-  const cur = netCurrents(board), cu = (l: string) => board.copperThickness?.[l] ?? 0.035, outer = [board.copperLayers[0], board.copperLayers[board.copperLayers.length - 1]]
+  const cur = netCurrents(board), cu = (l: string) => foil(board, l), outer = [board.copperLayers[0], board.copperLayers[board.copperLayers.length - 1]]
   const amps = (n: number) => cur.get(n)?.current ?? (width && width(n) >= 0.8 ? ampsOf(width(n), cu(outer[0])) : 0), out: SpokeLoad[] = []
   const paths = filled && cur.size ? loadPaths(board, new Set(cur.keys())) : new Map<number, LoadPath>()
   for (const f of board.footprints) {

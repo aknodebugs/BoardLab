@@ -335,7 +335,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   registerCaseTool(tool, s)
   registerSheetTool(tool, s)
   // Im eingebauten Assistenten nicht: Dort gehört das Projekt der App, nicht EasyEDA
-  if (!hooks.live) registerEasyTools(tool, s)
+  if (!hooks.live) registerEasyTools(tool, s, inTurn)
   let all: () => Promise<ToolEntry[]> = async () => []
   tool('tool_help', 'Hilfe zu einem Werkzeug: alle Angaben mit Bedeutung, Standardwerten und Grenzen. ¦Aufrufen, wenn eine Angabe unklar ist. "ablauf" listet fertige Abläufe, z. B. für die Prüfung vor der Bestellung, ihr Name liefert die Anleitung.', { tool: z.string().describe('¦Name des Werkzeugs, z. B. "place_parts", oder "ablauf"') }, async a => {
     const flow = flowHelp(s, a.tool); if (flow) return flow

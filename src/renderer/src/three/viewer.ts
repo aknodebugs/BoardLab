@@ -28,6 +28,7 @@ import { buildPart, partContext, releaseParts } from './parts'
 import { fileBody } from './fileBody'
 import { collect, PartStacks, type BatchItem } from './batch'
 import type { DrawnPart } from '@core/drawnParts'
+import { FREE, PRINTED } from './bodies/loose'
 import { stepLooks, type Look, type RGB, type StepMeshData } from './stepLook'
 import { groundShadow, KEY_BOTTOM, KEY_TOP, SoftShadow, studioEnv } from './light'
 import { faceGeometry, LayerStack, plainShape, wallGeometry } from './layers'
@@ -391,7 +392,7 @@ export class Viewer {
       const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: MASKS[this.style.mask]?.base ?? '#0b4a2b', roughness: 0.7, side: THREE.DoubleSide })); m.name = 'caps'; this.boardGroup.add(m)
     }
     // Schatten auf der Unterlage: weich und dicht unter der Platine
-    const gs = groundShadow(b.outline[0], area, this.size), tex = new THREE.CanvasTexture(gs.image)
+    const gs = groundShadow(b.outline[0] ?? [], area, this.size), tex = new THREE.CanvasTexture(gs.image)
     const ground = new THREE.Mesh(new THREE.PlaneGeometry(gs.area.w, gs.area.h), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, toneMapped: false }))
     ground.rotation.x = -Math.PI / 2; ground.position.set(gs.area.x0 + gs.area.w / 2 + this.size * 0.008, -T - Math.max(1.2, this.size * 0.02), gs.area.y0 + gs.area.h / 2 + this.size * 0.012); ground.renderOrder = -1; ground.name = 'ground'
     this.boardGroup.add(ground); this.ground = ground
@@ -545,7 +546,8 @@ export class Viewer {
     const pop = this.pop && new Set(this.pop.steps.slice(0, this.pop.i + 1).flat()), all = this.pop && new Set(this.pop.steps.flat())
     const ref = (i: number) => this.parts[i]?.f.ref ?? ''
     const dim = this.dim, ghost = dim !== null ? dim.op : this.stackOpt.xray ? 0.2 : null
-    const bare = this.parts.map(p => this.bareOf(p)), only = this.bareOnly && this.realOn && !this.heat
+    // Nur aufgedruckte Teile laufen hinter den Bauteilen mit und sind selbst Ersatzdarstellungen
+    const bare: ReturnType<typeof this.bareOf>[] = [...this.parts.map(p => this.bareOf(p)), ...this.modelsGroup.children.filter(c => c.userData.free).map(c => c.userData.printed ? 'stand' as const : undefined)], only = this.bareOnly && this.realOn && !this.heat
     // Mit „Nur Ersatzdarstellungen hervorheben" treten alle anderen zurück. Eigenes Abblenden (Werkzeug, Röntgenbild) geht vor
     const fade = (i: number) => ghost !== null ? !(dim?.keep.has(ref(i))) : only ? !bare[i] : bare[i] === 'load'
     s.state(i => this.partsOn && (!pop || pop.has(ref(i)) || !all!.has(ref(i))), fade, ghost ?? (only ? 0.28 : 0.5), this.heat)
@@ -736,8 +738,11 @@ export class Viewer {
       holder.position.set(pl.at.x, -pl.at.y, pl.side === 'bottom' ? -T - pl.dz : pl.dz)
       holder.userData.ref = pl.ref; holder.userData.side = pl.side
       if (part) { if (!part.alt) { part.alt = new THREE.Group(); part.alt.userData.ref = pl.ref; this.modelsGroup.add(part.alt) } part.alt.add(holder) }
-      else { holder.userData.free = true; this.modelsGroup.add(holder) }
+      else { holder.userData.free = true; holder.userData.printed = pl.key.startsWith(PRINTED); this.modelsGroup.add(holder) }
     }
+    // Körper ohne Bauteil tragen ihre Maße im Schlüssel: Ein geänderter Umriss gibt den alten frei
+    const now = new Set(placements.map(p => p.key))
+    for (const [k, e] of this.modelGeo) if (!now.has(k) && (k.startsWith(PRINTED) || k.startsWith(FREE))) { for (const x of e.list) { x.geo.dispose(); x.mats.forEach(m => m.dispose()) } this.modelGeo.delete(k) }
   }
   private bare: ReadonlyMap<number, 'load' | 'stand' | 'drawn'> = new Map()
   private bareOnly = false
@@ -775,7 +780,7 @@ export class Viewer {
       frame(P[s === 'load' ? 'load' : 'stand'], [b.min.x, b.max.x], [b.min.z, b.max.z], low + y, high + y)
     })
     // Teile, die nur im Bestückungsdruck stehen
-    if (this.realOn && !this.heat) for (const d of this.printed) { const T = this.board?.thickness ?? 1.6, up = d.side === 'top'; frame(P.stand, [d.at.x - d.l / 2, d.at.x + d.l / 2], [d.at.y - d.w / 2, d.at.y + d.w / 2], up ? 0.02 : -T - 0.02, up ? d.h : -T - d.h) }
+    if (this.realOn && !this.heat) for (const d of this.printed) { const T = this.board?.thickness ?? 1.6, up = d.side === 'top', y = up ? this.lift[0] : -this.lift[1]; frame(P.stand, [d.at.x - d.l / 2, d.at.x + d.l / 2], [d.at.y - d.w / 2, d.at.y + d.w / 2], y + (up ? 0.02 : -T - 0.02), y + (up ? d.h : -T - d.h)) }
     for (const k of ['load', 'stand'] as const) {
       if (!P[k].length) continue
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P[k], 3))

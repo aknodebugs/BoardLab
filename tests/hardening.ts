@@ -51,6 +51,7 @@ try {
   const nic = (address: string, family: 'IPv4' | 'IPv6', bits: number) => ({ address, family, cidr: `${address}/${bits}`, netmask: '', mac: '', internal: false, ...(family === 'IPv6' ? { scopeid: 0 } : {}) })
   const home = ownNetworks({ lan: [nic('2a02:8071:aa00:1200::5', 'IPv6', 64), nic('192.168.178.20', 'IPv4', 24), nic('fe80::1', 'IPv6', 64)], vpn: [nic('85.10.20.30', 'IPv4', 32)], leer: undefined } as never)
   ok(['2a02:8071:aa00:1200::1', '2a02:8071:aa00:12ff::1', '192.168.178.1', '85.10.20.30'].every(home), 'Router und Geräte mit weltweit gültiger IPv6-Adresse im eigenen Anschluss gelten als eigenes Netz')
+  ok(['64:ff9b::85.10.20.30', '64:ff9b::192.168.178.1', '64:ff9b::550a:141e'].every(home) && !home('64:ff9b::8.8.8.8') && !home('64:ff9b::85.10.20.31'), 'dieselben Rechner über die Übersetzung von IPv6 nach IPv4 ebenso, fremde nicht')
   ok(!['2a02:8071:aa00:1300::1', '2a02:8071:bb00:1200::1', '85.10.21.30', '8.8.8.8', 'keine'].some(home), 'andere Anschlüsse und öffentliche Server nicht')
   const own = ownNetworks({ schleife: [nic('::1', 'IPv6', 128), nic('127.0.0.1', 'IPv4', 8)], lan: [nic('10.0.0.5', 'IPv4', 24)] } as never)
   ok(own('::1') && own('10.0.0.1') && !['8.8.8.8', '151.101.1.69', '2606:4700::1111'].some(own), 'die Schleifenadresse ::1 (jeder Rechner hat sie) macht nicht das ganze IPv4-Internet zum eigenen Netz')
