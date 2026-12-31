@@ -90,11 +90,12 @@ function inPad(board: Board, t: Track): Track {
 
 /** Dieselbe Bahn ohne die Stücke, die schon in einer breiten Bahn ihres Netzes liegen: Dort führt deren Kupfer den Strom */
 function offWide(wide: Track[], t: Track): Track {
-  // seitlich im breiten Stück; seine runden Enden zählen nicht, dort läuft das Kupfer schon zusammen
-  const inside = (p: Vec2, s: Track) => { const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, l = dx * dx + dy * dy, f = l ? ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / l : -1; return f >= 0 && f <= 1 && distToSegment(p, s.a, s.b) < s.w / 2 }
+  // seitlich im breiten Stück, mindestens die halbe eigene Breite von dessen Enden weg: An den Enden läuft das Kupfer schon zusammen
+  const inside = (p: Vec2, s: Track) => { const dx = s.b.x - s.a.x, dy = s.b.y - s.a.y, l = Math.hypot(dx, dy), f = l ? ((p.x - s.a.x) * dx + (p.y - s.a.y) * dy) / l : -1; return f >= t.w / 2 && f <= l - t.w / 2 && distToSegment(p, s.a, s.b) < s.w / 2 }
   const trim = (p: Vec2, q: Vec2): Vec2 => { const s = wide.find(s => inside(p, s)); if (!s || inside(q, s)) return p; let lo = 0, hi = 1; for (let i = 0; i < 20; i++) { const m = (lo + hi) / 2; if (inside({ x: p.x + (q.x - p.x) * m, y: p.y + (q.y - p.y) * m }, s)) lo = m; else hi = m } return { x: p.x + (q.x - p.x) * lo, y: p.y + (q.y - p.y) * lo } }
   if (t.m) return t
-  const a = trim(t.a, t.b), b = trim(t.b, a); return a === t.a && b === t.b ? t : { ...t, a, b }
+  // bleibt fast nichts übrig, wäre das Stück von seinen Nachbarn getrennt: dann unverändert lassen
+  const a = trim(t.a, t.b), b = trim(t.b, a); return a === t.a && b === t.b || Math.hypot(b.x - a.x, b.y - a.y) < 0.05 ? t : { ...t, a, b }
 }
 
 /** Messunsicherheit in einer Fläche (mm): Ihre Rundungen bestehen aus Sehnen, die bis zu 0,01 mm je Seite innen liegen */
