@@ -73,7 +73,7 @@ export const PUSH: [RegExp, RegExp, RegExp, string][] = [
   [/CH340[CGBETNK]/i, /^TXD$/, /^VCC$/, `WCH CH340, Pegel der Ein- und Ausgänge richten sich nach VCC: ${NOT_READ}`]
 ]
 /** Eingänge, die höchstens etwa ihre Versorgung + 0,3 … 0,5 V vertragen (kein Pin 5-V-fest). STM32 und andere mit einzelnen 5-V-festen Pins stehen bewusst nicht hier. */
-export const NOT_5V = /ESP32|ESP-?WROOM|ESP8266|RP2040|NRF5[123]|SAMD[25]\d/i
+export const NOT_5V = /ESP32|ESP-?WROOM|ESP8266|RP2040|NRF5[123]|SAMD2\d|SAM[DE]5\d/i
 /** USB-Seriell-Wandler: ihr Dateneingang liegt an einem Ausgang, der im Ruhezustand High ist */
 export const UART_CHIP = /CH34\d|CH9102|CP210\d|FT23\d|PL2303|MCP2200/i
 /** Lader sperren in Rückrichtung oder haben einen eigenen Akkuanschluss; für sie gilt die Body-Diode eines gewöhnlichen Reglers nicht */

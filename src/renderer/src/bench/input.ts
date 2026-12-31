@@ -2,7 +2,7 @@
 import { gpioOfPin } from '@core/circuit/gpio'
 import type { Board } from '@core/model'
 import type { BuiltCircuit } from '@core/circuit/build'
-import { gpioLabel, gpioName, targetOf, type Target } from '@core/firmware/target'
+import { gpioLabel, gpioName, pinDa, targetOf, type Target } from '@core/firmware/target'
 import { padRoles } from '@core/review/voltages'
 
 const PRE: Record<string, number> = { n: 1e-9, µ: 1e-6, u: 1e-6, m: 1e-3, '': 1, k: 1e3, M: 1e6 }
@@ -33,7 +33,7 @@ const PINNAME = /^(?:(?:GPIO|IO|GP)[ _]?\d{1,2}|P[A-Z]\d{1,2}|P\d[._]\d{1,2}|(?:
 /** Eingabe in der GPIO-Tabelle: „12", „IO12" beim STM32 und SAMD „PB14", beim nRF52 „P0.13"; null = leer, undefined = nicht zu verstehen */
 export function parseGpio(text: string, target: Target): number | null | undefined {
   const t = text.trim(); if (!t) return null
-  if (/^\d{1,2}$/.test(t)) return +t
+  if (/^\d{1,2}$/.test(t)) return pinDa(target, +t) ? +t : undefined
   // Nur ein ganzer Pinname. Auf der Platine darf er Zusätze tragen („IO7/ADC1_6"), hier wäre „IO7 oder 8" ein Versehen
   return PINNAME.test(t) ? gpioOfPin(t.replace(/ /g, ''), target) : undefined
 }

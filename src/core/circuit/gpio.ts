@@ -3,7 +3,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { avrNr } from '../firmware/avrChips'
-import { portPin, steckplatine, TARGETS, targetOf, type Target } from '../firmware/target'
+import { pinDa, portPin, steckplatine, TARGETS, targetOf, type Target } from '../firmware/target'
 import { padRoles } from '../review/voltages'
 
 /** Nummer eines STM32-Pins */
@@ -60,6 +60,7 @@ export function alteNummern<C extends object>(board: Pick<Board, 'footprints'>, 
   for (const [key, n] of Object.entries(c.gpio)) {
     const f = board.footprints.find(x => key.startsWith(x.ref + '.') && x.pads.some(p => p.num === key.slice(x.ref.length + 1))) ?? board.footprints.find(x => x.ref === key.slice(0, key.lastIndexOf('.'))), t = f && targetOf(f.value)
     if (!Number.isInteger(n) || n < 0) { weg.push(key); continue }
+    if (t && !pinDa(t, n) && n < 128) { weg.push(`${key} (P${n >> 5}.${String(n & 31).padStart(2, '0')})`); continue }
     if (n < 128 || (t && t.id !== 'arm')) { gpio[key] = n; continue }
     const oben = n >= 512, port = oben ? n - 512 >> 5 : n - 128 >> 4, bit = oben ? n - 512 & 31 : n - 128 & 15, name = port < 7 && (!oben || bit > 15) ? `P${String.fromCharCode(65 + port)}${bit}` : undefined
     const nr = t && name ? portPin(t, name[1], bit) : undefined

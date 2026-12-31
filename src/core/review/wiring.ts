@@ -47,7 +47,7 @@ const EN_OPEN: [RegExp, 'aus' | 'an' | 'undefiniert', string][] = [
 /** USB-Seriell-Wandler: TXD ist dort immer der Ausgang (bei CAN- und Ethernet-Bausteinen heißt der Eingang so) */
 const UART = /CH34\d|CH9102|CP210\d|FT23\d|PL2303|MCP2200/
 /** Bausteine, deren Pins über der Versorgung nicht fest sind (nur Typen, bei denen das Datenblatt keine 5-V-festen Pins nennt) */
-const NOT5V = /ESP32|ESP-?WROOM|RP2040|NRF5[123]|SAMD[25]\d|BM[EP]\d80|SHT4\d|W25Q\d|SX127\d|RFM9[56]/
+const NOT5V = /ESP32|ESP-?WROOM|RP2040|NRF5[123]|SAMD2\d|SAM[DE]5\d|BM[EP]\d80|SHT4\d|W25Q\d|SX127\d|RFM9[56]/
 const PREBIAS = /DT[AC]\d|PDT[AC]|MMUN|MUN[25]|BCR[1-5]\d\d|RN[12]\d{3}|UM[DH]\d|DDT[AC]|digital/i
 
 type Sig = 'sda' | 'scl' | 'sck' | 'mosi' | 'miso' | 'in' | 'out' | 'cs'

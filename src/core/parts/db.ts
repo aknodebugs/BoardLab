@@ -245,7 +245,7 @@ const SEEDS: Seed[] = [
   { mpn: 'ATmega328P', re: /ATMEGA\d+/, cls: 'mcu', desc: 'AVR-Mikrocontroller', vccMax: 5.5, tjMax: 125, pTyp: 0.06 },
   { mpn: 'RP2040', re: /RP2040|RP2350/, cls: 'mcu', desc: 'Raspberry-Pi-Mikrocontroller', vccMax: 3.63, tjMax: 85, pTyp: 0.1 },
   { mpn: 'ATtiny', re: /ATTINY\d+/, cls: 'mcu', desc: 'AVR-Mikrocontroller (ATtiny)', vccMax: 5.5, tjMax: 125, pTyp: 0.02 },
-  { mpn: 'SAMD21', re: /SAMD2\d|SAMD5\d/, cls: 'mcu', desc: 'Microchip-SAM-Mikrocontroller', vccMax: 3.6, tjMax: 125, pTyp: 0.03 },
+  { mpn: 'SAMD21', re: /SAMD2\d|SAM[DE]5\d/, cls: 'mcu', desc: 'Microchip-SAM-Mikrocontroller', vccMax: 3.6, tjMax: 125, pTyp: 0.03 },
   { mpn: 'nRF52', re: /NRF52\d/, cls: 'mcu', desc: 'Bluetooth-Mikrocontroller (Nordic)', vccMax: 3.6, tjMax: 85, pTyp: 0.03 },
   { mpn: 'CH32V2/V3', re: /CH32(V[23]\d\d|L1\d\d)/, cls: 'mcu', desc: 'RISC-V-Mikrocontroller (WCH)', vccMax: 3.6, tjMax: 85, pTyp: 0.1 },
   { mpn: 'CH32V003', re: /CH32V\d/, cls: 'mcu', desc: 'RISC-V-Mikrocontroller (WCH)', vccMax: 5.5, tjMax: 85, pTyp: 0.02 },
