@@ -29,6 +29,8 @@ export interface Violation {
   kind: DrcKind; severity: 'error' | 'warn'
   text: string; at: Vec2
   layer?: string; value?: number; limit?: number; refs?: string[]
+  /** Abstand: die beiden Netze */ nets?: [number, number]
+  /** verlangt vom Strom oder von einer Trennstrecke, oder ein Loch durchtrennt Kupfer: kein Fertigungsmaß; false: danach gerechnet und hier unkritisch */ electric?: boolean
   /** nach eigenen Regeln erlaubt, aber unter der Grenze des Fertigers */ underFab?: boolean
   /** Bestückungsdruck: Bauteile, deren Bezeichner auf oder dicht an Pads steht (dort hilft „Bezeichner ordnen“) */ labels?: string[]
 }
@@ -288,7 +290,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     const br = bridge(A.net, B.net, p.at, layer)
     if (br) { if (p.gap <= 1e-3) closed.set(br, [...(closed.get(br) ?? []), { a: A.net, b: B.net, at: p.at, layer }]); continue }
     if (p.gap <= 1e-3) out.push({ kind: 'short', severity: 'error', text: `${label(A)} berührt ${label(B)}${stale(A, B) || stale(B, A)}`, at: p.at, layer, value: 0, limit })
-    else out.push({ kind: 'clearance', severity: 'error', text: `${label(A)} ↔ ${label(B)}: ${mm(p.gap)} mm, verlangt ${mm(limit)} mm`, at: p.at, layer, value: p.gap, limit })
+    else out.push({ kind: 'clearance', severity: 'error', text: `${label(A)} ↔ ${label(B)}: ${mm(p.gap)} mm, verlangt ${mm(limit)} mm`, at: p.at, layer, value: p.gap, limit, nets: [A.net, B.net] })
   }
   // Trennstrecke über alle Lagen: Platine flach gelegt, gemeldet wird nur, was auf verschiedenen Lagen liegt (gleiche Lage steht oben)
   if (nr.some(r => r.allLayers)) {
@@ -306,7 +308,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       if (old && p.gap >= old.gap) old.n = n
       else worst.set(k, { n, gap: p.gap, limit, at: p.at, a: nr[a.net]?.allLayers ? a : b, b: nr[a.net]?.allLayers ? b : a })
     }
-    for (const w of worst.values()) out.push({ kind: 'clearance', severity: 'error', text: `Trennstrecke ${label(w.a)}: ${label(w.b)} auf ${on(w.b).join('/')} ${w.gap < 1e-3 ? 'kreuzt sie auf einer anderen Lage' : `kommt in der Draufsicht auf ${mm(w.gap)} mm heran`}, verlangt ${mm(w.limit)} mm über alle Lagen${w.n > 1 ? ` (${w.n} Stellen)` : ''}`, at: w.at, layer: on(w.b)[0], value: w.gap, limit: w.limit })
+    for (const w of worst.values()) out.push({ kind: 'clearance', severity: 'error', text: `Trennstrecke ${label(w.a)}: ${label(w.b)} auf ${on(w.b).join('/')} ${w.gap < 1e-3 ? 'kreuzt sie auf einer anderen Lage' : `kommt in der Draufsicht auf ${mm(w.gap)} mm heran`}, verlangt ${mm(w.limit)} mm über alle Lagen${w.n > 1 ? ` (${w.n} Stellen)` : ''}`, at: w.at, layer: on(w.b)[0], value: w.gap, limit: w.limit, electric: true })
   }
   // Kupfer über einer Löt- oder Netzbrücke verbindet gewollt; ist die Brücke laut Bauform offen, gehört das bestätigt
   for (const [f, l] of closed) if (/open|offen/i.test(f.lib + f.value) && !/bridged|closed|tied/i.test(f.lib + f.value)) out.push({ kind: 'short', severity: 'warn', text: `${fpName(f)}: ${OPEN_BRIDGE}, eine Leiterbahn schließt sie aber (${[...new Set(l.flatMap(x => [x.a, x.b]))].map(netName).join(', ')}). Gewollt?`, at: l[0].at, layer: l[0].layer, refs: [f.ref] })
@@ -337,12 +339,12 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // kurze Engstelle zwischen breitem Kupfer: Warnung mit gerechneter Erwärmung statt Fehler, solange sie unter 10 K bleibt
   for (const { t, w, limit: full, share, soft, short, heat: h } of thinTracks(board, n => rule(n).trackWidth, rules)) {
     const limit = share?.need ?? full
-    out.push({ kind: 'width', severity: short || soft ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, ${share ? `nötig wären rund ${mm(limit, 1)} mm für die ${mm(share.amps, 1)} A, die im ungünstigsten Fall hier fließen (im Widerstandsnetz geschätzt, nicht der ganze Netzstrom)` : `verlangt ${mm(limit)} mm`}${short && h!.alone ? ` – Erwärmung als lange Bahn in Luft höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (IPC-2221), zulässig ${PINCH_DT} K` : short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : share && h && !h.alone ? ` – kurze Engstelle, Erwärmung dort bis etwa ${mm(h.dT, 0)} K` : ''}${soft && !short ? '. Das gilt, wenn die Verbraucher an diesem Abzweig so viel ziehen, wie ihr Typ zulässt; ein eingetragener Strom am Netz dahinter klärt es' : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
+    out.push({ kind: 'width', severity: short || soft ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, ${share ? `nötig wären rund ${mm(limit, 1)} mm für die ${mm(share.amps, 1)} A, die im ungünstigsten Fall hier fließen (im Widerstandsnetz geschätzt, nicht der ganze Netzstrom)` : `verlangt ${mm(limit)} mm`}${short && h!.alone ? ` – Erwärmung als lange Bahn in Luft höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (IPC-2221), zulässig ${PINCH_DT} K` : short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : share && h && !h.alone ? ` – kurze Engstelle, Erwärmung dort bis etwa ${mm(h.dT, 0)} K` : ''}${soft && !short ? '. Das gilt, wenn die Verbraucher an diesem Abzweig so viel ziehen, wie ihr Typ zulässt; ein eingetragener Strom am Netz dahinter klärt es' : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit, ...(share ? { electric: !short } : {}) })
   }
 
   // ---------- Wärmestege unter Laststrom ----------
   for (const s of spokeLoads(board, undefined, true)) if (s.amps > s.carry * 1.02)
-    out.push({ kind: 'width', severity: 'warn', text: `${s.ref} Pad ${s.pad.num} (${netName(s.pad.net)}): ${s.n === 1 ? 'ein Wärmesteg' : `${s.n} Wärmestege`} zu ${mm(s.w)} mm ${s.n === 1 ? 'trägt' : 'tragen'} mit den Bahnen am Pad ${mm(s.carry, 1)} A, durch das Pad fließen bis ${mm(s.amps, 1)} A (IPC-2221, 10 K; geschätzt für lange Bahnen). Pad voll an die Fläche anbinden oder breitere Stege.`, at: s.pad.at, value: s.carry, limit: s.amps })
+    out.push({ kind: 'width', severity: 'warn', text: `${s.ref} Pad ${s.pad.num} (${netName(s.pad.net)}): ${s.n === 1 ? 'ein Wärmesteg' : `${s.n} Wärmestege`} zu ${mm(s.w)} mm ${s.n === 1 ? 'trägt' : 'tragen'} mit den Bahnen am Pad ${mm(s.carry, 1)} A, durch das Pad fließen bis ${mm(s.amps, 1)} A (IPC-2221, 10 K; geschätzt für lange Bahnen). Pad voll an die Fläche anbinden oder breitere Stege.`, at: s.pad.at, value: s.carry, limit: s.amps, electric: true })
 
   // ---------- Vias ----------
   for (const v of board.vias) {
@@ -422,7 +424,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
           const gap = (h.a === h.b ? distToSegment(h.at, t.a, t.b) : segSeg(h.a, h.b, t.a, t.b).d) - t.w / 2 - h.r
           if (gap < worst) { worst = gap; wt = i }
         }
-        if (wt >= 0 && worst < limit - EPS) { const g = grade(worst, limit, toCu(h, maker)); out.push({ kind: 'holeCu', severity: g.severity, text: `${h.who}: Bohrung ${mm(Math.max(0, worst))} mm neben Leiterbahn ${netName(tr[wt].net)}, ${g.min}`, at: h.at, layer: tr[wt].layer, value: worst, limit: g.limit }) }
+        if (wt >= 0 && worst < limit - EPS) { const g = grade(worst, limit, toCu(h, maker)); out.push({ kind: 'holeCu', severity: g.severity, text: `${h.who}: Bohrung ${mm(Math.max(0, worst))} mm neben Leiterbahn ${netName(tr[wt].net)}, ${g.min}`, at: h.at, layer: tr[wt].layer, value: worst, limit: g.limit, ...(worst < 0 ? { electric: true } : {}) }) }
       }
     }
     // Loch ohne Hülse zu Pads und Vias: Es hat keinen Ring, dessen Abstand schon geprüft wäre. Im eigenen Bauteil ist ein Loch
@@ -446,7 +448,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       for (const v of board.vias) for (const q of grid.near(v.at.x - v.d / 2, v.at.y - v.d / 2, v.at.x + v.d / 2, v.at.y + v.d / 2)) take(q, distToSegment(v.at, blank[q].a, blank[q].b) - v.d / 2 - blank[q].r, () => `Via ${netName(v.net)}`, viaLayers(v, board.copperLayers)[0])
       blank.forEach((h, i) => {
         const n = near[i], limit = toCu(h, fab), g = grade(n.gap, limit, toCu(h, maker)); if (!(n.gap < limit - EPS)) return
-        out.push({ kind: 'holeCu', severity: g.severity, text: n.gap < 0 ? `${h.who}: Das Loch ohne Hülse schneidet ${n.who} an.` : `${h.who}: Bohrung ${mm(n.gap)} mm neben ${n.who}, ${g.min}`, at: h.at, layer: n.layer, value: n.gap, limit: g.limit })
+        out.push({ kind: 'holeCu', severity: g.severity, text: n.gap < 0 ? `${h.who}: Das Loch ohne Hülse schneidet ${n.who} an.` : `${h.who}: Bohrung ${mm(n.gap)} mm neben ${n.who}, ${g.min}`, at: h.at, layer: n.layer, value: n.gap, limit: g.limit, ...(n.gap < 0 && !n.who.includes('(ohne Netz)') ? { electric: true } : {}) })
       })
     }
     // Bohrung zu Kupferflächen, wo kein Ring um sie liegt (Loch ohne Hülse, Lage ohne Restring): Mit Ring hält schon dessen

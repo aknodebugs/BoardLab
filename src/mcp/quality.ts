@@ -76,13 +76,13 @@ function itemView({ kind, layer, refs, net, part: _p, trial: t, fix, note, ...x 
 export function opinionView(board: Board): object {
   const g = gutachten(board)
   return {
-    verdict: g.verdict, text: g.text, points: g.points.map(p => ({ level: p.level, about: p.part, title: p.title, what: p.what, if_left: p.why, advice: p.advice, at: p.spots.slice(0, 3).map(s => s.at), ...(p.refs.length ? { refs: p.refs } : {}), ...(p.nets.length ? { nets: p.nets } : {}) })),
+    verdict: g.verdict, text: g.text, ...(g.fab ? { fabrication: g.fab } : {}), points: g.points.map(p => ({ level: p.level, about: p.part, title: p.title, what: p.what, if_left: p.why, advice: p.advice, at: p.spots.slice(0, 3).map(s => s.at), ...(p.refs.length ? { refs: p.refs } : {}), ...(p.nets.length ? { nets: p.nets } : {}) })),
     ...(g.minor.length ? { minor: g.minor } : {}), ...(g.good.length ? { good: g.good } : {}), ...(g.notJudged.length ? { not_judged: g.notJudged } : {}),
-    note: 'Urteil nach Richtwerten, sperrt nichts. Dem Nutzer good und immer auch not_judged nennen: Das ist vorhanden, aber nicht geprüft, also nicht „in Ordnung“. minor nur zusammengefasst.'
+    note: 'Urteil nach Richtwerten, keine Bestellfreigabe. Dem Nutzer good, fabrication und immer not_judged nennen: Das ist vorhanden, aber nicht geprüft, also nicht „in Ordnung“. minor nur zusammengefasst.'
   }
 }
 /** dasselbe in wenigen Zeilen, für Antworten, die schon lang sind */
-export const opinionLines = (board: Board): string[] => { const g = gutachten(board); return [g.text, ...g.points.slice(0, 5).map(p => `${p.level}: ${p.title}. ${p.advice}`)] }
+export const opinionLines = (board: Board): string[] => { const g = gutachten(board); return [g.text, ...(g.fab ? [g.fab] : []), ...g.points.slice(0, 5).map(p => `${p.level}: ${p.title}. ${p.advice}`)] }
 /** probe rechnet die Vorschläge durch (trial.ts); ohne sie heißt jeder „nicht durchgerechnet" */
 export function critiqueView(board: Board, s: ReleaseState, limit?: number, probe?: (items: CritiqueItem[]) => TriedItem[]): { items: CritiqueItem[]; info: object } {
   const found = critique(board, s, { limit }), rest = found.rest, items: TriedItem[] = probe?.(found.items) ?? found.items, view = items.map(itemView), good = view.some(x => 'fix' in x), open = view.some(x => 'untested_fix' in x), trade = view.some(x => 'tradeoff_fix' in x)

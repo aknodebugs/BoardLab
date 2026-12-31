@@ -104,15 +104,27 @@ console.log('Nur mit Nachweis: gut, Mangel oder nicht beurteilt mit Grund')
   // Fühler: Umgebung, Überwachung oder unklar
   const temp = (value: string, net: string) => { const b = all.get('co2-wolke')!, i = b.footprints.findIndex(f => /SCD4/.test(f.value)), n = b.nets.length, f = b.footprints[i], x = { ...b, nets: [...b.nets, net], footprints: b.footprints.map((o, k) => k === i ? { ...f, value, lib: 'SOT-23', props: {}, pads: f.pads.map((p, j) => j === 1 ? { ...p, net: n } : p) } : o) }, z = bodyBox(f), l = bodyBox(b.footprints.find(f => f.ref === 'L1')!); return to(x, 'L1', z[2] + (l[2] - l[0]) / 2 + 1.5, f.at.y) }
   ok(has(temp('SHT31-DIS', 'X'), 'fuehler-waerme', 'wichtig') && !has(temp('TMP235', 'NTC_FET'), 'fuehler-waerme') && !has(temp('TMP235', 'NTC_FET'), 'fuehler-frage') && has(temp('TMP235', 'X'), 'fuehler-frage', 'empfehlung'), 'Klimafühler an der Spule: wichtig; TMP235 am Netz NTC_FET: richtig dort; ohne sprechenden Namen: Frage')
-  // Regelverstoß schließt „sinnvoll" aus
-  const t0 = pi.tracks.find(t => t.w <= 0.3)!, thin: Board = { ...pi, tracks: pi.tracks.map(t => t === t0 ? { ...t, w: 0.05 } : t) }
-  ok(key(thin, 'regelfehler')?.level === 'wichtig' && gutachten(thin).verdict !== 'sinnvoll', `Regelfehler: ${key(thin, 'regelfehler')?.what}`)
+  // Fertigungsmaße stehen daneben und ändern das Urteil nicht, elektrische Verstöße schließen „sinnvoll" aus
+  const mod = (o: Partial<Board>): Board => ({ ...pi, ...o }), t0 = pi.tracks.find(t => t.w <= 0.3)!, v0 = pi.vias[0]
+  for (const [what, b, label] of [['Leiterbahn 0,05 mm', mod({ tracks: pi.tracks.map(t => t === t0 ? { ...t, w: 0.05 } : t) }), 'Leiterbahnbreite'], ['Restring 0,03 mm', mod({ vias: pi.vias.map(v => v === v0 ? { ...v, d: v.drill + 0.06 } : v) }), 'Restring|Via']] as const) {
+    const g = gutachten(b); ok(g.verdict === 'sinnvoll' && !g.points.some(p => /^regel/.test(p.key)) && /^Fertigung: .* gegen Profil /.test(g.fab) && new RegExp(label).test(g.fab) && /Fehler/.test(g.fab) && !/nichts Wesentliches/.test(g.text), `${what}: ${g.verdict}, daneben „${g.fab}"`)
+    ok((opinionView(b) as { fabrication?: string }).fabrication === g.fab && opinionLines(b).includes(g.fab), `${what}: Die KI bekommt die Zeile auch`)
+  }
+  ok(!has(pi, 'regelfehler') && gutachten(pi).verdict === 'sinnvoll', `ohne Eingriff: ${gutachten(pi).fab || 'keine Zeile zur Fertigung'}`)
+  // Zwei Bahnen nebeneinander: derselbe Abstand ist bei 3,3 V ein Fertigungsmaß, bei 60 V elektrisch zu klein
+  const pair = (net: string, gap: number, own?: Board['rules']) => { const m = new Mini(60, 40); for (const [ref, x] of [['J1', 5], ['J2', 55]] as const) m.part(ref, { x, y: 20 }, [{ n: '1', x: 0, y: -4, w: 2, h: 2, net }, { n: '2', x: 0, y: 4, w: 2, h: 2, net: 'GND' }], { value: 'Klemme', lib: 'TerminalBlock:MKDS', body: [7, 12], thru: 1 }); m.track(net, [[5, 16], [55, 16]], 1).track('GND', [[5, 24], [12, 24], [12, 17 + gap], [48, 17 + gap], [48, 24], [55, 24]], 1); if (own) m.board.rules = own; return m.board }
+  const low = pair('+3V3', 0.08), high = pair('+60V', 0.08), touch = pair('+3V3', -0.2)
+  ok(!has(low, 'regelfehler') && /Kupferabstand/.test(gutachten(low).fab), `0,08 mm bei 3,3 V: ${gutachten(low).fab}`)
+  ok(has(high, 'regelfehler', 'wichtig') && !/Kupferabstand/.test(gutachten(high).fab) && gutachten(high).verdict !== 'sinnvoll', `0,08 mm bei 60 V: ${key(high, 'regelfehler')?.what}`)
+  const at = { x: t0.a.x + (t0.b.x - t0.a.x) / 2, y: t0.a.y + (t0.b.y - t0.a.y) / 2 }, cut = mod({ footprints: [...pi.footprints, { ...pi.footprints[0], ref: 'H9', value: 'Loch', lib: 'MountingHole:M2', at, graphics: [], pads: [{ ...pi.footprints[0].pads[0], num: '', net: 0, type: 'npth' as never, shape: 'circle' as never, at, size: { x: 2, y: 2 }, drill: { d: 2 } as never }] } as Board['footprints'][number]] })
+  ok(/Bohrung zu Kupfer/.test(key(cut, 'regelfehler')?.what ?? ''), `Loch durch eine Bahn: ${key(cut, 'regelfehler')?.what}`)
+  ok(/Kurzschluss/.test(key(touch, 'regelfehler')?.what ?? '') && gutachten(touch).verdict !== 'sinnvoll', `Berührung: ${key(touch, 'regelfehler')?.what}`)
   for (const [id, b] of all) { const g = gutachten(b), open = g.topics.filter(t => t.state === 'nicht beurteilt'); ok(open.every(t => t.text.length > 10 && g.notJudged.some(n => n.includes(t.text))) && (!open.length || !/nichts Wesentliches/.test(g.text)), `${id}: ${open.length} offene Themen genannt`) }
 }
 console.log('Antwort für die KI')
 {
   const v = opinionView(all.get('steuerung')!) as { verdict: string; points: { if_left: string; at: object[] }[]; good: string[] }, l = opinionLines(all.get('steuerung')!)
-  ok(v.verdict === 'sinnvoll' && v.points.every(p => p.if_left && p.at.length) && v.good.length > 0 && l.length === v.points.length + 1, 'Urteil, Punkte mit Folge und Ort, gute Lösungen; Kurzfassung je Punkt eine Zeile')
+  ok(v.verdict === 'sinnvoll' && v.points.every(p => p.if_left && p.at.length) && v.good.length > 0 && l.length === v.points.length + (gutachten(all.get('steuerung')!).fab ? 2 : 1), 'Urteil, Punkte mit Folge und Ort, gute Lösungen; Kurzfassung je Punkt eine Zeile')
 }
 if (failed) { console.log(`${failed} Prüfung(en) fehlgeschlagen`); process.exit(1) }
 console.log('Alles in Ordnung')

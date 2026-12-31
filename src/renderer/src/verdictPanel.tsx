@@ -84,6 +84,7 @@ export function OpinionCard({ run, board, onShow, marks, setMarks }: { run: Verd
   const tone = g.verdict === 'nicht beurteilt' ? 'open' : g.verdict === 'sinnvoll' ? 'ok' : g.verdict === 'überarbeiten' ? 'error' : 'warn'
   return <section className="opinion" data-help="layout-opinion"><h2>Anordnung und Verlegung <span className={`chip ${tone}`}>{g.verdict}</span>{open > 0 && <span className="chip open" title="Themen, die auf der Platine vorkommen und hier nicht beurteilt werden konnten">{open} offen</span>}</h2>
     <p>{g.text}</p>
+    {g.fab && <p className="hint">{g.fab}.</p>}
     {g.points.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}
     <ol className="crit">{g.points.map(p => <li key={p.key} className={p.level === 'wichtig' ? 'bad' : ''}>
       <button className="critnr" disabled={!onShow || !p.spots.length} title="Stelle im Layout zeigen" aria-label={`Punkt ${p.nr} im Layout zeigen`} onClick={() => onShow?.(p, 0)}>{p.nr}</button>
@@ -92,7 +93,7 @@ export function OpinionCard({ run, board, onShow, marks, setMarks }: { run: Verd
     {g.notJudged.length > 0 && <details className="fold" open><summary>Nicht beurteilt ({g.notJudged.length})</summary><ul className="vlist">{g.notJudged.map(x => <li key={x}>{at(x)}</li>)}</ul></details>}
     {g.good.length > 0 && <details className="fold" open={!g.points.length && !g.notJudged.length}><summary>Gut gelöst ({g.good.length})</summary><ul className="vlist">{g.good.map(x => <li key={x}>{x}</li>)}</ul></details>}
     {g.minor.length > 0 && <details className="fold"><summary>Kleinigkeiten ({g.minor.length})</summary><ul className="vlist">{g.minor.map(x => <li key={x}>{at(x)}</li>)}</ul></details>}
-    <p className="hint">Beurteilt nach Richtwerten aus guten Platinen. Diese Punkte sperren die Bestellung nicht.</p></section>
+    <p className="hint">Beurteilt nach Richtwerten aus guten Platinen. Das Gutachten sperrt die Bestellung nicht und gibt sie auch nicht frei.</p></section>
 }
 
 export function CritiqueCard({ run, board, onShow, marks, setMarks }: { run: VerdictRun; board: Board; onShow?(i: CritiqueItem): void; marks: boolean; setMarks?(on: boolean): void }) {

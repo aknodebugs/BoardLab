@@ -39,6 +39,7 @@ export interface Gutachten {
   verdict: 'sinnvoll' | 'mit Schwächen' | 'überarbeiten' | /** es gibt offene Verbindungen: Beurteilt ist nur, was schon steht */ 'noch nicht fertig verlegt' | /** zu wenig nachweisbar, weder gut noch schlecht */ 'nicht beurteilt'; /** das Urteil in einem Satz */ text: string
   points: GutachtenPoint[]; /** Kleinkram, je Art eine Zeile */ minor: string[]; /** was gut gelöst ist, nur Gemessenes */ good: string[]; /** was da ist und sich nicht beurteilen ließ, mit Grund */ notJudged: string[]
   /** je Thema, das auf der Platine vorkommt: beurteilt gut, Mangel oder nicht beurteilt */ topics: TopicView[]
+  /** eine Zeile zu Stellen unter den Maßen des Fertigers; leer, wenn keine. Zählt nicht zum Urteil, „sinnvoll" ist keine Bestellfreigabe */ fab: string
 }
 export const GUTACHTEN_MAX = 10
 const SPOTS = 8
@@ -95,7 +96,8 @@ export function gutachten(board: Board): Gutachten {
   if (info.ground.size && board.footprints.length > 1) here.add('Masseflächen')
   let drc: DrcResult | undefined; run('Regelprüfung', () => { drc = runDrc(board) })
   const open = drc?.airwires.length ?? 0, unfinished = open > 0
-  if (drc) { const d = drc; let told: ReadonlySet<Violation> = new Set(); run('Antenne', () => { const a = antennas(x, d); told = a.told; if (a.here) here.add('Antenne') }); run('Übrige Prüfungen', () => otherChecks(x, d, told)) }
+  let fab = ''
+  if (drc) { const d = drc; let told: ReadonlySet<Violation> = new Set(); run('Antenne', () => { const a = antennas(x, d); told = a.told; if (a.here) here.add('Antenne') }); run('Übrige Prüfungen', () => { fab = otherChecks(x, d, told) }) }
   let S: Switching = { nets: new Set(), coils: new Set(), bridges: [] }, M: Measure = { nets: new Map(), near: new Set() }
   run('Schaltschleifen', () => { S = switching(x); if (loops(x, S)) here.add('Schaltschleifen') })
   run('Messleitungen', () => { M = measureLines(x, S); if (M.nets.size) here.add('Messleitungen') })
@@ -124,9 +126,9 @@ export function gutachten(board: Board): Gutachten {
   const text = verdict === 'noch nicht fertig verlegt' ? `${R.measured ? 'Noch nicht fertig verlegt' : 'Noch nicht verlegt'}: ${open === 1 ? 'Eine Verbindung ist' : `${open} Verbindungen sind`} offen.${points.length ? ` Bis hierher fallen auf: ${[bad ? heavy : '', extra].filter(Boolean).join(' und ')}.` : ' Bis hierher fällt nichts auf, ein Urteil gibt es erst danach.'}`
     : verdict === 'überarbeiten' ? `So würde ein erfahrener Entwickler die Platine nicht bestellen: ${heavy}${extra ? ` und ${extra}` : ''}.${gap}`
     : verdict === 'mit Schwächen' ? `${bad ? `${cap(num(bad))} Stelle sollte vor dem Bestellen geändert werden${extra ? `, dazu ${extra}` : ''}` : `${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n sollten' : ' sollte'} vor dem Bestellen angesehen werden`}.${gap}`
-    : verdict === 'sinnvoll' ? `${blank.length ? 'Soweit beurteilt, sind Anordnung und Verlegung sinnvoll' : 'Anordnung und Verlegung sind sinnvoll'}${some ? `. ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n lohnen' : ' lohnt'} noch einen Blick.` : blank.length ? '.' : ', nichts Wesentliches zu ändern.'}${gap}`
+    : verdict === 'sinnvoll' ? `${blank.length ? 'Soweit beurteilt, sind Anordnung und Verlegung sinnvoll' : 'Anordnung und Verlegung sind sinnvoll'}${some ? `. ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n lohnen' : ' lohnt'} noch einen Blick.` : blank.length || fab ? '.' : ', nichts Wesentliches zu ändern.'}${gap}`
     : !board.footprints.length ? 'Noch keine Bauteile auf der Platine, also kein Urteil.' : `Zu wenig ist nachweisbar für ein Urteil über Anordnung und Verlegung.${some ? ` ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n fallen' : ' fällt'} trotzdem auf.` : ''}${gap}`
-  const res: Gutachten = { verdict, text, points, minor, good, notJudged, topics }
+  const res: Gutachten = { verdict, text, points, minor, good, notJudged, topics, fab }
   cache.set(board, res); return res
 }
 

@@ -5,7 +5,10 @@ import type { Board, Footprint, Vec2 } from '../model'
 import { isPin } from '../model'
 import { distToSegment, pointInPoly } from '../geom'
 import { netStats } from '../checks'
+import { netRules } from '../rules'
 import { DRC_LABEL, type DrcKind, type DrcResult, type Violation } from '../drc'
+import { spacingFor } from '../calc/clearance'
+import { isInner } from '../edit/layers'
 import { trackLoads } from '../current/ampacity'
 import { stageFlow } from '../design/spreadPaths'
 import { antennaArea, isAntenna, isConnector, picoAntennaArea } from '../design/place'
@@ -37,24 +40,32 @@ const some = (l: string[], n = 4) => { const u = [...new Set(l)]; return u.lengt
 const mm = (v: number) => `${de(v, v < 10 ? 1 : 0)} mm`
 
 // ================================================================ Befunde der übrigen Prüfungen
-/** Warnungen der Regelprüfung, die Anordnung oder Verlegung betreffen; Druck, Lötstopp, Restring-Empfehlungen und Längenunterschiede unter einem Millimeter sind Kleinkram */
-const LAYOUT_KINDS = new Set<DrcKind>(['mains', 'keepout', 'clearance', 'width', 'via', 'holes', 'holeCu', 'edge', 'outside', 'overlap'])
+/** Maße, die der Fertiger vorgibt. Sie sagen etwas über Preis und Ausschuss, nichts über den Sinn von Anordnung und Verlegung */
+const FAB_KINDS = new Set<DrcKind>(['clearance', 'width', 'via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'mask', 'paste', 'silk'])
 /** Körper dürfen sich im Platzbedarf leicht überlappen (Bestückungsreserve); ab hier stehen die Teile zu eng (mm, Richtwert) */
 const OVERLAP = 0.5
 /** Regeln der Entwurfsprüfung, die Kupfer und Lage beurteilen, nicht den Schaltplan */
 const LAYOUT_RULES: [RegExp, Topic | undefined][] = [[/^antenna|^rf-/, 'Antenne'], [/^kelvin/, 'Messleitungen'], [/^bottleneck|^neck/, 'Versorgungswege'], [/^sensor-place/, 'Wärme'], [/-(layout|copper|place|loop|creepage)$/, undefined]]
 const layoutRule = (r: string) => LAYOUT_RULES.find(([re]) => re.test(r))
 
-/** told: Verstöße, die schon an anderer Stelle stehen (Antennenfeld) */
-export function otherChecks(x: EvidenceCtx, drc: DrcResult, told: ReadonlySet<Violation>): void {
-  const { board } = x, hard = drc.violations.filter(v => v.severity === 'error' && v.kind !== 'open' && !told.has(v)), weak = drc.violations.filter(v => v.severity === 'warn' && !told.has(v))
+/** Gibt die Zeile zur Fertigung zurück: Diese Maße zählen nicht zum Urteil, dürfen aber nicht untergehen. told: Verstöße, die schon an anderer Stelle stehen (Antennenfeld) */
+export function otherChecks(x: EvidenceCtx, drc: DrcResult, told: ReadonlySet<Violation>): string {
+  const { board, c, info } = x
   // Ohne Bahnen kann ein Verstoß nur an der Lage der Teile liegen
-  const side = (l: typeof weak) => !board.tracks.length || l.every(v => v.kind === 'overlap') ? 'anordnung' as const : 'verlegung' as const
-  const near = weak.filter(v => LAYOUT_KINDS.has(v.kind) && (v.kind !== 'overlap' || +(/überlappt um (\d+(?:,\d+)?) mm/.exec(v.text)?.[1] ?? '0').replace(',', '.') > OVERLAP)), rest = weak.filter(v => !near.includes(v))
-  const kinds = (l: typeof weak) => some([...new Set(l.map(v => v.kind))].map(k => `${DRC_LABEL[k]} (${l.filter(v => v.kind === k).length})`), 4)
-  const spots = (l: typeof weak) => l.map((v): Spot => ({ at: v.at, refs: v.refs ?? [], layer: v.layer, value: 1, text: v.text }))
-  if (hard.length) x.point({ key: 'regelfehler', part: side(hard), level: 'wichtig', weight: 9, spots: spots(hard), title: hard.length === 1 ? `Regelverstoß: ${DRC_LABEL[hard[0].kind]}` : `${hard.length} Regelverstöße`, what: `${kinds(hard)}. Zum Beispiel: ${hard[0].text}`, why: hard.some(v => v.kind === 'short') ? 'Zwei Netze berühren sich: So geht die Platine nicht.' : 'Das liegt unter den Grenzen, gegen die geprüft wird: Der Fertiger lehnt ab, oder es gibt Ausschuss. Bei einem anderen Fertigerprofil kann es erlaubt sein.', advice: 'Zuerst beheben, in der Reihenfolge der Regelprüfung im Schritt Layout. Danach erneut ansehen.', veto: true })
-  if (near.length) x.point({ key: 'regelwarnung', part: side(near), level: 'empfehlung', weight: 6, spots: spots(near), title: near.length === 1 ? `Warnung der Regelprüfung: ${DRC_LABEL[near[0].kind]}` : `${near.length} Warnungen der Regelprüfung`, what: `${kinds(near)}. Zum Beispiel: ${near[0].text}`, why: 'Die eigenen Vorgaben der Platine sind verletzt, oder Teile stehen enger als ihr Platzbedarf.', advice: 'Stellen im Schritt Layout ansehen: beheben oder mit Begründung freigeben.', veto: true })
+  const side = (l: Violation[]) => !board.tracks.length || l.every(v => v.kind === 'overlap') ? 'anordnung' as const : 'verlegung' as const
+  // Elektrisch oder Fertigung? Elektrisch sind Kurzschluss, Netzspannung, Trennstrecke, zu schmal für den Strom und ein Loch, das Kupfer durchtrennt. Ein
+  // Abstand ist es, wenn er unter IPC-2221 für die Spannung zwischen den Netzen liegt; ist sie nicht bekannt, wenn die Netzklasse mehr als üblich verlangt.
+  const count = new Map<number, number>(); for (const r of netRules(board, drc.rules)) count.set(r.clearance, (count.get(r.clearance) ?? 0) + 1)
+  const usual = Math.max(drc.fab.space, drc.rules.clearance, [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0)   // was die meisten Netze verlangen
+  const live = (v: Violation) => { const [a, b] = (v.nets ?? []).map(n => info.ground.has(n) ? 0 : c.v(n)); return a !== undefined && b !== undefined ? v.value! < spacingFor(a - b, isInner(v.layer ?? '') ? 'B1' : 'B4') - 1e-6 : !!v.nets && v.limit! > usual + 1e-6 }
+  const maker = (v: Violation) => (FAB_KINDS.has(v.kind) || v.kind === 'board' && v.severity === 'error') && v.electric === undefined && !(v.kind === 'clearance' && live(v))
+  const all = drc.violations.filter(v => v.kind !== 'open' && !told.has(v)), made = all.filter(maker), bad = made.filter(v => v.severity === 'error').length
+  const other = all.filter(v => !made.includes(v)), hard = other.filter(v => v.severity === 'error' && v.kind !== 'keepout'), weak = other.filter(v => !hard.includes(v))
+  const near = weak.filter(v => v.electric || v.kind === 'overlap' && +(/überlappt um (\d+(?:,\d+)?) mm/.exec(v.text)?.[1] ?? '0').replace(',', '.') > OVERLAP || ['short', 'mains', 'keepout', 'outside'].includes(v.kind)), rest = weak.filter(v => !near.includes(v))
+  const kinds = (l: Violation[]) => some([...new Set(l.map(v => v.kind))].map(k => `${DRC_LABEL[k]} (${l.filter(v => v.kind === k).length})`), 4)
+  const spots = (l: Violation[]) => l.map((v): Spot => ({ at: v.at, refs: v.refs ?? [], layer: v.layer, value: 1, text: v.text }))
+  if (hard.length) x.point({ key: 'regelfehler', part: side(hard), level: 'wichtig', weight: 9, spots: spots(hard), title: hard.length === 1 ? `Regelverstoß: ${DRC_LABEL[hard[0].kind]}` : `${hard.length} Regelverstöße`, what: `${kinds(hard)}. Zum Beispiel: ${hard[0].text}`, why: hard.some(v => v.kind === 'short') ? 'Zwei Netze berühren sich: So geht die Platine nicht.' : 'So arbeitet die Platine nicht sicher, oder sie lässt sich nicht bestücken.', advice: 'Zuerst beheben, in der Reihenfolge der Regelprüfung im Schritt Layout. Danach erneut ansehen.', veto: true })
+  if (near.length) x.point({ key: 'regelwarnung', part: side(near), level: 'empfehlung', weight: 6, spots: spots(near), title: near.length === 1 ? `Warnung der Regelprüfung: ${DRC_LABEL[near[0].kind]}` : `${near.length} Warnungen der Regelprüfung`, what: `${kinds(near)}. Zum Beispiel: ${near[0].text}`, why: 'Ein Teil oder Kupfer steht, wo es nach den Vorgaben der Platine nicht hingehört, oder eine Engstelle führt viel Strom.', advice: 'Stellen im Schritt Layout ansehen: beheben oder mit Begründung freigeben.', ...(near.some(v => v.kind === 'mains') ? { veto: true as const } : {}) })
   if (rest.length) x.point({ key: 'regelrest', part: 'verlegung', level: 'hinweis', weight: 1, spots: spots(rest), title: 'Weitere Warnungen der Regelprüfung', small: `Regelprüfung: ${rest.length === 1 ? 'eine Warnung' : `${rest.length} Warnungen`} zu ${kinds(rest)}`, what: '', why: '', advice: '' })
 
   const review = designReview(board), by = new Map<string, ReviewFinding[]>()
@@ -66,6 +77,8 @@ export function otherChecks(x: EvidenceCtx, drc: DrcResult, told: ReadonlySet<Vi
   }
   const plan = review.filter(f => !layoutRule(f.rule) && !f.unknown && (f.severity === 'error' || f.severity === 'warn'))
   if (plan.length) x.point({ key: 'schaltung', part: 'anordnung', level: 'hinweis', weight: 3, spots: [], title: 'Offene Warnungen zur Schaltung', small: `Die Schaltung beurteilt das Gutachten nicht. Dort ${plan.length === 1 ? 'steht eine Warnung' : `stehen ${plan.length} Warnungen`} unter „Befunde“, z. B. ${plan[0].title}`, what: '', why: '', advice: '' })
+  const tally = [...new Set(made.map(v => v.kind))].map(k => `${DRC_LABEL[k]} ${made.filter(v => v.kind === k).length}`)
+  return made.length ? `Fertigung: ${made.length === 1 ? 'eine Stelle' : `${made.length} Stellen`} gegen Profil ${drc.fab.name}${board.rules ? ' und Platinenregeln' : ''}, siehe Regelprüfung (${tally.join(', ')}${bad ? `; Fehler: ${bad}` : ', nur Warnungen'})` : ''
 }
 
 // ================================================================ Antenne
