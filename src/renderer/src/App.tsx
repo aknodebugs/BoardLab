@@ -103,6 +103,7 @@ import { Icon } from './icons'
 import { useTheme, THEME_LABEL } from './theme'
 import { countFindings, type StepCounts } from './statusJob'
 import { SheetHost } from './sheets'
+import { useSheetsVersion } from './sheetStore'
 import { HeadBar, ELECTRIC_KEY, type HeadCard } from './headBar'
 import { inverse, renameByRef, renameInputs, renameSim, renameTerms, type RefMap } from '@core/schematic/refs'
 import { InputTrail, readInputs, withInputs } from './boardInputs'
@@ -385,11 +386,12 @@ export function App() {
   const [fwError, setFwError] = useState('')
 
   const pkgs = useMemo(() => board ? new Map(board.footprints.map(f => [f.ref, classify(f)])) : new Map(), [board])
+  const blattStand = useSheetsVersion() // Datenblätter kommen nach dem Öffnen und lassen sich entfernen: Grenzen, Wärmewiderstände und Spannungen hängen daran
   const resolveAll = useCallback((s: Record<string, string>) => {
     const m = new Map<string, ResolvedPart>()
     if (board) for (const f of board.footprints) { const pk = pkgs.get(f.ref); if (f.ref && pk) m.set(f.ref, resolvePart(f, pk, lib, s[f.ref])) }
     return m
-  }, [board, pkgs, lib])
+  }, [board, pkgs, lib, blattStand]) // eslint-disable-line react-hooks/exhaustive-deps
   const resolved = useMemo(() => resolveAll(sinks), [resolveAll, sinks])
   useEffect(() => { remember('boardlab:parts', JSON.stringify(lib)) }, [lib])
 
@@ -818,7 +820,7 @@ export function App() {
     const m = new Map<string, number>()
     if (board) try { for (const [n, v] of netVoltages(board)) if (Number.isFinite(v.v)) m.set(board.nets[n], v.v) } catch { /* ohne Spannungen */ }
     return m
-  }, [board])
+  }, [board, blattStand]) // eslint-disable-line react-hooks/exhaustive-deps
   const flowPlan = useMemo(() => board ? planFlow(board, curTerms, autoPower, effPowers, netVolts) : { terms: {}, parts: [], ready: [], open: [] }, [board, curTerms, autoPower, effPowers, netVolts])
   const planSig = useMemo(() => JSON.stringify(flowPlan.ready.map(n => [n, flowPlan.terms[n]])) + '|' + (settings.outerCopperOz ?? ''), [flowPlan, settings.outerCopperOz])
   const partLoads = useMemo(() => new Map(flowPlan.parts.map(p => [p.ref, p])), [flowPlan])
