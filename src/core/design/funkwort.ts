@@ -12,8 +12,6 @@ const CODE = 'queue|mutex|semaph|stack|task|prio|delay|interrupt|timer\\b', CODE
 const CODE_TEXT = /freertos|\brtos\b|mutex|semaph|multi-?thread|\btasks?\b|\bkern \d|\bcore \d/
 /** Was ein Gewinde trägt. Geräte wie „Ventilsteuerung" oder „Zwischenstecker" enden anders oder sind ausgenommen */
 const MECH = /(?<!zwischen|funk|smart[- ]?|wlan[- ]?)(?:buchse|gehäuse|schraube|mutter|bolzen|hülse|abstandshalter|klemme|stecker|verschraubung|durchführung|flansch|stutzen|nippel|rohr|fitting|fassung|einsatz|deckel|kühlkörper|bohrung|sockel|steckverbinder|halterung|standoff|spacer|insert|screw|bolt|nut|socket|connector|housing|enclosure|gland|heatsink|terminal|hole)(?:n|s|es|en|r)?$/
-const NOT = '(?:ohne|kein\\w*|weder|without|no|neither)'
-
 /** Vom Satzteil bis „mit Thread": Welches Hauptwort trägt es? „aus Messing", „in schwarz" stehen dazwischen */
 const bearer = (pre: string) => pre.replace(/\s+(?:aus|in|von|of|made of)\s+[\wäöüß-]+$/, '').split(/\s+/).at(-1) ?? ''
 
@@ -22,8 +20,6 @@ function isRadio(t: string, a: number): boolean {
   if (COMPOUND.test(post) || /open$/.test(pre) || /\bmatter\s+(?:over|über|via|per|mit|with)\s+$/.test(pre)) return true
   if (/^ kann\b/.test(post) && !CODE_TEXT.test(t)) return true
   if (!AFTER.test(post) || CODE_AFTER.test(post)) return false
-  // „ohne Zigbee, Thread und Matter": Die Verneinung gilt für die ganze Aufzählung, wenn sie nur Funkwörter enthält
-  if (new RegExp(`\\b${NOT}\\s+(?:${RADIO}${AND}(?:${PREP}\\s+)?)+$`).test(pre) && (/(?:und|oder|sowie|noch|and|or|nor)\s+$/.test(pre) || new RegExp(`^(?:${AND}${RADIO})*\\s+(?:und|oder|sowie|and|or)\\s+${RADIO}`).test(post))) return false
   const part = pre.split(/[,;.:(](?=\s)/).at(-1)!, near = new RegExp(`${RADIO}${AND}(?:${PREP}\\s+)?$`).test(pre), next = new RegExp(`^${AND}(?:${PREP}\\s+)?${RADIO}`).test(post)
   const way = /(?:^|\s)(über|per|via|over|mit|with)\s+$/.exec(part)
   if (way) {
@@ -31,10 +27,25 @@ function isRadio(t: string, a: number): boolean {
     return !/mit|with/.test(way[1]) || !CODE_TEXT.test(t)
   }
   if (CODE_TEXT.test(t)) return false
-  if (near || /\bfunk(?!tion)\w*(?::|\s+(?:nur|als))?\s+$/.test(pre) || (/\b(?:sondern|lieber|but|rather)\s+$/.test(pre) && new RegExp(RADIO).test(pre))) return true
+  if (near || /\bfunk(?!tion)\w*(?::|\s+(?:nur|als))?\s+$/.test(pre) || (/\b(?:sondern|lieber|aber|dafür|jedoch|soll|nur|but|rather|only)\s+$/.test(pre) && (next || new RegExp(RADIO).test(pre)))) return true
+  // „WLAN-Schalter ohne Relais, Thread, 12 V": wahrscheinlich Funk, aber gewollt oder nicht? Das klärt gewollt() in requirements.ts
+  if (new RegExp(RADIO).test(pre) && inVerneinterListe(t, a, a + 6) === 'unklar') return true
   if (next) return /(?:^|[,;.:(]\s*|\s(?:und|oder|and|or)\s+)$/.test(pre)
   // Letztes Glied einer Aufzählung („WLAN-Schalter mit Relais und Thread"): Funk muss sonst im Satz stehen, ein Gehäuse davor darf es nicht
   return /\s(?:und|sowie|and)\s+$/.test(part) && !part.split(/\s+/).some(w => MECH.test(w)) && (SMART.test(t) || new RegExp(RADIO).test(pre))
 }
 /** Text gleicher Länge, in dem „thread" nur noch dort steht, wo es nicht das Funknetz meint; das Funknetz heißt darin „zigbee" wie der andere Funk nach IEEE 802.15.4 */
 export const mitFunkwort = (t: string): string => t.replace(/thread\b/g, (m, a: number) => (/(?:^|[^\wäöüß]|open)$/.test(t.slice(0, a)) && isRadio(t, a) ? 'zigbee' : m))
+
+/** Womit nach einer Verneinung etwas Neues beginnt: ein Gegensatz, ein Verhältniswort, eine Zahl oder ein Verb */
+const FRESH = '(?:mit|aber|sondern|dafür|jedoch|nur|lieber|für|an|am|auf|über|per|via|in|im|with|but|for|at|on|only|rather|ist|sind|soll\\w*|muss|kann|hat|braucht|wird|will|möchte|schaltet|steuert|misst|liest|zeigt|is|are|has|needs|should|must|can|ohne|kein\\w*|without|no)(?![\\wäöüß])'
+const ITEM = `(?!${FRESH})[a-zäöüß][\\wäöüß./²-]*(?:\\s+(?!${FRESH}|(?:und|oder|sowie|noch|and|or|nor)\\s)[a-zäöüß][\\wäöüß./²-]*){0,2}`
+const LIST = new RegExp(`(?:^|[^\\wäöüß])(?:ohne|kein(?:e[nrms]?)?|weder|without|no|neither)\\s+${ITEM}(?:\\s*,\\s*${ITEM})*(\\s*,\\s*|\\s+(?:und|oder|sowie|noch|and|or|nor)\\s+)$`), CLOSED = new RegExp(`^(?:[\\wäöüß-]*)(?:\\s*,\\s*${ITEM})*\\s+(?:und|oder|sowie|and|or)\\s+${ITEM}`)
+/**
+ * Steht die Fundstelle [a, b) als weiteres Glied in einer verneinten Aufzählung? „ohne WLAN, Thread und Relais" verneint alle drei. „ohne WLAN, Thread, 12 V" kann
+ * beides heißen, ebenso „ohne Akku, Thread und 2 Relais": Dann ist es 'unklar', und der Entwurf fragt, statt zu raten.
+ */
+export function inVerneinterListe(t: string, a: number, b: number): 'ja' | 'unklar' | undefined {
+  const m = LIST.exec(t.slice(Math.max(0, a - 120), a)); if (!m) return undefined
+  return !m[1].includes(',') || CLOSED.test(t.slice(b)) ? 'ja' : 'unklar'
+}

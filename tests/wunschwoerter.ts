@@ -1,6 +1,6 @@
 // Ein Wort, mehrere Bedeutungen: „Thread" als Funknetz, Gewinde oder Programmfaden, „Pico" als Steckmodul, Vorsatz oder Bauform.
 //   npx tsx tests/wunschwoerter.ts
-import { checkRequirements, parseRequirements } from '../src/core/design/requirements'
+import { checkRequirements, openQuestions, parseRequirements } from '../src/core/design/requirements'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -20,6 +20,12 @@ const TABELLE: [was: string, mcu: string | undefined, saetze: string[]][] = [
     'ESP32 mit WLAN und Thread mit hoher Priorität, 12 V', 'ESP32 mit WLAN, eigener Thread und Queue, 12 V', 'ESP32 mit WLAN, Thread und Mutex in FreeRTOS, 12 V', 'ESP32 mit Bluetooth, ein Thread pro Kanal, 12 V']],
   ['Thread verneint', 'esp32s3', [
     'WLAN-Schalter ohne Thread und Zigbee, 12 V', 'WLAN-Schalter ohne ein Thread, 12 V', 'WLAN-Schalter, kein Thread, 12 V', 'WLAN-Schalter ohne Zigbee und Thread, 12 V', 'WLAN-Schalter ohne Zigbee, Thread und Matter, 12 V', 'WLAN-Schalter, weder Zigbee noch Thread, 12 V', 'WLAN-Schalter, Thread nicht nötig, 12 V', 'WLAN switch without Thread, 12 V', 'WLAN-Schalter statt Thread, 12 V', 'WLAN-Schalter ohne das Thread-Netz, 12 V']],
+  ['Verneinte Aufzählung ohne anderen Hinweis: offen', '-', [
+    'ohne WLAN, Thread und Relais, 12 V', 'Schalter ohne WLAN, Bluetooth und Thread, 12 V', 'ohne Relais, Thread und WLAN, 12 V', 'Schalter, kein WLAN, Zigbee oder Thread, 12 V', 'switch without WiFi, Thread and relay, 12 V', 'Schalter ohne WLAN und Thread, 12 V']],
+  ['Nicht eindeutig: offen', '-', ['Schalter ohne WLAN, Thread, 12 V', 'WLAN-Schalter ohne Relais, Thread, 12 V', 'Schalter ohne Display, Zigbee, 12 V', 'Schalter ohne Akku, Thread und 2 Relais, 12 V']],
+  ['Verneinung endet', 'esp32c6', [
+    'ohne WLAN, aber Thread und Relais, 12 V', 'ohne WLAN, mit Thread und Relais, 12 V', 'Schalter ohne Display. Thread und WLAN, 12 V', 'ohne Relais, dafür Thread und WLAN, 12 V', 'Schalter ohne Display, soll Thread und WLAN können, 12 V', 'Schalter mit Thread, ohne Relais und Display, 12 V']],
+  ['Verneinte Aufzählung neben einem Controller', 'esp32s3', ['ESP32 ohne Zigbee, Thread und Relais, 12 V', 'WLAN-Schalter ohne Display, Thread und Relais, 12 V', 'ESP32 ohne Display, WLAN, 12 V', 'ESP32-S3 ohne Relais, Thread und Display, 12 V']],
   ['Pico verneint', 'rp2040', [
     'ohne einen Pico mit RP2040, 2 LEDs, USB-C', 'ohne Pico mit RP2040, 2 LEDs, USB-C', 'RP2040 ohne einen Pico, 2 LEDs, USB-C', 'RP2040 ohne den Raspberry Pi Pico, 2 LEDs, USB-C', 'RP2040, aber nicht als ein Pico, USB-C', 'RP2040 statt einem Pico, USB-C', 'RP2040 statt eines Pico, USB-C', 'kein Pico, sondern RP2040, USB-C', 'keinen Raspberry Pi Pico, sondern RP2040, USB-C', 'RP2040 without a Pico, 2 LEDs, USB-C', 'RP2040 instead of the Pico, USB-C', 'nicht den fertigen Pico, sondern den RP2040, USB-C', 'RP2040 anstelle des Pico, USB-C']],
   ['Pico als Vorsatz oder Bauform', 'rp2040', [
@@ -31,7 +37,7 @@ const TABELLE: [was: string, mcu: string | undefined, saetze: string[]][] = [
   ['Pico 2', 'rp2350', ['Pico 2 mit 2 LEDs, USB', 'Raspberry Pi Pico 2 mit Pico-Blade-Stecker, USB']]
 ]
 let n = 0
-for (const [was, soll, saetze] of TABELLE) for (const s of saetze) { n++; const r = parseRequirements(s), ist = r.known.includes('mcu') ? r.req.mcu : undefined; ok(ist === soll || (soll === undefined && ist !== 'esp32c6'), `${was}: ${s} → ${ist}${ist === soll ? '' : ` statt ${soll ?? 'offen'}`}`) }
+for (const [was, soll, saetze] of TABELLE) for (const s of saetze) { n++; const r = parseRequirements(s), ist = r.known.includes('mcu') ? r.req.mcu : undefined; ok(ist === (soll === '-' ? undefined : soll) && (soll !== '-' || openQuestions(r.req, r.known).some(q => q.field === 'mcu')) || (soll === undefined && ist !== 'esp32c6'), `${was}: ${s} → ${ist}${ist === soll ? '' : ` statt ${soll ?? 'offen'}`}`) }
 // Ein festgelegter Controller ohne diesen Funk wird nur gesperrt, wenn wirklich das Funknetz gemeint ist
 for (const [s, sperrt] of [['ESP32-S3 mit Thread und Relais, 12 V', true], ['ESP32-S3 mit Buchse mit Thread, 12 V', false], ['STM32F103 im Gehäuse mit Thread, 12 V', false], ['ESP32-S3 ohne Zigbee und Thread, 12 V', false]] as const) ok(checkRequirements(parseRequirements(s).req).some(i => /Zigbee\/Thread/.test(i.text)) === sperrt, `${s}: ${sperrt ? 'gesperrt' : 'frei'}`)
 console.log(`${n} Sätze`); console.log(failed ? `\n${failed} FEHLER` : '\nalles in Ordnung')
