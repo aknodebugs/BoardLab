@@ -1,0 +1,99 @@
+// Was der Leistungsbaum an die übrigen Rechnungen weitergibt: Ströme und Spannungen für die Verlustleistung je Bauteil, Quellen und Lasten
+// je Netz für Spannungsabfall, Engstellen und Kupferwärme. Dazu die Betriebsfälle (Last in Prozent, Tastgrad, Dauer).
+//
+// Ohne Angaben an den Steckern (Board.plugs fehlt) ändert sich nichts: Dann kommt genau heraus, was autoPower.ts allein liefert.
+// Ein Strom aus dem Baum schließt eine Frage nur, wenn der Baum das Netz vollständig kennt. Sonst bleibt das Bauteil offen, sein Wert ist ein Mindestwert.
+import { isPin, type Board, type Footprint } from '../model'
+import type { Input } from '../calc/basis'
+import { classify } from '../packages'
+import { catalogLimits } from '../parts/catalog'
+import { resolvePart } from '../parts/resolve'
+import { rdsHot } from '../thermal/losses'
+import { netVoltages, type NetVoltage } from '../review/voltages'
+import { autoPowers, unproven, type AutoPower, type AutoPowerInput } from '../thermal/autoPower'
+import { netCurrents } from './ampacity'
+import type { LoadCase } from './plugInput'
+import { planFlow, type FlowPlan, type NetTerms } from './flow'
+import { ampSay, powerTree, RETURN, wattSay, type NetFlow, type PowerTree } from './tree'
+
+export const activeCase = (b: Board): LoadCase | undefined => b.loadCases?.find(c => c.on)
+
+const treeOf = (b: Board): PowerTree | undefined => { if (!b.plugs) return undefined; try { return powerTree(b) } catch { return undefined } }
+const clean = (n: string) => n.replace(/^\//, '')
+
+/** Strom je Netz aus dem Baum (Effektivwert), für die Übersicht je Netz */
+export function treeAmps(board: Board): Map<string, { a: number; complete: boolean; why: string }> {
+  const d = Math.sqrt(activeCase(board)?.duty ?? 1)
+  return new Map([...treeOf(board)?.flows.values() ?? []].filter(f => f.eff > 0).map(f => [board.nets[f.net], { a: f.eff * d, complete: f.complete, why: f.why[0] ?? '' }]))
+}
+
+const why = (t: PowerTree, f: NetFlow, b: Board) => `aus Versorgung und Last hergeleitet${f.complete ? '' : ', Mindestwert'}: ${clean(b.nets[f.net])} führt ${ampSay(f.amps)}${f.eff > f.amps * 1.05 ? `, effektiv ${ampSay(f.eff)}` : ''}${t.sources.length > 1 ? ', die stärkste Quelle allein gerechnet' : ''}`
+
+/** Verlustleistung je Bauteil: autoPowers mit den Strömen, Spannungen und Einschaltanteilen des Leistungsbaums */
+export function plugPowers(input: AutoPowerInput): AutoPower[] {
+  const { board } = input, t = treeOf(board); if (!t?.ready) return autoPowers(input)
+  const volts = new Map(input.volts ?? netVoltages(board)); for (const [n, v] of t.volts) if (!volts.has(n) && !t.ac.has(n)) volts.set(n, { v, nom: v, how: 'aus Versorgung und Windungsverhältnis', derived: true, sources: [] } satisfies NetVoltage)
+  const own = input.currents ?? netCurrents(board), loss = { ...input.loss }; for (const [ref, duty] of Object.entries(t.duty)) loss[ref] = { duty, ...loss[ref] }
+  const run = (hi: boolean) => {
+    const currents = new Map([...t.flows.values()].filter(f => f.amps > 0 && !t.ac.has(f.net)).map(f => [f.net, { current: (f.rectified ? f.amps : f.eff) * (hi && f.amps ? f.hi / f.amps : 1), from: 'schaltung' as const, how: why(t, f, board) }]))
+    for (const [n, c] of own) if (c.from === 'net' || !currents.has(n)) currents.set(n, c as { current: number; from: 'schaltung'; how: string })
+    return autoPowers({ ...input, volts, loss, currents })
+  }
+  const plain = new Map(autoPowers(input).map(a => [a.ref, a])), list = run(false), top = new Map(run(true).map(a => [a.ref, a])), byRef = new Map(board.footprints.map(f => [f.ref, f])), duty = activeCase(board)?.duty ?? 1
+  const nets = (f: Footprint | undefined) => [...new Set((f?.pads ?? []).filter(p => p.net && isPin(p)).map(p => p.net))]
+  // Verlust, den der Wirkungsgrad einer Stufe verlangt und den ihre Bauteile noch nicht erklären: auf die offenen Teile verteilt, sichtbar als Schätzung
+  const rest = new Map<string, { w: number; hi: number; title: string }>()
+  for (const s of t.stages) {
+    const l = list.filter(a => s.refs.includes(a.ref)), open = l.filter(a => a.how === 'offen' || a.how === 'grob' && a.vague === 'offen'), sum = l.filter(a => !open.includes(a)).reduce((k, a) => k + (a.w ?? 0), 0); if (!open.length) continue
+    // Baustein mit eingebauten Schaltern und Übertrager tragen erfahrungsgemäß mehr als ein einzelner Transistor oder eine Drossel (Richtwert)
+    const share = (ref: string) => /^(U|IC|PS)\d/.test(ref) ? 6 : /^T\d/.test(ref) ? 2 : 1, all = open.reduce((k, a) => k + share(a.ref), 0)
+    for (const a of open) rest.set(a.ref, { w: Math.max(0, s.loss[0] - sum) * share(a.ref) / all, hi: Math.max(0, s.loss[2] - sum) * share(a.ref) / all, title: s.title })
+  }
+  const gndNets = new Set([...t.flows.values()].filter(x => x.why[0] === RETURN).map(x => x.net)), back = new Map<string, number>()
+  for (const n of gndNets) for (const x of t.flows.get(n)!.outs) { const f = byRef.get(x.ref), l = nets(f); if (/^(Q|T|M)\d/.test(x.ref) && l.length === 3 && l.filter(m => gndNets.has(m)).length === 2) back.set(x.ref, Math.max(back.get(x.ref) ?? 0, t.flows.get(n)!.outs.filter(y => y.ref === x.ref).reduce((k, y) => k + y.amps, 0))) }
+  return list.map(a => {
+    const f = byRef.get(a.ref), mine = nets(f).map(n => t.flows.get(n)).filter((x): x is NetFlow => !!x && x.amps > 0), least = mine.filter(x => !x.complete && x.why[0] !== RETURN && own.get(x.net)?.from !== 'net'), hi = top.get(a.ref), r = rest.get(a.ref)
+    let q: AutoPower = a
+    // Kennt der Baum den Strom, fehlt aber ein Bauteilwert, gilt eine belegte Obergrenze aus der Schaltung weiter
+    const before = plain.get(a.ref); if (a.how === 'offen' && before && !unproven(before)) q = before
+    // Verpolschutz oder Trennung in der Masseleitung: Der ganze Rückstrom fließt hindurch, geteilt auf die gleichen Transistoren daneben
+    const gnd = back.get(a.ref); if (gnd && f && unproven(a) && q === a) {
+      const d = resolvePart(f, input.pkgs.get(a.ref) ?? classify(f), input.lib).data, r25 = d?.rdsOn ?? catalogLimits(f)?.part?.rdsOn
+      if (r25) { const R = r25 * rdsHot(d?.vdsMax, 125) / 1000, w = gnd * gnd * R; return { ...a, w: w * duty, how: 'berechnet', vague: 'offen', current: gnd, note: `I²·R mit ${ampSay(gnd)} Rückstrom und ${String(+(R * 1000).toPrecision(3)).replace('.', ',')} mΩ warm (Mindestwert)`, basis: { method: 'I²·Rds(on) bei 125 °C', inputs: [{ name: 'Strom', value: ampSay(gnd), trust: 'geschaetzt', source: 'Rückstrom aus Versorgung und Last hergeleitet', ref: a.ref }], limits: ['Lasten ohne Angabe fehlen im Strom'] } } }
+      return { ...a, note: `${ampSay(gnd)} Rückstrom fließen hindurch, der Einschaltwiderstand ist nicht bekannt`, how: 'offen', w: undefined, basis: { method: 'I²·Rds(on)', inputs: [{ name: 'Einschaltwiderstand', value: '', trust: 'fehlt', ref: a.ref, ask: `Welchen Einschaltwiderstand hat ${a.ref} (${f.value})?` }] } }
+    }
+    if (r && r.w > 0) { const input: Input = { name: 'Verlust der Stufe', value: wattSay(r.w), trust: 'geschaetzt', source: `${r.title}: Verlust laut Wirkungsgrad abzüglich der gerechneten Bauteile, auf die offenen Teile verteilt`, ref: a.ref }; q = { ...a, w: r.w, how: 'grob', vague: 'offen', note: `Anteil am Verlust von ${r.title}, aus dem Wirkungsgrad geschätzt`, basis: { method: 'Verlust der Stufe aus dem Wirkungsgrad, auf die offenen Teile verteilt (Schätzung)', lo: 0, hi: Math.max(r.w, r.hi), inputs: [input, ...(a.basis?.inputs ?? []).filter(x => x.ask)], limits: ['Die Verteilung auf die Bauteile ist nicht gerechnet'] } } }
+    else if (a.w !== undefined && q === a) {
+      const max = hi?.basis?.hi ?? hi?.w; if (max !== undefined && max > (a.basis?.hi ?? a.w)) q = { ...q, basis: { ...(a.basis ?? { method: a.note }), hi: max } }
+      if (least.length && a.current !== undefined && unproven(before ?? a)) q = { ...q, vague: 'offen', note: `${a.note} (Mindestwert: ${least[0].why[0] ?? 'Strom nicht vollständig bekannt'})` }
+    }
+    // Der Baum darf eine Frage nur schließen, wenn er alle Lastwege kennt
+    if (least.length && !unproven(q) && before && unproven(before)) q = { ...q, vague: 'offen', note: `${q.note} (Mindestwert: ${least[0].why[0] ?? 'Strom nicht vollständig bekannt'})` }
+    return duty < 1 && q.w !== undefined ? { ...q, w: q.w * duty, note: `${q.note}, gemittelt über ${Math.round(duty * 100)} % Einschaltzeit`, ...(q.basis ? { basis: { ...q.basis, ...(q.basis.lo !== undefined ? { lo: q.basis.lo * duty } : {}), ...(q.basis.hi !== undefined ? { hi: q.basis.hi * duty } : {}) } } : {}) } : q
+  })
+}
+
+/** So viele Netze rechnet ein Lauf aus dem Baum, die mit dem größten Strom zuerst */
+export const TREE_NETS = 24
+/** Quellen und Lasten je Netz aus dem Baum, für Spannungsabfall und Engstellen */
+export function treeTerms(board: Board, max = TREE_NETS): { terms: NetTerms; left: string[] } {
+  const t = treeOf(board), terms: NetTerms = {}, left: string[] = []; if (!t) return { terms, left }
+  const parts = new Map(board.footprints.map(f => [f.ref, f])), d = Math.sqrt(activeCase(board)?.duty ?? 1), top = Math.max(0, ...[...t.flows.values()].map(f => f.eff))
+  for (const f of [...t.flows.values()].sort((a, b) => b.eff - a.eff)) {
+    if (f.eff < Math.max(0.02, top / 500)) continue
+    const name = board.nets[f.net], sum = (l: NetFlow['ins']) => { const m = new Map<string, number>(); for (const x of l) m.set(x.ref, (m.get(x.ref) ?? 0) + x.amps); return m }, ins = sum(f.ins), outs = sum(f.outs)
+    // Fließt in ein Teil abwechselnd Strom hinein und heraus (Wicklung), zählt es als Quelle; die übrigen Gegenstellen sind Lasten
+    const both = [...ins.keys()].filter(r => outs.has(r)); if (both.length) for (const r of both) { outs.delete(r); for (const [k, a] of ins) if (!both.includes(k)) { outs.set(k, (outs.get(k) ?? 0) + a); ins.delete(k) } }
+    const pads = (ref: string) => [...new Set((parts.get(ref)?.pads ?? []).filter(p => p.net === f.net && isPin(p) && p.num).map(p => p.num))]
+    const src = [...ins.keys()].flatMap(ref => pads(ref).map(pad => ({ ref, pad, role: 'source' as const, current: 0 }))), load = [...outs].flatMap(([ref, a]) => { const l = pads(ref); return l.map(pad => ({ ref, pad, role: 'load' as const, current: a * d / l.length })) }).filter(x => x.current > 1e-6)
+    if (!src.length || !load.length) continue
+    if (Object.keys(terms).length >= max) { left.push(clean(name)); continue }
+    terms[name] = [...src, ...load]
+  }
+  return { terms, left }
+}
+/** Plan der Stromrechnung: eigene Angaben je Pin gehen vor, die übrigen Netze kommen aus dem Baum */
+export function plugFlow(board: Board, own: NetTerms, auto: AutoPower[], eff: Record<string, number>, volts?: Map<string, number>): FlowPlan & { fromTree: string[] } {
+  const plan = planFlow(board, own, auto, eff, volts), { terms } = treeTerms(board), fromTree = Object.keys(terms).filter(n => !own[n]?.length); if (!fromTree.length) return { ...plan, fromTree }
+  return { ...plan, terms: { ...plan.terms, ...Object.fromEntries(fromTree.map(n => [n, terms[n]])) }, ready: [...new Set([...plan.ready, ...fromTree])], open: plan.open.filter(x => !fromTree.includes(x.net)), fromTree }
+}
