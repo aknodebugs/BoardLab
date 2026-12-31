@@ -138,11 +138,18 @@ export class Firmware implements Rt, Kern {
 
   // ---------- Pins ----------
   private drive(pin: number, w: Wave) { this.usedPins.add(pin); this.tones.delete(pin); this.io.drive(pin, w) }
-  private wave(f: number, duty: number): Wave {
+  /** t0: Beginn der High-Phase in s. Ohne Angabe beginnen alle Perioden zugleich, wie bei Kanälen am selben Timer */
+  private wave(f: number, duty: number, t0 = 0): Wave {
     const v = this.io.vio
-    return !(duty > 0) || !(f > 0) ? dc(0) : duty >= 1 ? dc(v) : { kind: 'pwm', v0: 0, v1: v, f, duty, tr: Math.min(50e-9, 0.02 / f) }
+    return !(duty > 0) || !(f > 0) ? dc(0) : duty >= 1 ? dc(v) : { kind: 'pwm', v0: 0, v1: v, f, duty, tr: Math.min(50e-9, 0.02 / f), ...(t0 ? { t0 } : {}) }
   }
-  private drop(pin: number) { this.pwms.delete(pin); for (const c of this.chan.values()) c.pins = c.pins.filter(p => p !== pin) }
+  /** Pins mit umgekehrtem LEDC-Ausgang und was zuletzt an jedem LEDC-Pin eingestellt war */
+  private invers = new Set<number>(); private zuletzt = new Map<number, { f: number; duty: number }>()
+  private led(pin: number, f: number, duty: number) {
+    this.zuletzt.set(pin, { f, duty })
+    this.drive(pin, !this.invers.has(pin) ? this.wave(f, duty) : duty > 0 && f > 0 ? this.wave(f, 1 - duty, Math.min(1, duty) / f) : dc(this.io.vio))
+  }
+  private drop(pin: number) { this.pwms.delete(pin); this.invers.delete(pin); this.zuletzt.delete(pin); for (const c of this.chan.values()) c.pins = c.pins.filter(p => p !== pin) }
   pinMode(pin: number, m: number): void {
     this.usedPins.add(pin); this.drop(pin); this.mode.set(pin, m); this.tones.delete(pin)
     if (this.target.id === 'avr' && m !== 1) this.latch.set(pin, m === 2 ? 1 : 0) // Pull-up und Ausgangspegel sind dort dasselbe Bit (wiring_digital.c)
@@ -174,11 +181,12 @@ export class Firmware implements Rt, Kern {
   pwm(pin: number, v: number): void {
     this.mode.set(pin, 1); this.latch.set(pin, v > 0 ? 1 : 0)
     const max = this.def.max, own = this.pwms.get(pin), f = own?.f ?? this.def.f
-    if (this.target.id === 'esp32') { const res = own?.res ?? 8; if (!own) this.pwms.set(pin, { f, res }); this.drive(pin, this.wave(f, this.ledcDuty(v, res))); return }
+    if (this.target.id === 'esp32') { const res = own?.res ?? 8; if (!own) this.pwms.set(pin, { f, res }); this.led(pin, f, this.ledcDuty(v, res)); return }
     if (this.target.id === 'avr') { // Timer 0 (Uno: Pins 5 und 6) schaltet einen Takt später ab; Pins ohne Timer kennen nur an und aus
       const f0 = this.target.pwm?.[pin], t0 = f0 === 980 || (this.target.chip === 'attiny85' && pin < 2), d = v <= 0 ? 0 : v >= 255 ? 1 : t0 ? (v + 1) / 256 : v / 255
       if (!f0) { this.note(`analogWrite(${pin}, …): Dieser Pin kann am ${this.target.chip ? AVR_CHIPS[this.target.chip].name : this.target.name} kein PWM. Ab 128 schaltet er ein, darunter aus.`); this.drive(pin, dc(v >= 128 ? this.io.vio : 0)); return }
-      this.drive(pin, this.wave(f * f0 / 490, d)); return
+      // Timer 0 zählt nur aufwärts, die übrigen auf und ab: Dort liegt High mittig um den Umkehrpunkt
+      const fp = f * f0 / 490; this.drive(pin, this.wave(fp, d, t0 ? 0 : -d / 2 / fp)); return
     }
     this.drive(pin, this.wave(f, v / max))
   }
@@ -195,18 +203,19 @@ export class Firmware implements Rt, Kern {
     if (f * 2 ** res > 80e6) { this.note(`LEDC: ${f} Hz mit ${res} Bit schafft der ESP32 nicht, er bräuchte dafür ${Math.round(f * 2 ** res / 1e6)} MHz statt 80 MHz Takt. Der Pin gibt kein PWM aus – weniger Bit oder weniger Hertz wählen.`); return false }
     return true
   }
-  ledc(what: 'setup' | 'pin' | 'attach' | 'write' | 'tone' | 'detach', a: number, b = 0, c = 0): number {
+  ledc(what: 'setup' | 'pin' | 'attach' | 'write' | 'tone' | 'invert' | 'detach', a: number, b = 0, c = 0): number {
     if (this.target.id !== 'esp32') this.note(`Die ledc-Funktionen gibt es nur beim ESP32. Auf diesem Controller (${this.target.name}) analogWrite() verwenden.`)
     switch (what) {
       case 'setup': if (!this.ledcOk(b, c)) return 0; this.chan.set(a, { f: b, res: c, pins: this.chan.get(a)?.pins ?? [] }); return b
-      case 'pin': { const q = this.chan.get(b); if (!q) { this.note(`ledcAttachPin(${a}, ${b}): Kanal ${b} ist nicht eingerichtet (ledcSetup fehlt oder schlug fehl).`); return 0 } this.drop(a); q.pins.push(a); this.mode.set(a, 1); this.drive(a, dc(0)); return 1 }
-      case 'attach': if (!this.ledcOk(b, c)) return 0; this.drop(a); this.pwms.set(a, { f: b, res: c }); this.mode.set(a, 1); this.drive(a, dc(0)); return 1
+      case 'pin': { const q = this.chan.get(b); if (!q) { this.note(`ledcAttachPin(${a}, ${b}): Kanal ${b} ist nicht eingerichtet (ledcSetup fehlt oder schlug fehl).`); return 0 } this.drop(a); q.pins.push(a); this.mode.set(a, 1); this.led(a, q.f, 0); return 1 }
+      case 'attach': if (!this.ledcOk(b, c)) return 0; this.drop(a); this.pwms.set(a, { f: b, res: c }); this.mode.set(a, 1); this.led(a, b, 0); return 1
       case 'write': {
-        const q = this.chan.get(a); if (q?.pins.length) { for (const p of q.pins) this.drive(p, this.wave(q.f, this.ledcDuty(b, q.res))); return 1 }
+        const q = this.chan.get(a); if (q?.pins.length) { for (const p of q.pins) this.led(p, q.f, this.ledcDuty(b, q.res)); return 1 }
         const p = this.pwms.get(a); if (!p) { this.note(`ledcWrite(${a}, …) wirkt nicht: Pin oder Kanal ${a} ist nicht eingerichtet (ledcAttach fehlt oder schlug fehl).`); return 0 }
-        this.drive(a, this.wave(p.f, this.ledcDuty(b, p.res))); return 1
+        this.led(a, p.f, this.ledcDuty(b, p.res)); return 1
       }
-      case 'tone': { const q = this.chan.get(a), pins = q?.pins.length ? q.pins : this.pwms.has(a) ? [a] : []; if (!pins.length) this.note(`ledcWriteTone(${a}, …) wirkt nicht: Pin oder Kanal ${a} ist nicht eingerichtet.`); for (const p of pins) this.drive(p, this.wave(b, b > 0 ? 0.5 : 0)); return pins.length ? b : 0 }
+      case 'tone': { const q = this.chan.get(a), pins = q?.pins.length ? q.pins : this.pwms.has(a) ? [a] : []; if (!pins.length) this.note(`ledcWriteTone(${a}, …) wirkt nicht: Pin oder Kanal ${a} ist nicht eingerichtet.`); for (const p of pins) this.led(p, b, b > 0 ? 0.5 : 0); return pins.length ? b : 0 }
+      case 'invert': { const l = this.zuletzt.get(a); if (!l) { this.note(`ledcOutputInvert(${a}, …) wirkt nicht: Der Pin ist nicht eingerichtet (ledcAttach fehlt oder schlug fehl).`); return 0 } if (b) this.invers.add(a); else this.invers.delete(a); this.led(a, l.f, l.duty); return 1 }
       default: this.drop(a); this.mode.delete(a); this.io.drive(a, null); return 1
     }
   }

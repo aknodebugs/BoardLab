@@ -2,7 +2,7 @@
 // Uri Shaked), das Bootrom ersetzt rpBootrom.ts. Hier liegt, was die Schaltung braucht: Pins und PWM aus den Registern, Spannungen zum
 // richtigen Zeitpunkt, PIO mit eigenem Takt und Neustart. Der zweite Prozessorkern ist nicht nachgebildet.
 import { RP2040, USBCDC } from 'rp2040js'
-import { dc, type Wave } from '../circuit/sim'
+import { dc, sameWave, type Wave } from '../circuit/sim'
 import { Hinweise, Zeilen, type FwIO, type Kern, type RpProgramm } from './kern'
 import { baueBootrom, RomHalt, startFehler, type RomWelt } from './rpBootrom'
 
@@ -34,7 +34,7 @@ export class RpKern implements Kern {
   private vorher = 0; private gelaufen = 0; private stand = 0; private frueh = 0
   private halt = false; private register = true; private neustart = false; private grund = ''; private imBefehl = false
   private wandle?: number
-  private aus = new Map<number, string>(); private offen: { nr: number; w: Wave | null; pull?: 'up' | 'down' }[] = []
+  private aus = new Map<number, { w: Wave | null; pull?: 'up' | 'down' }>(); private offen: { nr: number; w: Wave | null; pull?: 'up' | 'down' }[] = []
 
   constructor(private readonly prog: RpProgramm, private readonly io: FwIO) {
     this.zeilen = new Zeilen(io.log); this.hinweis = new Hinweise(io.log)
@@ -59,6 +59,7 @@ export class RpKern implements Kern {
     rp.adc.onADCRead = (k: number) => { this.wandle = k; this.halt = true }
     // Im Paket verrutscht der Kanal beim Durchlauf mehrerer Kanäle
     Object.defineProperty(rp.adc, 'activeChannel', { get: () => rp.adc.cs >> 12 & 7, set: (k: number) => { rp.adc.cs = rp.adc.cs & ~0x7000 | (k & 7) << 12 } })
+    const osz = rp.peripherals[0x40024], stell = osz.writeUint32.bind(osz); osz.writeUint32 = (a: number, v: number) => { if (a === 8 && v === 0x636f6d61) this.schlafend(); stell(a, v) }
     rp.addClockListener(() => { this.register = this.halt = true })
     const hund = rp.peripherals[0x40058]; hund.onWatchdogTrigger = () => { hund.alarm.enable = hund.timer.enable = false; this.neustart = this.halt = true }
     core.registers.fill(0); core.LR = 0xffffffff
@@ -69,7 +70,7 @@ export class RpKern implements Kern {
     }
     if (this.prog.ram) {
       for (const x of this.prog.ram) if (x.adr >= 0x20000000 && x.adr + x.bytes.length <= 0x20042000) rp.sram.set(x.bytes, x.adr - 0x20000000)
-      core.SP = 0x20042000; core.PC = (this.prog.start ?? Math.min(...this.prog.ram.map(x => x.adr))) & ~1
+      core.SP = 0x20042000; core.PC = (this.prog.start ?? this.prog.ram.reduce((a, x) => Math.min(a, x.adr), Infinity)) & ~1
     } else { core.VTOR = 0x10000100; core.SP = rp.readUint32(0x10000100); core.PC = rp.readUint32(0x10000104) & ~1 }
     this.register = true
   }
@@ -82,7 +83,22 @@ export class RpKern implements Kern {
       const a = parseInt(m[1], 16); if (a >= 0x14000000 && a < 0x15004000) return // Steuerung und Speicher des Flash-Zwischenspeichers
       this.stoppe(`Das Programm greift auf die Adresse 0x${m[1]} zu, die es im RP2040 nicht gibt. Der echte Controller hält dort mit einem HardFault an; meist ist ein Zeiger falsch.`)
     } else if (wer === 'RP2040' && (m = /from address ([0-9a-f]+), which is not 32 bit/.exec(t))) this.stoppe(`Das Programm liest vier Byte ab der krummen Adresse 0x${m[1]}. Der RP2040 hält dort mit einem HardFault an.`)
+    else if ((m = /^Unimplemented peripheral write to 0x([0-9a-f]+): 0x(-?[0-9a-f]+)/.exec(t))) this.luecke(wer, parseInt(m[1], 16), parseInt(m[2], 16) >>> 0)
+    else if (/Timer Pause/.test(t)) this.hinweis.note('Nicht nachgebildet: Anhalten des Timers (TIMER_PAUSE). Er läuft hier weiter.')
   }
+  /** Das Programm beschreibt ein Register ohne Modell. Still bleibt nur, was an der Schaltung nichts ändert */
+  private luecke(wer: string, a: number, v: number) {
+    const fehlt = (was: string, folge: string) => this.hinweis.note(`Nicht nachgebildet: ${was}. ${folge}`)
+    if (wer === 'IO_QSPI_BASE') return // Pins des Flash-Speichers; auch der BOOTSEL-Taster wird darüber gelesen
+    if (wer === 'ROSC_BASE') {
+      if (a === 0x0c) this.schlafend()
+      else if (a === 4 || a === 8 || a === 0x10) fehlt('Verstellen des Ringoszillators (ROSC)', 'Hängt der Takt daran, stimmen die Zeiten nicht.')
+    } else if (wer === 'VREG_AND_CHIP_RESET_BASE') {
+      if (a === 0 && (v & 0xf1) !== 0xb1) fehlt('Spannungsregler für den Kern (VREG)', 'Eine geänderte Kernspannung wirkt sich hier nicht aus, auch nicht auf Verbrauch und Wärme.')
+      else if (a === 4 && v & 1) fehlt('Unterspannungserkennung (BOD)', 'Bei einbrechender Versorgung startet der Controller hier nicht neu.')
+    } else fehlt(`Register 0x${a.toString(16)} im Block ${wer.replace(/_BASE$/, '')} des RP2040`, 'Was das Programm damit bewirkt, fehlt in der Rechnung.')
+  }
+  private schlafend() { this.hinweis.note('Nicht nachgebildet: Tiefschlaf mit angehaltenem Takt (DORMANT). Der Controller läuft hier weiter, statt auf einen Pin zu warten.') }
   private prozessor() {
     const { rp, core } = this, sio = rp.sio, lies = sio.readUint32.bind(sio), schreib = sio.writeUint32.bind(sio), pruefe = core.checkForInterrupts.bind(core)
     sio.readUint32 = (a: number) => {
@@ -193,9 +209,9 @@ export class RpKern implements Kern {
       // Unbenutzte Pins und die serielle Schnittstelle ohne Anschluss auf der Platine sind keine Meldung wert
       if ((fn === NULL || fn === F_UART) && this.io.da && !this.io.da(nr)) continue
       if (fn !== NULL) this.usedPins.add(nr)
-      const s = w ? `${w.kind}|${w.v1}|${w.f}|${w.duty}` : pull ?? '-', alt = this.aus.get(nr)
-      if (s === alt || (alt === undefined && s === '-')) continue
-      this.aus.set(nr, s); this.offen.push({ nr, w, pull })
+      const alt = this.aus.get(nr)
+      if (alt ? alt.pull === pull && sameWave(alt.w, w) : !w && !pull) continue
+      this.aus.set(nr, { w, pull }); this.offen.push({ nr, w, pull })
     }
   }
 
@@ -236,8 +252,12 @@ export class RpKern implements Kern {
     // Angehalten bleibt der Vergleich zwischen Zählerstand und Vergleichswert stehen
     if (!(c.csr & 1) || c.divMode) return dc((c.timer.counter < cc) !== um ? vio : 0)
     // Datenblatt 4.5.2.6: Periode = (TOP + 1) · (1 oder 2) · Teiler
-    const f = this.rp.clkSys / ((top + 1) * (c.csr & 2 ? 2 : 1) * RpKern.teiler(c)), hoch = Math.min(1, cc / (top + 1)), duty = um ? 1 - hoch : hoch
-    return duty <= 0 ? dc(0) : duty >= 1 ? dc(vio) : { kind: 'pwm', v0: 0, v1: vio, f, duty, tr: Math.min(5e-9, 0.02 / f) }
+    const mitte = !!(c.csr & 2), fk = this.rp.clkSys / RpKern.teiler(c), runde = (top + 1) * (mitte ? 2 : 1), f = fk / runde, hoch = Math.min(1, cc / (top + 1)), duty = um ? 1 - hoch : hoch
+    if (duty <= 0 || duty >= 1) return dc(duty > 0 ? vio : 0)
+    // An ist der Ausgang vom Zählerstand 0 bis zum Vergleichswert, phasenrichtig mittig um die 0. Der Zeitpunkt der 0 kommt aus dem letzten Eingriff
+    // in den Zähler: Zugleich gestartete Blöcke stehen so genau zueinander, ein gesetzter Zählerstand (CTR, PH_ADV) verschiebt sie
+    const z = c.timer, stand: number = z.baseValue, t0 = (this.vorher + z.baseNanos) / 1e9 - (mitte && stand > top ? stand + 1 : stand) / fk
+    return { kind: 'pwm', v0: 0, v1: vio, f, duty, tr: Math.min(5e-9, 0.02 / f), t0: t0 + (um ? cc : mitte ? -cc : 0) / fk }
   }
 
   // ---------- PIO ----------

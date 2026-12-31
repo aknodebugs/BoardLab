@@ -4,10 +4,14 @@
 // Zeitpunkt, Schlafen, Neustart durch den Watchdog.
 //
 // PWM: Läuft ein Timer mit festem Takt, entsteht das Signal aus seinen Registern (Frequenz und Tastgrad nach Datenblatt) statt aus
-// einzelnen Flanken. Pins, die das Programm selbst schaltet, wechseln genau in dem Takt, in dem der Befehl läuft.
+// einzelnen Flanken. Wo in der Periode es beginnt, sagt der Zählerstand: So liegen die Ausgänge eines Timers und die Totzeit einer
+// Halbbrücke auf den Takt richtig zueinander. Pins, die das Programm selbst schaltet, wechseln genau in dem Takt, in dem der Befehl läuft.
+//
+// Was hier fehlt, steht in avrLuecken.ts und meldet sich, sobald ein Programm es anspricht.
 import { AVRADC, AVRClock, AVREEPROM, AVRIOPort, AVRSPI, AVRTimer, AVRTWI, AVRUSART, AVRUSI, AVRWatchdog, ATtinyTimer1, attinyTimer1Config, avrInstruction, CPU, ADCReference, timer0Config, timer2Config } from 'avr8js'
-import { dc, type Wave } from '../circuit/sim'
+import { dc, sameWave, type Wave } from '../circuit/sim'
 import { AVR_CHIPS, avrNr, type AvrChipTab, type AvrTimerTab } from './avrChips'
+import { meldeLuecken } from './avrLuecken'
 import { Hinweise, Zeilen, type AvrProgramm, type FwIO, type Kern } from './kern'
 
 /** ns: So weit läuft der Kern höchstens voraus. Kurz, wenn ein Pin einen Interrupt auslösen kann: Dessen Flanke käme sonst zu spät */
@@ -52,7 +56,7 @@ export class AvrKern implements Kern {
   /** Grund, die Kontrolle abzugeben */
   private halt = false; private neustart = false; private nochmal?: Uint8Array; private lies?: string; private register = false
   private wandle?: { zyklen: number }
-  private aus = new Map<number, string>(); private offen: { nr: number; w: Wave | null; pull?: 'up' }[] = []
+  private aus = new Map<number, { w: Wave | null; pull?: 'up' }>(); private offen: { nr: number; w: Wave | null; pull?: 'up' }[] = []
   private empfang: number[][] = []
   /** je Port: Bits, die ein Timer als PWM treibt, und die zuletzt gesehene Richtung */
   private welle = new Map<string, number>(); private ddr = new Map<string, number>()
@@ -81,6 +85,7 @@ export class AvrKern implements Kern {
     const cpu = this.cpu = new CPU(flash, c.ramAb + c.ram - 0x100)
     cpu.reset = () => { this.neustart = this.halt = true }
     this.uhr = new AVRClock(cpu, takt, { CLKPR: c.clkpr })
+    const teile = cpu.writeHooks[c.clkpr]; cpu.writeHooks[c.clkpr] = (w, o, adr, m) => { this.register = this.halt = true; return teile(w, o, adr, m) }
     this.ports.clear(); this.timer = []; this.uarts = []; this.sleep = false; this.wandle = undefined; this.lies = undefined
     for (const [port, a] of Object.entries(c.ports)) {
       const pcs = c.pcint.find(p => p.port === port), ext = Array.from({ length: 8 }, (_, bit) => { const e = c.ext.find(x => x.pin === port + bit); return e ? { EICR: e.eicr, EIMSK: e.eimsk, EIFR: e.eifr, index: e.index, iscOffset: e.isc, interrupt: e.irq * v } : null })
@@ -120,6 +125,8 @@ export class AvrKern implements Kern {
     // PLL (USB, schneller Timertakt): rastet nach dem Einschalten ein
     if (c.pll) cpu.readHooks[c.pll] = a => cpu.data[a] & 2 ? cpu.data[a] | 1 : cpu.data[a] & ~1
     if (c.id === 'atmega32u4') { this.timer4(); this.usb() }
+    // Nach einem übergelaufenen Stapel schreibt das Programm wahllos in Register, das sagt nichts mehr aus
+    this.ueber = false; meldeLuecken(cpu, c, s => { if (!this.ueber) this.hinweis.note(s) })
     cpu.data[0x54] = mcusr
     this.register = true
   }
@@ -132,6 +139,17 @@ export class AvrKern implements Kern {
       dividers: (x.t2 ? timer2Config : timer0Config).dividers, compPortA: pa, compPinA: ba, compPortB: pb, compPinB: bb, compPortC: pc, compPinC: bc, externalClockPort: pe, externalClockPin: be
     }
     const t = new AVRTimer(this.cpu, cfg as any), hooks = this.cpu.writeHooks, cpu = this.cpu, any = t as any
+    // Die Kurven am Pin gelten für die Werte, mit denen der Zähler gerade vergleicht: Neue übernimmt er in PWM-Betriebsarten erst am Umkehrpunkt
+    for (const k of ['ocrA', 'ocrB', 'ocrC']) { let v: number = any[k]; Object.defineProperty(any, k, { get: () => v, set: (x: number) => { if (x !== v) { v = x; this.register = this.halt = true } } }) }
+    // Ein gesetzter Zählerstand oder ein neuer Vorteiler verschiebt sie
+    const zaehle = any.count
+    any.count = (weiter = true, aussen = false) => {
+      const neu = any.updateDivider || any.tcntUpdated, bisEnde = any.TOP - any.tcnt
+      // Kommt der Aufruf ein paar Takte zu spät, weil der Befehl davor länger dauerte, läge Vergleich und Überlauf in einem Schritt, und bei einer
+      // ganzen Runde fiele der Vergleich aus: erst bis zum Ende zählen, dann den Rest
+      if (any.divider && !neu && bisEnde > 0 && any.timerMode !== 1 && any.timerMode !== 4 && cpu.cycles - any.lastCycle > bisEnde * any.divider) { const jetzt = cpu.cycles; cpu.cycles = any.lastCycle + bisEnde * any.divider; zaehle(false); cpu.cycles = jetzt }
+      zaehle(weiter, aussen); if (neu) this.register = this.halt = true
+    }
     // Vor einem Schreibzugriff gilt noch der alte Vergleichswert: erst nachzählen, dann schreiben, dann den nächsten Termin neu bestimmen
     for (const a of [x.a, x.b, x.ocra, x.ocrb, x.ocrc, x.icr]) if (a) {
       const alt = hooks[a]
@@ -139,6 +157,8 @@ export class AvrKern implements Kern {
         const zaehlt = !any.updateDivider && any.divider
         if (zaehlt) t.count(false)
         const r = alt(w, old, adr, mask)
+        // Mit dem Ende 0 kommt der Zähler nie an den Umkehrpunkt, der den ersten Wert übernimmt
+        if (any.timerMode === 4 && any.TOP === 0) { any.ocrA = any.nextOcrA; any.ocrB = any.nextOcrB; any.ocrC = any.nextOcrC }
         if (zaehlt && !any.updateDivider) { cpu.clearClockEvent(any.count); cpu.addClockEvent(any.count, any.lastCycle + any.divider - cpu.cycles) }
         this.register = this.halt = true
         return r
@@ -189,7 +209,7 @@ export class AvrKern implements Kern {
     } catch (e) { this.stop(`Die Emulation ist gescheitert: ${(e as Error).message}`) }
   }
   private laufe() {
-    const cpu = this.cpu, ziel = cpu.cycles + this.zyklen(this.wach() ? STUECK_IRQ : STUECK), smcr = this.chip.smcr.adr, se = this.chip.smcr.se, prog = this.flash
+    const cpu = this.cpu, sph = this.chip.ramAb >> 8, ziel = cpu.cycles + this.zyklen(this.wach() ? STUECK_IRQ : STUECK), smcr = this.chip.smcr.adr, se = this.chip.smcr.se, prog = this.flash
     this.halt = false
     while (cpu.cycles < ziel) {
       if (this.sleep) { if (!this.schlafe(ziel)) return }
@@ -203,15 +223,18 @@ export class AvrKern implements Kern {
       }
       if (this.lies) this.gelesen(this.lies, op)
       cpu.tick()
+      if (cpu.data[0x5e] < sph) this.stapel()
       if (this.halt) return
     }
   }
+  private ueber = false
+  private stapel() { this.ueber = true; this.hinweis.note('Der Stapel ist aus dem Arbeitsspeicher gelaufen: zu viele Aufrufe ineinander oder zu große lokale Felder. Auf dem echten Controller überschreibt das Register.') }
   private stop(text: string) { this.gelaufen = this.now(); this.zeilen.ende(); this.dead = true; this.error = text; this.io.log('[Simulation] ' + text) }
   /** Nach jedem Zeitstück: ist das Programm entgleist? */
   private pruefe() {
     const { cpu, chip } = this
     if (cpu.pc >= this.flash.length || (this.flash[cpu.pc] === 0xffff && this.flash[cpu.pc + 1] === 0xffff)) return this.stop('Das Programm läuft in leeren Programmspeicher. Meist passt die Datei nicht zu diesem Controller, oder ihr fehlt ein Teil.')
-    if (cpu.SP < chip.ramAb && cpu.SP > 0x5f && chip.ramAb > 0x60) this.hinweis.note('Der Stapel ist aus dem Arbeitsspeicher gelaufen: zu viele Aufrufe ineinander oder zu große lokale Felder. Auf dem echten Controller überschreibt das Register.')
+    if (cpu.SP < chip.ramAb && cpu.SP > 0x5f && chip.ramAb > 0x60) this.stapel()
   }
 
   // ---------- Schlafen ----------
@@ -297,47 +320,62 @@ export class AvrKern implements Kern {
       // Serielle Schnittstelle und Anzeige-LEDs schaltet der Arduino-Kern nebenbei: Ohne Anschluss auf der Platine ist das keine Meldung wert
       if ((tx.has(name) || rx.has(name) || this.chip.neben?.includes(name)) && this.io.da && !this.io.da(nr)) continue
       if (w || pull || rx.has(name)) { this.usedPins.add(nr); this.maybePins.delete(nr) }
-      const s = w ? `${w.kind}|${w.v1}|${w.f}|${w.duty}` : pull ?? '-', alt = this.aus.get(nr)
-      if (s === alt || (alt === undefined && s === '-')) continue
-      this.aus.set(nr, s); this.offen.push({ nr, w, pull })
+      const alt = this.aus.get(nr)
+      if (alt ? alt.pull === pull && sameWave(alt.w, w) : !w && !pull) continue
+      this.aus.set(nr, { w, pull }); this.offen.push({ nr, w, pull })
     }
   }
 
   // ---------- PWM aus den Timerregistern ----------
-  private pwm(f: number, high: number, umgekehrt: boolean): Wave {
-    const v = this.io.vio, duty = Math.max(0, Math.min(1, umgekehrt ? 1 - high : high))
-    return duty <= 0 ? dc(0) : duty >= 1 ? dc(v) : { kind: 'pwm', v0: 0, v1: v, f, duty, tr: Math.min(10e-9, 0.02 / f) }
+  /** High von „von" bis „bis", umgekehrt der Rest der Periode; alles in Zähltakten (fk) ab dem Zeitpunkt t0, zu dem der Zähler auf 0 stand */
+  private pwm(fk: number, periode: number, von: number, bis: number, umgekehrt: boolean, t0: number): Wave {
+    const v = this.io.vio, ab = umgekehrt ? bis : von, duty = (umgekehrt ? periode - bis + von : bis - von) / periode, f = fk / periode
+    return duty <= 0 ? dc(0) : duty >= 1 ? dc(v) : { kind: 'pwm', v0: 0, v1: v, f, duty, tr: Math.min(10e-9, 0.02 / f), t0: t0 + ab / fk }
+  }
+  /** Ausgang und sein Gegenstück; die Totzeit verzögert bei beiden das Einschalten */
+  private gegen(out: Map<string, Wave>, pins: [string, string], fk: number, periode: number, von: number, bis: number, tot: [number, number], t0: number) {
+    const an = bis - von
+    // Ganz an oder ganz aus gibt es keine Flanke, die die Totzeit verschieben könnte
+    if (an <= 0 || an >= periode) { out.set(pins[0], dc(an > 0 ? this.io.vio : 0)); out.set(pins[1], dc(an > 0 ? 0 : this.io.vio)); return }
+    out.set(pins[0], this.pwm(fk, periode, Math.min(bis, von + tot[0]), bis, false, t0)); out.set(pins[1], this.pwm(fk, periode, Math.min(von + periode, bis + tot[1]), von + periode, false, t0))
   }
   private wellen(): Map<string, Wave> {
-    const out = new Map<string, Wave>(), d = this.cpu.data, takt = this.uhr.frequency
+    const out = new Map<string, Wave>(), d = this.cpu.data, takt = this.uhr.frequency, jetzt = this.now() / 1e9
     for (const { t, tab } of this.timer) {
       const x = t as any, cs = d[tab.b] & 7, teiler = (x.config.dividers as Record<number, number>)[cs]; if (!teiler) continue
       const wgm = tab.bits === 16 ? (d[tab.b] & 0x18) >> 1 | d[tab.a] & 3 : (d[tab.b] & 8) >> 1 | d[tab.a] & 3
-      const mode: number = x.timerMode, fk = takt / teiler, ocr = [x.nextOcrA, x.nextOcrB, x.nextOcrC] as number[]
+      const mode: number = x.timerMode, fk = takt / teiler, ocr = [x.ocrA, x.ocrB, x.ocrC] as number[]
       const top = x.topValue === 1 ? ocr[0] : x.topValue === 2 ? x.icr as number : x.topValue as number, com = d[tab.a], topA = x.topValue === 1
+      const schnell = mode === 3, phase = mode === 1 || mode === 4, runde = phase ? 2 * top : top + 1
+      // Wo in seiner Runde steht der Zähler, und wann stand er zuletzt auf 0?
+      const n: number = x.tcntUpdated ? x.tcntNext : x.tcnt, pos = phase && !x.tcntUpdated && !x.countingUp ? 2 * top - n : n
+      const t0 = jetzt - (x.updateDivider ? 0 : this.cpu.cycles - x.lastCycle) / takt - pos / fk
       for (let k = 0; k < 3; k++) {
         const pin = tab.out[k], c = com >> (6 - 2 * k) & 3; if (!pin || !c || (k === 2 && !tab.ocrc)) continue
-        const schnell = mode === 3, phase = mode === 1 || mode === 4
+        // Der Ausgang ändert sich einen Takt nach der Gleichheit von Zähler und Vergleichswert (Datenblatt, „Timer/Counter Timing Diagrams")
         if (c === 1) {
           // Umschalten beim Vergleich: halbe Frequenz, Tastgrad 50 %. In PWM-Betriebsarten nur Kanal A mit umschaltbarem Ende
-          if (mode === 2) { if (ocr[k] <= top) out.set(pin, this.pwm(fk / (2 * (top + 1)), 0.5, false)) }
-          else if (k === 0 && (tab.bits === 16 ? wgm === 9 || wgm === 11 || wgm === 14 || wgm === 15 : wgm === 5 || wgm === 7) && top > 0) out.set(pin, this.pwm(schnell ? fk / (2 * (top + 1)) : fk / (4 * top), 0.5, false))
-          continue
-        }
-        if (schnell) out.set(pin, this.pwm(fk / (top + 1), k === 0 && topA ? 1 : ocr[k] >= top ? 1 : (ocr[k] + 1) / (top + 1), c === 3))
-        else if (phase && top > 0) out.set(pin, this.pwm(fk / (2 * top), Math.min(1, ocr[k] / top), c === 3))
+          const um = mode === 2 ? ocr[k] <= top : k === 0 && top > 0 && (tab.bits === 16 ? wgm === 9 || wgm === 11 || wgm === 14 || wgm === 15 : wgm === 5 || wgm === 7)
+          if (!um) continue
+          const an = (this.ports.get(pin[0]) as any).overrideValue >> +pin[1] & 1, letzter = pos >= ocr[k] ? ocr[k] : ocr[k] - runde, ab = letzter + 1 + (an ? 0 : runde)
+          out.set(pin, this.pwm(fk, 2 * runde, ab, ab + runde, false, t0))
+        } else if (schnell) out.set(pin, this.pwm(fk, runde, 0, k === 0 && topA ? runde : Math.min(runde, ocr[k] + 1), c === 3, t0))
+        // Auf und ab: an vom Vergleich beim Abwärtszählen bis zum Vergleich beim Aufwärtszählen, also mittig um die 0
+        else if (phase && top > 0) { const o = Math.min(top, ocr[k]); out.set(pin, this.pwm(fk, runde, 1 - o, 1 + o, c === 3, t0)) }
       }
     }
-    if (this.tiny1) { // Timer 1 des ATtiny85: Ende in OCR1C, eigener schneller Takt aus der PLL möglich
-      const cr = d[0x50], gt = d[0x4c], cs = cr & 15, pll = d[0x47], fk = cs ? (pll & 4 ? pll & 0x80 ? 32e6 : 64e6 : takt) / 2 ** (cs - 1) : 0, top = d[0x4d]
-      const ch = (an: number, c: number, ocr: number, pin: string, gegen?: string) => {
+    // Von den beiden folgenden Timern ist der Zählerstand nicht nachgebildet: Untereinander stehen ihre Ausgänge richtig, zu anderen Timern beliebig
+    const null0 = this.vorher / 1e9
+    if (this.tiny1) { // Timer 1 des ATtiny85: Ende in OCR1C, eigener schneller Takt aus der PLL möglich, Totzeit aus DT1A/DT1B mit Vorteiler DTPS1
+      const cr = d[0x50], gt = d[0x4c], cs = cr & 15, pll = d[0x47], ck = pll & 4 ? pll & 0x80 ? 32e6 : 64e6 : takt, fk = cs ? ck / 2 ** (cs - 1) : 0, top = d[0x4d], dt = (1 << (d[0x43] & 3)) * fk / ck
+      const ch = (an: number, c: number, ocr: number, pin: string, gegen: string, tot: number) => {
         if (!an || !c || !fk || !top) return
-        const high = ocr >= top ? 1 : ocr / (top + 1)
-        out.set(pin, this.pwm(fk / (top + 1), high, c === 3)); if (c === 1 && gegen) out.set(gegen, this.pwm(fk / (top + 1), high, true))
+        const high = ocr >= top ? top + 1 : ocr
+        if (c === 1) this.gegen(out, [pin, gegen], fk, top + 1, 0, high, [(tot >> 4) * dt, (tot & 15) * dt], null0); else out.set(pin, this.pwm(fk, top + 1, 0, high, c === 3, null0))
       }
-      ch(cr & 0x40, cr >> 4 & 3, d[0x4e], 'B1', 'B0'); ch(gt & 0x40, gt >> 4 & 3, d[0x4b], 'B4', 'B3')
+      ch(cr & 0x40, cr >> 4 & 3, d[0x4e], 'B1', 'B0', d[0x45]); ch(gt & 0x40, gt >> 4 & 3, d[0x4b], 'B4', 'B3', d[0x44])
     }
-    if (this.t4) this.welle4(out, takt)
+    if (this.t4) this.welle4(out, takt, null0)
     return out
   }
 
@@ -348,15 +386,20 @@ export class AvrKern implements Kern {
     const { cpu } = this, h = cpu.writeHooks, t = this.t4 = { ocr: [0, 0, 0xff, 0] };
     [0xcf, 0xd0, 0xd1, 0xd2].forEach((a, i) => { h[a] = x => { t.ocr[i] = (cpu.data[0xbf] & 3) << 8 | x; this.register = this.halt = true } })
     cpu.data[0xd1] = 0xff
-    for (const a of [0xc0, 0xc1, 0xc2, 0xc3]) h[a] = () => { this.register = this.halt = true }
+    for (const a of [0xc0, 0xc1, 0xc2, 0xc3, 0xd4]) h[a] = () => { this.register = this.halt = true }
     h[0x72] = x => { if (x) this.hinweis.note('Das Programm nutzt Interrupts von Timer 4 des ATmega32U4. Sie sind nicht nachgebildet und kommen nie.') }
   }
-  private welle4(out: Map<string, Wave>, takt: number) {
+  private welle4(out: Map<string, Wave>, takt: number, t0: number) {
     const d = this.cpu.data, cs = d[0xc1] & 15, wgm = d[0xc3] & 3, [a, b, top, dd] = this.t4!.ocr; if (!cs || top < 1) return
     if (wgm > 1) { this.hinweis.note('Die PWM6-Betriebsart von Timer 4 ist nicht nachgebildet: Seine Ausgänge bleiben stehen.'); return }
     const frq = d[0x52], tm = frq >> 4 & 3, pll = tm && d[0x49] & 2 ? ({ 4: 48e6, 10: 96e6 } as Record<number, number>)[frq & 15] / [1, 1, 1.5, 2][tm] : takt, fk = pll / 2 ** (cs - 1); if (!(fk > 0)) return
-    const f = wgm ? fk / (2 * top) : fk / (top + 1), high = (o: number) => o >= top ? 1 : wgm ? o / top : (o + 1) / (top + 1)
-    const ch = (an: number, c: number, o: number, pin: string, gegen: string) => { if (!an || !c) return; out.set(pin, this.pwm(f, high(o), c === 3)); if (c === 1) out.set(gegen, this.pwm(f, high(o), true)) }
+    // Totzeit: DT4, oben für den Ausgang, unten für das Gegenstück, mit Vorteiler DTPS4 aus TCCR4B
+    const runde = wgm ? 2 * top : top + 1, dt = (1 << (d[0xc1] >> 4 & 3)) * fk / pll, tot: [number, number] = [(d[0xd4] >> 4) * dt, (d[0xd4] & 15) * dt]
+    const ch = (an: number, c: number, o: number, pin: string, gegen: string) => {
+      if (!an || !c) return
+      const [von, bis] = o >= top ? [0, runde] : wgm ? [-o, o] : [0, o + 1]
+      if (c === 1) this.gegen(out, [pin, gegen], fk, runde, von, bis, tot, t0); else out.set(pin, this.pwm(fk, runde, von, bis, c === 3, t0))
+    }
     ch(d[0xc0] & 2, d[0xc0] >> 6 & 3, a, 'C7', 'C6'); ch(d[0xc0] & 1, d[0xc0] >> 4 & 3, b, 'B6', 'B5'); ch(d[0xc2] & 1, d[0xc2] >> 2 & 3, dd, 'D7', 'D6')
   }
   /** USB fehlt: Der Chip verhält sich wie ohne angestecktes Kabel */
@@ -377,7 +420,7 @@ export class AvrKern implements Kern {
     cpu.addClockEvent(() => {
       const adc = this.adc; adc.completeADCRead(wert)
       // Selbstlauf: Die nächste Messung beginnt sofort
-      if (d[c.adcsra] & 0x20 && d[c.adcsra] & 0x80) { if (d[c.adcsrb] & 7) this.hinweis.note('Der Analogwandler wartet auf einen Auslöser (Timer oder Pin). Das ist nicht nachgebildet, er misst nur im Selbstlauf.'); else cpu.writeHooks[c.adcsra](d[c.adcsra] | 0x40, d[c.adcsra], c.adcsra, 0xff), d[c.adcsra] |= 0x40 }
+      if (d[c.adcsra] & 0x20 && d[c.adcsra] & 0x80) { if (!(d[c.adcsrb] & 7)) cpu.writeHooks[c.adcsra](d[c.adcsra] | 0x40, d[c.adcsra], c.adcsra, 0xff), d[c.adcsra] |= 0x40 }
     }, zyklen)
   }
 
