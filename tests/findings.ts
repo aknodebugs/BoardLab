@@ -87,7 +87,7 @@ console.log('=== Umgebungstemperatur, gespeicherter Zustand, Eingaben')
   const bad = sanitizeBench({ sources: { A: 'x', B: 5, C: Infinity, D: null }, loads: [{ net: '', typ: 1 }, { net: 'A', typ: -1 }, { net: 'A', typ: 0.1, max: NaN }], ambient: 1e9 })
   ok(JSON.stringify(bad) === JSON.stringify({ sources: { B: 5, D: null }, loads: [{ net: 'A', typ: 0.1 }] }) && sanitizeBench([]) === undefined && sanitizeBench(null) === undefined, 'Unbrauchbares aus der Projektdatei fällt weg')
   ok(near(parseNum('0,25', 'A'), 0.25, 0) && near(parseNum('250 mA', 'A'), 0.25, 1e-12) && near(parseNum('20', 'A', 1e-3), 0.02, 1e-12) && near(parseNum('4,7k', 'Ω'), 4700, 1e-9) && parseNum('5 V', 'A') === undefined && parseNum('1,2,3', 'A') === undefined, 'Eingaben: Komma, Vorsatz, falsche Einheit abgelehnt')
-  ok(gpioOfPin('GPIO24', { id: 'rp2040' }) === 24 && gpioOfPin('IO5/ADC', { id: 'esp32' }) === 5 && gpioOfPin('PB5', { id: 'avr' }) === 13 && gpioOfPin('PC3', { id: 'avr' }) === 17 && gpioOfPin('PB5', { id: 'arm' }) === 149 && gpioOfPin('VDD', { id: 'arm' }) === undefined, 'GPIO-Nummer aus dem Pinnamen, beim ATmega die Arduino-Nummer, beim STM32 eine eigene, sonst nicht bekannt')
+  ok(gpioOfPin('GPIO24', { id: 'rp2040' }) === 24 && gpioOfPin('IO5/ADC', { id: 'esp32' }) === 5 && gpioOfPin('PB5', { id: 'avr' }) === 13 && gpioOfPin('PC3', { id: 'avr' }) === 17 && gpioOfPin('PB5', TARGETS.arm) === 149 && gpioOfPin('VDD', TARGETS.arm) === undefined, 'GPIO-Nummer aus dem Pinnamen, beim ATmega die Arduino-Nummer, beim STM32 eine eigene, sonst nicht bekannt')
 }
 {
   const built = { pins: [{ key: 'U1.1', ref: 'U1', pad: '1', net: 'PWM_A', gpio: 9 }, { key: 'U1.2', ref: 'U1', pad: '2', net: 'BTN', gpio: 2 }] } as unknown as BuiltCircuit

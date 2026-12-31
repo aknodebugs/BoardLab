@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Finding } from '@core/checks'
 import { connPinDefault, type BuiltCircuit, type CircuitConfig, type ConnInfo, type ConnPin, type ConnPinCfg, type ExtCfg, type ExtNet, type PinCfg } from '@core/circuit/build'
 import { measure, si } from '@core/circuit/measure'
+import { setzeGpio } from '@core/circuit/gpio'
 import { gpioName, targetOf, type Target } from '@core/firmware/target'
 import type { Board } from '@core/model'
 import { BasisNote } from './basisNote'
@@ -206,13 +207,14 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
   return (
     <>
       {built.pins.length > 0 && <FirmwareCard box={fwBox} rot={fwError} setRef={ref => setCfg({ ...cfg, fwRef: ref })} beispiel={() => exampleSketch(built, target, board)}>
-        {(wrong.length > 0 || hits.length > 0) && <div className="advice"><b>GPIO-Nummern prüfen</b>{wrong.length > 0 ? `Bei einem Controller-Chip ist die Pad-Nummer nur die Nummer am Gehäuse. Bei ${wrong.length} Pins steht sie als GPIO in der Tabelle.` : `Die Pinnamen der Platine nennen für ${hits.length} Pins eine andere Nummer.`}<div>{hits.length > 0 ? <button onClick={() => { const g = { ...(cfg.gpio ?? {}) }; for (const p of built.pins) if (names.map[p.key] !== undefined) g[p.key] = names.map[p.key]; setCfg({ ...cfg, gpio: g }) }}>{hits.length} Nummern aus den Pinnamen übernehmen</button> : 'Die Platine nennt keine Pinnamen: Nummern unten von Hand eintragen.'}</div></div>}
+        {!!cfg.gpioWeg?.length && <div className="advice"><b>Pin-Zuordnungen entfernt</b>Aus einer früheren Version, dieser Controller hat die Pins nicht: {cfg.gpioWeg.join(', ')}. Bitte unten neu eintragen.<div><button onClick={() => { const { gpioWeg: _, ...rest } = cfg; setCfg(rest) }}>Verstanden</button></div></div>}
+        {(wrong.length > 0 || hits.length > 0) && <div className="advice"><b>GPIO-Nummern prüfen</b>{wrong.length > 0 ? `Bei einem Controller-Chip ist die Pad-Nummer nur die Nummer am Gehäuse. Bei ${wrong.length} Pins steht sie als GPIO in der Tabelle.` : `Die Pinnamen der Platine nennen für ${hits.length} Pins eine andere Nummer.`}<div>{hits.length > 0 ? <button onClick={() => { setCfg(setzeGpio(cfg, Object.fromEntries(built.pins.flatMap(p => names.map[p.key] !== undefined ? [[p.key, names.map[p.key]]] : [])))) }}>{hits.length} Nummern aus den Pinnamen übernehmen</button> : 'Die Platine nennt keine Pinnamen: Nummern unten von Hand eintragen.'}</div></div>}
         {fwActive && <details className="wbfold"><summary><b>Zuordnung der Pins</b><small>{built.pins.filter(p => p.ref === built.controller && p.gpio !== undefined).length} von {built.pins.filter(p => p.ref === built.controller).length} Pins</small></summary>
           <table className="tbl">
             <thead><tr><th>Pad</th><th>Netz</th><th>GPIO</th></tr></thead>
             <tbody>{built.pins.filter(p => p.ref === built.controller).map(p => (
               <tr key={p.key}><td><b>{p.key}</b></td><td>{p.net}</td>
-                <td><div className="num"><GpioInput value={p.gpio} target={target} onChange={v => { const g = { ...(cfg.gpio ?? {}) }; if (v === null) delete g[p.key]; else g[p.key] = v; setCfg({ ...cfg, gpio: g }) }} />{(p.guessed || wrong.includes(p)) && <span className="chip warn">{p.guessed ? 'Annahme' : 'nur Pad-Nummer'}</span>}</div></td></tr>
+                <td><div className="num"><GpioInput value={p.gpio} target={target} onChange={v => { setCfg(setzeGpio(cfg, { [p.key]: v })) }} />{(p.guessed || wrong.includes(p)) && <span className="chip warn">{p.guessed ? 'Annahme' : 'nur Pad-Nummer'}</span>}</div></td></tr>
             ))}</tbody>
           </table>
           <p className="hint">Die GPIO-Nummer im Sketch wird über diese Tabelle dem Pad auf der Platine zugeordnet. Sie wird aus dem Pad-Namen gelesen{built.pins.some(p => p.guessed) ? '; bei diesem Board sind die Pads durchnummeriert, die Zuordnung folgt der üblichen DevKit-Belegung – bitte prüfen' : ''}. Die Momentaufnahme startet das Programm jedes Mal neu.</p>

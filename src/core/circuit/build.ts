@@ -54,7 +54,9 @@ export interface CircuitConfig {
   closed: Record<string, boolean>      // Taster/Schalter
   flip: Record<string, boolean>        // Diode/LED umgekehrt gepolt
   pinmap: Record<string, string>       // z. B. "GDS" für die Pads 1,2,3
-  gpio: Record<string, number>         // GPIO-Nummer je "REF.PAD" (überschreibt die automatische Zuordnung)
+  gpio: Record<string, number>         // GPIO-Nummer je "REF.PAD" (überschreibt die automatische Zuordnung); schreiben nur über setzeGpio()
+  gpioNr?: 2                           // Zählweise der Nummern in gpio; fehlt sie, stammen sie aus einer Version vor 0.22 (circuit/gpio.ts, alteNummern)
+  gpioWeg?: string[]                   // dabei weggefallene Zuordnungen; stehen im Prüfstand, bis der Nutzer sie bestätigt
   connPins?: Record<string, Partial<ConnPinCfg>> // je Steckerpin "REF.PAD" (Expertenmodus); fehlt in älteren Speicherständen
   /** Controller, auf dem die Firmware läuft, wenn mehrere auf der Platine sitzen; ohne Angabe der erste */
   fwRef?: string
