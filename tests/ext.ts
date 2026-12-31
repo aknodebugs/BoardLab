@@ -51,6 +51,8 @@ console.log('Zwischenspeicher: halbe Dateien, nicht mehr geführte Teile, Alter'
     ok(r.j!.missing.join() === 'C3' && !existsSync(join(parts, 'C3.json')), 'JLCPCB führt das Teil nicht mehr: Der alte Bestand ist weg')
     put('C3', JSON.stringify(row('C3', 777)), 30); mode = 'weg'; r = await get('/jlc/parts?codes=C3')
     ok(r.j!.data.componentPageInfo.list[0].stockCount === 777 && /^\d{4}-\d\d-\d\d$/.test(r.j!.stale?.C3 ?? ''), 'ohne Netz gilt der alte Stand, mit seinem Tag')
+    const n0 = asked.length; r = await get('/jlc/parts?kept=1&codes=C3,C77')
+    ok(asked.length === n0 && r.j!.data.componentPageInfo.list.length === 1 && r.j!.missing.join() === 'C77', 'nur Gespeichertes: alter Stand kommt, Fehlendes wird genannt, nichts geht hinaus')
     const id = 'a'.repeat(32), step = join(lib, 'online', 'models', id + '.step'); writeFileSync(step, ''); writeFileSync(join(lib, 'datasheets', 'C9.pdf'), '')
     ok((await get('/model?uuid=' + id)).status !== 200 && (await get('/pdf?code=C9')).status !== 200 && (await get('/datasheet?code=C9')).status !== 200, 'leeres Modell und leeres Datenblatt gehen nie als Inhalt hinaus')
     mode = 'da'; ok(new TextDecoder().decode((await get('/model?uuid=' + id)).body as Uint8Array) === 'ISO-10303-21; neu' && readFileSync(step, 'utf8').endsWith('neu'), 'mit Netz ersetzt die Quelle die kaputte Datei')
