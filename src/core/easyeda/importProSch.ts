@@ -51,6 +51,9 @@ const OPTION_PART = /^(R|C|L|FB|RN|RP|CN?P)\d/i
 const PLAIN_VALUE = /^\d+([.,]\d+)?\s*[pnuµμmkMRΩ]?\d*\s*(F|H|Hz|R|Ω|ohm)?$/i
 /** Diese Deutung ist eine Annahme und wird deshalb genannt */
 export const noBomNote = (refs: string[]) => `Als „nicht bestückt" übernommen, weil in EasyEDA „Add into BOM: no" steht: ${refs.slice(0, 20).join(', ')}${refs.length > 20 ? ' …' : ''}. Wird ein Teil doch bestückt, im Bauteil „nicht bestücken" ausschalten.`
+const HEIGHTS = ['Height Above Board', 'Height', 'Height (Max)', 'Height - Seated (Max)', 'Body Height', 'Body Height (Max)', 'Maximum Body Height', 'Switch Height']
+/** Warengruppe des Bauteils aus der Bibliothek („Connectors, Pin Headers“) als Hinweis für die Gehäuseerkennung */
+export const partGroup = (devMeta: Rec): string => (Array.isArray(devMeta.tags) ? devMeta.tags : []).map(str).filter(Boolean).join(', ')
 export function partFields(av: (k: string) => string, da: Rec, devMeta: Rec, ref = ''): { value: string; props: Record<string, string>; dnp: boolean; noPcb: boolean; noBom: boolean } {
   const props: Record<string, string> = {}
   const pick = (k: string) => av(k) || str(da[k])
@@ -61,6 +64,8 @@ export function partFields(av: (k: string) => string, da: Rec, devMeta: Rec, ref
   if (pick('Datasheet')) props.Datasheet = pick('Datasheet')
   if (pick('JLCPCB Part Class')) props['JLCPCB Part Class'] = pick('JLCPCB Part Class')
   if (pick('3D Model Title')) props['3D Model Title'] = pick('3D Model Title') // Name des EasyEDA-Modells, trägt oft die Höhe
+  // Bauhöhe aus dem Katalog, je nach Warengruppe unter anderem Namen; daraus wird das Feld, das die Gehäuseerkennung kennt
+  const tall = HEIGHTS.map(pick).find(v => /^\s*\d+([.,]\d+)?\s*mm\s*$/i.test(v)); if (tall) props.Height = tall.trim()
   // Am Bauteil steht der Wert oft nur als „Name“ (so zeigt ihn EasyEDA), während Bauteiltyp und Titel noch den der Bibliothek
   // tragen: R39 heißt 120R, sein Typ 1K5. „={…}“ ist eine Vorlage, kein eigener Name.
   const name = av('Name').trim(), own = name && !name.startsWith('=') ? name : ''
