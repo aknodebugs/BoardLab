@@ -26,12 +26,18 @@ const MAX = 8
 const IDLE_MS = 60 * 60_000
 /** Wer sich anmeldet und danach nie wieder meldet, hat die Antwort wohl nicht mehr bekommen: So lange (ms) bleibt sein Prozess */
 const SILENT_MS = 60_000
-/** So oft (ms) kommt während eines langen Aufrufs ein Lebenszeichen: Manche Programme legen nach ein paar stillen Minuten auf, und damit wäre die Arbeit verloren */
-const BEAT_MS = 20_000
+/** So lange (ms) darf ein Server nach dem Ende noch brauchen: gewöhnlich, und wenn er in EasyEDA erst eine Platine heil machen muss (server.ts sagt es mit STAYS) */
+const END_MS = 3000, HEAL_MS = 150_000
+/** So oft (ms) kommt während eines langen Aufrufs ein Lebenszeichen (eine Kommentarzeile, die jeder Leser übergeht): Manche Programme legen nach ein paar stillen Minuten auf, und damit wäre die Arbeit verloren */
+const BEAT_MS = 15_000
 /** Größte Anfrage (Byte): mit bestehender Verbindung, und zum Anmelden, wo noch kaum etwas zu sagen ist */
 const BODY_MAX = 64e6, HELLO_MAX = 256_000
 /** Längste Nachricht des eigenen Servers (Zeichen). Bilder und ganze Platinen passen hinein; mehr ist ein Fehler und darf den Speicher nicht füllen */
 const LINE_MAX = 200e6
+const OFF = 'Die Adresse wurde in BoardLab ausgeschaltet oder geändert. Bitte neu verbinden, bei einer neuen Kennung mit dem neuen Eintrag.'
+/** Meldung des Servers nach dem Ende: Er bleibt noch, bis die Platine in EasyEDA wieder heil ist */
+export const STAYS = 'notifications/boardlab/bleibt'
+const cancelled = (id: RequestId) => JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'Verbindung getrennt' } }) + '\n'
 export const newKey = () => randomBytes(32).toString('base64url')
 
 /** Warum die Anfrage nicht hereinkommt; '' = in Ordnung */
@@ -42,7 +48,7 @@ export function refused(h: IncomingHttpHeaders, port: number, key: string): { st
   return null
 }
 
-interface Link { transport: StreamableHTTPServerTransport; child: ChildProcess; at: number; /** offene Anfragen, die letzte zuletzt */ open: Map<RequestId, string | number | undefined>; /** abgerissen, bevor der Aufruf beim Server war: nicht mehr weiterreichen */ dead: Set<RequestId>; /** hat sich nach der Anmeldung noch einmal gemeldet */ used: boolean; over: boolean; /** offene Anfragen, die allein in ihrer Sendung kamen: Ihr Antwortstrom gehört nur ihnen */ single: Set<RequestId>; busy: number; end: () => void }
+interface Link { transport: StreamableHTTPServerTransport; child: ChildProcess; at: number; /** offene Anfragen, die letzte zuletzt */ open: Map<RequestId, string | number | undefined>; /** abgerissen, bevor der Aufruf beim Server war: nicht mehr weiterreichen */ dead: Set<RequestId>; /** hat sich nach der Anmeldung noch einmal gemeldet */ used: boolean; over: boolean; /** offene Anfragen, die allein in ihrer Sendung kamen: Ihr Antwortstrom gehört nur ihnen */ single: Set<RequestId>; busy: number; /** why: Antwort auf alles, was noch offen ist */ end: (why?: string) => void; /** nach dem Ende: Der Server braucht noch einen Moment */ stays?: () => void }
 export interface HttpAccess { url: string; port: number; count: () => number; /** laufende Server, Anfragen in Arbeit, unbeantwortete Aufrufe */ load?: () => { servers: number; busy: number; open: number }; close: () => Promise<void> }
 
 /** port 0 = irgendein freier. idle, silent, beat und line nur für Tests. */
@@ -57,13 +63,19 @@ export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv;
   /** Neuer Server für eine geprüfte Anmeldung; bis zum ersten Aufruf zählt er als beschäftigt, damit ihn niemand verdrängt */
   const connect = async (): Promise<Link> => {
     const spec = launchSpec(o.entry.command, o.entry.args, o.env), child = spawn(spec.file, spec.args, { cwd: o.cwd, env: { ...o.env, ...o.entry.env, [VIA]: VIA_HTTP }, windowsHide: true, shell: false, windowsVerbatimArguments: spec.verbatim, stdio: ['pipe', 'pipe', 'ignore'] })
-    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: randomUUID, onsessioninitialized: id => { if (!link.over) links.set(id, link) } })
-    const link: Link = { transport, child, at: Date.now(), open: new Map(), dead: new Set(), used: false, over: false, single: new Set(), busy: 0, end: () => {
+    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: randomUUID, keepAliveMs: o.beat ?? BEAT_MS, onsessioninitialized: id => { if (!link.over) links.set(id, link) } })
+    const link: Link = { transport, child, at: Date.now(), open: new Map(), dead: new Set(), used: false, over: false, single: new Set(), busy: 0, end: (why = 'Der Server von BoardLab ist beendet. Bitte neu verbinden.') => {
       if (link.over) return
       link.over = true; all.delete(link); for (const [id, l] of links) if (l === link) links.delete(id)
+      // Wer noch auf eine Antwort wartet, wartete sonst für immer. Der Server hört auch davon: Er bricht ab, was sich abbrechen lässt
+      for (const id of link.open.keys()) {
+        if (child.stdin?.writable) child.stdin.write(cancelled(id))
+        void transport.send({ jsonrpc: '2.0', id, error: { code: -32000, message: `${why} Ob der letzte Schritt noch geschehen ist, danach nachsehen.` } }).catch(() => undefined)
+      }
+      link.open.clear(); link.single.clear()
       child.stdin?.end(); void transport.close()
       // Der Server räumt nach dem Ende der Eingabe selbst auf; wer hängt, wird beendet
-      if (child.exitCode === null) { const t = setTimeout(() => killTree(child), 3000); child.once('exit', () => clearTimeout(t)) }
+      if (child.exitCode === null) { let t = setTimeout(() => killTree(child), END_MS); child.once('exit', () => clearTimeout(t)); link.stays = () => { clearTimeout(t); t = setTimeout(() => killTree(child), HEAL_MS); t.unref() } }
     } }
     all.add(link)
     child.on('error', () => link.end()); child.on('exit', () => link.end()); child.stdin!.on('error', () => undefined)
@@ -78,7 +90,7 @@ export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv;
     const text = new StringDecoder('utf8')
     let parts: string[] = [], size = 0
     child.stdout!.on('data', (d: Buffer) => {
-      if (link.over) return
+      if (link.over) { if (d.includes(STAYS)) link.stays?.(); return }
       const got = text.write(d).split('\n'), rest = got.pop()!
       for (const [i, x] of got.entries()) {
         const line = (i ? x : parts.join('') + x).trim()
@@ -104,12 +116,13 @@ export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv;
    * Die Verbindung zu einer Anfrage ist zu. Fertige Aufrufe sind beantwortet und stehen nicht mehr offen. Was noch offen ist, bricht der Server
    * ab: Eine verlorene Antwort lässt sich hier nicht nachholen, der Aufruf ist für das Programm gescheitert, und eine Rückfrage darin
    * beantwortet niemand mehr. Liefe er weiter, änderte er etwas, von dem das Programm nichts weiß, oder hielte die Verbindung für immer.
+   * Ausgenommen ist, was in EasyEDA schon angefangen hat: Das bringt der Server zu Ende und nennt es beim nächsten Aufruf.
    */
   const torn = (l: Link, ids: RequestId[]) => {
     for (const id of ids) {
       l.single.delete(id)
       if (!l.open.delete(id)) continue
-      if (!l.over) l.child.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'Verbindung getrennt' } }) + '\n')
+      if (!l.over) l.child.stdin!.write(cancelled(id))
     }
   }
   /** Prüfungen, die es zum Anmelden nicht erst mit einem gestarteten Server braucht; '' = in Ordnung */
@@ -120,7 +133,7 @@ export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv;
     const port = (http.address() as AddressInfo | null)?.port ?? 0, no = refused(req.headers, port, o.key), away = () => res.closed || res.destroyed || !!res.socket?.destroyed
     // Den Inhalt trotzdem abfließen lassen, sonst reißt die Verbindung ab, bevor die Absage ankommt
     const stop = (status: number, why: string) => { req.resume(); deny(res, status, why) }
-    if (!no && o.valid && !o.valid()) { stop(403, 'In BoardLab ausgeschaltet'); for (const l of [...all]) l.end(); return }
+    if (!no && o.valid && !o.valid()) { stop(403, 'In BoardLab ausgeschaltet'); for (const l of [...all]) l.end(OFF); return }
     if (no) { stop(no.status, no.why); return }
     if ((req.url ?? '').split('?')[0] !== '/mcp') { stop(404, 'Diese Adresse gibt es hier nicht'); return }
     const id = req.headers['mcp-session-id'], post = req.method === 'POST'
@@ -150,10 +163,8 @@ export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv;
     // Reißt die Verbindung ab, kommt „close“ also sicher nach dem Anmelden dieser Funktion
     if (post) {
       l.busy++
-      // Aufrufe beantwortet der Server mit 200 immer als Ereignisstrom. Darin eine Kommentarzeile, die jeder Leser übergeht: Geschrieben werden nur ganze Ereignisse, dazwischen stört sie nicht
-      const beat = setInterval(() => { if (ids.length && res.headersSent && res.statusCode === 200 && !res.writableEnded) res.write(': arbeitet\n\n') }, o.beat ?? BEAT_MS)
       res.once('close', () => {
-        clearInterval(beat); l.busy--; l.at = Date.now()
+        l.busy--; l.at = Date.now()
         if (hello) { if (l.open.size || !l.transport.sessionId) l.end(); return }
         if (!passed) for (const x of ids) if (!l.open.has(x)) l.dead.add(x)
         torn(l, ids)
@@ -177,7 +188,9 @@ export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv;
       closing = true
       clearInterval(sweep)
       const gone = [...all].map(l => new Promise<void>(r => { if (l.child.exitCode !== null || !l.child.pid) r(); else l.child.once('exit', () => r()) }))
-      for (const l of [...all]) l.end()
+      const last = [...all]; for (const l of last) l.end(OFF)
+      // Die Absagen müssen noch hinaus, bevor die Leitungen fallen
+      for (let i = 0; i < 25 && last.some(l => l.busy); i++) await new Promise(r => setTimeout(r, 20))
       await new Promise<void>(r => { http.close(() => r()); http.closeAllConnections() })
       await Promise.race([Promise.all(gone), new Promise(r => setTimeout(r, 5000))])
     }

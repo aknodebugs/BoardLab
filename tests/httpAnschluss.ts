@@ -67,6 +67,13 @@ else if(m.id==='q1')out({id:wait,result:{content:[{type:'text',text:'Antwort '+m
   { let on = true; const v = await startHttp({ entry: { command: process.execPath, args: [mini] }, env: process.env, cwd: dir, key, port: 0, valid: () => on }), c = await link(v.url); on = false
     ok(await c.listTools().then(() => false, () => true) && v.count() === 0 && (await ask(v.port, good)).status === 403, 'in einem anderen Fenster ausgeschaltet: gilt sofort'); await v.close() }
 
+  {
+    // Wer noch wartet, bekommt eine Antwort, bevor die Leitung fällt
+    let on = true; const v = await startHttp({ entry: { command: process.execPath, args: [mini] }, env: process.env, cwd: dir, key, port: 0, valid: () => on }), late = async (c: Awaited<ReturnType<typeof link>>, act: () => unknown) => { const t0 = Date.now(), r = c.callTool({ name: 'haengt' }).then(() => 'fertig', (e: Error) => e.message); await new Promise(r => setTimeout(r, 300)); await act(); const m = await Promise.race([r, new Promise<string>(z => setTimeout(() => z('wartet noch'), 4000))]); return `${m} (${Date.now() - t0} ms)` }
+    const c = await link(v.url), d = await link(v.url); const other = await late(c, () => { on = false; return ask(v.port, good) }); on = true; ok(/ausgeschaltet oder geändert/.test(other), 'in einem anderen Fenster geändert: Der offene Aufruf erfährt es: ' + other); void d
+    const e = await link(v.url), closed = await late(e, () => v.close()); ok(/ausgeschaltet oder geändert/.test(closed), 'hier geschlossen: ebenso: ' + closed)
+    const w = await startHttp({ entry: { command: process.execPath, args: [mini] }, env: process.env, cwd: dir, key, port: 0 }), g = await link(w.url), dead = await g.callTool({ name: 'ende' }, undefined, { timeout: 5000 }).then(() => 'fertig', (x: Error) => x.message); ok(!/timed out/i.test(dead), 'endet der Server mitten im Aufruf, wartet auch niemand: ' + dead); await w.close()
+  }
   console.log('Zwei Fenster')
   { const store = savedIn(join(dir, 'adresse.json')), hold = () => holdAccess({ store, start: x => startHttp({ entry: { command: process.execPath, args: [mini] }, env: process.env, cwd: dir, key: x.key, port: x.port }), every: 200 })
     const one = hold(), two = hold(), wait = async (f: () => boolean) => { for (let i = 0; i < 100 && !f(); i++) await new Promise(r => setTimeout(r, 50)); return f() }
@@ -97,7 +104,7 @@ else if(m.id==='q1')out({id:wait,result:{content:[{type:'text',text:'Antwort '+m
   }
   {
     const s = await startHttp({ entry: { command: process.execPath, args: [mini] }, env: process.env, cwd: dir, key, port: 0, beat: 100 }), one = await ask(s.port, good), t = await ask(s.port, { ...good, 'mcp-session-id': String(one.headers['mcp-session-id']) }, { body: JSON.stringify({ jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'langsam' } }) })
-    ok((t.text.match(/^: arbeitet$/gm) ?? []).length >= 5 && /data: .*fertig/.test(t.text), 'ein langer stiller Aufruf gibt Lebenszeichen, die Antwort kommt heil an')
+    ok((t.text.match(/^: \S+$/gm) ?? []).length >= 5 && /data: .*fertig/.test(t.text), 'ein langer stiller Aufruf gibt Lebenszeichen, die Antwort kommt heil an')
     const c = await link(s.url); ok(text(await c.callTool({ name: 'langsam' })) === 'fertig', 'KI-Programme stört das nicht'); await s.close()
   }
   console.log('Grenzen')
