@@ -23,7 +23,7 @@ export const MAX_PAGES = 400
 /** Mehr Zeichen hat kein Datenblatt: Eine volle Seite hat um 6000, 400 Seiten Mikrocontroller knapp 2 Millionen */
 export const MAX_PAGE_CHARS = 200_000, MAX_CHARS = 4_000_000
 
-type Item = { str?: string; transform?: number[]; width?: number; height?: number }
+type Item = { str?: string; transform?: number[]; width?: number; height?: number; fontName?: string }
 /** Text einer Seite, stückweise geholt: Ist die Grenze erreicht, wird der Rest nicht mehr entpackt */
 async function itemsOf(p: Awaited<ReturnType<PdfDocLike['getPage']>>, max: number): Promise<{ items: Item[]; chars: number; cut: boolean }> {
   const items: Item[] = []; let chars = 0
@@ -57,7 +57,7 @@ export async function readPdf(lib: PdfLibLike, data: Uint8Array, maxPages = MAX_
         // gedrehter Text (Seitenränder, Wasserzeichen) stört die Zeilenbildung
         // (kursiv gestellter Text ist nur schräg, nicht gedreht: Dort ist allein transform[2] ungleich null – so stehen bei Infineon alle Formelzeichen)
         if (Math.abs(it.transform[1]) > 0.01 * Math.max(1, Math.abs(it.transform[0])) || it.transform[0] <= 0) continue
-        items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width ?? 0, h: it.height || Math.abs(it.transform[3]) })
+        items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width ?? 0, h: it.height || Math.abs(it.transform[3]), ...(it.fontName ? { font: it.fontName } : {}) })
       }
       pages.push({ page: i, width: vp.width, height: vp.height, lines: buildLines(items) })
     }
