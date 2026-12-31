@@ -229,9 +229,15 @@ function store(board: Board, plan: Plan, fresh: Map<LineAt, JudgedLine>, by?: st
 
 // ---------------------------------------------------------------- Bericht
 /** Der Bericht schreibt BoardLab selbst: Ein kleines Modell erfindet beim Zusammenfassen sonst Neues dazu */
+/** BoardLab meldet an dieser Zeile selbst einen Mangel: Ein „ok" der KI hebt ihn nicht auf und zählt nicht */
+export function reportedAt(plan: Plan, l: StepLine): boolean {
+  if (l.calc.some(x => /^Befund: /.test(x))) return true
+  const ref = l.refs[0], pins = /^Pin /.test(l.text) ? [...l.text.split(' an ')[0].matchAll(/(?:^Pin |\+ )(\S+)/g)].map(m => m[1]) : []; if (!ref || !pins.length) return false
+  return plan.found.some(f => (f.severity === 'error' || f.severity === 'warn') && !f.unknown && f.title.split(/[^A-Za-z0-9_]+/).includes(ref) && [...`${f.title} ${f.detail ?? ''}`.matchAll(/Pin ([A-Za-z0-9]+)/g)].some(m => pins.includes(m[1])))
+}
 export function reviewReport(board: Board, extra: { rules?: string[] } = {}): string {
   const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(f => (f.severity === 'error' || f.severity === 'warn') && !f.unknown), ai = p.faults.map(l => l.had!), out: string[] = [], n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
-  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), unsure = p.done.filter(l => l.had?.state === 'unklar'), ok = p.done.filter(l => l.had?.state === 'ok')
+  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), unsure = p.done.filter(l => l.had?.state === 'unklar'), said = p.done.filter(l => l.had?.state === 'ok'), against = said.filter(l => reportedAt(plan, l.line)), ok = said.filter(l => !against.includes(l))
   out.push(`# Prüfbericht ${board.name}`, '', `Von BoardLab gemeldet: ${n(own.filter(f => f.severity === 'error').length, 'Fehler', 'Fehler')}, ${n(own.filter(f => f.severity === 'warn').length, 'Warnung', 'Warnungen')}. Von der KI${by ? ` (${by})` : ''} zusätzlich gefunden: ${ai.length}. ${p.open.length ? `Unvollständig: ${n(p.open.length, 'Zeile', 'Zeilen')} von ${p.total} nicht angesehen.` : `Alle ${p.total} Zeilen beantwortet, davon ${unsure.length} nicht beurteilbar.`}`)
   out.push('', `${own.length + ai.length ? `Belegte Fehler und Warnungen stehen nur in den nächsten beiden Abschnitten, zusammen ${own.length + ai.length}.` : 'Belegte Fehler und Warnungen: keine.'} Was unter „Nicht geprüft" steht, ist kein Mangel und gehört in keine Fehlerliste.`)
   out.push('', '## Von BoardLab gemeldet'); if (own.length) own.forEach((f, i) => out.push(`${i + 1}. ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 420)} (Quelle: ${cut(f.source, 160)})`)); else out.push('Keine Fehler oder Warnungen aus der Entwurfsprüfung.')
@@ -241,7 +247,7 @@ export function reviewReport(board: Board, extra: { rules?: string[] } = {}): st
   for (const [k, refs] of plan.gaps.slice(0, 30)) out.push(`- ${k}: ${refs.slice().sort(natural).slice(0, 10).join(', ')}${refs.length > 10 ? ` und ${refs.length - 10} weitere` : ''}`); if (plan.gaps.length > 30) out.push(`- ${plan.gaps.length - 30} weitere Punkte nennt design_review`)
   for (const l of unsure.slice(0, 40)) out.push(`- ${l.step.title.split(' mit ')[0]}, ${cut(l.line.text, 90)}: ${cut(l.had!.why, 140)}`); if (unsure.length > 40) out.push(`- ${unsure.length - 40} weitere Zeilen nicht beurteilt`)
   if (p.open.length) out.push(`- ${n(p.open.length, 'Zeile', 'Zeilen')} noch nicht angesehen: ${[...new Set(p.open.map(l => l.step.id))].slice(0, 12).join(', ')}`)
-  out.push('', '## Angesehen, nichts zu beanstanden', ok.length ? `${ok.length} Zeilen. Das ist das Urteil der KI, keine Prüfung durch BoardLab. ${n(ok.filter(l => l.had!.own?.length).length, 'Zeile stützt', 'Zeilen stützen')} sich auf Zahlen, die nur von der KI kommen.` : 'Nichts.', '', 'Ob bestellt werden kann, sagt release_check.')
+  out.push('', '## Laut KI ohne Beanstandung', ok.length ? `${ok.length} Zeilen. Das ist das Urteil der KI, keine Prüfung durch BoardLab. ${n(ok.filter(l => l.had!.own?.length).length, 'Zeile stützt', 'Zeilen stützen')} sich auf Zahlen, die nur von der KI kommen.` : 'Nichts.', ...(against.length ? [`${n(against.length, 'weitere Zeile zählt', 'weitere Zeilen zählen')} nicht: Die KI schrieb „ok", BoardLab meldet dort einen Mangel (${against.slice(0, 8).map(l => cut(`${l.line.refs[0] ?? ''} ${l.line.text.split(/ an |:/)[0]}`.trim(), 40)).join(', ')}).`] : []), '', 'Ob bestellt werden kann, sagt release_check.')
   return out.join('\n')
 }
 /** Kurzfassung zum wörtlichen Weitergeben: Beim eigenen Zusammenfassen holen kleine Modelle Zurückgewiesenes wieder hervor */
