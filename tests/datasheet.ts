@@ -65,7 +65,7 @@ function sheet(vfb: string[] = ['0.795', '0.8', '0.805']): PageSpec[] {
     ...row(693, [[60, 'TJ Operating junction temperature'], [338, '-40'], [400, '125'], [460, '\xB0C']]),
     T(60, 660, '6.5 Electrical Characteristics', 13), T(60, 645, 'VIN = 12 V, TJ = -40 to 150 C (unless otherwise noted)'),
     ...row(628, [[60, 'PARAMETER'], [200, 'TEST CONDITIONS'], [340, 'MIN'], [385, 'TYP'], [430, 'MAX'], [480, 'UNIT']]),
-    ...row(612, [[60, 'IQ Shutdown supply current'], [200, 'VEN = 0 V'], [388, '2.25'], [432, '4'], [480, '\xB5A']]),
+    ...row(612, [[60, 'IQ Quiescent supply current'], [200, 'VEN = 2 V'], [388, '2.25'], [432, '4'], [480, '\xB5A']]),
     ...row(600, [[60, 'VFB Feedback voltage'], [200, 'VIN = 12 V, TJ = 25 C'], [340, vfb[0]], [388, vfb[1]], [432, vfb[2]], [480, 'V']]),
     ...row(588, [[60, 'IFB Feedback input bias current'], [200, 'VFB = 0.8 V'], [388, '0.1'], [432, '0.2'], [480, '\xB5A']]),
     ...row(576, [[60, 'fSW Switching frequency'], [200, 'RT = 100 k'], [340, '460'], [388, '500'], [432, '540'], [480, 'kHz']])

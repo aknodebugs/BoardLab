@@ -1,0 +1,150 @@
+// Gehört dieses PDF zu diesem Bauteil? Es muss die Teilenummer oder ihre Baureihe wirklich nennen, sonst wird es verworfen: Ein falsches
+// Datenblatt ist schlimmer als keines. Erwähnt ein Blatt das Teil nur nebenbei („Ersatz für LM358“), zählt das nicht.
+import type { DsPageText } from './types'
+import type { SheetPart } from './parts'
+import { bare, stemOf } from './sources'
+import { dskey } from './store'
+
+export type MatchLevel = 'genau' | 'familie' | 'reihe' | 'nutzer'
+export const LEVEL_TEXT: Record<MatchLevel, string> = { genau: 'nennt die Teilenummer', familie: 'nennt den Typ, Ausführung oder Gehäuse steht im Bestellschlüssel', reihe: 'Datenblatt der Baureihe', nutzer: 'von dir zugeordnet' }
+export interface SheetMatch {
+  level: MatchLevel
+  /** so steht der Name im Datenblatt */
+  found: string
+  page: number
+  /** Teil der Teilenummer, den das Datenblatt so nicht nennt */
+  rest?: string
+  /** Dieser Teil der Nummer (Ausführung, Gehäuse) lässt sich mit dem Blatt nicht erklären: Es kann eine andere Ausführung beschreiben, darum werden keine Werte übernommen */
+  open?: string
+  /** Bauform des Projekts: nennt das Datenblatt sie? undefined = nicht zu erkennen */
+  pkg?: { name: string; named: boolean }
+}
+export const OPEN_TEXT = 'Ausführung im Datenblatt nicht gefunden'
+export type MatchResult = { ok: true; match: SheetMatch } | { ok: false; why: string }
+
+interface Word { raw: string; key: string; page: number; /** im Kopf der ersten Seite oder im Titel */ head: boolean }
+/** Wörter mit Ziffern, wie sie Teilenummern bilden; Platzhalter (kleines x) bleiben klein */
+function wordsOf(pages: DsPageText[], title: string): Word[] {
+  const out: Word[] = []
+  const take = (text: string, page: number, head: boolean) => {
+    for (const raw of text.split(/[\s,;:()[\]{}"“”„'|/\\®™]+/)) {
+      const t = raw.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')
+      if (t.length < 3 || t.length > 40 || !/[A-Za-z]/.test(t)) continue
+      out.push({ raw: t, key: t.replace(/[^A-Za-z0-9]/g, '').replace(/x/g, '?').toUpperCase(), page, head })
+    }
+  }
+  if (title) take(title, 1, true)
+  for (const p of pages) {
+    const lines = p.text.split('\n')
+    if (p.page === 1) { const n = Math.max(12, Math.ceil(lines.length * 0.4)); take(lines.slice(0, n).join('\n'), 1, true); take(lines.slice(n).join('\n'), 1, false) } else take(p.text, p.page, false)
+  }
+  return out
+}
+const OTHER_TYPE = /^(?:LV|HV|LP|HS|MV|LN)(?![A-Z]{0,2}$)/
+/** Wort mit Platzhaltern gegen den Anfang der Teilenummer */
+const fits = (w: string, key: string): boolean => {
+  if (w.length > key.length) return false
+  for (let i = 0; i < w.length; i++) if (w[i] !== '?' && w[i] !== key[i]) return false
+  return w.replace(/\?/g, '').length >= 3
+}
+
+const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+/** Reine Verpackungskürzel am Ende (Rolle, bleifrei): ändern am Bauteil nichts */
+const PACKING = /(?:-?(?:T[13]G|T4G|R2G|TRPBF|TRLPBF|TRL|PBF|REEL7?|RL7?|RG4|G4|E4|TR|TP|7F|13F|NOPB|T|R|G))$/
+/**
+ * Was von der Teilenummer hinter dem gefundenen Namen übrig ist, muss das Blatt kennen: Gehäusekürzel („DDA“), Ausführung, Zusatz am Ende. Sonst
+ * könnte es ein Schwesterblatt sein – derselbe Messwiderstand mit und ohne Zusatz „18“ hat ein eigenes Blatt und die doppelte Leistung.
+ * Rückgabe: der unerklärte Rest, leer = alles erklärt.
+ */
+function unexplained(rest: string, name: string, words: Word[], all: string): string {
+  const token = (t: string) => t.length > 1 ? new RegExp(`(?:^|[^A-Za-z0-9])${esc(t)}(?![A-Za-z0-9])`).test(all)
+    // Ein einzelner Buchstabe steht überall; er zählt nur neben einem Gehäuse
+    : new RegExp(`\\(${esc(t)}\\)|\\b${esc(t)}\\s*\\(?(?:SO|PDIP|DIP|TO|TS|SOT|package|suffix)|(?:SOIC|PDIP|SOP|package|suffix)[^\\n]{0,12}\\b${esc(t)}\\b`, 'i').test(all)
+  // Bauteile mit Wert in der Nummer: Wert und Toleranz sind keine Ausführung, der Zusatz dahinter schon
+  const val = rest.match(/^(?:R\d{2,4}|L\d{3}|\d{1,3}[RKML]\d{0,3}|\d{3,4})(?=[A-Z])/)
+  if (val) {
+    const tail = rest.slice(val[0].length), extra = tail.match(/[A-Z](\d{2})$/)?.[1]
+    if (extra && !new RegExp(`\\b${esc(name)}[^A-Za-z0-9\\n]{0,6}[A-Z0-9]{0,12}${extra}(?![0-9A-Za-z])`, 'i').test(all)) return extra
+    const code = extra ? tail.slice(0, -2) : tail
+    return !code || token(code) || (code.length > 1 && token(code.slice(1))) || code.length === 1 ? '' : code
+  }
+  let t = rest
+  for (let n = 0; n < 3; n++) { if (!t || token(t) || words.some(w => w.key.startsWith(dskey(name) + t))) return ''; const s = t.replace(PACKING, ''); if (s === t) break; t = s }
+  return t
+}
+
+/** Baureihen, deren Bestellnummer nur aus Kennbuchstaben, Baugröße und Wert besteht: Das Datenblatt nennt Kürzel und Hersteller, nie die ganze Nummer */
+const SIZE = '(0100|0201|0402|0603|0805|1206|1210|1218|1808|1812|2010|2220|2512)'
+const SERIES: { mpn: RegExp; says: (m: RegExpMatchArray) => RegExp[]; name: (m: RegExpMatchArray) => string }[] = [
+  { mpn: new RegExp(`^${SIZE}([0-9W][0-9A-Z])[FJDBG][0-9A-Z]{3,4}T`, 'i'), name: m => m[1] + m[2], says: m => [/uni-?\s?royal|royal\s?ohm/i, /chip\s+(?:fixed\s+)?resistors?/i, new RegExp(m[1])] },
+  { mpn: new RegExp(`^(RC|RT|RL|AC|PE|PA|SR)${SIZE}[BDFJW]`, 'i'), name: m => m[1] + m[2], says: m => [/yageo/i, new RegExp(`\\b${m[1]}(?:_|\\d{4}|\\s|\\b)`), new RegExp(m[2])] },
+  { mpn: new RegExp(`^(CC|CQ|AC|CS|CL)${SIZE}[A-Z]{3,4}[A-Z0-9]*[789]B[NB]\\d`, 'i'), name: m => m[1] + m[2], says: m => [/multilayer/i, new RegExp(`\\b${m[1]}\\s*X{3,4}\\b`), new RegExp(m[2])] },
+  { mpn: /^(CL)(03|05|10|21|31|32|43)[A-Z]\d{3}/i, name: m => m[1] + m[2], says: m => [/samsung/i, new RegExp(`CL\\s?${m[2]}|CL\\s*series|multilayer`, 'i')] },
+  { mpn: /^(GRM|GCM|GRT|GCJ|GJM|GRJ|GXT)(\d{2})[A-Z0-9]/i, name: m => m[1] + m[2], says: m => [/murata/i, new RegExp(m[1], 'i')] },
+  { mpn: /^(C)(0402|0603|1005|1608|2012|3216|3225|4532|5750)(?:C0G|X[567][RST]|JB|CH)/i, name: m => m[1] + m[2], says: m => [/multilayer\s+ceramic\s+chip/i, new RegExp(`\\bC${m[2]}\\b`)] },
+  { mpn: new RegExp(`^(TCC)${SIZE}`, 'i'), name: m => m[1] + m[2], says: m => [/CCTC|three-circle/i, /multi-?layer/i, new RegExp(m[2])] },
+  // Kürzel der Reihe im Kopf des Blatts: „YXJ SERIES“, „FRP Series“, „452/454 Series“
+  { mpn: /^\d{0,3}([A-Z]{3,5})\d/i, name: m => m[1], says: m => [new RegExp(`^[^\\n]{0,40}\\b${m[1]}[- ]*(?:series|reihe)\\b`, 'im')] },
+  { mpn: /^0?(\d{3})\d{3}\.M/i, name: m => m[1], says: m => [new RegExp(`\\b(?:\\d{3}/)?${m[1]}(?:/\\d{3})?\\s+series\\b`, 'i'), /fuse/i] },
+  { mpn: /^(?!C[CLQS]\d|AC\d|R[CTL]\d)([A-Z]{2,5})(\d{4})[A-Z]/, name: m => m[1] + m[2], says: m => [new RegExp(`\\b${m[1]}[- ]?(?:${m[2]}|series)\\b|\\b${m[1]}${m[2]}`, 'i'), /ordering|part\s*n(?:umber|o)|type\s*designation|how\s+to\s+order|part\s+numbering|product\s+code/i] }
+]
+
+const PKG = /(SOT-?\d{2,3}(?:-\d+)?|SC-?70(?:-\d)?|SOD-?\d{3}|TO-?\d{3}(?:-\d+)?|D2?PAK|SM[ABC]F?\b|HSOF-?\d+|TOLL|[A-Z]{0,4}(?:SOIC|SOP|SO|QFN|QFP|DFN|SON|MSOP|TSSOP|LGA|BGA|DIP)[-_ ]?\d{1,3})/i
+/** Bauform vergleichen, ohne auf Schreibweisen hereinzufallen: Nur wenn das Datenblatt überhaupt Bauformen nennt und unsere fehlt, heißt es „nicht genannt“ */
+function packageOf(pkg: string | undefined, all: string): SheetMatch['pkg'] {
+  const m = pkg?.replace(/_/g, ' ').match(PKG)
+  if (!m) return undefined
+  const k = m[1].toUpperCase().replace(/[^A-Z0-9]/g, ''), txt = all.toUpperCase().replace(/[-_ ]/g, '')
+  const same: Record<string, string> = { SOT233: 'SOT23', D2PAK: 'TO263', DPAK: 'TO252', TO2633: 'TO263', TO2522: 'TO252', TO2203: 'TO220', SOT223: 'SOT223' }
+  const alt = [k, same[k] ?? k, k.replace(/^(SOT\d{2})\d$/, '$1'), ...(/SO(IC|P)?\d/.test(k) ? [k.replace(/SOIC|SOP|SO/, 'SOIC'), k.replace(/SOIC|SOP|SO/, 'SO'), k.replace(/SOIC|SOP|SO/, 'SOP')] : [])]
+  if (alt.some(a => txt.includes(a))) return { name: m[1], named: true }
+  return PKG.test(all) ? { name: m[1], named: false } : undefined
+}
+
+/**
+ * Vergleicht eine Teilenummer mit dem Text eines Datenblatts. title = Titel aus den Dokumenteigenschaften (zählt nur als Kopf, nie allein bei
+ * einem Blatt ohne Text). Ein Scan ohne Text lässt sich nicht prüfen und wird nicht übernommen.
+ */
+export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages: DsPageText[], title = ''): MatchResult {
+  const letters = pages.reduce((n, p) => n + p.text.length, 0)
+  if (letters < 80) return { ok: false, why: 'Das PDF enthält nur Bilder. Ob es zum Teil passt, lässt sich nicht prüfen.' }
+  const key = dskey(part.mpn), first = dskey(bare(part.mpn)), stem = dskey(stemOf(part.mpn))
+  if (key.length < 3) return { ok: false, why: 'Das Bauteil hat keine Teilenummer, mit der sich das PDF vergleichen lässt.' }
+  const all = pages.map(p => p.text).join('\n'), words = wordsOf(pages, title), pkg = packageOf(part.pkg, all)
+  const done = (level: MatchLevel, w: { raw: string; page: number }, rest = '', open = ''): MatchResult => ({ ok: true, match: { level, found: w.raw, page: w.page, ...(rest ? { rest } : {}), ...(open ? { open } : {}), ...(pkg ? { pkg } : {}) } })
+  // 1. die ganze Nummer, auch wenn das PDF sie mit Bindestrich oder Leerzeichen trennt
+  const exact = words.filter(w => w.key === key || (first.length >= 5 && w.key === first))
+  const loose = exact.length ? [] : pages.filter(p => key.length >= 6 && dskey(p.text).includes(key))
+  const enough = (l: Word[]) => l.some(w => w.head) || new Set(l.map(w => w.page)).size >= 2 || l.length >= 3 || pages.length <= 3
+  if (exact.length && (enough(exact) || key.length >= 8)) return done('genau', exact.find(w => w.head) ?? exact[0], key.startsWith(exact[0].key) ? key.slice(exact[0].key.length) : '')
+  if (loose.length) return done('genau', { raw: part.mpn, page: loose[0].page })
+  // „QSL2512...18“: Reihe mit Zusatz am Ende. Es gilt nur für Teile, die so enden
+  const both = words.flatMap(w => { const g = w.raw.match(/^([A-Za-z0-9-]{4,}?)(?:\.{2,}|…)([A-Z0-9]{1,4})$/), a = g ? dskey(g[1]) : ''; return g && a.length >= Math.min(stem.length, 5) && key.startsWith(a) && key.endsWith(g[2]) && key.length > a.length + g[2].length ? [{ w, a, name: g[1] }] : [] })
+  if (both.length && enough(both.map(x => x.w))) { const x = both[0], rest = key.slice(x.a.length); return done('familie', x.w, rest, unexplained(rest, x.name, words, all)) }
+  // 2. der Typ ohne Gehäuse und Verpackung, auch mit Platzhaltern (STM32G431xB)
+  const begins = words.filter(w => w.key.length >= Math.min(stem.length, 5) && fits(w.key, key) && w.key.length >= stem.length)
+  if (stem.length >= 4 && begins.length && enough(begins)) {
+    const best = begins.reduce((a, b) => b.key.length > a.key.length || (b.key.length === a.key.length && b.head && !a.head) ? b : a)
+    const rest = key.slice(best.key.length)
+    // TLV1117LV33 ist nicht der TLV1117, 74LVC… nicht 74HC…: Solche Kürzel hinter der Zahl machen einen anderen Typ daraus
+    if (OTHER_TYPE.test(rest)) return { ok: false, why: `Das PDF nennt ${best.raw}, aber nicht ${part.mpn}.` }
+    if (rest.length <= 10) return done('familie', best, rest, unexplained(rest, best.raw, words, all))
+  }
+  // Das Blatt nennt eine längere Fassung desselben Typs (Bestellnummern LM358DR2G, wir haben LM358)
+  const longer = words.filter(w => w.key.startsWith(key) && !/^\d/.test(w.key.slice(key.length)))
+  if (key.length >= 5 && longer.length && enough(longer)) return done('familie', longer.find(w => w.head) ?? longer[0])
+  // 3. Baureihe: MMSZ5221B … MMSZ5259B, wenn mindestens drei Geschwister derselben Bauart im Blatt stehen und keines anders heißt
+  const m = stem.match(/^([A-Z]{2,}\d*?)(\d{2,3})$/)
+  if (m && m[1].length >= 3) {
+    const kin = words.filter(w => new RegExp(`^${m[1]}[\\d?]{${m[2].length}}`).test(w.key)), names = new Set(kin.map(w => w.key.slice(0, stem.length)))
+    const nums = [...names].map(n => Number(n.slice(m[1].length))).filter(Number.isFinite), me = Number(m[2])
+    if (names.size >= 2 && enough(kin) && (kin.some(w => w.key.includes('?')) || (Math.min(...nums) <= me && me <= Math.max(...nums)))) return done('reihe', kin.find(w => w.head) ?? kin[0])
+  }
+  for (const s of SERIES) {
+    const hit = part.mpn.trim().match(s.mpn); if (!hit) continue
+    const says = s.says(hit)
+    if (says.every(re => re.test(all))) { const pg = pages.find(p => says[says.length - 1].test(p.text)) ?? pages[0]; return done('reihe', { raw: s.name(hit), page: pg.page }) }
+  }
+  const says = words.find(w => w.head && /\d{2}/.test(w.raw) && /[A-Za-z]{2}/.test(w.raw) && !/^(\d{4}-\d\d|rev|ds|doc|rohs|iso|aec)/i.test(w.raw))
+  return { ok: false, why: `Das PDF nennt ${part.mpn} nicht${says ? ` (oben steht „${says.raw.slice(0, 30)}“)` : ''}.` }
+}

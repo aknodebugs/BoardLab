@@ -38,7 +38,8 @@ export async function readPdf(lib: PdfLibLike, data: Uint8Array, maxPages = MAX_
       for (const it of tc.items as { str?: string; transform?: number[]; width?: number; height?: number }[]) {
         if (typeof it.str !== 'string' || !it.transform) continue
         // gedrehter Text (Seitenränder, Wasserzeichen) stört die Zeilenbildung
-        if (Math.abs(it.transform[1]) > 0.01 || Math.abs(it.transform[2]) > 0.01) continue
+        // (kursiv gestellter Text ist nur schräg, nicht gedreht: Dort ist allein transform[2] ungleich null – so stehen bei Infineon alle Formelzeichen)
+        if (Math.abs(it.transform[1]) > 0.01 * Math.max(1, Math.abs(it.transform[0])) || it.transform[0] <= 0) continue
         items.push({ str: it.str, x: it.transform[4], y: it.transform[5], w: it.width ?? 0, h: it.height || Math.abs(it.transform[3]) })
       }
       pages.push({ page: i, width: vp.width, height: vp.height, lines: buildLines(items) })
