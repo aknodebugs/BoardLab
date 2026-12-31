@@ -463,6 +463,8 @@ async function answerExt(method: string, route: string, body: string, ctx: ExtCt
       if (items.length > 2000) return fail('Zu viele Bauteile auf einmal', 400)
       return json({ hits: await matchKicad(ctx.libDir, items) })
     }
+    // Datenblätter der ganzen Platine; erst bei Bedarf geladen, denn der Lader fragt seinerseits hier nach dem Katalog
+    if (u.pathname.startsWith('/sheets/')) return (await import('./sheetRoutes')).answerSheets(method, u, body, ctx)
     if (u.pathname === '/route/status') return json(await routerStatus(ctx))
     if (u.pathname === '/route/run' && method === 'POST') {
       const b = input<{ dsn?: string; passes?: number }>()

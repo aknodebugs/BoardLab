@@ -493,11 +493,12 @@ function findTitle(pages: Page[], metaTitle?: string): { title?: DsText; part?: 
 // ---------------------------------------------------------------- Referenzspannung und Kenndaten
 
 const REF_NAME = /(?:reference|feedback|adjust(?:ment)?|adj)\s*(?:pin\s*)?(?:voltage|reference)|^(?:V(?:REF|FB|ADJ|ref|fb|adj)|REF)\b|\bV(?:REF|FB|ADJ)\b/i
-const REF_NOT = /current|accuracy|line\s|load\s|regulation|coefficient|threshold|UVLO|under-?voltage|over-?voltage|OVP|input|output\s+voltage\s+range|ripple|noise|drift|dropout|bias|tracking/i
+const REF_NOT = /current|accuracy|line\s|load\s|regulation|coefficient|threshold|UVLO|under-?voltage|over-?voltage|OVP|input|output\s+voltage\s+range|ripple|noise|drift|dropout|bias|tracking|power[- ]?good|\bPG\b|soft|comparator|reference\s+input/i
+const OFF_ROW = /shut-?\s?down|stand-?by|\bsleep\b|disabled?|\bOFF\b|\bV\s?[IT][HL]\b|UVLO|lockout|\bEN(?:ABLE)?\w*\s*(?:=|≤|<)\s*(?:0\b|GND|low)/i
 const SPEC: { key: DsSpec['key']; label: string; re: RegExp; not?: RegExp; kind: Art }[] = [
-  { key: 'vin', label: 'Eingangsspannung', re: /(?:(?:input|supply|operating)\s+voltage(?:\s+range)?|supply\s+range|\bV(?:IN|CC|DD|S|I)\b)/i, not: /undervoltage|UVLO|overvoltage|ripple|threshold|current|rejection|differential|common|offset|low|high|logic|enable|hysteresis|output/i, kind: 'spannung' },
+  { key: 'vin', label: 'Eingangsspannung', re: /(?:(?:input|supply|operating)\s+voltage(?:\s+range)?|supply\s+range|\bV(?:IN|CC|DD|S|I)\b)/i, not: /undervoltage|UVLO|overvoltage|ripple|threshold|current|rejection|differential|common|offset|low|high|logic|enable|hysteresis|output|rising|falling|\bV\s?[IT][HL]\b|\bEN\b|lockout|start/i, kind: 'spannung' },
   { key: 'vout', label: 'Ausgangsspannung', re: /output\s+voltage(?:\s+range)?|\bV(?:OUT|O)\b/i, not: /ripple|noise|accuracy|current|swing|high|low|saturation|offset|logic|dropout|clamp|short|input/i, kind: 'spannung' },
-  { key: 'iq', label: 'Ruhestrom', re: /quiescent\s+current|standby\s+current|shut-?down\s+current|\bI(?:Q|SD|STBY)\b|(?:operating|supply)\s+current|\bI(?:CC|DD)\b/i, not: /output|load|input\s+bias|limit|peak/i, kind: 'strom' },
+  { key: 'iq', label: 'Ruhestrom', re: /quiescent\s+current|(?:operating|supply)\s+current|\bI(?:Q|CC|DD)\b/i, not: /output|load|input\s+bias|limit|peak|shut-?\s?down|stand-?by|sleep|disabled?|\bOFF\b|power[- ]?down|\bEN\w*\s*(?:=|≤|<)\s*(?:0\b|GND|low)/i, kind: 'strom' },
   { key: 'fsw', label: 'Schaltfrequenz', re: /switching\s+frequency|oscillator\s+frequency|operating\s+frequency|\bf(?:SW|OSC)\b|\bF(?:SW|OSC)\b/i, not: /range|minimum\s+on|jitter|spread|sync|dither/i, kind: 'frequenz' }
 ]
 
@@ -569,7 +570,8 @@ export function extractDatasheet(pdf: ExtractInput): DsExtract {
     const pick = (rows: DsRow[], conf: Konfidenz): DsSpec | undefined => {
       for (const r of rows) {
         const t = `${r.name} ${r.symbol ?? ''}`
-        if (r.kind !== sp.kind || !sp.re.test(t) || sp.not?.test(r.name)) continue
+        // Abschaltstrom, Einschaltschwelle: Das steht oft erst hinter dem Namen in der Bedingung
+        if (r.kind !== sp.kind || !sp.re.test(t) || sp.not?.test(t) || ((sp.key === 'iq' || sp.key === 'vin') && OFF_ROW.test(r.quote))) continue
         if ((sp.key === 'vin' || sp.key === 'vout') && r.unit !== 'V') continue
         if (r.min === undefined && r.typ === undefined && r.max === undefined) continue
         return { key: sp.key, label: sp.label, min: r.min, typ: r.typ, max: r.max, unit: r.unit, page: r.page, quote: r.quote, conf: worse(conf, r.conf) }
