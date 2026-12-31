@@ -36,6 +36,7 @@ export function cellGuards(c: LimitCtx): CellGuard[] {
 /** Höchste Spannung an einem Eingang: fest (over 0) oder Versorgung plus over (Schutzdiode nach Plus) */
 const FAMILY: { re: RegExp; max?: number; over?: number; src: string }[] = [
   { re: /74AUP/, max: 4.6, src: gelesen('TI SN74AUP3G17 (SCES765C)', '„Absolute Maximum Ratings": VI höchstens 4,6 V, Betrieb bis 3,6 V', '2026-12-31') },
+  { re: /74LVC/, max: 6.5, src: `Familie LVC, „Absolute Maximum Ratings": 6,5 V, ${NOT_READ}` }, { re: /74AHCT?\d/, max: 7, src: `Familien AHC und AHCT, „Absolute Maximum Ratings": 7 V, ${NOT_READ}` },
   { re: /74A(LVC|VC)/, max: 4.6, src: `Familien ALVC und AVC, „Absolute Maximum Ratings": 4,6 V, ${NOT_READ}` }, { re: /74AUC/, max: 3.6, src: `Familie AUC: 3,6 V, ${NOT_READ}` },
   { re: /74(H?C|HCT|AC|ACT)(?!40(49|50))\d/, over: 0.5, src: `Familien HC, HCT, AC und ACT: Eingänge mit Schutzdiode nach Plus, höchstens Versorgung + 0,5 V, ${NOT_READ}` }
 ]
@@ -70,8 +71,10 @@ export function guardRules(x: ValueCtx): void {
 
   // ---------------------------------------------------------------- Gleichrichter: Leitet die eine Diode eines Wechselknotens, sperrt die andere die ganze Spannung zwischen beiden Schienen
   const legs = c.parts.filter(f => /^(D|CR|VR)$/.test(prefix(f)) && !isLedPart(f) && !tvsLimits(f) && !zenerVolts(f)).flatMap(f => {
-    const k = f.pads.find(p => p.net && /^(K|C|CATHODE|KATHODE)\d?$/.test(role(f, p)))?.net, two = c.nets(f).length === 2 ? diodeEnds(c, f) : undefined
-    return two ? [{ f, a: two.a, k: two.k }] : k ? [...new Set(f.pads.filter(p => p.net && /^(A|ANODE)\d?$/.test(role(f, p))).map(p => p.net))].map(a => ({ f, a, k })) : []
+    const two = c.nets(f).length === 2 ? diodeEnds(c, f) : undefined; if (two) return [{ f, a: two.a, k: two.k }]
+    // Mehrere Dioden im Gehäuse: gemeinsame Anode oder Kathode gilt für alle, sonst gehören gleiche Nummern zusammen (A1 zu K1)
+    const ends = (re: RegExp) => f.pads.flatMap(p => { const m = p.net ? re.exec(role(f, p)) : null; return m ? [{ n: p.net, i: m[2] }] : [] }).filter((x, i, l) => l.findIndex(y => y.n === x.n && y.i === x.i) === i), as = ends(/^(A|ANODE)(\d?)$/), ks = ends(/^(K|C|CATHODE|KATHODE)(\d?)$/), shared = new Set(as.map(x => x.n)).size === 1 || new Set(ks.map(x => x.n)).size === 1
+    return as.flatMap(a => ks.filter(k => shared || a.i && a.i === k.i).map(k => ({ f, a: a.n, k: k.n }))).filter((x, i, l) => l.findIndex(y => y.a === x.a && y.k === x.k) === i)
   })
   const top = new Map<Footprint, { u: number; p: number; m: number }>()
   for (const x of legs) for (const y of legs) {
@@ -92,7 +95,12 @@ export function guardRules(x: ValueCtx): void {
     const t = text(f), fam = c.isIC(f) && /74[A-Z]/.test(t) ? FAMILY.find(q => q.re.test(t)) : undefined; if (!fam) continue
     const sup = f.pads.find(p => p.net && /^(VCC|VDD)$/.test(role(f, p))), vcc = sup && c.v(sup.net), max = fam.max ?? (vcc !== undefined ? vcc + fam.over! : undefined); if (max === undefined) continue
     for (const p of f.pads) {
-      if (!p.net || !isPin(p) || !/^\d?[A-D]\d?$|^\d?(IN|A|B|D|OE|G|CLK|EN)[A-D\d]?$/.test(role(f, p)) || c.gnd(p.net) || rail(p.net) !== undefined) continue
+      if (!p.net || !isPin(p) || !/^\d?[A-D]\d?$|^\d?(IN|A|B|D|OE|G|CLK|EN)[A-D\d]?$/.test(role(f, p)) || c.gnd(p.net)) continue
+      const fix = rail(p.net); if (fix !== undefined) {
+        // Direkt an einer Schiene: kein Widerstand, der den Strom begrenzt
+        if (fix > max * 1.001) add('error', 'logic-input', `${f.ref} (${f.value}): ${show(fix, 'V')} an ${role(f, p)} (Pin ${p.num}), erlaubt sind ${show(max, 'V')}`, `Der Eingang liegt direkt an ${c.name(p.net)} (${show(fix, 'V')}). ${fam.max ? 'Die Eingänge dieser Familie haben keine Diode nach Plus, die den Pegel begrenzt: Der Baustein wird zerstört.' : `Der Strom fließt ungebremst über die Schutzdiode in die Versorgung (${show(vcc!, 'V')}) und zerstört den Baustein.`} Den Eingang an die Versorgung von ${f.ref} legen oder den Pegel wandeln.`, fam.src, [f.ref], p.at)
+        continue
+      }
       // Vom Eingang über höchstens zwei Reihenwiderstände zur höchsten Versorgung; ein Widerstand nach Masse, eine Z-Diode oder ein zweiter Baustein macht den Pegel ungewiss
       let n = p.net, way: Footprint[] = [], up: { f: Footprint; v: number; to: number } | undefined, dark = false
       for (let k = 0; k < 3 && !up && !dark; k++) {

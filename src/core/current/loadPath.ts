@@ -54,6 +54,8 @@ const diodeAmps = (v: string): number => {
   if (/^(1N4148|1N4448|1N914|LL4148|LL4448|SD10[13]|BAS(16|19|20|21|28|31|32|35|40|70|85|86|116|216|316|416|516|521)(?!\d)|BAT(17|41|42|43|46|48|54|6[234]|68|74|8[1-6]|721|754|854)(?!\d)|BAV\d|BAW\d|BAL\d|RB(52[01]|7\d\d)(?!\d))/.test(v)) return 0.35
   if (/^(1N581[789]|1N400\d|SM400[1-7]|B5819|M[1-7]$|FR10\d|UF400\d|HER10\d|RB16\d|RB4[19]1D?|BAS3010|BAT165)/.test(v)) return 1
   const l = /^(?:ES|US|RS|S)(\d{1,2})[A-M](?!\d)/.exec(v); if (l) return DIODE_A.has(+l[1]) ? +l[1] : 1e9
+  // Führende Null: Zehntel Ampere („B0520W", „MBR0540" = 0,5 A, 20 und 40 V)
+  const z = /^(?:MBR|SB|SS|SL|SK|B)0(\d)(\d{2,3})(?!\d)/.exec(v); if (z) return +z[1] && DIODE_V.has(+z[2]) ? +z[1] / 10 : 1e9
   const m = /^(MUR|SS|SL|SK|B)(\d{2,5})(?!\d)/.exec(v); if (!m) return 1e9
   const fits = [1, 2].flatMap(k => { const a = +m[2].slice(0, k), r = m[2].slice(k), u = m[1] === 'MUR' || r.length === 1 ? +r * 10 : +r; return r && r[0] !== '0' && DIODE_A.has(a) && (m[1] === 'MUR' ? u >= 50 && u <= 1200 && (r.length === 2 || r === '100' || r === '120') : (DIODE_V.has(u) || DIODE_V.has(10 * u))) ? [a] : [] })
   return fits.length ? Math.max(...fits) : 1e9
@@ -86,9 +88,9 @@ export const resistorAmps = (f: Footprint, board?: Board): number => {
   const vs = board ? pinNets(f).map(n => voltsOf(board).get(n)) : [], top = !board ? 0 : vs.length === 2 && vs[0] && vs[1] ? Math.max(Math.abs(vs[0].v - (vs[1].min ?? vs[1].v)), Math.abs(vs[1].v - (vs[0].min ?? vs[0].v)), 0.05 * Math.max(Math.abs(vs[0].v), Math.abs(vs[1].v))) : Math.max(0, ...[...voltsOf(board).values()].map(x => Math.abs(x.v)))
   return Math.min(Math.sqrt((p ?? chip ?? R_ANY_W) / o), top > 0 && p === undefined && chip === undefined && pinNets(f).some(n => voltsOf(board!).has(n)) ? 1.1 * top / o : 1e9)
 }
-/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm, zwei Anschlüsse und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert). Mehrfarbige und LEDs mit eigenem Treiber (WS2812, SK6812, APA102) nehmen mehr auf */
+/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm (Durchmesser, kein Kantenmaß „5.0x5.0mm"), zwei Anschlüsse und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert). Mehrfarbige und LEDs mit eigenem Treiber (WS2812, SK6812, APA102) nehmen mehr auf */
 const isLed = (f: Footprint) => /^(LED|LD)$/.test(prefix(f)) || /^D$/.test(prefix(f)) && /LED/i.test(`${f.value} ${f.lib}`)
-export const indicator = (f: Footprint) => new Set(f.pads.filter(isPin).map(p => p.num)).size <= 2 && !/WS28|SK68|APA10/i.test(text(f)) && /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,])[35](\.0)?\s?mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
+export const indicator = (f: Footprint) => new Set(f.pads.filter(isPin).map(p => p.num)).size <= 2 && !/WS28|SK68|APA10/i.test(text(f)) && /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,]|[x×]\s?)[35](\.0)?\s?mm(?!\s*[x×])/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
 const isGatePin = (board: Board, f: Footprint, p: Pad) => /^(Q|T|M)$/.test(prefix(f)) && (/^(G|GATE)\d?$/.test((padRoles(board, f).get(p.num) ?? '').toUpperCase()) || p.num.toUpperCase() === 'G')
 interface Gates { /** Netze, an denen nachweislich nur Gates und ihre Ansteuerung hängen */ nets: Set<number>; /** Treiber: Ihr Versorgungs- und Masseanschluss trägt nur den Gatestrom */ drivers: Set<Footprint> }
 const OUTS = /^(V?OUT|OUTPUT|SW|LX|PH|PHASE|VO|LOAD|DRAIN|SOURCE|[ABC]?OUT)[A-D0-9+-]*$/

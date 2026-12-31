@@ -10,10 +10,10 @@ import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Input, Trust } from '../calc/basis'
 import { netCurrents } from '../current/ampacity'
 import { KICAD_CP } from '../pkgNames'
-import { PART_META } from '../design/partMeta.gen'
 import { lcscOf, mpnOf } from '../export/jlc'
 import { capOf, coilOf } from '../export/partNumber'
 import { catalogLimits } from '../parts/catalog'
+import { ratedVolts } from '../parts/capVolts'
 import { classify, type PkgInfo } from '../packages'
 import { partValue } from '../circuit/values'
 import { findSeed, pinoutFor, seedOrigin as origin, withOwn, type PartData } from '../parts/db'
@@ -155,6 +155,7 @@ const voltIn = (c: LimitCtx, n: number): Input => { const x = c.volts.get(n); re
 export const between = (a: number, b: number) => { const d = Math.abs(a - b); return d < 0.05 ? Math.max(Math.abs(a), Math.abs(b)) : d }
 
 // ---------------------------------------------------------------- Kondensatoren
+export { orderedVolts, ratedVolts } from '../parts/capVolts'
 export type CapKind = 'keramik' | 'elko' | 'tantal' | 'polymer' | 'folie'
 export function capKind(c: LimitCtx, f: Footprint): CapKind {
   const t = `${f.value} ${f.lib} ${f.props.Description ?? ''}`, m = mpnOf(f.props).replace(/\s/g, ''), k = c.pk(f).kind
@@ -163,17 +164,6 @@ export function capKind(c: LimitCtx, f: Footprint): CapKind {
   if (k === 'elecSMD' || k === 'elecTHT' || /(^|:)CP_|elko|electrolytic|CAP-SMD_BD/i.test(t)) return poly ? 'polymer' : 'elko'
   if (/film|folie|MKP|MKT|MKS|(^|[^A-Z0-9])[XY][12]([^A-Z0-9]|$)|C_Rect|C_Axial/i.test(t)) return 'folie'
   return 'keramik'
-}
-/** Nennspannung des bestellten Teils: aus dem Bestellschlüssel des Herstellers, sonst aus dem Katalogtext */
-export function orderedVolts(f: Footprint): { v: number; from: string } | undefined {
-  const mpn = (mpnOf(f.props) || PART_META[lcscOf(f.props) ?? '']?.mpn || f.value).toUpperCase().replace(/\s+/g, ''), n = capOf(mpn).volts; if (n) return { v: n, from: `aus Teilenummer ${mpn}` }
-  const k = catalogLimits(f); return k?.volts ? { v: k.volts, from: `aus Katalog (${k.code})` } : undefined
-}
-/** Nennspannung: gemeinsamer Leser, sonst das bestellte Teil, sonst die Angabe im Footprintnamen („…100V47UF…") */
-export function ratedVolts(f: Footprint): { v: number; from: string } | undefined {
-  const r = capRating(f); if (r) return { v: r, from: 'Wert oder Bauteilfeld' }
-  const o = orderedVolts(f); if (o) return o
-  const m = /(?<![\d.])(\d{1,3}(?:\.\d)?)V\d+(?:\.\d+)?UF/i.exec(f.lib.split(':').pop() ?? ''); return m ? { v: +m[1], from: 'Footprintname' } : undefined
 }
 const CAP: Record<CapKind, { key: 'mlcc' | 'elko' | 'tantal' | 'polymer'; what: string; src: string }> = {
   keramik: { key: 'mlcc', what: 'Spannung am Keramikkondensator', src: 'Nennspannung = zulässige Dauerspannung (IEC 60384-21/-22); Reserve als Richtwert, weil Keramik der Klasse 2 dicht an der Nennspannung den größten Teil der Kapazität verliert' },
@@ -201,7 +191,10 @@ export function plusPad(c: LimitCtx, f: Footprint): { pad: Pad; how: 'Pinname' |
   const one = ps.find(p => p.num === '1'); if (!one) return undefined
   return { pad: one, how: KICAD_CP.test(f.lib) ? 'Bibliothek' : 'vermutet' }
 }
+/** Namen, die eine negative Schiene meinen können, solange weder ihr Wert noch die positive daneben bekannt ist */
+const MAY_BE_NEG = /^(VN\d*|V-|VEE\d*|.*(NEG|MINUS).*|.*-)$/i
 function capacitors(c: LimitCtx, add: ReturnType<typeof collector>) {
+  const below = c.board.nets.some((_, n) => n > 0 && c.minus(n) && c.on(n).length > 0)
   for (const f of c.parts) {
     if (!/^(C|CE|EC|TC|CP)$/.test(prefix(f))) continue
     const n = c.nets(f); if (n.length !== 2 || faradOf(f) === undefined && !ratedVolts(f)) continue
@@ -219,8 +212,10 @@ function capacitors(c: LimitCtx, add: ReturnType<typeof collector>) {
     // Polung: nur bei gepolten Typen; ein Netz ohne bekannte Spannung bleibt offen, außer Plus liegt an Masse
     if ((k === 'elko' || k === 'tantal' || k === 'polymer') && !/bipolar|(^|[^A-Z])NP([^A-Z]|$)|non-?polar/i.test(`${f.value} ${f.lib}`)) {
       const p = plusPad(c, f), what = 'Polung', source = 'Gepolte Kondensatoren vertragen dauerhaft keine Gegenspannung (Elko kurzzeitig etwa 1 V, Tantal wenige Prozent der Nennspannung – Datenblatt)'
-      const m = p && n.find(x => x !== p.pad.net), vp = p && c.v(p.pad.net), vm = m !== undefined ? c.v(m) : undefined, neg = m !== undefined && (c.minus(m) || /-$/.test(c.name(m)))
-      const d = vp !== undefined && vm !== undefined ? vp - vm : vp === 0 && !neg ? -Infinity : vm === 0 ? Infinity : undefined
+      const m = p && n.find(x => x !== p.pad.net), vp = p && c.v(p.pad.net), vm = m !== undefined ? c.v(m) : undefined
+      // Eine Seite an Masse, die andere ohne bekannten Wert: Nur auf einer Platine ohne negative Schiene liegt sie sicher über Masse
+      const side = (n: number) => c.minus(n) ? -Infinity : MAY_BE_NEG.test(c.name(n)) || below ? undefined : Infinity
+      const d = vp !== undefined && vm !== undefined ? vp - vm : m === undefined ? undefined : vm === 0 ? side(p!.pad.net) : vp === 0 ? (x => x === undefined ? x : -x)(side(m)) : undefined
       if (!p || d === undefined || d === 0) { add(f, { rule: 'cap-polarity', what, unit: 'V', source, missing: p ? NO_V : 'Pluspol nicht erkennbar' }); continue }
       const at = `Plus (Pad ${p.pad.num}, ${p.how === 'Bibliothek' ? 'Pad 1 = Plus laut KiCad-Bibliothek' : p.how}) an ${c.name(p.pad.net)}${vp !== undefined ? ` (${show(vp, 'V')})` : ''}, Minus an ${c.name(m!)}${vm !== undefined ? ` (${show(vm, 'V')})` : ''}`
       if (d > 0) add(f, { rule: 'cap-polarity', what, unit: 'V', source, state: p.how === 'vermutet' ? 'unknown' : 'ok', missing: p.how === 'vermutet' ? 'Pluspol nicht gekennzeichnet' : undefined, value: Number.isFinite(d) ? d : undefined, limit: 0, dir: 'min', detail: at })
@@ -477,6 +472,12 @@ const STANDS = /\bTO-?(?:220|247|92|264|3P)/i
 const fewCu = (d: Partial<PartData>): number => d.rthJA! > 200 || STANDS.test(d.desc ?? '') || d.own?.includes('rthJA') ? d.rthJA! : 2 * d.rthJA!
 /** Worauf sich RθJA bezieht, für den Text */
 const rthAt = (d: Partial<PartData>): string => d.own?.includes('rthJA') ? 'mit dem eingetragenen Wärmewiderstand' : STANDS.test(d.desc ?? '') ? 'nach dem Wärmewiderstand für frei stehenden Einbau' : 'auf der Prüfplatine des Herstellers'
+/** Netze, die das Gate steuern: das eigene und alle hinter Gatewiderständen bis 1 kΩ, ohne Schienen und Masse */
+const gateRoots = (c: LimitCtx, g: number | undefined): number[] => {
+  if (!g) return []
+  const l = [g]; for (const n of l) for (const { f } of c.on(n)) if (l.length < 12 && prefix(f) === 'R' && c.nets(f).length === 2 && (ohmOf(f) ?? Infinity) <= 1000) for (const k of c.far(f, n)) if (!c.gnd(k) && c.v(k) === undefined && !l.includes(k)) l.push(k)
+  return l
+}
 function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
   const rule = `Reserve als Richtwert (NASA EEE-INST-002: Transistoren und Dioden 70–80 % der Grenzwerte)`
   for (const f of c.parts) {
@@ -499,12 +500,18 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       const i = through(c, [x.d, x.s]), I = { rule: 'derate-current', what: 'Drain-Strom', unit: 'A', share: c.prof.semiI, source: `${d?.idMax ? origin(d, 'idMax').source : 'Datenblatt nötig'}: ID max (bei Leistungstypen für 25 °C Gehäuse; in der Praxis begrenzt die Wärme früher); ${rule}` }
       // Überschlag mit dem Wärmewiderstand des Datenblatts; die Wärmerechnung der Platine (Belastungsprobe) ist genauer
       // Parallele Transistoren teilen sich den Strom; am Schaltknoten fließt er nur einen Teil der Zeit, dort gilt der Überschlag nicht
-      const twins = c.parts.filter(q => isFet(c, q) && q.value === f.value && fetNets(c, q).d === x.d && fetNets(c, q).s === x.s).length || 1
+      const beside = c.parts.filter(q => { const y = isFet(c, q) ? fetNets(c, q) : undefined; return y && y.d === x.d && y.s === x.s && fetChannel(c, q) === ch }), mine = gateRoots(c, x.g), twins = beside.filter(q => q === f || gateRoots(c, fetNets(c, q).g).some(n => mine.includes(n)))
+      // Verschiedene Typen teilen den Strom nach ihren Leitwerten; ohne beide RDS(on) ist der Anteil nicht bekannt
+      const kind = (q: Footprint) => c.data(q)?.mpn ?? q.value.trim().toUpperCase(), same = twins.every(q => kind(q) === kind(f)), leit = twins.map(q => 1 / (c.data(q)?.rdsOn ?? NaN)), part = same ? 1 / (twins.length || 1) : 1 / d?.rdsOn! / leit.reduce((a, b) => a + b, 0)
       // Ab hier zählt überall der Strom je Transistor, sonst würde die Meldung mit steigendem Strom milder
-      const each = (i ?? 0) / twins, split = twins > 1 ? ` je Transistor (${show(i ?? 0, 'A')} auf ${twins} parallele, gleichmäßig verteilt angenommen)` : ''
+      const each = (i ?? 0) * (part > 0 ? part : 1), split = twins.length > 1 && part > 0 ? ` je Transistor (${show(i ?? 0, 'A')} auf ${twins.length} parallele, ${same ? 'gleichmäßig' : 'nach RDS(on)'} verteilt angenommen)` : ''
       const w = i !== undefined && d?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(each, d.rdsOn / 1000 * rdsHot(d.vdsMax, d.tjMax ?? 150)) : undefined, sunk = ownSink(f), heat = w !== undefined && (d?.rthJA || sunk) ? { w, tj: c.prof.ambient + w * (sunk ? (d?.rthJC ?? 3) + 0.5 + sunk : d!.rthJA!) } : undefined
+      // Liegt noch einer daneben, dessen Gate nicht zuzuordnen oder dessen Anteil nicht bekannt ist, stünde hier sonst der ganze Strom als Fehler
+      const tight = !!d?.idMax && (each > d.idMax * c.prof.semiI || !!heat && (heat.tj > (d.tjMax ?? 150) || f.pads.some(q => q.type === 'smd') && !!d.rthJA && c.prof.ambient + heat.w * fewCu(d) > (d.tjMax ?? 150)))
+      const maybe = !tight ? undefined : beside.length > twins.length ? `${beside.filter(q => !twins.includes(q)).map(q => q.ref).join(', ')} liegt parallel, wird aber getrennt angesteuert; ob beide zugleich leiten, ist nicht zu erkennen` : part > 0 ? undefined : 'Stromaufteilung auf verschiedene parallele Typen nicht bekannt'
       if (i === undefined) add(f, { ...I, limit: d?.idMax, missing: NO_I, inputs: askAmps(c, [x.d, x.s]) })
       else if (!d?.idMax) add(f, { ...I, value: each, missing: NO_LIM })
+      else if (maybe) add(f, { ...I, value: each, limit: d.idMax, missing: maybe })
       else if (heat && heat.tj > (d.tjMax ?? 150) && each <= d.idMax && sinkLikely(c.board, f)) add(f, { ...I, value: each, limit: d.idMax, missing: `${SINK_HINT}. Ohne wären es bei ${show(heat.w, 'W')} rund ${Math.round(heat.tj)} °C` })
       else if (heat && heat.tj > (d.tjMax ?? 150) && each <= d.idMax) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ${sunk ? `mit dem eingetragenen Kühlkörper (${show(sunk, 'K/W')})` : `ohne Kühlkörper ${rthAt(d)}`} rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
       else if (heat && each <= d.idMax && f.pads.some(q => q.type === 'smd') && c.prof.ambient + heat.w * fewCu(d) > (d.tjMax ?? 150)) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, title: `${f.ref} (${f.value}): ${show(each, 'A')} nur mit viel Kupfer am Drain`, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt. ${show(heat.w, 'W')} Verlust ergeben auf der Prüfplatine des Herstellers rund ${Math.round(heat.tj)} °C im Chip, mit wenig Kupfer am Drain rund ${Math.round(c.prof.ambient + heat.w * fewCu(d))} °C (Richtwert), erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Unter „Wärme" (power_thermal) mit dem Kupfer dieser Platine nachrechnen; mehr Fläche am Drain oder einen Typ mit kleinerem RDS(on) nehmen.' })
@@ -637,14 +644,15 @@ export function limitTitle(x: LimitCheck, refs: string[]): string {
  */
 export function limitFindings(checks: LimitCheck[], area: { id: string; name: string }, done: { rule: string; refs?: string[] }[] = []): PhysFinding[] {
   const out: PhysFinding[] = [], groups = new Map<string, LimitCheck[]>()
-  const twice = (x: LimitCheck) => done.some(d => d.rule === COVERED[x.rule] && d.refs?.includes(x.ref))
+  const own = (x: LimitCheck, by: string) => x.title!.startsWith(x.ref) ? by + x.title!.slice(x.ref.length) : x.title!, twice = (x: LimitCheck) => done.some(d => d.rule === COVERED[x.rule] && d.refs?.includes(x.ref))
   for (const x of checks) if (x.state === 'error' || x.state === 'warn') {
     if (x.rule === 'derate-bias' || twice(x)) continue // Restkapazität meldet immer physics.ts
-    const k = `${x.rule}|${x.state}|${x.title ?? x.what}|${x.value?.toPrecision(3)}|${x.limit?.toPrecision(3)}`, l = groups.get(k); if (l) l.push(x); else groups.set(k, [x])
+    // Der eigene Name steht oft im Titel: Gleiche Fälle an verschiedenen Teilen gehören trotzdem zusammen
+    const k = `${x.rule}|${x.state}|${x.title ? own(x, '#') : x.what}|${x.value?.toPrecision(3)}|${x.limit?.toPrecision(3)}`, l = groups.get(k); if (l) l.push(x); else groups.set(k, [x])
   }
   for (const l of groups.values()) {
     const x = l[0], refs = [...new Set(l.flatMap(y => y.refs))], est = x.inputs.filter(i => i.trust === 'geschaetzt').map(i => `${i.name} ${i.value} (geschätzt${i.source ? `: ${i.source}` : ''})`)
-    out.push({ severity: x.state as 'error' | 'warn', category: 'Schaltung', rule: x.rule, title: limitTitle(x, l.map(y => y.ref)), detail: [x.detail, est.length ? `Angenommen: ${est.join('; ')}.` : '', x.todo ? `Abhilfe: ${x.todo}` : ''].filter(Boolean).join(' '), source: x.source, refs, at: x.at, checked: x.what, ...(x.limit !== undefined ? { limit: `${x.dir === 'min' ? 'mindestens' : 'höchstens'} ${show(x.limit, x.unit)}${x.share !== undefined && x.share < 1 ? `, empfohlen bis ${Math.round(x.share * 100)} %` : ''}` } : {}) })
+    out.push({ severity: x.state as 'error' | 'warn', category: 'Schaltung', rule: x.rule, title: x.title ? own(x, refList([...new Set(l.map(y => y.ref))], 4)) : limitTitle(x, l.map(y => y.ref)), detail: [x.detail, est.length ? `Angenommen: ${est.join('; ')}.` : '', x.todo ? `Abhilfe: ${x.todo}` : ''].filter(Boolean).join(' '), source: x.source, refs, at: x.at, checked: x.what, ...(x.limit !== undefined ? { limit: `${x.dir === 'min' ? 'mindestens' : 'höchstens'} ${show(x.limit, x.unit)}${x.share !== undefined && x.share < 1 ? `, empfohlen bis ${Math.round(x.share * 100)} %` : ''}` } : {}) })
   }
   const open = checks.filter(x => x.state === 'unknown'), good = checks.filter(x => x.state === 'ok')
   const list = (l: LimitCheck[], key: (x: LimitCheck) => string) => { const m = new Map<string, string[]>(); for (const x of l) { const k = key(x), r = m.get(k); if (r) r.push(x.ref); else m.set(k, [x.ref]) } return [...m].sort((a, b) => b[1].length - a[1].length).map(([k, r]) => `${k}: ${refList([...new Set(r)])}`).join('; ') + '.' }

@@ -58,6 +58,10 @@ console.log('Logikeingang über Pull-up und Reihenwiderstand')
 {
   const g = (typ: string, pull: string) => schaltung([J('+5V'), J('+3V3', 'J2'), ['U1', typ, 'VSSOP-8', '1/1A:EIN 2/3Y:Y 3/2A:GND 4/GND:GND 8/VCC:+3V3'], ['R1', '1k', R, '1:EIN 2:HALL'], ['R2', '10k', R, `1:HALL 2:${pull}`], ['J3', 'Stecker', 'PinHeader', '1:HALL 2:GND']])
   is(g('SN74AUP3G17', '+5V'), 'logic-input', 'error', 'AUP an 5 V, erlaubt sind 4,6 V'); is(g('SN74AUP3G17', '+3V3'), 'logic-input', undefined, 'AUP an 3,3 V'); is(g('SN74LVC3G17', '+5V'), 'logic-input', undefined, 'LVC verträgt 5,5 V')
+  // Dieselbe Spannung ohne Widerstand dazwischen
+  const d = (typ: string, net: string, vcc = '+3V3', extra: P[] = []) => schaltung([J(net), J(vcc, 'J2'), ['U1', typ, 'VSSOP-8', `1/1A:${net} 2/3Y:Y 3/2A:GND 4/GND:GND 8/VCC:${vcc}`], ...extra])
+  is(d('SN74AUP3G17', '+5V'), 'logic-input', 'error', 'AUP-Eingang direkt an 5 V'); is(d('SN74AUP3G17', '+3V3'), 'logic-input', undefined, 'AUP-Eingang fest an der eigenen Versorgung'); is(d('SN74LVC3G17', '+5V'), 'logic-input', undefined, 'LVC-Eingang direkt an 5 V'); is(d('SN74LVC3G17', '+12V'), 'logic-input', 'error', 'LVC-Eingang direkt an 12 V')
+  is(d('74HC14', '+5V'), 'logic-input', 'error', '74HC an 3,3 V, Eingang direkt an 5 V: nichts begrenzt den Strom'); is(d('74HC14', '+5V', '+5V'), 'logic-input', undefined, '74HC an 5 V, Eingang an 5 V'); is(d('74AHC14', '+5V'), 'logic-input', undefined, 'AHC verträgt 5,5 V auch an 3,3 V')
 }
 console.log('Überspannungsabschaltung aus Z-Diode und Transistor')
 {
@@ -108,6 +112,12 @@ console.log('Gleichrichter zwischen zwei Schienen')
   const D2 = (ref: string, typ: string): P => [ref, typ, 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/A1:W1 2/K:VP 3/A2:W2']
   const g = (typ: string) => volts(schaltung([D2('D1', typ), ['D2', typ, 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/A1:VN 2/K:W1 3/A2:VN'], ['D3', typ, 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/A1:VN 2/K:W2 3/A2:VN'], ['T1', 'Trafo', 'Trafo', '1:W1 2:GND 3:W2'], ['J1', 'Klemme', 'TB', '1:VP 2:GND 3:VN']]), [['VP', 35, 27, 40], ['VN', -35, -40, -27]])
   is(g('STPS30H60CT'), 'rectifier-reverse', 'error', '60 V zwischen ±40 V'); is(g('MBR2090CT'), 'rectifier-reverse', 'warn', '90 V: unter 20 % Reserve'); is(g('STPS30150CT'), 'rectifier-reverse', undefined, '150 V')
+  // Gemeinsame Anode: Beide Kathoden zählen, nicht nur die erste
+  const ca = (k1: string, k2: string) => volts(schaltung([['D2', 'STPS30H60CT', 'Package_TO_SOT_THT:TO-220-3_Vertical', `1/K1:${k1} 2/A:VN 3/K2:${k2}`], ['D1', 'STPS30H60CT', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/A:W2 2/K:VP'], ['T1', 'Trafo', 'Trafo', '1:W1 2:GND 3:W2'], ['J1', 'Klemme', 'TB', '1:VP 2:GND 3:VN']]), [['VP', 35, 27, 40], ['VN', -35, -40, -27]])
+  is(ca('W1', 'W2'), 'rectifier-reverse', 'error', 'gemeinsame Anode, Wechselknoten an der zweiten Kathode'); is(ca('W2', 'W1'), 'rectifier-reverse', 'error', 'an der ersten')
+  // Zwei getrennte Dioden im Gehäuse: A1 gehört zu K1, nicht zu K2
+  const duo = (a: string) => volts(schaltung([['D2', 'STPS30H60CT', 'TO-247-4', a], ['D1', 'STPS30H60CT', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/A:W2 2/K:VP'], ['T1', 'Trafo', 'Trafo', '1:W1 2:GND 3:W2'], ['J1', 'Klemme', 'TB', '1:VP 2:GND 3:VN 4:X']]), [['VP', 35, 27, 40], ['VN', -35, -40, -27]])
+  is(duo('1/A1:VN 2/K1:W2 3/A2:GND 4/K2:X'), 'rectifier-reverse', 'error', 'getrennte Dioden: A1 zu K1'); is(duo('1/A1:VN 2/K1:X 3/A2:GND 4/K2:W2'), 'rectifier-reverse', undefined, 'getrennte Dioden: A1 gehört nicht zu K2')
   ok(offen(g('XY1'), /Sperrspannung im Gleichrichter – 80 V/), 'unbekannter Typ: Spannung genannt, nicht geprüft')
 }
 console.log('Vorwiderstand der Z-Diode an der negativen Schiene')

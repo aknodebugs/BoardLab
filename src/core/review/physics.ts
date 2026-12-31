@@ -7,6 +7,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Finding } from '../checks'
+import { ratedVolts } from '../parts/capVolts'
 import { ioNets, pinSupplies } from '../parts/corePins'
 import { findSeed, pinoutFor } from '../parts/db'
 import { capRating, faradOf, ohmOf } from '../parts/resolve'
@@ -192,7 +193,7 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       if (r === undefined || r >= 0.5) continue
       const reg = [...new Set(nets.flatMap(n => regAt.get(n) ?? []))]
       const key = `${c}|${size}|${diel}|${d ? '' : '?'}|${u.toFixed(2)}|${reg.join(',')}`
-      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: capRating(f), reg, nets: nets.map(name).join('–'), nn: nets }
+      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: ratedVolts(f)?.v, reg, nets: nets.map(name).join('–'), nn: nets }
       g.refs.push(f.ref); groups.set(key, g)
     }
     /** wirksame Kapazität aller Kondensatoren von n nach Masse oder zum Fuß end des Reglers; undefined, wenn eine davon nicht zu beurteilen ist */
@@ -413,7 +414,7 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       if (!plus || minus === undefined || !isGnd(minus)) continue
       const conn = hop(plus).flatMap(n => on(n).filter(x => isConn(x.f)).map(x => x.f.ref))
       if (!conn.length) continue
-      const u = v(plus)!, rated = capRating(f)
+      const u = v(plus)!, rated = ratedVolts(f)?.v
       if (rated && u <= rated * 0.5) continue
       add('warn', 'tantal-hotplug', `${f.ref}: MnO2-Tantal am Steckereingang ${name(plus)}`,
         `${f.ref} (${f.value}) liegt an ${name(plus)} (${de(u)} V) direkt hinter ${[...new Set(conn)].join(', ')}. Beim Einstecken lädt ihn ein Stromstoß, den nur Kabel und Stecker begrenzen – MnO2-Tantal fällt dabei bevorzugt mit Kurzschluss aus, oft mit Brand. ${rated ? `Nennspannung ${de(rated, 1)} V, also ${Math.round(u / rated * 100)} % ausgenutzt; empfohlen sind höchstens 50 %.` : 'Die Nennspannung steht nicht im Wert – ob die geforderte Halbierung eingehalten ist, lässt sich nicht prüfen.'} Kein Polymer-Typ erkannt (Teilenummer oder „Polymer" im Wert fehlt). Abhilfe: Tantal-Polymer, Keramik oder Aluminium-Elko; bleibt es MnO2-Tantal, mindestens die doppelte Nennspannung wählen und den Einschaltstrom begrenzen.`,
