@@ -267,7 +267,11 @@ function ringOk(drill: number, dia: number, fab: { name: string; viaRing: number
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
-  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b) this.onBoard?.(b) }
+  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b) { this.onBoard?.(b); this.onInputs?.(b) } }
+  /** Merkt sich Vorgaben zu einem EasyEDA-Projekt (easyedaTools.ts) */
+  onInputs?: (b: Board) => void
+  /** Der offene Stand mit den gemerkten Vorgaben gilt als so geöffnet */
+  adopt(b: Board) { if (this.opened === this.now) this.opened = b; this.board = b }
   /** Zusehen (server.ts): jeder neue Stand, beim Verlegen auch die Zwischenstände. Darf nichts am Stand ändern. */
   onBoard?: (b: Board) => void
   /** zählt hoch, wenn ein anderes Projekt geöffnet oder begonnen wird */

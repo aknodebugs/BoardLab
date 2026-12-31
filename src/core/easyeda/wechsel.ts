@@ -1,6 +1,7 @@
 // Hin und Her zwischen EasyEDA Pro und BoardLab: Maße umrechnen, Änderungen von BoardLab für EasyEDA aufbereiten und die Befunde
 // zweier Runden vergleichen. Ohne Dateizugriff und ohne Verbindung (die macht mcp/easyeda).
 // EasyEDA: mil, y nach oben. BoardLab: mm, y nach unten. Winkel zählen in beiden gegen den Uhrzeigersinn.
+import { rulesOf, type DesignRules } from '../rules'
 import { bareOutline } from '../contour'
 import { arcPoints, distToSegment, rotate } from '../geom'
 import type { Board, Footprint, Pour, Vec2 } from '../model'
@@ -199,6 +200,28 @@ export function shrunk(was: Board, now: Board): string {
 export const carryOver = (from: Board, to: Board, base: Board = to): Board => ({ ...keepOwn(from, to), ...(from.rules && JSON.stringify(from.rules) !== JSON.stringify(base.rules) ? { rules: from.rules } : {}), ...keepBuild(from, to, base) })
 /** Lagenaufbau und Aussehen, soweit in BoardLab gewählt: Kupferdicken und Plattendicke gehören zum Aufbau. Bei anderer Lagenzahl gilt die Datei */
 export const keepBuild = (from: Board, to: Board, base: Board): Partial<Board> => Object.fromEntries((['stackup', 'copperThickness', 'thickness', 'look'] as const).filter(k => from[k] !== undefined && !same(from[k], base[k]) && (k === 'look' || same(from.copperLayers, to.copperLayers))).map(k => [k, from[k]]))
+
+// ---------- Vorgaben je Projekt ----------
+/** Was die Prüfung braucht und EasyEDA nicht kennt: eingetragene Spannungen, Ströme und Netzklassen, Lagenaufbau. Freigaben gehören nicht dazu, sie gelten für einen Stand */
+export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number }
+const BUILD = ['stackup', 'copperThickness', 'thickness'] as const
+export function inputsOf(b: Board, base: Board): Inputs | undefined {
+  const out: Inputs = {}, was = rulesOf(base) as unknown as Record<string, unknown>
+  for (const k of ['netVolts', 'pairTargets', ...BUILD] as const) if (b[k] !== undefined && !same(b[k], base[k])) Object.assign(out, { [k]: b[k] })
+  if (BUILD.some(k => out[k] !== undefined)) out.layers = b.copperLayers.length
+  const rules = b.rules ? Object.fromEntries(Object.entries(b.rules).filter(([k, v]) => v !== undefined && !same(v, was[k]))) : {}
+  if (Object.keys(rules).length) out.rules = rules as Partial<DesignRules>
+  return Object.keys(out).length ? out : undefined
+}
+/** Gespeicherte Vorgaben auf den frisch gelesenen Stand legen; said nennt sie. Der Lagenaufbau gilt nur bei gleicher Lagenzahl */
+export function withInputs(b: Board, i?: Inputs): { board: Board; said: string[] } {
+  if (!i) return { board: b, said: [] }
+  const said: string[] = [], n = (k: number, one: string, more: string) => `${k} ${k === 1 ? one : more}`, build = i.layers === b.copperLayers.length, volts = Object.keys(i.netVolts ?? {}).length, amps = Object.keys(i.rules?.netCurrent ?? {}).length
+  if (volts) said.push(n(volts, 'Spannung', 'Spannungen')); if (amps) said.push(n(amps, 'Strom', 'Ströme')); if (i.rules && Object.keys(i.rules).some(k => k !== 'netCurrent')) said.push('Regeln und Netzklassen')
+  if (build) said.push('Lagenaufbau')
+  if (i.pairTargets) said.push('Leitungspaare')
+  return { said, board: { ...b, ...(i.netVolts ? { netVolts: i.netVolts } : {}), ...(i.pairTargets ? { pairTargets: i.pairTargets } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules } } : {}) } }
+}
 
 // ---------- Befunde zweier Runden ----------
 export interface Point { /** woher: Regelprüfung, Schaltung, Schaltplan, EasyEDA … */ from: string; level: 'error' | 'warn'; text: string; at?: Vec2 }

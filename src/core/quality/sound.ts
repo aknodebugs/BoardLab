@@ -16,6 +16,7 @@ import { misread } from '../design/labels'
 import { compareSchematicBoard } from '../schematic/compare'
 import { buildNetlist } from '../schematic/schematic'
 import type { ReviewFinding } from '../review/review'
+import { valueCoverage, type ValueCoverage } from './coverage'
 import { placeMetrics } from './placeMetrics'
 import type { Marks } from './settled'
 import type { ScoreGate } from '../design/score'
@@ -23,7 +24,7 @@ import type { ScoreGate } from '../design/score'
 /** So weit darf ein Kabelstecker von der Kante weg sein (mm), bevor nachgefragt wird; geschätzt: So viel Überstand hat kein Steckergehäuse */
 const EDGE_FAR = 8
 export interface Doubt { text: string; key: string; marks: Marks; /** Versorgung oder Spannung ungeklärt: nur einzeln hinzunehmen */ single?: boolean }
-export interface Soundness { gates: ScoreGate[]; /** entscheidet der Nutzer mit Begründung */ risks: Doubt[]; /** Warnungen der Entwurfsprüfung, die „bestellfertig" aufhalten */ warnings: ReviewFinding[] }
+export interface Soundness { /** Anteil der gerechneten Grenzwerte */ coverage: ValueCoverage; gates: ScoreGate[]; /** entscheidet der Nutzer mit Begründung */ risks: Doubt[]; /** Warnungen der Entwurfsprüfung, die „bestellfertig" aufhalten */ warnings: ReviewFinding[] }
 
 const de = (v: number) => String(Math.round(v * 10) / 10).replace('.', ',')
 const natural = (a: string, b: string) => a.localeCompare(b, 'de', { numeric: true })
@@ -87,7 +88,7 @@ const NEEDS_ROOM = new Set(['derate-tantal'])
 const inLimit = (title: string) => { const m = /\((\d+) %\)$/.exec(title); return !!m && +m[1] <= 100 }
 
 export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** alle Nummern sind online gegen Wert und Gehäuse geprüft */ matched?: boolean; /** nach der Abfrage noch offen; fehlt ohne Abfrage */ unmatched?: string[] } = {}): Soundness {
-  const gates: ScoreGate[] = [], risks: Doubt[] = []
+  const gates: ScoreGate[] = [], risks: Doubt[] = [], coverage = valueCoverage(b)
   const out = besideBoard(b)
   if (out.length) gates.push({ ok: false, title: 'Alles liegt auf der Platine', detail: `${list(out)} ${out.length === 1 ? 'liegt' : 'liegen'} neben der Platine` })
   const d = drift(b)
@@ -105,6 +106,8 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   if (print.length) risks.push({ key: 'Aufdruck passt nicht zum Anschluss', text: `Aufdruck passt nicht zum Anschluss: ${list(print)}. Wer danach anschließt, verdrahtet falsch; Aufdruck neu setzen oder den Text ändern`, marks: each(print) })
   const coils = relayCoils(limitCtx(b)).filter(x => x.open)
   if (coils.length) risks.push({ key: 'Spannung der Relaisspule nicht geprüft', text: `Spannung der Relaisspule nicht geprüft: ${list(coils.map(x => `${x.f.ref} (${x.f.value}): ${x.open}`))}. Nennspannung der Spule mit ihrer Versorgung vergleichen`, marks: each(coils.map(x => x.f.ref)), single: true })
+  const { doubt } = coverage
+  if (doubt) risks.push(doubt)
   const inner = placeMetrics(b).edge.worst.filter(x => x.value > EDGE_FAR)
   if (inner.length) risks.push({ key: 'Kabelstecker nicht an der Kante', text: `Kabelstecker nicht an der Kante: ${list(inner.map(x => `${x.refs[0]} (${de(x.value)} mm entfernt)`))}. So gewollt?`, marks: Object.fromEntries(inner.map(x => [x.refs[0], x.value])) })
   if (!o.matched) {
@@ -113,5 +116,5 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
     if (bad.length) gates.push({ ok: false, title: 'Bestellnummern passen zum Wert', detail: list(bad.map(n => n.text), 3) })
     if (open.length) risks.push({ key: 'Bestellnummer nicht geprüft', text: `Bestellnummer nicht geprüft: ${list(open.map(n => n.text), 8)}. Bei LCSC nachsehen, ob Wert und Gehäuse passen`, marks: each(open.map(n => n.text)) })
   }
-  return { gates, risks, warnings: review.filter(f => f.severity === 'warn' && !ADVICE.has(f.rule) && (!inLimit(f.title) || NEEDS_ROOM.has(f.rule))) }
+  return { coverage, gates, risks, warnings: review.filter(f => f.severity === 'warn' && !ADVICE.has(f.rule) && (!inLimit(f.title) || NEEDS_ROOM.has(f.rule))) }
 }

@@ -198,6 +198,15 @@ rl.on('close', () => process.exit(0))`)
       const open = names.filter(([n, ro]) => !ro && !free.has(n) && !EASY_LOCKED.has(n)).map(([n]) => n); ok(!open.length && [...EASY_LOCKED].every(n => names.some(([x]) => x === n)), 'jedes ändernde Werkzeug ist gesperrt oder mit Absicht frei: ' + open.join())
       await run('easyeda_project', { action: 'open', path, boardlab_edits: true }); ok(s.easyLock!('route_all') === undefined, 'mit boardlab_edits darf BoardLab ändern')
     }
+    {
+      // Vorgaben gehören zum Projekt: Eine neue Sitzung hat sie wieder und sagt es, eine gelöschte kommt nicht zurück
+      const fresh = async () => { const t = new Map<string, (a: never) => unknown>(), s2 = new Session(); registerEasyTools(reg(t), s2); await t.get('easyeda_project')!({ action: 'open', path } as never); const r = await t.get('easyeda_check')!({} as never) as { restored?: string }; return { s2, said: r.restored ?? '' } }
+      const net = s.board!.nets.find(n => n)!, bare = await fresh(); ok(!bare.said && !bare.s2.board!.netVolts, 'ohne Vorgaben kommt nichts dazu')
+      s.setNetVoltage({ net, volts: 24 }); s.setNetCurrent({ net, current: 3 }); s.setStackup({ outer_um: 70 })
+      const a = await fresh(); ok(/1 Spannung, 1 Strom.*Lagenaufbau/.test(a.said) && a.s2.board!.netVolts?.[net]?.nom === 24 && a.s2.board!.rules?.netCurrent?.[net] === 3 && a.s2.board!.copperThickness['F.Cu'] === 0.07, 'neue Sitzung: Spannung, Strom und Lagenaufbau sind wieder da: ' + a.said)
+      ok(a.s2.untouched(a.s2.board!), 'und gelten nicht als ungespeicherte Änderung')
+      s.setNetVoltage({ net }); s.setNetCurrent({ net }); s.setStackup({ outer_um: 35 }); const c = await fresh(); ok(!c.s2.board!.netVolts?.[net] && !/Spannung|Strom/.test(c.said), 'gelöschte Vorgaben bleiben gelöscht')
+    }
     ok((await run('easyeda_push')).r.transferred === false, 'ohne Änderung wird nichts übertragen')
     const before = s.board!; s.board = moveFootprint(before, R(before, 'R2'), { x: 2.54, y: 0 })
     ok(/noch nicht in EasyEDA/.test((await run('easyeda_check')).e) && s.board !== before, 'Prüfen überschreibt eigene Änderungen nicht')

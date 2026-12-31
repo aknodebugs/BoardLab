@@ -133,7 +133,7 @@ console.log('Werkzeuge für lokale Modelle')
 {
   const s = demoSession()
   const c = s.runChecks({})
-  ok(c.layout.open_connections === 0 && c.drc.errors === 0 && typeof c.verdict === 'string' && c.review.first.length > 0, 'run_checks: alle Prüfungen knapp, mit Urteil „' + c.verdict + '"')
+  ok(c.layout.open_connections === 0 && c.drc.errors === 0 && typeof c.verdict === 'string' && Array.isArray(c.review.first), 'run_checks: alle Prüfungen knapp, mit Urteil „' + c.verdict + '"')
   s.snapshot({ action: 'save', name: 'a' }); s.moveComponent({ ref: 'R4', dx: 2 })
   const moved = s.listComponents({ ref: 'R4' })[0]
   ok(moved.x === 154 && moved.y === 91.5, 'move_component relativ: dx 2 → 154/91,5')

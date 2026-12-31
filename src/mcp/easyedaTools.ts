@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSy
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { allChanges, arcsFor, compareRounds, copperFor, cutOff, drcPoints, ercPoints, fromEasy, carryOver, keepBuild, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Point, type Round } from '../core/easyeda/wechsel'
+import { allChanges, arcsFor, compareRounds, copperFor, cutOff, drcPoints, ercPoints, fromEasy, carryOver, inputsOf, withInputs, keepBuild, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Inputs, type Point, type Round } from '../core/easyeda/wechsel'
 import { pruneLoose } from '../core/edit/route/tidy'
 import { pairKind } from '../core/edit/pairKinds'
 import { badNets, checkWish, closeGaps, copperChange, copperNets, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
@@ -37,7 +37,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100, wait = (ms: number) => new 
 const same = (a: string, b: string) => !!a && !!b && normalize(a).toLowerCase() === normalize(b).toLowerCase()
 
 interface PastRound { n: number; at: number; errors: number; warnings: number; score: number | null; /** Sekunden seit der Runde davor */ took?: number; /** Modell, wenn die KI es nennt */ model?: string }
-interface Memo { path: string; board?: string; /** Name der einzigen Platine, solange es nur eine gab: Kommt eine zweite dazu, ist klar, wem dieser Stand gehört */ sole?: string; round: Round | null; state: string; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][]; /** laufender Auftrag des Autorouters und was danach noch zu tun ist */ job?: { id: string; planes: string[]; pairs: string[][]; round: number; /** Paare, die als einzelne Bahnen verlegt sind */ single?: string[]; /** Paare des Nutzers, die nicht aufgelöst wurden */ mine?: string[]; /** Sicherung von vor dem Verlegen */ backup?: string; widths?: Record<string, number>; at: number; /** Beginn der laufenden Runde des Autorouters */ since?: number; /** letzter Aufruf dazu */ seen?: number; /** dieser Schritt des Feinschliffs ist schon einmal gescheitert */ tried?: number; /** Schritte, die zweimal scheiterten */ failed?: string[]; /** Netze, deren Kupfer nicht mehr so lag, wie gelesen */ moved?: string[]; /** Netze, die wegen keep nicht breiter wurden */ narrow?: string[]; /** schnelle Stufe zuerst, danach nur die fehlerhaften Netze gründlich */ fast?: true; /** vorhandene Bahnen sollten bleiben */ keep?: true; /** Netze, die vor dem Verlegen schon Leiterbahnen hatten: Bei keep nimmt die Nacharbeit sie nicht zurück */ held?: string[]; /** Verlegt ist, der Feinschliff läuft: nächster Schritt */ after?: number; tight?: string[]; /** Netze mit gesperrtem Kupfer, die der Feinschliff ausgelassen hat */ locked?: string[]; /** Zeit abgelaufen: Was offen ist, bleibt offen */ late?: true }; /** Differenzpaare, die BoardLab in EasyEDA angemeldet hat (Namen); nur die löst es wieder auf */ made?: string[]; /** unsichtbare Sitzung, die BoardLab selbst geöffnet hat, weil das Fenster nicht fertig lud */ hidden?: string; /** die gezählte Runde beruht auf einer beschädigten Datei */ half?: boolean; /** Dateistand, der als unvollständig abgewiesen wurde: Beim zweiten Mal ist er wirklich beschädigt */ torn?: string; /** in der unsichtbaren Sitzung läuft gerade ein Werkzeug (Zeit des letzten Lebenszeichens) */ using?: number; /** Verlauf der Runden */ past?: PastRound[]; /** Beginn der laufenden Runde */ began?: number }
+interface Memo { path: string; board?: string; /** Name der einzigen Platine, solange es nur eine gab: Kommt eine zweite dazu, ist klar, wem dieser Stand gehört */ sole?: string; round: Round | null; state: string; /** Vorgaben des Nutzers zu dieser Platine */ inputs?: Inputs; /** von hier gesetzte Texte: Text, Lage in EasyEDA, x, y */ texts?: [string, number, number, number][]; /** laufender Auftrag des Autorouters und was danach noch zu tun ist */ job?: { id: string; planes: string[]; pairs: string[][]; round: number; /** Paare, die als einzelne Bahnen verlegt sind */ single?: string[]; /** Paare des Nutzers, die nicht aufgelöst wurden */ mine?: string[]; /** Sicherung von vor dem Verlegen */ backup?: string; widths?: Record<string, number>; at: number; /** Beginn der laufenden Runde des Autorouters */ since?: number; /** letzter Aufruf dazu */ seen?: number; /** dieser Schritt des Feinschliffs ist schon einmal gescheitert */ tried?: number; /** Schritte, die zweimal scheiterten */ failed?: string[]; /** Netze, deren Kupfer nicht mehr so lag, wie gelesen */ moved?: string[]; /** Netze, die wegen keep nicht breiter wurden */ narrow?: string[]; /** schnelle Stufe zuerst, danach nur die fehlerhaften Netze gründlich */ fast?: true; /** vorhandene Bahnen sollten bleiben */ keep?: true; /** Netze, die vor dem Verlegen schon Leiterbahnen hatten: Bei keep nimmt die Nacharbeit sie nicht zurück */ held?: string[]; /** Verlegt ist, der Feinschliff läuft: nächster Schritt */ after?: number; tight?: string[]; /** Netze mit gesperrtem Kupfer, die der Feinschliff ausgelassen hat */ locked?: string[]; /** Zeit abgelaufen: Was offen ist, bleibt offen */ late?: true }; /** Differenzpaare, die BoardLab in EasyEDA angemeldet hat (Namen); nur die löst es wieder auf */ made?: string[]; /** unsichtbare Sitzung, die BoardLab selbst geöffnet hat, weil das Fenster nicht fertig lud */ hidden?: string; /** die gezählte Runde beruht auf einer beschädigten Datei */ half?: boolean; /** Dateistand, der als unvollständig abgewiesen wurde: Beim zweiten Mal ist er wirklich beschädigt */ torn?: string; /** in der unsichtbaren Sitzung läuft gerade ein Werkzeug (Zeit des letzten Lebenszeichens) */ using?: number; /** Verlauf der Runden */ past?: PastRound[]; /** Beginn der laufenden Runde */ began?: number }
 const standFile = (board: string) => `stand-${createHash('sha1').update(board).digest('hex').slice(0, 8)}.json`
 /** So viele Sicherungen bleiben, zusammen höchstens so groß; die jüngste immer */
 const KEEP = 12, KEEP_MAX = 1e9
@@ -86,8 +86,17 @@ class Wechsel {
   /** Projekt in EasyEDA, mit dem gerade gearbeitet wird */
   private link: Memo | null = null
   /** Stand, wie er zuletzt aus EasyEDA kam: der gelesene und der im Projekt */
-  private pulled: { base: Board; shown: Board; state: string } | null = null
+  private pulled: { base: Board; shown: Board; state: string; /** zuletzt auf Vorgaben angesehen */ told?: Board } | null = null
   constructor(private readonly s: Session) {}
+  private reading = false
+  /** Eingetragene Spannungen, Ströme und Lagenaufbau gehören zum Projekt: Eine neue Sitzung prüft sonst ohne sie weiter und meldet weniger */
+  keepInputs(b: Board) {
+    const p = this.pulled, m = this.link; if (this.reading || !p || !m || !this.own(m.path) || p.told === b) return
+    const was = p.told ?? p.shown; p.told = b
+    if ((['netVolts', 'stackup', 'copperThickness', 'thickness', 'pairTargets', 'rules'] as const).every(k => was[k] === b[k])) return
+    const i = inputsOf(b, p.base); if (JSON.stringify(i) === JSON.stringify(m.inputs)) return
+    m.inputs = i; this.remember()
+  }
 
   /** Platine, deren Stand gerade im BoardLab-Projekt steht: Ein EasyEDA-Projekt kann zwei enthalten */
   private loaded: { docs: number; path: string; board?: string } | null = null
@@ -376,12 +385,18 @@ class Wechsel {
     })
   }
 
+  /** Vorgaben aus einer früheren Sitzung, die beim letzten Lesen dazukamen */
+  private restored: string[] = []
   /** Stand aus EasyEDA lesen und ins offene Projekt übernehmen */
   private load(m: Memo, state: string): Board {
     const s = this.s, base = loadBoardFile(m.path, m.board), file = this.own(m.path)
     // Eigene Angaben (Lagenaufbau, Freigaben, Messwerte) gehören zu einer Platine: nicht auf die zweite im selben Projekt übertragen
     const here = file && (this.loaded?.docs === s.docs ? this.loaded.board === m.board : !m.board || sameBoard(s.board!, base))
-    if (here) s.board = carryOver(s.board!, base, this.pulled?.base); else s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) })
+    this.reading = true; this.restored = []
+    try {
+      if (here) s.board = carryOver(s.board!, base, this.pulled?.base)
+      else { s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) }); const w = withInputs(s.board!, m.inputs); if (w.said.length) { s.adopt(w.board); this.restored = w.said } }
+    } finally { this.reading = false }
     this.loaded = { docs: s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base, shown: s.board!, state }; s.read = base; m.state = state
     return s.board!
   }
@@ -449,7 +464,7 @@ class Wechsel {
       const fixes = !errors && !unchecked.length && run.verdict === 'bestellfertig' ? [] : this.fixes(b)
       const final = !errors && !unchecked.length && run.verdict === 'bestellfertig'
       return {
-        round: c.round.n, final, verdict: run.verdict, errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(stock ? { stock } : {}),
+        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_current oder set_stackup neu eintragen.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(stock ? { stock } : {}),
         ...(first ? {} : { fixed: c.fixed.slice(0, 20), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
         ...(first ? {} : { still_open: view(c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }),
         ...(run.blockers?.length ? { blockers: run.blockers } : {}), ...(run.open_points?.length ? { open_points: run.open_points } : {}), ...(unchecked.length ? { not_checked: unchecked } : {}), ...(fixes.length ? { fixes } : {}), ...(r.drcTotal && r.drcTotal > 300 ? { easyeda_total: r.drcTotal } : {}),
@@ -500,7 +515,7 @@ const ref = z.string().regex(/^[A-Za-z][\w-]{0,19}$/, 'Bezeichner wie "R1"'), pi
  */
 export function registerEasyTools(tool: ToolFn, s: Session) {
   const w = new Wechsel(s)
-  if (findEasy()) s.easyLock = name => w.lock(name)
+  if (findEasy()) { s.easyLock = name => w.lock(name); s.onInputs = b => w.keepInputs(b) }
   tool('easyeda_project', 'EasyEDA Pro: Projekt anlegen, öffnen, Teile suchen, Stelle zeigen, Stand.¦ Die Platine entsteht und ändert sich nur in EasyEDA, BoardLab prüft: easyeda_schematic → easyeda_board → easyeda_check → in EasyEDA beheben → easyeda_check. Gearbeitet wird im Projektordner (.eprj3), den EasyEDA und die Festplatte gegenseitig aktuell halten. Vor jeder Änderung legt BoardLab eine Sicherung an.', {
     action: z.enum(['status', 'create', 'open', 'search', 'show']), name: z.string().optional().describe('¦create: Name aus Buchstaben, Ziffern, Bindestrich'), path: z.string().optional().describe('.eprj3-Datei'), board: z.string().optional().describe('¦open: welche Platine, wenn es mehrere gibt'), query: z.string().max(100).optional().describe('¦search: z. B. "AMS1117-3.3"'), place: z.string().optional().describe('show: Teil oder "x,y"¦ (at aus einem Befund)'), boardlab_edits: z.boolean().optional().describe('nur auf ausdrücklichen Wunsch: BoardLab ändert selbst¦; open')
   }, a => w.project(a), 'files')

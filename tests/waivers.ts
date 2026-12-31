@@ -20,7 +20,8 @@ let failed = 0
 const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} ${m}`); if (!c) failed++ }
 const throws = (f: () => unknown) => { try { f(); return '' } catch (e) { return (e as Error).message } }
 
-const board = importKicadPcb(demoKicadPcb(), 'Demo')
+// Die Demo selbst ist ohne Warnung: Der Elko an 12 V hat hier zu wenig Reserve
+const demo = importKicadPcb(demoKicadPcb(), 'Demo'), board: Board = { ...demo, footprints: demo.footprints.map(f => f.ref === 'C1' ? { ...f, value: '220µF 13V' } : f) }
 const W = (o: Partial<Waivable>): Waivable => ({ area: 'drc', kind: 'outside', severity: 'warn', title: 'R1 liegt neben der Platine.', objs: ['R1'], ...o })
 
 console.log('Grundregeln')
@@ -88,7 +89,7 @@ console.log('Entwurfsprüfung')
 {
   const all = designReview(board), warn = all.find(f => f.severity === 'warn' && f.refs?.length)!
   ok(!!warn, `Ausgangslage: Warnung ${warn?.rule} an ${warn?.refs?.join(',')}`)
-  const w = makeWaiver(reviewWaivable(warn), 'Quarz laut Datenblatt ohne Lastkondensatoren')
+  const w = makeWaiver(reviewWaivable(warn), 'laut Datenblatt so erlaubt')
   const b1: Board = { ...board, waivers: [w] }
   const s1 = designReviewSplit(b1)
   ok(s1.waived.length === 1 && !designReview(b1).some(f => f.rule === warn.rule && f.refs?.join() === warn.refs?.join()), 'freigegebene Warnung fehlt in der offenen Liste, steht in waived')

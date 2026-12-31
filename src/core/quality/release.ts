@@ -4,6 +4,8 @@
 //   Sperren    ist etwas offen oder falsch?
 //   Layout     wie gut ist angeordnet und verlegt (quality.ts)?
 //   Bestellung kann der Fertiger die Teile bestücken?
+import { mainsClosest, mainsOf } from '../safety/mains'
+import type { ValueCoverage } from './coverage'
 import { pinsNotChecked } from '../review/pinRules'
 import { isSettled, type Marks } from './settled'
 import type { Board } from '../model'
@@ -45,6 +47,8 @@ export interface ReleaseState {
   taken: { text: string; reason: string; key: string }[]
   /** hier nicht geprüft – kein „in Ordnung" */
   notChecked: string[]
+  /** Wie viele Grenzwerte der Bauteile gerechnet sind */
+  coverage: ValueCoverage
   /** gehört unmittelbar vor die Bestellung und ist noch nicht erledigt: Bestand, Katalogabgleich, Fertigungsdateien */
   pending: string[]
   /** Belastungsprobe; fehlt nur, wenn sie ausgefallen ist */
@@ -92,6 +96,13 @@ export const stressLabel = (title: string): string => `Belastungsprobe, ${title}
 export const pointKey = (t: string): string => t.replace(/^Nicht zugeordnet: /, '').replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '').replace(/(?:\s*\(|:\s).*$/, '').trim() || t
 /** Offenes aus dem Auftrag, das Schaden bedeuten kann: gehört zu den Gefahren, nicht zu den Geschmacksfragen */
 const HARM = /^Not-Aus|^„[^"]*(?:sicher|schutz|fest|dicht|geschützt|beständig|hemm)|^(?:Einsatz draußen|Galvanische|Tiefentladung|Kurzschlussschutz|Betrieb im Fahrzeug|Nachweis|Schutz gegen|Verpol|Eingangsschutz)|sicherung|(?<!\d)(?:1\d\d|2\d\d|400)\s*V(?![a-zäöü])/i
+
+/** Netzspannung auf der Platine: Das Urteil nennt sie immer, auch wenn alle Abstände stimmen */
+function mainsLine(board: Board): string[] {
+  const map = mainsOf(board); if (!map.hot.size) return []
+  const three = new Set([...map.hot.values()].map(h => h.role).filter(r => /^L[123]$/.test(r))).size > 1, near = mainsClosest(board, map)
+  return [`Netzspannung (${three ? '230/400 V' : '230 V'}) auf ${[...map.hot.keys()].slice(0, 4).map(n => board.nets[n]).join(', ')}${map.hot.size > 4 ? ' …' : ''}: ${near ? `kleinster Abstand zu anderen Netzen ${near.gap.toFixed(1).replace('.', ',')} mm. ` : ''}Berührschutz, Absicherung und Gehäuse von einer Elektrofachkraft prüfen lassen`]
+}
 
 export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const score = scoreDesign(board, { qty: o.qty, switchLoss: o.switchLoss, flows: o.flows, order: o.order }), q = o.layout ?? layoutQuality(board, { emc: score.emc ?? null }), order = score.order
@@ -149,12 +160,13 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     // steht bei Platinen aus einem Wunsch schon als offener Punkt da (hazards.ts), bis der Nutzer es hinnimmt
     ...(!o.risks?.some(r => /^Not-Aus/.test(r)) && board.nets.some(n => /^\/?ESTOP_OK$/.test(n)) ? ['Not-Aus: keine zertifizierte Sicherheitsfunktion; bei Verletzungsgefahr gehört ein Sicherheitsrelais in die Versorgung der Antriebe', 'Not-Aus: Nach dem Entriegeln läuft der Antrieb sofort weiter, wenn die Firmware ihn nicht abgemeldet hat – Neustart nur auf neuen Startbefehl'] : []),
     ...(board.footprints.some(f => /Pololu_Breakout/.test(f.lib + (f.props.FootprintId ?? ''))) ? ['Treibermodul: Beschriftung EN, GND und VMOT der Platine mit dem Aufdruck des Moduls vergleichen, erst dann stecken; Motorstrom am Modul einstellen'] : []),
+    ...mainsLine(board),
     'Größe, Befestigung und Steckerlage mit dem Gehäuse vergleichen',
     ...(board.waivers?.length ? [`${board.waivers.length} freigegebene Warnungen noch einmal ansehen`] : []),
     ...(taken.length ? [`${taken.length} hingenommene Punkte noch einmal ansehen: ${taken.map(x => pointKey(x.text)).slice(0, 6).join(', ')}${taken.length > 6 ? ' …' : ''}`] : [])
   ]
   const notChecked = [
-    ...(task.state === 'unbekannt' ? ['Auftrag'] : []), ...q.notJudged,
+    ...(task.state === 'unbekannt' ? ['Auftrag'] : []), ...(sound.coverage.share < 1 ? [sound.coverage.text] : []), ...q.notJudged,
     ...score.coverage.open.map(x => `${x}: nicht oder nur teilweise geprüft`),
     ...order.areas.filter(a => a.state === 'unknown').map(a => `${a.label}: ${a.text}`), ...pinsNotChecked(board),
     // hingenommen heißt nicht geprüft
@@ -166,7 +178,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const head = verdict === 'bestellfertig' ? 'Bestellfertig, soweit prüfbar' : verdict === 'fast fertig' ? 'Fast fertig' : 'Nicht fertig'
   const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${failedTitle(blockers[0].title)}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
-    verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.') + (verdict === 'bestellfertig' && pending.length ? ` Vor dem Bestellen noch offen: ${pending.join(', ')}.` : '') + (taken.length ? ` ${TAKEN}.` : ''),
-    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, decide, confirm, taken, notChecked: [...new Set(notChecked)], pending, stress, score
+    verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.') + (verdict === 'bestellfertig' && pending.length ? ` Vor dem Bestellen noch offen: ${pending.join(', ')}.` : '') + (sound.coverage.doubt ? ` Grenzwerte der Bauteile nur zu ${Math.round(sound.coverage.share * 100)} % geprüft.` : '') + (taken.length ? ` ${TAKEN}.` : ''),
+    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, decide, confirm, taken, notChecked: [...new Set(notChecked)], coverage: sound.coverage, pending, stress, score
   }
 }
