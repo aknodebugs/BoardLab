@@ -365,7 +365,7 @@ export const TOPICS: HelpTopic[] = [
         'Sind mehrere BoardLab-Fenster offen, kennen alle dieselben Eingaben.',
         'Werte aus älteren Versionen hingen nur am Namen. BoardLab übernimmt sie einmal und bittet dich, sie zu prüfen.'
       ] },
-      { warn: 'Der **Quelltext der Firmware** kommt nicht in die Projektdatei, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). Er bleibt nur auf diesem Rechner. Wer das Projekt weitergibt, muss den Sketch getrennt mitgeben.' }
+      { warn: 'Der **Quelltext der Firmware** bleibt auf diesem Rechner, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). In die Projektdatei kommt er nur, wenn du das bei der Firmware mit dem Haken erlaubst.' }
     ],
     see: ['open', 'flow', 'measure', 'firmware']
   },
@@ -1147,6 +1147,8 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Die Regelprüfung läuft bei jeder Änderung mit. Oben steht die Summe, darunter jede Art von Befund zum Aufklappen. **Ein Klick auf einen Eintrag springt zur Stelle.**' },
       { list: ['**Rot (Fehler)**: so nicht fertigbar oder elektrisch falsch – Kurzschluss, zu kleiner Abstand, offene Verbindung.', '**Gelb (Hinweis)**: fertigbar, aber ansehen – etwa knapper Restring, Druck über einem Pad oder eine Leiterbahn, die nicht waagerecht, senkrecht oder 45° läuft.', '**Vorgabe der Datei**: Die eingelesene Datei verlangt mehr als der Fertiger. Das ist ein Hinweis, solange der Fertiger es bauen kann.', 'Gemeldet werden auch: Löcher ohne Hülse, die fremdes Kupfer anschneiden, Kupfer neben der Platine oder in einem Ausschnitt, Lötpads ohne Öffnung im Lötstopp, ein Umriss, der sich selbst kreuzt, und zwei Vias an einer Stelle.', '**Fräskontur**: Ausschnitte, die über den Rand ragen oder sich überlappen, Schlitze schmaler als der Fräser (1 mm), Stege der Platine unter 0,5 mm und Löcher ohne Kupfer, die weniger als 0,5 mm vor der Kante sitzen oder sie anschneiden. Die 0,5 mm sind ein Richtwert, keine Angabe des Fertigers.', '**Abstand zur Kante** hat zwei Werte: den kleinsten erlaubten und den empfohlenen für Leiterbahnen (EasyEDA gibt oft beide vor). Bahnen dazwischen stehen als Hinweis da.', 'Bekommt ein Pad in einer Kupferfläche keinen Steg, steht der Grund dabei.'] },
+      { p: '**Abstand für die Spannung:** Ab mehr als 30 V zwischen zwei Netzen rechnet BoardLab den nötigen Abstand nach IPC-2221 Ausgabe A, Tabelle 6-1, selbst, auch wenn deine Regel weniger verlangt. Die Spannung kommt aus dem Netznamen, der Schaltung oder deiner Angabe. Ist nur eine Seite bekannt, zählt die andere als 0 V, und es bleibt bei einer Warnung. Pads desselben Bauteils sind Sache des Gehäuses und zählen nicht, ebenso die Leiter bis 0,5 mm hinter dem Pad; der Rest jeder Bahn und Fläche zählt. Stehen die Pads selbst enger als nötig, sagt das ein Hinweis je Bauteil: Dann hilft nur ein anderes Gehäuse, eine Vergussmasse oder ein Schutzlack. Damit auch das Verlegen den Abstand einhält, leg für das Netz eine Netzklasse an.' },
+      { p: '**Welche Spalte gilt:** Innen gilt B1, für blanke Pads verschiedener Teile ab 50 V A6, außen B4. B4 meint in Ausgabe A einen dauerhaften Schutzlack. Ausgabe C verlangt unter normalem Lötstopplack mehr: 0,3 statt 0,13 mm bis 100 V, 0,8 statt 0,4 mm bis 300 V (Zahlen aus zweiter Hand). Liegt ein Abstand dazwischen, steht dort ein Hinweis „je nach Ausgabe der Norm zu knapp“, keine Warnung. Er ändert das Urteil im Gutachten nicht. Bei Feuchte, Schmutz oder wenn du nach Ausgabe C bauen musst, nimm den größeren Wert.' },
       { h: 'Netzspannung' },
       { p: 'Führt die Platine 230 V (Netze wie L, N, AC_L oder über Sicherung und Varistor erkannt), prüft BoardLab die **Kriechstrecken** nach IEC 60664-1 (250 V, Verschmutzungsgrad 2, FR4):' },
       { list: ['Unter **2,5 mm** zur Kleinspannung (GND, +5V, 3V3, Signale): **Fehler** – nicht einmal Basisisolierung.', 'Unter **5 mm**: **Hinweis** – reicht nur, wenn die Kleinspannungsseite nicht berührbar ist (kein USB, kein Stecker, kein Taster nach außen).', 'Liegt ein **Frässchlitz** (mindestens 1 mm breit) dazwischen, wird der Kriechweg um den Schlitz herum gemessen; dazu kommt die Luftstrecke quer darüber: 1,5 mm Basis-, 3 mm verstärkte Isolierung.', 'Die Zahlen gelten für Geräte mit Stecker. Bei **fest verdrahteten** Geräten (Regeln und Netzklassen → Netzanschluss) sind es 3 mm und 5,5 mm Luftstrecke.', 'Zwischen L und N wird ab 2,5 mm nicht mehr gemeldet; darunter ein Hinweis.', 'Hinter einem Gleichrichter gilt die Spannung aus dem Netznamen, zum Beispiel +325V. Fehlt sie, wird mit 250 V geprüft und eine offene Frage gestellt. An 230 V mit Elko sind es rund 325 V, hinter einer Leistungsfaktorkorrektur etwa 400 V, an Drehstrom etwa 565 V. Darum das Netz nach seiner Spannung benennen.'] },
@@ -1345,17 +1347,19 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'guided-review', title: 'Geführte Prüfung mit einer KI', group: 'Prüfen und Simulieren',
-    summary: 'BoardLab legt Block für Block vor, was zu beurteilen ist. Eine verbundene KI vergleicht es mit den Datenblättern und trägt ihr Urteil ein.',
+    summary: 'BoardLab legt Schritt für Schritt vor, was zu beurteilen ist. Eine verbundene KI antwortet, BoardLab prüft ihre Belege und schreibt den Bericht.',
     body: [
       { p: 'Feste Regeln finden nur, wofür es eine Regel gibt. Einen falschen Widerstand, einen vertauschten Anschluss oder die falsche Variante eines Bausteins erkennt eher, wer das Datenblatt daneben legt. Dafür ist dieser Durchgang da.' },
       { steps: [
         'Dein KI-Programm mit BoardLab verbinden und die Platine öffnen.',
-        'Schreiben: „Mach den geführten Prüfdurchgang." Programme, die Vorlagen anzeigen (MCP-Prompts), bieten dafür **gefuehrte_pruefung** an.',
-        'Die KI bekommt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen und offene Punkte mit einer Frage dazu. Sie antwortet mit Urteil, Begründung und Quelle.'
+        'Schreiben: „Prüf die Platine mit review_board bis zum Bericht." Programme, die Vorlagen anzeigen (MCP-Prompts), bieten dafür **gefuehrte_pruefung** an.',
+        'Die KI bekommt wenige Zeilen auf einmal: Anschluss, Werte, von BoardLab gerechnete Spannungen und Zeiten, dazu eine Frage. Sie antwortet je Zeile mit in Ordnung, Fehler, Risiko oder unklar.',
+        'Zu einem Mangel nennt die KI Stelle und Soll. Den Ist-Wert setzt BoardLab selbst aus dem Projekt ein, falsche Angaben weist es zurück. Jeder Fund kommt einmal zur Gegenprobe zurück, berichtigte Urteile bleiben sichtbar. Am Ende steht der Bericht.'
       ] },
       { p: 'Die Antworten stehen im Gesamturteil und in der Freigabe unter **Von der KI beurteilt**, getrennt von den Befunden von BoardLab. Findet die KI einen Fehler oder ein Risiko, bleibt die Platine „fast fertig", bis du ihn behebst oder mit Begründung hinnimmst.' },
       { p: 'Änderst du ein Teil, seine Beschaltung, eine Spannung, einen Strom oder das Kupfer daran, ist die Frage wieder offen. Widersprechen sich zwei Urteile, bleibt das frühere daneben stehen, und du entscheidest. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.' },
-      { warn: 'Es ist das Urteil der KI, nicht das von BoardLab. Sieh bei wichtigen Punkten selbst in das genannte Datenblatt.' },
+      { warn: 'Geprüft ist nur der Ist-Wert, der mit „laut BoardLab" dasteht. Vorgaben „laut KI" und alles unter „Aussage der KI, nicht geprüft" musst du selbst nachsehen. Ein „ok" der KI zählt nicht, wenn BoardLab an diesem Teil oder Netz einen Mangel meldet.' },
+      { p: 'Für kleine Modelle gibt es ein Werkzeugprofil mit nur 15 Werkzeugen: beim Eintrag in deinem KI-Programm die Umgebungsvariable BOARDLAB_PROFIL auf pruefen setzen oder --profil=pruefen anhängen. Ohne Angabe bleiben alle Werkzeuge.' },
       { tip: 'BoardLab ruft dafür selbst keine KI auf. Es geht mit jedem Programm, das sich mit BoardLab verbinden lässt, auch mit lokalen Modellen.' }
     ],
     see: ['verdict', 'check-open', 'waivers', 'release-page']
@@ -1375,7 +1379,26 @@ export const TOPICS: HelpTopic[] = [
       { p: 'Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen. Ein sehr schlechter Teil begrenzt die ganze Note, ebenso Bahnen in einer inneren Masseebene und schnelle Signale über einem Spalt der Fläche darunter. Die Maus auf einem Teil zeigt, was gemessen wurde.' },
       { p: 'Die Note ist an von Menschen gezeichneten Platinen eingestellt, deren Mitte bei etwa 65 bis 70 Punkten liegt. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft" da.' }
     ],
-    see: ['verdict', 'critique', 'layout-length', 'hot-loop']
+    see: ['verdict', 'layout-opinion', 'critique', 'layout-length', 'hot-loop']
+  },
+  {
+    id: 'layout-opinion', title: 'Gutachten: Ist die Anordnung sinnvoll?', group: 'Prüfen und Simulieren',
+    summary: 'Ein kurzes Urteil über Anordnung und Verlegung, wie es ein erfahrener Entwickler abgeben würde: was gut gelöst ist, was sich zu ändern lohnt und warum.',
+    body: [
+      { p: 'Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit einem Urteil: **sinnvoll**, **mit Schwächen** oder **überarbeiten**. Fehlen noch Leitungen, steht dort **noch nicht fertig verlegt**. **Wichtiges offen** heißt: kein Mangel gefunden, aber Versorgung, Schaltschleifen und Wärme eines Leistungsteils ließen sich nicht beurteilen. Darunter folgen höchstens zehn Punkte, der folgenschwerste zuerst. Eine gute Platine hat keinen oder wenige.' },
+      { list: [
+        '**Was geprüft wird:** Kondensatoren am Pin und am Schaltregler, Quarz, Stecker an der Kante, Weg der Versorgung vom Stecker bis zum Regler, Fühler neben warmen Teilen, Kupfer an der Antenne, Messleitungen am Schaltknoten, Schutzbauteile, Platz um die Schrauben, Umwege, Masseflächen, Paare und die Sauberkeit der Leitungen.',
+        '**Aus den übrigen Prüfungen** kommen elektrische Verstöße dazu: Kurzschluss, zu kleiner Abstand für die Spannung, Kupfer über oder an der Platinenkante (eine Massefläche dort ist nur eine Empfehlung), Kupfer an der Antenne, zu schwache Bahnen, Messabgriff neben dem Messwiderstand. Ist nur eine der beiden Spannungen bekannt, zählt die andere als 0 V. Damit ist „sinnvoll“ ausgeschlossen. Den Schaltplan beurteilt das Gutachten nicht.',
+        '**Fertigung** zählt in einer eigenen Zeile, was unter den Maßen des Fertigers liegt, etwa Restring, Bohrabstand oder Abstand zur Kante. Das ändert das Urteil nicht, solange es mehr als die Hälfte des Maßes ist. Die Regelprüfung im Layout zeigt die Stellen.',
+        '**Jeder Punkt** nennt die Stelle, die Folge und einen Vorschlag. Die Nummer springt ins Layout.',
+        '**Kleinigkeiten** sind gesammelt und eingeklappt. Sie lohnen nur, wenn du ohnehin daran arbeitest.',
+        '**Gut gelöst** nennt nur, was gemessen wurde.',
+        '**Nicht beurteilt** nennt, was auf der Platine vorhanden ist, sich hier aber nicht prüfen ließ, mit dem Grund. Oft fehlt der Strom: Trag ihn im Layout unter „Strom je Leiterbahn“ ein, dann wird die Versorgung gerechnet.'
+      ] },
+      { warn: 'Die Grenzen sind Richtwerte, geeicht an guten Platinen, keine Norm. Manches hat einen Grund, den BoardLab nicht kennt, etwa das Gehäuse. Das Gutachten sperrt die Bestellung nie, und „sinnvoll“ ist keine Bestellfreigabe.' },
+      { tip: 'Über „KI verbinden“ bekommt jede KI dasselbe Gutachten und kann die Punkte mit dir durchgehen.' }
+    ],
+    see: ['verdict', 'score-layout', 'critique', 'layout-move', 'hot-loop']
   },
   {
     id: 'critique', title: 'Kritik: die schlechtesten Stellen mit Nummern', group: 'Prüfen und Simulieren',
@@ -1383,10 +1406,10 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { shot: 'critique', caption: 'Die Nummern der Kritik im Layout', marks: { 1: 'Eine Stelle im Layout', 2: 'Nummern ausblenden' } },
       { steps: ['Im Schritt **Prüfung** unter **Urteil** auf eine Nummer klicken. BoardLab springt ins Layout zur Stelle.', 'Der Text sagt, was stört und warum. Darunter steht, was du tun kannst, oft mit einem freien Platz in Millimetern.', 'Nach der Änderung rechnet die Liste neu. Behobenes verschwindet.'] },
-      { p: '**Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt die Layoutnote. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.' },
+      { p: '**Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt nur die Layoutnote; diese Stellen stehen eingeklappt unter **Was die Layoutnote drückt**. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.' },
       { tip: '**Nicht durchgerechnet** heißt: Der Weg liegt nahe, seine Wirkung auf die Layoutnote ist nicht geprüft. Eine verbundene KI rechnet Vorschläge vorher auf einer Kopie der Platine durch und empfiehlt nur, was hilft. Mit **Strg+Z** nimmst du jeden Versuch zurück.' }
     ],
-    see: ['verdict', 'score-layout', 'layout-move', 'layout-route']
+    see: ['verdict', 'layout-opinion', 'score-layout', 'layout-move', 'layout-route']
   },
   {
     id: 'fix-brief', title: 'Offene Punkte an die KI geben', group: 'Prüfen und Simulieren',
@@ -1673,24 +1696,36 @@ export const TOPICS: HelpTopic[] = [
     see: ['measure', 'circuit-sim', 'waivers', 'bringup']
   },
   {
-    id: 'firmware', title: 'Firmware: Arduino-Sketch auf der eigenen Schaltung', group: 'Prüfen und Simulieren',
-    summary: 'Der Sketch läuft im Programm selbst, schaltet die Pins der Schaltung und schreibt in den seriellen Monitor.',
+    id: 'firmware', title: 'Firmware: Sketch oder fertiges Programm auf der eigenen Schaltung', group: 'Prüfen und Simulieren',
+    summary: 'Den Controller anklicken, Code einfügen, hineinziehen oder öffnen und laufen lassen. Er schaltet die Pins der Schaltung und schreibt in den seriellen Monitor.',
     body: [
       { steps: [
-        'Im Schritt **Messen** den Bereich **Firmware** wählen.',
-        'Den Quelltext eintragen, mit **Datei laden …** holen oder das Beispiel für diese Platine nehmen.',
-        '**GPIO-Nummern prüfen**: Die Zuordnung von Nummer zu Pin muss zum Controller passen.',
+        'Im Schritt **Messen** den Controller auf der Platine anklicken. Von der **Ansicht** aus führt der Knopf **Firmware …** dorthin.',
+        'Code auf das Feld ziehen, mit Strg+V einfügen oder mit **Datei öffnen …** und **Ordner öffnen …** holen. Es darf ein einzelner Sketch sein, ein ganzer Ordner, ein Zip oder ein fertiges Programm.',
+        '**Zuordnung der Pins** ansehen: Die Nummern im Code müssen zu den Netzen der Platine passen.',
         'Laufen lassen. **Oszilloskop** und **Multimeter** zeigen Spannungen und Ströme, Taster lassen sich drücken. Der serielle Monitor zeigt die Ausgaben.'
       ] },
+      { h: 'Fertige Programme' },
+      { p: 'Ein übersetztes Programm läuft Befehl für Befehl, mit Timern, Interrupts und Registern. Unter dem Code steht, womit gerechnet wird.' },
+      { list: [
+        '**ATmega328P, ATmega2560, ATmega32U4 und ATtiny85**: `.hex` oder `.elf`. In der Arduino IDE entsteht die Datei mit **Sketch → Kompilierte Binärdatei exportieren**. Der Takt kommt vom Quarz der Platine und lässt sich eintragen.',
+        '**RP2040**: `.uf2` oder `.elf`. Der zweite Prozessorkern fehlt; startet ein Programm ihn, hält es mit einer Meldung an.',
+        '**ESP32, ESP8266 und STM32** laufen nur als Quelltext. Zu einer solchen Datei nennt BoardLab den Controller, für den sie gedacht ist.',
+        'Bausteine an I²C und SPI sind nicht nachgebildet. Das Programm bekommt dort keine Antwort, der Monitor nennt die Adresse.',
+        'Benutzt ein Programm etwas anderes, das BoardLab nicht nachbildet, steht im Monitor **Nicht nachgebildet** mit der Folge. Beim AVR sind das zum Beispiel der Analogkomparator, Input Capture und ein Wandler, den ein Timer auslöst. Was daran hängt, ist nicht geprüft.'
+      ] },
+      { p: 'Ist die Arduino IDE installiert, kann BoardLab mit ihr übersetzen: unter **Übersetzen mit** die **Arduino-Umgebung** wählen. Das geht für ATmega328P, ATmega2560 und ATmega32U4 mit den Kernen und Bibliotheken, die dort schon da sind. Nachgeladen wird nichts.' },
+      { h: 'Quelltext' },
       { p: 'Der Sketch wird gelesen und Schritt für Schritt gerechnet. Er kann rechnen und Pins schalten, aber nichts an deinem Computer verändern. Gerechnet wird mit den Zahlenregeln des Controllers: ESP32 mit 32 Bit, ATmega mit 16 Bit. `1000 * 60` läuft dort über, `1000L * 60` nicht.' },
       { list: [
         '**Unterstützt**: Felder, struct, einfache Klassen, Zeiger, `#define`, `#if`, String, printf, millis, delay, PWM, tone, pulseIn, shiftOut und attachInterrupt.',
-        '**Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Zeilennummer.',
+        '**Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Datei und Zeile. Für AVR und RP2040 hilft dann das fertige Programm.',
         'delay, millis und PWM stimmen. Die Dauer reiner Rechenbefehle ist ein Richtwert.',
         '**Analogeingang**: Ein ESP8266 misst nur bis 1,0 V, mit Teiler auf NodeMCU und D1 mini bis 3,3 V. Der ESP32 misst bis 2,45 V genau (C3 2,5 V, S3 3,1 V). Darüber erscheint ein Hinweis im Monitor.',
         '**Arbeitsspeicher**: Brauchen die Variablen mehr als drei Viertel davon, erscheint ein Hinweis. Ein ATmega328P hat nur 2048 Byte.'
       ] },
-      { warn: 'Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts. Fertige `.bin`- oder `.hex`-Dateien laufen nicht.' },
+      { warn: 'Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts.' },
+      { p: 'Die Firmware merkt sich BoardLab auf diesem Rechner. In die Projektdatei kommt sie nur mit dem Haken **mit dem Projekt speichern**, denn im Quelltext stehen oft Kennwörter.' },
       { h: 'Steckerpins einzeln einstellen' },
       { p: '**Expertenmodus: jeden Steckerpin einzeln** gibt jedem Pin eine eigene Rolle: Spannungsquelle mit Innenwiderstand, Last in Ω oder A, Signal als Rechteck oder Verbindung mit GND. Eine Pin-Einstellung gilt vor der Vorgabe des Netzes. An CC1/CC2 einer USB-C-Buchse sucht BoardLab die 5,1 kΩ gegen GND. Fehlen sie, erscheint ein Hinweis.' }
     ],

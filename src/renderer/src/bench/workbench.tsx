@@ -39,7 +39,9 @@ export interface WorkbenchProps {
   /** eingestellte Umgebungstemperatur des Schritts „Strom & Wärme“ */
   ambient?: number
   /** Bereich Firmware: Zeitlauf der Platine mit Sketch (measurePanel.tsx) */
-  firmware?: ReactNode; firmwareState?: string
+  firmware?: ReactNode
+  /** Bereich von außen wählen, z. B. nach einem Klick auf den Controller; n zählt die Aufrufe */
+  gehe?: { area: AreaId; n: number }
   /** Taster des Zeitlaufs, damit beide Rechnungen dieselbe Stellung haben */
   switches?: { closed: Record<string, boolean>; toggle: (ref: string) => void }
   /** Einspeisung an den Zeitlauf weitergeben (Netz → V) */
@@ -59,6 +61,7 @@ const markOf = (b: Board) => { let h = 5381; for (const c of [...b.footprints.ma
 function Bench(p: WorkbenchProps & { who: string }) {
   const { board, onChange, who } = p, mem = memory.get(who), LOCAL = useMemo(() => `boardlab:benchState:${board.source ?? ''}|${board.name}|${markOf(board)}`, [board.source, board.name, board.footprints, board.nets])
   const [area, setAreaRaw] = useState<string>(() => read('boardlab:bench') ?? 'schaltung'), setArea = (a: string) => { setAreaRaw(a); store('boardlab:bench', a) }
+  useEffect(() => { if (p.gehe) setArea(p.gehe.area) }, [p.gehe?.n]) // eslint-disable-line react-hooks/exhaustive-deps
   const [trials, setTrials] = useState<Trial[]>(mem?.trials ?? []), [load, setLoad] = useState<LoadCase>(mem?.load ?? 'typ'), [ownClosed, setOwnClosed] = useState<string[]>(mem?.closed ?? []), [pots, setPots] = useState<Record<string, number>>(mem?.pots ?? {}), [study, setStudy] = useState<StudyId>(mem?.study ?? 'start')
   // ohne Projektänderung (nur Ansicht) bleibt der Ausgangszustand auf diesem Rechner
   const [local, setLocal] = useState<BenchState | undefined>(() => { try { return sanitizeBench(JSON.parse(read(LOCAL) ?? 'null')) } catch { return undefined } })

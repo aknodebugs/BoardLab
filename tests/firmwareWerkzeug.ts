@@ -1,6 +1,6 @@
 // Firmware-Werkzeug für die KI: Pinbelegung lesen, Sketch prüfen, nichts übertragen.  Start: npx tsx tests/firmwareWerkzeug.ts
 import './fixtures/heim'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runBoard } from '../src/core/firmware/cosim'
@@ -40,6 +40,20 @@ try {
   const word = 'x'.repeat(50_000), wrong = run({ sketch: `void setup(){ int a = ${word}; }\nvoid loop(){}` }), odd = run({ sketch: `#include <${word}.h>\nvoid setup(){}\nvoid loop(){}`, run_ms: 5 })
   ok(wrong.compiles === false && [wrong, odd].every(x => JSON.stringify(x).length < 20_000) && /Zeichen\)$/.test(wrong.errors[0]), 'auch Fehler und Warnungen mit überlangem Text sind gekürzt')
   ok(g.serial_cut === undefined && g.serial.includes('bereit'), 'kurze Ausgabe bleibt, wie sie ist')
+  // Fertige Programme und Sketche aus mehreren Dateien
+  {
+    const av = new Bau('AVR', 60, 40).put('MCU', 'U1', 25, 20, '- - GND +5V GND +5V X1 X2 - - - - DIMM - - - - +5V - +5V GND - REGLER - - - - - - - - KNOPF').put('QUARZ=16MHz', 'Y1', 25, 32, 'X1 GND X2 GND').put('R=1k', 'R1', 45, 10, 'DIMM GND').put('R=10k', 'R2', 45, 20, '+5V REGLER').put('R=10k', 'R3', 45, 25, 'REGLER GND').put('KL', 'J1', 50, 32, '+5V GND').fertig()
+    const hex = join(import.meta.dirname, 'fixtures/firmware/programme/m328-dimmer.hex'), ff = new Files([dir, join(import.meta.dirname, 'fixtures')]), r = checkFirmware(av, { path: hex, run_ms: 20 }, ff) as unknown as Record<string, any>
+    ok(r.program?.runs_with === 'AVR-Emulation, taktgenau' && r.program.clock_mhz === 16 && /Quarz Y1/.test(r.program.clock_from) && r.serial.includes('127') && r.pins_used.some((x: any) => x.gpio === 9 && x.net === 'DIMM') && r.compiles === undefined, 'fertiges Programm: läuft taktgenau, Kern und Takt stehen dabei')
+    ok(/KNOPF/.test(r.never_touched?.join()) && !r.not_on_board, 'unbenutzter Pin genannt, die serielle Schnittstelle ohne Anschluss nicht')
+    writeFileSync(join(dir, 'esp.bin'), Buffer.from([0xe9, 2, 2, 0x20, ...Array(60).fill(0)])); let warum = ''; try { checkFirmware(av, { path: join(dir, 'esp.bin') }, ff) } catch (e) { warum = (e as Error).message } ok(/ESP/.test(warum) && /ATmega328P/.test(warum), 'fremdes Programm: Fehler nennt beide Controller')
+    writeFileSync(join(dir, 'led.h'), '#define LED 9\nvoid an();'); writeFileSync(join(dir, 'led.cpp'), '#include "led.h"\nvoid an() { digitalWrite(LED, HIGH); }'); writeFileSync(join(dir, 'haupt.ino'), '#include "led.h"\nvoid setup() { pinMode(LED, OUTPUT); an(); }\nvoid loop() { delay(1); }')
+    const mehr = checkFirmware(av, { path: join(dir, 'haupt.ino'), run_ms: 5 }, ff) as unknown as Record<string, any>; ok(mehr.compiles === true && mehr.files === 3 && mehr.pins_used.some((x: any) => x.gpio === 9), 'Sketch mit eigener Kopfdatei und .cpp: gehört zusammen')
+    mkdirSync(join(dir, 'tief/lib'), { recursive: true }); writeFileSync(join(dir, 'tief/lib/pin.h'), '#include "../../led.h"\n#define PIN 8\nvoid um();'); writeFileSync(join(dir, 'tief/lib/pin.cpp'), '#include "pin.h"\nvoid um() { digitalWrite(PIN, HIGH); }'); writeFileSync(join(dir, 'tief/tief.ino'), '#include "lib/pin.h"\nvoid setup() { pinMode(PIN, OUTPUT); um(); }\nvoid loop() { delay(1); }')
+    const unter = checkFirmware(av, { path: join(dir, 'tief/tief.ino'), run_ms: 5 }, ff) as unknown as Record<string, any>; ok(unter.compiles === true && unter.files === 3 && unter.pins_used.some((x: any) => x.gpio === 8) && !JSON.stringify(unter).includes('#define'), `Kopfdatei aus einem Unterordner samt .cpp; Dateien außerhalb des Sketches bleiben ungelesen (${unter.files})`)
+    ok(/led\.h.*liegt nicht in der Auswahl/.test(JSON.stringify(unter)), 'die fehlende Kopfdatei steht in der Antwort')
+    let falsch = ''; try { checkFirmware(av, { controller: 'U9' }, ff) } catch (e) { falsch = (e as Error).message } ok(/U9.*Erkannt: U1/.test(falsch), 'unbekannter Controller: genannt, welche es gibt')
+  }
   const none = checkFirmware(new Bau('Leer', 20, 20).put('R=1k', 'R1', 10, 10, 'A GND').b, { sketch: good }, files) as unknown as Record<string, any>
   ok(none.controller === null && /kein Controller/.test(none.not_checked[0]), 'ohne Controller: nicht gerechnet, und das steht da')
 } finally { rmSync(dir, { recursive: true, force: true }) }

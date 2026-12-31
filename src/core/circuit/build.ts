@@ -18,7 +18,8 @@ import { arrayPairs, isEsdArray, isSwitchPart, jumperOf, partDcr, passiveOf, R_F
 import { boardDivider } from './feedback'
 import type { Basis, Input } from '../calc/basis'
 import { simPartOf, supplyNet, transistorOf } from '../sim/translate'
-import { gpioOfPart } from './gpio'
+import { brettOf, gpioOfPart } from './gpio'
+import { istZusatz } from '../firmware/target'
 import { bjtModel, dcrModel, icLoad, regElec, regRow, diodeModel, ledModel, mosfetModel, PROTECT_RE, shuntModel, shuntRef, zenerModel, ZENER_RE, type Par } from '../sim/models'
 
 export { parseOhm, parseFarad, parseHenry } from './values'
@@ -53,8 +54,12 @@ export interface CircuitConfig {
   closed: Record<string, boolean>      // Taster/Schalter
   flip: Record<string, boolean>        // Diode/LED umgekehrt gepolt
   pinmap: Record<string, string>       // z. B. "GDS" für die Pads 1,2,3
-  gpio: Record<string, number>         // GPIO-Nummer je "REF.PAD" (überschreibt die automatische Zuordnung)
+  gpio: Record<string, number>         // GPIO-Nummer je "REF.PAD" (überschreibt die automatische Zuordnung); schreiben nur über setzeGpio()
+  gpioNr?: 2                           // Zählweise der Nummern in gpio; fehlt sie, stammen sie aus einer Version vor 0.22 (circuit/gpio.ts, alteNummern)
+  gpioWeg?: string[]                   // dabei weggefallene Zuordnungen; stehen im Prüfstand, bis der Nutzer sie bestätigt
   connPins?: Record<string, Partial<ConnPinCfg>> // je Steckerpin "REF.PAD" (Expertenmodus); fehlt in älteren Speicherständen
+  /** Controller, auf dem die Firmware läuft, wenn mehrere auf der Platine sitzen; ohne Angabe der erste */
+  fwRef?: string
   connExpert?: boolean                 // Expertenmodus: Steckerpins einzeln statt je Netz
   gnd?: string                         // Massenetz, wenn keins nach Masse benannt ist (Netzname)
 }
@@ -85,6 +90,8 @@ export interface BuiltCircuit {
   netNode: Map<string, number>
   ground: string
   pins: PinInfo[]
+  /** Controller, für den eine Firmware gilt */
+  controller?: string
   switches: string[]
   ext: ExtNet[]
   conns: ConnInfo[]               // Steckverbinder als Schnittstelle mit Pinrollen
@@ -254,12 +261,20 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
       })
       continue
     }
-    if (d?.cls === 'module' || d?.cls === 'mcu') {
-      const vinP = pads.find(p => /^(5V|VIN|VBUS|VUSB|V5|\+5V)$/i.test(p.num)), v33P = pads.find(p => /^(3V3|3\.3V|3V|VDD|VCC)$/i.test(p.num))
+    const brett = d ? undefined : brettOf(board, f)
+    if (d?.cls === 'module' || d?.cls === 'mcu' || brett) {
+      // Bei aufgesteckten Platinen steht der Name am Pin, die Pads sind durchnummeriert
+      const heisst = (re: RegExp) => pads.find(p => re.test(p.num)) ?? (brett ? pads.find(p => p.net && !isGnd(p.net) && re.test(p.pin ?? '')) : undefined)
+      const vinP = heisst(/^(5V|VIN|VBUS|VUSB|V5|\+5V|VSYS)$/i), v33P = heisst(/^(3V3|3\.3V|3V|VDD|VCC)$/i)
       const el: number[] = []
       const inner = coreNets(board, f)
       let vio = 3.3, supply = 0
-      if (d.cls === 'module' && vinP && vinP.net && v33P) {
+      if (brett) {
+        const eigen = v33P && !vinP && brett.vio < 4 ? v33P : vinP ?? v33P; if (eigen) supply = N(eigen)
+        vio = brett.vio
+        // Der Wandler auf dem Modul versorgt eine Schiene der Platine mit
+        if (vinP && v33P && vinP.net !== v33P.net && brett.vio < 4) { el.push(add({ t: 'REG', ref: f.ref, in: N(vinP), out: N(v33P), gnd: 0, vset: 3.3, dropout: 0.3, iq: 0.002, eff: 1, switching: false })); driven.add(board.nets[v33P.net]) }
+      } else if (d!.cls === 'module' && vinP && vinP.net && v33P) {
         supply = nodeOfNet(v33P.net, f.ref, v33P.num)
         el.push(add({ t: 'REG', ref: f.ref, in: N(vinP), out: supply, gnd: 0, vset: 3.3, dropout: 0.3, iq: 0.002, eff: 1, switching: false }))
         if (v33P.net) driven.add(board.nets[v33P.net])
@@ -286,7 +301,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
         const wave: Wave = pc.mode === 'pwm' ? { kind: 'pwm', v0: 0, v1: vio, f: pc.f, duty: pc.duty, tr: Math.min(20e-9 * 50, 0.01 / pc.f) } : dc(pc.mode === 'high' ? vio : 0)
         add({ t: 'V', ref: key, a: N(p), b: 0, wave, rs: 30 }) // Pin-Treiber: zählt nicht zur Verlustleistung des Bausteins
       }
-      part(d.cls === 'module' ? 'Controller-Modul' : 'Mikrocontroller', supply && !/^Aufnahme unbekannt/.test(use.src) ? 'ok' : 'assumed', el, { note: `Versorgungsstrom ${parVal(use)} (${use.trust === 'datenblatt' ? 'Datenblatt' : use.trust === 'richtwert' ? 'Richtwert' : 'geschätzt'}: ${use.src}), Pins einzeln einstellbar. Firmware wird noch nicht ausgeführt.`, basis: { method: 'Konstantstromlast an der Versorgung', inputs: parInputs({ Versorgungsstrom: use }, f.ref) } })
+      part(!d || d.cls === 'module' ? 'Controller-Modul' : 'Mikrocontroller', supply && !/^Aufnahme unbekannt/.test(use.src) ? 'ok' : 'assumed', el, { note: `Versorgungsstrom ${parVal(use)} (${use.trust === 'datenblatt' ? 'Datenblatt' : use.trust === 'richtwert' ? 'Richtwert' : 'geschätzt'}: ${use.src}), Pins einzeln einstellbar.`, basis: { method: 'Konstantstromlast an der Versorgung', inputs: parInputs({ Versorgungsstrom: use }, f.ref) } })
       continue
     }
 
@@ -567,7 +582,8 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
   if (![...driven].length) warnings.push('Die Schaltung hat keine Spannungsquelle. Unter „Anschlüsse" eine Einspeisung wählen (z. B. am Versorgungsstecker).')
   const none = parts.filter(p => p.status === 'none' && !/Anschluss|Netzspannung|Schutzbauteil|Schutzdiode|Quarz|nicht bestückt/.test(p.model))
   if (none.length) warnings.push(`${none.length} ${none.length === 1 ? 'Bauteil' : 'Bauteile'} ohne Simulationsmodell: ${none.slice(0, 8).map(p => p.ref).join(', ')}${none.length > 8 ? ' …' : ''}.`)
-  return { circuit: { nodes, elems }, parts, netNode, ground, pins, switches, ext, conns, connPins, plugged: [...plugged], warnings }
+  const controller = pins.find(p => p.ref === cfg.fwRef)?.ref ?? pins.find(p => !istZusatz(board.footprints.find(f => f.ref === p.ref)?.value ?? ''))?.ref ?? pins[0]?.ref
+  return { circuit: { nodes, elems }, parts, netNode, ground, pins, ...(controller ? { controller } : {}), switches, ext, conns, connPins, plugged: [...plugged], warnings }
 }
 
 export interface BoardSim { built: BuiltCircuit; result: SimResult; duration: number; power: Record<string, number>; basis?: Basis }

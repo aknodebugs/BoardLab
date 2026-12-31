@@ -444,7 +444,7 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | EMV-Analyse aus der Geometrie: Bezugsfläche/Rückstrompfad je Bahn, Schleifenflächen, Abblockkondensatoren, Lagenaufbau mit 4-Lagen-Vergleich, Überschlag der Abstrahlung, Abstand Netzspannung ↔ Kleinspannung | fertig |
 | Schaltungssimulation aus der Platine (ohne Schaltplandatei): R, C, L, Dioden, LEDs, Transistoren, MOSFETs, Regler, Netzteile, Taster, einstellbare Controller-Pins, externe Quellen/Lasten | fertig |
 | Messen: Oszilloskop (Momentaufnahme und laufende Aufnahme) mit Mittelwert, Spitze-Spitze, Frequenz, Tastgrad; Multimeter; Belastungsprüfung; Verlustleistungen in die Thermik übernehmen | fertig |
-| Firmware: Arduino-Sketch (Quelltext) läuft gekoppelt mit der Schaltung – GPIO, PWM/LEDC, tone, Interrupts, delay/millis, Serial, Zahlenregeln je Controller; WLAN & Co. als Leerlauf-Attrappen; serieller Monitor; GPIO-Zuordnung | fertig |
+| Firmware: Arduino-Sketch (Quelltext) oder fertiges Programm (AVR, RP2040) läuft gekoppelt mit der Schaltung – GPIO, PWM/LEDC, tone, Interrupts, delay/millis, Serial, Zahlenregeln je Controller; WLAN & Co. als Leerlauf-Attrappen; serieller Monitor; GPIO-Zuordnung | fertig |
 | Neue Platine entwerfen aus einem Satz (Anforderungen, Mitdenken mit Kosten, Schaltplan, Platzierung, Verlegen, Selbstbewertung, Fertigungsordner), Nachträge nach dem Ende | fertig; auf 40 fremden Aufträgen geprüft, nicht jeder Entwurf ist bestellfertig ([Härtetest](docs/HAERTETEST.md)) |
 | Mitgelieferte Grundbibliothek (Bauteile der Bausteine und des Entwurfs) | fertig |
 | Verlegen im Hintergrund (Web Worker) mit Fortschrittsfenster, Abbrechen und „Stoppen und behalten“ (`src/renderer/src/routeWorker.ts`, Test `tests/routeall-progress.ts`) | fertig |
@@ -655,6 +655,7 @@ BoardLab lässt sich von jeder KI bedienen, deren Programm MCP kann (ChatGPT-Des
 - **Werkzeuge:** Projekt (`new_project`, `open_project`, `save_project`, `project_summary`, `set_layers`, `snapshot`), Bibliothek (`search_library`, `get_symbol`, `get_footprint`, `list_blocks`, `place_block`), Schaltplan (`schematic_apply`, `schematic_netlist`, `renumber_refs`, `sync_to_board`), Bauteiltabelle (`parts_table`, `set_part_fields`), Platine (`list_components`, `list_nets`, `net_overview`, `set_outline`, `add_hole`, `place_parts`, `route_all`, `reroute_nets`, `add_track`, `add_via`, `add_pour`, `add_test_point`, `add_fiducials`, `check_layout`), Prüfung und Regeln (`run_checks`, `design_review`, `run_drc`, `get_rules`, `set_rules`, `set_net_rules`, `set_stackup`), Rechner (`calc_trace`, `calc_impedance`, `calc_clearance`, `calc_resistors`), Simulation (`sim_run`, `sim_analyze`; darin auch Streuung und Einzelfehler), Entwurf (`plan_design`, `suggest_design`, `build_design`, `auto_place`, `score_design`, `export_fab`, `check_fab_package`), Bild (`view_board`), Gehäuse (`enclosure`: einstellen, prüfen, ansehen, 3MF/STL/STEP ausgeben; `src/mcp/caseTool.ts`, Test `tests/gehaeuseMcp.ts`). Die Wissenssuche (`search_knowledge`) gibt es nur im Assistenten der Anwendung, nicht im eigenständigen Server. Von Hand baut Claude in wenigen Aufrufen: `schematic_apply` (alle Bauteile und Netze, ganz oder gar nicht), `set_outline` (Rechteck, Kreis, Vieleck, Rahmen mit Armen), `place_parts` (viele Bauteile, auch „neben U1:VDD" oder an der Kante) und `set_net_rules`. Die früheren Einzelwerkzeuge (`schematic_connect`, `move_component` …) nimmt der Server weiter an, bietet sie aber nicht mehr an (`src/mcp/handTools.ts`, Test `tests/hand.ts`). Die Liste ist kurz gehalten (unter 45.000 Zeichen, `src/mcp/toolList.ts`, Test `tests/werkzeugliste.ts`): In Beschreibungen steht hinter `¦`, was nur `tool_help` und die Meldung bei falschen Angaben zeigen.
 - **Schaltplan per KI:** `schematic_connect` zeichnet keine langen Drähte, sondern gibt jedem Pin eine kurze Stichleitung mit Netznamen bzw. bei GND, +5V usw. ein Versorgungssymbol – das bleibt lesbar und lässt sich im Reiter „Schaltplan" von Hand weiterbearbeiten. Ein Pin, der schon an einem benannten Netz hängt, wird nicht stillschweigend an ein zweites gelegt.
 - **Schreiben** darf der Server nur in freigegebene Ordner (`BOARDLAB_MCP_DIRS`, mit `;` getrennt), in `Dokumente\BoardLab` und in den Ordner des offenen Projekts.
+- **Prüfen mit jedem Modell:** `review_board` führt Schritt für Schritt durch die Schaltung (`src/core/review/boardSteps.ts`), prüft jede Antwort gegen die Platine (`src/core/review/evidence.ts`) und schreibt den Bericht. `BOARDLAB_PROFIL=pruefen` oder `--profil=pruefen` bietet nur die 15 Werkzeuge dafür an (`src/mcp/profil.ts`). Bricht ein Programm lange Aufrufe ab, laufen sie als Auftrag weiter, das Ergebnis holt `get_result` (`src/mcp/auftrag.ts`, `BOARDLAB_AUFTRAG_MS`). Test: `tests/pruefenJedeKi.ts`.
 - **Erweiterung für die Claude-Desktop-App:** `npm run mcpb` baut `dist/BoardLab-Claude-<Version>.mcpb` mit Selbstprüfung; `npm run dist` erzeugt sie mit.
 - **Grenzen:** Bauteile nur aus der KiCad-Bibliothek, keine Verbindung zur laufenden Anwendung (dafür gibt es den Assistenten in der Anwendung).
 - **Gemeinsam im Fenster:** Beginnt die KI ein Projekt, öffnet der Server BoardLab und arbeitet nach der Zustimmung des Nutzers am Projekt des Fensters (`src/net/gemeinsam.ts`, `src/mcp/mitarbeit.ts`, `src/mcp/oeffnen.ts`); sonst an einer eigenen Kopie. `BOARDLAB_APP=aus` schaltet das Öffnen ab. Test: `tests/gemeinsam.ts`.
@@ -689,9 +690,17 @@ BoardLab lässt sich von jeder KI bedienen, deren Programm MCP kann (ChatGPT-Des
 - `api.ts`, `runtime.ts` – Arduino-Funktionen, Uhr, Interrupts; Bibliotheken sind Attrappen mit festen Werten.
 - `cosim.ts` – koppelt Firmware und Schaltung. Zeitschritte liegen auf den PWM-Flanken (Tastgrad exakt),
   aufgezeichnet werden Mittelwerte je Abtastintervall (grobe Zeitfenster zeigen die Dimmkurve statt Aliasing).
-- Es wird der **Quelltext** ausgeführt, kein kompiliertes Binary. Die Dauer reiner Rechenbefehle ist ein
-  Richtwert. Nicht unterstützt: template, Vererbung, eigene Tasks, Hardware-Timer, direkte Register, Busse.
-- Prüfen: `npx tsx tests/firmware.ts [datei.PcbDoc]`
+- Beim **Quelltext** ist die Dauer reiner Rechenbefehle ein Richtwert. Nicht unterstützt: template, Vererbung, eigene
+  Tasks, Hardware-Timer, direkte Register, Busse.
+- `kern.ts` – gemeinsame Schnittstelle aller Rechenkerne: Quelltext (`runtime.ts`), AVR (`avr.ts`, `avrChips.ts`) und RP2040
+  (`rp2040.ts`). `kerne.ts` wählt den passenden. `Busse` ist der Platz für nachgebildete Bausteine an I²C, SPI und UART.
+- `avr.ts` und `rp2040.ts` führen **fertige Programme** aus, auf Grundlage von avr8js und rp2040js (beide MIT). PWM entsteht aus
+  den Registern, Eingänge und Wandler lesen die Schaltung zum richtigen Zeitpunkt. Das Bootrom des RP2040 liegt nicht bei;
+  `rpBootrom.ts` bildet die im Datenblatt beschriebenen Funktionen nach.
+- `lader.ts`, `dateien.ts` – HEX, ELF, UF2, BIN, Ordner und Zip lesen, prüfen und einordnen; `ablage.ts` merkt sie sich.
+- `src/net/arduinoCli.ts` – übersetzt auf Wunsch mit einer vorhandenen Arduino IDE. Nichts wird mitgeliefert oder nachgeladen.
+- Prüfen: `npx tsx tests/firmware.ts [datei.PcbDoc]`, `npx tsx tests/firmwareKern.ts`; in der gebauten App
+  `npx tsx tools/firmware-app-smoke.ts [bildordner]`
 
 ## EMV (`src/core/emc/analyze.ts`)
 

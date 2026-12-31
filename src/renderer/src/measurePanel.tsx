@@ -2,13 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import type { Finding } from '@core/checks'
 import { connPinDefault, type BuiltCircuit, type CircuitConfig, type ConnInfo, type ConnPin, type ConnPinCfg, type ExtCfg, type ExtNet, type PinCfg } from '@core/circuit/build'
 import { measure, si } from '@core/circuit/measure'
-import type { Transpiled } from '@core/firmware/transpile'
+import { setzeGpio } from '@core/circuit/gpio'
 import { gpioName, targetOf, type Target } from '@core/firmware/target'
 import type { Board } from '@core/model'
 import { BasisNote } from './basisNote'
 import { NumInput } from './numInput'
 import { exampleSketch, gpioFromBoard, parseGpio } from './bench/input'
 import { publishFirmware } from './bench/firmware'
+import type { FirmwareBox } from './bench/firmwareBox'
+import { FirmwareCard } from './bench/firmwareCard'
 import { Plot, type Series } from './bench/plot'
 import './bench/bench.css'
 
@@ -160,20 +162,21 @@ function GpioInput({ value, target, onChange }: { value?: number; target: Target
     onChange={e => setText(e.target.value)} onBlur={take} onKeyDown={e => { if (e.key === 'Enter') take(); else if (e.key === 'Escape') setText(null) }} />
 }
 
-export function MeasurePanel({ board, built, buildError, data, live, running, runSnap, toggleLive, windowMs, setWindowMs, cfg, setCfg, probes, setProbes, red, black, setRed, setBlack, selected, toggleSwitch, power, applyPowers, findings, simTime, failed, fwSrc, setFwSrc, fwOn, setFwOn, fw, fwActive, serial, fwError, showPart }: {
+export function MeasurePanel({ board, built, buildError, data, live, running, runSnap, stopSnap, toggleLive, windowMs, setWindowMs, cfg, setCfg, probes, setProbes, red, black, setRed, setBlack, selected, toggleSwitch, power, applyPowers, findings, simTime, failed, fwBox, serial, fwError, showPart }: {
   showPart: (ref: string) => void
   /** für Pinnamen und die Auswahl des Massenetzes */
   board?: Board
-  fwSrc: string; setFwSrc: (s: string) => void; fwOn: boolean; setFwOn: (b: boolean) => void; fw: Transpiled | null; fwActive: boolean; serial: string[]; fwError: string
+  /** Firmware des Controllers: Quelltext oder fertiges Programm */
+  fwBox: FirmwareBox; serial: string[]; fwError: string
   built: BuiltCircuit | null; buildError: string; data: ScopeData | null; live: boolean; running: boolean
-  runSnap: () => void; toggleLive: () => void; windowMs: number; setWindowMs: (v: number) => void
+  runSnap: () => void; stopSnap: () => void; toggleLive: () => void; windowMs: number; setWindowMs: (v: number) => void
   cfg: CircuitConfig; setCfg: (c: CircuitConfig) => void
   probes: Probe[]; setProbes: (p: Probe[]) => void
   red: string; black: string; setRed: (n: string) => void; setBlack: (n: string) => void
   selected: string | null; toggleSwitch: (ref: string) => void
   power: Record<string, number> | null; applyPowers: () => void; findings: Finding[]; simTime: number; failed: number
 }) {
-  const nets = useMemo(() => built ? [built.ground, ...[...built.netNode.keys()].filter(n => !n.startsWith('~')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))] : [], [built])
+  const fwActive = !!fwBox.programm, nets = useMemo(() => built ? [built.ground, ...[...built.netNode.keys()].filter(n => !n.startsWith('~')).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }))] : [], [built])
   const traces = useMemo(() => built && data ? probes.map(p => { const t = traceOf(p, built, data); return t ? { ...t, probe: p } : undefined }).filter(Boolean) as { y: Float32Array; unit: 'V' | 'A'; label: string; probe: Probe }[] : [], [built, data, probes])
   const series = useMemo(() => traces.map((t): Series => ({ id: `${t.probe.kind}:${t.probe.id}`, label: t.label, unit: t.unit, y: t.y, dash: t.unit === 'A' })), [traces])
   const names = useMemo(() => board && built ? gpioFromBoard(board, built) : { map: {} as Record<string, number>, bare: new Set<string>() }, [board, built])
@@ -185,7 +188,7 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
     publishFirmware(board, { ...(built && data && !live ? { ran: { failed, error: fwActive ? fwError : '', sketch: fwActive, findings: findings.map(f => ({ severity: f.severity, title: f.title, detail: f.detail, refs: f.refs, source: f.source })) } } : {}), ...(wrong.length ? { wrongPins: wrong } : {}) })
   }, [board, built, data, live, failed, fwError, fwActive, findings, names, cfg.gpio])
   if (!built) return <><h2 data-help="firmware">Zeitlauf der Platine</h2><div className="advice"><b>Schaltung nicht simulierbar</b>{buildError}</div>{/Massenetz/.test(buildError) && gndPick}</>
-  const target = targetOf(built.parts.find(p => built.pins.some(q => q.ref === p.ref))?.value ?? '')
+  const target = targetOf(built.parts.find(p => p.ref === built.controller)?.value ?? '')
   const wrong = built.pins.filter(p => names.bare.has(p.key) && cfg.gpio?.[p.key] === undefined && p.gpio !== undefined && p.gpio !== names.map[p.key]), hits = built.pins.filter(p => names.map[p.key] !== undefined && p.gpio !== names.map[p.key])
   /** Stand eines Kontakts in Worten, wie ihn die Bauteilliste nennt: gedrückt, geschlossen, offen, Stellung 2 */
   const contact = (ref: string) => /\(([^)]+)\)/.exec(built.parts.find(p => p.ref === ref)?.model ?? '')?.[1] ?? (cfg.closed[ref] ? 'geschlossen' : 'offen')
@@ -203,16 +206,35 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
 
   return (
     <>
+      {built.pins.length > 0 && <FirmwareCard box={fwBox} rot={fwError} setRef={ref => setCfg({ ...cfg, fwRef: ref })} beispiel={() => exampleSketch(built, target, board)}>
+        {!!cfg.gpioWeg?.length && <div className="advice"><b>Pin-Zuordnungen entfernt</b>Aus einer früheren Version, dieser Controller hat die Pins nicht: {cfg.gpioWeg.join(', ')}. Bitte unten neu eintragen.<div><button onClick={() => { const { gpioWeg: _, ...rest } = cfg; setCfg(rest) }}>Verstanden</button></div></div>}
+        {(wrong.length > 0 || hits.length > 0) && <div className="advice"><b>GPIO-Nummern prüfen</b>{wrong.length > 0 ? `Bei einem Controller-Chip ist die Pad-Nummer nur die Nummer am Gehäuse. Bei ${wrong.length} Pins steht sie als GPIO in der Tabelle.` : `Die Pinnamen der Platine nennen für ${hits.length} Pins eine andere Nummer.`}<div>{hits.length > 0 ? <button onClick={() => { setCfg(setzeGpio(cfg, Object.fromEntries(built.pins.flatMap(p => names.map[p.key] !== undefined ? [[p.key, names.map[p.key]]] : [])))) }}>{hits.length} Nummern aus den Pinnamen übernehmen</button> : 'Die Platine nennt keine Pinnamen: Nummern unten von Hand eintragen.'}</div></div>}
+        {fwActive && <details className="wbfold"><summary><b>Zuordnung der Pins</b><small>{built.pins.filter(p => p.ref === built.controller && p.gpio !== undefined).length} von {built.pins.filter(p => p.ref === built.controller).length} Pins</small></summary>
+          <table className="tbl">
+            <thead><tr><th>Pad</th><th>Netz</th><th>GPIO</th></tr></thead>
+            <tbody>{built.pins.filter(p => p.ref === built.controller).map(p => (
+              <tr key={p.key}><td><b>{p.key}</b></td><td>{p.net}</td>
+                <td><div className="num"><GpioInput value={p.gpio} target={target} onChange={v => { setCfg(setzeGpio(cfg, { [p.key]: v })) }} />{(p.guessed || wrong.includes(p)) && <span className="chip warn">{p.guessed ? 'Annahme' : 'nur Pad-Nummer'}</span>}</div></td></tr>
+            ))}</tbody>
+          </table>
+          <p className="hint">Die GPIO-Nummer im Sketch wird über diese Tabelle dem Pad auf der Platine zugeordnet. Sie wird aus dem Pad-Namen gelesen{built.pins.some(p => p.guessed) ? '; bei diesem Board sind die Pads durchnummeriert, die Zuordnung folgt der üblichen DevKit-Belegung – bitte prüfen' : ''}. Die Momentaufnahme startet das Programm jedes Mal neu.</p>
+        </details>}
+      </FirmwareCard>}
       <h2 data-help="firmware">Zeitlauf der Platine <small>{modelled} von {built.parts.length} Bauteilen simuliert</small></h2>
       <div className="row">
         <button className="primary" disabled={running || live} onClick={runSnap}>{running ? 'Rechne …' : 'Momentaufnahme'}</button>
         <button className={live ? 'primary stop' : ''} disabled={running} onClick={toggleLive}>{live ? '■ Aufnahme stoppen' : '● Laufende Aufnahme'}</button>
+        {running && <button onClick={stopSnap}>abbrechen</button>}
       </div>
       <label className="field" style={{ marginTop: 10 }}><span>Zeitfenster</span><div className="num"><NumInput min={0.01} step="any" value={windowMs} onCommit={setWindowMs} /><em>ms</em></div></label>
       <p className="hint">Momentaufnahme rechnet ein Zeitfenster ab dem eingeschwungenen Zustand. Die laufende Aufnahme rechnet fortlaufend weiter – Taster auf der Platine anklicken, die Kurven reagieren sofort.{live ? ` Simulierte Zeit: ${si(simTime, 's')}.` : ''}</p>
       {built.warnings.map((w, k) => <div key={k} className="advice"><b>Hinweis</b>{w}</div>)}
       {failed > 0 && <div className="finding error" role="alert"><b>Nicht in Ordnung: {failed} Zeitschritte ohne Lösung</b><p>An diesen Stellen steht die Schaltung still auf dem letzten gültigen Zustand. Die Werte dieses Laufs nicht verwenden. Meist fehlt einer Stufe ein Modell oder eine Polung stimmt nicht.</p></div>}
 
+      {fwActive && <>
+        <h2>Serieller Monitor <small>{serial.length} Zeilen</small></h2>
+        <pre className="serial">{serial.slice(-60).join('\n') || 'Noch keine Ausgabe – Momentaufnahme oder laufende Aufnahme starten.'}</pre>
+      </>}
       {data && <>
         <h2>Oszilloskop</h2>
         <Plot label="Oszilloskop" x={data.t} xUnit="s" series={series} onRemove={id => setProbes(probes.filter(p => `${p.kind}:${p.id}` !== id))} />
@@ -246,32 +268,6 @@ export function MeasurePanel({ board, built, buildError, data, live, running, ru
         <h2>Taster und Schalter</h2>
         <div className="row">{built.switches.map(s => <button key={s} className={cfg.closed[s] ? 'primary' : ''} onClick={() => toggleSwitch(s)}>{s}: {contact(s)}</button>)}</div>
         <p className="hint">Auch per Klick auf den Taster in der 3D-Ansicht umschaltbar.</p>
-      </>}
-
-      {built.pins.length > 0 && <>
-        <h2>Firmware <small>{fwActive ? 'läuft in der Simulation' : fw && fw.errors.length ? 'Fehler' : 'aus'}</small></h2>
-        <textarea className="code" spellCheck={false} rows={fwSrc ? 12 : 4} placeholder={'Arduino-Sketch hier einfügen (setup / loop) oder Datei laden …'} value={fwSrc} onChange={e => setFwSrc(e.target.value)} />
-        <div className="row">
-          <label className="filebtn">Datei laden …<input type="file" accept=".ino,.cpp,.c,.h,.txt" onChange={async e => { const f = e.target.files?.[0]; if (f) { setFwSrc(await f.text()); setFwOn(true) } e.target.value = '' }} /></label>
-          <button onClick={() => { setFwSrc(exampleSketch(built, target, board)); setFwOn(true) }}>Beispiel für diese Platine</button>
-          <label className="check"><input type="checkbox" checked={fwOn} disabled={!fwSrc.trim()} onChange={e => setFwOn(e.target.checked)} />ausführen</label>
-        </div>
-        {fw?.errors.map((x, k) => <div key={k} className="advice err"><b>Sketch nicht ausführbar</b>{x}</div>)}
-        {fwError && <div className="advice err"><b>Firmware angehalten</b>{fwError}</div>}
-        {fw?.warnings.map((x, k) => <p key={k} className="hint">{x}</p>)}
-        {(wrong.length > 0 || hits.length > 0) && <div className="advice"><b>GPIO-Nummern prüfen</b>{wrong.length > 0 ? `Bei einem Controller-Chip ist die Pad-Nummer nur die Nummer am Gehäuse. Bei ${wrong.length} Pins steht sie als GPIO in der Tabelle.` : `Die Pinnamen der Platine nennen für ${hits.length} Pins eine andere Nummer.`}<div>{hits.length > 0 ? <button onClick={() => { const g = { ...(cfg.gpio ?? {}) }; for (const p of built.pins) if (names.map[p.key] !== undefined) g[p.key] = names.map[p.key]; setCfg({ ...cfg, gpio: g }) }}>{hits.length} Nummern aus den Pinnamen übernehmen</button> : 'Die Platine nennt keine Pinnamen: Nummern unten von Hand eintragen.'}</div></div>}
-        {fwActive && <>
-          <table className="tbl">
-            <thead><tr><th>Pad</th><th>Netz</th><th>GPIO</th></tr></thead>
-            <tbody>{built.pins.map(p => (
-              <tr key={p.key}><td><b>{p.key}</b></td><td>{p.net}</td>
-                <td><div className="num"><GpioInput value={p.gpio} target={target} onChange={v => { const g = { ...(cfg.gpio ?? {}) }; if (v === null) delete g[p.key]; else g[p.key] = v; setCfg({ ...cfg, gpio: g }) }} />{(p.guessed || wrong.includes(p)) && <span className="chip warn">{p.guessed ? 'Annahme' : 'nur Pad-Nummer'}</span>}</div></td></tr>
-            ))}</tbody>
-          </table>
-          <p className="hint">Die GPIO-Nummer im Sketch wird über diese Tabelle dem Pad auf der Platine zugeordnet. Sie wird aus dem Pad-Namen gelesen{built.pins.some(p => p.guessed) ? '; bei diesem Board sind die Pads durchnummeriert, die Zuordnung folgt der üblichen DevKit-Belegung – bitte prüfen' : ''}. Die Momentaufnahme startet den Sketch jedes Mal neu ab setup().</p>
-          <h2>Serieller Monitor <small>{serial.length} Zeilen</small></h2>
-          <pre className="serial">{serial.slice(-60).join('\n') || 'Noch keine Ausgabe – Momentaufnahme oder laufende Aufnahme starten.'}</pre>
-        </>}
       </>}
 
       {built.pins.length > 0 && !fwActive && <>

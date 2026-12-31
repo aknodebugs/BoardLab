@@ -10,7 +10,7 @@ import { checkLayout, segSeg } from '../copper'
 import { pairsOf } from '../../quality/common'
 import { Clearance } from './clear'
 
-export interface Untidy { kind: 'edge' | 'jog' | 'neck'; at: Vec2; net: number; layer: string; refs: string[]; text: string }
+export interface Untidy { kind: 'edge' | 'jog' | 'neck'; at: Vec2; net: number; layer: string; refs: string[]; text: string; /** seitlicher Sprung in mm (nur jog) */ off?: number }
 /** Bis zu dieser Länge gilt das Zwischenstück als Versatz und nicht als eigener Weg */
 const LINK = 2.6
 const r4 = (v: number) => Math.round(v * 1e4) / 1e4, P = (x: number, y: number): Vec2 => ({ x: r4(x), y: r4(y) })
@@ -126,7 +126,7 @@ export function untidy(board: Board, only?: ReadonlySet<Track>): Untidy[] {
   for (const [n, ts] of by) {
     const ps = pads.get(n) ?? [], x = look(ts, ps, hop.get(mate.get(n) ?? 0)), name = board.nets[n]
     for (const e of x.e) out.push({ kind: 'edge', at: e.t[e.inner], net: n, layer: e.t.layer, refs: [e.pad.ref], text: `${e.pad.ref}.${e.pad.p.num} (${name}): Bahn streift die Seitenkante des Pads` })
-    for (const j of x.j) out.push({ kind: j.neck ? 'neck' : 'jog', at: j.a1, net: n, layer: j.A.layer, refs: [], text: j.neck ? `${name}: ${de(Math.min(j.A.w, j.B.w))} mm breite Bahn unterwegs eingeschnürt` : `${name}: Bahn springt um ${de(j.off)} mm zur Seite` })
+    for (const j of x.j) out.push({ kind: j.neck ? 'neck' : 'jog', at: j.a1, net: n, layer: j.A.layer, refs: [], text: j.neck ? `${name}: ${de(Math.min(j.A.w, j.B.w))} mm breite Bahn unterwegs eingeschnürt` : `${name}: Bahn springt um ${de(j.off)} mm zur Seite`, ...(j.neck ? {} : { off: j.off }) })
   }
   return out
 }

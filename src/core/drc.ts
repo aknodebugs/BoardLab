@@ -9,6 +9,9 @@ import { gapWrong, pairGap, tooFar } from './edit/pairRun'
 import { angleOff, arcPoints, capsule, circlePoints, distToLoop, distToSegment, drillAxis, drillPos, padOutline, padRing, pointInPoly } from './geom'
 import { analyzeCopper, bridgeFinder, GAP_EPS, isBridge, pairLimit, ratsnest, segSeg, shapeSegs, type Airwire, type Owner } from './edit/copper'
 import { bareOutline, moreOutlines, selfCross } from './contour'
+import { IPC2221_SPACING, spacingFor } from './calc/clearance'
+import { isInner } from './edit/layers'
+import { voltGaps, type VoltNeed } from './safety/voltGap'
 import { classesWithoutNet, crossClearance, fabOf, limitsOf, netRules, rulesBelowFab, rulesOf, skewLimit, type DesignRules, type FabProfile } from './rules'
 import { missingChars, textLines } from './export/strokeFont'
 import { padsWithoutPaste } from './export/paste'
@@ -18,21 +21,26 @@ import { contourIssues } from './contourCheck'
 import { mainsChecks } from './safety/mains'
 import { splitWaived, type Waived } from './review/waivers'
 
-export type DrcKind = 'short' | 'open' | 'clearance' | 'width' | 'via' | 'ring' | 'drill' | 'holes' | 'holeCu' | 'edge' | 'outside' | 'overlap' | 'mask' | 'paste' | 'silk' | 'board' | 'rules' | 'length' | 'angle' | 'mains' | 'keepout'
-export const DRC_ORDER: DrcKind[] = ['short', 'open', 'mains', 'keepout', 'clearance', 'width', 'via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'outside', 'overlap', 'mask', 'paste', 'silk', 'board', 'rules', 'length', 'angle']
+export type DrcKind = 'short' | 'open' | 'volt' | 'clearance' | 'width' | 'via' | 'ring' | 'drill' | 'holes' | 'holeCu' | 'edge' | 'outside' | 'overlap' | 'mask' | 'paste' | 'silk' | 'board' | 'rules' | 'length' | 'angle' | 'mains' | 'keepout'
+export const DRC_ORDER: DrcKind[] = ['short', 'open', 'mains', 'volt', 'keepout', 'clearance', 'width', 'via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'outside', 'overlap', 'mask', 'paste', 'silk', 'board', 'rules', 'length', 'angle']
 export const DRC_LABEL: Record<DrcKind, string> = {
   short: 'Kurzschluss', open: 'Offene Verbindung', clearance: 'Kupferabstand', width: 'Leiterbahnbreite', via: 'Via', ring: 'Restring',
   drill: 'Bohrung', holes: 'Bohrabstand', holeCu: 'Bohrung zu Kupfer', edge: 'Abstand zur Kante', outside: 'Außerhalb der Platine',
-  overlap: 'Bauteilkollision', mask: 'Lötstoppsteg', paste: 'Lotpaste', silk: 'Bestückungsdruck', board: 'Platine', rules: 'Regeln', length: 'Länge und Paare', angle: 'Winkel', mains: 'Netzspannung', keepout: 'Sperrbereich'
+  overlap: 'Bauteilkollision', mask: 'Lötstoppsteg', paste: 'Lotpaste', silk: 'Bestückungsdruck', board: 'Platine', rules: 'Regeln', length: 'Länge und Paare', angle: 'Winkel', mains: 'Netzspannung', volt: 'Abstand für die Spannung', keepout: 'Sperrbereich'
 }
 export interface Violation {
   kind: DrcKind; severity: 'error' | 'warn'
   text: string; at: Vec2
   layer?: string; value?: number; limit?: number; refs?: string[]
+  /** Abstand: die beiden Netze; zur Kante: zweimal das Netz des Kupfers */ nets?: [number, number]
+  /** verlangt vom Strom oder von einer Trennstrecke, oder ein Loch durchtrennt Kupfer: kein Fertigungsmaß; false: danach gerechnet und hier unkritisch */ electric?: boolean
   /** nach eigenen Regeln erlaubt, aber unter der Grenze des Fertigers */ underFab?: boolean
   /** Bestückungsdruck: Bauteile, deren Bezeichner auf oder dicht an Pads steht (dort hilft „Bezeichner ordnen“) */ labels?: string[]
 }
+/** Hinweis ohne Folge für Ampel, Freigabe und Zählung */
+export interface DrcNote { kind: DrcKind; text: string; at: Vec2; layer?: string; value?: number; limit?: number; /** Bauteil, dessen Gehäuse gemeint ist */ ref?: string }
 export interface DrcResult {
+  /** Hinweise zur Kenntnis: weder Fehler noch Warnung */ notes?: DrcNote[]
   /** offene Verstöße – freigegebene Warnungen (Board.waivers) stehen in `waived`, Fehler sind nie freigegeben */
   violations: Violation[]; airwires: Airwire[]; openNets: number
   /** freigegebene Warnungen mit ihrer Freigabe; zählen nicht in errors/warnings */
@@ -46,6 +54,7 @@ const EPS = GAP_EPS
 const OPEN_BRIDGE = 'Die Lötbrücke ist laut Bauform offen'
 /** erlaubte Abweichung vom 45°-Raster in Grad (Rundung der Koordinaten) */
 const ANGLE_TOL = 0.5
+const SPACING_SOURCE = IPC2221_SPACING.source.replace('IPC-2221A', 'IPC-2221 Ausgabe A')
 const mm = (v: number, d = 3) => v.toFixed(d).replace(/\.?0+$/, '').replace('.', ',') || '0'
 /** Verletzung einer Grenze: Was der Fertiger nicht kann, ist ein Fehler; was nur die Datei strenger verlangt, ein Hinweis */
 const grade = (v: number, need: number, maker: number): { severity: 'error' | 'warn'; min: string; limit: number } => v < maker - EPS || need <= maker + 1e-9
@@ -223,7 +232,9 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // ---------- Kupfer: Abstände, Kurzschlüsse, offene Verbindungen ----------
   // Gesucht wird mindestens bis zur Fertigungsgrenze: Erlaubt die eigene Regel weniger, muss das trotzdem auffallen
   const maxClear = Math.max(rules.clearance, fab.space, ...nr.map(r => Math.max(r.clearance, r.inner ?? 0)))
-  const copper = analyzeCopper(board, maxClear, true, n => { const r = rule(n); return Math.max(r.clearance, r.inner ?? 0, fab.space) })
+  // Was die Spannung verlangt, gilt auch dann, wenn die eingestellte Regel weniger verlangt
+  const volts = voltGaps(board), farthest = volts ? board.nets.reduce((m, _, n) => Math.max(m, volts.reach(n)), 0) : 0
+  const copper = analyzeCopper(board, Math.max(maxClear, farthest), true, n => { const r = rule(n); return Math.max(r.clearance, r.inner ?? 0, fab.space, volts?.reach(n) ?? 0) })
   const airwires = ratsnest(copper)
   const label = (o: Owner) => {
     if (o.kind === 'pad') { const f = board.footprints[o.i]; return `${fpName(f)} Pad ${f.pads[o.j].num || '?'} (${netName(o.net)})` }
@@ -272,6 +283,9 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     if (!(P.poly ?? P.segs?.flatMap(s => capsule(s.a, s.b, s.r)) ?? P.pts).every(q => pointInPoly(q.x, q.y, Z.poly!) && !Z.holes?.some(h => pointInPoly(q.x, q.y, h)))) return ''
     return '. Das Pad liegt ganz in der gespeicherten Füllung; sie ist vermutlich älter als die letzte Änderung am Netz. So gefertigt ist es ein Kurzschluss – Flächen neu füllen und das Netz am Pad prüfen'
   }
+  /** je Netzpaar und Spalte die engste Stelle */
+  const strained = new Map<string, { v: VoltNeed; A: Owner; B: Owner; layer: string }>(), told = new Set<string>(), notes: DrcNote[] = []
+  const COL = { B1: 'Spalte B1 Innenlage', B4: 'Spalte B4 außen unter Schutzlack', A6: 'Spalte A6 blanke Pads' } as Record<string, string>
   const bridge = bridgeFinder(board), closed = new Map<Footprint, { a: number; b: number; at: Vec2; layer: string }[]>()
   const fine = new Map<number, { n: number; gap: number; need: number; own: number; at: Vec2; layer: string }>()
   /** Stellen, die nach den eigenen Regeln erlaubt sind, aber enger, als der Fertiger zusagt */
@@ -279,8 +293,10 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   for (const p of copper.pairs) {
     const A = copper.owners[p.a], B = copper.owners[p.b]
     if (A.net === B.net) continue
-    const { need, limit, own } = pairLimit(board, rules, nr, A, B), layer = board.copperLayers[p.layer]
+    const { need, limit, own } = pairLimit(board, rules, nr, A, B), layer = board.copperLayers[p.layer], couple = `${Math.min(A.net, B.net)}|${Math.max(A.net, B.net)}`
+    const v = p.gap > 1e-3 ? volts?.need(A, B, layer, p.gap, p.at) : undefined
     if (p.gap >= limit - EPS) {
+      if (v && !bridge(A.net, B.net, p.at, layer)) { const k = `${couple}|${v.col}`, o = strained.get(k); if (!o || v.gap < o.v.gap) strained.set(k, { v, A, B, layer }) }
       if (p.gap < fab.space - EPS) { tight.n++; if (p.gap < tight.gap) Object.assign(tight, { gap: p.gap, at: p.at, layer, what: `${label(A)} ↔ ${label(B)}` }) }
       if (own.length && p.gap < need - EPS) { const f = fine.get(own[0].i); if (!f) fine.set(own[0].i, { n: 1, gap: p.gap, need, own: limit, at: p.at, layer }); else { f.n++; if (p.gap < f.gap) Object.assign(f, { gap: p.gap, need, own: limit, at: p.at, layer }) } }
       continue
@@ -288,8 +304,20 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     const br = bridge(A.net, B.net, p.at, layer)
     if (br) { if (p.gap <= 1e-3) closed.set(br, [...(closed.get(br) ?? []), { a: A.net, b: B.net, at: p.at, layer }]); continue }
     if (p.gap <= 1e-3) out.push({ kind: 'short', severity: 'error', text: `${label(A)} berührt ${label(B)}${stale(A, B) || stale(B, A)}`, at: p.at, layer, value: 0, limit })
-    else out.push({ kind: 'clearance', severity: 'error', text: `${label(A)} ↔ ${label(B)}: ${mm(p.gap)} mm, verlangt ${mm(limit)} mm`, at: p.at, layer, value: p.gap, limit })
+    else { const volt = v?.state === 'breach' ? v : undefined; if (volt) told.add(couple); out.push({ kind: 'clearance', severity: 'error', text: `${label(A)} ↔ ${label(B)}: ${mm(p.gap)} mm, verlangt ${mm(limit)} mm${volt ? `; ${Math.round(volt.volts)} V brauchen ${mm(volt.need)} mm (${SPACING_SOURCE}, ${COL[volt.col]})` : ''}`, at: p.at, layer, value: p.gap, limit, nets: [A.net, B.net], ...(volt ? { electric: true } : {}) }) }
   }
+  // Abstand aus der Spannung: eigene Meldung, solange die eingestellte Regel eingehalten ist (sonst steht er schon dort dabei)
+  for (const [k, s] of strained) {
+    if (told.has(k.slice(0, k.lastIndexOf('|')))) continue
+    if (s.v.state === 'note') continue
+    const blind = s.v.blind.map(netName)
+    out.push({ kind: 'volt', severity: blind.length || !s.v.hard ? 'warn' : 'error', at: s.v.at, layer: s.layer, value: s.v.gap, limit: s.v.need, nets: [s.A.net, s.B.net], electric: true,
+      text: `${label(s.A)} ↔ ${label(s.B)}: ${mm(s.v.gap)} mm, bei bis zu ${Math.round(s.v.volts)} V sind ${mm(s.v.need)} mm nötig (${SPACING_SOURCE}, ${COL[s.v.col]})${blind.length ? `. Die Spannung von ${blind.join(' und ')} ist nicht bekannt und mit 0 V gerechnet` : ''}.` })
+  }
+  // Nur unter dem strengeren Maß der Ausgabe C: ein Hinweis für alle Netzpaare, keine Warnung
+  const slim = [...strained].filter(([k, s]) => s.v.state === 'note' && !told.has(k.slice(0, k.lastIndexOf('|'))) && ![...strained].some(([o, q]) => q.v.state === 'breach' && o.slice(0, o.lastIndexOf('|')) === k.slice(0, k.lastIndexOf('|')))).map(([, s]) => s).sort((a, b) => a.v.gap / a.v.need - b.v.gap / b.v.need)
+  if (slim.length) { const s = slim[0]; notes.push({ kind: 'volt', at: s.v.at, layer: s.layer, value: s.v.gap, limit: s.v.need, text: `Abstand für die Spannung je nach Ausgabe der Norm zu knapp: ${slim.length === 1 ? '' : `${slim.length} Netzpaare, am engsten `}${label(s.A)} ↔ ${label(s.B)} mit ${mm(s.v.gap)} mm bei bis zu ${Math.round(s.v.volts)} V. IPC-2221 Ausgabe A lässt unter Schutzlack ${mm(spacingFor(s.v.volts, 'B4'))} mm zu, Ausgabe C verlangt unter Lötstopplack ${mm(s.v.need)} mm (Zahl aus zweiter Hand).` }) }
+  for (const t of volts?.tight() ?? []) notes.push({ kind: 'volt', at: t.at, value: t.gap, limit: t.need, ref: fpName(t.part), text: `${fpName(t.part)}: Gehäuse selbst enger als für die Spannung nötig. Pads ${t.nets.map(netName).join(' und ')} ${mm(t.gap)} mm, bei bis zu ${Math.round(t.volts)} V ${mm(t.need)} mm (${SPACING_SOURCE}, ${COL.B4}). Bis 0,5 mm vom Pad gilt das auch für die Bahnen.` })
   // Trennstrecke über alle Lagen: Platine flach gelegt, gemeldet wird nur, was auf verschiedenen Lagen liegt (gleiche Lage steht oben)
   if (nr.some(r => r.allLayers)) {
     const L0 = board.copperLayers[0], cu = (l: string) => board.copperLayers.includes(l), one = <T extends { layer: string }>(x: T): T => cu(x.layer) ? { ...x, layer: L0 } : x
@@ -306,7 +334,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       if (old && p.gap >= old.gap) old.n = n
       else worst.set(k, { n, gap: p.gap, limit, at: p.at, a: nr[a.net]?.allLayers ? a : b, b: nr[a.net]?.allLayers ? b : a })
     }
-    for (const w of worst.values()) out.push({ kind: 'clearance', severity: 'error', text: `Trennstrecke ${label(w.a)}: ${label(w.b)} auf ${on(w.b).join('/')} ${w.gap < 1e-3 ? 'kreuzt sie auf einer anderen Lage' : `kommt in der Draufsicht auf ${mm(w.gap)} mm heran`}, verlangt ${mm(w.limit)} mm über alle Lagen${w.n > 1 ? ` (${w.n} Stellen)` : ''}`, at: w.at, layer: on(w.b)[0], value: w.gap, limit: w.limit })
+    for (const w of worst.values()) out.push({ kind: 'clearance', severity: 'error', text: `Trennstrecke ${label(w.a)}: ${label(w.b)} auf ${on(w.b).join('/')} ${w.gap < 1e-3 ? 'kreuzt sie auf einer anderen Lage' : `kommt in der Draufsicht auf ${mm(w.gap)} mm heran`}, verlangt ${mm(w.limit)} mm über alle Lagen${w.n > 1 ? ` (${w.n} Stellen)` : ''}`, at: w.at, layer: on(w.b)[0], value: w.gap, limit: w.limit, electric: true })
   }
   // Kupfer über einer Löt- oder Netzbrücke verbindet gewollt; ist die Brücke laut Bauform offen, gehört das bestätigt
   for (const [f, l] of closed) if (/open|offen/i.test(f.lib + f.value) && !/bridged|closed|tied/i.test(f.lib + f.value)) out.push({ kind: 'short', severity: 'warn', text: `${fpName(f)}: ${OPEN_BRIDGE}, eine Leiterbahn schließt sie aber (${[...new Set(l.flatMap(x => [x.a, x.b]))].map(netName).join(', ')}). Gewollt?`, at: l[0].at, layer: l[0].layer, refs: [f.ref] })
@@ -337,12 +365,12 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // kurze Engstelle zwischen breitem Kupfer: Warnung mit gerechneter Erwärmung statt Fehler, solange sie unter 10 K bleibt
   for (const { t, w, limit: full, share, soft, short, heat: h } of thinTracks(board, n => rule(n).trackWidth, rules)) {
     const limit = share?.need ?? full
-    out.push({ kind: 'width', severity: short || soft ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, ${share ? `nötig wären rund ${mm(limit, 1)} mm für die ${mm(share.amps, 1)} A, die im ungünstigsten Fall hier fließen (im Widerstandsnetz geschätzt, nicht der ganze Netzstrom)` : `verlangt ${mm(limit)} mm`}${short && h!.alone ? ` – Erwärmung als lange Bahn in Luft höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (IPC-2221), zulässig ${PINCH_DT} K` : short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : share && h && !h.alone ? ` – kurze Engstelle, Erwärmung dort bis etwa ${mm(h.dT, 0)} K` : ''}${soft && !short ? '. Das gilt, wenn die Verbraucher an diesem Abzweig so viel ziehen, wie ihr Typ zulässt; ein eingetragener Strom am Netz dahinter klärt es' : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
+    out.push({ kind: 'width', severity: short || soft ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, ${share ? `nötig wären rund ${mm(limit, 1)} mm für die ${mm(share.amps, 1)} A, die im ungünstigsten Fall hier fließen (im Widerstandsnetz geschätzt, nicht der ganze Netzstrom)` : `verlangt ${mm(limit)} mm`}${short && h!.alone ? ` – Erwärmung als lange Bahn in Luft höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (IPC-2221), zulässig ${PINCH_DT} K` : short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : share && h && !h.alone ? ` – kurze Engstelle, Erwärmung dort bis etwa ${mm(h.dT, 0)} K` : ''}${soft && !short ? '. Das gilt, wenn die Verbraucher an diesem Abzweig so viel ziehen, wie ihr Typ zulässt; ein eingetragener Strom am Netz dahinter klärt es' : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit, ...(share ? { electric: !short } : {}) })
   }
 
   // ---------- Wärmestege unter Laststrom ----------
   for (const s of spokeLoads(board, undefined, true)) if (s.amps > s.carry * 1.02)
-    out.push({ kind: 'width', severity: 'warn', text: `${s.ref} Pad ${s.pad.num} (${netName(s.pad.net)}): ${s.n === 1 ? 'ein Wärmesteg' : `${s.n} Wärmestege`} zu ${mm(s.w)} mm ${s.n === 1 ? 'trägt' : 'tragen'} mit den Bahnen am Pad ${mm(s.carry, 1)} A, durch das Pad fließen bis ${mm(s.amps, 1)} A (IPC-2221, 10 K; geschätzt für lange Bahnen). Pad voll an die Fläche anbinden oder breitere Stege.`, at: s.pad.at, value: s.carry, limit: s.amps })
+    out.push({ kind: 'width', severity: 'warn', text: `${s.ref} Pad ${s.pad.num} (${netName(s.pad.net)}): ${s.n === 1 ? 'ein Wärmesteg' : `${s.n} Wärmestege`} zu ${mm(s.w)} mm ${s.n === 1 ? 'trägt' : 'tragen'} mit den Bahnen am Pad ${mm(s.carry, 1)} A, durch das Pad fließen bis ${mm(s.amps, 1)} A (IPC-2221, 10 K; geschätzt für lange Bahnen). Pad voll an die Fläche anbinden oder breitere Stege.`, at: s.pad.at, value: s.carry, limit: s.amps, electric: true })
 
   // ---------- Vias ----------
   for (const v of board.vias) {
@@ -405,7 +433,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
         }
         const c = A.a === A.b && B.a === B.b ? c0 : segSeg(A.a, A.b, B.a, B.b).d
         const need = (x: FabProfile) => A.kind === 'via' && B.kind === 'via' ? x.holeToHoleVia : x.holeToHolePad, limit = need(fab), g = (gap: number) => grade(gap, limit, need(maker)), gap = c - A.r - B.r
-        if (gap < limit - EPS) out.push({ kind: 'holes', severity: g(gap).severity, text: `${A.who} ↔ ${B.who}: Bohrungen ${mm(Math.max(0, gap))} mm auseinander, ${g(gap).min}`, at: { x: (A.at.x + B.at.x) / 2, y: (A.at.y + B.at.y) / 2 }, value: gap, limit: g(gap).limit })
+        if (gap < limit - EPS) out.push({ kind: 'holes', severity: g(gap).severity, text: `${A.who} ↔ ${B.who}: Bohrungen ${mm(Math.max(0, gap))} mm auseinander, ${g(gap).min}`, at: { x: (A.at.x + B.at.x) / 2, y: (A.at.y + B.at.y) / 2 }, value: gap, limit: g(gap).limit, nets: [A.net, B.net] })
       }
     }
     // Bohrung zu Leiterbahnen anderer Netze (durch alle Lagen)
@@ -422,7 +450,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
           const gap = (h.a === h.b ? distToSegment(h.at, t.a, t.b) : segSeg(h.a, h.b, t.a, t.b).d) - t.w / 2 - h.r
           if (gap < worst) { worst = gap; wt = i }
         }
-        if (wt >= 0 && worst < limit - EPS) { const g = grade(worst, limit, toCu(h, maker)); out.push({ kind: 'holeCu', severity: g.severity, text: `${h.who}: Bohrung ${mm(Math.max(0, worst))} mm neben Leiterbahn ${netName(tr[wt].net)}, ${g.min}`, at: h.at, layer: tr[wt].layer, value: worst, limit: g.limit }) }
+        if (wt >= 0 && worst < limit - EPS) { const g = grade(worst, limit, toCu(h, maker)); out.push({ kind: 'holeCu', severity: g.severity, text: `${h.who}: Bohrung ${mm(Math.max(0, worst))} mm neben Leiterbahn ${netName(tr[wt].net)}, ${g.min}`, at: h.at, layer: tr[wt].layer, value: worst, limit: g.limit, ...(worst < 0 ? { electric: true } : {}) }) }
       }
     }
     // Loch ohne Hülse zu Pads und Vias: Es hat keinen Ring, dessen Abstand schon geprüft wäre. Im eigenen Bauteil ist ein Loch
@@ -446,7 +474,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       for (const v of board.vias) for (const q of grid.near(v.at.x - v.d / 2, v.at.y - v.d / 2, v.at.x + v.d / 2, v.at.y + v.d / 2)) take(q, distToSegment(v.at, blank[q].a, blank[q].b) - v.d / 2 - blank[q].r, () => `Via ${netName(v.net)}`, viaLayers(v, board.copperLayers)[0])
       blank.forEach((h, i) => {
         const n = near[i], limit = toCu(h, fab), g = grade(n.gap, limit, toCu(h, maker)); if (!(n.gap < limit - EPS)) return
-        out.push({ kind: 'holeCu', severity: g.severity, text: n.gap < 0 ? `${h.who}: Das Loch ohne Hülse schneidet ${n.who} an.` : `${h.who}: Bohrung ${mm(n.gap)} mm neben ${n.who}, ${g.min}`, at: h.at, layer: n.layer, value: n.gap, limit: g.limit })
+        out.push({ kind: 'holeCu', severity: g.severity, text: n.gap < 0 ? `${h.who}: Das Loch ohne Hülse schneidet ${n.who} an.` : `${h.who}: Bohrung ${mm(n.gap)} mm neben ${n.who}, ${g.min}`, at: h.at, layer: n.layer, value: n.gap, limit: g.limit, ...(n.gap < 0 && !n.who.includes('(ohne Netz)') ? { electric: true } : {}) })
       })
     }
     // Bohrung zu Kupferflächen, wo kein Ring um sie liegt (Loch ohne Hülse, Lage ohne Restring): Mit Ring hält schon dessen
@@ -468,7 +496,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       })
       open.forEach((h, i) => {
         const n = near[i], g = grade(n.gap, need(h), toCu(h, maker)); if (!n.on.size) return
-        out.push({ kind: 'holeCu', severity: g.severity, text: `${h.who}: Bohrung ${mm(Math.max(0, n.gap))} mm neben Kupferfläche ${netName(n.net)}, ${g.min}${n.on.size > 1 ? ` (${n.on.size} Lagen)` : ''}`, at: h.at, layer: n.layer, value: n.gap, limit: g.limit })
+        out.push({ kind: 'holeCu', severity: g.severity, text: `${h.who}: Bohrung ${mm(Math.max(0, n.gap))} mm neben Kupferfläche ${netName(n.net)}, ${g.min}${n.on.size > 1 ? ` (${n.on.size} Lagen)` : ''}`, at: h.at, layer: n.layer, value: n.gap, limit: g.limit, nets: [h.net, n.net] })
       })
     }
   }
@@ -482,14 +510,14 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
       let best = Infinity, at = t.a
       for (let k = 1; k < pts.length; k++) { const s = grid.dist(pts[k - 1], pts[k], t.w / 2); if (s.d < best) { best = s.d; at = s.p } }
       const gap = best - t.w / 2
-      if (gap < rules.edge - EPS) out.push({ kind: 'edge', severity: 'error', text: `Leiterbahn ${netName(t.net)}: ${mm(Math.max(0, gap))} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at, layer: t.layer, value: gap, limit: rules.edge })
+      if (gap < rules.edge - EPS) out.push({ kind: 'edge', severity: 'error', text: `Leiterbahn ${netName(t.net)}: ${mm(Math.max(0, gap))} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at, layer: t.layer, value: gap, limit: rules.edge, nets: [t.net, t.net] })
       else if (gap < wish - EPS) { shy.n++; if (gap < shy.gap) Object.assign(shy, { gap, net: t.net, at, layer: t.layer }) }
     }
     // Empfohlener Randabstand für Bahnen (EasyEDA nennt ihn getrennt von dem der Flächen): eine Zeile für alle
-    if (shy.n) out.push({ kind: 'edge', severity: 'warn', text: `${shy.n === 1 ? `Leiterbahn ${netName(shy.net)} liegt` : `${shy.n} Leiterbahnstücke liegen`} näher an der Kante als empfohlen (${shy.n === 1 ? '' : 'das nächste '}${mm(shy.gap)} mm, empfohlen ${mm(rules.edgeStd!)} mm${rules.origin ? `, Regel ${rules.origin}` : ''}; erlaubt ab ${mm(rules.edge)} mm).`, at: shy.at, layer: shy.layer, value: shy.gap, limit: rules.edgeStd })
+    if (shy.n) out.push({ kind: 'edge', severity: 'warn', text: `${shy.n === 1 ? `Leiterbahn ${netName(shy.net)} liegt` : `${shy.n} Leiterbahnstücke liegen`} näher an der Kante als empfohlen (${shy.n === 1 ? '' : 'das nächste '}${mm(shy.gap)} mm, empfohlen ${mm(rules.edgeStd!)} mm${rules.origin ? `, Regel ${rules.origin}` : ''}; erlaubt ab ${mm(rules.edge)} mm).`, at: shy.at, layer: shy.layer, value: shy.gap, limit: rules.edgeStd, nets: [shy.net, shy.net] })
     for (const v of board.vias) {
       const gap = grid.dist(v.at, v.at, v.d / 2).d - v.d / 2
-      if (gap < rules.edge - EPS) out.push({ kind: 'edge', severity: 'error', text: `Via ${netName(v.net)}: ${mm(Math.max(0, gap))} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at: v.at, value: gap, limit: rules.edge })
+      if (gap < rules.edge - EPS) out.push({ kind: 'edge', severity: 'error', text: `Via ${netName(v.net)}: ${mm(Math.max(0, gap))} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at: v.at, value: gap, limit: rules.edge, nets: [v.net, v.net] })
     }
     board.footprints.forEach((f, fi) => {
       if (!inside[fi]) return
@@ -512,7 +540,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
         // Kupfer, das über die Kante oder einen Ausschnitt hinweggeht, ohne dass sich die Ränder nahe kommen
         for (const l of board.outline) if (l.length && pointInPoly(l[0].x, l[0].y, poly) && !holes.some(h => pointInPoly(l[0].x, l[0].y, h))) { best = 0; at = l[0] }
       })
-      if (at && best < rules.edge - 0.02) out.push({ kind: 'edge', severity: 'error', text: `Kupferfläche ${netName(z.net)}: ${mm(best)} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at, layer: z.layer, value: best, limit: rules.edge })
+      if (at && best < rules.edge - 0.02) out.push({ kind: 'edge', severity: 'error', text: `Kupferfläche ${netName(z.net)}: ${mm(best)} mm zur Kante, verlangt ${mm(rules.edge)} mm`, at, layer: z.layer, value: best, limit: rules.edge, nets: [z.net, z.net] })
     })
     // Kupfer ganz neben der Platine oder mitten in einem Ausschnitt: Die Kante ist weit weg, aber auf der fertigen Platine fehlt es
     const used = new Set(board.footprints.flatMap((f, fi) => inside[fi] ? f.pads.filter(p => p.net && hasCopper(p)).map(p => p.net) : []))
@@ -798,7 +826,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
     if (best >= need - spare || best < rule(p.net).clearance - EPS) continue
     // Ersetzt der Wert am Pad die Netzregel, ist er selbst die Regel; sonst ist er ein zusätzlicher Wunsch
     out.push({
-      kind: 'clearance', severity: p.clearanceOnly ? 'error' : 'warn', at, layer: lay[0], value: best, limit: need, refs: [f.ref],
+      kind: 'clearance', severity: p.clearanceOnly ? 'error' : 'warn', at, layer: lay[0], value: best, limit: need, refs: [f.ref], ...(isFiducial(f) ? {} : { electric: true }),
       text: isFiducial(f)
         ? `Passermarke ${fpName(f)}: Kupfer ${mm(best, 2)} mm daneben, frei bleiben sollten ${mm(need, 2)} mm`
         : `${fpName(f)} Pad ${p.num || '?'}: Kupfer ${mm(best, 2)} mm daneben, eigener Abstand ${mm(need, 2)} mm`
@@ -848,7 +876,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // Freigegebene Warnungen herausnehmen (Fehler bleiben immer offen)
   const { open, waived } = splitWaived(out, board.waivers, drcWaivable)
   const errors = open.filter(v => v.severity === 'error').length
-  return { violations: open, airwires, openNets: new Set(airwires.map(a => a.net)).size, waived, errors, warnings: open.length - errors, rules, fab, ms: Date.now() - t0 }
+  return { violations: open, ...(notes.length ? { notes } : {}), airwires, openNets: new Set(airwires.map(a => a.net)).size, waived, errors, warnings: open.length - errors, rules, fab, ms: Date.now() - t0 }
 }
 /** Abbildung eines Verstoßes auf den Schlüssel einer Freigabe: Art + Bauteile, sonst gerundete Position */
 export const drcWaivable = (v: Violation) => ({ area: 'drc' as const, kind: v.kind, severity: v.severity, title: v.text, objs: v.refs, at: v.at })

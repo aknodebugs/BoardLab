@@ -43,7 +43,7 @@ import { openChecksTab, type ChecksTab } from './checksPanel'
 import { MODE_KEY, MODES, startMode, stepShown, type Mode } from './modes'
 import type { MarkId } from './statusJob'
 import { useVerdict, type OrderFacts } from './verdictJob'
-import { VerdictHead } from './verdictPanel'
+import { VerdictHead, type MarkSet } from './verdictPanel'
 import { FixBriefCard, type AiTarget } from './fixBriefCard'
 import { aiName } from './aiName'
 import type { UpdateStatus } from '../../update/types'
@@ -85,8 +85,11 @@ import type { Probe, ScopeData } from './measurePanel'
 import type { CheckResult, ExpectRun } from '@core/review/expect'
 import { buildCircuit, emptyConfig, type BuiltCircuit, type CircuitConfig } from '@core/circuit/build'
 import type { FirmwareRun } from '@core/firmware/cosim'
-import { transpile } from '@core/firmware/transpile'
-import { simChecks } from '@core/circuit/measure'
+import { hatInhalt } from '@core/firmware/ablage'
+import { istFirmware, type Datei } from '@core/firmware/dateien'
+import { useFirmwareBox } from './bench/firmwareBox'
+import { gezogeneOrdner, leseDateien } from './bench/firmwareCard'
+import { si, simChecks } from '@core/circuit/measure'
 import { autoPowers, effectivePowers, knownPowers, userFromEffective } from '@core/thermal/autoPower'
 import { feed } from './partData'
 import { useCatalogNotes } from './partPrices'
@@ -281,7 +284,7 @@ export function App() {
     return () => window.removeEventListener('keydown', on, true)
   }, [])
   /** gemerkte Eingaben der offenen Platine je Feld; oldInputs: aus einer früheren Version nur unter dem gleichen Namen gefunden */
-  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false), inputTrail = useRef(new InputTrail())
+  const inputsV = useRef<Record<string, string>>({}), oldInputs = useRef(false), lostPins = useRef<string[]>([]), inputTrail = useRef(new InputTrail())
   const readJson = <T,>(k: string, d: T): T => { try { return JSON.parse(localStorage.getItem(k) ?? '') as T } catch { return d } }
   const [lib, setLib] = useState<PartLibrary>(() => readJson('boardlab:parts', {}))
   const [sinks, setSinks] = useState<Record<string, string>>({})
@@ -380,9 +383,9 @@ export function App() {
   const [red, setRed] = useState('')
   const [black, setBlack] = useState('')
   const nextProbe = useRef<'red' | 'black'>('red')
-  const [fwSrc, setFwSrc] = useState('')
-  const [fwOn, setFwOn] = useState(false)
   const [serial, setSerial] = useState<string[]>([])
+  /** Firmware einer geöffneten Platine laden; der Zustand dazu entsteht weiter unten (useFirmwareBox) */
+  const fwLade = useRef<(t: string | undefined) => void>(() => {})
   const [fwError, setFwError] = useState('')
 
   const pkgs = useMemo(() => board ? new Map(board.footprints.map(f => [f.ref, classify(f)])) : new Map(), [board])
@@ -462,6 +465,7 @@ export function App() {
   const endPeek = useRef<() => void>(() => undefined), stand = useRef<Board | null>(null)
   /** Das offene Projekt gehört jetzt zu path (oder zu keiner Datei): der Hauptprozess sperrt sie bzw. gibt die alte Sperre frei */
   const attach = useCallback((path: string | null, /** Vergleichsstand der Datei aus docEdges */ back?: Promise<unknown>, /** eben aus dieser Datei gelesen */ opened = false) => {
+    if (lostPins.current.length) { const l = lostPins.current; lostPins.current = []; window.setTimeout(() => notifyRef.current(`${l.length === 1 ? 'Eine Pin-Zuordnung' : `${l.length} Pin-Zuordnungen`} aus einer früheren Version entfernt, weil dieser Controller den Pin nicht hat: ${l.slice(0, 6).join(', ')}${l.length > 6 ? ' …' : ''}. Bitte unter „Zuordnung der Pins“ neu eintragen.`, 'info', 20000), oldInputs.current ? 5200 : 1200) }
     if (oldInputs.current) { oldInputs.current = false; window.setTimeout(() => notifyRef.current('Eigene Leistungen und Ströme aus einer früheren Version übernommen. Damals zählte nur der Dateiname: Bitte im Schritt „Strom & Wärme“ prüfen, ob sie zu dieser Platine gehören.', 'info'), 1200) }
     const n = ++attachSeq.current
     docSeq.current++
@@ -490,14 +494,13 @@ export function App() {
       let pw = presetPower ?? {}
       const kept = readInputs(b), { v } = kept; inputTrail.current.open(b)
       if (presetPower) { delete v.power; delete v.sinks; kept.old = false } else pw = readText(v.power, {})
-      inputsV.current = v; oldInputs.current = kept.old
+      inputsV.current = v; oldInputs.current = kept.old; lostPins.current = kept.pins
       setPowers(pw); setLoadCase('typ'); otherCase.current = null; setCard('')
       setSinks(readText(v.sinks, {}))
       setBaseline(null)
       simWorker.current?.terminate(); setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null); setProbes([]); setRed(''); setBlack('')
       setSimCfg({ ...emptyConfig(), ...readText<Partial<CircuitConfig>>(v.sim, {}) })
-      const fw = readText<{ src: string; on: boolean }>(v.fw, { src: '', on: false })
-      setFwSrc(fw.src); setFwOn(fw.on); setSerial([]); setFwError('')
+      fwLade.current(v.fw); setSerial([]); setFwError('')
       setCurResults([]); setCurErrors([]); setCurSig(''); setFlowSel(''); setPinMenu(null); setFlowTip(null); setEmc(null); setEmcNet(null); setStaleRes({}); setChkRun(null); setChkBusy(false); chkWorker.current?.terminate()
       // Speicherformat wie bisher; leere Netzlisten (früher Vorbelegung bei der Netzwahl) fallen weg
       setCurTerms(Object.fromEntries(Object.entries(readText<NetTerms>(v.current, {})).filter(([, l]) => Array.isArray(l) && l.length)))
@@ -685,8 +688,15 @@ export function App() {
     else v.setCanvasOverlay(null, null)
   }, [emcShown, emc, emcNet, emcLoop, board, tab, netFocus, viewRev, checksAt])
   // ---------- Messen ----------
-  const fw = useMemo(() => fwSrc.trim() ? transpile(fwSrc) : null, [fwSrc])
-  const fwActive = fwOn && !!fw && fw.errors.length === 0
+  /** Bereich Firmware im Schritt Messen zeigen; ref: angeklickter Controller */
+  const [gehe, setGehe] = useState<{ area: 'firmware'; n: number }>()
+  const zurFirmware = (ref?: string) => {
+    if (ref) { setSelected(ref); setSimCfg(c => (c.fwRef ?? fwBox.alle[0]?.ref) === ref ? c : { ...c, fwRef: ref }) }
+    setAsideOpen(true); setTab('measure'); setGehe({ area: 'firmware', n: Date.now() })
+    setTimeout(() => { const el = document.querySelector('.fwbox'), side = el?.closest('aside'); if (!el || !side) return; side.scrollTo({ top: 0 }); el.classList.remove('neu'); void (el as HTMLElement).offsetWidth; el.classList.add('neu') }, 80)
+  }
+  const fwBox = useFirmwareBox(board, pkgs, lib, simCfg.fwRef), programm = fwBox.programm, fwActive = !!programm, fwText = fwBox.text()
+  fwLade.current = fwBox.lade
   const circuit = useMemo((): { b: BuiltCircuit | null; err: string } => {
     if (!board) return { b: null, err: '' }
     try { return { b: buildCircuit(board, pkgs, lib, simCfg, fwActive), err: '' } } catch (e) { return { b: null, err: (e as Error).message } }
@@ -710,7 +720,7 @@ export function App() {
     const moving = rank.filter(r => r.pp > 0.05).sort((a, b2) => named(b2.n) - named(a.n) || b2.pp - a.pp)
     setProbes((moving.length ? moving : rank.sort((a, b2) => b2.hi - a.hi)).slice(0, 3).map(r => ({ kind: 'net' as const, id: r.n })))
   }, [])
-  const simMsg = useCallback(() => ({ board, pkgs, lib, cfg: simCfg, js: fwActive ? fw!.js : undefined }), [board, pkgs, lib, simCfg, fwActive, fw])
+  const simMsg = useCallback(() => ({ board, pkgs, lib, cfg: simCfg, js: programm }), [board, pkgs, lib, simCfg, programm])
   const runSnap = useCallback(() => {
     if (!board || !circuit.b) return
     simWorker.current?.terminate()
@@ -721,7 +731,7 @@ export function App() {
     w.onmessage = (e: MessageEvent) => {
       if (e.data.type === 'done') {
         const r = e.data.res as FirmwareRun
-        setSerial(r.serial); setFwError(r.fwError)
+        setSerial(r.cutBy ? [...r.serial, `[Simulation] Vorzeitig beendet: Die Rechnung dauert zu lange. Gerechnet sind ${si(r.duration, 's')} von ${si(windowMs / 1000, 's')}.`] : r.serial); setFwError(r.fwError)
         const d = { t: r.result.t, v: r.result.v, i: r.result.i }
         setSimData(d); setSimPower(r.result.failed ? null : r.power); setSimFailed(r.result.failed); setSimRunning(false); w.terminate()
         setProbes(p => { if (!p.length) autoProbes(d, b); return p })
@@ -729,6 +739,7 @@ export function App() {
     }
     sendJob(feed(w), { kind: 'circuit', ...simMsg(), duration: windowMs / 1000 }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimRunning(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
+  const stopSnap = useCallback(() => { simWorker.current?.terminate(); setSimRunning(false) }, [])
   const startLive = useCallback(() => {
     if (!board || !circuit.b) return
     simWorker.current?.terminate()
@@ -759,7 +770,7 @@ export function App() {
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const toggleLive = useCallback(() => { if (simLive) { simWorker.current?.terminate(); setSimLive(false) } else startLive() }, [simLive, startLive])
   // Einstellungen während der laufenden Aufnahme geändert → Aufnahme mit den neuen Werten neu starten (Taster schalten ohne Neustart)
-  useEffect(() => { if (!simLive) return; if (keepLive.current) { keepLive.current = false; return } startLive() }, [simCfg, fwActive, fw]) // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => { if (!simLive) return; if (keepLive.current) { keepLive.current = false; return } startLive() }, [simCfg, programm]) // eslint-disable-line react-hooks/exhaustive-deps
   const toggleSwitch = useCallback((ref: string) => {
     const closed = !simCfg.closed[ref]
     if (simLive) { keepLive.current = true; simWorker.current?.postMessage({ kind: 'live-switch', ref, closed }) }
@@ -833,7 +844,7 @@ export function App() {
   }), [curResults, tracksFlow])
   // Klicks in der 3D-Ansicht: Taster umschalten, Messspitzen setzen
   const handlers = useRef({ select: (_: string | null) => {}, pick: (_: string) => {} })
-  handlers.current.select = ref => { setSelected(ref); if (ref && tab === 'measure' && circuit.b?.switches.includes(ref)) toggleSwitch(ref) }
+  handlers.current.select = ref => { setSelected(ref); if (ref && tab === 'measure' && circuit.b?.switches.includes(ref)) toggleSwitch(ref); if (ref && tab === 'measure' && fwBox.alle.some(f => f.ref === ref)) zurFirmware(ref) }
   handlers.current.pick = net => {
     // Ansicht: ist ein Netz hervorgehoben, wechselt ein Klick auf Kupfer zu dessen Netz (derselbe Klick hebt auf)
     if (tab === 'view') { if (netFocus) setNetFocus(f => f === net ? '' : net); return }
@@ -899,9 +910,9 @@ export function App() {
   // Eingaben merken: zum Inhalt der Platine, nicht zu ihrem Namen (boardInputs.ts)
   useEffect(() => {
     if (!board) return
-    Object.assign(inputsV.current, { [caseKey('power', loadCase)]: JSON.stringify(powers), [caseKey('current', loadCase)]: JSON.stringify(curTerms), sinks: JSON.stringify(sinks), sim: JSON.stringify(simCfg) }, fwSrc || inputsV.current.fw ? { fw: JSON.stringify({ src: fwSrc, on: fwOn }) } : {})
+    Object.assign(inputsV.current, { [caseKey('power', loadCase)]: JSON.stringify(powers), [caseKey('current', loadCase)]: JSON.stringify(curTerms), sinks: JSON.stringify(sinks), sim: JSON.stringify(simCfg) }, hatInhalt(fwBox.ablage) || inputsV.current.fw ? { fw: fwText } : {})
     if (!preview) inputTrail.current.write(board, inputsV.current, Date.now())
-  }, [board, preview, loadCase, powers, curTerms, sinks, simCfg, fwSrc, fwOn])
+  }, [board, preview, loadCase, powers, curTerms, sinks, simCfg, fwText])
 
   // Farbskala und aktuelles Temperaturbild
   const scale = useMemo(() => {
@@ -996,7 +1007,7 @@ export function App() {
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
-    sendJob(w, both
+    sendJob(feed(w), both
       ? { kind: 'coupled', board, nets, terms: flowPlan.terms, powers: partPowers(effPowers, powers, autoPower, sinkOverride ? resolveAll(sinkOverride) : resolved), current: cur, settings: withCalib(settings, board.thermalMeasure?.calib) }
       : { kind: 'currents', board, nets, terms: flowPlan.terms, settings: cur }, why => { running.current = null; setCurProgress(null); setError('Stromberechnung fehlgeschlagen: ' + why) })
   }, [board, flowPlan, planSig, curSig, curResults, curSettings, settings, runThermal, joule, effPowers, powers, autoPower, resolved, resolveAll, showHeat])
@@ -1733,8 +1744,8 @@ export function App() {
     ...(curFresh ? flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? { coupled: flowRes.coupled } : { results: curResults } : {})
   }), [netVolts, flowPlan, curFresh, curResults, flowRes])
   // Ein Gesamturteil für Prüfung, Schrittleiste und Bestellansicht; Stückzahl, Bestand und Dateien kommen aus der Bestellansicht dazu
-  const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState(false)
-  useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
+  const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState<MarkSet>('')
+  useEffect(() => { setOrderFacts({ qty: 5 }); setMarks('') }, [proj])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts, katalog])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
@@ -1802,9 +1813,18 @@ export function App() {
   }
   const chatContext = board ? `Projekt „${board.name}“, Schritt „${TAB_LABEL[tab]}“${selected ? `, gewähltes Bauteil ${selected}` : ''}` : 'kein Projekt geöffnet'
 
+  const firmwareVon = (d: Datei[]) => { const t = fwBox.annehmen(d); setSerial([]); setFwError(''); if (t && !fwBox.alle.length) setError(t); else zurFirmware() }
   const onDrop = async (e: React.DragEvent) => {
     e.preventDefault(); setDrag(false)
-    const files = [...e.dataTransfer.files]
+    const files = [...e.dataTransfer.files], karte = !!(e.target as Element | null)?.closest?.('.fwbox')
+    // Firmware gehört zum Controller der offenen Platine; Zip und Text nur, wenn sie auf dessen Feld fallen
+    if (board && !preview && (karte || files.length > 0 && files.every(f => istFirmware(f.name)) || files.some(f => /\.(ino|pde)$/i.test(f.name)))) {
+      const ordner = gezogeneOrdner(e.dataTransfer)
+      try { firmwareVon(await (ordner ?? leseDateien(files))) } catch (x) { setError((x as Error).message) }
+      return
+    }
+    const ordner = board && !preview ? gezogeneOrdner(e.dataTransfer) : undefined
+    if (ordner) try { const l = await ordner; if (l.some(d => /\.(ino|pde)$/i.test(d.name))) { firmwareVon(l); return } } catch (x) { setError((x as Error).message); return }
     try { const r = await droppedFiles(files); if (r) await load(r.file, r.base, 'ziehen') } catch (x) { setError(ipcMessage(x)) }
   }
   /** EasyEDA-Projekt prüfen: Bei mehreren Platinen gilt die vom letzten Mal */
@@ -2075,7 +2095,7 @@ export function App() {
 
         {board && (
           <aside ref={asideRef} data-help={TAB_HELP[tab]}>
-            {tab === 'view' && <ViewPanel key={proj} board={named ?? board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} showPrinted={showPrinted} setShowPrinted={on => { remember('boardlab:druckteile', on ? '1' : '0'); setShowPrinted(on) }} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+            {tab === 'view' && <ViewPanel key={proj} firmware={fwBox.alle.map(f => f.ref)} zurFirmware={zurFirmware} board={named ?? board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} showPrinted={showPrinted} setShowPrinted={on => { remember('boardlab:druckteile', on ? '1' : '0'); setShowPrinted(on) }} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
             {tab === 'flow' && <>
               <FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}
@@ -2102,15 +2122,15 @@ export function App() {
                 measure={<ThermalMeasurePanel board={board} result={result} simAmbient={settings.ambient} onChange={b => editBoard(b, { view: true })} calibrate={calibrateThermal} selected={selected} />} />
             </>}
             {tab === 'measure' && <Workbench key={proj} board={board} lib={lib} ambient={settings.ambient} onChange={preview ? undefined : editBoard} undo={preview ? undefined : undo} redo={preview ? undefined : redo} showPart={r => { setSelected(r); viewer.current?.focus(r) }}
-              switches={{ closed: simCfg.closed, toggle: toggleSwitch }}
+              switches={{ closed: simCfg.closed, toggle: toggleSwitch }} gehe={gehe}
               onSources={(own, gone) => setSimCfg(c => { const ext = { ...c.ext }; for (const n of gone) delete ext[n]; for (const [n, value] of Object.entries(own)) ext[n] = { role: 'source', value }; return { ...c, ext } })}
               goCopper={() => { setFlowView('strom'); setTab('flow') }} goHeat={() => { setFlowView('waerme'); setTab('flow') }}
               exact={result && !staleRes.thermal ? result.parts.map(p => ({ ref: p.ref, t: p.steadyJunction })) : undefined}
               applyPowers={w => { setPowers(p => ({ ...p, ...Object.fromEntries(Object.entries(w).filter(([, v]) => v >= 0.001).map(([k, v]) => [k, Math.round(v * 1000) / 1000])) })); setFlowView('waerme'); setTab('flow') }}
-              firmware={<MeasurePanel board={board} built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} toggleLive={toggleLive}
+              firmware={<MeasurePanel board={board} built={circuit.b} buildError={circuit.err} data={simData} live={simLive} running={simRunning} runSnap={runSnap} stopSnap={stopSnap} toggleLive={toggleLive}
               windowMs={windowMs} setWindowMs={setWindowMs} cfg={simCfg} setCfg={setSimCfg} probes={probes} setProbes={setProbes} red={red} black={black} setRed={setRed} setBlack={setBlack}
               selected={selected} toggleSwitch={toggleSwitch} power={simPower} applyPowers={applyPowers} findings={simFindings} simTime={simData ? simData.t[simData.t.length - 1] : 0} failed={simFailed}
-              fwSrc={fwSrc} setFwSrc={setFwSrc} fwOn={fwOn} setFwOn={setFwOn} fw={fw} fwActive={fwActive} serial={serial} fwError={fwError}
+              fwBox={fwBox} serial={serial} fwError={fwError}
               showPart={r => { setSelected(r); viewer.current?.focus(r) }} />}
               more={[
                 { id: 'checks', label: `Prüfungen${board.checks?.length ? ` (${board.checks.length})` : ''}`, help: 'expect', node: <ExpectPanel board={board} pkgs={pkgs} lib={lib} cfg={simCfg} powers={effPowers} thermal={result} ambient={settings.ambient}
@@ -2133,7 +2153,7 @@ export function App() {
       </div>
       {/* Zwei Geschwister mit gleichem key hält React nach dem Wechsel für dasselbe: Ein Editor bliebe mit dem alten Projekt stehen */}
       {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={`pcb|${board.name}|${proj}`} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)} diff={source.picture ? source.diff : null} onDiffOff={() => source.setPicture(false)}
+        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks === 'kritik' ? verdict.data?.items : marks ? verdict.data?.opinion?.points.flatMap(p => p.spots.slice(0, 1).map(s => ({ nr: p.nr, kind: p.level === 'wichtig' ? 'sperre' : 'layout', at: s.at }))) : undefined} onMarksOff={() => setMarks('')} diff={source.picture ? source.diff : null} onDiffOff={() => source.setPicture(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
       {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={`sch|${board.name}|${proj}`} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}

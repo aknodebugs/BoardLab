@@ -24,10 +24,10 @@ export function learnBoardSheets(b: Board): void {
   if (gone.length) forgetSheets(gone)
   learnSheets(got)
 }
-const COUNTS = /^(run_checks|design_review|release_check|power_thermal|stress_test|score_design|critique_board|check_layout|sim_run)$/
+const COUNTS = /^(review_board|run_checks|design_review|release_check|power_thermal|stress_test|score_design|critique_board|check_layout|sim_run)$/
 /** Laden noch Datenblätter zu dieser Platine, gilt das Ergebnis nur für den jetzigen Stand */
-export function sheetsBusy(tool: string, b: Board | null): string | undefined {
+export function sheetsBusy(tool: string, b: Board | null, /** im Profil „pruefen“ gibt es das Werkzeug datasheets nicht */ named = true): string | undefined {
   if (!b || !COUNTS.test(tool)) return undefined
   const l = loader(); if (!l.running) return undefined
-  return 'datenblaetter: Es laden noch welche. Die gelesenen Werte können dieses Ergebnis ändern; danach noch einmal aufrufen (Stand: datasheets).'
+  return 'datenblaetter: Es laden noch welche. Die gelesenen Werte können dieses Ergebnis ändern; danach noch einmal aufrufen' + (named ? ' (Stand: datasheets).' : '.')
 }

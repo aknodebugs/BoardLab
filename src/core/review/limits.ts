@@ -26,7 +26,7 @@ export const derate = (ambient: number, tMax: number) => ambient <= 70 ? 1 : Mat
 /** Flächen nach einer Änderung am Kupfer neu füllen; ohne eigene Flächenregeln bleibt die Platine, wie sie ist */
 export const refilled = (b: Board): Board => { if (!b.pours?.length) return b; try { return refillZones(b).board } catch { return b } }
 
-export const NEAR: ReadonlySet<DrcKind> = new Set<DrcKind>(['short', 'mains', 'keepout', 'clearance', 'edge', 'holeCu', 'outside', 'mask'])
+export const NEAR: ReadonlySet<DrcKind> = new Set<DrcKind>(['short', 'mains', 'volt', 'keepout', 'clearance', 'edge', 'holeCu', 'outside', 'mask'])
 /** Regelprüfung vor und nach einer Kupferänderung: Verstöße, die neu sind oder schlimmer wurden. kinds: welche Arten zählen (bei allen gilt: kleinerer Wert ist schlimmer) */
 export function newViolations(before: Violation[], after: Board, kinds = NEAR): { n: number; text: string; bad: Violation[] } {
   const key = (v: Violation) => `${v.kind}|${v.layer ?? ''}|${v.text.replace(/\d+(?:[.,]\d+)?/g, '#')}`, old = new Map<string, number[]>()

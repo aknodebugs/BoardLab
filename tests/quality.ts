@@ -89,9 +89,9 @@ console.log('Anordnung')
   const p = placeMetrics(m.board); ok(p.protect.ok === false && p.protect.worst[0].refs.join() === 'D9,J1' && p.edge.value === 100, `Schutz weit vom Stecker (${p.protect.value} mm), Stecker an der Kante`)
   ok(b.empty.value! > 20 && b.holes.value === 0 && b.labels.ok === false, `leere Fläche ${b.empty.value} %, keine Löcher, kein Text`)
   // Kreuzform 40 × 40 mm mit 10 mm breiten Armen: die leeren Ecken gehören nicht zur Platine, der Stecker am Mittelteil sitzt an der Kante
-  const cross = [[15, 0], [25, 0], [25, 15], [40, 15], [40, 25], [25, 25], [25, 40], [15, 40], [15, 25], [0, 25], [0, 15], [15, 15]].map(([x, y]) => ({ x, y }))
-  const arms = (y: number, free: boolean) => { const k = new Mini(40, 40); k.part('J1', { x: 20, y }, [{ n: '1', x: -1, y: 0, net: 'BUS' }, { n: '2', x: 1, y: 0, net: 'GND' }], { lib: 'Connector:Klemme', body: [6, 4] }); two(k, 'A', 5, 20, 35, 20, 1); return placeMetrics(free ? { ...k.board, outline: [cross] } : k.board) }
-  ok(arms(37.5, true).edge.value === 100 && arms(20, true).edge.value === 0, 'Umriss mit Armen: Abstand zur wirklichen Kante')
+  const pts = (l: number[][]) => l.map(([x, y]) => ({ x, y })), cross = pts([[15, 0], [25, 0], [25, 15], [40, 15], [40, 25], [25, 25], [25, 40], [15, 40], [15, 25], [0, 25], [0, 15], [15, 15]]), broad = pts([[10, 0], [30, 0], [30, 10], [40, 10], [40, 30], [30, 30], [30, 40], [10, 40], [10, 30], [0, 30], [0, 10], [10, 10]])
+  const arms = (y: number, free: boolean, outline = cross) => { const k = new Mini(40, 40); k.part('J1', { x: 20, y }, [{ n: '1', x: -1, y: 0, net: 'BUS' }, { n: '2', x: 1, y: 0, net: 'GND' }], { lib: 'Connector:Klemme', body: [6, 4] }); two(k, 'A', 5, 20, 35, 20, 1); return placeMetrics(free ? { ...k.board, outline: [outline] } : k.board) }
+  ok(arms(37.5, true).edge.value === 100 && arms(20, true, broad).edge.value === 0, 'Umriss mit Armen: Abstand zur wirklichen Kante')
   ok(arms(37.5, true).empty.value! > 35 && arms(37.5, true).empty.value! <= 58, `leeres Rechteck nur auf der Platine (${arms(37.5, true).empty.value} % von 700 mm²)`)
   const x = new Mini(); two(x, 'A', 5, 5, 25, 25, 1); two(x, 'B', 25, 5, 5, 25, 3); ok(placeMetrics(x.board).crossings.value === 0.5, 'zwei gekreuzte Luftlinien: 0,5 je Verbindung')
 }

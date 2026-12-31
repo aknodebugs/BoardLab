@@ -8,13 +8,16 @@ import { flowRun } from './flowRun'
 import { pairsOf } from './pairsJob'
 import { buildCircuit, type CircuitConfig } from '@core/circuit/build'
 import { CoSim, runBoard, stepLimit } from '@core/firmware/cosim'
+import type { Programm } from '@core/firmware/kern'
 import type { PartLibrary } from '@core/parts/resolve'
 import type { PkgInfo } from '@core/packages'
 import type { Board } from '@core/model'
 import { runSimChecks, type SimCheck } from '@core/review/expect'
 import { calibrate, withCalib, type CalibParams, type ThermalPoint } from '@core/thermal/measure'
 
-interface SimMsg { board: Board; pkgs: Map<string, PkgInfo>; lib: PartLibrary; cfg: CircuitConfig; js?: string }
+/** Rechenzeit einer Momentaufnahme in ms: Ein Programm mit sehr schnellen Flanken soll den Rechner nicht stundenlang belegen */
+const FRIST = 120_000
+interface SimMsg { board: Board; pkgs: Map<string, PkgInfo>; lib: PartLibrary; cfg: CircuitConfig; js?: Programm }
 type Msg =
   | { kind?: 'thermal'; board: Board; powers: PartPower[]; settings: ThermalSettings; heatMaps?: HeatMap[] }
   | { kind: 'current'; board: Board; net: string; terminals: CurrentTerminal[]; settings: CurrentSettings }
@@ -54,7 +57,7 @@ function liveLoop() {
 
 self.onmessage = (e: MessageEvent<Msg>) => {
   try {
-    let last = 0
+    let last = 0; const von = Date.now()
     const progress = (f: number) => { if (f - last > 0.02 || f >= 1) { last = f; self.postMessage({ type: 'progress', f }) } }
     const m = e.data
     if (m.kind === 'live') {
@@ -85,7 +88,7 @@ self.onmessage = (e: MessageEvent<Msg>) => {
     const res = m.kind === 'current' ? simulateCurrent(m.board, m.net, m.terminals, m.settings, progress)
       : m.kind === 'currents' ? simulateNets(m.board, m.terms, m.nets, m.settings, progress)
       : m.kind === 'coupled' ? flowRun(m.board, m.terms, m.nets, m.powers, m.current, m.settings, progress)
-      : m.kind === 'circuit' ? runBoard(m.board, m.pkgs, m.lib, m.cfg, m.duration, m.js, progress)
+      : m.kind === 'circuit' ? runBoard(m.board, m.pkgs, m.lib, m.cfg, m.duration, m.js, progress, () => Date.now() - von > FRIST)
         : thermalRun(m.board, m.powers, m.settings, m.heatMaps ?? [], progress)
     self.postMessage({ type: 'done', res })
   } catch (err) {

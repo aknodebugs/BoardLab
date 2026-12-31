@@ -1,7 +1,7 @@
 // Alles, was ein Sketch von außen benutzen darf: Arduino-Funktionen, Textfunktionen, Konstanten. Mehr gibt es in der
 // Simulation nicht – was hier fehlt, wird gemeldet. Ein Sketch-Wert ist immer eine Zahl, ein Text, ein Feld, ein Zeiger
 // (Ptr) oder eine Sketch-Funktion; an Objekte des Programms selbst kommt der Sketch nicht heran.
-import type { Target } from './target'
+import { portNames, type Target } from './target'
 
 /** Zeiger: Speicher (Feld oder Variablenplätze) und Stelle darin. Außerhalb von lo…hi meldet jeder Zugriff einen Fehler. */
 export class Ptr {
@@ -25,7 +25,7 @@ export interface Rt {
   pwm(pin: number, v: number): void
   pwmSet(what: 'f' | 'res' | 'range', pin: number | undefined, v: number): void
   adcRes(bits: number): void
-  ledc(what: 'setup' | 'pin' | 'attach' | 'write' | 'tone' | 'detach', a: number, b?: number, c?: number): number
+  ledc(what: 'setup' | 'pin' | 'attach' | 'write' | 'tone' | 'invert' | 'detach', a: number, b?: number, c?: number): number
   tone(pin: number, f: number, ms: number): void
   setIrq(pin: number, fn: any, mode: number): void
   irqOn(on: boolean): void
@@ -215,6 +215,7 @@ export const API: Record<string, Api> = {
   ledcAttachChannel: { r: 'b', p: 'BLB?B', w: true, f: (r, p, f, b) => r.ledc('attach', p, f, b) },
   ledcWrite: { r: 'b', p: 'BL', w: true, f: (r, a, d) => r.ledc('write', a, d) },
   ledcWriteTone: { r: 'L', p: 'BL', w: true, f: (r, a, f) => r.ledc('tone', a, f) },
+  ledcOutputInvert: { r: 'b', p: 'BB', w: true, f: (r, p, an) => r.ledc('invert', p, an) },
   ledcDetach: { r: 'b', p: 'B', w: true, f: (r, p) => r.ledc('detach', p) }, ledcDetachPin: { r: 'v', p: 'B', w: true, f: (r, p) => { r.ledc('detach', p) } },
   tone: { r: 'v', p: 'BL?L', w: true, f: (r, p, f, ms) => r.tone(p, f, ms ?? 0) }, noTone: { r: 'v', p: 'B', w: true, f: (r, p) => r.tone(p, 0, 0) },
   delay: { r: 'v', p: 'L', f: (r, ms) => r.adv(clampNs(ms * 1e6)), end: () => 0 },
@@ -294,8 +295,7 @@ export function constants(t: Target): Record<string, [string, number]> {
     WL_IDLE_STATUS: ['i', 0], WL_NO_SSID_AVAIL: ['i', 1], WL_SCAN_COMPLETED: ['i', 2], WL_CONNECTED: ['i', 3], WL_CONNECT_FAILED: ['i', 4], WL_CONNECTION_LOST: ['i', 5], WL_DISCONNECTED: ['i', 6], WIFI_OFF: ['i', 0], WIFI_STA: ['i', 1], WIFI_AP: ['i', 2], WIFI_AP_STA: ['i', 3]
   }
   for (const [k, p] of Object.entries(t.analog)) c[`A${k}`] = ['B', p]
-  // STM32: PA0 … PG15, dieselben Nummern wie circuit/gpio.ts
-  if (t.id === 'arm') for (let p = 0; p < 7; p++) for (let b = 0; b < 16; b++) c[`P${String.fromCharCode(65 + p)}${b}`] = ['B', 128 + 16 * p + b]
+  for (const [name, nr] of portNames(t)) c[name] = ['B', nr] // PA0, PB14 …
   for (let n = 1; n <= 8; n++) for (let v = 0; v < 1 << n; v++) c['B' + v.toString(2).padStart(n, '0')] = ['i', v] // binary.h: B00111111
   if (t.id === 'esp8266') [16, 5, 4, 0, 2, 14, 12, 13, 15].forEach((p, k) => { c[`D${k}`] = ['B', p] })
   return c
