@@ -60,6 +60,7 @@ import { ipc2221Width } from '../core/checks'
 import type { Board, Footprint, Track, Vec2 } from '../core/model'
 import { distToSegment, polyArea } from '../core/geom'
 import { boardName, listBoards } from '../core/importBoard'
+import type { FormAsk } from './askForm'
 import { Files, openFiles } from './files'
 import { drawBoard, partBox } from './picture'
 import { HERE as here, resourcePath } from './resources'
@@ -288,6 +289,8 @@ export class Session {
   easy?: { path: string; board?: string; free?: true }
   /** Änderung in EasyEDA (server.ts). step: mitten darin, niemand bricht jetzt ab; open: Auf der Platine fehlt noch etwas. Wirft Cancelled, wenn der Aufruf vorher schon abgebrochen war */
   hold?: (step: boolean, open: boolean) => void
+  /** Formular beim Nutzer (askForm.ts), falls das Programm eines zeigen kann (askVia form) */
+  form?: FormAsk
   /** Wartet auf den laufenden Aufruf niemand mehr? */
   unheard?: () => boolean
   /** Unterbrochenes und Nachgeholtes in EasyEDA, für die nächste Antwort */

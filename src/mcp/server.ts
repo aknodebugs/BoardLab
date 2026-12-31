@@ -101,7 +101,9 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
   const kept = new Sitzung(session, id, appVersion())
   session.earlier = kept
   /** Der laufende Aufruf hat in EasyEDA etwas geändert: Er läuft zu Ende, und was er meldet, gilt */
-  let firm = false, deaf = false
+  let firm = false
+  /** abgebrochene Aufrufe, deren Antwort niemand liest */
+  const deaf = new Set<string | number>()
   session.hold = (step, open) => {
     // Erst melden, dann nachsehen: Der Haupt-Thread beendet nur, wenn er nichts gemeldet findet und der Abbruch schon eine Weile dasteht
     Atomics.store(shared, STEP, step ? 1 : 0); const n = Atomics.load(shared, RUNS)
@@ -117,15 +119,16 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
   session.onBoard = b => show(b, false)
   /** Nummer zu jedem Aufruf, der noch nicht fertig ist */
   const calls = new Map<string | number, number>()
+  session.form = formAsk(server)
   registerTools(server, session, {
-    form: formAsk(server), formDone: () => kept.save('ask_user'),
+    form: session.form, formDone: () => kept.save('ask_user'),
     only: onlyOf(profil), jobs: () => answerLimit(server.server.getClientVersion()?.name ?? '', profil === 'pruefen') > 0,
-    feedback: true, news: () => deaf ? [] : [...kept.takeNews(), ...team.takeNews(), ...(session.easyNews?.() ?? [])], window: team,
+    feedback: true, news: rid => rid !== undefined && deaf.delete(rid) ? [] : [...kept.takeNews(), ...team.takeNews(), ...(session.easyNews?.() ?? [])], window: team,
     guard: async <T>(name: string, rid: string | number | undefined, run: () => T, changes: boolean, args?: unknown): Promise<Awaited<T>> => {
       const n = (rid !== undefined && calls.get(rid)) || 0
       let before = session.mark()
       Atomics.store(shared, RUNS, n)
-      firm = deaf = false; session.unheard = session.cancelled = () => stopped(shared, n); session.deadline = Date.now() + CALL_MS
+      firm = false; session.unheard = session.cancelled = () => stopped(shared, n); session.deadline = Date.now() + CALL_MS
       try {
         if (stopped(shared, n)) throw new Cancelled()
         // Im Fenster mitarbeiten: Was der Nutzer dort inzwischen geändert hat, gilt; warten auf ihn soll die Rechenzeit nicht aufbrauchen
@@ -143,7 +146,8 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
         throw e
       } finally {
         // Diese Antwort liest niemand mehr: Was zu melden ist, geht mit der nächsten
-        deaf = stopped(shared, n); session.unheard = session.cancelled = undefined; session.deadline = 0
+        if (rid !== undefined && stopped(shared, n)) deaf.add(rid)
+        session.unheard = session.cancelled = undefined; session.deadline = 0
         await team.settle()
         if (team.on) post({ t: 'calm' })
         // vor der Antwort: Was Claude als erledigt gemeldet bekommt, übersteht jeden Absturz
