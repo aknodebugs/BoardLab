@@ -6,6 +6,7 @@ import { espChip, isMcuName } from '../parts/mcuPins'
 import { isPin, type Footprint } from '../model'
 import { gelesen } from '../parts/origin'
 import { partValue } from '../circuit/values'
+import { vrefFor } from '../circuit/vref'
 import { regRow, shuntRef, vrefOf, zenerModel } from '../sim/models'
 import { fetNets, isFet, prefix, ratedVolts, resWatts, show, tvsLimits, VGS_MAX } from './derating'
 import { diodeEnds } from './diodes'
@@ -39,11 +40,12 @@ export function thresholds(x: ValueCtx): void {
   // ---------------------------------------------------------------- Reglerausgang aus dem Teiler gegen die Verbraucher
   for (const f of c.parts) {
     if (!c.isIC(f)) continue
-    const g = regulatorNets(board, f, c.gnd, c.roles(f)), vr = vrefOf(text(f)), coil = g?.sw ? at(g.sw).find(q => prefix(q) === 'L' && c.nets(q).length === 2) : undefined, out = g?.out ?? (coil && c.far(coil, g!.sw!)[0]); if (!out) continue
+    const g = regulatorNets(board, f, c.gnd, c.roles(f)), vr = vrefFor(f, text(f)), coil = g?.sw ? at(g.sw).find(q => prefix(q) === 'L' && c.nets(q).length === 2) : undefined, out = g?.out ?? (coil && c.far(coil, g!.sw!)[0]); if (!out) continue
     const fb = f.pads.find(p => p.net && FB_PIN.test(role(f, p)) || p.net && ADJ_PIN.test(role(f, p))); if (!fb || fb.net === out) continue
     const d = boardDivider(board, fb.net, out, c.gnd, m => (c.v(m) ?? 0) > 0 && m !== out), l = users(out)
     if (!vr) { if (d && l.length) open.push({ what: 'Ausgangsspannung des Reglers gegen die Verbraucher', why: `Referenzspannung von ${f.value} nicht hinterlegt`, ref: f.ref }); continue }
     if (!d || !l.length) continue
+    if (vr.loose) { open.push({ what: 'Ausgangsspannung des Reglers gegen die Verbraucher', why: `Streuung der Referenz von ${f.value} steht nicht im gelesenen Teil des Datenblatts`, ref: f.ref }); continue }
     const legs = at(fb.net).filter(isR), t = Math.max(R_TOL, ...legs.map(tolOf)), k = vr.iadj === undefined ? 1 / d.k - 1 : d.k / (1 - d.k) /* Referenz am oberen Widerstand */, typ = vr.typ * (1 + k) + (vr.iadj ?? 0) * d.rth / (1 - d.k), hi = vr.max * (1 + k * (1 + t) / (1 - t)) + 2 * (vr.iadj ?? 0) * d.rth / (1 - d.k), lo = vr.min * (1 + k * (1 - t) / (1 + t))
     const top = l.filter(u => u.hi !== undefined).sort((a, b) => a.hi! - b.hi!)[0], low = l.filter(u => u.lo !== undefined).sort((a, b) => b.lo! - a.lo!)[0]
     const say = `${names(legs)} stellen an ${f.ref} (${f.value}) ${show(typ, 'V')} ein, je nach Toleranz ${show(lo, 'V')} bis ${show(hi, 'V')} (Referenz ${de(vr.min, 3)} bis ${de(vr.max, 3)} V${vr.iadj ? ' zwischen Ausgang und ADJ, dazu der Strom aus ADJ' : ''}, ${TOL_TEXT}).`
@@ -150,7 +152,7 @@ export function thresholds(x: ValueCtx): void {
     const done = new Set<number>()
     for (const p of f.pads) {
       const v = p.net && isPin(p) && !done.has(p.net) ? c.volts.get(p.net) : undefined; if (!v || !v.sources.length || !v.sources.every(s => s.kind === 'teiler')) continue
-      done.add(p.net); const r = role(f, p); if ((FB_PIN.test(r) || ADJ_PIN.test(r)) && vrefOf(text(f)) || EN.test(r) && /TPS54|LMR|DRV832/.test(text(f)) || open.some(o => o.ref === f.ref && /Teiler|Verbraucher/.test(o.what))) continue
+      done.add(p.net); const r = role(f, p); if ((FB_PIN.test(r) || ADJ_PIN.test(r)) && vrefFor(f, text(f)) || EN.test(r) && /TPS54|LMR|DRV832/.test(text(f)) || open.some(o => o.ref === f.ref && /Teiler|Verbraucher/.test(o.what))) continue
       open.push({ what: 'Spannung aus einem Teiler', why: `${show(v.nom, 'V')} an ${r || `Pin ${p.num}`} gerechnet, zulässiger Bereich dieses Anschlusses nicht hinterlegt`, ref: f.ref })
     }
   }

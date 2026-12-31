@@ -27,7 +27,7 @@ export interface RoughCtx {
   roles(f: Footprint): Map<string, string>
   cls(f: Footprint): string | undefined
   /** Gate-Ladung (nC), Flussspannung (V, höchstens), Rds(on) heiß (Ω), Dauerstrom (A): soweit bekannt */
-  info(f: Footprint): { qg?: number; vf?: number; rHot?: number; iMax?: number; pTyp?: number; /** eingetragene Schaltfrequenz (Hz) */ hz?: number; text: string; category?: string; lib?: string }
+  info(f: Footprint): { qg?: number; /** Fundstelle der Gate-Ladung, wenn sie aus dem Datenblatt kommt */ qgFrom?: string; vf?: number; rHot?: number; iMax?: number; pTyp?: number; /** eingetragene Schaltfrequenz (Hz) */ hz?: number; text: string; category?: string; lib?: string }
   /** Gleichrichtung einer Diode */
   diode(f: Footprint): { k: number; a: number }
 }
@@ -218,7 +218,7 @@ export function roughModel(c: RoughCtx) {
   const hzAt = (n: number, more: Footprint[] = []) => { const all = [...gates(n), ...c.on(n), ...more], own = all.map(f => c.info(f).hz).find(Boolean), l = all.map(f => clocked.get(f)).find(Boolean); return own ? { typ: own, max: 1.1 * own, known: true } : l ? { typ: l.hz, max: 1.2 * l.hz, known: true } : { typ: F_TYP, max: F_MAX, known: false } }
   /** Netz, dessen Spannung im Betrieb springt: Schaltstrecke, Spule oder Brückenausgang ohne großen Kondensator */
   const jumps = (n: number) => !board.nets[n] ? false : c.on(n).some(f => prefix(f) === 'L' || c.cls(f) === 'mosfet' && !role(f, n).some(r => GATE.test(r)) || isIC(f) && role(f, n).some(r => /^(SW|LX|PH|PHASE|HO|LO|VS|OUT[AB12]|OUTPUT[AB])$/.test(r))) && !c.on(n).some(f => prefix(f) === 'C' && (faradOf(f) ?? 0) >= 1e-6)
-  const charge = (l: Footprint[]) => { const q = l.map(f => c.info(f).qg); return { typ: q.reduce<number>((s, x) => s + (x ?? QG_TYP), 0) * 1e-9, max: q.reduce<number>((s, x) => s + (x !== undefined ? 1.25 * x : QG_MAX), 0) * 1e-9, sure: q.every(x => x !== undefined) } }
+  const charge = (l: Footprint[]) => { const q = l.map(f => c.info(f).qg); return { typ: q.reduce<number>((s, x) => s + (x ?? QG_TYP), 0) * 1e-9, max: q.reduce<number>((s, x) => s + (x !== undefined ? 1.25 * x : QG_MAX), 0) * 1e-9, sure: q.every(x => x !== undefined), from: l.length && l.every(f => c.info(f).qgFrom) ? [...new Set(l.map(f => c.info(f).qgFrom!))].slice(0, 2).join('; ') : undefined } }
 
   // ---------------------------------------------------------------- Bauteile
   const est = (f: Footprint, hi: number, w: number, note: string, method: string, inputs: Input[] = [], limits: string[] = [], clock?: Footprint[]): RoughEst => ({
@@ -314,7 +314,7 @@ export function roughModel(c: RoughCtx) {
       // Der Schaltknoten ist an einem Gate-Treiber nur der Bezug; jeder andere Leistungsausgang muss an ein Gate führen
       const half = l.some(n => role(f, n).some(r => /^(HO|HOUT|HG|GH[A-C]?|UGATE|DRVH|TG)\d?$/.test(r))), out = outputs(f, undefined, u, n => gates(n).length > 0 && Number.isFinite(flow(n, f, 'out')) || !role(f, n).some(r => STRONG.test(r)) || half && role(f, n).some(r => /^(SW|LX|PH|PHASE)$/.test(r)))
       return { ...(out.open ? { open: out.open } : {}), ...low(est(f, q.max * v * h.max + base.max / 1000 * v, q.typ * v * h.typ + base.typ / 1000 * v, `Gate-Ladung von ${g.length > 3 ? `${g.length} Transistoren` : g.map(y => y.ref).join(', ')}: Qg · U · f = ${de(q.typ * 1e9, 0)} nC · ${de(v, 1)} V · ${de(h.typ / 1000, 0)} kHz${h.known ? '' : ' (Frequenz angenommen)'}, dazu ${de(base.typ, 1)} mA Eigenstrom`,
-        'Qg · U · f plus Eigenverbrauch', [{ name: `Gate-Ladung an ${f.ref}`, value: `${de(q.typ * 1e9, 0)} nC`, trust: q.sure ? 'richtwert' : 'geschaetzt', ref: f.ref, source: q.sure ? 'aus dem Katalogtext der Transistoren' : 'Gate-Ladung nicht bekannt, übliche Größe angesetzt' }], [...(h.known ? [] : ['Schaltfrequenz nicht bekannt, angesetzt sind bis 400 kHz.']), 'Ein Teil davon entsteht in den Gate-Widerständen, nicht im Treiber.'], h.known ? undefined : g)) }
+        'Qg · U · f plus Eigenverbrauch', [{ name: `Gate-Ladung an ${f.ref}`, value: `${de(q.typ * 1e9, 0)} nC`, trust: q.from ? 'datenblatt' : q.sure ? 'richtwert' : 'geschaetzt', ref: f.ref, source: q.from ? q.from : q.sure ? 'aus dem Katalogtext der Transistoren' : 'Gate-Ladung nicht bekannt, übliche Größe angesetzt' }], [...(h.known ? [] : ['Schaltfrequenz nicht bekannt, angesetzt sind bis 400 kHz.']), 'Ein Teil davon entsteht in den Gate-Widerständen, nicht im Treiber.'], h.known ? undefined : g)) }
     }
     if (!i) return undefined
     const o = outputs(f, i, u), why = o.open ?? (i.sure || !POWER_PKG.test(f.lib) ? undefined : 'der Typ ist nicht sicher erkannt')

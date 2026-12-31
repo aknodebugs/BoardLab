@@ -161,8 +161,8 @@ function ModelsPanel({ board, pkgs, selected, setSelected, resolved, lib, setLib
   )
 }
 
-const SRC_LABEL = { eigene: 'eigene Werte', eingebaut: 'Datenbank', 'geschätzt': 'Schätzung' } as const
-const SRC_CLS = { eigene: 'ok', eingebaut: 'info', 'geschätzt': 'warn' } as const
+const SRC_LABEL = { eigene: 'eigene Werte', datenblatt: 'Datenblatt', eingebaut: 'Datenbank', 'geschätzt': 'Schätzung' } as const
+const SRC_CLS = { eigene: 'ok', datenblatt: 'ok', eingebaut: 'info', 'geschätzt': 'warn' } as const
 
 /** Datenblattwerte, Wärmepfad, Kühlkörper und Leistungsrechner für ein Bauteil. */
 export function PartCard({ board, f, r, lib, setLib, sinkId, setSink, onPower }: {
@@ -185,10 +185,12 @@ export function PartCard({ board, f, r, lib, setLib, sinkId, setSink, onPower }:
   )
   const rails = partRails(board, f)
   const specs: string[] = []
-  if (d?.cls === 'mosfet') specs.push(`${d.channel}-Kanal`, `${d.vdsMax} V`, `${d.idMax} A`, `Rds(on) ${d.rdsOn} mΩ bei ${d.vgsDrive} V`)
-  if (d?.cls === 'bjt') specs.push(`${d.polarity}`, `Uce ${d.vceMax} V`, `Ic ${d.icMax} A`, `Ptot ${d.ptot} W`)
-  if (d?.cls === 'diode') specs.push(`Ur ${d.vrrm} V`, `If ${d.ifMax} A`, `Uf ${d.vf} V`)
-  if (d?.cls === 'ldo') specs.push(`Uein max. ${d.vinMax} V`, `Iaus ${d.ioutMax} A`, `Dropout ${d.dropout} V`)
+  /** Aus Datenblatt oder Katalog ist oft nur ein Teil der Größen bekannt */
+  const spec = (v: number | string | undefined, text: (v: string) => string) => { if (v !== undefined) specs.push(text(typeof v === 'number' ? fmt(v, 3) : v)) }
+  if (d?.cls === 'mosfet') { spec(d.channel, v => `${v}-Kanal`); spec(d.vdsMax, v => `${v} V`); spec(d.idMax, v => `${v} A`); spec(d.rdsOn, v => `Rds(on) ${v} mΩ${d.vgsDrive ? ` bei ${fmt(d.vgsDrive, 1)} V` : ''}`) }
+  if (d?.cls === 'bjt') { spec(d.polarity, v => v); spec(d.vceMax, v => `Uce ${v} V`); spec(d.icMax, v => `Ic ${v} A`); spec(d.ptot, v => `Ptot ${v} W`) }
+  if (d?.cls === 'diode') { spec(d.vrrm, v => `Ur ${v} V`); spec(d.ifMax, v => `If ${v} A`); spec(d.vf, v => `Uf ${v} V`) }
+  if (d?.cls === 'ldo') { spec(d.vinMax, v => `Uein max. ${v} V`); spec(d.ioutMax, v => `Iaus ${v} A`); spec(d.dropout, v => `Dropout ${v} V`) }
   if (d?.cls === 'switcher' || d?.cls === 'psu') specs.push(...(d.vinMax ? [`Uein max. ${d.vinMax} V`] : []), ...(d.ioutMax ? [`Iaus ${d.ioutMax} A`] : []), `Wirkungsgrad ${Math.round((d.efficiency ?? 0) * 100)} %`)
   if (d?.vccMax) specs.push(`Ucc max. ${d.vccMax} V`)
   if (r.ratedPower) specs.push(`Nennleistung ${fmt(r.ratedPower, 3)} W`)
@@ -230,7 +232,7 @@ export function PartCard({ board, f, r, lib, setLib, sinkId, setSink, onPower }:
             {sinks.map(h => <option key={h.id} value={h.id}>{h.name.replace(/^TO-220 |^SMD-|^Klebe/, '')} · {h.rth} K/W</option>)}
           </select></label>
       )}
-      <p className="hint">Gerechnet wird {r.thermalNote}.{r.source === 'eingebaut' ? ' Werte aus der eingebauten Datenbank – am Datenblatt gegenprüfen.' : r.source === 'geschätzt' ? ' Kein Datenblatteintrag gefunden: Werte hier eintragen, sie gelten dann für alle Bauteile dieses Typs.' : ''}</p>
+      <p className="hint">Gerechnet wird {r.thermalNote}.{r.source === 'datenblatt' ? ' Werte automatisch aus dem geladenen Datenblatt gelesen, Fundstellen unten.' : r.source === 'eingebaut' ? ' Werte aus der eingebauten Datenbank – am Datenblatt gegenprüfen.' : r.source === 'geschätzt' ? ' Kein Datenblatteintrag gefunden: Werte hier eintragen, sie gelten dann für alle Bauteile dieses Typs.' : ''}</p>
       {Object.keys(own).length > 0 && <button className="link" onClick={() => { const l = { ...lib }; delete l[r.key]; setLib(l) }}>Eigene Werte zurücksetzen</button>}
 
       <h3>Datenblatt</h3>

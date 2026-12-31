@@ -1,6 +1,7 @@
 // Kennzahlen der Anordnung: Stehen Kleinteile am Pin, Schutz am Stecker, Stecker an der Kante, ist der Platz genutzt?
 // Gilt auch vor dem Verlegen (nur Lage der Bauteile und Netze). Zielbereiche: Richtwerte aus der Verteilung menschlicher
 // Platinen (Messung vom 25.12.2026), keine Norm. Netze und Teilearten werden an Namen und Bauform erkannt.
+import { DataMemo } from '../datasheet/memo'
 import { converters } from '../design/switchNode'
 import type { Board, Footprint, Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea } from '../geom'
@@ -44,7 +45,7 @@ const isCap = (f: Footprint) => /^C\d/i.test(f.ref) && f.pads.length === 2
 const centre = (f: Footprint): Vec2 => { const n = f.pads.length || 1; return f.pads.length ? { x: f.pads.reduce((s, p) => s + p.at.x, 0) / n, y: f.pads.reduce((s, p) => s + p.at.y, 0) / n } : f.at }
 const mod = (a: number, m: number) => ((a % m) + m) % m
 
-const cache = new WeakMap<Board, PlaceMetrics>()
+const cache = new DataMemo<Board, PlaceMetrics>()
 /** Kennzahlen der Anordnung. Dasselbe Board-Objekt wird nur einmal gerechnet. Wer Bahnen oder Teile ändert, muss (wie überall) ein neues Board-Objekt übergeben. */
 export function placeMetrics(board: Board): PlaceMetrics {
   const old = cache.get(board); if (old) return old

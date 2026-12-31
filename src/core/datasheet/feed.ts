@@ -1,0 +1,150 @@
+// Gelesene Datenblattwerte in die Bauteildaten der Rechnungen geben. Rangfolge: Eingabe des Nutzers, Datenblatt, eingebaute Teiledaten, Katalog,
+// Schätzung. Gemischt wird nur hier, benutzt von parts/resolve.ts und review/derating.ts; ohne gemeldete Blätter kommt genau der eingebaute Eintrag zurück.
+// Regeln: Als Grenze zählt nur die Spalte max (bzw. min), nie ein typischer Wert. Eine Messbedingung, die nicht zur Schaltung passt, macht den Wert
+// unbrauchbar oder lässt ihn nur in die ungünstige Richtung gelten. Weicht das Blatt stark von den eingebauten Daten oder vom Katalog ab, wird mit dem
+// ungünstigeren Wert gerechnet und die Abweichung genannt (clash): Eines von beiden beschreibt vermutlich eine andere Ausführung.
+import { isPin, type Footprint } from '../model'
+import type { PartData } from '../parts/db'
+import { factOf, sheetOf, sheetsKnown, sheetsVersion, type SheetFacts } from './facts'
+import type { DsValue, Quantity } from './values'
+
+export interface SheetClash { field: keyof PartData; label: string; unit: string; /** Wert im Datenblatt und in den anderen Daten */ sheet: number; other: number; used: 'sheet' | 'other'; from: string }
+type Part = Pick<Footprint, 'ref' | 'value' | 'props' | 'lib'> & Partial<Pick<Footprint, 'pads'>>
+/** Ab diesem Verhältnis gilt eine Abweichung als stark. Spannungsklassen liegen dicht beieinander, dort ist schon ein Drittel ein anderer Typ */
+const FAR = { V: 1.3, other: 2 }
+/** So heißen Versorgungsanschlüsse eines Bausteins */
+export const SUPPLY_PIN = /^([AD]?V(CC|DD)[A-Z]?\d{0,2}|VDD_?IO\d?|VCC_?IO|IOVDD|VCC[AB12]|P?VIN\d?|V?IN|V\+|VS\+?|VM|VBAT|VSUP|PVCC\d?|AVCC)$/
+const ADDRESSABLE = /WS28[12]\d|SK68\d\d|APA10[2-6]|SK98\d\d|NEOPIXEL/i
+export const addressable = (f: Pick<Footprint, 'value' | 'lib'>): boolean => ADDRESSABLE.test(`${f.value} ${f.lib}`)
+
+const prefix = (r: string) => (r.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase(), abs = (x: number | undefined) => x === undefined ? undefined : Math.abs(x)
+const cool = (v: DsValue) => { const t = v.at?.tj ?? v.at?.tc ?? v.at?.ta; return t === undefined || Math.abs(t) <= 40 }
+const textOf = (v: DsValue) => `${v.cond ?? ''} ${v.quote}`
+/** Gate-Spannung der Messbedingung: ausgelesen oder als Text („VGS=10V“, „VGS = 0 to 10 V“) */
+const vgsOf = (v: DsValue): number | undefined => {
+  if (v.at?.vgs !== undefined) return Math.abs(v.at.vgs) || undefined
+  const m = /V\s?\(?GS\)?\s*=\s*[-–−]?\s*(?:0\s*(?:V\s*)?(?:to|\.\.\.?|…|-|–)\s*)?[-–−]?\s*(\d+(?:\.\d+)?)\s*V/i.exec(v.cond ?? ''); return m && +m[1] > 0 ? +m[1] : undefined
+}
+const ampsOf = (v: DsValue) => abs(v.at?.if ?? v.at?.ic ?? v.at?.id ?? v.at?.iout)
+
+type Kind = 'mosfet' | 'bjt' | 'diode' | 'schutz' | 'led' | 'aled' | 'u'
+function kindOf(f: Part, s: SheetFacts, base: Partial<PartData> | undefined): Kind | undefined {
+  if (addressable(f)) return 'aled'
+  const p = prefix(f.ref), t = `${f.value} ${f.lib}`, c = base?.cls, has = (...q: Quantity[]) => s.values.some(v => q.includes(v.q))
+  if (c === 'mosfet' || c === 'bjt') return c
+  if (c === 'diode' || c === 'led' || /^(D|CR|ZD|DZ|TVS|LED|LD)$/.test(p)) return c === 'led' || /^LED|^LD$/.test(p) || /LED/i.test(t) ? 'led' : /TVS|ESD|SM[ABCDF]J|SMF\d|P6KE|P4SMA|PESD|USBLC|ZENER|BZ[TXVG]\d|MM[SB]Z/i.test(t) ? 'schutz' : 'diode'
+  if (/^(Q|T|M)$/.test(p)) return has('vds', 'rds_on', 'qg', 'id') ? has('vceo', 'ic', 'hfe') ? undefined : 'mosfet' : has('vceo', 'ic', 'hfe') ? 'bjt' : undefined
+  return /^(U|IC|N|VR|PS|REG|A|MOD)$/.test(p) || c && ['ldo', 'switcher', 'psu', 'ic', 'mcu', 'module'].includes(c) ? 'u' : undefined
+}
+
+let memo = new Map<string, PartData | undefined>(), at = -1
+/** Eingebauter Eintrag, ergänzt und berichtigt um das Datenblatt des Bauteils. catalog dient nur dem Vergleich; eingetragen wird er vom Aufrufer */
+export function withSheet(f: Part, seed: PartData | undefined, catalog?: Partial<PartData>): PartData | undefined {
+  if (!sheetsKnown()) return seed
+  const s = sheetOf(f); if (!s || s.match.open || !s.values.length) return seed
+  if (at !== sheetsVersion()) { memo = new Map(); at = sheetsVersion() }
+  const pins = (f.pads ?? []).filter(isPin).map(p => (p.pin ?? '').trim().toUpperCase()), rails = new Set((f.pads ?? []).filter(p => isPin(p) && p.net && SUPPLY_PIN.test((p.pin ?? '').trim().toUpperCase())).map(p => p.net)).size
+  const key = JSON.stringify([s.key, prefix(f.ref), f.value, f.lib, seed?.mpn, seed?.like, catalog, pins, rails]); let d = memo.get(key)
+  if (!memo.has(key)) { if (memo.size > 4000) memo.clear(); memo.set(key, d = feed(f, s, seed, catalog, pins, rails)) }
+  return d ? { ...d } : undefined
+}
+function feed(f: Part, s: SheetFacts, seed: PartData | undefined, catalog: Partial<PartData> | undefined, pins: string[], rails: number): PartData | undefined {
+  const base: Partial<PartData> = { ...Object.fromEntries(Object.entries(catalog ?? {}).filter(([k]) => !seed || seed[k as keyof PartData] === undefined)), ...seed }, kind = kindOf(f, s, base); if (!kind) return seed
+  const out: Record<string, unknown> = {}, marks: Record<string, string> = {}, clash: SheetClash[] = []
+  /** Zeilen einer Größe, die für dieses Bauteil gelten: bei Werten, die am Gehäuse hängen, nur mit genannter Bauform (facts.ts) */
+  const rows = (q: Quantity) => factOf({ ...s, values: s.values.filter(v => v.q === q).slice(0, 1) }, q) ? s.values.filter(v => v.q === q && cool(v)) : []
+  const from = (v: DsValue) => `Datenblatt ${s.match.found || s.mpn}, S. ${v.page}, automatisch gelesen${v.cond ? ` (${v.cond.slice(0, 60)})` : ''}`
+  /** Wert eintragen. worse nennt die ungünstige Richtung für den Fall einer starken Abweichung; ohne sie wird nicht verglichen */
+  const put = (field: keyof PartData, v: DsValue, x: number, o: { worse?: 'min' | 'max'; label?: string; unit?: string; other?: number } = {}) => {
+    const other = o.other ?? base[field], n = typeof other === 'number' ? Math.abs(other) : undefined
+    if (o.worse && n && x && Math.max(n / x, x / n) >= (o.unit === 'V' ? FAR.V : FAR.other)) {
+      const mine = o.worse === 'min' ? x < n : x > n; clash.push({ field, label: o.label ?? field, unit: o.unit ?? '', sheet: x, other: n, used: mine ? 'sheet' : 'other', from: from(v) }); if (!mine) return
+    }
+    out[field] = x; marks[field] = from(v)
+  }
+  const least = (l: DsValue[], get: (v: DsValue) => number | undefined) => l.filter(v => get(v) !== undefined).sort((a, b) => get(a)! - get(b)!)[0], most = (l: DsValue[], get: (v: DsValue) => number | undefined) => l.filter(v => get(v) !== undefined).sort((a, b) => get(b)! - get(a)!)[0]
+  const max = (v: DsValue) => abs(v.max), min = (v: DsValue) => abs(v.min)
+  /** strengster Grenzwert */
+  const limit = (field: keyof PartData, q: Quantity, label: string, unit: string, l = rows(q)) => { const v = least(l, max); if (v) put(field, v, max(v)!, { worse: 'min', label, unit }) }
+
+  // Wärme: Wärmewiderstände sind keine Grenzwerte, genannt ist meist nur eine Zahl. Kurzzeitwerte („t ≤ 10 s“) gelten im Dauerbetrieb nicht, von mehreren Kupferflächen zählt die kleinste
+  limit('tjMax', 'tj_max', 'höchste Sperrschichttemperatur', '°C')
+  const slow = (l: DsValue[]) => l.filter(v => !/t\s?[≤<]|[≤<]\s?\d+\s?s\b|pulse/i.test(textOf(v))), rth = (v: DsValue) => v.max ?? v.typ
+  for (const [field, q, label] of [['rthJA', 'rth_ja', 'RθJA'], ['rthJC', 'rth_jc', 'RθJC']] as const) { const v = most(slow(rows(q)), rth); if (v) put(field, v, rth(v)!, { worse: 'max', label, unit: 'K/W' }) }
+  if (kind === 'u' && !rows('rth_jc').length && base.rthJC === undefined) { const v = most(rows('rth_jb'), rth); if (v) put('rthJB', v, rth(v)!) }
+  // Verlustleistung nur für 25 °C Umgebung: Die Angabe bei 25 °C Gehäusetemperatur erreicht keine Platine
+  { const v = least(rows('pd').filter(v => v.at?.tc === undefined && !/T\s?C\b|case/i.test(textOf(v)) && (v.at?.ta !== undefined ? Math.abs(v.at.ta - 25) <= 5 : (v.max ?? 99) <= 3)), max); if (v) put('ptot', v, max(v)!, { worse: 'min', label: 'Verlustleistung', unit: 'W' }) }
+
+  if (kind === 'mosfet') {
+    limit('vdsMax', 'vds', 'Sperrspannung', 'V'); limit('vgsMax', 'vgs_max', 'höchste Gate-Spannung', 'V')
+    // Negative Spannungen am Gate nennt nur das Blatt eines P-Kanal-Typs; positive nennen manche auch dort
+    if (!base.channel && s.values.some(v => (v.q === 'vgs_th' && (v.max ?? v.typ ?? 0) < 0) || v.q === 'rds_on' && (v.at?.vgs ?? 0) < 0)) out.channel = 'P'
+    // Dauerstrom: bei 25 °C Gehäuse, sonst ohne Bedingung, sonst bei 25 °C Umgebung. Ein Umgebungswert ersetzt keinen eingebauten Gehäusewert, beide meinen Verschiedenes
+    const id = rows('id'), tc = id.filter(v => v.at?.tc !== undefined), ta = id.filter(v => v.at?.ta !== undefined), amb = least(ta, max), l = tc.length ? tc : id.filter(v => v.at?.tc === undefined && v.at?.ta === undefined)
+    if (l.length) limit('idMax', 'id', 'Dauerstrom', 'A', l); else if (amb && !(base.idMax && base.rthJC !== undefined)) limit('idMax', 'id', 'Dauerstrom', 'A', ta)
+    if (tc.length && marks.idMax) out.idCase = true
+    if (amb) out.idAmb = max(amb)
+    // Durchlasswiderstand: eine Zeile je Gate-Spannung. Solange niemand die der Schaltung kennt, gilt die ungünstigste (atGate)
+    const by = new Map<number, DsValue>(); for (const v of rows('rds_on')) { const u = vgsOf(v); if (u && v.max !== undefined && (by.get(u)?.max ?? 0) < Math.abs(v.max)) by.set(u, v) }
+    const list = [...by].sort((a, b) => a[0] - b[0]).map(([vgs, v]) => ({ vgs, mohm: Math.abs(v.max!) * 1000, from: from(v), v }))
+    if (list.length) {
+      const same = base.rdsOn && base.vgsDrive ? list.find(r => Math.abs(r.vgs - base.vgsDrive!) <= 0.05 * base.vgsDrive!) : undefined, k = same ? Math.max(same.mohm / base.rdsOn!, base.rdsOn! / same.mohm) : 1, worst = list.reduce((a, b) => b.mohm > a.mohm ? b : a)
+      if (same && k >= FAR.other) clash.push({ field: 'rdsOn', label: `Rds(on) bei ${same.vgs} V`, unit: 'mΩ', sheet: same.mohm, other: base.rdsOn!, used: same.mohm > base.rdsOn! ? 'sheet' : 'other', from: same.from })
+      if (!(same && k >= FAR.other && base.rdsOn! > same.mohm)) { out.rdsAt = list.map(({ v: _v, ...r }) => r); out.rdsOn = worst.mohm; out.vgsDrive = worst.vgs; marks.rdsOn = marks.vgsDrive = worst.from }
+    }
+    // Gate-Ladung: höchstens, sonst typisch; ohne die Gate-Spannung der Messung nicht zu gebrauchen
+    const qg = most(rows('qg').filter(v => vgsOf(v) !== undefined), v => vgsOf(v)), th = rows('vgs_th')[0], ci = rows('ciss')[0], co = rows('coss')[0], gd = rows('qgd')[0], gs = rows('qgs')[0]
+    if (qg) out.gate = { qg: Math.abs((qg.max ?? qg.typ)!), typ: Math.abs((qg.typ ?? qg.max)!), at: vgsOf(qg), ...(ci?.typ ? { ciss: Math.abs(ci.typ) } : {}), ...(th?.typ ? { vth: Math.abs(th.typ) } : {}), from: from(qg) }
+    // Beim Umschalten fließen die Miller-Ladung und der Teil der Gate-Source-Ladung oberhalb der Schwelle, etwa die Hälfte (Richtwert)
+    if (gd && (gd.max ?? gd.typ) !== undefined) out.swing = { nC: 1e9 * Math.abs((gd.max ?? gd.typ)!) + 0.5e9 * Math.abs(gs?.max ?? gs?.typ ?? 0), whole: !!gs, from: from(gd) }
+    if (co?.typ !== undefined) out.cossPf = { v: 1e12 * Math.abs(co.max ?? co.typ), from: from(co) }
+  } else if (kind === 'bjt') { limit('vceMax', 'vceo', 'Kollektor-Emitter-Spannung', 'V'); limit('icMax', 'ic', 'Kollektorstrom', 'A') }
+  else if (kind === 'diode' || kind === 'led') {
+    limit('vrrm', 'vrrm', 'Sperrspannung', 'V'); limit('ifMax', 'if_av', 'Durchlassstrom', 'A')
+    const vf = rows('vf').filter(v => ampsOf(v) !== undefined && v.max !== undefined)
+    if (kind === 'led') { const v = vf.length === 1 ? vf[0] : undefined, nom = v && (v.typ ?? (v.min !== undefined ? (v.min + v.max!) / 2 : v.max)); if (v && nom) { put('vf', v, nom); out.vfBand = [v.min ?? 0.85 * nom, v.max] } }
+    else if (vf.length) {
+      // Flussspannung bei dem Strom, für den die Diode gebaut ist, oder bei mehr. Weniger sagt über den Nennstrom nichts
+      const list = vf.map(v => ({ i: ampsOf(v)!, v: Math.abs(v.max!), from: from(v), row: v })).sort((a, b) => a.i - b.i), rated = (out.ifMax ?? base.ifMax) as number | undefined, hit = rated ? list.find(r => r.i >= rated * 0.98) : undefined
+      if (hit) { put('vf', hit.row, hit.v, { worse: 'max', label: 'Flussspannung', unit: 'V' }); if (marks.vf) out.vfAt = list.map(({ row: _r, ...r }) => r) }
+    }
+  } else if (kind === 'u' || kind === 'aled') {
+    const vin = rows('vin'), hi = least(vin, max), lo = most(vin, min), one = rails === 1 || kind === 'aled'
+    // Mehrere Versorgungen: Welche die Zeile meint, ist nicht zu erkennen. Am Regler zählt der Eingang (derating.ts nimmt vinMax nur dort)
+    if (kind === 'u') { if (hi) put('vinMax', hi, max(hi)!, { worse: 'min', label: 'größte Eingangsspannung', unit: 'V' }); if (lo) put('vinMin', lo, min(lo)!, { worse: 'max', label: 'kleinste Eingangsspannung', unit: 'V' }) }
+    // „Input voltage“ meint bei Logikbausteinen die Signaleingänge, die oft mehr vertragen als die Versorgung: Hier zählt nur, was Versorgung heißt
+    const feedRow = vin.filter(v => /suppl|operating|\bV\s?(CC|DD|S|M|BAT)\d?\b/i.test(`${v.name} ${v.quote.trim().split(/\s+/)[0]}`)), top = least(feedRow, max), low = most(feedRow, min)
+    if (one && !seed?.supplyPin) { if (top) put('vccMax', top, max(top)!, { worse: 'min', label: 'höchste Versorgungsspannung', unit: 'V' }); if (low) put('vccMin', low, min(low)!, { worse: 'max', label: 'kleinste Versorgungsspannung', unit: 'V' }) }
+    const ab = least(rows('vin_abs'), max); if (ab && kind === 'u' && one && max(ab)! >= ((out.vccMax ?? base.vccMax ?? 0) as number)) put('vPeak', ab, max(ab)!)
+    limit('ioutMax', 'iout', 'höchster Ausgangsstrom', 'A')
+    const io = (out.ioutMax ?? base.ioutMax) as number | undefined, drop = io ? least(rows('vdo').filter(v => (ampsOf(v) ?? 0) >= 0.98 * io), max) : undefined
+    if (drop) put('dropout', drop, max(drop)!, { worse: 'max', label: 'Spannungsabfall', unit: 'V' })
+    const ref = rows('vref'); if (ref.length === 1 && ref[0].typ) out.vref = { typ: ref[0].typ, ...(ref[0].min !== undefined && ref[0].max !== undefined ? { min: ref[0].min, max: ref[0].max } : {}), from: from(ref[0]) }
+    // Schaltfrequenz nur, wenn sie fest ist: kein Anschluss zum Einstellen. Von mehreren Betriebspunkten zählt der langsamste (größte Welligkeit)
+    const fs = least(rows('fsw'), v => v.min ?? v.typ); if (fs && pins.some(Boolean) && !pins.some(p => /^(RT|FREQ|FSET|FSW|SYNC|RON|TON|MODE|R?OSC|CT|RFREQ|CLK)/.test(p))) out.fswHz = { v: fs.min ?? fs.typ, from: from(fs) }
+    const iq = most(rows('iq'), v => v.max ?? v.typ); if (iq && kind === 'u') out.iqMa = { typ: 1000 * Math.abs((iq.typ ?? iq.max)!), ...(iq.max !== undefined ? { max: 1000 * Math.abs(iq.max) } : {}), load: ampsOf(iq) ?? 0, from: from(iq) }
+    if (kind === 'aled') { const c = rows('iled')[0]; if (c) out.ledAmps = ledAmps(f, c, iq, from(c)) }
+  }
+  if (!Object.keys(out).length && !clash.length) return seed
+  const cls = base.cls ?? (kind === 'mosfet' || kind === 'bjt' || kind === 'diode' ? kind : undefined)
+  return { ...seed, ...(cls && !seed?.cls ? { cls } : {}), ...out, ...(seed?.read ? { read: seed.read.filter(k => !(k in marks)) } : {}), sheet: marks, ...(clash.length ? { clash } : {}) } as PartData
+}
+/** Höchststrom einer adressierbaren LED (A): alle Farben voll an. Nennt das Blatt nur den typischen Kanalstrom, kommt ein Viertel für die Streuung dazu (Richtwert, SK6812: 12 mA typisch, 14,5 mA höchstens) */
+function ledAmps(f: Part, c: DsValue, iq: DsValue | undefined, from: string): { a: number; from: string } {
+  const n = /WS281\d/i.test(f.value) && !/RGBW/i.test(f.value) ? 3 : /RGB(?!W)/i.test(f.value) ? 3 : 4, one = c.max ?? 1.25 * c.typ!
+  return { a: n * one + Math.max(0.0015, abs(iq?.max ?? iq?.typ) ?? 0), from: `${n} Farben zu ${c.max === undefined ? 'typisch' : 'höchstens'} ${(1000 * (c.max ?? c.typ!)).toFixed(1).replace(/\.0$/, '').replace('.', ',')} mA${c.max === undefined ? ', ein Viertel Streuung dazu' : ''}: ${from}` }
+}
+
+/**
+ * Durchlasswiderstand für die Gate-Spannung der Schaltung: die Zeile mit gleicher oder kleinerer Spannung. undefined = Spannung nicht bekannt, dann bleibt
+ * die ungünstigste Zeile. below: Die Schaltung liegt unter allen Zeilen; der Wert ist dann nur eine Untergrenze.
+ */
+export function atGate<T extends Partial<PartData>>(d: T, vgs: number | undefined): T & { below?: true } {
+  if (!d.rdsAt?.length || d.own?.includes('rdsOn') || vgs === undefined) return d
+  const ok = d.rdsAt.filter(r => r.vgs <= vgs * 1.02), r = ok.at(-1) ?? d.rdsAt[0]
+  return { ...d, rdsOn: r.mohm, vgsDrive: r.vgs, sheet: { ...d.sheet, rdsOn: r.from, vgsDrive: r.from }, ...(ok.length ? {} : { below: true as const }) }
+}
+/** Größte Flussspannung (V) beim Strom i aus den Zeilen des Datenblatts; undefined = keine Zeile mit so viel Strom */
+export const vfRow = (d: Partial<PartData> | undefined, i: number): number | undefined => d?.vfAt && !d.own?.includes('vf') ? d.vfAt.find(r => r.i >= i * 0.98)?.v : undefined
+const num = (v: number) => String(+v.toPrecision(3)).replace('.', ',')
+export const clashText = (c: SheetClash): string => `${c.label}: Datenblatt ${num(c.sheet)} ${c.unit}, BoardLab bzw. Katalog ${num(c.other)} ${c.unit}; gerechnet wird mit ${num(c.used === 'sheet' ? c.sheet : c.other)} ${c.unit} (${c.from})`

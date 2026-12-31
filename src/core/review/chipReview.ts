@@ -6,7 +6,8 @@ import { isPin } from '../model'
 import type { Board, Footprint, Pad } from '../model'
 import { boardDivider, fbVout, FB_PIN } from '../circuit/feedback'
 import { faradOf, ohmOf } from '../parts/resolve'
-import { opModel, SCHOTTKY, vrefOf } from '../sim/models'
+import { vrefFor } from '../circuit/vref'
+import { opModel, SCHOTTKY } from '../sim/models'
 import { coreNets, ioNets } from '../parts/corePins'
 import { espChip } from '../parts/mcuPins'
 import { fetChannel, fetNets, isFet, limitCtx, prefix, show, type LimitCtx } from './derating'
@@ -242,7 +243,7 @@ export function chipReview(raw: Board, o: { volts?: Map<number, NetVoltage>; ctx
 
     // ---------- Regler: Rückkopplung ----------
     if (reg) {
-      const fb = P.find(p => FB_PIN.test(role(f, p))), vr = vrefOf(t)
+      const fb = P.find(p => FB_PIN.test(role(f, p))), vr = vrefFor(f, t)
       if (fb && open(f, fb)) add('error', 'fb-open', `${pin(f, fb)}: Rückkopplung offen`, `Der Rückführpin von ${f.value} hängt an keinem anderen Bauteil. Der Regler kennt seine Ausgangsspannung nicht: Er geht an den Anschlag oder schaltet ab.`, 'Pinname FB/VSENSE; jeder Schaltregler regelt auf die Spannung an diesem Pin (TI SLVS839H, „VSENSE")', [f.ref], fb.at, [[f, fb]])
       else if (fb && reg.out) {
         const d = fb.net === reg.out ? { k: 1, rth: 0 } : boardDivider(board, fb.net, reg.out, c.gnd, m => (c.v(m) ?? 0) > 0), nets = reach(fb.net, 1e9)

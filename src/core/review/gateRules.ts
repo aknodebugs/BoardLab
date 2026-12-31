@@ -57,11 +57,11 @@ export function gateRules(x: ValueCtx): void {
       u = nom ? v.u * Math.min(1, nom / top) : v.u; how = v.how; refs = resAt(g).map(r => r.f)
     }
     // Der Wert zählt vor der Herstellernummer: Sie kann noch vom Vorgänger stammen
-    const v0 = f.value.toUpperCase(), own = GATE.find(([re]) => re.test(v0)), row = mosGate(v0) ?? (own ? undefined : mosGate(text(f))), spec = own?.[1] ?? row?.spec
+    const v0 = f.value.toUpperCase(), own = GATE.find(([re]) => re.test(v0)), row = mosGate(v0) ?? (own ? undefined : mosGate(text(f))), first = own || row ? undefined : c.data(f)?.rdsAt?.[0], spec = own?.[1] ?? row?.spec ?? first?.vgs
     // Ohne Datenblattwert ist erst eine Gate-Spannung ab etwa 10 V für übliche Leistungstypen unkritisch
     if (!spec) { if (u < 9.5) open.push({ what: 'Gate-Spannung des MOSFET', why: 'nötige Gate-Spannung des Typs nicht hinterlegt', ref: f.ref }); continue }
     if (u >= spec * 0.95) continue
-    const amps = c.amps(d) ?? (conns(d).length ? loadAmps : undefined), src = own?.[2] ?? (row!.read ? row!.src : `${f.value}: ${NOT_READ}`)
+    const amps = c.amps(d) ?? (conns(d).length ? loadAmps : undefined), src = own?.[2] ?? first?.from ?? (row!.read ? row!.src : `${f.value}: ${NOT_READ}`)
     if (SMALL.test(v0) && row && u > row.vth) {
       // Sättigungsstrom eines schwachen Exemplars: K aus dem zugesicherten Einschaltwiderstand, Schwelle am oberen Ende
       const can = 0.5 * (u - row.vth) ** 2 / (row.mohm / 1000 * (row.spec - row.vth))

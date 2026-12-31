@@ -9,7 +9,8 @@ import { autoNet, railOf } from './connectors'
 import { partValue } from './values'
 import { statedVolts } from '../parts/resolve'
 import { ADJ_PIN, adjVout, boardDivider, FB_PIN, fbVout } from './feedback'
-import { regPins, regRow, vrefOf } from '../sim/models'
+import { regPins, regRow } from '../sim/models'
+import { vrefFor } from './vref'
 
 export interface RegNets {
   topo: 'linear' | 'buck' | 'boost'
@@ -139,7 +140,7 @@ export function regulatorOf(board: Board, f: Footprint, d: Partial<PartData>, is
   if (out === undefined) return { why: `Der Ausgang des Reglers ist nicht zu erkennen (Eingang ${netLeaf(board.nets[inp])}). ${hint}` }
 
   // Einstellbare Ausführung: Rückführteiler mit bekannter Referenz. Beim Festspannungstyp gilt er nur, wenn er deutlich etwas anderes einstellt.
-  const ref = vrefOf(f.value) ?? vrefOf(d.mpn ?? ''), low = topo === 'linear' && ref?.iadj !== undefined
+  const ref = vrefFor(f, f.value, d.mpn ?? ''), low = topo === 'linear' && ref?.iadj !== undefined
   // Der Festspannungstyp regelt den FB-Pin selbst auf seine Nennspannung: Ein Teiler davor treibt den Ausgang darüber
   const base = !low && typeV !== undefined && typeV > 0 && fixedVout(f.value) !== undefined ? typeV : ref?.typ
   const fb = base === undefined ? undefined : one([...new Set(pads.filter(p => p.net !== inp && p.net !== out && !isGnd(p.net) && ((low ? ADJ_PIN : FB_PIN).test(names.get(p.num) ?? '') || low && names.get(p.num) === 'GND')).map(p => p.net))])

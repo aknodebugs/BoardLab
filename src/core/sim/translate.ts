@@ -9,6 +9,7 @@ import { parseFarads } from '../export/passiveValues'
 import { parseHenry, partOhm, partValue, type ValueUnit } from '../circuit/values'
 import { arrayPairs, isEsdArray, isSwitchPart, jumperOf, passiveOf, refPrefix as prefixOf, switchOf, twoEnds } from '../circuit/kinds'
 import { ADJ_PIN, adjVout, dividerOf, FB_PIN, fbVout, type Divider } from '../circuit/feedback'
+import { sheetVref } from '../circuit/vref'
 import { findSeed, type PartData } from '../parts/db'
 import { railVoltage } from '../parts/resolve'
 import { coreNetsOf } from '../parts/corePins'
@@ -27,6 +28,8 @@ export interface SimPart {
   roles?: Record<string, string>
   /** Datenbankeintrag (Regler, MOSFET, Diode …) */
   seed?: PartData
+  /** Referenz des Reglers aus dem geladenen Datenblatt, wenn die Tabelle keine kennt */
+  vref?: M.VrefRow
   /** Gehäuseart und Bauform (packages.ts), nur bei Teilen einer Platine */
   kind?: PkgKind; style?: PkgStyle
   /** Widerstandsnetzwerk aus getrennten Widerständen: Pad-Nummern je Widerstand */
@@ -122,7 +125,7 @@ export function simPartOf(board: Board, f: Footprint, pk: Pick<PkgInfo, 'kind' |
       if (name && !roles.has(p.num)) roles.set(p.num, name.toUpperCase().replace(/~\{|\}|[\s_]/g, ''))
     }
     const pairs = arrayPairs(f.pads.filter(p => isPin(p)), pk)?.map(([a, b]): [string, string] => [a.num, b.num])
-    return { ref: f.ref, value: f.value, lib: f.lib, props: f.props, dnp: f.dnp, pads, roles: Object.fromEntries(roles), seed: findSeed(f.value, f.props.LibRef ?? '', f.lib), kind: pk.kind, ...(pk.style ? { style: pk.style } : {}), ...(pairs ? { pairs } : {}), ...(!/^(kicad|easyeda|boardlab)$/.test(board.source) && !padOneIsK(f.lib) ? { anodeFirst: true } : {}) }
+    return { ref: f.ref, value: f.value, lib: f.lib, props: f.props, dnp: f.dnp, pads, roles: Object.fromEntries(roles), seed: findSeed(f.value, f.props.LibRef ?? '', f.lib), ...(sheetVref(f) ? { vref: sheetVref(f) } : {}), kind: pk.kind, ...(pk.style ? { style: pk.style } : {}), ...(pairs ? { pairs } : {}), ...(!/^(kicad|easyeda|boardlab)$/.test(board.source) && !padOneIsK(f.lib) ? { anodeFirst: true } : {}) }
 }
 /** KiCad benennt Netze ohne Beschriftung nach einem Anschluss: „Net-(Q3-B)“ ist Pin B von Q3. „Pad2“ heißt nur: Der Pin hat keinen Namen. */
 function pinInNet(net: string, ref: string): string | undefined {
@@ -299,7 +302,7 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     const inNet = ins[0], outNet = outs[0], adj = !sw && adjPin?.net && !isGnd(adjPin.net) && adjPin.net !== outNet ? adjPin.net : ''
     if (!gndPad && !adj) return fail('Masseanschluss nicht gefunden')
     const src = (what: string, key: string) => !row ? `geschätzt: ${what}` : row.rw?.includes(key) ? `Richtwert: ${what} (üblicher Wert, nicht nachgeschlagen)` : `${row.trust === 'datenblatt' ? 'Datenblatt' : 'Richtwert'}: ${what} (${row.src})`
-    const ref = M.vrefOf(text), refSrc = ref?.trust === 'datenblatt' ? 'Datenblatt' : 'Richtwert'
+    const ref = M.vrefOf(text) ?? (adj ? undefined : p.vref), refSrc = ref?.trust === 'datenblatt' ? 'Datenblatt' : 'Richtwert'
     // Sollwert: feste Ausführung, Rückführteiler mit bekannter Referenz, zuletzt der Netzname
     const fixed = p.seed?.vout ?? regulatorOut(p.value) ?? regulatorOut(p.props?.LibRef ?? '') ?? (/AP63203/i.test(text) ? 3.3 : /AP63205|TPS63002/i.test(text) ? 5 : /TPS630(31|21|01)/i.test(text) ? 3.3 : undefined), railV = railVoltage(outNet)
     const fbNet = adj || find(FB_PIN)[0] || ''

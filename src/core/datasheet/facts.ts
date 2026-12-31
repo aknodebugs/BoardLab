@@ -22,6 +22,11 @@ export function learnSheets(list: readonly (SheetFacts | null | undefined)[]): n
 export const forgetSheets = (keys?: string[]): void => { if (keys) for (const k of keys) KNOWN.delete(k); else KNOWN.clear(); version++ }
 /** zählt hoch, wenn sich etwas ändert – für zwischengespeicherte Rechnungen */
 export const sheetsVersion = (): number => version
+export const sheetsKnown = (): boolean => KNOWN.size > 0
+/** Alles Gemeldete, für einen Hintergrund-Thread */
+export const knownSheets = (): SheetFacts[] => [...KNOWN.values()]
+/** Genau diesen Stand übernehmen: Was fehlt, ist dort entfernt worden und darf hier nicht weiter gelten */
+export function takeSheets(list: readonly SheetFacts[]): void { const keys = new Set(list.map(s => s.key)), gone = [...KNOWN.keys()].filter(k => !keys.has(k)); if (gone.length) forgetSheets(gone); learnSheets(list) }
 export const sheetOf = (f: Pick<Footprint, 'ref' | 'value' | 'props' | 'lib'>): SheetFacts | undefined => { const p = partOf(f); return p ? KNOWN.get(p.key) : undefined }
 
 export interface Want {

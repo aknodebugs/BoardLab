@@ -3,6 +3,7 @@
 // und Größenordnung gemeinsam belegen. Mehrdeutiges (mehrere Ausführungen, zwei gleich nahe Zeilen, fremder Typ im Tabellentitel) fällt weg.
 import type { Line, Page, Tok } from './text'
 import type { Fund } from './types'
+import { ledCurrent } from './ledSheet'
 import { isDash, isUnit, normUnit, numTok, toBase } from './units'
 import { stemOf } from './sources'
 import { dskey } from './store'
@@ -12,7 +13,7 @@ export type Quantity =
   | 'vds' | 'vgs_max' | 'id' | 'idm' | 'rds_on' | 'vgs_th' | 'qg' | 'qgs' | 'qgd' | 'ciss' | 'coss' | 'crss' | 'qrr' | 'trr' | 'vsd'
   | 'vrrm' | 'if_av' | 'ifsm' | 'vf' | 'ir' | 'vceo' | 'vebo' | 'ic' | 'vce_sat' | 'hfe' | 'pd' | 'tj_max'
   | 'rth_ja' | 'rth_jc' | 'rth_jc_top' | 'rth_jb' | 'rth_jl' | 'psi_jt' | 'psi_jb'
-  | 'vin' | 'vin_abs' | 'iout' | 'iq' | 'vref' | 'vdo' | 'fsw' | 'ilim' | 'tsd'
+  | 'vin' | 'vin_abs' | 'iout' | 'iq' | 'vref' | 'vdo' | 'fsw' | 'ilim' | 'tsd' | 'iled'
 export type Unit = 'V' | 'A' | 'Ω' | 'C' | 'F' | 's' | 'W' | 'Hz' | '°C' | 'K/W' | ''
 interface Spec {
   label: string; unit: Unit
@@ -70,7 +71,9 @@ export const QUANTITIES: Record<Quantity, Spec> = {
   vdo: S('Spannungsabfall (Dropout)', 'V', 0.005, 5, /drop[- ]?out\s+voltage/i, /^V\s?(?:DO|DROP|DIF)/i, { sec: ['elec'], not: /threshold|hysteresis/i }),
   fsw: S('Schaltfrequenz', 'Hz', 1e4, 2e7, /(?:switching|oscillator|oscillation|operating)\s+frequency/i, /^[fF]\s?(?:SW|OSC|S)$/i, { sec: ['elec'], not: /range|sync|jitter|dither|spread|fold|minimum|programm|clock/i }),
   ilim: S('Strombegrenzung', 'A', 0.005, 200, /(?:current|switch)\s+(?:current\s+)?limit(?:\s+threshold)?/i, /^I\s?(?:LIM|CL|LIMIT)/i, { sec: ['elec'], not: /delay|sourc|\bV(?:CC|DD)\b|\bLDO\b|gate|low[- ]side|sink|negative|input|fold|short|hiccup|valley|PFM|soft|reverse|pre-?charge|average|burst|threshold\s+voltage/i }),
-  tsd: S('Abschalttemperatur', '°C', 90, 250, /thermal\s+shut-?down(?:\s+(?:threshold|temperature))?|over[- ]?temperature\s+(?:shutdown|protection)/i, /^T\s?(?:SD|SHDN)/i, { sec: ['elec', 'abs'], not: /hysteresis|recovery|release/i })
+  tsd: S('Abschalttemperatur', '°C', 90, 250, /thermal\s+shut-?down(?:\s+(?:threshold|temperature))?|over[- ]?temperature\s+(?:shutdown|protection)/i, /^T\s?(?:SD|SHDN)/i, { sec: ['elec', 'abs'], not: /hysteresis|recovery|release/i }),
+  // nur für adressierbare LEDs, gelesen in ledSheet.ts
+  iled: S('Strom je Farbkanal', 'A', 1e-3, 0.1, /^(?!)/)
 }
 
 export interface DsValue extends Fund {
@@ -426,6 +429,7 @@ export function readAll(pages: Page[], p: ReadFor): { values: DsValue[]; gaps: D
   }
   // Hat das Blatt für uns eine eigene Zeile oder Tabelle, zählt die nur durch Ausschluss passende nicht mehr
   const values = settle(out.filter(v => sure.get(v) !== 'weak' || !out.some(o => o.q === v.q && sure.get(o) === 'mine')))
+  const led = ledCurrent(pages, p.mpn); if (led) values.push(led)
   return { values, gaps: gaps.filter((g, i) => !values.some(v => v.q === g.q) && gaps.findIndex(x => x.q === g.q) === i).slice(0, 60) }
 
   function take(cells: Cell[], hd: Head, at: Sec, title: string, page: number, notes: Note[]): void {

@@ -2,6 +2,7 @@
 // Kupfer, für automatisch und von Hand verlegte Platinen gleich. Die Zielbereiche sind Richtwerte aus der Verteilung
 // menschlicher Platinen (Messung vom 25.12.2026), keine Norm. Netze mit großer Fläche (Masse, Versorgungsebene) zählen nicht
 // als Bahnen: Ihre Stücke sind Anbindungen.
+import { DataMemo } from '../datasheet/memo'
 import { isCoaxJack } from '../parts/coax'
 import { viaOn, type Board, type Footprint, type Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
@@ -95,7 +96,7 @@ const byValue = (a: Spot[]) => a.sort((x, y) => y.value - x.value)
 /** Ausdruck „U1.3" */
 const padName = (x: NetPad) => `${x.f.ref || '?'}.${x.p.num}`
 
-const cache = new WeakMap<Board, RouteMetrics>()
+const cache = new DataMemo<Board, RouteMetrics>()
 /** Kennzahlen der Verlegung. Dasselbe Board-Objekt wird nur einmal gerechnet. Wer Bahnen oder Teile ändert, muss (wie überall) ein neues Board-Objekt übergeben. */
 export function routeMetrics(board: Board): RouteMetrics {
   const old = cache.get(board); if (old) return old
