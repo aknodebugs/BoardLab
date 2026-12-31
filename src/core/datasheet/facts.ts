@@ -6,10 +6,10 @@ import { LEVEL_TEXT, OPEN_TEXT, type SheetMatch } from './match'
 import { partOf } from './parts'
 import { SOURCE_TEXT, type SheetSource } from './sources'
 import { fmtNum } from './units'
-import { QUANTITIES, type DsValue, type Quantity, type Unit } from './values'
+import { QUANTITIES, type DsGap, type DsValue, type Quantity, type Unit } from './values'
 
 /** Ein gelesenes Datenblatt, so viel davon, wie die Rechnungen brauchen */
-export interface SheetFacts { key: string; mpn: string; sha: string; source: SheetSource; url?: string; file?: string; at: string; match: SheetMatch; values: DsValue[] }
+export interface SheetFacts { key: string; mpn: string; sha: string; source: SheetSource; url?: string; file?: string; at: string; match: SheetMatch; values: DsValue[]; gaps?: DsGap[] }
 const KNOWN = new Map<string, SheetFacts>()
 let version = 0
 /** Gelesene Datenblätter bekannt machen; Rückgabe: wie viele neu oder geändert sind */

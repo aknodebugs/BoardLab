@@ -6,6 +6,7 @@ import type { Fund } from './types'
 import { isDash, isUnit, normUnit, numTok, toBase } from './units'
 import { stemOf } from './sources'
 import { dskey } from './store'
+import { CASES, familyOf, onlyVariant, partlike, whose, type Family, type Whose } from './variants'
 
 export type Quantity =
   | 'vds' | 'vgs_max' | 'id' | 'idm' | 'rds_on' | 'vgs_th' | 'qg' | 'qgs' | 'qgd' | 'ciss' | 'coss' | 'crss' | 'qrr' | 'trr' | 'vsd'
@@ -36,14 +37,14 @@ export const QUANTITIES: Record<Quantity, Spec> = {
   qg: S('Gate-Ladung gesamt', 'C', 1e-10, 2e-6, /total\s+gate\s+charge|gate\s+charge\s+total/i, /^Q\s?G(?:\(?(?:TOT|T)\)?)?$/i, { sec: ['elec', 'other'], not: /sync|threshold|plateau|at\s+v?th/i }),
   qgs: S('Gate-Source-Ladung', 'C', 5e-11, 1e-6, /gate[- ]*(?:to[- ]*)?source\s+(?:gate\s+)?charge/i, /^Q\s?GS$/i, { sec: ['elec', 'other'] }),
   qgd: S('Gate-Drain-Ladung', 'C', 5e-11, 1e-6, /gate[- ]*(?:to[- ]*)?drain\s*(?:\(?["“]?miller["”]?\)?)?\s*(?:gate\s+)?charge/i, /^Q\s?GD$/i, { sec: ['elec', 'other'] }),
-  ciss: S('Eingangskapazität', 'F', 1e-12, 1e-6, /input\s+capacitance/i, /^C\s?ISS/i, { sec: ['elec', 'other'], not: /reverse|output|transfer|differential|common/i }),
+  ciss: S('Eingangskapazität', 'F', 1e-12, 1e-6, /input\s+capacitance/i, /^C\s?ISS/i, { sec: ['elec', 'other'], not: /^(?!input).*\binput\s+cap|reverse|output|transfer|differential|common/i }),
   coss: S('Ausgangskapazität', 'F', 5e-13, 1e-6, /output\s+capacitance/i, /^C\s?OSS/i, { sec: ['elec', 'other'], not: /effective|energy|time|stab/i }),
   crss: S('Rückwirkungskapazität', 'F', 1e-13, 1e-7, /reverse\s+transfer\s+capacitance/i, /^C\s?RSS/i, { sec: ['elec', 'other'] }),
   qrr: S('Sperrverzugsladung', 'C', 1e-10, 1e-4, /reverse[- ]*recover(?:y|ed)\s+charge/i, /^Q\s?RR/i, { sec: ['elec', 'other'] }),
   trr: S('Sperrverzugszeit', 's', 5e-10, 5e-5, /reverse[- ]*recovery\s+time/i, /^t\s?rr/i, { sec: ['elec', 'other', 'abs'] }),
   vsd: S('Flussspannung der Body-Diode', 'V', 0.2, 3, /(?:diode|source[- ]*drain).*forward\s+(?:on[- ]*)?voltage|source[- ]*(?:to[- ]*)?drain.*voltage/i, /^-?V\s?(?:SD|FSD)/i, { sec: ['elec', 'other'] }),
   vrrm: S('Sperrspannung, Spitze', 'V', 5, 5000, /repetitive\s+(?:peak\s+)?(?:reverse|peak)\s+(?:reverse\s+)?voltage/i, /^V\s?RRM/i, { limit: true, not: /non[- ]?repetitive|coefficient/i }),
-  if_av: S('Durchlassstrom, Mittelwert', 'A', 0.01, 500, /average\s+(?:rectified\s+)?(?:forward\s+)?(?:rectified\s+)?(?:output\s+)?current|average\s+forward\s+(?:rectified\s+)?current|forward\s+rectified\s+current/i, /^I\s?(?:F|O)\(?(?:AV\)?)?$/i, { limit: true, not: /surge|peak|gate|reverse/i }),
+  if_av: S('Durchlassstrom, Mittelwert', 'A', 0.01, 500, /average\s+(?:rectified\s+)?(?:forward\s+)?(?:rectified\s+)?(?:output\s+)?current|average\s+forward\s+(?:rectified\s+)?current|forward\s+rectified\s+current/i, /^I\s?(?:F|O)\(?(?:AV\)?)?$/i, { limit: true, not: /surge|peak|gate|reverse|^(?!.*(?:forward|rectif)).*output/i }),
   ifsm: S('Stoßstrom', 'A', 0.1, 20000, /(?:surge|non[- ]?repetitive).*(?:forward\s+)?(?:surge\s+)?current/i, /^I\s?FSM/i, { limit: true, not: /reverse|gate/i }),
   vf: S('Flussspannung', 'V', 0.1, 6, /(?<!drain\s)(?<!diode\s)forward\s+voltage/i, /^V\s?(?:F|FM)\d?$/i, { not: /body|source|drain|coefficient|base/i }),
   ir: S('Sperrstrom', 'A', 1e-10, 1, /reverse\s+(?:leakage\s+)?current/i, /^I\s?(?:R|RM)$/i, { sec: ['elec', 'other'], not: /recovery|surge|peak\s+reverse\s+recovery|gate|emitter|collector/i }),
@@ -61,14 +62,14 @@ export const QUANTITIES: Record<Quantity, Spec> = {
   rth_jl: S('Wärmewiderstand Sperrschicht–Anschluss', 'K/W', 1, 500, /junction[- ]*(?:to[- ]*)?(?:lead|solder(?:ing)?\s*point|terminal|pin)/i, undefined, { not: /characteri[sz]ation|ambient/i }),
   psi_jt: S('Kennwert ψJT', 'K/W', 0.01, 100, /junction[- ]*to[- ]*top\s+characteri[sz]ation/i),
   psi_jb: S('Kennwert ψJB', 'K/W', 0.5, 200, /junction[- ]*to[- ]*board\s+characteri[sz]ation/i),
-  vin: S('Versorgungsspannung, Betriebsbereich', 'V', 0.5, 150, /^(?:.*\b)?(?:(?:input|supply|operating(?:\s+(?:input|supply))?|power\s+supply|VIN|VCC|VDD)\s+)+voltage(?:\s+range)?/i, /^V\s?(?:IN|CC|DD|S|I|M|BAT|\+)$/i, { sec: ['rec', 'elec'], not: /low|high|logic|differential|common|offset|threshold|lockout|UVLO|under|over|enable|\bEN\b|output|ripple|rejection|I\/O|digital|analog|reference|hysteresis|clamp|noise|bias|boot|ramp|slew|dropout|headroom|start|minimum|maximum|driver|receiver|control|bus|\bpin\b|external|sense|charge\s+pump|gate/i }),
+  vin: S('Versorgungsspannung, Betriebsbereich', 'V', 0.5, 150, /^(?:.*\b)?(?:(?:input|supply|operating(?:\s+(?:input|supply))?|power\s+supply|VIN|VCC|VDD)\s+)+voltage(?:\s+range)?/i, /^V\s?(?:IN|CC|DD|S|I|M|BAT|\+)$/i, { sec: ['rec', 'elec'], not: /backup|battery\s+backup|low|high|logic|differential|common|offset|threshold|lockout|UVLO|under|over|enable|\bEN\b|output|ripple|rejection|I\/O|digital|analog|reference|hysteresis|clamp|noise|bias|boot|ramp|slew|dropout|headroom|start|minimum|maximum|driver|receiver|control|bus|\bpin\b|external|sense|charge\s+pump|gate/i }),
   vin_abs: S('Versorgungsspannung, Grenzwert', 'V', 1.5, 200, /^(?:maximum\s+)?(?:(?:input|supply|power\s+supply|VIN|VCC|VDD)\s+)+voltage(?:\s+range)?(?:,?\s*V\s?(?:IN|CC|DD|S))?$/i, /^V\s?(?:IN|CC|DD|S)$/i, { sec: ['abs'], limit: true, not: /differential|logic|enable|output|I\/O|common|digital|any|other|control|driver|receiver|bus|\bpin\b|sense|boot|gate/i }),
   iout: S('Ausgangsstrom, Betriebsbereich', 'A', 0.001, 100, /^(?:continuous\s+|maximum\s+)?output\s+current/i, /^I\s?(?:O|OUT)$/i, { sec: ['rec'], not: /high|low|short|limit|sink|source|leak/i }),
   iq: S('Ruhestrom', 'A', 1e-8, 0.2, /quiescent\s+(?:supply\s+)?current|(?:operating|supply)\s+(?:supply\s+)?current|no[- ]load\s+(?:supply\s+)?current/i, /^I\s?(?:Q|CC|DD|S|GND)$/i, { sec: ['elec'], not: /shut-?\s?down|stand-?by|sleep|idle|disabled?|output|peak|limit|sink|source|input\s+bias|dynamic|short|leak|power[- ]down|additional|change|variation|low[- ]power|low\s+battery|UVLO|\bEN\b\s*=?\s*(?:0|low|GND)|hibernate|backup|transmi|receiv|DC\s+signal|AC\s+signal|charge\s+pump|gate\s+driv|alert/i }),
-  vref: S('Referenzspannung', 'V', 0.1, 10, /(?:feedback|reference|FB)\s+(?:regulation\s+)?(?:voltage|reference)|voltage\s+reference|^V\s?(?:REF|FB)\b/i, /^V\s?(?:REF|FB|ADJ)$/i, { sec: ['elec'], not: /positive|external|range|current|accuracy|line|load|regulation(?!\s+voltage)|coefficient|threshold|over|under|UVLO|tolerance|drift|change|external|input|output|noise|dropout|PG|good|soft|divider|reference\s+input/i }),
+  vref: S('Referenzspannung', 'V', 0.1, 10, /(?:feedback|reference|FB)\s+(?:regulation\s+)?(?:voltage|reference)|voltage\s+reference|^V\s?(?:REF|FB)\b/i, /^V\s?(?:REF|FB|ADJ)$/i, { sec: ['elec'], not: /tracking|comparator|positive|external|range|current|accuracy|line|load|regulation(?!\s+voltage)|coefficient|threshold|over|under|UVLO|tolerance|drift|change|external|input|output|noise|dropout|PG|good|soft|divider|reference\s+input/i }),
   vdo: S('Spannungsabfall (Dropout)', 'V', 0.005, 5, /drop[- ]?out\s+voltage/i, /^V\s?(?:DO|DROP|DIF)/i, { sec: ['elec'], not: /threshold|hysteresis/i }),
   fsw: S('Schaltfrequenz', 'Hz', 1e4, 2e7, /(?:switching|oscillator|oscillation|operating)\s+frequency/i, /^[fF]\s?(?:SW|OSC|S)$/i, { sec: ['elec'], not: /range|sync|jitter|dither|spread|fold|minimum|programm|clock/i }),
-  ilim: S('Strombegrenzung', 'A', 0.005, 200, /(?:current|switch)\s+(?:current\s+)?limit(?:\s+threshold)?/i, /^I\s?(?:LIM|CL|LIMIT)/i, { sec: ['elec'], not: /delay|low[- ]side|sink|negative|input|fold|short|hiccup|valley|PFM|soft|reverse|pre-?charge|average|burst|threshold\s+voltage/i }),
+  ilim: S('Strombegrenzung', 'A', 0.005, 200, /(?:current|switch)\s+(?:current\s+)?limit(?:\s+threshold)?/i, /^I\s?(?:LIM|CL|LIMIT)/i, { sec: ['elec'], not: /delay|sourc|\bV(?:CC|DD)\b|\bLDO\b|gate|low[- ]side|sink|negative|input|fold|short|hiccup|valley|PFM|soft|reverse|pre-?charge|average|burst|threshold\s+voltage/i }),
   tsd: S('Abschalttemperatur', '°C', 90, 250, /thermal\s+shut-?down(?:\s+(?:threshold|temperature))?|over[- ]?temperature\s+(?:shutdown|protection)/i, /^T\s?(?:SD|SHDN)/i, { sec: ['elec', 'abs'], not: /hysteresis|recovery|release/i })
 }
 
@@ -87,7 +88,7 @@ export interface DsValue extends Fund {
   /** Spalte einer Ausführung, aus der der Wert stammt */
   variant?: string
 }
-export interface ReadFor { mpn: string; maker?: string; pkg?: string; level?: string }
+export interface ReadFor { mpn: string; maker?: string; pkg?: string; level?: string; /** Titel des PDFs */ title?: string }
 
 // ---------------------------------------------------------------- Kopfzeilen
 
@@ -97,8 +98,6 @@ interface Head { cols: Col[]; paramX: number; symX?: number; condX?: number; uni
 const HW: Record<string, string> = { MIN: 'min', MINIMUM: 'min', TYP: 'typ', TYPICAL: 'typ', NOM: 'typ', MAX: 'max', MAXIMUM: 'max', VALUE: 'value', VALUES: 'value', RATING: 'value', RATINGS: 'value', LIMIT: 'value', LIMITS: 'value', UNIT: 'unit', UNITS: 'unit', SYMBOL: 'sym', SYMBOLS: 'sym', SYM: 'sym', CONDITIONS: 'cond', CONDITION: 'cond', TEST: 'cond', NOTE: 'cond', NOTES: 'cond', PARAMETER: 'param', PARAMETERS: 'param', CHARACTERISTIC: 'param', CHARACTERISTICS: 'param', METRIC: 'param', THERMAL: 'param', DESCRIPTION: 'param', ITEM: 'param' }
 const mid = (t: Tok) => (t.x + t.x2) / 2
 const word = (s: string) => HW[s.replace(/[.:,()\/]/g, '').replace(/\d$/, '').toUpperCase()]
-const PARTLIKE = /^[A-Z0-9][A-Za-z0-9\-/]{2,24}$/
-const partlike = (s: string) => { const t = s.replace(/[,;:()]/g, ''); return PARTLIKE.test(t) && /\d/.test(t) && /[A-Z]/.test(t) && !isUnit(t) && !numTok(t) && !word(t) }
 
 /** Kopf einer Tabelle: eine Zeile mit den üblichen Wörtern, dazu direkt anliegende Zeilen, die nur aus solchen bestehen („Values“ über „Min. Typ. Max.“) */
 function headAt(L: Line[], i: number): Head | undefined {
@@ -160,7 +159,7 @@ const secOf = (l: Line): Sec | undefined => l.toks.length > 22 || /(?:\.\s*){6}/
 
 // ---------------------------------------------------------------- Zeilen
 
-interface Cell { y: number; h: number; param: string; sym: string; cond: string; vals: { x: number; v: number; to?: number; pm?: boolean; col: Col }[]; unit?: string; unitX?: number; stray: number; text: string }
+interface Cell { /** hochgestellte Verweise „(1)“ neben der Zeile */ marks?: string; y: number; h: number; param: string; sym: string; cond: string; vals: { x: number; v: number; to?: number; pm?: boolean; col: Col }[]; unit?: string; unitX?: number; stray: number; text: string }
 const isSub = (l: Line, body: number) => l.h <= body * 0.82
 /** Tiefgestellte Zeichen („V“ mit „GS“ darunter) wieder an ihr Formelzeichen hängen: Sie stehen als eigene, etwas tiefere Zeile im PDF */
 function joinSubs(lines: Line[]): Line[] {
@@ -350,12 +349,13 @@ function groupsOf(cells: Cell[]): Group[] {
   return out
 }
 
+const ONE_CASE = new RegExp(CASES.source)
 /** Spalte dieser Ausführung oder dieses Gehäuses; null = nicht zu entscheiden */
-function pickVariant(cols: Col[], p: ReadFor): Col | null {
+function pickVariant(cols: Col[], p: ReadFor, f: Family): Col | null {
   if (cols.length === 1 && !cols[0].names?.some(partlike)) return cols[0]
   const key = dskey(p.mpn), stem = dskey(stemOf(p.mpn)), score = new Map<Col, number>()
   // Stehen Gehäuse über den Spalten, ist ein Typname dort nur die Überschrift aller Spalten
-  const cases = cols.filter(c => c.names?.some(n => CASES.test(n))).length >= 2
+  const cases = cols.filter(c => c.names?.some(n => ONE_CASE.test(n) || (/^[A-Z]{1,4}$/.test(n) && f.codes.has(n)))).length >= 2
   if (!cases) for (const c of cols) for (const n of c.names ?? []) {
     const k = dskey(n); if (!k) continue
     if (partlike(n)) { if (key === k || (key.startsWith(k) && k.length >= Math.min(5, stem.length))) score.set(c, Math.max(score.get(c) ?? 0, 100 + k.length)) }
@@ -372,49 +372,44 @@ function pickVariant(cols: Col[], p: ReadFor): Col | null {
   return top.length === 1 ? top[0][0] : null
 }
 
-/** Nennt die Zeile ein Gehäuse („T Package“, „SO8“, „DPAK“), muss es unseres sein. Wissen wir unseres nicht, gilt die Zeile nicht */
-const CASES = /\b(SOT-?\d{2,3}(?:-\d)?|SC-?\d{2}|SOD-?\d{3}|TO-?\d{2,3}(?:-\d)?(?:AB|F)?|D2-?PAK|D-?PAK|I2?PAK|SM[ABC]F?|[VMTSH]*SO(?:IC|P)?-?\d{0,2}|P?DIP-?\d*|W?[VUX]?QFN-?\d*|D?DFN-?\d*|LQFP-?\d*|TSSOP-?\d*|MSOP-?\d*)\b|\b([A-Z0-9]{1,4})\s+(?:Package|Suffix)\b/i
-function otherCase(text: string, p: ReadFor): boolean {
-  const m = text.match(CASES); if (!m) return false
-  const flat = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^D2PAK.*/, 'TO263').replace(/^DPAK.*/, 'TO252').replace(/^P?DIP/, 'DIP').replace(/^SO(?:IC|P)?(?=\d|$)/, 'SO').replace(/^(TO\d{3})(?:AB|F|\d)$/, '$1').replace(/^(SOT\d{2})\d$/, '$1')
-  if (m[2] && !/^(?:JEDEC|SMD|THE|THIS|EACH)$/i.test(m[2])) return !dskey(p.mpn).slice(dskey(stemOf(p.mpn)).length).replace(/(?:RG4|G4|G|T4G|TR|R|T)$/, '').endsWith(m[2].toUpperCase())
-  const mine = p.pkg?.replace(/_/g, ' ').match(CASES)?.[1]
-  return !m[1] ? false : !mine || flat(mine) !== flat(m[1])
-}
+/** Größe, die im Blatt steht, aber nicht sicher zu unserem Teil gehört */
+export interface DsGap { q: Quantity; page: number; why: string }
+/** Funktionsblöcke: „BUCK REGULATOR“ in einem Gatetreiber beschreibt nicht das Bauteil, sondern einen Zusatz, den nicht jede Ausführung hat */
+const BLOCKS = [/regulator|converter|buck|boost|step-?(?:down|up)|switcher|LDO|SMPS|switching\s+controller/i, /charger|charging/i, /(?<!error\s)(?:amplifier|op-?amp|opamp)/i, /comparator/i, /charge\s+pump/i]
+const PART_LEVEL = new Set<Quantity>(['vref', 'fsw', 'ilim', 'rds_on', 'iq', 'iout', 'vdo', 'hfe', 'vin', 'vin_abs', 'tsd'])
+/** Ohne den Messstrom sagen diese Größen nichts */
+const NEEDS_POINT = new Set<Quantity>(['hfe', 'vce_sat', 'vf', 'vsd', 'vdo'])
 
-/** Fremder Typ im Titel der Tabelle („LM358B electrical characteristics“ beim LM358A)? */
-function foreignTitle(text: string, p: ReadFor, own = 0): boolean {
-  const key = dskey(p.mpn), stem = dskey(stemOf(p.mpn)), names = text.split(/[\s,;:()/]+|\.{2,}|…/).filter(partlike).map(dskey).filter(k => k.length >= 4)
-  // Verwandt ist auch, was gleich beginnt und eine andere Zahl trägt („LM139“ neben „LM339“); „LMx39“ meint alle
-  const letters = stem.match(/^[A-Z]{2,}/)?.[0], wild = text.match(/\b[A-Z]{1,4}x+\d*[A-Zx]*\b/g)?.some(w => new RegExp('^' + w.replace(/x+$/, '').replace(/x/g, '.')).test(key))
-  const kin = names.filter(k => k.startsWith(stem.slice(0, Math.max(3, stem.length - 3))) || (!!letters && k.match(/^[A-Z]+(?=\d{3})/)?.[0] === letters))
-  if (wild && !own) return false
-  // Hat unsere Ausführung im Blatt eigene Tabellen („LM339B“), gelten die der übrigen („LM339“) nicht
-  return kin.length > 0 && !kin.some(k => (key.startsWith(k.replace(/X+$/, '')) && k.length >= own) || k.startsWith(key))
-}
-
-export function readValues(pages: Page[], p: ReadFor): DsValue[] {
+export const readValues = (pages: Page[], p: ReadFor): DsValue[] => readAll(pages, p).values
+export function readAll(pages: Page[], p: ReadFor): { values: DsValue[]; gaps: DsGap[] } {
+  const fam = familyOf(p.mpn, p.pkg, pages, p.title), gaps: DsGap[] = []
+  const about = (p.title ?? '').length > 15 ? p.title! : (pages[0]?.lines ?? []).slice(0, 6).map(l => l.text).join(' ')
   const text1 = pages.slice(0, 40).map(pg => pg.lines.map(l => l.text).join('\n')).join('\n')
   const sf = !/[Ωµμ]/.test(text1) || /R[qQ]J[AC]/.test(text1)
   // Fehlt das µ im ganzen Blatt, obwohl Milli- und Nanowerte dastehen, ist es beim Schreiben des PDF verloren gegangen: „ID = 250 A“ meint dann 250 µA
   const noMicro = !/[µμ]/.test(text1) && /\bnA|\bmA/.test(text1) && /onsemi|on semiconductor|fairchild|semiconductor components industries|=\s*[-–−]?250\s*A\b/i.test(text1)
-  const mpnKey = dskey(p.mpn), ownTitle = Math.max(0, ...pages.flatMap(pg => pg.lines).filter(l => l.toks.length < 20 && secOf(l)).flatMap(l => l.text.split(/[\s,;:()/]+/).filter(partlike).map(dskey)).filter(k => k.length > dskey(stemOf(p.mpn)).length && mpnKey.startsWith(k)).map(k => k.length))
   const out: DsValue[] = []
-  let sec: Sec = 'other', secPage = 0
+  /** Wie fest ist eine Zeile unsere? „weak“ nur durch Ausschluss („Non-V devices“) */
+  const sure = new Map<DsValue, 'mine' | 'weak' | ''>(), w0of = (m: Map<Cell, Whose>) => { const l = [...m.values()].map(w => w.s); return l.includes('mine') ? 'mine' : l.includes('weak') ? 'weak' : '' }
+  let sec: Sec = 'other', secPage = 0, title = ''
+  // Kopf- und Fußzeilen („MC7800, MC7800A, NCV7800“ auf jeder Seite) sind keine Tabellentitel
+  const often = new Map<string, number>(); for (const pg of pages) for (const t of new Set(pg.lines.map(l => l.text))) often.set(t, (often.get(t) ?? 0) + 1)
+  const running = (l: Line) => (often.get(l.text) ?? 0) >= Math.max(3, pages.length * 0.3) && !/characteristics|ratings|conditions/i.test(l.text)
   for (const pg of pages) {
     const heights = pg.lines.map(l => l.h).sort((a, b) => a - b), body = heights[Math.floor(heights.length / 2)] ?? 8
-    const L = joinSubs(pg.lines).filter(l => !isSub(l, body))
-    if (pg.page - secPage > 1) sec = 'other'
-    let title = ''
+    const joined = joinSubs(pg.lines), L = joined.filter(l => !isSub(l, body)), marks = marksOf(joined.filter(l => isSub(l, body)), L)
+    if (pg.page - secPage > 1) { sec = 'other'; title = '' }
+    const notes = notesOf(pg)
+    let floor = 0, titleAt = -1
     for (let i = 0; i < L.length; i++) {
-      const s = secOf(L[i]); if (s) { sec = s; secPage = pg.page; title = L[i].text }
+      const s = secOf(L[i]); if (s) { sec = s; secPage = pg.page; const near = titleAt >= floor && i - titleAt <= 3; title = near || /continued|cont\W/i.test(L[i].text) ? `${title} ${L[i].text}`.slice(-500) : L[i].text; if (!near) titleAt = i }
       const hd = headAt(L, i); if (!hd) continue
       if (sec !== 'other') secPage = pg.page
-      const upper = L.slice(Math.max(0, hd.from - 4), hd.from).map(l => l.text).join(' ')
+      const upper = L.slice(Math.max(floor, titleAt, hd.from - 4), hd.from).filter(l => !running(l)).map(l => l.text).join(' ')
       let end = hd.to + 1
       const cells: Cell[] = []
       let secHere = sec
-      const flush = () => { if (cells.length) take(cells.splice(0), hd, secHere, `${title} ${upper}`, pg.page) }
+      const flush = () => { if (cells.length) take(cells.splice(0), hd, secHere, `${title} ${upper}`, pg.page, notes) }
       for (; end < L.length; end++) {
         const l = L[end], h2 = headAt(L, end); if (h2) break
         const prev = L[end - 1]; if (prev.y - l.y > l.h * 7) break
@@ -423,26 +418,50 @@ export function readValues(pages: Page[], p: ReadFor): DsValue[] {
         // Andere Art von Abschnitt: Dessen Tabelle hat einen eigenen Kopf, unsere Spalten gelten dort nicht
         if (s2 && s2 !== secHere && l.toks.length <= 12 && !cellOf(l, hd, sf).vals.length) break
         if (s2 && !cellOf(l, hd, sf).vals.length) { flush(); secHere = sec = s2; secPage = pg.page; title = l.text; continue }
-        cells.push(cellOf(l, hd, sf))
+        cells.push({ ...cellOf(l, hd, sf), ...(marks.has(l) ? { marks: marks.get(l) } : {}) })
       }
       flush()
-      i = end - 1
+      i = end - 1; floor = end
     }
   }
-  return settle(out)
+  // Hat das Blatt für uns eine eigene Zeile oder Tabelle, zählt die nur durch Ausschluss passende nicht mehr
+  const values = settle(out.filter(v => sure.get(v) !== 'weak' || !out.some(o => o.q === v.q && sure.get(o) === 'mine')))
+  return { values, gaps: gaps.filter((g, i) => !values.some(v => v.q === g.q) && gaps.findIndex(x => x.q === g.q) === i).slice(0, 60) }
 
-  function take(cells: Cell[], hd: Head, at: Sec, title: string, page: number): void {
-    if (foreignTitle(title, p, ownTitle)) return
+  function take(cells: Cell[], hd: Head, at: Sec, title: string, page: number, notes: Note[]): void {
+    const above = whose(title, fam, true), foreign = above.s === 'other' ? above.what : ''
     const several = new Set(hd.cols.map(c => c.group)).size > 1 && hd.cols.some(c => c.kind !== 'variant' && c.kind !== 'value')
-    const variants = hd.cols[0].kind === 'variant', mine = variants ? pickVariant(hd.cols, p) : null
-    for (const g of groupsOf(cells)) {
+    const variants = hd.cols[0].kind === 'variant', picked = variants ? pickVariant(hd.cols, p, fam) : null
+    const mine = picked && whose((picked.names ?? []).filter(partlike).join(', '), fam).s !== 'other' ? picked : null
+    // Steht dort, wo sonst der Name steht, nur eine Ausführung („LM386N-4“, „V devices“), gehört die Zeile zum Namen darüber, darunter oder daneben
+    for (const c of cells) if (c.param && c.vals.length && onlyVariant(c.param, fam)) { c.cond = `${c.param}${c.cond ? ' ' + c.cond : ''}`; c.param = '' }
+    const groups = groupsOf(cells); let under = '', block = false
+    for (const g of groups) {
+      if (!g.bound.length && g.name && !/[=<>≤≥]/.test(g.name)) {
+        // Zwischenüberschrift: gilt bis zur nächsten
+        const h = whose(g.name, fam), b = BLOCKS.filter(b => b.test(g.name))
+        if (h.s !== 'none' || b.length || !/[a-z]/.test(g.name) || /characteristics|parameters|supply|section/i.test(g.name)) { under = h.s === 'other' ? h.what : ''; block = b.length > 0 && !b.some(b => b.test(about)) }
+      }
       if (!g.bound.length || (!g.name && !g.sym)) continue
       const spec = specFor(g.name, g.sym, at); if (!spec) continue
       const [q, sp] = spec
-      if ((sp.unit === 'K/W' || q === 'pd') && g.bound.some(c => otherCase(`${g.name} ${c.cond}`, p))) continue
+      const gap = (why: string) => { gaps.push({ q, page, why }) }
+      if (foreign || under) { gap(`gilt für „${foreign || under}“`); continue }
+      if (block && PART_LEVEL.has(q)) { gap('gehört zu einem Zusatzblock, den nicht jede Ausführung hat'); continue }
+      // Ist der Name der Zeile nur ihre Ausführung, steht nicht fest, zu welcher Größe sie gehört
+      if (onlyVariant(g.name, fam) || (q === 'rds_on' && /^R\s?DS\s?\(?on\)?$|^$/i.test(g.name) && groups.some(x => x !== g && /resistance/i.test(x.name) && Math.abs(x.top - g.top) < g.label[0].h * 10))) { gap('Name der Zeile nicht sicher'); continue }
+      // Steht direkt darunter nur noch eine Bauform oder Ausführung („SO8“), gehört sie zu dieser Zeile
+      const next = groups[groups.indexOf(g) + 1], tail = next && !next.bound.length && g.bot - next.top <= g.label[0].h * 1.7 && onlyVariant(next.name, fam) ? next.name : ''
+      const label = whose(`${g.label.filter(c => !c.vals.length).map(c => c.param).join(' ')} ${g.sym} ${tail}`, fam)
+      if (label.s === 'other') { gap(`gilt für „${label.what}“`); continue }
+      const beside = around(g, groups, cells, fam), besideOf = beside.map(c => whose(c.text, fam)), rowOf = new Map(g.bound.map(c => { const w = noted(whose(c.text, fam), c, notes, fam); return [c, w.s === 'none' && label.s === 'mine' ? label : w] }))
+      const depends = besideOf.some(x => x.s !== 'none') || [...rowOf.values()].some(x => x.s !== 'none'), strong = [...besideOf, ...rowOf.values()].some(x => x.s === 'mine')
       const units = new Set(g.cells.map(c => c.unit).filter((u): u is string => !!u))
       const rows: DsValue[] = []; let doubt = false
       for (const c of g.bound) {
+        // Unterscheidet das Blatt diese Größe nach Ausführung, zählt nur die Zeile, die unsere nennt
+        const w0 = rowOf.get(c)!
+        if (depends && !(w0.s === 'mine' || (w0.s === 'weak' && !strong))) { gap(w0.what ? `gilt für „${w0.what}“` : `je Ausführung verschieden: „${besideOf.concat([...rowOf.values()]).find(x => x.what)?.what ?? ''}“`); continue }
         if (c.stray) { doubt = true; continue }
         let vals = c.vals, variant: string | undefined
         if (variants) {
@@ -488,15 +507,17 @@ export function readValues(pages: Page[], p: ReadFor): DsValue[] {
         if (OFF.test(cond) && (q === 'iq' || q === 'vref')) { doubt = true; continue }
         if ((q === 'vin' || q === 'vin_abs') && otherPin(`${g.name} ${g.sym} ${cond}`)) continue
         if (q === 'iq' && /^I\s?(?:CC|DD)\s?[2-9A-Z]/.test(g.sym)) continue
-        const short = [...cond.matchAll(/['’‘`](\d{2,4})\b/g)].map(m => m[1]); if (short.length && !short.some(n => stemOf(p.mpn).endsWith(n))) continue
-        // Die Zeile gilt laut Bedingung nur für bestimmte Typen: Unserer muss dabei sein
-        const only = `${g.name} ${cond}`.split(/[\s,;:()/]+/).filter(partlike).map(dskey).filter(k => k.startsWith(dskey(stemOf(p.mpn)).slice(0, 4))); if (only.length && !only.some(k => dskey(p.mpn) === k || dskey(p.mpn).replace(/^(.*\d[AB]?)[A-Z]{1,4}\d?$/, '$1') === k)) continue
+        const extra = whose(cond, fam); if (extra.s === 'other') { gap(`gilt für „${extra.what}“`); continue }
+        if (NEEDS_POINT.has(q) && !/\bI\s?[A-Z]{0,3}\s*[=@]\s*[-–−]?\s*\.?\d|(?<![A-Za-z0-9.])\d+(?:\.\d+)?\s*[mµu]?A(?:dc|mps?)?\b/i.test(`${cond} ${g.name}`)) { gap('Messbedingung nicht sicher gelesen'); doubt = true; continue }
+        // Neben der Zeile stehen weitere Werte derselben Größe, die sich nicht zuordnen ließen: Eine allein ist dann nicht sicher
+        if (!cond && !c.param && !c.sym && beside.length) { gap('mehrere Zeilen, die richtige steht nicht fest'); continue }
         if (cond) { v.cond = cond.slice(0, 160); const n = condOf(cond, sf); if (n) v.at = n }
         rows.push(v)
       }
       // Mehrere Zeilen einer Größe ohne unterscheidbare Bedingung: Welche gilt, steht nicht fest
       if (rows.length > 1 && new Set(rows.map(r => r.cond ?? '')).size < rows.length) continue
       if (doubt && rows.length && !rows.every(r => r.cond)) continue
+      for (const r of rows) sure.set(r, w0of(rowOf) === 'weak' ? 'weak' : w0of(rowOf) === 'mine' || above.s === 'mine' ? 'mine' : '')
       out.push(...rows)
     }
   }
@@ -510,6 +531,46 @@ export function readValues(pages: Page[], p: ReadFor): DsValue[] {
     if (sym && s.sym && !s.sym.test(sym.replace(/[\s_]/g, '')) && Object.values(QUANTITIES).some(o => o !== s && o.sym?.test(sym.replace(/[\s_]/g, '')))) return undefined
     return [q, s]
   }
+}
+interface Note { mark: string; text: string }
+/** Fußnoten einer Seite, die eine Ausführung nennen könnten: „(1) These values apply only to the D package.“ */
+function notesOf(pg: Page): Note[] {
+  const out: Note[] = []; let last: Note | undefined
+  for (const l of pg.lines) {
+    const m = l.text.match(/^(?:notes?:?\s*)?\(?(\d{1,2})(?:\)|\.|:)\s+(\S.{8,})/i)
+    if (m) out.push(last = { mark: m[1], text: m[2] }); else if (last && last.text.length < 600 && l.toks.length > 4) last.text += ' ' + l.text; else last = undefined
+  }
+  return out
+}
+/** Hochgestellte Verweise „(1)“ stehen im PDF als eigene kleine Zeile; sie gehören zur Zeile dicht darunter */
+function marksOf(small: Line[], L: Line[]): Map<Line, string> {
+  const out = new Map<Line, string>()
+  for (const s of small) {
+    const m = s.text.match(/\(\d{1,2}\)/g); if (!m) continue
+    const to = L.filter(l => s.y - l.y > -1 && s.y - l.y < l.h * 0.9).sort((a, b) => b.y - a.y)[0]; if (to) out.set(to, `${out.get(to) ?? ''} ${m.join(' ')}`)
+  }
+  return out
+}
+/** Verweist die Zeile auf eine Fußnote, gilt auch, was dort über Ausführungen steht */
+function noted(w: Whose, c: Cell, notes: Note[], f: Family): Whose {
+  if (w.s === 'other') return w
+  for (const m of `${c.text} ${c.marks ?? ''}`.matchAll(/\((?:notes?\s*)?(\d{1,2})\)/gi)) for (const n of notes) if (n.mark === m[1]) { const x = whose(n.text, f); if (x.s === 'other') return x }
+  return w
+}
+/** Zeilen mit Werten direkt über und unter einer Größe, die zu keiner anderen gehören – oder deren „Name“ nur eine Ausführung ist */
+function around(g: Group, groups: Group[], cells: Cell[], f: Family): Cell[] {
+  const own = new Set([...g.cells, ...g.label, ...g.bound]), at = cells.map((c, i) => own.has(c) ? i : -1).filter(i => i >= 0), out: Cell[] = []
+  for (const step of [-1, 1]) {
+    for (let i = (step < 0 ? at[0] : at[at.length - 1]) + step, n = 0; i >= 0 && i < cells.length && n < 8; i += step, n++) {
+      const c = cells[i], o = groups.find(o => o !== g && (o.label.includes(c) || o.bound.includes(c)))
+      if (o && !onlyVariant(o.name, f)) break
+      if (!c.vals.length || /\bpins?\b/i.test(c.text)) continue
+      // Deutlich näher an einer anderen Größe: Dann gehört die Zeile dorthin
+      const far = (x: Group) => Math.max(0, c.y - x.top, x.bot - c.y)
+      if (!groups.some(x => x !== g && x.name && !onlyVariant(x.name, f) && far(x) < far(g) * 0.8)) out.push(c)
+    }
+  }
+  return out.concat(g.cells.filter(c => c.vals.length && !g.bound.includes(c)))
 }
 function quoteOf(g: Group, c: Cell): string {
   const label = g.label.includes(c) ? '' : g.label.map(x => x.text).join(' ') + ' … '

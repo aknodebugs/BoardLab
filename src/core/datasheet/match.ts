@@ -22,15 +22,17 @@ export interface SheetMatch {
 export const OPEN_TEXT = 'Ausführung im Datenblatt nicht gefunden'
 export type MatchResult = { ok: true; match: SheetMatch } | { ok: false; why: string }
 
-interface Word { raw: string; key: string; page: number; /** im Kopf der ersten Seite oder im Titel */ head: boolean }
+interface Word { raw: string; key: string; page: number; /** im Kopf der ersten Seite oder im Titel */ head: boolean; /** nur als Verwandter genannt („pin-to-pin compatible with …“) */ aside: boolean }
+const ASIDE = /compatible|replace|successor|alternative|see\s+also|instead|ersatz\s/i
 /** Wörter mit Ziffern, wie sie Teilenummern bilden; Platzhalter (kleines x) bleiben klein */
 function wordsOf(pages: DsPageText[], title: string): Word[] {
   const out: Word[] = []
   const take = (text: string, page: number, head: boolean) => {
-    for (const raw of text.split(/[\s,;:()[\]{}"“”„'|/\\®™]+/)) {
+    for (const l of text.split('\n')) for (const raw of l.split(/[\s,;:()[\]{}"“”„'|/\\®™]+/)) {
       const t = raw.replace(/^[^A-Za-z0-9]+|[^A-Za-z0-9]+$/g, '')
-      if (t.length < 3 || t.length > 40 || !/[A-Za-z]/.test(t)) continue
-      out.push({ raw: t, key: t.replace(/[^A-Za-z0-9]/g, '').replace(/x/g, '?').toUpperCase(), page, head })
+      // „LSM6DS3TR-“ am Zeilenende ist ein getrenntes Wort, keine Teilenummer
+      if (t.length < 3 || t.length > 40 || !/[A-Za-z]/.test(t) || /[A-Za-z0-9][-‑–]$/.test(raw)) continue
+      out.push({ raw: t, key: t.replace(/[^A-Za-z0-9]/g, '').replace(/x/g, '?').toUpperCase(), page, head, aside: ASIDE.test(l) })
     }
   }
   if (title) take(title, 1, true)
@@ -50,16 +52,23 @@ const fits = (w: string, key: string): boolean => {
 
 const esc = (t: string) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 /** Reine Verpackungskürzel am Ende (Rolle, bleifrei): ändern am Bauteil nichts */
-const PACKING = /(?:-?(?:T[13]G|T4G|R2G|TRPBF|TRLPBF|TRL|PBF|REEL7?|RL7?|RG4|G4|E4|TR|TP|7F|13F|NOPB|T|R|G))$/
+const PACKING = /(?:-?(?:T[13]G|T4G|R2G|TRPBF|TRLPBF|TRL|PBF|REEL7?|RL7?|RG4|G4|E4|TR|TP|7F|13F|NOPB))$/
+/** Ein einzelner Buchstabe ist nur ganz am Ende eine Verpackung („DDAR“). In „MMBT3904T-7“ steht das T vor der Rolle: eine andere Bauform */
+const LAST = /[TRG]$/
+/** Gehäusekürzel aus einem Buchstaben, wie sie üblich sind */
+const LONE = /^[DPNJTKSWMU]$/
+const PACK_WORD = String.raw`(?:SOIC|TSSOP|VSSOP|MSOP|SSOP|SOP|SOT|SO|PDIP|CDIP|DIP|QFN|WQFN|VQFN|SON|WSON|VSON|DFN|QFP|TO|BGA|DSBGA|LGA|LCCC|CFP)`
 /**
  * Was von der Teilenummer hinter dem gefundenen Namen übrig ist, muss das Blatt kennen: Gehäusekürzel („DDA“), Ausführung, Zusatz am Ende. Sonst
  * könnte es ein Schwesterblatt sein – derselbe Messwiderstand mit und ohne Zusatz „18“ hat ein eigenes Blatt und die doppelte Leistung.
  * Rückgabe: der unerklärte Rest, leer = alles erklärt.
  */
 function unexplained(rest: string, name: string, words: Word[], all: string): string {
-  const token = (t: string) => t.length > 1 ? new RegExp(`(?:^|[^A-Za-z0-9])${esc(t)}(?![A-Za-z0-9])`).test(all)
-    // Ein einzelner Buchstabe steht überall; er zählt nur neben einem Gehäuse
-    : new RegExp(`\\(${esc(t)}\\)|\\b${esc(t)}\\s*\\(?(?:SO|PDIP|DIP|TO|TS|SOT|package|suffix)|(?:SOIC|PDIP|SOP|package|suffix)[^\\n]{0,12}\\b${esc(t)}\\b`, 'i').test(all)
+  // Ein, zwei Buchstaben stehen überall; sie zählen nur neben einem Gehäuse oder als Endung, die das Blatt erklärt
+  // „A“ oder „B“ allein ist nie ein Gehäuse, „(A)“ meist Ampere: Dafür braucht es das Wort „suffix“ oder „package“ daneben
+  const word = (t: string) => `(?<![A-Za-z0-9-])${esc(t)}\\s+(?:[Pp]ackage|PACKAGE|[Ss]uffix|SUFFIX)|(?:[Pp]ackage|[Ss]uffix)[^\\n]{0,12}(?<![A-Za-z0-9-])${esc(t)}(?![A-Za-z0-9])`
+  const token = (t: string) => new RegExp(t.length === 1 && !LONE.test(t) ? word(t) : t.length > 2 ? `(?:^|[^A-Za-z0-9])${esc(t)}(?![A-Za-z0-9])`
+    : `\\(${esc(t)}\\)|(?<![A-Za-z0-9])${esc(t)}\\s*\\(\\s*[A-Z]{0,2}${PACK_WORD}|(?<![A-Za-z0-9-])${esc(t)}\\s+(?:[Pp]ackage|PACKAGE|[Ss]uffix|SUFFIX)|${PACK_WORD}[-0-9 ]{0,4}(?:\\s*[,(]\\s*|\\s+)${esc(t)}(?![A-Za-z0-9])${t.length > 1 ? `|(?<![A-Za-z0-9])${esc(t)}\\s*=\\s*[A-Za-z(]` : ''}|(?:[Pp]ackage|[Ss]uffix)[^\\n]{0,12}(?<![A-Za-z0-9-])${esc(t)}(?![A-Za-z0-9])`).test(all)
   // Bauteile mit Wert in der Nummer: Wert und Toleranz sind keine Ausführung, der Zusatz dahinter schon
   const val = rest.match(/^(?:R\d{2,4}|L\d{3}|\d{1,3}[RKML]\d{0,3}|\d{3,4})(?=[A-Z])/)
   if (val) {
@@ -68,8 +77,12 @@ function unexplained(rest: string, name: string, words: Word[], all: string): st
     const code = extra ? tail.slice(0, -2) : tail
     return !code || token(code) || (code.length > 1 && token(code.slice(1))) || code.length === 1 ? '' : code
   }
+  // „T = LQFP“, „6 = Industrial“: Bestellschlüssel, der jedes Zeichen einzeln erklärt
+  const spelled = (t: string) => /^[A-Z]\d$/.test(t) && new RegExp(`(?<![A-Za-z0-9])${t[0]}\\s*=\\s*[A-Z]{0,5}${PACK_WORD}[\\s\\S]*(?<![A-Za-z0-9])${t[1]}\\s*=\\s*[A-Za-z]`).test(all)
+  const known = (t: string) => !t || token(t) || spelled(t) || words.some(w => w.key.startsWith(dskey(name) + t))
+  if (known(rest) || ((rest.length > 1 ? LAST : /^[RG]$/).test(rest) && known(rest.slice(0, -1)))) return ''
   let t = rest
-  for (let n = 0; n < 3; n++) { if (!t || token(t) || words.some(w => w.key.startsWith(dskey(name) + t))) return ''; const s = t.replace(PACKING, ''); if (s === t) break; t = s }
+  for (let n = 0; n < 3; n++) { const s = t.replace(PACKING, ''); if (s === t) break; if (known(t = s)) return '' }
   return t
 }
 
@@ -113,8 +126,10 @@ export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages
   const all = pages.map(p => p.text).join('\n'), words = wordsOf(pages, title), pkg = packageOf(part.pkg, all)
   const done = (level: MatchLevel, w: { raw: string; page: number }, rest = '', open = ''): MatchResult => ({ ok: true, match: { level, found: w.raw, page: w.page, ...(rest ? { rest } : {}), ...(open ? { open } : {}), ...(pkg ? { pkg } : {}) } })
   // 1. die ganze Nummer, auch wenn das PDF sie mit Bindestrich oder Leerzeichen trennt
-  const exact = words.filter(w => w.key === key || (first.length >= 5 && w.key === first))
-  const loose = exact.length ? [] : pages.filter(p => key.length >= 6 && dskey(p.text).includes(key))
+  const exact = words.filter(w => !w.aside && (w.key === key || (first.length >= 5 && w.key === first)))
+  // … aber nie als Anfang eines längeren Namens: In „AO3400A“ steht nicht der AO3400
+  const spaced = new RegExp(`(?<![A-Za-z0-9])${[...key].join('[^A-Za-z0-9\\n]{0,2}')}(?![-‑–]?[A-Za-z0-9])`, 'i')
+  const loose = exact.length ? [] : pages.filter(p => key.length >= 6 && dskey(p.text).includes(key) && p.text.split('\n').some(l => !ASIDE.test(l) && spaced.test(l)))
   const enough = (l: Word[]) => l.some(w => w.head) || new Set(l.map(w => w.page)).size >= 2 || l.length >= 3 || pages.length <= 3
   if (exact.length && (enough(exact) || key.length >= 8)) return done('genau', exact.find(w => w.head) ?? exact[0], key.startsWith(exact[0].key) ? key.slice(exact[0].key.length) : '')
   if (loose.length) return done('genau', { raw: part.mpn, page: loose[0].page })
@@ -122,17 +137,25 @@ export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages
   const both = words.flatMap(w => { const g = w.raw.match(/^([A-Za-z0-9-]{4,}?)(?:\.{2,}|…)([A-Z0-9]{1,4})$/), a = g ? dskey(g[1]) : ''; return g && a.length >= Math.min(stem.length, 5) && key.startsWith(a) && key.endsWith(g[2]) && key.length > a.length + g[2].length ? [{ w, a, name: g[1] }] : [] })
   if (both.length && enough(both.map(x => x.w))) { const x = both[0], rest = key.slice(x.a.length); return done('familie', x.w, rest, unexplained(rest, x.name, words, all)) }
   // 2. der Typ ohne Gehäuse und Verpackung, auch mit Platzhaltern (STM32G431xB)
-  const begins = words.filter(w => w.key.length >= Math.min(stem.length, 5) && fits(w.key, key) && w.key.length >= stem.length)
+  const begins = words.filter(w => !w.aside && w.key.length >= Math.min(stem.length, 5) && fits(w.key, key) && w.key.length >= stem.length)
   if (stem.length >= 4 && begins.length && enough(begins)) {
-    const best = begins.reduce((a, b) => b.key.length > a.key.length || (b.key.length === a.key.length && b.head && !a.head) ? b : a)
+    // Steht nur ein Platzhalter für unseren Typ da („TPS6290x“), beschreiben die Werte vielleicht einen anderen der Reihe
+    const exact = begins.filter(w => !w.key.slice(0, stem.length).includes('?')), wild = !exact.length && !words.some(w => w.key.startsWith(stem))
+    const best = (exact.length ? exact : begins).reduce((a, b) => b.key.length > a.key.length || (b.key.length === a.key.length && b.head && !a.head) ? b : a)
     const rest = key.slice(best.key.length)
     // TLV1117LV33 ist nicht der TLV1117, 74LVC… nicht 74HC…: Solche Kürzel hinter der Zahl machen einen anderen Typ daraus
     if (OTHER_TYPE.test(rest)) return { ok: false, why: `Das PDF nennt ${best.raw}, aber nicht ${part.mpn}.` }
-    if (rest.length <= 10) return done('familie', best, rest, unexplained(rest, best.raw, words, all))
+    // Nennen Titel und Kopfzeilen unseren Typ nicht und das Blatt ihn auch sonst kaum („pin-to-pin compatible with TPS62140“, „PCM5100“ nur neben „PCM5100A“), beschreibt das Blatt einen anderen
+    const top = wordsOf([{ page: 2, text: pages[0].text.split('\n').slice(0, 14).join('\n') }], title), named = top.some(w => !w.aside && w.key.length >= 3 && /\d/.test(w.key) && (fits(w.key, key) || w.key.startsWith(key))) || (new Set(begins.map(w => w.page)).size >= 3 && !top.some(w => w.key.startsWith(stem) && /^[A-Z]/.test(w.key.slice(stem.length)))) || !top.some(w => /\d{2}/.test(w.key) && w.key.slice(0, 3) === key.slice(0, 3))
+    if (rest.length <= 10) return done('familie', best, rest, wild || !named ? stem : unexplained(rest, best.raw, words, all))
   }
   // Das Blatt nennt eine längere Fassung desselben Typs (Bestellnummern LM358DR2G, wir haben LM358)
-  const longer = words.filter(w => w.key.startsWith(key) && !/^\d/.test(w.key.slice(key.length)))
-  if (key.length >= 5 && longer.length && enough(longer)) return done('familie', longer.find(w => w.head) ?? longer[0])
+  const longer = words.filter(w => !w.aside && w.key.startsWith(key) && !/^\d/.test(w.key.slice(key.length)))
+  if (key.length >= 5 && longer.length && enough(longer)) {
+    // Dahinter darf nur Gehäuse oder Verpackung stehen: Der AO3400A ist nicht der AO3400
+    const plain = longer.find(w => !unexplained(w.key.slice(key.length), part.mpn, [], all) || LONE.test(w.key.slice(key.length).replace(PACKING, '')))
+    return done('familie', plain ?? longer.find(w => w.head) ?? longer[0], '', plain ? '' : part.mpn)
+  }
   // 3. Baureihe: MMSZ5221B … MMSZ5259B, wenn mindestens drei Geschwister derselben Bauart im Blatt stehen und keines anders heißt
   const m = stem.match(/^([A-Z]{2,}\d*?)(\d{2,3})$/)
   if (m && m[1].length >= 3) {
