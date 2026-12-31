@@ -67,6 +67,12 @@ console.log('Schraubanschluss')
   ok(k.style === 'bolt' && near(k.h, 9.6) && /Schraubanschluss/.test(k.label), `vier starke Beine an einem Netz: Schraubanschluss, ${k.h} mm hoch laut Datei`)
   ok(classify(part('XG1', four.map((p, i) => ({ ...p, net: 1 + i % 2 })), { lib: 'Eigen:TH-4_L11.0-W11.0' })).style !== 'bolt', 'verschiedene Netze: kein Schraubanschluss')
 }
+console.log('Poti mit waagerechter Achse')
+{
+  const legs3 = [pad('1', 0, -2.5), pad('2', 0, 0), pad('3', 0, 2.5)], shape = (x1: number): Footprint['localGraphics'] => [{ layer: 'F.SilkS', shape: { t: 'poly', pts: [{ x: -5, y: -5.5 }, { x: x1, y: -5.5 }, { x: x1, y: 5.5 }, { x: -5, y: 5.5 }], w: 0.1, fill: false } }]
+  const k = classify(part('RV1', legs3, { lib: 'Eigen:RES-ADJ-TH_RK09L12B0', localGraphics: shape(22) })), t = classify(part('RV2', legs3, { lib: 'Eigen:RES-ADJ-TH_3296W', localGraphics: shape(5) }))
+  ok(k.style === 'knob' && k.flat === true && k.open === 0 && k.h > 8, 'Achse liegt und zeigt über die Pads hinaus: Poti, kein Trimmer'); ok(t.style === 'trim', 'Trimmer bleibt Trimmer')
+}
 console.log('Nur aufgedruckte Teile')
 {
   const text = (t: string, x: number, y: number, o: Partial<TextItem> = {}): TextItem => ({ layer: 'F.SilkS', text: t, at: { x, y }, rot: 0, size: 1.5, thickness: 0.2, mirror: false, ...o })

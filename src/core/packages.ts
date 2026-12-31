@@ -435,7 +435,10 @@ function recognise(c: Ctx): PkgInfo {
   if (/^POTENTIOMETER/.test(lib) || has(/POTENTIOMETER|(?:^|[:_-])POT(?:[-_\d]|$)|TRIM_?POT|TRIMMER|RES-ADJ|(?:^|[:_])(?:RV0?9|RV16|RK0?9|RK163|3006|3296|3362|3386|3266|TC33|ST32|PT\d\d|PTV09|RS\d{2}1)/) && !has(/C_TRIMMER/) || ref === 'RV' && n === 3 && lay.form !== 'two' || /^(?:R|RV|P|POT|VR|U)$/.test(ref) && n >= 3 && lay.thru >= 3 && /(?:^|[^A-Z])(?:RK0?9|RK1[014]\d?|RK163|PTV09|3296|3386|3362)/.test(value)) {
     const o = outline(0.6)
     if (has(/SLIDE|FADER|RS60|PTA|(?:^|[:_])RS\d{2}1/)) return mk('pot', o, 7, 60, 'Schiebepotentiometer', { style: 'fader' })
-    if (has(/TRIM|3362|3296|3386|3006|3266|3299|32\d\d|TC33|ST32|SMD|PT\d\d|BOURNS_3[23]|RES-ADJ|VISHAY_T|PIHER_T/) || lay.thru === 0) {
+    // „RES-ADJ-TH_RK09L…": verstellbar heißt auch das Poti mit Achse. Reicht sein Umriss weit über die Pads hinaus, liegt die Achse waagerecht
+    const shaft = has(/(?:^|[:_])(?:RK0?9|RK1[0146]|RV0?9|RV16|PTV09)/) && lay.thru > 0, across = shaft && long(o) > short(o) * 1.7
+    if (across) return mk('pot', o, 9.5, 60, 'Potentiometer', { style: 'knob', flat: true, open: opening(o) })
+    if (!shaft && has(/TRIM|3362|3296|3386|3006|3266|3299|32\d\d|TC33|ST32|SMD|PT\d\d|BOURNS_3[23]|RES-ADJ|VISHAY_T|PIHER_T/) || lay.thru === 0) {
       return mk('pot', o, lay.thru === 0 ? (short(o) < 3.6 ? 1.6 : 3.5) : has(/3296|3299/) ? (lying ? 5 : 10) : has(/3006/) ? 4.8 : has(/3266/) ? 6.7 : has(/HORIZONTAL/) ? 8 : 5, 60, 'Trimmer', { style: 'trim' })
     }
     // stehend zählt die Achse: beim RK09K endet sie je nach Ausführung 15 bis 20 mm über der Platine
