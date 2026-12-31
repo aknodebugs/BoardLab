@@ -211,7 +211,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     { path: z.string().describe('¦Pfad der PDF-Datei'), mpn: z.string().max(100).optional().describe('¦Teilenummer, z. B. "TPS54360"; Standard: aus dem Dokument erkannt') }, a => s.datasheetImport(a))
   tool('datasheet_search', 'In den zugeordneten Datenblättern suchen; Treffer mit Seite und Ausschnitt; ohne query die Liste der Datenblätter.¦ source sagt, ob im Volltext oder nur im gespeicherten Auszug gesucht wurde.',
     { query: z.string().min(2).max(200).optional().describe('¦alle Wörter müssen auf der Seite vorkommen'), mpn: z.string().optional().describe('¦nur dieses Datenblatt'), limit: z.number().int().min(1).max(50).optional().describe('Standard 12') }, a => a.query ? s.datasheetSearch({ ...a, query: a.query }) : { datasheets: s.datasheetList() }, true)
-  tool('datasheet_list', 'Dem Projekt zugeordnete Datenblätter mit Teilenummer, Bauteilen und Umfang des Gelesenen; jetzt datasheet_search ohne query.', {}, () => s.datasheetList(), true)
+  tool('datasheet_list', 'Dem Projekt zugeordnete Datenblätter mit Teilenummer, Bauteilen und Umfang des Gelesenen; jetzt datasheets mit action status.', {}, () => s.datasheetList(), true)
 
   // Platine
   tool('list_components', 'Bauteile auf der Platine mit Lage (mm), Drehung, Seite; mit ref auch die Pads mit Netz¦ (ohne ref bis 40 Bauteile ebenso).', { ref: z.string().optional().describe('¦nur dieses Bauteil'), ...paging }, a => page(s.listComponents(a), a), true)
