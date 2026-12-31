@@ -12,7 +12,7 @@ import { netCurrents } from '../current/ampacity'
 import { KICAD_CP } from '../pkgNames'
 import { PART_META } from '../design/partMeta.gen'
 import { lcscOf, mpnOf } from '../export/jlc'
-import { capOf } from '../export/partNumber'
+import { capOf, coilOf } from '../export/partNumber'
 import { catalogLimits } from '../parts/catalog'
 import { classify, type PkgInfo } from '../packages'
 import { partValue } from '../circuit/values'
@@ -587,7 +587,7 @@ function regulators(c: LimitCtx, add: ReturnType<typeof collector>) {
     if (g.topo !== 'buck' && g.topo !== 'boost' || !g.sw || !g.inp) continue
     const L = c.on(g.sw).map(q => q.f).find(x => /^(L|DR)$/.test(prefix(x)) && c.nets(x).length === 2); if (!L) continue
     coils.add(L)
-    const h = partValue(L, 'H').value, vi = c.v(g.inp), vo = c.v(g.out), isat = fieldAmps(L, /sat/i), amp = isat ?? h?.amps ?? fieldAmps(L, /current|strom/i) ?? catalogLimits(L)?.amps, fsw = row?.fsw
+    const h = partValue(L, 'H').value, vi = c.v(g.inp), vo = c.v(g.out), isat = fieldAmps(L, /sat/i), amp = isat ?? h?.amps ?? fieldAmps(L, /current|strom/i) ?? catalogLimits(L)?.amps ?? coilOf(mpnOf(L.props) || L.value)?.amps, fsw = row?.fsw
     const S = { rule: 'derate-isat', what: 'Spitzenstrom der Speicherdrossel', unit: 'A', share: c.prof.isat, refs: [L.ref, f.ref], source: `ΔI = Uaus · (1 − Uaus/Uein) / (L · f) beim Abwärtswandler, Uein · (1 − Uein/Uaus) / (L · f) beim Aufwärtswandler${row?.fsw ? `; Schaltfrequenz ${row.src}` : ''}; Reserve als Richtwert` }
     if (!h || !fsw || !vi || !vo || vi <= 0 || vo <= 0) { add(L, { ...S, limit: amp, missing: !fsw ? 'Schaltfrequenz des Reglers nicht bekannt' : !h ? 'Induktivität nicht lesbar' : NO_V }); continue }
     const buck = vo < vi, dI = buck ? vo * (1 - vo / vi) / (h.v * fsw) : vi * (1 - vi / vo) / (h.v * fsw), peak = (io: number) => (buck ? io : io * vo / (0.9 * vi)) + dI / 2
@@ -606,8 +606,8 @@ function regulators(c: LimitCtx, add: ReturnType<typeof collector>) {
       else add(q.f, { ...W, value: rip, limit: own, missing: NO_I })
     }
   }
-  for (const f of c.parts) if (/^(L|FB)$/.test(prefix(f)) && !coils.has(f) && c.nets(f).length === 2 && c.nets(f).some(n => (c.v(n) ?? 0) > 0)) {
-    const n = c.nets(f), i = through(c, n), amp = partValue(f, 'H').value?.amps ?? partValue(f, 'Ω').value?.amps ?? fieldAmps(f, /current|strom/i) ?? catalogLimits(f)?.amps, I = { rule: 'derate-current', what: 'Strom durch Spule oder Ferrit', unit: 'A', share: c.prof.isat, source: 'Nennstrom aus Wert oder Bauteilfeld; Reserve als Richtwert, weil Ferrite schon weit unter dem Nennstrom an Wirkung verlieren' }
+  for (const f of c.parts) if (/^(L|FB)$/.test(prefix(f)) && !coils.has(f) && c.nets(f).length === 2 && c.nets(f).some(n => (c.v(n) ?? 0) > 0 || !c.gnd(n) && c.amps(n) !== undefined)) {
+    const n = c.nets(f), i = through(c, n), amp = partValue(f, 'H').value?.amps ?? partValue(f, 'Ω').value?.amps ?? fieldAmps(f, /current|strom/i) ?? catalogLimits(f)?.amps ?? coilOf(mpnOf(f.props) || f.value)?.amps, I = { rule: 'derate-current', what: 'Strom durch Spule oder Ferrit', unit: 'A', share: c.prof.isat, source: 'Nennstrom aus Wert oder Bauteilfeld; Reserve als Richtwert, weil Ferrite schon weit unter dem Nennstrom an Wirkung verlieren' }
     if (i === undefined || !amp) add(f, { ...I, value: i, limit: amp, missing: i === undefined ? NO_I : 'Nennstrom fehlt', inputs: askAmps(c, n) })
     else add(f, { ...I, value: i, limit: amp, detail: `${show(i, 'A')} eingetragen, Nennstrom ${show(amp, 'A')}.`, todo: 'Typ mit höherem Nennstrom nehmen.' })
   }

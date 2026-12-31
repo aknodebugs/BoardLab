@@ -17,7 +17,7 @@ const buck = (o: { fb?: string; out?: string; en?: string; coil?: string; boot?:
 const FET = (ref: string, g: string, d: string, s: string, v = 'AO3400A'): P => [ref, v, SOT, `1/G:${g} 2/S:${s} 3/D:${d}`]
 const bridge = (bus: string, low = 'GND'): P[] => [['J1', 'Klemme', 'TB', `1:${bus} 2:GND 3:${low}`], FET('Q1', 'GH', bus, 'MITTE'), FET('Q2', 'GL', 'MITTE', low), ['U1', 'Treiber', 'SOIC-8', '1/VCC:+12V 2/GND:GND 3/HO:GH 4/LO:GL 5/VS:MITTE 6/VB:VB'], ['J3', 'Klemme', 'TB', '1:+12V 2:GND']]
 
-const amp = (boot: string, coil: string) => mk([J('PVCC'), ['U1', 'TPA3118D2', 'HTSSOP-32', '1/PVCC:PVCC 2/GND:GND 3/OUTPL:SW 4/BSPL:BS'], ['C9', boot, C, '1:BS 2:SW'], ['L1', coil, L, '1:SW 2:SPK'], ['C1', '680nF 50V', C, '1:SPK 2:GND'], ['J2', 'Lautsprecher', 'TB', '1:SPK 2:GND']], [['PVCC', 24, 20, 25]], { SPK: 3.3 })
+const amp = (boot: string, coil: string) => mk([J('PVCC'), ['U1', 'TPA3118D2', 'HTSSOP-32', '1/PVCC:PVCC 2/GND:GND 3/OUTPL:SW 4/BSPL:BS'], ['C9', boot, C, '1:BS 2:SW'], ['L1', coil, L, '1:SW 2:SPK'], ['C1', '680nF 50V', C, '1:SPK 2:GND'], ['J2', 'Lautsprecher', 'TB', '1:SPK 2:GND']], [['PVCC', 24, 20, 25]], { SW: 2.7, SPK: 2.7 })
 
 /** [Name, erwartete Regel oder undefined für eine bekannte Lücke, heil, fehlerhaft] */
 const FAELLE: [string, string | undefined, Board, Board][] = [
@@ -41,9 +41,9 @@ const FAELLE: [string, string | undefined, Board, Board][] = [
   ['Vorwiderstand der Z-Diode an der negativen Schiene', 'zener-feed', ...(['4.7k', '1k'].map(r => mk([['J1', 'Klemme', 'TB', '1:VN 2:GND'], ['R1', r, 'Resistor_SMD:R_1206_3216Metric', '1:VN 2:ZN'], ['D1', 'BZT52C13', 'Diode_SMD:D_SOD-123', '1/K:GND 2/A:ZN']], [['VN', -35, -40, -27]])) as [Board, Board])],
   ['Bootstrap-Kondensator des Reglers tausendfach zu klein', 'boot-cap', mk(buck()), mk(buck({ boot: '22pF' }))],
   ['Speicherdrossel des Reglers für zu wenig Strom', 'derate-isat', mk(buck(), [], { '3V3': 2 }), mk(buck({ coil: '15uH 1A' }), [], { '3V3': 2 })],
+  ['Drossel am Verstärkerausgang für zu wenig Strom', 'derate-current', amp('220nF 50V', '10uH 5A'), amp('220nF 50V', '10uH 1A')],
   // ---- noch nicht gefunden: Dafür fehlt eine Regel, zuständig ist bis dahin der geführte Prüfdurchgang
   ['Bootstrap-Kondensator des Verstärkers tausendfach zu klein', undefined, amp('220nF 50V', '10uH 5A'), amp('22pF 50V', '10uH 5A')],
-  ['Drossel am Verstärkerausgang für zu wenig Strom', undefined, amp('220nF 50V', '10uH 5A'), amp('220nF 50V', '10uH 1A')],
   ['Bürde am Stromwandler fehlt', undefined, ...([true, false].map(b => mk([['J1', 'CT', 'TB', '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 8/PA0:CT1'], ...(b ? [['R1', '10', R, '1:CT1 2:BIAS'] as P] : []), ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']])) as [Board, Board])],
   ['Pull-up am Fehlerausgang fehlt', undefined, ...([true, false].map(b => mk([J('+3V3'), ['U1', 'DRV8323RS', 'QFN-48', '1/NFAULT:NFAULT 2/GND:GND'], ['U2', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 25/PB12:NFAULT'], ...(b ? [['R1', '10k', R, '1:NFAULT 2:+3V3'] as P] : [])])) as [Board, Board])],
   ['Messeingänge für Plus und Minus vertauscht', undefined, ...([['SHUNT', 'GND'], ['GND', 'SHUNT']].map(([p, n]) => mk([J('+24V'), ['U1', 'DRV8323RS', 'QFN-48', `11/SPA:${p} 12/SNA:${n} 2/GND:GND 6/VM:+24V`], ['RS1', '1m', 'Resistor_SMD:R_2512_6332Metric', '1:SHUNT 2:GND']])) as [Board, Board])]
@@ -56,7 +56,7 @@ for (const [name, rule, fine, broken] of FAELLE) {
   if (rule) { const hit = b.find(f => f.rule === rule); if (hit) hits++; const same = a.filter(f => f.rule === rule); noise += same.length; ok(hit && !same.length, `${name}: ${hit ? hit.title : `nicht gefunden (${rule}); stattdessen ${fresh.map(f => f.rule).join() || 'nichts'}`}${same.length ? ' – auch an der heilen Schaltung' : ''}`) }
   else { gaps++; ok(!fresh.length, `Lücke, ${name}: ${fresh.length ? `wird jetzt gefunden (${fresh.map(f => f.rule).join()}), Fall zu den Treffern nehmen` : 'noch nicht gefunden'}`) }
 }
-const HITS = 20, NOISE = 0
+const HITS = 21, NOISE = 0
 ok(hits >= HITS && noise <= NOISE, `${hits} von ${FAELLE.length} Fehlerbildern gefunden, ${gaps} bekannte Lücken, ${noise} Fehlalarme an den heilen Schaltungen`)
 if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
 console.log('\nalle Prüfungen bestanden')

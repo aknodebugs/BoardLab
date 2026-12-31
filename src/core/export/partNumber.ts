@@ -102,6 +102,10 @@ const KIND: Record<string, RegExp> = {
   C2286: /(?=.*\b(?:rot|red)\b)(?=.*LED_0603)/i, C165948: /USB_C_Receptacle_HRO_TYPE-C-31-M-12/i, C231329: /SW_SPST_B3U-1000P/i, C240840: /FanPinHeader_1x04/i, C585350: /Molex_104031/i,
   C20625731: /(?=.*\b12(?:[.,]0+)?\s*MHz)(?=.*3225-4Pin)/i, C2682775: /(?=.*\b8(?:[.,]0+)?\s*MHz)(?=.*3225-4Pin)/i, C105366: /(?=.*\b10\s*mΩ)(?=.*2512)/i, C424093: /MCP73831-?T?-?2/i, C2653552: /VNH5019A/i
 }
+/** Speicherdrossel: Nennstrom aus der Nummer. TDK schreibt ihn bei SLF, VLF und VLCF hinter die Toleranz: „SLF6025T-100M1R0“ = 10 µH, ± 20 %, 1,0 A (Bestellschlüssel, allgemeine Kenntnis) */
+export function coilOf(mpn: string): { amps: number } | undefined {
+  const m = /^(?:SLF|VLF|VLCF)\d{4,6}[A-Z]*-\d{3}[KMNY](\d)?R(\d{1,2})(?=-|$)/i.exec(mpn); return m ? { amps: +`${m[1] ?? 0}.${m[2]}` } : undefined
+}
 /** Sicherung: Nennstrom und Spannung aus der Nummer („0451005.MRL“ = 5 A, „1812L050/30PR“ = 0,5 A bis 30 V) */
 export function fuseOf(mpn: string): { amps: number; volts?: number; body: RegExp } | undefined {
   // Littelfuse: Reihe und dreistelliger Strom mit Komma (0452005. = 5 A, 0452.500 = 0,5 A, 045201.5 = 1,5 A); 0215 bis 0218 sind 5 × 20 mm für 250 V

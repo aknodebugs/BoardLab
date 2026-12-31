@@ -20,6 +20,7 @@
 //   MOSFET              P = I² · Rds(on) bei 125 °C · D, bei PWM dazu ½ · U · I · (tr + tf) · f
 //   Diode               P = Uf(I) · I; am Schaltregler mit Leitanteil 1 − D, im Brückengleichrichter zweimal Uf
 //   Spule               P = I² · DCR
+import { smallDiode } from '../current/loadPath'
 import { seedOrigin } from '../parts/db'
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
@@ -506,7 +507,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         }
         const s = seriesCurrent(nets, f)
         if (s) {
-          const bad = tooMuch(s, d?.ifMax, 'dem Höchststrom')
+          const small = smallDiode(f), bad = tooMuch(s, d?.ifMax ?? (small < 100 ? small : undefined), 'dem Höchststrom')
           if (bad) return open(bad, `Strom durch ${f.ref}`, askI('Strom'), { amp })
           const n = bridge ? 2 : 1, i = s.i * s.share, vf = v.at(i), w = n * vf * i
           return {

@@ -1,6 +1,6 @@
 // Nennwerte des bestellten Teils: aus der Teilenummer des Herstellers und aus dem Katalogtext (Text hier frei erfunden, im Aufbau wie bei JLCPCB).
 //   npx tsx tests/nennwerte.ts
-import { capOf, fuseOf } from '../src/core/export/partNumber'
+import { capOf, coilOf, fuseOf } from '../src/core/export/partNumber'
 import type { Board } from '../src/core/model'
 import { catalogLimits, forgetCatalog, learnCatalog, readCatalog } from '../src/core/parts/catalog'
 import { deratingChecks, orderedVolts, ratedVolts } from '../src/core/review/derating'
@@ -63,5 +63,6 @@ console.log('Widerspruch zwischen Wert und bestelltem Teil')
   ok(cl(a)?.severity === 'warn', 'reicht das bestellte Teil an 24 V nicht: Warnung'); ok(cl(b('470uF 35V', 'XT470UF16V90RV0085', '+5V'))?.severity === 'info', 'reicht es an 5 V: Hinweis')
   ok(!cl(b('470uF 35V', 'RVE470UF35V167RV084')) && !cl(b('470uF 25V', 'RVE470UF35V167RV084')), 'gleich oder besser als der Wert: still')
 }
+ok(coilOf('SLF6025T-100M1R0-PF')?.amps === 1 && coilOf('VLCF4020T-100MR85')?.amps === 0.85 && !coilOf('SWPA8040S100MT') && !coilOf('SLF6025T-100M'), 'Nennstrom der Spule aus der Nummer: 1R0 = 1 A, R85 = 0,85 A, sonst nichts geraten')
 forgetCatalog(); ok(catalogLimits({ props: { LCSC: 'C900001' } }) === undefined, 'ohne Katalog: nichts')
 console.log(failed ? `\n${failed} FEHLER` : '\nNennwerte: alles in Ordnung'); process.exit(failed ? 1 : 0)

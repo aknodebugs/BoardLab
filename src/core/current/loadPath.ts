@@ -21,7 +21,7 @@ const CLAMP = /TVS|ESD|SMAJ|SMBJ|SMCJ|SMF\d|SM8S|P6KE|1\.5KE|5KP|PESD|USBLC|SRV0
 const SMALL_BJT = /MMBT|PMBT|BC8[0-9]{2}|2N[23]\d{3}|DT[AC]\d|S8[05]50|SS8[05]50|MMUN/i
 
 /** Dauerstrom kleiner Dioden aus dem Namen (A); alles andere gilt als groß genug */
-const smallDiode = (f: Footprint) => /^(1N4148|1N914|LL4148|BA[VSTLW]\d|RB\d|SD103)/i.test(f.value) ? 0.3 : +(/^(?:ES|US|RS|SS|SK|S|MUR|SM|B)(\d)[A-Z\d]{1,3}(?!\d)/i.exec(f.value)?.[1] ?? 1e9)
+export const smallDiode = (f: Footprint) => /^(1N4148|1N914|LL4148|BA[VSTLW]\d|RB\d|SD103)/i.test(f.value) ? 0.3 : +(/^(?:ES|US|RS|SS|SK|S|MUR|SM|B)(\d)[A-Z\d]{1,3}(?!\d)/i.exec(f.value)?.[1] ?? 1e9)
 /** Treiber: Ein Anschluss führt direkt oder über einen Widerstand an das Gate eines MOSFETs. Sein Versorgungs- und Masseanschluss trägt nur den Gatestrom */
 function drivers(board: Board): Set<Footprint> {
   const had = driverMemo.get(board); if (had) return had
