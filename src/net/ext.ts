@@ -14,6 +14,7 @@ import { JLC_PARTS_MAX } from '../core/export/bomPrice'
 import { toEnglish } from '../core/library/words'
 import { matchKicad, type MatchItem } from './fpMatch'
 import { existsSync } from 'node:fs'
+import { homeDir, readJson } from './heim'
 import { isFile, onPath } from './programs'
 import { loadPublic, readCapped } from './safeFetch'
 import { assertOnline, isOffline, OfflineError, setOffline, withOfflineFile } from './offline'
@@ -377,6 +378,11 @@ async function answerExt(method: string, route: string, body: string, ctx: ExtCt
       if (!codes.length) return fail('Keine gültige LCSC-Nummer', 400)
       if (codes.length > JLC_PARTS_MAX) return fail(`Höchstens ${JLC_PARTS_MAX} Nummern je Anfrage`, 400)
       const list: Record<string, unknown>[] = [], missing: string[] = [], failed: string[] = [], stale: Record<string, string> = {}
+      // kept=1: nur was schon auf der Platte liegt, egal wie alt und ohne Anfrage nach außen (Nennwerte veralten nicht). Der MCP-Server legt im eigenen Datenordner ab.
+      if (q('kept') === '1') {
+        for (const code of codes) { const o = [ctx.libDir, homeDir()].map(d => readJson<Record<string, unknown>>(join(d, 'online', 'jlc-parts', code + '.json'))).find(o => String(o?.componentCode ?? '').toUpperCase() === code); if (o) list.push(o); else missing.push(code) }
+        return json({ data: { componentPageInfo: { list, total: list.length } }, missing, failed })
+      }
       let asked = false
       for (const code of codes) {
         const file = join(ctx.libDir, 'online', 'jlc-parts', code + '.json')

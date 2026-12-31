@@ -86,6 +86,7 @@ import type { FirmwareRun } from '@core/firmware/cosim'
 import { transpile } from '@core/firmware/transpile'
 import { simChecks } from '@core/circuit/measure'
 import { autoPowers, effectivePowers, userFromEffective } from '@core/thermal/autoPower'
+import { useCatalogNotes } from './partPrices'
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
 import { noEnd, type FlowRun } from './flowRun'
@@ -756,12 +757,13 @@ export function App() {
   }, [simCfg, simLive])
   const simFindings = useMemo(() => board && circuit.b && simData && simPower ? simChecks(board, pkgs, lib, circuit.b, simData.i, simPower) : NO_FINDINGS, [board, pkgs, lib, circuit.b, simData, simPower])
   // Verlustleistung je Bauteil automatisch (Simulation vor Formel vor typischem Wert); powers bleiben die eigenen Werte
+  const katalog = useCatalogNotes(board, tab === 'flow') // Einschaltwiderstand, Drosselwiderstand, Nennströme aus dem Katalog
   const autoPower = useMemo(() => {
     if (!board) return []
     // Die Lasten an den Pins fließen bewusst nicht als Netzstrom in die Schätzung: Sie nimmt für Bauteile in Reihe den
     // ganzen Netzstrom an – für einen 100-kΩ-Teiler am Versorgungsnetz ergäbe das absurde Werte.
     try { return autoPowers({ board, pkgs, lib, sim: simPower, ext: simCfg.ext, connPins: simCfg.connPins, connExpert: simCfg.connExpert, ambient: settings.ambient, loss: lossOf(board) }) } catch { return [] }
-  }, [board, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient])
+  }, [board, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient, katalog]) // eslint-disable-line react-hooks/exhaustive-deps
   const effPowers = useMemo(() => effectivePowers(autoPower, powers), [autoPower, powers])
   const setEffPowers = useCallback((next: Record<string, number>) => setPowers(userFromEffective(next, autoPower, powers)), [autoPower, powers])
   const setOnePower = useCallback((ref: string, w: number | undefined) => setPowers(p => { const n = { ...p }; if (w === undefined || !Number.isFinite(w) || w < 0) delete n[ref]; else n[ref] = Math.round(w * 1e6) / 1e6; return n }), [])

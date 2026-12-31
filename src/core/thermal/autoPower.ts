@@ -475,7 +475,8 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     if (g && (g.hi <= top || g.firm)) return { ...g, quiet }
     if (!g && !quiet) return undefined
     // Ein bedrahtetes Leistungsgehäuse sitzt oft am Kühlkörper: Dort begrenzt nur die Schaltung
-    if (g && r.path === 'air' && !quiet) return g
+    // Eine Grenze, bei der es über 300 K wärmer würde, sagt nichts: Dann bleibt die Leistung offen
+    if (g && r.path === 'air' && !quiet) return g.hi * perWatt(r) <= 300 ? g : undefined
     g ??= { w: 0.1 * top, hi: top, note: '', basis: { method: '' } }
     const hi = top, w = Math.min(g.w, quiet ? 0.1 * top : 0.3 * top)
     return { w, hi, quiet, vague: true, note: `höchstens ${fmtW(hi)}, mehr hält das Bauteil nicht aus; die Schaltung grenzt den Strom nicht enger ein`, basis: { ...g.basis, method: 'Nennleistung des Bauteils als Obergrenze', hi, inputs: [{ name: 'Nennleistung', value: `höchstens ${fmtW(hi)}`, trust: 'geschaetzt' }], limits: [...(g.basis.limits ?? []), 'Ob das Bauteil überlastet ist, zeigt diese Schätzung nicht.'] } }

@@ -1,11 +1,13 @@
 // Falsche Entwarnungen: Jede Ausnahme von einer Warnung braucht eine geprüfte Bedingung. Je Fall einer, in dem gewarnt werden muss, und einer, der
 // zu Recht still bleibt.   npx tsx tests/entwarnung.ts
 import { netCurrents, trackLoads } from '../src/core/current/ampacity'
-import { farAmps, smallDiode } from '../src/core/current/loadPath'
+import { farAmps, inOwnPad, smallDiode } from '../src/core/current/loadPath'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
 import { thinTracks } from '../src/core/edit/route/pinch'
 import { ipc2221Width } from '../src/core/checks'
+import { runDrc } from '../src/core/drc'
+import { rulesOf } from '../src/core/rules'
 import type { Board, Footprint } from '../src/core/model'
 import { readCatalog } from '../src/core/parts/catalog'
 import { valueCoverage } from '../src/core/quality/coverage'
@@ -24,6 +26,8 @@ const is = (b: Board, rule: string, want: string | undefined, m: string) => { co
 const openAt = (b: Board, re: RegExp) => designReview(b).some(x => x.rule === 'review-offen' && re.test(x.detail))
 const at = (b: Board, ref: string, num: string) => b.footprints.find(f => f.ref === ref)!.pads.find(p => p.num === num)!.at
 const move = (f: Footprint, dx: number, dy: number) => { f.at = { x: f.at.x + dx, y: f.at.y + dy }; f.pads = f.pads.map(p => ({ ...p, at: { x: p.at.x + dx, y: p.at.y + dy } })) }
+
+const padBoard = (len: number) => { const b = schaltung([['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND']], {}), p = b.footprints[0].pads.find(q => q.num === '2')!; p.size = { x: 10, y: 8 }; p.shape = 'rect'; p.type = 'smd'; p.layers = ['F.Cu']; b.tracks = [{ layer: 'F.Cu', a: { ...p.at }, b: { x: p.at.x, y: p.at.y + len }, w: 0.6, net: p.net }]; return b }
 
 console.log('Fläche als Umweg')
 {
@@ -75,6 +79,25 @@ console.log('Dünne Bahn ohne breites Kupfer')
     b.tracks.push({ layer: 'F.Cu', a: p, b: at(b, 'Q1', '3'), w, net: n }); return { level: trackLoads(b)[0].level, drc: thinTracks(b, () => ipc2221Width(a, 0.035, 10, true)) }
   }
   const hot = run(0.3, 4, 3); ok(hot.level === 'weak' && hot.drc[0] && !hot.drc[0].short, `0,3 × 4 mm zwischen zwei Pads an 3 A: Fehler, ${hot.drc[0]?.heat?.dT.toFixed(0)} K`); ok(run(0.25, 3, 1).drc[0]?.short, 'knapp darunter (12 K in Luft gerechnet): Warnung'); ok(!run(0.3, 4, 0.9).drc.length, '0,3 mm an 0,9 A: still')
+}
+console.log('Kurzes Stück mit gerechnetem Strom')
+{
+  /** J1 links, Q1 rechts, beide in Flächen auf F.Cu mit 1 mm Spalt, darüber ein Steg der Breite w; bridge: dazu eine durchgehende Fläche auf B.Cu, k Vias je Seite */
+  const run = (amps: number, w: number, bridge: boolean, k = 6) => {
+    const b = schaltung([['J1', 'Klemme', 'TB', '1:BUS 2:GND'], ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND']], { BUS: amps }), n = b.nets.indexOf('BUS')
+    for (const [ref, num, x] of [['J1', '1', 10], ['Q1', '2', 60]] as const) { const f = b.footprints.find(q => q.ref === ref)!, p = f.pads.find(q => q.num === num)!; move(f, x - p.at.x, 50 - p.at.y); p.type = 'smd'; p.layers = ['F.Cu'] }
+    const box = (x0: number, x1: number) => [[x0, 35], [x1, 35], [x1, 65], [x0, 65]].map(([x, y]) => ({ x, y })), z = (layer: string, x0: number, x1: number) => b.zones.push({ net: n, layer, filled: true, polys: [box(x0, x1)] } as never)
+    z('F.Cu', 5, 34.5); z('F.Cu', 35.5, 65); if (bridge) { z('B.Cu', 5, 65); for (const x of [25, 45]) for (let i = 0; i < k; i++) b.vias.push({ at: { x, y: 38 + i * 24 / (k - 1) }, d: 0.8, drill: 0.4, layers: ['F.Cu', 'B.Cu'], net: n } as never) }
+    b.tracks.push({ layer: 'F.Cu', a: { x: 34, y: 50 }, b: { x: 36, y: 50 }, w, net: n }); return { b, l: trackLoads(b).find(l => l.name === 'BUS')!, t: thinTracks(b, () => ipc2221Width(amps, 0.035, 10, true))[0] }
+  }
+  const alone = run(20, 0.4, false); ok(alone.l.level === 'weak' && !alone.t.short && !alone.t.share, `Steg 0,4 mm als einziger Weg an 20 A: Fehler mit dem ganzen Strom, ${alone.t.heat?.dT.toFixed(0)} K`)
+  const by = run(20, 0.4, true); ok(!by.t || !!by.t.share && by.t.share.amps < 10 && by.t.short, `derselbe Steg neben einer Fläche auf der Rückseite: ${by.t ? by.t.share?.amps.toFixed(1) + ' A, ' + by.t.heat?.dT.toFixed(1) + ' K' : 'still'}`)
+  const much = run(50, 0.4, true, 3); ok(!!much.t?.share && !much.t.short && much.t.share.need < much.t.limit && runDrc(much.b, { ...rulesOf(much.b), netCurrent: { BUS: 50 } }).violations.every(v => v.kind !== 'width' || !/verlangt/.test(v.text)), `bei 50 A und nur 3 Vias je Seite bleibt er ein Fehler: ${much.t?.share?.amps.toFixed(1)} A, ${much.t?.heat?.dT.toFixed(0)} K`)
+}
+console.log('Bahn im eigenen Pad')
+{
+  const run = (len: number) => { const b = schaltung([['J1', 'Klemme', 'TB', '1:BUS 2:GND'], ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND']], { BUS: 20 }), n = b.nets.indexOf('BUS'), p = b.footprints.find(f => f.ref === 'Q1')!.pads.find(q => q.num === '2')!; p.size = { x: 10, y: 8 }; p.shape = 'rect'; p.type = 'smd'; p.layers = ['F.Cu']; b.tracks.push({ layer: 'F.Cu', a: at(b, 'J1', '1'), b: { ...p.at }, w: 20, net: n }, { layer: 'F.Cu', a: { ...p.at }, b: { x: p.at.x, y: p.at.y + len }, w: 0.6, net: n }); return trackLoads(b).find(l => l.name === 'BUS')!.weak.length + thinTracks(b, () => 15).length }
+  ok(inOwnPad(padBoard(3), padBoard(3).tracks[0]) && !inOwnPad(padBoard(5), padBoard(5).tracks[0]), 'ganz im Pad oder 1 mm darüber hinaus wird unterschieden'); ok(run(3) === 0, 'dünne Bahn ganz im Pad: kein Engpass')
 }
 console.log('Referenz als Regler oder als Überwachung')
 {
