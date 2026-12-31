@@ -157,6 +157,9 @@ try {
     ok(['ULN2003', 'AS1117-3.3', 'ISO1540', 'EMC2101', 'EN5339', 'CAN1051', 'TIP31C', 'SAE800', 'V23105', 'KC857', '19-217/G7C-AN1P2/6T', 'CB1206', 'STD12NF06', 'BC547B', '74HC595'].every(w => !notAType(w)), 'echte Typen, die so ähnlich beginnen, bleiben Typen')
     const norm: PageSpec[] = [[T(50, 760, 'EN/EN62368-1  EN55032  2026.09.04-A/7'), T(50, 745, 'QRM-05 series', 16), T(50, 730, 'AC-DC Power Module'), T(50, 715, 'Features'), T(50, 700, 'Testdatenblatt, Werte erfunden, nur zum Pruefen der Zuordnung.')], [T(50, 760, 'QRM-05-5  5V  1A'), T(50, 745, 'EN/EN62368-1')]]
     ok((await read(norm, 'QRM-05-5')).m.ok && (await read(norm, 'QRM-05')).m.ok, 'Norm und Datum im Kopf stören nicht')
+    // Ist kein Typ im Kopf zu erkennen, zählt trotzdem nicht jede Erwähnung
+    const noname: PageSpec[] = [[T(50, 760, 'EN/EN62368-1  2026.09.04-A/7'), T(50, 745, 'Q_S-1WR3 Reihe', 16), T(50, 730, 'DC-DC Modul'), T(50, 715, 'Testdatenblatt, Werte erfunden, nur zum Pruefen der Zuordnung.')], ...['Q0505S-1WR3 5 V', 'Q1205S-1WR3 12 V', 'Q2405S-1WR3 24 V'].map((t, i) => [T(50, 760, t), T(50, 740, i === 2 ? 'Typical circuit: C1 = QD45-E2GA102M-GKA' : 'Text')])]
+    const cap = await read(noname, 'QD45-E2GA102M-GKA'); ok((await read(noname, 'Q1205S-1WR3')).m.ok && !cap.m.ok && /nur nebenbei/.test(cap.m.why), 'ohne erkennbaren Titeltyp: Geschwister gelten, der Kondensator aus der Schaltung nicht')
     const rated: PageSpec[] = [[T(50, 760, 'QC856ALT1G Series', 16), T(50, 745, 'General Purpose Transistors'), T(50, 730, 'Features'), T(50, 600, 'MAXIMUM RATINGS', 12), ...row(585, [[50, 'QC856, SQC856'], [250, '-65']]), ...row(570, [[50, 'QC858, NQC858, QC859'], [250, '-30']]), T(50, 540, 'Testdatenblatt, Werte erfunden, nur zum Pruefen der Zuordnung.')]]
     ok((await read(rated, 'QC859CLT1G')).m.ok && !(await read(rated, 'QC846ALT1G')).m.ok, 'Typ mit eigener Zeile in den Grenzwerten gehört zum Blatt')
 

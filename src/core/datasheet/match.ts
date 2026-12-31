@@ -171,9 +171,12 @@ export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages
   // … aber nie als Anfang eines längeren Namens: In „AO3400A“ steht nicht der AO3400
   const spaced = new RegExp(`(?<![A-Za-z0-9])${[...key].join('[^A-Za-z0-9\\n]{0,2}')}(?![-‑–]?[A-Za-z0-9])`, 'i')
   const loose = exact.length ? [] : pages.filter(p => key.length >= 6 && dskey(p.text).includes(key) && p.text.split('\n').some(l => !ASIDE.test(l) && spaced.test(l)))
-  const enough = (l: Word[]) => l.some(w => w.head) || new Set(l.map(w => w.page)).size >= 2 || l.length >= 3 || pages.length <= 3
-  if (!aside && exact.length && (enough(exact) || key.length >= 8)) return done('genau', exact.find(w => w.head) ?? exact[0], key.startsWith(exact[0].key) ? key.slice(exact[0].key.length) : '')
-  if (!aside && loose.length) return done('genau', { raw: part.mpn, page: loose[0].page })
+  // Lässt sich nicht erkennen, wovon das Blatt handelt, muss die Nummer im Kopf, in einer Bestelltabelle, auf mindestens drei Seiten
+  // oder neben Geschwistern stehen (F0505S-1WR3, F1205S-1WR3 …). Ein Kondensator aus der Beispielbeschaltung steht einmal da und allein
+  const kinOf = (k: string) => new Set(words.filter(w => w.key !== k && (w.key.slice(0, 5) === k.slice(0, 5) || (/\d/.test(w.key) && k.replace(/\d/g, '').length >= 2 && w.key.replace(/\d/g, '') === k.replace(/\d/g, '')))).map(w => w.key)).size
+  const enough = (l: Word[]) => !about.clear ? l.some(w => w.head || about.rows.has(w.key) || about.tables.has(w.key) || kinOf(w.key) >= 2) || new Set(l.map(w => w.page)).size >= 3 : l.some(w => w.head) || new Set(l.map(w => w.page)).size >= 2 || l.length >= 3 || pages.length <= 3
+  if (!aside && exact.length && (enough(exact) || (about.clear && key.length >= 8))) return done('genau', exact.find(w => w.head) ?? exact[0], key.startsWith(exact[0].key) ? key.slice(exact[0].key.length) : '')
+  if (!aside && (about.clear ? loose.length : loose.length >= 3 || loose.some(p => p.page === 1))) return done('genau', { raw: part.mpn, page: loose[0].page })
   // „QSL2512...18“: Reihe mit Zusatz am Ende. Es gilt nur für Teile, die so enden
   const both = words.flatMap(w => { const g = w.raw.match(/^([A-Za-z0-9-]{4,}?)(?:\.{2,}|…)([A-Z0-9]{1,4})$/), a = g ? dskey(g[1]) : ''; return g && a.length >= Math.min(stem.length, 5) && key.startsWith(a) && key.endsWith(g[2]) && key.length > a.length + g[2].length ? [{ w, a, name: g[1] }] : [] })
   if (!aside && both.length && enough(both.map(x => x.w))) { const x = both[0], rest = key.slice(x.a.length); return done('familie', x.w, rest, unexplained(rest, x.name, words, all)) }
@@ -220,7 +223,7 @@ export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages
   // Der Kopf nennt die Reihe mit Platzhalter („TPS6284x“): vielleicht eine Ausführung davon, sicher ist es nicht
   const wide = aside ? words.find(w => w.head && !w.aside && w.key.includes('?') && w.key.length >= stem.length && fits(w.key, key) && about.title.some(t => fits(w.key, t)) && !about.title.some(t => !t.includes('?') && fits(w.key, t))) : undefined
   if (wide) return done('familie', wide, '', stem)
-  if (aside && (exact.length || loose.length || begins.length || words.some(w => w.key === key))) return { ok: false, why: `Das PDF erwähnt ${part.mpn} nur nebenbei, es beschreibt ${about.name}.` }
+  if ((aside || !about.clear) && (exact.length || loose.length || begins.length || words.some(w => w.key === key))) return { ok: false, why: `Das PDF erwähnt ${part.mpn} nur nebenbei${about.clear ? `, es beschreibt ${about.name}` : ''}.` }
   const says = words.find(w => w.head && /\d{2}/.test(w.raw) && /[A-Za-z]{2}/.test(w.raw) && !/^(\d{4}-\d\d|rev|ds|doc|rohs|iso|aec)/i.test(w.raw))
   return { ok: false, why: `Das PDF nennt ${part.mpn} nicht${says ? ` (oben steht „${says.raw.slice(0, 30)}“)` : ''}.` }
 }

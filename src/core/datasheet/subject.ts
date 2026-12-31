@@ -106,7 +106,7 @@ function find(pages: DsPageText[], title: string): Subject {
     // Aufzählung und chinesische oder japanische Merkmale: Hier beginnt der Text
     if (/^\W{0,2}[●•■▪※◆]/.test(top[i]) && heads.length) break
     // „I R M - 0 5系列“ ist gesperrt gesetzt
-    const line = top[i].replace(/(?:(?<=^|\s)[A-Z0-9-] ){3,}[A-Z0-9](?![A-Za-z0-9])/g, m => m.replace(/ /g, '')).replace(/[^\x20-\x7e–−…]+/g, ' ')
+    const line = top[i].replace(/(?:(?<=^|\s)[A-Za-z0-9-] ){3,}[A-Za-z0-9](?![A-Za-z0-9])/g, m => m.replace(/ /g, '').replace(/series$/i, ' series')).replace(/[^\x20-\x7e–−…]+/g, ' ')
     // Fließtext nennt auch andere Typen; ein Titel ist kurz oder besteht fast nur aus Typen
     const n = line.trim().split(/\s+/).length, t = typesIn(line), sp = spansIn(without(line)); if (!/\b(?:is|are|has|have|provides?|offers?|includes?)\s+\w/.test(line) && (t.length || sp.length) && i < 25 && (n <= 8 || (t.length + sp.length) * 2 >= n)) { heads.push(...t); spans.push(...sp) }
     if (STOP.test(top[i])) break
