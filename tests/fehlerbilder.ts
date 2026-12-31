@@ -42,11 +42,11 @@ const FAELLE: [string, string | undefined, Board, Board][] = [
   ['Bootstrap-Kondensator des Reglers tausendfach zu klein', 'boot-cap', mk(buck()), mk(buck({ boot: '22pF' }))],
   ['Speicherdrossel des Reglers für zu wenig Strom', 'derate-isat', mk(buck(), [], { '3V3': 2 }), mk(buck({ coil: '15uH 1A' }), [], { '3V3': 2 })],
   ['Drossel am Verstärkerausgang für zu wenig Strom', 'derate-current', amp('220nF 50V', '10uH 5A'), amp('220nF 50V', '10uH 1A')],
+  ['Bootstrap-Kondensator des Verstärkers tausendfach zu klein', 'boot-cap', amp('220nF 50V', '10uH 5A'), amp('22pF 50V', '10uH 5A')],
+  ['Messeingänge für Plus und Minus vertauscht', 'sense-swap', ...([['SHUNT', 'GND'], ['GND', 'SHUNT']].map(([p, n]) => mk([J('+24V'), ['U1', 'DRV8323RS', 'QFN-48', `11/SPA:${p} 12/SNA:${n} 2/GND:GND 6/VM:+24V`], ['RS1', '1m', 'Resistor_SMD:R_2512_6332Metric', '1:SHUNT 2:GND']])) as [Board, Board])],
   // ---- noch nicht gefunden: Dafür fehlt eine Regel, zuständig ist bis dahin der geführte Prüfdurchgang
-  ['Bootstrap-Kondensator des Verstärkers tausendfach zu klein', undefined, amp('220nF 50V', '10uH 5A'), amp('22pF 50V', '10uH 5A')],
-  ['Bürde am Stromwandler fehlt', undefined, ...([true, false].map(b => mk([['J1', 'CT', 'TB', '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 8/PA0:CT1'], ...(b ? [['R1', '10', R, '1:CT1 2:BIAS'] as P] : []), ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']])) as [Board, Board])],
-  ['Pull-up am Fehlerausgang fehlt', undefined, ...([true, false].map(b => mk([J('+3V3'), ['U1', 'DRV8323RS', 'QFN-48', '1/NFAULT:NFAULT 2/GND:GND'], ['U2', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 25/PB12:NFAULT'], ...(b ? [['R1', '10k', R, '1:NFAULT 2:+3V3'] as P] : [])])) as [Board, Board])],
-  ['Messeingänge für Plus und Minus vertauscht', undefined, ...([['SHUNT', 'GND'], ['GND', 'SHUNT']].map(([p, n]) => mk([J('+24V'), ['U1', 'DRV8323RS', 'QFN-48', `11/SPA:${p} 12/SNA:${n} 2/GND:GND 6/VM:+24V`], ['RS1', '1m', 'Resistor_SMD:R_2512_6332Metric', '1:SHUNT 2:GND']])) as [Board, Board])]
+  ['Bürde am einzigen Stromwandler fehlt (nur Hinweis: Wandler mit Spannungsausgang haben sie eingebaut)', undefined, ...([true, false].map(b => mk([['J1', 'CT', 'TB', '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 8/PA0:CT1'], ...(b ? [['R1', '10', R, '1:CT1 2:BIAS'] as P] : []), ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']])) as [Board, Board])],
+  ['Pull-up am Fehlerausgang fehlt (nur Hinweis: der Controller kann einen eigenen einschalten)', undefined, ...([true, false].map(b => mk([J('+3V3'), ['U1', 'DRV8323RS', 'QFN-48', '1/NFAULT:NFAULT 2/GND:GND'], ['U2', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 25/PB12:NFAULT'], ...(b ? [['R1', '10k', R, '1:NFAULT 2:+3V3'] as P] : [])])) as [Board, Board])]
 ]
 
 const LEVEL = { error: 2, warn: 1, info: 0, ok: 0 } as Record<string, number>, bad = (b: Board) => designReview(b).filter(f => LEVEL[f.severity] > 0)
@@ -56,7 +56,7 @@ for (const [name, rule, fine, broken] of FAELLE) {
   if (rule) { const hit = b.find(f => f.rule === rule); if (hit) hits++; const same = a.filter(f => f.rule === rule); noise += same.length; ok(hit && !same.length, `${name}: ${hit ? hit.title : `nicht gefunden (${rule}); stattdessen ${fresh.map(f => f.rule).join() || 'nichts'}`}${same.length ? ' – auch an der heilen Schaltung' : ''}`) }
   else { gaps++; ok(!fresh.length, `Lücke, ${name}: ${fresh.length ? `wird jetzt gefunden (${fresh.map(f => f.rule).join()}), Fall zu den Treffern nehmen` : 'noch nicht gefunden'}`) }
 }
-const HITS = 21, NOISE = 0
+const HITS = 23, NOISE = 0
 ok(hits >= HITS && noise <= NOISE, `${hits} von ${FAELLE.length} Fehlerbildern gefunden, ${gaps} bekannte Lücken, ${noise} Fehlalarme an den heilen Schaltungen`)
 if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
 console.log('\nalle Prüfungen bestanden')
