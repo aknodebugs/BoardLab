@@ -336,7 +336,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // ---------- Leiterbahnbreite ----------
   // kurze Engstelle zwischen breitem Kupfer: Warnung mit gerechneter Erwärmung statt Fehler, solange sie unter 10 K bleibt
   for (const { t, w, limit, short, heat: h } of thinTracks(board, n => rule(n).trackWidth, rules))
-    out.push({ kind: 'width', severity: short ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm${short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
+    out.push({ kind: 'width', severity: short ? 'warn' : 'error', text: `Leiterbahn ${netName(t.net)}${cls(t.net)}: ${mm(w)} mm breit, verlangt ${mm(limit)} mm${short && h!.alone ? ` – Erwärmung als lange Bahn in Luft höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (IPC-2221), zulässig ${PINCH_DT} K` : short ? ` – kurze Engstelle (${mm(h!.len, 1)} mm), Erwärmung dort höchstens ${mm(Math.max(0.1, h!.dT), 1)} K (geschätzt, Wärmeleitung im Kupfer), zulässig ${PINCH_DT} K` : ''}`, at: { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 }, layer: t.layer, value: w, limit })
 
   // ---------- Wärmestege unter Laststrom ----------
   for (const s of spokeLoads(board, undefined, true)) if (s.amps > s.carry * 1.02)

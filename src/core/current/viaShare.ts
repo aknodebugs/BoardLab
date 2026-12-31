@@ -12,7 +12,11 @@ import { analyzeCopper, type Owner } from '../edit/copper'
 import { isConnector } from '../design/place'
 import { GND_RE } from '../netNames'
 import { rhoCu } from '../calc/copper'
+import { ohmOf } from '../parts/resolve'
+import { ipc2221Current } from '../checks'
 import { barrelCopper, foil } from './barrel'
+import { carries, farAmps, regAmps, resistorAmps, smallDiode } from './loadPath'
+import { padRoles } from '../review/voltages'
 
 const PROTECT = /TVS|ESD|SMAJ|SMBJ|SMCJ|USBLC|PSM712|SRV05|PRTR/i
 /** Baustein ohne bekannte Ströme an seinen übrigen Pins: höchstens so viel (A, Richtwert – Funkmodul beim Senden rund 0,5 A) */
@@ -21,36 +25,42 @@ const LOGIC = 0.6
 const MAX_NODES = 20000
 
 /** Strom, den ein Teil über dieses Netz höchstens führt (A) */
-function carry(board: Board, f: Footprint, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>): number {
+function carry(board: Board, f: Footprint, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, /** für Bausteine nichts annehmen: ohne belegte Grenze der volle Strom */ strict = false): number {
+  // Messleitung, Gate-Ansteuerung, Anzeige oder zu kleine Lötfläche: kein Ziel des Netzstroms (dieselbe Regel wie beim Laststromweg)
+  const roles = padRoles(board, f); if (!f.pads.some(p => p.net === net && carries(board, f, roles, p, amps))) return 0
+  const far = /^D\d/i.test(f.ref) ? farAmps(board, f, net) : 1e9; if (far < amps) amps = far
   const id = `${f.value} ${f.lib}`
   if (/^(C|TP|FID|SW|Y|X|JP|H)\d/i.test(f.ref) || (PROTECT.test(id) && !isConnector(f))) return 0
   const known = [...new Set(f.pads.map(p => p.net))].filter(n => n > 0 && n !== net && !GND_RE.test(board.nets[n] ?? '')).flatMap(n => cur.get(n)?.current ?? [])
-  if (/^R\d/i.test(f.ref)) return /^\s*(0?[.,]\d+|\d+\s*m|R\d+|0R|0)\s*(Ω|ohm|$|\/| )/i.test(f.value) ? amps : 0
+  if (/^R\d/i.test(f.ref)) return /^\s*(0?[.,]\d+|\d+\s*m|R\d+|0R|0)\s*(Ω|ohm|$|\/| )/i.test(f.value) ? amps : resistorAmps(f) >= amps / 10 ? Math.min(amps, resistorAmps(f)) : 0
   if (/USB/i.test(f.lib)) return amps
-  if (/^U\d/i.test(f.ref)) { const s = known.reduce((a, b) => a + b, 0); return Math.min(amps, Math.max(LOGIC, known.length > 2 ? s / 2 : Math.max(0, ...known))) }
+  if (/^U\d/i.test(f.ref)) { const r = regAmps(board, f, net); if (r !== undefined) return Math.min(amps, r); if (strict && !known.length) return amps; const s = known.reduce((a, b) => a + b, 0); return Math.min(amps, Math.max(LOGIC, known.length > 2 ? s / 2 : Math.max(0, ...known))) }
   // Sicherung: ihr Nennwert, beim rückstellenden PTC etwa das Doppelte (Auslösestrom, Richtwert)
   if (/^F\d/i.test(f.ref)) { const m = /([\d.,]+)\s*(m?)A\b/.exec(f.value), a = m ? +m[1].replace(',', '.') * (m[2] ? 1e-3 : 1) * (/PTC|Poly/i.test(id) ? 2 : 1) : amps; return Math.min(amps, a || amps, ...(known.length ? [Math.max(...known)] : [])) }
   // Diode ohne bekannten Strom dahinter: Zener am Gatter, LED
-  if (!known.length) return /^D\d/i.test(f.ref) ? 0 : amps
+  if (!known.length) return /^D\d/i.test(f.ref) ? /ZENER|BZ[TXV]|MMSZ|LED|1N47/i.test(id) || smallDiode(f) < amps / 10 ? 0 : Math.min(amps, smallDiode(f)) : amps
   return Math.min(amps, isConnector(f) ? known.reduce((a, b) => a + b, 0) : Math.max(...known))
 }
 
-export interface ViaShare { /** ungünstigster Strom je Via (Index in board.vias), A */ vias: Map<number, number> }
-const cache = new WeakMap<Board['vias'], { b: Board; net: number; amps: number; r: ViaShare | null }[]>()
+export interface ViaShare { /** ungünstigster Strom je Via (Index in board.vias), A */ vias: Map<number, number>
+  /** ungünstigste Auslastung je gefragter Bahn (Index in board.tracks): Strom durch das Kupfer an ihrer Stelle, geteilt durch das, was es trägt */ tracks: Map<number, number> }
+const cache = new WeakMap<Board['vias'], { b: Board; net: number; amps: number; dT: number; ask: Set<number>; r: ViaShare | null }[]>()
 /** Ströme der Vias eines Netzes; null, wenn sie sich so nicht bestimmen lassen (keine Speisung oder Last erkennbar, Netz offen oder zu groß) */
-export function viaShare(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number): ViaShare | null {
-  const l = cache.get(board.vias) ?? [], hit = l.find(x => x.net === net && x.amps === amps && x.b.tracks === board.tracks && x.b.zones === board.zones && x.b.footprints === board.footprints && x.b.rules === board.rules)
+export function viaShare(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, /** Bahnen, deren Auslastung gefragt ist */ ask: readonly number[] = [], dT = 10): ViaShare | null {
+  const l = cache.get(board.vias) ?? [], hit = l.find(x => x.dT === dT && ask.every(i => x.ask.has(i)) && x.net === net && x.amps === amps && x.b.tracks === board.tracks && x.b.zones === board.zones && x.b.footprints === board.footprints && x.b.rules === board.rules)
   if (hit) return hit.r
-  const r = solve(board, net, amps, cur, plating); l.push({ b: board, net, amps, r }); cache.set(board.vias, l.slice(-12)); return r
+  const r = solve(board, net, amps, cur, plating, new Set(ask), dT); l.push({ b: board, net, amps, dT, ask: new Set(ask), r }); cache.set(board.vias, l.slice(-12)); return r
 }
 
 /** Das am stärksten belastete Via lag gegen eine unabhängige Rechnung mit 0,1-mm-Raster an vier Netzen zwischen −6 und +15 % */
 const SHEET_ADD = 1.06
 /** Zellen aller Flächen eines Netzes zusammen und Grenzen der Zellgröße (mm) */
+/** So viele Zellen höchstens: Masseflächen über 100 cm² bekommen größere Zellen als 1 mm, sonst dauert die Rechnung Minuten */
+const CELLS_MAX = 12000
 const CELLS = 3000, CELL = [0.2, 1] as const
-function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number): ViaShare | null {
+function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, ask: ReadonlySet<number>, dT: number): ViaShare | null {
   const { owners, pairs } = analyzeCopper(board, 1e-3, false, undefined, true, undefined, net), depth = layerDepths(board), rho = rhoCu(60)
-  let nodes = 0; const node = () => nodes++, edges: { a: number; b: number; r: number; via?: number }[] = []
+  let nodes = 0; const node = () => nodes++, edges: { a: number; b: number; r: number; via?: number; track?: number }[] = []
   const root = (o: number) => { let k = o; while (owners[k].link !== undefined) k = owners[k].link!; return k }
   const sq = (layer: string) => rho * 1e3 / foil(board, layer)
   // Stellen je Kupferteil: Bahn = Weglänge, Via = Lage, Pad = ein Knoten; Flächen siehe sheets
@@ -73,11 +83,11 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
     return pads.get(o)
   }
   // Flächen: alle Teilstücke einer Lage gemeinsam als Raster – übereinander gelegte Flächen sind ein Blech, nicht zwei
-  interface Sheet { layer: number; polys: Owner[]; cell: Map<number, number>; near: (p: Vec2) => number | undefined; has: (p: Vec2) => boolean }
+  interface Sheet { layer: number; polys: Owner[]; cell: Map<number, number>; near: (p: Vec2) => number | undefined; has: (p: Vec2) => boolean; /** Strom je mm in Richtung (ux, uy) an dieser Stelle als Summe über Zellpaare: Anteil von (Va − Vb) */ flow: (p: Vec2, ux: number, uy: number) => { a: number; b: number; k: number }[] }
   const byLayer = new Map<number, Owner[]>(), inside = (o: Owner, p: Vec2) => p.x >= o.box[0] && p.x <= o.box[2] && p.y >= o.box[1] && p.y <= o.box[3] && !!o.poly && pointInPoly(p.x, p.y, o.poly) && !o.holes?.some(h => pointInPoly(p.x, p.y, h))
   for (const o of owners) if (o.kind === 'zone' && o.net === net && !o.free && !board.zones[o.i].tear) byLayer.set(o.layers[0], [...(byLayer.get(o.layers[0]) ?? []), o])
   const area = (q: Vec2[]) => Math.abs(q.reduce((s, p, i) => { const r = q[(i + 1) % q.length]; return s + p.x * r.y - r.x * p.y }, 0)) / 2
-  const all = [...byLayer.values()].flat().reduce((s, o) => s + area(o.poly!), 0), H = Math.min(CELL[1], Math.max(CELL[0], Math.sqrt(all / CELLS))), sheets = new Map<number, Sheet>()
+  const all = [...byLayer.values()].flat().reduce((s, o) => s + area(o.poly!), 0), H = Math.max(Math.min(CELL[1], Math.max(CELL[0], Math.sqrt(all / CELLS))), Math.sqrt(all / CELLS_MAX)), sheets = new Map<number, Sheet>()
   for (const [layer, polys] of byLayer) {
     const x0 = Math.min(...polys.map(o => o.box[0])), y0 = Math.min(...polys.map(o => o.box[1])), W = Math.ceil((Math.max(...polys.map(o => o.box[2])) - x0) / H) + 2, cell = new Map<number, number>(), Rs = sq(board.copperLayers[layer])
     const mid = (k: number): Vec2 => ({ x: x0 + (k % W + 0.5) * H, y: y0 + (Math.floor(k / W) + 0.5) * H }), key = (p: Vec2) => Math.max(0, Math.floor((p.y - y0) / H)) * W + Math.max(0, Math.min(W - 1, Math.floor((p.x - x0) / H))), has = (p: Vec2) => polys.some(o => inside(o, p))
@@ -103,7 +113,9 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
       for (const a of edge) for (const b of rest) { const p = mid(a), z = mid(b), d = Math.hypot(p.x - z.x, p.y - z.y); if (!best || d < best[2]) best = [a, b, d] }
       if (!best) break; tie(best[0], best[1], Rs * 3 * best[2] / H)
     }
-    sheets.set(layer, { layer, polys, cell, has, near: p => { const k = key(p); if (cell.has(k)) return cell.get(k); let b: number | undefined, d = 2.5 * H; for (const dy of [-2, -1, 0, 1, 2]) for (const dx of [-2, -1, 0, 1, 2]) { const q = k + dy * W + dx, n = cell.get(q); if (n === undefined) continue; const m = mid(q), e = Math.hypot(m.x - p.x, m.y - p.y); if (e < d) { d = e; b = n } } return b } })
+    const pairOf = (k: number, q: number) => near.get(k)?.includes(q) ? [{ a: cell.get(Math.min(k, q))!, b: cell.get(Math.max(k, q))! }] : []
+    const flow = (p: Vec2, ux: number, uy: number) => { const k = key(p); return [[ux, 1], [uy, W]].flatMap(([u, d]) => { const l = [...pairOf(k, k - d), ...pairOf(k, k + d)]; return l.map(e => ({ ...e, k: u / Rs / H / l.length })) }) }
+    sheets.set(layer, { layer, polys, cell, has, flow, near: p => { const k = key(p); if (cell.has(k)) return cell.get(k); let b: number | undefined, d = 2.5 * H; for (const dy of [-2, -1, 0, 1, 2]) for (const dx of [-2, -1, 0, 1, 2]) { const q = k + dy * W + dx, n = cell.get(q); if (n === undefined) continue; const m = mid(q), e = Math.hypot(m.x - p.x, m.y - p.y); if (e < d) { d = e; b = n } } return b } })
   }
   const zero = (a: number | undefined, b: number | undefined) => { if (a !== undefined && b !== undefined && a !== b) edges.push({ a, b, r: 0 }) }, steps = (a: Vec2, b: Vec2, d: number): Vec2[] => { const m = Math.max(1, Math.ceil(Math.hypot(b.x - a.x, b.y - a.y) / d)); return Array.from({ length: m + 1 }, (_, k) => ({ x: a.x + (b.x - a.x) * k / m, y: a.y + (b.y - a.y) * k / m })) }
   const buried = new Set<string>(), sunk = new Set<string>()
@@ -131,10 +143,22 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
     }
     zero(at(p.a, q, p.layer), at(p.b, q, p.layer))
   }
+  /** Stellen gefragter Bahnen in Flächen: Strom quer durch das Kupfer an dieser Stelle und was dieses Kupfer trägt */
+  const spots: { track: number; cap: number; sum: { a: number; b: number; k: number }[] }[] = []
   for (const [oi, w] of ways) {
     const t = board.tracks[owners[oi].i], k = sq(t.layer) / t.w, sh = sheets.get(owners[oi].layers[0]), cover = buried.has(`${oi}/${owners[oi].layers[0]}`); w.st.sort((a, b) => a.s - b.s)
     const pos = (s: number): Vec2 => { let i = 1; while (i < w.cum.length - 1 && w.cum[i] < s) i++; const f = (s - w.cum[i - 1]) / Math.max(1e-9, w.cum[i] - w.cum[i - 1]); return { x: w.pts[i - 1].x + (w.pts[i].x - w.pts[i - 1].x) * f, y: w.pts[i - 1].y + (w.pts[i].y - w.pts[i - 1].y) * f } }
-    for (let i = 1; i < w.st.length; i++) { const a = w.st[i - 1], b = w.st[i]; if (cover && sh && [a.s, (a.s + b.s) / 2, b.s].every(s => sh.has(pos(s)))) continue; edges.push({ a: a.n, b: b.n, r: k * (b.s - a.s) }) }
+    for (let i = 1; i < w.st.length; i++) { const a = w.st[i - 1], b = w.st[i]; if (cover && sh && [a.s, (a.s + b.s) / 2, b.s].every(s => sh.has(pos(s)))) {
+      if (ask.has(owners[oi].i) && b.s - a.s > 0.05) for (let q = 0, m = Math.min(12, Math.max(1, Math.round((b.s - a.s) / H))); q < m; q++) {
+        const s = a.s + (b.s - a.s) * (q + 0.5) / m, p = pos(s), v = pos(s + 0.02), u = pos(s - 0.02), l = Math.hypot(v.x - u.x, v.y - u.y); if (l < 1e-6) continue
+        const ux = (v.x - u.x) / l, uy = (v.y - u.y) / l; let wide = 0; for (const side of [1, -1]) for (let d = 0.05; d < 15 && sh.has({ x: p.x - uy * d * side, y: p.y + ux * d * side }); d += 0.1) wide += 0.1
+        // Strom durch den ganzen Querschnitt: Zelle für Zelle quer zur Bahn, soweit die Fläche reicht
+        const across = [p]; for (const side of [1, -1]) for (let d = H; d < 15; d += H) { const q = { x: p.x - uy * d * side, y: p.y + ux * d * side }; if (!sh.has(q)) break; across.push(q) }
+        spots.push({ track: owners[oi].i, cap: ipc2221Current(Math.max(wide, t.w), foil(board, t.layer), dT, owners[oi].layers[0] === 0 || owners[oi].layers[0] === board.copperLayers.length - 1), sum: across.flatMap(q => sh.flow(q, ux, uy)).map(e => ({ ...e, k: e.k * H })) })
+      }
+      continue
+    }
+    edges.push({ a: a.n, b: b.n, r: k * (b.s - a.s), ...(ask.has(owners[oi].i) ? { track: owners[oi].i } : {}) }) }
   }
   for (const [oi, h] of holes) { const v = board.vias[owners[oi].i], L = [...h.keys()].sort((a, b) => a - b), area = barrelCopper(v.drill, plating)
     // Eine Rasterzelle wirkt auf den Strom wie ein Kreis mit Radius 0,2·H (Peaceman 1978). Das Via ist größer: Der Unterschied Rs·ln(r/(0,2·H))/(2π) wird abgezogen
@@ -151,17 +175,19 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
   for (const e of edges) if (e.r < 1e-9) par[find(e.a)] = find(e.b)
   const net2 = edges.filter(e => e.r >= 1e-9).map(e => ({ ...e, a: find(e.a), b: find(e.b) })).filter(e => e.a !== e.b)
   // gleiche Leistungsteile zwischen denselben Netzen liegen parallel (mehrere MOSFETs als Verpolschutz) und führen den Strom gemeinsam
-  const load: { at: number[]; a: number; /** Baustein, dessen Strom nur angenommen ist */ soft: boolean }[] = [], twins = new Map<string, typeof load[number]>()
+  const load: { at: number[]; a: number; /** Strom ohne Annahmen über Bausteine, für die Bahnen */ sure: number; /** Baustein, dessen Strom nur angenommen ist */ soft: boolean }[] = [], twins = new Map<string, typeof load[number]>()
   for (const [i, ns] of parts) {
-    const f = board.footprints[i], a = carry(board, f, net, amps, cur), here = [...new Set(ns.map(find))]; if (a <= 0.01) continue
-    const key = /^[QDLF]\d/i.test(f.ref) ? `${f.value}|${[...new Set(f.pads.map(p => p.net))].filter(n => n > 0).sort((x, y) => x - y).join()}` : f.ref + i, t = twins.get(key)
-    if (t) t.at = [...new Set([...t.at, ...here])]; else { const t = { at: here, a, soft: /^U\d/i.test(f.ref) && a <= LOGIC + 1e-9 }; twins.set(key, t); load.push(t) }
+    const f = board.footprints[i], a = carry(board, f, net, amps, cur), sure = carry(board, f, net, amps, cur, true), here = [...new Set(ns.map(find))]; if (Math.max(a, sure) <= 0.01) continue
+    // Am Transistor zählen Drain und Source: Jeder darf seinen eigenen Gate-Widerstand haben. Parallele Messwiderstände teilen sich den Strom nach ihrem Leitwert
+    const roles = padRoles(board, f), own = /^Q/i.test(f.ref) ? f.pads.filter(p => p.net === net || carries(board, f, roles, p)) : f.pads, ohm = /^R/i.test(f.ref) ? ohmOf(f) : undefined, weight = ohm ? Math.max(1, Math.min(8, Math.round(0.01 / ohm))) : 1
+    const key = /^(R[A-Z]?|[QDLF])\d/i.test(f.ref) ? `${ohm ? 'R' : f.value}|${[...new Set(own.map(p => p.net))].filter(n => n > 0).sort((x, y) => x - y).join()}` : f.ref + i, t = twins.get(key), mine = Array.from({ length: weight }, () => here).flat()
+    if (t) { t.at = [...t.at, ...mine]; if (ohm) { t.a = Math.min(amps, t.a + a); t.sure = Math.min(amps, t.sure + sure) } } else { const t = { at: mine, a, sure, soft: /^U\d/i.test(f.ref) && a <= LOGIC + 1e-9 }; twins.set(key, t); load.push(t) }
   }
   if (load.length < 2) return null
   // Führen die bekannten Teile den angegebenen Strom nicht, entnimmt oder speist ihn einer der Bausteine: dann jeder bis zum vollen Strom
   const hard = load.filter(x => !x.soft).map(x => x.a).sort((a, b) => b - a)
   if (hard.length < 2 || hard.slice(1).reduce((a, b) => a + b, 0) + LOGIC * (load.length - hard.length) < 0.95 * amps) for (const x of load) if (x.soft) x.a = amps
-  const top = Math.max(...load.map(x => x.a)), feeds = load.filter(x => x.a >= 0.95 * top).slice(0, 6), out = new Map<number, number>()
+  const load0 = new Map<number, number>(), out = new Map<number, number>()
   for (const v of holes.keys()) out.set(owners[v].i, 0)
   // Alles, was speist oder entnimmt, muss zusammenhängen: Sonst ist das Netz offen, und es gibt keine Aufteilung
   const id = new Map<number, number>(); { const near = new Map<number, number[]>(); for (const e of net2) { near.set(e.a, [...(near.get(e.a) ?? []), e.b]); near.set(e.b, [...(near.get(e.b) ?? []), e.a]) } const q = [load[0].at[0]]; id.set(q[0], 0); for (const n of q) for (const m of near.get(n) ?? []) if (!id.has(m)) { id.set(m, id.size); q.push(m) } }
@@ -170,24 +196,34 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
   // Mehrere Pads eines Teils und parallele MOSFETs führen gleich viel: Ihr eigener Widerstand (mΩ) überwiegt den des Kupfers.
   const live = net2.filter(e => id.has(e.a)), m = id.size, ea = Int32Array.from(live, e => id.get(e.a)!), eb = Int32Array.from(live, e => id.get(e.b)!), g = Float64Array.from(live, e => 1 / e.r), D = new Float64Array(m); for (let k = 0; k < g.length; k++) { D[ea[k]] += g[k]; D[eb[k]] += g[k] }
   const vias = live.flatMap((e, k) => e.via === undefined ? [] : [{ k, v: e.via }]), one: Map<number, number[]>[] = []
+  // Gefragte Bahnen: eigene Stücke mit ihrer Belastbarkeit, dazu die Stellen in Flächen. Schlüssel hinter den Vias
+  const probes: { key: number; track: number; cap: number; sum: { a: number; b: number; k: number }[] }[] = [], base = board.vias.length
+  for (const e of live) if (e.track !== undefined) { const t = board.tracks[e.track], L = board.copperLayers.indexOf(t.layer); probes.push({ key: base + probes.length, track: e.track, cap: ipc2221Current(t.w, foil(board, t.layer), dT, L === 0 || L === board.copperLayers.length - 1), sum: [{ a: id.get(e.a)!, b: id.get(e.b)!, k: 1 / e.r }] }) }
+  for (const s of spots) { const sum = s.sum.map(e => ({ a: id.get(find(e.a)), b: id.get(find(e.b)), k: e.k })).filter((e): e is { a: number; b: number; k: number } => e.a !== undefined && e.b !== undefined); probes.push({ key: base + probes.length, track: s.track, cap: s.cap, sum }) }
   for (const x of load) {
     const V = potential(ea, eb, g, D, x.at.map(n => id.get(n)!)); if (!V) return null
-    const I = new Map<number, number[]>(); for (const { k, v } of vias) I.set(v, [...(I.get(v) ?? []), (V[ea[k]] - V[eb[k]]) * g[k]]); one.push(I)
+    const I = new Map<number, number[]>(); for (const { k, v } of vias) I.set(v, [...(I.get(v) ?? []), (V[ea[k]] - V[eb[k]]) * g[k]]); for (const p of probes) I.set(p.key, [p.sum.reduce((s, e) => s + (V[e.a] - V[e.b]) * e.k, 0)]); one.push(I)
   }
-  for (const s of feeds) {
-    const si = load.indexOf(s), plus = new Map<number, { a: number; share: number }[]>(), minus = new Map<number, { a: number; share: number }[]>()
-    load.forEach((x, i) => {
-      if (x === s) return
-      // je Via die am stärksten belastete Strecke zwischen zwei Lagen
-      for (const [v, l] of one[i]) { const I = l.map((y, k) => y - one[si].get(v)![k]).reduce((p, q) => Math.abs(q) > Math.abs(p) ? q : p, 0), q = I > 0 ? plus : minus; q.set(v, [...(q.get(v) ?? []), { a: x.a, share: Math.abs(I) }]) }
-    })
-    // zusammen entnehmen alle höchstens den Netzstrom: zuerst die Lasten, die dieses Via am stärksten treffen
-    const worst = (l: { a: number; share: number }[] = []) => { let left = amps, I = 0; for (const x of l.sort((p, q) => q.share - p.share)) { const t = Math.min(left, x.a); I += t * x.share; left -= t } return I }
-    for (const v of out.keys()) out.set(v, Math.max(out.get(v)!, worst(plus.get(v)), worst(minus.get(v))))
+  /** ungünstigster Strom je Schlüssel (Via oder gefragte Bahn), wenn jedes Teil höchstens of(x) führt */
+  const worst = (keys: Iterable<number>, of: (x: typeof load[number]) => number): Map<number, number> => {
+    const top = Math.max(...load.map(of)), r = new Map<number, number>(), list = [...keys]
+    for (const s of load.filter(x => of(x) >= 0.95 * top).slice(0, 6)) {
+      const from = one[load.indexOf(s)]
+      for (const k of list) {
+        // je Via die am stärksten belastete Strecke zwischen zwei Lagen; Lasten in beide Richtungen getrennt
+        const l = load.flatMap((x, i) => x === s ? [] : [{ a: of(x), I: one[i].get(k)!.map((y, j) => y - from.get(k)![j]).reduce((p, q) => Math.abs(q) > Math.abs(p) ? q : p, 0) }])
+        // zusammen entnehmen alle höchstens den Netzstrom: zuerst die Lasten, die dieses Via am stärksten treffen
+        for (const sign of [1, -1]) { let left = amps, I = 0; for (const x of l.filter(x => x.I * sign > 0).sort((p, q) => Math.abs(q.I) - Math.abs(p.I))) { const t = Math.min(left, x.a); I += t * Math.abs(x.I); left -= t } r.set(k, Math.max(r.get(k) ?? 0, I)) }
+      }
+    }
+    return r
   }
-  // Zuschlag für das grobe Raster, nur an Vias in Flächen; nie mehr als der ganze Netzstrom
-  for (const [oi, h] of holes) if ([...h.keys()].some(l => sunk.has(`${oi}/${l}`))) out.set(owners[oi].i, Math.min(amps, SHEET_ADD * out.get(owners[oi].i)!))
-  return { vias: out }
+  for (const [v, I] of worst(new Set(vias.map(x => x.v)), x => x.a)) out.set(v, I)
+  // Für Bahnen ohne Annahmen über Bausteine: Eine wird nur ausgenommen, wenn der Strom belegt klein ist
+  const sure = worst(probes.map(p => p.key), x => x.sure); for (const p of probes) load0.set(p.track, Math.max(load0.get(p.track) ?? 0, (sure.get(p.key) ?? 0) / p.cap))
+  // Zuschlag für das grobe Raster, über 1 mm Zellweite mit ihrer Wurzel größer (Richtwert), nur an Vias in Flächen; nie mehr als der ganze Netzstrom
+  for (const [oi, h] of holes) if ([...h.keys()].some(l => sunk.has(`${oi}/${l}`))) out.set(owners[oi].i, Math.min(amps, SHEET_ADD * Math.max(1, H) ** 0.5 * out.get(owners[oi].i)!))
+  return { vias: out, tracks: load0 }
 }
 
 /** Knotenpotentiale für 1 A, gleich verteilt auf die Knoten at, Knoten 0 geerdet (konjugierte Gradienten, Diagonale als Vorkonditionierer) */
@@ -204,4 +240,18 @@ function potential(ea: Int32Array, eb: Int32Array, g: Float64Array, D: Float64Ar
     const b = z / rz; rz = z; for (let i = 1; i < m; i++) p[i] = r[i] / D[i] + b * p[i]
   }
   return null
+}
+
+/** Bis 10 % über der Belastbarkeit (etwa 12 statt 10 K) gilt eine im Widerstandsnetz gerechnete Bahn noch als ausreichend: Gerechnet ist der ungünstigste Fall (Richtwert) */
+const SPARE_SLACK = 1.1
+/**
+ * Dünne Bahnen, die ihren Strom tragen: Im Widerstandsnetz bleibt der ungünstigste Strom durch sie, in Flächen der durch den ganzen Querschnitt an ihrer
+ * Stelle, in dem, was dieses Kupfer trägt. Das gilt neben breitem Kupfer und am Abzweig zu einem Teil, das weniger aufnimmt. Lässt es sich nicht rechnen,
+ * wird keine ausgenommen.
+ */
+export function relieved(board: Board, net: number, thin: ReadonlySet<number>, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, dT = 10): Set<number> {
+  if (!thin.size) return new Set()
+  // alle Bahnen des Netzes auf einmal fragen: Die Rechnung wird für beide Prüfungen und die Vias nur einmal gebraucht
+  const r = viaShare(board, net, amps, cur, plating, board.tracks.flatMap((t, i) => t.net === net ? [i] : []), dT); if (!r) return new Set()
+  return new Set([...thin].filter(i => r.tracks.has(i) && r.tracks.get(i)! <= SPARE_SLACK))
 }
