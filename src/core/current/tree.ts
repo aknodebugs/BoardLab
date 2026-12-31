@@ -97,7 +97,7 @@ function build(raw: Board): PowerTree {
   const sources = rows.filter(r => r.role === 'quelle'), known = sources.filter(r => r.volts), volts = new Map<number, number>(), questions: TreeQuestion[] = [], notes: string[] = []
   // ---------- Schienen hinter Übertragern: Übersetzung mal Eingangsspannung, dann die Spannungen dahinter neu verfolgen
   const nominal = (n: number) => volts.get(n) ?? s.c.volts.get(n)?.nom
-  const feed = (from: number, v: number, l = linksOf(s)) => { const todo: [number, number][] = [[from, v]], seen = new Set([from]); for (const [n, u] of todo) { if (nominal(n) === undefined) volts.set(n, u); for (const x of l(n)) if (!seen.has(x.to)) { seen.add(x.to); todo.push([x.to, (nominal(n) ?? u) - Math.sign(u) * Math.min(x.drop, Math.abs(u) / 2)]) } } }
+  const feed = (from: number, v: number, l = linksOf(s)) => { const todo: [number, number][] = [[from, v]], seen = new Set([from]); for (const [n, u] of todo) { if (nominal(n) === undefined) volts.set(n, u); for (const x of l(n)) if (!seen.has(x.to) && x.kind !== 'intern') { seen.add(x.to); todo.push([x.to, (nominal(n) ?? u) - Math.sign(u) * Math.min(x.drop, Math.abs(u) / 2)]) } } }
   for (const r of known) feed(r.nets[0], r.volts!.nom)
   const ac = new Set<number>(); for (const r of known) if (r.kind === 'netz') { const l = linksOf(s), todo = [...r.nets]; for (const n of todo) if (!ac.has(n)) { ac.add(n); todo.push(...l(n).map(x => x.to)) } }
   let extra = false
