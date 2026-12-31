@@ -47,6 +47,8 @@ export function ViewPanel(p: ModelProps & {
   mark: (ref: string | null) => void
   /** Stelle fürs Layout merken; go wechselt den Schritt */
   showSpot: (at: Vec2) => void; go: (step: 'layout') => void
+  /** Controller der Platine; ihr Code gehört in den Schritt Messen */
+  firmware?: string[]; zurFirmware?: (ref: string) => void
 }) {
   const { board, selected } = p, [tab, setTabRaw] = useState<ViewTab>(lastTab), bar = useRef<HTMLDivElement>(null)
   const setTab = (k: ViewTab) => { lastTab = k; setTabRaw(k); const a = bar.current?.closest('aside'); if (a) a.scrollTop = 0 }
@@ -73,7 +75,7 @@ export function ViewPanel(p: ModelProps & {
     {tab === 'platine' && <>
       <ImportNotes warnings={board.warnings} />
       <FinishPanel board={board} style={p.style} onChange={p.onChange} go={p.go} show={at => { p.showSpot(at); p.go('layout') }} />
-      {sel && <div className="vpsel"><span><b>{sel.ref}</b> {sel.value}</span><button onClick={() => setTab('modelle')} title="Bauform, Lage, Datenblattwerte und 3D-Modell dieses Bauteils">Bauteil ansehen</button></div>}
+      {sel && <div className="vpsel"><span><b>{sel.ref}</b> {sel.value}</span>{p.firmware?.includes(sel.ref) && <button onClick={() => p.zurFirmware?.(sel.ref)} title="Code für diesen Controller einfügen, öffnen oder hineinziehen und auf der Schaltung laufen lassen">Firmware …</button>}<button onClick={() => setTab('modelle')} title="Bauform, Lage, Datenblattwerte und 3D-Modell dieses Bauteils">Bauteil ansehen</button></div>}
     </>}
     {tab === 'druck' && <PrintPanel board={board} pkgs={p.pkgs} viewer={p.viewer} viewRev={p.viewRev} selected={selected} onSelect={p.mark} onChange={p.onChange} undo={p.undo} showSpot={p.showSpot} go={p.go} />}
     {tab === 'modelle' && <ModelsPanel {...p} />}

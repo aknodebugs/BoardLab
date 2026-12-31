@@ -7,15 +7,19 @@ import { zipSync } from 'fflate'
 import { gpioOfPin } from '../src/core/circuit/gpio'
 import { emptyConfig } from '../src/core/circuit/build'
 import type { Wave } from '../src/core/circuit/sim'
+import { auspacken, hatInhalt, kennung, liesAblage, packe, schreibeAblage } from '../src/core/firmware/ablage'
 import { AvrKern } from '../src/core/firmware/avr'
 import { AVR_CHIPS, avrNr, avrPin, type AvrChip } from '../src/core/firmware/avrChips'
 import { runBoard } from '../src/core/firmware/cosim'
 import { mitOrt, nimm, ortVon, taktVon, type Datei, type Ziel } from '../src/core/firmware/dateien'
 import type { AvrProgramm, FwIO, Kern } from '../src/core/firmware/kern'
 import { baueKern } from '../src/core/firmware/kerne'
+import { controllerListe, zielVon } from '../src/core/firmware/controller'
 import { avrSpeicher, chipAusTabelle, liesAbbild, liesUf2 } from '../src/core/firmware/lader'
 import { gpioName, TARGETS, targetOf } from '../src/core/firmware/target'
 import { classify } from '../src/core/packages'
+import { renameSim } from '../src/core/schematic/refs'
+import { readInputs, withInputs, writeInputs } from '../src/renderer/src/boardInputs'
 import { Bau } from './golden/kit'
 
 let failed = 0
@@ -154,6 +158,30 @@ const verlauf = (l: Lauf, pin: number, ab = 0) => l.ev.filter(e => e.pin === pin
     ok(r.usedPins.includes(9) && r.usedPins.includes(14) && r.power.R1 > 0 && Math.abs(r.power.R1 / t.power.R1 - 1) < 0.05, `gleiche Verlustleistung in R1 auf beiden Wegen (${(r.power.R1 * 1e3).toFixed(2)} und ${(t.power.R1 * 1e3).toFixed(2)} mW)`)
     const t0 = Date.now(), cut = runBoard(b, pk, {}, emptyConfig(), 60, p.programm, undefined, () => Date.now() - t0 > 500); ok(cut.duration < 60 && cut.cutBy === 'stop' && Date.now() - t0 < 3000, `Abbruch nach der Zeitgrenze (${Date.now() - t0} ms)`)
   }
+}
+
+// ---------- Merken ----------
+{
+  const alt = liesAblage('{"src":"void loop(){}","on":true}'); ok(alt.src === 'void loop(){}' && alt.on && alt.nutze === 'quelltext', 'Einträge früherer Versionen')
+  const roh = datei('m328-dimmer.hex'), f = packe('dimmer.hex', roh), a = liesAblage(schreibeAblage({ src: '', on: true, nutze: 'datei', datei: f, takt: 8e6 }).text), z = a.datei && auspacken(a.datei)
+  ok(!!z && z.length === roh.length && z.every((x, i) => x === roh[i]) && a.takt === 8e6 && hatInhalt(a), 'fertige Datei übersteht das Merken')
+  ok(auspacken({ name: 'x', daten: f.daten.slice(0, 40) }) === undefined && auspacken({ name: 'x', daten: '%%%' }) === undefined && liesAblage('kaputt').src === '' && liesAblage('{"nutze":"datei","takt":-5}').nutze === 'quelltext', 'beschädigte Einträge fallen weg')
+  const riesig = packe('zero.bin', new Uint8Array(30 * 2 ** 20)); ok(riesig.daten.length < 60_000 && auspacken(riesig) === undefined, 'Eintrag, der riesig auspackt: abgelehnt')
+  const gross = schreibeAblage({ src: 'sketch', on: true, nutze: 'datei', datei: { name: 'gross.uf2', daten: 'A'.repeat(2e6) } }); ok(gross.ohne === 'gross.uf2' && liesAblage(gross.text).src === 'sketch', 'zu große Datei: Der Quelltext bleibt trotzdem')
+  ok(kennung('a', 'c', 1) !== kennung('b', 'c', 1) && kennung('a', 'c', 1) !== kennung('a', 'c', 2), 'Übersetzung gilt nur für genau diesen Text und Takt')
+  // Projektdatei: nur auf Wunsch
+  const m = new Map<string, string>(), s = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v) }, removeItem: (k: string) => { m.delete(k) }, key: (i: number) => [...m.keys()][i] ?? null, get length() { return m.size } }
+  const b = new Bau('P', 30, 30).put('R=1k', 'R1', 10, 10, 'A GND').b, fw = (mit: boolean) => JSON.stringify({ src: 'geheim', on: true, nutze: 'quelltext', ...(mit ? { mit: true } : {}) })
+  writeInputs(b, { fw: fw(false), power: '{"R1":1}' }, 1, s); ok(!JSON.stringify(withInputs(b, s)).includes('geheim'), 'Quelltext bleibt ohne Haken aus der Projektdatei')
+  writeInputs(b, { fw: fw(true), power: '{"R1":1}' }, 2, s); const p = withInputs(b, s); m.clear(); ok(liesAblage(readInputs(p, s).v.fw).src === 'geheim', 'mit Haken reist er mit und wird wieder gelesen')
+}
+// ---------- Zwei Controller ----------
+{
+  const pins = (n: string) => `- - GND +5V GND +5V - - - - - - ${n} - - - - +5V - +5V GND - - - - - - - - - - -`, m = new Bau('Zwei', 60, 40).put('MCU', 'U1', 15, 20, pins('ERST')).put('MCU', 'U2', 35, 20, pins('ZWEIT')).put('R=1k', 'R1', 50, 10, 'ERST GND').put('R=1k', 'R2', 50, 15, 'ZWEIT GND').put('KL', 'J1', 50, 32, '+5V GND'), b = m.fertig(), pk = new Map(b.footprints.map(f => [f.ref, classify(f)] as const))
+  ok(controllerListe(b, pk, {}).map(f => f.ref).join() === 'U1,U2' && zielVon(b, b.footprints[0]).takt.annahme === true && zielVon(b, b.footprints[0], 1e6).takt.hz === 1e6, 'beide Controller erkannt; ohne Quarz ist der Takt eine Annahme')
+  const src = 'void setup() { pinMode(9, OUTPUT); digitalWrite(9, HIGH); }\nvoid loop() { delay(1); }', v = (cfg: object, n: string) => { const r = runBoard(b, pk, {}, { ...emptyConfig(), ...cfg }, 0.002, src); return r.result.v[r.built.netNode.get(n)!].at(-1)! }
+  ok(v({}, 'ERST') > 4 && v({}, 'ZWEIT') < 0.1 && v({ fwRef: 'U2' }, 'ZWEIT') > 4 && v({ fwRef: 'U2' }, 'ERST') < 0.1, 'Die Firmware treibt nur die Pins des gewählten Controllers')
+  ok(renameSim({ ...emptyConfig(), fwRef: 'U2' }, { refs: new Map([['U2', 'U7']]), nets: new Map() }).fwRef === 'U7', 'beim Umbenennen zieht die Wahl mit')
 }
 console.log(failed ? `\n${failed} Prüfungen fehlgeschlagen` : '\nAlle Tests bestanden')
 process.exit(failed ? 1 : 0)

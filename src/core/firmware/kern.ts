@@ -70,6 +70,9 @@ export interface RpProgramm { art: 'rp2040'; flash: Uint8Array; /** Programm fü
 /** Was sich rechnen lässt: Quelltext (auch als bloßer Text) oder ein fertiges Programm */
 export type Programm = string | AvrProgramm | RpProgramm
 
+/** Womit das Programm läuft, in Worten für Oberfläche und Bericht */
+export const kernName = (p: Programm) => typeof p === 'string' ? 'eingebauter Übersetzer' : p.art === 'avr' ? 'AVR-Emulation, taktgenau' : 'RP2040-Emulation'
+
 /** Serielle Ausgabe zeilenweise weitergeben, wie sie der Serielle Monitor zeigt */
 export class Zeilen {
   private text = new Map<string, string>()

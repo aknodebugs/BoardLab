@@ -118,6 +118,7 @@ export function liesAbbild(name: string, b: Uint8Array): Abbild {
   if (b[0] === 0x7f && b[1] === 0x45 && b[2] === 0x4c && b[3] === 0x46) return liesElf(b)
   if (b[0] === 0x55 && b[1] === 0x46 && b[2] === 0x32 && b[3] === 0x0a) return liesUf2(b)
   if (/\.(hex|ihx|eep)$/i.test(name) || (b[0] === 0x3a && /^:[0-9A-Fa-f]{10}/.test(text(b, 0, 11)))) return liesHex(b)
+  const endung = /\.(elf|axf|uf2)$/i.exec(name)?.[1]; if (endung) throw new LadeFehler(`„${name}" ist keine ${endung.toUpperCase()}-Datei oder beschädigt.`)
   if (b.length > INHALT_MAX) throw new LadeFehler(`„${name}" ist zu groß.`)
   if (b[0] === 0xe9 && b.length > 24 && b[1] > 0 && b[1] <= 16) {
     // Der erweiterte Kopf endet mit einem Merker 0 oder 1; ohne ihn ist es ein ESP8266

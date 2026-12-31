@@ -23,7 +23,7 @@ export interface Ziel {
 export interface Takt { hz: number; /** woher: „Quarz Y1", „Modul", … */ von: string; /** geschätzt, auf der Platine steht dazu nichts */ annahme?: boolean }
 export type Eingabe =
   | { art: 'quelltext'; name: string; src: string; dateien: number; hinweise: string[] }
-  | { art: 'programm'; name: string; programm: Exclude<Programm, string>; text: string; hinweise: string[] }
+  | { art: 'programm'; name: string; programm: Exclude<Programm, string>; text: string; /** die Datei selbst */ bytes: Uint8Array; hinweise: string[] }
   | { art: 'nein'; name: string; grund: string }
 
 const QUELLE = /\.(ino|pde|cpp|cc|cxx|c|h|hpp|hh)$/i, FERTIG = /\.(hex|ihx|elf|axf|uf2|bin)$/i, ZIP = /\.zip$/i
@@ -101,26 +101,30 @@ export function zusammenlegen(dateien: Datei[]): { name: string; src: string; da
 }
 
 // ---------- Fertige Programme ----------
-const nur = 'BoardLab rechnet hier nur Arduino-Quelltext: den Sketch (.ino) einfügen, öffnen oder hineinziehen.'
+const nur = 'Rechnen lässt sich der Quelltext: den Sketch (.ino) einfügen, öffnen oder hineinziehen.'
 /** Passt das Abbild zum Controller der Platine? Dann das Programm, sonst der Grund */
-export function programmAus(name: string, a: Abbild, z: Ziel): Eingabe {
+export function programmAus(name: string, bytes: Uint8Array, z: Ziel): Eingabe {
+  const a: Abbild = liesAbbild(name, bytes)
   const nein = (grund: string): Eingabe => ({ art: 'nein', name, grund }), n = a.stuecke.reduce((s, x) => s + x.bytes.length, 0), adr = Math.min(...a.stuecke.map(s => s.adr)), hier = z.target.chip ? AVR_CHIPS[z.target.chip].name : z.name || z.target.name
   let fam = a.familie
   if (!fam && a.art === 'hex') fam = adr >= 0x10000000 && adr < 0x11000000 ? 'rp2040' : adr >= 0x08000000 && adr < 0x09000000 ? 'arm' : adr < 0x40000 && !adr ? 'avr' : 'andere'
   // Ein rohes Abbild verrät nichts über sich: Es muss zum Controller der Platine passen
   if (!fam && a.art === 'bin') fam = z.target.id === 'rp2040' ? 'rp2040' : z.target.id === 'avr' ? 'avr' : 'andere'
-  if (fam === 'esp') return nein(`„${name}" ist ein fertiges Programm für den ${a.chip ?? 'ESP32'} (${kb(n)}). ESP-Programme kann BoardLab nicht ausführen. ${nur}`)
+  if (fam === 'esp') return nein(`„${name}" ist ein fertiges Programm für den ${a.chip ?? 'ESP32'} (${kb(n)}). ESP-Programme kann BoardLab nicht ausführen.${/^esp/.test(z.target.id) ? '' : ` Auf der Platine sitzt ${hier}.`} ${nur}`)
   if (fam === 'rp2350') return nein(`„${name}" ist für den ${a.chip ?? 'RP2350'} übersetzt. Ihn kann BoardLab nicht ausführen. ${nur}`)
   if (fam === 'arm' || fam === 'riscv' || fam === 'andere') return nein(`„${name}" ist ein fertiges Programm${a.chip ? ` für ${a.chip}` : fam === 'arm' ? ' für einen ARM-Controller' : fam === 'riscv' ? ' für einen RISC-V-Controller' : ''} (${kb(n)}). Ausführen kann BoardLab fertige Programme nur für ATmega328P, ATmega2560, ATmega32U4, ATtiny85 und RP2040. ${nur}`)
   if (fam === 'rp2040') return rpProgramm(name, a, z, n, hier)
   if (z.target.id !== 'avr') return nein(`„${name}" ist für einen AVR-Controller übersetzt, auf der Platine sitzt ${hier}.`)
   const chip = z.target.chip; if (!chip) return nein(`Für ${z.name || 'diesen AVR'} hat BoardLab keinen Rechenkern. Fertige Programme laufen für ATmega328P, ATmega2560, ATmega32U4 und ATtiny85. ${nur}`)
+  // Jedes AVR-Programm beginnt mit einem Sprung (JMP oder RJMP)
+  const w0 = a.stuecke[0].bytes[0] | a.stuecke[0].bytes[1] << 8
+  if (a.art === 'bin' && w0 !== 0x940c && (w0 & 0xf000) !== 0xc000) return nein(`„${name}" ist kein Programm für einen AVR-Controller.`)
   const c = AVR_CHIPS[chip], laut: AvrChip | undefined = a.chip ? avrChipOf(a.chip) : undefined
   if (a.chip && laut !== chip) return nein(`„${name}" ist für den ${a.chip} übersetzt, auf der Platine sitzt ein ${c.name}. In der Arduino-Umgebung das passende Board wählen und neu übersetzen.`)
   const sp = avrSpeicher(a, c.flash, c.eeprom), tab = a.chip ? undefined : chipAusTabelle(sp.flash), hinweise: string[] = []
   if (tab && tab !== chip) hinweise.push(`Der Aufbau der Datei passt zum ${AVR_CHIPS[tab].name}, auf der Platine sitzt ein ${c.name}. Ist es das richtige Programm?`)
   if (z.takt.annahme) hinweise.push(`Der Takt steht nicht auf der Platine (${z.takt.von}). Er muss zu dem passen, für den das Programm übersetzt ist, sonst stimmen alle Zeiten nicht.`)
-  return { art: 'programm', name, programm: { art: 'avr', chip, takt: z.takt.hz, ...sp }, text: `${c.name}, ${kb(sp.flash.length)} von ${kb(c.flash)}`, hinweise }
+  return { art: 'programm', name, programm: { art: 'avr', chip, takt: z.takt.hz, ...sp }, text: `${c.name}, ${kb(sp.flash.length)} von ${kb(c.flash)}`, bytes, hinweise }
 }
 function rpProgramm(name: string, a: Abbild, z: Ziel, _n: number, hier: string): Eingabe {
   if (z.target.id !== 'rp2040') return { art: 'nein', name, grund: `„${name}" ist für den RP2040 übersetzt, auf der Platine sitzt ${hier}.` }
@@ -146,7 +150,7 @@ export function nimm(dateien: Datei[], z: Ziel): Eingabe {
     if (!fertig.length) throw new LadeFehler(l.length ? `Mit „${erster}" kann BoardLab nichts anfangen. Gebraucht wird ein Sketch (.ino, .cpp, .h) oder ein fertiges Programm (.hex, .elf, .uf2).` : `In „${erster}" liegt weder ein Sketch noch ein fertiges Programm.`)
     // ELF nennt den Chip und bringt den EEPROM-Inhalt mit; die Fassung mit Startprogramm braucht es nicht
     const rang = (n: string) => (/bootloader|partitions|boot_app|merged/i.test(n) ? 10 : 0) + (/\.elf$/i.test(n) ? 0 : /\.uf2$/i.test(n) ? 1 : /\.hex$/i.test(n) ? 2 : 3), d = [...fertig].sort((x, y) => rang(x.name) - rang(y.name))[0]
-    return programmAus(basis(d.name), liesAbbild(d.name, d.bytes), z)
+    return programmAus(basis(d.name), d.bytes, z)
   } catch (e) { if (e instanceof LadeFehler) return { art: 'nein', name: erster, grund: e.message }; throw e }
 }
 

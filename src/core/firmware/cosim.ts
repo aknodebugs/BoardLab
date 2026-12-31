@@ -27,9 +27,11 @@ export class CoSim {
     this.acc = new Float64Array(c.nodes.length); this.accI = new Float64Array(c.elems.length); this.pSum = new Float64Array(c.elems.length)
     if (programm) {
       const byGpio = new Map<number, { el: VElem; node: number }>()
-      for (const p of built.pins) if (p.gpio !== undefined && p.elem !== undefined) byGpio.set(p.gpio, { el: c.elems[p.elem] as VElem, node: p.node })
-      const vio = built.pins[0]?.vio ?? 3.3
-      const missing = new Set<number>(), target = targetOf(built.parts.find(p => p.ref === built.pins[0]?.ref)?.value ?? '')
+      // Sitzen mehrere Controller auf der Platine, gehört das Programm nur einem; die Pins der anderen bleiben hochohmig
+      const eigene = built.pins.filter(p => p.ref === (built.controller ?? built.pins[0]?.ref))
+      for (const p of eigene) if (p.gpio !== undefined && p.elem !== undefined) byGpio.set(p.gpio, { el: c.elems[p.elem] as VElem, node: p.node })
+      const vio = eigene[0]?.vio ?? 3.3
+      const missing = new Set<number>(), target = targetOf(built.parts.find(p => p.ref === eigene[0]?.ref)?.value ?? '')
       /** Spannung an Pins, die auf der Platine nirgends hinführen: der eigene Pegel oder der Pull-up */
       const frei = new Map<number, number>()
       this.fw = baueKern(programm, {

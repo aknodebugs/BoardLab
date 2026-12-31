@@ -55,6 +55,8 @@ export interface CircuitConfig {
   pinmap: Record<string, string>       // z. B. "GDS" für die Pads 1,2,3
   gpio: Record<string, number>         // GPIO-Nummer je "REF.PAD" (überschreibt die automatische Zuordnung)
   connPins?: Record<string, Partial<ConnPinCfg>> // je Steckerpin "REF.PAD" (Expertenmodus); fehlt in älteren Speicherständen
+  /** Controller, auf dem die Firmware läuft, wenn mehrere auf der Platine sitzen; ohne Angabe der erste */
+  fwRef?: string
   connExpert?: boolean                 // Expertenmodus: Steckerpins einzeln statt je Netz
   gnd?: string                         // Massenetz, wenn keins nach Masse benannt ist (Netzname)
 }
@@ -85,6 +87,8 @@ export interface BuiltCircuit {
   netNode: Map<string, number>
   ground: string
   pins: PinInfo[]
+  /** Controller, für den eine Firmware gilt */
+  controller?: string
   switches: string[]
   ext: ExtNet[]
   conns: ConnInfo[]               // Steckverbinder als Schnittstelle mit Pinrollen
@@ -286,7 +290,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
         const wave: Wave = pc.mode === 'pwm' ? { kind: 'pwm', v0: 0, v1: vio, f: pc.f, duty: pc.duty, tr: Math.min(20e-9 * 50, 0.01 / pc.f) } : dc(pc.mode === 'high' ? vio : 0)
         add({ t: 'V', ref: key, a: N(p), b: 0, wave, rs: 30 }) // Pin-Treiber: zählt nicht zur Verlustleistung des Bausteins
       }
-      part(d.cls === 'module' ? 'Controller-Modul' : 'Mikrocontroller', supply && !/^Aufnahme unbekannt/.test(use.src) ? 'ok' : 'assumed', el, { note: `Versorgungsstrom ${parVal(use)} (${use.trust === 'datenblatt' ? 'Datenblatt' : use.trust === 'richtwert' ? 'Richtwert' : 'geschätzt'}: ${use.src}), Pins einzeln einstellbar. Firmware wird noch nicht ausgeführt.`, basis: { method: 'Konstantstromlast an der Versorgung', inputs: parInputs({ Versorgungsstrom: use }, f.ref) } })
+      part(d.cls === 'module' ? 'Controller-Modul' : 'Mikrocontroller', supply && !/^Aufnahme unbekannt/.test(use.src) ? 'ok' : 'assumed', el, { note: `Versorgungsstrom ${parVal(use)} (${use.trust === 'datenblatt' ? 'Datenblatt' : use.trust === 'richtwert' ? 'Richtwert' : 'geschätzt'}: ${use.src}), Pins einzeln einstellbar.`, basis: { method: 'Konstantstromlast an der Versorgung', inputs: parInputs({ Versorgungsstrom: use }, f.ref) } })
       continue
     }
 
@@ -567,7 +571,8 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
   if (![...driven].length) warnings.push('Die Schaltung hat keine Spannungsquelle. Unter „Anschlüsse" eine Einspeisung wählen (z. B. am Versorgungsstecker).')
   const none = parts.filter(p => p.status === 'none' && !/Anschluss|Netzspannung|Schutzbauteil|Schutzdiode|Quarz|nicht bestückt/.test(p.model))
   if (none.length) warnings.push(`${none.length} ${none.length === 1 ? 'Bauteil' : 'Bauteile'} ohne Simulationsmodell: ${none.slice(0, 8).map(p => p.ref).join(', ')}${none.length > 8 ? ' …' : ''}.`)
-  return { circuit: { nodes, elems }, parts, netNode, ground, pins, switches, ext, conns, connPins, plugged: [...plugged], warnings }
+  const controller = pins.find(p => p.ref === cfg.fwRef)?.ref ?? pins[0]?.ref
+  return { circuit: { nodes, elems }, parts, netNode, ground, pins, ...(controller ? { controller } : {}), switches, ext, conns, connPins, plugged: [...plugged], warnings }
 }
 
 export interface BoardSim { built: BuiltCircuit; result: SimResult; duration: number; power: Record<string, number>; basis?: Basis }

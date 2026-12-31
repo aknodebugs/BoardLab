@@ -9,11 +9,12 @@ import { BOARD_EXTENSIONS } from '../core/importBoard'
 import { alive, replaceFile } from '../net/heim'
 
 const WIN = process.platform === 'win32'
-export type ReadKind = 'board' | 'pdf' | 'sketch'
+export type ReadKind = 'board' | 'pdf' | 'sketch' | 'firmware'
 const KINDS: Record<ReadKind, { ext: string[]; what: string; max: number }> = {
   board: { ext: BOARD_EXTENSIONS.map(e => '.' + e.toLowerCase()), what: 'Platinen- und Projektdateien (BoardLab, KiCad, Altium, EasyEDA, EAGLE, Fusion, PADS, P-CAD, ZIP)', max: 400e6 },
   pdf: { ext: ['.pdf'], what: 'PDF-Datenblätter', max: 100e6 },
-  sketch: { ext: ['.ino', '.pde', '.cpp', '.h'], what: 'Arduino-Sketche (.ino, .cpp, .h)', max: 1e6 }
+  sketch: { ext: ['.ino', '.pde', '.cpp', '.h'], what: 'Arduino-Sketche (.ino, .cpp, .h)', max: 1e6 },
+  firmware: { ext: ['.ino', '.pde', '.cpp', '.cc', '.c', '.h', '.hpp', '.hex', '.elf', '.uf2', '.bin', '.zip'], what: 'Arduino-Sketche (.ino, .cpp, .h) und fertige Programme (.hex, .elf, .uf2)', max: 64e6 }
 }
 /** Ordner „Dokumente": der übliche – oder der von OneDrive, wenn Windows ihn dorthin verlegt hat und es den üblichen nicht gibt */
 export function documentsDirs(): string[] {
