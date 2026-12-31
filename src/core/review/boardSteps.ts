@@ -94,6 +94,8 @@ export function reviewPlan(board: Board): Plan {
   const parts = new Map(c.parts.map(f => [f.ref, f])), all: { title: string; info: string[]; lines: StepLine[] }[] = []
   for (const b of blocks) {
     const f = parts.get(b.id), info: string[] = [], lines: StepLine[] = [], volts = b.points.find(p => p.topic === 'spannungen')
+    /** Teile, die diese Zeile selbst nennt: Der Punkt kennt nur die aller Zeilen */
+    const named = (d: string): string[] | undefined => { const l = [...new Set(d.split(/\W+/).filter(w => parts.has(w)))]; return l.length ? l : undefined }
     const push = (point: GuidedPoint, text: string, ask: string, calc: string[] = [], refs: string[] = [], gap?: string) => { const head = text.split(/ an |:/)[0]; lines.push({ point, key: `${head.replace(/\s+/g, ' ').slice(0, 60)}@${/\(((?:-?[\d,]+ m?V bis )?-?[\d,]+ m?V)/.exec(text)?.[1] ?? ''}`, text: cut(text, 1500), calc: [...new Set(calc)].map(x => cut(x, 240)), ask, refs: [...new Set(refs)], ...(gap ? { gap } : {}) }) }
     if (volts) info.push(...volts.data.filter(d => /^BoardLab kennt/.test(d)))
     for (const p of b.points) {
@@ -120,7 +122,7 @@ export function reviewPlan(board: Board): Plan {
         }
         const nets = own && own.pads.length <= 6 ? c.nets(own) : [], calc = own ? [...nets.flatMap(n => netSums(c, t, n, own)), ...checks([own.ref])] : []
         if (p.topic === 'messung' && own) { const o = ohmOf(own), a = nets.map(c.amps).find(x => x !== undefined); if (o) calc.unshift(a !== undefined ? `${show(a, 'A')} · ${show(o, 'Ω')} = ${show(a * o, 'V')}, dabei ${show(a * a * o, 'W')}` : 'Strom durch den Messwiderstand nicht eingetragen') }
-        push(p, d, ASK_TOPIC[p.topic] ?? p.question, calc.slice(0, 5), own ? [own.ref] : p.refs.slice(0, 6))
+        push(p, d, ASK_TOPIC[p.topic] ?? p.question, calc.slice(0, 5), own ? [own.ref] : named(d) ?? (p.refs.length === 1 ? p.refs : []))
       }
     }
     // gleiche Schlüssel im selben Punkt durchzählen, damit keine Antwort zwei Zeilen erledigt
@@ -181,7 +183,7 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
     const old = l.had ?? (l.whole ? wholeLine(l) : undefined); if (old && !again) { rejected.push({ line: l.z, why: `${why} Das frühere Urteil „${old.state}" bleibt.` }); return }
     const k = `${again ? 'G' : ''}${l.line.point.id}|${l.line.key}`, n = (o.tries.get(k) ?? 0) + 1; o.tries.set(k, n)
     if (n < TRIES) { rejected.push({ line: l.z, why }); return }
-    o.tries.delete(k); fresh.set(l, { key: l.line.key, text: cut(l.line.text, 300), state: 'unklar', why: told ? `${UNPROVEN}: ${cut(told, 260)}` : `Zweimal unbrauchbar beantwortet. ${cut(why, 200)}`, refused: true, ...(l.had ? { withdrawn: true, place: l.had.place, earlier: older(l.had) } : {}) }); rejected.push({ line: l.z, why: `${why} Die Zeile steht jetzt als „nicht beurteilt" im Bericht.` })
+    o.tries.delete(k); fresh.set(l, { key: l.line.key, text: cut(l.line.text, 300), state: 'unklar', why: told ? `${UNPROVEN}: ${told}` : `Zweimal unbrauchbar beantwortet. ${cut(why, 200)}`, refused: true, ...(l.had ? { withdrawn: true, place: l.had.place, earlier: older(l.had) } : {}) }); rejected.push({ line: l.z, why: `${why} Die Zeile steht jetzt als „nicht beurteilt" im Bericht.` })
   }
   // Steht eine Zeile zweimal in der Antwort, gilt die letzte
   const last = new Map<string, LineAnswer>(); for (const a of answers) { const z = /^\s*Z?\s*(\d+)/i.exec(a.line), k = z ? `Z${z[1]}` : a.line; last.delete(k); last.set(k, a) }
@@ -189,7 +191,7 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
     const l = lines.find(q => q.z === z); if (!l) { rejected.push({ line: a.line, why: `Diese Zeile gibt es hier nicht. Vorhanden: ${lines.map(q => q.z).join(', ')}.` }); continue }
     seenLines.add(l.z)
     // Ein Urteil über den ganzen Punkt lässt sich je Zeile berichtigen: Es bleibt daneben stehen, die übrigen Zeilen sind wieder offen
-    const was = l.had ?? (l.whole ? wholeLine(l) : undefined), why = (a.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 600), source = (a.source ?? (again ? was?.source : undefined) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
+    const was = l.had ?? (l.whole ? wholeLine(l) : undefined), why = cut((a.why ?? '').replace(/\s+/g, ' ').trim(), 2000), source = (a.source ?? (again ? was?.source : undefined) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
     /** Ein neues Urteil ersetzt das alte, das alte bleibt daneben sichtbar */
     const put = (n: JudgedLine) => { fresh.set(l, { ...n, ...(was ? { earlier: older(was), ...(isFault(was.state) && !isFault(n.state) ? { withdrawn: true, place: was.place } : {}) } : {}) }); accepted.push(l.z) }
     if (was && !again && a.state === was.state && !isFault(a.state)) { accepted.push(l.z); continue }
@@ -197,13 +199,14 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
     if (a.state === 'unklar') { put({ ...base, state: 'unklar', why: why || 'Vom Modell nicht beurteilt' }); continue }
     if (why.length < 12) { refuse(l, 'why fehlt: in einem Satz, was verglichen wurde und mit welchem Ergebnis.'); continue }
     if (a.state === 'ok') {
-      const r = checkOk(plan.facts, { why, source }, stepSeen(l.step), plan.said, l.line.refs[0]); if (r.no) { refuse(l, r.no); continue }
+      const r = checkOk(plan.facts, { why, source }, stepSeen(l.step), plan.said, linePart(l.line)); if (r.no) { refuse(l, r.no); continue }
       // Nur einmal: Ob die Worte wirklich einen Mangel meinen, weiß BoardLab nicht
       const flaw = namesFlaw(why), asked = `why|${l.line.point.id}|${l.line.key}`; if (flaw && !o.tries.has(asked)) { o.tries.set(asked, 1); rejected.push({ line: l.z, why: `state passt nicht zu why: „${cut(flaw, 80)}" klingt nach einem Mangel. Ist es einer, state Fehler oder Risiko mit kind, place, should und source; sonst ok mit klarer Begründung.` }); continue }
+      if (flaw) { if (was?.doubt) accepted.push(l.z); else put({ ...base, state: 'unklar', doubt: true, why, ...(source ? { source } : {}) }); continue }
       put({ ...base, state: 'ok', why, ...(source ? { source } : {}) }); continue
     }
     // In der Gegenprobe reicht „bleibt dabei"; gebunden ist der Fund schon
-    if (again && was && !a.kind && !a.place) { const cite = checkOk(plan.facts, { why }, stepSeen(l.step), plan.said, l.line.refs[0]).no; if (cite) { refuse(l, cite); continue } fresh.set(l, { ...was, state: a.state, twice: true, why: cut(`${was.why} Gegenprobe: ${why}`, 900), ...(a.state !== was.state ? { earlier: older(was) } : {}) }); accepted.push(l.z); continue }
+    if (again && was && !a.kind && !a.place) { const cite = checkOk(plan.facts, { why }, stepSeen(l.step), plan.said, linePart(l.line)).no; if (cite) { refuse(l, cite); continue } fresh.set(l, { ...was, state: a.state, twice: true, why: cut(`${was.why} Gegenprobe: ${why}`, 2000), ...(a.state !== was.state ? { earlier: older(was) } : {}) }); accepted.push(l.z); continue }
     const claimed = `${a.state}${a.place ? ` an ${a.place.trim().slice(0, 60)}` : ''}. ${why}`
     if (!source) { refuse(l, 'source fehlt: woher die Vorgabe stammt, z. B. „Datenblatt, Tab. 6.3", ein Feld von BoardLab (G…) oder ehrlich „Fachwissen".', claimed); continue }
     const r = checkFault(plan.facts, { kind: a.kind, place: a.place, is: a.is, should: a.should, calc: a.calc, why, source }, stepSeen(l.step), plan.said, linePin(l.line)); if (r.no) { refuse(l, r.no, r.form ? claimed : undefined); continue }
@@ -218,11 +221,13 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
 }
 /** So steht im Bericht alles, was BoardLab nicht nachsehen konnte */
 export const UNPROVEN = 'Aussage der KI, nicht geprüft'
+/** Das Teil, um das es in der Zeile geht, wenn es genau eines ist */
+const linePart = (l: StepLine): string | undefined => linePin(l) || l.refs.length === 1 ? l.refs[0] : undefined
 /** Der Pin einer Zeile „Pin 5 CS an …" als Stelle */
 const linePin = (l: StepLine): string | undefined => { const m = /^Pin (\S+)/.exec(l.text); return m && l.refs[0] ? `${l.refs[0]}.${m[1]}` : undefined }
 const WHOLE: Record<JudgeVerdict, LineState> = { 'in Ordnung': 'ok', Fehler: 'Fehler', Risiko: 'Risiko', 'nicht beurteilbar': 'unklar' }
 const wholeLine = (l: LineAt): JudgedLine => ({ key: l.line.key, text: l.line.text, state: WHOLE[l.whole!.verdict], why: `ganzer Punkt: ${l.whole!.reason}` })
-const older = (l: JudgedLine): NonNullable<JudgedLine['earlier']> => [...(l.earlier ?? []), { state: l.state, text: cut(isFault(l.state) && l.place ? faultText(l) : l.why, 600) }].slice(-5)
+const older = (l: JudgedLine): NonNullable<JudgedLine['earlier']> => [...(l.earlier ?? []), { state: l.state, text: cut(isFault(l.state) && l.place ? faultText(l) : l.why, 2000) }].slice(-5)
 /** Funde für die Gegenprobe, höchstens vier auf einmal. Die Nummer ist die Stelle in der ganzen Platine und bleibt gleich, wenn ein Fund erledigt ist */
 export function checkLines(board: Board, plan = reviewPlan(board)): LineAt[] {
   const at = new Map(plan.steps.flatMap(s => s.lines).map((l, i) => [l, `Z${i + 1}`])); return progress(board, plan).again.slice(0, 4).map(l => ({ ...l, z: at.get(l.line)! }))
@@ -250,7 +255,8 @@ function store(board: Board, plan: Plan, fresh: Map<LineAt, JudgedLine>, by?: st
   for (const [at, l] of fresh) {
     const { p, keys } = want.get(at.line.point.id)!, old = judged.get(p.id), keep = old && samePrint(old.print, p.print) ? (old.lines ?? []).filter(x => x.key !== l.key && keys.includes(x.key)) : [], lines = [...keep, l].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key)), faults = lines.filter(x => isFault(x.state)), over = lines.filter(x => x.state === 'ok' && hit.has(`${p.id}|${x.key}`)), verdict = VERDICT(over.length ? lines.map(x => over.includes(x) ? { ...x, state: 'unklar' as const } : x) : lines)
     const changed = lines.flatMap(x => x.earlier?.length ? [`Berichtigt: ${cut(x.text, 40)} zuerst „${x.earlier.at(-1)!.state}", jetzt „${x.state}".`] : []).slice(0, 4).join(' ')
-    const reason = faults.length ? faults.map(faultText).join(' ') : verdict === 'nicht beurteilbar' ? `${over.length ? `Das „ok" der KI zählt nicht bei ${over.length} ${over.length === 1 ? 'Zeile' : 'Zeilen'}, dort meldet BoardLab ${because(plan, over.map(x => hit.get(`${p.id}|${x.key}`)!), 3)}. ` : ''}${!lines.some(x => x.state === 'unklar') ? '' : `${lines.filter(x => x.state === 'unklar').length} von ${keys.length} Zeilen nicht beurteilt: ${lines.filter(x => x.state === 'unklar').map(x => cut(x.text, 60)).slice(0, 4).join('; ')}`}` : `${lines.length} Zeilen einzeln beurteilt: ${lines.map(x => x.why).join(' ')}`
+    const torn = lines.filter(x => x.doubt).map(x => `${DOUBT}: „${cut(x.why, 220)}" (${cut(x.text, 50)}). `).join('')
+    const reason = faults.length ? faults.map(faultText).join(' ') : verdict === 'nicht beurteilbar' ? `${torn}${over.length ? `Das „ok" der KI zählt nicht bei ${over.length} ${over.length === 1 ? 'Zeile' : 'Zeilen'}, dort meldet BoardLab ${because(plan, over.map(x => hit.get(`${p.id}|${x.key}`)!), 3)}. ` : ''}${!lines.some(x => x.state === 'unklar') ? '' : `${lines.filter(x => x.state === 'unklar').length} von ${keys.length} Zeilen nicht beurteilt: ${lines.filter(x => x.state === 'unklar').map(x => cut(x.text, 60)).slice(0, 4).join('; ')}`}` : `${lines.length} Zeilen einzeln beurteilt: ${lines.map(x => x.why).join(' ')}`
     judged.set(p.id, { id: p.id, verdict, reason: cut(`${changed ? `${changed} ` : ''}${reason}`, 1100), source: cut([...new Set((faults.length ? faults : lines).map(x => x.source).filter(Boolean))].join('; ') || 'Schrittweise Prüfung', 280), ...(name ? { by: name } : {}), ...(old?.against && samePrint(old.print, p.print) ? { against: old.against } : old && !old.lines && samePrint(old.print, p.print) && (old.verdict === 'Fehler' || old.verdict === 'Risiko') ? { against: { verdict: old.verdict, reason: old.reason, ...(old.by ? { by: old.by } : {}) } } : {}), date, print: p.print, refs: p.refs, lines, ...(lines.length < keys.length ? { part: true } : {}) })
   }
   return { ...board, judged: [...judged.values()] }
@@ -264,7 +270,7 @@ export function reportsAt(plan: Plan, l: StepLine): number[] {
     const refs = new Map<string, Set<number>>(), nets = new Map<number, Set<number>>(), put = <K>(m: Map<K, Set<number>>, k: K, i: number) => (m.get(k) ?? m.set(k, new Set()).get(k)!).add(i)
     plan.found.forEach((f, k) => {
       if (!isReport(f)) return
-      const i = k + 1, net = (n: number | undefined) => { if (n && !c.gnd(n)) put(nets, n, i) }, add = (ref: string) => { const g = x.refs.get(ref.toUpperCase()); if (!g) return; put(refs, g.ref, i); const n = c.nets(g); if (n.length <= 2) n.forEach(net) }, text = `${f.title} ${f.detail}`, own = f.refs?.[0] ? x.refs.get(f.refs[0].toUpperCase()) : undefined
+      const i = k + 1, net = (n: number | undefined) => { if (n && !c.gnd(n)) put(nets, n, i) }, add = (ref: string) => { const g = x.refs.get(ref.toUpperCase()); if (!g) return; put(refs, g.ref, i); const n = c.nets(g); if (n.length <= 2 && n.some(c.gnd)) n.forEach(net) }, text = `${f.title} ${f.detail}`, own = f.refs?.[0] ? x.refs.get(f.refs[0].toUpperCase()) : undefined
       f.refs?.forEach(add); for (const w of f.title.split(/\W+/)) add(w)
       for (const m of text.matchAll(/Pin ([A-Za-z0-9]+)/g)) net(own?.pads.find(p => p.num === m[1])?.net)
       for (const w of text.split(/[^\w$+\-./]+/)) { const t = w.replace(/[.\-/]+$/, ''); if (/[A-Z]/i.test(t) && !x.refs.has(t.toUpperCase())) net(netOf(x, t)) }
@@ -273,11 +279,15 @@ export function reportsAt(plan: Plan, l: StepLine): number[] {
   }
   // Das eigene Teil der Zeile und kleine Teile daran; ein großer Baustein am anderen Ende gehört zu seinen eigenen Zeilen
   const at = new Set([...l.refs, ...l.text.split(/[^\w]+/)].map(t => x.refs.get(t.toUpperCase())).filter((f): f is Footprint => !!f && (f.ref === l.refs[0] || c.nets(f).length <= 2)))
-  const f = l.refs[0] ? x.refs.get(l.refs[0].toUpperCase()) : undefined, head = l.text.split(' an ')[0], pins = f && /^Pin /.test(l.text) ? [...head.matchAll(/(?:^Pin |\+ )(\S+)/g)].flatMap(m => f.pads.filter(p => p.num === m[1]).map(p => p.net)) : [], own = netOf(x, l.text.split(':')[0])
-  const nets = [...pins, ...(own !== undefined ? [own] : []), ...[...at].flatMap(g => { const n = c.nets(g); return n.length <= 2 ? n : [] })]
+  const f = l.refs[0] ? x.refs.get(l.refs[0].toUpperCase()) : undefined, head = l.text.split(' an ')[0], pins = f && /^Pin /.test(l.text) ? [...head.matchAll(/(?:^Pin |\+ )(\S+)/g)].flatMap(m => f.pads.filter(p => p.num === m[1]).map(p => p.net)) : [], own = netOf(x, l.text.split(/:| \(/)[0])
+  // Netze der Zeile selbst: ihre Pins, ihre Schiene oder die Seiten ihres kleinen Teils; was dahinter liegt, zählt nicht
+  const nets = [...pins, ...(own !== undefined ? [own] : []), ...(f && !pins.length && own === undefined && c.nets(f).length <= 2 ? c.nets(f) : [])]
   // Meldungen zum Teil selbst zuerst
   return [...new Set([...[...at].flatMap(g => [...bad.refs.get(g.ref) ?? []]), ...nets.flatMap(n => [...bad.nets.get(n) ?? []])])]
 }
+/** Zeile kurz benannt: Teil und Pin mit Netz */
+const where = (l: LineAt): string => { const p = /^Pin /.test(l.line.text) && l.line.refs[0] ? `${l.line.refs[0]} ` : ''; return `${p}${cut(l.line.text.split(/: | \(/)[0], 90)}` }
+export const DOUBT = 'KI sagt „in Ordnung", begründet aber mit'
 export const reportedAt = (plan: Plan, l: StepLine): boolean => reportsAt(plan, l).length > 0
 const marks = new WeakMap<Plan, { refs: Map<string, Set<number>>; nets: Map<number, Set<number>> }>()
 /** Meldungen, wegen denen „ok" nicht zählt, im Wortlaut */
@@ -286,28 +296,30 @@ const because = (plan: Plan, l: number[][], max: number): string => { const n = 
 /** Der Bericht schreibt BoardLab selbst: Ein kleines Modell erfindet beim Zusammenfassen sonst Neues dazu */
 export function reviewReport(board: Board, extra: { rules?: string[] } = {}): string {
   const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(isReport), all = p.faults.map(l => l.had!), ai = all.filter(l => l.is), loose = all.filter(l => !l.is), out: string[] = [], n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
-  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), unsure = p.done.filter(l => l.had?.state === 'unklar'), said = p.done.filter(l => l.had?.state === 'ok'), against = said.filter(l => reportedAt(plan, l.line)), ok = said.filter(l => !against.includes(l))
+  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), torn = p.done.filter(l => l.had?.doubt), unsure = p.done.filter(l => l.had?.state === 'unklar'), said = p.done.filter(l => l.had?.state === 'ok'), against = said.filter(l => reportedAt(plan, l.line)), ok = said.filter(l => !against.includes(l))
   out.push(`# Prüfbericht ${board.name}`, '', `Von BoardLab gemeldet: ${n(own.filter(f => f.severity === 'error').length, 'Fehler', 'Fehler')}, ${n(own.filter(f => f.severity === 'warn').length, 'Warnung', 'Warnungen')}. Von der KI${by ? ` (${by})` : ''} zusätzlich gefunden: ${ai.length}${loose.length ? `, dazu ${n(loose.length, 'nicht prüfbare Aussage', 'nicht prüfbare Aussagen')}` : ''}. ${p.open.length ? `Unvollständig: ${n(p.open.length, 'Zeile', 'Zeilen')} von ${p.total} nicht angesehen.` : `Alle ${p.total} Zeilen beantwortet, davon ${unsure.length} nicht beurteilbar.`}`)
   out.push('', `${own.length + ai.length ? `Fehler und Warnungen stehen nur unter „Von BoardLab gemeldet" (${own.length}) und „Von der KI gefunden" (${ai.length}).${ai.length ? ' Bei Funden der KI setzt BoardLab den Ist-Zustand ein; ob daraus ein Mangel folgt, sagt nur die KI.' : ''}` : 'Fehler und Warnungen: keine gefunden.'} Was unter „Nicht geprüft" steht, ist kein Mangel und gehört in keine Fehlerliste.`)
   out.push('', '## Von BoardLab gemeldet'); if (own.length) own.forEach((f, i) => out.push(`${i + 1}. (M${plan.found.indexOf(f) + 1}) ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 420)} (Quelle: ${cut(f.source, 160)})`)); else out.push('Keine Fehler oder Warnungen aus der Entwurfsprüfung.')
   if (extra.rules?.length) out.push('', '## Regeln und Fertigung', ...extra.rules.map(r => `- ${r}`))
   out.push('', '## Von der KI gefunden'); if (ai.length) { out.push('Stelle und Ist-Zustand hat BoardLab aus dem Projekt eingesetzt. Vorgabe und Begründung stammen von der KI, wenn nicht anders vermerkt.'); ai.forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${faultText(l)}${l.twice ? '' : ' (ohne Gegenprobe)'}`)) } else out.push(p.open.length ? 'Bisher nichts.' : 'Nichts, was sich an der Platine festmachen ließ.')
   if (loose.length) out.push('', '## Aussagen der KI, nicht geprüft', 'BoardLab kann sie nicht nachsehen. Vor einer Änderung selbst prüfen.', ...loose.map((l, i) => `${i + 1}. ${l.state}: ${faultText(l)}`))
-  const fixed = p.done.filter(l => l.had?.earlier?.length); if (fixed.length) out.push('', '## Berichtigte Urteile', 'Es gilt das letzte.', ...fixed.slice(0, 30).map(l => `- ${cut(`${l.line.refs[0] ?? ''} ${l.line.text}`.trim(), 60)}: ${l.had!.earlier!.map((e, i) => `${i ? '' : 'zuerst '}„${e.state}" (${cut(e.text, 220)})`).join(', dann ')}, jetzt „${l.had!.state}" (${cut(isFault(l.had!.state) ? faultText(l.had!) : l.had!.why, 220)})`), ...(fixed.length > 30 ? [`- ${fixed.length - 30} weitere`] : []))
+  const fixed = p.done.filter(l => l.had?.earlier?.length); if (fixed.length) out.push('', '## Berichtigte Urteile', 'Es gilt das letzte.', ...fixed.map(l => `- ${where(l)}: ${l.had!.earlier!.map((e, i) => `${i ? '' : 'zuerst '}„${e.state}" (${e.text})`).join(', dann ')}, jetzt „${l.had!.state}" (${isFault(l.had!.state) ? faultText(l.had!) : l.had!.why})`))
+  if (torn.length) out.push('', '## Widersprüchliche Urteile', 'Sie zählen als „unklar", nicht als „in Ordnung".', ...torn.map(l => `- ${where(l)}: ${DOUBT}: „${l.had!.why}"`))
   out.push('', '## Nicht geprüft', 'Das ist weder ein Fehler noch „in Ordnung". Es fehlt eine Angabe oder ein Urteil.')
   for (const [k, refs] of plan.gaps.slice(0, 30)) out.push(`- ${k}: ${refs.slice().sort(natural).slice(0, 10).join(', ')}${refs.length > 10 ? ` und ${refs.length - 10} weitere` : ''}`); if (plan.gaps.length > 30) out.push(`- ${plan.gaps.length - 30} weitere Punkte nennt design_review`)
-  for (const l of unsure.slice(0, 40)) out.push(`- ${l.step.title.split(' mit ')[0]}, ${cut(l.line.text, 90)}: ${cut(l.had!.why, 140)}`); if (unsure.length > 40) out.push(`- ${unsure.length - 40} weitere Zeilen nicht beurteilt`)
+  for (const l of unsure) if (!l.had!.doubt) out.push(`- ${where(l)}: ${l.had!.why}`)
   if (p.open.length) out.push(`- ${n(p.open.length, 'Zeile', 'Zeilen')} noch nicht angesehen: ${[...new Set(p.open.map(l => l.step.id))].slice(0, 12).join(', ')}`)
-  out.push('', '## Laut KI ohne Beanstandung', ok.length ? `${ok.length} Zeilen. Das ist das Urteil der KI, keine Prüfung durch BoardLab.` : 'Nichts.', ...(against.length ? [`${n(against.length, 'weitere Zeile zählt', 'weitere Zeilen zählen')} nicht: Die KI schrieb „ok", BoardLab meldet an diesem Teil oder Netz selbst einen Mangel.`, ...against.slice(0, 30).map(l => `- ${cut(`${l.line.refs[0] ?? ''} ${l.line.text.split(/ an |:/)[0]}`.trim(), 40)}: ${because(plan, [reportsAt(plan, l.line)], 2)}`), ...(against.length > 30 ? [`- ${against.length - 30} weitere`] : [])] : []), '', 'Ob bestellt werden kann, sagt release_check.')
+  out.push('', '## Laut KI ohne Beanstandung', ...(ok.length ? [`${ok.length} Zeilen. Das ist das Urteil der KI, keine Prüfung durch BoardLab. Ihre Begründungen im Wortlaut:`, ...ok.map(l => `- ${where(l)}: „${l.had!.why}"`)] : ['Nichts.']), ...(against.length ? [`${n(against.length, 'weitere Zeile zählt', 'weitere Zeilen zählen')} nicht: Die KI schrieb „ok", BoardLab meldet an diesem Teil oder Netz selbst einen Mangel.`, ...against.map(l => `- ${where(l)}: „${l.had!.why}" Dort meldet BoardLab ${because(plan, [reportsAt(plan, l.line)], 2)}`)] : []), '', 'Ob bestellt werden kann, sagt release_check.')
   return out.join('\n')
 }
 /** Kurzfassung zum wörtlichen Weitergeben: Beim eigenen Zusammenfassen holen kleine Modelle Zurückgewiesenes wieder hervor */
 export function reviewSummary(board: Board): string {
-  const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(isReport), all = p.faults.map(l => l.had!), ai = all.filter(l => l.is), loose = all.filter(l => !l.is), unsure = p.done.filter(l => l.had?.state === 'unklar').length, out: string[] = []
+  const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(isReport), all = p.faults.map(l => l.had!), ai = all.filter(l => l.is), loose = all.filter(l => !l.is), unsure = p.done.filter(l => l.had?.state === 'unklar').length, torn = p.done.filter(l => l.had?.doubt), told = p.done.filter(l => l.had?.state === 'ok').length, out: string[] = []
   if (own.length) { out.push('Von BoardLab gemeldet:'); own.slice(0, 12).forEach((f, i) => out.push(`${i + 1}. ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 220)}`)); if (own.length > 12) out.push(`… und ${own.length - 12} weitere, siehe Bericht`) }
   if (ai.length) { out.push('Von der KI gefunden:'); ai.slice(0, 12).forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${cut(faultText(l), 420)}`)); if (ai.length > 12) out.push(`… und ${ai.length - 12} weitere, siehe Bericht`) }
   if (!own.length && !ai.length) out.push('Kein belegter Fehler und keine belegte Warnung.')
   if (loose.length) out.push(`${UNPROVEN}: ${loose.slice(0, 6).map(l => `${l.place} (${cut(l.why, 120)})`).join('; ')}${loose.length > 6 ? ` und ${loose.length - 6} weitere` : ''}.`)
-  out.push(`Nicht geprüft: ${plan.gaps.length} Punkte, zu denen Angaben fehlen, und ${unsure} von ${p.total} Zeilen, die die KI nicht beurteilen konnte. Das ist weder ein Fehler noch „in Ordnung".`, 'Ob bestellt werden kann, entscheidet die Schlussprüfung.')
+  if (torn.length) out.push('Widersprüchlich, zählt als unklar:', ...torn.map(l => `- ${where(l)}: ${DOUBT}: „${l.had!.why}"`))
+  out.push(`Nicht geprüft: ${plan.gaps.length} Punkte, zu denen Angaben fehlen, und ${unsure} von ${p.total} Zeilen, die die KI nicht beurteilen konnte. Das ist weder ein Fehler noch „in Ordnung".`, ...(told ? [`Zu ${told} Zeilen sagt die KI „in Ordnung". Das hat BoardLab nicht geprüft; ihre Begründungen stehen im Prüfbericht zum Nachlesen.`] : []), 'Ob bestellt werden kann, entscheidet die Schlussprüfung.')
   return out.join('\n')
 }
