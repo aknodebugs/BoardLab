@@ -36,7 +36,7 @@ export interface GutachtenPoint {
   spots: Spot[]; count: number; refs: string[]; nets: string[]
 }
 export interface Gutachten {
-  verdict: 'sinnvoll' | 'mit Schwächen' | 'überarbeiten' | /** es gibt offene Verbindungen: Beurteilt ist nur, was schon steht */ 'noch nicht fertig verlegt' | /** zu wenig nachweisbar, weder gut noch schlecht */ 'nicht beurteilt'; /** das Urteil in einem Satz */ text: string
+  verdict: 'sinnvoll' | /** kein Mangel gefunden, aber Versorgung, Schaltschleifen und Wärme eines Leistungsteils sind offen */ 'Wichtiges offen' | 'mit Schwächen' | 'überarbeiten' | /** es gibt offene Verbindungen: Beurteilt ist nur, was schon steht */ 'noch nicht fertig verlegt' | /** zu wenig nachweisbar, weder gut noch schlecht */ 'nicht beurteilt'; /** das Urteil in einem Satz */ text: string
   points: GutachtenPoint[]; /** Kleinkram, je Art eine Zeile */ minor: string[]; /** was gut gelöst ist, nur Gemessenes */ good: string[]; /** was da ist und sich nicht beurteilen ließ, mit Grund */ notJudged: string[]
   /** je Thema, das auf der Platine vorkommt: beurteilt gut, Mangel oder nicht beurteilt */ topics: TopicView[]
   /** eine Zeile zu Stellen unter den Maßen des Fertigers; leer, wenn keine. Zählt nicht zum Urteil, „sinnvoll" ist keine Bestellfreigabe */ fab: string
@@ -99,7 +99,7 @@ export function gutachten(board: Board): Gutachten {
   let fab = ''
   if (drc) { const d = drc; let told: ReadonlySet<Violation> = new Set(); run('Antenne', () => { const a = antennas(x, d); told = a.told; if (a.here) here.add('Antenne') }); run('Übrige Prüfungen', () => { fab = otherChecks(x, d, told) }) }
   let S: Switching = { nets: new Set(), coils: new Set(), bridges: [] }, M: Measure = { nets: new Map(), near: new Set() }
-  run('Schaltschleifen', () => { S = switching(x); if (loops(x, S)) here.add('Schaltschleifen') })
+  let power = false; run('Schaltschleifen', () => { S = switching(x); const l = loops(x, S); power = l.power; if (l.here) here.add('Schaltschleifen') })
   run('Messleitungen', () => { M = measureLines(x, S); if (M.nets.size) here.add('Messleitungen') })
   run('Stützkondensatoren', () => decaps(x, P)); run('Quarz', () => { if (quartz(x)) here.add('Quarz') }); run('Schaltregler', () => switchers(x)); run('Stecker', () => plugs(x))
   run('Wärme', () => { if (heat(x)) here.add('Wärme') }); run('Strompfad', () => powerWay(x)); run('Schutz am Stecker', () => guards(x, P)); run('Zusammengehörige Teile', () => groups(x, P, R))
@@ -111,7 +111,7 @@ export function gutachten(board: Board): Gutachten {
   // Je Thema ein Ausgang: Ein Mangel schlägt das Lob, und was keiner Prüfung etwas entlockt hat, ist offen
   const topics: TopicView[] = TOPICS.flatMap((topic): TopicView[] => {
     const bad = out.filter(p => (p.topic ?? TOPIC_OF[p.key]) === topic), l = said.filter(s => s.topic === topic), miss = l.filter(s => s.state === 'nicht beurteilt'), fine = bad.length ? [] : l.filter(s => s.state === 'gut'); if (bad.length) here.add(topic)
-    return [...bad.map((p): TopicView => ({ topic, state: 'mangel', text: p.level === 'hinweis' ? p.small ?? p.title : p.title })), ...fine, ...miss, ...(here.has(topic) && !bad.length && !l.length ? [{ topic, state: 'nicht beurteilt' as const, text: R.measured && !unfinished ? 'Hier fehlt eine Angabe, um das zu messen' : 'Dafür muss die Platine fertig verlegt sein' }] : [])]
+    return [...bad.map((p): TopicView => ({ topic, state: 'mangel', text: p.level === 'hinweis' ? p.small ?? p.title : p.title })), ...fine, ...miss, ...(here.has(topic) && !bad.length && !l.length ? [{ topic, state: 'nicht beurteilt' as const, text: R.measured && !unfinished ? 'Auf der Platine fand sich dazu nichts Messbares' : 'Dafür muss die Platine fertig verlegt sein' }] : [])]
   })
   good.unshift(...topics.filter(t => t.state === 'gut').map(t => t.text)); notJudged.unshift(...topics.filter(t => t.state === 'nicht beurteilt').map(t => `${t.topic}: ${t.text}`))
   /** Themen ganz ohne Urteil */
@@ -121,11 +121,13 @@ export function gutachten(board: Board): Gutachten {
   const main = out.filter(p => p.level !== 'hinweis'), shown = main.slice(0, GUTACHTEN_MAX), minor = [...main.slice(GUTACHTEN_MAX), ...out.filter(p => p.level === 'hinweis')].map(p => p.small ?? p.title)
   const points = shown.map(({ weight: _w, small: _s, topic: _t, veto: _v, spots, ...p }, i): GutachtenPoint => ({ nr: i + 1, ...p, count: spots.length, spots: spots.slice(0, SPOTS).map(s => ({ ...s, at: { x: r2(s.at.x), y: r2(s.at.y) } })), refs: [...new Set(spots.flatMap(s => s.refs))].filter(Boolean).slice(0, 12), nets: [...new Set(spots.flatMap(s => s.net ? [s.net] : []))].slice(0, 12) }))
   const bad = points.filter(p => p.level === 'wichtig').length, some = points.length - bad, veto = main.some(p => p.veto)
-  const verdict: Gutachten['verdict'] = unfinished ? 'noch nicht fertig verlegt' : bad >= 2 || bad && points.length >= 5 ? 'überarbeiten' : bad || some >= 4 || veto ? 'mit Schwächen' : proven.length && proven.length >= blank.length ? 'sinnvoll' : 'nicht beurteilt'
+  const big: Topic[] = ['Versorgungswege', 'Schaltschleifen', 'Wärme'], heavyOpen = power && proven.length > 0 && big.every(t => blank.includes(t))
+  const verdict: Gutachten['verdict'] = unfinished ? 'noch nicht fertig verlegt' : bad >= 2 || bad && points.length >= 5 ? 'überarbeiten' : bad || some >= 4 || veto ? 'mit Schwächen' : heavyOpen ? 'Wichtiges offen' : proven.length && proven.length >= blank.length ? 'sinnvoll' : 'nicht beurteilt'
   const extra = some ? `${num(some)} Empfehlung${some > 1 ? 'en' : ''}` : '', heavy = `${num(bad)} wichtige Stelle${bad > 1 ? 'n' : ''}`, gap = blank.length ? ` Nicht beurteilt: ${list(blank, 6)}.` : ''
   const text = verdict === 'noch nicht fertig verlegt' ? `${R.measured ? 'Noch nicht fertig verlegt' : 'Noch nicht verlegt'}: ${open === 1 ? 'Eine Verbindung ist' : `${open} Verbindungen sind`} offen.${points.length ? ` Bis hierher fallen auf: ${[bad ? heavy : '', extra].filter(Boolean).join(' und ')}.` : ' Bis hierher fällt nichts auf, ein Urteil gibt es erst danach.'}`
     : verdict === 'überarbeiten' ? `So würde ein erfahrener Entwickler die Platine nicht bestellen: ${heavy}${extra ? ` und ${extra}` : ''}.${gap}`
     : verdict === 'mit Schwächen' ? `${bad ? `${cap(num(bad))} Stelle sollte vor dem Bestellen geändert werden${extra ? `, dazu ${extra}` : ''}` : `${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n sollten' : ' sollte'} vor dem Bestellen angesehen werden`}.${gap}`
+    : verdict === 'Wichtiges offen' ? `Soweit beurteilt ohne ${some ? 'wichtigen ' : ''}Mangel, Wichtiges offen: ${list(big, 3)}.${some ? ` ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n lohnen' : ' lohnt'} noch einen Blick.` : ''}${blank.length > 3 ? ` Auch nicht beurteilt: ${list(blank.filter(t => !big.includes(t)), 6)}.` : ''}`
     : verdict === 'sinnvoll' ? `${blank.length ? 'Soweit beurteilt, sind Anordnung und Verlegung sinnvoll' : 'Anordnung und Verlegung sind sinnvoll'}${some ? `. ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n lohnen' : ' lohnt'} noch einen Blick.` : blank.length || fab ? '.' : ', nichts Wesentliches zu ändern.'}${gap}`
     : !board.footprints.length ? 'Noch keine Bauteile auf der Platine, also kein Urteil.' : `Zu wenig ist nachweisbar für ein Urteil über Anordnung und Verlegung.${some ? ` ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n fallen' : ' fällt'} trotzdem auf.` : ''}${gap}`
   const res: Gutachten = { verdict, text, points, minor, good, notJudged, topics, fab }
@@ -185,7 +187,7 @@ function decaps({ board, c, info, box, out, say, name }: Ctx, P: ReturnType<type
   } else if (P.decaps.length && !big.length && !lone.length) say('Stützkondensatoren', 'gut', `${P.decaps.length === 1 ? 'Der Versorgungsanschluss hat seinen' : `${P.decaps.length === 2 ? 'Beide' : `Alle ${P.decaps.length}`} gemessenen Versorgungsanschlüsse haben ihren`} Kondensator höchstens ${mm(Math.max(...P.decaps.map(d => d.gap), 1))} entfernt.`)
   const none = P.decapNone.worst; if (none.length) out.push({ key: 'ohne-kondensator', part: 'anordnung', level: 'hinweis', weight: 3, spots: none, title: 'Baustein ohne Stützkondensator', small: `${list(none.map(s => s.text), 3)}. Module bringen oft eigene mit, das Datenblatt sagt es`, what: '', why: '', advice: '' })
   const seen = new Set([...P.decaps, ...none.map(s => ({ ref: s.refs[0] }))].map(d => d.ref)), blind = board.footprints.filter(f => c.isIC(f) && !f.dnp && f.pads.length >= 5 && !seen.has(f.ref) && !NO_OWN_CAP.test(c.text(f)) && !isSwitcher(f) && ![...c.roles(f).values()].some(r => /^(GND|VSS)$/i.test(r)) && !isConnector(f) && f.pads.some(p => info.rails.has(p.net)))
-  if (blind.length) say('Stützkondensatoren', 'nicht beurteilt', `${list(blind.map(f => f.ref))}: Versorgungspin nicht erkannt`)
+  if (blind.length) say('Stützkondensatoren', 'nicht beurteilt', `${list(blind.map(f => f.ref))}: Versorgungspin nicht erkannt; sein Name (z. B. VDD) fehlt am Pin im Schaltplansymbol`)
 }
 
 function quartz({ board, c, info, box, out, say, name }: Ctx): boolean {
@@ -210,7 +212,7 @@ function quartz({ board, c, info, box, out, say, name }: Ctx): boolean {
     why: 'Lange Quarzleitungen bringen Streukapazität und fangen Störungen ein. Der Takt läuft daneben, oder der Baustein startet bei Kälte nicht zuverlässig.', advice: `${far[0].refs[0]} mit seinen Lastkondensatoren direkt an die Taktpins von ${far[0].refs[1]} setzen, darunter durchgehende Masse, keine fremden Bahnen.`
   })
   else if (near.length) say('Quarz', 'gut', `${near.length === 1 ? `Der Quarz ${list[0].ref} sitzt` : 'Die Quarze sitzen'} dicht am Baustein (${mm(Math.max(...near))}).`)
-  if (near.length < list.length) say('Quarz', 'nicht beurteilt', near.length ? 'Nicht zu jedem Quarz ist der Taktpin bekannt' : `Zu ${list[0].ref} ist kein Baustein mit Taktpin gefunden`)
+  if (near.length < list.length) say('Quarz', 'nicht beurteilt', near.length ? 'Nicht zu jedem Quarz ist der Taktpin bekannt; sein Name (z. B. XIN) steht im Schaltplansymbol' : `Zu ${list[0].ref} ist kein Baustein mit Taktpin gefunden`)
   if (noisy.length) out.push({ key: 'quarz-drossel', part: 'anordnung', level: 'empfehlung', weight: 5, spots: noisy, title: `Quarz neben einer Speicherdrossel`, what: `${noisy.map(s => s.text).join(', ')}.`, why: 'Das Streufeld der Drossel koppelt in den Takt ein: Er zittert, Funk und schnelle Schnittstellen leiden.', advice: 'Quarz und Drossel auf verschiedene Seiten des Bausteins setzen.' })
   return true
 }
@@ -304,7 +306,7 @@ function heat(x: Ctx): boolean {
   for (const f of board.footprints) if (/^(C|CE)\d/i.test(f.ref) && f.pads.length === 2 && (ELKO.test(`${f.lib.split(':').pop()} ${f.value} ${f.descr ?? ''}`) && (faradOf(f) ?? 1e-5) >= 4e-6)) for (const [o, w] of hot) { const d = boxGap(box(f), box(o)); if (d < LIMITS.elko) dry.push({ at: mid(f.at, o.at), refs: [f.ref, o.ref], value: r2(w, 1), text: `${f.ref} ${mm(d)} neben ${o.ref} (${de(w)} W)` }) }
   dry.sort((a, b) => b.value - a.value)
   if (dry.length) out.push({ key: 'elko-waerme', part: 'anordnung', level: 'empfehlung', weight: 5, spots: dry, title: `Elko ${list(dry.map(s => s.refs[0]), 2)} neben einem heißen Teil`, what: `${dry.slice(0, 3).map(s => s.text).join(', ')}.`, why: 'Ein Elko trocknet mit der Wärme aus: Je 10 °C mehr halbiert sich seine Lebensdauer (Faustregel der Hersteller).', advice: `${list(dry.map(s => s.refs[0]))} einige Millimeter wegrücken oder auf die kühle Seite des Reglers setzen.` })
-  if (blind.length) say('Wärme', 'nicht beurteilt', `Verlust von ${list(blind).replace('weitere', 'weiteren')} nicht bekannt; mit dem Strom je Netz oder am Teil rechnet „Strom & Wärme“`)
+  if (blind.length) say('Wärme', 'nicht beurteilt', `Verlust von ${list(blind).replace('weitere', 'weiteren')} nicht bekannt; eintragen am Teil im Schritt „Strom & Wärme“, oder den Strom je Netz im „Layout“ unter „Strom je Leiterbahn“`)
   else if ((seen || hot.size) && !warm.length && !ask.length && !cold.length && !dry.length) say('Wärme', 'gut', `${hot.size ? `Um ${list([...hot.keys()].map(f => f.ref), 3)} (${de(Math.max(...hot.values()), 1)} W)` : 'Um die Fühler'} steht nichts, was Wärme schlecht verträgt.`)
   return seen > 0 || hot.size > 0 || blind.length > 0
 }

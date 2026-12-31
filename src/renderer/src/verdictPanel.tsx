@@ -81,8 +81,8 @@ export function OpinionCard({ run, board, onShow, marks, setMarks }: { run: Verd
   if (!g) return <section data-help="layout-opinion"><h2>Anordnung und Verlegung</h2><p className="hint">Nicht beurteilt: Die Rechnung ist ausgefallen.</p></section>
   // Themen ganz ohne Urteil: Sie stehen neben dem Urteil, damit „sinnvoll" nicht mehr sagt, als geprüft ist
   const open = new Set(g.topics.filter(t => g.topics.every(o => o.topic !== t.topic || o.state === 'nicht beurteilt')).map(t => t.topic)).size
-  const tone = g.verdict === 'nicht beurteilt' ? 'open' : g.verdict === 'sinnvoll' ? 'ok' : g.verdict === 'überarbeiten' ? 'error' : 'warn'
-  return <section className="opinion" data-help="layout-opinion"><h2>Anordnung und Verlegung <span className={`chip ${tone}`}>{g.verdict}</span>{open > 0 && <span className="chip open" title="Themen, die auf der Platine vorkommen und hier nicht beurteilt werden konnten">{open} offen</span>}</h2>
+  const tone = g.verdict === 'nicht beurteilt' || g.verdict === 'Wichtiges offen' ? 'open' : g.verdict === 'sinnvoll' ? 'ok' : g.verdict === 'überarbeiten' ? 'error' : 'warn'
+  return <section className="opinion" data-help="layout-opinion"><h2>Anordnung und Verlegung <span className={`chip ${tone}`}>{g.verdict}</span>{open > 0 && g.verdict !== 'Wichtiges offen' && <span className="chip open" title="Themen, die auf der Platine vorkommen und hier nicht beurteilt werden konnten">{open} offen</span>}</h2>
     <p>{g.text}</p>
     {g.fab && <p className="hint">{g.fab}.</p>}
     {g.points.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}

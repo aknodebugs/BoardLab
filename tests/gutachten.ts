@@ -4,12 +4,15 @@ import { readDemo } from '../src/core/demos'
 import { antennaArea } from '../src/core/design/place'
 import { bodyBox, moveFootprint } from '../src/core/edit/edit'
 import type { Board } from '../src/core/model'
+import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
 import { gutachten, GUTACHTEN_MAX } from '../src/core/quality/gutachten'
 import { layoutQuality } from '../src/core/quality/quality'
 import { netInfo } from '../src/core/quality/common'
 import { placeMetrics } from '../src/core/quality/placeMetrics'
 import { routeMetrics } from '../src/core/quality/routeMetrics'
+import { rulesOf } from '../src/core/rules'
 import { opinionLines, opinionView } from '../src/mcp/quality'
+import { Bench } from './fixtures/bench'
 import { Mini } from './fixtures/miniBoard'
 
 let failed = 0
@@ -37,7 +40,7 @@ console.log('Kennzahlen')
 }
 console.log('Gute Platinen bleiben ohne Rüge')
 const all = new Map(await Promise.all(readdirSync(dir).filter(f => f.endsWith('.gz')).map(async f => { const id = f.split('.')[0]; return [id, await load(id)] as const })))
-for (const [id, b] of all) { const g = gutachten(b); ok(g.verdict === 'sinnvoll' && g.points.length <= 3 && g.points.every(p => p.level !== 'wichtig') && g.good.length > 0, `${id}: ${g.points.length} Punkte, ${g.good.length} gute Lösungen genannt`) }
+for (const [id, b] of all) { const g = gutachten(b); ok(g.verdict === (id === 'akku-notstrom' ? 'Wichtiges offen' : 'sinnvoll') && g.points.length <= 3 && g.points.every(p => p.level !== 'wichtig') && g.good.length > 0, `${id}: ${g.points.length} Punkte, ${g.good.length} gute Lösungen genannt`) }
 
 console.log('Verschlechtert: jede Änderung fällt auf')
 {
@@ -77,7 +80,7 @@ console.log('Nur mit Nachweis: gut, Mangel oder nicht beurteilt mit Grund')
     const y: Board = { ...x, pourCutouts: [] }; ok(key(y, 'antenne')?.level === 'wichtig', `${id}: auch ohne eingetragenen Sperrbereich`)
   }
   // Schaltschleife, die sich nicht bestimmen lässt
-  const akku = gutachten(all.get('akku-notstrom')!); ok(state(all.get('akku-notstrom')!, 'Schaltschleifen') === 'offen' && /U2/.test(akku.topics.find(t => t.topic === 'Schaltschleifen')!.text) && /Nicht beurteilt: .*Schaltschleifen/.test(akku.text) && !/nichts Wesentliches/.test(akku.text), `Schleife ohne Ergebnis steht im Urteil: ${akku.text}`)
+  const akku = gutachten(all.get('akku-notstrom')!); ok(state(all.get('akku-notstrom')!, 'Schaltschleifen') === 'offen' && /U2/.test(akku.topics.find(t => t.topic === 'Schaltschleifen')!.text) && /Wichtiges offen: .*Schaltschleifen/.test(akku.text) && !/nichts Wesentliches/.test(akku.text), `Schleife ohne Ergebnis steht im Urteil: ${akku.text}`)
   // Teilverlegt
   const pi = all.get('pi-feldbus')!, part = gutachten({ ...pi, tracks: pi.tracks.slice(0, Math.floor(pi.tracks.length * 0.15)), vias: [] })
   ok(part.verdict === 'noch nicht fertig verlegt' && /Verbindungen sind offen/.test(part.text) && !part.good.some(t => /Umwege|Signallänge|sauber/.test(t)), `nur 15 % der Bahnen: ${part.text}`)
@@ -106,7 +109,7 @@ console.log('Nur mit Nachweis: gut, Mangel oder nicht beurteilt mit Grund')
   ok(has(temp('SHT31-DIS', 'X'), 'fuehler-waerme', 'wichtig') && !has(temp('TMP235', 'NTC_FET'), 'fuehler-waerme') && !has(temp('TMP235', 'NTC_FET'), 'fuehler-frage') && has(temp('TMP235', 'X'), 'fuehler-frage', 'empfehlung'), 'Klimafühler an der Spule: wichtig; TMP235 am Netz NTC_FET: richtig dort; ohne sprechenden Namen: Frage')
   // Fertigungsmaße stehen daneben und ändern das Urteil nicht, elektrische Verstöße schließen „sinnvoll" aus
   const mod = (o: Partial<Board>): Board => ({ ...pi, ...o }), t0 = pi.tracks.find(t => t.w <= 0.3)!, v0 = pi.vias[0]
-  for (const [what, b, label] of [['Leiterbahn 0,05 mm', mod({ tracks: pi.tracks.map(t => t === t0 ? { ...t, w: 0.05 } : t) }), 'Leiterbahnbreite'], ['Restring 0,03 mm', mod({ vias: pi.vias.map(v => v === v0 ? { ...v, d: v.drill + 0.06 } : v) }), 'Restring|Via']] as const) {
+  for (const [what, b, label] of [['Leiterbahn 0,09 mm', mod({ tracks: pi.tracks.map(t => t === t0 ? { ...t, w: 0.09 } : t) }), 'Leiterbahnbreite'], ['Restring 0,03 mm', mod({ vias: pi.vias.map(v => v === v0 ? { ...v, d: v.drill + 0.06 } : v) }), 'Restring|Via']] as const) {
     const g = gutachten(b); ok(g.verdict === 'sinnvoll' && !g.points.some(p => /^regel/.test(p.key)) && /^Fertigung: .* gegen Profil /.test(g.fab) && new RegExp(label).test(g.fab) && /Fehler/.test(g.fab) && !/nichts Wesentliches/.test(g.text), `${what}: ${g.verdict}, daneben „${g.fab}"`)
     ok((opinionView(b) as { fabrication?: string }).fabrication === g.fab && opinionLines(b).includes(g.fab), `${what}: Die KI bekommt die Zeile auch`)
   }
@@ -120,6 +123,67 @@ console.log('Nur mit Nachweis: gut, Mangel oder nicht beurteilt mit Grund')
   ok(/Bohrung zu Kupfer/.test(key(cut, 'regelfehler')?.what ?? ''), `Loch durch eine Bahn: ${key(cut, 'regelfehler')?.what}`)
   ok(/Kurzschluss/.test(key(touch, 'regelfehler')?.what ?? '') && gutachten(touch).verdict !== 'sinnvoll', `Berührung: ${key(touch, 'regelfehler')?.what}`)
   for (const [id, b] of all) { const g = gutachten(b), open = g.topics.filter(t => t.state === 'nicht beurteilt'); ok(open.every(t => t.text.length > 10 && g.notJudged.some(n => n.includes(t.text))) && (!open.length || !/nichts Wesentliches/.test(g.text)), `${id}: ${open.length} offene Themen genannt`) }
+  // Zwei Bahnen nebeneinander über 36 mm, sonst sauber; own: Netzklasse mit eigenem Abstand, u: eingetragene Spannungen
+  const duo = (a: string, b: string, gap: number, own?: number, u: Record<string, number> = {}, more?: (m: Mini) => void) => {
+    const m = new Mini(60, 40); for (const [ref, x] of [['J1', 5], ['J2', 55]] as const) m.part(ref, { x, y: 20 }, [{ n: '1', x: 0, y: -8, w: 2, h: 2, net: a }, { n: '2', x: 0, y: 8, w: 2, h: 2, net: b }], { value: 'Klemme', lib: 'TerminalBlock:MKDS', body: [7, 20], thru: 1.2 })
+    m.track(a, [[5, 12], [9, 16], [51, 16], [55, 12]], 0.3).track(b, [[5, 28], [9, 24], [12, 19.3 + gap], [15, 16.3 + gap], [45, 16.3 + gap], [48, 19.3 + gap], [51, 24], [55, 28]], 0.3); more?.(m)
+    m.board.rules = { ...rulesOf(m.board), clearance: 0.1, ...(own ? { classes: [{ name: 'Leistung', nets: [a], clearance: own }] } : {}) } as Board['rules']
+    return Object.keys(u).length ? { ...m.board, netVolts: Object.fromEntries(Object.entries(u).map(([n, v]) => [n, { min: v, nom: v, max: v, source: 'nutzer' as const }])) } as Board : m.board
+  }
+  const el = (b: Board) => has(b, 'regelfehler', 'wichtig') && gutachten(b).verdict !== 'sinnvoll', made = (b: Board, k = 'Kupferabstand') => !has(b, 'regelfehler') && gutachten(b).fab.includes(k)
+  ok(el(duo('+60V', 'SIG_B', 0.08)), '+60 V neben einem Signal ohne Spannung, 0,08 mm: die andere Seite zählt als 0 V')
+  ok(el(duo('HV', 'SIG_B', 0.15, 0.2, { HV: 400 })), '400 V eingetragen, Nachbar unbekannt, 0,15 mm')
+  // Nah am bekannten Potential: Messleitung hinter 100 Ω, Gate des oberen Transistors, Sicherung
+  const tied = (m: Mini, how: string) => {
+    if (how === 'R') { m.two('R1', 30, 30, '+60V', 'SIG_B', { value: '100' }).part('U1', { x: 40, y: 32 }, [{ n: '1', x: -1, y: 0, net: 'SIG_B' }, { n: '2', x: 1, y: 0, net: 'OUT' }], { value: 'INA180A1', lib: 'SOT-23-5' }); m.board.footprints.at(-1)!.pads.forEach((p, k) => { p.pin = ['IN+', 'OUT'][k] }); for (const f of m.board.footprints) if (/^J/.test(f.ref)) f.pads.length = 1 }
+    if (how === 'F') m.two('F1', 30, 30, '+60V', 'SIG_B', { value: '2A' })
+    if (how === 'G') { m.part('Q1', { x: 40, y: 32 }, [{ n: '1', x: -2, y: 0, net: 'SIG_B' }, { n: '2', x: 0, y: 0, net: 'LAST' }, { n: '3', x: 2, y: 0, net: '+60V' }], { value: 'IRF9540', lib: 'TO-220' }); m.board.footprints.at(-1)!.pads.forEach((p, k) => { p.pin = ['G', 'D', 'S'][k] }) }
+  }
+  for (const [how, what] of [['R', 'Messleitung hinter 100 Ω'], ['F', 'hinter der Sicherung'], ['G', 'Gate zur eigenen Source']]) { const b = duo('+60V', 'SIG_B', 0.08, undefined, {}, m => tied(m, how)); ok(!has(b, 'regelfehler') && /Kupferabstand/.test(gutachten(b).fab), `60 V, ${what}: kein Fehlalarm (${key(b, 'regelfehler')?.what ?? 'Fertigung'})`) }
+  // Unbekannte Spannungen: Bequemlichkeitsregel gegen Spannungsklasse
+  ok(made(duo('MOTOR_A', 'MOTOR_B', 0.15, 0.2)), '0,15 mm bei Klasse 0,2 mm, beide Spannungen unbekannt: Fertigungsmaß')
+  ok(el(duo('MOTOR_A', 'MOTOR_B', 0.12, 0.2)), '0,12 mm bei Klasse 0,2 mm: unter 0,13 mm zählt es')
+  ok(el(duo('NETZ_A', 'SIG_B', 0.3, 0.5)), '0,3 mm bei Klasse 0,5 mm: Die Klasse meint eine Spannung')
+  // Weit unter der Fertigungsgrenze
+  ok(el(duo('SIG_A', 'SIG_B', 0.02)) && made(duo('SIG_A', 'SIG_B', 0.08)), '0,02 mm zwischen Signalen zählt elektrisch, 0,08 mm als Fertigungsmaß')
+  ok(el(mod({ tracks: pi.tracks.map(t => t === t0 ? { ...t, w: 0.05 } : t) })), 'Leiterbahn 0,05 mm: halbe Fertigungsgrenze')
+  // Kante
+  const over = (y: number, lib?: string) => { const b = duo('+5V', 'SIG_B', 1, undefined, {}, m => { m.track('+5V', [[5, 12], [5, y]], 0.3); if (lib) m.part('J9', { x: 5, y: 1 }, [{ n: '1', x: 0, y: 0, w: 1.5, h: 2.4, net: '+5V' }], { value: 'Kontakt', lib, body: [2, 2] }) }); return b }
+  ok(el(over(-3)) && /Kante/.test(key(over(-3), 'regelfehler')!.what) && /Fräsen/.test(key(over(-3), 'regelfehler')!.why), `Bahn 3 mm über die Kante: ${key(over(-3), 'regelfehler')?.what}`)
+  ok(el(over(0.17)) && made(over(0.3), 'Abstand zur Kante'), 'Bahn 0,02 mm an der Kante zählt, 0,15 mm ist ein Fertigungsmaß')
+  ok(!has(over(0, 'Connector:PCIexpress_EdgeFinger'), 'regelfehler') && el(over(0)), 'Kontaktfinger an der Kante sind gewollt')
+  ok(!has({ ...over(-3), look: { edgePlating: true } }, 'regelfehler'), 'Kantenmetallisierung bestellt: Kupfer darf über die Kante')
+  ok(!has(over(6), 'regelfehler') && !has(duo('+5V', 'SIG_B', 1, undefined, {}, m => m.part('J9', { x: 5, y: 1.3 }, [{ n: '1', x: 0, y: 0, w: 1.5, h: 2.5, net: '+5V' }], { value: 'Buchse', lib: 'CONN-SMD_4P', body: [2, 2] })), 'regelfehler'), 'Buchse mit Pad 0,05 mm an der Kante: kein Fehlalarm')
+  const loch = (net: string) => duo('+5V', 'SIG_B', 1, undefined, {}, m => { m.zone(net, 'B.Cu', 12, 6, 48, 36).part('H1', { x: 30, y: 30 }, [{ n: '', x: 0, y: 0, w: 3.2, h: 3.2, net: '' }], { value: 'Loch', lib: 'MountingHole:M3', thru: 3.2 }); m.board.footprints.at(-1)!.pads[0].type = 'np_thru' as never })
+  ok(!has(loch('GND'), 'regelfehler') && /Bohrung zu Kupfer/.test(key(loch('+5V'), 'regelfehler')?.what ?? ''), `Fläche bis ans Schraubloch: bei Masse harmlos (${key(loch('GND'), 'regelfehler')?.what ?? ''}), bei +5 V nicht: ${key(loch('+5V'), 'regelfehler')?.what}`)
+  // Eigener Abstand eines Pads
+  const wide = duo('SIG_A', 'SIG_B', 1.5, undefined, {}, m => { m.track('SIG_B', [[5, 28], [2.5, 25.5], [2.5, 13]], 0.2) }); for (const f of wide.footprints) f.pads[0].clearance = 3
+  ok(!/Kupferabstand/.test(gutachten(wide).fab) && gutachten(wide).verdict !== 'sinnvoll' && gutachten(wide).points.some(p => /eigener Abstand 3 mm/.test(p.what)), `eigener Abstand 3 mm am Pad ist elektrisch: ${gutachten(wide).points.find(p => /^regel/.test(p.key))?.what}`)
+  // Offenes mit Ort; ein Leistungsteil ohne jede Zahl heißt nicht „sinnvoll"
+  const notstrom = gutachten(all.get('akku-notstrom')!); ok(notstrom.verdict === 'Wichtiges offen' && /^Soweit beurteilt ohne Mangel, Wichtiges offen: Versorgungswege, Schaltschleifen und Wärme/.test(notstrom.text), notstrom.text)
+  ok(notstrom.notJudged.some(t => /^Versorgungswege: .*„Strom je Leiterbahn“/.test(t)) && notstrom.notJudged.some(t => /^Wärme: .*„Strom & Wärme“/.test(t)), 'Versorgung und Wärme nennen, wo die Angabe hinkommt')
+  ok(['sensorknoten', 'co2-wolke', 'pi-feldbus', 'hdmi-umschalter'].every(id => gutachten(all.get(id)!).verdict === 'sinnvoll'), 'kleine Platinen ohne Leistungsteil bleiben „sinnvoll"')
+}
+console.log('Regeln am Kupfer fließen ein: Messabgriff, Engstelle, Fühler, HF-Leitung')
+{
+  learnCatalog([{ code: 'C910001', descr: '24A 2P 7.62mm Screw Terminal Blocks', category: 'Screw Terminal Blocks' }, { code: 'C910002', descr: '60V 100A 3mΩ@10V N-channel MOSFETs', category: 'MOSFETs' }])
+  const view = (b: Board, topic: string) => gutachten(b).topics.filter(t => t.topic === topic), lack = (b: Board, k: string) => gutachten(b).points.some(p => p.key === k) && gutachten(b).verdict !== 'sinnvoll'
+  const shunt = (tap: [number, number]) => new Bench()
+    .part('Q1', 'BSC028N06NS', 'TDSON-8', 20, 30, [['1', 'S', 'SH', 0, 0, 4, 5], ['4', 'G', 'G', 0, -4, 0.6, 0.6], ['5', 'D', 'VM', 0, 6, 4, 4]])
+    .part('RS1', '1mΩ', 'R_2512', 38, 30, [['1', '', 'SH', -3, 0, 1.5, 3], ['2', '', 'GND', 3, 0, 1.5, 3]]).part('J1', 'Klemme', 'TB', 60, 30, [['1', '', 'GND', 0, 0, 4, 4], ['2', '', 'VM', 0, 8, 4, 4]])
+    .part('U1', 'INA180A1', 'SOT-23-5', 38, 12, [['1', 'OUT', 'MESS', -1, -1.3, 0.6, 1], ['2', 'GND', 'GND', 0, -1.3, 0.6, 1], ['3', 'IN+', 'SH', -1, 1.3, 0.6, 1], ['4', 'IN-', 'GND', 1, 1.3, 0.6, 1]])
+    .box('SH', 'F.Cu', 17, 27, 36, 33).box('GND', 'F.Cu', 40, 27, 63, 33).track('SH', 0.2, ...(tap[0] > 30 ? [[37, 13.3], [37, tap[1]], tap] : [[37, 13.3], [tap[0], 20], tap]) as [number, number][]).track('GND', 0.2, [39, 13.3], [39, 30], [41, 30]).track('VM', 2, [20, 36], [40, 44], [60, 38]).track('GND', 0.3, [38, 10.7], [70, 10.7], [70, 30], [60, 30]).b
+  ok(lack(shunt([21, 28]), 'kelvin') && view(shunt([21, 28]), 'Messleitungen')[0]?.state === 'mangel', `Abgriff am Transistor statt am Messwiderstand: ${gutachten(shunt([21, 28])).points.find(p => p.key === 'kelvin')?.title}`)
+  ok(!lack(shunt([35, 30]), 'kelvin') && view(shunt([35, 30]), 'Messleitungen').some(t => t.state === 'gut' && /RS1/.test(t.text)), `Abgriff am Pad: ${view(shunt([35, 30]), 'Messleitungen').map(t => `${t.state}, ${t.text}`)[0]}`)
+  const neck = (w: number) => new Bench(100, 40).part('J1', 'KF7.62-2P', 'TB', 20, 20, [['1', '', 'PH_A', 0, 0, 4, 4]], { LCSC: 'C910001' }).part('Q1', 'BSC028N06NS', 'TDSON-8', 60, 20, [['1', 'S', 'GND', 4, 0, 1, 4], ['4', 'G', 'G1', 4, 3.5, 0.6, 0.6], ['5', 'D', 'PH_A', 0, 0, 4, 5]], { LCSC: 'C910002' })
+    .area('PH_A', 'F.Cu', [14, 13], [38, 13], [38, 20 - w / 2], [43, 20 - w / 2], [43, 13], [63, 13], [63, 27], [43, 27], [43, 20 + w / 2], [38, 20 + w / 2], [38, 27], [14, 27]).b
+  ok(lack(neck(0.5), 'bottleneck') && view(neck(0.5), 'Versorgungswege')[0]?.state === 'mangel' && !lack(neck(14), 'bottleneck'), `Steg 0,5 mm in der Fläche: ${gutachten(neck(0.5)).points.find(p => p.key === 'bottleneck')?.title}`)
+  const ntc = (d: number) => new Bench(120, 60).box('GND', 'B.Cu', 1, 1, 119, 59).part('Q1', 'BSC028N06NS', 'TDSON-8_5x6mm', 20, 30, [['1', 'S', 'GND', -2.5, 0, 0.6, 4], ['4', 'G', 'G', -2.5, 3, 0.6, 0.6], ['5', 'D', 'PH', 1, 0, 4, 4.5]]).part('RT1', '10k NTC', 'R_0603', 20 + d, 30, [['1', '', 'NTC_FET', -0.8, 0, 0.8, 0.8], ['2', '', 'GND', 0.8, 0, 0.8, 0.8]]).b
+  ok(lack(ntc(80), 'sensor-place') && !lack(ntc(9), 'sensor-place'), `Fühler der Endstufe 80 mm entfernt: ${gutachten(ntc(80)).points.find(p => p.key === 'sensor-place')?.title}; 9 mm daneben bleibt ohne Rüge`)
+  const hf = (w: number) => { const t = new Bench(); t.b.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; t.b.thickness = 1.6; for (const l of ['In1.Cu', 'In2.Cu', 'B.Cu']) t.box('GND', l, 1, 1, 79, 59)
+    return t.part('U1', 'MAX-M10S', 'LCC-18', 10, 30, [['11', 'RF_IN', 'HF', 0, 0, 0.8, 0.8], ['12', 'GND', 'GND', 0, 2, 0.8, 0.8]]).part('J1', 'SMA', 'SMA', 35, 30, [['1', 'SIG', 'HF', 0, 0, 1, 1], ['2', 'GND', 'GND', 0, 4, 2, 2]]).track('HF', w, [10, 30], [35, 30]).b }
+  ok(lack(hf(0.1), 'rf-width') && view(hf(0.35), 'Antenne').some(t => t.state === 'gut' && /50 Ω/.test(t.text)), `HF-Leitung: 0,1 mm ${gutachten(hf(0.1)).points.find(p => p.key === 'rf-width')?.title}; 0,35 mm ${view(hf(0.35), 'Antenne')[0]?.text}`)
+  forgetCatalog()
 }
 console.log('Antwort für die KI')
 {

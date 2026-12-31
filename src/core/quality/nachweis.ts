@@ -1,11 +1,11 @@
 // Nachweise für das Gutachten: was auf der Platine vorhanden ist und ob es sich hier beurteilen lässt. Grundsatz: Gelobt wird nur, was gemessen
 // oder gerechnet ist. Je Thema gibt es drei Ausgänge – beurteilt gut, Mangel, nicht beurteilt mit Grund. Was da ist und zu keinem davon kam,
 // steht in jedem Fall als „nicht beurteilt" da (topicsOf). Befunde der übrigen Prüfungen zu Anordnung, Verlegung, HF und Strom fließen ein.
-import type { Board, Footprint, Vec2 } from '../model'
+import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isPin } from '../model'
 import { distToSegment, pointInPoly } from '../geom'
 import { netStats } from '../checks'
-import { netRules } from '../rules'
+import { fabOf, netRules } from '../rules'
 import { DRC_LABEL, type DrcKind, type DrcResult, type Violation } from '../drc'
 import { spacingFor } from '../calc/clearance'
 import { isInner } from '../edit/layers'
@@ -19,7 +19,13 @@ import { planeCuts } from '../emc/planes'
 import { netLeaf } from '../netNames'
 import { partValue } from '../circuit/values'
 import { antennaRules } from '../review/antenna'
-import { isFet, prefix, type LimitCtx } from '../review/derating'
+import { ohmOf } from '../parts/resolve'
+import { fetNets, isFet, prefix, type LimitCtx } from '../review/derating'
+import type { Rule } from '../review/outcome'
+import { rfPath } from '../review/rfPath'
+import type { ValueCtx } from '../review/valueRules'
+import { bottleneck } from '../current/bottleneck'
+import { kelvin } from './kelvin'
 import { designReview, type ReviewFinding } from '../review/review'
 import { boxesMeet, clean, D, de, lerp, r2, segsByNet, type Box, type netInfo, type Spot } from './common'
 import { RF_NAME } from './signals'
@@ -42,6 +48,42 @@ const mm = (v: number) => `${de(v, v < 10 ? 1 : 0)} mm`
 // ================================================================ Befunde der übrigen Prüfungen
 /** Maße, die der Fertiger vorgibt. Sie sagen etwas über Preis und Ausschuss, nichts über den Sinn von Anordnung und Verlegung */
 const FAB_KINDS = new Set<DrcKind>(['clearance', 'width', 'via', 'ring', 'drill', 'holes', 'holeCu', 'edge', 'mask', 'paste', 'silk'])
+/** … davon ohne elektrische Folge, auch weit unter dem Maß */
+const SOFT_KINDS = new Set<DrcKind>(['mask', 'paste', 'silk'])
+/** Netzklassen ab diesem Abstand (mm) meinen eine Spannung, nicht die Bequemlichkeit: mehr, als IPC-2221 bis 100 V verlangt. Darunter zählt ein Abstand erst unter TIGHT (Richtwerte) */
+const HV_CLASS = 0.4, TIGHT = 0.13
+/** Gate und Source liegen höchstens so weit auseinander, Bootstrap und Schaltknoten auch (V, übliche Grenze) */
+const VGS = 20
+const SENSE_PIN = /^(V?IN[PN+-]|IN\d?[+-]|CS[PN+-]|I?SENS?E?[PN+-]?|SNS[PN+-]?|RS[+-])$/i, BOOT_PIN = /^(BOOT|BST|CBOOT|VBST|HB|VB)\d?$/i
+/** Teile, deren Kupfer an die Kante gehört: Randstecker, Kontaktfinger, Module mit Halblöchern */
+const EDGE_PART = /conn[-_]|sma|jack|plug|edge|finger|pcie|m\.?2[-_ ]|castell|stamp|halbloch|kantenkontakt/i
+
+/** Größte Spannung zwischen zwei Netzen. Ist nur eine Seite bekannt, zählt die andere als 0 V, außer ein Bauteil bindet sie nah an ein bekanntes Netz (Messleitung, Sicherung, Gate). undefined = beide unbekannt */
+function between({ c, info }: EvidenceCtx): (a: number, b: number) => number | undefined {
+  const own = (n: number): [number, number] | undefined => { if (info.ground.has(n)) return [0, 0]; const v = c.v(n); return v === undefined ? undefined : c.sw(n) ? [Math.min(0, v), Math.max(0, v)] : [v, v] }
+  const fets = c.parts.filter(f => isFet(c, f)).map(f => fetNets(c, f)).filter(t => t.sure && t.g && t.s), tie = new Map<number, { to: number; dv: number }[]>()
+  const bind = (a: number, b: number, dv: number) => { for (const [p, q] of [[a, b], [b, a]]) tie.set(p, [...tie.get(p) ?? [], { to: q, dv }]) }
+  for (const f of c.parts) {
+    const [a, b, more] = c.nets(f); if (!a || !b || more) continue
+    const p = prefix(f), r = p === 'R' ? ohmOf(f) : undefined, pins = (n: number) => c.on(n).filter(q => q.f !== f), sense = (n: number) => pins(n).length > 0 && pins(n).some(q => c.isIC(q.f)) && pins(n).every(q => prefix(q.f) === 'C' || c.isIC(q.f) && SENSE_PIN.test(c.roles(q.f).get(q.pad.num) ?? ''))
+    if (/^(F|FB|NT)$/.test(p) || r !== undefined && (r <= 1 || r <= 1000 && (sense(a) || sense(b)))) bind(a, b, 0)
+    else if (p === 'C' && [a, b].some(n => pins(n).some(q => c.isIC(q.f) && BOOT_PIN.test(c.roles(q.f).get(q.pad.num) ?? '')))) bind(a, b, VGS)
+    if (r !== undefined && r <= 1000) for (const t of fets) for (const [g, o] of [[a, b], [b, a]]) if (t.g === g && o !== t.s) bind(o, t.s!, VGS)
+  }
+  for (const t of fets) bind(t.g!, t.s!, VGS)
+  const span = (n: number) => { const o = own(n); if (o) return o; const l = (tie.get(n) ?? []).flatMap(t => { const q = own(t.to); return q ? [{ q, dv: t.dv }] : [] }).sort((p, q) => p.dv - q.dv)[0]; return l ? [l.q[0] - l.dv, l.q[1] + l.dv] as [number, number] : undefined }
+  return (a, b) => {
+    const p = span(a), q = span(b); if (!p && !q) return undefined
+    const [l, h] = p ?? [0, 0], [m, k] = q ?? [0, 0], dv = tie.get(a)?.filter(t => t.to === b).map(t => t.dv) ?? []; return Math.min(Math.max(Math.abs(h - m), Math.abs(k - l)), ...dv)
+  }
+}
+/** Ergebnis einer Zusammenspiel-Regel mit allen drei Ausgängen: Lob braucht den Nachweis „in Ordnung", den die Befundliste allein nicht trägt */
+function outcome(x: EvidenceCtx, rule: Rule, what: RegExp): { fine: string[]; open: string[]; hit: Set<string> } {
+  const open: ValueCtx['open'] = [], hit = new Set<string>(), r = rule({ limits: x.c, open, isEsd: () => false, add: (_s, k) => { hit.add(k) } })
+  return { fine: r.fine, open: [...new Set(open.filter(o => what.test(o.what)).map(o => /^\w+\d+:/.test(o.why) ? o.why : `${o.ref}: ${o.why}`))], hit }
+}
+/** Abstand eines Punktes zur Platinenkante */
+const edgeGap = (b: Board, p: Vec2) => { let d = Infinity; for (const l of b.outline) for (let i = 0, j = l.length - 1; i < l.length; j = i++) d = Math.min(d, distToSegment(p, l[j], l[i])); return d }
 /** Körper dürfen sich im Platzbedarf leicht überlappen (Bestückungsreserve); ab hier stehen die Teile zu eng (mm, Richtwert) */
 const OVERLAP = 0.5
 /** Regeln der Entwurfsprüfung, die Kupfer und Lage beurteilen, nicht den Schaltplan */
@@ -53,19 +95,42 @@ export function otherChecks(x: EvidenceCtx, drc: DrcResult, told: ReadonlySet<Vi
   const { board, c, info } = x
   // Ohne Bahnen kann ein Verstoß nur an der Lage der Teile liegen
   const side = (l: Violation[]) => !board.tracks.length || l.every(v => v.kind === 'overlap') ? 'anordnung' as const : 'verlegung' as const
-  // Elektrisch oder Fertigung? Elektrisch sind Kurzschluss, Netzspannung, Trennstrecke, zu schmal für den Strom und ein Loch, das Kupfer durchtrennt. Ein
-  // Abstand ist es, wenn er unter IPC-2221 für die Spannung zwischen den Netzen liegt; ist sie nicht bekannt, wenn die Netzklasse mehr als üblich verlangt.
-  const count = new Map<number, number>(); for (const r of netRules(board, drc.rules)) count.set(r.clearance, (count.get(r.clearance) ?? 0) + 1)
-  const usual = Math.max(drc.fab.space, drc.rules.clearance, [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0)   // was die meisten Netze verlangen
-  const live = (v: Violation) => { const [a, b] = (v.nets ?? []).map(n => info.ground.has(n) ? 0 : c.v(n)); return a !== undefined && b !== undefined ? v.value! < spacingFor(a - b, isInner(v.layer ?? '') ? 'B1' : 'B4') - 1e-6 : !!v.nets && v.limit! > usual + 1e-6 }
-  const maker = (v: Violation) => (FAB_KINDS.has(v.kind) || v.kind === 'board' && v.severity === 'error') && v.electric === undefined && !(v.kind === 'clearance' && live(v))
+  // Elektrisch oder Fertigung? Elektrisch sind Kurzschluss, Netzspannung, Trennstrecke, eigener Abstand eines Bauteils, zu schmal für den Strom, ein Loch durch
+  // Kupfer, Kupfer an der Kante und alles unter dem halben Fertigungsmaß. Ein Abstand ist es, wenn er unter IPC-2221 für die Spannung zwischen den Netzen liegt.
+  const nr = netRules(board, drc.rules), count = new Map<number, number>(); for (const r of nr) count.set(r.clearance, (count.get(r.clearance) ?? 0) + 1)
+  const fab = fabOf(drc.rules, board), usual = Math.max(drc.fab.space, drc.rules.clearance, [...count].sort((a, b) => b[1] - a[1])[0]?.[0] ?? 0)   // was die meisten Netze verlangen
+  const volt = between(x), known = (n: number) => info.ground.has(n) || c.v(n) !== undefined
+  const live = (v: Violation) => (v.pairs ?? (v.nets ? [{ nets: v.nets, gap: v.value ?? 0, layer: v.layer ?? '' }] : [])).some(({ nets: [a, b], gap, layer }) => {
+    // Im Bauteil gibt der Hersteller die Pads vor: Dort zählt nur, was auf beiden Seiten bekannt ist
+    if (v.pairs && v.refs && !(known(a) && known(b))) return false
+    const u = volt(a, b); if (u !== undefined && u >= 1 && gap < spacingFor(u, isInner(layer) ? 'B1' : 'B4') - 1e-6) return true
+    return !(known(a) && known(b)) && !v.pairs && v.limit! > usual + 1e-6 && (v.limit! >= HV_CLASS || gap < TIGHT - 1e-6)
+  })
+  /** Schirmlaschen und Schrauben: Ihr Ring trägt kein Signal */
+  const lug = (f: Footprint, p: Pad) => !p.net || /^(SH\w*|MP\d*|MH?\d*|SHIELD\d*)$/i.test(p.num) || /screw|mount|schraub/i.test(`${f.ref} ${f.lib}`)
+  const padAt = (v: Violation) => { for (const f of board.footprints) for (const p of f.pads) if (Math.hypot(p.at.x - v.at.x, p.at.y - v.at.y) < 1e-3) return { p, lug: lug(f, p) } }
+  const half = (v: Violation) => {
+    if (v.value === undefined || v.limit === undefined || v.kind === 'holes' && (!v.nets || v.nets[0] === v.nets[1]) || (v.kind === 'ring' || v.kind === 'drill') && padAt(v)?.lug || v.kind === 'via' && v.value < 0.01) return false   // Via ohne Bohrmaß: Angabe fehlt in der Datei
+    if (v.nets && (v.kind === 'holeCu' && info.ground.has(v.nets[1]) || v.kind === 'clearance' && /Kupferzeichnung \(ohne Netz\)/.test(v.text))) return false   // Masse am Schraubloch und Zeichnungen ohne Netz
+    const via = /^Via|Via im Pad/.test(v.text), min = v.kind === 'clearance' ? fab.space : v.kind === 'width' ? fab.track : v.kind === 'edge' ? fab.edge : v.kind === 'ring' ? via ? fab.viaRing : fab.pthRing : v.kind === 'via' ? /Bohrung/.test(v.text) ? fab.viaDrill : fab.viaDia : v.limit
+    return v.value < Math.min(v.limit, min) / 2 + (v.kind === 'width' || v.kind === 'clearance' ? 1e-6 : -1e-6)
+  }
+  // Gewollt an der Kante: Randstecker, Halblöcher, Kantenmetallisierung und das Kupfer, das dort an ihren Pads hängt
+  const rim = board.footprints.flatMap(f => f.pads.filter(p => p.net && (isConnector(f) || EDGE_PART.test(`${f.lib} ${f.value}`) || !!p.drill && p.type === 'thru' && edgeGap(board, p.at) < Math.max(p.drill.d, p.drill.w ?? 0) / 2)))
+  const cut = (v: Violation) => {
+    if (v.kind !== 'edge' || v.value === undefined || board.look?.edgePlating || v.value > 0.005 && !half(v)) return false
+    if (v.refs) { const p = padAt(v)?.p; return v.value <= 0.005 && !!p?.net && !rim.includes(p) }
+    return !!v.nets?.[0] && !rim.some(p => p.net === v.nets![0] && Math.hypot(p.at.x - v.at.x, p.at.y - v.at.y) <= Math.hypot(p.size.x, p.size.y) / 2 + 0.5)
+  }
+  const hurts = (v: Violation) => v.kind === 'edge' ? cut(v) : FAB_KINDS.has(v.kind) && !SOFT_KINDS.has(v.kind) && (half(v) || v.kind === 'clearance' && live(v))
+  const maker = (v: Violation) => (FAB_KINDS.has(v.kind) || v.kind === 'board' && v.severity === 'error') && v.electric === undefined && !hurts(v)
   const all = drc.violations.filter(v => v.kind !== 'open' && !told.has(v)), made = all.filter(maker), bad = made.filter(v => v.severity === 'error').length
-  const other = all.filter(v => !made.includes(v)), hard = other.filter(v => v.severity === 'error' && v.kind !== 'keepout'), weak = other.filter(v => !hard.includes(v))
+  const other = all.filter(v => !made.includes(v)), hard = other.filter(v => v.severity === 'error' && v.kind !== 'keepout' || hurts(v)), weak = other.filter(v => !hard.includes(v))
   const near = weak.filter(v => v.electric || v.kind === 'overlap' && +(/überlappt um (\d+(?:,\d+)?) mm/.exec(v.text)?.[1] ?? '0').replace(',', '.') > OVERLAP || ['short', 'mains', 'keepout', 'outside'].includes(v.kind)), rest = weak.filter(v => !near.includes(v))
   const kinds = (l: Violation[]) => some([...new Set(l.map(v => v.kind))].map(k => `${DRC_LABEL[k]} (${l.filter(v => v.kind === k).length})`), 4)
   const spots = (l: Violation[]) => l.map((v): Spot => ({ at: v.at, refs: v.refs ?? [], layer: v.layer, value: 1, text: v.text }))
-  if (hard.length) x.point({ key: 'regelfehler', part: side(hard), level: 'wichtig', weight: 9, spots: spots(hard), title: hard.length === 1 ? `Regelverstoß: ${DRC_LABEL[hard[0].kind]}` : `${hard.length} Regelverstöße`, what: `${kinds(hard)}. Zum Beispiel: ${hard[0].text}`, why: hard.some(v => v.kind === 'short') ? 'Zwei Netze berühren sich: So geht die Platine nicht.' : 'So arbeitet die Platine nicht sicher, oder sie lässt sich nicht bestücken.', advice: 'Zuerst beheben, in der Reihenfolge der Regelprüfung im Schritt Layout. Danach erneut ansehen.', veto: true })
-  if (near.length) x.point({ key: 'regelwarnung', part: side(near), level: 'empfehlung', weight: 6, spots: spots(near), title: near.length === 1 ? `Warnung der Regelprüfung: ${DRC_LABEL[near[0].kind]}` : `${near.length} Warnungen der Regelprüfung`, what: `${kinds(near)}. Zum Beispiel: ${near[0].text}`, why: 'Ein Teil oder Kupfer steht, wo es nach den Vorgaben der Platine nicht hingehört, oder eine Engstelle führt viel Strom.', advice: 'Stellen im Schritt Layout ansehen: beheben oder mit Begründung freigeben.', ...(near.some(v => v.kind === 'mains') ? { veto: true as const } : {}) })
+  if (hard.length) x.point({ key: 'regelfehler', part: side(hard), level: 'wichtig', weight: 9, spots: spots(hard), title: hard.length === 1 ? `Regelverstoß: ${DRC_LABEL[hard[0].kind]}` : `${hard.length} Regelverstöße`, what: `${kinds(hard)}. Zum Beispiel: ${hard[0].text}`, why: hard.some(v => v.kind === 'short') ? 'Zwei Netze berühren sich: So geht die Platine nicht.' : hard.every(cut) ? 'Beim Fräsen der Kante wird das Kupfer angeschnitten oder durchtrennt.' : 'So arbeitet die Platine nicht sicher, oder sie lässt sich nicht bestücken.', advice: 'Zuerst beheben, in der Reihenfolge der Regelprüfung im Schritt Layout. Danach erneut ansehen.', veto: true })
+  if (near.length) x.point({ key: 'regelwarnung', part: side(near), level: 'empfehlung', weight: 6, spots: spots(near), title: near.length === 1 ? `Warnung der Regelprüfung: ${DRC_LABEL[near[0].kind]}` : `${near.length} Warnungen der Regelprüfung`, what: `${kinds(near)}. Zum Beispiel: ${near[0].text}`, why: 'Ein Teil oder Kupfer steht, wo es nach den Vorgaben der Platine nicht hingehört, oder eine Engstelle führt viel Strom.', advice: 'Stellen im Schritt Layout ansehen: beheben oder mit Begründung freigeben.', ...(near.some(v => v.kind === 'mains' || v.kind === 'clearance' && v.electric) ? { veto: true as const } : {}) })
   if (rest.length) x.point({ key: 'regelrest', part: 'verlegung', level: 'hinweis', weight: 1, spots: spots(rest), title: 'Weitere Warnungen der Regelprüfung', small: `Regelprüfung: ${rest.length === 1 ? 'eine Warnung' : `${rest.length} Warnungen`} zu ${kinds(rest)}`, what: '', why: '', advice: '' })
 
   const review = designReview(board), by = new Map<string, ReviewFinding[]>()
@@ -97,8 +162,12 @@ export function antennas(x: EvidenceCtx, drc: DrcResult): { here: boolean; told:
     } else if (own.length || !area) x.say('Antenne', 'nicht beurteilt', `Wo die Antenne auf ${f.ref} sitzt, ist am Footprint nicht zu erkennen`)
     else x.say('Antenne', 'gut', `Das Antennenfeld von ${f.ref} ist frei von Kupfer und Bauteilen.`)
   }
-  if (rf.length) x.say('Antenne', 'nicht beurteilt', `Wellenwiderstand der HF-Leitung${rf.length > 1 ? 'en' : ''} ${some(rf.map(name), 3)}: hier nicht gerechnet`)
-  return { here: mods.length > 0 || rf.length > 0, told }
+  // Wellenwiderstand: Die Entwurfsprüfung rechnet ihn bei bekanntem Funkbaustein, sonst bleibt er offen
+  const w = outcome(x, rfPath, /^Wellenwiderstand/)
+  if (w.fine.length && !w.open.length && !w.hit.has('rf-width') && !w.hit.has('rf-value')) x.say('Antenne', 'gut', `Die HF-Leitung an ${some(w.fine, 3)} passt zu 50 Ω, soweit ihre Länge zählt.`)
+  else for (const t of w.open.slice(0, 2)) x.say('Antenne', 'nicht beurteilt', t)
+  if (rf.length && !w.fine.length && !w.open.length && !w.hit.has('rf-width')) x.say('Antenne', 'nicht beurteilt', `Wellenwiderstand der HF-Leitung${rf.length > 1 ? 'en' : ''} ${some(rf.map(name), 3)}: nicht gerechnet, der Funkbaustein ist nicht hinterlegt`)
+  return { here: mods.length > 0 || rf.length > 0 || w.fine.length + w.open.length + w.hit.size > 0, told }
 }
 
 // ================================================================ Schaltknoten und Schaltschleifen
@@ -123,11 +192,14 @@ export function switching(x: EvidenceCtx): Switching {
   for (const f of c.parts) if (c.isIC(f)) for (const [num, r] of c.roles(f)) if (SW_PIN.test(r)) { const n = f.pads.find(p => p.num === num)?.net ?? 0; if (n > 0 && !info.ground.has(n) && !info.rails.has(n) && [...coils].some(k => k.pads.some(p => p.net === n))) nets.add(n) }
   return { nets, coils, bridges }
 }
-export function loops(x: EvidenceCtx, S: Switching): boolean {
+/** Controller und Funkbausteine mit eigenem kleinen Schaltregler */
+const CHIP = /STM32|NRF5\d|SX12[678]\d|LLCC68|CC[12]\d{3}|EFR32|RP2350|RP235|SAM[DLE]\d|GD32|ESP32|LR11\d\d/i
+/** power: Es gibt einen Leistungsteil, also mehr als den kleinen Wandler in einem Controller oder Funkbaustein */
+export function loops(x: EvidenceCtx, S: Switching): { here: boolean; power: boolean } {
   const { board, c } = x, all = analyzeHotLoops(board).loops, ok = all.filter(l => l.status === 'ok'), told = new Set<string>(all.flatMap(l => [l.ref, ...l.parts.map(p => p.ref)]))
   for (const l of all) if (l.status !== 'ok') x.say('Schaltschleifen', 'nicht beurteilt', `${l.ref}: ${l.why ?? 'nicht bestimmbar'}`)
   const regs = board.footprints.filter(f => !f.dnp && (isSwitcher(f) || converters(board).some(v => v.ic === f)) && !told.has(f.ref))
-  if (regs.length) x.say('Schaltschleifen', 'nicht beurteilt', `${some(regs.map(f => f.ref))}: Eingangskondensator, Schalter oder Diode nicht gefunden`)
+  if (regs.length) x.say('Schaltschleifen', 'nicht beurteilt', `${some(regs.map(f => f.ref))}: Eingangskondensator, Schalter oder Diode nicht gefunden; die Pinnamen im Schaltplansymbol müssen sie erkennen lassen (VIN, SW, GND)`)
   const free = S.bridges.filter(b => !told.has(b.hi.ref) && !told.has(b.lo.ref))
   if (free.length) x.say('Schaltschleifen', 'nicht beurteilt', `${free.length === 1 ? 'Halbbrücke' : 'Halbbrücken'} ${some(free.map(b => `${b.hi.ref}/${b.lo.ref}`), 3)}: Die Fläche dieser Schleifen wird hier nicht gerechnet`)
   const driven = new Map<string, string[]>()
@@ -135,7 +207,8 @@ export function loops(x: EvidenceCtx, S: Switching): boolean {
   for (const [ic, l] of driven) x.say('Schaltschleifen', 'nicht beurteilt', `${ic ? `${ic} schaltet über ${some(l, 3)}` : `${some(l, 3)} an einem Schaltknoten`}: Die Fläche dieser Schleife wird hier nicht gerechnet`)
   if (ok.length && ok.every(l => l.area <= LOOP_LIMITS.ok && l.level !== 'warn')) x.say('Schaltschleifen', 'gut', `Schaltregler ${some(ok.map(l => l.ref))}: Die Schaltschleife ist ${ok.every(l => l.area <= LOOP_LIMITS.good) ? 'kompakt' : 'brauchbar'} (${de(Math.max(...ok.map(l => l.area)), 0)} mm², üblich bis ${LOOP_LIMITS.ok} mm²).`)
   else for (const l of ok.filter(l => l.area <= LOOP_LIMITS.ok && l.level === 'warn')) x.point({ key: 'schleife-hinweis', topic: 'Schaltschleifen', part: 'anordnung', level: 'hinweis', weight: 3, spots: [{ at: l.poly[0] ?? { x: 0, y: 0 }, refs: l.parts.map(p => p.ref), value: r2(l.area, 0), text: l.ref }], title: `Schaltschleife von ${l.ref}`, small: `Schaltschleife von ${l.ref}: ${l.hints[0] ?? `${de(l.area, 0)} mm²`}`, what: '', why: '', advice: '' })
-  return all.length + regs.length + S.bridges.length + S.coils.size > 0 || c.parts.some(f => c.isIC(f) && isSwitcher(f))
+  const power = all.length + regs.length + S.bridges.length > 0 || [...driven.keys()].some(k => { const f = board.footprints.find(p => p.ref === k); return !f || !CHIP.test(c.text(f)) })
+  return { here: power || S.coils.size > 0 || c.parts.some(f => c.isIC(f) && isSwitcher(f)), power }
 }
 
 // ================================================================ Messleitungen
@@ -159,6 +232,7 @@ export function measureLines(x: EvidenceCtx, S: Switching): Measure {
   // Mitte eines Spannungsteilers von einer Schiene nach Masse, hochohmig, an einem Baustein
   for (const [n, l] of info.pads) if (fit(n) && !nets.has(n) && l.some(q => c.isIC(q.f) && !/^(N?EN\d?|SHDN|N?RST|BOOT\d?|MODE|CC\d?|ON|OFF|ILIM|PG)$/i.test(c.roles(q.f).get(q.p.num) ?? ''))) { const to = l.filter(q => prefix(q.f) === 'R' && q.f.pads.length === 2).map(q => q.f.pads.find(p => p !== q.p)!.net); if (to.some(m => info.ground.has(m)) && to.some(m => info.rails.has(m) || (c.v(m) ?? 0) > 0 && !info.ground.has(m))) nets.set(n, l.find(q => c.isIC(q.f))!.f.ref) }
   if (!nets.size) return { nets, near }
+  const k = outcome(x, kelvin, /^Messabgriff/); if (!k.hit.has('kelvin')) { if (k.fine.length) x.say('Messleitungen', 'gut', `Die Messung an ${some(k.fine)} greift am Pad des Messwiderstands ab.`); if (k.open.length) x.say('Messleitungen', 'nicht beurteilt', k.open[0]) }
   const segs = segsByNet(board), routed = [...nets.keys()].filter(n => segs.has(n)); if (!routed.length) { if (board.tracks.length) x.say('Messleitungen', 'nicht beurteilt', `${some([...nets.keys()].map(name))} ${nets.size === 1 ? 'ist' : 'sind'} nicht verlegt`); return { nets, near } }
   if (!S.nets.size) { x.say('Messleitungen', 'nicht beurteilt', `${some(routed.map(name))}: Einkopplung aus schnellen Digitalleitungen wird hier nicht gerechnet`); return { nets, near } }
   const hot = [...S.nets].flatMap(n => (segs.get(n) ?? []).map(s => ({ ...s, n }))), areas = board.zones.filter(z => z.filled && S.nets.has(z.net)), pads = [...S.nets].flatMap(n => (info.pads.get(n) ?? []).map(q => ({ q, r: Math.max(q.p.size.x, q.p.size.y) / 2, n }))), hits: Spot[] = []; let least = Infinity
@@ -207,9 +281,10 @@ export function supplyPaths(x: EvidenceCtx, S: Switching, fed: string[]): Set<st
   if (fine.length) x.say('Versorgungswege', 'gut', `${fine.slice(0, 3).map(l => `${clean(l.name)} trägt ${de(l.current, 1)} A mit ${de(l.minCap / l.current, 1)}-facher Reserve`).join(', ')} (IPC-2221, 10 K Erwärmung).`)
   if (tight.length) x.say('Versorgungswege', 'nicht beurteilt', `${some(tight.map(l => clean(l.name)))}: gerade ausreichend, ohne Reserve oder mit offenen Vias`)
   if (flat.length) x.say('Versorgungswege', 'nicht beurteilt', `${some(flat.map(l => clean(l.name)))}: liegt als Fläche, ihre Belastbarkeit rechnet „Strom & Wärme“`)
+  const neck = outcome(x, bottleneck, /^Engstellen/); if (neck.open.length && S.nets.size) x.say('Versorgungswege', 'nicht beurteilt', `Engste Stellen zwischen Leistungsteilen: ${neck.open[0].replace(/^\w+: /, '')}`)
   const blind = rails.filter(n => !known.has(n)); if (!blind.length) return names
   const thin = netStats(board).filter(s => blind.includes(s.net) && s.weak && !info.plane.has(s.net)).sort((a, b) => a.maxCurrent - b.maxCurrent)[0]
-  x.say('Versorgungswege', 'nicht beurteilt', `Strom nicht bekannt bei ${some(blind.map(name)).replace('weitere', 'weiteren')}${thin ? ` (${clean(thin.name)} trägt an der schmalsten Stelle, ${de(thin.weak!.w, 2)} mm, etwa ${de(thin.maxCurrent, 1)} A)` : ''}`)
+  x.say('Versorgungswege', 'nicht beurteilt', `Strom nicht bekannt bei ${some(blind.map(name)).replace('weitere', 'weiteren')}${thin ? ` (${clean(thin.name)} trägt an der schmalsten Stelle, ${de(thin.weak!.w, 2)} mm, etwa ${de(thin.maxCurrent, 1)} A)` : ''}; eintragen im Schritt „Layout“ unter „Strom je Leiterbahn“`)
   return names
 }
 
