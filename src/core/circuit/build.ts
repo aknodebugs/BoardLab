@@ -236,6 +236,7 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
     if (rd) {
       const g = regulatorOf(board, f, rd, isGnd)
       if ('why' in g) { part(rd.desc || 'Spannungsregler', 'none', [], { note: g.why }); continue }
+      if (g.foot !== undefined) { part(rd.desc || 'Spannungsregler', 'none', [], { note: 'Der Regler arbeitet gegen eine negative Schiene; das rechnet die Simulation nicht.' }); continue }
       const sw = rd.cls === 'switcher', V = (v: number) => `${String(+v.toPrecision(4)).replace('.', ',')} V`
       const row = regRow(`${f.value} ${f.props.LibRef ?? ''}`), own = r.source === 'eigene' && rd.dropout !== undefined && rd.dropout !== sp.seed?.dropout
       const el = regElec(row, rd, sw, g.topo === 'boost'), { eff, iq, rout } = el, dropout = own ? rd.dropout! : el.drop, rdrop = own ? 0 : el.rdrop

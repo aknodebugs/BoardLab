@@ -241,6 +241,12 @@ export function railVoltage(net: string | undefined): number | undefined {
   return r.role === 'signal' ? undefined : r.volts
 }
 
+/** Spannung eines Netzes, soweit sie feststeht, ohne die Schaltung zu verfolgen: Eintrag im Projekt (Board.netVolts), sonst Netzname */
+export function statedVolts(board: Board): (n: number) => number | undefined {
+  const plain = (s: string) => s.replace(/^\//, '').toUpperCase(), given = new Map(Object.entries(board.netVolts ?? {}).map(([k, x]) => [plain(k), x.nom] as const))
+  return n => given.get(plain(board.nets[n] ?? '')) ?? railVoltage(board.nets[n])
+}
+
 /** Höchste und niedrigste bekannte Schienenspannung an den Anschlüssen eines Bauteils. */
 export function partRails(board: Board, f: Footprint, volts?: Map<number, { v: number }>): { max?: number; min?: number; nets: string[] } {
   let max: number | undefined, min: number | undefined

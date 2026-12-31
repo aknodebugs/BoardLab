@@ -54,5 +54,8 @@ export function boardDivider(board: Board, fb: number, out: number, isGnd: (n: n
   const reach = new Set([fb]), list = [fb]
   for (const n of list) for (const [a, b] of edges) { const m = a === n ? b : b === n ? a : 0; if (m && m !== out && !isGnd(m) && !reach.has(m)) { reach.add(m); list.push(m) } }
   if (pots.some(l => l.some(n => reach.has(n)))) return undefined
+  // Ein Knoten des Teilers hat wenige Anschlüsse. Hängt die halbe Platine daran, ist es eine Versorgung ohne erkennbaren Namen (Richtwert 10 Pads)
+  const pads = (n: number) => board.footprints.reduce((s, f) => s + (f.dnp ? 0 : f.pads.filter(p => p.net === n).length), 0)
+  if ([...reach].some(n => n !== fb && pads(n) > 10)) return undefined
   return dividerOf(edges, fb, out, isGnd, other)
 }

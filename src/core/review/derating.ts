@@ -16,7 +16,7 @@ import { findSeed, pinoutFor, seedOrigin as origin, withOwn, type PartData } fro
 import { coreNets } from '../parts/corePins'
 import { isRead, NOT_READ } from '../parts/origin'
 import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } from '../parts/resolve'
-import { netRole } from '../netNames'
+import { negativeRail, netLeaf, netRole } from '../netNames'
 import { mainsOf } from '../safety/mains'
 import { icLoad, PROTECT_RE, regRow, tvsModel, ZENER_RE } from '../sim/models'
 import { caseSize, dielectricOf, isTantalMpn, mlccRetention, YAGEO_RC, type PhysFinding } from './physics'
@@ -99,12 +99,14 @@ export interface LimitCtx {
   near(n: number): number | undefined
   /** Netz ist ein Schaltknoten: seine Spannung springt, der Mittelwert taugt nicht für eine Spannungsdifferenz */
   sw(n: number): boolean
+  /** negative Schiene: Spannung unter 0 V oder, solange keine bekannt ist, der Name (VEE, VN neben VP) */
+  minus(n: number): boolean
 }
 export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?: PartLibrary; profile?: Partial<DeratingProfile> } = {}): LimitCtx {
   const board = withNetNames(raw), volts = o.volts ?? netVoltages(board), parts = board.footprints.filter(f => f.ref && !f.dnp && f.pads.some(p => isPin(p) && p.net))
   const at = new Map<number, { f: Footprint; pad: Pad }[]>()
   for (const f of parts) for (const pad of f.pads) if (pad.net && isPin(pad)) { const l = at.get(pad.net); if (l) l.push({ f, pad }); else at.set(pad.net, [{ f, pad }]) }
-  const pks = new Map<Footprint, PkgInfo>(), rl = new Map<Footprint, Map<string, string>>(), cur = netCurrents(board)
+  const pks = new Map<Footprint, PkgInfo>(), rl = new Map<Footprint, Map<string, string>>(), cur = netCurrents(board), leaves = new Set(board.nets.map(x => netLeaf(x ?? '')))
   const nets = (f: Footprint) => [...new Set(f.pads.filter(p => isPin(p) && p.net).map(p => p.net))]
   const v = (n: number) => n ? volts.get(n)?.v : undefined
   return {
@@ -119,7 +121,8 @@ export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?:
     text: f => `${f.value} ${f.lib.split(':').pop() ?? ''} ${f.props.LibRef ?? ''} ${mpnOf(f.props)}`,
     amps: n => cur.get(n)?.current,
     isIC: f => /^(U|IC|VR)$/.test(prefix(f)),
-    sw: n => volts.get(n)?.sources.some(s => s.kind === 'schaltknoten') ?? false
+    sw: n => volts.get(n)?.sources.some(s => s.kind === 'schaltknoten') ?? false,
+    minus: n => { const u = volts.get(n)?.v; return u !== undefined ? u < 0 : n > 0 && negativeRail(board.nets[n] ?? '', x => leaves.has(x)) }
   }
 }
 
@@ -204,7 +207,7 @@ function capacitors(c: LimitCtx, add: ReturnType<typeof collector>) {
     // Polung: nur bei gepolten Typen; ein Netz ohne bekannte Spannung bleibt offen, außer Plus liegt an Masse
     if ((k === 'elko' || k === 'tantal' || k === 'polymer') && !/bipolar|(^|[^A-Z])NP([^A-Z]|$)|non-?polar/i.test(`${f.value} ${f.lib}`)) {
       const p = plusPad(c, f), what = 'Polung', source = 'Gepolte Kondensatoren vertragen dauerhaft keine Gegenspannung (Elko kurzzeitig etwa 1 V, Tantal wenige Prozent der Nennspannung – Datenblatt)'
-      const m = p && n.find(x => x !== p.pad.net), vp = p && c.v(p.pad.net), vm = m !== undefined ? c.v(m) : undefined, neg = m !== undefined && /^-|^V-|NEG|^VEE|MINUS|-$/i.test(c.name(m))
+      const m = p && n.find(x => x !== p.pad.net), vp = p && c.v(p.pad.net), vm = m !== undefined ? c.v(m) : undefined, neg = m !== undefined && (c.minus(m) || /-$/.test(c.name(m)))
       const d = vp !== undefined && vm !== undefined ? vp - vm : vp === 0 && !neg ? -Infinity : vm === 0 ? Infinity : undefined
       if (!p || d === undefined || d === 0) { add(f, { rule: 'cap-polarity', what, unit: 'V', source, missing: p ? NO_V : 'Pluspol nicht erkennbar' }); continue }
       const at = `Plus (Pad ${p.pad.num}, ${p.how === 'Bibliothek' ? 'Pad 1 = Plus laut KiCad-Bibliothek' : p.how}) an ${c.name(p.pad.net)}${vp !== undefined ? ` (${show(vp, 'V')})` : ''}, Minus an ${c.name(m!)}${vm !== undefined ? ` (${show(vm, 'V')})` : ''}`

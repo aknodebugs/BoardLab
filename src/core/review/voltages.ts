@@ -225,6 +225,23 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
   const at = new Map<number, Map<string, Src>>()
   const named = new Map<number, number>()
   board.nets.forEach((name, n) => { const v = n ? railVoltage(name) : undefined; if (v !== undefined) named.set(n, v) })
+  // Der Eintrag im Projekt geht dem Namen vor, auch an VSS (negative Schiene eines Treibers) und an einem Bezug, der nicht GND heißt
+  const said = new Map(Object.entries(board.netVolts ?? {}).map(([k, x]) => [netIndex(board, k), x] as const).filter(([n]) => n > 0))
+  for (const [n, x] of said) if (!x.nom) named.set(n, 0); else if (named.get(n) === 0) named.delete(n)
+  const how0 = new Map<number, { how: string; refs?: string[] }>()
+  // P12 und N12: ±12 V, wenn an beiden ein Stützkondensator nach Masse hängt. Allein heißen so auch Pins und Leiter
+  const byLeaf = new Map(board.nets.map((s, n) => [netLeaf(s), n] as const)), zero = (n: number) => named.get(n) === 0
+  const backed = (n: number) => board.footprints.some(f => /^C\d/.test(f.ref) && !f.dnp && f.pads.some(p => p.net === n) && f.pads.some(p => p.net !== n && zero(p.net)) && (partValue(f, 'F').value?.v ?? 0) >= 0.9e-7)
+  for (const [leaf, n] of byLeaf) {
+    const m = /^N(\d{1,2})$/.exec(leaf), p = m ? byLeaf.get(`P${m[1]}`) : undefined
+    if (m && p !== undefined && +m[1] >= 3 && !named.has(n) && !named.has(p) && backed(n) && backed(p)) { named.set(n, -m[1]); named.set(p, +m[1]); for (const x of [n, p]) how0.set(x, { how: 'Netzname, als Schienenpaar gelesen' }) }
+  }
+  // VSS neben GND mit einer Z-Diode dazwischen, Kathode an GND: VSS liegt um deren Spannung unter Masse
+  for (const [n, u] of named) if (u === 0 && !said.has(n) && /^[ADP]?VSS/.test(netLeaf(board.nets[n]))) for (const f of board.footprints) {
+    const z = !f.dnp && /^(D|ZD|DZ|Z)\d/.test(f.ref) && f.pads.some(p => p.net === n) ? zenerVolts(f) : undefined; if (!z) continue
+    const r = padRoles(board, f), at = (re: RegExp) => f.pads.find(p => p.net && re.test(r.get(p.num) ?? ''))?.net, k = at(/^(K|C|CATHODE|KATHODE)$/)
+    if (at(/^(A|ANODE)$/) === n && k && k !== n && zero(k)) { named.set(n, -z); how0.set(n, { how: `Z-Diode ${f.ref} nach ${board.nets[k]}`, refs: [f.ref] }) }
+  }
   const isGnd = (n: number) => named.get(n) === 0
   const put = (n: number, key: string, s: VoltSource): boolean => {
     if (!(n > 0) || isGnd(n) && s.kind !== 'name') return false
@@ -241,10 +258,10 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
     return same.filter(s => Math.abs(s.v) >= top - 0.05 - 0.01 * top).sort((a, b) => RANK[a.kind] - RANK[b.kind] || Math.abs(b.v) - Math.abs(a.v))[0]
   }
   // 1) Netznamen
-  for (const [n, v] of named) put(n, 'name', { v, nom: v, how: 'Netzname', kind: 'name' })
+  for (const [n, v] of named) put(n, 'name', { v, nom: v, how: 'Netzname', kind: 'name', ...how0.get(n) })
   // Eintrag im Projekt (Entwurfsplan oder Nutzer): geht Namen und Herleitung vor
-  for (const [name, x] of Object.entries(board.netVolts ?? {})) {
-    const n = netIndex(board, name); if (n <= 0) continue
+  for (const [n, x] of said) {
+    if (!x.nom) continue
     const low = Math.abs(x.min) > Math.abs(x.max), nm = at.get(n)?.get('name')
     put(n, 'vorgabe', { v: low ? x.min : x.max, nom: x.nom, min: low ? x.max : x.min, how: x.source === 'plan' ? 'Entwurfsplan' : 'Angabe des Nutzers', kind: 'vorgabe' })
     if (nm && !agree(nm.v, x.nom)) nm.doubt = true
@@ -393,7 +410,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
   function dividers(): boolean {
     const free = (n: number) => ![...(at.get(n)?.values() ?? [])].some(s => s.kind !== 'teiler' && !s.doubt)
     const isR = (f: Footprint) => prefix(f) === 'R' && netsOf(f).length === 2
-    const clamps = new Map<number, { v: number; ref: string }>()
+    const clamps = new Map<number, { v: number; ref: string }>(), below = new Map<number, { v: number; ref: string }>()
     /** Taugt das Netz als Knoten? Alles, was Strom liefern oder ziehen kann, schließt es aus */
     const node = (n: number): boolean => (on.get(n) ?? []).every(({ f, num }) => {
       const p = prefix(f), role = roles(f).get(num) ?? ''
@@ -404,6 +421,8 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
       // Schutzdiode: sperrt im Betrieb. Eine Z-Diode nach Masse mit lesbarer Spannung und eine Klemmdiode an eine Schiene begrenzen das Netz
       const far = netsOf(f).filter(m => m !== n); if (!far.length || !far.every(m => best(m))) return false
       const hi = Math.max(...far.map(m => best(m)!.v)), z = zenerVolts(f)
+      // Kathode an Masse: begrenzt nach unten, an einer negativen Schiene ist das die Stabilisierung
+      if (z && !hi && /^(A|ANODE)$/.test(role)) { below.set(n, { v: -z, ref: f.ref }); return true }
       const c = hi > 0 ? hi + 0.3 : z || undefined
       if (c !== undefined && !(clamps.get(n)?.v! <= c)) clamps.set(n, { v: c, ref: f.ref })
       return true
@@ -420,7 +439,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
         if (s) bound.set(m, s); else if (free(m) && node(m) && comp.length < 32) { comp.push(m); seen.add(m) } else open = true
       }
       const bv = [...bound.values()].map(s => s.v)
-      if (open || !bv.length || !(Math.max(...bv) > 0) || !(Math.min(...bv) <= 0)) continue
+      if (open || !bv.length || !(Math.max(...bv) > 0 && Math.min(...bv) <= 0 || Math.min(...bv) < 0 && comp.some(n => below.has(n)))) continue
       const solve = (key: 'v' | 'nom'): number[] => {
         const N = comp.length, M = comp.map(() => new Float64Array(N + 1))
         for (const f of rs) {
@@ -430,9 +449,9 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
         for (let i = 0; i < N; i++) { let p = i; for (let r = i + 1; r < N; r++) if (Math.abs(M[r][i]) > Math.abs(M[p][i])) p = r; [M[i], M[p]] = [M[p], M[i]]; for (let r = 0; r < N; r++) if (r !== i) { const q = M[r][i] / M[i][i]; if (q) for (let c = i; c <= N; c++) M[r][c] -= q * M[i][c] } }
         return comp.map((_, i) => M[i][N] / M[i][i])
       }
-      const v = solve('v'), nom = solve('nom'), at0 = (n: number) => comp.includes(n) ? v[comp.indexOf(n)] : bound.get(n)!.v, top = Math.max(...bv)
+      const v = solve('v'), nom = solve('nom'), at0 = (n: number) => comp.includes(n) ? v[comp.indexOf(n)] : bound.get(n)!.v, top = Math.max(...bv) || Math.min(...bv)
       // stromdurchflossene Widerstände: Ein Zweig, der nur zu einem IC-Eingang führt, ändert nichts
-      const live = [...rs].filter(f => { const [a, b] = netsOf(f); return Math.abs(at0(a) - at0(b)) > 1e-6 * top })
+      const live = [...rs].filter(f => { const [a, b] = netsOf(f); return Math.abs(at0(a) - at0(b)) > 1e-6 * Math.abs(top) || comp.some(n => below.has(n)) })
       const text = (n: number, via: string[] = []): { how: string; refs: string[] } | undefined => {
         const own = live.filter(f => netsOf(f).includes(n)), far = (f: Footprint) => netsOf(f).find(x => x !== n)!
         if (!own.length) { const r = [...rs].find(f => netsOf(f).includes(n) && !via.includes(f.ref) && comp.includes(far(f))); if (!r) return undefined; const t = text(far(r), [...via, r.ref]); return t && { how: `${t.how}, über ${r.ref}`, refs: t.refs } }
@@ -442,6 +461,7 @@ export function netVoltages(raw: Board): Map<number, NetVoltage> {
       }
       comp.forEach((n, i) => {
         const c = clamps.get(n), t = text(n); if (!t || !Number.isFinite(v[i])) return
+        const lo = below.get(n); if (lo && v[i] < lo.v) { any = put(n, 'teiler', { v: lo.v, nom: lo.v, how: `${t.how}, begrenzt durch ${lo.ref} auf ${de(lo.v)} V`, kind: 'teiler', refs: [...t.refs, lo.ref] }) || any; return }
         const cut = c && v[i] > c.v; any = put(n, 'teiler', { v: cut ? c.v : v[i], nom: cut ? Math.min(c.v, nom[i]) : nom[i], how: t.how + (cut ? `, begrenzt durch ${c.ref} auf ${de(c.v)} V` : ''), kind: 'teiler', refs: t.refs }) || any
       })
     }

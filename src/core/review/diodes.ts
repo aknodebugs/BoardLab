@@ -82,7 +82,7 @@ export interface DiodeVerdict { f: Footprint; severity: 'error' | 'warn'; title:
 /** Verkehrt eingebaute Dioden und LEDs; open = Teile, deren Lage nicht zu beurteilen ist */
 export function diodeRules(c: LimitCtx): { wrong: DiodeVerdict[]; open: { ref: string; why: string }[] } {
   const wrong: DiodeVerdict[] = [], open: { ref: string; why: string }[] = []
-  const calm = ![...c.volts].some(([n, x]) => x.v < 0 && c.on(n).length > 1) && !c.board.nets.some(n => mainsName(n)?.sure)
+  const calm = !c.board.nets.some((_, n) => n > 0 && c.minus(n) && c.on(n).length > 1) && !c.board.nets.some(n => mainsName(n)?.sure)
   for (const f of c.parts) {
     const led = isLedPart(f); if (!led && !isDiodeRef(f) || c.nets(f).length !== 2 || isBidir(f)) continue
     // ESD-Dioden gibt es mit demselben Symbol als Einweg- und als Zweiwegtyp

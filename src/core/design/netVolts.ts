@@ -1,6 +1,7 @@
 // Spannungen, die nicht im Netznamen stehen (Board.netVolts): aus dem Entwurfsplan übernehmen oder von Hand eintragen. Gelesen werden sie
 // in review/voltages.ts (Prüfungen, Wärme), in der Inbetriebnahme-Checkliste und als Einspeisung in den Simulationen.
 import type { Board } from '../model'
+import { netLeaf } from '../netNames'
 import { railVoltage } from '../parts/resolve'
 import { netIndex, netVoltages } from '../review/voltages'
 import { supplyRails, type SupplyTree } from './supply'
@@ -42,10 +43,11 @@ export function setNetVoltageTool(board: Board, a: SetNetVoltageArgs): { board: 
     const { netVolts: _, ...b } = board
     return { board: Object.keys(rest).length ? { ...b, netVolts: rest } : b, out: { net: name, removed: true } }
   }
-  if (railVoltage(name) === 0) throw new Error(`${name} ist Masse, dort gilt 0 V.`)
   const nom = a.volts ?? (a.min !== undefined && a.max !== undefined ? nominalOf(a.min, a.max) : a.max ?? a.min!), min = a.min ?? nom, max = a.max ?? nom
   if (![min, nom, max].every(v => Number.isFinite(v) && Math.abs(v) <= 1000)) throw new Error('Spannungen zwischen −1000 und 1000 V angeben.')
-  if (!nom) throw new Error('0 V gibt es nur als Masse; dafür das Netz GND nennen.')
+  // VSS ist an Gate-Treibern und Verstärkern oft eine negative Schiene; was GND im Namen trägt, bleibt der Bezug aller Spannungen
+  if (railVoltage(name) === 0 && !/^[ADP]?VSS/.test(netLeaf(name)) && (min || max)) throw new Error(`${name} ist Masse, dort gilt 0 V.`)
+  if (!nom && (min || max)) throw new Error('0 V gilt nur als fester Bezug, ohne Bereich.')
   if (!(min <= nom && nom <= max)) throw new Error('Es muss min ≤ volts ≤ max gelten.')
   const x: NetVolt = { min, nom, max, source: 'nutzer' }, b = { ...board, netVolts: { ...rest, [name]: x } }, named = railVoltage(name)
   const others = [...netVoltages(b)].filter(([m, v]) => m !== n && v.how.endsWith(` von ${name}`)).map(([m]) => b.nets[m])

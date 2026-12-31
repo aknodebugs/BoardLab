@@ -8,7 +8,7 @@ import { faradOf, ohmOf } from '../parts/resolve'
 import { findSeed, pinoutFor } from '../parts/db'
 import { mpnOf } from '../export/jlc'
 import { classify } from '../packages'
-import { mainsName, netLeaf } from '../netNames'
+import { mainsName, negativeRail, netLeaf } from '../netNames'
 import { unitPins } from '../schematic/schematic'
 import { netVoltages, padRoles, regulatorNets, regulatorOut, withNetNames } from './voltages'
 import { fetChannel, fetNets, isFet, limitCtx } from './derating'
@@ -138,6 +138,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   const other = (p: Part, n: number) => p.nets.filter(x => x !== n)
   /** Widerstände am Netz, die an ein Netz mit der Eigenschaft test führen. */
   const resTo = (n: number, test: (m: number) => boolean) => on(n).filter(x => x.part.kind === 'R' && other(x.part, n).some(test)).map(x => x.part)
+  const leaves = new Set(board.nets.map(x => netLeaf(x ?? ''))), minus = (n: number) => { const u = volt(n); return u !== undefined ? u < 0 : negativeRail(board.nets[n] ?? '', x => leaves.has(x)) }
   const capsToGnd = (n: number) => on(n).filter(x => x.part.kind === 'C' && other(x.part, n).some(isGnd)).map(x => x.part)
   const partsOn = (n: number, k: Kind) => [...new Set(on(n).filter(x => x.part.kind === k).map(x => x.part))]
   // Pin-Namen: Schaltplan, sonst Pinname aus der Platinendatei (Bezeichner.Padnummer → Name)
@@ -332,7 +333,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     seenRegs.add(p.f.ref)
     if (g.inp === undefined && g.out === undefined) { open.push({ what: 'Kondensatoren am Regler', why: 'Ein- und Ausgang nicht erkennbar', ref: p.f.ref }); continue }
     const linear = g.topo ? g.topo === 'linear' : g.sw === undefined
-    const bareNets = ([[g.inp, 'Eingang'], [g.out, 'Ausgang']] as const).filter(([n]) => n !== undefined && !isGnd(n) && !reachOf(n, 1).concat(n).some(m => capsToGnd(m).length))
+    const bareNets = ([[g.inp, 'Eingang'], [g.out, 'Ausgang']] as const).filter(([n]) => n !== undefined && !isGnd(n) && !reachOf(n, 1).concat(n).some(m => capsToGnd(m).length || on(m).some(x => x.part.kind === 'C' && other(x.part, m).some(k => k !== g.inp && k !== g.out && minus(k)))))
     for (const [n, w] of [[g.inp, 'Eingangskondensator'], [g.out, 'Ausgangskondensator']] as const) if (n === undefined) open.push({ what: `${w} am Regler`, why: 'Anschluss nicht erkennbar', ref: p.f.ref })
     if (bareNets.length) add('warn', 'reg-caps', `${p.f.ref} (${p.f.value}): kein Kondensator an ${bareNets.map(([n, w]) => `${name(n!)} (${w})`).join(', ')}`,
       linear ? 'Linearregler brauchen an Ein- und Ausgang einen Kondensator nach GND, sonst schwingen sie. Art und Mindestwert (oft 1–22 µF, teils mit ESR-Vorgabe) stehen im Datenblatt des Reglers.'

@@ -113,6 +113,12 @@ export function netRole(n: string): NetRole {
   if (load && !chip && !named) return volts !== undefined && !feed ? { role: 'signal', ...level, load: true } : { role: 'signal' }
   return { role: 'rail', ...(minus ? { kind: 'minus' as const } : ac ? { kind: 'ac' as const } : {}), ...level }
 }
+/** Negative Schiene am Namen: −12V, N12V, V−, VEE, VNEG; „VN" nur neben „VP" und „N12" nur neben „P12", sonst sind es Pin- oder Leiternamen.
+ *  Rückleiter wie BAT− sind keine: Sie liegen auf dem Bezug der Quelle */
+export function negativeRail(n: string, has: (leaf: string) => boolean): boolean {
+  const t = netLeaf(n), v = netRole(t).volts; if (v !== undefined && v < 0 || /^-|^V-$|(^|_)V?(NEG|MINUS)(_|$)|^[AP]?VEE\d?$/.test(t)) return true
+  const m = /^V?N(N|\d{1,2})?$/.exec(t); return !!m && t !== 'N' && has(t.replace(/N/g, 'P'))
+}
 /** Versorgungsschiene mit Gleichspannung (ohne Masse, Rückleiter und Bezugsspannung) */
 export const isSupplyRail = (n: string) => { const r = netRole(n); return r.role === 'rail' && !r.kind }
 /** Führt Laststrom: Schienen aller Art samt Rückleiter und Masse */
