@@ -1849,6 +1849,7 @@ export const TOPICS: HelpTopic[] = [
         '**mind.** steht vor einem Strom, solange an einem Ausgang die Angabe fehlt oder der Strom eines Teils nicht bekannt ist, etwa bei einem Relaiskontakt, Motor oder fremden Baustein. So ein Strom gilt nie als in Ordnung.',
         'Hängen mehrere Klemmen an derselben Schiene, hält BoardLab eine für die Einspeisung und fragt bei den übrigen nach. Ist es umgekehrt, stellst du die Art um.',
         'Weichen Netzklasse und hergeleiteter Strom voneinander ab, steht es unter den Angaben. Gerechnet wird mit dem größeren Wert.',
+        'Lötfahnen, Schraubanschlüsse und Stromschienen stehen unter **Weitere Ausgänge**, weil eine Leitung daran hängen kann. Führen sie nur Strom auf der Platine weiter, wählst du **nichts**.',
         'Eine Stufe, die BoardLab nicht erkennt, wird nicht geraten, sondern mit einer Frage nach ihrer Leistung gemeldet.',
         'Lautsprecher rechnet BoardLab mit einem Sinuston bei voller Aussteuerung. Für Musik gibt es unter **Fortgeschritten** einen Betriebsfall mit einem Achtel der Leistung.'
       ] },

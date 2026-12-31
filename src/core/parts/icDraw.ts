@@ -9,6 +9,7 @@ export interface IcDraw {
   what: string
   /** Typ sicher erkannt: Die Werte sind eine Obergrenze. Sonst nur eine übliche Größe */ sure: boolean
   /** Die Obergrenze gehört zu diesem Typ (Datenblatt oder Eintrag der Reihe). Fehlt das Feld, ist sie nur die übliche Größe der Bausteinart: Sie darf angesetzt werden, aber keine Frage schließen */ proven?: true
+  /** Größe der Bausteinart nur geschätzt (Funkbausteine, Audiowandler: je nach Betrieb und Typ sehr verschieden): Die Leistung wird angesetzt, die Frage danach bleibt */ guess?: true
   /** Ausgänge gegen Masse oder Versorgung geschaltet (Logik, Mikrocontroller): Im Baustein fallen höchstens 0,5 V ab, nicht die ganze Versorgung */ logic?: true
 }
 /** Verstärker mit kleinem Ausgangsstrom (bis etwa 80 mA). Die Leistungstypen derselben Reihe (OPA541, 544, 547 bis 552, 561, 564, 567, 569, 593) fehlen mit Absicht */
@@ -61,6 +62,6 @@ export function icDraw(text: string, more = ''): IcDraw | undefined {
   if (op) { const n = /324|339|2901|2902|0[678]4|6004/.test(op.name) ? 4 : 2; return { typ: op.iq * 1000 * n, max: Math.max(2 * op.iq * 1000 * n, 2), what: `Ruhestrom ${op.name}`, out: op.comp ? 0.08 : 0.16, pin: op.comp ? 0.02 : 0.08, sure: true, proven: true, ...(op.comp ? { logic: true as const } : {}) } }
   const l = icLoad(text, undefined, undefined)
   if (l) return { typ: l.i.typ, max: l.i.max ?? 2 * l.i.typ, what: `Stromaufnahme (${l.note})`, out: k?.[3] ?? MCU_OUT, pin: k?.[4] ?? PIN_A, sure: true, proven: true, logic: true }
-  if (k) return { typ: k[1], max: k[2], what: `übliche Stromaufnahme, ${k[5]}`, out: k[3], pin: k[4], sure: true, ...logic }
+  if (k) return { typ: k[1], max: k[2], what: `übliche Stromaufnahme, ${k[5]}`, out: k[3], pin: k[4], sure: true, ...logic, ...(/^(Funkbaustein|Audiowandler)$/.test(k[5]) ? { guess: true as const } : {}) }
   const w = WORDS.find(([re]) => re.test(`${t} ${more.toUpperCase()}`)); return w ? { typ: w[1], max: w[2], what: `übliche Stromaufnahme, ${w[3]}`, out: Infinity, pin: Infinity, sure: false } : undefined
 }

@@ -23,9 +23,9 @@ const treeOf = (b: Board): PowerTree | undefined => { if (!b.plugs || !Object.ke
 const clean = (n: string) => n.replace(/^\//, '')
 
 /** Strom je Netz aus dem Baum (Effektivwert), für die Übersicht je Netz. Liegt der größte mögliche Strom weit über dem erwarteten (Funkspitze eines Moduls), zählt er: Eine Bahn muss auch ihn tragen */
-export function treeAmps(board: Board): Map<string, { a: number; complete: boolean; why: string }> {
+export function treeAmps(board: Board): Map<string, { a: number; complete: boolean; why: string; /** Mittelwert (A), wenn ein Wandler den Strom in Pulsen zieht */ mean?: number }> {
   const d = Math.sqrt(activeCase(board)?.duty ?? 1)
-  return new Map([...treeOf(board)?.flows.values() ?? []].filter(f => f.eff > 0).map(f => [board.nets[f.net], { a: (f.complete ? Math.max(f.eff, f.amps + (f.more ?? 0), f.hi > 1.3 * f.amps ? f.hi : 0) : f.eff) * d, complete: f.complete, why: f.why[0] ?? '' }]))
+  return new Map([...treeOf(board)?.flows.values() ?? []].filter(f => f.eff > 0).map(f => [board.nets[f.net], { a: (f.complete ? Math.max(f.eff, f.amps + (f.more ?? 0), f.hi > 1.3 * f.amps ? f.hi : 0) : f.eff) * d, complete: f.complete, why: f.why[0] ?? '', ...(f.eff > 1.3 * f.amps && f.amps > 0 && f.why[0] !== RETURN && !f.rectified ? { mean: f.amps * d } : {}) }]))
 }
 /** Netze, an denen eine vorhandene Angabe (Strom des Netzes, Netzklasse) und der Leistungsbaum auseinandergehen. Gerechnet wird mit dem größeren Wert */
 export function ampConflicts(board: Board): string[] {

@@ -52,7 +52,7 @@ export interface ElectricsOptions {
   /** Dauerstrom je Netzname aus der Schaltungssimulation in A (Effektivwert) */
   simulated?: Map<string, number>
   /** Strom je Netzname aus dem Leistungsbaum (treeUse.ts); complete = alle Verbraucher bekannt, sonst Mindestwert */
-  tree?: Map<string, { a: number; complete: boolean; why: string }>
+  tree?: Map<string, { a: number; complete: boolean; why: string; /** Mittelwert, wenn ein Wandler hier Pulse zieht */ mean?: number }>
   /** Spannung je Netzname in V, für den Abfall in Prozent */
   volts?: Map<string, number>
   /** erlaubter Spannungsabfall als Anteil der Netzspannung (0,03 = 3 %); ohne Angabe wird der Abfall nicht bewertet */
@@ -329,7 +329,7 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
           // mehr als zwei Bauteile können sich die Speisung teilen; dann ist der Schnitt je Bauteil zu streng
           if (sure && new Set(g!.pads.map(p => p.part)).size > 2) limits.push('Die Überlast ist sicher, wenn ein Bauteil den Netzstrom allein speist oder aufnimmt; teilen sich mehrere die Speisung, zeigt „Strom & Wärme" die wahren Ströme')
           if (sure) say.fail.push({ t: `Alle Bahnen eines Anschlusses zusammen tragen höchstens ${de2(all!)} A, das Netz führt ${A}. Schwächste Bahn: ${de(n.w)} mm mit ${de2(n.cap)} A.`, at: n.at })
-          else say.warn.push({ t: `Die schwächste Bahn (${de(n.w)} mm) trägt ${de2(n.cap)} A, das Netz führt ${A}. Wie viel hier wirklich fließt, zeigt „Strom & Wärme".`, at: n.at })
+          else say.warn.push({ t: `Die schwächste Bahn (${de(n.w)} mm) trägt ${de2(n.cap)} A, das Netz führt ${A}.${I.from === 'tree' && o.tree?.get(raw)?.mean ? ` So viel fließt nur zwischen Stützkondensator und Schalter, davor im Mittel ${de2(o.tree.get(raw)!.mean!)} A.` : ''} Wie viel hier wirklich fließt, zeigt „Strom & Wärme".`, at: n.at })
         }
         if (!w && ld?.tight.length) {
           const i = ld.tight.reduce((x, y) => capOf(y) < capOf(x) ? y : x), t = board.tracks[i], nk = necks.has(i)

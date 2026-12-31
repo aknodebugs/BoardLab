@@ -22,6 +22,8 @@ export function LevelBar({ level, setLevel }: { level: Level; setLevel: (l: Leve
 /** Ansicht des Bildes: bei „Experte" wie bisher offen, sonst eingeklappt, damit die Eingaben oben stehen */
 export const FlowFold = ({ open, children }: { open: boolean; children: ReactNode }) => open ? <>{children}</> : <details className="pmore pview"><summary>Ansicht <small>Ströme, Wärme, Farbe, Lage</small></summary>{children}</details>
 
+/** Lange Aufzählungen kürzen, damit die Zeile lesbar bleibt */
+const few = (l: string[], sep: string) => l.length > 5 ? `${l[0]} und ${l.length - 1} weitere` : l.join(sep)
 const clean = (n: string) => n.replace(/^\//, '')
 const ROLE: Record<PlugRole, string> = { quelle: 'Versorgung', last: 'Last', masse: 'Masse', signal: 'Signal' }
 type Unit = 'ohm' | 'watts' | 'amps'
@@ -30,14 +32,14 @@ const UNIT: Record<Unit, string> = { ohm: 'Ω', watts: 'W', amps: 'A' }
 /** Eine Zeile: Stecker, Netz, Rolle, Werte */
 function Row({ board, row, onView, onPick }: { board: Board; row: PlugRow; onView: (b: Board) => void; onPick: (ref: string) => void }) {
   const units = unitsOf(row), i = row.input, has = units.find(u => i[u] !== undefined), [pick, setPick] = useState<Unit>(), unit = pick && units.includes(pick) ? pick : has ?? (row.role === 'quelle' ? 'amps' : units[0]), shown = has === unit ? i[unit] : undefined, before = has && has !== unit ? `${deNum(i[has]!)} ${UNIT[has]}` : undefined, [last, setLast] = useState<PlugInput>(), [range, setRange] = useState(false)
-  const own = (row.key.startsWith('#') ? board.plugs?.[row.key] : plugInput(board, row.nets[0])) ?? {}, key = row.key, names = row.nets.map(n => clean(board.nets[n])).join(' / '), what = `${row.refs.join(', ')} ${names}`
+  const own = (row.key.startsWith('#') ? board.plugs?.[row.key] : plugInput(board, row.nets[0])) ?? {}, key = row.key, names = few(row.nets.map(n => clean(board.nets[n])), ' / '), what = `${few(row.refs, ', ')} ${names}`
   const put = (p: PlugInput) => onView(setPlug(board, key, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined))))
   const value = (v: number | undefined, u: Unit = unit) => { setPick(undefined); put({ role: own.role, volts: own.volts, ...(v === undefined ? {} : { [u]: v }) }) }
   const volts = (min: number | undefined, max: number | undefined) => { const net = board.nets[row.nets[0]]; if (row.kind === 'netz') { put({ ...own, volts: min }); return } if (min === undefined && !row.volts?.given) return; const { role: _r, ...rest } = own, mark = (b: Board) => setPlug(b, key, min !== undefined ? { ...own, role: 'quelle' } : row.guess === 'quelle' ? rest : own); try { onView(mark(setNetVoltageTool(board, min === undefined ? { net } : max !== undefined && max !== min ? { net, min: Math.min(min, max), max: Math.max(min, max) } : { net, volts: min }).board)) } catch { /* unmöglicher Wert: Das Feld nennt den Bereich */ } }
   const given = row.volts?.given ? row.volts : undefined, wide = range || !!given && given.max > given.min, none = i.amps === 0 || i.watts === 0
   return (
     <li className={`prow${row.role === 'last' && !has && row.main ? ' need' : ''}`}>
-      <div className="ph"><button className="link" title={`${row.refs[0]} auf der Platine zeigen`} onClick={() => onPick(row.refs[0])}><b>{row.refs.join(', ')}</b></button><span title={row.why}>{row.title} <small>{names}</small></span>
+      <div className="ph"><button className="link" title={`${row.refs[0]} auf der Platine zeigen`} onClick={() => onPick(row.refs[0])}><b>{few(row.refs, ', ')}</b></button><span title={row.why}>{row.title} <small>{names}</small></span>
         <select aria-label={`Art von ${what}`} title={row.why} value={row.role} onChange={e => { const r = e.target.value as PlugRole; put({ ...own, role: r === row.guess ? undefined : r }) }}>{(Object.keys(ROLE) as PlugRole[]).map(r => <option key={r} value={r}>{ROLE[r]}{r === row.guess ? '' : ' (eigene Wahl)'}</option>)}</select></div>
       {row.role === 'quelle' && <div className="pf">
         <label>Spannung<DecField label={`Spannung ${what}`} unit={wide ? '' : 'V'} value={given ? wide ? given.min : given.nom : undefined} placeholder={row.volts ? deNum(row.volts.nom) : '?'} lo={-1000} hi={1000} width={58} title={row.volts ? `${deNum(row.volts.nom)} V: ${row.volts.how}` : 'Spannung an diesem Stecker'} onCommit={v => volts(v, wide ? given?.max : undefined)} /></label>
@@ -63,7 +65,7 @@ function Node({ n, depth, top, onPick }: { n: TreeNode; depth: number; top: numb
     <li>
       <div className={`tn ${n.kind}${none ? ' open' : ''}`}>
         {n.children.length > 0 ? <button className="tw" aria-expanded={open} aria-label={`${n.title} ${open ? 'zuklappen' : 'aufklappen'}`} onClick={() => setOpen(!open)}>{open ? '▾' : '▸'}</button> : <i className="tw" />}
-        <button className="tt" title={`${n.from}. Klicken zeigt Bereich und Herkunft.`} aria-expanded={info} onClick={() => { setInfo(!info); if (n.refs[0]) onPick(n.refs[0]) }}>{n.title}</button>
+        <button className="tt" title={`${n.from}. Klicken zeigt Bereich und Herkunft.`} aria-expanded={info} onClick={() => { setInfo(!info); if (n.refs[0]) onPick(n.refs[0]) }}>{n.title.replace(/(?<=[a-zä])(wandler|regler|brücke)/g, '\u00ad$1')}{n.kind === 'last' && n.trust !== 'gerechnet' && n.refs.length > 0 && !n.refs.some(r => n.title.includes(r)) && <small> {n.refs.slice(0, 3).join(', ')}{n.refs.length > 3 ? ' …' : ''}</small>}</button>
         {none ? <span className="tv dim">offen</span> : <span className="tv">{n.least && <small title="Nicht alle Lasten sind angegeben, der Strom kann höher sein">mind. </small>}{ampSay(n.amps)}</span>}
         <span className="tw2">{none ? '' : wattSay(n.watts)}</span>
       </div>

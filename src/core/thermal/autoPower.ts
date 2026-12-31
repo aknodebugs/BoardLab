@@ -417,7 +417,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   /** Temperatur je Watt (K/W) für die Frage, ob eine Angabe etwas ändert: RθJA, bei SMD höchstens Gehäuse plus 40 K/W kleine Platine (Richtwert) */
   const perWatt = (r: ResolvedPart) => r.path === 'air' ? r.sink ? r.ra : r.rthJA ?? 60 : Math.min(r.data?.rthJA ?? Infinity, r.rb + 40)
 
-  type Grob = { w: number; hi: number; note: string; basis: Basis; clockOf?: string[]; /** Schätzwert, nicht nur Obergrenze */ firm?: true; /** Grund, warum die Obergrenze nicht belegt ist */ open?: string }
+  type Grob = { w: number; hi: number; note: string; basis: Basis; clockOf?: string[]; /** Schätzwert, nicht nur Obergrenze */ firm?: true; /** Grund, warum die Obergrenze nicht belegt ist */ open?: string; /** beruht auf einem geschätzten Verbraucher */ soft?: true }
   /** Unsicherheit (W), unter der nicht gefragt wird: Die Platine merkt sie nicht */
   const SMALL_W = 0.25
   const out: AutoPower[] = []
@@ -480,7 +480,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     // Schalter und Dioden vor einer unbekannten Last (kein Strom herleitbar) und Messwiderstände bis 1 Ω: Dort kann viel fließen, auch im kleinen Gehäuse
     const wide = r.cls === 'resistor' ? (ohmOf(f) ?? 0) <= 1 && !(g && !g.open && g.hi <= (pMax ?? 0)) : ['diode', 'bjt', 'mosfet'].includes(r.cls) && !g
     const small = wide ? undefined : smallWatts(f, r), top = Math.min(pMax ?? Infinity, small ?? Infinity, small === undefined ? Infinity : (TJ_HOT + 25 - ambient) / perWatt(r)), fits = !!g && !g.open
-    if (g && fits && (g.hi <= (pMax ?? 100 / perWatt(r)) || g.firm || g.clockOf)) return { ...g, quiet: !!g.clockOf || smallWatts(f, r) !== undefined }
+    if (g && fits && (g.hi <= (pMax ?? 100 / perWatt(r)) || g.firm || g.clockOf)) return { ...g, quiet: !!g.clockOf || smallWatts(f, r) !== undefined, ...(g.soft ? { vague: true as const } : {}) }
     if (small === undefined) {
       // Ein bedrahtetes Leistungsgehäuse sitzt oft am Kühlkörper: Dort begrenzt nur die Schaltung. Bei über 300 K Erwärmung sagt die Grenze nichts
       if (g && fits && r.path === 'air' && g.hi * perWatt(r) <= 300) return g
@@ -513,7 +513,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     if (cls === 'ldo') {
       const g = regOf(f), vi = g.inp !== undefined ? vOf(g.inp) : undefined, vo = g.out !== undefined ? vOf(g.out) : undefined, l = g.out !== undefined ? limits.load(g.out, f) : undefined; if (vi === undefined || vo === undefined || !l || Math.abs(vi) <= Math.abs(vo)) return undefined
       const u = Math.abs(vi) - Math.abs(vo), iq = iqOf(`${f.value} ${r.data?.mpn ?? ''}`), w = u * l.typ + Math.abs(vi) * (iq?.typ ?? 1) / 1000, hi = u * 1.05 * Math.min(l.max, r.data?.ioutMax ?? Infinity) + Math.abs(vi) * (iq?.max ?? IQ_UNKNOWN) / 1000
-      return { w: Math.min(w, hi), hi, note: `(${de(vi)} − ${de(vo)}) V · ${fmtA(l.typ)}, höchstens ${fmtA(l.max)}: Summe der Verbraucher an ${netName(g.out!)}${l.who.length ? ` (${l.who.slice(0, 6).join(', ')})` : ''}`, basis: { method: '(Uein − Uaus) · Iaus, Iaus aus der üblichen Stromaufnahme aller Verbraucher', lo: 0, hi, inputs: [inV(g.inp!), inV(g.out!), { name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: 'geschaetzt', ref: f.ref, source: 'Summe der Verbraucher, Richtwerte je Bausteinart' }] } }
+      return { ...(l.soft ? { soft: true as const } : {}), w: Math.min(w, hi), hi, note: `(${de(vi)} − ${de(vo)}) V · ${fmtA(l.typ)}, höchstens ${fmtA(l.max)}: Summe der Verbraucher an ${netName(g.out!)}${l.who.length ? ` (${l.who.slice(0, 6).join(', ')})` : ''}`, basis: { method: '(Uein − Uaus) · Iaus, Iaus aus der üblichen Stromaufnahme aller Verbraucher', lo: 0, hi, inputs: [inV(g.inp!), inV(g.out!), { name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: 'geschaetzt', ref: f.ref, source: 'Summe der Verbraucher, Richtwerte je Bausteinart' }] } }
     }
     return cls === 'ic' || cls === 'mcu' || cls === 'module' ? limits.chip(f) : undefined
   }

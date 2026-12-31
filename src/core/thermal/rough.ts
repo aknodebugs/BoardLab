@@ -31,7 +31,7 @@ export interface RoughCtx {
   /** Gleichrichtung einer Diode */
   diode(f: Footprint): { k: number; a: number }
 }
-export interface RoughEst { w: number; hi: number; note: string; basis: Basis; /** hi ist nicht belegt: der Grund */ open?: string; /** Es fehlt nur die Schaltfrequenz dieser Transistoren: Dort wird sie gefragt */ clockOf?: string[] }
+export interface RoughEst { w: number; hi: number; note: string; basis: Basis; /** hi ist nicht belegt: der Grund */ open?: string; /** beruht auf einem geschätzten Verbraucher: ansetzen, aber keine Frage damit schließen */ soft?: true; /** Es fehlt nur die Schaltfrequenz dieser Transistoren: Dort wird sie gefragt */ clockOf?: string[] }
 
 /** Dauerstrom eines Signalanschlusses (A): übliche Grenze von Logik und Verstärkern (Richtwert) */
 const PIN_A = 0.04
@@ -318,21 +318,21 @@ export function roughModel(c: RoughCtx) {
     }
     if (!i) return undefined
     const o = outputs(f, i, u), why = o.open ?? (i.sure || !POWER_PKG.test(f.lib) ? undefined : 'der Typ ist nicht sicher erkannt')
-    return { ...(why ? { open: why } : {}), ...est(f, i.max / 1000 * u + o.w, i.typ / 1000 * u + o.w * THIRD, `${i.what}: ${de(i.typ, 2)} mA, höchstens ${de(i.max, 1)} mA an ${de(u, 1)} V${o.w >= 0.001 ? `, dazu höchstens ${mW(o.w)} für ${mA(o.amps)} an den Ausgängen` : ''}`, 'Versorgungsspannung mal Eigenverbrauch, dazu der Strom, den die Teile an den Ausgängen aufnehmen', [{ name: `Stromaufnahme ${f.ref}`, value: `${de(i.typ, 2)} mA, höchstens ${de(i.max, 1)} mA`, trust: /^Datenblatt/.test(i.what) ? 'datenblatt' : 'richtwert', ref: f.ref, source: i.what }]) }
+    return { ...(why ? { open: why } : {}), ...(i.guess ? { soft: true as const } : {}), ...est(f, i.max / 1000 * u + o.w, i.typ / 1000 * u + o.w * THIRD, `${i.what}: ${de(i.typ, 2)} mA, höchstens ${de(i.max, 1)} mA an ${de(u, 1)} V${o.w >= 0.001 ? `, dazu höchstens ${mW(o.w)} für ${mA(o.amps)} an den Ausgängen` : ''}`, 'Versorgungsspannung mal Eigenverbrauch, dazu der Strom, den die Teile an den Ausgängen aufnehmen', [{ name: `Stromaufnahme ${f.ref}`, value: `${de(i.typ, 2)} mA, höchstens ${de(i.max, 1)} mA`, trust: /^Datenblatt/.test(i.what) ? 'datenblatt' : 'richtwert', ref: f.ref, source: i.what }]) }
   }
   /** Strom, den alle Verbraucher an einer Schiene zusammen ziehen (A); undefined, wenn einer nicht zu beziffern ist */
-  function load(n: number, not: Footprint): { typ: number; max: number; who: string[] } | undefined {
+  function load(n: number, not: Footprint): { typ: number; max: number; who: string[]; soft?: true } | undefined {
     // Höchstwerte vieler Verbraucher treten nicht zugleich auf: Die Abstände zum üblichen Wert zählen quadratisch zusammen
-    let typ = 0, extra = 0; const add = (t: number, m: number) => { typ += t; extra += (m - t) ** 2 }; const who: string[] = [], v = Math.abs(vOf(n) ?? 0)
+    let typ = 0, extra = 0, soft = false; const add = (t: number, m: number) => { typ += t; extra += (m - t) ** 2 }; const who: string[] = [], v = Math.abs(vOf(n) ?? 0)
     for (const f of c.on(n)) {
       const p = prefix(f), k = c.cls(f); if (f === not || /^(C|TP|H|MH|FID|MP)$/.test(p)) continue
       if (k === 'resistor' || /^R/.test(p)) { const R = ohmOf(f), m = nets(f).find(x => x !== n); if (!R || m === undefined) return undefined; const i = Math.min(span(n, m) / R, flow(m, f, 'out')); add(i * THIRD, i); continue }
       if (k === 'diode' || p === 'D') { const d = c.diode(f); if (d.k === n) continue; const i = flow(d.k, f, 'out'); if (!Number.isFinite(i)) return undefined; add(i * THIRD, i); continue }
       if (isQ(f)) { const m = channel(f).filter(x => x !== n); if (!channel(f).includes(n)) continue; const i = Math.max(0, ...m.map(x => flow(x, f, 'out'))); if (!Number.isFinite(i)) return undefined; add(i * THIRD, i); continue }
-      if (isIC(f)) { const i = draw(f); if (!i) return undefined; const o = outputs(f, i, v); if (o.open) return undefined; add(i.typ / 1000 + o.amps * THIRD, i.max / 1000 + o.amps); who.push(f.ref); continue }
+      if (isIC(f)) { const i = draw(f); if (!i) return undefined; const o = outputs(f, i, v); if (o.open) return undefined; add(i.typ / 1000 + o.amps * THIRD, i.max / 1000 + o.amps); if (i.guess) soft = true; who.push(f.ref); continue }
       return undefined
     }
-    return v && typ + extra > 0 ? { typ, max: typ + Math.sqrt(extra), who } : undefined
+    return v && typ + extra > 0 ? { typ, max: typ + Math.sqrt(extra), who, ...(soft ? { soft: true as const } : {}) } : undefined
   }
   /** Führt ein Ausgang dieses Bausteins an eine Klemme oder etwas Unbekanntes, das sein Typ nicht begrenzt? */
   const openOut = (f: Footprint): string | undefined => outputs(f, draw(f), 0).open
