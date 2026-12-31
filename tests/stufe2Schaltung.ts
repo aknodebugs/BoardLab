@@ -23,7 +23,7 @@ const R = 'Resistor_SMD:R_0805_2012Metric', C = 'Capacitor_SMD:C_0805_2012Metric
 type Rule = (x: ValueCtx) => unknown
 /** Bauteil mit LCSC-Nummer für den Katalogtext */
 const run = (rule: Rule, parts: P[], volts: Record<string, number> = {}, lcsc: Record<string, string> = {}, props: Record<string, Record<string, string>> = {}) => {
-  let b: Board = Object.entries(volts).reduce((q, [net, v]) => setNetVoltageTool(q, { net, volts: v }).board, schaltung(parts))
+  let b: Board = Object.entries(volts).filter(([k]) => parts.some(p => p[3].split(' ').some(t => t.endsWith(`:${k}`)))).reduce((q, [net, v]) => setNetVoltageTool(q, { net, volts: v }).board, schaltung(parts))
   b = { ...b, footprints: b.footprints.map(f => ({ ...f, props: { ...f.props, ...(lcsc[f.ref] ? { LCSC: lcsc[f.ref] } : {}), ...props[f.ref] } })) }
   const hits: string[] = [], open: ValueCtx['open'] = []; rule({ limits: limitCtx(b), open, isEsd: f => /ESD/.test(f.value), add: (s, r, t) => { hits.push(`${s} ${r} ${t}`) } } as ValueCtx)
   return { hits, open: open.map(o => `${o.what}: ${o.why}`), loud: hits.filter(h => !h.startsWith('info') && !h.startsWith('ok')) }
@@ -79,6 +79,12 @@ dark(run(timing, pn('GND', 'GND'), P123), /P-Kanal/, 'Schaltzeit der Brücke mit
 const row = run(driveRules, [['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 29/PA8:A 30/PA9:B'], ['R1', '10k', R, '1:A 2:+3V3'], ['R2', '10k', R, '1:B 2:+3V3'], FET('Q1', 'A', 'LAST', 'X', 'IRLZ44N'), FET('Q2', 'B', 'X', 'GND', 'IRLZ44N'), ['J1', 'Lüfter', 'TB', '1:+12V 2:LAST']], P123); ok(!row.loud.length && row.hits.some(h => /^info gate-rest Q1, Q2/.test(h)), `zwei N-Kanal in Reihe: nur der Hinweis (${row.hits.join(' | ')})`)
 found(run(driveRules, [['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 29/PB4:A'], ['R1', '100', R, '1:A 2:G'], FET('Q1', 'G', 'LX', 'GND', 'IRLZ44N'), ['L1', '10uH', L, '1:+12V 2:LX']], P123), /^warn gate-rest Q1/, 'PB4 am STM32 hat im Reset einen Pull-up')
 
+// P-Kanal: „high" sperrt nur, wenn es an die Source heranreicht
+const pk = (src: string, up: string, v = 'AO3401A'): P[] => [['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 29/PA8:G'], ['R1', '10k', R, `1:G 2:${up}`], ['Q1', v, SOT, `1/G:G 2/S:${src} 3/D:AUS`], ['L1', '10uH', L, '1:AUS 2:LAST']], P5 = { '+5V': 5, '+3V3': 3.3 }
+found(run(driveRules, pk('+12V', '+3V3'), P123), /^warn gate-rest Q1 .*sperrt nicht, Gate bei 3,3 V, Source bei 12 V/, 'P-Kanal an 12 V, Gate an 3,3 V'); clean(run(driveRules, pk('+3V3', '+3V3'), P123), 'P-Kanal an 3,3 V, Gate an 3,3 V')
+dark(run(driveRules, pk('VQUELLE', '+3V3'), P123), /Spannung an der Source \(VQUELLE\) nicht bekannt/, 'Spannung an der Source unbekannt'); dark(run(driveRules, pk('+5V', '+3V3', 'IRF9540N'), P5), /hängt an der Schwelle/, '1,7 V Abstand, Schwelle bis 4 V'); dark(run(driveRules, pk('+12V', '+12V'), P123), /Open-Drain/, 'Pull-up an 12 V, der Controller treibt nur 3,3 V')
+dark(run(driveRules, one('MIC4427', 'INA', 'OUTA'), P12), /nicht nachgelesen/, 'Wirkungsrichtung nur aus Erfahrung bekannt: rechnerisch gut, aber offen'); dark(run(driveRules, pk('+3V3', '+3V3').map(p => p.map(q => q.replace('10k', '10M')) as P).filter(p => p[0] !== 'R1'), P123), /Ruhepegel nicht festgelegt/, 'ohne Pull-up')
+
 console.log('--- Schaltzeit gegen Totzeit')
 const hb = (rg: string, drv = 'IRS20957S'): P[] => [['U1', drv, 'SOIC-16', '1/VDD:+5V 3/COM:GND 12/VCC:+12V 11/LO:LO 15/HO:HO 13/VS:MITTE 14/VB:VB'], ['R1', rg, R, '1:HO 2:G1'], ['R2', rg, R, '1:LO 2:G2'], FET('Q1', 'G1', 'VP', 'MITTE'), FET('Q2', 'G2', 'MITTE', 'GND'), ['L1', '10uH', L, '1:MITTE 2:AUS']], V12 = { '+12V': 12, VP: 40, '+5V': 5 }
 found(run(timing, hb('10'), V12, { Q1: 'C900001', Q2: 'C900001' }), /^error gate-time/, '10 Ω an 170 nC, Totzeit 110 ns')
@@ -92,7 +98,7 @@ const nq = run(timing, [...hb('10').slice(0, 3), FET('Q1', 'G1', 'VP', 'MITTE', 
 // Diode am Gate: Kathode am Treiber macht das Abschalten schnell, andersherum das Einschalten
 const dio = (off: boolean): P[] => { const e = (h: string, g: string) => off ? `1/K:${h} 2/A:${g}` : `1/K:${g} 2/A:${h}`; return [...hb('47', 'IR2104'), ['D1', '1N4148W', 'SOD-123', e('HO', 'G1')], ['D2', '1N4148W', 'SOD-123', e('LO', 'G2')]] }, Q170 = { Q1: 'C900001', Q2: 'C900001' }
 found(run(timing, dio(false), V12, Q170), /^warn gate-time/, '47 Ω mit verkehrter Diode: schnell ein, langsam aus'); clean(run(timing, dio(true), V12, Q170), '47 Ω mit Diode zum schnellen Abschalten')
-found(run(timing, hb('27', 'IR2104'), V12, Q170), /^info gate-time .*sichert nur 400 ns/, 'zwischen kleinster und größter Totzeit: Hinweis'); found(run(timing, hb('4.7', 'DRV8323RS'), V12, Q170), /^info gate-time .*kleinsten Stufe 50 ns/, 'Treiber mit Stufen: nötige Stufe als Hinweis')
+found(run(timing, hb('27', 'IR2104'), V12, Q170), /^info gate-time .*sichert nur 400 ns/, 'zwischen kleinster und größter Totzeit: Hinweis'); found(run(timing, hb('2.2'), V12, Q170), /^info gate-time .*kleinsten Stufe nur 8 ns/, 'Treiber mit Stufen: nötige Stufe als Hinweis'); clean(run(timing, hb('4.7', 'DRV8323RS'), V12, Q170), 'Treiber misst die Gate-Spannung und wartet selbst'); dark(run(timing, hb('4.7', 'IR2108'), V12, Q170), /IR2108 ist aber aus Erfahrung, nicht nachgelesen/, 'nicht nachgelesene Totzeit setzt nichts auf in Ordnung')
 
 console.log('--- Anlaufstrom')
 const soft = (ss: string, out: string): P[] => [['U1', 'TPS54331D', 'SOIC-8', '1/BOOT:BST 2/VIN:+24V 3/EN:EN 4/SS:SS 5/VSENSE:FB 6/COMP:CP 7/GND:GND 8/PH:SW'], ['L1', '10uH', L, '1:SW 2:+5V'], ['C1', ss, C, '1:SS 2:GND'], ['C2', out, C, '1:+5V 2:GND'], ['R1', '10k', R, '1:+5V 2:FB'], ['R2', '1.9k', R, '1:FB 2:GND']], V5 = { '+24V': 24, '+5V': 5 }
@@ -129,7 +135,7 @@ const dk = run(rfPath, rf()); ok(dk.open.some(o => /Kapazität des Schutzbauteil
 
 const sx = (ic: string, pin: string, coil: string, plug = 'U.FL'): P[] => [['U1', ic, 'QFN-24', `1/${pin}:PA 2/VDD:+3V3 3/GND:GND`], ['L2', coil, L4, '1:PA 2:ANT'], ['J1', plug, 'U.FL', '1/SIG:ANT 2/GND:GND']], V33 = { '+3V3': 3.3 }
 for (const [ic, pin] of [['LR1121', 'RFO_HP_LF'], ['CC1352R', 'RF_P'], ['XYZ868', 'ANT']]) dark(run(rfPath, sx(ic, pin, '47nH'), V33), new RegExp(`${ic} an J1 nicht hinterlegt`), `unbekannter Funkbaustein ${ic} an einer Antenne`)
-dark(run(rfPath, sx('SX1262', 'RFO', '39nH'), V33), /434 MHz 106 Ω, 868 MHz 213 Ω.*Band angeben/, '39 nH passen nur bei 433 MHz'); found(run(rfPath, sx('SX1262', 'RFO', '39nH', 'U.FL 868MHz'), V33), /^warn rf-value L2/, 'mit Bandangabe entschieden'); clean(run(rfPath, sx('SX1262', 'RFO', '4.7nH'), V33), '4,7 nH in jedem Band in Ordnung')
+dark(run(rfPath, sx('SX1262', 'RFO', '39nH'), V33), /434 MHz 106 Ω, 868 MHz 213 Ω.*Band angeben/, '39 nH passen nur bei 433 MHz'); found(run(rfPath, sx('SX1262', 'RFO', '39nH', 'U.FL 868MHz'), V33), /^warn rf-value L2/, 'mit Bandangabe entschieden'); clean(run(rfPath, sx('SX1262', 'RFO', '4.7nH'), V33), '4,7 nH in jedem Band in Ordnung'); dark(run(rfPath, sx('SX1276', 'RFO_HF', '4.7nH'), V33), /SX1276 sind aber aus Erfahrung, nicht nachgelesen/, 'Funkbaustein ohne Beleg'); clean(run(rfPath, sx('STM32WB55', 'RF1', '2.7nH'), V33), 'STM32WB55, 2,7 nH bei 2,44 GHz')
 
 console.log('--- Quarz')
 const xt = (ic: string, y: string, cl: string, slow = false): P[] => [['U1', ic, 'QFN-48', slow ? '3/PC14:X1 4/PC15:X2 1/VDD:+3V3 2/VSS:GND' : '5/PF0:X1 6/PF1:X2 1/VDD:+3V3 2/VSS:GND'], ['Y1', y, 'Crystal_SMD_3225', '1:X1 2:X2'], ['C1', cl, C4, '1:X1 2:GND'], ['C2', cl, C4, '1:X2 2:GND']], V3 = { '+3V3': 3.3 }
@@ -179,8 +185,8 @@ found(run(pairRules, hs('LAST', '+12V'), P123), /^warn sense-swap .*Versorgung/,
 const pull = (v: string, pin: string, r = false): P[] => [['U1', v, 'SOIC-8', `1/${pin}:NF 4/GND:GND 8/VCC:+12V`], gate, ...(r ? [['R1', '10k', R, '1:NF 2:+3V3']] as P[] : [])]
 for (const [v, pin] of [['XYZ1', 'FAULTB'], ['XYZ1', 'PWR_GOOD'], ['XYZ1', 'ALRT'], ['LM393', 'OUT1']]) { found(run(pairRules, pull(v, pin), P123), /^warn open-drain/, `${v} ${pin} ohne Pull-up`); clean(run(pairRules, pull(v, pin, true), P123), `${v} ${pin} mit Pull-up`) }
 dark(run(pairRules, pull('XYZ1', 'DIAG'), P123), /Ausgangsart von DIAG/, 'DIAG kann beides sein')
-const burden = (v: string): P[] => [['J1', 'SCT-013-000', 'Klinke', '1:CT1 2:BIAS'], ['R1', v, R, '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '8/PA0:CT1 1/VDD:+3V3 2/VSS:GND'], ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']]
-found(run(pairRules, burden('1k'), V3), /^warn ct-burden .*70,7 V/, 'Bürde 1 kΩ am Wandler mit 50 mA'); clean(run(pairRules, burden('22'), V3), 'Bürde 22 Ω')
+const burden = (v: string, ct = 'Stromwandler 100A/50mA'): P[] => [['J1', ct, 'Klinke', '1:CT1 2:BIAS'], ['R1', v, R, '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '8/PA0:CT1 1/VDD:+3V3 2/VSS:GND'], ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']]
+found(run(pairRules, burden('1k'), V3), /^warn ct-burden .*70,7 V/, 'Bürde 1 kΩ am Wandler mit 50 mA'); clean(run(pairRules, burden('22'), V3), 'Bürde 22 Ω'); dark(run(pairRules, burden('22', 'SCT-013-000'), V3), /nicht nachgelesen/, 'Sekundärstrom nur aus Erfahrung bekannt')
 
 console.log('--- Drei Ausgänge')
 const told: string[] = [], point: ValueCtx['open'] = [], lone = limitCtx(schaltung([['U1', 'X', 'SO-8', '1:A'], ['U2', 'X', 'SO-8', '1:A'], ['U3', 'X', 'SO-8', '1:A']])), res = judged('Thema', x => x.limits.parts, x => { x.add('warn', 'r', 't', 'd', 's', ['U1']); return ['U2'] })({ limits: lone, open: point, isEsd: () => false, add: (_s, _r, _t, _d, _q, refs) => { told.push(...refs) } })

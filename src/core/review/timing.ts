@@ -2,7 +2,7 @@
 // Gerechnet wird die kürzeste mögliche Zeit (ohne den Innenwiderstand des Treibers): Reicht die Totzeit schon damit nicht, reicht sie nie.
 import { faradOf, ohmOf } from '../parts/resolve'
 import { deadRow, gateCharge, pwmRow, SOFT } from '../parts/stageParts'
-import { isRead } from '../parts/origin'
+import { isRead, UNREAD } from '../parts/origin'
 import type { Footprint } from '../model'
 import { mosGate, mosfetModel, regRow } from '../sim/models'
 import { fetChannel, fetNets, isFet, prefix, show, type LimitCtx } from './derating'
@@ -63,13 +63,16 @@ export const timing = judged(what, x => bridgesOf(x.limits, true).flatMap(b => b
     const t = calc.map(z => ({ ...z, off: z.r.off * z.r.gates * z.l.ceff * Math.log(vg / Math.min(z.l.vth, vg * 0.6)), on: z.r.on * z.r.gates * z.l.ciss * Math.log(vg / (vg - Math.min(z.l.vth, vg * 0.6))) }))
     const slow = t.reduce((a, z) => z.off > a.off ? z : a), lead = Math.min(...t.map(z => z.on)), need = slow.off - lead, row = drv && deadRow(text(drv)), us = calc.map(z => z.q)
     if (!row) { miss(us, `Totzeit ${drv ? `von ${drv.value} ` : ''}nicht bekannt, gerechnet werden mindestens ${ns(Math.max(need, 0))} gebraucht`); continue }
+    // Baustein mit eigener Messung der Gate-Spannung: Langsames Abschalten verlängert die Totzeit von selbst; zu langsam meldet er als Gate-Fehler
+    if (row.gate) { if (slow.off > row.gate) miss(us, `Abschalten dauert etwa ${ns(slow.off)}; ${drv!.value} wartet darauf, TDRIVE muss aber länger eingestellt sein`); else fine.push(...us.map(q => q.f.ref)); continue }
     const l = [...new Set(t.filter(z => z.off - lead > row.max * SPREAD).map(z => z.q.f.ref))], rs = [...new Set(t.flatMap(z => z.r.refs))], calcText = `${names(slow.r.refs)} (${show(slow.r.off, 'Ω')}) entlädt das Gate von ${slow.q.f.ref} (${slow.q.f.value}, wirksam ${show(slow.l.ceff, 'F')}) von ${show(vg, 'V')} bis zur Schwelle in ${ns(slow.off)}, ohne den Innenwiderstand des Treibers. Der Gegenspieler beginnt nach der Totzeit und weiteren ${ns(lead)} zu leiten.`
     if (need > row.max * SPREAD) { add(isRead(row.src) && slow.off > 2 * row.max ? 'error' : 'warn', 'gate-time', `${l.join(', ')}: Abschalten dauert etwa ${ns(slow.off)}, Totzeit von ${drv!.ref} ${row.how} ${ns(row.max)}`, `${calcText} Nötig wären also ${ns(need)} Totzeit, ${drv!.ref} (${drv!.value}) kann ${row.how} ${ns(row.max)}: Oberer und unterer Transistor an ${c.name(b.mid)} leiten bei jedem Umschalten gemeinsam, der Querstrom läuft durch beide. Den Gate-Widerstand verkleinern (rechnerisch höchstens ${show(slow.r.off * row.max / need, 'Ω')}) oder einen Zweig mit Diode zum schnellen Abschalten vorsehen (Kathode am Treiber).`, `${row.src}; ${slow.l.src}`, [...new Set([...l, ...rs.map(f => f.ref), drv!.ref])]); continue }
     // Zwischen kleinster und größter Totzeit entscheiden Einstellung oder Streuung
     if (need > row.min) {
-      const step = row.steps?.find(q => q >= need)
-      add('info', 'gate-time', `${[...new Set(t.filter(z => z.off - lead > row.min).map(z => z.q.f.ref))].join(', ')}: braucht ${ns(need)} Totzeit, ${drv!.ref} ${row.steps ? `hat in der kleinsten Stufe ${ns(row.min)}` : `sichert nur ${ns(row.min)} zu`}`, `${calcText} ${row.steps ? step ? `Es reicht ab der Stufe ${ns(step)} (Stufen: ${row.steps.map(ns).join(', ')}). Diese Einstellung am Baustein oder in der Firmware prüfen.` : `Keine der Stufen (${row.steps.map(ns).join(', ')}) deckt das sicher ab, nur die Streuung nach oben.` : `${need > row.max ? `Rechnerisch reicht auch die größte Totzeit von ${ns(row.max)} nicht ganz; Gate-Ladung und Schwelle streuen um etwa 20 %.` : 'Ein Exemplar am unteren Ende der Streuung lässt beide Transistoren kurz gemeinsam leiten.'} Den Gate-Widerstand etwas verkleinern.`}`, `${row.src}; ${slow.l.src}`, [...new Set([...us.map(q => q.f.ref), ...rs.map(f => f.ref), drv!.ref])]); continue
+      const step = row.steps?.find(q => q[1] >= need)
+      add('info', 'gate-time', `${[...new Set(t.filter(z => z.off - lead > row.min).map(z => z.q.f.ref))].join(', ')}: braucht ${ns(need)} Totzeit, ${drv!.ref} sichert ${row.steps ? 'in der kleinsten Stufe ' : ''}nur ${ns(row.min)} zu`, `${calcText} ${row.steps ? step ? `Sicher reicht es ab der Stufe ${ns(step[0])}, sie hält mindestens ${ns(step[1])} ein (Stufen: ${row.steps.map(q => ns(q[0])).join(', ')}). Diese Einstellung am Baustein prüfen.` : `Keine der Stufen (${row.steps.map(q => ns(q[0])).join(', ')}) sichert das zu, auch die längste nur ${ns(row.steps[row.steps.length - 1][1])}.` : `${need > row.max ? `Rechnerisch reicht auch die größte Totzeit von ${ns(row.max)} nicht ganz; Gate-Ladung und Schwelle streuen um etwa 20 %.` : 'Ein Exemplar am unteren Ende der Streuung lässt beide Transistoren kurz gemeinsam leiten.'} Den Gate-Widerstand etwas verkleinern.`}`, `${row.src}; ${slow.l.src}`, [...new Set([...us.map(q => q.f.ref), ...rs.map(f => f.ref), drv!.ref])]); continue
     }
+    if (!isRead(row.src)) { miss(us, `reicht rechnerisch (${ns(Math.max(need, 0))} von ${ns(row.min)}), die Totzeit von ${drv!.value} ist aber ${UNREAD}`); continue }
     fine.push(...us.map(q => q.f.ref))
   }
 

@@ -2,7 +2,7 @@
 // (ST AN2867). Dazu die Lastkondensatoren gegen die Lastkapazität, für die der Quarz geschliffen ist.
 import type { Footprint } from '../model'
 import { C0_GUIDE, C0_SRC, crystalData, MARGIN, OSC, OWN_LOAD } from '../parts/oscillators'
-import { NOT_READ } from '../parts/origin'
+import { gelesen, isRead, UNREAD } from '../parts/origin'
 import { prefix, show, type LimitCtx } from './derating'
 import { judged } from './outcome'
 import { cap, de, tools, type ValueCtx } from './valueRules'
@@ -13,7 +13,7 @@ const STRAY = [2e-12, 7e-12] as const, STRAY_MID = 4e-12
 const LOAD_NOTE = 0.25, LOAD_WARN = 1
 /** Ab diesem Anteil der Grenze reicht es rechnerisch, aber ohne Reserve */
 const TIGHT = 0.8
-const AN = `ST AN2867 „Oscillator design guide": gm_krit = 4 · ESR · (2πf)² · (C0 + CL)², Sicherheit ${MARGIN}: ${NOT_READ}`
+const AN = gelesen('ST AN2867 Rev 25', `S. 13: gm_krit = 4 · ESR · (2πf)² · (C0 + CL)², Sicherheit über ${MARGIN}; S. 16: Vorwiderstand zählt zum ESR`, '2026-12-31')
 /** Kritische Steilheit eines Quarzes in A/V */
 export const critical = (hz: number, ohm: number, c0: number, cl: number) => 4 * ohm * (2 * Math.PI * hz * (c0 + cl)) ** 2
 const siemens = (g: number) => g >= 1e-4 ? `${de(g * 1e3, 2)} mA/V` : `${de(g * 1e6, 2)} µA/V`
@@ -37,7 +37,7 @@ export const crystalStart = judged(what, x => { const c = x.limits, { rail } = t
     if (!own && pair !== undefined) {
       if (k.cl !== undefined) {
         const lo = pair + STRAY[0], hi = pair + STRAY[1], off = k.cl > hi ? k.cl / hi - 1 : k.cl < lo ? lo / k.cl - 1 : 0, want = 2 * Math.max(k.cl - STRAY_MID, 1e-12)
-        if (off > LOAD_NOTE) add(off > LOAD_WARN ? 'warn' : 'info', 'xtal-load', `${y.ref}: Lastkondensatoren ergeben ${de(lo * 1e12, 0)} bis ${de(hi * 1e12, 0)} pF, der Quarz verlangt ${cap(k.cl)}`, `${caps.map(f => `${f.ref} ${f.value}`).join(' und ')} liegen in Reihe, das sind ${cap(pair)}; dazu kommen 2 bis 7 pF Streukapazität. ${lo > k.cl ? 'Zu viel Last macht den Takt zu langsam und erschwert das Anschwingen.' : 'Zu wenig Last macht den Takt zu schnell.'}${slow ? ' An einem Uhrenquarz gehen so mehrere Sekunden am Tag verloren.' : ''} Passend sind etwa ${cap(want)} je Seite.`, `C1·C2/(C1+C2) + Streukapazität; Streukapazität ${NOT_READ}; Lastkapazität: ${k.src}`, [y.ref, ...caps.map(f => f.ref)], y.at)
+        if (off > LOAD_NOTE) add(off > LOAD_WARN ? 'warn' : 'info', 'xtal-load', `${y.ref}: Lastkondensatoren ergeben ${de(lo * 1e12, 0)} bis ${de(hi * 1e12, 0)} pF, der Quarz verlangt ${cap(k.cl)}`, `${caps.map(f => `${f.ref} ${f.value}`).join(' und ')} liegen in Reihe, das sind ${cap(pair)}; dazu kommen 2 bis 7 pF Streukapazität. ${lo > k.cl ? 'Zu viel Last macht den Takt zu langsam und erschwert das Anschwingen.' : 'Zu wenig Last macht den Takt zu schnell.'}${slow ? ' An einem Uhrenquarz gehen so mehrere Sekunden am Tag verloren.' : ''} Passend sind etwa ${cap(want)} je Seite.`, `C1·C2/(C1+C2) + Streukapazität; Streukapazität ${UNREAD}; Lastkapazität: ${k.src}`, [y.ref, ...caps.map(f => f.ref)], y.at)
       }
     }
     // ---------------------------------------------------------------- Kritische Steilheit gegen den Oszillator des Controllers
@@ -54,6 +54,7 @@ export const crystalStart = judged(what, x => { const c = x.limits, { rail } = t
     else if (hi > TIGHT * top) add('info', 'xtal-gm', `${y.ref}: schwingt an ${ic.ref} nur knapp sicher an`, `${says} Das reicht ${hi > top ? 'nur bei kleiner Parallelkapazität' : 'ohne nennenswerte Reserve'}. ${row.gm.length > 1 ? `Die Firmware muss ${row.by} auf die höchste Stufe stellen. ` : ''}C0 im Datenblatt des Quarzes nachsehen. ${help}`, src, refs, y.at)
     else if (row.gm.length > 1 && lo > low) add('info', 'xtal-gm', `${y.ref}: braucht an ${ic.ref} mehr als die kleinste Treiberstufe`, `${says} Die kleinste Stufe schafft nur ${siemens(low)}. In der Firmware ${row.by} auf mindestens Stufe ${row.gm.findIndex(g => g >= hi) + 1} von ${row.gm.length} stellen.`, src, refs, y.at)
     else if (k.c0 === undefined) open.push({ what, why: `Parallelkapazität C0 nicht bekannt; mit dem Richtwert ${cap(range[1])} reicht es${row.gm.length > 1 && hi > low ? ` erst ab Stufe ${row.gm.findIndex(g => g >= hi) + 1} von ${row.gm.length} (${row.by}), die kleinste schafft nur ${siemens(low)} von ${siemens(hi)}` : ` (${siemens(hi)} von ${siemens(top)})`}`, ref: y.ref })
+    else if (!isRead(row.src)) open.push({ what, why: `reicht rechnerisch, die Steilheit von ${ic.value} ist aber ${UNREAD}`, ref: y.ref })
     else fine.push(y.ref)
   }
   return fine

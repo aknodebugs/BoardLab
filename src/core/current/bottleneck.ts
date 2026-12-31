@@ -66,8 +66,6 @@ function neckOf(board: Board, net: number, src: End, loads: End[]): Neck | undef
 const what = 'Engstellen zwischen Leistungsteilen', amp = (i: number) => `${de(i, i < 10 ? 1 : 0)} A`, wide = (n: Neck) => `${de(n.w, n.w < 1 ? 2 : 1)} mm`
 /** So viele Netze nennt der offene Punkt, die schwächsten zuerst */
 const NAMED = 5
-/** Trägt die engste Stelle mehr, ist sie ohne eingetragenen Strom kein Engpass: So viel führt auf Platinen kaum ein Netz (A, Richtwert) */
-const AMPLE = 100
 export const bottleneck = judged(what, () => [], x => {
   const { limits: c, add, open } = x, board: Board = c.board, { names } = tools(c), fine: string[] = []; if (!board.zones.some(z => z.polys.length)) return fine
   const nets = new Set(board.nets.map((_, i) => i).filter(n => n > 0 && !c.gnd(n) && c.on(n).length > 1))
@@ -100,18 +98,18 @@ export const bottleneck = judged(what, () => [], x => {
   }
   for (const q of rows) {
     const twins = rows.filter(o => o !== q && o.sign === q.sign && o.fill), twin = twins.length ? twins.reduce((s, o) => o.carry < s.carry ? o : s) : undefined, odd = !!twin && q.carry < SIBLING * twin.carry && q.neck.w < twin.neck.w / 2, weak = (q.fill || odd) && q.amps !== undefined && q.carry < q.amps
-    if (!weak && !odd) { if (q.amps !== undefined) fine.push(...q.ends.map(e => e.f.ref)); else if (q.fill && q.carry < AMPLE) blank.push(q); else if (q.fill) fine.push(...q.ends.map(e => e.f.ref)); continue }
+    if (!weak && !odd) { if (q.amps !== undefined) fine.push(...q.ends.map(e => e.f.ref)); else if (q.fill) blank.push(q); continue }
     const between = `${q.ends[0].f.ref} und ${names(q.ends.slice(1, 5).map(e => e.f))}`, same = odd && twin ? ` Das gleich bestückte Netz ${c.name(twin.net)} hat an seiner engsten Stelle ${de(twin.neck.w, 1)} mm.` : '', rise = riseOf(q.neck, q.amps ?? 0)
-    if (q.amps === undefined && q.fill && q.carry < AMPLE) blank.push(q)
+    if (q.amps === undefined && q.fill) blank.push(q)
     add(weak ? 'warn' : 'info', 'bottleneck', `${c.name(q.net)}: zwischen ${between} nur ${wide(q.neck)} Kupfer, trägt etwa ${amp(q.carry)}`, `${q.fill ? 'Beide Seiten sitzen in Kupferflächen, dazwischen' : 'Dazwischen'} liegt bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)} ein Engpass mit wirksam ${wide(q.neck)} Breite und ${de(q.neck.r * 1e3, 2)} mΩ. Mehr als ${amp(q.carry)} machen ihn über ${NECK_DT} K wärmer als seine Umgebung.${weak ? ` Zum Vergleich: ${q.from}${rise < 500 ? `; bei ${amp(q.amps!)} wären es rund ${de(rise, 0)} K` : `; bei ${amp(q.amps!)} brennt er durch`}.` : ''}${same} Fläche dort verbreitern oder mit Durchkontaktierungen auf einer zweiten Lage überbrücken.`, `Stromfeld im Kupfer der Platine gerechnet; Erwärmung aus Kohlrausch (Kühlung über die Enden) und IPC-2221 (über die Oberfläche), der günstigere Weg zählt; ${NECK_DT} K Richtwert${q.from && weak && !given.has(q.net) ? `; Nennstrom des schwächeren Endes, davon ${100 * SHARE} %` : ''}`, [...q.ends.slice(0, 5).map(e => e.f.ref)], q.neck.at)
   }
   // Gerechnet, aber ohne Vergleich: Der Nutzer kennt den Strom, die Platine nennt ihn nicht
-  if (blank.length) { const l = blank.sort((p, q) => p.carry - q.carry), say = l.slice(0, NAMED).map(q => `${c.name(q.net)} trägt etwa ${amp(q.carry)} (${wide(q.neck)} bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)})`).join(', '); for (const ref of new Set(l.flatMap(q => q.ends.slice(0, 2).map(e => e.f.ref)))) open.push({ what, why: `Strom nicht bekannt: ${say}${l.length > NAMED ? ` und ${l.length - NAMED} weitere Netze mit mehr` : ''}`, ref }) }
+  if (blank.length) { const l = blank.sort((p, q) => p.carry - q.carry), say = l.slice(0, NAMED).map(q => `${c.name(q.net)} trägt etwa ${amp(q.carry)} (${wide(q.neck)} bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)})`).join(', '); for (const ref of new Set(l.flatMap(q => q.ends.slice(0, 2).map(e => e.f.ref)))) open.push({ what, why: `Strom nicht bekannt: ${say}${l.length > NAMED ? `, ${l.length - NAMED} weitere Netze ab ${amp(l[NAMED].carry)}` : ''}`, ref }) }
   for (const q of lost) open.push({ what, why: `Stromfeld in ${c.name(q.net)} nicht gerechnet, das Kupfer hängt nicht zusammen`, ref: q.ends[0].f.ref })
   return fine
 })
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const NECK_INFO: Record<string, [checked: string, limit: string]> = {
-  bottleneck: ['Engste Stelle zwischen Leistungsteilen in Kupferflächen, mit dem Stromfeld gerechnet; Masse ist nicht dabei', `höchstens ${NECK_DT} K wärmer als die Umgebung, beim eingetragenen Strom oder ${100 * SHARE} % des kleineren Nennstroms (Richtwert); Hinweis, wenn gleiche Netze viermal so viel tragen; ohne beides bleibt der Punkt unter ${AMPLE} A offen`]
+  bottleneck: ['Engste Stelle zwischen Leistungsteilen in Kupferflächen, mit dem Stromfeld gerechnet; Masse ist nicht dabei', `höchstens ${NECK_DT} K wärmer als die Umgebung, beim eingetragenen Strom oder ${100 * SHARE} % des kleineren Nennstroms (Richtwert); Hinweis, wenn gleiche Netze viermal so viel tragen; ohne beides bleibt der Punkt mit dem gerechneten Strom offen`]
 }

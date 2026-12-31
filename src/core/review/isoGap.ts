@@ -7,7 +7,7 @@ import { ohmOf } from '../parts/resolve'
 import { analyzeCopper, type Copper } from '../edit/copper'
 import { mainsOf } from '../safety/mains'
 import { layerDepths } from '../stackup'
-import { NOT_READ } from '../parts/origin'
+import { UNREAD } from '../parts/origin'
 import { isFet, prefix, type LimitCtx } from './derating'
 import { judged } from './outcome'
 import { de, tools } from './valueRules'
@@ -16,7 +16,7 @@ import { de, tools } from './valueRules'
  *  keine Absicht mehr, unter der Hälfte fällt sie auf; dazwischen bleibt der Punkt offen (Richtwerte) */
 const HARD = 0.25, SOFT = 0.5
 /** Dünner darf eine einzelne Schicht zwischen zwei getrennten Seiten nicht sein, wenn sie vor Berührung schützen soll (mm). Raster (mm) und kleinste Überdeckung (mm²) der Messung */
-const SHEET = 0.4, CELL = 0.5, OVERLAP = 1, SHEET_SRC = `0,4 mm feste Isolierung nach IEC 62368-1: ${NOT_READ}`
+const SHEET = 0.4, CELL = 0.5, OVERLAP = 1, SHEET_SRC = `0,4 mm feste Isolierung nach IEC 62368-1: ${UNREAD}`
 /** Isolierende Bausteine nach Name; Gehäuse mit weitem Reihenabstand allein genügt nicht */
 const ISO = /(?<![A-Z])(ISO\d{4}|ISO[UW]\d|ADU[MA]\d|SI8[4-9]\d\d|MAX14\d{3}|ACPL|HCPL|HCNR|HCNW|IL[37]\d\d|NSI\d|CA-IS\d|[46]N\d\d(?!\d)|MOC3\d{3}|TLP\d|CNY\d|PS2[578]\d\d|PS9\d{3}|H11[A-Z]\d|MCT\d|KB?817|KPC\d|EL(8\d\d|3\d\d|30\d\d)(?!\d)|PC8\d7|PC817|LTV-?\d|VO\d{3}|TCMT|SFH6\d|FOD\d|AMC1\d{3}|ACS7\d\d|UCC21\d{3}|UCC5\d{3}|SI823\d|1ED\d|2ED\d|ADM[23]\d{3}E?|LTM2\d{3})|OPTO|B0[35]\d\dS|B[01]\d\d\dS|IB\d{4}|WRB|URB|(?<![A-Z])[A-Z]{1,3}\d{4}[A-Z]{1,3}-?\d(\.\d+)?W|HLK-|TMA\d{4}|ROE-|RECOM|ISOLAT(ED|OR)/
 

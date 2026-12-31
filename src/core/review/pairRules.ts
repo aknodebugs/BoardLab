@@ -4,7 +4,7 @@ import { isPin, type Footprint } from '../model'
 import { espChip, isMcuName } from '../parts/mcuPins'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { netLeaf } from '../netNames'
-import { NOT_READ } from '../parts/origin'
+import { gelesen, UNREAD } from '../parts/origin'
 import { gateCharge } from '../parts/stageParts'
 import { fetNets, isFet, prefix, show } from './derating'
 import { judged } from './outcome'
@@ -29,11 +29,13 @@ const CT = /(?<![A-Z])CT\d?(?![A-Z])|SCT-?0?\d|STROMWANDLER|CURRENT.?TRANS|ZMCT|
 /** Bootstrap: Beim Einschalten holt sich der obere Transistor seine Gate-Ladung aus dem Kondensator, C = Q / ΔU. Üblich ist ein Einbruch unter 0,5 V; ab 1 V Hinweis, ab 2 V
  *  Warnung (Richtwerte: Die Unterspannungsabschaltung der Treiber liegt 1 bis 3 V unter der Versorgung) */
 const DIP_NOTE = 1, DIP_WARN = 2
-/** Integrierte Endstufen: Gate-Ladung 5 bis 30 nC (Richtwert), darunter sicher zu klein; bis BOOT_SURE entscheidet das Datenblatt */
-const BOOT_MIN = 4.7e-9, BOOT_SURE = 4.7e-8, BOOT_PIN = /^(BSTR?P?|BOOT|BS|CB|HB|VB|C?BOOT|BS[PN][LR]?)[A-D1-4]?[+-]?$/, STAGE_OUT = /^(OUT|SH|VS|HS|S[HW]|PH)/
-const BOOT_ROWS: { re: RegExp; farad: number; src: string }[] = [{ re: /TPA31(16|18|30)|TPA32\d\d/, farad: 220e-9, src: `TI TPA31xx, Bootstrap 0,22 µF je Ausgang: ${NOT_READ}` }]
+/** Integrierte Endstufen: Gate-Ladung 5 bis 30 nC (Richtwert), darunter sicher zu klein; darüber entscheidet das Datenblatt */
+const BOOT_MIN = 4.7e-9, BOOT_PIN = /^(BSTR?P?|BOOT|BS|CB|HB|VB|C?BOOT|BS[PN][LR]?)[A-D1-4]?[+-]?$/, STAGE_OUT = /^(OUT|SH|VS|HS|S[HW]|PH)/
+const BOOT_ROWS: { re: RegExp; farad: number; src: string }[] = [{ re: /TPA31(16|18|30)D2/, farad: 220e-9, src: gelesen('TI TPA3116D2/TPA3118D2/TPA3130D2 (SLOS708G)', 'Tab. „Pin Functions": BSPL/BSNL/BSPR/BSNR über 220 nF X5R an den Ausgang', '2026-12-31') }]
+/** SCT-013-000: 100 A zu 50 mA, aus Erfahrung, nicht nachgelesen. Das reicht für eine Warnung, nicht für „in Ordnung" */
+const SCT = /SCT-?013-?000(?!\d)/i
 /** Sekundärstrom eines Stromwandlers (A) aus dem Wert: „100A/50mA", SCT-013-000 */
-const secondary = (t: string): number | undefined => { const m = /\d+\s*A\s*[/:]\s*(\d+(?:[.,]\d+)?)\s*(M?)A/i.exec(t); return m ? +m[1].replace(',', '.') * (m[2] ? 1e-3 : 1) : /SCT-?013-?000(?!\d)/i.test(t) ? 0.05 : undefined }
+const secondary = (t: string): number | undefined => { const m = /\d+\s*A\s*[/:]\s*(\d+(?:[.,]\d+)?)\s*(M?)A/i.exec(t); return m ? +m[1].replace(',', '.') * (m[2] ? 1e-3 : 1) : SCT.test(t) ? 0.05 : undefined }
 /** Höchste Spannung an der Bürde (V, Scheitel), die ein Messeingang samt Schutz noch verkraftet (Richtwert) */
 const BURDEN_MAX = 5
 
@@ -71,7 +73,7 @@ export const pairRules = judged(SENSE, () => [], x => {
       if (plug && !ics.length) { open.push({ what: PULL, why: `Pull-up an ${r} kann auf der Gegenseite von ${plug.ref} sitzen`, ref: f.ref }); continue }
       if (!mcu && ics.every(q => q.pads.some(g => g.net === p.net && /^N?_?(EN|ON|RUN|SHDN|SD|ENABLE)\d?$/.test(bare(role(q, g)))))) { open.push({ what: PULL, why: `${ics[0].ref} kann am Freigabe-Eingang selbst einen haben`, ref: f.ref }); continue }
       if (maybe) { open.push({ what: PULL, why: `Ausgangsart von ${r} an ${f.value} nicht hinterlegt, ein Widerstand zur Versorgung fehlt`, ref: f.ref }); continue }
-      add(mcu ? 'info' : 'warn', 'open-drain', `${f.ref}: kein Pull-up an ${r}`, `${r} zieht nur nach Masse (offener ${comp ? 'Kollektor' : 'Drain'}). ${c.name(p.net)} hat keinen Widerstand zu einer Versorgung, ${comp ? 'High entsteht dort nie' : 'der Pegel „in Ordnung" ist damit nicht festgelegt'}.${led ? ` ${led.ref} zieht nur bis eine Flussspannung unter die Versorgung, das reicht nicht sicher für High.` : ''}${mcu ? ` ${mcu.ref} kann einen eigenen Pull-up einschalten, solange der Code das tut; im Reset und bei langen Leitungen fehlt er. Sicher ist ein Widerstand mit 10 kΩ nach ${mcu.ref}s Versorgung.` : ' Etwa 10 kΩ zur Versorgung der Gegenstelle vorsehen.'}`, `Ausgangsart nach dem Pinnamen: ${NOT_READ}`, [f.ref, ...ics.slice(0, 2).map(q => q.ref)], p.at)
+      add(mcu ? 'info' : 'warn', 'open-drain', `${f.ref}: kein Pull-up an ${r}`, `${r} zieht nur nach Masse (offener ${comp ? 'Kollektor' : 'Drain'}). ${c.name(p.net)} hat keinen Widerstand zu einer Versorgung, ${comp ? 'High entsteht dort nie' : 'der Pegel „in Ordnung" ist damit nicht festgelegt'}.${led ? ` ${led.ref} zieht nur bis eine Flussspannung unter die Versorgung, das reicht nicht sicher für High.` : ''}${mcu ? ` ${mcu.ref} kann einen eigenen Pull-up einschalten, solange der Code das tut; im Reset und bei langen Leitungen fehlt er. Sicher ist ein Widerstand mit 10 kΩ nach ${mcu.ref}s Versorgung.` : ' Etwa 10 kΩ zur Versorgung der Gegenstelle vorsehen.'}`, `Ausgangsart nach dem Pinnamen: ${UNREAD}`, [f.ref, ...ics.slice(0, 2).map(q => q.ref)], p.at)
     }
     // ---------------------------------------------------------------- Bootstrap an Endstufen und Halbbrückentreibern (Regler prüft valueRules)
     if (!padOf(f, /^(SW|LX|PH|PHASE|VSW)\d?$/) && !isMcuName(f) && !espChip(f) && pins.some(q => /^(HO|HG|DRVH|UGATE|HGATE|OUT|VS$|SH)/.test(bare(role(f, q))))) for (const p of pins) {
@@ -85,12 +87,12 @@ export const pairRules = judged(SENSE, () => [], x => {
       // Äußere Transistoren: Gate-Ladung der oberen Schalter an diesem Ausgang
       const mid = c.far(l[0].f, p.net)[0], tops = c.parts.filter(q => isFet(c, q) && fetNets(c, q).s === mid && !c.gnd(mid)), qs = tops.map(q => gateCharge(q)), row = BOOT_ROWS.find(q => q.re.test(t)), refs = [...l.map(q => q.f.ref), f.ref]
       if (tops.length) {
-        if (qs.some(q => !q)) { if (sum < BOOT_SURE) open.push({ what: BOOT, why: `${cap(sum)}; Gate-Ladung des oberen Transistors nicht bekannt`, ref: l[0].f.ref }); else fine.add(l[0].f.ref); continue }
+        if (qs.some(q => !q)) { open.push({ what: BOOT, why: `${cap(sum)}; Gate-Ladung des oberen Transistors nicht bekannt`, ref: l[0].f.ref }); continue }
         const q = qs.reduce((s, v) => s + v!.qg, 0), dip = q / sum; if (dip <= DIP_NOTE) { fine.add(l[0].f.ref); continue }
         add(dip > DIP_WARN ? 'warn' : 'info', 'boot-cap', `${names(l.map(o => o.f))}: Bootstrap-Kondensator ${cap(sum)} für ${show(q, 'C')} Gate-Ladung, ${dip > 12 ? 'er wird ganz entladen' : `Einbruch ${show(dip, 'V')}`}`, `${names(tops)} ${tops.length > 1 ? 'brauchen' : 'braucht'} zum Einschalten ${show(q, 'C')}. ${cap(sum)} verlieren dabei Q / C = ${show(dip, 'V')}. Der obere Transistor leitet nur halb und wird heiß, oder ${f.ref} schaltet wegen Unterspannung ab. Für höchstens 0,5 V Einbruch sind mindestens ${cap(q / 0.5)} nötig.`, `C = Q / ΔU; ${qs[0]!.src}`, [...refs, ...tops.map(o => o.ref)], l[0].f.at); continue
       }
       if (row ? sum < row.farad / 3 : sum < BOOT_MIN) add('warn', 'boot-cap', `${names(l.map(q => q.f))}: Bootstrap-Kondensator ${cap(sum)} an ${pin} von ${f.ref}`, `Er liefert die Gate-Ladung des oberen Transistors. Mit ${cap(sum)} bricht die Spannung beim Einschalten zu weit ein, der Transistor leitet nur halb und wird heiß, oder der Baustein schaltet wegen Unterspannung ab. ${row ? `Vorgesehen sind ${cap(row.farad)}.` : 'Üblich sind 100 bis 470 nF, der genaue Wert steht im Datenblatt.'}`, row?.src ?? 'Gate-Ladung 5 bis 30 nC je Transistor (Richtwert), C = Q / ΔU', refs, l[0].f.at)
-      else if (!row && sum < BOOT_SURE) open.push({ what: BOOT, why: `${cap(sum)} an ${f.value}: Datenblattwert nicht hinterlegt, üblich sind 100 bis 470 nF`, ref: l[0].f.ref }); else fine.add(l[0].f.ref)
+      else if (!row) open.push({ what: BOOT, why: `${cap(sum)} an ${f.value}: Datenblattwert nicht hinterlegt, üblich sind 100 bis 470 nF`, ref: l[0].f.ref }); else if (sum < 0.7 * row.farad) open.push({ what: BOOT, why: `${cap(sum)} an ${f.value}, das Datenblatt nennt ${cap(row.farad)}`, ref: l[0].f.ref }); else fine.add(l[0].f.ref)
     }
   }
   // ---------------------------------------------------------------- Bürde am Stromwandler
@@ -112,8 +114,8 @@ export const pairRules = judged(SENSE, () => [], x => {
   // Bürde vorhanden, aber zu groß: Der Wandler treibt seinen Strom hindurch, die Spannung steigt mit
   for (const l of good) {
     const o = l.near.map(q => ohmOf(q) ?? 0).filter(Boolean).sort((p, q) => p - q)[0], i = secondary(`${l.f.value} ${text(l.f)}`), u = i && o ? i * Math.SQRT2 * o : undefined
-    if (u !== undefined && u > BURDEN_MAX) add('warn', 'ct-burden', `${l.f.ref}: Bürde ${show(o, 'Ω')} zu groß, bei vollem Strom ${show(u, 'V')} Scheitelspannung`, `Der Wandler liefert bis ${show(i!, 'A')} aus. An ${show(o, 'Ω')} sind das ${show(u, 'V')}: Der Messeingang wird übersteuert oder beschädigt, und der Wandler geht vorher in die Sättigung. Für 1 V Scheitelspannung sind ${show(1 / (i! * Math.SQRT2), 'Ω')} passend.`, 'Bürde · Sekundärstrom · √2', [l.f.ref, ...l.near.slice(0, 2).map(q => q.ref)], l.f.at)
-    else if (u === undefined && o > 200) open.push({ what: CTS, why: `Bürde ${show(o, 'Ω')} ungewöhnlich groß, Sekundärstrom des Wandlers nicht bekannt`, ref: l.f.ref }); else fine.add(l.f.ref)
+    if (u !== undefined && u > BURDEN_MAX) add('warn', 'ct-burden', `${l.f.ref}: Bürde ${show(o, 'Ω')} zu groß, bei vollem Strom ${show(u, 'V')} Scheitelspannung`, `Der Wandler liefert bis ${show(i!, 'A')} aus. An ${show(o, 'Ω')} sind das ${show(u, 'V')}: Der Messeingang wird übersteuert oder beschädigt, und der Wandler geht vorher in die Sättigung. Für 1 V Scheitelspannung sind ${show(1 / (i! * Math.SQRT2), 'Ω')} passend.`, SCT.test(`${l.f.value} ${text(l.f)}`) ? `Bürde · Sekundärstrom · √2; Sekundärstrom 50 mA: ${UNREAD}` : 'Bürde · Sekundärstrom · √2', [l.f.ref, ...l.near.slice(0, 2).map(q => q.ref)], l.f.at)
+    else if (u !== undefined && SCT.test(`${l.f.value} ${text(l.f)}`) && !/\d\s*M?A\b/i.test(l.f.value)) open.push({ what: CTS, why: `${show(u, 'V')} Scheitelspannung an ${show(o, 'Ω')} gerechnet, 50 mA Sekundärstrom sind ${UNREAD}`, ref: l.f.ref }); else if (u === undefined && o > 200) open.push({ what: CTS, why: `Bürde ${show(o, 'Ω')} ungewöhnlich groß, Sekundärstrom des Wandlers nicht bekannt`, ref: l.f.ref }); else fine.add(l.f.ref)
   }
   return fine
 })

@@ -1,7 +1,7 @@
 // Bausteine rund um Leistungsstufen: Wirkungsrichtung der Gate-Treiber, Ruhepegel der PWM-Controller, eingebaute Totzeit, Verstärkung der
 // Strommessverstärker und feste Stromgrenzen. Tabellen je Familie; was nicht darin steht, bleibt „nicht geprüft".
 import { catalogNote } from './catalog'
-import { gelesen, NOT_READ } from './origin'
+import { gelesen, UNREAD } from './origin'
 import { quantities } from '../export/partSpec'
 import type { Footprint } from '../model'
 
@@ -14,7 +14,7 @@ const UCC275 = les('TI UCC27523/4/5/6 (SLUSAQ3H)', 'Tab. „Pin Functions": UCC2
 const UCC274 = les('TI UCC27423/4/5 (SLUS545F)', 'Tab. „Ordering Information": UCC27423 beide invertierend, UCC27424 beide nicht, UCC27425 einer von zweien')
 const UCC273 = les('TI UCC27323/4/5, UCC37323/4/5 (SLUS492K)', 'Tab. „Ordering Information": …323 beide invertierend, …324 beide nicht, …325 einer von zweien'), TPS28 = les('TI TPS2811/2/3', 'Tab. „Available Options": TPS2811 beide invertierend, TPS2812 beide nicht, TPS2813 einer von zweien')
 const LM511 = les('TI LM5110/LM5111', 'Tab. „Ordering Information": -1 beide nicht invertierend, -2 beide invertierend, -3 und -4 Kanal A invertierend'), TC442 = les('Microchip TC4426A/27A/28A (DS20001422G)', 'Tab. „Product Identification": TC4426 beide invertierend, TC4427 beide nicht, TC4428 einer von zweien')
-const NCP = les('onsemi NCP81071', 'Tab. „Ordering Information": A beide invertierend, B beide nicht, C einer von zweien'), SAME = `Namensfolge …26 invertierend, …27 nicht invertierend, …28 gemischt, wie bei TC4426/27/28: ${NOT_READ}`
+const NCP = les('onsemi NCP81071', 'Tab. „Ordering Information": A beide invertierend, B beide nicht, C einer von zweien'), SAME = `Namensfolge …26 invertierend, …27 nicht invertierend, …28 gemischt, wie bei TC4426/27/28: ${UNREAD}`
 const both = (re: RegExp, a: Flow, b: Flow, src: string, idle = false): DriverRow => ({ re, flow: [a, b], src, idle })
 export const DRIVERS: DriverRow[] = [
   both(/UCC27523/, -1, -1, UCC275, true), both(/UCC27524/, 1, 1, UCC275, true), both(/UCC27525/, -1, 1, UCC275, true),
@@ -22,11 +22,11 @@ export const DRIVERS: DriverRow[] = [
   both(/UCC[23]7321/, -1, -1, les('TI UCC27321/2, UCC37321/2', 'S. 1: …321 invertierend, …322 nicht invertierend')), both(/UCC[23]7322/, 1, 1, les('TI UCC27321/2, UCC37321/2', 'S. 1: …321 invertierend, …322 nicht invertierend')),
   both(/TPS2811/, -1, -1, TPS28), both(/TPS2812/, 1, 1, TPS28), both(/TPS2813/, -1, 1, TPS28), both(/LM511[01]-1/, 1, 1, LM511), both(/LM511[01]-2/, -1, -1, LM511), both(/LM511[01]-[34]/, -1, 1, LM511),
   both(/TC4426|TC1426/, -1, -1, TC442), both(/TC4427|TC1427/, 1, 1, TC442), both(/TC4428|TC1428/, -1, 1, TC442), both(/(?:MIC|IRS?|MAX)4426/, -1, -1, SAME), both(/(?:MIC|IRS?|MAX)4427/, 1, 1, SAME), both(/(?:MIC|IRS?|MAX)4428/, -1, 1, SAME),
-  both(/(?:TC|MIC)4423/, -1, -1, `Reihe TC4423/24/25: ${NOT_READ}`), both(/(?:TC|MIC)4424/, 1, 1, `Reihe TC4423/24/25: ${NOT_READ}`), both(/(?:TC|MIC)4425/, -1, 1, `Reihe TC4423/24/25: ${NOT_READ}`),
+  both(/(?:TC|MIC)4423/, -1, -1, `Reihe TC4423/24/25: ${UNREAD}`), both(/(?:TC|MIC)4424/, 1, 1, `Reihe TC4423/24/25: ${UNREAD}`), both(/(?:TC|MIC)4425/, -1, 1, `Reihe TC4423/24/25: ${UNREAD}`),
   both(/(?:TC|MIC)4429/, -1, -1, les('Microchip TC4420/4429 (DS21419D)', 'S. 1: TC4429 invertierend, TC4420 nicht')), both(/(?:TC|MIC)4420/, 1, 1, les('Microchip TC4420/4429 (DS21419D)', 'S. 1: TC4429 invertierend, TC4420 nicht')),
   both(/(?:TC|MIC)4421/, -1, -1, les('Microchip TC4421/22 (DS20001420F)', 'Tab. „Product Identification": TC4421 invertierend, TC4422 nicht')), both(/(?:TC|MIC)4422/, 1, 1, les('Microchip TC4421/22 (DS20001420F)', 'Tab. „Product Identification": TC4421 invertierend, TC4422 nicht')),
   both(/MCP1406/, -1, -1, les('Microchip MCP1406/07 (DS20002019C)', 'Blockbild: MCP1406 invertierend, MCP1407 nicht')), both(/MCP1407/, 1, 1, les('Microchip MCP1406/07 (DS20002019C)', 'Blockbild: MCP1406 invertierend, MCP1407 nicht')),
-  both(/NCP81071A/, -1, -1, NCP), both(/NCP81071B/, 1, 1, NCP), both(/NCP81071C/, -1, 1, NCP), both(/IXDI\d{3}/, -1, -1, `Kennbuchstabe I = invertierend, N = nicht, F = gemischt: ${NOT_READ}`), both(/IXDN\d{3}/, 1, 1, `Kennbuchstabe I = invertierend, N = nicht, F = gemischt: ${NOT_READ}`)
+  both(/NCP81071A/, -1, -1, NCP), both(/NCP81071B/, 1, 1, NCP), both(/NCP81071C/, -1, 1, NCP), both(/IXDI\d{3}/, -1, -1, `Kennbuchstabe I = invertierend, N = nicht, F = gemischt: ${UNREAD}`), both(/IXDN\d{3}/, 1, 1, `Kennbuchstabe I = invertierend, N = nicht, F = gemischt: ${UNREAD}`)
 ]
 export const driverRow = (text: string): DriverRow | undefined => DRIVERS.find(r => r.re.test(text))
 
@@ -39,13 +39,17 @@ export const PWM: PwmRow[] = [
 ]
 export const pwmRow = (text: string): PwmRow | undefined => PWM.find(r => r.re.test(text))
 
-/** Halbbrückentreiber mit eigener Totzeit (s). steps: einstellbare Stufen, aufsteigend. min: So wenig kann es bei Streuung oder in der kleinsten Stufe sein, max: so viel höchstens */
-export interface DeadRow { re: RegExp; min: number; max: number; steps?: number[]; how: string; src: string }
+/** Halbbrückentreiber mit eigener Totzeit (s). min: So wenig kann es sein, in der kleinsten Stufe am unteren Ende der Streuung; max: so viel höchstens.
+ *  steps: einstellbare Stufen als [Nennwert, zugesicherter Mindestwert]. gate: Der Baustein misst die Gate-Spannung und schaltet erst um, wenn der andere sperrt; so lange wartet er mindestens */
+export interface DeadRow { re: RegExp; min: number; max: number; steps?: [number, number][]; gate?: number; how: string; src: string }
+const IR = (doc: string, v: string) => les(`Infineon ${doc}`, `S. 3 „Dynamic Electrical Characteristics": Deadtime ${v} ns`)
 export const DEAD: DeadRow[] = [
-  { re: /IRS20957/, min: 15e-9, max: 110e-9, steps: [15e-9, 25e-9, 35e-9, 80e-9], how: 'in der längsten der vier Stufen höchstens', src: les('Infineon IRS20957S', 'Tab. „Dynamic Electrical Characteristics": DT1 15 ns, DT2 25 ns, DT3 35 ns, DT4 80 ns, höchstens 110 ns') },
-  { re: /IRS2092/, min: 25e-9, max: 150e-9, steps: [25e-9, 40e-9, 65e-9, 105e-9], how: 'in der längsten Stufe höchstens etwa', src: `Infineon IRS2092, Stufen 25/40/65/105 ns, Höchstwert aufgerundet: ${NOT_READ}` },
-  { re: /IRS?2(?:103|104|108|109)(?!\d)|IRS?21(?:03|04|08|09)(?!\d)/, min: 400e-9, max: 680e-9, how: 'höchstens etwa', src: `Infineon IR2103/4/8/9, 400 bis 650 ns, aufgerundet: ${NOT_READ}` }, { re: /IRS?218[34](?!\d)/, min: 280e-9, max: 600e-9, how: 'höchstens etwa', src: `Infineon IR2183/4, ab 280 ns, oben aufgerundet: ${NOT_READ}` },
-  { re: /DRV832[03]/, min: 50e-9, max: 400e-9, steps: [50e-9, 100e-9, 200e-9, 400e-9], how: 'in der längsten Stufe', src: les('TI DRV832x (SLVSDJ3D)', 'Register DEAD_TIME: 50, 100, 200 oder 400 ns') }
+  { re: /IRS20957/, min: 8e-9, max: 110e-9, steps: [[15e-9, 8e-9], [25e-9, 15e-9], [35e-9, 20e-9], [80e-9, 50e-9]], how: 'in der längsten der vier Stufen höchstens', src: les('Infineon IRS20957S', 'S. 8 „Dynamic Electrical Characteristics": DT1 8/15/22 ns, DT2 15/25/35 ns, DT3 20/35/50 ns, DT4 50/80/110 ns') },
+  { re: /IRS2092/, min: 5e-9, max: 155e-9, steps: [[25e-9, 5e-9], [40e-9, 20e-9], [65e-9, 40e-9], [105e-9, 65e-9]], how: 'in der längsten Stufe höchstens', src: les('Infineon AUIRS2092S', 'S. 9/10: DT1 25, DT2 40, DT3 65, DT4 105 ns, über die Temperatur 5 bis 155 ns') },
+  { re: /IRS?2104(?!\d)/, min: 400e-9, max: 650e-9, how: 'höchstens', src: IR('IR2104 (PD60046-S) und IRS2104 (PD60267)', '400/520/650') }, { re: /IRS?2103(?!\d)/, min: 400e-9, max: 650e-9, how: 'höchstens', src: IR('IRS2103 (PD60263)', '400/520/650') },
+  { re: /IRS?2109(?!\d)/, min: 400e-9, max: 680e-9, how: 'höchstens', src: IR('IRS2109 (PD60261)', '400/540/680') }, { re: /IRS?2108(?!\d)/, min: 400e-9, max: 680e-9, how: 'höchstens etwa', src: `Infineon IR2108, Totzeit wie beim IRS2109 angenommen: ${UNREAD}` },
+  { re: /IRS?2183(?!\d)/, min: 280e-9, max: 520e-9, how: 'höchstens', src: IR('IRS2183 (PD60265)', '280/400/520') }, { re: /IRS?2184(?!\d)/, min: 280e-9, max: 520e-9, how: 'höchstens', src: IR('IRS2184 (PD60252)', '280/400/520') },
+  { re: /DRV832[03]/, min: 50e-9, max: 400e-9, gate: 500e-9, how: 'in der längsten Stufe', src: les('TI DRV832x (SLVSDJ3D)', 'Kap. 8.3.1.4.2: Totzeit nach gemessener Gate-Spannung; S. 15: TDRIVE ab 500 ns, DEAD_TIME 50 bis 400 ns, Ausführung H fest 100 ns') }
 ]
 export const deadRow = (text: string): DeadRow | undefined => DEAD.find(r => r.re.test(text))
 
@@ -62,7 +66,7 @@ export function senseGain(text: string): { gain: number; src: string } | undefin
 }
 /** Controller mit fester Stromgrenze am Messeingang (V): kleinste, übliche, größte Schwelle. duty: Er schaltet jeden Puls beim Scheitelwert ab, mit diesem größten Tastgrad */
 export const LIMIT_PIN: { re: RegExp; pin: RegExp; v: [number, number, number]; duty?: (text: string) => number; src: string }[] = [
-  { re: /(?:UC|KA|TL|SG|NCP|CS)[123]?[23]?84[2345](?!\d)|UCC[23]8C4\d/, pin: /^(ISENSE|CS|IS|I?SENSE|CURRENTSENSE)$/, v: [0.9, 1, 1.1], duty: t => /84[45](?!\d)|C4[145](?!\d)/.test(t) ? 0.5 : 1, src: les('onsemi UC3842B/D', 'Tab. „Current Sense Section": Maximum Current Sense Input Threshold 0,9 bis 1,1 V; Tastgrad …42/43 bis knapp 100 %, …44/45 bis 50 %') }
+  { re: /(?:UC|KA|TL|SG|NCP|CS)[123]?[23]?84[2345](?!\d)|UCC[23]8C4\d/, pin: /^(ISENSE|CS|IS|I?SENSE|CURRENTSENSE)$/, v: [0.9, 1, 1.1], duty: t => /84[45](?!\d)|C4[145](?!\d)/.test(t) ? 0.5 : 1, src: `${les('onsemi UC3842B/D', 'Tab. „Current Sense Section": Maximum Current Sense Input Threshold 0,9 bis 1,1 V')}; Tastgrad: ${les('TI UC384x (SLUS223H) und UCC28C4x (SLUS458I)', 'jeweils S. 8, Maximum duty cycle: …42/43 und C40/42/43 bis 100 %, …44/45 und C41/44/45 höchstens 50 %')}` }
 ]
 
 /** Anlaufeingang der Controller: Ladestrom (A) kleinster, üblicher, größter und Spannungshub (V), über den der Ausgang hochläuft */

@@ -76,7 +76,7 @@ const neck = (w: number, props = true, y = 20, t = new Bench(100, 90), net = 'PH
   .part(`Q${n}`, 'BSC028N06NS', 'TDSON-8', 60, y, [['1', 'S', 'GND', 4, 0, 1, 4], ['4', 'G', `G${n}`, 4, 3.5, 0.6, 0.6], ['5', 'D', net, 0, 0, 4, 5]], props ? { LCSC: 'C910002' } : {})
   .area(net, 'F.Cu', [14, y - 7], [38, y - 7], [38, y - w / 2], [43, y - w / 2], [43, y - 7], [63, y - 7], [63, y + 7], [43, y + 7], [43, y + w / 2], [38, y + w / 2], [38, y + 7], [14, y + 7])
 found(neck(0.5).run(bottleneck), /^warn bottleneck PH_A/, 'Steg 0,5 × 5 mm zwischen Klemme (24 A) und Transistor')
-quiet(neck(3).run(bottleneck), 'Steg 3 mm: trägt den Nennstrom'); quiet(neck(14).run(bottleneck), 'volle Fläche')
+quiet(neck(3).run(bottleneck), 'Steg 3 mm: trägt den Nennstrom'); quiet(neck(14).run(bottleneck), 'volle Fläche'); dark(neck(14, false).run(bottleneck), /PH_A trägt etwa \d+ A/, 'über 100 A, Strom nicht eingetragen: offen mit der gerechneten Zahl')
 dark(neck(0.5, false).run(bottleneck), /Strom nicht bekannt: PH_A trägt etwa 6,\d A/, 'Nennströme unbekannt: gerechnet, aber ohne Vergleich')
 // Langes, breites Kupfer kühlt über seine Fläche: Dieselbe Rechnung wie die Breitenprüfung (IPC-2221) gibt dort den höheren Strom
 const strip = (w: number, len: number, amps: number) => { const y = 20, x1 = 38 + len, t = new Bench(160, 60).part('J1', 'KF7.62-2P', 'TB', 20, y, [['1', '', 'PH_A', 0, 0, 4, 4]]).part('Q1', 'BSC028N06NS', 'TDSON-8', x1 + 17, y, [['1', 'S', 'GND', 4, 0, 1, 4], ['4', 'G', 'G1', 4, 3.5, 0.6, 0.6], ['5', 'D', 'PH_A', 0, 0, 4, 5]])

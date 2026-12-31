@@ -8,3 +8,5 @@ export const NOT_READ = 'allgemeine Kenntnis, Datenblatt nicht nachgelesen'
 export const isRead = (src: string | undefined): boolean => /\(nachgelesen \d{4}-\d\d-\d\d\)/.test(src ?? '')
 /** Trägt der Text einen der beiden Vermerke? „Datenblatt“ allein ist keine Fundstelle. */
 export const hasMark = (src: string | undefined): boolean => isRead(src) || /nicht (nachgelesen|nachgeschlagen)/.test(src ?? '')
+/** Kurzform für Meldungen: Der Wert stammt aus Erfahrung. Er darf warnen, aber nie etwas auf „in Ordnung" setzen */
+export const UNREAD = 'aus Erfahrung, nicht nachgelesen'
