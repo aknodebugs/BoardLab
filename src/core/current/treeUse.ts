@@ -91,6 +91,12 @@ export function plugPowers(input: AutoPowerInput): AutoPower[] {
   })
 }
 
+/** Wie der gerechnete Lastfall heißt, wenn aus den Steckern gerechnet wird. Am Lautsprecher ist das der Sinuston bei voller Aussteuerung, nicht die übliche Last */
+export function loadName(board: Board): string | undefined {
+  const t = treeOf(board); if (!t?.ready) return undefined
+  const c = activeCase(board); return c ? `Fall „${c.name}“` : t.rows.some(r => r.kind === 'ton' && r.role === 'last' && (r.input.amps ?? r.input.watts ?? r.input.ohm)) ? 'Dauerton bei Vollaussteuerung' : 'eingetragene Last'
+}
+
 /** So viele Netze rechnet ein Lauf aus dem Baum, die mit dem größten Strom zuerst */
 export const TREE_NETS = 24
 /** Quellen und Lasten je Netz aus dem Baum, für Spannungsabfall und Engstellen */

@@ -37,6 +37,7 @@ export interface Stages {
   /** Halbbrücken, deren Mitte auf der Platine bleibt (Motor, Magnet) */ inner: Leg[]
   at(n: number): Footprint[]; role(f: Footprint, n: number): string[]; low(n: number): boolean; /** Masse hinter einem Messwiderstand */ ground(n: number): { net: number; via: Footprint[] } | undefined
   /** Typ für die Anzeige: der Wert, sonst die Bestellnummer */ typ(f: Footprint): string
+  /** Metallteil mit nur einem Netz abseits der Masse, an dem eine Leitung hängen kann: Lötfahne, Schraubanschluss, Einpressteil, Stromschiene */ lug(f: Footprint): boolean
   isPlug(f: Footprint): boolean; plugs(n: number): Footprint[]; text(f: Footprint): string; supply(role: string): boolean
 }
 
@@ -71,6 +72,8 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
   const text = (f: Footprint) => `${f.value} ${f.props?.LibRef ?? ''} ${mpnOf(f.props ?? {})}`.toUpperCase()
   const far = (f: Footprint, n: number) => c.nets(f).filter(x => x !== n), two = (f: Footprint) => c.nets(f).length === 2
   const isPlug = (f: Footprint) => PLUG.test(prefix(f)) && (!/^(X|P)$/.test(prefix(f)) || PLUG_KIND.has(c.pk(f).kind)) || PLUG_KIND.has(c.pk(f).kind) && !/^(R|L|C|D|Q|U|T|F|SW|S|TP|H|K|JP|LED)$/.test(prefix(f)), plugs = (n: number) => at(n).filter(isPlug)
+  // Übliche Bauteile, deren Anschlüsse alle am selben Netz liegen, führen keinen Strom; Messpunkt, Passmarke und Antenne ebenso
+  const lug = (f: Footprint) => { const l = c.nets(f); return l.length === 1 && !c.gnd(l[0]) && !isPlug(f) && !c.isIC(f) && !/^(R|RN|RV|RT|NTC|PTC|L|DR|C|EC|CE|D|CR|LED|Z|Q|T|TR|F|FU|FB|K|RL|RE|BZ|SW|S|JP|NT|TP|FID|Y|XTAL|LOGO|ANT|AE|U|IC|BR)$/.test(prefix(f)) }
   const shuntsTo = (n: number, to: (m: number) => boolean) => at(n).filter(f => /^R/.test(prefix(f)) && two(f) && (ohmOf(f) ?? 9) <= 0.5 && to(far(f, n)[0]))
   const ground = (n: number) => { if (c.gnd(n)) return { net: n, via: [] }; const l = shuntsTo(n, c.gnd); return l.length ? { net: far(l[0], n)[0], via: l } : undefined }
   const low = (n: number) => !!ground(n)
@@ -232,7 +235,7 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
   const sink = (f: Footprint, d: number, s: number) => { const g = ground(s); if (!g || c.gnd(d) || regSw.has(d)) return; const old = lows.find(l => l.net === d); if (old) old.f.push(f); else lows.push({ net: d, f: [f], ret: g.net }) }
   for (const q of fets) if (!busy.has(q.f) && !q.p && !low(q.d) && low(q.s)) sink(q.f, q.d, q.s)
   for (const f of c.parts) if (/^(Q|T)$/.test(prefix(f)) && !isFet(c, f)) { const n = c.nets(f), k = n.find(x => role(f, x).some(r => /^C\d?$|COLLECTOR/.test(r))), e = n.find(x => role(f, x).some(r => /^E\d?$|EMITTER/.test(r))); if (k && e && low(e) && !low(k)) sink(f, k, e) }
-  return { c, regs, bridges, bucks, trafos, ics, lows, chargers, opaque, leds, rects, arrays, inner: free.filter(l => !up.includes(l) && !toPlug.includes(l) && !bucks.includes(l)), at, role, low, ground, typ, isPlug, plugs, text, supply }
+  return { c, regs, bridges, bucks, trafos, ics, lows, chargers, opaque, leds, rects, arrays, inner: free.filter(l => !up.includes(l) && !toPlug.includes(l) && !bucks.includes(l)), at, role, low, ground, typ, isPlug, lug, plugs, text, supply }
 }
 /** Nennleistung eines Printnetzteils aus der Typenbezeichnung (IRM-05-5 = 5 W, HLK-PM01 = 3 W, HLK-5M05 = 5 W) */
 function psuWatts(t: string): number | undefined { const m = /IRM-?(\d\d)/.exec(t) ?? /HLK-?(\d+)M/.exec(t); return m ? +m[1] : /HLK-?PM/.test(t) ? 3 : undefined }

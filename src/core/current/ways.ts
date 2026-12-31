@@ -40,7 +40,7 @@ export interface Ways {
   way(f: Footprint, n: number, U: number, plug: (f: Footprint, n: number) => number | undefined, said?: (f: Footprint) => number | undefined, stop?: (n: number) => boolean): Way
   /** Teil, über das ein Steckernetz Leistung führen kann; undefined = nur Signale oder begrenzte Ströme */
   drive(n: number): { f: Footprint; kind: 'kontakt' | 'transistor' | 'baustein' | 'schiene' | 'unbekannt' } | undefined
-  small(f: Footprint, n: number): boolean; coilNets(f: Footprint): number[]; coilOnly(f: Footprint, n: number): boolean; pinNames(f: Footprint, n: number): string[]; metal(f: Footprint, n: number): boolean
+  small(f: Footprint, n: number): boolean; coilNets(f: Footprint): number[]; coilOnly(f: Footprint, n: number): boolean; pinNames(f: Footprint, n: number): string[]
   /** Verbraucher auf der Platine: Motor, Lüfter, Heizer, Lampe – alles mit zwei Anschlüssen, das in keine bekannte Bauteilart fällt */ consumer(f: Footprint): boolean
 }
 
@@ -52,8 +52,6 @@ export function waysOf(s: Stages, isRail: (n: number) => boolean): Ways {
   const consumer = (f: Footprint) => !SILENT.test(prefix(f)) && !quartz(f) && !guard(f) && !isIc(f) && !s.isPlug(f) && c.nets(f).length === 2 && LOAD_PART.test(prefix(f))
   /** Schiene mit eigener Stützung: Was dahinter liegt, rechnet der Baum dort */
   const firm = (n: number) => isRail(n) && at(n).some(f => /^(C|EC|CE)$/.test(prefix(f)) && (faradOf(f) ?? 0) >= 0.9e-7 && c.nets(f).some(m => m !== n && (c.gnd(m) || isRail(m))))
-  /** Metallteil mit nur einem Netz: Stromschiene, Lasche, Kühlkörper; oder die Lötfahne eines Wickelteils, das am selben Netz sitzt */
-  const metal = (f: Footprint, n: number) => c.nets(f).length === 1 && !isIc(f) && (/SCHIENE|LASCHE|BUS.?BAR|K(Ü|UE)HL|HEAT.?SINK|SHIELD|SCHIRM/i.test(`${f.value} ${f.lib}`) || at(n).some(x => x !== f && /^(T|TR|L|DR)$/.test(prefix(x)) && c.nets(x).length > 1))
   /** Relais: Netze der Spule. Ohne Pinnamen verrät sie der Schalter nach Masse zusammen mit der Freilaufdiode oder der Schiene am anderen Ende */
   const coilNets = (f: Footprint): number[] => { const l = c.nets(f), named = l.filter(m => role(f, m).some(x => COIL_PIN.test(x))); if (named.length) return named; const sw = l.find(m => s.lows.some(x => x.net === m)); if (sw === undefined) return []; const d = at(sw).map(x => /^(D|CR)$/.test(prefix(x)) ? c.nets(x).find(m => m !== sw && l.includes(m)) : undefined).find(m => m !== undefined), r = d ?? l.find(m => m !== sw && isRail(m)); return r === undefined ? [] : [sw, r] }
   /** Pinnamen des Relais; bloße Nummern 1 bis 9 sagen nichts, 11, 12, 14 sind die genormten Kontakte */
@@ -76,7 +74,9 @@ export function waysOf(s: Stages, isRail: (n: number) => boolean): Ways {
     const on = (f: Footprint, n: number, path: number[], sw: number, to = far(f, n)) => join(to.map(m => rest(m, f, path, sw)))
     const one = (f: Footprint, n: number, path: number[], sw: number): Way => {
       const p = prefix(f), r = role(f, n)
-      if (SILENT.test(p) || guard(f) || open(f) || metal(f, n) || quartz(f) && !s.isPlug(f)) return nil()
+      // Lötfahne oder Schraubanschluss: Was außen daran hängt, weiß nur der Nutzer
+      if (s.lug(f)) { const a = plug(f, n); return a === undefined ? bad(f) : a ? { max: 0, rated: new Map([[f, a]]), bad: new Set() } : nil() }
+      if (SILENT.test(p) || guard(f) || open(f) || quartz(f) && !s.isPlug(f)) return nil()
       const w = said?.(f); if (w !== undefined) return { max: 0, rated: new Map([[f, w / V]]), bad: new Set() }
       if (s.isPlug(f)) { const a = plug(f, n); return a === undefined ? bad(f) : a ? { max: 0, rated: new Map([[f, a]]), bad: new Set() } : nil() }
       const px = pixelAmps(s, f); if (px !== undefined) return r.some(s.supply) ? { max: 0, rated: new Map([[f, px]]), bad: new Set() } : nil()
@@ -97,7 +97,7 @@ export function waysOf(s: Stages, isRail: (n: number) => boolean): Ways {
     const seen = new Set([start])
     const from = (n: number): ReturnType<Ways['drive']> => {
       for (const f of at(n)) {
-        const p = prefix(f), r = role(f, n); if (s.isPlug(f) || SILENT.test(p) || quartz(f) || guard(f) || open(f) || metal(f, n)) continue
+        const p = prefix(f), r = role(f, n); if (s.isPlug(f) || SILENT.test(p) || quartz(f) || guard(f) || open(f) || c.nets(f).length === 1) continue
         const go = (to: number[], hit?: ReturnType<Ways['drive']>): ReturnType<Ways['drive']> => { for (const m of to) { if (c.gnd(m) || seen.has(m)) continue; if (isRail(m)) return hit ?? { f, kind: 'schiene' }; seen.add(m); const x = from(m); if (x) return x } return undefined }
         let x: ReturnType<Ways['drive']>
         if (/^(R|RV|RN)$/.test(p)) { const R = ohmOf(f); if (R && top / R > 0.05) x = go(far(f, n)) }
@@ -114,5 +114,5 @@ export function waysOf(s: Stages, isRail: (n: number) => boolean): Ways {
     }
     return from(start)
   }
-  return { way, drive, small, consumer, coilNets, coilOnly, pinNames, metal }
+  return { way, drive, small, consumer, coilNets, coilOnly, pinNames }
 }

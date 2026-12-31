@@ -10,7 +10,7 @@ import { isSupplyNet, PROTECT, waysOf, ZENER } from './ways'
 
 export { cleanPlug, type PlugInput, type PlugRole }
 
-export type PlugKind = 'netzteil' | 'netz' | 'akku' | 'usb' | 'ton' | 'dreh' | 'motor' | 'gleich' | 'schalt' | 'schiene' | 'led' | 'wechsel' | ''
+export type PlugKind = 'netzteil' | 'netz' | 'akku' | 'usb' | 'ton' | 'dreh' | 'motor' | 'gleich' | 'schalt' | 'schiene' | 'led' | 'wechsel' | 'fahne' | ''
 export interface PlugRow {
   /** Schlüssel in Board.plugs: Name des ersten Netzes der Zeile; „#J2" = weitere Klemme J2 an der Schiene einer Versorgung */
   key: string
@@ -39,6 +39,8 @@ export function linksOf(s: Stages): (n: number) => Link[] {
   const jumps = new Set([...s.bridges.flatMap(b => b.legs), ...s.bucks, ...s.inner, ...s.trafos.flatMap(t => t.legs ?? [])].flatMap(l => [l.mid]).concat(s.trafos.flatMap(t => c.nets(t.f).filter(n => n !== t.inp && !c.gnd(n) && !t.rails.some(r => r.net === n))), s.regs.flatMap(r => r.sw ? [r.sw] : []), s.ics.flatMap(i => [...i.pairs.flatMap(p => p.pins), ...i.loose]), s.opaque.flatMap(x => /^(Q|T)$/.test(prefix(x.f)) ? x.nets.slice(1) : []), s.leds.map(x => x.nets[1])))
   /** Ein Durchgang ändert die Spannung nicht. Liegt dahinter eine deutlich andere bekannte Spannung, ist es keiner, sondern Teil eines Wandlers */
   const fits = (a: number, b: number, drop: number) => { const x = c.volts.get(a)?.nom, y = c.volts.get(b)?.nom; return !x || !y || Math.sign(x) === Math.sign(y) && Math.abs(Math.abs(x) - drop - Math.abs(y)) <= 0.25 * Math.max(Math.abs(x), Math.abs(y)) + 0.6 }
+  /** Quellenumschaltung: An der Kathode von f kommt über eine andere Diode eine zweite, höhere Versorgung an. Speist f allein, liegt dort seine eigene Spannung */
+  const joint = (f: Footprint, n: number, k: number) => { const v = c.volts.get(k)?.nom, u = c.volts.get(n)?.nom; return !!v && !!u && u > 0 && v > u && at(k).some(x => x !== f && /^(D|CR)$/.test(prefix(x)) && role(x, k).some(y => /^(K\d?|C\d?|CATHODE)$/.test(y)) && c.nets(x).some(m => m !== k && m !== n && !jumps.has(m) && isSupplyNet(s, m) && fits(m, k, 0.8))) }
   // Eine Drossel, die zur Endstufe oder zu einem Wandler gehört, ist kein Durchgang
   const coils = new Set<Footprint>([...s.bridges.flatMap(b => b.legs), ...s.bucks].flatMap(l => l.coil ? [l.coil] : []).concat(s.regs.flatMap(r => r.coil ? [r.coil] : []), s.ics.flatMap(i => i.pairs.flatMap(p => p.coils))))
   const feeds = (n: number) => at(n).some(f => role(f, n).some(s.supply) && !PROTECT.test(s.text(f))) || s.regs.some(r => r.inp === n || r.inp2 === n) || s.plugs(n).length > 0
@@ -47,7 +49,7 @@ export function linksOf(s: Stages): (n: number) => Link[] {
   const memo = new Map<number, Link[]>()
   return n => {
     const had = memo.get(n); if (had) return had
-    const out = new Map<string, Link>(), add = (f: Footprint, to: number, drop: number, kind: Link['kind']) => { if (!to || to === n || c.gnd(to) || kind !== 'widerstand' && kind !== 'intern' && !fits(n, to, drop)) return; const k = `${to}|${kind}`, o = out.get(k); if (o) { if (!o.f.includes(f)) o.f.push(f) } else out.set(k, { f: [f], to, drop, kind }) }
+    const out = new Map<string, Link>(), add = (f: Footprint, to: number, drop: number, kind: Link['kind'], free = false) => { if (!to || to === n || c.gnd(to) || kind !== 'widerstand' && kind !== 'intern' && !free && !fits(n, to, drop)) return; const k = `${to}|${kind}`, o = out.get(k); if (o) { if (!o.f.includes(f)) o.f.push(f) } else out.set(k, { f: [f], to, drop, kind }) }
     for (const f of at(n)) {
       const p = prefix(f), l = c.nets(f), o = l.find(x => x !== n)!, r = role(f, n)
       if (s.isPlug(f) || busy.has(f)) continue
@@ -65,7 +67,7 @@ export function linksOf(s: Stages): (n: number) => Link[] {
       }
       if (/^(D|CR)$/.test(p) && !PROTECT.test(`${f.value} ${f.lib}`) && !ZENER.test(f.value) && c.pk(f).kind !== 'chipLED' && !/LED/i.test(`${f.value} ${f.lib}`)) {
         const pads = f.pads.filter(x => x.net && isPin(x)), names = c.roles(f), isA = r.some(x => /^(A\d?|ANODE)$/.test(x)) || !names.size && l.length === 2 && pads.find(x => x.num === '1')?.net !== n && /^(D_|Diode_|.*:D_)/.test(f.lib) || r.includes('+') && l.length === 2
-        if (isA) for (const k of l) if (k !== n && !jumps.has(k) && !boot(k) && (role(f, k).some(x => /^(K\d?|C\d?|CATHODE|-)$/.test(x)) || !names.size) && (caps(k) || feeds(k))) add(f, k, /SS\d|1N58|B58|MBR|SK\d|BAT|SCHOTTKY|PMEG|RB\d|SB\d/i.test(f.value) ? 0.4 : 0.8, 'diode')
+        if (isA) for (const k of l) if (k !== n && !jumps.has(k) && !boot(k) && (role(f, k).some(x => /^(K\d?|C\d?|CATHODE|-)$/.test(x)) || !names.size) && (caps(k) || feeds(k))) add(f, k, /SS\d|1N58|B58|MBR|SK\d|BAT|SCHOTTKY|PMEG|RB\d|SB\d/i.test(f.value) ? 0.4 : 0.8, 'diode', joint(f, n, k))
         continue
       }
       if (/^(Q|T)$/.test(p) && l.length === 3) {
@@ -204,6 +206,10 @@ export function plugRows(board: Board, s: Stages = stagesOf(board)): PlugRow[] {
     const n = r.nets[0], { main, other } = split(n); r.refs = main.map(f => f.ref); r.pins = main.reduce((k, f) => k + f.pads.filter(p => isPin(p) && p.net === n).length, 0)
     for (const f of other) { const key = '#' + f.ref, input = board.plugs?.[key] ?? {}; rows.push({ key, nets: [n], refs: [f.ref], pins: f.pads.filter(p => isPin(p) && p.net === n).length, role: input.role ?? 'last', guess: 'last', kind: 'schiene', title: `Weitere Klemme an ${name(n)}`, why: `Liegt direkt an der Versorgung ${r.refs.join(', ')}. Speist sie ebenfalls, „Versorgung“ wählen, ist sie frei, „nichts“`, main: c.nets(f).length > 1, input }) }
   }
+  // Lötfahnen, Schraubanschlüsse, Stromschienen: Daran kann eine Leitung hängen. Je Schiene eine Zeile, alle übrigen (Wicklungen, Ausgänge) zusammen in einer
+  const lugs = c.parts.filter(s.lug).sort(num), lugRow = (l: Footprint[], x: Partial<PlugRow>) => { const key = '#' + l[0].ref, input = board.plugs?.[key] ?? {}; rows.push({ key, nets: [...new Set(l.flatMap(c.nets))], refs: l.map(f => f.ref), pins: l.length, role: input.role ?? 'last', guess: 'last', kind: 'schiene', title: '', why: '', main: false, input, ...x }) }, fed = reach([...rows.filter(r => r.role === 'quelle').flatMap(r => r.nets), ...outs]), onRail = (n: number) => fed.has(n) || isSupplyNet(s, n)
+  for (const n of new Set(lugs.flatMap(c.nets).filter(onRail))) { const v = c.volts.get(n); lugRow(lugs.filter(f => c.nets(f)[0] === n), { title: `Anschlussteil an ${name(n)}`, why: 'Ein Metallteil, an dem eine Leitung hängen kann. Führt es nur Strom auf der Platine weiter, „nichts“ wählen', ...(v ? { volts: { nom: v.nom, min: v.min ?? v.nom, max: v.v, how: v.how, given: false } } : {}) }) }
+  const inside = lugs.filter(f => !onRail(c.nets(f)[0])); if (inside.length) lugRow(inside, { kind: 'fahne', title: inside.length > 1 ? 'Übrige Anschlussteile' : 'Anschlussteil', why: `Metallteile an ${list([...new Set(inside.flatMap(c.nets))].map(name))}, an denen eine Leitung hängen kann. Führen sie nur zu Drossel, Übertrager oder Ausgang der Platine, „nichts“ wählen` })
   // Vom Nutzer umgestellt: Eine Versorgung oder Last, die BoardLab nicht vermutet hat, zählt als wichtig
   for (const r of rows) if (r.role !== r.guess) { r.main = r.role === 'quelle' || r.role === 'last'; if (r.role === 'quelle' && !r.kind) r.kind = 'netzteil'; if (r.role === 'last' && (!r.kind || /^(netzteil|akku|usb)$/.test(r.kind))) r.kind = 'schiene'; if (r.role === 'quelle' && !r.volts) { const v = c.volts.get(r.nets[0]); if (v?.v) r.volts = { nom: v.nom, min: v.min ?? v.nom, max: v.v, how: v.how, given: false } } }
   const ORDER: PlugRole[] = ['quelle', 'last', 'masse', 'signal']

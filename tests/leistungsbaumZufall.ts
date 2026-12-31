@@ -45,7 +45,7 @@ function build(): Case {
   const fet = (d: string, s: string, g = net('G' + k)) => { const ref = id('Q'); parts.push([ref, pick(['IRLZ44N', 'AO3400', 'XQF77N']), Q, { G: g, D: d, S: s }]); drive(g); return ref }
   /** Verbraucher an einer Schiene; zurück kommt der wahre Strom daraus */
   const load = (n: string, u: number, deep: boolean): number => {
-    const kind = pick(['klemme', 'klemme', 'lowside', 'lowside', 'relais', 'highside', 'pfet', 'heizer', 'heizer', 'led', 'motor', 'motorOhne', 'fremd', 'pixel', 'feld', 'lampe', 'doppel', 'mcu', 'bruecke', 'brueckeInnen', 'boost', 'buckDiode', 'follower', 'nichtda', 'teiler'] as const), a = r2(between(0.3, 8)), j = 'J' + ++plug
+    const kind = pick(['klemme', 'klemme', 'lowside', 'lowside', 'relais', 'highside', 'pfet', 'heizer', 'heizer', 'led', 'motor', 'motorOhne', 'fremd', 'pixel', 'feld', 'lampe', 'doppel', 'mcu', 'bruecke', 'brueckeInnen', 'boost', 'buckDiode', 'follower', 'nichtda', 'teiler', 'fahne'] as const), a = r2(between(0.3, 8)), j = 'J' + ++plug
     log.push(`${kind} an ${n}`)
     switch (kind) {
       case 'klemme': parts.push([j, pick(['Klemme', 'LED-Streifen', 'Ausgang']), K, { 1: n, 2: 'GND' }]); tell(j, a, u); return a
@@ -68,6 +68,7 @@ function build(): Case {
       case 'boost': { if (!deep) return 0; const v = u * 2, s = net('SW' + plug), o = `+${v}V_${plug}`, c = net('CS' + plug), i = r2(between(0.2, 2)); parts.push([id('L'), '47uH', L, { 1: n, 2: s }], [id('D'), 'MBR20100', Q, { A: s, K: o }], [id('R'), '0.01', R, { 1: c, 2: 'GND' }]); fet(s, c); cap(o, '470uF'); parts.push([j, 'Klemme', K, { 1: o, 2: 'GND' }]); tell(j, i, v); return i * v / 0.97 / u }
       case 'buckDiode': { if (!deep || u < 11) return 0; const s = net('SW' + plug), o = `+5V_${plug}`, i = r2(between(0.5, 6)); fet(n, s); parts.push([id('D'), 'MBR2045', Q, { A: 'GND', K: s }], [id('L'), '22uH', L, { 1: s, 2: o }]); cap(o, '470uF'); parts.push([j, 'Klemme', K, { 1: o, 2: 'GND' }]); tell(j, i, 5); return i * 5 / 0.97 / u }
       case 'follower': { const o = net('E' + plug), b = net('BB' + plug); parts.push([id('Q'), 'BD139', Q, { B: b, C: n, E: o }], [id('R'), '1k', R, { 1: n, 2: b }], [j, 'Klemme', K, { 1: o, 2: 'GND' }]); tell(j, a, u, true); return a }
+      case 'fahne': { parts.push([id(pick(['X', 'H', 'LF', 'CU'])), pick(['Lötfahne', 'M4 Einpressmutter', 'Stromschiene']), 'Eigene:Fahne', { 1: n, 2: n }]); known = false; return a }
       case 'nichtda': { const o = net('NB' + plug); parts.push([id('R'), '0', R, { 1: n, 2: o }, true], [j, 'Klemme', K, { 1: o, 2: 'GND' }]); return 0 }
       case 'teiler': { const o = net('T' + plug); parts.push([id('R'), '10k', R, { 1: n, 2: o }], [id('R'), '10k', R, { 1: o, 2: 'GND' }]); return u / 20000 }
     }

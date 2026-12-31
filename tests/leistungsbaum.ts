@@ -6,7 +6,7 @@ import type { Board, Footprint } from '../src/core/model'
 import { plugRows, readPlugText, setPlug, type PlugInput } from '../src/core/current/plugs'
 import { applyPlugs, treeReport } from '../src/core/current/plugAsk'
 import { powerTree, type PowerTree } from '../src/core/current/tree'
-import { ampConflicts, plugFlow, plugPowers, treeAmps } from '../src/core/current/treeUse'
+import { ampConflicts, loadName, plugFlow, plugPowers, treeAmps } from '../src/core/current/treeUse'
 import { autoPowers, unproven } from '../src/core/thermal/autoPower'
 import { rulesOf } from '../src/core/rules'
 import { cleanExtras } from '../src/core/edit/projectExtras'
@@ -174,6 +174,7 @@ for (const [name, list] of [
   ['Relaiskontakt', relay], ['Leistungsschalter zur Plusseite', [...head(), ['U1', 'BTS50085-1TMA', SO8, { VBB: '+12V', IN: 'IN1', OUT: 'OUT1', GND: 'GND' }], j2('J2', 'OUT1'), ...mcu]], ['fremder Baustein mit Ausgang', [...head(), ['U1', 'XQ4711', SO8, { VS: '+12V', IN: 'IN1', OUT: 'OUT1', GND: 'GND' }], j2('J2', 'OUT1'), ...mcu]],
   ['Transistorfeld mit Ventil', [...head(), ['U1', 'ULN2803A', SO8, { '1B': 'G1', '1C': 'O1', COM: '+12V', GND: 'GND' }], j2('J2', '+12V', 'O1'), ...mcu]], ['Doppeltransistor', [...head(), ['Q1', 'IRF7313', SO8, { S1: 'GND', G1: 'G1', D1: 'O1', S2: 'GND', G2: 'G2', D2: 'O2' }], j2('J2', '+12V', 'O1'), ...mcu]],
   ['Leuchtdioden mit 4,7 Ω', [...head(), res('R1', '+12V', 'LA', '4R7'), ['D1', 'XPE2 LED', 'LED_SMD:LED_3535', { A: 'LA', K: 'L2' }], ['D2', 'XPE2 LED', 'LED_SMD:LED_3535', { A: 'L2', K: 'GND' }], ...mcu]], ['Motor ohne Nennwert', [...head(), ['M1', 'Pumpe', 'Eigene:Pumpe', { 1: '+12V', 2: 'MD' }], fet('Q1', 'G1', 'MD', 'GND'), ...mcu]],
+  ['Lötfahne an der Schiene', [...head(), ['X5', 'Lötfahne', 'Eigene:Fahne', { 1: '+12V' }], ...mcu]], ['Schraubanschluss an der Schiene', [...head(), ['H4', 'M4 Einpressmutter', 'Eigene:M4', { 1: '+12V' }], ...mcu]],
   ['Emitterfolger auf Klemme', [...head(), ['Q1', 'BD139', Q, { B: 'G1', C: '+12V', E: 'OUT1' }], j2('J2', 'OUT1'), ...mcu]]
 ] as [string, Spec[]][]) { const x = run(list, { J1: '12 V' }); ok(x.f('+12V')?.complete === false && x.t.sources[0].least === true && x.t.questions.length + x.t.unset.length > 0, `${name}: mindestens (${x.t.questions[0]?.text ?? `ohne Angabe: ${x.t.unset[0]?.title}`})`) }
 {
@@ -181,6 +182,19 @@ for (const [name, list] of [
   const m = run([...head(), ['M1', 'Pumpe 12V 3A', 'Eigene:Pumpe', { 1: '+12V', 2: 'MD' }], fet('Q1', 'G1', 'MD', 'GND'), ['HE1', 'Heizfolie 40W', 'Eigene:Folie', { 1: '+12V', 2: 'GND' }]], { J1: '12 V' }); ok(near(m.f('+12V')?.amps, 3 + 40 / 12, 0.01) && near(m.f('MD')?.amps, 3, 0.01), `Nennwerte im Text zählen: 3 A + 40 W / 12 V = 6,33 A (${z(m.f('+12V')?.amps)})`)
   const px = run([j2('J1', '+5V'), ...Array.from({ length: 50 }, (_, i): Spec => ['LED' + (i + 1), 'WS2812B', 'LED_SMD:LED_WS2812B', { VDD: '+5V', DOUT: 'D' + (i + 1), VSS: 'GND', DIN: 'D' + i }])], { J1: '5 V' }); ok(near(px.f('+5V')?.amps, 3, 0.02), `50 Leuchtdioden mit Treiber: 50 · 60 mA = 3 A (${z(px.f('+5V')?.amps)})`)
   const h = run([...head(), res('R1', '+12V', 'HD', '4R7 25W', 'Resistor_THT:R_Axial_Power_L25'), fet('Q1', 'G1', 'HD', 'GND', 'IRLZ44N'), ...mcu], { J1: '12 V' }); ok(near(h.f('HD')?.amps, 12 / 4.7, 0.01) && near(h.p('R1')?.w, 144 / 4.7, 0.02) && near(h.p('Q1')?.w, 2.553 ** 2 * 0.033, 0.05), `geschalteter Heizwiderstand 12 V / 4,7 Ω = 2,55 A, 30,6 W; Schalter 0,21 W (${z(h.p('R1')?.w)}, ${z(h.p('Q1')?.w)})`)
+}
+{
+  const lug = (n: string, ref = 'X5', v = 'Lötfahne'): Spec => [ref, v, 'Eigene:Fahne', { 1: n, 2: n }], x = run([...head(), lug('+12V'), ...mcu], { J1: '12 V', X5: '6 A' }), none = run([...head(), lug('+12V'), ...mcu], { J1: '12 V', X5: 'nichts' })
+  ok(near(x.f('+12V')?.amps, 6.04, 0.01) && x.f('+12V')?.complete === true && none.f('+12V')?.complete === true && !none.t.unset.length, 'mit 6 A oder „nichts" an der Lötfahne ist die Schiene wieder vollständig')
+  const still = run([...head(), lug('GND', 'H1', 'M3 Befestigung'), lug('GND', 'KK1', 'Kühlkörper'), lug('GND', 'SH1', 'Abschirmhaube'), ['TP1', 'TP', 'TestPoint:TestPoint_Pad', { 1: '+12V' }], ...mcu], { J1: '12 V' }); ok(still.f('+12V')?.complete === true && !still.t.unset.length, 'Befestigung, Kühlkörper und Abschirmung an Masse und ein Messpunkt bleiben still')
+  const node = [...amp('Übertrager ETD44, 3+3 : 6+6 Wdg.'), lug('P1', 'XT1'), lug('SWA', 'XL1')], n = run(node, { J1: '24 V', J2: '4 Ohm' }), row = n.t.rows.filter(r => r.kind === 'fahne'), m = run(node, { J1: '24 V', J2: '4 Ohm', XT1: 'nichts' })
+  ok(row.length === 1 && row[0].refs.join() === 'XL1,XT1' && n.t.sources[0].least === true && m.t.sources[0].least !== true, 'Anschlussteile an Wicklung und Drossel stehen in einer Zeile; ohne Angabe bleibt der Eingang ein Mindestwert')
+  ok(loadName(x.b) === 'eingetragene Last' && loadName(n.b) === 'Dauerton bei Vollaussteuerung' && loadName({ ...n.b, loadCases: [{ name: 'Musik', load: 12.5, duty: 1, on: true }] }) === 'Fall „Musik“' && loadName({ ...n.b, plugs: undefined }) === undefined, 'der Lastfall heißt, wie er gerechnet ist')
+}
+{
+  const two = run([['J1', 'DC005', 'CONN-TH:DC-005', { 1: 'VDC', 2: 'GND' }], ['J2', 'DC005', 'CONN-TH:DC-005', { 1: 'VAUX', 2: 'GND' }], ['D1', 'SS34', D, { K: 'VSUM', A: 'VDC' }], ['D2', 'SS34', D, { K: 'VSUM', A: 'VAUX' }], ['U1', 'AMS1117-3.3', 'SOT-223', { VIN: 'VSUM', VOUT: '3V3', GND: 'GND' }], ['R9', '10', 'R_2512', { 1: 'VSUM', 2: 'GND' }]], { J1: '12 V', J2: '5 V' })
+  const at = (ref: string) => two.t.sources.find(x => x.refs.includes(ref))!
+  ok(two.t.sources.length === 2 && near(at('J1').amps, 1.16, 0.05) && near(at('J2').amps, 0.465, 0.03) && !two.t.notes.some(x => /Energiebilanz/.test(x)), 'zwei Quellen über Dioden an einer Schiene: jede rechnet mit ihrer eigenen Spannung')
 }
 console.log('Jede Eingabe wirkt oder wird genannt')
 {

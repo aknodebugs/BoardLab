@@ -67,7 +67,7 @@ import { ViewPanel } from './viewPanel'
 import { ThermalPanel } from './thermalPanel'
 import { ChecksPanel } from './checksPanel'
 import { FlowViewBar, PinsSection, CurrentResults, PinMenu, hoverLines, viaLoads, type CurMode } from './flowPanel'
-import { plugFlow, plugPowers, treeAmps } from '@core/current/treeUse'
+import { loadName, plugFlow, plugPowers, treeAmps } from '@core/current/treeUse'
 import { trackFlows, hitFlow, type NetTerms } from '@core/current/flow'
 import { netCurrents, viaFlowInput } from '@core/current/ampacity'
 import { flowInput, mergeFlows, stageFlow } from '@core/design/spreadPaths'
@@ -2051,7 +2051,7 @@ export function App() {
               <b className="cap">{curMode === 'j' ? 'Stromdichte' : curMode === 'i' ? 'Strom' : 'ΔU'}</b>
             </div>
           )}
-          {board && keyOn && <HeatKey result={result} currents={curShown ? curResults : []} heat={heatShown || !curShown} load={loadCase} setLoad={switchLoad} missing={missingPower}
+          {board && keyOn && <HeatKey result={result} currents={curShown ? curResults : []} heat={heatShown || !curShown} load={loadCase} name={flowBoard ? loadName(flowBoard) : undefined} setLoad={switchLoad} missing={missingPower}
             known={loadCase === 'typ' ? { typ: caseDone, voll: otherDone } : { typ: otherDone, voll: caseDone }} same={loadCase === 'voll' && !!other && JSON.stringify([other.powers, other.terms]) === JSON.stringify([powers, curTerms])}
             showAt={c => { setSpot({ at: c.maxJAt, n: Date.now() }); setTab('layout') }} />}
           {board && tab === 'flow' && flowTip && !pinMenu && <div className="flowtip" style={{ left: flowTip.x + 14, top: flowTip.y + 14 }}>{flowTip.lines.map((l, i) => i ? <div key={i}>{l}</div> : <b key={i}>{l}</b>)}</div>}
