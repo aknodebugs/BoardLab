@@ -6,7 +6,7 @@ import { espChip, isMcuName } from '../parts/mcuPins'
 import { isPin, type Footprint } from '../model'
 import { gelesen } from '../parts/origin'
 import { partValue } from '../circuit/values'
-import { regRow, vrefOf, zenerModel } from '../sim/models'
+import { regRow, shuntRef, vrefOf, zenerModel } from '../sim/models'
 import { fetNets, isFet, prefix, ratedVolts, resWatts, show, tvsLimits, VGS_MAX } from './derating'
 import { diodeEnds } from './diodes'
 import { de, tools, type ValueCtx } from './valueRules'
@@ -79,6 +79,14 @@ export function thresholds(x: ValueCtx): void {
     if (!c.isIC(q)) return []
     const d = c.data(q), g = regulatorNets(board, q, c.gnd, c.roles(q)), v = g?.inp === n ? d?.vinMax : !g && q.pads.some(p => p.net === n && /^([AD]?V(CC|DD|M|S)[A-Z]?\d?|V\+|VBB)$/.test(role(q, p))) ? d?.vccMax : undefined; return v ? [{ f: q, v, what: 'höchste Betriebsspannung' }] : []
   }).sort((a, b) => a.v - b.v)[0]
+  /** Schwelle an der überwachten Schiene beurteilen; vlo bis vhi ist die Streuung der Vergleichsspannung vr */
+  const level = (f: Footprint, s: NonNullable<ReturnType<typeof tap>>, lim: NonNullable<ReturnType<typeof weakest>>, vr: number, vlo: number, vhi: number, against: string, pins: string, spread: string, src: string) => {
+    const vn = nominal(s.from), typ = vr * (1 + s.k), t1 = tolOf(s.up), t2 = tolOf(s.dn), hi = vhi * (1 + s.k * (1 + t1) / (1 - t2)), lo = vlo * (1 + s.k * (1 - t1) / (1 + t2))
+    const say = `${s.up.ref} und ${s.dn.ref} teilen ${c.name(s.from)}; ${against} spricht ${f.ref} (${pins}) bei ${show(typ, 'V')} an, je nach Toleranz ${show(lo, 'V')} bis ${show(hi, 'V')} (${TOL_TEXT}, ${spread}).`
+    // Eine Überwachung nach oben: Die Schwelle liegt über der Nennspannung oder diese ist nicht bekannt und der Grenzwert schon überschritten
+    if (typ > (vn ?? 0) && hi > lim.v * 1.001 && (vn === undefined || typ > vn * 1.02)) add(typ > lim.v * (1 + NEAR) || hi > lim.v * (1 + NEAR) ? 'warn' : 'info', 'trip-level', `${f.ref}: Schutz an ${c.name(s.from)} greift erst bei ${show(typ, 'V')}, ${lim.f.ref} hält ${show(lim.v, 'V')}`, `${say} ${lim.what} von ${lim.f.ref} (${lim.f.value}): ${show(lim.v, 'V')}. Die Schwelle gehört darunter.`, src, [s.up.ref, s.dn.ref, f.ref, lim.f.ref], s.up.at)
+    else if (vn && lo < vn && hi > vn) add(lo < vn * (1 - NEAR) && hi > vn * (1 + NEAR) ? 'warn' : 'info', 'trip-level', `${f.ref}: Schwelle an ${c.name(s.from)} liegt bei ${show(typ, 'V')}, also an der Betriebsspannung ${show(vn, 'V')}`, `${say} ${c.name(s.from)} führt im Betrieb ${show(vn, 'V')}: Der Vergleich kippt je nach Exemplar schon im normalen Betrieb. Schwelle weiter weg legen.`, src, [s.up.ref, s.dn.ref, f.ref], s.up.at)
+  }
   for (const f of c.parts) {
     const w = c.isIC(f) && COMP.find(([re]) => re.test(text(f))); if (!w || f.pads.filter(p => /^\d+$/.test(p.num)).length !== w[1]) continue
     for (const pair of w[2]) {
@@ -92,14 +100,22 @@ export function thresholds(x: ValueCtx): void {
         const what = 'Ansprechschwelle des Komparators'
         if (vr === undefined || vr <= 0) { if (lim) open.push({ what, why: `Vergleichsspannung an ${c.name(ref)} nicht bekannt`, ref: f.ref }); continue }
         if (!lim) { open.push({ what, why: `kein Grenzwert an ${c.name(s.from)} bekannt`, ref: f.ref }); continue }
-        const vn = nominal(s.from), typ = vr * (1 + s.k), t1 = tolOf(s.up), t2 = tolOf(s.dn), rt = 0.02, hi = vr * (1 + rt) * (1 + s.k * (1 + t1) / (1 - t2)), lo = vr * (1 - rt) * (1 + s.k * (1 - t1) / (1 + t2)), pins = `Pins ${pair.join(' und ')}`
-        const say = `${s.up.ref} und ${s.dn.ref} teilen ${c.name(s.from)}; gegen ${show(vr, 'V')} an ${c.name(ref)} spricht ${f.ref} (${pins}) bei ${show(typ, 'V')} an, je nach Toleranz ${show(lo, 'V')} bis ${show(hi, 'V')} (${TOL_TEXT}, Vergleichsspannung ± 2 %, Richtwert).`
-        // Eine Überwachung nach oben: Die Schwelle liegt über der Nennspannung oder diese ist nicht bekannt und der Grenzwert schon überschritten
-        if (typ > (vn ?? 0) && hi > lim.v * 1.001 && (vn === undefined || typ > vn * 1.02)) add(typ > lim.v * (1 + NEAR) || hi > lim.v * (1 + NEAR) ? 'warn' : 'info', 'trip-level', `${f.ref}: Schutz an ${c.name(s.from)} greift erst bei ${show(typ, 'V')}, ${lim.f.ref} hält ${show(lim.v, 'V')}`, `${say} ${lim.what} von ${lim.f.ref} (${lim.f.value}): ${show(lim.v, 'V')}. Die Schwelle gehört darunter.`, COMP_SRC, [s.up.ref, s.dn.ref, f.ref, lim.f.ref], s.up.at)
-        else if (vn && lo < vn && hi > vn) add(lo < vn * (1 - NEAR) && hi > vn * (1 + NEAR) ? 'warn' : 'info', 'trip-level', `${f.ref}: Schwelle an ${c.name(s.from)} liegt bei ${show(typ, 'V')}, also an der Betriebsspannung ${show(vn, 'V')}`, `${say} ${c.name(s.from)} führt im Betrieb ${show(vn, 'V')}: Der Vergleich kippt je nach Exemplar schon im normalen Betrieb. Schwelle weiter weg legen.`, COMP_SRC, [s.up.ref, s.dn.ref, f.ref], s.up.at)
+        level(f, s, lim, vr, vr * 0.98, vr * 1.02, `gegen ${show(vr, 'V')} an ${c.name(ref)}`, `Pins ${pair.join(' und ')}`, `Vergleichsspannung ± 2 %, Richtwert`, COMP_SRC)
         break
       }
     }
+  }
+
+  // Einstellbare Referenz mit REF an einer fremden Schiene: Sie schaltet dort als Komparator mit fester Schwelle. Am eigenen Ausgang ist sie eine Z-Diode
+  for (const f of c.parts) {
+    const r = shuntRef(text(f)), pin = (re: RegExp) => f.pads.find(p => p.net && re.test(role(f, p)))?.net, rf = r && pin(/^(REF|R|VREF|ADJ)$/), k = r && pin(/^(K|C|CATHODE|KATHODE)$/), a = r && pin(/^(A|ANODE)$/); if (!r || !rf || !k || !a || rf === k) continue
+    const s = c.gnd(a) ? tap(rf, f) : undefined; if (!s || s.from === k) continue
+    // Schaltet er einen Transistor in dieser Schiene, zählt, was dahinter liegt: Dafür ist die Abschaltung da
+    const hops = [k]; for (const n of hops) for (const q of at(n)) if (hops.length < 8 && (isR(q) || /^(Q|T|D)$/.test(prefix(q)) && !isFet(c, q))) for (const m of c.far(q, n)) if (!c.gnd(m) && m !== s.from && m !== rf && rail(m) === undefined && !hops.includes(m)) hops.push(m)
+    const sw = hops.flatMap(at).find(q => { const t = isFet(c, q) ? fetNets(c, q) : undefined; return !!t?.g && hops.includes(t.g) && !!t.d && (t.s === s.from || t.d === s.from) }), t = sw && fetNets(c, sw), after = t && (t.s === s.from ? t.d : t.s)
+    const lim = [...(after && !c.gnd(after) ? [weakest(after)] : []), weakest(s.from)].filter(q => q !== undefined).sort((x, y) => x.v - y.v)[0]
+    if (!lim) { open.push({ what: 'Ansprechschwelle des Komparators', why: `kein Grenzwert an ${c.name(after ?? s.from)} bekannt`, ref: f.ref }); continue }
+    level(f, s, lim, r.vref, r.min, r.max, `gegen die eingebaute Referenz von ${show(r.vref, 'V')}`, 'REF', 'Streuung der Referenz mitgerechnet', `Referenz ${r.name}: ${de(r.min, 2)} bis ${de(r.max, 2)} V (Richtwert für die einfache Güteklasse); Schwelle = Referenz · (R1 + R2) / R2`)
   }
 
   // ---------------------------------------------------------------- Gerechnete Teilerspannung an einem Anschluss, für den keine Grenze hinterlegt ist

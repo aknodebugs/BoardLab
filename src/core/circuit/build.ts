@@ -337,8 +337,8 @@ export function buildCircuit(board: Board, pkgs: Map<string, PkgInfo>, lib: Part
     const shunt = pads.length >= 3 ? shuntRef(`${f.value} ${f.props.LibRef ?? ''}`) : undefined
     if (shunt) {
       const at = (re: RegExp) => { const q = sp.pads.find(q => q.net && re.test(sp.roles?.[q.num] ?? '')); return q && padOf(q) }, rf = at(/^(REF|R|VREF|ADJ)$/), ka = at(/^(K|C|CATHODE|KATHODE)$/), an = at(/^(A|ANODE)$/)
-      const dv = !rf || !ka || !an ? undefined : rf.net === ka.net ? { k: 1, rth: 0 } : boardDivider(board, rf.net, ka.net, n => n === an.net, n => rv(n) !== undefined)
-      if (!dv) { part(`Referenz ${shunt.name}`, 'none', [], { note: !rf || !ka || !an ? 'Anschlüsse REF, Kathode und Anode sind an den Pinnamen nicht zu erkennen.' : 'REF hängt nicht an einem Teiler von der eigenen Kathode – dafür gibt es kein Modell.' }); continue }
+      const dv = !rf || !ka || !an ? undefined : rf.net === ka.net ? { k: 1, rth: 0 } : boardDivider(board, rf.net, ka.net, n => n === an.net, n => n !== ka.net && n !== rf.net && (rv(n) !== undefined || board.footprints.some(q => q !== f && !q.dnp && !/^R\d/.test(q.ref) && q.pads.some(z => z.net === n))))
+      if (!dv) { part(`Referenz ${shunt.name}`, 'none', [], { note: !rf || !ka || !an ? 'Anschlüsse REF, Kathode und Anode sind an den Pinnamen nicht zu erkennen.' : 'REF hängt nicht an einem Teiler von der eigenen Kathode, der Baustein schaltet als Komparator. Das rechnet nur die Zeitsimulation (sim_run); hier ist alles, was er schaltet, nicht geprüft.' }); continue }
       const m = shuntModel(shunt, dv.k, dv.rth)
       part(m.name, 'assumed', [add({ t: 'D', ref: f.ref, a: N(an!), k: N(ka!), ...m.el })], { note: 'Als Z-Diode gerechnet, ohne Regelschwingen.', basis: { method: 'Z-Diode mit der am Teiler eingestellten Spannung', inputs: parInputs(m.par, f.ref) } })
       continue

@@ -138,6 +138,13 @@ export function shuntRef(text: string): ShuntRef | undefined {
   if (!m) return undefined
   return /^(TLV|LMV)/.test(m[1]) ? { name: m[1], vref: 1.24, min: 1.222, max: 1.258, iref: 0.15e-6 } : { name: m[1], vref: 2.495, min: 2.44, max: 2.55, iref: 2e-6 }
 }
+/** Kleinste Kathodenspannung (V), wenn der REF-Pin über der Schwelle liegt: Darunter reicht es für die innere Schaltung nicht (Richtwerte; TL431 etwa 2 V, TLV431 etwa 1 V) */
+export const shuntLow = (r: ShuntRef): number => r.vref < 2 ? 1 : 2
+/** Als Komparator (REF an einer fremden Spannung): Ausgang zieht nach unten, dazu eine Strecke, an der die kleinste Kathodenspannung stehen bleibt */
+export function shuntSwitch(r: ShuntRef) {
+  return { el: { a0: 2e5, gbw: 1e8, sr: 0.5 / 1.3e-6, rout: 0, hi: 0, lo: 0, isrc: 1, isink: r.vref < 2 ? 0.015 : 0.1, oc: true, vs: 0.05 }, low: { ...FWD, is: 1e-14, n: shuntLow(r) / (0.02585 * Math.log(1e11)) },
+    par: { Vref: par(r.vref, 'V am REF-Pin', 'richtwert', RW, r.min, r.max), Vk: par(shuntLow(r), 'V kleinste Kathodenspannung', 'richtwert', RW) } }
+}
 export function shuntModel(r: ShuntRef, k: number, rth: number): DiodeModel {
   // Kathodenspannung = (Uref + Iref·Rth)/k; der Innenwiderstand von etwa 0,2 Ω wächst mit dem Teiler, als Zuwachs je Faktor e bei 10 mA geschrieben
   const v = (r.vref + r.iref * rth) / k, rz = 0.2 / k

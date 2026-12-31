@@ -466,8 +466,22 @@ export function translate(parts: SimPart[], o: TranslateOptions = {}): Translati
     if (shunt && pads.length >= 3) {
       const at = (re: RegExp) => pads.find(q => q.net && re.test(roleOf(q))), rf = at(/^(REF|R|VREF|ADJ)$/), ka = at(/^(K|C|CATHODE|KATHODE)$/), an = at(/^(A|ANODE)$/)
       if (!rf || !ka || !an) { report(p, 'nicht simuliert', `Referenz ${shunt.name}: Anschlüsse REF, Kathode und Anode aus den Pinnamen nicht erkennbar; die Spannung dort steht in der Rechnung zu hoch`); continue }
-      const d = rf.net === ka.net ? { k: 1, rth: 0 } : dividerRatio(parts, rf.net, ka.net, n => n === an.net, n => n !== ka.net && nominal(n) !== undefined, o.pots)
-      if (!d) { report(p, 'nicht simuliert', `Referenz ${shunt.name}: REF hängt nicht an einem Teiler von der eigenen Kathode (Regelkreis über einen anderen Baustein), dafür gibt es kein Modell`); continue }
+      // Ein Netz, an dem mehr als Widerstände hängen, hat eine eigene Spannung: Über die Versorgung hinweg ist es kein Teiler von der Kathode
+      const busy = (n: string) => n !== rf.net && n !== ka.net && parts.some(x => !x.dnp && x !== p && !(passiveOf(x) === 'R' && x.pads.length === 2) && x.pads.some(q => q.net === n))
+      const d = rf.net === ka.net ? { k: 1, rth: 0 } : dividerRatio(parts, rf.net, ka.net, n => n === an.net, n => n !== ka.net && (nominal(n) !== undefined || busy(n)), o.pots)
+      const legs = d ? [] : parts.filter(x => !x.dnp && passiveOf(x) === 'R' && x.pads.length === 2 && x.pads.some(q => q.net === rf.net)).map(x => ({ x, to: x.pads.find(q => q.net !== rf.net)?.net ?? '' })), up = legs.filter(l => l.to !== an.net && l.to !== ka.net)
+      // Von einer Einspeisung gemessen, höchstens über Sicherung, Ferrit, Spule, Diode oder kleinen Widerstand: Dann hängt REF nicht an der eigenen Kathode, der Baustein schaltet
+      const fed = (from: string) => { const l = [from]; for (const n of l) { if (nominal(n) !== undefined || o.sources?.some(s => s.net === n)) return true; for (const x of parts) if (!x.dnp && x.pads.length === 2 && x.pads.some(q => q.net === n) && (/^(F|FU|FB|L|D)$/.test(prefixOf(x.ref)) || passiveOf(x) === 'R' && (ohms(x.value) ?? 9) <= 1)) for (const q of x.pads) if (q.net && !isGnd(q.net) && !l.includes(q.net) && l.length < 8) l.push(q.net) } return false }
+      if (!d && up.length && up.every(l => fed(l.to)) && legs.every(l => l.to !== ka.net)) {
+        const s = M.shuntSwitch(shunt), est = estAll(s.par), vr = inner(p.ref, 'Vref'), x = inner(p.ref, 'K'), r1 = up.length === 1 ? ohms(up[0].x.value) : undefined, down = legs.filter(l => l.to === an.net), r2 = down.length === 1 ? ohms(down[0].x.value) : undefined
+        const trip = r1 && r2 ? (v: number) => v * (1 + r1 / r2) : undefined, name = `Referenz ${shunt.name} als Komparator`
+        add({ t: 'V', ref: p.ref, a: vr, b: N(an), wave: dcWave(shunt.vref), rs: 1, meta: { ...meta(name, est), aux: true } })
+        add({ t: 'I', ref: p.ref, a: N(rf), b: N(an), wave: dcWave(shunt.iref), meta: { ...meta(name, est), aux: true } })
+        add({ t: 'D', ref: p.ref, a: N(ka), k: x, ...s.low, vt: VT_DEFAULT, meta: meta(name, est) })
+        add({ t: 'OP', ref: p.ref, a: x, b: N(an), cp: vr, cn: N(rf), vcc: vr, ...s.el, meta: { ...meta(name, est), aux: true } })
+        report(p, 'angenommen', `${name}: schaltet, wenn REF über ${de(shunt.vref)} V steigt${trip ? `, also bei ${de(trip(shunt.vref))} V an ${up[0].to} (Streuung der Referenz: ${de(trip(shunt.min))} bis ${de(trip(shunt.max))} V)` : ''}; die Kathode fällt dann auf etwa ${de(M.shuntLow(shunt))} V`, est); continue
+      }
+      if (!d) { report(p, 'nicht simuliert', `Referenz ${shunt.name}: REF hängt nicht an einem Teiler von der eigenen Kathode (Regelkreis über einen anderen Baustein), dafür gibt es kein Modell. Alles, was er schaltet oder regelt, ist damit nicht geprüft`); continue }
       const m = M.shuntModel(shunt, d.k, d.rth), est = estAll(m.par)
       add({ t: 'D', ref: p.ref, a: N(an), k: N(ka), ...m.el, vt: VT_DEFAULT, meta: meta(m.name, est) })
       report(p, 'angenommen', `${m.name}: als Z-Diode gerechnet, ohne Regelschwingen`, est); continue

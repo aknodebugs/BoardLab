@@ -65,6 +65,14 @@ ok(regulatorOut('TPS73601') === undefined && regulatorOut('LF353') === undefined
   same('TL431 mit 10 kΩ/10 kΩ: 2 · 2,495 V + 2 µA · 10 kΩ', tl('1/REF:REF 2/K:K 3/A:GND', R('R2', '10k', 'K', 'REF'), R('R3', '10k', 'REF', 'GND')), { '+12V': 12 }, 'K', 5.01)
   const x = both(tl('1/REF:FB 2/K:K 3/A:GND', R('R2', '10k', 'VOUT', 'FB'), R('R3', '10k', 'FB', 'GND')), { '+12V': 12 })
   ok(x.t.parts.find(p => p.ref === 'U1')!.status === 'nicht simuliert' && x.s.built.parts.find(p => p.ref === 'U1')!.status === 'none' && x.t.warnings.some(w => /U1/.test(w)), 'REF an einem fremden Ausgang: kein Modell, mit Grund und Warnung')
+  // REF an der Versorgung statt an der eigenen Kathode: ein Komparator, keine Z-Diode. 10 kΩ/1 kΩ an 2,495 V ergibt 27,4 V
+  const cmp = (vin: number, typ = 'TL431') => both([J('VIN'), R('R1', '10k', 'VIN', 'K'), ['U1', typ, 'Package_TO_SOT_SMD:SOT-23', '1/REF:REF 2/K:K 3/A:GND'], R('R2', '10k', 'VIN', 'REF'), R('R3', '1k', 'REF', 'GND')], { VIN: vin })
+  const lo = cmp(24), hi = cmp(36), tlv = cmp(20, 'TLV431'); ok(lo.bench('K') > 23.5 && hi.bench('K') < 2.6 && hi.bench('K') > 1.4 && tlv.bench('K') < 1.4, `REF an der Versorgung: Kathode ${lo.bench('K').toFixed(2)} V bei 24 V, ${hi.bench('K').toFixed(2)} V bei 36 V, TLV431 ${tlv.bench('K').toFixed(2)} V`)
+  ok(/Komparator: schaltet.*bei 27,4 V an VIN/.test(hi.t.parts.find(p => p.ref === 'U1')!.model) && hi.s.built.parts.find(p => p.ref === 'U1')!.status === 'none', 'Schwelle steht im Bericht; die einfache Rechnung sagt „nicht geprüft" statt eines falschen Werts')
+  // Überspannungsabschaltung: Referenz sperrt über einen PNP den P-Kanal-MOSFET in der Leitung
+  const ovp = (vin: number) => both([J('VIN'), ['Q1', 'AO3401A', 'Package_TO_SOT_SMD:SOT-23', '1/G:G 2/S:VIN 3/D:LAST'], ['Q2', 'MMBT3906', 'Package_TO_SOT_SMD:SOT-23', '1/B:B 2/E:VIN 3/C:G'], R('R1', '10k', 'VIN', 'B'), R('R4', '4k7', 'B', 'K'), R('R5', '100k', 'G', 'GND'), R('R6', '1k', 'LAST', 'GND'),
+    ['U1', 'TL431', 'Package_TO_SOT_SMD:SOT-23', '1/REF:REF 2/K:K 3/A:GND'], R('R2', '10k', 'VIN', 'REF'), R('R3', '1k', 'REF', 'GND')], { VIN: vin })
+  const on = ovp(12), off = ovp(36); ok(on.bench('LAST') > 11.5 && off.bench('LAST') < 1, `Überspannungsabschaltung: Last ${on.bench('LAST').toFixed(2)} V bei 12 V, ${off.bench('LAST').toFixed(2)} V bei 36 V`)
   ok(shuntRef('TLV431')?.vref === 1.24 && !shuntRef('TL4310'), 'TLV431 hat 1,24 V')
 }
 // ---------- Taster, Umschalter, Brücken ----------
@@ -108,6 +116,6 @@ ok(regulatorOut('TPS73601') === undefined && regulatorOut('LF353') === undefined
 for (const [v, ref, rt, soll] of [['LMR16030SDDAR', 0.75, '56.2k', 4.965], ['LMR14030SDDAR', 0.75, '56.2k', 4.965], ['TPS54202DDCR', 0.596, '73.2k', 4.959]] as const) {
   const x = translateBoard(schaltung([J('+24V'), ['U1', v, 'Package_SO:SOIC-8-1EP', '1/BOOT:BST 2/VIN:+24V 3/EN:EN 5/FB:FB 7/GND:GND 8/SW:SW'], ['L1', '10uH', 'Inductor_SMD:L_1210_3225Metric', '1:SW 2:VOUT'], ['D1', 'B560C', 'Diode_SMD:D_SMC', '1/K:SW 2/A:GND'], R('R1', rt, 'VOUT', 'FB'), R('R2', '10k', 'FB', 'GND')]), { sources: [{ net: '+24V', v: 24 }] })
   const u = operatingPoint(x.netlist, x.open).nets.find(n => n.net === 'VOUT')?.volts ?? NaN
-  ok(Math.abs(u - soll) < 0.03 && /Richtwert/.test(x.parts.find(p => p.ref === 'U1')?.est?.vset ?? ''), `${v}: ${u.toFixed(2)} V aus ${rt}/10k und ${ref} V Referenz (Richtwert)`)
+  ok(Math.abs(u - soll) < 0.03 && /Richtwert/.test(x.parts.find(p => p.ref === 'U1')?.est?.vset ?? '') === /^LMR/.test(v), `${v}: ${u.toFixed(2)} V aus ${rt}/10k und ${ref} V Referenz (${/^LMR/.test(v) ? 'Richtwert' : 'aus dem Datenblatt'})`)
 }
 console.log(fails ? `${fails} FEHLER` : 'Alle Tests bestanden'); process.exit(fails ? 1 : 0)

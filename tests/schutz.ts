@@ -64,6 +64,11 @@ console.log('Überspannungsabschaltung aus Z-Diode und Transistor')
   const g = (z: string, coil = true) => volts(schaltung([J('EIN'), ['Q1', 'AO3401A', SOT, '1/G:SPERR 2/S:EIN 3/D:NACH'], ['Q2', 'MMBT3906', SOT, '1/B:BAS 2/E:EIN 3/C:SPERR'], ['R1', '10k', R, '1:EIN 2:BAS'], ['R2', '1k', R, '1:BAS 2:ZEN'], ['D1', z, 'Diode_SMD:D_SOD-123', '1/K:ZEN 2/A:GND'], ['R3', '100k', R, '1:SPERR 2:GND'], ['U1', coil ? 'TPS54202DDCR' : 'XY123', 'SOT-23-6', '1/GND:GND 2/SW:SW 3/VIN:NACH 4/FB:FB 5/EN:NACH 6/BOOT:BST'], ...(coil ? [['L1', '10uH', 'Inductor_SMD:L_7x7', '1:SW 2:+5V'], ['R5', '100k', R, '1:+5V 2:FB'], ['R6', '13.3k', R, '1:FB 2:GND']] as P[] : [])]), [['EIN', 24, 20, 36], ['NACH', 24, 20, 28]])
   is(g('BZT52C24'), 'trip-level', undefined, '24 V: greift vor der Grenze von 28 V'); is(g('BZT52C30'), 'trip-level', 'warn', '30 V: greift erst über der Grenze'); ok(offen(g('BZT52C30', false), /Überspannungsabschaltung – Grenzwert/), 'Grenzwert dahinter unbekannt: nicht geprüft')
 }
+{
+  // dieselbe Abschaltung mit einstellbarer Referenz: 2,495 V · (1 + R1/R2)
+  const g = (r: string) => volts(schaltung([J('EIN'), ['Q1', 'AO3401A', SOT, '1/G:SPERR 2/S:EIN 3/D:NACH'], ['Q2', 'MMBT3906', SOT, '1/B:BAS 2/E:EIN 3/C:SPERR'], ['R1', '10k', R, '1:EIN 2:BAS'], ['R2', '4.7k', R, '1:BAS 2:KAT'], ['U2', 'TL431', SOT, '1/REF:REF 2/K:KAT 3/A:GND'], ['R3', r, R, '1:EIN 2:REF'], ['R4', '1k', R, '1:REF 2:GND'], ['C1', '10uF 28V', C, '1:NACH 2:GND']]), [['EIN', 20, 18, 36], ['NACH', 20, 18, 28]])
+  is(g('9.1k'), 'trip-level', undefined, '9,1 kΩ: greift bei 25,2 V, dahinter 28 V'); is(g('12k'), 'trip-level', 'warn', '12 kΩ: greift erst bei 32,4 V')
+}
 console.log('Kondensator an EN gegen die Programmierautomatik')
 {
   const g = (c: string, auto = true) => schaltung([J('+3V3'), ['U1', 'ESP32-WROOM-32', 'RF_Module:ESP32-WROOM-32', '1/GND:GND 2/3V3:+3V3 3/EN:EN 25/IO0:BOOT'], ['R1', '10k', R, '1:EN 2:+3V3'], ['C1', c, C, '1:EN 2:GND'], ...(auto ? [['Q1', 'MMBT3904', SOT, '1/B:DTR 2/E:RTS 3/C:EN'] as P] : [])])
