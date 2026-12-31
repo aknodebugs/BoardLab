@@ -7,6 +7,8 @@
 //   BOARDLAB_APP         Programm, das als Fenster geöffnet wird (oeffnen.ts); „aus" = nie
 //   BOARDLAB_SITZUNG     Kennung vom Vermittler (native/bruecke): Unter ihr geht die Arbeit nach einem Neustart weiter (sitzung.ts)
 //   BOARDLAB_HOME        anderer Ort für %USERPROFILE%\.boardlab (Tests)
+//   BOARDLAB_PROFIL      „pruefen" = nur die Werkzeuge zum Prüfen (profil.ts), auch als --profil=pruefen; ohne Angabe alle
+//   BOARDLAB_ANTWORT_MS  spätestens dann antworten und lange Rechnungen als Auftrag weiterführen (auftrag.ts); „aus" = nie
 //   BOARDLAB_MCP_BEAT    Abstand der Fortschrittsmeldungen in ms (Standard 2500, für Tests)
 // Gerechnet wird in einem Arbeits-Thread: Der Haupt-Thread bleibt frei, meldet bei langen Rechnungen den Fortschritt,
 // beantwortet „ping" und übersteht einen Absturz des Werkzeugs (voller Speicher) mit einer Fehlermeldung statt mit dem Ende.
@@ -27,6 +29,8 @@ import { Cancelled, NoProject, onPdf, Session } from './session'
 import { closeSession, keepAlive, keptHold, keepHold, sessionId, sessionsDir, Sitzung, tidy } from './sitzung'
 import { INSTRUCTIONS, registerTools } from './tools'
 import { registerPrompts } from './prompts'
+import { answerLimit, Jobs } from './auftrag'
+import { onlyOf, profilFrom, PRUEF_ANLEITUNG, type Profil } from './profil'
 import { HOLD_MS, Zurufe } from './zuruf'
 import { saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
@@ -41,7 +45,7 @@ type Msg = { id?: string | number; method?: string; params?: { name?: string; cl
 type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame; /** Zwischenstand der laufenden Rechnung im gemeinsamen Fenster */ base?: number } | { t: 'calm' } | { t: 'saved'; round?: LiveRound; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
 /** call = Werkzeugaufruf mit laufender Nummer: Über sie bricht der Haupt-Thread genau diesen ab */
 type ToWorker = Msg | { t: 'show' } | { t: 'call'; n: number; m: Msg } | { t: 'desk'; q: number; value?: unknown; error?: { kind: Away['kind']; message: string } }
-interface Job { roots: string[]; shared: Int32Array; id: string }
+interface Job { roots: string[]; shared: Int32Array; id: string; profil: Profil }
 
 /** So lange darf ein Aufruf insgesamt rechnen (ms). Claude-Programme brechen ab etwa 60 s ab, ein Rest bleibt für den letzten Schritt. */
 const CALL_MS = 45_000
@@ -63,14 +67,15 @@ function slim(m: Msg): Msg {
 }
 
 /** Server über einer beliebigen Leitung: gibt die Funktion zurück, die ankommende Nachrichten annimmt */
-async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void): Promise<(m: ToWorker) => void> {
+async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) => void): Promise<(m: ToWorker) => void> {
   // Meldungen zu falschen Angaben auf Deutsch
   z.config(z.locales.de())
   // pdf.js lädt sonst eine zweite Datei nach, die es neben der gebündelten Datei nicht gibt
   onPdf(() => import('pdfjs-dist/legacy/build/pdf.worker.mjs' as string).catch(() => undefined))
-  const server = new McpServer({ name: 'boardlab', title: 'BoardLab', version: appVersion() }, { instructions: INSTRUCTIONS(false) })
+  const server = new McpServer({ name: 'boardlab', title: 'BoardLab', version: appVersion() }, { instructions: profil === 'pruefen' ? PRUEF_ANLEITUNG : INSTRUCTIONS(false) })
   const session = new Session()
   session.files = new Files(roots, true)
+  session.client = () => server.server.getClientVersion()?.name
   session.step = text => post({ t: 'step', text })
   // Zusehen im BoardLab-Fenster: Während eines Werkzeugs höchstens alle 300 ms ein Stand (große Platinen seltener, damit das
   // Mitschicken die Rechnung nicht bremst), nach jedem Werkzeug immer der letzte. Ohne Zuschauer kostet es nichts.
@@ -101,6 +106,7 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
   const calls = new Map<string | number, number>()
   registerTools(server, session, {
     form: formAsk(server), formDone: () => kept.save('ask_user'),
+    only: onlyOf(profil), jobs: () => answerLimit(server.server.getClientVersion()?.name ?? '', profil === 'pruefen') > 0,
     feedback: true, news: () => [...kept.takeNews(), ...team.takeNews()], window: team,
     guard: async <T>(name: string, rid: string | number | undefined, run: () => T, changes: boolean, args?: unknown): Promise<Awaited<T>> => {
       const n = (rid !== undefined && calls.get(rid)) || 0
@@ -149,16 +155,17 @@ async function serve({ roots, shared, id }: Job, post: (m: FromWorker) => void):
 }
 
 function main() {
-  const roots = rootsFrom(process.argv.slice(2)), id = sessionId()
+  const roots = rootsFrom(process.argv.slice(2)), id = sessionId(), { profil, unknown } = profilFrom(process.argv.slice(2))
+  if (unknown) console.error(`[BoardLab] Das Profil „${unknown}" gibt es nicht, es gelten alle Werkzeuge. Möglich: pruefen, voll.`)
   /** by: abgebrochen von Claude (keine Antwort mehr) oder vom Nutzer im Fenster; held: wartet auf „Fortsetzen" */
-  interface Call { name: string; token?: string | number; t0: number; beats: number; n: number; m: Msg; by?: 'claude' | 'nutzer'; /** das Ergebnis steht schon im Fenster: nicht mehr abzubrechen */ landed?: boolean; held?: NodeJS.Timeout }
+  interface Call { name: string; token?: string | number; t0: number; beats: number; n: number; m: Msg; by?: 'claude' | 'nutzer'; /** das Ergebnis steht schon im Fenster: nicht mehr abzubrechen */ landed?: boolean; held?: NodeJS.Timeout; /** Zeitgrenze, nach der er als Auftrag weiterläuft */ late?: NodeJS.Timeout }
   /** laufende und wartende Werkzeugaufrufe in der Reihenfolge, in der sie ausgeführt werden */
   const open = new Map<string | number, Call>()
   const out = (m: object) => wire(JSON.stringify({ jsonrpc: '2.0', ...m }))
   const RESTART = 'boardlab-neustart'
   let hello: Msg | null = null, step = '', deaths: number[] = [], ended = false, runs = 0, seq = 0
   let send: (m: ToWorker) => void = () => undefined, kill: () => void = () => undefined
-  const shared = newShared(), job: Job = { roots, shared, id }
+  const shared = newShared(), job: Job = { roots, shared, id, profil }
   const live = new LiveSender(liveFile(), on => {
     Atomics.store(shared, WATCHED, on ? 1 : 0)
     if (on) send({ t: 'show' })
@@ -169,13 +176,24 @@ function main() {
   const user = new Zurufe({ got: ids => live.got(ids), told: () => keepHold(id, '') })
   const busy = () => [...open.values()].some(c => !c.by && !c.held)
 
+  /** Aufrufe, deren Programm schon eine Auftragsnummer hat: Das Ergebnis bleibt liegen, bis get_result es holt */
+  const jobs = new Jobs<Msg['result']>(), jobOf = new Map<string | number, string>()
   /** Antwort auf einen Werkzeugaufruf, mit dem Vermerk über Zurufe des Nutzers */
   const answer = (m: Msg) => {
+    const late = m.id !== undefined ? jobOf.get(m.id) : undefined
+    if (late) { jobOf.delete(m.id!); jobs.done(late, m.result ?? { isError: true, content: [{ type: 'text', text: JSON.stringify(m.error ?? 'ohne Ergebnis') }] }); return }
     const r = m.result as { content?: object[] } | undefined, hint = user.hint()
     if (hint && Array.isArray(r?.content)) r.content.push({ type: 'text', text: hint })
     wire(JSON.stringify(m))
   }
   const fail = (rid: string | number, text: string) => answer({ jsonrpc: '2.0', id: rid, result: { isError: true, content: [{ type: 'text', text }] } } as Msg)
+  /** Das Programm bräche den Aufruf bald ab: Auftragsnummer schicken und weiterrechnen */
+  const handOver = (rid: string | number) => {
+    const c = open.get(rid); if (!c || c.by || jobOf.has(rid)) return
+    if (c.held) { c.late = setTimeout(() => handOver(rid), 1000); return }
+    const job = jobs.open(c.name, c.t0); c.token = undefined
+    answer({ jsonrpc: '2.0', id: rid, result: { content: [{ type: 'text', text: JSON.stringify(jobs.ticket(job)) }] } } as Msg); jobOf.set(rid, job)
+  }
   const done = () => { if (!busy()) step = ''; live.tell({ step, running: busy() }); if (ended && !open.size) quit() }
 
   // ---------- gemeinsame Arbeit im Fenster ----------
@@ -226,7 +244,7 @@ function main() {
     if (m.m.method) { const x = forms.out(m.m); if (x) wire(JSON.stringify(x)); return }
     const c = m.m.id !== undefined ? open.get(m.m.id) : undefined
     if (!c) { wire(JSON.stringify(m.m)); return }
-    open.delete(m.m.id!)
+    open.delete(m.m.id!); clearTimeout(c.late)
     if (c.by === 'nutzer' && !c.landed) fail(m.m.id!, stoppedText(c.name)); else if (c.by !== 'claude') answer(m.m)
     done()
   }
@@ -335,11 +353,17 @@ function main() {
       void user.feedback(Number.isFinite(s) ? Math.max(0, Math.min(40, s)) : 0, off.signal).then(r => { clearInterval(t); waits.delete(rid); if (r) out({ id: rid, result: { content: [{ type: 'text', text: JSON.stringify(r) }] } }) })
       return
     }
+    if (name === 'get_result') {
+      const a = (m.params as { arguments?: { job?: unknown; wait_s?: unknown } }).arguments, s = Number(a?.wait_s ?? 40), off = new AbortController(); waits.set(rid, off)
+      void jobs.take(String(a?.job ?? ''), 1000 * (Number.isFinite(s) ? Math.max(0, Math.min(40, s)) : 40), off.signal).then(r => { waits.delete(rid); if (off.signal.aborted) return; out({ id: rid, result: 'result' in r ? r.result : 'error' in r ? { isError: true, content: [{ type: 'text', text: r.error }] } : { content: [{ type: 'text', text: JSON.stringify(r.info) }] } }) })
+      return
+    }
     const c: Call = { name, token: m.params?._meta?.progressToken, t0: Date.now(), beats: 0, n: ++seq, m }
     live.look()
     if (user.left) { fail(rid, user.leftText([name])[0]); return }
     if (user.hold === 'stop') { fail(rid, user.refusal(name)); return }
     open.set(rid, c)
+    const limit = answerLimit(live.who, profil === 'pruefen'); if (limit) c.late = setTimeout(() => handOver(rid), limit)
     if (user.hold) { c.held = setTimeout(() => { open.delete(rid); fail(rid, user.refusal(name)); done() }, HOLD_MS); return }
     live.tell({ tool: name, running: true })
     forward(c)

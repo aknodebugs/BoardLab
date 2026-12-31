@@ -82,6 +82,9 @@ import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../
 import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type ExpectRun, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
 import { guidedReview, type GuidedArgs } from './guided'
+import { reviewBoard, type ReviewArgs } from './reviewBoard'
+import { boardText } from './bildtext'
+import { groupNetlist, textPage } from './seiten'
 import { planNetVolts, setNetVoltageTool, type SetNetVoltageArgs } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
@@ -868,14 +871,29 @@ export class Session {
     for (let i = 0; i < 6 && p.png.length > 700_000; i++) p = draw(size = Math.round(size * 0.82))
     return new Shot(p.png, {
       layer, pixels: [p.width, p.height], shown_mm: { x: r2(p.area.x), y: r2(p.area.y), width: r2(p.area.w), height: r2(p.area.h) }, pixels_per_mm: r2(p.scale), ...(a.mirror ? { mirrored: true } : {}), colors: p.legend,
-      open_connections: airwires.length, ...(p.hiddenLabels ? { labels_hidden: p.hiddenLabels, hint: 'Nicht alle Bezeichner passen ins Bild – mit area oder around näher heran.' } : {}),
+      open_connections: airwires.length, text: boardText(b, p.area, { nets, airwires, mirror: a.mirror }), ...(p.hiddenLabels ? { labels_hidden: p.hiddenLabels, hint: 'Nicht alle Bezeichner passen ins Bild – mit area oder around näher heran.' } : {}),
       ...(a.errors ? { drc_errors: errs.slice(0, 40).map((v, i) => ({ nr: i + 1, kind: v.kind, text: v.text, x: r2(v.at.x), y: r2(v.at.y) })), drc_errors_total: errs.length } : {})
     })
   }
 
   // ---------- Entwurfsprüfung ----------
   guidedReview(a: GuidedArgs) { const r = guidedReview(this.need(), a); if (r.board) this.board = r.board; return r.out }
-  designReview(a: { brief?: boolean }) {
+  /** Antworten ohne Beleg je Zeile (review_board), nur für diese Sitzung */
+  /** Name des verbundenen Programms */
+  client?: () => string | undefined
+  private reviewTries = new Map<string, number>()
+  reviewBoard(a: ReviewArgs) {
+    const b = this.need(), r = reviewBoard(b, a, this.reviewTries, () => {
+      const d = runDrc(b), l = drcSummary(d).filter(x => x.errors), hot = stressTest(b).probes.filter(p => p.state === 'hält nicht')
+      return [l.length ? `Regelprüfung gegen ${d.fab.name}: ${l.map(x => `${x.label} ${x.errors}`).join(', ')} (Fehler, Einzelheiten mit run_drc)` : `Regelprüfung gegen ${d.fab.name}: keine Fehler`, d.openNets ? `${d.airwires.length} offene Verbindungen in ${d.openNets} Netzen` : 'Keine offene Verbindung', ...hot.slice(0, 10).map(p => `Belastungsprobe hält nicht: ${p.title}. ${p.how}`)]
+    })
+    if (r.board) this.board = r.board
+    return r.out
+  }
+  designReview(a: { brief?: boolean; ref?: string; offset?: number }) {
+    if (a.ref) return groupNetlist(this.need(), a.ref)
+    // Fortsetzung: nur der nächste Teil der Schaltung, die Befunde stehen im ersten
+    if (a.brief && a.offset) return textPage(reviewBrief(this.need()), a.offset)
     // Der Text entsteht immer: Dabei fällt eine Platine mit unbrauchbaren Maßen auf, die sonst ohne Befund durchginge
     const b = this.need(), circuit = reviewBrief(b)
     // eine große Schaltung füllt als Text die ganze Antwort – dann nur auf ausdrücklichen Wunsch
@@ -888,7 +906,7 @@ export class Session {
       ...(chips.length ? { chips: { summary: chipSummary(chips), rows: chips.slice(0, 40).map(r => `${r.ref} ${r.value}: ${r.pins} Anschlüsse, ${r.ok} in Ordnung, ${r.bad} Befund, ${r.unknown} nicht geprüft`) } } : {}),
       findings: found.map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
-      ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, circuit })
+      ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, ...textPage(circuit) })
     }
   }
 
