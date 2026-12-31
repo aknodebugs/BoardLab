@@ -134,6 +134,10 @@ console.log('Referenz als Regler oder als Überwachung')
   is(ovp('MMBT3906'), 'trip-level', 'warn', 'PNP am Eingang: Überwachung, kein Regler'); is(ovp('XY-UNBEKANNT'), 'trip-level', 'warn', 'Transistor unbekannter Bauart gilt nicht als Regler')
   const pass = (e: string, c: string) => schaltung([J('+12V'), ['Q1', 'BD139', 'TO-126', `1/E:${e} 2/C:${c} 3/B:KB`], ['R3', '1k', R6, '1:+12V 2:KB'], ['U1', 'TL431', SOT, '1/REF:REF 2/K:KB 3/A:GND'], ['R1', '10k', R6, '1:+5V 2:REF'], ['R2', '10k', R6, '1:REF 2:GND'], ['C1', '100uF 10V', 'Capacitor_SMD:CP_Elec_6.3x7.7', '1:+5V 2:GND']])
   is(pass('+5V', '+12V'), 'trip-level', undefined, 'mit Längstransistor: ein Regler'); is(pass('AUS', '+5V'), 'trip-level', 'warn', 'Transistor hinter der gemessenen Schiene: Überwachung an der Betriebsspannung')
+  // P-Kanal als Schalter, gemessen wird dahinter: Liegt die Schwelle über dem Eingang, kann er sie nicht einregeln. Dann ist es eine Abschaltung
+  const off = (top: string, set = 24, drive: P[] = [['Q2', 'MMBT3906', SOT, '1/B:BAS 2/E:EIN 3/C:SPERR'], ['R1', '10k', R6, '1:EIN 2:BAS'], ['R2', '4.7k', R6, '1:BAS 2:KAT'], ['R5', '10k', R6, '1:SPERR 2:GND']]) => { const b = schaltung([J('EIN'), ['Q1', 'AO3401A', SOT, '1/G:SPERR 2/S:EIN 3/D:AUS'], ...drive, ['U1', 'TL431', SOT, '1/REF:REF 2/K:KAT 3/A:GND'], ['R3', top, R6, '1:AUS 2:REF'], ['R4', '1k', R6, '1:REF 2:GND'], ['C1', '10uF 28V', C, '1:AUS 2:GND']]); return set ? setNetVoltageTool(b, { net: 'EIN', volts: set }).board : b }
+  is(off('12k'), 'trip-level', 'warn', 'Schwelle 32 V hinter dem P-Kanal an 24 V: Überwachung, der Kondensator hält 28 V'); is(off('3.8k'), 'trip-level', undefined, 'Sollwert 12 V hinter dem P-Kanal an 24 V: ein Regler')
+  { const o = designReview(off('12k', 0)).filter(f => f.rule === 'review-offen' && /regelt oder überwacht/.test(f.detail)); ok(o.length === 1, `Eingang ohne bekannte Spannung: offen, ob geregelt oder überwacht wird${o.length ? '' : ' – fehlt'}`) }
 }
 console.log('Geführte Prüfung')
 {

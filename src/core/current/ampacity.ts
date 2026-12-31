@@ -205,7 +205,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   // Reicht ein einzelnes Via nicht für den ganzen Netzstrom, wird die Aufteilung im Widerstandsnetz gerechnet
   const share = new Map<number, Map<number, number>>(), soft = new Map<number, Set<number>>()
   for (const n of out.values()) if (!n.viaSolved && !flows?.pending?.has(n.net) && board.vias.some((v, i) => v.net === n.net && !idle(v.net, i, 'vias') && caps[i] < n.current - 1e-9)) {
-    const r = viaShare(board, n.net, n.current, cur, plating); if (r) { soft.set(n.net, r.soft.vias); share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
+    const r = viaShare(board, n.net, n.current, cur, plating, [], dT); if (r) { soft.set(n.net, r.soft.vias); share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
   }
   const groupCap = new Map<number, number>()
   /**

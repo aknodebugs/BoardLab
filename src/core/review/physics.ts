@@ -192,8 +192,10 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       const u = Math.abs(va - vb), diel = d ?? 'X5R', r = mlccRetention(c, size, diel, u)
       if (r === undefined || r >= 0.5) continue
       const reg = [...new Set(nets.flatMap(n => regAt.get(n) ?? []))]
-      const key = `${c}|${size}|${diel}|${d ? '' : '?'}|${u.toFixed(2)}|${reg.join(',')}`
-      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: ratedVolts(f)?.v, reg, nets: nets.map(name).join('–'), nn: nets }
+      // Der Bedarf eines Reglers gilt für sein Netz: Dort zählt jedes Netz für sich
+      const pair = [...nets].sort((p, q) => p - q), key = `${c}|${size}|${diel}|${d ? '' : '?'}|${u.toFixed(2)}|${reg.join(',')}|${nets.some(n => needAt.has(n)) ? pair.join() : ''}`, where = nets.map(name).join('–')
+      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: ratedVolts(f)?.v, reg, nets: where, nn: nets }
+      if (!g.nets.split(', ').includes(where)) g.nets += `, ${where}`
       g.refs.push(f.ref); groups.set(key, g)
     }
     /** wirksame Kapazität aller Kondensatoren von n nach Masse oder zum Fuß end des Reglers; undefined, wenn eine davon nicht zu beurteilen ist */

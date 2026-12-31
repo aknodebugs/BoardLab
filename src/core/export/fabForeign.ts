@@ -131,9 +131,10 @@ export function checkForeignImage(board: Board, role: string, g: GerberFile, opt
   if (/^Kupfer/.test(role)) {
     // Kupfer, das ganz in einer Bohrung ohne Hülse liegt, bohrt der Fertiger weg; manche Programme zeichnen dort einen Punkt
     const bores = board.footprints.flatMap(f => f.pads).filter(p => p.type === 'np_thru' && p.drill && !p.drill.w).map(p => ({ at: p.at, r: p.drill!.d / 2 + 2 * px }))
-    const drilled = (s: Spot) => bores.some(b => s.x0 >= b.at.x - b.r && s.x1 <= b.at.x + b.r && s.y0 >= b.at.y - b.r && s.y1 <= b.at.y + b.r)
     const want = sameFrame(got); expectedRaster(board, role, want, opts)
-    const miss = onlyIn(want, got).filter(s => !inText(s)), more = onlyIn(got, want).filter(s => !inText(s) && !drilled(s)), area = want.data.reduce((n, v) => n + v, 0) * px * px
+    // Verglichen wird mit dem Kreis der Bohrung, nicht mit dem Quadrat darum: Kupfer in dessen Ecken bleibt stehen
+    const gone = sameFrame(got); gone.data.set(want.data); for (const b of bores) gone.fillCircle(b.at, b.r)
+    const miss = onlyIn(want, got).filter(s => !inText(s)), more = onlyIn(got, gone).filter(s => !inText(s)), area = want.data.reduce((n, v) => n + v, 0) * px * px
     if (!miss.length && !more.length) return { state: 'ok', area, detail: area ? `stimmt mit dem Layout überein (${f3(area)} mm² Kupfer, Kanten auf ±${f3(px)} mm)${wrote}` : 'leer – im Layout ist auf dieser Lage auch nichts' }
     const say = (l: Spot[], what: string) => l.length ? [`${what} ${f3(l.reduce((s, x) => s + x.mm2, 0))} mm² an ${plural(l.length, 'Stelle', 'Stellen')}, am meisten bei ${where(biggest(l).at)}`] : []
     return { state: 'fail', area, detail: [...say(miss, 'in der Datei fehlen'), ...say(more, 'nur in der Datei stehen')].join('; ') + wrote }

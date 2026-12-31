@@ -5,6 +5,7 @@ import { strengthenVias } from '../src/core/edit/route/viaPair'
 import { scoreDesign } from '../src/core/design/score'
 import { runDrc } from '../src/core/drc'
 import { rulesOf } from '../src/core/rules'
+import { viaShare } from '../src/core/current/viaShare'
 import type { Board } from '../src/core/model'
 import { feld } from './fixtures/feld'
 import { Mini } from './fixtures/miniBoard'
@@ -74,5 +75,12 @@ const load = (b: Board) => trackLoads(b).find(l => l.name === 'VMOT')!
   ok(!!g && /Bohrung 0,3 mm.*trägt einzeln 1,48 A/.test(g.detail ?? ''), `der genannte Tragwert gehört zum genannten Via, nicht zu einem kleineren daneben (${g?.detail})`)
   const blind: Board = { ...b, footprints: b.footprints.map(f => f.ref === 'J2' ? { ...f, ref: 'TP2' } : f) }, q = load(blind)
   ok(!q.viaSolved && q.open!.vias.length === 2 && scoreDesign(blind).reservations.some(t => /Vias nicht geprüft/.test(t)), 'ohne erkennbare Last: „nicht geprüft", höchstens fast fertig')
+}
+{
+  // Dieselbe Platine, andere Angaben: Das Ergebnis darf nicht aus der vorigen Rechnung stammen
+  const m = two(5); m.track('VMOT', [[6, 15], [44, 15]], 3).track('VMOT', [[20, 15], [20, 7]], 0.6, 'B.Cu'); via(m, 20, 15); via(m, 20, 7)
+  m.part('F1', { x: 24, y: 7 }, [{ n: '1', x: 0, y: 0, w: 1.4, h: 1.4, net: 'VMOT' }, { n: '2', x: 5, y: 0, w: 1.4, h: 1.4, net: 'AUS' }]).track('VMOT', [[20, 7], [24, 7]], 0.6); m.part('J3', { x: 34, y: 7 }, [{ n: '1', x: 0, y: 0, w: 1.4, h: 1.4, net: 'AUS' }, { n: '2', x: 5, y: 0, w: 1.4, h: 1.4, net: 'GND' }]); m.board.footprints.find(f => f.ref === 'F1')!.value = '10 A'
+  const n = m.net('VMOT'), a = m.net('AUS'), top = (c: Map<number, { current: number }>, bd: Board = m.board) => viaShare(bd, n, 5, c, 0.018)!.vias.get(1)!
+  const free = new Map([[n, { current: 5 }]]), tied = new Map([[n, { current: 5 }], [a, { current: 0.5 }]]), x = top(free), y = top(tied), fresh = top(tied, structuredClone(m.board)); ok(near(y, fresh, 1e-6) && y < x - 1, `anderer Strom am Nachbarnetz: ${x.toFixed(2)} → ${y.toFixed(2)} A, frisch gerechnet ${fresh.toFixed(2)} A`)
 }
 console.log(bad ? `${bad} Fehler` : 'Alles in Ordnung.'); process.exit(bad ? 1 : 0)
