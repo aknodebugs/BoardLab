@@ -1,7 +1,7 @@
 // Falsche Entwarnungen: Jede Ausnahme von einer Warnung braucht eine geprüfte Bedingung. Je Fall einer, in dem gewarnt werden muss, und einer, der
 // zu Recht still bleibt.   npx tsx tests/entwarnung.ts
 import { netCurrents, trackLoads } from '../src/core/current/ampacity'
-import { smallDiode } from '../src/core/current/loadPath'
+import { farAmps, smallDiode } from '../src/core/current/loadPath'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
 import { thinTracks } from '../src/core/edit/route/pinch'
@@ -52,6 +52,21 @@ console.log('Was als Last gilt')
   const clamp = (far: P[]) => run([q, ['D1', 'MUR1560', 'TO-220-2', '1/K:CL 2/A:BUS'], ['C5', '100uF 63V', 'CP', '1:CL 2:GND'], ...far], 10, ['Q1', '2'], ['D1', '2'])
   ok(clamp([['R5', '47Ω 35W', 'R_TO-220', '1:CL 2:+12V']]) !== 'weak', 'Klemmdiode auf einen Kondensator, den 47 Ω 35 W entladen: höchstens 0,9 A'); ok(clamp([['J5', 'Klemme', 'TB', '1:CL 2:GND']]) === 'weak', 'dieselbe Diode zu einer Klemme: Last')
   ok(run([q, ['U3', 'TPS25982', 'QFN', '1/IN:BUS 2/OUT:X 3/GATE:G3 4/GND:GND']], 10, ['Q1', '2'], ['U3', '1']) === 'weak', 'Schalter mit eingebautem Transistor führt die Last')
+}
+console.log('Vias in Flächen, Stromschiene')
+{
+  /** J1 speist oben, Q1 entnimmt unten: Fläche der Breite w auf F.Cu und B.Cu, dazwischen k Vias; bar: Stromschiene über die ganze Strecke */
+  const run = (amps: number, w: number, k: number, bar = '') => {
+    const b = schaltung([['J1', 'Klemme', 'TB', '1:BUS 2:GND'], ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND'], ...(bar ? [['CU1', bar, 'Schiene', '1:BUS 2:BUS'] as P] : [])], { BUS: amps }), n = b.nets.indexOf('BUS'), put = (ref: string, num: string, x: number) => { const f = b.footprints.find(q => q.ref === ref)!, p = f.pads.find(q => q.num === num)!; move(f, x - p.at.x, 50 - p.at.y); return p }
+    put('J1', '1', 10); put('Q1', '2', 60); for (const [ref, num, l] of [['J1', '1', 'F.Cu'], ['Q1', '2', 'B.Cu']] as const) { const p = b.footprints.find(f => f.ref === ref)!.pads.find(q => q.num === num)!; p.type = 'smd'; p.layers = [l] }
+    if (bar) { const f = b.footprints.find(q => q.ref === 'CU1')!; f.pads.forEach((p, i) => { p.type = 'thru'; p.layers = ['F.Cu', 'B.Cu']; p.at = { x: i ? 58 : 12, y: 50 } }) }
+    const box = (x0: number, x1: number) => [[x0, 50 - w / 2], [x1, 50 - w / 2], [x1, 50 + w / 2], [x0, 50 + w / 2]].map(([x, y]) => ({ x, y })); b.zones.push({ net: n, layer: 'F.Cu', filled: true, polys: [box(5, 40)] }, { net: n, layer: 'B.Cu', filled: true, polys: [box(30, 65)] } as never)
+    for (let i = 0; i < k; i++) b.vias.push({ at: { x: 35, y: 50 + (i - (k - 1) / 2) * 3 }, d: 0.6, drill: 0.3, layers: ['F.Cu', 'B.Cu'], net: n } as never); return trackLoads(b).find(l => l.name === 'BUS')!
+  }
+  ok(run(12, 24, 6).weakVias.length === 0, '6 Vias zwischen zwei großen Flächen an 12 A: je 2 bis 3 A, die Flächen kühlen sie'); ok(run(40, 24, 2).weakVias.length === 2, '2 Vias an 40 A: zu schwach, auch in Flächen'); ok(run(12, 1, 1).weakVias.length === 1, 'Via in 1 mm breitem Kupfer an 12 A: keine Fläche, zu schwach')
+  ok(run(40, 24, 2, 'Stromschiene Cu 12 × 3 × 60 mm').weakVias.length === 0, 'Stromschiene führt den Strom an den Vias vorbei'); ok(run(40, 24, 2, 'Brücke').weakVias.length === 2, 'Ein Teil ohne diese Angabe zählt nicht als Schiene')
+  const pair = (net2: string) => { const b = schaltung([['J1', 'Klemme', 'TB', '1:SW 2:GND'], ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:SW 3/S:GND'], ['D1', 'FSV20150V', 'TO-277', '1/A:SW 3/K:CL'], ['D2', 'FSV20150V', 'TO-277', net2], ['C1', '220uF 63V', 'CP', '1:CL 2:GND'], ['R1', '47Ω 2W', 'R_2512', '1:CL 2:GND']], { SW: 40 }); return farAmps(b, b.footprints.find(f => f.ref === 'D1')!, b.nets.indexOf('SW')) }
+  ok(pair('1/A:SW2 3/K:CL') < 1, 'Klemmdioden zweier Wicklungen auf denselben Kondensator nehmen einander keinen Strom ab'); ok(pair('1/A:CL 3/K:OUT') > 100, 'Diode, die vom Kondensator wegführt: Der Strom kann fließen')
 }
 console.log('Dünne Bahn ohne breites Kupfer')
 {

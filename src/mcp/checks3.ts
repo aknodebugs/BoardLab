@@ -94,8 +94,8 @@ export function thermalCompare(board: Board, a: ThermalCompareArgs): { out: unkn
     ...(cmp.powerScale !== undefined ? { best_power_factor: r1(cmp.powerScale, 2) } : {}),
     board_max_c: { value: r1(res.steadyMax, 1), lo: res.basis?.lo !== undefined ? r1(res.basis.lo, 1) : null, hi: res.basis?.hi !== undefined ? r1(res.basis.hi, 1) : null },
     powers_w: pp.map(p => ({ ref: p.ref, w: r1(p.power, 4), ...(p.pLo !== undefined ? { lo: r1(p.pLo, 4), hi: r1(p.pHi!, 4) } : {}) })),
-    not_included: auto.filter(x => x.how === 'offen' && !(x.ref in (a.powers ?? {}))).map(x => x.ref).slice(0, 40),
-    ...(auto.some(x => x.how === 'offen' && !(x.ref in (a.powers ?? {}))) ? { not_included_note: 'Diese Bauteile und ihre Nachbarn werden wärmer als gerechnet; auch der Bereich enthält sie nicht. Leistung mit powers angeben.' } : {}),
+    not_included: auto.filter(x => (x.how === 'offen' || x.vague === 'offen') && !(x.ref in (a.powers ?? {}))).map(x => x.ref).slice(0, 40),
+    ...(auto.some(x => (x.how === 'offen' || x.vague === 'offen') && !(x.ref in (a.powers ?? {}))) ? { not_included_note: 'Diese Bauteile und ihre Nachbarn werden wärmer als gerechnet; auch der Bereich enthält sie nicht. Leistung mit powers angeben.' } : {}),
     assumptions: assumed.map(i => `${i.name}: ${i.value}`), open_questions: questions([res.basis, ...auto.map(x => x.basis)]).map(q => q.ask).slice(0, 12),
     ...(cal ? { calibration: cal } : {}), ...(next ? { saved: 'Messpunkte/Kalibrierung im Projekt gespeichert' } : {})
   }

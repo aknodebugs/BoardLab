@@ -21,18 +21,19 @@ import { pointInPoly } from '../geom'
 import { wild } from '../wildcard'
 import { trackLen } from '../edit/lengths'
 import { barrelCopper, foil as thick } from './barrel'
+import { rhoCu } from '../calc/copper'
 import { relieved, viaShare } from './viaShare'
 
 /** Reserve, unter der ein Stück als „knapp" gilt (trägt weniger als 1,25 × Netzstrom). */
 export const TIGHT = 1.25
 /** Der Strom je Via aus dem Widerstandsnetz ist der ungünstigste Fall: Bis 10 % darüber (etwa 12 statt 10 K) ist das Via knapp, nicht zu schwach (Richtwert) */
 const NET_SLACK = 1.1
-/**
- * Steckt ein Via auf beiden Seiten in Flächen, führen diese seine Wärme ab: Die Hülse eines 0,3-mm-Vias wird bei 3 A nur rund 0,5 K wärmer als die Flächen
- * (I²·ρ·L²/(8·λ·A²), 1,6 mm lang, 18 µm Kupfer). Die Kurve der IPC-2221 gilt für eine freie Bahn. Erlaubt wird das 2,5-Fache (Richtwert, mit Reserve für den
- * Strom, der sich in der Fläche zum Via zusammenzieht)
- */
-const PLANE_GAIN = 2.5
+/** In diesem Abstand (mm) muss ringsum an wenigstens 3 von 8 Stellen Kupfer sein, damit eine Fläche ein Via kühlt, und in diesem Umkreis wärmen sich Vias gegenseitig (Richtwerte) */
+const PLANE_R = 2, HEAT_R = 6
+/** Bis zu diesem Radius (mm) zählt die Fläche als Kühlung eines Vias: kleiner als die meisten Leistungsflächen, also vorsichtig */
+const SPREAD_R = 15
+/** Wärmeleitfähigkeit von Kupfer, W/(mm·K) */
+const K_CU = 0.39
 /** Standard-Hülsendicke in mm (JLCPCB-Mittelwert, Quelle in rules.ts); je Platine gilt viaPlatingOf(board) */
 export { JLC_HOLE_PLATING as VIA_PLATING } from '../rules'
 /** Abstand in mm, bis zu dem Vias eines Netzes als ein Verbund (Via-Feld) gelten */
@@ -190,8 +191,21 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     const r = viaShare(board, n.net, n.current, cur, plating); if (r) { share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
   }
   const groupCap = new Map<number, number>()
-  /** Steckt das Via auf wenigstens zwei Lagen in einer gefüllten Fläche seines Netzes? */
-  const inPlanes = (v: Board['vias'][number]) => new Set(board.zones.filter(z => z.net === v.net && z.filled && z.polys.some((q, k) => pointInPoly(v.at.x, v.at.y, q) && !z.holes?.[k]?.some(h => pointInPoly(v.at.x, v.at.y, h)))).map(z => z.layer)).size > 1
+  /** Lagen, auf denen das Via in einer Fläche seines Netzes steckt, mit dem Anteil des Umkreises, in dem dort Kupfer liegt */
+  const planes = (v: Board['vias'][number]) => {
+    const has = (z: Board['zones'][number], x: number, y: number) => z.polys.some((q, k) => pointInPoly(x, y, q) && !z.holes?.[k]?.some(h => pointInPoly(x, y, h)))
+    const mine = board.zones.filter(z => z.net === v.net && z.filled); return [...new Set(mine.map(z => z.layer))].flatMap(l => { const zs = mine.filter(z => z.layer === l), at = (x: number, y: number) => zs.some(z => has(z, x, y)); if (!at(v.at.x, v.at.y)) return []; const n = Array.from({ length: 8 }, (_, k) => k * Math.PI / 4).filter(a => at(v.at.x + PLANE_R * Math.cos(a), v.at.y + PLANE_R * Math.sin(a))).length; return n >= 3 ? [{ l, part: n / 8 }] : [] })
+  }
+  /**
+   * Erwärmung (K) eines Vias, das in einer Fläche steckt; undefined, wenn es das nicht tut. Die Kurve der IPC-2221 gilt für eine freie Bahn,
+   * hier führen die Flächen die Wärme ab: in der Hülse P·L/(8·λ·A), bei nur einer Fläche P·L/(2·λ·A), von dort radial in die Flächen P·ln(R/r)/(2·π·λ·Σt), am Rand nur über den Teil des Umkreises mit Kupfer. Nachbar-Vias desselben Netzes heizen dieselbe Stelle mit.
+   */
+  const planeRise = (v: Board['vias'][number], amps: Map<number, number>, i: number): number | undefined => {
+    const l = planes(v); if (!l.length || l.length === 1 && l[0].part < 0.75) return undefined   // nur eine Fläche: sie muss fast ringsum reichen
+    const A = barrelCopper(v.drill, plating), L = board.thickness || 1.6, rho = rhoCu(60) * 1e3, loss = (I: number, a = A) => I * I * rho * L / a, P = loss(amps.get(i) ?? 0)
+    let around = P; for (const [k, I] of amps) if (k !== i) { const w = board.vias[k], d = Math.hypot(w.at.x - v.at.x, w.at.y - v.at.y); if (d < HEAT_R) around += loss(I, barrelCopper(w.drill, plating)) * Math.log(SPREAD_R / Math.max(d, 0.5)) / Math.log(SPREAD_R / (v.drill / 2)) }
+    return P * L / ((l.length > 1 ? 8 : 2) * K_CU * A) + around * Math.log(SPREAD_R / (v.drill / 2)) / (2 * Math.PI * K_CU * l.reduce((s, x) => s + thick(board, x.l) * x.part, 0))
+  }
   board.vias.forEach((v, i) => {
     const n = out.get(v.net); if (!n || !flows?.nets.has(v.net) && idle(v.net, i, 'vias')) return
     const cap = caps[i]
@@ -200,7 +214,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
     if (n.viaSolved) {
       const a = (n.viaNet ? share.get(v.net)! : flows!.amps).get(i) ?? 0
       if (!n.viaMax || a > n.viaMax.amps) n.viaMax = { i, amps: a, cap }
-      if (a > cap * (n.viaNet ? NET_SLACK * (a > cap && inPlanes(v) ? PLANE_GAIN : 1) : 1) + 1e-9) n.weakVias.push(i)
+      if (a > cap * (n.viaNet ? NET_SLACK : 1) + 1e-9) { const rise = n.viaNet ? planeRise(v, share.get(v.net)!, i) : undefined; if (rise === undefined || rise > dT) n.weakVias.push(i) }
       return
     }
     if (cap >= n.current - 1e-9) return

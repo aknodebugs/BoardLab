@@ -1706,7 +1706,7 @@ export function App() {
       // Dasselbe Urteil wie in der Tabelle: Die obere Grenze des Bereichs zählt, nicht nur der mittlere Wert
       const by = (c: string) => result.parts.filter(p => tjState(p).cls === c).length, hot = by('error'), warm = by('warn')
       // Bauteile ohne bekannte Leistung fehlen in der Rechnung: Dann ist „alles im Rahmen" nicht geprüft
-      st.flow = heatState(hot, warm, autoPower.filter(a => a.how === 'offen' && !(a.ref in powers)).map(a => a.ref))
+      st.flow = heatState(hot, warm, autoPower.filter(a => (a.how === 'offen' || a.vague === 'offen') && !(a.ref in powers)).map(a => a.ref), autoPower.filter(a => a.vague === 'klein' && !(a.ref in powers)).length)
     }
     else if (flowRes && noEnd(flowRes)) st.flow = { k: 'bad', t: 'Kein Endzustand: Leiterbahn wird immer heißer' }
     else st.flow = { k: 'open', t: 'Noch nicht gerechnet' }
@@ -1772,7 +1772,7 @@ export function App() {
     return () => window.removeEventListener('keydown', on, true)
   }, [])
   useHeatTags(viewer.current, result, steady ? null : frame, heatShown, viewRev)
-  const missingPower = useMemo(() => autoPower.filter(a => a.how === 'offen' && !(a.ref in powers)).length, [autoPower, powers])
+  const missingPower = useMemo(() => autoPower.filter(a => (a.how === 'offen' || a.vague === 'offen') && !(a.ref in powers)).length, [autoPower, powers])
   const other = otherCase.current, otherDone = !!other && !!board && (other.board === board || inputsOnly(other.board, board) || viewOnly(other.board, board)) && (!!other.result || other.curResults.length > 0)
   const caseDone = !!result || curResults.length > 0, keyOn = tab === 'flow' && (caseDone || otherDone)
   const [chatBig, setChatBig] = useState(false)

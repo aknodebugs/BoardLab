@@ -15,6 +15,8 @@ export interface PartQuestion extends Question {
   type: TypeKey[]
   /** Leistung oder Strom lässt sich statt dessen eintragen */
   watts: boolean
+  /** Gefragt ist nach Netzspannungen: Felder in Volt für diese Netze */
+  volts?: string[]
 }
 export const isPartQuestion = (q: Question): q is PartQuestion => 'refs' in q
 
@@ -29,13 +31,21 @@ const prio = (ref: string) => { const k = ORDER.indexOf(ref.match(/^[A-Za-z]+/)?
 export const OPEN_R = 'Verlustleistung von Widerständen'
 const names = (l: string[]) => l.length > 4 ? `${l.slice(0, 3).join(', ')} und ${l.length - 3} weitere` : l.length > 1 ? `${l.slice(0, -1).join(', ')} und ${l[l.length - 1]}` : l[0]
 
+/** Frage für mehrere gleiche Bauteile: „U2 und U3 (UCC27524)" statt nur „U2" */
+export function askAll(ask: string, ref: string, value: string, refs: string[]): string {
+  if (refs.length < 2) return ask
+  const one = [value ? `${ref} (${value})` : '', ref].find(x => x && ask.includes(x)); if (!one) return `${ask.replace(/\?$/, '')} für ${names(refs)}?`
+  const all = `${names(refs)}${value ? ` (${value})` : ''}`, [a, ...b] = ask.split(one), pre: [RegExp, string][] = [[/der Spule $/, `der Spulen ${all}`], [/\bdurch $/, `durch jeden von ${all}`], [/\bvon $/, `von ${all}`], [/für $/, `für ${all}`], [/^Wird $/, `Werden ${all}`]]
+  const hit = pre.find(([re]) => re.test(a)); return (hit ? a.replace(hit[0], hit[1]) : a + `jeder von ${all}`) + b.join(one)
+}
+
 /**
- * Offene Bauteile zuerst (sie fehlen in der Summe), danach Angaben, die einen breiten Bereich enger machen. Viele Widerstände ohne
- * bekannten Strom werden eine gemeinsame Zeile, gleiche Bauteile mit derselben Frage nach dem Typ ebenso.
+ * Eine Frage je Bauteiltyp und Angabe, die mit der größten Wirkung auf die Temperatur zuerst; ganz unbekannte Leistungen fehlen in der Summe und stehen davor.
+ * Viele Widerstände ohne bekannten Strom werden eine gemeinsame Zeile. Was die Temperatur kaum ändert, fragt schon autoPower.ts nicht (ASK_K).
  */
 export function partQuestions(parts: Footprint[], auto: AutoPower[], powers: Record<string, number>): PartQuestion[] {
   const by = new Map(auto.map(a => [a.ref, a]))
-  const rows: { q: PartQuestion; open: boolean; width: number; key: string }[] = [], rs: string[] = []
+  const rows: { q: PartQuestion; open: boolean; weight: number; key: string; value: string; ask: string }[] = [], rs: string[] = []
   const many = parts.filter(f => prio(f.ref) === 6 && by.get(f.ref)?.how === 'offen' && !(f.ref in powers)).length > 3
   for (const f of parts) {
     const a = by.get(f.ref)
@@ -45,24 +55,27 @@ export function partQuestions(parts: Footprint[], auto: AutoPower[], powers: Rec
     if (!asks.length && !open) continue
     const loss = [...new Set(asks.flatMap(lossFor))], type = [...new Set(asks.map(typeFor).filter((x): x is TypeKey => !!x))]
     // Ohne Umrechnung (a.amp) gibt es nur ein Feld in Watt: Dann darf die Frage nicht nach Ampere klingen
-    const amps = (i: Input) => !a.amp && !lossFor(i).length && /^Welche[rnm]? \S*[Ss]trom\b/.test(i.ask ?? '')
-    const first = asks.find(i => !amps(i))?.ask ?? (asks.length && a.how === 'offen' ? `Welche Leistung setzt ${f.ref} im Betrieb um? In Watt: Spannung am Bauteil mal Strom.` : `Wie viel Leistung setzt ${f.ref} um?`), watts = open && !type.includes('rdsOn') || asks.some(i => WATTS.test(i.name))
-    rows.push({ open, width: (a.basis?.hi ?? 0) - (a.basis?.lo ?? 0), key: open && type.length === 1 && !loss.length && !watts ? `${libKey(f.value)}|${type}` : f.ref, q: {
-      id: `leistung:${f.ref}`, kind: 'leistung', refs: [f.ref], loss, type, watts,
+    const amps = (i: Input) => !a.amp && !lossFor(i).length && /^Welche[rnm]? \S*[Ss]trom\b/.test(i.ask ?? ''), volts = asks.some(i => /^Spannungen /.test(i.name)) && a.nets?.length ? a.nets : undefined
+    const first = asks.find(i => !amps(i))?.ask ?? (asks.length && a.how === 'offen' ? `Welche Leistung setzt ${f.ref} im Betrieb um? In Watt: Spannung am Bauteil mal Strom.` : `Wie viel Leistung setzt ${f.ref} um?`), watts = !volts && (open && !type.includes('rdsOn') || asks.some(i => WATTS.test(i.name)))
+    // Dieselben Netze zählen mit: Zwei gleiche Regler an verschiedenen Schienen brauchen zwei Antworten
+    rows.push({ open, weight: a.effectK ?? (a.basis?.hi ?? 0) - (a.basis?.lo ?? 0), key: `${libKey(f.value) || f.ref}|${prio(f.ref)}|${loss}|${type}|${watts}|${volts ?? ''}`, value: f.value, ask: first, q: {
+      id: `leistung:${f.ref}`, kind: 'leistung', refs: [f.ref], loss, type, watts, ...(volts ? { volts } : {}), ...(a.effectK !== undefined && !open ? { effect: a.effectK } : {}),
       input: { name: `Verlustleistung ${f.ref}`, ref: f.ref, ask: first, trust: open ? 'fehlt' : asks[0].trust, value: open ? '' : a.w !== undefined ? `${a.w.toLocaleString('de-DE', { maximumFractionDigits: 3 })} W` : '',
-        source: open ? [f.value, a.note.replace(/ – Leistung eintragen$/, '')].filter(Boolean).join(' · ') : undefined }
+        source: open ? [f.value, a.note.replace(/ – Leistung eintragen$/, '')].filter(Boolean).join(' · ') : a.effectK !== undefined ? `${a.note.split(/; |: /)[0]} · ändert die Temperatur dieses Bauteils um höchstens ${Math.round(a.effectK)} K` : undefined }
     } })
   }
-  rows.sort((a, b) => Number(b.open) - Number(a.open) || (a.open ? prio(a.q.refs[0]) - prio(b.q.refs[0]) : b.width - a.width))
-  const out = new Map<string, PartQuestion>()
+  // Je Zeile zählt, was alle Bauteile dieses Typs zusammen ausmachen
+  const out = new Map<string, { q: PartQuestion; open: boolean; weight: number; row: typeof rows[number] }>()
   for (const r of rows) {
     const o = out.get(r.key)
-    if (!o) out.set(r.key, r.q)
-    else { o.refs.push(...r.q.refs); o.input = { ...o.input, name: `Verlustleistung ${names(o.refs)}`, ask: `${o.type[0] === 'rdsOn' ? 'Welchen Einschaltwiderstand Rds(on)' : 'Welche Flussspannung'} nennt das Datenblatt für ${names(o.refs)}?` } }
+    if (!o) { out.set(r.key, { q: r.q, open: r.open, weight: r.weight, row: r }); continue }
+    o.q.refs.push(...r.q.refs); o.weight = Math.max(o.weight, r.weight); if (r.q.effect !== undefined) o.q.effect = Math.max(o.q.effect ?? 0, r.q.effect)
+    o.q.input = { ...o.q.input, name: `Verlustleistung ${names(o.q.refs)}`, ask: askAll(o.row.ask, o.q.refs[0], o.row.value, o.q.refs) }
   }
-  if (rs.length) out.set(OPEN_R, { id: `sonst:${OPEN_R}`, kind: 'sonst', refs: rs, loss: [], type: [], watts: false,
+  const list = [...out.values()].sort((a, b) => Number(b.open) - Number(a.open) || (a.open ? prio(a.q.refs[0]) - prio(b.q.refs[0]) || b.q.refs.length - a.q.refs.length : b.weight - a.weight)).map(x => x.q)
+  if (rs.length) list.push({ id: `sonst:${OPEN_R}`, kind: 'sonst', refs: rs, loss: [], type: [], watts: false,
     input: { name: OPEN_R, value: '', trust: 'fehlt', ask: `Führt einer von ${rs.length} Widerständen viel Strom?`, source: 'Strom unbekannt; an Signalen ist die Wärme meist vernachlässigbar, im Leistungsteil nicht' } })
-  return [...out.values()]
+  return list
 }
 /** Fragen nach dem Strom eines Netzes (Vorgabe im Projekt) */
 export const netAsks = (auto: AutoPower[]): Input[] => {
