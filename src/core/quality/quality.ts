@@ -7,6 +7,7 @@ import { analyzeEmc, type EmcResult } from '../emc/analyze'
 import { planeCuts } from '../emc/planes'
 import { isolatedNets } from '../design/isolation'
 import { READY_MODULE } from '../review/valueRules'
+import { netVoltages } from '../review/voltages'
 import { clean, de, netInfo, r2, type Metric, type Spot } from './common'
 import { placeMetrics, type PlaceMetrics } from './placeMetrics'
 import { routeMetrics, type RouteMetrics } from './routeMetrics'
@@ -30,6 +31,10 @@ const EMC_MAX_TRACKS = 20000
 /** Deckel bei zerschnittener Masseebene oder schnellen Signalen über einem Spalt: von `top` fallend bis `low` bei 10 mm Bahn in der Ebene (so lang ist der Umweg, ab dem
  *  auch ein Schlitz gemeldet wird) oder vier Kreuzungen. Richtwerte: Eine Stelle nimmt die Bestnote, viele kosten „bestellfertig" (LAYOUT_READY) */
 export const RETURN_CAP = { top: 85, low: 70, mm: 10, slots: 4 }
+/** Langsame Kreuzungen werden auf so viele Verbindungen bezogen: Eine zehnmal so große Platine darf auch zehnmal so viele haben (Richtwert) */
+const SLOW_PER = 100
+/** Zulässiger Bahnwiderstand gilt für eine 3,3-V-Schiene; an höheren Spannungen macht derselbe Abfall entsprechend weniger aus */
+const RAIL_REF = 3.3
 /** Fertigmodule bringen Regler und Stützkondensatoren mit; braucht sonst kein Baustein eine Versorgung, gibt es dort nichts zu bewerten */
 const feedsNothing = (b: Board) => !b.footprints.some(f => /^(U|IC|VR|A|M|MOD)\d/i.test(f.ref) && !f.dnp && f.pads.length >= 3 && !READY_MODULE.test(`${f.value} ${f.lib.split(':').pop()}`))
 
@@ -60,13 +65,16 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   // am Schaltwandler zählt der schlechteste Ein- oder Ausgangskondensator zur Hälfte: Er geht im Mittel vieler guter 100 nF sonst unter
   const capMean = dn ? place.decaps.reduce((s, d) => s + ramp(d.gap, 2, 8), 0) / dn : 0, capScore = place.powerCaps.length ? (capMean + Math.min(...place.powerCaps.map(d => ramp(d.gap, 3, 10)))) / 2 : capMean
   // Diese vier Werte gibt es nur, wo etwas zu beanstanden ist: Ihr Fehlen hebt keine Note
-  const cuts = planeCuts(board).cuts, cutMm = cuts.reduce((s, c) => s + c.length, 0), slots = (emc?.slots ?? []).filter(s => !apart.has(s.net) && emc!.nets.some(n => n.net === s.net)), quick = slots.filter(s => s.fast).length, xt = spotsOfCrystals(crystals(board)), rf = rfNear(board), bad = (v: number) => v > 0 ? v : null
+  // Eine Versorgungsleitung holt ihren schnellen Strom aus den Stützkondensatoren: Ein Spalt unter ihr stört keinen Rückweg
+  const railNets = netInfo(board).rails, cuts = planeCuts(board).cuts, cutMm = cuts.reduce((s, c) => s + c.length, 0), slots = (emc?.slots ?? []).filter(s => !apart.has(s.net) && !railNets.has(s.net) && emc!.nets.some(n => n.net === s.net)), quick = slots.filter(s => s.fast).length, xt = spotsOfCrystals(crystals(board)), rf = rfNear(board), bad = (v: number) => v > 0 ? v : null
+  const volts = route.rails.length ? netVoltages(board) : undefined, rails = route.rails.map(r => ({ net: r.net, same: r.ohm * Math.min(1, RAIL_REF / Math.max(RAIL_REF, Math.abs(volts?.get(board.nets.findIndex(n => clean(n) === r.net))?.v ?? 0))) })).sort((a, b) => b.same - a.same)
   const M: Record<string, Metric> = {
     planeCut: plain('Fremde Bahnen in Masseebenen', 'mm', bad(cutMm), cuts.map(c => ({ at: c.at, refs: [], net: clean(board.nets[c.net]), layer: c.layer, value: c.length, text: `${clean(board.nets[c.net])} zerschneidet auf ${de(c.length)} mm die Masseebene ${c.layer}` }))),
-    // ein langsames Signal zählt ein Viertel eines schnellen
-    slotCross: plain('Bahnen über Spalten der Bezugsfläche', '', bad(quick + 0.25 * (slots.length - quick)), [...slots].sort((a, b) => +!!b.fast - +!!a.fast).slice(0, 8).map(s => ({ at: s.at, refs: [], net: clean(board.nets[s.net]), layer: s.layer, value: s.fast ? 1 : 0.25, text: `${clean(board.nets[s.net])} kreuzt einen Spalt in ${s.ref}` }))),
+    // ein langsames Signal zählt ein Viertel eines schnellen, auf großen Platinen auf SLOW_PER Verbindungen bezogen
+    slotCross: plain('Bahnen über Spalten der Bezugsfläche', '', bad(quick + 0.25 * (slots.length - quick) * Math.min(1, SLOW_PER / Math.max(1, route.connections))), [...slots].sort((a, b) => +!!b.fast - +!!a.fast).slice(0, 8).map(s => ({ at: s.at, refs: [], net: clean(board.nets[s.net]), layer: s.layer, value: s.fast ? 1 : 0.25, text: `${clean(board.nets[s.net])} kreuzt einen Spalt in ${s.ref}` }))),
     xtal: plain('Quarzleitungen, Verhältnis der Längen', '×', bad(Math.max(0, ...xt.map(s => s.value))), xt), rfNear: plain('Fremde Bahn dicht an HF-Leitungen', 'mm', bad(rf.reduce((s, x) => s + x.value, 0)), rf),
     ...(route as unknown as Record<string, Metric>), ...(place as unknown as Record<string, Metric>),
+    railOhm: { ...route.railOhm, label: 'Versorgung: schlechtester Weg, auf 3,3 V bezogen', value: rails.length ? r2(rails[0].same, 1) : route.railOhm.value, worst: rails.filter(r => r.same > 30).map(r => route.railOhm.worst.find(w => w.net === r.net)).filter(w => !!w) },
     decapScore: plain('Kondensatoren nah am Pin', '', dn ? capScore : null, [...place.decapNone.worst, ...place.decap.worst.filter(s => s.value > 2.5)]),
     unref: plain('Bahn ohne Bezugsfläche', '%', has ? 100 * total('unref') / total('length') : null, has ? tied.filter(n => n.unref > 3).sort((a, b) => b.unref - a.unref).slice(0, 5).map(n => ({ at: spotOf(board, n.net), refs: [], net: n.name.replace(/^\//, ''), value: n.unref, text: `${n.name.replace(/^\//, '')}: ${Math.round(n.unref)} mm ohne Massefläche darunter` })) : []),
     loopRatio: plain('Stromschleifen gegen den Bestwert', '×', has && total('loopIdeal') > 1 ? Math.min(99, total('loopArea') / total('loopIdeal')) : null, has ? tied.filter(n => n.loopArea > n.loopIdeal * 3 && n.loopArea > 20).sort((a, b) => b.loopArea - a.loopArea).slice(0, 5).map(n => ({ at: spotOf(board, n.net), refs: [], net: n.name.replace(/^\//, ''), value: n.loopArea, text: `${n.name.replace(/^\//, '')}: Stromschleife ${Math.round(n.loopArea)} mm²` })) : [])

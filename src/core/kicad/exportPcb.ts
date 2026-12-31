@@ -120,7 +120,7 @@ function build(board: Board, withProject = false): { text: string; report: Kicad
       if (i < L.length - 1 && d) out.push(`      (layer "dielectric ${i + 1}" (type ${q(d.kind)}) (thickness ${n(d.h)}) (material ${q((d.material || 'FR4') + (st.assumed ? ` ${ASSUMED}` : ''))}) (epsilon_r ${n(d.er)}) (loss_tangent 0.02))`)
     })
     out.push(`      (layer "B.Mask" (type "Bottom Solder Mask")${tint} (thickness 0.01))`, '      (layer "B.Paste" (type "Bottom Solder Paste"))', '      (layer "B.SilkS" (type "Bottom Silk Screen"))')
-    out.push(`      (copper_finish ${q(board.look?.finish === 'enig' ? 'ENIG' : board.look?.finish === 'hasl' ? 'HAL lead-free' : 'None')}) (dielectric_constraints no)`)
+    out.push(`      (copper_finish ${q(board.look?.finish === 'enig' ? 'ENIG' : board.look?.finish === 'hasl' ? 'HAL lead-free' : 'None')}) (dielectric_constraints no)${board.look?.edgePlating ? ' (edge_plating yes)' : ''}`)
     out.push('    )')
     if (st.assumed) approximated.push(`Lagenaufbau angenommen (${st.name})`)
     else written.push(`Lagenaufbau ${st.name}`)

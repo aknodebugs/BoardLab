@@ -39,11 +39,15 @@ export interface RouteMetrics {
   railOhm: Metric; railThin: Metric
   gndVias: Metric; loops: Metric; looseEnds: Metric; acute: Metric
   pairs: PairInfo[]; rails: RailInfo[]
+  /** jede gemessene Verbindung ohne Netze mit Flächen: Pads, kürzester 45°-Weg, Weg im Kupfer (mm), Vias */
+  ways: { net: number; a: NetPad; b: NetPad; d: number; len: number; vias: number }[]
   /** Verbindungen insgesamt und davon gemessene (ab 3 mm, mit Weg in Bahnen) */
   connections: number; measured: number; trackLength: number
 }
 /** Spezifischer Widerstand von Kupfer bei 20 °C in mΩ·mm */
 const RHO = 0.0172
+/** Eine Bezugsspannung führt Milliampere: Ihr Bahnwiderstand sagt nichts über die Versorgung */
+const REF_NET = /(^|[^A-Z])(A|V|VDD|VCC)?REF([^A-Z]|[A-Z]?$)/i
 /** Ungekoppelte Länge eines USB-2.0-Paars in mm: bis hier gut, ab dort schlecht. Eine Norm dafür gibt es nicht. 20 mm ist etwa die Länge, ab
  *  der eine High-Speed-Flanke (0,5 ns) die Bahn als Leitung sieht, bei Full-Speed (4 ns) wären es über 150 mm (Faustregel). Menschliche
  *  Platinen lassen in der Mitte 5 mm, zu neun Zehnteln höchstens 16 mm frei (gemessen 25.12.2026). Richtwerte. */
@@ -127,7 +131,7 @@ export function routeMetrics(board: Board): RouteMetrics {
       if (A >= 1) loopSpots.push({ at: g.nodes[e.a].p, refs: [], net: name(n), value: r2(A, 1), text: `${name(n)}: Schleife um ${de(A)} mm²` })
     }
     // Versorgung: Widerstand zwischen Teilen, die Strom liefern oder ziehen
-    if (rails.has(n)) {
+    if (rails.has(n) && !REF_NET.test(name(n))) {
       const gz = withZones(board, g, n, ps), use = ps.map((x, i) => ({ x, i })).filter(({ x }) => !MINOR.test(x.f.ref)).slice(0, 80)
       let best: RailInfo | null = null
       for (const { x, i } of use) {
@@ -284,7 +288,7 @@ export function routeMetrics(board: Board): RouteMetrics {
     loops: metric('Schleifen in Bahnen', '', loopSpots.length, { max: 0 }, sig.length, byValue(loopSpots)),
     looseEnds: metric('Lose Enden', '', loose.length, { max: 0 }, board.tracks.length, loose),
     acute: metric('Spitze Winkel', '', acute.length, { max: 0 }, sig.length, acute),
-    pairs: pairList, rails: rs, connections: conns, measured: N, trackLength: r2(L, 1)
+    pairs: pairList, rails: rs, ways: con.filter(c => !board.zones.some(z => z.net === c.net && z.filled && !z.tear)), connections: conns, measured: N, trackLength: r2(L, 1)
   }
   cache.set(board, out)
   return out
