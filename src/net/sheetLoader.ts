@@ -3,6 +3,7 @@
 // „Online-Abfragen“ an ist. Beschriftungen und Adressen fremder Rechner werden als Angebot gezeigt (offers) und erst auf Klick benutzt.
 // Seiten, die automatische Abrufe ablehnen, werden nicht umgangen. Nur für Node/Electron.
 import { READER, type AskPart, type SheetReading } from '../core/datasheet/reading'
+import { matchRank } from '../core/datasheet/match'
 import { cleanUrl, type SheetPart } from '../core/datasheet/parts'
 import { autoUrl, betterUrl, browserUrl, knownHost, makerOf, makerUrls, pdfLinkIn, type SheetSource } from '../core/datasheet/sources'
 import { dskey } from '../core/datasheet/store'
@@ -71,7 +72,7 @@ export class SheetLoader {
     const r = this.store.get(p.key)
     if (r?.state !== 'da' && !searchable(p) && !this.allowed.has(p.key)) return false
     if (!r) return true
-    if (r.state === 'da') return this.store.hasPdf(r.sha) ? r.reader !== READER : force
+    if (r.state === 'da') return this.store.hasPdf(r.sha) ? r.reader !== READER || (weak(r) && searchable(p) && (force || Date.now() - Date.parse(r.at) > AGAIN)) : force
     return force || Date.now() - Date.parse(r.at) > (r.soon ? SOON : AGAIN)
   }
   stop(): void { this.queue = []; this.allowed.clear(); for (const c of this.busy.values()) c.abort(new Error('angehalten')) }
@@ -90,7 +91,7 @@ export class SheetLoader {
   private async fetchOne(p: SheetPart, signal: AbortSignal): Promise<void> {
     const old = this.store.get(p.key), yes = this.allowed.get(p.key); this.allowed.delete(p.key)
     // Neuere Fassung des Lesers: gespeichertes PDF noch einmal lesen, ohne Netz
-    if (old?.state === 'da' && old.sha && old.reader !== READER) { const b = this.store.pdf(old.sha); if (b) { const r = await (this.o.read ?? readSheetFile)({ bytes: b, parts: [ask(p)], ...(old.source === 'nutzer' ? { forced: p.key } : {}) }, { signal }); const m = r.matches[p.key]; if (m?.ok) this.store.put({ ...old, match: m.match, values: r.values[p.key], gaps: r.gaps[p.key], reader: READER }); else if (old.source !== 'nutzer') this.store.remove(p.key, 'Das Blatt nennt dieses Teil nicht.'); if (m?.ok) return } }
+    if (old?.state === 'da' && old.sha && old.reader !== READER) { const b = this.store.pdf(old.sha); if (b) { const r = await (this.o.read ?? readSheetFile)({ bytes: b, parts: [ask(p)], ...(old.match?.level === 'nutzer' ? { forced: p.key } : {}) }, { signal }); const m = r.matches[p.key]; if (m?.ok) this.store.put({ ...old, match: m.match, values: r.values[p.key], gaps: r.gaps[p.key], reader: READER }); else this.store.remove(p.key, 'Das Blatt nennt dieses Teil nicht.'); if (m?.ok) return } }
     if (isOffline(this.ctx.settingsFile)) return
     const tried: Tried[] = [], known = new Set<string>(); let soon = false, part = p
     const attempt = async (source: SheetSource, urls: string[], asked = false): Promise<boolean> => {
@@ -121,8 +122,9 @@ export class SheetLoader {
       }
     }
     if ((!part.guess || named) && await attempt('hersteller', (this.o.makerUrls ?? makerUrls)(part))) return
-    // Nur das PDF fehlte und kommt gerade nicht wieder: gelesene Werte behalten
-    if (old?.state === 'da' && this.store.get(p.key)?.state === 'da') return
+    // Nur das PDF fehlte und kommt gerade nicht wieder, oder es gab nur ein Blatt mit offener Ausführung: behalten, was da ist
+    const now = this.store.get(p.key)
+    if (now?.state === 'da') { if (weak(now) && !soon) this.store.put({ ...now, at: new Date().toISOString() }); return }
     this.store.put({ v: 1, key: p.key, mpn: part.mpn, ...(part.maker ? { maker: part.maker } : {}), ...(p.lcsc ? { lcsc: p.lcsc } : {}), state: 'fehlt', at: new Date().toISOString(), tried: tried.slice(0, 12), ...(soon ? { soon: true as const } : {}), ...(old?.not ? { not: old.not } : {}) })
   }
 
@@ -144,7 +146,13 @@ export class SheetLoader {
     if (!m.ok) throw new Error(/nur Bilder/.test(m.why) ? m.why : `Passt nicht zum Teil: ${m.why}`)
     if (this.store.get(p.key)?.not?.includes(r.sha)) throw new Error('Dieses Datenblatt wurde für das Teil entfernt.')
     this.byUrl.set(plain(at), r.sha); this.byUrl.set(plain(url), r.sha)
+    const have = this.store.get(p.key)
+    // Ein besseres Blatt bleibt, ein gleich gutes auch, solange sein PDF noch da ist
+    const than = have?.state === 'da' && have.sha !== r.sha ? score(have) - rate(m.match, r.values[p.key]) : -1
+    if (than > 0 || (than === 0 && this.store.hasPdf(have?.sha))) { if (m.match.open) throw new Error(DOUBT); return }
     this.keep(p, r, bytes, { source, url: at, ...(tried.length ? { tried } : {}) })
+    // Ausführung offen: Das Blatt bleibt als Notlösung, die nächste Quelle kann das richtige haben
+    if (m.match.open) throw new Error(DOUBT)
   }
   private keep(p: SheetPart, r: SheetReading, bytes: Uint8Array, how: Pick<SheetRecord, 'source' | 'url' | 'file' | 'tried'>): void {
     const m = r.matches[p.key]; if (!m.ok) return
@@ -189,13 +197,14 @@ export class SheetLoader {
   async importPdf(bytes: Uint8Array, file: string, parts: SheetPart[], key?: string, force = false): Promise<{ taken: { key: string; mpn: string }[]; why?: string }> {
     if (!isPdf(bytes)) return { taken: [], why: `${file} ist keine PDF-Datei.` }
     if (bytes.length > PDF_MAX) return { taken: [], why: `${file} ist zu groß (Grenze: ${PDF_MAX / 1e6} MB).` }
-    const ps = key ? parts.filter(p => p.key === key) : parts.filter(p => p.mpn && this.store.get(p.key)?.state !== 'da')
+    const ps = key ? parts.filter(p => p.key === key) : parts.filter(p => p.mpn && score(this.store.get(p.key)) < BEST)
     if (!ps.length) return { taken: [], why: key ? 'Dieses Bauteil gibt es auf der Platine nicht.' : 'Alle Bauteile mit Teilenummer haben schon ein Datenblatt.' }
     const r = await (this.o.read ?? readSheetFile)({ bytes, parts: ps.map(ask), ...(key && force ? { forced: key } : {}) })
-    const taken = ps.filter(p => r.matches[p.key]?.ok)
+    // Ohne festes Ziel ersetzt ein Blatt nur ein schlechteres: Das richtige verdrängt das der Baureihe, nie umgekehrt
+    const fits = ps.filter(p => r.matches[p.key]?.ok), taken = key ? fits : fits.filter(p => { const m = r.matches[p.key]; return m.ok && !this.store.get(p.key)?.not?.includes(r.sha) && rate(m.match, r.values[p.key]) > score(this.store.get(p.key)) })
     for (const p of taken) this.keep(p, r, bytes, { source: 'nutzer', file: file.slice(0, 200) })
     const no = r.matches[ps[0].key]
-    return { taken: taken.map(p => ({ key: p.key, mpn: p.mpn })), ...(taken.length ? {} : { why: key && no && !no.ok ? no.why : `${file} nennt keines der fehlenden Bauteile.` }) }
+    return { taken: taken.map(p => ({ key: p.key, mpn: p.mpn })), ...(taken.length ? {} : { why: key && no && !no.ok ? no.why : fits.length ? `${file} passt zu ${fits[0].mpn}${fits.length > 1 ? ` und ${fits.length - 1} weiteren` : ''}, dort liegt aber schon ein mindestens so gutes Datenblatt.` : `${file} nennt keines der fehlenden Bauteile.` }) }
   }
 
   status(parts: SheetPart[], unnamed = 0): SheetSummary {
@@ -213,6 +222,11 @@ export class SheetLoader {
   }
 }
 
+/** Güte eines Blatts für ein Teil: zuerst, wie sicher es dazugehört, dann, ob es Werte hergibt */
+const rate = (m: SheetRecord['match'], values?: unknown[]): number => matchRank(m) * 2 + (values?.length ? 1 : 0)
+const score = (r: SheetRecord | undefined): number => r?.state === 'da' ? rate(r.match, r.values) : 0
+const BEST = 9, DOUBT = 'Ausführung im Datenblatt nicht gefunden.'
+const weak = (r: SheetRecord): boolean => matchRank(r.match) === 1
 /** Kann BoardLab für dieses Teil von selbst suchen? */
 const searchable = (p: SheetPart): boolean => !p.guess || !!p.lcsc || !!autoUrl(p.url)
 /** Was der Nutzer zusätzlich freigeben kann: die Beschriftung als Suchtext, eine Adresse bei einem fremden Rechner oder mit gekürzter Abfrage */
