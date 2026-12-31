@@ -30,8 +30,8 @@ export function HeatKey({ result, currents, heat, load, setLoad, known, same, mi
     {(known.typ || known.voll) && <div className="seg" role="group" aria-label="Lastfall">{(['typ', 'voll'] as const).map(l => <button key={l} className={load === l ? 'on' : ''} aria-pressed={load === l} title={known[l] ? `Ergebnis bei ${l === 'typ' ? 'typischer Last' : 'Volllast'} zeigen` : l === 'voll' ? 'Volllast ist noch nicht gerechnet: Ströme und Leistungen dafür eintragen, dann rechnen' : 'Typische Last ist noch nicht gerechnet'} onClick={() => setLoad(l)}>{LOAD_LABEL[l]}{!known[l] && <small>offen</small>}</button>)}</div>}
     <div className="keys">
       {heat && result && (hot
-        ? <div className="key"><b className={state!.cls === 'error' || state!.cls === 'warn' ? state!.cls : ''}>{fmt(hot.steadyJunction, 0)} °C</b><span>am wärmsten Bauteil ({hot.ref}), {LOAD_LABEL[load]}</span>
-          <small>{lo !== undefined && hi !== undefined ? `zwischen ${fmt(lo, 0)} und ${fmt(hi, 0)} °C` : 'Bereich nicht bekannt'}, erlaubt {fmt(hot.tMax, 0)} °C</small>
+        ? <div className="key"><b className={state!.cls === 'error' || state!.cls === 'warn' ? state!.cls : ''}>{lo !== undefined && lo > hot.tMax ? `mind. ${fmt(lo, 0)}` : fmt(hot.steadyJunction, 0)} °C</b><span>am wärmsten Bauteil ({hot.ref}), {LOAD_LABEL[load]}</span>
+          <small>{lo !== undefined && hi !== undefined ? `${lo > hot.tMax ? `erwartet ${fmt(hot.steadyJunction, 0)} °C, ` : ''}zwischen ${fmt(lo, 0)} und ${fmt(hi, 0)} °C` : 'Bereich nicht bekannt'}, erlaubt {fmt(hot.tMax, 0)} °C</small>
           {bad && bad !== hot && <small className="error">{bad.ref} ist zu heiß: {fmt(bad.steadyJunction, 0)} °C, erlaubt {fmt(bad.tMax, 0)} °C</small>}
           {missing > 0 && <small className="warn">ohne {missing} {missing === 1 ? 'Bauteil' : 'Bauteile'} mit unbekannter Leistung</small>}</div>
         : <div className="key"><b>{fmt(result.steadyMax, 0)} °C</b><span>an der wärmsten Stelle der Platine, {LOAD_LABEL[load]}</span>{result.basis?.lo !== undefined && result.basis.hi !== undefined && <small>zwischen {fmt(result.basis.lo, 0)} und {fmt(result.basis.hi, 0)} °C</small>}</div>)}

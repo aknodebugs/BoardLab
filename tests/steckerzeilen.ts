@@ -7,7 +7,7 @@ import type { Level } from '../src/renderer/src/plugPanel'
 registerHooks({ load: (url, ctx, next) => url.endsWith('.css') ? { format: 'module', source: '', shortCircuit: true } : next(url, ctx) })
 ;(globalThis as { window?: unknown }).window ??= {}
 const { createElement } = await import('react'), { renderToStaticMarkup } = await import('react-dom/server')
-const { PlugPanel } = await import('../src/renderer/src/plugPanel'), { emptyBoard } = await import('../src/core/schematic/toBoard'), { setPlug } = await import('../src/core/current/plugs'), { treeAmps } = await import('../src/core/current/treeUse')
+const { PlugPanel } = await import('../src/renderer/src/plugPanel'), { emptyBoard } = await import('../src/core/schematic/toBoard'), { plugRows, setPlug } = await import('../src/core/current/plugs'), { confirmPlugs } = await import('../src/core/current/plugAsk'), { rulesOf } = await import('../src/core/rules'), { treeAmps } = await import('../src/core/current/treeUse')
 const { netElectrics } = await import('../src/core/current/overview'), { loadProject, saveProject } = await import('../src/core/edit/project'), { moveNetSettings } = await import('../src/core/schematic/netChange'), { inputsOf, keepOwn, withInputs } = await import('../src/core/easyeda/wechsel')
 
 let fails = 0
@@ -37,6 +37,17 @@ console.log('Einfach')
   ok(!/mind\./.test(show(setPlug(b, '3V3', { amps: 0 }))), 'mit „nichts" an der Klemme ist der Eingangsstrom vollständig')
   ok(!/Betriebsfälle|Strom je Schiene/.test(g) && /Betriebsfälle/.test(show(b, 'fortgeschritten')) && /Strom je Schiene/.test(show(setPlug(b, '=3V3', { amps: 0.2 }), 'fortgeschritten')), 'Betriebsfälle und Schienenströme gibt es erst in der zweiten Stufe')
   const bad = setPlug(b, 'TX', { role: 'quelle' }); ok(/eigene Wahl/.test(show(bad)) && fields(show(bad)).some(x => /Spannung J2 TX/.test(x)), 'der Vorschlag lässt sich ändern')
+}
+{
+  const known = { ...base, netVolts: v12 }, h = show(known), b = confirmPlugs(known)
+  ok(/So übernehmen/.test(h) && treeAmps({ ...known, plugs: {} }).size === 0, 'ohne Eintrag zeigt der Baum nur, was er weiß; gerechnet wird erst nach „So übernehmen"')
+  ok(b.plugs?.VIN?.role === 'quelle' && treeAmps(b).size > 0 && !/So übernehmen/.test(show(b)), 'danach rechnen Ströme und Wärme aus dem Baum')
+  ok(plugRows(setPlug(b, 'VIN', undefined)).length > 0 && treeAmps(setPlug(b, 'VIN', undefined)).size === 0, 'das Löschen der letzten Angabe stellt den Stand davor wieder her')
+  const two: Board = { ...base, netVolts: v12, footprints: [...base.footprints, part('J4', 'Heizung', K, 10, { 1: 'VIN', 2: 'GND' })] }, w = setPlug(setPlug(two, 'MA', { amps: 5 }), '3V3', { amps: 0 })
+  ok(/Weitere Klemme an VIN/.test(show(w)) && /Last an J4/.test(show(w)) && /mind\./.test(show(w)), 'eine zweite Klemme an der Versorgung hat eine eigene Zeile und wird erfragt')
+  const f = setPlug(w, '#J4', { amps: 8 }); ok(!/mind\./.test(show(f)) && !/Leistung an J4/.test(show(f)) && (treeAmps(f).get('VIN')?.a ?? 0) > 13, 'ihre 8 A stehen in der Zeile und im Eingangsstrom')
+  const c = { ...f, rules: { ...rulesOf(f), classes: [{ ...rulesOf(f).classes[0], name: 'Leistung', nets: ['VIN'], current: 40 }] } } as Board; ok(/VIN: in der Netzklasse 40 A/.test(show(c)), 'weicht die Netzklasse ab, steht der Widerspruch da')
+  ok(/Einschaltstrom/.test(show(f)), 'der nicht gerechnete Einschaltstrom wird genannt')
 }
 console.log('Übersicht je Netz')
 {

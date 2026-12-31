@@ -173,6 +173,8 @@ export function powerThermal(s: Session, a: PowerArgs) {
   const c = simulateCoupled(b, terms, nets, pp, { maxCells: CELLS, copperTemp: 40 }, calibSettings({ ...defaultThermalSettings, ambient, maxCells: CELLS }, [])), t = c.thermal, valid = c.converged || !c.results.length
   let hot = -1; for (let k = 0; k < t.steady.length; k++) if (t.inside[k] && (hot < 0 || t.steady[k] > t.steady[hot])) hot = k
   const noReturn = nets.length > 0 && !nets.some(n => isGround(n)), dead = (q: (typeof c.results)[number]) => !q.loads.some(l => l.connected)
+  /** Ist der Wärmewiderstand nur aus der Gehäuseform geschätzt, gehört das bei einem heißen Bauteil neben die Zahl */
+  const guessed = (p: (typeof t.parts)[number]) => { const q = pp.find(x => x.ref === p.ref); return q?.rb && (q.uRb ?? 0) >= 0.5 && (p.basis?.hi ?? p.steadyJunction) > p.tMax ? { estimated: `Wärmewiderstand Chip zu Platine ${r(q.rb, 1)} K/W aus der Gehäuseform geschätzt, das sind ${r(p.steadyJunction - p.steadyBoard, 0)} K. RθJB aus dem Datenblatt macht chip_c genauer.` } : {} }
   const lost = auto.filter(x => x.how === 'offen' || x.vague === 'offen').map(x => x.ref), small = auto.filter(x => x.vague === 'klein').length
   return {
     ...report, ambient_c: ambient, steady_state: valid, ...(valid ? {} : { warning: 'Kein stabiler Endzustand: Das Kupfer erwärmt sich immer weiter. Die Temperaturen sind unbrauchbar, der Strom ist für dieses Kupfer zu hoch.' }),
@@ -182,7 +184,7 @@ export function powerThermal(s: Session, a: PowerArgs) {
     ...(derived?.left.length ? { smaller_nets_not_calculated: derived.left } : {}),
     ...(c.errors.length ? { not_calculated: c.errors.map(x => `${x.net}: ${x.message}`) } : {}),
     ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),
-      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax ? 'unsicher' : 'ok' })) } : {}),
+      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.lo !== undefined && p.basis.hi !== undefined ? { at_least_c: r(p.basis.lo, 0) } : {}), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), ...guessed(p), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax ? 'unsicher' : 'ok' })) } : {}),
     ...(noReturn ? { return_missing: 'Die Rückleitung über Masse ist nicht gerechnet. Auch sie erwärmt sich und hat einen Spannungsabfall: das Massenetz in nets dazunehmen.' } : {}),
     assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(small ? { rough_small_parts: small } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.' + (tree ? ' Ströme aus connectors sind hergeleitet, Wirkungsgrade sind Richtwerte.' : '')
   }

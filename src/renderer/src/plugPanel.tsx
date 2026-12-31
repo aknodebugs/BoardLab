@@ -6,6 +6,8 @@ import { setNetVoltageTool } from '@core/design/netVolts'
 import { plugInput, setPlug, unitsOf, type PlugInput, type PlugRole, type PlugRow } from '@core/current/plugs'
 import { TRUST_LABEL } from '@core/calc/basis'
 import type { LoadCase } from '@core/current/plugInput'
+import { confirmPlugs } from '@core/current/plugAsk'
+import { ampConflicts } from '@core/current/treeUse'
 import { ampSay, powerTree, wattSay, type PowerTree, type TreeNode } from '@core/current/tree'
 import { DecField } from './lossFields'
 import { deNum } from './numText'
@@ -27,11 +29,11 @@ const UNIT: Record<Unit, string> = { ohm: 'Ω', watts: 'W', amps: 'A' }
 
 /** Eine Zeile: Stecker, Netz, Rolle, Werte */
 function Row({ board, row, onView, onPick }: { board: Board; row: PlugRow; onView: (b: Board) => void; onPick: (ref: string) => void }) {
-  const units = unitsOf(row), i = row.input, has = units.find(u => i[u] !== undefined), [pick, setPick] = useState<Unit>(row.role === 'quelle' ? 'amps' : units[0]), unit = has ?? (units.includes(pick) ? pick : units[0]), [range, setRange] = useState(false)
-  const own = plugInput(board, row.nets[0]) ?? {}, key = row.key, names = row.nets.map(n => clean(board.nets[n])).join(' / '), what = `${row.refs.join(', ')} ${names}`
+  const units = unitsOf(row), i = row.input, has = units.find(u => i[u] !== undefined), [pick, setPick] = useState<Unit>(), unit = pick && units.includes(pick) ? pick : has ?? (row.role === 'quelle' ? 'amps' : units[0]), shown = has === unit ? i[unit] : undefined, before = has && has !== unit ? `${deNum(i[has]!)} ${UNIT[has]}` : undefined, [last, setLast] = useState<PlugInput>(), [range, setRange] = useState(false)
+  const own = (row.key.startsWith('#') ? board.plugs?.[row.key] : plugInput(board, row.nets[0])) ?? {}, key = row.key, names = row.nets.map(n => clean(board.nets[n])).join(' / '), what = `${row.refs.join(', ')} ${names}`
   const put = (p: PlugInput) => onView(setPlug(board, key, Object.fromEntries(Object.entries(p).filter(([, v]) => v !== undefined))))
-  const value = (v: number | undefined, u: Unit = unit) => put({ role: own.role, volts: own.volts, ...(v === undefined ? {} : { [u]: v }) })
-  const volts = (min: number | undefined, max: number | undefined) => { const net = board.nets[row.nets[0]]; if (row.kind === 'netz') { put({ ...own, volts: min }); return } if (min === undefined && !row.volts?.given) return; try { onView(setNetVoltageTool(board, min === undefined ? { net } : max !== undefined && max !== min ? { net, min: Math.min(min, max), max: Math.max(min, max) } : { net, volts: min }).board) } catch { /* unmöglicher Wert: Das Feld nennt den Bereich */ } }
+  const value = (v: number | undefined, u: Unit = unit) => { setPick(undefined); put({ role: own.role, volts: own.volts, ...(v === undefined ? {} : { [u]: v }) }) }
+  const volts = (min: number | undefined, max: number | undefined) => { const net = board.nets[row.nets[0]]; if (row.kind === 'netz') { put({ ...own, volts: min }); return } if (min === undefined && !row.volts?.given) return; const { role: _r, ...rest } = own, mark = (b: Board) => setPlug(b, key, min !== undefined ? { ...own, role: 'quelle' } : row.guess === 'quelle' ? rest : own); try { onView(mark(setNetVoltageTool(board, min === undefined ? { net } : max !== undefined && max !== min ? { net, min: Math.min(min, max), max: Math.max(min, max) } : { net, volts: min }).board)) } catch { /* unmöglicher Wert: Das Feld nennt den Bereich */ } }
   const given = row.volts?.given ? row.volts : undefined, wide = range || !!given && given.max > given.min, none = i.amps === 0 || i.watts === 0
   return (
     <li className={`prow${row.role === 'last' && !has && row.main ? ' need' : ''}`}>
@@ -41,11 +43,11 @@ function Row({ board, row, onView, onPick }: { board: Board; row: PlugRow; onVie
         <label>Spannung<DecField label={`Spannung ${what}`} unit={wide ? '' : 'V'} value={given ? wide ? given.min : given.nom : undefined} placeholder={row.volts ? deNum(row.volts.nom) : '?'} lo={-1000} hi={1000} width={58} title={row.volts ? `${deNum(row.volts.nom)} V: ${row.volts.how}` : 'Spannung an diesem Stecker'} onCommit={v => volts(v, wide ? given?.max : undefined)} /></label>
         {wide && <label>bis<DecField label={`höchste Spannung ${what}`} unit="V" value={given && given.max > given.min ? given.max : undefined} placeholder={row.volts ? deNum(row.volts.max) : '?'} lo={-1000} hi={1000} width={58} onCommit={v => volts(given?.min ?? row.volts?.nom ?? v, v)} /></label>}
         {!wide && row.kind !== 'netz' && <button className="link" title="Schwankt die Spannung, etwa am Akku: kleinsten und höchsten Wert eintragen" onClick={() => setRange(true)}>Bereich</button>}
-        <label title="Freiwillig: was die Quelle liefern kann. BoardLab prüft damit, ob es reicht, und rechnet eine fehlende Last zurück">höchstens<DecField label={`Höchststrom ${what}`} unit="" value={has ? i[has] : undefined} placeholder="frei" lo={0} hi={50000} width={52} onCommit={v => value(v)} /></label><Units units={units} unit={unit} what={what} set={u => { setPick(u); if (has && has !== u) value(i[has], u) }} />
+        <label title="Freiwillig: was die Quelle liefern kann. BoardLab prüft damit, ob es reicht, und rechnet eine fehlende Last zurück">höchstens<DecField label={`Höchststrom ${what}`} unit="" value={shown} placeholder={before ?? 'frei'} lo={0} hi={50000} width={52} onCommit={v => value(v)} /></label><Units units={units} unit={unit} what={what} set={setPick} />
       </div>}
       {row.role === 'last' && <div className="pf">
-        <DecField label={`Last ${what}`} unit="" value={none ? undefined : has ? i[has] : undefined} placeholder={none ? 'nichts' : '?'} lo={0} hi={unit === 'ohm' ? 1e7 : unit === 'watts' ? 50000 : 2000} width={64} onCommit={v => v === undefined && !own.amps && !own.watts && !own.ohm ? undefined : value(v)} /><Units units={units} unit={unit} what={what} set={u => { setPick(u); if (has && has !== u && !none) value(i[has], u) }} />
-        <button className={none ? 'small on' : 'small'} aria-pressed={none} title="An diesem Anschluss hängt im Betrieb nichts" onClick={() => value(none ? undefined : 0, 'amps')}>nichts</button>
+        <DecField label={`Last ${what}`} unit="" value={none ? undefined : shown} placeholder={none ? 'nichts' : before ?? '?'} lo={0} hi={unit === 'ohm' ? 1e7 : unit === 'watts' ? 50000 : 2000} width={64} onCommit={v => v === undefined && !own.amps && !own.watts && !own.ohm ? undefined : value(v)} /><Units units={units} unit={unit} what={what} set={setPick} />
+        <button className={none ? 'small on' : 'small'} aria-pressed={none} title="An diesem Anschluss hängt im Betrieb nichts. Noch einmal drücken holt den vorigen Wert zurück" onClick={() => { if (!none) { setLast(has ? own : undefined); value(0, 'amps') } else if (last) put(last); else value(undefined) }}>nichts</button>
         {row.from && <small>wie {row.from.replace(/^\//, '')}, eigener Wert möglich</small>}{row.kind === 'dreh' && <small>je Phase, effektiv</small>}
       </div>}
     </li>
@@ -94,16 +96,18 @@ function Rails({ board, tree, onView }: { board: Board; tree: PowerTree; onView:
   return (<><h3 data-help="flow">Strom je Schiene</h3><ul className="prails">{rails.map(([net, n]) => { const key = '=' + board.nets[net], own = board.plugs?.[key]?.amps; return <li key={net}><span title={n.from}>{n.title}{n.volts !== undefined && <small>{fmt(n.volts, 1)} V</small>}</span><DecField label={`Strom der Schiene ${n.title}`} unit="A" value={own} placeholder={`${n.least ? '≥ ' : ''}${deNum(n.amps, 3)}`} lo={0} hi={2000} width={74} title="Leer: gerechnet. Ein eigener Wert ersetzt die Summe aller Verbraucher dieser Schiene" onCommit={v => onView(setPlug(board, key, v === undefined ? undefined : { amps: v }))} /></li> })}</ul></>)
 }
 
-export function PlugPanel({ board, level, onView, onPick, setDuration, env, asks }: {
+export function PlugPanel({ board, level, onView, onPick, setDuration, env, asks, ownPowers = [] }: {
   board: Board; level: Level; onView: (b: Board) => void; onPick: (ref: string) => void; setDuration: (s: number) => void
   /** Umgebungstemperatur, in der zweiten Stufe mit Kühlung */ env: ReactNode
   /** offene Angaben zu einzelnen Bauteilen, die nur die Stufe Experte zeigt */ asks: number
+  /** Bauteile mit eigener Verlustleistung aus der Stufe Experte: Sie gelten hier weiter */ ownPowers?: string[]
 }) {
   const tree = useMemo((): PowerTree | string => { try { return powerTree(board) } catch (e) { return (e as Error).message } }, [board.footprints, board.nets, board.plugs, board.netVolts, board.loadCases]) // eslint-disable-line react-hooks/exhaustive-deps
   if (typeof tree === 'string') return <p className="hint warn">Der Leistungsbaum ließ sich nicht rechnen: {tree}</p>
-  const src = tree.rows.filter(r => r.role === 'quelle'), load = tree.rows.filter(r => r.role === 'last' && r.main), side = tree.rows.filter(r => r.role === 'last' && !r.main), rest = tree.rows.filter(r => r.role === 'masse' || r.role === 'signal'), open = side.filter(r => tree.unset.includes(r)), parts = tree.questions.filter(q => q.key.startsWith('#'))
-  const need = tree.questions.filter(q => !q.key.startsWith('#')), label = (k: string) => tree.rows.find(r => r.key === k)?.refs.join(', ') ?? k
+  const src = tree.rows.filter(r => r.role === 'quelle'), load = tree.rows.filter(r => r.role === 'last' && r.main), side = tree.rows.filter(r => r.role === 'last' && !r.main), rest = tree.rows.filter(r => r.role === 'masse' || r.role === 'signal'), open = side.filter(r => tree.unset.includes(r)), isRow = (k: string) => tree.rows.some(r => r.key === k), parts = tree.questions.filter(q => q.key.startsWith('#') && !isRow(q.key) && !q.minor), minor = tree.questions.filter(q => q.minor)
+  const clash = ampConflicts(board), need = tree.questions.filter(q => !q.key.startsWith('#') || isRow(q.key)), label = (k: string) => tree.rows.find(r => r.key === k)?.refs.join(', ') ?? k
   const list = (l: PlugRow[]) => <ul className="prows">{l.map(r => <Row key={r.key} board={board} row={r} onView={onView} onPick={onPick} />)}</ul>
+  const asked = (l: typeof parts) => <ul>{l.map(q => <li key={q.key}><span title={q.why}>{q.text}</span><DecField label={q.text} unit="W" value={undefined} placeholder="?" lo={0} hi={50000} width={64} onCommit={v => v === undefined ? undefined : onView(setPlug(board, q.key, { watts: v }))} /></li>)}</ul>
   return (
     <div className="pplug">
       <h3 data-help="flow">Versorgung</h3>
@@ -111,17 +115,21 @@ export function PlugPanel({ board, level, onView, onPick, setDuration, env, asks
       {src.length > 1 && <p className="hint">Jede Versorgung ist für sich gerechnet, als speise sie die Platine allein.</p>}
       {load.length > 0 && <><h3 data-help="flow">Last</h3>{list(load)}</>}
       {side.length > 0 && <details className="pmore" open={side.length <= 2 && !load.length || undefined}><summary>Weitere Ausgänge <small>{open.length ? `${open.length} von ${side.length} ohne Angabe` : `${side.length}, alle angegeben`}</small></summary>
-        {list(side)}{open.length > 0 && <button className="link" title="Trägt an allen Ausgängen ohne Angabe „nichts“ ein" onClick={() => onView(open.reduce((b, r) => setPlug(b, r.key, { ...plugInput(b, r.nets[0]), amps: 0 }), board))}>An den übrigen hängt nichts</button>}</details>}
+        {list(side)}{open.length > 0 && <button className="link" title="Trägt an allen Ausgängen ohne Angabe „nichts“ ein" onClick={() => onView(open.reduce((b, r) => setPlug(b, r.key, { ...b.plugs?.[r.key], amps: 0 }), board))}>An den übrigen hängt nichts</button>}</details>}
       {rest.length > 0 && <details className="pmore" open={!src.length || undefined}><summary>Übrige Anschlüsse <small>Masse und Signale, {rest.length} ohne Rechnung</small></summary>{list(rest)}</details>}
-      {parts.length > 0 && <div className="pask"><h3>Eine Angabe fehlt</h3><ul>{parts.map(q => <li key={q.key}><span title={q.why}>{q.text}</span><DecField label={q.text} unit="W" value={undefined} placeholder="?" lo={0} hi={50000} width={64} onCommit={v => v === undefined ? undefined : onView(setPlug(board, q.key, { watts: v }))} /></li>)}</ul></div>}
-      {Object.entries(board.plugs ?? {}).filter(([k]) => k.startsWith('#')).map(([k, v]) => <p key={k} className="hint">Leistung an {k.slice(1)}: {wattSay(v.watts ?? 0)} eingetragen. <button className="link" onClick={() => onView(setPlug(board, k, undefined))}>löschen</button></p>)}
+      {parts.length > 0 && <div className="pask"><h3>{parts.length > 1 ? 'Angaben fehlen' : 'Eine Angabe fehlt'}</h3>{asked(parts)}</div>}
+      {minor.length > 0 && <details className="pmore pask"><summary>Strom nicht bekannt <small>{minor.length} {minor.length === 1 ? 'Bauteil' : 'Bauteile'}, die Ströme davor sind Mindestwerte</small></summary>{asked(minor)}</details>}
+      {Object.entries(board.plugs ?? {}).filter(([k]) => k.startsWith('#') && !isRow(k) && !src.some(r => r.refs.includes(k.slice(1)))).map(([k, v]) => <p key={k} className="hint">Leistung an {k.slice(1)}: {wattSay(v.watts ?? 0)} eingetragen. <button className="link" onClick={() => onView(setPlug(board, k, undefined))}>löschen</button></p>)}
       {env}
       {level === 'fortgeschritten' && <><Cases board={board} music={tree.rows.some(r => r.kind === 'ton')} onView={onView} setDuration={setDuration} /><Rails board={board} tree={tree} onView={onView} /></>}
+      {tree.ready && !Object.keys(board.plugs ?? {}).length && <p className="hint pneed">Die Versorgung ist aus der Schaltung gelesen. Wärme, Ströme und Prüfungen nutzen den Baum ab der ersten Angabe. <button className="small" onClick={() => onView(confirmPlugs(board))}>So übernehmen</button></p>}
       {need.length > 0 && <p className="hint pneed">Es fehlt noch: {need.map(q => q.units[0] === 'volts' ? `Spannung an ${label(q.key)}` : `Last an ${label(q.key)}`).join(', ')}.</p>}
       {tree.notes.map(n => <p key={n} className="hint warn">{n}</p>)}
+      {clash.map(n => <p key={n} className="hint warn">{n}</p>)}
+      {ownPowers.length > 0 && <p className="hint">Eigene Verlustleistung aus der Stufe Experte gilt weiter: {ownPowers.slice(0, 6).join(', ')}{ownPowers.length > 6 ? ` und ${ownPowers.length - 6} weitere` : ''}.</p>}
       {tree.sources.length > 0 && <><h3 data-help="flow">Leistungsbaum</h3>
         <ul className="ptree">{tree.sources.map((n, i) => <Node key={n.title + i} n={n} depth={0} top={n.watts} onPick={onPick} />)}</ul>
-        <p className="hint">Ströme aus Versorgung und Last hergeleitet, Wirkungsgrade sind Richtwerte. {tree.unset.length > 0 && 'Ausgänge ohne Angabe sind nicht eingerechnet, die Ströme davor sind Mindestwerte. '}Zeile anklicken zeigt Bereich und Herkunft.</p></>}
+        <p className="hint">Ströme aus Versorgung und Last hergeleitet, Wirkungsgrade sind Richtwerte. {tree.unset.length > 0 && 'Ausgänge ohne Angabe sind nicht eingerechnet, die Ströme davor sind Mindestwerte. '}Zeile anklicken zeigt Bereich und Herkunft. Der Einschaltstrom (Laden der Kondensatoren, Anlauf von Motoren) ist nicht gerechnet.</p></>}
       {asks > 0 && <p className="hint">Bei {asks} Bauteilen ist die Verlustleistung geschätzt oder offen. Genauere Werte nimmt die Stufe Experte an.</p>}
     </div>
   )

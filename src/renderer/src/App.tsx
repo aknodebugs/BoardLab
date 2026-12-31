@@ -2086,7 +2086,7 @@ export function App() {
               <LevelBar level={level} setLevel={setLevel} />
               <FlowFold open={level === 'experte'}><FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}
                 anim={curFlow} setAnim={setCurFlow} joule={joule} setJoule={setJoule} hasCur={curResults.length > 0} /></FlowFold>
-              <ThermalPanel key={proj} level={level} simple={(env, asks) => <PlugPanel board={board} level={level} onView={b => editBoard(b, { view: true })} onPick={r => setSelected(r)} setDuration={s => setSettings({ ...settings, duration: s })} env={env} asks={asks} />}
+              <ThermalPanel key={proj} level={level} simple={(env, asks) => <PlugPanel board={board} level={level} onView={b => editBoard(b, { view: true })} onPick={r => setSelected(r)} setDuration={s => setSettings({ ...settings, duration: s })} env={env} asks={asks} ownPowers={Object.keys(powers)} />}
                 board={board} pkgs={pkgs} powers={powers} setPowers={setPowers} auto={autoPower} settings={settings} setSettings={setSettings}
                 result={result} progress={progress} run={() => startRun('zusammen')} cancel={cancelRun} coupled={joule && flowPlan.ready.length > 0}
                 others={[
