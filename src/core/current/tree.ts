@@ -41,6 +41,7 @@ export interface Term { ref: string; amps: number }
 export interface NetFlow {
   net: number
   /** Mittelwert, Bereich, Effektivwert (A) */ amps: number; lo: number; hi: number; eff: number
+  /** nicht bezifferter, aber begrenzter Anteil (A), in hi enthalten */ more?: number
   /** alle Verbraucher bekannt oder nach oben begrenzt */ complete: boolean
   why: string[]
   /** wo der Strom ins Netz kommt und wo er es verlässt (Effektivwerte) */ ins: Term[]; outs: Term[]
@@ -64,7 +65,7 @@ export interface PowerTree {
 /** Grund an Massenetzen */
 export const RETURN = 'Rückstrom der gerechneten Verbraucher'
 type Mode = 0 | 1 | 2 // erwartet, kleinster, größter Strom
-const ETA: Record<string, Span3> = { abwärts: [0.88, 0.95, 0.75], aufwärts: [0.86, 0.94, 0.72], aufab: [0.86, 0.94, 0.72], getrennt: [0.78, 0.88, 0.6], netzteil: [0.78, 0.88, 0.65], gegentakt: [0.94, 0.97, 0.88], sperr: [0.82, 0.9, 0.7], brücke: [0.92, 0.96, 0.85], ton: [0.94, 0.97, 0.88], tonIc: [0.9, 0.94, 0.8], tonAb: [0.6, 0.72, 0.4], motor: [0.96, 0.99, 0.88], dreh: [0.98, 0.99, 0.93], buck: [0.9, 0.95, 0.8] }
+const ETA: Record<string, Span3> = { abwärts: [0.88, 0.95, 0.75], aufwärts: [0.86, 0.94, 0.72], aufab: [0.86, 0.94, 0.72], getrennt: [0.78, 0.88, 0.6], netzteil: [0.78, 0.88, 0.65], gegentakt: [0.94, 0.97, 0.88], sperr: [0.82, 0.9, 0.7], brücke: [0.92, 0.96, 0.85], ton: [0.94, 0.97, 0.88], tonIc: [0.92, 0.95, 0.82], tonAb: [0.6, 0.72, 0.4], motor: [0.96, 0.99, 0.88], dreh: [0.98, 0.99, 0.93], buck: [0.9, 0.95, 0.8] }
 /** Höchste Aussteuerung einer Brücke mit Verlusten in Schaltern und Drosseln */
 const M: Span3 = [0.92, 0.8, 1]
 const LINEAR_AMP = /TDA(72|20)\d|LM[34]88\d|LM1875|LM675|LM386|OPA54/
@@ -185,13 +186,13 @@ function build(raw: Board): PowerTree {
         }
       }
       // Endstufen im Baustein
-      for (const x of s.ics) if (x.inp === n) x.pairs.forEach(p => {
+      for (const x of s.ics) if (x.inp === n) x.pairs.forEach((p, nr) => {
         const row = loads.get(p.outs[0]); if (!row) return
         const e = p.kind === 'motor' ? ETA.motor : LINEAR_AMP.test(s.text(x.f)) || !p.coils.some(q => /^L/.test(prefix(q))) && !/TPA|MAX98|PAM8|MA12|NS4|SSM|TAS/.test(s.text(x.f)) ? ETA.tonAb : ETA.tonIc, g = stageLoad(row, p.kind === 'motor' ? 'motor' : p.outs.length > 1 ? 'ton' : 'einzelGnd', U * (1 - soft), U, e)
         if (!g.ok) { if (g.why) d.open.push(g.why); d.nodes.push(node('stufe', `${x.name}, ${row.refs.join(', ')}`, [x.f.ref], n, 0, 0, g.why ?? 'nichts angeschlossen', g.why ? 'fehlt' : 'eingabe', g.why ? { least: true } : {})); return }
         const i = g.top, ac = g.pulse ? 0.5 * i * i : 0
         add(d, i, node('stufe', `${p.kind === 'ton' ? 'Verstärker' : 'Treiber'} ${x.name}`, [x.f.ref], n, i, i * U, `${de(g.p)} W an der Last durch Wirkungsgrad ${pct(g.eta)}`, 'geschaetzt', { eta: g.eta, loss: i * U - g.p, ...(ac ? { eff: Math.sqrt(i * i + ac) } : {}), children: [node('last', row.title, row.refs, p.outs[0], g.load, g.p, g.from, 'eingabe', { volts: undefined })] }), g.p, i * U - g.p, ac)
-        take(i, [x.f.ref], ac); loss(`i${x.f.ref}`, `${x.name} (${x.f.ref})`, [x.f.ref, ...p.coils.map(q => q.ref)], i * U - g.p); ret(c.nets(x.f).find(c.gnd), [x.f.ref], i)
+        take(i, [x.f.ref], ac); loss(`i${x.f.ref}.${nr}`, `${x.name} (${x.f.ref})`, [x.f.ref, ...p.coils.map(q => q.ref)], i * U - g.p); ret(c.nets(x.f).find(c.gnd), [x.f.ref], i)
         p.outs.forEach((o, k) => { const pl = s.plugs(o).map(f => f.ref), co = p.coils[k], first = k === 0; if (co && p.pins[k] !== o) { single(p.pins[k], g.load, first ? [x.f.ref] : [co.ref], first ? [co.ref] : [x.f.ref]); single(o, g.load, first ? [co.ref] : pl, first ? pl : [co.ref]) } else single(o, g.load, first ? [x.f.ref] : pl, first ? pl : [x.f.ref]) })
       })
       // Übertrager: Mehrere an denselben Schienen teilen sich die Leistung
@@ -257,7 +258,7 @@ function build(raw: Board): PowerTree {
         done.add(x); const o = x.sys ? rail(x.sys, x.inp === n ? Math.min(U, 4.4) : U, [x.f.ref]) : none(), title = `Lader ${x.f.ref} (${s.typ(x.f)})`, chg = x.inp === n ? x.amps ?? 0 : 0
         if (x.inp === n && x.amps === undefined) d.open.push(`${title}: Ladestrom nicht bekannt`)
         let i = o.i + chg; const cut = x.inp === n && x.limit !== undefined && i > x.limit; if (cut) i = x.limit!
-        d.unk += cut ? 0 : Math.min(o.unk, x.limit !== undefined ? Math.max(0, x.limit - i) : Infinity); if (!(x.inp === n && x.limit !== undefined)) d.open.push(...o.open); else if (o.open.length) d.unk += Math.max(0, x.limit - i)
+        const room = x.inp === n && x.limit !== undefined ? Math.max(0, x.limit - i) : undefined; if (room !== undefined) d.unk += o.open.length ? room : Math.min(o.unk, room); else { d.unk += o.unk; d.open.push(...o.open) }
         d.useful += o.useful + (i - o.i) * 3.7; const low = (i * U - o.i * (x.sys ? Math.abs(u(x.sys, U)) : 0) - (i - o.i) * 3.7); d.lost += o.lost + (x.inp === n ? low : 0); d.i += i
         d.nodes.push(node('stufe', title, [x.f.ref], n, i, i * U, x.inp === n ? `Schaltung ${ampSay(o.i)} und Ladestrom ${ampSay(chg)} aus dem Einstellwiderstand${cut ? `, begrenzt auf ${ampSay(x.limit!)}` : ''}; ${x.src}` : 'reicht den Akkustrom an die Schaltung durch', 'gerechnet', { ...(x.inp === n ? { loss: low } : {}), children: [...(x.sys ? [node('schiene', name(x.sys), [], x.sys, o.i, o.i * Math.abs(u(x.sys)), 'Ausgang des Laders', 'gerechnet', { children: o.nodes })] : []), ...(chg ? [node('last', 'Akku laden', [x.f.ref], x.bat, i - o.i, (i - o.i) * 3.7, 'Ladestrom aus dem Einstellwiderstand', 'gerechnet')] : [])] })); take(i, [x.f.ref]); if (chg) { single(x.bat, Math.max(0, i - o.i), [x.f.ref], [...at(x.bat)].filter(f => /^(Q|BT)$/.test(prefix(f))).slice(0, 1).map(f => f.ref)); ret(c.nets(x.f).find(c.gnd), [x.f.ref], 0) }
       }
@@ -273,7 +274,7 @@ function build(raw: Board): PowerTree {
         const top = R ? U / R : Infinity, i = Math.min(o.i, top), dropW = i * Math.max(0, U - Math.abs(u(l.to) - (ref !== undefined ? u(ref) : 0))); d.i += i; d.ac2 += o.ac2; d.useful += o.useful; d.lost += o.lost + dropW; d.va += o.va; take(i, l.f.map(f => f.ref), o.ac2)
         if (R && o.open.length) d.unk += Math.max(0, top - i); else { d.open.push(...o.open); d.unk += Math.min(o.unk, top - i) }
         if (l.kind === 'direkt' && l.f.every(f => !/^(F|FU)$/.test(prefix(f))) && !o.nodes.some(x => x.kind !== 'rest') && i < 1e-4) continue
-        d.nodes.push(node('schiene', name(l.to), l.f.map(f => f.ref), l.to, i, i * U - o.va, l.drop ? `über ${l.f.map(f => f.ref).join(', ')}, ${de(l.drop)} V Abfall (Richtwert)` : `über ${l.f.map(f => f.ref).join(', ')}`, 'gerechnet', { volts: u(l.to), children: o.nodes, ...(o.open.length ? { least: true } : {}), ...(o.ac2 ? { eff: Math.sqrt(i * i + o.ac2) } : {}), ...(dropW > 1e-3 ? { loss: dropW } : {}) }))
+        d.nodes.push(node('schiene', name(l.to), l.f.map(f => f.ref), l.to, i, i * U - o.va, l.kind === 'intern' && vOf(l.to) === undefined ? `aus ${l.f[0].ref}, Spannung nicht bekannt, mit der Eingangsspannung gerechnet` : l.drop ? `über ${l.f.map(f => f.ref).join(', ')}, ${de(l.drop)} V Abfall (Richtwert)` : `über ${l.f.map(f => f.ref).join(', ')}`, 'gerechnet', { volts: l.kind === 'intern' ? vOf(l.to) : u(l.to), children: o.nodes, ...(o.open.length ? { least: true } : {}), ...(o.ac2 ? { eff: Math.sqrt(i * i + o.ac2) } : {}), ...(dropW > 1e-3 ? { loss: dropW } : {}) }))
       }
       // Lasten an Klemmen: die Schiene selbst und geschaltete Ausgänge, deren andere Seite hier liegt
       if (!src.nets.includes(n)) { const r = loads.get(n); if (r && r.kind === 'schiene') plain(r, r.refs, undefined) }
@@ -286,7 +287,7 @@ function build(raw: Board): PowerTree {
       }
       // Bausteine, Widerstände, Relais
       for (const f of at(n)) {
-        const p = prefix(f); if (stageParts.has(f) && !s.chargers.some(x => x.f === f) || s.isPlug(f) || /^(C|EC|CE|TP|H|MH|FID|F|FU|FB|L|DR|D|CR|Q|T|Y|SW|S|JP|BL|CU|NT|LED|RV|Z)$/.test(p)) continue
+        const p = prefix(f); if (stageParts.has(f) || s.isPlug(f) || /^(C|EC|CE|TP|H|MH|FID|F|FU|FB|L|DR|D|CR|Q|T|Y|SW|S|JP|BL|CU|NT|LED|RV|Z)$/.test(p)) continue
         const V0 = U || 1
         if (/^R/.test(p)) {
           const m = c.far(f, n), R = ohmOf(f); if (m.length !== 1 || !R || R <= 0.5 || links(n).some(l => l.f.includes(f))) continue
@@ -312,7 +313,7 @@ function build(raw: Board): PowerTree {
       const said = board.plugs?.['=' + board.nets[n]]?.amps ?? board.plugs?.['=' + name(n)]?.amps
       if (said !== undefined) { const more = said - d.i; d.useful += more * U; d.i = said; d.ac2 = 0; d.unk = 0; d.open = []; d.nodes.push(node('rest', 'Vorgabe für diese Schiene', [], n, more, more * U, `eingetragen: ${ampSay(said)} insgesamt`, 'eingabe')) }
       d.nodes.sort((a, b) => Number(a.kind === 'rest') - Number(b.kind === 'rest') || b.amps - a.amps)
-      const f = flow(n); f.amps += d.i; f.eff += Math.sqrt(d.i * d.i + d.ac2); into(n, via, Math.sqrt(d.i * d.i + d.ac2)); f.why.push(...d.open); f.complete = f.complete && !d.open.length && d.unk <= 0.1 * d.i + 1e-6; if (d.unk > 0.1 * d.i + 1e-6 && !d.open.length) f.why.push('Stromaufnahme einzelner Bausteine oder Lasten hinter einem Regler nicht bekannt')
+      const f = flow(n); f.amps += d.i; f.eff += Math.sqrt(d.i * d.i + d.ac2); f.more = d.unk; into(n, via, Math.sqrt(d.i * d.i + d.ac2)); f.why.push(...d.open); f.complete = f.complete && !d.open.length && d.unk <= 0.1 * d.i + 1e-6; if (d.unk > 0.1 * d.i + 1e-6 && !d.open.length) f.why.push('Stromaufnahme einzelner Bausteine oder Lasten hinter einem Regler nicht bekannt')
       return d
     }
 
@@ -366,11 +367,11 @@ function build(raw: Board): PowerTree {
     }
     stageLoss.clear(); const nom = solve(r, 0, v.nom), res = nom.flows, spread = [[1, v.min], [1, v.max], [2, v.min], [2, v.max]].filter((x, k, l) => l.findIndex(y => y[0] === x[0] && y[1] === x[1]) === k).map(([m, u]) => solve(r, m as Mode, u))
     const all = [nom, ...spread], ii = all.map(x => x.d.i)
-    for (const [n, f] of res) { const l = all.map(x => x.flows.get(n)).filter((x): x is NetFlow => !!x); f.lo = Math.min(...l.map(x => x.amps)); f.hi = Math.max(...l.map(x => x.amps)); if (guessed) { f.hi = Math.max(f.amps, Math.min(f.hi, f.amps * 1.2)); f.lo = 0 } const old = flows.get(n); if (!old || f.eff > old.eff) flows.set(n, { ...f, why: [...new Set(f.why)] }) }
+    for (const [n, f] of res) { const l = all.map(x => x.flows.get(n)).filter((x): x is NetFlow => !!x); f.lo = Math.min(...l.map(x => x.amps)); f.hi = Math.max(...l.map(x => x.amps + (x.more ?? 0))); if (guessed) { f.hi = Math.max(f.amps, Math.min(f.hi, f.amps * 1.2)); f.lo = 0 } const old = flows.get(n); if (!old || f.eff > old.eff) flows.set(n, { ...f, why: [...new Set(f.why)] }) }
     const spreadNodes = (a: TreeNode[], b: TreeNode[][]) => a.forEach(x => { const same = b.map(l => l.find(y => y.kind === x.kind && (y.title === x.title || y.refs.join() === x.refs.join()))).filter((y): y is TreeNode => !!y); x.lo = Math.min(x.amps, ...same.map(y => y.amps)); x.hi = Math.max(x.amps, ...same.map(y => y.amps)); spreadNodes(x.children, same.map(y => y.children)) })
     spreadNodes(nom.d.nodes, spread.map(x => x.d.nodes))
-    const w = r.kind === 'netz' ? nom.d.i * v.nom - nom.d.va : nom.d.i * v.nom, least = nom.d.open.length > 0
-    tops.push({ kind: 'quelle', title: `${r.title} ${r.refs.join(', ')}`, refs: r.refs, net: r.nets[0], volts: v.nom, amps: nom.d.i, lo: guessed ? 0 : Math.min(...ii), hi: guessed ? cap! : Math.max(...ii), ...(nom.d.ac2 ? { eff: Math.sqrt(nom.d.i ** 2 + nom.d.ac2) } : {}), watts: w, from: guessed ? `Höchststrom der Quelle; ${what(guessed)} daraus zurückgerechnet` : `Summe aller Verbraucher bei ${de(v.nom)} V`, trust: guessed ? 'eingabe' : 'geschaetzt', ...(least ? { least } : {}), children: nom.d.nodes })
+    const w = r.kind === 'netz' ? nom.d.i * v.nom - nom.d.va : nom.d.i * v.nom, least = nom.d.open.length > 0 || nom.d.unk > 0.1 * nom.d.i
+    tops.push({ kind: 'quelle', title: `${r.title} ${r.refs.join(', ')}`, refs: r.refs, net: r.nets[0], volts: v.nom, amps: nom.d.i, lo: guessed ? 0 : Math.min(...ii), hi: guessed ? cap! : Math.max(...all.map(x => x.d.i + x.d.unk)), ...(nom.d.ac2 ? { eff: Math.sqrt(nom.d.i ** 2 + nom.d.ac2) } : {}), watts: w, from: guessed ? `Höchststrom der Quelle; ${what(guessed)} daraus zurückgerechnet` : `Summe aller Verbraucher bei ${de(v.nom)} V`, trust: guessed ? 'eingabe' : 'geschaetzt', ...(least ? { least } : {}), children: nom.d.nodes })
     if (guessed) { unset.splice(unset.indexOf(guessed), 1); note(`${what(guessed)}: aus dem Höchststrom der Quelle zurückgerechnet, höchstens ${ampSay(trial!.amps)}.`) }
     trial = undefined
     if (cap && nom.d.i > cap * 1.02) note(`${r.refs.join(', ')}: Die Lasten brauchen rund ${ampSay(nom.d.i)}, die Quelle liefert höchstens ${ampSay(cap)}. Lasten oder Quelle prüfen.`)

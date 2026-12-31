@@ -1,5 +1,6 @@
 // Angaben je Stecker als Text („J1": „12 V, 160 A", „J2": „8 Ohm") auf die Platine übertragen und den Leistungsbaum als Text ausgeben.
 // Für KI-Programme (power_thermal) und Berichte. Die Platine selbst bleibt unverändert, zurück kommt eine Kopie.
+import { nominalOf } from '../design/netVolts'
 import type { Board } from '../model'
 import { plugRows, plugSay, readPlugText, setPlug, type PlugRow } from './plugs'
 import { ampSay, powerTree, wattSay, type PowerTree, type TreeNode } from './tree'
@@ -22,7 +23,7 @@ export function applyPlugs(board: Board, said: Record<string, string>): Board {
     if (hit.length > 1) throw new Error(`connectors: An ${key} gibt es mehrere Möglichkeiten, bitte das Netz nennen: ${hit.map(r => r.nets.map(n => clean(board.nets[n])).join('/')).join(', ')}.`)
     const r = hit[0], n = board.nets[r.nets[0]], role = v.input.role ?? (v.volts && r.role !== 'quelle' ? 'quelle' as const : v.input.ohm !== undefined && r.role !== 'last' ? 'last' as const : r.input.role)
     if (v.volts && r.kind === 'netz') b = setPlug(b, n, { ...v.input, volts: v.volts[1] })
-    else { b = setPlug(b, n, { ...v.input, ...(role ? { role } : {}) }); if (v.volts) b = { ...b, netVolts: { ...Object.fromEntries(Object.entries(b.netVolts ?? {}).filter(([k]) => clean(k) !== clean(n))), [n]: { min: v.volts[0], nom: (v.volts[0] + v.volts[1]) / 2, max: v.volts[1], source: 'nutzer' } } } }
+    else { b = setPlug(b, n, { ...v.input, ...(role ? { role } : {}) }); if (v.volts) b = { ...b, netVolts: { ...Object.fromEntries(Object.entries(b.netVolts ?? {}).filter(([k]) => clean(k) !== clean(n))), [n]: { min: v.volts[0], nom: nominalOf(v.volts[0], v.volts[1]), max: v.volts[1], source: 'nutzer' } } } }
   }
   return b
 }

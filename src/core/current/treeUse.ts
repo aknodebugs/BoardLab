@@ -47,7 +47,7 @@ export function plugPowers(input: AutoPowerInput): AutoPower[] {
     const l = list.filter(a => s.refs.includes(a.ref)), open = l.filter(a => a.how === 'offen' || a.how === 'grob' && a.vague === 'offen'), sum = l.filter(a => !open.includes(a)).reduce((k, a) => k + (a.w ?? 0), 0); if (!open.length) continue
     // Baustein mit eingebauten Schaltern und Übertrager tragen erfahrungsgemäß mehr als ein einzelner Transistor oder eine Drossel (Richtwert)
     const share = (ref: string) => /^(U|IC|PS)\d/.test(ref) ? 6 : /^T\d/.test(ref) ? 2 : 1, all = open.reduce((k, a) => k + share(a.ref), 0)
-    for (const a of open) rest.set(a.ref, { w: Math.max(0, s.loss[0] - sum) * share(a.ref) / all, hi: Math.max(0, s.loss[2] - sum) * share(a.ref) / all, title: s.title })
+    for (const a of open) { const old = rest.get(a.ref); rest.set(a.ref, { w: (old?.w ?? 0) + Math.max(0, s.loss[0] - sum) * share(a.ref) / all, hi: (old?.hi ?? 0) + Math.max(0, s.loss[2] - sum) * share(a.ref) / all, title: s.title }) }
   }
   const gndNets = new Set([...t.flows.values()].filter(x => x.why[0] === RETURN).map(x => x.net)), back = new Map<string, number>()
   for (const n of gndNets) for (const x of t.flows.get(n)!.outs) { const f = byRef.get(x.ref), l = nets(f); if (/^(Q|T|M)\d/.test(x.ref) && l.length === 3 && l.filter(m => gndNets.has(m)).length === 2) back.set(x.ref, Math.max(back.get(x.ref) ?? 0, t.flows.get(n)!.outs.filter(y => y.ref === x.ref).reduce((k, y) => k + y.amps, 0))) }

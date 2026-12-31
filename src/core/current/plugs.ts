@@ -32,7 +32,7 @@ export interface PlugRow {
 }
 
 const PROTECT = /TVS|ESD|SM[ABCF8]J?\d|SMDJ|P6KE|1\.5KE|PESD|USBLC|SRV05|SM712/i, ZENER = /ZENER|BZ[TXV]|MMSZ|1N47/i
-export interface Link { f: Footprint[]; to: number; drop: number; kind: 'direkt' | 'diode' | 'transistor' | 'widerstand' }
+export interface Link { f: Footprint[]; to: number; drop: number; kind: 'direkt' | 'diode' | 'transistor' | 'widerstand' | 'intern' }
 /** Teile, durch die der Strom einer Schiene unverändert weiterfließt: Sicherung, Drossel, Messwiderstand, Diode, Verpolschutz, Lastschalter */
 export function linksOf(s: Stages): (n: number) => Link[] {
   const { c, at, role, low } = s, busy = new Set([...s.trafos.flatMap(t => t.fets), ...s.bridges.flatMap(b => b.legs).concat(s.bucks, s.trafos.flatMap(t => t.legs ?? [])).flatMap(l => [...l.ups, ...l.los]), ...s.lows.flatMap(l => l.f)])
@@ -73,7 +73,7 @@ export function linksOf(s: Stages): (n: number) => Link[] {
         add(f, m, bjt ? 0.7 : 0, 'transistor'); continue
       }
       // Eingebauter Regler oder Referenzausgang, der weitere Bausteine versorgt
-      if (c.isIC(f) && r.some(s.supply) && !s.regs.some(x => x.f === f) && l.filter(m => role(f, m).some(s.supply)).sort((a, b) => role(f, b).filter(s.supply).length - role(f, a).filter(s.supply).length)[0] === n) for (const m of l) if (m !== n && role(f, m).some(x => /^(V?REF(_?OUT)?|VREG(_?V?OUT)?|REGOUT|INTVCC)$/.test(x)) && at(m).some(x => c.isIC(x) && role(x, m).some(s.supply))) add(f, m, 0, 'transistor')
+      if (c.isIC(f) && r.some(s.supply) && !s.regs.some(x => x.f === f) && l.filter(m => role(f, m).some(s.supply)).sort((a, b) => role(f, b).filter(s.supply).length - role(f, a).filter(s.supply).length)[0] === n) for (const m of l) if (m !== n && role(f, m).some(x => /^(V?REF(_?OUT)?|VREG(_?V?OUT)?|REGOUT|INTVCC)$/.test(x)) && at(m).some(x => c.isIC(x) && role(x, m).some(s.supply))) add(f, m, 0, 'intern')
       if (c.isIC(f) && /TPS22\d|SY6280|MIC20\d\d|AP2[12]\d\d|NCP38\d|TPS20\d\d|TPS259\d/.test(s.text(f)) && r.some(x => /^V?IN\d?$/.test(x))) for (const m of l) if (role(f, m).some(x => /^V?OUT\d?$/.test(x))) add(f, m, 0, 'transistor')
     }
     const res = [...out.values()]; memo.set(n, res); return res
