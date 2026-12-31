@@ -77,7 +77,7 @@ export function setupLiveView(getWin: () => BrowserWindow | null, file: string, 
       if (!to) return { why: 'Das Projekt hat noch keine Datei; path angeben.' }
       if (!path && r.locked) return { why: r.locked }
       const done = await files.save(to, r.text, had(to))
-      if ('why' in done) { if (done.lost) await ask(id, { op: 'told', text: `Claude wollte speichern. ${done.why}` }).catch(() => undefined); return { why: done.why } }
+      if ('why' in done) { if (done.lost) await ask(id, { op: 'told', text: `{KI} wollte speichern. ${done.why}` }).catch(() => undefined); return { why: done.why } }
       await ask(id, { op: 'saved', path: to, key: r.key, before: done.before })
       return { file: to }
     },

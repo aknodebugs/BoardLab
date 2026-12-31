@@ -1,8 +1,8 @@
 // „KI verbinden (MCP)" im Hauptprozess: verbindet claudeConnect.ts mit dem Fenster (claudeDialog.tsx).
 // Die Oberfläche nennt nur, was getan werden soll – Pfade und Startbefehl bestimmt immer der Hauptprozess.
 //
-// Zum Testen: BOARDLAB_CLAUDE_HOME=<Ordner> nimmt diesen Ordner als Benutzerprofil (…\AppData\Roaming\Claude, .claude.json);
-// die echten Einstellungen von Claude bleiben dann unberührt.
+// Zum Testen: BOARDLAB_CLAUDE_HOME=<Ordner> nimmt diesen Ordner als Benutzerprofil (…\AppData\Roaming\Claude, .claude.json, .codex …);
+// die echten Einstellungen der KI-Programme bleiben dann unberührt.
 import { app, clipboard, dialog, ipcMain, shell, type BrowserWindow } from 'electron'
 import { copyFile } from 'node:fs/promises'
 import { homedir } from 'node:os'
@@ -10,12 +10,17 @@ import { join } from 'node:path'
 import { findClaude } from '../assistant/claude'
 import { isFile } from '../net/programs'
 import { homeDir, readJson, replaceFile } from '../net/heim'
+import { CLIENT_IDS } from '../net/kiProgramme'
+import { type AccessState, holdAccess, type Saved, startHttp } from './httpAnschluss'
 import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, refreshBridge, serverEntry, setupText, snippet, testClaude, type ClientId, type Places } from './claudeConnect'
+
+/** Stand der Adresse für das Fenster; url '' = läuft hier nicht */
+export type { AccessState }
 
 export function setupClaude(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
   const places = (): Places => {
     const test = process.env.BOARDLAB_CLAUDE_HOME, own = readSettings().claudePath
-    const env = test ? { ...process.env, USERPROFILE: test, HOME: test, APPDATA: join(test, 'AppData', 'Roaming'), LOCALAPPDATA: join(test, 'AppData', 'Local'), CLAUDE_CONFIG_DIR: test } : process.env
+    const env = test ? { ...process.env, USERPROFILE: test, HOME: test, APPDATA: join(test, 'AppData', 'Roaming'), LOCALAPPDATA: join(test, 'AppData', 'Local'), CLAUDE_CONFIG_DIR: test, CODEX_HOME: undefined, COPILOT_HOME: undefined, GEMINI_CLI_HOME: undefined } : process.env
     return { env, home: test || homedir(), claudeExe: findClaude(typeof own === 'string' ? own : undefined, env), dataDir: test ? join(test, 'BoardLab') : app.getPath('userData') }
   }
   const direct = () => serverEntry({ packaged: app.isPackaged, execPath: process.execPath, resourcesPath: process.resourcesPath, projectDir: app.getAppPath() })
@@ -39,14 +44,14 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
   if (app.isPackaged && isFile(bundled())) void refreshBridge(bundled(), bridgeDir(), places()).catch(e => console.error('Vermittler:', e))
   /** .mcpb-Datei: installiert neben dem Server, in der Entwicklung die zuletzt gebaute */
   const bundle = () => app.isPackaged ? join(process.resourcesPath, 'mcp', 'BoardLab-Claude.mcpb') : join(app.getAppPath(), 'dist', `BoardLab-Claude-${app.getVersion()}.mcpb`)
-  const idOf = (v: unknown): ClientId => { if (v !== 'desktop' && v !== 'code' && v !== 'antigravity') throw new Error('Unbekanntes Programm'); return v }
+  const idOf = (v: unknown): ClientId => { const id = CLIENT_IDS.find(x => x === v); if (!id) throw new Error('Unbekanntes Programm'); return id }
   /** Nur diese Dateien darf die Oberfläche im Explorer zeigen oder öffnen */
   const known = new Set<string>()
   let saved = ''
 
   ipcMain.handle('claude:status', async () => {
     const s = await claudeStatus(places(), entry(), bundle(), direct())
-    for (const f of [...s.desktop.files, ...s.code.files, ...s.antigravity.files]) known.add(f)
+    for (const id of CLIENT_IDS) for (const f of s[id].files) known.add(f)
     return s
   })
   const remember = <T extends { backups: string[] }>(r: T) => { for (const f of r.backups) known.add(f); return r }
@@ -63,6 +68,24 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
   })
   /** Für andere Programme: Abschnitt oder fertiger Auftrag an die KI in die Zwischenablage; zurück kommt der Text zum Ansehen */
   ipcMain.handle('claude:copy', async (_e, how: unknown) => { const c = await choose(places()), text = how === 'auftrag' ? setupText(c.entry) : snippet(c.entry); await clipboard.writeText(text); return { text, ...(c.note ? { note: c.note } : {}) } })
+
+  // Adresse statt Programmstart (httpAnschluss.ts): aus, bis der Nutzer es einschaltet. Anschluss und Kennung bleiben gleich, sonst stimmte
+  // der Eintrag im anderen Programm nach jedem Start nicht mehr. Die Kennung verlässt den Hauptprozess nur über die Zwischenablage.
+  const accessFile = () => join(homeDir(places().env), 'adresse.json')
+  const read = (): Saved => { const s = readJson<Partial<Saved>>(accessFile()); return { on: s?.on === true, port: Number.isInteger(s?.port) && s!.port! > 1023 && s!.port! < 65536 ? s!.port! : 0, key: typeof s?.key === 'string' && s.key.length >= 32 ? s.key : '' } }
+  const access = holdAccess({
+    read, save: s => replaceFile(accessFile(), JSON.stringify(s)),
+    start: s => { const p = places(); return startHttp({ entry: direct(), env: p.env, cwd: p.home, key: s.key, port: s.port, valid: () => { const now = read(); return now.on && now.key === s.key } }) }
+  })
+  ipcMain.handle('claude:access', async (_e, how: unknown) => how === 'an' || how === 'aus' || how === 'neu' ? access.turn(how) : (await access.ready, access.state()))
+  ipcMain.handle('claude:accessCopy', async (_e, what: unknown) => {
+    const s = read(), { url } = access.state()
+    if (!url || !s.key) return false
+    await clipboard.writeText(what === 'kennung' ? s.key : what === 'adresse' ? url : JSON.stringify({ mcpServers: { boardlab: { type: 'http', url, headers: { Authorization: 'Bearer ' + s.key } } } }, null, 2))
+    return true
+  })
+  app.on('will-quit', () => { void access.close() })
+
   ipcMain.handle('claude:test', (_e, id: unknown) => testClaude(idOf(id), places()))
   ipcMain.handle('claude:reveal', (_e, file: unknown) => { if (typeof file === 'string' && known.has(file) && isFile(file)) { shell.showItemInFolder(file); return true } return false })
   ipcMain.handle('claude:saveBundle', async () => {

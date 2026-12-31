@@ -19,7 +19,7 @@ import { Asked } from './workerJob'
 import { fmt } from './util'
 
 /** Diese Angaben ändern nichts an den erzeugten Dateien */
-const BESIDE = new Set<string>(['titleBlock', 'release', 'signoff', 'edited', 'approvals', 'bringup', 'bench', 'thermalMeasure', 'fabCompare', 'mates', 'models3d', 'stepData', 'footprints'])
+const BESIDE = new Set<string>(['titleBlock', 'release', 'signoff', 'edited', 'approvals', 'bringup', 'bench', 'thermalMeasure', 'fabCompare', 'mates', 'models3d', 'freeBodies', 'stepData', 'footprints'])
 const LOOKS = new Set<string>(['models', 'found', 'body', 'solids', 'drawn', 'height', 'loss'])
 /** Gilt ein Ergebnis noch? Verglichen wird, was in die Dateien eingeht; Bearbeiten ersetzt nur die geänderten Teile. */
 export function sameForFab(a: Board, b: Board): boolean {

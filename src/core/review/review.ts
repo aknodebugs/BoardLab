@@ -26,6 +26,7 @@ import { regRow, vrefOf } from '../sim/models'
 import { parseHenry } from '../circuit/values'
 import { wiringRules } from './wiring'
 import { isSolidState } from './coil'
+import { printedOnly } from '../drawnParts'
 import { chipReview } from './chipReview'
 import { VALUE_INFO, valueRules } from './valueRules'
 import { GATE_INFO, gateRules } from './gateRules'
@@ -566,6 +567,14 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   // ---------- Chip für Chip: jeder Anschluss gegen die Regel für seine Funktion (Tabelle: chipReview.ts) ----------
   guard('Prüfung Chip für Chip', () => chipReview(board, { volts, done: out }).findings)
 
+  // ---------- Teile, die nur im Bestückungsdruck stehen: Bisher wusste keine Prüfung von ihnen ----------
+  guard('Nur aufgedruckte Teile', () => {
+    for (const d of printedOnly(board)) {
+      const bar = d.what === 'bar', name = bar ? `„${d.text[0]}"` : d.ref
+      add('info', 'print-only', `${name} ist nur aufgedruckt, kein Bauteil`, `${name}${bar ? '' : ` („${d.text.join(' · ')}")`} fehlt in Stückliste, Prüfung und Wärmerechnung${d.unsized ? '. Der Querschnitt steht nicht dabei, darum zeigt ihn auch die 3D-Ansicht nicht' : '; die 3D-Ansicht zeigt eine Ersatzdarstellung mit geschätzter Höhe'}. Im Schaltplan als Bauteil anlegen${bar ? '' : ', mit Anschlüssen und Wert,'} oder bei der Bestellung von Hand ergänzen.`, 'Bestückungsdruck', [], d.at)
+    }
+  })
+
   // ---------- Spannungen: was hergeleitet wurde (zum Nachprüfen) ----------
   {
     const derived = [...volts].filter(([, x]) => x.derived), vt = (v: number) => `${(Math.round(v * 100) / 100).toString().replace('.', ',')} V`
@@ -592,6 +601,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
 
 /** Je Regel: was verglichen wird und mit welcher Grenze; die Quelle steht am Befund */
 export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
+  'print-only': ['Umrisse mit Bezeichner und Kernform sowie Stromschienen im Bestückungsdruck', 'jedes davon ist auch als Bauteil angelegt'],
   ...VALUE_INFO, ...STAGE_INFO, ...GUARD_INFO, ...THRESHOLD_INFO, ...GATE_INFO, ...PLUG_INFO, ...PIN_INFO, ...SYSTEM_INFO,
   'usbc-cc': ['Abschluss der beiden CC-Pins jeder USB-C-Buchse', 'Rd 5,1 kΩ ± 10 % je Pin nach GND, als Quelle Rp nach Tabelle, oder ein Controller'],
   'i2c-pullup': ['Widerstände von SDA und SCL zur Versorgung', 'mindestens (VDD − 0,4 V) / 3 mA; Hinweis ab 20 kΩ'],

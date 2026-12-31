@@ -4,9 +4,9 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 ## Inhalt
 
-**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Online-Abfragen ausschalten](#t-offline) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
+**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Online-Abfragen ausschalten](#t-offline) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
-**EasyEDA:** [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA mit KI: Claude oder Antigravity entwirft, BoardLab prüft](#t-easyeda-ki) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen)
+**EasyEDA:** [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA mit KI: Die KI entwirft, BoardLab prüft](#t-easyeda-ki) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen)
 
 **Ansicht:** [Mehrere Platinen zusammenstecken](#t-system) · [3D-Ansicht](#t-view) · [Aussehen und Aufbau der Platine](#t-view-board) · [Beschriftung in der Ansicht: alle Texte in einer Liste](#t-view-labels) · [Echte 3D-Modelle automatisch zuordnen](#t-auto-models) · [3D-Modell für Fusion 360 & Co. (STEP)](#t-step-export) · [Gehäuse zum Drucken](#t-case)
 
@@ -114,23 +114,23 @@ Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprü
 <a id="t-assistant"></a>
 ### Assistent: in Worten sagen, was gebaut werden soll
 
-*Feld links unten. Von hier verbindest du Claude oder Antigravity, oder du chattest mit einer KI auf deinem Rechner. Ohne API-Schlüssel und ohne Abrechnung je Aufruf.*
+*Feld links unten. Von hier verbindest du deine KI (ChatGPT, Claude, Gemini, Copilot und andere), oder du chattest mit einer KI auf deinem Rechner. Ohne API-Schlüssel und ohne Abrechnung je Aufruf.*
 
-Der Assistent sitzt links unter der Schrittleiste. Du schreibst, was du brauchst – „Baue eine Platine mit ESP32-S3, USB-C und 3,3-V-Regler", „Prüfe Schaltplan und Layout", „Verlege alle offenen Verbindungen" – und Claude erledigt es mit denselben Werkzeugen, die du auch von Hand bedienst. Jeder Schritt erscheint sofort in der App.
+Der Assistent sitzt links unter der Schrittleiste. Du schreibst, was du brauchst – „Baue eine Platine mit ESP32-S3, USB-C und 3,3-V-Regler", „Prüfe Schaltplan und Layout", „Verlege alle offenen Verbindungen" – und die KI erledigt es mit denselben Werkzeugen, die du auch von Hand bedienst. Jeder Schritt erscheint sofort in der App.
 
 ![Der Assistent, bereit für Aufträge](img/assistant.jpg)
 *Der Assistent, bereit für Aufträge*
 
-**1** Kopfzeile: grüner Punkt = bereit oder über MCP verbunden; „Neu" beginnt ein neues Gespräch, der Pfeil macht das Fenster groß · **2** Vorschläge zum Anklicken · **3** Eingabe: Enter sendet, Umschalt+Enter macht eine neue Zeile · **4** Wer antwortet: Claude oder eine lokale KI, daneben das Modell · **5** Senden – während der Arbeit steht hier „Anhalten" · **6** Die Änderungen erscheinen hier, während Claude arbeitet
+**1** Kopfzeile: grüner Punkt = bereit oder über MCP verbunden; „Neu" beginnt ein neues Gespräch, der Pfeil macht das Fenster groß · **2** Vorschläge zum Anklicken · **3** Eingabe: Enter sendet, Umschalt+Enter macht eine neue Zeile · **4** Wer antwortet: ein verbundenes Programm oder eine lokale KI, daneben das Modell · **5** Senden – während der Arbeit steht hier „Anhalten" · **6** Die Änderungen erscheinen hier, während die KI arbeitet
 
 #### Zwei Wege
 
-- **In Claude schreiben:** **KI verbinden (MCP) …** trägt BoardLab einmal in Claude oder Antigravity ein. Danach schreibst du dort, und BoardLab arbeitet hier sichtbar mit. Ist das Programm verbunden, steht das im Feld.
+- **In deinem KI-Programm schreiben:** **KI verbinden (MCP) …** trägt BoardLab dort einmal ein. Danach schreibst du dort, und BoardLab arbeitet hier sichtbar mit. Ist das Programm verbunden, steht das im Feld.
 - **Hier schreiben:** Unten auf **Lokal** umschalten, dann antwortet ein Modell auf deinem Rechner. Mit Claude geht der Chat hier nur, wenn das Programm **Claude Code** auf diesem Rechner schon mit deinem Abo angemeldet ist. BoardLab erkennt das von selbst, der Punkt neben „Assistent" wird grün.
 
 #### Was kostet das?
 
-Nichts extra. Der Assistent benutzt **kein API-Konto**, sondern dein vorhandenes Claude-Abo – genauso, als würdest du in der Claude-App schreiben. Die Nutzung zählt zu deinem Abo-Kontingent.
+Nichts extra. Lokale Modelle kosten nichts, ein verbundenes Programm benutzt dein Konto dort. Antwortet hier **Claude**, benutzt der Assistent **kein API-Konto**, sondern dein vorhandenes Claude-Abo. Die Nutzung zählt zu deinem Abo-Kontingent.
 
 - BoardLab entfernt vor jedem Start alle API-Schlüssel aus der Umgebung des Programms.
 - Meldet Claude Code trotzdem eine Abrechnung über einen API-Schlüssel, bricht BoardLab das Gespräch sofort ab.
@@ -155,114 +155,128 @@ Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**
 
 > 💡 **Tipp:** Ohne Internet oder ohne Abo: unten im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").
 
-> 💡 **Tipp:** Wer lieber im Claude-Fenster schreibt, verbindet BoardLab mit einem Klick (siehe „KI verbinden“). Claude arbeitet dann ebenfalls hier im Fenster.
+> 💡 **Tipp:** Wer lieber in seinem KI-Programm schreibt, verbindet es mit einem Klick (siehe „KI verbinden“). Die KI arbeitet dann ebenfalls hier im Fenster.
 
-Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Überblick: so ist BoardLab aufgebaut](#t-start) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Leiterbahnen verlegen](#t-layout-route) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
+Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Überblick: so ist BoardLab aufgebaut](#t-start) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Leiterbahnen verlegen](#t-layout-route) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
 
 <a id="t-claude-connect"></a>
-### KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen
+### KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen
 
-*Ein Klick trägt BoardLab in die Claude-Desktop-App, in Claude Code oder in Google Antigravity ein. Danach schreibst du dort, was du brauchst, BoardLab geht auf, und die KI arbeitet sichtbar darin.*
+*Ein Klick trägt BoardLab in dein KI-Programm ein, egal von welchem Anbieter. Danach schreibst du dort, was du brauchst, BoardLab geht auf, und die KI arbeitet sichtbar darin.*
 
-Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselben Punkt im Assistenten oder **Strg+K** → „KI verbinden". Es gilt dein Konto bei dem Programm, bei Claude genügt das Abo. Node oder andere Zusatzprogramme brauchst du nicht.
+Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselben Punkt im Assistenten oder **Strg+K** → „KI verbinden". Es gilt dein Konto bei dem Programm, einen API-Schlüssel verlangt BoardLab nicht. Node oder andere Zusatzprogramme brauchst du nicht.
 
 #### So geht es
 
-1. Bei deinem Programm (**Claude-Desktop-App**, **Google Antigravity** oder **Claude Code**) auf **Verbinden** klicken. Vorher steht da, was genau geändert wird.
-2. Das Programm ganz beenden – bei Claude mit Rechtsklick auf das Symbol neben der Uhr, **Beenden** – und neu starten.
+1. Bei deinem Programm auf **Verbinden** klicken, oder oben auf **Alle verbinden**. Unter **Was wird geändert?** steht vorher genau, was eingetragen wird.
+2. Das Programm ganz beenden – manche laufen neben der Uhr weiter, dort mit Rechtsklick **Beenden** – und neu starten.
 3. Dort schreiben: „Öffne in BoardLab die Beispielplatine demo und prüfe sie."
 
-- BoardLab ändert nur den Eintrag „boardlab". Bei der Desktop-App und bei Antigravity wird die alte Datei vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.
-- Unter dem Eintrag steht, ob sich das Programm schon gemeldet hat: „Wartet auf …“ oder „hat sich gemeldet, 15:04“. Erst dann sitzt alles.
+- BoardLab ändert nur den Eintrag „boardlab". Andere Server, eigene Angaben und Kommentare bleiben stehen. Die alte Datei wird vorher mit Datum daneben gesichert; ist sie beschädigt, ändert BoardLab nichts und nennt die Stelle.
+- Unter dem Eintrag steht, ob sich das Programm schon gemeldet hat: „Wartet auf …“ oder „hat sich gemeldet, 15:04“. „verbunden“ steht erst da, wenn die Sitzung sicher aus diesem Eintrag kommt. Bei Einträgen früherer Fassungen hilft dafür „Eintrag ergänzen“.
 - **Verbindung prüfen** startet genau den eingetragenen Befehl und nennt die Zahl der Werkzeuge.
 - **Trennen** entfernt nur den Eintrag von BoardLab.
 - Ein vorhandener anderer Eintrag „boardlab" wird angezeigt und nur nach einem Klick ersetzt.
-- **Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem Claude arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update Claude neu starten. Steht dort „Hilfsprogramm fehlt“, legt **Verbindung reparieren** es wieder hin.
-- Was Claude ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt Claude den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.
-- Speichern darf Claude im Ordner der geöffneten Platine und in „Dokumente\BoardLab". Weitere Ordner gibst du im Dialog frei.
+- **Verbindung haltbar machen**: Ein Update beendet alle Teile von BoardLab, auch den, mit dem die KI arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Neue Verbindungen haben es von Anfang an; bei älteren fragt BoardLab einmal. Lässt Windows das Hilfsprogramm nicht zu, sagt BoardLab das – dann nach jedem Update das KI-Programm neu starten. Steht dort „Hilfsprogramm fehlt“, legt **Verbindung reparieren** es wieder hin.
+- Was die KI ändert, wird nach jedem Schritt gesichert. Nach einem Absturz geht es dort weiter; aus einem beendeten Gespräch holt sie den Stand auf Wunsch zurück („öffne den letzten nicht gespeicherten Stand"). Aufgehoben wird er 14 Tage.
+- Speichern darf die KI im Ordner der geöffneten Platine und in „Dokumente\BoardLab". Weitere Ordner gibst du bei dem Programm unter **Ordner und Eintrag** frei.
 
-**Anderes Programm**, zum Beispiel Cursor: **Auftrag an die KI kopieren** und dort in eine Unterhaltung einfügen. Die KI liest in ihrer eigenen Anleitung nach, zeigt dir die Änderung und trägt BoardLab nach deinem Ja selbst ein. **Nur den Eintrag** kopiert den Abschnitt zum Einfügen von Hand. Danach das Programm neu starten. Mit solchen Programmen ist BoardLab nicht erprobt.
+**Steht dein Programm nicht dabei:** **Auftrag an die KI kopieren** und dort in eine Unterhaltung einfügen. Die KI liest in ihrer eigenen Anleitung nach, zeigt dir die Änderung und trägt BoardLab nach deinem Ja selbst ein. **Nur den Eintrag** kopiert den Abschnitt zum Einfügen von Hand. Danach das Programm neu starten. Mit solchen Programmen ist BoardLab nicht erprobt.
 
-Die Hilfe spricht im Folgenden von Claude. Antigravity und andere Programme benutzen dieselben Werkzeuge; die Leiste oben nennt das Programm, das gerade arbeitet.
+#### Welche Programme
 
-#### Was Claude damit kann
+- **ChatGPT und Codex:** die ChatGPT-App für den Rechner, die Kommandozeile Codex und die Codex-Erweiterung im Editor. Alle drei lesen laut Anleitung von OpenAI dieselbe Datei.
+- **Antigravity, Claude-Desktop-App, Claude Code, Gemini CLI.**
+- **VS Code mit Copilot:** auch die Kommandozeile von Copilot.
+- **Cursor.**
+- **LM Studio:** Modelle auf deinem Rechner, ohne Konto. Das Modell muss Werkzeuge benutzen können und ein großes Kontextfenster haben. Für Ollama gibt es den Assistenten hier unter **Lokal**.
+
+Erprobt ist BoardLab mit den Programmen von Claude und mit Antigravity. Bei den übrigen stehen Ort und Form des Eintrags so in der Anleitung des Herstellers (nachgelesen am 31.12.2026). Ob es klappt, siehst du an „hat sich gemeldet“.
+
+**ChatGPT im Browser und am Handy** geht nicht: Dort kann kein Programm auf deinem Rechner gestartet werden. Es bräuchte eine Adresse im Internet, über die deine Platinendaten liefen. Das richtet BoardLab nicht ein.
+
+#### Adresse statt Programmstart
+
+Verlangt ein Programm eine Adresse (MCP über HTTP), schaltest du unten im Fenster **Adresse auf diesem Rechner** ein und kopierst den Eintrag. Von Haus aus ist sie aus. Sie gilt nur auf diesem Rechner, nur mit der Zugangskennung und nur, solange BoardLab offen ist. **Neue Adresse und Kennung** macht alte Einträge ungültig. Gib den Eintrag nicht weiter.
+
+#### Was die KI damit kann
 
 - Platinen in allen Formaten öffnen, die BoardLab liest, und sie als Bild ansehen: Lagen, Bezeichner, offene Verbindungen, mit Maßstab.
 - Prüfen, rechnen, simulieren, verlegen und Fertigungsdaten schreiben.
-- Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt Claude sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn Claude die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.
-- PDF-Datenblätter liest Claude nur aus freigegebenen Ordnern.
-- Einen Arduino-Sketch auf der Schaltung prüfen: Pins gegen Netze, Fehler, serielle Ausgabe. Den Sketch in deinem Fenster liest Claude nicht, weil darin oft Zugangsdaten stehen; gib ihn im Gespräch oder als Datei. Auf den Controller überträgt Claude nichts.
+- Deine Originaldateien bleiben unverändert. Änderungen landen erst beim Speichern in einer `.boardlab`-Datei. Hast du diese inzwischen in BoardLab gespeichert, überschreibt die KI sie nicht ungefragt. Umgekehrt fragt **Strg+S**, wenn die KI die offene Datei inzwischen gespeichert hat: als Kopie speichern, neu laden oder überschreiben.
+- PDF-Datenblätter liest die KI nur aus freigegebenen Ordnern.
+- Einen Arduino-Sketch auf der Schaltung prüfen: Pins gegen Netze, Fehler, serielle Ausgabe. Den Sketch in deinem Fenster liest die KI nicht, weil darin oft Zugangsdaten stehen; gib ihn im Gespräch oder als Datei. Auf den Controller überträgt sie nichts.
 - Netzwerkpfade der Form `\\Rechner\Freigabe` öffnet es nicht. Als Laufwerk verbundene Ordner gehen.
 
 > 💡 **Tipp:** Ist EasyEDA Pro installiert, arbeitet die KI auf Wunsch dort und prüft mit BoardLab. Wie das geht, steht unter „EasyEDA mit KI“.
 
-#### Zweiter Weg für Claude: Datei zum Doppelklicken
+#### Nur für die Claude-Desktop-App: Datei zum Doppelklicken
 
 Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erweiterung, auch auf einem Rechner ohne BoardLab. Auf einem Rechner nur einen der beiden Wege benutzen, sonst erscheinen alle Werkzeuge doppelt.
 
-Beginnt Claude ein Projekt und BoardLab ist zu, geht es von selbst auf. Ist dein Projekt schon offen, fragt die Leiste oben, ob Claude daran mitarbeiten darf (siehe „Mit Claude gemeinsam arbeiten“).
+Beginnt die KI ein Projekt und BoardLab ist zu, geht es von selbst auf. Ist dein Projekt schon offen, fragt die Leiste oben, ob sie daran mitarbeiten darf (siehe „Mit der KI gemeinsam arbeiten“).
 
-> ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was Claude von einer Platine liest, wird aber wie jede Nachricht im Gespräch an Claude übertragen, bei einem anderen Programm an dessen Anbieter.
+> ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was die KI von einer Platine liest, wird aber wie jede Nachricht im Gespräch an ihren Anbieter übertragen. Nur Modelle auf deinem Rechner behalten alles hier.
 
-Siehe auch: [EasyEDA mit KI: Claude oder Antigravity entwirft, BoardLab prüft](#t-easyeda-ki) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
+Siehe auch: [EasyEDA mit KI: Die KI entwirft, BoardLab prüft](#t-easyeda-ki) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
 
 <a id="t-claude-live"></a>
-### Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten
+### Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten
 
-*Du schreibst in Claude, und Claude arbeitet an der Platine in diesem Fenster. Du siehst jeden Schritt und kannst gleichzeitig selbst ändern.*
+*Du schreibst in deinem KI-Programm, und die KI arbeitet an der Platine in diesem Fenster. Du siehst jeden Schritt und kannst gleichzeitig selbst ändern.*
 
-Ist noch kein Projekt offen, legt Claude sofort los. Ist schon eines offen, fragt die Leiste oben: **Erlauben** lässt Claude daran mitarbeiten, es also lesen, ändern und in seine Datei speichern. Möchte Claude nur ein anderes Projekt öffnen, gilt das Ja einmal und nur dafür: Das offene Projekt liest und ändert es damit nicht. Mit **Eigene Kopie** bleibt dein Projekt unberührt, und Claude arbeitet daneben. Ohne deinen Klick liest und ändert Claude nichts.
+Ist noch kein Projekt offen, legt die KI sofort los. Ist schon eines offen, fragt die Leiste oben: **Erlauben** lässt sie daran mitarbeiten, es also lesen, ändern und in seine Datei speichern. Möchte sie nur ein anderes Projekt öffnen, gilt das Ja einmal und nur dafür: Das offene Projekt liest und ändert sie damit nicht. Mit **Eigene Kopie** bleibt dein Projekt unberührt, und die KI arbeitet daneben. Ohne deinen Klick liest und ändert sie nichts. In der Leiste steht der Name des Programms, das gerade arbeitet.
 
-- Jede Änderung von Claude ist ein Schritt, den **Strg+Z** zurücknimmt.
+- Jede Änderung der KI ist ein Schritt, den **Strg+Z** zurücknimmt.
 - Bei langen Schritten siehst du die Platine wachsen. Das ist nur eine Anzeige: **Strg+S** speichert deinen Stand, und ein Klick oder eine Taste im Layout oder Schaltplan blendet sie aus.
-- Änderst du etwas, während Claude rechnet, gilt deine Änderung. Claude rechnet dann mit deinem Stand noch einmal.
-- Öffnest du ein anderes Projekt, hört Claude auf und fragt neu.
-- Möchte Claude dein Projekt durch ein anderes ersetzen, fragt es jedes Mal eigens, auch wenn es schon mitarbeitet. Ein Projekt, das es selbst angelegt oder geöffnet hat, ersetzt es ohne Frage. Danach steht rechts oben **Zurückholen**.
-- Speichert Claude, schreibt es in die Datei dieses Projekts. **Strg+S** schreibt in dieselbe. **Strg+Z** holt eine Datei nicht zurück, darum hebt BoardLab vor Claudes erstem Speichern die Fassung davor auf. Du findest sie in der **Ablage** oben neben „Öffnen“ und auf der Startseite. Die zehn jüngsten bleiben. Lässt sie sich nicht aufheben, speichert Claude nicht.
-- Sind mehrere Fenster offen, fragt Claude in dem, das du zuletzt benutzt hast.
-- Schließt du das Fenster, arbeitet Claude mit dem letzten Stand als eigene Kopie weiter.
-- Ist die Mitarbeit vorbei, schreibt Claude nicht mehr in deine Datei. Seine Kopie bekommt beim Speichern einen neuen Namen.
-- Wartet auf der Startseite noch nicht gespeicherte Arbeit, fragt Claude ebenfalls. Setzt es ein anderes Projekt an die Stelle eines nicht gespeicherten, liegt das bisherige danach auf der Startseite zum Zurückholen bereit.
+- Änderst du etwas, während die KI rechnet, gilt deine Änderung. Sie rechnet dann mit deinem Stand noch einmal.
+- Öffnest du ein anderes Projekt, hört die KI auf und fragt neu.
+- Möchte die KI dein Projekt durch ein anderes ersetzen, fragt sie jedes Mal eigens, auch wenn sie schon mitarbeitet. Ein Projekt, das sie selbst angelegt oder geöffnet hat, ersetzt sie ohne Frage. Danach steht rechts oben **Zurückholen**.
+- Speichert die KI, schreibt sie in die Datei dieses Projekts. **Strg+S** schreibt in dieselbe. **Strg+Z** holt eine Datei nicht zurück, darum hebt BoardLab vor ihrem ersten Speichern die Fassung davor auf. Du findest sie in der **Ablage** oben neben „Öffnen“ und auf der Startseite. Die zehn jüngsten bleiben. Lässt sie sich nicht aufheben, speichert die KI nicht.
+- Sind mehrere Fenster offen, fragt die KI in dem, das du zuletzt benutzt hast.
+- Schließt du das Fenster, arbeitet die KI mit dem letzten Stand als eigene Kopie weiter.
+- Ist die Mitarbeit vorbei, schreibt die KI nicht mehr in deine Datei. Ihre Kopie bekommt beim Speichern einen neuen Namen.
+- Wartet auf der Startseite noch nicht gespeicherte Arbeit, fragt die KI ebenfalls. Setzt sie ein anderes Projekt an die Stelle eines nicht gespeicherten, liegt das bisherige danach auf der Startseite zum Zurückholen bereit.
 
-Die Erlaubnis gilt für dieses Projekt, bis du **Mitarbeit beenden** klickst, das Fenster schließt oder das Gespräch in Claude endet. In Claude genügt: „Arbeite an meiner offenen Platine“ oder, mit einem ausgewählten Bauteil, „Dreh dieses Bauteil“.
+Die Erlaubnis gilt für dieses Projekt, bis du **Mitarbeit beenden** klickst, das Fenster schließt oder das Gespräch dort endet. Im KI-Programm genügt: „Arbeite an meiner offenen Platine“ oder, mit einem ausgewählten Bauteil, „Dreh dieses Bauteil“.
 
-![Claude baut eine Platine, das Fenster zeigt jeden Schritt](img/claude-live.jpg)
-*Claude baut eine Platine, das Fenster zeigt jeden Schritt*
+![Die KI baut eine Platine, das Fenster zeigt jeden Schritt](img/claude-live.jpg)
+*Die KI baut eine Platine, das Fenster zeigt jeden Schritt*
 
-**1** Was Claude gerade tut · **2** Hinweis an Claude, Pause, Anhalten · **3** Die zehn Stufen: Haken heißt fertig, hervorgehoben ist die laufende
+**1** Welche KI arbeitet und was sie gerade tut · **2** Hinweis an die KI, Pause, Anhalten · **3** Die zehn Stufen: Haken heißt fertig, hervorgehoben ist die laufende
 
 #### Stufen
 
-Ein Entwurf aus einem Wunsch läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Arbeitet Claude an einer geöffneten Platine, fehlt die Leiste. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.
+Ein Entwurf aus einem Wunsch läuft durch zehn Stufen, von den Anforderungen bis zur Freigabe für die Fertigung. Arbeitet die KI an einer geöffneten Platine, fehlt die Leiste. Er kann auch zurückspringen, zum Beispiel wenn die Kritik eine neue Anordnung verlangt. In schmalen Fenstern steht nur der Name der laufenden Stufe da, die übrigen zeigt die Maus. Wächst die Platine, passt sich der Ausschnitt an.
 
 #### Eingreifen
 
-- **Hinweis an Claude**: eintippen und mit Enter senden. Claude liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit. Öffnest du ein anderes Projekt, verschwindet das Feld, bis du Claude auch dort erlaubst.
+- **Hinweis an die KI**: eintippen und mit Enter senden. Sie liest ihn vor dem nächsten Schritt. Was du in Layout oder Schaltplan ausgewählt hast, geht mit. Öffnest du ein anderes Projekt, verschwindet das Feld, bis du die KI auch dort erlaubst.
 - **Pause** lässt den laufenden Schritt zu Ende gehen und hält den nächsten an.
-- **Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt. Eine Rückfrage, die gerade in Claude offen steht, wird zurückgezogen.
-- Pause und Anhalten gelten, bis du **Fortsetzen** klickst, auch wenn BoardLab bei Claude dazwischen neu startet. Schließt du vorher das Fenster, kann dort niemand mehr fortsetzen: Claude soll dich dann erst im Gespräch fragen, bevor es weitermacht.
+- **Anhalten** bricht sofort ab. Die Platine steht dann wie vor diesem Schritt. Eine Rückfrage, die dort gerade offen steht, wird zurückgezogen.
+- Pause und Anhalten gelten, bis du **Fortsetzen** klickst, auch wenn die Verbindung dazwischen neu startet. Schließt du vorher das Fenster, kann dort niemand mehr fortsetzen: Die KI soll dich dann erst im Gespräch fragen, bevor sie weitermacht.
 
 #### Nur zusehen
 
-Arbeitet Claude an einer eigenen Kopie, erscheint ein Hinweis mit **Live ansehen**. Änderst du dabei selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Claude übernimmt deine Änderung dann nicht.
+Arbeitet die KI an einer eigenen Kopie, erscheint ein Hinweis mit **Live ansehen**. Änderst du dabei selbst etwas oder klickst auf **Nicht mehr folgen**, gehört der gezeigte Stand dir. Die KI übernimmt deine Änderung dann nicht.
 
-> ⚠️ **Achtung:** Der gezeigte Stand ist erst in einer Datei, wenn Claude oder du ihn speicherst. Endet die Sitzung vorher, bietet BoardLab **Stand speichern** an.
+> ⚠️ **Achtung:** Der gezeigte Stand ist erst in einer Datei, wenn die KI oder du ihn speicherst. Endet die Sitzung vorher, bietet BoardLab **Stand speichern** an.
 
-> 💡 **Tipp:** Claude und BoardLab brauchen beide die neue Fassung, sonst kann das Fenster nur zusehen. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update Claude neu starten.
+> 💡 **Tipp:** Fenster und Verbindung brauchen beide die neue Fassung, sonst kann das Fenster nur zusehen. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update das KI-Programm neu starten.
 
-Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
+Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
 
 <a id="t-assistant-local"></a>
 ### Lokale KI: Assistent ohne Internet
 
 *Der Assistent läuft auf Wunsch ganz auf deinem Rechner – im Flugzeug, ohne Anmeldung, ohne Kosten. BoardLab prüft die Grafikkarte, schlägt ein passendes Modell vor und richtet alles mit einem Klick ein.*
 
-Unten im Assistenten schaltest du zwischen **Claude** (über dein Abo, braucht Internet) und **Lokal** um. Lokal rechnet ein freies Sprachmodell auf deiner Grafikkarte; Projekte und Gespräche verlassen den Rechner nicht. Die Werkzeuge sind dieselben, jede Änderung bleibt ein Rückgängig-Schritt.
+Unten im Assistenten schaltest du auf **Lokal** um; daneben steht der Weg über ein verbundenes KI-Programm. Lokal rechnet ein freies Sprachmodell auf deiner Grafikkarte; Projekte und Gespräche verlassen den Rechner nicht. Die Werkzeuge sind dieselben, jede Änderung bleibt ein Rückgängig-Schritt.
 
 ![Einrichten: Rechner prüfen, Modell wählen, installieren](img/assistant-local.jpg)
 *Einrichten: Rechner prüfen, Modell wählen, installieren*
 
-**1** Was BoardLab über deinen Rechner weiß: Grafikkarte mit Grafikspeicher, Arbeitsspeicher, freier Platz, ob Ollama schon läuft · **2** Modelle von groß nach klein. „Empfohlen" ist das größte, das ganz auf deine Grafikkarte passt; „vorhanden" ist schon geladen · **3** Ein Klick installiert Ollama (falls nötig), lädt das Modell und misst die Geschwindigkeit · **4** Umschalter Claude / Lokal
+**1** Was BoardLab über deinen Rechner weiß: Grafikkarte mit Grafikspeicher, Arbeitsspeicher, freier Platz, ob Ollama schon läuft · **2** Modelle von groß nach klein. „Empfohlen" ist das größte, das ganz auf deine Grafikkarte passt; „vorhanden" ist schon geladen · **3** Ein Klick installiert Ollama (falls nötig), lädt das Modell und misst die Geschwindigkeit · **4** Umschalter auf Lokal
 
 #### Einmal einrichten
 
@@ -276,7 +290,7 @@ Für die Einrichtung braucht es einmal Internet (das Modell ist 2,5 bis 14 GB gr
 ![Ein Auftrag an das lokale Modell](img/assistant-local-chat.jpg)
 *Ein Auftrag an das lokale Modell*
 
-**1** „Lokal" ist gewählt · **2** Werkzeugaufrufe wie bei Claude – grün heißt erledigt · **3** Gewähltes Modell. Es rechnet auf deinem Rechner, nichts geht ins Internet
+**1** „Lokal" ist gewählt · **2** Werkzeugaufrufe – grün heißt erledigt · **3** Gewähltes Modell. Es rechnet auf deinem Rechner, nichts geht ins Internet
 
 #### Welches Modell?
 
@@ -290,7 +304,7 @@ Für die Einrichtung braucht es einmal Internet (das Modell ist 2,5 bis 14 GB gr
 
 Statt Ollama findet BoardLab auch **LM Studio**, **llama.cpp** und **Jan**, wenn sie mit eingeschaltetem Server laufen. Deren Modelle stehen dann ebenfalls in der Auswahl.
 
-> 💡 **Tipp:** Lokale Modelle sind langsamer und ungenauer als Claude. Kurze, klare Aufträge klappen am besten: „Gib dem Netz GND die Farbe Blau", „Verlege alle offenen Verbindungen", „Wie viele Pads hat +3V3?". Für ganze Entwürfe lieber Claude nehmen.
+> 💡 **Tipp:** Lokale Modelle sind langsamer und ungenauer als die großen Modelle im Internet. Kurze, klare Aufträge klappen am besten: „Gib dem Netz GND die Farbe Blau", „Verlege alle offenen Verbindungen", „Wie viele Pads hat +3V3?". Für ganze Entwürfe lieber eines der großen verbinden.
 
 > ⚠️ **Achtung:** Ein lokales Modell kann sich leichter irren. Ergebnisse wie immer mit **Prüfung** und **Regelprüfung** kontrollieren.
 
@@ -301,7 +315,7 @@ Siehe auch: [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assiste
 
 *Du beschreibst in eigenen Worten, was die Platine können soll. Der Assistent fragt nach, plant, baut Schaltplan und Platine, verlegt, bewertet sich selbst, verbessert in Runden und legt am Ende geprüfte Fertigungsdaten mit Bericht ab.*
 
-Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol oben im Assistenten) das Entwurfsfenster. Das geht mit Claude und mit einem lokalen Modell; ohne Sprachmodell liest BoardLab den Auftrag nach Stichworten und fragt mehr nach.
+Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol oben im Assistenten) das Entwurfsfenster. Das geht mit einem lokalen Modell und mit Claude Code; ohne Sprachmodell liest BoardLab den Auftrag nach Stichworten und fragt mehr nach.
 
 1. Auftrag eintippen, z. B. „ESP32 mit CAN und 2 Relais, 24 V Versorgung“, oder ein Beispiel anklicken.
 2. **Entwerfen.** Fehlt etwas Wichtiges (z. B. die Versorgung), fragt der Assistent nach. Dabei steht, warum er fragt und was jede Antwort bewirkt; sein Vorschlag ist markiert. Antwort anklicken oder selbst schreiben.
@@ -455,7 +469,7 @@ Siehe auch: [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Assiste
 
 Der Knopf **Wissen** oben im Assistenten öffnet die Wissensbasis. Darin stehen 24 geprüfte Themen Grundwissen – von Widerständen, Kondensatoren und Spannungsreglern über Entkopplung, USB, CAN und Motortreiber bis zu Leiterbahnbreite, Abständen, Lagenaufbau, Masseführung, EMV, Thermik, Vias, Fertigungsgrenzen und Bestückung – dazu die ganze BoardLab-Hilfe, deine eigenen Unterlagen und deine Korrekturen.
 
-Bei jeder Frage sucht BoardLab die passenden Abschnitte heraus und legt sie dem Modell vor. So kann auch ein kleines lokales Modell schwierige Fachfragen beantworten oder ein ganzes Projekt verstehen, das du schilderst. Claude nutzt dieselbe Wissensbasis über das Werkzeug „search_knowledge“.
+Bei jeder Frage sucht BoardLab die passenden Abschnitte heraus und legt sie dem Modell vor. So kann auch ein kleines lokales Modell schwierige Fachfragen beantworten oder ein ganzes Projekt verstehen, das du schilderst. Der Assistent mit Claude nutzt dieselbe Wissensbasis über das Werkzeug „search_knowledge“.
 
 ![Wissen des Assistenten: Bestand, Anlernen mit Fortschritt](img/assistant-wissen.jpg)
 *Wissen des Assistenten: Bestand, Anlernen mit Fortschritt*
@@ -481,7 +495,7 @@ Beim Anlernen beantwortet das Modell jede Prüffrage mit der Wissensbasis als Na
 #### Eigene Unterlagen und Korrekturen
 
 - **Eigene Unterlagen:** Text einfügen oder Dateien hinzufügen (PDF-Datenblätter, TXT, Markdown). Lange Texte werden in Abschnitte geteilt. Der Assistent sagt dazu, dass es deine Unterlage ist.
-- **Korrigieren und merken …** unter der letzten Antwort: Schreib, was richtig ist. Die Korrektur hat bei ähnlichen Fragen künftig Vorrang – bei Claude und beim lokalen Modell.
+- **Korrigieren und merken …** unter der letzten Antwort: Schreib, was richtig ist. Die Korrektur hat bei ähnlichen Fragen künftig Vorrang, egal welches Modell hier antwortet.
 - **Nachschlagen ausprobieren** zeigt, welche Abschnitte der Assistent zu einer Frage bekäme.
 
 #### Entscheidungen klar und gegliedert
@@ -511,7 +525,7 @@ Siehe auch: [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Lokales
 
 #### Beispielplatinen
 
-**Demo-Platinen** oben in der Kopfzeile zeigt fertige Entwürfe zum Ausprobieren, vom kleinen WLAN-Sensorknoten bis zur Industriesteuerung mit Ethernet, Relais und getrennten Eingängen. Ein Klick öffnet sie mit Schaltplan und Platine, ein weiterer wechselt zur nächsten. Geänderte Beispiele speicherst du wie jedes Projekt, das Original bleibt erhalten. Auch über **Strg+K** zu finden: „Beispiel öffnen". Claude öffnet sie mit „Öffne die Beispielplatine Industriesteuerung".
+**Demo-Platinen** oben in der Kopfzeile zeigt fertige Entwürfe zum Ausprobieren, vom kleinen WLAN-Sensorknoten bis zur Industriesteuerung mit Ethernet, Relais und getrennten Eingängen. Ein Klick öffnet sie mit Schaltplan und Platine, ein weiterer wechselt zur nächsten. Geänderte Beispiele speicherst du wie jedes Projekt, das Original bleibt erhalten. Auch über **Strg+K** zu finden: „Beispiel öffnen". Eine verbundene KI öffnet sie mit „Öffne die Beispielplatine Industriesteuerung".
 
 > 💡 **Tipp:** Alle Beispiele sind am Rechner geprüft, aber nie gebaut worden. Vor einer Bestellung die Pinbelegungen mit den Datenblättern vergleichen.
 
@@ -612,7 +626,7 @@ Sobald du etwas änderst, erscheint neben dem Projektnamen ein **oranger Punkt**
 2. **Wiederherstellen** öffnet Schaltplan und Platine so, wie sie zuletzt waren.
 3. Mit **Strg+S** als `.boardlab` speichern. Der Punkt verschwindet, die Sicherung wird gelöscht.
 
-- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt Claude ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst. Von Projekten, an denen nur Claude gearbeitet hat, bleiben die fünf jüngsten; fällt eines weg, sagt BoardLab es. An alles kommst du auch bei offenem Projekt: **Ablage** oben neben „Öffnen“ oder mit **Strg+K**. Dort steht auch **Projekt schließen**. Lässt sich ein nicht gespeichertes Projekt nicht beiseitelegen, ersetzt Claude es nicht.
+- Es gibt **eine** Sicherung für das zuletzt geänderte Projekt. Dazu kommt ein eigener Platz für ein **beiseitegelegtes** Projekt: Startest du ein Tutorial mit ungespeicherten Änderungen, liegt dein Projekt dort, bis das Tutorial endet – Änderungen an der Demo und das Speichern berühren es nicht. Stürzt BoardLab vorher ab, steht es als „Beiseitegelegtes Projekt“ auf dem Startbildschirm. Setzt eine KI ein anderes Projekt an die Stelle eines nicht gespeicherten, bleibt das bisherige ebenfalls dort, bis du es zurückholst oder verwirfst. Von Projekten, an denen nur eine KI gearbeitet hat, bleiben die fünf jüngsten; fällt eines weg, sagt BoardLab es. An alles kommst du auch bei offenem Projekt: **Ablage** oben neben „Öffnen“ oder mit **Strg+K**. Dort steht auch **Projekt schließen**. Lässt sich ein nicht gespeichertes Projekt nicht beiseitelegen, ersetzt die KI es nicht.
 - Öffnest du etwas Neues oder schließt du BoardLab, während Änderungen noch nicht gespeichert sind, fragt es: speichern, nicht speichern oder abbrechen. Läuft gerade noch ein Speichern, wartet BoardLab darauf. Antwortet das Laufwerk nicht, sagt BoardLab es nach ein paar Sekunden: Dann kannst du weiter warten, den Stand in die Ablage legen oder abbrechen. Auch bei **Nicht speichern** liegt der Stand danach in der Ablage; die zehn jüngsten davon bleiben.
 - Du kannst BoardLab mehrfach öffnen: Jedes Fenster hat seine **eigene** Sicherung. Schließt oder stürzt eines ab, findet der nächste Start seinen Stand.
 - Stürzt die Oberfläche ab, fragt BoardLab: **Oberfläche neu starten** lädt das Fenster neu, danach steht die Sicherung auf dem Startbildschirm. Von selbst startet nichts neu.
@@ -689,7 +703,7 @@ Schneller geht es mit **Strg+K** und dem Wort `offline`.
 - Updates bei GitHub
 - Ollama und Modelle für die lokale KI
 
-Was schon geladen ist, bleibt nutzbar, Preise und Bestand mit ihrem Datum. Was fehlt, steht als nicht geprüft oder ohne Preis da. Der Schalter gilt auch für Claude, Antigravity und andere Programme, die mit BoardLab arbeiten. Sie können ihn nicht selbst umlegen. Ist dort noch ein älteres BoardLab eingetragen, steht ein Hinweis am Schalter: unter **KI verbinden (MCP)** den Eintrag erneuern.
+Was schon geladen ist, bleibt nutzbar, Preise und Bestand mit ihrem Datum. Was fehlt, steht als nicht geprüft oder ohne Preis da. Der Schalter gilt auch für die KI-Programme, die mit BoardLab arbeiten. Sie können ihn nicht selbst umlegen. Ist dort noch ein älteres BoardLab eingetragen, steht ein Hinweis am Schalter: unter **KI verbinden (MCP)** den Eintrag erneuern.
 
 > ⚠️ **Achtung:** Nicht erfasst sind andere Programme: Der Assistent mit Claude, die verbundenen KI-Programme, EasyEDA und dein Browser nutzen das Internet weiter. Soll auch der Assistent offline arbeiten, oben auf **Lokal** umschalten.
 
@@ -827,7 +841,7 @@ BoardLab findet EasyEDA Pro auf diesem Rechner von selbst und liest das Projekt 
 #### Zwei Wege
 
 - **Von Hand:** Du änderst in EasyEDA, BoardLab prüft mit. Siehe „EasyEDA von Hand“.
-- **Mit KI:** Claude, Antigravity oder ein anderes Programm mit MCP entwirft in EasyEDA, lässt BoardLab prüfen und bessert nach. Siehe „EasyEDA mit KI“.
+- **Mit KI:** Dein verbundenes KI-Programm entwirft in EasyEDA, lässt BoardLab prüfen und bessert nach. Siehe „EasyEDA mit KI“.
 
 ![Wer spricht mit wem](img/bild/easy-wer.svg)
 *Wer spricht mit wem*
@@ -845,7 +859,7 @@ BoardLab findet EasyEDA Pro auf diesem Rechner von selbst und liest das Projekt 
 
 > 💡 **Tipp:** Nötig ist die kostenlose Windows-Fassung **EasyEDA Pro ab Version 4.1.128**. Die ältere EasyEDA Standard und die Fassung im Browser haben keine Verbindung; exportierte Dateien von dort öffnet BoardLab trotzdem.
 
-Siehe auch: [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA mit KI: Claude oder Antigravity entwirft, BoardLab prüft](#t-easyeda-ki) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen) · [Platine öffnen, neu beginnen, speichern](#t-open)
+Siehe auch: [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA mit KI: Die KI entwirft, BoardLab prüft](#t-easyeda-ki) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen) · [Platine öffnen, neu beginnen, speichern](#t-open)
 
 <a id="t-easyeda-hand"></a>
 ### EasyEDA von Hand: prüfen, zeigen, nachbessern
@@ -884,10 +898,10 @@ Jedes Speichern mit einer Änderung ist eine neue Runde. **Behoben** sind Befund
 
 Auch eine geöffnete Platine aus einem anderen Programm lädt BoardLab nach dem Speichern dort selbst nach und zählt die Runden. **In EasyEDA zeigen** gibt es nur für EasyEDA. Bei exportierten Dateien wie `.epro2` oder einem Zip musst du neu exportieren und öffnen.
 
-Siehe auch: [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [EasyEDA mit KI: Claude oder Antigravity entwirft, BoardLab prüft](#t-easyeda-ki)
+Siehe auch: [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [EasyEDA mit KI: Die KI entwirft, BoardLab prüft](#t-easyeda-ki)
 
 <a id="t-easyeda-ki"></a>
-### EasyEDA mit KI: Claude oder Antigravity entwirft, BoardLab prüft
+### EasyEDA mit KI: Die KI entwirft, BoardLab prüft
 
 *Du schreibst in deinem KI-Programm, was du brauchst. Die KI arbeitet in EasyEDA und bessert nach, bis die Prüfungen nichts mehr finden.*
 
@@ -925,7 +939,7 @@ Siehe auch: [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyE
 
 Gib zwei Modellen dieselbe Aufgabe, jedem in einem neuen Projekt. Öffnest du die Projekte danach über **Prüfen**, steht im Schritt **Prüfung** unter **Verlauf der KI** je Runde: Modell (wenn die KI es nennt), Dauer, Fehler, Warnungen und die Note für das Layout. Ein einzelner Versuch sagt wenig; mehrere Aufgaben sind aussagekräftiger.
 
-Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen)
+Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen)
 
 <a id="t-easyeda-fragen"></a>
 ### EasyEDA: Fragen und Probleme
@@ -961,7 +975,7 @@ Nein. BoardLab spricht mit EasyEDA auf diesem Rechner. EasyEDA selbst kann seine
 
 BoardLab sucht EasyEDA beim Start der Verbindung. Nach einer Installation oder einem Update das KI-Programm deshalb ganz beenden und neu starten.
 
-Siehe auch: [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA mit KI: Claude oder Antigravity entwirft, BoardLab prüft](#t-easyeda-ki) · [Online-Abfragen ausschalten](#t-offline)
+Siehe auch: [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA mit KI: Die KI entwirft, BoardLab prüft](#t-easyeda-ki) · [Online-Abfragen ausschalten](#t-offline)
 
 ## Ansicht
 
@@ -1002,7 +1016,7 @@ Zwei **abgewinkelte** Leisten legt BoardLab Kante an Kante in eine Ebene. Statt 
 
 #### Zusammenstöße und gemeinsame Netze
 
-**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Durchgesteckte Leisten zählen auf der Seite, auf der sie wirklich sitzen. Bei Platzhaltern, geschätzten Bauhöhen oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
+**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Durchgesteckte Leisten zählen auf der Seite, auf der sie wirklich sitzen. Bei Ersatzdarstellungen, geschätzten Bauhöhen oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
 
 **Netze über alle Platinen** zeigt, was über Stecker und Kabel zusammenhängt. Hier fallen Kurzschlüsse, Spannungskonflikte und doppelte Quellen auf, die erst über eine dritte Platine entstehen, und Platinen ohne gemeinsame Masse.
 
@@ -1112,21 +1126,22 @@ Die Suche läuft nach dem Öffnen im Hintergrund, in dieser Reihenfolge:
 
 Unter **Ansicht → Modelle** steht „x von y mit echtem Modell". Nicht bestückte Teile, Prüfpunkte, Passermarken, Löcher, Lötbrücken und Logos zählen nicht mit.
 
-#### Woran man Platzhalter erkennt
+#### Woran man eine Ersatzdarstellung erkennt
 
-- Ein **Platzhalter** ist durchscheinend und hat eine orange Kante. Höhe und Form sind aus Bauform und Pads geschätzt.
-- Solange ein Modell gesucht oder geladen wird, steht an seinem Platz nur ein grauer Umriss.
-- Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.
-- Vor dem Speichern als STEP oder Bild steht dort, wie viele Platzhalter dabei sind.
+- Eine **Ersatzdarstellung** ist ein gezeichneter Körper mit orangem Rahmen auf der Platine und orangen Winkeln an der Oberkante. Form und Höhe kommen aus Bauform, Pads und den Angaben der Datei, nicht aus einem Modell.
+- Solange ein Modell gesucht oder geladen wird, scheint der Körper durch und hat einen grauen Rahmen.
+- Drosseln, Übertrager und Stromschienen, die nur im Bestückungsdruck stehen, bekommen auch einen Ersatzkörper. Bedingung: Umriss, Bezeichner und Kernform (oder „Cu 12 x 3“) passen zusammen. Abschalten unter **Ansicht → Modelle**. In Stückliste und Prüfung fehlen sie trotzdem, darauf weist die Prüfung hin.
+- Das Schild unten rechts zählt echte Modelle und Ersatzdarstellungen. **Nur Ersatzdarstellungen hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.
+- Vor dem Speichern als STEP oder Bild steht dort, wie viele Ersatzdarstellungen dabei sind.
 
 #### Wenn ein Modell fehlt
 
 - Die Liste der Bauteile ohne echtes Modell nennt je Bauform den Grund.
 - **Datei zuweisen …** gilt für alle Bauteile mit dieser Bauform, auch auf anderen Platinen.
-- **Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Platzhalter. Das wird mit dem Projekt gespeichert.
+- **Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Ersatzdarstellung. Das wird mit dem Projekt gespeichert.
 - **Erneut suchen** fragt Bibliothek und EasyEDA noch einmal.
 
-Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm.
+Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm. Nach dem Laden vergleicht BoardLab das Modell noch einmal mit Bohrungen, Bauhöhe und den Maßen der Platinendatei. Was deutlich abweicht, wird nicht gezeigt.
 
 Gezeichnete Körper gibt es für die üblichen Bauformen, zum Beispiel USB, HDMI, RJ45, D-Sub, JST, Klemmen, Relais, Batteriehalter und Funkmodule. Aufdruck und Farbringe erscheinen nur, wenn der Wert lesbar ist.
 
@@ -1267,7 +1282,7 @@ BoardLab schätzt, wie warm es im Gehäuse wird, mit einem Wärmenetz statt eine
 - **3MF:** alle Teile mit Namen und Farbe, in Drucklage auf einer 256-mm-Druckplatte verteilt; was nicht auf eine Platte passt, kommt in eine weitere Datei. Schrift-Einlagen stecken als eigener Körper im Teil.
 - **STL** je Teil.
 - **STEP** für Fusion 360 und andere CAD-Programme: alle Teile in Einbaulage, mit demselben Nullpunkt wie der STEP der Platine. Vor dem Speichern misst BoardLab die Datei nach. Rundungen sind ebene Facetten; zum Drucken 3MF nehmen.
-- Über **Claude** geht das auch im Gespräch („Mach die Wand 3 mm dick", „Gib das Gehäuse als 3MF aus"). Es sind dieselben Einstellungen, das Fenster zeigt sie sofort, Strg+Z nimmt sie zurück. Anbauteile und fremde Gehäuse aus STEP lädt nur das Fenster.
+- Über eine **verbundene KI** geht das auch im Gespräch („Mach die Wand 3 mm dick", „Gib das Gehäuse als 3MF aus"). Es sind dieselben Einstellungen, das Fenster zeigt sie sofort, Strg+Z nimmt sie zurück. Anbauteile und fremde Gehäuse aus STEP lädt nur das Fenster.
 - In **Stückliste & Export** stehen die Gehäuseteile mit Schrauben, Einsätzen, Füßen und geschätztem Filamentgewicht.
 
 > ⚠️ **Achtung:** Alle Maße sind Startwerte für FDM-Drucker mit 0,4-mm-Düse. Drucker, Filament und Einstellungen streuen – das Passstück zeigt, ob Spiel und Bohrungen am eigenen Drucker passen.
@@ -2393,7 +2408,7 @@ Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verd
 <a id="t-verdict"></a>
 ### Gesamturteil: nicht fertig, fast fertig oder bestellfertig
 
-*Ein Satz für die ganze Platine. Er steht in der Prüfung, bei Stückliste & Export, im Entwurfsfenster und bei Claude gleich.*
+*Ein Satz für die ganze Platine. Er steht in der Prüfung, bei Stückliste & Export, im Entwurfsfenster und bei einer verbundenen KI gleich.*
 
 - **Nicht fertig**: Etwas sperrt, zum Beispiel eine offene Verbindung, ein Fehler der Regelprüfung oder zu schmales Kupfer für den Strom. So nicht bestellen.
 - **Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.
@@ -2416,8 +2431,8 @@ Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Geführte Pr
 
 Feste Regeln finden nur, wofür es eine Regel gibt. Einen falschen Widerstand, einen vertauschten Anschluss oder die falsche Variante eines Bausteins erkennt eher, wer das Datenblatt daneben legt. Dafür ist dieser Durchgang da.
 
-1. Claude oder ein anderes Programm mit BoardLab verbinden und die Platine öffnen.
-2. Schreiben: „Mach den geführten Prüfdurchgang." In Claude Code gibt es dafür auch die Vorlage **gefuehrte_pruefung**.
+1. Dein KI-Programm mit BoardLab verbinden und die Platine öffnen.
+2. Schreiben: „Mach den geführten Prüfdurchgang." Programme, die Vorlagen anzeigen (MCP-Prompts), bieten dafür **gefuehrte_pruefung** an.
 3. Die KI bekommt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen und offene Punkte mit einer Frage dazu. Sie antwortet mit Urteil, Begründung und Quelle.
 
 Die Antworten stehen im Gesamturteil und in der Freigabe unter **Von der KI beurteilt**, getrennt von den Befunden von BoardLab. Findet die KI einen Fehler oder ein Risiko, bleibt die Platine „fast fertig", bis du ihn behebst oder mit Begründung hinnimmst.
@@ -2464,26 +2479,26 @@ Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verd
 
 **Rot** heißt: Die Stelle sperrt die Bestellung. **Gelb** heißt: Sie drückt die Layoutnote. Der Haken **Nummern im Layout zeigen** blendet alle ein oder aus.
 
-> 💡 **Tipp:** **Nicht durchgerechnet** heißt: Der Weg liegt nahe, seine Wirkung auf die Layoutnote ist nicht geprüft. Claude rechnet Vorschläge vorher auf einer Kopie der Platine durch und empfiehlt nur, was hilft. Mit **Strg+Z** nimmst du jeden Versuch zurück.
+> 💡 **Tipp:** **Nicht durchgerechnet** heißt: Der Weg liegt nahe, seine Wirkung auf die Layoutnote ist nicht geprüft. Eine verbundene KI rechnet Vorschläge vorher auf einer Kopie der Platine durch und empfiehlt nur, was hilft. Mit **Strg+Z** nimmst du jeden Versuch zurück.
 
 Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route)
 
 <a id="t-fix-brief"></a>
 ### Offene Punkte an die KI geben
 
-*Ein Klick macht aus den offenen Punkten einen kurzen Auftrag für Claude oder ein anderes Programm.*
+*Ein Klick macht aus den offenen Punkten einen kurzen Auftrag für dein KI-Programm.*
 
-Unter **Prüfung** und unter **Stückliste & Export** steht bei offenen Punkten **An die KI geben**. Ist gerade eine KI verbunden, schickt **An Claude senden** den Auftrag direkt hin. **Für die KI kopieren** legt ihn in die Zwischenablage, für jedes andere Programm.
+Unter **Prüfung** und unter **Stückliste & Export** steht bei offenen Punkten **An die KI geben**. Ist gerade eine KI verbunden, schickt **An … senden** den Auftrag direkt hin. **Für die KI kopieren** legt ihn in die Zwischenablage, für jedes andere Programm.
 
 Der Auftrag trennt vier Dinge: was die Bestellung sperrt, was anzusehen ist, was hier nicht geprüft ist und was nur du bestätigen kannst. Die KI soll nachfragen, bevor sie Teile oder Funktionen ändert, und keine Warnung ohne dein Ja hinnehmen.
 
-- Claude liest den Auftrag beim nächsten Schritt. Wartet es gerade auf dich, schreib dort kurz „weiter“.
+- Die KI liest den Auftrag beim nächsten Schritt. Wartet sie gerade auf dich, schreib dort kurz „weiter“.
 - Gehört die Platine zu EasyEDA, steht im Auftrag, dass dort geändert wird und BoardLab nur prüft.
 - Beim Senden ist die Länge begrenzt. Sperren werden zuletzt gekürzt, und was fehlt, ist gezählt.
 
 > ⚠️ **Achtung:** Gesendet wird nur auf deinen Klick. Was die KI danach ändert, prüft BoardLab neu.
 
-Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](#t-claude-connect) · [Mit Claude gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
+Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
 
 <a id="t-design-wish"></a>
 ### Auftrag und Annahmen: ist gebaut, was du wolltest?
@@ -2492,7 +2507,7 @@ Siehe auch: [KI verbinden (MCP): BoardLab aus Claude oder Antigravity benutzen](
 
 #### Annahmen
 
-Was der Auftrag offen lässt, nimmt der Entwurf an, zum Beispiel „innen, trocken" oder „Fertiger bestückt". Hat Claude solche Annahmen selbst getroffen, steht das Urteil höchstens auf „fast fertig", bis du sie gelesen hast. Unter **Prüfung**, **Urteil** bestätigt **Annahmen stimmen** sie. Stimmt etwas nicht, den Entwurf ändern.
+Was der Auftrag offen lässt, nimmt der Entwurf an, zum Beispiel „innen, trocken" oder „Fertiger bestückt". Hat die KI solche Annahmen selbst getroffen, steht das Urteil höchstens auf „fast fertig", bis du sie gelesen hast. Unter **Prüfung**, **Urteil** bestätigt **Annahmen stimmen** sie. Stimmt etwas nicht, den Entwurf ändern.
 
 #### Abweichung vom Wunsch
 
@@ -2503,7 +2518,7 @@ BoardLab zählt nach: zwei gewünschte Relais, zwei gebaute Relais. Passt es nic
 
 #### Mehr, als der Baukasten kann
 
-Entwirfst du über Claude oder eine andere KI, bekommt sie bei solchen Wünschen eine Aufteilung: was BoardLab selbst baut, was sie danach mit Teilen aus der Bibliothek ergänzt, was sie dich fragen soll und was nicht geht. 6 Lagen entstehen nachträglich, 8 Lagen gehen nicht. Von der KI Ergänztes kennt BoardLab nicht aus dem Baukasten; vergleiche es mit den Datenblättern.
+Entwirfst du über eine verbundene KI, bekommt sie bei solchen Wünschen eine Aufteilung: was BoardLab selbst baut, was sie danach mit Teilen aus der Bibliothek ergänzt, was sie dich fragen soll und was nicht geht. 6 Lagen entstehen nachträglich, 8 Lagen gehen nicht. Von der KI Ergänztes kennt BoardLab nicht aus dem Baukasten; vergleiche es mit den Datenblättern.
 
 > ⚠️ **Achtung:** Gezählt wird nur, was BoardLab aus deinem Text sicher lesen konnte. Wünsche ohne Zahl oder klaren Namen prüfst du selbst.
 

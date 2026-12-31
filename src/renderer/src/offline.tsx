@@ -1,6 +1,7 @@
 // Schalter „Online-Abfragen": Stand und Bedienung im Fenster. Gesperrt wird im Hauptprozess (net/offline.ts), hier steht nur, was gilt.
 import { useEffect, useState, useSyncExternalStore } from 'react'
 import { announceSortiment } from '@core/export/bomPrice'
+import { CLIENT, CLIENT_IDS } from '../../net/kiProgramme'
 import { errText } from './asyncGuard'
 import { api, post } from './partSource'
 
@@ -21,12 +22,12 @@ export function OfflineSwitch() {
   useEffect(() => {
     if (!is) { setOld(''); return }
     let on = true; const c = (window as unknown as { boardlab?: { claude?: { status(): Promise<Record<string, { found?: boolean; state?: string } | undefined>> } } }).boardlab?.claude
-    void c?.status().then(s => { if (on) setOld([['desktop', 'Claude'], ['code', 'Claude Code'], ['antigravity', 'Antigravity']].filter(([k]) => s[k]?.found && s[k]?.state === 'old').map(([, n]) => n).join(', ')) }, () => undefined)
+    void c?.status().then(s => { if (on) setOld(CLIENT_IDS.filter(k => s[k]?.found && s[k]?.state === 'old').map(k => CLIENT[k].name).join(', ')) }, () => undefined)
     return () => { on = false }
   }, [is])
   return <div className="offsw" data-help="offline">
     <label className="ucheck"><input type="checkbox" checked={is} onChange={e => { setErr(''); void setOffline(e.target.checked).catch(x => setErr(errText(x))) }} /> Online-Abfragen ausschalten</label>
-    <p className="hint">BoardLab fragt dann weder Teiledaten, Preise, Datenblätter und 3D-Modelle ab, noch sucht es nach Updates. Schon Geladenes bleibt nutzbar. Das gilt auch für Claude und andere Programme, die mit BoardLab arbeiten. Diese Programme selbst, der Claude-Assistent und angeklickte Links nutzen das Internet weiter.</p>
+    <p className="hint">BoardLab fragt dann weder Teiledaten, Preise, Datenblätter und 3D-Modelle ab, noch sucht es nach Updates. Schon Geladenes bleibt nutzbar. Das gilt auch für verbundene KI-Programme. Diese Programme selbst, der Assistent mit Claude und angeklickte Links nutzen das Internet weiter.</p>
     {old && <p className="hint warn" role="status">Bei {old} ist ein älteres BoardLab eingetragen, das den Schalter womöglich nicht beachtet. Unter „KI verbinden (MCP)“ den Eintrag erneuern.</p>}
     {err && <p className="uerr">{err}</p>}
   </div>

@@ -1,5 +1,6 @@
 // Welche Bauteile haben ein echtes 3D-Modell, welche nicht, und warum? Grundlage der Liste „Bauteile ohne echtes Modell" (modelList.tsx).
 import type { Footprint, ModelRef } from '@core/model'
+import type { DrawnPart } from '@core/drawnParts'
 import type { ModelFrom, ModelPlan, PartModels } from '@core/library/partModels'
 import { modelPath, modelSpots } from '@core/library/partModels'
 import { foundModel } from '@core/modelBody'
@@ -19,15 +20,17 @@ export interface ModelSummary {
   without: ModelGroup[]
   /** gezeichneter Körper vom Nutzer angenommen */
   drawn: ModelGroup[]
-  /** Bauteile ohne echtes Modell, nach ihrem Platz in Board.footprints: lädt noch, Platzhalter oder als Platzhalter angenommen */
+  /** Bauteile ohne echtes Modell, nach ihrem Platz in Board.footprints: lädt noch, Ersatzdarstellung oder als solche angenommen */
   bare: Map<number, Bare>
+  /** nur im Bestückungsdruck gezeichnete Teile (drawnParts.ts); sie zählen als Ersatzdarstellung, gehören aber zu keinem Bauteil */
+  printed: readonly DrawnPart[]
 }
 export type Bare = 'load' | 'stand' | 'drawn'
-/** „12 echte Modelle · 3 Platzhalter (nicht maßgetreu)"; stand zählt angenommene mit, denn auch sie sind nur gezeichnet */
-export function standCount(s: Pick<ModelSummary, 'real' | 'bare'>): { real: number; stand: number; load: number; text: string } {
+/** „12 echte Modelle · 3 Ersatzdarstellungen (nicht maßgetreu)"; stand zählt angenommene mit, denn auch sie sind nur gezeichnet */
+export function standCount(s: Pick<ModelSummary, 'real' | 'bare'> & Partial<Pick<ModelSummary, 'printed'>>): { real: number; stand: number; load: number; printed: number; text: string } {
   let load = 0; for (const v of s.bare.values()) if (v === 'load') load++
-  const stand = s.bare.size - load
-  return { real: s.real, stand, load, text: [`${s.real} ${s.real === 1 ? 'echtes Modell' : 'echte Modelle'}`, stand ? `${stand} Platzhalter (nicht maßgetreu)` : '', load ? `${load} ${load === 1 ? 'lädt' : 'laden'} noch` : ''].filter(Boolean).join(' · ') }
+  const printed = s.printed?.length ?? 0, stand = s.bare.size - load + printed
+  return { real: s.real, stand, load, printed, text: [`${s.real} ${s.real === 1 ? 'echtes Modell' : 'echte Modelle'}`, stand ? `${stand} Ersatzdarstellung${stand === 1 ? '' : 'en'} (nicht maßgetreu)${printed ? `, davon ${printed} nur aufgedruckt, nicht in der Stückliste` : ''}` : '', load ? `${load} ${load === 1 ? 'lädt' : 'laden'} noch` : ''].filter(Boolean).join(' · ') }
 }
 
 const MISS: Record<Miss, string> = {
@@ -41,6 +44,7 @@ const MISS: Record<Miss, string> = {
   paused: 'Die Suche ist angehalten, weil EasyEDA die Abfragen bremst. Sie geht in gut einer Minute von selbst weiter.',
   offline: 'Die Bauteilsuche im Internet ist gerade nicht erreichbar.',
   off: 'Online-Abfragen sind ausgeschaltet, darum wird das Modell des Herstellers nicht gesucht (Klick auf die Versionsnummer).',
+  wrong: 'Ein gefundenes Modell passt nicht zum Bauteil und wird nicht gezeigt.',
   failed: 'Der Abgleich mit der KiCad-Bibliothek ist fehlgeschlagen.'
 }
 
@@ -60,6 +64,7 @@ export function refReason(m: ModelRef, files: Map<string, ModelFile>): string {
 
 function reasons(p: PartModels, known: Map<string, AutoModel>, files: Map<string, ModelFile>, searching: boolean): { why: string[]; open: boolean } {
   if (p.open) return { why: ['Das Modell wird gerade geladen.'], open: true }
+  if (p.wrong) { const s = searching && !known.get(autoKey(p.f)); return { why: [...new Set(p.wrong.map(w => w.why + ' Darum steht hier ein gezeichneter Körper.')), ...(s ? ['Ein anderes Modell wird gesucht …'] : [])], open: s } }
   const r = known.get(autoKey(p.f)), bare = r?.miss.includes('noLibrary'), found = foundModel(p.f)
   // ohne eingerichtete Bibliothek liegt es nicht an der einzelnen Datei
   const why = [...new Set(p.missing.filter(m => !bare || !ofKicad(m)).map(m => refReason(m, files)))]
@@ -70,8 +75,8 @@ function reasons(p: PartModels, known: Map<string, AutoModel>, files: Map<string
 
 const part = (f: Footprint) => f.lib || '(ohne Bauform)'
 /** searching: Suche läuft gerade; wanted: braucht das Bauteil ein Modell? (Standard: modelAuto.wantsModel) */
-export function modelSummary(plan: ModelPlan, known: Map<string, AutoModel>, files: Map<string, ModelFile>, searching: boolean, wanted: (f: Footprint) => boolean = wantsModel): ModelSummary {
-  const out: ModelSummary = { total: 0, real: 0, from: {}, auto: { easyeda: 0, kicad: 0 }, without: [], drawn: [], bare: new Map() }
+export function modelSummary(plan: ModelPlan, known: Map<string, AutoModel>, files: Map<string, ModelFile>, searching: boolean, wanted: (f: Footprint) => boolean = wantsModel, printed: readonly DrawnPart[] = []): ModelSummary {
+  const out: ModelSummary = { total: 0, real: 0, from: {}, auto: { easyeda: 0, kicad: 0 }, without: [], drawn: [], bare: new Map(), printed }
   const without = new Map<string, ModelGroup>(), drawn = new Map<string, ModelGroup>()
   for (const [i, p] of plan.parts.entries()) {
     const f = p.f

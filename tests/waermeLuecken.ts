@@ -41,7 +41,10 @@ console.log('Belastungsprobe')
 }
 { const d = (v: string, a: string, k: string): Board => board([...base, ['D1', 'LED rot', 'LED_0603', '1/K:GND 2/A:LA'], ['R1', '1k', 'R_0603', '1:LA 2:+3V3'], ldo('TPS7A2033PDBVR'), ['D4', v, 'D_SMA', `1/K:${k} 2/A:${a}`], ['J3', 'Klemme', 'TerminalBlock', `1:${k} 2:${a}`]], { '+3V3': 0.02 }), t = (b: Board) => stressTest(b, { ambient: 25 }).probes.filter(p => /Temperatur/.test(p.title))
   ok(t(d('SS34', '+12V', '+11V5')).some(p => p.state === 'nicht geprüft' && p.refs.includes('D4')), 'Leistungsdiode zwischen zwei Schienen ohne bekannten Strom: keine Entwarnung')
-  ok(!t(d('1N4148W', 'SIG_A', 'SIG_B')).some(p => p.refs.includes('D4')), 'Signaldiode zählt nicht') }
+  const inside = board([...base, ['D1', 'LED rot', 'LED_0603', '1/K:GND 2/A:LA'], ['R1', '1k', 'R_0603', '1:LA 2:+3V3'], ldo('TPS7A2033PDBVR'), ['R8', '10k', 'R_0603', '1:+3V3 2:SIG_A'], ['D4', '1N4148W', 'D_SOD-123', '1/K:SIG_B 2/A:SIG_A'], ['R9', '10k', 'R_0603', '1:SIG_B 2:GND']], { '+3V3': 0.02 })
+  ok(!t(inside).some(p => p.refs.includes('D4')), 'Signaldiode hinter 10 kΩ zählt nicht')
+  // Zwischen zwei Klemmen bestimmt der Anschluss den Strom: offen, nie „hält"
+  ok(t(d('1N4148W', 'SIG_A', 'SIG_B')).filter(p => p.refs.includes('D4')).every(p => p.state === 'nicht geprüft'), 'Signaldiode direkt zwischen zwei Klemmen: höchstens offen') }
 console.log('Schritt „Strom & Wärme"')
 ok(heatState(0, 0, []).k === 'ok' && heatState(0, 0, ['U3', 'R1']).k === 'open' && /^2 Bauteile nicht geprüft.*U3, R1/.test(heatState(0, 0, ['R1', 'U3']).t), 'fehlt eine Leistung: nicht geprüft, mit Namen')
 ok(heatState(0, 1, ['U3']).k === 'warn' && /grenzwertig; 1 Bauteil nicht geprüft/.test(heatState(0, 1, ['U3']).t), 'auch neben einer Warnung genannt')

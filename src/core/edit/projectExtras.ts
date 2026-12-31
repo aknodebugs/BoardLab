@@ -76,6 +76,7 @@ function cleanPart(f: Footprint, lose: (n: number) => void): Footprint {
   check('descr', str); check('height', fin); check('found', m => modelRef(m) && ((m as { src?: unknown }).src === 'kicad' || (m as { src?: unknown }).src === 'easyeda'))
   check('solids', l => Array.isArray(l) && l.every(s => isObj(s) && loop(s.pts) && fin(s.z0) && fin(s.z1) && opt(s.color, str) && opt(s.opacity, fin)))
   check('body', b => isObj(b) && str(b.sig) && [b.minX, b.minY, b.maxX, b.maxY, b.z0, b.z1].every(fin))
+  check('model3d', m => isObj(m) && str(m.id) && str(m.title) && ([m.size, m.rotate, m.offset] as unknown[]).every(v => Array.isArray(v) && v.length === 3 && v.every(fin)))
   check('role', r => r === 'test' || r === 'fiducial')
   return g
 }
@@ -115,6 +116,7 @@ export function cleanExtras(b: Board): number {
   set('release', v => cleanRelease(v) ?? (lose(1), undefined))
   set('signoff', v => cleanSignoff(v) ?? (lose(1), undefined))
   set('models3d', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(placed); lose(v.length - l.length); return l.length < v.length ? l : v })
+  set('freeBodies', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(x => isObj(x) && loop(x.outline) && fin(x.z0) && fin(x.z1) && str(x.color) && (x.side === 'top' || x.side === 'bottom')); lose(v.length - l.length); return l.length < v.length ? l : v })
   set('stepData', v => entries(v, (x): x is Uint8Array => x instanceof Uint8Array, lose))
   b.texts = b.texts.map(t => cleanText(t, lose))
   b.footprints = b.footprints.map(f => cleanPart(f, lose))

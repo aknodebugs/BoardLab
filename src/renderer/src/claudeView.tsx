@@ -4,9 +4,10 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { loadProject } from '../../core/edit/project'
 import type { Board } from '../../core/model'
+import { CLIENT_IDS } from '../../net/kiProgramme'
 import type { LiveMeta, LiveNote } from '../../net/liveView'
 import { TOOL_LABEL } from './assistantPanel'
-import { aiName, nameAi } from './aiName'
+import { aiName, nameAi, SOME_AI } from './aiName'
 import { claudeApi } from './claudeDialog'
 import { usePicked } from './picked'
 import { viewApi } from './platform'
@@ -25,14 +26,14 @@ const painted = () => new Promise<void>(r => { const t = window.setTimeout(r, 25
 export function useClaudeView(o: { doc: () => string; free: boolean; /** was gerade offen ist: Ändert es sich zwischen „folgen" und dem ersten Stand, gehört das Fenster dem Nutzer */ mark: () => unknown; show: (b: Board, fresh: boolean) => boolean; ended: (why: 'gone' | 'edited' | 'stop' | 'error', saved: string, who: string) => void; /** gemeinsame Arbeit vorbei */ parted: (who: string, why: 'gone' | 'stop') => void }): ClaudeView {
   const [list, setList] = useState<LiveMeta[]>([]), [id, setId] = useState(0), [hidden, setHidden] = useState<number[]>([])
   const cb = useRef(o); cb.current = o
-  const now = useRef<{ id: number; doc: number; saved: string; who: string; mark?: unknown }>({ id: 0, doc: -1, saved: '', who: 'Claude' })
+  const now = useRef<{ id: number; doc: number; saved: string; who: string; mark?: unknown }>({ id: 0, doc: -1, saved: '', who: SOME_AI })
   /** Sitzungen, denen der Nutzer nicht mehr folgt: weiter anbieten, aber nie wieder von selbst */
   const declined = useRef(new Set<number>())
-  const joined = useCallback(() => { if (!now.current.id) return; now.current = { id: 0, doc: -1, saved: '', who: 'Claude' }; setId(0); void viewApi?.follow(0) }, [])
+  const joined = useCallback(() => { if (!now.current.id) return; now.current = { id: 0, doc: -1, saved: '', who: SOME_AI }; setId(0); void viewApi?.follow(0) }, [])
   const mates = useRef(new Map<number, string>())
   const end = useCallback((why: 'gone' | 'edited' | 'stop' | 'error') => {
     const was = now.current; if (!was.id) return
-    now.current = { id: 0, doc: -1, saved: '', who: 'Claude' }; setId(0); declined.current.add(was.id)
+    now.current = { id: 0, doc: -1, saved: '', who: SOME_AI }; setId(0); declined.current.add(was.id)
     if (why !== 'gone') void viewApi?.follow(0)
     cb.current.ended(why, was.saved, was.who)
   }, [])
@@ -58,7 +59,7 @@ export function useClaudeView(o: { doc: () => string; free: boolean; /** was ger
     viewApi.list().then(take).catch(e => console.error('Live-Ansicht:', e))
     return () => { offList(); offBoard() }
   }, [end])
-  const follow = useCallback((n: number) => { now.current = { id: n, doc: -1, saved: '', who: 'Claude', mark: cb.current.mark() }; setId(n); setHidden(h => h.filter(x => x !== n)); void viewApi?.follow(n) }, [])
+  const follow = useCallback((n: number) => { now.current = { id: n, doc: -1, saved: '', who: SOME_AI, mark: cb.current.mark() }; setId(n); setHidden(h => h.filter(x => x !== n)); void viewApi?.follow(n) }, [])
   const withBoard = list.filter(m => m.name && !m.away && m.joint !== 'ja' && m.joint !== 'frage' && !hidden.includes(m.id)).sort((a, b) => Number(b.running) - Number(a.running) || b.at - a.at)
   // boardlab-…: die eigene Verbindungsprüfung
   const last = list.filter(m => !/^boardlab-/.test(m.who)).reduce<LiveMeta | null>((a, m) => !a || m.at > a.at ? m : a, null); if (last) helper = who(last)
@@ -71,8 +72,8 @@ export function useClaudeView(o: { doc: () => string; free: boolean; /** was ger
 }
 
 export { stepFor }
-/** Wer zuletzt verbunden war. Die Texte sind für Claude geschrieben; arbeitet Antigravity oder ein anderes Programm, setzt say dessen Namen ein */
-let helper = 'Claude'
+/** Wer zuletzt verbunden war: say setzt den Namen an die Stelle von „{KI}“ */
+let helper = SOME_AI
 export const say = (text: string) => nameAi(text, helper)
 
 const who = (m: LiveMeta) => aiName(m.who)
@@ -93,7 +94,7 @@ function NoteField({ m, doc, idle }: { m: LiveMeta; idle: boolean; /** gemeinsam
   }
   return <form className="note" onSubmit={e => { e.preventDefault(); send() }}>
     <input value={text} maxLength={2000} aria-label={`Hinweis an ${who(m)}`} placeholder={label ? `Hinweis ${label} …` : `Hinweis an ${who(m)} …`} onChange={e => setText(e.target.value)} onKeyDown={e => { e.stopPropagation(); if (e.key === 'Escape') (e.target as HTMLInputElement).blur() }}
-      title={say('Claude liest den Hinweis vor dem nächsten Schritt. Ausgewählte Bauteile und Netze gehen mit.')} />
+      title={say('{KI} liest den Hinweis vor dem nächsten Schritt. Ausgewählte Bauteile und Netze gehen mit.')} />
     {text.trim() ? <button type="submit" className="primary">Senden</button> : m.waiting ? <span className="sent">{m.waiting === 1 ? `Hinweis ${idle ? 'wartet' : 'unterwegs'}` : `${m.waiting} Hinweise ${idle ? 'warten' : 'unterwegs'}`}</span> : read ? <span className="sent ok">gelesen</span> : null}
   </form>
 }
@@ -113,7 +114,7 @@ function AskButtons({ yes, own, children }: { yes: (on: 'ja' | 'nein') => void; 
   const [off, setOff] = useState(true)
   useEffect(() => { if (!off) return; const t = window.setTimeout(() => setOff(false), CLICK_MS); return () => window.clearTimeout(t) }, [off])
   const answer = (on: 'ja' | 'nein') => { if (off) return; setOff(true); yes(on) }
-  return children(<><button className="primary" disabled={off} onClick={() => answer('ja')}>Erlauben</button><button disabled={off} onClick={() => answer('nein')} title={own || say('Das offene Projekt bleibt, Claude arbeitet daran weiter mit.')}>{own ? 'Eigene Kopie' : 'Projekt behalten'}</button></>)
+  return children(<><button className="primary" disabled={off} onClick={() => answer('ja')}>Erlauben</button><button disabled={off} onClick={() => answer('nein')} title={own || say('Das offene Projekt bleibt, {KI} arbeitet daran weiter mit.')}>{own ? 'Eigene Kopie' : 'Projekt behalten'}</button></>)
 }
 
 const doingOf = (m: LiveMeta) => m.step.startsWith('EasyEDA ') ? stepText(m.step) : (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '')
@@ -141,7 +142,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw, open }: { /*
   if (once) return <div className="claudestrip" role="status" data-help="claude-live">
     <i aria-hidden="true" />
     <b>{once.running ? `${names(v.list, once)} baut ein anderes Projekt` : `${names(v.list, once)} darf hier einmal ein anderes Projekt öffnen`}</b>
-    <span className="what">{once.running ? `${doingOf(once)}. Es erscheint hier, sobald es fertig ist.` : say('Das offene Projekt liest und ändert Claude damit nicht.')}</span>
+    <span className="what">{once.running ? `${doingOf(once)}. Es erscheint hier, sobald es fertig ist.` : say('Das offene Projekt liest und ändert {KI} damit nicht.')}</span>
     <button onClick={() => void viewApi?.send(once.id, { t: 'join', on: 'nein' })}>Doch nicht</button>
   </div>
   const mate = !v.at ? v.mate : null, m = v.at ?? mate ?? v.offer
@@ -168,7 +169,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw, open }: { /*
   </div>
   // Nach „Eigene Kopie" oder „Mitarbeit beenden" heißt Claudes Kopie oft wie das offene Projekt; gemeint ist sie, nicht deins
   const sole = !v.at && !mate && (m.joint === 'nein' || !!open && open === m.name)
-  const what = raw && mate && !m.hold ? `Zwischenstand – ${doing}` : m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? say('Angehalten: Claude ändert nichts, bis du fortsetzt.') : m.running ? doing + ' – danach Pause' : say('Pausiert: Claude wartet mit dem nächsten Schritt.') : doing || (v.at || mate ? idle ? `${who(m)} ist gerade nicht am Zug. Schreib dort im Chat weiter, dann ${m.waiting ? 'wird dein Hinweis gelesen' : 'geht es weiter'}.` : 'wartet auf den nächsten Schritt' : sole ? 'Dein Projekt ändert sich nicht.' : `${m.parts} Bauteile`)
+  const what = raw && mate && !m.hold ? `Zwischenstand – ${doing}` : m.big && !m.hold ? `${doing ? doing + ' – ' : ''}Die Platine ist zu groß zum Mitverfolgen, hier steht ein älterer Stand.` : m.hold ? m.hold === 'stop' ? say('Angehalten: {KI} ändert nichts, bis du fortsetzt.') : m.running ? doing + ' – danach Pause' : say('Pausiert: {KI} wartet mit dem nächsten Schritt.') : doing || (v.at || mate ? idle ? `${who(m)} ist gerade nicht am Zug. Schreib dort im Chat weiter, dann ${m.waiting ? 'wird dein Hinweis gelesen' : 'geht es weiter'}.` : 'wartet auf den nächsten Schritt' : sole ? 'Dein Projekt ändert sich nicht.' : `${m.parts} Bauteile`)
   return <><div className={'claudestrip' + (m.running ? ' busy' : '') + (m.hold ? ' held' : '')} data-help="claude-live">
     <i aria-hidden="true" />
     <b>{mate ? `${names(v.list, m)} arbeitet hier mit` : v.at ? `Live bei ${who(m)}` : sole ? open === m.name ? `${who(m)} arbeitet an einer eigenen Kopie von „${m.name}“` : `${who(m)} arbeitet für sich an „${m.name}“` : `${who(m)} arbeitet an „${m.name}“`}</b>
@@ -179,7 +180,7 @@ export function ClaudeStrip({ v, onFollow, end, onEnd, onSave, raw, open }: { /*
       <button onClick={() => hold('pause')} title="Der laufende Schritt wird noch fertig, der nächste wartet, bis du fortsetzt.">Pause</button>
       <button className="halt" onClick={() => hold('stop')} title="Bricht den laufenden Schritt sofort ab. Die Platine steht danach wie vor diesem Schritt.">Anhalten</button></>}
     {mate ? <button onClick={() => void viewApi?.send(m.id, { t: 'join', on: 'nein' })} title={`${who(m)} ändert hier dann nichts mehr und arbeitet an einer eigenen Kopie weiter. Dein Projekt bleibt, wie es ist.`}>Mitarbeit beenden</button>
-      : v.at ? <button onClick={v.stop} title={say('Der gezeigte Stand bleibt offen und gehört dann dir. Claude arbeitet an einer eigenen Kopie weiter.')}>Nicht mehr folgen</button>
+      : v.at ? <button onClick={v.stop} title={say('Der gezeigte Stand bleibt offen und gehört dann dir. {KI} arbeitet an einer eigenen Kopie weiter.')}>Nicht mehr folgen</button>
       : <><button className="primary" onClick={() => onFollow(m.id)}>Live ansehen</button><button className="ghost" aria-label="Hinweis ausblenden" title="Hinweis ausblenden" onClick={() => v.hide(m.id)}>×</button></>}
   </div>{(v.at || mate) && <Stages m={m} />}</>
 }
@@ -188,7 +189,7 @@ const ASKED = 'boardlab:claude-haltbar'
 /** Einmalige Frage: Claude ist eingetragen, verliert die Verbindung aber bei jedem Update. Geändert wird erst im Dialog, nach einem Klick. */
 export function useWeakLink(open: boolean): { show: boolean; /** Claude findet BoardLab gar nicht mehr */ broken: boolean; later: () => void } {
   const [weak, setWeak] = useState(false), [broken, setBroken] = useState(false)
-  useEffect(() => { if (!claudeApi || open) return; let on = true; void claudeApi.status().then(s => { const is = (x: string) => [s.desktop, s.code, s.antigravity].some(c => c?.state === x); if (on) { setBroken(is('broken')); setWeak(is('weak') && !recall(ASKED)) } }, () => undefined); return () => { on = false } }, [open])
+  useEffect(() => { if (!claudeApi || open) return; let on = true; void claudeApi.status().then(s => { const is = (x: string) => CLIENT_IDS.some(id => s[id]?.state === x); if (on) { setBroken(is('broken')); setWeak(is('weak') && !recall(ASKED)) } }, () => undefined); return () => { on = false } }, [open])
   return { show: (weak || broken) && !open, broken, later: () => { if (broken) setBroken(false); else { remember(ASKED, '1'); setWeak(false) } } }
 }
 export function WeakLink({ broken, onOpen, onLater }: { broken: boolean; onOpen: () => void; onLater: () => void }) {
