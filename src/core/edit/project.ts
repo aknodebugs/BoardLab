@@ -124,7 +124,8 @@ function repairBoard(b: Board): void {
   if (!SOURCES.includes(b.source)) b.source = 'boardlab'
   const rules = sanitizeRules(b.rules)
   if (rules) b.rules = rules; else delete b.rules
-  if (!fin(b.thickness) || b.thickness <= 0) b.thickness = 1.6
+  // dicker als 50 mm ist keine Platine, sondern eine beschädigte Zahl
+  if (!fin(b.thickness) || b.thickness <= 0 || b.thickness > 50) { if (b.thickness !== undefined) lost++; b.thickness = 1.6 }
   const cu = b.copperThickness && typeof b.copperThickness === 'object' ? b.copperThickness : {}
   b.copperThickness = Object.fromEntries(b.copperLayers.map(l => [l, fin(cu[l]) && cu[l] > 0 ? cu[l] : /^(F|B)\.Cu$/.test(l) ? 0.035 : 0.0175]))
   // ein neues Projekt hat noch keinen Umriss: leere Einträge zählen nicht als verloren
@@ -141,9 +142,10 @@ function repairBoard(b: Board): void {
       if (span !== undefined && span !== null && !known) wide++
       return { ...rest, ...(known ? viaSpan(span[0], span[1], b.copperLayers) : {}), ...(on ? { bare: on } : {}) }
     })
-  b.zones = keep<Zone>(b.zones, z => typeof z.layer === 'string' && Array.isArray(z.polys) && z.polys.every(p => Array.isArray(p) && p.every(isPt)) && (z.holes === undefined || (Array.isArray(z.holes) && z.holes.every(h => !h || (Array.isArray(h) && h.every(l => Array.isArray(l) && l.every(isPt))))))).map(netOf)
-  if (b.pours) b.pours = keep(b.pours, p => typeof p.layer === 'string' && isLoop(p.outline)).map(netOf)
-  if (b.pourCutouts) b.pourCutouts = keep(b.pourCutouts, c => typeof c.layer === 'string' && isLoop(c.poly))
+  b.zones = keep<Zone>(b.zones, z => typeof z.layer === 'string' && Array.isArray(z.polys) && z.polys.every(p => Array.isArray(p) && p.every(isPt)) && (z.holes === undefined || (Array.isArray(z.holes) && z.holes.every(h => h === null || h === undefined || (Array.isArray(h) && h.every(l => Array.isArray(l) && l.every(isPt))))))).map(netOf)
+  const list = <K extends keyof Board>(k: K): boolean => { if (b[k] === undefined || b[k] === null) { delete b[k]; return false } if (Array.isArray(b[k])) return true; lost++; delete b[k]; return false }
+  if (list('pours')) b.pours = keep(b.pours, p => typeof p.layer === 'string' && isLoop(p.outline)).map(netOf)
+  if (list('pourCutouts')) b.pourCutouts = keep(b.pourCutouts, c => typeof c.layer === 'string' && isLoop(c.poly) && (c.bans === undefined || Array.isArray(c.bans) && c.bans.every(x => typeof x === 'string')))
   b.footprints = keep<Footprint>(b.footprints, f => isPt(f.at)).map(f => ({
     ...f, ref: typeof f.ref === 'string' ? f.ref : '', value: typeof f.value === 'string' ? f.value : '', lib: typeof f.lib === 'string' ? f.lib : '',
     rot: fin(f.rot) ? f.rot : 0, side: f.side === 'bottom' ? 'bottom' as const : 'top' as const,
