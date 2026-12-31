@@ -3,13 +3,13 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { avrNr } from '../firmware/avrChips'
-import { steckplatine, targetOf, type Target } from '../firmware/target'
+import { portPin, steckplatine, TARGETS, targetOf, type Target } from '../firmware/target'
 import { padRoles } from '../review/voltages'
 
-/** STM32: Nummer hinter dem Namen PA0 … PG15; beim SAMD reicht ein Port bis 31, PA16 … PB31 liegen ab 512. Sie liegt über allen Arduino-Nummern: Eine bloße Zahl im Sketch meint je nach Platine einen anderen Pin und trifft darum keinen */
-export const stmPin = (port: string, bit: number) => bit < 16 ? 128 + 16 * (port.charCodeAt(0) - 65) + bit : 512 + 32 * (port.charCodeAt(0) - 65) + bit
+/** Nummer eines STM32-Pins */
+export const stmPin = (port: string, bit: number) => portPin(TARGETS.arm, port, bit)!
 /** GPIO-Nummer aus dem Pinnamen eines Controllers: GPIO24, IO5, GP3 und beim ATmega die Arduino-Nummer (PD0–7 = 0–7, PB0–5 = 8–13, PC0–5 = 14–19) */
-export function gpioOfPin(name: string, target: Pick<Target, 'id' | 'uart' | 'port'> & Partial<Pick<Target, 'chip' | 'analog'>>): number | undefined {
+export function gpioOfPin(name: string, target: Pick<Target, 'id' | 'uart' | 'ports'> & Partial<Pick<Target, 'chip' | 'analog'>>): number | undefined {
   const n = name.toUpperCase(), g = /(?:^|[^A-Z])(?:GPIO|IO|GP)_?(\d{1,2})(?!\d)/.exec(n)
   if (g) return +g[1]
   const u = target.uart && /^(?:U0?)?(TX|RX)D?0?$/.exec(n); if (u) return target.uart![u[1] === 'TX' ? 0 : 1]
@@ -21,8 +21,8 @@ export function gpioOfPin(name: string, target: Pick<Target, 'id' | 'uart' | 'po
     const k = /^(?:A|ADC)(\d{1,2})$/.exec(n); return k ? target.analog?.[+k[1]] : undefined
   }
   const a = target.id === 'avr' && /(?:^|[^A-Z])P([BCD])([0-7])(?!\d)/.exec(n)
-  const st = target.id === 'arm' && /(?:^|[^A-Z])P([A-G])(\d{1,2})(?!\d)/.exec(n)
-  if (st && +st[2] < (target.port ?? 16)) return stmPin(st[1], +st[2])
+  const st = target.ports && (/(?:^|[^A-Z])P([A-Z])(\d{1,2})(?!\d)/.exec(n) ?? /(?:^|[^A-Z\d])P(\d)[._](\d{1,2})(?!\d)/.exec(n)), nr = st ? portPin(target, st[1], +st[2]) : undefined
+  if (nr !== undefined) return nr
   if (a) { const k = +a[2]; return a[1] === 'D' ? k : a[1] === 'B' ? k < 6 ? 8 + k : undefined : k < 6 ? 14 + k : undefined }
   return undefined
 }
