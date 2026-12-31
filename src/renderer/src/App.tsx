@@ -88,6 +88,7 @@ import type { FirmwareRun } from '@core/firmware/cosim'
 import { transpile } from '@core/firmware/transpile'
 import { simChecks } from '@core/circuit/measure'
 import { autoPowers, effectivePowers, knownPowers, userFromEffective } from '@core/thermal/autoPower'
+import { feed } from './partData'
 import { useCatalogNotes } from './partPrices'
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
@@ -724,7 +725,7 @@ export function App() {
         setProbes(p => { if (!p.length) autoProbes(d, b); return p })
       } else if (e.data.type === 'error') { setError('Simulation fehlgeschlagen: ' + e.data.message); setSimRunning(false); w.terminate() }
     }
-    sendJob(w, { kind: 'circuit', ...simMsg(), duration: windowMs / 1000 }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimRunning(false) })
+    sendJob(feed(w), { kind: 'circuit', ...simMsg(), duration: windowMs / 1000 }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimRunning(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const startLive = useCallback(() => {
     if (!board || !circuit.b) return
@@ -752,7 +753,7 @@ export function App() {
     }
     setSerial([]); setFwError('')
     setSimLive(true)
-    sendJob(w, { kind: 'live', ...simMsg(), window: win }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimLive(false) })
+    sendJob(feed(w), { kind: 'live', ...simMsg(), window: win }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimLive(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const toggleLive = useCallback(() => { if (simLive) { simWorker.current?.terminate(); setSimLive(false) } else startLive() }, [simLive, startLive])
   // Einstellungen während der laufenden Aufnahme geändert → Aufnahme mit den neuen Werten neu starten (Taster schalten ohne Neustart)
@@ -785,7 +786,7 @@ export function App() {
   const [chkRun, setChkRun] = useState<{ results: CheckResult[]; ms: number; error?: string; sig: unknown[] } | null>(null)
   const [chkBusy, setChkBusy] = useState(false)
   /** Eingaben, von denen das Ergebnis abhängt – ändert sich eines, gilt es als veraltet */
-  const chkSigOf = (b: Board) => [b.footprints, b.nets, b.schematic, b.checks, simCfg, effPowers, lib]
+  const chkSigOf = (b: Board) => [b.footprints, b.nets, b.schematic, b.checks, simCfg, effPowers, lib, katalog]
   const chkStale = !!board?.checks?.length && (!chkRun || board !== null && chkRun.sig.some((x, i) => x !== chkSigOf(board)[i]))
   const startChecks = useCallback(() => {
     if (!board?.checks?.length) { chkWorker.current?.terminate(); setChkRun(null); setChkBusy(false); return }
@@ -800,7 +801,7 @@ export function App() {
       else return
       setChkBusy(false); w.terminate()
     }
-    sendJob(w, { kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers },
+    sendJob(feed(w), { kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers },
       why => { setChkRun({ results: [], ms: 0, error: 'Prüfung fehlgeschlagen: ' + why, sig }); setChkBusy(false) })
   }, [board, pkgs, lib, simCfg, effPowers]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -944,7 +945,7 @@ export function App() {
       if (e.data.type === 'done') showHeat(e.data.res as ThermalResult)
       else setError('Wärmerechnung fehlgeschlagen: ' + e.data.message)
     }
-    sendJob(w, { board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts }, why => { running.current = null; setProgress(null); setError('Wärmerechnung fehlgeschlagen: ' + why) })
+    sendJob(feed(w), { board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts }, why => { running.current = null; setProgress(null); setError('Wärmerechnung fehlgeschlagen: ' + why) })
   }, [board, effPowers, powers, autoPower, settings, resolved, resolveAll, joule, showHeat])
 
   /** Kalibrierung des Wärmemodells an den Messpunkten: mehrere Wärmerechnungen im Hintergrund (Worker) */
@@ -958,7 +959,7 @@ export function App() {
       else if (e.data.type === 'error') { fail(new Error(e.data.message)); w.terminate() }
     }
     const c = board.thermalMeasure?.calib
-    sendJob(w, { kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) }, why => fail(new Error(why)))
+    sendJob(feed(w), { kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) }, why => fail(new Error(why)))
   }), [board, effPowers, powers, autoPower, settings, resolved, joule, curResults])
 
   /**
@@ -1695,7 +1696,7 @@ export function App() {
     let on = true
     const h = window.setTimeout(() => void countFindings(board).then(c => { if (on) setCounts(c) }), 700)
     return () => { on = false; window.clearTimeout(h) }
-  }, [board, preview, claudeRaw])
+  }, [board, preview, claudeRaw, katalog])
   useEffect(() => {
     if (!board || preview || !counts) { setStepSt({}); return }
     if (counts.failed) { const no: StepSt = { k: 'bad', t: 'Nicht geprüft: Ein Teil hat unbrauchbare Maße' }; setStepSt({ schematic: { k: 'open', t: 'Nicht geprüft' }, layout: no, checks: no, bom: no, flow: { k: 'open', t: 'Nicht geprüft' }, emc: { k: 'open', t: 'Nicht geprüft' } }); return }
@@ -1732,7 +1733,7 @@ export function App() {
   // Ein Gesamturteil für Prüfung, Schrittleiste und Bestellansicht; Stückzahl, Bestand und Dateien kommen aus der Bestellansicht dazu
   const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState(false)
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
-  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
+  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts, katalog])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
   const source = useSource({

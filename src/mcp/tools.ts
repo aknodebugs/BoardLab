@@ -2,6 +2,7 @@
 //  – eigenständig über stdio (server.ts): arbeitet auf einer eigenen Kopie, gespeichert wird in eine Datei;
 //  – in der laufenden App (main/assistant.ts, „live"): vor jedem Aufruf wird das offene Projekt geholt,
 //    nach jeder Änderung zurückgegeben – sie erscheint sofort und ist mit Strg+Z rückgängig.
+import { sheetsBusy, sheetTurn } from './sheetFeed'
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import { Shot, type Session } from './session'
@@ -82,7 +83,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     server.registerTool(name, { description, inputSchema: (hooks.live ? shape : z.strictObject(shape)) as T, annotations: { readOnlyHint: mode === true, ...(mode === true ? {} : { destructiveHint: mode === 'replace' || CLEARS.has(name) }), openWorldHint: OUTSIDE.test(name) } }, (async (a: unknown, extra?: { requestId?: string | number }) => {
       const say = <R extends { content: object[] }>(r: R): R => { for (const text of hooks.news?.() ?? []) r.content.push({ type: 'text' as const, text }); return r }
       try {
-        const call = () => { const no = s.easyLock?.(name); if (no) throw new Error(no); return run((a ?? {}) as z.infer<z.ZodObject<T>>) ?? {} }
+        const call = () => { const no = s.easyLock?.(name); if (no) throw new Error(no); sheetTurn(); return run((a ?? {}) as z.infer<z.ZodObject<T>>) ?? {} }
         const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(() => hooks.guard ? hooks.guard(name, extra?.requestId, call, changes, a) : call()))
         const out = await go().then(r => { s.called(name); return r }).catch(async e => {
           // Datei oder Ordner außerhalb der Freigabe: In der App entscheidet der Nutzer mit einem Klick, nicht das Modell
@@ -93,7 +94,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
         })
         if (out instanceof Shot) return say({ content: [{ type: 'image' as const, data: out.png.toString('base64'), mimeType: 'image/png' }, { type: 'text' as const, text: JSON.stringify(out.info) }] })
         const then = afterStep(name, out)
-        return say({ content: [{ type: 'text' as const, text: fit(then ? { ...(out as object), next: then } : out) }] })
+        const wait = sheetsBusy(name, s.board); return say({ content: [{ type: 'text' as const, text: fit(then ? { ...(out as object), next: then } : out) }, ...(wait ? [{ type: 'text' as const, text: wait }] : [])] })
       } catch (e) {
         const m = e instanceof Error ? e.message : String(e)
         // Programmfehler als solche benennen, statt eine englische Fehlermeldung wie einen Befund aussehen zu lassen
