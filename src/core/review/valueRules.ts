@@ -6,7 +6,7 @@ import { isPin, type Board, type Footprint, type Pad, type Vec2 } from '../model
 import { parseHenry } from '../circuit/values'
 import { mpnOf } from '../export/jlc'
 import { netLeaf } from '../netNames'
-import { coreNets } from '../parts/corePins'
+import { pinSupplies } from '../parts/corePins'
 import { espChip, isMcuName } from '../parts/mcuPins'
 import { gelesen, NOT_READ } from '../parts/origin'
 import { faradOf, ntcOhm, ohmOf } from '../parts/resolve'
@@ -361,7 +361,7 @@ export function valueRules(x: ValueCtx): void {
         const l = c.nets(conn).filter(q => q !== n).map(nominal).filter((q): q is number => q !== undefined && q > 0), top = Math.max(...l)
         return l.length ? { v: top, how: `Kontakt an ${conn.ref}, gespeist mit ${show(top, 'V')}` } : field ? { v: field, how: `Eingang ${c.name(n)}, laut Auftrag für ${show(field, 'V')}-Signale` } : undefined
       }
-      const ic = at(n).find(q => isMcuName(q) || !!espChip(q)), inner = ic ? coreNets(board, ic) : undefined, l = ic ? c.nets(ic).filter(q => !inner!.has(q)).map(rail).filter((q): q is number => q !== undefined) : []; return l.length ? { v: Math.min(...l), how: `Ausgang von ${ic!.ref} an ${show(Math.min(...l), 'V')}` } : undefined
+      const ic = at(n).find(q => isMcuName(q) || !!espChip(q)), l = ic ? pinSupplies(board, ic, c.nets(ic)).map(rail).filter((q): q is number => q !== undefined) : []; return l.length ? { v: Math.min(...l), how: `Ausgang von ${ic!.ref} an ${show(Math.min(...l), 'V')}` } : undefined
     }
     // Eine Schiene an der Kathode zählt mit ihrer Spannung. An einer Klemme ohne bekannte Spannung ist 0 V der ungünstigste Fall
     const back = rail(m) === undefined ? undefined : nominal(m), free = back === undefined && !c.gnd(m) && at(m).some(isConn), hi = outer(p), lo = c.gnd(m) ? 0 : back ?? (free || at(m).some(q => isQ(q) && c.nets(q).some(c.gnd)) || at(m).some(q => c.isIC(q)) ? 0 : nominal(m)), rs = ser.reduce((s, r) => s + r.ohm!, 0), leak = across.length ? VF / par(across.map(r => r.ohm!)) : 0, who = ser.map(r => r.f.ref).join(' + ')

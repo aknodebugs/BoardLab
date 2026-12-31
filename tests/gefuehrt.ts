@@ -6,6 +6,7 @@ import { loadProject, saveProject } from '../src/core/edit/project'
 import type { Board } from '../src/core/model'
 import { acceptPoints, boardRelease } from '../src/core/quality/verdict'
 import { designReview } from '../src/core/review/review'
+import { rulesOf } from '../src/core/rules'
 import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
 import { guidedBlocks, guidedState, judge, JUDGED_BY } from '../src/core/review/guided'
 import { guidedReview } from '../src/mcp/guided'
@@ -39,6 +40,12 @@ console.log('Urteile')
   const p = judge(b, [{ id: 'Temperatur.fuehler', verdict: 'in Ordnung', reason: 'RT1 liegt neben U1', source: 'Lage' }]), q = structuredClone(p); q.footprints.find(f => f.ref === 'RT1')!.at.x += 20; ok(guidedState(q).stale.length === 1, 'Fühler verschoben: wieder offen')
   const v = judge(setNetVoltageTool(b, { net: 'VIN', volts: 24 }).board, [{ id: 'U1.spannungen', verdict: 'in Ordnung', reason: 'VIN 24 V, erlaubt sind 40 V', source: 'Datenblatt Tab. 1' }]), w = setNetVoltageTool(v, { net: 'VIN', volts: 48 }).board
   ok(guidedState(v).done.length === 1 && guidedState(w).stale.length === 1, 'andere Spannung eingetragen: Spannungsfrage wieder offen')
+  // Alles, was in der Frage steht, trägt das Urteil: Spannung an den Pins, Pinnamen, Beschreibung, Strom je Netz
+  const say = (x: Board, i: string) => judge(x, [{ id: i, verdict: 'in Ordnung', reason: 'nach Datenblatt richtig beschaltet', source: 'Datenblatt Tab. 1' }]), stale = (x: Board) => guidedState(x).stale.length
+  const u = say(setNetVoltageTool(b, { net: 'VIN', volts: 12 }).board, id); ok(guidedState(u).done.length === 1 && stale(setNetVoltageTool(u, { net: 'VIN', volts: 48 }).board) === 1, 'Beschaltung bei 12 V beurteilt, jetzt 48 V: wieder offen')
+  const change = (i: string, f: (x: Board) => void) => { const x = structuredClone(say(b, i)); f(x); return stale(x) }, u1 = (x: Board) => x.footprints.find(f => f.ref === 'U1')!
+  ok(change('U1.typ', x => { u1(x).props.Description = 'andere Ausführung, invertierend' }) === 1, 'Beschreibung geändert: Typfrage wieder offen'); ok(change('U1.typ', x => { u1(x).pads[0].pin = 'EN'; u1(x).pads[1].pin = 'VIN' }) === 1 && change(id, x => { u1(x).pads[0].pin = 'EN'; u1(x).pads[1].pin = 'VIN' }) === 1, 'Pinnamen vertauscht: Typ und Beschaltung wieder offen')
+  const cur = (x: Board, l: Record<string, number>) => { x.rules = { ...rulesOf(x), netCurrent: l } }, sb = structuredClone(b); cur(sb, { VIN: 3, LAST: 1 }); const sj = say(sb, 'U1.strom'), sw = structuredClone(sj); cur(sw, { VIN: 1, LAST: 3 }); ok(guidedState(sj).done.length === 1 && stale(sw) === 1, 'Ströme zweier Netze getauscht: Stromfrage wieder offen')
 }
 console.log('Urteil über Lücken')
 {

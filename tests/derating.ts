@@ -46,6 +46,14 @@ console.log('Kondensatoren: Spannung, Restkapazität, Polung')
   is(cap('100u 25V', E), 'cap-polarity', 'ok', 'Plus (Pad 1 der KiCad-Bibliothek) an +12 V')
   is(cap('100u 25V', E, '+12V', { 1: 'GND', 2: '+12V' }), 'cap-polarity', 'error', 'Elko verpolt')
   is(cap('100u 25V', 'Eigene:ELKO_8MM', '+12V', { 1: 'GND', 2: '+12V' }), 'cap-polarity', 'warn', 'Pluspol nicht gekennzeichnet und Pad 1 an Masse: nur Warnung')
+  // Plus an einer negativen Schiene, deren Wert niemand eingetragen hat
+  const vn = (plus: string, minus: string, other = 'VP') => build([plus, minus, other], [['C1', '100u 50V', { 1: plus, 2: minus }, { lib: E }], ['J1', 'Klemme', { 1: plus, 2: minus, 3: other }]])
+  is(vn('VN', 'GND'), 'cap-polarity', 'warn', 'Plus an VN, Minus an Masse: verpolt'); is(vn('GND', 'VN'), 'cap-polarity', 'ok', 'Plus an Masse, Minus an VN'); is(vn('VPOS_X', 'GND', 'Y'), 'cap-polarity', 'ok', 'Plus an einer Schiene ohne Wert, keine negative auf der Platine')
+  for (const n of ['VMOT', 'VIN', 'VBUS', 'VBAT', 'VM', 'VSYS', 'PVCC', 'VCC_MOT', '+VB', 'V+', 'VCC']) { is(vn('GND', n, '-12V'), 'cap-polarity', 'warn', `Minus an ${n}, Plus an Masse: verpolt, auch neben -12 V`); is(vn(n, 'GND', '-12V'), 'cap-polarity', 'ok', `Plus an ${n} neben -12 V`) }
+  is(vn('VMOT', 'VSS_NEG', 'Y'), 'cap-polarity', 'unknown', 'zwei Schienen ohne Wert: nicht geprüft'); is(vn('GND', 'VOUT_B', '-12V'), 'cap-polarity', 'unknown', 'Name ohne Vorzeichen neben -12 V: nicht geprüft')
+  for (const n of ['VSS_NEG', 'VSS_MINUS', 'NEG_VSS', 'AVSS_NEG']) { is(vn(n, 'GND', 'Y'), 'cap-polarity', 'warn', `Plus an ${n}, Minus an Masse: verpolt`); is(vn('GND', n, 'Y'), 'cap-polarity', 'ok', `Plus an Masse, Minus an ${n}`) }
+  is(vn('VN', 'GND', 'Y'), 'cap-polarity', 'unknown', 'Plus an VN ohne VP daneben: Der Name kann eine negative Schiene meinen, nicht geprüft'); is(vn('GND', 'VN', 'Y'), 'cap-polarity', 'unknown', 'Minus an VN ohne VP daneben: nicht geprüft')
+  is(build(['X1', 'VN', 'GND', 'VP'], [['C1', '100u 50V', { 1: 'X1', 2: 'GND' }, { lib: E }], ['J1', 'Klemme', { 1: 'X1', 2: 'VN', 3: 'GND', 4: 'VP' }]]), 'cap-polarity', 'unknown', 'unbekanntes Netz neben einer negativen Schiene: nicht geprüft', 'C1')
   is(cap('100u 25V', 'Eigene:ELKO_8MM', '+12V', { '-': 'GND', '+': '+12V' }), 'cap-polarity', 'ok', 'Pads mit + und − benannt')
   ok(limitFindings(deratingChecks(cap('10u 25V X7R', 'Capacitor_SMD:C_0805_2012Metric')), { id: 'x', name: 'x' }).every(f => f.rule !== 'derate-bias'), 'Restkapazität meldet nur physics.ts, nicht doppelt')
 }
@@ -96,6 +104,15 @@ console.log('Halbleiter: Sperrspannung, Gate, Strom, Schutzdiode')
     const l = Array.from({ length: 80 }, (_, k) => rank.indexOf(cur(many(mpn, n, top * (k + 1) / 80, lib))!.state)); ok(l[0] === 0 && l[79] === 2 && l.every((x, k) => x >= 0 && (!k || x >= l[k - 1])), `${n}× ${mpn} bis ${top} A: Urteil wird mit dem Strom nur strenger (${l.join('')})`)
   }
   const two = cur(many('AO3400', 2, 6)), five = cur(many('AO3400', 2, 11)); ok(two?.state === 'ok' && near(two.value, 3) && /6 A auf 2 parallele/.test(two.detail ?? '') && five?.state === 'warn' && near(five.value, 5.5), `2× AO3400: gerechnet wird mit dem Strom je Transistor (${two?.value} und ${five?.value} A)`)
+  // Was parallel liegt: gleiche Netze an Drain und Source, gemeinsame Ansteuerung (auch über eigene Gatewiderstände), nicht nur derselbe Text im Wert
+  const pair = (a: string, b2: string, g1 = 'G', g2 = 'G', i = 8, more: PartDef[] = []) => build(['+12V', 'OUT', 'GND', 'G', 'GA', 'GB', 'H'], [['Q1', a, { 1: g1, 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['Q2', b2, { 1: g2, 2: 'GND', 3: 'OUT' }, { lib: SOT }], ['L1', '100u', { 1: '+12V', 2: 'OUT' }], ...more], { OUT: i })
+  const say = (b: Board) => { const x = cur(b)!; return `${x.state} ${x.value?.toFixed(2)} ${x.missing ?? ''}` }, own: PartDef[] = [['R1', '10', { 1: 'G', 2: 'GA' }], ['R2', '10', { 1: 'G', 2: 'GB' }]]
+  ok(near(cur(pair('AO3400', 'AO3400A'))?.value, 4), `gleicher Typ, anderer Text im Wert: parallel (${say(pair('AO3400', 'AO3400A'))})`); ok(near(cur(pair('AO3400', 'AO3400', 'GA', 'GB', 8, own))?.value, 4), `eigene Gatewiderstände am selben Treiber: parallel (${say(pair('AO3400', 'AO3400', 'GA', 'GB', 8, own))})`)
+  const apart = cur(pair('AO3400', 'AO3400', 'GA', 'GB', 8, [['R1', '10', { 1: 'G', 2: 'GA' }], ['R2', '10', { 1: 'H', 2: 'GB' }]])); ok(apart?.state === 'unknown' && /getrennt angesteuert/.test(apart.missing ?? ''), `getrennt angesteuert: nicht geprüft statt geteilt (${apart?.state}, ${apart?.missing})`)
+  ok(cur(pair('AO3400', 'AO3400', 'GA', 'GB', 2, []))?.state === 'ok', 'getrennt angesteuert, einer allein trägt den Strom: in Ordnung')
+  // AO3400 28 mΩ, SI2302 85 mΩ: 8 A teilen sich 6,02 zu 1,98
+  ok(near(cur(pair('AO3400', 'SI2302'))?.value, 8 * 85 / 113, 0.01) && /nach RDS\(on\)/.test(cur(pair('AO3400', 'SI2302'))?.detail ?? ''), `verschiedene Typen: Strom nach RDS(on) geteilt (${say(pair('AO3400', 'SI2302'))})`)
+  { const l = limitFindings(deratingChecks(many('AO3400', 2, 7.6)), { id: 'x', name: 'x' }).filter(f => f.rule === 'derate-current' && f.severity === 'warn'); ok(l.length === 1 && /^Q1, Q2 \(AO3400\)/.test(l[0].title), `gleiche Meldung an zwei parallelen Transistoren steht einmal da: ${l.map(f => f.title).join(' | ')}`) }
   // RθJA der TO-220-Typen gilt frei stehend und wird für den D²PAK nicht verdoppelt; der Text nennt keine Prüfplatine
   const d2 = cur(many('IRF3205S', 1, 9, D2)), d2hot = cur(many('IRF3205S', 1, 14, D2)); ok(d2?.state === 'ok' && d2hot?.state === 'warn' && /frei stehend/.test(d2hot.detail ?? '') && !/Prüfplatine/.test(d2hot.detail ?? ''), `D²PAK mit TO-220-Wert: ${d2?.state} bei 9 A, ${d2hot?.state} bei 14 A`)
   is(low('+12V', '2N7002', 2), 'derate-current', 'error', '2 A durch 2N7002 (0,3 A)')

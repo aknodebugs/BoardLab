@@ -121,6 +121,13 @@ function through0(c: LimitCtx, n: number): number[] {
   const seen = new Set([n]); for (const k of seen) for (const { f } of c.on(k)) if (c.nets(f).length === 2 && (/^(FB|NT)$/.test(prefix(f)) || prefix(f) === 'R' && (ohmOf(f) ?? Infinity) <= 1)) for (const j of c.far(f, k)) if (!c.gnd(j)) seen.add(j)
   seen.delete(n); return [...seen]
 }
+/** Teile, über die das Netz an Masse liegt: Ferrite und Widerstände bis 1 Ω, nur über Netze ohne eigene Spannung. Leer: direkt; undefined: gar nicht */
+function groundVia(c: LimitCtx, n: number): string[] | undefined {
+  if (c.gnd(n)) return []
+  const way = new Map<number, string[]>([[n, []]])
+  for (const [k, l] of way) for (const { f } of c.on(k)) if (c.nets(f).length === 2 && (/^(FB|NT)$/.test(prefix(f)) || prefix(f) === 'R' && (ohmOf(f) ?? Infinity) <= 1)) for (const j of c.far(f, k)) { if (c.gnd(j)) return [...l, f.ref]; if (!way.has(j) && c.v(j) === undefined) way.set(j, [...l, f.ref]) }
+  return undefined
+}
 const ESD_CHIP = /USBLC|SRV05|TPD\dE|TPD\dS|PRTR5V|IP4\d{3}|ESD|TVS|PESD|RCLAMP|SP05/i
 /** Gegenseite einer Leitung im Schutzbaustein: gleichnamiger Anschluss (I/O1 an zwei Pins) an einem anderen Netz */
 function lineOut(c: LimitCtx, f: Footprint, num: string): number | undefined {
@@ -194,8 +201,8 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
       add(f, { ...S, at: lone[0].at, state: soft ? 'warn' : 'error', title: `${f.ref}: ${s.name} ${all ? 'nicht angeschlossen' : `an Pin ${lone.map(p => p.num).join(', ')} nicht angeschlossen`}`, detail: `${s.why} ${lone.map(label).join(', ')} ${lone.length === 1 ? 'hängt' : 'hängen'} an keinem anderen Bauteil.`, todo: `${s.name} mit der Versorgung verbinden.` })
     }
     for (const n of new Set(l.filter(p => !lone.includes(p)).map(p => p.net))) {
-      const mine = l.filter(p => p.net === n), v = c.near(n)
-      if (c.gnd(n)) { if (s.name !== 'VBAT') add(f, { ...S, at: mine[0].at, state: 'error', title: `${f.ref}: ${s.name} liegt an Masse`, detail: `${mine.map(label).join(', ')}. ${s.why}`, todo: 'Mit der Versorgung verbinden.' }); continue }
+      const mine = l.filter(p => p.net === n), v = c.near(n), low = groundVia(c, n)
+      if (low) { if (s.name !== 'VBAT') add(f, { ...S, at: mine[0].at, refs: [f.ref, ...low], state: 'error', title: `${f.ref}: ${s.name} liegt ${low.length ? `über ${names(low)} ` : ''}an Masse`, detail: `${mine.map(label).join(', ')}. ${s.why}`, todo: s.core ? 'Verbindung nach Masse trennen und an den Ausgang des eingebauten Reglers legen.' : 'Mit der Versorgung verbinden.' }); continue }
       if (s.core) {
         // Kernspannung: nie an eine Schiene, auch nicht an die der Ein- und Ausgänge
         const V = { rule: 'mcu-core-rail', what: `Spannung an ${s.name}`, unit: 'V', source: srcText(s.core.src), at: mine[0].at, limit: s.core.max }, rail = m.supply.filter(q => !q.core).find(q => find(q.pin).some(p => p.net === n))
@@ -237,7 +244,10 @@ function one(c: LimitCtx, f: Footprint, m: McuSpec, names_: Map<string, string>,
     for (const n of nets) {
       const p = l.find(x => x.net === n)!, nam = l.filter(x => x.net === n).map(label).join(', '), cap = n ? capsOf(c, n) : undefined
       // Am selben Netz wie ein Versorgungspin oder an einer Schiene, die deutlich über der Nennspannung des Ausgangs liegt. Ausgänge mit 3,3 V (UCAP, DECUSB) dürfen an 3,3 V liegen
-      const high = tooHigh(n), reg = n ? high !== undefined || c.on(n).some(x => x.f === f && m.supply.some((q, i) => !q.core && (!i || (s.volt ?? 3.3) < 2) && pinIs(names_.get(x.pad.num) ?? '', q.pin))) : false
+      const low = n ? groundVia(c, n) : undefined
+      if (low) { add(f, { ...S, at: p.at, refs: [f.ref, ...low], state: 'error', title: `${f.ref}: ${nam} liegt ${low.length ? `über ${names(low)} ` : ''}an Masse`, detail: `Der Pin ist der Ausgang eines eingebauten Reglers und hier kurzgeschlossen. ${s.why}`, todo: 'Verbindung nach Masse trennen, nur den Kondensator anschließen.' }); continue }
+      const high = tooHigh(n), tied = !!n && c.on(n).some(x => x.f === f && m.supply.some((q, i) => !q.core && (!i || (s.volt ?? 3.3) < 2) && pinIs(names_.get(x.pad.num) ?? '', q.pin))), reg = high !== undefined || tied && (s.volt === undefined || s.volt < 2)
+      if (tied && !reg && c.near(n) === undefined) { add(f, { ...S, at: p.at, missing: `${nam} liegt an ${c.name(n)}; das ist nur bis etwa ${show(s.volt!, 'V')} erlaubt, die Spannung ist nicht bekannt` }); continue }
       if (reg) { add(f, { ...S, at: p.at, state: 'error', title: `${f.ref}: ${nam} liegt an der Versorgung`, detail: `${s.why} Der Pin ist ein Ausgang mit eigener, niedrigerer Spannung${s.volt ? ` (etwa ${show(s.volt, 'V')})` : ''}. Mit ${c.name(n)}${high !== undefined ? ` (${show(high, 'V')})` : ''} verbunden, wird der Kern überlastet.`, todo: 'Verbindung trennen, nur den Kondensator anschließen.' }); continue }
       if (!cap?.list.length) {
         // DEC-Pins mancher Gehäuse sind unbenutzt oder mit einem anderen DEC-Pin verbunden – ohne Referenzwert nur eine Warnung

@@ -114,14 +114,17 @@ export function thresholds(x: ValueCtx): void {
    * Regelt die Referenz diese Schiene? Entweder steuert ihre Kathode einen Stelltransistor, dessen Ausgang die Schiene ist (die andere Seite führt mehr
    * Spannung), – beim NPN der Emitter, beim PNP der Kollektor –, oder einen Optokoppler, dessen Ausgang an die Rückführung eines Reglers geht. Geht er an etwas anderes (Freigabe,
    * Gate, Transistor, Klemme, Relais), meldet er nur: dann ist es eine Überwachung. Hängt dort außer Widerständen und Kondensatoren nichts, gilt er als Rückführung,
-   * wenn der Sollwert auf 5 % zur Schiene passt.
+   * wenn der Sollwert auf 5 % zur Schiene passt. undefined: nicht zu erkennen.
    */
-  const regulates = (rail0: number, hops: number[], set: number): boolean => {
-    const vn = nominal(rail0), l = [...new Set(hops.flatMap(at))]
+  const regulates = (rail0: number, hops: number[], set: number): boolean | undefined => {
+    const vn = nominal(rail0), l = [...new Set(hops.flatMap(at))]; let dark = false
     if (l.some(q => { if (!/^(Q|T)$/.test(prefix(q)) || !c.nets(q).includes(rail0)) return false
       const t = isFet(c, q) ? fetNets(c, q) : undefined, ctl = t ? t.g : q.pads.find(p => p.net && /^(B|BASE)$/.test(role(q, p)))?.net, other = c.nets(q).find(n => n !== rail0 && n !== ctl); if (!ctl || !hops.includes(ctl) || !other || c.gnd(other)) return false
       const v = nominal(other); if (v !== undefined && vn !== undefined) return v > vn * 1.02
-      return t ? t.s === rail0 && channelByName(q) !== 'P' || t.d === rail0 && channelByName(q) === 'P' : (c.data(q)?.polarity === 'PNP' ? /^(C|COLLECTOR|KOLLEKTOR)$/ : c.data(q)?.polarity === 'NPN' ? /^(E|EMITTER)$/ : /^$/).test(role(q, q.pads.find(p => p.net === rail0)!)) })) return true
+      // Ein P-Kanal vor der Schiene ist Stelltransistor oder nur Schalter. Einregeln kann er nichts, was über seinem Eingang liegt
+      if (t && t.d === rail0 && channelByName(q) === 'P') { if (v === undefined) dark = true; return v !== undefined && set < v * 0.98 }
+      return t ? t.s === rail0 && channelByName(q) !== 'P' : (c.data(q)?.polarity === 'PNP' ? /^(C|COLLECTOR|KOLLEKTOR)$/ : c.data(q)?.polarity === 'NPN' ? /^(E|EMITTER)$/ : /^$/).test(role(q, q.pads.find(p => p.net === rail0)!)) })) return true
+    if (dark) return undefined
     return l.some(q => { if (!OPTO_ANY.test(text(q)) || !q.pads.some(p => p.net && hops.includes(p.net) && /^(A|K|ANODE|CATHODE|KATHODE|C)$/.test(role(q, p)) || p.net && hops.includes(p.net) && /^[12]$/.test(p.num))) return false
       const out = c.nets(q).filter(n => !hops.includes(n) && !c.gnd(n) && rail(n) === undefined && q.pads.some(p => p.net === n && (/^(C|E|COLLECTOR|EMITTER|VO|OUT)$/.test(role(q, p)) || +p.num > 2))), seen = [...out]; for (const n of seen) for (const f of at(n)) if (isR(f) && seen.length < 6) for (const m of c.far(f, n)) if (!c.gnd(m) && rail(m) === undefined && !seen.includes(m)) seen.push(m)
       const pins = seen.flatMap(n => at(n).filter(f => f !== q && c.isIC(f)).flatMap(f => f.pads.filter(p => p.net === n).map(p => role(f, p)))), loop = pins.some(x => /^(FB|FB\d|COMP|COMP\d|VFB|INV|EA-?|EAIN|VC|ITH|FEEDBACK|VSENSE|1?IN-|OPTO|CTL?|CONTROL)$/.test(x))
@@ -135,7 +138,8 @@ export function thresholds(x: ValueCtx): void {
     // Schaltet er einen Transistor in dieser Schiene, zählt, was dahinter liegt: Dafür ist die Abschaltung da
     const hops = [k]; for (const n of hops) for (const q of at(n)) if (hops.length < 8 && (isR(q) || /^(Q|T|D)$/.test(prefix(q)) && !isFet(c, q))) for (const m of c.far(q, n)) if (!c.gnd(m) && m !== s.from && m !== rf && rail(m) === undefined && !hops.includes(m)) hops.push(m)
     // Wirkt die Kathode auf die gemessene Schiene zurück, ist es ein Regelkreis und die Schwelle der Sollwert, kein Grenzwert
-    if (regulates(s.from, hops, r.vref * (1 + s.k))) continue
+    const loop = regulates(s.from, hops, r.vref * (1 + s.k)); if (loop) continue
+    if (loop === undefined) { open.push({ what: 'Ansprechschwelle des Komparators', why: `ob ${f.ref} ${c.name(s.from)} regelt oder überwacht, ist ohne die Spannung vor dem Schalttransistor nicht zu erkennen`, ref: f.ref }); continue }
     const sw = hops.flatMap(at).find(q => { const t = isFet(c, q) ? fetNets(c, q) : undefined; return !!t?.g && hops.includes(t.g) && !!t.d && (t.s === s.from || t.d === s.from) }), t = sw && fetNets(c, sw), after = t && (t.s === s.from ? t.d : t.s)
     const lim = [...(after && !c.gnd(after) ? [weakest(after)] : []), weakest(s.from)].filter(q => q !== undefined).sort((x, y) => x.v - y.v)[0]
     if (!lim) { open.push({ what: 'Ansprechschwelle des Komparators', why: `kein Grenzwert an ${c.name(after ?? s.from)} bekannt`, ref: f.ref }); continue }

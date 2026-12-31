@@ -194,10 +194,13 @@ export function stitchVias(board: Board, o: StitchOptions): { board: Board; adde
       bad.add(owners[k].i - n0)
     }
   }
-  const placed: Via[] = []
+  // Nachbarn in Kacheln suchen: Bei feinem Raster stünden sonst Zehntausende Vias gegen Zehntausende
+  const placed: Via[] = [], wide = b.vias.reduce((m, v) => Math.max(m, v.d, v.drill), Math.max(o.d, o.drill)), cell = Math.max(0.5, (Math.max(o.d, o.drill) + wide) / 2 + Math.max(holeVia, 0.1)), tiles = new Map<string, Via[]>(), key = (x: number, y: number) => `${x}|${y}`, tile = (v: number) => Math.floor(v / cell)
+  const put = (v: Via) => { const k = key(tile(v.at.x), tile(v.at.y)), l = tiles.get(k); if (l) l.push(v); else tiles.set(k, [v]) }; b.vias.forEach(put)
+  const close = (p: Vec2): Via[] => [-1, 0, 1].flatMap(i => [-1, 0, 1].flatMap(j => tiles.get(key(tile(p.x) + i, tile(p.y) + j)) ?? []))
   spots.forEach((s, i) => {
-    if (bad.has(i) || [...b.vias, ...placed].some(v => { const d = len(s.at, v.at); return d < (o.drill + v.drill) / 2 + holeVia || (v.net === o.net && d < R + v.d / 2 + 0.1) })) return
-    placed.push(s)
+    if (bad.has(i) || close(s.at).some(v => { const d = len(s.at, v.at); return d < (o.drill + v.drill) / 2 + holeVia || (v.net === o.net && d < R + v.d / 2 + 0.1) })) return
+    placed.push(s); put(s)
   })
   if (!placed.length) return { board, added: 0, reason: 'Kein freier Platz im Raster – kleineres Raster oder kleinere Vias versuchen.' }
   const done = refilled({ ...b, vias: [...b.vias, ...placed], edited: true })

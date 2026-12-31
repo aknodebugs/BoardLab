@@ -51,12 +51,12 @@ function carry(board: Board, f: Footprint, net: number, amps: number, cur: Reado
 export interface ViaShare { /** ungünstigster Strom je Via (Index in board.vias), A */ vias: Map<number, number>
   /** ungünstigste Auslastung je gefragter Bahn (Index in board.tracks): Strom durch das Kupfer an ihrer Stelle, geteilt durch das, was es trägt */ tracks: Map<number, number>
   /** Bahnen und Vias, die nur zu schwach sind, wenn kleine Verbraucher (unter dem halben Netzstrom) ihren Höchststrom auch wirklich ziehen: gemeldet, aber kein Fehler */ soft: { tracks: Set<number>; vias: Set<number> } }
-const cache = new WeakMap<Board['vias'], { b: Board; net: number; amps: number; dT: number; ask: Set<number>; r: ViaShare | null }[]>()
+const cache = new WeakMap<Board['vias'], { b: Board; net: number; amps: number; dT: number; /** Hülsendicke und Ströme aller Netze */ more: string; ask: Set<number>; r: ViaShare | null }[]>()
 /** Ströme der Vias eines Netzes; null, wenn sie sich so nicht bestimmen lassen (keine Speisung oder Last erkennbar, Netz offen oder zu groß) */
 export function viaShare(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, /** Bahnen, deren Auslastung gefragt ist */ ask: readonly number[] = [], dT = 10): ViaShare | null {
-  const l = cache.get(board.vias) ?? [], hit = l.find(x => x.dT === dT && ask.every(i => x.ask.has(i)) && x.net === net && x.amps === amps && x.b.tracks === board.tracks && x.b.zones === board.zones && x.b.footprints === board.footprints && x.b.rules === board.rules)
+  const more = `${plating}|${[...cur].map(([k, v]) => `${k}:${v.current}`).sort().join()}`, l = cache.get(board.vias) ?? [], hit = l.find(x => x.dT === dT && x.more === more && ask.every(i => x.ask.has(i)) && x.net === net && x.amps === amps && x.b.tracks === board.tracks && x.b.zones === board.zones && x.b.footprints === board.footprints && x.b.rules === board.rules && x.b.netVolts === board.netVolts && x.b.copperThickness === board.copperThickness)
   if (hit) return hit.r
-  const r = solve(board, net, amps, cur, plating, new Set(ask), dT); l.push({ b: board, net, amps, dT, ask: new Set(ask), r }); cache.set(board.vias, l.slice(-12)); return r
+  const r = solve(board, net, amps, cur, plating, new Set(ask), dT); l.push({ b: board, net, amps, dT, more, ask: new Set(ask), r }); cache.set(board.vias, l.slice(-12)); return r
 }
 
 /** Das am stärksten belastete Via lag gegen eine unabhängige Rechnung mit 0,1-mm-Raster an vier Netzen zwischen −6 und +15 % */

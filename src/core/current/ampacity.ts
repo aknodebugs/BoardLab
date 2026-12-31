@@ -193,7 +193,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   })
   // Kurze Engstelle zwischen breitem Kupfer, deren Erwärmung nachgerechnet klein bleibt (pinch.ts): knapp, nicht zu schmal
   if ([...out.values()].some(n => n.weak.length && !n.flow)) {
-    const short = new Set(thinTracks(board, n => out.get(n)?.needOuter ?? 0, rules, true).filter(x => x.short && (x.heat?.dT ?? 99) <= PINCH_CALM).map(x => board.tracks.indexOf(x.t)))
+    const short = new Set(thinTracks(board, (n, l) => { const c = out.get(n)?.current; return c ? ipc2221Width(c, thick(board, l), dT, isOuter(board, l)) : 0 }, rules, true).filter(x => x.short && (x.heat?.dT ?? 99) <= PINCH_CALM).map(x => board.tracks.indexOf(x.t)))
     for (const n of out.values()) if (!n.flow && n.weak.some(i => short.has(i))) {
       const fine = n.weak.filter(i => short.has(i)); n.weak = n.weak.filter(i => !short.has(i)); n.tight.push(...fine); n.weakLen = n.weak.reduce((s, i) => s + trackLen(board.tracks[i]), 0)
     }
@@ -205,7 +205,7 @@ export function trackLoads(board: Board, dT = 10, rules: DesignRules = rulesOf(b
   // Reicht ein einzelnes Via nicht für den ganzen Netzstrom, wird die Aufteilung im Widerstandsnetz gerechnet
   const share = new Map<number, Map<number, number>>(), soft = new Map<number, Set<number>>()
   for (const n of out.values()) if (!n.viaSolved && !flows?.pending?.has(n.net) && board.vias.some((v, i) => v.net === n.net && !idle(v.net, i, 'vias') && caps[i] < n.current - 1e-9)) {
-    const r = viaShare(board, n.net, n.current, cur, plating); if (r) { soft.set(n.net, r.soft.vias); share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
+    const r = viaShare(board, n.net, n.current, cur, plating, [], dT); if (r) { soft.set(n.net, r.soft.vias); share.set(n.net, r.vias); n.viaAmps = r.vias; n.viaSolved = n.viaNet = true }
   }
   const groupCap = new Map<number, number>()
   /**

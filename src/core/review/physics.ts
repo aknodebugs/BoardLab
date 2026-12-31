@@ -7,7 +7,8 @@
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Finding } from '../checks'
-import { coreNets, ioNets } from '../parts/corePins'
+import { ratedVolts } from '../parts/capVolts'
+import { ioNets, pinSupplies } from '../parts/corePins'
 import { findSeed, pinoutFor } from '../parts/db'
 import { capRating, faradOf, ohmOf } from '../parts/resolve'
 import { unitPins } from '../schematic/schematic'
@@ -169,8 +170,8 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
   }
   /** Versorgungsnetze eines ICs aus den Pin-Namen (VCC, VDD, …) bzw. Pin-Typ power_in mit Spannung > 0. */
   const supplies = (f: Footprint) => {
-    const inner = coreNets(board, f)
-    const by = (t: (i: { name: string; type: string }, n: number) => boolean) => [...new Set(f.pads.filter(p => { const i = pinOf(f, p); return p.net && i && !isGnd(p.net) && !inner.has(p.net) && t(i, p.net) }).map(p => p.net))]
+    const ours = new Set(pinSupplies(board, f, netsOf(f)))
+    const by = (t: (i: { name: string; type: string }, n: number) => boolean) => [...new Set(f.pads.filter(p => { const i = pinOf(f, p); return p.net && i && !isGnd(p.net) && ours.has(p.net) && t(i, p.net) }).map(p => p.net))]
     const main = by(i => SUPPLY_NAME.test(i.name))
     return main.length ? main : by((i, n) => SUPPLY_ALT.test(i.name) || i.type === 'power_in' && (v(n) ?? 0) > 0)
   }
@@ -191,8 +192,10 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       const u = Math.abs(va - vb), diel = d ?? 'X5R', r = mlccRetention(c, size, diel, u)
       if (r === undefined || r >= 0.5) continue
       const reg = [...new Set(nets.flatMap(n => regAt.get(n) ?? []))]
-      const key = `${c}|${size}|${diel}|${d ? '' : '?'}|${u.toFixed(2)}|${reg.join(',')}`
-      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: capRating(f), reg, nets: nets.map(name).join('–'), nn: nets }
+      // Der Bedarf eines Reglers gilt für sein Netz: Dort zählt jedes Netz für sich
+      const pair = [...nets].sort((p, q) => p - q), key = `${c}|${size}|${diel}|${d ? '' : '?'}|${u.toFixed(2)}|${reg.join(',')}|${nets.some(n => needAt.has(n)) ? pair.join() : ''}`, where = nets.map(name).join('–')
+      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: ratedVolts(f)?.v, reg, nets: where, nn: nets }
+      if (!g.nets.split(', ').includes(where)) g.nets += `, ${where}`
       g.refs.push(f.ref); groups.set(key, g)
     }
     /** wirksame Kapazität aller Kondensatoren von n nach Masse oder zum Fuß end des Reglers; undefined, wenn eine davon nicht zu beurteilen ist */
@@ -413,7 +416,7 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       if (!plus || minus === undefined || !isGnd(minus)) continue
       const conn = hop(plus).flatMap(n => on(n).filter(x => isConn(x.f)).map(x => x.f.ref))
       if (!conn.length) continue
-      const u = v(plus)!, rated = capRating(f)
+      const u = v(plus)!, rated = ratedVolts(f)?.v
       if (rated && u <= rated * 0.5) continue
       add('warn', 'tantal-hotplug', `${f.ref}: MnO2-Tantal am Steckereingang ${name(plus)}`,
         `${f.ref} (${f.value}) liegt an ${name(plus)} (${de(u)} V) direkt hinter ${[...new Set(conn)].join(', ')}. Beim Einstecken lädt ihn ein Stromstoß, den nur Kabel und Stecker begrenzen – MnO2-Tantal fällt dabei bevorzugt mit Kurzschluss aus, oft mit Brand. ${rated ? `Nennspannung ${de(rated, 1)} V, also ${Math.round(u / rated * 100)} % ausgenutzt; empfohlen sind höchstens 50 %.` : 'Die Nennspannung steht nicht im Wert – ob die geforderte Halbierung eingehalten ist, lässt sich nicht prüfen.'} Kein Polymer-Typ erkannt (Teilenummer oder „Polymer" im Wert fehlt). Abhilfe: Tantal-Polymer, Keramik oder Aluminium-Elko; bleibt es MnO2-Tantal, mindestens die doppelte Nennspannung wählen und den Einschaltstrom begrenzen.`,
