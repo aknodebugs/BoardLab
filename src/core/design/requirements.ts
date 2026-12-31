@@ -3,7 +3,7 @@
 // danach coerceRequirements) oder der Stichwort-Parser hier als Rückfall – kleine lokale Modelle liefern nicht immer
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
-import { isRated, kiloVolts, thousands } from './division'
+import { hideRated, isRated, kiloVolts, thousands } from './division'
 import { ntcIn } from './fnValues'
 import { PIXEL_KEY, pixelByVolts, STRIP_MAX, stripIn, stripOuts, withoutStripOuts } from './pixels'
 import { availableControllers, availableText, controllerById, controllerFromValue, controllerShort, controllerSpec, COUNTED_PART, DEFAULT_MCU, findController, isAvailable, MCU_IDS, MCU_NONE as NO_MCU, PICO_2_WHAT, replacements } from './controllers'
@@ -538,11 +538,11 @@ export const sdFits = (mcu: string): boolean => /^(esp32|pico|rp2040|stm32g431)/
  * nicht gemeldet (verneint, Zielgerät statt Controller, I²C-OLED am I²C-Stecker).
  */
 function missingIn(t: string): { found: string[]; skipped: string[] } {
-  const th = noTarget(t)
-  const hit = MISSING.filter(([re]) => present(re === RASPI ? th : t, re)).map(([, text]) => text)
+  const th = noTarget(t), rated = hideRated(t), of = (re: string) => re === RASPI ? th : re.startsWith(MAINS_V) ? rated : t
+  const hit = MISSING.filter(([re]) => present(of(re), re)).map(([, text]) => text)
   // Ein I²C-OLED passt an den I²C-Stecker; ein E-Paper hat seinen eigenen Satz
   const found = hit.filter(m => !(m.startsWith('Display') && (/i2c|i²c|\boled|ssd1306/.test(t) || hit.some(x => x.startsWith('E-Paper')))))
-  const skipped = MISSING.filter(([re, text]) => !found.includes(text) && new RegExp(re).test(t)).map(([, text]) => text)
+  const skipped = MISSING.filter(([re, text]) => !found.includes(text) && new RegExp(re).test(re.startsWith(MAINS_V) ? rated : t)).map(([, text]) => text)
   for (const [, re, name] of BUILT) if (new RegExp(re).test(t) && !found.some(m => m.startsWith(name))) skipped.push(name + ': im Baukasten')
   return { found, skipped }
 }
