@@ -32,6 +32,10 @@ export interface Family {
   /** Bauformen, die unsere sind (aus dem Projekt oder über das Kürzel im Blatt) */
   cases: Set<string>
   codes: Set<string>
+  /** Das Blatt trennt nach Güte („TLV431A“, „TLV431B“, „TLV431T“) und unsere Nummer nennt keine: Dann gilt keine dieser Zeilen, auch wenn ein T sonst ein Gehäuse sein kann */
+  graded: boolean
+  /** Eine Größe hat je Ausgangsspannung eine eigene Zeile: „1.5 V (Vin = 11.5 V) … 10“ */
+  outRows: boolean
   /** Das Blatt beschreibt einstellbare und feste Ausgangsspannungen */
   fixed: boolean
   /** Ausgangsspannungen, nach denen das Blatt seine Tabellen trennt */
@@ -85,18 +89,24 @@ export function familyOf(mpn: string, pkg: string | undefined, pages: Page[], ti
   const breaks = new Set<number>(); { let n = 0; for (const ch of bare(mpn)) if (/[A-Za-z0-9]/.test(ch)) n++; else breaks.add(n) }
   const types = new Set<string>([title, ...(pages[0]?.lines ?? []).slice(0, 6).filter(l => l.toks.length < 24).map(l => l.text)].flatMap(split).filter(w => partlike(w) && !/x/.test(w) && w.length >= 4 && /\d{2}/.test(w) && !new RegExp(`^${CASE}`).test(w) && !/^(?:JESD|JEDEC|ISO|IEC|AEC|MIL|EN|UL|RoHS|REV|DS)/i.test(w)).map(dskey))
   const all = lines.map(l => l.text).join('\n'), outs = new Set<string>()
-  for (const l of lines) { const v = l.toks.length < 24 ? outOf(l.text) : ''; if (v) outs.add(v) }
-  return { key, stem, own, ownTitle, breaks, code, cases, codes, fixed: /\bfixed\b[^\n]{0,40}(?:output|voltage|version|option)|\d(?:\.\d)?[- ]?V\s+version/i.test(all), outs, types }
+  const fixed = /\bfixed\b[^\n]{0,40}(?:output|voltage|version|option)|\d(?:\.\d)?[- ]?V\s+version/i.test(all)
+  lines.forEach((l, i) => { const next = lines[i + 1], v = l.toks.length < 24 ? outOf(l.text) || (fixed && next && next.toks.length < 24 && /characteristics\W*$/i.test(l.text) ? outOf(`${l.text} ${next.text}`) : '') : ''; if (v) outs.add(v) })
+  // Gezählt werden nur kurze Tabellenzellen neben Zahlen, nicht Bestelllisten
+  const grades = new Set<string>()
+  for (const l of lines) if (l.toks.length < 14 && l.toks.some(t => numTok(t.s))) for (const t of l.toks) { const k = dskey(t.s); if (partlike(t.s) && k.length === key.length + 1 && k.startsWith(key)) grades.add(k.slice(-1)) }
+  const outRows = new Set(lines.flatMap(l => l.text.match(OUT_ROW)?.[1] ?? [])).size > 2
+  return { key, graded: grades.size > 1, outRows, stem, own, ownTitle, breaks, code, cases, codes, fixed, outs, types }
 }
+const OUT_ROW = /^\s*(\d+(?:\.\d+)?)\s?V\s*\(\s*V\s?(?:in|I)\b/i
 /** „LM7812, VO = 12 V“, „3.3-V version“: Ausgangsspannung im Titel einer Tabelle */
 function outOf(text: string): string {
   if (!/characteristics|version|option|electrical/i.test(text)) return ''
-  return text.match(/\bV\s?O(?:UT)?\s?=\s?(\d+(?:\.\d+)?)\s?V\b/)?.[1] ?? text.match(/\b(\d+(?:\.\d+)?)[- ]?V\s+(?:version|option|output)\b/i)?.[1] ?? ''
+  return text.match(/\bV\s?O(?:UT)?\s?=\s?(\d+(?:\.\d+)?)\s?V\b/)?.[1] ?? text.match(/\b(\d+(?:\.\d+)?)[- ]?V\s+(?:version|option|output)\b/i)?.[1] ?? text.match(/(?<![A-Za-z0-9])[A-Z]{2,}\d+[A-Z]*-(\d{1,2}\.\d{1,2})(?![\d.A-Za-z])/)?.[1] ?? ''
 }
 /** Steht die Ausgangsspannung in der Bestellnummer? 12 → „12“, 3.3 → „33“ oder „3V3“, 5 → „05“, „5V0“, „50“ */
 function hasOut(f: Family, v: string): boolean {
   const n = Number(v), tail = f.key.slice(f.stem.length), last = f.stem.slice(-2), w = [n.toFixed(1).replace('.', ''), n.toFixed(1).replace('.', 'V'), ...(Number.isInteger(n) ? [String(n).padStart(2, '0'), String(n)] : [n.toFixed(2).replace('.', '')])]
-  return last === (Number.isInteger(n) ? String(n).padStart(2, '0') : n.toFixed(1).replace('.', '')) || w.some(x => new RegExp(`(?<!\\d)${x}(?!\\d)`).test(tail))
+  return (/7[89][A-Z]?\d\d$/.test(f.stem) && last === (Number.isInteger(n) ? String(n).padStart(2, '0') : n.toFixed(1).replace('.', ''))) || w.some(x => new RegExp(`(?<!\\d)${x}(?!\\d)`).test(tail))
 }
 
 /** Verwandter Typ: gleiche Buchstaben vorn, gleicher Anfang oder dieselbe Typzahl („NE555“ und „SE555“) */
@@ -135,7 +145,7 @@ export function whose(raw: string, f: Family, heading = false): Whose {
     const k = dskey(t); if (!isKin(k, f)) continue
     names.push(t)
     const r = k.startsWith(f.key) ? unpack(k.slice(f.key.length)) : ''
-    state.push(k === f.key || (f.key.startsWith(k) && (k.length >= own.length || f.breaks.has(k.length))) || (k.startsWith(f.key) && (!r || f.codes.has(r) || LONE.test(r))) ? 'mine' : 'other')
+    state.push(k === f.key || (f.key.startsWith(k) && (k.length >= own.length || f.breaks.has(k.length))) || (k.startsWith(f.key) && !(f.graded && k.length === f.key.length + 1) && (!r || f.codes.has(r) || LONE.test(r))) ? 'mine' : 'other')
   }
   // „(7327-A)“: In Überschriften steht der Typ manchmal ohne seine Buchstaben
   const digits = f.stem.match(/\d{3,}/)?.[0]
@@ -150,6 +160,7 @@ export function whose(raw: string, f: Family, heading = false): Whose {
   // 3. Worte, die sich keiner Bestellnummer zuordnen lassen
   const loose = text.match(LOOSE); if (loose) hit('other', loose[0])
   // 4. feste und einstellbare Ausgangsspannung
+  const line = f.outRows ? text.match(OUT_ROW)?.[1] : undefined; if (line) hit(hasOut(f, line) ? 'mine' : 'other', line + ' V')
   const adj = text.match(/\badjustable\b|\bADJ\b/i), v = f.outs.size > 1 ? outOf(text) : '', isAdj = /ADJ/.test(f.key.slice(f.stem.length))
   const vs = /version|option/i.test(text) ? [...text.matchAll(/\b(\d+(?:\.\d+)?)[- ]?V\b(?=[^.;=]*\b(?:versions?|options?)\b)/g)].map(m => m[1]) : v ? [v] : []
   if (vs.some(v => hasOut(f, v))) hit('mine', vs.join(', ') + ' V')
