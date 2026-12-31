@@ -1,0 +1,90 @@
+// Regeln am Kupfer: Messabgriff am Messwiderstand, Platz des Temperaturfühlers, Engstelle zwischen Leistungsteilen, Trennstrecke, Breite der HF-Leitung.
+//   npx tsx tests/stufe2Lage.ts
+import { emptyBoard } from '../src/core/schematic/toBoard'
+import type { Board, Pad, Vec2 } from '../src/core/model'
+import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
+import { bottleneck } from '../src/core/current/bottleneck'
+import { kelvin } from '../src/core/quality/kelvin'
+import { k0, sensorPlace } from '../src/core/quality/sensorPlace'
+import { limitCtx } from '../src/core/review/derating'
+import { isoGap } from '../src/core/review/isoGap'
+import { rfPath } from '../src/core/review/rfPath'
+import type { ValueCtx } from '../src/core/review/valueRules'
+
+let failed = 0
+const ok = (c: unknown, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
+type PadDef = [num: string, pin: string, net: string, x: number, y: number, w: number, h: number]
+class Bench {
+  b: Board
+  constructor(w = 80, h = 60) { this.b = emptyBoard('t', w, h); this.b.nets = ['']; this.b.tracks = []; this.b.vias = []; this.b.zones = [] }
+  net(n: string) { const i = this.b.nets.indexOf(n); return i >= 0 ? i : this.b.nets.push(n) - 1 }
+  part(ref: string, value: string, lib: string, x: number, y: number, pads: PadDef[], props: Record<string, string> = {}) {
+    const l = pads.map(([num, pin, net, px, py, w, h]): Pad => ({ num, ...(pin ? { pin } : {}), type: 'smd', shape: 'rect', at: { x: x + px, y: y + py }, local: { x: px, y: py }, rot: 0, size: { x: w, y: h }, rratio: 0, layers: ['F.Cu', 'F.Mask', 'F.Paste'], net: net ? this.net(net) : 0 } as Pad))
+    this.b.footprints.push({ ref, value, lib, at: { x, y }, rot: 0, side: 'top', pads: l, graphics: [], localGraphics: [], texts: [], models: [], props, dnp: false, excludeFromBom: false, excludeFromPos: false, tht: false } as never); return this
+  }
+  track(net: string, w: number, ...p: [number, number][]) { p.slice(1).forEach((q, i) => this.b.tracks.push({ layer: 'F.Cu', a: { x: p[i][0], y: p[i][1] }, b: { x: q[0], y: q[1] }, w, net: this.net(net) })); return this }
+  area(net: string, layer: string, ...p: [number, number][]) { this.b.zones.push({ layer, net: this.net(net), polys: [p.map(([x, y]): Vec2 => ({ x, y }))], filled: true } as never); return this }
+  box(net: string, layer: string, x0: number, y0: number, x1: number, y1: number) { return this.area(net, layer, [x0, y0], [x1, y0], [x1, y1], [x0, y1]) }
+  run(rule: (x: ValueCtx) => void) { const hits: string[] = [], open: ValueCtx['open'] = []; rule({ limits: limitCtx(this.b), open, isEsd: () => false, add: (s, r, t) => { hits.push(`${s} ${r} ${t}`) } } as ValueCtx); return { hits, open: open.map(o => `${o.what}: ${o.why}`) } }
+}
+type Out = ReturnType<Bench['run']>
+const found = (o: Out, re: RegExp, m: string) => ok(o.hits.some(h => re.test(h)), `${m}: ${o.hits.find(h => re.test(h)) ?? `nichts (${o.hits.join(' | ') || o.open.join(' | ')})`}`)
+const quiet = (o: Out, m: string) => ok(!o.hits.length, `still, ${m}${o.hits.length ? `: ${o.hits.join(' | ')}` : ''}`)
+learnCatalog([{ code: 'C910001', descr: '24A 2P 7.62mm Screw Terminal Blocks', category: 'Screw Terminal Blocks' }, { code: 'C910002', descr: '60V 100A 3mΩ@10V N-channel MOSFETs', category: 'MOSFETs' }])
+
+console.log('--- Messabgriff')
+// Laststrom von Q1 über RS1 (1 mΩ) nach Masse; der Messverstärker sitzt rechts. tap = Stelle, an der die Messleitung ansetzt
+const shunt = (tap: [number, number], ohm = '1mΩ', ic = 'INA180A1') => new Bench()
+  .part('Q1', 'BSC028N06NS', 'TDSON-8', 20, 30, [['1', 'S', 'SH', 0, 0, 4, 5], ['4', 'G', 'G', 0, -4, 0.6, 0.6], ['5', 'D', 'VM', 0, 6, 4, 4]])
+  .part('RS1', ohm, 'R_2512', 38, 30, [['1', '', 'SH', -3, 0, 1.5, 3], ['2', '', 'GND', 3, 0, 1.5, 3]]).part('J1', 'Klemme', 'TB', 60, 30, [['1', '', 'GND', 0, 0, 4, 4], ['2', '', 'VM', 0, 8, 4, 4]])
+  .part('U1', ic, 'SOT-23-5', 38, 12, [['1', 'OUT', 'MESS', -1, -1.3, 0.6, 1], ['2', 'GND', 'GND', 0, -1.3, 0.6, 1], ['3', 'IN+', 'SH', -1, 1.3, 0.6, 1], ['4', 'IN-', 'GND', 1, 1.3, 0.6, 1]])
+  .box('SH', 'F.Cu', 17, 27, 36, 33).box('GND', 'F.Cu', 40, 27, 63, 33).track('SH', 0.2, ...(tap[0] > 30 ? [[37, 13.3], [37, tap[1]], tap] : [[37, 13.3], [tap[0], 20], tap]) as [number, number][]).track('GND', 0.2, [39, 13.3], [39, 30], [41, 30])
+found(shunt([21, 28]).run(kelvin), /^warn kelvin RS1/, 'Messleitung am Transistor statt am Widerstand')
+quiet(shunt([35, 30]).run(kelvin), 'Messleitung am Pad des Widerstands')
+quiet(shunt([35, 32.2]).run(kelvin), 'knapp daneben: 0,7 mm neben dem Pad')
+quiet(shunt([21, 28], '50mΩ').run(kelvin), 'dieselbe Leitung an 50 mΩ: unter 1 % Fehler')
+const kf = new Bench().part('RS1', '10mΩ', 'R_2512', 38, 30, [['1', '', 'SH', -3, 0, 1.5, 3], ['2', '', 'GND', 3, 0, 1.5, 3]]).part('Q1', 'AO3400A', 'SOT-23', 25, 30, [['1', 'G', 'G', 0, -3, 1, 1], ['2', 'S', 'SH', 0, 0, 2, 2], ['3', 'D', 'VM', 0, 3, 1, 1]]).part('J1', 'Klemme', 'TB', 60, 30, [['1', '', 'GND', 0, 0, 4, 4]])
+  .part('R5', '100', 'R_0402', 35, 22, [['1', '', 'SH', 0, 0.5, 0.5, 0.5], ['2', '', 'CS', 0, -0.5, 0.5, 0.5]]).part('U1', 'UC3843', 'SOIC-8', 35, 12, [['3', 'ISENSE', 'CS', 0, 2, 0.6, 1.5], ['5', 'GND', 'GND', 3, 2, 0.6, 1.5]])
+  .box('SH', 'F.Cu', 23, 28.5, 36, 31.5).box('GND', 'F.Cu', 40, 27, 63, 33).track('SH', 0.2, [35, 22.5], [35, 30]).track('CS', 0.2, [35, 21.5], [35, 14])
+quiet(kf.run(kelvin), 'Abgriff über Filterwiderstand, Leitung am Pad')
+const two = shunt([21, 28]); two.part('RS2', '1mΩ', 'R_2512', 38, 36, [['1', '', 'SH', -3, 0, 1.5, 3], ['2', '', 'GND', 3, 0, 1.5, 3]]); const t2 = two.run(kelvin); ok(!t2.hits.length && t2.open.some(o => /mehrere Messwiderstände/.test(o)), 'zwei parallele Messwiderstände: nicht geprüft, mit Grund')
+
+console.log('--- Temperaturfühler')
+ok(Math.abs(k0(1) - 0.4210) < 1e-3 && Math.abs(k0(3) - 0.03474) < 1e-4, 'K0(1) = 0,4210, K0(3) = 0,0347')
+const ntc = (d: number, net = 'NTC_FET') => { const t = new Bench(120, 60); t.box('GND', 'B.Cu', 0, 0, 120, 60).box('GND', 'F.Cu', 0, 40, 120, 60)
+  return t.part('Q1', 'BSC028N06NS', 'TDSON-8_5x6mm', 20, 30, [['1', 'S', 'GND', -2.5, 0, 0.6, 4], ['4', 'G', 'G', -2.5, 3, 0.6, 0.6], ['5', 'D', 'PH', 1, 0, 4, 4.5]]).part('RT1', '10k NTC', 'R_0603', 20 + d, 30, [['1', '', net, -0.8, 0, 0.8, 0.8], ['2', '', 'GND', 0.8, 0, 0.8, 0.8]]).part('J1', 'Klemme', 'TB', 20, 10, [['1', '', 'PH', 0, 0, 4, 4]]) }
+found(ntc(80).run(sensorPlace), /^warn sensor-place RT1/, '80 mm vom Transistor')
+quiet(ntc(9).run(sensorPlace), '9 mm daneben'); quiet(ntc(12).run(sensorPlace), '12 mm daneben')
+quiet(ntc(80, 'NTC_AMBIENT').run(sensorPlace), 'Fühler für die Umgebung darf weit weg sitzen'); quiet(ntc(80, 'TEMP').run(sensorPlace), 'Name sagt nicht, was er messen soll')
+
+console.log('--- Engstelle')
+// Klemme und Transistor in zwei Flächen, dazwischen ein Steg der Breite w
+const neck = (w: number, props = true, y = 20, t = new Bench(100, 90), net = 'PH_A', n = '1') => t.part(`J${n}`, 'KF7.62-2P', 'TB', 20, y, [['1', '', net, 0, 0, 4, 4]], props ? { LCSC: 'C910001' } : {})
+  .part(`Q${n}`, 'BSC028N06NS', 'TDSON-8', 60, y, [['1', 'S', 'GND', 4, 0, 1, 4], ['4', 'G', `G${n}`, 4, 3.5, 0.6, 0.6], ['5', 'D', net, 0, 0, 4, 5]], props ? { LCSC: 'C910002' } : {})
+  .area(net, 'F.Cu', [14, y - 7], [38, y - 7], [38, y - w / 2], [43, y - w / 2], [43, y - 7], [63, y - 7], [63, y + 7], [43, y + 7], [43, y + w / 2], [38, y + w / 2], [38, y + 7], [14, y + 7])
+found(neck(0.5).run(bottleneck), /^warn bottleneck PH_A/, 'Steg 0,5 × 5 mm zwischen Klemme (24 A) und Transistor')
+quiet(neck(3).run(bottleneck), 'Steg 3 mm: trägt den Nennstrom'); quiet(neck(14).run(bottleneck), 'volle Fläche')
+quiet(neck(0.5, false).run(bottleneck), 'Nennströme unbekannt: kein Urteil')
+const both = (a: number, b: number) => neck(b, false, 60, neck(a, false), 'PH_B', '2')
+found(both(0.5, 14).run(bottleneck), /^info bottleneck PH_A/, 'ohne Nennströme: ungleich zum gleich bestückten Netz'); quiet(both(14, 10).run(bottleneck), 'zwei Phasen, fast gleich breit')
+const thin = new Bench().part('J1', 'KF7.62-2P', 'TB', 20, 20, [['1', '', 'AUS', 0, 0, 4, 4]], { LCSC: 'C910001' }).part('Q1', 'AO3400A', 'SOT-23', 60, 20, [['1', 'G', 'G', 4, 0, 1, 1], ['2', 'S', 'GND', 4, 3, 1, 1], ['3', 'D', 'AUS', 0, 0, 2, 2]]).track('AUS', 0.5, [20, 20], [60, 20]).box('GND', 'B.Cu', 0, 0, 80, 60)
+quiet(thin.run(bottleneck), 'große Klemme an einer dünnen Bahn: Die Klemme allein sagt nichts über den Strom')
+
+console.log('--- Trennstrecke')
+const iso = (gap: number, u = 'ISO7741', bridge?: string) => { const t = new Bench(80, 60); t.box('GND', 'F.Cu', 2, 2, 40 - gap / 2, 58).box('GND_ISO', 'F.Cu', 40 + gap / 2, 2, 78, 58).box('GND', 'B.Cu', 2, 2, 35, 58).box('GND_ISO', 'B.Cu', 45, 2, 78, 58)
+  t.part('U1', u, 'SOIC-16W', 40, 30, [['1', 'VCC1', '+3V3', -4.7, -4, 2, 0.6], ['2', 'GND1', 'GND', -4.7, 0, 2, 0.6], ['3', 'INA', 'TX', -4.7, 4, 2, 0.6], ['16', 'VCC2', '3V3_ISO', 4.7, -4, 2, 0.6], ['15', 'GND2', 'GND_ISO', 4.7, 0, 2, 0.6], ['14', 'OUTA', 'TX_ISO', 4.7, 4, 2, 0.6]])
+  return bridge ? t.part('R9', bridge, 'R_0805', 40, 50, [['1', '', 'GND', -1, 0, 1, 1.2], ['2', '', 'GND_ISO', 1, 0, 1, 1.2]]) : t }
+found(iso(0.3).run(isoGap), /^warn iso-gap/, 'Flächen beider Massen 0,3 mm auseinander')
+quiet(iso(7.4).run(isoGap), 'Trennung so breit wie der Baustein'); const mid = iso(4.2).run(isoGap); ok(!mid.hits.length && mid.open.some(o => /hängt an der Spannung/.test(o)), 'dazwischen: offen, weil die Spannung fehlt')
+quiet(iso(0.3, 'ISO7741', '0').run(isoGap), 'Massen über 0 Ω verbunden: keine Trennung'); quiet(iso(0.3, 'SN74LVC2G17').run(isoGap), 'Analog- und Digitalmasse ohne Isolator')
+found(iso(0.3, 'ISO7741', '1M').run(isoGap), /^warn iso-gap/, 'Ableitwiderstand 1 MΩ hebt die Trennung nicht auf')
+
+console.log('--- Breite der HF-Leitung')
+const hf = (w: number, len: number, d = 0.2) => { const t = new Bench(); t.b.copperLayers = ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu']; t.b.thickness = 1.6; for (const l of ['In1.Cu', 'In2.Cu', 'B.Cu']) t.box('GND', l, 0, 0, 80, 60); void d
+  return t.part('U1', 'MAX-M10S', 'LCC-18', 10, 30, [['11', 'RF_IN', 'HF', 0, 0, 0.8, 0.8], ['12', 'GND', 'GND', 0, 2, 0.8, 0.8]]).part('J1', 'SMA', 'SMA', 10 + len, 30, [['1', 'SIG', 'HF', 0, 0, 1, 1], ['2', 'GND', 'GND', 0, 4, 2, 2]]).track('HF', w, [10, 30], [10 + len, 30]) }
+found(hf(0.1, 25).run(rfPath), /^(warn|info) rf-width HF/, '0,1 mm über 25 mm'); quiet(hf(0.1, 1.5).run(rfPath), 'dieselbe Breite auf 1,5 mm: elektrisch kurz')
+const ref = hf(0.35, 25).run(rfPath); ok(!ref.hits.some(h => h.startsWith('warn')), `0,35 mm: ${ref.hits.join() || 'still'}`)
+
+forgetCatalog()
+if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
+console.log('\nalle Prüfungen bestanden')

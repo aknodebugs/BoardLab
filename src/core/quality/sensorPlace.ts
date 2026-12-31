@@ -1,0 +1,54 @@
+// Temperaturfühler, der ein Leistungsteil überwachen soll, aber weit davon entfernt sitzt. Wie viel von der Übertemperatur bei ihm ankommt, folgt aus der
+// Wärmeausbreitung im Kupfer der Platine: θ(r) ~ K0(r / L) mit L = √(k·t / 2h) (dünne Platte, Kühlung an beiden Seiten).
+import { isPin, type Board, type Footprint } from '../model'
+import { ownSink } from '../parts/heatsink'
+import { netLeaf } from '../netNames'
+import { polyArea } from '../geom'
+import { isInner } from '../edit/layers'
+import { fetNets, isFet, prefix } from '../review/derating'
+import { de, tools, type ValueCtx } from '../review/valueRules'
+
+/** Kupfer 385 W/(m·K), FR4 0,3 W/(m·K), Kühlung an freier Luft je Seite 10 W/(m²·K) (Richtwerte) */
+const K_CU = 385, K_FR4 = 0.3, H = 10
+/** Anteil der Übertemperatur, der beim Fühler ankommen muss: darunter warnen bzw. hinweisen (Richtwerte). Bei einem Drittel steht der Transistor bei
+ *  120 °C, wenn der Fühler in 40 °C Umgebung erst 67 °C sieht; eine übliche Abschaltschwelle von 80 bis 90 °C kommt dann zu spät */
+const WARN = 1 / 3, NOTE = 0.45
+/** Was der Name meint → welche Bauteile. Nur eindeutige Kürzel; „NTC" allein sagt nichts */
+const MEANS: { re: RegExp; what: string; pick: (f: Footprint, fet: boolean) => boolean }[] = [
+  { re: /(^|[_\-. ])(FETS?|MOS(FETS?)?|T?IGBT|BR(I|UE)DGE|BR(Ü|UE)CKE|ENDSTUFE|POWER_?STAGE|PWR_?STAGE)\d*([_\-. ]|$)/, what: 'den Leistungstransistoren', pick: (_, fet) => fet },
+  { re: /(^|[_\-. ])(REG|LDO|BUCK|BOOST|DCDC|WANDLER|REGLER)\d*([_\-. ]|$)/, what: 'dem Regler', pick: f => /^(U|IC|VR)$/.test(prefix(f)) },
+  { re: /(^|[_\-. ])(TRAFO|XFMR|TRANSFORMER)\d*([_\-. ]|$)/, what: 'dem Übertrager', pick: f => /^(T|TR)$/.test(prefix(f)) }, { re: /(^|[_\-. ])(COIL|CHOKE|DROSSEL|SPULE)\d*([_\-. ]|$)/, what: 'der Spule', pick: f => /^L$/.test(prefix(f)) }
+]
+/** Modifizierte Besselfunktion K0 (Abramowitz/Stegun 9.8.5 und 9.8.6) */
+export function k0(x: number): number {
+  if (x <= 2) { const t = x * x / 4, i = (x / 3.75) ** 2, i0 = 1 + i * (3.5156229 + i * (3.0899424 + i * (1.2067492 + i * (0.2659732 + i * (0.0360768 + i * 0.0045813))))); return -Math.log(x / 2) * i0 - 0.57721566 + t * (0.4227842 + t * (0.23069756 + t * (0.0348859 + t * (0.00262698 + t * (0.0001075 + t * 0.0000074))))) }
+  const y = 2 / x; return Math.exp(-x) / Math.sqrt(x) * (1.25331414 + y * (-0.07832358 + y * (0.02189568 + y * (-0.01062446 + y * (0.00587872 + y * (-0.0025154 + y * 0.00053208))))))
+}
+/** Ausbreitungslänge (mm) aus Kupferdicke und Bedeckung der Lagen */
+export function spreadLength(b: Board): number {
+  const area = Math.max(1, (b.bbox.maxX - b.bbox.minX) * (b.bbox.maxY - b.bbox.minY)), cu = b.copperLayers.reduce((s, l) => {
+    const fill = Math.min(1, b.zones.filter(z => z.layer === l).reduce((q, z) => q + z.polys.reduce((p, o) => p + Math.abs(polyArea(o)), 0), 0) / area); return s + (b.copperThickness?.[l] ?? (isInner(l) ? 0.0152 : 0.035)) * fill
+  }, 0)
+  return Math.sqrt((K_CU * cu + K_FR4 * 1.6) * 1e-3 / (2 * H)) * 1e3
+}
+
+export function sensorPlace(x: ValueCtx): void {
+  const { limits: c, add, open } = x, board = c.board, { text } = tools(c)
+  const sensors = c.parts.filter(f => /^(RT|NTC|PTC|TH|RTH)$/.test(prefix(f)) || /(?<![A-Z])NTC|THERMISTOR|KTY8|TMP[12]\d\d|LM75|MCP9[78]\d\d|DS18B20/i.test(`${text(f)} ${f.lib}`) && !/^(J|P|CN|TP|H)$/.test(prefix(f))); if (!sensors.length || !board.outline.length) return
+  let L: number | undefined
+  for (const s of sensors) {
+    const names = [...c.nets(s).filter(n => !c.gnd(n)).map(n => netLeaf(board.nets[n] ?? '')), s.ref.toUpperCase(), s.value.toUpperCase()], m = MEANS.find(q => names.some(n => q.re.test(n.replace(/^(NTC|TEMP|T|TH|RT)(?=[A-Z]{3})/, '$1_')))); if (!m) continue
+    // Leistungstransistoren: mit Last am Drain, nicht die kleinen Schalter für Gates und LEDs
+    const hot = c.parts.filter(f => f !== s && f.pads.some(isPin) && m.pick(f, isFet(c, f) && !!fetNets(c, f).d && c.pk(f).l * c.pk(f).w >= 12)); if (!hot.length) { open.push({ what: 'Platz des Temperaturfühlers', why: `${m.what.replace(/^(den|dem|der) /, '')} zum Namen nicht gefunden`, ref: s.ref }); continue }
+    if (hot.some(f => ownSink(f) !== undefined)) { open.push({ what: 'Platz des Temperaturfühlers', why: 'die Teile sitzen auf einem Kühlkörper, der Wärmeweg läuft nicht über die Platine', ref: s.ref }); continue }
+    L ??= spreadLength(board)
+    const r = hot.map(f => ({ f, d: Math.hypot(f.at.x - s.at.x, f.at.y - s.at.y), a: Math.sqrt(c.pk(f).l * c.pk(f).w / Math.PI) })).sort((p, q) => p.d - q.d)[0]; if (r.d <= r.a + 3) continue
+    const share = Math.min(1, k0(r.d / L) / k0(Math.max(0.5, r.a) / L)); if (share >= NOTE) continue
+    add(share < WARN ? 'warn' : 'info', 'sensor-place', `${s.ref} (${names[0]}): ${de(r.d, 0)} mm bis ${r.f.ref}, dort kommt nur etwa ${de(100 * share, 0)} % der Erwärmung an`, `Dem Namen nach soll ${s.ref} die Temperatur von ${m.what} messen. Das nächste solche Teil ist ${r.f.ref} (${r.f.value}) in ${de(r.d, 1)} mm. Mit dem Kupfer dieser Platine kommen dort im eingeschwungenen Zustand rund ${de(100 * share, 0)} % der Übertemperatur an, bei einer kurzen Überlast noch weniger. Eine Abschaltung nach diesem Fühler kommt zu spät. Den Fühler dicht neben ${r.f.ref} setzen, am besten auf dieselbe Kupferfläche oder daneben auf Masse mit Vias.`, `Wärmeausbreitung in einer dünnen Platte, Ausbreitungslänge ${de(L, 0)} mm aus dem Kupfer der Platine, Kühlung ${H} W/(m²·K) je Seite (Richtwert)`, [s.ref, r.f.ref], s.at)
+  }
+}
+
+/** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
+export const SENSOR_INFO: Record<string, [checked: string, limit: string]> = {
+  'sensor-place': ['Abstand des Temperaturfühlers zu dem Leistungsteil, das sein Name nennt', 'mindestens ein Drittel der Erwärmung kommt an, Hinweis unter 45 % (Richtwert)']
+}
