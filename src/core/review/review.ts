@@ -576,7 +576,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   guard('Nur aufgedruckte Teile', () => {
     for (const d of printedOnly(board)) {
       const bar = d.what === 'bar', name = bar ? `„${d.text[0]}"` : d.ref
-      add('info', 'print-only', `${name} ist nur aufgedruckt, kein Bauteil`, `${name}${bar ? '' : ` („${d.text.join(' · ')}")`} fehlt in Stückliste, Prüfung und Wärmerechnung${d.unsized ? '. Der Querschnitt steht nicht dabei, darum zeigt ihn auch die 3D-Ansicht nicht' : '; die 3D-Ansicht zeigt eine Ersatzdarstellung mit geschätzter Höhe'}. Im Schaltplan als Bauteil anlegen${bar ? '' : ', mit Anschlüssen und Wert,'} oder bei der Bestellung von Hand ergänzen.`, 'Bestückungsdruck', [], d.at)
+      add('info', 'print-only', `${name} ist nur aufgedruckt, kein Bauteil`, `${name}${bar ? '' : ` („${d.text.join(' · ')}")`} fehlt in Stückliste, Prüfung und Wärmerechnung${d.unsized ? `. ${bar ? 'Der Querschnitt steht nicht dabei' : 'Wie viele Kerne gestapelt sind, ist nicht eindeutig'}, darum fehlt das Teil auch in der 3D-Ansicht` : '; die 3D-Ansicht zeigt eine Ersatzdarstellung mit geschätzter Höhe'}. Im Schaltplan als Bauteil anlegen${bar ? '' : ', mit Anschlüssen und Wert,'} oder bei der Bestellung von Hand ergänzen.`, 'Bestückungsdruck', [], d.at)
     }
   })
 

@@ -6,7 +6,7 @@ import type { Footprint, Model3D } from '../model'
 import { classify, type PkgInfo } from '../packages'
 import { rotate } from '../geom'
 import { modelExtent, modelPoints, type Box3, type Doubt } from './partModels'
-import { specOf } from './modelSpec'
+import { specOf, tilted, type SpecBox } from './modelSpec'
 
 const de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
 /** Was über die Netzpunkte hinaus für die Prüfung gebraucht wird, einmal je Bauform und Modell gerechnet */
@@ -45,11 +45,16 @@ const side = (a: number, b: number) => ({ mid: (a + b) / 2, len: b - a })
  */
 export function modelDoubt(f: Footprint, m: ModelFacts, alone = true, pk: PkgInfo = classify({ ...f, body: undefined })): string | undefined {
   if (!alone || pk.kind === 'none' || pk.kind === 'mech') return undefined
-  const { box } = m, s = specOf(f), x = side(box.minX, box.maxX), y = side(box.minY, box.maxY)
+  const s = specOf(f), first = doubtBy(f, m, pk, s)
+  return first && f.model3d && tilted(f.model3d) && !doubtBy(f, m, pk, specOf(f, true)) ? undefined : first
+}
+/** Vergleich mit einer Lesart der Angaben (s); fehlen sie, zählen nur Beine, Bauhöhe und grobe Fehler */
+function doubtBy(f: Footprint, m: ModelFacts, pk: PkgInfo, s: SpecBox | undefined): string | undefined {
+  const { box } = m, x = side(box.minX, box.maxX), y = side(box.minY, box.maxY)
   if (s) {
     const a = side(s.minX, s.maxX), b = side(s.minY, s.maxY), size = (p: number, q: number) => Math.abs(p - q) > 0.4 + 0.12 * q, off = (p: number, q: number, l: number) => Math.abs(p - q) > 0.25 + 0.04 * l
-    if (size(x.len, a.len) || size(y.len, b.len)) return `Das gefundene Modell ist ${de(x.len)} × ${de(y.len)} mm groß, laut Platinendatei misst es ${de(a.len)} × ${de(b.len)} mm.`
-    if (off(x.mid, a.mid, a.len) || off(y.mid, b.mid, b.len)) return `Das gefundene Modell säße ${de(Math.hypot(x.mid - a.mid, y.mid - b.mid))} mm neben der Stelle, die die Platinendatei nennt.`
+    if (s.xKnown && size(x.len, a.len) || s.yKnown && size(y.len, b.len)) return `Das gefundene Modell ist ${de(x.len)} × ${de(y.len)} mm groß, laut Platinendatei misst es ${s.xKnown && s.yKnown ? `${de(a.len)} × ${de(b.len)} mm` : `${de(s.xKnown ? a.len : b.len)} mm in ${s.xKnown ? 'x' : 'y'}`}.`
+    if (s.xKnown && off(x.mid, a.mid, a.len) || s.yKnown && off(y.mid, b.mid, b.len)) return `Das gefundene Modell säße ${de(Math.hypot(x.mid - a.mid, y.mid - b.mid))} mm neben der Stelle, die die Platinendatei nennt.`
   }
   // Bauhöhe, wenn Datei oder Name sie nennen
   const h = s?.zKnown ? s.z1 : (pk.hFrom === 'file' || pk.hFrom === 'name') && !LOOSE_H.has(pk.kind) ? pk.h : 0
