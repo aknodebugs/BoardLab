@@ -172,8 +172,8 @@ export function roughModel(c: RoughCtx) {
       else if (['ldo', 'switcher'].includes(c.cls(g) ?? '') && role(g, n).some(r => SUPPLY.test(r))) sum += Infinity
       else if (isIC(g)) {
         const rs = role(g, n); if (rs.length && rs.every(r => INPUT.test(r)) || dir === 'in' && OPEN_C.test(kindText(g))) continue
-        // Bekannter Typ: seine Grenze. Sonst nur Signalanschlüsse nach Namen; alles andere kann jeden Strom führen
-        const d = draw(g), feed = rs.some(r => SUPPLY.test(r)); sum += d?.sure ? feed ? d.max / 1000 + d.out : d.pin : !feed && rs.length && rs.every(r => SIGNAL.test(r) || INPUT.test(r)) ? PIN_A : Infinity
+        // Anschlüsse für einen Heißleiter speisen ihn mit unter 0,1 mA (BQ24074: 75 µA), angesetzt ist 1 mA. Bekannter Typ: seine Grenze. Sonst nur Signalanschlüsse nach Namen; alles andere kann jeden Strom führen
+        const d = draw(g), feed = rs.some(r => SUPPLY.test(r)); sum += d?.sure ? feed ? d.max / 1000 + d.out : d.pin : !feed && rs.length && rs.every(r => SIGNAL.test(r) || INPUT.test(r)) ? rs.every(r => /^(TS|NTC|THERM|TEMP)\d?$/.test(r)) ? 0.001 : PIN_A : Infinity
       }
       else return own ?? Infinity
     }

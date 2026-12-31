@@ -81,15 +81,15 @@ export const IQ_UNKNOWN = 11
 const norm = (t: string) => t.toUpperCase().replace(/\s+/g, '')
 export const iqOf = (text: string): IqRow | undefined => { const t = norm(text); return IQ.find(r => r.re.test(t)) }
 
-export interface DcdcRow { re: RegExp; eta: [number, number][]; at: string; src: string; /** Schalter mit Sättigungsspannung (V) und Eigenstrom (mA): Verlust des Bausteins allein */ vsat?: number; iq?: number; /** Verlust des Bausteins allein je Ampere (W/A) je Ausgangsspannung, bei 12 V und bei 24 V Eingang */ ic?: [number, number, number][] }
+export interface DcdcRow { re: RegExp; eta: [number, number][]; at: string; src: string; /** Eingang (V) und Ausgangsstrom (A), über die die Kurve abgelesen ist: Darin liegt sie höchstens 3 Punkte unter dem Wert */ span?: { v: [number, number]; i: [number, number] }; /** Schalter mit Sättigungsspannung (V) und Eigenstrom (mA): Verlust des Bausteins allein */ vsat?: number; iq?: number; /** Verlust des Bausteins allein je Ampere (W/A) je Ausgangsspannung, bei 12 V und bei 24 V Eingang */ ic?: [number, number, number][] }
 /** Wirkungsgrad laut Datenblatt je Ausgangsspannung; gilt im genannten Betriebspunkt */
 const DCDC: DcdcRow[] = [
   // Baustein allein aus der Strom-Temperatur-Kurve (Bild 24, 12 V): Dort sind 125 °C erreicht, bei 5 V und 2 A ab 60 °C, bei 3,3 V ab 70 °C
   // Umgebung; mit RθJA 89 K/W sind das (125 − 60)/89 = 0,73 W und 0,62 W. Der Rest des Wirkungsgrads (Bild 4) steckt in Spule und
   // Kondensatoren. Mit 24 V Eingang (Bild 5: 87,6 und 84,8 %) kommen 0,43 und 0,31 W dazu, ganz dem Baustein zugerechnet.
   { re: /AP6320[0-5]/, eta: [[3.3, 0.883], [5, 0.91]], at: '2 A, Eingang 12 V', src: 'Datenblatt AP63200–AP63205 (Diodes DS41326 Rev. 2-2), Bild 4, 5 und 24', ic: [[3.3, 0.309, 0.465], [5, 0.365, 0.58]] },
-  { re: /TPS54202/, eta: [[5, 0.9]], at: '0,1 bis 2 A, Eingang 24 V (bei 12 V: 90 bis 95 %)', src: 'Datenblatt TPS54202 (TI SLVSD26C), Bild 7-2, nachgelesen 2026-12-31' },
-  { re: /TPS63802/, eta: [[3.3, 0.92]], at: '0,1 bis 1 A, Eingang 2,5 bis 4,2 V', src: 'Datenblatt TPS63802 (TI SLVSEU9D), Bild 10-5 bis 10-7, nachgelesen 2026-12-31' },
+  { re: /TPS54202/, eta: [[5, 0.9]], at: '0,1 bis 2 A, Eingang 24 V (bei 12 V: 90 bis 95 %)', src: 'Datenblatt TPS54202 (TI SLVSD26C), Bild 7-2, nachgelesen 2026-12-31', span: { v: [11, 26], i: [0.1, 2] } },
+  { re: /TPS63802/, eta: [[3.3, 0.92]], at: '0,1 bis 1 A, Eingang 2,5 bis 4,2 V', src: 'Datenblatt TPS63802 (TI SLVSEU9D), Bild 10-5 bis 10-7, nachgelesen 2026-12-31', span: { v: [2.5, 4.4], i: [0.1, 1] } },
   { re: /LM2596/, eta: [[3.3, 0.73], [5, 0.8], [12, 0.9]], at: '3 A, Eingang 12 V (Ausgang 12 V: 25 V)', src: 'Datenblatt LM2596 (TI), System Parameters, Efficiency', vsat: 1.16, iq: 5 },
   { re: /LM2576/, eta: [[3.3, 0.75], [5, 0.77], [12, 0.88], [15, 0.88]], at: '3 A, Eingang 12 bis 18 V', src: 'Datenblatt LM2576 (TI), System Parameters, Efficiency', vsat: 1.4, iq: 5 },
   { re: /IRM-?10/, eta: [[3.3, 0.74], [5, 0.77], [12, 0.82], [15, 0.82], [24, 0.82]], at: 'typischem Betrieb laut Datenblatt', src: 'Datenblatt IRM-10 (Mean Well), Efficiency (Typ.)' }

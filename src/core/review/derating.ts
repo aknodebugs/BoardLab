@@ -444,11 +444,12 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
 }
 /**
  * Gate-Spannung, mit der der Transistor sicher angesteuert wird (V), für die Wahl der Rds(on)-Zeile; undefined = nicht bekannt. Zehn Prozent weniger als
- * gerechnet: Treiber geben nicht die volle Versorgung ab, und Versorgungen haben Toleranz. Ein Höchstwert („höchstens …“) belegt keine Ansteuerung.
+ * gerechnet: Treiber geben nicht die volle Versorgung ab, und Versorgungen haben Toleranz. Ein Höchstwert („höchstens …“) belegt keine Ansteuerung,
+ * und unter 1 V ist der Transistor aus (Umschaltung zweier Quellen): Womit er eingeschaltet wird, steht damit nicht fest.
  */
 export function driveVolts(c: LimitCtx, f: Footprint, x = fetNets(c, f), ch = fetChannel(c, f)): number | undefined {
   // Unbekannter Kanal mit der Source an Masse: Ein P-Kanal-Typ läge dort verkehrt
-  const g = x.g && x.s ? gateVolts(c, f, x.g, x.s, ch ?? (c.near(x.s) === 0 ? 'N' : undefined)) : undefined; return g && !/höchstens/.test(g.how) ? 0.9 * g.u : undefined
+  const g = x.g && x.s ? gateVolts(c, f, x.g, x.s, ch ?? (c.near(x.s) === 0 ? 'N' : undefined)) : undefined; return g && g.u > 1 && !/höchstens/.test(g.how) ? 0.9 * g.u : undefined
 }
 /** Sperrspannung und Strom aus dem Bezeichnungsschlüssel üblicher Schottky-Dioden (SS34 = 3 A/40 V, SS210 = 2 A/100 V, 1N5817–19/B5817–19W = 1 A) */
 const SCHOTTKY_V = new Set([20, 25, 30, 35, 40, 45, 50, 60, 80, 90, 100, 120, 150, 170, 200]), SCHOTTKY_I = new Set([1, 2, 3, 5, 6, 7, 8, 10, 12, 15, 16, 20, 25, 30, 40, 60])

@@ -829,13 +829,14 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           return typ() ?? open('Wirkungsgrad unbekannt – aus dem Datenblatt eintragen oder die Leistung eintragen', `Wirkungsgrad ${f.ref}`, ask, { inputs: s ? [inI(s)] : [], ...(p ? { lo: p * (1 / 0.95 - 1), hi: p * (1 / 0.75 - 1) } : {}) })
         }
         const mine = own !== undefined
+        const w0 = tab && row?.span, inSpan = !!w0 && !!s && vIn !== undefined && vIn >= w0.v[0] && vIn <= w0.v[1] && s.i >= w0.i[0] && s.i <= w0.i[1]
         // Ablesegenauigkeit eines eigenen Werts ± 2 Punkte; Datenblattwert in einem anderen Betriebspunkt ± 5; Richtwert ohne Betriebspunkt + 5/− 10
-        const [e1, e2] = mine ? [eta - 0.02, eta + 0.02] : tab ? [eta - 0.05, eta + 0.05] : [eta - 0.1, eta + 0.05], loss = (e: number) => 1 / Math.min(0.99, e) - 1
-        const inputs: Input[] = [mine ? { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} %`, trust: 'eingabe', ref: f.ref } : tab ? { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} % bei ${row!.at}`, trust: 'datenblatt', source: row!.src, ref: f.ref, ask }
+        const [e1, e2] = mine ? [eta - 0.02, eta + 0.02] : inSpan ? [eta - 0.03, eta + 0.05] : tab ? [eta - 0.05, eta + 0.05] : [eta - 0.1, eta + 0.05], loss = (e: number) => 1 / Math.min(0.99, e) - 1
+        const inputs: Input[] = [mine ? { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} %`, trust: 'eingabe', ref: f.ref } : tab ? { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} % bei ${row!.at}`, trust: 'datenblatt', source: row!.src, ref: f.ref, ...(inSpan ? {} : { ask }) }
           : { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} %`, trust: 'richtwert', source: 'eingebaute Bauteildaten, ohne Betriebspunkt', ref: f.ref, ask }]
         const supply = { vOut, eta }
         const amp: AmpModel = { kind: 'vi', v: vOut * loss(eta), what: `Uaus · (1/η − 1) = ${de(vOut)} V · (1/${de(eta)} − 1)` }
-        if (!s) { const t = typ(); return t ? { ...t, amp, supply } : open(noCurrent(oNets.length ? oNets : nets, 'Ausgangsstrom'), `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', oNets[0]), { amp, supply, inputs }) }
+        if (!s) { const t = typ(); return t ? { ...t, amp, supply } : byNet(open(noCurrent(oNets.length ? oNets : nets, 'Ausgangsstrom'), `Ausgangsstrom ${f.ref}`, cv ? `Welcher Strom fließt aus ${f.ref} (Netz ${netName(cv.outNet)})?` : askI('Ausgangsstrom', oNets[0]), { amp, supply, inputs: inputs.map(({ ask: _ask, ...i }) => i) }), cv && board.nets[cv.outNet]) }
         if (d?.ioutMax !== undefined && s.i > d.ioutMax) return open(`Vorgabe ${fmtA(s.i)} für ${netName(s.net)} liegt über dem Höchststrom ${fmtA(d.ioutMax)} des Wandlers: so viel kann er nicht liefern`, `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', s.net), { amp, supply, inputs, clash: true as const })
         const pOut = vOut * s.i, all = pOut * loss(eta), trust = mine ? 'η eigener Wert' : tab ? 'η laut Datenblatt' : 'η laut Bauteildatenbank, Richtwert'
         inputs.push(inI(s))

@@ -54,6 +54,9 @@ console.log('Durchlasswiderstand und Gate-Spannung')
   const f = five.footprints.find(x => x.ref === 'Q1')!; ok(withSheet(f, undefined)?.channel === 'N', 'positive Schwelle und Messspannung: N-Kanal')
   only(blatt('ZXN75', F.map(x => ({ ...x, quote: 'P-Channel Enhancement Mode' })))); ok(withSheet(f, undefined)?.channel === undefined, 'der Text nennt P-Kanal: Kanal bleibt offen')
   only(blatt('ZXN75', [{ q: 'vds', max: -20 }, { q: 'vgs_th', max: -0.9 }, { q: 'rds_on', max: 0.05, at: { vgs: -4.5 } }])); ok(withSheet(f, undefined)?.channel === 'P', 'negative Werte: P-Kanal')
+  // Zwei Quellen: Liegen beide an, ist der P-Kanal-Typ aus. Das sagt nichts über die Gate-Spannung im eingeschalteten Zustand
+  const two = make([K('1:SOLAR 2:GND'), K('1:VBUS 2:GND', 'J2'), K('1:VIN 2:GND', 'J3'), ['Q1', 'AO3401A', SOT, '1/G:SOLAR 2/S:VIN 3/D:VBUS'], ['R1', '4.7k', R6, '1:SOLAR 2:GND']], { SOLAR: 5, VBUS: 5, VIN: 5 }, { VBUS: 0.33, VIN: 0.33 }); only(blatt('AO3401A', [{ q: 'vds', max: 30 }, { q: 'rds_on', max: 0.05, at: { vgs: -10 } }, { q: 'rds_on', max: 0.085, at: { vgs: -2.5 } }]))
+  ok(!unproven(power(two, 'Q1')) && /85 mΩ/.test(power(two, 'Q1').note), `Umschaltung zweier Quellen: die ungünstigste Zeile statt „keine Gate-Spannung“ (${power(two, 'Q1').note.slice(0, 70)})`)
   // Eingebaut 26,5 mΩ bei 10 V: Das Blatt nennt nur 4,5 V, der eingebaute Wert bleibt als eigene Zeile
   const seed = findSeed('AO3400A')!; only(blatt('AO3400A', [{ q: 'rds_on', max: 0.002, at: { vgs: 12 } }])); const d = withSheet(fet('AO3400A', 5, 1).footprints.find(x => x.ref === 'Q1')!, seed)!; ok(d.rdsOn! >= seed.rdsOn!, `eine günstigere Zeile für mehr Gate-Spannung verdrängt den eingebauten Wert nicht (${d.rdsOn} mΩ)`)
 }
