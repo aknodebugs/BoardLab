@@ -1,0 +1,112 @@
+// Schutz und Grenzen einzelner Bausteine: Zellenschutz mit Doppel-MOSFET, Überspannungsabschaltung aus Z-Diode und Transistor, Pegel an Logikeingängen
+// je Familie, Einschaltverzögerung am ESP32, Durchkontaktierungen unter dem Kühlpad. Fehlt eine Angabe, steht der Punkt in „nicht geprüft".
+import { espChip } from '../parts/mcuPins'
+import { padArea } from '../export/paste'
+import { padOutline, pointInPoly } from '../geom'
+import { isPin, type Footprint } from '../model'
+import { gelesen, NOT_READ } from '../parts/origin'
+import { faradOf } from '../parts/resolve'
+import { fetNets, isFet, prefix, show, type LimitCtx } from './derating'
+import { diodeEnds } from './diodes'
+import { de, tools, type ValueCtx } from './valueRules'
+import { regulatorNets, zenerVolts } from './voltages'
+
+// ---------------------------------------------------------------- Zellenschutz
+const CELL_GUARD = /DW0[13]|FS31\d|FS326|S-?82[16]\d|AP9101|R540\d|HY21\d\d|BQ297\d/
+const OUT_OD = /^(OD|DO|DOUT|DSG)$/, OUT_OC = /^(OC|CO|COUT|CHG)$/, CELL_MINUS = /^(VSS|GND|V-|B-)$/
+export interface CellGuard { f: Footprint; state: 'richtig' | 'vertauscht' | 'unklar'; why: string; refs: string[] }
+/** Schutzbaustein an der Zelle und seine beiden Schalter: Der Entladeschalter gehört mit der Source an die Zelle, der Ladeschalter an die Last */
+export function cellGuards(c: LimitCtx): CellGuard[] {
+  const role = (f: Footprint, num: string) => (c.roles(f).get(num) ?? '').toUpperCase()
+  /** Schalter mit dem Gate an n (auch hinter einem Widerstand) und ihre Source; Doppel-MOSFETs nach G1/S1, G2/S2 getrennt */
+  const switches = (n: number) => [n, ...c.on(n).filter(q => prefix(q.f) === 'R').flatMap(q => c.far(q.f, n))].flatMap(m => c.on(m).flatMap(({ f, pad }) => {
+    const g = /^G(ATE)?(\d?)$/.exec(role(f, pad.num)); if (!g || !/^(Q|U|T|M)$/.test(prefix(f))) return []
+    const s = f.pads.find(p => p.net && new RegExp(`^S(OURCE)?${g[2]}$`).test(role(f, p.num)))?.net; return s ? [{ f, s }] : []
+  }))
+  return c.parts.filter(f => c.isIC(f) && CELL_GUARD.test(c.text(f).toUpperCase())).map((f): CellGuard => {
+    const pin = (re: RegExp) => f.pads.find(p => p.net && re.test(role(f, p.num)))?.net, od = pin(OUT_OD), oc = pin(OUT_OC), minus = pin(CELL_MINUS)
+    if (!od || !oc || !minus) return { f, state: 'unklar', why: 'Pinnamen der beiden Ausgänge fehlen', refs: [f.ref] }
+    const a = switches(od), b = switches(oc); if (!a.length || !b.length) return { f, state: 'unklar', why: 'Gate und Source der Schalter nicht zugeordnet', refs: [f.ref] }
+    const refs = [f.ref, ...new Set([...a, ...b].map(q => q.f.ref))], cell = (l: typeof a) => l.some(q => q.s === minus)
+    return cell(a) && !cell(b) ? { f, state: 'richtig', why: '', refs } : cell(b) && !cell(a) ? { f, state: 'vertauscht', why: '', refs } : { f, state: 'unklar', why: 'keiner oder beide Schalter hängen direkt an der Zelle', refs }
+  })
+}
+
+// ---------------------------------------------------------------- Logikfamilien
+/** Höchste Spannung an einem Eingang: fest (over 0) oder Versorgung plus over (Schutzdiode nach Plus) */
+const FAMILY: { re: RegExp; max?: number; over?: number; src: string }[] = [
+  { re: /74AUP/, max: 4.6, src: gelesen('TI SN74AUP3G17 (SCES765C)', '„Absolute Maximum Ratings": VI höchstens 4,6 V, Betrieb bis 3,6 V', '2026-12-31') },
+  { re: /74A(LVC|VC)/, max: 4.6, src: `Familien ALVC und AVC, „Absolute Maximum Ratings": 4,6 V, ${NOT_READ}` }, { re: /74AUC/, max: 3.6, src: `Familie AUC: 3,6 V, ${NOT_READ}` },
+  { re: /74(H?C|HCT|AC|ACT)\d/, over: 0.5, src: `Familien HC, HCT, AC und ACT: Eingänge mit Schutzdiode nach Plus, höchstens Versorgung + 0,5 V, ${NOT_READ}` }
+]
+const VBE = 0.65, NEAR = 0.03
+/** Pause (s), in der die üblichen Programmierwerkzeuge den Startpin nach dem Reset noch halten */
+const BOOT_HOLD = 0.05
+/** So viel Kühlpad (mm²) darf höchstens auf eine Durchkontaktierung kommen (Richtwert; Hersteller zeichnen etwa eine je 1 bis 2 mm²) */
+const PAD_PER_VIA = 6
+
+export function guardRules(x: ValueCtx): void {
+  const { limits: c, add, open } = x, b = c.board, { text, role, isR, isC, isConn, at, resAt, rail, names } = tools(c)
+
+  for (const g of cellGuards(c)) {
+    if (g.state === 'unklar') open.push({ what: 'Zellenschutz', why: g.why, ref: g.f.ref })
+    else if (g.state === 'vertauscht') add('error', 'cell-guard', `${g.f.ref} (${g.f.value}): Schalter für Laden und Entladen vertauscht`, `Der Ausgang für das Entladen steuert den MOSFET auf der Lastseite, der für das Laden den an der Zelle. Bei leerer Zelle leitet dann die Body-Diode weiter, und bei Kurzschluss trennt der falsche Schalter: Die Zelle ist gegen Tiefentladung und Kurzschluss nicht geschützt. Die beiden Gate-Leitungen tauschen: Der MOSFET mit der Source an der Zelle gehört an den Ausgang für das Entladen (OD).`, `Übliche Schaltung der Schutzbausteine DW01 und verwandter Typen; Richtung der Body-Dioden. ${NOT_READ}`, g.refs, g.f.at)
+  }
+
+  // ---------------------------------------------------------------- Überspannungsabschaltung: Z-Diode am Transistor, der den Schalter sperrt
+  for (const q of c.parts) {
+    if (!/^(Q|T)$/.test(prefix(q)) || isFet(c, q)) continue
+    const net = (re: RegExp) => q.pads.find(p => p.net && re.test(role(q, p)))?.net, bs = net(/^(B|BASE)$/), e = net(/^(E|EMITTER)$/), k = net(/^(C|COLLECTOR)$/); if (!bs || !e || !k || c.gnd(e)) continue
+    const sw = at(k).find(f => isFet(c, f) && fetNets(c, f).g === k && fetNets(c, f).s === e), after = sw && fetNets(c, sw).d; if (!sw || !after || c.gnd(after)) continue
+    const zs = [bs, ...resAt(bs).map(r => r.to)].filter(n => n !== e && !c.gnd(n)).flatMap(n => at(n).filter(f => /^(D|ZD|DZ)$/.test(prefix(f)) && zenerVolts(f) && c.far(f, n).some(c.gnd) && diodeEnds(c, f)?.k === n)); if (zs.length !== 1) continue
+    const z = zs[0], vz = zenerVolts(z)!, tol = /BZ[TXV]\d\d-?B/i.test(z.value) ? 0.02 : 0.05, typ = vz + VBE, hi = vz * (1 + tol) + VBE, lims = at(after).filter(c.isIC).flatMap(f => { const d = c.data(f), g = regulatorNets(b, f, c.gnd, c.roles(f)), v = d?.vPeak ?? (g?.inp === after ? d?.vinMax : f.pads.some(p => p.net === after && /^([AP]?V(CC|DD|M|S|IN)[A-Z]?\d?|V\+|VBB)$/.test(role(f, p))) ? d?.vccMax : undefined); return v ? [{ f, v, abs: !!d?.vPeak }] : [] }).sort((m, n) => m.v - n.v), lim = lims[0], what = 'Überspannungsabschaltung'
+    if (!lim) { open.push({ what, why: `Grenzwert der Teile an ${c.name(after)} nicht bekannt`, ref: z.ref }); continue }
+    if (hi > lim.v * 1.001) add(lim.abs || hi > lim.v * (1 + NEAR) ? 'warn' : 'info', 'trip-level', `${z.ref} (${z.value}): ${sw.ref} schaltet erst bei bis zu ${show(hi, 'V')} ab, ${lim.f.ref} verträgt ${show(lim.v, 'V')}`, `${q.ref} sperrt ${sw.ref}, sobald ${z.ref} leitet: bei ${show(vz, 'V')} plus ${de(VBE, 2)} V an der Basis, also etwa ${show(typ, 'V')}, im ungünstigsten Fall ${show(hi, 'V')}. Bis dahin liegt die volle Spannung an ${c.name(after)} und damit an ${lims.map(l => l.f.ref).join(', ')}. Eine Z-Diode mit kleinerer Spannung nehmen.`, `Z-Spannung nach Typenschlüssel ± ${de(tol * 100, 0)} %; ${lim.abs ? 'absoluter Grenzwert' : 'höchste Betriebsspannung'} aus der Bauteildatenbank`, [z.ref, q.ref, sw.ref, lim.f.ref], z.at)
+  }
+
+  // ---------------------------------------------------------------- Pegel an Logikeingängen über Pull-up und Reihenwiderstand
+  for (const f of c.parts) {
+    const t = text(f), fam = c.isIC(f) && /74[A-Z]/.test(t) ? FAMILY.find(q => q.re.test(t)) : undefined; if (!fam) continue
+    const sup = f.pads.find(p => p.net && /^(VCC|VDD)$/.test(role(f, p))), vcc = sup && c.v(sup.net), max = fam.max ?? (vcc !== undefined ? vcc + fam.over! : undefined); if (max === undefined) continue
+    for (const p of f.pads) {
+      if (!p.net || !isPin(p) || !/^\d?[A-D]\d?$|^\d?(IN|A|B|D|OE|G|CLK|EN)[A-D\d]?$/.test(role(f, p)) || c.gnd(p.net) || rail(p.net) !== undefined) continue
+      // Vom Eingang über höchstens zwei Reihenwiderstände zur höchsten Versorgung; ein Widerstand nach Masse, eine Z-Diode oder ein zweiter Baustein macht den Pegel ungewiss
+      let n = p.net, way: Footprint[] = [], up: { f: Footprint; v: number; to: number } | undefined, dark = false
+      for (let k = 0; k < 3 && !up && !dark; k++) {
+        const rs = resAt(n).filter(r => !way.includes(r.f)); dark = rs.some(r => c.gnd(r.to) || !r.ohm) || at(n).some(q => q !== f && !isR(q) && !isC(q) && !isConn(q) && !/^(TP)$/.test(prefix(q)))
+        const top = rs.map(r => ({ f: r.f, v: rail(r.to) ?? -1, to: r.to })).sort((a, d) => d.v - a.v)[0]; if (dark || !top) break
+        if (top.v > 0) up = top; else if (rs.length === 1) { way = [...way, rs[0].f]; n = rs[0].to } else break
+      }
+      if (!up || dark || up.v <= max * 1.001) continue
+      add(fam.max ? 'error' : 'warn', 'logic-input', `${f.ref} (${f.value}): ${show(up.v, 'V')} an ${role(f, p)} (Pin ${p.num}), erlaubt sind ${show(max, 'V')}`, `${up.f.ref} zieht ${c.name(n)} nach ${c.name(up.to)} (${show(up.v, 'V')}). ${way.length ? `Über ${names(way)} ` : ''}liegt dieser Pegel ohne Last voll am Eingang. ${fam.max ? 'Die Eingänge dieser Familie haben keine Diode nach Plus, die ihn begrenzt: Der Baustein wird zerstört.' : 'Der Strom fließt über die Schutzdiode in die Versorgung.'} Den Pull-up an die Versorgung von ${f.ref} legen oder eine Familie mit festen Eingängen nehmen (LVC bis 5,5 V).`, fam.src, [f.ref, up.f.ref, ...way.map(q => q.ref)], p.at)
+    }
+  }
+
+  // ---------------------------------------------------------------- Kondensator an EN gegen die Programmierautomatik
+  for (const f of c.parts) {
+    if (!espChip(f)) continue
+    const en = f.pads.find(p => p.net && /^(EN|CHIP_PU|CHIP_EN)$/.test(role(f, p))); if (!en || !at(en.net).some(q => /^(Q|T)$/.test(prefix(q)) || /UMH3|MUN5\d|DTC\d/.test(text(q)))) continue
+    const up = resAt(en.net).filter(r => (rail(r.to) ?? 0) > 0), cs = at(en.net).filter(q => isC(q) && c.far(q, en.net).some(c.gnd)); if (!up.length || !cs.length) continue
+    const farad = cs.reduce((s, q) => s + (faradOf(q) ?? NaN), 0), g = up.reduce((s, r) => s + 1 / (r.ohm ?? NaN), 0), what = 'Reset-Verzögerung an EN'
+    if (!(farad > 0) || !(g > 0)) { open.push({ what, why: 'Wert von Widerstand oder Kondensator nicht lesbar', ref: f.ref }); continue }
+    const t = farad / g * Math.log(4); if (t <= BOOT_HOLD) continue
+    add('warn', 'en-delay', `${names(cs)}: EN von ${f.ref} wird erst nach ${show(t * 1e3, 'ms')} High, die Programmierautomatik wartet ${de(BOOT_HOLD * 1e3, 0)} ms`, `${show(farad, 'F')} an ${show(1 / g, 'Ω')} braucht ${show(t * 1e3, 'ms')} bis zur Schwelle (75 % der Versorgung). Bis dahin hat das Werkzeug den Startpin schon wieder losgelassen: Der Chip startet das alte Programm statt des Ladeprogramms, Flashen geht nur von Hand. Üblich sind 10 kΩ und 1 µF.`, `Espressif esptool, Ablauf „classic reset": EN 0,1 s Low, danach 0,05 s Pause; Schwelle und 10 kΩ / 1 µF aus den Espressif-Richtlinien, ${NOT_READ}`, [...cs.map(q => q.ref), ...up.map(r => r.f.ref), f.ref], cs[0].at)
+  }
+
+  // ---------------------------------------------------------------- Durchkontaktierungen unter dem Kühlpad: Von Pins umschlossen, führt nur ein Via die Wärme weg
+  if (b.copperLayers.length > 1) for (const f of c.parts) {
+    if (!c.isIC(f)) continue
+    const own = f.pads.filter(p => p.net && p.type === 'smd' && p.layers.some(l => l.endsWith('.Cu'))), ep = own.filter(p => padArea(p) >= PAD_PER_VIA).sort((p, q) => padArea(q) - padArea(p))[0]; if (!ep) continue
+    const o = padOutline(ep), rest = own.filter(p => p !== ep && p.num !== ep.num), side = [(p: typeof ep) => p.at.x < ep.at.x - 0.5, (p: typeof ep) => p.at.x > ep.at.x + 0.5, (p: typeof ep) => p.at.y < ep.at.y - 0.5, (p: typeof ep) => p.at.y > ep.at.y + 0.5].map(s => rest.filter(s).length); if (rest.length < 8 || !(side[0] > 3 && side[1] > 3 || side[2] > 3 && side[3] > 3)) continue
+    const n = b.vias.filter(v => v.net === ep.net && pointInPoly(v.at.x, v.at.y, o)).length + f.pads.filter(p => p !== ep && p.net === ep.net && p.drill && pointInPoly(p.at.x, p.at.y, o)).length, area = padArea(ep), need = Math.ceil(area / PAD_PER_VIA); if (n >= need) continue
+    const watts = c.data(f)?.pTyp, small = watts !== undefined && watts < 0.3 || !!espChip(f) || /STM32|RP2040|ATMEGA|ATSAM|NRF5/.test(text(f))
+    add(small ? 'info' : 'warn', 'heat-vias', `${f.ref} (${f.value}): ${n === 0 ? 'keine Durchkontaktierung' : n === 1 ? 'nur eine Durchkontaktierung' : `nur ${n} Durchkontaktierungen`} unter dem Kühlpad von ${de(area, 0)} mm²`, `Das Kühlpad ist von Pins umschlossen, die Wärme kommt nur durch Bohrungen in die anderen Lagen. ${small ? 'Bei diesem Baustein ist die Verlustleistung klein, meist reicht das trotzdem.' : 'Der Baustein wird deutlich wärmer als im Datenblatt und schaltet unter Last ab.'} Wenigstens ${need} Durchkontaktierungen mit 0,2 bis 0,3 mm Bohrung ins Pad setzen, besser so viele wie im Musterlayout des Herstellers.`, 'Entwurfsregel: höchstens 6 mm² Kühlpad je Durchkontaktierung (Richtwert)', [f.ref], ep.at)
+  }
+}
+
+export const GUARD_INFO: Record<string, [checked: string, limit: string]> = {
+  'cell-guard': ['Schalter für Laden und Entladen am Zellenschutz', 'Ausgang für das Entladen am MOSFET mit der Source an der Zelle'],
+  'logic-input': ['Pegel an Logikeingängen über Pull-up und Reihenwiderstand', 'höchste Eingangsspannung der Logikfamilie'],
+  'en-delay': ['Zeit bis zum Start an EN gegen die Programmierautomatik', 'höchstens 50 ms'],
+  'heat-vias': ['Durchkontaktierungen unter dem Kühlpad', 'höchstens 6 mm² Pad je Durchkontaktierung']
+}

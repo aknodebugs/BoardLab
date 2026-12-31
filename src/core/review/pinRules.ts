@@ -112,11 +112,13 @@ export function pinRules(x: ValueCtx): void {
     }
 
     // ---------------------------------------------------------------- CAN, USART, I²C, SPI
+    const crossed = (q: Footprint) => /CAN\d?_?RXD?$/.test(leaf(padOf(q, /^(D|TXD?)$/)?.net ?? 0)) && /CAN\d?_?TXD?$/.test(leaf(padOf(q, /^(R|RXD?)$/)?.net ?? 0))
     /** Aufgabe des Pins: aus dem Anschluss des Bausteins gegenüber, sonst aus dem Netznamen */
     const duty = (p: Pad): string | undefined => {
       for (const q of mates(p.net, f)) {
         const r = role(q.f, q.pad), t = text(q.f)
-        if (CAN_CHIP.test(t) && padOf(q.f, /^CAN_?H$/)) { if (/^(D|TXD?|DI)$/.test(r)) return 'CAN_TX'; if (/^(R|RXD?|RO)$/.test(r)) return 'CAN_RX' }
+        // Widersprechen Netznamen und Anschlüsse am Treiber einander, ist er falsch angeschlossen (unten): Am Controller zählt der Name
+        if (CAN_CHIP.test(t) && padOf(q.f, /^CAN_?H$/) && !crossed(q.f)) { if (/^(D|TXD?|DI)$/.test(r)) return 'CAN_TX'; if (/^(R|RXD?|RO)$/.test(r)) return 'CAN_RX' }
         else if (RS_CHIP.test(t)) { if (/^(DI?|TXD?)$/.test(r)) return 'UART_TX'; if (/^(RO?|RXD?)$/.test(r)) return 'UART_RX' }
       }
       const l = leaf(p.net), k = /(^|_)(SDA|SCL)\d*$/.exec(l)?.[2] ?? /(^|_)(SCK|MISO|MOSI)\d*$/.exec(l)?.[2]; if (k) return k
@@ -185,7 +187,9 @@ export function pinRules(x: ValueCtx): void {
   for (const f of c.parts) {
     if (!CAN_CHIP.test(text(f)) || !padOf(f, /^CAN_?H$/)) continue
     const d = padOf(f, /^(D|TXD?)$/), r = padOf(f, /^(R|RXD?)$/); if (!d?.net || !r?.net) continue
-    if (/CAN\d?_?RXD?$/.test(leaf(d.net)) && /CAN\d?_?TXD?$/.test(leaf(r.net))) add('warn', 'pin-function', `${f.ref} (${f.value}): ${c.name(d.net)} und ${c.name(r.net)} am CAN-Treiber vertauscht`, `${label(f, d)} ist der Sendeeingang und liegt an ${c.name(d.net)}, ${label(f, r)} ist der Empfangsausgang und liegt an ${c.name(r.net)}. Eine Firmware, die sich nach den Netznamen richtet, treibt gegen den Ausgang des Treibers. Netze tauschen; stimmt nur die Benennung nicht, den Punkt mit Begründung freigeben.`, les('TI SN65HVD23x (SLOS346O)', 'Kap. 11.2: D ist mit TXD des Controllers verbunden, R mit RXD'), [f.ref], d.at)
+    // Controller, dessen CAN-Pins feststehen und zu den Netznamen passen
+    const host = c.parts.find(q => MCUS.find(m => m.re.test(text(q)))?.bus.some(b => b.what === 'CAN' && b.sets.some(s => at(r.net).includes(q) && at(d.net).includes(q) && q.pads.some(p => p.net === r.net && pinIs(role(q, p), new RegExp(`^${s[0]}$`))) && q.pads.some(p => p.net === d.net && pinIs(role(q, p), new RegExp(`^${s[1]}$`))))))
+    if (/CAN\d?_?RXD?$/.test(leaf(d.net)) && /CAN\d?_?TXD?$/.test(leaf(r.net))) add(host ? 'error' : 'warn', 'pin-function', `${f.ref} (${f.value}): ${c.name(d.net)} und ${c.name(r.net)} am CAN-Treiber vertauscht`, `${label(f, d)} ist der Sendeeingang und liegt an ${c.name(d.net)}, ${label(f, r)} ist der Empfangsausgang und liegt an ${c.name(r.net)}. Eine Firmware, die sich nach den Netznamen richtet, treibt gegen den Ausgang des Treibers. ${host ? `Am Controller ${host.ref} stimmt die Belegung mit den Netznamen überein, der Fehler liegt also hier. Die beiden Netze an ${f.ref} tauschen; stimmt` : 'Netze tauschen; stimmt'} nur die Benennung nicht, den Punkt mit Begründung freigeben.`, les('TI SN65HVD23x (SLOS346O)', 'Kap. 11.2: D ist mit TXD des Controllers verbunden, R mit RXD'), [f.ref], d.at)
   }
 
   // ---------------------------------------------------------------- Betriebsart-Pins

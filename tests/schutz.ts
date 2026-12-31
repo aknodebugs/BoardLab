@@ -1,0 +1,112 @@
+// Laststromweg (current/loadPath.ts), Schutzschaltungen, Logikpegel und Kühlpads (review/guardRules.ts), Fühler am Lader, Belegung und Schwellen, Urteil von
+// power_thermal, gescheitertes Öffnen. Je Punkt ein Fund und ein knapper Fall ohne.   npx tsx tests/schutz.ts
+import { trackLoads } from '../src/core/current/ampacity'
+import { thinTracks } from '../src/core/edit/route/pinch'
+import { setNetVoltageTool } from '../src/core/design/netVolts'
+import type { Board, Pad, Vec2 } from '../src/core/model'
+import { stressTest } from '../src/core/quality/stress'
+import { designReview } from '../src/core/review/review'
+import { powerEntries } from '../src/core/review/power'
+import { limitCtx } from '../src/core/review/derating'
+import { netVoltages } from '../src/core/review/voltages'
+import { tightJudge } from '../src/mcp/layoutTools'
+import { Session } from '../src/mcp/session'
+import { schaltung, type P } from './fixtures/schaltung'
+
+let failed = 0
+const ok = (c: unknown, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
+const R = 'Resistor_SMD:R_0805_2012Metric', C = 'Capacitor_SMD:C_0805_2012Metric', SOT = 'Package_TO_SOT_SMD:SOT-23', J = (net: string, ref = 'J1'): P => [ref, 'Klemme', 'TerminalBlock', `1:${net} 2:GND`]
+const alle = (b: Board, rule: string) => designReview(b).filter(f => f.rule === rule)
+const offen = (b: Board, re: RegExp) => designReview(b).some(f => f.rule === 'review-offen' && re.test(f.detail))
+const is = (b: Board, rule: string, want: string | undefined, m: string) => { const f = alle(b, rule)[0]; ok(f?.severity === want, `${m} → ${f ? `${f.severity}: ${f.title}` : 'still'}`) }
+const volts = (b: Board, l: [string, number, number?, number?][]) => l.reduce((s, [net, v, min, max]) => setNetVoltageTool(s, { net, volts: v, ...(min !== undefined ? { min, max } : {}) }).board, b)
+
+console.log('Laststromweg: Der Netzstrom gilt zwischen Quelle und Last, nicht für Abzweige')
+{
+  const at = (b: Board, ref: string, num: string) => b.footprints.find(f => f.ref === ref)!.pads.find(p => p.num === num)!.at
+  /** Klemme J1 → Schalter Q1 mit 10 A, dazu ein Abzweig zu einem Teiler */
+  const mk = (main: number, tap: number) => {
+    const b = schaltung([J('BUS'), ['Q1', 'AO3400A', SOT, '1/G:G 2/S:OUT 3/D:BUS'], J('OUT', 'J2'), ['R1', '100k', R, '1:BUS 2:MESS'], ['R2', '10k', R, '1:MESS 2:GND']], { BUS: 10, OUT: 10 }), n = b.nets.indexOf('BUS')
+    const seg = (a: Vec2, z: Vec2, w: number) => b.tracks.push({ layer: 'F.Cu', a, b: z, w, net: n }); seg(at(b, 'J1', '1'), at(b, 'Q1', '3'), main); seg(at(b, 'J1', '1'), at(b, 'R1', '1'), tap); return b
+  }
+  const need = () => 6, wide = (b: Board) => thinTracks(b, need).map(t => t.t.w)
+  const a = mk(6, 0.2), z = mk(0.5, 0.2)
+  ok(!wide(a).length, `Messabzweig 0,2 mm neben 6 mm Hauptweg: still (${wide(a)})`); ok(wide(z).includes(0.5) && !wide(z).includes(0.2), `Hauptweg 0,5 mm wird gemeldet, der Abzweig nicht (${wide(z)})`)
+  const lv = (b: Board) => trackLoads(b).find(l => l.name === 'BUS'); ok(lv(a)!.minWidth === 6 && lv(z)!.minWidth === 0.5 && lv(z)!.level === 'weak', `Ampel nennt den Hauptweg als schmalstes Stück (${lv(a)!.minWidth}, ${lv(z)!.minWidth} mm)`)
+}
+
+console.log('Zellenschutz')
+{
+  const g = (od: string, oc: string, vss = 'BAT_N') => schaltung([['U1', 'DW01A', SOT, `1/OD:OD 2/CS:CS 3/OC:OC 4/TD:TD 5/VCC:VC 6/GND:${vss}`], ['Q1', 'FS8205A', 'TSSOP-8', `1/D:MID 2/S1:BAT_N 3/S1:BAT_N 4/G1:${od} 5/G2:${oc} 6/S2:GND 7/S2:GND 8/D:MID`], ['BT1', '18650', 'BatteryHolder', '1/+:VBAT 2/-:BAT_N'], ['R1', '100', R, '1:VBAT 2:VC'], ['R2', '1k', R, '1:CS 2:GND']])
+  is(g('OD', 'OC'), 'cell-guard', undefined, 'OD am Schalter der Zelle'); is(g('OC', 'OD'), 'cell-guard', 'error', 'OD und OC vertauscht')
+  ok(offen(g('X', 'Y'), /Zellenschutz – Gate und Source/), 'Schalter nicht zuzuordnen: nicht geprüft')
+  const how = (b: Board) => stressTest(b, { thermal: false }).probes.map(r => r.how).join(' ')
+  ok(/schützt die Zelle; die Zuordnung/.test(how(g('OD', 'OC'))) && /falsch verdrahtet/.test(how(g('OC', 'OD'))), 'Belastungsprobe nennt den Schutz nur, wenn die Schalter richtig hängen')
+}
+console.log('Logikeingang über Pull-up und Reihenwiderstand')
+{
+  const g = (typ: string, pull: string) => schaltung([J('+5V'), J('+3V3', 'J2'), ['U1', typ, 'VSSOP-8', '1/1A:EIN 2/3Y:Y 3/2A:GND 4/GND:GND 8/VCC:+3V3'], ['R1', '1k', R, '1:EIN 2:HALL'], ['R2', '10k', R, `1:HALL 2:${pull}`], ['J3', 'Stecker', 'PinHeader', '1:HALL 2:GND']])
+  is(g('SN74AUP3G17', '+5V'), 'logic-input', 'error', 'AUP an 5 V, erlaubt sind 4,6 V'); is(g('SN74AUP3G17', '+3V3'), 'logic-input', undefined, 'AUP an 3,3 V'); is(g('SN74LVC3G17', '+5V'), 'logic-input', undefined, 'LVC verträgt 5,5 V')
+}
+console.log('Überspannungsabschaltung aus Z-Diode und Transistor')
+{
+  const g = (z: string, coil = true) => volts(schaltung([J('EIN'), ['Q1', 'AO3401A', SOT, '1/G:SPERR 2/S:EIN 3/D:NACH'], ['Q2', 'MMBT3906', SOT, '1/B:BAS 2/E:EIN 3/C:SPERR'], ['R1', '10k', R, '1:EIN 2:BAS'], ['R2', '1k', R, '1:BAS 2:ZEN'], ['D1', z, 'Diode_SMD:D_SOD-123', '1/K:ZEN 2/A:GND'], ['R3', '100k', R, '1:SPERR 2:GND'], ['U1', coil ? 'TPS54202DDCR' : 'XY123', 'SOT-23-6', '1/GND:GND 2/SW:SW 3/VIN:NACH 4/FB:FB 5/EN:NACH 6/BOOT:BST'], ...(coil ? [['L1', '10uH', 'Inductor_SMD:L_7x7', '1:SW 2:+5V'], ['R5', '100k', R, '1:+5V 2:FB'], ['R6', '13.3k', R, '1:FB 2:GND']] as P[] : [])]), [['EIN', 24, 20, 36], ['NACH', 24, 20, 28]])
+  is(g('BZT52C24'), 'trip-level', undefined, '24 V: greift vor der Grenze von 28 V'); is(g('BZT52C30'), 'trip-level', 'warn', '30 V: greift erst über der Grenze'); ok(offen(g('BZT52C30', false), /Überspannungsabschaltung – Grenzwert/), 'Grenzwert dahinter unbekannt: nicht geprüft')
+}
+console.log('Kondensator an EN gegen die Programmierautomatik')
+{
+  const g = (c: string, auto = true) => schaltung([J('+3V3'), ['U1', 'ESP32-WROOM-32', 'RF_Module:ESP32-WROOM-32', '1/GND:GND 2/3V3:+3V3 3/EN:EN 25/IO0:BOOT'], ['R1', '10k', R, '1:EN 2:+3V3'], ['C1', c, C, '1:EN 2:GND'], ...(auto ? [['Q1', 'MMBT3904', SOT, '1/B:DTR 2/E:RTS 3/C:EN'] as P] : [])])
+  is(g('1uF'), 'en-delay', undefined, '1 µF: 14 ms'); is(g('10uF'), 'en-delay', 'warn', '10 µF: 139 ms'); is(g('10uF', false), 'en-delay', undefined, 'ohne Automatik nur ein langsamer Start')
+}
+console.log('Durchkontaktierungen unter dem Kühlpad')
+{
+  const g = (n: number, typ = 'TPA3118D2') => {
+    const b = schaltung([J('+24V'), ['U1', typ, 'HTSSOP-32', `${Array.from({ length: 16 }, (_, i) => `${i + 1}/${i ? 'NC' : 'PVCC'}:${i ? `N${i}` : '+24V'}`).join(' ')} 33/EP:GND`]]), f = b.footprints[1]
+    f.pads.forEach((p, i) => { p.at = i < 16 ? { x: 20 + (i < 8 ? 0 : 8), y: 20 + (i % 8) } : { x: 24, y: 23.5 }; if (i === 16) p.size = { x: 4, y: 5 } })
+    const gnd = b.nets.indexOf('GND'); for (let i = 0; i < n; i++) b.vias.push({ at: { x: 23 + (i % 3), y: 22.5 + Math.floor(i / 3) }, d: 0.5, drill: 0.3, net: gnd } as Board['vias'][number]); return b
+  }
+  is(g(1), 'heat-vias', 'warn', '1 Via unter 20 mm²'); is(g(4), 'heat-vias', undefined, '4 Vias'); is(g(1, 'ESP32-S3'), 'heat-vias', 'info', 'kleine Verlustleistung: nur ein Hinweis')
+}
+console.log('Fühler am Ladebaustein')
+{
+  const g = (ntc: string) => schaltung([J('+5V'), ['U1', 'BQ24074', 'QFN-16', '1/TS:NTC 2/BAT:VBAT 8/VSS:GND 13/IN:+5V'], ['RT1', ntc, R, '1:NTC 2:GND']])
+  is(g('NTC0603/10KF3950'), 'charge-ts', undefined, '10 kΩ'); is(g('NTC0603/100KF3950'), 'charge-ts', 'error', '100 kΩ'); ok(offen(g('NTC'), /Temperaturfühler – Widerstand des Fühlers/), 'ohne Wert: nicht geprüft')
+}
+console.log('Belegung, Freigabe, Referenz')
+{
+  const l = (pins: string, typ = 'MCP1703T-3302E/DB') => schaltung([J('+5V'), ['U1', typ, 'Package_TO_SOT_SMD:SOT-223-3', pins], ['C1', '10uF', C, '1:+3V3 2:GND']])
+  is(l('1/IN:+5V 2/GND:GND 3/OUT:+3V3'), 'pinout', 'ok', 'Belegung laut Datenblatt'); is(l('1/GND:GND 2/OUT:+3V3 3/IN:+5V'), 'pinout', 'error', 'Belegung eines 1117 an einem MCP1703')
+  // Zwei Freigabe-Eingänge: geprüft wird der mit dem Teiler
+  const e = (down: string) => volts(schaltung([J('VM'), ['U1', 'DRV8323RS', 'QFN-48', '1/ENABLE:EN 2/VM:VM 3/GND:GND 47/VIN:VM 48/NSHDN:ENB'], ['U2', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 3/PA0:EN'], ['R1', '499k', R, '1:VM 2:ENB'], ['R2', down, R, '1:ENB 2:GND']]), [['VM', 24, 12, 30]])
+  is(e('82k'), 'enable-divider', undefined, '82 kΩ: läuft ab 10 V an'); is(e('33k'), 'enable-divider', 'warn', '33 kΩ: erst ab 22,7 V bei 12 V Eingang')
+  const f = (r: string) => schaltung([J('VSYS'), ['U1', 'TPS63802DLAR', 'VSON-10', '10/VIN:VSYS 9/L1:LX1 8/GND:GND 7/L2:LX2 6/VOUT:3V3 4/FB:FB 1/EN:VSYS'], ['L1', '470nH', 'Inductor_SMD:L_4x4', '1:LX1 2:LX2'], ['R1', '511k', R, '1:3V3 2:FB'], ['R2', r, R, '1:FB 2:GND'], ['U2', 'ESP32-C6-MINI-1', 'RF_Module:ESP32-C6-MINI-1', '1/GND:GND 3/3V3:3V3']])
+  is(f('91k'), 'fb-range', undefined, '91 kΩ: 3,31 V'); is(f('82k'), 'fb-range', 'warn', '82 kΩ: 3,62 V, erlaubt sind 3,6 V')
+}
+console.log('Dämpfungsglied an einem Baustein mit eingebauter Endstufe')
+{
+  const g = (c: string) => volts(schaltung([J('PVCC'), ['U1', 'TPA3118D2', 'HTSSOP-32', '1/PVCC:PVCC 2/GND:GND 3/OUTPL:SW_LP 4/BSPL:BS'], ['C9', '220nF', C, '1:BS 2:SW_LP'], ['L1', '10uH', 'Inductor_SMD:L_7x7', '1:SW_LP 2:SPK'], ['R1', '18', R, '1:SW_LP 2:SN'], ['C1', c, C, '1:SN 2:GND']]), [['PVCC', 24, 20, 25]])
+  is(g('330pF 50V'), 'snubber-power', undefined, '330 pF: 78 mW'); is(g('3.3nF 50V'), 'snubber-power', 'warn', '3,3 nF: 0,78 W im 0805')
+}
+console.log('Klemmen an Motorphasen sind keine Einspeisung')
+{
+  const b = volts(schaltung([J('VM'), ['Q1', 'AO3400A', SOT, '1/G:GH 2/S:AUS 3/D:VM'], ['Q2', 'AO3400A', SOT, '1/G:GL 2/S:GND 3/D:AUS'], J('AUS', 'J2')]), [['VM', 24, 12, 30], ['AUS', 24, 0, 30]]), c = limitCtx(b, { volts: netVoltages(b) }), role = (r: string) => powerEntries(c).find(e => e.f.ref === r)?.role
+  ok(role('J1') === 'ein' && role('J2') !== 'ein', `J1 speist ein, J2 an der Brückenmitte nicht, auch mit eingetragener Spannung (${role('J1')}, ${role('J2')})`)
+}
+console.log('CAN: Der Fehler steht am Treiber')
+{
+  const b = (d: string, r: string) => schaltung([J('+3V3'), ['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 33/PA11:CAN_RX 34/PA12:CAN_TX'], ['U2', 'SN65HVD230', 'SOIC-8', `1/D:${d} 2/GND:GND 3/VCC:+3V3 4/R:${r} 6/CANL:CANL 7/CANH:CANH 8/RS:GND`], ['J2', 'Klemme', 'TB', '1:CANH 2:CANL']])
+  const f = alle(b('CAN_RX', 'CAN_TX'), 'pin-function'); ok(f.length === 1 && f[0].severity === 'error' && f[0].refs?.[0] === 'U2', `vertauscht: ${f.map(x => x.title).join(' | ')}`); ok(!alle(b('CAN_TX', 'CAN_RX'), 'pin-function').length, 'richtig: still')
+}
+console.log('power_thermal urteilt über die engste Stelle')
+{
+  const l = (j: number) => [{ net: 'A', j, amps: 15 }, { net: 'B', j: 25, amps: 15 }], s = (j: number) => tightJudge(l(j)[0], l(j))
+  ok(s(30).state === 'unauffällig' && s(100).state === 'prüfen' && s(437).state === 'zu hoch', '30 / 100 / 437 A/mm²'); ok(/B mit demselben Strom/.test(s(437).why) && !/demselben Strom/.test(s(60).why), 'Vergleich mit dem Schwesternetz ab dem Fünffachen')
+}
+console.log('Gescheitertes Öffnen')
+{
+  const s = new Session(), err = (f: () => unknown) => { try { f(); return '' } catch (e) { return (e as Error).message } }
+  const first = err(() => s.openProject({ path: 'C:/gibt/es/nicht.kicad_pcb' })), next = err(() => s.need()); ok(first && /Das letzte Öffnen ist gescheitert: C:\/gibt/.test(next), `ohne Platine nennt der nächste Aufruf den Grund: ${next.slice(0, 160)}`)
+  s.openProject({ path: 'demo' }); ok(/Offen bleibt „/.test(err(() => s.openProject({ path: 'C:/gibt/es/nicht.kicad_pcb' }))), 'mit offener Platine sagt die Meldung, dass die alte offen bleibt')
+}
+if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
+console.log('\nalle Prüfungen bestanden')

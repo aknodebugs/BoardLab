@@ -29,6 +29,7 @@ import { isSolidState } from './coil'
 import { chipReview } from './chipReview'
 import { VALUE_INFO, valueRules } from './valueRules'
 import { GATE_INFO, gateRules } from './gateRules'
+import { GUARD_INFO, guardRules } from './guardRules'
 import { STAGE_INFO, stageRules } from './stageRules'
 import { THRESHOLD_INFO, thresholds } from './thresholds'
 import { PLUG_INFO, plugRules } from './plugRules'
@@ -510,6 +511,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   guard('Werte und Typen', () => valueRules(wx))
   guard('Schaltstufen und Verpolschutz', () => gateRules(wx))
   guard('Nennwerte, Leistungspfad und Ausgänge', () => stageRules(wx))
+  guard('Schutzschaltungen, Logikpegel und Kühlpads', () => guardRules(wx))
   guard('Schwellen und Teiler', () => thresholds(wx))
   guard('Steckmodule, Lüfter, Servos und Fühler', () => plugRules(wx))
   guard('Pinfunktionen und Betriebsart', () => pinRules(wx))
@@ -587,7 +589,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
 
 /** Je Regel: was verglichen wird und mit welcher Grenze; die Quelle steht am Befund */
 export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
-  ...VALUE_INFO, ...STAGE_INFO, ...THRESHOLD_INFO, ...GATE_INFO, ...PLUG_INFO, ...PIN_INFO, ...SYSTEM_INFO,
+  ...VALUE_INFO, ...STAGE_INFO, ...GUARD_INFO, ...THRESHOLD_INFO, ...GATE_INFO, ...PLUG_INFO, ...PIN_INFO, ...SYSTEM_INFO,
   'usbc-cc': ['Abschluss der beiden CC-Pins jeder USB-C-Buchse', 'Rd 5,1 kΩ ± 10 % je Pin nach GND, als Quelle Rp nach Tabelle, oder ein Controller'],
   'i2c-pullup': ['Widerstände von SDA und SCL zur Versorgung', 'mindestens (VDD − 0,4 V) / 3 mA; Hinweis ab 20 kΩ'],
   'led-resistor': ['Strombegrenzung der LEDs', 'Vorwiderstand vorhanden, höchstens 25 mA'],

@@ -51,6 +51,9 @@ export function gateRules(x: ValueCtx): void {
       how = `${z.who}${z.f ? `, Vorwiderstand ${z.f.ref} ${show(z.r, 'Ω')}` : ''}${down.length ? `, nach Masse ${names(down.map(r => r.f))} ${show(rd, 'Ω')}` : ''}`
     } else {
       const v = gateVolts(c, f, g, s, 'P'), top = c.near(s), nom = nominal(s); if (!v || !top) continue
+      // Umschaltung zweier Quellen: Das Gate hängt an der anderen Einspeisung (Klemme oder Diode zur Source) und mit einem Widerstand an Masse.
+      // Liegt sie an, soll der Transistor sperren; fehlt sie, zieht der Widerstand ihn auf
+      if (rail(g) !== undefined && resAt(g).some(r => c.gnd(r.to)) && c.on(g).some(q => /^(D|CR)$/.test(prefix(q.f)) && c.far(q.f, g).includes(s))) continue
       u = nom ? v.u * Math.min(1, nom / top) : v.u; how = v.how; refs = resAt(g).map(r => r.f)
     }
     // Der Wert zählt vor der Herstellernummer: Sie kann noch vom Vorgänger stammen

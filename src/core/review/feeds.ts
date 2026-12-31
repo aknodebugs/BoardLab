@@ -22,8 +22,10 @@ const OUT_ROLE = /^([ABUVW]?V?OUT[A-DUVW]?\d{0,2}[+-]?|[ABUVW]?O[1-8]|SW\d?|LX\d
  * Netze mit bekannter eigener Quelle (USB, Akku, Regler, eingetragene Spannung) gehören nie dazu.
  */
 export function switchedNets(c: LimitCtx): Map<number, string> {
-  const out = new Map<number, string>(), put = (n: number | undefined, why: string) => { if (n && !c.gnd(n) && !own(n) && !out.has(n)) out.set(n, why) }
+  const out = new Map<number, string>(), put = (n: number | undefined, why: string, sure = false) => { if (n && !c.gnd(n) && !(sure ? made(n) : own(n)) && !out.has(n)) out.set(n, why) }
   const own = (n: number) => !!c.volts.get(n)?.sources.some(s => !s.doubt && ['usb', 'batterie', 'regler', 'vorgabe', 'umschalter'].includes(s.kind) || s.kind === 'name' && !s.doubt && !LOAD_NAME.test(netLeaf(c.board.nets[n] ?? '')))
+  /** An der Mitte einer Halbbrücke und am Ausgang eines Bausteins ändert eine eingetragene Spannung nichts: Sie beschreibt den Ausgang, sie speist ihn nicht */
+  const made = (n: number) => !!c.volts.get(n)?.sources.some(s => !s.doubt && ['usb', 'batterie', 'regler', 'umschalter'].includes(s.kind))
   /** Masse, auch über einen Messwiderstand bis 1 Ω */
   const low = (n?: number) => !!n && (c.gnd(n) || c.on(n).some(q => prefix(q.f) === 'R' && (ohmOf(q.f) ?? 9) <= 1 && c.far(q.f, n).some(c.gnd)))
   const fets = c.parts.filter(f => isFet(c, f)).map(f => ({ f, ...fetNets(c, f), ch: fetChannel(c, f) })), upper = new Set(fets.filter(x => x.ch !== 'P').map(x => x.s))
@@ -31,7 +33,7 @@ export function switchedNets(c: LimitCtx): Map<number, string> {
     if (isFet(c, f)) {
       const x = fets.find(y => y.f === f)!, ch = x.ch; if (!x.d || !x.s || x.d === x.s) continue
       // Mitte einer Halbbrücke: Source des oberen am Drain des unteren Transistors
-      if (ch !== 'P' && upper.has(x.d) && !c.gnd(x.d)) put(x.d, `Halbbrücke mit ${f.ref}`)
+      if (ch !== 'P' && upper.has(x.d) && !c.gnd(x.d)) put(x.d, `Halbbrücke mit ${f.ref}`, true)
       else if (ch !== 'P' && low(x.s)) put(x.d, `Drain von ${f.ref}`)
       // High-Side-Schalter: Gate-Widerstand zur Source, und die Source hängt an der Versorgung
       else if (ch === 'P' && polarityFet(c, f, x.d) === undefined && x.g && c.on(x.g).some(q => /^(R|D|ZD|DZ)$/.test(prefix(q.f)) && c.far(q.f, x.g!).includes(x.s!))) put(x.d, `Drain von ${f.ref}`)
@@ -39,7 +41,7 @@ export function switchedNets(c: LimitCtx): Map<number, string> {
       const r = c.roles(f), by = (re: RegExp) => f.pads.find(p => p.net && re.test(r.get(p.num) || p.num.toUpperCase()))?.net, k = by(/^(C|COLLECTOR)$/), e = by(/^(E|EMITTER)$/)
       if (k && e && k !== e && (low(e) || (c.v(e) ?? 0) > 0)) put(k, `Kollektor von ${f.ref}`)
     } else if (c.isIC(f) && !regulatorNets(c.board, f, c.gnd, c.roles(f))) {
-      const r = c.roles(f); for (const p of f.pads) if (p.net && OUT_ROLE.test(r.get(p.num) ?? '')) put(p.net, `Ausgang von ${f.ref}`)
+      const r = c.roles(f); for (const p of f.pads) if (p.net && OUT_ROLE.test(r.get(p.num) ?? '')) put(p.net, `Ausgang von ${f.ref}`, true)
     } else if (/^(K|RL|RLY|REL|RELAY)$/.test(prefix(f))) for (const n of c.nets(f)) if (c.v(n) === undefined && !/IN|SUP|PWR|VCC|VDD|BAT/i.test(netLeaf(c.board.nets[n] ?? ''))) put(n, `Anschluss von ${f.ref}`)
   }
   c.board.nets.forEach((s, n) => { if (n && s && LOAD_NAME.test(netLeaf(s)) && c.on(n).length && !c.parts.some(f => c.isIC(f) && regulatorNets(c.board, f, c.gnd, c.roles(f))?.inp === n)) put(n, 'Lastausgang nach dem Netznamen') })

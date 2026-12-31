@@ -422,7 +422,7 @@ export class Session {
 
   // ---------- Projekt ----------
   need(): Board {
-    if (!this.board) throw new NoProject('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.' + (this.earlier?.hint() ?? ''))
+    if (!this.board) throw new NoProject('Es ist kein Projekt geöffnet. Zuerst open_project oder new_project aufrufen.' + this.openError + (this.earlier?.hint() ?? ''))
     learnKept(this.board)
     return this.board
   }
@@ -520,7 +520,19 @@ export class Session {
   /** Datei öffnen. path "demo" oder "demo <name>" = mitgelieferte Beispielplatine; board = welche, wenn die Datei mehrere enthält. */
   /** Lässt sich dieser Pfad überhaupt öffnen? Wirft wie openProject, liest aber noch nichts */
   canOpen(path: unknown) { const p = String(path ?? '').trim(); if (p && !/^letzte(\s+\d+)?$/i.test(p) && findDemo(p) === '') this.files.read(p, 'board') }
+  /** Woran das letzte Öffnen gescheitert ist: Folgende Aufrufe nennen es, statt nur „kein Projekt" zu melden */
+  private openError = ''
+  /** Öffnet ein Projekt. Scheitert es, steht in der Meldung, worauf sich die folgenden Aufrufe beziehen: Sonst prüft man unbemerkt die alte Platine */
   openProject(a: { path: string; board?: string }) {
+    const had = this.board
+    try { const r = this.openIt(a); this.openError = ''; return r } catch (e) {
+      const why = e instanceof Error ? e.message : String(e); if (this.board !== had) throw e
+      this.openError = had ? '' : ` Das letzte Öffnen ist gescheitert: ${a.path}: ${why}`
+      if (had && e instanceof Error) e.message = `${why} Offen bleibt „${had.name}": Alle folgenden Aufrufe gelten dieser Platine, nicht der angeforderten.`
+      throw e
+    }
+  }
+  private openIt(a: { path: string; board?: string }) {
     const old = this.earlier && /^letzte(?:\s*(\d))?$/i.exec(a.path.trim())
     if (old) { const left = this.leave(), note = this.earlier!.open(old[1] ?? '1'); return { restored: note, ...this.summary(), ...left } }
     const which = findDemo(a.path), demo = which !== ''

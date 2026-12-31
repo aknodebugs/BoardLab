@@ -260,3 +260,11 @@ export function partRails(board: Board, f: Footprint, volts?: Map<number, { v: n
   }
   return { max, min, nets }
 }
+
+/** Widerstand eines Fühlers bei 25 °C aus dem Wert (Ω): „10k", „4k7", „10k3950", „100 kΩ". „1kW" ist eine Leistung, „B3950K" der B-Wert */
+export function ntcOhm(value: string): number | undefined {
+  // Bestellschlüssel: Widerstand, Buchstabe der Toleranz, B-Wert (100KF3950, 10KJ3435)
+  const key = /(?<![\d.])(\d{1,3})K[FGHJK]\d{4}(?!\d)/i.exec(value); if (key) return +key[1] * 1000
+  const m = /(?<![\d.,]|(?<![A-Z])B[\s=:]*)(\d+(?:[.,]\d+)?)\s*k(?:(\d{1,2})(?!\d))?(?!(?!ohm)[a-z])/i.exec(value); if (!m) return undefined
+  return (m[2] && !/[.,]/.test(m[1]) ? +`${m[1]}.${m[2]}` : parseFloat(m[1].replace(',', '.'))) * 1000
+}

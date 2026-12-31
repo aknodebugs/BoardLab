@@ -161,7 +161,7 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
   const isReg = (f: Footprint) => { const s = findSeed(f.value, f.props.LibRef ?? '', f.lib); return s?.cls === 'ldo' || s?.cls === 'switcher' || /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) }
   /** Regler je Netz: nur Ein- und Ausgang (auch hinter der Drossel), nicht Masse, Enable oder Rückführung */
   const regAt = new Map<number, string[]>(), needAt = new Map<number, { f: number; ref: string; src: string }>()
-  for (const f of parts) if (isReg(f)) {
+  for (const f of parts) if (isReg(f) || isIC(f) && capNeed(`${f.value} ${mpnOf(f.props)}`.toUpperCase())) {
     const g = regulatorNets(board, f, isGnd, padRoles(board, f)), known = [g?.inp, g?.out].filter((n): n is number => n !== undefined)
     for (const n of new Set(known.length ? known : netsOf(f).filter(n => !isGnd(n)))) regAt.set(n, [...(regAt.get(n) ?? []), f.ref])
     const need = capNeed(`${f.value} ${mpnOf(f.props)}`.toUpperCase())

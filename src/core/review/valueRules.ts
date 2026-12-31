@@ -9,7 +9,7 @@ import { netLeaf } from '../netNames'
 import { coreNets } from '../parts/corePins'
 import { espChip, isMcuName } from '../parts/mcuPins'
 import { gelesen, NOT_READ } from '../parts/origin'
-import { faradOf, ohmOf } from '../parts/resolve'
+import { faradOf, ntcOhm, ohmOf } from '../parts/resolve'
 import { regRow, SCHOTTKY } from '../sim/models'
 import { diodeLimits, fetChannel, fetNets, isFet, prefix, railLoad, resPowerAt, resSize, RES_V, show, tvsLimits, zenerRail, type LimitCtx } from './derating'
 import { YAGEO_RC } from './physics'
@@ -170,8 +170,14 @@ export function valueRules(x: ValueCtx): void {
   for (const f of chips) {
     const t = TS_PIN.find(k => k.re.test(text(f))), pad = t && padOf(f, /^(TS|TEMP|NTC|THERM)$/)
     if (t && pad?.net) {
-      const l = resAt(pad.net), down = l.filter(r => c.gnd(r.to)), other = at(pad.net).filter(o => o !== f && !isR(o) && !isC(o) && prefix(o) !== 'TP')
-      if (l.length !== down.length || other.length || !down.length) open.push({ what: 'Eingang für den Temperaturfühler', why: 'hängt nicht nur an einem Widerstand nach Masse', ref: f.ref })
+      // Fühler am Eingang: Bei 25 °C muss der Baustein laden, sein Widerstand gehört also ins Fenster
+      const ntc = at(pad.net).filter(o => o !== f && /^(TH|NTC|RT|R)$/.test(prefix(o)) && (/NTC/i.test(text(o)) || /^(TH|NTC|RT)$/.test(prefix(o))) && !/PTC/i.test(o.value) && c.nets(o).length === 2 && c.far(o, pad.net).some(c.gnd)), r25 = ntc.length === 1 ? ntcOhm(ntc[0].value) : undefined
+      const l = resAt(pad.net).filter(r => !ntc.includes(r.f)), down = l.filter(r => c.gnd(r.to)), other = at(pad.net).filter(o => o !== f && !isR(o) && !isC(o) && prefix(o) !== 'TP' && !ntc.includes(o))
+      if (ntc.length === 1 && !other.length && l.length === down.length) {
+        const r = r25 && down.every(q => q.ohm) ? 1 / (1 / r25 + down.reduce((s, q) => s + 1 / q.ohm!, 0)) : undefined, u = r && r * t.amps
+        if (!r || !u) open.push({ what: 'Eingang für den Temperaturfühler', why: r25 ? 'Widerstandswert nicht lesbar' : 'Widerstand des Fühlers bei 25 °C nicht bekannt', ref: ntc[0].ref })
+        else if (u < t.lo || u > t.hi) add('error', 'charge-ts', `${ntc[0].ref}: Fühler mit ${show(r25!, 'Ω')} an ${role(f, pad)} von ${f.ref}, geladen wird nur von ${show(t.lo / t.amps, 'Ω')} bis ${show(t.hi / t.amps, 'Ω')}`, `Der Baustein schickt ${show(t.amps, 'A')} durch den Fühler und erwartet ${de(t.lo)} bis ${de(t.hi)} V. Bei 25 °C wären es ${de(u, 1)} V: Er hält den Akku für zu ${u < t.lo ? 'heiß' : 'kalt'} und lädt nicht. Einen Fühler mit 10 kΩ bei 25 °C nehmen.`, t.src, [ntc[0].ref, f.ref], ntc[0].at)
+      } else if (l.length !== down.length || other.length || !down.length) open.push({ what: 'Eingang für den Temperaturfühler', why: 'hängt nicht nur an einem Widerstand nach Masse', ref: f.ref })
       else if (down.some(r => r.ohm === undefined)) open.push({ what: 'Eingang für den Temperaturfühler', why: 'Widerstandswert nicht lesbar', ref: down[0].f.ref })
       else { const r = par(down.map(q => q.ohm!)), u = r * t.amps; if (u < t.lo || u > t.hi) add('warn', 'charge-ts', `${names(down.map(q => q.f))}: ${show(r, 'Ω')} an ${role(f, pad)} von ${f.ref}, geladen wird nur von ${show(t.lo / t.amps, 'Ω')} bis ${show(t.hi / t.amps, 'Ω')}`, `Der Baustein schickt ${show(t.amps, 'A')} durch den Widerstand und misst ${de(u, 3)} V. Erlaubt sind ${de(t.lo)} bis ${de(t.hi)} V. Außerhalb hält er den Akku für zu ${u < t.lo ? 'heiß' : 'kalt'} und lädt nicht. Ohne Temperaturfühler gehören 10 kΩ nach Masse.`, t.src, [...down.map(q => q.f.ref), f.ref], down[0].f.at) }
     }

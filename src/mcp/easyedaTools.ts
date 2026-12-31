@@ -437,7 +437,7 @@ class Wechsel {
   }
 
   async check(a: { limit?: number; discard?: boolean; boards?: number; model?: string }) {
-    const m = this.need(), lim = a.limit ?? 12, own = this.unsent(m)
+    const m = this.need(), lim = Math.min(a.limit ?? 12, 60), own = this.unsent(m)
     if (own.length && !a.discard) throw new Error(`In BoardLab gibt es Änderungen, die noch nicht in EasyEDA sind: ${own.slice(0, 5).join('; ')}${own.length > 5 ? ' …' : ''}. ${this.free ? 'Zuerst easyeda_push (Lage, Kupfer und neue Flächen), oder' : 'Gewollte Änderungen mit easyeda_board und easyeda_schematic in EasyEDA anlegen, dann'} mit discard true verwerfen.`)
     return this.at(async (e, id) => {
       const r = await e.invoke<{ erc: EasyErc[] | null; drc: EasyDrc[] | null; drcTotal?: number; notes: string[] }>(id, CHECK, { board: m.board }, 150_000)
@@ -537,7 +537,7 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
     remove: z.array(z.object({ net: z.string(), layer: z.string().optional(), at: z.tuple([xy, xy]).optional(), area: z.object({ x: xy, y: xy, width: z.number().positive(), height: z.number().positive() }).strict().optional() }).strict()).max(100).optional().describe('▸Bahnen und Vias eines Netzes entfernen {net, layer, at, area}¦: alle, am Punkt at oder ganz im Rechteck area')
   }, a => w.board(a as Parameters<Wechsel['board']>[0]), 'files')
   tool('easyeda_check', 'Stand aus EasyEDA holen, in beiden Programmen prüfen, mit der letzten Runde vergleichen: fixed, new, still_open; fixes = Änderungen für EasyEDA.¦ Danach ist die Platine in BoardLab offen; view_board, run_drc, design_review und alle prüfenden Werkzeuge arbeiten mit ihr; geändert wird sie in EasyEDA. Eigene Angaben aus BoardLab (Netzklassen, Lagenaufbau, Freigaben, Gehäuse) bleiben erhalten.', {
-    limit: z.number().int().min(1).max(60).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12'), model: z.string().max(40).optional().describe('¦dein Modellname, für den Verlauf im Fenster'), discard: z.boolean().optional().describe('Eigenes verwerfen¦, das nur in BoardLab steht'), boards: z.number().int().min(1).max(100000).optional().describe('Bestand bei JLCPCB für so viele Platinen')
+    limit: z.number().int().min(1).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12, mehr als 60 zählt als 60'), model: z.string().max(40).optional().describe('¦dein Modellname, für den Verlauf im Fenster'), discard: z.boolean().optional().describe('Eigenes verwerfen¦, das nur in BoardLab steht'), boards: z.number().int().min(1).max(100000).optional().describe('Bestand bei JLCPCB für so viele Platinen')
   }, a => w.check(a))
   tool('easyeda_push', 'Nur auf ausdrücklichen Wunsch: Anordnung und Kupfer aus BoardLab nach EasyEDA übertragen.¦ Braucht easyeda_project open mit boardlab_edits. Schaltplan, Netze und Bauteile selbst ändert nur easyeda_schematic. In EasyEDA ist es ein Rückgängig-Schritt. Wurde dort inzwischen etwas geändert, überträgt BoardLab nichts und sagt es. Umriss, Texte, Löcher und neue Teile gehen nicht mit; auch das sagt es vorher. In EasyEDA gesperrte Bahnen bleiben stehen.', {
     what: z.array(z.enum(['placement', 'copper'])).min(1).optional().describe('¦Standard: beides'), force: z.boolean().optional().describe('¦Änderungen in EasyEDA überschreiben, nur wenn der Nutzer es will'), discard: z.boolean().optional().describe('¦verwerfen, was nicht nach EasyEDA geht')

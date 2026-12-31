@@ -387,6 +387,7 @@ const REGS: RegRow[] = [
   { re: /TPS61023(?!\d)/, name: 'TPS61023', kind: 'boost', vref: [0.5831, 0.595, 0.6069], trust: 'richtwert', src: RW },
   { re: /LMR3363/, name: 'LMR33630', kind: 'buck', vref: [0.985, 1, 1.015], ilim: [undefined, 4.5, undefined], iq: 25e-6, tss: 4e-3, uvlo: 3.6, uvhyst: 0.6, ven: 1.23, fsw: 400e3, trust: 'richtwert', src: RW },
   { re: /LT1373(?!\d)/, name: 'LT1373', kind: 'boost', vref: [1.23, 1.245, 1.26], ilim: [1.5, 1.9, 2.7], iq: 1e-3, uvlo: 2.4, uvhyst: 0.1, fsw: 250e3, trust: 'richtwert', src: RW },
+  { re: /TPS6380[25]/, name: 'TPS63802', kind: 'boost', bb: true, vref: [0.495, 0.5, 0.505], vsrc: 'TI TPS63802 (SLVSEU9D), Tab. „Electrical Characteristics": VFB 500 mV ± 1 % (PWM), nachgelesen 2026-12-31', trust: 'richtwert', src: RW },
   { re: /TPS630[0-3][0-2]/, name: 'TPS6300x–TPS6303x', kind: 'boost', bb: true, vref: [0.495, 0.5, 0.505], ilim: [0.9, 1, 1.1], iq: 50e-6, tss: 1e-3, uvlo: 1.8, uvhyst: 0.1, ven: 0.8, fsw: 2.4e6, trust: 'richtwert', src: RW },
   { re: /XL6009(?!\d)/, name: 'XL6009', kind: 'boost', vref: [1.225, 1.25, 1.275], ilim: [undefined, 4, undefined], iq: 2.5e-3, uvlo: 4, ven: 1.4, fsw: 400e3, trust: 'richtwert', src: RW }
 ]

@@ -7,6 +7,7 @@ import { STEPPERS, type StepperType } from '../design/io'
 import { netLeaf } from '../netNames'
 import { prefix, show, zenerRail } from './derating'
 import { NOT_READ } from '../parts/origin'
+import { ntcOhm } from '../parts/resolve'
 import { isSolidState } from './coil'
 import { regulatorNets, zenerVolts, type NetVoltage } from './voltages'
 import { de, READY_MODULE, tools, type ValueCtx } from './valueRules'
@@ -32,11 +33,6 @@ const ULNS: Uln[] = [
 ]
 /** Lasten mit Spule nach Wert, Netz- oder Bauteilname */
 const COIL_LOAD = /RELA[IY]|MOTOR|VENTIL|VALVE|SOLENOID|MAGNET|PUMP/i
-/** Widerstand eines Fühlers bei 25 °C aus dem Wert (Ω): „10k", „4k7", „10k3950", „100 kΩ". „1kW" ist eine Leistung, „B3950K" der B-Wert */
-export function ntcOhm(value: string): number | undefined {
-  const m = /(?<![\d.,]|(?<![A-Z])B[\s=:]*)(\d+(?:[.,]\d+)?)\s*k(?:(\d{1,2})(?!\d))?(?!(?!ohm)[a-z])/i.exec(value); if (!m) return undefined
-  return (m[2] && !/[.,]/.test(m[1]) ? +`${m[1]}.${m[2]}` : parseFloat(m[1].replace(',', '.'))) * 1000
-}
 /** 3V3(OUT) des Pico (A) */
 const PICO_OUT = 0.3
 

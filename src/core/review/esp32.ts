@@ -76,7 +76,8 @@ export function esp32Rules(board: Board, volts: Map<number, NetVoltage>): EspFin
   const partsOn = (n: number, re: RegExp) => (onNet.get(n) ?? []).filter(x => re.test(prefix(x.f))).map(x => x.f)
   /** Netze, die über einen Widerstand mit n verbunden sind (Serienwiderstand) */
   const viaR = (n: number) => (onNet.get(n) ?? []).filter(x => prefix(x.f) === 'R').flatMap(x => x.f.pads.filter(q => q.net && q.net !== n).map(q => q.net))
-  const ledLoad = (n: number) => partsOn(n, /^(LED|D)$/).filter(f => /LED/i.test(`${f.value} ${f.lib} ${f.ref}`)).length > 0 || viaR(n).some(m => partsOn(m, /^(LED|D)$/).some(f => /LED/i.test(`${f.value} ${f.lib} ${f.ref}`)))
+  /** LED vom Netz n nach Masse, mit dem Widerstand davor oder dahinter. Gegen Plus geschaltet zieht sie den Pin nicht herunter */
+  const ledLoad = (n: number) => [n, ...viaR(n)].some(m => partsOn(m, /^(LED|D)$/).some(f => /LED/i.test(`${f.value} ${f.lib} ${f.ref}`) && f.pads.some(q => q.net && q.net !== m && !(isGnd(m) || (v(m) ?? 0) > 0) && (isGnd(q.net) || viaR(q.net).some(isGnd)))))
   const switchToGnd = (n: number) => partsOn(n, /^(SW|S|BTN)$/).some(f => f.pads.some(q => q.net && q.net !== n && isGnd(q.net)))
 
   for (const f of fitted) {

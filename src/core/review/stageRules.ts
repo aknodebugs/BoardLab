@@ -26,6 +26,9 @@ export function bridgesOf(c: LimitCtx): Bridge[] {
 /** Spannung über der Brücke; eine Seite hinter einem Messwiderstand zählt wie das Netz dahinter */
 const across = (c: LimitCtx, b: Bridge) => { const t = c.near(b.top), l = c.near(b.bot); return t !== undefined && l !== undefined && t > l ? t - l : undefined }
 
+/** Bausteine mit eingebauter Endstufe: kleinste einstellbare Schaltfrequenz */
+const STAGE_HZ: { re: RegExp; fsw: number; src: string }[] = [{ re: /TPA31(16|18|30)D2/, fsw: 376e3, src: gelesen('TI TPA3116D2/TPA3118D2/TPA3130D2 (SLOS708G)', 'Tab. „Electrical Characteristics": fOSC in der kleinsten Stufe 376 bis 424 kHz', '2026-12-31') }]
+
 export function stageRules(x: ValueCtx): void {
   const { limits: c, add, open } = x, { text, role, isR, isC, isConn, at, resAt, names } = tools(c), bridges = bridgesOf(c)
 
@@ -41,6 +44,13 @@ export function stageRules(x: ValueCtx): void {
     `Im Wert steht „${f.value}“, die Nennspannung ${got.from} ist ${show(got.v, 'V')}. ${u === undefined ? 'Die Spannung am Kondensator ist nicht bekannt; hier zählt das bestellte Teil.' : u > got.v ? `Am Kondensator liegen ${show(u, 'V')}: Das bestellte Teil hält sie nicht aus.` : `Am Kondensator liegen ${show(u, 'V')}, das hält auch das bestellte Teil aus.`} Wert oder Teilenummer berichtigen.`,
     'Bestellschlüssel des Herstellers bzw. Katalogtext des bestellten Teils', refs, f.at)
 
+  /** Schaltausgang eines Bausteins mit eingebauter Endstufe: Drossel am Ausgang, Bootstrap-Kondensator zum selben Baustein. Liefert die Spannung der Endstufe */
+  const inner = (n: number): { f: typeof c.parts[number]; u?: number } | undefined => {
+    if (!at(n).some(q => prefix(q) === 'L')) return undefined
+    const f = at(n).filter(isC).flatMap(q => c.far(q, n)).flatMap(m => c.on(m).filter(q => c.isIC(q.f) && /^(BST?|BOOT|BSTRP|CB|C?BOOT|VB|BS)[A-Z0-9_]*$/.test(role(q.f, q.pad))).map(q => q.f)).find(q => c.nets(q).includes(n)); if (!f) return undefined
+    const v = f.pads.filter(p => p.net && /^(P?VCC|P?VDD|VM|P?VIN|VBB|VS)[A-Z]?\d?$/.test(role(f, p))).map(p => c.v(p.net)).filter((q): q is number => q !== undefined); return { f, u: v.length ? Math.max(...v) : undefined }
+  }
+
   // ---------------------------------------------------------------- Dämpfungsglied (R und C in Reihe am Schaltknoten): P = C · U² · f im Widerstand
   const seen = new Set<string>()
   for (const f of c.parts) {
@@ -48,13 +58,13 @@ export function stageRules(x: ValueCtx): void {
     for (const [a, m] of [c.nets(f), [...c.nets(f)].reverse()]) {
       const rs = resAt(m).filter(r => r.to === a), cs = at(m).filter(isC); if (!cs.length || at(m).some(q => !isC(q) && !rs.some(r => r.f === q) && !/^TP$/.test(prefix(q))) || rs.some(r => !r.ohm || r.ohm < 0.2 || r.ohm > 1000)) continue
       const e = c.far(cs[0], m)[0]; if (cs.some(q => c.far(q, m)[0] !== e)) continue
-      const node = [a, e].find(n => bridges.some(b => b.mid === n) || c.sw(n)), end = node === a ? e : a; if (!node || node === end) continue
+      const node = [a, e].find(n => bridges.some(b => b.mid === n) || c.sw(n) || inner(n)), end = node === a ? e : a; if (!node || node === end) continue
       const br = bridges.find(b => b.mid === node); if (!(c.gnd(end) || end === br?.top || end === br?.bot || (c.v(end) ?? 0) > 0)) continue
       rs.forEach(r => seen.add(r.f.ref))
-      const farad = cs.reduce((s, q) => s + (faradOf(q) ?? NaN), 0), u = br ? across(c, br) : c.v(node), what = 'Verlust im Dämpfungsglied'
+      const farad = cs.reduce((s, q) => s + (faradOf(q) ?? NaN), 0), u = br ? across(c, br) : c.sw(node) ? c.v(node) : inner(node)?.u, what = 'Verlust im Dämpfungsglied'
       if (!(farad > 0)) { open.push({ what, why: 'Kondensatorwert nicht lesbar', ref: cs[0].ref }); continue }
       if (!u) { open.push({ what, why: `Spannung der Endstufe an ${c.name(node)} nicht bekannt`, ref: f.ref }); continue }
-      const row = at(node).filter(c.isIC).map(q => regRow(text(q))).find(q => q?.fsw), hz = row?.fsw ?? F_LOW, g = rs.reduce((s, r) => s + 1 / r.ohm!, 0)
+      const row = at(node).filter(c.isIC).map(q => regRow(text(q))).find(q => q?.fsw) ?? STAGE_HZ.find(q => at(node).filter(c.isIC).some(i => q.re.test(text(i)))), hz = row?.fsw ?? F_LOW, g = rs.reduce((s, r) => s + 1 / r.ohm!, 0)
       // Je Umladung setzt der Widerstand ½·C·U² um, zweimal je Takt; parallele Widerstände teilen sich das nach ihrem Leitwert
       const worst = rs.map(r => ({ r, rated: resWatts(c, r.f), p: farad * u * u * hz / (r.ohm! * g) })).filter(z => z.rated).sort((x1, x2) => x2.p / x2.rated!.w - x1.p / x1.rated!.w)[0]
       if (!worst) { open.push({ what, why: 'Nennleistung des Widerstands nicht bekannt', ref: f.ref }); continue }

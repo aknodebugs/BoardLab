@@ -23,6 +23,7 @@ import { CHARGER_RE } from '../review/chipTables'
 import { isSolidState, relayCoils } from '../review/coil'
 import { diodeEnds, isLedPart } from '../review/diodes'
 import { polarityFet } from '../review/feeds'
+import { cellGuards } from '../review/guardRules'
 import { isConnector } from '../review/mate'
 import { netVoltages, regulatorNets, type NetVoltage, type RegulatorNets } from '../review/voltages'
 import { batteryModel, opModel, regRow, relayModel } from '../sim/models'
@@ -150,7 +151,7 @@ function run(raw: Board, o: StressOptions): StressResult {
     if (e.kind === 'batterie') {
       const b = batteryModel(`${cellText(c.board, e.f) ?? e.f.value} ${e.f.lib}`), i = b && b.v / b.ri, open = /18650|HOLDER|HALTER|AA|21700|KEYSTONE/i.test(`${cellText(c.board, e.f) ?? e.f.value} ${e.f.lib}`)
       if (i && w && open && !guardIc && i > w.a) add({ ...S, state: 'hält nicht', value: i, limit: w.a, how: `${extra}${b!.name}: ${show(b!.v, 'V')} / ${show(b!.ri, 'Ω')} Innenwiderstand. ${cu}. Auf der Platine trennt nichts.`, source: `${b!.par.Ri?.src ?? 'Innenwiderstand als Richtwert'}; ${CU}` })
-      else add({ ...S, state: 'nicht geprüft', value: i, limit: w?.a, how: `${extra}${b ? `${b.name} kann etwa ${show(i!, 'A')} liefern. ` : ''}${cu}. ${guardIc ? `${label(guardIc)} schützt die Zelle.` : 'Auf der Platine sitzt keine Sicherung.'}`, source: CU, missing: b ? 'Abschaltstrom der Schutzschaltung am Akku' : 'Kurzschlussstrom des Akkus' })
+      else add({ ...S, state: 'nicht geprüft', value: i, limit: w?.a, how: `${extra}${b ? `${b.name} kann etwa ${show(i!, 'A')} liefern. ` : ''}${cu}. ${guardIc ? guardText :  'Auf der Platine sitzt keine Sicherung.'}`, source: CU, missing: b ? 'Abschaltstrom der Schutzschaltung am Akku' : 'Kurzschlussstrom des Akkus' })
       return
     }
     add({ ...S, state: 'nicht geprüft', limit: w && w.a < 60 ? w.a : undefined, how: `${extra}Auf der Platine sitzt keine Sicherung; den Strom begrenzt nur ${e.kind === 'usb' ? 'die USB-Quelle' : 'das Netzteil'}. ${cu}.`, source: CU, missing: e.kind === 'usb' ? 'Abschaltstrom der USB-Quelle' : 'Kurzschlussstrom des Netzteils' })
@@ -166,7 +167,8 @@ function run(raw: Board, o: StressOptions): StressResult {
     }
     return l.filter(n => !c.gnd(n))
   }
-  const guardIc = c.parts.find(f => CELL_GUARD.test(c.text(f)))
+  const guardIc = c.parts.find(f => CELL_GUARD.test(c.text(f))), wired = guardIc && cellGuards(c).find(g => g.f === guardIc)
+  const guardText = !guardIc ? '' : wired?.state === 'richtig' ? `${label(guardIc)} schützt die Zelle; die Zuordnung der beiden Schalter ist geprüft.` : wired?.state === 'vertauscht' ? `${label(guardIc)} ist falsch verdrahtet (Schalter für Laden und Entladen vertauscht): Die Zelle ist gegen Kurzschluss nicht geschützt.` : `${label(guardIc)} soll die Zelle schützen; ob die Schalter richtig angeschlossen sind, ist nicht geprüft.`
   const feeds = (n: number) => inputs.filter(e => root(e.net) === root(n) || firstStage(c, e.net).nets.includes(n))
   guard('Kurzschluss', 'Kurzschluss an den Schienen', () => {
     const seen = new Set<number>()

@@ -2,6 +2,7 @@
 // eines Komparators und Z-Dioden gegen die Grenzwerte dahinter. Gerechnet wird mit dem Nennwert und im ungünstigsten Fall. Gemeldet wird nur, wenn
 // beide Seiten bekannt sind; sonst steht der Punkt mit der fehlenden Angabe in „nicht geprüft". Unter 3 % Abstand bleibt es beim Hinweis.
 import { boardDivider, FB_PIN } from '../circuit/feedback'
+import { espChip, isMcuName } from '../parts/mcuPins'
 import { isPin, type Footprint } from '../model'
 import { gelesen } from '../parts/origin'
 import { partValue } from '../circuit/values'
@@ -52,7 +53,8 @@ export function thresholds(x: ValueCtx): void {
   // ---------------------------------------------------------------- Teiler am Freigabe-Eingang gegen den Versorgungsbereich
   for (const f of c.parts) {
     if (!c.isIC(f)) continue
-    const en = f.pads.find(p => p.net && isPin(p) && /^#?N?(EN|ENABLE|SHDN|EN\/UVLO|UVLO|UVLO\/EN|ON\/OFF)#?$/.test(role(f, p))); if (!en || c.gnd(en.net) || !/TPS54|LMR|DRV832|regulator|converter/i.test(`${text(f)} ${f.lib}`) && !regulatorNets(board, f, c.gnd, c.roles(f))) continue
+    // Ein Baustein mit eingebautem Regler hat mehrere: geprüft wird der, an dem ein Teiler hängt
+    const ens = f.pads.filter(p => p.net && isPin(p) && /^#?N?(EN|ENABLE|SHDN|EN\/UVLO|UVLO|UVLO\/EN|ON\/OFF)#?$/.test(role(f, p))), en = ens.find(p => resAt(p.net).some(r => c.gnd(r.to)) && resAt(p.net).some(r => !c.gnd(r.to))) ?? ens[0]; if (!en || c.gnd(en.net) || !/TPS54|LMR|DRV832|regulator|converter/i.test(`${text(f)} ${f.lib}`) && !regulatorNets(board, f, c.gnd, c.roles(f))) continue
     const rs = resAt(en.net), dn = rs.filter(r => c.gnd(r.to)), up = rs.filter(r => !c.gnd(r.to)); if (dn.length !== 1 || up.length !== 1 || at(en.net).some(q => q !== f && !isR(q) && !isC(q) && !/^(TP|J|JP)$/.test(prefix(q)))) continue
     const [u, l] = [up[0], dn[0]], v = c.volts.get(u.to), row = regRow(text(f)), th = EN_TH.find(q => q.re.test(text(f))) ?? (row?.ven && row.trust === 'datenblatt' ? { v: [0.9 * row.ven, row.ven, 1.1 * row.ven], src: `${row.src}; Streuung ± 10 % angenommen (Richtwert)` } : undefined), what = 'Einschaltschwelle am Freigabe-Teiler'
     if (u.ohm === undefined || l.ohm === undefined) { open.push({ what, why: 'Widerstandswert nicht lesbar', ref: f.ref }); continue }
@@ -97,6 +99,19 @@ export function thresholds(x: ValueCtx): void {
         else if (vn && lo < vn && hi > vn) add(lo < vn * (1 - NEAR) && hi > vn * (1 + NEAR) ? 'warn' : 'info', 'trip-level', `${f.ref}: Schwelle an ${c.name(s.from)} liegt bei ${show(typ, 'V')}, also an der Betriebsspannung ${show(vn, 'V')}`, `${say} ${c.name(s.from)} führt im Betrieb ${show(vn, 'V')}: Der Vergleich kippt je nach Exemplar schon im normalen Betrieb. Schwelle weiter weg legen.`, COMP_SRC, [s.up.ref, s.dn.ref, f.ref], s.up.at)
         break
       }
+    }
+  }
+
+  // ---------------------------------------------------------------- Gerechnete Teilerspannung an einem Anschluss, für den keine Grenze hinterlegt ist
+  // Eine genannte Zahl ohne Urteil liest sich wie „in Ordnung". Beurteilt werden Rückführung, Freigabe, Komparator und Controllerpins, der Rest steht hier
+  const EN = /^#?N?(EN|ENABLE|SHDN|EN\/UVLO|UVLO|UVLO\/EN|ON\/OFF|CE)\d?#?$/
+  for (const f of c.parts) {
+    if (!c.isIC(f) || espChip(f) || isMcuName(f) || COMP.some(([re]) => re.test(text(f)))) continue
+    const done = new Set<number>()
+    for (const p of f.pads) {
+      const v = p.net && isPin(p) && !done.has(p.net) ? c.volts.get(p.net) : undefined; if (!v || !v.sources.length || !v.sources.every(s => s.kind === 'teiler')) continue
+      done.add(p.net); const r = role(f, p); if (FB_PIN.test(r) && vrefOf(text(f)) || EN.test(r) && /TPS54|LMR|DRV832/.test(text(f)) || open.some(o => o.ref === f.ref && /Teiler|Verbraucher/.test(o.what))) continue
+      open.push({ what: 'Spannung aus einem Teiler', why: `${show(v.nom, 'V')} an ${r || `Pin ${p.num}`} gerechnet, zulässiger Bereich dieses Anschlusses nicht hinterlegt`, ref: f.ref })
     }
   }
 

@@ -7,6 +7,7 @@ const T54 = 'TI TPS54360B (SNVSB93)', T63 = 'TI TPS63000/1/2 (SLVS520C)', T632 =
 /** Kondensatoren am Ein- und Ausgang laut Datenblatt */
 export const REG_CAP: [RegExp, { inp?: number; out?: number }, string][] = [
   [/AP6320[0135]/, { inp: 1e-5, out: 2.2e-5 }, les(AP, 'Kap. 11 und 12: Eingang mehr als 10 µF, Ausgang 22 bis 68 µF Keramik')], [/TPS6300[0-2]/, { inp: 4.7e-6, out: 1.5e-5 }, les(T63, 'Kap. 8.2.2.3: Eingang mindestens 4,7 µF, Ausgang 15 µF')],
+  [/TPS54202(?!\d)/, { out: 2.4e-5 }, gelesen('TI TPS54202 (SLVSD26C)', 'Kap. „Output Capacitor Selection": im Rechenbeispiel mindestens 24 µF', '2026-12-31')],
   [/TPS6302[01]/, { inp: 1e-5, out: 6.6e-5 }, gelesen(T632, 'Kap. 8.2.2.3 und 8.2.2.4: Eingang 10 µF, Ausgang dreimal 22 µF', '2026-12-27')], [/TPS54360/, { inp: 3e-6 }, les(T54, 'Kap. 8.2.2.6: Eingang mindestens 3 µF wirksam')]
 ]
 /** Nur für die wirksame Kapazität: übliche Mindestwerte der Reihen (allgemeine Kenntnis), am Nennwert sollen sie nichts melden */
