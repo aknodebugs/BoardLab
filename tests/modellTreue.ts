@@ -47,6 +47,7 @@ console.log('Gekippte Modelle')
   ok(/laut Platinendatei misst es 10,0 mm/.test(why(flat(0), [box(16, 6, 0, 4)]) ?? ''), 'die bekannte Seite zählt weiter: 16 statt 10 mm abgelehnt, die unbekannte steht nicht in der Meldung')
   ok(why(flat(6), [box(10, 6, 0, 4)]) === undefined && why(flat(6), [box(10, 6, -2, 2, 0, -3)]) === undefined, 'mit Höhe: mittig aufgesetzt oder um die Kante gedreht, beides passt')
   ok(why(flat(6), [box(10, 12, 0, 4)]) !== undefined && why(flat(6), [box(10, 6, 0, 4, 5)]) !== undefined && why(flat(6), [box(10, 6, 0, 12)]) !== undefined, 'mit Höhe: zu breit, daneben oder zu hoch bleibt falsch')
+  ok(why(flat(0), [box(10, 200, 0, 4)]) !== undefined && why(flat(0), [box(10, 6, 0, 4, 0, 40)]) !== undefined && why(flat(0), [box(10, 6, 0, 4, 5)]) !== undefined, 'Höhe unbekannt: 200 mm lang, 40 mm oder 5 mm daneben bleibt falsch')
   const b = specBox({ id: '', title: '', size: [10, 4, 0], rotate: [0, 90, 0], offset: [0, 0, 0] }); ok(!b.xKnown && b.yKnown && b.zKnown && near(b.z1 - b.z0, 10), 'um y gekippt: Breite unbekannt, die alte Breite wird zur Höhe')
   ok(specBox({ id: '', title: '', size: [10, 4, 0], rotate: [180, 0, 90], offset: [0, 0, 0] }).xKnown, 'auf dem Kopf stehend bleibt die Grundfläche bekannt')
 }

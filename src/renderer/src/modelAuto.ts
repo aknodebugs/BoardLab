@@ -70,7 +70,7 @@ export function applyAuto(board: Board, known: Map<string, AutoModel>, pick: (f:
 /** Gefundene Modelle, die nach dem Laden nicht zu ihrem Bauteil passten (modelCheck.ts). Die Suche nimmt sie nicht noch einmal. */
 const rejected = new Set<string>()
 const rejectKey = (f: Footprint, m: ModelRef) => autoKey(f) + '|' + m.path
-/** Andere Platine oder „Erneut suchen": Die Dateien der Bibliothek können sich geändert haben, also wird neu geprüft */
+/** „Erneut suchen" prüft Abgelehntes neu; bei einer anderen Platine gelten nur gleiche Bauteile mit schon bekanntem Ergebnis weiter als abgelehnt */
 export const forgetRejected = (): void => rejected.clear()
 /** Hat die Suche ein Herstellermodell dazugebracht? Dann lohnt es sich, nach einer Pause weiterzusuchen. */
 export const foundMore = (now: Iterable<[string, AutoModel]>, known: ReadonlyMap<string, AutoModel>): boolean => [...now].some(([k, v]) => v.src === 'easyeda' && known.get(k)?.src !== 'easyeda')

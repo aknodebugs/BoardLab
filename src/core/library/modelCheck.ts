@@ -65,7 +65,16 @@ function doubtBy(f: Footprint, m: ModelFacts, pk: PkgInfo, s: SpecBox | undefine
     if (m.hit <= m.holes / 2) return m.hit ? `Von ${m.holes} Anschlüssen treffen die Beine des Modells nur ${m.hit}.` : 'Die Beine des Modells treffen keine der Bohrungen.'
     if (m.hit < m.holes && m.stray > 0.35) return 'Die Beine des Modells liegen neben den Bohrungen.'
   }
-  if (s) return undefined
+  if (s) {
+    // Fehlt die Höhe, ist nach dem Kippen eine Seite unbekannt. Ihre Länge muss trotzdem zum Rest passen, und das Modell muss die Stelle treffen, die die Datei nennt
+    const known = [s.xKnown ? s.maxX - s.minX : 0, s.yKnown ? s.maxY - s.minY : 0, s.zKnown ? s.z1 - s.z0 : 0], most = 3 * Math.max(...known) + 2
+    for (const [ok, l, at, name] of [[s.xKnown, x, (s.minX + s.maxX) / 2, 'x'], [s.yKnown, y, (s.minY + s.maxY) / 2, 'y']] as const) {
+      if (ok) continue
+      if (l.len > most) return `Das gefundene Modell ist in ${name} ${de(l.len)} mm lang, das passt nicht zu den übrigen Maßen der Platinendatei.`
+      const away = Math.abs(at - l.mid) - l.len / 2; if (away > 0.5) return `Das gefundene Modell säße ${de(away)} mm neben der Stelle, die die Platinendatei nennt.`
+    }
+    return undefined
+  }
   // Ohne Angaben der Datei: nur grobe Fehler – falsche Einheit, weit neben den Pads, in der Luft
   const px = side(Math.min(...f.pads.map(p => p.local.x - p.size.x / 2)), Math.max(...f.pads.map(p => p.local.x + p.size.x / 2))), py = side(Math.min(...f.pads.map(p => p.local.y - p.size.y / 2)), Math.max(...f.pads.map(p => p.local.y + p.size.y / 2)))
   if (!f.pads.length || !(px.len > 0.2) || !(py.len > 0.2)) return undefined
