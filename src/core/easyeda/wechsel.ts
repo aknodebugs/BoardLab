@@ -253,10 +253,14 @@ export function withInputs(b: Board, i?: Inputs): { board: Board; said: string[]
     return Object.fromEntries([...out].map(([n, x]) => [n, x.v]))
   }
   const de = (v: number) => String(+v.toFixed(3)).replace('.', ','), netVolts = moved(i.netVolts, v => `${de(v.nom)} V`, v => Math.abs(v.nom)), netCurrent = moved(i.rules?.netCurrent, v => `${de(v)} A`, v => v)
-  const classes = i.rules?.classes?.map(c => ({ ...c, nets: c.nets.map(n => i.pins?.[n] ? find(n) ?? n : n) }))
+  // Netze in Klassen, Paaren und Gruppen: Ein Name, den es nicht mehr gibt, hielte eine Vorgabe am Leben, die nirgends gilt
+  const gone = (what: string, name: string) => { lost.push(`${name} (${what})`) }
+  // Platzhalter wie VBUS* stehen für kein bestimmtes Netz und bleiben
+  const at = (n: string) => /[*?]/.test(n) ? n : find(n)
+  const kept = (what: string, l: string[]) => { const out = new Set<string>(); for (const n of l) { const m = at(n); if (m === undefined) gone(what, n); else out.add(m) } return [...out] }
+  const classes = i.rules?.classes?.map(c => ({ ...c, nets: kept(`Netzklasse ${c.name}`, c.nets) }))
   // Leitungspaare: Zielwert, Paar und Längengruppe wandern mit ihren Netzen
-  const net = (x: string) => i.pins?.[x] ? find(x) ?? x : x
-  const more = { ...(i.rules?.diffPairs ? { diffPairs: i.rules.diffPairs.map(p => ({ ...p, p: net(p.p), n: net(p.n) })) } : {}), ...(i.rules?.lengthGroups ? { lengthGroups: i.rules.lengthGroups.map(g => ({ ...g, nets: g.nets.map(net) })) } : {}) }
+  const more = { ...(i.rules?.diffPairs ? { diffPairs: i.rules.diffPairs.flatMap(p => { const a = at(p.p), z = at(p.n); if (a !== undefined && z !== undefined) return [{ ...p, p: a, n: z }]; gone(`Leitungspaar ${p.name}`, [a === undefined ? p.p : '', z === undefined ? p.n : ''].filter(Boolean).join(' und ')); return [] }) } : {}), ...(i.rules?.lengthGroups ? { lengthGroups: i.rules.lengthGroups.map(g => ({ ...g, nets: kept(`Längengruppe ${g.name}`, g.nets) })).filter(g => g.nets.length) } : {}) }
   const now = i.pairTargets && i.pairs ? pairsOf(b, { ...rulesOf(b), ...more }) : []
   const targets = i.pairTargets && Object.fromEntries(Object.entries(i.pairTargets).flatMap(([k, v]) => {
     const old = i.pairs?.[k]; if (!old) { const m = i.pins?.[k] ? find(k) : k; if (m === undefined) lost.push(`${k} (${de(v.ohm)} Ω)`); return m === undefined ? [] : [[m, v]] }

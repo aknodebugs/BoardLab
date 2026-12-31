@@ -184,6 +184,16 @@ console.log('Vorgaben auf einem neuen Stand aus EasyEDA')
   const two = schaltung([['J1', 'K', 'TB', '1:VA 2:GND'], ['J2', 'K', 'TB', '1:VB 2:GND'], ['R1', '1k', R6, '1:VA 2:VB']]), k = inputsOf(V(two, { VA: 5, VB: 12 }), two), one = structuredClone(two); for (const f of one.footprints) for (const p of f.pads) if (p.net === one.nets.indexOf('VB')) p.net = one.nets.indexOf('VA')
   const m = withInputs(one, k); ok(m.board.netVolts?.VA.nom === 12 && m.merged.length === 1 && /5 V.*12 V/.test(m.merged[0]), `zwei Netze zusammengelegt: der Widerspruch wird genannt (${m.merged[0]})`); ok(!withInputs(two, k).merged.length, 'getrennte Netze: kein Hinweis')
 }
+console.log('Netzklassen, Paare und Längengruppen auf einem neuen Stand aus EasyEDA')
+{
+  const mk = (): Board => { const x = schaltung([['J1', 'K', 'TB', '1:$1N5 2:GND'], ['J2', 'K', 'TB', '1:$1N6 2:VBUS1']]); x.rules = { ...rulesOf(x), classes: [{ name: 'Leistung', nets: ['$1N5', '$1N6', 'VBUS*'], current: 10 } as never], diffPairs: [{ name: 'Paar', p: '$1N5', n: '$1N6', gap: 0.2 }], lengthGroups: [{ name: 'Bus', nets: ['$1N5', '$1N6'], tol: 1 }, { name: 'Rest', nets: ['$1N5'], tol: 1 }] }; return x }
+  const old = mk(), i = JSON.parse(JSON.stringify(inputsOf(old, { ...old, rules: undefined }))), now = { ...mk(), rules: undefined }, keep = withInputs(now, i); ok(!keep.lost.length && keep.board.rules?.classes[0].nets.length === 3, 'unverändert: nichts geht verloren')
+  const moved = withInputs({ ...now, nets: now.nets.map(n => n === '$1N5' ? '$1N9' : n) }, i); ok(!moved.lost.length && moved.board.rules?.classes[0].nets.join() === '$1N9,$1N6,VBUS*' && moved.board.rules.lengthGroups?.[1].nets[0] === '$1N9', 'neuer Name, gleiche Anschlüsse: wandert mit')
+  const w = withInputs({ ...now, nets: now.nets.map(n => n === '$1N5' ? 'NEU' : n), footprints: now.footprints.filter(f => f.ref === 'J2') }, i), r = w.board.rules!, all = JSON.stringify([r.classes, r.diffPairs, r.lengthGroups])
+  ok(!all.includes('$1N5') && r.classes[0].nets.join() === '$1N6,VBUS*' && !r.diffPairs?.length && r.lengthGroups?.length === 1, 'Netz verschwunden: in keiner Klasse, keinem Paar und keiner Gruppe mehr')
+  ok(['Netzklasse Leistung', 'Leitungspaar Paar', 'Längengruppe Bus', 'Längengruppe Rest'].every(t => w.lost.includes(`$1N5 (${t})`)), `und jedes Mal genannt (${w.lost.join(', ')})`)
+  const nameless = withInputs(now, { layers: 2, rules: { ...rulesOf(old), diffPairs: undefined, lengthGroups: undefined, classes: [{ name: 'Leistung', nets: ['$1N7', 'GND'], current: 10 } as never] } } as never); ok(nameless.board.rules?.classes[0].nets.join() === 'GND' && nameless.lost.join() === '$1N7 (Netzklasse Leistung)', 'Vorgabe ohne gemerkte Anschlüsse: toter Name fällt weg und wird genannt')
+}
 console.log('Kleiner Verbraucher an einem großen Netz')
 {
   const run = (p: P[], ref: string) => { const b = schaltung([J('BUS'), ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND'], ...p], { BUS: 20 }), n = b.nets.indexOf('BUS'), r = rulesOf(b); move(b.footprints.find(f => f.ref === 'Q1')!, 60, 0); move(b.footprints.find(f => f.ref === ref)!, 60, 60)
