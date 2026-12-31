@@ -6,8 +6,8 @@
 export const ANSWER_MS = 50_000
 /** Programme mit fester Zeitgrenze je Aufruf, an ihrem gemeldeten Namen erkannt */
 const STRICT = /codex/i
-/** 0 = ohne Grenze. BOARDLAB_ANTWORT_MS setzt sie von Hand, „aus" schaltet sie ab */
-export function answerLimit(client: string, strict: boolean, env = process.env.BOARDLAB_ANTWORT_MS): number {
+/** 0 = ohne Grenze. BOARDLAB_AUFTRAG_MS setzt sie von Hand, „aus" schaltet sie ab */
+export function answerLimit(client: string, strict: boolean, env = process.env.BOARDLAB_AUFTRAG_MS): number {
   if (env === 'aus') return 0
   const own = Number(env); if (env && Number.isFinite(own) && own > 0) return Math.max(50, own)
   return strict || STRICT.test(client) ? ANSWER_MS : 0

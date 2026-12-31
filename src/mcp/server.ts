@@ -8,7 +8,7 @@
 //   BOARDLAB_SITZUNG     Kennung vom Vermittler (native/bruecke): Unter ihr geht die Arbeit nach einem Neustart weiter (sitzung.ts)
 //   BOARDLAB_HOME        anderer Ort für %USERPROFILE%\.boardlab (Tests)
 //   BOARDLAB_PROFIL      „pruefen" = nur die Werkzeuge zum Prüfen (profil.ts), auch als --profil=pruefen; ohne Angabe alle
-//   BOARDLAB_ANTWORT_MS  spätestens dann antworten und lange Rechnungen als Auftrag weiterführen (auftrag.ts); „aus" = nie
+//   BOARDLAB_AUFTRAG_MS  spätestens dann antworten und lange Rechnungen als Auftrag weiterführen (auftrag.ts); „aus" = nie
 //   BOARDLAB_MCP_BEAT    Abstand der Fortschrittsmeldungen in ms (Standard 2500, für Tests)
 // Gerechnet wird in einem Arbeits-Thread: Der Haupt-Thread bleibt frei, meldet bei langen Rechnungen den Fortschritt,
 // beantwortet „ping" und übersteht einen Absturz des Werkzeugs (voller Speicher) mit einer Fehlermeldung statt mit dem Ende.
