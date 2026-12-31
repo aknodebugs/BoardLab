@@ -112,3 +112,6 @@ export const refOut = (text: string, pin: string) => REF_OUT.find(r => r.re.test
 export function catalogHenry(f: Pick<Footprint, 'props'>): number | undefined {
   const n = catalogNote(f), l = n && /Inductor|Ferrite/i.test(`${n.category} ${n.descr}`) ? quantities((n.descr ?? '').replace(/\S*@\S*/g, ' '), 'H').map(x => x.v).filter(v => v > 0) : []; return l.length === 1 ? l[0] : undefined
 }
+/** Mehrfach-Operationsverstärker, Komparatoren und Logik: Jeder Teil hat seine eigene Aufgabe, gleich beschaltet sind sie nur zufällig */
+export const SINGLES = /(?<![A-Z0-9])(TL0[678]\d|TLC?27\d|TLV\d{4}|LM(1|2|3)(24|58|39|93)|LM290[1-4]|NE553[24]|OPA\d|MCP6\d{2,3}|AD8\d{3}|LMV\d|RC4558|NJM\d|TS\d{3}|SN?74|CD4\d{3}|74[A-Z]|HEF4|ULN2)/
+export const isSingles = (t: string, pins: string[]) => SINGLES.test(t) || pins.length <= 14 && pins.some(r => /^(\d?IN\d?[A-D]?\+|\+IN[A-D]?)$/.test(r)) && pins.some(r => /^(\d?OUT\d?[A-D]?)$/.test(r))

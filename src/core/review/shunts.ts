@@ -1,16 +1,19 @@
-// Welcher Widerstand ist ein Messwiderstand? Kleine Werte gelten immer als einer. Größere zählen, wenn ein Messeingang daran hängt und der Laststrom hindurchfließt:
-// 0,22 Ω am Sperrwandler oder 1 Ω an einer LED-Stromquelle sind genauso Messwiderstände wie 1 mΩ am Motor.
+// Welcher Widerstand ist ein Messwiderstand? Kleine Werte gelten immer als einer. Bis 1 Ω genügt ein Messeingang daran, gleich woher der Strom kommt (Transistor, Klemme,
+// Schrittmotortreiber). Darüber muss der Laststrom erkennbar hindurchfließen: Sonst ist es ein Filterwiderstand vor dem Messeingang.
 import { isPin, type Footprint } from '../model'
 import { ohmOf } from '../parts/resolve'
 import { comparePins, LIMIT_PIN } from '../parts/stageParts'
 import { fetNets, isFet, prefix, type LimitCtx } from './derating'
 import { tools } from './valueRules'
 
-/** Bis zu diesem Wert ist ein Widerstand ohne weitere Anzeichen ein Messwiderstand (Ω, Richtwert); darüber zählen Messeingang und Laststrom, höchstens bis SENSE_MAX */
-const PLAIN_MAX = 0.1, SENSE_MAX = 10
+/** Bis zu diesem Wert ist ein Widerstand ohne weitere Anzeichen ein Messwiderstand (Ω, Richtwert); bis HEARD_MAX mit Messeingang, bis SENSE_MAX nur mit erkanntem Laststrom */
+const PLAIN_MAX = 0.1, HEARD_MAX = 1
+export const SENSE_MAX = 10
 /** Filterwiderstand zwischen Messwiderstand und Eingang (Ω, Richtwert) */
 export const FILTER_MAX = 1e4
-export const PLUS = /^(SP[A-D1-3]?|CSP\d?|CS\+|IN\+|\+IN|IN_?P[A-D1-3]?|VIN\+|RS\+|SENSE\+|SENSE_?P|SNS\+|ISENP?\d?|IS_?P|ISENSE\+?|CS\d?|IN\d?\+|\d?IN\+)$/, MINUS = /^(SN[A-D1-3]?|CSN\d?|CS-|IN-|-IN|IN_?N[A-D1-3]?|VIN-|RS-|SENSE-|SENSE_?N|SNS-|ISENN\d?|IS_?N|ISENSE-|IN\d?-|\d?IN-)$/
+export const PLUS = /^(SP[A-D1-3]?|CSP\d?|CS\+|IN\+|\+IN|IN_?P[A-D1-3]?|VIN\+|RS\+|SENSE\+|SENSE_?P|SNS\+|ISENP?\d?|ISNSP?\d?|IS\+|IS_?P|ISENSE\+?|ISENSE_?[AB12]|CS\d?|IN\d?\+|\d?IN\+|SENSE_?[AB12]|BR[AB]|LSS_?[AB12]|RS_?[AB]|SNS|SENSE)$/, MINUS = /^(SN[A-D1-3]?|CSN\d?|CS-|IN-|-IN|IN_?N[A-D1-3]?|VIN-|RS-|SENSE-|SENSE_?N|SNS-|ISENN\d?|ISNSN\d?|IS-|IS_?N|ISENSE-|IN\d?-|\d?IN-)$/
+/** Hier fließt der Laststrom des Bausteins selbst zum Messwiderstand: Strom- und Messweg sind derselbe Anschluss */
+export const THROUGH = /^(SENSE_?[AB12]|BR[AB]|LSS_?[AB12]|RS_?[AB])$/
 /** Misst dieser Anschluss den Strom? Plus- oder Minuseingang, fester Grenzwert oder Komparatoreingang */
 export function sensing(c: LimitCtx, f: Footprint, pin: string, num: string): boolean {
   if (!c.isIC(f)) return false
@@ -22,11 +25,11 @@ export function isShunt(c: LimitCtx, f: Footprint): boolean {
   const v = look(c, f); m.set(f, v); return v
 }
 function look(c: LimitCtx, f: Footprint): boolean {
-  const n = c.nets(f), o = /^R/.test(prefix(f)) && n.length === 2 ? ohmOf(f) : undefined; if (!o || o <= 0 || o > SENSE_MAX) return false
+  const n = c.nets(f), o = /^(R|SH|SHUNT)/.test(prefix(f)) && n.length === 2 ? ohmOf(f) : undefined; if (!o || o <= 0 || o > SENSE_MAX) return false
   if (o <= PLAIN_MAX) return true
   const { isR, at } = tools(c), role = (g: Footprint, num: string) => c.roles(g).get(num) ?? ''
   // Laststrom: Am heißen Ende sitzt ein Leistungstransistor mit seiner Source, der Emitter eines Schalters oder der Schaltausgang eines Bausteins
   const loaded = (m: number) => !c.gnd(m) && at(m).some(q => q !== f && (isFet(c, q) ? fetNets(c, q).s === m : /^(Q|T)$/.test(prefix(q)) && q.pads.some(p => p.net === m && /^(E|EMITTER)$/.test(role(q, p.num)))))
   const heard = (m: number) => [m, ...at(m).filter(q => q !== f && isR(q) && (ohmOf(q) ?? 1e9) <= FILTER_MAX).map(q => c.far(q, m)[0]).filter(k => !c.gnd(k) && c.v(k) === undefined)].some(k => c.on(k).some(q => sensing(c, q.f, role(q.f, q.pad.num), q.pad.num)))
-  return n.some(m => loaded(m) && heard(m)) && (n.some(c.gnd) || n.some(m => (c.v(m) ?? 0) > 0))
+  return n.some(m => heard(m) && (o <= HEARD_MAX || loaded(m))) && (n.some(c.gnd) || n.some(m => (c.v(m) ?? 0) > 0))
 }

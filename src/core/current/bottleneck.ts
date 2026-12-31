@@ -1,7 +1,8 @@
-// Engstelle zwischen Leistungsteilen ohne eingetragenen Strom: Beide Teile sitzen in breitem Kupfer, dazwischen bleibt nur ein schmaler Steg. Gerechnet wird
-// das Stromfeld im echten Kupfer. Ein kurzer Steg kühlt über seine Enden (Kohlrausch: ΔT = U² / 8ρk, unabhängig von seiner Form), ein langer über seine Oberfläche
-// (IPC-2221, wie die Breitenprüfung). Beide Wege wirken zugleich, darum gilt der größere Strom. Verglichen wird mit der Eingabe, sonst mit den Nennströmen der
-// Teile an beiden Enden; fehlt beides, bleibt der Punkt mit dem gerechneten Strom offen. Masse ist ausgenommen: Dort fließt der Strom über viele Wege.
+// Engstelle zwischen Leistungsteilen, gerechnet mit dem Stromfeld im echten Kupfer. Der ganze Weg wird entlang der Spannung in Abschnitte geteilt, jeder mit seinem
+// Querschnitt und seiner Länge. Jeder heizt mit I²R, kühlt über seine Oberfläche (IPC-2221, wie die Breitenprüfung) und gibt Wärme an seine Nachbarn weiter. Ein kurzer
+// Steg wird deshalb nur entlastet, wenn das Kupfer daneben selbst kühl bleibt; tragfähig ist der Weg, solange sein wärmster Abschnitt unter der Grenze liegt.
+// Verglichen wird mit der Eingabe, sonst mit den Nennströmen der Teile an beiden Enden; fehlt beides, bleibt der Punkt mit dem gerechneten Strom offen.
+// Masse ist ausgenommen: Dort fließt der Strom über viele Wege.
 import { isPin, type Board, type Footprint, type Pad, type Vec2 } from '../model'
 import { padOutline, pointInPoly } from '../geom'
 import { catalogLimits } from '../parts/catalog'
@@ -12,71 +13,94 @@ import { ipc2221Current } from '../checks'
 import { isInner } from '../edit/layers'
 import { isFet, prefix } from '../review/derating'
 import { judged } from '../review/outcome'
+import { copperNets, LOADED } from '../review/subjects'
 import { mpnOf } from '../export/jlc'
 import { de, tools, type ValueCtx } from '../review/valueRules'
 import { copperKey } from '../quality/kelvin'
-import { netCurrents } from './ampacity'
+import { netCurrents, viaCurrent } from './ampacity'
 import { foil } from './barrel'
-import { ipc2221Rise } from './flow'
 import { loadPaths } from './loadPath'
 import { simulateCurrent } from './solver'
 
 /** Zusätzliche Erwärmung des Stegs gegenüber dem Kupfer an seinen Enden, bis zu der er als tragfähig gilt (K, Richtwert) */
 export const NECK_DT = 20
-/** 8·ρ·k von Kupfer bei 40 °C (V²/K): ρ = 1,85·10⁻⁸ Ω·m, k = 390 W/(m·K). */
-const KOHL = 8 * 1.85e-8 * 390
+/** Kupfer bei 40 °C: spezifischer Widerstand (Ω·mm) und Wärmeleitung (W/(mm·K)) */
+const RHO = 1.85e-5, KAPPA = 0.39
+/** Zahl der Abschnitte: Jeder trägt denselben Teil des Spannungsabfalls */
+const PARTS = 80
+/** Exponent der IPC-2221: Erwärmung wächst mit I^(1/0,44) */
+const IPC_EXP = 1 / 0.44
 /** Der Steg muss den Vergleichsstrom nur zu diesem Teil tragen: Nennströme von Klemmen und Transistoren sind Höchstwerte (Richtwert) */
-const SHARE = 0.7
-/** Trägt der Steg gegenüber den Geschwisternetzen weniger als diesen Teil, ist er ungleich */
-const SIBLING = 0.25
+const SHARE = 0.5
+/** Ist der Vergleichsstrom nur aus Nennströmen geschätzt, wird erst ab dieser Erwärmung gewarnt (K, Richtwert) */
+const GUESS_DT = 50
+/** Trägt der Weg weniger als diesen Teil dessen, was gleich bestückte Netze tragen (mittleres Netz), ist er ungleich; ebenso unter THIN der Breite und der Hälfte des Stroms */
+const SIBLING = 0.25, THIN = 1 / 3
+/** So viele Anschlüsse gehen höchstens in die Rechnung ein, die größten zuerst */
+const MOST = 8
 /** Kleinste Lötfläche eines Leistungsteils am Netz (mm²) */
 const BIG_PAD = 3
 
-/** w: wirksame Breite (mm) des Stegs, t: Kupferdicke (mm) aller Lagen, die dort Strom führen, r: Widerstand (Ω) */
-interface Neck { w: number; t: number; outer: boolean; at: Vec2; r: number; layer: string }
-const carryOf = (n: Neck, dT: number) => Math.max(Math.sqrt(dT * KOHL) / n.r, ipc2221Current(n.w, n.t, dT, n.outer)), riseOf = (n: Neck, i: number) => Math.min((i * n.r) ** 2 / KOHL, ipc2221Rise(i, n.w, n.t, n.outer))
+/** Wärmster Abschnitt des Wegs. w: seine wirksame Breite (mm), at: Lage, r: Widerstand (Ω) der Abschnitte, die ähnlich eng sind, carry: Strom (A) für NECK_DT, via: Strom, den die am stärksten belastete Durchkontaktierung zulässt */
+interface Neck { w: number; at: Vec2; r: number; layer: string; carry: number; via?: number }
+const riseOf = (n: Neck, i: number) => NECK_DT * (i / n.carry) ** IPC_EXP
+/** Ein Abschnitt: Querschnitt (mm²), Länge (mm), Anteil des Gesamtstroms */
+export interface Piece { area: number; len: number; share: number; outer: boolean }
+/** Erwärmung (K) je Abschnitt bei 1 A Gesamtstrom: Heizung, Kühlung über die Oberfläche (bei NECK_DT aus der IPC-2221) und Wärmeleitung zu den Nachbarn; die Enden sind nicht gekühlt */
+export function heatAlong(l: Piece[]): number[] {
+  const n = l.length, g = l.map((p, i) => i + 1 < n ? 2 * KAPPA / (p.len / p.area + l[i + 1].len / l[i + 1].area) : 0), q = l.map(p => p.share ** 2 * RHO * p.len / p.area), h = l.map(p => { const i = ipc2221Current(p.area, 1, NECK_DT, p.outer); return i * i * RHO * p.len / p.area / NECK_DT })
+  // Dreibandmatrix (Thomas-Verfahren)
+  const cp: number[] = [], dp: number[] = []
+  for (let i = 0; i < n; i++) { const a = i ? -g[i - 1] : 0, b = h[i] + (i ? g[i - 1] : 0) + g[i], m = b - a * (i ? cp[i - 1] : 0); cp.push(-g[i] / m); dp.push((q[i] - a * (i ? dp[i - 1] : 0)) / m) }
+  const t = Array<number>(n).fill(0); for (let i = n - 1; i >= 0; i--) t[i] = dp[i] - cp[i] * (i + 1 < n ? t[i + 1] : 0); return t
+}
 /** Gerechnete Engstellen der letzten Platinen, nach der Kennung des Kupfers */
 const kept = new Map<string, Neck | null>(), KEEP = 128
 interface End { f: Footprint; pads: Pad[]; area: number }
 
-/** Schmalste Stelle zwischen src und den übrigen Teilen: Breite, Lage, Widerstand des Stegs (Ω, auf den ganzen Strom bezogen) */
-function neckOf(board: Board, net: number, src: End, loads: End[]): Neck | undefined {
-  const key = `${copperKey(board, net)}|${src.f.ref}|${loads.map(l => l.f.ref)}`, had = kept.get(key); if (had !== undefined) return had ?? undefined
+/** Wärmste Stelle zwischen src und den übrigen Teilen, wenn sich der Strom gleichmäßig auf sie verteilt */
+function neckOf(board: Board, net: number, src: End[], loads: End[]): Neck | undefined {
+  const key = `${copperKey(board, net)}|${src.map(q => q.f.ref)}|${loads.map(l => l.f.ref)}`, had = kept.get(key); if (had !== undefined) return had ?? undefined
   const got = solve(); if (kept.size >= KEEP) kept.delete(kept.keys().next().value!); kept.set(key, got ?? null); return got
   function solve(): Neck | undefined {
     let r; try {
-      r = simulateCurrent(board, board.nets[net], [...src.pads.map(p => ({ ref: src.f.ref, pad: p.num, role: 'source' as const, current: 0 })), ...loads.flatMap(l => l.pads.map(p => ({ ref: l.f.ref, pad: p.num, role: 'load' as const, current: 1 / loads.length / l.pads.length })))], { maxCells: 12000, copperTemp: 40, gridCheck: false })
+      r = simulateCurrent(board, board.nets[net], [...src.flatMap(q => q.pads.map(p => ({ ref: q.f.ref, pad: p.num, role: 'source' as const, current: 0 }))), ...loads.flatMap(l => l.pads.map(p => ({ ref: l.f.ref, pad: p.num, role: 'load' as const, current: 1 / loads.length / l.pads.length })))], { maxCells: 12000, copperTemp: 40, gridCheck: false })
     } catch { return undefined }
     if (!r.loads.every(l => l.connected)) return undefined // Lücke im Kupfer: Das meldet die Prüfung auf offene Verbindungen
     // Unter und dicht an den Anschlüssen drängt sich der Strom immer: Dort bestimmt das Pad die Breite, nicht die Verlegung
-    const { nx, ny, dx, ox, oy } = r, cu = r.layers.map(l => foil(board, l.layer)), under = new Uint8Array(nx * ny), sheet = new Float64Array(nx * ny)
-    for (const l of [src, ...loads]) for (const p of l.pads) { const o = padOutline(p, 0), x0 = Math.min(...o.map(q => q.x)) - dx, x1 = Math.max(...o.map(q => q.x)) + dx, y0 = Math.min(...o.map(q => q.y)) - dx, y1 = Math.max(...o.map(q => q.y)) + dx; for (let j = Math.max(0, Math.floor((y0 - oy) / dx)); j <= Math.min(ny - 1, Math.floor((y1 - oy) / dx)); j++) for (let i = Math.max(0, Math.floor((x0 - ox) / dx)); i <= Math.min(nx - 1, Math.floor((x1 - ox) / dx)); i++) under[j * nx + i] = 1 }
-    let top = -1
-    for (let k = 0; k < sheet.length; k++) { if (under[k]) continue; r.layers.forEach((l, m) => { if (l.j[k] > 0) sheet[k] += l.j[k] * cu[m] }); if (sheet[k] > 0 && (top < 0 || sheet[k] > sheet[top])) top = k }
-    if (top < 0) return undefined
-    const seen = new Set([top]), queue = [top]; let ohm = 0
-    for (const k of queue) { ohm += r.heat[k]; for (const d of [1, -1, nx, -nx, nx + 1, nx - 1, 1 - nx, -nx - 1]) { const z = k + d; if (z >= 0 && z < sheet.length && !seen.has(z) && !under[z] && sheet[z] > sheet[top] / 2) { seen.add(z); queue.push(z) } } }
-    const most = r.layers.reduce((a, l, m) => l.j[top] * cu[m] > r.layers[a].j[top] * cu[a] ? m : a, 0)
-    // An Ecken drängt sich der Strom; die Breite des Stegs zeigt der mittlere Strombelag über seine Fläche
-    const mid = [...seen].map(k => sheet[k]).sort((p, q) => p - q)[seen.size >> 1], t = r.layers.reduce((s, l, m) => s + (l.j[top] * cu[m] > 0.05 * sheet[top] ? cu[m] : 0), 0)
-    return { w: 1 / mid, t, outer: !isInner(r.layers[most].layer), at: { x: ox + (top % nx + 0.5) * dx, y: oy + (Math.floor(top / nx) + 0.5) * dx }, r: ohm, layer: r.layers[most].layer }
+    const { nx, ny, dx, ox, oy } = r, cu = r.layers.map(l => foil(board, l.layer)), under = new Uint8Array(nx * ny), sheet = under
+    for (const l of [...src, ...loads]) for (const p of l.pads) { const o = padOutline(p, 0), x0 = Math.min(...o.map(q => q.x)) - dx, x1 = Math.max(...o.map(q => q.x)) + dx, y0 = Math.min(...o.map(q => q.y)) - dx, y1 = Math.max(...o.map(q => q.y)) + dx; for (let j = Math.max(0, Math.floor((y0 - oy) / dx)); j <= Math.min(ny - 1, Math.floor((y1 - oy) / dx)); j++) for (let i = Math.max(0, Math.floor((x0 - ox) / dx)); i <= Math.min(nx - 1, Math.floor((x1 - ox) / dx)); i++) under[j * nx + i] = 1 }
+    // Abschnitte gleicher Spannung: Querschnitt = Strom durch mittlere Stromdichte, mit dem Strom gewichtet. Totes Kupfer daneben zählt so nicht mit
+    const end = Math.max(...r.loads.map(l => l.drop)); if (!(end > 0)) return undefined
+    interface Cut { i: number; jj: number; far: number; top: number; at: number; m: number }
+    const cut = Array.from({ length: PARTS }, (): Cut => ({ i: 0, jj: 0, far: 0, top: 0, at: 0, m: 0 })), at = (k: number): Vec2 => ({ x: ox + (k % nx + 0.5) * dx, y: oy + (Math.floor(k / nx) + 0.5) * dx })
+    r.layers.forEach((l, m) => { for (let k = 0; k < sheet.length; k++) { const v = Math.abs(l.v[k]); if (under[k] || !(l.j[k] > 0) || !(v >= 0)) continue; const c = cut[Math.min(PARTS - 1, Math.floor(v / end * PARTS))], vol = cu[m]; c.i += l.j[k] * vol; c.jj += l.j[k] ** 2 * vol; if (l.j[k] > c.top) Object.assign(c, { top: l.j[k], at: k, m }) } })
+    // In einem Steg von einer Zelle Breite springt die Spannung über mehrere Abschnitte hinweg: Sie bekommen den engeren Nachbarn. Spannung in einer Durchkontaktierung gehört zu keinem Kupfer
+    const holes = r.vias.map(v => { const k = Math.floor((v.at.y - oy) / dx) * nx + Math.floor((v.at.x - ox) / dx), l = r.layers.map(q => Math.abs(q.v[k])).filter(q => q >= 0); return [Math.min(...l), Math.max(...l)] }), dens = (c?: Cut) => c ? c.jj / c.i : 0
+    const got = cut.flatMap((c, i) => { if (c.jj > 0) return [{ c, i }]; const mid = end * (i + 0.5) / PARTS; if (holes.some(([lo, hi]) => mid > lo && mid < hi)) return []; const a = cut.slice(0, i).reverse().find(q => q.jj > 0), b = cut.slice(i + 1).find(q => q.jj > 0), n = dens(a) > dens(b) ? a : b; return n ? [{ c: n, i }] : [] }); if (!got.length) return undefined
+    const share = (i: number) => r.loads.reduce((s, l) => s - (l.drop < end * i / PARTS ? l.current : 0), 1), pieces = got.map(({ c, i }): Piece => { const j = c.jj / c.i, s = Math.max(share(i), 1e-3); return { area: s / j, len: end / PARTS / (RHO * j), share: s, outer: !isInner(r.layers[c.m].layer) } })
+    const hot = heatAlong(pieces), worst = hot.reduce((a, t, i) => t > hot[a] ? i : a, 0), carry = Math.sqrt(NECK_DT / hot[worst]), here = got[worst].c
+    // Genannt wird die engste Stelle in der Nähe des wärmsten Abschnitts, und was ebenso eng ist
+    let a = worst, b = worst; const tight = pieces[worst].area * 1.5; while (a > 0 && pieces[a - 1].area < tight) a--; while (b + 1 < pieces.length && pieces[b + 1].area < tight) b++
+    const t = r.layers.reduce((s, l, m) => s + (l.j[here.at] > 0.05 * here.top ? cu[m] : 0), 0), via = Math.min(...r.vias.filter(v => v.kind === 'via' && v.amps > 0.02).map(v => viaCurrent(v.drill, NECK_DT, r.plating) / v.amps))
+    return { w: pieces[worst].area / t, at: at(here.at), r: pieces.slice(a, b + 1).reduce((s, p) => s + RHO * p.len / p.area, 0), layer: r.layers[here.m].layer, carry, ...(Number.isFinite(via) ? { via } : {}) }
   }
 }
 
 const what = 'Engstellen zwischen Leistungsteilen', amp = (i: number) => `${de(i, i < 10 ? 1 : 0)} A`, wide = (n: Neck) => `${de(n.w, n.w < 1 ? 2 : 1)} mm`
 /** So viele Netze nennt der offene Punkt, die schwächsten zuerst */
 const NAMED = 5
-export const bottleneck = judged(what, () => [], x => {
-  const { limits: c, add, open } = x, board: Board = c.board, { names } = tools(c), fine: string[] = []; if (!board.zones.some(z => z.polys.length)) return fine
-  const nets = new Set(board.nets.map((_, i) => i).filter(n => n > 0 && !c.gnd(n) && c.on(n).length > 1))
+export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
+  const { limits: c, add, open, prove, hit } = x, board: Board = c.board, { names } = tools(c), wanted = copperNets(x), idOf = (net: number) => `Netz ${c.name(net)}`; if (!board.zones.some(z => z.polys.length) && !wanted.length) return
+  const nets = new Set(board.nets.map((_, i) => i).filter(n => n > 0 && !c.gnd(n) && c.on(n).length > 1)), say = (net: number, ref: string, why: string) => open.push({ what, why, ref, id: idOf(net) })
   const given = netCurrents(board), cap = (f: Footprint): number | undefined => {
     if (isFet(c, f)) return c.data(f)?.idMax
     if (/^R/.test(prefix(f))) { const o = ohmOf(f), w = shuntWatts(f)?.w; return o && w ? Math.sqrt(w / o) : undefined }
     return (/^L$/.test(prefix(f)) ? coilOf(mpnOf(f.props))?.amps : undefined) ?? catalogLimits(f)?.amps
   }
   const door = (f: Footprint) => /^(J|P|CN|X[A-Z]?|BT|TB)$/.test(prefix(f))
-  interface Row { net: number; ends: End[]; neck: Neck; carry: number; amps?: number; from?: string; sign: string; fill: boolean }
-  const rows: Row[] = [], cand: { net: number; ends: End[]; sign: string; amps?: number; from?: string; fill: boolean }[] = [], lost: typeof cand = [], blank: Row[] = []
+  interface Row { net: number; ends: End[]; /** parallele Teile gleicher Art speisen gemeinsam ein, sie versorgen sich nicht gegenseitig */ src: End[]; loads: End[]; neck: Neck; carry: number; amps?: number; /** voller Nennstrom des schwächeren Endes */ full?: number; from?: string; sign: string; fill: boolean; /** Leistungsteile, die in der Rechnung fehlen */ minor: Footprint[] }
+  const rows: Row[] = [], cand: Omit<Row, 'neck' | 'carry'>[] = [], lost: typeof cand = [], blank: Row[] = []
   const paths = loadPaths(board, nets)
   for (const net of nets) {
     const path = paths.get(net) // fehlt, wenn an diesem Netz nur Lastanschlüsse hängen: Dann zählen alle
@@ -84,32 +108,40 @@ export const bottleneck = judged(what, () => [], x => {
     // Sitzen die Anschlüsse in einer Kupferfläche des Netzes? Wer eine Fläche gießt, will Strom führen. Eine reine Leiterbahn misst die Breitenprüfung am
     // eingetragenen Strom; hier zählt sie nur, wenn ein gleich bestücktes Netz an derselben Stelle eine Fläche hat
     const fills = board.zones.filter(z => z.net === net), inFill = (p: Pad) => fills.some(z => (p.type === 'thru' || p.layers.includes(z.layer)) && z.polys.some(q => pointInPoly(p.at.x, p.at.y, q)))
-    const ends = [...by].map(([f, pads]) => ({ f, pads, area: pads.reduce((s, p) => s + p.size.x * p.size.y, 0) })).filter(e => e.area >= BIG_PAD).sort((p, q) => +door(q.f) - +door(p.f) || q.area - p.area); if (ends.length < 2) continue
-    const fill = ends.filter(e => e.pads.some(inFill)).length > 1
+    const ends = [...by].map(([f, pads]) => ({ f, pads, area: pads.reduce((s, p) => s + p.size.x * p.size.y, 0) })).sort((p, q) => +door(q.f) - +door(p.f) || q.area - p.area), power = ends.filter(e => LOADED.test(prefix(e.f)) || /^R/.test(prefix(e.f)) && (ohmOf(e.f) ?? 9) < 1), big = ends.filter(e => e.area >= BIG_PAD)
+    // Zwei große Anschlüsse bestimmen den Weg. Sonst zählen an Flächen und Netzen mit eingetragenem Strom auch kleine: Reglerbausteine und Spulen haben oft unter 3 mm²
+    const must = wanted.find(q => q.net === net), use = big.length > 1 ? big : must ? power.slice(0, MOST) : []; if (use.length < 2) { if (must) say(net, must.ref, `in ${c.name(net)} nur ein Anschluss erkannt, der Strom führt`); continue }
+    const fill = use.filter(e => e.pads.some(inFill)).length > 1
     // Vergleichsstrom: Eingabe, sonst das schwächere Ende. Beide Enden müssen bekannt sein, und eine Klemme allein sagt nichts über den Strom der Schaltung
-    const own = given.get(net)?.current, groups = new Map<string, End[]>(); for (const e of ends) { const k = `${prefix(e.f)}|${e.f.value}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(e) }
+    const own = given.get(net)?.current, groups = new Map<string, End[]>(); for (const e of use) { const k = `${prefix(e.f)}|${e.f.value}`; (groups.get(k) ?? groups.set(k, []).get(k)!).push(e) }
     const caps = [...groups.values()].map(g => ({ g, i: cap(g[0].f) })).flatMap(q => q.i ? [{ e: q.g, i: q.i * (door(q.g[0].f) || isFet(c, q.g[0].f) ? 1 : q.g.length) }] : []), inside = caps.some(q => !door(q.e[0].f)), low = caps.sort((p, q) => p.i - q.i)[0]
     const amps = own ?? (groups.size === caps.length && inside && caps.length > 1 ? low.i * SHARE : undefined), from = own ? `eingetragen sind ${de(own, 1)} A` : amps ? `${names(low.e.map(e => e.f))} (${low.e[0].f.value}) ist für ${de(low.i, 1)} A gebaut` : undefined
-    cand.push({ net, ends, amps, from, sign: [...groups].map(([k, g]) => `${k}×${g.length}`).sort().join(), fill })
+    const lead = [...groups.values()].find(g => g.includes(use[0]))!, src = groups.size > 1 ? lead : [use[0]], loads = use.filter(e => !src.includes(e))
+    cand.push({ net, ends: [...src, ...loads], src, loads, minor: power.filter(e => !use.includes(e)).map(e => e.f), amps, ...(own ? {} : amps ? { full: low.i } : {}), from, sign: [...groups].map(([k, g]) => `${k}×${g.length}`).sort().join(), fill })
   }
   for (const q of cand) {
-    const peers = cand.filter(o => o !== q && o.sign === q.sign); if (!q.fill && !peers.some(o => o.fill)) continue
-    const neck = neckOf(board, q.net, q.ends[0], q.ends.slice(1)); if (neck && neck.r > 0) rows.push({ ...q, neck, carry: carryOf(neck, NECK_DT) }); else if (q.fill) lost.push(q)
+    const peers = cand.filter(o => o !== q && o.sign === q.sign); if (!q.fill && !peers.some(o => o.fill) && !given.has(q.net)) continue
+    const neck = neckOf(board, q.net, q.src, q.loads); if (neck && neck.r > 0) rows.push({ ...q, neck, carry: neck.carry }); else lost.push(q)
   }
+  const most = (q: Row) => Math.min(q.carry, q.neck.via ?? Infinity)
   for (const q of rows) {
-    const twins = rows.filter(o => o !== q && o.sign === q.sign && o.fill), twin = twins.length ? twins.reduce((s, o) => o.carry < s.carry ? o : s) : undefined, odd = !!twin && q.carry < SIBLING * twin.carry && q.neck.w < twin.neck.w / 2, weak = (q.fill || odd) && q.amps !== undefined && q.carry < q.amps
-    if (!weak && !odd) { if (q.amps !== undefined) fine.push(...q.ends.map(e => e.f.ref)); else if (q.fill) blank.push(q); continue }
-    const between = `${q.ends[0].f.ref} und ${names(q.ends.slice(1, 5).map(e => e.f))}`, same = odd && twin ? ` Das gleich bestückte Netz ${c.name(twin.net)} hat an seiner engsten Stelle ${de(twin.neck.w, 1)} mm.` : '', rise = riseOf(q.neck, q.amps ?? 0)
-    if (q.amps === undefined && q.fill) blank.push(q)
-    add(weak ? 'warn' : 'info', 'bottleneck', `${c.name(q.net)}: zwischen ${between} nur ${wide(q.neck)} Kupfer, trägt etwa ${amp(q.carry)}`, `${q.fill ? 'Beide Seiten sitzen in Kupferflächen, dazwischen' : 'Dazwischen'} liegt bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)} ein Engpass mit wirksam ${wide(q.neck)} Breite und ${de(q.neck.r * 1e3, 2)} mΩ. Mehr als ${amp(q.carry)} machen ihn über ${NECK_DT} K wärmer als seine Umgebung.${weak ? ` Zum Vergleich: ${q.from}${rise < 500 ? `; bei ${amp(q.amps!)} wären es rund ${de(rise, 0)} K` : `; bei ${amp(q.amps!)} brennt er durch`}.` : ''}${same} Fläche dort verbreitern oder mit Durchkontaktierungen auf einer zweiten Lage überbrücken.`, `Stromfeld im Kupfer der Platine gerechnet; Erwärmung aus Kohlrausch (Kühlung über die Enden) und IPC-2221 (über die Oberfläche), der günstigere Weg zählt; ${NECK_DT} K Richtwert${q.from && weak && !given.has(q.net) ? `; Nennstrom des schwächeren Endes, davon ${100 * SHARE} %` : ''}`, [...q.ends.slice(0, 5).map(e => e.f.ref)], q.neck.at)
+    const twins = rows.filter(o => o !== q && o.sign === q.sign && o.fill), twin = [...twins].sort((a, b) => most(a) - most(b))[(twins.length - 1) >> 1] as Row | undefined, slim = twins.map(o => o.neck.w).sort((a, b) => a - b)[(twins.length - 1) >> 1], odd = !!twin && (most(q) < SIBLING * most(twin) || q.neck.w < THIN * slim && most(q) < most(twin) / 2), weak = (q.fill || odd || given.has(q.net)) && q.amps !== undefined && (q.full ? riseOf(q.neck, q.amps) > GUESS_DT : q.carry < q.amps)
+    if (!weak && !odd) {
+      if (q.amps === undefined) { blank.push(q); continue }
+      // Wie sich der Strom auf mehrere Abnehmer verteilt, sagt die Platine nicht: Sicher ist es erst, wenn jeder allein alles führen dürfte
+      const need = q.full ?? q.amps, single = q.ends.length < 3 || q.carry < need ? q.carry : Math.min(q.carry, ...q.src.flatMap(a => q.loads.map(b => neckOf(board, q.net, [a], [b])?.carry ?? 0))), s = { ref: q.ends[0].f.ref, id: idOf(q.net) }, n = c.name(q.net)
+      prove(s, [[q.carry >= need, `${n} trägt etwa ${amp(q.carry)}, ${q.from}`], [!q.neck.via || q.neck.via >= need, `Durchkontaktierungen in ${n} tragen zusammen nur etwa ${amp(q.neck.via ?? 0)}, ${q.from}`], [single >= need, `${n} trägt bei gleicher Verteilung ${amp(q.carry)}, führt ein Teil allein den ganzen Strom nur ${amp(single)}; ${q.from}`], [!q.minor.length, `Anteil von ${names(q.minor.slice(0, 3))} am Strom in ${n} nicht bekannt`]]); continue
+    }
+    const between = `${names(q.src.slice(0, 4).map(e => e.f))} und ${names(q.loads.slice(0, 4).map(e => e.f))}`, same = odd && twin ? ` Das gleich bestückte Netz ${c.name(twin.net)} hat an seiner engsten Stelle ${de(twin.neck.w, 1)} mm.` : '', rise = riseOf(q.neck, q.amps ?? 0)
+    if (q.amps === undefined) blank.push(q); else hit(idOf(q.net))
+    add(weak ? 'warn' : 'info', 'bottleneck', `${c.name(q.net)}: zwischen ${between} nur ${wide(q.neck)} Kupfer, trägt etwa ${amp(q.carry)}`, `${q.fill ? 'Beide Seiten sitzen in Kupferflächen, dazwischen' : 'Dazwischen'} liegt bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)} ein Engpass mit wirksam ${wide(q.neck)} Breite und ${de(q.neck.r * 1e3, 2)} mΩ. Mehr als ${amp(q.carry)} machen ihn über ${NECK_DT} K wärmer als seine Umgebung.${weak ? ` Zum Vergleich: ${q.from}${rise < 500 ? `; bei ${amp(q.amps!)} wären es rund ${de(rise, 0)} K` : `; bei ${amp(q.amps!)} brennt er durch`}.` : ''}${same} Fläche dort verbreitern oder mit Durchkontaktierungen auf einer zweiten Lage überbrücken.`, `Stromfeld im Kupfer der Platine gerechnet, Weg in Abschnitte geteilt; Kühlung über die Oberfläche nach IPC-2221, dazu Wärmeleitung zu den Nachbarabschnitten; ${NECK_DT} K Richtwert${q.from && weak && !given.has(q.net) ? `; Nennstrom des schwächeren Endes, davon ${100 * SHARE} %` : ''}`, [...new Set([...q.src.slice(0, 3), ...q.loads.slice(0, 3)].map(e => e.f.ref))], q.neck.at)
   }
   // Gerechnet, aber ohne Vergleich: Der Nutzer kennt den Strom, die Platine nennt ihn nicht
-  if (blank.length) { const l = blank.sort((p, q) => p.carry - q.carry), say = l.slice(0, NAMED).map(q => `${c.name(q.net)} trägt etwa ${amp(q.carry)} (${wide(q.neck)} bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)})`).join(', '); for (const ref of new Set(l.flatMap(q => q.ends.slice(0, 2).map(e => e.f.ref)))) open.push({ what, why: `Strom nicht bekannt: ${say}${l.length > NAMED ? `, ${l.length - NAMED} weitere Netze ab ${amp(l[NAMED].carry)}` : ''}`, ref }) }
-  for (const q of lost) open.push({ what, why: `Stromfeld in ${c.name(q.net)} nicht gerechnet, das Kupfer hängt nicht zusammen`, ref: q.ends[0].f.ref })
-  return fine
+  if (blank.length) { const l = blank.sort((p, q) => most(p) - most(q)), why = `Strom nicht bekannt: ${l.slice(0, NAMED).map(q => `${c.name(q.net)} trägt etwa ${amp(most(q))} (${q.neck.via && q.neck.via < q.carry ? 'Durchkontaktierungen' : `${wide(q.neck)} bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)}`})`).join(', ')}${l.length > NAMED ? `, ${l.length - NAMED} weitere Netze ab ${amp(most(l[NAMED]))}` : ''}`; for (const q of l) for (const e of q.ends.slice(0, 2)) say(q.net, e.f.ref, why) }
+  for (const q of lost) say(q.net, q.ends[0].f.ref, `Stromfeld in ${c.name(q.net)} nicht gerechnet, das Kupfer hängt nicht zusammen`)
 })
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const NECK_INFO: Record<string, [checked: string, limit: string]> = {
-  bottleneck: ['Engste Stelle zwischen Leistungsteilen in Kupferflächen, mit dem Stromfeld gerechnet; Masse ist nicht dabei', `höchstens ${NECK_DT} K wärmer als die Umgebung, beim eingetragenen Strom oder ${100 * SHARE} % des kleineren Nennstroms (Richtwert); Hinweis, wenn gleiche Netze viermal so viel tragen; ohne beides bleibt der Punkt mit dem gerechneten Strom offen`]
+  bottleneck: ['Engste Stelle zwischen Leistungsteilen in Kupferflächen, mit dem Stromfeld gerechnet; Masse ist nicht dabei', `höchstens ${NECK_DT} K wärmer als die Umgebung, beim eingetragenen Strom; bei ${100 * SHARE} % des kleineren Nennstroms Warnung erst ab ${GUESS_DT} K (Richtwerte); Hinweis, wenn gleich bestückte Netze viermal so viel tragen; ohne beides bleibt der Punkt mit dem gerechneten Strom offen`]
 }

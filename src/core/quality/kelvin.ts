@@ -2,17 +2,19 @@
 // Messkreis, und der Verstärker misst zu viel. Gerechnet wird der Spannungsabfall im echten Kupfer zwischen Pad und Abgriff, bezogen auf den Widerstand.
 import { isPin, type Board, type Footprint, type Pad, type Vec2 } from '../model'
 import { simulateCurrent, type CurrentTerminal } from '../current/solver'
+import { foil } from '../current/barrel'
 import { analyzeCopper } from '../edit/copper'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { prefix } from '../review/derating'
 import { judged } from '../review/outcome'
-import { isShunt, MINUS, PLUS } from '../review/shunts'
+import { isShunt, MINUS, PLUS, THROUGH } from '../review/shunts'
+import { tapped } from '../review/subjects'
 import { de, tools, type ValueCtx } from '../review/valueRules'
 
 /** Messfehler durch das Kupfer, ab dem gewarnt bzw. hingewiesen wird. Messwiderstand und Verstärker zusammen haben üblich 1 bis 2 % (Richtwerte) */
 const WARN = 0.1, NOTE = 0.05
-/** Geht die Messleitung näher als so weit (mm) am Pad ab, wird nicht gerechnet (Richtwert, eine Padbreite) */
-const NEAR = 1
+/** Bleibt der Widerstand bis zum Abgriff selbst bei ungünstigster Strombahn unter diesem Teil der Hinweisgrenze, wird das Feld nicht gerechnet */
+const NEAR = 0.5
 /** Filterwiderstand vor dem Messeingang (Ω) */
 const FILTER: [number, number] = [0.5, 1e5]
 /** Kennzeichen des Kanals: SPB und SNB gehören zusammen */
@@ -37,8 +39,8 @@ interface Side { net: number; r: number; tap: Tap; far: number; by?: string }
 type Reach = { far: number; by?: string; r: number } | { why: string }
 
 const what = 'Messabgriff am Messwiderstand'
-export const kelvin = judged(what, x => { const c = x.limits; return x.limits.parts.filter(f => isShunt(c, f) && c.nets(f).some(n => !c.gnd(n) && c.on(n).some(q => c.isIC(q.f)))) }, x => {
-  const { limits: c, add, open } = x, board: Board = c.board, { role, isR, isC, at } = tools(c), fine: string[] = []
+export const kelvin = judged([{ what, rules: ['kelvin'], of: tapped }], x => {
+  const { limits: c, add, open, prove } = x, board: Board = c.board, { role, isR, isC, at } = tools(c)
   const shunt = (f: Footprint) => isShunt(c, f), bare = !board.tracks.length && !board.zones.some(z => z.polys.length)
   /** Messeingänge an diesem Netz, direkt oder hinter einem Filterwiderstand */
   const taps = (n: number, re: RegExp): Tap[] => c.on(n).flatMap(({ f, pad }): Tap[] => {
@@ -55,20 +57,22 @@ export const kelvin = judged(what, x => { const c = x.limits; return x.limits.pa
     if (bare) { dark('Die Platine ist noch nicht verlegt'); continue }
     // Parallele Messwiderstände: Der Abgriff sitzt an einem von ihnen, wie sich der Strom aufteilt, zeigt nur eine Messung
     if (group.length > 1) { dark('mehrere Messwiderstände parallel, die Stromteilung im Kupfer ist nicht gerechnet'); continue }
+    if (all[hot].some(t => THROUGH.test(t.role))) { dark(`${all[hot][0].ic.value} misst an dem Anschluss, durch den der Laststrom fließt; das Kupfer bis ${f.ref} zählt ganz mit und ist nicht gerechnet`); continue }
+    let single = false
     for (const t of all[hot]) {
       // Der zweite Eingang desselben Kanals auf der anderen Seite; an Masse zählt er nur, wenn es ihn wirklich gibt
       const all2 = all[1 - hot]
       // Plus an der Masseseite: Die Eingänge sind vertauscht, das meldet sense-swap
-      if (MINUS.test(t.role) && !PLUS.test(t.role) && c.gnd(c.nets(f)[1 - hot]) && all2.some(q => q.ic === t.ic && chan(q.role) === chan(t.role) && PLUS.test(q.role))) continue
+      if (MINUS.test(t.role) && !PLUS.test(t.role) && c.gnd(c.nets(f)[1 - hot]) && all2.some(q => q.ic === t.ic && chan(q.role) === chan(t.role) && PLUS.test(q.role))) { dark('Plus und Minus sind vertauscht angeschlossen, der Abgriff ist nicht gerechnet'); bad = true; continue }
       const mate = all2.find(q => q.ic === t.ic && chan(q.role) === chan(t.role) && PLUS.test(q.role) !== PLUS.test(t.role)), got = [offset(c.nets(f)[hot], f, t), ...(mate ? [offset(c.nets(f)[1 - hot], f, mate)] : [])], sides = got.filter((s): s is Side => !('why' in s)), lost = got.find((s): s is { why: string } => 'why' in s)
+      if (!mate) single = true
       const err = sides.reduce((s, q) => s + q.r, 0) / R; if (lost) { dark(lost.why); bad = true } if (Math.abs(err) < NOTE) continue; bad = true
       const worst = sides.filter(s => s.r > 0.02 * R).sort((p, q) => q.r - p.r), say = worst.map(s => `Die Leitung zu ${s.tap.role} von ${s.tap.ic.ref} geht ${de(s.far, 1)} mm neben dem Pad von ${f.ref} ab${s.by ? `, bei ${s.by}` : ''}: ${de(1e3 * s.r, 2)} mΩ Laststromkupfer in ${c.name(s.net)} liegen mit im Messkreis`).join('. ')
       add(err >= WARN ? 'warn' : 'info', 'kelvin', `${f.ref}: Messleitung${worst.length > 1 ? 'en' : ''} von ${t.ic.ref} ${worst.length > 1 ? 'greifen' : 'greift'} nicht am Pad ab, Messung etwa ${de(100 * err, 0)} % zu hoch`, `${say}. Bei ${de(1e3 * R, 2)} mΩ Messwiderstand sind das zusammen rund ${de(100 * err, 0)} %, und der Fehler wächst mit der Temperatur um 0,39 % je Kelvin. Beide Messleitungen eng nebeneinander direkt an den beiden Pads von ${f.ref} beginnen lassen und nirgends mit der Fläche verbinden.`, 'Spannungsabfall im Kupfer der Platine gerechnet (Gleichstrom, 40 °C); Vierleitermessung: Strom- und Messanschluss getrennt am Widerstand', [f.ref, t.ic.ref, ...sides.filter(s => s.tap.f !== s.tap.ic).map(s => s.tap.f.ref)], f.at)
     }
-    if (!bad) fine.push(f.ref)
+    if (!bad) prove(f.ref, [[!single, `${all[hot][0].ic.value} misst gegen seine eigene Masse, der Weg zurück über das Massekupfer ist nicht gerechnet`]])
   }
-
-  return fine
+  return
 
   /** Widerstand (Ω) des Laststromkupfers zwischen dem Pad des Messwiderstands und dem Abgriff */
   function offset(net: number, f: Footprint, t: Tap): Side | { why: string } {
@@ -78,7 +82,8 @@ export const kelvin = judged(what, x => { const c = x.limits; return x.limits.pa
   }
   function solve(net: number, f: Footprint, t: Tap): Reach {
     const own = f.pads.filter(p => p.net === net && isPin(p)), leave = tapPoint(net, f, t); if (!leave) return { why: `Messleitung zu ${t.ic.ref} im Kupfer nicht gefunden` }
-    if (leave.far <= NEAR) return { far: leave.far, r: 0 }
+    // Ungünstigster Fall: Der ganze Laststrom läuft in Padbreite vom Abgriff zum Pad
+    const thick = Math.min(...board.copperLayers.map(l => foil(board, l))), side = Math.min(...own.map(p => Math.min(p.size.x, p.size.y))); if (1.85e-5 / thick * leave.far / Math.max(side, 0.1) <= NEAR * NOTE * ohmOf(f)!) return { far: leave.far, r: 0 }
     const pads = (l: Footprint[]) => l.flatMap(q => q.pads.filter(p => p.net === net && isPin(p)).map(p => ({ ref: q.ref, pad: p.num })))
     // Laststrom kommt aus allem außer Kondensatoren, Widerständen der Messung und reinen Messeingängen: auch aus Bausteinen mit Endstufe, Modulen und Lastwiderständen
     const power = (q: Footprint) => /^(Q|T|M|J|P|CN|XT|L|F|D|K|BT|TB|RL|VR|PS|MOD|X|A|H)$/.test(prefix(q)) || c.isIC(q) && q !== t.ic && q.pads.some(p => p.net === net && isPin(p) && !PLUS.test(role(q, p).replace(/\s/g, '')) && !MINUS.test(role(q, p).replace(/\s/g, '')) && !/^(P[A-K]\d+|A(DC)?\d+|AIN\d*|FB|COMP|I?SENSE)$/.test(role(q, p)))
@@ -93,7 +98,7 @@ export const kelvin = judged(what, x => { const c = x.limits; return x.limits.pa
       try { for (const maxCells of c.gnd(net) ? [40000, 24000] : [12000]) { const r = simulateCurrent(board, board.nets[net], term, { maxCells, copperTemp: 40, gridCheck: false }), z = r.loads[r.loads.length - 1]; if (r.loads.every(q => q.connected)) rs.push(z.drop); if (z.drop < NOTE * ohmOf(f)!) break } } catch { /* Netz ohne Kupfer: nichts gerechnet */ }
       if (rs.length && Math.min(...rs) < NOTE * ohmOf(f)!) break
     }
-    return rs.length ? { r: Math.min(...rs), far: leave.far, by: leave.by } : { why: `Messleitung geht ${de(leave.far, 0)} mm neben dem Pad ab; woher der Laststrom in ${c.name(net)} kommt, ist nicht zu erkennen` }
+    return rs.length ? { r: Math.min(...rs), far: leave.far, by: leave.by } : { why: `Messleitung geht ${de(leave.far, leave.far < 2 ? 1 : 0)} mm neben dem Pad ab; woher der Laststrom in ${c.name(net)} kommt, ist nicht zu erkennen` }
   }
   /** Wo die Messleitung in das übrige Kupfer übergeht: erste Berührung mit einer Fläche oder einem fremden Pad, von ihrem Anschluss aus gesehen */
   function tapPoint(net: number, f: Footprint, t: Tap): { far: number; by?: string } | undefined {

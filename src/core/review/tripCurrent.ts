@@ -6,9 +6,11 @@ import { coilOf } from '../export/partNumber'
 import { mpnOf } from '../export/jlc'
 import { judged } from './outcome'
 import { FILTER_MAX, isShunt, sensing } from './shunts'
+import { lowOhms } from './subjects'
+import { switchesOf } from './switches'
 import { ohmOf } from '../parts/resolve'
 import { comparePins, LIMIT_PIN, refOut, senseGain, shuntWatts } from '../parts/stageParts'
-import { fetNets, isFet, prefix, show } from './derating'
+import { prefix, show } from './derating'
 import { de, tools, type ValueCtx } from './valueRules'
 
 /** Weitere Widerstände am Messeingang (Hysterese) stören nicht, wenn sie mindestens so viel größer sind als der Filterwiderstand und die Schwelle um höchstens SHIFT verschieben */
@@ -19,11 +21,8 @@ const SAT_SPREAD = 1.2
 const mohm = (o: number) => `${de(o * 1e3, 2)} mΩ`
 
 const what = 'Stromgrenze aus dem Messwiderstand'
-/** Messwiderstände, an denen ein Baustein misst, direkt oder hinter einem Filterwiderstand */
-const measured = (x: ValueCtx): Footprint[] => { const c = x.limits, { isR, at } = tools(c); return c.parts.filter(f => isShunt(c, f) && c.nets(f).some(n => !c.gnd(n) && [n, ...at(n).filter(q => q !== f && isR(q) && (ohmOf(q) ?? 1e9) <= FILTER_MAX).map(q => c.far(q, n)[0])].some(m => c.on(m).some(q => sensing(c, q.f, c.roles(q.f).get(q.pad.num) ?? '', q.pad.num))))) }
-
-export const tripCurrent = judged(what, measured, x => {
-  const { limits: c, add, open } = x, { text, role, isR, isC, at, resAt, names } = tools(c), fine: string[] = []
+export const tripCurrent = judged([{ what, rules: ['trip-current'], of: lowOhms }], x => {
+  const { limits: c, add, open, prove } = x, { text, role, isR, isC, at, resAt, names } = tools(c)
   const shunt = (f: Footprint) => isShunt(c, f), seen = new Set<string>()
   /** Spannung eines Netzes, auch hinter einem Teiler am Referenzausgang eines Controllers */
   const level = (n: number): number | undefined => {
@@ -45,7 +44,7 @@ export const tripCurrent = judged(what, measured, x => {
   for (const f0 of c.parts) {
     if (!shunt(f0) || seen.has(f0.ref)) continue
     const [a, b] = c.nets(f0), group = at(a).filter(q => shunt(q) && c.nets(q).includes(b)); group.forEach(q => seen.add(q.ref))
-    const n = c.gnd(a) ? b : c.gnd(b) ? a : undefined; if (n === undefined) { if ([a, b].some(m => taps(m, group).some(t => c.isIC(t.f)))) group.forEach(q => open.push({ what, why: 'Messwiderstand in der Zuleitung, Schwelle nicht gerechnet', ref: q.ref })); continue }
+    const n = c.gnd(a) ? b : c.gnd(b) ? a : undefined; if (n === undefined) { group.forEach(q => open.push({ what, why: 'Messwiderstand in der Zuleitung, Schwelle nicht gerechnet', ref: q.ref })); continue }
     const r = 1 / group.reduce((s, q) => s + 1 / ohmOf(q)!, 0), trips: { v: [number, number, number]; gain: number; duty?: number; by: Footprint; way: string; src: string; refs: string[] }[] = []
     for (const t of taps(n, group)) {
       const tt = text(t.f), rl = role(t.f, t.pad), pin = LIMIT_PIN.find(q => q.re.test(tt) && q.pin.test(rl.replace(/[\s_]/g, '')))
@@ -64,30 +63,29 @@ export const tripCurrent = judged(what, measured, x => {
     }
     const t = trips.sort((p, q) => p.v[1] / p.gain - q.v[1] / q.gain)[0]
     // Ein Messwiderstand ohne gefundene Schwelle ist nicht „in Ordnung": Die Grenze kann im Baustein, in der Firmware oder nirgends stehen
-    if (!t) { const ic = taps(n, group).find(q => sensing(c, q.f, role(q.f, q.pad), q.pad.num))?.f ?? taps(n, group)[0]?.f; if (ic && !open.some(o => o.what === what && group.some(q => q.ref === o.ref))) group.forEach(q => open.push({ what, why: `Schwelle hinter ${ic.value} nicht hinterlegt: fest im Baustein, einstellbar oder in der Firmware`, ref: q.ref })); continue }
+    if (!t) { if (open.some(o => o.what === what && group.some(q => q.ref === o.ref))) { group.forEach(q => { if (!open.some(o => o.ref === q.ref)) open.push({ what, why: open.find(o => group.some(g => g.ref === o.ref))!.why, ref: q.ref }) }); continue } const ic = taps(n, group).find(q => sensing(c, q.f, role(q.f, q.pad), q.pad.num))?.f ?? taps(n, group)[0]?.f; group.forEach(q => open.push({ what, why: ic ? `Schwelle hinter ${ic.value} nicht hinterlegt: fest im Baustein, einstellbar oder in der Firmware` : 'kein Messeingang an diesem Widerstand gefunden', ref: q.ref })); continue }
     const [lo, typ, hi] = t.v.map(v => v / t.gain / r), say = `${names(group)} (zusammen ${mohm(r)}) in ${c.name(n)}: ${t.way}. Das sind ${show(typ, 'A')}${t.duty ? ' Scheitelwert' : ''}, mit Toleranz ${show(lo, 'A')} bis ${show(hi, 'A')}.`, refs = [...group.map(q => q.ref), ...t.refs]
     // Beendet der Controller jeden Puls beim Scheitelwert, zählt für die Wärme der Effektivwert: mindestens der eines Dreiecks (lückender Betrieb), höchstens der eines Rechtecks
     const [rmin, rmax] = t.duty ? [Math.sqrt(t.duty / 3), Math.sqrt(t.duty)] : [1, 1], pct = `${de(100 * (t.duty ?? 1), 0)} %`, rms = (i: number) => t.duty ? `${show(i * rmin, 'A')} bis ${show(i * rmax, 'A')} effektiv` : show(i, 'A')
     // Messwiderstände: Der Strom teilt sich nach dem Leitwert. Ein kleinerer Nachbar bekommt den größten Teil
     const uneven = new Set(group.map(q => ohmOf(q))).size > 1, loads = group.map(q => ({ q, i: typ * r / ohmOf(q)!, w: shuntWatts(q) })), hot = loads.filter(l => l.w).map(l => ({ ...l, p: (l.i * rmin) ** 2 * ohmOf(l.q)!, top: (l.i * rmax) ** 2 * ohmOf(l.q)! })).sort((p, q) => q.p / q.w!.w - p.p / p.w!.w)[0]
-    const over: string[] = [], src = [t.src]; let gray: string | undefined
+    const over: string[] = [], src = [t.src], lack: string[] = []; let gray: string | undefined
     if (hot && hot.p > hot.w!.w) { over.push(`${hot.q.ref} (${mohm(ohmOf(hot.q)!)}) führt davon ${rms(hot.i)} und setzt ${t.duty ? 'mindestens ' : ''}${show(hot.p, 'W')} um, gebaut ist er für ${show(hot.w!.w, 'W')}${uneven ? '. Die parallelen Messwiderstände haben verschiedene Werte, darum trägt der kleinste den größten Teil' : ''}`); src.push(hot.w!.src) }
     else if (hot && hot.top > hot.w!.w) gray = `${hot.q.ref} setzt bei ${show(typ, 'A')} Scheitelstrom und ${pct} Tastgrad je nach Stromform ${show(hot.p, 'W')} bis ${show(hot.top, 'W')} um, gebaut ist er für ${show(hot.w!.w, 'W')}`
     // Transistoren, deren Strom durch diesen Widerstand fließt; parallele teilen sich ihn
-    const fs = at(n).filter(q => isFet(c, q)).map(q => ({ q, ...fetNets(c, q) })).filter(q => q.s === n), legs = [...new Set(fs.map(q => q.d))].map(d => fs.filter(q => q.d === d))
-    for (const l of legs) { const im = l.map(q => c.data(q.q)?.idMax), sum = im.every(i => i) ? im.reduce((s, i) => s! + i!, 0)! : undefined; if (sum === undefined) continue
+    const fs = switchesOf(c).filter(q => q.s === n).map(({ f: q, d, s }) => ({ q, d, s })), legs = [...new Set(fs.map(q => q.d))].map(d => fs.filter(q => q.d === d))
+    for (const l of legs) { const im = l.map(q => c.data(q.q)?.idMax), sum = im.every(i => i) ? im.reduce((s, i) => s! + i!, 0)! : undefined; if (sum === undefined) { lack.push(`Drain-Strom von ${names(l.map(q => q.q))} nicht bekannt`); continue }
       if (typ * rmin > sum) { over.push(`${names(l.map(q => q.q))} ${l.length > 1 ? 'vertragen zusammen' : 'verträgt'} höchstens ${show(sum, 'A')} Dauerstrom`); refs.push(...l.map(q => q.q.ref)); src.push('höchster Drain-Strom des Typs') } else if (typ * rmax > sum) gray ??= `${names(l.map(q => q.q))} führt je nach Stromform ${rms(typ)}, erlaubt sind ${show(sum, 'A')} Dauerstrom` }
     // Spule am Schalter: über dem Sättigungsstrom steigt der Strom ungebremst, hier zählt der Scheitelwert
-    for (const l of legs) for (const s of at(l[0].d!).filter(q => /^L$/.test(prefix(q)))) { const i = coilOf(mpnOf(s.props))?.amps ?? catalogLimits(s)?.amps; if (i && typ > i * SAT_SPREAD) { over.push(`${s.ref} (${s.value}) ist für ${show(i, 'A')} gebaut und geht darüber in die Sättigung`); refs.push(s.ref); src.push('Nennstrom der Spule aus Teilenummer oder Katalogtext') } }
+    for (const l of legs) for (const s of at(l[0].d ?? 0).filter(q => /^L$/.test(prefix(q)))) { const i = coilOf(mpnOf(s.props))?.amps ?? catalogLimits(s)?.amps; if (!i) lack.push(`Sättigungsstrom von ${s.ref} nicht bekannt`); if (i && typ > i * SAT_SPREAD) { over.push(`${s.ref} (${s.value}) ist für ${show(i, 'A')} gebaut und geht darüber in die Sättigung`); refs.push(s.ref); src.push('Nennstrom der Spule aus Teilenummer oder Katalogtext') } }
     if (over.length) add('warn', 'trip-current', `${t.by.ref}: Abschaltung erst bei ${show(typ, 'A')}, ${over.length === 1 && hot && over[0].startsWith(hot.q.ref) ? `${hot.q.ref} verträgt weniger` : 'dafür sind die Teile zu klein'}`, `${say} ${t.duty ? `${t.by.ref} beendet jeden Puls bei diesem Scheitelwert, der Tastgrad reicht bis ${pct}; bei Überlast fließt so ${rms(typ)}.` : 'Knapp darunter schaltet nichts ab, der Strom fließt beliebig lange.'} ${over.join('. ')}. Vergleichsspannung oder Messwiderstand so wählen, dass vorher abgeschaltet wird.`, [...new Set(src)].join('; '), [...new Set(refs)], f0.at)
     else {
-      const dark = loads.find(l => !l.w)
-      if (dark) group.forEach(q => open.push({ what, why: `Abschaltung bei ${show(typ, 'A')} gerechnet, Nennleistung des Messwiderstands nicht bekannt`, ref: q.ref })); else if (gray) group.forEach(q => open.push({ what, why: gray!, ref: q.ref })); else fine.push(...group.map(q => q.ref))
+      const want = c.amps(n), dark = loads.find(l => !l.w), cut = `Abschaltung bei ${show(typ, 'A')} gerechnet`
+      group.forEach(q => prove(q.ref, [[!dark, `${cut}, Nennleistung des Messwiderstands nicht bekannt`], [legs.length, `${cut}, kein Transistor am Messwiderstand; was den Strom noch führt, ist nicht erkannt`], [!gray, gray ?? ''], [!lack.length, `${cut}, ${lack[0]}`], [want !== undefined, `${cut}, Betriebsstrom an ${c.name(n)} nicht eingetragen`]]))
       if (uneven) add('info', 'trip-current', `${names(group)}: parallele Messwiderstände mit verschiedenen Werten`, `${say} ${loads.map(l => `${l.q.ref} ${mohm(ohmOf(l.q)!)}: ${show(l.i, 'A')}`).join(', ')}. Der Strom teilt sich ungleich; meist sollen parallele Messwiderstände gleich sein.`, 'Stromteilung nach dem Leitwert', refs, f0.at)
     }
     const want = c.amps(n); if (want && want > lo) add('warn', 'trip-current', `${t.by.ref}: schaltet schon bei ${show(lo, 'A')} ab, ${c.name(n)} führt ${show(want, 'A')}`, `${say} Eingetragen sind ${show(want, 'A')} an ${c.name(n)}: Der Schutz löst im Betrieb aus.`, src[0], refs, f0.at)
   }
-  return fine
 })
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */

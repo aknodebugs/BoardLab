@@ -8,8 +8,9 @@ import { analyzeCopper, type Copper } from '../edit/copper'
 import { mainsOf } from '../safety/mains'
 import { layerDepths } from '../stackup'
 import { UNREAD } from '../parts/origin'
-import { isFet, prefix, type LimitCtx } from './derating'
+import { isFet, prefix } from './derating'
 import { judged } from './outcome'
+import { isolators, isOpto } from './subjects'
 import { de, tools } from './valueRules'
 
 /** Wie viel Abstand nötig ist, hängt an der Spannung zwischen den Massen, und die kennt niemand von selbst. Unter einem Viertel des Padabstands ist die Lücke aber
@@ -27,8 +28,6 @@ function copperOf(board: Board, k: string, run: () => Copper): Copper {
   const had = e.pairs.get(k); if (had) return had; const r = run(); e.pairs.set(k, r); return r
 }
 
-/** Optokoppler nach der Beschaltung: LED auf der einen, Transistor auf der anderen Seite, auch wenn der Typ niemandem bekannt ist */
-const isOpto = (c: LimitCtx, f: Footprint) => { const r = [...c.roles(f).values()]; return f.pads.filter(isPin).length <= 6 && [/^(A|AN|ANODE)$/, /^(K|CATHODE)$/, /^(C|COLLECTOR)$/, /^(E|EMITTER)$/].every(q => r.some(v => q.test(v))) }
 /** Kleinste Schichtdicke (mm) zwischen Kupfer beider Seiten, das auf verschiedenen Lagen übereinander liegt, samt Fläche (mm²) der Überdeckung */
 function through(b: Board, of: (net: number) => 1 | 2 | 0): { dz: number; area: number; at: Vec2; layers: [string, string] } | undefined {
   const x0 = b.bbox.minX, y0 = b.bbox.minY, nx = Math.ceil((b.bbox.maxX - x0) / CELL), ny = Math.ceil((b.bbox.maxY - y0) / CELL); if (!(nx > 0 && ny > 0 && nx * ny < 4e6)) return undefined
@@ -48,9 +47,9 @@ function through(b: Board, of: (net: number) => 1 | 2 | 0): { dz: number; area: 
 }
 
 const what = 'Trennstrecke zwischen getrennten Massen'
-export const isoGap = judged(what, () => [], x => {
-  const { limits: c, add, open } = x, board = c.board, { text, names } = tools(c), fine: string[] = []
-  const isol = c.parts.filter(f => (ISO.test(`${text(f)} ${f.lib}`.toUpperCase()) || isOpto(c, f)) && f.pads.filter(isPin).length >= 4), grounds = board.nets.map((_, n) => n).filter(n => n > 0 && c.gnd(n) && c.on(n).length); if (!grounds.length || grounds.length < 2 && !isol.length) return fine
+export const isoGap = judged([{ what, rules: ['iso-gap'], of: isolators }], x => {
+  const { limits: c, add, open, prove } = x, board = c.board, { text, names } = tools(c)
+  const isol = c.parts.filter(f => (ISO.test(`${text(f)} ${f.lib}`.toUpperCase()) || isOpto(c, f)) && f.pads.filter(isPin).length >= 4), grounds = board.nets.map((_, n) => n).filter(n => n > 0 && c.gnd(n) && c.on(n).length); if (!grounds.length || grounds.length < 2 && !isol.length) return
   // Massen über Widerstand bis 100 Ω, Ferrit, Spule, stromkompensierte Drossel, Brücke oder Schalttransistor (Verpolschutz) gehören zusammen. Ein größerer Widerstand trennt weiter
   const up = new Map<number, number>(), root = (n: number): number => { while (up.has(n)) n = up.get(n)!; return n }, joins = (f: Footprint, n: number) => /^(FB|L|FL|NT|JP|SB)$/.test(prefix(f)) && n <= 4 || n === 2 && /^R/.test(prefix(f)) && (ohmOf(f) ?? 0) <= 100 || isFet(c, f)
   for (const f of c.parts) { const n = c.nets(f), g = n.filter(q => grounds.includes(q)); if (g.length === 2 && joins(f, n.length)) { const a = root(g[0]), b = root(g[1]); if (a !== b) up.set(a, b) } }
@@ -62,7 +61,9 @@ export const isoGap = judged(what, () => [], x => {
   const other = c.parts.filter(f => !skip.has(f) && across(f)), solid = other.filter(f => c.isIC(f) || c.nets(f).length > 2 && !/^(T|TR|K|J|P|CN|X|SW)$/.test(prefix(f)))
   // Isolator, dessen zweite Seite keine erkannte Masse hat: Dort fehlt der Bezug für die Messung
   const mains = mainsOf(board).hot // Die Trennung zur Netzspannung misst die Netzprüfung mit eigenen Abständen
-  for (const f of isol) if (!across(f)) { if (!c.nets(f).some(n => mains.has(n)) && c.nets(f).filter(n => !side.has(n)).length > 1) open.push({ what, why: `zweite Seite von ${f.value} ohne erkannte Masse (Netzname)`, ref: f.ref }); else fine.push(f.ref) }
+  /** Teil, das die zwei Massen eines Isolators verbindet */
+  const joiner = (f: Footprint) => { const g = c.nets(f).filter(n => grounds.includes(n)); return g.length > 1 ? c.parts.find(q => q !== f && joins(q, c.nets(q).length) && g.filter(n => c.nets(q).includes(n)).length > 1)?.ref ?? 'mehrere Teile' : undefined }
+  for (const f of isol) if (!across(f)) { if (!joiner(f) && !c.nets(f).some(n => mains.has(n)) && c.nets(f).filter(n => !side.has(n)).length > 1) open.push({ what, why: `zweite Seite von ${f.value} ohne erkannte Masse (Netzname)`, ref: f.ref }); else { const link = joiner(f); prove(f.ref, [[c.nets(f).some(n => mains.has(n)), link ? `beide Seiten von ${f.value} hängen über ${link} zusammen, die Trennung ist damit aufgehoben` : `beide Seiten von ${f.value} hängen an derselben Masse, der Baustein trennt dann nichts`]]) } }
   const roots = [...new Set(grounds.map(root))], label = (r: number) => c.name(grounds.find(g => root(g) === r)!), pairs = new Map<string, { gap: number; by: Footprint[] }>()
   for (const f of isol) {
     if (!across(f)) continue; const pads = f.pads.filter(p => p.net && side.has(p.net)).map(p => ({ s: side.get(p.net)!, o: padOutline(p, 0) }))
@@ -77,21 +78,23 @@ export const isoGap = judged(what, () => [], x => {
   }))
   for (const [k, e] of pairs) {
     const [a, b] = k.split('|').map(Number), an = c.name(grounds.find(g => root(g) === a)!), bn = c.name(grounds.find(g => root(g) === b)!)
+    const all = (o: { why: string }) => e.by.forEach(f => open.push({ what, why: o.why, ref: f.ref }))
     const mixed = solid.filter(f => { const s = new Set(c.nets(f).flatMap(n => side.has(n) ? [side.get(n)!] : [])); return s.has(a) && s.has(b) })
-    if (mixed.length) { open.push({ what, why: `${an} zu ${bn}: ${names(mixed.slice(0, 3))} liegt an beiden Seiten und ist nicht als Isolator bekannt`, ref: mixed[0].ref }); continue }
+    if (mixed.length) { open.push({ what, why: `${an} zu ${bn}: ${names(mixed.slice(0, 3))} liegt an beiden Seiten und ist nicht als Isolator bekannt`, ref: mixed[0].ref }); all({ why: `${an} zu ${bn}: ${names(mixed.slice(0, 3))} liegt an beiden Seiten und ist nicht als Isolator bekannt` }); continue }
     const has = (s: number) => board.tracks.some(t => side.get(t.net) === s) || board.zones.some(z => z.polys.length && side.get(z.net) === s)
-    if (!has(a) || !has(b)) { open.push({ what, why: `${an} zu ${bn}: noch nicht auf beiden Seiten Kupfer verlegt`, ref: e.by[0].ref }); continue }
+    if (!has(a) || !has(b)) { all({ why: `${an} zu ${bn}: noch nicht auf beiden Seiten Kupfer verlegt` }); continue }
     // Durch die Lagen: Kupfer der einen Seite über Kupfer der anderen
     const cross = through(board, n => { const s = side.get(n); return s === a ? 1 : s === b ? 2 : 0 })
-    if (cross) add(cross.dz < SHEET ? 'warn' : 'info', 'iso-gap', `Trennung ${an} zu ${bn}: Kupfer liegt übereinander, nur ${de(cross.dz, 2)} mm Platinenmaterial dazwischen`, `${cross.layers[0]} und ${cross.layers[1]} überdecken sich auf ${de(cross.area, 0)} mm², zuerst bei x ${de(cross.at.x, 1)}, y ${de(cross.at.y, 1)}. Die Bausteine ${names(e.by.slice(0, 5))} trennen beide Seiten über ${de(e.gap, 1)} mm, das Kupfer nur durch ${de(cross.dz, 2)} mm Material. ${cross.dz < SHEET ? 'Für eine Trennung, die vor Berührung schützt, ist das zu dünn. ' : ''}Außerdem koppeln beide Flächen kapazitiv, Störungen laufen über die Trennung. Flächen und Bahnen der einen Seite auf allen Lagen vor der Trennlinie enden lassen. Ist die Trennung nur gegen Störungen gedacht, Meldung mit Begründung freigeben.`, `Überdeckung im Raster von ${de(CELL, 1)} mm gemessen, Lagenabstand aus dem Aufbau der Platine; ${SHEET_SRC}`, e.by.slice(0, 4).map(f => f.ref), cross.at)
+    if (cross) add(cross.dz < SHEET ? 'warn' : 'info', 'iso-gap', `Trennung ${an} zu ${bn}: Kupfer liegt übereinander, nur ${de(cross.dz, 2)} mm Platinenmaterial dazwischen`, `${cross.layers[0]} und ${cross.layers[1]} überdecken sich auf ${de(cross.area, 0)} mm², zuerst bei x ${de(cross.at.x, 1)}, y ${de(cross.at.y, 1)}. Die Bausteine ${names(e.by.slice(0, 5))} trennen beide Seiten über ${de(e.gap, 1)} mm, das Kupfer nur durch ${de(cross.dz, 2)} mm Material. ${cross.dz < SHEET ? 'Für eine Trennung, die vor Berührung schützt, ist das zu dünn. ' : ''}Außerdem koppeln beide Flächen kapazitiv, Störungen laufen über die Trennung. Flächen und Bahnen der einen Seite auf allen Lagen vor der Trennlinie enden lassen. Ist die Trennung nur gegen Störungen gedacht, Meldung mit Begründung freigeben.`, `Überdeckung im Raster von ${de(CELL, 1)} mm gemessen, Lagenabstand aus dem Aufbau der Platine; ${SHEET_SRC}`, e.by.map(f => f.ref), cross.at)
     // Kupfer beider Seiten; die Pads der Bauteile, die über der Trennung sitzen, zählen nicht
     const bridge = new Set([...isol, ...other].map(f => f.ref)), cu = copperOf(board, `${k}|${e.gap}|${[...side].join(';')}`, () => analyzeCopper(board, SOFT * e.gap, false, undefined, false, (p, q) => { const s = side.get(p.net), t = side.get(q.net); return s !== undefined && t !== undefined && s !== t && key(s, t) === k })), own = (i: number) => { const o = cu.owners[i]; return o.kind === 'pad' && bridge.has(board.footprints[o.i]?.ref) }
     const near = cu.pairs.filter(p => { const s = side.get(cu.owners[p.a].net), t = side.get(cu.owners[p.b].net); return s !== undefined && t !== undefined && s !== t && key(s, t) === k && !(own(p.a) && own(p.b)) }).sort((p, q) => p.gap - q.gap)[0]
-    if (!near) { open.push({ what, why: `${an} zu ${bn}: in jeder Lage mindestens ${de(SOFT * e.gap, 1)} mm im Kupfer${cross ? '' : ', keine Überdeckung zwischen den Lagen'}, ${de(e.gap, 1)} mm an ${names(e.by.slice(0, 3))}; ob das reicht, hängt an der Spannung zwischen den Massen`, ref: e.by[0].ref }); continue }
+    if (!near) { all({ why: `${an} zu ${bn}: in jeder Lage mindestens ${de(SOFT * e.gap, 1)} mm im Kupfer${cross ? '' : ', keine Überdeckung zwischen den Lagen'}, ${de(e.gap, 1)} mm an ${names(e.by.slice(0, 3))}; ob das reicht, hängt an der Spannung zwischen den Massen` }); continue }
     const nn = (i: number) => c.name(cu.owners[i].net), bad = near.gap < HARD * e.gap
-    add(bad ? 'warn' : 'info', 'iso-gap', `Trennung ${an} zu ${bn}: Kupfer nur ${de(near.gap, 2)} mm auseinander, ${names(e.by.slice(0, 3))} hat ${de(e.gap, 1)} mm`, `${nn(near.a)} und ${nn(near.b)} kommen sich bei x ${de(near.at.x, 1)}, y ${de(near.at.y, 1)} auf ${board.copperLayers[near.layer] ?? ''} auf ${de(near.gap, 2)} mm nahe. Die beiden Massen sind sonst nur über ${names(e.by.slice(0, 5))} verbunden, deren Anschlüsse ${de(e.gap, 1)} mm auseinander liegen. So bestimmt die Leiterbahn, wie viel Spannung die Trennung hält, nicht der Baustein. Unter den Bausteinen und entlang der Trennlinie auf allen Lagen mindestens ${de(e.gap, 1)} mm frei lassen. Ist die Trennung nur gegen Störungen gedacht, genügt weniger: Meldung dann mit Begründung freigeben.`, 'Abstand im Kupfer gemessen; Vergleich mit dem kleinsten Padabstand der Isolatoren', [...e.by.slice(0, 4).map(f => f.ref)], near.at)
+    add(bad ? 'warn' : 'info', 'iso-gap', `Trennung ${an} zu ${bn}: Kupfer nur ${de(near.gap, 2)} mm auseinander, ${names(e.by.slice(0, 3))} hat ${de(e.gap, 1)} mm`, `${nn(near.a)} und ${nn(near.b)} kommen sich bei x ${de(near.at.x, 1)}, y ${de(near.at.y, 1)} auf ${board.copperLayers[near.layer] ?? ''} auf ${de(near.gap, 2)} mm nahe. Die beiden Massen sind sonst nur über ${names(e.by.slice(0, 5))} verbunden, deren Anschlüsse ${de(e.gap, 1)} mm auseinander liegen. So bestimmt die Leiterbahn, wie viel Spannung die Trennung hält, nicht der Baustein. Unter den Bausteinen und entlang der Trennlinie auf allen Lagen mindestens ${de(e.gap, 1)} mm frei lassen. Ist die Trennung nur gegen Störungen gedacht, genügt weniger: Meldung dann mit Begründung freigeben.`, 'Abstand im Kupfer gemessen; Vergleich mit dem kleinsten Padabstand der Isolatoren', e.by.map(f => f.ref), near.at)
   }
-  return fine
+  // Sieht nach Isolator aus, ist aber nicht hinterlegt. Hängen beide Massen zusammen (AGND und GND am Wandler), ist nichts zu trennen
+  for (const f of isolators(x)) if (!isol.includes(f) && !open.some(o => o.ref === f.ref)) prove(f.ref, [[new Set(c.nets(f).filter(n => grounds.includes(n)).map(root)).size === 1, `${f.value} hat zwei Massen oder Versorgungen wie ein Isolator, ist aber nicht als solcher bekannt`]])
 })
 /** Kleinster Abstand zweier getrennter Padumrisse: Er liegt immer an einer Ecke */
 function edge(a: Vec2[], b: Vec2[]): number { const one = (p: Vec2[], q: Vec2[]) => Math.min(...p.map(v => Math.min(...q.map((w, i) => distToSegment(v, w, q[(i + 1) % q.length]))))); return Math.min(one(a, b), one(b, a)) }

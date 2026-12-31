@@ -2,33 +2,16 @@
 //   npx tsx tests/stufe2Lage.ts
 import { lineZ } from '../src/core/calc/impedance'
 import { rulesOf } from '../src/core/rules'
-import { emptyBoard } from '../src/core/schematic/toBoard'
-import type { Board, Pad, Vec2 } from '../src/core/model'
 import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
 import { bottleneck } from '../src/core/current/bottleneck'
 import { kelvin } from '../src/core/quality/kelvin'
 import { k0, sensorPlace } from '../src/core/quality/sensorPlace'
-import { limitCtx } from '../src/core/review/derating'
 import { isoGap } from '../src/core/review/isoGap'
 import { rfPath } from '../src/core/review/rfPath'
-import type { ValueCtx } from '../src/core/review/valueRules'
+import { Bench } from './fixtures/bench'
 
 let failed = 0
 const ok = (c: unknown, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
-type PadDef = [num: string, pin: string, net: string, x: number, y: number, w: number, h: number]
-class Bench {
-  b: Board
-  constructor(w = 80, h = 60) { this.b = emptyBoard('t', w, h); this.b.nets = ['']; this.b.tracks = []; this.b.vias = []; this.b.zones = [] }
-  net(n: string) { const i = this.b.nets.indexOf(n); return i >= 0 ? i : this.b.nets.push(n) - 1 }
-  part(ref: string, value: string, lib: string, x: number, y: number, pads: PadDef[], props: Record<string, string> = {}) {
-    const l = pads.map(([num, pin, net, px, py, w, h]): Pad => ({ num, ...(pin ? { pin } : {}), type: 'smd', shape: 'rect', at: { x: x + px, y: y + py }, local: { x: px, y: py }, rot: 0, size: { x: w, y: h }, rratio: 0, layers: ['F.Cu', 'F.Mask', 'F.Paste'], net: net ? this.net(net) : 0 } as Pad))
-    this.b.footprints.push({ ref, value, lib, at: { x, y }, rot: 0, side: 'top', pads: l, graphics: [], localGraphics: [], texts: [], models: [], props, dnp: false, excludeFromBom: false, excludeFromPos: false, tht: false } as never); return this
-  }
-  track(net: string, w: number, ...p: [number, number][]) { p.slice(1).forEach((q, i) => this.b.tracks.push({ layer: 'F.Cu', a: { x: p[i][0], y: p[i][1] }, b: { x: q[0], y: q[1] }, w, net: this.net(net) })); return this }
-  area(net: string, layer: string, ...p: [number, number][]) { this.b.zones.push({ layer, net: this.net(net), polys: [p.map(([x, y]): Vec2 => ({ x, y }))], filled: true } as never); return this }
-  box(net: string, layer: string, x0: number, y0: number, x1: number, y1: number) { return this.area(net, layer, [x0, y0], [x1, y0], [x1, y1], [x0, y1]) }
-  run(rule: (x: ValueCtx) => unknown) { const hits: string[] = [], open: ValueCtx['open'] = []; rule({ limits: limitCtx(this.b), open, isEsd: () => false, add: (s, r, t) => { hits.push(`${s} ${r} ${t}`) } } as ValueCtx); return { hits, open: open.map(o => `${o.what}: ${o.why}`) } }
-}
 type Out = ReturnType<Bench['run']>
 const found = (o: Out, re: RegExp, m: string) => ok(o.hits.some(h => re.test(h)), `${m}: ${o.hits.find(h => re.test(h)) ?? `nichts (${o.hits.join(' | ') || o.open.join(' | ')})`}`)
 const quiet = (o: Out, m: string) => ok(!o.hits.length, `still, ${m}${o.hits.length ? `: ${o.hits.join(' | ')}` : ''}`)
@@ -76,8 +59,8 @@ const neck = (w: number, props = true, y = 20, t = new Bench(100, 90), net = 'PH
   .part(`Q${n}`, 'BSC028N06NS', 'TDSON-8', 60, y, [['1', 'S', 'GND', 4, 0, 1, 4], ['4', 'G', `G${n}`, 4, 3.5, 0.6, 0.6], ['5', 'D', net, 0, 0, 4, 5]], props ? { LCSC: 'C910002' } : {})
   .area(net, 'F.Cu', [14, y - 7], [38, y - 7], [38, y - w / 2], [43, y - w / 2], [43, y - 7], [63, y - 7], [63, y + 7], [43, y + 7], [43, y + w / 2], [38, y + w / 2], [38, y + 7], [14, y + 7])
 found(neck(0.5).run(bottleneck), /^warn bottleneck PH_A/, 'Steg 0,5 × 5 mm zwischen Klemme (24 A) und Transistor')
-quiet(neck(3).run(bottleneck), 'Steg 3 mm: trägt den Nennstrom'); quiet(neck(14).run(bottleneck), 'volle Fläche'); dark(neck(14, false).run(bottleneck), /PH_A trägt etwa \d+ A/, 'über 100 A, Strom nicht eingetragen: offen mit der gerechneten Zahl')
-dark(neck(0.5, false).run(bottleneck), /Strom nicht bekannt: PH_A trägt etwa 6,\d A/, 'Nennströme unbekannt: gerechnet, aber ohne Vergleich')
+quiet(neck(3).run(bottleneck), 'Steg 3 mm: trägt den Nennstrom'); quiet(neck(14).run(bottleneck), 'volle Fläche'); dark(neck(14, false).run(bottleneck), /PH_A trägt etwa 23 A/, '14 mm breite Fläche, Strom nicht eingetragen: offen mit der gerechneten Zahl (IPC-2221: 22 A)')
+dark(neck(0.5, false).run(bottleneck), /Strom nicht bekannt: PH_A trägt etwa 4,9 A/, 'Nennströme unbekannt: gerechnet, aber ohne Vergleich')
 // Langes, breites Kupfer kühlt über seine Fläche: Dieselbe Rechnung wie die Breitenprüfung (IPC-2221) gibt dort den höheren Strom
 const strip = (w: number, len: number, amps: number) => { const y = 20, x1 = 38 + len, t = new Bench(160, 60).part('J1', 'KF7.62-2P', 'TB', 20, y, [['1', '', 'PH_A', 0, 0, 4, 4]]).part('Q1', 'BSC028N06NS', 'TDSON-8', x1 + 17, y, [['1', 'S', 'GND', 4, 0, 1, 4], ['4', 'G', 'G1', 4, 3.5, 0.6, 0.6], ['5', 'D', 'PH_A', 0, 0, 4, 5]])
   .area('PH_A', 'F.Cu', [14, y - 7], [38, y - 7], [38, y - w / 2], [x1, y - w / 2], [x1, y - 7], [x1 + 20, y - 7], [x1 + 20, y + 7], [x1, y + 7], [x1, y + w / 2], [38, y + w / 2], [38, y + 7], [14, y + 7]); t.b.rules = { ...rulesOf(t.b), netCurrent: { PH_A: amps } } as never; return t.run(bottleneck) }
