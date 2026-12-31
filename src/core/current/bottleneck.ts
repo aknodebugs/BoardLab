@@ -17,7 +17,7 @@ import { copperNets, LOADED } from '../review/subjects'
 import { mpnOf } from '../export/jlc'
 import { de, tools, type ValueCtx } from '../review/valueRules'
 import { copperKey } from '../quality/kelvin'
-import { netCurrents, viaCurrent } from './ampacity'
+import { netCurrents, trackLoads, viaCurrent } from './ampacity'
 import { foil } from './barrel'
 import { loadPaths } from './loadPath'
 import { simulateCurrent } from './solver'
@@ -123,6 +123,7 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
     const peers = cand.filter(o => o !== q && o.sign === q.sign); if (!q.fill && !peers.some(o => o.fill) && !q.must) continue
     const neck = neckOf(board, q.net, q.src, q.loads); if (neck && neck.r > 0) rows.push({ ...q, neck, carry: neck.carry }); else lost.push(q)
   }
+  let narrow: Set<string> | undefined
   const most = (q: Row) => Math.min(q.carry, q.neck.via ?? Infinity)
   for (const q of rows) {
     const twins = rows.filter(o => o !== q && o.sign === q.sign && o.fill), twin = [...twins].sort((a, b) => most(a) - most(b))[(twins.length - 1) >> 1] as Row | undefined, slim = twins.map(o => o.neck.w).sort((a, b) => a - b)[(twins.length - 1) >> 1], odd = !!twin && (most(q) < SIBLING * most(twin) || q.neck.w < THIN * slim && most(q) < most(twin) / 2), weak = (q.fill || odd || given.has(q.net)) && q.amps !== undefined && (q.full ? riseOf(q.neck, q.amps) > GUESS_DT : q.carry < q.amps)
@@ -132,6 +133,8 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
       const need = q.full ?? q.amps, single = q.ends.length < 3 || q.carry < need ? q.carry : Math.min(q.carry, ...q.src.flatMap(a => q.loads.map(b => neckOf(board, q.net, [a], [b])?.carry ?? 0))), s = { ref: q.ends[0].f.ref, id: idOf(q.net) }, n = c.name(q.net)
       prove(s, [[q.carry >= need, `${n} trägt etwa ${amp(q.carry)}, ${q.from}`], [!q.neck.via || q.neck.via >= need, `Durchkontaktierungen in ${n} tragen zusammen nur etwa ${amp(q.neck.via ?? 0)}, ${q.from}`], [single >= need, `${n} trägt bei gleicher Verteilung ${amp(q.carry)}, führt ein Teil allein den ganzen Strom nur ${amp(single)}; ${q.from}`], [!q.minor.length, `Anteil von ${names(q.minor.slice(0, 3))} am Strom in ${n} nicht bekannt`]]); continue
     }
+    // Reine Leiterbahn, die schon die Breitenprüfung am selben Strom meldet: ein Befund genügt
+    if (!q.fill && !odd && (narrow ??= new Set(trackLoads(board).filter(n => n.level === 'weak').map(n => n.name))).has(c.name(q.net))) { hit(idOf(q.net)); continue }
     const between = `${names(q.src.slice(0, 4).map(e => e.f))} und ${names(q.loads.slice(0, 4).map(e => e.f))}`, same = odd && twin ? ` Das gleich bestückte Netz ${c.name(twin.net)} hat an seiner engsten Stelle ${de(twin.neck.w, 1)} mm.` : '', rise = riseOf(q.neck, q.amps ?? 0)
     if (q.amps === undefined) blank.push(q); else hit(idOf(q.net))
     add(weak ? 'warn' : 'info', 'bottleneck', `${c.name(q.net)}: zwischen ${between} nur ${wide(q.neck)} Kupfer, trägt etwa ${amp(q.carry)}`, `${q.fill ? 'Beide Seiten sitzen in Kupferflächen, dazwischen' : 'Dazwischen'} liegt bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)} ein Engpass mit wirksam ${wide(q.neck)} Breite und ${de(q.neck.r * 1e3, 2)} mΩ. Mehr als ${amp(q.carry)} machen ihn über ${NECK_DT} K wärmer als seine Umgebung.${weak ? ` Zum Vergleich: ${q.from}${rise < 500 ? `; bei ${amp(q.amps!)} wären es rund ${de(rise, 0)} K` : `; bei ${amp(q.amps!)} brennt er durch`}.` : ''}${same} Fläche dort verbreitern oder mit Durchkontaktierungen auf einer zweiten Lage überbrücken.`, `Stromfeld im Kupfer der Platine gerechnet, Weg in Abschnitte geteilt; Kühlung über die Oberfläche nach IPC-2221, dazu Wärmeleitung zu den Nachbarabschnitten; ${NECK_DT} K Richtwert${q.from && weak && !given.has(q.net) ? `; Nennstrom des schwächeren Endes, davon ${100 * SHARE} %` : ''}`, [...new Set([...q.src.slice(0, 3), ...q.loads.slice(0, 3)].map(e => e.f.ref))], q.neck.at)
@@ -143,5 +146,5 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const NECK_INFO: Record<string, [checked: string, limit: string]> = {
-  bottleneck: ['Engste Stelle zwischen Leistungsteilen in Kupferflächen, mit dem Stromfeld gerechnet; Masse ist nicht dabei', `höchstens ${NECK_DT} K wärmer als die Umgebung, beim eingetragenen Strom; bei ${100 * SHARE} % des kleineren Nennstroms Warnung erst ab ${GUESS_DT} K (Richtwerte); Hinweis, wenn gleich bestückte Netze viermal so viel tragen; ohne beides bleibt der Punkt mit dem gerechneten Strom offen`]
+  bottleneck: ['Engste Stelle zwischen Leistungsteilen, mit dem Stromfeld gerechnet und in Abschnitte geteilt, dazu die Durchkontaktierungen; Masse ist nicht dabei', `höchstens ${NECK_DT} K wärmer als die Umgebung, beim eingetragenen Strom; bei ${100 * SHARE} % des kleineren Nennstroms Warnung erst ab ${GUESS_DT} K (Richtwerte); Hinweis, wenn gleich bestückte Netze viermal so viel tragen; ohne beides bleibt der Punkt mit dem gerechneten Strom offen`]
 }
