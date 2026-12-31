@@ -203,6 +203,33 @@ quiet(run(channels, rtd(['430', '430', '430', '430'])), 'vier gleiche Kanäle, v
 quiet(run(channels, [['U1', 'AP63203', 'TSOT-26', '1/FB:F1 2/EN:E1 3/IN:+24V 4/GND:GND 5/SW:S1 6/BST:B1'], ['U2', 'AP63203', 'TSOT-26', '1/FB:F2 2/EN:E2 3/IN:+24V 4/GND:GND 5/SW:S2 6/BST:B2'], ['R1', '45k', R, '1:F1 2:+3V3'], ['R2', '100k', R, '1:F2 2:+5V'], ...[1, 2].flatMap((i): P[] => [[`C${i}`, '100nF', C, `1:B${i} 2:S${i}`], [`L${i}`, '10uH', L, `1:S${i} 2:${i > 1 ? '+5V' : '+3V3'}`]])]), 'zwei gleiche Regler mit verschiedenem Teiler: Rückführung und Freigabe zählen nicht')
 ok(run(channels, rtd(['430', '4.3k'])).loud.length === 0, 'ein Unterschied ist nie mehr als ein Hinweis')
 
+console.log('--- Ohne vollständigen Nachweis nie „in Ordnung"')
+{ const V = { '+3V3': 3.3, '+5V': 5, '+12V': 12, '+24V': 24 }, coil: P = ['L1', '47uH', L, '1:SW 2:AUS'], free: P = ['D1', 'SS34', 'D_SMA', '1/K:SW 2/A:GND'], hi = (g: string): P => ['Q1', 'IRF9540N', T220, `1/G:${g} 2/D:SW 3/S:+24V`]
+  const told = (o: Out, re: RegExp, m: string) => ok([...o.loud, ...o.open].some(h => re.test(h)), `Befund oder offen, ${m}: ${([...o.loud, ...o.open].find(h => re.test(h)) ?? 'nichts').slice(0, 170)}`)
+  for (const pin of ['PGATE', 'VSW', 'CSOUT', 'ENOUT', 'VGATE']) dark(run(driveRules, [['U2', 'XYZ25085', 'SOIC-8', `1/VIN:+24V 2/GND:GND 5/${pin}:G`], ['R1', '10k', R, '1:G 2:+24V'], hi('G'), coil, free], V), /^Pegel am Gate/, `unbekannter Regler treibt über ${pin}`)
+  dark(run(driveRules, [['MOD1', 'PWM-Modul', 'Module:XY', '1/PWM:G 2/GND:GND 3/VCC:+12V'], ['R1', '10k', R, '1:G 2:GND'], FET('Q1', 'G', 'SW', 'GND'), ['L1', '47uH', L, '1:+12V 2:SW']], V), /^Pegel am Gate/, 'Modul am Gate')
+  found(run(driveRules, [['R2', '10k', R, '1:G 2:+12V'], ['SW1', 'Taster', 'SW', '1:G 2:GND'], FET('Q1', 'G', 'D', 'GND'), ['L1', '47uH', L, '1:+12V 2:D']], V), /^(error|warn) gate-rest .*Q1/, 'nur ein Pull-up am Gate, Spule liegt dauernd an')
+  const pn = (top: string): P[] => [['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 29/PA8:A 30/PA9:B'], ['R1', '10k', R, '1:A 2:+3V3'], ['R2', '10k', R, '1:B 2:+3V3'], ['Q3', '2N7002', SOT, '1/G:A 2/S:GND 3/D:GP'], ['R3', '1k', R, `1:GP 2:${top}`], ['Q1', 'IRF9540N', T220, `1/G:GP 2/D:M 3/S:${top}`], FET('Q2', 'B', 'M', 'SRC'), ['RS1', '0.05', 'R_2512', '1:SRC 2:GND'], ['J2', 'Motor', 'TB', '1:M 2:M2']]
+  found(run(driveRules, pn('+24V'), V), /^error gate-rest .*Q1 und Q2|^error gate-rest .*Q2 und Q1/, 'P oben, N unten hinter einem Messwiderstand, im Reset beide an'); told(run(driveRules, pn('$1N88'), V), /gate-rest|^Pegel am Gate/, 'dieselbe Brücke an einer Versorgung ohne bekannte Spannung')
+  told(run(driveRules, [['U1', 'SG3525A', 'SOIC-16', '11/OUTPUTA:PA 14/OUTPUTB:PB 12/GND:GND 15/VCC:+12V'], ['U2', 'UCC27523', 'SOIC-8', '2/INA:PA 4/INB:PB 3/GND:GND 6/VDD:+12V 7/OUTA:G1 5/OUTB:G2'], ['Q1', 'IRF7341', 'SOIC-8', '1/S1:GND 2/G1:G1 3/S2:GND 4/G2:G2 5/D2:D2 7/D1:D1'], ['T1', 'Übertrager', 'Trafo', '1:D1 2:+12V 3:D2 4:S1 5:S2']], V), /gate-rest .*Q1/, 'zwei Transistoren in einem Gehäuse, beide an')
+
+  const hb = (ex: P[]): P[] => [['U1', 'IR2104', 'SOIC-8', '1/VCC:+12V 2/IN:PWM 4/COM:GND 5/LO:LO 6/VS:M 7/HO:HO 8/VB:VB'], ['R1', '47', R, '1:HO 2:G1'], ['R2', '47', R, '1:LO 2:G2'], FET('Q1', 'G1', '+24V', 'M'), FET('Q2', 'G2', 'M', 'GND'), ['L1', '10uH', L, '1:M 2:AUS'], ...ex], Q = { Q1: 'C900001', Q2: 'C900001' }
+  dark(run(timing, hb([['Q3', 'MMBT3906', SOT, '1/B:HO 2/E:G1 3/C:M'], ['Q4', 'MMBT3906', SOT, '1/B:LO 2/E:G2 3/C:GND']]), V, Q), /^Schaltzeit/, 'PNP entlädt das Gate: Die Rechnung mit 47 Ω gilt nicht, ein Befund wäre falsch')
+  dark(run(timing, hb([['D1', '1N4148W', 'SOD-123', '1:HO 2:G1'], ['D2', '1N4148W', 'SOD-123', '1:LO 2:G2']]), V, Q), /^Schaltzeit/, 'Diode am Gate ohne Polangabe')
+  told(run(pairRules, hb([['C1', '100nF', C, '1:VB 2:HO']]), V, Q), /bootstrap|Bootstrap/i, 'Bootstrap-Kondensator an HO statt am Schaltausgang')
+
+  told(run(tripCurrent, [['U1', 'A4988', 'QFN-28', '23/SENSE1:SE 24/OUT1A:A1 21/OUT1B:B1 28/VBB1:+12V 5/GND:GND 17/REF:VR'], ['RS1', '0.33', 'R_1206', '1:SE 2:GND']], V), /^Stromgrenze/, '0,33 Ω am Schrittmotortreiber')
+  told(run(tripCurrent, [['U1', 'TMC2209', 'QFN-28', '23/BRA:SE 24/OA1:A1 21/OA2:B1 28/VS:+12V 5/GND:GND'], ['RS1', '0.2', 'R_1206', '1:SE 2:GND']], V), /^Stromgrenze/, '0,2 Ω am Fußpunkt BRA')
+  told(run(tripCurrent, [['RS1', '0.22', 'R_2512', '1:SH 2:GND'], ['J1', 'Klemme', 'TB', '1:+12V 2:SH'], ['R5', '1k', R, '1:SH 2:P'], ['U2', 'LM393', 'SOIC-8', '1/OUT1:AUS 2/IN1-:REF 3/IN1+:P 4/GND:GND 8/VCC:+5V'], ['R1', '10k', R, '1:+5V 2:REF'], ['R2', '1k', R, '1:REF 2:GND']], V), /shunt|trip|Stromgrenze/, '0,22 Ω hinter einer Klemme')
+
+  const xt = (ref: string, lib: string): P[] => [['U1', 'STM32F411CEU6', 'QFN-48', '5/PF0:X1 6/PF1:X2 1/VDD:+3V3 2/VSS:GND'], [ref, '8MHz 800Ω 12pF', lib, '1/OSC1:X1 2/OSC2:X2'], ['C1', '16pF', C4, '1:X1 2:GND'], ['C2', '16pF', C4, '1:X2 2:GND']]
+  for (const [ref, lib] of [['Y1', 'EasyEDA:OSC-TH_L10.0-W4.5-P5.00'], ['Y1', 'EasyEDA:OSC-SMD_4P-L3.2-W2.5-BL'], ['XT1', 'HC-49'], ['CR1', 'Crystal_3225']]) told(run(crystalStart, xt(ref, lib), V), /xtal|crystal|quartz|Anschwingen/, `800-Ω-Quarz als ${ref}, Bauform ${lib}`)
+
+  told(run(rfPath, [['U1', 'SX1262', 'QFN-24', '1/TXRF:PA 20/VDD:+3V3 3/GND:GND'], ['L2', '47nH', L4, '1:PA 2:ANT'], ['J1', 'U.FL', 'U.FL', '1/SIG:ANT 2/GND:GND']], V), /rf-|^HF-Weg/, '47 nH an einem HF-Anschluss mit fremdem Namen')
+  const od = (v: string, pin: string, ex: P[] = []): P[] => [['U1', v, 'QFN-16', `1/${pin}:NF 2/GND:GND 3/VIN:+12V`], ['U2', 'SN74LVC1G08', 'SOT-23-5', '1/A:NF 2/B:EIN 3/GND:GND 5/VCC:+3V3 4/Y:AUS'], ...ex]
+  for (const [v, pin] of [['SN74LVC07A', '1Y'], ['TP4056', 'STAT'], ['MCP121', 'RESET']]) told(run(pairRules, od(v, pin), V), /pull|Pull-up/i, `${v} ${pin} ohne Pull-up`)
+  dark(run(pairRules, od('DRV8871', 'nFAULT', [['R1', '10k', R, '1:NF 2:+12V']]), V), /12 V/, 'Pull-up nach 12 V an einem 3,3-V-Eingang') }
+
 forgetCatalog()
 if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
 console.log('\nalle Prüfungen bestanden')
