@@ -60,6 +60,9 @@ console.log('Verschlechtert: jede Änderung fällt auf')
   }
   { const g = gutachten(sps); ok(g.points.every(p => p.what && p.why && p.advice && p.spots.length > 0 && p.count >= p.spots.length && p.spots.every(s => Number.isFinite(s.at.x))), 'jeder Punkt nennt Stelle, Folge und Vorschlag') }
 }
+{ // Freilaufdiode: 14 mm sind Kleinkram, 35 mm ein Punkt
+  const relais = (dy: number) => { const m = new Mini(80, 90); m.part('Q1', { x: 30, y: 60 }, [{ n: '1', x: -1, y: 1, net: 'GATE' }, { n: '2', x: 1, y: 1, net: 'GND' }, { n: '3', x: 0, y: -1, net: 'LAST' }]).two('D1', 30, 57 - dy, 'LAST', '+24V', { value: 'SS54' }).part('J1', { x: 74, y: 60 }, [{ n: '1', x: 0, y: 0, net: 'LAST' }, { n: '2', x: 0, y: 5, net: '+24V' }, { n: '3', x: 0, y: 10, net: 'GND' }], { lib: 'Connector:Klemme', body: [8, 14], thru: 1.2 }); return m.board }, nah = gutachten(relais(14)), weit = gutachten(relais(35))
+  ok(!nah.points.some(p => p.key === 'freilauf') && weit.points.some(p => p.key === 'freilauf'), `Freilaufdiode: ${weit.points.find(p => p.key === 'freilauf')?.title ?? weit.text} / ${nah.minor.join()}`) }
 { const leer = gutachten(new Mini().board), eins = gutachten(new Mini().two('R1', 20, 20, 'A', 'B').board); ok(leer.verdict === 'nicht beurteilt' && eins.verdict === 'nicht beurteilt' && !/sinnvoll/.test(leer.text + eins.text), `nichts messbar heißt nicht „sinnvoll“: ${eins.text}`) }
 console.log('Antwort für die KI')
 {

@@ -48,7 +48,7 @@ export const LIMITS = {
   /** freier Weg vor einer Stecköffnung */ mouth: 6,
   /** Fühler oder feine Messung bis Schaltregler, Spule oder heißem Teil (Körper zu Körper) */ sensor: 8, sensorNear: 4,
   /** Elko bis heißem Teil; heiß ab Verlust in W */ elko: 3, hot: 0.7,
-  /** Schutzbauteil bis Stecker */ protect: 10, /** Freilaufdiode */ flyback: 12, /** Rückführteiler bis Regler */ feedback: 10
+  /** Schutzbauteil bis Stecker */ protect: 10, /** Freilaufdiode: Kleinkram, ab hier ein Punkt */ flyback: 12, flybackFar: 20, /** Rückführteiler bis Regler */ feedback: 10
 }
 
 const TEMP = /\b(SHT[1-4C]\d|BM[EP]\d{3}|HDC\d{4}|AHT\d\d|HTU\d\d|SI70\d\d|TMP1\d\d|TMP\d{3}|LM75|MCP980\d|DS18B20|STS\d\d|STTS\d|TC74|ADT74\d\d|SCD[34]\d|SGP\d\d|DHT\d\d|LM35|MLX90\d+|SEN5\d)/i
@@ -63,7 +63,7 @@ const LOOSE = /PinHeader|PinSocket|Header|HDR|TestPoint|Socket_Strip|^Module:/i
 type Draft = Omit<GutachtenPoint, 'nr' | 'spots' | 'count' | 'refs' | 'nets'> & { spots: Spot[]; /** Zeile im Kleinkram */ small?: string; weight: number }
 const num = (n: number) => ['null', 'eine', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf'][n] ?? String(n)
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
-const list = (l: string[], n = 4) => { const u = [...new Set(l)]; return u.length > n ? `${u.slice(0, n).join(', ')} und ${u.length - n} weitere` : u.length > 1 ? `${u.slice(0, -1).join(', ')} und ${u[u.length - 1]}` : u[0] ?? '' }
+const list = (l: string[], n = 4) => { const u = [...new Set(l)]; return u.length > n + 1 ? `${u.slice(0, n).join(', ')} und ${u.length - n} weitere` : u.length > 1 ? `${u.slice(0, -1).join(', ')} und ${u[u.length - 1]}` : u[0] ?? '' }
 const mm = (v: number) => `${de(v, v < 10 ? 1 : 0)} mm`
 const centre = (b: Box): Vec2 => ({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 })
 const area = (b: Box) => (b[2] - b[0]) * (b[3] - b[1])
@@ -302,10 +302,10 @@ function powerWay({ board, c, info, diag, out, good, name }: Ctx) {
 }
 
 function guards({ out, good }: Ctx, P: ReturnType<typeof placeMetrics>) {
-  const far = P.protect.worst.filter(s => s.value > LIMITS.protect), fly = P.flyback.worst.filter(s => s.value > LIMITS.flyback)
+  const far = P.protect.worst.filter(s => s.value > LIMITS.protect), fly = P.flyback.worst.filter(s => s.value > LIMITS.flyback).sort((a, b) => b.value - a.value)
   if (far.length) out.push({ key: 'schutz', part: 'anordnung', level: 'empfehlung', weight: 6, spots: far, title: `Überspannungsschutz ${list(far.map(s => s.refs[0]), 2)} weit vom Stecker`, what: `${far.slice(0, 3).map(s => s.text).join(', ')}.`, why: 'Eine Entladung am Stecker erreicht die Schaltung, bevor das Schutzbauteil greift.', advice: 'Schutzbauteil unmittelbar hinter den Stecker setzen, die Leitung erst zum Schutz, dann weiter zum Baustein führen.' })
   else if ((P.protect.value ?? 99) <= 4) good.push('Die Schutzbauteile sitzen direkt am Stecker.')
-  if (fly.length) out.push({ key: 'freilauf', part: 'anordnung', level: 'empfehlung', weight: 6, spots: fly, title: `Freilaufdiode ${fly[0].refs[0]} weit vom Schalter`, what: `${fly.slice(0, 3).map(s => s.text).join(', ')}.`, why: 'Beim Abschalten springt der Laststrom auf die Diode. Eine lange Schleife erzeugt dabei Spannungsspitzen am Transistor.', advice: 'Diode zwischen Transistor und Klemme setzen.' })
+  if (fly.length) out.push({ key: 'freilauf', part: 'anordnung', level: fly[0].value > LIMITS.flybackFar ? 'empfehlung' : 'hinweis', weight: 6, spots: fly, title: fly.length === 1 ? `Freilaufdiode ${fly[0].refs[0]} weit von ${fly[0].refs[1] ?? 'der Last'}` : `${cap(num(fly.length))} Freilaufdioden weit von Schalter oder Klemme`, small: `Freilaufdiode etwas weit weg: ${list(fly.map(s => `${s.refs[0]} (${mm(s.value)} bis ${s.refs[1] ?? 'zur Last'})`), 3)}`, what: `${fly.slice(0, 3).map(s => s.text).join(', ')}.`, why: 'Beim Abschalten springt der Laststrom auf die Diode. Eine lange Schleife erzeugt dabei Spannungsspitzen am Transistor.', advice: 'Diode zwischen Transistor und Klemme setzen.' })
 }
 
 /** Kleinteile, die weit weg von allem stehen, zu dem sie gehören, und Rückführteiler fern vom Regler */
@@ -417,7 +417,7 @@ function tidy({ board, info, out, good }: Ctx, R: ReturnType<typeof routeMetrics
   if (n >= 8 && u > MESSY) out.push({ key: 'unsauber', part: 'verlegung', level: 'empfehlung', weight: 2 + Math.min(3, u / 15), spots, title: `${cap(num(n))} unsaubere Stellen in den Leitungen`, what: `${spots.slice(0, 3).map(s => s.text).join(', ')}, dazu ${num(n - 3)} ähnliche.`, why: 'Mini-Knicke, Versätze und Bahnen an der Padkante funktionieren meist, wirken aber unfertig, und an der Kante bleibt weniger Kupfer am Pad.', advice: 'Bahn mittig aus dem Pad führen, Versätze begradigen. In EasyEDA genügt es oft, das kurze Stück zu löschen und neu zu ziehen.' })
   else if (n) out.push({ key: 'unsauber', part: 'verlegung', level: 'hinweis', weight: 1, spots, title: 'Einzelne unsaubere Stellen', small: `${n === 1 ? 'Eine unsaubere Stelle' : `${cap(num(n))} unsaubere Stellen`} (Mini-Knick oder Bahn an der Padkante), z. B. ${spots[0].text}`, what: '', why: '', advice: '' })
   else if (R.measured >= 20) good.push('Die Leitungen sind sauber geführt, ohne Mini-Knicke und Versätze.')
-  const p = R.underPower.worst.filter(s => s.value > 3), b = R.between.worst; if (p.length) out.push({ key: 'unter-schalter', part: 'verlegung', level: 'hinweis', weight: 2, spots: p, title: 'Bahn unter einem Leistungsteil', small: `${p.slice(0, 2).map(s => s.text).join(', ')}: Die Wärmefläche ist dort unterbrochen`, what: '', why: '', advice: '' })
+  const power = new Set(board.footprints.filter(f => /^(Q|U|IC|D|V)\d/i.test(f.ref) || /^T\d/i.test(f.ref) && f.pads.length <= 5).map(f => f.ref)), p = R.underPower.worst.filter(s => s.value > 3 && power.has(s.refs[0])), b = R.between.worst; if (p.length) out.push({ key: 'unter-schalter', part: 'verlegung', level: 'hinweis', weight: 2, spots: p, title: 'Bahn unter einem Leistungsteil', small: `${p.slice(0, 2).map(s => s.text).join(', ')}: Die Wärmefläche ist dort unterbrochen`, what: '', why: '', advice: '' })
   if ((R.between.value ?? 0) > 2 && b.length >= 2) out.push({ key: 'zwischen-pads', part: 'verlegung', level: 'hinweis', weight: 1, spots: b, title: 'Bahnen zwischen den Pads kleiner Teile', small: `${cap(num(b.length))} Bahnen laufen zwischen den Pads kleiner Teile hindurch (${list(b.flatMap(s => s.refs), 4)}): beim Löten von Hand leicht eine Brücke`, what: '', why: '', advice: '' })
   if (R.looseEnds.value) out.push({ key: 'lose-enden', part: 'verlegung', level: 'hinweis', weight: 2, spots: R.looseEnds.worst, title: 'Lose Bahnenden', small: `${R.looseEnds.value === 1 ? 'Ein loses Bahnende' : `${R.looseEnds.value} lose Bahnenden oder Vias`}: Reste einer Änderung, löschen`, what: '', why: '', advice: '' })
 }
