@@ -13,8 +13,8 @@ const CLOSED = /(?<!UN|NOT[ _-]?|NICHT[ _-]?|NO[ _-]?)(BRIDGED|CLOSED|GESCHLOSSE
 const EMPTY = (v: string) => isNotFitted(v) || /(?:^|[\s/,(-])N\/?[CM]\)?$/i.test(v.trim())
 /** Induktivität im Wert („10uH@1MHz"): eine Speicherdrossel, kein Ferrit */
 const HENRY = /\d\s*[NUµΜμM]?H(?![A-Z])/i
-/** Pins, an denen eine Versorgung liegt. VS nicht: So heißt am Brückentreiber der Schaltknoten */
-const FED = /^(P?VCC|[ADIOP]*VDD|VIN|VBAT|VM|VBUS|VSUP|V\+|AVCC)[A-Z\d]*$/
+/** Pins, an denen eine Versorgung liegt. VS nicht: So heißt am Brückentreiber der Schaltknoten; VINP und VINN sind Messeingänge */
+const FED = /^([AP]?VCC|[ADIOP]*VDD)[A-Z\d]*$|^(VIN|VBAT|VM|VBUS|VSUP|V\+)[AB]?\d?$/
 /** Leitet dieses Teil ohne nennenswerten Widerstand? Ein offener oder unbekannter Jumper zählt nicht */
 export function isBridge(f: Footprint): boolean {
   const p = prefix(f), t = `${f.value} ${f.lib}`; if (f.pads.filter(q => isPin(q) && q.net).length !== 2 || EMPTY(f.value)) return false
