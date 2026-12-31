@@ -82,14 +82,15 @@ const GATE = /^(G|GATE)\d?$/, BASE = /^(B|BASE)\d?$/
 const STRONG = /^(SW|LX|PH|PHASE|VOUT|OUT|OUTPUT|VO|HO|LO|HOUT|LOUT|OUT[AB12]?|OUTPUT[AB]|G[HL][A-C]?|VCP|BAT|SYS)$/
 
 export function roughModel(c: RoughCtx) {
-  const { board, vOf, iOf } = c, nets = (f: Footprint) => [...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))]
+  const { board, vOf, iOf } = c, netsAt = new Map<Footprint, number[]>(), nets = (f: Footprint): number[] => { let l = netsAt.get(f); if (!l) netsAt.set(f, l = [...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))]); return l }
   const known = board.nets.map((_, n) => n ? vOf(n) : undefined), nums = known.filter((v): v is number => v !== undefined)
   /** ganze Platine: kleinste und größte bekannte Spannung */
   const all: [number, number] = [Math.min(0, ...nums), Math.max(0, ...nums)], sure = all[1] - all[0] > 0
   /** Transistor in SOT-223 oder SOT-89 ohne Pinnamen: 1 Basis, 2 und Fahne Kollektor, 3 Emitter (übliche Belegung der Reihen BCP, BCX, FZT, PZT) */
   const TAB: Record<string, string> = { 1: 'B', 2: 'C', 3: 'E', 4: 'C' }, tabbed = (f: Footprint) => c.cls(f) === 'bjt' && /SOT-?(223|89)/i.test(f.lib) && !f.pads.some(p => /^[BCE]/.test(c.roles(f).get(p.num) ?? ''))
   const roleOf = (f: Footprint, num: string) => { const r = c.roles(f).get(num) ?? ''; return TAB[num] && tabbed(f) ? TAB[num] : r }
-  const role = (f: Footprint, n: number) => f.pads.filter(p => p.net === n).map(p => roleOf(f, p.num))
+  const rolesAt = new Map<Footprint, Map<number, string[]>>()
+  const role = (f: Footprint, n: number): string[] => { let m = rolesAt.get(f); if (!m) { rolesAt.set(f, m = new Map()); for (const p of f.pads) m.set(p.net, [...(m.get(p.net) ?? []), roleOf(f, p.num)]) } return m.get(n) ?? [] }
   const isQ = (f: Footprint) => ['mosfet', 'bjt'].includes(c.cls(f) ?? ''), isIC = (f: Footprint) => ['ic', 'mcu', 'module', 'ldo', 'switcher', 'psu'].includes(c.cls(f) ?? '') || /^(U|IC)$/.test(prefix(f))
   const rails = (f: Footprint): [number, number] | undefined => { const l = nets(f).map(n => known[n]).filter((v): v is number => v !== undefined); return l.length > 1 && Math.max(...l) > Math.min(...l) ? [Math.min(0, ...l), Math.max(...l)] : undefined }
   /** Hauptstrecke eines Transistors: ohne Gate und Basis; ohne Pinnamen alle Netze */
@@ -159,7 +160,7 @@ export function roughModel(c: RoughCtx) {
   // ---------------------------------------------------------------- Dauerstrom, den ein Netz liefert oder aufnimmt
   /** dir 'out': Strom, der das Netz verlässt; minus: Spannung, die ein Bauteil davor schon abzieht (Z-Diode) */
   const busy = new Set<number>()
-  const flow = (n: number, not: Footprint, dir: 'in' | 'out', minus = 0, seen: number[] = [], /** anderes Ende des Bauteils: Was dorthin zurückführt, liegt parallel und liefert nichts */ avoid = 0): number => {
+  const flow = (n: number, not: Footprint, dir: 'in' | 'out', minus = 0, seen: number[] = [], /** anderes Ende des Bauteils: Was dorthin zurückführt, liegt parallel und liefert nichts */ avoid = 0, /** mehr braucht der Aufrufer nicht zu wissen */ enough = Infinity): number => {
     const own = iOf(n); if (c.on(n).length < 2) return own ?? Infinity   // noch nichts angeschlossen
     if (known[n] !== undefined && !seen.length) return own ?? Infinity
     // In eine bekannte Schiene hinein fließt, was deren Verbraucher ziehen
@@ -168,17 +169,18 @@ export function roughModel(c: RoughCtx) {
     let sum = 0
     for (const g of c.on(n)) {
       if (g === not) continue
-      const p = prefix(g), k = c.cls(g), other = nets(g).filter(x => x !== n && x !== avoid && !seen.includes(x)), next = (m: number) => flow(m, g, dir, 0, [...seen, n], avoid)
+      const p = prefix(g), k = c.cls(g), other = nets(g).filter(x => x !== n && x !== avoid && !seen.includes(x)), next = (m: number, top = enough - sum) => flow(m, g, dir, 0, [...seen, n], avoid, top)
+      if (sum >= enough) return Math.min(sum, own ?? Infinity)
       if (/^(C|TP|H|MH|FID|MP)$/.test(p)) continue
-      if (k === 'resistor' || /^R/.test(p)) { const R = ohmOf(g); if (!other.length) continue; sum += R ? Math.min(Math.max(0, span(n, other[0]) - minus) / R, next(other[0])) : Infinity }
+      if (k === 'resistor' || /^R/.test(p)) { const R = ohmOf(g); if (!other.length) continue; const top = R ? Math.max(0, span(n, other[0]) - minus) / R : Infinity; sum += R ? top < 1e-6 ? top : Math.min(top, next(other[0], Math.min(top, enough - sum))) : Infinity }
       else if (k === 'diode' || k === 'led' || p === 'D') {
         const d = c.diode(g), pass = dir === 'out' ? d.a === n : d.k === n, z = zenerModel(c.info(g).text); if (other.length && (pass || z)) sum += next(other[0])
       } else if (isQ(g)) {
         const r = role(g, n); if (r.some(x => GATE.test(x))) continue
         if (r.some(x => BASE.test(x))) { sum += PIN_A; continue }
-        const l = channel(g).filter(x => x !== n && x !== avoid && !seen.includes(x)); sum += l.length ? Math.max(...l.map(next)) : 0
+        const l = channel(g).filter(x => x !== n && x !== avoid && !seen.includes(x)); sum += l.length ? Math.max(...l.map(m => next(m))) : 0
       } else if (/^(L|F|FB|JP|FU)$/.test(p)) sum += other.length ? next(other[0]) : 0
-      else if (/^(SW|S|KEY|BTN)$/.test(p)) sum += Math.max(0, ...other.map(next))
+      else if (/^(SW|S|KEY|BTN)$/.test(p)) sum += Math.max(0, ...other.map(m => next(m)))
       else if (p === 'K') { const u = Math.max(0, ...nets(g).map(m => Math.abs(known[m] ?? 0))); sum += u ? COIL_W / u : Infinity }
       else if (['ldo', 'switcher'].includes(c.cls(g) ?? '') && role(g, n).some(r => SUPPLY.test(r))) sum += Infinity
       else if (isIC(g)) if (role(g, n).every(r => INPUT.test(r)) || dir === 'in' && OPEN_C.test(kindText(g))) continue; else sum += role(g, n).some(r => STRONG.test(r)) && !opModel(c.info(g).text) && !KINDS.some(([re, , , what]) => what !== 'PWM-Baustein' && re.test(kindText(g))) ? Infinity : PIN_A
@@ -187,7 +189,7 @@ export function roughModel(c: RoughCtx) {
     return Math.min(sum, own ?? Infinity)
   }
   /** größter Dauerstrom durch ein Bauteil zwischen a und b (von a nach b, both: auch zurück) */
-  const through = (f: Footprint, a: number, b: number, both: boolean, minus = 0) => { const one = (x: number, y: number) => Math.min(flow(x, f, 'in', minus, [], y), flow(y, f, 'out', minus, [], x)); return both ? Math.max(one(a, b), one(b, a)) : one(a, b) }
+  const through = (f: Footprint, a: number, b: number, both: boolean, minus = 0) => { const one = (x: number, y: number) => { const i = flow(x, f, 'in', minus, [], y); return Math.min(i, flow(y, f, 'out', minus, [], x, i)) }; return both ? Math.max(one(a, b), one(b, a)) : one(a, b) }
 
   // ---------------------------------------------------------------- Gates und Takt
   /** MOSFETs, deren Gate an diesem Netz hängt, auch über Widerstände, Dioden und Treiberstufen aus Transistoren */

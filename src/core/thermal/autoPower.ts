@@ -404,7 +404,8 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     const n = l.find(n => (onNet.get(n) ?? []).some(isConnector)), top = n === undefined ? undefined : [...currents].filter(([k, x]) => !isGnd(k) && x.from !== 'schaltung' && (onNet.get(k) ?? []).some(isConnector)).sort((a, b) => b[1].current - a[1].current)[0]
     if (n !== undefined && top) currents.set(n, { current: top[1].current, from: 'schaltung', how: `Rückstrom der Einspeisung ${netName(top[0])}` })
   }
-  const limits = roughModel({ board, vOf, iOf, on: n => onNet.get(n) ?? [], roles: f => padRoles(board, f), cls: f => part(f)?.cls, diode: diodeNets, info: f => {
+  const roleMemo = new Map<Footprint, Map<string, string>>(), rolesOf = (f: Footprint) => { let r = roleMemo.get(f); if (!r) roleMemo.set(f, r = padRoles(board, f)); return r }
+  const limits = roughModel({ board, vOf, iOf, on: n => onNet.get(n) ?? [], roles: rolesOf, cls: f => part(f)?.cls, diode: diodeNets, info: f => {
     const r = part(f), d = r?.data, k = catalogLimits(f), n = catalogNote(f); return { qg: k?.qg, vf: d?.vf, rHot: d?.rdsOn ? d.rdsOn / 1000 * rdsHot(d.vdsMax, TJ_HOT) : undefined, iMax: d?.ifMax ?? d?.idMax ?? d?.icMax, pTyp: d?.pTyp, text: `${f.value} ${mpnOf(f.props)}`, category: n?.category, hz: (lossOf(f).fsw ?? 0) * 1000 || undefined }
   } })
   /** Schaltfrequenz und Ansteuerung, die sich aus dem Taktgeber der Platine ergeben */
