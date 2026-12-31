@@ -323,7 +323,7 @@ try {
     // Stand einer älteren Fassung: von Hand geladen, passt nach heutiger Regel nicht mehr
     const old = loader('w'); await old.importPdf(weakPdf, 'blatt.pdf', [part('QPS7777')], 'QPS7777', true); const rec = old.store.get('QPS7777')!; old.store.put({ ...rec, reader: 1, match: { level: 'reihe', found: 'QPS', page: 1 } }); await once(old, [part('QPS7777')])
     ok(old.store.get('QPS7777')?.state === 'fehlt', 'früher falsch zugeordnetes Blatt gibt den Platz beim erneuten Lesen frei')
-    old.store.put({ ...rec, reader: 1 }); await once(old, [part('QPS7777')]); ok(old.store.get('QPS7777')?.match?.level === 'nutzer', 'eine ausdrückliche Zuordnung des Nutzers bleibt')
+    await old.importPdf(weakPdf, 'blatt.pdf', [part('QPS7777')], 'QPS7777', true); old.store.put({ ...rec, reader: 1, at: '2020-01-01T00:00:00Z' }); await once(old, [part('QPS7777')]); ok(old.store.get('QPS7777')?.match?.level === 'nutzer', 'eine ausdrückliche Zuordnung des Nutzers bleibt'); ok(Date.now() - Date.parse(old.store.get('QPS7777')!.at) < 60e3, 'neu gelesen: neues Datum, damit Fenster und KI-Werkzeuge es übernehmen')
   }
 
   console.log('Vom Nutzer hineingezogen')
