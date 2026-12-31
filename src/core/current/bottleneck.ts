@@ -19,7 +19,7 @@ import { de, tools, type ValueCtx } from '../review/valueRules'
 import { copperKey } from '../quality/kelvin'
 import { netCurrents, trackLoads, viaCurrent } from './ampacity'
 import { foil } from './barrel'
-import { loadPaths } from './loadPath'
+import { drawAmps, loadPaths } from './loadPath'
 import { simulateCurrent } from './solver'
 
 /** Zusätzliche Erwärmung des Stegs gegenüber dem Kupfer an seinen Enden, bis zu der er als tragfähig gilt (K, Richtwert) */
@@ -38,6 +38,10 @@ const GUESS_DT = 50
 const SIBLING = 0.25, THIN = 1 / 3
 /** So viele Anschlüsse gehen höchstens in die Rechnung ein, die größten zuerst */
 const MOST = 8
+/** Bis zu diesem Teil des stärksten Anschlusses ist ein Teil mit belegter Obergrenze ein Nebenverbraucher (Richtwert) */
+const SIDE = 0.1
+/** Nichts begrenzt das Teil: Dann schätzt seine Lötfläche, wofür es gebaut ist (A je mm², Richtwert) */
+const PAD_AMPS = 5
 /** Kleinste Lötfläche eines Leistungsteils am Netz (mm²) */
 const BIG_PAD = 3
 
@@ -118,6 +122,8 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
   for (const net of nets) {
     const path = paths.get(net) // fehlt, wenn an diesem Netz nur Lastanschlüsse hängen: Dann zählen alle
     const by = new Map<Footprint, Pad[]>(); for (const f of c.parts) for (const p of f.pads) if (p.net === net && isPin(p) && (!path || path.pads.has(`${f.ref}.${p.num}`))) (by.get(f) ?? by.set(f, []).get(f)!).push(p)
+    // Nebenverbraucher, die nachweislich höchstens ein Zehntel des stärksten Teils führen (Dämpfungsglied, kleiner Baustein), bestimmen die Engstelle nicht: Ihr dünner Abzweig ist gewollt
+    const draw = new Map([...by].map(([f, l]) => [f, l.reduce((q, p) => q + drawAmps(board, f, c.roles(f), p), 0)])), top = Math.max(0, ...[...draw].map(([f, a]) => Number.isFinite(a) ? a : PAD_AMPS * by.get(f)!.reduce((q, p) => q + p.size.x * p.size.y, 0))); if ([...draw.values()].filter(a => a >= SIDE * top).length > 1) for (const [f, a] of draw) if (a < SIDE * top) by.delete(f)
     // Sitzen die Anschlüsse in einer Kupferfläche des Netzes? Wer eine Fläche gießt, will Strom führen. Eine reine Leiterbahn misst die Breitenprüfung am
     // eingetragenen Strom; hier zählt sie nur, wenn ein gleich bestücktes Netz an derselben Stelle eine Fläche hat
     const fills = board.zones.filter(z => z.net === net), inFill = (p: Pad) => fills.some(z => (p.type === 'thru' || p.layers.includes(z.layer)) && z.polys.some(q => pointInPoly(p.at.x, p.at.y, q)))
