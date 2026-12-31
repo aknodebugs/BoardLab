@@ -39,13 +39,13 @@ export const PWM: PwmRow[] = [
 ]
 export const pwmRow = (text: string): PwmRow | undefined => PWM.find(r => r.re.test(text))
 
-/** Halbbrückentreiber mit eigener Totzeit: größte einstellbare bzw. größte zugesicherte Totzeit (s) */
-export interface DeadRow { re: RegExp; max: number; how: string; src: string }
+/** Halbbrückentreiber mit eigener Totzeit (s). steps: einstellbare Stufen, aufsteigend. min: So wenig kann es bei Streuung oder in der kleinsten Stufe sein, max: so viel höchstens */
+export interface DeadRow { re: RegExp; min: number; max: number; steps?: number[]; how: string; src: string }
 export const DEAD: DeadRow[] = [
-  { re: /IRS20957/, max: 110e-9, how: 'in der längsten der vier Stufen höchstens', src: les('Infineon IRS20957S', 'Tab. „Dynamic Electrical Characteristics": DT1 15 ns, DT2 25 ns, DT3 35 ns, DT4 80 ns, höchstens 110 ns') },
-  { re: /IRS2092/, max: 150e-9, how: 'in der längsten Stufe höchstens etwa', src: `Infineon IRS2092, aufgerundet: ${NOT_READ}` },
-  { re: /IRS?2(?:103|104|108|109)(?!\d)|IRS?21(?:03|04|08|09)(?!\d)/, max: 680e-9, how: 'höchstens etwa', src: `Infineon IR2103/4/8/9, aufgerundet: ${NOT_READ}` }, { re: /IRS?218[34](?!\d)/, max: 600e-9, how: 'höchstens etwa', src: `Infineon IR2183/4, aufgerundet: ${NOT_READ}` },
-  { re: /DRV832[03]/, max: 400e-9, how: 'in der längsten Stufe', src: les('TI DRV832x (SLVSDJ3D)', 'Register DEAD_TIME: 50, 100, 200 oder 400 ns') }
+  { re: /IRS20957/, min: 15e-9, max: 110e-9, steps: [15e-9, 25e-9, 35e-9, 80e-9], how: 'in der längsten der vier Stufen höchstens', src: les('Infineon IRS20957S', 'Tab. „Dynamic Electrical Characteristics": DT1 15 ns, DT2 25 ns, DT3 35 ns, DT4 80 ns, höchstens 110 ns') },
+  { re: /IRS2092/, min: 25e-9, max: 150e-9, steps: [25e-9, 40e-9, 65e-9, 105e-9], how: 'in der längsten Stufe höchstens etwa', src: `Infineon IRS2092, Stufen 25/40/65/105 ns, Höchstwert aufgerundet: ${NOT_READ}` },
+  { re: /IRS?2(?:103|104|108|109)(?!\d)|IRS?21(?:03|04|08|09)(?!\d)/, min: 400e-9, max: 680e-9, how: 'höchstens etwa', src: `Infineon IR2103/4/8/9, 400 bis 650 ns, aufgerundet: ${NOT_READ}` }, { re: /IRS?218[34](?!\d)/, min: 280e-9, max: 600e-9, how: 'höchstens etwa', src: `Infineon IR2183/4, ab 280 ns, oben aufgerundet: ${NOT_READ}` },
+  { re: /DRV832[03]/, min: 50e-9, max: 400e-9, steps: [50e-9, 100e-9, 200e-9, 400e-9], how: 'in der längsten Stufe', src: les('TI DRV832x (SLVSDJ3D)', 'Register DEAD_TIME: 50, 100, 200 oder 400 ns') }
 ]
 export const deadRow = (text: string): DeadRow | undefined => DEAD.find(r => r.re.test(text))
 
@@ -60,9 +60,9 @@ export function senseGain(text: string): { gain: number; src: string } | undefin
   for (const a of AMPS) { const m = a.re.exec(text), g = m && a.g.l[m[a.g.k]]; if (g) return { gain: g, src: a.src } }
   return undefined
 }
-/** Controller mit fester Stromgrenze am Messeingang (V): kleinste, übliche, größte Schwelle */
-export const LIMIT_PIN: { re: RegExp; pin: RegExp; v: [number, number, number]; src: string }[] = [
-  { re: /(?:UC|KA|TL|SG|NCP|CS)[123]?[23]?84[2345](?!\d)|UCC[23]8C4\d/, pin: /^(ISENSE|CS|IS|I?SENSE|CURRENTSENSE)$/, v: [0.9, 1, 1.1], src: les('onsemi UC3842B/D', 'Tab. „Current Sense Section": Maximum Current Sense Input Threshold 0,9 bis 1,1 V') }
+/** Controller mit fester Stromgrenze am Messeingang (V): kleinste, übliche, größte Schwelle. duty: Er schaltet jeden Puls beim Scheitelwert ab, mit diesem größten Tastgrad */
+export const LIMIT_PIN: { re: RegExp; pin: RegExp; v: [number, number, number]; duty?: (text: string) => number; src: string }[] = [
+  { re: /(?:UC|KA|TL|SG|NCP|CS)[123]?[23]?84[2345](?!\d)|UCC[23]8C4\d/, pin: /^(ISENSE|CS|IS|I?SENSE|CURRENTSENSE)$/, v: [0.9, 1, 1.1], duty: t => /84[45](?!\d)|C4[145](?!\d)/.test(t) ? 0.5 : 1, src: les('onsemi UC3842B/D', 'Tab. „Current Sense Section": Maximum Current Sense Input Threshold 0,9 bis 1,1 V; Tastgrad …42/43 bis knapp 100 %, …44/45 bis 50 %') }
 ]
 
 /** Anlaufeingang der Controller: Ladestrom (A) kleinster, üblicher, größter und Spannungshub (V), über den der Ausgang hochläuft */

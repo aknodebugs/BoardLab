@@ -4,7 +4,8 @@ import { isPin, type Footprint, type Pad } from '../model'
 import { espChip, isMcuName } from '../parts/mcuPins'
 import { mpnOf } from '../export/jlc'
 import { prefix } from './derating'
-import { tools, type ValueCtx } from './valueRules'
+import { judged } from './outcome'
+import { tools } from './valueRules'
 
 /** Ab so vielen Teilen am Netz zählt es als Schiene; dort zählen nur Teile im Umkreis (mm) des Anschlusses */
 const BUSY = 12, AROUND = 8
@@ -13,12 +14,14 @@ const ALIKE = 0.8
 /** So viele Unterschiede je Baustein, dann gilt er als anders beschaltet, nicht als fehlerhaft */
 const MAX_DIFF = 4
 /** Mehrfach-Operationsverstärker, Komparatoren und Logik: Jeder Teil hat seine eigene Aufgabe, gleich beschaltet sind sie nur zufällig */
-const SINGLES = /(?<![A-Z0-9])(TL0[678]\d|TLC?27\d|TLV\d{4}|LM(1|2|3)(24|58|39|93)|LM290[1-4]|NE553[24]|OPA\d|MCP6\d{2,3}|AD8\d{3}|LMV\d|RC4558|NJM\d|TS\d{3}|SN?74|CD4\d{3}|74[A-Z]|HEF4|ULN2)/, isSingles = (t: string, pins: string[]) => SINGLES.test(t) || pins.length <= 14 && pins.some(r => /^(\d?IN\d?[A-D]?\+|\+IN[A-D]?)$/.test(r)) && pins.some(r => /^(\d?OUT\d?[A-D]?)$/.test(r))
+export const SINGLES = /(?<![A-Z0-9])(TL0[678]\d|TLC?27\d|TLV\d{4}|LM(1|2|3)(24|58|39|93)|LM290[1-4]|NE553[24]|OPA\d|MCP6\d{2,3}|AD8\d{3}|LMV\d|RC4558|NJM\d|TS\d{3}|SN?74|CD4\d{3}|74[A-Z]|HEF4|ULN2)/
+export const isSingles = (t: string, pins: string[]) => SINGLES.test(t) || pins.length <= 14 && pins.some(r => /^(\d?IN\d?[A-D]?\+|\+IN[A-D]?)$/.test(r)) && pins.some(r => /^(\d?OUT\d?[A-D]?)$/.test(r))
 /** Anschlüsse, die je Baustein verschieden sein sollen: Adressen, Freigabe, Einstellungen */
 const OWN = /^(A\d|ADDR?\d?|AD\d|N?CS\d?|N?SS|N?CE|N?EN\d?|SEL\w*|CFG\w*|MODE\d?|ILIM|RT|FB\d?|ADJ|NC|EP|N?RST|N?RESET|N?INT\d?|DRDY|N?ALERT)$/
 
-export function channels(x: ValueCtx): void {
-  const { limits: c, add } = x, { text, isR, isC } = tools(c), role = (f: Footprint, p: Pad) => (c.roles(f).get(p.num) ?? '').toUpperCase(), many = (n: number) => c.on(n).length >= BUSY
+/** Ein Vergleich, kein Rechenweg: Was sich nicht vergleichen lässt, erwartet auch niemand geprüft. Verglichene Bausteine stehen im Ergebnis */
+export const channels = judged('Vergleich gleicher Kanäle', () => [], x => {
+  const { limits: c, add } = x, seen = new Set<string>(), { text, isR, isC } = tools(c), role = (f: Footprint, p: Pad) => (c.roles(f).get(p.num) ?? '').toUpperCase(), many = (n: number) => c.on(n).length >= BUSY
   const two = (f: Footprint) => !c.isIC(f) && c.nets(f).length === 2, kind = (f: Footprint) => isR(f) ? 'R' : isC(f) ? 'C' : prefix(f)
   const val = (f: Footprint) => { const m = mpnOf(f.props), v = f.value.replace(/_C\d+$/, ''); return `${kind(f)} ${v}${/^(L|D|FB)$/.test(prefix(f)) && m && m !== v ? ` [${m}]` : ''}` }
   /** Beschaltung eines Anschlusses als Liste kurzer Zeilen; Bezeichner und Netznamen kommen nicht vor, damit sich Kanäle vergleichen lassen */
@@ -44,6 +47,7 @@ export function channels(x: ValueCtx): void {
   const by = new Map<string, Footprint[]>(); for (const f of chips) { const k = `${f.value}|${f.lib}`; (by.get(k) ?? by.set(k, []).get(k)!).push(f) }
   for (const g of by.values()) {
     if (g.length < 2) continue
+    g.forEach(u => seen.add(u.ref))
     const pins = [...new Set(g[0].pads.filter(isPin).map(p => role(g[0], p)).filter(r => r && !OWN.test(r)))], sig = pins.map(r => g.map(u => { const p = u.pads.find(q => isPin(q) && role(u, q) === r); return p ? wiring(u, p, s => s) : ['?'] }))
     const flat = sig.map(l => l.map(s => s.join('|')))
     if (g.length === 2) {
@@ -82,7 +86,8 @@ export function channels(x: ValueCtx): void {
     if (lines.length) found.push({ ref: [u.ref], f: u, at: [...names2], text: [...new Set(lines)].slice(0, MAX_DIFF).join('. ') })
   }
   for (const h of found) add('info', 'channel-diff', `${h.ref.length > 2 ? h.f.ref : h.ref.join(' und ')} (${h.f.value}): ungleich beschaltet an ${h.at.slice(0, 5).join(', ')}${h.at.length > 5 ? ' …' : ''}${h.ref.length > 2 ? `, anders als ${h.ref.slice(1, 5).join(', ')}` : ''}`, `${h.text}. Kanäle mit derselben Aufgabe sind sonst gleich aufgebaut: vergleichen, ob der Unterschied gewollt ist.`, 'Vergleich der Beschaltung gleicher Bausteine und gleich benannter Anschlüsse; ein Unterschied ist kein Beweis für einen Fehler', h.ref, h.f.at)
-}
+  return seen
+})
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const CHANNEL_INFO: Record<string, [checked: string, limit: string]> = {

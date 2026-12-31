@@ -11,9 +11,9 @@ import { PAIR_INFO, pairRules } from './pairRules'
 import { RF_INFO, rfPath } from './rfPath'
 import { TIMING_INFO, timing } from './timing'
 import { TRIP_INFO, tripCurrent } from './tripCurrent'
-import type { ValueCtx } from './valueRules'
+import type { Rule } from './outcome'
 
-export const INTERPLAY: [name: string, rule: (x: ValueCtx) => void][] = [
+export const INTERPLAY: [name: string, rule: Rule][] = [
   ['Ruhepegel an den Gates', driveRules], ['Schalt- und Anlaufzeiten', timing], ['Stromgrenze aus dem Messwiderstand', tripCurrent], ['Bauteile und Leitung im HF-Weg', rfPath], ['Anschwingen des Quarzes', crystalStart],
   ['Messeingänge, Stromwandler und Ausgänge mit offenem Drain', pairRules], ['Vergleich gleicher Kanäle', channels], ['Messabgriff am Messwiderstand', kelvin], ['Platz der Temperaturfühler', sensorPlace], ['Engstellen zwischen Leistungsteilen', bottleneck], ['Trennstrecke zwischen getrennten Massen', isoGap]
 ]

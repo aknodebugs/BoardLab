@@ -5,7 +5,7 @@ import { gelesen, NOT_READ } from '../parts/origin'
 import { capRating, faradOf, ohmOf } from '../parts/resolve'
 import { mainsOf } from '../safety/mains'
 import { regRow } from '../sim/models'
-import { between, diodeLimits, fetNets, isFet, orderedVolts, prefix, ratedVolts, resWatts, show, tvsLimits, type LimitCtx } from './derating'
+import { between, diodeLimits, fetChannel, fetNets, isFet, orderedVolts, prefix, ratedVolts, resWatts, show, tvsLimits, type LimitCtx } from './derating'
 import { diodeEnds, isLedPart } from './diodes'
 import { hertz, tools, type ValueCtx } from './valueRules'
 import { regulatorNets, zenerVolts } from './voltages'
@@ -16,11 +16,15 @@ const F_LOW = 1e4
 const OPEN_LOGIC = new Set(['01', '03', '05', '06', '07', '09', '12', '15', '22', '26', '33', '38', '45', '46', '47', '136', '145', '156', '159', '247', '266']), TRI_LOGIC = new Set(['125', '126', '240', '241', '244', '245', '251', '253', '257', '258', '353', '365', '366', '367', '368', '373', '374', '540', '541', '563', '564', '573', '574', '595', '646', '652', '4051', '4052', '4053', '4066', '4094', '173', '242', '243', '250', '295', '299', '348', '533', '534', '543', '544', '620', '623', '640', '643', '645', '670', '821', '823', '827', '828', '841', '843', '4503', '7541'])
 const OPAMP = /(?<![A-Z0-9])(TL0[678]\d|LM(?:358|324|2904|2902|741|833)|NE553[24]|RC4558|NJM4558|OPA\d{3,4}|MCP60\d|MCP600\d|LMV3(?:21|58|24)|AD8\d{3}|TLV9\d{3}|TSV\d{3})/
 
-export interface Bridge { mid: number; top: number; bot: number; refs: string[] }
-/** Halbbrücken: Mitte zwischen der Source eines oberen und dem Drain eines unteren MOSFETs */
-export function bridgesOf(c: LimitCtx): Bridge[] {
+export interface Bridge { mid: number; top: number; bot: number; refs: string[]; /** oben P-Kanal, unten N-Kanal: Beide Drains liegen an der Mitte */ mixed?: true }
+/** Halbbrücken: Mitte zwischen der Source eines oberen und dem Drain eines unteren MOSFETs. mixed: auch P-Kanal an der Schiene über N-Kanal an Masse */
+export function bridgesOf(c: LimitCtx, mixed = false): Bridge[] {
   const f = c.parts.filter(q => isFet(c, q)).map(q => ({ q, ...fetNets(c, q) })), out: Bridge[] = []
   for (const hi of f) if (hi.s && hi.d && hi.g && !c.gnd(hi.s) && hi.s !== hi.d && !out.some(b => b.mid === hi.s && b.top === hi.d)) { const lo = f.find(x => x.d === hi.s && x.s && x.s !== hi.d && x.s !== x.d && x.g !== hi.g); if (lo) out.push({ mid: hi.s, top: hi.d, bot: lo.s!, refs: [hi.q.ref, lo.q.ref] }) }
+  if (mixed) for (const hi of f) {
+    const { s, d, q } = hi; if (!s || !d || s === d || c.gnd(d) || !((c.near(s) ?? 0) > 0) || c.sw(s) || fetChannel(c, q) === 'N' || out.some(b => b.mixed && b.mid === d && b.top === s)) continue
+    const lo = f.find(x => x.q !== q && x.d === d && x.s && x.s !== d && x.s !== s && (c.gnd(x.s) || (c.near(x.s) ?? 1) <= 0) && fetChannel(c, x.q) !== 'P'); if (lo) out.push({ mid: d, top: s, bot: lo.s!, refs: [q.ref, lo.q.ref], mixed: true })
+  }
   return out
 }
 /** Spannung über der Brücke; eine Seite hinter einem Messwiderstand zählt wie das Netz dahinter */
