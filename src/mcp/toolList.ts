@@ -2,6 +2,8 @@
 //  – Beschreibungen in tools.ts & Co. dürfen „kurz¦ausführlich" heißen: In der Liste steht nur, was vor dem ¦ steht, also was
 //    zur Auswahl und zum richtigen Aufruf nötig ist. Den ganzen Text liefern tool_help und die Meldung bei falschen Angaben.
 //  – Ersetzte Einzelwerkzeuge werden nicht mehr angeboten, bleiben aber aufrufbar.
+//  – Kleine Objekte in Listen und Angaben ({x, y}, Ausschnitt, Bauteil) stehen als eine Zeile im Kurztext statt als eigenes Schema.
+//  – Was nach dem Protokoll ohnehin gilt (readOnlyHint: false), steht nicht da.
 //  – Zahlengrenzen und Schreibweisen prüft der Server; sie stehen in tool_help und in der Fehlermeldung, nicht in der Liste.
 // Dazu falsche Angaben auf Deutsch melden, mit den Namen, die das Werkzeug kennt.
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -15,21 +17,43 @@ export const short = (text: string) => text.split(MORE)[0].replace(FOLD, '').tri
 export const full = (text: string) => (text.split(MORE + MORE)[1] ?? text.replaceAll(MORE, '')).replace(FOLD, '').trim()
 
 type Schema = { type?: string; description?: string; properties?: Record<string, Schema>; items?: Schema; required?: string[]; enum?: unknown[]; const?: unknown; anyOf?: Schema[]; additionalProperties?: boolean | Schema; [k: string]: unknown }
-export type ToolEntry = { name: string; description?: string; inputSchema?: Schema; execution?: unknown }
+export type ToolEntry = { name: string; description?: string; annotations?: { readOnlyHint?: boolean }; inputSchema?: Schema; execution?: unknown }
 type Handler = (req: unknown, extra: unknown) => Promise<unknown>
 
 /** Angaben des Schemas, die nur der Prüfung dienen */
 const CHECKS = new Set(['$schema', 'propertyNames', 'minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum', 'minLength', 'maxLength', 'minItems', 'maxItems', 'pattern'])
+const BRIEF: Record<string, string> = { string: 'Text', number: 'Zahl', integer: 'Zahl', boolean: 'true/false' }
+/** Objekt nur aus einfachen Feldern als eine Zeile: „{x, y}", „{ref: Text, side?: top | bottom}"; undefined, wenn sich eines nicht so schreiben lässt */
+function oneLine(s: Schema): string | undefined {
+  if (s.type !== 'object' || !s.properties || s.anyOf || s.additionalProperties) return undefined
+  const out: string[] = [], plain = Object.values(s.properties).every(p => (p.type === 'number' || p.type === 'integer') && !p.enum && !p.description)
+  for (const [k, p] of Object.entries(s.properties)) {
+    if ((p.type === 'object' || p.type === 'array') && !p.properties && !p.items?.properties && p.description?.includes('{')) { out.push(`${k}${s.required?.includes(k) ? '' : '?'}: ${p.description}`); continue } // schon auf eine Zeile gekürzt
+    const deep = p.type === 'array' ? p.items && (oneLine(p.items) ?? (p.items.enum ? undefined : BRIEF[p.items.type ?? ''])) : p.type === 'object' ? oneLine(p) : p.enum ? p.enum.join(' | ') : BRIEF[p.type ?? '']; if (!deep || p.anyOf || p.type === 'object' && !p.properties) return undefined
+    out.push(k + (s.required?.includes(k) ? '' : '?') + (plain ? '' : ': ' + (p.type === 'array' ? `[${deep}, …]` : deep)) + (p.description ? ` (${p.description})` : ''))
+  }
+  return out.length ? `{${out.join(', ')}}` : undefined
+}
+/** Unterhalb der obersten Ebene: kleines Objekt oder Liste davon auf eine Zeile kürzen */
+function folded(s: Schema): Schema {
+  if (s.type === 'boolean' && s.description?.startsWith('true = ')) return { ...s, description: s.description.slice(7) }
+  // Zuordnung Name → Wert
+  if (s.type === 'object' && !s.properties && s.additionalProperties && typeof s.additionalProperties === 'object') { const v = BRIEF[s.additionalProperties.type ?? '']; return { type: 'object', ...(v || s.description ? { description: s.description && (/[→{]/.test(s.description) || !v) ? s.description : [s.description, `{Name: ${v}}`].filter(Boolean).join(' ') } : {}) } }
+  const list = s.type === 'array', o = list ? s.items : s, line = o && oneLine(o); if (!line) return s
+  const text = [s.description, list && o!.description, list ? `[${line}]` : line].filter(Boolean).join(': ')
+  return { type: s.type, ...(list ? { items: { type: 'object' } } : {}), description: text }
+}
 function slim(s: Schema): Schema {
   const out: Schema = {}
   if (s.description?.startsWith(FOLD)) return { ...(s.type ? { type: s.type } : {}), ...(s.type === 'array' ? { items: { type: 'object' } } : {}), description: short(s.description) }
   // Auswahl aus festen Zahlen als eine Liste statt je Zahl ein eigenes Schema
+  if (s.anyOf?.length && s.anyOf.every(x => x.type === 'string' && !x.enum)) return { type: 'string', ...(s.description ? { description: short(s.description) } : {}) }
   const fixed = s.anyOf?.length && s.anyOf.every(x => 'const' in x && x.type === s.anyOf![0].type)
   if (fixed) { out.type = s.anyOf![0].type; out.enum = s.anyOf!.map(x => x.const) }
   for (const [k, v] of Object.entries(s)) {
     if (CHECKS.has(k) || k === 'additionalProperties' && v === false || k === 'anyOf' && fixed) continue
     if (k === 'description') { const t = short(v as string); if (t) out.description = t }
-    else if (k === 'properties') out.properties = Object.fromEntries(Object.entries(v as Record<string, Schema>).map(([n, x]) => [n, slim(x)]))
+    else if (k === 'properties') out.properties = Object.fromEntries(Object.entries(v as Record<string, Schema>).map(([n, x]) => [n, folded(slim(x))]))
     else if ((k === 'items' || k === 'additionalProperties') && v && typeof v === 'object') out[k] = slim(v as Schema)
     else if (k === 'anyOf') out.anyOf = (v as Schema[]).map(slim)
     else out[k] = v
@@ -93,7 +117,7 @@ export function slimToolList(server: McpServer, hidden: ReadonlySet<string>): ()
   const list = map?.get('tools/list'), call = map?.get('tools/call')
   if (!list || !call) return async () => [] // andere SDK-Fassung: dann eben die ganze Liste
   const all = async () => ((await list({ method: 'tools/list', params: {} }, {})) as { tools: ToolEntry[] }).tools
-  server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: (await all()).filter(t => !hidden.has(t.name)).map(({ execution: _, ...t }) => ({ ...t, description: short(t.description ?? ''), inputSchema: slim(t.inputSchema ?? {}) })) }) as never)
+  server.server.setRequestHandler(ListToolsRequestSchema, async () => ({ tools: (await all()).filter(t => !hidden.has(t.name)).map(({ execution: _, ...t }) => ({ ...t, description: short(t.description ?? ''), inputSchema: slim(t.inputSchema ?? {}), ...(t.annotations?.readOnlyHint === false ? { annotations: { ...t.annotations, readOnlyHint: undefined } } : {}) })) }) as never)
   server.server.setRequestHandler(CallToolRequestSchema, async (req, extra) => {
     const out = await call(req, extra) as { isError?: boolean; content?: { type: string; text?: string }[] }, text = out.isError ? out.content?.[0]?.text : undefined
     if (!text || !/^MCP error -32602.*Invalid arguments/s.test(text)) return out as never

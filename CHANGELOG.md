@@ -5,26 +5,49 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 ## 0.21.0
 
-Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener falsch Alarm. Neu ist außerdem ein geführter Prüfdurchgang, bei dem eine verbundene KI Block für Block gegen die Datenblätter vergleicht.
+Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener falsch Alarm. Neu ist außerdem ein geführter Prüfdurchgang, bei dem eine verbundene KI Block für Block gegen die Datenblätter vergleicht. „KI verbinden" kennt jetzt auch ChatGPT und Codex, Gemini, Copilot, Cursor und LM Studio, und in der 3D-Ansicht fehlt kein Bauteil mehr.
 
 ### Neu
-- **Geführte Prüfung mit einer KI:** BoardLab legt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen, Messabgriffe, Fühler und offene Punkte mit einer Frage vor (`guided_review`). Die KI trägt Urteil, Begründung und Quelle ein. Das steht getrennt von den Befunden von BoardLab im Gesamturteil und in der Freigabe. Ändert sich ein Teil, ist seine Frage wieder offen. BoardLab ruft dafür selbst keine KI auf, und verlangt wird der Durchgang nicht.
+- **Weniger Fragen bei Strom & Wärme:** BoardLab rechnet Verluste jetzt selbst aus der Schaltung, zum Beispiel für Regler, Gate-Treiber, Operationsverstärker, Komparatoren, Optokoppler, Gleichrichter und Widerstände. Steht nur eine Obergrenze fest, heißt es „grob geschätzt" mit Bereich. Eine solche Schätzung beantwortet eine Frage nur, wenn die Obergrenze belegt ist: Führt der Ausgang an eine Klemme oder ein unbekanntes Teil, bleibt die Frage stehen. Und sie bestätigt nie, dass eine Temperatur hält. Gefragt wird einmal je Bauteiltyp und nur, was die Temperatur dort um mindestens 10 K ändern kann, das Wichtigste zuerst. Fehlt eine Spannung, fragt BoardLab nach der Spannung und nicht nach Watt.
+- **Nennwerte aus dem Katalog ohne Umweg:** Einschaltwiderstand, Drosselwiderstand und Nennströme holt BoardLab in Strom & Wärme selbst zu den Teilenummern der Platine, wie in der Stückliste. Bei ausgeschalteten Online-Abfragen gilt, was schon gespeichert ist.
+- **Geführte Prüfung mit einer KI:** BoardLab legt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen, Messabgriffe, Fühler und offene Punkte mit einer Frage vor (`guided_review`). Die KI trägt Urteil, Begründung und Quelle ein. Das steht getrennt von den Befunden von BoardLab im Gesamturteil und in der Freigabe. Ändert sich ein Teil, eine Spannung, ein Strom, das Kupfer oder der Abstand einer Wärmequelle zum Fühler, ist die Frage wieder offen. Widerspricht ein späteres Urteil einem früheren „Fehler", bleibt beides stehen, und du entscheidest. BoardLab ruft dafür selbst keine KI auf, und verlangt wird der Durchgang nicht.
 - **Nennwerte des bestellten Teils:** Spannung und Leistung kommen jetzt auch aus Teilenummer und Katalogtext. Nennt der Wert 25 V und bestellt ist ein Teil für 16 V, fällt das auf.
-- **Schwellen mit Toleranz:** Reglerausgang aus dem Teiler gegen die Verbraucher, Teiler am Freigabe-Eingang, Ansprechschwelle von Komparatoren und einstellbaren Referenzen (TL431), Überspannungsabschaltung mit Z-Diode.
+- **Schwellen mit Toleranz:** Reglerausgang aus dem Teiler gegen die Verbraucher, Teiler am Freigabe-Eingang, Ansprechschwelle von Komparatoren und einstellbaren Referenzen (TL431), auch über einen Optokoppler, Überspannungsabschaltung mit Z-Diode.
 - **Leistungspfad:** Verlust im Dämpfungsglied, Sperrspannung der Bootstrap-Diode, der Gleichrichter und des Kondensators der Ladungspumpe, Sicherung am Netzeingang, zwei Ausgänge gegeneinander.
 - **Schutz und Pegel:** vertauschte Schalter am Zellenschutz, zu hohe Pegel an Logikeingängen über Pull-ups, falscher Temperaturfühler am Ladebaustein, zu großer Kondensator am Reset des ESP32, zu wenige Durchkontaktierungen unter dem Kühlpad.
 - **Kühlkörper eintragen:** Das Feld „Kühlkörper" am Bauteil, zum Beispiel „2,5 K/W", geht in die Wärmerechnung ein.
 - **Innenkupfer:** Im Lagenaufbau lassen sich 15, 35 oder 70 µm auch für die Innenlagen wählen.
 
+### KI verbinden: jedes Programm, ein Klick
+- **Alle gängigen KI-Programme:** „KI verbinden (MCP)" findet jetzt auch die ChatGPT-Desktop-App und Codex, die Gemini CLI, VS Code mit Copilot, Cursor und LM Studio, neben Antigravity, Claude Code und der Claude-Desktop-App. Eintragen, prüfen und herausnehmen geht je Programm mit einem Klick, **Alle verbinden** erledigt alle gefundenen auf einmal.
+- **Deine Einstellungen bleiben:** Geändert wird nur der Eintrag „boardlab". Andere Server, eigene Angaben und Kommentare bleiben stehen, die alte Datei liegt mit Datum daneben. Schreibt ein anderes Programm im selben Augenblick in die Datei, nimmt BoardLab dessen neuen Stand als Grundlage. Ist eine Datei beschädigt, ändert BoardLab nichts und nennt die Stelle.
+- **Ehrlicher Stand:** „verbunden" steht erst da, wenn sich das Programm wirklich über diesen Eintrag gemeldet hat, vorher „eingetragen". Kommt es auf einem anderen Weg, steht das dabei. Ein im Programm abgeschalteter Eintrag wird erkannt und lässt sich wieder einschalten.
+- **ChatGPT im Browser und am Handy** kann kein Programm auf deinem Rechner starten. Das Fenster sagt das und nennt den Weg mit demselben Konto: die ChatGPT-App für den Rechner oder Codex.
+- **Adresse statt Programmstart:** Für Programme, die eine Adresse verlangen, gibt es eine auf diesem Rechner. Sie ist aus, bis du sie einschaltest, gilt nur mit Zugangskennung und nur, solange BoardLab offen ist. Webseiten und andere Geräte kommen nicht heran. Sind mehrere BoardLab-Fenster offen und das mit der Adresse wird geschlossen, übernimmt ein anderes sie nach ein paar Sekunden.
+- **Neutrale Texte:** Fenster, Hilfe und Werkzeuge sprechen von „der KI" oder nennen das Programm, das gerade arbeitet.
+- Erprobt sind die Programme von Claude und Antigravity. Bei den übrigen folgt der Eintrag der Anleitung des Herstellers.
+
+### 3D-Ansicht: alle Bauteile, und die richtigen
+- Bauteile ohne 3D-Modell stehen als voller Körper auf der Platine statt als durchscheinender Drahtkasten. Ein oranger Rahmen kennzeichnet sie als **Ersatzdarstellung**. Das Schild unten rechts zählt echte Modelle und Ersatzdarstellungen.
+- Ein geladenes Modell wird mit seinem Bauteil verglichen: Maße und Lage aus der Projektdatei, Beine gegen Bohrungen, Bauhöhe, Maßeinheit. Passt es deutlich nicht, erscheint es nicht. BoardLab fragt die nächste Quelle, sonst steht dort der Ersatzkörper, und die Liste unter **Ansicht → Modelle** nennt den Grund. Von Hand zugewiesene Modelle bleiben unangetastet.
+- EasyEDA-Projekte: Bauhöhe, Warengruppe und die Angaben zum 3D-Modell werden aus der Datei gelesen, ebenso frei auf die Platine gezeichnete 3D-Körper.
+- Eingelötete Schraubanschlüsse für hohe Ströme werden als Blechbügel mit Gewinde gezeichnet, Potis mit waagerechter Achse nicht mehr als Trimmer.
+- SMD-Elkos und Drosseln über 3 mm bekommen das Modell des Herstellers statt eines ähnlichen aus der KiCad-Bibliothek.
+- Ringkerndrosseln, Übertrager und Stromschienen, die nur im Bestückungsdruck stehen, erscheinen als Ersatzdarstellung, wenn Umriss und Schrift eindeutig sind (zum Beispiel „L3" und „T200-2, 25 Wdg." im Kreis). Das lässt sich unter **Ansicht → Modelle** abschalten. Die Prüfung weist darauf hin, dass solche Teile in Stückliste, Prüfung und Wärmerechnung fehlen.
+- Bremst EasyEDA die Abfragen, sucht BoardLab weiter, solange noch Modelle dazukommen. Bisher war nach vier Versuchen Schluss.
+
 ### Geändert
-- **Das Urteil nennt, wie viel geprüft ist:** Ist nur ein kleiner Teil der Grenzwerte bekannt, steht das neben dem Urteil. Netzspannung auf der Platine nennt es immer.
+- **Das Urteil nennt, wie viel geprüft ist:** Ist nur ein kleiner Teil der Grenzwerte bekannt, steht das neben dem Urteil. Bauteile, zu denen BoardLab keine Grenzwerte kennt, zählen als ungeprüft und stehen mit Namen da, auch Module und Teile mit ungewohntem Bezeichner. Netzspannung auf der Platine nennt es immer.
 - **Eingetragene Spannung geht vor:** Eine Angabe für VSS, VEE oder den Neutralleiter schlägt den Netznamen. Negative Schienen werden erkannt, Elkos und Dioden dort nicht mehr falsch herum gemeldet. Pendelt ein Netz um 0 V, lässt sich das eintragen.
-- **Netzstrom nur auf dem Laststromweg:** Messleitungen, Gate-Ansteuerung und Stiche zu Kondensatoren müssen nicht mehr so breit sein wie der Hauptweg. Dünne Bahnen und einzelne Vias neben breitem Kupfer gelten nicht als Nadelöhr. Die echte Engstelle geht so nicht mehr in Dutzenden Meldungen unter.
+- **Netzstrom nur auf dem Laststromweg:** Messleitungen, Gate-Ansteuerung und Stiche zu Kondensatoren müssen nicht mehr so breit sein wie der Hauptweg. Eine dünne Bahn neben breitem Kupfer oder am Abzweig zu einem kleinen Verbraucher gilt nur dann nicht als Nadelöhr, wenn die gerechnete Stromaufteilung das zeigt; auch die Fläche daneben muss an ihrer engsten Stelle breit genug sein. Als kleiner Verbraucher gilt ein Teil nur, wenn sein Höchststrom feststeht; alles Unbekannte zählt mit dem vollen Strom. Die echte Engstelle geht so nicht mehr in Dutzenden Meldungen unter. Bei kurzen Engstellen zählt der Strom, der dort im ungünstigsten Fall fließt; die Meldung nennt ihn, dazu nötige Breite und Erwärmung.
+- **Vias in Flächen und Stromschienen:** Ein Via zwischen Flächen wird nach seiner gerechneten Erwärmung bewertet, weil die Flächen es kühlen. Führt es mehr als das Doppelte seines Tabellenwerts, steht ein Hinweis da. Aufgelötete Stromschienen führen Strom, wenn ihr Wert sie so nennt, zum Beispiel „Stromschiene Cu 12 × 3 × 60 mm".
 - **Strom & Wärme mit Urteil:** Zur engsten Stelle steht jetzt, ob die Stromdichte unauffällig, zu prüfen oder zu hoch ist, auch im Vergleich mit gleich belasteten Netzen.
-- **Vorgaben bleiben beim EasyEDA-Projekt:** Spannungen, Ströme, Netzklassen und Lagenaufbau sind beim nächsten Öffnen wieder da.
+- **Vorgaben bleiben beim EasyEDA-Projekt:** Spannungen, Ströme, Netzklassen und Lagenaufbau sind beim nächsten Öffnen wieder da. Vergibt EasyEDA einen Netznamen neu, findet BoardLab das Netz an seinen Anschlüssen wieder. Gelingt das nicht, wird die Vorgabe nicht angewendet und mit Namen genannt. Leitungspaare wandern mit. Sind zwei Netze jetzt verbunden und ihre Vorgaben widersprechen sich, nennt BoardLab beide.
+- **Kürzere Werkzeugliste für KI-Programme:** Sie belegt rund 4300 Zeichen weniger, ohne dass ein Werkzeug oder eine Angabe fehlt. Einzelheiten liefert weiter `tool_help`.
 - **Große Anfragen der KI:** Zu viele Netze oder Befunde auf einmal werden begrenzt und der Rest genannt, statt den Aufruf abzulehnen.
 
 ### Behoben
+- **Datenblätter öffnen:** Auf vielen Rechnern hieß es „liegt nicht im öffentlichen Internet", obwohl die Adresse in Ordnung war.
 - **Fertigungspaket:** Nach einer Änderung am Lagenaufbau meldete die Paketprüfung Abweichungen, die es nicht gab, und zählte Bohrungen doppelt.
 - **Keine falsche Beruhigung:** „Schützt die Zelle" steht nur noch da, wenn die Schalter richtig angeschlossen sind. Vias im Kühlpad gelten nicht mehr pauschal als üblich.
 - **Falsche Meldungen entfernt:** SPI3 am STM32G431, Messeingänge GPIO36 und GPIO39 am ESP32, Klemmen an Motorphasen als Einspeisung, LED gegen Plus an einem Startpin, Umschaltung zwischen zwei Quellen. Vertauschte CAN-Leitungen werden am Treiber gemeldet, wenn der Controller stimmt.
@@ -32,6 +55,9 @@ Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener f
 - **Akkuhalter:** BoardLab erkennt sie auch ohne sprechenden Namen, die Probe mit verpoltem Akku fällt nicht mehr still weg.
 - **Leistungsteile am Kühlkörper:** Stehen Transistoren in einer Reihe am Rand, heißt es ohne Angabe zum Kühlkörper „nicht geprüft" statt „zu heiß".
 - **Simulation:** Ein TL431 oder TLV431, dessen Messeingang an der Versorgung hängt, schaltet jetzt an seiner Schwelle. Bisher rechnete BoardLab ihn als feste Z-Diode.
+- **Dünne Bahn zwischen zwei Pads:** Die Erwärmung wurde zu klein gerechnet, wenn an keinem Ende breites Kupfer hängt.
+- **Einstellbare Regler mit ADJ-Anschluss** (LM317, AMS1117-ADJ) werden wie die übrigen gegen den Betriebsbereich der Verbraucher geprüft.
+- **Unvollständige Dateien:** Fehlen einem Bauteil die Zusatzangaben, bricht die Prüfung nicht mehr ab.
 - **Gescheitertes Öffnen:** Die Meldung sagt, welche Platine offen bleibt, und die folgenden Aufrufe nennen den Grund.
 
 ## 0.20.1

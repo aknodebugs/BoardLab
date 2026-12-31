@@ -1,8 +1,8 @@
 // Regeln für Nennwerte, Leistungspfad und Ausgänge: Teil im Wert gegen bestelltes Teil, Schalter in der Versorgung, Ausgang an Ausgang.
 // Fehlt eine Angabe, steht der Punkt in „nicht geprüft" (open), nie in Ordnung.
 import { isPin, type Footprint, type Pad } from '../model'
-import { gelesen } from '../parts/origin'
-import { capRating, faradOf } from '../parts/resolve'
+import { gelesen, NOT_READ } from '../parts/origin'
+import { capRating, faradOf, ohmOf } from '../parts/resolve'
 import { mainsOf } from '../safety/mains'
 import { regRow } from '../sim/models'
 import { between, diodeLimits, fetNets, isFet, orderedVolts, prefix, ratedVolts, resWatts, show, tvsLimits, type LimitCtx } from './derating'
@@ -13,7 +13,7 @@ import { regulatorNets, zenerVolts } from './voltages'
 /** Kleinste übliche Schaltfrequenz einer Endstufe (Richtwert: Motorsteuerungen ab etwa 8 bis 20 kHz, Schaltnetzteile und Endstufen höher) */
 const F_LOW = 1e4
 /** Logik mit offenem Drain und Bausteine mit abschaltbarem Ausgang dürfen sich eine Leitung teilen */
-const OPEN_LOGIC = new Set(['01', '03', '05', '06', '07', '09', '12', '15', '22', '26', '33', '38', '136', '266']), TRI_LOGIC = new Set(['125', '126', '240', '241', '244', '245', '251', '253', '257', '258', '353', '365', '366', '367', '368', '373', '374', '540', '541', '563', '564', '573', '574', '595', '646', '652', '4051', '4052', '4053', '4066', '4094'])
+const OPEN_LOGIC = new Set(['01', '03', '05', '06', '07', '09', '12', '15', '22', '26', '33', '38', '45', '46', '47', '136', '145', '156', '159', '247', '266']), TRI_LOGIC = new Set(['125', '126', '240', '241', '244', '245', '251', '253', '257', '258', '353', '365', '366', '367', '368', '373', '374', '540', '541', '563', '564', '573', '574', '595', '646', '652', '4051', '4052', '4053', '4066', '4094', '173', '242', '243', '250', '295', '299', '348', '533', '534', '543', '544', '620', '623', '640', '643', '645', '670', '821', '823', '827', '828', '841', '843', '4503', '7541'])
 const OPAMP = /(?<![A-Z0-9])(TL0[678]\d|LM(?:358|324|2904|2902|741|833)|NE553[24]|RC4558|NJM4558|OPA\d{3,4}|MCP60\d|MCP600\d|LMV3(?:21|58|24)|AD8\d{3}|TLV9\d{3}|TSV\d{3})/
 
 export interface Bridge { mid: number; top: number; bot: number; refs: string[] }
@@ -78,7 +78,7 @@ export function stageRules(x: ValueCtx): void {
   for (const d of c.parts) {
     if (!/^(D|CR)$/.test(prefix(d)) || isLedPart(d) || c.nets(d).length !== 2 || tvsLimits(d) || zenerVolts(d)) continue
     const e = diodeEnds(c, d); if (!e || c.gnd(e.a) || c.gnd(e.k)) continue
-    const br = bridges.find(b => b.mid !== e.a && b.top !== e.k && at(e.k).some(q => isC(q) && c.far(q, e.k)[0] === b.mid)); if (!br) continue
+    const br = bridges.find(b => b.mid !== e.a && b.top !== e.k && [e.k, ...at(e.k).filter(q => isR(q) && (ohmOf(q) ?? 1e9) <= 100).flatMap(q => c.far(q, e.k))].some(k => k !== e.a && at(k).some(q => isC(q) && c.far(q, k)[0] === b.mid))); if (!br) continue
     const u = across(c, br), lim = diodeLimits(c, d), what = 'Sperrspannung der Bootstrap-Diode'
     if (!u) { open.push({ what, why: `Spannung der Endstufe an ${c.name(br.top)} nicht bekannt`, ref: d.ref }); continue }
     if (!lim?.vr) { open.push({ what, why: 'Sperrspannung des Typs nicht bekannt', ref: d.ref }); continue }
@@ -86,7 +86,20 @@ export function stageRules(x: ValueCtx): void {
   }
 
   // ---------------------------------------------------------------- Umladekondensator einer Ladungspumpe
+  const DOUBLE = /(?<![A-Z0-9])(MAX|ST|SP|ICL|HIN|TRS|ADM)(202|20[5-9]|21[13]|220|232|233|24[0-9])(?!\d)/
   const PUMP = /^(CP[HLABNP12]|CP\d?[HLNP+-]|C\d?[+-]|C\d[AB+NP-]|CAP[+-]|CFLY[NP+-]?|CF[NP12])$/, TOP = /^(P?VM\d?|VDRAIN|P?VIN|V?IN|A?VCC|A?VDD|VS|VBB|VBAT)\d?$/
+  // Zweistufige Pumpe der Treiber für ±10 V aus 5 V: Der zweite Kondensator und die Speicher sehen die doppelte Versorgung
+  for (const f of c.parts) {
+    if (!c.isIC(f) || !DOUBLE.test(text(f))) continue
+    const vp = f.pads.find(p => p.net && /^(VCC|VDD)$/.test(role(f, p))), v = vp && c.v(vp.net), at2 = (re: RegExp) => f.pads.find(p => p.net && re.test(role(f, p)))?.net, vs = at2(/^(V\+|VS\+|VPOS)$/), vn = at2(/^(V-|VS-|VNEG)$/), a = at2(/^C2(\+|P|A)$/), b2 = at2(/^C2(-|N|B)$/)
+    const own = (n?: number) => n ? at(n).filter(isC) : [], far = (q: Footprint, n: number) => c.far(q, n)[0] ?? 0, level = (n: number) => n === vs ? 2 * v! : n === vn ? -2 * v! : c.gnd(n) ? 0 : c.v(n)
+    const l = [...own(a).filter(q => b2 && far(q, a!) === b2).map(q => ({ q, u: 2 * (v ?? 0) })), ...[vs, vn].flatMap(n => own(n).map(q => { const o = level(far(q, n!)); return { q, u: v && o !== undefined ? Math.abs(level(n!)! - o) : 0 } }))]
+    for (const { q, u } of l) {
+      const r = ratedVolts(q), what = 'Spannung am Kondensator der Ladungspumpe'; if (!v || !u) { if (!v) open.push({ what, why: `Versorgung von ${f.ref} nicht bekannt`, ref: q.ref }); continue }
+      if (!r) { open.push({ what, why: 'Nennspannung fehlt', ref: q.ref }); continue }
+      if (r.v < u * 0.999) add('warn', 'pump-cap', `${q.ref}: ${show(r.v, 'V')} Nennspannung an der Ladungspumpe von ${f.ref}, nötig sind mindestens ${show(u, 'V')}`, `${f.ref} (${f.value}) verdoppelt seine Versorgung von ${show(v, 'V')}: An ${c.nets(q).map(c.name).join(' und ')} liegen bis ${show(u, 'V')}. ${q.ref} ist für ${show(r.v, 'V')} gebaut (${r.from}). Einen Typ mit mindestens ${show(u * 1.5, 'V')} nehmen.`, `Verdoppler und Inverter dieser Treiber, Ausgänge ±2 · VCC ohne Last (TI MAX232, SLLS047): ${NOT_READ}`, [q.ref, f.ref], q.at)
+    }
+  }
   for (const f of c.parts) {
     if (!c.isIC(f)) continue
     const pins = f.pads.filter(p => p.net && isPin(p) && PUMP.test(role(f, p))); if (pins.length < 2) continue
@@ -102,8 +115,9 @@ export function stageRules(x: ValueCtx): void {
   // ---------------------------------------------------------------- Zwei treibende Ausgänge an einem Netz
   /** Ausgang, der immer treibt; nur Bausteine und Pinnamen, bei denen das feststeht */
   const pushes = (f: Footprint, p: Pad): string | undefined => {
-    const t = text(f), r = role(f, p).toUpperCase(), logic = /(?<![A-Z0-9])(?:SN|CD|MC|NC7S?|M)?74[A-Z]{1,5}(?:[1-4]G)?(\d{2,4})/.exec(t)
-    if (logic) return OPEN_LOGIC.has(logic[1]) || TRI_LOGIC.has(logic[1]) || !/^\d?N?[YQ]N?\d{0,2}[AB]?N?$/.test(r) ? undefined : 'Logikausgang'
+    const t = text(f), r = role(f, p).toUpperCase(), logic = /(?<![A-Z0-9])(?:SN|CD|MC|NC7S?|M)?74[A-Z]{1,5}(?:[1-4]G)?(\d{2,6})/.exec(t), no = logic?.[1].replace(/^(16|32)2?(?=\d{3}$)/, '')
+    // Breite Ausführungen tragen die Nummer hinten: 74LVC16244 und 74LVTH162244 sind 244er
+    if (logic) return OPEN_LOGIC.has(no!) || TRI_LOGIC.has(no!) || !/^\d?N?[YQ]N?\d{0,2}[AB]?N?$/.test(r) ? undefined : 'Logikausgang'
     if (OPAMP.test(t)) return /^(\d|[A-D])?V?OUT_?(\d|[A-D])?$|^OUT/.test(r) ? 'Verstärkerausgang' : undefined
     const g = c.isIC(f) ? regulatorNets(c.board, f, c.gnd, c.roles(f)) : undefined
     return g?.out === p.net && /^V?O(UT)?\d?$/.test(r) ? 'Reglerausgang' : undefined
@@ -128,7 +142,7 @@ export function stageRules(x: ValueCtx): void {
     // Hinter einer Sicherung darf wieder ein Anschluss sitzen, etwa der Kontakt eines Relais; überbrückt (beide Beine an einem Netz) zählt sie nicht
     if (at(n).some(q => /^(F|FU)$/.test(prefix(q)) && c.nets(q).length > 1)) continue
     const j = at(n).find(q => isConn(q) && !/^(K|RL|RLY)$/.test(prefix(q)) && !FED.test(text(q))); if (!j) continue
-    const reach = [n]; for (const m of reach) for (const q of at(m)) if (/^(L|FB|NT|JP|LF)$/.test(prefix(q)) && !isConn(q)) for (const k of c.nets(q)) if (line.includes(k) && !reach.includes(k)) reach.push(k)
+    const reach = [n]; for (const m of reach) for (const q of at(m)) if (/^(L|FB|NT|JP|LF|RT|NTC|TH|SW|S)$/.test(prefix(q)) && !isConn(q) || isR(q) && !/FUS|SICHERUNG/i.test(`${text(q)} ${q.lib}`) && (ohmOf(q) ?? 1e9) <= 100) for (const k of c.nets(q)) if (line.includes(k) && !reach.includes(k)) reach.push(k)
     const psu = reach.flatMap(at).find(q => q !== j && (FED.test(`${text(q)} ${q.lib}`) || bridge(q) || c.data(q)?.cls === 'psu')); if (!psu) continue
     add('warn', 'mains-fuse', `${j.ref}: keine Sicherung zwischen Netzanschluss und ${psu.ref}`, `${c.name(n)} führt von ${j.ref} ohne Sicherung zu ${psu.ref} (${psu.value}). Bei einem Kurzschluss im Netzteil begrenzt nur der Leitungsschutzschalter mit 16 A den Strom; Leiterbahn und Bauteile brennen vorher ab. In den Außenleiter gehört direkt hinter die Klemme eine Sicherung für 250 V. In Ordnung nur, wenn sie außerhalb der Platine sitzt.`, 'IEC 62368-1, Schutz gegen elektrisch verursachtes Feuer: Überstromschutz am Netzeingang (allgemeine Kenntnis, Fundstelle nicht nachgelesen)', [j.ref, psu.ref], j.at)
   }

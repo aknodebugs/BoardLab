@@ -37,11 +37,15 @@ export function cellGuards(c: LimitCtx): CellGuard[] {
 const FAMILY: { re: RegExp; max?: number; over?: number; src: string }[] = [
   { re: /74AUP/, max: 4.6, src: gelesen('TI SN74AUP3G17 (SCES765C)', '„Absolute Maximum Ratings": VI höchstens 4,6 V, Betrieb bis 3,6 V', '2026-12-31') },
   { re: /74A(LVC|VC)/, max: 4.6, src: `Familien ALVC und AVC, „Absolute Maximum Ratings": 4,6 V, ${NOT_READ}` }, { re: /74AUC/, max: 3.6, src: `Familie AUC: 3,6 V, ${NOT_READ}` },
-  { re: /74(H?C|HCT|AC|ACT)\d/, over: 0.5, src: `Familien HC, HCT, AC und ACT: Eingänge mit Schutzdiode nach Plus, höchstens Versorgung + 0,5 V, ${NOT_READ}` }
+  { re: /74(H?C|HCT|AC|ACT)(?!40(49|50))\d/, over: 0.5, src: `Familien HC, HCT, AC und ACT: Eingänge mit Schutzdiode nach Plus, höchstens Versorgung + 0,5 V, ${NOT_READ}` }
 ]
 const VBE = 0.65, NEAR = 0.03
 /** Pause (s), in der die üblichen Programmierwerkzeuge den Startpin nach dem Reset noch halten */
 const BOOT_HOLD = 0.05
+/** Der zweite Versuch der Werkzeuge wartet so viel länger (s) */
+const BOOT_RETRY = 0.5
+/** Strom über die Schutzdiode eines Eingangs (A): bis hierher belanglos, und bis hierher nur ein Hinweis (Richtwerte; die Datenblätter nennen 20 mA als Zerstörungsgrenze) */
+const CLAMP_CALM = 2e-5, CLAMP_FINE = 2e-4
 /** So viel Kühlpad (mm²) darf höchstens auf eine Durchkontaktierung kommen (Richtwert; Hersteller zeichnen etwa eine je 1 bis 2 mm²) */
 const PAD_PER_VIA = 6
 
@@ -97,7 +101,9 @@ export function guardRules(x: ValueCtx): void {
         if (top.v > 0) up = top; else if (rs.length === 1) { way = [...way, rs[0].f]; n = rs[0].to } else break
       }
       if (!up || dark || up.v <= max * 1.001) continue
-      add(fam.max ? 'error' : 'warn', 'logic-input', `${f.ref} (${f.value}): ${show(up.v, 'V')} an ${role(f, p)} (Pin ${p.num}), erlaubt sind ${show(max, 'V')}`, `${up.f.ref} zieht ${c.name(n)} nach ${c.name(up.to)} (${show(up.v, 'V')}). ${way.length ? `Über ${names(way)} ` : ''}liegt dieser Pegel ohne Last voll am Eingang. ${fam.max ? 'Die Eingänge dieser Familie haben keine Diode nach Plus, die ihn begrenzt: Der Baustein wird zerstört.' : 'Der Strom fließt über die Schutzdiode in die Versorgung.'} Den Pull-up an die Versorgung von ${f.ref} legen oder eine Familie mit festen Eingängen nehmen (LVC bis 5,5 V).`, fam.src, [f.ref, up.f.ref, ...way.map(q => q.ref)], p.at)
+      // Mit Schutzdiode nach Plus zählt der Strom, den die Widerstände hineinlassen: Was kleiner ist als ein üblicher Leckstrom, schadet nicht
+      const ohms = [up.f, ...way].reduce((s, q) => s + (resAt(p.net).concat(resAt(n)).find(r => r.f === q)?.ohm ?? 0), 0), clamp = !fam.max && ohms ? (up.v - max) / ohms : undefined; if (clamp !== undefined && clamp <= CLAMP_CALM) continue
+      add(fam.max ? 'error' : clamp !== undefined && clamp <= CLAMP_FINE ? 'info' : 'warn', 'logic-input', `${f.ref} (${f.value}): ${show(up.v, 'V')} an ${role(f, p)} (Pin ${p.num}), erlaubt sind ${show(max, 'V')}`, `${up.f.ref} zieht ${c.name(n)} nach ${c.name(up.to)} (${show(up.v, 'V')}). ${way.length ? `Über ${names(way)} ` : ''}liegt dieser Pegel ohne Last voll am Eingang. ${fam.max ? 'Die Eingänge dieser Familie haben keine Diode nach Plus, die ihn begrenzt: Der Baustein wird zerstört.' : `Der Strom fließt über die Schutzdiode in die Versorgung${clamp !== undefined ? `, hier etwa ${show(clamp, 'A')}` : ''}.`} Den Pull-up an die Versorgung von ${f.ref} legen oder eine Familie mit festen Eingängen nehmen (LVC bis 5,5 V).`, fam.src, [f.ref, up.f.ref, ...way.map(q => q.ref)], p.at)
     }
   }
 
@@ -109,7 +115,8 @@ export function guardRules(x: ValueCtx): void {
     const farad = cs.reduce((s, q) => s + (faradOf(q) ?? NaN), 0), g = up.reduce((s, r) => s + 1 / (r.ohm ?? NaN), 0), what = 'Reset-Verzögerung an EN'
     if (!(farad > 0) || !(g > 0)) { open.push({ what, why: 'Wert von Widerstand oder Kondensator nicht lesbar', ref: f.ref }); continue }
     const t = farad / g * Math.log(4); if (t <= BOOT_HOLD) continue
-    add('warn', 'en-delay', `${names(cs)}: EN von ${f.ref} wird erst nach ${show(t * 1e3, 'ms')} High, die Programmierautomatik wartet ${de(BOOT_HOLD * 1e3, 0)} ms`, `${show(farad, 'F')} an ${show(1 / g, 'Ω')} braucht ${show(t * 1e3, 'ms')} bis zur Schwelle (75 % der Versorgung). Bis dahin hat das Werkzeug den Startpin schon wieder losgelassen: Der Chip startet das alte Programm statt des Ladeprogramms, Flashen geht nur von Hand. Üblich sind 10 kΩ und 1 µF.`, `Espressif esptool, Ablauf „classic reset": EN 0,1 s Low, danach 0,05 s Pause; Schwelle und 10 kΩ / 1 µF aus den Espressif-Richtlinien, ${NOT_READ}`, [...cs.map(q => q.ref), ...up.map(r => r.f.ref), f.ref], cs[0].at)
+    const again = t <= BOOT_HOLD + BOOT_RETRY
+    add(again ? 'info' : 'warn', 'en-delay', `${names(cs)}: EN von ${f.ref} wird erst nach ${show(t * 1e3, 'ms')} High, die Programmierautomatik wartet ${de(BOOT_HOLD * 1e3, 0)} ms`, `${show(farad, 'F')} an ${show(1 / g, 'Ω')} braucht ${show(t * 1e3, 'ms')} bis zur Schwelle (75 % der Versorgung). Bis dahin hat das Werkzeug den Startpin schon wieder losgelassen: Der Chip startet das alte Programm statt des Ladeprogramms. ${again ? 'Beim zweiten Versuch warten die Werkzeuge eine halbe Sekunde länger, dann klappt es meist.' : 'Auch der zweite Versuch mit einer halben Sekunde mehr reicht nicht, Flashen geht nur von Hand.'} Üblich sind 10 kΩ und 1 µF.`, `${gelesen('Espressif esptool', 'reset.py (4.8.1): EN 0,1 s Low, danach 0,05 s Pause; loader.py (5.0): zweiter Versuch mit 0,5 s mehr', '2026-12-31')}; Schwelle und 10 kΩ / 1 µF aus den Espressif-Richtlinien, ${NOT_READ}`, [...cs.map(q => q.ref), ...up.map(r => r.f.ref), f.ref], cs[0].at)
   }
 
   // ---------------------------------------------------------------- Durchkontaktierungen unter dem Kühlpad: Von Pins umschlossen, führt nur ein Via die Wärme weg

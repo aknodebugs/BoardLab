@@ -126,6 +126,11 @@ export interface ModelRef { path: string; offset: [number, number, number]; scal
  *  z0/z1 = Unter- und Oberkante in mm über der Seite, auf der das Bauteil sitzt. */
 export interface SolidBody { pts: Vec2[]; z0: number; z1: number; color?: string; opacity?: number }
 
+/** 3D-Modell, wie es die Quelldatei beschreibt, ohne die Modelldatei selbst (EasyEDA Pro): Kennung beim Hersteller, Name, Maße des
+ *  ungedrehten Modells (z = 0: steht nicht in der Datei), Drehung um x, y, z – angewendet z, dann x, dann y – und Lage der Mitte der
+ *  Grundfläche; mm und Grad, y nach oben wie bei ModelRef. Ausgewertet in library/modelSpec.ts. */
+export interface ModelSpec { id: string; title: string; size: [number, number, number]; rotate: [number, number, number]; offset: [number, number, number] }
+
 export interface Footprint {
   ref: string; value: string; lib: string
   /** Beschreibung und Suchwörter aus der Bibliothek (Hinweis für die Gehäuseerkennung) */
@@ -143,6 +148,8 @@ export interface Footprint {
   height?: number
   /** Körper aus der Quelldatei; gezeigt, wenn es kein echtes 3D-Modell gibt */
   solids?: SolidBody[]
+  /** Angaben der Quelldatei zum 3D-Modell, falls sie es nur beschreibt und nicht enthält */
+  model3d?: ModelSpec
   /** 3D-Modell aus der automatischen Suche. Gilt statt `models`, wenn deren Dateien hier fehlen – die Verweise selbst bleiben für den Rückweg nach KiCad stehen */
   found?: ModelRef & { src: 'kicad' | 'easyeda' }
   /** Der gezeichnete Körper genügt: kein 3D-Modell suchen und nicht als fehlend melden */
@@ -176,12 +183,16 @@ export interface Settled { key: string; reason: string; text?: string; way?: 'wi
 
 /** Zeitstempel und je Feld der gespeicherte Text (JSON) */
 export interface SavedInputs { t: number; v: Record<string, string>; /** Herkunft: gleich über alle Änderungen einer Platine hinweg */ g?: string }
+/** Freier 3D-Körper der Quelldatei, der an keinem Bauteil hängt: Umriss, über der Platine von z0 bis z1 hochgezogen (mm) */
+export interface FreeBody { side: Side; outline: Vec2[]; z0: number; z1: number; /** „#rrggbb" */ color: string }
+
 export interface Board {
   /** Lötstopp-Aufweitung je Seite um jedes Pad in mm, aus den Regeln der Quelldatei. */
   maskExpansion?: number
   /** Aussehen der fertigen Platine: Farbe des Lötstopplacks (green, blue, black …) und Oberfläche der Pads */
   look?: { mask?: string; finish?: 'enig' | 'hasl' }
   models3d?: Model3D[]
+  freeBodies?: FreeBody[]
   /** STEP-Dateien je Schlüssel, zlib-komprimiert wie in der Quelldatei. */
   stepData?: Record<string, Uint8Array>
   name: string
@@ -268,6 +279,8 @@ export interface Board {
 export const isTop = (layer: string) => layer.startsWith('F.')
 export const isBottom = (layer: string) => layer.startsWith('B.')
 /** Elektrischer Anschluss? Löcher ohne Kupfer und Pads, die es nur in Lack, Lotpaste oder als Markierung gibt, sind keiner. */
+/** Bauteile ohne Angaben (Stand aus einem fremden Programm): leere Angaben statt eines Absturzes. Ergänzt an Ort und Stelle, damit Zwischenspeicher je Platine gültig bleiben */
+export const withProps = (board: Board): void => { for (const f of board.footprints) if (!f.props) f.props = {} }
 export const isPin = (p: Pad) => p.type === 'thru' || (p.type !== 'np_thru' && p.layers.some(l => l.endsWith('.Cu')))
 /** Kupferlagen, durch die ein Via geht: alle, beim Sackloch oder verdeckten Via nur die seiner Spanne. */
 export function viaLayers(v: Via, copperLayers: string[]): string[] {

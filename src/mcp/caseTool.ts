@@ -10,6 +10,7 @@ import { caseHeat, fanCurve, type CaseHeatResult } from '../core/case/heat'
 import { loadManifold } from '../core/case/manifold'
 import { toMesh } from '../core/case/build'
 import { computeCase, type CaseResult } from '../core/case/studio'
+import { knownPowers } from '../core/thermal/autoPower'
 import { INSERTS } from '../core/case/tables'
 import { buildTestPiece } from '../core/case/testPiece'
 import { CASE_MATERIAL_IDS, defaultCase, FACE_LABEL, normalizeCase, type CaseCut, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride } from '../core/case/types'
@@ -43,7 +44,7 @@ const settingsShape = {
   heights: z.record(z.string(), z.number().min(0).max(200)).optional().describe('¦eigene Bauhöhe in mm über der Platine: {"U1": 15.5}, 0 = wieder ableiten')
 }
 export const caseShape = {
-  action: z.enum(['info', 'change', 'view', 'export']), settings: z.object(settingsShape).strict().optional().describe('▸lid screw|snap, mount insert|tapping|none, shape auto|rect|contour, material, wall, floor, top, clearance, feet, wall_tabs, din_clip, pockets, labels, colors, heights, cutouts …; alle: tool_help'),
+  action: z.enum(['info', 'change', 'view', 'export']), settings: z.object(settingsShape).strict().optional().describe('▸lid screw|snap, mount insert|tapping|none, shape auto|rect|contour, material, wall, clearance, feet, din_clip, labels, colors …; alle: tool_help'),
   reset: z.boolean().optional().describe('¦change: vorher alles auf Startwerte'),
   openings: z.array(z.object({ key: z.string().describe('¦Kennung aus openings, meist der Bezeichner, z. B. "J1"'), on: z.boolean().optional(), label: z.string().max(60).optional().describe('¦Schrift daneben, "" = Vorschlag'), show_label: z.boolean().optional(), clearance: n(-1, 5).describe('¦Spiel ringsum in mm'), mode: z.enum(['hole', 'pipe', 'pass', 'cap']).optional().describe('LED: hole, pipe (Lichtleiter); Taster: pass, cap (Kappe)'), strain_relief: z.boolean().optional().describe('¦Zugentlastung, nur Klemmen') }).strict()).max(100).optional().describe('▸key aus info, on, label, clearance, mode hole|pipe (LED) oder pass|cap (Taster)'),
   domes: z.record(z.string(), z.boolean()).optional().describe('¦Dom an diesem Loch: {"H1": false}'),
@@ -86,7 +87,7 @@ async function compute(b: Board, s: CaseSettings, wantHeat: boolean): Promise<Do
   if (!b.outline.length || !(b.outline[0]?.length >= 3)) throw new Error('Die Platine hat noch keinen Umriss. Erst mit set_outline anlegen, dann passt ein Gehäuse darum.')
   const same = last && last.board === b && JSON.stringify(last.s) === JSON.stringify(s) ? last : undefined, wasmUrl = resourcePath('geometry') || undefined
   const user = userPowers(b), p = boardPowers(b, user, s.heat.ambient)
-  const out: Done = same ?? { board: b, s, res: await computeCase(b, s, { powers: p.eff, wasmUrl }) }
+  const out: Done = same ?? { board: b, s, res: await computeCase(b, s, { powers: knownPowers(p.auto, user), wasmUrl }) }
   if (wantHeat && !out.heat && !out.heatErr) try {
     const pp = new Map(p.pp.map(x => [x.ref, x])), res = out.res
     const parts = Object.entries(p.eff).map(([ref, power]) => {
@@ -253,5 +254,5 @@ export async function enclosure(s: Session, a: Args): Promise<unknown> {
 }
 
 export function registerCaseTool(tool: ToolFn, s: Session) {
-  tool('enclosure', 'Gehäuse zum 3D-Drucken um die Platine: ansehen (view, Bild), einstellen (change: Deckel, Maße, Öffnungen für Stecker, Beschriftung, Lüftung), prüfen (info: Einstellungen, Fehler, Wärme) und als 3MF, STL oder STEP ausgeben (export).¦ Entsteht aus Umriss, Löchern, Bauteilhöhen und Steckern und folgt jeder Änderung der Platine. Gespeichert wird im Projekt wie im Schritt „Gehäuse"; Anbauteile und fremde Gehäuse aus STEP lädt nur das Fenster.', caseShape, a => enclosure(s, a), false)
+  tool('enclosure', 'Gehäuse zum 3D-Drucken um die Platine: ansehen (view), einstellen (change: Deckel, Maße, Öffnungen, Beschriftung, Lüftung), prüfen (info: Fehler, Wärme), als 3MF, STL oder STEP ausgeben (export).¦ Entsteht aus Umriss, Löchern, Bauteilhöhen und Steckern und folgt jeder Änderung der Platine. Gespeichert wird im Projekt wie im Schritt „Gehäuse"; Anbauteile und fremde Gehäuse aus STEP lädt nur das Fenster.', caseShape, a => enclosure(s, a), false)
 }

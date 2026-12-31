@@ -141,7 +141,7 @@ function Settings({ api, auth, offline }: { api: UpdateApi; auth: UpdateStatus['
 function ClaudeHint({ c }: { c: UpdateClaude }) {
   return <p className="uclaude"><b>Eine KI ist gerade mit BoardLab verbunden.</b> {c.held >= c.servers
     ? 'Die Verbindung hält: Sie wartet während der Installation, danach ist ihr Projekt wieder offen.'
-    : 'Der Installer beendet diese Verbindung. Der letzte Stand ist gesichert; nach dem Update das verbundene Programm (Claude, Antigravity …) neu starten. Unter „KI verbinden (MCP)“ lässt sich die Verbindung haltbar machen, dann entfällt das.'}</p>
+    : 'Der Installer beendet diese Verbindung. Der letzte Stand ist gesichert; nach dem Update das verbundene KI-Programm neu starten. Unter „KI verbinden (MCP)“ lässt sich die Verbindung haltbar machen, dann entfällt das.'}</p>
 }
 
 /** Kleiner Knopf in der Kopfzeile: Version, oder – wenn es etwas gibt – Update-Hinweis bzw. Fortschritt. */
@@ -174,7 +174,7 @@ export function UpdateDialog({ api, s, onClose }: { api: UpdateApi; s: UpdateSta
   } else if (s.failed) {
     body = <>
       <h2>{s.failed.partial ? `Die Installation von ${s.failed.to} ist unvollständig` : `Das Update auf ${s.failed.to} wurde nicht installiert`}</h2>
-      {s.failed.partial ? <p className="hint">BoardLab.exe ließ sich nicht ersetzen, weil ein anderes Programm die Datei offen hielt, zum Beispiel ein Virenscanner oder Claude. Diese Programme schließen und den Installer {s.failed.file ? '' : `von ${s.failed.to} `}noch einmal starten.</p>
+      {s.failed.partial ? <p className="hint">BoardLab.exe ließ sich nicht ersetzen, weil ein anderes Programm die Datei offen hielt, zum Beispiel ein Virenscanner oder ein verbundenes KI-Programm. Diese Programme schließen und den Installer {s.failed.file ? '' : `von ${s.failed.to} `}noch einmal starten.</p>
         : s.failed.reason
         ? <p className="hint">BoardLab läuft noch mit {s.current}. Beim Beenden wurde nicht installiert: {s.failed.reason}{s.failed.file ? ' Der geprüfte Installer liegt noch bereit – ein neuer Versuch geht ohne neuen Download.' : ' Ein neuer Versuch lädt das Update noch einmal.'}</p>
         : <p className="hint">BoardLab läuft noch mit {s.current}. Mögliche Gründe: BoardLab ließ sich nicht schließen, ein Virenscanner hat den Installer aufgehalten, oder die Installation wurde abgebrochen. Den Installer kann man auch mit Oberfläche starten – dann zeigt er, woran es hängt.</p>}

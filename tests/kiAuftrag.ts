@@ -1,7 +1,7 @@
 // Offene Punkte als Auftrag an eine KI, Text zum Selbsteintragen und die Anzeige, welches Programm sich gemeldet hat
 import { fixBrief, fixCount, type FixInput } from '../src/core/review/fixBrief'
 import { setupText } from '../src/main/claudeConnect'
-import { clientOf } from '../src/renderer/src/aiName'
+import { clientOf } from '../src/net/kiProgramme'
 import { seenFrom, seenSince } from '../src/renderer/src/aiSeenState'
 
 let failed = 0
@@ -30,12 +30,18 @@ console.log('Selbst eintragen lassen')
 }
 console.log('Wer hat sich gemeldet')
 {
-  ok(clientOf('claude-code') === 'code' && clientOf('claude-ai') === 'desktop' && clientOf('') === 'other' && clientOf('Google Antigravity') === 'antigravity' && clientOf('cursor-vscode') === 'other', 'Programme erkannt')
+  ok(clientOf('claude-code') === 'code' && clientOf('claude-ai') === 'desktop' && clientOf('') === 'other' && clientOf('Google Antigravity') === 'antigravity' && clientOf('cursor-vscode') === 'cursor', 'Programme erkannt')
   const a = seenFrom({}, [{ who: 'claude-ai', at: 100, away: 0 }], 999), b = seenFrom(a, [{ who: 'claude-ai', at: 500, away: 0 }], 999), c = seenFrom(b, [], 999), d = seenFrom(c, [{ who: 'claude-ai', at: 800, away: 0 }], 999)
   ok(a.desktop?.on === true && b.desktop?.at === 100 && c.desktop?.on === false && c.desktop.at === 100 && d.desktop?.at === 800 && !a.code, 'Zeit der Meldung bleibt stehen, abgemeldet gilt nicht als verbunden')
   const hard = fixBrief({ ...base, blockers: many(8, 'Sperre ' + 'x'.repeat(150)), todo: many(60, 'Punkt'), unchecked: many(20, 'Offen'), confirm: many(8, 'Selbst') }, 2000), kept = (re: RegExp) => (hard.match(re) ?? []).length; ok(kept(/^- Sperre/gm) >= 4 && !kept(/^- (?:Punkt|Offen|Selbst)/gm) && hard.length <= 2000, 'lange Sperren verdrängen alles andere')
   ok(!seenFrom({}, [{ who: 'boardlab-verbindungstest', at: 5, away: 0 }], 9).other && /^\d\d:\d\d$/.test(seenSince({ name: '', on: false, at: Date.now() })) && /\d\d\.\d\d\./.test(seenSince({ name: '', on: false, at: Date.now() - 2 * 86_400_000 })), 'eigene Verbindungsprüfung ist kein Programm, gestern steht mit Datum da')
   const x = seenFrom({}, [{ who: ' ', at: 5, away: 0, id: 3 }], 9); ok(!x.desktop && x.other?.on === true && x.other.name === 'KI-Programm ohne Namen' && x.other.ids?.join() === '3' && seenFrom(x, [], 9).other?.ids?.length === 0, 'Programm ohne Namen gilt nicht als Claude')
-  ok(seenFrom({}, [{ who: 'cursor', at: 5, away: 77 }], 9).other?.on === false, 'abgerissene Verbindung zählt nicht')
+  ok(seenFrom({}, [{ who: 'cursor-vscode', at: 5, away: 77 }], 9).cursor?.on === false, 'abgerissene Verbindung zählt nicht')
+  const way = (who: string, via?: string) => seenFrom({}, [{ who, via, at: 5, away: 0 }], 9), vs = way('Visual Studio Code')
+  ok(vs.vscode?.on === true && !vs.vscode.own && !way('openai-agents-sdk').codex?.own && !way('Claude Desktop Proxy').desktop?.own, 'gemeldet ohne Kennung des Eintrags: Name erkannt, aber nicht über diesen Eintrag')
+  ok(way('Visual Studio Code', 'vscode').vscode?.own === true && way('irgendein-name', 'gemini').gemini?.own === true && !way('irgendein-name', 'gemini').other, 'aus dem Eintrag gestartet: gilt, auch wenn das Programm anders heißt')
+  ok(!way('claude-code', 'desktop').code?.own && !way('claude-code', 'desktop').desktop && !way('codex', 'quatsch').codex?.own, 'Eintrag in ein anderes Programm übernommen oder unbekannte Kennung: gilt nicht')
+  const http = way('codex', 'adresse').codex; ok(http?.on === true && !http.own && http.http === true, 'über die Adresse: gemeldet, aber nicht über den Eintrag')
+  ok(seenFrom({}, [{ who: 'codex', at: 9, away: 0 }, { who: 'codex', via: 'codex', at: 5, away: 0 }], 9).codex?.own === true && seenFrom({}, [{ who: 'codex', via: 'codex', at: 5, away: 77 }, { who: 'codex', at: 9, away: 0 }], 9).codex?.own === false, 'zwei Sitzungen: eine laufende aus dem Eintrag genügt, eine beendete nicht')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

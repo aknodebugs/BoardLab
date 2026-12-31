@@ -9,14 +9,14 @@ export type ToolMode = boolean | 'files' | 'replace'
 export type ToolFn = <T extends Shape>(name: string, description: string, shape: T, run: (a: z.infer<z.ZodObject<T>>) => unknown, mode?: ToolMode) => void
 
 export function registerCalcTools(tool: ToolFn, s: Session) {
-  tool('calc_trace', 'Leiterbahnbreite für einen Dauerstrom nach IPC-2221 (mm), mit Länge auch Widerstand, Abfall und Verlust, dazu Zahl der Vias. Breiten immer hiermit rechnen¦; rise_without_plane_k = Erwärmung ohne Kupferfläche gegenüber; Kupfer und Dicke aus dem Projekt, sonst 35 µm außen, 17,5 µm innen, 1,6 mm.',
+  tool('calc_trace', 'Leiterbahnbreite für einen Dauerstrom nach IPC-2221 (mm), mit Länge auch Abfall und Verlust, dazu Vias. Breiten immer hiermit rechnen¦; rise_without_plane_k = Erwärmung ohne Kupferfläche gegenüber; Kupfer und Dicke aus dem Projekt, sonst 35 µm außen, 17,5 µm innen, 1,6 mm.',
     {
       current: z.number().positive().max(1000).describe('¦Dauerstrom in A'), temp_rise: z.number().positive().max(200).optional().describe('¦zulässige Erwärmung über Umgebung in K, Standard 10'),
       copper_um: z.number().positive().optional().describe('¦Kupferdicke in µm (17,5 / 35 / 70)'), inner: z.boolean().optional().describe('¦Innenlage'),
       length_mm: z.number().positive().optional().describe('¦Bahnlänge'), ambient_c: z.number().min(-60).max(200).optional().describe('¦Standard 25'),
       via_drill: z.number().positive().optional().describe('¦Via-Bohrung in mm'), plating_um: z.number().positive().optional().describe('¦Hülsendicke in µm, Standard Projekt, sonst 18'), via_length_mm: z.number().positive().max(20).optional().describe('¦Länge des Vias in mm, Standard Platinendicke')
     }, a => s.calcTrace(a), true)
-  tool('calc_impedance', 'Breite für einen Wellenwiderstand (target_ohm) oder Ω für eine Breite (width), einzeln oder als Differenzpaar. Mit layer aus dem Lagenaufbau des Projekts, sonst aus height und er. assumptions: Annahmen, offene Fragen dem Nutzer stellen.¦ range_ohm: Spanne durch Fertigungstoleranzen.',
+  tool('calc_impedance', 'Breite für einen Wellenwiderstand (target_ohm) oder Ω für eine Breite (width), einzeln oder als Differenzpaar. Mit layer aus dem Lagenaufbau, sonst height und er. assumptions: offene Fragen dem Nutzer stellen.¦ range_ohm: Spanne durch Fertigungstoleranzen.',
     {
       layer: z.string().optional().describe('¦"top", "bottom" oder z. B. "In2.Cu" – braucht ein offenes Projekt'), differential: z.boolean().optional(), target_ohm: z.number().positive().optional().describe('¦z. B. 50 einzeln, 90 USB, 100 Ethernet/LVDS'),
       width: z.number().positive().optional().describe('¦Breite in mm (statt target_ohm)'), gap: z.number().positive().optional().describe('¦freier Spalt im Paar in mm'),
@@ -25,9 +25,9 @@ export function registerCalcTools(tool: ToolFn, s: Session) {
       er: z.number().min(1).max(30).optional().describe('¦Dielektrizitätszahl, Standard 4,5'), copper_um: z.number().positive().max(1000).optional().describe('¦Kupferdicke in µm, Standard aus dem Projekt bzw. 35'),
       coplanar_gap: z.number().positive().max(100).optional().describe('¦Masse neben der Bahn: Abstand in mm')
     }, a => s.calcImpedance(a), true)
-  tool('calc_clearance', 'Mindestabstand zwischen Leitern nach Spannung (IPC-2221 Tab. 6-1, mm) je Lage und Lack; bei Netzspannung dazu Luft- und Kriechstrecken nach IEC 60664-1.',
+  tool('calc_clearance', 'Mindestabstand zwischen Leitern nach Spannung (IPC-2221); bei Netzspannung dazu Luft- und Kriechstrecken nach IEC 60664-1.',
     { volts: z.number().describe('¦Spannung zwischen den Leitern in V'), ac: z.boolean().optional().describe('Wechselspannung als Effektivwert¦ (Spitze = ×√2)'), where: z.enum(['outer', 'pads', 'solder_mask', 'coated', 'inner', 'high']).optional() }, a => s.calcClearance(a), true)
-  tool('calc_resistors', 'Normwerte für Widerstände: nächster Wert zu value, Spannungsteiler aus vin und vout oder Rückführung eines Reglers aus vref und vout (R1 oben, R2 unten)¦, mit Abweichung und Querstrom.',
+  tool('calc_resistors', 'Normwerte für Widerstände: nächster zu value, Spannungsteiler aus vin und vout, Rückführung eines Reglers aus vref und vout (R1 oben)¦, mit Abweichung und Querstrom.',
     {
       series: z.enum(['E6', 'E12', 'E24', 'E48', 'E96']).optional().describe('¦Standard E24'), value: z.union([z.string(), z.number()]).optional().describe('¦z. B. 5000, "4k7", "5,1 k"'),
       vin: z.number().positive().optional().describe('¦Eingang in V'), vout: z.number().positive().optional().describe('¦Ausgang in V'), vref: z.number().positive().optional().describe('Referenz des Reglers¦, z. B. 0.6, 0.8, 1.25'),

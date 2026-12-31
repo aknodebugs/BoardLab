@@ -24,7 +24,7 @@ export interface ViewToolsProps {
   pkgs?: Map<string, PkgInfo>
   selected?: string | null
   onSelect?: (ref: string | null) => void
-  /** Echte Modelle und Platzhalter (modelRows.standCount); on: echte Modelle eingeschaltet, only: nur Platzhalter hervorheben */
+  /** Echte Modelle und Ersatzdarstellungen (modelRows.standCount); on: echte Modelle eingeschaltet, only: nur Ersatzdarstellungen hervorheben */
   models?: { real: number; stand: number; load: number; text: string; on: boolean; only: boolean; setOnly: (on: boolean) => void } | null
   /** Bild sichern: Dateiname und PNG als Daten-URL */
   onSave: (name: string, dataUrl: string) => unknown
@@ -228,9 +228,9 @@ export function ViewTools({ viewer, board, viewRev, pkgs, selected, onSelect, on
   const cv = viewer?.renderer.domElement
   const s = step === null ? undefined : steps[step]
 
-  /** Schild „12 echte Modelle · 3 Platzhalter“: unten rechts, in schmalen und niedrigen Fenstern über den Karten statt darunter verdeckt */
+  /** Schild „12 echte Modelle · 3 Ersatzdarstellungen“: unten rechts, in schmalen und niedrigen Fenstern über den Karten statt darunter verdeckt */
   const sign = models && <div className="vtstand" role="status" data-inset="b" data-help="auto-models">
-    {models.on ? <><span>{models.stand > 0 && <i />}{models.text}</span>{models.stand > 0 && <label><input type="checkbox" checked={models.only} onChange={e => models.setOnly(e.target.checked)} />Nur Platzhalter hervorheben</label>}</> : <span>Alle Bauteile gezeichnet (nicht maßgetreu)</span>}
+    {models.on ? <><span>{models.stand > 0 && <i />}{models.text}</span>{models.stand > 0 && <label><input type="checkbox" checked={models.only} onChange={e => models.setOnly(e.target.checked)} />Nur Ersatzdarstellungen hervorheben</label>}</> : <span>Alle Bauteile gezeichnet (nicht maßgetreu)</span>}
   </div>
 
   return <>
@@ -300,7 +300,7 @@ export function ViewTools({ viewer, board, viewRev, pkgs, selected, onSelect, on
         <div className="seg" role="group" aria-label="Hintergrund"><button className={white ? '' : 'on'} aria-pressed={!white} onClick={() => setWhite(false)}>Durchsichtig</button><button className={white ? 'on' : ''} aria-pressed={white} onClick={() => setWhite(true)}>Weiß</button></div>
         <label className="ln"><input type="checkbox" checked={crop} onChange={e => setCrop(e.target.checked)} />Leeren Rand abschneiden</label>
         <p className="src">{cv ? `Bis ${Math.round(cv.clientWidth * scale)} × ${Math.round(cv.clientHeight * scale)} Bildpunkte. ` : ''}Schilder und Maße kommen mit aufs Bild.</p>
-        {models && (!models.on || models.stand > 0 || models.load > 0) && <p className="warnline">{!models.on ? 'Alle Bauteile sind nur gezeichnet, nicht maßgetreu.' : [models.stand ? `${models.stand === 1 ? 'Ein Bauteil ist' : `${models.stand} Bauteile sind`} nur Platzhalter und nicht maßgetreu.` : '', models.load ? `${models.load} ${models.load === 1 ? 'Modell lädt' : 'Modelle laden'} noch.` : ''].filter(Boolean).join(' ')}</p>}
+        {models && (!models.on || models.stand > 0 || models.load > 0) && <p className="warnline">{!models.on ? 'Alle Bauteile sind nur gezeichnet, nicht maßgetreu.' : [models.stand ? `${models.stand === 1 ? 'Ein Bauteil ist' : `${models.stand} Bauteile sind`} nur Ersatzdarstellung und nicht maßgetreu.` : '', models.load ? `${models.load} ${models.load === 1 ? 'Modell lädt' : 'Modelle laden'} noch.` : ''].filter(Boolean).join(' ')}</p>}
         <div className="btns"><button className="primary" disabled={busy} onClick={() => void save()}>{busy ? 'Wird gezeichnet …' : 'PNG speichern'}</button></div>
         {msg && <p className="src" role="status">{msg}</p>}
       </>, () => setPic(false))}

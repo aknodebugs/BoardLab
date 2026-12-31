@@ -56,6 +56,12 @@ ok(!lost.length && JSON.stringify(one('set_layers').inputSchema).includes('mögl
 const folded = tools.filter(t => JSON.stringify(t).includes('▸')), points = JSON.stringify(one('thermal_compare').inputSchema)
 ok(!folded.length && /"points":\{"type":"array","items":\{"type":"object"\},"description":"je Messpunkt temp_c/.test(points), 'lange Unterlisten stehen zusammengefasst da, ihre Felder nennt der Kurztext')
 
+{
+  const pr = (n: string) => (one(n).inputSchema as { properties: Record<string, { type?: string; description?: string; properties?: object }> }).properties
+  ok(/^\[\{refs: \[Text, …\].*side\?: left \| right \| top \| bottom/.test(pr('place_parts').items.description ?? '') && pr('view_board').area.description === 'Ausschnitt in mm: {x, y, width, height}' && !pr('view_board').area.properties, 'kleine Objekte stehen als eine Zeile da, mit Feldern, Auswahl und Freiwilligem')
+  ok(pr('thermal_compare').powers.description === '{Name: Zahl}' && tools.some(t => t.annotations.readOnlyHint === true) && tools.every(t => t.annotations.readOnlyHint !== false), 'Zuordnungen Name → Wert ebenso, und was nach dem Protokoll ohnehin gilt, fehlt')
+}
+
 console.log('Was der Sicherheit dient, steht in der Liste')
 const says: [string, RegExp][] = [
   ['accept_warning', /Nur freigeben, wenn der Nutzer.*hinnimmt; Fehler lassen sich nie freigeben/], ['accept_warning', /Begründung des Nutzers, Pflicht/], ['save_project', /nie überschrieben/], ['save_project', /nur, wenn der Nutzer es will/], ['export_fab', /nur, wenn der Nutzer das will/],

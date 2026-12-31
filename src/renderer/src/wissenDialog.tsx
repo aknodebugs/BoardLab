@@ -112,7 +112,7 @@ export function WissenDialog({ choice, onClose }: { choice: string; onClose: () 
       </div>}
       {!learned && !prog && <div className="hint">Noch nicht angelernt. Auch ohne Anlernen schlägt der Assistent nach – das Anlernen prüft, ob dieses Modell das Wissen richtig wiedergibt, und hilft der Suche dort nach, wo es hakt.</div>}
 
-      {!model && <div className="hint">Zum Anlernen unten im Assistenten auf <b>Lokal</b> umschalten und ein Modell wählen. Claude nutzt die Wissensbasis auch ohne Anlernen (Werkzeug „search_knowledge“).</div>}
+      {!model && <div className="hint">Zum Anlernen unten im Assistenten auf <b>Lokal</b> umschalten und ein Modell wählen. Der Assistent mit Claude nutzt die Wissensbasis auch ohne Anlernen (Werkzeug „search_knowledge“).</div>}
       {!running && model && <div className="wmodes">{MODES.map(m => <button key={m.id} onClick={() => void start(m.id)} title={m.what}>
         <b>{m.label}</b><span>{m.what}</span><small>{m.id === 'dauer' ? `Runde ca. ${dauer(estimate('gruendlich'))}` : `ca. ${dauer(estimate(m.id))}`}</small>
       </button>)}</div>}

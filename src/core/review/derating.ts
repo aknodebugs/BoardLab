@@ -5,7 +5,7 @@
 // einem hier genannten Datenblatt; der geforderte Anteil der Grenze (Profil) ist eine Entwurfsregel und als Richtwert gekennzeichnet.
 import { ownSink, SINK_HINT, sinkLikely } from '../parts/heatsink'
 import { fetConduction, rdsHot } from '../thermal/losses'
-import { isPin } from '../model'
+import { isPin, withProps } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Input, Trust } from '../calc/basis'
 import { netCurrents } from '../current/ampacity'
@@ -107,6 +107,7 @@ export interface LimitCtx {
   minus(n: number): boolean
 }
 export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?: PartLibrary; profile?: Partial<DeratingProfile> } = {}): LimitCtx {
+  withProps(raw)
   const board = withNetNames(raw), volts = o.volts ?? netVoltages(board), parts = board.footprints.filter(f => f.ref && !f.dnp && f.pads.some(p => isPin(p) && p.net))
   const at = new Map<number, { f: Footprint; pad: Pad }[]>()
   for (const f of parts) for (const pad of f.pads) if (pad.net && isPin(pad)) { const l = at.get(pad.net); if (l) l.push({ f, pad }); else at.set(pad.net, [{ f, pad }]) }

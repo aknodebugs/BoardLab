@@ -363,7 +363,7 @@ let claudeTimer: NodeJS.Timeout | null = null
 /** Mit der Installation warten, bis Claude den laufenden Schritt fertig hat und kurz Ruhe ist */
 function waitForClaude(tool: string): UpdateStatus {
   set({ phase: 'ready', installAt: 'now', waitsFor: tool })
-  log('Claude arbeitet gerade – die Installation beginnt, sobald dieser Schritt fertig ist.', 'warn')
+  log('Eine verbundene KI arbeitet gerade – die Installation beginnt, sobald dieser Schritt fertig ist.', 'warn')
   let quiet = 0
   if (claudeTimer) clearInterval(claudeTimer)
   claudeTimer = setInterval(() => {

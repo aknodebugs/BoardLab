@@ -419,17 +419,17 @@ part('Ansicht: Wärmebild, Modelle, Gehäuse')
   v.flush()
   const a = v.boxes[0] as THREE.Box3
   ok(near(a.min.x, 27 - 0.8, 1e-4) && near(a.max.y, 0.45, 1e-4), 'Lage und Höhe des Modells')
-  // Kennzeichnung: Teil 0 hat ein Modell, 1 ist Platzhalter, 2 lädt noch
+  // Kennzeichnung: Teil 0 hat ein Modell, 1 ist Ersatzdarstellung, 2 lädt noch
   const sees = (kind: 'fest' | 'blass', part: number) => { let n = 0; for (const k of kind === 'blass' ? v.stacks.flat.get('ghost')?.stacks ?? [] : v.stacks.stacks) k.ids.forEach((id: number, i: number) => { if (k.mesh.visible && k.mesh.getVisibleAt(id) && k.part[i] === part) n++ }); return n > 0 }
   const lines = () => v.bareLines.reduce((n: number, l: any) => n + (l.visible ? l.geometry.attributes.position.count / 24 : 0), 0)
   const idx = (i: number) => v.parts[i].at as number
   const marks = new Map<number, 'load' | 'stand' | 'drawn'>([[idx(0), 'stand'], [idx(1), 'stand'], [idx(2), 'load']])
   v.setBare(marks); v.flush(); pics(1)
   ok(sees('fest', 0) && !sees('blass', 0), 'echtes Modell bleibt fest, auch wenn die Zählung nachhinkt')
-  ok(sees('blass', 1) && !sees('fest', 1) && !sees('fest', 2) && !sees('blass', 2) && lines() === 2, 'Platzhalter durchscheinend mit Kante, ladendes Teil nur als Umriss')
-  v.setPartsVisible(false); v.flush(); ok(lines() === 0 && !sees('blass', 1), 'Bauteile ausgeblendet: auch keine Umrisse')
+  ok(sees('fest', 1) && !sees('blass', 1) && sees('blass', 2) && !sees('fest', 2) && lines() === 2, 'Ersatzkörper steht voll da und ist markiert, ladendes Teil scheint durch')
+  v.setPartsVisible(false); v.flush(); ok(lines() === 0 && !sees('fest', 1) && !sees('blass', 2), 'Bauteile ausgeblendet: auch keine Umrisse')
   v.setBare(marks); v.flush(); ok(lines() === 0, 'neue Kennzeichnung bei ausgeblendeten Bauteilen bleibt unsichtbar'); v.setPartsVisible(true)
-  v.setBare(marks, true); v.flush(); ok(sees('blass', 0) && sees('fest', 1), 'nur Platzhalter hervorheben: echte treten zurück')
+  v.setBare(marks, true); v.flush(); ok(sees('blass', 0) && sees('fest', 1), 'nur Ersatzdarstellungen hervorheben: echte treten zurück')
   v.setDim(0.25, []); ok(sees('blass', 0) && sees('blass', 1), 'eigenes Abblenden geht vor'); v.setDim(null)
   v.setBare(marks); v.setRealModels(false); v.flush(); ok(sees('fest', 1) && sees('fest', 2) && lines() === 0, 'echte Modelle abgeschaltet: keine Kennzeichnung einzelner Teile'); v.setRealModels(true)
   v.setThermal(res(0, 1), frame, new Map([['C1', 90]]), 25, 100); v.flush(); ok(!sees('blass', 1) && lines() === 0, 'Wärmebild bleibt ungestört'); v.setThermal(null, null, null)
@@ -467,7 +467,7 @@ part('Ansicht: Grafikspeicher')
   ok(same(mem(), after), `alle Funktionen benutzt und Platine gewechselt: ${show(after)} → ${show(mem())}`)
   v.setBoard(b, style); v.setBare(new Map([[v.parts[1].at as number, 'stand']])); v.flush()
   let freed = 0; for (const l of v.bareLines) l.geometry.addEventListener('dispose', () => freed++)
-  const had = v.bareLines.length; v.dispose(); ok(had > 0 && freed === had && v.bareLines.length === 0, `Umrisse der Platzhalter beim Schließen freigegeben (${freed} von ${had})`)
+  const had = v.bareLines.length; v.dispose(); ok(had > 0 && freed === had && v.bareLines.length === 0, `Umrisse der Ersatzdarstellungen beim Schließen freigegeben (${freed} von ${had})`)
   // das eine Dreieck gehört three.js selbst (Weichzeichner der Schatten) und endet mit der Grafikschnittstelle
   ok(mem().geometries <= 1 && mem().textures === 0, `nach dem Schließen: ${show(mem())}`)
   ok(page.timers() === 0, 'kein Zeitgeber läuft weiter')

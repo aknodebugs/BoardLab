@@ -20,11 +20,11 @@ export function tjState(p: Pick<PartResult, 'steadyJunction' | 'tMax' | 'basis'>
 }
 
 /** Stand des Schritts „Strom & Wärme" nach der Rechnung. missing = Bauteile ohne bekannte Leistung: Solange eins fehlt, heißt es nie „alles im Rahmen" */
-export function heatState(hot: number, warm: number, missing: string[]): { k: 'ok' | 'warn' | 'bad' | 'open'; t: string } {
+export function heatState(hot: number, warm: number, missing: string[], /** kleine Bauteile, deren Leistung nur grob geschätzt ist */ rough = 0): { k: 'ok' | 'warn' | 'bad' | 'open'; t: string } {
   const n = missing.length, rs = missing.filter(r => /^R\d/i.test(r)), names = [...missing.filter(r => !rs.includes(r)), ...rs]
   const lack = n ? `${n} Bauteil${n === 1 ? '' : 'e'} nicht geprüft, Leistung unbekannt: ${names.slice(0, 5).join(', ')}${n > 5 ? ` und ${n - 5} weitere` : ''}` : ''
   if (hot || warm) return { k: hot ? 'bad' : 'warn', t: `${hot ? `${hot} Bauteil${hot === 1 ? '' : 'e'} zu heiß` : `${warm} grenzwertig`}${lack && `; ${lack}`}` }
-  return n ? { k: 'open', t: lack } : { k: 'ok', t: 'Wärme gerechnet, alles im Rahmen' }
+  return n ? { k: 'open', t: lack } : { k: 'ok', t: `Wärme gerechnet, alles im Rahmen${rough ? `; ${rough} kleine Bauteile nur grob geschätzt` : ''}` }
 }
 
 export interface PlaneTemp { name: string; max: number; mean: number }
