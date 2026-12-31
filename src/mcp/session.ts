@@ -84,7 +84,8 @@ import { bringupChecklist } from '../core/bringup/checklist'
 import { guidedReview, type GuidedArgs } from './guided'
 import { newTalk, reviewBoard, type ReviewArgs } from './reviewBoard'
 import { boardText } from './bildtext'
-import { groupNetlist, pageFit, textPage } from './seiten'
+import { MAX_CHARS } from './fit'
+import { groupNetlist, pageFit, TEXT_ROOM, textPage } from './seiten'
 import { planNetVolts, setNetVoltageTool, type SetNetVoltageArgs } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
@@ -901,12 +902,15 @@ export class Session {
     const found = designReview(b), chips = chipTable(b, found)
     // Ein Strom kann laut Datenblatt erlaubt sein und das Teil auf dieser Platine trotzdem zu heiß werden: Das rechnet die Belastungsprobe
     const hot = stressTest(b).probes.filter(p => p.group === 'Alles gleichzeitig an' && p.unit === '°C' && p.state === 'hält nicht').map(p => `${p.title}: ${p.how}`)
-    return {
+    const head = {
       ...(hot.length ? { too_hot: hot } : {}),
       ...(chips.length ? { chips: { summary: chipSummary(chips), rows: chips.slice(0, 40).map(r => `${r.ref} ${r.value}: ${r.pins} Anschlüsse, ${r.ok} in Ordnung, ${r.bad} Befund, ${r.unknown} nicht geprüft`) } } : {}),
       findings: found.map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
-      datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
-      ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, ...textPage(circuit) })
+      datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' }))
+    }
+    // Die Schaltung bekommt den Platz, den die Befunde lassen: Sonst kürzte fit() mitten in einem Teil, und der nächste begänne dahinter
+    return {
+      ...head, ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, ...textPage(circuit, 0, Math.max(3000, Math.min(TEXT_ROOM, MAX_CHARS - 6000 - 1.1 * JSON.stringify(head).length))) })
     }
   }
 
@@ -1374,7 +1378,9 @@ export class Session {
   /** Netzliste in Teilen, wenn sie nicht in eine Antwort passt; ab offset nur noch die Netze */
   netlistPage(a: { offset?: number }) {
     const l = this.schematicNetlist(), nets = pageFit(l.nets, a.offset === undefined ? {} : { offset: a.offset, limit: 1e6 }, 'schematic_netlist')
-    return a.offset ? { nets } : { ...l, nets }
+    if (a.offset) return { nets }
+    // Passt beides nicht zusammen, gehen die Netze vor: Die Bauteile liefert parts_table vollständig
+    const { parts, ...rest } = l; return JSON.stringify([parts, nets]).length < MAX_CHARS - 6000 ? { ...l, nets } : { parts_hint: `${parts.length} Bauteile, hier weggelassen: parts_table`, ...rest, nets }
   }
   syncToBoard() {
     const b = this.need(), nl = buildNetlist(this.sch())
