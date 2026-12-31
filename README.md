@@ -444,7 +444,7 @@ oder ohne echte Gegenstelle geprüft wurde, steht es dabei. Offene Punkte stehen
 | EMV-Analyse aus der Geometrie: Bezugsfläche/Rückstrompfad je Bahn, Schleifenflächen, Abblockkondensatoren, Lagenaufbau mit 4-Lagen-Vergleich, Überschlag der Abstrahlung, Abstand Netzspannung ↔ Kleinspannung | fertig |
 | Schaltungssimulation aus der Platine (ohne Schaltplandatei): R, C, L, Dioden, LEDs, Transistoren, MOSFETs, Regler, Netzteile, Taster, einstellbare Controller-Pins, externe Quellen/Lasten | fertig |
 | Messen: Oszilloskop (Momentaufnahme und laufende Aufnahme) mit Mittelwert, Spitze-Spitze, Frequenz, Tastgrad; Multimeter; Belastungsprüfung; Verlustleistungen in die Thermik übernehmen | fertig |
-| Firmware: Arduino-Sketch (Quelltext) läuft gekoppelt mit der Schaltung – GPIO, PWM/LEDC, tone, Interrupts, delay/millis, Serial, Zahlenregeln je Controller; WLAN & Co. als Leerlauf-Attrappen; serieller Monitor; GPIO-Zuordnung | fertig |
+| Firmware: Arduino-Sketch (Quelltext) oder fertiges Programm (AVR, RP2040) läuft gekoppelt mit der Schaltung – GPIO, PWM/LEDC, tone, Interrupts, delay/millis, Serial, Zahlenregeln je Controller; WLAN & Co. als Leerlauf-Attrappen; serieller Monitor; GPIO-Zuordnung | fertig |
 | Neue Platine entwerfen aus einem Satz (Anforderungen, Mitdenken mit Kosten, Schaltplan, Platzierung, Verlegen, Selbstbewertung, Fertigungsordner), Nachträge nach dem Ende | fertig; auf 40 fremden Aufträgen geprüft, nicht jeder Entwurf ist bestellfertig ([Härtetest](docs/HAERTETEST.md)) |
 | Mitgelieferte Grundbibliothek (Bauteile der Bausteine und des Entwurfs) | fertig |
 | Verlegen im Hintergrund (Web Worker) mit Fortschrittsfenster, Abbrechen und „Stoppen und behalten“ (`src/renderer/src/routeWorker.ts`, Test `tests/routeall-progress.ts`) | fertig |
@@ -689,9 +689,17 @@ BoardLab lässt sich von einer KI (Claude Code, Claude Desktop oder jedem andere
 - `api.ts`, `runtime.ts` – Arduino-Funktionen, Uhr, Interrupts; Bibliotheken sind Attrappen mit festen Werten.
 - `cosim.ts` – koppelt Firmware und Schaltung. Zeitschritte liegen auf den PWM-Flanken (Tastgrad exakt),
   aufgezeichnet werden Mittelwerte je Abtastintervall (grobe Zeitfenster zeigen die Dimmkurve statt Aliasing).
-- Es wird der **Quelltext** ausgeführt, kein kompiliertes Binary. Die Dauer reiner Rechenbefehle ist ein
-  Richtwert. Nicht unterstützt: template, Vererbung, eigene Tasks, Hardware-Timer, direkte Register, Busse.
-- Prüfen: `npx tsx tests/firmware.ts [datei.PcbDoc]`
+- Beim **Quelltext** ist die Dauer reiner Rechenbefehle ein Richtwert. Nicht unterstützt: template, Vererbung, eigene
+  Tasks, Hardware-Timer, direkte Register, Busse.
+- `kern.ts` – gemeinsame Schnittstelle aller Rechenkerne: Quelltext (`runtime.ts`), AVR (`avr.ts`, `avrChips.ts`) und RP2040
+  (`rp2040.ts`). `kerne.ts` wählt den passenden. `Busse` ist der Platz für nachgebildete Bausteine an I²C, SPI und UART.
+- `avr.ts` und `rp2040.ts` führen **fertige Programme** aus, auf Grundlage von avr8js und rp2040js (beide MIT). PWM entsteht aus
+  den Registern, Eingänge und Wandler lesen die Schaltung zum richtigen Zeitpunkt. Das Bootrom des RP2040 liegt nicht bei;
+  `rpBootrom.ts` bildet die im Datenblatt beschriebenen Funktionen nach.
+- `lader.ts`, `dateien.ts` – HEX, ELF, UF2, BIN, Ordner und Zip lesen, prüfen und einordnen; `ablage.ts` merkt sie sich.
+- `src/net/arduinoCli.ts` – übersetzt auf Wunsch mit einer vorhandenen Arduino IDE. Nichts wird mitgeliefert oder nachgeladen.
+- Prüfen: `npx tsx tests/firmware.ts [datei.PcbDoc]`, `npx tsx tests/firmwareKern.ts`; in der gebauten App
+  `npx tsx tools/firmware-app-smoke.ts [bildordner]`
 
 ## EMV (`src/core/emc/analyze.ts`)
 
