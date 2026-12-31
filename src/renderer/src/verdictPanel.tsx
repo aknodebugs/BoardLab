@@ -2,6 +2,7 @@
 import { useState } from 'react'
 import type { Board, Vec2 } from '@core/model'
 import type { CritiqueItem } from '@core/quality/critique'
+import type { GutachtenPoint } from '@core/quality/gutachten'
 import { adviceLabel, critiqueAdvice, userCoords, windowText } from '@core/quality/critiqueText'
 import { failedTitle } from '@core/quality/gateText'
 import { LAYOUT_READY, PART_READY } from '@core/quality/limits'
@@ -71,12 +72,37 @@ export function QualityBars({ run }: { run: VerdictRun }) {
     <p className="hint">Bewertet nur Anordnung und Verlegung. Jeder Teil braucht mindestens {PART_READY}. Ob die Platine fertig ist, sagt das Urteil oben.</p></section>
 }
 
+const LEVEL = { wichtig: 'wichtig', empfehlung: 'Empfehlung', hinweis: 'Hinweis' } as const
+/** Welche Nummern im Layout stehen: die der Kritik, die des Gutachtens oder keine */
+export type MarkSet = '' | 'kritik' | 'gutachten'
+/** Gutachten zu Anordnung und Verlegung: wenige Punkte mit Stelle, Folge und Vorschlag, dazu was gut gelöst ist */
+export function OpinionCard({ run, board, onShow, marks, setMarks }: { run: VerdictRun; board: Board; onShow?(p: GutachtenPoint, spot: number): void; marks: boolean; setMarks?(on: boolean): void }) {
+  const v = run.data, g = v?.opinion, at = inLayout(board); if (!v) return null
+  if (!g) return <section data-help="layout-opinion"><h2>Anordnung und Verlegung</h2><p className="hint">Nicht beurteilt: Die Rechnung ist ausgefallen.</p></section>
+  const tone = g.verdict === 'sinnvoll' ? 'ok' : g.verdict === 'überarbeiten' ? 'error' : 'warn'
+  return <section className="opinion" data-help="layout-opinion"><h2>Anordnung und Verlegung <span className={`chip ${tone}`}>{g.verdict}</span></h2>
+    <p>{g.text}</p>
+    {g.points.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}
+    <ol className="crit">{g.points.map(p => <li key={p.key} className={p.level === 'wichtig' ? 'bad' : ''}>
+      <button className="critnr" disabled={!onShow || !p.spots.length} title="Stelle im Layout zeigen" aria-label={`Punkt ${p.nr} im Layout zeigen`} onClick={() => onShow?.(p, 0)}>{p.nr}</button>
+      <div><small>{p.part === 'anordnung' ? 'Anordnung' : 'Verlegung'} · {LEVEL[p.level]}</small><b>{p.title}</b><p>{at(p.what)}</p><p>{p.why}</p><p className="todo">Besser: {at(p.advice)}</p>
+        {onShow && p.spots.length > 1 && <p className="spotrow">Stellen: {p.spots.map((s, k) => <button key={k} className="link" title={at(s.text)} onClick={() => onShow(p, k)}>{s.refs[0] || s.net || k + 1}</button>)}{p.count > p.spots.length && <span>und {p.count - p.spots.length} weitere</span>}</p>}</div></li>)}</ol>
+    {g.good.length > 0 && <details className="fold" open={!g.points.length}><summary>Gut gelöst ({g.good.length})</summary><ul className="vlist">{g.good.map(x => <li key={x}>{x}</li>)}</ul></details>}
+    {g.minor.length > 0 && <details className="fold"><summary>Kleinigkeiten ({g.minor.length})</summary><ul className="vlist">{g.minor.map(x => <li key={x}>{at(x)}</li>)}</ul></details>}
+    {g.notJudged.length > 0 && <p className="hint">Nicht beurteilt: {g.notJudged.join('; ')}.</p>}
+    <p className="hint">Beurteilt nach Richtwerten aus guten Platinen. Diese Punkte sperren die Bestellung nicht.</p></section>
+}
+
 export function CritiqueCard({ run, board, onShow, marks, setMarks }: { run: VerdictRun; board: Board; onShow?(i: CritiqueItem): void; marks: boolean; setMarks?(on: boolean): void }) {
   const v = run.data, at = inLayout(board); if (!v) return null
-  return <section data-help="critique"><h2>Kritik <small>{v.items.length ? v.items.length + v.rest === 1 ? 'eine Stelle' : `${v.items.length + v.rest} Stellen, schlimmste zuerst` : 'keine Stelle auffällig'}</small></h2>
-    {v.items.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}
-    <ol className="crit">{v.items.map(i => <li key={i.nr} className={i.kind === 'sperre' ? 'bad' : ''}>
+  // Was sperrt, steht offen da. Die Stellen, die nur die Layoutnote drücken, sind eingeklappt: Das Wichtige daraus sagt schon das Gutachten
+  const hard = v.items.filter(i => i.kind === 'sperre'), soft = v.items.filter(i => i.kind !== 'sperre')
+  const rows = (l: CritiqueItem[]) => <ol className="crit">{l.map(i => <li key={i.nr} className={i.kind === 'sperre' ? 'bad' : ''}>
       <button className="critnr" disabled={!onShow} title="Stelle im Layout zeigen" aria-label={`Stelle ${i.nr} im Layout zeigen`} onClick={() => onShow?.(i)}>{i.nr}</button>
       <div><small>{i.topic}{i.kind === 'sperre' ? ' · sperrt' : ''}</small><b>{at(i.what)}</b><p>{at(i.why)}</p>{critiqueAdvice(i).map((a, k) => <p key={a} className="todo">{k ? '' : adviceLabel(i)}{at(a)}</p>)}{!!i.also?.length && <p>Dazu: {at(i.also.join('; '))}</p>}</div></li>)}</ol>
+  return <section data-help="critique"><h2>Kritik <small>{v.items.length ? v.items.length + v.rest === 1 ? 'eine Stelle' : `${v.items.length + v.rest} Stellen, schlimmste zuerst` : 'keine Stelle auffällig'}</small></h2>
+    {v.items.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}
+    {hard.length > 0 && rows(hard)}
+    {soft.length > 0 && <details className="fold" open={!v.opinion}><summary>Was die Layoutnote drückt ({soft.length})</summary>{rows(soft)}</details>}
     {v.rest > 0 && <p className="hint">{count(v.rest, 'weitere Stelle', 'weitere Stellen')} mit kleinerer Wirkung.</p>}</section>
 }

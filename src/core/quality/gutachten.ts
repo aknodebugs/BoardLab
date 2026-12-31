@@ -116,7 +116,7 @@ function ownCap(board: Board, l: DecapPlace[], all: DecapPlace[]): DecapPlace[] 
 const PORT = /^(P[A-K]\d|GPIO\d|IO\d|GP\d|AIN|ADC|AN\d)/i
 function decaps({ board, c, info, box, out, good, name }: Ctx, P: ReturnType<typeof placeMetrics>) {
   const power = new Set(P.powerCaps), all = P.decaps.filter(d => !power.has(d)), far = ownCap(board, all.filter(d => d.gap > LIMITS.decap), P.decaps), lost = far.filter(d => d.gap > LIMITS.decapFar), big = P.powerCaps.filter(d => d.gap > LIMITS.powerCap)
-  const spot = (d: typeof all[number]): Spot => ({ at: d.at, refs: [d.ref, d.cap], net: d.net, value: r2(d.gap, 1), text: `${d.cap} liegt ${mm(d.gap)} von ${d.ref} (${d.net})` })
+  const spot = (d: typeof all[number]): Spot => ({ at: d.at, refs: [d.cap, d.ref], net: d.net, value: r2(d.gap, 1), text: `${d.cap} liegt ${mm(d.gap)} von ${d.ref} (${d.net})` })
   // Kleiner Kondensator an einer Schiene, der bei keinem Baustein, Stecker oder Leistungsteil dieser Schiene steht: Er stützt nichts
   const lone: Spot[] = []; let caps = 0
   for (const f of board.footprints) {
@@ -157,14 +157,14 @@ function quartz({ board, info, box, out, good, name }: Ctx) {
       // der Baustein am Netz, auch hinter einem Dämpfungswiderstand
       const reach = [p.net, ...(info.pads.get(p.net) ?? []).filter(q => /^R\d/i.test(q.f.ref) && q.f.pads.length === 2).map(q => q.f.pads.find(o => o !== q.p)!.net).filter(n => n > 0 && !info.ground.has(n))]
       const chip = reach.flatMap(n => info.pads.get(n) ?? []).filter(q => q.f !== f && q.f.pads.length > 4 && !isConnector(q.f)).map(q => ({ q, d: boxGap(padBox(p), padBox(q.p)) })).sort((a, b) => a.d - b.d)[0]
-      if (chip && (!worst || chip.d > worst.value)) worst = { at: f.at, refs: [f.ref, chip.q.f.ref], net: name(p.net), value: r2(chip.d, 1), text: `${f.ref} liegt ${mm(chip.d)} von ${chip.q.f.ref}` }
+      if (chip && (!worst || chip.d > worst.value)) worst = { at: f.at, refs: [f.ref, chip.q.f.ref], net: name(p.net), value: r2(chip.d, 1), text: `Von ${f.ref} bis zum Taktpin von ${chip.q.f.ref} sind es ${mm(chip.d)}` }
     }
     if (worst) { near.push(worst.value); if (worst.value > LIMITS.xtal) far.push(worst) }
     for (const v of conv) { const d = boxGap(box(f), box(v.coil)); if (d < 3) noisy.push({ at: mid(f.at, v.coil.at), refs: [f.ref, v.coil.ref], value: r2(d, 1), text: `${f.ref} ${mm(d)} neben der Drossel ${v.coil.ref}` }) }
   }
   far.sort((a, b) => b.value - a.value)
   if (far.length) out.push({
-    key: 'quarz', part: 'anordnung', level: far[0].value > LIMITS.xtalFar ? 'wichtig' : 'empfehlung', weight: 8, spots: far, title: `Quarz ${far[0].refs[0]} zu weit vom Baustein`, what: `${far.map(s => s.text).join(', ')}. Üblich sind wenige Millimeter.`,
+    key: 'quarz', part: 'anordnung', level: far[0].value > LIMITS.xtalFar ? 'wichtig' : 'empfehlung', weight: 8, spots: far, title: `Quarz ${far[0].refs[0]} zu weit vom Taktpin`, what: `${far.map(s => s.text).join('. ')}. Üblich sind wenige Millimeter.`,
     why: 'Lange Quarzleitungen bringen Streukapazität und fangen Störungen ein. Der Takt läuft daneben, oder der Baustein startet bei Kälte nicht zuverlässig.', advice: `${far[0].refs[0]} mit seinen Lastkondensatoren direkt an die Taktpins von ${far[0].refs[1]} setzen, darunter durchgehende Masse, keine fremden Bahnen.`
   })
   else if (near.length) good.push(`${near.length === 1 ? `Der Quarz ${list[0].ref} sitzt` : 'Die Quarze sitzen'} dicht am Baustein (${mm(Math.max(...near))}).`)
