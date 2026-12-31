@@ -18,6 +18,7 @@ import { cleanUrl, isPartNumber, looksLikeNumber, sheetParts, sheetUrlOf, type S
 import { nodePdfLib } from '../src/core/datasheet/pdfNode'
 import { readSheet } from '../src/core/datasheet/reading'
 import { autoUrl, betterUrl, makerUrls, pdfLinkIn, stemOf } from '../src/core/datasheet/sources'
+import { notAType } from '../src/core/datasheet/subject'
 import { buildLines } from '../src/core/datasheet/text'
 import type { DsValue, Quantity } from '../src/core/datasheet/values'
 import { sheetsTool } from '../src/mcp/datenblaetter'
@@ -142,6 +143,37 @@ try {
     ok(got.taken.map(t => t.mpn).join() === 'QMBT2907A-7-F', 'hineingezogen auf eine Platine mit beiden Transistoren: nur für den richtigen')
   }
 
+  console.log('Reihe, Bauform, Hersteller, Normen')
+  {
+    // Schaltregler mit Kondensatorreihe in der Stückliste, deren Kürzel wie der Anfang eines anderen Reglers aussieht
+    const host: PageSpec[] = [[T(50, 760, 'QLM2678 Power Converter', 16), T(50, 745, 'Features'), ...table(600, 'Recommended Operating Conditions', [['VIN', 'Input voltage', '', '8', '', '40', 'V']])], [T(50, 760, 'QPS SERIES'), T(50, 745, 'Output capacitors: ABC QPS SERIES, XYZ 594D SERIES')]]
+    ok(!(await read(host, 'QPS54331DR')).m.ok && !(await read(host, 'QPS5430DDAR')).m.ok && (await read(host, 'QLM2678S-ADJ')).m.ok, 'Kürzel einer Kondensatorreihe im Text: nicht das Blatt eines Reglers')
+    const amps: PageSpec[] = [[T(50, 760, 'QNA180, QNA2180, QNA4180', 16), T(50, 745, 'Current Sense Amplifiers'), T(50, 730, 'Features'), T(50, 715, 'Testdatenblatt, Werte erfunden, nur zum Pruefen der Zuordnung.')]]
+    ok(!(await read(amps, 'QNA219AIDR')).m.ok && (await read(amps, 'QNA2180')).m.ok, 'Nummer zwischen zwei Geschwistern gehört nicht von selbst zur Reihe')
+    const lv: PageSpec[] = [[T(50, 760, 'QM321LV, QM324LV, QM358LV', 16), T(50, 745, 'Low Voltage Amplifiers'), T(50, 730, 'Features'), T(50, 715, 'The QM3xxLV family replaces older parts. QM3xx devices are common.'), T(50, 700, 'Testdatenblatt, Werte erfunden.')]]
+    ok(!(await read(lv, 'QM339DR')).m.ok, 'Platzhalter im Text meint die Typen aus dem Titel')
+
+    ok(['EN62368-1', 'EN/EN62368-1', 'UL/EN/IEC62368-1', 'BS-EN55032', 'IEC61000-4-2', 'CISPR32', 'GB4943.1', 'TPTC004', 'MIL-STD-202', 'J-STD-020', 'AEC-Q200', '2026.09.04-A/7', '2023-05-17', '20-Nov-2026', '05/2024', 'V1.3', 'REV.2.1'].filter(w => !notAType(w)).join() === '05/2024', 'Normen und Datumsangaben sind keine Typen')
+    ok(['ULN2003', 'AS1117-3.3', 'ISO1540', 'EMC2101', 'EN5339', 'CAN1051', 'TIP31C', 'SAE800', 'V23105', 'KC857', '19-217/G7C-AN1P2/6T', 'CB1206', 'STD12NF06', 'BC547B', '74HC595'].every(w => !notAType(w)), 'echte Typen, die so ähnlich beginnen, bleiben Typen')
+    const norm: PageSpec[] = [[T(50, 760, 'EN/EN62368-1  EN55032  2026.09.04-A/7'), T(50, 745, 'QRM-05 series', 16), T(50, 730, 'AC-DC Power Module'), T(50, 715, 'Features'), T(50, 700, 'Testdatenblatt, Werte erfunden, nur zum Pruefen der Zuordnung.')], [T(50, 760, 'QRM-05-5  5V  1A'), T(50, 745, 'EN/EN62368-1')]]
+    ok((await read(norm, 'QRM-05-5')).m.ok && (await read(norm, 'QRM-05')).m.ok, 'Norm und Datum im Kopf stören nicht')
+    const rated: PageSpec[] = [[T(50, 760, 'QC856ALT1G Series', 16), T(50, 745, 'General Purpose Transistors'), T(50, 730, 'Features'), T(50, 600, 'MAXIMUM RATINGS', 12), ...row(585, [[50, 'QC856, SQC856'], [250, '-65']]), ...row(570, [[50, 'QC858, NQC858, QC859'], [250, '-30']]), T(50, 540, 'Testdatenblatt, Werte erfunden, nur zum Pruefen der Zuordnung.')]]
+    ok((await read(rated, 'QC859CLT1G')).m.ok && !(await read(rated, 'QC846ALT1G')).m.ok, 'Typ mit eigener Zeile in den Grenzwerten gehört zum Blatt')
+
+    const left = await readSheet(lib, miniPdf(reg('QO3400A')), [{ key: 'A', mpn: 'QO3400A' }, { key: 'B', mpn: 'QO3401A' }]), pages = left.texts.map(t => ({ ...t, text: t.text + '\nThe P-channel QO3401A, the QO3401A and the QO3401A have the same footprint as this device.' }))
+    ok(matchSheet({ mpn: 'QO3400A' }, pages, 'QO3401A').ok && !matchSheet({ mpn: 'QO3401A' }, pages, 'QO3401A').ok && !matchSheet({ mpn: 'QO3401A' }, pages, 'QO3401A datasheet').ok, 'übrig gebliebener Dokumenttitel eines verwandten Typs zählt nicht')
+    const many = left.texts.map(t => ({ ...t })); ok(matchSheet({ mpn: 'QO3400A' }, many, 'QO3400A, QO3400B MOSFET').ok, 'Dokumenttitel mit Fassungen desselben Typs zählt')
+
+    const w: PageSpec[] = [[T(50, 760, '1Q4148W', 16), T(50, 745, 'Fast Switching Diode'), T(50, 730, 'Features'), T(50, 715, 'Testdatenblatt, Werte erfunden. 1Q4148W im Gehaeuse SOD-123.'), ...table(600, 'Thermal Characteristics', [['RthJA', 'Thermal Resistance Junction to Ambient', '', '', '', '315', '\xB0C/W']])]]
+    const wire = await read(w, '1Q4148'), chip = await read(w, '1Q4148', { pkg: 'SOD-123' }), own = await read(w, '1Q4148W-7-F')
+    ok(wire.m.ok && !!wire.m.match.open && !wire.v.length && chip.m.ok && !chip.m.match.open, 'andere Bauform im Titel (W): keine Werte für das bedrahtete Teil, es sei denn, das Projekt hat genau diese Bauform')
+    ok(own.m.ok && own.m.match.open === '7-F', 'Bestellzusatz eines anderen Herstellers: offen')
+    const dio = w.map(p => [...p, T(50, 40, 'Diodes Incorporated')]); ok((await read(dio, '1Q4148W-7-F')).m.ok && !(await read(dio, '1Q4148W-7-F') as { m: { match: { open?: string } } }).m.match.open, 'beim eigenen Hersteller nicht')
+
+    const neg: PageSpec[] = [[T(50, 760, 'QXR77', 16), T(50, 745, 'Regler'), T(50, 730, 'Testdatenblatt, Werte erfunden, nur zum Pruefen der Zuordnung.'), ...table(700, 'Electrical Characteristics', [['VDD', 'Supply voltage', '', '-0.3', '', '4.0', 'V'], ['ICC', 'Operating supply current', 'fIN = 20 kHz', '', '', '600', 'uA']])]]
+    const nv = (await read(neg, 'QXR77')).v; ok(!nv.some(v => v.q === 'vin' || v.q === 'iq'), `Grenzwert ab -0,3 V ist kein Betriebsbereich, Strom beim Schalten kein Ruhestrom (${nv.map(v => v.q).join()})`)
+  }
+
   console.log('Werte lesen')
   {
     const { v } = await read(fet(), 'QX3400'), r10 = val(v, 'rds_on', 'VGS=10V'), r45 = val(v, 'rds_on', 'VGS=4.5V')
@@ -218,6 +250,7 @@ try {
   const web = https.createServer({ key, cert }, (q, r) => {
     seen.push(q.url!); agents.add(String(q.headers['user-agent'])); now++; most = Math.max(most, now); r.on('close', () => now--)
     const go = (loc: string) => { r.writeHead(302, { location: loc }); r.end() }, u = q.url!.split('?')[0]
+    if (u === '/schwester.pdf' || u === '/richtig.pdf') { r.writeHead(200); r.end(u === '/richtig.pdf' ? miniPdf(reg('QXC393')) : miniPdf(reg('QXC393A'))); return }
     if (u === '/fet.pdf' || u === '/langsam.pdf') { setTimeout(() => { r.writeHead(200, { 'content-type': 'application/pdf' }); r.end(PDF) }, u === '/langsam.pdf' ? 150 : 0); return }
     if (u === '/weiter') return go('/fet.pdf')
     if (u === '/heim') return go('https://192.168.1.1/fet.pdf')
@@ -270,6 +303,24 @@ try {
     ok(seen.length === n && t.state === 'fehlt' && t.offers?.some(o => o.kind === 'adresse' && o.text === spy.url) === true, 'fremde Adresse im Projekt: kein Abruf beim Öffnen, sondern ein Knopf mit der ganzen Adresse')
     const [t2] = await once(seek('g2', { allowed: undefined }), [spy]); ok(seen.length === n && t2.state === 'fehlt', 'auch eine Weiterleitung führt nicht von selbst auf fremde Rechner')
     g.ensure([spy], true, spy.url); await g.done(); ok(seen.length === n + 1 && g.status([spy]).have === 1, 'nach dem Klick wird sie geladen')
+  }
+
+  console.log('Ein besseres Blatt ersetzt ein schlechteres')
+  {
+    // Nur eine Fassung mit A im Titel: Ausführung offen
+    const p = part('QXC393'), weakPdf = miniPdf(reg('QXC393A')), good = miniPdf(reg('QXC393'))
+    for (const turn of [[weakPdf, good], [good, weakPdf]]) {
+      const l = loader('t' + (turn[0] === good)), took: number[] = []; for (const b of turn) took.push((await l.importPdf(b, 'blatt.pdf', [p])).taken.length)
+      const r = l.store.get('QXC393')!; ok(r.match?.level === 'genau' && !r.match.open && r.values!.length > 0 && took.join() === (turn[0] === good ? '1,0' : '1,1'), `hineingezogen, ${turn[0] === good ? 'richtiges zuerst' : 'Schwesterblatt zuerst'}: Das richtige gilt`)
+    }
+    const again = await loader('ttrue').importPdf(weakPdf, 'blatt.pdf', [p]); ok(!again.taken.length && /schon ein/.test(again.why ?? ''), `Grund genannt (${again.why})`)
+    const l = loader('u', { QXC393: '/schwester.pdf' }, { makerUrls: () => [base + '/richtig.pdf'] }), [s] = await once(l, [p]); ok(s.match?.level === 'genau' && !s.match.open && s.url === base + '/richtig.pdf', 'von selbst geladen: Nach einem Schwesterblatt sucht BoardLab weiter')
+    const o = loader('v', { QXC393: '/schwester.pdf' }), [x] = await once(o, [p]), n = seen.length; ok(x.state === 'da' && !!x.match?.open && x.values === 0, 'gibt es nichts Besseres, bleibt es als offen stehen, ohne Werte')
+    await once(o, [p]); ok(seen.length === n, 'und wird nicht bei jedem Öffnen neu gesucht')
+    // Stand einer älteren Fassung: von Hand geladen, passt nach heutiger Regel nicht mehr
+    const old = loader('w'); await old.importPdf(weakPdf, 'blatt.pdf', [part('QPS7777')], 'QPS7777', true); const rec = old.store.get('QPS7777')!; old.store.put({ ...rec, reader: 1, match: { level: 'reihe', found: 'QPS', page: 1 } }); await once(old, [part('QPS7777')])
+    ok(old.store.get('QPS7777')?.state === 'fehlt', 'früher falsch zugeordnetes Blatt gibt den Platz beim erneuten Lesen frei')
+    old.store.put({ ...rec, reader: 1 }); await once(old, [part('QPS7777')]); ok(old.store.get('QPS7777')?.match?.level === 'nutzer', 'eine ausdrückliche Zuordnung des Nutzers bleibt')
   }
 
   console.log('Vom Nutzer hineingezogen')
