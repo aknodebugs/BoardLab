@@ -72,11 +72,12 @@ try {
     put(file(p), '{ "mcpServers": { '); const bad = await connectClaude('antigravity', p, want, ''); ok(!bad.ok && read(file(p)) === '{ "mcpServers": { ', 'kaputte Datei: nichts geändert')
     const off = profile(); put(file(off), JSON.stringify({ mcpServers: { boardlab: { ...want, disabled: true, timeoutSeconds: 60 } } })); mkdirSync(join(off.home, '.gemini', 'antigravity'), { recursive: true })
     const o = (await claudeStatus(off, want)).antigravity, on = await connectClaude('antigravity', off, want, o.entry), e = json(file(off)).mcpServers.boardlab
-    ok(o.state === 'old' && on.ok && e.disabled === undefined && e.timeoutSeconds === 60, 'abgeschalteter Eintrag wird wieder eingeschaltet, eigene Wartezeit bleibt')
+    ok(o.state === 'off' && on.ok && e.disabled === undefined && e.timeoutSeconds === 60, 'abgeschalteter Eintrag wird wieder eingeschaltet, eigene Wartezeit bleibt')
     const older = profile(), was = put(join(older.home, '.gemini', 'antigravity', 'mcp_config.json'), '{}')
     ok((await connectClaude('antigravity', older, want, '')).ok && !!json(was).mcpServers.boardlab && !!json(file(older)).mcpServers.boardlab, 'ältere Fassung mit eigener Datei: beide Stellen')
     ok(JSON.stringify(JSON.parse(snippet(want)).mcpServers.boardlab) === JSON.stringify(want), 'Abschnitt für andere Programme ist gültiges JSON mit demselben Startbefehl')
-    ok(aiName('antigravity-client') === 'Antigravity' && aiName('claude-ai') === 'Claude' && aiName('') === 'Claude' && nameAi('Claudes Stand: Claude wartet, Claude Code und Claude-Abo bleiben.', 'Antigravity') === 'Antigravitys Stand: Antigravity wartet, Claude Code und Claude-Abo bleiben.', 'die Oberfläche nennt das Programm, das wirklich arbeitet')
+    ok(aiName('antigravity-client') === 'Antigravity' && aiName('claude-ai') === 'Claude' && aiName('codex-mcp-client') === 'Codex' && aiName('gemini-cli-mcp-client') === 'Gemini' && aiName('Visual Studio Code') === 'Copilot' && nameAi('{KI} wartet. Der Stand von {KI} bleibt, Claude Code auch.', 'Antigravity') === 'Antigravity wartet. Der Stand von Antigravity bleibt, Claude Code auch.', 'die Oberfläche nennt das Programm, das wirklich arbeitet')
+    ok(aiName('') === 'KI' && nameAi('{KI} wartet. Der Stand von {KI} bleibt, dann kann {KI} weiter. {KI} liest: {KI} fragt.', aiName('')) === 'Die KI wartet. Der Stand von der KI bleibt, dann kann die KI weiter. Die KI liest: Die KI fragt.', 'ohne Namen heißt es „die KI“, nicht Claude')
     ok(aiName(' Mein\n\u202eProgramm ') === 'Mein Programm' && aiName('x'.repeat(200)).length === 30, 'fremder Programmname: ohne Steuerzeichen und kurz')
   }
 

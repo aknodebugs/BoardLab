@@ -1,0 +1,17 @@
+/* Fenster „KI verbinden": eine Zeile je Programm, Einzelheiten zum Aufklappen */
+.kibar { display: flex; align-items: end; justify-content: space-between; gap: 10px; margin: 14px 0 8px; }
+.dlg .kibar h3 { margin: 0; }
+.kidlg .advice { margin: 0; } .kidlg > .advice { margin: 8px 0; }
+.kirow { display: flex; flex-direction: column; gap: 6px; padding: 10px 12px; margin: 0 0 8px; background: var(--panel2); border: 1px solid var(--line); border-radius: 10px; min-width: 0; }
+.kihead { display: flex; align-items: center; justify-content: space-between; gap: 8px 12px; flex-wrap: wrap; }
+.kiname { min-width: 0; }
+.kibtns { display: flex; gap: 8px; flex-wrap: wrap; }
+.kimore { font-size: 12px; } .kimore > summary { cursor: pointer; color: var(--dim); }
+.kidlg .kimore .hint { margin: 5px 0 2px; }
+.kidlg > .kimore { margin: 8px 2px; }
+.kidlg code { display: block; font-size: 11.5px; overflow-wrap: anywhere; user-select: text; }
+.kidir { display: flex; gap: 6px; align-items: center; overflow-wrap: anywhere; } .kidir > span { flex: 1; min-width: 0; }
+.kigone { margin: 8px 0; line-height: 1.45; } .kigone b { display: block; } .kigone span { color: var(--dim); }
+.kiways { gap: 10px; align-items: start; }
+.kiways > .selcard { margin: 0; display: flex; flex-direction: column; gap: 8px; min-width: 0; } .kiways > .selcard > .kibtns { margin-top: auto; }
+@media (max-width: 720px) { .kiways { grid-template-columns: 1fr; } }

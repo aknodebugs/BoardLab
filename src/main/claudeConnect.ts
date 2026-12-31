@@ -1,31 +1,34 @@
-// „KI verbinden (MCP)": trägt BoardLab als MCP-Server in die Claude-Desktop-App, in Claude Code und in Antigravity ein, zeigt den Stand,
-// prüft die Verbindung und nimmt den Eintrag wieder heraus. Reines Node ohne Electron, damit es sich mit erfundenen
-// Profilordnern testen lässt (tests/claudeConnect.ts); die Anbindung an das Fenster steht in claudeIpc.ts.
+// „KI verbinden (MCP)": trägt BoardLab als MCP-Server in die gefundenen KI-Programme ein, zeigt den Stand, prüft die Verbindung und
+// nimmt den Eintrag wieder heraus. Welche Programme das sind und wie sie heißen, steht in net/kiProgramme.ts, wo ihre Einstellungen
+// liegen und wie sie geschrieben sind, unten in APP. Reines Node ohne Electron, damit es sich mit erfundenen Profilordnern testen
+// lässt (tests/claudeConnect.ts, tests/kiProgramme.ts); die Anbindung an das Fenster steht in claudeIpc.ts.
 //
 // Grundsätze:
 //  – In den Einstellungen dieser Programme wird nur der Eintrag „boardlab" angefasst. Alles andere bleibt Zeichen für Zeichen stehen
 //    (der Text wird bearbeitet, nicht neu geschrieben); vor jeder Änderung liegt die alte Datei mit Datum daneben.
-//  – Ist die Datei kein gültiges JSON, wird nichts geschrieben, sondern gesagt, wo der Fehler steckt.
+//  – Ist die Datei nicht gültig (JSON, bei Codex TOML), wird nichts geschrieben, sondern gesagt, wo der Fehler steckt.
 //  – Ein vorhandener Eintrag wird nur ersetzt, wenn der Nutzer genau diesen gesehen hat (seen).
 //  – Claude Code bekommt den Eintrag über seine eigene Kommandozeile; die Datei dahinter wird hier nur gelesen.
 import { constants } from 'node:fs'
 import { randomUUID } from 'node:crypto'
 import { copyFile, mkdir, open, readFile, readdir, realpath, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { spawn, type ChildProcess } from 'node:child_process'
-import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
+import { basename, dirname, extname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { cleanEnv } from '../assistant/claude'
 import { isFile, killTree, launchSpec, onPath, startProgram, stopProgram } from '../net/programs'
+import { CLIENT, CLIENT_IDS, type ClientId } from '../net/kiProgramme'
 import { writeAtomic } from './atomic'
+import { editToml, readToml, TomlError, TomlForm, TomlRaw } from './tomlEdit'
 
 export const ENTRY_NAME = 'boardlab'
 /** Steht hinter dem Server-Skript. Die Update-Funktion zählt Prozesse mit --type= nicht als offenes Fenster (net/programs.ts, windowsByCommand). */
 export const PROCESS_MARK = '--type=boardlab-mcp'
 
 export interface ServerEntry { command: string; args: string[]; env?: Record<string, string> }
-/** free = kein Eintrag, ok = genau dieses BoardLab, weak = dieses BoardLab, aber ohne Vermittler (die Verbindung endet bei jedem Update), broken = der Eintrag stimmt, aber das Programm darin fehlt, old = anderes/älteres BoardLab, foreign = ganz etwas anderes, blocked = Datei nicht lesbar */
-export type LinkState = 'free' | 'ok' | 'weak' | 'broken' | 'old' | 'foreign' | 'blocked'
-export type ClientId = 'desktop' | 'code' | 'antigravity'
+/** free = kein Eintrag, ok = genau dieses BoardLab, weak = dieses BoardLab, aber ohne Vermittler (die Verbindung endet bei jedem Update), broken = der Eintrag stimmt, aber das Programm darin fehlt, off = dieses BoardLab, im Programm aber abgeschaltet, old = anderes/älteres BoardLab, foreign = ganz etwas anderes, blocked = Datei nicht lesbar */
+export type LinkState = 'free' | 'ok' | 'weak' | 'broken' | 'off' | 'old' | 'foreign' | 'blocked'
+export type { ClientId }
 /** Programme, deren Einstellungsdatei BoardLab selbst ändert (Claude Code bekommt den Eintrag über seine Kommandozeile) */
 type FileClient = Exclude<ClientId, 'code'>
 export interface ClientStatus {
@@ -40,10 +43,7 @@ export interface ClientStatus {
   /** Ordner, in die der eingetragene Server schreiben darf (src/mcp/files.ts); der erste gilt für neue Dateien */
   dirs: string[]
 }
-export interface ClaudeStatus {
-  desktop: ClientStatus
-  code: ClientStatus
-  antigravity: ClientStatus
+export interface ClaudeStatus extends Record<ClientId, ClientStatus> {
   /** Startbefehl, der eingetragen würde */
   launch: string
   /** warum sich gerade nichts eintragen lässt (z. B. Server fehlt im Programmordner) */
@@ -54,7 +54,7 @@ export interface ClaudeStatus {
 export interface ConnectResult { ok: boolean; /** Eintrag wirklich geändert */ changed?: boolean; text: string; next?: string; backups: string[]; notes: string[] }
 export interface TestResult { ok: boolean; tools: number; ms: number; text: string }
 
-/** Wo Claude auf diesem Rechner liegt. Für Tests frei setzbar. */
+/** Wo die Programme auf diesem Rechner liegen. Für Tests frei setzbar. */
 export interface Places {
   env: NodeJS.ProcessEnv
   home: string
@@ -166,20 +166,20 @@ export function judgeEntry(v: unknown, want: ServerEntry): LinkState {
   if (!isObj(v)) return 'foreign'
   const args = strings(v.args), env = isObj(v.env) ? v.env : {}
   const same = typeof v.command === 'string' && samePath(v.command, want.command) && args.length === want.args.length && args.every((a, i) => samePath(a, want.args[i])) &&
-    Object.entries(want.env ?? {}).every(([k, x]) => String(env[k]) === x) && v.disabled !== true
-  return same ? 'ok' : isBoardLab(v) ? 'old' : 'foreign'
+    Object.entries(want.env ?? {}).every(([k, x]) => String(env[k]) === x)
+  return same ? v.disabled === true || v.enabled === false ? 'off' : 'ok' : isBoardLab(v) ? 'old' : 'foreign'
 }
 /** Wie judgeEntry; direct = Eintrag dieses BoardLab ohne Vermittler, falls es einen gibt */
 const judge = (v: unknown, want: ServerEntry, direct?: ServerEntry): LinkState => {
   const s = judgeEntry(v, want)
-  if (s === 'old' && direct && judgeEntry(v, direct) === 'ok') return 'weak'
+  if (s === 'old' && direct) { const d = judgeEntry(v, direct); if (d === 'ok' || d === 'off') return d === 'ok' ? 'weak' : 'off' }
   return s === 'ok' && direct && want.command !== direct.command && !isFile(want.command) ? 'broken' : s
 }
 /** Neuer Eintrag. War der alte schon ein BoardLab, bleiben eigene Zusätze des Nutzers (z. B. BOARDLAB_LIB) erhalten. */
 export function mergeEntry(old: unknown, want: ServerEntry): Raw {
   if (!isObj(old) || !isBoardLab(old)) return { ...want }
   const { ELECTRON_RUN_AS_NODE: _drop, ...env } = isObj(old.env) ? old.env : {}
-  const { command: _c, args: _a, env: _e, disabled: _d, ...rest } = old, all = { ...env, ...want.env }
+  const { command: _c, args: _a, env: _e, disabled: _d, enabled: _n, ...rest } = old, all = { ...env, ...want.env }
   return { command: want.command, args: want.args, ...(Object.keys(all).length ? { env: all } : {}), ...rest }
 }
 
@@ -256,6 +256,26 @@ export function jsonBreak(t: string): number {
   gap()
   return good && i === t.length ? -1 : i
 }
+/** Kommentare durch Leerzeichen ersetzen. Die Länge bleibt gleich, darum gelten alle gefundenen Stellen auch im ursprünglichen Text. */
+function noComments(t: string): string {
+  let out = ''
+  for (let i = 0; i < t.length;) {
+    let e = i + 1
+    const line = t.startsWith('//', i), block = t.startsWith('/*', i)
+    if (t[i] === '"') { while (e < t.length && t[e] !== '"' && t[e] !== '\n') e += t[e] === '\\' ? 2 : 1; e++ } else if (line || block) {
+      e = line ? t.indexOf('\n', i) : t.indexOf('*/', i + 2) + 2
+      if (line && e < 0) e = t.length
+      // ein offener Kommentar bleibt stehen und wird als Fehler gemeldet
+      if (block && e < 2) return out + t.slice(i)
+    }
+    const part = t.slice(i, e)
+    out += line || block ? part.replace(/[^\r\n]/g, ' ') : part
+    i = e
+  }
+  return out
+}
+/** Dazu das Komma hinter dem letzten Wert: Manche Programme erlauben beides in ihren Einstellungen (Gemini CLI, VS Code) */
+export const plainJson = (t: string): string => noComments(t).replace(/"(?:[^"\\\n]|\\.)*"|,(?=\s*[}\]])/g, m => m === ',' ? ' ' : m)
 /** Fehlerstelle mit Zeile und Zeichen für den Nutzer */
 function jsonProblem(text: string): string {
   const pos = jsonBreak(text)
@@ -263,8 +283,9 @@ function jsonProblem(text: string): string {
   const before = text.slice(0, pos).split('\n')
   return `Die Datei ist kein gültiges JSON (Fehler bei Zeile ${before.length}, Zeichen ${before[before.length - 1].length + 1}; oft fehlt dort oder kurz davor ein Komma oder eine Klammer).`
 }
-/** Text prüfen: gültiges JSON, oben ein Objekt, mcpServers (falls da) ein Objekt. Leerer Text gilt als leere Einstellungen. */
-export function parseConfig(text: string): Raw {
+/** Text prüfen: gültiges JSON, oben ein Objekt, mcpServers (falls da) ein Objekt. Leerer Text gilt als leere Einstellungen. comments = Kommentare sind dort erlaubt */
+export function parseConfig(text: string, comments = false): Raw {
+  if (comments) text = plainJson(text)
   if (!text.trim()) return {}
   let j: unknown
   try { j = JSON.parse(text) } catch { throw new ConfigError(jsonProblem(text)) }
@@ -275,7 +296,8 @@ export function parseConfig(text: string): Raw {
 const lastOf = (l: Member[], key: string) => l.filter(m => m.key === key).pop()
 
 /** Eintrag name unter mcpServers setzen (entry) oder entfernen (undefined). Alles andere bleibt Zeichen für Zeichen gleich. */
-export function editConfig(text: string, name: string, entry: Raw | undefined): string {
+export function editConfig(text: string, name: string, entry: Raw | undefined, comments = false): string {
+  if (comments && plainJson(text) !== text) return editCommented(text, name, entry)
   const before = parseConfig(text)
   const servers = before.mcpServers as Raw | undefined
   if (entry === undefined && servers?.[name] === undefined) return text
@@ -316,8 +338,50 @@ export function editConfig(text: string, name: string, entry: Raw | undefined): 
   if (canon(parseConfig(out)) !== canon(want)) throw new ConfigError('Die Änderung ließ sich nicht sicher einsetzen.')
   return out
 }
+/** Wie editConfig für eine Datei mit Kommentaren: Jeder Kommentar bleibt an seiner Stelle. */
+function editCommented(text: string, name: string, entry: Raw | undefined): string {
+  const before = parseConfig(text, true), servers = before.mcpServers as Raw | undefined, eol = /\r\n/.test(text) ? '\r\n' : '\n'
+  if (entry === undefined && servers?.[name] === undefined) return text
+  let out = text, bare = '', marks = ''
+  /** bare: ohne Kommentare und überzählige Kommas, marks: nur ohne Kommentare */
+  const set = (t: string) => { out = t; bare = plainJson(t); marks = noComments(t) }
+  const cut = (from: number, to: number) => set(out.slice(0, from) + out.slice(to))
+  const root = () => bare.indexOf('{'), section = () => lastOf(membersOf(bare, root()).list, 'mcpServers')
+  set(text)
+  if (root() < 0) set(out + (out.endsWith('\n') ? '' : eol) + '{' + eol + '}' + eol)
+  const first = membersOf(bare, root()).list[0], unit = first && /^[ \t]+$/.exec(out.slice(out.lastIndexOf('\n', first.start) + 1, first.start))?.[0] || '  '
+  const show = (v: unknown, depth: number) => JSON.stringify(v, null, unit).replace(/\n/g, eol + unit.repeat(depth))
+  /** Ende der Zeile, wenn hinter at nur noch Leerraum und Kommentar kommt; sonst at */
+  const rest = (at: number) => { const n = out.indexOf('\n', at), end = n < 0 ? out.length : out[n - 1] === '\r' ? n - 1 : n; return marks.slice(at, end).trim() ? at : end }
+  const append = (open: number, key: string, v: unknown, depth: number) => {
+    const o = membersOf(bare, open), last = o.list[o.list.length - 1], comma = last ? marks.slice(last.valEnd, o.close).indexOf(',') : 0
+    const from = last ? last.valEnd + comma + 1 : open + 1, to = rest(from), close = !/^(?:\r?\n|$)/.test(out.slice(to, to + 2))
+    set(out.slice(0, from) + (comma < 0 ? ',' : '') + out.slice(from, to) + eol + unit.repeat(depth) + JSON.stringify(key) + ': ' + show(v, depth) + (close ? eol + unit.repeat(depth - 1) : '') + out.slice(to))
+  }
+  if (entry !== undefined) {
+    const sec = section(), own = sec && lastOf(membersOf(bare, sec.valStart).list, name)
+    if (!sec) append(root(), 'mcpServers', { [name]: entry }, 1)
+    else if (own) set(out.slice(0, own.valStart) + show(entry, 2) + out.slice(own.valEnd))
+    else append(sec.valStart, name, entry, 2)
+  } else for (;;) {
+    const o = membersOf(bare, section()!.valStart), i = o.list.findIndex(m => m.key === name), own = o.list[i], prev = o.list[i - 1]
+    if (!own) break
+    const after = marks.slice(own.valEnd, o.list[i + 1]?.start ?? o.close).indexOf(',')
+    let from = own.start, to = after < 0 ? own.valEnd : own.valEnd + after + 1
+    // die Zeile ganz herausnehmen, wenn sonst nichts darauf steht
+    const line = out.lastIndexOf('\n', from - 1) + 1, left = /^[ \t]*\r?\n/.exec(out.slice(to))
+    if (!out.slice(line, from).trim() && left) { from = line; to += left[0].length }
+    cut(from, to)
+    // stand er am Ende, ohne eigenes Komma, ist das davor jetzt überflüssig
+    if (after < 0 && prev) { const c = marks.indexOf(',', prev.valEnd); cut(c, c + 1) }
+  }
+  const others = { ...servers }; delete others[name]
+  const want = { ...before, mcpServers: { ...others, ...(entry !== undefined ? { [name]: entry } : {}) } }
+  if (canon(parseConfig(out, true)) !== canon(want)) throw new ConfigError('Die Änderung ließ sich nicht sicher einsetzen.')
+  return out
+}
 /** JSON mit sortierten Schlüsseln, zum Vergleichen */
-const canon = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => isObj(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x)
+const canon = (v: unknown): string => JSON.stringify(v, (_k, x: unknown) => x instanceof TomlRaw ? { toml: x.toml } : isObj(x) ? Object.fromEntries(Object.entries(x).sort(([a], [b]) => (a < b ? -1 : 1))) : x)
 
 // ---------------------------------------------------------------- Dateien der Claude-Desktop-App
 
@@ -352,26 +416,83 @@ export async function antigravityFiles(p: Places): Promise<string[]> {
   const before = join(base, 'antigravity', 'mcp_config.json')
   return [join(base, 'config', 'mcp_config.json'), ...(await exists(before) ? [before] : [])]
 }
-const APP: Record<FileClient, { files: (p: Places) => Promise<string[]>; missing: string; into: string; from: string; restart: string }> = {
-  desktop: {
-    files: desktopFiles, missing: 'Die Claude-Desktop-App wurde auf diesem Rechner nicht gefunden.', into: 'in der Claude-Desktop-App', from: 'aus der Claude-Desktop-App',
-    restart: 'Beende jetzt die Claude-Desktop-App ganz (Rechtsklick auf das Claude-Symbol unten rechts neben der Uhr, dann „Beenden") und starte sie neu.'
-  },
-  antigravity: {
-    files: antigravityFiles, missing: 'Antigravity wurde auf diesem Rechner nicht gefunden.', into: 'in Antigravity', from: 'aus Antigravity',
-    restart: 'Beende jetzt Antigravity ganz und starte es neu. Beim ersten Gebrauch fragt Antigravity, ob es die Werkzeuge von BoardLab benutzen darf.'
-  }
-}
-/** Antigravity bricht ein Werkzeug sonst nach 3 Minuten ab; große Platinen zu verlegen dauert länger */
-const ANTIGRAVITY_SECONDS = 1800
+/** Ist eines der Zeichen da, dass jemand das Programm benutzt? */
+const any = async (list: string[]) => (await Promise.all(list.map(exists))).some(Boolean)
+const programs = (p: Places) => join(p.env.LOCALAPPDATA || join(p.home, 'AppData', 'Local'), 'Programs')
+/** Installiert für alle Benutzer */
+const shared = (p: Places) => Object.entries(p.env).flatMap(([k, d]) => /^(ProgramFiles|ProgramW6432)$/i.test(k) && d ? [d] : [])
+/** Programm der Kommandozeile im Suchpfad; npm legt unter Windows eine .cmd an */
+const inPath = (p: Places, name: string) => !!onPath(process.platform === 'win32' ? [name + '.exe', name + '.cmd'] : [name], p.env)
+/** Eigener Ort laut Anleitung des Herstellers, sonst der übliche */
+const place = (v: string | undefined, usual: string) => v?.trim() && isAbsolute(v.trim()) ? v.trim() : usual
 
-interface Loaded { file: string; bytes: Buffer | null; text: string; bom: boolean; json: Raw }
-async function load(file: string): Promise<Loaded> {
+/** ChatGPT-Desktop-App, Codex und die Editor-Erweiterung teilen sich ~/.codex/config.toml (CODEX_HOME verlegt den Ordner) */
+export async function codexFiles(p: Places): Promise<string[]> {
+  const dir = place(p.env.CODEX_HOME, join(p.home, '.codex')), pkgs = await readdir(join(p.env.LOCALAPPDATA || join(p.home, 'AppData', 'Local'), 'Packages')).catch(() => [] as string[])
+  return pkgs.some(n => /^OpenAI\.(ChatGPT|Codex)/i.test(n)) || inPath(p, 'codex') || await exists(dir) ? [join(dir, 'config.toml')] : []
+}
+/** ~/.gemini allein genügt nicht als Zeichen: Den Ordner legt auch Antigravity an */
+export async function geminiFiles(p: Places): Promise<string[]> {
+  const file = join(place(p.env.GEMINI_CLI_HOME, p.home), '.gemini', 'settings.json')
+  return inPath(p, 'gemini') || await exists(file) ? [file] : []
+}
+/** Copilot in VS Code und in der Kommandozeile: ~/.copilot/mcp-config.json. Das ältere mcp.json im Profil von VS Code bleibt unberührt. */
+export async function vscodeFiles(p: Places): Promise<string[]> {
+  const dir = place(p.env.COPILOT_HOME, join(p.home, '.copilot')), names = ['Microsoft VS Code', 'Microsoft VS Code Insiders']
+  return inPath(p, 'copilot') || inPath(p, 'code') || await any([dir, ...[programs(p), ...shared(p)].flatMap(d => names.map(n => join(d, n)))]) ? [join(dir, 'mcp-config.json')] : []
+}
+export async function cursorFiles(p: Places): Promise<string[]> {
+  const dir = join(p.home, '.cursor')
+  return inPath(p, 'cursor') || await any([dir, ...[programs(p), ...shared(p)].map(d => join(d, 'cursor'))]) ? [join(dir, 'mcp.json')] : []
+}
+/** LM Studio merkt sich seinen Ordner in ~/.lmstudio-home-pointer; ältere Fassungen lagen in ~/.cache/lm-studio (findLMStudioHome in lmstudio-js) */
+export async function lmstudioFiles(p: Places): Promise<string[]> {
+  const usual = join(p.home, '.lmstudio'), old = join(p.home, '.cache', 'lm-studio'), told = (await readFile(join(p.home, '.lmstudio-home-pointer'), 'utf8').catch(() => '')).trim()
+  const dir = told && isAbsolute(told) && await exists(told) ? told : await exists(old) ? old : usual
+  return await any([dir, ...[programs(p), ...shared(p)].flatMap(d => ['LM Studio', 'lm-studio'].map(n => join(d, n)))]) ? [join(dir, 'mcp.json')] : []
+}
+
+/** json = streng, jsonc = Kommentare erlaubt, toml = Codex */
+type Form = 'json' | 'jsonc' | 'toml'
+const SECTION: Record<Form, string> = { json: 'mcpServers', jsonc: 'mcpServers', toml: 'mcp_servers' }
+/**
+ * Große Platinen zu verlegen dauert länger, als manche Programme auf ein Werkzeug warten (Codex 60 s, Antigravity 3 min, Gemini CLI
+ * 10 min laut Anleitung). Vorgegeben wird eine halbe Stunde; eine eigene Angabe des Nutzers bleibt.
+ */
+const WAIT_S = 1800
+/** own: Angaben, die nur dieses Programm kennt; gesetzt werden sie nur, wo noch nichts steht */
+const APP: Record<FileClient, { files: (p: Places) => Promise<string[]>; form: Form; own: Raw }> = {
+  desktop: { files: desktopFiles, form: 'json', own: {} },
+  antigravity: { files: antigravityFiles, form: 'json', own: { timeoutSeconds: WAIT_S } },
+  // Zum Starten gibt Codex sonst nur 10 s; ein Virenscanner braucht beim ersten Mal länger
+  codex: { files: codexFiles, form: 'toml', own: { startup_timeout_sec: 60, tool_timeout_sec: WAIT_S } },
+  gemini: { files: geminiFiles, form: 'jsonc', own: { timeout: WAIT_S * 1000 } },
+  vscode: { files: vscodeFiles, form: 'jsonc', own: { type: 'stdio', tools: ['*'] } },
+  cursor: { files: cursorFiles, form: 'jsonc', own: { type: 'stdio' } },
+  lmstudio: { files: lmstudioFiles, form: 'jsonc', own: { timeout: WAIT_S * 1000 } }
+}
+const FILE_IDS = CLIENT_IDS.filter((id): id is FileClient => id !== 'code')
+const absent = (id: ClientId) => `${CLIENT[id].name}: auf diesem Rechner nicht gefunden.`
+
+interface Loaded { file: string; form: Form; bytes: Buffer | null; text: string; bom: boolean; root: Raw }
+/** Text lesen; jeder Fehler wird zu einer Meldung für den Nutzer */
+function parse(text: string, form: Form): Raw {
+  if (form !== 'toml') return parseConfig(text, form === 'jsonc')
+  let root: Raw
+  try { root = readToml(text).root } catch (e) { throw e instanceof TomlError ? new ConfigError(e.message) : e }
+  if (root[SECTION.toml] !== undefined && !isObj(root[SECTION.toml])) throw new ConfigError(`Der Abschnitt „${SECTION.toml}“ in der Datei hat eine unbekannte Form.`)
+  return root
+}
+function change(l: Loaded, entry: Raw | undefined): string {
+  if (l.form !== 'toml') return editConfig(l.text, ENTRY_NAME, entry, l.form === 'jsonc')
+  try { return editToml(l.text, SECTION.toml, ENTRY_NAME, entry) } catch (e) { throw e instanceof TomlForm || e instanceof TomlError ? new ConfigError(e.message) : e }
+}
+async function load(file: string, form: Form = 'json'): Promise<Loaded> {
   // Eine Verknüpfung (Symlink) nicht durch eine gewöhnliche Datei ersetzen
   file = await realpath(file).catch(() => file)
   let bytes: Buffer
   try { bytes = await readFile(file) } catch (e) {
-    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { file, bytes: null, text: '', bom: false, json: {} }
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return { file, form, bytes: null, text: '', bom: false, root: {} }
     throw new ConfigError(`Die Datei lässt sich nicht lesen (${(e as NodeJS.ErrnoException).code ?? 'Fehler'}).`)
   }
   let text: string
@@ -379,9 +500,9 @@ async function load(file: string): Promise<Loaded> {
   const bom = text.startsWith('\uFEFF')
   if (bom) text = text.slice(1)
   if (text.includes('\0')) throw new ConfigError('Die Datei ist nicht als UTF-8 gespeichert oder beschädigt.')
-  return { file, bytes, text, bom, json: parseConfig(text) }
+  return { file, form, bytes, text, bom, root: parse(text, form) }
 }
-const entryOf = (l: Loaded): unknown => (l.json.mcpServers as Raw | undefined)?.[ENTRY_NAME]
+const entryOf = (l: Loaded): unknown => (l.root[SECTION[l.form]] as Raw | undefined)?.[ENTRY_NAME]
 
 const sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
 /**
@@ -425,34 +546,34 @@ function alone<T>(file: string, run: () => Promise<T>): Promise<T> {
 
 const two = (n: number) => String(n).padStart(2, '0')
 const stamp = (d: Date) => `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}_${two(d.getHours())}-${two(d.getMinutes())}-${two(d.getSeconds())}`
-/** Sicherung <base>_Sicherung_<Datum>.json anlegen, ohne je eine ältere zu überschreiben */
-async function backupTo(base: string, now: Date, write: (to: string) => Promise<void>): Promise<string> {
+/** Sicherung <base>_Sicherung_<Datum>.json (oder .toml) anlegen, ohne je eine ältere zu überschreiben */
+async function backupTo(base: string, now: Date, write: (to: string) => Promise<void>, ext = '.json'): Promise<string> {
   for (let i = 1; ; i++) {
-    const to = `${base}_Sicherung_${stamp(now)}${i > 1 ? '-' + i : ''}.json`
+    const to = `${base}_Sicherung_${stamp(now)}${i > 1 ? '-' + i : ''}${ext}`
     try { await write(to); return to } catch (e) {
       if ((e as NodeJS.ErrnoException).code !== 'EEXIST' || i > 50) throw new ConfigError('Der alte Stand ließ sich nicht sichern, darum wurde nichts geändert: ' + (e as Error).message)
     }
   }
 }
-const backupOf = (file: string, now: Date) => backupTo(join(dirname(file), basename(file, '.json')), now, // nicht kopieren: Eine Kopie erbte die Rechte der Vorlage, und darin können Zugangsdaten anderer Programme stehen
-  async to => { try { await writeFile(to, await readFile(file), { mode: 0o600, flag: 'wx' }) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') await rm(to, { force: true }).catch(() => {}); throw e } })
+const backupOf = (file: string, now: Date) => backupTo(join(dirname(file), basename(file, extname(file))), now, // nicht kopieren: Eine Kopie erbte die Rechte der Vorlage, und darin können Zugangsdaten anderer Programme stehen
+  async to => { try { await writeFile(to, await readFile(file), { mode: 0o600, flag: 'wx' }) } catch (e) { if ((e as NodeJS.ErrnoException).code !== 'EEXIST') await rm(to, { force: true }).catch(() => {}); throw e } }, extname(file))
 
 /** Eine Einstellungsdatei ändern: lesen, prüfen, sichern, tauschen, nachlesen */
-function changeFile(file: string, seen: string, edit: (old: unknown) => Raw | undefined, now: Date): Promise<{ backup?: string; changed: boolean; bom: boolean }> {
+function changeFile(file: string, form: Form, seen: string, edit: (old: unknown) => Raw | undefined, now: Date): Promise<{ backup?: string; changed: boolean; bom: boolean }> {
   return alone(file, async () => {
-    const l = await load(file), old = entryOf(l)
+    const l = await load(file, form), old = entryOf(l)
     if (old !== undefined && entryText(old) !== seen) throw new ConfigError('Der vorhandene Eintrag „boardlab" hat sich inzwischen geändert. Bitte neu ansehen und dann entscheiden.')
     const next = edit(old)
     if (canon(next) === canon(old) && !(l.bom && next)) return { changed: false, bom: false }
-    const text = canon(next) === canon(old) ? l.text : editConfig(l.text, ENTRY_NAME, next)
+    const text = canon(next) === canon(old) ? l.text : change(l, next)
     const backup = l.bytes ? await backupOf(l.file, now) : undefined
-    // Hat Claude (oder ein Editor) dazwischen geschrieben, gilt dessen Stand – nicht der eben gelesene
+    // Hat das Programm (oder ein Editor) dazwischen geschrieben, gilt dessen Stand – nicht der eben gelesene
     const again = await readFile(l.file).catch(() => null)
     if (!!again !== !!l.bytes || (again && l.bytes && !again.equals(l.bytes))) throw new ConfigError('Ein anderes Programm hat die Datei gerade geändert. Es wurde nichts überschrieben, bitte noch einmal versuchen.')
     // Die unsichtbare Kennung am Dateianfang (BOM) bleibt weg: JSON.parse in Node nimmt sie nicht an
     for (let i = 0; ; i++) {
       try { await writeAtomic(l.file, text); break } catch (e) {
-        // Virenscanner oder Claude lesen gerade: kurz warten
+        // Virenscanner oder das Programm selbst lesen gerade: kurz warten
         if (i < 5 && /^(EPERM|EACCES|EBUSY)$/.test((e as NodeJS.ErrnoException).code ?? '')) { await sleep(200); continue }
         throw new ConfigError(`Die Datei lässt sich nicht schreiben (${(e as NodeJS.ErrnoException).code ?? (e as Error).message}). Ist sie schreibgeschützt oder in einem anderen Programm geöffnet?`)
       }
@@ -464,13 +585,19 @@ function changeFile(file: string, seen: string, edit: (old: unknown) => Raw | un
 
 // ---------------------------------------------------------------- Stand
 
-const WORST: LinkState[] = ['ok', 'weak', 'free', 'broken', 'old', 'foreign', 'blocked']
+const WORST: LinkState[] = ['ok', 'weak', 'free', 'broken', 'off', 'old', 'foreign', 'blocked']
+/** Die Gemini CLI kann Server in einer eigenen Liste erlauben oder sperren; dann hilft der Eintrag allein nicht */
+function geminiNotes(root: Raw): string[] {
+  const m = isObj(root.mcp) ? root.mcp : {}, shut = strings(m.excluded).includes(ENTRY_NAME) || Array.isArray(m.allowed) && !strings(m.allowed).includes(ENTRY_NAME)
+  return shut ? ['In den Einstellungen der Gemini CLI steht unter „mcp“ eine Liste erlaubter oder gesperrter Server, die BoardLab ausschließt. Diese Liste ändert BoardLab nicht.'] : []
+}
 async function fileStatus(id: FileClient, p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
   const files = await APP[id].files(p), seen = new Set<string>(), s: ClientStatus = { found: files.length > 0, state: files.length ? 'ok' : 'free', entry: '', files, notes: [], dirs: [usualDir(p)] }
   for (const f of files) {
     let state: LinkState
     try {
-      const v = entryOf(await load(f)); state = judge(v, want, direct)
+      const l = await load(f, APP[id].form), v = entryOf(l); state = judge(v, want, direct)
+      if (id === 'gemini') s.notes.push(...geminiNotes(l.root))
       if (v !== undefined) { if (!seen.size) s.dirs = dirsOf(v, p); seen.add(entryText(v)) }
     } catch (e) { state = 'blocked'; s.problem = `${(e as Error).message} Datei: ${f}` }
     if (WORST.indexOf(state) > WORST.indexOf(s.state)) s.state = state
@@ -483,7 +610,7 @@ async function fileStatus(id: FileClient, p: Places, want: ServerEntry, direct?:
 const codeFile = (p: Places) => join(p.env.CLAUDE_CONFIG_DIR || p.home, '.claude.json')
 async function codeEntry(p: Places): Promise<{ entry: unknown; local: number }> {
   const l = await load(codeFile(p))
-  const projects = isObj(l.json.projects) ? Object.values(l.json.projects) : []
+  const projects = isObj(l.root.projects) ? Object.values(l.root.projects) : []
   return { entry: entryOf(l), local: projects.filter(x => isObj(x) && isObj(x.mcpServers) && x.mcpServers[ENTRY_NAME] !== undefined).length }
 }
 async function codeStatus(p: Places, want: ServerEntry, direct?: ServerEntry): Promise<ClientStatus> {
@@ -498,14 +625,15 @@ async function codeStatus(p: Places, want: ServerEntry, direct?: ServerEntry): P
 }
 /** Einträge „boardlab" aller Programme; unlesbare Dateien zählen nicht */
 async function entriesOf(p: Places): Promise<Raw[]> {
-  const all = await Promise.all([...(await desktopFiles(p)), ...(await antigravityFiles(p))].map(f => load(f).then(entryOf, () => undefined)).concat(codeEntry(p).then(c => c.entry, () => undefined)))
+  const files = (await Promise.all(FILE_IDS.map(async id => (await APP[id].files(p)).map(f => [f, APP[id].form] as const)))).flat()
+  const all = await Promise.all([...files.map(([f, form]) => load(f, form).then(entryOf, () => undefined)), codeEntry(p).then(c => c.entry, () => undefined)])
   return all.filter(isObj)
 }
 export async function claudeStatus(p: Places, want: ServerEntry, bundle?: string, direct?: ServerEntry): Promise<ClaudeStatus> {
-  const [desktop, code, antigravity, size] = await Promise.all([fileStatus('desktop', p, want, direct), codeStatus(p, want, direct), fileStatus('antigravity', p, want, direct), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])
+  const [list, size] = await Promise.all([Promise.all(CLIENT_IDS.map(async id => [id, await (id === 'code' ? codeStatus(p, want, direct) : fileStatus(id, p, want, direct))] as const)), bundle ? stat(bundle).then(s => s.size, () => 0) : 0])
   // den Vermittler legt BoardLab erst beim Verbinden hin
   const problem = entryProblem(direct ?? want)
-  return { desktop, code, antigravity, launch: entryText(want), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
+  return { ...Object.fromEntries(list) as Record<ClientId, ClientStatus>, launch: entryText(want), ...(problem ? { launchProblem: problem } : {}), ...(size ? { bundle: { name: basename(bundle!), size } } : {}) }
 }
 
 // ---------------------------------------------------------------- Verbinden und trennen
@@ -526,15 +654,15 @@ export const setupText = (e: ServerEntry) => [
 ].join('\n')
 
 async function changeFiles(id: FileClient, p: Places, seen: string, edit: (old: unknown) => Raw | undefined) {
-  const files = await APP[id].files(p)
-  if (!files.length) throw new ConfigError(APP[id].missing)
+  const files = await APP[id].files(p), form = APP[id].form
+  if (!files.length) throw new ConfigError(absent(id))
   // Erst alle lesen: Ist eine davon nicht in Ordnung, bleibt auch die andere unberührt
-  const olds = await Promise.all(files.map(async f => entryOf(await load(f).catch(e => { throw e instanceof ConfigError ? new ConfigError(`${e.message} Es wurde nichts geändert. Datei: ${f}`) : e }))))
+  const olds = await Promise.all(files.map(async f => entryOf(await load(f, form).catch(e => { throw e instanceof ConfigError ? new ConfigError(`${e.message} Es wurde nichts geändert. Datei: ${f}`) : e }))))
   if ([...new Set(olds.filter(v => v !== undefined).map(entryText))].join('\n') !== seen) throw new ConfigError('Der vorhandene Eintrag „boardlab" hat sich inzwischen geändert. Bitte neu ansehen und dann entscheiden.')
   const backups: string[] = [], now = (p.now ?? (() => new Date()))()
   let changed = false, bom = false
   try {
-    for (const [i, f] of files.entries()) { const r = await changeFile(f, entryText(olds[i]), edit, now); if (r.backup) backups.push(r.backup); changed ||= r.changed; bom ||= r.bom }
+    for (const [i, f] of files.entries()) { const r = await changeFile(f, form, entryText(olds[i]), edit, now); if (r.backup) backups.push(r.backup); changed ||= r.changed; bom ||= r.bom }
   } catch (e) { return { failed: failure(e, backups), backups, changed, bom } }
   return { backups, changed, bom }
 }
@@ -554,7 +682,7 @@ export function runCli(p: Places, args: string[], timeout = 30000): Promise<{ co
 const cliText = (out: string) => out.replace(/\u001b\[[0-9;]*m/g, '').trim().slice(0, 300) || 'keine Meldung'
 
 async function changeCode(p: Places, seen: string, edit: (old: unknown) => Raw | undefined): Promise<ConnectResult & { changed: boolean }> {
-  if (!p.claudeExe) throw new ConfigError('Claude Code wurde auf diesem Rechner nicht gefunden.')
+  if (!p.claudeExe) throw new ConfigError(absent('code'))
   const { entry: old } = await codeEntry(p)
   if (entryText(old) !== seen) throw new ConfigError('Der vorhandene Eintrag „boardlab" hat sich inzwischen geändert. Bitte neu ansehen und dann entscheiden.')
   const next = edit(old), backups: string[] = []
@@ -591,7 +719,7 @@ async function changeCode(p: Places, seen: string, edit: (old: unknown) => Raw |
  */
 export async function connectClaude(id: ClientId, p: Places, want: ServerEntry, seen: string, dirs?: string[]): Promise<ConnectResult> {
   const edit = (old: unknown): Raw => {
-    const e = judgeEntry(old, want) === 'ok' ? old as Raw : mergeEntry(old, want), t = id === 'antigravity' && e.timeoutSeconds === undefined ? { ...e, timeoutSeconds: ANTIGRAVITY_SECONDS } : e
+    const e = judgeEntry(old, want) === 'ok' ? old as Raw : mergeEntry(old, want), own = id === 'code' ? {} : APP[id].own, t = { ...e, ...Object.fromEntries(Object.entries(own).filter(([k]) => e[k] === undefined)) }
     return dirs ? withDirs(t, dirs, p) : t
   }
   try {
@@ -599,11 +727,11 @@ export async function connectClaude(id: ClientId, p: Places, want: ServerEntry, 
     if (problem) throw new ConfigError(problem)
     if (id === 'code') {
       const r = await changeCode(p, seen, edit)
-      return r.ok ? { ...r, text: r.changed ? 'BoardLab ist in Claude Code eingetragen.' : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: 'Beginne in Claude Code ein neues Gespräch; schon offene Gespräche kennen BoardLab noch nicht.' } : r
+      return r.ok ? { ...r, text: r.changed ? 'BoardLab ist in Claude Code eingetragen.' : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: CLIENT.code.next } : r
     }
     const r = await changeFiles(id, p, seen, edit)
     if (r.failed) return r.failed
-    return { ok: true, changed: !!r.changed, text: r.changed ? `BoardLab ist ${APP[id].into} eingetragen.` : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: APP[id].restart, backups: r.backups, notes: r.bom ? ['Eine unsichtbare Kennung am Anfang der Datei (BOM) wurde entfernt, weil viele Programme die Datei damit nicht lesen können.'] : [] }
+    return { ok: true, changed: !!r.changed, text: r.changed ? `BoardLab ist ${CLIENT[id].into} eingetragen.` : 'BoardLab war schon eingetragen, es wurde nichts geändert.', next: CLIENT[id].next, backups: r.backups, notes: r.bom ? ['Eine unsichtbare Kennung am Anfang der Datei (BOM) wurde entfernt, weil viele Programme die Datei damit nicht lesen können.'] : [] }
   } catch (e) { return failure(e) }
 }
 /** Nur den eigenen Eintrag entfernen */
@@ -612,13 +740,13 @@ export async function disconnectClaude(id: ClientId, p: Places, seen: string): P
     if (id === 'code') { const r = await changeCode(p, seen, () => undefined); return r.ok ? { ...r, text: r.changed ? 'BoardLab ist aus Claude Code entfernt.' : 'Es gab keinen Eintrag von BoardLab.' } : r }
     const r = await changeFiles(id, p, seen, () => undefined)
     if (r.failed) return r.failed
-    return { ok: true, text: r.changed ? `BoardLab ist ${APP[id].from} entfernt.` : 'Es gab keinen Eintrag von BoardLab.', ...(r.changed ? { next: APP[id].restart } : {}), backups: r.backups, notes: [] }
+    return { ok: true, text: r.changed ? `BoardLab ist ${CLIENT[id].from} entfernt.` : 'Es gab keinen Eintrag von BoardLab.', ...(r.changed ? { next: 'Läuft das Programm gerade, benutzt es BoardLab noch, bis du es beendest.' } : {}), backups: r.backups, notes: [] }
   } catch (e) { return failure(e) }
 }
 
 // ---------------------------------------------------------------- Verbindung prüfen
 
-/** Umgebung, die Claude einem Server mitgibt: eine Grundmenge, nicht alles aus dem eigenen Prozess */
+/** Umgebung, die KI-Programme einem Server mitgeben: eine Grundmenge, nicht alles aus dem eigenen Prozess */
 const PASS = ['APPDATA', 'HOMEDRIVE', 'HOMEPATH', 'LOCALAPPDATA', 'PATH', 'PATHEXT', 'PROCESSOR_ARCHITECTURE', 'SYSTEMDRIVE', 'SYSTEMROOT', 'WINDIR', 'TEMP', 'TMP', 'USERNAME', 'USERPROFILE', 'PROGRAMFILES', 'HOME', 'USER', 'SHELL', 'LANG']
 const baseEnv = (env: NodeJS.ProcessEnv): NodeJS.ProcessEnv => Object.fromEntries(Object.entries(env).filter(([k]) => PASS.includes(k.toUpperCase())))
 
@@ -672,7 +800,7 @@ export async function testClaude(id: ClientId, p: Places): Promise<TestResult> {
     const cwd = resolve(p.home)
     if (id === 'code') { const { entry } = await codeEntry(p); return entry === undefined ? none : await testServer(entry, p.env, cwd) }
     let last = none
-    for (const f of await APP[id].files(p)) { const v = entryOf(await load(f)); if (v === undefined) return none; last = await testServer(v, p.env, cwd); if (!last.ok) return last }
+    for (const f of await APP[id].files(p)) { const v = entryOf(await load(f, APP[id].form)); if (v === undefined) return none; last = await testServer(v, p.env, cwd); if (!last.ok) return last }
     return last
   } catch (e) { return { ...none, text: (e as Error).message } }
 }
