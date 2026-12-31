@@ -2,7 +2,7 @@
 import type { Art } from './types'
 
 /** Minuszeichen und Gedankenstriche, wie sie in PDFs vorkommen */
-const DASH = /[–−—‒]/g
+const DASH = /[–−—‒‑‐]/g
 export const normUnit = (u: string): string => u.replace(/[;,]$/, '')
   // U+2126 (Ohm-Zeichen) und U+03A9 (Omega) sehen gleich aus; „Vdc“/„mAdc“ schreibt onsemi für V und mA
   .replace(/μ/g, 'µ').replace(/\u2126/g, 'Ω').replace(/^([mµnk]?[VA])dc$/, '$1').replace(/℃/g, '°C').replace(/℉/g, '°F').replace(/Ohms?$/i, 'Ω').replace(/^ohms?$/i, 'Ω').replace(/^deg\.?C$/i, '°C').replace(/^deg\.?F$/i, '°F')
@@ -70,6 +70,6 @@ export function numTok(raw: string): NumTok | null {
   return null
 }
 /** Strich als Platzhalter für „kein Wert“ in einer Tabellenspalte */
-export const isDash = (s: string) => /^[-–−—‒]+$/.test(s)
+export const isDash = (s: string) => /^[-–−—‒‑‐]+$/.test(s)
 
 export const fmtNum = (v: number | undefined): string => v === undefined ? '' : String(+v.toPrecision(6)).replace('.', ',')

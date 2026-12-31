@@ -5,7 +5,7 @@ import { errText, useOnce } from './asyncGuard'
 import { webLink } from './links'
 
 /** Was angezeigt werden soll: ein LCSC-Bauteil (code) oder eine beliebige Datenblatt-Adresse (url). */
-export interface PdfSource { title: string; code?: string; url?: string }
+export interface PdfSource { title: string; code?: string; url?: string; /** geladenes Datenblatt aus der Ablage */ sha?: string; /** zu dieser Seite springen */ page?: number; /** warum gerade diese Seite */ note?: string }
 
 /**
  * Datenblatt-Vorschau: lädt das PDF nur in den Arbeitsspeicher und zeigt es im Programm an.
@@ -28,7 +28,7 @@ export function PdfPreview({ src, onClose }: { src: PdfSource; onClose(): void }
     let dead = false, mine: PdfDoc | undefined
     setState('Lade Datenblatt …'); setFailed(false); setBytes(null); setDoc(null); setSaved('')
     ;(async () => {
-      const r = await fetch('/ext/pdf?' + (src.code ? 'code=' + encodeURIComponent(src.code) : 'url=' + encodeURIComponent(src.url ?? '')))
+      const r = await fetch(src.sha ? '/ext/sheets/pdf?sha=' + src.sha : '/ext/pdf?' + (src.code ? 'code=' + encodeURIComponent(src.code) : 'url=' + encodeURIComponent(src.url ?? '')))
       if (!r.ok) throw new Error(((await r.json().catch(() => null)) as { error?: string } | null)?.error ?? `Abruf fehlgeschlagen (${r.status})`)
       const b = new Uint8Array(await r.arrayBuffer())
       if (dead) return
@@ -38,7 +38,7 @@ export function PdfPreview({ src, onClose }: { src: PdfSource; onClose(): void }
       mine = d; setDoc(d); setState('')
     })().catch(e => { if (!dead) { setState(errText(e)); setFailed(true) } })
     return () => { dead = true; void mine?.destroy() }
-  }, [src.code, src.url])
+  }, [src.code, src.url, src.sha])
 
   // Breite des Fensters beobachten: Beim Öffnen kann sie noch 0 sein (dann gäbe es keine Seite), und Umgrößen zeichnet neu
   useEffect(() => {
@@ -57,21 +57,27 @@ export function PdfPreview({ src, onClose }: { src: PdfSource; onClose(): void }
     const d = doc, el = host.current
     el?.replaceChildren()
     if (!d || !el || !width) return
-    let dead = false
+    let dead = false, io: IntersectionObserver | undefined
     ;(async () => {
-      for (let n = 1; n <= d.numPages && !dead; n++) {
-        const page = await d.getPage(n)
-        const base = page.getViewport({ scale: 1 }), dpr = Math.min(2, window.devicePixelRatio || 1)
-        const vp = page.getViewport({ scale: width * zoom / base.width * dpr })
-        const c = document.createElement('canvas')
-        c.width = vp.width; c.height = vp.height; c.style.width = `${vp.width / dpr}px`; c.className = 'pdfpage'
+      // Erst alle Seiten als leere Blätter, gezeichnet wird, was in Sicht kommt: So springt die Ansicht sofort auch zu Seite 300
+      const first = (await d.getPage(1)).getViewport({ scale: 1 }), dpr = Math.min(2, window.devicePixelRatio || 1), done = new Set<number>()
+      if (dead) return
+      const draw = async (c: HTMLCanvasElement, n: number) => {
+        const page = await d.getPage(n), base = page.getViewport({ scale: 1 }), vp = page.getViewport({ scale: width * zoom / base.width * dpr })
         if (dead) return
-        el.appendChild(c)
+        c.width = vp.width; c.height = vp.height; c.style.height = ''
         await page.render({ canvasContext: c.getContext('2d')!, viewport: vp }).promise.catch(() => undefined)
       }
+      io = new IntersectionObserver(es => { for (const e of es) { const n = Number((e.target as HTMLElement).dataset.page); if (e.isIntersecting && !done.has(n)) { done.add(n); void draw(e.target as HTMLCanvasElement, n).catch(() => undefined) } } }, { root: el.parentElement, rootMargin: '600px' })
+      for (let n = 1; n <= d.numPages; n++) {
+        const c = document.createElement('canvas')
+        c.dataset.page = String(n); c.style.width = `${width * zoom}px`; c.style.height = `${width * zoom * first.height / first.width}px`; c.className = 'pdfpage'
+        el.appendChild(c); io.observe(c)
+      }
+      if (src.page && src.page > 1) el.children[Math.min(src.page, d.numPages) - 1]?.scrollIntoView({ block: 'start' })
     })().catch(e => { if (!dead) { setState(`Seite nicht darstellbar: ${errText(e)}`); setFailed(true) } })
-    return () => { dead = true }
-  }, [doc, zoom, width])
+    return () => { dead = true; io?.disconnect() }
+  }, [doc, zoom, width, src.page])
 
   useEffect(() => { const k = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose() }; window.addEventListener('keydown', k); return () => window.removeEventListener('keydown', k) }, [onClose])
 
@@ -95,7 +101,7 @@ export function PdfPreview({ src, onClose }: { src: PdfSource; onClose(): void }
   return (
     <div className="pdfview">
       <div className="pdfbar">
-        <b>{src.title}</b><span>{pages ? `${pages} Seite${pages === 1 ? '' : 'n'} · ${bytes ? Math.round(bytes.length / 1024).toLocaleString('de-DE') : 0} kB · Vorschau, nichts gespeichert` : ''}</span>
+        <b>{src.title}</b><span>{pages ? `${pages} Seite${pages === 1 ? '' : 'n'} · ${bytes ? Math.round(bytes.length / 1024).toLocaleString('de-DE') : 0} kB${src.sha ? '' : ' · Vorschau, nichts gespeichert'}` : ''}</span>
         <div className="grow" />
         {saved && <span>{saved}</span>}
         <button disabled={!pages} title="Kleiner" aria-label="Kleiner" onClick={() => setZoom(z => Math.max(0.5, z - 0.25))}>−</button>
@@ -105,6 +111,7 @@ export function PdfPreview({ src, onClose }: { src: PdfSource; onClose(): void }
         {link && <a className="btnlink" href={link} target="_blank" rel="noreferrer">Im Browser öffnen</a>}
         <button className="primary" onClick={onClose}>Schließen</button>
       </div>
+      {src.note && <div className="pdfnote"><b>S. {src.page}</b> {src.note}</div>}
       <div className="pdfpages">
         {state && <div className={failed ? 'advice err' : 'hint'}>{failed ? <b>Vorschau nicht möglich</b> : null}{state}</div>}
         <div className="pdfhost" ref={host} />
