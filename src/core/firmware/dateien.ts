@@ -34,6 +34,10 @@ export const FIRMWARE_ENDUNGEN = ['ino', 'pde', 'cpp', 'cc', 'cxx', 'c', 'h', 'h
 export const istFirmware = (name: string) => QUELLE.test(name) || FERTIG.test(name)
 const QUELLE_MAX = 1e6, ZIP_MAX = 48 * 2 ** 20, ZIP_ANZAHL = 5000
 
+/** Pfad mit „/", ohne „." und aufgelöstem „.." */
+const glatt = (n: string) => { const l: string[] = []; for (const t of n.replace(/\\/g, '/').split('/')) if (t === '..' && l.length && l.at(-1) !== '..') l.pop(); else if (t && t !== '.') l.push(t); return l.join('/') }
+/** Kleinste und größte Zahl; Math.min(...liste) scheitert an sehr langen Listen */
+const kleinste = (l: number[]) => l.reduce((a, b) => Math.min(a, b), Infinity), groesste = (l: number[]) => l.reduce((a, b) => Math.max(a, b), -Infinity)
 const basis = (n: string) => n.replace(/\\/g, '/').split('/').pop()!, ordner = (n: string) => { const l = n.replace(/\\/g, '/').split('/'); l.pop(); return l.join('/') }
 const kb = (n: number) => n < 10240 ? `${(n / 1024).toFixed(1).replace('.', ',')} KB` : `${Math.round(n / 1024)} KB`
 /** Text einer Quelldatei; ältere Dateien aus Windows sind oft kein UTF-8 */
@@ -41,24 +45,27 @@ function alsText(b: Uint8Array): string { let s: string; try { s = new TextDecod
 
 /** Zip auspacken: nur Firmwaredateien, mit Grenze für die wirklich ausgepackte Menge (die Angabe im Archiv kann falsch sein) */
 export function entpacke(name: string, b: Uint8Array): Datei[] {
-  const out: Datei[] = []; let summe = 0, anzahl = 0, fehler = ''
+  // Punkt-Ordner (.git, .pio) sind Beiwerk, außer das ganze Archiv liegt in einem
+  const out: Datei[] = [], versteckt: Datei[] = []; let summe = 0, anzahl = 0, fehler = ''
   const u = new Unzip(f => {
     if (++anzahl > ZIP_ANZAHL) { fehler ||= 'enthält zu viele Dateien'; return }
-    if (f.name.endsWith('/') || /(^|\/)(\.|__MACOSX)/.test(f.name) || !(QUELLE.test(f.name) || FERTIG.test(f.name))) return
+    const pfad = glatt(f.name)
+    if (/[\\/]$/.test(f.name) || /(^|\/)(__MACOSX\/|\.[^/]*$)/.test(pfad) || !(QUELLE.test(pfad) || FERTIG.test(pfad))) return
+    const ziel = /(^|\/)\./.test(pfad) ? versteckt : out
     const teile: Uint8Array[] = []; let n = 0
     f.ondata = (e, d, ende) => {
       if (e) { fehler ||= 'ist beschädigt'; return }
       if (fehler) return
       n += d.length; if ((summe += d.length) > ZIP_MAX) { fehler = 'wird ausgepackt zu groß'; f.terminate(); return }
       teile.push(d.slice())
-      if (ende) { const bytes = new Uint8Array(n); let o = 0; for (const t of teile) { bytes.set(t, o); o += t.length } out.push({ name: f.name, bytes }) }
+      if (ende) { const bytes = new Uint8Array(n); let o = 0; for (const t of teile) { bytes.set(t, o); o += t.length } ziel.push({ name: pfad, bytes }) }
     }
     f.start()
   })
   u.register(UnzipInflate)
   try { for (let o = 0; o < b.length && !fehler; o += 65536) u.push(b.subarray(o, o + 65536), o + 65536 >= b.length) } catch { fehler ||= 'ist beschädigt' }
   if (fehler) throw new LadeFehler(`„${name}" ${fehler}.`)
-  return out
+  return out.length ? out : versteckt
 }
 
 // ---------- Quelltext ----------
@@ -73,31 +80,47 @@ export function ortVon(src: string, zeile: number): { datei: string; zeile: numb
 /** „Zeile 120: …" → „config.h, Zeile 3: …" */
 export const mitOrt = (text: string, src: string): string => text.replace(/Zeile (\d+)/g, (g, n: string) => { const o = ortVon(src, +n); return o ? `${o.datei}, Zeile ${o.zeile}` : g })
 
+/** Kopfdateien von Übersetzer und Controller-Kern, die manche mit Anführungszeichen einbinden: Sie fehlen nicht */
+const SYSTEM = /^(avr|util|compat|driver|esp\w*|freertos|soc|hal|rom|nvs\w*|lwip|hardware|pico|sys|std\w+|string|math|time|assert|limits|inttypes|ctype|pins_arduino|user_interface)(\/|\.h)/i
+const EINBINDEN = /^\s*#\s*include\s*"([^"]+)"/
+/** Eigene Kopfdatei des Sketches? Bibliotheken schreiben sich üblicherweise groß (Wire.h) und werden beim Übersetzen genannt */
+const eigen = (n: string) => !SYSTEM.test(n) && (n.includes('/') || /^[a-z]/.test(n))
+const fehlende = (n: string, wo: string) => `„${n}", eingebunden in ${wo}, liegt nicht in der Auswahl. Was darin steht, fehlt in der Rechnung. Den ganzen Ordner des Sketches wählen.`
+/** So tief dürfen Kopfdateien einander einbinden */
+const TIEFE = 200
+
 /** Quelldateien eines Sketches zu einem Text zusammenlegen */
 export function zusammenlegen(dateien: Datei[]): { name: string; src: string; dateien: number; hinweise: string[] } {
-  const hinweise: string[] = [], alle = dateien.map(d => ({ name: d.name.replace(/\\/g, '/'), src: alsText(d.bytes) }))
-  if (alle.length === 1) return { name: basis(alle[0].name), src: alle[0].src, dateien: 1, hinweise }
+  const hinweise: string[] = [], alle = dateien.map(d => ({ name: glatt(d.name), src: alsText(d.bytes) }))
+  const fehlt = (n: string, wo: string) => { const t = fehlende(n, wo); if (eigen(n) && !hinweise.includes(t) && hinweise.length < 8) hinweise.push(t) }
+  if (alle.length === 1) { for (const z of alle[0].src.split('\n')) { const m = EINBINDEN.exec(z); if (m) fehlt(m[1], basis(alle[0].name)) } return { name: basis(alle[0].name), src: alle[0].src, dateien: 1, hinweise } }
   // Mehrere Sketche in der Auswahl (z. B. eine Bibliothek mit Beispielen): der am weitesten oben
   const inos = alle.filter(d => /\.(ino|pde)$/i.test(d.name)), tiefe = (n: string) => n.split('/').length, oben = [...new Set(inos.map(d => ordner(d.name)))].sort((a, b) => tiefe(a) - tiefe(b) || a.localeCompare(b))
   const ort = oben[0]; if (oben.length > 1) hinweise.push(`Die Auswahl enthält ${oben.length} Sketche. Gerechnet wird „${ort || 'der oberste Ordner'}".`)
   const dabei = ort === undefined ? alle : alle.filter(d => ordner(d.name) === ort || d.name.startsWith(ort ? ort + '/src/' : 'src/'))
   const teile = dabei.filter(d => /\.(ino|pde)$/i.test(d.name)), setup = (d: { src: string }) => /\bvoid\s+setup\s*\(/.test(d.src)
   const haupt = teile.find(d => ort && basis(d.name).replace(/\.\w+$/, '') === basis(ort)) ?? teile.find(setup) ?? teile[0]
-  const kopf = new Map(dabei.filter(d => /\.(h|hpp|hh)$/i.test(d.name)).map(d => [d.name, d])), drin = new Set<string>()
+  // Kopfdateien dürfen überall unter dem Sketch liegen, nicht nur daneben und in src/
+  const unter = ort === undefined ? alle : alle.filter(d => !ort || d.name.startsWith(ort + '/')), nachName = new Map(unter.map(d => [d.name, d])), drin = new Set<string>()
+  const kopf = unter.filter(d => /\.(h|hpp|hh)$/i.test(d.name)).sort((a, b) => tiefe(a.name) - tiefe(b.name) || a.name.localeCompare(b.name))
+  const finde = (von: string, n: string) => { for (const o of [ordner(von), ort ?? '', ...['src', 'include'].map(x => ort ? `${ort}/${x}` : x)]) { const d = nachName.get(glatt(`${o}/${n}`)); if (d && d.name !== von) return d } const e = '/' + glatt(n); return kopf.find(d => ('/' + d.name).endsWith(e)) ?? kopf.find(d => basis(d.name) === basis(n)) }
   const quellen = [...(haupt ? [haupt] : []), ...teile.filter(d => d !== haupt).sort((a, b) => a.name.localeCompare(b.name)), ...dabei.filter(d => /\.(cpp|cc|cxx|c)$/i.test(d.name)).sort((a, b) => a.name.localeCompare(b.name))]
   const aus: string[] = [], kurz = (n: string) => ort && n.startsWith(ort + '/') ? n.slice(ort.length + 1) : n
   const lege = (d: { name: string; src: string }, tief: number) => {
     aus.push(marke(kurz(d.name), 1))
     d.src.split('\n').forEach((z, i) => {
-      const m = /^\s*#\s*include\s*"([^"]+)"/.exec(z), h = m && ([...kopf.values()].find(x => x.name === [ordner(d.name), m[1]].filter(Boolean).join('/')) ?? [...kopf.values()].find(x => basis(x.name) === basis(m[1])))
-      if (!h) { aus.push(z); return }
+      const m = EINBINDEN.exec(z), h = m ? finde(d.name, m[1]) : undefined
+      if (!h) { if (m) fehlt(m[1], kurz(d.name)); aus.push(z); return }
       // Eigene Kopfdatei: einmal einsetzen, danach nur noch auskommentieren
-      if (drin.has(h.name) || tief > 20) { aus.push(`// ${z.trim()}`); return }
+      if (drin.has(h.name) || h === haupt) { aus.push(`// ${z.trim()}`); return }
+      if (tief > TIEFE) { const t = `Mehr als ${TIEFE} Kopfdateien binden einander ein. Ab „${kurz(h.name)}" fehlt der Rest in der Rechnung.`; if (!hinweise.includes(t)) hinweise.push(t); aus.push(`// ${z.trim()}`); return }
+      // Zu einer Kopfdatei aus einem Unterordner gehört die gleichnamige Quelldatei daneben
+      const paar = unter.find(x => /\.(cpp|cc|cxx|c)$/i.test(x.name) && x.name.replace(/\.\w+$/, '') === h.name.replace(/\.\w+$/, '')); if (paar && !quellen.includes(paar)) quellen.push(paar)
       drin.add(h.name); lege(h, tief + 1); aus.push(marke(kurz(d.name), i + 2))
     })
   }
   for (const q of quellen) lege(q, 0)
-  if (!quellen.length) for (const h of kopf.values()) lege(h, 0)
+  if (!quellen.length) for (const h of kopf) if (!drin.has(h.name)) { drin.add(h.name); lege(h, 0) }
   return { name: haupt ? basis(haupt.name) : basis(dabei[0]?.name ?? 'Quelltext'), src: aus.join('\n'), dateien: quellen.length + drin.size, hinweise }
 }
 
@@ -106,7 +129,7 @@ const nur = 'Rechnen lässt sich der Quelltext: den Sketch (.ino) einfügen, öf
 /** Passt das Abbild zum Controller der Platine? Dann das Programm, sonst der Grund */
 export function programmAus(name: string, bytes: Uint8Array, z: Ziel): Eingabe {
   const a: Abbild = liesAbbild(name, bytes)
-  const nein = (grund: string): Eingabe => ({ art: 'nein', name, grund }), n = a.stuecke.reduce((s, x) => s + x.bytes.length, 0), adr = Math.min(...a.stuecke.map(s => s.adr)), hier = z.target.chip ? AVR_CHIPS[z.target.chip].name : z.name || z.target.name
+  const nein = (grund: string): Eingabe => ({ art: 'nein', name, grund }), n = a.stuecke.reduce((s, x) => s + x.bytes.length, 0), adr = kleinste(a.stuecke.map(s => s.adr)), hier = z.target.chip ? AVR_CHIPS[z.target.chip].name : z.name || z.target.name
   let fam = a.familie
   if (!fam && a.art === 'hex') fam = adr >= 0x10000000 && adr < 0x11000000 ? 'rp2040' : adr >= 0x08000000 && adr < 0x09000000 ? 'arm' : adr < 0x40000 && !adr ? 'avr' : 'andere'
   // Ein rohes Abbild verrät nichts über sich: Es muss zum Controller der Platine passen
@@ -138,7 +161,7 @@ function rpProgramm(name: string, a: Abbild, z: Ziel, bytes: Uint8Array, hier: s
     const n = ram.reduce((s, x) => s + x.bytes.length, 0)
     return { art: 'programm', name, programm: { art: 'rp2040', flash: new Uint8Array(), ram, ...(a.start ? { start: a.start } : {}) }, text: `RP2040, ${kb(n)} im Arbeitsspeicher`, bytes, hinweise }
   }
-  const ende = Math.max(...imFlash.map(s => s.adr + s.bytes.length)) - 0x10000000, flash = new Uint8Array(ende).fill(0xff)
+  const ende = groesste(imFlash.map(s => s.adr + s.bytes.length)) - 0x10000000, flash = new Uint8Array(ende).fill(0xff)
   for (const s of imFlash) flash.set(s.bytes, s.adr - 0x10000000)
   const f = startFehler(flash); if (f) return nein(`„${name}": ${f} Ist die Datei für den RP2040 und vollständig? Programme für den RP2350 laufen hier nicht.`)
   return { art: 'programm', name, programm: { art: 'rp2040', flash }, text: `RP2040, ${kb(ende)} im Flash`, bytes, hinweise }

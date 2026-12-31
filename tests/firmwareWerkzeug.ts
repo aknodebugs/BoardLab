@@ -1,6 +1,6 @@
 // Firmware-Werkzeug für die KI: Pinbelegung lesen, Sketch prüfen, nichts übertragen.  Start: npx tsx tests/firmwareWerkzeug.ts
 import './fixtures/heim'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { runBoard } from '../src/core/firmware/cosim'
@@ -49,6 +49,9 @@ try {
     writeFileSync(join(dir, 'esp.bin'), Buffer.from([0xe9, 2, 2, 0x20, ...Array(60).fill(0)])); let warum = ''; try { checkFirmware(av, { path: join(dir, 'esp.bin') }, ff) } catch (e) { warum = (e as Error).message } ok(/ESP/.test(warum) && /ATmega328P/.test(warum), 'fremdes Programm: Fehler nennt beide Controller')
     writeFileSync(join(dir, 'led.h'), '#define LED 9\nvoid an();'); writeFileSync(join(dir, 'led.cpp'), '#include "led.h"\nvoid an() { digitalWrite(LED, HIGH); }'); writeFileSync(join(dir, 'haupt.ino'), '#include "led.h"\nvoid setup() { pinMode(LED, OUTPUT); an(); }\nvoid loop() { delay(1); }')
     const mehr = checkFirmware(av, { path: join(dir, 'haupt.ino'), run_ms: 5 }, ff) as unknown as Record<string, any>; ok(mehr.compiles === true && mehr.files === 3 && mehr.pins_used.some((x: any) => x.gpio === 9), 'Sketch mit eigener Kopfdatei und .cpp: gehört zusammen')
+    mkdirSync(join(dir, 'tief/lib'), { recursive: true }); writeFileSync(join(dir, 'tief/lib/pin.h'), '#include "../../led.h"\n#define PIN 8\nvoid um();'); writeFileSync(join(dir, 'tief/lib/pin.cpp'), '#include "pin.h"\nvoid um() { digitalWrite(PIN, HIGH); }'); writeFileSync(join(dir, 'tief/tief.ino'), '#include "lib/pin.h"\nvoid setup() { pinMode(PIN, OUTPUT); um(); }\nvoid loop() { delay(1); }')
+    const unter = checkFirmware(av, { path: join(dir, 'tief/tief.ino'), run_ms: 5 }, ff) as unknown as Record<string, any>; ok(unter.compiles === true && unter.files === 3 && unter.pins_used.some((x: any) => x.gpio === 8) && !JSON.stringify(unter).includes('#define'), `Kopfdatei aus einem Unterordner samt .cpp; Dateien außerhalb des Sketches bleiben ungelesen (${unter.files})`)
+    ok(/led\.h.*liegt nicht in der Auswahl/.test(JSON.stringify(unter)), 'die fehlende Kopfdatei steht in der Antwort')
     let falsch = ''; try { checkFirmware(av, { controller: 'U9' }, ff) } catch (e) { falsch = (e as Error).message } ok(/U9.*Erkannt: U1/.test(falsch), 'unbekannter Controller: genannt, welche es gibt')
   }
   const none = checkFirmware(new Bau('Leer', 20, 20).put('R=1k', 'R1', 10, 10, 'A GND').b, { sketch: good }, files) as unknown as Record<string, any>

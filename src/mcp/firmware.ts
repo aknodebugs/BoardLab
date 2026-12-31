@@ -3,7 +3,7 @@
 // BoardLab von hier aus nichts. Die Firmware im Fenster des Nutzers liest dieses Werkzeug nicht – darin stehen oft Zugangsdaten; sie kommt
 // als Text oder als Datei, die der Nutzer nennt. arduino-cli startet es nicht: Dessen Meldungen könnten fremde Dateien zitieren.
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { basename, dirname, extname, join } from 'node:path'
+import { basename, dirname, extname, join, posix } from 'node:path'
 import { buildCircuit, emptyConfig, type BuiltCircuit } from '../core/circuit/build'
 import { gpioOfPart } from '../core/circuit/gpio'
 import { simChecks } from '../core/circuit/measure'
@@ -17,10 +17,10 @@ import { classify } from '../core/packages'
 import type { Files } from './files'
 
 export interface FirmwareArgs { sketch?: string; path?: string; run_ms?: number; /** Bezeichner, wenn mehrere Controller auf der Platine sitzen */ controller?: string; /** Takt für fertige Programme */ mhz?: number }
-/** Datei mit dem, was in der Arduino-Umgebung dazugehört: eigene Kopfdateien aus #include, ihre .cpp und die weiteren Reiter des Sketches */
+/** Datei mit dem, was in der Arduino-Umgebung dazugehört: eigene Kopfdateien aus #include, auch aus Unterordnern (nie von außerhalb), ihre .cpp und die weiteren Reiter des Sketches */
 function dazu(path: string, files: Files): Datei[] {
   const p = files.read(path, 'firmware'), dir = dirname(p), out = new Map<string, Datei>()
-  const lies = (name: string) => { if (out.has(name) || out.size > 60) return; const f = join(dir, name); if (!existsSync(f)) return; const q = files.read(f, 'firmware'), bytes = new Uint8Array(readFileSync(q)); out.set(name, { name, bytes }); if (/\.(ino|pde|cpp|cc|c|h|hpp)$/i.test(name) && bytes.length < 1e6) for (const m of new TextDecoder().decode(bytes).matchAll(/^\s*#\s*include\s*"([\w.-]+)"/gm)) { lies(m[1]); for (const e of ['.cpp', '.c']) lies(m[1].replace(/\.\w+$/, e)) } }
+  const lies = (name: string) => { if (out.has(name) || out.size > 60) return; const f = join(dir, name); if (!existsSync(f)) return; const q = files.read(f, 'firmware'), bytes = new Uint8Array(readFileSync(q)); out.set(name, { name, bytes }); if (/\.(ino|pde|cpp|cc|c|h|hpp)$/i.test(name) && bytes.length < 1e6) for (const m of new TextDecoder().decode(bytes).matchAll(/^\s*#\s*include\s*"([\w./-]+)"/gm)) for (const n of new Set([posix.join(posix.dirname(name), m[1]), posix.normalize(m[1])])) if (!/^(\.\.|\/)/.test(n)) for (const x of [n, ...['.cpp', '.c'].map(e => n.replace(/\.\w+$/, e))]) lies(x) }
   lies(basename(p))
   if (/\.(ino|pde)$/i.test(p) && basename(dir) === basename(p, extname(p))) for (const n of readdirSync(dir)) if (/\.(ino|pde)$/i.test(n)) lies(n)
   return [...out.values()]
@@ -68,9 +68,9 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
     programm = e.programm
     code = { program: { name: short(e.name), for: e.text, runs_with: kernName(programm), ...(programm.art === 'avr' ? { clock_mhz: programm.takt / 1e6, clock_from: ziel.takt.von } : {}) }, ...(e.hinweise.length ? { warnings: e.hinweise.map(short) } : {}) }
   } else {
-    const src = e?.src ?? a.sketch!, t = transpile(src, target), wo = (l: string[]) => l.slice(0, 20).map(x => short(mitOrt(x, src)))
+    const src = e?.src ?? a.sketch!, t = transpile(src, target), wo = (l: string[]) => l.slice(0, 20).map(x => short(mitOrt(x, src))), warn = [...(e?.hinweise ?? []).map(short), ...wo(t.warnings)]
     programm = src; ok = !t.errors.length
-    code = { compiles: ok, ...(e && e.dateien > 1 ? { files: e.dateien } : {}), ...(ok ? {} : { errors: wo(t.errors) }), ...(t.warnings.length ? { warnings: wo(t.warnings) } : {}), ...(t.libs.length ? { libraries: t.libs.map(short) } : {}) }
+    code = { compiles: ok, ...(e && e.dateien > 1 ? { files: e.dateien } : {}), ...(ok ? {} : { errors: wo(t.errors) }), ...(warn.length ? { warnings: warn } : {}), ...(t.libs.length ? { libraries: t.libs.map(short) } : {}) }
   }
   const none = (text: string) => ({ ...out, ...code, not_checked: [text] })
   if (!ok) return none('Nicht gerechnet: Der Sketch lässt sich nicht übersetzen. Es gilt der Umfang der Simulation, nicht der eines Arduino-Compilers.')

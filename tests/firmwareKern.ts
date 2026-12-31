@@ -133,6 +133,21 @@ const verlauf = (l: Lauf, pin: number, ab = 0) => l.ev.filter(e => e.pin === pin
   const zip = zipSync(Object.fromEntries(teile.map(t => [t.name, t.bytes]))), zz = nimm([d('lampe.zip', zip)], uno); ok(zz.art === 'quelltext' && zz.dateien === 5 && s.art === 'quelltext' && zz.src === s.src, 'Zip: dasselbe Ergebnis wie der Ordner')
   const bombe = nimm([d('gross.zip', zipSync({ 'a.ino': new Uint8Array(60 * 2 ** 20) }))], uno); ok(bombe.art === 'nein' && /zu groß/.test(bombe.grund), 'Zip, das riesig auspackt: abgelehnt')
   ok([nimm([d('foto.png', new Uint8Array([137, 80, 0]))], uno), nimm([d('leer.hex', '')], uno), nimm([], uno)].every(x => x.art === 'nein' && x.grund.length > 10), 'Unpassendes: ein Satz statt eines Absturzes')
+  // Kopfdateien in Unterordnern: einsetzen, samt gleichnamiger .cpp; was fehlt, wird genannt
+  const zu = (o: Record<string, string>, z = uno) => nimm([d('a.zip', zipSync(Object.fromEntries(Object.entries(o).map(([n, x]) => [n, new TextEncoder().encode(x)]))))], z), q0 = '\nvoid setup() {}\nvoid loop() {}'
+  const u1 = zu({ 's/s.ino': '#include "lib/regler.h"' + q0, 's/lib/regler.h': '#include "teil/kp.h"\nint regle(int x);', 's/lib/teil/kp.h': '#include "../grenze.h"\n#define KP 3', 's/lib/grenze.h': '#define GRENZE 9', 's/lib/regler.cpp': '#include "regler.h"\nint regle(int x) { return x * KP; }', 's/lib/fremd.cpp': 'int fremd;' })
+  ok(u1.art === 'quelltext' && ['#define KP 3', '#define GRENZE 9', 'return x * KP'].every(x => u1.src.split(x).length === 2) && u1.src.indexOf('KP 3') < u1.src.indexOf('void setup') && !u1.src.includes('fremd') && !u1.hinweise.length, `Kopfdateien aus Unterordnern stehen im Text, auch über mehrere Ordner ${JSON.stringify(u1).slice(0, 200)}`)
+  if (u1.art === 'quelltext') ok(ortVon(u1.src, u1.src.split('\n').findIndex(l => l.includes('KP 3')) + 1)?.datei === 'lib/teil/kp.h', 'Meldungen nennen auch dort Ordner und Datei')
+  const u2 = zu({ 's/s.ino': '#include "lib/regler.h"\n#include "Wire.h"\n#include "esp_wifi.h"\n#include "avr/io.h"' + q0, 's/a.h': '' }); ok(u2.art === 'quelltext' && u2.hinweise.length === 1 && /„lib\/regler\.h"/.test(u2.hinweise[0]) && /s\.ino/.test(u2.hinweise[0]), `fehlende Kopfdatei: ${u2.art === 'quelltext' ? u2.hinweise.join(' | ') : ''}`)
+  const u3 = nimm([d('s.ino', '#include "config.h"' + q0)], uno); ok(u3.art === 'quelltext' && /„config\.h"/.test(u3.hinweise.join()), 'auch bei einer einzelnen Datei')
+  const kette = Object.fromEntries(Array.from({ length: 40 }, (_, i) => [`s/k${i}.h`, `${i < 39 ? `#include "k${i + 1}.h"\n` : ''}#define K${i} 1`])), u4 = zu({ 's/s.ino': '#include "k0.h"' + q0, ...kette }); ok(u4.art === 'quelltext' && u4.src.includes('#define K39 1') && !u4.hinweise.length, '40 Kopfdateien, die einander einbinden: alle da')
+  for (const n of ['./s/s.ino', '.sicherung/s/s.ino', 's\\s.ino']) { const x = zu({ [n]: 'int punkt;' + q0 }); ok(x.art === 'quelltext' && x.src.includes('int punkt') && x.name === 's.ino', `Zip mit „${n}" ${x.art === 'nein' ? x.grund : ''}`) }
+  const u5 = zu({ 's/s.ino': 'int hier;' + q0, 's/.git/alt.ino': 'int alt;', '__MACOSX/s/._s.ino': 'x' }); ok(u5.art === 'quelltext' && !u5.src.includes('int alt') && !u5.hinweise.length, 'versteckte Ordner neben dem Sketch bleiben draußen')
+  // Eine HEX-Datei aus lauter Einzelstücken (jedes zweite Byte)
+  const zeile = (typ: number, adr: number, b: number[]) => { const x = [b.length, adr >> 8, adr & 255, typ, ...b]; return ':' + [...x, -x.reduce((p, c) => p + c, 0) & 255].map(v => v.toString(16).padStart(2, '0')).join('') }
+  const viele: string[] = []; for (let i = 0; i < 180_000; i++) { if (i % 32768 === 0) viele.push(zeile(4, 0, [i >> 23, i >> 15 & 255])); viele.push(zeile(0, 2 * i & 0xffff, [i ? 0 : 0x0c])) } viele.push(zeile(1, 0, []))
+  const rh = (z: Ziel) => { try { const x = nimm([d('viele.hex', viele.join('\n'))], z); return x.art === 'nein' ? x.grund : x.art } catch (e) { return `Absturz: ${(e as Error).message}` } }
+  ok(!/Absturz/.test(rh(uno)) && /zu groß|passt nicht|Byte|Adresse/i.test(rh(uno)), `HEX aus 180 000 Einzelstücken: ${rh(uno)}`)
   const alt = nimm([d('ü.ino', new Uint8Array([47, 47, 0xfc, 10, 65]))], uno); ok(alt.art === 'quelltext' && alt.src.startsWith('//ü'), 'ältere Windows-Zeichen im Sketch')
 }
 
