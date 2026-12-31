@@ -2,6 +2,7 @@
 // Gate-Ansteuerung, Anzeigen und Stützkondensatoren hängen am selben Netz und führen fast nichts: Sie am vollen Strom zu messen, wäre falsch.
 // Gerechnet wird am Kupfer: Ein Stück liegt im Laststromweg, wenn es auf einem Weg zwischen zwei verschiedenen Lastanschlüssen liegt. Im Zweifel
 // gilt ein Anschluss als Last, damit nichts Echtes verschwindet.
+import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { analyzeCopper } from '../edit/copper'
@@ -74,7 +75,7 @@ const statedWatts = (f: Footprint): number | undefined => {
 }
 /** Ohne Angabe und ohne erkennbare Bauform höchstens so viel Leistung (W, Richtwert: großer Widerstand am Kühlkörper) */
 const R_ANY_W = 100
-const volts = new WeakMap<Board, ReturnType<typeof netVoltages>>(), voltsOf = (board: Board) => { let v = volts.get(board); if (!v) volts.set(board, v = netVoltages(board)); return v }
+const volts = new BoardMemo<ReturnType<typeof netVoltages>>(), voltsOf = (board: Board) => { let v = volts.get(board); if (!v) volts.set(board, v = netVoltages(board)); return v }
 /**
  * Größter Strom, den dieser Widerstand dauernd führen kann (A). Er trägt √(P/R): P angegeben, bei Chip-Widerständen die doppelte übliche Leistung der
  * Baugröße (es gibt sie verstärkt), sonst unbekannt. Mehr als die höchste bekannte Spannung der Platine durch R fließt ebenfalls nicht. Ohne lesbaren Wert unbegrenzt.
@@ -125,7 +126,7 @@ function gatesOf(board: Board): Gates {
   }
   gateMemo.set(board, out); return out
 }
-const gateMemo = new WeakMap<Board, Gates>()
+const gateMemo = new BoardMemo<Gates>()
 /** Steuert dieses Teil nachweislich nur ein Gate an? */
 export const drivesGate = (board: Board, f: Footprint): boolean => gatesOf(board).drivers.has(f)
 const clean = (r?: string) => (r ?? '').toUpperCase().replace(/~\{|\}|[\s_]/g, '')
@@ -217,7 +218,7 @@ export function drawAmps(board: Board, f: Footprint, roles: Map<string, string>,
 /** Kann dieses Pad einen Strom führen, der für Bahnen zählt? */
 export const carries = (board: Board, f: Footprint, roles: Map<string, string>, p: Pad): boolean => drawAmps(board, f, roles, p) >= LOAD_A
 
-const kept = new WeakMap<Board, Map<string, Map<number, LoadPath>>>()
+const kept = new BoardMemo<Map<string, Map<number, LoadPath>>>()
 /** Laststromweg je Netz; fehlt ein Netz, gibt es dort keine zwei Lastanschlüsse und alles gilt als Weg */
 export function loadPaths(board: Board, nets: ReadonlySet<number>): Map<number, LoadPath> {
   const key = [...nets].sort((a, b) => a - b).join(), had = kept.get(board)?.get(key); if (had) return had

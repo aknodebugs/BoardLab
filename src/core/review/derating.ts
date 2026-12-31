@@ -135,8 +135,18 @@ export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?:
   }
 }
 
-/** Kein Schaltknoten, keine Spule, kein Motor und keine Klemme direkt am Teil, und die Höchstspannung steht fest: Dann kommen keine Spitzen dazu, mit denen die Reserve rechnet */
-export const calmNets = (c: LimitCtx, nets: number[]): boolean => nets.every(n => c.gnd(n) || !c.sw(n) && !c.on(n).some(q => /^(L|K|RL|RLY|M|J|P|CN|X[A-Z]?|TB|T|TR)$/.test(prefix(q.f)))) && nets.some(n => c.volts.get(n)?.sources.some(s => s.kind === 'vorgabe' || s.kind === 'regler' || s.kind === 'usb' || s.kind === 'batterie' || s.kind === 'weiter' || s.kind === 'diode'))
+/** Diese Netze und alle, die nur über Sicherung, Ferrit, Diode, Drossel, kleinen Widerstand oder Verpolschutz daran hängen: Keines davon hält eine Spitze auf der Leitung ab */
+function throughSeries(c: LimitCtx, nets: number[]): number[] {
+  const out = [...new Set(nets.filter(n => !c.gnd(n)))]
+  for (let i = 0; i < out.length && out.length < 40; i++) for (const { f } of c.on(out[i])) {
+    const p = prefix(f), l = c.nets(f), x = /^(Q|T)$/.test(p) && isFet(c, f) ? fetNets(c, f) : undefined
+    const other = x?.sure ? [x.d, x.s] : l.length === 2 && (/^(F|FU|FB|L|D|CR|JP|SJ|NT)$/.test(p) || /^R/.test(p) && (ohmOf(f) ?? 1e9) <= 1) ? l : []
+    if (other.includes(out[i])) for (const n of other) if (n !== undefined && n > 0 && !c.gnd(n) && !out.includes(n)) out.push(n)
+  }
+  return out
+}
+/** Kein Schaltknoten, keine Spule, kein Motor und keine Klemme am Teil, auch nicht hinter Sicherung oder Verpolschutz, und die Höchstspannung steht fest: Dann kommen keine Spitzen dazu, mit denen die Reserve rechnet */
+export const calmNets = (c: LimitCtx, nets: number[]): boolean => nets.every(n => c.gnd(n) || !c.sw(n)) && throughSeries(c, nets).every(n => !c.on(n).some(q => /^(L|K|RL|RLY|M|J|P|CN|X[A-Z]?|TB|T|TR)$/.test(prefix(q.f)))) && nets.some(n => c.volts.get(n)?.sources.some(s => s.kind === 'vorgabe' || s.kind === 'regler' || s.kind === 'usb' || s.kind === 'batterie' || s.kind === 'weiter' || s.kind === 'diode'))
 /** Zustand aus Wert, Grenze und gefordertem Anteil. Beruht die Grenze oder der Wert auf einer Schätzung, wird höchstens gewarnt. */
 export function judgeMax(value: number, limit: number, share: number, soft = false): LimitState {
   const u = value / limit

@@ -9,7 +9,7 @@ export const HIGH_RATING = 200
 const CONTROL = /^(G|GATE|B|BASE|EN\w*|FB\w*|SS|COMP|RT|BOOT|BST|CB|SENSE|ADJ|PG|PGOOD|MODE|SYNC|GND|AGND|PGND|EP|EPAD)\d?$/
 const SHOWN = 5
 /** Höchstens fünf Netze, wichtigstes zuerst; leer, wenn sich nichts am Netz eintragen lässt */
-export function askFor(c: LimitCtx, open: readonly LimitCheck[]): string[] {
+export function askFor(c: LimitCtx, open: readonly Pick<LimitCheck, 'ref' | 'missing'>[]): string[] {
   const need = { a: new Map<number, Set<string>>(), v: new Map<number, Set<string>>() }, types = new Map<string, number>()
   for (const x of open) {
     const f = c.parts.find(p => p.ref === x.ref), kind = /Strom/.test(x.missing ?? '') ? 'a' : /pannung/.test(x.missing ?? '') ? 'v' : undefined; if (!f) continue

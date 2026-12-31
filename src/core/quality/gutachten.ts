@@ -4,6 +4,7 @@
 // planes und autoPower; hier stehen nur die Schwellen, ab denen es sich lohnt, etwas zu sagen. Sie sind Richtwerte, geeicht an guten eigenen
 // und fremden Platinen, keine Norm.
 // „Sinnvoll“ und jedes Lob gibt es nur mit Nachweis; was da ist und nicht beurteilt wurde, ist genannt (nachweis.ts). Das Gutachten sperrt nie: Ob etwas falsch ist, sagen Regelprüfung und Entwurfsprüfung.
+import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isPin } from '../model'
 import { pointInPoly, rotate } from '../geom'
@@ -80,7 +81,7 @@ const centre = (b: Box): Vec2 => ({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2 }
 const area = (b: Box) => (b[2] - b[0]) * (b[3] - b[1])
 const DIR: Record<Side, Vec2> = { left: { x: -1, y: 0 }, right: { x: 1, y: 0 }, top: { x: 0, y: -1 }, bottom: { x: 0, y: 1 } }
 
-const cache = new WeakMap<Board, Gutachten>()
+const cache = new BoardMemo<Gutachten>()
 export function gutachten(board: Board): Gutachten {
   const old = cache.get(board); if (old) return old
   const out: Draft[] = [], good: string[] = [], notJudged: string[] = [], c = limitCtx(board), P = placeMetrics(board), R = routeMetrics(board), info = netInfo(board)

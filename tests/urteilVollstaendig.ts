@@ -2,7 +2,7 @@
 // und Gegenplatine, „Schaltung nicht beurteilt“ und die gebündelte Liste „nicht geprüft“.   npx tsx tests/urteilVollstaendig.ts
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
-import { mergeMeasured, measuredState, noteTool, partKey, tightJudge, type CopperNote } from '../src/core/current/measured'
+import { mergeMeasured, measuredState, noteTool, heatKey, tightJudge, type CopperNote } from '../src/core/current/measured'
 import { copperKey } from '../src/core/quality/kelvin'
 import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
 import { orderCheck } from '../src/core/export/order'
@@ -69,12 +69,34 @@ const phases = (w: number[]) => {
   const bar = (part: boolean) => measuredState({ ...over(part), measured: { copper: [note({ j: 437, key: copperKey(over(part), over(part).nets.indexOf('PH0')) })], parts: [] } }); ok(!bar(true).gates.length && bar(true).open.some(t => /CU1/.test(t)), 'mit Stromschiene als Bauteil: nicht geprüft'); ok(bar(false).gates.length === 1, 'Schiene nur im Aufdruck: sperrt weiter')
   ok(of({ j: 100, loose: true }).gates.length === 1, 'kein Endzustand: sperrt'); ok(tightJudge({ net: 'A', j: 200, amps: 5, rise: 8 }, []).state === 'prüfen' && tightJudge({ net: 'A', j: 200, amps: 5 }, []).state === 'zu hoch', 'ohne Temperatur bleibt es „zu hoch“')
   ok(mergeMeasured({ copper: [note({ net: 'X' }), note({})], parts: [] }, { copper: [note({ j: 1 })], parts: [] })!.copper.map(q => q.j).join() === '222,1', 'eine neue Rechnung ersetzt nur ihre Netze')
-  const hot = (chip: number, up?: number) => measuredState({ ...s.board!, measured: { copper: [], parts: [{ ref: 'J1', w: 2, chip, ...(up ? { up } : {}), limit: 125, key: partKey(s.board!, s.board!.footprints.find(f => f.ref === 'J1')!) }] } })
+  const hot = (chip: number, up?: number) => measuredState({ ...s.board!, measured: { copper: [], parts: [{ ref: 'J1', w: 2, chip, ...(up ? { up } : {}), limit: 125, key: heatKey(s.board!, s.board!.footprints.find(f => f.ref === 'J1')!) }] } })
   ok(hot(117, 140).confirm.some(t => /Nahe an der Grenztemperatur/.test(t)) && !hot(117, 140).risks.length, '117 von 125 °C, ungünstig gerechnet darüber: am Muster messen'); ok(hot(140).risks.length === 1, '140 von 125 °C: offener Punkt')
-  const all = (b: Board, big = 400) => measuredState({ ...b, measured: { copper: [], parts: b.footprints.map((f, i) => ({ ref: f.ref, w: 2, chip: /^Q/.test(f.ref) ? big : 140 + i, limit: 125, key: partKey(b, f), ...(/^Q/.test(f.ref) ? { sink: true as const } : {}) })) } }), four = all({ ...s.board!, footprints: s.board!.footprints.slice(0, 4) })
+  const all = (b: Board, big = 400) => measuredState({ ...b, measured: { copper: [], parts: b.footprints.map((f, i) => ({ ref: f.ref, w: 2, chip: /^Q/.test(f.ref) ? big : 140 + i, limit: 125, key: heatKey(b, f), ...(/^Q/.test(f.ref) ? { sink: true as const } : {}) })) } }), four = all({ ...s.board!, footprints: s.board!.footprints.slice(0, 4) })
   ok(four.risks.length === 1 && Object.keys(four.risks[0].marks ?? {}).length === 4, `vier zu heiße Teile: ein Punkt, ${four.risks[0]?.text}`)
   const row = schaltung([...[1, 2, 3, 4].map((i): P => [`Q${i}`, 'IRFB4110', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/G:G 2/D:VIN 3/S:GND']), ['U1', 'XYZ', 'SOIC-8', '1:VIN 2:GND']]); row.footprints.forEach((f, i) => { if (f.ref !== 'U1') for (const p of f.pads) p.type = 'thru'; f.at = f.ref === 'U1' ? { x: 40, y: 30 } : { x: 3, y: 10 + 12 * i } }); row.bbox = { minX: 0, minY: 0, maxX: 80, maxY: 60 }
   const warm = all(row), cool = all(row, 100); ok(!warm.risks.length && warm.open.some(t => /U1/.test(t) && /heizen die Platine/.test(t)), 'neben Leistungsteilen, die ohne ihren Kühlkörper gerechnet sind: nicht geprüft'); ok(cool.risks.length === 1, 'bleiben die Leistungsteile kühl, zählt die Temperatur')
+}
+console.log('Leistungsteile nach Rolle und Kupfer, nicht nach Gehäuseliste')
+{
+  const bridge = (lib: string, value: string, ref = 'Q', pin = '4/G:G 5/D:D 1/S:S') => valueCoverage(schaltung([['J1', 'Klemme', 'TB', '1:VM 2:GND'], ...['U', 'V', 'W'].flatMap((x, i): P[] => [[`${ref}${2 * i + 1}`, value, lib, pin.replace(':G', `:H${x}`).replace(':D', ':VM').replace(':S', `:${x}`)], [`${ref}${2 * i + 2}`, value, lib, pin.replace(':G', `:L${x}`).replace(':D', `:${x}`).replace(':S', ':GND')]])]))
+  for (const [lib, value, ref, pin] of [['Package_SON:VSON-8_5x6mm', 'CSD18540Q5B'], ['Infineon:PG-TDSON-8-1', 'XYZ028N06'], ['TO-220-3', 'XQ55N10', 'M'], ['Eigen:Leistung_neu', 'ABC123'], ['Eigen:Leistung_neu', 'ABC123', 'Q', '1:G 2:D 3:S']] as [string, string, string?, string?][]) { const x = bridge(lib, value, ref, pin); ok(x.power.total >= 6 && !!x.unjudged?.length, `Drehstrombrücke mit ${value} (${lib}${pin ? ', Pins ohne Namen' : ''}): ${x.power.total} Leistungsteile, ${x.unjudged?.join(' und ') ?? 'kein Einwand'}`) }
+  ok(!bridge('Package_TO_SOT_SMD:SOT-23', 'XYZ99').unjudged, 'sechs unbekannte Transistoren im SOT-23: kein Einwand')
+  const t = valueCoverage(schaltung([1, 2, 3].map((i): P => [`T${i}`, 'ZMCT103C', 'Eigen:Stromwandler', `1:A${i} 2:B${i} 3:GND 4:S${i}`]))); ok(!t.power.total && !t.unjudged, 'drei Stromwandler mit Bezeichner T: keine Leistungsteile')
+}
+console.log('Zu heißes Teil nach einer Änderung')
+{
+  const l = schaltung([['Q1', 'AO3400A', 'Package_TO_SOT_SMD:SOT-23', '1/G:G 2/S:GND 3/D:OUT'], ['J1', 'Klemme', 'TB', '1:+12V 2:GND'], ['J2', 'Last', 'TB', '1:OUT 2:GND']]), q = l.footprints[0], z = new Session(); z.board = l
+  for (const [x, y, net] of [[0, 0, 'GND'], [0, 6, 'OUT']] as const) l.zones.push({ net: l.nets.indexOf(net), layer: 'F.Cu', polys: [[{ x, y }, { x: x + 20, y }, { x: x + 20, y: y + 5 }, { x, y: y + 5 }]], filled: true } as never)
+  if (!l.outline[0]?.length) l.outline = [[{ x: -5, y: -5 }, { x: 60, y: -5 }, { x: 60, y: 40 }, { x: -5, y: 40 }]]
+  const heat = (powers?: Record<string, number>) => powerThermal(z, { ...(powers ? { powers } : {}) }), T = (b = z.board!) => { const m = measuredState(b), r = boardRelease(b); return { m, all: [...r.blockers.map(g => g.detail), ...r.todo], r } }, hot = (x: ReturnType<typeof T>) => x.all.some(t => /Zu heiß: Q1/.test(t)), stale = (x: ReturnType<typeof T>) => x.all.some(t => /nicht neu gerechnet: Q1 war zu heiß/.test(t)) && x.r.verdict !== 'bestellfertig'
+  heat({ Q1: 0.9 }); const b0 = z.board!, was = T(); ok(hot(was) && !stale(was), `Ausgang: ${was.all.find(t => /Q1/.test(t))}`)
+  const part = (f: Partial<Board['footprints'][number]>): Board => ({ ...b0, footprints: b0.footprints.map(x => x.ref === 'Q1' ? { ...x, ...f } : x) })
+  const moved = T(part({ at: { x: q.at.x + 0.2, y: q.at.y }, pads: q.pads.map(p => ({ ...p, at: { x: p.at.x + 0.2, y: p.at.y } })) })); ok(stale(moved) && !hot(moved), `0,2 mm verschoben: ${moved.all.find(t => /Q1/.test(t))}`)
+  ok(stale(T({ ...b0, zones: b0.zones.slice(1) })), 'Massefläche entfernt: nicht neu gerechnet'); ok(stale(T(part({ value: 'IRLML6344', props: { ...q.props, MPN: 'IRLML6344TRPBF' } }))), 'anderer Typ, andere Grenze: nicht neu gerechnet'); ok(hot(T(part({ props: { ...q.props, Kühlkörper: '20 K/W' } }))), 'Kühlkörper am SOT-23 eingetragen, passt dort nicht: bleibt zu heiß')
+  ok(!stale(T(part({ dnp: true }))) && !hot(T(part({ dnp: true }))), 'nicht bestückt: erledigt'); ok(hot(T({ ...b0, name: 'anders', texts: [] })), 'nur der Aufdruck geändert: gilt weiter')
+  heat({ J1: 0.1 }); ok(hot(T()), 'Leistung nur für ein anderes Teil genannt: bleibt zu heiß'); heat({ Q1: 0.02 }); ok(!hot(T()) && !stale(T()), 'mit kleiner Leistung neu gerechnet: erledigt')
+  // Dasselbe über gespeicherte Projekte
+  z.board = b0; const back = loadProject(saveProject(b0)); ok(hot(T((back as { board?: Board }).board ?? back as unknown as Board)), 'nach Speichern und Öffnen noch da')
 }
 console.log('Gutachten zu Anordnung und Verlegung')
 {

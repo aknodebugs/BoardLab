@@ -299,7 +299,7 @@ export function App() {
   const [curProgress, setCurProgress] = useState<number | null>(null)
   /** letzter gemeinsamer Lauf (core/current/coupled.ts), auch wenn es keinen Endzustand gibt */
   const [flowRes, setFlowRes] = useState<FlowRun | null>(null)
-  /** engste Stellen und zu heiße Teile der letzten Rechnung, mit der Kennung des Kupfers von damals (core/current/measured.ts) */
+  /** engste Stellen und zu heiße Teile der Rechnungen zu diesem Projekt, mit der Kennung des Kupfers von damals (core/current/measured.ts). Eine Änderung verwirft sie nicht: Im Urteil heißen sie dann „nicht neu gerechnet“ */
   const [flowSeen, setFlowSeen] = useState<Measured | null>(null)
   const [runKind, setRunKind] = useState<RunKind>('zusammen')
   /** laufende Rechnung und die letzte mit Wärme; again wird mit dem nächsten Stand der Platine neu gestartet */
@@ -489,7 +489,7 @@ export function App() {
       worker.current?.terminate(); curWorker.current?.terminate(); setProgress(null); setCurProgress(null)
       // sonst gälte die beendete Rechnung weiter als laufend (Strg+Enter gesperrt) oder begänne für die neue Platine von selbst
       running.current = again.current = null
-      setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false)
+      setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false); setFlowSeen(null)
       let pw = presetPower ?? {}
       const kept = readInputs(b), { v } = kept; inputTrail.current.open(b)
       if (presetPower) { delete v.power; delete v.sinks; kept.old = false } else pw = readText(v.power, {})
@@ -997,12 +997,12 @@ export function App() {
       if (both) {
         const r = e.data.res as FlowRun, good = r.state === 'ok' || r.state === 'ohne'
         running.current = null
-        setFlowRes(r); setFlowSeen(measuredOf(board, r.coupled)); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
+        setFlowRes(r); setFlowSeen(old => mergeMeasured(old ?? undefined, measuredOf(board, r.coupled, Object.keys(powers))) ?? null); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
         if (r.thermal) showHeat(r.thermal); else { setResult(null); setBaseline(null); setPlaying(false) }
         return
       }
       const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
-      setFlowRes(null); setFlowSeen(measuredOf(board, { results, temps: [], converged: true })); setCurResults(results); setCurErrors(errors); setCurSig(sig)
+      setFlowRes(null); setFlowSeen(old => mergeMeasured(old ?? undefined, measuredOf(board, { results, temps: [], converged: true })) ?? null); setCurResults(results); setCurErrors(errors); setCurSig(sig)
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
@@ -1058,7 +1058,7 @@ export function App() {
     worker.current?.terminate(); curWorker.current?.terminate(); simWorker.current?.terminate()
     { const h = haveRes.current; if (h.thermal || h.emc) setStaleRes(s => ({ thermal: s.thermal || h.thermal, emc: s.emc || h.emc })) }
     running.current = again.current = null
-    setResult(null); setFlowRes(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setFlowSeen(null); setCurResults([]); setCurErrors([]); setCurSig(''); setCurProgress(null); setEmc(null); setEmcNet(null)
+    setResult(null); setFlowRes(null); setBaseline(null); setProgress(null); setPlaying(false); setFrame(0); setCurResults([]); setCurErrors([]); setCurSig(''); setCurProgress(null); setEmc(null); setEmcNet(null)
     setSimLive(false); setSimRunning(false); setSimData(null); setSimPower(null)
   }, [])
   /** o.view: reine Anzeigeänderung (z. B. Netzfarben) – Rechenergebnisse bleiben stehen */

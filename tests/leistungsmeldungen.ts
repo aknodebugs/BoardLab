@@ -81,6 +81,10 @@ console.log('Kanalart, Kapazität und Reserve')
   const bjt = (load: P) => volts(schaltung([J('+36V'), ['Q1', 'MMBT3904', SOT, '1/B:B 2/E:GND 3/C:COL'], load, ['R2', '10k', R, '1:B 2:GND']]), [['+36V', 36]])
   const calm = volts(schaltung([J('+36V', 'J9'), ['R1', '10k', R, '1:+36V 2:COL'], ['Q1', 'MMBT3904', SOT, '1/B:B 2/E:GND 3/C:COL'], ['R2', '10k', R, '1:B 2:GND']]), [['+36V', 36], ['COL', 36]]), coil = volts(bjt(['K1', 'Relais 36V', 'Relay', '1:+36V 2:COL']), [['COL', 36]])
   ok(sev(calm, 'derate-vce') === 'info', `36 von 40 V an einem Pull-up: ${sev(calm, 'derate-vce') || 'still'}`); ok(/warn|error/.test(sev(coil, 'derate-vce')), `dieselben 36 V an einer Spule: ${sev(coil, 'derate-vce')}`)
+  // Sicherung, Ferrit, Verpolschutz und kleiner Widerstand halten Spitzen der Zuleitung nicht ab: Dahinter gilt dieselbe Reserve wie an der Klemme
+  const behind = (x?: [string, string, string]) => volts(schaltung([J(x ? '+28V' : 'VSYS', 'J9'), ...(x ? [[x[0], x[1], x[2], x[0][0] === 'D' ? '1/K:VSYS 2/A:+28V' : '1:+28V 2:VSYS'] as P] : []), ['Q1', 'AO3400A', SOT, '1/G:G 2/S:GND 3/D:VSYS'], ['R2', '10k', R, '1:G 2:GND']]), [...(x ? [['+28V', 28] as [string, number]] : []), ['VSYS', 28]])
+  for (const [what, x] of [['an der Klemme', undefined], ['Sicherung', ['F1', '1A', 'Fuse:Fuse_1206']], ['Ferrit', ['FB1', '600R@100MHz', 'Inductor_SMD:L_0805']], ['Verpolschutz', ['D1', 'SS34', 'Diode_SMD:D_SMA']], ['0,1 Ω', ['R1', '0.1', R]]] as [string, [string, string, string] | undefined][]) ok(sev(behind(x), 'derate-vds') === 'warn', `28 V an 30 V, ${what}: ${sev(behind(x), 'derate-vds') || 'still'}`)
+  ok(sev(behind(['R1', '10k', R]), 'derate-vds') !== 'warn', 'hinter 10 kΩ: keine Warnung')
 }
 console.log('Größe im Wertfeld und Speisung aus dem Lader')
 {

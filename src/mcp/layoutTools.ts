@@ -161,7 +161,7 @@ export function powerThermal(s: Session, a: PowerArgs) {
   // Fehlt das Kupfer zwischen Quelle und Last, fließt in der Rechnung nichts. Eine Temperatur ohne diesen Strom ist kein Ergebnis
   const cut = c.results.filter(q => q.loads.some(l => !l.connected)).map(q => q.net.replace(/^\//, '')), valid = stable && !cut.length
   // Für das Gesamturteil festhalten: Was hier auffällt, darf nicht nur in dieser Antwort stehen
-  const seen = measuredOf(b, c), note = (n: CopperNote): Tight => ({ net: n.net.replace(/^\//, ''), j: n.j, amps: n.amps, ...(n.rise !== undefined ? { rise: n.rise } : {}) }), kept2 = mergeMeasured(b.measured, seen); if (JSON.stringify(kept2) !== JSON.stringify(b.measured)) s.board = { ...b, measured: kept2 }
+  const seen = measuredOf(b, c, Object.keys(a.powers ?? {})), note = (n: CopperNote): Tight => ({ net: n.net.replace(/^\//, ''), j: n.j, amps: n.amps, ...(n.rise !== undefined ? { rise: n.rise } : {}) }), kept2 = mergeMeasured(b.measured, seen); if (JSON.stringify(kept2) !== JSON.stringify(b.measured)) s.board = { ...b, measured: kept2 }
   let hot = -1; for (let k = 0; k < t.steady.length; k++) if (t.inside[k] && (hot < 0 || t.steady[k] > t.steady[hot])) hot = k
   const noReturn = nets.length > 0 && !nets.some(n => isGround(n)), dead = (q: (typeof c.results)[number]) => !q.loads.some(l => l.connected)
   const lost = auto.filter(x => x.how === 'offen' || x.vague === 'offen').map(x => x.ref), small = auto.filter(x => x.vague === 'klein').length

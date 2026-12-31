@@ -5,6 +5,7 @@
 // Wer speist und wer entnimmt, steht nicht in der Platine. Deshalb der ungünstigste Fall: Jedes Teil, das den ganzen Netzstrom führen
 // kann, wird einmal als Speisung angenommen, alle anderen entnehmen, was sie höchstens führen (Strom ihrer übrigen Netze), jedes
 // allein oder gemeinsam bis zum Netzstrom. Flächen rechnet ein grobes Raster (0,2 bis 1 mm); feiner löst „Strom & Wärme" (solver.ts).
+import { buildKey, knowledge } from '../memo'
 import type { Board, Footprint, Vec2 } from '../model'
 import { arcPoints, distToSegment, padOutline, pointInPoly } from '../geom'
 import { layerDepths } from '../stackup'
@@ -53,12 +54,12 @@ export interface ViaShare { /** ungünstigster Strom je Via (Index in board.vias
   /** Bahnen und Vias, die nur zu schwach sind, wenn kleine Verbraucher (unter dem halben Netzstrom) ihren Höchststrom auch wirklich ziehen: gemeldet, aber kein Fehler */ soft: { tracks: Set<number>; vias: Set<number> } }
 /** So viele Netze bleiben gerechnet: Eine Leistungsplatine hat leicht zwanzig mit eingetragenem Strom, und jede Prüfung fragt sie alle der Reihe nach */
 const KEEP = 100
-const cache = new WeakMap<Board['vias'], { b: Board; net: number; amps: number; dT: number; ask: Set<number>; r: ViaShare | null }[]>()
+const cache = new WeakMap<Board['vias'], { b: Board; net: number; amps: number; dT: number; /** Hülsendicke und Ströme aller Netze, Lagenaufbau, Wissen über die Teile */ more: string; ask: Set<number>; r: ViaShare | null }[]>()
 /** Ströme der Vias eines Netzes; null, wenn sie sich so nicht bestimmen lassen (keine Speisung oder Last erkennbar, Netz offen oder zu groß) */
 export function viaShare(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, /** Bahnen, deren Auslastung gefragt ist */ ask: readonly number[] = [], dT = 10): ViaShare | null {
-  const l = cache.get(board.vias) ?? [], hit = l.find(x => x.dT === dT && ask.every(i => x.ask.has(i)) && x.net === net && x.amps === amps && x.b.tracks === board.tracks && x.b.zones === board.zones && x.b.footprints === board.footprints && x.b.rules === board.rules)
+  const more = `${plating}|${[...cur].map(([k, v]) => `${k}:${v.current}`).sort().join()}|${buildKey(board)}|${knowledge()}`, l = cache.get(board.vias) ?? [], hit = l.find(x => x.dT === dT && x.more === more && ask.every(i => x.ask.has(i)) && x.net === net && x.amps === amps && x.b.tracks === board.tracks && x.b.zones === board.zones && x.b.footprints === board.footprints && x.b.rules === board.rules && x.b.netVolts === board.netVolts && x.b.nets === board.nets)
   if (hit) return hit.r
-  const r = solve(board, net, amps, cur, plating, new Set(ask), dT); l.push({ b: board, net, amps, dT, ask: new Set(ask), r }); cache.set(board.vias, l.slice(-KEEP)); return r
+  const r = solve(board, net, amps, cur, plating, new Set(ask), dT); l.push({ b: board, net, amps, dT, more, ask: new Set(ask), r }); cache.set(board.vias, l.slice(-KEEP)); return r
 }
 
 /** Das am stärksten belastete Via lag gegen eine unabhängige Rechnung mit 0,1-mm-Raster an vier Netzen zwischen −6 und +15 % */
