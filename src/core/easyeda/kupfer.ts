@@ -82,7 +82,7 @@ export function badNets(board: Board): string[] {
   const planes = new Set(planeNets(board)), out = new Set<string>(), d = runDrc(strict(board)), add = (n: number) => { const x = board.nets[n]; if (n > 0 && x && !planes.has(x)) out.add(x) }
   const holes = [...board.vias.map(x => ({ at: x.at, r: x.drill / 2 })), ...board.footprints.flatMap(f => f.pads.flatMap(p => p.drill ? [{ at: p.at, r: Math.max(p.drill.d, p.drill.w ?? 0) / 2 }] : []))]
   for (const w of d.airwires) add(w.net)
-  for (const v of d.violations) if (v.severity === 'error' && (v.kind === 'short' || v.kind === 'clearance' || v.kind === 'edge' || v.kind === 'holeCu' || v.kind === 'keepout')) {
+  for (const v of d.violations) if (v.severity === 'error' && (v.kind === 'short' || v.kind === 'clearance' || v.kind === 'volt' || v.kind === 'edge' || v.kind === 'holeCu' || v.kind === 'keepout')) {
     // Rundungsreste von wenigen Tausendsteln zählen nicht (easeCopper)
     if (v.kind === 'clearance' && v.value !== undefined && v.limit !== undefined && v.limit - v.value < 0.01) continue
     for (const t of board.tracks) if ((!v.layer || t.layer === v.layer) && distToTrack(v.at, t) < t.w / 2 + 0.2) add(t.net)
