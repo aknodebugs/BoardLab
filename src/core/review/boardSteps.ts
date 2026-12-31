@@ -1,0 +1,232 @@
+// Schrittweise Prüfung für jede KI, auch eine kleine: Aus den Blöcken des geführten Durchgangs (guided.ts) werden kleine Aufgaben. Jede Zeile bringt die
+// Beschaltung, die schon gerechneten Zahlen und eine Frage mit. Eine Antwort gilt nur mit Beleg (evidence.ts); jeder Fund kommt einmal zur Gegenprobe
+// zurück. Das Ergebnis steht in Board.judged, dort lesen es auch release_check und das Fenster. „Nicht geprüft" wird nie zu „in Ordnung".
+import type { Board, Footprint } from '../model'
+import { isPin } from '../model'
+import { neededWidth } from '../current/ampacity'
+import { ohmOf } from '../parts/resolve'
+import { vrefOf } from '../sim/models'
+import { chipTable } from './chipReview'
+import { deratingChecks, limitCtx, show, type LimitCheck, type LimitCtx } from './derating'
+import { checkFault, checkOk, factsOf, saidText, type Claim, type Facts, type FaultKind } from './evidence'
+import { guidedBlocks, type GuidedPoint, type Judged, type JudgedLine, type JudgeVerdict, type LineState } from './guided'
+import { designReview, openPoints, type ReviewFinding } from './review'
+import { par, tools } from './valueRules'
+
+export interface StepLine {
+  /** Punkt des geführten Durchgangs, zu dem die Zeile gehört */
+  point: GuidedPoint
+  /** bleibt gleich, solange Pin und Spannung gleich bleiben */
+  key: string
+  text: string
+  /** von BoardLab gerechnet oder geprüft */
+  calc: string[]
+  ask: string
+  /** hier fehlt eine Angabe: nicht zu fragen, steht als „nicht geprüft" im Bericht */
+  gap?: string
+  refs: string[]
+}
+export interface Step { id: string; title: string; info: string[]; lines: StepLine[]; messages: { id: string; text: string }[] }
+export interface Plan { steps: Step[]; facts: Facts; /** Kurzfassung von allem, was BoardLab gemeldet hat */ said: string; found: ReviewFinding[]; /** nicht geprüft, mit den betroffenen Teilen */ gaps: [string, string[]][]; /** Versorgungen ohne bekannte Spannung: Ohne sie bleibt vieles ungerechnet */ rails: string[] }
+
+/** So viel passt in einen Schritt, damit auch ein kleines Modell jede Zeile beurteilt statt zu überfliegen */
+const LINES = 8, CHARS = 4200
+const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
+const cut = (t: string, n: number) => t.length > n ? `${t.slice(0, n - 1)}…` : t
+export const hash = (t: string): string => { let h = 0x811c9dc5; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36) }
+
+/** Worauf es an einem Anschluss ankommt, nach seinem Namen. Allgemeines Fachwissen, keine Grenzwerte */
+const ASK: [RegExp, string][] = [
+  [/^(EP|EPAD|[ADP]?GND|VSS|V-|VEE)/, 'Gehört dieser Anschluss an Masse?'],
+  [/^#?N?(EN|ENABLE|SHDN|CE|RUN|UVLO|ON\/?OFF|STBY|SLEEP|NSLEEP)/, 'Schaltet der Pegel bei kleinster und größter Versorgung sicher, und bleibt er unter dem Grenzwert des Pins?'],
+  [/^#?N?(RST|RESET|MR|NRST|MCLR)/, 'Ist der Pegel in Ruhe richtig, und passen Pull-up und Kondensator?'], [/^V?(FB|SENSE|ADJ)|FEEDBACK/, 'Stellt der Teiler mit der Referenzspannung dieses Typs die gewünschte Ausgangsspannung ein? Mit calc rechnen.'],
+  [/^(BST|BOOT|CB$|VB$|HB$|VCP|CP)/, 'Hängt der Bootstrap- oder Pumpkondensator richtig, mit passendem Wert?'], [/^(SW|LX|PH|PHASE)\d?$/, 'Hängen Drossel, Diode und Bootstrap-Kondensator richtig am Schaltknoten?'],
+  [/^(SS|RT|CT|COMP|TH|ITH|ILIM|ISET|PROG|IREF|TMR|TIMER|DT|OSC|RSET|CS\+?|ISENSE|ILM)/, 'Welchen Strom, welche Zeit oder Frequenz stellt der Wert ein, und passt das zur Schaltung? Mit calc rechnen.'],
+  [/^(SDA|SCL)/, 'Ist die Leitung richtig zugeordnet, und passt der Pull-up?'], [/^(TXD?|RXD?|MISO|MOSI|SDI|SDO|SCK|SCLK|CS|SS|D[IO])\d?$/, 'Führt die Leitung zur richtigen Gegenseite (Eingang an Ausgang), mit passendem Pegel?'],
+  [/^(CANH|CANL|D[+-]|DP|DM|USB_?D|A$|B$|RS485)/, 'Ist das Paar richtig herum, und stimmen Abschluss und Schutz?'], [/^P?V?IN\d?$|^VBUS$/, 'Liegt die Spannung im erlaubten Bereich dieses Typs, und reicht die Abblockung?'],
+  [/^(IN|INP|INN|VIN)?[+-]$|^\+?IN[AB+-]?\d?[+-]?$|^V?IN[PN]/, 'Stimmen Polung, Verstärkung oder Schwelle? Mit calc rechnen.'],
+  [/^([ADP]?V(CC|DD|IN|S|M|BAT|BUS|SYS|REF)|AVCC|VIO|IOVDD|DVDD|3V3|V\+|PVIN)/, 'Liegt die Spannung im erlaubten Bereich dieses Typs, und reicht die Abblockung?'], [/^(OUT|VOUT|VO)/, 'Passt die Spannung zu den Verbrauchern, und genügt der Ausgangskondensator?'],
+  [/^(G|GATE|D|DRAIN|S|SOURCE|B|C|E)\d?$/, 'Ist der Transistor richtig herum, und stimmt die Ansteuerung?']
+]
+const askFor = (role: string) => ASK.find(([re]) => re.test(role.toUpperCase()))?.[1] ?? 'Richtiges Netz, richtiger Wert und richtige Seite für diesen Anschluss?'
+const ASK_TOPIC: Record<string, string> = {
+  typ: 'Ist das der richtige Typ, und passt die Pinfolge zum Datenblatt?', strom: 'Trägt das Kupfer den Strom an der engsten Stelle?', messung: 'Sitzt der Abgriff am Messwiderstand, und passt sein Wert zu Strom und Verstärkung?',
+  fuehler: 'Sitzt der Fühler bei der richtigen Wärmequelle, und passt sein Wert?', schutz: 'Ist das Schutzbauteil am richtigen Netz, richtig herum und mit passender Spannung?', beschaltung: 'Stimmt die Belegung, sind Versorgung, Masse und Paare richtig herum?'
+}
+
+/** Was sich an einem Netz ausrechnen lässt: Teiler, Pull-up, Zeitkonstante, Kondensatoren. Nur aus Werten der Platine */
+export function netSums(c: LimitCtx, t: ReturnType<typeof tools>, n: number, self?: Footprint, near?: { x: number; y: number }): string[] {
+  if (!n || c.gnd(n)) return []
+  const out: string[] = [], rs = t.resAt(n).filter(r => r.f !== self && r.ohm !== undefined && r.ohm > 0 && r.to !== undefined), dn = rs.filter(r => c.gnd(r.to)), up = rs.filter(r => !c.gnd(r.to) && (c.v(r.to) ?? 0) > 0 && !t.divider(r.to) && !c.sw(r.to)), rest = rs.filter(r => !dn.includes(r) && !up.includes(r))
+  const val = (l: typeof rs) => l.map(r => `${r.f.ref} ${show(r.ohm!, 'Ω')}`).join(' ∥ '), rail = up.length && up.every(r => r.to === up[0].to) ? up[0].to : 0
+  if (rail && dn.length && !rest.length) {
+    const a = par(up.map(r => r.ohm!)), b = par(dn.map(r => r.ohm!)), v = c.volts.get(rail)!, at = (u: number) => show(u * b / (a + b), 'V')
+    out.push(`Teiler ${val(up)} von ${c.name(rail)} und ${val(dn)} nach Masse, unbelastet: ${v.min !== undefined && v.min !== v.v ? `${at(v.min)} bis ${at(v.v)} bei ${show(v.min, 'V')} bis ${show(v.v, 'V')}` : `${at(v.v)} bei ${show(v.v, 'V')}`}`)
+  } else {
+    if (rail) out.push(`${val(up)} nach ${c.name(rail)} (${show(c.v(rail)!, 'V')}): ${show(c.v(rail)! / par(up.map(r => r.ohm!)), 'A')}, wenn das Netz auf Masse liegt`)
+    if (rest.length === 1 && dn.length) { const b = par(dn.map(r => r.ohm!)); out.push(`${val(rest)} von ${c.name(rest[0].to)} und ${val(dn)} nach Masse teilen auf das ${(b / (b + rest[0].ohm!)).toPrecision(3).replace('.', ',')}-Fache`) } else if (dn.length) out.push(`${val(dn)} nach Masse`)
+  }
+  const caps = t.capsAt(n, c.gnd).filter(k => k.farad), sum = caps.reduce((s, k) => s + k.farad!, 0)
+  if (caps.length) {
+    const d = near ? Math.min(...caps.map(k => Math.min(...k.f.pads.filter(p => p.net === n).map(p => Math.hypot(p.at.x - near.x, p.at.y - near.y))))) : undefined
+    out.push(`${caps.length === 1 ? `${caps[0].f.ref} ${show(sum, 'F')} nach Masse` : `${caps.length} Kondensatoren nach Masse, zusammen ${show(sum, 'F')}`}${d !== undefined && Number.isFinite(d) ? `, der nächste ${d.toFixed(1).replace('.', ',')} mm entfernt` : ''}`)
+    if (rs.length && sum <= 4.7e-6 && t.rail(n) === undefined && par(rs.map(r => r.ohm!)) >= 50) out.push(`Zeitkonstante R · C = ${show(par(rs.map(r => r.ohm!)) * sum, 's')}`)
+  }
+  return out
+}
+/** Einstellung eines Reglers am Rückführpin, wenn die Referenz hinterlegt ist */
+function fbSum(c: LimitCtx, t: ReturnType<typeof tools>, f: Footprint, n: number): string[] {
+  const v = vrefOf(t.text(f)), rs = t.resAt(n).filter(r => r.ohm), dn = rs.filter(r => c.gnd(r.to)), up = rs.filter(r => !c.gnd(r.to)); if (!v || v.iadj !== undefined || !dn.length || up.length !== 1) return []
+  return [`Mit der Referenz ${show(v.typ, 'V')} (${v.trust === 'datenblatt' ? 'Datenblatt' : 'Richtwert'}) stellt der Teiler ${show(v.typ * (1 + up[0].ohm! / par(dn.map(r => r.ohm!))), 'V')} an ${c.name(up[0].to)} ein`]
+}
+
+const memo = new WeakMap<Board, Plan>()
+/** Alle Schritte der Platine. Sie hängen nur an der Platine, nicht an den Antworten: Nummern und Zeilen bleiben beim Weiterarbeiten gleich */
+export function reviewPlan(board: Board): Plan {
+  const had = memo.get(board); if (had) return had
+  const c = limitCtx(board), t = tools(c), found = designReview(board), blocks = guidedBlocks(board), limits = deratingChecks(board, { ctx: c }), rows = new Map(chipTable(board, found).map(r => [r.ref, r]))
+  const byRef = new Map<string, LimitCheck[]>(); for (const l of limits) if (l.value !== undefined && l.limit !== undefined && l.state !== 'unknown') (byRef.get(l.ref) ?? byRef.set(l.ref, []).get(l.ref)!).push(l)
+  const rank = { error: 0, warn: 1, ok: 2, unknown: 3 }, checks = (refs: string[], n = 3) => refs.flatMap(r => byRef.get(r) ?? []).sort((a, b) => rank[a.state] - rank[b.state] || Math.abs(b.value! / b.limit!) - Math.abs(a.value! / a.limit!)).slice(0, n).map(l => `${l.ref}, ${l.what}: ${show(l.value!, l.unit)}, Grenze ${l.dir === 'max' ? 'höchstens' : 'mindestens'} ${show(l.limit!, l.unit)}${l.state === 'ok' ? '' : ' (BoardLab meldet das)'}`)
+  const STATE = { ok: 'Regel erfüllt', warn: 'Befund', error: 'Befund', unknown: 'von BoardLab nicht geprüft' }
+  const parts = new Map(c.parts.map(f => [f.ref, f])), all: { title: string; info: string[]; lines: StepLine[] }[] = []
+  for (const b of blocks) {
+    const f = parts.get(b.id), info: string[] = [], lines: StepLine[] = [], volts = b.points.find(p => p.topic === 'spannungen')
+    const push = (point: GuidedPoint, text: string, ask: string, calc: string[] = [], refs: string[] = [], gap?: string) => { const head = text.split(/ an |:/)[0]; lines.push({ point, key: `${head.replace(/\s+/g, ' ').slice(0, 60)}@${/\(((?:-?[\d,]+ m?V bis )?-?[\d,]+ m?V)/.exec(text)?.[1] ?? ''}`, text: cut(text, 1500), calc: [...new Set(calc)].map(x => cut(x, 240)), ask, refs: [...new Set(refs)], ...(gap ? { gap } : {}) }) }
+    if (volts) info.push(...volts.data.filter(d => /^BoardLab kennt/.test(d)))
+    for (const p of b.points) {
+      if (p.topic === 'luecken' || p.topic === 'spannungen') continue
+      if (p.topic === 'typ') { push(p, `Typ ${p.data.filter(d => !/^BoardLab/.test(d)).join('. ')}`, ASK_TOPIC.typ, p.data.filter(d => /^BoardLab/.test(d)), p.refs); continue }
+      if (p.topic === 'beschaltung' && f) {
+        const open: string[] = []
+        for (const d of p.data) {
+          const num = /^Pin (\S+)/.exec(d)?.[1], pad = num ? f.pads.find(q => q.num === num && isPin(q)) : undefined
+          if (!pad) { push(p, d, askFor('GND')); continue }
+          if (!pad.net) { open.push(d.replace(/^Pin /, '').replace(/: offen$/, '')); continue }
+          const role = t.role(f, pad), n = pad.net, row = rows.get(f.ref)?.items.find(i => i.pin === pad.num), near = c.on(n).filter(q => q.f !== f).map(q => q.f.ref), few = near.length <= 6 ? near : [], amps = c.amps(n)
+          push(p, d, askFor(role), [...netSums(c, t, n, f, pad.at), ...fbSum(c, t, f, n), ...(amps !== undefined ? [`eingetragener Strom ${show(amps, 'A')}`] : []), ...checks([...new Set(few)]), ...(row ? [`${STATE[row.state]}: ${row.text}`] : [])], [f.ref, ...few])
+        }
+        if (open.length) push(p, `Offene Pins: ${open.join(', ')}`, 'Dürfen diese Anschlüsse laut Datenblatt offen bleiben?', [], [f.ref])
+        continue
+      }
+      for (const d of p.data) {
+        if (/^Den Verlauf der|liegt bei x/.test(d)) { info.push(d); continue }
+        const head = /^([A-Z]+\d+[A-Z]?)\b/.exec(d)?.[1], own = head ? parts.get(head) : undefined, name = d.split(':')[0]
+        if (p.topic === 'strom') {
+          const n = c.board.nets.findIndex((x, i) => i > 0 && c.name(i) === name), amps = c.amps(n), wide = /schmalste Bahn ([\d,]+) mm.* auf (\S+?)(?:,|$)/.exec(d)
+          push(p, d, ASK_TOPIC.strom, amps !== undefined && wide ? [`Für ${show(amps, 'A')} braucht eine einzelne Bahn auf ${wide[2]} nach IPC-2221 bei 10 K Erwärmung ${neededWidth(board, wide[2], amps).toFixed(2).replace('.', ',')} mm; Flächen und mehrere Wege teilen sich den Strom`] : [], [b.id], amps === undefined ? `Strom von ${name} nicht eingetragen` : undefined); continue
+        }
+        const nets = own && own.pads.length <= 6 ? c.nets(own) : [], calc = own ? [...nets.flatMap(n => netSums(c, t, n, own)), ...checks([own.ref])] : []
+        if (p.topic === 'messung' && own) { const o = ohmOf(own), a = nets.map(c.amps).find(x => x !== undefined); if (o) calc.unshift(a !== undefined ? `${show(a, 'A')} · ${show(o, 'Ω')} = ${show(a * o, 'V')}, dabei ${show(a * a * o, 'W')}` : 'Strom durch den Messwiderstand nicht eingetragen') }
+        push(p, d, ASK_TOPIC[p.topic] ?? p.question, calc.slice(0, 5), own ? [own.ref] : p.refs.slice(0, 6))
+      }
+    }
+    // gleiche Schlüssel im selben Punkt durchzählen, damit keine Antwort zwei Zeilen erledigt
+    const seen = new Map<string, number>(); for (const l of lines) { const k = `${l.point.id}|${l.key}`, i = seen.get(k) ?? 0; seen.set(k, i + 1); if (i) l.key += `#${i}` }
+    all.push({ title: b.title, info, lines })
+  }
+  // Aufteilen und kleine Nachbarn zusammenlegen: wenige, aber kleine Schritte
+  const size = (l: StepLine) => l.text.length + l.calc.join().length + l.ask.length, steps: Step[] = []
+  let cur: { title: string[]; info: string[]; lines: StepLine[] } | undefined, chars = 0
+  const close = () => { if (cur?.lines.some(l => !l.gap)) { const refs = new Set(cur.lines.flatMap(l => l.refs)), i = steps.length + 1; steps.push({ id: `S${i}-${hash(cur.lines.map(l => l.point.id + l.point.print + l.key).join()).slice(0, 4)}`, title: [...new Set(cur.title)].join(' und '), info: [...new Set(cur.info)], lines: cur.lines, messages: found.filter(x => (x.severity === 'error' || x.severity === 'warn') && !x.unknown && x.refs?.some(r => refs.has(r))).slice(0, 5).map(x => ({ id: `M${found.indexOf(x) + 1}`, text: cut(x.title, 220) })) }) } cur = undefined; chars = 0 }
+  for (const b of all) {
+    const total = b.lines.reduce((s, l) => s + size(l), 0); if (cur && (cur.lines.length + b.lines.length > LINES || chars + total > CHARS)) close()
+    b.lines.forEach((l, i) => {
+      const left = b.lines.length - i, full = cur && (cur.lines.length >= LINES && left > 2 || cur.lines.length >= LINES + 2 || chars + size(l) > CHARS && cur.lines.length > 1); if (full) close()
+      cur ??= { title: [], info: [], lines: [] }; cur.title.push(b.title); cur.info.push(...b.info); cur.lines.push(l); chars += size(l)
+    })
+  }
+  close()
+  const missing = new Map<string, Set<string>>(); for (const x of limits) if (x.missing) { const k = `${x.what} – ${x.missing}`; (missing.get(k) ?? missing.set(k, new Set()).get(k)!).add(x.ref) }
+  const gaps: [string, string[]][] = [...openPoints.get(board) ?? [], ...[...missing].map(([k, r]): [string, string[]] => [k, [...r]]), ...all.flatMap(b => b.lines.filter(l => l.gap).map((l): [string, string[]] => [l.gap!, [...l.refs]]))]
+  const rails = c.board.nets.flatMap((_, n) => n && !c.gnd(n) && c.v(n) === undefined && !c.sw(n) && t.capsAt(n, c.gnd).length >= 2 && t.at(n).some(f => c.isIC(f)) ? [c.name(n)] : [])
+  const plan: Plan = { rails, steps, facts: factsOf(c), found, gaps, said: saidText(found, [...gaps.map(([k]) => k), ...steps.flatMap(s => s.lines.flatMap(l => [l.text, ...l.calc]))]) }
+  memo.set(board, plan); return plan
+}
+
+// ---------------------------------------------------------------- Stand
+export interface LineAt { step: Step; line: StepLine; /** Z1, Z2 … im Schritt */ z: string; had?: JudgedLine; /** im ganzen Block beurteilt (guided_review) */ whole?: Judged }
+export function linesOf(board: Board, plan = reviewPlan(board)): LineAt[] {
+  const by = new Map((board.judged ?? []).map(j => [j.id, j]))
+  return plan.steps.flatMap(step => step.lines.map((line, i): LineAt => {
+    const j = by.get(line.point.id), fresh = j && j.print === line.point.print ? j : undefined, had = fresh?.lines?.find(l => l.key === line.key)
+    return { step, line, z: `Z${i + 1}`, ...(had ? { had } : {}), ...(fresh && !fresh.lines ? { whole: fresh } : {}) }
+  }))
+}
+const isFault = (s: LineState) => s === 'Fehler' || s === 'Risiko'
+export interface Progress { total: number; open: LineAt[]; /** Funde, die noch einmal angesehen werden */ again: LineAt[]; faults: LineAt[]; done: LineAt[] }
+export function progress(board: Board, plan = reviewPlan(board)): Progress {
+  const all = linesOf(board, plan).filter(l => !l.line.gap), done = all.filter(l => l.had || l.whole)
+  return { total: all.length, done, open: all.filter(l => !l.had && !l.whole), again: done.filter(l => l.had && isFault(l.had.state) && !l.had.twice), faults: done.filter(l => l.had && isFault(l.had.state)) }
+}
+
+// ---------------------------------------------------------------- Antworten
+export interface LineAnswer extends Partial<Omit<Claim, 'kind'>> { line: string; state: LineState; kind?: FaultKind }
+export interface Reply { board: Board; accepted: string[]; rejected: { line: string; why: string }[] }
+/** So oft darf eine Zeile ohne Beleg beantwortet werden, dann steht sie als „nicht beurteilt" da und es geht weiter */
+export const TRIES = 2
+export const CHECK_STEP = 'G'
+/** Der Schritt zu einer Kennung; die Gegenprobe heißt G und steht am Ende */
+export function answer(board: Board, stepId: string, answers: readonly LineAnswer[], o: { source?: string; model?: string; tries: Map<string, number>; date?: string }): Reply {
+  const plan = reviewPlan(board), again = stepId.trim().toUpperCase().startsWith(CHECK_STEP), lines = again ? checkLines(board, plan) : linesOf(board, plan).filter(l => l.step.id === stepId.trim() && !l.line.gap)
+  if (!lines.length) throw new Error(`Den Schritt ${stepId} gibt es nicht oder die Platine hat sich geändert. review_board ohne Angaben nennt den aktuellen Schritt.`)
+  const accepted: string[] = [], rejected: Reply['rejected'] = [], fresh = new Map<LineAt, JudgedLine>(), seenLines = new Set<string>()
+  const stepSeen = (s: Step) => [s.info.join('\n'), ...s.lines.flatMap(l => [l.text, ...l.calc]), ...s.messages.map(m => `${m.id} ${m.text}`)].join('\n')
+  const refuse = (l: LineAt, why: string) => {
+    const k = `${again ? 'G' : ''}${l.line.point.id}|${l.line.key}`, n = (o.tries.get(k) ?? 0) + 1; o.tries.set(k, n)
+    if (n < TRIES) { rejected.push({ line: l.z, why }); return }
+    o.tries.delete(k); fresh.set(l, { key: l.line.key, text: cut(l.line.text, 300), state: 'unklar', why: `Zweimal ohne prüfbaren Beleg beantwortet. ${cut(why, 200)}`, refused: true }); rejected.push({ line: l.z, why: `${why} Die Zeile steht jetzt als „nicht beurteilt" im Bericht.` })
+  }
+  for (const a of answers) {
+    const z = /^\s*Z?\s*(\d+)/i.exec(a.line), l = z ? lines.find(q => q.z === `Z${z[1]}`) : undefined; if (!l) { rejected.push({ line: a.line, why: `Diese Zeile gibt es hier nicht. Vorhanden: ${lines.map(q => q.z).join(', ')}.` }); continue }
+    if (seenLines.has(l.z)) continue; seenLines.add(l.z)
+    if (l.had && !again || l.whole) { accepted.push(l.z); continue }
+    const was = again ? l.had : undefined, why = (a.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 600), source = (a.source ?? o.source ?? was?.source ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
+    if (a.state === 'unklar') { fresh.set(l, { ...base, state: 'unklar', why: why || 'Vom Modell nicht beurteilt', ...(was ? { withdrawn: true } : {}) }); accepted.push(l.z); continue }
+    if (why.length < 12) { refuse(l, 'why fehlt: in einem Satz, was verglichen wurde und mit welchem Ergebnis.'); continue }
+    if (a.state === 'ok') {
+      const r = checkOk(plan.facts, { why, source, calc: a.calc }, stepSeen(l.step), plan.said); if (r.no) { refuse(l, r.no); continue }
+      fresh.set(l, { ...base, state: 'ok', why, ...(source ? { source } : {}), ...(r.calc ? { calc: r.calc } : {}), ...(r.own.length ? { own: r.own.slice(0, 6) } : {}), ...(was ? { withdrawn: true } : {}) }); accepted.push(l.z); continue
+    }
+    // In der Gegenprobe reicht „bleibt dabei"; geprüft ist der Fund schon
+    if (was && !a.kind && !a.place) { fresh.set(l, { ...was, state: a.state, twice: true, why: cut(`${was.why} Gegenprobe: ${why}`, 900) }); accepted.push(l.z); continue }
+    if (!source) { refuse(l, 'source fehlt: Datenblatt mit Stelle, „BoardLab M…", „Rechnung" oder ehrlich „Fachwissen, nicht nachgeschlagen".'); continue }
+    const claim: Claim = { kind: a.kind, place: a.place, is: a.is, should: a.should, calc: a.calc, why, source }, r = checkFault(plan.facts, claim, stepSeen(l.step), plan.said); if (r.no) { refuse(l, r.no); continue }
+    fresh.set(l, { ...base, state: a.state, why, source, kind: a.kind, place: a.place!.trim().slice(0, 80), ...(a.is ? { is: a.is.trim().slice(0, 120) } : {}), should: a.should!.trim().slice(0, 160), ...(r.calc ? { calc: r.calc } : {}), ...(r.own.length ? { own: r.own.slice(0, 6) } : {}), ...(r.backed ? { backed: true } : {}), ...(was ? { twice: true } : {}) }); accepted.push(l.z)
+  }
+  // Übersprungene Zeilen kommen wieder, aber nicht endlos
+  if (answers.length) for (const l of lines) if (!seenLines.has(l.z) && !l.had !== again && !l.whole) refuse(l, 'keine Antwort zu dieser Zeile.')
+  return { board: fresh.size ? store(board, plan, fresh, o.model, o.date) : board, accepted, rejected }
+}
+/** Funde für die Gegenprobe, höchstens vier auf einmal; die Nummern gelten nur dort */
+export const checkLines = (board: Board, plan = reviewPlan(board)): LineAt[] => progress(board, plan).again.slice(0, 4).map((l, i) => ({ ...l, z: `Z${i + 1}` }))
+
+const VERDICT = (l: readonly JudgedLine[]): JudgeVerdict => l.some(x => x.state === 'Fehler') ? 'Fehler' : l.some(x => x.state === 'Risiko') ? 'Risiko' : l.some(x => x.state === 'unklar') ? 'nicht beurteilbar' : 'in Ordnung'
+export const faultText = (l: JudgedLine): string => `${l.place}: ${l.is ? `ist ${l.is}, ` : ''}soll ${l.should}. ${l.why}${l.calc ? ` Rechnung: ${l.calc}.` : ''}`
+/** Zeilen an ihrem Punkt ablegen. Ein Punkt gilt erst als beurteilt, wenn alle seine Zeilen beantwortet sind (part) */
+function store(board: Board, plan: Plan, fresh: Map<LineAt, JudgedLine>, by?: string, date = new Date().toISOString()): Board {
+  const want = new Map<string, { p: GuidedPoint; keys: string[] }>(); for (const s of plan.steps) for (const l of s.lines) if (!l.gap) { const w = want.get(l.point.id) ?? want.set(l.point.id, { p: l.point, keys: [] }).get(l.point.id)!; w.keys.push(l.key) }
+  const judged = new Map((board.judged ?? []).map(j => [j.id, j]))
+  for (const [at, l] of fresh) {
+    const { p, keys } = want.get(at.line.point.id)!, old = judged.get(p.id), keep = old && old.print === p.print ? (old.lines ?? []).filter(x => x.key !== l.key && keys.includes(x.key)) : [], lines = [...keep, l].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key)), faults = lines.filter(x => isFault(x.state)), verdict = VERDICT(lines)
+    const reason = faults.length ? faults.map(faultText).join(' ') : verdict === 'nicht beurteilbar' ? `${lines.filter(x => x.state === 'unklar').length} von ${keys.length} Zeilen nicht beurteilt: ${lines.filter(x => x.state === 'unklar').map(x => cut(x.text, 60)).slice(0, 4).join('; ')}` : `${lines.length} Zeilen einzeln beurteilt: ${lines.map(x => x.why).join(' ')}`
+    judged.set(p.id, { id: p.id, verdict, reason: cut(reason, 1100), source: cut([...new Set((faults.length ? faults : lines).map(x => x.source).filter(Boolean))].join('; ') || 'Schrittweise Prüfung', 280), ...(by?.trim() ? { by: by.trim().slice(0, 60) } : {}), date, print: p.print, refs: p.refs, lines, ...(lines.length < keys.length ? { part: true } : {}) })
+  }
+  return { ...board, judged: [...judged.values()] }
+}
+
+// ---------------------------------------------------------------- Bericht
+/** Der Bericht schreibt BoardLab selbst: Ein kleines Modell erfindet beim Zusammenfassen sonst Neues dazu */
+export function reviewReport(board: Board, extra: { rules?: string[] } = {}): string {
+  const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(f => (f.severity === 'error' || f.severity === 'warn') && !f.unknown), ai = p.faults.map(l => l.had!), out: string[] = [], n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
+  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), unsure = p.done.filter(l => l.had?.state === 'unklar'), ok = p.done.filter(l => l.had?.state === 'ok')
+  out.push(`# Prüfbericht ${board.name}`, '', `Von BoardLab gemeldet: ${n(own.filter(f => f.severity === 'error').length, 'Fehler', 'Fehler')}, ${n(own.filter(f => f.severity === 'warn').length, 'Warnung', 'Warnungen')}. Von der KI${by ? ` (${by})` : ''} zusätzlich gefunden: ${ai.length}. ${p.open.length ? `Unvollständig: ${n(p.open.length, 'Zeile', 'Zeilen')} von ${p.total} nicht angesehen.` : `Alle ${p.total} Zeilen beantwortet, davon ${unsure.length} nicht beurteilbar.`}`)
+  out.push('', '## Von BoardLab gemeldet'); if (own.length) own.forEach((f, i) => out.push(`${i + 1}. ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 420)} (Quelle: ${cut(f.source, 160)})`)); else out.push('Keine Fehler oder Warnungen aus der Entwurfsprüfung.')
+  if (extra.rules?.length) out.push('', '## Regeln und Fertigung', ...extra.rules.map(r => `- ${r}`))
+  out.push('', '## Von der KI gefunden'); if (ai.length) { out.push('Der Ist-Zustand ist gegen die Platine geprüft. Ob die Vorgabe stimmt, steht je Punkt dabei.'); ai.forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${faultText(l)} (Vorgabe: ${l.backed ? 'aus den Daten von BoardLab' : `laut KI, nicht von BoardLab bestätigt, vor einer Änderung im Datenblatt nachsehen`}; Quelle: ${l.source}${l.twice ? '' : '; ohne Gegenprobe'})`)) } else out.push(p.open.length ? 'Bisher nichts.' : 'Nichts, was sich belegen ließ.')
+  out.push('', '## Nicht geprüft', 'Das ist weder ein Fehler noch „in Ordnung". Es fehlt eine Angabe oder ein Urteil.')
+  for (const [k, refs] of plan.gaps.slice(0, 30)) out.push(`- ${k}: ${refs.slice().sort(natural).slice(0, 10).join(', ')}${refs.length > 10 ? ` und ${refs.length - 10} weitere` : ''}`); if (plan.gaps.length > 30) out.push(`- ${plan.gaps.length - 30} weitere Punkte nennt design_review`)
+  for (const l of unsure.slice(0, 40)) out.push(`- ${l.step.title.split(' mit ')[0]}, ${cut(l.line.text, 90)}: ${cut(l.had!.why, 140)}`); if (unsure.length > 40) out.push(`- ${unsure.length - 40} weitere Zeilen nicht beurteilt`)
+  if (p.open.length) out.push(`- ${n(p.open.length, 'Zeile', 'Zeilen')} noch nicht angesehen: ${[...new Set(p.open.map(l => l.step.id))].slice(0, 12).join(', ')}`)
+  out.push('', '## Angesehen, nichts zu beanstanden', ok.length ? `${ok.length} Zeilen. Das ist das Urteil der KI, keine Prüfung durch BoardLab. ${n(ok.filter(l => l.had!.own?.length).length, 'Zeile stützt', 'Zeilen stützen')} sich auf Zahlen, die nur von der KI kommen.` : 'Nichts.', '', 'Ob bestellt werden kann, sagt release_check.')
+  return out.join('\n')
+}

@@ -28,6 +28,19 @@ export interface Judged {
   /** Stand der betroffenen Teile und des Kupfers beim Urteil */
   print: string
   refs: string[]
+  /** Urteile je Zeile aus der schrittweisen Prüfung (boardSteps.ts) */
+  lines?: JudgedLine[]
+  /** erst ein Teil der Zeilen ist beantwortet: Der Punkt bleibt offen */
+  part?: boolean
+}
+export type LineState = 'ok' | 'Fehler' | 'Risiko' | 'unklar'
+export const LINE_STATES: LineState[] = ['ok', 'Fehler', 'Risiko', 'unklar']
+/** Eine Zeile der schrittweisen Prüfung. Zu Fehler und Risiko gehören Stelle, Ist und Soll */
+export interface JudgedLine {
+  key: string; text: string; state: LineState; why: string; source?: string
+  kind?: string; place?: string; is?: string; should?: string; /** von BoardLab nachgerechnet */ calc?: string
+  /** Die Vorgabe steht in den Daten von BoardLab */ backed?: boolean; /** Zahlen, die nur von der KI kommen */ own?: string[]
+  /** in der Gegenprobe bestätigt */ twice?: boolean; /** Fund in der Gegenprobe zurückgenommen */ withdrawn?: boolean; /** zweimal ohne Beleg beantwortet */ refused?: boolean
 }
 export type Topic = 'typ' | 'beschaltung' | 'spannungen' | 'strom' | 'messung' | 'fuehler' | 'schutz' | 'luecken'
 export interface GuidedPoint { id: string; topic: Topic; question: string; data: string[]; refs: string[]; print: string }
@@ -50,7 +63,7 @@ const LINES = 60, PEERS = 6
 const hash = (t: string): string => [0x811c9dc5, 0x01000193].map(s => { let h = s; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36) }).join('')
 const r2 = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
-const short = (l: string[], n = LINES) => l.length > n ? [...l.slice(0, n), `… ${l.length - n} weitere Zeilen gekürzt`] : l
+export const short = (l: string[], n = LINES) => l.length > n ? [...l.slice(0, n), `… ${l.length - n} weitere Zeilen gekürzt`] : l
 
 /** Fingerabdruck der Teile: Wert, Typ, Gehäuse, Bestückung und wer an denselben Netzen hängt. Netznamen zählen nicht, EasyEDA vergibt sie neu. */
 function partPrint(b: Board, refs: string[], members: Map<number, string>): string {
@@ -83,7 +96,7 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   const taken = new Set<string>()
   const point = (block: string, topic: Topic, data: string[], refs: string[], nets?: number[]): GuidedPoint => {
     const l = [...new Set(refs)], d = [...new Set(data)]
-    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: short(d), refs: l, print: hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets) : '') + (topic === 'spannungen' || topic === 'luecken' ? volts : '') + (topic === 'luecken' ? l.join() : '')) }
+    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: d, refs: l, print: hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets) : '') + (topic === 'spannungen' || topic === 'luecken' ? volts : '') + (topic === 'luecken' ? l.join() : '')) }
   }
   /** Teile, die nur zu diesem Baustein gehören: an seinen Signalnetzen, bis zu zwei Schritte weit, ohne Versorgungen */
   const around = (f: Footprint) => {
@@ -139,7 +152,7 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   const clamps = c.parts.filter(isClamp)
   if (clamps.length) out.push({ id: 'Schutz', title: `Schutzbauteile ${clamps.map(f => f.ref).slice(0, 8).join(', ')}${clamps.length > 8 ? ' …' : ''}`, points: [point('Schutz', 'schutz', clamps.map(f => `${val(f)}: ${f.pads.filter(p => p.net && isPin(p)).filter((p, i, l) => l.findIndex(q => q.net === p.net) === i).map(p => `${role(f, p) || p.num} an ${c.name(p.net)}${vt(p.net) ? ` (${vt(p.net)})` : ''}${c.gnd(p.net) ? '' : `, dort ${peers(p.net, f)}`}`).join(' | ')}`), clamps.map(f => f.ref))] })
   const plugs = c.parts.filter(f => isConnector(f)).sort((a, b) => natural(a.ref, b.ref))
-  if (plugs.length) out.push({ id: 'Anschluesse', title: `Stecker und Klemmen ${plugs.map(f => f.ref).slice(0, 8).join(', ')}`, points: [point('Anschluesse', 'beschaltung', plugs.map(f => `${val(f)}: ${f.pads.filter(isPin).filter((p, i, l) => l.findIndex(q => q.num === p.num) === i).slice(0, 24).map(p => `${p.num} ${p.net ? netLeaf(c.name(p.net)) : 'offen'}`).join(', ')}`), plugs.map(f => f.ref))] })
+  if (plugs.length) out.push({ id: 'Anschluesse', title: `Stecker und Klemmen ${plugs.map(f => f.ref).slice(0, 8).join(', ')}`, points: [point('Anschluesse', 'beschaltung', plugs.map(f => `${val(f)}: ${f.pads.filter(isPin).filter((p, i, l) => l.findIndex(q => q.num === p.num) === i).map(p => `${p.num} ${p.net ? netLeaf(c.name(p.net)) : 'offen'}`).join(', ')}`), plugs.map(f => f.ref))] })
   memo.set(board, out); return out
 }
 
@@ -162,7 +175,7 @@ export function judge(board: Board, answers: readonly AnswerIn[], by?: string, d
 export interface GuidedState { total: number; /** beurteilt und noch gültig */ done: Judged[]; /** Kennungen ohne gültiges Urteil */ open: string[]; /** beurteilt, aber seitdem geändert */ stale: Judged[]; faults: Judged[]; risks: Judged[]; unclear: Judged[] }
 export function guidedState(board: Board): GuidedState {
   const pts = guidedBlocks(board).flatMap(b => b.points), by = new Map((board.judged ?? []).map(a => [a.id, a])), done: Judged[] = [], stale: Judged[] = [], open: string[] = []
-  for (const p of pts) { const a = by.get(p.id); if (a && a.print === p.print) done.push(a); else { open.push(p.id); if (a) stale.push(a) } }
+  for (const p of pts) { const a = by.get(p.id); if (a && a.print === p.print && !a.part) done.push(a); else { open.push(p.id); if (a && a.print !== p.print) stale.push(a) } }
   return { total: pts.length, done, open, stale, faults: done.filter(a => a.verdict === 'Fehler'), risks: done.filter(a => a.verdict === 'Risiko'), unclear: done.filter(a => a.verdict === 'nicht beurteilbar') }
 }
 /** Vorsatz, der ein fremdes Urteil von den eigenen Befunden trennt */
@@ -171,17 +184,22 @@ export const judgedText = (a: Judged): string => `${JUDGED_BY}: ${a.id} – ${a.
 /** Für Urteil und Freigabe: Fehler und Risiken der KI, dazu die Lücke */
 export function guidedRelease(board: Board): { risks: string[]; gap: string[]; judged: string[] } {
   // Ohne ein einziges Urteil muss niemand die Blöcke rechnen: Die Lücke steht fest
-  if (!board.judged?.length) return { risks: [], judged: [], gap: ['Geführter Prüfdurchgang: Noch niemand hat Typen, Beschaltung und Werte gegen die Datenblätter gehalten (guided_review, mit einer verbundenen KI)'] }
+  if (!board.judged?.length) return { risks: [], judged: [], gap: ['Geführter Prüfdurchgang: Noch niemand hat Typen, Beschaltung und Werte gegen die Datenblätter gehalten (review_board, mit einer verbundenen KI)'] }
   const s = guidedState(board), rest = [...(s.open.length ? [`${s.open.length} offen${s.stale.length ? `, davon ${s.stale.length} seit dem Urteil geändert` : ''}`] : []), ...(s.unclear.length ? [`${s.unclear.length} nicht beurteilbar`] : [])]
   return { risks: [...s.faults, ...s.risks].map(judgedText), judged: s.done.map(a => `${a.id} – ${a.verdict}: ${a.reason}${a.source ? ` (${a.source})` : ''}${a.by ? ` [${a.by}]` : ''}`), gap: [`Geführter Prüfdurchgang: ${s.done.length - s.unclear.length} von ${s.total} Fragen von der KI beurteilt${rest.length ? `, ${rest.join(', ')}` : ''}. Das ist das Urteil der KI, keine Prüfung durch BoardLab`] }
 }
 
+function sanitizeLine(raw: unknown): JudgedLine[] {
+  const o = (raw ?? {}) as Record<string, unknown>, s = (k: string, n: number) => typeof o[k] === 'string' ? { [k]: (o[k] as string).slice(0, n) } : {}, f = (k: string) => o[k] === true ? { [k]: true } : {}
+  if (typeof o.key !== 'string' || typeof o.why !== 'string' || !LINE_STATES.includes(o.state as LineState)) return []
+  return [{ text: '', ...s('key', 120), ...s('text', 400), state: o.state, ...s('why', 1000), ...s('source', 300), ...s('kind', 20), ...s('place', 100), ...s('is', 200), ...s('should', 200), ...s('calc', 300), ...f('backed'), ...f('twice'), ...f('withdrawn'), ...f('refused'), ...(Array.isArray(o.own) ? { own: o.own.filter(x => typeof x === 'string').slice(0, 6) } : {}) } as unknown as JudgedLine]
+}
 /** Urteile aus einem geladenen Projekt: Unlesbares fällt weg */
 export function sanitizeJudged(raw: unknown): Judged[] | undefined {
   if (!Array.isArray(raw)) return undefined
   const s = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : '', out = raw.flatMap((x): Judged[] => {
     const o = (x ?? {}) as Partial<Judged>; if (!s(o.id, 80) || !VERDICTS.includes(o.verdict as JudgeVerdict) || !s(o.reason, 1200).trim() || !s(o.print, 40)) return []
-    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), date: s(o.date, 40), print: s(o.print, 40), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [] }]
+    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), date: s(o.date, 40), print: s(o.print, 40), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [], ...(Array.isArray(o.lines) ? { lines: o.lines.slice(0, 400).flatMap(sanitizeLine) } : {}), ...(o.part === true ? { part: true } : {}) }]
   })
   return out.length ? out : undefined
 }
