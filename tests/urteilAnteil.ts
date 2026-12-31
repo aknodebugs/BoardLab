@@ -28,7 +28,7 @@ console.log('Netzspannung im Urteil')
 console.log('Vorgaben, die zum Projekt gehören')
 {
   const base = last(1), own = { ...flow(base, 1), netVolts: { '+12V': { min: 11, nom: 12, max: 15 } }, stackup: { id: 'JLC04161H-7628' } } as unknown as Board, i = inputsOf(own, base), back = withInputs(base, i)
-  ok(i?.layers === 2 && !!i.rules?.netCurrent && Object.keys(i.rules).length <= 2 && back.board.rules?.netCurrent?.LAST0 === 1 && back.board.netVolts === own.netVolts, `nur Abweichungen gemerkt: ${back.said.join(', ')}`); ok(inputsOf(base, base) === undefined, 'nichts eingetragen: nichts gemerkt')
+  ok(i?.layers === 2 && !!i.rules?.netCurrent && Object.keys(i.rules).length <= 2 && back.board.rules?.netCurrent?.LAST0 === 1 && JSON.stringify(back.board.netVolts) === JSON.stringify(own.netVolts), `nur Abweichungen gemerkt: ${back.said.join(', ')}`); ok(inputsOf(base, base) === undefined, 'nichts eingetragen: nichts gemerkt')
   const four = withInputs({ ...base, copperLayers: ['F.Cu', 'In1.Cu', 'In2.Cu', 'B.Cu'] }, i); ok(!four.board.stackup && !!four.board.netVolts && !four.said.includes('Lagenaufbau'), 'andere Lagenzahl: Aufbau gilt nicht mehr, Spannungen schon')
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nUrteil und Vorgaben: alles in Ordnung'); process.exit(failed ? 1 : 0)

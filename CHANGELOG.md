@@ -8,7 +8,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener falsch Alarm. Neu ist außerdem ein geführter Prüfdurchgang, bei dem eine verbundene KI Block für Block gegen die Datenblätter vergleicht.
 
 ### Neu
-- **Geführte Prüfung mit einer KI:** BoardLab legt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen, Messabgriffe, Fühler und offene Punkte mit einer Frage vor (`guided_review`). Die KI trägt Urteil, Begründung und Quelle ein. Das steht getrennt von den Befunden von BoardLab im Gesamturteil und in der Freigabe. Ändert sich ein Teil, ist seine Frage wieder offen. BoardLab ruft dafür selbst keine KI auf, und verlangt wird der Durchgang nicht.
+- **Geführte Prüfung mit einer KI:** BoardLab legt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen, Messabgriffe, Fühler und offene Punkte mit einer Frage vor (`guided_review`). Die KI trägt Urteil, Begründung und Quelle ein. Das steht getrennt von den Befunden von BoardLab im Gesamturteil und in der Freigabe. Ändert sich ein Teil, eine Spannung, ein Strom oder das Kupfer, ist die Frage wieder offen. Widerspricht ein späteres Urteil einem früheren „Fehler", bleibt beides stehen, und du entscheidest. BoardLab ruft dafür selbst keine KI auf, und verlangt wird der Durchgang nicht.
 - **Nennwerte des bestellten Teils:** Spannung und Leistung kommen jetzt auch aus Teilenummer und Katalogtext. Nennt der Wert 25 V und bestellt ist ein Teil für 16 V, fällt das auf.
 - **Schwellen mit Toleranz:** Reglerausgang aus dem Teiler gegen die Verbraucher, Teiler am Freigabe-Eingang, Ansprechschwelle von Komparatoren und einstellbaren Referenzen (TL431), Überspannungsabschaltung mit Z-Diode.
 - **Leistungspfad:** Verlust im Dämpfungsglied, Sperrspannung der Bootstrap-Diode, der Gleichrichter und des Kondensators der Ladungspumpe, Sicherung am Netzeingang, zwei Ausgänge gegeneinander.
@@ -17,11 +17,11 @@ Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener f
 - **Innenkupfer:** Im Lagenaufbau lassen sich 15, 35 oder 70 µm auch für die Innenlagen wählen.
 
 ### Geändert
-- **Das Urteil nennt, wie viel geprüft ist:** Ist nur ein kleiner Teil der Grenzwerte bekannt, steht das neben dem Urteil. Netzspannung auf der Platine nennt es immer.
+- **Das Urteil nennt, wie viel geprüft ist:** Ist nur ein kleiner Teil der Grenzwerte bekannt, steht das neben dem Urteil. Bausteine, zu denen BoardLab keine Grenzwerte kennt, zählen als ungeprüft und stehen mit Namen da. Netzspannung auf der Platine nennt es immer.
 - **Eingetragene Spannung geht vor:** Eine Angabe für VSS, VEE oder den Neutralleiter schlägt den Netznamen. Negative Schienen werden erkannt, Elkos und Dioden dort nicht mehr falsch herum gemeldet. Pendelt ein Netz um 0 V, lässt sich das eintragen.
-- **Netzstrom nur auf dem Laststromweg:** Messleitungen, Gate-Ansteuerung und Stiche zu Kondensatoren müssen nicht mehr so breit sein wie der Hauptweg. Dünne Bahnen und einzelne Vias neben breitem Kupfer gelten nicht als Nadelöhr. Die echte Engstelle geht so nicht mehr in Dutzenden Meldungen unter.
+- **Netzstrom nur auf dem Laststromweg:** Messleitungen, Gate-Ansteuerung und Stiche zu Kondensatoren müssen nicht mehr so breit sein wie der Hauptweg. Eine dünne Bahn neben breitem Kupfer oder am Abzweig zu einem kleinen Verbraucher gilt nur dann nicht als Nadelöhr, wenn die gerechnete Stromaufteilung das zeigt; auch die Fläche daneben muss an ihrer engsten Stelle breit genug sein. Die echte Engstelle geht so nicht mehr in Dutzenden Meldungen unter.
 - **Strom & Wärme mit Urteil:** Zur engsten Stelle steht jetzt, ob die Stromdichte unauffällig, zu prüfen oder zu hoch ist, auch im Vergleich mit gleich belasteten Netzen.
-- **Vorgaben bleiben beim EasyEDA-Projekt:** Spannungen, Ströme, Netzklassen und Lagenaufbau sind beim nächsten Öffnen wieder da.
+- **Vorgaben bleiben beim EasyEDA-Projekt:** Spannungen, Ströme, Netzklassen und Lagenaufbau sind beim nächsten Öffnen wieder da. Vergibt EasyEDA einen Netznamen neu, findet BoardLab das Netz an seinen Anschlüssen wieder. Gelingt das nicht, wird die Vorgabe nicht angewendet und mit Namen genannt.
 - **Große Anfragen der KI:** Zu viele Netze oder Befunde auf einmal werden begrenzt und der Rest genannt, statt den Aufruf abzulehnen.
 
 ### Behoben
@@ -32,6 +32,8 @@ Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener f
 - **Akkuhalter:** BoardLab erkennt sie auch ohne sprechenden Namen, die Probe mit verpoltem Akku fällt nicht mehr still weg.
 - **Leistungsteile am Kühlkörper:** Stehen Transistoren in einer Reihe am Rand, heißt es ohne Angabe zum Kühlkörper „nicht geprüft" statt „zu heiß".
 - **Simulation:** Ein TL431 oder TLV431, dessen Messeingang an der Versorgung hängt, schaltet jetzt an seiner Schwelle. Bisher rechnete BoardLab ihn als feste Z-Diode.
+- **Dünne Bahn zwischen zwei Pads:** Die Erwärmung wurde zu klein gerechnet, wenn an keinem Ende breites Kupfer hängt.
+- **Einstellbare Regler mit ADJ-Anschluss** (LM317, AMS1117-ADJ) werden wie die übrigen gegen den Betriebsbereich der Verbraucher geprüft.
 - **Gescheitertes Öffnen:** Die Meldung sagt, welche Platine offen bleibt, und die folgenden Aufrufe nennen den Grund.
 
 ## 0.20.1
