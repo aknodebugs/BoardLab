@@ -13,7 +13,7 @@ import { defaultThermalSettings, type ThermalResult, type ThermalSettings } from
 import { resolvePart, suggestHeatsink, heatsinkById, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
 import { looseBodies } from './three/bodies/loose'
 import { Viewer, type StepMeshData } from './three/viewer'
-import { applyAuto, autoKey, findModels, rejectWrong, wantsModel, type AutoModel } from './modelAuto'
+import { applyAuto, autoKey, findModels, forgetRejected, foundMore, rejectWrong, wantsModel, type AutoModel } from './modelAuto'
 import { defaultTransform, deleteModel, libModelKey, libraryPlacement, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
 import { keepModels, ModelStore } from './modelLoad'
 import { quiet, rootOf, sameParts, sameState } from './quiet'
@@ -349,7 +349,7 @@ export function App() {
   const [autoState, setAutoState] = useState<{ msg: string; known: Map<string, AutoModel> }>({ msg: '', known: new Map() })
   /** Andere Platine: ihre Modelle neu holen. Am Netz gescheiterte Suchen dürfen es noch einmal versuchen. */
   const freshModels = useCallback((base: string | null) => {
-    models.drop(); boxes.current.clear(); modelBase.current.now = base
+    models.drop(); boxes.current.clear(); modelBase.current.now = base; forgetRejected()
     autoRun.current = { turn: autoRun.current.turn + 1, busy: false, tries: 0 }
     for (const [k, v] of autoKnown.current) if (v.retry) autoKnown.current.delete(k)
     setAutoState({ msg: '', known: new Map(autoKnown.current) })
@@ -624,11 +624,12 @@ export function App() {
       isStale: stale,
       onProgress: msg => { if (!stale()) setAutoState(s => ({ ...s, msg })) },
       // Treffer gesammelt eintragen: Jede Änderung am Projekt rechnet Schaltung und Prüfungen neu
-      onResult: found => { if (stale()) return; for (const [k, v] of found) { if (v.src === 'easyeda' && !autoKnown.current.has(k)) R.tries = 0; autoKnown.current.set(k, v) } if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
+      onResult: found => { if (stale()) return; if (foundMore(found, autoKnown.current)) R.tries = 0; for (const [k, v] of found) autoKnown.current.set(k, v); if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
     }).catch(e => { if (!stale()) setError('Die Suche nach 3D-Modellen ist gescheitert: ' + (e as Error).message) }).finally(() => { if (!stale()) { R.busy = false; show('') } })
   }, [plan, realModels, autoState.known]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Erneut suchen: alles ohne Herstellermodell, oder nur, was am Netz scheiterte */
   const retryAuto = useCallback((all = true) => {
+    if (all) forgetRejected()
     for (const [k, v] of autoKnown.current) if (v.retry || all && v.src !== 'easyeda') autoKnown.current.delete(k)
     models.drop((_, f) => !!f.retry || all && (f.state === 'bad' || f.state === 'missing'))
     setAutoState({ msg: '', known: new Map(autoKnown.current) })

@@ -34,7 +34,9 @@ export function wantsModel(f: Footprint, k: PkgInfo = classify(f)): boolean {
 export const autoKey = (f: Footprint): string => {
   // Bibliotheken mit demselben Namen für verschiedene Fassungen unterscheiden sich in den Pads
   const pads = partPads(f), sum = pads.reduce((s, p) => s + Math.abs(p.local.x) * 3 + Math.abs(p.local.y) * 7 + p.size.x + p.size.y, 0)
-  return [f.lib, f.ref.replace(/[\d_.-].*$/, ''), lcscOf(f.props), partNumber(f), pads.length, sum.toFixed(1)].join('|')
+  // Bauhöhe und Modellangaben entscheiden mit, ob ein Modell passt (modelCheck.ts): Was hier nicht passt, kann beim höheren Teil richtig sein
+  const told = [f.height ?? '', f.props.Height ?? '', f.props['3D Model Title'] ?? '', f.model3d ? [...f.model3d.size, ...f.model3d.rotate, ...f.model3d.offset].map(v => v.toFixed(2)).join() : '']
+  return [f.lib, f.ref.replace(/[\d_.-].*$/, ''), lcscOf(f.props), partNumber(f), pads.length, sum.toFixed(1), ...told].join('|')
 }
 /** Hersteller-Teilenummer; manche Bibliotheken nennen das Feld nur „Part Number" */
 const partNumber = (f: Footprint): string => mpnOf(f.props) || Object.entries(f.props).find(([k, v]) => /^part[ _]?number$/i.test(k.trim()) && /^[A-Z0-9][\w./+#-]{3,}$/i.test(v.trim()) && /\d/.test(v))?.[1].trim() || ''
@@ -54,8 +56,8 @@ export function applyAuto(board: Board, known: Map<string, AutoModel>, pick: (f:
     const r = known.get(autoKey(f))
     if (!r) return f
     const own = fromSearch(f), m = wantsModel(f) ? r.model : null
-    // ein nur über die Pads gefundenes Modell fällt weg, wenn die Suche es heute ablehnt; ein Herstellermodell bleibt
-    if (!m) { if (old?.src !== 'kicad') return f; n++; const { found: _, ...rest } = f; return own ? { ...rest, models: [] } : rest }
+    // ein nur über die Pads gefundenes Modell fällt weg, wenn die Suche es heute ablehnt; ein Herstellermodell nur, wenn es nicht zum Bauteil passt
+    if (!m) { if (!old || old.src !== 'kicad' && !rejected.has(rejectKey(f, old))) return f; n++; const { found: _, ...rest } = f; return own ? { ...rest, models: [] } : rest }
     if (old && sameModel(old, m)) return f
     if (old?.src === 'easyeda' && m.src === 'kicad' && !rejected.has(rejectKey(f, old))) return f
     n++
@@ -68,6 +70,10 @@ export function applyAuto(board: Board, known: Map<string, AutoModel>, pick: (f:
 /** Gefundene Modelle, die nach dem Laden nicht zu ihrem Bauteil passten (modelCheck.ts). Die Suche nimmt sie nicht noch einmal. */
 const rejected = new Set<string>()
 const rejectKey = (f: Footprint, m: ModelRef) => autoKey(f) + '|' + m.path
+/** „Erneut suchen" prüft Abgelehntes neu; bei einer anderen Platine gelten nur gleiche Bauteile mit schon bekanntem Ergebnis weiter als abgelehnt */
+export const forgetRejected = (): void => rejected.clear()
+/** Hat die Suche ein Herstellermodell dazugebracht? Dann lohnt es sich, nach einer Pause weiterzusuchen. */
+export const foundMore = (now: Iterable<[string, AutoModel]>, known: ReadonlyMap<string, AutoModel>): boolean => [...now].some(([k, v]) => v.src === 'easyeda' && known.get(k)?.src !== 'easyeda')
 /**
  * Abgelehnte Modelle merken und ihre Suchergebnisse (known) vergessen, damit die nächste Quelle gefragt wird: nach der KiCad-Bauform das
  * Modell des Herstellers und umgekehrt. true = es ist neu zu suchen.

@@ -32,6 +32,8 @@ function through(p: Part): void {
     default: return tht.block(p)
   }
 }
+/** Das Aussehen „Schraubanschluss" gilt für jede Bauart (packages.ts, boltTerminal) */
+const drawPart = (p: Part) => p.pk.style === 'bolt' ? con.bolt(p) : BUILD[p.pk.kind](p)
 const BUILD: Record<PkgKind, (p: Part) => void> = {
   chipR: smd.chipR, chipC: smd.chipC, chipL: smd.chipL, chipLED: smd.chipLED, chipF: smd.chipF, diode: smd.diode, tantal: smd.tantal, elecSMD: smd.elecSMD, led5050: smd.led5050, crystalSMD: smd.crystalSMD,
   gullwing: ic.gullwing, qfn: ic.qfn, bga: ic.bga, dpak: ic.dpak, to220: ic.power, to92: ic.to92, tht: through,
@@ -62,7 +64,7 @@ function make(f: Footprint, pk: PkgInfo, ctx: PartCtx): Entry {
   const fine = [pk.l, pk.w, pk.h].every(v => Number.isFinite(v) && v > 0.02) && Number.isFinite(pk.cx + pk.cy)
   if (pk.kind === 'none' || !fine) return { body: Kit.start().build() }
   let p = partOf(f, pk, ctx)
-  try { BUILD[pk.kind](p) } catch (e) {
+  try { drawPart(p) } catch (e) {
     // eine ungewöhnliche Pad-Anordnung darf das Bauteil nicht verschwinden lassen
     console.warn('Bauteil', f.ref, pk.kind, pk.style ?? '', e)
     p = partOf(f, pk, ctx); dev.generic(p)
