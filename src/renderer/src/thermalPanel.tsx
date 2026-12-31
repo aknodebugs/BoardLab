@@ -314,6 +314,7 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
 
       <OpenQuestions list={open} answer={answer} />
       </>}
+      {level !== 'experte' && result && <OpenQuestions list={open.filter(q => q.kind === 'rth').slice(0, 1)} answer={answer} />}
 
       <div className="runrow">
         <button className="primary run" title="Berechnen (Strg+Eingabe)" disabled={busy !== null || (runDisabled ?? total + copperHeat <= 0)} onClick={run}>
