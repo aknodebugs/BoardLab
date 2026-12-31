@@ -2,7 +2,7 @@
 //   npx tsx tools/modelle.ts [--offline] [--alt] <Platine oder Ordner> …
 // Verglichen wird mit der Angabe der Quelldatei (EasyEDA Pro nennt Maße, Drehung und Versatz jedes Modells). --offline fragt nur die
 // Bibliothek auf diesem Rechner, --alt lässt die Prüfung Modell gegen Bauteil weg (Vergleich mit früher).
-import { readdirSync, readFileSync, statSync } from 'node:fs'
+import { mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, join } from 'node:path'
@@ -18,7 +18,8 @@ import { handleExt } from '../src/net/ext'
 import { applyAuto, findModels, rejectWrong, wantsModel, type AutoModel } from '../src/renderer/src/modelAuto'
 
 const args = process.argv.slice(2), offline = args.includes('--offline'), old = args.includes('--alt')
-const LIB = process.env.BOARDLAB_LIB ?? join(import.meta.dirname, '..', '..', 'BoardLab-Bibliothek'), ctx = { libDir: LIB, settingsFile: join(tmpdir(), 'boardlab-modelle.json') }
+const LIB = process.env.BOARDLAB_LIB ?? join(import.meta.dirname, '..', '..', 'BoardLab-Bibliothek'), own = mkdtempSync(join(tmpdir(), 'boardlab-modelle-')), ctx = { libDir: LIB, settingsFile: join(own, 'einstellungen.json') }
+process.on('exit', () => rmSync(own, { recursive: true, force: true }))
 const web = globalThis.fetch
 globalThis.fetch = (async (u: string | URL | Request, i?: RequestInit) => {
   const s = String(u instanceof Request ? u.url : u)
@@ -81,5 +82,7 @@ async function measure(file: string): Promise<string> {
     ...(off.length ? ['  daneben: ' + off.slice(0, 12).join(', ')] : []), ...[...refused].map(([k, v]) => `  abgelehnt: ${v.slice(0, 5).join(', ')}${v.length > 5 ? ` … (${v.length})` : ''} ${k}`)].join('\n')
 }
 
-const files = (p: string): string[] => statSync(p).isDirectory() ? readdirSync(p).flatMap(x => files(join(p, x))) : /\.(kicad_pcb|epcb2?|epro2?|eprj2|pcbdoc|brd)$/i.test(p) ? [p] : []
+// Verknüpfungen können im Kreis führen: jeden Ordner nur einmal
+const seen = new Set<string>(), once = (p: string) => { const k = realpathSync(p); return !seen.has(k) && !!seen.add(k) }
+const files = (p: string): string[] => statSync(p).isDirectory() ? once(p) ? readdirSync(p).flatMap(x => { try { return files(join(p, x)) } catch { return [] } }) : [] : /\.(kicad_pcb|epcb2?|epro2?|eprj2|pcbdoc|brd)$/i.test(p) ? [p] : []
 for (const f of args.filter(a => !a.startsWith('--')).flatMap(files)) try { console.log(await measure(f)) } catch (e) { console.log(`${basename(f)}: nicht lesbar (${(e as Error).message})`) }
