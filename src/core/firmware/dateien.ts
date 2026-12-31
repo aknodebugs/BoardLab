@@ -10,6 +10,7 @@ import { isPin } from '../model'
 import { AVR_CHIPS, avrChipOf, type AvrChip } from './avrChips'
 import type { Programm } from './kern'
 import { avrSpeicher, chipAusTabelle, DATEI_MAX, LadeFehler, liesAbbild, type Abbild } from './lader'
+import { startFehler } from './rpBootrom'
 import type { Target } from './target'
 
 /** name darf einen Ordner enthalten („blinken/config.h") */
@@ -113,7 +114,7 @@ export function programmAus(name: string, bytes: Uint8Array, z: Ziel): Eingabe {
   if (fam === 'esp') return nein(`„${name}" ist ein fertiges Programm für den ${a.chip ?? 'ESP32'} (${kb(n)}). ESP-Programme kann BoardLab nicht ausführen.${/^esp/.test(z.target.id) ? '' : ` Auf der Platine sitzt ${hier}.`} ${nur}`)
   if (fam === 'rp2350') return nein(`„${name}" ist für den ${a.chip ?? 'RP2350'} übersetzt. Ihn kann BoardLab nicht ausführen. ${nur}`)
   if (fam === 'arm' || fam === 'riscv' || fam === 'andere') return nein(`„${name}" ist ein fertiges Programm${a.chip ? ` für ${a.chip}` : fam === 'arm' ? ' für einen ARM-Controller' : fam === 'riscv' ? ' für einen RISC-V-Controller' : ''} (${kb(n)}). Ausführen kann BoardLab fertige Programme nur für ATmega328P, ATmega2560, ATmega32U4, ATtiny85 und RP2040. ${nur}`)
-  if (fam === 'rp2040') return rpProgramm(name, a, z, n, hier)
+  if (fam === 'rp2040') return rpProgramm(name, a, z, bytes, hier)
   if (z.target.id !== 'avr') return nein(`„${name}" ist für einen AVR-Controller übersetzt, auf der Platine sitzt ${hier}.`)
   const chip = z.target.chip; if (!chip) return nein(`Für ${z.name || 'diesen AVR'} hat BoardLab keinen Rechenkern. Fertige Programme laufen für ATmega328P, ATmega2560, ATmega32U4 und ATtiny85. ${nur}`)
   // Jedes AVR-Programm beginnt mit einem Sprung (JMP oder RJMP)
@@ -126,9 +127,21 @@ export function programmAus(name: string, bytes: Uint8Array, z: Ziel): Eingabe {
   if (z.takt.annahme) hinweise.push(`Der Takt steht nicht auf der Platine (${z.takt.von}). Er muss zu dem passen, für den das Programm übersetzt ist, sonst stimmen alle Zeiten nicht.`)
   return { art: 'programm', name, programm: { art: 'avr', chip, takt: z.takt.hz, ...sp }, text: `${c.name}, ${kb(sp.flash.length)} von ${kb(c.flash)}`, bytes, hinweise }
 }
-function rpProgramm(name: string, a: Abbild, z: Ziel, _n: number, hier: string): Eingabe {
-  if (z.target.id !== 'rp2040') return { art: 'nein', name, grund: `„${name}" ist für den RP2040 übersetzt, auf der Platine sitzt ${hier}.` }
-  return { art: 'nein', name, grund: `„${name}" ist ein fertiges Programm für den RP2040 (${a.art.toUpperCase()}). Dafür fehlt noch der Rechenkern. ${nur}` }
+function rpProgramm(name: string, a: Abbild, z: Ziel, bytes: Uint8Array, hier: string): Eingabe {
+  const nein = (grund: string): Eingabe => ({ art: 'nein', name, grund })
+  if (z.target.id !== 'rp2040') return nein(`„${name}" ist für den RP2040 übersetzt, auf der Platine sitzt ${hier}.`)
+  // Ein rohes Abbild trägt keine Adressen: Es beginnt am Anfang des Flash-Speichers
+  const l = a.art === 'bin' ? a.stuecke.map(s => ({ ...s, adr: s.adr + 0x10000000 })) : a.stuecke, imFlash = l.filter(s => s.adr >= 0x10000000 && s.adr < 0x11000000), ram = l.filter(s => s.adr >= 0x20000000 && s.adr < 0x20042000)
+  const hinweise = z.takt.von.startsWith('Quarz') && Math.abs(z.takt.hz - 12e6) > 1e3 ? [`${z.takt.von} hat ${+(z.takt.hz / 1e6).toFixed(3)} MHz. Der RP2040 braucht für USB und den Bootmodus 12 MHz, und die üblichen Programme rechnen damit. Gerechnet wird mit 12 MHz.`] : []
+  if (!imFlash.length) {
+    if (!ram.length) return nein(`„${name}" enthält nichts, was in den Speicher des RP2040 gehört.`)
+    const n = ram.reduce((s, x) => s + x.bytes.length, 0)
+    return { art: 'programm', name, programm: { art: 'rp2040', flash: new Uint8Array(), ram, ...(a.start ? { start: a.start } : {}) }, text: `RP2040, ${kb(n)} im Arbeitsspeicher`, bytes, hinweise }
+  }
+  const ende = Math.max(...imFlash.map(s => s.adr + s.bytes.length)) - 0x10000000, flash = new Uint8Array(ende).fill(0xff)
+  for (const s of imFlash) flash.set(s.bytes, s.adr - 0x10000000)
+  const f = startFehler(flash); if (f) return nein(`„${name}": ${f} Ist die Datei für den RP2040 und vollständig? Programme für den RP2350 laufen hier nicht.`)
+  return { art: 'programm', name, programm: { art: 'rp2040', flash }, text: `RP2040, ${kb(ende)} im Flash`, bytes, hinweise }
 }
 
 /** Auswahl einordnen: ein Sketch oder ein fertiges Programm. Ein Sketch geht vor, daneben liegende Übersetzungen (build/) sind Beiwerk */

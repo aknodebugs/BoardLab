@@ -14,6 +14,7 @@ import { runBoard } from '../src/core/firmware/cosim'
 import { mitOrt, nimm, ortVon, taktVon, type Datei, type Ziel } from '../src/core/firmware/dateien'
 import type { AvrProgramm, FwIO, Kern } from '../src/core/firmware/kern'
 import { baueKern } from '../src/core/firmware/kerne'
+import { RpKern } from '../src/core/firmware/rp2040'
 import { controllerListe, zielVon } from '../src/core/firmware/controller'
 import { avrSpeicher, chipAusTabelle, liesAbbild, liesUf2 } from '../src/core/firmware/lader'
 import { gpioName, TARGETS, targetOf } from '../src/core/firmware/target'
@@ -33,7 +34,7 @@ interface Lauf { ev: { t: number; pin: number; s: string }[]; log: string[]; k: 
 function lauf(mk: (io: FwIO) => Kern, dauer: number, eingang: (t: number, pin: number) => number | undefined = () => undefined, mehr: Partial<FwIO> = {}): Lauf {
   const ev: Lauf['ev'] = [], log: string[] = [], pull = new Map<number, string | undefined>(), wellen = new Map<number, Wave | null>()
   let t = 0
-  const k = mk({ vio: 5, target: TARGETS.avr, log: s => log.push(s), read: p => eingang(t, p) ?? (pull.get(p) === 'up' ? 5 : 0), drive: (pin, w, p) => { pull.set(pin, p); wellen.set(pin, w); ev.push({ t, pin, s: w ? w.kind === 'pwm' ? `pwm ${Math.round(w.duty * 255)}` : `${w.v1}` : p ?? 'offen' }) }, ...mehr })
+  const k = mk({ vio: 5, target: TARGETS.avr, log: s => log.push(s), read: p => eingang(t, p) ?? (pull.get(p) === 'up' ? mehr.vio ?? 5 : 0), drive: (pin, w, p) => { pull.set(pin, p); wellen.set(pin, w); ev.push({ t, pin, s: w ? w.kind === 'pwm' ? `pwm ${Math.round(w.duty * 255)}` : `${w.v1}` : p ?? 'offen' }) }, ...mehr })
   for (let n = 0; !k.dead && t < dauer && n < 5e6; n++) { if (k.due <= t) k.resume(t); t = Math.max(t + 1e-9, Math.min(k.due, t + 5e-5)); k.poll(t) }
   return { ev, log, k, wellen }
 }
@@ -160,6 +161,37 @@ const verlauf = (l: Lauf, pin: number, ab = 0) => l.ev.filter(e => e.pin === pin
   }
 }
 
+// ---------- RP2040 ----------
+{
+  const RP = targetOf('RP2040'), rpZiel = { name: 'RP2040', target: RP, takt: { hz: 125e6, von: 'üblich' } }, lade = (n: string) => { const p = nimm([{ name: n, bytes: datei(n) }], rpZiel); if (p.art !== 'programm') throw new Error(p.art === 'nein' ? p.grund : 'kein Programm'); return p.programm }
+  type Ein = (t: number, p: number) => number | undefined
+  const mit = { vio: 3.3, target: RP }, hoch = (ein?: Ein): Ein => (t, p) => ein?.(t, p)
+  const rp = (n: string, dauer: number, ein?: Ein) => lauf(io => baueKern(lade(`rp2040-${n}.uf2`), io), dauer, hoch(ein), mit), tx = (n: string, dauer: number, ein?: Ein) => lauf(io => baueKern(sketch(n), io), dauer, hoch(ein), mit)
+  /** Gleiche Wechsel zur gleichen Zeit, ab dem ersten Einschalten */
+  const gleich = (a: Lauf, b: Lauf, pin: number, dt: number, was: string) => {
+    const f = (l: Lauf) => verlauf(l, pin).filter((e, i, v) => v.slice(0, i + 1).some(q => q.s !== 'down' && q.s !== '0')), x = f(a), y = f(b), n = Math.min(x.length, y.length), d = Math.max(...x.slice(0, n).map((e, i) => Math.abs(e.t - y[i].t)))
+    ok(n > 1 && Math.abs(x.length - y.length) <= 1 && x.slice(0, n).every((e, i) => e.s === y[i].s) && d < dt, `RP2040, ${was}: ${n} gleiche Wechsel, größter Zeitunterschied ${(d * 1e3).toFixed(2)} ms`)
+  }
+  { const x = rp('blinken', 0.12), y = tx('blinken', 0.12); gleich(x, y, 5, 1e-3, 'Blinken, Pin 5'); gleich(x, y, 6, 1e-3, 'Blinken, Pin 6') }
+  const dreh: Ein = (t, p) => p === 26 ? t < 0.05 ? 0.66 : t < 0.1 ? 1.65 : 3.2 : undefined; gleich(rp('dimmer', 0.15, dreh), tx('dimmer', 0.15, dreh), 9, 5.2e-3, 'Dimmer, Pin 9')
+  { const druck: Ein = (t, p) => p === 2 && (t > 0.01 && t < 0.03 || t > 0.05 && t < 0.07) ? 0 : undefined, x = rp('taster', 0.09, druck), y = tx('taster', 0.09, druck); gleich(x, y, 7, 0.3e-3, 'Taster, Pin 7'); gleich(x, y, 8, 0.3e-3, 'Taster, Pin 8') }
+  const pio = rp('pio', 0.0011), h = pio.ev.filter(x => x.pin === 3 && x.s.endsWith('3.3')).slice(1, 60), bits: number[] = [], an = (t: number) => pio.ev.filter(x => x.pin === 4 && x.t <= t).at(-1)?.s.endsWith('3.3') ? 1 : 0, t0 = pio.ev.find(x => x.pin === 4 && x.s.endsWith('3.3'))!.t
+  ok(h.every((x, i) => !i || Math.abs(x.t - h[i - 1].t - 4e-6) < 2e-8), 'PIO: 250 kHz nach Teiler 12,5 und Wartetakten')
+  for (let i = 0; i < 128; i++) bits.push(an(t0 + (i + 0.5) * 8e-6)); ok(bits.join('') === [0xa5a5a5a5, 0xffff0000, 0x0f0f0f0f, 0x12345678].map(x => (x >>> 0).toString(2).padStart(32, '0')).join(''), 'PIO mit DMA: 128 Bit kommen richtig heraus')
+  const irq = rp('pinirq', 0.004, (t, p) => p === 2 && t > 0.003 ? 0 : undefined), ab = irq.ev.filter(x => x.pin === 7).at(-1)!; ok(ab.s === '0' && ab.t > 0.003 && ab.t < 0.003 + 25e-6, `Pin-Interrupt weckt aus dem Schlaf und schaltet ab (${((ab.t - 0.003) * 1e6).toFixed(1)} µs)`)
+  ok(rp('hund', 0.012).log.join() === '[Serial1] 0,[Simulation] Der Watchdog hat den Controller neu gestartet.,[Serial1] 1,[Serial1] 2', 'Watchdog: zwei Neustarts, der Merker bleibt')
+  // Bootrom-Ersatz: Sollwerte von Hand nach dem Datenblatt (Zählen, Runden zur geraden Zahl, Abrunden, Begrenzen, NaN als Unendlich, Denormale als Null)
+  ok(rp('rom', 0.01).log.map(s => s.slice(10)).join() === ['00000009 00000000', '40000001 00000000', '0000000f 00000000', '00000020 00000000', '00000010 00000000', '00000020 00000000', '3f800000 33800000', '3eaaaaab 40400000', '7f800000 00000000', 'ff800000 00000000', 'fffffffe 00000000', '7fffffff 00000000', '00008000 00000010', '00000000 00000000', 'bf000000 00000010', '3f576aa4 3f0a5140', '5b800001 01000001', '00000000 3fe00000', '00000000 40080000', '55555555 3fd55555', '00008000 3fe00000', '00000000 bff00000', '3fc00000 3ff80000', '00000000 00000001'].join(), 'Bootrom-Ersatz: 24 Funktionen über die Verzeichnisse gefunden und richtig gerechnet')
+  ok(rp('fliess', 0.005).log.join() === '[Serial1] 0,[Serial1] 479425,[Serial1] 841471,[Serial1] 997497', 'Gleitkomma aus dem Übersetzer: Sinus auf sechs Stellen')
+  const weg = rp('absturz', 0.01).k, k2 = rp('kern2', 0.01).k; ok(weg.dead && /0x30000000.*HardFault/.test(weg.error) && k2.dead && /zweiten Prozessorkern/.test(k2.error), 'Zugriff ins Leere und zweiter Kern: hält an und sagt, warum')
+  // Datei prüfen
+  const uf = datei('rp2040-blinken.uf2'), ohne = uf.slice(); ohne[32] ^= 1; const nein = (n: string, b: Uint8Array, z = rpZiel) => { const p = nimm([{ name: n, bytes: b }], z); return p.art === 'nein' ? p.grund : '' }
+  ok(/Startstufe/.test(nein('a.uf2', ohne)) && /RP2040.*ATmega328P/.test(nein('a.uf2', uf, { ...rpZiel, name: 'ATmega328P', target: targetOf('ATmega328P') })) && /kein|fehlt/.test(nein('a.bin', new Uint8Array(600).fill(7))), 'falsche Prüfsumme, falscher Controller, beliebige Bytes: abgelehnt mit Grund')
+  const elf = lade('rp2040-blinken.elf'), ab2 = lade('rp2040-blinken.uf2'); ok(elf.art === 'rp2040' && ab2.art === 'rp2040' && elf.flash.every((x, i) => x === ab2.flash[i]), 'ELF und UF2 ergeben denselben Speicher')
+  // Verfälschte Programme: enden immer, werfen nie
+  let tot = 0; const von = Date.now(); for (let n = 0; n < 24; n++) { const f = ab2.flash.slice(); let z = n * 7919 + 1; for (let i = 0; i < 40; i++) { z = z * 1103515245 + 12345 & 0x7fffffff; f[0x1c0 + z % (f.length - 0x1c0)] = z >> 16 } const r = lauf(io => new RpKern({ art: 'rp2040', flash: f }, io), 0.004, undefined, mit); if (r.k.dead) tot++ }
+  ok(Date.now() - von < 60_000, `24 verfälschte Programme: keine Ausnahme, kein Hängen (${tot} angehalten, ${Date.now() - von} ms)`)
+}
 // ---------- Merken ----------
 {
   const alt = liesAblage('{"src":"void loop(){}","on":true}'); ok(alt.src === 'void loop(){}' && alt.on && alt.nutze === 'quelltext', 'Einträge früherer Versionen')
