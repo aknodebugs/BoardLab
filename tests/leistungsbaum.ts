@@ -143,6 +143,13 @@ console.log('Aufwärtswandler, Ladungspumpe, Sperrwandler, Unbekanntes')
   ok(t.questions.length === 1 && t.questions[0].units.join() === 'volts' && !t.sources.length, `fehlt die Spannung, wird genau danach gefragt (${t.questions.map(x => x.text).join(' | ')})`)
 }
 
+{
+  // Gate-Treiber: Eigenbedarf und Gate-Ladung, nicht die Pulsspitze seiner Ausgänge. Hand: 0,7 mA + 2 · 60 nC · 100 kHz = 12,7 mA
+  const b = make([j2('J1', '12V'), cap('C1', '12V'), ['R9', '100', R, { 1: '12V', 2: 'VG' }], cap('C2', 'VG'), ['U1', 'UCC27524ADR', SO8, { ENBA: 'VG', INA: 'PA', GND: 'GND', INB: 'PB', OUTB: 'G2', VDD: 'VG', OUTA: 'G1', ENBB: 'VG' }], fet('Q1', 'G1', 'LA', 'GND'), fet('Q2', 'G2', 'LB', 'GND'), j2('J2', '12V', 'LA'), j2('J3', '12V', 'LB')], {}, { LA: { amps: 0 }, LB: { amps: 0 } }), t = powerTree(b)
+  ok(near(t.sources[0]?.amps, 0.0127, 0.1), `Gate-Treiber mit zwei Transistoren rund 12,7 mA (${z((t.sources[0]?.amps ?? 0) * 1000)} mA)`)
+  ok(!t.notes.length && near((t.balance?.output ?? 0) + (t.balance?.loss ?? 0), t.balance?.input ?? 1, 0.01), `und die Bilanz geht auch hinter einem Vorwiderstand auf (${t.notes.join(' ')})`)
+}
+
 // ---------------------------------------------------------------- rückwärts und Widersprüche
 console.log('Von der Quelle zur Last, Widersprüche')
 {

@@ -14,9 +14,10 @@
 import type { Board, Footprint } from '../model'
 import { ohmOf } from '../parts/resolve'
 import { catalogLimits, catalogNote } from '../parts/catalog'
+import { icDraw } from '../parts/icDraw'
 import { diodeNetsOf } from './treeParts'
 import { isEsdArray } from '../circuit/kinds'
-import { prefix } from '../review/derating'
+import { isFet, prefix } from '../review/derating'
 import { netVoltages } from '../review/voltages'
 import { dcdcOf, etaAt, iqOf } from '../thermal/losses'
 import { roughModel } from '../thermal/rough'
@@ -119,11 +120,17 @@ function build(raw: Board): PowerTree {
   const { c, at, role } = s, links = linksOf(s), vOf = (n: number) => c.gnd(n) ? 0 : nominal(n)
 
   // ---------- Eigenverbrauch der Bausteine: dieselben Richtwerte wie in der Wärmerechnung
-  const rough = roughModel({ board: c.board, vOf, iOf: () => undefined, on: at, roles: c.roles, diode: f => diodeNetsOf(c.board, f), cls: f => c.data(f)?.cls ?? (c.pk(f).kind === 'module' ? 'module' : c.isIC(f) ? 'ic' : /^R/.test(prefix(f)) ? 'resistor' : /^D/.test(prefix(f)) ? 'diode' : undefined), info: f => { const n = catalogNote(f), k = catalogLimits(f), d = c.data(f); return { qg: k?.qg, vf: d?.vf, pTyp: d?.pTyp, text: s.text(f), category: n?.category } } })
-  const chipMemo = new Map<Footprint, { typ: number; hi: number; from: string; trust: Trust } | undefined>()
-  /** Stromaufnahme eines Bausteins an seiner Versorgung u: typisch und höchstens (A) */
+  const rough = roughModel({ board: c.board, vOf, iOf: () => undefined, on: at, roles: c.roles, diode: f => diodeNetsOf(c.board, f), cls: f => c.data(f)?.cls ?? (isFet(c, f) ? 'mosfet' : c.pk(f).kind === 'module' ? 'module' : c.isIC(f) ? 'ic' : /^R/.test(prefix(f)) ? 'resistor' : /^D/.test(prefix(f)) ? 'diode' : undefined), info: f => { const n = catalogNote(f), k = catalogLimits(f), d = c.data(f); return { qg: k?.qg, vf: d?.vf, pTyp: d?.pTyp, text: s.text(f), category: n?.category } } })
+  const chipMemo = new Map<Footprint, { typ: number; hi: number; from: string; trust: Trust; /** Ausgänge, deren Last nicht bekannt ist: zusätzlich höchstens (A) */ more: number } | undefined>()
+  const DRIVE = /^(HO|LO|HOUT|LOUT|OUT[AB12]?|OUTPUT[AB]|G[HL][A-C]?|[HLU]GATE|DRV[HL]|[TB]G)\d?$/
+  /** Stromaufnahme eines Bausteins an seiner Versorgung u: Eigenbedarf, dazu die Gate-Ladung der Transistoren, die er treibt (Qg · f, 60 nC und 100 kHz, wo nichts bekannt ist) */
   const chip = (f: Footprint, u: number) => {
-    if (!chipMemo.has(f)) { const e = rough.chip(f), i = e?.basis.inputs?.find(x => /^Stromaufnahme/.test(x.name)); chipMemo.set(f, e && u > 0.5 ? { typ: e.w / u, hi: e.hi / u, from: i?.source ?? e.note, trust: i?.trust ?? 'richtwert' } : undefined) }
+    if (!chipMemo.has(f)) {
+      const text = s.text(f), n = catalogNote(f), d = icDraw(text, n?.category), pin = d?.sure ? undefined : dcdcOf(text), data = c.data(f)?.pTyp, fets = [...new Set(c.nets(f).filter(x => role(f, x).some(r => DRIVE.test(r))).flatMap(x => rough.gates(x)))]
+      const qf = (hi: boolean) => fets.reduce((k, q) => k + (catalogLimits(q)?.qg ?? 60) * 1e-9 * (hi ? catalogLimits(q)?.qg ? 1.25 : 2 : 1) * (rough.clocked.get(q)?.hz ?? (hi ? 2e5 : 1e5)), 0)
+      const open = c.isIC(f) && rough.openOut(f) !== undefined ? Math.min(d?.out ?? 0.2, 0.2, 1 / Math.max(1, u)) : 0
+      chipMemo.set(f, d && !pin ? { typ: d.typ / 1000 + qf(false), hi: d.max / 1000 + qf(true), from: `${d.what}${fets.length ? `, dazu die Gate-Ladung von ${fets.length} Transistor${fets.length > 1 ? 'en' : ''}` : ''}`, trust: 'richtwert', more: open + (d.sure ? 0 : d.max / 1000) } : data && u > 0.5 ? { typ: data / u, hi: 2 * data / u, from: 'typische Leistung aus der Bauteildatenbank', trust: 'richtwert', more: open } : undefined)
+    }
     return chipMemo.get(f)
   }
   const supplies = new Map<Footprint, number | undefined>()
@@ -154,7 +161,7 @@ function build(raw: Board): PowerTree {
     const loss = (key: string, title: string, refs: string[], w: number) => { const l = stageLoss.get(key) ?? { title, refs, l: [] }; l.l.push(w); stageLoss.set(key, l) }
     /** Ausgang einer Stufe auf ihren Eingang umrechnen; ist der größte Ausgangsstrom bekannt, begrenzt er auch das Unbekannte dahinter */
     const convert = (d: Draw, o: Draw, k: number, max: number | undefined): number => {
-      const cap = (x: number) => max !== undefined ? Math.min(x, max) : x, i = cap(o.i); d.useful += o.useful; d.lost += o.lost
+      const cap = (x: number) => max !== undefined ? Math.min(x, max) : x, i = cap(o.i), cut = o.i ? i / o.i : 1; d.useful += o.useful * cut; d.lost += o.lost * cut
       if (o.open.length && max !== undefined) d.unk += Math.max(0, max - i) * k; else { d.open.push(...o.open); d.unk += Math.min(o.unk, max !== undefined ? Math.max(0, max - i) : Infinity) * k }
       return i
     }
@@ -271,7 +278,7 @@ function build(raw: Board): PowerTree {
       for (const l of links(n)) {
         if (seen.has(l.to) || srcNets.has(l.to) || s.trafos.some(t => t.rails.some(r => r.net === l.to))) continue
         const R = l.kind === 'widerstand' ? ohmOf(l.f[0])! : 0, vt = Math.sign(u(n)) * Math.max(0, U - l.drop), o = rail(l.to, l.kind === 'widerstand' ? vOf(l.to) ?? vt : vt, l.f.map(f => f.ref), 0, ref); if (!o.i && !o.open.length && !o.unk && !o.nodes.length) continue
-        const top = R ? U / R : Infinity, i = Math.min(o.i, top), dropW = i * Math.max(0, U - Math.abs(u(l.to) - (ref !== undefined ? u(ref) : 0))); d.i += i; d.ac2 += o.ac2; d.useful += o.useful; d.lost += o.lost + dropW; d.va += o.va; take(i, l.f.map(f => f.ref), o.ac2)
+        const top = R ? U / R : Infinity, i = Math.min(o.i, top), dropW = i * Math.max(0, U - Math.abs(u(l.to) - (ref !== undefined ? u(ref) : 0))); const cut = o.i ? i / o.i : 1; d.i += i; d.ac2 += o.ac2; d.useful += o.useful * cut; d.lost += o.lost * cut + dropW; d.va += o.va; take(i, l.f.map(f => f.ref), o.ac2)
         if (R && o.open.length) d.unk += Math.max(0, top - i); else { d.open.push(...o.open); d.unk += Math.min(o.unk, top - i) }
         if (l.kind === 'direkt' && l.f.every(f => !/^(F|FU)$/.test(prefix(f))) && !o.nodes.some(x => x.kind !== 'rest') && i < 1e-4) continue
         d.nodes.push(node('schiene', name(l.to), l.f.map(f => f.ref), l.to, i, i * U - o.va, l.kind === 'intern' && vOf(l.to) === undefined ? `aus ${l.f[0].ref}, Spannung nicht bekannt, mit der Eingangsspannung gerechnet` : l.drop ? `über ${l.f.map(f => f.ref).join(', ')}, ${de(l.drop)} V Abfall (Richtwert)` : `über ${l.f.map(f => f.ref).join(', ')}`, 'gerechnet', { volts: l.kind === 'intern' ? vOf(l.to) : u(l.to), children: o.nodes, ...(o.open.length ? { least: true } : {}), ...(o.ac2 ? { eff: Math.sqrt(i * i + o.ac2) } : {}), ...(dropW > 1e-3 ? { loss: dropW } : {}) }))
@@ -306,7 +313,7 @@ function build(raw: Board): PowerTree {
         }
         const q = chip(f, U)
         if (!q) { if (!c.isIC(f) || module) d.open.push(`${f.ref} (${s.typ(f)}): Stromaufnahme nicht bekannt`); else { d.unk += Math.min(0.2, 1 / V0); small.push(node('verbraucher', `${f.ref} (${s.typ(f)})`, [f.ref], n, 0, 0, 'Stromaufnahme nicht bekannt, als Baustein ohne Leistungsausgang höchstens 1 W', 'fehlt')) } continue }
-        const i = mode === 2 ? q.hi : mode === 1 ? q.typ / 3 : q.typ; add(d, i, undefined, i * U); const x = node('verbraucher', `${f.ref} (${s.typ(f)})`, [f.ref], n, i, i * U, q.from, q.trust); (i >= 0.005 ? d.nodes : small).push(x); take(i, [f.ref]); ret(c.nets(f).find(c.gnd), [f.ref], i)
+        const i = mode === 2 ? q.hi : mode === 1 ? q.typ / 3 : q.typ; add(d, i, undefined, i * U); d.unk += q.more; const x = node('verbraucher', `${f.ref} (${s.typ(f)})`, [f.ref], n, i, i * U, q.from, q.trust); (i >= 0.005 ? d.nodes : small).push(x); take(i, [f.ref]); ret(c.nets(f).find(c.gnd), [f.ref], i)
       }
       if (small.length) { const i = small.reduce((k, x) => k + x.amps, 0); d.nodes.push(small.length === 1 ? small[0] : { ...node('rest', `${small.length} kleine Verbraucher`, small.flatMap(x => x.refs), n, i, i * U, 'Summe aus Bausteinen unter 5 mA und Widerständen', 'richtwert'), children: small.sort((a, b) => b.amps - a.amps) }) }
       // Eigene Vorgabe für die ganze Schiene (Fortgeschritten): Sie ersetzt die Summe
