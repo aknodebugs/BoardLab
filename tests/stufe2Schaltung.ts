@@ -1,0 +1,132 @@
+// Regeln, die ein ganzes Zusammenspiel nachrechnen: Ruhepegel am Gate, Schaltzeit gegen Totzeit, Anlaufstrom, Stromgrenze, Bauteile im HF-Weg, Quarz,
+// Messeingänge, Stromwandler, offener Drain, gleiche Kanäle. Je Regel ein Fund, ein Fall knapp daneben und gute Schaltungen anderer Bauart.
+//   npx tsx tests/stufe2Schaltung.ts
+import { setNetVoltageTool } from '../src/core/design/netVolts'
+import type { Board } from '../src/core/model'
+import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
+import { channels } from '../src/core/review/channels'
+import { critical, crystalStart } from '../src/core/review/crystalStart'
+import { limitCtx } from '../src/core/review/derating'
+import { driveRules } from '../src/core/review/driveRules'
+import { pairRules } from '../src/core/review/pairRules'
+import { rfPath } from '../src/core/review/rfPath'
+import { timing } from '../src/core/review/timing'
+import { tripCurrent } from '../src/core/review/tripCurrent'
+import type { ValueCtx } from '../src/core/review/valueRules'
+import { schaltung, type P } from './fixtures/schaltung'
+
+let failed = 0
+const ok = (c: unknown, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  ') + m); if (!c) failed++ }
+const R = 'Resistor_SMD:R_0805_2012Metric', C = 'Capacitor_SMD:C_0805_2012Metric', SOT = 'Package_TO_SOT_SMD:SOT-23', T220 = 'Package_TO_SOT_THT:TO-220-3_Vertical', L = 'Inductor_SMD:L_7.3x7.3', L4 = 'Inductor_SMD:L_0402_1005Metric', C4 = 'Capacitor_SMD:C_0402_1005Metric'
+type Rule = (x: ValueCtx) => void
+/** Bauteil mit LCSC-Nummer für den Katalogtext */
+const run = (rule: Rule, parts: P[], volts: Record<string, number> = {}, lcsc: Record<string, string> = {}, props: Record<string, Record<string, string>> = {}) => {
+  let b: Board = Object.entries(volts).reduce((q, [net, v]) => setNetVoltageTool(q, { net, volts: v }).board, schaltung(parts))
+  b = { ...b, footprints: b.footprints.map(f => ({ ...f, props: { ...f.props, ...(lcsc[f.ref] ? { LCSC: lcsc[f.ref] } : {}), ...props[f.ref] } })) }
+  const hits: string[] = [], open: ValueCtx['open'] = []; rule({ limits: limitCtx(b), open, isEsd: f => /ESD/.test(f.value), add: (s, r, t) => { hits.push(`${s} ${r} ${t}`) } } as ValueCtx)
+  return { hits, open: open.map(o => `${o.what}: ${o.why}`), loud: hits.filter(h => !h.startsWith('info') && !h.startsWith('ok')) }
+}
+type Out = ReturnType<typeof run>
+const found = (o: Out, re: RegExp, m: string) => ok(o.hits.some(h => re.test(h)), `${m}: ${o.hits.find(h => re.test(h)) ?? `nichts (${o.hits.join(' | ') || o.open.join(' | ')})`}`)
+const quiet = (o: Out, m: string) => ok(!o.hits.length, `still, ${m}${o.hits.length ? `: ${o.hits.join(' | ')}` : ''}`)
+const FET = (ref: string, g: string, d: string, s: string, v = 'IRF540N'): P => [ref, v, T220, `1/G:${g} 2/D:${d} 3/S:${s}`]
+learnCatalog([
+  { code: 'C900001', descr: '100V 80A 170nC@10V 4V@250uA 7.5nF 1 N-channel MOSFETs', category: 'MOSFETs' }, { code: 'C900002', descr: '100V 20A 12nC@10V 4V@250uA 800pF 1 N-channel MOSFETs', category: 'MOSFETs' },
+  { code: 'C900003', descr: '35pF 5V SOD-323 ESD Protection Devices', category: 'ESD Protection' }, { code: 'C900004', descr: '0.3pF 24V SOD-882 ESD Protection Devices', category: 'ESD Protection' },
+  { code: 'C900005', descr: '1mΩ 3W 2512 Current Sense Resistors', category: 'Current Sense Resistors / Shunt Resistors' }, { code: 'C900006', descr: '12pF 400Ω 8MHz SMD crystal ±20ppm Crystals', category: 'Crystals' }, { code: 'C900007', descr: '12pF 180Ω 8MHz SMD crystal ±20ppm Crystals', category: 'Crystals' },
+  { code: 'C900008', descr: '12.5pF 70kΩ 32.768kHz Crystals', category: 'Crystals' }, { code: 'C900009', descr: '6pF 50kΩ 32.768kHz Crystals', category: 'Crystals' }
+])
+
+console.log('--- Ruhepegel am Gate')
+const push = (ctl: string, drv: string): P[] => [['U1', ctl, 'SOIC-16', '11/OUTPUTA:PA 14/OUTPUTB:PB 12/GND:GND 15/VCC:+12V'], ['U2', drv, 'SOIC-8', '2/INA:PA 4/INB:PB 3/GND:GND 6/VDD:+12V 7/OUTA:GA 5/OUTB:GB'], ['R1', '10', R, '1:GA 2:G1'], ['R2', '10', R, '1:GB 2:G2'], FET('Q1', 'G1', 'D1', 'GND'), FET('Q2', 'G2', 'D2', 'GND'), ['T1', 'Übertrager', 'Transformer', '1:D1 2:+12V 3:D2 4:S1 5:S2']]
+found(run(driveRules, push('SG3525A', 'UCC27523D'), { '+12V': 12 }), /^error gate-rest .*Q1, Q2/, 'invertierender Treiber am SG3525')
+quiet(run(driveRules, push('SG3525A', 'UCC27524D'), { '+12V': 12 }), 'nicht invertierender Treiber am SG3525')
+quiet(run(driveRules, push('SG3527A', 'UCC27523D'), { '+12V': 12 }), 'SG3527 ruht high, invertierender Treiber gehört dazu')
+const un = run(driveRules, push('SG3525A', 'XYZ4711'), { '+12V': 12 }); ok(!un.hits.length && un.open.some(o => /Wirkungsrichtung/.test(o)), 'unbekannter Treiber: nicht geprüft statt still')
+const load = (r: P): P[] => [['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 29/PA8:PWM'], ['R1', '100', R, '1:PWM 2:G'], r, FET('Q1', 'G', 'LAST', 'GND', 'IRLZ44N'), ['J1', 'Klemme', 'TB', '1:+12V 2:LAST']]
+quiet(run(driveRules, load(['R2', '10k', R, '1:G 2:GND']), { '+3V3': 3.3, '+12V': 12 }), 'Pull-down am Gate')
+found(run(driveRules, load(['R2', '10k', R, '1:G 2:+3V3']), { '+3V3': 3.3, '+12V': 12 }), /^info gate-rest .*im Reset/, 'Pull-up am Gate, Last im Reset an (Hinweis)')
+const hiSide = (pull: string): P[] => [['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 29/PA8:EIN'], ['R1', '1k', R, '1:EIN 2:B'], ['R3', '100k', R, `1:EIN 2:${pull}`], ['Q2', 'MMBT3904', SOT, '1/B:B 2/E:GND 3/C:K'], ['R2', '10k', R, '1:K 2:+12V'], ['Q1', 'AO3401A', SOT, '1/G:K 2/S:+12V 3/D:AUS'], ['J1', 'Klemme', 'TB', '1:AUS 2:GND']]
+quiet(run(driveRules, hiSide('GND'), { '+3V3': 3.3, '+12V': 12 }), 'P-Kanal über NPN, im Reset aus')
+const half = (a: string, b: string): P[] => [['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 29/PA8:H 30/PA9:NL'], ['R1', '10k', R, `1:H 2:${a}`], ['R2', '10k', R, `1:NL 2:${b}`], FET('Q1', 'H', '+12V', 'MITTE', 'IRLZ44N'), FET('Q2', 'NL', 'MITTE', 'GND', 'IRLZ44N'), ['L1', '10uH', L, '1:MITTE 2:AUS']]
+found(run(driveRules, half('+3V3', '+3V3'), { '+3V3': 3.3, '+12V': 12 }), /^error gate-rest Q1 und Q2/, 'beide Brückenhälften im Reset an')
+quiet(run(driveRules, half('GND', 'GND'), { '+3V3': 3.3, '+12V': 12 }), 'beide Gates im Reset low')
+
+console.log('--- Schaltzeit gegen Totzeit')
+const hb = (rg: string, drv = 'IRS20957S'): P[] => [['U1', drv, 'SOIC-16', '1/VDD:+5V 3/COM:GND 12/VCC:+12V 11/LO:LO 15/HO:HO 13/VS:MITTE 14/VB:VB'], ['R1', rg, R, '1:HO 2:G1'], ['R2', rg, R, '1:LO 2:G2'], FET('Q1', 'G1', 'VP', 'MITTE'), FET('Q2', 'G2', 'MITTE', 'GND'), ['L1', '10uH', L, '1:MITTE 2:AUS']], V12 = { '+12V': 12, VP: 40, '+5V': 5 }
+found(run(timing, hb('10'), V12, { Q1: 'C900001', Q2: 'C900001' }), /^error gate-time/, '10 Ω an 170 nC, Totzeit 110 ns')
+quiet(run(timing, hb('4.7'), V12, { Q1: 'C900002', Q2: 'C900002' }), '4,7 Ω an 12 nC')
+quiet(run(timing, hb('10', 'IR2104'), V12, { Q1: 'C900001', Q2: 'C900001' }), 'dieselben Transistoren am IR2104 mit 520 ns Totzeit')
+const nt = run(timing, hb('22', 'LM5109'), V12, { Q1: 'C900001', Q2: 'C900001' }); ok(!nt.hits.length && nt.open.some(o => /Totzeit nicht bekannt/.test(o)), 'Treiber ohne eigene Totzeit: nicht geprüft, mit Zahl')
+const nq = run(timing, [...hb('10').slice(0, 3), FET('Q1', 'G1', 'VP', 'MITTE', 'XYZ123'), FET('Q2', 'G2', 'MITTE', 'GND', 'XYZ123'), ['L1', '10uH', L, '1:MITTE 2:AUS']], V12); ok(!nq.hits.length && nq.open.length, `unbekannter Transistor: ${nq.open.join(' | ')}`)
+
+console.log('--- Anlaufstrom')
+const soft = (ss: string, out: string): P[] => [['U1', 'TPS54331D', 'SOIC-8', '1/BOOT:BST 2/VIN:+24V 3/EN:EN 4/SS:SS 5/VSENSE:FB 6/COMP:CP 7/GND:GND 8/PH:SW'], ['L1', '10uH', L, '1:SW 2:+5V'], ['C1', ss, C, '1:SS 2:GND'], ['C2', out, C, '1:+5V 2:GND'], ['R1', '10k', R, '1:+5V 2:FB'], ['R2', '1.9k', R, '1:FB 2:GND']], V5 = { '+24V': 24, '+5V': 5 }
+found(run(timing, soft('1nF', '1000uF'), V5), /^warn soft-start/, '1000 µF in 0,4 ms')
+quiet(run(timing, soft('10nF', '100uF'), V5), '100 µF in 4 ms')
+quiet(run(timing, soft('15nF', '47uF'), V5), 'übliche Werte aus dem Datenblatt')
+
+console.log('--- Stromgrenze')
+const trip = (ref2: string, amp = 'INA240A1'): P[] => [['U1', amp, 'SOIC-8', '1/IN-:GND 8/IN+:SH 2/GND:GND 6/VS:+5V 5/OUT:MESS 3/REF1:GND 7/REF2:GND'], ['RS1', '1mΩ', 'Resistor_SMD:R_2512_6332Metric', '1:SH 2:GND'], FET('Q1', 'G', 'VM', 'SH'), ['U2', 'LM393', 'SOIC-8', '1/OUT1:AUS 2/IN1-:GRENZE 3/IN1+:MESS 4/GND:GND 5/IN2+:GND 6/IN2-:GND 7/OUT2: 8/VCC:+5V'], ['R1', '10k', R, '1:+5V 2:GRENZE'], ['R2', ref2, R, '1:GRENZE 2:GND']]
+found(run(tripCurrent, trip('10k'), { '+5V': 5, GRENZE: 2.5 }, { RS1: 'C900005' }), /^warn trip-current/, 'Grenze 125 A an 3 W')
+quiet(run(tripCurrent, trip('1.5k'), { '+5V': 5, GRENZE: 0.65 }, { RS1: 'C900005' }), 'Grenze 33 A an 3 W')
+quiet(run(tripCurrent, [['U1', 'UC3843', 'SOIC-8', '3/ISENSE:CS 5/GND:GND 6/OUTPUT:G 7/VCC:+12V'], ['RS1', '0.1', 'Resistor_SMD:R_2512_6332Metric', '1:SRC 2:GND'], ['R1', '1k', R, '1:SRC 2:CS'], FET('Q1', 'G', 'D', 'SRC')], { '+12V': 12 }), 'UC3843 an 0,1 Ω: 10 A')
+const tn = run(tripCurrent, trip('10k', 'XYZ240'), { '+5V': 5 }); ok(!tn.hits.length, 'unbekannter Verstärker: kein Urteil')
+
+console.log('--- Bauteile im HF-Weg')
+const rf = (o: { coil?: string; esd?: string; band?: string; c?: string } = {}): P[] => [['U1', 'SX1262', 'QFN-24', '1/RFO:PA 2/VR_PA:VRPA 3/GND:GND'], ['L1', '47nH', L4, '1:VRPA 2:PA'], ['C1', '47pF', C4, '1:VRPA 2:GND'], ['L2', o.coil ?? '4.7nH', L4, '1:PA 2:F1'], ['C2', '3.3pF', C4, '1:F1 2:GND'], ['C3', o.c ?? '39pF', C4, '1:F1 2:ANT'], ['D1', 'ESD-Diode', 'D_SOD-882', '1/K:ANT 2/A:GND'], ['J1', o.band ? `U.FL ${o.band}` : 'U.FL', 'U.FL', '1/SIG:ANT 2/GND:GND']], E3 = { D1: 'C900004' }
+found(run(rfPath, rf({ coil: '47nH', band: '868MHz' }), {}, E3), /^warn rf-value L2: 47 nH/, 'Spule zehnmal zu groß')
+found(run(rfPath, rf(), {}, { D1: 'C900003' }), /^warn rf-value D1.*35 pF/, 'Schutzdiode mit 35 pF')
+found(run(rfPath, rf({ c: '1pF', band: '868MHz' }), {}, E3), /^warn rf-value C3: 1 pF/, 'Koppelkondensator zu klein')
+quiet(run(rfPath, rf(), {}, E3), 'Anpassung am SX1262, Versorgungsdrossel 47 nH an VR_PA')
+quiet(run(rfPath, rf({ coil: '22nH', band: '868MHz' }), {}, E3), 'knapp darunter: 22 nH sind 120 Ω')
+const gnss = (l: string): P[] => [['U3', 'MAX-M10S', 'LCC-18', '11/RF_IN:HF 12/GND:GND 14/LNA_EN:EN'], ['J2', 'SMA', 'SMA', '1/SIG:HF 2/GND:GND'], ['L7', l, L4, '1:HF 2:VBIAS'], ['C7', '10nF', C4, '1:VBIAS 2:GND']]
+quiet(run(rfPath, gnss('27nH')), 'GNSS mit Speisung der Antenne über eine Drossel')
+quiet(run(rfPath, [['U1', 'nRF52832', 'QFN-48', '30/ANT:A 31/VSS:GND'], ['L1', '3.9nH', L4, '1:A 2:B'], ['C1', '0.8pF', C4, '1:A 2:GND'], ['ANT1', 'Chipantenne', 'ANT', '1:B']]), 'Pi-Glied an 2,4 GHz')
+const dk = run(rfPath, rf()); ok(dk.open.some(o => /Kapazität des Schutzbauteils/.test(o)), 'Diode ohne Kapazität im Katalogtext: nicht geprüft')
+
+console.log('--- Quarz')
+const xt = (ic: string, y: string, cl: string, slow = false): P[] => [['U1', ic, 'QFN-48', slow ? '3/PC14:X1 4/PC15:X2 1/VDD:+3V3 2/VSS:GND' : '5/PF0:X1 6/PF1:X2 1/VDD:+3V3 2/VSS:GND'], ['Y1', y, 'Crystal_SMD_3225', '1:X1 2:X2'], ['C1', cl, C4, '1:X1 2:GND'], ['C2', cl, C4, '1:X2 2:GND']], V3 = { '+3V3': 3.3 }
+ok(Math.abs(critical(8e6, 180, 3e-12, 12e-12) * 1e3 - 0.409) < 0.005, 'kritische Steilheit 8 MHz, 180 Ω, 15 pF: 0,41 mA/V')
+found(run(crystalStart, xt('STM32G431CBU6', '8MHz', '16pF'), V3, { Y1: 'C900006' }), /^info xtal-gm .*knapp/, '400 Ω am STM32G431')
+const g180 = run(crystalStart, xt('STM32G431CBU6', '8MHz', '16pF'), V3, { Y1: 'C900007' }); ok(!g180.hits.length && g180.open.some(o => /C0 nicht bekannt.*reicht/.test(o)), `180 Ω am STM32G431: ${g180.open.join(' | ')}`)
+quiet(run(crystalStart, xt('STM32G431CBU6', '8MHz', '16pF'), V3, { Y1: 'C900007' }, { Y1: { C0: '3pF' } }), '180 Ω, C0 angegeben')
+ok(!run(crystalStart, xt('STM32G431CBU6', '8MHz', '16pF'), V3, { Y1: 'C900007' }, { Y1: { C0: '3pF' } }).open.length, '… dann auch nichts offen')
+found(run(crystalStart, xt('STM32F411CEU6', '8MHz 800Ω 12pF', '16pF'), V3), /^warn xtal-gm/, '800 Ω am STM32F411')
+quiet(run(crystalStart, xt('STM32F103C8T6', '8MHz 60Ω 20pF', '33pF'), V3), 'HC-49 am STM32F103 (Steilheit 25 mA/V, Sicherheit 5 selbst gerechnet)')
+found(run(crystalStart, xt('STM32F103C8T6', '32.768kHz', '18pF', true), V3, { Y1: 'C900008' }), /^warn xtal-gm/, 'Uhrenquarz mit 12,5 pF am STM32F103')
+found(run(crystalStart, xt('STM32G431CBU6', '32.768kHz', '8pF', true), V3, { Y1: 'C900009' }), /^info xtal-gm .*Treiberstufe/, 'Uhrenquarz mit 6 pF am STM32G431: höhere Treiberstufe nötig')
+const rp = run(crystalStart, [['U1', 'RP2040', 'QFN-56', '20/XIN:X1 21/XOUT:XO 1/IOVDD:+3V3 57/GND:GND'], ['R1', '1k', R, '1:XO 2:X2'], ['Y1', '12MHz 50Ω 10pF', 'Crystal_SMD_3225', '1:X1 2:X2'], ['C1', '15pF', C4, '1:X1 2:GND'], ['C2', '15pF', C4, '1:X2 2:GND']], V3); ok(!rp.hits.length && rp.open.some(o => /Steilheit des Oszillators in RP2040/.test(o)), 'RP2040 nennt keine Steilheit: nicht geprüft')
+const ne = run(crystalStart, xt('STM32G431CBU6', '8MHz 12pF', '16pF'), V3); ok(ne.open.some(o => /ESR des Quarzes nicht bekannt/.test(o)), 'ohne ESR: nicht geprüft')
+found(run(crystalStart, xt('STM32G431CBU6', '8MHz 50Ω 8pF', '33pF'), V3), /^(warn|info) xtal-load/, '2 × 33 pF an einem Quarz für 8 pF')
+quiet(run(crystalStart, xt('STM32G431CBU6', '16MHz 50Ω 9pF', '10pF'), V3, {}, { Y1: { C0: '2pF' } }), '2 × 10 pF an einem Quarz für 9 pF')
+
+console.log('--- Messeingänge, Bürde, offener Drain, Bootstrap')
+const sw = (p: string, n: string, ic = 'DRV8323RS', ref = ''): P[] => [['U1', ic, 'QFN-48', ic.startsWith('INA') ? `1/IN-:${n} 8/IN+:${p} 2/GND:GND 6/VS:+3V3 5/OUT:MESS${ref}` : `11/SPA:${p} 12/SNA:${n} 14/SPB:SH2 13/SNB:GND 2/GND:GND 6/VM:+24V`], ['RS1', '1mΩ', 'Resistor_SMD:R_2512_6332Metric', '1:SH1 2:GND'], ['RS2', '1mΩ', 'Resistor_SMD:R_2512_6332Metric', '1:SH2 2:GND']]
+found(run(pairRules, sw('GND', 'SH1')), /^warn sense-swap U1: SPA/, 'SPA und SNA vertauscht, SPB richtig')
+quiet(run(pairRules, sw('SH1', 'GND')), 'beide Kanäle richtig')
+quiet(run(pairRules, sw('SH1', 'GND', 'INA180A1')), 'INA180 richtig herum')
+found(run(pairRules, sw('GND', 'SH1', 'INA180A1')), /^warn sense-swap/, 'INA180 vertauscht')
+ok(!run(pairRules, sw('GND', 'SH1', 'INA240A1', ' 3/REF1:REF')).loud.length, 'INA240 mit Referenz in der Mitte: nur Hinweis, das Vorzeichen dreht die Firmware')
+const ct = (b: boolean[]): P[] => [['U1', 'ATM90E32AS', 'TQFP-48', b.map((_, i) => `${3 + 2 * i}/I${i + 1}P:P${i} ${4 + 2 * i}/I${i + 1}N:N${i}`).join(' ') + ' 1/AVDD:+3V3 2/AGND:GND'], ...b.flatMap((q, i): P[] => [[`J${i + 1}`, 'PJ-320', 'Klinke', `1:A${i} 2:B${i}`], [`R${i}1`, '1k', R, `1:A${i} 2:P${i}`], [`R${i}2`, '1k', R, `1:B${i} 2:N${i}`], ...(q ? [[`R${i}3`, '2.4', R, `1:A${i} 2:GND`], [`R${i}4`, '2.4', R, `1:B${i} 2:GND`]] as P[] : [])])]
+found(run(pairRules, ct([true, false, true])), /^warn ct-burden J2/, 'Bürde an einem von drei Kanälen fehlt')
+quiet(run(pairRules, ct([true, true, true])), 'alle Kanäle mit Bürde')
+quiet(run(pairRules, [['J1', 'CT', 'TB', '1:CT1 2:BIAS'], ['R1', '33', R, '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '8/PA0:CT1 1/VDD:+3V3 2/VSS:GND'], ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']]), 'Wandler an halber Versorgung, Bürde 33 Ω')
+const od = (r: boolean, to: P): P[] => [['U1', 'DRV8323RS', 'QFN-48', '28/nFAULT:NF 2/GND:GND 6/VM:+24V'], to, ...(r ? [['R1', '10k', R, '1:NF 2:+3V3']] as P[] : [])], mcu: P = ['U2', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 25/PB12:NF'], gate: P = ['U2', 'SN74LVC1G08', 'SOT-23-5', '1/A:NF 2/B:EIN 3/GND:GND 5/VCC:+3V3 4/Y:AUS']
+found(run(pairRules, od(false, mcu), V3), /^info open-drain/, 'ohne Pull-up am Controller: Hinweis')
+found(run(pairRules, od(false, gate), V3), /^warn open-drain/, 'ohne Pull-up an einem Gatter: Warnung')
+quiet(run(pairRules, od(true, gate), V3), 'mit Pull-up')
+quiet(run(pairRules, [['U1', 'TPS54331D', 'SOIC-8', '4/PG:EN2 7/GND:GND'], ['U2', 'AP2112K-3.3', 'SOT-23-5', '3/EN:EN2 2/GND:GND 1/VIN:+5V 5/VOUT:+3V3']], { '+5V': 5 }), 'Power-Good an einem Freigabe-Eingang: nur offen')
+const bs = (v: string): P[] => [['U1', 'TPA3118D2', 'HTSSOP-32', '1/PVCC:+24V 2/GND:GND 3/OUTPL:SW 4/BSPL:BS'], ['C9', v, C, '1:BS 2:SW']]
+found(run(pairRules, bs('22pF'), { '+24V': 24 }), /^warn boot-cap/, 'Bootstrap 22 pF am Verstärker'); quiet(run(pairRules, bs('10nF'), { '+24V': 24 }), '10 nF'); quiet(run(pairRules, bs('220nF'), { '+24V': 24 }), '220 nF')
+
+console.log('--- Gleiche Kanäle')
+const rtd = (r: string[], cap = r.map(() => true)): P[] => r.flatMap((v, i): P[] => [[`U${i + 1}`, 'MAX31865', 'SSOP-20', `1/REFIN+:P${i} 2/REFIN-:M${i} 3/VDD:+3V3 4/GND:GND 5/CS:CS${i} 6/BIAS:P${i}`], [`R${i + 1}`, v, R, `1:P${i} 2:M${i}`], ...(cap[i] ? [[`C${i + 1}`, '100nF', C, `1:M${i} 2:GND`]] as P[] : [])])
+found(run(channels, rtd(['430', '430', '4.3k', '430'])), /^info channel-diff U3/, 'ein Widerstand von vier abweichend')
+quiet(run(channels, rtd(['430', '430', '430', '430'])), 'vier gleiche Kanäle, verschiedene CS-Leitungen')
+quiet(run(channels, [['U1', 'AP63203', 'TSOT-26', '1/FB:F1 2/EN:E1 3/IN:+24V 4/GND:GND 5/SW:S1 6/BST:B1'], ['U2', 'AP63203', 'TSOT-26', '1/FB:F2 2/EN:E2 3/IN:+24V 4/GND:GND 5/SW:S2 6/BST:B2'], ['R1', '45k', R, '1:F1 2:+3V3'], ['R2', '100k', R, '1:F2 2:+5V'], ...[1, 2].flatMap((i): P[] => [[`C${i}`, '100nF', C, `1:B${i} 2:S${i}`], [`L${i}`, '10uH', L, `1:S${i} 2:${i > 1 ? '+5V' : '+3V3'}`]])]), 'zwei gleiche Regler mit verschiedenem Teiler: Rückführung und Freigabe zählen nicht')
+ok(run(channels, rtd(['430', '4.3k'])).loud.length === 0, 'ein Unterschied ist nie mehr als ein Hinweis')
+
+forgetCatalog()
+if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
+console.log('\nalle Prüfungen bestanden')
