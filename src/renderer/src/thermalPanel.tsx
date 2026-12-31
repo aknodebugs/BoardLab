@@ -8,7 +8,7 @@ import type { PartLoad } from '@core/current/flow'
 import type { Board } from '@core/model'
 import { HEATSINKS, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
 import { K_FR4, K_FR4_Z, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
-import { ampsFromWatts, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
+import { ampsFromWatts, ASK_K, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
 import { fmt, refSort } from './util'
 import { NumField, type Pkgs } from './panelParts'
 import { PartCard } from './viewPanel'
@@ -161,8 +161,8 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
   const partAsks = useMemo(() => partQuestions(parts, auto, powers), [parts, auto, powers])
   const assumed = useMemo(() => powerAssumptions(eff, powers, auto), [eff, powers, auto])
   const basis = useMemo((): Basis | undefined => result?.basis && { ...result.basis, inputs: [...(result.basis.inputs ?? []), ...assumed, ...(unknown.length ? [{ name: unknown.length === 1 ? `Verlustleistung ${unknown[0].ref}` : `Verlustleistung von ${unknown.length} Bauteilen`, value: '', trust: 'fehlt' as const, source: unknown.slice(0, 40).map(f => f.ref).join(', ') + (unknown.length > 40 ? ' …' : '') }] : [])] }, [result, unknown, assumed])
-  // Wärmewiderstände nur erfragen, wo sie zählen: ab 3 K zwischen Platine und Sperrschicht, das Wichtigste zuerst
-  const rths = useMemo(() => (result?.parts ?? []).map(p => ({ p, d: Math.abs(p.steadyJunction - p.steadyBoard) })).filter(x => x.d >= 3).sort((a, b) => b.d - a.d).map(x => resolved.get(x.p.ref)?.rth), [result, resolved])
+  // Wärmewiderstände nur erfragen, wo sie zählen (ASK_K zwischen Platine und Sperrschicht), das Wichtigste zuerst. Die Antwort gilt für den Typ, darum je Typ nur das heißeste Teil
+  const rths = useMemo(() => (result?.parts ?? []).map(p => ({ p, d: Math.abs(p.steadyJunction - p.steadyBoard) })).filter(x => x.d >= ASK_K).sort((a, b) => b.d - a.d).filter((x, i, l) => { const k = resolved.get(x.p.ref)?.key; return !k || l.findIndex(y => resolved.get(y.p.ref)?.key === k) === i }).map(x => resolved.get(x.p.ref)?.rth), [result, resolved])
   // Bauteile, deren Leistung fehlt, stehen vorn; Angaben, die nur den Bereich enger machen, hinten
   const now = useMemo((): Question[] => {
     const rest = collectQuestions([result?.basis, ...(asks ?? []), ...rths, { method: '', inputs: netAsks(auto) }]), mine = new Set(partAsks.map(q => q.id)), first = partAsks.filter(q => q.input.trust === 'fehlt')

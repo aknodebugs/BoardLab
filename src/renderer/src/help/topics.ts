@@ -1348,7 +1348,7 @@ export const TOPICS: HelpTopic[] = [
         'Die KI bekommt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen und offene Punkte mit einer Frage dazu. Sie antwortet mit Urteil, Begründung und Quelle.'
       ] },
       { p: 'Die Antworten stehen im Gesamturteil und in der Freigabe unter **Von der KI beurteilt**, getrennt von den Befunden von BoardLab. Findet die KI einen Fehler oder ein Risiko, bleibt die Platine „fast fertig", bis du ihn behebst oder mit Begründung hinnimmst.' },
-      { p: 'Änderst du ein Teil, seine Beschaltung oder das Kupfer daran, ist die Frage wieder offen. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.' },
+      { p: 'Änderst du ein Teil, seine Beschaltung, eine Spannung, einen Strom oder das Kupfer daran, ist die Frage wieder offen. Widersprechen sich zwei Urteile, bleibt das frühere daneben stehen, und du entscheidest. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.' },
       { warn: 'Es ist das Urteil der KI, nicht das von BoardLab. Sieh bei wichtigen Punkten selbst in das genannte Datenblatt.' },
       { tip: 'BoardLab ruft dafür selbst keine KI auf. Es geht mit jedem Programm, das sich mit BoardLab verbinden lässt, auch mit lokalen Modellen.' }
     ],
@@ -1585,7 +1585,8 @@ export const TOPICS: HelpTopic[] = [
         '„bisher ok" heißt: gerechnet nur mit den bekannten Leistungen. „ungenau" heißt: Zu diesem Modell ist kein Bereich bekannt.',
         '**Veraltet** heißt: Seit der Rechnung hat sich etwas geändert. Neu rechnen.'
       ] },
-      { p: '**Was BoardLab noch wissen möchte** im Schritt Strom & Wärme sammelt die fehlenden Angaben mit einem Eingabefeld. Deine Antworten gelten ab der nächsten Rechnung.' },
+      { p: '**Was BoardLab noch wissen möchte** im Schritt Strom & Wärme sammelt die fehlenden Angaben mit einem Eingabefeld, eine Frage je Bauteiltyp, das Wichtigste zuerst. Gefragt wird nur, was die Temperatur dort um mindestens 10 K ändern kann. Deine Antworten gelten ab der nächsten Rechnung.' },
+      { p: 'Die meisten Verluste rechnet BoardLab selbst aus Netzspannungen, Strömen, Datenblatt- und Katalogwerten. „Grob geschätzt" heißt: Fest steht nur eine Obergrenze. Am meisten hilft darum, die Spannung und den Strom der Versorgung einzutragen.' },
       { warn: 'Der Bereich deckt bekannte Unsicherheiten ab, keine Fehler im Aufbau: eine falsch eingetragene Leistung, ein falscher Lagenaufbau oder eine schlechte Lötstelle stehen nicht darin.' }
     ],
     see: ['accuracy', 'flow', 'thermal', 'calc']
