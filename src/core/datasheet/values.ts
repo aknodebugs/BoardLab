@@ -491,7 +491,11 @@ export function readAll(pages: Page[], p: ReadFor): { values: DsValue[]; gaps: D
         if (q === 'tj_max' && v.min !== undefined && v.min > 0) v.min = -v.min
         if (bad || (v.min === undefined && v.typ === undefined && v.max === undefined)) { doubt = true; continue }
         if (v.min !== undefined && v.max !== undefined && Math.abs(v.max) < Math.abs(v.min) && v.max * v.min > 0 && v.max > 0) { doubt = true; continue }
+        // „−0,3 V … 4 V“ ist ein Grenzwert, auch wenn die Überschrift davor nicht zu erkennen war: Kein Baustein arbeitet mit negativer Versorgung an diesem Pin
+        if (q === 'vin' && v.min !== undefined && v.min < 0) { gap('Grenzwert, nicht der Betriebsbereich'); continue }
         let cond = condText(g, c, cells)
+        // Beschriftung aus dem Bild daneben („= 6, 7, or 8“)
+        if (/^=\s*\d+,\s*\d/.test(cond)) cond = ''
         // Aufdruck- und Fußnotentext, der neben der Tabelle steht, ist keine Bedingung
         if (/device\s+code|date\s+code|traceab|refer\s+to|assembly\s+loc|work\s+week/i.test(cond)) cond = ''
         // Symbolschrift ohne µ: „ID=250mA“ bei der Schwellspannung wären 250 µA. Lieber keine Angabe als eine falsche
@@ -506,6 +510,8 @@ export function readAll(pages: Page[], p: ReadFor): { values: DsValue[]; gaps: D
         if (/\bchange\b|variation|∆|Δ/i.test(`${c.text} ${g.sym}`)) { doubt = true; continue }
         if (OFF.test(cond) && (q === 'iq' || q === 'vref')) { doubt = true; continue }
         if ((q === 'vin' || q === 'vin_abs') && otherPin(`${g.name} ${g.sym} ${cond}`)) continue
+        // Betriebsstrom beim Schalten („fIN = 20 kHz“) ist kein Ruhestrom
+        if (q === 'iq' && /\bf\s?[A-Za-z]{0,3}\s*=\s*[\d.]+\s*[kM]Hz/.test(cond)) { gap('Betriebsstrom beim Schalten, nicht der Ruhestrom'); continue }
         if (q === 'iq' && /^I\s?(?:CC|DD)\s?[2-9A-Z]/.test(g.sym)) continue
         const extra = whose(cond, fam); if (extra.s === 'other') { gap(`gilt für „${extra.what}“`); continue }
         if (NEEDS_POINT.has(q) && !/\bI\s?[A-Z]{0,3}\s*[=@]\s*[-–−]?\s*\.?\d|(?<![A-Za-z0-9.])\d+(?:\.\d+)?\s*[mµu]?A(?:dc|mps?)?\b/i.test(`${cond} ${g.name}`)) { gap('Messbedingung nicht sicher gelesen'); doubt = true; continue }
