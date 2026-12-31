@@ -390,16 +390,16 @@ class Wechsel {
   /** Vorgaben aus einer früheren Sitzung, die beim letzten Lesen dazukamen */
   private restored: string[] = []
   /** gespeicherte Vorgaben, deren Netz es nicht mehr gibt */
-  private lost: string[] = []
+  private lost: string[] = []; private merged: string[] = []
   /** Stand aus EasyEDA lesen und ins offene Projekt übernehmen */
   private load(m: Memo, state: string): Board {
     const s = this.s, base = loadBoardFile(m.path, m.board), file = this.own(m.path)
     // Eigene Angaben (Lagenaufbau, Freigaben, Messwerte) gehören zu einer Platine: nicht auf die zweite im selben Projekt übertragen
     const here = file && (this.loaded?.docs === s.docs ? this.loaded.board === m.board : !m.board || sameBoard(s.board!, base))
-    this.reading = true; this.restored = []; this.lost = []
+    this.reading = true; this.restored = []; this.lost = []; this.merged = []
     try {
       if (here) s.board = carryOver(s.board!, base, this.pulled?.base)
-      else { s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) }); const w = withInputs(s.board!, m.inputs); if (w.said.length) s.adopt(w.board); this.restored = w.said; this.lost = w.lost }
+      else { s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) }); const w = withInputs(s.board!, m.inputs); if (w.said.length) s.adopt(w.board); this.restored = w.said; this.lost = w.lost; this.merged = w.merged }
     } finally { this.reading = false }
     this.loaded = { docs: s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base, shown: s.board!, state }; s.read = base; m.state = state
     return s.board!
@@ -468,7 +468,7 @@ class Wechsel {
       const fixes = !errors && !unchecked.length && run.verdict === 'bestellfertig' ? [] : this.fixes(b)
       const final = !errors && !unchecked.length && run.verdict === 'bestellfertig'
       return {
-        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.lost.length ? { not_restored: `Nicht übernommen, das Netz ist nicht mehr zu erkennen: ${this.lost.join(', ')}. Mit dem Nutzer klären und am heutigen Netz neu eintragen.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(stock ? { stock } : {}),
+        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.lost.length ? { not_restored: `Nicht übernommen, das Netz ist nicht mehr zu erkennen: ${this.lost.join(', ')}. Mit dem Nutzer klären und am heutigen Netz neu eintragen.` } : {}), ...(this.merged.length ? { conflict: `Widersprüchliche Vorgaben: ${this.merged.join('; ')}. Sind die Netze absichtlich verbunden? Sonst ist es ein Kurzschluss. Mit dem Nutzer klären und den richtigen Wert eintragen.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(stock ? { stock } : {}),
         ...(first ? {} : { fixed: c.fixed.slice(0, 20), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
         ...(first ? {} : { still_open: view(c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }),
         ...(run.blockers?.length ? { blockers: run.blockers } : {}), ...(run.open_points?.length ? { open_points: run.open_points } : {}), ...(unchecked.length ? { not_checked: unchecked } : {}), ...(fixes.length ? { fixes } : {}), ...(r.drcTotal && r.drcTotal > 300 ? { easyeda_total: r.drcTotal } : {}),

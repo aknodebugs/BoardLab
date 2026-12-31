@@ -5,7 +5,8 @@ import { farAmps, inOwnPad, smallDiode } from '../src/core/current/loadPath'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
 import { thinTracks } from '../src/core/edit/route/pinch'
-import { ipc2221Width } from '../src/core/checks'
+import { ipc2221Width, runChecks } from '../src/core/checks'
+import { stressTest } from '../src/core/quality/stress'
 import { runDrc } from '../src/core/drc'
 import { rulesOf } from '../src/core/rules'
 import type { Board, Footprint } from '../src/core/model'
@@ -51,8 +52,8 @@ console.log('Was als Last gilt')
   }
   const res = (v: string, lib = 'R_TO-220') => run([q, ['R1', v, lib, '1:BUS 2:X']], 10, ['Q1', '2'], ['R1', '1']); ok(res('2R2 50W') === 'weak', 'Bremswiderstand 2,2 Ω 50 W an 10 A: 0,25 mm zu schmal'); ok(res('10k', R6) !== 'weak', '10 kΩ 0603 ist keine Last')
   const led = (v: string, lib: string, a: number) => run([['RS1', '0.1R', 'R_2512', '1:BUS 2:X'], ['LED1', v, lib, '1/A:BUS 2/K:Y']], a, ['RS1', '1'], ['LED1', '1']); ok(led('LED COB 3A', 'LED', 3) === 'weak', 'Leistungs-LED 3 A: zu schmal'); ok(led('gruen', 'LED_SMD:LED_0603_1608Metric', 3) !== 'weak', 'Anzeige-LED 0603 ist keine Last')
-  const dio = (v: string, a: number) => run([q, ['D1', v, 'TO-220-2', '1/K:BUS 2/A:X']], a, ['Q1', '2'], ['D1', '1']); ok(dio('MUR1560', 12) === 'weak' && dio('S10MC', 11) === 'weak', 'MUR1560 (15 A) und S10MC (10 A) tragen den Strom: zu schmal'); ok(dio('SS14', 12) !== 'weak', 'SS14 (1 A) kann es nicht')
-  const amps = (l: string[]) => l.map(v => smallDiode({ value: v } as Footprint)).join(); ok(amps(['SS34', 'SS310', 'SS1040', 'MUR1560', 'MUR3060PT', 'MUR460', 'S10MC', 'S15KC', 'B1045', 'SK1545', 'ES1D', 'US1M', '1N4148W', 'B5819W']) === '3,3,10,15,30,4,10,15,10,15,1,1,0.3,1', `Strom aus dem Namen: ${amps(['SS34', 'MUR1560', 'S10MC'])}`)
+  const dio = (v: string, a: number) => run([q, ['D1', v, 'TO-220-2', '1/K:BUS 2/A:X']], a, ['Q1', '2'], ['D1', '1']); ok(dio('MUR1560', 12) === 'weak' && dio('S10MC', 11) === 'weak', 'MUR1560 (15 A) und S10MC (10 A) tragen den Strom: zu schmal'); ok(dio('SS14', 12) === 'weak' && dio('1N4148', 12) !== 'weak', 'SS14 führt 1 A, 0,25 mm tragen 0,88 A: zu schmal; 1N4148 (0,3 A) nicht')
+  const amps = (l: string[]) => l.map(v => smallDiode({ value: v } as Footprint)).join(); ok(amps(['SS34', 'SS310', 'SS1040', 'MUR1560', 'MUR3060PT', 'MUR460', 'S10MC', 'S15KC', 'B1045', 'SK1545', 'ES1D', 'US1M', '1N4148W', 'B5819W']) === '3,3,10,15,30,4,10,15,10,15,1,1,0.35,1', `Strom aus dem Namen: ${amps(['SS34', 'MUR1560', 'S10MC'])}`)
   const clamp = (far: P[]) => run([q, ['D1', 'MUR1560', 'TO-220-2', '1/K:CL 2/A:BUS'], ['C5', '100uF 63V', 'CP', '1:CL 2:GND'], ...far], 10, ['Q1', '2'], ['D1', '2'])
   ok(clamp([['R5', '47Ω 35W', 'R_TO-220', '1:CL 2:+12V']]) !== 'weak', 'Klemmdiode auf einen Kondensator, den 47 Ω 35 W entladen: höchstens 0,9 A'); ok(clamp([['J5', 'Klemme', 'TB', '1:CL 2:GND']]) === 'weak', 'dieselbe Diode zu einer Klemme: Last')
   ok(run([q, ['U3', 'TPS25982', 'QFN', '1/IN:BUS 2/OUT:X 3/GATE:G3 4/GND:GND']], 10, ['Q1', '2'], ['U3', '1']) === 'weak', 'Schalter mit eingebautem Transistor führt die Last')
@@ -161,6 +162,47 @@ console.log('Einzelne Regeln')
   const half: P[] = [J('+48V'), ['Q1', 'IRF540N', 'TO-220', '1/G:GH 2/D:+48V 3/S:M'], ['Q2', 'IRF540N', 'TO-220', '1/G:GL 2/D:M 3/S:GND'], ['J3', 'K', 'TB', '1:+12V 2:GND'], ['R1', '2.2', R8, '1:BR 2:VB'], ['C1', '1uF 25V', C, '1:VB 2:M'], ['U1', 'IR2104', 'SOIC-8', '1/VCC:+12V 4/COM:GND 5/LO:GL 6/VS:M 7/HO:GH 8/VB:VB']]; is(schaltung([...half, ['D1', 'SS14', 'Diode_SMD:D_SMA', '1/K:BR 2/A:+12V']]), 'boot-diode', 'error', '40-V-Diode mit Widerstand dahinter an 48 V'); is(schaltung([...half, ['D1', 'ES1D', 'Diode_SMD:D_SMA', '1/K:BR 2/A:+12V']]), 'boot-diode', undefined, '200-V-Diode')
   const cmp = (hy: string, u = 'LM393') => schaltung([J('+24V'), ['J2', 'K', 'TB', '1:+5V 2:GND'], ['U1', u, 'SOIC-8', '1/OUT1:AUS 2/IN1-:REF 3/IN1+:MESS 4/GND:GND 5/IN2+:GND 6/IN2-:+5V 7/OUT2: 8/VCC:+5V'], ['R1', '150k', R6, '1:+24V 2:MESS'], ['R2', '10k', R6, '1:MESS 2:GND'], ['R3', '10k', R6, '1:+5V 2:REF'], ['R4', '10k', R6, '1:REF 2:GND'], ['C1', '470uF 35V', 'Capacitor_SMD:CP_Elec_10x10', '1:+24V 2:GND'], ...(hy ? [['R5', hy, R6, '1:MESS 2:AUS'] as P] : [])])
   is(cmp('1M'), 'trip-level', 'warn', 'Schwelle 40 V über 35 V, mit Hysterese'); is(cmp('', 'LMV393'), 'trip-level', 'warn', 'LMV393 hat dieselbe Belegung')
+}
+console.log('Optokoppler: Rückführung oder Meldung')
+{
+  const mon = (out: P[]) => schaltung([J('+12V'), ['R1', '38.3k', R6, '1:+12V 2:REF'], ['R2', '10k', R6, '1:REF 2:GND'], ['U1', 'TL431', SOT, '1/REF:REF 2/K:KA 3/A:GND'], ['C1', '470uF 16V', 'Capacitor_SMD:CP_Elec_10x10', '1:+12V 2:GND'], ['U2', 'PC817', 'DIP-4', '1/A:LEDA 2/K:KA 3/E:EX 4/C:CX'], ['R3', '1k', R6, '1:+12V 2:LEDA'], ...out])
+  const said = (p: P[]) => designReview(mon(p)).some(f => /trip-level/.test(f.rule) && f.severity === 'warn')
+  ok(said([['Q1', 'AO3401', SOT, '1/G:CX 2/S:+12V 3/D:OUT'], ['R4', '10k', R6, '1:CX 2:+12V']]), 'Schwelle 12,1 V an 12 V sperrt über den Optokoppler einen MOSFET: gemeldet'); ok(said([['J9', 'Alarm', 'TB', '1:CX 2:EX']]), 'an eine Alarmklemme: gemeldet'); ok(!said([['R5', '1k', R6, '1:CX 2:EX']]), 'nur ein Widerstand dahinter: gilt als Rückführung, still')
+}
+console.log('Geführte Prüfung: was die Frage zeigt, trägt das Urteil')
+{
+  const b0 = V(schaltung([J('VIN'), ['D1', 'SMAJ30A', 'Diode_SMD:D_SMA', '1/K:VIN 2/A:GND'], ['F1', '2A', 'Fuse', '1:VIN 2:VB'], ['U1', 'XY9000', 'SOIC-8', '1/VIN:VB 2/EN:EN 3/GND:GND 4/OUT:O'], ['RT1', 'NTC 10k', R6, '1:TEMP 2:GND'], ['Q5', 'IRF540N', 'TO-220', '1/G:GQ 2/D:VIN 3/S:O']], { VIN: 1.5 }), { VIN: 24 }), pts = guidedBlocks(b0).flatMap(x => x.points)
+  const j = judge(b0, pts.map(p => ({ id: p.id, verdict: 'in Ordnung' as const, reason: 'geprüft und passt soweit', source: 'Datenblatt' })), 'M'), opens = (b: Board, id: string) => guidedState(b).stale.some(a => a.id === id), copy = () => structuredClone(j)
+  ok(opens(V(copy(), { VIN: 48 }), 'Schutz.schutz'), 'VIN 24 → 48 V: Schutzdiode mit 30 V neu zu beurteilen'); const a = copy(); a.rules = { ...a.rules!, netCurrent: { VIN: 20 } }; ok(opens(a, 'Schutz.schutz'), 'Strom 1,5 → 20 A: Sicherung 2 A neu zu beurteilen')
+  const far = copy(); move(far.footprints.find(f => f.ref === 'Q5')!, 40, 0); ok(opens(far, 'Temperatur.fuehler'), 'Wärmequelle 40 mm vom Fühler weg: neu zu beurteilen'); const near = copy(); move(near.footprints.find(f => f.ref === 'J1')!, 5, 0); ok(!opens(near, 'Temperatur.fuehler') && !opens(copy(), 'Schutz.schutz'), 'eine Klemme verschoben: Urteil über den Fühler gilt weiter')
+}
+console.log('Vorgaben auf einem neuen Stand aus EasyEDA')
+{
+  const L = (a: string, b: string): Board => { const x = schaltung([['J1', 'USB', 'USB_C', `1/D+:${a} 2/D-:${b}`], ['U1', 'STM32F103', 'LQFP-48', `33/PA12:${a} 32/PA11:${b}`]]); x.rules = { ...rulesOf(x), diffPairs: [{ name: 'Paar', p: a, n: b, gap: 0.2 }] }; return x }, base = L('$1N5', '$1N6'), i = inputsOf({ ...base, pairTargets: { Paar: { ohm: 90 } } }, { ...base, rules: undefined })
+  const w = withInputs({ ...L('$1N8', '$1N9'), rules: undefined }, JSON.parse(JSON.stringify(i))); ok(w.board.rules?.diffPairs?.[0].p === '$1N8' && w.board.pairTargets?.Paar?.ohm === 90 && w.said.includes('Leitungspaare'), 'Leitungspaar wandert mit seinen Netzen')
+  const none = withInputs({ ...schaltung([['J7', 'K', 'TB', '1:+12V 2:GND']]), rules: undefined }, JSON.parse(JSON.stringify(i))); ok(!none.board.pairTargets && !none.said.includes('Leitungspaare') && /Paar/.test(none.lost.join()), `Paar gibt es nicht mehr: genannt statt übernommen (${none.lost.join(', ')})`)
+  const two = schaltung([['J1', 'K', 'TB', '1:VA 2:GND'], ['J2', 'K', 'TB', '1:VB 2:GND'], ['R1', '1k', R6, '1:VA 2:VB']]), k = inputsOf(V(two, { VA: 5, VB: 12 }), two), one = structuredClone(two); for (const f of one.footprints) for (const p of f.pads) if (p.net === one.nets.indexOf('VB')) p.net = one.nets.indexOf('VA')
+  const m = withInputs(one, k); ok(m.board.netVolts?.VA.nom === 12 && m.merged.length === 1 && /5 V.*12 V/.test(m.merged[0]), `zwei Netze zusammengelegt: der Widerspruch wird genannt (${m.merged[0]})`); ok(!withInputs(two, k).merged.length, 'getrennte Netze: kein Hinweis')
+}
+console.log('Einzelnes Via zwischen zwei Flächen')
+{
+  const run = (amps: number) => {
+    const b = schaltung([['J1', 'Klemme', 'TB', '1:BUS 2:GND'], ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND']], { BUS: amps }), n = b.nets.indexOf('BUS'), box = (x0: number, x1: number) => [[x0, 38], [x1, 38], [x1, 62], [x0, 62]].map(([x, y]) => ({ x, y }))
+    for (const [r, k, x, l] of [['J1', '1', 10, 'F.Cu'], ['Q1', '2', 60, 'B.Cu']] as const) { const p = b.footprints.find(f => f.ref === r)!.pads.find(q => q.num === k)!; p.type = 'smd'; p.layers = [l]; p.at = { x, y: 50 } }
+    b.zones.push({ net: n, layer: 'F.Cu', filled: true, polys: [box(5, 40)] }, { net: n, layer: 'B.Cu', filled: true, polys: [box(30, 65)] } as never); b.vias.push({ at: { x: 35, y: 50 }, d: 0.6, drill: 0.3, layers: ['F.Cu', 'B.Cu'], net: n } as never); return runChecks(b).filter(f => /Via/.test(f.title)).map(f => f.severity).join()
+  }
+  ok(run(2) === '' && run(5) === 'info' && run(20) === 'warn', `Tabelle 1,5 A: 2 A still, 5 A Hinweis, 20 A Warnung (${[2, 5, 20].map(a => run(a) || 'still').join(', ')})`)
+}
+console.log('Was als prüfpflichtig zählt')
+{
+  const cov = (p: P) => { const b = schaltung([J('+24V'), ['R1', '10k', R6, '1:+24V 2:GND'], ['C1', '10uF 50V', C, '1:+24V 2:GND'], p]), r = boardRelease(b); return { u: valueCoverage(b).unknown.includes(p[0]), t: valueCoverage(b).text, r: r.notChecked.some(t => t.includes(p[1])) } }
+  for (const p of [['MOD1', 'Treibermodul X', 'Modul', '1/VM:+24V 2/GND:GND 3/OUT:A'], ['PS1', 'ABC-24S05', 'Conv', '1/VIN:+24V 2/GND:GND 3/VOUT:+5V'], ['A1', 'RFX99', 'Modul', '1/VCC:+24V 2/GND:GND 3/TX:A 4/RX:B'], ['N1', 'XYZ1', 'SOIC-8', '1/VCC:+24V 2/GND:GND 3/OUT:A 4/IN:B'], ['U5', 'XY4040', 'SOT-23', '1/K:+24V 2/A:GND'], ['K1', 'XYREL', 'Relais', '1/A1:+24V 2/A2:GND 3/COM:A 4/NO:B'], ['D1', 'KBXY', 'Bruecke', '1/+:+24V 2/A:A 3/B:B 4/-:GND']] as P[]) { const x = cov(p); ok(x.u && x.r && !/zu 100 %/.test(x.t), `${p[0]} ${p[1]}: gezählt und in der Freigabe genannt`) }
+  for (const p of [['R2', '4k7', R6, '1:+24V 2:A'], ['C2', '100nF 50V', C, '1:+24V 2:GND'], ['J2', 'Klemme', 'TerminalBlock', '1:+24V 2:A 3:GND'], ['LED1', 'rot', 'LED_SMD:LED_0603_1608Metric', '1/K:GND 2/A:A'], ['TP1', 'TP', 'TestPoint', '1:+24V'], ['Y1', '16MHz', 'Crystal_SMD_3225-4Pin', '1:A 2:GND 3:B 4:GND']] as P[]) ok(!cov(p).u, `${p[0]} ${p[1]}: sicher erkannt, zählt nicht als unbekannt`)
+}
+console.log('Bauteile ohne Angaben')
+{
+  const bare = () => { const b = schaltung([J('+24V'), ['U1', 'LM2596S-5.0', 'TO-263-5', '1/VIN:+24V 2/OUT:SW 3/GND:GND 4/FB:+5V 5/ON:GND'], ['D1', 'SS34', 'D_SMA', '1/K:SW 2/A:GND'], ['Q1', 'IRF540N', 'TO-220', '1/G:G 2/D:+24V 3/S:X']], { '+24V': 2 }); for (const f of b.footprints) delete (f as { props?: unknown }).props; return b }
+  for (const [n, f] of Object.entries({ boardRelease, runChecks, designReview, stressTest, valueCoverage, runDrc, guidedBlocks, trackLoads }) as [string, (b: Board) => unknown][]) { let why = ''; try { f(bare()) } catch (e) { why = (e as Error).message } ok(!why, `${n} läuft ohne das Feld props${why && ': ' + why}`) }
 }
 if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
 console.log('\nalle Prüfungen bestanden')
