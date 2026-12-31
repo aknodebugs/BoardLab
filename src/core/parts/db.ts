@@ -164,7 +164,7 @@ const SEEDS: Seed[] = [
   { mpn: 'MBR20100CT', re: /MBR20100/, cls: 'diode', desc: 'Doppel-Schottky-Diode 2×10 A, TO-220', vrrm: 100, ifMax: 20, vf: 0.8, rthJC: 2, rthJA: 60, tjMax: 150 },
   // ---------------- Linearregler ----------------
   { mpn: 'AMS1117', re: /(AMS|LM|LD|NCP|TLV|AZ|SPX|AP)1117(?!LV)/, cls: 'ldo', desc: 'Linearregler 1 A', vinMax: 15, ioutMax: 1, dropout: 1.3, rthJA: 90, rthJC: 15, tjMax: 125 },
-  { mpn: 'LM7805', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?78(05|06|08|09|10|12|15|18|24)(C|A|CV|ACV|CT)?(?![0-9-])/, cls: 'ldo', desc: 'Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125 },
+  { mpn: 'LM7805', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?78(05|06|08|09|10|12|15|18|24)(ACV|CV|CT|C|A)?(?![0-9-])/, cls: 'ldo', desc: 'Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125 },
   { mpn: 'TLV1117LV', re: /TLV1117LV/, cls: 'ldo', desc: 'LDO 1 A für 5 V, SOT-223', vinMin: 2, vinMax: 5.5, ioutMax: 1, tjMax: 125 },
   { mpn: '78M05', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA|CJ)?78M(05|06|08|09|10|12|15|18)/, cls: 'ldo', desc: 'Linearregler 500 mA', vinMax: 35, ioutMax: 0.5, dropout: 2, tjMax: 125 },
   { mpn: '78L05', re: /78L(05|06|08|09|10|12|15)/, cls: 'ldo', desc: 'Linearregler 100 mA', vinMax: 30, ioutMax: 0.1, dropout: 1.7, rthJA: 200, tjMax: 125 },
@@ -188,7 +188,7 @@ const SEEDS: Seed[] = [
   { mpn: 'SPX3819', re: /SPX3819/, cls: 'ldo', desc: 'LDO 500 mA', vinMin: 2.5, vinMax: 16, ioutMax: 0.5, dropout: 0.34, tjMax: 125 },
   { mpn: 'LM3490', re: /LM3490/, cls: 'ldo', desc: 'LDO 100 mA', ioutMax: 0.1, tjMax: 125, note: 'Grenze der Eingangsspannung bitte aus dem Datenblatt eintragen' },
   { mpn: 'LM2937', re: /LM2937/, cls: 'ldo', desc: 'LDO 500 mA für Kfz, TO-220', vinMax: 26, ioutMax: 0.5, dropout: 0.5, rthJA: 50, rthJC: 3, tjMax: 125 },
-  { mpn: 'LM7905', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?79(05|06|08|09|12|15|18|24)(C|A|CV|ACV|CT)?(?![0-9-])/, cls: 'ldo', desc: 'Negativ-Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125, note: 'Spannungen als Betrag' },
+  { mpn: 'LM7905', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?79(05|06|08|09|12|15|18|24)(ACV|CV|CT|C|A)?(?![0-9-])/, cls: 'ldo', desc: 'Negativ-Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125, note: 'Spannungen als Betrag' },
   { mpn: 'LM337', re: /LM337/, cls: 'ldo', desc: 'Einstellbarer Negativ-Linearregler 1,5 A', vinMax: 40, ioutMax: 1.5, dropout: 3, rthJA: 50, rthJC: 4, tjMax: 125, note: 'Spannungen als Betrag' },
   { mpn: 'TP4056', re: /TP4056|TP4054/, cls: 'ldo', desc: 'Li-Ion-Linearlader 1 A', vinMax: 8, ioutMax: 1, dropout: 0.3, rthJA: 40, tjMax: 125, note: 'Ladestrom über RPROG; Verlust (Vin − Vakku) · I, bei 5 V und 1 A bis über 1,5 W' },
   { mpn: 'MCP73831', re: /MCP7383[12]/, cls: 'ldo', desc: 'Li-Ion-Linearlader 500 mA, SOT-23-5', vinMax: 6, ioutMax: 0.5, dropout: 0.3, rthJA: 230, tjMax: 125 },
@@ -455,6 +455,8 @@ const bare = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '')
  */
 function otherType(hit: string, rest: string, mpn: string, cls: PartClass): string | undefined {
   const a = bare(hit), b = bare(mpn); if (!/\d/.test(a)) return undefined
+  // Dieselbe Festspannungsreihe mehrerer Hersteller: L7805CV, UA7805 und MC7805CT sind der LM7805
+  const fixed = (x: string) => /^(?:LM|L|MC|UA|KA)?(7[89]\d\d)(?!\d)/.exec(x)?.[1]; if (cls === 'ldo' && fixed(a) && fixed(a) === fixed(b)) return undefined
   const full = hit + /^\d*/.exec(rest)![0], left = (x: string, y: string) => x.endsWith(y) && /^[A-Z]*$/.test(x.slice(0, x.length - y.length))
   if (a.startsWith(b) || left(a, b) || left(b, a)) return undefined
   const maker = b.indexOf(a); if (maker < 0 || !/^[A-Z]*$/.test(b.slice(0, maker))) return full

@@ -193,6 +193,8 @@ export function plusPad(c: LimitCtx, f: Footprint): { pad: Pad; how: 'Pinname' |
 }
 /** Namen, die eine negative Schiene meinen können, solange weder ihr Wert noch die positive daneben bekannt ist */
 const MAY_BE_NEG = /^(VN\d*|V-|VEE\d*|.*(NEG|MINUS).*|.*-)$/i
+/** Namen, die immer eine Schiene über Masse meinen, auch neben einer negativen */
+const SURE_POS = /^(\+(?!IN|OUT).*|V\+|[ADP]?V(CC|DD)\d*([_ .].*)?|V_?(MOT(OR)?|IN|BUS|BATT?|SYS|M|USB|SOLAR|PV)\d*([_ .].*)?|(BATT?|AKKU)\+?|USB_?5V)$/i
 function capacitors(c: LimitCtx, add: ReturnType<typeof collector>) {
   const below = c.board.nets.some((_, n) => n > 0 && c.minus(n) && c.on(n).length > 0)
   for (const f of c.parts) {
@@ -213,8 +215,8 @@ function capacitors(c: LimitCtx, add: ReturnType<typeof collector>) {
     if ((k === 'elko' || k === 'tantal' || k === 'polymer') && !/bipolar|(^|[^A-Z])NP([^A-Z]|$)|non-?polar/i.test(`${f.value} ${f.lib}`)) {
       const p = plusPad(c, f), what = 'Polung', source = 'Gepolte Kondensatoren vertragen dauerhaft keine Gegenspannung (Elko kurzzeitig etwa 1 V, Tantal wenige Prozent der Nennspannung – Datenblatt)'
       const m = p && n.find(x => x !== p.pad.net), vp = p && c.v(p.pad.net), vm = m !== undefined ? c.v(m) : undefined
-      // Eine Seite an Masse, die andere ohne bekannten Wert: Nur auf einer Platine ohne negative Schiene liegt sie sicher über Masse
-      const side = (n: number) => c.minus(n) ? -Infinity : MAY_BE_NEG.test(c.name(n)) || below ? undefined : Infinity
+      // Eine Seite an Masse, die andere ohne bekannten Wert: Neben einer negativen Schiene liegt sie nur mit eindeutigem Namen (VMOT, VIN) sicher über Masse
+      const side = (n: number) => c.minus(n) ? -Infinity : MAY_BE_NEG.test(c.name(n)) || below && !SURE_POS.test(c.name(n)) ? undefined : Infinity
       const d = vp !== undefined && vm !== undefined ? vp - vm : m === undefined ? undefined : vm === 0 ? side(p!.pad.net) : vp === 0 ? (x => x === undefined ? x : -x)(side(m)) : undefined
       if (!p || d === undefined || d === 0) { add(f, { rule: 'cap-polarity', what, unit: 'V', source, missing: p ? NO_V : 'Pluspol nicht erkennbar' }); continue }
       const at = `Plus (Pad ${p.pad.num}, ${p.how === 'Bibliothek' ? 'Pad 1 = Plus laut KiCad-Bibliothek' : p.how}) an ${c.name(p.pad.net)}${vp !== undefined ? ` (${show(vp, 'V')})` : ''}, Minus an ${c.name(m!)}${vm !== undefined ? ` (${show(vm, 'V')})` : ''}`

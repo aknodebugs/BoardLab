@@ -40,6 +40,10 @@ const FAMILY: { re: RegExp; max?: number; over?: number; src: string }[] = [
   { re: /74A(LVC|VC)/, max: 4.6, src: `Familien ALVC und AVC, „Absolute Maximum Ratings": 4,6 V, ${NOT_READ}` }, { re: /74AUC/, max: 3.6, src: `Familie AUC: 3,6 V, ${NOT_READ}` },
   { re: /74(H?C|HCT|AC|ACT)(?!40(49|50))\d/, over: 0.5, src: `Familien HC, HCT, AC und ACT: Eingänge mit Schutzdiode nach Plus, höchstens Versorgung + 0,5 V, ${NOT_READ}` }
 ]
+/** Analogschalter: Am Schaltanschluss sitzt auch bei LVC eine Diode nach Plus. Die Steuereingänge folgen der Familie */
+const SWITCH = /74LVC[12]G(66|3157)|74HCT?4066/, SWITCH_SRC = `Am Schaltanschluss höchstens Versorgung + 0,5 V. ${gelesen('TI SN74LVC1G66 (SCES323R), SN74LVC2G66 (SCES325N) und SN74LVC1G3157 (SCES424O)', '„Absolute Maximum Ratings": Switch I/O voltage VCC + 0,5 V; CD74HC4066 (SCHS208E): darüber leitet die Schutzdiode, höchstens 20 mA', '2026-12-31')}`
+/** Analogschalter und Multiplexer, deren Grenzwert hier nicht nachgelesen ist: Liegt mehr als die Versorgung an, bleibt der Punkt offen */
+const OTHER_SWITCH = /74[A-Z]{2,4}40(16|5[123]|67)|CD40(16|5[123]|6[67])|HEF40|\bADG\d{3}|\bDG4\d\d|TS5A\d|TS3A\d|MAX4\d{3}/, SWITCH_PIN = /^(\d?[ABXYZ]\d?|\d[ABXYZ]\d|Y\d+|COM\d?|NO\d?|NC\d?|S\d+[A-H]?|D\d?|[ABXYZ]N?\/?COM|CH\d+)$/
 const VBE = 0.65, NEAR = 0.03
 /** Pause (s), in der die üblichen Programmierwerkzeuge den Startpin nach dem Reset noch halten */
 const BOOT_HOLD = 0.05
@@ -92,10 +96,19 @@ export function guardRules(x: ValueCtx): void {
 
   // ---------------------------------------------------------------- Pegel an Logikeingängen über Pull-up und Reihenwiderstand
   for (const f of c.parts) {
-    const t = text(f), fam = c.isIC(f) && /74[A-Z]/.test(t) ? FAMILY.find(q => q.re.test(t)) : undefined; if (!fam) continue
-    const sup = f.pads.find(p => p.net && /^(VCC|VDD)$/.test(role(f, p))), vcc = sup && c.v(sup.net), max = fam.max ?? (vcc !== undefined ? vcc + fam.over! : undefined); if (max === undefined) continue
+    const t = text(f), sw = c.isIC(f) && SWITCH.test(t), other = c.isIC(f) && !sw && OTHER_SWITCH.test(t)
+    if (sw || other) {
+      const sup = f.pads.find(p => p.net && /^(VCC|VDD|V\+)$/.test(role(f, p))), vcc = sup && c.v(sup.net), what = 'Spannung am Schaltanschluss', select = /40(51|52|53|67)/.test(t) ? /^[ABCD]$|^S\d$/ : /ADG|DG4|TS[35]A|MAX4/.test(t) ? /^$/ : /^[S]$/
+      const over = f.pads.filter(p => p.net && isPin(p) && SWITCH_PIN.test(role(f, p)) && !select.test(role(f, p)) && !c.gnd(p.net) && (rail(p.net) ?? 0) > (vcc ?? 0) * 1.001 + (sw ? 0.5 : 0))
+      if (over.length && vcc === undefined) open.push({ what, why: `Versorgung von ${f.ref} nicht bekannt`, ref: f.ref })
+      else if (over.length && other) open.push({ what, why: `${show(rail(over[0].net)!, 'V')} an ${role(f, over[0])} bei ${show(vcc!, 'V')} Versorgung; die Grenze steht im Datenblatt von ${f.value}`, ref: f.ref })
+    }
+    const fam0 = c.isIC(f) && /74[A-Z]/.test(t) ? FAMILY.find(q => q.re.test(t)) : undefined; if (!fam0) continue
+    const sup = f.pads.find(p => p.net && /^(VCC|VDD)$/.test(role(f, p))), vcc = sup && c.v(sup.net)
     for (const p of f.pads) {
-      if (!p.net || !isPin(p) || !/^\d?[A-D]\d?$|^\d?(IN|A|B|D|OE|G|CLK|EN)[A-D\d]?$/.test(role(f, p)) || c.gnd(p.net)) continue
+      const io = SWITCH_PIN.test(role(f, p)) && !/^[SC]$/.test(role(f, p)); if (other && io && !/^[ABCD]$/.test(role(f, p))) continue
+      const fam = sw && io ? { over: 0.5, max: undefined, src: SWITCH_SRC } : fam0, max = fam.max ?? (vcc !== undefined ? vcc + fam.over! : undefined); if (max === undefined) continue
+      if (!p.net || !isPin(p) || !(sw && io) && !/^\d?[A-D]\d?$|^\d?(IN|A|B|D|OE|G|CLK|EN)[A-D\d]?$/.test(role(f, p)) || c.gnd(p.net)) continue
       const fix = rail(p.net); if (fix !== undefined) {
         // Direkt an einer Schiene: kein Widerstand, der den Strom begrenzt
         if (fix > max * 1.001) add('error', 'logic-input', `${f.ref} (${f.value}): ${show(fix, 'V')} an ${role(f, p)} (Pin ${p.num}), erlaubt sind ${show(max, 'V')}`, `Der Eingang liegt direkt an ${c.name(p.net)} (${show(fix, 'V')}). ${fam.max ? 'Die Eingänge dieser Familie haben keine Diode nach Plus, die den Pegel begrenzt: Der Baustein wird zerstört.' : `Der Strom fließt ungebremst über die Schutzdiode in die Versorgung (${show(vcc!, 'V')}) und zerstört den Baustein.`} Den Eingang an die Versorgung von ${f.ref} legen oder den Pegel wandeln.`, fam.src, [f.ref], p.at)

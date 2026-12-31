@@ -6,8 +6,8 @@
 export const netLeaf = (n: string) => (n.split('/').pop() ?? n).trim().toUpperCase()
 
 /** Masse: GND, AGND, PGND_2, GNDA, GND@1, USB_GND, ISOGND, VSS, AVSS, 0V, MASSE … Mess- und Steuerwörter dahinter machen daraus ein
- *  Signal (GND_DET, GND_SENSE); 0V9 oder PERIPH_3V3 sind Schienen */
-export const GND_RE = /^(?:.*\/)?(?!.*(?:GND|VSS|MASSE)(?:.*[-_ .@])?(?:V?SENSE|SNS|SENS|DET|DETECT|MON|MONITOR|MEAS|MESS|ADC|FB|EN|OK|FAULT|FLT)\d*(?:[-_ .@]|$))(?:(?:[A-Z0-9+]+[-_ .])*(?:[A-Z0-9]*GND[A-Z]*|[ADP]?VSS[A-Z]{0,3}|MASSE)\d*(?:[-_ .@][A-Z0-9]+)*|0V(?:[-_ .][A-Z0-9]+)*|(?:(?:SIGNAL|DIGITAL|ANALOG|POWER|CHASSIS)[-_ ])?GROUND|EARTH)$/i
+ *  Signal (GND_DET, GND_SENSE); 0V9 oder PERIPH_3V3 sind Schienen, VSS_NEG eine negative */
+export const GND_RE = /^(?:.*\/)?(?!.*VSS\w*[-_ .](?:NEG|MINUS)|(?:NEG|MINUS)[-_ .].*VSS)(?!.*(?:GND|VSS|MASSE)(?:.*[-_ .@])?(?:V?SENSE|SNS|SENS|DET|DETECT|MON|MONITOR|MEAS|MESS|ADC|FB|EN|OK|FAULT|FLT)\d*(?:[-_ .@]|$))(?:(?:[A-Z0-9+]+[-_ .])*(?:[A-Z0-9]*GND[A-Z]*|[ADP]?VSS[A-Z]{0,3}|MASSE)\d*(?:[-_ .@][A-Z0-9]+)*|0V(?:[-_ .][A-Z0-9]+)*|(?:(?:SIGNAL|DIGITAL|ANALOG|POWER|CHASSIS)[-_ ])?GROUND|EARTH)$/i
 export const isGround = (n: string) => GND_RE.test(n)
 
 /** Zusätze, mit denen ein Leiter hinter Sicherung, Schalter oder Klemme weitergeführt wird (L_OUT, N_F, L1_SW …) */
@@ -116,7 +116,7 @@ export function netRole(n: string): NetRole {
 /** Negative Schiene am Namen: −12V, N12V, V−, VEE, VNEG; „VN" nur neben „VP" und „N12" nur neben „P12", sonst sind es Pin- oder Leiternamen.
  *  Rückleiter wie BAT− sind keine: Sie liegen auf dem Bezug der Quelle */
 export function negativeRail(n: string, has: (leaf: string) => boolean): boolean {
-  const t = netLeaf(n), v = netRole(t).volts; if (v !== undefined && v < 0 || /^-|^V-$|(^|_)V?(NEG|MINUS)(_|$)|^[AP]?VEE\d?$/.test(t)) return true
+  const t = netLeaf(n), v = netRole(t).volts; if (v !== undefined && v < 0 || /^-|^V-$|(^|[-_ .])V?(NEG|MINUS)([-_ .]|$)|^[AP]?VEE\d?$/.test(t)) return true
   const m = /^V?N(N|\d{1,2})?$/.exec(t); return !!m && t !== 'N' && has(t.replace(/N/g, 'P'))
 }
 /** Versorgungsschiene mit Gleichspannung (ohne Masse, Rückleiter und Bezugsspannung) */

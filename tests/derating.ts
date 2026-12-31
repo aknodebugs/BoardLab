@@ -49,6 +49,9 @@ console.log('Kondensatoren: Spannung, Restkapazität, Polung')
   // Plus an einer negativen Schiene, deren Wert niemand eingetragen hat
   const vn = (plus: string, minus: string, other = 'VP') => build([plus, minus, other], [['C1', '100u 50V', { 1: plus, 2: minus }, { lib: E }], ['J1', 'Klemme', { 1: plus, 2: minus, 3: other }]])
   is(vn('VN', 'GND'), 'cap-polarity', 'warn', 'Plus an VN, Minus an Masse: verpolt'); is(vn('GND', 'VN'), 'cap-polarity', 'ok', 'Plus an Masse, Minus an VN'); is(vn('VPOS_X', 'GND', 'Y'), 'cap-polarity', 'ok', 'Plus an einer Schiene ohne Wert, keine negative auf der Platine')
+  for (const n of ['VMOT', 'VIN', 'VBUS', 'VBAT', 'VM', 'VSYS', 'PVCC', 'VCC_MOT', '+VB', 'V+', 'VCC']) { is(vn('GND', n, '-12V'), 'cap-polarity', 'warn', `Minus an ${n}, Plus an Masse: verpolt, auch neben -12 V`); is(vn(n, 'GND', '-12V'), 'cap-polarity', 'ok', `Plus an ${n} neben -12 V`) }
+  is(vn('VMOT', 'VSS_NEG', 'Y'), 'cap-polarity', 'unknown', 'zwei Schienen ohne Wert: nicht geprüft'); is(vn('GND', 'VOUT_B', '-12V'), 'cap-polarity', 'unknown', 'Name ohne Vorzeichen neben -12 V: nicht geprüft')
+  for (const n of ['VSS_NEG', 'VSS_MINUS', 'NEG_VSS', 'AVSS_NEG']) { is(vn(n, 'GND', 'Y'), 'cap-polarity', 'warn', `Plus an ${n}, Minus an Masse: verpolt`); is(vn('GND', n, 'Y'), 'cap-polarity', 'ok', `Plus an Masse, Minus an ${n}`) }
   is(vn('VN', 'GND', 'Y'), 'cap-polarity', 'unknown', 'Plus an VN ohne VP daneben: Der Name kann eine negative Schiene meinen, nicht geprüft'); is(vn('GND', 'VN', 'Y'), 'cap-polarity', 'unknown', 'Minus an VN ohne VP daneben: nicht geprüft')
   is(build(['X1', 'VN', 'GND', 'VP'], [['C1', '100u 50V', { 1: 'X1', 2: 'GND' }, { lib: E }], ['J1', 'Klemme', { 1: 'X1', 2: 'VN', 3: 'GND', 4: 'VP' }]]), 'cap-polarity', 'unknown', 'unbekanntes Netz neben einer negativen Schiene: nicht geprüft', 'C1')
   is(cap('100u 25V', 'Eigene:ELKO_8MM', '+12V', { '-': 'GND', '+': '+12V' }), 'cap-polarity', 'ok', 'Pads mit + und − benannt')
