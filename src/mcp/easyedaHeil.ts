@@ -1,9 +1,11 @@
 // Was BoardLab in EasyEDA angefangen hat, bleibt nie halb liegen: Vor dem ersten Eingriff steht auf der Platte, was geschieht und wo die Sicherung
 // liegt. Reißt die Verbindung ab, geht es im Hintergrund zu Ende (easyedaTools.ts); wird der Server selbst beendet, nennt es der nächste und bietet
 // Fortsetzen oder Zurückspielen an. Hier: der Vermerk, seine Texte und die Sicherung.
+import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { unzipSync } from 'fflate'
+import { otherChanges, sameLayout } from '../core/easyeda/wechsel'
 import { importBoard } from '../core/importBoard'
 import type { Board, Track, Via } from '../core/model'
 import { alive, homeDir, readJson, replaceFile } from '../net/heim'
@@ -17,6 +19,8 @@ export interface Work<Wish = object, Setup = object> {
   /** Das Einrichten davor ist noch nicht durch: diese Angaben */ setup?: Setup
   /** Der Aufruf ist abgebrochen, es geht im Hintergrund weiter */ left?: true
   /** so oft von selbst neu begonnen */ again?: number; /** Der Auftrag von davor rechnete beim Fortsetzen noch: einmal darauf gewartet */ waited?: true
+  /** Seit dem Beginn kam Kupfer dazu, von dem nicht mehr zu sagen ist, ob es der Autorouter oder der Nutzer gelegt hat */ mixed?: true
+  /** was der nächste Aufruf außerdem wissen muss */ note?: string
 }
 /** Zu Ende gebracht, ohne dass es jemand erfahren hat; result: Antwort des Verlegens für den nächsten Aufruf */
 export interface Done { text: string; told?: true; result?: object }
@@ -30,13 +34,41 @@ const when = (t: number) => new Date(t).toLocaleString('de-DE', { day: '2-digit'
 export const RESTORE = 'easyeda_project mit action "restore"'
 export const BUSY_ELSEWHERE = 'An diesem Projekt arbeitet gerade ein anderes Gespräch mit BoardLab in EasyEDA. Warten, bis es fertig ist.'
 /** Unterbrochen: was geschehen ist und was jetzt geht */
-export const brokenText = (w: Work): string => `${w.what} in EasyEDA wurde am ${when(w.at)} unterbrochen und nicht zu Ende geführt. ${w.wish ? 'Auf der Platine können Leiterbahnen fehlen. Fortsetzen: easyeda_board nur mit route: {}.' : 'Vielleicht ist es trotzdem ganz geschehen: easyeda_check zeigt den Stand, danach geht es normal weiter.'}${w.backup ? ` Zurück zum Stand davor: ${RESTORE}. Sicherung: ${w.backup}` : ''}`
+export const brokenText = (w: Work): string => `${w.what} in EasyEDA wurde am ${when(w.at)} unterbrochen und nicht zu Ende geführt. ${w.wish ? 'Auf der Platine können Leiterbahnen fehlen. Fortsetzen: easyeda_board nur mit route: {}.' : 'Vielleicht ist es trotzdem ganz geschehen: easyeda_check zeigt den Stand, danach geht es normal weiter.'}${w.backup ? ` Zurück zum Stand davor: ${RESTORE}. Sicherung: ${w.backup}` : ''}${w.note ? ` ${w.note}` : ''}`
 export const runningText = (w: Work): string => `${w.what} in EasyEDA läuft im Hintergrund weiter, bis die Platine wieder ganz ist. Den Stand nennt easyeda_board nur mit route: {}.${w.backup ? ` Abbrechen und zurück zum Stand davor: ${RESTORE}.` : ''}`
 
 type Files = Record<string, Uint8Array>
 const NAME = /^(?:pcb|sch)\/.+\.(?:epcb2|esch2|ecfg)$/i
 /** Dateien einer Sicherung. Hinaus führende Namen gibt es darin nicht; käme doch einer vor, wird er übergangen */
 const filesOf = (bytes: Uint8Array): Files => Object.fromEntries(Object.entries(unzipSync(bytes)).filter(([n]) => (NAME.test(n) || /^[^/\\]+\.eprj3$/i.test(n)) && !n.split(/[\\/]/).includes('..')))
+/** Stand, den BoardLab zuletzt selbst hinterlassen hat: Prüfsumme von Platine und Schaltplan, und welches Projekt das ist */
+export interface Mark { sum: string; ids: string[] }
+/** Kennungen aus der Projektbeschreibung: Am selben Ort kann inzwischen ein anderes Projekt liegen */
+const idsOf = (f: Files): string[] => {
+  const text = Object.entries(f).find(([n]) => /\.eprj3$/i.test(n))?.[1]; if (!text) return []
+  try { const p = JSON.parse(Buffer.from(text).toString('utf8')) as { uuid?: unknown; profile?: { pcbs?: object; schematics?: object } }; return [...typeof p.uuid === 'string' ? [p.uuid] : [], ...Object.keys(p.profile?.pcbs ?? {}), ...Object.keys(p.profile?.schematics ?? {})].sort() } catch { return [] }
+}
+const markIn = (f: Files): Mark => {
+  // Die laufende Nummer einer Zeile zählt EasyEDA auch beim bloßen Speichern weiter
+  const h = createHash('sha256'); for (const n of Object.keys(f).filter(n => NAME.test(n)).sort()) h.update(n + '\0').update(Buffer.from(f[n]).toString('latin1').replace(/"ticket":\d+/g, '')).update('\0')
+  return { sum: h.digest('hex'), ids: idsOf(f) }
+}
+export const markOf = (path: string): Mark => { const z = eprj3Board(path); return markIn(z ? filesOf(z.bytes) : {}) }
+const sameProject = (a: string[], b: string[]) => a.some(x => b.includes(x))
+/** Bauteile, Umriss, Flächen und Netze, die in now anders sind als in was. Leiterbahnen zählen nicht: Die ändert BoardLab dort gerade selbst */
+export const besidesCopper = (was: Board, now: Board): string[] => [...sameLayout(was, now, true, false), ...otherChanges(was, now)]
+/** Was dagegen spricht, die Sicherung ohne Rückfrage zurückzuspielen; leer = Es liegt noch genau das da, was BoardLab hinterlassen hat */
+export function doubts(file: string, path: string, mark: Mark | undefined, work: Work | undefined, board?: string): string[] {
+  const now = markOf(path), out: string[] = []
+  const a = filesOf(new Uint8Array(readFileSync(file)))
+  if (!sameProject(now.ids, idsOf(a)) || mark && !sameProject(now.ids, mark.ids)) out.push('An diesem Ort liegt inzwischen ein anderes Projekt als in der Sicherung')
+  if (!work) out.push('Die letzte Änderung von BoardLab ist längst fertig, die Sicherung ist der Stand davor')
+  if (!mark || mark.sum !== now.sum) {
+    let what: string[] = []; try { const was = boardIn(file, path, board); if (was) what = besidesCopper(was, importBoard(basename(path), eprj3Board(path)!.bytes, board !== undefined ? { board } : {})); if (!sameSheets(file, path)) what.push('Schaltplan') } catch { /* nicht zu vergleichen */ }
+    out.push(`Seit dem letzten Schritt von BoardLab wurde in EasyEDA etwas geändert${what.length ? `; gegenüber der Sicherung ist anders: ${what.slice(0, 5).map(t => t.replace(/ in EasyEDA$/, '')).join('; ')}${what.length > 5 ? ' …' : ''}` : ''}`)
+  } else if (work?.mixed) out.push('Der Autorouter war zwischendurch fertig. Ob seitdem von Hand etwas dazukam, lässt sich nicht unterscheiden')
+  return out
+}
 const equal = (a?: Uint8Array, b?: Uint8Array) => !!a && !!b && a.length === b.length && Buffer.compare(a, b) === 0
 /** Platine aus einer Sicherung; undefined = das Projekt hatte noch keine */
 export function boardIn(file: string, path: string, board?: string): Board | undefined {

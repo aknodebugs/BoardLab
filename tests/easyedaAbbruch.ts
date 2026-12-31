@@ -3,13 +3,14 @@
 //   npx tsx tests/easyedaAbbruch.ts [Durchgänge] [andere = nur die übrigen Werkzeuge]
 import './fixtures/heim'
 import { execFileSync, spawn, type ChildProcess } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { request } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { runDrc } from '../src/core/drc'
 import { newKey, startHttp } from '../src/main/httpAnschluss'
 import { loadBoardFile } from '../src/mcp/boardFile'
+import { boardIn } from '../src/mcp/easyedaHeil'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -76,18 +77,24 @@ class Place {
   board() { return loadBoardFile(this.path) }
   /** alle Netze verbunden, und es liegt überhaupt Kupfer */
   whole() { const b = this.board(); return b.tracks.length > 0 && !runDrc(b).airwires.length }
+  get state() { return JSON.parse(readFileSync(join(this.dir, 'zustand.json'), 'utf8')) as { parts: { ref: string; x: number; y: number }[]; lines: (string | number)[][] } }
+  /** Der Nutzer arbeitet in EasyEDA weiter: R1 versetzt, eigene Bahn */
+  user() { const s = this.state; s.parts[0].x = 700; s.lines.push(['A', 2, 200, -200, 300, -200, 33]); this.set({ parts: s.parts, lines: s.lines }); execFileSync(process.execPath, [this.fake, 'neu'], { env: this.env }) }
+  /** liegt sein Werk noch da? */
+  get kept() { return this.state.parts[0].x === 700 && this.state.lines.some(l => l[6] === 33) }
   sch() { return readFileSync(join(this.dir, 'M', 'sch', 'S1.esch2'), 'utf8') }
 }
 /** Der echte Server über stdio */
 class Client {
   readonly p: ChildProcess; private n = 0; private wait = new Map<number, (a: Answer) => void>(); gone: Promise<void>
+  /** Antwort auf ein Formular; leer = das Programm kann keines zeigen */ form = ''; asked: string[] = []
   constructor(at: Place, session = '') {
     this.p = spawn(process.execPath, ['--import', 'tsx', resolve('src/mcp/server.ts')], { env: { ...at.env, ...(session ? { BOARDLAB_SITZUNG: session } : {}) }, windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'] })
     let buf = ''; this.gone = new Promise(r => this.p.on('exit', () => { for (const w of this.wait.values()) w({ text: 'beendet', json: {}, error: true }); r() })); this.p.stdin!.on('error', () => undefined)
-    this.p.stdout!.setEncoding('utf8').on('data', d => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) { const m = JSON.parse(buf.slice(0, i)), w = this.wait.get(m.id); if (!w) continue; this.wait.delete(m.id); w(answerOf(m)) } })
+    this.p.stdout!.setEncoding('utf8').on('data', d => { buf += d; for (let i; (i = buf.indexOf('\n')) >= 0; buf = buf.slice(i + 1)) { const m = JSON.parse(buf.slice(0, i)), w = this.wait.get(m.id); if (m.method === 'elicitation/create') { this.asked.push(m.params.message); this.p.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id: m.id, result: this.form === 'nein' ? { action: 'decline' } : { action: 'accept', content: { antwort: this.form } } }) + '\n'); continue } if (!w || m.method) continue; this.wait.delete(m.id); w(answerOf(m)) } })
   }
   send(method: string, params: object) { const id = ++this.n; return { id, done: new Promise<Answer>(r => { this.wait.set(id, r); this.p.stdin!.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n') }) } }
-  async hello() { await this.send('initialize', { protocolVersion: '2025-06-18', capabilities: {}, clientInfo: { name: 'probe', version: '1' } }).done; this.p.stdin!.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); return this }
+  async hello(form = '') { this.form = form; await this.send('initialize', { protocolVersion: '2025-06-18', capabilities: form ? { elicitation: { form: {} } } : {}, clientInfo: { name: 'probe', version: '1' } }).done; this.p.stdin!.write('{"jsonrpc":"2.0","method":"notifications/initialized"}\n'); return this }
   tool(name: string, a: object = {}) { return this.send('tools/call', { name, arguments: a }) }
   call(name: string, a: object = {}) { return this.tool(name, a).done }
   cancel(id: number) { this.p.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'x' } }) + '\n') }
@@ -99,6 +106,8 @@ const each = async <T>(l: T[], run: (x: T, i: number) => Promise<void>) => { let
 const ONLY = process.argv[3] ?? '', ROUTE = { route: {} }
 /** Bis das Verlegen fertig ist, wie eine KI den Aufruf wiederholt */
 const finish = async (call: (n: string, a: object) => Promise<Answer>, a: object = ROUTE) => { let r = await call('easyeda_board', a); for (let i = 0; i < 12 && r.json.unfinished; i++) r = await call('easyeda_board', ROUTE); return r }
+/** Zurückspielen, nötigenfalls mit dem Ja des Nutzers im Gespräch */
+const back = async (c: Client) => { const r = await c.call('easyeda_project', { action: 'restore' }), code = /confirm "(\d+)"/.exec(r.text)?.[1]; return code ? c.call('easyeda_project', { action: 'restore', confirm: code }) : r }
 const SAYS = /unterbrochen|im Hintergrund weiter|abgebrochen|getrennt|fortsetzen|zu Ende/i
 
 async function main() {
@@ -106,6 +115,26 @@ async function main() {
     console.log('Ohne Störung')
     { const p = new Place(), c = await new Client(p).hello(); await c.call('easyeda_project', { action: 'open', path: p.path }); const t0 = Date.now(), r = await finish((n, a) => c.call(n, a)); ok(r.json.routing === 'fertig' && p.whole() && !SAYS.test(r.text), `verlegt in ${Date.now() - t0} ms: ` + r.text.slice(0, 200)); await c.end() }
 
+    console.log('Zurückspielen löscht nie, was der Nutzer inzwischen gemacht hat')
+    {
+      const open = async (p: Place, form = '') => { const c = await new Client(p).hello(form), o = await c.call('easyeda_project', { action: 'open', path: p.path }); return { c, o } }
+      const crash = async (p: Place) => { const { c } = await open(p); void c.tool('easyeda_board', ROUTE); while (!p.log.includes('verlegen')) await sleep(10); await sleep(300); c.p.kill('SIGKILL'); await c.gone; await sleep(200) }
+      const restore = (c: Client, more = {}) => c.call('easyeda_project', { action: 'restore', ...more }), known = (t: string) => new Set((t.replace(/\\\\/g, '\\').match(/[^\s"]+\.zip/g) ?? []).filter(f => existsSync(f))).size
+      // A: unterbrochen, der Nutzer arbeitet weiter
+      const a = new Place({ dauer: 60_000 }); await crash(a); a.user(); const A = await open(a), a1 = await restore(A.c); ok(a1.error && a.kept && /R1 liegt anders/.test(a1.text) && /Nutzer/.test(a1.text) && known(a1.text) === 2, 'A nach einem Absturz: abgelehnt, die Änderung und beide Sicherungen sind genannt: ' + a1.text.slice(0, 700))
+      const a2 = await restore(A.c, { confirm: '1' }); ok(a2.error && a.kept, 'eine erfundene Zahl gilt nicht'); const code = /confirm "(\d+)"/.exec(a2.text)?.[1]; a.set({ lines: [...a.state.lines, ['B', 2, 200, -300, 300, -300, 33]] }); const a3 = await restore(A.c, { confirm: code }); ok(a3.error && a.kept, 'auch die richtige nicht, wenn der Nutzer danach noch etwas ändert')
+      const a4 = await restore(A.c, { confirm: /confirm "(\d+)"/.exec(a3.text)?.[1] }); ok(!a4.error && !a.kept && a.whole() && existsSync(String(a4.json.before_restore)), 'mit seinem Ja geht es, der Stand davor ist gesichert ' + a4.text.slice(0, 300)); await A.c.end()
+      // B: längst fertig; mit Formular entscheidet der Nutzer selbst
+      const b = new Place(); { const { c } = await open(b); await finish((n, x) => c.call(n, x)); await c.end() } b.user(); const B = await open(b, 'nein'), b1 = await restore(B.c); ok(b1.error && b.kept && B.c.asked.length === 1 && /längst fertig/.test(B.c.asked[0]) && known(b1.text) === 2, 'B fertiger Auftrag, der Nutzer lehnt im Formular ab: nichts geändert ' + b1.text.slice(0, 300))
+      const b3 = await restore(B.c, { confirm: '1234' }); ok(b3.error && b.kept && !/confirm "/.test(b3.text), 'mit Formular genügt keine Zahl der KI'); B.c.form = 'Ja, die Sicherung zurückspielen'; const b2 = await restore(B.c); ok(!b2.error && !b.kept && b.whole(), 'stimmt er zu, wird zurückgespielt ' + b2.text.slice(0, 200)); await B.c.end()
+      // C: Das KI-Programm geht zu, während verlegt wird
+      const c = new Place({ dauer: 120_000 }), C = await open(c); void C.c.tool('easyeda_board', ROUTE); while (!c.log.includes('verlegen')) await sleep(20); await sleep(300); c.user(); C.c.p.stdin!.end(); await Promise.race([C.c.gone, sleep(60_000)]); const C2 = await open(c); ok(c.kept && /R1 liegt anders/.test(C2.o.text) && known(C2.o.text) === 2, 'C beim Ende des Programms: nichts angerührt, das nächste Gespräch erfährt es: ' + C2.o.text.slice(-900)); await C2.c.end()
+      // D: ein anderes Projekt am selben Ort, in EasyEDA zu
+      const d = new Place({ dauer: 60_000 }); await crash(d); d.set({ lines: [['B', 1, 540, -300, 960, -300, 44]], w: 1600, job: null }); writeFileSync(join(d.dir, 'M', 'sch', 'S1.esch2'), 'fremder Schaltplan'); writeFileSync(d.path, readFileSync(d.path, 'utf8').replaceAll('"pc"', '"anders"')); execFileSync(process.execPath, [d.fake, 'neu'], { env: d.env }); d.set({ zu: true })
+      const D = await open(d), d1 = await restore(D.c); ok(d1.error && /anderes Projekt/.test(d1.text) && d.sch() === 'fremder Schaltplan', 'D anderes Projekt am selben Ort: abgelehnt ' + d1.text.slice(0, 200)); await D.c.end()
+      // Fortsetzen statt zurück: Auch das löscht nichts ungesichert
+      const e = new Place({ ms: 1200 }), E = await open(e); void E.c.tool('easyeda_board', ROUTE); while (!e.log.includes('platine leer')) await sleep(10); E.c.p.kill('SIGKILL'); await E.c.gone; e.set({ ms: 120 }); e.user(); const E2 = await open(e), f = await finish((n, x) => E2.c.call(n, x)); ok(f.json.routing === 'fertig' && !!f.json.older_backup && existsSync(String(f.json.backup)) && boardIn(String(f.json.backup), e.path)!.tracks.some(t => t.layer === 'B.Cu'), 'neu verlegt nach einer Unterbrechung: Das Werk des Nutzers liegt in der genannten Sicherung ' + f.text.slice(0, 200)); await E2.c.end()
+    }
     if (ONLY !== 'andere') {
     console.log('Das Programm bricht den Aufruf ab')
     const times = Array.from({ length: ROUNDS }, (_, i) => Math.round((i + rnd(100) / 100) * 3600 / ROUNDS)), bad: string[] = [], quiet: string[] = [], lost: string[] = []; let began = 0
@@ -114,7 +143,7 @@ async function main() {
       const r = c.tool('easyeda_board', ROUTE); await sleep(ms); c.cancel(r.id); if (i % 2) await sleep(2500)
       const touched = p.log.includes('platine leer'); if (touched) began++
       // Mal fragt die KI gleich nach, mal später, mal verlegt sie weiter, mal will sie zurück
-      const next = i % 4 === 0 ? await c.call('easyeda_project', { action: 'status' }) : i % 4 === 1 ? await c.call('easyeda_check') : i % 4 === 2 ? await c.call('easyeda_board', ROUTE) : await c.call('easyeda_project', { action: 'restore' })
+      const next = i % 4 === 0 ? await c.call('easyeda_project', { action: 'status' }) : i % 4 === 1 ? await c.call('easyeda_check') : i % 4 === 2 ? await c.call('easyeda_board', ROUTE) : await back(c)
       if (/Noch kein EasyEDA-Projekt|Programmfehler/.test(next.text)) lost.push(`${ms} ms: ${next.text.slice(0, 120)}`)
       if (touched && i % 4 < 2 && !p.whole() && !SAYS.test(next.text)) quiet.push(`${ms} ms: ${next.text.slice(0, 160)}`)
       if (i % 4 !== 3) { const f = await finish((n, a) => c.call(n, a)); if (f.error) quiet.push(`${ms} ms weiter: ${f.text.slice(0, 160)}`) }
@@ -148,7 +177,7 @@ async function main() {
         const d = await new Client(p, i % 2 ? id : '').hello(); if (!(i % 2)) { const s = await d.call('easyeda_project', { action: 'status' }); if (left && !s.text.includes('M.eprj3')) off.push(`${ms}: neues Gespräch erfährt nichts: ${s.text.slice(0, 200)}`); await d.call('easyeda_project', { action: 'open', path: p.path }) }
         const s = await d.call('easyeda_project', { action: 'status' }); if (left && !SAYS.test(s.text)) off.push(`${ms}: nicht gesagt: ${s.text.slice(0, 200)}`)
         if (left && i % 3 === 0) { const t = await d.call('easyeda_board', { texts: [] }); if (!t.error) off.push(`${ms}: ändert weiter, als wäre nichts`) }
-        const f = i % 4 < 2 ? await d.call('easyeda_project', { action: 'restore' }) : await finish((n, a) => d.call(n, a)); if (left && f.error || !p.whole()) off.push(`${ms}: ${f.text.slice(0, 260)}`); await d.end()
+        const f = i % 4 < 2 ? await back(d) : await finish((n, a) => d.call(n, a)); if (left && f.error || !p.whole()) off.push(`${ms}: ${f.text.slice(0, 260)}`); await d.end()
       })
       ok(empty > 0 && !off.length, `acht Abstürze, ${empty} davon mit leerer Platine: immer angekündigt und wiederhergestellt ` + off.join(' || '))
     }
@@ -172,8 +201,8 @@ async function main() {
       ok(!off.length, 'Einrichten, Umriss, Schaltplan, einzelne Bahnen: ganz oder gar nicht, und immer gesagt (' + early + ' von 20 waren schon fertig) ' + off.join(' || '))
       // Absturz zwischen zwei Eingriffen: Zurückspielen holt auch, was nicht Kupfer ist
       const p = new Place({ ms: 500, zu: true }), c = await new Client(p).hello(); await c.call('easyeda_project', { action: 'open', path: p.path }); void c.tool('easyeda_schematic', { nets: { A: ['R1.1'] } }); while (!p.log.includes('schaltplan')) await sleep(10); c.p.kill('SIGKILL'); await c.gone
-      const d = await new Client(p).hello(), o = await d.call('easyeda_project', { action: 'open', path: p.path }); ok(/unterbrochen/.test(String(o.json.interrupted)), 'Absturz im Schaltplan: gesagt ' + o.json.interrupted); const b = await d.call('easyeda_project', { action: 'restore' }); ok(!b.error && p.sch() === 'Fassung 0' && p.whole(), 'Sicherung zurückgespielt, samt Schaltplan ' + b.text.slice(0, 200)); const again = await d.call('easyeda_project', { action: 'restore' }); ok(!again.error && p.sch() === 'Fassung 1', 'noch einmal holt den Stand von eben zurück ' + again.text.slice(0, 100)); await d.end()
-      const q = new Place(), u1 = await new Client(q).hello(); await u1.call('easyeda_project', { action: 'open', path: q.path }); await u1.call('easyeda_schematic', { nets: { A: ['R1.1'] } }); const no = await u1.call('easyeda_project', { action: 'restore' }); ok(no.error && /schließen/.test(no.text) && q.sch() === 'Fassung 1' && !q.log.includes('zu'), 'ein Fenster des Nutzers schließt BoardLab nicht, es sagt, was zu tun ist'); q.set({ zu: true }); const yes = await u1.call('easyeda_project', { action: 'restore' }); ok(!yes.error && q.sch() === 'Fassung 0', 'danach geht es ' + yes.text.slice(0, 200)); await u1.end()
+      const d = await new Client(p).hello(), o = await d.call('easyeda_project', { action: 'open', path: p.path }); ok(/unterbrochen/.test(String(o.json.interrupted)), 'Absturz im Schaltplan: gesagt ' + o.json.interrupted); const b = await back(d); ok(!b.error && p.sch() === 'Fassung 0' && p.whole(), 'Sicherung zurückgespielt, samt Schaltplan ' + b.text.slice(0, 200)); const again = await back(d); ok(!again.error && p.sch() === 'Fassung 1', 'noch einmal holt den Stand von eben zurück ' + again.text.slice(0, 100)); await d.end()
+      const q = new Place(), u1 = await new Client(q).hello(); await u1.call('easyeda_project', { action: 'open', path: q.path }); await u1.call('easyeda_schematic', { nets: { A: ['R1.1'] } }); const no = await back(u1); ok(no.error && /schließen/.test(no.text) && q.sch() === 'Fassung 1' && !q.log.includes('zu'), 'ein Fenster des Nutzers schließt BoardLab nicht, es sagt, was zu tun ist'); q.set({ zu: true }); const yes = await back(u1); ok(!yes.error && q.sch() === 'Fassung 0', 'danach geht es ' + yes.text.slice(0, 200)); await u1.end()
       const e = new Place(), k = await new Client(e).hello(); await k.call('easyeda_project', { action: 'open', path: e.path }); e.set({ kaputt: true }); const x = await k.call('easyeda_board', ROUTE); ok(x.error && /nicht angelaufen/.test(x.text) && /liegen wieder/.test(x.text) && e.whole(), 'läuft der Autorouter nicht an, liegen die alten Bahnen wieder da: ' + x.text.slice(0, 220)); await k.end()
       const h = new Place({ dauer: 60_000 }), m = await new Client(h).hello(); await m.call('easyeda_project', { action: 'open', path: h.path }); const w = m.tool('easyeda_board', ROUTE); await sleep(2500); m.cancel(w.id); const t0 = Date.now(), n = await m.call('project_summary'); ok(Date.now() - t0 < 9000, `lange Rechnung abgebrochen: Der nächste Aufruf wartet nicht darauf (${Date.now() - t0} ms) ` + n.text.slice(0, 60)); const u = await m.call('easyeda_project', { action: 'restore' }); ok(!u.error && h.whole() && h.log.includes('halt'), 'Zurückspielen hält den Autorouter an und bringt die alten Bahnen ' + u.text.slice(0, 200)); await m.end()
     }
@@ -186,7 +215,7 @@ async function main() {
       // Das KI-Programm geht zu, der Autorouter bräuchte noch lange
       const q = new Place({ dauer: 120_000 }), d = await new Client(q).hello(); await d.call('easyeda_project', { action: 'open', path: q.path }); void d.tool('easyeda_board', ROUTE); while (!q.log.includes('verlegen')) await sleep(20); const t0 = Date.now(); d.p.stdin!.end(); await Promise.race([d.gone, sleep(60_000)])
       ok(d.p.exitCode !== null && q.whole() && q.log.includes('halt'), `Programm beendet, während verlegt wird: Die alten Bahnen liegen wieder da, der Server ist nach ${Math.round((Date.now() - t0) / 1000)} s weg`); d.p.kill()
-      const e = await new Client(q).hello(), o = await e.call('easyeda_project', { action: 'open', path: q.path }); ok(/Ende von BoardLab.*zurückgespielt/.test(o.text), 'das nächste Gespräch erfährt es: ' + o.text.slice(-260)); await e.end()
+      const e = await new Client(q).hello(), o = await e.call('easyeda_project', { action: 'open', path: q.path }); ok(/Ende von BoardLab.*liegen wieder da/.test(o.text), 'das nächste Gespräch erfährt es: ' + o.text.slice(-260)); await e.end()
     }
   } finally { await sleep(300); try { rmSync(tmp, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 }) } catch { console.log('Rest: ' + readdirSync(tmp).length) } }
   console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

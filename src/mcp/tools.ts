@@ -40,7 +40,7 @@ export interface ToolHooks {
   /** Lange Rechnungen laufen als Auftrag weiter (auftrag.ts), get_result wird gebraucht */
   jobs?: () => boolean
   /** Hinweise, die mit der nächsten Antwort an Claude gehen */
-  news?: () => string[]
+  news?: (id?: string | number) => string[]
   /** Der Nutzer kann im Fenster Hinweise geben; beantwortet wird das Werkzeug im Haupt-Thread (server.ts) */
   feedback?: boolean
   /** Rückfrage an den Nutzer (nur in der App): Frage und Antwortvorschläge, liefert seine Antwort */
@@ -91,7 +91,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     const changes = mode === false || mode === 'replace'
     // eigenständig: unbekannte Angaben ablehnen statt still übergehen; in der App nachsichtig (kleine lokale Modelle)
     server.registerTool(name, { description, inputSchema: (hooks.live ? shape : hooks.only && mode === true ? lenient(shape) : z.strictObject(shape)) as T, annotations: { readOnlyHint: mode === true, ...(mode === true ? {} : { destructiveHint: mode === 'replace' || CLEARS.has(name) }), openWorldHint: OUTSIDE.test(name) } }, (async (a: unknown, extra?: { requestId?: string | number }) => {
-      const say = <R extends { content: object[] }>(r: R): R => { for (const text of hooks.news?.() ?? []) r.content.push({ type: 'text' as const, text }); return r }
+      const say = <R extends { content: object[] }>(r: R): R => { for (const text of hooks.news?.(extra?.requestId) ?? []) r.content.push({ type: 'text' as const, text }); return r }
       try {
         const call = () => { const no = hooks.only && !hooks.only.has(name) ? `${name} gehört nicht zum Werkzeugprofil „pruefen". Weiter mit review_board.` : s.easyLock?.(name); if (no) throw new Error(no); return run((a ?? {}) as z.infer<z.ZodObject<T>>) ?? {} }
         const go = async () => await (hooks.around ? hooks.around(name, changes, call) : inTurn(() => hooks.guard ? hooks.guard(name, extra?.requestId, call, changes, a) : call()))
