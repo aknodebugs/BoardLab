@@ -22,7 +22,7 @@
 //   MOSFET              P = I² · Rds(on) bei 125 °C · D, bei PWM dazu ½ · U · I · (tr + tf) · f
 //   Diode               P = Uf(I) · I; am Schaltregler mit Leitanteil 1 − D, im Brückengleichrichter zweimal Uf
 //   Spule               P = I² · DCR
-import { farAmps, smallDiode } from '../current/loadPath'
+import { farAmps, indicator, smallDiode } from '../current/loadPath'
 import { isConnector } from '../design/place'
 import { isBar } from '../current/viaShare'
 import { catalogLimits, catalogNote } from '../parts/catalog'
@@ -492,6 +492,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   /** Nennleistung kleiner Bauformen (W, höchstens 0,5), wenn Bauteilart und Bauform sicher erkannt sind; undefined = größer oder nicht erkannt */
   function smallWatts(f: Footprint, r: ResolvedPart): number | undefined {
     if (r.cls === 'resistor') { const w = resistorRating(f, pkgs.get(f.ref)!); return /(?<!\d)(0201|0402|0603|0805|1206)(?!\d)|MELF|DIN0204|DIN0207/i.test(f.lib) && w <= 0.5 && !/\d\s*W\b/i.test(f.value.replace(/\d\s*mW/gi, '')) || w <= 0.5 && /\d\s*m?W\b|1\/\d+\s*W/i.test(f.value) ? w : undefined }
+    if (r.cls === 'led' && !indicator(f)) return undefined
     if (!['diode', 'led', 'bjt', 'mosfet', 'coil', 'other'].includes(r.cls)) return undefined
     return /SOT-?(23|323|353|363|416|457|523|543|553|563|883)(?!\d)|SC-?(59|70|74|75|88|89)(?!\d)|SOD-?(80|123|323|523|882|923)(?!\d)|DO-?35(?!\d)|MINI-?MELF|LL-?34|(?<!\d)(0402|0603|0805|1206)(?!\d)|LED_D[35]/i.test(f.lib) ? 0.5 : undefined
   }

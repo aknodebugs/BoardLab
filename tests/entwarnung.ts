@@ -184,6 +184,14 @@ console.log('Vorgaben auf einem neuen Stand aus EasyEDA')
   const two = schaltung([['J1', 'K', 'TB', '1:VA 2:GND'], ['J2', 'K', 'TB', '1:VB 2:GND'], ['R1', '1k', R6, '1:VA 2:VB']]), k = inputsOf(V(two, { VA: 5, VB: 12 }), two), one = structuredClone(two); for (const f of one.footprints) for (const p of f.pads) if (p.net === one.nets.indexOf('VB')) p.net = one.nets.indexOf('VA')
   const m = withInputs(one, k); ok(m.board.netVolts?.VA.nom === 12 && m.merged.length === 1 && /5 V.*12 V/.test(m.merged[0]), `zwei Netze zusammengelegt: der Widerspruch wird genannt (${m.merged[0]})`); ok(!withInputs(two, k).merged.length, 'getrennte Netze: kein Hinweis')
 }
+console.log('Kleiner Verbraucher an einem großen Netz')
+{
+  const run = (p: P[], ref: string) => { const b = schaltung([J('BUS'), ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:BUS 3/S:GND'], ...p], { BUS: 20 }), n = b.nets.indexOf('BUS'), r = rulesOf(b); move(b.footprints.find(f => f.ref === 'Q1')!, 60, 0); move(b.footprints.find(f => f.ref === ref)!, 60, 60)
+    b.tracks.push({ layer: 'F.Cu', a: at(b, 'J1', '1'), b: at(b, 'Q1', '2'), w: 30, net: n }, { layer: 'F.Cu', a: at(b, 'Q1', '2'), b: at(b, ref, '1'), w: 0.5, net: n }); b.rules = { ...r, classes: [{ name: 'Leistung', nets: ['BUS'], trackWidth: ipc2221Width(20, 0.035, 10, true), clearance: 0.2 } as never] }
+    return { d: runDrc(b, b.rules).violations.filter(v => v.kind === 'width').map(v => v.severity).join(), l: trackLoads(b).find(x => x.name === 'BUS')!.level } }
+  const r = run([['R1', '4R7 25W', 'R_TO-220', '1:BUS 2:X'], ['J2', 'K', 'TB', '1:X 2:GND']], 'R1'), m = run([['MOD1', 'Endstufe', 'Modul', '1:BUS 2:X 3:GND'], ['J2', 'K', 'TB', '1:X 2:GND']], 'MOD1'), s = run([['R1', '10k', R6, '1:BUS 2:X'], ['J2', 'K', 'TB', '1:X 2:GND']], 'R1')
+  ok(r.d === 'warn' && r.l === 'weak', `4,7 Ω 25 W an 20 A über 0,5 mm: bis 2,3 A möglich, Warnung (${r.d})`); ok(m.d === 'error', `unbekanntes Modul an derselben Stelle: Fehler (${m.d})`); ok(!s.d && s.l === 'ok', `10 kΩ: still (${s.d || s.l})`)
+}
 console.log('Einzelnes Via zwischen zwei Flächen')
 {
   const run = (amps: number) => {

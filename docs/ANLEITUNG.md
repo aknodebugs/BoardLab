@@ -2761,7 +2761,7 @@ Unter einem Rechenwert steht der **Bereich**, in dem der wahre Wert erwartet wir
 
 **Was BoardLab noch wissen möchte** im Schritt Strom & Wärme sammelt die fehlenden Angaben mit einem Eingabefeld, eine Frage je Bauteiltyp, das Wichtigste zuerst. Gefragt wird nur, was die Temperatur dort um mindestens 10 K ändern kann. Deine Antworten gelten ab der nächsten Rechnung.
 
-Die meisten Verluste rechnet BoardLab selbst aus Netzspannungen, Strömen, Datenblatt- und Katalogwerten. „Grob geschätzt" heißt: Fest steht nur eine Obergrenze. Am meisten hilft darum, die Spannung und den Strom der Versorgung einzutragen.
+Die meisten Verluste rechnet BoardLab selbst aus Netzspannungen, Strömen, Datenblatt- und Katalogwerten. „Grob geschätzt" heißt: Fest steht nur eine Obergrenze. Eine Schätzung bestätigt nie, dass die Temperatur hält. Führt ein Ausgang an eine Klemme oder ein unbekanntes Teil, fragt BoardLab nach. Am meisten hilft darum, die Spannung und den Strom der Versorgung einzutragen.
 
 > ⚠️ **Achtung:** Der Bereich deckt bekannte Unsicherheiten ab, keine Fehler im Aufbau: eine falsch eingetragene Leistung, ein falscher Lagenaufbau oder eine schlechte Lötstelle stehen nicht darin.
 

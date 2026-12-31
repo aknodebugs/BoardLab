@@ -88,7 +88,7 @@ export const resistorAmps = (f: Footprint, board?: Board): number => {
 }
 /** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert) */
 const isLed = (f: Footprint) => /^(LED|LD)$/.test(prefix(f)) || /^D$/.test(prefix(f)) && /LED/i.test(`${f.value} ${f.lib}`)
-const indicator = (f: Footprint) => /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,])[35](\.0)?\s?mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
+export const indicator = (f: Footprint) => /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,])[35](\.0)?\s?mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
 const isGatePin = (board: Board, f: Footprint, p: Pad) => /^(Q|T|M)$/.test(prefix(f)) && (/^(G|GATE)\d?$/.test((padRoles(board, f).get(p.num) ?? '').toUpperCase()) || p.num.toUpperCase() === 'G')
 interface Gates { /** Netze, an denen nachweislich nur Gates und ihre Ansteuerung hängen */ nets: Set<number>; /** Treiber: Ihr Versorgungs- und Masseanschluss trägt nur den Gatestrom */ drivers: Set<Footprint> }
 const OUTS = /^(V?OUT|OUTPUT|SW|LX|PH|PHASE|VO|LOAD|DRAIN|SOURCE|[ABC]?OUT)[A-D0-9+-]*$/
@@ -126,6 +126,8 @@ function gatesOf(board: Board): Gates {
   gateMemo.set(board, out); return out
 }
 const gateMemo = new WeakMap<Board, Gates>()
+/** Steuert dieses Teil nachweislich nur ein Gate an? */
+export const drivesGate = (board: Board, f: Footprint): boolean => gatesOf(board).drivers.has(f)
 const clean = (r?: string) => (r ?? '').toUpperCase().replace(/~\{|\}|[\s_]/g, '')
 const pinNets = (f: Footprint) => [...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))]
 /** So viel trägt ein Kontakt einer Klemme oder Leiste in diesem Raster höchstens (A, Richtwerte mit Reserve: 2,5 mm 3 A, 3,96 mm 10 A, 5,08 mm bis 24 A); Infinity bei größerem Raster */
@@ -166,7 +168,7 @@ export function regAmps(board: Board, f: Footprint, net: number): number | undef
 /** Strom, den eine Lötfläche höchstens führt (A je mm², Richtwert: Leistungspins kleiner Gehäuse kommen auf 10 bis 20) */
 const PAD_A = 20
 /** Ab diesem belegten Strom (A) zählt ein Anschluss als Last. Darunter reicht jede übliche Bahn: 0,1 mm trägt innen gut 0,2 A bei 10 K (IPC-2221); viele kleine Teile zusammen prüft der Seitenzweig (LoadPath.side) */
-const LOAD_A = 0.2
+export const LOAD_A = 0.2
 /**
  * Belegte Obergrenze des Dauerstroms (A), den dieses Teil an einem Pad aufnimmt oder liefert; Infinity, wenn nichts ihn begrenzt. Alles gilt als Last, bis
  * Bauteilart, Typ oder Rechnung das Gegenteil zeigen: Ein unbekanntes Teil ist nie „unbedeutend".
