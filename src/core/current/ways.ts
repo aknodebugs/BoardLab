@@ -10,6 +10,8 @@ import { faradOf, ohmOf } from '../parts/resolve'
 import { prefix } from '../review/derating'
 import { diodeNetsOf, LOAD_PART } from './treeParts'
 import type { Stages } from './stages'
+import { zenerModel, ZENER_RE } from '../sim/models'
+import { coilOf, COIL_ANY } from './coil'
 
 export const PROTECT = /TVS|ESD|SM[ABCF8]J?\d|SMDJ|P6KE|1\.5KE|PESD|USBLC|SRV05|SM712/i, ZENER = /ZENER|BZ[TXV]|MMSZ|1N47/i
 /** zieht im Gleichstrombetrieb nichts: Kondensator, Messpunkt, Bohrung, Passmarke, Quarz, Antenne, Varistor */
@@ -40,6 +42,8 @@ export interface Ways {
   way(f: Footprint, n: number, U: number, plug: (f: Footprint, n: number) => number | undefined, said?: (f: Footprint) => number | undefined, stop?: (n: number) => boolean): Way
   /** Teil, über das ein Steckernetz Leistung führen kann; undefined = nur Signale oder begrenzte Ströme */
   drive(n: number): { f: Footprint; kind: 'kontakt' | 'transistor' | 'baustein' | 'schiene' | 'unbekannt' } | undefined
+  /** Leuchtdioden in Reihe hinter dem Vorwiderstand r ab Netz n bis Masse oder zu einem Schalter nach Masse; vf: kleinste übliche Flussspannung (V) */
+  ledChain(r: Footprint, n: number): { refs: string[]; vf: number; end: number; sw?: Stages['lows'][number] } | undefined
   small(f: Footprint, n: number): boolean; coilNets(f: Footprint): number[]; coilOnly(f: Footprint, n: number): boolean; pinNames(f: Footprint, n: number): string[]
   /** Verbraucher auf der Platine: Motor, Lüfter, Heizer, Lampe – alles mit zwei Anschlüssen, das in keine bekannte Bauteilart fällt */ consumer(f: Footprint): boolean
 }
@@ -76,15 +80,17 @@ export function waysOf(s: Stages, isRail: (n: number) => boolean): Ways {
       const p = prefix(f), r = role(f, n)
       // Lötfahne oder Schraubanschluss: Was außen daran hängt, weiß nur der Nutzer
       if (s.lug(f)) { const a = plug(f, n); return a === undefined ? bad(f) : a ? { max: 0, rated: new Map([[f, a]]), bad: new Set() } : nil() }
+      // Z-Diode an der Schiene: unter ihrer Spannung still, darüber leitet sie
+      if (/^(D|CR|Z|ZD|VR)$/.test(p) && c.nets(f).length === 2 && ZENER_RE.test(s.text(f)) && !PROTECT.test(`${f.value} ${f.lib}`)) { const d = diodeNetsOf(c.board, f), uz = zenerModel(s.text(f))?.el.bv; if (n === d.a || s.zeners.some(z => z.d === f) || d.k !== n || !s.low(d.a ?? 0) || uz !== undefined && U <= 1.05 * uz) return nil(); return bad(f) }
       if (SILENT.test(p) || guard(f) || open(f) || quartz(f) && !s.isPlug(f)) return nil()
-      const w = said?.(f); if (w !== undefined) return { max: 0, rated: new Map([[f, w / V]]), bad: new Set() }
+      const w = /^(K|RL|RE)$/.test(p) && coilNets(f).length && !coilNets(f).includes(n) ? undefined : said?.(f); if (w !== undefined) return { max: 0, rated: new Map([[f, w / V]]), bad: new Set() }
       if (s.isPlug(f)) { const a = plug(f, n); return a === undefined ? bad(f) : a ? { max: 0, rated: new Map([[f, a]]), bad: new Set() } : nil() }
       const px = pixelAmps(s, f); if (px !== undefined) return r.some(s.supply) ? { max: 0, rated: new Map([[f, px]]), bad: new Set() } : nil()
       if (/^(R|RV|RN|RP)$/.test(p)) { const R = ohmOf(f); if (!R) return on(f, n, path, sw); const o = on(f, n, path, 0), lim = V / R, sum = o.max + [...o.rated.values()].reduce((k, a) => k + a, 0); return o.bad.size || sum > lim ? { max: lim, rated: new Map(), bad: new Set() } : o }
       if (/^(D|CR|LED|BR)$/.test(p)) { if (c.nets(f).length > 3) return bad(f); const d = diodeNetsOf(c.board, f), [from, to] = U < 0 ? [d.k, d.a] : [d.a, d.k]; return n === to || from !== n && c.nets(f).length === 2 ? nil() : on(f, n, path, sw, far(f, n).filter(m => m === to)) }
       if (/^(F|FU|FB|L|DR|NT|JP|SW|S|RT|NTC|PTC)$/.test(p)) return on(f, n, path, sw)
       if (/^(Q|T)$/.test(p) && c.nets(f).length <= 3 && c.nets(f).some(m => ctrl(f, m))) return ctrl(f, n) && r.some(x => /^G/.test(x)) ? nil() : on(f, n, path, sw + 1, far(f, n).filter(m => !ctrl(f, m)))
-      if (/^(K|RL|RE)$/.test(p)) { const r = pinNames(f, n), coil = coilNets(f), only = { max: 0.6 / V, rated: new Map(), bad: new Set<Footprint>() }; if (r.some(Boolean) ? coil.includes(n) && r.every(x => !x || COIL_PIN.test(x)) : coilOnly(f, n)) return only; if (coil.includes(n) && !r.some(Boolean)) return join([only, on(f, n, path, sw, far(f, n).filter(m => !coil.includes(m)))]); if (coil.length && !r.some(Boolean)) return on(f, n, path, sw, far(f, n).filter(m => !coil.includes(m))); if (r.length && r.every(x => CONTACT_PIN.test(x))) return on(f, n, path, sw, far(f, n).filter(m => role(f, m).every(x => CONTACT_PIN.test(x)))) }
+      if (/^(K|RL|RE)$/.test(p)) { const r = pinNames(f, n), coil = coilNets(f), only = { max: 1.1 * (coilOf(s.text(f))?.w ?? COIL_ANY.max) / V, rated: new Map(), bad: new Set<Footprint>() }; if (r.some(Boolean) ? coil.includes(n) && r.every(x => !x || COIL_PIN.test(x)) : coilOnly(f, n)) return only; if (coil.includes(n) && !r.some(Boolean)) return join([only, on(f, n, path, sw, far(f, n).filter(m => !coil.includes(m)))]); if (coil.length && !r.some(Boolean)) return on(f, n, path, sw, far(f, n).filter(m => !coil.includes(m))); if (r.length && r.every(x => CONTACT_PIN.test(x))) return on(f, n, path, sw, far(f, n).filter(m => role(f, m).every(x => CONTACT_PIN.test(x)))) }
       if (p === 'BZ') return { max: 0.6 / V, rated: new Map(), bad: new Set() }
       if (isIc(f)) { if (r.some(s.supply) && !small(f, n)) return bad(f); const d = icDraw(s.text(f)); return r.some(s.supply) && d ? { max: d.max / 1000 + Math.min(d.out, 0.2), rated: new Map(), bad: new Set() } : small(f, n) ? nil() : bad(f) }
       if (consumer(f)) { const q = ratedOf(f.value), a = q.amps ?? (q.watts !== undefined ? q.watts / (q.volts ?? V) : undefined); if (a) return { max: 0, rated: new Map([[f, a]]), bad: new Set() } }
@@ -114,5 +120,9 @@ export function waysOf(s: Stages, isRail: (n: number) => boolean): Ways {
     }
     return from(start)
   }
-  return { way, drive, small, consumer, coilNets, coilOnly, pinNames }
+  const isLed = (f: Footprint) => /^(D|LED|CR)$/.test(prefix(f)) && c.nets(f).length === 2 && (prefix(f) === 'LED' || c.pk(f).kind === 'chipLED' || /LED/i.test(`${f.value} ${f.lib}`))
+  // Flussspannung bei kleinem Strom, Richtwerte: rot bis gelb 1,8 V, blau, grün und weiß 2,7 V; ohne Farbe gilt der kleinere Wert, damit der Strom nicht zu klein wird
+  const ledV = (f: Footprint) => /BLUE|BLAU|WHITE|WEI(SS|ß)|GREEN|GR(Ü|UE)N/i.test(`${f.value} ${f.descr ?? ''}`) ? 2.7 : /INFRA|\bIR\b/i.test(`${f.value} ${f.descr ?? ''}`) ? 1.1 : 1.8
+  const ledChain: Ways['ledChain'] = (r, n0) => { const refs: string[] = []; let n = n0, from = r, vf = 0; for (let k = 0; k < 30; k++) { const l = at(n).filter(x => x !== from && !/^(C|TP)$/.test(prefix(x))); if (l.length !== 1 || !isLed(l[0])) return undefined; const d = diodeNetsOf(c.board, l[0]); if (d.a !== n || d.k === undefined) return undefined; refs.push(l[0].ref); vf += ledV(l[0]); from = l[0]; n = d.k; if (c.gnd(n)) return { refs, vf, end: n }; const sw = s.lows.find(x => x.net === n); if (sw) return { refs, vf, end: n, sw } } return undefined }
+  return { way, drive, ledChain, small, consumer, coilNets, coilOnly, pinNames }
 }

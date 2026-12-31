@@ -22,10 +22,10 @@ export const activeCase = (b: Board): LoadCase | undefined => b.loadCases?.find(
 const treeOf = (b: Board): PowerTree | undefined => { if (!b.plugs || !Object.keys(b.plugs).length) return undefined; try { return powerTree(b) } catch { return undefined } }
 const clean = (n: string) => n.replace(/^\//, '')
 
-/** Strom je Netz aus dem Baum (Effektivwert), für die Übersicht je Netz */
+/** Strom je Netz aus dem Baum (Effektivwert), für die Übersicht je Netz. Liegt der größte mögliche Strom weit über dem erwarteten (Funkspitze eines Moduls), zählt er: Eine Bahn muss auch ihn tragen */
 export function treeAmps(board: Board): Map<string, { a: number; complete: boolean; why: string }> {
   const d = Math.sqrt(activeCase(board)?.duty ?? 1)
-  return new Map([...treeOf(board)?.flows.values() ?? []].filter(f => f.eff > 0).map(f => [board.nets[f.net], { a: (f.complete ? Math.max(f.eff, f.amps + (f.more ?? 0)) : f.eff) * d, complete: f.complete, why: f.why[0] ?? '' }]))
+  return new Map([...treeOf(board)?.flows.values() ?? []].filter(f => f.eff > 0).map(f => [board.nets[f.net], { a: (f.complete ? Math.max(f.eff, f.amps + (f.more ?? 0), f.hi > 1.3 * f.amps ? f.hi : 0) : f.eff) * d, complete: f.complete, why: f.why[0] ?? '' }]))
 }
 /** Netze, an denen eine vorhandene Angabe (Strom des Netzes, Netzklasse) und der Leistungsbaum auseinandergehen. Gerechnet wird mit dem größeren Wert */
 export function ampConflicts(board: Board): string[] {
@@ -40,6 +40,7 @@ const why = (t: PowerTree, f: NetFlow, b: Board) => `aus Versorgung und Last her
 export function plugPowers(input: AutoPowerInput): AutoPower[] {
   const { board } = input, t = treeOf(board); if (!t?.ready) return autoPowers(input)
   const volts = new Map(input.volts ?? netVoltages(board)); for (const [n, v] of t.volts) if (!volts.has(n) && !t.ac.has(n)) volts.set(n, { v, nom: v, how: 'aus Versorgung und Windungsverhältnis', derived: true, sources: [] } satisfies NetVoltage)
+  for (const [ref, z] of Object.entries(t.zeners)) volts.set(z.net, { v: z.volts, nom: z.volts, how: `gehalten von ${ref}`, derived: true, sources: [] } satisfies NetVoltage)
   const own = input.currents ?? netCurrents(board), loss = { ...input.loss }; for (const [ref, duty] of Object.entries(t.duty)) loss[ref] = { duty, ...loss[ref] }
   const run = (hi: boolean, duty?: Record<string, number>) => {
     const currents = new Map([...t.flows.values()].filter(f => f.amps > 0 && !t.ac.has(f.net)).map(f => [f.net, { current: (f.rectified ? f.amps : f.eff) * (hi && f.amps ? f.hi / f.amps : 1), from: 'schaltung' as const, how: why(t, f, board) }]))
@@ -64,6 +65,8 @@ export function plugPowers(input: AutoPowerInput): AutoPower[] {
   return list.map(a => {
     const f = byRef.get(a.ref), mine = nets(f).map(n => t.flows.get(n)).filter((x): x is NetFlow => !!x && x.amps > 0), least = mine.filter(x => !x.complete && x.why[0] !== RETURN && !((own.get(x.net)?.current ?? 0) >= x.eff && own.get(x.net)?.from === 'net')), hi = top.get(a.ref), r = rest.get(a.ref)
     let q: AutoPower = a
+    // Z-Diode als Querregler: Uz mal der Strom, den die Schiene übrig lässt; ohne Last fließt alles durch die Diode
+    const z = t.zeners[a.ref]; if (z) { const w = z.amps * z.volts, open = mine.some(x => x.net === z.net && !x.complete); return { ...a, w: w * duty, how: 'berechnet', vague: undefined, current: z.amps, note: `Uz · I: ${String(+z.volts.toPrecision(3)).replace('.', ',')} V mal ${ampSay(z.amps)}${open ? '; die Schiene zieht vielleicht mehr, dann wird es weniger' : ''}`, basis: { method: 'Uz · I, Strom aus dem Vorwiderstand', lo: 0, hi: z.most * z.volts * 1.1, inputs: [{ name: 'Strom', value: ampSay(z.amps), trust: 'geschaetzt', source: 'aus Versorgung und Vorwiderstand hergeleitet', ref: a.ref }], limits: [] } } }
     // Diode, deren Strom der Baum kennt (Freilauf, Gleichrichter, Oder-Verknüpfung): Mittelwert mal Flussspannung
     const im = t.diodes[a.ref]; if (im && f && (a.w === undefined || Math.abs(a.w / im - 0.65) > 0.4 || /angenommen/.test(a.note))) {
       const vf0 = resolvePart(f, input.pkgs.get(a.ref) ?? classify(f), input.lib).data?.vf, vf = vf0 ?? (/SS\d|1N58|B[58]\d|MBR|STPS|SK\d|BAT|SCHOTTKY|PMEG|RB\d|SB\d/i.test(f.value) ? 0.5 : 0.9), w = im * vf, open = mine.some(x => !x.complete && x.why[0] !== RETURN)

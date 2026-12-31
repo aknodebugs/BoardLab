@@ -3,7 +3,7 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Board } from '@core/model'
 import { setNetVoltageTool } from '@core/design/netVolts'
-import { plugInput, setPlug, unitsOf, type PlugInput, type PlugRole, type PlugRow } from '@core/current/plugs'
+import { hasLoad, plugInput, setPlug, unitsOf, type PlugInput, type PlugRole, type PlugRow } from '@core/current/plugs'
 import { TRUST_LABEL } from '@core/calc/basis'
 import type { LoadCase } from '@core/current/plugInput'
 import { confirmPlugs } from '@core/current/plugAsk'
@@ -104,8 +104,8 @@ export function PlugPanel({ board, level, onView, onPick, setDuration, env, asks
 }) {
   const tree = useMemo((): PowerTree | string => { try { return powerTree(board) } catch (e) { return (e as Error).message } }, [board.footprints, board.nets, board.plugs, board.netVolts, board.loadCases]) // eslint-disable-line react-hooks/exhaustive-deps
   if (typeof tree === 'string') return <p className="hint warn">Der Leistungsbaum ließ sich nicht rechnen: {tree}</p>
-  const src = tree.rows.filter(r => r.role === 'quelle'), load = tree.rows.filter(r => r.role === 'last' && r.main), side = tree.rows.filter(r => r.role === 'last' && !r.main), rest = tree.rows.filter(r => r.role === 'masse' || r.role === 'signal'), open = side.filter(r => tree.unset.includes(r)), isRow = (k: string) => tree.rows.some(r => r.key === k), parts = tree.questions.filter(q => q.key.startsWith('#') && !isRow(q.key) && !q.minor), minor = tree.questions.filter(q => q.minor)
-  const clash = ampConflicts(board), need = tree.questions.filter(q => !q.key.startsWith('#') || isRow(q.key)), label = (k: string) => tree.rows.find(r => r.key === k)?.refs.join(', ') ?? k
+  const src = tree.rows.filter(r => r.role === 'quelle'), load = tree.rows.filter(r => r.role === 'last' && r.main), side = tree.rows.filter(r => r.role === 'last' && !r.main), rest = tree.rows.filter(r => r.role === 'masse' || r.role === 'signal'), open = side.filter(r => tree.unset.includes(r) || r.kind === 'kontakt' && !hasLoad(r.input)), isRow = (k: string) => tree.rows.some(r => r.key === k), parts = tree.questions.filter(q => q.key.startsWith('#') && !isRow(q.key) && !q.minor), minor = tree.questions.filter(q => q.minor && q.key.startsWith('#'))
+  const clash = ampConflicts(board), need = tree.questions.filter(q => !q.minor && (!q.key.startsWith('#') || isRow(q.key))), label = (k: string) => tree.rows.find(r => r.key === k)?.refs.join(', ') ?? k
   const list = (l: PlugRow[]) => <ul className="prows">{l.map(r => <Row key={r.key} board={board} row={r} onView={onView} onPick={onPick} />)}</ul>
   const asked = (l: typeof parts) => <ul>{l.map(q => <li key={q.key}><span title={q.why}>{q.text}</span><DecField label={q.text} unit="W" value={undefined} placeholder="?" lo={0} hi={50000} width={64} onCommit={v => v === undefined ? undefined : onView(setPlug(board, q.key, { watts: v }))} /></li>)}</ul>
   return (

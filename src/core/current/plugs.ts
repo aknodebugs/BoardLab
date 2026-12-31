@@ -10,7 +10,7 @@ import { isSupplyNet, PROTECT, waysOf, ZENER } from './ways'
 
 export { cleanPlug, type PlugInput, type PlugRole }
 
-export type PlugKind = 'netzteil' | 'netz' | 'akku' | 'usb' | 'ton' | 'dreh' | 'motor' | 'gleich' | 'schalt' | 'schiene' | 'led' | 'wechsel' | 'fahne' | ''
+export type PlugKind = 'netzteil' | 'netz' | 'akku' | 'usb' | 'ton' | 'dreh' | 'motor' | 'gleich' | 'schalt' | 'schiene' | 'led' | 'wechsel' | 'fahne' | 'kontakt' | ''
 export interface PlugRow {
   /** Schlüssel in Board.plugs: Name des ersten Netzes der Zeile; „#J2" = weitere Klemme J2 an der Schiene einer Versorgung */
   key: string
@@ -18,6 +18,7 @@ export interface PlugRow {
   /** Stecker, an denen das Netz liegt, und Zahl der Pins */
   refs: string[]; pins: number
   role: PlugRole; kind: PlugKind
+  /** Als Versorgung nur vermutet: Eine bloße Angabe in Ampere kann hier genauso gut die Last meinen */ unsure?: true
   /** Vorschlag von BoardLab, auch wenn der Nutzer etwas anderes gewählt hat */
   guess: PlugRole
   title: string; why: string
@@ -35,7 +36,7 @@ export interface PlugRow {
 export interface Link { f: Footprint[]; to: number; drop: number; kind: 'direkt' | 'diode' | 'transistor' | 'widerstand' | 'intern' }
 /** Teile, durch die der Strom einer Schiene unverändert weiterfließt: Sicherung, Drossel, Messwiderstand, Diode, Verpolschutz, Lastschalter */
 export function linksOf(s: Stages): (n: number) => Link[] {
-  const { c, at, role, low } = s, busy = new Set([...s.trafos.flatMap(t => t.fets), ...s.bridges.flatMap(b => b.legs).concat(s.bucks, s.inner, s.trafos.flatMap(t => t.legs ?? [])).flatMap(l => [...l.ups, ...l.los]), ...s.lows.flatMap(l => l.f), ...s.regs.map(r => r.f), ...s.regs.flatMap(r => r.diode ? [r.diode] : []), ...s.opaque.map(x => x.f), ...s.ics.flatMap(x => x.push ? [x.push.up, x.push.lo, ...x.push.ups, ...x.push.los] : [])])
+  const { c, at, role, low } = s, busy = new Set([...s.trafos.flatMap(t => t.fets), ...s.bridges.flatMap(b => b.legs).concat(s.bucks, s.inner, s.trafos.flatMap(t => t.legs ?? [])).flatMap(l => [...l.ups, ...l.los]), ...s.lows.flatMap(l => l.f), ...s.regs.map(r => r.f), ...s.regs.flatMap(r => r.diode ? [r.diode] : []), ...s.opaque.map(x => x.f), ...s.zeners.flatMap(z => [z.d, ...z.r]), ...s.ics.flatMap(x => x.push ? [x.push.up, x.push.lo, ...x.push.ups, ...x.push.los] : [])])
   const jumps = new Set([...s.bridges.flatMap(b => b.legs), ...s.bucks, ...s.inner, ...s.trafos.flatMap(t => t.legs ?? [])].flatMap(l => [l.mid]).concat(s.trafos.flatMap(t => c.nets(t.f).filter(n => n !== t.inp && !c.gnd(n) && !t.rails.some(r => r.net === n))), s.regs.flatMap(r => r.sw ? [r.sw] : []), s.ics.flatMap(i => [...i.pairs.flatMap(p => p.pins), ...i.loose]), s.opaque.flatMap(x => /^(Q|T)$/.test(prefix(x.f)) ? x.nets.slice(1) : []), s.leds.map(x => x.nets[1])))
   /** Ein Durchgang ändert die Spannung nicht. Liegt dahinter eine deutlich andere bekannte Spannung, ist es keiner, sondern Teil eines Wandlers */
   const fits = (a: number, b: number, drop: number) => { const x = c.volts.get(a)?.nom, y = c.volts.get(b)?.nom; return !x || !y || Math.sign(x) === Math.sign(y) && Math.abs(Math.abs(x) - drop - Math.abs(y)) <= 0.25 * Math.max(Math.abs(x), Math.abs(y)) + 0.6 }
@@ -99,12 +100,12 @@ export function plugRows(board: Board, s: Stages = stagesOf(board)): PlugRow[] {
   const refs = (n: number) => s.plugs(n).map(f => f.ref), pinsAt = (l: number[]) => all.reduce((k, f) => k + f.pads.filter(p => isPin(p) && l.includes(p.net)).length, 0)
   /** alles, was von diesen Netzen aus ohne Umwandlung erreicht wird */
   const reach = (start: number[]) => { const seen = new Set(start), todo = [...start]; for (const n of todo) for (const l of links(n)) if (!seen.has(l.to)) { seen.add(l.to); todo.push(l.to) } return seen }
-  const outs = [...s.regs.map(r => r.out), ...s.bucks.map(l => l.out), ...s.trafos.flatMap(t => t.rails.map(r => r.net)), ...s.chargers.flatMap(x => x.sys ? [x.sys] : []), ...s.opaque.flatMap(x => x.out ? [x.out] : [])], driven = reach(outs)
+  const outs = [...s.regs.map(r => r.out), ...s.bucks.map(l => l.out), ...s.trafos.flatMap(t => t.rails.map(r => r.net)), ...s.chargers.flatMap(x => x.sys ? [x.sys] : []), ...s.opaque.flatMap(x => x.outs ?? []), ...s.zeners.map(z => z.out)], driven = reach(outs)
   const feeds = (n: number): string | undefined => {
     const t = s.trafos.find(x => x.inp === n) ?? s.ics.find(x => x.inp === n); if (t) return `${t.f.ref} (${s.typ(t.f)})`
     if (s.bridges.some(x => x.top === n)) return `die Endstufe an ${name(n)}`
     if (s.bucks.some(x => x.top === n)) return `den Wandler an ${name(n)}`
-    const r = s.regs.find(x => x.inp === n || x.inp2 === n) ?? s.chargers.find(x => x.inp === n) ?? s.opaque.find(x => x.nets.includes(n) && x.out !== n); if (r) return `${r.f.ref} (${s.typ(r.f)})`
+    const r = s.regs.find(x => x.inp === n || x.inp2 === n) ?? s.chargers.find(x => x.inp === n) ?? s.opaque.find(x => x.nets.includes(n) && !x.outs?.includes(n)); if (r) return `${r.f.ref} (${s.typ(r.f)})`
     const lo = s.lows.find(l => l.net !== n && s.plugs(l.net).some(f => c.nets(f).includes(n))), only = s.at(n).filter(f => !s.isPlug(f)); if (lo && !(only.length && only.every(f => /^R/.test(prefix(f)) && (ohmOf(f) ?? 0) >= 47))) return `die von ${lo.f[0].ref} geschaltete Last`
     const u = s.at(n).find(f => (c.isIC(f) || c.pk(f).kind === 'module') && !isEsdArray(f) && !PROTECT.test(s.text(f)) && s.role(f, n).some(s.supply)); return u && `${u.ref} (${s.typ(u)})`
   }
@@ -123,7 +124,7 @@ export function plugRows(board: Board, s: Stages = stagesOf(board)): PlugRow[] {
   const swNets = new Set([...s.lows.map(l => l.net), ...s.bridges.flatMap(b => b.legs.map(l => l.out)), ...s.ics.flatMap(i => i.pairs.flatMap(p => p.outs))])
   /** Klemmen an der Schiene n: speisende, weitere (ohne Beleg für eine Aufgabe) und solche, die eine geschaltete Last mit Plus versorgen */
   const split = (n: number) => {
-    const all = [...s.plugs(n)].sort(num), partner = (f: Footprint) => c.nets(f).some(m => m !== n && swNets.has(m)), told = all.filter(f => said('#' + f.ref) === 'quelle'), cand = all.filter(f => !partner(f)), pool = told.length ? told : cand.length ? cand : all, best = [...pool].sort((a, b) => score(b) - score(a) || num(a, b)), main = told.length ? told : best.slice(0, 1)
+    const all = [...s.plugs(n)].sort(num), partner = (f: Footprint) => c.nets(f).some(m => m !== n && swNets.has(m)), told = [...all, ...s.at(n).filter(s.lug)].filter(f => said('#' + f.ref) === 'quelle'), cand = all.filter(f => !partner(f)), pool = told.length ? told : cand.length ? cand : all, best = [...pool].sort((a, b) => score(b) - score(a) || num(a, b)), main = told.length ? told : best.slice(0, 1)
     return { main, other: all.filter(f => !main.includes(f) && !partner(f)) }
   }
   /** Netze, die nur über Sicherung, Messwiderstand, 0 Ω oder Drossel zusammenhängen: Eine Klemme speist, die übrigen sind zu erfragen */
@@ -159,6 +160,16 @@ export function plugRows(board: Board, s: Stages = stagesOf(board)): PlugRow[] {
     for (const n of feed) put([n], 'quelle', 'netz', 'Netzspannung', `Speist das Netzteil ${r.f.ref} (${r.text})`, true, { volts: { nom: plugInput(board, n)?.volts ?? 230, min: 0.9 * (plugInput(board, n)?.volts ?? 230), max: 1.1 * (plugInput(board, n)?.volts ?? 230), how: plugInput(board, n)?.volts ? 'eingetragen' : 'übliche Netzspannung in Europa', given: plugInput(board, n)?.volts !== undefined } })
     for (const n of b) put([n], 'masse', 'netz', 'Netz, Rückleiter', `Zweiter Anschluss des Netzteils ${r.f.ref}`, false)
   }
+  // ---------- Potentialfreie Relaiskontakte: Alle Kontakte eines Relais liegen nur an Klemmen. Eine Zeile je Relais, gleiche Relais übernehmen die erste Angabe
+  let model: PlugRow | undefined
+  for (const k of c.parts.filter(f => /^(K|RL|RE)$/.test(prefix(f))).sort(num)) {
+    const coil = W.coilNets(k), l = c.nets(k).filter(n => !coil.includes(n)), at = (n: number) => s.at(n).filter(f => !/^(K|RL|RE|RV|MOV|C|TP|F|FU)$/.test(prefix(f)) && !(/^R/.test(prefix(f)) && c.far(f, n).every(m => l.includes(m) || s.at(m).every(x => x === f || /^C/.test(prefix(x))))))
+    if (!coil.length || l.length < 2 || l.some(n => c.gnd(n) || used.has(n) || own(n) !== undefined && own(n) !== 'last' || at(n).some(f => !s.isPlug(f))) || l.filter(n => s.plugs(n).length).length < 2) continue
+    const com = (n: number) => Number(role(k, n).some(r => /^(COM\d?|C\d?|[1-4]1)$/.test(r))); l.sort((a, b) => com(b) - com(a))
+    put(l.filter(n => s.plugs(n).length), 'last', 'kontakt', 'Potentialfreier Relaiskontakt', `Kontakte von ${k.ref} (${s.typ(k)}): Der Strom kommt von außen und geht nach außen, die Versorgung der Platine liefert ihn nicht`, false)
+    const r = rows[rows.length - 1]; if (!model) model = r; else if (!hasLoad(r.input) && hasLoad(model.input)) { r.input = { ...model.input, ...(r.input.role ? { role: r.input.role } : {}) }; r.from = model.key }
+  }
+  for (const r of s.regs) if (r.cc && !used.has(r.cc.net) && s.plugs(r.cc.net).length) put([r.cc.net], 'signal', '', 'Konstantstrom', `${r.f.ref} hält hier ${de(r.cc.amps * 1000)} mA fest, der Wert folgt aus ${r.cc.r.ref}`, false)
   // ---------- Masse, Versorgung, Nebenausgänge, Signale
   for (const n of nets.filter(c.gnd)) put([n], 'masse', '', 'Masse', 'Bezug der Spannungen auf der Platine', false)
   const cell = (f: Footprint) => /^(BT|BAT)$/.test(prefix(f)) || c.pk(f).kind === 'battery'
@@ -196,28 +207,31 @@ export function plugRows(board: Board, s: Stages = stagesOf(board)): PlugRow[] {
   }
   // Schiene nach außen: Ein Stecker, der dort nur das Plus einer geschalteten Last führt, zählt nicht; Stecker mit eigener Angabe bekommen eine eigene Zeile
   for (const r of [...rows]) if (r.role === 'last' && r.kind === 'schiene' && r.nets.length === 1) {
-    const n = r.nets[0], all = s.plugs(n), partner = all.filter(f => c.nets(f).some(m => m !== n && swNets.has(m))), solo = all.filter(f => !partner.includes(f) && board.plugs?.['#' + f.ref]), left = all.filter(f => !partner.includes(f) && !solo.includes(f)), pads = (l: Footprint[]) => l.reduce((k, f) => k + f.pads.filter(p => isPin(p) && p.net === n).length, 0)
+    const n = r.nets[0], all = s.plugs(n), partner = all.filter(f => c.nets(f).some(m => m !== n && swNets.has(m))), solo = all.length < 2 ? [] : all.filter(f => !partner.includes(f) && board.plugs?.['#' + f.ref]), left = all.filter(f => !partner.includes(f) && !solo.includes(f)), pads = (l: Footprint[]) => l.reduce((k, f) => k + f.pads.filter(p => isPin(p) && p.net === n).length, 0)
     if (!partner.length && !solo.length) continue
     for (const f of solo) { const q = board.plugs!['#' + f.ref]; rows.push({ ...r, key: '#' + f.ref, refs: [f.ref], pins: pads([f]), role: q.role ?? 'last', input: q, title: r.title }) }
     if (left.length) { r.refs = left.map(f => f.ref).sort((a, b) => a.localeCompare(b, undefined, { numeric: true })); r.pins = pads(left) } else if (!hasLoad(r.input)) { rows.splice(rows.indexOf(r), 1); if (partner.length) rows.push({ ...r, role: 'signal', guess: 'signal', kind: '', main: false, refs: partner.map(f => f.ref), pins: pads(partner), title: 'Plus für die geschaltete Last', why: 'Der Strom steht beim geschalteten Ausgang' }) }
   }
   // Weitere Klemmen an der Schiene einer Versorgung: eigene Zeile, sonst bliebe eine Last dort unbemerkt
-  for (const r of [...rows]) if (r.role === 'quelle' && r.nets.length === 1 && s.plugs(r.nets[0]).length > 1 && r.kind !== 'netz') {
+  for (const r of [...rows]) if (r.role === 'quelle' && r.nets.length === 1 && (s.plugs(r.nets[0]).length > 1 || s.at(r.nets[0]).some(s.lug)) && r.kind !== 'netz') {
     const n = r.nets[0], { main, other } = split(n); r.refs = main.map(f => f.ref); r.pins = main.reduce((k, f) => k + f.pads.filter(p => isPin(p) && p.net === n).length, 0)
     for (const f of other) { const key = '#' + f.ref, input = board.plugs?.[key] ?? {}; rows.push({ key, nets: [n], refs: [f.ref], pins: f.pads.filter(p => isPin(p) && p.net === n).length, role: input.role ?? 'last', guess: 'last', kind: 'schiene', title: `Weitere Klemme an ${name(n)}`, why: `Liegt direkt an der Versorgung ${r.refs.join(', ')}. Speist sie ebenfalls, „Versorgung“ wählen, ist sie frei, „nichts“`, main: c.nets(f).length > 1, input }) }
   }
   // Lötfahnen, Schraubanschlüsse, Stromschienen: Daran kann eine Leitung hängen. Je Schiene eine Zeile, alle übrigen (Wicklungen, Ausgänge) zusammen in einer
-  const lugs = c.parts.filter(s.lug).sort(num), lugRow = (l: Footprint[], x: Partial<PlugRow>) => { const key = '#' + l[0].ref, input = board.plugs?.[key] ?? {}; rows.push({ key, nets: [...new Set(l.flatMap(c.nets))], refs: l.map(f => f.ref), pins: l.length, role: input.role ?? 'last', guess: 'last', kind: 'schiene', title: '', why: '', main: false, input, ...x }) }, fed = reach([...rows.filter(r => r.role === 'quelle').flatMap(r => r.nets), ...outs]), onRail = (n: number) => fed.has(n) || isSupplyNet(s, n)
+  const lugs = c.parts.filter(f => s.lug(f) && !rows.some(r => r.role === 'quelle' && r.refs.includes(f.ref))).sort(num), lugRow = (l: Footprint[], x: Partial<PlugRow>) => { const key = '#' + l[0].ref, input = board.plugs?.[key] ?? {}; rows.push({ key, nets: [...new Set(l.flatMap(c.nets))], refs: l.map(f => f.ref), pins: l.length, role: input.role ?? 'last', guess: 'last', kind: 'schiene', title: '', why: '', main: false, input, ...x }) }, fed = reach([...rows.filter(r => r.role === 'quelle').flatMap(r => r.nets), ...outs]), onRail = (n: number) => fed.has(n) || isSupplyNet(s, n)
   for (const n of new Set(lugs.flatMap(c.nets).filter(onRail))) { const v = c.volts.get(n); lugRow(lugs.filter(f => c.nets(f)[0] === n), { title: `Anschlussteil an ${name(n)}`, why: 'Ein Metallteil, an dem eine Leitung hängen kann. Führt es nur Strom auf der Platine weiter, „nichts“ wählen', ...(v ? { volts: { nom: v.nom, min: v.min ?? v.nom, max: v.v, how: v.how, given: false } } : {}) }) }
-  const inside = lugs.filter(f => !onRail(c.nets(f)[0])); if (inside.length) lugRow(inside, { kind: 'fahne', title: inside.length > 1 ? 'Übrige Anschlussteile' : 'Anschlussteil', why: `Metallteile an ${list([...new Set(inside.flatMap(c.nets))].map(name))}, an denen eine Leitung hängen kann. Führen sie nur zu Drossel, Übertrager oder Ausgang der Platine, „nichts“ wählen` })
+  // Hinter einem Schalter nach Masse ist das Teil der Anschluss der geschalteten Last
+  const cut = lugs.filter(f => s.lows.some(l => l.net === c.nets(f)[0]) && !onRail(c.nets(f)[0])); for (const n of new Set(cut.flatMap(c.nets))) lugRow(cut.filter(f => c.nets(f)[0] === n), { kind: 'schalt', title: 'geschalteter Ausgang', why: `${s.lows.find(l => l.net === n)!.f.map(f => f.ref).join(', ')} zieht den Anschluss nach Masse, daran kann eine Last hängen` })
+  const inside = lugs.filter(f => !onRail(c.nets(f)[0]) && !cut.includes(f)); if (inside.length) lugRow(inside, { kind: 'fahne', title: inside.length > 1 ? 'Übrige Anschlussteile' : 'Anschlussteil', why: `Metallteile an ${list([...new Set(inside.flatMap(c.nets))].map(name))}, an denen eine Leitung hängen kann. Führen sie nur zu Drossel, Übertrager oder Ausgang der Platine, „nichts“ wählen` })
   // Vom Nutzer umgestellt: Eine Versorgung oder Last, die BoardLab nicht vermutet hat, zählt als wichtig
   for (const r of rows) if (r.role !== r.guess) { r.main = r.role === 'quelle' || r.role === 'last'; if (r.role === 'quelle' && !r.kind) r.kind = 'netzteil'; if (r.role === 'last' && (!r.kind || /^(netzteil|akku|usb)$/.test(r.kind))) r.kind = 'schiene'; if (r.role === 'quelle' && !r.volts) { const v = c.volts.get(r.nets[0]); if (v?.v) r.volts = { nom: v.nom, min: v.min ?? v.nom, max: v.v, how: v.how, given: false } } }
+  const feeds2 = rows.filter(r => r.role === 'quelle'); if (feeds2.length > 1) for (const r of feeds2) if (r.guess === 'quelle' && r.kind === 'netzteil' && r.input.role !== 'quelle' && r.nets.every(n => own(n) !== 'quelle' && s.plugs(n).every(f => score(f) <= 0))) r.unsure = true
   const ORDER: PlugRole[] = ['quelle', 'last', 'masse', 'signal']
   return rows.sort((a, b) => ORDER.indexOf(a.role) - ORDER.indexOf(b.role) || Number(b.main) - Number(a.main) || (a.refs[0] ?? '').localeCompare(b.refs[0] ?? '', undefined, { numeric: true }))
 }
 
 /** Welche Größen an dieser Zeile Sinn ergeben. Am Drehstrommotor sagt der Wicklungswiderstand nichts über den Betriebsstrom */
-export const unitsOf = (r: Pick<PlugRow, 'role' | 'kind'>): ('ohm' | 'watts' | 'amps')[] => r.role === 'quelle' ? ['amps', 'watts'] : r.kind === 'dreh' || r.kind === 'led' ? ['amps', 'watts'] : ['ohm', 'watts', 'amps']
+export const unitsOf = (r: Pick<PlugRow, 'role' | 'kind'>): ('ohm' | 'watts' | 'amps')[] => r.role === 'quelle' ? ['amps', 'watts'] : r.kind === 'kontakt' ? ['amps'] : r.kind === 'dreh' || r.kind === 'led' ? ['amps', 'watts'] : ['ohm', 'watts', 'amps']
 export const hasLoad = (i: PlugInput) => i.amps !== undefined || i.watts !== undefined || i.ohm !== undefined
 
 /** Eintrag an einer Zeile ändern; ein leerer Eintrag verschwindet */
