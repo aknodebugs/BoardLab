@@ -19,6 +19,7 @@ import { partValue } from '../circuit/values'
 import { findSeed, pinoutFor, seedOrigin as origin, withOwn, type PartData } from '../parts/db'
 import { coreNets } from '../parts/corePins'
 import { isRead, NOT_READ } from '../parts/origin'
+import { openTopics } from './openTopics'
 import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } from '../parts/resolve'
 import { negativeRail, netLeaf, netRole } from '../netNames'
 import { mainsOf } from '../safety/mains'
@@ -40,6 +41,8 @@ export interface LimitCheck {
   value?: number; limit?: number; unit: string
   /** geforderter Anteil der Grenze im Dauerbetrieb (0,8 = 20 % Reserve); bei Mindestwerten 1 */
   share: number
+  /** Die Spannung ist ruhig und mit ihrem Höchstwert bekannt: Fehlt nur die empfohlene Reserve, genügt ein Hinweis */
+  calm?: boolean
   inputs: Input[]
   detail: string
   todo?: string
@@ -132,6 +135,8 @@ export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?:
   }
 }
 
+/** Kein Schaltknoten, keine Spule, kein Motor und keine Klemme direkt am Teil, und die Höchstspannung steht fest: Dann kommen keine Spitzen dazu, mit denen die Reserve rechnet */
+export const calmNets = (c: LimitCtx, nets: number[]): boolean => nets.every(n => c.gnd(n) || !c.sw(n) && !c.on(n).some(q => /^(L|K|RL|RLY|M|J|P|CN|X[A-Z]?|TB|T|TR)$/.test(prefix(q.f)))) && nets.some(n => c.volts.get(n)?.sources.some(s => s.kind === 'vorgabe' || s.kind === 'regler' || s.kind === 'usb' || s.kind === 'batterie' || s.kind === 'weiter' || s.kind === 'diode'))
 /** Zustand aus Wert, Grenze und gefordertem Anteil. Beruht die Grenze oder der Wert auf einer Schätzung, wird höchstens gewarnt. */
 export function judgeMax(value: number, limit: number, share: number, soft = false): LimitState {
   const u = value / limit
@@ -490,7 +495,7 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       const max = d?.vdsMax
       if (!u) add(f, { ...V, limit: max, missing: NO_V })
       else if (!max) add(f, { ...V, value: u, missing: NO_LIM })
-      else add(f, { ...V, value: u, limit: max, detail: `Gesperrt liegen bis zu ${show(u, 'V')} an (${a?.how ?? `Source ${c.name(x.s)}`}), erlaubt sind ${show(max, 'V')}. Abschaltspitzen induktiver Lasten kommen dazu.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
+      else add(f, { ...V, calm: calmNets(c, [x.d, x.s]), value: u, limit: max, detail: `Gesperrt liegen bis zu ${show(u, 'V')} an (${a?.how ?? `Source ${c.name(x.s)}`}), erlaubt sind ${show(max, 'V')}. Abschaltspitzen induktiver Lasten kommen dazu.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
       const G = { rule: 'derate-vgs', what: 'Gate-Source-Spannung', unit: 'V', share: c.prof.gate }, gm = d?.mpn ? VGS_MAX[d.mpn] : undefined, gv = x.g ? gateVolts(c, f, x.g, x.s, ch) : undefined
       const gs = `${gm ? `Bauteildatenbank ${d!.mpn} (${isRead(d!.src) && d!.read?.includes('vdsMax') && !VGS_SOFT.has(d!.mpn!) ? d!.src : NOT_READ}): VGS ±${gm} V; Nachbauten weichen ab` : 'Datenblatt nötig: VGS max (üblich ±8, ±12 oder ±20 V)'}`
       if (!gv) add(f, { ...G, limit: gm, missing: 'Gate-Ansteuerung nicht erkennbar', source: gs })
@@ -515,7 +520,7 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       // Ohne Pinnamen zählt die höchste Spannung, die an einem Anschluss ansteht
       const l = (cn && en ? [cn, en] : n).map(x => offVolts(c, x, f)?.v).filter((x): x is number => x !== undefined), u = l.length ? Math.max(...l) - Math.min(0, ...l) : undefined
       if (!u) add(f, { ...V, limit: d.vceMax, missing: NO_V })
-      else if (d.vceMax) add(f, { ...V, value: u, limit: d.vceMax, detail: `Gesperrt liegen bis zu ${show(u, 'V')} an, erlaubt sind ${show(d.vceMax, 'V')}.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
+      else if (d.vceMax) add(f, { ...V, calm: calmNets(c, n), value: u, limit: d.vceMax, detail: `Gesperrt liegen bis zu ${show(u, 'V')} an, erlaubt sind ${show(d.vceMax, 'V')}.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
       const i = cn && en ? through(c, [cn, en]) : undefined, I = { rule: 'derate-current', what: 'Kollektorstrom', unit: 'A', share: c.prof.semiI, source: `${origin(d, 'icMax').source}: IC max; ${rule}` }
       if (i === undefined) add(f, { ...I, limit: d.icMax, missing: NO_I, inputs: cn ? askAmps(c, [cn]) : [] })
       else if (d.icMax) add(f, { ...I, value: i, limit: d.icMax, detail: `${show(i, 'A')} am Netz eingetragen, erlaubt sind ${show(d.icMax, 'A')}.`, todo: 'Stärkeren Typ nehmen.' })
@@ -533,7 +538,7 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       const V = { rule: 'derate-vrrm', what: 'Sperrspannung der Diode', unit: 'V', share: c.prof.semiV, source: `${lim?.from ?? 'Datenblatt nötig'}: VRRM; ${rule}` }
       if (!u) add(f, { ...V, limit: lim?.vr, missing: NO_V })
       else if (!lim?.vr) add(f, { ...V, value: u, missing: NO_LIM })
-      else add(f, { ...V, value: u, limit: lim.vr, detail: `Sperrt die Diode, liegen bis zu ${show(u, 'V')} an (${n.filter(x => c.v(x) !== undefined).map(x => `${c.name(x)} ${show(c.v(x)!, 'V')}`).join(', ')}), erlaubt sind ${show(lim.vr, 'V')}.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
+      else add(f, { ...V, calm: calmNets(c, n), value: u, limit: lim.vr, detail: `Sperrt die Diode, liegen bis zu ${show(u, 'V')} an (${n.filter(x => c.v(x) !== undefined).map(x => `${c.name(x)} ${show(c.v(x)!, 'V')}`).join(', ')}), erlaubt sind ${show(lim.vr, 'V')}.`, todo: 'Typ mit höherer Sperrspannung nehmen.' })
       const i = through(c, n), I = { rule: 'derate-current', what: 'Diodenstrom', unit: 'A', share: c.prof.semiI, source: `${lim?.from ?? 'Datenblatt nötig'}: IF; ${rule}` }
       if (i === undefined) add(f, { ...I, limit: lim?.i, missing: NO_I, inputs: askAmps(c, n) })
       else if (!lim?.i) add(f, { ...I, value: i, missing: NO_LIM })
@@ -644,11 +649,11 @@ export function limitFindings(checks: LimitCheck[], area: { id: string; name: st
   }
   for (const l of groups.values()) {
     const x = l[0], refs = [...new Set(l.flatMap(y => y.refs))], est = x.inputs.filter(i => i.trust === 'geschaetzt').map(i => `${i.name} ${i.value} (geschätzt${i.source ? `: ${i.source}` : ''})`)
-    out.push({ severity: x.state as 'error' | 'warn', category: 'Schaltung', rule: x.rule, title: limitTitle(x, l.map(y => y.ref)), detail: [x.detail, est.length ? `Angenommen: ${est.join('; ')}.` : '', x.todo ? `Abhilfe: ${x.todo}` : ''].filter(Boolean).join(' '), source: x.source, refs, at: x.at, checked: x.what, ...(x.limit !== undefined ? { limit: `${x.dir === 'min' ? 'mindestens' : 'höchstens'} ${show(x.limit, x.unit)}${x.share !== undefined && x.share < 1 ? `, empfohlen bis ${Math.round(x.share * 100)} %` : ''}` } : {}) })
+    out.push({ severity: x.state === 'warn' && x.calm && x.value! <= x.limit! ? 'info' : x.state as 'error' | 'warn', category: 'Schaltung', rule: x.rule, title: limitTitle(x, l.map(y => y.ref)), detail: [x.detail, est.length ? `Angenommen: ${est.join('; ')}.` : '', x.todo ? `Abhilfe: ${x.todo}` : ''].filter(Boolean).join(' '), source: x.source, refs, at: x.at, checked: x.what, ...(x.limit !== undefined ? { limit: `${x.dir === 'min' ? 'mindestens' : 'höchstens'} ${show(x.limit, x.unit)}${x.share !== undefined && x.share < 1 ? `, empfohlen bis ${Math.round(x.share * 100)} %` : ''}` } : {}) })
   }
   const open = checks.filter(x => x.state === 'unknown'), good = checks.filter(x => x.state === 'ok')
   const list = (l: LimitCheck[], key: (x: LimitCheck) => string) => { const m = new Map<string, string[]>(); for (const x of l) { const k = key(x), r = m.get(k); if (r) r.push(x.ref); else m.set(k, [x.ref]) } return [...m].sort((a, b) => b[1].length - a[1].length).map(([k, r]) => `${k}: ${refList([...new Set(r)])}`).join('; ') + '.' }
-  if (open.length) out.push({ severity: 'info', category: 'Schaltung', rule: `${area.id}-offen`, points: open.length, title: `${area.name}: ${open.length} ${open.length === 1 ? 'Punkt' : 'Punkte'} nicht geprüft`, detail: `Dafür fehlen Angaben, das heißt nicht „in Ordnung". ${list(open, x => `${x.what} – ${x.missing ?? 'Angabe fehlt'}`)}`, source: 'Nennspannung und Nennstrom in den Wert oder ein Bauteilfeld schreiben, Ströme am Netz eintragen, Netze mit Spannung benennen (z. B. „+12V")', refs: [...new Set(open.map(x => x.ref))].slice(0, 12) })
+  if (open.length) out.push({ severity: 'info', category: 'Schaltung', rule: `${area.id}-offen`, points: open.length, title: `${area.name}: ${open.length} ${open.length === 1 ? 'Punkt' : 'Punkte'} nicht geprüft`, detail: `Dafür fehlen Angaben, das heißt nicht „in Ordnung". ${openTopics(open.map(x => ({ ref: x.ref, what: x.what, missing: x.missing ?? 'Angabe fehlt' }))).map(t => t.detail).join('. ')}.`, source: 'Nennspannung und Nennstrom in den Wert oder ein Bauteilfeld schreiben, Ströme am Netz eintragen, Netze mit Spannung benennen (z. B. „+12V")', refs: [...new Set(open.map(x => x.ref))].slice(0, 12) })
   if (good.length) out.push({ severity: 'ok', category: 'Schaltung', rule: `${area.id}-ok`, title: `${area.name}: ${good.length} ${good.length === 1 ? 'Punkt' : 'Punkte'} geprüft und in Ordnung`, detail: list(good, x => x.what), source: 'Grenzwerte aus Bauteilfeldern, Bauteildatenbank und den bei den Prüfungen genannten Datenblättern; geforderte Reserve nach dem Derating-Profil (Richtwerte)' })
   return out
 }

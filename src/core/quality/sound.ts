@@ -106,6 +106,8 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   if (print.length) risks.push({ key: 'Aufdruck passt nicht zum Anschluss', text: `Aufdruck passt nicht zum Anschluss: ${list(print)}. Wer danach anschließt, verdrahtet falsch; Aufdruck neu setzen oder den Text ändern`, marks: each(print) })
   const coils = relayCoils(limitCtx(b)).filter(x => x.open)
   if (coils.length) risks.push({ key: 'Spannung der Relaisspule nicht geprüft', text: `Spannung der Relaisspule nicht geprüft: ${list(coils.map(x => `${x.f.ref} (${x.f.value}): ${x.open}`))}. Nennspannung der Spule mit ihrer Versorgung vergleichen`, marks: each(coils.map(x => x.f.ref)), single: true })
+  const poles = review.filter(f => f.rule === 'fet-channel' && f.severity === 'info')
+  if (poles.length) risks.push({ key: 'Kanalart am Verpolschutz nicht geprüft', text: poles.map(f => f.title).join('; ') + '. Im Datenblatt nachsehen', marks: each(poles.flatMap(f => f.refs ?? [])), single: true })
   const { doubt } = coverage
   if (doubt) risks.push(doubt)
   const inner = placeMetrics(b).edge.worst.filter(x => x.value > EDGE_FAR)

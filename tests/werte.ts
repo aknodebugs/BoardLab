@@ -192,7 +192,7 @@ async function run(base: string, only?: string): Promise<Row[]> {
       if (steps.some(s => s.wire)) { await d.call('sync_to_board'); for (const net of old) await d.call('remove_tracks', { net, vias: true }).catch(() => 0) }
       if (steps.some(s => s.remove || s.wire)) for (let k = 0; k < 2; k++) await d.call('route_all', {})
       const r = await judge(d), said = [...r.blockers, ...r.open_points], real = said.filter(x => !NUMBER.test(x)), sp = designReviewSplit(d.s.board!), refs = steps.flatMap(s => refsOf(b0, s.at))
-      const full = (f: ReviewFinding) => `${f.title} ${f.detail}`, hit = sp.open.find(f => (f.severity === 'error' || f.severity === 'warn') && says.every(re => re.test(full(f))))
+      const full = (f: ReviewFinding) => `${f.title} ${f.detail}`, hit = sp.open.find(f => (f.severity === 'error' || f.severity === 'warn' || f.rule === 'fet-channel' /* unbekannte Kanalart: offener Punkt im Urteil statt Warnung */) && says.every(re => re.test(full(f))))
       if (want === 'gut') { put(name, r.verdict === 'bestellfertig' || r.verdict === 'fast fertig' && !real.length, `${r.verdict}${said.length ? ' – ' + said.join(' | ').slice(0, 300) : ''}`); continue }
       const verdict = want === 'sperrt' ? r.verdict === 'nicht fertig' : r.verdict !== 'bestellfertig'
       // Jeder Befund braucht einen Ausweg: Eine Warnung lässt sich mit Begründung freigeben, danach steht sie nicht mehr offen da

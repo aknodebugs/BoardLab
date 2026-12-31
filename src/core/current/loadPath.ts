@@ -170,6 +170,19 @@ const PAD_A = 20
 /** Ab diesem belegten Strom (A) zählt ein Anschluss als Last. Darunter reicht jede übliche Bahn: 0,1 mm trägt innen gut 0,2 A bei 10 K (IPC-2221); viele kleine Teile zusammen prüft der Seitenzweig (LoadPath.side) */
 export const LOAD_A = 0.2
 /**
+ * Was durch die Masseklemme eines Steckers zurückfließt, kam über seine anderen Klemmen: höchstens so viel, wie die Teile an deren Netzen belegt führen
+ * (Masse neben einem Steuereingang). Unbegrenzt, sobald eines davon keine Grenze hat, dort nichts angeschlossen ist oder der Stecker nur Masse führt
+ */
+function loopAmps(board: Board, f: Footprint, net: number): number {
+  const o = pinNets(f).filter(n => n > 0 && n !== net), on = byNet(board); if (!o.length || !GND_RE.test((board.nets[net] ?? '').replace(/^\//, ''))) return Infinity
+  let s = 0
+  for (const n of o) {
+    const l = (on.get(n) ?? []).filter(g => g !== f && !g.dnp); if (!l.length) return Infinity
+    for (const g of l) { const r = padRoles(board, g); s += isConnector(g) ? contact(g) * g.pads.filter(q => q.net === n).length : Math.max(0, ...g.pads.filter(q => q.net === n).map(q => drawAmps(board, g, r, q, false))); if (!(s < 1e8)) return Infinity }
+  }
+  return s || Infinity
+}
+/**
  * Belegte Obergrenze des Dauerstroms (A), den dieses Teil an einem Pad aufnimmt oder liefert; Infinity, wenn nichts ihn begrenzt. Alles gilt als Last, bis
  * Bauteilart, Typ oder Rechnung das Gegenteil zeigen: Ein unbekanntes Teil ist nie „unbedeutend".
  */
@@ -198,7 +211,7 @@ export function drawAmps(board: Board, f: Footprint, roles: Map<string, string>,
     if (SENSES.test(r) && (!/^V[SB]/.test(r) || [...roles.values()].some(x => /^(HO|HOUT|HG|UGATE|DRVH|GH)\d?$/.test(clean(x)))) || gatesOf(board).drivers.has(f)) return 0
     const d = icDraw(text(f)); return d?.sure ? Math.min(a, d.max / 1000 + d.out) : a
   }
-  if (isConnector(f)) return contact(f) * f.pads.filter(q => q.net === p.net).length
+  if (isConnector(f)) return Math.min(contact(f) * f.pads.filter(q => q.net === p.net).length, loopAmps(board, f, p.net))
   return a
 }
 /** Kann dieses Pad einen Strom führen, der für Bahnen zählt? */

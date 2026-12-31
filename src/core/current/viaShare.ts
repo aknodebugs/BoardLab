@@ -69,6 +69,18 @@ const CELLS = 3000, CELL = [0.2, 1] as const
 const HOLD = 2.5
 /** Stromschiene auf der Platine: alle Pads an diesem Netz, und der Name sagt es */
 export const isBar = (f: Footprint, net: number) => f.pads.length > 1 && f.pads.every(p => !p.net || p.net === net) && f.pads.some(p => p.net === net) && /strom-?schiene|sammelschiene|kupferschiene|bus-?\s?bar|lasche\b.*\bCu\b/i.test(`${f.value} ${f.lib} ${f.props?.Description ?? ''}`)
+/**
+ * Stromschiene, die auf die Klemmen des Netzes geschraubt wird: Sie steht nicht in der Stückliste, aber im Aufdruck mit dem Namen des Netzes
+ * („Stromschiene VIN  Cu 12 x 3“). Sie zählt nur, wenn mindestens zwei Klemmen ganz an diesem Netz hängen. cross = Querschnitt in mm² aus dem Aufdruck
+ */
+export function printedBar(board: Board, net: number): { at: Footprint[]; cross?: number; text: string } | undefined {
+  const name = (board.nets[net] ?? '').replace(/^\//, ''); if (!name) return undefined
+  const word = new RegExp(`(^|[^A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9_])`, 'i')
+  const t = board.texts.find(t => /strom-?schiene|sammelschiene|kupferschiene|bus-?\s?bar/i.test(t.text) && word.test(t.text)); if (!t) return undefined
+  const at = board.footprints.filter(f => !f.dnp && f.pads.length > 1 && f.pads.every(p => p.net === net && p.type !== 'smd')); if (at.length < 2) return undefined
+  const m = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(t.text)
+  return { at, ...(m ? { cross: +m[1].replace(',', '.') * +m[2].replace(',', '.') } : {}), text: t.text.trim().replace(/\s+/g, ' ') }
+}
 function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, ask: ReadonlySet<number>, dT: number): ViaShare | null {
   const { owners, pairs } = analyzeCopper(board, 1e-3, false, undefined, true, undefined, net), depth = layerDepths(board), rho = rhoCu(60)
   let nodes = 0; const node = () => nodes++, edges: { a: number; b: number; r: number; via?: number; track?: number }[] = []
@@ -162,9 +174,9 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
     for (let i = 1; i < w.st.length; i++) { const a = w.st[i - 1], b = w.st[i]; if (cover && sh && [a.s, (a.s + b.s) / 2, b.s].every(s => sh.has(pos(s)))) {
       if (ask.has(owners[oi].i) && b.s - a.s > 0.05) for (let q = 0, m = Math.min(12, Math.max(1, Math.round((b.s - a.s) / H))); q < m; q++) {
         const s = a.s + (b.s - a.s) * (q + 0.5) / m, p = pos(s), v = pos(s + 0.02), u = pos(s - 0.02), l = Math.hypot(v.x - u.x, v.y - u.y); if (l < 1e-6) continue
-        const ux = (v.x - u.x) / l, uy = (v.y - u.y) / l; let wide = 0; for (const side of [1, -1]) for (let d = 0.05; d < 15 && sh.has({ x: p.x - uy * d * side, y: p.y + ux * d * side }); d += 0.1) wide += 0.1
-        // Strom durch den ganzen Querschnitt: Zelle für Zelle quer zur Bahn, soweit die Fläche reicht
-        const across = [p]; for (const side of [1, -1]) for (let d = H; d < 15; d += H) { const q = { x: p.x - uy * d * side, y: p.y + ux * d * side }; if (!sh.has(q)) break; across.push(q) }
+        const ux = (v.x - u.x) / l, uy = (v.y - u.y) / l; const half = [1, -1].map(side => { let w = 0; for (let d = 0.05; d < 15 && sh.has({ x: p.x - uy * d * side, y: p.y + ux * d * side }); d += 0.1) w += 0.1; return w }), wide = half[0] + half[1]
+        // Strom durch den ganzen Querschnitt: Zelle für Zelle quer zur Bahn, soweit die Fläche reicht. Eine Lücke schmaler als eine Zelle beendet sie auch
+        const across = [p]; for (const [i, side] of [1, -1].entries()) for (let d = H; d <= half[i]; d += H) { const q = { x: p.x - uy * d * side, y: p.y + ux * d * side }; if (!sh.has(q)) break; across.push(q) }
         spots.push({ track: owners[oi].i, cap: ipc2221Current(Math.max(wide, t.w), foil(board, t.layer), dT, owners[oi].layers[0] === 0 || owners[oi].layers[0] === board.copperLayers.length - 1), sum: across.flatMap(q => sh.flow(q, ux, uy)).map(e => ({ ...e, k: e.k * H })) })
       }
       continue
@@ -188,6 +200,13 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
     const [x0, x1, y0, y1] = [Math.min(...l.map(p => p.at.x)), Math.max(...l.map(p => p.at.x)), Math.min(...l.map(p => p.at.y)), Math.max(...l.map(p => p.at.y))]; l.sort((a, b) => x1 - x0 > y1 - y0 ? a.at.x - b.at.x : a.at.y - b.at.y)
     for (let i = 1; i < l.length; i++) edges.push({ a: l[i - 1].n, b: l[i].n, r: Math.max(1e-6, Math.hypot(l[i].at.x - l[i - 1].at.x, l[i].at.y - l[i - 1].at.y) * (cross >= 1 ? rho * 1e3 / cross : 1e-6)) })
     for (const [oi, n] of pads) { const g = board.footprints[owners[oi].i]; if (owners[oi].i === bi || g.pads.some(p => p.net !== net && p.net > 0)) continue; const c = l.reduce((a, b) => { const d = (q: typeof a) => Math.hypot(q.at.x - owners[oi].pts[0].x, q.at.y - owners[oi].pts[0].y); return d(b) < d(a) ? b : a }), xs = g.pads.map(p => p.at.x), ys = g.pads.map(p => p.at.y); if (c.at.x > Math.min(...xs) - HOLD && c.at.x < Math.max(...xs) + HOLD && c.at.y > Math.min(...ys) - HOLD && c.at.y < Math.max(...ys) + HOLD) edges.push({ a: c.n, b: n, r: 5e-5 }) }
+  }
+  // Aufgeschraubte Schiene aus dem Aufdruck: Klemme zu Klemme über ihren Querschnitt (ohne Angabe 0,1 mΩ je 100 mm), je Klemme 50 µΩ Übergang (Richtwerte)
+  const bar = printedBar(board, net)
+  if (bar) {
+    const l = bar.at.map(f => ({ i: board.footprints.indexOf(f), x: f.pads.reduce((s, p) => s + p.at.x, 0) / f.pads.length, y: f.pads.reduce((s, p) => s + p.at.y, 0) / f.pads.length, n: node() })); for (const c of l) for (const [oi, n] of pads) if (owners[oi].i === c.i) edges.push({ a: c.n, b: n, r: 5e-5 })
+    const wide = Math.max(...l.map(p => p.x)) - Math.min(...l.map(p => p.x)) > Math.max(...l.map(p => p.y)) - Math.min(...l.map(p => p.y)); l.sort((a, b) => wide ? a.x - b.x : a.y - b.y)
+    for (let i = 1; i < l.length; i++) edges.push({ a: l[i - 1].n, b: l[i].n, r: Math.max(1e-6, Math.hypot(l[i].x - l[i - 1].x, l[i].y - l[i - 1].y) * (bar.cross && bar.cross >= 1 ? rho * 1e3 / bar.cross : 1e-6)) })
   }
   if (!nodes || nodes > MAX_NODES) return null
   // widerstandslose Verbindungen zusammenfassen
