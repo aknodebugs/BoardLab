@@ -160,7 +160,7 @@ export function checkFault(x: Facts, a: Claim, seen: string, said: string): Chec
   } else if (a.kind === 'Wert') {
     if (!p0.f) return fail('Bei Wert ist place ein Bauteil, z. B. R7.')
     const real = partQty(p0.f); if (is.length && real.length && !is.some(q => known(real, q) || calcd(q))) return fail(`${p0.ref} hat den Wert ${p0.f.value || 'ohne Angabe'}, nicht ${a.is}.`)
-    if (real.length && want.length && want.every(q => known(real, q))) return fail(`${p0.ref} hat genau diesen Wert (${p0.f.value}).`)
+    const same = want.filter(q => real.some(k => k.unit === q.unit)); if (same.length && same.every(q => known(real, q))) return fail(`${p0.ref} hat genau diesen Wert (${p0.f.value}). Geht es um das Netz, nimm kind "Anschluss" und als place den Pin.`)
   } else if (a.kind === 'Anschluss') {
     if (!p0.pin) return fail('Bei Anschluss ist place ein Pin, z. B. U2.5.')
     const real = p0.net ? c.name(p0.net) : 'offen', told = a.is?.trim() ? netOf(x, a.is.trim().replace(/^(?:an|auf|Netz)\s+/i, '').split(/[\s,(]/)[0]) : undefined

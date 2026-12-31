@@ -86,7 +86,7 @@ export function reviewPlan(board: Board): Plan {
   const had = memo.get(board); if (had) return had
   const c = limitCtx(board), t = tools(c), found = designReview(board), blocks = guidedBlocks(board), limits = deratingChecks(board, { ctx: c }), rows = new Map(chipTable(board, found).map(r => [r.ref, r]))
   const byRef = new Map<string, LimitCheck[]>(); for (const l of limits) if (l.value !== undefined && l.limit !== undefined && l.state !== 'unknown') (byRef.get(l.ref) ?? byRef.set(l.ref, []).get(l.ref)!).push(l)
-  const rank = { error: 0, warn: 1, ok: 2, unknown: 3 }, checks = (refs: string[], n = 3) => refs.flatMap(r => byRef.get(r) ?? []).sort((a, b) => rank[a.state] - rank[b.state] || Math.abs(b.value! / b.limit!) - Math.abs(a.value! / a.limit!)).slice(0, n).map(l => `${l.ref}, ${l.what}: ${show(l.value!, l.unit)}, Grenze ${l.dir === 'max' ? 'höchstens' : 'mindestens'} ${show(l.limit!, l.unit)}${l.state === 'ok' ? '' : ' (BoardLab meldet das)'}`)
+  const rank = { error: 0, warn: 1, ok: 2, unknown: 3 }, checks = (refs: string[], n = 3) => refs.flatMap(r => byRef.get(r) ?? []).filter(l => l.state !== 'ok' || (l.dir === 'max' ? l.value! / l.limit! : l.limit! / (l.value! || 1e-30)) >= 0.1).sort((a, b) => rank[a.state] - rank[b.state] || Math.abs(b.value! / b.limit!) - Math.abs(a.value! / a.limit!)).slice(0, n).map(l => `${l.ref}, ${l.what}: ${show(l.value!, l.unit)}, Grenze ${l.dir === 'max' ? 'höchstens' : 'mindestens'} ${show(l.limit!, l.unit)}${l.state === 'ok' ? '' : ' (BoardLab meldet das)'}`)
   const STATE = { ok: 'Regel erfüllt', warn: 'Befund', error: 'Befund', unknown: 'von BoardLab nicht geprüft' }
   const parts = new Map(c.parts.map(f => [f.ref, f])), all: { title: string; info: string[]; lines: StepLine[] }[] = []
   for (const b of blocks) {
@@ -103,7 +103,7 @@ export function reviewPlan(board: Board): Plan {
           if (!pad) { push(p, d, askFor('GND')); continue }
           if (!pad.net) { open.push(d.replace(/^Pin /, '').replace(/: offen$/, '')); continue }
           const role = t.role(f, pad), n = pad.net, row = rows.get(f.ref)?.items.find(i => i.pin === pad.num), near = c.on(n).filter(q => q.f !== f).map(q => q.f.ref), few = near.length <= 6 ? near : [], amps = c.amps(n)
-          push(p, d, askFor(role), [...netSums(c, t, n, f, pad.at), ...fbSum(c, t, f, n), ...(amps !== undefined ? [`eingetragener Strom ${show(amps, 'A')}`] : []), ...checks([...new Set(few)]), ...(row ? [`${STATE[row.state]}: ${row.text}`] : [])], [f.ref, ...few])
+          push(p, d, askFor(role), [...netSums(c, t, n, f, pad.at), ...fbSum(c, t, f, n), ...(amps !== undefined ? [`eingetragener Strom ${show(amps, 'A')}`] : []), ...checks([...new Set(few)]), ...(row && !/^keine Regel für/.test(row.text) ? [`${STATE[row.state]}: ${row.text}`] : [])], [f.ref, ...few])
         }
         if (open.length) push(p, `Offene Pins: ${open.join(', ')}`, 'Dürfen diese Anschlüsse laut Datenblatt offen bleiben?', [], [f.ref])
         continue
@@ -166,7 +166,9 @@ export interface Reply { board: Board; accepted: string[]; rejected: { line: str
 export const TRIES = 2
 export const CHECK_STEP = 'G'
 /** Der Schritt zu einer Kennung; die Gegenprobe heißt G und steht am Ende */
-export function answer(board: Board, stepId: string, answers: readonly LineAnswer[], o: { source?: string; model?: string; tries: Map<string, number>; date?: string }): Reply {
+/** „unklar", nur weil niemand verglichen hat: Der Vergleich ist gerade die Aufgabe */
+export const LAZY = /nicht (?:\S+ ){0,4}(?:verglichen|geprüft|überprüft|nachgeschlagen|abgeglichen)|keine (?:BoardLab-)?Regel|Regelcheck|keine Prüfung/i
+export function answer(board: Board, stepId: string, answers: readonly LineAnswer[], o: { model?: string; tries: Map<string, number>; date?: string; /** LAZY einmal zurückweisen */ press?: boolean }): Reply {
   const plan = reviewPlan(board), again = stepId.trim().toUpperCase().startsWith(CHECK_STEP), lines = again ? checkLines(board, plan) : linesOf(board, plan).filter(l => l.step.id === stepId.trim() && !l.line.gap)
   if (!lines.length) throw new Error(`Den Schritt ${stepId} gibt es nicht oder die Platine hat sich geändert. review_board ohne Angaben nennt den aktuellen Schritt.`)
   const accepted: string[] = [], rejected: Reply['rejected'] = [], fresh = new Map<LineAt, JudgedLine>(), seenLines = new Set<string>()
@@ -180,7 +182,8 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
     const z = /^\s*Z?\s*(\d+)/i.exec(a.line), l = z ? lines.find(q => q.z === `Z${z[1]}`) : undefined; if (!l) { rejected.push({ line: a.line, why: `Diese Zeile gibt es hier nicht. Vorhanden: ${lines.map(q => q.z).join(', ')}.` }); continue }
     if (seenLines.has(l.z)) continue; seenLines.add(l.z)
     if (l.had && !again || l.whole) { accepted.push(l.z); continue }
-    const was = again ? l.had : undefined, why = (a.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 600), source = (a.source ?? o.source ?? was?.source ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
+    const was = again ? l.had : undefined, why = (a.why ?? '').replace(/\s+/g, ' ').trim().slice(0, 600), source = (a.source ?? was?.source ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
+    if (a.state === 'unklar' && o.press && !again && LAZY.test(why) && !o.tries.has(`${l.line.point.id}|${l.line.key}`)) { o.tries.set(`${l.line.point.id}|${l.line.key}`, 0); rejected.push({ line: l.z, why: 'Der Vergleich ist deine Aufgabe. Mit deinem Fachwissen zu diesem Typ und der üblichen Beschaltung entscheiden: ok oder Risiko. Bleibt es unklar, in why nennen, welche Angabe fehlt.' }); continue }
     if (a.state === 'unklar') { fresh.set(l, { ...base, state: 'unklar', why: why || 'Vom Modell nicht beurteilt', ...(was ? { withdrawn: true } : {}) }); accepted.push(l.z); continue }
     if (why.length < 12) { refuse(l, 'why fehlt: in einem Satz, was verglichen wurde und mit welchem Ergebnis.'); continue }
     if (a.state === 'ok') {
@@ -220,6 +223,7 @@ export function reviewReport(board: Board, extra: { rules?: string[] } = {}): st
   const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(f => (f.severity === 'error' || f.severity === 'warn') && !f.unknown), ai = p.faults.map(l => l.had!), out: string[] = [], n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
   const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), unsure = p.done.filter(l => l.had?.state === 'unklar'), ok = p.done.filter(l => l.had?.state === 'ok')
   out.push(`# Prüfbericht ${board.name}`, '', `Von BoardLab gemeldet: ${n(own.filter(f => f.severity === 'error').length, 'Fehler', 'Fehler')}, ${n(own.filter(f => f.severity === 'warn').length, 'Warnung', 'Warnungen')}. Von der KI${by ? ` (${by})` : ''} zusätzlich gefunden: ${ai.length}. ${p.open.length ? `Unvollständig: ${n(p.open.length, 'Zeile', 'Zeilen')} von ${p.total} nicht angesehen.` : `Alle ${p.total} Zeilen beantwortet, davon ${unsure.length} nicht beurteilbar.`}`)
+  out.push('', `Belegte Fehler und Warnungen sind nur die ${own.length + ai.length} Punkte in den nächsten beiden Abschnitten${own.length + ai.length ? '' : ', also keine'}. Was unter „Nicht geprüft" steht, ist kein Mangel und gehört in keine Fehlerliste.`)
   out.push('', '## Von BoardLab gemeldet'); if (own.length) own.forEach((f, i) => out.push(`${i + 1}. ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 420)} (Quelle: ${cut(f.source, 160)})`)); else out.push('Keine Fehler oder Warnungen aus der Entwurfsprüfung.')
   if (extra.rules?.length) out.push('', '## Regeln und Fertigung', ...extra.rules.map(r => `- ${r}`))
   out.push('', '## Von der KI gefunden'); if (ai.length) { out.push('Der Ist-Zustand ist gegen die Platine geprüft. Ob die Vorgabe stimmt, steht je Punkt dabei.'); ai.forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${faultText(l)} (Vorgabe: ${l.backed ? 'aus den Daten von BoardLab' : `laut KI, nicht von BoardLab bestätigt, vor einer Änderung im Datenblatt nachsehen`}; Quelle: ${l.source}${l.twice ? '' : '; ohne Gegenprobe'})`)) } else out.push(p.open.length ? 'Bisher nichts.' : 'Nichts, was sich belegen ließ.')

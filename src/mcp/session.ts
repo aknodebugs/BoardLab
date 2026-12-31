@@ -82,9 +82,9 @@ import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../
 import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type ExpectRun, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
 import { guidedReview, type GuidedArgs } from './guided'
-import { reviewBoard, type ReviewArgs } from './reviewBoard'
+import { newTalk, reviewBoard, type ReviewArgs } from './reviewBoard'
 import { boardText } from './bildtext'
-import { groupNetlist, textPage } from './seiten'
+import { groupNetlist, pageFit, textPage } from './seiten'
 import { planNetVolts, setNetVoltageTool, type SetNetVoltageArgs } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
@@ -878,12 +878,12 @@ export class Session {
 
   // ---------- Entwurfsprüfung ----------
   guidedReview(a: GuidedArgs) { const r = guidedReview(this.need(), a); if (r.board) this.board = r.board; return r.out }
-  /** Antworten ohne Beleg je Zeile (review_board), nur für diese Sitzung */
   /** Name des verbundenen Programms */
   client?: () => string | undefined
-  private reviewTries = new Map<string, number>()
+  /** Gespräch über review_board, nur für diese Sitzung */
+  private reviewTalk = newTalk()
   reviewBoard(a: ReviewArgs) {
-    const b = this.need(), r = reviewBoard(b, a, this.reviewTries, () => {
+    const b = this.need(), r = reviewBoard(b, a, this.reviewTalk, () => {
       const d = runDrc(b), l = drcSummary(d).filter(x => x.errors), hot = stressTest(b).probes.filter(p => p.state === 'hält nicht')
       return [l.length ? `Regelprüfung gegen ${d.fab.name}: ${l.map(x => `${x.label} ${x.errors}`).join(', ')} (Fehler, Einzelheiten mit run_drc)` : `Regelprüfung gegen ${d.fab.name}: keine Fehler`, d.openNets ? `${d.airwires.length} offene Verbindungen in ${d.openNets} Netzen` : 'Keine offene Verbindung', ...hot.slice(0, 10).map(p => `Belastungsprobe hält nicht: ${p.title}. ${p.how}`)]
     })
@@ -1370,6 +1370,11 @@ export class Session {
       // Abgleich mit den Pads der Platine (z. B. nach dem Import eines EasyEDA-Projekts mit Schaltplan)
       ...(this.board?.footprints.length ? { board_compare: compareLines(compareSchematicBoard(this.board, this.sch(), nl), 30) } : {})
     }
+  }
+  /** Netzliste in Teilen, wenn sie nicht in eine Antwort passt; ab offset nur noch die Netze */
+  netlistPage(a: { offset?: number }) {
+    const l = this.schematicNetlist(), nets = pageFit(l.nets, a.offset === undefined ? {} : { offset: a.offset, limit: 1e6 }, 'schematic_netlist')
+    return a.offset ? { nets } : { ...l, nets }
   }
   syncToBoard() {
     const b = this.need(), nl = buildNetlist(this.sch())
