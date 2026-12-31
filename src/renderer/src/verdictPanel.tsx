@@ -79,17 +79,19 @@ export type MarkSet = '' | 'kritik' | 'gutachten'
 export function OpinionCard({ run, board, onShow, marks, setMarks }: { run: VerdictRun; board: Board; onShow?(p: GutachtenPoint, spot: number): void; marks: boolean; setMarks?(on: boolean): void }) {
   const v = run.data, g = v?.opinion, at = inLayout(board); if (!v) return null
   if (!g) return <section data-help="layout-opinion"><h2>Anordnung und Verlegung</h2><p className="hint">Nicht beurteilt: Die Rechnung ist ausgefallen.</p></section>
+  // Themen ganz ohne Urteil: Sie stehen neben dem Urteil, damit „sinnvoll" nicht mehr sagt, als geprüft ist
+  const open = new Set(g.topics.filter(t => g.topics.every(o => o.topic !== t.topic || o.state === 'nicht beurteilt')).map(t => t.topic)).size
   const tone = g.verdict === 'nicht beurteilt' ? 'open' : g.verdict === 'sinnvoll' ? 'ok' : g.verdict === 'überarbeiten' ? 'error' : 'warn'
-  return <section className="opinion" data-help="layout-opinion"><h2>Anordnung und Verlegung <span className={`chip ${tone}`}>{g.verdict}</span></h2>
+  return <section className="opinion" data-help="layout-opinion"><h2>Anordnung und Verlegung <span className={`chip ${tone}`}>{g.verdict}</span>{open > 0 && <span className="chip open" title="Themen, die auf der Platine vorkommen und hier nicht beurteilt werden konnten">{open} offen</span>}</h2>
     <p>{g.text}</p>
     {g.points.length > 0 && setMarks && <label className="check line"><input type="checkbox" checked={marks} onChange={e => setMarks(e.target.checked)} />Nummern im Layout zeigen</label>}
     <ol className="crit">{g.points.map(p => <li key={p.key} className={p.level === 'wichtig' ? 'bad' : ''}>
       <button className="critnr" disabled={!onShow || !p.spots.length} title="Stelle im Layout zeigen" aria-label={`Punkt ${p.nr} im Layout zeigen`} onClick={() => onShow?.(p, 0)}>{p.nr}</button>
       <div><small>{p.part === 'anordnung' ? 'Anordnung' : 'Verlegung'} · {LEVEL[p.level]}</small><b>{p.title}</b><p>{at(p.what)}</p><p>{p.why}</p><p className="todo">Besser: {at(p.advice)}</p>
         {onShow && p.spots.length > 1 && <p className="spotrow">Stellen: {p.spots.map((s, k) => <button key={k} className="link" title={at(s.text)} onClick={() => onShow(p, k)}>{s.refs[0] || s.net || k + 1}</button>)}{p.count > p.spots.length && <span>und {p.count - p.spots.length} weitere</span>}</p>}</div></li>)}</ol>
-    {g.good.length > 0 && <details className="fold" open={!g.points.length}><summary>Gut gelöst ({g.good.length})</summary><ul className="vlist">{g.good.map(x => <li key={x}>{x}</li>)}</ul></details>}
+    {g.notJudged.length > 0 && <details className="fold" open><summary>Nicht beurteilt ({g.notJudged.length})</summary><ul className="vlist">{g.notJudged.map(x => <li key={x}>{at(x)}</li>)}</ul></details>}
+    {g.good.length > 0 && <details className="fold" open={!g.points.length && !g.notJudged.length}><summary>Gut gelöst ({g.good.length})</summary><ul className="vlist">{g.good.map(x => <li key={x}>{x}</li>)}</ul></details>}
     {g.minor.length > 0 && <details className="fold"><summary>Kleinigkeiten ({g.minor.length})</summary><ul className="vlist">{g.minor.map(x => <li key={x}>{at(x)}</li>)}</ul></details>}
-    {g.notJudged.length > 0 && <p className="hint">Nicht beurteilt: {g.notJudged.join('; ')}.</p>}
     <p className="hint">Beurteilt nach Richtwerten aus guten Platinen. Diese Punkte sperren die Bestellung nicht.</p></section>
 }
 

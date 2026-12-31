@@ -14,6 +14,8 @@ export const XTAL = { long: 8, ratio: 1.35, diff: 3 }
 export const RF = { w: 3, pad: 1, min: 1 }
 
 export const isCrystal = (f: Footprint) => !f.dnp && (/^(Y|XTAL|QZ)\d/i.test(f.ref) || /crystal|quarz|resonator/i.test(f.lib) || /^[XQ]\d/i.test(f.ref) && /crystal|quarz|xtal|\d\s*[MK]HZ/i.test(`${f.value} ${f.lib}`))
+/** Fertiger Oszillator statt Quarz: Ein Anschluss hängt an einer Versorgung. Er treibt seine Leitung selbst */
+export const isOscillator = (f: Footprint, rail: (n: number) => boolean) => f.pads.some(p => p.net > 0 && rail(p.net))
 const SIDE = /^(R|RN|C|L|FB|D|TP|JP|Y|X|XTAL|QZ)\d/i
 export interface CrystalInfo { ref: string; nets: [string, string]; /** Weg vom Quarz zum Baustein (mm) */ len: [number, number]; at: Vec2; uneven: boolean }
 /** Quarze mit beiden Wegen zum Baustein. Gesucht wird über das Bauteil: Netznamen dürfen beliebig sein. Unverlegte fehlen. */

@@ -78,7 +78,7 @@ export function opinionView(board: Board): object {
   return {
     verdict: g.verdict, text: g.text, points: g.points.map(p => ({ level: p.level, about: p.part, title: p.title, what: p.what, if_left: p.why, advice: p.advice, at: p.spots.slice(0, 3).map(s => s.at), ...(p.refs.length ? { refs: p.refs } : {}), ...(p.nets.length ? { nets: p.nets } : {}) })),
     ...(g.minor.length ? { minor: g.minor } : {}), ...(g.good.length ? { good: g.good } : {}), ...(g.notJudged.length ? { not_judged: g.notJudged } : {}),
-    note: 'Urteil über Sinn und Güte der Anordnung nach Richtwerten, sperrt nichts. Dem Nutzer auch good nennen; minor nur zusammengefasst.'
+    note: 'Urteil nach Richtwerten, sperrt nichts. Dem Nutzer good und immer auch not_judged nennen: Das ist vorhanden, aber nicht geprüft, also nicht „in Ordnung“. minor nur zusammengefasst.'
   }
 }
 /** dasselbe in wenigen Zeilen, für Antworten, die schon lang sind */

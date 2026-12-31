@@ -2,7 +2,8 @@
 // Höchstens zehn Punkte, nach Folge geordnet, jeder mit Stelle, Folge und Vorschlag. Gleichartiges ist ein Punkt („sieben Stützkondensatoren
 // weit vom Pin"), Kleinkram eine eigene kurze Liste, Geschmack kommt nicht vor. Gemessen wird mit placeMetrics, routeMetrics, hotLoop,
 // planes und autoPower; hier stehen nur die Schwellen, ab denen es sich lohnt, etwas zu sagen. Sie sind Richtwerte, geeicht an guten eigenen
-// und fremden Platinen, keine Norm. Das Gutachten sperrt nie: Ob etwas falsch ist, sagen Regelprüfung und Entwurfsprüfung.
+// und fremden Platinen, keine Norm.
+// „Sinnvoll“ und jedes Lob gibt es nur mit Nachweis; was da ist und nicht beurteilt wurde, ist genannt (nachweis.ts). Das Gutachten sperrt nie: Ob etwas falsch ist, sagen Regelprüfung und Entwurfsprüfung.
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isPin } from '../model'
 import { pointInPoly, rotate } from '../geom'
@@ -11,6 +12,7 @@ import { isAntenna, isConnector, matingSide, mouthOf, type Side } from '../desig
 import { converters } from '../design/switchNode'
 import { analyzeHotLoops, isSwitcher, LOOP_LIMITS } from '../emc/hotLoop'
 import { untidy } from '../edit/route/neat'
+import { runDrc, type DrcResult, type Violation } from '../drc'
 import { fastNets, planeCuts } from '../emc/planes'
 import { classify } from '../packages'
 import { faradOf } from '../parts/resolve'
@@ -20,9 +22,10 @@ import { autoPowers } from '../thermal/autoPower'
 import { lossOf } from '../thermal/partPower'
 import { boxesMeet, boxGap, clean, crosses, D, de, direct, mid, netInfo, padBox, r2, type Box, type NetPad, type Spot } from './common'
 import { spotNear } from './critique'
-import { placeMetrics, type DecapPlace } from './placeMetrics'
+import { NO_OWN_CAP, placeMetrics, type DecapPlace } from './placeMetrics'
 import { routeMetrics } from './routeMetrics'
-import { crystals, isCrystal, rfNear } from './signals'
+import { antennas, groundPlanes, loops, measureLines, otherChecks, supplyPaths, switching, TOPICS, type EvidenceCtx, type Measure, type Switching, type Topic, type TopicView } from './nachweis'
+import { isCrystal, isOscillator, rfNear } from './signals'
 
 /** wichtig: Funktion oder Zuverlässigkeit leiden. empfehlung: Ein erfahrener Entwickler würde es ändern. hinweis: Kleinkram, wird gesammelt */
 export type GutachtenLevel = 'wichtig' | 'empfehlung' | 'hinweis'
@@ -33,8 +36,9 @@ export interface GutachtenPoint {
   spots: Spot[]; count: number; refs: string[]; nets: string[]
 }
 export interface Gutachten {
-  verdict: 'sinnvoll' | 'mit Schwächen' | 'überarbeiten' | /** nichts Messbares gefunden, weder gut noch schlecht */ 'nicht beurteilt'; /** das Urteil in einem Satz */ text: string
-  points: GutachtenPoint[]; /** Kleinkram, je Art eine Zeile */ minor: string[]; /** was gut gelöst ist, nur Gemessenes */ good: string[]; /** was sich nicht beurteilen ließ */ notJudged: string[]
+  verdict: 'sinnvoll' | 'mit Schwächen' | 'überarbeiten' | /** es gibt offene Verbindungen: Beurteilt ist nur, was schon steht */ 'noch nicht fertig verlegt' | /** zu wenig nachweisbar, weder gut noch schlecht */ 'nicht beurteilt'; /** das Urteil in einem Satz */ text: string
+  points: GutachtenPoint[]; /** Kleinkram, je Art eine Zeile */ minor: string[]; /** was gut gelöst ist, nur Gemessenes */ good: string[]; /** was da ist und sich nicht beurteilen ließ, mit Grund */ notJudged: string[]
+  /** je Thema, das auf der Platine vorkommt: beurteilt gut, Mangel oder nicht beurteilt */ topics: TopicView[]
 }
 export const GUTACHTEN_MAX = 10
 const SPOTS = 8
@@ -60,7 +64,13 @@ const ELKO = /(^|[^A-Z])CP[-_]|ELECTROLYT|_ELEC|ELKO|(?<!UN)POLARI|RADIAL|CAP-(S
 const OUTSIDE = /USB|BARREL|DC-?(JACK|IN|00\d)|DC_?JACK|HOHLSTECK|RJ-?(45|11|12)|TERMINAL|KLEMM|KF\d|MKDS|WJ\d|DG\d{3}|DB\d{3}|SMA([^A-Z]|$)|BNC|HDMI|AUDIO|JACK|PJ-\d|CINCH|RCA|D-?SUB|XT[369]0|M12|SD_?CARD|MICROSD|TF-|SCREW/i
 const LOOSE = /PinHeader|PinSocket|Header|HDR|TestPoint|Socket_Strip|^Module:/i
 
-type Draft = Omit<GutachtenPoint, 'nr' | 'spots' | 'count' | 'refs' | 'nets'> & { spots: Spot[]; /** Zeile im Kleinkram */ small?: string; weight: number }
+type Draft = Omit<GutachtenPoint, 'nr' | 'spots' | 'count' | 'refs' | 'nets'> & { spots: Spot[]; /** Zeile im Kleinkram */ small?: string; weight: number; topic?: Topic; /** Befund einer anderen Prüfung ab Warnung: schließt „sinnvoll" aus */ veto?: true }
+/** Welcher Mangel zu welchem Thema gehört */
+const TOPIC_OF: Record<string, Topic> = {
+  reglerkondensator: 'Stützkondensatoren', stuetzkondensator: 'Stützkondensatoren', 'kondensator-allein': 'Stützkondensatoren', 'ohne-kondensator': 'Stützkondensatoren', schaltschleife: 'Schaltschleifen', quarz: 'Quarz', 'quarz-drossel': 'Quarz',
+  'stecker-innen': 'Stecker', 'stecker-klein-innen': 'Stecker', 'stecker-verbaut': 'Stecker', 'stecker-verkehrt': 'Stecker', 'fuehler-waerme': 'Wärme', 'fuehler-frage': 'Wärme', 'elko-waerme': 'Wärme', 'messung-drossel': 'Messleitungen',
+  leistungspfad: 'Versorgungswege', versorgung: 'Versorgungswege', masseebene: 'Masseflächen', hf: 'Antenne'
+}
 const num = (n: number) => ['null', 'eine', 'zwei', 'drei', 'vier', 'fünf', 'sechs', 'sieben', 'acht', 'neun', 'zehn', 'elf', 'zwölf'][n] ?? String(n)
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 const list = (l: string[], n = 4) => { const u = [...new Set(l)]; return u.length > n + 1 ? `${u.slice(0, n).join(', ')} und ${u.length - n} weitere` : u.length > 1 ? `${u.slice(0, -1).join(', ')} und ${u[u.length - 1]}` : u[0] ?? '' }
@@ -74,27 +84,53 @@ export function gutachten(board: Board): Gutachten {
   const old = cache.get(board); if (old) return old
   const out: Draft[] = [], good: string[] = [], notJudged: string[] = [], c = limitCtx(board), P = placeMetrics(board), R = routeMetrics(board), info = netInfo(board)
   const diag = Math.hypot(board.bbox.maxX - board.bbox.minX, board.bbox.maxY - board.bbox.minY), body = new Map(board.footprints.map(f => [f, bodyBox(f)] as const)), box = (f: Footprint) => body.get(f)!
-  const x: Ctx = { board, c, info, diag, box, out, good, notJudged, name: n => clean(board.nets[n]) }
+  const said: TopicView[] = [], say: Ctx['say'] = (topic, state, text) => { said.push({ topic, state, text }) }
+  const x: Ctx = { board, c, info, diag, box, out, good, notJudged, say, point: p => { out.push(p) }, name: n => clean(board.nets[n]) }
   /** Fällt eine Teilprüfung aus, gilt sie als nicht geprüft, nicht als bestanden */
   const run = (what: string, f: () => void) => { try { f() } catch { notJudged.push(`${what}: Rechnung ausgefallen`) } }
-  run('Stützkondensatoren', () => decaps(x, P)); run('Quarz', () => quartz(x)); run('Schaltregler', () => switchers(x)); run('Stecker', () => plugs(x))
-  run('Fühler und Wärme', () => heat(x)); run('Strompfad', () => powerWay(x)); run('Schutz am Stecker', () => guards(x, P)); run('Zusammengehörige Teile', () => groups(x, P, R))
+  /** Themen, die auf dieser Platine vorkommen */
+  const here = new Set<Topic>(); if (info.rails.size || P.decaps.length) here.add('Versorgungswege')
+  if (board.footprints.some(f => c.isIC(f) && f.pads.length >= 5)) here.add('Stützkondensatoren')
+  if (board.footprints.some(f => isConnector(f) && !f.dnp)) here.add('Stecker')
+  if (info.ground.size && board.footprints.length > 1) here.add('Masseflächen')
+  let drc: DrcResult | undefined; run('Regelprüfung', () => { drc = runDrc(board) })
+  const open = drc?.airwires.length ?? 0, unfinished = open > 0
+  if (drc) { const d = drc; let told: ReadonlySet<Violation> = new Set(); run('Antenne', () => { const a = antennas(x, d); told = a.told; if (a.here) here.add('Antenne') }); run('Übrige Prüfungen', () => otherChecks(x, d, told)) }
+  let S: Switching = { nets: new Set(), coils: new Set(), bridges: [] }, M: Measure = { nets: new Map(), near: new Set() }
+  run('Schaltschleifen', () => { S = switching(x); if (loops(x, S)) here.add('Schaltschleifen') })
+  run('Messleitungen', () => { M = measureLines(x, S); if (M.nets.size) here.add('Messleitungen') })
+  run('Stützkondensatoren', () => decaps(x, P)); run('Quarz', () => { if (quartz(x)) here.add('Quarz') }); run('Schaltregler', () => switchers(x)); run('Stecker', () => plugs(x))
+  run('Wärme', () => { if (heat(x)) here.add('Wärme') }); run('Strompfad', () => powerWay(x)); run('Schutz am Stecker', () => guards(x, P)); run('Zusammengehörige Teile', () => groups(x, P, R))
   run('Befestigung', () => screws(x))
-  if (R.measured) { run('Umwege', () => detours(x, R)); run('Rückstrom', () => planes(x)); run('Paare', () => pairs(x, R)); run('Versorgung', () => supply(x, R)); run('Sauberkeit', () => tidy(x, R)) } else notJudged.push('Verlegung: Es ist noch nichts verlegt')
+  const kept = good.length
+  if (R.measured) { run('Umwege', () => detours(x, R, S.nets.size ? M.nets : new Map())); run('Masseflächen', () => { planes(x); groundPlanes(x) }); run('Paare', () => pairs(x, R)); run('Versorgung', () => supply(x, R, supplyPaths(x, S, P.decaps.map(d => d.net)))); run('Sauberkeit', () => tidy(x, R)) } else if (board.footprints.length > 1) notJudged.push('Verlegung: Es ist noch nichts verlegt')
+  // Unfertig verlegt: Lob für die Verlegung gibt es erst, wenn alle Leitungen liegen
+  if (unfinished) { good.length = kept; const L = new Set<Topic>(['Versorgungswege', 'Schaltschleifen', 'Messleitungen', 'Masseflächen']); for (let i = said.length - 1; i >= 0; i--) if (said[i].state === 'gut' && L.has(said[i].topic)) said.splice(i, 1) }
+  // Je Thema ein Ausgang: Ein Mangel schlägt das Lob, und was keiner Prüfung etwas entlockt hat, ist offen
+  const topics: TopicView[] = TOPICS.flatMap((topic): TopicView[] => {
+    const bad = out.filter(p => (p.topic ?? TOPIC_OF[p.key]) === topic), l = said.filter(s => s.topic === topic), miss = l.filter(s => s.state === 'nicht beurteilt'), fine = bad.length ? [] : l.filter(s => s.state === 'gut'); if (bad.length) here.add(topic)
+    return [...bad.map((p): TopicView => ({ topic, state: 'mangel', text: p.level === 'hinweis' ? p.small ?? p.title : p.title })), ...fine, ...miss, ...(here.has(topic) && !bad.length && !l.length ? [{ topic, state: 'nicht beurteilt' as const, text: R.measured && !unfinished ? 'Hier fehlt eine Angabe, um das zu messen' : 'Dafür muss die Platine fertig verlegt sein' }] : [])]
+  })
+  good.unshift(...topics.filter(t => t.state === 'gut').map(t => t.text)); notJudged.unshift(...topics.filter(t => t.state === 'nicht beurteilt').map(t => `${t.topic}: ${t.text}`))
+  /** Themen ganz ohne Urteil */
+  const blank = TOPICS.filter(t => topics.some(v => v.topic === t) && topics.every(v => v.topic !== t || v.state === 'nicht beurteilt')), proven = TOPICS.filter(t => topics.some(v => v.topic === t && v.state === 'gut'))
   const rank = { wichtig: 0, empfehlung: 1, hinweis: 2 }
   out.sort((a, b) => rank[a.level] - rank[b.level] || b.weight - a.weight)
   const main = out.filter(p => p.level !== 'hinweis'), shown = main.slice(0, GUTACHTEN_MAX), minor = [...main.slice(GUTACHTEN_MAX), ...out.filter(p => p.level === 'hinweis')].map(p => p.small ?? p.title)
-  const points = shown.map(({ weight: _w, small: _s, spots, ...p }, i): GutachtenPoint => ({ nr: i + 1, ...p, count: spots.length, spots: spots.slice(0, SPOTS).map(s => ({ ...s, at: { x: r2(s.at.x), y: r2(s.at.y) } })), refs: [...new Set(spots.flatMap(s => s.refs))].filter(Boolean).slice(0, 12), nets: [...new Set(spots.flatMap(s => s.net ? [s.net] : []))].slice(0, 12) }))
-  const bad = points.filter(p => p.level === 'wichtig').length, some = points.length - bad
-  const verdict: Gutachten['verdict'] = bad >= 2 || bad && points.length >= 5 ? 'überarbeiten' : bad || some >= 4 ? 'mit Schwächen' : some || good.length ? 'sinnvoll' : 'nicht beurteilt'
-  const text = verdict === 'überarbeiten' ? `So würde ein erfahrener Entwickler die Platine nicht bestellen: ${num(bad)} wichtige Stelle${bad > 1 ? 'n' : ''}${some ? ` und ${num(some)} Empfehlung${some > 1 ? 'en' : ''}` : ''}.`
-    : verdict === 'mit Schwächen' ? `Im Kern brauchbar, aber ${bad ? `${num(bad)} Stelle sollte vor dem Bestellen geändert werden` : `${num(some)} Stellen lohnen eine Änderung`}${bad && some ? `, dazu ${num(some)} Empfehlung${some > 1 ? 'en' : ''}` : ''}.`
-    : some ? `Anordnung und Verlegung sind sinnvoll. ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n lohnen' : ' lohnt'} noch einen Blick.` : verdict === 'sinnvoll' ? 'Anordnung und Verlegung sind sinnvoll, nichts Wesentliches zu ändern.' : board.footprints.length ? 'Auf dieser Platine ist zu wenig messbar für ein Urteil über Anordnung und Verlegung.' : 'Noch keine Bauteile auf der Platine, also kein Urteil.'
-  const res: Gutachten = { verdict, text: R.measured || verdict === 'nicht beurteilt' ? text : text.replace('Anordnung und Verlegung sind', 'Die Anordnung ist'), points, minor, good, notJudged }
+  const points = shown.map(({ weight: _w, small: _s, topic: _t, veto: _v, spots, ...p }, i): GutachtenPoint => ({ nr: i + 1, ...p, count: spots.length, spots: spots.slice(0, SPOTS).map(s => ({ ...s, at: { x: r2(s.at.x), y: r2(s.at.y) } })), refs: [...new Set(spots.flatMap(s => s.refs))].filter(Boolean).slice(0, 12), nets: [...new Set(spots.flatMap(s => s.net ? [s.net] : []))].slice(0, 12) }))
+  const bad = points.filter(p => p.level === 'wichtig').length, some = points.length - bad, veto = main.some(p => p.veto)
+  const verdict: Gutachten['verdict'] = unfinished ? 'noch nicht fertig verlegt' : bad >= 2 || bad && points.length >= 5 ? 'überarbeiten' : bad || some >= 4 || veto ? 'mit Schwächen' : proven.length && proven.length >= blank.length ? 'sinnvoll' : 'nicht beurteilt'
+  const extra = some ? `${num(some)} Empfehlung${some > 1 ? 'en' : ''}` : '', heavy = `${num(bad)} wichtige Stelle${bad > 1 ? 'n' : ''}`, gap = blank.length ? ` Nicht beurteilt: ${list(blank, 6)}.` : ''
+  const text = verdict === 'noch nicht fertig verlegt' ? `${R.measured ? 'Noch nicht fertig verlegt' : 'Noch nicht verlegt'}: ${open === 1 ? 'Eine Verbindung ist' : `${open} Verbindungen sind`} offen.${points.length ? ` Bis hierher fallen auf: ${[bad ? heavy : '', extra].filter(Boolean).join(' und ')}.` : ' Bis hierher fällt nichts auf, ein Urteil gibt es erst danach.'}`
+    : verdict === 'überarbeiten' ? `So würde ein erfahrener Entwickler die Platine nicht bestellen: ${heavy}${extra ? ` und ${extra}` : ''}.${gap}`
+    : verdict === 'mit Schwächen' ? `${bad ? `${cap(num(bad))} Stelle sollte vor dem Bestellen geändert werden${extra ? `, dazu ${extra}` : ''}` : `${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n sollten' : ' sollte'} vor dem Bestellen angesehen werden`}.${gap}`
+    : verdict === 'sinnvoll' ? `${blank.length ? 'Soweit beurteilt, sind Anordnung und Verlegung sinnvoll' : 'Anordnung und Verlegung sind sinnvoll'}${some ? `. ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n lohnen' : ' lohnt'} noch einen Blick.` : blank.length ? '.' : ', nichts Wesentliches zu ändern.'}${gap}`
+    : !board.footprints.length ? 'Noch keine Bauteile auf der Platine, also kein Urteil.' : `Zu wenig ist nachweisbar für ein Urteil über Anordnung und Verlegung.${some ? ` ${cap(some === 1 ? 'eine' : num(some))} Stelle${some > 1 ? 'n fallen' : ' fällt'} trotzdem auf.` : ''}${gap}`
+  const res: Gutachten = { verdict, text, points, minor, good, notJudged, topics }
   cache.set(board, res); return res
 }
 
-interface Ctx { board: Board; c: LimitCtx; info: ReturnType<typeof netInfo>; diag: number; box(f: Footprint): Box; out: Draft[]; good: string[]; notJudged: string[]; name(n: number): string }
+interface Ctx extends EvidenceCtx { diag: number; out: Draft[]; good: string[]; notJudged: string[] }
 
 // ================================================================ Anordnung
 /** Freie Plätze für die ersten Kondensatoren, falls es im Umkreis welche gibt */
@@ -114,7 +150,7 @@ function ownCap(board: Board, l: DecapPlace[], all: DecapPlace[]): DecapPlace[] 
   })
 }
 const PORT = /^(P[A-K]\d|GPIO\d|IO\d|GP\d|AIN|ADC|AN\d)/i
-function decaps({ board, c, info, box, out, good, name }: Ctx, P: ReturnType<typeof placeMetrics>) {
+function decaps({ board, c, info, box, out, say, name }: Ctx, P: ReturnType<typeof placeMetrics>) {
   const power = new Set(P.powerCaps), all = P.decaps.filter(d => !power.has(d)), far = ownCap(board, all.filter(d => d.gap > LIMITS.decap), P.decaps), lost = far.filter(d => d.gap > LIMITS.decapFar), big = P.powerCaps.filter(d => d.gap > LIMITS.powerCap)
   const spot = (d: typeof all[number]): Spot => ({ at: d.at, refs: [d.cap, d.ref], net: d.net, value: r2(d.gap, 1), text: `${d.cap} liegt ${mm(d.gap)} von ${d.ref} (${d.net})` })
   // Kleiner Kondensator an einer Schiene, der bei keinem Baustein, Stecker oder Leistungsteil dieser Schiene steht: Er stützt nichts
@@ -144,11 +180,15 @@ function decaps({ board, c, info, box, out, good, name }: Ctx, P: ReturnType<typ
       what: `${l.slice(0, 3).map(d => `${d.cap} liegt ${mm(d.gap)} von ${d.ref} (${d.net})`).join(', ')}${l.length > 3 ? `, dazu ${num(l.length - 3)} weitere über ${mm(LIMITS.decap)}` : ''}. Üblich sind 1 bis 3 mm.`,
       why: 'Die Leitung bis zum Pin wirkt wie eine Spule: Der Baustein bekommt seine Stromspitze zu spät, die Versorgung bricht kurz ein. Das zeigt sich als seltener, schwer findbarer Absturz.', advice: `${one ? `${l[0].cap} neben den Versorgungspin von ${l[0].ref} setzen` : 'Je Versorgungspin einen Kondensator unmittelbar daneben setzen'}, mit eigenem Via zur Masse.${free(board, l)}`
     })
-  } else if (all.length >= 3 && !big.length && !lone.length) good.push(`Alle ${all.length} Versorgungsanschlüsse haben ihren Kondensator höchstens ${mm(Math.max(...all.map(d => d.gap), 1))} entfernt.`)
+  } else if (P.decaps.length && !big.length && !lone.length) say('Stützkondensatoren', 'gut', `${P.decaps.length === 1 ? 'Der Versorgungsanschluss hat seinen' : `${P.decaps.length === 2 ? 'Beide' : `Alle ${P.decaps.length}`} gemessenen Versorgungsanschlüsse haben ihren`} Kondensator höchstens ${mm(Math.max(...P.decaps.map(d => d.gap), 1))} entfernt.`)
+  const none = P.decapNone.worst; if (none.length) out.push({ key: 'ohne-kondensator', part: 'anordnung', level: 'hinweis', weight: 3, spots: none, title: 'Baustein ohne Stützkondensator', small: `${list(none.map(s => s.text), 3)}. Module bringen oft eigene mit, das Datenblatt sagt es`, what: '', why: '', advice: '' })
+  const seen = new Set([...P.decaps, ...none.map(s => ({ ref: s.refs[0] }))].map(d => d.ref)), blind = board.footprints.filter(f => c.isIC(f) && !f.dnp && f.pads.length >= 5 && !seen.has(f.ref) && !NO_OWN_CAP.test(c.text(f)) && !isSwitcher(f) && ![...c.roles(f).values()].some(r => /^(GND|VSS)$/i.test(r)) && !isConnector(f) && f.pads.some(p => info.rails.has(p.net)))
+  if (blind.length) say('Stützkondensatoren', 'nicht beurteilt', `${list(blind.map(f => f.ref))}: Versorgungspin nicht erkannt`)
 }
 
-function quartz({ board, info, box, out, good, name }: Ctx) {
-  const list = board.footprints.filter(f => isCrystal(f) && f.pads.some(p => p.net > 0)); if (!list.length) return
+function quartz({ board, c, info, box, out, say, name }: Ctx): boolean {
+  // Ein fertiger Oszillator hat eine Versorgung: Sein Ausgang darf lang sein, Lastkondensatoren gibt es nicht
+  const list = board.footprints.filter(f => isCrystal(f) && !isOscillator(f, n => info.rails.has(n) || (c.v(n) ?? 0) > 0) && f.pads.some(p => p.net > 0)); if (!list.length) return false
   const far: Spot[] = [], noisy: Spot[] = [], near: number[] = [], conv = converters(board)
   for (const f of list) {
     let worst: Spot | undefined
@@ -167,18 +207,19 @@ function quartz({ board, info, box, out, good, name }: Ctx) {
     key: 'quarz', part: 'anordnung', level: far[0].value > LIMITS.xtalFar ? 'wichtig' : 'empfehlung', weight: 8, spots: far, title: `Quarz ${far[0].refs[0]} zu weit vom Taktpin`, what: `${far.map(s => s.text).join('. ')}. Üblich sind wenige Millimeter.`,
     why: 'Lange Quarzleitungen bringen Streukapazität und fangen Störungen ein. Der Takt läuft daneben, oder der Baustein startet bei Kälte nicht zuverlässig.', advice: `${far[0].refs[0]} mit seinen Lastkondensatoren direkt an die Taktpins von ${far[0].refs[1]} setzen, darunter durchgehende Masse, keine fremden Bahnen.`
   })
-  else if (near.length) good.push(`${near.length === 1 ? `Der Quarz ${list[0].ref} sitzt` : 'Die Quarze sitzen'} dicht am Baustein (${mm(Math.max(...near))}).`)
+  else if (near.length) say('Quarz', 'gut', `${near.length === 1 ? `Der Quarz ${list[0].ref} sitzt` : 'Die Quarze sitzen'} dicht am Baustein (${mm(Math.max(...near))}).`)
+  if (near.length < list.length) say('Quarz', 'nicht beurteilt', near.length ? 'Nicht zu jedem Quarz ist der Taktpin bekannt' : `Zu ${list[0].ref} ist kein Baustein mit Taktpin gefunden`)
   if (noisy.length) out.push({ key: 'quarz-drossel', part: 'anordnung', level: 'empfehlung', weight: 5, spots: noisy, title: `Quarz neben einer Speicherdrossel`, what: `${noisy.map(s => s.text).join(', ')}.`, why: 'Das Streufeld der Drossel koppelt in den Takt ein: Er zittert, Funk und schnelle Schnittstellen leiden.', advice: 'Quarz und Drossel auf verschiedene Seiten des Bausteins setzen.' })
+  return true
 }
 
-function switchers({ board, out, good }: Ctx) {
+function switchers({ board, out }: Ctx) {
   const l = analyzeHotLoops(board).loops.filter(x => x.status === 'ok'), wide = l.filter(x => x.area > LOOP_LIMITS.ok).sort((a, b) => b.area - a.area)
   if (wide.length) out.push({
     key: 'schaltschleife', part: 'anordnung', level: wide[0].area > LOOP_LIMITS.bad ? 'wichtig' : 'empfehlung', weight: 8, title: `Schaltschleife von ${wide[0].ref} zu groß`, spots: wide.map(x => ({ at: x.poly[0] ?? { x: 0, y: 0 }, refs: x.parts.map(p => p.ref), value: r2(x.area, 0), text: `${x.ref}: Schleife ${de(x.area, 0)} mm²` })),
     what: `${wide.map(x => `${x.ref} mit ${x.parts.slice(1).map(p => p.ref).join(', ')} umschließt ${de(x.area, 0)} mm²`).join('; ')}. Kompakte Regler bleiben unter ${LOOP_LIMITS.good} mm².`,
     why: 'In dieser Schleife springt der Strom bei jedem Takt. Je größer sie ist, desto stärker strahlt die Platine und desto höher sind die Spannungsspitzen am Schalter.', advice: 'Eingangskondensator, Schalter und Diode so eng wie möglich zusammenrücken, erst danach die Drossel und den Rest anordnen.'
   })
-  const tight = l.filter(x => x.area <= LOOP_LIMITS.good); if (tight.length && tight.length === l.length) good.push(`Schaltregler ${list(tight.map(x => x.ref))}: Die Schaltschleife ist kompakt (${de(Math.max(...tight.map(x => x.area)), 0)} mm²).`)
 }
 
 /** Abstand eines Rechtecks zur Platinenkante in eine Richtung; 0 = ragt darüber hinaus */
@@ -201,13 +242,13 @@ function opening(f: Footprint, z: Box): Side | undefined {
   return s && s === o && (!rule || rule === s) ? s : undefined
 }
 const inside = (b: Board, p: Vec2) => !b.outline[0]?.length || pointInPoly(p.x, p.y, b.outline[0]) || p.x > b.bbox.minX - 6 && p.x < b.bbox.maxX + 6 && p.y > b.bbox.minY - 6 && p.y < b.bbox.maxY + 6
-function plugs({ board, box, out, good }: Ctx) {
+function plugs({ board, box, out, say }: Ctx) {
   const id = (f: Footprint) => `${f.lib} ${f.props.FootprintId ?? ''} ${f.value}`, cons = board.footprints.filter(f => isConnector(f) && !/^(TP|JP|SJ|FID|MP)\d/i.test(f.ref) && !f.dnp && inside(board, centre(box(f))) && f.pads.some(p => p.net > 0) && !LOOSE.test(f.lib.split(':').pop() ?? '') && !/^Module:/i.test(f.lib))
-  const inner: { s: Spot; outside: boolean }[] = [], blocked: Spot[] = [], inward: Spot[] = []; let edge = 0
+  const inner: { s: Spot; outside: boolean }[] = [], blocked: Spot[] = [], inward: Spot[] = [], blind: string[] = []; let edge = 0
   for (const f of cons) {
     const z = box(f), sides = (Object.keys(DIR) as Side[]).map(s => ({ s, d: toEdge(board, z, s) })), near = Math.min(...sides.map(x => x.d)), mouth = opening(f, z)
     if (near <= LIMITS.edge) edge++; else inner.push({ outside: OUTSIDE.test(id(f)) || f.pads.some(p => Math.max(p.drill?.d ?? 0, p.drill?.w ?? 0) >= 1.7), s: { at: centre(z), refs: [f.ref], value: r2(near, 1), text: `${f.ref} liegt ${mm(near)} von der nächsten Kante` } })
-    if (!mouth) continue
+    if (!mouth) { const k = classify(f); if (k.flat || k.kind === 'usb' || k.kind === 'terminal') blind.push(f.ref); continue }
     // Vor der Öffnung: Streifen in Steckrichtung, so breit wie der Stecker
     const d = DIR[mouth], own = sides.find(x => x.s === mouth)!.d, len = Math.min(LIMITS.mouth, own); if (len < 1) continue
     const g = 0.4 * (d.x ? z[3] - z[1] : z[2] - z[0]), m = centre(z), lane: Box = d.x ? [d.x > 0 ? z[2] : z[0] - len, m.y - g, d.x > 0 ? z[2] + len : z[0], m.y + g] : [m.x - g, d.y > 0 ? z[3] : z[1] - len, m.x + g, d.y > 0 ? z[3] + len : z[1]]
@@ -223,39 +264,47 @@ function plugs({ board, box, out, good }: Ctx) {
   if (soft.length) out.push({ key: 'stecker-klein-innen', part: 'anordnung', level: 'hinweis', weight: 2, spots: soft.map(x => x.s), title: 'Kleine Stecker im Platineninneren', small: `${list(soft.map(x => x.s.refs[0]))} ${soft.length === 1 ? 'sitzt' : 'sitzen'} im Platineninneren (${mm(Math.max(...soft.map(x => x.s.value)))} bis zur Kante). In Ordnung, wenn das Kabel im Gehäuse bleibt`, what: '', why: '', advice: '' })
   if (blocked.length) out.push({ key: 'stecker-verbaut', part: 'anordnung', level: 'wichtig', weight: 8, spots: blocked, title: `Stecker ${list(blocked.map(s => s.refs[0]))} verbaut`, what: `${blocked.map(s => s.text).join(', ')}.`, why: 'Der Gegenstecker lässt sich nicht oder nur mit Gewalt einstecken.', advice: 'Stecker an die Kante drehen oder die Teile davor wegrücken; vor der Öffnung bleibt die Länge des Gegensteckers frei.' })
   if (inward.length) out.push({ key: 'stecker-verkehrt', part: 'anordnung', level: 'empfehlung', weight: 6, spots: inward, title: `Stecker ${list(inward.map(s => s.refs[0]))} öffnet sich nach innen`, what: `${inward.map(s => s.text).join(', ')}.`, why: 'Das Kabel läuft über die Platine statt nach außen.', advice: 'Um 180° drehen. Vorher im 3D-Bild ansehen, wo die Öffnung wirklich sitzt.' })
-  if (cons.length > 1 && !inner.length && !blocked.length && !inward.length) good.push(`Alle ${cons.length} Kabelstecker sitzen an der Kante.`)
-  else if (edge >= 3 && !bad.length && !blocked.length) good.push(edge === cons.length ? `Alle ${edge} Kabelstecker sitzen an der Kante.` : `${edge} von ${cons.length} Kabelsteckern sitzen an der Kante.`)
+  if (cons.length && !bad.length && !blocked.length && !inward.length && edge) say('Stecker', 'gut', edge === cons.length ? edge === 1 ? `Der Kabelstecker ${cons[0].ref} sitzt an der Kante.` : `${edge === 2 ? 'Beide' : `Alle ${edge}`} Kabelstecker sitzen an der Kante.` : `${edge} von ${cons.length} Kabelsteckern sitzen an der Kante.`)
+  if (blind.length) say('Stecker', 'nicht beurteilt', `Steckrichtung von ${list(blind).replace('weitere', 'weiteren')}: am Footprint nicht belegt, im 3D-Bild ansehen`)
+  const rest = board.footprints.filter(f => isConnector(f) && !f.dnp && !cons.includes(f) && LOOSE.test(f.lib.split(':').pop() ?? '')); if (!cons.length && rest.length) say('Stecker', 'nicht beurteilt', `${list(rest.map(f => f.ref))}: Stiftleisten dürfen überall sitzen, der Platz fürs Gegenstück ist nicht geprüft`)
 }
 
-/** Teile mit gerechnetem Dauerverlust ab LIMITS.hot. Ohne bekannten Strom bleibt ein Teil unbekannt und zählt nicht als heiß */
-function hotParts({ board, c }: Ctx): Map<Footprint, number> {
-  const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)])), out = new Map<Footprint, number>(), by = new Map(board.footprints.map(f => [f.ref, f] as const))
-  for (const a of autoPowers({ board, pkgs, volts: c.volts, loss: lossOf(board) })) { const f = by.get(a.ref); if (f && a.how !== 'offen' && (a.w ?? 0) >= LIMITS.hot && !isConnector(f)) out.set(f, a.w!) }
-  return out
+/** Teile mit gerechnetem Dauerverlust ab LIMITS.hot; blind: Leistungsteile, deren Verlust ohne Strom offen ist – sie zählen nicht als kühl */
+function hotParts({ board, c }: Ctx): { hot: Map<Footprint, number>; blind: string[] } {
+  const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)])), hot = new Map<Footprint, number>(), blind: string[] = [], by = new Map(board.footprints.map(f => [f.ref, f] as const))
+  for (const a of autoPowers({ board, pkgs, volts: c.volts, loss: lossOf(board) })) { const f = by.get(a.ref); if (!f || isConnector(f)) continue; if (a.how === 'offen') { if (/^(Q|T|U|IC|VR|PS|REG)$/.test(prefix(f)) && f.pads.length >= 3) blind.push(f.ref) } else if ((a.w ?? 0) >= LIMITS.hot) hot.set(f, a.w!) }
+  return { hot, blind }
 }
-function heat(x: Ctx) {
-  const { board, c, box, out, good } = x, hot = hotParts(x), conv = converters(board), coils = new Set(conv.map(v => v.coil)), sw = new Set([...conv.map(v => v.ic), ...board.footprints.filter(isSwitcher)])
+/** Der Name von Teil oder Netz sagt, dass der Fühler ein warmes Teil überwachen soll: Dann gehört er genau dorthin */
+const WATCH = /(über|ueber)-?temp|over_?temp|\bOTP\b|(NTC|TEMP|TMP|T|TH|RT|PTC)_?-?(M?OS)?(FETS?|MOS|IGBT|PA|AMP|END|TRAFO|XFMR|COIL|SPULE|DROSSEL|REG|LDO|BUCK|BOOST|KK|HS|SINK|MOTOR|POWER|PWR|Q\d+|U\d+|L\d+)\b|endstufe|kühlk|kuehlk|heat_?sink|(FET|PA|SINK|DRV|BRIDGE|STAGE)_?(NTC|TEMP|TMP)/i
+/** Feuchte- und CO2-Fühler messen immer die Luft */
+const AIR = /\b(SHT|BM[EP]\d|HDC|AHT|HTU|SI70|SCD|SGP|DHT|SEN5)/i
+function heat(x: Ctx): boolean {
+  const { board, c, box, out, say, name } = x, { hot, blind } = hotParts(x), conv = converters(board), coils = new Set(conv.map(v => v.coil)), sw = new Set([...conv.map(v => v.ic), ...board.footprints.filter(isSwitcher)])
   /** Ein Schlitz dazwischen hält Wärme auf */
   const slit = (a: Vec2, b: Vec2) => board.outline.slice(1).some(l => l.some((p, i) => crosses(a, b, p, l[(i + 1) % l.length])))
-  const warm: Spot[] = [], cold: Spot[] = []; let seen = 0
+  const warm: Spot[] = [], ask: Spot[] = [], cold: Spot[] = [], watch: string[] = []; let seen = 0
   for (const f of c.parts) {
     const t = c.text(f), temp = TEMP.test(t) || COLD.test(t), fine = FINE.test(t); if (!temp && !fine || isConnector(f)) continue
-    seen++
+    seen++; const guard = WATCH.test(t) || f.pads.some(p => p.net > 0 && !x.info.ground.has(p.net) && WATCH.test(name(p.net))); if (temp && guard) { watch.push(f.ref); continue }
     for (const o of board.footprints) {
       const src = coils.has(o) || sw.has(o) || prefix(o) === 'L' && [...coils].some(k => k.ref === o.ref); if (o === f || !src && !(temp && hot.has(o))) continue
       const d = boxGap(box(f), box(o)); if (d > (temp ? LIMITS.sensor : LIMITS.sensorNear) || slit(f.at, o.at)) continue
       const s: Spot = { at: mid(f.at, o.at), refs: [f.ref, o.ref], value: r2(d, 1), text: `${f.ref} (${f.value}) ${mm(d)} neben ${o.ref}${hot.has(o) ? ` mit ${de(hot.get(o)!)} W` : coils.has(o) ? ' (Speicherdrossel)' : ' (Schaltregler)'}` }
-      if (temp) warm.push(s); else cold.push(s)
+      if (temp) (AIR.test(t) || COLD.test(t) ? warm : ask).push(s); else cold.push(s)
     }
   }
-  warm.sort((a, b) => a.value - b.value); cold.sort((a, b) => a.value - b.value)
+  warm.sort((a, b) => a.value - b.value); ask.sort((a, b) => a.value - b.value); cold.sort((a, b) => a.value - b.value)
   if (warm.length) out.push({ key: 'fuehler-waerme', part: 'anordnung', level: warm[0].value < LIMITS.sensorNear ? 'wichtig' : 'empfehlung', weight: 7, spots: warm, title: `Temperaturfühler ${list(warm.map(s => s.refs[0]), 2)} neben einer Wärmequelle`, what: `${warm.slice(0, 3).map(s => s.text).join(', ')}.`, why: 'Der Fühler misst die Platine statt der Umgebung, leicht einige Grad zu viel, und je nach Last unterschiedlich. In der Firmware lässt sich das nicht sauber herausrechnen.', advice: 'Fühler an den Rand oder in eine Ecke weit weg von Regler und Spule setzen, möglichst mit einem Frässchlitz dazwischen und ohne Kupferfläche darunter.' })
+  if (ask.length) out.push({ key: 'fuehler-frage', part: 'anordnung', level: 'empfehlung', weight: 6, spots: ask, title: `Soll ${list(ask.map(s => s.refs[0]), 2)} die Umgebung messen?`, what: `${ask.slice(0, 3).map(s => s.text).join(', ')}.`, why: 'Soll er das warme Teil überwachen, ist der Platz richtig. Soll er die Umgebung messen, zeigt er dort einige Grad zu viel.', advice: 'Für die Umgebung an den Rand setzen, weg von Regler und Spule. Überwacht er das Teil, das Netz danach benennen (z. B. NTC_FET), dann fragt das Gutachten nicht mehr.' })
   if (cold.length) out.push({ key: 'messung-drossel', part: 'anordnung', level: 'empfehlung', weight: 6, spots: cold, title: `Feine Messung ${list(cold.map(s => s.refs[0]), 2)} neben dem Schaltregler`, what: `${cold.slice(0, 3).map(s => s.text).join(', ')}.`, why: 'Streufeld und Schaltflanken koppeln in die Messleitungen ein, die letzten Stellen rauschen.', advice: 'Messbaustein und Schaltregler an entgegengesetzte Enden setzen.' })
-  if (seen && !warm.length && !cold.length && (sw.size || hot.size)) good.push('Fühler und Messbausteine haben Abstand zu Schaltreglern und warmen Teilen.')
   const dry: Spot[] = []
   for (const f of board.footprints) if (/^(C|CE)\d/i.test(f.ref) && f.pads.length === 2 && (ELKO.test(`${f.lib.split(':').pop()} ${f.value} ${f.descr ?? ''}`) && (faradOf(f) ?? 1e-5) >= 4e-6)) for (const [o, w] of hot) { const d = boxGap(box(f), box(o)); if (d < LIMITS.elko) dry.push({ at: mid(f.at, o.at), refs: [f.ref, o.ref], value: r2(w, 1), text: `${f.ref} ${mm(d)} neben ${o.ref} (${de(w)} W)` }) }
   dry.sort((a, b) => b.value - a.value)
   if (dry.length) out.push({ key: 'elko-waerme', part: 'anordnung', level: 'empfehlung', weight: 5, spots: dry, title: `Elko ${list(dry.map(s => s.refs[0]), 2)} neben einem heißen Teil`, what: `${dry.slice(0, 3).map(s => s.text).join(', ')}.`, why: 'Ein Elko trocknet mit der Wärme aus: Je 10 °C mehr halbiert sich seine Lebensdauer (Faustregel der Hersteller).', advice: `${list(dry.map(s => s.refs[0]))} einige Millimeter wegrücken oder auf die kühle Seite des Reglers setzen.` })
+  if (blind.length) say('Wärme', 'nicht beurteilt', `Verlust von ${list(blind).replace('weitere', 'weiteren')} nicht bekannt; mit dem Strom je Netz oder am Teil rechnet „Strom & Wärme“`)
+  else if ((seen || hot.size) && !warm.length && !ask.length && !cold.length && !dry.length) say('Wärme', 'gut', `${hot.size ? `Um ${list([...hot.keys()].map(f => f.ref), 3)} (${de(Math.max(...hot.values()), 1)} W)` : 'Um die Fühler'} steht nichts, was Wärme schlecht verträgt.`)
+  return seen > 0 || hot.size > 0 || blind.length > 0
 }
 
 /** Leistungspfad vom Versorgungsstecker über Sicherung, Diode, Schalter und Spule bis zum Regler: Weg der Teile gegen den direkten Weg */
@@ -371,12 +420,13 @@ function screws({ board, box, out, good }: Ctx) {
 }
 
 // ================================================================ Verlegung
-function detours({ board, info, diag, out, good, name }: Ctx, R: ReturnType<typeof routeMetrics>) {
+/** away: Messleitungen auf einer Platine mit Schaltknoten; sie dürfen dem Störer ausweichen */
+function detours({ board, info, diag, out, good, name }: Ctx, R: ReturnType<typeof routeMetrics>, away: Map<number, string>) {
   const fast = fastNets(board), sense = (n: number) => fast.has(n), least = Math.max(12, 0.12 * diag)
   // Ein Bus darf seine Teilnehmer in anderer Reihenfolge abfahren: Als Umweg zählt nur, was das ganze Netz länger macht
   const copper = new Map<number, number>(); for (const t of board.tracks) copper.set(t.net, (copper.get(t.net) ?? 0) + Math.hypot(t.a.x - t.b.x, t.a.y - t.b.y))
   const spare = (w: typeof R.ways[number]) => (info.pads.get(w.net)?.length ?? 0) <= 2 ? w.len - w.d : Math.min(w.len - w.d, (copper.get(w.net) ?? 0) - direct(board, w.net)), used = new Set<number>()
-  const l = R.ways.filter(w => w.a.f !== w.b.f && !info.rails.has(w.net) && !info.ground.has(w.net) && w.len >= 2 * w.d && w.len - w.d >= least && spare(w) >= least).sort((a, b) => spare(b) - spare(a)).filter(w => !used.has(w.net) && !!used.add(w.net))
+  const l = R.ways.filter(w => w.a.f !== w.b.f && !away.has(w.net) && !info.rails.has(w.net) && !info.ground.has(w.net) && w.len >= 2 * w.d && w.len - w.d >= least && spare(w) >= least).sort((a, b) => spare(b) - spare(a)).filter(w => !used.has(w.net) && !!used.add(w.net))
   if (!l.length) { if (R.measured >= 20 && (R.detour90.value ?? 9) <= 2) good.push('Die Leitungen laufen ohne größere Umwege.'); return }
   const extra = l.reduce((s, w) => s + w.len - w.d, 0), bad = l.filter(w => sense(w.net) || spare(w) > 0.35 * diag), spots = l.map((w): Spot => ({ at: mid(w.a.p.at, w.b.p.at), refs: [...new Set([w.a.f.ref, w.b.f.ref])], net: name(w.net), value: r2(w.len / w.d, 1), text: `${name(w.net)} von ${w.a.f.ref} nach ${w.b.f.ref}: ${mm(w.len)} statt ${mm(w.d)}` }))
   out.push({
@@ -384,12 +434,12 @@ function detours({ board, info, diag, out, good, name }: Ctx, R: ReturnType<type
     what: `${spots.slice(0, 3).map(s => s.text).join(', ')}${l.length > 3 ? `, dazu ${num(l.length - 3)} weitere` : ''}. Zusammen ${mm(extra)} mehr als der direkte Weg.`, why: 'Jeder Umweg belegt Platz, zerschneidet Masseflächen und fängt mehr Störungen auf; bei schnellen Signalen verschiebt er die Flanke.', advice: 'Diese Netze noch einmal verlegen. Steht etwas im Weg, zuerst das Teil verschieben oder einen Lagenwechsel an der Engstelle zulassen.'
   })
 }
-function planes({ board, out, good, name }: Ctx) {
+function planes({ board, out, say, name }: Ctx) {
   const pc = planeCuts(board), long = pc.cuts.filter(x => x.length >= 5), sum = pc.cuts.reduce((s, x) => s + x.length, 0), side = Math.sqrt(netInfo(board).area), rf = rfNear(board)
   const spots = long.map((x): Spot => ({ at: x.at, refs: [], net: name(x.net), layer: x.layer, value: r2(x.length, 0), text: `${name(x.net)} auf ${x.layer}, ${mm(x.length)}` }))
   if (long.length) out.push({ key: 'masseebene', part: 'verlegung', level: sum > 0.15 * side ? 'empfehlung' : 'hinweis', weight: 5 + Math.min(3, sum / side), spots, title: 'Bahnen zerschneiden die Masseebene', small: `In der Masseebene liegen ${list(spots.map(s => s.text), 3)}`, what: `${list(spots.map(s => s.text), 4)}.`, why: 'Jede Bahn in der Ebene ist ein Schlitz. Der Rückstrom der Leitungen darüber muss außen herum, das macht Schleifen und Störungen.', advice: 'Diese Bahnen auf eine Außenlage legen; wo es nicht geht, den Schlitz kurz halten und parallel zum Strom führen.' })
-  else if (pc.planes.length && !pc.cuts.length) good.push(pc.planes.length === 1 ? `Die Masseebene ${pc.planes[0]} ist nicht zerschnitten.` : `Die Masseebenen ${list(pc.planes)} sind nicht zerschnitten.`)
-  if (rf.length) out.push({ key: 'hf', part: 'verlegung', level: rf.reduce((s, x) => s + x.value, 0) > 5 ? 'empfehlung' : 'hinweis', weight: 6, spots: rf, title: 'Fremde Bahn dicht an der Antennenleitung', small: `Dicht an der HF-Leitung: ${rf[0].text}`, what: `${rf.slice(0, 2).map(s => s.text).join('; ')}.`, why: 'Sie verschiebt die Impedanz und koppelt Störungen ein: weniger Reichweite.', advice: 'Drei Bahnbreiten Abstand halten und den Zwischenraum mit Masse und Vias füllen.' })
+  else if (pc.planes.length) say('Masseflächen', 'gut', pc.cuts.length ? `In ${list(pc.planes)} liegen nur kurze Bahnstücke (zusammen ${mm(sum)}).` : pc.planes.length === 1 ? `Die Masseebene ${pc.planes[0]} ist nicht zerschnitten.` : `Die Masseebenen ${list(pc.planes)} sind nicht zerschnitten.`)
+  if (rf.length) out.push({ key: 'hf', part: 'verlegung', level: rf.reduce((s, x) => s + x.value, 0) > 5 ? 'empfehlung' : 'hinweis', weight: 6, veto: true, spots: rf, title: 'Fremde Bahn dicht an der Antennenleitung', small: `Dicht an der HF-Leitung: ${rf[0].text}`, what: `${rf.slice(0, 2).map(s => s.text).join('; ')}.`, why: 'Sie verschiebt die Impedanz und koppelt Störungen ein: weniger Reichweite.', advice: 'Drei Bahnbreiten Abstand halten und den Zwischenraum mit Masse und Vias füllen.' })
 }
 function pairs({ out, good }: Ctx, R: ReturnType<typeof routeMetrics>) {
   const fast = R.pairs.filter(p => p.fast && !p.apart), apart = fast.filter(p => p.coupled < 0.35 && Math.max(p.lenP, p.lenN) >= 12), long = fast.filter(p => !apart.includes(p) && (p.detour ?? 1) > 2 && Math.max(p.lenP, p.lenN) >= 25)
@@ -399,15 +449,16 @@ function pairs({ out, good }: Ctx, R: ReturnType<typeof routeMetrics>) {
   if (long.length) out.push({ key: 'paar-umweg', part: 'verlegung', level: 'hinweis', weight: 3, spots: long.map(p => spot(p, `${p.p}/${p.n}`)), title: 'Datenpaar mit Umweg', small: `Das Paar ${long[0].p}/${long[0].n} ist ${de(long[0].detour!)}-mal so lang wie nötig`, what: '', why: '', advice: '' })
 }
 /** Spannungsabfall einer Schiene; ohne bekannten Strom nur, wenn der Weg auch für wenig Strom zu dünn ist */
-function supply({ board, c, out, good }: Ctx, R: ReturnType<typeof routeMetrics>) {
-  const bad: { s: Spot; hard: boolean }[] = []; let n = 0
+/** told: Netze, deren Bahn schon als zu schwach für den Strom gemeldet ist */
+function supply({ board, c, out }: Ctx, R: ReturnType<typeof routeMetrics>, told: ReadonlySet<string>) {
+  const bad: { s: Spot; hard: boolean }[] = []
   for (const r of R.rails) {
-    n++; const i = board.nets.findIndex(x => clean(x) === r.net), a = c.amps(i), v = Math.abs(c.v(i) ?? 3.3) || 3.3, drop = a !== undefined ? a * r.ohm / 1000 : undefined
+    if (told.has(r.net)) continue
+    const i = board.nets.findIndex(x => clean(x) === r.net), a = c.amps(i), v = Math.abs(c.v(i) ?? 3.3) || 3.3, drop = a !== undefined ? a * r.ohm / 1000 : undefined
     if (drop !== undefined ? drop <= 0.03 * v : r.ohm < 250 * Math.max(1, v / 3.3)) continue
     bad.push({ hard: drop !== undefined && drop > 0.06 * v, s: { at: r.at, refs: [r.from.split('.')[0], r.to.split('.')[0]], net: r.net, value: r.ohm, text: `${r.net} von ${r.from.split('.')[0]} nach ${r.to.split('.')[0]}: ${de(r.ohm, 0)} mΩ, schmalste Stelle ${de(r.narrow, 2)} mm${drop !== undefined ? `, bei ${de(a!)} A fallen ${de(1000 * drop, 0)} mV ab` : ''}` } })
   }
   if (bad.length) out.push({ key: 'versorgung', part: 'verlegung', level: bad.some(b => b.hard) ? 'wichtig' : 'empfehlung', weight: 6, spots: bad.map(b => b.s), title: `Versorgung ${list(bad.map(b => b.s.net!), 3)} dünn geführt`, what: `${bad.slice(0, 3).map(b => b.s.text).join('; ')}.`, why: 'Unter Last kommt am Ende der Leitung weniger Spannung an, und die Verbraucher stören sich gegenseitig.', advice: 'Als Fläche oder breiten Stamm mit kurzen Abzweigen führen, den Lagenwechsel mit mehreren Vias.' })
-  else if (n) good.push(`Die Versorgung ist kräftig geführt (${n === 1 ? 'eine Schiene' : `${n} Schienen`} gemessen).`)
 }
 /** Unsaubere Stellen je 100 Verbindungen, ab denen es ein eigener Punkt wird */
 const MESSY = 25

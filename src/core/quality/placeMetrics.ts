@@ -38,6 +38,8 @@ export interface PlaceMetrics {
 const PROTECT = /USBLC|TVS|\bESD|SMBJ|SMAJ|SMCJ|SMF\d|PESD|TPD\dE|SP05|PRTR|SRV05|NUP\d|CDSOT|LESD|SM712|PSM712/i
 /** Bausteine, die an ihrer Versorgung keinen eigenen Kondensator brauchen */
 const NO_DECAP = /OPTO|PC8\d7|EL8\d7|LTV|MOC30|ULN2\d{3}|TL431/i
+/** Schutzbauteile, Optokoppler und Treiberfelder: kein eigener Stützkondensator nötig */
+export const NO_OWN_CAP = new RegExp(`${PROTECT.source}|${NO_DECAP.source}`, 'i')
 /** Rückführung, Freigabe und Meldeausgänge hängen oft an der Versorgung, ziehen aber keinen Strom */
 const SENSE_PIN = /^(V?FB\d?|V?SENSE|V?SNS|N?EN\w*|SHDN|ON|OFF|PG|PGOOD|MODE|SYNC|ILIM|SS|RT|ADJ|CE|OE|WP|HOLD|RESET|N?RST|BOOT\d?|A\d)$/i
 /** Portpins eines Controllers messen oder schalten eine Schiene, sie werden nicht daraus versorgt */
