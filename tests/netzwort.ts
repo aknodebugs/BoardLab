@@ -19,7 +19,7 @@ const LIVE = [
   'MOSFET 230 V', 'Eingang 12 V und Versorgung MOSFET 250 V', 'liegt am Transistor 250 V', 'MOSFET 240 V', 'IGBT 325 V', 'Elko an 400 V', 'Kondensator für 250 V', 'X2-Kondensator 250 V', 'Eingang 250 V MOSFET', 'Versorgung am MOSFET 250 V', 'an den Transistor 110 V', 'Transistorverstärker mit 120 V', '120 V Transistorverstärker', 'MOSFET-Endstufe 120 V',
   '250 V MOSFET-Endstufe', 'MOSFET 250 V Haartrockner', 'MOSFET 250 V für den Haartrockner', 'MOSFET 100 V Pumpe', 'MOSFET 100 V AC', 'MOSFET 325 V Zwischenkreis', 'MOSFET 565 V', 'Elko 450 V nach dem Gleichrichter', 'MOSFET with 120 V mains', 'MOSFET 120 V load', 'transistor for 120 V lamp', 'MOSFET 250 V, switches the heater',
   'MOSFET 120 V outlet', 'capacitor 400 V DC link', 'MOSFET 250 volts AC', 'MOSFET 250 Volt Wechselstrom', 'MOSFET 250\u00a0V~', 'MOSFET 250 V und Pumpe', 'MOSFET 250 V L1', 'Isolation 250 V zur Phase', 'Kondensator 250 V Entstörung am Netz', 'MOSFET 400 V Umrichter', 'MOSFET 250 V Boiler',
-  'MOSFET 250 V DC', 'Relais 250 V', 'Sicherung 250 V', '250 V', '120 Volt', '400/690 V', "1'000 V", '1.000,5 V', '1 050,5 V', 'Pumpe 2,5 kV', 'Relais 1,5 kV'
+  'MOSFET 250 V DC', 'Relais 250 V', 'Sicherung 250 V', '250 V', '120 Volt', '400/690 V', "1'000 V", '1.000,5 V', '1 050,5 V', 'Pumpe 2,5 kV', 'MOSFET 120 Vrms', '120 Veff', 'Relais 1,5 kV'
 ]
 const RATED = [
   'MOSFET 250 V', 'Elko 400 V 100 µF', 'Diode 400 V 1 A', 'Isolationsspannung 250 V', 'MOSFET (250 V)', '250-V-Transistor', 'Kondensator 250V 1µF', 'Optokoppler mit Isolation 400 V', 'ESD 250 V', 'Kondensatoren mit 120 V', 'Schottkydiode 120 V', 'Elko 470 µF 400 V', 'Elko 100µF/400V',
