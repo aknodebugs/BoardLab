@@ -38,7 +38,7 @@ export interface Violation {
   /** Bestückungsdruck: Bauteile, deren Bezeichner auf oder dicht an Pads steht (dort hilft „Bezeichner ordnen“) */ labels?: string[]
 }
 /** Hinweis ohne Folge für Ampel, Freigabe und Zählung */
-export interface DrcNote { kind: DrcKind; text: string; at: Vec2; layer?: string; value?: number; limit?: number }
+export interface DrcNote { kind: DrcKind; text: string; at: Vec2; layer?: string; value?: number; limit?: number; /** Bauteil, dessen Gehäuse gemeint ist */ ref?: string }
 export interface DrcResult {
   /** Hinweise zur Kenntnis: weder Fehler noch Warnung */ notes?: DrcNote[]
   /** offene Verstöße – freigegebene Warnungen (Board.waivers) stehen in `waived`, Fehler sind nie freigegeben */
@@ -317,6 +317,7 @@ export function runDrc(board: Board, rules: DesignRules = rulesOf(board)): DrcRe
   // Nur unter dem strengeren Maß der Ausgabe C: ein Hinweis für alle Netzpaare, keine Warnung
   const slim = [...strained].filter(([k, s]) => s.v.state === 'note' && !told.has(k.slice(0, k.lastIndexOf('|'))) && ![...strained].some(([o, q]) => q.v.state === 'breach' && o.slice(0, o.lastIndexOf('|')) === k.slice(0, k.lastIndexOf('|')))).map(([, s]) => s).sort((a, b) => a.v.gap / a.v.need - b.v.gap / b.v.need)
   if (slim.length) { const s = slim[0]; notes.push({ kind: 'volt', at: s.v.at, layer: s.layer, value: s.v.gap, limit: s.v.need, text: `Abstand für die Spannung je nach Ausgabe der Norm zu knapp: ${slim.length === 1 ? '' : `${slim.length} Netzpaare, am engsten `}${label(s.A)} ↔ ${label(s.B)} mit ${mm(s.v.gap)} mm bei bis zu ${Math.round(s.v.volts)} V. IPC-2221 Ausgabe A lässt unter Schutzlack ${mm(spacingFor(s.v.volts, 'B4'))} mm zu, Ausgabe C verlangt unter Lötstopplack ${mm(s.v.need)} mm (Zahl aus zweiter Hand).` }) }
+  for (const t of volts?.tight() ?? []) notes.push({ kind: 'volt', at: t.at, value: t.gap, limit: t.need, ref: fpName(t.part), text: `${fpName(t.part)}: Gehäuse selbst enger als für die Spannung nötig. Pads ${t.nets.map(netName).join(' und ')} ${mm(t.gap)} mm, bei bis zu ${Math.round(t.volts)} V ${mm(t.need)} mm (${SPACING_SOURCE}, ${COL.B4}). Bis 0,5 mm vom Pad gilt das auch für die Bahnen.` })
   // Trennstrecke über alle Lagen: Platine flach gelegt, gemeldet wird nur, was auf verschiedenen Lagen liegt (gleiche Lage steht oben)
   if (nr.some(r => r.allLayers)) {
     const L0 = board.copperLayers[0], cu = (l: string) => board.copperLayers.includes(l), one = <T extends { layer: string }>(x: T): T => cu(x.layer) ? { ...x, layer: L0 } : x
