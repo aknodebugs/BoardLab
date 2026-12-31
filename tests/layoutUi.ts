@@ -19,7 +19,7 @@ let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
 
 const pad = (num: string, x: number, y: number, net: number, layers = ['F.Cu'], o: Partial<Pad> = {}): Pad => ({ num, type: 'smd', shape: 'rect', at: { x, y }, local: { x: 0, y: 0 }, size: { x: 1, y: 1 }, rot: 0, layers, net, ...o } as Pad)
-const part = (ref: string, x: number, y: number, side: 'top' | 'bottom', pads: Pad[], o: Partial<Footprint> = {}): Footprint => ({ ref, value: '', lib: '', at: { x, y }, rot: 0, side, pads, graphics: [], texts: [], props: {}, ...o } as unknown as Footprint)
+const part = (ref: string, x: number, y: number, side: 'top' | 'bottom', pads: Pad[], o: Partial<Footprint> = {}): Footprint => ({ ref, value: '', lib: '', at: { x, y }, rot: 0, side, pads, graphics: [], localGraphics: [], texts: [], props: {}, ...o } as unknown as Footprint)
 const base = emptyBoard('Rahmen', 60, 40)
 const b: Board = { ...base, nets: ['', '/GND', '+5V', 'SIG'],
   footprints: [
