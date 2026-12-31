@@ -29,7 +29,7 @@ import { isConnector } from '../review/mate'
 import { netVoltages, regulatorNets, type NetVoltage, type RegulatorNets } from '../review/voltages'
 import { batteryModel, opModel, regRow, relayModel } from '../sim/models'
 import { rhoCu } from '../calc/copper'
-import { autoPowers, effectivePowers } from '../thermal/autoPower'
+import { autoPowers, effectivePowers, unproven } from '../thermal/autoPower'
 import { calibSettings, lossOf, partPowers } from '../thermal/partPower'
 import { defaultThermalSettings, simulateThermal } from '../thermal/solver'
 
@@ -302,7 +302,7 @@ function run(raw: Board, o: StressOptions): StressResult {
     /** Diode, durch die Versorgungsstrom fließt: am Schaltregler oder zwischen zwei Schienen. Signal- und Schutzdioden erwärmen sich nicht */
     const flows = (f: Footprint, note: string) => prefix(f) === 'D' && !isLedPart(f) && (/^(Freilauf|Ausgangs)diode von/.test(note) || c.nets(f).length === 2 && c.nets(f).every(n => (c.v(n) ?? 0) > 0))
     // Bausteine, Transistoren und Leistungsdioden ohne bekannte Verlustleistung: Solange einer fehlt, gibt es keine Entwarnung für die ganze Platine
-    const S = { group: 'Alles gleichzeitig an' as const, unit: '°C', fault: false }, big = auto.filter(a => a.how === 'offen' && c.parts.some(f => f.ref === a.ref && (c.isIC(f) || isFet(c, f) || /^(Q|T)$/.test(prefix(f)) || flows(f, a.note)))), names = (l: string[], n: number) => l.slice(0, n).join(', ') + (l.length > n ? ` und ${l.length - n} weitere` : ''), lack = big.map(a => a.ref)
+    const S = { group: 'Alles gleichzeitig an' as const, unit: '°C', fault: false }, big = auto.filter(a => unproven(a) && c.parts.some(f => f.ref === a.ref && (c.isIC(f) || isFet(c, f) || /^(Q|T)$/.test(prefix(f)) || flows(f, a.note)))), names = (l: string[], n: number) => l.slice(0, n).join(', ') + (l.length > n ? ` und ${l.length - n} weitere` : ''), lack = big.map(a => a.ref)
     const blind = (rest = '') => add({ ...S, title: `Temperatur der Platine insgesamt: ${big.length} ${big.length === 1 ? 'Bauteil' : 'Bauteile'} ohne bekannte Verlustleistung`, state: 'nicht geprüft', refs: lack, how: `${big.slice(0, 3).map(a => `${a.ref}: ${a.note.replace(/\.$/, '')}`).join('; ')}${big.length > 3 ? ` und ${big.length - 3} weitere` : ''}. ${rest}`.trim(), source: 'Wärmerechnung der Platine', missing: `Verlustleistung von ${names(lack, 12)}` })
     if (!pp.length) { if (big.length) blind(); return }
     if (!(board.bbox.maxX > board.bbox.minX) || !board.outline.length) { add({ ...S, title: 'Temperatur der Bauteile', state: 'nicht geprüft', refs: lack, how: `Zusammen ${show(pp.reduce((s, p) => s + p.power, 0), 'W')}.`, source: 'Wärmerechnung der Platine', missing: `Umriss der Platine${lack.length ? `, Verlustleistung von ${names(lack, 12)}` : ''}` }); return }

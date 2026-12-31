@@ -82,8 +82,8 @@ export function partPowers(eff: Record<string, number>, user: Record<string, num
   const by = new Map(auto.map(a => [a.ref, a]))
   return Object.entries(eff).filter(([, p]) => p > 0).map(([ref, power]): PartPower => {
     const r = resolved.get(ref), a = ref in user ? undefined : by.get(ref), b = a?.basis
-    const [pLo, pHi] = b?.lo !== undefined || b?.hi !== undefined ? [Math.min(power, b.lo ?? power), Math.max(power, b.hi ?? power)]
-      : a?.how === 'typisch' ? [power / TYP_SPREAD, power * TYP_SPREAD] : [undefined, undefined]
+    const [pLo, pHi] = !a?.vague && (b?.lo !== undefined || b?.hi !== undefined) ? [Math.min(power, b.lo ?? power), Math.max(power, b.hi ?? power)]
+      : a?.how === 'typisch' || a?.vague ? [power / TYP_SPREAD, power * TYP_SPREAD] : [undefined, undefined]
     return { ref, power, ...(r ? { rb: r.rb, uRb: r.uRb, tMax: r.tMax, ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}) } : {}), ...(pLo !== undefined ? { pLo, pHi } : {}) }
   })
 }
