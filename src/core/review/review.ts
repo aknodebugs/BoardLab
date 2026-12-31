@@ -36,10 +36,13 @@ import { THRESHOLD_INFO, thresholds } from './thresholds'
 import { PLUG_INFO, plugRules } from './plugRules'
 import { PIN_INFO, pinRules } from './pinRules'
 import { SYSTEM_INFO, systemRules } from './systemRules'
+import { INTERPLAY, INTERPLAY_INFO } from './interplay'
 export { REVIEW_BLIND, REVIEW_BLIND_TITLE, type BlindSpot } from './blind'
 
 /** Was bei der Beschaltung offen blieb, ungekürzt: Punkt mit Grund und seine Teile (guided.ts) */
 export const openPoints = new WeakMap<Board, [string, string[]][]>()
+/** Zusammenspiel-Regeln, die auf dieser Platine nichts vorfanden oder etwas offen ließen: Sie dürfen nicht unter „geprüft" stehen */
+const idleRules = new WeakMap<Board, Set<string>>()
 export interface ReviewFinding extends Finding {
   rule: string; source: string
   /** was geprüft wurde und womit verglichen wird – für jede Regel gesetzt (RULE_INFO) */
@@ -520,6 +523,8 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
   guard('Steckmodule, Lüfter, Servos und Fühler', () => plugRules(wx))
   guard('Pinfunktionen und Betriebsart', () => pinRules(wx))
   guard('Zugang zum Controller, Quarz, HF-Weg, Baugröße, Motorversorgung', () => systemRules(wx))
+  const idle = new Set<string>(INTERPLAY.map(([name]) => name)); idleRules.set(raw, idle)
+  for (const [name, rule] of INTERPLAY) guard(name, () => { const r = rule(wx); if (!r.open.length && (r.fine.length || r.found.length)) idle.delete(name) })
   // Richtung aller übrigen Dioden und LEDs, auch nach Bibliotheksregel und Bestückungsdruck
   guard('Richtung der Dioden', () => {
     const told = new Set(out.filter(f => /^(diode-polarity|series-diode|relay-diode)$/.test(f.rule)).flatMap(f => f.refs ?? [])), d = diodeRules(lc)
@@ -602,7 +607,7 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
 /** Je Regel: was verglichen wird und mit welcher Grenze; die Quelle steht am Befund */
 export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   'print-only': ['Umrisse mit Bezeichner und Kernform sowie Stromschienen im Bestückungsdruck', 'jedes davon ist auch als Bauteil angelegt'],
-  ...VALUE_INFO, ...STAGE_INFO, ...GUARD_INFO, ...THRESHOLD_INFO, ...GATE_INFO, ...PLUG_INFO, ...PIN_INFO, ...SYSTEM_INFO,
+  ...VALUE_INFO, ...STAGE_INFO, ...GUARD_INFO, ...THRESHOLD_INFO, ...GATE_INFO, ...PLUG_INFO, ...PIN_INFO, ...SYSTEM_INFO, ...INTERPLAY_INFO,
   'usbc-cc': ['Abschluss der beiden CC-Pins jeder USB-C-Buchse', 'Rd 5,1 kΩ ± 10 % je Pin nach GND, als Quelle Rp nach Tabelle, oder ein Controller'],
   'i2c-pullup': ['Widerstände von SDA und SCL zur Versorgung', 'mindestens (VDD − 0,4 V) / 3 mA; Hinweis ab 20 kΩ'],
   'led-resistor': ['Strombegrenzung der LEDs', 'Vorwiderstand vorhanden, höchstens 25 mA'],
@@ -654,6 +659,8 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   voltages: ['Spannungen der Netze', 'keine – Grundlage der anderen Prüfungen'], 'review-offen': ['Beschaltungsregeln, denen eine Angabe fehlt', 'keine – nicht geprüft']
 }
 /** Zahl der Regeln, die auf dieser Platine überhaupt etwas zu prüfen hatten – für die „ohne Befund"-Zeile. */
-export const REVIEW_RULES = ['Spannungen', 'Zugang zum Controller', 'Dämpfung am Quarz', 'HF-Weg zur Antenne', 'Versorgung der HF-Verstärker', 'Baugröße gegen Footprint', 'Kapazität am Motortreiber', 'Chip für Chip', 'ESP32-Pinregeln', 'Antennenfeld der Funkmodule', 'Relais, Motoren und Summer am Controller', 'Startpins und Beschaltung der Controller', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Versorgungspins', 'Reglertyp und Freigabe', 'Polung von LEDs und Dioden', 'Freilaufdioden an geschalteten Lasten', 'Ein- und Ausgang der Regler', 'Ladestrom', 'offene Freigabe-Eingänge', 'Bootstrap-Kondensator', 'Kanalart der MOSFETs', 'Gate-Spannung', 'Freilaufdiode an Lastklemmen', 'Z-Diode am Gate', 'Pinfunktionen des Controllers', 'Betriebsart-Pins', 'Bauform gegen Typ', 'Einstellwiderstände und Beschaltung der Regler und Lader', 'Freilaufdiode des Reglers', 'Abblockung am Baustein', 'Nennspannung im Wert gegen das bestellte Teil', 'Verlust im Dämpfungsglied', 'Bootstrap-Diode', 'Umladekondensator der Ladungspumpe', 'Ausgang an Ausgang', 'Sicherung am Netzeingang', 'Reglerausgang mit Toleranz gegen die Verbraucher', 'Einschaltschwelle am Freigabe-Eingang', 'Ansprechschwelle von Komparatoren', 'Begrenzung und Leistung der Z-Dioden', 'Optokoppler', 'Busabschluss', 'Mindestspannung der Bausteine', 'Richtung der Seriendiode', 'Drain und Source von MOSFET-Schaltern', 'Basiswiderstände', 'gekreuzte I²C-, SPI-, CAN- und serielle Leitungen', 'doppelte I²C-Adressen', 'Pull-ups an zu hoher Spannung', '1-Wire-Pull-up', 'Messwiderstand', 'Spulenspannung von Relais', 'Plus und Minus an Steckern', 'Stützkondensatoren je Netz', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen', 'Auslastung der Bauteile (Spannung, Strom, Leistung, Gate, Polung)', 'Energiepfad (Einstecken, Sicherungen, Kontakte, Rückspeisung, Verpolung, Reglerreserve)']
+export const REVIEW_RULES = [...INTERPLAY.map(([name]) => name), 'Spannungen', 'Zugang zum Controller', 'Dämpfung am Quarz', 'HF-Weg zur Antenne', 'Versorgung der HF-Verstärker', 'Baugröße gegen Footprint', 'Kapazität am Motortreiber', 'Chip für Chip', 'ESP32-Pinregeln', 'Antennenfeld der Funkmodule', 'Relais, Motoren und Summer am Controller', 'Startpins und Beschaltung der Controller', 'USB-C-Abschluss', 'I²C-Pull-ups', 'LED-Vorwiderstände', 'adressierbare LEDs', 'Quarz-Lastkondensatoren', 'Reglerkondensatoren', 'MOSFET-Gates', 'Reset/Enable', 'Anschlussbelegung', 'Versorgungspins', 'Reglertyp und Freigabe', 'Polung von LEDs und Dioden', 'Freilaufdioden an geschalteten Lasten', 'Ein- und Ausgang der Regler', 'Ladestrom', 'offene Freigabe-Eingänge', 'Bootstrap-Kondensator', 'Kanalart der MOSFETs', 'Gate-Spannung', 'Freilaufdiode an Lastklemmen', 'Z-Diode am Gate', 'Pinfunktionen des Controllers', 'Betriebsart-Pins', 'Bauform gegen Typ', 'Einstellwiderstände und Beschaltung der Regler und Lader', 'Freilaufdiode des Reglers', 'Abblockung am Baustein', 'Nennspannung im Wert gegen das bestellte Teil', 'Verlust im Dämpfungsglied', 'Bootstrap-Diode', 'Umladekondensator der Ladungspumpe', 'Ausgang an Ausgang', 'Sicherung am Netzeingang', 'Reglerausgang mit Toleranz gegen die Verbraucher', 'Einschaltschwelle am Freigabe-Eingang', 'Ansprechschwelle von Komparatoren', 'Begrenzung und Leistung der Z-Dioden', 'Optokoppler', 'Busabschluss', 'Mindestspannung der Bausteine', 'Richtung der Seriendiode', 'Drain und Source von MOSFET-Schaltern', 'Basiswiderstände', 'gekreuzte I²C-, SPI-, CAN- und serielle Leitungen', 'doppelte I²C-Adressen', 'Pull-ups an zu hoher Spannung', '1-Wire-Pull-up', 'Messwiderstand', 'Spulenspannung von Relais', 'Plus und Minus an Steckern', 'Stützkondensatoren je Netz', 'Netze mit einem Anschluss', 'MLCC-Kapazität unter Gleichspannung', 'Rückspeisung über Schutzdioden', 'Logikpegel zwischen Versorgungen', 'ESP32-ADC-Bereich', '0-Ω-Brücken und Widerstandslast', 'Schottky-Sperrstrom', 'Tantal an Steckereingängen', 'Auslastung der Bauteile (Spannung, Strom, Leistung, Gate, Polung)', 'Energiepfad (Einstecken, Sicherungen, Kontakte, Rückspeisung, Verpolung, Reglerreserve)']
+/** Regeln, die auf dieser Platine wirklich etwas geprüft haben; vor der ersten Prüfung alle */
+export const reviewedRules = (b: Board): string[] => REVIEW_RULES.filter(n => !idleRules.get(b)?.has(n))
 /** Nur geprüft, wenn dem Projekt Datenblätter zugeordnet sind (Reiter „Datenblätter“) */
 export const REVIEW_RULE_DATASHEET = 'Datenblatt-Grenzwerte (Absolute Maximum)'

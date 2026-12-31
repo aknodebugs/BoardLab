@@ -1,0 +1,25 @@
+# Kleine Umgebung zum Übersetzen der Probesketche: eigene Startdateien statt des Arduino-Kerns
+m328.name=Probe ATmega328P
+m328.build.mcu=atmega328p
+m328.build.f_cpu=16000000L
+m328.build.core=mini
+m328.build.board=PROBE_328
+m328.upload.maximum_size=32768
+m2560.name=Probe ATmega2560
+m2560.build.mcu=atmega2560
+m2560.build.f_cpu=16000000L
+m2560.build.core=mini
+m2560.build.board=PROBE_2560
+m2560.upload.maximum_size=262144
+m32u4.name=Probe ATmega32U4
+m32u4.build.mcu=atmega32u4
+m32u4.build.f_cpu=16000000L
+m32u4.build.core=mini
+m32u4.build.board=PROBE_32U4
+m32u4.upload.maximum_size=32768
+t85.name=Probe ATtiny85
+t85.build.mcu=attiny85
+t85.build.f_cpu=8000000L
+t85.build.core=mini
+t85.build.board=PROBE_T85
+t85.upload.maximum_size=8192

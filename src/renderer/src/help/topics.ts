@@ -365,7 +365,7 @@ export const TOPICS: HelpTopic[] = [
         'Sind mehrere BoardLab-Fenster offen, kennen alle dieselben Eingaben.',
         'Werte aus älteren Versionen hingen nur am Namen. BoardLab übernimmt sie einmal und bittet dich, sie zu prüfen.'
       ] },
-      { warn: 'Der **Quelltext der Firmware** kommt nicht in die Projektdatei, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). Er bleibt nur auf diesem Rechner. Wer das Projekt weitergibt, muss den Sketch getrennt mitgeben.' }
+      { warn: 'Der **Quelltext der Firmware** bleibt auf diesem Rechner, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). In die Projektdatei kommt er nur, wenn du das bei der Firmware mit dem Haken erlaubst.' }
     ],
     see: ['open', 'flow', 'measure', 'firmware']
   },
@@ -1692,24 +1692,36 @@ export const TOPICS: HelpTopic[] = [
     see: ['measure', 'circuit-sim', 'waivers', 'bringup']
   },
   {
-    id: 'firmware', title: 'Firmware: Arduino-Sketch auf der eigenen Schaltung', group: 'Prüfen und Simulieren',
-    summary: 'Der Sketch läuft im Programm selbst, schaltet die Pins der Schaltung und schreibt in den seriellen Monitor.',
+    id: 'firmware', title: 'Firmware: Sketch oder fertiges Programm auf der eigenen Schaltung', group: 'Prüfen und Simulieren',
+    summary: 'Den Controller anklicken, Code einfügen, hineinziehen oder öffnen und laufen lassen. Er schaltet die Pins der Schaltung und schreibt in den seriellen Monitor.',
     body: [
       { steps: [
-        'Im Schritt **Messen** den Bereich **Firmware** wählen.',
-        'Den Quelltext eintragen, mit **Datei laden …** holen oder das Beispiel für diese Platine nehmen.',
-        '**GPIO-Nummern prüfen**: Die Zuordnung von Nummer zu Pin muss zum Controller passen.',
+        'Im Schritt **Messen** den Controller auf der Platine anklicken. Von der **Ansicht** aus führt der Knopf **Firmware …** dorthin.',
+        'Code auf das Feld ziehen, mit Strg+V einfügen oder mit **Datei öffnen …** und **Ordner öffnen …** holen. Es darf ein einzelner Sketch sein, ein ganzer Ordner, ein Zip oder ein fertiges Programm.',
+        '**Zuordnung der Pins** ansehen: Die Nummern im Code müssen zu den Netzen der Platine passen.',
         'Laufen lassen. **Oszilloskop** und **Multimeter** zeigen Spannungen und Ströme, Taster lassen sich drücken. Der serielle Monitor zeigt die Ausgaben.'
       ] },
+      { h: 'Fertige Programme' },
+      { p: 'Ein übersetztes Programm läuft Befehl für Befehl, mit Timern, Interrupts und Registern. Unter dem Code steht, womit gerechnet wird.' },
+      { list: [
+        '**ATmega328P, ATmega2560, ATmega32U4 und ATtiny85**: `.hex` oder `.elf`. In der Arduino IDE entsteht die Datei mit **Sketch → Kompilierte Binärdatei exportieren**. Der Takt kommt vom Quarz der Platine und lässt sich eintragen.',
+        '**RP2040**: `.uf2` oder `.elf`. Der zweite Prozessorkern fehlt; startet ein Programm ihn, hält es mit einer Meldung an.',
+        '**ESP32, ESP8266 und STM32** laufen nur als Quelltext. Zu einer solchen Datei nennt BoardLab den Controller, für den sie gedacht ist.',
+        'Bausteine an I²C und SPI sind nicht nachgebildet. Das Programm bekommt dort keine Antwort, der Monitor nennt die Adresse.',
+        'Benutzt ein Programm etwas anderes, das BoardLab nicht nachbildet, steht im Monitor **Nicht nachgebildet** mit der Folge. Beim AVR sind das zum Beispiel der Analogkomparator, Input Capture und ein Wandler, den ein Timer auslöst. Was daran hängt, ist nicht geprüft.'
+      ] },
+      { p: 'Ist die Arduino IDE installiert, kann BoardLab mit ihr übersetzen: unter **Übersetzen mit** die **Arduino-Umgebung** wählen. Das geht für ATmega328P, ATmega2560 und ATmega32U4 mit den Kernen und Bibliotheken, die dort schon da sind. Nachgeladen wird nichts.' },
+      { h: 'Quelltext' },
       { p: 'Der Sketch wird gelesen und Schritt für Schritt gerechnet. Er kann rechnen und Pins schalten, aber nichts an deinem Computer verändern. Gerechnet wird mit den Zahlenregeln des Controllers: ESP32 mit 32 Bit, ATmega mit 16 Bit. `1000 * 60` läuft dort über, `1000L * 60` nicht.' },
       { list: [
         '**Unterstützt**: Felder, struct, einfache Klassen, Zeiger, `#define`, `#if`, String, printf, millis, delay, PWM, tone, pulseIn, shiftOut und attachInterrupt.',
-        '**Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Zeilennummer.',
+        '**Nicht unterstützt**: goto, union, template, Vererbung, namespace, statische Funktionen in Klassen, eigene Tasks, Hardware-Timer und direkte Register. Es erscheint eine Meldung mit Datei und Zeile. Für AVR und RP2040 hilft dann das fertige Programm.',
         'delay, millis und PWM stimmen. Die Dauer reiner Rechenbefehle ist ein Richtwert.',
         '**Analogeingang**: Ein ESP8266 misst nur bis 1,0 V, mit Teiler auf NodeMCU und D1 mini bis 3,3 V. Der ESP32 misst bis 2,45 V genau (C3 2,5 V, S3 3,1 V). Darüber erscheint ein Hinweis im Monitor.',
         '**Arbeitsspeicher**: Brauchen die Variablen mehr als drei Viertel davon, erscheint ein Hinweis. Ein ATmega328P hat nur 2048 Byte.'
       ] },
-      { warn: 'Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts. Fertige `.bin`- oder `.hex`-Dateien laufen nicht.' },
+      { warn: 'Bibliotheken sind Attrappen. Ein Sensor liefert feste Werte wie 0,00 oder 255, die im Monitor echt aussehen. WLAN und Bluetooth tun nichts.' },
+      { p: 'Die Firmware merkt sich BoardLab auf diesem Rechner. In die Projektdatei kommt sie nur mit dem Haken **mit dem Projekt speichern**, denn im Quelltext stehen oft Kennwörter.' },
       { h: 'Steckerpins einzeln einstellen' },
       { p: '**Expertenmodus: jeden Steckerpin einzeln** gibt jedem Pin eine eigene Rolle: Spannungsquelle mit Innenwiderstand, Last in Ω oder A, Signal als Rechteck oder Verbindung mit GND. Eine Pin-Einstellung gilt vor der Vorgabe des Netzes. An CC1/CC2 einer USB-C-Buchse sucht BoardLab die 5,1 kΩ gegen GND. Fehlen sie, erscheint ein Hinweis.' }
     ],
@@ -1740,11 +1752,19 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'datasheets', title: 'Datenblätter lesen und zitieren', group: 'Prüfen und Simulieren',
-    summary: 'PDF-Datenblatt lokal einlesen: Absolute-Maximum-Werte, Betriebsbedingungen, Pins und Referenzspannung mit Seite und Zitat – automatisch gelesen, immer zu prüfen.',
+    summary: 'BoardLab holt die Datenblätter der verbauten Bauteile selbst und liest Kennwerte mit Seite und Zitat – automatisch gelesen, immer zu prüfen. PDFs lassen sich auch hineinziehen.',
     body: [
-      { p: 'Im Schritt **Messen** oben auf **Datenblätter** umschalten. BoardLab liest ein PDF-Datenblatt **auf diesem Rechner** nach Textregeln – ohne KI, ohne Internet, ohne Konto. Gefunden werden die Tabelle der Absolute Maximum Ratings, die empfohlenen Betriebsbedingungen, die Pinbeschreibung, die Referenzspannung (VREF/VFB) sowie Ein-/Ausgangsspannung, Ruhestrom und Schaltfrequenz.' },
+      { p: '**Von selbst:** Nach dem Öffnen einer Platine sucht BoardLab im Hintergrund die Datenblätter – über die Adresse im Projekt, den Teilekatalog und die Seiten der Hersteller. Von selbst gehen nur Nummern hinaus, die in einem Feld für Teilenummern stehen (Hersteller- oder LCSC-Nummer), und nur an bekannte Hersteller und Händler. Ausschalten geht unter **Messen → Datenblätter** oder mit dem Schalter für alle Online-Abfragen. Geladenes gilt für alle Projekte und auch ohne Internet.' },
+      { list: [
+        '**Am Bauteil** (Schritt Ansicht, Bauteil anklicken): Stand, Herkunft und gelesene Werte. Ein Klick auf eine Zeile öffnet das Datenblatt an der Seite, auf der der Wert steht.',
+        '**Zuordnung:** Ein PDF zählt nur, wenn es das Teil oder seine Baureihe beschreibt. „erwähnt … nur nebenbei“ heißt: Die Nummer steht dort nur als Gegentyp, Nachfolger oder in einer Vergleichstabelle. „Ausführung im Datenblatt nicht gefunden“ heißt: Es kann das Blatt einer Schwesterausführung sein, darum werden keine Werte übernommen. Gilt nur eine einzelne Zeile für eine andere Ausführung, steht sie mit Grund und Seite unter „nicht übernommen“. Ein besser passendes Blatt ersetzt es von selbst, nie umgekehrt. Ein falsches Blatt lässt sich entfernen, es kommt für dieses Teil nicht wieder.',
+        '**Nicht gefunden:** Manche Seiten geben PDFs nur im Browser heraus. **Im Browser öffnen**, speichern und das PDF hineinziehen – auch mehrere oder einen ganzen Ordner, BoardLab ordnet zu.',
+        '**„Fragt nach“:** Steht am Bauteil nur eine Beschriftung oder im Projekt eine Adresse auf einem unbekannten Rechner, sendet BoardLab nichts. Ein Knopf zeigt genau, was hinausginge; erst ein Klick sucht danach. Besser ist es, die Teilenummer in der Bauteiltabelle einzutragen.',
+        '**Ohne Teilenummer** (nur „10k“) lässt sich nichts suchen. Scans ohne Text und Blätter ganzer Baureihen liefern keine Werte.'
+      ] },
+      { p: '**Auszug im Projekt:** Im Schritt **Messen** oben auf **Datenblätter** umschalten. BoardLab liest ein PDF-Datenblatt **auf diesem Rechner** nach Textregeln – ohne KI, ohne Internet, ohne Konto. Gefunden werden die Tabelle der Absolute Maximum Ratings, die empfohlenen Betriebsbedingungen, die Pinbeschreibung, die Referenzspannung (VREF/VFB) sowie Ein-/Ausgangsspannung, Ruhestrom und Schaltfrequenz.' },
       { steps: [
-        '**Teilenummer eintragen** (oder unter „Ohne Datenblatt“ ein Bauteil anklicken) und **PDF wählen …**.',
+        '**Teilenummer eintragen** (oder unter „Ohne Auszug“ ein Bauteil anklicken) und **PDF wählen …**.',
         '**Auszug ansehen:** Jede Zeile nennt Seite, Lesung (hoch, mittel, niedrig) und – per Klick – das gelesene Zitat. Mit dem Suchfeld findet man Begriffe im Datenblatt (deutsch oder englisch, Umlaute und Einheiten egal), mit „Seite ansehen“ die Originalseite.',
         '**Prüfen:** Alle Werte sind **automatisch gelesen – bitte prüfen**. Was BoardLab nicht sicher lesen kann, bleibt weg und steht unter „Hinweise“.'
       ] },

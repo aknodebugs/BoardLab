@@ -13,11 +13,20 @@
 // Knoten 0 ist Masse. Unbekannte: Knotenspannungen, dazu Zweigströme von Spannungsquellen, Induktivitäten und Reglerausgängen.
 import { VT_DEFAULT } from '../sim/netlist'
 
-export interface Wave { kind: 'dc' | 'pwm' | 'sine'; v0: number; v1: number; f: number; duty: number; tr: number }
+export interface Wave { kind: 'dc' | 'pwm' | 'sine'; v0: number; v1: number; f: number; duty: number; tr: number; /** s: Zeitpunkt, zu dem eine Periode mit v1 beginnt; ohne Angabe 0. Erst damit stehen mehrere Signale richtig zueinander (Halbbrücke, Totzeit) */ t0?: number }
 export const dc = (v: number): Wave => ({ kind: 'dc', v0: v, v1: v, f: 0, duty: 0.5, tr: 0 })
+/** Lage in der Periode, 0 bis 1 */
+const phaseAt = (w: Wave, t: number) => { const x = (t - (w.t0 ?? 0)) * w.f; return x - Math.floor(x) }
+/** Dasselbe Signal, auch in der Phase? Ein Startzeitpunkt eine ganze Periode später ist kein Unterschied */
+export function sameWave(a: Wave | null | undefined, b: Wave | null | undefined): boolean {
+  if (!a || !b || a === b) return a === b || (!a && !b)
+  if (a.kind !== b.kind || a.v0 !== b.v0 || a.v1 !== b.v1 || a.f !== b.f || a.duty !== b.duty || a.tr !== b.tr) return false
+  if (a.kind === 'dc' || a.t0 === b.t0) return true
+  const d = ((a.t0 ?? 0) - (b.t0 ?? 0)) * a.f; return Math.abs(d - Math.round(d)) < 1e-9 * a.f
+}
 export function waveAt(w: Wave, t: number): number {
   if (w.kind === 'dc' || !(w.f > 0)) return w.v1
-  const ph = (t * w.f) % 1
+  const ph = phaseAt(w, t)
   if (w.kind === 'sine') return (w.v0 + w.v1) / 2 + (w.v1 - w.v0) / 2 * Math.sin(2 * Math.PI * ph)
   const tr = Math.min(0.2, Math.max(1e-6, w.tr * w.f)), d = Math.min(1 - tr, Math.max(tr, w.duty))
   if (ph < tr) return w.v0 + (w.v1 - w.v0) * ph / tr
@@ -30,7 +39,7 @@ export function waveAt(w: Wave, t: number): number {
 export function nextEdge(w: Wave, t: number): number {
   if (w.kind !== 'pwm' || !(w.f > 0)) return Infinity
   const T = 1 / w.f, tr = Math.min(0.2, Math.max(1e-6, w.tr * w.f)), d = Math.min(1 - tr, Math.max(tr, w.duty))
-  const base = Math.floor(t / T + 1e-12) * T, ph = (t - base) / T
+  const t0 = w.t0 ?? 0, base = t0 + Math.floor((t - t0) / T + 1e-12) * T, ph = (t - base) / T
   for (const e of [tr, d, d + tr, 1]) if (e > ph + 1e-9) return base + e * T
   return base + T + tr * T
 }
@@ -227,7 +236,7 @@ export class CircuitSim {
       const s = this.src[i]
       if (e.t === 'V') {
         const a = s.wave, b = e.wave
-        if (!a || s.rs !== e.rs || (a !== b && (a.kind !== b.kind || a.v0 !== b.v0 || a.v1 !== b.v1 || a.f !== b.f || a.duty !== b.duty || a.tr !== b.tr))) r = true
+        if (!a || s.rs !== e.rs || !sameWave(a, b)) r = true
         s.wave = b; s.rs = e.rs
         vm = Math.max(vm, Math.abs(b.v0), Math.abs(b.v1))
       } else if (e.t === 'SW') { if (s.closed !== e.closed) r = true; s.closed = e.closed }
@@ -245,7 +254,7 @@ export class CircuitSim {
       if (w.kind === 'sine') h = T / 40
       else {
         const b = nextEdge(w, t); if (b < this.brk) this.brk = b
-        const m = (t + b) / 2 * w.f, ph = m - Math.floor(m), tr = Math.min(0.2, Math.max(1e-6, w.tr * w.f)), d = Math.min(1 - tr, Math.max(tr, w.duty))
+        const ph = phaseAt(w, (t + b) / 2), tr = Math.min(0.2, Math.max(1e-6, w.tr * w.f)), d = Math.min(1 - tr, Math.max(tr, w.duty))
         if (this.nonlin && w.v0 !== w.v1 && (ph < tr || (ph >= d && ph < d + tr))) h = tr * T / RAMP_PTS
       }
       if (h > 0 && (this.ramp === 0 || h < this.ramp)) this.ramp = h

@@ -19,7 +19,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 
 /** Tests mit besonderen Voraussetzungen. 'netz': Internet (LCSC, GitHub …), 'ollama': laufender Ollama-Server. */
 const NEEDS: Record<string, 'netz' | 'ollama'> = {
-  online: 'netz',
+  online: 'netz', datenblaetterNetz: 'netz',
 }
 /** Zeitgrenze je Test in Sekunden (Standard 300) */
 const TIMEOUT: Record<string, number> = { entwurf: 900, beispielwuensche: 600, gehaeuseMass: 600, gemeinsam: 600, design: 600, freerouting: 600, place: 600, score: 600, power: 600, bausteine: 600, offenePunkte: 600, sicherheit: 600, vorschlaege: 600, relais: 600, grundbibliothek: 600 }
@@ -29,9 +29,9 @@ const TIMEOUT: Record<string, number> = { entwurf: 900, beispielwuensche: 600, g
  * Er wird am Ende gesondert genannt und mit --streng als Fehler gewertet.
  */
 const MAY_SKIP: Record<string, string> = {
-  online: 'Internet', freerouting: 'Programm Freerouting', bringup: 'eigene Platinen (BOARDLAB_BRINGUP_DIR)', easyedaSchematic: 'eigene Projekte (BOARDLAB_EASYEDA_DIR)', hotLoop: 'eigene Projekte (BOARDLAB_EASYEDA_DIR)',
+  online: 'Internet', datenblaetterNetz: 'Internet', freerouting: 'Programm Freerouting', bringup: 'eigene Platinen (BOARDLAB_BRINGUP_DIR)', easyedaSchematic: 'eigene Projekte (BOARDLAB_EASYEDA_DIR)', hotLoop: 'eigene Projekte (BOARDLAB_EASYEDA_DIR)',
   datasheet: 'eigene Datenblätter (BOARDLAB_DATASHEET_DIR)', drc: 'eigene Altium-Platinen', jlcOptimize: 'JLC-Sortiment und eigene Platine', bomprice: 'JLC-Sortiment', blocks: 'JLC-Sortiment', parts: 'JLC-Sortiment',
-  step: '3D-Modelle der vollen Bibliothek', pinout: 'volle KiCad-Bibliothek', mcpb: 'Electron für Windows', mcpWire: 'Electron', models: 'Rechte für Verknüpfungen', bruecke: 'Rust unter Windows'
+  step: '3D-Modelle der vollen Bibliothek', pinout: 'volle KiCad-Bibliothek', mcpb: 'Electron für Windows', mcpWire: 'Electron', models: 'Rechte für Verknüpfungen', bruecke: 'Rust unter Windows', arduinoCli: 'Arduino IDE'
 }
 /** Diese Tests vergleichen mit der vollen Bibliothek; der Auszug im Projekt reicht ihnen nicht */
 const FULL_LIB = new Set(['pinout'])
