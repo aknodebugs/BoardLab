@@ -3,7 +3,7 @@
 import { netCurrents, trackLoads } from '../src/core/current/ampacity'
 import { farAmps, indicator, inOwnPad, smallDiode } from '../src/core/current/loadPath'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
-import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
+import { carryOver, inputsOf, withInputs } from '../src/core/easyeda/wechsel'
 import { thinTracks } from '../src/core/edit/route/pinch'
 import { ipc2221Width, runChecks } from '../src/core/checks'
 import { stressTest } from '../src/core/quality/stress'
@@ -193,6 +193,47 @@ console.log('Netzklassen, Paare und Längengruppen auf einem neuen Stand aus Eas
   ok(!all.includes('$1N5') && r.classes[0].nets.join() === '$1N6,VBUS*' && !r.diffPairs?.length && r.lengthGroups?.length === 1, 'Netz verschwunden: in keiner Klasse, keinem Paar und keiner Gruppe mehr')
   ok(['Netzklasse Leistung', 'Leitungspaar Paar', 'Längengruppe Bus', 'Längengruppe Rest'].every(t => w.lost.includes(`$1N5 (${t})`)), `und jedes Mal genannt (${w.lost.join(', ')})`)
   const nameless = withInputs(now, { layers: 2, rules: { ...rulesOf(old), diffPairs: undefined, lengthGroups: undefined, classes: [{ name: 'Leistung', nets: ['$1N7', 'GND'], current: 10 } as never] } } as never); ok(nameless.board.rules?.classes[0].nets.join() === 'GND' && nameless.lost.join() === '$1N7 (Netzklasse Leistung)', 'Vorgabe ohne gemerkte Anschlüsse: toter Name fällt weg und wird genannt')
+}
+console.log('Vorgaben überstehen neue Nummern und neue Namen')
+{
+  const NAMES = ['VBUS', 'USB_P', 'USB_N', '$1N5', 'CLK', 'PWR', '$1N8'], pins = (l: string[]) => l.map((n, k) => `${k + 1}:${n}`).join(' ')
+  // je Netz drei bis vier Anschlüsse; alle Teile an eigenem Platz
+  const mk = (): Board => { const b = schaltung([['U1', 'MCU', 'QFN-8', pins([...NAMES, 'GND'])], ...NAMES.flatMap((n, k): P[] => [[`R${k + 1}`, '1k', R6, `1:${n} 2:${NAMES[(k + 1) % NAMES.length]}`]]), ['J1', 'K', 'TB', pins(['VBUS', 'GND'])]]); b.footprints.forEach((f, k) => move(f, 7 * k, 3 * (k % 5))); return b }
+  const set = (b: Board): Board => ({ ...b, netVolts: { VBUS: { min: 5, nom: 5, max: 5, source: 'nutzer' }, PWR: { min: 48, nom: 48, max: 48, source: 'nutzer' }, $1N5: { min: 12, nom: 12, max: 12, source: 'nutzer' } }, rules: { ...rulesOf(b), netCurrent: { VBUS: 2, $1N8: 3 }, classes: [{ name: 'Leistung', nets: ['VBUS', 'PWR', '$1N5', 'V*'] } as never, { name: 'HF', nets: ['USB_P', 'USB_N'] } as never], diffPairs: [{ name: 'USB', p: 'USB_P', n: 'USB_N', gap: 0.2 }], lengthGroups: [{ name: 'Bus', nets: ['CLK', 'USB_P'], tol: 1 }] } })
+  const rename = (b: Board, m: Record<string, string>): Board => ({ ...b, nets: b.nets.map(n => m[n] ?? n) }), refs = (b: Board, m: Record<string, string>): Board => ({ ...b, footprints: b.footprints.map(f => ({ ...f, ref: m[f.ref] ?? f.ref })) }), J = <T,>(x: T): T => JSON.parse(JSON.stringify(x)) as T
+  /** jede Vorgabe als „Art Wert → Netz"; Namen durch m übersetzt */
+  const facts = (b: Pick<Board, 'netVolts' | 'rules'>, m: (n: string) => string = n => n): string[] => { const r = b.rules; return [...Object.entries(b.netVolts ?? {}).map(([n, v]) => `V ${v.nom} ${m(n)}`), ...Object.entries(r?.netCurrent ?? {}).map(([n, v]) => `A ${v} ${m(n)}`), ...(r?.classes ?? []).flatMap(c => c.nets.map(n => `K ${c.name} ${m(n)}`)), ...(r?.diffPairs ?? []).map(p => `P ${m(p.p)} ${m(p.n)}`), ...(r?.lengthGroups ?? []).flatMap(g => g.nets.map(n => `G ${g.name} ${m(n)}`))].sort() }
+  const b0 = mk(), set0 = set(b0), i0 = J(inputsOf(set0, b0)!), all = facts(set0), eq = (a: string[], b: string[]) => a.join() === b.join(), RN = Object.fromEntries(b0.footprints.map(f => [f.ref, f.ref.replace(/(\d)$/, '1$1')]))
+  const w1 = withInputs(refs(mk(), RN), i0); ok(eq(facts(w1.board), all) && !w1.lost.length && !w1.waiting, `alle Teile neu nummeriert, Namen gleich: alles gilt weiter ${w1.lost.join()}`)
+  const away = refs(mk(), RN); away.footprints.forEach((f, k) => move(f, 60 - 5 * k, 40)); const w2 = withInputs(away, i0); ok(['VBUS', 'PWR'].every(n => w2.board.netVolts?.[n]) && w2.board.rules!.diffPairs!.length === 1 && w2.lost.every(t => t.startsWith('$')) && w2.waiting?.netVolts?.$1N5, 'neu nummeriert und umgestellt: selbst vergebene Namen gelten, $1N5 wird genannt und zurückgelegt')
+  const N2: Record<string, string> = { VBUS: 'VIN', USB_P: 'D+', USB_N: 'D-', $1N5: '$1N9', PWR: 'HV' }, w3 = withInputs(refs(rename(mk(), N2), RN), i0); ok(eq(facts(w3.board), facts(set0, n => N2[n] ?? n)) && w3.renamed.includes('VBUS → VIN') && !w3.lost.length, 'umbenannt und neu nummeriert zugleich: am Platz erkannt, die Wanderung steht da')
+  const lose = rename(mk(), { PWR: 'X1', USB_N: 'X2' }); lose.footprints = lose.footprints.map((f, k) => ({ ...f, ref: `T${k}`, at: { x: 100 + k, y: 9 } })); const w4 = withInputs(lose, i0), again = withInputs(mk(), J({ ...inputsOf(w4.board, lose, i0)!, waiting: w4.waiting }))
+  ok(w4.lost.includes('PWR (48 V)') && w4.waiting?.netVolts?.PWR?.nom === 48 && !w4.board.netVolts?.PWR, `nicht mehr zu erkennen: genannt und zurückgelegt (${w4.lost.length})`); ok(eq(facts(again.board), all) && again.back.includes('PWR (48 V)') && !again.waiting, `Netz wieder da: gilt von selbst wieder (${again.back.length})`)
+  const split = mk(), nn = split.nets.push('VBUS_F') - 1; split.footprints.filter(f => /U1|R1|J1/.test(f.ref)).forEach(f => f.pads.forEach(p => { if (split.nets[p.net] === 'VBUS') p.net = nn })); ok(withInputs(split, i0).board.netVolts?.VBUS?.nom === 5, 'Netz geteilt: der Name behält die Vorgabe')
+  const one = mk(), pw = one.nets.indexOf('PWR'), vb = one.nets.indexOf('VBUS'); one.footprints.forEach(f => f.pads.forEach(p => { if (p.net === vb) p.net = pw })); one.nets[vb] = 'WEG'; const w5 = withInputs(one, i0), apart = withInputs(mk(), J({ ...inputsOf(w5.board, one, i0)!, waiting: w5.waiting }))
+  ok(w5.board.netVolts?.PWR?.nom === 48 && w5.merged.length === 1 && w5.waiting?.netVolts?.VBUS?.nom === 5 && withInputs(one, J({ ...inputsOf(w5.board, one, i0)!, waiting: w5.waiting })).merged.length === 1, 'zusammengelegt: der höhere Wert gilt, der andere bleibt zurückgelegt und wird weiter genannt'); ok(all.every(f => facts(apart.board).includes(f)), `wieder getrennt: alle Vorgaben wieder an ihrem Netz ${all.filter(f => !facts(apart.board).includes(f)).join()}`)
+  const l4 = withInputs(mk(), { copperThickness: { 'F.Cu': 0.07 }, layers: 4 }); ok(l4.lost.join() === 'Lagenaufbau für 4 Lagen' && l4.waiting?.layers === 4, 'andere Lagenzahl: Der Aufbau wird genannt und zurückgelegt')
+  const here = carryOver(set0, { ...refs(rename(mk(), N2), RN), rules: undefined }, b0); ok(eq(facts(here), facts(set0, n => N2[n] ?? n)), 'in derselben Sitzung umbenannt und neu nummeriert: ebenso')
+
+  // Zufall: mehrere Runden aus Umnummern, Umbenennen, Verschieben, Entfernen. wer[k] = heutiger Name des Netzes k
+  let seed = 11; const rnd = (n: number) => { seed = seed * 48271 % 2147483647; return seed % n }, shuffle = <T,>(l: T[]) => { const o = [...l]; for (let k = o.length - 1; k > 0; k--) { const j = rnd(k + 1); [o[k], o[j]] = [o[j], o[k]] } return o }
+  let wrong = 0, dropped = 0, missed = 0, runs = 0, why = ''
+  for (let t = 0; t < 400; t++) {
+    let i: ReturnType<typeof inputsOf> = J(i0), now = mk(), who = new Map(NAMES.map(n => [n, n]))
+    for (let round = 0; round < 4; round++) {
+      const kind = rnd(6), moveAll = kind === 5; let must = true
+      if (kind !== 0) { const l = now.footprints.map(f => f.ref), r = rnd(2) ? shuffle(l) : l.map((x, k) => `${x[0]}${100 * (round + 1) + k}`); now = refs(now, Object.fromEntries(l.map((x, k) => [x, r[k]]))) }
+      if (kind !== 1 && kind !== 5) { const m: Record<string, string> = {}, d = shuffle([1, 2, 3, 4, 5, 6, 7, 8, 9]); for (const [k, n] of [...who.values()].entries()) if (n.startsWith('$')) m[n] = `$1N${d[k]}`; else if (kind > 1 && !rnd(3)) m[n] = `NEU_${t}_${round}_${k}`; now = rename(now, m); who = new Map([...who].map(([k, n]) => [k, m[n] ?? n])) }
+      if (moveAll) { now = { ...now, footprints: now.footprints.map(f => ({ ...f, at: { x: f.at.x + 31, y: f.at.y + round + 1 } })) }; must = false }
+      const base = { ...now, rules: undefined }, w = withInputs(base, i), got = facts(w.board), want = facts(set0, n => who.get(n) ?? n), held = facts({ netVolts: w.waiting?.netVolts, rules: w.waiting?.rules } as never)
+      runs++; const bad = got.filter(f => !want.includes(f)), gone = want.length - got.length - held.length
+      // $-Namen sind nach Umnummern und Verschieben zugleich nicht zu erkennen; nur dann darf eine Vorgabe falsch liegen, und nur an einem $-Netz
+      if (bad.some(f => must || !/\$/.test(f))) { wrong++; why ||= `${t}/${round}/${kind}: ${bad.join()}` } if (gone > 0) { dropped++; why ||= `${t}/${round}/${kind}: ${gone} fehlen` } if (must && !i?.waiting && w.waiting) { missed++; why ||= `${t}/${round}/${kind}: ${w.lost.join()}` }
+      if (bad.length || w.waiting) break
+      i = J({ ...inputsOf(w.board, base, i)!, ...(w.waiting ? { waiting: w.waiting } : {}) })
+    }
+  }
+  ok(!wrong && !dropped && !missed, `${runs} zufällige Umnummerierungen und Umbenennungen: keine Vorgabe am falschen Netz (${wrong}), keine verschwunden (${dropped}), keine unnötig zurückgelegt (${missed}) ${why}`)
 }
 console.log('Kleiner Verbraucher an einem großen Netz')
 {

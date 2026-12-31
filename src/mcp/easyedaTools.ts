@@ -7,7 +7,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSy
 import { tmpdir } from 'node:os'
 import { basename, dirname, extname, join, normalize } from 'node:path'
 import { z } from 'zod'
-import { allChanges, arcsFor, compareRounds, copperFor, cutOff, drcPoints, ercPoints, fromEasy, carryOver, inputsOf, withInputs, keepBuild, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type EasyDrc, type EasyErc, type EasyPart, type Inputs, type Point, type Round } from '../core/easyeda/wechsel'
+import { allChanges, arcsFor, compareRounds, copperFor, cutOff, drcPoints, ercPoints, fromEasy, carryOver, inputsOf, withInputs, keepBuild, keepOwn, looseTerminals, mil, movedParts, otherChanges, ownChanges, polyFor, sameBoard, sameLayout, toEasy, type Restored, type EasyDrc, type EasyErc, type EasyPart, type Inputs, type Point, type Round } from '../core/easyeda/wechsel'
 import { pruneLoose } from '../core/edit/route/tidy'
 import { pairKind } from '../core/edit/pairKinds'
 import { badNets, checkWish, closeGaps, copperChange, copperNets, dropSnaps, easeCopper, editCopper, joinPlanes, noteForEasy, padVias, planeLayer, planeNets, skewNets, stepForEasy, unswapLayers, widenTracks, type CopperEdit } from '../core/easyeda/kupfer'
@@ -95,9 +95,12 @@ class Wechsel {
     const p = this.pulled, m = this.link; if (this.reading || !p || !m || !this.own(m.path) || p.told === b) return
     const was = p.told ?? p.shown; p.told = b
     if ((['netVolts', 'stackup', 'copperThickness', 'thickness', 'pairTargets', 'judged', 'rules'] as const).every(k => was[k] === b[k])) return
-    const i = inputsOf(b, p.base); if (JSON.stringify(i) === JSON.stringify(m.inputs)) return
+    const i = this.withWaiting(inputsOf(b, p.base, m.inputs), m); if (JSON.stringify(i) === JSON.stringify(m.inputs)) return
     m.inputs = i; this.remember()
   }
+
+  /** Vorgaben ohne erkennbares Netz bleiben bei den gespeicherten, auch wenn sich daneben etwas ändert */
+  private withWaiting(i: Inputs | undefined, m: Memo): Inputs | undefined { const w = m.inputs?.waiting; return w ? { ...i, waiting: w } : i }
 
   /** Platine, deren Stand gerade im BoardLab-Projekt steht: Ein EasyEDA-Projekt kann zwei enthalten */
   private loaded: { docs: number; path: string; board?: string } | null = null
@@ -391,19 +394,30 @@ class Wechsel {
   /** Vorgaben aus einer früheren Sitzung, die beim letzten Lesen dazukamen */
   private restored: string[] = []
   /** gespeicherte Vorgaben, deren Netz es nicht mehr gibt */
-  private lost: string[] = []; private merged: string[] = []
+  private lost: string[] = []; private merged: string[] = []; /** auf umbenannte Netze gewandert */ private renamed: string[] = []; /** vorher zurückgelegt, gilt wieder */ private back: string[] = []
   /** Stand aus EasyEDA lesen und ins offene Projekt übernehmen */
   private load(m: Memo, state: string): Board {
     const s = this.s, base = loadBoardFile(m.path, m.board), file = this.own(m.path)
     // Eigene Angaben (Lagenaufbau, Freigaben, Messwerte) gehören zu einer Platine: nicht auf die zweite im selben Projekt übertragen
     const here = file && (this.loaded?.docs === s.docs ? this.loaded.board === m.board : !m.board || sameBoard(s.board!, base))
-    this.reading = true; this.restored = []; this.lost = []; this.merged = []
+    this.reading = true; this.restored = []; this.lost = []; this.merged = []; this.renamed = []; this.back = []
     try {
-      if (here) s.board = carryOver(s.board!, base, this.pulled?.base)
-      else { s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) }); const w = withInputs(s.board!, m.inputs); if (w.said.length) s.adopt(w.board); this.restored = w.said; this.lost = w.lost; this.merged = w.merged }
+      if (here) {
+        s.board = carryOver(s.board!, base, this.pulled?.base)
+        // Zurückgelegtes bei jedem Stand neu versuchen: Das Netz kann wieder da sein
+        if (m.inputs?.waiting) this.take(m, withInputs(s.board!, { waiting: m.inputs.waiting }), false)
+      }
+      else { s.openProject({ path: m.path, ...(m.board ? { board: m.board } : {}) }); this.take(m, withInputs(s.board!, m.inputs), true) }
     } finally { this.reading = false }
     this.loaded = { docs: s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base, shown: s.board!, state }; s.read = base; m.state = state
+    // Namen und Plätze von heute merken, sonst fände die nächste Sitzung nach einer zweiten Umbenennung nichts mehr
+    if (m.inputs) m.inputs = this.withWaiting(inputsOf(s.board!, base, m.inputs), m)
     return s.board!
+  }
+  private take(m: Memo, w: Restored, first: boolean) {
+    if (w.said.length) { if (first) this.s.adopt(w.board); else this.s.board = w.board }
+    if (first) this.restored = w.said; this.lost = w.lost; this.merged = w.merged; this.renamed = w.renamed; this.back = w.back
+    if (m.inputs) { const { waiting: _, ...rest } = m.inputs; m.inputs = w.waiting ? { ...rest, waiting: w.waiting } : rest }
   }
   /** Was in EasyEDA zu ändern ist: die Layoutkritik mit ihren Aufrufen, übersetzt für easyeda_board */
   private fixes(b: Board): object[] {
@@ -441,7 +455,7 @@ class Wechsel {
     }
   }
 
-  async check(a: { limit?: number; discard?: boolean; boards?: number; model?: string }) {
+  async check(a: { limit?: number; discard?: boolean; drop_waiting?: boolean; boards?: number; model?: string }) {
     const m = this.need(), lim = Math.min(a.limit ?? 12, 60), own = this.unsent(m)
     if (own.length && !a.discard) throw new Error(`In BoardLab gibt es Änderungen, die noch nicht in EasyEDA sind: ${own.slice(0, 5).join('; ')}${own.length > 5 ? ' …' : ''}. ${this.free ? 'Zuerst easyeda_push (Lage, Kupfer und neue Flächen), oder' : 'Gewollte Änderungen mit easyeda_board und easyeda_schematic in EasyEDA anlegen, dann'} mit discard true verwerfen.`)
     return this.at(async (e, id) => {
@@ -449,6 +463,7 @@ class Wechsel {
       const state = await settled(m.path)
       // Halb geschrieben gelesen: Als Runde gezählt, sähe Fehlendes wie behoben aus
       const half = cutOff(loadBoardFile(m.path, m.board)); if (half && m.round && !m.half && m.torn !== state) { m.torn = state; this.remember(); throw new Error('Die Platinendatei ist unvollständig, vermutlich schreibt EasyEDA sie gerade. Nichts gezählt. In ein paar Sekunden noch einmal prüfen; bleibt es so, das Projekt in EasyEDA speichern.') }
+      if (a.drop_waiting && m.inputs?.waiting) { const { waiting: _, ...rest } = m.inputs; m.inputs = Object.keys(rest).length ? rest : undefined }
       const b = this.load(m, state), cut = r.drc ? await this.verified(e, m, b, r.drc, r.drcTotal ?? r.drc.length) : null; if (cut) { r.drc = cut.drc; r.drcTotal = cut.total }
       if (half) r.notes.push('Die Platinendatei ist teilweise beschädigt. Was fehlt, ist nicht geprüft')
       if (r.drc && (r.drcTotal ?? 0) > r.drc.length) r.notes.push(`Platinenprüfung von EasyEDA: nur ${r.drc.length} von ${r.drcTotal} Meldungen ausgewertet. Zuerst diese beheben, dann noch einmal prüfen`)
@@ -469,7 +484,7 @@ class Wechsel {
       const fixes = !errors && !unchecked.length && run.verdict === 'bestellfertig' ? [] : this.fixes(b)
       const final = !errors && !unchecked.length && run.verdict === 'bestellfertig'
       return {
-        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.lost.length ? { not_restored: `Nicht übernommen, das Netz ist nicht mehr zu erkennen: ${this.lost.join(', ')}. Mit dem Nutzer klären und am heutigen Netz neu eintragen.` } : {}), ...(this.merged.length ? { conflict: `Widersprüchliche Vorgaben: ${this.merged.join('; ')}. Sind die Netze absichtlich verbunden? Sonst ist es ein Kurzschluss. Mit dem Nutzer klären und den richtigen Wert eintragen.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(b.tracks.length ? { layout_opinion: opinionLines(b) } : {}), ...(stock ? { stock } : {}),
+        round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.renamed.length ? { renamed: `Vorgaben sind mit ihrem Netz gewandert: ${this.renamed.slice(0, 20).join(', ')}${this.renamed.length > 20 ? ' …' : ''}. Stimmt das nicht, am richtigen Netz neu eintragen.` } : {}), ...(this.back.length ? { back: `Zurückgelegte Vorgaben gelten wieder: ${this.back.join(', ')}.` } : {}), ...(this.lost.length ? { not_restored: `Zurückgelegt, nicht gelöscht: ${this.lost.join(', ')}. Das Netz ist nicht mehr zu erkennen, oder die Lagenzahl ist eine andere. Taucht es wieder auf, gilt die Vorgabe von selbst wieder. Sonst mit dem Nutzer klären, am heutigen Netz neu eintragen und danach easyeda_check mit drop_waiting: true.` } : {}), ...(this.merged.length ? { conflict: `Widersprüchliche Vorgaben: ${this.merged.join('; ')}. Sind die Netze absichtlich verbunden? Sonst ist es ein Kurzschluss. Mit dem Nutzer klären und den richtigen Wert eintragen; der andere bleibt zurückgelegt, bis die Netze wieder getrennt sind oder easyeda_check mit drop_waiting: true ihn verwirft.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(b.tracks.length ? { layout_opinion: opinionLines(b) } : {}), ...(stock ? { stock } : {}),
         ...(first ? {} : { fixed: c.fixed.slice(0, 20), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
         ...(first ? {} : { still_open: view(c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }),
         ...(run.blockers?.length ? { blockers: run.blockers } : {}), ...(run.open_points?.length ? { open_points: run.open_points } : {}), ...(unchecked.length ? { not_checked: unchecked } : {}), ...(fixes.length ? { fixes } : {}), ...(r.drcTotal && r.drcTotal > 300 ? { easyeda_total: r.drcTotal } : {}),
@@ -542,7 +557,7 @@ export function registerEasyTools(tool: ToolFn, s: Session) {
     remove: z.array(z.object({ net: z.string(), layer: z.string().optional(), at: z.tuple([xy, xy]).optional(), area: z.object({ x: xy, y: xy, width: z.number().positive(), height: z.number().positive() }).strict().optional() }).strict()).max(100).optional().describe('▸Bahnen und Vias eines Netzes entfernen {net, layer, at, area}¦: alle, am Punkt at oder ganz im Rechteck area')
   }, a => w.board(a as Parameters<Wechsel['board']>[0]), 'files')
   tool('easyeda_check', 'Stand aus EasyEDA holen, in beiden Programmen prüfen, mit der letzten Runde vergleichen: fixed, new, still_open; fixes = Änderungen für EasyEDA.¦ Danach ist die Platine in BoardLab offen; view_board, run_drc, design_review und alle prüfenden Werkzeuge arbeiten mit ihr; geändert wird sie in EasyEDA. Eigene Angaben aus BoardLab (Netzklassen, Lagenaufbau, Freigaben, Gehäuse) bleiben erhalten.', {
-    limit: z.number().int().min(1).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12, mehr als 60 zählt als 60'), model: z.string().max(40).optional().describe('¦dein Modellname, für den Verlauf im Fenster'), discard: z.boolean().optional().describe('Eigenes verwerfen¦, das nur in BoardLab steht'), boards: z.number().int().min(1).max(100000).optional().describe('Bestand bei JLCPCB für so viele Platinen')
+    limit: z.number().int().min(1).optional().describe('¦höchstens so viele Befunde je Liste, Standard 12, mehr als 60 zählt als 60'), model: z.string().max(40).optional().describe('¦dein Modellname, für den Verlauf im Fenster'), discard: z.boolean().optional().describe('Eigenes verwerfen¦, das nur in BoardLab steht'), drop_waiting: z.boolean().optional().describe('¦zurückgelegte Vorgaben (not_restored, conflict) endgültig verwerfen, nur auf Wunsch des Nutzers'), boards: z.number().int().min(1).max(100000).optional().describe('Bestand bei JLCPCB für so viele Platinen')
   }, a => w.check(a))
   tool('easyeda_push', 'Nur auf ausdrücklichen Wunsch: Anordnung und Kupfer aus BoardLab nach EasyEDA übertragen.¦ Braucht easyeda_project open mit boardlab_edits. Schaltplan, Netze und Bauteile selbst ändert nur easyeda_schematic. In EasyEDA ist es ein Rückgängig-Schritt. Wurde dort inzwischen etwas geändert, überträgt BoardLab nichts und sagt es. Umriss, Texte, Löcher und neue Teile gehen nicht mit; auch das sagt es vorher. In EasyEDA gesperrte Bahnen bleiben stehen.', {
     what: z.array(z.enum(['placement', 'copper'])).min(1).optional().describe('¦Standard: beides'), force: z.boolean().optional().describe('¦Änderungen in EasyEDA überschreiben, nur wenn der Nutzer es will'), discard: z.boolean().optional().describe('¦verwerfen, was nicht nach EasyEDA geht')

@@ -206,6 +206,15 @@ rl.on('close', () => process.exit(0))`)
       const a = await fresh(); ok(/1 Spannung, 1 Strom.*Lagenaufbau/.test(a.said) && a.s2.board!.netVolts?.[net]?.nom === 24 && a.s2.board!.rules?.netCurrent?.[net] === 3 && a.s2.board!.copperThickness['F.Cu'] === 0.07, 'neue Sitzung: Spannung, Strom und Lagenaufbau sind wieder da: ' + a.said)
       ok(a.s2.untouched(a.s2.board!), 'und gelten nicht als ungespeicherte Änderung')
       s.setNetVoltage({ net }); s.setNetCurrent({ net }); s.setStackup({ outer_um: 35 }); const c = await fresh(); ok(!c.s2.board!.netVolts?.[net] && !/Spannung|Strom/.test(c.said), 'gelöschte Vorgaben bleiben gelöscht')
+      {
+        // Ein Netz ist nicht mehr zu finden: Die Vorgabe liegt sichtbar zurück, übersteht andere Änderungen und geht nur auf Wunsch weg
+        const { dirOf } = await import('../src/easyeda/stand'), files = () => readdirSync(dirOf(path)).filter(f => /^stand.*json$/.test(f)).map(f => join(dirOf(path), f)), held = () => (JSON.parse(readFileSync(join(dirOf(path), 'stand.json'), 'utf8')) as { inputs?: { waiting?: { netVolts?: Record<string, { nom: number }> } } }).inputs?.waiting?.netVolts?.TOT?.nom
+        const keep = files().map(f => [f, readFileSync(f, 'utf8')] as const); for (const [f, t] of keep) writeFileSync(f, JSON.stringify({ ...JSON.parse(t), inputs: { netVolts: { TOT: { min: 33, nom: 33, max: 33, source: 'nutzer' } }, pins: { TOT: ['X9.1'] } } }))
+        const open = async () => { const t = new Map<string, (a: never) => unknown>(), s2 = new Session(); registerEasyTools(reg(t), s2); await t.get('easyeda_project')!({ action: 'open', path } as never); return { s2, check: async (o = {}) => await t.get('easyeda_check')!(o as never) as { not_restored?: string } } }
+        const a = await open(), r1 = await a.check(); ok(/TOT \(33 V\)/.test(r1.not_restored ?? '') && held() === 33, 'Netz nicht zu finden: genannt und zurückgelegt'); a.s2.setNetVoltage({ net, volts: 5 }); ok(held() === 33, 'eine andere Vorgabe geändert: Zurückgelegtes bleibt gespeichert')
+        ok(/TOT/.test((await a.check()).not_restored ?? '') && /TOT/.test((await (await open()).check()).not_restored ?? ''), 'nächste Prüfung und nächste Sitzung nennen es wieder'); const d = await (await open()).check({ drop_waiting: true }); ok(!d.not_restored && held() === undefined, 'mit drop_waiting ist es weg')
+        for (const [f, t] of keep) writeFileSync(f, t)
+      }
       // Urteile allein genügen, um gespeichert zu werden
       s.board = { ...s.board!, judged: [{ id: 'U1.typ', verdict: 'Fehler', reason: 'falsche Variante bestellt', source: 'Test', date: '', print: 'x', refs: [] }] }; const j = await fresh(); ok(j.s2.board!.judged?.length === 1 && /1 Urteil/.test(j.said), 'nur ein Urteil eingetragen: neue Sitzung hat es: ' + j.said)
       // Am selben Pfad neu angelegt: Die Vorgaben des gelöschten Projekts gelten nicht
