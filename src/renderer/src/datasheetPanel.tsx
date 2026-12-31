@@ -100,7 +100,7 @@ function PageView({ bytes, page, onClose }: { bytes: Uint8Array; page: number; o
   )
 }
 
-export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: Board): void }) {
+export function DatasheetPanel({ board, onChange, showPart }: { board: Board; onChange(b: Board): void; showPart?(ref: string): void }) {
   const types = useMemo(() => partTypes(board), [board.footprints])
   const sheets = Object.values(board.datasheets ?? {})
   const [sel, setSel] = useState<string>(() => dskey(sheets[0]?.mpn ?? ''))
@@ -162,7 +162,7 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
   return (
     <div className="chk ds" data-help="datasheets">
       <h2>Datenblätter <small>{sheets.length ? `${sheets.length} zugeordnet` : 'PDF lesen, zitieren, prüfen'}</small></h2>
-      <BoardSheets />
+      <BoardSheets setSelected={showPart} />
       <h3>Auszug im Projekt</h3>
       <p className="hint">BoardLab liest ein PDF-Datenblatt <b>lokal</b> (ohne KI, ohne Netz): Absolute Maximum Ratings, empfohlene Betriebsbedingungen, Pinbeschreibung, Referenzspannung. Jeder Wert trägt <b>Seite und Zitat</b>. Gelesen wird nach Textregeln – Werte sind <b>nie gesichert</b>, bitte im Datenblatt nachsehen. Im Projekt steht nur der Auszug, nicht das PDF.</p>
 
@@ -174,11 +174,11 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
         <button disabled={!!busy} onClick={() => fileIn.current?.click()} title="PDF-Datenblatt von diesem Rechner wählen">PDF wählen …</button>
         <input ref={fileIn} type="file" accept=".pdf,application/pdf" hidden onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void read(f, mpn) }} />
       </div>
-      {unassigned.length > 0 && <div className="chk-quick">Ohne Datenblatt: {unassigned.slice(0, 8).map(t => <button key={t.mpn} className="chip" title={`${t.refs.join(', ')} – Teilenummer übernehmen, dann „PDF wählen“`} onClick={() => setMpn(t.mpn)}>{t.mpn}</button>)}</div>}
+      {unassigned.length > 0 && <div className="chk-quick">Ohne Auszug: {unassigned.slice(0, 8).map(t => <button key={t.mpn} className="chip" title={`${t.refs.join(', ')} – Teilenummer übernehmen, dann „PDF wählen“`} onClick={() => setMpn(t.mpn)}>{t.mpn}</button>)}</div>}
       {busy && <p className="hint">{busy} <i className="spin" /></p>}
       {msg && <p className={`hint ${msg.startsWith('Datenblatt nicht') ? '' : 'ok'}`}>{msg}</p>}
 
-      {!sheets.length && !busy && <p className="hint">Noch kein Datenblatt. Teilenummer eintragen (oder oben ein Bauteil anklicken) und „PDF wählen …“.</p>}
+      {!sheets.length && !busy && <p className="hint">Noch kein Auszug. Teilenummer eintragen (oder oben ein Bauteil anklicken) und „PDF wählen …“.</p>}
       {sheets.length > 0 && <div className="ds-list">
         {sheets.map(e => {
           const k = dskey(e.mpn), parts = partsOf(board, e)
