@@ -11,13 +11,14 @@ import { foundModel, visibleModels } from '@core/modelBody'
 import { isEasyedaModel, matchEasyedaModel, parseEasyeda, parseJlcSearch } from '@core/library/online'
 import { plainName, shapeOf, transferModel } from '@core/library/modelChain'
 import { fitShared, partPads } from '@core/library/padFit'
+import type { ModelPlan } from '@core/library/partModels'
 import { lcscOf, mpnOf } from '@core/export/jlc'
 import type { PartData } from '../../net/ext'
 import { api } from './partSource'
 
 export type ModelSource = 'easyeda' | 'kicad' | 'none'
 /** Warum die Suche kein (oder kein besseres) Modell brachte; Klartext dazu in modelList.tsx */
-export type Miss = 'noLibrary' | 'noMatch' | 'noNumber' | 'numberUnclear' | 'noShape' | 'noModel' | 'otherPads' | 'paused' | 'offline' | 'off' | 'failed'
+export type Miss = 'noLibrary' | 'noMatch' | 'noNumber' | 'numberUnclear' | 'noShape' | 'noModel' | 'otherPads' | 'paused' | 'offline' | 'off' | 'failed' | 'wrong'
 type Found = NonNullable<Footprint['found']>
 export interface AutoModel { model: Found | null; src: ModelSource; detail: string; miss: Miss[]; lcsc?: string; retry?: boolean }
 
@@ -56,12 +57,31 @@ export function applyAuto(board: Board, known: Map<string, AutoModel>, pick: (f:
     // ein nur über die Pads gefundenes Modell fällt weg, wenn die Suche es heute ablehnt; ein Herstellermodell bleibt
     if (!m) { if (old?.src !== 'kicad') return f; n++; const { found: _, ...rest } = f; return own ? { ...rest, models: [] } : rest }
     if (old && sameModel(old, m)) return f
-    if (old?.src === 'easyeda' && m.src === 'kicad') return f
+    if (old?.src === 'easyeda' && m.src === 'kicad' && !rejected.has(rejectKey(f, old))) return f
     n++
     const { src: _, ...ref } = m
     return { ...f, found: m, ...(own || !f.models.length ? { models: [ref] } : {}) }
   })
   return n ? { ...board, footprints } : board
+}
+
+/** Gefundene Modelle, die nach dem Laden nicht zu ihrem Bauteil passten (modelCheck.ts). Die Suche nimmt sie nicht noch einmal. */
+const rejected = new Set<string>()
+const rejectKey = (f: Footprint, m: ModelRef) => autoKey(f) + '|' + m.path
+/**
+ * Abgelehnte Modelle merken und ihre Suchergebnisse (known) vergessen, damit die nächste Quelle gefragt wird: nach der KiCad-Bauform das
+ * Modell des Herstellers und umgekehrt. true = es ist neu zu suchen.
+ */
+export function rejectWrong(plan: ModelPlan, known: Map<string, AutoModel>): boolean {
+  let n = 0
+  for (const p of plan.parts) {
+    const m = foundModel(p.f)
+    if (!p.wrong || p.use.length || !m) continue
+    rejected.add(rejectKey(p.f, m))
+    const k = autoKey(p.f)
+    if (known.get(k)?.model?.path === m.path) { known.delete(k); n++ }
+  }
+  return n > 0
 }
 const sameModel = (a: ModelRef, b: ModelRef) => a.path === b.path && [...a.offset, ...a.rotate].every((v, i) => Math.abs(v - [...b.offset, ...b.rotate][i]) < 1e-6)
 
@@ -118,6 +138,7 @@ export async function findModels(cands: Footprint[], known: Map<string, AutoMode
     const r = await api<{ hits: Record<string, { id: string; model: ModelRef; worst: number } | null>; noLibrary?: true }>('/ext/kicadmatch', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ items }) })
     for (const [k] of byKey) {
       const h = r.hits[k]
+      if (h && rejected.has(k + '|' + h.model.path)) { found.set(k, { model: null, src: 'none', miss: ['wrong'], detail: `KiCad ${h.id.split(':').pop()} passt nicht zum Bauteil` }); continue }
       found.set(k, h ? { model: { ...h.model, src: 'kicad' }, src: 'kicad', miss: [], detail: `KiCad ${h.id.split(':').pop()} (Pads bis ${h.worst.toFixed(2).replace('.', ',')} mm)` }
         : { model: null, src: 'none', miss: [r.noLibrary ? 'noLibrary' : 'noMatch'], detail: r.noLibrary ? 'keine KiCad-Bibliothek eingerichtet' : 'keine KiCad-Bauform mit diesen Pads und Maßen' })
     }
@@ -147,6 +168,7 @@ export async function findModels(cands: Footprint[], known: Map<string, AutoMode
       // keine Antwort ist etwas anderes als „führt das Teil nicht"
       if (!d.easyeda && !d.easyedaNone && !d.unknown) throw new Error(d.easyedaWhy ?? 'EasyEDA antwortet nicht')
       const std = d.easyeda ? parseEasyeda(d.easyeda).lf?.footprint : undefined, m = std ? matchEasyedaModel(f, std) ?? redrawnModel(f, std) : null
+      if (m && rejected.has(k + '|' + m.path)) { no('wrong', `${code}: Das Modell bei EasyEDA passt nicht zum Bauteil`); return }
       if (m) { found.set(k, { model: { ...m, src: 'easyeda' }, src: 'easyeda', miss: [], detail: `Herstellermodell über ${code}${given ? '' : ' (aus Teilenummer)'}`, lcsc: code }); if (!run.isStale?.()) run.onResult(new Map(found)); return }
       if (!std) no('noShape', `${code}: EasyEDA führt keine Bauform`); else if (!std.models.length) no('noModel', `${code}: EasyEDA führt kein 3D-Modell`); else no('otherPads', `${code}: EasyEDA-Bauform hat andere Pads`)
     } catch (e) {
