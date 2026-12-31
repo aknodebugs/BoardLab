@@ -38,8 +38,16 @@ export interface PlaceMetrics {
 const PROTECT = /USBLC|TVS|\bESD|SMBJ|SMAJ|SMCJ|SMF\d|PESD|TPD\dE|SP05|PRTR|SRV05|NUP\d|CDSOT|LESD|SM712|PSM712/i
 /** Bausteine, die an ihrer Versorgung keinen eigenen Kondensator brauchen */
 const NO_DECAP = /OPTO|PC8\d7|EL8\d7|LTV|MOC30|ULN2\d{3}|TL431/i
+/** Schutzbauteile, Optokoppler und Treiberfelder: kein eigener Stützkondensator nötig */
+export const NO_OWN_CAP = new RegExp(`${PROTECT.source}|${NO_DECAP.source}`, 'i')
 /** Rückführung, Freigabe und Meldeausgänge hängen oft an der Versorgung, ziehen aber keinen Strom */
 const SENSE_PIN = /^(V?FB\d?|V?SENSE|V?SNS|N?EN\w*|SHDN|ON|OFF|PG|PGOOD|MODE|SYNC|ILIM|SS|RT|ADJ|CE|OE|WP|HOLD|RESET|N?RST|BOOT\d?|A\d)$/i
+/** Portpins eines Controllers messen oder schalten eine Schiene, sie werden nicht daraus versorgt */
+const PORT_PIN = /^(P[A-K]\d|GPIO\d|IO\d|GP\d|AIN|ADC|AN\d)/i
+/** Ausgang der eigenen Bezugsspannung: Ob dort ein Kondensator hingehört, sagt nur das Datenblatt */
+const REF_PIN = /^V?REF(OUT)?$/i
+/** Ab diesem Abstand (mm) steht ein Kabelstecker nicht mehr an der Kante. Stehende Stecker und Schraubklemmen sitzen üblich 2 bis 4 mm dahinter (Richtwert) */
+const EDGE_MAX = 5
 const isCap = (f: Footprint) => /^C\d/i.test(f.ref) && f.pads.length === 2
 const centre = (f: Footprint): Vec2 => { const n = f.pads.length || 1; return f.pads.length ? { x: f.pads.reduce((s, p) => s + p.at.x, 0) / n, y: f.pads.reduce((s, p) => s + p.at.y, 0) / n } : f.at }
 const mod = (a: number, m: number) => ((a % m) + m) % m
@@ -58,14 +66,19 @@ export function placeMetrics(board: Board): PlaceMetrics {
   // ---------- Stützkondensatoren (auch an Modulen und Reglern) ----------
   const caps = new Map<number, NetPad[]>()
   for (const f of fps) { const xs = of.get(f) ?? []; if (f.dnp || !isCap(f) || xs.length !== 2 || !xs.some(x => ground.has(x.p.net)) || (parseFarad(f.value) ?? 1e-7) < 1e-8) continue; const x = xs.find(x => !ground.has(x.p.net)); if (x) { const l = caps.get(x.p.net); if (l) l.push(x); else caps.set(x.p.net, [x]) } }
+  // Kondensator zwischen zwei Schienen, z. B. Treiberspannung gegen die negative Schiene: Für einen Baustein an beiden ist das die Stütze
+  const spans: { c: Footprint; xs: NetPad[] }[] = []
+  for (const f of fps) { const xs = of.get(f) ?? []; if (!f.dnp && isCap(f) && xs.length === 2 && xs[0].p.net !== xs[1].p.net && xs.every(x => rails.has(x.p.net)) && (parseFarad(f.value) ?? 1e-7) >= 1e-8) spans.push({ c: f, xs }) }
   const isRail = (n: number) => rails.has(n) || (caps.get(n)?.length ?? 0) >= 3
   const decaps: DecapPlace[] = [], none: Spot[] = []; let railPins = 0
   for (const u of fps) {
     if (!/^(U|IC|A|MOD|M)\d/i.test(u.ref) || u.dnp || u.pads.length < 5 || connSet.has(u) && !/^(U|IC)/i.test(u.ref) || PROTECT.test(text(u)) || NO_DECAP.test(text(u))) continue
-    const roles = padRoles(board, u), xs = (of.get(u) ?? []).filter(x => !SENSE_PIN.test((roles.get(x.p.num) ?? '').replace(/[~{}/]/g, ''))); if (!xs.some(x => ground.has(x.p.net))) continue
+    const roles = padRoles(board, u), xs = (of.get(u) ?? []).filter(x => ![SENSE_PIN, PORT_PIN].some(re => re.test((roles.get(x.p.num) ?? '').replace(/[~{}/]/g, '')))); if (!xs.some(x => ground.has(x.p.net))) continue
     for (const net of new Set(xs.map(x => x.p.net))) {
       if (ground.has(net) || !isRail(net)) continue
-      railPins++; const own = xs.filter(x => x.p.net === net), cs = caps.get(net) ?? []
+      railPins++; const own = xs.filter(x => x.p.net === net), cs = [...(caps.get(net) ?? []), ...spans.flatMap(s => { const x = s.xs.find(x => x.p.net === net), o = s.xs.find(x => x.p.net !== net); return x && o && u.pads.some(p => p.net === o.p.net) ? [x] : [] })]
+      // Bezugsspannung, eine Schiene mit kleinem HF-Kondensator und ein Netz, an dem außer diesem Anschluss nur ein Teil hängt (Ausgang des Bausteins): kein fehlender Kondensator
+      if (!cs.length && (own.every(x => REF_PIN.test(roles.get(x.p.num) ?? '')) || (pads.get(net)?.length ?? 0) <= own.length + 1 || (pads.get(net) ?? []).some(x => isCap(x.f) && !x.f.dnp))) { railPins--; continue }
       if (!cs.length) { none.push({ at: own[0].p.at, refs: [u.ref], net: name(net), value: 1, text: `${u.ref}: kein Kondensator an ${name(net)}` }); continue }
       let best: DecapPlace | null = null
       for (const p of own) for (const c of cs) { const gap = boxGap(pb(p), pb(c)); if (!best || gap < best.gap) best = { ref: u.ref, pad: p.p.num, net: name(net), at: p.p.at, cap: c.f.ref, gap } }
@@ -141,7 +154,7 @@ export function placeMetrics(board: Board): PlaceMetrics {
   }
   // Steckverbinder mit Kabel gehören an die Kante; Stiftleisten im Innern sind oft Absicht (Programmieren, Aufsteckmodul)
   const cable = conns.filter(f => !/^Module:/i.test(f.lib) && !/PinHeader|PinSocket|Header|TestPoint|Socket_Strip/i.test(f.lib + ' ' + (f.props.FootprintId ?? '')))
-  const far = cable.map(f => ({ f, d: edgeGap(body.get(f)!) })).filter(x => x.d > 2)
+  const far = cable.map(f => ({ f, d: edgeGap(body.get(f)!) })).filter(x => x.d > EDGE_MAX)
   const keys = fps.filter(f => /^(SW|S|BTN|KEY)\d/i.test(f.ref) && /SW|BUTTON|TACT|KEY|PUSH/i.test(text(f))), keyFar = keys.map(f => ({ f, d: edgeGap(body.get(f)!) })).filter(x => x.d > 5)
   const A = Math.max(1, Math.abs(polyArea(board.outline[0] ?? [])) - board.outline.slice(1).reduce((s, l) => s + Math.abs(polyArea(l)), 0)), all = [...body.values()]
   const hole = emptyRect(board, all, A)

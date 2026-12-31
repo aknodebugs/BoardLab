@@ -43,7 +43,7 @@ import { openChecksTab, type ChecksTab } from './checksPanel'
 import { MODE_KEY, MODES, startMode, stepShown, type Mode } from './modes'
 import type { MarkId } from './statusJob'
 import { useVerdict, type OrderFacts } from './verdictJob'
-import { VerdictHead } from './verdictPanel'
+import { VerdictHead, type MarkSet } from './verdictPanel'
 import { FixBriefCard, type AiTarget } from './fixBriefCard'
 import { aiName } from './aiName'
 import type { UpdateStatus } from '../../update/types'
@@ -1740,8 +1740,8 @@ export function App() {
     ...(curFresh ? flowRes?.state === 'ok' && flowRes.coupled.results === curResults ? { coupled: flowRes.coupled } : { results: curResults } : {})
   }), [netVolts, flowPlan, curFresh, curResults, flowRes])
   // Ein Gesamturteil für Prüfung, Schrittleiste und Bestellansicht; Stückzahl, Bestand und Dateien kommen aus der Bestellansicht dazu
-  const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState(false)
-  useEffect(() => { setOrderFacts({ qty: 5 }); setMarks(false) }, [proj])
+  const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState<MarkSet>('')
+  useEffect(() => { setOrderFacts({ qty: 5 }); setMarks('') }, [proj])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
@@ -2149,7 +2149,7 @@ export function App() {
       </div>
       {/* Zwei Geschwister mit gleichem key hält React nach dem Wechsel für dasselbe: Ein Editor bliebe mit dem alten Projekt stehen */}
       {(tab === 'layout' || split && tab === 'schematic') && board && <LayoutEditor split={split} side={tab !== 'layout'} onSplit={toggleSplit} onWork={() => setTab('layout')} key={`pcb|${board.name}|${proj}`} dirty={dirty} raw={claudeRaw} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}
-        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks ? verdict.data?.items : undefined} onMarksOff={() => setMarks(false)} diff={source.picture ? source.diff : null} onDiffOff={() => source.setPicture(false)}
+        placing={tab === 'layout' ? placing : null} onPlaced={() => setPlacing(null)} openLibrary={() => setLibOpen(true)} probe={probe} onProbe={setProbe} spot={spot} viaFlows={viaFlows} goSchematic={() => setTab('schematic')} follow={!!claude.at || !!peek} marks={marks === 'kritik' ? verdict.data?.items : marks ? verdict.data?.opinion?.points.flatMap(p => p.spots.slice(0, 1).map(s => ({ nr: p.nr, kind: p.level === 'wichtig' ? 'sperre' : 'layout', at: s.at }))) : undefined} onMarksOff={() => setMarks('')} diff={source.picture ? source.diff : null} onDiffOff={() => source.setPicture(false)}
         netFocus={netFocus} onNetFocus={setNetFocus} goView={() => setTab('view')} onNotice={setError}
         openCalc={(t, p) => { setLibOpen(false); setCalcPreset(p ?? null); setCalc(t) }} />}
       {(tab === 'schematic' || split && tab === 'layout') && board && <SchematicEditor split={split} side={tab !== 'schematic'} onSplit={toggleSplit} onWork={() => setTab('schematic')} key={`sch|${board.name}|${proj}`} netFocus={netFocus} onNetFocus={setNetFocus} follow={!!claude.at || !!peek} board={peek ?? board} onChange={editShown} undo={undo} redo={redo} canUndo={past.length > 0} canRedo={future.length > 0} onSave={saveNow} onSaveAs={preview ? undefined : saveAsNow} savePath={preview ? null : filePath}

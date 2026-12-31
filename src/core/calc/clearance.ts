@@ -18,6 +18,8 @@ export const SPACING_COLS: { col: SpacingCol; label: string }[] = [
  * IPC-2221A, Tabelle 6-1 „Electrical Conductor Spacing", Spalten B1–B4 und A6, Werte in mm. B4C aus der Ausgabe C (2023); sie
  * liegt nicht im Original vor, die Zahlen stammen aus dem öffentlichen Quelltext von pcb-toolkit (docs.rs, spacing.rs, 12/2026). upTo = Obergrenze der Zeile
  * (Spitzenspannung, Gleich- oder Scheitelwert). Über 500 V: Wert bei 500 V plus perVolt je Volt darüber.
+ * B2 bei 251 bis 300 V: Eine Abschrift im Netz nennt 2,5 mm. Zwei unabhängige andere (Tab. 6-1 in der Hilfe von Altair PollEx und der genannte
+ * Quelltext, abgerufen 12/2026) nennen 1,25 mm; am Original nicht nachgesehen.
  */
 export const IPC2221_SPACING = {
   source: 'IPC-2221A Tab. 6-1',
