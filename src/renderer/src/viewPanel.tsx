@@ -31,6 +31,8 @@ let lastTab: ViewTab = 'platine'
 
 interface ModelProps {
   onChange: (b: Board, o?: { view?: boolean }) => void
+  /** Teile, die nur im Bestückungsdruck stehen, als Ersatzkörper zeigen */
+  showPrinted: boolean; setShowPrinted: (b: boolean) => void
   modelStatus: string; realModels: boolean; setRealModels: (b: boolean) => void
   modelLib: Record<string, LibraryModel>; assignModel: (footprint: string, file: File | null, tf?: ModelTransform) => void
   /** 3D-Modelle je Bauteil (core/library/partModels) und die Dateien dazu (modelLoad) */
@@ -81,10 +83,10 @@ export function ViewPanel(p: ModelProps & {
   </>
 }
 
-function ModelsPanel({ board, pkgs, selected, setSelected, resolved, lib, setLib, modelStatus, realModels, setRealModels, modelLib, assignModel, plan, files, exportStep, autoState, autoWaits, retryAuto, onChange }: ModelProps) {
+function ModelsPanel({ board, pkgs, selected, setSelected, resolved, lib, setLib, modelStatus, realModels, setRealModels, modelLib, assignModel, plan, files, exportStep, autoState, autoWaits, retryAuto, onChange, showPrinted, setShowPrinted }: ModelProps) {
   const [q, setQ] = useState('')
   const [stepMsg, setStepMsg] = useState('')
-  // Was im STEP nur ein Platzhalter wird: dieselbe Zählung wie das Schild in der 3D-Ansicht
+  // Was im STEP nur eine Ersatzdarstellung wird: dieselbe Zählung wie das Schild in der 3D-Ansicht
   const stand = useMemo(() => plan && realModels ? standCount(modelSummary(plan, autoState.known, files, !!autoState.msg)) : null, [plan, realModels, autoState, files])
   const [stepBusy, setStepBusy] = useState(false)
   useEffect(() => setStepMsg(''), [board])
@@ -136,11 +138,11 @@ function ModelsPanel({ board, pkgs, selected, setSelected, resolved, lib, setLib
       <h2>3D-Ansicht</h2>
       <label className="check line"><input type="checkbox" checked={realModels} onChange={e => setRealModels(e.target.checked)} />Echte 3D-Modelle verwenden</label>
       <p className="hint">{modelStatus}</p>
-      {realModels && <ModelList board={board} plan={plan} files={files} autoState={autoState} autoWaits={autoWaits} retry={retryAuto} assign={assignModel} onChange={onChange} setSelected={setSelected} />}
+      {realModels && <ModelList board={board} plan={plan} files={files} autoState={autoState} autoWaits={autoWaits} retry={retryAuto} assign={assignModel} onChange={onChange} setSelected={setSelected} showPrinted={showPrinted} setShowPrinted={setShowPrinted} />}
 
       <h2>Für die Gehäusekonstruktion</h2>
-      {stand && (stand.stand > 0 || stand.load > 0) && <div className="finding warn"><b>{stand.stand > 0 ? `${stand.stand} Bauteil${stand.stand === 1 ? '' : 'e'} ohne echtes Modell` : 'Modelle laden noch'}</b><p>{stand.stand > 0 && 'Sie kommen als Platzhalter in die STEP-Datei. Höhe und Form können vom echten Teil abweichen – für ein Gehäuse mit dem Datenblatt vergleichen.'}{stand.load > 0 && ` ${stand.load} ${stand.load === 1 ? 'Modell lädt' : 'Modelle laden'} noch: kurz warten, sonst ${stand.load === 1 ? 'fehlt es' : 'fehlen sie'} in der Datei.`}</p></div>}
-      {!realModels && parts.length > 0 && <div className="finding warn"><b>Echte 3D-Modelle sind abgeschaltet</b><p>So kommen alle Bauteile nur als Platzhalter in die STEP-Datei. Höhe und Form können vom echten Teil abweichen. Für ein Gehäuse oben „Echte 3D-Modelle verwenden“ einschalten.</p></div>}
+      {stand && (stand.stand > 0 || stand.load > 0) && <div className="finding warn"><b>{stand.stand > 0 ? `${stand.stand} Bauteil${stand.stand === 1 ? '' : 'e'} ohne echtes Modell` : 'Modelle laden noch'}</b><p>{stand.stand > 0 && 'Sie kommen als Ersatzkörper in die STEP-Datei. Höhe und Form können vom echten Teil abweichen – für ein Gehäuse mit dem Datenblatt vergleichen.'}{stand.load > 0 && ` ${stand.load} ${stand.load === 1 ? 'Modell lädt' : 'Modelle laden'} noch: kurz warten, sonst ${stand.load === 1 ? 'fehlt es' : 'fehlen sie'} in der Datei.`}</p></div>}
+      {!realModels && parts.length > 0 && <div className="finding warn"><b>Echte 3D-Modelle sind abgeschaltet</b><p>So kommen alle Bauteile nur als Ersatzkörper in die STEP-Datei. Höhe und Form können vom echten Teil abweichen. Für ein Gehäuse oben „Echte 3D-Modelle verwenden“ einschalten.</p></div>}
       <div className="row" data-help="step-export">
         <button className="primary" disabled={stepBusy} onClick={async () => { setStepBusy(true); setStepMsg(''); try { setStepMsg(await exportStep(true)) } catch (e) { setStepMsg('STEP-Export fehlgeschlagen: ' + (e as Error).message) } finally { setStepBusy(false) } }}>{stepBusy ? 'Erzeuge STEP …' : 'Als STEP speichern (Fusion 360)'}</button>
       </div>

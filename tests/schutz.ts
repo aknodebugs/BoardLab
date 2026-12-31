@@ -72,7 +72,7 @@ console.log('Überspannungsabschaltung aus Z-Diode und Transistor')
 console.log('Kondensator an EN gegen die Programmierautomatik')
 {
   const g = (c: string, auto = true) => schaltung([J('+3V3'), ['U1', 'ESP32-WROOM-32', 'RF_Module:ESP32-WROOM-32', '1/GND:GND 2/3V3:+3V3 3/EN:EN 25/IO0:BOOT'], ['R1', '10k', R, '1:EN 2:+3V3'], ['C1', c, C, '1:EN 2:GND'], ...(auto ? [['Q1', 'MMBT3904', SOT, '1/B:DTR 2/E:RTS 3/C:EN'] as P] : [])])
-  is(g('1uF'), 'en-delay', undefined, '1 µF: 14 ms'); is(g('10uF'), 'en-delay', 'warn', '10 µF: 139 ms'); is(g('10uF', false), 'en-delay', undefined, 'ohne Automatik nur ein langsamer Start')
+  is(g('1uF'), 'en-delay', undefined, '1 µF: 14 ms'); is(g('10uF'), 'en-delay', 'info', '10 µF: 139 ms, der zweite Versuch der Programmierautomatik mit 0,55 s reicht'); is(g('100uF'), 'en-delay', 'warn', '100 µF: über eine Sekunde'); is(g('10uF', false), 'en-delay', undefined, 'ohne Automatik nur ein langsamer Start')
 }
 console.log('Durchkontaktierungen unter dem Kühlpad')
 {

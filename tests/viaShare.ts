@@ -70,6 +70,8 @@ const load = (b: Board) => trackLoads(b).find(l => l.name === 'VMOT')!
   const b: Board = { ...m.board, pours: [{ layer: 'F.Cu', net: n, outline: sq, clearance: 0.2, firm: true } as NonNullable<Board['pours']>[number]], zones: [{ layer: 'F.Cu', net: n, polys: [sq], filled: true, pour: 0 }] }
   const l = load(b); ok(l.area === true && l.viaSolved && l.weakVias.length === 2 && !l.open!.vias.length, 'Vias neben einer Leistungsfläche werden bewertet')
   ok(scoreDesign(b).gates.some(g => !g.ok && /Vias tragen/.test(g.title)), 'und sperren die Bestellung')
+  const small = structuredClone(b); small.vias.push({ at: { x: 25, y: 15 }, d: 0.4, drill: 0.2, net: n }); const g = scoreDesign(small).gates.find(x => !x.ok && /Vias tragen/.test(x.title))
+  ok(!!g && /Bohrung 0,3 mm.*trägt einzeln 1,48 A/.test(g.detail ?? ''), `der genannte Tragwert gehört zum genannten Via, nicht zu einem kleineren daneben (${g?.detail})`)
   const blind: Board = { ...b, footprints: b.footprints.map(f => f.ref === 'J2' ? { ...f, ref: 'TP2' } : f) }, q = load(blind)
   ok(!q.viaSolved && q.open!.vias.length === 2 && scoreDesign(blind).reservations.some(t => /Vias nicht geprüft/.test(t)), 'ohne erkennbare Last: „nicht geprüft", höchstens fast fertig')
 }

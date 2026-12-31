@@ -11,7 +11,7 @@ import { drcWaivable, type DrcKind, type Violation } from '@core/drc'
 import { sortFindings } from '@core/checkList'
 import { dfmReport, dfmFindings, type DfmFinding } from '@core/dfm/findings'
 import { coveredByReview } from '@core/review/derating'
-import { designReviewSplit, reviewWaivable, REVIEW_RULES, REVIEW_RULE_DATASHEET } from '@core/review/review'
+import { designReviewSplit, reviewWaivable, reviewedRules, REVIEW_RULE_DATASHEET } from '@core/review/review'
 import { splitWaived, type Waivable } from '@core/review/waivers'
 import { ercIssues, ercWaivable, waiverEntries } from '@core/review/waiverReport'
 import { areaOfDrc, type MarkId } from './statusJob'
@@ -51,7 +51,7 @@ export function checksData({ board, result, pkgs, lib, powers, extra }: ChecksIn
     ...sp.open.filter(x => x.severity === 'error' || !coveredByReview([...rv.open, ...rv.waived.map(q => q.item)], x)).map(x => ({ ...x, w: findingWaivable(x) })),
     ...dfmFindings(dfm).map(x => ({ ...x, area: 'fab' as const, bulk: (x as DfmFinding).waive }))
   ]
-  if (!open.some(x => x.category === 'Schaltung' && !x.sch)) open.push({ severity: 'ok', category: 'Schaltung', title: 'Schaltungsregeln ohne Befund', area: 'circuit', detail: 'Geprüft: ' + [...REVIEW_RULES, ...(board.datasheets ? [REVIEW_RULE_DATASHEET] : [])].join(', ') + '.' })
+  if (!open.some(x => x.category === 'Schaltung' && !x.sch)) open.push({ severity: 'ok', category: 'Schaltung', title: 'Schaltungsregeln ohne Befund', area: 'circuit', detail: 'Geprüft: ' + [...reviewedRules(board), ...(board.datasheets ? [REVIEW_RULE_DATASHEET] : [])].join(', ') + '.' })
   const waived = [
     ...erc.waived.map(x => ({ title: x.item.text, detail: undefined as string | undefined, waiver: x.waiver })),
     ...drc.waived.map(x => ({ title: x.item.text, detail: undefined as string | undefined, waiver: x.waiver })),

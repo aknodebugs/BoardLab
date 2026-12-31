@@ -338,7 +338,7 @@ ipcMain.handle('project:save', async (_e, path: unknown, content: string) => {
   if (when) {
     const opts = {
       type: 'warning' as const, title: 'Datei wurde inzwischen geändert', buttons: ['Als Kopie speichern …', 'Neu laden', 'Überschreiben', 'Abbrechen'], defaultId: 0, cancelId: 3, noLink: true,
-      message: `„${basename(path)}" wurde um ${when.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} von einem anderen Programm gespeichert, zum Beispiel von Claude.`,
+      message: `„${basename(path)}" wurde um ${when.toLocaleTimeString('de-DE', { hour: '2-digit', minute: '2-digit' })} von einem anderen Programm gespeichert, zum Beispiel von einer verbundenen KI.`,
       detail: 'Dieses Fenster kennt den neuen Stand der Datei nicht.\n\n„Als Kopie speichern" behält beide Stände. „Neu laden" zeigt den Stand der Datei; deine nicht gespeicherten Änderungen hier kommen in die Ablage. „Überschreiben" ersetzt die Datei; was das andere Programm gespeichert hat, liegt danach unter „Ablage" oben neben „Öffnen".'
     }
     const box = await asks(mainWin ? dialog.showMessageBox(mainWin, opts) : dialog.showMessageBox(opts))
@@ -547,7 +547,7 @@ app.whenReady().then(async () => {
     return file ? net.fetch(pathToFileURL(file).toString()) : new Response('Nicht gefunden', { status: 404 })
   })
   setupAssistant(() => mainWin, () => readSettings(settingsFile))
-  try { setupClaude(() => mainWin, () => readSettings(settingsFile)) } catch (e) { console.error('Claude-Einrichtung:', e) }
+  try { setupClaude(() => mainWin, () => readSettings(settingsFile)) } catch (e) { console.error('KI-Einrichtung:', e) }
   // Live zusehen bei Claude: nur die echte Anwendung meldet sich an (oder ein Test mit eigener Datei)
   const claude = setupLiveView(() => mainWin, /^boardlab$/i.test(app.getName()) || process.env.BOARDLAB_LIVE_FILE ? liveFile() : '', claudeFiles)
   claudeGuard = claude

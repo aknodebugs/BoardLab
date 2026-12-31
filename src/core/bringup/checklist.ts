@@ -16,7 +16,7 @@ import { diodeDrop, findMuxes, netIndex, netVoltages, padRoles, regulatorNets, r
 import { emptyConfig, parseOhm, simulateBoard, type CircuitConfig } from '../circuit/build'
 import { regRow, vrefOf } from '../sim/models'
 import { autoNet, describeConnectors, type ConnInfo } from '../circuit/connectors'
-import { ampsFromWatts, autoPowers, effectivePowers, type AutoPower } from '../thermal/autoPower'
+import { ampsFromWatts, autoPowers, effectivePowers, type AutoPower, unproven } from '../thermal/autoPower'
 import { netCurrents } from '../current/ampacity'
 import { fetNets, isFet, limitCtx } from '../review/derating'
 import { polarityFet, switchedNets } from '../review/feeds'
@@ -869,7 +869,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     for (const f of board.footprints) {
       if (!placed(f) || regRefs.has(f.ref) || series.has(f.ref)) continue
       const w = eff[f.ref], a = autoBy.get(f.ref)
-      if (!(w > 0)) { if (a?.how === 'offen' && /^(U|IC|M|A)\d/.test(f.ref)) skipped.push(f.ref); continue }
+      if (!(w > 0) || a && unproven(a) && opts.powers?.[f.ref] === undefined) { if (a && unproven(a) && /^(U|IC|M|A)\d/.test(f.ref)) skipped.push(f.ref); continue }
       if (a && a.how === 'berechnet' && a.currentNet !== undefined && opts.powers?.[f.ref] === undefined) continue // gilt nur mit Last
       // Versorgungsnetz: höchste bekannte Schiene an den Pads
       const rl = realPads(f).map(p => { const nm = upNet(board.nets[p.net]); return railList.find(r => r.net === nm && r.v) }).filter(Boolean) as RailInfo[]

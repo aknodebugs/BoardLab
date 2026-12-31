@@ -2,7 +2,11 @@
 // einer Platine (bomPanel.tsx) und die des Verbunds (systemBomPanel.tsx), damit keine Nummer zweimal gefragt wird.
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { BomLine } from '@core/export/jlc'
-import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, importClasses, onSortiment, priceBom, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
+import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, importClasses, JLC_CHUNK, JLC_PARTS_MAX, onSortiment, priceBom, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
+import { parseJlcSearch } from '@core/library/online'
+import { lcscOf } from '@core/export/jlc'
+import type { Board } from '@core/model'
+import { catalogNotes, learnCatalog } from '@core/parts/catalog'
 import { api, lcscPart } from './partSource'
 import { offlineKnown, useOffline } from './offline'
 
@@ -14,6 +18,30 @@ let asking: Promise<unknown> = Promise.resolve()
 const priceIo = {
   jlc: (codes: string[]) => api<unknown>('/ext/jlc/parts?codes=' + codes.join(',')),
   lcsc: async (code: string) => (await lcscPart(code)).part
+}
+
+/** Nennwerte aus dem Katalog zu den Teilen der Platine: beim Öffnen, was schon auf der Platte liegt; mit ask (Reiter Wärme) auch, was noch fehlt,
+ *  auf demselben Weg wie die Stückliste. Ergebnis: wie viele Einträge bekannt sind, für die Neuberechnung. */
+export function useCatalogNotes(board: Board | null, ask: boolean): number {
+  const [known, setKnown] = useState(0), tried = useRef(new Set<string>()), asked = useRef(new Set<string>())
+  const codes = useMemo(() => [...new Set((board?.footprints ?? []).map(f => lcscOf(f.props)?.toUpperCase() ?? '').filter(c => /^C\d{1,12}$/.test(c)))].sort().join(','), [board])
+  useEffect(() => {
+    let on = true
+    void (async () => {
+      const all = codes.split(',').filter(Boolean), have = () => new Set(catalogNotes().map(n => n.code)), open = (seen: Set<string>) => { const h = have(); return all.filter(c => !h.has(c) && !seen.has(c)) }
+      const get = async (l: string[], n: number, how: string) => { for (let i = 0; i < l.length; i += n) try { learnCatalog(parseJlcSearch(await api<unknown>(`/ext/jlc/parts?${how}codes=${l.slice(i, i + n).join(',')}`)).hits) } catch { /* ohne Katalog bleibt es bei der Schätzung */ } }
+      const kept = open(tried.current); kept.forEach(c => tried.current.add(c)); await get(kept, JLC_PARTS_MAX, 'kept=1&')
+      if (on) setKnown(catalogNotes().length)
+      if (!ask || !on) return
+      const rest = open(asked.current); if (!rest.length) return
+      rest.forEach(c => asked.current.add(c))
+      // Hintereinander mit der Stückliste: Der Server speichert jede Antwort, keine Nummer geht doppelt hinaus. Ausgeschaltet kommt nur Gespeichertes
+      asking = asking.then(() => offlineKnown).then(() => get(rest, JLC_CHUNK, '')).catch(() => undefined)
+      await asking; if (on) setKnown(catalogNotes().length)
+    })()
+    return () => { on = false }
+  }, [codes, ask])
+  return known
 }
 
 export function usePartPrices(lines: BomLine[], boards: number) {

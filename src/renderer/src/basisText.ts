@@ -43,7 +43,7 @@ export const trustLabel = (t: Trust): string => TRUST_LABEL[t]
 
 // ---------------------------------------------------------------- offene Fragen
 export type AskKind = 'aufbau' | 'kupfer' | 'stroemung' | 'leistung' | 'rth' | 'sonst'
-export interface Question { id: string; kind: AskKind; input: Input }
+export interface Question { id: string; kind: AskKind; input: Input; /** So viel ändert die Antwort höchstens an der Temperatur (K) */ effect?: number }
 
 /** Verschiedene Rechnungen fragen dasselbe mit anderen Worten – nach der Angabe zusammenfassen, die gebraucht wird */
 export function askOf(i: Input): { id: string; kind: AskKind } {

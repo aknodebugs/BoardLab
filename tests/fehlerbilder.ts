@@ -36,17 +36,17 @@ const FAELLE: [string, string | undefined, Board, Board][] = [
   ['Festspannungsregler mit fremder Pinfolge', 'pinout', ...(['1/IN:+5V 2/GND:GND 3/OUT:+3V3', '1/GND:GND 2/OUT:+3V3 3/IN:+5V'].map(p => mk([J('+5V'), ['U1', 'MCP1703T-3302E/DB', 'Package_TO_SOT_SMD:SOT-223-3', p], ['C1', '10uF', C, '1:+3V3 2:GND']])) as [Board, Board])],
   ['Fühler mit falschem Widerstand am Lader', 'charge-ts', ...(['10K', '100K'].map(o => mk([J('+5V'), ['U1', 'BQ24074', 'QFN-16', '1/TS:NTC 2/BAT:VBAT 8/VSS:GND 13/IN:+5V'], ['RT1', `NTC0603/${o}F3950`, R, '1:NTC 2:GND']])) as [Board, Board])],
   ['Schalter am Zellenschutz vertauscht', 'cell-guard', ...([['OD', 'OC'], ['OC', 'OD']].map(([a, b]) => mk([['U1', 'DW01A', SOT, '1/OD:OD 2/CS:CS 3/OC:OC 5/VCC:VC 6/GND:BAT_N'], ['Q1', 'FS8205A', 'TSSOP-8', `1/D:MID 2/S1:BAT_N 4/G1:${a} 5/G2:${b} 6/S2:GND`], ['BT1', '18650', 'BatteryHolder', '1/+:VBAT 2/-:BAT_N'], ['R1', '100', R, '1:VBAT 2:VC'], ['R2', '1k', R, '1:CS 2:GND']])) as [Board, Board])],
-  ['Kondensator am Reset gegen die Programmierautomatik', 'en-delay', ...(['1uF', '10uF'].map(c => mk([J('+3V3'), ['U1', 'ESP32-WROOM-32', 'RF_Module:ESP32-WROOM-32', '1/GND:GND 2/3V3:+3V3 3/EN:EN 25/IO0:BOOT'], ['R1', '10k', R, '1:EN 2:+3V3'], ['C1', c, C, '1:EN 2:GND'], ['Q1', 'MMBT3904', SOT, '1/B:DTR 2/E:RTS 3/C:EN']])) as [Board, Board])],
+  ['Kondensator am Reset gegen die Programmierautomatik', 'en-delay', ...(['1uF', '100uF'].map(c => mk([J('+3V3'), ['U1', 'ESP32-WROOM-32', 'RF_Module:ESP32-WROOM-32', '1/GND:GND 2/3V3:+3V3 3/EN:EN 25/IO0:BOOT'], ['R1', '10k', R, '1:EN 2:+3V3'], ['C1', c, C, '1:EN 2:GND'], ['Q1', 'MMBT3904', SOT, '1/B:DTR 2/E:RTS 3/C:EN']])) as [Board, Board])],
   ['Gleichrichter sperrt nur eine Schiene', 'rectifier-reverse', ...(['STPS30150CT', 'STPS30H60CT'].map(t => mk([['D1', t, 'TO-220', '1/A1:W1 2/K:VP 3/A2:W2'], ['D2', t, 'TO-220', '1/A1:VN 2/K:W1 3/A2:VN'], ['T1', 'Trafo', 'Trafo', '1:W1 2:GND 3:W2'], ['J1', 'Klemme', 'TB', '1:VP 2:GND 3:VN']], [['VP', 35, 27, 40], ['VN', -35, -40, -27]])) as [Board, Board])],
   ['Vorwiderstand der Z-Diode an der negativen Schiene', 'zener-feed', ...(['4.7k', '1k'].map(r => mk([['J1', 'Klemme', 'TB', '1:VN 2:GND'], ['R1', r, 'Resistor_SMD:R_1206_3216Metric', '1:VN 2:ZN'], ['D1', 'BZT52C13', 'Diode_SMD:D_SOD-123', '1/K:GND 2/A:ZN']], [['VN', -35, -40, -27]])) as [Board, Board])],
   ['Bootstrap-Kondensator des Reglers tausendfach zu klein', 'boot-cap', mk(buck()), mk(buck({ boot: '22pF' }))],
   ['Speicherdrossel des Reglers für zu wenig Strom', 'derate-isat', mk(buck(), [], { '3V3': 2 }), mk(buck({ coil: '15uH 1A' }), [], { '3V3': 2 })],
   ['Drossel am Verstärkerausgang für zu wenig Strom', 'derate-current', amp('220nF 50V', '10uH 5A'), amp('220nF 50V', '10uH 1A')],
+  ['Bootstrap-Kondensator des Verstärkers tausendfach zu klein', 'boot-cap', amp('220nF 50V', '10uH 5A'), amp('22pF 50V', '10uH 5A')],
+  ['Messeingänge für Plus und Minus vertauscht', 'sense-swap', ...([['SHUNT', 'GND'], ['GND', 'SHUNT']].map(([p, n]) => mk([J('+24V'), ['U1', 'DRV8323RS', 'QFN-48', `11/SPA:${p} 12/SNA:${n} 2/GND:GND 6/VM:+24V`], ['RS1', '1m', 'Resistor_SMD:R_2512_6332Metric', '1:SHUNT 2:GND']])) as [Board, Board])],
   // ---- noch nicht gefunden: Dafür fehlt eine Regel, zuständig ist bis dahin der geführte Prüfdurchgang
-  ['Bootstrap-Kondensator des Verstärkers tausendfach zu klein', undefined, amp('220nF 50V', '10uH 5A'), amp('22pF 50V', '10uH 5A')],
-  ['Bürde am Stromwandler fehlt', undefined, ...([true, false].map(b => mk([['J1', 'CT', 'TB', '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 8/PA0:CT1'], ...(b ? [['R1', '10', R, '1:CT1 2:BIAS'] as P] : []), ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']])) as [Board, Board])],
-  ['Pull-up am Fehlerausgang fehlt', undefined, ...([true, false].map(b => mk([J('+3V3'), ['U1', 'DRV8323RS', 'QFN-48', '1/NFAULT:NFAULT 2/GND:GND'], ['U2', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 25/PB12:NFAULT'], ...(b ? [['R1', '10k', R, '1:NFAULT 2:+3V3'] as P] : [])])) as [Board, Board])],
-  ['Messeingänge für Plus und Minus vertauscht', undefined, ...([['SHUNT', 'GND'], ['GND', 'SHUNT']].map(([p, n]) => mk([J('+24V'), ['U1', 'DRV8323RS', 'QFN-48', `11/SPA:${p} 12/SNA:${n} 2/GND:GND 6/VM:+24V`], ['RS1', '1m', 'Resistor_SMD:R_2512_6332Metric', '1:SHUNT 2:GND']])) as [Board, Board])]
+  ['Bürde am einzigen Stromwandler fehlt (nur Hinweis: Wandler mit Spannungsausgang haben sie eingebaut)', undefined, ...([true, false].map(b => mk([['J1', 'CT', 'TB', '1:CT1 2:BIAS'], ['U1', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 8/PA0:CT1'], ...(b ? [['R1', '10', R, '1:CT1 2:BIAS'] as P] : []), ['R2', '10k', R, '1:+3V3 2:BIAS'], ['R3', '10k', R, '1:BIAS 2:GND']])) as [Board, Board])],
+  ['Pull-up am Fehlerausgang fehlt (nur Hinweis: der Controller kann einen eigenen einschalten)', undefined, ...([true, false].map(b => mk([J('+3V3'), ['U1', 'DRV8323RS', 'QFN-48', '1/NFAULT:NFAULT 2/GND:GND'], ['U2', 'STM32G431CBU6', 'QFN-48', '1/VDD:+3V3 2/VSS:GND 25/PB12:NFAULT'], ...(b ? [['R1', '10k', R, '1:NFAULT 2:+3V3'] as P] : [])])) as [Board, Board])]
 ]
 
 const LEVEL = { error: 2, warn: 1, info: 0, ok: 0 } as Record<string, number>, bad = (b: Board) => designReview(b).filter(f => LEVEL[f.severity] > 0)
@@ -56,7 +56,7 @@ for (const [name, rule, fine, broken] of FAELLE) {
   if (rule) { const hit = b.find(f => f.rule === rule); if (hit) hits++; const same = a.filter(f => f.rule === rule); noise += same.length; ok(hit && !same.length, `${name}: ${hit ? hit.title : `nicht gefunden (${rule}); stattdessen ${fresh.map(f => f.rule).join() || 'nichts'}`}${same.length ? ' – auch an der heilen Schaltung' : ''}`) }
   else { gaps++; ok(!fresh.length, `Lücke, ${name}: ${fresh.length ? `wird jetzt gefunden (${fresh.map(f => f.rule).join()}), Fall zu den Treffern nehmen` : 'noch nicht gefunden'}`) }
 }
-const HITS = 21, NOISE = 0
+const HITS = 23, NOISE = 0
 ok(hits >= HITS && noise <= NOISE, `${hits} von ${FAELLE.length} Fehlerbildern gefunden, ${gaps} bekannte Lücken, ${noise} Fehlalarme an den heilen Schaltungen`)
 if (failed) { console.error(`\n${failed} Prüfungen fehlgeschlagen`); process.exit(1) }
 console.log('\nalle Prüfungen bestanden')

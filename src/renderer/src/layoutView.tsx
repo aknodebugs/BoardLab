@@ -32,6 +32,7 @@ import { trackLoads, widenWeak, type ViaFlowInput } from '@core/current/ampacity
 import { lengthReport, pairOf, partnerStart, suggestPairs } from '@core/edit/lengths'
 import { fmt, layerName } from './util'
 import { recall, remember } from './store'
+import { say } from './claudeView'
 import { useSketch, grabFocus } from './sketchMode'
 import { LayerDialog } from './layerDialog'
 import type { LayerResult } from '@core/edit/layers'
@@ -944,7 +945,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
 
         <h3 data-help="layout-drc">Regelprüfung</h3>
         {!raw && drcRun.busy && drcRun.data && <div className="hint stale" role="status">Wird neu geprüft … Bis dahin steht hier der Stand vor der letzten Änderung.</div>}
-        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>Claude arbeitet gerade daran. Geprüft wird, sobald der Schritt fertig ist.</div> : drcRun.busy && !drcRun.data ? <div className="hint" role="status">Wird geprüft … Bei großen Platinen oder großen Abständen dauert das etwas. Bearbeiten geht weiter.</div> : check.failed ? <NotChecked why={check.failed} board={board} onChange={b => { setSel([]); onChange(b) }} /> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
+        {raw ? <div className="advice"><b>Zwischenstand, nicht geprüft</b>{say('{KI} arbeitet gerade daran.')} Geprüft wird, sobald der Schritt fertig ist.</div> : drcRun.busy && !drcRun.data ? <div className="hint" role="status">Wird geprüft … Bei großen Platinen oder großen Abständen dauert das etwas. Bearbeiten geht weiter.</div> : check.failed ? <NotChecked why={check.failed} board={board} onChange={b => { setSel([]); onChange(b) }} /> : <DrcList drc={check} focus={focus} board={board} onChange={b => onChange(b, { view: true })} />}
         <RulesEditor board={board} rules={check.rules} onChange={rules => onChange({ ...board, rules }, { view: colorsOnly(check.rules, rules) })} />
         <LoadPanel board={board} onChange={onChange} check={check} loads={loads} cur={cur} setCur={setCur} dT={dT} setDT={setDT} curInfo={curInfo} setCurInfo={setCurInfo} netName={netName} netOptions={netOptions}
           pickTool={pickTool} labs={labs} setSelPour={setSelPour} setSel={setSel} focus={focus} widen={widen} openCalc={openCalc} selNets={selNets} />

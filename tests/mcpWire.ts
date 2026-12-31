@@ -85,7 +85,7 @@ try {
   const hi = await c.hello() as { serverInfo: { name: string; version: string }; instructions: string }
   ok(hi.serverInfo.name === 'boardlab' && hi.serverInfo.version === '9.8.7', `initialize: ${hi.serverInfo.name} ${hi.serverInfo.version}`)
   ok(hi.instructions.length < 2000, `Anleitung kurz: ${hi.instructions.length} Zeichen`)
-  type Tool = { name: string; description: string; inputSchema: { properties?: Record<string, unknown> }; annotations: { readOnlyHint?: boolean } }
+  type Tool = { name: string; description: string; inputSchema: { properties?: Record<string, unknown> }; annotations: { readOnlyHint?: boolean; destructiveHint?: boolean } }
   const tools = (await c.ask('tools/list')).result!.tools as Tool[], names = tools.map(t => t.name)
   ok(new Set(names).size === names.length && names.length >= 65, `${names.length} Werkzeuge, keins doppelt`)
   const long = tools.filter(t => t.description.length > 480 || t.description.length < 30)
@@ -93,7 +93,8 @@ try {
   // Die Werkzeuge für den Wechsel mit EasyEDA kommen nur dazu, wo EasyEDA Pro installiert ist; sie haben ihre eigene Grenze
   const own = JSON.stringify(tools.filter(t => !t.name.startsWith('easyeda_'))).length, extra = JSON.stringify(tools).length - own
   ok(own < 46_800 && extra < 4000, `ganze Werkzeugliste ${own} Zeichen (höchstens 46 800), dazu EasyEDA ${extra} (höchstens 4 000)`)
-  ok(tools.find(t => t.name === 'view_board')?.annotations.readOnlyHint === true && tools.find(t => t.name === 'export_fab')?.annotations.readOnlyHint === false && tools.find(t => t.name === 'save_project')?.annotations.readOnlyHint === false, 'nur lesende Werkzeuge sind so gekennzeichnet; Speichern und Export nicht')
+  // readOnlyHint false ist nach dem MCP-Protokoll der Standard und steht darum nicht in der Liste
+  ok(tools.find(t => t.name === 'view_board')?.annotations.readOnlyHint === true && ['export_fab', 'save_project'].every(n => { const a = tools.find(t => t.name === n)?.annotations; return !!a && a.readOnlyHint !== true && a.destructiveHint !== undefined }), 'nur lesende Werkzeuge sind so gekennzeichnet; Speichern und Export nicht')
 
   console.log('Platine öffnen und ansehen')
   const demo = await c.tool('open_project', { path: 'demo' })

@@ -1,7 +1,7 @@
 // Schwellen mit Toleranz: Reglerausgang aus dem Teiler gegen die Verbraucher, Teiler am Freigabe-Eingang gegen die Versorgung, Ansprechschwelle
 // eines Komparators und Z-Dioden gegen die Grenzwerte dahinter. Gerechnet wird mit dem Nennwert und im ungünstigsten Fall. Gemeldet wird nur, wenn
 // beide Seiten bekannt sind; sonst steht der Punkt mit der fehlenden Angabe in „nicht geprüft". Unter 3 % Abstand bleibt es beim Hinweis.
-import { boardDivider, FB_PIN } from '../circuit/feedback'
+import { ADJ_PIN, boardDivider, FB_PIN } from '../circuit/feedback'
 import { espChip, isMcuName } from '../parts/mcuPins'
 import { isPin, type Footprint } from '../model'
 import { gelesen } from '../parts/origin'
@@ -10,7 +10,7 @@ import { regRow, shuntRef, vrefOf, zenerModel } from '../sim/models'
 import { fetNets, isFet, prefix, ratedVolts, resWatts, show, tvsLimits, VGS_MAX } from './derating'
 import { diodeEnds } from './diodes'
 import { de, tools, type ValueCtx } from './valueRules'
-import { regulatorNets, zenerVolts } from './voltages'
+import { channelByName, regulatorNets, zenerVolts } from './voltages'
 
 /** Unter diesem Abstand zur Grenze nur ein Hinweis (Richtwert: so genau sind Teiler, Referenz und Grenzwert zusammen nicht bekannt) */
 const NEAR = 0.03
@@ -24,8 +24,9 @@ const EN_TH: { re: RegExp; v: [number, number, number]; src: string }[] = [
 ]
 /** Komparatoren mit genormter Belegung: Pins (Eingang +, Eingang −) im 8- bzw. 14-poligen Gehäuse */
 const COMP: [RegExp, number, [string, string][]][] = [
-  [/(?<![A-Z0-9])LM(?:[123]39|2901)(?!\d)/, 14, [['5', '4'], ['7', '6'], ['9', '8'], ['11', '10']]], [/(?<![A-Z0-9])(?:LM(?:[123]93|2903)|TLV?(?:2903|393)|TL331)(?!\d)/, 8, [['3', '2'], ['5', '6']]], [/(?<![A-Z0-9])LM[123]11(?!\d)/, 8, [['2', '3']]]
+  [/(?<![A-Z0-9])(?:LM(?:[123]39|2901)|LMV339)(?!\d)/, 14, [['5', '4'], ['7', '6'], ['9', '8'], ['11', '10']]], [/(?<![A-Z0-9])(?:LM(?:[123]93|2903)|TLV?(?:2903|393)|LMV393|TL331)(?!\d)/, 8, [['3', '2'], ['5', '6']]], [/(?<![A-Z0-9])LM[123]11(?!\d)/, 8, [['2', '3']]]
 ]
+const OPTO_ANY = /(PC|EL|LTV-?)8\d7|TLP\d{3}|4N[23]\d|CNY17|K1010|FOD8|SFH6|VO6\d|ISOLATOR|OPTOCOUPLER|OPTOKOPPLER/
 const COMP_SRC = 'Pinbelegung: TI SLCS005 (LM393), SLCS006 (LM339), SLCS007 (LM311); Schwelle = Vergleichsspannung · (R1 + R2) / R2'
 
 export function thresholds(x: ValueCtx): void {
@@ -39,13 +40,13 @@ export function thresholds(x: ValueCtx): void {
   for (const f of c.parts) {
     if (!c.isIC(f)) continue
     const g = regulatorNets(board, f, c.gnd, c.roles(f)), vr = vrefOf(text(f)), coil = g?.sw ? at(g.sw).find(q => prefix(q) === 'L' && c.nets(q).length === 2) : undefined, out = g?.out ?? (coil && c.far(coil, g!.sw!)[0]); if (!out) continue
-    const fb = f.pads.find(p => p.net && FB_PIN.test(role(f, p))); if (!fb || fb.net === out) continue
+    const fb = f.pads.find(p => p.net && FB_PIN.test(role(f, p)) || p.net && ADJ_PIN.test(role(f, p))); if (!fb || fb.net === out) continue
     const d = boardDivider(board, fb.net, out, c.gnd, m => (c.v(m) ?? 0) > 0 && m !== out), l = users(out)
-    if (!vr || vr.iadj !== undefined) { if (d && l.length && !vr) open.push({ what: 'Ausgangsspannung des Reglers gegen die Verbraucher', why: `Referenzspannung von ${f.value} nicht hinterlegt`, ref: f.ref }); continue }
+    if (!vr) { if (d && l.length) open.push({ what: 'Ausgangsspannung des Reglers gegen die Verbraucher', why: `Referenzspannung von ${f.value} nicht hinterlegt`, ref: f.ref }); continue }
     if (!d || !l.length) continue
-    const legs = at(fb.net).filter(isR), t = Math.max(R_TOL, ...legs.map(tolOf)), k = 1 / d.k - 1, typ = vr.typ * (1 + k), hi = vr.max * (1 + k * (1 + t) / (1 - t)), lo = vr.min * (1 + k * (1 - t) / (1 + t))
+    const legs = at(fb.net).filter(isR), t = Math.max(R_TOL, ...legs.map(tolOf)), k = vr.iadj === undefined ? 1 / d.k - 1 : d.k / (1 - d.k) /* Referenz am oberen Widerstand */, typ = vr.typ * (1 + k) + (vr.iadj ?? 0) * d.rth / (1 - d.k), hi = vr.max * (1 + k * (1 + t) / (1 - t)) + 2 * (vr.iadj ?? 0) * d.rth / (1 - d.k), lo = vr.min * (1 + k * (1 - t) / (1 + t))
     const top = l.filter(u => u.hi !== undefined).sort((a, b) => a.hi! - b.hi!)[0], low = l.filter(u => u.lo !== undefined).sort((a, b) => b.lo! - a.lo!)[0]
-    const say = `${names(legs)} stellen an ${f.ref} (${f.value}) ${show(typ, 'V')} ein, je nach Toleranz ${show(lo, 'V')} bis ${show(hi, 'V')} (Referenz ${de(vr.min, 3)} bis ${de(vr.max, 3)} V, ${TOL_TEXT}).`
+    const say = `${names(legs)} stellen an ${f.ref} (${f.value}) ${show(typ, 'V')} ein, je nach Toleranz ${show(lo, 'V')} bis ${show(hi, 'V')} (Referenz ${de(vr.min, 3)} bis ${de(vr.max, 3)} V${vr.iadj ? ' zwischen Ausgang und ADJ, dazu der Strom aus ADJ' : ''}, ${TOL_TEXT}).`
     if (top && hi > top.hi! * 1.001) add(typ > top.hi! * 1.01 ? 'error' : hi > top.hi! * (1 + NEAR) ? 'warn' : 'info', 'fb-range', `${c.name(out)}: bis ${show(hi, 'V')} aus dem Teiler, ${top.f.ref} (${top.f.value}) verträgt ${show(top.hi!, 'V')}`, `${say} Der Anschluss ${role(top.f, top.p)} von ${top.f.ref} ist für höchstens ${show(top.hi!, 'V')} gebaut. Teiler auf eine kleinere Spannung auslegen oder genauere Widerstände nehmen.`, vr.src, [...legs.map(q => q.ref), f.ref, top.f.ref], legs[0]?.at)
     else if (low && lo < low.lo! * 0.999) add(typ < low.lo! * 0.99 ? 'error' : lo < low.lo! * (1 - NEAR) ? 'warn' : 'info', 'fb-range', `${c.name(out)}: nur ${show(lo, 'V')} aus dem Teiler, ${low.f.ref} (${low.f.value}) braucht ${show(low.lo!, 'V')}`, `${say} ${low.f.ref} arbeitet erst ab ${show(low.lo!, 'V')} sicher. Teiler auf eine höhere Spannung auslegen.`, vr.src, [...legs.map(q => q.ref), f.ref, low.f.ref], legs[0]?.at)
   }
@@ -69,8 +70,11 @@ export function thresholds(x: ValueCtx): void {
   // ---------------------------------------------------------------- Ansprechschwelle eines Komparators gegen die Grenzwerte der überwachten Schiene
   /** Netz, das nur ein Teiler zwischen einer Schiene und Masse festlegt */
   const tap = (n: number, self: Footprint) => {
-    const rs = resAt(n), dn = rs.filter(r => c.gnd(r.to)), up = rs.filter(r => !c.gnd(r.to)); if (dn.length !== 1 || up.length !== 1 || !dn[0].ohm || !up[0].ohm) return undefined
-    return at(n).some(q => q !== self && !isR(q) && !isC(q) && !c.isIC(q) && !/^(TP|D)$/.test(prefix(q))) ? undefined : { from: up[0].to, k: up[0].ohm / dn[0].ohm, up: up[0].f, dn: dn[0].f }
+    // Rückführung vom eigenen Ausgang (Hysterese): verschiebt die Schwelle um das Verhältnis zum Teiler; bis ein Zehntel zählt sie als Streuung
+    const all = resAt(n), mine = c.nets(self), rs = all.filter(r => c.gnd(r.to) || rail(r.to) !== undefined || !mine.includes(r.to)), back = all.filter(r => !rs.includes(r))
+    const dn = rs.filter(r => c.gnd(r.to)), up = rs.filter(r => !c.gnd(r.to)); if (dn.length !== 1 || up.length !== 1 || !dn[0].ohm || !up[0].ohm || back.some(r => !r.ohm)) return undefined
+    const shift = back.reduce((s, r) => s + dn[0].ohm! * up[0].ohm! / (dn[0].ohm! + up[0].ohm!) / r.ohm!, 0); if (shift > 0.1) return undefined
+    return at(n).some(q => q !== self && !isR(q) && !isC(q) && !c.isIC(q) && !/^(TP|D)$/.test(prefix(q))) ? undefined : { from: up[0].to, k: up[0].ohm / dn[0].ohm, up: up[0].f, dn: dn[0].f, shift }
   }
   /** kleinster Grenzwert der Teile, die an dieser Schiene hängen */
   const weakest = (n: number) => at(n).flatMap((q): { f: Footprint; v: number; what: string }[] => {
@@ -100,18 +104,38 @@ export function thresholds(x: ValueCtx): void {
         const what = 'Ansprechschwelle des Komparators'
         if (vr === undefined || vr <= 0) { if (lim) open.push({ what, why: `Vergleichsspannung an ${c.name(ref)} nicht bekannt`, ref: f.ref }); continue }
         if (!lim) { open.push({ what, why: `kein Grenzwert an ${c.name(s.from)} bekannt`, ref: f.ref }); continue }
-        level(f, s, lim, vr, vr * 0.98, vr * 1.02, `gegen ${show(vr, 'V')} an ${c.name(ref)}`, `Pins ${pair.join(' und ')}`, `Vergleichsspannung ± 2 %, Richtwert`, COMP_SRC)
+        level(f, s, lim, vr, vr * (0.98 - s.shift), vr * (1.02 + s.shift), `gegen ${show(vr, 'V')} an ${c.name(ref)}`, `Pins ${pair.join(' und ')}`, `Vergleichsspannung ± 2 %${s.shift ? `, Hysterese ± ${de(s.shift * 100, 1)} %` : ''}, Richtwert`, COMP_SRC)
         break
       }
     }
   }
 
+  /**
+   * Regelt die Referenz diese Schiene? Entweder steuert ihre Kathode einen Stelltransistor, dessen Ausgang die Schiene ist (die andere Seite führt mehr
+   * Spannung), – beim NPN der Emitter, beim PNP der Kollektor –, oder einen Optokoppler, dessen Ausgang an die Rückführung eines Reglers geht. Geht er an etwas anderes (Freigabe,
+   * Gate, Transistor, Klemme, Relais), meldet er nur: dann ist es eine Überwachung. Hängt dort außer Widerständen und Kondensatoren nichts, gilt er als Rückführung,
+   * wenn der Sollwert auf 5 % zur Schiene passt.
+   */
+  const regulates = (rail0: number, hops: number[], set: number): boolean => {
+    const vn = nominal(rail0), l = [...new Set(hops.flatMap(at))]
+    if (l.some(q => { if (!/^(Q|T)$/.test(prefix(q)) || !c.nets(q).includes(rail0)) return false
+      const t = isFet(c, q) ? fetNets(c, q) : undefined, ctl = t ? t.g : q.pads.find(p => p.net && /^(B|BASE)$/.test(role(q, p)))?.net, other = c.nets(q).find(n => n !== rail0 && n !== ctl); if (!ctl || !hops.includes(ctl) || !other || c.gnd(other)) return false
+      const v = nominal(other); if (v !== undefined && vn !== undefined) return v > vn * 1.02
+      return t ? t.s === rail0 && channelByName(q) !== 'P' || t.d === rail0 && channelByName(q) === 'P' : (c.data(q)?.polarity === 'PNP' ? /^(C|COLLECTOR|KOLLEKTOR)$/ : c.data(q)?.polarity === 'NPN' ? /^(E|EMITTER)$/ : /^$/).test(role(q, q.pads.find(p => p.net === rail0)!)) })) return true
+    return l.some(q => { if (!OPTO_ANY.test(text(q)) || !q.pads.some(p => p.net && hops.includes(p.net) && /^(A|K|ANODE|CATHODE|KATHODE|C)$/.test(role(q, p)) || p.net && hops.includes(p.net) && /^[12]$/.test(p.num))) return false
+      const out = c.nets(q).filter(n => !hops.includes(n) && !c.gnd(n) && rail(n) === undefined && q.pads.some(p => p.net === n && (/^(C|E|COLLECTOR|EMITTER|VO|OUT)$/.test(role(q, p)) || +p.num > 2))), seen = [...out]; for (const n of seen) for (const f of at(n)) if (isR(f) && seen.length < 6) for (const m of c.far(f, n)) if (!c.gnd(m) && rail(m) === undefined && !seen.includes(m)) seen.push(m)
+      const pins = seen.flatMap(n => at(n).filter(f => f !== q && c.isIC(f)).flatMap(f => f.pads.filter(p => p.net === n).map(p => role(f, p)))), loop = pins.some(x => /^(FB|FB\d|COMP|COMP\d|VFB|INV|EA-?|EAIN|VC|ITH|FEEDBACK|VSENSE|1?IN-|OPTO|CTL?|CONTROL)$/.test(x))
+      const other = seen.some(n => at(n).some(f => f !== q && !isR(f) && !isC(f) && prefix(f) !== 'TP'))
+      return loop || !other && vn !== undefined && Math.abs(set - vn) < 0.05 * vn })
+  }
   // Einstellbare Referenz mit REF an einer fremden Schiene: Sie schaltet dort als Komparator mit fester Schwelle. Am eigenen Ausgang ist sie eine Z-Diode
   for (const f of c.parts) {
     const r = shuntRef(text(f)), pin = (re: RegExp) => f.pads.find(p => p.net && re.test(role(f, p)))?.net, rf = r && pin(/^(REF|R|VREF|ADJ)$/), k = r && pin(/^(K|C|CATHODE|KATHODE)$/), a = r && pin(/^(A|ANODE)$/); if (!r || !rf || !k || !a || rf === k) continue
     const s = c.gnd(a) ? tap(rf, f) : undefined; if (!s || s.from === k) continue
     // Schaltet er einen Transistor in dieser Schiene, zählt, was dahinter liegt: Dafür ist die Abschaltung da
     const hops = [k]; for (const n of hops) for (const q of at(n)) if (hops.length < 8 && (isR(q) || /^(Q|T|D)$/.test(prefix(q)) && !isFet(c, q))) for (const m of c.far(q, n)) if (!c.gnd(m) && m !== s.from && m !== rf && rail(m) === undefined && !hops.includes(m)) hops.push(m)
+    // Wirkt die Kathode auf die gemessene Schiene zurück, ist es ein Regelkreis und die Schwelle der Sollwert, kein Grenzwert
+    if (regulates(s.from, hops, r.vref * (1 + s.k))) continue
     const sw = hops.flatMap(at).find(q => { const t = isFet(c, q) ? fetNets(c, q) : undefined; return !!t?.g && hops.includes(t.g) && !!t.d && (t.s === s.from || t.d === s.from) }), t = sw && fetNets(c, sw), after = t && (t.s === s.from ? t.d : t.s)
     const lim = [...(after && !c.gnd(after) ? [weakest(after)] : []), weakest(s.from)].filter(q => q !== undefined).sort((x, y) => x.v - y.v)[0]
     if (!lim) { open.push({ what: 'Ansprechschwelle des Komparators', why: `kein Grenzwert an ${c.name(after ?? s.from)} bekannt`, ref: f.ref }); continue }
@@ -126,7 +150,7 @@ export function thresholds(x: ValueCtx): void {
     const done = new Set<number>()
     for (const p of f.pads) {
       const v = p.net && isPin(p) && !done.has(p.net) ? c.volts.get(p.net) : undefined; if (!v || !v.sources.length || !v.sources.every(s => s.kind === 'teiler')) continue
-      done.add(p.net); const r = role(f, p); if (FB_PIN.test(r) && vrefOf(text(f)) || EN.test(r) && /TPS54|LMR|DRV832/.test(text(f)) || open.some(o => o.ref === f.ref && /Teiler|Verbraucher/.test(o.what))) continue
+      done.add(p.net); const r = role(f, p); if ((FB_PIN.test(r) || ADJ_PIN.test(r)) && vrefOf(text(f)) || EN.test(r) && /TPS54|LMR|DRV832/.test(text(f)) || open.some(o => o.ref === f.ref && /Teiler|Verbraucher/.test(o.what))) continue
       open.push({ what: 'Spannung aus einem Teiler', why: `${show(v.nom, 'V')} an ${r || `Pin ${p.num}`} gerechnet, zulässiger Bereich dieses Anschlusses nicht hinterlegt`, ref: f.ref })
     }
   }

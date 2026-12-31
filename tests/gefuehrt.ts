@@ -6,6 +6,7 @@ import { loadProject, saveProject } from '../src/core/edit/project'
 import type { Board } from '../src/core/model'
 import { acceptPoints, boardRelease } from '../src/core/quality/verdict'
 import { designReview } from '../src/core/review/review'
+import { forgetCatalog, learnCatalog } from '../src/core/parts/catalog'
 import { guidedBlocks, guidedState, judge, JUDGED_BY } from '../src/core/review/guided'
 import { guidedReview } from '../src/mcp/guided'
 import { schaltung, type P } from './fixtures/schaltung'
@@ -39,6 +40,15 @@ console.log('Urteile')
   const v = judge(setNetVoltageTool(b, { net: 'VIN', volts: 24 }).board, [{ id: 'U1.spannungen', verdict: 'in Ordnung', reason: 'VIN 24 V, erlaubt sind 40 V', source: 'Datenblatt Tab. 1' }]), w = setNetVoltageTool(v, { net: 'VIN', volts: 48 }).board
   ok(guidedState(v).done.length === 1 && guidedState(w).stale.length === 1, 'andere Spannung eingetragen: Spannungsfrage wieder offen')
 }
+console.log('Urteil über Lücken')
+{
+  const lcsc = (x: Board, l: Record<string, string>) => { const y = structuredClone(x); for (const [r, c] of Object.entries(l)) y.footprints.find(f => f.ref === r)!.props['LCSC Part'] = c; return y }
+  const b = lcsc(setNetVoltageTool(mk('10k', [['Q9', 'FET-X', 'SOT-23', '1/G:EN 2/S:GND 3/D:VIN'], ['Q8', 'FET-Y', 'SOT-23', '1/G:EN 2/S:GND 3/D:VIN']]), { net: 'VIN', volts: 24 }).board, { Q9: 'C900001', Q8: 'C900002' }), gap = guidedBlocks(b).flatMap(x => x.points).find(p => p.id === 'U1.luecken')!
+  const learn = (code: string) => learnCatalog([{ code, category: 'MOSFETs', descr: '60V 20A 10mΩ@10V N-Channel MOSFETs' }])
+  const j = judge(b, [{ id: gap.id, verdict: 'in Ordnung', reason: 'jede Lücke im Datenblatt nachgesehen', source: 'Datenblatt' }]); ok(/Q8, Q9/.test(gap.data.join()), 'zwei Lücken: ' + gap.data.find(x => /Q8/.test(x)))
+  learn('C900001'); const more = structuredClone(j), k = guidedBlocks(more).flatMap(x => x.points).find(p => p.id === gap.id)!; ok(k.data.join() !== gap.data.join() && guidedState(more).done.length === 1 && guidedState(loadProject(saveProject(j))).done.length === 1, 'der Katalog schließt eine Lücke: Das Urteil gilt weiter, auch nach Speichern und Öffnen')
+  const late = judge(more, [{ id: gap.id, verdict: 'in Ordnung', reason: 'jede Lücke im Datenblatt nachgesehen', source: 'Datenblatt' }]); forgetCatalog(); ok(guidedState(structuredClone(late)).stale.length === 1, 'eine neue Lücke öffnet die Frage wieder')
+}
 console.log('Urteil und Freigabe')
 {
   const b = mk(), bad = judge(b, [{ id: 'U1.typ', verdict: 'Fehler', reason: 'XY9000 invertiert, gebraucht wird der XY9001', source: 'Datenblatt S. 3' }], 'Testmodell'), r0 = boardRelease(b), r1 = boardRelease(bad)
@@ -54,6 +64,7 @@ console.log('Werkzeug')
   const b = mk(), a = guidedReview(b, {}).out as { block: string; questions: { id: string }[]; next: string }, one = guidedReview(b, { answers: a.questions.map(q => ({ id: q.id, verdict: 'nicht beurteilbar' as const, reason: 'Kein Datenblatt vorhanden' })) }), n = one.out as { block: string; saved: string[] }
   ok(a.block === 'U1' && /answers/.test(a.next), 'ohne Angaben der erste offene Block mit Anleitung'); ok(one.board?.judged?.length === a.questions.length && n.block !== 'U1', `nach den Antworten der nächste Block (${n.block})`)
   ok(/gibt es nicht. Es gibt: U1/.test(no(() => guidedReview(b, { block: 'U7' }))) && (guidedReview(b, { list: true }).out as { blocks: unknown[] }).blocks.length >= 6, 'Übersicht; unbekannter Block nennt die vorhandenen')
+  ok(/^Noch \d+ offen/.test((guidedReview(b, { list: true }).out as { next: string }).next), 'Übersicht sagt, wie viele Fragen offen sind, nicht „alle beurteilt"')
   let x = b, k = 0; for (; k < 20; k++) { const o = guidedReview(x, {}).out as { questions?: { id: string }[] }; if (!o.questions) break; x = guidedReview(x, { answers: o.questions.map(q => ({ id: q.id, verdict: 'in Ordnung' as const, reason: 'im Test beurteilt', source: 'Test' })) }).board! }
   ok(guidedState(x).open.length === 0 && /Alle Fragen sind beurteilt/.test((guidedReview(x, {}).out as { next: string }).next), `bis zum Ende in ${k} Aufrufen`)
 }

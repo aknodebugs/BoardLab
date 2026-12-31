@@ -58,6 +58,8 @@ export const placeModel = (f: Footprint, m: ModelRef): Omit<Model3D, 'key' | 'na
 
 /** Was die Anwendung über einen Schlüssel weiß: true = geladen, false = gibt es hier nicht oder ist unlesbar, undefined = noch offen */
 export type Have = (key: string) => boolean | undefined
+/** Warum ein geladenes Modell nicht zum Bauteil passt; alone: das einzige des Bauteils */
+export type Doubt = (f: Footprint, m: Model3D, alone: boolean) => string | undefined
 export type ModelFrom = 'own' | 'board' | 'kicad' | 'folder' | 'easyeda' | 'auto'
 export interface PartModels {
   f: Footprint
@@ -68,6 +70,8 @@ export interface PartModels {
   open: boolean
   /** Verweise aus der Quelldatei, zu denen es hier keine Datei gibt */
   missing: ModelRef[]
+  /** geladene Modelle, die deutlich nicht zum Bauteil passen und darum nicht gezeigt werden, mit dem Grund (modelCheck.ts) */
+  wrong?: { m: Model3D; why: string }[]
 }
 export interface ModelPlan {
   parts: PartModels[]
@@ -79,9 +83,10 @@ export interface ModelPlan {
 
 /**
  * Modelle aller Bauteile auflösen: eigenes Modell des Nutzers, dann eingebettete, dann die Verweise der Bauform, zuletzt das
- * automatisch gefundene. Solange Dateien unterwegs sind, ruft die Anwendung das nach jeder Antwort erneut auf.
+ * automatisch gefundene. Solange Dateien unterwegs sind, ruft die Anwendung das nach jeder Antwort erneut auf. doubt sagt zu einem
+ * geladenen Modell, warum es nicht passt; dann gilt es als nicht vorhanden. Von Hand zugewiesene sind davon ausgenommen.
  */
-export function planModels(board: Board, have: Have, own: (f: Footprint) => Model3D | undefined = () => undefined): ModelPlan {
+export function planModels(board: Board, have: Have, own: (f: Footprint) => Model3D | undefined = () => undefined, doubt: Doubt = () => undefined): ModelPlan {
   const want = new Map<string, ModelSpot>(), inside = new Map<Footprint, Model3D[]>(), loose: Model3D[] = []
   const inFile = (m: Model3D): ModelSpot => ({ at: 'board', id: m.key, key: m.key })
   const refs = new Map<string, Footprint[]>()
@@ -97,12 +102,12 @@ export function planModels(board: Board, have: Have, own: (f: Footprint) => Mode
     const mine = own(f), got = mine && have(mine.key)
     if (mine && got === undefined) want.set(mine.key, { at: 'own', key: mine.key })
     if (mine && got !== false) return { f, use: got ? [mine] : [], from: 'own', open: !got, missing: [] }
-    const use: Model3D[] = [], missing: ModelRef[] = []
+    const use: Model3D[] = [], missing: ModelRef[] = [], wrong: { m: Model3D; why: string }[] = [], alone = (inside.get(f)?.length ?? 0) + visibleModels(f).length < 2
     let open = false, from: ModelFrom | undefined
     const ask = (spots: ModelSpot[], put: (s: ModelSpot) => Model3D): boolean => {
       for (const s of spots) {
         const h = have(s.key)
-        if (h) { use.push(put(s)); from ??= s.at; return true }
+        if (h) { const m = put(s), why = doubt(f, m, alone); if (why) wrong.push({ m, why }); else { use.push(m); from ??= s.at } return true }
         if (h === undefined) { want.set(s.key, s); open = true; return true }
       }
       return false
@@ -111,8 +116,8 @@ export function planModels(board: Board, have: Have, own: (f: Footprint) => Mode
     const name = (m: ModelRef) => m.path.replace(/\\/g, '/').split('/').pop()!
     for (const m of visibleModels(f)) if (!ask(modelSpots(m).filter(s => s.at !== 'board' || !!board.stepData?.[s.id]), s => ({ key: s.key, name: name(m), ...placeModel(f, m) }))) missing.push(m)
     const auto = foundModel(f)
-    if (auto && !use.length && !open && ask(modelSpots(auto), s => ({ key: s.key, name: name(auto), ...placeModel(f, auto) })) && use.length) from = 'auto'
-    return { f, use, from, open, missing }
+    if (auto && !use.length && !open && !wrong.some(w => w.m.name === name(auto)) && ask(modelSpots(auto), s => ({ key: s.key, name: name(auto), ...placeModel(f, auto) })) && use.length) from = 'auto'
+    return { f, use, from, open, missing, ...(wrong.length ? { wrong } : {}) }
   })
   return { parts, loose, want }
 }
@@ -128,6 +133,21 @@ export type Box3 = Omit<MeasuredBody, 'sig'>
  * points sind die Netzpunkte des Modells, wie sie die Ansicht zeigt (Skalierung und EasyEDA-Drehung schon eingerechnet).
  */
 export function modelExtent(f: Pick<Footprint, 'at' | 'rot' | 'side'>, pl: Omit<Model3D, 'key' | 'name'>, points: Iterable<ArrayLike<number>>): Box3 | undefined {
+  const M = toPart(f, pl), lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
+  for (const p of points) for (let i = 0; i + 2 < p.length; i += 3) for (let k = 0; k < 3; k++) {
+    const m = M[k], v = m[0] * p[i] + m[1] * p[i + 1] + m[2] * p[i + 2] + m[3]
+    if (v < lo[k]) lo[k] = v
+    if (v > hi[k]) hi[k] = v
+  }
+  return lo.every(Number.isFinite) && hi.every(Number.isFinite) ? { minX: lo[0], maxX: hi[0], minY: lo[1], maxY: hi[1], z0: lo[2], z1: hi[2] } : undefined
+}
+/** Netzpunkte eines platzierten Modells im Bauteilsystem durchgehen */
+export function modelPoints(f: Pick<Footprint, 'at' | 'rot' | 'side'>, pl: Omit<Model3D, 'key' | 'name'>, points: Iterable<ArrayLike<number>>, take: (x: number, y: number, z: number) => void): void {
+  const [X, Y, Z] = toPart(f, pl), at = (m: number[], p: ArrayLike<number>, i: number) => m[0] * p[i] + m[1] * p[i + 1] + m[2] * p[i + 2] + m[3]
+  for (const p of points) for (let i = 0; i + 2 < p.length; i += 3) take(at(X, p, i), at(Y, p, i), at(Z, p, i))
+}
+/** Modell → Bauteilsystem: je Zeile die drei Faktoren und der Versatz */
+function toPart(f: Pick<Footprint, 'at' | 'rot' | 'side'>, pl: Omit<Model3D, 'key' | 'name'>): number[][] {
   const P = modelPlacement(pl, 0), down = f.side === 'bottom' ? -1 : 1
   const at = (x: number, y: number, z: number): V3 => {
     const w = [0, 1, 2].map(i => P.r[i] * x + P.r[3 + i] * y + P.r[6 + i] * z + P.t[i])
@@ -135,14 +155,7 @@ export function modelExtent(f: Pick<Footprint, 'at' | 'rot' | 'side'>, pl: Omit<
     return [l.x, l.y, down * w[2]]
   }
   const o = at(0, 0, 0), ex = at(1, 0, 0), ey = at(0, 1, 0), ez = at(0, 0, 1)
-  const M = [0, 1, 2].map(i => [ex[i] - o[i], ey[i] - o[i], ez[i] - o[i], o[i]])
-  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]
-  for (const p of points) for (let i = 0; i + 2 < p.length; i += 3) for (let k = 0; k < 3; k++) {
-    const m = M[k], v = m[0] * p[i] + m[1] * p[i + 1] + m[2] * p[i + 2] + m[3]
-    if (v < lo[k]) lo[k] = v
-    if (v > hi[k]) hi[k] = v
-  }
-  return lo.every(Number.isFinite) && hi.every(Number.isFinite) ? { minX: lo[0], maxX: hi[0], minY: lo[1], maxY: hi[1], z0: lo[2], z1: hi[2] } : undefined
+  return [0, 1, 2].map(i => [ex[i] - o[i], ey[i] - o[i], ez[i] - o[i], o[i]])
 }
 
 const r3 = (v: number) => Math.round(v * 1000) / 1000
@@ -170,7 +183,7 @@ export function withBodies(board: Board, plan: ModelPlan, points: (key: string) 
     // Fehlt eines von mehreren Modellen (Sockel da, Baustein nicht), wäre die gemessene Höhe zu klein – dann lieber keine
     const part = p.missing.length > 0 && p.from !== 'own' && p.from !== 'auto'
     const b = p.use.length && !part ? measurePart(p, points, cache) : undefined, a = p.f.body
-    if (b ? !a || (Object.keys(b) as (keyof MeasuredBody)[]).some(k => a[k] !== b[k]) : a && (a.sig.endsWith('+') || !p.missing.length && !foundModel(p.f))) next.set(p.f, b)
+    if (b ? !a || (Object.keys(b) as (keyof MeasuredBody)[]).some(k => a[k] !== b[k]) : a && (a.sig.endsWith('+') || p.wrong || !p.missing.length && !foundModel(p.f))) next.set(p.f, b)
   }
   if (!next.size) return board
   return { ...board, footprints: board.footprints.map(f => {

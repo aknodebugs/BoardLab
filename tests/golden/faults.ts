@@ -141,10 +141,10 @@ export const FEHLER: Fehler[] = [
   { auf: 'lagen4', was: 'beide Quarzkondensatoren fehlen', soll: ['entwurf:warn:xtal-caps'], neben: ['platine:info:lose-enden'], tu: b => ohne(b, 'C6', 'C7') },
   { auf: 'usbc', was: 'Regler ohne Ausgangskondensator', soll: ['entwurf:warn:reg-caps'], tu: b => ohne(b, 'C2') },
   { auf: 'funk', was: 'Regler ohne Eingangskondensator', soll: ['entwurf:warn:reg-caps'], neben: ['plan:warn:abblock'], tu: b => ohne(b, 'C4') },
-  { auf: 'pixel', was: 'Gate ohne Ableitwiderstand', soll: ['entwurf:info:gate-bleed'], neben: ['platine:info:lose-enden'], tu: b => ohne(b, 'R4') },
+  { auf: 'pixel', was: 'Gate ohne Ableitwiderstand', soll: ['entwurf:info:gate-bleed'], neben: ['platine:info:lose-enden', 'entwurf:info:review-offen'], tu: b => ohne(b, 'R4') },
   { auf: 'lagen4', was: 'Reset ohne Pull-up: Der ATmega hat ihn eingebaut, gemeldet wird nur die lose Leitung', soll: ['entwurf:info:single-pin'], neben: ['platine:info:lose-enden', 'plan:warn:ein-anschluss'], tu: b => ohne(b, 'R1') },
   { auf: 'usbc', was: 'Regler: Symbol mit GND und Ausgang vertauscht', soll: ['entwurf:error:pinout', 'entwurf:error:power-pin'], tu: b => namen(b, 'U1', '1', '2') },
-  { auf: 'plan', was: 'MOSFET: Symbol mit Gate und Source vertauscht', soll: ['entwurf:error:pinout'], neben: ['entwurf:info:review-offen' /* mit falschem Transistor ist auch die Lage der LED daran nicht mehr zu beurteilen */], tu: b => namen(b, 'Q1', '1', '2') },
+  { auf: 'plan', was: 'MOSFET: Symbol mit Gate und Source vertauscht', soll: ['entwurf:error:pinout'], tu: b => namen(b, 'Q1', '1', '2') },
   { auf: 'kante', was: 'Netzname vertippt: benanntes Netz mit einem Anschluss', soll: ['entwurf:info:single-pin'], neben: ['plan:warn:ein-anschluss'], tu: b => { pad(b, 'J2.3').net = net(b, 'AUX'); const at = pinAt(b, 'J2.3'); b.schematic!.nc = b.schematic!.nc.filter(p => Math.hypot(p.x - at.x, p.y - at.y) > 0.01); b.schematic!.labels.push({ at, text: 'AUX' }) } },
   { auf: 'funk', was: 'ESP32: EN ohne Pull-up', soll: ['entwurf:warn:esp32-en'] /* der allgemeine Hinweis reset-pull zur selben Leitung entfällt: ein Fehler, eine Meldung */, neben: ['platine:info:lose-enden'], tu: b => ohne(b, 'R1') },
   { auf: 'funk', was: 'ESP32: Strapping-Pin IO8 ohne Pull-up', soll: ['entwurf:info:esp32-strap'], neben: ['platine:info:lose-enden', 'entwurf:info:single-pin', 'plan:warn:ein-anschluss'], tu: b => ohne(b, 'R2') },
@@ -209,12 +209,12 @@ export const FEHLER: Fehler[] = [
   { auf: 'pixel', was: 'Datenleitung kreuzt einen Schlitz in der Massefläche', soll: ['emv:info:schlitz'], tu: b => { b.pourCutouts = [{ layer: 'B.Cu', poly: box(44.2, 13, 44.8, 39.2) }, { layer: 'F.Cu', poly: box(41.3, 24, 47.5, 32.6) }]; return neuFuellen(b) } },
   { auf: 'usbc', was: 'keine Massefläche unter und neben dem Datenpaar', soll: ['emv:warn:ohne-bezug', 'emv:info:verlaesst-bezug'], tu: b => { b.pourCutouts = ['F.Cu', 'B.Cu'].map(layer => ({ layer, poly: box(16.2, 13.2, 36, 21) })); return neuFuellen(b) } },
   { auf: 'plan', was: 'Fläche nicht gefüllt', soll: ['emv:info:ungefuellt', 'bestellung:stop:gesperrt'], neben: ['drc:error:open'], tu: b => { b.zones.forEach(z => { z.filled = false }) } },
-  { auf: 'buck', was: 'Eingangskondensator am Regler fehlt, nur der ferne Elko bleibt', soll: ['emv:warn:hotloop'], neben: ['platine:warn:modul-kondensator', '-emv:info:hotloop', '-entwurf:info:mlcc-dc-bias'], tu: b => ohne(b, 'C2') },
+  { auf: 'buck', was: 'Eingangskondensator am Regler fehlt, nur der ferne Elko bleibt', soll: ['emv:warn:hotloop'], neben: ['platine:warn:modul-kondensator', '-emv:info:hotloop', '-entwurf:warn:mlcc-dc-bias'], tu: b => ohne(b, 'C2') },
   { auf: 'netz', was: 'Kleinspannungsbahn 3 mm neben der Netzspannung', soll: ['emv:warn:netz-abstand', 'drc:warn:mains'], neben: ['platine:info:lose-enden', 'emv:warn:ohne-bezug', 'emv:info:verlaesst-bezug'], tu: b => { linie(b, 'F.Cu', 0.4, '+5V', 50, 38.25, 36, 38.25, 34.4, 38.25); return neuFuellen(b) } },
 
   // ---------- Strom und Wärme ----------
   { auf: 'motor', was: 'Motorleitung auf 5 mm Länge nur 0,4 mm breit', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['-strom:info:tight'], tu: b => { bahn(b, 'OUT1', 33, 18.635).w = 0.4; return neuFuellen(b) } },
-  { auf: 'buck', was: '5 A statt 2 A am Eingang', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['strom:info:tight'], tu: b => strom(b, ['+12V', 'SW'], 5) },
+  { auf: 'buck', was: '5 A statt 2 A am Eingang', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['entwurf:info:review-offen'], tu: b => strom(b, ['+12V', 'SW'], 5) },
   { auf: 'pixel', was: '4 A über ein einzelnes Via', soll: ['platine:warn:zu-wenig-vias'], neben: ['platine:warn:versorgung-duenn', 'strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => { strom(b, ['+5V'], 4); return tauchen(b, '+5V', 58, 20) } },
   { auf: 'plan', was: 'Versorgungsbahn 0,15 mm schmal', soll: ['platine:warn:engstelle'], tu: b => { bahn(b, '+12V', 18, 6.5).w = 0.15; return neuFuellen(b) } },
   { auf: 'funk', was: 'Funkmodul an 0,2-mm-Bahn', soll: ['platine:warn:engstelle'], tu: b => { bahn(b, '+3V3', 10, 6).w = 0.2; return neuFuellen(b) } },
@@ -231,7 +231,7 @@ export const FEHLER: Fehler[] = [
   { auf: 'motor', was: 'Teilenummer vergessen am Treiber', soll: ['bestellung:stop:no-lcsc'], tu: b => { fp(b, 'U1').props = {} } },
   { auf: 'motor', was: 'Teilenummer mit Zahlendreher: gibt es nicht', soll: ['bestellung:stop:lcsc-missing'], tu: (b, k) => { fp(b, 'R1').props = { LCSC: 'C9912399' }; k.C9912399 = null } },
   { auf: 'pixel', was: 'Teil mit anderer Pinzahl bestellt (SOT-23 statt SOT-23-5 ist möglich, umgekehrt nicht)', soll: ['bestellung:stop:part-package'], tu: (b, k) => teil(k, b, 'Q1', { pkg: 'SOT-23-6' }) },
-  { auf: 'led', was: 'Netz hat 2 A eingetragen, die Bahn trägt 0,9 A', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => { strom(b, ['LED_1'], 2) } },
+  { auf: 'led', was: 'Netz hat 1 A eingetragen, die Bahn trägt 0,9 A', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => { strom(b, ['LED_1'], 1) } },
   { auf: 'motor', was: 'Paket: Lötstoppdatei der Unterseite ist die der Oberseite', soll: ['paket:fail:Lötstopp', 'paket:fail:Dateiname', 'paket:fail:Gerber-Jobdatei'], datei: f => { const o = f.find(x => /\.GTS$/.test(x.name))!; return f.map(x => /\.GBS$/.test(x.name) ? { ...x, content: o.content } : x) } },
   { auf: 'motor', was: 'Paket: Stückliste mit anderem Wert', soll: ['paket:fail:Stückliste'], datei: datei(/BOM/i, s => s.replace('33k', '330k')) },
   { auf: 'unten', was: 'Paket: Bohrdatei abgeschnitten', soll: ['paket:fail:Bohrungen'], neben: ['paket:fail:Verbindungen'], datei: datei(/PTH\.DRL$/i, s => s.slice(0, Math.floor(s.length * 0.6))) },
@@ -298,7 +298,7 @@ export const FEHLER: Fehler[] = [
   { auf: 'unten', was: 'Paket: Bohrung des Signal-Vias fehlt', soll: ['paket:fail:Bohrungen', 'paket:fail:Verbindungen'], datei: datei(/PTH\.DRL$/i, x => { const l = x.split('\n'), i = l.findIndex(q => /^X23(\.0+)?Y-12\.635/.test(q)); if (i < 0) throw Error('Bohrung nicht gefunden: ' + l.filter(q => /^X2/.test(q)).slice(0, 5).join(' ')); l.splice(i, 1); return l.join('\n') }) },
   { auf: 'motor', was: 'Paket: Bestückungsdruck der Oberseite leer', soll: ['paket:fail:Bestückungsdruck'], datei: datei(/\.GTO$/i, x => x.split('\n').filter(l => !/^X.*D0[123]\*/.test(l)).join('\n')) },
 
-  { auf: 'pixel', was: 'Gate-Beschaltung ganz vergessen', soll: ['entwurf:warn:gate-open'], neben: ['platine:info:lose-enden', 'entwurf:warn:single-pin', 'plan:warn:ein-anschluss'], tu: b => { ohne(b, 'R3', 'R4') } },
+  { auf: 'pixel', was: 'Gate-Beschaltung ganz vergessen', soll: ['entwurf:warn:gate-open'], neben: ['platine:info:lose-enden', 'entwurf:warn:single-pin', 'plan:warn:ein-anschluss', 'entwurf:info:review-offen'], tu: b => { ohne(b, 'R3', 'R4') } },
   { auf: 'pixel', was: 'Freigabe-Eingang des Pegelwandlers offen', soll: ['entwurf:warn:input-open'], neben: ['plan:warn:pin-offen'], tu: b => { const l = labelAt(b, 'U2.1'); b.schematic!.labels = b.schematic!.labels.filter(x => x !== l); pad(b, 'U2.1').net = 0; return neuFuellen(b) } },
 
   // ---------- Fertigungspaket ----------
