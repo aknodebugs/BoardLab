@@ -133,6 +133,8 @@ console.log('Verwandte Typen')
 {
   const a = findSeed('AP63200WU-7')!, o = seedOrigin(a, 'vinMax').source; ok(a.like === 'AP63200' && /AP63203, angewandt auf AP63200/.test(o), o)
   ok(['AP63203WU', 'AO3400A', 'AO3401A', '2N7002', 'IRFZ44NPBF'].every(t => findSeed(t) && findSeed(t)!.like === undefined), 'der eigene Typ und seine Endungen gelten nicht als verwandt')
+  const like = (t: string) => findSeed(t)?.like, own = ['SN74LVC07A', 'SN74LVC07ADR', '7805', 'LM7805', 'LM78M05', 'IRF540NS', 'LMR33630ADDAR', 'CH32V003F4P6'].filter(t => !findSeed(t) || like(t)); ok(!own.length, `mit Herstellerkürzel oder Bauform bleibt es derselbe Typ${own.length ? ': ' + own.map(t => `${t} → ${like(t)}`).join(', ') : ''}`)
+  const kin = [['LMR33635', 'LMR33635'], ['IRF540Z', 'IRF540Z'], ['IRF540', 'IRF540'], ['IRFZ44V', 'IRFZ44V'], ['CH32V103C8T6', 'CH32V103'], ['74LVC06A', '74LVC06']].filter(([t, w]) => like(t) !== w); ok(!kin.length, `verwandte Typen werden mit ganzem Namen genannt${kin.length ? ': ' + kin.map(([t]) => `${t} → ${like(t)}`).join(', ') : ''}`)
 }
 
 console.log(failed ? `\n${failed} FEHLER` : '\nNachmessen: alles in Ordnung')

@@ -447,13 +447,28 @@ export function findSeed(...texts: string[]): PartData | undefined {
   if (d === undefined) { if (known.size > 5000) known.clear(); known.set(key, d = lookSeed(texts) ?? null) }
   return d ? { ...d } : undefined
 }
+const bare = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '')
+/**
+ * Typ auf der Platine, wenn die Datenzeile einem anderen gehört, sonst undefined. hit: was das Muster der Zeile traf, rest: der Text dahinter.
+ * Gleich sind Herstellerkürzel davor („LM78M05" und „78M05") und Bauform oder Ausführung dahinter („AO3400A"). Weicht die nächste Ziffer ab, ist es ein anderer Typ
+ * („LMR33635" ist kein LMR33630), bei Transistoren auch ein fehlender oder anderer Buchstabe: IRF540 und IRF540Z sind nicht der IRF540N.
+ */
+function otherType(hit: string, rest: string, mpn: string, cls: PartClass): string | undefined {
+  const a = bare(hit), b = bare(mpn); if (!/\d/.test(a)) return undefined
+  const full = hit + /^\d*/.exec(rest)![0], left = (x: string, y: string) => x.endsWith(y) && /^[A-Z]*$/.test(x.slice(0, x.length - y.length))
+  if (a.startsWith(b) || left(a, b) || left(b, a)) return undefined
+  const maker = b.indexOf(a); if (maker < 0 || !/^[A-Z]*$/.test(b.slice(0, maker))) return full
+  // Das Muster traf nur den Anfang der Typnummer: Der Text muss dort weitergehen wie sie
+  const more = b.slice(maker + a.length), next = bare(rest); if (next.startsWith(more)) return undefined
+  return /^\d/.test(more) && /^\d/.test(next) ? full : /^[A-Z]+$/.test(more) && (cls === 'mosfet' || cls === 'bjt') ? hit + /^[A-Z]?/.exec(rest)![0] : undefined
+}
 function lookSeed(texts: string[]): PartData | undefined {
   for (const t of texts) {
     const s = t.toUpperCase().replace(/\s+/g, '')
     if (s.length < 3 && s !== 'M7') continue   // „M7" ist der volle Name der SMD-Bauform der 1N4007
     for (const seed of SEEDS) if (seed.re.test(s)) {
-      const { re: _re, ...data } = seed, e = EVIDENCE.find(([re]) => re.test(s)), d: PartData = { ...data, ...VARIANTS[seed.mpn]?.of(s) }, hit = seed.re.exec(s)![0], name = (d.mpn ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), plain = hit.replace(/[^A-Z0-9]/g, '')
-      if (/\d/.test(plain) && !name.startsWith(plain) && !plain.startsWith(name)) d.like = hit
+      const { re: _re, ...data } = seed, e = EVIDENCE.find(([re]) => re.test(s)), d: PartData = { ...data, ...VARIANTS[seed.mpn]?.of(s) }, m = seed.re.exec(s)!, like = otherType(m[0], s.slice(m.index + m[0].length), d.mpn ?? '', seed.cls)
+      if (like) d.like = like
       return { ...d, src: e?.[2] ?? NOT_READ, read: e && isRead(e[2]) ? e[1].split(' ').filter(k => d[k as keyof PartData] !== undefined) as (keyof PartData)[] : [] }
     }
   }
