@@ -7,7 +7,7 @@ import { isPin, type Footprint } from '../model'
 import { gelesen } from '../parts/origin'
 import { partValue } from '../circuit/values'
 import { regRow, vrefOf, zenerModel } from '../sim/models'
-import { fetNets, isFet, prefix, ratedVolts, show, tvsLimits, VGS_MAX } from './derating'
+import { fetNets, isFet, prefix, ratedVolts, resWatts, show, tvsLimits, VGS_MAX } from './derating'
 import { diodeEnds } from './diodes'
 import { de, tools, type ValueCtx } from './valueRules'
 import { regulatorNets, zenerVolts } from './voltages'
@@ -136,6 +136,12 @@ export function thresholds(x: ValueCtx): void {
     // Eigene Verlustleistung, wenn niemand sonst Strom abnimmt: gilt an beiden Polaritäten
     const [n, s] = c.gnd(e.a) ? [e.k, 1] : c.gnd(e.k) ? [e.a, -1] : [0, 0]; if (!n) continue
     const feed = resAt(n).filter(r => !c.gnd(r.to) && !c.sw(r.to) && (c.v(r.to) ?? 0) * s > vz); if (!feed.length) continue
+    // Vorwiderstand an der negativen Schiene; die positive prüft valueRules.ts
+    if (s < 0) for (const r of feed) {
+      const own = resWatts(c, r.f), u = c.v(r.to)! * s - vz, pr = r.ohm ? u * u / r.ohm : undefined
+      if (pr === undefined || !own) open.push({ what: 'Leistung am Vorwiderstand der Z-Diode', why: r.ohm ? 'Baugröße nicht erkannt' : 'Wert nicht lesbar', ref: r.f.ref })
+      else if (pr > own.w) add('warn', 'zener-feed', `${r.f.ref}: ${show(r.ohm!, 'Ω')} vor der Z-Diode ${z.ref} setzen ${show(pr, 'W')} um, erlaubt sind ${show(own.w, 'W')}`, `Zwischen ${c.name(r.to)} (${show(c.v(r.to)!, 'V')}) und ${c.name(n)} (${show(-vz, 'V')} an ${z.value}) liegen ${show(u, 'V')}, es fließen ${show(u / r.ohm!, 'A')}. Der Widerstand (${own.from}) brennt durch. Für höchstens die halbe Belastung sind mindestens ${show(u * u / (0.5 * own.w), 'Ω')} nötig.`, 'P = U² / R; Nennleistung nach Baugröße, entlastet auf die Umgebungstemperatur', [r.f.ref, z.ref], r.f.at)
+    }
     if (feed.some(r => !r.ohm)) { open.push({ what: 'Leistung der Z-Diode', why: 'Vorwiderstand nicht lesbar', ref: z.ref }); continue }
     const i = feed.reduce((a, r) => a + (c.v(r.to)! * s - vz) / r.ohm!, 0), p = i * vz, w = ZENER_W.find(([re]) => re.test(text(z)))
     if (!w) { if (p > 0.1) open.push({ what: 'Leistung der Z-Diode', why: `rechnerisch ${show(p, 'W')}, Grenzwert des Typs nicht hinterlegt`, ref: z.ref }); continue }

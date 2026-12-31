@@ -15,6 +15,7 @@ import { neckSegments } from '../drc'
 import { netLeaf } from '../netNames'
 import { classify } from '../packages'
 import { rulesOf } from '../rules'
+import { SINK_HINT, sinkLikely } from '../parts/heatsink'
 import { gelesen, NOT_READ } from '../parts/origin'
 import { faradOf, ohmOf, resolvePart, type PartLibrary } from '../parts/resolve'
 import { ambientOf, deratingChecks, fetChannel, fetNets, isFet, limitCtx, limitTitle, prefix, railLoad, ratedVolts, show, type LimitCheck, type LimitCtx } from '../review/derating'
@@ -312,9 +313,11 @@ function run(raw: Board, o: StressOptions): StressResult {
     const say = (x: (typeof l)[0]) => `${label(x.f!)}: ${show(x.p.power, 'W')} ergeben ${Math.round(x.lo)} °C innen (mit Unsicherheit bis ${Math.round(x.hi)} °C), erlaubt ${Math.round(x.p.tMax)} °C${rough(x) ? '; Wärmewiderstand des Gehäuses geschätzt' : ''}`
     // Sicher ist ein Überschreiten nur mit gerechneter Leistung und einer Sperrschichtgrenze aus den Bauteildaten; Grenzen nach Bauform (LED, Modul) meinen die Umgebung
     const slows = (x: (typeof l)[0]) => CHARGER_RE.test(c.text(x.f!)), firm = (x: (typeof l)[0]) => !slows(x) && auto.find(a => a.ref === x.p.ref)?.how === 'berechnet' && !!res.get(x.p.ref)?.data?.tjMax
-    const bad = l.filter(x => x.lo > x.p.tMax && firm(x) && !(rough(x) && (x.p.basis?.lo ?? x.lo) <= x.p.tMax)), maybe = l.filter(x => !bad.includes(x) && x.hi > x.p.tMax), ok = l.filter(x => x.hi <= x.p.tMax)
+    // Leistungsteile in einer Reihe am Rand sitzen fast immer an einem Kühlkörper, den die Platinendatei nicht kennt
+    const cooled = (x: (typeof l)[0]) => sinkLikely(board, x.f!)
+    const bad = l.filter(x => x.lo > x.p.tMax && !cooled(x) && firm(x) && !(rough(x) && (x.p.basis?.lo ?? x.lo) <= x.p.tMax)), maybe = l.filter(x => !bad.includes(x) && x.hi > x.p.tMax), ok = l.filter(x => x.hi <= x.p.tMax)
     for (const x of bad.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, state: 'hält nicht', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src })
-    for (const x of maybe.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, ...(firm(x) ? { tight: true } : {}), state: 'nicht geprüft', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src, missing: slows(x) ? `ob ${x.f!.value} den Ladestrom bei Hitze selbst zurücknimmt` : `genaue Verlustleistung${rough(x) ? ', Wärmewiderstand' : ''} und Grenztemperatur von ${x.p.ref}` })
+    for (const x of maybe.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, ...(firm(x) ? { tight: true } : {}), state: 'nicht geprüft', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.${cooled(x) ? ' Gerechnet ist ohne Kühlkörper.' : ''}`, source: src, missing: cooled(x) ? SINK_HINT : slows(x) ? `ob ${x.f!.value} den Ladestrom bei Hitze selbst zurücknimmt` : `genaue Verlustleistung${rough(x) ? ', Wärmewiderstand' : ''} und Grenztemperatur von ${x.p.ref}` })
     if (big.length) blind(ok.length ? `Gerechnet ${ok.length === 1 ? 'ist ein anderes Teil' : `sind ${ok.length} andere Teile`}, ${ok.length === 1 ? 'es bliebe' : 'sie blieben'} für sich unter der Grenze, am heißesten ${say(ok[0])}. Die Wärme der fehlenden Bauteile kommt dazu.` : '')
     else if (ok.length) add({ ...S, title: ok.length === 1 ? `Temperatur von ${ok[0].p.ref}` : `Temperatur der übrigen ${ok.length} Wärmequellen`, state: 'hält', value: ok[0].lo, limit: ok[0].p.tMax, refs: [ok[0].p.ref], f: ok[0].f, how: `Am heißesten: ${say(ok[0])}.`, source: src })
     assume.add(`Umgebung ${amb} °C, ohne Gehäuse und Lüfter`)

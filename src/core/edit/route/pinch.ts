@@ -8,7 +8,7 @@ import { arcPoints, distToSegment, padOutline, pointInPoly } from '../../geom'
 import { rhoCu } from '../../calc/copper'
 import { ipc2221Width } from '../../checks'
 import { netCurrents } from '../../current/ampacity'
-import { loadPaths } from '../../current/loadPath'
+import { bypassed, loadPaths } from '../../current/loadPath'
 import { neckSegments } from '../../drc'
 import { rulesOf, type DesignRules } from '../../rules'
 import { stripWidth } from './trunk'
@@ -81,7 +81,13 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
   if (!thin.size) return []
   // Mess- und Steuerabzweige führen den Netzstrom nicht. Das gilt nur, wenn die Sollbreite aus dem Strom kommt: Eine Breite, die jemand ausdrücklich verlangt, gilt überall
   const amps = netCurrents(board, rules), cu = board.copperThickness?.[board.copperLayers[0]] ?? 0.035, nets = new Set([...thin.keys()].map(t => t.net).filter(n => { const a = amps.get(n)?.current; return !!a && need(n) <= ipc2221Width(a, cu, PINCH_DT, true) + 0.11 }))
-  if (nets.size) { const paths = loadPaths(board, nets); for (const t of [...thin.keys()]) if (paths.get(t.net) && !paths.get(t.net)!.tracks.has(board.tracks.indexOf(t))) thin.delete(t); if (!thin.size) return [] }
+  if (nets.size) {
+    const paths = loadPaths(board, nets, amps); for (const t of [...thin.keys()]) if (paths.get(t.net) && !paths.get(t.net)!.tracks.has(board.tracks.indexOf(t))) thin.delete(t)
+    // Liegt breites Kupfer daneben, das dieselben Anschlüsse verbindet, muss der Strom nicht durch das dünne Stück
+    const I0 = (n: number) => amps.get(n)?.current
+    for (const n of nets) { const l = new Map([...thin.keys()].filter(t => t.net === n).map(t => [board.tracks.indexOf(t), t])); for (const i of bypassed(board, n, new Set(l.keys()), 'track', I0(n))) thin.delete(l.get(i)!) }
+    if (!thin.size) return []
+  }
   const I = (n: number) => amps.get(n)?.current, slim = new Map([...necks].map(i => board.tracks[i]).map(t => [t, stripWidth(board, t, need(t.net))] as const).filter(([t, w]) => w < need(t.net) - 1e-6))
   // Endet das Stück in einem Pad, trägt dort der Anschluss des Bauteils mit: Gerechnet wird nur bis zum Padrand
   const short = new Map([...thin.keys(), ...slim.keys()].map(t => [t, inPad(board, t)] as const)), from = new Map([...short].map(([t, s]) => [s, t] as const)), cut = (m: Map<Track, number>) => new Map([...m].map(([t, w]) => [short.get(t)!, w] as const))

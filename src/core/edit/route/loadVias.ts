@@ -63,7 +63,7 @@ export function spokeLoads(board: Board, width?: (n: number) => number, filled =
   const pours = (board.pours ?? []).map((p, i) => ({ p, i })).filter(({ p }) => !p.firm && p.net > 0 && board.copperLayers.includes(p.layer)); if (!pours.length) return []
   const cur = netCurrents(board), cu = (l: string) => board.copperThickness?.[l] ?? 0.035, outer = [board.copperLayers[0], board.copperLayers[board.copperLayers.length - 1]]
   const amps = (n: number) => cur.get(n)?.current ?? (width && width(n) >= 0.8 ? ampsOf(width(n), cu(outer[0])) : 0), out: SpokeLoad[] = []
-  const paths = filled && cur.size ? loadPaths(board, new Set(cur.keys())) : new Map<number, LoadPath>()
+  const paths = filled && cur.size ? loadPaths(board, new Set(cur.keys()), cur) : new Map<number, LoadPath>()
   for (const f of board.footprints) {
     if (!LOAD.test(f.ref) || f.pads.length > 8) continue
     // Schutzdiode, Anzeige, Fühler: hängt am Netz, führt den Strom aber nicht

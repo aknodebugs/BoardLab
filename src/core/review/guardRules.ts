@@ -6,8 +6,8 @@ import { padOutline, pointInPoly } from '../geom'
 import { isPin, type Footprint } from '../model'
 import { gelesen, NOT_READ } from '../parts/origin'
 import { faradOf } from '../parts/resolve'
-import { fetNets, isFet, prefix, show, type LimitCtx } from './derating'
-import { diodeEnds } from './diodes'
+import { diodeLimits, fetNets, isFet, prefix, show, tvsLimits, type LimitCtx } from './derating'
+import { diodeEnds, isLedPart } from './diodes'
 import { de, tools, type ValueCtx } from './valueRules'
 import { regulatorNets, zenerVolts } from './voltages'
 
@@ -64,6 +64,25 @@ export function guardRules(x: ValueCtx): void {
     if (hi > lim.v * 1.001) add(lim.abs || hi > lim.v * (1 + NEAR) ? 'warn' : 'info', 'trip-level', `${z.ref} (${z.value}): ${sw.ref} schaltet erst bei bis zu ${show(hi, 'V')} ab, ${lim.f.ref} verträgt ${show(lim.v, 'V')}`, `${q.ref} sperrt ${sw.ref}, sobald ${z.ref} leitet: bei ${show(vz, 'V')} plus ${de(VBE, 2)} V an der Basis, also etwa ${show(typ, 'V')}, im ungünstigsten Fall ${show(hi, 'V')}. Bis dahin liegt die volle Spannung an ${c.name(after)} und damit an ${lims.map(l => l.f.ref).join(', ')}. Eine Z-Diode mit kleinerer Spannung nehmen.`, `Z-Spannung nach Typenschlüssel ± ${de(tol * 100, 0)} %; ${lim.abs ? 'absoluter Grenzwert' : 'höchste Betriebsspannung'} aus der Bauteildatenbank`, [z.ref, q.ref, sw.ref, lim.f.ref], z.at)
   }
 
+  // ---------------------------------------------------------------- Gleichrichter: Leitet die eine Diode eines Wechselknotens, sperrt die andere die ganze Spannung zwischen beiden Schienen
+  const legs = c.parts.filter(f => /^(D|CR|VR)$/.test(prefix(f)) && !isLedPart(f) && !tvsLimits(f) && !zenerVolts(f)).flatMap(f => {
+    const k = f.pads.find(p => p.net && /^(K|C|CATHODE|KATHODE)\d?$/.test(role(f, p)))?.net, two = c.nets(f).length === 2 ? diodeEnds(c, f) : undefined
+    return two ? [{ f, a: two.a, k: two.k }] : k ? [...new Set(f.pads.filter(p => p.net && /^(A|ANODE)\d?$/.test(role(f, p))).map(p => p.net))].map(a => ({ f, a, k })) : []
+  })
+  const top = new Map<Footprint, { u: number; p: number; m: number }>()
+  for (const x of legs) for (const y of legs) {
+    if (x.a !== y.k || c.gnd(x.a) || x.k === y.a) continue
+    const p = c.v(x.k), m = c.v(y.a); if (p === undefined || m === undefined || p <= m) continue
+    for (const q of [x.f, y.f]) if (p - m > (top.get(q)?.u ?? 0)) top.set(q, { u: p - m, p: x.k, m: y.a })
+  }
+  const groups = new Map<string, { l: Footprint[]; vr: number; from: string; t: { u: number; p: number; m: number } }>()
+  for (const [f, t] of top) {
+    const lim = diodeLimits(c, f), vr = lim?.vr; if (!vr) { if (t.u > 20) open.push({ what: 'Sperrspannung im Gleichrichter', why: `${show(t.u, 'V')} zwischen ${c.name(t.p)} und ${c.name(t.m)}, Grenzwert von ${f.value} nicht bekannt`, ref: f.ref }); continue }
+    if (t.u <= 0.8 * vr) continue
+    const key = `${f.value}|${t.p}|${t.m}`, g = groups.get(key); if (g) g.l.push(f); else groups.set(key, { l: [f], vr, from: lim!.from, t })
+  }
+  for (const { l, vr, from, t } of groups.values()) add(t.u > vr ? 'error' : 'warn', 'rectifier-reverse', `${names(l)} (${l[0].value}): ${show(t.u, 'V')} Sperrspannung zwischen ${c.name(t.p)} und ${c.name(t.m)}, ${t.u > vr ? 'erlaubt sind' : 'der Grenzwert ist'} ${show(vr, 'V')}`, `Am Wechselspannungsknoten leitet immer eine der beiden Dioden, die andere sperrt dann die ganze Spannung zwischen beiden Schienen, nicht nur die ihrer eigenen. Dazu kommen Spitzen aus der Streuinduktivität. ${t.u > vr ? 'Die Dioden brechen durch.' : 'Weniger als 20 % Reserve reichen dafür selten.'} Einen Typ ab etwa ${show(Math.ceil(t.u * 1.5 / 10) * 10, 'V')} nehmen.`, `${from}; Reserve 20 % als Richtwert`, l.map(f => f.ref), l[0].at)
+
   // ---------------------------------------------------------------- Pegel an Logikeingängen über Pull-up und Reihenwiderstand
   for (const f of c.parts) {
     const t = text(f), fam = c.isIC(f) && /74[A-Z]/.test(t) ? FAMILY.find(q => q.re.test(t)) : undefined; if (!fam) continue
@@ -105,6 +124,7 @@ export function guardRules(x: ValueCtx): void {
 }
 
 export const GUARD_INFO: Record<string, [checked: string, limit: string]> = {
+  'rectifier-reverse': ['Sperrspannung der Dioden an einem Wechselspannungsknoten gegen die Spannung zwischen beiden Schienen', 'höchstens 80 % des Grenzwerts'],
   'cell-guard': ['Schalter für Laden und Entladen am Zellenschutz', 'Ausgang für das Entladen am MOSFET mit der Source an der Zelle'],
   'logic-input': ['Pegel an Logikeingängen über Pull-up und Reihenwiderstand', 'höchste Eingangsspannung der Logikfamilie'],
   'en-delay': ['Zeit bis zum Start an EN gegen die Programmierautomatik', 'höchstens 50 ms'],

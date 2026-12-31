@@ -5,6 +5,7 @@
 // SMD-Leistungsbauteile geben fast alles an die Platine ab (ra = ∞ ohne Kühlkörper).
 // Stehende/bedrahtete Bauteile (TO-220, TO-92, axial …) kühlen an der Luft und über ihre Beine: RθJA aus dem Datenblatt, aufgeteilt
 // nach dem, was der Körper allein an die Luft abgeben kann.
+import { ownSink } from './heatsink'
 import { isPin, type Board, type Footprint } from '../model'
 import type { PkgInfo, PkgKind } from '../packages'
 import { findSeed, seedOrigin, withOwn, type PartClass, type PartData } from './db'
@@ -171,7 +172,8 @@ export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, si
   const noTab = data?.cls === 'switcher' || data?.cls === 'psu' || data?.cls === 'module'
   const sinkFits: ResolvedPart['sinkFits'] = pk.kind === 'none' || noTab ? null : standingTo220 ? 'to220' : pk.kind === 'dpak' ? 'smd'
     : ['gullwing', 'qfn', 'bga', 'generic'].includes(pk.kind) && Math.min(pk.l, pk.w) >= 4 ? 'ic' : null
-  const sink = sinkFits ? heatsinkById(sinkId) : undefined
+  // Ausgewählter Kühlkörper, sonst der am Bauteil eingetragene
+  const given = sinkFits ? ownSink(f) : undefined, sink = sinkFits ? heatsinkById(sinkId) ?? (given ? { id: 'eigen', name: 'eingetragener Kühlkörper', rth: given, fits: sinkFits, size: [0, 0, 0] as [number, number, number] } : undefined) : undefined
   const tMax = data?.tjMax ?? (pk.style && T_MAX_STYLE[pk.style]) ?? T_MAX_KIND[pk.kind] ?? 125
   let rb: number, ra: number, rthJA = data?.rthJA, note: string, rth: Basis, uRb: number
   const rthJC = data?.rthJC

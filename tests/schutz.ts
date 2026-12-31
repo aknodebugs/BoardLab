@@ -4,6 +4,7 @@ import { trackLoads } from '../src/core/current/ampacity'
 import { thinTracks } from '../src/core/edit/route/pinch'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import type { Board, Pad, Vec2 } from '../src/core/model'
+import { ownSink, sinkLikely } from '../src/core/parts/heatsink'
 import { stressTest } from '../src/core/quality/stress'
 import { designReview } from '../src/core/review/review'
 import { powerEntries } from '../src/core/review/power'
@@ -33,6 +34,16 @@ console.log('Laststromweg: Der Netzstrom gilt zwischen Quelle und Last, nicht f�
   const a = mk(6, 0.2), z = mk(0.5, 0.2)
   ok(!wide(a).length, `Messabzweig 0,2 mm neben 6 mm Hauptweg: still (${wide(a)})`); ok(wide(z).includes(0.5) && !wide(z).includes(0.2), `Hauptweg 0,5 mm wird gemeldet, der Abzweig nicht (${wide(z)})`)
   const lv = (b: Board) => trackLoads(b).find(l => l.name === 'BUS'); ok(lv(a)!.minWidth === 6 && lv(z)!.minWidth === 0.5 && lv(z)!.level === 'weak', `Ampel nennt den Hauptweg als schmalstes Stück (${lv(a)!.minWidth}, ${lv(z)!.minWidth} mm)`)
+}
+
+{
+  // dünne Bahn neben breitem Kupfer, das dieselben Anschlüsse verbindet
+  const at = (b: Board, ref: string, num: string) => b.footprints.find(f => f.ref === ref)!.pads.find(p => p.num === num)!.at
+  const mk = (wide: boolean, q = 'AO3400A') => {
+    const b = schaltung([J('BUS'), ['Q1', q, 'TO-252', '1/G:G 2/S:OUT 3/D:BUS']], { BUS: 10 }), n = b.nets.indexOf('BUS'), a = at(b, 'J1', '1'), z = at(b, 'Q1', '3'), m = { x: a.x, y: z.y }
+    b.tracks.push({ layer: 'F.Cu', a, b: z, w: 0.5, net: n }); if (wide) b.tracks.push({ layer: 'F.Cu', a, b: m, w: 6, net: n }, { layer: 'F.Cu', a: m, b: z, w: 6, net: n }); return b
+  }
+  const w = (b: Board) => thinTracks(b, () => 6).map(t => t.t.w); ok(!w(mk(true)).length && w(mk(false)).includes(0.5), `0,5 mm neben 6 mm: still; allein: gemeldet (${w(mk(false))})`)
 }
 
 console.log('Zellenschutz')
@@ -86,6 +97,29 @@ console.log('Dämpfungsglied an einem Baustein mit eingebauter Endstufe')
 {
   const g = (c: string) => volts(schaltung([J('PVCC'), ['U1', 'TPA3118D2', 'HTSSOP-32', '1/PVCC:PVCC 2/GND:GND 3/OUTPL:SW_LP 4/BSPL:BS'], ['C9', '220nF', C, '1:BS 2:SW_LP'], ['L1', '10uH', 'Inductor_SMD:L_7x7', '1:SW_LP 2:SPK'], ['R1', '18', R, '1:SW_LP 2:SN'], ['C1', c, C, '1:SN 2:GND']]), [['PVCC', 24, 20, 25]])
   is(g('330pF 50V'), 'snubber-power', undefined, '330 pF: 78 mW'); is(g('3.3nF 50V'), 'snubber-power', 'warn', '3,3 nF: 0,78 W im 0805')
+}
+console.log('Gleichrichter zwischen zwei Schienen')
+{
+  const D2 = (ref: string, typ: string): P => [ref, typ, 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/A1:W1 2/K:VP 3/A2:W2']
+  const g = (typ: string) => volts(schaltung([D2('D1', typ), ['D2', typ, 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/A1:VN 2/K:W1 3/A2:VN'], ['D3', typ, 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/A1:VN 2/K:W2 3/A2:VN'], ['T1', 'Trafo', 'Trafo', '1:W1 2:GND 3:W2'], ['J1', 'Klemme', 'TB', '1:VP 2:GND 3:VN']]), [['VP', 35, 27, 40], ['VN', -35, -40, -27]])
+  is(g('STPS30H60CT'), 'rectifier-reverse', 'error', '60 V zwischen ±40 V'); is(g('MBR2090CT'), 'rectifier-reverse', 'warn', '90 V: unter 20 % Reserve'); is(g('STPS30150CT'), 'rectifier-reverse', undefined, '150 V')
+  ok(offen(g('XY1'), /Sperrspannung im Gleichrichter – 80 V/), 'unbekannter Typ: Spannung genannt, nicht geprüft')
+}
+console.log('Vorwiderstand der Z-Diode an der negativen Schiene')
+{
+  const g = (r: string) => volts(schaltung([['J1', 'Klemme', 'TB', '1:VN 2:GND'], ['R1', r, 'Resistor_SMD:R_1206_3216Metric', '1:VN 2:ZN'], ['D1', 'BZT52C13', 'Diode_SMD:D_SOD-123', '1/K:GND 2/A:ZN']]), [['VN', -35, -40, -27]])
+  is(g('4.7k'), 'zener-feed', undefined, '4,7 kΩ: 155 mW im 1206'); is(g('1k'), 'zener-feed', 'warn', '1 kΩ: 729 mW im 1206')
+}
+console.log('Spannungen um 0 V')
+{
+  const b = schaltung([J('SW'), ['R1', '1k', R, '1:SW 2:PGND']]), no = (f: () => unknown) => { try { f(); return false } catch { return true } }
+  ok(!no(() => volts(b, [['SW', 0, -40, 40]])) && no(() => volts(b, [['SW', 0, 0, 40]])) && !no(() => volts(b, [['PGND', 0]])), 'Schaltknoten ±40 V und 0 V für eine Masse gehen, 0 V mit Bereich nur nach oben nicht')
+}
+console.log('Kühlkörper')
+{
+  const row = (n: number, y: number, sink = '') => { const b = schaltung([...Array.from({ length: n }, (_, i): P => [`Q${i + 1}`, 'IRFB4110', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/G:G 2/D:VM 3/S:OUT'])]); b.footprints.forEach((f, i) => { f.at = { x: 10 + 12 * i, y }; f.pads.forEach(p => { p.type = 'thru' }); if (sink) f.props['Kühlkörper'] = sink }); return b }
+  const l = (b: Board) => sinkLikely(b, b.footprints[0]); ok(l(row(3, 4)) && !l(row(2, 4)) && !l(row(3, 30)) && !l(row(3, 4, '2,5 K/W')), 'drei in einer Reihe am Rand: Kühlkörper vermutet, sonst nicht')
+  ok(ownSink(row(1, 4, '2,5 K/W').footprints[0]) === 2.5 && ownSink(row(1, 4, 'ja').footprints[0]) === undefined, 'Feld „Kühlkörper" gelesen, ohne Zahl nicht')
 }
 console.log('Klemmen an Motorphasen sind keine Einspeisung')
 {

@@ -3,6 +3,7 @@
 // überschritten, oder nicht geprüft (Angabe fehlt). „Nicht geprüft" wird immer mitgezählt und nie als in Ordnung ausgegeben.
 // Werte kommen aus den gemeinsamen Lesern (circuit/values.ts, parts/resolve.ts), Grenzen aus parts/db.ts, den Feldern des Bauteils oder
 // einem hier genannten Datenblatt; der geforderte Anteil der Grenze (Profil) ist eine Entwurfsregel und als Richtwert gekennzeichnet.
+import { ownSink, SINK_HINT, sinkLikely } from '../parts/heatsink'
 import { fetConduction, rdsHot } from '../thermal/losses'
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
@@ -440,9 +441,15 @@ export function gateVolts(c: LimitCtx, f: Footprint, g: number, s: number, ch: '
   return undefined
 }
 /** Sperrspannung und Strom aus dem Bezeichnungsschlüssel üblicher Schottky-Dioden (SS34 = 3 A/40 V, SS210 = 2 A/100 V, 1N5817–19/B5817–19W = 1 A) */
+const SCHOTTKY_V = new Set([20, 25, 30, 35, 40, 45, 50, 60, 80, 90, 100, 120, 150, 170, 200]), SCHOTTKY_I = new Set([1, 2, 3, 5, 6, 7, 8, 10, 12, 15, 16, 20, 25, 30, 40, 60])
 export function diodeLimits(c: LimitCtx, f: Footprint): { vr?: number; i?: number; from: string; trust: Trust } | undefined {
   const d = c.data(f); if (d?.cls === 'diode') return { vr: d.vrrm, i: d.ifMax, from: origin(d, 'vrrm', 'ifMax').source, trust: origin(d, 'vrrm', 'ifMax').trust }
   const t = f.value.toUpperCase(); let m = /^S[SK](\d)(\d{1,2})(?!\d)/.exec(t); if (m) return { vr: +m[2] * 10, i: +m[1], from: 'Bezeichnungsschlüssel SSxy: x A, y · 10 V', trust: 'richtwert' }
+  // Leistungs-Schottkydioden: Strom und Spannung stehen als Zahlenpaar im Namen (STPS30H60CT, STPS2045, MBR30100CT, SB560)
+  if ((m = /^(?:STPS|MBR[A-Z]{0,2}|SBR?|SR)(\d{3,5}|\d{1,2}[A-Z]{1,2}\d{2,3})(?!\d)/.exec(t))) {
+    const l = /^(\d+)[A-Z]+(\d+)$/.exec(m[1]), pair = l ? [[l[1], l[2]]] : [1, 2].map(n => [m![1].slice(0, n), m![1].slice(n)]), hit = pair.find(([i, v]) => !v.startsWith('0') && SCHOTTKY_V.has(+v) && (l || i.startsWith('0') || SCHOTTKY_I.has(+i)))
+    if (hit) return { vr: +hit[1], i: hit[0].length === 2 && hit[0][0] === '0' ? +hit[0][1] / 10 : +hit[0], from: `Bezeichnungsschlüssel ${m[0]}: ${hit[0]} A, ${hit[1]} V`, trust: 'richtwert' }
+  }
   m = /(?:B|1N)58(17|18|19)/.exec(t); return m ? { vr: { '17': 20, '18': 30, '19': 40 }[m[1]], i: 1, from: 'Reihe 1N5817–1N5819', trust: 'richtwert' } : undefined
 }
 const isLed = (c: LimitCtx, f: Footprint) => /^LED/.test(prefix(f)) || /led/i.test(c.pk(f).kind) || /LED/i.test(f.lib)
@@ -494,10 +501,11 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       const twins = c.parts.filter(q => isFet(c, q) && q.value === f.value && fetNets(c, q).d === x.d && fetNets(c, q).s === x.s).length || 1
       // Ab hier zählt überall der Strom je Transistor, sonst würde die Meldung mit steigendem Strom milder
       const each = (i ?? 0) / twins, split = twins > 1 ? ` je Transistor (${show(i ?? 0, 'A')} auf ${twins} parallele, gleichmäßig verteilt angenommen)` : ''
-      const w = i !== undefined && d?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(each, d.rdsOn / 1000 * rdsHot(d.vdsMax, d.tjMax ?? 150)) : undefined, heat = w !== undefined && d?.rthJA ? { w, tj: c.prof.ambient + w * d.rthJA } : undefined
+      const w = i !== undefined && d?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(each, d.rdsOn / 1000 * rdsHot(d.vdsMax, d.tjMax ?? 150)) : undefined, sunk = ownSink(f), heat = w !== undefined && (d?.rthJA || sunk) ? { w, tj: c.prof.ambient + w * (sunk ? (d?.rthJC ?? 3) + 0.5 + sunk : d!.rthJA!) } : undefined
       if (i === undefined) add(f, { ...I, limit: d?.idMax, missing: NO_I, inputs: askAmps(c, [x.d, x.s]) })
       else if (!d?.idMax) add(f, { ...I, value: each, missing: NO_LIM })
-      else if (heat && heat.tj > (d.tjMax ?? 150) && each <= d.idMax) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ohne Kühlkörper ${rthAt(d)} rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
+      else if (heat && heat.tj > (d.tjMax ?? 150) && each <= d.idMax && sinkLikely(c.board, f)) add(f, { ...I, value: each, limit: d.idMax, missing: `${SINK_HINT}. Ohne wären es bei ${show(heat.w, 'W')} rund ${Math.round(heat.tj)} °C` })
+      else if (heat && heat.tj > (d.tjMax ?? 150) && each <= d.idMax) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ${sunk ? `mit dem eingetragenen Kühlkörper (${show(sunk, 'K/W')})` : `ohne Kühlkörper ${rthAt(d)}`} rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
       else if (heat && each <= d.idMax && f.pads.some(q => q.type === 'smd') && c.prof.ambient + heat.w * fewCu(d) > (d.tjMax ?? 150)) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, title: `${f.ref} (${f.value}): ${show(each, 'A')} nur mit viel Kupfer am Drain`, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt. ${show(heat.w, 'W')} Verlust ergeben auf der Prüfplatine des Herstellers rund ${Math.round(heat.tj)} °C im Chip, mit wenig Kupfer am Drain rund ${Math.round(c.prof.ambient + heat.w * fewCu(d))} °C (Richtwert), erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Unter „Wärme" (power_thermal) mit dem Kupfer dieser Platine nachrechnen; mehr Fläche am Drain oder einen Typ mit kleinerem RDS(on) nehmen.' })
       else add(f, { ...I, value: each, limit: d.idMax, detail: `${show(each, 'A')}${split || ' am Netz eingetragen'}, erlaubt sind ${show(d.idMax, 'A')}.`, todo: 'Stärkeren Typ nehmen oder parallel schalten; Verlustwärme unter „Wärme" prüfen.' })
     } else if (d?.cls === 'bjt') {
