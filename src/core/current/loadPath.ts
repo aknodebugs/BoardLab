@@ -86,9 +86,9 @@ export const resistorAmps = (f: Footprint, board?: Board): number => {
   const vs = board ? pinNets(f).map(n => voltsOf(board).get(n)) : [], top = !board ? 0 : vs.length === 2 && vs[0] && vs[1] ? Math.max(Math.abs(vs[0].v - (vs[1].min ?? vs[1].v)), Math.abs(vs[1].v - (vs[0].min ?? vs[0].v)), 0.05 * Math.max(Math.abs(vs[0].v), Math.abs(vs[1].v))) : Math.max(0, ...[...voltsOf(board).values()].map(x => Math.abs(x.v)))
   return Math.min(Math.sqrt((p ?? chip ?? R_ANY_W) / o), top > 0 && p === undefined && chip === undefined && pinNets(f).some(n => voltsOf(board!).has(n)) ? 1.1 * top / o : 1e9)
 }
-/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert) */
+/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm, zwei Anschlüsse und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert). Mehrfarbige und LEDs mit eigenem Treiber (WS2812, SK6812, APA102) nehmen mehr auf */
 const isLed = (f: Footprint) => /^(LED|LD)$/.test(prefix(f)) || /^D$/.test(prefix(f)) && /LED/i.test(`${f.value} ${f.lib}`)
-export const indicator = (f: Footprint) => /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,])[35](\.0)?\s?mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
+export const indicator = (f: Footprint) => new Set(f.pads.filter(isPin).map(p => p.num)).size <= 2 && !/WS28|SK68|APA10/i.test(text(f)) && /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,])[35](\.0)?\s?mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
 const isGatePin = (board: Board, f: Footprint, p: Pad) => /^(Q|T|M)$/.test(prefix(f)) && (/^(G|GATE)\d?$/.test((padRoles(board, f).get(p.num) ?? '').toUpperCase()) || p.num.toUpperCase() === 'G')
 interface Gates { /** Netze, an denen nachweislich nur Gates und ihre Ansteuerung hängen */ nets: Set<number>; /** Treiber: Ihr Versorgungs- und Masseanschluss trägt nur den Gatestrom */ drivers: Set<Footprint> }
 const OUTS = /^(V?OUT|OUTPUT|SW|LX|PH|PHASE|VO|LOAD|DRAIN|SOURCE|[ABC]?OUT)[A-D0-9+-]*$/
@@ -229,6 +229,8 @@ export function loadPaths(board: Board, nets: ReadonlySet<number>): Map<number, 
     // Liegt ein Stück nur neben einer Stelle, an der seine Nachbarn sich schon selbst berühren (Bahn im Pad, das in der Fläche liegt), führt es nichts
     const beside = (i: number) => { const l = [...new Set(adj[i])].filter(j => on.has(j) && j !== i); return l.length < 2 || l.every((a, x) => l.every((b, y) => y <= x || adj[a].includes(b))) }
     cu.owners.forEach((o, i) => { if (!on.has(i) || o.kind === 'track' && beside(i)) return; if (o.kind === 'track') path.tracks.add(o.i); else if (o.kind === 'via') path.vias.add(o.i); else if (o.kind === 'pad') path.pads.add(`${board.footprints[o.i].ref}.${board.footprints[o.i].pads[o.j].num}`) })
+    // Das erste Stück eines Seitenzweigs liegt am Pad mit Pad und Stamm auf einem Kreis. Es trägt keinen Laststrom, aber den der kleinen Teile dahinter
+    for (const i of [...on].filter(i => i < n && cu.owners[i].kind === 'track' && beside(i))) on.delete(i)
     // Seitenzweige: Kupfer, das nur kleine Teile versorgt. Durch keines seiner Stücke fließt mehr, als alle zusammen aufnehmen
     const small = new Map(pins.get(net)!.filter(x => !x.load && x.a > 0).map(x => [`${x.f}.${x.p}`, x])), seen = new Set<number>()
     for (let s = 0; s < n; s++) if (!on.has(s) && !seen.has(s) && cu.owners[s].net === net) {
