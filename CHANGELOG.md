@@ -5,7 +5,7 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 
 ## 0.21.0
 
-Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener falsch Alarm. Neu ist außerdem ein geführter Prüfdurchgang, bei dem eine verbundene KI Block für Block gegen die Datenblätter vergleicht.
+Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener falsch Alarm. Neu ist außerdem ein geführter Prüfdurchgang, bei dem eine verbundene KI Block für Block gegen die Datenblätter vergleicht. „KI verbinden" kennt jetzt auch ChatGPT und Codex, Gemini, Copilot, Cursor und LM Studio, und in der 3D-Ansicht fehlt kein Bauteil mehr.
 
 ### Neu
 - **Weniger Fragen bei Strom & Wärme:** BoardLab rechnet Verluste jetzt selbst aus der Schaltung, zum Beispiel für Regler, Gate-Treiber, Operationsverstärker, Komparatoren, Optokoppler, Gleichrichter und Widerstände. Steht nur eine Obergrenze fest, heißt es „grob geschätzt" mit Bereich. Eine solche Schätzung beantwortet eine Frage nur, wenn die Obergrenze belegt ist: Führt der Ausgang an eine Klemme oder ein unbekanntes Teil, bleibt die Frage stehen. Und sie bestätigt nie, dass eine Temperatur hält. Gefragt wird einmal je Bauteiltyp und nur, was die Temperatur dort um mindestens 10 K ändern kann, das Wichtigste zuerst. Fehlt eine Spannung, fragt BoardLab nach der Spannung und nicht nach Watt.
@@ -18,6 +18,24 @@ Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener f
 - **Kühlkörper eintragen:** Das Feld „Kühlkörper" am Bauteil, zum Beispiel „2,5 K/W", geht in die Wärmerechnung ein.
 - **Innenkupfer:** Im Lagenaufbau lassen sich 15, 35 oder 70 µm auch für die Innenlagen wählen.
 
+### KI verbinden: jedes Programm, ein Klick
+- **Alle gängigen KI-Programme:** „KI verbinden (MCP)" findet jetzt auch die ChatGPT-Desktop-App und Codex, die Gemini CLI, VS Code mit Copilot, Cursor und LM Studio, neben Antigravity, Claude Code und der Claude-Desktop-App. Eintragen, prüfen und herausnehmen geht je Programm mit einem Klick, **Alle verbinden** erledigt alle gefundenen auf einmal.
+- **Deine Einstellungen bleiben:** Geändert wird nur der Eintrag „boardlab". Andere Server, eigene Angaben und Kommentare bleiben stehen, die alte Datei liegt mit Datum daneben. Schreibt ein anderes Programm im selben Augenblick in die Datei, nimmt BoardLab dessen neuen Stand als Grundlage. Ist eine Datei beschädigt, ändert BoardLab nichts und nennt die Stelle.
+- **Ehrlicher Stand:** „verbunden" steht erst da, wenn sich das Programm wirklich über diesen Eintrag gemeldet hat, vorher „eingetragen". Kommt es auf einem anderen Weg, steht das dabei. Ein im Programm abgeschalteter Eintrag wird erkannt und lässt sich wieder einschalten.
+- **ChatGPT im Browser und am Handy** kann kein Programm auf deinem Rechner starten. Das Fenster sagt das und nennt den Weg mit demselben Konto: die ChatGPT-App für den Rechner oder Codex.
+- **Adresse statt Programmstart:** Für Programme, die eine Adresse verlangen, gibt es eine auf diesem Rechner. Sie ist aus, bis du sie einschaltest, gilt nur mit Zugangskennung und nur, solange BoardLab offen ist. Webseiten und andere Geräte kommen nicht heran. Sind mehrere BoardLab-Fenster offen und das mit der Adresse wird geschlossen, übernimmt ein anderes sie nach ein paar Sekunden.
+- **Neutrale Texte:** Fenster, Hilfe und Werkzeuge sprechen von „der KI" oder nennen das Programm, das gerade arbeitet.
+- Erprobt sind die Programme von Claude und Antigravity. Bei den übrigen folgt der Eintrag der Anleitung des Herstellers.
+
+### 3D-Ansicht: alle Bauteile, und die richtigen
+- Bauteile ohne 3D-Modell stehen als voller Körper auf der Platine statt als durchscheinender Drahtkasten. Ein oranger Rahmen kennzeichnet sie als **Ersatzdarstellung**. Das Schild unten rechts zählt echte Modelle und Ersatzdarstellungen.
+- Ein geladenes Modell wird mit seinem Bauteil verglichen: Maße und Lage aus der Projektdatei, Beine gegen Bohrungen, Bauhöhe, Maßeinheit. Passt es deutlich nicht, erscheint es nicht. BoardLab fragt die nächste Quelle, sonst steht dort der Ersatzkörper, und die Liste unter **Ansicht → Modelle** nennt den Grund. Von Hand zugewiesene Modelle bleiben unangetastet.
+- EasyEDA-Projekte: Bauhöhe, Warengruppe und die Angaben zum 3D-Modell werden aus der Datei gelesen, ebenso frei auf die Platine gezeichnete 3D-Körper.
+- Eingelötete Schraubanschlüsse für hohe Ströme werden als Blechbügel mit Gewinde gezeichnet, Potis mit waagerechter Achse nicht mehr als Trimmer.
+- SMD-Elkos und Drosseln über 3 mm bekommen das Modell des Herstellers statt eines ähnlichen aus der KiCad-Bibliothek.
+- Ringkerndrosseln, Übertrager und Stromschienen, die nur im Bestückungsdruck stehen, erscheinen als Ersatzdarstellung, wenn Umriss und Schrift eindeutig sind (zum Beispiel „L3" und „T200-2, 25 Wdg." im Kreis). Das lässt sich unter **Ansicht → Modelle** abschalten. Die Prüfung weist darauf hin, dass solche Teile in Stückliste, Prüfung und Wärmerechnung fehlen.
+- Bremst EasyEDA die Abfragen, sucht BoardLab weiter, solange noch Modelle dazukommen. Bisher war nach vier Versuchen Schluss.
+
 ### Geändert
 - **Das Urteil nennt, wie viel geprüft ist:** Ist nur ein kleiner Teil der Grenzwerte bekannt, steht das neben dem Urteil. Bauteile, zu denen BoardLab keine Grenzwerte kennt, zählen als ungeprüft und stehen mit Namen da, auch Module und Teile mit ungewohntem Bezeichner. Netzspannung auf der Platine nennt es immer.
 - **Eingetragene Spannung geht vor:** Eine Angabe für VSS, VEE oder den Neutralleiter schlägt den Netznamen. Negative Schienen werden erkannt, Elkos und Dioden dort nicht mehr falsch herum gemeldet. Pendelt ein Netz um 0 V, lässt sich das eintragen.
@@ -29,6 +47,7 @@ Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener f
 - **Große Anfragen der KI:** Zu viele Netze oder Befunde auf einmal werden begrenzt und der Rest genannt, statt den Aufruf abzulehnen.
 
 ### Behoben
+- **Datenblätter öffnen:** Auf vielen Rechnern hieß es „liegt nicht im öffentlichen Internet", obwohl die Adresse in Ordnung war.
 - **Fertigungspaket:** Nach einer Änderung am Lagenaufbau meldete die Paketprüfung Abweichungen, die es nicht gab, und zählte Bohrungen doppelt.
 - **Keine falsche Beruhigung:** „Schützt die Zelle" steht nur noch da, wenn die Schalter richtig angeschlossen sind. Vias im Kühlpad gelten nicht mehr pauschal als üblich.
 - **Falsche Meldungen entfernt:** SPI3 am STM32G431, Messeingänge GPIO36 und GPIO39 am ESP32, Klemmen an Motorphasen als Einspeisung, LED gegen Plus an einem Startpin, Umschaltung zwischen zwei Quellen. Vertauschte CAN-Leitungen werden am Treiber gemeldet, wenn der Controller stimmt.
