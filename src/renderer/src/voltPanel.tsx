@@ -4,6 +4,7 @@ import { useMemo, useState } from 'react'
 import type { Board } from '@core/model'
 import { setNetVoltageTool } from '@core/design/netVolts'
 import { netVoltages } from '@core/review/voltages'
+import { useSheetsVersion } from './sheetStore'
 
 export interface VoltRow { net: string; name: string; nom: number; lo: number; hi: number; how: string; own: boolean; plan: boolean }
 const plain = (n: string) => n.replace(/^\//, '')
@@ -33,7 +34,7 @@ function Editor({ board, net, start, onDone, onChange }: { board: Board; net: st
 }
 
 export function VoltSection({ board, onChange, pick, focus }: { board: Board; onChange(b: Board): void; pick(net: string): void; focus: string }) {
-  const { known, free, why } = useMemo(() => { try { return { ...voltRows(board), why: '' } } catch (e) { return { known: [], free: [], why: e instanceof Error ? e.message : String(e) } } }, [board]), [edit, setEdit] = useState(''), [all, setAll] = useState(false)
+  const stand = useSheetsVersion(), { known, free, why } = useMemo(() => { try { return { ...voltRows(board), why: '' } } catch (e) { return { known: [], free: [], why: e instanceof Error ? e.message : String(e) } } }, [board, stand]), [edit, setEdit] = useState(''), [all, setAll] = useState(false)
   const list = all ? known : known.slice(0, 6), fresh = edit && !known.some(k => k.net === edit) ? edit : ''
   return <section data-help="net-volts">
     <h3>Spannungen<small>eigener Eintrag geht vor</small></h3>

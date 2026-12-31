@@ -23,7 +23,7 @@ import { valueCoverage } from '../src/core/quality/coverage'
 import { deratingChecks } from '../src/core/review/derating'
 import { designReview } from '../src/core/review/review'
 import { netVoltages, padRoles } from '../src/core/review/voltages'
-import { autoPowers } from '../src/core/thermal/autoPower'
+import { autoPowers, unproven } from '../src/core/thermal/autoPower'
 import { lossOf } from '../src/core/thermal/partPower'
 import { learnBoardSheets, sheetTurn } from '../src/mcp/sheetFeed'
 import { SheetStore } from '../src/net/sheetStore'
@@ -66,7 +66,7 @@ console.log('Grenzwert, typischer Wert und Bedingung')
   only(F); ok(part(b, 'Q1').data?.rdsOn === 90, 'Gate-Spannung nicht bekannt: die ungünstigste Zeile')
   const s = (vcc: string, val = 'ZXDRV1') => schaltung([['J1', 'Klemme', 'TerminalBlock', `1:+24V 2:GND 3:${vcc}`], ['J2', 'Klemme', 'TerminalBlock', '1:LAST 2:+24V'], ['Q1', 'ZXN4711', SOT, '1/G:G 2/S:GND 3/D:LAST'], ['U1', val, SO8, `1/VCC:${vcc} 2/GND:GND 3/OUT:X`], ['R1', '10', R6, '1:X 2:G']], { LAST: 1 })
   const a = power(s('+5V'), 'Q1'), h = power(s('+12V'), 'Q1'); ok(/\b50 mΩ/.test(a.note) && /\b30 mΩ/.test(h.note), `5 V am Gate: Zeile bei 4,5 V; 12 V: Zeile bei 10 V (${a.note.slice(0, 60)} / ${h.note.slice(0, 60)})`)
-  const low = power(s('+1V8'), 'Q1'); ok(low.basis?.limits?.some(t => /unter der kleinsten Gate-Spannung/.test(t)), 'unter allen Zeilen: nur Untergrenze, gesagt')
+  const low = power(s('+1V8'), 'Q1'); ok(unproven(low) && /^mindestens/.test(low.note) && low.basis?.limits?.some(t => /liegt unter der kleinsten/.test(t)), `unter allen Zeilen: nur Untergrenze, gesagt und nicht geprüft (${low.note.slice(0, 60)})`)
   // Strom bei 25 °C Gehäuse ist nur mit einer Wärmerechnung ein Nachweis
   const t = schaltung([['J1', 'Klemme', 'TerminalBlock', '1:+12V 2:GND'], ['J2', 'Klemme', 'TerminalBlock', '1:LAST 2:+12V'], ['Q1', 'ZXN4712', TO, '1/G:G 2/D:LAST 3/S:GND']], { LAST: 20 })
   only(blatt('ZXN4712', [['vds', undefined, undefined, 60], ['id', undefined, undefined, 90, { tc: 25 }], ['id', undefined, undefined, 12, { ta: 25 }]])); const i = check(t, 'derate-current', 'Q1'); ok(i?.state === 'unknown' && /Gehäuse/.test(i.missing ?? ''), `20 A gegen 90 A am kalten Gehäuse: nicht „in Ordnung“ (${i?.state}, ${i?.missing})`)

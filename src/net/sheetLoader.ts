@@ -91,7 +91,7 @@ export class SheetLoader {
   private async fetchOne(p: SheetPart, signal: AbortSignal): Promise<void> {
     const old = this.store.get(p.key), yes = this.allowed.get(p.key); this.allowed.delete(p.key)
     // Neuere Fassung des Lesers: gespeichertes PDF noch einmal lesen, ohne Netz
-    if (old?.state === 'da' && old.sha && old.reader !== READER) { const b = this.store.pdf(old.sha); if (b) { const r = await (this.o.read ?? readSheetFile)({ bytes: b, parts: [ask(p)], ...(old.match?.level === 'nutzer' ? { forced: p.key } : {}) }, { signal }); const m = r.matches[p.key]; if (m?.ok) this.store.put({ ...old, match: m.match, values: r.values[p.key], gaps: r.gaps[p.key], reader: READER }); else this.store.remove(p.key, 'Das Blatt nennt dieses Teil nicht.'); if (m?.ok) return } }
+    if (old?.state === 'da' && old.sha && old.reader !== READER) { const b = this.store.pdf(old.sha); if (b) { const r = await (this.o.read ?? readSheetFile)({ bytes: b, parts: [ask(p)], ...(old.match?.level === 'nutzer' ? { forced: p.key } : {}) }, { signal }); const m = r.matches[p.key]; if (m?.ok) this.store.put({ ...old, at: new Date().toISOString(), match: m.match, values: r.values[p.key], gaps: r.gaps[p.key], reader: READER }); else this.store.remove(p.key, 'Das Blatt nennt dieses Teil nicht.'); if (m?.ok) return } }
     if (isOffline(this.ctx.settingsFile)) return
     const tried: Tried[] = [], known = new Set<string>(); let soon = false, part = p
     const attempt = async (source: SheetSource, urls: string[], asked = false): Promise<boolean> => {

@@ -9,13 +9,16 @@ import { fmtNum } from './units'
 import { QUANTITIES, type DsGap, type DsValue, type Quantity, type Unit } from './values'
 
 /** Ein gelesenes Datenblatt, so viel davon, wie die Rechnungen brauchen */
-export interface SheetFacts { key: string; mpn: string; sha: string; source: SheetSource; url?: string; file?: string; at: string; match: SheetMatch; values: DsValue[]; gaps?: DsGap[] }
+export interface SheetFacts { key: string; mpn: string; sha: string; source: SheetSource; url?: string; file?: string; at: string; match: SheetMatch; values: DsValue[]; gaps?: DsGap[]; /** Fassung des Lesers */ reader?: number }
+/** Beschädigter Bestand darf keine Rechnung abbrechen: Es bleibt nur, was wie ein gelesener Wert aussieht */
+export const soundValues = (l: unknown): DsValue[] => !Array.isArray(l) ? [] : (l as (Partial<DsValue> | null)[]).filter((v): v is DsValue => !!v && typeof v === 'object' && typeof v.q === 'string' && v.q in QUANTITIES && (['min', 'typ', 'max'] as const).every(k => v[k] === undefined || typeof v[k] === 'number' && Number.isFinite(v[k])) && (['min', 'typ', 'max'] as const).some(k => v[k] !== undefined) && (v.at === undefined || !!v.at && typeof v.at === 'object')).map(v => ({ ...v, name: String(v.name ?? ''), quote: String(v.quote ?? ''), ...(v.cond != null ? { cond: String(v.cond) } : {}) }))
 const KNOWN = new Map<string, SheetFacts>()
 let version = 0
 /** Gelesene Datenblätter bekannt machen; Rückgabe: wie viele neu oder geändert sind */
 export function learnSheets(list: readonly (SheetFacts | null | undefined)[]): number {
   let n = 0
-  for (const s of list) if (s && KNOWN.get(s.key)?.at !== s.at) { KNOWN.set(s.key, s); n++ }
+  // Ein neuer Leser liest dasselbe PDF anders: Das Datum allein entscheidet nicht
+  for (const s of list) { if (!s) continue; const old = KNOWN.get(s.key); if (old && old.at === s.at && old.sha === s.sha && old.reader === s.reader) continue; KNOWN.set(s.key, { ...s, values: soundValues(s.values) }); n++ }
   if (n) version++
   return n
 }

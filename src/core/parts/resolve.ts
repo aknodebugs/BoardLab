@@ -178,7 +178,7 @@ export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, si
     : ['gullwing', 'qfn', 'bga', 'generic'].includes(pk.kind) && Math.min(pk.l, pk.w) >= 4 ? 'ic' : null
   // Ausgewählter Kühlkörper, sonst der am Bauteil eingetragene
   const given = sinkFits ? ownSink(f) : undefined, sink = sinkFits ? heatsinkById(sinkId) ?? (given ? { id: 'eigen', name: 'eingetragener Kühlkörper', rth: given, fits: sinkFits, size: [0, 0, 0] as [number, number, number] } : undefined) : undefined
-  const tMax = data?.tjMax ?? (pk.style && T_MAX_STYLE[pk.style]) ?? T_MAX_KIND[pk.kind] ?? 125
+  const tMax = data?.tjMax ?? Math.min((pk.style && T_MAX_STYLE[pk.style]) ?? T_MAX_KIND[pk.kind] ?? 125, data?.tjAbs ?? Infinity)
   let rb: number, ra: number, rthJA = data?.rthJA, note: string, rth: Basis, uRb: number
   const rthJC = data?.rthJC
   /** Herkunft eines Datenblattwerts: selbst eingetragen oder aus den eingebauten Daten */

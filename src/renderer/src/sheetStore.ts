@@ -40,6 +40,9 @@ function use(more: SheetFacts[], busy: boolean): boolean {
   const l = waiting; waiting = []; learned = Date.now(); return learnSheets(l) > 0
 }
 async function take(s: Sheets): Promise<void> {
+  // Nicht mehr im Speicher (anderes Fenster, KI-Werkzeug, neuer Leser): Dessen Werte gelten auch hier nicht weiter
+  const gone = s.list.filter(x => x.state === 'fehlt' && state.facts.has(x.key)).map(x => x.key)
+  if (gone.length) { const m = new Map(state.facts); for (const k of gone) m.delete(k); waiting = waiting.filter(x => !gone.includes(x.key)); forgetSheets(gone); set({ facts: m }) }
   const mine = round, fresh = s.list.filter(x => x.state === 'da' && state.facts.get(x.key)?.at !== x.at).map(x => x.key), want = new Set(fresh)
   set({ sheets: s, error: '' })
   if (!fresh.length) { if (use([], s.running)) set({}); return }

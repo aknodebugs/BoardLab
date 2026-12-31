@@ -493,6 +493,7 @@ const STANDS = /\bTO-?(?:220|247|92|264|3P)/i
 const fewCu = (d: Partial<PartData>): number => d.rthJA! > 200 || STANDS.test(d.desc ?? '') || d.own?.includes('rthJA') ? d.rthJA! : 2 * d.rthJA!
 /** Worauf sich RθJA bezieht, für den Text */
 const rthAt = (d: Partial<PartData>): string => d.own?.includes('rthJA') ? 'mit dem eingetragenen Wärmewiderstand' : STANDS.test(d.desc ?? '') ? 'nach dem Wärmewiderstand für frei stehenden Einbau' : 'auf der Prüfplatine des Herstellers'
+const tjOf = (d: Partial<PartData>): number => d.tjMax ?? Math.min(150, d.tjAbs ?? 150)
 function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
   const rule = `Reserve als Richtwert (NASA EEE-INST-002: Transistoren und Dioden 70–80 % der Grenzwerte)`
   for (const f of c.parts) {
@@ -518,14 +519,16 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       const twins = c.parts.filter(q => isFet(c, q) && q.value === f.value && fetNets(c, q).d === x.d && fetNets(c, q).s === x.s).length || 1
       // Ab hier zählt überall der Strom je Transistor, sonst würde die Meldung mit steigendem Strom milder
       const each = (i ?? 0) / twins, split = twins > 1 ? ` je Transistor (${show(i ?? 0, 'A')} auf ${twins} parallele, gleichmäßig verteilt angenommen)` : ''
-      const on = d && atGate(d, driveVolts(c, f, x, ch)), w = i !== undefined && d && on?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(each, on.rdsOn / 1000 * rdsHot(d.vdsMax, d.tjMax ?? 150)) : undefined, sunk = ownSink(f), heat = w !== undefined && (d?.rthJA || sunk) ? { w, tj: c.prof.ambient + w * (sunk ? (d?.rthJC ?? 3) + 0.5 + sunk : d!.rthJA!) } : undefined
+      const on = d && atGate(d, driveVolts(c, f, x, ch)), w = i !== undefined && d && on?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(each, on.rdsOn / 1000 * rdsHot(d.vdsMax, tjOf(d))) : undefined, sunk = ownSink(f), heat = w !== undefined && (d?.rthJA || sunk) ? { w, tj: c.prof.ambient + w * (sunk ? (d?.rthJC ?? 3) + 0.5 + sunk : d!.rthJA!) } : undefined
       if (i === undefined) add(f, { ...I, limit: d?.idMax, missing: NO_I, inputs: askAmps(c, [x.d, x.s]) })
       else if (!d?.idMax) add(f, { ...I, value: each, missing: NO_LIM })
       // Der Datenblattwert gilt bei 25 °C am Gehäuse. Ohne Wärmerechnung belegt er nichts, was über den Wert bei 25 °C Umgebung hinausgeht
       else if (d.idCase && !heat && each <= d.idMax && !(d.idAmb !== undefined && each <= d.idAmb)) add(f, { ...I, value: each, limit: d.idMax, missing: 'Grenze gilt nur bei 25 °C am Gehäuse, die Erwärmung ist nicht bekannt' })
-      else if (heat && heat.tj > (d.tjMax ?? 150) && each <= d.idMax && sinkLikely(c.board, f)) add(f, { ...I, value: each, limit: d.idMax, missing: `${SINK_HINT}. Ohne wären es bei ${show(heat.w, 'W')} rund ${Math.round(heat.tj)} °C` })
-      else if (heat && heat.tj > (d.tjMax ?? 150) && each <= d.idMax) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ${sunk ? `mit dem eingetragenen Kühlkörper (${show(sunk, 'K/W')})` : `ohne Kühlkörper ${rthAt(d)}`} rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
-      else if (heat && each <= d.idMax && f.pads.some(q => q.type === 'smd') && c.prof.ambient + heat.w * fewCu(d) > (d.tjMax ?? 150)) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, title: `${f.ref} (${f.value}): ${show(each, 'A')} nur mit viel Kupfer am Drain`, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt. ${show(heat.w, 'W')} Verlust ergeben auf der Prüfplatine des Herstellers rund ${Math.round(heat.tj)} °C im Chip, mit wenig Kupfer am Drain rund ${Math.round(c.prof.ambient + heat.w * fewCu(d))} °C (Richtwert), erlaubt sind ${d.tjMax ?? 150} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Unter „Wärme" (power_thermal) mit dem Kupfer dieser Platine nachrechnen; mehr Fläche am Drain oder einen Typ mit kleinerem RDS(on) nehmen.' })
+      else if (heat && heat.tj > tjOf(d) && each <= d.idMax && sinkLikely(c.board, f)) add(f, { ...I, value: each, limit: d.idMax, missing: `${SINK_HINT}. Ohne wären es bei ${show(heat.w, 'W')} rund ${Math.round(heat.tj)} °C` })
+      else if (heat && heat.tj > tjOf(d) && each <= d.idMax) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ${sunk ? `mit dem eingetragenen Kühlkörper (${show(sunk, 'K/W')})` : `ohne Kühlkörper ${rthAt(d)}`} rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${tjOf(d)} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
+      else if (heat && each <= d.idMax && f.pads.some(q => q.type === 'smd') && c.prof.ambient + heat.w * fewCu(d) > tjOf(d)) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, title: `${f.ref} (${f.value}): ${show(each, 'A')} nur mit viel Kupfer am Drain`, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt. ${show(heat.w, 'W')} Verlust ergeben auf der Prüfplatine des Herstellers rund ${Math.round(heat.tj)} °C im Chip, mit wenig Kupfer am Drain rund ${Math.round(c.prof.ambient + heat.w * fewCu(d))} °C (Richtwert), erlaubt sind ${tjOf(d)} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Unter „Wärme" (power_thermal) mit dem Kupfer dieser Platine nachrechnen; mehr Fläche am Drain oder einen Typ mit kleinerem RDS(on) nehmen.' })
+      // Nur eine Untergrenze des Widerstands: Ob der Transistor den Strom trägt, ist damit nicht belegt
+      else if (on && 'below' in on && each <= d.idMax * c.prof.semiI) add(f, { ...I, value: each, limit: d.idMax, missing: 'Durchlasswiderstand bei der Gate-Spannung der Schaltung steht nicht im Datenblatt oder die Gate-Spannung ist nicht bekannt' })
       else add(f, { ...I, value: each, limit: d.idMax, detail: `${show(each, 'A')}${split || ' am Netz eingetragen'}, erlaubt sind ${show(d.idMax, 'A')}.`, todo: 'Stärkeren Typ nehmen oder parallel schalten; Verlustwärme unter „Wärme" prüfen.' })
     } else if (d?.cls === 'bjt') {
       const n = c.nets(f), r = c.roles(f), by = (re: RegExp) => f.pads.find(q => q.net && re.test(r.get(q.num) || q.num.toUpperCase()))?.net, cn = by(/^(C|COLLECTOR)$/), en = by(/^(E|EMITTER)$/)
@@ -633,13 +636,15 @@ function regulators(c: LimitCtx, add: ReturnType<typeof collector>) {
 }
 
 /** Versorgungsspannung der Bausteine gegen den Bereich aus dem Datenblatt. Nur für Teile mit gelesenem Blatt und genau einer Versorgung: Hier wird aus „keine Grenze bekannt“ eine Prüfung */
+/** Masse und negative Versorgung */
+const NEG_PIN = /^([ADP]?V(SS|EE|NEG)[A-Z]?\d{0,2}|[ADP]?GND\w*|V[-−]|VS[-−]|[-−]VS?|[-−]VCC|VCC[-−]|VCCN)$/
 function supplies(c: LimitCtx, add: ReturnType<typeof collector>) {
   for (const f of c.parts) {
     const d = c.data(f); if (!d?.sheet?.vccMax || !d.vccMax || regulatorNets(c.board, f, c.gnd, c.roles(f))) continue
     const S = { rule: 'derate-supply', what: 'Versorgungsspannung', unit: 'V', share: 1, limit: d.vccMax, source: `${origin(d, 'vccMax').source}: höchste Betriebsspannung` }
     const r = c.roles(f), n = [...new Set(f.pads.filter(p => isPin(p) && p.net && SUPPLY_PIN.test((r.get(p.num) ?? '').toUpperCase())).map(p => p.net))]; if (n.length !== 1) { add(f, { ...S, missing: 'Versorgungsanschluss nicht eindeutig' }); continue }
-    // Gezählt wird gegen den tiefsten Anschluss: Ein Verstärker zwischen ±12 V sieht 24 V
-    const x = c.volts.get(n[0]), low = Math.min(0, ...c.nets(f).map(m => c.v(m) ?? 0)); if (!x || c.sw(n[0])) { add(f, { ...S, missing: NO_V, inputs: [voltIn(c, n[0])] }); continue }
+    // Gezählt wird gegen den tiefsten Versorgungsanschluss: Ein Verstärker zwischen ±12 V sieht 24 V. Ein negativer Ausgang (Ladungspumpe) zählt nicht
+    const x = c.volts.get(n[0]), low = Math.min(0, ...f.pads.filter(p => isPin(p) && p.net && NEG_PIN.test((r.get(p.num) ?? '').toUpperCase())).map(p => c.v(p.net) ?? 0)); if (!x || c.sw(n[0])) { add(f, { ...S, missing: NO_V, inputs: [voltIn(c, n[0])] }); continue }
     // Eine höchste Spannung weit über der Nennspannung beschreibt die Quelle im Leerlauf; sie zählt nur, wenn sie vorgegeben ist
     const v = x.nom - low, top = (x.v <= 1.2 * x.nom || x.sources.some(s => s.kind === 'vorgabe') ? x.v : x.nom) - low, least = (x.min ?? x.nom) - low
     if (d.sheet.vccMin && d.vccMin && least < d.vccMin * 0.97) add(f, { ...S, rule: 'derate-supply', dir: 'min', limit: d.vccMin, state: 'warn', value: least, inputs: [voltIn(c, n[0])], source: `${origin(d, 'vccMin').source}: kleinste Betriebsspannung`, detail: `${c.name(n[0])} führt ${show(least, 'V')}, ${f.ref} (${f.value}) arbeitet erst ab ${show(d.vccMin, 'V')} sicher.`, todo: 'Anders versorgen oder einen Typ für die kleinere Spannung nehmen.' })
@@ -649,7 +654,7 @@ function supplies(c: LimitCtx, add: ReturnType<typeof collector>) {
 /** Datenblatt und eingebaute Daten widersprechen sich stark: Beide Zahlen nennen, gerechnet ist mit der ungünstigeren */
 export function sheetClashes(c: LimitCtx): { ref: string; value: string; text: string }[] {
   const by = new Map<string, { ref: string; value: string; text: string }>()
-  for (const f of c.parts) { const l = c.data(f)?.clash; if (l?.length && !by.has(f.value)) by.set(f.value, { ref: f.ref, value: f.value, text: l.map(clashText).join('; ') }) }
+  for (const f of c.parts) { const l = c.data(f)?.clash?.filter(x => !x.near); if (l?.length && !by.has(f.value)) by.set(f.value, { ref: f.ref, value: f.value, text: l.map(clashText).join('; ') }) }
   return [...by.values()]
 }
 
@@ -662,7 +667,7 @@ export function deratingChecks(board: Board, o: { volts?: Map<number, NetVoltage
 
 // ---------------------------------------------------------------- Befunde für die Prüfliste
 /** Regeln der Bauteil-Physik, die denselben Punkt schon melden – dort bleibt der Befund, hier zählt er nur mit */
-const COVERED: Record<string, string> = { 'derate-bias': 'mlcc-dc-bias', 'derate-rpower': 'resistor-power', 'derate-tantal': 'tantal-hotplug', 'derate-supply': 'chip-supply' }
+const COVERED: Record<string, string[]> = { 'derate-bias': ['mlcc-dc-bias'], 'derate-rpower': ['resistor-power'], 'derate-tantal': ['tantal-hotplug'], 'derate-supply': ['chip-supply', 'supply-min'] }
 const refList = (l: string[], n = 6) => l.length > n ? `${l.slice(0, n).join(', ')} und ${l.length - n} weitere` : l.join(', ')
 export function limitTitle(x: LimitCheck, refs: string[]): string {
   if (x.title) return x.title
@@ -676,7 +681,7 @@ export function limitTitle(x: LimitCheck, refs: string[]): string {
  */
 export function limitFindings(checks: LimitCheck[], area: { id: string; name: string }, done: { rule: string; refs?: string[] }[] = []): PhysFinding[] {
   const out: PhysFinding[] = [], groups = new Map<string, LimitCheck[]>()
-  const twice = (x: LimitCheck) => done.some(d => d.rule === COVERED[x.rule] && d.refs?.includes(x.ref))
+  const twice = (x: LimitCheck) => done.some(d => COVERED[x.rule]?.includes(d.rule) && (d.rule !== 'supply-min' || x.dir === 'min') && d.refs?.includes(x.ref))
   for (const x of checks) if (x.state === 'error' || x.state === 'warn') {
     if (x.rule === 'derate-bias' || twice(x)) continue // Restkapazität meldet immer physics.ts
     const k = `${x.rule}|${x.state}|${x.title ?? x.what}|${x.value?.toPrecision(3)}|${x.limit?.toPrecision(3)}`, l = groups.get(k); if (l) l.push(x); else groups.set(k, [x])

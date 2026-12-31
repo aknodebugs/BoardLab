@@ -1,7 +1,7 @@
 // Datenblätter für das Fenster: /ext/sheets/… (Stand, Laden, Werte, PDF, Hineinziehen, Löschen). Die Oberfläche schickt die Bauteiltypen der
 // offenen Platine; was davon hinaus ins Netz darf, entscheidet sheetLoader.ts. Nur für Node/Electron.
 import { cleanUrl, type SheetPart } from '../core/datasheet/parts'
-import type { SheetFacts } from '../core/datasheet/facts'
+import { soundValues, type SheetFacts } from '../core/datasheet/facts'
 import type { ExtCtx, ExtResponse } from './ext'
 import { homeDir } from './heim'
 import { readSettings, updateSettings } from './settings'
@@ -30,7 +30,7 @@ export function cleanParts(raw: unknown): SheetPart[] {
     return [{ key, mpn: text(o.mpn, 80), ...(o.guess === true ? { guess: true as const } : {}), refs: Array.isArray(o.refs) ? o.refs.slice(0, 2000).map(r => text(r, 40)) : [], rank: Number(o.rank) || 0, ...(maker ? { maker } : {}), ...(/^C\d{1,12}$/.test(lcsc) ? { lcsc } : {}), ...(url ? { url } : {}), ...(pkg ? { pkg } : {}) }]
   })
 }
-export const factsOf = (r: SheetRecord | undefined): SheetFacts | null => r?.state === 'da' && r.sha && r.match ? { key: r.key, mpn: r.mpn, sha: r.sha, source: r.source ?? 'nutzer', ...(r.url ? { url: r.url } : {}), ...(r.file ? { file: r.file } : {}), at: r.at, match: r.match, values: r.values ?? [], ...(r.gaps?.length ? { gaps: r.gaps } : {}) } : null
+export const factsOf = (r: SheetRecord | undefined): SheetFacts | null => r?.state === 'da' && r.sha && r.match ? { key: r.key, mpn: r.mpn, sha: r.sha, source: r.source ?? 'nutzer', ...(r.url ? { url: r.url } : {}), ...(r.file ? { file: r.file } : {}), at: r.at, match: r.match, values: soundValues(r.values), ...(r.reader ? { reader: r.reader } : {}), ...(r.gaps?.length ? { gaps: r.gaps } : {}) } : null
 
 const json = (o: unknown, status = 200): ExtResponse => ({ status, type: 'application/json', body: JSON.stringify(o) })
 const bad = (m: string, status = 400) => json({ error: m }, status)

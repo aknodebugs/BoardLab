@@ -439,7 +439,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   } })
   /** Schaltfrequenz und Ansteuerung, die sich aus dem Taktgeber der Platine ergeben */
   const drive = (f: Footprint): { loss: LossData; src: string } | undefined => {
-    const c = limits.clocked.get(f), sw = part(f)?.data?.swing, qg = catalogLimits(f)?.qg, q = sw?.nC ?? (qg ? 0.35 * qg : undefined); if (!c) return undefined
+    const c = limits.clocked.get(f), sw = part(f)?.data?.swing, qg = catalogLimits(f)?.qg, q = Math.max(sw?.nC ?? 0, qg && !sw?.firm ? 0.35 * qg : 0) || undefined; if (!c) return undefined
     const v = Math.min(20, Math.max(0, (partRails(board, c.driver, volts).max ?? 0) - Math.min(0, partRails(board, c.driver, volts).min ?? 0)))
     return { src: c.src, loss: { fsw: c.hz / 1000, ...(q && v > 6 ? { qgd: q, rg: c.r + 2, vdrive: v, vpl: 5 } : {}) } }
   }
@@ -507,7 +507,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
    * Nachbarn; gerechnet ist mit dem größeren der bekannten Wärmewiderstände. Die Temperatur gilt ohne Nachbarn, sie ist kein Ergebnis der Wärmerechnung.
    */
   function harmless(r: ResolvedPart, hi: number, w: number): string | undefined {
-    const k = Math.max(r.rthJA ?? 0, r.data?.rthJA ?? 0, perWatt(r), 60), top = ambient + hi * k, lim = Math.min(r.data?.tjMax ?? 125, 125)
+    const k = Math.max(r.rthJA ?? 0, r.data?.rthJA ?? 0, perWatt(r), 60), top = ambient + hi * k, lim = Math.min(r.tMax, 125)
     return hi - w <= 0.5 && top <= lim - 40 ? `selbst mit ${fmtW(hi)}, der geschätzten Obergrenze, käme das Bauteil allein nur auf ${de(top, 0)} °C (Grenze ${de(lim, 0)} °C)` : undefined
   }
   /** Schaltverlust, der bei PWM dazukäme: ½ · U · I · 100 ns · 100 kHz (Größenordnung eines Leistungs-MOSFETs), nur für die Entscheidung, ob gefragt wird */
@@ -600,7 +600,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
       const o = nets.find(n => isoOut.has(n)), i = o === undefined ? undefined : iOf(o), l = o === undefined ? undefined : i !== undefined ? { typ: i, max: i, who: [] } : limits.load(o, f)
       if (!l) return open(o === undefined ? 'Ausgang des Wandlers nicht erkennbar' : noCurrent([o], 'Ausgangsstrom'), `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', o), { amp: { kind: 'vi', v: iso.vOut * 0.25, p0: 0.05, what: '80 % Wirkungsgrad, üblich für diese Wandler' } })
       const hi = l.max * iso.vOut * (1 / 0.65 - 1) + 0.1, w = l.typ * iso.vOut * 0.25 + 0.05, over = l.max * iso.vOut > iso.watts * 1.05
-      return { w: Math.min(w, hi), how: 'grob', note: `grob geschätzt: isolierter Wandler mit ${fmtA(l.typ)}, höchstens ${fmtA(l.max)} an ${de(iso.vOut)} V, üblicher Wirkungsgrad 65 bis 90 %`, basis: { method: 'Pab · (1/η − 1) mit üblichem Wirkungsgrad, dazu Leerlauf', lo: 0, hi, inputs: [{ name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: i !== undefined ? 'eingabe' : 'geschaetzt', ref: f.ref, source: i !== undefined ? 'Vorgabe für das Netz' : 'Summe der Verbraucher, Richtwerte je Bausteinart', ...(over ? { ask: askI('Ausgangsstrom', o) } : {}) }], ...(over ? { limits: [`Das kann mehr sein als die Nennleistung von ${de(iso.watts)} W.`] } : {}) } }
+      return { w: Math.min(w, hi), how: 'grob', note: `grob geschätzt: isolierter Wandler mit ${fmtA(l.typ)}, höchstens ${fmtA(l.max)} an ${de(iso.vOut)} V, üblicher Wirkungsgrad 65 bis 90 %`, amp: { kind: 'vi', v: iso.vOut * 0.25, p0: 0.05, what: '80 % Wirkungsgrad, üblich für diese Wandler' }, basis: { method: 'Pab · (1/η − 1) mit üblichem Wirkungsgrad, dazu Leerlauf', lo: 0, hi, inputs: [{ name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: i !== undefined ? 'eingabe' : 'geschaetzt', ref: f.ref, source: i !== undefined ? 'Vorgabe für das Netz' : 'Summe der Verbraucher, Richtwerte je Bausteinart', ...(over ? { ask: askI('Ausgangsstrom', o) } : {}) }], ...(over ? { limits: [`Das kann mehr sein als die Nennleistung von ${de(iso.watts)} W.`] } : {}) } }
     }
     if (POWER_PATH.test(text)) {
       const at = (re: RegExp) => netsOfRole(re)[0], inN = at(/^(IN|VIN|VBUS)$/), bat = at(/^(BAT|VBAT)$/), vi = inN ? vOf(inN) : undefined, i = inN ? iOf(inN) : undefined
@@ -739,7 +739,10 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const s = seriesCurrent(path, f)
         const bad = s && tooMuch(s, d.idMax, 'Id,max')
         if (!s || bad) return open(bad ?? noCurrent(path, 'Drainstrom'), `Drainstrom ${f.ref}`, askI('Drainstrom', path.find(n => !isGnd(n))), { amp, inputs: [rIn] })
-        const i = s.i * s.share, cond = fetConduction(i, rHot, duty), inputs: Input[] = [rIn, inI(s, !s.forced)], limits: string[] = (d as { below?: true }).below ? ['Die Gate-Spannung der Schaltung liegt unter der kleinsten Gate-Spannung, für die das Datenblatt den Widerstand nennt: Der wahre Verlust ist höher.'] : []
+        const i = s.i * s.share, cond = fetConduction(i, rHot, duty), inputs: Input[] = [rIn, inI(s, !s.forced)], low = !!(d as { below?: true }).below, limits: string[] = low ? ['Die Gate-Spannung der Schaltung ist nicht bekannt oder liegt unter der kleinsten, für die das Datenblatt den Widerstand nennt: Der wahre Verlust kann viel höher sein.'] : []
+        // Mehr als die ganze Spannung mal dem Strom kann er nie umsetzen. Ist auch das wenig, genügt es als Obergrenze
+        const most = low ? (Math.max(0, ...path.map(n => Math.abs(vOf(n) ?? 0))) || uBoard || Infinity) * i : 0, weak = low && most > 0.1
+        if (weak) inputs[0] = { ...rIn, trust: 'fehlt', ask: `Welchen Rds(on) nennt das Datenblatt von ${me} bei der vorhandenen Gate-Spannung?` }
         if (ld.duty !== undefined) inputs.push({ name: `Einschaltanteil ${f.ref}`, value: `${de(ld.duty * 100, 0)} %`, trust: 'eingabe', ref: f.ref })
         if (s.share < 1) limits.push(`Der Strom teilt sich gleichmäßig auf ${Math.round(1 / s.share)} parallele Transistoren auf.`)
         let sw = 0, swNote = ''
@@ -766,9 +769,9 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           limits.push('Schaltverluste sind nicht enthalten; der Bereich gilt nur für dauernd eingeschalteten Betrieb.')
         }
         return {
-          w: cond + sw, how: 'berechnet', note: `I² · Rds(on): ${fmtA(i)} (${given(s.net)}) · ${de(d.rdsOn, 1)} mΩ × ${de(k, 1)} (heiß)${duty < 1 ? ` · ${de(duty)}` : ''}${sw ? ` = ${fmtW(cond)}` : ''}${swNote}`, amp: sw ? { ...amp, v: sw / i } : amp, current: i, currentNet: s.net,
+          w: cond + sw, how: 'berechnet', ...(weak ? { vague: 'klein' as const } : {}), note: `${low ? 'mindestens ' : ''}I² · Rds(on): ${fmtA(i)} (${given(s.net)}) · ${de(d.rdsOn, 1)} mΩ × ${de(k, 1)} (heiß)${duty < 1 ? ` · ${de(duty)}` : ''}${sw ? ` = ${fmtW(cond)}` : ''}${swNote}`, amp: sw ? { ...amp, v: sw / i } : amp, current: i, currentNet: s.net,
           // unten: typischer statt höchster Rds(on) (AO3400A 18 statt 26,5 mΩ) bei 25 °C; oben: Sperrschicht 150 °C
-          basis: { method: sw ? 'Durchlassverlust I² · Rds(on) · D plus Schaltverlust ½ · U · I · (tr + tf) · f' : 'Durchlassverlust I² · Rds(on), heiß', lo: s.forced ? 0.7 * fetConduction(i, r25, duty) + 0.5 * sw : 0, hi: fetConduction(i, r25 * rdsHot(d.vdsMax, 150), duty) + 2 * sw, inputs, limits }
+          basis: { method: sw ? 'Durchlassverlust I² · Rds(on) · D plus Schaltverlust ½ · U · I · (tr + tf) · f' : 'Durchlassverlust I² · Rds(on), heiß', lo: s.forced ? 0.7 * fetConduction(i, r25, duty) + 0.5 * sw : 0, hi: Math.max(fetConduction(i, r25 * rdsHot(d.vdsMax, 150), duty) + 2 * sw, Number.isFinite(most) ? most : 0), inputs, limits }
         }
       }
       case 'ldo': {

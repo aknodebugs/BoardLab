@@ -11,7 +11,7 @@ import { CASES, familyOf, onlyVariant, partlike, whose, type Family, type Whose 
 
 export type Quantity =
   | 'vds' | 'vgs_max' | 'id' | 'idm' | 'rds_on' | 'vgs_th' | 'qg' | 'qgs' | 'qgd' | 'ciss' | 'coss' | 'crss' | 'qrr' | 'trr' | 'vsd'
-  | 'vrrm' | 'if_av' | 'ifsm' | 'vf' | 'ir' | 'vceo' | 'vebo' | 'ic' | 'vce_sat' | 'hfe' | 'pd' | 'tj_max'
+  | 'vrrm' | 'if_av' | 'ifsm' | 'vf' | 'ir' | 'vceo' | 'vebo' | 'ic' | 'vce_sat' | 'hfe' | 'pd' | 'tj_max' | 'tj_op'
   | 'rth_ja' | 'rth_jc' | 'rth_jc_top' | 'rth_jb' | 'rth_jl' | 'psi_jt' | 'psi_jb'
   | 'vin' | 'vin_abs' | 'iout' | 'iq' | 'vref' | 'vdo' | 'fsw' | 'ilim' | 'tsd' | 'iled'
 export type Unit = 'V' | 'A' | 'Ω' | 'C' | 'F' | 's' | 'W' | 'Hz' | '°C' | 'K/W' | ''
@@ -56,6 +56,8 @@ export const QUANTITIES: Record<Quantity, Spec> = {
   hfe: S('Stromverstärkung', '', 5, 100000, /DC\s+current\s+(?:gain|transfer\s+(?:static\s+)?ratio)|\bhFE\b|static\s+forward\s+current/i, /^[hH]\s?FE/, { sec: ['elec', 'other'], not: /bandwidth|small|product|match|classification|series|group|rank|suffix|-\d\d\b/i }),
   pd: S('Verlustleistung, Grenzwert', 'W', 0.02, 2000, /(?:total\s+)?(?:device\s+)?(?:power\s+)?dissipation/i, /^P\s?(?:D|TOT|C|DM)$/i, { sec: ['abs'], limit: true, not: /derat|above|input|internal|pulse|peak|surge/i }),
   tj_max: S('Sperrschichttemperatur, Grenzwert', '°C', 70, 250, /junction\s+(?:and\s+storage\s+)?temp|junction.*temperature/i, /^T\s?(?:J|JMAX|J\(MAX\))(?:\s*,\s*T\s?S(?:TG|TJ)?)?$/i, { sec: ['abs'], limit: true, not: /solder|lead|^(?!.*operating).*storage|rise|shutdown|derat/i }),
+  // Empfohlener Betrieb: nur in dieser Tabelle. „Operating junction temperature“ unter den absoluten Grenzwerten ist bei Bausteinen keine Betriebsgrenze
+  tj_op: S('Sperrschichttemperatur, Betrieb', '°C', 70, 250, /junction\s+(?:and\s+storage\s+)?temp|junction.*temperature/i, /^T\s?(?:J|JMAX|J\(MAX\))$/i, { sec: ['rec'], limit: true, not: /solder|lead|storage|rise|shutdown|derat/i }),
   rth_ja: S('Wärmewiderstand Sperrschicht–Umgebung', 'K/W', 5, 1000, /junction[- ]*(?:to[- ]*)?(?:free[- ]*air|ambient|air)|thermal\s+resistance.*ambient/i, /^(?:R\s?)?(?:θ|th|Q|q)?\s?\(?J-?A\)?/i, { not: /characteri[sz]ation|parameter|case|board|lead|solder/i }),
   rth_jc: S('Wärmewiderstand Sperrschicht–Gehäuse', 'K/W', 0.05, 200, /junction[- ]*(?:to[- ]*)?(?:case|mounting\s+base|tab)/i, /^(?:R\s?)?(?:θ|th|Q|q)?\s?\(?J-?(?:C|MB)/i, { not: /characteri[sz]ation|top|ambient|lead|board/i }),
   rth_jc_top: S('Wärmewiderstand Sperrschicht–Gehäuseoberseite', 'K/W', 0.5, 300, /junction[- ]*to[- ]*case\s*\(?\s*top|junction\s*-\s*case,?\s*top/i, undefined, { not: /characteri[sz]ation/i }),
@@ -487,12 +489,12 @@ export function readAll(pages: Page[], p: ReadFor): { values: DsValue[]; gaps: D
           const b = base(w[k]!, unit, sp.unit); if (b === undefined) { bad = true; break }
           const a = sp.unit === '°C' ? b : Math.abs(b)
           // Untergrenze 0 und PNP/P-Kanal mit Minuszeichen sind in Ordnung, eine falsche Größenordnung nicht
-          if (!(a <= sp.hi && (a >= sp.lo || k === 'min')) && !(q === 'tj_max' && k === 'min')) { bad = true; break }
+          if (!(a <= sp.hi && (a >= sp.lo || k === 'min')) && !(/^tj_/.test(q) && k === 'min')) { bad = true; break }
           v[k] = +b.toPrecision(7)
         }
         if (noMicro && sp.unit === 'A' && at === 'elec' && /^A/.test(unit ?? '')) { doubt = true; continue }
         // „- 55 to 150 °C“ mit abgesetztem Minus: Die Untergrenze einer Sperrschicht liegt nie über 0 °C
-        if (q === 'tj_max' && v.min !== undefined && v.min > 0) v.min = -v.min
+        if (/^tj_/.test(q) && v.min !== undefined && v.min > 0) v.min = -v.min
         if (bad || (v.min === undefined && v.typ === undefined && v.max === undefined)) { doubt = true; continue }
         if (v.min !== undefined && v.max !== undefined && Math.abs(v.max) < Math.abs(v.min) && v.max * v.min > 0 && v.max > 0) { doubt = true; continue }
         // „−0,3 V … 4 V“ ist ein Grenzwert, auch wenn die Überschrift davor nicht zu erkennen war: Kein Baustein arbeitet mit negativer Versorgung an diesem Pin
