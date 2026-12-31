@@ -1,7 +1,7 @@
 // Falsche Entwarnungen: Jede Ausnahme von einer Warnung braucht eine geprüfte Bedingung. Je Fall einer, in dem gewarnt werden muss, und einer, der
 // zu Recht still bleibt.   npx tsx tests/entwarnung.ts
 import { netCurrents, trackLoads } from '../src/core/current/ampacity'
-import { farAmps, inOwnPad, smallDiode } from '../src/core/current/loadPath'
+import { farAmps, indicator, inOwnPad, smallDiode } from '../src/core/current/loadPath'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
 import { thinTracks } from '../src/core/edit/route/pinch'
@@ -191,6 +191,21 @@ console.log('Kleiner Verbraucher an einem großen Netz')
     return { d: runDrc(b, b.rules).violations.filter(v => v.kind === 'width').map(v => v.severity).join(), l: trackLoads(b).find(x => x.name === 'BUS')!.level } }
   const r = run([['R1', '4R7 25W', 'R_TO-220', '1:BUS 2:X'], ['J2', 'K', 'TB', '1:X 2:GND']], 'R1'), m = run([['MOD1', 'Endstufe', 'Modul', '1:BUS 2:X 3:GND'], ['J2', 'K', 'TB', '1:X 2:GND']], 'MOD1'), s = run([['R1', '10k', R6, '1:BUS 2:X'], ['J2', 'K', 'TB', '1:X 2:GND']], 'R1')
   ok(r.d === 'warn' && r.l === 'weak', `4,7 Ω 25 W an 20 A über 0,5 mm: bis 2,3 A möglich, Warnung (${r.d})`); ok(m.d === 'error', `unbekanntes Modul an derselben Stelle: Fehler (${m.d})`); ok(!s.d && s.l === 'ok', `10 kΩ: still (${s.d || s.l})`)
+}
+console.log('Viele kleine Teile hinter einer Bahn')
+{
+  // Der Abzweig beginnt am Pad des großen Verbrauchers: Sein erstes Stück liegt mit Pad und Stamm auf einem Kreis
+  const run = (count: number, part: (i: number) => P) => {
+    const b = schaltung([J('+5V'), ['Q1', 'IRFB4115', 'TO-220', '1/G:G 2/D:+5V 3/S:GND'], ...Array.from({ length: count }, (_, i) => part(i + 1))], { '+5V': 5 }), n = b.nets.indexOf('+5V'), t = (x: number, y: number, x2: number, y2: number, w: number) => b.tracks.push({ layer: 'F.Cu', a: { x, y }, b: { x: x2, y: y2 }, w, net: n })
+    const put = (f: Board['footprints'][number], x: number, y: number) => { const p = f.pads.find(q => q.net === n)!; move(f, x - p.at.x, y - p.at.y) }
+    put(b.footprints[0], 0, 0); put(b.footprints[1], 40, 0); b.footprints.slice(2).forEach((f, i) => put(f, 40 + i * 15, 80))
+    t(0, 0, 40, 0, 8); t(40, 0, 40, 60, 0.3); t(40, 60, 41 + (count - 1) * 15, 60, 8); for (let i = 0; i < count; i++) t(40 + i * 15, 60, 40 + i * 15, 80, 3)
+    return trackLoads(b).find(x => x.name === '+5V')!.weak.includes(1)
+  }
+  const reg = (i: number): P => [`U${i}`, '74HC595', 'SOIC-16', `16/VCC:+5V 8/GND:GND 15/QA:O${i}`], led = (lib: string) => (i: number): P => [`LED${i}`, 'WS2812B', lib, `1/VDD:+5V 2/DOUT:O${i} 3/VSS:GND 4/DIN:O${i - 1}`]
+  ok(run(20, reg), '20 Schieberegister (zusammen 1,4 A) über 0,3 mm ab dem Pad: gemeldet'); ok(!run(6, reg), '6 davon (0,4 A): still')
+  ok(run(24, led('LED_SMD:LED_WS2812B_PLCC4_5.0x5.0mm_P3.2mm')) && run(24, led('LED-SMD_4P-L5.0-W5.0-TL_WS2812B')), '24 WS2812B (zusammen 1,4 A) über 0,3 mm: gemeldet, gleich wie das Footprint heißt')
+  const lamp = (value: string, lib: string, pads: string) => indicator(schaltung([['LED1', value, lib, pads]]).footprints[0]); ok(lamp('rot', 'LED_THT:LED_D5.0mm', '1/K:GND 2/A:X') && !lamp('LED RGB', 'LED_THT:LED_D5.0mm-4_RGB', '1/R:R 2/A:X 3/G:G 4/B:B') && !lamp('SK6812', 'LED_THT:LED_D5.0mm', '1/K:GND 2/A:X'), '5-mm-LED mit zwei Beinen ist eine Anzeige-LED, RGB und SK6812 nicht')
 }
 console.log('Einzelnes Via zwischen zwei Flächen')
 {
