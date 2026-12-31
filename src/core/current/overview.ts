@@ -33,8 +33,8 @@ import { ipc2221Rise, trackFlows, type TrackFlow } from './flow'
 import { tempIn, trackHeat, type CoupledResult } from './coupled'
 
 /** Herkunft des Stroms: für das Netz eingegeben, aus der Netzklasse, aus „Strom & Wärme", aus der Schaltungssimulation, nicht bekannt */
-export type AmpsFrom = 'net' | 'class' | 'flow' | 'sim' | 'unknown'
-export const AMPS_LABEL: Record<AmpsFrom, string> = { net: 'für das Netz eingegeben', class: 'aus der Netzklasse', flow: 'aus „Strom & Wärme"', sim: 'aus der Schaltungssimulation', unknown: 'nicht bekannt' }
+export type AmpsFrom = 'net' | 'class' | 'flow' | 'sim' | 'tree' | 'unknown'
+export const AMPS_LABEL: Record<AmpsFrom, string> = { net: 'für das Netz eingegeben', class: 'aus der Netzklasse', flow: 'aus „Strom & Wärme"', sim: 'aus der Schaltungssimulation', tree: 'aus Versorgung und Last hergeleitet', unknown: 'nicht bekannt' }
 export type ElectricState = 'ok' | 'warn' | 'fail' | 'unknown'
 
 export interface ElectricsOptions {
@@ -51,6 +51,8 @@ export interface ElectricsOptions {
   estimated?: Set<string>
   /** Dauerstrom je Netzname aus der Schaltungssimulation in A (Effektivwert) */
   simulated?: Map<string, number>
+  /** Strom je Netzname aus dem Leistungsbaum (treeUse.ts); complete = alle Verbraucher bekannt, sonst Mindestwert */
+  tree?: Map<string, { a: number; complete: boolean; why: string }>
   /** Spannung je Netzname in V, für den Abfall in Prozent */
   volts?: Map<string, number>
   /** erlaubter Spannungsabfall als Anteil der Netzspannung (0,03 = 3 %); ohne Angabe wird der Abfall nicht bewertet */
@@ -146,6 +148,7 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
       ...(flow > 0 ? [{ a: flow, from: 'flow' as const, trust: est ? 'geschaetzt' as const : 'gerechnet' as const }] : []),
       ...(sim !== undefined && Math.abs(sim) > 0 ? [{ a: Math.abs(sim), from: 'sim' as const, trust: 'gerechnet' as const }] : []),
       ...(s?.from === 'class' ? [{ a: s.current, from: 'class' as const, trust: 'eingabe' as const }] : []),
+      ...(s?.from !== 'net' && s?.from !== 'class' && o.tree?.get(raw) ? [{ a: o.tree.get(raw)!.a, from: 'tree' as const, trust: 'geschaetzt' as const }] : []),
     ]
     if (list.length) amps.set(n, list.reduce((x, y) => y.a > x.a * 1.001 ? y : x))
   })
@@ -228,6 +231,7 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
 
     const say: Record<'fail' | 'warn' | 'unknown', { t: string; at?: Vec2 }[]> = { fail: [], warn: [], unknown: [] }
     const a = I.a, A = `${de2(a)} A`
+    const least = I.from === 'net' || I.from === 'class' ? undefined : o.tree?.get(raw); if (least && !least.complete) say.unknown.push({ t: `Der Strom ist nur ein Mindestwert (${least.why || 'nicht alle Lasten sind bekannt'}).` })
     if (r.pads < 2) say.unknown.push({ t: 'Nur ein Anschluss – durch das Netz fließt so kein Strom.' })
     for (const w of (open.get(net) ?? []).slice(0, 1)) say.unknown.push({ t: `${r.open === 1 ? 'Eine Verbindung ist' : r.open + ' Verbindungen sind'} offen, das Netz ist nicht fertig verlegt.`, at: { x: (w.a.x + w.b.x) / 2, y: (w.a.y + w.b.y) / 2 } })
     const viaLoad = (i: number, x: number, bound: boolean) => ({ i, at: board.vias[i].at, amps: x, cap: viaCurrent(board.vias[i].drill, dT, plating), j: x / barrelCopper(board.vias[i].drill, plating), bound })

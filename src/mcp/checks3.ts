@@ -4,7 +4,8 @@ import type { Board } from '../core/model'
 import { classify } from '../core/packages'
 import { FolderError } from './files'
 import { resolvePart } from '../core/parts/resolve'
-import { autoPowers, effectivePowers } from '../core/thermal/autoPower'
+import { effectivePowers, type autoPowers } from '../core/thermal/autoPower'
+import { plugPowers } from '../core/current/treeUse'
 import { defaultThermalSettings, simulateThermal, type ThermalSettings } from '../core/thermal/solver'
 import { calibSettings, exact, lossOf, partPowers, powerAssumptions, thermalRun } from '../core/thermal/partPower'
 import { questions } from '../core/calc/basis'
@@ -23,7 +24,7 @@ export interface ThermalCompareArgs { points?: PointArg[]; save_points?: boolean
 export function boardPowers(board: Board, powers: Record<string, number>, ambient: number) {
   const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)]))
   let auto: ReturnType<typeof autoPowers> = []
-  try { auto = autoPowers({ board, pkgs, ambient, loss: lossOf(board) }) } catch { auto = [] }
+  try { auto = plugPowers({ board, pkgs, ambient, loss: lossOf(board) }) } catch { auto = [] }
   const eff = Object.fromEntries(Object.entries(effectivePowers(auto, powers)).filter(([ref]) => board.footprints.some(f => f.ref === ref)))
   const res = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, resolvePart(f, pkgs.get(f.ref)!)]))
   return { auto, eff, res, pp: partPowers(eff, powers, auto, res) }

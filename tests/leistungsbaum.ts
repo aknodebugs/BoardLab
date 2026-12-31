@@ -4,6 +4,7 @@
 import type { PkgInfo, PkgKind } from '../src/core/packages'
 import type { Board, Footprint } from '../src/core/model'
 import { plugRows, readPlugText, setPlug, type PlugInput } from '../src/core/current/plugs'
+import { applyPlugs, treeReport } from '../src/core/current/plugAsk'
 import { powerTree, type PowerTree } from '../src/core/current/tree'
 import { plugFlow, plugPowers, treeAmps } from '../src/core/current/treeUse'
 import { autoPowers, unproven } from '../src/core/thermal/autoPower'
@@ -164,5 +165,16 @@ ok(txt('nichts') === '{"input":{"amps":0}}' && readPlugText('viel') === undefine
 {
   const keep = { ...make(chain), plugs: { VIN: { amps: 5 }, OUT: { ohm: -3 }, X: { role: 'quatsch' } }, loadCases: [{ name: 'Spitze', load: 100, duty: 0.1, minutes: 2 }, { name: 'x', load: -1, duty: 2 }] } as unknown as Board; cleanExtras(keep)
   ok(JSON.stringify(keep.plugs) === '{"VIN":{"amps":5}}' && keep.loadCases?.length === 1, 'beim Laden bleiben nur gültige Angaben')
+}
+// ---------------------------------------------------------------- Angaben je Stecker als Text (KI-Programme)
+console.log('Angaben je Stecker, Baum als Text')
+{
+  const b = make(amp('Übertrager ETD44, 3+3 : 6+6 Wdg.')), c = applyPlugs(b, { J1: '24 V, 60 A', J2: '4 Ohm' }), t = powerTree(c), rep = treeReport(c, t), text = JSON.stringify(rep)
+  ok(c.netVolts?.VIN.nom === 24 && c.plugs?.VIN.amps === 60 && Object.values(c.plugs ?? {}).some(p => p.ohm === 4) && b.plugs === undefined && b.netVolts === undefined, 'J1 und J2 finden ihre Netze, die offene Platine bleibt unverändert')
+  ok(near(t.sources[0].amps, 35.9, 0.03) && /Gegentaktwandler/.test(rep.power_tree![1]) && /35,9 A/.test(rep.power_tree![0]) && /Richtwert/.test(text), `der Baum ist als Text lesbar (${rep.power_tree![0]})`)
+  const bad = (s: Record<string, string>) => { try { applyPlugs(b, s); return '' } catch (e) { return (e as Error).message } }
+  ok(/nicht lesbar/.test(bad({ J1: 'viel' })) && /weder ein Stecker/.test(bad({ J9: '5 V' })), 'Unlesbares und Unbekanntes wird abgelehnt, mit Beispiel und Auswahl')
+  const q = make(amp('Übertrager ETD44'), { VIN: 24 }, {}), r = treeReport(q, powerTree(applyPlugs(q, { J2: '4 Ohm' }))); ok(r.ask_user?.length === 1 && /T1: W/.test(r.ask_user[0]), `die offene Frage steht dabei (${r.ask_user})`)
+  ok(near(powerTree(applyPlugs(applyPlugs(q, { J2: '4 Ohm' }), { T1: '900 W' })).sources[0].amps, 39.9, 0.01), 'und wird mit dem Namen des Teils beantwortet')
 }
 console.log(fails ? `\n${fails} Fehler` : '\nalles in Ordnung'); process.exit(fails ? 1 : 0)
