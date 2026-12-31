@@ -135,6 +135,13 @@ export function wiringRules(c: WireCtx): void {
   const feed = (n: number) => { const g = group(n); return live.find(x => x.kind === 'CONN' && x.nets.some(m => group(m) === g) && !x.nets.some(m => behind.has(m))) }
   /** Minus eines Eingangssteckers, der selbst keine Masse führt */
   const inputMinus = (n: number) => live.some(x => x.kind === 'CONN' && x.nets.includes(n) && x.nets.some(m => isRail(m) && !isGnd(m)) && !x.nets.some(isGnd))
+  /** Speist etwas dieses Netz: ein Anschluss, eine Batterie, USB oder ein Regler – nicht der Transistor selbst */
+  const fed = (n: number, self: Part) => !!feed(n) || !!c.volts.get(n)?.sources.some(q => ['usb', 'batterie', 'regler', 'vorgabe'].includes(q.kind) && !q.refs?.includes(self.f.ref))
+  const fets = live.filter(q => q.kind === 'Q' && isFet(c.limits, q.f)).map(q => ({ q, ...fetNets(c.limits, q.f) }))
+  /** Zweiter MOSFET gegensinnig in Reihe (Rückstromsperre) oder die andere Hälfte einer Brücke */
+  const paired = (p: Part, d: number, s: number) => fets.some(o => o.q !== p && (o.s === s && o.d !== d || o.d === d && o.s !== s || o.d === s || o.s === d))
+  /** Regler für eine ideale Diode oder den Verpolschutz: Dort gehört die Source des N-Kanals an den Eingang */
+  const ideal = (g: number, self: Part) => reachOf(g, 1e4).some(m => on(m).some(x => x.part !== self && x.part.kind === 'IC' && (/LM747\d\d|LTC43\d\d|LM505\d|LM5069|MAX1661\d|TPS24\d\d|IDEAL/i.test(x.part.f.value) || x.part.f.pads.some(q => /^(ANODE|CATHODE)$/.test(role(x.part, q))))))
   for (const p of live) {
     if (p.kind !== 'Q' || !isFet(c.limits, p.f) || p.nets.length !== 3) continue
     const { g, d, s } = fetNets(c.limits, p.f), ch = fetChannel(c.limits, p.f); if (!g || !d || !s || !ch) continue
@@ -148,6 +155,13 @@ export function wiringRules(c: WireCtx): void {
     // Ohne erkennbaren Treiber: Nur ein Verpolschutz in der Masseleitung liegt so, sein Gate hängt über einen Widerstand an Plus
     else if (ch === 'N' && isGnd(d) && !isGnd(s) && !((volt(s) ?? 1) < 0) && (driven(g, p) || !reachOf(g, 1.1e6).some(n => isRail(n) && !isGnd(n)) && (resOn(g).some(r => far(r, g).some(isGnd)) || !inputMinus(s))))
       add('warn', 'fet-direction', `${p.f.ref} (${p.f.value}): Drain liegt an Masse`, `Bei einem N-Kanal-Schalter nach Masse gehört die Source an ${name(d)} und der Drain an die Last (${name(s)}). So leitet die Body-Diode dauernd, die Last lässt sich nicht abschalten.`, src, [p.f.ref], p.f.at)
+    // Schalter in der Plusleitung ohne die Hinweise oben: Die Seite mit Speisung steht fest, die andere speist nichts
+    else if (!isGnd(d) && !isGnd(s) && driven(g, p)) {
+      const from = ch === 'P' ? d : s, to = ch === 'P' ? s : d; if (!fed(from, p) || fed(to, p) || paired(p, d, s) || ideal(g, p)) continue
+      // P-Kanal mit Gate-Widerstand zur Source: Verpolschutz, der sich abschalten lässt. Als alleiniger Schalter wirkt er nicht, das ist aber oft gewollt
+      if (ch === 'P' && pulls.some(r => far(r, g).includes(s))) continue
+      add('warn', 'fet-direction', `${p.f.ref} (${p.f.value}): Schalter in der Versorgung liegt verkehrt herum`, `${name(from)} speist, ${name(to)} ist die Last. Der ${ch}-Kanal-MOSFET liegt mit ${ch === 'P' ? 'dem Drain' : 'der Source'} an der Quelle: So leitet die Body-Diode immer von ${name(from)} nach ${name(to)}, abschalten lässt sich die Last nicht. ${ch === 'P' ? 'Source an die Quelle, Drain an die Last.' : 'Drain an die Quelle, Source an die Last.'} Soll er Rückstrom sperren, gehört ein zweiter MOSFET gegensinnig in Reihe.`, src, [p.f.ref], p.f.at)
+    }
   }
 
   // ---------- LED am Ausgang eines Bausteins oder Transistors ----------

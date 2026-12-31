@@ -13,6 +13,7 @@ import { capRating, faradOf, ohmOf } from '../parts/resolve'
 import { unitPins } from '../schematic/schematic'
 import { mpnOf } from '../export/jlc'
 import { netCurrents } from '../current/ampacity'
+import { capNeed } from './regCaps'
 import { padRoles, regulatorNets, type NetVoltage } from './voltages'
 
 /** unknown: Es fehlt eine Angabe – das ist ein eigener Zustand und heißt nie „in Ordnung" */
@@ -159,10 +160,12 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
   const isIC = (f: Footprint) => /^(U|IC)$/.test(prefix(f))
   const isReg = (f: Footprint) => { const s = findSeed(f.value, f.props.LibRef ?? '', f.lib); return s?.cls === 'ldo' || s?.cls === 'switcher' || /regulator|regler|LDO/i.test(`${f.lib} ${f.props.Description ?? ''}`) }
   /** Regler je Netz: nur Ein- und Ausgang (auch hinter der Drossel), nicht Masse, Enable oder Rückführung */
-  const regAt = new Map<number, string[]>()
+  const regAt = new Map<number, string[]>(), needAt = new Map<number, { f: number; ref: string; src: string }>()
   for (const f of parts) if (isReg(f)) {
     const g = regulatorNets(board, f, isGnd, padRoles(board, f)), known = [g?.inp, g?.out].filter((n): n is number => n !== undefined)
     for (const n of new Set(known.length ? known : netsOf(f).filter(n => !isGnd(n)))) regAt.set(n, [...(regAt.get(n) ?? []), f.ref])
+    const need = capNeed(`${f.value} ${mpnOf(f.props)}`.toUpperCase())
+    for (const [n, x] of [[g?.inp, need?.inp], [g?.out, need?.out]] as const) if (n && x && x > (needAt.get(n)?.f ?? 0)) needAt.set(n, { f: x, ref: f.ref, src: need!.src })
   }
   /** Versorgungsnetze eines ICs aus den Pin-Namen (VCC, VDD, …) bzw. Pin-Typ power_in mit Spannung > 0. */
   const supplies = (f: Footprint) => {
@@ -175,11 +178,12 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
 
   // ---------- 1) MLCC: wirksame Kapazität unter Gleichspannung ----------
   {
-    const groups = new Map<string, { refs: string[]; at: Vec2; c: number; size: CaseSize; diel: Dielectric; assumed: boolean; u: number; r: number; rated?: number; reg: string[]; nets: string }>()
+    const groups = new Map<string, { refs: string[]; at: Vec2; c: number; size: CaseSize; diel: Dielectric; assumed: boolean; u: number; r: number; rated?: number; reg: string[]; nets: string; nn: number[] }>()
     for (const f of parts) {
       if (prefix(f) !== 'C' || isTantal(f) || isElko(f)) continue
       const c = faradOf(f), size = caseSize(f), nets = netsOf(f)
-      if (!c || !size || nets.length !== 2) continue
+      // Unter 1 µF stützt der Kondensator nur schnelle Störungen, dort zählt der genaue Wert nicht
+      if (!c || c < 0.9e-6 || !size || nets.length !== 2) continue
       const d = dielectricOf(f)
       if (d === 'C0G' || d === 'other') continue
       const va = v(nets[0]), vb = v(nets[1])
@@ -188,16 +192,29 @@ export function physicsRules(board: Board, volts: Map<number, NetVoltage>): Phys
       if (r === undefined || r >= 0.5) continue
       const reg = [...new Set(nets.flatMap(n => regAt.get(n) ?? []))]
       const key = `${c}|${size}|${diel}|${d ? '' : '?'}|${u.toFixed(2)}|${reg.join(',')}`
-      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: capRating(f), reg, nets: nets.map(name).join('–') }
+      const g = groups.get(key) ?? { refs: [], at: f.at, c, size, diel, assumed: !d, u, r, rated: capRating(f), reg, nets: nets.map(name).join('–'), nn: nets }
       g.refs.push(f.ref); groups.set(key, g)
     }
+    /** wirksame Kapazität aller Kondensatoren von n nach Masse oder zum Fuß end des Reglers; undefined, wenn eine davon nicht zu beurteilen ist */
+    const eff = (n: number, end: number) => {
+      let sum = 0
+      for (const f of new Set(on(n).map(x => x.f))) {
+        const m = netsOf(f); if (prefix(f) !== 'C' || m.length !== 2) continue
+        const o = m.find(x => x !== n)!; if (o !== end && !isGnd(o)) continue
+        const c = faradOf(f), size = caseSize(f), d = dielectricOf(f); if (!c) return undefined
+        sum += isTantal(f) || isElko(f) || d === 'C0G' || d === 'other' || !size ? c : c * (mlccRetention(c, size, d ?? 'X5R', Math.abs((v(n) ?? 0) - (v(o) ?? 0))) ?? 1)
+      }
+      return sum
+    }
     for (const g of groups.values()) {
+      const need = g.nn.map(n => needAt.get(n) && { ...needAt.get(n)!, have: eff(n, g.nn.find(m => m !== n)!) }).find(x => x), short = need?.have !== undefined && need.have < need.f / 2
       const who = g.refs.length > 1 ? `${g.refs.slice(0, 4).join(', ')}${g.refs.length > 4 ? ' …' : ''}` : g.refs[0]
       const pct = Math.round(g.r * 100), bigger = BIGGER[g.size]
       const big = bigger ? mlccRetention(g.c, bigger, g.diel, g.u) : undefined
-      add(g.reg.length ? 'warn' : 'info', 'mlcc-dc-bias', `${who}: ${fmtC(g.c)} ${g.size} behält bei ${de(g.u)} V nur etwa ${pct} %`,
+      add(short ? 'warn' : 'info', 'mlcc-dc-bias', `${who}: ${fmtC(g.c)} ${g.size} behält bei ${de(g.u)} V nur etwa ${pct} %`,
         `Keramikkondensatoren der Klasse 2 verlieren unter Gleichspannung Kapazität. Richtwert für ${g.size} ${g.diel}${g.assumed ? ' (Dielektrikum nicht angegeben – X5R angenommen, ungünstigster der üblichen Typen)' : ''}${g.rated ? `, ${de(g.rated, 1)} V Nennspannung` : ''} an ${g.nets}: wirksam etwa ${fmtC(g.c * g.r)} statt ${fmtC(g.c)} (bei 25 °C, ohne Toleranz und Alterung).` +
-        (g.reg.length ? ` Der Kondensator sitzt am Regler ${g.reg.join(', ')}: Dessen Stabilität hängt an der wirksamen Kapazität – die Mindestkapazität aus dem Regler-Datenblatt muss nach dem Verlust noch erreicht werden.` : '') +
+        (need?.have !== undefined ? ` Der Regler ${need.ref} braucht dort ${fmtC(need.f)} (${need.src}); mit allen Kondensatoren des Netzes sind etwa ${fmtC(need.have)} wirksam${short ? ', also weniger als die Hälfte: Die Regelung kann schwingen.' : '.'}`
+          : g.reg.length ? ` Der Kondensator sitzt am Regler ${g.reg.join(', ')}. Dessen Mindestkapazität ist hier nicht hinterlegt und nicht geprüft; sie muss nach dem Verlust noch erreicht werden.` : ` In einem Filter steigt die Eckfrequenz im selben Verhältnis (hier etwa auf das ${de(1 / g.r, 1)}-Fache).`) +
         ` Abhilfe: größere Bauform${bigger && big ? ` (${bigger}: Richtwert etwa ${Math.round(big * 100)} %)` : ''}, höhere Nennspannung, mehrere Kondensatoren parallel – und den genauen Wert in der Gleichspannungskennlinie des Herstellers (Murata SimSurfing, TDK SEAT, Samsung) für die Teilenummer nachsehen.`,
         'Richtwert-Modell R = 1/(1 + (E*/E₀)ⁿ), E* = U·√(C/V_Gehäuse), angepasst an Gleichspannungskennlinien von Murata (SimSurfing) und KYOCERA AVX (SpiCAT) – switchmode.io „MLCC DC Bias Derating"; Gehäusemaße Murata GRM (größte Standarddicke). Schwelle 50 % Restkapazität.',
         g.refs, g.at)

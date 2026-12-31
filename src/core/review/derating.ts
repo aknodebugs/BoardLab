@@ -250,6 +250,8 @@ export function resistorVolts(c: LimitCtx, f: Footprint, hot: Map<number, { role
     for (let i = 0; i < 12; i++) {
       if (known(x)) return x
       const l = c.on(x).filter(q => q.f !== prev && !/^(TP|MP|H)$/.test(prefix(q.f)))
+      // Wicklung eines Spannungswandlers am Netz: gegen die Vorwiderstände vernachlässigbar, die Kette geht an seinem anderen Netzleiter weiter
+      if (l.length === 1 && /^(T|TR|VT)$/.test(prefix(l[0].f)) && hot.has(x) && !isFet(c, l[0].f)) { const o = c.nets(l[0].f).filter(m => m !== x && hot.has(m) && hot.get(m)!.role !== 'prim'); if (o.length === 1) return o[0] }
       if (l.length !== 1 || prefix(l[0].f) !== 'R' || c.nets(l[0].f).length !== 2) return undefined
       const r = ohmOf(l[0].f); if (r === undefined || own === undefined) return undefined
       sum += r; chain.push(l[0].f.ref); prev = l[0].f; x = c.far(prev, x)[0]
@@ -277,6 +279,11 @@ export function resistorVolts(c: LimitCtx, f: Footprint, hot: Map<number, { role
     if (u < 0.05) { if (sum < 100) return undefined; u = between(c.v(a)!, c.v(b)!) }
   }
   return { u: u * share, mains, how: `${c.name(a)} – ${c.name(b)}: ${show(u, 'V')}${mains ? ' (Netzspannung + 10 %, Effektivwert)' : ''}${chain.length > 1 ? `, Anteil ${sig(share * 100)} % der Reihe ${chain.join(' + ')}` : ''}` }
+}
+/** Nennleistung eines Widerstands bei der Umgebungstemperatur (W): Wert, Katalog, Baugröße; undefined = nicht bekannt */
+export function resWatts(c: LimitCtx, f: Footprint): { w: number; from: string } | undefined {
+  const size = resSize(f), kat = catalogLimits(f), own = /\d\s*m?W\b|\d\/\d\s*W/i.test(f.value), pn = size && (YAGEO_RC[size as keyof typeof YAGEO_RC]?.p ?? RES_V[size]?.p), w = own ? resistorRating(f, c.pk(f)) : kat?.watts ?? pn
+  return w ? { w: resPowerAt(w, c.prof.ambient), from: own ? 'aus dem Wert' : kat?.watts ? `aus Katalog (${kat.code})` : `Baugröße ${size}` } : undefined
 }
 function resistors(c: LimitCtx, add: ReturnType<typeof collector>) {
   const hot = mainsOf(c.board).hot

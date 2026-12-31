@@ -209,7 +209,7 @@ export const FEHLER: Fehler[] = [
   { auf: 'pixel', was: 'Datenleitung kreuzt einen Schlitz in der Massefläche', soll: ['emv:info:schlitz'], tu: b => { b.pourCutouts = [{ layer: 'B.Cu', poly: box(44.2, 13, 44.8, 39.2) }, { layer: 'F.Cu', poly: box(41.3, 24, 47.5, 32.6) }]; return neuFuellen(b) } },
   { auf: 'usbc', was: 'keine Massefläche unter und neben dem Datenpaar', soll: ['emv:warn:ohne-bezug', 'emv:info:verlaesst-bezug'], tu: b => { b.pourCutouts = ['F.Cu', 'B.Cu'].map(layer => ({ layer, poly: box(16.2, 13.2, 36, 21) })); return neuFuellen(b) } },
   { auf: 'plan', was: 'Fläche nicht gefüllt', soll: ['emv:info:ungefuellt', 'bestellung:stop:gesperrt'], neben: ['drc:error:open'], tu: b => { b.zones.forEach(z => { z.filled = false }) } },
-  { auf: 'buck', was: 'Eingangskondensator am Regler fehlt, nur der ferne Elko bleibt', soll: ['emv:warn:hotloop'], neben: ['platine:warn:modul-kondensator', '-emv:info:hotloop', '-entwurf:warn:mlcc-dc-bias'], tu: b => ohne(b, 'C2') },
+  { auf: 'buck', was: 'Eingangskondensator am Regler fehlt, nur der ferne Elko bleibt', soll: ['emv:warn:hotloop'], neben: ['platine:warn:modul-kondensator', '-emv:info:hotloop', '-entwurf:info:mlcc-dc-bias'], tu: b => ohne(b, 'C2') },
   { auf: 'netz', was: 'Kleinspannungsbahn 3 mm neben der Netzspannung', soll: ['emv:warn:netz-abstand', 'drc:warn:mains'], neben: ['platine:info:lose-enden', 'emv:warn:ohne-bezug', 'emv:info:verlaesst-bezug'], tu: b => { linie(b, 'F.Cu', 0.4, '+5V', 50, 38.25, 36, 38.25, 34.4, 38.25); return neuFuellen(b) } },
 
   // ---------- Strom und Wärme ----------
@@ -280,7 +280,7 @@ export const FEHLER: Fehler[] = [
   { auf: 'motor', was: 'Pufferelko 10 V an 12 V', soll: ['entwurf:error:derate-elko', 'entwurf:warn:hotplug-voltage'], tu: (b, k) => wert(b, 'C1', '470uF 10V', k, '470uF 10V') },
   { auf: 'usbc', was: '1 A über die 500-mA-Sicherung', soll: ['entwurf:error:fuse-load'], tu: b => strom(b, ['+5V', 'VBUS'], 1) },
   { auf: 'led', was: '4 A über einen Stift der Stiftleiste', soll: ['entwurf:warn:contact-current', 'strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => strom(b, ['+5V'], 4) },
-  { auf: 'usbc', was: '100 µF am USB-Eingang (höchstens 10 µF erlaubt)', soll: ['entwurf:warn:usb-inrush'], neben: ['entwurf:warn:mlcc-dc-bias'], tu: (b, k) => wert(b, 'C1', '100uF 10V', k, '100uF 10V') },
+  { auf: 'usbc', was: '100 µF am USB-Eingang (höchstens 10 µF erlaubt)', soll: ['entwurf:warn:usb-inrush'], neben: ['entwurf:info:mlcc-dc-bias'], tu: (b, k) => wert(b, 'C1', '100uF 10V', k, '100uF 10V') },
   { auf: 'funk', was: 'Regler 3,3 V aus 4 V: Spannungsreserve fehlt', soll: ['entwurf:warn:reg-headroom', 'entwurf:warn:mcu-undervoltage'], tu: b => { b.nets[b.nets.indexOf('+5V')] = '+4V'; for (const l of b.schematic!.labels) if (l.text === '+5V') l.text = '+4V' } },
   { auf: 'funk', was: 'Prüfstand: Einspeisung nur 4 V', soll: ['pruefstand:error:rail'], tu: b => { b.bench = { sources: { '+5V': 4 } } } },
   { auf: 'pixel', was: 'Katalogabfrage für ein Teil kam nicht zurück', soll: ['bestellung:info:ohne-katalog'], tu: (b, k) => { delete k[fp(b, 'U2').props.LCSC] } },

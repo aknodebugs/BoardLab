@@ -14,6 +14,7 @@ import { regRow, SCHOTTKY } from '../sim/models'
 import { diodeLimits, fetChannel, fetNets, isFet, prefix, railLoad, resPowerAt, resSize, RES_V, show, tvsLimits, zenerRail, type LimitCtx } from './derating'
 import { YAGEO_RC } from './physics'
 import type { ReviewFinding } from './review'
+import { REG_CAP } from './regCaps'
 import { regulatorNets, zenerVolts, type RegulatorNets } from './voltages'
 
 export interface ValueCtx {
@@ -57,11 +58,6 @@ const SLOW = /^1N400\d|^1N540\d|^M7$|^S[123][A-M]$|^GF1/
 const BOOT: [RegExp, number, string][] = [
   [/TPS54[3-5][46]0/, 1e-7, les(T54, 'Kap. 7.3.4: 0,1 µF, X7R oder X5R')], [/AP6320[0135]/, 1e-7, les(AP, 'Kap. 13 „Bootstrap Capacitor": 100 nF')], [/TPS5433[12]/, 1e-7, les('TI TPS54331 (SLVS839H)', 'Kap. 8.2.2.8: 0,1 µF')], [/TPS54302/, 1e-7, les('TI TPS54302', 'Kap. 7.2.3.2: 0,1 µF')],
   [/TPS543[01](?!\d)/, 1e-8, les('TI TPS5430', 'Kap. 7.2.1.2.6: 0,01 µF')], [/LMR3363/, 1e-7, les('TI LMR33630', 'Kap. 9.2.2.7: 100 nF')]
-]
-/** Kondensatoren am Ein- und Ausgang laut Datenblatt */
-const REG_CAP: [RegExp, { inp?: number; out?: number }, string][] = [
-  [/AP6320[0135]/, { inp: 1e-5, out: 2.2e-5 }, les(AP, 'Kap. 11 und 12: Eingang mehr als 10 µF, Ausgang 22 bis 68 µF Keramik')], [/TPS6300[0-2]/, { inp: 4.7e-6, out: 1.5e-5 }, les(T63, 'Kap. 8.2.2.3: Eingang mindestens 4,7 µF, Ausgang 15 µF')],
-  [/TPS6302[01]/, { inp: 1e-5, out: 6.6e-5 }, gelesen(T632, 'Kap. 8.2.2.3 und 8.2.2.4: Eingang 10 µF, Ausgang dreimal 22 µF', '2026-12-27')], [/TPS54360/, { inp: 3e-6 }, les(T54, 'Kap. 8.2.2.6: Eingang mindestens 3 µF wirksam')]
 ]
 /** Feste und einstellbare Ausführungen: Referenz am Rückführpin bzw. feste Ausgangsspannung */
 const VERSION: { re: RegExp; fix?: number; vref?: number; src: string }[] = [
