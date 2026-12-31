@@ -21,6 +21,8 @@ const flip = (l: Level): Level => l === 'L' ? 'H' : l === 'H' ? 'L' : l
 /** Kanalzeichen eines Anschlusses: OUTA, 1OUT, OUT_B, INB+ → A, 1, B; ohne Zeichen '' */
 const chan = (r: string) => { const t = r.replace(/OUTPUT|INPUT|OUT|IN|NON|INV|[+\-#/\\_.]/g, ''); return /^[A-D1-6]$/.test(t) ? t : t === '' || t === 'H' || t === 'L' || t === 'V' ? t === 'V' ? '' : t : undefined }
 const OUTS = /^(V?OUT(PUT)?_?[A-DHL1-4]?|[A-D1-4]_?OUT|O[AB12])$/, INS = /^(IN(PUT)?_?[A-DHL1-4]?[+\-#]?|[#/N]?IN_?[A-D1-4]?[+\-#]?|[A-D1-4]_?IN[+\-#]?|I[AB12])$/
+/** Ausgänge der Halbbrückentreiber: Was sie in der Pause tun, hängt an Eingängen, Freigabe und Totzeitlogik des Bausteins */
+const BRIDGE_OUT = /^(H[OIG]|LO|LG|[HL]O_?[A-C1-3]|G[HL]_?[A-C1-3]|[HL]GATE\d?|DR[HL]\d?|TG\d?|BG\d?|[UL]GATE\d?|DRV[HL]\d?)$/
 
 export function tracer(x: Pick<ValueCtx, 'limits'>): (gate: number, self: Footprint) => Trace {
   const c = x.limits, { text, role, isR, at, resAt, rail } = tools(c), clean = (f: Footprint, p: Pad) => role(f, p).toUpperCase().replace(/^N(?=IN\b)/, '#')
@@ -64,7 +66,8 @@ export function tracer(x: Pick<ValueCtx, 'limits'>): (gate: number, self: Footpr
         const up = walk(i.net, f, depth + 1); found.push({ ...up, level: dir < 0 ? flip(up.level) : up.level, way: [...up.way, `${f.ref} (${f.value}${dir < 0 ? ', invertiert' : ''})`], refs: [f.ref, ...up.refs] }); continue
       }
       // Gate-Treiber: Kanal am Ausgang, dazu der Eingang mit demselben Kanalzeichen
-      const pin = r.replace(/\s/g, ''); if (!OUTS.test(pin) && !/^OUT[HL]?$/.test(pin)) continue
+      const pin = r.replace(/\s/g, ''); if (BRIDGE_OUT.test(pin)) return dead(`Ruhepegel des Brückentreibers ${f.ref} (${f.value}) nicht hinterlegt`)
+      if (!OUTS.test(pin) && !/^OUT[HL]?$/.test(pin)) continue
       const k = /^OUT[HL]$/.test(pin) ? '' : chan(pin), ins = f.pads.filter(p => p.net && isPin(p) && INS.test(clean(f, p).replace(/\s/g, '')) && chan(clean(f, p).replace(/\s/g, '')) === k), row = driverRow(t)
       if (k === undefined || !ins.length) continue
       // Zwei Eingänge je Kanal: Der fest beschaltete gibt nur frei, der andere steuert

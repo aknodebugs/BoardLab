@@ -55,6 +55,8 @@ quiet(run(driveRules, half('GND', 'GND'), { '+3V3': 3.3, '+12V': 12 }), 'beide G
 console.log('--- Schaltzeit gegen Totzeit')
 const hb = (rg: string, drv = 'IRS20957S'): P[] => [['U1', drv, 'SOIC-16', '1/VDD:+5V 3/COM:GND 12/VCC:+12V 11/LO:LO 15/HO:HO 13/VS:MITTE 14/VB:VB'], ['R1', rg, R, '1:HO 2:G1'], ['R2', rg, R, '1:LO 2:G2'], FET('Q1', 'G1', 'VP', 'MITTE'), FET('Q2', 'G2', 'MITTE', 'GND'), ['L1', '10uH', L, '1:MITTE 2:AUS']], V12 = { '+12V': 12, VP: 40, '+5V': 5 }
 found(run(timing, hb('10'), V12, { Q1: 'C900001', Q2: 'C900001' }), /^error gate-time/, '10 Ω an 170 nC, Totzeit 110 ns')
+const pm = setNetVoltageTool(schaltung(hb('10').map(p => p.map(t => t.replace('GND 2/D', 'VN 2/D').replace('S:GND', 'S:VN')) as P)), { net: 'MITTE', volts: 0, min: -40, max: 40 }).board, pc = limitCtx(pm), mid = pm.nets.indexOf('MITTE')
+ok(!pc.gnd(mid) && pc.v(mid) === 40, 'Schaltknoten mit 0 V und Bereich ±40 V gilt nicht als Masse')
 quiet(run(timing, hb('4.7'), V12, { Q1: 'C900002', Q2: 'C900002' }), '4,7 Ω an 12 nC')
 quiet(run(timing, hb('10', 'IR2104'), V12, { Q1: 'C900001', Q2: 'C900001' }), 'dieselben Transistoren am IR2104 mit 520 ns Totzeit')
 const nt = run(timing, hb('22', 'LM5109'), V12, { Q1: 'C900001', Q2: 'C900001' }); ok(!nt.hits.length && nt.open.some(o => /Totzeit nicht bekannt/.test(o)), 'Treiber ohne eigene Totzeit: nicht geprüft, mit Zahl')

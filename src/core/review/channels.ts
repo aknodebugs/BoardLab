@@ -12,11 +12,13 @@ const BUSY = 12, AROUND = 8
 const ALIKE = 0.8
 /** So viele Unterschiede je Baustein, dann gilt er als anders beschaltet, nicht als fehlerhaft */
 const MAX_DIFF = 4
+/** Mehrfach-Operationsverstärker, Komparatoren und Logik: Jeder Teil hat seine eigene Aufgabe, gleich beschaltet sind sie nur zufällig */
+const SINGLES = /(?<![A-Z0-9])(TL0[678]\d|TLC?27\d|TLV\d{4}|LM(1|2|3)(24|58|39|93)|LM290[1-4]|NE553[24]|OPA\d|MCP6\d{2,3}|AD8\d{3}|LMV\d|RC4558|NJM\d|TS\d{3}|SN?74|CD4\d{3}|74[A-Z]|HEF4|ULN2)/, isSingles = (t: string, pins: string[]) => SINGLES.test(t) || pins.length <= 14 && pins.some(r => /^(\d?IN\d?[A-D]?\+|\+IN[A-D]?)$/.test(r)) && pins.some(r => /^(\d?OUT\d?[A-D]?)$/.test(r))
 /** Anschlüsse, die je Baustein verschieden sein sollen: Adressen, Freigabe, Einstellungen */
 const OWN = /^(A\d|ADDR?\d?|AD\d|N?CS\d?|N?SS|N?CE|N?EN\d?|SEL\w*|CFG\w*|MODE\d?|ILIM|RT|FB\d?|ADJ|NC|EP|N?RST|N?RESET|N?INT\d?|DRDY|N?ALERT)$/
 
 export function channels(x: ValueCtx): void {
-  const { limits: c, add } = x, { isR, isC } = tools(c), role = (f: Footprint, p: Pad) => (c.roles(f).get(p.num) ?? '').toUpperCase(), many = (n: number) => c.on(n).length >= BUSY
+  const { limits: c, add } = x, { text, isR, isC } = tools(c), role = (f: Footprint, p: Pad) => (c.roles(f).get(p.num) ?? '').toUpperCase(), many = (n: number) => c.on(n).length >= BUSY
   const two = (f: Footprint) => !c.isIC(f) && c.nets(f).length === 2, kind = (f: Footprint) => isR(f) ? 'R' : isC(f) ? 'C' : prefix(f)
   const val = (f: Footprint) => { const m = mpnOf(f.props), v = f.value.replace(/_C\d+$/, ''); return `${kind(f)} ${v}${/^(L|D|FB)$/.test(prefix(f)) && m && m !== v ? ` [${m}]` : ''}` }
   /** Beschaltung eines Anschlusses als Liste kurzer Zeilen; Bezeichner und Netznamen kommen nicht vor, damit sich Kanäle vergleichen lassen */
@@ -36,7 +38,7 @@ export function channels(x: ValueCtx): void {
   /** Ein anderer Baustein am Netz oder eine andere Versorgung ist kein Unterschied in der Beschaltung */
   const plain = (l: string[]) => l.every(s => /^(Baustein|Schiene|Masse|[A-Z]+\*)$/.test(s))
   const most = (l: string[]) => { const n = new Map<string, number>(); for (const s of l) n.set(s, (n.get(s) ?? 0) + 1); return [...n].sort((a, b) => b[1] - a[1])[0] }
-  const chips = c.parts.filter(f => c.isIC(f) && f.pads.filter(isPin).length >= 4), found: { ref: string[]; text: string; f: Footprint; at: string[] }[] = []
+  const chips = c.parts.filter(f => c.isIC(f) && f.pads.filter(isPin).length >= 4 && !isSingles(text(f), f.pads.filter(isPin).map(p => role(f, p)))), found: { ref: string[]; text: string; f: Footprint; at: string[] }[] = []
 
   // ---------------------------------------------------------------- Gleiche Bausteine
   const by = new Map<string, Footprint[]>(); for (const f of chips) { const k = `${f.value}|${f.lib}`; (by.get(k) ?? by.set(k, []).get(k)!).push(f) }
@@ -64,7 +66,7 @@ export function channels(x: ValueCtx): void {
         // Kanalzeichen sind Ziffern oder Buchstaben derselben Reihe: A/B/C, U/V/W, L/R, P/N
         if (l.length < 2 || !(l.every(n => /\d/.test(n[i])) || l.every(n => /[A-D]/.test(n[i])) || l.every(n => /[UVW]/.test(n[i])) || l.every(n => /[LR]/.test(n[i])) || l.every(n => /[PN]/.test(n[i])))) continue
         const generic = (n: string) => (r: string) => { if (l.includes(r)) return k; const j = r.lastIndexOf(n[i]); return j >= 0 ? `${r.slice(0, j)}?${r.slice(j + 1)}` : r }
-        const sig = l.map(n => wiring(u, u.pads.find(p => isPin(p) && role(u, p) === n)!, generic(n))), flat = sig.map(s => s.join('|')), top = most(flat); if (top[1] === l.length || sig.some(s => s[0] === 'Schiene')) continue
+        const sig = l.map(n => wiring(u, u.pads.find(p => isPin(p) && role(u, p) === n)!, generic(n))), flat = sig.map(s => s.join('|')), top = most(flat); if (top[1] === l.length || top[0] === 'offen' || sig.some(s => s[0] === 'Schiene')) continue // die meisten offen: ein genutzter von mehreren Kanälen
         // Ohne Wert gleich gebaut: dieselben Bauteilarten an denselben Stellen
         const shape = (s: string[]) => s.map(e => e.replace(/(^|\(dort |, )(\S+) [^,;]*? nach /g, '$1$2 nach ')).join('|')
         l.forEach((n, j) => {
