@@ -365,7 +365,7 @@ export const TOPICS: HelpTopic[] = [
         'Sind mehrere BoardLab-Fenster offen, kennen alle dieselben Eingaben.',
         'Werte aus älteren Versionen hingen nur am Namen. BoardLab übernimmt sie einmal und bittet dich, sie zu prüfen.'
       ] },
-      { warn: 'Der **Quelltext der Firmware** kommt nicht in die Projektdatei, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). Er bleibt nur auf diesem Rechner. Wer das Projekt weitergibt, muss den Sketch getrennt mitgeben.' }
+      { warn: 'Der **Quelltext der Firmware** bleibt auf diesem Rechner, weil dort oft Zugangsdaten stehen (WLAN, Passwörter). In die Projektdatei kommt er nur, wenn du das bei der Firmware mit dem Haken erlaubst.' }
     ],
     see: ['open', 'flow', 'measure', 'firmware']
   },
@@ -1688,7 +1688,8 @@ export const TOPICS: HelpTopic[] = [
         '**ATmega328P, ATmega2560, ATmega32U4 und ATtiny85**: `.hex` oder `.elf`. In der Arduino IDE entsteht die Datei mit **Sketch → Kompilierte Binärdatei exportieren**. Der Takt kommt vom Quarz der Platine und lässt sich eintragen.',
         '**RP2040**: `.uf2` oder `.elf`. Der zweite Prozessorkern fehlt; startet ein Programm ihn, hält es mit einer Meldung an.',
         '**ESP32, ESP8266 und STM32** laufen nur als Quelltext. Zu einer solchen Datei nennt BoardLab den Controller, für den sie gedacht ist.',
-        'Bausteine an I²C und SPI sind nicht nachgebildet. Das Programm bekommt dort keine Antwort, der Monitor nennt die Adresse.'
+        'Bausteine an I²C und SPI sind nicht nachgebildet. Das Programm bekommt dort keine Antwort, der Monitor nennt die Adresse.',
+        'Benutzt ein Programm etwas anderes, das BoardLab nicht nachbildet, steht im Monitor **Nicht nachgebildet** mit der Folge. Beim AVR sind das zum Beispiel der Analogkomparator, Input Capture und ein Wandler, den ein Timer auslöst. Was daran hängt, ist nicht geprüft.'
       ] },
       { p: 'Ist die Arduino IDE installiert, kann BoardLab mit ihr übersetzen: unter **Übersetzen mit** die **Arduino-Umgebung** wählen. Das geht für ATmega328P, ATmega2560 und ATmega32U4 mit den Kernen und Bibliotheken, die dort schon da sind. Nachgeladen wird nichts.' },
       { h: 'Quelltext' },

@@ -25,7 +25,7 @@ const zwei = join(dir, 'zwei.boardlab'); writeFileSync(zwei, saveProject(zweiCon
 const FIX = join(root, 'tests/fixtures/firmware'), b64 = (f: string) => readFileSync(join(FIX, f)).toString('base64')
 if (shots) mkdirSync(shots, { recursive: true })
 
-const env: NodeJS.ProcessEnv = { ...process.env, BOARDLAB_HOME: join(dir, 'heim'), APPDATA: join(dir, 'appdata'), BOARDLAB_LIVE_FILE: 'aus' }; delete env.ELECTRON_RUN_AS_NODE; mkdirSync(env.APPDATA!, { recursive: true })
+const env: NodeJS.ProcessEnv = { ...process.env, BOARDLAB_HOME: join(dir, 'heim'), APPDATA: join(dir, 'appdata'), LOCALAPPDATA: join(dir, 'localappdata'), BOARDLAB_LIVE_FILE: 'aus' }; delete env.ELECTRON_RUN_AS_NODE; mkdirSync(env.LOCALAPPDATA!, { recursive: true }); mkdirSync(env.APPDATA!, { recursive: true })
 const app = spawn(join(root, 'node_modules/electron/dist/electron.exe'), ['.', datei, `--remote-debugging-port=${PORT}`, `--user-data-dir=${join(dir, 'profil')}`], { cwd: root, env, stdio: 'ignore' })
 try {
   let ws!: WebSocket
