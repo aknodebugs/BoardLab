@@ -25,7 +25,7 @@ export interface Rt {
   pwm(pin: number, v: number): void
   pwmSet(what: 'f' | 'res' | 'range', pin: number | undefined, v: number): void
   adcRes(bits: number): void
-  ledc(what: 'setup' | 'pin' | 'attach' | 'write' | 'tone' | 'detach', a: number, b?: number, c?: number): number
+  ledc(what: 'setup' | 'pin' | 'attach' | 'write' | 'tone' | 'invert' | 'detach', a: number, b?: number, c?: number): number
   tone(pin: number, f: number, ms: number): void
   setIrq(pin: number, fn: any, mode: number): void
   irqOn(on: boolean): void
@@ -215,6 +215,7 @@ export const API: Record<string, Api> = {
   ledcAttachChannel: { r: 'b', p: 'BLB?B', w: true, f: (r, p, f, b) => r.ledc('attach', p, f, b) },
   ledcWrite: { r: 'b', p: 'BL', w: true, f: (r, a, d) => r.ledc('write', a, d) },
   ledcWriteTone: { r: 'L', p: 'BL', w: true, f: (r, a, f) => r.ledc('tone', a, f) },
+  ledcOutputInvert: { r: 'b', p: 'BB', w: true, f: (r, p, an) => r.ledc('invert', p, an) },
   ledcDetach: { r: 'b', p: 'B', w: true, f: (r, p) => r.ledc('detach', p) }, ledcDetachPin: { r: 'v', p: 'B', w: true, f: (r, p) => { r.ledc('detach', p) } },
   tone: { r: 'v', p: 'BL?L', w: true, f: (r, p, f, ms) => r.tone(p, f, ms ?? 0) }, noTone: { r: 'v', p: 'B', w: true, f: (r, p) => r.tone(p, 0, 0) },
   delay: { r: 'v', p: 'L', f: (r, ms) => r.adv(clampNs(ms * 1e6)), end: () => 0 },

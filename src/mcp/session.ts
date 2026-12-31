@@ -83,6 +83,10 @@ import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../
 import { bandText, checkBand, checkName, checkProblem, newCheckId, resultText, runSimChecks, summarize, targetText, unitOf, type CheckTarget, type ExpectRun, type Quantity, type SimCheck } from '../core/review/expect'
 import { bringupChecklist } from '../core/bringup/checklist'
 import { guidedReview, type GuidedArgs } from './guided'
+import { newTalk, reviewBoard, type ReviewArgs } from './reviewBoard'
+import { boardText } from './bildtext'
+import { MAX_CHARS } from './fit'
+import { groupNetlist, pageFit, TEXT_ROOM, textPage } from './seiten'
 import { planNetVolts, setNetVoltageTool, type SetNetVoltageArgs } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
@@ -870,14 +874,29 @@ export class Session {
     for (let i = 0; i < 6 && p.png.length > 700_000; i++) p = draw(size = Math.round(size * 0.82))
     return new Shot(p.png, {
       layer, pixels: [p.width, p.height], shown_mm: { x: r2(p.area.x), y: r2(p.area.y), width: r2(p.area.w), height: r2(p.area.h) }, pixels_per_mm: r2(p.scale), ...(a.mirror ? { mirrored: true } : {}), colors: p.legend,
-      open_connections: airwires.length, ...(p.hiddenLabels ? { labels_hidden: p.hiddenLabels, hint: 'Nicht alle Bezeichner passen ins Bild – mit area oder around näher heran.' } : {}),
+      open_connections: airwires.length, text: boardText(b, p.area, { nets, airwires, mirror: a.mirror }), ...(p.hiddenLabels ? { labels_hidden: p.hiddenLabels, hint: 'Nicht alle Bezeichner passen ins Bild – mit area oder around näher heran.' } : {}),
       ...(a.errors ? { drc_errors: errs.slice(0, 40).map((v, i) => ({ nr: i + 1, kind: v.kind, text: v.text, x: r2(v.at.x), y: r2(v.at.y) })), drc_errors_total: errs.length } : {})
     })
   }
 
   // ---------- Entwurfsprüfung ----------
   guidedReview(a: GuidedArgs) { const r = guidedReview(this.need(), a); if (r.board) this.board = r.board; return r.out }
-  designReview(a: { brief?: boolean; open?: boolean }) {
+  /** Name des verbundenen Programms */
+  client?: () => string | undefined
+  /** Gespräch über review_board, nur für diese Sitzung */
+  private reviewTalk = newTalk()
+  reviewBoard(a: ReviewArgs) {
+    const b = this.need(), r = reviewBoard(b, a, this.reviewTalk, () => {
+      const d = runDrc(b), l = drcSummary(d).filter(x => x.errors), hot = stressTest(b).probes.filter(p => p.state === 'hält nicht')
+      return [l.length ? `Regelprüfung gegen ${d.fab.name}: ${l.map(x => `${x.label} ${x.errors}`).join(', ')} (Fehler, Einzelheiten mit run_drc)` : `Regelprüfung gegen ${d.fab.name}: keine Fehler`, d.openNets ? `${d.airwires.length} offene Verbindungen in ${d.openNets} Netzen` : 'Keine offene Verbindung', ...hot.slice(0, 10).map(p => `Belastungsprobe hält nicht: ${p.title}. ${p.how}`)]
+    })
+    if (r.board) this.board = r.board
+    return r.out
+  }
+  designReview(a: { brief?: boolean; open?: boolean; ref?: string; offset?: number }) {
+    if (a.ref) return groupNetlist(this.need(), a.ref)
+    // Fortsetzung: nur der nächste Teil der Schaltung, die Befunde stehen im ersten
+    if (a.brief && a.offset) return textPage(reviewBrief(this.need()), a.offset)
     // Der Text entsteht immer: Dabei fällt eine Platine mit unbrauchbaren Maßen auf, die sonst ohne Befund durchginge
     const b = this.need(), circuit = reviewBrief(b)
     // eine große Schaltung füllt als Text die ganze Antwort – dann nur auf ausdrücklichen Wunsch
@@ -885,13 +904,16 @@ export class Session {
     const found = designReview(b), chips = chipTable(b, found)
     // Ein Strom kann laut Datenblatt erlaubt sein und das Teil auf dieser Platine trotzdem zu heiß werden: Das rechnet die Belastungsprobe
     const hot = stressTest(b).probes.filter(p => p.group === 'Alles gleichzeitig an' && p.unit === '°C' && p.state === 'hält nicht').map(p => `${p.title}: ${p.how}`)
-    return {
+    const head = {
       ...(hot.length ? { too_hot: hot } : {}),
       ...(chips.length ? { chips: { summary: chipSummary(chips), rows: chips.slice(0, 40).map(r => `${r.ref} ${r.value}: ${r.pins} Anschlüsse, ${r.ok} in Ordnung, ${r.bad} Befund, ${r.unknown} nicht geprüft`) } } : {}),
       findings: found.map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
       ...(a.open ? { open_points: [...valueCoverage(b).topics.map(t => ({ need: t.need, how: t.how, points: t.points, checks: t.checks })), ...((l: [string, string[]][]) => l.length ? [{ need: 'Beschaltung', how: 'mit dem Datenblatt vergleichen', points: l.length, checks: l.map(([k, parts]) => ({ check: k.split(' – ')[0], missing: k.split(' – ').slice(1).join(' – '), parts })) }] : [])(openPoints.get(b) ?? [])] } : {}),
-      datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' })),
-      ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, circuit })
+      datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' }))
+    }
+    // Die Schaltung bekommt den Platz, den die Befunde lassen: Sonst kürzte fit() mitten in einem Teil, und der nächste begänne dahinter
+    return {
+      ...head, ...(a.brief === false ? {} : big ? { circuit_note: `Schaltung als Text ist ${Math.round(circuit.length / 1000)} 000 Zeichen lang und hier weggelassen; mit brief: true kommt sie mit.` } : { task: REVIEW_TASK, ...textPage(circuit, 0, Math.max(3000, Math.min(TEXT_ROOM, MAX_CHARS - 6000 - 1.1 * JSON.stringify(head).length))) })
     }
   }
 
@@ -950,7 +972,7 @@ export class Session {
     const r = runDrc(this.need()), lim = a.limit ?? 60
     const list = r.violations.filter(v => !a.kind || v.kind === a.kind)
     return {
-      fab: r.fab.name, errors: r.errors, warnings: r.warnings, summary: drcSummary(r),
+      fab: r.fab.name, errors: r.errors, warnings: r.warnings, summary: drcSummary(r), ...(r.notes ? { notes: r.notes.map(n => n.text) } : {}),
       violations: list.slice(0, lim).map(v => ({ kind: v.kind as DrcKind, severity: v.severity, text: v.text, at: { x: r2(v.at.x), y: r2(v.at.y) }, ...(v.layer ? { layer: v.layer } : {}) })),
       ...(list.length > lim ? { not_shown: list.length - lim } : {})
     }
@@ -1359,6 +1381,13 @@ export class Session {
       // Abgleich mit den Pads der Platine (z. B. nach dem Import eines EasyEDA-Projekts mit Schaltplan)
       ...(this.board?.footprints.length ? { board_compare: compareLines(compareSchematicBoard(this.board, this.sch(), nl), 30) } : {})
     }
+  }
+  /** Netzliste in Teilen, wenn sie nicht in eine Antwort passt; ab offset nur noch die Netze */
+  netlistPage(a: { offset?: number }) {
+    const l = this.schematicNetlist(), nets = pageFit(l.nets, a.offset === undefined ? {} : { offset: a.offset, limit: 1e6 }, 'schematic_netlist')
+    if (a.offset) return { nets }
+    // Passt beides nicht zusammen, gehen die Netze vor: Die Bauteile liefert parts_table vollständig
+    const { parts, ...rest } = l; return JSON.stringify([parts, nets]).length < MAX_CHARS - 6000 ? { ...l, nets } : { parts_hint: `${parts.length} Bauteile, hier weggelassen: parts_table`, ...rest, nets }
   }
   syncToBoard() {
     const b = this.need(), nl = buildNetlist(this.sch())

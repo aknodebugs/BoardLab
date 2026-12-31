@@ -2,7 +2,6 @@ import type { BoardDiff } from '@core/easyeda/bild'
 import { repick } from './layout/repick'
 import { NotChecked, safeDrc, type Drc } from './safeDrc'
 import { useHeavy } from './heavyJob'
-import type { CritiqueItem } from '@core/quality/critique'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { flushSync } from 'react-dom'
 import { usePickedBy } from './picked'
@@ -88,8 +87,8 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
   side?: boolean; split?: boolean; onSplit?(): void; onWork?(): void
   /** Live-Ansicht: Der Ausschnitt wächst mit der Platine mit, bis jemand selbst zoomt */
   follow?: boolean
-  /** Nummern der Kritik (Schritt „Prüfung") auf der Platine */
-  marks?: CritiqueItem[]; onMarksOff?(): void
+  /** Nummern der Kritik oder des Gutachtens (Schritt „Prüfung") auf der Platine */
+  marks?: { nr: number; kind: string; at: Vec2 }[]; onMarksOff?(): void
   /** Änderungen seit der letzten Runde aus EasyEDA oder einem anderen Programm */
   diff?: BoardDiff | null; onDiffOff?(): void
   /** Claude rechnet gerade an diesem Stand: Flächen sind noch nicht neu gefüllt, eine Prüfung meldete lauter Kurzschlüsse, die keine sind */
@@ -919,7 +918,7 @@ export function LayoutEditor({ board, onChange, undo, redo, canUndo, canRedo, on
         </>}
       </LeftPanel>}
       <div className="le-mid">
-        {!!marks?.length && <div className="le-marks">{marks.length === 1 ? 'Eine Stelle' : `${marks.length} Stellen`} der Kritik<button className="link" onClick={onMarksOff}>ausblenden</button></div>}
+        {!!marks?.length && <div className="le-marks">{marks.length === 1 ? 'Eine Stelle' : `${marks.length} Stellen`} aus der Prüfung<button className="link" onClick={onMarksOff}>ausblenden</button></div>}
       {diff && <div className="le-marks le-diff"><span><i className="in" />neu</span><span><i className="out" />entfernt</span><span><i className="mv" />verschoben</span><button className="link" onClick={onDiffOff}>ausblenden</button></div>}
       <div className="layoutstage">
         <canvas ref={canvas} data-help={toolHelp} className={tool === 'select' && !placing ? '' : 'cross'} onPointerDown={down} onMouseDown={e => { if (tool === 'sketch' || tool === 'mark') e.preventDefault() }} onPointerMove={move} onPointerUp={up} onPointerLeave={() => { hover.current = null; requestDraw() }}

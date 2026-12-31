@@ -1,6 +1,8 @@
 // Antworten von score_design, critique_board und release_check aus dem einen Urteil (core/quality/release.ts).
 import type { Board } from '../core/model'
 import { critique, SAME_WAY, type CritiqueItem } from '../core/quality/critique'
+import { gutachten } from '../core/quality/gutachten'
+import { OPINION } from '../core/quality/opinionLines'
 import { LAYOUT_READY, PART_READY } from '../core/quality/limits'
 import type { OpenPoint, PointWay, ReleaseState } from '../core/quality/release'
 import type { TriedItem } from './trial'
@@ -71,12 +73,24 @@ function itemView({ kind, layer, refs, net, part: _p, trial: t, fix, note, ...x 
     ...(t?.state === 'hilft' ? { fix: t.fix } : t?.state === 'abwägen' ? { tradeoff_fix: t.fix } : t?.state === 'offen' || !t && fix.length ? { untested_fix: t?.fix ?? fix } : {}), ...(t || fix.length ? { effect: t?.effect ?? 'nicht durchgerechnet' } : {}), ...(hint ? { note: hint } : {})
   }
 }
+/** Gutachten zu Anordnung und Verlegung für die KI: Urteil, Punkte mit Stelle, Folge und Vorschlag, dazu was gut ist und was nicht beurteilt wurde */
+export function opinionView(board: Board): object {
+  const g = gutachten(board)
+  return {
+    verdict: g.verdict, text: g.text, ...(g.fab ? { fabrication: g.fab } : {}), points: g.points.map(p => ({ level: p.level, about: p.part, title: p.title, what: p.what, if_left: p.why, advice: p.advice, at: p.spots.slice(0, 3).map(s => s.at), ...(p.refs.length ? { refs: p.refs } : {}), ...(p.nets.length ? { nets: p.nets } : {}) })),
+    ...(g.minor.length ? { minor: g.minor } : {}), ...(g.good.length ? { good: g.good } : {}), ...(g.notJudged.length ? { not_judged: g.notJudged } : {}),
+    note: 'Urteil nach Richtwerten, keine Bestellfreigabe. Dem Nutzer good, fabrication und immer not_judged nennen: Das ist vorhanden, aber nicht geprüft, also nicht „in Ordnung“. minor nur zusammengefasst.'
+  }
+}
+/** dasselbe in wenigen Zeilen, für Antworten, die schon lang sind */
+/** shown: offene Punkte derselben Antwort. Ein Punkt des Gutachtens, der dort schon steht, kommt nicht noch einmal */
+export const opinionShort = (board: Board, shown: readonly string[] = []): string[] => { const g = gutachten(board); return [g.text, ...(g.fab ? [g.fab] : []), ...g.points.filter(p => !shown.some(t => t.startsWith(OPINION) && t.includes(p.title))).slice(0, 5).map(p => `${p.level}: ${p.title}. ${p.advice}`)] }
 /** probe rechnet die Vorschläge durch (trial.ts); ohne sie heißt jeder „nicht durchgerechnet" */
 export function critiqueView(board: Board, s: ReleaseState, limit?: number, probe?: (items: CritiqueItem[]) => TriedItem[]): { items: CritiqueItem[]; info: object } {
   const found = critique(board, s, { limit }), rest = found.rest, items: TriedItem[] = probe?.(found.items) ?? found.items, view = items.map(itemView), good = view.some(x => 'fix' in x), open = view.some(x => 'untested_fix' in x), trade = view.some(x => 'tradeoff_fix' in x)
   return {
     items, info: {
-      verdict: s.verdict, layout_score: s.layout.score, layout_parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])), items: view, ...(rest ? { not_shown: rest } : {}),
+      verdict: s.verdict, layout_score: s.layout.score, layout_parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])), layout_opinion: opinionView(board), items: view, ...(rest ? { not_shown: rest } : {}),
       next: items.length ? [
         good ? 'fix ist auf einer Kopie der Platine durchgerechnet, effect nennt die Wirkung. Einen Punkt mit fix ausführen, dann critique_board erneut: Die Wirkung gilt je Punkt für den Stand von jetzt, nicht zusammengezählt.' : open ? '' : 'Kein Aufruf aus der Kritik verbessert die Platine nachweislich. Nicht weiter probieren, sondern dem Nutzer sagen, was bleibt.',
         open ? `untested_fix ist nicht durchgerechnet, also keine Empfehlung: ${probe && items.some(i => i.trial?.state === 'offen' && !i.trial.slow) ? 'critique_board erneut aufrufen rechnet weiter, sonst' : 'nur'} mit snapshot save ausprobieren und zurücknehmen, wenn die Teilnote in layout_parts nicht steigt oder offene Verbindungen oder Regelfehler dazukommen.` : '', trade ? 'tradeoff_fix löst eine Sperre, kostet aber Layoutnote: abwägen.' : ''

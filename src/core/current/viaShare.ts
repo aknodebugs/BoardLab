@@ -56,7 +56,7 @@ const KEEP = 100
 const cache = new WeakMap<Board['vias'], { b: Board; net: number; amps: number; dT: number; ask: Set<number>; r: ViaShare | null }[]>()
 /** Ströme der Vias eines Netzes; null, wenn sie sich so nicht bestimmen lassen (keine Speisung oder Last erkennbar, Netz offen oder zu groß) */
 export function viaShare(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, /** Bahnen, deren Auslastung gefragt ist */ ask: readonly number[] = [], dT = 10): ViaShare | null {
-  const l = cache.get(board.vias) ?? [], hit = l.find(x => x.dT === dT && ask.every(i => x.ask.has(i)) && x.net === net && x.amps === amps && x.b.tracks === board.tracks && x.b.texts === board.texts && x.b.zones === board.zones && x.b.footprints === board.footprints && x.b.rules === board.rules)
+  const l = cache.get(board.vias) ?? [], hit = l.find(x => x.dT === dT && ask.every(i => x.ask.has(i)) && x.net === net && x.amps === amps && x.b.tracks === board.tracks && x.b.zones === board.zones && x.b.footprints === board.footprints && x.b.rules === board.rules)
   if (hit) return hit.r
   const r = solve(board, net, amps, cur, plating, new Set(ask), dT); l.push({ b: board, net, amps, dT, ask: new Set(ask), r }); cache.set(board.vias, l.slice(-KEEP)); return r
 }
@@ -71,17 +71,19 @@ const CELLS = 3000, CELL = [0.2, 1] as const
 const HOLD = 2.5
 /** Stromschiene auf der Platine: alle Pads an diesem Netz, und der Name sagt es */
 export const isBar = (f: Footprint, net: number) => f.pads.length > 1 && f.pads.every(p => !p.net || p.net === net) && f.pads.some(p => p.net === net) && /strom-?schiene|sammelschiene|kupferschiene|bus-?\s?bar|lasche\b.*\bCu\b/i.test(`${f.value} ${f.lib} ${f.props?.Description ?? ''}`)
+/** Breite und Dicke einer Schiene in mm aus Wert oder Beschreibung („Cu 12 × 3 × 224 mm“) */
+const barSize = (f: Footprint): [number, number] | undefined => { const m = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(`${f.value} ${f.props?.Description ?? ''}`), n = m && [m[1], m[2]].map(x => +x.replace(',', '.')); return n && n[0] * n[1] >= 1 ? [n[0], n[1]] : undefined }
 /**
- * Stromschiene, die auf die Klemmen des Netzes geschraubt wird: Sie steht nicht in der Stückliste, aber im Aufdruck mit dem Namen des Netzes
- * („Stromschiene VIN  Cu 12 x 3“). Sie zählt nur, wenn mindestens zwei Klemmen ganz an diesem Netz hängen. cross = Querschnitt in mm² aus dem Aufdruck
+ * Dauerstrom einer blanken Kupferschiene in A: 5,96 · √A · U^0,39 (A in mm², U = Umfang in mm) für 30 K, angepasst an die Tabelle der DIN 43671 (12 × 2: 108 A,
+ * 15 × 3: 162 A, 20 × 5: 274 A, 30 × 10: 573 A), mal 1,29 für 85 °C Schiene bei 35 °C Luft; Tabelle, Faktor und Grenze aus Rittal, Technik im Detail 11.2013
  */
-export function printedBar(board: Board, net: number): { at: Footprint[]; cross?: number; text: string } | undefined {
-  const name = (board.nets[net] ?? '').replace(/^\//, ''); if (!name) return undefined
-  const word = new RegExp(`(^|[^A-Za-z0-9_])${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^A-Za-z0-9_])`, 'i')
-  const t = board.texts.find(t => /strom-?schiene|sammelschiene|kupferschiene|bus-?\s?bar/i.test(t.text) && word.test(t.text)); if (!t) return undefined
-  const at = board.footprints.filter(f => !f.dnp && f.pads.length > 1 && f.pads.every(p => p.net === net && p.type !== 'smd')); if (at.length < 2) return undefined
-  const m = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(t.text)
-  return { at, ...(m ? { cross: +m[1].replace(',', '.') * +m[2].replace(',', '.') } : {}), text: t.text.trim().replace(/\s+/g, ' ') }
+export const barAmps = (w: number, t: number): number => 5.96 * Math.sqrt(w * t) * (2 * (w + t)) ** 0.39 * 1.29
+/**
+ * Stromschienen an diesem Netz, die amps wirklich tragen: als Bauteil auf der Platine, an mindestens zwei Stellen angeschlossen und mit einem Querschnitt, der
+ * dafür reicht. Eine Schiene, die nur im Aufdruck steht, zählt nicht. Welche Strecke sie überbrückt, ergibt sich im Widerstandsnetz aus der Lage ihrer Pads
+ */
+export function busBars(board: Board, net: number, amps: number): Footprint[] {
+  return board.footprints.filter(f => { if (f.dnp || !isBar(f, net)) return false; const l = f.pads.filter(p => p.net === net), d = barSize(f); return !!d && barAmps(...d) >= amps && l.some(p => Math.hypot(p.at.x - l[0].at.x, p.at.y - l[0].at.y) > 3) })
 }
 function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number, { current: number }>, plating: number, ask: ReadonlySet<number>, dT: number): ViaShare | null {
   const { owners, pairs } = analyzeCopper(board, 1e-3, false, undefined, true, undefined, net), depth = layerDepths(board), rho = rhoCu(60)
@@ -194,21 +196,14 @@ function solve(board: Board, net: number, amps: number, cur: ReadonlyMap<number,
   // Kontaktwiderstand (höchstens 40 mΩ nach USB-C-Spezifikation, gerechnet mit 20 mΩ, geschätzt): Der Strom teilt sich fast gleich auf
   const parts = new Map<number, number[]>()
   { const by = new Map<string, number>(), plug = new Map<number, number>(); for (const [oi, n] of pads) { const o = owners[oi], f = board.footprints[o.i], usb = /USB/i.test(f.lib); if (usb) { let c = plug.get(o.i); if (c === undefined) { plug.set(o.i, c = node()); parts.set(o.i, [c]) } edges.push({ a: c, b: n, r: 0.02 }); continue } const k = `${o.i}/${f.pads[o.j].num}`, m = by.get(k); if (m === undefined) by.set(k, n); else edges.push({ a: m, b: n, r: 0 }); parts.set(o.i, [...(parts.get(o.i) ?? []), n]) } }
-  // Aufgelötete oder aufgeschraubte Stromschiene: verbindet ihre Pads (Widerstand aus dem Querschnitt im Text, sonst 0,1 mΩ je 100 mm, Richtwert) und ist selbst keine Last.
+  // Aufgelötete oder aufgeschraubte Stromschiene: verbindet ihre Pads (Widerstand aus dem Querschnitt) und ist selbst keine Last. Reicht ihr Querschnitt nicht oder ist er nicht angegeben, zählt sie nicht.
   // Klemmen, in denen sie steckt, hängen mit 50 µΩ Übergang (Richtwert) an ihr
-  const held = new Set<number>()
+  const held = new Set<number>(), firm = new Set(busBars(board, net, amps))
   for (const [bi, f] of board.footprints.entries()) if (isBar(f, net)) {
-    held.add(bi); const l = [...pads].filter(([oi]) => owners[oi].i === bi).map(([oi, n]) => ({ n, at: owners[oi].pts[0] })), sizes = /(\d+(?:[.,]\d+)?)\s*[x×]\s*(\d+(?:[.,]\d+)?)/i.exec(`${f.value} ${f.props?.Description ?? ''}`), cross = sizes ? +sizes[1].replace(',', '.') * +sizes[2].replace(',', '.') : 0
+    held.add(bi); if (!firm.has(f)) continue; const l = [...pads].filter(([oi]) => owners[oi].i === bi).map(([oi, n]) => ({ n, at: owners[oi].pts[0] })), [bw, bt] = barSize(f)!, cross = bw * bt
     const [x0, x1, y0, y1] = [Math.min(...l.map(p => p.at.x)), Math.max(...l.map(p => p.at.x)), Math.min(...l.map(p => p.at.y)), Math.max(...l.map(p => p.at.y))]; l.sort((a, b) => x1 - x0 > y1 - y0 ? a.at.x - b.at.x : a.at.y - b.at.y)
-    for (let i = 1; i < l.length; i++) edges.push({ a: l[i - 1].n, b: l[i].n, r: Math.max(1e-6, Math.hypot(l[i].at.x - l[i - 1].at.x, l[i].at.y - l[i - 1].at.y) * (cross >= 1 ? rho * 1e3 / cross : 1e-6)) })
+    for (let i = 1; i < l.length; i++) edges.push({ a: l[i - 1].n, b: l[i].n, r: Math.max(1e-6, Math.hypot(l[i].at.x - l[i - 1].at.x, l[i].at.y - l[i - 1].at.y) * rho * 1e3 / cross) })
     for (const [oi, n] of pads) { const g = board.footprints[owners[oi].i]; if (owners[oi].i === bi || g.pads.some(p => p.net !== net && p.net > 0)) continue; const c = l.reduce((a, b) => { const d = (q: typeof a) => Math.hypot(q.at.x - owners[oi].pts[0].x, q.at.y - owners[oi].pts[0].y); return d(b) < d(a) ? b : a }), xs = g.pads.map(p => p.at.x), ys = g.pads.map(p => p.at.y); if (c.at.x > Math.min(...xs) - HOLD && c.at.x < Math.max(...xs) + HOLD && c.at.y > Math.min(...ys) - HOLD && c.at.y < Math.max(...ys) + HOLD) edges.push({ a: c.n, b: n, r: 5e-5 }) }
-  }
-  // Aufgeschraubte Schiene aus dem Aufdruck: Klemme zu Klemme über ihren Querschnitt (ohne Angabe 0,1 mΩ je 100 mm), je Klemme 50 µΩ Übergang (Richtwerte)
-  const bar = printedBar(board, net)
-  if (bar) {
-    const l = bar.at.map(f => ({ i: board.footprints.indexOf(f), x: f.pads.reduce((s, p) => s + p.at.x, 0) / f.pads.length, y: f.pads.reduce((s, p) => s + p.at.y, 0) / f.pads.length, n: node() })); for (const c of l) for (const [oi, n] of pads) if (owners[oi].i === c.i) edges.push({ a: c.n, b: n, r: 5e-5 })
-    const wide = Math.max(...l.map(p => p.x)) - Math.min(...l.map(p => p.x)) > Math.max(...l.map(p => p.y)) - Math.min(...l.map(p => p.y)); l.sort((a, b) => wide ? a.x - b.x : a.y - b.y)
-    for (let i = 1; i < l.length; i++) edges.push({ a: l[i - 1].n, b: l[i].n, r: Math.max(1e-6, Math.hypot(l[i].x - l[i - 1].x, l[i].y - l[i - 1].y) * (bar.cross && bar.cross >= 1 ? rho * 1e3 / bar.cross : 1e-6)) })
   }
   if (!nodes || nodes > MAX_NODES) return null
   // widerstandslose Verbindungen zusammenfassen

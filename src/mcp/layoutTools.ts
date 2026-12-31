@@ -15,6 +15,7 @@ import { analyzeEmc, RETURN_VIA, SLOT_DETOUR } from '../core/emc/analyze'
 import { fastNets } from '../core/emc/planes'
 import { netCurrents } from '../core/current/ampacity'
 import { simulateCoupled } from '../core/current/coupled'
+import { busBars } from '../core/current/viaShare'
 import { measuredOf, mergeMeasured, tightJudge, type CopperNote, type Tight } from '../core/current/measured'
 import type { CurrentTerminal } from '../core/current/solver'
 import { defaultThermalSettings } from '../core/thermal/solver'
@@ -136,8 +137,8 @@ export interface PowerArgs { nets?: { net: string; from: string[]; to: { pads: s
 const CELLS = 25_000
 /** So viele Netze rechnet power_thermal auf einmal */
 const NETS_MAX = 12
-/** Urteil zur engsten Stelle für die Antwort; mit einer Stromschiene laut Aufdruck ist nur das Kupfer der Platine gerechnet */
-const tellTight = (q: Tight, bar: string | undefined, all: Tight[]): { state: string; why: string } => { const { state, why } = tightJudge(q, all); return bar && state !== 'unauffällig' ? { state: 'nicht beurteilt', why: `${why} Der Aufdruck nennt eine Stromschiene („${bar}“), sie ist nicht mitgerechnet.` } : { state, why } }
+/** Urteil zur engsten Stelle für die Antwort; liegt eine Stromschiene darüber, ist nur das Kupfer der Platine gerechnet */
+const tellTight = (q: Tight, bar: string | undefined, all: Tight[]): { state: string; why: string } => { const { state, why } = tightJudge(q, all); return bar && state !== 'unauffällig' ? { state: 'nicht beurteilt', why: `${why} Die Stromschiene ${bar} ist nicht mitgerechnet.` } : { state, why } }
 
 export function powerThermal(s: Session, a: PowerArgs) {
   // Zu viele Netze auf einmal: die mit dem größten Strom zuerst, den Rest nennen statt abzubrechen
@@ -167,7 +168,7 @@ export function powerThermal(s: Session, a: PowerArgs) {
   return {
     ambient_c: ambient, steady_state: cut.length ? null : valid, ...(valid ? {} : { warning: [...(cut.length ? [`${cut.join(', ')}: Quelle und Last nicht verbunden. Der Strom fehlt in der Rechnung, deshalb keine Temperaturen. Erst verlegen oder Flächen füllen.`] : []), ...(stable ? [] : [...c.warnings, 'Die Temperaturen sind unbrauchbar.'])].join(' ') }), ...(b.thermalMeasure?.calib ? { calibrated: true } : {}),
     nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
-      ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { ...(n => n && { tightest: { a_per_mm2: r(n.j, 1), layer: n.layer, at: at(n), ...tellTight(note(n), n.bar, seen.copper.map(note)) } })(seen.copper.find(x => x.net === q.net)), ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })) }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
+      ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { ...(n => n && { tightest: { a_per_mm2: r(n.j, 1), layer: n.layer, at: at(n), ...tellTight(note(n), busBars(b, b.nets.indexOf(n.net), n.amps)[0]?.ref, seen.copper.map(note)) } })(seen.copper.find(x => x.net === q.net)), ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })) }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
     ...(later.length ? { next_call: `Mehr als ${NETS_MAX} Netze auf einmal: gerechnet sind die mit dem größten Strom. Noch offen, bitte in einem zweiten Aufruf: ${later.join(', ')}.` } : {}),
     ...(c.errors.length ? { not_calculated: c.errors.map(x => `${x.net}: ${x.message}`) } : {}),
     ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),

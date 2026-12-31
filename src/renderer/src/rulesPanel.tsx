@@ -43,6 +43,7 @@ export function DrcList({ drc, focus, board, onChange }: { drc: Drc; focus(p: Ve
       {drc.errors || drc.warnings ? <b>{drc.errors} Fehler, {drc.warnings} Hinweis{drc.warnings === 1 ? '' : 'e'}</b> : 'Keine Regelverletzung. '}
       Geprüft gegen {drc.fab.name}{drc.rules.origin ? ` und die Regeln ${drc.rules.origin}` : ''}.{drc.waived.length > 0 && <> {drc.waived.length} Warnung{drc.waived.length === 1 ? '' : 'en'} freigegeben (unten).</>}
     </div>
+    {drc.notes?.map((n, i) => <div key={i} className="hint" onClick={() => focus(n.at)} title={n.layer}>{n.text}</div>)}
     {groups.map(g => {
       const err = g.items.filter(v => v.severity === 'error').length
       return <details key={g.kind} className="drcgroup" open={err > 0 && g.items.length <= 12}>

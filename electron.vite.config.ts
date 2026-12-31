@@ -28,7 +28,7 @@ export default defineConfig({
   // startet ihn als out/main/liveWorker.js) – die schwere Rechnung der Werkzeuge blockiert so das Fenster nicht.
   main: {
     plugins: [externalizeDepsPlugin({ exclude: Object.keys(pkg.dependencies ?? {}) }), pdfWorker()], resolve: { alias },
-    build: { lib: { entry: { index: resolve(__dirname, 'src/main/index.ts'), liveWorker: resolve(__dirname, 'src/main/liveWorker.ts'), easyWorker: resolve(__dirname, 'src/main/easyWorker.ts') } } }
+    build: { lib: { entry: { index: resolve(__dirname, 'src/main/index.ts'), liveWorker: resolve(__dirname, 'src/main/liveWorker.ts'), easyWorker: resolve(__dirname, 'src/main/easyWorker.ts'), sheetWorker: resolve(__dirname, 'src/net/sheetWorker.ts') } } }
   },
   preload: {
     plugins: [externalizeDepsPlugin()],

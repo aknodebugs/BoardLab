@@ -64,14 +64,14 @@ export const TOOL_LABEL: Record<string, string> = {
   parts_table: 'Bauteiltabelle lesen', set_part_fields: 'Bauteilfelder setzen',
   schematic_remove_part: 'Bauteil entfernen', schematic_netlist: 'Schaltplan prüfen', sync_to_board: 'Auf die Platine übernehmen', renumber_refs: 'Neu nummerieren',
   list_components: 'Bauteile lesen', list_nets: 'Netze lesen', move_component: 'Bauteil setzen', set_board_size: 'Platinengröße',
-  route_all: 'Alle verlegen', add_track: 'Leiterbahn', remove_tracks: 'Bahnen entfernen', add_via: 'Via', check_layout: 'Layout prüfen', design_review: 'Entwurf prüfen', guided_review: 'Geführte Prüfung', run_checks: 'Alles prüfen', view_board: 'Platine ansehen', snapshot: 'Zwischenstand',
+  route_all: 'Alle verlegen', add_track: 'Leiterbahn', remove_tracks: 'Bahnen entfernen', add_via: 'Via', check_layout: 'Layout prüfen', design_review: 'Entwurf prüfen', review_board: 'Schrittweise prüfen', guided_review: 'Geführte Prüfung', run_checks: 'Alles prüfen', view_board: 'Platine ansehen', snapshot: 'Zwischenstand',
   add_test_point: 'Prüfpunkt', add_fiducials: 'Passermarken', tidy_silk: 'Bestückungsdruck', check_firmware: 'Firmware prüfen',
   schematic_apply: 'Schaltplan bauen', place_parts: 'Bauteile setzen', set_outline: 'Platinenumriss', add_hole: 'Befestigungslöcher', set_net_rules: 'Netzregeln', reroute_nets: 'Netze neu verlegen',
   tool_help: 'Hilfe zum Werkzeug', enclosure: 'Gehäuse', easyeda_project: 'EasyEDA-Projekt', easyeda_schematic: 'Schaltplan in EasyEDA', easyeda_board: 'Platine in EasyEDA', easyeda_check: 'Mit EasyEDA prüfen', easyeda_push: 'Nach EasyEDA übertragen', run_drc: 'Regelprüfung', get_rules: 'Regeln lesen', set_rules: 'Regeln ändern', set_net_class: 'Netzklasse',
   net_overview: 'Netzübersicht', set_net_color: 'Netzfarbe',
   calc_trace: 'Leiterbahn rechnen', calc_impedance: 'Impedanz rechnen', calc_clearance: 'Abstand rechnen', calc_resistors: 'Widerstände rechnen', set_stackup: 'Lagenaufbau', set_diff_pair: 'Differenzpaar', set_net_current: 'Strom am Netz', set_net_voltage: 'Spannung am Netz',
   sim_run: 'Schaltung simulieren', sim_montecarlo: 'Toleranz-Streuung', sim_faults: 'Fehleranalyse', sim_spice: 'SPICE-Netzliste', sim_analyze: 'Schaltung untersuchen',
-  accept_warning: 'Warnung freigeben', bringup_checklist: 'Inbetriebnahme', check_fab_package: 'Fertigungspaket prüfen', connector_check: 'Stecker prüfen', datasheet_import: 'Datenblatt einlesen', datasheet_list: 'Datenblätter ansehen', datasheet_search: 'Im Datenblatt suchen',
+  accept_warning: 'Warnung freigeben', bringup_checklist: 'Inbetriebnahme', check_fab_package: 'Fertigungspaket prüfen', connector_check: 'Stecker prüfen', datasheet_import: 'Datenblatt einlesen', datasheets: 'Datenblätter', datasheet_list: 'Datenblätter ansehen', datasheet_search: 'Im Datenblatt suchen',
   design_status: 'Stand des Entwurfs', hot_loop: 'Schaltschleife rechnen', list_checks: 'Prüfungen ansehen', price_compare: 'Preise vergleichen', set_check: 'Prüfung eintragen', thermal_compare: 'Wärme vergleichen'
 }
 /** Die wichtigsten Angaben eines Werkzeugaufrufs in einer Zeile. */

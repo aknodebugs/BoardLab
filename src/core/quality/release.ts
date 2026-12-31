@@ -10,6 +10,7 @@ import { pinsNotChecked } from '../review/pinRules'
 import { isSettled, type Marks } from './settled'
 import { measuredState } from '../current/measured'
 import { leftovers } from './leftover'
+import { opinionLines } from './opinionLines'
 import type { Board } from '../model'
 import { failedTitle } from './gateText'
 import { MAIN_GATE, scoreDesign, withRefs, type DesignScore, type ScoreGate } from '../design/score'
@@ -139,7 +140,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const pt = (way: PointWay) => (text: string): OpenPoint => ({ text, way, key: text }), dot = (t: string) => t.replace(/\.$/, '')
   // Vorbehalte der Bewertung: Überlappung und Verbindung sind Warnungen mit eigener Freigabe. Eine zu schmale Bahn ist mit dem vollen Netzstrom
   // gerechnet und kann an Abzweigen in Ordnung sein, eine ausgefallene Rechnung lässt sich nicht bauen: beides entscheidet der Nutzer
-  const points: OpenPoint[] = ([
+  const every = [
     ...(o.assumptions ?? []).map(a => ({ text: `Annahme bestätigen lassen: ${a}`, way: 'annahmen' as const, key: a })),
     ...[...(q.score === null ? ['Layout nicht bewertbar – zu wenig verlegt oder zu messen'] : q.score < LAYOUT_READY ? [`Layoutnote ${q.score}, nötig ${LAYOUT_READY}`] : []),
       ...low.map(p => `${p.label} zu schlecht (${p.score} von 100, mindestens ${PART_READY}): ${p.detail}`)].map(pt('bauen')),
@@ -158,7 +159,10 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...unchecked.map(g => ({ text: `${g.title}: ${g.detail}`, way: 'risk' as const, key: `${g.title}: nicht geprüft` })),
     // Netzspannung zu nah an berührbarem Kupfer meldet auch die EMV-Rechnung
     ...(score.emc?.findings ?? []).filter(f => f.severity === 'error' && f.category === 'Sicherheit' && !blockers.some(g => g.detail.includes(f.title))).map(f => ({ text: withRefs(f.title, f.refs), way: 'risk' as const, key: f.title, single: true }))
-  ] as OpenPoint[]).filter(p => p.way === 'bauen' || p.way === 'annahmen' || !gone(p.key, p.marks))
+  ] as OpenPoint[]
+  // Verglichen wird auch mit Hingenommenem: Das Gutachten holt nichts zurück, was der Nutzer an anderer Stelle entschieden hat
+  const opinion = opinionLines(board, [...blockers.map(g => `${g.title}: ${g.detail}`), ...every.map(p => p.text)])
+  const points: OpenPoint[] = [...every, ...opinion.points.map((p): OpenPoint => ({ ...p, way: 'risk' }))].filter(p => p.way === 'bauen' || p.way === 'annahmen' || !gone(p.key, p.marks))
   const rest = task.open.filter(t => !o.covered?.includes(t))
   const todo = [...(task.state === 'offen' && rest.length ? [`Auftrag nicht ganz umgesetzt: ${rest.join(', ')}`] : []), ...points.map(p => p.text)]
   if (task.state === 'offen') points.unshift(...rest.map(t => ({ text: t, way: HARM.test(pointKey(t)) ? 'risk' as const : 'wish' as const, key: pointKey(t), ...(HARM.test(pointKey(t)) || /(?<![\w.,])\d+(?:[.,]\d+)?\s*-?\s*m?[VAW](?![a-zäöüß])/.test(pointKey(t)) ? { single: true } : {}) })))
@@ -168,13 +172,14 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const verdict: Verdict = blockers.length || q.score === null || q.score < LAYOUT_POOR ? 'nicht fertig' : sound.coverage.unjudged && !gone(sound.coverage.doubt!.key, sound.coverage.doubt!.marks) ? 'nicht beurteilt' : todo.length ? 'fast fertig' : 'bestellfertig'
   // Lage und Drehung kennt nur die Vorschau des Fertigers, Belegungen nur das Datenblatt
   const rot = order.items.find(i => i.id === 'rotation-check'), models = board.footprints.filter(f => /^(U|Q|J)\d/i.test(f.ref) && !f.dnp).length
+  const shown = [...blockers.map(g => g.detail), ...every.map(p => p.text), ...todo, ...taken.map(x => x.text)], left = leftovers(board, { shown, review, emc: score.emc, order: order.items })
   const confirm = [
     ...(models ? ['Anschlussbelegung der Bausteine, Transistoren und Stecker mit dem Datenblatt vergleichen'] : []),
     ...(rot ? [`Drehung in der Bestückungsvorschau ansehen: ${(rot.refs ?? []).slice(0, 12).join(', ')}${(rot.refs?.length ?? 0) > 12 ? ' …' : ''}`] : []),
     // steht bei Platinen aus einem Wunsch schon als offener Punkt da (hazards.ts), bis der Nutzer es hinnimmt
     ...(!o.risks?.some(r => /^Not-Aus/.test(r)) && board.nets.some(n => /^\/?ESTOP_OK$/.test(n)) ? ['Not-Aus: keine zertifizierte Sicherheitsfunktion; bei Verletzungsgefahr gehört ein Sicherheitsrelais in die Versorgung der Antriebe', 'Not-Aus: Nach dem Entriegeln läuft der Antrieb sofort weiter, wenn die Firmware ihn nicht abgemeldet hat – Neustart nur auf neuen Startbefehl'] : []),
     ...(board.footprints.some(f => /Pololu_Breakout/.test(f.lib + (f.props.FootprintId ?? ''))) ? ['Treibermodul: Beschriftung EN, GND und VMOT der Platine mit dem Aufdruck des Moduls vergleichen, erst dann stecken; Motorstrom am Modul einstellen'] : []),
-    ...mainsLine(board), ...heat.confirm, ...leftovers(board, { shown: [...blockers.map(g => g.detail), ...todo, ...taken.map(x => x.text)], review, emc: score.emc, order: order.items }),
+    ...mainsLine(board), ...heat.confirm, ...opinion.confirm([...shown, ...left]), ...left,
     'Größe, Befestigung und Steckerlage mit dem Gehäuse vergleichen',
     ...(board.waivers?.length ? [`${board.waivers.length} freigegebene Warnungen noch einmal ansehen`] : []),
     ...(taken.length ? [`${taken.length} hingenommene Punkte noch einmal ansehen: ${taken.map(x => pointKey(x.text)).slice(0, 6).join(', ')}${taken.length > 6 ? ' …' : ''}`] : [])
@@ -186,6 +191,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const notChecked = [
     ...(task.state === 'unbekannt' ? ['Auftrag'] : []), ...(limits.share < 1 ? [limits.text.split('; ungeprüft sind')[0]] : []), ...limits.topics.slice(0, 3).map((t, i) => i === 2 && limits.topics.length > 3 ? `${t.text}. Dazu ${limits.topics.slice(3).map(x => `${x.need} (${x.points})`).join(', ')}` : t.text), ...(o.gaps ?? []),
     ...one('Schaltung und Layout', [...circuit, ...q.notJudged, ...score.coverage.open.map(x => `${x}: nicht oder nur teilweise geprüft`), ...pinsNotChecked(board), ...(caps.length ? [`Kapazität am Regler unter Gleichspannung: ${caps.slice(0, 6).join(', ')}, Mindestwert mit dem Datenblatt vergleichen`] : [])]),
+    ...opinion.open,
     ...one('Bestellung', order.areas.filter(a => a.state === 'unknown' && a.id !== 'review').map(a => `${a.label}: ${a.text}`)),
     // hingenommen heißt nicht geprüft
     ...unchecked.filter(g => gone(`${g.title}: nicht geprüft`)).map(g => `${g.title}: ${g.detail}`), ...score.reservations.filter(t => /Rechnung ausgefallen/.test(t) && gone(t)), ...one('Strom & Wärme', heat.open),

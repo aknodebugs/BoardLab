@@ -20,7 +20,7 @@ import { valueCoverage, type ValueCoverage } from './coverage'
 import { placeMetrics } from './placeMetrics'
 import type { Marks } from './settled'
 import type { ScoreGate } from '../design/score'
-import { printedBar } from '../current/viaShare'
+import { busBars } from '../current/viaShare'
 import { netCurrents, trackLoads } from '../current/ampacity'
 import { rulesOf } from '../rules'
 
@@ -82,13 +82,13 @@ export function unknownOutputs(b: Board): { ref: string; text: string }[] {
   })
 }
 
-/** Netze, die ihren Strom nur mit der Stromschiene aus dem Aufdruck tragen: Sie steht in keiner Stückliste, und ohne sie sind Bahnen oder Vias zu schwach */
+/** Netze, die ihren Strom nur mit einer Stromschiene tragen, die nicht in der Stückliste steht */
 export function barNeeded(b: Board): { net: string; text: string; amps: number }[] {
   return [...netCurrents(b)].flatMap(([n, c]) => {
-    const bar = printedBar(b, n); if (!bar) return []
-    const name = (b.nets[n] ?? '').replace(/^\//, ''), l = trackLoads({ ...b, texts: [] }, 10, { ...rulesOf(b), classes: [], netCurrent: { [b.nets[n]]: c.current } }).find(x => x.net === n); if (!l || !l.weak.length && !l.weakVias.length) return []
+    const bars = busBars(b, n, c.current).filter(f => f.excludeFromBom); if (!bars.length) return []
+    const name = (b.nets[n] ?? '').replace(/^\//, ''), l = trackLoads({ ...b, footprints: b.footprints.filter(f => !bars.includes(f)) }, 10, { ...rulesOf(b), classes: [], netCurrent: { [b.nets[n]]: c.current } }).find(x => x.net === n); if (!l || !l.weak.length && !l.weakVias.length) return []
     const lack = [...(l.weak.length ? [`${l.weak.length} ${l.weak.length === 1 ? 'Bahnstück' : 'Bahnstücke'} ab ${de(Math.min(...l.weak.map(i => b.tracks[i].w)))} mm`] : []), ...(l.weakVias.length ? [`${l.weakVias.length} ${l.weakVias.length === 1 ? 'Via' : 'Vias'}`] : [])].join(' und ')
-    return [{ net: name, amps: c.current, text: `${name} mit ${de(c.current)} A, ohne die Schiene zu schwach: ${lack}` }]
+    return [{ net: name, amps: c.current, text: `${bars.map(f => f.ref).join(', ')} an ${name} (${de(c.current)} A, ohne sie zu schwach: ${lack})` }]
   })
 }
 
@@ -122,7 +122,7 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   const poles = review.filter(f => f.rule === 'fet-channel' && f.severity === 'info')
   if (poles.length) risks.push({ key: 'Kanalart am Verpolschutz nicht geprüft', text: poles.map(f => f.title).join('; ') + '. Im Datenblatt nachsehen', marks: each(poles.flatMap(f => f.refs ?? [])), single: true })
   const bars = barNeeded(b)
-  if (bars.length) risks.push({ key: 'Trägt den Strom nur mit Stromschiene', text: `Trägt den Strom nur mit der Stromschiene, die im Aufdruck steht: ${bars.map(x => x.text).join('; ')}. Sie fehlt in der Stückliste: mitbestellen, Querschnitt und Verschraubung prüfen`, marks: Object.fromEntries(bars.map(x => [x.net, x.amps])), single: true })
+  if (bars.length) risks.push({ key: 'Stromschiene fehlt in der Stückliste', text: `Stromschiene fehlt in der Stückliste: ${bars.map(x => x.text).join('; ')}. Von Hand mitbestellen und verschrauben`, marks: Object.fromEntries(bars.map(x => [x.net, x.amps])), single: true })
   const { doubt } = coverage
   if (doubt) risks.push(doubt)
   const inner = placeMetrics(b).edge.worst.filter(x => x.value > EDGE_FAR)

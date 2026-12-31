@@ -10,6 +10,9 @@ import { setNetCurrentTool } from '../src/mcp/calc'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import type { Board, Track } from '../src/core/model'
 import { valueCoverage } from '../src/core/quality/coverage'
+import { gutachten } from '../src/core/quality/gutachten'
+import { opinionLines } from '../src/core/quality/opinionLines'
+import { rulesOf } from '../src/core/rules'
 import { acceptPoints, boardRelease } from '../src/core/quality/verdict'
 import { powerThermal } from '../src/mcp/layoutTools'
 import { Session } from '../src/mcp/session'
@@ -61,7 +64,10 @@ const phases = (w: number[]) => {
   const less = setNetCurrentTool(setNetCurrentTool((run([8, 8, 0.6]), s.board!), { net: 'PH2', current: 1 }).board, { net: 'PH0', current: 1 }).board; ok(!measuredState(less).gates.length, 'eingetragen ist nur 1 A: Die Dichte zählt im Verhältnis')
   const note = (x: Partial<CopperNote>): CopperNote => ({ net: 'PH0', amps: 15, j: 222, layer: 'F.Cu', x: 1, y: 1, key: copperKey(s.board!, s.board!.nets.indexOf('PH0')), ...x }), of = (x: Partial<CopperNote>) => measuredState({ ...s.board!, measured: { copper: [note(x)], parts: [] } })
   ok(!of({ rise: 8 }).gates.length && !of({ rise: 8 }).risks.length && of({ rise: 8 }).confirm.length === 1, '222 A/mm² am Anschluss, örtlich 8 K: nur ansehen'); ok(of({ rise: 45 }).risks.length === 1 && !of({ rise: 45 }).gates.length, 'örtlich 45 K: offener Punkt'); ok(of({ j: 437 }).gates.length === 1, '437 A/mm²: sperrt')
-  ok(!of({ j: 437, bar: 'Stromschiene PH0' }).gates.length && of({ j: 437, bar: 'Stromschiene PH0' }).open.length === 1, 'mit Stromschiene laut Aufdruck: nicht geprüft'); ok(of({ j: 100, loose: true }).gates.length === 1, 'kein Endzustand: sperrt'); ok(tightJudge({ net: 'A', j: 200, amps: 5, rise: 8 }, []).state === 'prüfen' && tightJudge({ net: 'A', j: 200, amps: 5 }, []).state === 'zu hoch', 'ohne Temperatur bleibt es „zu hoch“')
+  // Eine Schiene über dem Netz ist nicht mitgerechnet. Sie entlastet nur als Bauteil mit ausreichendem Querschnitt, nicht als Aufdruck
+  const over = (part: boolean): Board => { const b = s.board!, n = b.nets.indexOf('PH0'), f = b.footprints[0]; return part ? { ...b, footprints: [...b.footprints, { ...f, ref: 'CU1', value: 'Stromschiene Cu 12 x 3', pads: [10, 60].map((x, i) => ({ ...f.pads[0], num: String(i + 1), net: n, at: { x, y: 10 } })) }] } : { ...b, texts: [...b.texts, { text: 'STROMSCHIENE PH0 Cu 12 x 3', at: { x: 30, y: 5 }, size: 1, rot: 0, layer: 'F.SilkS' } as never] } }
+  const bar = (part: boolean) => measuredState({ ...over(part), measured: { copper: [note({ j: 437, key: copperKey(over(part), over(part).nets.indexOf('PH0')) })], parts: [] } }); ok(!bar(true).gates.length && bar(true).open.some(t => /CU1/.test(t)), 'mit Stromschiene als Bauteil: nicht geprüft'); ok(bar(false).gates.length === 1, 'Schiene nur im Aufdruck: sperrt weiter')
+  ok(of({ j: 100, loose: true }).gates.length === 1, 'kein Endzustand: sperrt'); ok(tightJudge({ net: 'A', j: 200, amps: 5, rise: 8 }, []).state === 'prüfen' && tightJudge({ net: 'A', j: 200, amps: 5 }, []).state === 'zu hoch', 'ohne Temperatur bleibt es „zu hoch“')
   ok(mergeMeasured({ copper: [note({ net: 'X' }), note({})], parts: [] }, { copper: [note({ j: 1 })], parts: [] })!.copper.map(q => q.j).join() === '222,1', 'eine neue Rechnung ersetzt nur ihre Netze')
   const hot = (chip: number, up?: number) => measuredState({ ...s.board!, measured: { copper: [], parts: [{ ref: 'J1', w: 2, chip, ...(up ? { up } : {}), limit: 125, key: partKey(s.board!, s.board!.footprints.find(f => f.ref === 'J1')!) }] } })
   ok(hot(117, 140).confirm.some(t => /Nahe an der Grenztemperatur/.test(t)) && !hot(117, 140).risks.length, '117 von 125 °C, ungünstig gerechnet darüber: am Muster messen'); ok(hot(140).risks.length === 1, '140 von 125 °C: offener Punkt')
@@ -69,6 +75,19 @@ const phases = (w: number[]) => {
   ok(four.risks.length === 1 && Object.keys(four.risks[0].marks ?? {}).length === 4, `vier zu heiße Teile: ein Punkt, ${four.risks[0]?.text}`)
   const row = schaltung([...[1, 2, 3, 4].map((i): P => [`Q${i}`, 'IRFB4110', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/G:G 2/D:VIN 3/S:GND']), ['U1', 'XYZ', 'SOIC-8', '1:VIN 2:GND']]); row.footprints.forEach((f, i) => { if (f.ref !== 'U1') for (const p of f.pads) p.type = 'thru'; f.at = f.ref === 'U1' ? { x: 40, y: 30 } : { x: 3, y: 10 + 12 * i } }); row.bbox = { minX: 0, minY: 0, maxX: 80, maxY: 60 }
   const warm = all(row), cool = all(row, 100); ok(!warm.risks.length && warm.open.some(t => /U1/.test(t) && /heizen die Platine/.test(t)), 'neben Leistungsteilen, die ohne ihren Kühlkörper gerechnet sind: nicht geprüft'); ok(cool.risks.length === 1, 'bleiben die Leistungsteile kühl, zählt die Temperatur')
+}
+console.log('Gutachten zu Anordnung und Verlegung')
+{
+  const b = phases([8, 8, 0.6]); b.rules = { ...rulesOf(b), netCurrent: { PH0: 15, PH1: 15, PH2: 15 } }; const has = (l: string[]) => opinionLines(b, l).points.some(p => /: strom$/.test(p.key))
+  ok(has([]), `Wichtiges ist ein offener Punkt: ${opinionLines(b, []).points.map(p => p.text.slice(0, 90)).join(' | ')}`); ok(!has(['Leiterbahn zu schmal für den Strom: PH0, PH1, PH2']), 'steht das Netz schon als zu schmal da: nicht noch einmal'); ok(has(['Leiterbahn zu schmal für den Strom: PH0, PH1', 'Layoutnote 60 wegen PH2']), 'anderes Netz oder andere Sache: bleibt')
+  const r = boardRelease(b), all = [...r.blockers.map(g => g.title + ': ' + g.detail), ...r.todo]; ok(all.filter(t => /PH2/.test(t) && /Strom|schmal/.test(t)).length >= 1 && !r.todo.some(t => /^Anordnung und Verlegung: PH2/.test(t)), `im Urteil einmal: ${all.filter(t => /PH2/.test(t)).map(t => t.slice(0, 70)).join(' | ')}`)
+  // Befestigungsloch dicht neben einem Widerstand: Das meldet nur das Gutachten
+  const h = phases([8]), hole = { ...h.footprints[0], ref: 'H1', value: 'Loch', lib: 'MountingHole:MountingHole_3.2mm_M3', at: { x: 35, y: 40 }, pads: [{ ...h.footprints[0].pads[0], num: '', net: 0, type: 'np_thru' as never, shape: 'circle' as never, at: { x: 35, y: 40 }, size: { x: 3.2, y: 3.2 }, drill: { d: 3.2 } as never }] }
+  const near = schaltung([['R1', '10k', 'Resistor_SMD:R_0805_2012Metric', '1:PH0 2:GND']]).footprints[0], d = { x: 36.8 - near.at.x, y: 40 - near.at.y }; near.at = { x: 36.8, y: 40 }; for (const q of near.pads) { q.at = { x: q.at.x + d.x, y: q.at.y + d.y }; q.net = 0 } h.footprints.push(hole, near)
+  const m = boardRelease(h).todo.filter(t => /Schraubenkopf/.test(t)); ok(gutachten(h).points.some(q => q.key === 'schraube') && m.length === 1, `Teil unter dem Schraubenkopf, Fertigung und Gutachten sehen es: ein Punkt, ${m[0]}`)
+  const y = schaltung([['Y1', '16MHz', 'Crystal:Crystal_SMD_3225-4Pin_3.2x2.5mm', '1:XI 2:GND 3:XO 4:GND'], ['U1', 'STM32G431CBU6', 'LQFP-48', '5/OSC_IN:XI 6/OSC_OUT:XO 8/VSS:GND 1/VDD:+3V3 9/VDDA:+3V3 10/VSSA:GND']]), far = [15, 55]; y.footprints.forEach((f, i) => { const v = { x: far[i] - f.at.x, y: 30 - f.at.y }; f.at = { x: far[i], y: 30 }; for (const q of f.pads) q.at = { x: q.at.x + v.x, y: q.at.y + v.y } }); y.outline = h.outline; y.bbox = h.bbox
+  const long = boardRelease(y).todo.filter(t => /^Anordnung und Verlegung: .*Quarz/.test(t)), w = verdictView({ board: y, order: { qty: 5 } }), short = w.risks.filter(t => /^Anordnung und Verlegung: .*Quarz/.test(t)); ok(long.length === 1 && short.length === 1 && short[0].length < long[0].length, `im Fenster nur der Titel, Einzelheiten in der Karte: ${short[0]} / ${long[0]?.slice(0, 130)}`)
+  const lost = gutachten(b).notJudged.filter(t => !/Strom nicht bekannt|^Wärme: Verlust/.test(t)); ok(!lost.length || r.notChecked.some(t => /^Anordnung und Verlegung: /.test(t) && t.includes(lost[0].slice(0, 30))), `Lücken des Gutachtens unter „nicht geprüft“: ${r.notChecked.find(t => /^Anordnung/.test(t))?.slice(0, 120) ?? 'keine'}`)
 }
 console.log('Befunde mit Sketch oder Gegenplatine')
 {

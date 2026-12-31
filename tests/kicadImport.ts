@@ -499,6 +499,7 @@ console.log('Lagenaufbau')
   ok(near(b.copperThickness['F.Cu'], 0.07) && near(b.copperThickness['In1.Cu'], 0.03) && b.look?.mask === 'blue' && b.look?.finish === 'enig', 'Kupferdicke je Lage, Lackfarbe, Oberfläche')
   const look = (c: string, f = 'None') => load('', { setup: `(stackup (layer "F.Mask" (type "Top Solder Mask") (color "${c}")) (layer "F.Cu" (type "copper") (thickness 0.035)) (layer "dielectric 1" (type "core") (thickness 1.51) (epsilon_r 4.5)) (layer "B.Cu" (type "copper") (thickness 0.035)) (copper_finish "${f}"))` }).look
   ok(look('#14141680')?.mask === 'black' && look('Not specified') === undefined && look('Red', 'HAL lead-free')?.finish === 'hasl', 'eigene Farbe (#rrggbbaa), keine Angabe, Zinn')
+  ok(look('Not specified', 'None") (edge_plating yes) (x "')?.edgePlating === true && look('Red')?.edgePlating === undefined, 'Kantenmetallisierung aus dem Lagenaufbau')
   ok(load('', { cu: CU4 }).stackup === undefined, 'ohne Lagenaufbau in der Datei bleibt er offen')
 }
 

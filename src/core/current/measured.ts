@@ -9,7 +9,7 @@ import { sinkLikely } from '../parts/heatsink'
 import { netCurrents } from './ampacity'
 import type { CoupledResult } from './coupled'
 import { trackFlows } from './flow'
-import { printedBar } from './viaShare'
+import { busBars } from './viaShare'
 
 const de = (v: number, n = 1) => v.toFixed(n).replace('.', ',')
 /** Stromdichte im Kupfer (A/mm²): bis DENSE unauffällig, über HOT auch als kurze Engstelle zu viel. Richtwerte: Fläche und Bahn für 10 K liegen bei 20 bis 60 A/mm² */
@@ -29,7 +29,7 @@ export function tightJudge(q: Tight, all: readonly Tight[]): { state: 'unauffäl
     : q.j > DENSE || odd ? { state: 'prüfen', stop, ...x, why: `${de(q.j, 0)} A/mm², dauerhaft üblich sind bis ${DENSE} A/mm² (Richtwert).${cmp} In Ordnung nur, wenn die Stelle kurz ist und copper_max_c passt.` } : { state: 'unauffällig', stop, why: `${de(q.j, 0)} A/mm² liegt unter ${DENSE} A/mm² (Richtwert).` }
 }
 
-export interface CopperNote { net: string; amps: number; j: number; layer: string; x: number; y: number; /** Kennung des Kupfers beim Rechnen */ key: string; rise?: number; like?: { net: string; j: number }; /** kein stabiler Endzustand */ loose?: true; /** Stromschiene laut Aufdruck, nicht mitgerechnet */ bar?: string }
+export interface CopperNote { net: string; amps: number; j: number; layer: string; x: number; y: number; /** Kennung des Kupfers beim Rechnen */ key: string; rise?: number; like?: { net: string; j: number }; /** kein stabiler Endzustand */ loose?: true }
 export interface PartNote { ref: string; w: number; chip: number; /** ungünstigster Fall der Rechnung, wenn nur er über der Grenze liegt */ up?: number; limit: number; key: string; /** gehört dem Einbau nach an einen Kühlkörper, der nicht eingetragen ist */ sink?: true }
 /** Befund eines Werkzeugs, das mehr braucht als die Platine (Sketch, Gegenplatine). from + ref ersetzt die vorige Prüfung derselben Sache */
 export interface ToolNote { from: string; ref: string; text: string; level: 'warn' | 'error'; key: string }
@@ -46,8 +46,8 @@ export function measuredOf(board: Board, c: Pick<CoupledResult, 'results' | 'con
   const all = live.map((q, i): Tight => ({ net: q.net, j: peak[i].j, amps: q.totalCurrent }))
   const copper = live.flatMap((q, i): CopperNote[] => {
     const n = board.nets.indexOf(q.net); if (n < 1) return []
-    const up = rise(q.net), t = tightJudge({ ...all[i], rise: up }, all), bar = printedBar(board, n)?.text
-    return [{ net: q.net, amps: q.totalCurrent, j: peak[i].j, layer: peak[i].layer, x: peak[i].at.x, y: peak[i].at.y, key: copperKey(board, n), ...(up !== undefined ? { rise: up } : {}), ...(t.like ? { like: t.like } : {}), ...(valid ? {} : { loose: true as const }), ...(bar ? { bar } : {}) }]
+    const up = rise(q.net), t = tightJudge({ ...all[i], rise: up }, all)
+    return [{ net: q.net, amps: q.totalCurrent, j: peak[i].j, layer: peak[i].layer, x: peak[i].at.x, y: peak[i].at.y, key: copperKey(board, n), ...(up !== undefined ? { rise: up } : {}), ...(t.like ? { like: t.like } : {}), ...(valid ? {} : { loose: true as const }) }]
   })
   const parts = (c.thermal?.parts ?? []).flatMap((p): PartNote[] => { const f = board.footprints.find(f => f.ref === p.ref), sink = f && sinkLikely(board, f); return f && p.power > 0 && (!valid && sink || valid) ? [{ ref: p.ref, w: p.power, chip: valid ? p.steadyJunction : 0, ...(valid && p.steadyJunction <= p.tMax && (p.basis?.hi ?? 0) > p.tMax ? { up: p.basis!.hi! } : {}), limit: p.tMax, key: partKey(board, f), ...(sink ? { sink: true as const } : {}) }] : [] })
   return { copper, parts: parts.filter(p => p.sink || p.up || p.chip > p.limit) }
@@ -77,7 +77,8 @@ export function measuredState(board: Board): MeasuredState {
     if (n < 1) continue
     const t = tightJudge({ net: q.net, j, amps: q.amps * k, ...(q.rise !== undefined ? { rise: q.rise * k * k } : {}) }, q.like ? [{ ...q.like, j: q.like.j * k, amps: q.amps * k }] : [])
     if (q.key !== copperKey(board, n)) { if (t.state === 'zu hoch' || q.loose) stale.push(name(q.net)); continue }
-    if (q.bar) { excused = true; if (t.state !== 'unauffällig' || q.loose) bars.push(`${name(q.net)} (${q.bar})`); continue }
+    // Die Rechnung kennt nur das Kupfer der Platine. Liegt eine Schiene darüber, die den Strom trägt, sagt die Dichte darunter nichts
+    const bar = busBars(board, n, q.amps * k)[0]; if (bar) { excused = true; if (t.state !== 'unauffällig' || q.loose) bars.push(`${name(q.net)} (${bar.ref})`); continue }
     if (q.loose && j > DENSE) loose.push(name(q.net))
     const say = `${name(q.net)}: ${de(j, 0)} A/mm² bei ${de(q.amps * k, q.amps * k < 10 ? 1 : 0)} A auf ${q.layer}, x ${de(q.x)}, y ${de(q.y)}${t.like ? `; ${name(t.like.net)} mit demselben Strom nur ${de(t.like.j, 0)} A/mm², hier fehlt vermutlich Kupfer` : ''}`
     if (t.stop) stops.push(say)
@@ -111,7 +112,7 @@ export function measuredState(board: Board): MeasuredState {
 /** Aus einem geladenen Projekt: Unlesbares fällt weg */
 export function sanitizeMeasured(raw: unknown): Measured | undefined {
   const o = (raw ?? {}) as Partial<Measured>, s = (v: unknown): v is string => typeof v === 'string' && v.length > 0 && v.length < 2000, n = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v)
-  const copper = (Array.isArray(o.copper) ? o.copper : []).filter(q => q && s(q.net) && s(q.key) && s(q.layer) && [q.amps, q.j, q.x, q.y].every(n) && (q.rise === undefined || n(q.rise)) && (q.like === undefined || q.like && s(q.like.net) && n(q.like.j)) && (q.bar === undefined || s(q.bar))).slice(0, 60)
+  const copper = (Array.isArray(o.copper) ? o.copper : []).filter(q => q && s(q.net) && s(q.key) && s(q.layer) && [q.amps, q.j, q.x, q.y].every(n) && (q.rise === undefined || n(q.rise)) && (q.like === undefined || q.like && s(q.like.net) && n(q.like.j))).slice(0, 60)
   const parts = (Array.isArray(o.parts) ? o.parts : []).filter(p => p && s(p.ref) && s(p.key) && [p.w, p.chip, p.limit].every(n) && (p.up === undefined || n(p.up))).slice(0, 400)
   const notes = (Array.isArray(o.notes) ? o.notes : []).filter(x => x && s(x.from) && s(x.ref) && s(x.text) && s(x.key) && (x.level === 'warn' || x.level === 'error')).slice(0, 60)
   return copper.length || parts.length || notes.length ? { copper, parts, ...(notes.length ? { notes } : {}) } : undefined

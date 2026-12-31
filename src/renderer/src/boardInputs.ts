@@ -1,7 +1,9 @@
 // Eingaben zu einer Platine, die nicht in der Platine selbst stehen (Leistungen, Ströme, Kühlkörper, Schalterstellungen, Firmware).
 // Sie gehören zum Inhalt der Platine, nicht zu ihrem Namen: Zwei verschiedene „main.kicad_pcb" dürfen sich keine Werte vererben.
-// Gemerkt werden sie auf diesem Rechner und – ohne Firmware-Quelltext, darin stehen oft Zugangsdaten – in der Projektdatei.
+// Gemerkt werden sie auf diesem Rechner und in der Projektdatei; die Firmware nur, wenn der
+// Nutzer es anschaltet: Im Quelltext stehen oft Zugangsdaten.
 import { emptyConfig } from '@core/circuit/build'
+import { hatInhalt, liesAblage } from '@core/firmware/ablage'
 import type { Board, SavedInputs } from '@core/model'
 import { pullShared } from './gemerkt'
 import { recall } from './store'
@@ -42,7 +44,7 @@ const empty = (t: string | undefined) => t === undefined || /^(\{\}|\[\]|null|""
 /** Die Schaltungssimulation gibt jeder Platine ihre Vorgabe mit: Das ist noch keine Eingabe */
 const nothing = (k: string, t: string) => empty(t) || k === 'sim' && t === JSON.stringify(emptyConfig())
 /** eigener Sketch im Eintrag? Er steht nirgendwo sonst und fällt darum nie weg */
-const sketch = (e: SavedInputs) => { try { return !!(JSON.parse(e.v.fw ?? '{}') as { src?: string }).src?.trim() } catch { return false } }
+const sketch = (e: SavedInputs) => hatInhalt(liesAblage(e.v.fw))
 const entries = (s: Store): [string, Entry][] => { const l: [string, Entry][] = []; for (let i = 0; i < s.length; i++) { const k = s.key(i), e = k?.startsWith(PRE) ? entry(s.getItem(k)) : null; if (e) l.push([k!, e]) } return l.sort((a, c) => c[1].t - a[1].t) }
 
 /** Eingaben für eine geöffnete Platine: der jüngere Stand aus Rechner und Projektdatei. old = nur unter dem gleichen Namen gefunden, bitte prüfen. */
@@ -97,7 +99,7 @@ export class InputTrail {
 /** Platine mit ihren Eingaben für die Projektdatei */
 export function withInputs(b: Board, s: Store = HERE): Board {
   const here = parse(s.getItem(PRE + boardId(b))); if (!here) return b
-  const v = Object.fromEntries(Object.entries(here.v).filter(([k, t]) => !LOCAL_ONLY.has(k) && !empty(t)))
+  const v = Object.fromEntries(Object.entries(here.v).filter(([k, t]) => (!LOCAL_ONLY.has(k) || k === 'fw' && liesAblage(t).mit) && !empty(t)))
   if (!Object.keys(v).length) { if (!b.inputs) return b; const { inputs: _, ...rest } = b; return rest }
   return { ...b, inputs: { t: here.t, v, ...(here.g ? { g: here.g } : {}) } }
 }

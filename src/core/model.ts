@@ -190,7 +190,7 @@ export interface Board {
   /** Lötstopp-Aufweitung je Seite um jedes Pad in mm, aus den Regeln der Quelldatei. */
   maskExpansion?: number
   /** Aussehen der fertigen Platine: Farbe des Lötstopplacks (green, blue, black …) und Oberfläche der Pads */
-  look?: { mask?: string; finish?: 'enig' | 'hasl' }
+  look?: { mask?: string; finish?: 'enig' | 'hasl'; /** Kantenmetallisierung bestellt (KiCad, Lagenaufbau): Kupfer darf über die Kante */ edgePlating?: boolean }
   models3d?: Model3D[]
   freeBodies?: FreeBody[]
   /** STEP-Dateien je Schlüssel, zlib-komprimiert wie in der Quelldatei. */

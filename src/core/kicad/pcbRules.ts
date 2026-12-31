@@ -195,5 +195,6 @@ export function kicadLook(root: SExpr[]): Board['look'] {
   const near = hex && [...MASK].sort((a, b) => far(a[2]) - far(b[2]))[0][1]
   function far(m: [number, number, number]) { return m.reduce((s, v, i) => s + (v - parseInt(hex![i + 1], 16)) ** 2, 0) }
   const mask = near || MASK.find(m => m[0].test(c))?.[1], finish = /gold|enig|enepig/i.test(fin) ? 'enig' as const : /hal\b|hasl|tin|solder|silver/i.test(fin) ? 'hasl' as const : undefined
-  return mask || finish ? { ...(mask ? { mask } : {}), ...(finish ? { finish } : {}) } : undefined
+  const plated = str(child(st, 'edge_plating')?.[1]) === 'yes'
+  return mask || finish || plated ? { ...(mask ? { mask } : {}), ...(finish ? { finish } : {}), ...(plated ? { edgePlating: true } : {}) } : undefined
 }

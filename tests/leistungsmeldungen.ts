@@ -1,14 +1,14 @@
 // Meldungen an Leistungsplatinen, die es nur bei einem wirklichen Mangel geben darf: Stromanteil am Messwiderstand, Hals am schmalen Anschluss,
-// Stromschiene laut Aufdruck, Masse eines Steuersteckers, Kanalart, Reserve ohne Spitzen, Größen im Wertfeld, Speisung aus einem Lader.
+// Stromschiene als Bauteil, Masse eines Steuersteckers, Kanalart, Reserve ohne Spitzen, Größen im Wertfeld, Speisung aus einem Lader.
 //   npx tsx tests/leistungsmeldungen.ts
 import { netCurrents, trackLoads } from '../src/core/current/ampacity'
 import { drawAmps } from '../src/core/current/loadPath'
-import { printedBar, shareOf } from '../src/core/current/viaShare'
+import { barAmps, busBars, shareOf } from '../src/core/current/viaShare'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { checkOrderedPart } from '../src/core/export/orderedPart'
 import type { Board, Footprint, Track } from '../src/core/model'
 import { classify } from '../src/core/packages'
-import { barNeeded, soundness } from '../src/core/quality/sound'
+import { soundness } from '../src/core/quality/sound'
 import { designReview } from '../src/core/review/review'
 import { padRoles } from '../src/core/review/voltages'
 import { rulesOf } from '../src/core/rules'
@@ -42,15 +42,21 @@ console.log('Hals am schmalen Anschluss')
   ok(!neck(2.2, 2.7).weak.length, 'gerechnet unter 10 K und nicht schmaler als der Anschluss: nicht zu schmal'); ok(neck(5, 2.7).weak.length > 0, '5 mm lang, über 10 K: gemeldet'); ok(neck(3.1, 2.7, 2).weak.length > 0, 'breiter Anschluss, schmale Bahn: gemeldet')
   ok(neck(3.3, 2.7).weak.length > 0 && !neck(3.3, 2.7, 0.35, (x, l) => ({ x0: x - 2, x1: x + l + 2 })).weak.length, 'Massefläche auf der Nachbarlage kühlt den Hals: nicht mehr zu schmal'); ok(neck(3.3, 2.7, 0.35, (x, l) => ({ x0: x - 2, x1: x + l - 0.5 })).weak.length > 0, 'Fläche reicht nicht unter den ganzen Hals: gemeldet')
 }
-console.log('Stromschiene laut Aufdruck')
+console.log('Stromschiene: nur als Bauteil, das den Strom trägt')
 {
-  const thru = (f: Footprint) => { for (const p of f.pads) { p.type = 'thru'; p.drill = { x: 1.5, y: 1.5 } as never; p.layers = ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask'] } }
-  const b = (text: string, two = true) => { const x = schaltung([['X1', 'M5', 'TH-4', '1:PGND 2:PGND'], ['X2', 'M5', 'TH-4', two ? '1:PGND 2:PGND' : '1:PGND 2:GND']]); x.footprints.forEach(thru); x.texts.push({ text, at: { x: 1, y: 1 }, size: 1, rot: 0, layer: 'F.SilkS' } as never); return x }, n = (x: Board) => x.nets.indexOf('PGND')
-  const bar = b('STROMSCHIENE PGND  Cu 12 x 3'); ok(printedBar(bar, n(bar))?.cross === 36 && printedBar(bar, n(bar))!.at.length === 2, 'zwei Klemmen und der Name im Aufdruck: Schiene mit 36 mm²')
-  for (const [x, m] of [[b('STROMSCHIENE PGND2'), 'anderes Netz im Aufdruck'], [b('PGND'), 'nur der Netzname'], [b('STROMSCHIENE PGND', false), 'nur eine Klemme ganz an diesem Netz']] as const) ok(!printedBar(x, n(x)), `${m}: keine Schiene`)
-  // Zwei Klemmen an 0,5 mm Kupfer: Mit der Schiene reicht es, ohne sie nicht. Das steht als offener Punkt da, denn die Schiene fehlt in der Stückliste
-  const need = (text: string, w: number) => { const x = b(text); x.rules = { ...rulesOf(x), netCurrent: { PGND: 40 } }; const [p, q] = x.footprints.map(f => f.pads[0].at); x.tracks.push({ layer: 'F.Cu', a: p, b: { x: q.x, y: p.y }, w, net: n(x) }, { layer: 'F.Cu', a: { x: q.x, y: p.y }, b: q, w, net: n(x) }); return x }
-  const lack = need('STROMSCHIENE PGND  Cu 12 x 3', 0.5); ok(barNeeded(lack).length === 1 && soundness(lack, designReview(lack)).risks.some(r => /Stromschiene/.test(r.key) && r.single), `nur mit Schiene genug Kupfer: ${barNeeded(lack)[0]?.text}`); ok(!barNeeded(need('STROMSCHIENE PGND  Cu 12 x 3', 60)).length, 'Kupfer reicht auch ohne Schiene: nichts'); ok(!barNeeded(need('PGND', 0.5)).length, 'keine Schiene im Aufdruck: die Breitenprüfung meldet selbst')
+  ok([[12, 2, 108], [15, 3, 162], [20, 5, 274], [30, 10, 573]].every(([w, t, a]) => Math.abs(barAmps(w, t) / 1.29 / a - 1) < 0.02), 'Formel trifft die Tabelle der DIN 43671 auf 2 %')
+  /** Zwei Klemmen an w mm Kupfer, 40 A oder amps; bar: Wert der Schiene darüber, to: ihr zweites Ende sitzt an der Klemme (1) oder mitten auf der Strecke (0,5) */
+  const b = (w: number, o: { bar?: string; to?: number; text?: string; amps?: number; bom?: boolean; dnp?: boolean } = {}) => {
+    const x = schaltung([['X1', 'M5', 'TH-4', '1:PGND 2:PGND'], ['X2', 'M5', 'TH-4', '1:PGND 2:PGND'], ...(o.bar ? [['CU1', o.bar, 'Schiene', '1:PGND 2:PGND'] as P] : [])]), n = x.nets.indexOf('PGND'), put = (ref: string, l: number[]) => x.footprints.find(f => f.ref === ref)?.pads.forEach((p, i) => { p.type = 'thru'; p.drill = { d: 1.5 } as never; p.layers = ['F.Cu', 'B.Cu', 'F.Mask', 'B.Mask']; p.size = { x: 4, y: 4 }; p.at = { x: l[i], y: 20 } })
+    put('X1', [10, 15]); put('X2', [80, 85]); put('CU1', [12.5, 12.5 + 70 * (o.to ?? 1)]); for (const f of x.footprints) if (f.ref === 'CU1') { f.excludeFromBom = o.bom === false; f.dnp = !!o.dnp }
+    x.tracks.push({ layer: 'F.Cu', a: { x: 10, y: 20 }, b: { x: 47.5, y: 20 }, w, net: n }, { layer: 'F.Cu', a: { x: 47.5, y: 20 }, b: { x: 85, y: 20 }, w, net: n }); if (o.text) x.texts.push({ text: o.text, at: { x: 40, y: 25 }, size: 1, rot: 0, layer: 'F.SilkS' } as never)
+    x.rules = { ...rulesOf(x), netCurrent: { PGND: o.amps ?? 40 } }; return x
+  }
+  const weak = (x: Board) => trackLoads(x).find(l => l.name === 'PGND')!.weak.length, cu = 'Stromschiene PGND Cu 12 × 3 × 80 mm', risk = (x: Board) => soundness(x, designReview(x)).risks.find(r => /Stromschiene/.test(r.key))
+  ok(weak(b(3)) > 0, 'ohne Schiene: zu schmal'); ok(weak(b(3, { text: 'STROMSCHIENE PGND  Cu 12 x 3' })) > 0, 'Schiene nur im Aufdruck: bleibt zu schmal'); ok(!weak(b(3, { bar: cu })), 'Schiene als Bauteil von Klemme zu Klemme: genug')
+  ok(weak(b(3, { bar: cu, to: 0.5 })) > 0, 'Schiene endet auf halber Strecke: der Rest bleibt zu schmal'); ok(weak(b(3, { bar: 'Stromschiene PGND' })) > 0, 'Querschnitt nicht angegeben: zählt nicht'); ok(weak(b(3, { bar: cu, dnp: true })) > 0, 'nicht bestückt: zählt nicht')
+  ok(busBars(b(3, { bar: cu, amps: 170 }), b(3).nets.indexOf('PGND'), 170).length === 1 && weak(b(3, { bar: cu, amps: 180 })) > 0, '12 × 3 mm: 170 A trägt sie, 180 A nicht mehr')
+  ok(!risk(b(3, { bar: cu })), 'steht in der Stückliste: kein eigener Punkt'); const out = risk(b(3, { bar: cu, bom: false })); ok(out?.single, `fehlt in der Stückliste: ${out?.text}`); ok(!risk(b(60, { bar: cu, bom: false })), 'Kupfer reicht auch ohne sie: nichts')
 }
 console.log('Fläche mit schmaler Lücke daneben: Der Strom jenseits der Lücke gehört nicht zum Hals')
 {
