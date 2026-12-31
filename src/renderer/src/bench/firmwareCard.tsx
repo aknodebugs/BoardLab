@@ -34,7 +34,7 @@ export function gezogeneOrdner(d: DataTransfer): Promise<Datei[]> | undefined {
 }
 
 export function FirmwareCard({ box, setRef, beispiel, children, rot }: { box: FirmwareBox; /** anderen Controller wählen */ setRef: (ref: string) => void; beispiel: () => string; children?: ReactNode; /** Laufzeitfehler */ rot?: string }) {
-  const { ablage: a, setze, teil, ziel, arduino } = box, avr = ziel?.target.chip, feld = useRef<HTMLTextAreaElement>(null), wurzel = useRef<HTMLElement>(null)
+  const { ablage: a, setze, teil, ziel, arduino } = box, avr = ziel?.target.chip, rp = ziel?.target.id === 'rp2040', feld = useRef<HTMLTextAreaElement>(null), wurzel = useRef<HTMLElement>(null)
   const nimm = (l: File[]) => { if (l.length) void leseDateien(l).then(box.annehmen).catch((e: Error) => box.melde(e.message)) }
   const text = (t: string) => box.annehmen([{ name: istHexText(t) ? 'eingefügt.hex' : 'sketch.ino', bytes: new TextEncoder().encode(t) }])
   const wahl = useRef(box); wahl.current = box
@@ -64,7 +64,7 @@ export function FirmwareCard({ box, setRef, beispiel, children, rot }: { box: Fi
       {box.gesagt.text && <div className={`advice${box.gesagt.nein ? ' err' : ''}`} role="alert"><b>{box.gesagt.nein ? 'Nicht übernommen' : 'Hinweis'}</b>{box.gesagt.text}<div><button className="mini" onClick={() => box.melde('')}>Verstanden</button></div></div>}
       {leer ? <div className="fwdrop" tabIndex={0} aria-label="Code hier ablegen oder mit Strg+V einfügen">
         <b>Code hierher ziehen oder mit Strg+V einfügen</b>
-        <span>Sketch (.ino, .cpp, .h), ganzer Ordner oder Zip{avr ? '. Auch ein fertiges Programm als .hex oder .elf' : ''}</span>
+        <span>Sketch (.ino, .cpp, .h), ganzer Ordner oder Zip{avr ? '. Auch ein fertiges Programm als .hex oder .elf' : rp ? '. Auch ein fertiges Programm als .uf2 oder .elf' : ''}</span>
         <div className="row">{oeffnen}{ordner}</div>
         <div className="row"><button onClick={() => { setze({ src: LEERER_SKETCH, on: true, nutze: 'quelltext' }); setTimeout(() => feld.current?.focus()) }}>Selbst schreiben</button>{vorlage}</div>
       </div> : <>
@@ -87,7 +87,8 @@ export function FirmwareCard({ box, setRef, beispiel, children, rot }: { box: Fi
         <label className="check line"><input type="checkbox" checked={a.on} onChange={e => setze({ on: e.target.checked })} />Firmware mitrechnen{box.bereit && box.womit ? <em>{box.womit}</em> : null}</label>
         <label className="check line" title="Im Quelltext stehen oft WLAN-Kennwörter. Ohne Haken bleibt die Firmware nur auf diesem Rechner"><input type="checkbox" checked={!!a.mit} onChange={e => setze({ mit: e.target.checked || undefined })} />mit dem Projekt speichern<em>sonst nur auf diesem Rechner</em></label>
       </>}
-      {avr && !leer && datei && <p className="hint">Gerechnet wird der {AVR_CHIPS[avr].name} Takt für Takt, mit den Spannungen der Schaltung an seinen Eingängen.</p>}
+      {avr && !leer && datei && box.bereit && <p className="hint">Gerechnet wird der {AVR_CHIPS[avr].name} Takt für Takt, mit den Spannungen der Schaltung an seinen Eingängen.</p>}
+      {rp && !leer && datei && box.bereit && <p className="hint">Gerechnet wird der RP2040 Befehl für Befehl, mit den Spannungen der Schaltung an seinen Eingängen. Der zweite Prozessorkern und Bausteine an I²C und SPI sind nicht nachgebildet.</p>}
       {children}
     </section>
   )

@@ -4,7 +4,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { zipSync } from 'fflate'
-import { gpioOfPin } from '../src/core/circuit/gpio'
+import { brettOf, gpioOfPin } from '../src/core/circuit/gpio'
 import { emptyConfig } from '../src/core/circuit/build'
 import type { Wave } from '../src/core/circuit/sim'
 import { auspacken, hatInhalt, kennung, liesAblage, packe, schreibeAblage } from '../src/core/firmware/ablage'
@@ -17,10 +17,11 @@ import { baueKern } from '../src/core/firmware/kerne'
 import { RpKern } from '../src/core/firmware/rp2040'
 import { controllerListe, zielVon } from '../src/core/firmware/controller'
 import { avrSpeicher, chipAusTabelle, liesAbbild, liesUf2 } from '../src/core/firmware/lader'
-import { gpioName, TARGETS, targetOf } from '../src/core/firmware/target'
+import { gpioName, istZusatz, steckplatine, TARGETS, targetOf } from '../src/core/firmware/target'
 import { classify } from '../src/core/packages'
 import { renameSim } from '../src/core/schematic/refs'
 import { readInputs, withInputs, writeInputs } from '../src/renderer/src/boardInputs'
+import { zweiController } from './fixtures/firmware/zweiController'
 import { Bau } from './golden/kit'
 
 let failed = 0
@@ -214,6 +215,12 @@ const verlauf = (l: Lauf, pin: number, ab = 0) => l.ev.filter(e => e.pin === pin
   const src = 'void setup() { pinMode(9, OUTPUT); digitalWrite(9, HIGH); }\nvoid loop() { delay(1); }', v = (cfg: object, n: string) => { const r = runBoard(b, pk, {}, { ...emptyConfig(), ...cfg }, 0.002, src); return r.result.v[r.built.netNode.get(n)!].at(-1)! }
   ok(v({}, 'ERST') > 4 && v({}, 'ZWEIT') < 0.1 && v({ fwRef: 'U2' }, 'ZWEIT') > 4 && v({ fwRef: 'U2' }, 'ERST') < 0.1, 'Die Firmware treibt nur die Pins des gewählten Controllers')
   ok(renameSim({ ...emptyConfig(), fwRef: 'U2' }, { refs: new Map([['U2', 'U7']]), nets: new Map() }).fwRef === 'U7', 'beim Umbenennen zieht die Wahl mit')
+  // Aufgestecktes Pico-Modul: Pins über ihre Namen, 3,3 V an den Ausgängen, versorgt mit 5 V
+  const zc = zweiController(), pz = new Map(zc.footprints.map(f => [f.ref, classify(f)] as const)), u = controllerListe(zc, pz, {}); ok(u.map(f => f.ref).join() === 'U1,U2', 'Pico-Modul und ATmega erkannt')
+  const uf = nimm([{ name: 'b.uf2', bytes: datei('rp2040-blinken.uf2') }], zielVon(zc, u[0])); if (uf.art !== 'programm') throw new Error('UF2')
+  const r = runBoard(zc, pz, {}, emptyConfig(), 0.02, uf.programm), an = (n: string, t: number) => r.result.v[r.built.netNode.get(n)!][Math.round(t / 0.02 * 1200)]
+  ok(an('P5', 0.005) > 2.5 && an('P5', 0.005) < 3.3 && an('P5', 0.015) < 0.1 && an('LED', 0.005) < 0.1 && !r.fwError && r.usedPins.includes(5), `UF2 blinkt auf der Schaltung (${an('P5', 0.005).toFixed(2)} V am Pin mit LED)`)
+  ok(!steckplatine('PicoBlade 2 Pin') && !brettOf(zc, { ...u[0], value: 'PICO fuse 5A', pads: u[0].pads.slice(0, 2) }) && steckplatine('Arduino Nano')?.vio === 5 && !steckplatine('Arduino Nano ESP32') && istZusatz('nRF24L01+'), 'Stecker und Sicherungen namens Pico und Funkmodule sind keine Controller')
 }
 console.log(failed ? `\n${failed} Prüfungen fehlgeschlagen` : '\nAlle Tests bestanden')
 process.exit(failed ? 1 : 0)

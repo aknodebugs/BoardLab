@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { saveProject } from '../src/core/edit/project'
+import { zweiController } from '../tests/fixtures/firmware/zweiController'
 import { Bau } from '../tests/golden/kit'
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..'), shots = process.argv[2], PORT = 9341, dir = mkdtempSync(join(tmpdir(), 'fw-smoke-')), sleep = (ms: number) => new Promise(r => setTimeout(r, ms))
@@ -20,6 +21,7 @@ m.put('MCU', 'U1', 24, 20, '- - GND +5V GND +5V X1 X2 - - - - GATE - - - LED_S +
   .put('R=10k', 'R1', 14, 12, '+5V RESET').put('R=100', 'R2', 42, 20, 'GATE G').put('R=10k', 'R3', 42, 24, 'G GND').put('NMOS=AO3400A', 'Q1', 48, 22, 'G GND LAST').put('R1206=22R', 'R4', 56, 20, '+5V LAST')
   .put('R=1k', 'R5', 42, 12, 'LED_S LS').put('LED=gruen', 'D1', 48, 12, 'GND LS').put('R=10k', 'R6', 34, 38, '+5V REGLER').put('R=10k', 'R7', 40, 38, 'REGLER GND').put('KL', 'J1', 60, 36, '+5V GND')
 const datei = join(dir, 'dimmer.boardlab'); writeFileSync(datei, saveProject(m.fertig()))
+const zwei = join(dir, 'zwei.boardlab'); writeFileSync(zwei, saveProject(zweiController()))
 const FIX = join(root, 'tests/fixtures/firmware'), b64 = (f: string) => readFileSync(join(FIX, f)).toString('base64')
 if (shots) mkdirSync(shots, { recursive: true })
 
@@ -81,7 +83,17 @@ try {
     if (/nicht nutzbar/.test(await karte())) console.log('  (arduino-cli nicht nutzbar: übersprungen)')
     else { await klick('Übersetzen', '.fwbau'); ok(await bis(`/^Übersetzt/.test(document.querySelector('.fwbau')?.innerText ?? '') && /AVR-Emulation/.test(document.querySelector('.fwbox').innerText)`, 120000), 'mit arduino-cli übersetzt, danach läuft das Programm'); await bild('fw-8-arduino.png'); await klick('Momentaufnahme'); await sleep(2500); await bild('fw-9-blinken.png') }
   }
+  // Zweite Platine mit zwei Controllern: Pico-Modul und ATmega
+  await js(`const d = new DataTransfer(); d.items.add(new File([Uint8Array.from(atob(${JSON.stringify(readFileSync(zwei).toString('base64'))}), c => c.charCodeAt(0))], 'zwei.boardlab')); for (const t of ['dragover', 'drop']) document.querySelector('.app').dispatchEvent(new DragEvent(t, { dataTransfer: d, bubbles: true, cancelable: true }))`)
+  for (let i = 0; i < 20 && !(await js<boolean>(`return /Zwei Controller/.test(document.querySelector('header').innerText)`)); i++) { await sleep(500); await js(`for (const b of document.querySelectorAll('.dlgback button')) if (/Nicht speichern|Verwerfen|Öffnen|Weiter/.test(b.textContent)) { b.click(); break }`) }
+  await js(`[...document.querySelectorAll('nav.rail button.step')].find(b => b.dataset.label === 'Messen')?.click(); await new Promise(r => setTimeout(r, 1500))`)
+  await js(`[...document.querySelectorAll('aside button')].find(b => /^Firmware/.test(b.textContent.trim()))?.click(); await new Promise(r => setTimeout(r, 800))`)
+  ok(/U1 · Raspberry Pi Pico/.test(await js(`return document.querySelector('.fwchip select')?.innerText ?? ''`)) && /\.uf2/.test(await karte()), 'zwei Controller zur Wahl, für den Pico wird .uf2 angeboten')
+  await zieh([['blinken.uf2', b64('programme/rp2040-blinken.uf2')]]); ok(/RP2040-Emulation/.test(await karte()) && /im Flash/.test(await karte()), 'UF2 übernommen'); await klick('Momentaufnahme')
+  ok(await bis(`!/Rechne …/.test(document.querySelector('aside').innerText) && !!document.querySelector('aside canvas, aside svg.scope, aside .scope')`, 90000), 'Programm des Pico läuft auf der Schaltung'); await js(`document.querySelector('aside').scrollTop = 0`); await bild('fw-10-pico.png')
+  await js(`const s = document.querySelector('.fwchip select'); if (!s) return; Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, 'value').set.call(s, 'U2'); s.dispatchEvent(new Event('change', { bubbles: true })); await new Promise(r => setTimeout(r, 800))`)
+  ok(/läuft hier nicht|ATmega/.test(await karte()), 'auf den ATmega umgestellt: Die Pico-Datei läuft dort nicht, mit Grund'); await bild('fw-11-anderer.png')
   ok(!fehler.length, `keine Ausnahme in der Oberfläche ${fehler[0] ?? ''}`)
   ws.close()
-} finally { app.kill(); await sleep(1500); rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) }
+} finally { app.kill(); await sleep(1500); try { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }) } catch { console.log(`  (Temp-Ordner bleibt liegen: ${dir})`) } }
 console.log(failed ? `\n${failed} Fehler` : '\nalles in Ordnung'); process.exit(failed ? 1 : 0)

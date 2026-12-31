@@ -86,6 +86,17 @@ export function targetOf(text: string): Target {
   return TARGETS.esp32
 }
 
+/** Funk- und Zusatzmodule: haben Pins, führen aber keinen eigenen Code des Nutzers aus */
+export const istZusatz = (text: string) => /NRF24|HC-0[56]|SIM800/i.test(text)
+/** Fertige Controllerplatine zum Aufstecken ohne Eintrag in der Bauteildatenbank: Spannung ihrer Ein- und Ausgänge in V.
+ *  Pico: 3,3 V aus dem eigenen Wandler; klassische Arduino-Platinen: 5 V, der Pro Mini auch in einer Fassung mit 3,3 V */
+export function steckplatine(text: string): { vio: number } | undefined {
+  const s = text.toUpperCase().replace(/_/g, ' ')
+  if (/\bPICO\b/.test(s)) return { vio: 3.3 }
+  if (/ARDUINO[ -]?(UNO|NANO|MEGA|LEONARDO|MICRO|PRO ?MICRO|PRO ?MINI)/.test(s) && !/(NANO[ -]?(33|EVERY|ESP|RP|MATTER|R4)|UNO[ -]?(R4|Q))/.test(s)) return { vio: /3[.,V]3/.test(s) ? 3.3 : 5 }
+  return undefined
+}
+
 /** Name eines GPIO in Sketch und Meldung: STM32 „PB14", sonst die Nummer. t: Controller des Sketches; beim ESP32 ist 200 nur eine falsche Zahl */
 export const gpioName = (n: number, t?: Pick<Target, 'id'>) => n >= 512 && (!t || t.id === 'arm') ? `P${String.fromCharCode(65 + ((n - 512) >> 5))}${(n - 512) & 31}` : n >= 128 && (!t || t.id === 'arm' || t.id === 'avr') ? `P${String.fromCharCode(65 + ((n - 128) >> 4))}${(n - 128) & 15}` : String(n)
 /** „GPIO 5" oder „PB14" */

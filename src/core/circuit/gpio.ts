@@ -3,7 +3,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { avrNr } from '../firmware/avrChips'
-import { targetOf, type Target } from '../firmware/target'
+import { steckplatine, targetOf, type Target } from '../firmware/target'
 import { padRoles } from '../review/voltages'
 
 /** STM32: Nummer hinter dem Namen PA0 … PG15; beim SAMD reicht ein Port bis 31, PA16 … PB31 liegen ab 512. Sie liegt über allen Arduino-Nummern: Eine bloße Zahl im Sketch meint je nach Platine einen anderen Pin und trifft darum keinen */
@@ -27,6 +27,8 @@ export function gpioOfPin(name: string, target: Pick<Target, 'id' | 'uart' | 'po
   return undefined
 }
 /** GPIO-Nummern aller Anschlüsse eines Controllers (Pad-Nummer → GPIO): Pinname der Platine oder des Schaltplans, dann die Pad-Bezeichnung */
+/** Aufgesteckte Controllerplatine: Name und mindestens acht erkannte GPIO müssen passen, „Pico" heißen auch Sicherungen und Stecker */
+export const brettOf = (board: Board, f: Footprint) => { const b = steckplatine(`${f.value} ${f.lib}`); return b && gpioOfPart(board, f).size >= 8 ? b : undefined }
 export function gpioOfPart(board: Board, f: Footprint): Map<string, number> {
   const t = targetOf(f.value), roles = padRoles(board, f), out = new Map<string, number>(), pins = f.pads.filter(p => isPin(p) && p.num)
   // Pads „0“, „1“ … neben „5V“ und „GND“ sind mit der GPIO-Nummer beschriftet; durchnummerierte Pads nicht

@@ -94,7 +94,8 @@ export function useFirmwareBox(board: Board | null, pkgs: Map<string, PkgInfo>, 
   }, [ziel])
   const setze = useCallback((p: Partial<Ablage>) => setAblage(a => ({ ...a, ...p })), [])
   const lade = useCallback((t: string | undefined) => { lauf.current++; setLaeuft(false); setBauFehler([]); setMeldung(''); setAblage(liesAblage(t)) }, [])
-  const text = useMemo(() => schreibeAblage(ablage).text, [ablage])
+  const { text, ohne } = useMemo(() => schreibeAblage(ablage), [ablage])
+  if (ohne) hinweise = [...hinweise, `„${ohne}" ist zu groß zum Merken. Nach dem Schließen der Platine bitte neu öffnen.`]
   const grund = stand === undefined ? '' : stand === null ? 'Auf diesem Rechner ist keine Arduino-Umgebung (arduino-cli) gefunden.' : stand.grund
   return { ablage, setze, lade, text: useCallback(() => text, [text]), alle, teil, ziel, quelle, fertig, fehler, hinweise, bereit, programm, womit, annehmen, gesagt, melde: setMeldung, arduino: { da, stand, grund, laeuft, frisch, bauen, abbrechen } }
 }

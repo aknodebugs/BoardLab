@@ -111,25 +111,25 @@ export function programmAus(name: string, bytes: Uint8Array, z: Ziel): Eingabe {
   if (!fam && a.art === 'hex') fam = adr >= 0x10000000 && adr < 0x11000000 ? 'rp2040' : adr >= 0x08000000 && adr < 0x09000000 ? 'arm' : adr < 0x40000 && !adr ? 'avr' : 'andere'
   // Ein rohes Abbild verrät nichts über sich: Es muss zum Controller der Platine passen
   if (!fam && a.art === 'bin') fam = z.target.id === 'rp2040' ? 'rp2040' : z.target.id === 'avr' ? 'avr' : 'andere'
-  if (fam === 'esp') return nein(`„${name}" ist ein fertiges Programm für den ${a.chip ?? 'ESP32'} (${kb(n)}). ESP-Programme kann BoardLab nicht ausführen.${/^esp/.test(z.target.id) ? '' : ` Auf der Platine sitzt ${hier}.`} ${nur}`)
+  if (fam === 'esp') return nein(`„${name}" ist ein fertiges Programm für den ${a.chip ?? 'ESP32'} (${kb(n)}). ESP-Programme kann BoardLab nicht ausführen.${/^esp/.test(z.target.id) ? '' : ` Der gewählte Controller ist ${hier}.`} ${nur}`)
   if (fam === 'rp2350') return nein(`„${name}" ist für den ${a.chip ?? 'RP2350'} übersetzt. Ihn kann BoardLab nicht ausführen. ${nur}`)
   if (fam === 'arm' || fam === 'riscv' || fam === 'andere') return nein(`„${name}" ist ein fertiges Programm${a.chip ? ` für ${a.chip}` : fam === 'arm' ? ' für einen ARM-Controller' : fam === 'riscv' ? ' für einen RISC-V-Controller' : ''} (${kb(n)}). Ausführen kann BoardLab fertige Programme nur für ATmega328P, ATmega2560, ATmega32U4, ATtiny85 und RP2040. ${nur}`)
   if (fam === 'rp2040') return rpProgramm(name, a, z, bytes, hier)
-  if (z.target.id !== 'avr') return nein(`„${name}" ist für einen AVR-Controller übersetzt, auf der Platine sitzt ${hier}.`)
+  if (z.target.id !== 'avr') return nein(`„${name}" ist für einen AVR-Controller übersetzt, der gewählte Controller ist ${hier}.`)
   const chip = z.target.chip; if (!chip) return nein(`Für ${z.name || 'diesen AVR'} hat BoardLab keinen Rechenkern. Fertige Programme laufen für ATmega328P, ATmega2560, ATmega32U4 und ATtiny85. ${nur}`)
   // Jedes AVR-Programm beginnt mit einem Sprung (JMP oder RJMP)
   const w0 = a.stuecke[0].bytes[0] | a.stuecke[0].bytes[1] << 8
   if (a.art === 'bin' && w0 !== 0x940c && (w0 & 0xf000) !== 0xc000) return nein(`„${name}" ist kein Programm für einen AVR-Controller.`)
   const c = AVR_CHIPS[chip], laut: AvrChip | undefined = a.chip ? avrChipOf(a.chip) : undefined
-  if (a.chip && laut !== chip) return nein(`„${name}" ist für den ${a.chip} übersetzt, auf der Platine sitzt ein ${c.name}. In der Arduino-Umgebung das passende Board wählen und neu übersetzen.`)
+  if (a.chip && laut !== chip) return nein(`„${name}" ist für den ${a.chip} übersetzt, der gewählte Controller ist ein ${c.name}. In der Arduino-Umgebung das passende Board wählen und neu übersetzen.`)
   const sp = avrSpeicher(a, c.flash, c.eeprom), tab = a.chip ? undefined : chipAusTabelle(sp.flash), hinweise: string[] = []
-  if (tab && tab !== chip) hinweise.push(`Der Aufbau der Datei passt zum ${AVR_CHIPS[tab].name}, auf der Platine sitzt ein ${c.name}. Ist es das richtige Programm?`)
+  if (tab && tab !== chip) hinweise.push(`Der Aufbau der Datei passt zum ${AVR_CHIPS[tab].name}, der gewählte Controller ist ein ${c.name}. Ist es das richtige Programm?`)
   if (z.takt.annahme) hinweise.push(`Der Takt steht nicht auf der Platine (${z.takt.von}). Er muss zu dem passen, für den das Programm übersetzt ist, sonst stimmen alle Zeiten nicht.`)
   return { art: 'programm', name, programm: { art: 'avr', chip, takt: z.takt.hz, ...sp }, text: `${c.name}, ${kb(sp.flash.length)} von ${kb(c.flash)}`, bytes, hinweise }
 }
 function rpProgramm(name: string, a: Abbild, z: Ziel, bytes: Uint8Array, hier: string): Eingabe {
   const nein = (grund: string): Eingabe => ({ art: 'nein', name, grund })
-  if (z.target.id !== 'rp2040') return nein(`„${name}" ist für den RP2040 übersetzt, auf der Platine sitzt ${hier}.`)
+  if (z.target.id !== 'rp2040') return nein(`„${name}" ist für den RP2040 übersetzt, der gewählte Controller ist ${hier}.`)
   // Ein rohes Abbild trägt keine Adressen: Es beginnt am Anfang des Flash-Speichers
   const l = a.art === 'bin' ? a.stuecke.map(s => ({ ...s, adr: s.adr + 0x10000000 })) : a.stuecke, imFlash = l.filter(s => s.adr >= 0x10000000 && s.adr < 0x11000000), ram = l.filter(s => s.adr >= 0x20000000 && s.adr < 0x20042000)
   const hinweise = z.takt.von.startsWith('Quarz') && Math.abs(z.takt.hz - 12e6) > 1e3 ? [`${z.takt.von} hat ${+(z.takt.hz / 1e6).toFixed(3)} MHz. Der RP2040 braucht für USB und den Bootmodus 12 MHz, und die üblichen Programme rechnen damit. Gerechnet wird mit 12 MHz.`] : []
