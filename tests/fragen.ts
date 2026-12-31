@@ -7,6 +7,7 @@ import { autoPowers, unproven, type AutoPower } from '../src/core/thermal/autoPo
 import { lossOf, partPowers, setLoss } from '../src/core/thermal/partPower'
 import { learnCatalog, readCatalog } from '../src/core/parts/catalog'
 import { stressTest } from '../src/core/quality/stress'
+import { isNotAsked } from '../src/renderer/src/basisText'
 import { askAll, netAsks, partQuestions } from '../src/renderer/src/partAsk'
 import { schaltung, type P } from './fixtures/schaltung'
 
@@ -15,7 +16,7 @@ const ok = (c: unknown, m: string) => { console.log((c ? '  ok  ' : '  FEHLER  '
 const near = (a: number | undefined, b: number, tol = 0.02) => a !== undefined && Math.abs(a - b) <= tol * Math.abs(b)
 const R6 = 'Resistor_SMD:R_0603_1608Metric', C8 = 'Capacitor_SMD:C_0805_2012Metric', SOT = 'Package_TO_SOT_SMD:SOT-23', SO8 = 'Package_SO:SOIC-8', SO14 = 'Package_SO:SOIC-14', TO = 'Package_TO_SOT_THT:TO-220-3_Vertical'
 const volt = (b: Board, l: Record<string, number>) => Object.entries(l).reduce((s, [net, volts]) => setNetVoltageTool(s, { net, volts }).board, b)
-const run = (b: Board) => { const a = autoPowers({ board: b, pkgs: new Map(b.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(b) }); return { by: (r: string): AutoPower => a.find(x => x.ref === r)!, q: partQuestions(b.footprints, a, {}), nets: netAsks(a), all: a } }
+const run = (b: Board) => { const a = autoPowers({ board: b, pkgs: new Map(b.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(b) }); return { by: (r: string): AutoPower => a.find(x => x.ref === r)!, q: partQuestions(b.footprints, a, {}).filter(q => !isNotAsked(q)), nets: netAsks(a), all: a } }
 const says = (a: AutoPower) => `${a.how} ${a.w === undefined ? '' : (a.w * 1000).toFixed(1) + ' mW'} – ${a.note}`.slice(0, 190)
 
 console.log('Eine Frage je Typ')

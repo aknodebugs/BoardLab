@@ -16,7 +16,8 @@ import { isPin, type Board, type Footprint } from '../model'
 import { drivesGate } from '../current/loadPath'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { icDraw, type IcDraw } from '../parts/icDraw'
-import { opModel, zenerModel } from '../sim/models'
+import { opModel, shuntRef, zenerModel } from '../sim/models'
+import { ntcOhm, rfHenry } from './decode'
 
 export interface RoughCtx {
   board: Board
@@ -52,7 +53,7 @@ const OPEN_C = /LM[123]?[23]?(39|93|11)(?!\d)|LM290[13]|LMV7235|TLV803|TPS3839|P
 const INPUT = /^([HL]?IN[A-D]?[+-]?\d?|[+-]IN[A-D]?\d?|INPUT[A-D]?|EN[A-D]?\d?|SHDN|SD|N?RE?SE?T|FB|VFB|COMP|CLK|SCK|SDI|MOSI|CS|NCS|[SR]XD?|IN\/[A-D]|[+-]\/[A-D]?)[#BN]?$/
 const OPTO = /PC8\d7|EL8\d7|LTV-?8\d7|TLP\d{3}|4N[23]\d|CNY17|MOC30|6N13\d|OPTOISOLATOR|OPTOCOUPLER/
 /** Signalanschlüsse nach Namen: Sie führen höchstens PIN_A, auch wenn der Baustein unbekannt ist */
-const SIGNAL = /^(SDA|SCL|SDO|MISO|INT|ALERT|IRQ|DRDY|DOUT|DIN|DQ|IO\d*|GPIO\d*|P[A-K]\d+|GP\d+|A\d|D\d+|TX|RX|TXD|RXD|PG|PGOOD|N?FAULT|FLT|STAT|READY|BUSY|VREF|REF|ADJ|ADDR\d?|XTAL\d?|OSC\d?|X[IO12]|BOOT0?|SWDIO|SWCLK|USB_?D[PM+-]|D[+-])[#BN]?$/
+const SIGNAL = /^(SDA|SCL|SDO|MISO|INT|ALERT|IRQ|DRDY|DOUT|DIN|DQ|IO\d*|GPIO\d*|P[A-K]\d+|GP\d+|A\d|D\d+|TX|RX|TXD|RXD|PG|PGOOD|N?FAULT|FLT|STAT|READY|BUSY|VREF|REF|ADJ|ADDR\d?|RTS|CTS|DTR|DSR|DCD|RI|TS|NTC|THERM|TEMP|RF\w*|ANT\w*|LNA\w*|XTAL\d?|OSC\d?|X[IO12]|BOOT0?|SWDIO|SWCLK|USB_?D[PM+-]|D[+-])[#BN]?$/
 /** Ausgänge eines Verstärkers, Komparators oder Reglerbausteins nach Namen */
 const OUTPUT = /OUT|^V?O[A-D1-4]?$|^VREF|^REF|^DRV|^[CE][12]$|^CAN|^[ABYZ]$|^BUS/
 /** Gehäuse für Leistung: Ein Verstärker darin kann Ampere liefern */
@@ -166,7 +167,7 @@ export function roughModel(c: RoughCtx) {
         if (r.some(x => BASE.test(x))) { sum += PIN_A; continue }
         const l = channel(g).filter(x => x !== n && x !== avoid && !seen.includes(x)); sum += l.length ? Math.max(...l.map(m => next(m))) : 0
       } else if (/^(L|F|FB|JP|FU)$/.test(p)) sum += other.length ? next(other[0]) : 0
-      else if (/^(SW|S|KEY|BTN)$/.test(p)) sum += Math.max(0, ...other.map(m => next(m)))
+      else if (/^(SW|S|KEY|BTN)$/.test(p)) sum += Math.max(0, ...other.filter(m => !(dir === 'in' && known[m] === 0 && all[0] === 0)).map(m => next(m)))   // Ein Taster nach Masse liefert keinen Strom
       else if (p === 'K') { const u = Math.max(0, ...nets(g).map(m => Math.abs(known[m] ?? 0))); sum += u ? COIL_W / u : Infinity }
       else if (['ldo', 'switcher'].includes(c.cls(g) ?? '') && role(g, n).some(r => SUPPLY.test(r))) sum += Infinity
       else if (isIC(g)) {
@@ -247,6 +248,26 @@ export function roughModel(c: RoughCtx) {
     const hi = dc + dyn; if (!Number.isFinite(hi)) return undefined
     return { ...anyLoose(l), ...est(f, hi, dc * THIRD + dynT, `höchstens ${mW(hi)}: ${de(u, 1)} V können dort liegen, ${mA(i)} fließen${out.length ? `, dazu ${out[out.length - 1]}` : ''}`, 'Obergrenze aus dem Spannungsbereich beider Netze und dem Strom, den die Nachbarn führen können') }
   }
+  /** Heißleiter: Er wird beim Erwärmen kleiner (bis etwa 1/40 bei 125 °C); begrenzt ihn ein Widerstand oder ein Messeingang, entsteht höchstens U · I / 4 */
+  function thermistor(f: Footprint, r25: number): RoughEst | undefined {
+    const l = nets(f); if (l.length !== 2 || !sure || !(span(l[0], l[1]) > 0)) return undefined
+    const u = span(l[0], l[1]), i = through(f, l[0], l[1], true), hi = Math.min(u * u / (r25 / 40), Number.isFinite(i) ? u * i / 4 : Infinity)
+    return { ...anyLoose(l), ...est(f, hi, Math.min(hi, u * u / r25 / 4), `Heißleiter ${de(r25 / 1000, 1)} kΩ, höchstens ${mW(hi)}: ${de(u, 1)} V können dort liegen${Number.isFinite(i) ? `, höchstens ${mA(i)} fließen` : ''}`, 'Obergrenze aus dem Spannungsbereich und dem Vorwiderstand oder Messeingang') }
+  }
+  /**
+   * Spule im Hochfrequenzteil: bis 220 nH, und an beiden Seiten nur Kondensatoren, Spulen dieser Größe, Widerstände, Antennen und Funkanschlüsse. Sie führt den
+   * Gleichstrom, den die Nachbarn liefern können (höchstens 2 Ω), und einen kleinen Teil der Sendeleistung (5 % von 1 W, Richtwert). An einem Schaltknoten gilt das nicht.
+   */
+  function coil(f: Footprint): RoughEst | undefined {
+    const l = nets(f); if (l.length !== 2 || !sure || !rfHenry(f)) return undefined
+    const radio = (g: Footprint, n: number) => /^(J|P|X|CN|CON|ANT|AE|E)$/.test(prefix(g)) || isIC(g) && role(g, n).length > 0 && role(g, n).every(r => /^(RF|ANT|LNA|HF|VR_?PA|PA|BALUN)/.test(r)); let hf = false
+    for (const n of l) for (const g of c.on(n)) if (g !== f) { if (radio(g, n)) hf = true; else if (!(/^(C|R|TP|FID)$/.test(prefix(g)) || prefix(g) === 'L' && rfHenry(g) || /^D/.test(prefix(g)) && /ESD|TVS|USBLC/i.test(kindText(g)))) return undefined }
+    // Ohne Funkanschluss in Sicht: Die nächste Spule der Kette muss dorthin führen
+    if (!hf && !l.some(n => c.on(n).some(g => g !== f && /^[LC]$/.test(prefix(g)) && nets(g).some(m => m !== n && m !== l[0] && m !== l[1] && c.on(m).some(x => radio(x, m)))))) return undefined
+    const u = span(l[0], l[1]), i = through(f, l[0], l[1], true); if (!Number.isFinite(i)) return undefined
+    const dc = Math.min(i * i * 2, u * i / 4), hi = dc + 0.05
+    return est(f, hi, 0.02 + dc * THIRD, `Hochfrequenzspule: höchstens ${mA(i)} Gleichstrom, dazu ein kleiner Teil der Sendeleistung`, 'I² · 2 Ω und 5 % von 1 W Sendeleistung (Richtwerte)')
+  }
   function diode(f: Footprint, vf: number): RoughEst | undefined {
     if (!sure) return undefined
     const { k, a } = c.diode(f), z = zenerModel(c.info(f).text), uz = z?.par.Vz?.typ; if (!k || !a) return undefined
@@ -306,6 +327,12 @@ export function roughModel(c: RoughCtx) {
       }
       return { ...anyLoose(l), ...est(f, Math.min(p, 0.2), Math.min(p, 0.2) / 2, `LED und Transistor des Optokopplers zusammen höchstens ${mW(Math.min(p, 0.2))} aus den Widerständen davor`, 'Uf · I der LED und U · I / 4 am Ausgang, Ströme aus den Widerständen') }
     }
+    // Einstellbare Z-Diode (TL431): Sie setzt um, was die Widerstände davor durchlassen
+    if (shuntRef(x.text) && sure) {
+      const pin = (re: RegExp) => f.pads.find(q => q.net && re.test(roleOf(f, q.num)))?.net, k = pin(/^(K|C|CATHODE)$/), a = pin(/^(A|ANODE)$/); if (!k || !a) return undefined
+      const i = through(f, k, a, false), u = 1.05 * (at(k)[1] - at(a)[0]); if (!Number.isFinite(i) || !(u > 0)) return undefined
+      return { ...anyLoose([k, a]), ...est(f, u * i, u * i / 4, `Uka · I: bis ${de(u, 1)} V mal höchstens ${mA(i)} über die Widerstände davor`, 'Uka · I mit dem Strom, den die Widerstände davor durchlassen') }
+    }
     // Ohne erkennbaren Versorgungsanschluss: Bausteine mit kaum messbarem Verbrauch an der höchsten Spannung der Platine
     const u = supply(f) ?? ((draw(f)?.max ?? 9) <= 1 && sure ? all[1] : undefined); if (u === undefined || u <= 0) return undefined
     const drv = l.filter(n => role(f, n).some(r => STRONG.test(r))).flatMap(n => gates(n)), i = draw(f)
@@ -321,20 +348,26 @@ export function roughModel(c: RoughCtx) {
     return { ...(why ? { open: why } : {}), ...est(f, i.max / 1000 * u + o.w, i.typ / 1000 * u + o.w * THIRD, `${i.what}: ${de(i.typ, 2)} mA, höchstens ${de(i.max, 1)} mA an ${de(u, 1)} V${o.w >= 0.001 ? `, dazu höchstens ${mW(o.w)} für ${mA(o.amps)} an den Ausgängen` : ''}`, 'Versorgungsspannung mal Eigenverbrauch, dazu der Strom, den die Teile an den Ausgängen aufnehmen', [{ name: `Stromaufnahme ${f.ref}`, value: `${de(i.typ, 2)} mA, höchstens ${de(i.max, 1)} mA`, trust: /^Datenblatt/.test(i.what) ? 'datenblatt' : 'richtwert', ref: f.ref, source: i.what }]) }
   }
   /** Strom, den alle Verbraucher an einer Schiene zusammen ziehen (A); undefined, wenn einer nicht zu beziffern ist */
-  function load(n: number, not: Footprint): { typ: number; max: number; who: string[] } | undefined {
+  function load(n: number, not: Footprint, seen: number[] = []): { typ: number; max: number; who: string[] } | undefined {
     // Höchstwerte vieler Verbraucher treten nicht zugleich auf: Die Abstände zum üblichen Wert zählen quadratisch zusammen
     let typ = 0, extra = 0; const add = (t: number, m: number) => { typ += t; extra += (m - t) ** 2 }; const who: string[] = [], v = Math.abs(vOf(n) ?? 0)
     for (const f of c.on(n)) {
       const p = prefix(f), k = c.cls(f); if (f === not || /^(C|TP|H|MH|FID|MP)$/.test(p)) continue
+      // Hinter Ferrit, Drossel, Sicherung oder Linearregler zählt, was dort gebraucht wird; der Regler selbst nimmt höchstens 11 mA (Richtwert)
+      const out = /^(FB|F|FU|L|JP)$/.test(p) && nets(f).length === 2 ? nets(f).find(x => x !== n) : k === 'ldo' ? f.pads.find(q => q.net && q.net !== n && /^V?O(UT)?(PUT)?$/.test(c.roles(f).get(q.num) ?? ''))?.net : undefined
+      if (out !== undefined && known[out] === undefined && k !== 'ldo' && !loose.has(out) || out !== undefined && known[out]) {
+        if (seen.includes(out) || seen.length > 3) return undefined; const r = load(out, f, [...seen, n]); if (!r) return undefined
+        add(r.typ + (k === 'ldo' ? 0.002 : 0), r.max + (k === 'ldo' ? 0.011 : 0)); who.push(...r.who); continue
+      }
       if (k === 'resistor' || /^R/.test(p)) { const R = ohmOf(f), m = nets(f).find(x => x !== n); if (!R || m === undefined) return undefined; const i = Math.min(span(n, m) / R, flow(m, f, 'out')); add(i * THIRD, i); continue }
       if (k === 'diode' || p === 'D') { const d = c.diode(f); if (d.k === n) continue; const i = flow(d.k, f, 'out'); if (!Number.isFinite(i)) return undefined; add(i * THIRD, i); continue }
       if (isQ(f)) { const m = channel(f).filter(x => x !== n); if (!channel(f).includes(n)) continue; const i = Math.max(0, ...m.map(x => flow(x, f, 'out'))); if (!Number.isFinite(i)) return undefined; add(i * THIRD, i); continue }
       if (isIC(f)) { const i = draw(f); if (!i) return undefined; const o = outputs(f, i, v); if (o.open) return undefined; add(i.typ / 1000 + o.amps * THIRD, i.max / 1000 + o.amps); who.push(f.ref); continue }
       return undefined
     }
-    return v && typ + extra > 0 ? { typ, max: typ + Math.sqrt(extra), who } : undefined
+    return (v || seen.length) && typ + extra > 0 ? { typ, max: typ + Math.sqrt(extra), who } : undefined
   }
   /** Führt ein Ausgang dieses Bausteins an eine Klemme oder etwas Unbekanntes, das sein Typ nicht begrenzt? */
   const openOut = (f: Footprint): string | undefined => outputs(f, draw(f), 0).open
-  return { at, span, clocked, resistor, diode, transistor, chip, load, gates, openOut }
+  return { at, span, clocked, resistor, thermistor, coil, diode, transistor, chip, load, gates, openOut }
 }
