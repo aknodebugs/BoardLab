@@ -26,7 +26,7 @@ export class Away extends Error { constructor(readonly kind: 'gone' | 'slow' | '
 const OVER: Record<Refused['refused'], string> = {
   nein: 'Der Nutzer hat die gemeinsame Arbeit im Fenster beendet.', neu: 'Das BoardLab-Fenster hat neu geladen oder die gemeinsame Arbeit beendet; das Projekt ist dort nicht mehr freigegeben.',
   absturz: 'Die Oberfläche von BoardLab ist abgestürzt. Der Nutzer sieht dort eine Meldung und kann „Oberfläche neu starten" wählen; was zuletzt gesichert wurde, bietet die Startseite danach an.',
-  anderes: 'Der Nutzer hat im BoardLab-Fenster ein anderes Projekt geöffnet.', gespraech: 'Ein anderes Gespräch mit Claude hat im BoardLab-Fenster ein anderes Projekt geöffnet.', zu: 'Im BoardLab-Fenster ist das Projekt nicht mehr offen.'
+  anderes: 'Der Nutzer hat im BoardLab-Fenster ein anderes Projekt geöffnet.', gespraech: 'Ein anderes Gespräch mit einer KI hat im BoardLab-Fenster ein anderes Projekt geöffnet.', zu: 'Im BoardLab-Fenster ist das Projekt nicht mehr offen.'
 }
 const CUT = 'open_boardlab versucht es noch einmal.'
 
