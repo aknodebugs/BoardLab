@@ -79,6 +79,7 @@ export class Sitzung {
       writeFileSync(mark, String(tries + 1))
       this.adopt(this.dir, l)
       if (l.rest.window) this.s.window = l.rest.window
+      this.s.easy = l.rest.easy
       rmSync(mark, { force: true })
     } catch (e) { console.error('[BoardLab] Sitzung:', e); this.aside(`„${plainName(l.name)}" ließ sich nicht wieder öffnen (${(e as Error).message})`); return }
     this.last = { board: this.s.board, sig: this.sig() }; this.fresh = l.neu
