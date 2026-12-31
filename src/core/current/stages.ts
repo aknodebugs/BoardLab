@@ -9,22 +9,32 @@ import { faradOf, ohmOf } from '../parts/resolve'
 import { fetChannel, fetNets, isFet, limitCtx, prefix, type LimitCtx } from '../review/derating'
 import { regulatorNets } from '../review/voltages'
 import { CHARGER } from '../review/wiring'
+import { dcdcOf } from '../thermal/losses'
+import { diodeNetsOf, LOAD_PART } from './treeParts'
 import { regRow } from '../sim/models'
 
 /** [erwartet, kleinster, größter Wert] */
 export type Span3 = [number, number, number]
 /** Zweig einer Brücke: Mitte zwischen oberem und unterem Schalter, out = Netz hinter der Drossel (sonst die Mitte) */
 export interface Leg { top: number; mid: number; bot: number; ups: Footprint[]; los: Footprint[]; out: number; coil?: Footprint }
-export interface Reg { kind: 'linear' | 'abwärts' | 'aufwärts' | 'aufab' | 'ladungspumpe' | 'netzteil' | 'getrennt'; f: Footprint; inp: number; inp2?: number; out: number; ret?: number; sw?: number; coil?: Footprint; /** größter Ausgangsstrom (A), soweit bekannt */ max?: number; v?: number; text: string }
+export interface Reg { kind: 'linear' | 'abwärts' | 'aufwärts' | 'aufab' | 'ladungspumpe' | 'netzteil' | 'getrennt'; f: Footprint; inp: number; inp2?: number; out: number; ret?: number; sw?: number; coil?: Footprint; /** größter Ausgangsstrom (A), soweit bekannt */ max?: number; v?: number; text: string
+  /** Wandler aus Einzelteilen: Transistor ist f, dazu Diode und Messwiderstand im Fußpunkt */ diode?: Footprint; shunts?: Footprint[]; low?: number }
 export interface Bridge { kind: 'voll' | 'dreh' | 'halb'; legs: Leg[]; top: number; bot: number; /** Drosseln in jedem Zweig: Tonsignal, sonst Motor */ filter: boolean }
 export interface Rail { net: number; sign: 1 | -1; diodes: Footprint[]; ends: number[]; /** Mittelanzapfung an Masse */ tap: boolean; aux: boolean }
 export interface Trafo { f: Footprint; kind: 'gegentakt' | 'sperr' | 'brücke'; inp: number; low: number; ends: number[]; fets: Footprint[]; shunts: Footprint[]; legs?: Leg[]; rails: Rail[]; /** Übersetzung sekundär/primär der Hauptwicklung und der Hilfswicklung */ ratio?: number; aux?: number }
-export interface IcStage { f: Footprint; inp: number; pairs: { kind: 'ton' | 'motor'; outs: number[]; pins: number[]; coils: Footprint[] }[]; name: string }
+export interface IcStage { f: Footprint; inp: number; pairs: { kind: 'ton' | 'motor'; outs: number[]; pins: number[]; coils: Footprint[] }[]; name: string
+  /** negative Schiene */ neg?: number; /** linear (Klasse AB): Verlust folgt aus Schiene und Aussteuerung, nicht aus einem Wirkungsgrad */ ab?: true
+  /** Endstufe aus Einzeltransistoren: oberer und unterer Transistor, Emitterwiderstände */ push?: { up: Footprint; lo: Footprint; ups: Footprint[]; los: Footprint[]; upNet: number; loNet: number }
+  /** Leistungsausgänge, die an keine Klemme führen */ loose: number[] }
 export interface LowSwitch { net: number; f: Footprint[]; ret: number }
 export interface Charger { f: Footprint; inp: number; bat: number; sys?: number; amps?: number; limit?: number; src: string }
 export interface Opaque { f: Footprint; why: string; nets: number[]; /** Ausgang, wenn er am Pinnamen steht */ out?: number }
 export interface Stages {
   c: LimitCtx; regs: Reg[]; bridges: Bridge[]; bucks: Leg[]; trafos: Trafo[]; ics: IcStage[]; lows: LowSwitch[]; chargers: Charger[]; opaque: Opaque[]
+  /** Treiber für Leuchtdioden: Netze der Kette, Drossel */ leds: { f: Footprint; nets: number[]; inp: number; coil?: Footprint }[]
+  /** Brückengleichrichter: Wechselspannungsseite, Plus */ rects: { f: Footprint; ac: number[]; plus: number }[]
+  /** Transistorfelder nach Masse */ arrays: LowSwitch[]
+  /** Halbbrücken, deren Mitte auf der Platine bleibt (Motor, Magnet) */ inner: Leg[]
   at(n: number): Footprint[]; role(f: Footprint, n: number): string[]; low(n: number): boolean; /** Masse hinter einem Messwiderstand */ ground(n: number): { net: number; via: Footprint[] } | undefined
   /** Typ für die Anzeige: der Wert, sonst die Bestellnummer */ typ(f: Footprint): string
   isPlug(f: Footprint): boolean; plugs(n: number): Footprint[]; text(f: Footprint): string; supply(role: string): boolean
@@ -33,15 +43,23 @@ export interface Stages {
 /** Steckverbinder, Klemmen, Lötfahnen und Akkuhalter: Hier kommt Strom auf die Platine oder verlässt sie */
 export const PLUG = /^(J|P|X|CN|CON|USB|TB|KL|BT|BAT)$/
 const PLUG_KIND = new Set(['header', 'socket', 'usb', 'connector', 'terminal', 'jack', 'xt', 'battery', 'rj45'])
-const SUPPLY = /^(\+?V(CC|DD|IN|S|M|I|BB|BUS|SUP|MOT|SYS|P|PP|BAT)?[A-Z0-9+]{0,3}|P?V(CC|DD|IN|SUP)[A-Z0-9]*|V\+|\+V.*|\+?\d+V\d?|([AD]|IO|USB)V(DD|CC).*|IN|PWR|VM\d?)$/, NOT_SUPPLY = /^V(SS|EE|REF|OUT|O|B|GH|GL|NEG|COM|CAP|FB|X|\d?FB)[A-Z0-9]*$|^VCP$|^VOC$/
+const SUPPLY = /^(\+?V(CC|DD|IN|S|M|I|BB|BUS|SUP|MOT|SYS|P|PP|BAT)?[A-Z0-9+]{0,3}|P?V(CC|DD|IN|SUP)[A-Z0-9]*|V\+|\+V.*|\+?\d+V\d?|([AD]|IO|USB)V(DD|CC).*|IN|PWR|VM\d?)$/, NOT_SUPPLY = /^V(SS|EE|REF|OUT|O|B(?!B|US|AT)|GH|GL|NEG|COM|CAP|FB|X|\d?FB)[A-Z0-9]*$|^VCP$|^VOC$/
 const TRAFO = /übertrager|uebertrager|trafo|transformer|flyback|gegentakt/i
 /** Bausteine mit eingebauter Endstufe: Ton oder Motor. Nur Reihen, deren Ausgänge eine Last treiben */
 const POWER_IC: [RegExp, 'ton' | 'motor'][] = [
   [/TPA3[012]\d\d|TPA6\d|TAS5\d|PAM8[46]\d|MAX98\d|MA120\d|TDA(?:7|2)\d{3}|LM386|LM[34]88\d|LM1875|LM675|OPA54\d|SSM\d{4}|NS4150|CS8\d{3}|HT69\d\d/, 'ton'],
-  [/DRV8[38]\d(?!\d*[A-Z]*RS)|DRV88\d\d|DRV10\d|L29[38]|L62\d|L91\d|TB66\d|TB6549|VNH\d|BTS79|BTN[78]|IFX9|MX15|RZ7889|AT8\d{3}|LMD18|MC3388|ULN[23]\d/, 'motor']
+  [/A4950|A495\d|A498\d|A39[67]\d|MP65\d\d|TMC2[12]\d\d/, 'motor'],
+  [/DRV8[38]\d(?!\d*[A-Z]*RS)|DRV88\d\d|DRV10\d|L29[38]|L62\d|L91\d|TB66\d|TB6549|VNH\d|BTS79|BTN[78]|IFX9|MX15|RZ7889|AT8\d{3}|LMD18|MC3388/, 'motor']
 ]
 const OUT = /^(OUT|VO|O)?[A-Z]*(OUT|VO|O)[A-Z0-9]*[+-]?$|^(OUT|VO|AO|BO|MO|PO)[A-Z0-9]*[+-]?$|^[ABUVW][12]?$|^[ABUVW]O?UT\d?$/
 const SWITCH_IC = /TPS22\d|TPS259\d|TPS2[05]\d\d|SY6280|MIC20\d\d|AP2(1[45]|2)\d\d|LOAD.?SWITCH|EFUSE|NCP38\d|LTC43\d\d/i
+/** Leistungsschalter zur Plusseite: Der Strom des Ausgangs kommt unverändert aus dem Versorgungsanschluss. Reihen nach Hersteller-Typenschlüssel */
+export const HIGH_SIDE = /BTS(5[02]|7[0-8]\d(?!\d*0\b)|4\d|6\d|1[124]\d)\d*|\bVN[DQ]?\d+[A-Z]*|VN[57]E\d|TPS[1-4]H\w+|ITS4\d+|IPS\d{3,4}|AUIPS\d|PROFET|BSP7[56]\d|MC(33|10|12)XS\d|TPS22\d|SY6280|MIC20\d\d|AP2[12]\d\d|NCP38\d|TPS20\d\d|TPS259\d/
+/** Transistorfelder nach Masse */
+const LOW_ARRAY = /ULN2[08]\d\d|ULQ2|TPIC6\w?595|TBD62\d{3}/
+const LINEAR_AMP = /TDA(72|20)\d|LM[34]88\d|LM1875|LM675|LM386|OPA54/
+const LED_DRIVER = /PT41\d\d|AL88\d\d|AL58\d\d|CAT4101|LM340[1-79]|LM3414|ZXLD13\d\d|MP24(83|89|67)|BCR4\d\d|LDD-?\d/
+const CHARGE_INV = /ICL7660|MAX660|LMC7660|TC7660|LM2776|TPS6040|LTC1144|LM828/
 
 export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
   const c = limitCtx(board, volts ? { volts } : {}), seen = new Map<number, Footprint[]>()
@@ -64,6 +82,8 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
 
   // ---------------------------------------------------------------- Transistoren
   const fets = c.parts.filter(f => isFet(c, f) && c.nets(f).length === 3).map(f => ({ f, ...fetNets(c, f), p: fetChannel(c, f) === 'P' })).filter(q => q.d && q.s && q.g && q.d !== q.s) as { f: Footprint; g: number; d: number; s: number; p: boolean }[]
+  // Zwei MOSFETs in einem Gehäuse, Pins S1 G1 D1 und S2 G2 D2. Welcher Kanal es ist, sagt der Typ, sonst nur eine Source an Masse
+  for (const f of c.parts) if (/^(Q|T|U)$/.test(prefix(f)) && c.nets(f).length > 3) for (const k of ['1', '2']) { const pin = (x: string) => c.nets(f).filter(n => role(f, n).some(r => r === x + k)), g = pin('G'), d = pin('D'), src = pin('S'); if (g.length !== 1 || d.length !== 1 || src.length !== 1 || d[0] === src[0]) continue; const ch = fetChannel(c, f) ?? (low(src[0]) ? 'N' : undefined); if (ch) fets.push({ f, g: g[0], d: d[0], s: src[0], p: ch === 'P' }) }
   const legs: Leg[] = [], mids = new Set([...fets.map(q => q.d), ...fets.map(q => q.s)])
   for (const m of mids) {
     if (c.gnd(m)) continue
@@ -72,12 +92,15 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
       const u = ups.filter(q => (q.p ? q.s : q.d) === T), l = los.filter(q => q.s === B)
       if (T === B || low(T) || !(low(B) || c.minus(B) || buffered(B)) || !buffered(T) && !((c.v(T) ?? 0) > 0) || u.every(x => l.every(y => x.g === y.g)) && !u.some(x => x.p)) continue
       // Zwei Schalter in Reihe unter einer Last sind keine Brücke: Die Mitte einer Brücke geht irgendwohin
-      const goes = at(m).some(f => !fets.some(q => q.f === f) && (isPlug(f) || /^(L|T|TR|DR)$/.test(prefix(f)))); if (!goes || legs.some(x => x.mid === m)) continue
+      const goes = at(m).some(f => !fets.some(q => q.f === f) && (isPlug(f) || /^(L|T|TR|DR)$/.test(prefix(f)) || two(f) && LOAD_PART.test(prefix(f)))); if (!goes || legs.some(x => x.mid === m)) continue
       const co = coils(m), o = co.length === 1 ? far(co[0], m)[0] : undefined
       legs.push({ top: T, mid: m, bot: B, ups: u.map(q => q.f), los: l.map(q => q.f), out: o && !c.gnd(o) ? o : m, ...(o && !c.gnd(o) ? { coil: co[0] } : {}) })
     }
   }
   const inLeg = (f: Footprint) => legs.some(l => l.ups.includes(f) || l.los.includes(f))
+
+  const rects: Stages['rects'] = c.parts.filter(f => /^(BR|D|CR|DB|GL)$/.test(prefix(f)) && c.nets(f).length >= 3).flatMap(f => { const l = c.nets(f), pin = (re: RegExp) => l.filter(n => role(f, n).some(r => re.test(r))), plus = pin(/^(\+|V?\+|DC\+|PLUS)$/)[0], ac = pin(/^(~|AC)\/?\d?$/); return plus !== undefined && ac.length ? [{ f, ac, plus }] : [] })
+  const leds: Stages['leds'] = [], arrays: LowSwitch[] = [], roleOf = (n: number) => { const k = (board.nets[n] ?? '').replace(/^\//, ''); return (board.plugs?.[k] ?? board.plugs?.['/' + k])?.role }
 
   // ---------------------------------------------------------------- Übertrager mit Schaltern
   const trafos: Trafo[] = [], opaque: Opaque[] = []
@@ -109,17 +132,39 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
   const free = legs.filter(l => !trafos.some(t => t.legs?.includes(l)))
 
   // ---------------------------------------------------------------- Brücken mit Ausgang an Klemmen, sonst Abwärtswandler aus Einzelteilen
-  const toPlug = free.filter(l => plugs(l.out).length), bucks = free.filter(l => !toPlug.includes(l) && l.coil), bridges: Bridge[] = []
-  const linked = (a: Leg, b: Leg) => plugs(a.out).some(f => c.nets(f).includes(b.out)) || at(a.out).some(f => /^(C|R)$/.test(prefix(f)) && two(f) && far(f, a.out)[0] === b.out)
+  /** Halbbrücke mit Drossel, deren Ausgang eine bekannte kleinere Gleichspannung oder einen Elko ab 4,7 µF nach Masse hat, ist ein Abwärtswandler und kein Verstärker */
+  const isBuck = (l: Leg) => { if (!l.coil || !low(l.bot)) return false; const vo = c.volts.get(l.out)?.nom, vi = c.volts.get(l.top)?.nom; return vo !== undefined && vo > 0 && (vi === undefined || vo < 0.95 * vi) || at(l.out).some(f => /^(C|EC|CE)$/.test(prefix(f)) && (faradOf(f) ?? 0) >= 4.6e-6 && far(f, l.out).some(c.gnd)) }
+  // Liegt die Speisung am Drosselende und an der oberen Schiene keine, arbeitet dieselbe Schaltung aufwärts
+  const up = free.filter(l => { const vo = c.volts.get(l.out)?.nom, vt = c.volts.get(l.top)?.nom; return !!l.coil && low(l.bot) && plugs(l.out).length > 0 && buffered(l.top) && vo !== undefined && vt !== undefined && vt > 1.05 * vo && !plugs(l.top).some(f => board.plugs?.[`#${f.ref}`]?.role === 'quelle') && roleOf(l.top) !== 'quelle' && (roleOf(l.out) === 'quelle' || !plugs(l.top).length) })
+  const toPlug = free.filter(l => !up.includes(l) && plugs(l.out).length && !isBuck(l)), bucks = free.filter(l => !up.includes(l) && !toPlug.includes(l) && l.coil), bridges: Bridge[] = []
+  // Zusammen gehören Zweige nur mit Beleg: gemeinsamer Stecker, Filter oder Entstörglied dazwischen, einzelne Lötfahnen ohne eigene Masse
+  const lone = (n: number) => plugs(n).every(f => c.nets(f).length === 1)
+  const linked = (a: Leg, b: Leg) => plugs(a.out).some(f => c.nets(f).includes(b.out)) || lone(a.out) && lone(b.out) || at(a.out).some(f => /^(C|R)$/.test(prefix(f)) && two(f) && far(f, a.out)[0] === b.out)
   const rest = [...toPlug]
   while (rest.length) {
     const a = rest.shift()!, same = rest.filter(b => b.top === a.top && !!b.coil === !!a.coil), take = (l: Leg[], kind: Bridge['kind']) => { for (const x of l) if (x !== a) rest.splice(rest.indexOf(x), 1); bridges.push({ kind, legs: [a, ...l.filter(x => x !== a)], top: a.top, bot: a.bot, filter: !!a.coil }) }
-    const pair = same.find(b => linked(a, b)), three = !a.coil && same.length === 2 && !same.some(b => rest.some(x => x !== b && !same.includes(x) && linked(b, x)))
-    if (three) take(same, 'dreh'); else if (pair) take([pair], 'voll'); else if (same.length === 1) take(same, 'voll'); else take([], 'halb')
+    const group = [a]; for (const x of group) for (const b of same) if (!group.includes(b) && linked(x, b)) group.push(b)
+    const pair = group.find(b => b !== a && linked(a, b))
+    if (!a.coil && group.length === 3) take(group.slice(1), 'dreh'); else if (pair) take([pair], 'voll'); else take([], 'halb')
   }
 
   // ---------------------------------------------------------------- Regler, Netzteile, Lader
   const regs: Reg[] = [], chargers: Charger[] = [], ics: IcStage[] = []
+  for (const l of up) regs.push({ kind: 'aufwärts', f: l.los[0], inp: l.out, out: l.top, sw: l.mid, coil: l.coil!, diode: l.ups[0], shunts: ground(l.bot)?.via ?? [], low: l.bot, v: c.volts.get(l.top)?.nom, text: typ(l.los[0]) })
+  // Ein Transistor, eine Drossel und eine Diode an einem Knoten: Die Lage der Diode sagt, ob auf- oder abwärts gewandelt wird
+  const diodesAt = (n: number) => at(n).filter(f => /^(D|CR)$/.test(prefix(f)) && !/TVS|ZENER|LED/i.test(`${f.value} ${f.lib}`) && c.nets(f).length === 2).map(f => ({ f, ...diodeNetsOf(c.board, f) }))
+  for (const m of mids) {
+    if (c.gnd(m) || at(m).some(f => /^(C|EC|CE)$/.test(prefix(f)) && (faradOf(f) ?? 0) >= 0.9e-7 && far(f, m).some(low)) || legs.some(l => l.mid === m)) continue
+    const co = coils(m).filter(f => !trafos.some(t => t.f === f)); if (!co.length) continue
+    const lo = fets.filter(q => !q.p && q.d === m && low(q.s)), hi = fets.filter(q => (q.p ? q.d : q.s) === m && !low(q.p ? q.s : q.d)), ds = diodesAt(m)
+    if (!lo.length && !hi.length) continue
+    const n = far(co[0], m)[0], boost = ds.find(d => d.a === m && d.k !== n && !c.gnd(d.k) && buffered(d.k)), free = ds.find(d => d.k === m && low(d.a))
+    // Freilaufdiode zurück zur eigenen Schiene: eine geschaltete Spule, kein Wandler
+    if (lo.length && !hi.length && co.length === 1 && ds.some(d => d.a === m && d.k === n)) continue
+    if (lo.length && !hi.length && co.length === 1 && boost) regs.push({ kind: 'aufwärts', f: lo[0].f, inp: n, out: boost.k, sw: m, coil: co[0], diode: boost.f, shunts: ground(lo[0].s)?.via ?? [], low: lo[0].s, ...(c.volts.get(boost.k) ? { v: c.volts.get(boost.k)!.nom } : {}), text: typ(lo[0].f) })
+    else if (hi.length && !lo.length && co.length === 1 && free) regs.push({ kind: 'abwärts', f: hi[0].f, inp: hi[0].p ? hi[0].s : hi[0].d, out: n, sw: m, coil: co[0], diode: free.f, ...(c.volts.get(n) ? { v: c.volts.get(n)!.nom } : {}), text: typ(hi[0].f) })
+    else opaque.push({ f: (lo[0] ?? hi[0]).f, why: `Transistor und Drossel ${co[0].ref} an einem Schaltknoten, Art des Wandlers nicht erkannt`, nets: [lo.length ? n : hi[0].p ? hi[0].s : hi[0].d, m] })
+  }
   for (const f of c.parts) {
     const p = prefix(f), t = text(f); if (isPlug(f) || /^(R|C|L|D|Q|F|FB|FU|TP|H|LED|Y|SW|S|K|JP|RT|RV|FID)$/.test(p) || trafos.some(x => x.f === f)) continue
     const nets = c.nets(f), by = (re: RegExp) => [...new Set(f.pads.filter(q => q.net && isPin(q) && re.test(c.roles(f).get(q.num) ?? '')).map(q => q.net))], d = c.data(f)
@@ -133,6 +178,19 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
     if (d?.cls === 'psu' || /^(PS|PSU)$/.test(p) && by(/^(AC|L|N|AC\/[LN])/).length === 2) {
       const ac = by(/^AC\/?[LN12]?$|^AC\/?\(?[LN]\)?$|^[LN]$/), o = by(/^(\+V?O(UT)?|\+V|V\+|VO\+?|VOUT\+?|\+)$/)[0], r = by(/^(-V?O(UT)?|-V|V-|COM|GND|-)$/)[0]
       if (ac.length === 2 && o) { regs.push({ kind: 'netzteil', f, inp: ac[0], inp2: ac[1], out: o, ret: r, v: c.v(o), text: typ(f), ...(psuWatts(t) && c.v(o) ? { max: psuWatts(t)! / c.v(o)! } : {}) }); continue }
+    }
+    // Invertierender Wandler: Der Masseanschluss des Schaltreglers liegt auf der negativen Ausgangsschiene
+    const vee = nets.find(n => (c.volts.get(n)?.nom ?? 0) < 0 && role(f, n).some(r => /^(GND\w*|VSS|PGND)$/.test(r))), vin0 = by(/^\+?P?VIN\d?$|^IN$|^VCC$/)[0], sw0 = by(/^(SW|OUT|PH|LX|VSW|OUTPUT)\d?$/).find(n => coils(n).length)
+    if (vee !== undefined && vin0 !== undefined && sw0 !== undefined && dcdcOf(t)) { regs.push({ kind: 'aufab', f, inp: vin0, out: vee, sw: sw0, coil: coils(sw0)[0], v: c.volts.get(vee)!.nom, text: typ(f) }); continue }
+    if (CHARGE_INV.test(t)) { const i = by(/^(V\+|\+V|V?IN|VCC|VDD)$/)[0], o = by(/^V?OUT$/)[0]; if (i !== undefined && o !== undefined && !c.gnd(o)) { regs.push({ kind: 'ladungspumpe', f, inp: i, out: o, v: c.volts.get(o)?.nom ?? -(c.v(i) ?? 0), text: typ(f) }); continue } }
+    if (LOW_ARRAY.test(t)) { const g0 = by(/^(GND|E|COM_E|PGND)$/).find(c.gnd) ?? nets.find(c.gnd); if (g0 !== undefined) for (const n of by(/^(OUT|O|\d?C|DRAIN)\d*$/)) if (!c.gnd(n) && !((c.v(n) ?? 0) > 0)) arrays.push({ net: n, f: [f], ret: g0 }); continue }
+    // Konstantstromquelle für Leuchtdioden: Die Kette liegt zwischen der Schiene (meist hinter dem Messwiderstand) und der Drossel am Schaltausgang
+    if (LED_DRIVER.test(t)) {
+      const vin = by(/^P?V(IN|CC|DD)\d?$|^IN$/)[0], out = by(/^(SW|LX|LED\w*|DRAIN|OUT|IOUT|D)\d?$/)[0]
+      if (vin !== undefined && out !== undefined) {
+        const coil = coils(out)[0], end = coil ? far(coil, out)[0] : out, plug = plugs(end).find(q => c.nets(q).some(x => x !== end && !c.gnd(x))), other = plug && c.nets(plug).find(x => x !== end && !c.gnd(x))
+        if (other !== undefined) { leds.push({ f, nets: [other, end], inp: vin, ...(coil ? { coil } : {}) }); continue }
+      }
     }
     const g = regulatorNets(board, f, c.gnd, c.roles(f)), row = regRow(t)
     if (g?.inp && g.out && g.inp !== g.out) {
@@ -151,7 +209,8 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
       const outs = nets.filter(n => !c.gnd(n) && role(f, n).some(r => OUT.test(r) && !supply(r))).map(n => { if (plugs(n).length) return { n, pin: n, coil: undefined as Footprint | undefined }; const l = at(n).filter(q => q !== f && two(q) && (/^(L|FB|DR|F)$/.test(prefix(q)) || /^(C|EC|CE)$/.test(prefix(q)) && (faradOf(q) ?? 0) >= 4.7e-5) && plugs(far(q, n)[0]).length)[0]; return l ? { n: far(l, n)[0], pin: n, coil: l } : undefined }).filter((x): x is NonNullable<typeof x> => !!x)
       const pairs: IcStage['pairs'] = [], left = outs.filter((x, i, a) => a.findIndex(y => y.n === x.n) === i)
       while (left.length) { const a = left.shift()!, k = left.findIndex(b => plugs(a.n).some(q => c.nets(q).includes(b.n) && c.nets(q).filter(n => outs.some(o => o.n === n)).length <= 2 || c.nets(q).indexOf(b.n) === c.nets(q).indexOf(a.n) + 1)), b = k < 0 ? undefined : left.splice(k, 1)[0]; pairs.push({ kind: pow[1], outs: [a, ...(b ? [b] : [])].map(x => x.n), pins: [a, ...(b ? [b] : [])].map(x => x.pin), coils: [a, b].flatMap(x => x?.coil ? [x.coil] : []) }) }
-      if (inp && pairs.length) { ics.push({ f, inp, pairs, name: typ(f) }); continue }
+      const neg = nets.filter(n => (c.volts.get(n)?.nom ?? 0) < 0).sort((a, b) => role(f, b).length - role(f, a).length)[0], loose = nets.filter(n => !c.gnd(n) && role(f, n).some(r => OUT.test(r) && !supply(r) && !/^(V[+-]|VS[+-]?|VEE|VM\w*|VO?REF)$/.test(r)) && !pairs.some(q => q.pins.includes(n) || q.outs.includes(n)) && n !== inp && n !== neg)
+      if (inp && pairs.length) { ics.push({ f, inp, pairs, name: typ(f), loose, ...(neg !== undefined ? { neg } : {}), ...(LINEAR_AMP.test(t) ? { ab: true as const } : {}) }); continue }
       if (inp && !pairs.length && pow[1] === 'motor' && nets.some(n => plugs(n).length && !c.gnd(n) && n !== inp)) { opaque.push({ f, why: 'Leistungsbaustein, dessen Ausgänge sich nicht zuordnen lassen', nets }); continue }
     }
     // Ein- und Ausgang, aber kein bekannter Regler: Der Leistungsbaum fragt nach der Leistung
@@ -160,11 +219,20 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
   }
 
   // ---------------------------------------------------------------- geschaltete Ausgänge: Last zwischen einer Schiene und dem Transistor nach Masse
-  const lows: LowSwitch[] = [], busy = new Set([...trafos.flatMap(t => t.fets), ...legs.flatMap(l => [...l.ups, ...l.los])]), regSw = new Set(regs.flatMap(r => r.sw ? [r.sw] : []))
+  // Endstufe Klasse AB aus Einzeltransistoren: oben ein Emitterfolger an der positiven, unten einer an der negativen Schiene oder Masse, dazwischen die Klemme
+  const bip = c.parts.filter(f => /^(Q|T)$/.test(prefix(f)) && c.nets(f).length === 3).map(f => { const l = c.nets(f), pin = (re: RegExp) => l.find(n => role(f, n).some(r => re.test(r))); return { f, c: pin(/^(C|COLLECTOR|D|DRAIN)$/), e: pin(/^(E|EMITTER|S|SOURCE)$/), b: pin(/^(B|BASE|G|GATE)$/) } }).filter((q): q is { f: Footprint; c: number; e: number; b: number } => !!q.c && !!q.e && !!q.b)
+  const outsOf = (e: number) => [{ n: e, r: [] as Footprint[] }, ...at(e).filter(f => /^R/.test(prefix(f)) && two(f) && (ohmOf(f) ?? 9) <= 2).map(f => ({ n: far(f, e)[0], r: [f] }))].filter(x => !c.gnd(x.n))
+  for (const a of bip) if ((c.volts.get(a.c)?.nom ?? 0) > 0 && !legs.some(l => l.ups.includes(a.f))) for (const z of bip) {
+    if (z === a || a.b === z.b && a.c === z.c || !((c.volts.get(z.c)?.nom ?? 1) < 0 || low(z.c)) || ics.some(x => x.push?.up === a.f || x.push?.lo === z.f)) continue
+    const hit = outsOf(a.e).flatMap(x => outsOf(z.e).filter(y => y.n === x.n).map(y => ({ n: x.n, ru: x.r, rl: y.r })))[0]; if (!hit) continue
+    const co = plugs(hit.n).length ? undefined : at(hit.n).find(q => two(q) && (/^(L|FB|F|R)$/.test(prefix(q)) || /^(C|EC|CE)$/.test(prefix(q)) && (faradOf(q) ?? 0) >= 4.7e-5) && plugs(far(q, hit.n)[0]).length), out = co ? far(co, hit.n)[0] : hit.n; if (!plugs(out).length || c.gnd(out)) continue
+    ics.push({ f: a.f, inp: a.c, pairs: [{ kind: 'ton', outs: [out], pins: [hit.n], coils: co ? [co] : [] }], name: `Endstufe ${a.f.ref}, ${z.f.ref}`, loose: [], ab: true, ...(c.gnd(z.c) || low(z.c) ? {} : { neg: z.c }), push: { up: a.f, lo: z.f, ups: hit.ru, los: hit.rl, upNet: a.e, loNet: z.e } })
+  }
+  const lows: LowSwitch[] = [...arrays], busy = new Set([...trafos.flatMap(t => t.fets), ...legs.flatMap(l => [...l.ups, ...l.los]), ...regs.map(r => r.f), ...ics.flatMap(x => x.push ? [x.push.up, x.push.lo] : []), ...opaque.map(x => x.f)]), regSw = new Set(regs.flatMap(r => r.sw ? [r.sw] : []))
   const sink = (f: Footprint, d: number, s: number) => { const g = ground(s); if (!g || c.gnd(d) || regSw.has(d)) return; const old = lows.find(l => l.net === d); if (old) old.f.push(f); else lows.push({ net: d, f: [f], ret: g.net }) }
   for (const q of fets) if (!busy.has(q.f) && !q.p && !low(q.d) && low(q.s)) sink(q.f, q.d, q.s)
   for (const f of c.parts) if (/^(Q|T)$/.test(prefix(f)) && !isFet(c, f)) { const n = c.nets(f), k = n.find(x => role(f, x).some(r => /^C\d?$|COLLECTOR/.test(r))), e = n.find(x => role(f, x).some(r => /^E\d?$|EMITTER/.test(r))); if (k && e && low(e) && !low(k)) sink(f, k, e) }
-  return { c, regs, bridges, bucks, trafos, ics, lows, chargers, opaque, at, role, low, ground, typ, isPlug, plugs, text, supply }
+  return { c, regs, bridges, bucks, trafos, ics, lows, chargers, opaque, leds, rects, arrays, inner: free.filter(l => !up.includes(l) && !toPlug.includes(l) && !bucks.includes(l)), at, role, low, ground, typ, isPlug, plugs, text, supply }
 }
 /** Nennleistung eines Printnetzteils aus der Typenbezeichnung (IRM-05-5 = 5 W, HLK-PM01 = 3 W, HLK-5M05 = 5 W) */
 function psuWatts(t: string): number | undefined { const m = /IRM-?(\d\d)/.exec(t) ?? /HLK-?(\d+)M/.exec(t); return m ? +m[1] : /HLK-?PM/.test(t) ? 3 : undefined }

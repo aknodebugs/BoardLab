@@ -3,6 +3,7 @@
 import { nominalOf } from '../design/netVolts'
 import type { Board } from '../model'
 import { plugRows, plugSay, readPlugText, setPlug, type PlugRow } from './plugs'
+import { ampConflicts } from './treeUse'
 import { ampSay, powerTree, wattSay, type PowerTree, type TreeNode } from './tree'
 
 const clean = (n: string) => n.replace(/^\//, ''), de = (v: number) => String(+v.toPrecision(3)).replace('.', ',')
@@ -10,23 +11,49 @@ const nameOf = (b: Board, r: PlugRow) => `${r.refs.join('+')} (${r.nets.map(n =>
 
 /** Schlüssel: Stecker (J1), Pin (J1.2), Netz (VIN), Schiene („=3V3") oder das Teil einer Rückfrage (T1) */
 export function applyPlugs(board: Board, said: Record<string, string>): Board {
-  let b: Board = { ...board, plugs: board.plugs ?? {} }; const rows = plugRows(board), asks = powerTree(b).questions
+  let b: Board = { ...board, plugs: board.plugs ?? {} }; const asks = powerTree(b).questions
   for (const [key, text] of Object.entries(said)) {
-    const v = readPlugText(text); if (!v) throw new Error(`connectors: „${text}" bei ${key} ist nicht lesbar. Beispiele: "12 V, 160 A", "10-14,4 V", "8 Ohm", "30 W", "nichts".`)
-    if (key.startsWith('=')) { const n = b.nets.find(x => clean(x) === clean(key.slice(1))); if (!n || v.input.amps === undefined) throw new Error(`connectors: ${key} braucht ein vorhandenes Netz und Ampere.`); b = setPlug(b, '=' + n, { amps: v.input.amps }); continue }
-    const part = asks.find(q => q.key === `#${key.replace(/^#/, '')}`); if (part) { if (v.input.watts === undefined) throw new Error(`connectors: ${key} braucht Watt. ${part.text}`); b = setPlug(b, part.key, { watts: v.input.watts }); continue }
-    const net = clean(key), [ref, pin] = key.split('.'), pad = pin ? board.footprints.find(f => f.ref === ref)?.pads.find(p => p.num === pin)?.net : undefined
-    let hit = rows.filter(r => pad !== undefined ? r.nets.includes(pad) : r.nets.some(n => clean(board.nets[n]) === net)); if (!hit.length) hit = rows.filter(r => r.refs.includes(key))
-    // Am Stecker liegen meist mehrere Netze: Volt meint die Versorgung, Ohm die Last, sonst zählt die wichtigste Zeile
-    if (hit.length > 1) { const pick = (l: PlugRow[]) => l.length ? l : undefined, live = hit.filter(r => r.role === 'quelle' || r.role === 'last'); hit = pick(live.filter(r => v.volts ? r.role === 'quelle' : v.input.ohm !== undefined ? r.role === 'last' : r.main)) ?? pick(live) ?? hit }
-    if (!hit.length) throw new Error(`connectors: ${key} ist weder ein Stecker noch ein Netz an einem Stecker. Möglich: ${rows.filter(r => r.role === 'quelle' || r.role === 'last').map(r => nameOf(board, r)).join(', ') || 'keiner erkannt'}.`)
-    if (hit.length > 1) throw new Error(`connectors: An ${key} gibt es mehrere Möglichkeiten, bitte das Netz nennen: ${hit.map(r => r.nets.map(n => clean(board.nets[n])).join('/')).join(', ')}.`)
-    const r = hit[0], n = board.nets[r.nets[0]], role = v.input.role ?? (v.volts && r.role !== 'quelle' ? 'quelle' as const : v.input.ohm !== undefined && r.role !== 'last' ? 'last' as const : r.input.role)
-    if (v.volts && r.kind === 'netz') b = setPlug(b, n, { ...v.input, volts: v.volts[1] })
-    else { b = setPlug(b, n, { ...v.input, ...(role ? { role } : {}) }); if (v.volts) b = { ...b, netVolts: { ...Object.fromEntries(Object.entries(b.netVolts ?? {}).filter(([k]) => clean(k) !== clean(n))), [n]: { min: v.volts[0], nom: nominalOf(v.volts[0], v.volts[1]), max: v.volts[1], source: 'nutzer' } } } }
+    const v = readPlugText(text), fail = (why: string): never => { throw new Error(`connectors: ${why}`) }; if (!v) throw new Error(`connectors: „${text}" bei ${key} ist nicht lesbar oder außerhalb des möglichen Bereichs. Beispiele: "12 V, 160 A", "10-14,4 V", "8 Ohm", "30 W", "nichts". Tausender ohne Punkt schreiben.`)
+    const rows = plugRows(b), names = (l: PlugRow[]) => l.map(r => r.key.startsWith('#') ? r.key.slice(1) : r.nets.map(n => clean(b.nets[n])).join('/')).join(', ')
+    if (key.startsWith('=')) { const n = b.nets.find(x => clean(x) === clean(key.slice(1))); if (!n || v.input.amps === undefined) return fail(`${key} braucht ein vorhandenes Netz und Ampere.`); b = setPlug(b, '=' + n, { amps: v.input.amps }); continue }
+    const part = asks.find(q => q.key === `#${key.replace(/^#/, '')}` && !rows.some(r => r.key === q.key)); if (part) { if (v.input.watts === undefined) return fail(`${key} braucht Watt. ${part.text}`); b = setPlug(b, part.key, { watts: v.input.watts }); continue }
+    const net = clean(key), [ref, pin] = key.replace(/^#/, '').split('.'), pad = pin ? board.footprints.find(f => f.ref === ref)?.pads.find(p => p.num === pin)?.net : undefined
+    let hit = rows.filter(r => pad !== undefined ? r.nets.includes(pad) && r.refs.includes(ref) : r.nets.some(n => clean(b.nets[n]) === net)); if (!hit.length) hit = rows.filter(r => r.refs.includes(ref))
+    if (!hit.length) return fail(`${key} ist weder ein Stecker noch ein Netz an einem Stecker. Möglich: ${rows.filter(r => r.role === 'quelle' || r.role === 'last').map(r => nameOf(b, r)).join(', ') || 'keiner erkannt'}.`)
+    // Führen mehrere Stecker dieselbe Schiene nach außen, gilt die Angabe nur für den genannten
+    const put = (r: PlugRow, q: typeof v.input) => { b = setPlug(b, r.key.startsWith('#') ? r.key : r.kind === 'schiene' && r.refs.length > 1 && clean(b.nets[r.nets[0]]) !== net ? '#' + ref : b.nets[r.nets[0]], q) }
+    const load = v.input.amps !== undefined || v.input.watts !== undefined || v.input.ohm !== undefined, want = v.input.role
+    if (want === 'masse' || want === 'signal') { if (hit.length > 1) return fail(`An ${key} gibt es mehrere Netze, bitte das Netz nennen: ${names(hit)}.`); put(hit[0], v.input); continue }
+    // An Masse ist nichts einzutragen, damit bleibt am einfachsten Stecker genau ein Netz übrig
+    const live = hit.filter(r => r.role !== 'masse'); if (!live.length) return fail(`${key} liegt an Masse, dort ist nichts einzutragen.`)
+    const src = live.filter(r => r.role === 'quelle'), out = live.filter(r => r.role === 'last'), rest = live.filter(r => r.role === 'signal'), first = (l: PlugRow[]) => l.length > 1 && l.some(r => r.main) ? l.filter(r => r.main) : l
+    // Volt meint die Versorgung, wenn der Stecker eine hat. An einer Lastzeile ist es die Nennspannung der Last und ändert die Rolle nicht.
+    // Ampere, Watt und Ohm meinen die Last; Grenze der Quelle sind sie nur, wenn der Stecker allein als Versorgung feststeht
+    const l = want === 'quelle' ? src.length ? src : first(live) : want === 'last' ? out.length ? first(out) : live : v.volts && src.length ? src : out.length ? first(out) : src.length ? src : rest
+    const pair = v.volts && src === l && l.length === 2 && l[0].volts && l[1].volts && Math.sign(l[0].volts.nom) !== Math.sign(l[1].volts.nom)
+    if (l.length > 1 && !pair) return fail(`An ${key} gibt es mehrere Möglichkeiten, bitte das Netz nennen: ${names(l)}.`)
+    for (const r of l) {
+      const n = b.nets[r.nets[0]], feed = want === 'quelle' || want !== 'last' && (r.role === 'quelle' || !!v.volts && !load && (r.key.startsWith('#') || r.title.startsWith('Klemme hinter')) || r.role === 'signal' && !!v.volts)
+      if (!feed) {
+        if (r.role === 'quelle') return fail(`${key} ist nach der Schaltung die Versorgung. Soll dort eine Last hängen, zuerst "Last" beim Netz ${names([r])} wählen und die Versorgung an einem anderen Stecker nennen.`)
+        if (!load) return fail(`${key} (${names([r])}) gilt als Ausgang: ${r.why}. Dort zählt die Last in A, W oder Ohm. Speist der Stecker die Platine, "${text.trim()} Versorgung" schreiben.`)
+        put(r, { ...v.input, ...(r.role === 'signal' || want ? { role: 'last' as const } : r.input.role ? { role: r.input.role } : {}), ...(v.volts ? { volts: v.volts[1] } : {}) }); continue
+      }
+      if (v.input.ohm !== undefined) return fail(`${key} ist nach der Schaltung die Versorgung, Ohm gibt es nur an einer Last.`)
+      const bridge = b.footprints.some(f => f.pads.length >= 4 && /^(BR|D|CR)\d/.test(f.ref) && f.pads.some(p => p.net === r.nets[0]))
+      if (v.ac && r.kind !== 'netz' && !bridge) return fail(`${key}: Wechselspannung an ${names([r])}, dort hängt aber kein Gleichrichter. Bitte die Gleichspannung an diesem Netz nennen.`)
+      const lim = { ...(v.input.amps !== undefined ? { amps: v.input.amps } : r.input.amps !== undefined ? { amps: r.input.amps } : {}), ...(v.input.watts !== undefined ? { watts: v.input.watts } : r.input.watts !== undefined ? { watts: r.input.watts } : {}) }
+      if (r.kind === 'netz' || r.kind === 'wechsel') { b = setPlug(b, n, { ...lim, volts: v.volts ? v.volts[1] : r.input.volts, role: 'quelle' }); continue }
+      b = setPlug(b, n, { ...lim, role: 'quelle' })
+      // Mehrere Klemmen an dieser Schiene: Der genannte Stecker speist
+      const plug = b.footprints.find(f => f.ref === ref); if (plug && plugRows(b).some(x => x.nets[0] === r.nets[0] && x.key.startsWith('#')) || r.key.startsWith('#')) b = setPlug(b, '#' + (plug?.ref ?? r.refs[0]), { role: 'quelle' })
+      if (v.volts) { const minus = (r.volts?.nom ?? 1) < 0 && v.volts[0] > 0, [lo, hi] = minus ? [-v.volts[1], -v.volts[0]] : v.volts; b = { ...b, netVolts: { ...Object.fromEntries(Object.entries(b.netVolts ?? {}).filter(([k]) => clean(k) !== clean(n))), [n]: { min: lo, nom: minus ? -nominalOf(-hi, -lo) : nominalOf(lo, hi), max: hi, source: 'nutzer' } } } }
+    }
   }
-  return b
+  return Object.keys(b.plugs ?? {}).length ? b : confirmPlugs(b)
 }
+/** Was BoardLab an den Steckern erkannt hat, als Eingabe übernehmen: Erst damit rechnen Wärme, Ströme und Prüfungen aus dem Leistungsbaum */
+export const confirmPlugs = (b: Board): Board => plugRows(b).filter(r => r.role === 'quelle' && r.volts).reduce((x, r) => setPlug(x, b.nets[r.nets[0]], { ...r.input, role: 'quelle' }), b)
 
 const line = (n: TreeNode, d: number): string => `${'  '.repeat(d)}${n.title}${n.refs.length && n.kind === 'stufe' && !n.refs.some(r => n.title.includes(r)) ? ` [${n.refs.slice(0, 4).join(', ')}${n.refs.length > 4 ? ' …' : ''}]` : ''}: ${n.trust === 'fehlt' && !n.amps ? n.from : `${n.volts ? `${de(n.volts)} V, ` : ''}${n.least ? 'mindestens ' : ''}${ampSay(n.amps)}${n.hi > n.lo * 1.02 ? ` (${ampSay(n.lo)} bis ${ampSay(n.hi)})` : ''}${n.eff && n.eff > n.amps * 1.05 ? `, effektiv ${ampSay(n.eff)}` : ''}, ${wattSay(n.watts)}${n.loss !== undefined && n.loss > 0.001 ? `, davon ${wattSay(n.loss)} Verlust` : ''} – ${n.from}`}`
 /** Baum als eingerückte Zeilen; Zweige unter 0,5 % der Quelle entfallen */
@@ -35,11 +62,13 @@ export function treeText(t: PowerTree, max = 60): string[] {
   const walk = (n: TreeNode, d: number, top: number) => { if (d && !n.least && n.watts < top * 0.005) { cut++; return } if (out.length >= max) { cut++; return } out.push(line(n, d)); if (n.kind !== 'rest') n.children.forEach(c => walk(c, d + 1, top)) }
   for (const s of t.sources) walk(s, 0, s.watts); if (cut) out.push(`(${cut} kleine Zweige nicht aufgeführt)`); return out
 }
-export const treeReport = (b: Board, t: PowerTree) => ({
+export const treeReport = (b: Board, t: PowerTree) => { const minor = t.questions.filter(q => q.minor), clash = ampConflicts(b); return ({
   ...(t.sources.length ? { power_tree: treeText(t) } : {}),
   ...(t.balance ? { balance_w: { input: +t.balance.input.toPrecision(4), loads: +t.balance.output.toPrecision(4), loss: +t.balance.loss.toPrecision(4) } } : {}),
   connectors: t.rows.filter(r => r.role === 'quelle' || r.role === 'last').map(r => `${nameOf(b, r)}: ${r.role === 'quelle' ? 'Versorgung' : 'Last'}, ${plugSay(r)}${r.from ? ` (wie ${clean(r.from)})` : ''}. ${r.why}.`),
-  ...(t.questions.length ? { ask_user: t.questions.map(q => `${q.text} (${q.key.replace(/^#/, '')}: ${q.units.map(u => ({ volts: 'V', ohm: 'Ohm', watts: 'W', amps: 'A' })[u]).join(' oder ')})`) } : {}),
+  ...(t.questions.length > minor.length ? { ask_user: t.questions.filter(q => !q.minor).map(q => `${q.text} (${q.key.replace(/^#/, '')}: ${q.units.map(u => ({ volts: 'V', ohm: 'Ohm', watts: 'W', amps: 'A' })[u]).join(' oder ')})`) } : {}),
   ...(t.unset.length ? { not_specified: `Ohne Angabe, Ströme davor sind Mindestwerte: ${t.unset.map(r => nameOf(b, r)).join(', ')}. "nichts" eintragen, wenn dort nichts hängt.` } : {}),
-  ...(t.notes.length ? { hints: t.notes } : {})
-})
+  ...(minor.length ? { unknown_parts: `Strom nicht bekannt, die Ströme davor sind Mindestwerte: ${minor.slice(0, 12).map(q => q.key.slice(1)).join(', ')}${minor.length > 12 ? ` und ${minor.length - 12} weitere` : ''}. Als "${minor[0].key.slice(1)}": "0,5 W" eintragbar.` } : {}),
+  ...(t.notes.length || clash.length ? { hints: [...t.notes, ...clash] } : {}),
+  ...(t.ready ? { not_included: 'Einschaltstrom (Laden der Kondensatoren, Anlauf von Motoren) ist nicht gerechnet: Sicherung und Schalter dafür getrennt prüfen.' } : {})
+}) }

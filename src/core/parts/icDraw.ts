@@ -26,9 +26,11 @@ const TYPES: [RegExp, number, number, number, number, string][] = [
   [/MAX1704|DW01|FS312/, 0.01, 0.1, 0.01, 0.01, 'Akkuwächter'],
   [/LIS2|LIS3|MPU\d|BM[EPI]\d|SHT\d|TMP\d/, 0.3, 3, 0.02, 0.02, 'Sensor'],
   [/MAX318\d\d|ADS\d{3}|MCP3\d|HX711/, 1.5, 15, 0.03, 0.03, 'Wandlerbaustein'],
+  [/SX12[67]\d|LLCC68|RFM9\d/, 10, 130, 0.02, 0.02, 'Funkbaustein'],
+  [/PCM(51|17|18|42)\d\d|CS4[23]\d\d|ES8\d{3}|WM8\d{3}|AK4[45]\d\d/, 25, 60, 0.05, 0.05, 'Audiowandler'],
   [/ATM90/, 13, 20, 0.05, 0.02, 'Energiezähler'],
   [/PE42\d\d|SKY13\d|BGS\d/, 0.02, 0.2, 0, 0, 'HF-Schalter'],
-  [/MAX-M\d|NEO-\d|L76|L86/, 25, 70, 0.05, 0.02, 'Satellitenempfänger'],
+  [/MAX-M\d|NEO-\d|(?<![A-Z])L[78]6[A-Z]?(?!\d)/, 25, 70, 0.05, 0.02, 'Satellitenempfänger'],
   [/PC8[1-4]7|EL8[1-4]7|EL357|LTV-?(8[1-4]7|357)|TLP(18[1-5]|29\d|52[1-4]|62\d|78\d)(?!\d)|4N[23]\d|CNY17/, 5, 50, 0.01, 0.05, 'Optokoppler'],
   [SMALL_OP, 2, 10, 0.16, 0.08, 'Operationsverstärker']
 ]

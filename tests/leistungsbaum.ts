@@ -6,8 +6,9 @@ import type { Board, Footprint } from '../src/core/model'
 import { plugRows, readPlugText, setPlug, type PlugInput } from '../src/core/current/plugs'
 import { applyPlugs, treeReport } from '../src/core/current/plugAsk'
 import { powerTree, type PowerTree } from '../src/core/current/tree'
-import { plugFlow, plugPowers, treeAmps } from '../src/core/current/treeUse'
+import { ampConflicts, plugFlow, plugPowers, treeAmps } from '../src/core/current/treeUse'
 import { autoPowers, unproven } from '../src/core/thermal/autoPower'
+import { rulesOf } from '../src/core/rules'
 import { cleanExtras } from '../src/core/edit/projectExtras'
 
 let fails = 0
@@ -163,11 +164,72 @@ console.log('Von der Quelle zur Last, Widersprüche')
   const b = make([...chain.slice(0, -2), ['J2', 'Signal', K2, { 1: '3V3', 2: 'GND' }]], {}, { '3V3': { amps: 3 } }); ok(powerTree(b).notes.some(n => /U2.*Grenze/.test(n)), 'Regler über seiner Grenze: Hinweis')
 }
 
+// ---------------------------------------------------------------- Unbekannte Wege, Eingaben, Stufen aus Einzelteilen
+console.log('Unbekannter Lastweg macht den Strom zum Mindestwert')
+const res = (ref: string, a: string, b: string, v: string, lib = R): Spec => [ref, v, lib, { 1: a, 2: b }], dio = (ref: string, v: string, a: string, k: string, lib = D): Spec => [ref, v, lib, { A: a, K: k }], coil = (ref: string, a: string, b: string): Spec => [ref, '47uH', L, { 1: a, 2: b }]
+const mcu: Spec[] = [['U8', 'LM7805', Q, { VIN: '+12V', GND: 'GND', VOUT: '+5V' }], cap('C8', '+5V'), ['U9', 'STM32F103', SO8, { VDD: '+5V', GND: 'GND', PA1: 'G1' }]], RELAY = 'Relay_THT:Relay_SPDT', head = (n = '+12V'): Spec[] => [j2('J1', n), cap('C1', n, 'GND', '470uF')]
+const run = (list: Spec[], say: Record<string, string> = {}, volts: Record<string, number> = {}) => { const b = applyPlugs(make(list, volts), say), t = powerTree(b); return { b, t, f: (n: string) => flow(b, t, n), p: (ref: string) => autos(b).find(a => a.ref === ref), all: [...t.notes, ...t.questions.map(q => q.text)].join(' | ') } }
+const relay: Spec[] = [...head(), ['K1', 'G5LE-1 DC12', RELAY, { A1: '+12V', A2: 'KC', COM: '+12V', NO: 'OUT1' }], fet('Q1', 'G1', 'KC', 'GND', '2N7002'), j2('J2', 'OUT1'), ...mcu]
+for (const [name, list] of [
+  ['Relaiskontakt', relay], ['Leistungsschalter zur Plusseite', [...head(), ['U1', 'BTS50085-1TMA', SO8, { VBB: '+12V', IN: 'IN1', OUT: 'OUT1', GND: 'GND' }], j2('J2', 'OUT1'), ...mcu]], ['fremder Baustein mit Ausgang', [...head(), ['U1', 'XQ4711', SO8, { VS: '+12V', IN: 'IN1', OUT: 'OUT1', GND: 'GND' }], j2('J2', 'OUT1'), ...mcu]],
+  ['Transistorfeld mit Ventil', [...head(), ['U1', 'ULN2803A', SO8, { '1B': 'G1', '1C': 'O1', COM: '+12V', GND: 'GND' }], j2('J2', '+12V', 'O1'), ...mcu]], ['Doppeltransistor', [...head(), ['Q1', 'IRF7313', SO8, { S1: 'GND', G1: 'G1', D1: 'O1', S2: 'GND', G2: 'G2', D2: 'O2' }], j2('J2', '+12V', 'O1'), ...mcu]],
+  ['Leuchtdioden mit 4,7 Ω', [...head(), res('R1', '+12V', 'LA', '4R7'), ['D1', 'XPE2 LED', 'LED_SMD:LED_3535', { A: 'LA', K: 'L2' }], ['D2', 'XPE2 LED', 'LED_SMD:LED_3535', { A: 'L2', K: 'GND' }], ...mcu]], ['Motor ohne Nennwert', [...head(), ['M1', 'Pumpe', 'Eigene:Pumpe', { 1: '+12V', 2: 'MD' }], fet('Q1', 'G1', 'MD', 'GND'), ...mcu]],
+  ['Emitterfolger auf Klemme', [...head(), ['Q1', 'BD139', Q, { B: 'G1', C: '+12V', E: 'OUT1' }], j2('J2', 'OUT1'), ...mcu]]
+] as [string, Spec[]][]) { const x = run(list, { J1: '12 V' }); ok(x.f('+12V')?.complete === false && x.t.sources[0].least === true && x.t.questions.length + x.t.unset.length > 0, `${name}: mindestens (${x.t.questions[0]?.text ?? `ohne Angabe: ${x.t.unset[0]?.title}`})`) }
+{
+  const x = run(relay, { J1: '12 V', J2: '10 A' }); ok(near(x.f('+12V')?.amps, 10.05, 0.01) && x.f('+12V')?.complete === true, 'mit 10 A an der Klemme fließen sie durch den Kontakt und die Schiene')
+  const m = run([...head(), ['M1', 'Pumpe 12V 3A', 'Eigene:Pumpe', { 1: '+12V', 2: 'MD' }], fet('Q1', 'G1', 'MD', 'GND'), ['HE1', 'Heizfolie 40W', 'Eigene:Folie', { 1: '+12V', 2: 'GND' }]], { J1: '12 V' }); ok(near(m.f('+12V')?.amps, 3 + 40 / 12, 0.01) && near(m.f('MD')?.amps, 3, 0.01), `Nennwerte im Text zählen: 3 A + 40 W / 12 V = 6,33 A (${z(m.f('+12V')?.amps)})`)
+  const px = run([j2('J1', '+5V'), ...Array.from({ length: 50 }, (_, i): Spec => ['LED' + (i + 1), 'WS2812B', 'LED_SMD:LED_WS2812B', { VDD: '+5V', DOUT: 'D' + (i + 1), VSS: 'GND', DIN: 'D' + i }])], { J1: '5 V' }); ok(near(px.f('+5V')?.amps, 3, 0.02), `50 Leuchtdioden mit Treiber: 50 · 60 mA = 3 A (${z(px.f('+5V')?.amps)})`)
+  const h = run([...head(), res('R1', '+12V', 'HD', '4R7 25W', 'Resistor_THT:R_Axial_Power_L25'), fet('Q1', 'G1', 'HD', 'GND', 'IRLZ44N'), ...mcu], { J1: '12 V' }); ok(near(h.f('HD')?.amps, 12 / 4.7, 0.01) && near(h.p('R1')?.w, 144 / 4.7, 0.02) && near(h.p('Q1')?.w, 2.553 ** 2 * 0.033, 0.05), `geschalteter Heizwiderstand 12 V / 4,7 Ω = 2,55 A, 30,6 W; Schalter 0,21 W (${z(h.p('R1')?.w)}, ${z(h.p('Q1')?.w)})`)
+}
+console.log('Jede Eingabe wirkt oder wird genannt')
+{
+  const fused: Spec[] = [j2('J1', 'VIN'), ['F1', '10A', 'Fuse:Fuse_1206', { 1: 'VIN', 2: '+12V' }], j2('J2', '+12V'), cap('C1', '+12V'), ...mcu], open = run(fused, { J1: '12 V' }), x = run(fused, { J1: '12 V', J2: '5 A' })
+  ok(open.t.sources.length === 1 && open.f('VIN')?.complete === false && /J2/.test(open.all), 'Klemme hinter der Sicherung: eine Einspeisung, die andere Klemme wird erfragt'); ok(near(x.f('VIN')?.amps, 5.04, 0.01), `ihre 5 A fließen durch die Sicherung (${z(x.f('VIN')?.amps)})`)
+  const same = run([j2('J1', '+12V'), j2('J2', '+12V'), cap('C1', '+12V')], { J1: '12 V', J2: '8 A' }), term = plugFlow(same.b, {}, [], {}).terms['+12V'] ?? []
+  ok(term.some(q => q.ref === 'J1' && q.role === 'source') && term.some(q => q.ref === 'J2' && q.role === 'load' && near(q.current, 8, 0.01)) && !term.some(q => q.ref === 'J2' && q.role === 'source'), 'Netzteil- und Lastklemme am selben Netz: J1 Quelle, J2 Last mit vollen 8 A')
+  const valve: Spec[] = [...head(), fet('Q1', 'G1', 'O1', 'GND', 'IRLZ44N'), j2('J2', '+12V', 'O1'), ...mcu]; for (const s of ['2 A', '24 W', '6 Ohm', '12 V 2 A']) ok(near(run(valve, { J1: '12 V', J2: s }).f('O1')?.amps, 2, 0.01), `„${s}" an der Ventilklemme ist die Last, keine Grenze der Quelle`)
+  const err = (s: Record<string, string>, l = valve) => { try { run(l, s); return '' } catch (e) { return (e as Error).message } }
+  ok(/Ausgang/.test(err({ J1: '12 V', J2: '5 V' })) && /Versorgung/.test(err({ J1: '8 Ohm' })) && /Masse/.test(err({ GND: '5 A' })) && /Gleichrichter/.test(err({ J1: '12 V AC' })), 'Mehrdeutiges wird mit Grund zurückgefragt')
+  ok(near(run([j2('J1', '+12V'), cap('C1', '+12V'), res('R1', '+12V', 'GND', '12')], { J1: '12 V' }).f('+12V')?.amps, 1, 0.01), 'auch ohne Baustein an der Schiene nimmt J1 „12 V" an')
+  const lost = run([...head('+320V'), ['T1', 'Trafo EE16', 'Eigene:EE16', { 1: '+320V', 2: 'DR', 3: 'S1', 4: 'GND2' }], ['U1', 'TNY268', SO8, { D: 'DR', S: 'GND', EN: 'EN', BP: 'BP' }], dio('D1', 'SB540', 'S1', 'VAUS'), cap('C2', 'VAUS', 'GND2'), j2('J2', 'VAUS', 'GND2')], { '+320V': '320 V', VAUS: '2 A' }); ok(/2 A wird nicht verwendet/.test(lost.all) && lost.t.sources[0]?.least === true, `ohne erkannten Weg steht die Angabe als nicht verwendet da (${lost.t.notes[0]?.slice(0, 80)} …)`)
+  const cls = (b: Board, current: number): Board => ({ ...b, rules: { ...rulesOf(b), classes: [{ ...rulesOf(b).classes[0], name: 'Leistung', nets: ['+12V', 'X'], current }] } } as unknown as Board), base = run([...head(), res('R5', '+12V', 'X', '0.01', 'Resistor_SMD:R_2512'), cap('C2', 'X'), ['U2', 'LM7805', Q, { VIN: 'X', GND: 'GND', VOUT: '+5V' }], cap('C8', '+5V'), mcu[2]], { J1: '12 V' }).b
+  ok(near(autos(cls(base, 10)).find(a => a.ref === 'R5')?.w, 1, 0.02) && ampConflicts(cls(base, 10)).some(s => /X: in der Netzklasse 10 A/.test(s)), 'Netzklasse 10 A gegen 40 mA aus dem Baum: gerechnet wird mit 10 A, der Widerspruch steht da')
+  ok(JSON.stringify(autos({ ...base, plugs: {}, netVolts: undefined } as unknown as Board)) === JSON.stringify(autoPowers({ board: { ...base, plugs: undefined, netVolts: undefined } as unknown as Board, pkgs: pkgsOf(base) })), 'ein leeres Feld ohne Angabe ändert keinen Wert')
+}
+console.log('Wandler und Brücken aus Einzelteilen')
+{
+  const up = run([...head(), coil('L1', '+12V', 'SW'), fet('Q1', 'G1', 'SW', 'CS', 'IRFB4110'), res('R1', 'CS', 'GND', '10m', 'Resistor_SMD:R_2512'), dio('D1', 'MBR20100', 'SW', '+48V', Q), cap('C2', '+48V', 'GND', '470uF'), j2('J2', '+48V')], { '+12V': '12 V', '+48V': '2 A' })
+  ok(near(up.f('+12V')?.amps, 96 / 0.86 / 12, 0.02) && near(up.f('CS')?.eff, 9.3 * Math.sqrt(0.75), 0.02) && near(up.p('R1')?.w, 8.06 ** 2 * 0.01, 0.05), `Aufwärtswandler 96 W / 0,86 / 12 V = 9,3 A, im Messwiderstand 9,3 · √0,75 = 8,06 A effektiv (${z(up.f('+12V')?.amps)}, ${z(up.f('CS')?.eff)})`)
+  const dn = run([...head('+24V'), fet('Q1', 'GH', '+24V', 'SW', 'IRLZ44N'), dio('D1', 'MBR2045', 'GND', 'SW', Q), coil('L1', 'SW', '+5V'), cap('C2', '+5V', 'GND', '470uF'), j2('J2', '+5V')], { '+24V': '24 V', '+5V': '10 A' }); ok(near(dn.f('+24V')?.amps, 50 / 0.88 / 24, 0.03) && near(dn.p('D1')?.w, 10 * 0.5 * 19 / 24, 0.12) && near(dn.p('Q1')?.w, 100 * 0.033 * 5 / 24, 0.05), `Abwärtswandler mit Diode: 2,4 A, Diode 10 A · 0,5 V · 0,79 = 4 W, Schalter 0,69 W (${z(dn.f('+24V')?.amps)}, ${z(dn.p('D1')?.w)}, ${z(dn.p('Q1')?.w)})`)
+  const sy = run([...head('+24V'), fet('Q1', 'GH', '+24V', 'SW', 'IRLZ44N'), fet('Q2', 'GL', 'SW', 'GND', 'IRLZ44N'), coil('L1', 'SW', '+5V'), cap('C2', '+5V', 'GND', '470uF'), j2('J2', '+5V')], { '+24V': '24 V', '+5V': '10 A' }); ok(near(sy.f('+24V')?.amps, 50 / 0.9 / 24, 0.02) && near(sy.f('+24V')?.eff, 10 * Math.sqrt(5 / 24), 0.02), `synchron mit Klemme am Ausgang: 2,31 A im Mittel, am Schalter 10 · √0,21 = 4,56 A effektiv (${z(sy.f('+24V')?.amps)}, ${z(sy.f('+24V')?.eff)})`)
+  const inv = run([...head(), ['U1', 'LM2596S-ADJ', Q, { VIN: '+12V', OUT: 'SW', FB: 'GND', GND: '-12V', ON: '-12V' }], coil('L1', 'SW', 'GND'), dio('D1', 'SS54', '-12V', 'SW'), cap('C2', 'GND', '-12V', '220uF'), j2('J2', '-12V')], { '+12V': '12 V', '-12V': '1 A' }); ok((inv.f('+12V')?.amps ?? 0) > 1.05 && (inv.f('+12V')?.amps ?? 0) < 1.45, `invertierend −12 V, 1 A: 12 W / 0,8 bis 0,9 / 12 V = 1,1 bis 1,25 A (${z(inv.f('+12V')?.amps)})`)
+  const hb = (pair: Spec[]): Spec[] => [...head('VM'), fet('Q1', 'G1', 'VM', 'A', 'IRLZ44N'), fet('Q2', 'G2', 'A', 'GND', 'IRLZ44N'), fet('Q3', 'G3', 'VM', 'B', 'IRLZ44N'), fet('Q4', 'G4', 'B', 'GND', 'IRLZ44N'), ...pair], two = run(hb([j2('J2', 'A'), j2('J3', 'B')]), { VM: '24 V', J2: '10 A', J3: '10 A' }), dc = run(hb([j2('J2', 'A', 'B')]), { VM: '24 V', J2: '10 A' })
+  ok(near(two.f('VM')?.amps, 20 / 0.96, 0.01), `zwei Halbbrücken an eigenen Klemmen sind zwei Lasten: 20,8 A (${z(two.f('VM')?.amps)})`); ok(near(dc.p('Q1')?.w, 100 * 0.033, 0.02) && dc.p('Q2')?.w === 0 && near(dc.p('Q2')?.basis?.hi, 3.3, 0.02), `Gleichstrommotor: zwei Transistoren leiten dauernd, 10² · 33 mΩ = 3,3 W, die anderen erst rückwärts (${z(dc.p('Q1')?.w)})`)
+  const fly = run([...head('VIN'), ['T1', 'Übertrager 10:3 Wdg.', 'Eigene:EFD20', { 1: 'VIN', 2: 'DR', 3: 'S1', 4: 'GND2' }], fet('Q1', 'G1', 'DR', 'CS', 'IRFR220'), res('R1', 'CS', 'GND', '50m', 'Resistor_SMD:R_2512'), dio('D1', 'STPS1045', 'S1', '+5V', Q), cap('C2', '+5V', 'GND2', '1000uF'), j2('J2', '+5V', 'GND2')], { VIN: '24 V', '+5V': '4 A' }), Df = 16.67 / 40.67
+  ok(near(fly.f('S1')?.amps, 4, 0.01) && near(fly.f('S1')?.eff, 4 / Math.sqrt(1 - Df), 0.02) && near(fly.f('CS')?.eff, 1.016 / Math.sqrt(Df), 0.02), `Sperrwandler: sekundär 4 A im Mittel, 4/√0,59 = 5,2 A effektiv; Fußpunkt 1,02/√0,41 = 1,59 A (${z(fly.f('S1')?.eff)}, ${z(fly.f('CS')?.eff)})`)
+  const g2 = run([j2('J1', '+24V'), cap('C1', '+24V'), j2('J3', '+12V'), cap('C3', '+12V'), fet('Q1', 'G1', 'O1', 'GND', 'IRLZ44N'), fet('Q2', 'G2', 'O2', 'GND', 'IRLZ44N'), j2('J4', '+24V', 'O1'), j2('J5', '+12V', 'O2')], { '+24V': '24 V', '+12V': '12 V', J4: '10 A', J5: '8 A' }); ok(near(g2.f('GND')?.amps, 18, 0.01), 'zwei Versorgungen mit eigenen Lasten: 18 A in der gemeinsamen Masse')
+  const orD = run([['J1', 'USB_C', 'Connector_USB:USB_C', { VBUS: 'VBUS', GND: 'GND' }], dio('D1', 'SS34', 'VBUS', '+5V'), cap('C2', '+5V'), j2('J2', '+5V')], { VBUS: '5 V', '+5V': '2 A' }); ok((orD.p('D1')?.w ?? 0) > 0.6, `Diode im Lastweg: 2 A · 0,5 V statt „sperrt" (${z(orD.p('D1')?.w)} W)`)
+  const ac = run([['J1', 'Trafo', K2, { 1: 'AC1', 2: 'AC2' }], ['BR1', 'KBU810', 'Diode_THT:Diode_Bridge_KBU', { '~': 'AC1', '~/2': 'AC2', '+': '+16V', '-': 'GND' }], cap('C1', '+16V', 'GND', '4700uF'), ['U1', 'LM7812', Q, { VIN: '+16V', GND: 'GND', VOUT: '+12V' }], cap('C2', '+12V'), j2('J2', '+12V')], { AC1: '12 V AC', '+12V': '1 A' }); ok(near(ac.f('+16V')?.amps, 1, 0.02) && near(ac.f('AC1')?.amps, 17.9 / 12 / 0.6, 0.03), `Gleichrichter: 1 A Gleichstrom, davor 17,9 W / (12 V · 0,6) = 2,5 A (${z(ac.f('AC1')?.amps)})`)
+}
+console.log('Lineare Endstufe')
+{
+  const amp35: Spec[] = [['J1', 'Netzteil', K2, { 1: '+35V', 2: 'GND', 3: '-35V' }], cap('C1', '+35V', 'GND', '1000uF'), cap('C2', 'GND', '-35V', '1000uF'), ['U1', 'LM3886TF', SO8, { 'V+': '+35V', 'V-': '-35V', OUT: 'SPK', 'IN+': 'INP', 'IN-': 'FB', MUTE: 'M', GND: 'GND' }], res('R1', 'SPK', 'FB', '22k'), res('R2', 'FB', 'GND', '1k'), j2('J2', 'SPK')], x = run(amp35, { '+35V': '35 V', J2: '8 Ohm' }), U = 0.92 * 35
+  // Hand: Û = 32,2 V; P = Û²/16 = 64,8 W; je Schiene Û/(8π) = 1,28 A und Û/16 = 2,01 A effektiv; dazu 50 mA Ruhestrom
+  ok(near(x.f('+35V')?.amps, U / 8 / Math.PI + 0.05, 0.01) && near(x.f('-35V')?.amps, U / 8 / Math.PI + 0.05, 0.01) && near(x.f('SPK')?.amps, U / 8 / Math.SQRT2, 0.01), `±35 V an 8 Ω: 1,33 A je Schiene, 2,85 A im Lautsprecher (${z(x.f('+35V')?.amps)}, ${z(x.f('SPK')?.amps)})`)
+  const w = (y: Board) => autos(y).find(a => a.ref === 'U1')?.w, music = { ...x.b, loadCases: [{ name: 'Musik', load: 12.5, duty: 1, on: true as const }] }, u8 = U * Math.sqrt(0.125)
+  ok(near(w(x.b), 70 * (U / 8 / Math.PI + 0.05) - U * U / 16, 0.03), `Verlust 70 V · 1,33 A − 64,8 W = 28,4 W (${z(w(x.b))})`); ok(near(w(music), 70 * (u8 / 8 / Math.PI + 0.05) - u8 * u8 / 16, 0.03), `bei einem Achtel der Leistung kaum weniger: ${z(70 * (u8 / 8 / Math.PI + 0.05) - u8 * u8 / 16)} W (${z(w(music))})`)
+  ok(/8 Ω bei 12,5 % Leistung/.test(JSON.stringify(powerTree(music).sources)), 'der Betriebsfall nennt weiter die 8 Ω')
+  const disc = run([amp35[0], amp35[1], amp35[2], ['Q1', 'MJL3281', Q, { B: 'B1', C: '+35V', E: 'E1' }], ['Q2', 'MJL1302', Q, { B: 'B2', C: '-35V', E: 'E2' }], res('R1', 'E1', 'SPK', '0R22'), res('R2', 'E2', 'SPK', '0R22'), j2('J2', 'SPK')], { SPK: '8 Ohm' }); ok(near(disc.f('E1')?.eff, U / 16, 0.01) && near(disc.p('R1')?.w, (U / 16) ** 2 * 0.22, 0.03), `aus Einzeltransistoren dasselbe, Emitterwiderstand 2,01² · 0,22 Ω = 0,89 W (${z(disc.p('R1')?.w)})`)
+}
+
 // ---------------------------------------------------------------- Eingabe als Text, Speichern
 console.log('Eingabe')
 const txt = (s: string) => JSON.stringify(readPlugText(s))
 ok(txt('12 V') === '{"input":{},"volts":[12,12]}' && txt('10-14,4 V 160 A') === '{"input":{"amps":160},"volts":[10,14.4]}', `Spannung, Bereich und Strom (${txt('10-14,4 V 160 A')})`)
 ok(txt('1 Ohm') === '{"input":{"ohm":1}}' && txt('2,2 kΩ') === '{"input":{"ohm":2200}}' && txt('500 mA') === '{"input":{"amps":0.5}}' && txt('30W') === '{"input":{"watts":30}}', 'Ohm, Ampere, Watt mit Vorsatz')
+ok(txt('4R7') === '{"input":{"ohm":4.7}}' && txt('±35 V') === '{"input":{},"volts":[35,35]}' && txt('ca. 10 A') === '{"input":{"amps":10}}' && txt('12 Volt') === '{"input":{},"volts":[12,12]}' && /"ac":true/.test(txt('230V~')!), 'übliche Schreibweisen')
+ok(['1.500 W', '1M Ohm', '0 Ohm', '3000 A', '1 MW'].every(s => readPlugText(s) === undefined), 'Mehrdeutiges und Unmögliches wird abgelehnt, nicht still verworfen')
 ok(txt('nichts') === '{"input":{"amps":0}}' && readPlugText('viel') === undefined && readPlugText('12') === undefined && readPlugText('5 A oder so') === undefined && readPlugText('') === undefined, 'Unlesbares ergibt nichts, keinen halben Wert')
 {
   const keep = { ...make(chain), plugs: { VIN: { amps: 5 }, OUT: { ohm: -3 }, X: { role: 'quatsch' } }, loadCases: [{ name: 'Spitze', load: 100, duty: 0.1, minutes: 2 }, { name: 'x', load: -1, duty: 2 }] } as unknown as Board; cleanExtras(keep)

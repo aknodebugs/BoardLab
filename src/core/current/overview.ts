@@ -148,7 +148,7 @@ export function netElectrics(board: Board, o: ElectricsOptions = {}): Electrics 
       ...(flow > 0 ? [{ a: flow, from: 'flow' as const, trust: est ? 'geschaetzt' as const : 'gerechnet' as const }] : []),
       ...(sim !== undefined && Math.abs(sim) > 0 ? [{ a: Math.abs(sim), from: 'sim' as const, trust: 'gerechnet' as const }] : []),
       ...(s?.from === 'class' ? [{ a: s.current, from: 'class' as const, trust: 'eingabe' as const }] : []),
-      ...(s?.from !== 'net' && s?.from !== 'class' && o.tree?.get(raw) ? [{ a: o.tree.get(raw)!.a, from: 'tree' as const, trust: 'geschaetzt' as const }] : []),
+      ...(o.tree?.get(raw) ? [{ a: o.tree.get(raw)!.a, from: 'tree' as const, trust: 'geschaetzt' as const }] : []),
     ]
     if (list.length) amps.set(n, list.reduce((x, y) => y.a > x.a * 1.001 ? y : x))
   })
