@@ -6,6 +6,7 @@
 //   BOARDLAB_LIVE_FILE   Anmeldung am BoardLab-Fenster zum Zusehen (src/net/liveView.ts); „aus" schaltet es ab
 //   BOARDLAB_APP         Programm, das als Fenster geöffnet wird (oeffnen.ts); „aus" = nie
 //   BOARDLAB_SITZUNG     Kennung vom Vermittler (native/bruecke): Unter ihr geht die Arbeit nach einem Neustart weiter (sitzung.ts)
+//   BOARDLAB_PROGRAMM    für welches KI-Programm der Eintrag geschrieben wurde (net/kiProgramme.ts); geht an das Fenster weiter
 //   BOARDLAB_HOME        anderer Ort für %USERPROFILE%\.boardlab (Tests)
 //   BOARDLAB_MCP_BEAT    Abstand der Fortschrittsmeldungen in ms (Standard 2500, für Tests)
 // Gerechnet wird in einem Arbeits-Thread: Der Haupt-Thread bleibt frei, meldet bei langen Rechnungen den Fortschritt,
@@ -31,6 +32,7 @@ import { HOLD_MS, Zurufe } from './zuruf'
 import { saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import { liveFile, LiveSender, type LiveFrame, type LiveRound } from '../net/liveView'
+import { VIA } from '../net/kiProgramme'
 import { formAsk, FormIds } from './askForm'
 import { Away, Mitarbeit, type DeskCall, type Joined } from './mitarbeit'
 import { Opener } from './oeffnen'
@@ -166,6 +168,8 @@ function main() {
     else dropHold()
   })
   live.sid = id
+  // nicht weitervererben: Ein von hier geöffnetes BoardLab gehört nicht zu diesem Eintrag
+  live.via = process.env[VIA] ?? ''; delete process.env[VIA]
   const user = new Zurufe({ got: ids => live.got(ids), told: () => keepHold(id, '') })
   const busy = () => [...open.values()].some(c => !c.by && !c.held)
 

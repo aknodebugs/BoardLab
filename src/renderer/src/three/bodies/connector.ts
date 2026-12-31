@@ -1,7 +1,7 @@
 // Steckverbinder: Buchsen mit Blechgehäuse, Wannen, Klemmen, Leisten. Vorderseite (Steckseite) liegt in der Ansicht immer bei +z.
 import type { Vec2 } from '@core/model'
 import { arc, circle, corner, P, paint, rect, type Kit, type Paint, type V3 } from './kit'
-import { clamp, edges, facing, isPin1, joint, leads, leg, legs, mark, mean, median, openSide, pegs, sideOf, type Part, type Pin, type View } from './part'
+import { clamp, edges, facing, isPin1, joint, leads, leg, legs, mark, mean, median, openSide, pegs, rowsAlongX, sideOf, type Part, type Pin, type View } from './part'
 
 /** Ansicht eines stehenden Steckers: Steckseite nach oben, die „Unterseite" der liegenden Bauform zeigt nach +z */
 const upright = (v: View): View => ({ ...v, k: v.k.at(0, v.H / 2, v.D / 2).tilt(-90), H: v.D, D: v.H })
@@ -334,6 +334,7 @@ function daughterBoard(p: Part) {
 
 export function connector(p: Part): void {
   switch (p.pk.style) {
+    case 'bolt': return bolt(p)
     case 'hdmi': return hdmi(p)
     case 'dsub': return dsub(p)
     case 'audio': return audio(p)
@@ -391,6 +392,14 @@ export function terminal(p: Part): void {
     for (let i = 1; i < xs.length; i++) k.box(P.darkGrey, 0.08, 0.006, D - top, (xs[i] + xs[i - 1]) / 2, H - 0.003, zb + (D - top) / 2)
   }
   legs(v, T, 0.4, { shape: 'square', fill: 0.62 }); pegs(v, T, body)
+}
+/** Eingelöteter Schraubanschluss: Blechbügel mit Gewindeloch, auf den Seiten der Beine heruntergebogen, Füße in den Bohrungen */
+export function bolt(p: Part): void {
+  const { k, L, D, H, T } = p, s = Math.min(L, D), t = clamp(s * 0.11, 0.6, 1.6), m = clamp(s * 0.19, 0.8, 4.2), low = Math.min(1.5, H * 0.2), collar = H - Math.min(H * 0.5, t * 2.4)
+  k.slab(P.tin, corner(L, D, t * 0.8), H - t, H, { holes: [circle(m, 28)], top: 0.12 })
+  k.turn(P.tin, [[m, collar], [m + t * 0.7, collar], [m + t * 0.7, H - t + 0.02]], 0, 0, 0, 28).turn(P.nickel, [[m, H - 0.02], [m, collar]], 0, 0, 0, 28)
+  const x = !rowsAlongX(p), side = (e: number) => x ? k.box(P.tin, t, H - t - low + 0.05, D * 0.94, e * (L - t) / 2, low, 0, 0.1) : k.box(P.tin, L * 0.94, H - t - low + 0.05, t, 0, low, e * (D - t) / 2, 0.1)
+  side(-1); side(1); legs(p, T, low + 0.3); leads(p, { form: 'flat', y: 0.2 })
 }
 /** Drahtöffnung: Rechteck mit halbrunder Oberkante */
 const arcTop = (w: number, h: number, y0: number): Vec2[] => { const r = Math.min(w / 2, h * 0.6); return [{ x: -w / 2, y: y0 }, { x: w / 2, y: y0 }, ...arc(w / 2, 0, 180, 10, 0, 0).map(q => ({ x: q.x, y: y0 + h - r + q.y * r / (w / 2) }))] }

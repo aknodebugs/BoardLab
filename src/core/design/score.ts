@@ -23,7 +23,8 @@ import { deadPours, planeCuts } from '../emc/planes'
 import { isolatedNets } from './isolation'
 import { railVoltage } from '../parts/resolve'
 import { isPlane } from '../stackup'
-import { neededWidth, trackLoads, type ViaFlowInput } from '../current/ampacity'
+import { viaPlatingOf } from '../rules'
+import { neededWidth, trackLoads, viaCurrent, type ViaFlowInput } from '../current/ampacity'
 import { inLine, mergeFlows, spreadPaths } from './spreadPaths'
 import { findPowerStage, pathText, powerPaths, stageCooling } from './powerStage'
 import { DT_MAX, pfetRth } from './loads'
@@ -344,9 +345,9 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
 
   // Vias im Strompfad: beanstandet nur, wenn auch der ganze Via-Verbund den Netzstrom nicht trägt – ohne Stromverteilung ist
   // das die Abschätzung (Worst Case). Ab 1 A eine Sperre, darunter Punktabzug, Hinweis und höchstens „fast fertig".
-  const viaBad = viaWeak.filter(l => l.current >= 1)
+  const viaBad = viaWeak.filter(l => l.current >= 1 && !l.viaSoft)
   if (viaWeak.length) {
-    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(l.viaCap, 2)} A${l.viaSolved ? ` (gerechnet: bis ${de(l.viaMax?.amps ?? 0, 2)} A)` : ', auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)'}` }
+    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(viaCurrent(v.drill, 10, viaPlatingOf(board).mm), 2)} A${l.viaSolved ? ` (gerechnet: bis ${de(l.viaMax?.amps ?? 0, 2)} A)` : ', auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)'}` }
     if (viaBad.length) gates.push({ ok: false, title: 'Vias tragen den Strom', detail: list(viaBad.map(at), 3) })
     for (const l of viaWeak.slice(0, 3)) hint(l.current >= 1 ? 100 : 5 / loads.length + 10, `Via zu klein für den Strom – ${at(l)}: größeres Via setzen (Bohrung bis 1,0 mm), mehrere Vias nebeneinander oder das Netz auf einer Lage führen.`)
   }

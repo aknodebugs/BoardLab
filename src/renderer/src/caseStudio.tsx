@@ -79,6 +79,7 @@ export interface CaseStudioProps {
   viewer: Viewer | undefined
   viewRev: number
   powers: Record<string, number>
+  /** davon belegt oder eng geschätzt: nur danach richten sich die Lüftungsschlitze */ known: Record<string, number>
   editBoard: (b: Board, o?: { view?: boolean }) => void
   onNotice: (s: string) => void
   /** Erfolg und kurze Rückmeldung (nicht rot) */
@@ -98,7 +99,7 @@ export function savedText(paths: string[]): string {
   return `Gespeichert: ${cut.map(c => c.name).join(', ')}${cut[0]?.dir ? ` in ${cut[0].dir}` : ''}`
 }
 
-export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, editBoard, onNotice, onDone, openPanel, goThermal, partInfo, setPowers }: CaseStudioProps) {
+export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, known, editBoard, onNotice, onDone, openPanel, goThermal, partInfo, setPowers }: CaseStudioProps) {
   const s = useMemo(() => normalizeCase(board.case), [board.case])
   const set = useCallback((patch: Partial<CaseSettings>, extra?: Partial<Board>) => editBoard({ ...board, ...extra, case: { ...s, ...patch } }, { view: true }), [board, s, editBoard])
   const [res, setRes] = useState<CaseResult | null>(null)
@@ -170,12 +171,12 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
     const t = setTimeout(() => {
       setBusy(true)
       const slim = { ...board, stepData: undefined }
-      ask<{ result: CaseResult }>({ kind: 'case', board: slim, settings: s, powers, addons: addonMeshes.map(m => ({ key: m.key, position: m.position.slice(), index: m.index.slice() })) })
+      ask<{ result: CaseResult }>({ kind: 'case', board: slim, settings: s, powers: known, addons: addonMeshes.map(m => ({ key: m.key, position: m.position.slice(), index: m.index.slice() })) })
         .then(d => { if (old) return; setRes(d.result); setErr(''); setBusy(false) })
         .catch(e => { if (old) return; setErr((e as Error).message); setBusy(false) })
     }, 220)
     return () => { old = true; clearTimeout(t) }
-  }, [active, board, s, powers, addonMeshes, ask])
+  }, [active, board, s, known, addonMeshes, ask])
 
   // fremdes Gehäuse: Lage und Kollision
   const foreignMesh = s.foreign ? meshes.get(s.foreign.key) : undefined
@@ -252,7 +253,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
   const title = board.name || 'Gehaeuse'
   const exportFile = useCallback(async (kind: '3mf' | 'stl' | 'step', part?: string, name?: string) => {
     try {
-      const d = await ask<{ files: Uint8Array[] }>({ kind, board: { ...board, stepData: undefined }, settings: s, powers, addons: addonMeshes.map(m => ({ key: m.key, position: m.position.slice(), index: m.index.slice() })), part, title })
+      const d = await ask<{ files: Uint8Array[] }>({ kind, board: { ...board, stepData: undefined }, settings: s, powers: known, addons: addonMeshes.map(m => ({ key: m.key, position: m.position.slice(), index: m.index.slice() })), part, title })
       const stem = `${safeName(title)}_${name ? safeName(name) : 'Gehaeuse'}`, bad = res?.checks.filter(c => c.level === 'error').length ?? 0, saved: string[] = []
       for (const [i, bytes] of d.files.entries()) {
         const at = await saveFile(d.files.length > 1 ? `${stem}_Platte${i + 1}.${kind}` : `${stem}.${kind}`, toDataUrl(bytes, 'model/' + kind), true)
@@ -261,7 +262,7 @@ export function useCaseStudio({ board, proj, active, viewer, viewRev, powers, ed
       }
       if (saved.length) onDone(`${savedText(saved)}${saved.length < d.files.length ? ` – ${d.files.length - saved.length} von ${d.files.length} Druckplatten fehlen noch` : ''}${bad ? ` – Achtung: Das Gehäuse hat ${bad} Fehler, siehe Prüfungen` : ''}`)
     } catch (e) { onNotice('Export fehlgeschlagen: ' + (e as Error).message) }
-  }, [ask, board, s, powers, addonMeshes, title, onNotice, onDone, res])
+  }, [ask, board, s, known, addonMeshes, title, onNotice, onDone, res])
   const exportTest = useCallback(async (as: '3mf' | 'stl') => {
     try {
       const d = await ask<{ bytes: Uint8Array; info: string }>({ kind: 'test', board: { ...board, stepData: undefined }, settings: s, as })

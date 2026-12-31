@@ -120,7 +120,7 @@ export class Files {
     return isAbsolute(p) && !/^[\\/](?![\\/])/.test(WIN ? p : '') ? resolve(p) : resolve(this.project || this.home(), p)
   }
   private allowed(real: string, write = false): boolean { return !this.roots || this.granted.some(g => (g.write || !write) && inside(real, g.place)) || [...this.folders(), ...(write ? this.out : [])].some(r => { try { return inside(real, realOf(r)) } catch { return false } }) }
-  private where(): string { return `Freigegeben: ${this.folders().map(f => `„${f}"`).join(', ') || '(nichts)'}. Weitere Ordner gibt der Nutzer frei: in den Einstellungen der BoardLab-Erweiterung in Claude oder über BOARDLAB_MCP_DIRS.` }
+  private where(): string { return `Freigegeben: ${this.folders().map(f => `„${f}"`).join(', ') || '(nichts)'}. Weitere Ordner gibt der Nutzer frei: in BoardLab unter „KI verbinden (MCP)“ (bei der installierten Erweiterung in deren Einstellungen) oder über BOARDLAB_MCP_DIRS.` }
 
   /** Datei zum Lesen prüfen; trusted = Gegenplatine, die der Nutzer selbst in der App gewählt hat (Einstellungen, nicht der Pfad in der Projektdatei). Liefert den vollständigen Pfad. */
   read(path: string, kind: ReadKind, trusted = false): string {

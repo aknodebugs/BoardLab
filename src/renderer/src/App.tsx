@@ -7,11 +7,13 @@ import { ImportStopped, readImport, stopImport } from './importJob'
 import { ViewTools } from './viewTools'
 import { modelSummary, standCount } from './modelRows'
 import { demoKicadPcb } from '@core/demo'
+import { drawnParts } from '@core/drawnParts'
 import { classify } from '@core/packages'
 import { defaultThermalSettings, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
 import { resolvePart, suggestHeatsink, heatsinkById, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
+import { looseBodies } from './three/bodies/loose'
 import { Viewer, type StepMeshData } from './three/viewer'
-import { applyAuto, autoKey, findModels, wantsModel, type AutoModel } from './modelAuto'
+import { applyAuto, autoKey, findModels, rejectWrong, wantsModel, type AutoModel } from './modelAuto'
 import { defaultTransform, deleteModel, libModelKey, libraryPlacement, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
 import { keepModels, ModelStore } from './modelLoad'
 import { quiet, rootOf, sameParts, sameState } from './quiet'
@@ -88,7 +90,8 @@ import { istFirmware, type Datei } from '@core/firmware/dateien'
 import { useFirmwareBox } from './bench/firmwareBox'
 import { gezogeneOrdner, leseDateien } from './bench/firmwareCard'
 import { si, simChecks } from '@core/circuit/measure'
-import { autoPowers, effectivePowers, userFromEffective } from '@core/thermal/autoPower'
+import { autoPowers, effectivePowers, knownPowers, userFromEffective } from '@core/thermal/autoPower'
+import { useCatalogNotes } from './partPrices'
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
 import { noEnd, type FlowRun } from './flowRun'
@@ -577,7 +580,7 @@ export function App() {
   useEffect(() => { if (shownBoard.current && shownStyle.current !== style) { shownStyle.current = style; viewer.current?.setStyle(style) } }, [style])
   // ---------- Echte 3D-Modelle ----------
   /** Welche Modelle jedes Bauteil hat, welche Dateien noch unterwegs sind und welche es hier nicht gibt */
-  const plan = useMemo(() => board ? planModels(board, models.have, f => libraryPlacement(f, modelLib)) : null, [board, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const plan = useMemo(() => board ? planModels(board, models.have, f => libraryPlacement(f, modelLib), models.doubt) : null, [board, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (board && plan) models.want(plan.want.values(), { board, lib: modelLib, base: modelBase.current.now }) }, [plan]) // eslint-disable-line react-hooks/exhaustive-deps
   const placements = useMemo(() => plan ? [...plan.parts.flatMap(p => p.use), ...plan.loose] : [], [plan])
   const stepMeshes = useMemo(() => new Map([...models.files].flatMap(([k, f]): [string, StepMeshData[]][] => f.state === 'ok' ? [[k, f.meshes!]] : [])), [models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -605,6 +608,7 @@ export function App() {
   useEffect(() => {
     const R = autoRun.current
     if (!board || !plan || !realModels || models.count('fetch')) return
+    if (rejectWrong(plan, autoKnown.current)) { setAutoState(s => ({ ...s, known: new Map(autoKnown.current) })); return }
     const bare = new Set(plan.parts.filter(p => !p.open && !p.use.length).map(p => p.f)), next = applyAuto(board, autoState.known, f => bare.has(f))
     if (next !== board) { quietly(board, next); return }
     if (R.busy) return
@@ -618,7 +622,7 @@ export function App() {
       isStale: stale,
       onProgress: msg => { if (!stale()) setAutoState(s => ({ ...s, msg })) },
       // Treffer gesammelt eintragen: Jede Änderung am Projekt rechnet Schaltung und Prüfungen neu
-      onResult: found => { if (stale()) return; for (const [k, v] of found) autoKnown.current.set(k, v); if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
+      onResult: found => { if (stale()) return; for (const [k, v] of found) { if (v.src === 'easyeda' && !autoKnown.current.has(k)) R.tries = 0; autoKnown.current.set(k, v) } if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
     }).catch(e => { if (!stale()) setError('Die Suche nach 3D-Modellen ist gescheitert: ' + (e as Error).message) }).finally(() => { if (!stale()) { R.busy = false; show('') } })
   }, [plan, realModels, autoState.known]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Erneut suchen: alles ohne Herstellermodell, oder nur, was am Netz scheiterte */
@@ -630,7 +634,7 @@ export function App() {
   // Online-Abfragen wieder eingeschaltet: Was daran scheiterte, noch einmal versuchen
   const off = useOffline(), wasOff = useRef(off)
   useEffect(() => { if (wasOff.current && !off) retryAuto(false); wasOff.current = off }, [off, retryAuto])
-  // EasyEDA bremst oder das Netz war kurz weg: von selbst weitersuchen, aber nicht endlos
+  // EasyEDA bremst oder das Netz war kurz weg: von selbst weitersuchen, solange dabei noch Modelle dazukommen, aber nicht endlos
   const autoWaits = !off && !autoState.msg && ([...autoState.known.values()].some(v => v.retry) || [...models.files.values()].some(f => f.retry))
   useEffect(() => {
     if (!autoWaits || !realModels || autoRun.current.tries >= 4) return
@@ -639,12 +643,15 @@ export function App() {
   }, [autoWaits, realModels, autoState, retryAuto])
   // nicht bestückte Bauteile zeigt die 3D-Ansicht ohne Modell (wie die erzeugten Körper); der STEP-Export bleibt vollständig
   // Zwischenstand von Claude in der Ansicht: mit den Modellen, die schon da sind
-  const peekPlan = useMemo(() => peekView ? planModels(peekView, models.have, f => libraryPlacement(f, modelLib)) : null, [peekView, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const peekPlan = useMemo(() => peekView ? planModels(peekView, models.have, f => libraryPlacement(f, modelLib), models.doubt) : null, [peekView, modelLib, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { if (peekView && peekPlan) models.want(peekPlan.want.values(), { board: peekView, lib: modelLib, base: modelBase.current.now }) }, [peekPlan]) // eslint-disable-line react-hooks/exhaustive-deps
-  const shownModels = useMemo(() => { const p = peekPlan ?? plan; return p ? [...p.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...p.loose] : [] }, [plan, peekPlan])
-  useEffect(() => { if (board) viewer.current?.setModels(shownModels, stepMeshes) }, [stepMeshes, shownModels, viewRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const seen = peekView ?? board, [showPrinted, setShowPrinted] = useState(() => recall('boardlab:druckteile') !== '0'), printed = useMemo(() => seen && showPrinted ? drawnParts(seen) : [], [seen?.graphics, seen?.texts, seen?.footprints, showPrinted]) // eslint-disable-line react-hooks/exhaustive-deps
+  /** Körper ohne Bauteil: freie 3D-Körper der Datei und Teile, die nur im Bestückungsdruck stehen. Netze nur neu, wenn sich daran etwas ändert */
+  const looseKey = JSON.stringify([printed, seen?.freeBodies ?? []]), loose = useMemo(() => seen ? looseBodies(seen, printed) : null, [looseKey]) // eslint-disable-line react-hooks/exhaustive-deps
+  const shownModels = useMemo(() => { const p = peekPlan ?? plan; return p ? [...p.parts.flatMap((p, fp) => p.f.dnp ? [] : p.use.map(m => ({ ...m, fp }))), ...p.loose, ...(loose?.models ?? [])] : [] }, [plan, peekPlan, loose])
+  useEffect(() => { if (board) { viewer.current?.setModels(shownModels, loose?.models.length ? new Map([...stepMeshes, ...loose.meshes]) : stepMeshes); viewer.current?.setPrinted(printed) } }, [stepMeshes, shownModels, viewRev, printed]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Welche Bauteile kein echtes Modell haben: eine Zählung für Ansicht, Schild, Bild und STEP */
-  const modelSum = useMemo(() => { const p = peekPlan ?? plan; return p ? modelSummary(p, autoState.known, models.files, !!autoState.msg) : null }, [plan, peekPlan, autoState, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
+  const modelSum = useMemo(() => { const p = peekPlan ?? plan; return p ? modelSummary(p, autoState.known, models.files, !!autoState.msg, undefined, printed) : null }, [plan, printed, peekPlan, autoState, models, modelRev]) // eslint-disable-line react-hooks/exhaustive-deps
   const [bareOnly, setBareOnly] = useState(false)
   // gilt der Platine, an der man sucht: Die nächste zeigt wieder alles normal
   useEffect(() => setBareOnly(false), [proj])
@@ -766,13 +773,14 @@ export function App() {
   }, [simCfg, simLive])
   const simFindings = useMemo(() => board && circuit.b && simData && simPower ? simChecks(board, pkgs, lib, circuit.b, simData.i, simPower) : NO_FINDINGS, [board, pkgs, lib, circuit.b, simData, simPower])
   // Verlustleistung je Bauteil automatisch (Simulation vor Formel vor typischem Wert); powers bleiben die eigenen Werte
+  const katalog = useCatalogNotes(board, tab === 'flow') // Einschaltwiderstand, Drosselwiderstand, Nennströme aus dem Katalog
   const autoPower = useMemo(() => {
     if (!board) return []
     // Die Lasten an den Pins fließen bewusst nicht als Netzstrom in die Schätzung: Sie nimmt für Bauteile in Reihe den
     // ganzen Netzstrom an – für einen 100-kΩ-Teiler am Versorgungsnetz ergäbe das absurde Werte.
     try { return autoPowers({ board, pkgs, lib, sim: simPower, ext: simCfg.ext, connPins: simCfg.connPins, connExpert: simCfg.connExpert, ambient: settings.ambient, loss: lossOf(board) }) } catch { return [] }
-  }, [board, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient])
-  const effPowers = useMemo(() => effectivePowers(autoPower, powers), [autoPower, powers])
+  }, [board, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient, katalog]) // eslint-disable-line react-hooks/exhaustive-deps
+  const effPowers = useMemo(() => effectivePowers(autoPower, powers), [autoPower, powers]), warmPowers = useMemo(() => knownPowers(autoPower, powers), [autoPower, powers])
   const setEffPowers = useCallback((next: Record<string, number>) => setPowers(userFromEffective(next, autoPower, powers)), [autoPower, powers])
   const setOnePower = useCallback((ref: string, w: number | undefined) => setPowers(p => { const n = { ...p }; if (w === undefined || !Number.isFinite(w) || w < 0) delete n[ref]; else n[ref] = Math.round(w * 1e6) / 1e6; return n }), [])
   const applyPowers = useCallback(() => {
@@ -843,7 +851,7 @@ export function App() {
   // Wärmepfade und Grenztemperatur je Bauteil für die Wärme im Gehäuse (Quelle der Grenze sichtbar machen)
   const casePartInfo = useMemo(() => { const pp = new Map(partPowers(effPowers, powers, autoPower, resolved).map(p => [p.ref, p])); return Object.fromEntries([...resolved].map(([ref, r]) => [ref, { rb: r.rb, uRb: r.uRb, ...(pp.get(ref)?.pLo !== undefined ? { pLo: pp.get(ref)!.pLo, pHi: pp.get(ref)!.pHi } : {}), ...(Number.isFinite(r.ra) ? { ra: r.ra } : {}), tMax: r.tMax,
     tMaxSrc: r.data?.tjMax !== undefined ? (r.source === 'eigene' ? 'eigene Bauteilbibliothek' : 'eingebaute Bauteildaten (Datenblatt)') : 'Schätzwert der Bauform' }])) }, [resolved, effPowers, powers, autoPower])
-  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, proj, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers: effPowers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, onDone: t => notifyRef.current(t, 'ok', 8000), openPanel: () => setAsideOpen(true), goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers: setEffPowers })
+  const caseStudio = useCaseStudio({ board: board ?? EMPTY_BOARD, proj, active: tab === 'case' && !!board, viewer: viewer.current, viewRev, powers: effPowers, known: warmPowers, editBoard: (b, o) => editBoardRef.current(b, o), onNotice: setError, onDone: t => notifyRef.current(t, 'ok', 8000), openPanel: () => setAsideOpen(true), goThermal: () => setTab('thermal'), partInfo: casePartInfo, setPowers: setEffPowers })
   const runEmc = useCallback(() => { if (!board) return; try { setEmc(analyzeEmc(board)); setEmcNet(null) } catch (e) { setError('EMV-Analyse fehlgeschlagen: ' + (e as Error).message) } }, [board])
   // Ströme in der Ansicht: Bahnen farbig, Anschlüsse markiert; die Wärme liegt bei „Beides" darunter
   const curView = tab === 'flow' && flowView !== 'waerme' && !!board
@@ -1342,7 +1350,7 @@ export function App() {
     shelve: async (b, unwanted) => {
       const M = claudeOnly.current, pure = !!M && M.doc === docSeq.current && M.last === rootOf(b)
       const out = await shelfAdd(b.name, projectText(b), pure, unwanted); setShelved(await shelfList())
-      if (out.length) notify(`Beiseitegelegt bleiben höchstens fünf Projekte, an denen nur Claude gearbeitet hat. Weggefallen: ${out.map(n => `„${n}“`).join(', ')}.`, 'info', 15_000)
+      if (out.length) notify(`Beiseitegelegt bleiben höchstens fünf Projekte, an denen nur eine KI gearbeitet hat. Weggefallen: ${out.map(n => `„${n}“`).join(', ')}.`, 'info', 15_000)
     },
     park: async b => {
       // Liegt in dem Platz noch ein Projekt vom letzten Mal, rückt es in die Ablage
@@ -1364,7 +1372,7 @@ export function App() {
       console.error('Beiseitelegen:', e)
       const what = b ? `„${plainName(b.name)}“ hat ungespeicherte Änderungen und` : `Die nicht wiederhergestellte Sicherung „${plainName(waiting.current.backup?.name ?? '')}“`
       const t = `${what} ließ sich nicht beiseitelegen: BoardLab kann den Ordner für Sicherungen nicht beschreiben.`; whyNot.current = t
-      setError(way === 'claude' || way === 'assistent' ? `${say('Claude')} wollte ein anderes Projekt öffnen. ${t} Darum bleibt alles, wie es ist. Speichere mit Strg+S oder „Speichern unter …“, dann kann ${say('Claude')} weitermachen.`
+      setError(way === 'claude' || way === 'assistent' ? say(`{KI} wollte ein anderes Projekt öffnen. ${t} Darum bleibt alles, wie es ist. Speichere mit Strg+S oder „Speichern unter …“, dann kann {KI} weitermachen.`)
         : way === 'rueckgaengig' || way === 'wiederholen' || way === 'zurueckholen' ? `${t} Solange BoardLab offen ist und du nichts änderst, holt ${way === 'wiederholen' ? 'Strg+Z' : 'Strg+Y'} es zurück.` : `${t} Bitte erst speichern.`)
     }
   }
@@ -1506,7 +1514,7 @@ export function App() {
   peekNow.current = peek
   const dropPeek = () => { setPeek(null); if (stand.current) { const s = stand.current; stand.current = null; if (liveRef.current.board === s) showBoard('gleich', null); if (backRef.current === s) setBack(null) } }
   /** Der Nutzer greift ein: Bis zum Ende dieses Schritts gilt nur noch sein Stand */
-  endPeek.current = () => { if (!peekNow.current && !stand.current) return; peekGate.current.stop(); dropPeek(); notifyRef.current('Zwischenstand ausgeblendet: Du siehst wieder deinen Stand. Claude rechnet weiter.', 'info') }
+  endPeek.current = () => { if (!peekNow.current && !stand.current) return; peekGate.current.stop(); dropPeek(); notifyRef.current('Zwischenstand ausgeblendet: Du siehst wieder deinen Stand. {KI} rechnet weiter.', 'info') }
   const takePeek = useRef<(f: PeekFrame) => void>(() => undefined)
   takePeek.current = f => {
     const L = liveRef.current, real = L.preview ? backRef.current : L.board, bare = !real || real === stand.current
@@ -1528,7 +1536,7 @@ export function App() {
     if (!peek || !inLayout) return
     const strip = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.('.claudestrip'), off = () => flushSync(() => endPeek.current())
     /** Auswahl und Ziel stammten noch aus dem Zwischenstand: nicht raten, sondern sagen */
-    const again = () => notifyRef.current('Claudes Zwischenstand ist ausgeblendet, hier ist wieder dein Stand. Bitte die Eingabe wiederholen.', 'info')
+    const again = () => notifyRef.current('Der Zwischenstand ist ausgeblendet, hier ist wieder dein Stand. Bitte die Eingabe wiederholen.', 'info')
     /** Eingabefeld außerhalb der Zeichenfläche (Assistent, Seitenleiste): Was dort getippt wird, meint nicht den Zwischenstand */
     const field = (e: Event) => { const t = e.target as HTMLElement | null; return !!t?.closest?.('input, textarea, select, [contenteditable=true]') && !t.closest('.layoutview') }
     const key = (e: KeyboardEvent) => { const cmd = e.ctrlKey || e.metaKey; if (strip(e) || field(e) || /^(Control|Shift|Alt|Meta|AltGraph|F\d+)$/.test(e.key) || cmd && /^[skf]$/i.test(e.key)) return; off(); if (!cmd || /^[zyxvd]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation(); if (e.key !== 'Escape') again() } }
@@ -1564,7 +1572,7 @@ export function App() {
         const to = stepFor(p.tool, next) || (next.footprints.length ? 'view' : 'schematic'); mateTab.current = to; setTab(to)
         version = L.version + 1; liveRef.current = { board: next, preview: false, version }
       } else {
-        if (given.stale(p.base, L.version, rootOf(L.preview ? backRef.current! : L.board!))) { if (!p.fresh && !replacesProject({ tool: p.tool })) { notify('Deine Änderung gilt. Claudes Ergebnis liegt als Zwischenstand bei Claude.', 'info', 8000); return { conflict: true, version: L.version } } replaced = true }
+        if (given.stale(p.base, L.version, rootOf(L.preview ? backRef.current! : L.board!))) { if (!p.fresh && !replacesProject({ tool: p.tool })) { notify('Deine Änderung gilt. Das andere Ergebnis liegt als Zwischenstand bei {KI}.', 'info', 8000); return { conflict: true, version: L.version } } replaced = true }
         const M = claudeOnly.current, pure = !!M && M.doc === docSeq.current && M.last === rootOf(at)
         if (!pure) claudeOnly.current = null
         version = liveApply.current(next, p.fresh, p.tool, o)
@@ -1580,7 +1588,7 @@ export function App() {
       S.open.set(key, { board: b, doc: docSeq.current }); for (const k of S.open.keys()) if (S.open.size > 4) S.open.delete(k)
       return { text: projectText(b, APP_VERSION), file: filePathRef.current ?? '', key, locked: lock && !lockConfirmed.current ? lockText(lock) + ' Der Nutzer soll im Fenster mit Strg+S selbst entscheiden.' : '' }
     },
-    told: setError,
+    told: t => setError(say(t)),
     saved: (path, key, before) => {
       if (before) void beforeList().then(setEarlier)
       const s = claudeSaves.current.open.get(key); claudeSaves.current.open.delete(key)
@@ -1592,7 +1600,7 @@ export function App() {
       void keepBackup.current().catch(() => undefined)
       const now = dirtyBoard.current; if (now && !sameState(now, s.board)) void backupWrite(now.name, projectText(now)); else void backupClear()
       const moved = !!was && was !== path, old = before ? ' Die Fassung davor liegt in der Ablage.' : ''
-      notify((moved ? `Claude hat das Projekt unter „${path.replace(/^.*[\\/]/, '')}“ gespeichert. Strg+S schreibt ab jetzt dorthin.` : `Claude hat gespeichert${old ? '.' : ''}`) + old, moved || before ? 'info' : 'ok', before ? 12_000 : undefined)
+      notify((moved ? `{KI} hat das Projekt unter „${path.replace(/^.*[\\/]/, '')}“ gespeichert. Strg+S schreibt ab jetzt dorthin.` : `{KI} hat gespeichert${old ? '.' : ''}`) + old, moved || before ? 'info' : 'ok', before ? 12_000 : undefined)
     }
   }
   useEffect(() => onOwnRequest({ now: v => own.current.now(v), same: h => own.current.same(h), give: (v, b) => own.current.give(v, b), room: p => own.current.room(p), put: (n, p, v) => own.current.put(n, p, v), pick: () => own.current.pick(), text: () => own.current.text(), saved: (p, k, b) => own.current.saved(p, k, b), told: t => own.current.told(t) }), [])
@@ -1633,8 +1641,8 @@ export function App() {
       if (still && !saved && !filePathRef.current) setClean(null)
       // bleibt stehen, bis der Stand gespeichert, geändert oder die Meldung geschlossen ist
       if (why === 'gone' && still) { setClaudeEnd({ name: mine.name, saved, who: by, board: mine }); return }
-      notify(why === 'edited' ? 'Du hast hier selbst weitergemacht: Das Fenster folgt Claude nicht mehr.' : why === 'error' ? 'Der Stand von Claude ließ sich nicht lesen – das Fenster folgt nicht mehr.'
-        : why === 'gone' ? `Claude hat BoardLab beendet. ${saved ? 'Gespeichert ist der Stand in ' + saved + '.' : 'Der letzte Stand ist hier offen und noch nicht gespeichert.'}` : 'Das Fenster folgt Claude nicht mehr. Der Stand hier gehört jetzt dir.', 'info')
+      notify(why === 'edited' ? 'Du hast hier selbst weitergemacht: Das Fenster folgt {KI} nicht mehr.' : why === 'error' ? 'Der Stand von {KI} ließ sich nicht lesen – das Fenster folgt nicht mehr.'
+        : why === 'gone' ? `{KI} hat BoardLab beendet. ${saved ? 'Gespeichert ist der Stand in ' + saved + '.' : 'Der letzte Stand ist hier offen und noch nicht gespeichert.'}` : 'Das Fenster folgt {KI} nicht mehr. Der Stand hier gehört jetzt dir.', 'info')
     }
   })
   // Selbst etwas geändert oder eine andere Datei geöffnet: gleich nicht mehr folgen, nicht erst beim nächsten Stand
@@ -1716,7 +1724,7 @@ export function App() {
       // Dasselbe Urteil wie in der Tabelle: Die obere Grenze des Bereichs zählt, nicht nur der mittlere Wert
       const by = (c: string) => result.parts.filter(p => tjState(p).cls === c).length, hot = by('error'), warm = by('warn')
       // Bauteile ohne bekannte Leistung fehlen in der Rechnung: Dann ist „alles im Rahmen" nicht geprüft
-      st.flow = heatState(hot, warm, autoPower.filter(a => a.how === 'offen' && !(a.ref in powers)).map(a => a.ref))
+      st.flow = heatState(hot, warm, autoPower.filter(a => (a.how === 'offen' || a.vague === 'offen') && !(a.ref in powers)).map(a => a.ref), autoPower.filter(a => a.vague === 'klein' && !(a.ref in powers)).length)
     }
     else if (flowRes && noEnd(flowRes)) st.flow = { k: 'bad', t: 'Kein Endzustand: Leiterbahn wird immer heißer' }
     else st.flow = { k: 'open', t: 'Noch nicht gerechnet' }
@@ -1782,7 +1790,7 @@ export function App() {
     return () => window.removeEventListener('keydown', on, true)
   }, [])
   useHeatTags(viewer.current, result, steady ? null : frame, heatShown, viewRev)
-  const missingPower = useMemo(() => autoPower.filter(a => a.how === 'offen' && !(a.ref in powers)).length, [autoPower, powers])
+  const missingPower = useMemo(() => autoPower.filter(a => (a.how === 'offen' || a.vague === 'offen') && !(a.ref in powers)).length, [autoPower, powers])
   const other = otherCase.current, otherDone = !!other && !!board && (other.board === board || inputsOnly(other.board, board) || viewOnly(other.board, board)) && (!!other.result || other.curResults.length > 0)
   const caseDone = !!result || curResults.length > 0, keyOn = tab === 'flow' && (caseDone || otherDone)
   const [chatBig, setChatBig] = useState(false)
@@ -1932,7 +1940,7 @@ export function App() {
         </div>}
         {shelved.length > 0 && <div className="advice restore" data-help="backup">
           <b>{shelved.length === 1 ? 'Beiseitegelegtes Projekt' : `${shelved.length} beiseitegelegte Projekte`}, nicht gespeichert</b>
-          {shelved.map(x => <div key={x.id} className="row"><span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{x.bad ? `${x.name ? x.name + ' · nicht' : 'Nicht'} lesbar, die Datei ist beschädigt` : x.name} · Stand {new Date(x.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}{x.claude ? ' · von Claude' : x.left ? ' · ohne Speichern verlassen' : ''}</span>
+          {shelved.map(x => <div key={x.id} className="row"><span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{x.bad ? `${x.name ? x.name + ' · nicht' : 'Nicht'} lesbar, die Datei ist beschädigt` : x.name} · Stand {new Date(x.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}{x.claude ? ' · von einer KI' : x.left ? ' · ohne Speichern verlassen' : ''}</span>
             {!x.bad && <button onClick={() => void restoreShelf(x)}>Wiederherstellen</button>}<button onClick={() => { if (window.confirm(x.bad ? 'Diesen beschädigten Eintrag verwerfen? Die Datei wird gelöscht.' : `„${x.name}“ endgültig verwerfen? Der nicht gespeicherte Stand ist dann weg.`)) void shelfDrop(x.id).then(shelfList).then(setShelved) }}>Verwerfen</button></div>)}
         </div>}
         {earlier.length > 0 && <details className="earlier" data-help="backup">
@@ -2004,7 +2012,7 @@ export function App() {
                 {keptWork}
                 {work.ask && <div className="modeask" role="group" aria-label="Arbeitsmodus wählen"><b>Womit willst du anfangen?</b>{MODES.map(m => <button key={m.id} onClick={() => setMode(m.id)}><b>{m.label}</b><small>{m.about}</small></button>)}<small>Lässt sich links oben jederzeit umstellen.</small></div>}
                 <EasyTile onOpen={f => void openEasy(f)} onHelp={() => setHelp('easyeda')} onError={setError} />
-                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={() => setDemoOpen(true)}>Beispielplatinen laden</button><button data-help="claude-connect" title="BoardLab aus Claude, Antigravity oder einem anderen Programm mit MCP heraus benutzen" onClick={() => setClaudeOpen(true)}>KI verbinden (MCP) …</button></div>
+                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={() => setDemoOpen(true)}>Beispielplatinen laden</button><button data-help="claude-connect" title="BoardLab aus ChatGPT, Claude, Gemini, Copilot oder einem anderen KI-Programm heraus benutzen" onClick={() => setClaudeOpen(true)}>KI verbinden (MCP) …</button></div>
                 {chatApi && <div className="wish">
                   <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer mit ESP32-C3 für einen 12-V-LED-Streifen bis 3 A“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); buildWish() } }} />
                   <button className="primary" disabled={!wish.trim()} onClick={buildWish}>Bauen lassen</button>
@@ -2082,7 +2090,7 @@ export function App() {
 
         {board && (
           <aside ref={asideRef} data-help={TAB_HELP[tab]}>
-            {tab === 'view' && <ViewPanel key={proj} firmware={fwBox.alle.map(f => f.ref)} zurFirmware={zurFirmware} board={named ?? board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
+            {tab === 'view' && <ViewPanel key={proj} firmware={fwBox.alle.map(f => f.ref)} zurFirmware={zurFirmware} board={named ?? board} pkgs={pkgs} style={style} viewer={viewer.current ?? null} viewRev={viewRev} undo={undo} redo={redo} mark={setSelected} go={setTab} showSpot={at => setSpot({ at, n: Date.now() })} selected={selected} resolved={resolved} lib={lib} setLib={setLib} modelStatus={modelStatus} realModels={realModels} setRealModels={setRealModels} modelLib={modelLib} assignModel={assignModel} plan={plan} files={models.files} exportStep={exportStep} autoState={autoState} autoWaits={autoWaits} retryAuto={retryAuto} showPrinted={showPrinted} setShowPrinted={on => { remember('boardlab:druckteile', on ? '1' : '0'); setShowPrinted(on) }} onChange={editBoard} setSelected={r => { setSelected(r); if (r) viewer.current?.focus(r) }} />}
             {tab === 'case' && caseStudio.panel}
             {tab === 'flow' && <>
               <FlowViewBar view={flowView} setView={setFlowView} mode={curMode} setMode={setCurMode} layer={curLayer} setLayer={setCurLayer} layers={board.copperLayers}
@@ -2180,7 +2188,7 @@ export function App() {
         { id: 'system', label: 'Mehrere Platinen (Verbund)', group: 'Werkzeug', hint: 'system stapel zusammenstecken stecker buchse baugruppe gerät boardsys', run: () => setSysOpen(true) },
         { id: 'calc', label: 'Rechner', group: 'Werkzeug', hint: 'leiterbahnbreite via impedanz abstand e-reihe spannungsteiler', run: () => { setLibOpen(false); setCalcPreset(null); setCalc(lastCalcTab()) } },
         { id: 'offline', label: off ? 'Online-Abfragen einschalten' : 'Online-Abfragen ausschalten', group: 'Werkzeug', hint: 'offline internet netz datenschutz lcsc jlcpcb easyeda preise updates sperren', run: () => void switchOff(!off) },
-        { id: 'claude', label: 'KI verbinden (MCP) …', group: 'Assistent', hint: 'mit claude verbinden antigravity google gemini cursor mcp claude desktop code anbinden einrichten werkzeuge ki erweiterung mcpb', run: () => setClaudeOpen(true) },
+        { id: 'claude', label: 'KI verbinden (MCP) …', group: 'Assistent', hint: 'verbinden chatgpt openai codex claude desktop code antigravity google gemini cli copilot vs code cursor lm studio mcp adresse http anbinden einrichten werkzeuge ki erweiterung mcpb', run: () => setClaudeOpen(true) },
         ...(chatApi ? [{ id: 'chat', label: 'Assistent groß öffnen', group: 'Assistent', hint: 'chat ki claude lokal', run: () => setChatBig(true) }] : []),
         { id: 'rail', label: narrowPref ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrowPref); remember('boardlab:rail', narrowPref ? 'wide' : 'narrow') } },
         ...(board ? [{ id: 'aside', label: asideOpen ? 'Rechte Seitenleiste ausblenden' : 'Rechte Seitenleiste einblenden', group: 'Ansicht', keys: 'Strg+B', hint: 'panel leiste platz einklappen', run: toggleAside }] : []),
@@ -2210,7 +2218,7 @@ export function App() {
       {(oldAt >= 0 || found.length > 0 || unsafe) && <div className="toasts stays" role="status" aria-live="polite">
         {unsafe && <div className="toast2 info stay"><Icon name="info" /><span>Die automatische Sicherung geht gerade nicht: BoardLab kann seinen Ordner dafür nicht beschreiben. Nach einem Absturz wäre deine Arbeit weg. Bitte mit Strg+S speichern.</span></div>}
         {found.length > 0 && <div className="toast2 info stay"><Icon name="info" /><span>Nicht gespeicherte Arbeit von vorher: {[...new Set(found)].map(n => `„${n}“`).join(', ')}. Sie liegt in der Ablage.</span><button onClick={() => { setFound([]); setShelfOpen(true) }}>Ablage öffnen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setFound([])}>×</button></div>}
-        {oldAt >= 0 && <div className="toast2 info stay"><Icon name="info" /><span>{say('Claude')} hat „{swapped!.old.name}“ durch „{swapped!.next}“ ersetzt.</span><button onClick={bringBack}>Zurückholen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setSwapped(null)}>×</button></div>}
+        {oldAt >= 0 && <div className="toast2 info stay"><Icon name="info" /><span>{say('{KI}')} hat „{swapped!.old.name}“ durch „{swapped!.next}“ ersetzt.</span><button onClick={bringBack}>Zurückholen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setSwapped(null)}>×</button></div>}
       </div>}
       {notes.length > 0 && <div className="toasts" role="status" aria-live="polite">{notes.map(n => <div key={n.id} className={'toast2 ' + n.kind} onClick={() => setNotes(l => l.filter(x => x.id !== n.id))}><Icon name={n.kind === 'ok' ? 'check' : 'info'} />{n.text}</div>)}</div>}
       {help !== null && <HelpView topic={help} onTopic={setHelp} onClose={() => setHelp(null)} startTour={startTour} />}

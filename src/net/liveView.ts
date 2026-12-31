@@ -34,7 +34,7 @@ export interface LivePeek { base: number; text: string }
 export interface LiveRound { n: number; fixed: number; fresh: number; open: number }
 export interface LiveState { /** nur, wenn gerade an einem EasyEDA-Projekt gearbeitet wird */ round?: LiveRound; tool: string; running: boolean; step: string; saved: string; hold: '' | 'pause' | 'stop'; /** Stufe des Entwurfs 1 bis 10 (mcp/stages.ts), 0 = unbekannt */ stage: number; /** der letzte Stand ist zu groß zum Mitschicken */ big: boolean }
 export interface LiveMeta extends LiveState {
-  id: number; who: string; doc: number; name: string; parts: number; /** letzte Regung (ms seit 1970) */ at: number
+  id: number; who: string; /** aus welchem Eintrag der Server gestartet wurde (VIA in kiProgramme.ts); fehlt bei Einträgen ohne Kennung */ via?: string; doc: number; name: string; parts: number; /** letzte Regung (ms seit 1970) */ at: number
   /** Verbindung ohne Abschied abgerissen (Update, Absturz): seit wann; 0 = verbunden */
   away: number
   /** Hinweise aus diesem Fenster, die Claude noch nicht abgeholt hat */
@@ -49,7 +49,7 @@ export type LiveOrder = { t: 'note'; note: LiveNote; /** Kennung des offenen Pro
 type ToServer = Exclude<LiveOrder, { t: 'join' }>
 /** Nur an einen Server, der es kann: used = wann der Nutzer dieses Fenster zuletzt benutzt hat, joint = diese Sitzung arbeitet hier schon mit */
 type Reply = { t: 'can'; v: number; used: number; joint: boolean } | { t: 'used'; at: number } | { t: 'ans'; n: number; ok: boolean; value?: unknown; error?: string; big?: boolean }
-type Wire = { t: 'hello'; key: string; who: string; sid: string; can?: number } | { t: 'ask'; n: number; op: Asked['op']; a: object } | /** Zwischenstand im gemeinsamen Fenster, nur zum Zeigen; text '' = vorbei */ ({ t: 'peek' } & LivePeek) | ({ t: 'board' } & LiveFrame) | ({ t: 'state' } & LiveState) | { t: 'got'; ids: string[] } | { t: 'bye' }
+type Wire = { t: 'hello'; key: string; who: string; via?: string; sid: string; can?: number } | { t: 'ask'; n: number; op: Asked['op']; a: object } | /** Zwischenstand im gemeinsamen Fenster, nur zum Zeigen; text '' = vorbei */ ({ t: 'peek' } & LivePeek) | ({ t: 'board' } & LiveFrame) | ({ t: 'state' } & LiveState) | { t: 'got'; ids: string[] } | { t: 'bye' }
 
 const TOO_BIG = 'Die Platine ist zu groß für die gemeinsame Arbeit im Fenster (Grenze 100 MB).'
 const MAX_LINE = 100e6, MAX_CLIENTS = 24, HELLO_MS = 5000, AWAY_MS = 90_000, TWIN_MS = 400, NOTE_MAX = 2000, NOTES_MAX = 50
@@ -151,7 +151,7 @@ export async function startLiveReceiver(file: string, changed: (id: number, what
             s.write(JSON.stringify({ t: 'hold', on: e.meta.hold } satisfies LiveOrder) + '\n')
             for (const note of e.notes) s.write(JSON.stringify({ t: 'note', note } satisfies LiveOrder) + '\n')
             changed(id, 'state')
-          } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', swap: false, ask: { n: 0, swap: false, held: false, tool: '', name: '', kept: '' } }, frame: null, sid: twin ? '' : sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
+          } else { id = ++seq; all.set(id, { meta: { id, who: str(m.who, 60), ...(m.via ? { via: str(m.via, 20) } : {}), doc: 0, name: '', parts: 0, at: Date.now(), tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false, away: 0, waiting: 0, joint: '', swap: false, ask: { n: 0, swap: false, held: false, tool: '', name: '', kept: '' } }, frame: null, sid: twin ? '' : sid, sock: s, notes: [], able, seat: seatOf(id), peek: null }) }
         }
         // Nach einem Neustart des Servers kann das Ende der alten Leitung einen Augenblick später ankommen als die neue
         const until = Date.now() + TWIN_MS, again = () => { if (live() && Date.now() < until && !s.destroyed) setTimeout(again, 25); else enter() }
@@ -232,13 +232,13 @@ class Link {
   able = false; used = 0; joint = false
   private n = 0
   private open = new Map<number, { done: (v: unknown) => void; fail: (e: Error) => void }>()
-  constructor(to: { pipe: string; key: string; /** Anmeldedatei des Fensters */ file: string }, who: string, sid: string, on: { open: (l: Link) => void; close: (l: Link) => void; order: (m: ToServer) => void }) {
+  constructor(to: { pipe: string; key: string; /** Anmeldedatei des Fensters */ file: string }, from: { who: string; via: string }, sid: string, on: { open: (l: Link) => void; close: (l: Link) => void; order: (m: ToServer) => void }) {
     const s = this.s = connect(to.pipe)
     s.unref()
     s.on('error', () => undefined)
     s.on('close', () => { this.able = this.ready && this.able; const gone = () => new DeskError('gone', goneText(to.file)); for (const w of [...this.open.values()]) w.fail(gone()); on.close(this) })
     s.on('drain', () => { this.busy = false; const f = this.next; this.next = null; if (f) this.board(f) })
-    s.once('connect', () => { s.write(JSON.stringify({ t: 'hello', key: to.key, who, sid, can: JOINT_VERSION } satisfies Wire) + '\n') })
+    s.once('connect', () => { s.write(JSON.stringify({ t: 'hello', key: to.key, who: from.who, ...(from.via ? { via: from.via } : {}), sid, can: JOINT_VERSION } satisfies Wire) + '\n') })
     lines(s, () => this.able ? MAX_LINE : 20_000, line => {
       // Erst die Zusage des Fensters („ok") öffnet die Leitung; antwortet etwas anderes, ist es kein BoardLab
       if (!this.ready) { if (line === 'ok') { this.ready = true; on.open(this) } else s.destroy(); return }
@@ -290,6 +290,8 @@ export class LiveSender {
   private links = new Map<string, Link>()
   private st: LiveState = { tool: '', running: false, step: '', saved: '', hold: '', stage: 0, big: false }
   who = ''
+  /** Eintrag, aus dem dieser Server gestartet wurde ('' = unbekannt) */
+  via = ''
   /** Kennung der Sitzung: Unter ihr geht sie nach einem Neustart im Fenster weiter */
   sid = ''
   /** Hinweis, Pause oder Anhalten aus einem Fenster */
@@ -344,7 +346,7 @@ export class LiveSender {
     try { to = JSON.parse(readFileSync(f, 'utf8')) } catch { return }
     // nur eine Leitung von BoardLab auf diesem Rechner, nie eine Adresse im Netz
     if (typeof to?.pipe !== 'string' || typeof to.key !== 'string' || !/^(\\\\\.\\pipe\\boardlab-[0-9a-f]{24}|\/.*\/boardlab-[0-9a-f]{24}\.sock)$/.test(to.pipe)) return
-    this.links.set(f, new Link({ pipe: to.pipe, key: to.key, file: f }, this.who, this.sid, {
+    this.links.set(f, new Link({ pipe: to.pipe, key: to.key, file: f }, { who: this.who, via: this.via }, this.sid, {
       open: l => { l.state(this.st); this.online(true) },
       close: l => { if (this.links.get(f) !== l) return; this.links.delete(f); if (this.partner === l) { this.partner = null; this.was = f } if (l.ready && !this.watched) this.online(false) },
       order: m => this.order(m)

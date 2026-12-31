@@ -39,9 +39,9 @@ export async function cleanTemps(file: string, now = Date.now()): Promise<number
 const codeOf = (e: unknown) => (e as NodeJS.ErrnoException).code ?? ''
 /** So lange auf ein anderes Programm warten, das die Datei gerade liest (Virenscanner, Datensicherung, Abgleich) */
 const BUSY_MS = 2000
-async function swap(tmp: string, file: string) {
+async function swap(tmp: string, file: string, check?: () => void) {
   // performance.now läuft auch weiter, wenn jemand die Uhr verstellt
-  for (const t0 = performance.now(); ;) try { await rename(tmp, file); return } catch (e) {
+  for (const t0 = performance.now(); ;) try { check?.(); await rename(tmp, file); return } catch (e) {
     // Schreibgeschützt bleibt schreibgeschützt: nicht warten
     if (!/^(EPERM|EACCES|EBUSY)$/.test(codeOf(e)) || performance.now() - t0 > BUSY_MS || !await access(file, constants.W_OK).then(() => true, () => false)) throw e
     await new Promise(r => setTimeout(r, 40))
@@ -55,7 +55,7 @@ async function inWords(e: unknown, file: string, swapping: boolean): Promise<Err
     : busy ? `In den Ordner ${dirname(file)} darf BoardLab nicht schreiben.` : ''
   return why ? Object.assign(new Error(why, { cause: e }), { code: c }) : e as Error
 }
-async function writeOnce(file: string, data: string | Uint8Array) {
+async function writeOnce(file: string, data: string | Uint8Array, check?: () => void) {
   const tmp = tempNameOf(file); let swapping = false
   try {
     const h = await open(tmp, 'w')
@@ -66,7 +66,7 @@ async function writeOnce(file: string, data: string | Uint8Array) {
       // nicht (manche Netzfreigaben), geht es ohne weiter – wie bisher.
       await h.sync().catch(() => {})
     } finally { await h.close() }
-    swapping = true; await swap(tmp, file)
+    swapping = true; await swap(tmp, file, check)
   } catch (e) { await rm(tmp, { force: true }).catch(() => {}); throw await inWords(e, file, swapping) }
   await cleanTemps(file)
 }
@@ -76,10 +76,12 @@ async function writeOnce(file: string, data: string | Uint8Array) {
  * weg, Platte voll, Strom weg), bleibt die alte Datei heil. Mehrere Aufrufe für dieselbe Datei laufen hintereinander
  * in der Reihenfolge der Aufrufe – der letzte gewinnt, nie stehen zwei Stände gemischt in der Datei. Ein Fehler trifft
  * nur den eigenen Aufruf, nicht die folgenden.
+ * check läuft unmittelbar vor jedem Tauschversuch, auch nach dem Warten auf ein anderes Programm: Wirft es, bleibt die Datei,
+ * wie sie ist. So fällt auf, wenn sie sich inzwischen geändert hat.
  */
-export function writeAtomic(file: string, data: string | Uint8Array): Promise<void> {
+export function writeAtomic(file: string, data: string | Uint8Array, check?: () => void): Promise<void> {
   const k = keyOf(file)
-  const run = (queues.get(k) ?? Promise.resolve()).then(() => writeOnce(file, data))
+  const run = (queues.get(k) ?? Promise.resolve()).then(() => writeOnce(file, data, check))
   const tail = run.catch(() => {})
   queues.set(k, tail)
   void tail.then(() => { if (queues.get(k) === tail) queues.delete(k) })

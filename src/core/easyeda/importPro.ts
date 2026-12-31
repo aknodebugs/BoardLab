@@ -3,10 +3,10 @@
 // Zeilen ohne Daten sind gelöschte Objekte. Maße in mil, y nach oben, Winkel gegen den Uhrzeigersinn.
 // Formen und Texte: proShapes.ts, Regeln und Lagenaufbau: proRules.ts, Schaltplan: importProSch.ts.
 import { unzipSync, strFromU8 } from 'fflate'
-import type { Ban, Board, Cutout, Footprint, Graphic, Pad, Pour, Shape, TextItem, Track, Vec2, Via, Zone } from '../model'
+import type { Ban, Board, Cutout, Footprint, FreeBody, Graphic, Pad, Pour, Shape, TextItem, Track, Vec2, Via, Zone } from '../model'
 import { viaOn, viaSpan } from '../model'
 import { add, arcPoints, circlePoints, customPad, distToLoop, distToSegment, emptyBBox, evenOdd, offsetLoops, pointInPoly, polyArea, rotate, shapeBBox, uniteAreas } from '../geom'
-import { footprintName, importEasyedaProSchematic, noBomNote, partFields, symbolPins } from './importProSch'
+import { footprintName, importEasyedaProSchematic, noBomNote, partFields, partGroup, symbolPins } from './importProSch'
 import { besideNote, mainsNote } from '../import/boardNotes'
 import { looseEdge } from '../import/looseEdge'
 import type { PinTable } from '../pinNames'
@@ -17,6 +17,7 @@ import { dropUnusable } from '../import/usable'
 import { refillZones } from '../edit/pour'
 import { contourOf } from './contour'
 import { P, arcTo, dimension, fontTable, imageAreas, inTenths, mm, norm, num, pathAreas, pathLoops, pathOutline, placeText, solid, spokeRects, str, type Area, type FontTable, type Rec } from './proShapes'
+import { freeBody, modelSpec } from './modell'
 import { readProRules, readProStackup } from './proRules'
 import { addPartVias, blankFootprint, isTht, lostNote, othersNote, padPart, pickBoard, refNote, refPoint, type Lost } from './parts'
 
@@ -460,6 +461,8 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
       ...blankFootprint(ref, fpName ? 'EasyEDA:' + fpName : ''), value: pf.value, at, rot, side: back ? 'bottom' : 'top', props: pf.props,
       dnp: pf.dnp, excludeFromBom: pf.noBom, excludeFromPos: pf.noBom && !pf.dnp, ...(o.d.locked === true ? { locked: true } : {})
     }
+    const group = partGroup(devMeta); if (group) f.descr = group
+    const spec = modelSpec(av('3D Model') || str(da['3D Model']), av('3D Model Title') || str(da['3D Model Title']), av('3D Model Transform') || str(da['3D Model Transform']), org); if (spec) f.model3d = spec
     const own = fillFootprint(f, fpDoc, { L, copperLayers, at, org, back, rot, fonts, pn: padNets.get(o.id), paste: rules.paste, viaMask: back ? [rules.viaMaskBottom, rules.viaMaskTop] : [rules.viaMaskTop, rules.viaMaskBottom] }, note, planes)
     // Pinnamen stehen im Symbol des Bauteils; es gehört zum selben Eintrag wie die Bauform
     const sym = [av('Symbol'), jsonUuid(ca.SymbolName), str(da.Symbol), jsonUuid(da.SymbolName)].map(id => find('SYMBOL', id)).find(Boolean)
@@ -493,6 +496,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
   const poured = new Map<string, { areas: { outer: Vec2[]; holes: Vec2[][] }[]; spokes: Vec2[][] }>()
   let freePads = 0, blind = 0, grid = 0, ruleAreas = 0, multi = 0, boardLoop: Vec2[] | null = null
   const areaZone = (layer: string, n: number, as: { outer: Vec2[]; holes: Vec2[][] }[], more: Partial<Zone> = {}) => { if (as.length) zones.push({ layer, net: n, polys: as.map(x => x.outer), ...(as.some(x => x.holes.length) ? { holes: as.map(x => x.holes) } : {}), filled: true, ...more }) }
+  const freeBodies: FreeBody[] = []
   const planeArea = (layer: string, id: number, n: unknown, path: unknown, tenth: boolean) => { const areas = pathAreas(path, undefined, tenth); if (areas.length) planeRaw.push({ layer, layerId: id, net: net(n), areas }) }
   const edgeLoop = (lp: { pts: Vec2[]; closed: boolean }) => { const pts = lp.closed ? [...lp.pts, lp.pts[0]] : lp.pts; pts.slice(1).forEach((p, k) => edge.push({ t: 'line', a: pts[k], b: p, w: 0 })) }
   for (const o of pcb.objs) {
@@ -524,6 +528,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
         else for (const lp of pathLoops(d.path)) { const pts = lp.closed ? [...lp.pts, lp.pts[0]] : lp.pts; pts.slice(1).forEach((p, k) => tracks.push({ layer: lay, a: pts[k], b: p, w: Math.max(mm(d.width), 0.01), net: net(d.netName) })) }
       } else if (lay) for (const s of shapesOf(d, fill, I)) graphics.push({ layer: lay, shape: s })
     } else if (o.type === 'BOARD') boardLoop = pathOutline(d.path)
+    else if (o.type === 'SHELL') freeBodies.push(...freeBody(d))
     else if (o.type === 'TEARDROP') { if (isCu(lay)) areaZone(lay, net(d.netName), pathAreas(d.path), { tear: true }) }
     else if (o.type === 'POUR') {
       const area = pathOutline(d.path), kind = (d.pourType ?? {}) as Rec
@@ -614,7 +619,7 @@ export function importEasyedaProDocs(docs: Doc[], name: string, opts: ProImportO
 
   let board: Board = {
     name, source: 'easyeda', thickness: stack.thickness, copperLayers, copperThickness: stack.copperThickness, ...(stack.stackup ? { stackup: stack.stackup } : {}),
-    maskExpansion: rules.mask, outline, bbox, graphics, texts, tracks, vias, zones, ...(pourCutouts.length ? { pourCutouts } : {}), footprints, nets, warnings
+    maskExpansion: rules.mask, ...(freeBodies.length ? { freeBodies } : {}), outline, bbox, graphics, texts, tracks, vias, zones, ...(pourCutouts.length ? { pourCutouts } : {}), footprints, nets, warnings
   }
   const d3 = pcb.objs.find(o => o.type === 'D3_ATTRIBUTE')?.d
   if (d3) {

@@ -8,7 +8,7 @@ import type { PartLoad } from '@core/current/flow'
 import type { Board } from '@core/model'
 import { HEATSINKS, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
 import { K_FR4, K_FR4_Z, type ThermalResult, type ThermalSettings } from '@core/thermal/solver'
-import { ampsFromWatts, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
+import { ampsFromWatts, ASK_K, effectivePowers, wattsFromAmps, type AutoPower } from '@core/thermal/autoPower'
 import { fmt, refSort } from './util'
 import { NumField, type Pkgs } from './panelParts'
 import { PartCard } from './viewPanel'
@@ -16,6 +16,7 @@ import { BasisNote, OpenQuestions, copperAnswer, stackAnswer, useQuestions, type
 import { collectQuestions, rangeShort, type Question } from './basisText'
 import { DecField, LossFields, LossInput } from './lossFields'
 import { deNum } from './numText'
+import { setNetVoltageTool } from '@core/design/netVolts'
 import { isPartQuestion, netAsks, partQuestions, OPEN_R } from './partAsk'
 import { planeTemps, runTimeText, thermalWork, tjState, type Work } from './thermalText'
 import './thermalPanel.css'
@@ -63,8 +64,8 @@ function Chart({ result }: { result: ThermalResult }) {
   )
 }
 
-const POWER_HOW = { simulation: 'Simulation', berechnet: 'berechnet', typisch: 'typisch', offen: 'offen' } as const
-const POWER_CLS = { simulation: 'info', berechnet: 'info', typisch: 'info', offen: 'warn' } as const
+const POWER_HOW = { simulation: 'Simulation', berechnet: 'berechnet', typisch: 'typisch', grob: 'grob geschätzt', offen: 'offen' } as const
+const POWER_CLS = { simulation: 'info', berechnet: 'info', typisch: 'info', grob: 'info', offen: 'warn' } as const
 
 /** Angaben und Aufwand der laufenden und der gerechneten Läufe (bleiben beim Wechsel des Schritts erhalten) */
 interface Run { sig: string; work: Work; at: number; ms: number; coupled: boolean }
@@ -141,7 +142,7 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
   const shown = parts.filter(f => (!onlyOpen || autoBy.get(f.ref)?.how === 'offen' && (onlyOpen === 'alle' || prio(f.ref) === 6)) && (all || onlyOpen || q || eff[f.ref] > 0 || f.ref in powers || prio(f.ref) >= 0 && prio(f.ref) <= 3 || f.ref === selected) && (!q || (f.ref + ' ' + f.value).toLowerCase().includes(q.toLowerCase())))
   const own = Object.keys(powers).length
   const over = auto.filter(a => a.pMax !== undefined && (eff[a.ref] ?? 0) > a.pMax)
-  const setOwn = (ref: string, w: number | undefined) => { const n = { ...powers }; if (w === undefined || !Number.isFinite(w) || w < 0) delete n[ref]; else n[ref] = Math.round(w * 1e6) / 1e6; setPowers(n) }
+  const setOwn = (at: string | string[], w: number | undefined) => { const n = { ...powers }; for (const ref of [at].flat()) if (w === undefined || !Number.isFinite(w) || w < 0) delete n[ref]; else n[ref] = Math.round(w * 1e6) / 1e6; setPowers(n) }
   const hot = result ? [...result.parts].sort((a, b) => b.steadyJunction - a.steadyJunction) : []
   const worst = hot[0]
 
@@ -160,8 +161,8 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
   const partAsks = useMemo(() => partQuestions(parts, auto, powers), [parts, auto, powers])
   const assumed = useMemo(() => powerAssumptions(eff, powers, auto), [eff, powers, auto])
   const basis = useMemo((): Basis | undefined => result?.basis && { ...result.basis, inputs: [...(result.basis.inputs ?? []), ...assumed, ...(unknown.length ? [{ name: unknown.length === 1 ? `Verlustleistung ${unknown[0].ref}` : `Verlustleistung von ${unknown.length} Bauteilen`, value: '', trust: 'fehlt' as const, source: unknown.slice(0, 40).map(f => f.ref).join(', ') + (unknown.length > 40 ? ' …' : '') }] : [])] }, [result, unknown, assumed])
-  // Wärmewiderstände nur erfragen, wo sie zählen: ab 3 K zwischen Platine und Sperrschicht, das Wichtigste zuerst
-  const rths = useMemo(() => (result?.parts ?? []).map(p => ({ p, d: Math.abs(p.steadyJunction - p.steadyBoard) })).filter(x => x.d >= 3).sort((a, b) => b.d - a.d).map(x => resolved.get(x.p.ref)?.rth), [result, resolved])
+  // Wärmewiderstände nur erfragen, wo sie zählen (ASK_K zwischen Platine und Sperrschicht), das Wichtigste zuerst. Die Antwort gilt für den Typ, darum je Typ nur das heißeste Teil
+  const rths = useMemo(() => (result?.parts ?? []).map(p => ({ p, d: Math.abs(p.steadyJunction - p.steadyBoard) })).filter(x => x.d >= ASK_K).sort((a, b) => b.d - a.d).filter((x, i, l) => { const k = resolved.get(x.p.ref)?.key; return !k || l.findIndex(y => resolved.get(y.p.ref)?.key === k) === i }).map(x => resolved.get(x.p.ref)?.rth), [result, resolved])
   // Bauteile, deren Leistung fehlt, stehen vorn; Angaben, die nur den Bereich enger machen, hinten
   const now = useMemo((): Question[] => {
     const rest = collectQuestions([result?.basis, ...(asks ?? []), ...rths, { method: '', inputs: netAsks(auto) }]), mine = new Set(partAsks.map(q => q.id)), first = partAsks.filter(q => q.input.trust === 'fehlt')
@@ -186,12 +187,16 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
       const a = autoBy.get(ref), amp = a?.amp, w = powers[ref], cur = amp && w !== undefined ? ampsFromWatts(amp, w) : undefined, part = isPartQuestion(q) ? q : undefined
       const own = cleanLoss(board.footprints.find(f => f.ref === ref)?.loss) ?? {}, key = resolved.get(ref)?.key, typeVal = (k: 'rdsOn' | 'vf') => key ? lib[key]?.[k] : undefined
       const said = [...(part?.loss ?? []).filter(k => own[k] !== undefined).map(k => `${LOSS_FIELDS[k].label} ${deNum(own[k]! * LOSS_FIELDS[k].scale)} ${LOSS_FIELDS[k].unit}`), ...(part?.type ?? []).filter(k => typeVal(k) !== undefined).map(k => k === 'rdsOn' ? `Rds(on) ${deNum(typeVal(k)!)} mΩ` : `Uf ${deNum(typeVal(k)!)} V`)]
-      const wanted = (part?.loss.length ?? 0) + (part?.type.length ?? 0)
-      return { at, wide: wanted > 1 || wanted > 0 && !!part?.watts || !!amp && (!part || part.watts), done: w !== undefined ? `${fmt(w, 3)} W${cur !== undefined && Number.isFinite(cur) ? ` (${fmt(cur, 3)} A)` : ''}` : wanted > 0 && said.length === wanted && !(part?.watts && a?.how === 'offen') ? `${said.join(', ')}${part!.refs.length > 1 ? `, für ${part!.refs.length} Bauteile` : ''}` : undefined, field: <>
+      if (part?.volts) {
+        const v = part.volts.map(n => board.netVolts?.[n]?.nom)
+        return { at, wide: true, done: v.every(x => x !== undefined) ? part.volts.map((n, i) => `${n.replace(/^\//, '')} ${deNum(v[i]!)} V`).join(', ') : undefined, field: <>{part.volts.map((n, i) => <label key={n}>{n.replace(/^\//, '')}<DecField label={`Spannung an ${n.replace(/^\//, '')}`} unit="V" value={v[i]} lo={-1000} hi={1000} title="Gilt für alle Prüfungen, wie unter Spannungen eingetragen" onCommit={x => { try { onView(setNetVoltageTool(board, { net: n, ...(x === undefined ? {} : { volts: x }) }).board) } catch { /* unbrauchbarer Wert: Feld bleibt */ } }} /></label>)}</> }
+      }
+      const wanted = (part?.loss.length ?? 0) + (part?.type.length ?? 0), refs = part?.refs ?? [ref]
+      return { at, wide: wanted > 1 || part?.loss.includes('dcr') || wanted > 0 && !!part?.watts || !!amp && (!part || part.watts), done: w !== undefined ? `${fmt(w, 3)} W${cur !== undefined && Number.isFinite(cur) ? ` (${fmt(cur, 3)} A)` : ''}` : wanted > 0 && said.length === wanted && !(part?.watts && a?.how === 'offen') ? `${said.join(', ')}${part!.refs.length > 1 ? `, für ${part!.refs.length} Bauteile` : ''}` : undefined, field: <>
         {part?.type.map(k => <label key={k}>{k === 'rdsOn' ? 'Rds(on)' : 'Uf'}<DecField label={`${k === 'rdsOn' ? 'Rds(on)' : 'Flussspannung'} ${ref}`} unit={k === 'rdsOn' ? 'mΩ' : 'V'} value={typeVal(k)} lo={k === 'rdsOn' ? 0.01 : 0.05} hi={k === 'rdsOn' ? 1e6 : 100} title="Gilt für alle Bauteile dieses Typs" onCommit={v => setType(key, k, v)} /></label>)}
         {part?.loss.map(k => <label key={k}>{LOSS_FIELDS[k].label}<LossInput board={board} refs={part.refs} k={k} onChange={onView} /></label>)}
-        {(!part || part.watts) && <>{wanted > 0 && 'oder gleich'}<DecField label={`Leistung ${ref}`} unit="W" value={w} lo={0} hi={2000} onCommit={v => setOwn(ref, v)} />
-          {amp && <>oder<DecField label={`Strom ${ref}`} unit="A" value={cur !== undefined && Number.isFinite(cur) ? cur : undefined} lo={0} hi={1000} title={`umgerechnet mit ${amp.what}`} onCommit={v => setOwn(ref, v === undefined ? undefined : wattsFromAmps(amp, v))} /></>}</>}
+        {(!part || part.watts) && <>{wanted > 0 && 'oder gleich'}<DecField label={`Leistung ${ref}`} unit="W" value={w} lo={0} hi={2000} onCommit={v => setOwn(refs, v)} />
+          {amp && <>oder<DecField label={`Strom ${ref}`} unit="A" value={cur !== undefined && Number.isFinite(cur) ? cur : undefined} lo={0} hi={1000} title={`umgerechnet mit ${amp.what}`} onCommit={v => setOwn(refs, v === undefined ? undefined : wattsFromAmps(amp, v))} /></>}{refs.length > 1 && 'je Stück'}</>}
       </> }
     }
     if (q.input.net) {

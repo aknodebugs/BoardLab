@@ -166,7 +166,7 @@ export function powerThermal(s: Session, a: PowerArgs) {
   const c = simulateCoupled(b, terms, nets, pp, { maxCells: CELLS, copperTemp: 40 }, calibSettings({ ...defaultThermalSettings, ambient, maxCells: CELLS }, [])), t = c.thermal, valid = c.converged || !c.results.length
   let hot = -1; for (let k = 0; k < t.steady.length; k++) if (t.inside[k] && (hot < 0 || t.steady[k] > t.steady[hot])) hot = k
   const noReturn = nets.length > 0 && !nets.some(n => isGround(n)), dead = (q: (typeof c.results)[number]) => !q.loads.some(l => l.connected)
-  const lost = auto.filter(x => x.how === 'offen').map(x => x.ref)
+  const lost = auto.filter(x => x.how === 'offen' || x.vague === 'offen').map(x => x.ref), small = auto.filter(x => x.vague === 'klein').length
   return {
     ambient_c: ambient, steady_state: valid, ...(valid ? {} : { warning: 'Kein stabiler Endzustand: Das Kupfer erwärmt sich immer weiter. Die Temperaturen sind unbrauchbar, der Strom ist für dieses Kupfer zu hoch.' }),
     nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
@@ -176,7 +176,7 @@ export function powerThermal(s: Session, a: PowerArgs) {
     ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),
       parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax ? 'unsicher' : 'ok' })) } : {}),
     ...(noReturn ? { return_missing: 'Die Rückleitung über Masse ist nicht gerechnet. Auch sie erwärmt sich und hat einen Spannungsabfall: das Massenetz in nets dazunehmen.' } : {}),
-    assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.'
+    assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(small ? { rough_small_parts: small } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.'
   }
 }
 
@@ -185,10 +185,10 @@ export function registerLayoutTools(tool: ToolFn, s: Session) {
   tool('add_text', 'Text auf den Bestückungsdruck setzen: Klemmen beschriften, Polarität, Revision.¦ Text auf Pads wird abgelehnt.', {
     items: z.array(z.object({ text: z.string().max(80), x: n().describe('¦Mitte in mm'), y: n(), size: z.number().min(0.5).max(20).optional().describe('¦Höhe in mm, Standard 1'), side: z.enum(['top', 'bottom']).optional(), rotation: n().min(-360).max(360).optional() }).strict()).min(1).max(100).optional().describe('▸je Text text, x, y (Mitte, mm), size (Höhe, Standard 1), side, rotation'), remove: z.array(z.string()).max(100).optional().describe('¦Texte mit genau diesem Wortlaut entfernen (vor items)'), dry_run: dry
   }, a => addTextTool(s, a))
-  tool('finish_copper', 'Letzter Schliff am Kupfer: Masse-Vias im Raster (stitch), Paare und Gruppen auf gleiche Länge bringen (match_lengths), Tropfen an Pads und Vias (teardrops).¦ Entstünden Abstandsfehler, bleibt alles wie vorher. Gesetzte Vias im Raster und Tropfen werden beim nächsten Aufruf ersetzt.', {
+  tool('finish_copper', 'Letzter Schliff am Kupfer: Masse-Vias im Raster (stitch), gleiche Länge (match_lengths), Tropfen an Pads und Vias (teardrops).¦ Entstünden Abstandsfehler, bleibt alles wie vorher. Gesetzte Vias im Raster und Tropfen werden beim nächsten Aufruf ersetzt.', {
     stitch: z.object({ net: z.string(), pitch: z.number().min(0.5).max(50).optional().describe('¦Raster in mm, Standard 5') }).strict().optional(), match_lengths: z.object({ max_amplitude: z.number().min(0.2).max(20).optional().describe('¦größter Ausschlag der Schleifen in mm, Standard 3') }).strict().optional(), teardrops: z.boolean().optional(), dry_run: dry
   }, a => finishCopper(s, a))
-  tool('measure_layout', 'Echte Maße des Layouts als Zahlen: je Netz Länge, Bahnbreiten und nächstes fremdes Kupfer, je Differenzpaar Spalt und Längenunterschied, Abstand zwischen zwei Pads.¦ Ohne Angabe alle Paare.', {
+  tool('measure_layout', 'Echte Maße des Layouts als Zahlen: je Netz Länge, Breiten und nächstes fremdes Kupfer, je Paar Spalt und Längenunterschied, Abstand zweier Pads.¦ Ohne Angabe alle Paare.', {
     nets: names.optional(), pads: z.array(z.array(z.string()).length(2)).max(100).optional().describe('[["C4.1", "U3.3"]]')
   }, a => measureLayout(s, a), true)
   tool('return_paths', 'Rückstromwege (EMV) mit Ort: Bahnen ohne Bezugsfläche, Schlitze darin, Lagenwechsel schneller Signale ohne Masse-Via.', { nets: names.optional(), limit: z.number().int().min(1).max(200).optional() }, a => returnPaths(s, a), true)

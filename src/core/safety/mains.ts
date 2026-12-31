@@ -52,7 +52,7 @@ function lowVoltage(name: string): boolean {
 }
 /** Bauteil, das nur am Stromnetz Sinn hat: Varistor für 230/400 V, X-Kondensator, Klemme mit Netzangabe */
 function mainsPart(f: Footprint): boolean {
-  const p = prefix(f), v = f.value + ' ' + (f.props['Description'] ?? '')
+  const p = prefix(f), v = f.value + ' ' + (f.props?.['Description'] ?? '')
   if (padNets(f).length < 2 || f.pads.filter(q => isPin(q)).length > 4) return false
   if (/^(RV|VDR|MOV|R|U|Z|VR|M)$/.test(p) && /\bV(?:1[3-7][05]|[234]\d\d)LA\d|\b(?:0?[57]|1[04]|20)[DNK]?(?:391|431|471|511|561|621)K?|S(?:05|07|10|14|20)K(?:230|250|275|300|320|385)/i.test(v)) return true
   if (/^(C|CX|X)$/.test(p) && /\bX[12]\b/i.test(v)) return true
