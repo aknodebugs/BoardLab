@@ -4,6 +4,8 @@
 // Quellen: Arduino-Referenz (int, analogRead: „about 100 microseconds" je Messung auf ATmega-Boards; analogWrite: 490 Hz,
 // Pins 5 und 6 980 Hz), Arduino-Kerne für ESP32, ESP8266 und RP2040 (Voreinstellungen von analogWrite/analogRead).
 // Die Rechenzeit je Anweisung (opNs) ist ein Richtwert: Taktfrequenz und grob 8 Takte (AVR: 10) je einfacher Anweisung.
+import { AVR_CHIPS, avrChipOf, type AvrChip } from './avrChips'
+
 export interface Target {
   id: 'esp32' | 'esp8266' | 'avr' | 'rp2040' | 'arm'
   name: string
@@ -23,6 +25,10 @@ export interface Target {
   analog: Record<number, number> // A0, A1 … → Pin-Nummer
   /** GPIO von UART0 (TX, RX): Module beschriften diese Pins mit TXD0 und RXD0 statt mit der Nummer */
   uart?: [number, number]
+  /** AVR: genauer Chip. Er bestimmt Pin-Nummern, PWM-Pins und welche fertigen Programme laufen */
+  chip?: AvrChip
+  /** AVR: Pins mit analogWrite() und ihre Grundfrequenz */
+  pwm?: Record<number, number>
   /** Pins je Port bei Namen wie PA0, wenn es nicht 16 sind (SAMD: PA00 bis PB31) */
   port?: number
   defines: Record<string, string>
@@ -44,10 +50,18 @@ export const TARGETS = {
   // Datenblatt ESP32-C6 v1.6: ADC1 an IO0 bis IO6, größte Dämpfung bis 3,3 V
   esp32c6: { ...esp('ESP32-C6', range(0, 7), 8, [16, 17], { CONFIG_IDF_TARGET_ESP32C6: '1' }, 160), ain: { ok: 3.3, top: 3.3 } },
   esp8266: { id: 'esp8266', name: 'ESP8266', int: 32, dbl: 64, charU: true, adc: 10, ain: { full: 1, ok: 1 }, ram: 81920, pwmF: 1000, opNs: 100, readNs: 2000, adcNs: 100000, led: 2, uart: [1, 3], analog: { 0: 17 }, defines: { ARDUINO: '10819', ARDUINO_BOARD: '"ESP8266"', ARDUINO_VARIANT: '"esp8266"', ESP8266: '1', ARDUINO_ARCH_ESP8266: '1', F_CPU: '80000000L' } },
-  avr: { id: 'avr', name: 'ATmega (AVR)', int: 16, dbl: 32, charU: false, adc: 10, ram: 2048, pwmF: 490, opNs: 625, readNs: 4000, adcNs: 104000, led: 13, analog: range(14, 8), defines: { ARDUINO: '10819', __AVR__: '1', ARDUINO_ARCH_AVR: '1', __AVR_ATmega328P__: '1', ARDUINO_AVR_UNO: '1', F_CPU: '16000000L' } },
+  avr: { id: 'avr', name: 'ATmega (AVR)', int: 16, dbl: 32, charU: false, adc: 10, ram: 2048, pwmF: 490, opNs: 625, readNs: 4000, adcNs: 104000, led: 13, analog: range(14, 8), uart: [1, 0], chip: 'atmega328p', pwm: AVR_CHIPS.atmega328p.pwm, defines: { ARDUINO: '10819', __AVR__: '1', ARDUINO_ARCH_AVR: '1', __AVR_ATmega328P__: '1', ARDUINO_AVR_UNO: '1', F_CPU: '16000000L' } },
   rp2040: { id: 'rp2040', name: 'RP2040', int: 32, dbl: 64, charU: true, adc: 10, ram: 262144, pwmF: 1000, opNs: 64, readNs: 1000, adcNs: 2000, led: 25, analog: range(26, 4), defines: { ARDUINO: '10819', ARDUINO_ARCH_RP2040: '1', PICO_RP2040: '1', F_CPU: '125000000L' } },
   arm: { id: 'arm', name: 'ARM-Controller', int: 32, dbl: 64, charU: true, adc: 10, pwmF: 1000, opNs: 120, readNs: 1000, adcNs: 10000, led: 13, analog: {}, defines: { ARDUINO: '10819', F_CPU: '72000000L' } }
 } satisfies Record<string, Target> as Record<'esp32' | 'esp32s3' | 'esp32c3' | 'esp32c6' | 'esp8266' | 'avr' | 'rp2040' | 'arm', Target>
+
+const AVR_DEF: Record<AvrChip, string[]> = { atmega328p: [], atmega2560: ['__AVR_ATmega2560__', 'ARDUINO_AVR_MEGA2560'], atmega32u4: ['__AVR_ATmega32U4__', 'ARDUINO_AVR_LEONARDO'], attiny85: ['__AVR_ATtiny85__'] }
+/** AVR mit eigener Tabelle: Pins, Speicher und Kennungen des Chips statt der des Uno */
+function avrTarget(chip: AvrChip): Target {
+  if (chip === 'atmega328p') return TARGETS.avr
+  const c = AVR_CHIPS[chip], tiny = chip === 'attiny85', { __AVR_ATmega328P__: _, ARDUINO_AVR_UNO: _u, ...d } = TARGETS.avr.defines
+  return { ...TARGETS.avr, name: c.name, chip, ram: c.ram, led: c.led ?? 1, analog: Object.fromEntries(c.analog.map((n, i) => [i, n])), pwm: c.pwm, uart: tiny ? undefined : [1, 0], ...(tiny ? { opNs: 1250, adcNs: 208000 } : {}), defines: { ...d, ...Object.fromEntries(AVR_DEF[chip].map(k => [k, '1'])), ...(tiny ? { F_CPU: '8000000L' } : {}) } }
+}
 
 /** Controller aus Bauteilnamen; ohne Hinweis gilt der ESP32. */
 export function targetOf(text: string): Target {
@@ -61,8 +75,10 @@ export function targetOf(text: string): Target {
   if (/ESP8266|ESP-?12|ESP-?0[17]/.test(s)) return TARGETS.esp8266
   if (/ESP32|WROOM|WROVER|DEVKIT/.test(s)) return TARGETS.esp32
   if (/ATMEGA|ATTINY|ARDUINO[ _-]?(UNO|NANO|MEGA|PRO|MICRO|LEONARDO)/.test(s) && !/NANO[ _-]?(33|EVERY|ESP|RP)/.test(s)) {
+    const chip = avrChipOf(s); if (chip) return avrTarget(chip)
     const ram = /2560|1280|MEGA(?!\d|.*328)/.test(s.replace(/ATMEGA/g, 'AT')) ? 8192 : /32U4|LEONARDO|MICRO/.test(s) ? 2560 : /ATMEGA168|ATMEGA8/.test(s) ? 1024 : /TINY85/.test(s) ? 512 : /328|UNO|NANO|ARDUINO/.test(s) ? 2048 : undefined
-    return ram === 2048 ? TARGETS.avr : { ...TARGETS.avr, ram }
+    // Verwandte Chips ohne eigene Tabelle: rechnen wie der Uno, fertige Programme laufen darauf nicht
+    return { ...TARGETS.avr, ram, chip: undefined }
   }
   if (/RP2040|RP2350|\bPICO\b/.test(s)) return TARGETS.rp2040
   if (/SAMD/.test(s)) return { ...TARGETS.arm, port: 32 }
@@ -71,6 +87,6 @@ export function targetOf(text: string): Target {
 }
 
 /** Name eines GPIO in Sketch und Meldung: STM32 „PB14", sonst die Nummer. t: Controller des Sketches; beim ESP32 ist 200 nur eine falsche Zahl */
-export const gpioName = (n: number, t?: Pick<Target, 'id'>) => n >= 512 && (!t || t.id === 'arm') ? `P${String.fromCharCode(65 + ((n - 512) >> 5))}${(n - 512) & 31}` : n >= 128 && (!t || t.id === 'arm') ? `P${String.fromCharCode(65 + ((n - 128) >> 4))}${(n - 128) & 15}` : String(n)
+export const gpioName = (n: number, t?: Pick<Target, 'id'>) => n >= 512 && (!t || t.id === 'arm') ? `P${String.fromCharCode(65 + ((n - 512) >> 5))}${(n - 512) & 31}` : n >= 128 && (!t || t.id === 'arm' || t.id === 'avr') ? `P${String.fromCharCode(65 + ((n - 128) >> 4))}${(n - 128) & 15}` : String(n)
 /** „GPIO 5" oder „PB14" */
 export const gpioLabel = (n: number, t?: Pick<Target, 'id'>) => gpioName(n, t).startsWith('P') ? gpioName(n, t) : `GPIO ${n}`

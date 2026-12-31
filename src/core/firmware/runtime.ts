@@ -4,20 +4,12 @@
 // Der Sketch kennt nur seine eigenen Variablen und die Funktionen aus api.ts.
 import { dc, type Wave } from '../circuit/sim'
 import type { Rt } from './api'
+import { AVR_CHIPS } from './avrChips'
 import { compile, Fn, type Op } from './compile'
-import { fromBytes } from './lexer'
+import { Hinweise, Zeilen, type FwIO, type Kern } from './kern'
 import { gpioName, TARGETS, type Target } from './target'
 
-export interface FwIO {
-  vio: number
-  /** Controller, auf dem der Sketch läuft (Breite von int, Auflösung von analogRead …); ohne Angabe ESP32. */
-  target?: Target
-  /** Pin treiben (wave) oder hochohmig schalten (null); pull: interner Pull-Widerstand. */
-  drive(gpio: number, wave: Wave | null, pull?: 'up' | 'down'): void
-  /** Spannung am Pin in Volt (aktueller Stand der Schaltung). */
-  read(gpio: number): number
-  log(text: string): void
-}
+export type { FwIO } from './kern'
 
 const SLICE = 50_000          // ns: spätestens dann darf die Schaltung wieder rechnen
 const FIRST = 20_000_000      // ns: Anlauf bis zur ersten Pause am Stück, damit die Pins ihre Startzustände haben
@@ -29,7 +21,8 @@ interface Frame { code: Op[]; lines: number[]; f: unknown[]; pc: number; ret: nu
 
 interface Irq { fn: Fn; mode: number; last: number; pin: number }
 
-export class Firmware implements Rt {
+export class Firmware implements Rt, Kern {
+  readonly art = 'quelltext' as const
   dead = false
   error = ''
   usedPins = new Set<number>()
@@ -38,7 +31,7 @@ export class Firmware implements Rt {
   private stack: Frame[] = []
   private code: Op[] | null = null; private lines: number[] = []; private f: unknown[] = []; private pc = 0; private sw = false; private irq?: number; private retSlot = -1
   private queue: Fn[] = []; private loopFn?: Fn; private started = false
-  private text = new Map<string, string>(); private noted = new Set<string>()
+  private readonly zeilen: Zeilen; private readonly hinweis: Hinweise
   // Pins
   private mode = new Map<number, number>(); private latch = new Map<number, number>()
   private pwms = new Map<number, { f: number; res: number }>(); private chan = new Map<number, { f: number; res: number; pins: number[] }>()
@@ -49,6 +42,7 @@ export class Firmware implements Rt {
 
   constructor(js: string, private io: FwIO) {
     this.target = io.target ?? TARGETS.esp32
+    this.zeilen = new Zeilen(io.log); this.hinweis = new Hinweise(io.log)
     this.def.f = this.target.pwmF; this.bits = this.target.adc
     const p = compile(js, this.target, this)
     if (p.errors.length || !p.init) { this.dead = true; this.error = `Der Sketch läuft auf diesem Controller (${this.target.name}) nicht: ${p.errors[0] ?? 'leer'}`; return }
@@ -138,15 +132,9 @@ export class Firmware implements Rt {
   }
 
   // ---------- Serielle Ausgabe ----------
-  out(port: string, s: string): void {
-    let t = (this.text.get(port) ?? '') + s, k: number
-    while ((k = t.indexOf('\n')) >= 0) { this.line(port, t.slice(0, k)); t = t.slice(k + 1) }
-    while (t.length > 1000) { this.line(port, t.slice(0, 1000)); t = t.slice(1000) }
-    this.text.set(port, t)
-  }
-  private line(port: string, s: string) { this.io.log((port === 'Serial' ? '' : `[${port}] `) + fromBytes(s.replace(/\r$/, ''))) }
-  private flushAll() { for (const [p, t] of this.text) if (t) this.line(p, t); this.text.clear() }
-  note(s: string): void { if (this.noted.size < 50 && !this.noted.has(s)) { this.noted.add(s); this.io.log('[Simulation] ' + s) } }
+  out(port: string, s: string): void { this.zeilen.out(port, s) }
+  private flushAll() { this.zeilen.ende() }
+  note(s: string): void { this.hinweis.note(s) }
 
   // ---------- Pins ----------
   private drive(pin: number, w: Wave) { this.usedPins.add(pin); this.tones.delete(pin); this.io.drive(pin, w) }
@@ -178,7 +166,7 @@ export class Firmware implements Rt {
     return Math.max(0, Math.min(top, v))
   }
   analog(pin: number): number {
-    if (this.target.id === 'avr' && pin < 8) pin += 14 // analogRead(0) meint A0
+    if (this.target.id === 'avr' && pin < 16) pin = this.target.analog[pin] ?? pin // analogRead(0) meint A0
     const n = 2 ** this.bits, a = this.target.ain, v = this.volts(pin)
     return a?.top && v >= a.top ? n - 1 : Math.min(n - 1, Math.floor(v / (a?.full ?? this.io.vio) * n))
   }
@@ -187,10 +175,10 @@ export class Firmware implements Rt {
     this.mode.set(pin, 1); this.latch.set(pin, v > 0 ? 1 : 0)
     const max = this.def.max, own = this.pwms.get(pin), f = own?.f ?? this.def.f
     if (this.target.id === 'esp32') { const res = own?.res ?? 8; if (!own) this.pwms.set(pin, { f, res }); this.drive(pin, this.wave(f, this.ledcDuty(v, res))); return }
-    if (this.target.id === 'avr') { // Timer 0 (Pins 5 und 6) schaltet einen Takt später ab; Pins ohne Timer kennen nur an und aus
-      const d = v <= 0 ? 0 : v >= 255 ? 1 : pin === 5 || pin === 6 ? (v + 1) / 256 : v / 255
-      if (![3, 5, 6, 9, 10, 11].includes(pin)) { this.note(`analogWrite(${pin}, …): Dieser Pin kann am ATmega328P kein PWM. Ab 128 schaltet er ein, darunter aus.`); this.drive(pin, dc(v >= 128 ? this.io.vio : 0)); return }
-      this.drive(pin, this.wave(pin === 5 || pin === 6 ? f * 2 : f, d)); return
+    if (this.target.id === 'avr') { // Timer 0 (Uno: Pins 5 und 6) schaltet einen Takt später ab; Pins ohne Timer kennen nur an und aus
+      const f0 = this.target.pwm?.[pin], t0 = f0 === 980 || (this.target.chip === 'attiny85' && pin < 2), d = v <= 0 ? 0 : v >= 255 ? 1 : t0 ? (v + 1) / 256 : v / 255
+      if (!f0) { this.note(`analogWrite(${pin}, …): Dieser Pin kann am ${this.target.chip ? AVR_CHIPS[this.target.chip].name : this.target.name} kein PWM. Ab 128 schaltet er ein, darunter aus.`); this.drive(pin, dc(v >= 128 ? this.io.vio : 0)); return }
+      this.drive(pin, this.wave(f * f0 / 490, d)); return
     }
     this.drive(pin, this.wave(f, v / max))
   }

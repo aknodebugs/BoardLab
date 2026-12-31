@@ -1,0 +1,16 @@
+name=BoardLab Proben
+version=1.0.0
+compiler.path={runtime.tools.avr-gcc.path}/bin/
+compiler.warning_flags=-w
+compiler.flags=-c -g0 -Os -mmcu={build.mcu} -DF_CPU={build.f_cpu} -DARDUINO={runtime.ide.version} -ffunction-sections -fdata-sections -MMD
+recipe.c.o.pattern="{compiler.path}avr-gcc" {compiler.flags} -std=gnu11 {includes} "{source_file}" -o "{object_file}"
+recipe.cpp.o.pattern="{compiler.path}avr-g++" {compiler.flags} -std=gnu++11 -fno-exceptions -fno-threadsafe-statics {includes} "{source_file}" -o "{object_file}"
+recipe.S.o.pattern="{compiler.path}avr-gcc" -c -mmcu={build.mcu} {includes} "{source_file}" -o "{object_file}"
+recipe.ar.pattern="{compiler.path}avr-gcc-ar" rcs "{archive_file_path}" "{object_file}"
+recipe.c.combine.pattern="{compiler.path}avr-gcc" -Os -Wl,--gc-sections -mmcu={build.mcu} -o "{build.path}/{build.project_name}.elf" {object_files} "{build.path}/{archive_file}" "-L{build.path}"
+recipe.objcopy.hex.pattern="{compiler.path}avr-objcopy" -O ihex -R .eeprom "{build.path}/{build.project_name}.elf" "{build.path}/{build.project_name}.hex"
+recipe.output.tmp_file={build.project_name}.hex
+recipe.output.save_file={build.project_name}.hex
+recipe.size.pattern="{compiler.path}avr-size" -A "{build.path}/{build.project_name}.elf"
+recipe.size.regex=^(?:\.text|\.data)\s+([0-9]+).*
+recipe.preproc.macros="{compiler.path}avr-g++" {compiler.flags} -w -x c++ -E -CC {includes} "{source_file}" -o "{preprocessed_file_path}"

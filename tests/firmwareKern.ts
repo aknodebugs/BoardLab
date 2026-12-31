@@ -1,0 +1,159 @@
+// Fertige Programme (HEX, ELF) auf den AVR-Kernen, im Vergleich mit demselben Sketch auf dem eingebauten Übersetzer; Dateien annehmen.
+//   Start: npx tsx tests/firmwareKern.ts
+// Die Programme liegen unter tests/fixtures/firmware, übersetzt aus den Sketchen daneben (bauen.mjs).
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { zipSync } from 'fflate'
+import { gpioOfPin } from '../src/core/circuit/gpio'
+import { emptyConfig } from '../src/core/circuit/build'
+import type { Wave } from '../src/core/circuit/sim'
+import { AvrKern } from '../src/core/firmware/avr'
+import { AVR_CHIPS, avrNr, avrPin, type AvrChip } from '../src/core/firmware/avrChips'
+import { runBoard } from '../src/core/firmware/cosim'
+import { mitOrt, nimm, ortVon, taktVon, type Datei, type Ziel } from '../src/core/firmware/dateien'
+import type { AvrProgramm, FwIO, Kern } from '../src/core/firmware/kern'
+import { baueKern } from '../src/core/firmware/kerne'
+import { avrSpeicher, chipAusTabelle, liesAbbild, liesUf2 } from '../src/core/firmware/lader'
+import { gpioName, TARGETS, targetOf } from '../src/core/firmware/target'
+import { classify } from '../src/core/packages'
+import { Bau } from './golden/kit'
+
+let failed = 0
+const ok = (c: boolean, m: string) => { console.log(`${c ? '  ok  ' : ' FAIL '} ${m}`); if (!c) failed++ }
+const HIER = join(import.meta.dirname, 'fixtures/firmware'), CHIP: Record<string, AvrChip> = { m328: 'atmega328p', m2560: 'atmega2560', m32u4: 'atmega32u4', t85: 'attiny85' }
+const datei = (n: string) => new Uint8Array(readFileSync(join(HIER, 'programme', n))), sketch = (n: string) => readFileSync(join(HIER, 'sketche', n, `${n}.ino`), 'utf8')
+const programm = (n: string): AvrProgramm => { const chip = CHIP[n.split('-')[0]], c = AVR_CHIPS[chip]; return { art: 'avr', chip, takt: chip === 'attiny85' ? 8e6 : 16e6, ...avrSpeicher(liesAbbild(n, datei(n)), c.flash, c.eeprom) } }
+
+interface Lauf { ev: { t: number; pin: number; s: string }[]; log: string[]; k: Kern; wellen: Map<number, Wave | null> }
+/** Kern ohne Schaltung laufen lassen; eingang liefert Volt oder undefined (offen: der Pull-up entscheidet) */
+function lauf(mk: (io: FwIO) => Kern, dauer: number, eingang: (t: number, pin: number) => number | undefined = () => undefined, mehr: Partial<FwIO> = {}): Lauf {
+  const ev: Lauf['ev'] = [], log: string[] = [], pull = new Map<number, string | undefined>(), wellen = new Map<number, Wave | null>()
+  let t = 0
+  const k = mk({ vio: 5, target: TARGETS.avr, log: s => log.push(s), read: p => eingang(t, p) ?? (pull.get(p) === 'up' ? 5 : 0), drive: (pin, w, p) => { pull.set(pin, p); wellen.set(pin, w); ev.push({ t, pin, s: w ? w.kind === 'pwm' ? `pwm ${Math.round(w.duty * 255)}` : `${w.v1}` : p ?? 'offen' }) }, ...mehr })
+  for (let n = 0; !k.dead && t < dauer && n < 5e6; n++) { if (k.due <= t) k.resume(t); t = Math.max(t + 1e-9, Math.min(k.due, t + 5e-5)); k.poll(t) }
+  return { ev, log, k, wellen }
+}
+/** Verlauf eines Pins ohne Wiederholungen */
+const verlauf = (l: Lauf, pin: number, ab = 0) => l.ev.filter(e => e.pin === pin).filter((e, i, a) => !i || a[i - 1].s !== e.s).filter(e => e.t >= ab)
+
+// ---------- Derselbe Sketch auf beiden Wegen ----------
+{
+  const REGLER = (t: number) => t < 0.05 ? 1 : t < 0.1 ? 2.5 : 4.9, DRUCK = (t: number) => (t > 0.03 && t < 0.08) || t > 0.12 ? 0 : undefined
+  const gleich = (a: Lauf, b: Lauf, pin: [number, number], dt: number, was: string) => {
+    const x = verlauf(a, pin[0]), y = verlauf(b, pin[1]), n = Math.min(x.length, y.length), bis = 0.135
+    // Serial der Probeprogramme wartet auf jedes Zeichen (7 Zeichen bei 9600 Baud = 7,3 ms), der Übersetzer puffert wie der Arduino-Kern: ab dem ersten Umschalten vergleichen
+    const vor = was.startsWith('Blinken') && x[1] && y[1] ? (pin[0] === 5 ? x[1].t - y[1].t : 7.3e-3) : 0, d = x.slice(0, n).map((e, i) => Math.abs(e.t - y[i].t - (i ? vor : 0)))
+    ok(n > 1 && Math.abs(x.filter(e => e.t < bis).length - y.filter(e => e.t < bis).length) <= 1 && x.slice(0, n).every((e, i) => e.s === y[i].s) && Math.max(...d) < dt, `${was}: ${n} gleiche Wechsel, größter Zeitunterschied ${(Math.max(...d) * 1e3).toFixed(2)} ms`)
+  }
+  const text = (n: string, ein?: (t: number, p: number) => number | undefined) => lauf(io => baueKern(sketch(n), io), 0.15, ein)
+  for (const c of ['m328', 'm2560', 'm32u4']) {
+    const a0 = AVR_CHIPS[CHIP[c]].analog[0], name = AVR_CHIPS[CHIP[c]].name, bin = (n: string, ein?: (t: number, p: number) => number | undefined) => lauf(io => baueKern(programm(`${c}-${n}.hex`), io), 0.15, ein)
+    const b1 = bin('blinken'), t1 = text('blinken'); gleich(b1, t1, [5, 5], 1.5e-3, `Blinken auf ${name}, Pin 5`); gleich(b1, t1, [6, 6], 1.5e-3, `Blinken auf ${name}, Pin 6`)
+    ok(b1.log.some(l => /bereit$/.test(l)) && t1.log.includes('bereit'), `${name}: serielle Ausgabe auf beiden Wegen`)
+    const b2 = bin('dimmer', (t, p) => p === a0 ? REGLER(t) : undefined), t2 = text('dimmer', (t, p) => p === 14 ? REGLER(t) : undefined)
+    gleich(b2, t2, [9, 9], 6e-3, `Dimmer auf ${name}, Pin 9 (Tastgrad ${verlauf(b2, 9).map(e => e.s).join(' → ')})`)
+    const w = b2.wellen.get(9); ok(w?.kind === 'pwm' && Math.abs(w.f - 490.2) < 0.1, `${name}: Grundfrequenz aus den Timerregistern ${w?.f.toFixed(1)} Hz`)
+    const b3 = bin('taster', (t, p) => p === 2 ? DRUCK(t) : undefined), t3 = text('taster', (t, p) => p === 2 ? DRUCK(t) : undefined)
+    gleich(b3, t3, [7, 7], 1.2e-3, `Taster auf ${name}, Relais`); gleich(b3, t3, [8, 8], 1.2e-3, `Taster auf ${name}, Statusleitung`)
+    ok(b3.k.usedPins.has(2) && !b3.k.maybePins!.size, `${name}: der gelesene Eingang wird am Maskenbefehl erkannt`)
+  }
+}
+
+// ---------- Register, Interrupts, Schlafen, Busse ----------
+{
+  const l = lauf(io => new AvrKern(programm('m328-leistung.hex'), io), 0.03, (t, p) => p === 2 ? t > 0.02 ? 0 : 5 : undefined), w9 = l.ev.find(e => e.pin === 9 && e.s === `pwm ${Math.round(0.3 * 255)}`), w10 = l.ev.find(e => e.pin === 10 && e.s === `pwm ${Math.round(0.7 * 255)}`)
+  let f = 0; lauf(io => new AvrKern(programm('m328-leistung.hex'), { ...io, drive: (p, w) => { if (p === 9 && w?.kind === 'pwm') f = w.f } }), 0.01)
+  ok(!!w9 && !!w10 && Math.abs(f - 20000) < 1e-6, `Timer 1 mit ICR1: ${f} Hz, 30 % und gegenphasig 70 %`)
+  const aus = l.ev.filter(e => e.pin === 9).at(-1)!; ok(aus.s === '0' && aus.t > 0.02 && aus.t - 0.02 < 60e-6, `Pin-Interrupt schaltet die Stufe nach ${((aus.t - 0.02) * 1e6).toFixed(0)} µs ab`)
+}
+{
+  const l = lauf(io => new AvrKern(programm('m328-schlaf.hex'), io), 0.08), an = l.ev.filter(e => e.pin === 8 && e.s === '5').map(e => e.t), d = an[1] - an[0]
+  ok(Math.abs(d - 0.017) < 1e-3, `Tiefschlaf: Der Watchdog weckt nach 16 ms (Abstand ${(d * 1e3).toFixed(1)} ms)`)
+  ok(l.log[0] === '3', 'im Tiefschlaf steht millis() still')
+  ok(l.log.some(x => /Watchdog hat den Controller neu gestartet/.test(x)) && l.log.includes('Neustart') && l.ev.some(e => e.pin === 9 && e.s === '5'), 'hängendes Programm: Neustart durch den Watchdog, Grund im Register')
+}
+{
+  const anfragen: number[] = [], bus = { start: (a: number) => { anfragen.push(a); return a === 0x48 }, write: () => true, read: (() => { let i = 0; return () => i++ % 2 ? 0x80 : 23 })(), stop: () => {} }
+  const mit = lauf(io => new AvrKern(programm('m328-fuehler.hex'), io), 0.02, undefined, { busse: { i2c: () => bus } }), ohne = lauf(io => new AvrKern(programm('m328-fuehler.hex'), io), 0.02)
+  ok(mit.log.filter(x => x === '23').length >= 3 && anfragen[0] === 0x48, 'I²C: Ein nachgebildeter Fühler antwortet, das Programm liest 23')
+  ok(ohne.log.includes('keine Antwort') && ohne.log.some(x => /0x48 antwortet niemand/.test(x)), 'I²C ohne Baustein: keine Antwort, und das steht da')
+}
+{
+  const l = lauf(io => new AvrKern(programm('t85-tiny.hex'), io), 0.01, (_t, p) => p === 2 ? 2.5 : undefined), w1 = l.wellen.get(1), w0 = l.wellen.get(0)
+  ok(w1?.kind === 'pwm' && Math.abs(w1.f - 250e3) < 1 && Math.abs(w1.duty - 0.25) < 0.01, 'ATtiny85: Timer 1 aus der PLL, 250 kHz mit 25 %'); ok(w0?.kind === 'pwm' && Math.abs(w0.duty - 0.504) < 0.01, 'ATtiny85: Wandler gegen die Versorgung, Tastgrad aus dem Regler')
+}
+{
+  const falsch = lauf(io => new AvrKern({ ...programm('m328-dimmer.hex'), takt: 11.0592e6 }, io), 0.01)
+  ok(falsch.log.some(x => /keine übliche Rate/.test(x)), 'falscher Takt fällt an der Baudrate auf')
+}
+
+// ---------- Fremdes kann nichts aufhängen ----------
+{
+  const zufall = (n: number, s: number) => Uint8Array.from({ length: n }, () => { s = Math.imul(s, 1103515245) + 12345 & 0x7fffffff; return s >> 16 & 255 })
+  const t0 = Date.now(); let laeuft = 0
+  for (const chip of Object.keys(AVR_CHIPS) as AvrChip[]) for (let i = 1; i <= 6; i++) { const l = lauf(io => new AvrKern({ art: 'avr', chip, takt: 16e6, flash: zufall(4096, i * 7919) }, io), 0.02); if (l.k.dead ? l.k.error : l.k.time >= 0.02) laeuft++ }
+  ok(laeuft === 24 && Date.now() - t0 < 30_000, `24 Zufallsprogramme: laufen oder halten mit Meldung an, keins hängt (${Date.now() - t0} ms)`)
+  const leer = lauf(io => new AvrKern({ art: 'avr', chip: 'atmega328p', takt: 16e6, flash: new Uint8Array([0, 0]) }, io), 0.02); ok(leer.k.dead && /leeren Programmspeicher/.test(leer.k.error), 'leerer Speicher: angehalten mit Grund')
+  const schleife = lauf(io => new AvrKern({ art: 'avr', chip: 'atmega328p', takt: 16e6, flash: new Uint8Array([0xff, 0xcf]) }, io), 0.05); ok(!schleife.k.dead && schleife.k.time >= 0.05, 'Endlosschleife verbraucht nur simulierte Zeit')
+}
+
+// ---------- Dateien lesen ----------
+{
+  const elf = liesAbbild('x', datei('m328-blinken.elf')), hex = liesAbbild('x', datei('m328-blinken.hex')), a = avrSpeicher(elf, 32768, 1024).flash, b = avrSpeicher(hex, 32768, 1024).flash
+  ok(elf.art === 'elf' && elf.chip === 'atmega328p' && hex.art === 'hex' && a.length === b.length && a.every((x, i) => x === b[i]), 'ELF und HEX am Inhalt erkannt, gleicher Speicherinhalt, Chip aus der ELF')
+  for (const [n, c] of [['m328-blinken', 'atmega328p'], ['m2560-dimmer', 'atmega2560'], ['m32u4-taster', 'atmega32u4'], ['t85-tiny', 'attiny85']] as const) ok(chipAusTabelle(programm(n + '.hex').flash) === c, `${n}.hex: Interrupttabelle verrät den ${c}`)
+  const err = (f: () => unknown) => { try { f(); return '' } catch (e) { return (e as Error).message } }, t = new TextDecoder().decode(datei('m328-blinken.hex')), enc = (s: string) => new TextEncoder().encode(s)
+  ok(/Zeile 2: die Prüfsumme/.test(err(() => liesAbbild('a.hex', enc(t.replace(/^([^\n]*\n:.{10})(.)/, (_, x: string, y: string) => x + (y === '0' ? '1' : '0')))))), 'beschädigte HEX-Datei: Zeile und Grund')
+  ok(/unvollständig/.test(err(() => liesAbbild('a.hex', enc(t.split('\n').slice(0, 9).join('\n'))))), 'abgeschnittene HEX-Datei')
+  let kaputt = 0; const e = datei('m328-blinken.elf'); for (let i = 0; i < 400; i++) { const x = e.slice(0, i % 4 ? e.length : 60 + i * 20); for (let k = 0; k < 6; k++) x[4 + (i * 131 + k * 977) % Math.min(x.length - 4, 400)] ^= 1 << (i + k) % 8; const m = err(() => liesAbbild('a.elf', x)); if (m && !/ELF|Programm/.test(m)) { kaputt++; console.log('   ', m) } }
+  ok(!kaputt, '400 beschädigte ELF-Dateien: gelesen oder mit einem Satz abgelehnt')
+  const u = new Uint8Array(1024), v = new DataView(u.buffer); for (const [i, o] of [0, 512].entries()) { [0x0a324655, 0x9e5d5157, 0x2000, 0x10000000 + i * 256, 256, i, 2, 0xe48bff56].forEach((x, k) => v.setUint32(o + 4 * k, x, true)); v.setUint32(o + 508, 0x0ab16f30, true); u[o + 32] = i + 1 }
+  const uf = liesUf2(u); ok(uf.familie === 'rp2040' && uf.stuecke.length === 1 && uf.stuecke[0].bytes.length === 512 && uf.stuecke[0].bytes[256] === 2, 'UF2: Familie erkannt, Blöcke zusammengelegt')
+}
+
+// ---------- Auswahl einordnen ----------
+{
+  const uno: Ziel = { name: 'ATmega328P-AU', target: targetOf('ATmega328P-AU'), takt: { hz: 16e6, von: 'Quarz Y1' } }, esp: Ziel = { name: 'ESP32-S3-WROOM-1', target: targetOf('ESP32-S3-WROOM-1'), takt: { hz: 240e6, von: '' } }, d = (name: string, s: string | Uint8Array): Datei => ({ name, bytes: typeof s === 'string' ? new TextEncoder().encode(s) : s })
+  const p = nimm([d('blinken.hex', datei('m328-blinken.hex'))], uno); ok(p.art === 'programm' && p.programm.art === 'avr' && p.programm.takt === 16e6 && !p.hinweise.length, 'HEX für den Chip der Platine wird angenommen')
+  const f = nimm([d('blinken.elf', datei('m328-blinken.elf'))], { ...uno, name: 'ATmega2560', target: targetOf('ATmega2560-16AU') }); ok(f.art === 'nein' && /atmega328p.*ATmega2560/.test(f.grund), 'ELF für einen anderen Chip: abgelehnt, beide Namen genannt')
+  const h = nimm([d('x.hex', datei('m2560-blinken.hex'))], uno); ok(h.art === 'programm' && /passt zum ATmega2560/.test(h.hinweise[0]), 'HEX eines anderen Chips: Hinweis')
+  const bin = new Uint8Array(4096); bin.set([0xe9, 4, 2, 0x20], 0); bin[12] = 9; const q = nimm([d('firmware.bin', bin)], esp); ok(q.art === 'nein' && /ESP32-S3/.test(q.grund) && /4,0 KB/.test(q.grund) && /\.ino/.test(q.grund), 'ESP-Abbild: Zielchip und Größe, dazu der Weg über den Sketch')
+  const teile = [d('lampe/b_tab.ino', 'void blink() { digitalWrite(LED, HIGH); }'), d('lampe/lampe.ino', '#include "config.h"\n#include "led.h"\nvoid setup() { an(); }\nvoid loop() {}'), d('lampe/config.h', '#pragma once\n#define LED 5'), d('lampe/led.h', '#include "config.h"\nvoid an();'), d('lampe/led.cpp', '#include "led.h"\nvoid an() {\n  pinMode(LED, OUTPUT);\n  fehler;\n}'), d('lampe/build/uno/lampe.ino.hex', datei('m328-blinken.hex')), d('lampe/LIESMICH.md', 'x')]
+  const s = nimm(teile, uno); ok(s.art === 'quelltext' && s.name === 'lampe.ino' && s.dateien === 5 && s.src.indexOf('#define LED') < s.src.indexOf('void setup') && s.src.indexOf('void setup') < s.src.indexOf('void blink') && s.src.split('#define LED').length === 2, 'Ordner: Hauptsketch zuerst, Kopfdateien an ihrer Stelle, jede einmal; build/ stört nicht')
+  if (s.art === 'quelltext') {
+    const z = s.src.split('\n').findIndex(l => l.includes('fehler;')) + 1, m = s.src.split('\n').findIndex(l => l.includes('void setup')) + 1
+    ok(ortVon(s.src, z)?.datei === 'led.cpp' && ortVon(s.src, z)?.zeile === 4 && ortVon(s.src, m)?.datei === 'lampe.ino' && ortVon(s.src, m)?.zeile === 3 && mitOrt(`Zeile ${z}: x`, s.src) === 'led.cpp, Zeile 4: x', 'Meldungen nennen Datei und Zeile der ursprünglichen Dateien')
+  }
+  const zip = zipSync(Object.fromEntries(teile.map(t => [t.name, t.bytes]))), zz = nimm([d('lampe.zip', zip)], uno); ok(zz.art === 'quelltext' && zz.dateien === 5 && s.art === 'quelltext' && zz.src === s.src, 'Zip: dasselbe Ergebnis wie der Ordner')
+  const bombe = nimm([d('gross.zip', zipSync({ 'a.ino': new Uint8Array(60 * 2 ** 20) }))], uno); ok(bombe.art === 'nein' && /zu groß/.test(bombe.grund), 'Zip, das riesig auspackt: abgelehnt')
+  ok([nimm([d('foto.png', new Uint8Array([137, 80, 0]))], uno), nimm([d('leer.hex', '')], uno), nimm([], uno)].every(x => x.art === 'nein' && x.grund.length > 10), 'Unpassendes: ein Satz statt eines Absturzes')
+  const alt = nimm([d('ü.ino', new Uint8Array([47, 47, 0xfc, 10, 65]))], uno); ok(alt.art === 'quelltext' && alt.src.startsWith('//ü'), 'ältere Windows-Zeichen im Sketch')
+}
+
+// ---------- Pins und Takt ----------
+{
+  const mega = targetOf('ATmega2560-16AU'), leo = targetOf('ATmega32U4-AU'), uno = targetOf('ATmega328P-AU'), tiny = targetOf('ATtiny85-20SU')
+  ok(gpioOfPin('PB7', mega) === 13 && gpioOfPin('PD0', mega) === 21 && gpioOfPin('PL3', mega) === 46 && gpioOfPin('PC7', leo) === 13 && gpioOfPin('PF7', leo) === 18 && gpioOfPin('PB5', uno) === 13 && gpioOfPin('PC5', uno) === 19 && gpioOfPin('PB1', tiny) === 1, 'Pin-Nummern je Chip: Mega, Leonardo, Uno, ATtiny85')
+  ok(gpioName(gpioOfPin('PE2', mega)!, mega) === 'PE2' && gpioOfPin('PA0', uno) === undefined, 'Pins ohne Arduino-Nummer behalten ihren Namen')
+  ok((Object.keys(AVR_CHIPS) as AvrChip[]).every(c => Object.keys(AVR_CHIPS[c].ports).every(p => [0, 1, 2, 3, 4, 5, 6, 7].every(b => avrPin(c, avrNr(c, p, b)!) === p + b))), 'Nummer und Pin sind umkehrbar')
+  ok(mega.ram === 8192 && leo.ram === 2560 && tiny.ram === 512 && mega.defines.__AVR_ATmega2560__ === '1' && !mega.defines.__AVR_ATmega328P__ && targetOf('ATmega168PA').chip === undefined, 'Speicher und Kennungen je Chip; verwandte Chips ohne eigenen Kern')
+}
+
+// ---------- Mit der Schaltung ----------
+{
+  const m = new Bau('Dimmer', 60, 40)
+  //                                 1      2 3   4   5   6   7  8  9 10 11 12 13  14 15 16 17 18  19 20  21  22 23
+  m.put('MCU', 'U1', 25, 20, 'TASTE - GND +5V GND +5V X1 X2 LED_B - - - DIMM - - - - +5V - +5V GND - REGLER - - - - - RESET - - LED_A'.split(' ').slice(0, 32).join(' '))
+    .put('QUARZ=16MHz', 'Y1', 25, 32, 'X1 GND X2 GND').put('R=1k', 'R1', 45, 10, 'DIMM LED1').put('LED=rot', 'D1', 50, 10, 'GND LED1').put('R=10k', 'R2', 45, 20, '+5V REGLER').put('R=10k', 'R3', 45, 25, 'REGLER GND').put('KL', 'J1', 50, 32, '+5V GND')
+  const b = m.fertig(), u1 = b.footprints.find(f => f.ref === 'U1')!, pk = new Map(b.footprints.map(f => [f.ref, classify(f)] as const)), takt = taktVon(b, u1, targetOf(u1.value))
+  ok(takt.hz === 16e6 && takt.von === 'Quarz Y1' && !takt.annahme, 'Takt aus dem Quarz der Platine')
+  const p = nimm([{ name: 'dimmer.elf', bytes: datei('m328-dimmer.hex') }], { name: u1.value, target: targetOf(u1.value), takt })
+  if (p.art !== 'programm') ok(false, 'Programm angenommen'); else {
+    const r = runBoard(b, pk, {}, emptyConfig(), 0.04, p.programm), t = runBoard(b, pk, {}, emptyConfig(), 0.04, sketch('dimmer')), node = (x: typeof r, n: string) => x.built.netNode.get(n)!, mittel = (x: typeof r, n: string) => { const v = x.result.v[node(x, n)].slice(-600); return v.reduce((s, y) => s + y, 0) / v.length }
+    ok(!r.fwError && r.serial.includes('127') && Math.abs(mittel(r, 'DIMM') - mittel(t, 'DIMM')) < 0.06 && mittel(r, 'DIMM') > 2, `mit der Schaltung: Der Teiler liefert 2,5 V, Pin 9 steht im Mittel bei ${mittel(r, 'DIMM').toFixed(2)} V (Quelltext ${mittel(t, 'DIMM').toFixed(2)} V)`)
+    ok(r.usedPins.includes(9) && r.usedPins.includes(14) && r.power.R1 > 0 && Math.abs(r.power.R1 / t.power.R1 - 1) < 0.05, `gleiche Verlustleistung in R1 auf beiden Wegen (${(r.power.R1 * 1e3).toFixed(2)} und ${(t.power.R1 * 1e3).toFixed(2)} mW)`)
+    const t0 = Date.now(), cut = runBoard(b, pk, {}, emptyConfig(), 60, p.programm, undefined, () => Date.now() - t0 > 500); ok(cut.duration < 60 && cut.cutBy === 'stop' && Date.now() - t0 < 3000, `Abbruch nach der Zeitgrenze (${Date.now() - t0} ms)`)
+  }
+}
+console.log(failed ? `\n${failed} Prüfungen fehlgeschlagen` : '\nAlle Tests bestanden')
+process.exit(failed ? 1 : 0)
