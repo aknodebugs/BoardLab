@@ -103,6 +103,9 @@ console.log('Referenz als Regler oder als Überwachung')
 {
   const fly = (out: P[]) => schaltung([J('+12V'), ['R1', '38.3k', R6, '1:+12V 2:REF'], ['R2', '10k', R6, '1:REF 2:GND'], ['U1', 'TL431', SOT, '1/REF:REF 2/K:KA 3/A:GND'], ['C1', '470uF 16V', 'Capacitor_SMD:CP_Elec_10x10', '1:+12V 2:GND'], ['U2', 'PC817', 'DIP-4', '1/A:LEDA 2/K:KA 3/E:PGND 4/C:FBP'], ['R3', '1k', R6, '1:+12V 2:LEDA'], ...out])
   is(fly([]), 'trip-level', undefined, 'über Optokoppler zurück'); is(fly([['U3', 'UC3843', 'SOIC-8', '1/COMP:FBP 2/FB:PGND 5/GND:PGND 7/VCC:+15P']]), 'trip-level', undefined, 'Optokoppler an COMP eines Reglers'); is(fly([['U3', 'STM32G030K6T6', 'LQFP-32', '4/VDD:+3V3 5/VSS:PGND 7/PA0:FBP']]), 'trip-level', 'warn', 'Optokoppler meldet an einen Controller: Überwachung')
+  // PNP mit dem Emitter an der gemessenen Schiene sperrt den Schalter dahinter, er speist die Schiene nicht
+  const ovp = (typ: string) => schaltung([J('EIN'), ['Q1', typ, SOT, '1/B:BAS 2/E:EIN 3/C:SPERR'], ['R1', '10k', R6, '1:EIN 2:BAS'], ['R2', '4.7k', R6, '1:BAS 2:KAT'], ['U1', 'TL431', SOT, '1/REF:REF 2/K:KAT 3/A:GND'], ['R3', '12k', R6, '1:EIN 2:REF'], ['R4', '1k', R6, '1:REF 2:GND'], ['C1', '10uF 28V', C, '1:EIN 2:GND']])
+  is(ovp('MMBT3906'), 'trip-level', 'warn', 'PNP am Eingang: Überwachung, kein Regler'); is(ovp('XY-UNBEKANNT'), 'trip-level', 'warn', 'Transistor unbekannter Bauart gilt nicht als Regler')
   const pass = (e: string, c: string) => schaltung([J('+12V'), ['Q1', 'BD139', 'TO-126', `1/E:${e} 2/C:${c} 3/B:KB`], ['R3', '1k', R6, '1:+12V 2:KB'], ['U1', 'TL431', SOT, '1/REF:REF 2/K:KB 3/A:GND'], ['R1', '10k', R6, '1:+5V 2:REF'], ['R2', '10k', R6, '1:REF 2:GND'], ['C1', '100uF 10V', 'Capacitor_SMD:CP_Elec_6.3x7.7', '1:+5V 2:GND']])
   is(pass('+5V', '+12V'), 'trip-level', undefined, 'mit Längstransistor: ein Regler'); is(pass('AUS', '+5V'), 'trip-level', 'warn', 'Transistor hinter der gemessenen Schiene: Überwachung an der Betriebsspannung')
 }

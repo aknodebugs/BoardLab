@@ -10,6 +10,7 @@ import { caseHeat, fanCurve, type CaseHeatResult } from '../core/case/heat'
 import { loadManifold } from '../core/case/manifold'
 import { toMesh } from '../core/case/build'
 import { computeCase, type CaseResult } from '../core/case/studio'
+import { knownPowers } from '../core/thermal/autoPower'
 import { INSERTS } from '../core/case/tables'
 import { buildTestPiece } from '../core/case/testPiece'
 import { CASE_MATERIAL_IDS, defaultCase, FACE_LABEL, normalizeCase, type CaseCut, type CaseFace, type CaseSettings, type CaseText, type CaseVent, type OpeningOverride } from '../core/case/types'
@@ -86,7 +87,7 @@ async function compute(b: Board, s: CaseSettings, wantHeat: boolean): Promise<Do
   if (!b.outline.length || !(b.outline[0]?.length >= 3)) throw new Error('Die Platine hat noch keinen Umriss. Erst mit set_outline anlegen, dann passt ein Gehäuse darum.')
   const same = last && last.board === b && JSON.stringify(last.s) === JSON.stringify(s) ? last : undefined, wasmUrl = resourcePath('geometry') || undefined
   const user = userPowers(b), p = boardPowers(b, user, s.heat.ambient)
-  const out: Done = same ?? { board: b, s, res: await computeCase(b, s, { powers: p.eff, wasmUrl }) }
+  const out: Done = same ?? { board: b, s, res: await computeCase(b, s, { powers: knownPowers(p.auto, user), wasmUrl }) }
   if (wantHeat && !out.heat && !out.heatErr) try {
     const pp = new Map(p.pp.map(x => [x.ref, x])), res = out.res
     const parts = Object.entries(p.eff).map(([ref, power]) => {
