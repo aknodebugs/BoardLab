@@ -5,6 +5,8 @@ import type { Board } from '../src/core/model'
 import { limitCtx } from '../src/core/review/derating'
 import { rulesOf } from '../src/core/rules'
 import { voltView } from '../src/core/safety/voltGap'
+import { gutachten } from '../src/core/quality/gutachten'
+import { zufall } from './fixtures/zufall'
 import { Bench } from './fixtures/bench'
 
 let failed = 0
@@ -19,7 +21,7 @@ const pair = (a: string, b: string, gap: number, layer = 'F.Cu') => { const t = 
 const one = (l: Violation[], sev: string, re: RegExp, m: string) => ok(l.length === 1 && l[0].severity === sev && re.test(l[0].text), `${m}: ${l.map(v => `${v.severity} ${v.text}`).join(' | ') || 'nichts'}`)
 
 console.log('Bahnen')
-one(hits(set(pair('HV', 'SIG', 0.15).b, { HV: [380, 400], SIG: [0, 3.3] })), 'error', /0,15 mm.*bis zu 400 V sind 0,8 mm nötig \(IPC-2221A.*unter Lack/, '400 V neben 3,3 V, Regel 0,1 mm eingehalten')
+one(hits(set(pair('HV', 'SIG', 0.15).b, { HV: [380, 400], SIG: [0, 3.3] })), 'error', /0,15 mm.*bis zu 400 V sind 0,8 mm nötig \(IPC-2221 Ausgabe A Tab\. 6-1, Spalte B4 außen unter Schutzlack\)/, '400 V neben 3,3 V, Regel 0,1 mm eingehalten')
 one(hits(set(pair('HV', 'SIG', 0.15).b, { HV: [380, 400] })), 'warn', /Spannung von SIG ist nicht bekannt und mit 0 V gerechnet/, 'Nachbar ohne Spannung')
 one(hits(set(pair('HV', 'SIG', 0.15, 'In1.Cu').b, { HV: [380, 400], SIG: [0, 3.3] })), 'error', /0,25 mm nötig.*Innenlage/, 'Innenlage')
 ok(!hits(set(pair('HV', 'SIG', 0.85).b, { HV: [380, 400], SIG: [0, 3.3] })).length, '0,85 mm genügen')
@@ -39,6 +41,45 @@ one(hits(set(pads(0.12).b, { HV: [80, 90], SIG: [0, 5] })), 'error', /0,5 mm nö
 ok(!hits(set(pads(0.12, true).b, { HV: [80, 90], SIG: [0, 5] })).length, 'Pads desselben Bauteils sind Sache des Gehäuses')
 ok(!hits(set(pads(0.12, true).track('HV', 0.5, [20, 20], [20, 40]).track('SIG', 0.5, [21.12, 20], [21.12, 21], [30, 30]).b, { HV: [80, 90], SIG: [0, 5] })).length, '… auch die Bahnen, die dort herausführen')
 one(hits(set(pads(0.12, true).track('HV', 0.5, [20, 20], [20, 40]).track('SIG', 0.5, [21.12, 20], [20.6, 30], [20.6, 40]).b, { HV: [80, 90], SIG: [0, 5] })), 'error', /0,1 mm/, 'weiter weg vom Bauteil zählt es wieder')
+
+{
+  // Leiter, die am Bauteil beginnen: Die Ausnahme endet kurz hinter den Pads, egal wie die Bahn geteilt ist
+  const run = (u: number, gap: number, cuts: number[] = [], w = 0.3) => { const p = 0.3 + gap, t = new Bench(80, 60); for (const [ref, y] of [['J1', 10], ['J2', 50]] as const) t.part(ref, 'Stecker', 'FPC', 20, y, [['1', '', 'HV', 0, 0, 0.3, 1], ['2', '', 'SIG', p, 0, 0.3, 1]])
+    const y = [10, ...cuts, 50]; t.track('HV', w, ...y.map((v): [number, number] => [20, v])).track('SIG', w, ...y.map((v): [number, number] => [20 + p, v])); return set(t.b, { HV: [u, u], SIG: [0, 0] }) }
+  for (const [u, g] of [[60, 0.11], [100, 0.12], [170, 0.2], [400, 0.3]] as const) one(hits(run(u, g)), 'error', /nötig/, `${u} V, 40 mm am Stück neben der Nachbarbahn, ${g} mm`)
+  const R = zufall(7), num = (l: Violation[]) => l.map(v => `${v.severity} ${v.value!.toFixed(2)}`).join()
+  let wrong = 0
+  for (let i = 0; i < 40; i++) {
+    const u = [60, 100, 170, 400][i % 4], g = [0.11, 0.12, 0.2, 0.3][i % 4], cuts = Array.from({ length: Math.floor(R() * 12) }, () => 10 + 40 * R()).sort((a, b) => a - b), w = i % 3 ? 0.3 : 0.25
+    if (num(hits(run(u, g, cuts, w))) !== num(hits(run(u, g, [], w)))) wrong++
+  }
+  ok(!wrong, `40 zufällige Stückelungen: ${wrong} mit anderem Ergebnis`)
+  // Schräg auseinanderlaufende Bahnen, jede für sich gestückelt: Das Urteil hängt nur an der Form
+  const fan = (dx: number, a: number[], b: number[]) => { const t = new Bench(80, 60).part('J1', 'Stecker', 'FPC', 20, 10, [['1', '', 'HV', 0, 0, 0.3, 1], ['2', '', 'SIG', 0.6, 0, 0.3, 1]]), at = (x0: number, d: number) => (s: number): [number, number] => [x0 + d * s, 10 + 30 * s]
+    t.track('HV', 0.3, ...[0, ...a, 1].map(at(20, -dx))).track('SIG', 0.3, ...[0, ...b, 1].map(at(20.6, dx))); return set(t.b, { HV: [400, 400], SIG: [0, 0] }) }
+  let odd = 0; const got: string[] = []
+  for (let i = 0; i < 40; i++) { const dx = [0, 1, 4, 30][i % 4], cut = () => Array.from({ length: Math.floor(R() * 9) }, () => R()).sort((x, y) => x - y), base = hits(fan(dx, [], []))[0], v = hits(fan(dx, cut(), cut()))[0]; if (i < 4) got.push(base ? base.value!.toFixed(2) : 'still'); if (!base !== !v || base && Math.abs(base.value! - v.value!) > 0.01) odd++ }
+  ok(!odd && got[0] === '0.30' && got[3] === 'still', `gespreizte Bahnen (${got.join(', ')}): ${odd} mit anderem Ergebnis`)
+  const zone = new Bench(80, 60).part('U1', 'X', 'SOIC', 20, 20, [['1', '', 'HV', 0, 0, 0.6, 1], ['2', '', 'SIG', 0.8, 0, 0.6, 1]]).track('SIG', 0.3, [20.8, 20], [20.8, 40]).area('HV', 'F.Cu', [10, 19.6], [20.3, 19.6], [20.3, 21], [20.5, 21.2], [20.5, 40], [10, 40])
+  one(hits(set(zone.b, { HV: [400, 400], SIG: [0, 0] })), 'error', /0,15 mm/, 'Fläche am Pad, die neben der Nachbarbahn weiterläuft')
+}
+
+console.log('Zoll und Millimeter')
+for (const [mil, tab, u, layer] of [[4, 0.1, 48, 'In1.Cu'], [5, 0.13, 48, 'F.Cu'], [5, 0.13, 100, 'F.Cu'], [8, 0.2, 170, 'In1.Cu'], [10, 0.25, 400, 'In1.Cu'], [16, 0.4, 170, 'F.Cu'], [32, 0.8, 400, 'F.Cu']] as const) {
+  const at = (gap: number) => hits(set(pair('HV', 'SIG', gap, layer).b, { HV: [u, u], SIG: [0, 0] }, 0.05)).length
+  ok(!at(mil * 0.0254) && !at(tab) && !at(tab - 0.004) && at(tab - 0.01) === 1, `${u} V ${layer}: ${mil} mil und ${tab} mm genügen beide, ${(tab - 0.01).toFixed(2)} mm nicht`)
+}
+
+console.log('Je nach Ausgabe der Norm')
+{
+  const at = (u: number, gap: number, layer = 'F.Cu') => set(pair('HV', 'SIG', gap, layer).b, { HV: [u, u], SIG: [0, 0] }), notes = (b: Board) => runDrc(b).notes ?? []
+  const b = at(48, 0.127), n = notes(b), g = gutachten(b)
+  ok(n.length === 1 && /je nach Ausgabe der Norm zu knapp.*Ausgabe A.*Schutzlack 0,13 mm.*Ausgabe C.*Lötstopplack 0,3 mm.*aus zweiter Hand/.test(n[0].text), `48 V mit 0,127 mm: ${n[0]?.text}`)
+  const clean = gutachten(at(48, 0.35)); ok(!runDrc(b).violations.some(v => v.kind === 'volt') && g.verdict === clean.verdict && g.points.length === clean.points.length && g.minor.some(t => /Ausgabe der Norm/.test(t)), `keine Warnung, Urteil unverändert (${g.verdict})`)
+  ok(notes(at(170, 0.5)).length === 1 && !notes(at(48, 0.297)).length && !notes(at(170, 0.8)).length, '170 V mit 0,5 mm auch; mit 0,3 und 0,8 mm nicht mehr')
+  ok(!notes(at(30, 0.1)).length && !notes(at(24, 0.1)).length && !notes(at(48, 0.127, 'In1.Cu')).length, 'bis 30 V und innen kein Hinweis')
+  ok(!notes(at(400, 0.3)).length && hits(at(400, 0.3)).length === 1, 'unter dem Maß der Ausgabe A bleibt es beim Fehler')
+}
 
 console.log('Hergeleitet')
 {

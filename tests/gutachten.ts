@@ -169,6 +169,9 @@ console.log('Nur mit Nachweis: gut, Mangel oder nicht beurteilt mit Grund')
   const notstrom = gutachten(all.get('akku-notstrom')!); ok(notstrom.verdict === 'Wichtiges offen' && /^Soweit beurteilt ohne Mangel, Wichtiges offen: Versorgungswege, Schaltschleifen und Wärme/.test(notstrom.text), notstrom.text)
   ok(notstrom.notJudged.some(t => /^Versorgungswege: .*„Strom je Leiterbahn“/.test(t)) && notstrom.notJudged.some(t => /^Wärme: .*„Strom & Wärme“/.test(t)), 'Versorgung und Wärme nennen, wo die Angabe hinkommt')
   ok(['sensorknoten', 'co2-wolke', 'pi-feldbus', 'hdmi-umschalter'].every(id => gutachten(all.get(id)!).verdict === 'sinnvoll'), 'kleine Platinen ohne Leistungsteil bleiben „sinnvoll"')
+  // 48 V statt 24 V: nur nach der strengeren Ausgabe der Norm zu eng, das ändert das Urteil nicht
+  const v48 = { ...all.get('steuerung')!, netVolts: { '24V': { min: 48, nom: 48, max: 48, source: 'nutzer' as const } } }, g48 = gutachten(v48)
+  ok(g48.verdict === 'sinnvoll' && !g48.points.some(p => /^regel/.test(p.key)) && g48.minor.some(t => /je nach Ausgabe der Norm zu knapp/.test(t)), `Steuerung an 48 V: ${g48.verdict}, dazu ein Hinweis`)
 }
 console.log('Regeln am Kupfer fließen ein: Messabgriff, Engstelle, Fühler, HF-Leitung')
 {
