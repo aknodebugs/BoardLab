@@ -372,7 +372,7 @@ export function clipResult(text: string, max = 12000): string {
 }
 
 /** Werkzeugprofil „kompakt": was lokale Modelle für Aufträge am offenen Projekt meist brauchen – weniger Text im Kontext. */
-export const COMPACT_TOOLS = ['project_summary', 'list_components', 'list_nets', 'net_overview', 'move_component', 'check_layout', 'run_drc', 'design_review', 'guided_review', 'get_rules', 'set_rules', 'set_net_class', 'set_net_color', 'parts_table', 'set_part_fields', 'add_test_point', 'add_via', 'add_track', 'route_all', 'calc_trace', 'calc_clearance', 'search_knowledge']
+export const COMPACT_TOOLS = ['project_summary', 'list_components', 'list_nets', 'net_overview', 'move_component', 'check_layout', 'run_drc', 'design_review', 'review_board', 'get_rules', 'set_rules', 'set_net_class', 'set_net_color', 'parts_table', 'set_part_fields', 'add_test_point', 'add_via', 'add_track', 'route_all', 'calc_trace', 'calc_clearance', 'search_knowledge']
 
 /** Werkzeugergebnisse ohne Einrückung (spart bei JSON gut ein Drittel der Token). */
 export function compactRunner(r: ToolRunner): ToolRunner {
