@@ -1002,7 +1002,7 @@ Zwei **abgewinkelte** Leisten legt BoardLab Kante an Kante in eine Ebene. Statt 
 
 #### Zusammenstöße und gemeinsame Netze
 
-**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Durchgesteckte Leisten zählen auf der Seite, auf der sie wirklich sitzen. Bei Platzhaltern, geschätzten Bauhöhen oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
+**Zusammenstöße** vergleicht die Hüllquader der Bauteile mit den anderen Platinen und deren Bauteilen. Ein Klick zeigt die Stelle. Durchgesteckte Leisten zählen auf der Seite, auf der sie wirklich sitzen. Bei Ersatzdarstellungen, geschätzten Bauhöhen oder geschätztem Platinenabstand heißt der Fund „vermutet“. Dann den Abstand aus dem Datenblatt eintragen.
 
 **Netze über alle Platinen** zeigt, was über Stecker und Kabel zusammenhängt. Hier fallen Kurzschlüsse, Spannungskonflikte und doppelte Quellen auf, die erst über eine dritte Platine entstehen, und Platinen ohne gemeinsame Masse.
 
@@ -1112,21 +1112,22 @@ Die Suche läuft nach dem Öffnen im Hintergrund, in dieser Reihenfolge:
 
 Unter **Ansicht → Modelle** steht „x von y mit echtem Modell". Nicht bestückte Teile, Prüfpunkte, Passermarken, Löcher, Lötbrücken und Logos zählen nicht mit.
 
-#### Woran man Platzhalter erkennt
+#### Woran man eine Ersatzdarstellung erkennt
 
-- Ein **Platzhalter** ist durchscheinend und hat eine orange Kante. Höhe und Form sind aus Bauform und Pads geschätzt.
-- Solange ein Modell gesucht oder geladen wird, steht an seinem Platz nur ein grauer Umriss.
-- Das Schild unten rechts zählt echte Modelle und Platzhalter. **Nur Platzhalter hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.
-- Vor dem Speichern als STEP oder Bild steht dort, wie viele Platzhalter dabei sind.
+- Eine **Ersatzdarstellung** ist ein gezeichneter Körper mit orangem Rahmen auf der Platine und orangen Winkeln an der Oberkante. Form und Höhe kommen aus Bauform, Pads und den Angaben der Datei, nicht aus einem Modell.
+- Solange ein Modell gesucht oder geladen wird, scheint der Körper durch und hat einen grauen Rahmen.
+- Drosseln, Übertrager und Stromschienen, die nur im Bestückungsdruck stehen, bekommen auch einen Ersatzkörper. Bedingung: Umriss, Bezeichner und Kernform (oder „Cu 12 x 3“) passen zusammen. Abschalten unter **Ansicht → Modelle**. In Stückliste und Prüfung fehlen sie trotzdem, darauf weist die Prüfung hin.
+- Das Schild unten rechts zählt echte Modelle und Ersatzdarstellungen. **Nur Ersatzdarstellungen hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.
+- Vor dem Speichern als STEP oder Bild steht dort, wie viele Ersatzdarstellungen dabei sind.
 
 #### Wenn ein Modell fehlt
 
 - Die Liste der Bauteile ohne echtes Modell nennt je Bauform den Grund.
 - **Datei zuweisen …** gilt für alle Bauteile mit dieser Bauform, auch auf anderen Platinen.
-- **Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Platzhalter. Das wird mit dem Projekt gespeichert.
+- **Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Ersatzdarstellung. Das wird mit dem Projekt gespeichert.
 - **Erneut suchen** fragt Bibliothek und EasyEDA noch einmal.
 
-Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm.
+Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm. Nach dem Laden vergleicht BoardLab das Modell noch einmal mit Bohrungen, Bauhöhe und den Maßen der Platinendatei. Was deutlich abweicht, wird nicht gezeigt.
 
 Gezeichnete Körper gibt es für die üblichen Bauformen, zum Beispiel USB, HDMI, RJ45, D-Sub, JST, Klemmen, Relais, Batteriehalter und Funkmodule. Aufdruck und Farbringe erscheinen nur, wenn der Wert lesbar ist.
 

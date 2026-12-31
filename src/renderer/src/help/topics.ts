@@ -587,7 +587,8 @@ export const TOPICS: HelpTopic[] = [
       { h: 'Woran man eine Ersatzdarstellung erkennt' },
       { list: [
         'Eine **Ersatzdarstellung** ist ein gezeichneter Körper mit orangem Rahmen auf der Platine und orangen Winkeln an der Oberkante. Form und Höhe kommen aus Bauform, Pads und den Angaben der Datei, nicht aus einem Modell.',
-        'Solange ein Modell gesucht oder geladen wird, steht an seinem Platz nur ein grauer Umriss.',
+        'Solange ein Modell gesucht oder geladen wird, scheint der Körper durch und hat einen grauen Rahmen.',
+        'Drosseln, Übertrager und Stromschienen, die nur im Bestückungsdruck stehen, bekommen auch einen Ersatzkörper. Bedingung: Umriss, Bezeichner und Kernform (oder „Cu 12 x 3“) passen zusammen. Abschalten unter **Ansicht → Modelle**. In Stückliste und Prüfung fehlen sie trotzdem, darauf weist die Prüfung hin.',
         'Das Schild unten rechts zählt echte Modelle und Ersatzdarstellungen. **Nur Ersatzdarstellungen hervorheben** blendet die echten ab, auch in **Mehrere Platinen**.',
         'Vor dem Speichern als STEP oder Bild steht dort, wie viele Ersatzdarstellungen dabei sind.'
       ] },
@@ -598,7 +599,7 @@ export const TOPICS: HelpTopic[] = [
         '**Gezeichneter Körper genügt** beendet die Suche für diese Bauform. Der Körper sieht dann wieder normal aus, zählt aber weiter als Ersatzdarstellung. Das wird mit dem Projekt gespeichert.',
         '**Erneut suchen** fragt Bibliothek und EasyEDA noch einmal.'
       ] },
-      { p: 'Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm.' },
+      { p: 'Ein Modell wird nur genommen, wenn Pads, Art des Bauteils und Maße passen: alle Pads höchstens 0,4 mm daneben, mindestens 80 % höchstens 0,15 mm. Nach dem Laden vergleicht BoardLab das Modell noch einmal mit Bohrungen, Bauhöhe und den Maßen der Platinendatei. Was deutlich abweicht, wird nicht gezeigt.' },
       { p: 'Gezeichnete Körper gibt es für die üblichen Bauformen, zum Beispiel USB, HDMI, RJ45, D-Sub, JST, Klemmen, Relais, Batteriehalter und Funkmodule. Aufdruck und Farbringe erscheinen nur, wenn der Wert lesbar ist.' },
       { warn: 'Die Höhe eines nur über die Pads gefundenen Modells kann abweichen. Modelle aus Bibliotheken sind manchmal 0,1 bis 0,5 mm niedriger als das Höchstmaß im Datenblatt. Wichtige Teile vergleichen, bevor du ein Gehäuse druckst.' },
       { tip: 'VRML-Modelle (`.wrl`) enthalten nur Flächen und werden nicht gezeigt. BoardLab nimmt die STEP-Datei gleichen Namens, wenn es sie gibt.' }
