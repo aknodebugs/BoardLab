@@ -14,6 +14,7 @@ import type { DsEntry, DsPin, DsRow, Konfidenz } from '@core/datasheet/types'
 import { saveFile } from './platform'
 import { pdfLib, withPdf } from './pdfLib'
 import { PdfCache } from './pdfCache'
+import { BoardSheets } from './sheets'
 import { errText, landOn, useNow, useOnce } from './asyncGuard'
 
 const LOADED = new PdfCache()
@@ -161,6 +162,8 @@ export function DatasheetPanel({ board, onChange }: { board: Board; onChange(b: 
   return (
     <div className="chk ds" data-help="datasheets">
       <h2>Datenblätter <small>{sheets.length ? `${sheets.length} zugeordnet` : 'PDF lesen, zitieren, prüfen'}</small></h2>
+      <BoardSheets />
+      <h3>Auszug im Projekt</h3>
       <p className="hint">BoardLab liest ein PDF-Datenblatt <b>lokal</b> (ohne KI, ohne Netz): Absolute Maximum Ratings, empfohlene Betriebsbedingungen, Pinbeschreibung, Referenzspannung. Jeder Wert trägt <b>Seite und Zitat</b>. Gelesen wird nach Textregeln – Werte sind <b>nie gesichert</b>, bitte im Datenblatt nachsehen. Im Projekt steht nur der Auszug, nicht das PDF.</p>
 
       <div className="ds-add">

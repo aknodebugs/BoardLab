@@ -17,6 +17,7 @@ import { PrintPanel } from './printPanel'
 import { ImportNotes } from './importNotes'
 import { fmt, refSort } from './util'
 import { PowerCalc, type CalcInit, type Pkgs } from './panelParts'
+import { PartSheet } from './sheets'
 import './viewPanel.css'
 
 type ViewTab = 'platine' | 'druck' | 'modelle'
@@ -231,6 +232,7 @@ export function PartCard({ board, f, r, lib, setLib, sinkId, setSink, onPower }:
       {Object.keys(own).length > 0 && <button className="link" onClick={() => { const l = { ...lib }; delete l[r.key]; setLib(l) }}>Eigene Werte zurücksetzen</button>}
 
       <h3>Datenblatt</h3>
+      <PartSheet f={f} />
       {own.datasheetUrl && /^https?:\/\//.test(own.datasheetUrl) && <a className="btn primary" href={own.datasheetUrl} target="_blank" rel="noreferrer">Datenblatt öffnen</a>}
       <input className="search" placeholder="Link zum Datenblatt (PDF) hier einfügen…" value={own.datasheetUrl ?? ''} disabled={!r.key} onChange={e => upd({ datasheetUrl: e.target.value.trim() || undefined })} />
       <div className="links">Suchen bei
