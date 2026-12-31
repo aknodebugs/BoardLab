@@ -8,113 +8,208 @@ import { analyzeCopper } from '../edit/copper'
 import { padOutline, pointInPoly } from '../geom'
 import { padArea } from '../export/paste'
 import { classify } from '../packages'
-import { ohmOf, resistorRating } from '../parts/resolve'
+import { faradOf, ohmOf, resistorRating } from '../parts/resolve'
 import { findSeed } from '../parts/db'
+import { catalogLimits } from '../parts/catalog'
+import { icDraw } from '../parts/icDraw'
+import { zenerModel } from '../sim/models'
+import { isConnector } from '../design/place'
+import { mpnOf } from '../export/jlc'
+import { GND_RE } from '../netNames'
+import { netCurrents } from './ampacity'
 import { netVoltages, padRoles, regulatorNets } from '../review/voltages'
 
-export interface LoadPath { tracks: Set<number>; vias: Set<number>; /** Schlüssel: Teil.Pad */ pads: Set<string> }
+export interface LoadPath { tracks: Set<number>; vias: Set<number>; /** Schlüssel: Teil.Pad */ pads: Set<string>
+  /** Stücke außerhalb des Laststromwegs (Index in board.tracks) und was die kleinen Teile dahinter zusammen höchstens aufnehmen, A */ side: Map<number, number> }
 const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
-const GATE = /^(G|GATE|B|BASE)\d?$/, DRIVES = /^(G[HL][A-C1-4]?|[HL]O[A-C1-4]?|[HL]G(ATE)?\d?|DR[HL]|TG|BG|[UL]GATE\d?|H?S?GATE)$/
+const text = (f: Footprint) => `${f.value} ${mpnOf(f.props ?? {})}`.trim()
+const GATE = /^(G|GATE|B|BASE)\d?$/, DRIVES = /^(G[HL][A-C1-4]?|[HL]O[A-C1-4]?|[HL]G(ATE)?\d?|DR[HL]|TG\d?|BG\d?|[UL]GATE\d?|H?S?GATE)$/
 /** Eingänge, die nur messen oder bezogen auf den Schaltknoten treiben */
 const SENSES = /^(SH|SP|SN|SL|HS|VS|ISEN(SE)?|SENSE|CS|CSP|CSN|RS|IS|KELVIN|FB|EN|PG|VDRAIN|BST|BOOT|VB)[A-D0-9PN+-]*$/
-const CLAMP = /TVS|ESD|SMAJ|SMBJ|SMCJ|SMF\d|SM8S|P6KE|1\.5KE|5KP|PESD|USBLC|SRV05|ZENER|BZ[TXV]|MMSZ|1SMA|1N47/i
+/** Reihen, die es nur als Schutzdiode gibt: Sie leiten im Betrieb nicht */
+const CLAMP = /\bTVS|ESD|SMAJ\d|SMBJ\d|SMCJ\d|\bSMF\d|SM8S|P6KE|P4SMA|1\.5KE|5KP|PESD|USBLC|SRV05/i
 
-/** Kleinsignaltransistoren schalten Gates und Anzeigen, nicht die Last */
-const SMALL_BJT = /MMBT|PMBT|BC8[0-9]{2}|2N[23]\d{3}|DT[AC]\d|S8[05]50|SS8[05]50|MMUN/i
+/**
+ * Dauerstrom kleiner Transistoren (A), soweit der Typ bekannt ist (höchster Kollektor- oder Drainstrom der Reihe, aufgerundet); sonst unbegrenzt.
+ * Nur aufgezählte Typen: „2N3055" ist kein Kleinsignaltransistor, auch wenn der Name so aussieht.
+ */
+const smallSwitch = (f: Footprint): number => {
+  const t = text(f).toUpperCase()
+  if (/\b(BC8[45]\d|BC5[45]\d|BC5[56]\d|DT[ABCD]\d|MMUN|PDT[AC]\d|BSS84|BSS138|BSN20|2N7002|2V7002)|\b([MPS]MBT|2N|CMBT|PZT)390[3-6]/.test(t)) return 0.36
+  if (/\b(MMBT|PMBT|SMBT|2N|PZT|CMBT)(2222|2907|440[13]|5401|5551|5087|5088|A[0-9]\d)|\b(BC8[01]7|BC3[23]7|S8050|S8550|S9012|S9013|S9014|S9015|S9018)/.test(t)) return 0.8
+  if (/\bSS8[05]50/.test(t)) return 1.5
+  // Datenblattwert aus Bauteildatenbank oder Katalog; mehr als 6 A führt auch der beste Transistor im SOT-23 nicht dauernd (Richtwert)
+  const s = findSeed(f.value, f.props?.LibRef ?? '', f.lib), k = catalogLimits({ props: f.props ?? {} })?.part, i = s?.idMax ?? s?.icMax ?? k?.idMax ?? k?.icMax; if (i) return i
+  return /SOT-?23(?!\d)/i.test(f.lib) ? 6 : 1e9
+}
 
 const DIODE_A = new Set([0.5, 1, 1.5, 2, 3, 4, 5, 6, 8, 10, 12, 15, 16, 20, 25, 30, 40, 60, 80]), DIODE_V = new Set([20, 30, 35, 40, 45, 50, 60, 80, 90, 100, 120, 150, 200])
 /**
  * Dauerstrom kleiner Dioden aus dem Namen (A); was sich nicht eindeutig lesen lässt, gilt als groß genug (1e9), damit kein Laststromweg verschwindet.
- * Reihen: S, ES, US, RS mit Buchstabe für die Spannung („S10MC" = 10 A); MUR und Schottky mit Strom und Spannung in einer Zahl („SK1045" = 10 A, 45 V;
- * „SS310" = 3 A, 100 V; „MUR1560" = 15 A, 600 V). Passen mehrere Aufteilungen, gilt der größere Strom.
+ * Signaldioden sind einzeln aufgezählt: Dieselben Reihen haben auch Gleichrichter („BAT54" 0,2 A, „BAT60A" 3 A). Reihen: S, ES, US, RS mit Buchstabe für
+ * die Spannung („S10MC" = 10 A); MUR und Schottky mit Strom und Spannung in einer Zahl („SK1045" = 10 A, 45 V; „SS310" = 3 A, 100 V;
+ * „MUR1560" = 15 A, 600 V). Passen mehrere Aufteilungen, gilt der größere Strom.
  */
-export const smallDiode = (f: Footprint) => {
-  const v = f.value.trim().toUpperCase()
-  if (/^(1N4148|1N914|LL4148|BA[VSTLW]\d|SD103|RB(4|5[12]|7)\d)/.test(v)) return 0.3
-  if (/^(1N581[789]|1N400\d|SM400[1-7]|B5819|M[1-7]$)/.test(v)) return 1
+const diodeAmps = (v: string): number => {
+  if (/^(1N4148|1N4448|1N914|LL4148|LL4448|SD10[13]|BAS(16|19|20|21|28|31|32|35|40|70|85|86|116|216|316|416|516|521)(?!\d)|BAT(17|41|42|43|46|48|54|6[234]|68|74|8[1-6]|721|754|854)(?!\d)|BAV\d|BAW\d|BAL\d|RB(52[01]|7\d\d)(?!\d))/.test(v)) return 0.35
+  if (/^(1N581[789]|1N400\d|SM400[1-7]|B5819|M[1-7]$|FR10\d|UF400\d|HER10\d|RB16\d|RB4[19]1D?|BAS3010|BAT165)/.test(v)) return 1
   const l = /^(?:ES|US|RS|S)(\d{1,2})[A-M](?!\d)/.exec(v); if (l) return DIODE_A.has(+l[1]) ? +l[1] : 1e9
-  const m = /^(MUR|SS|SK|B)(\d{2,5})(?!\d)/.exec(v); if (!m) return 1e9
+  const m = /^(MUR|SS|SL|SK|B)(\d{2,5})(?!\d)/.exec(v); if (!m) return 1e9
   const fits = [1, 2].flatMap(k => { const a = +m[2].slice(0, k), r = m[2].slice(k), u = m[1] === 'MUR' || r.length === 1 ? +r * 10 : +r; return r && r[0] !== '0' && DIODE_A.has(a) && (m[1] === 'MUR' ? u >= 50 && u <= 1200 && (r.length === 2 || r === '100' || r === '120') : (DIODE_V.has(u) || DIODE_V.has(10 * u))) ? [a] : [] })
   return fits.length ? Math.max(...fits) : 1e9
 }
-/** Größter Strom, den dieser Widerstand dauernd aushält (A): √(P/R) mit seiner Nennleistung; ohne lesbaren Wert unbegrenzt */
-export const resistorAmps = (f: Footprint) => { const o = ohmOf(f); return o === undefined || o <= 0 ? 1e9 : Math.sqrt(resistorRating(f, classify(f)) / o) }
-/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert) */
-const indicator = (f: Footprint) => /0402|0603|0805|1206|LED_D[35]|D[35]\.0mm|[35]mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b/i.test(f.value)
-/** Treiber: Ein Anschluss führt direkt oder über einen Widerstand an das Gate eines MOSFETs. Sein Versorgungs- und Masseanschluss trägt nur den Gatestrom */
-function drivers(board: Board): Set<Footprint> {
-  const had = driverMemo.get(board); if (had) return had
-  const gates = new Set<number>(), out = new Set<Footprint>(), isGate = (f: Footprint, p: Pad) => /^(Q|T|M)$/.test(prefix(f)) && /^(G|GATE)\d?$/.test((padRoles(board, f).get(p.num) ?? '').toUpperCase())
-  for (const f of board.footprints) for (const p of f.pads) if (p.net && isGate(f, p)) gates.add(p.net)
-  const near = new Set(gates), busy = (n: number) => board.footprints.filter(f => f.pads.some(p => p.net === n)).length > 7 // eine Schiene mit Pull-up zum Gate ist kein Treiberausgang
-  for (const f of board.footprints) if (/^R/.test(prefix(f))) { const n = [...new Set(f.pads.map(p => p.net).filter(Boolean))]; if (n.length === 2 && (ohmOf(f) ?? 1e9) <= 1000) { if (gates.has(n[0]) && !busy(n[1])) near.add(n[1]); if (gates.has(n[1]) && !busy(n[0])) near.add(n[0]) } }
-  for (const f of board.footprints) if (/^(U|IC|Q|T)$/.test(prefix(f)) && f.pads.some(p => p.net && near.has(p.net) && !isGate(f, p)) && !f.pads.some(p => isGate(f, p))) out.add(f)
-  driverMemo.set(board, out); return out
+export const smallDiode = (f: Footprint): number => {
+  // Wert und Bestellnummer: Widersprechen sie sich, zählt der größere Strom. Eine Bestellnummer, die sich nicht lesen lässt, widerlegt den Wert nicht
+  const a = diodeAmps(f.value.trim().toUpperCase()), b = diodeAmps(mpnOf(f.props ?? {}).trim().toUpperCase()); return a < 1e9 && b < 1e9 ? Math.max(a, b) : Math.min(a, b)
 }
-const driverMemo = new WeakMap<Board, Set<Footprint>>()
-/** Ab diesem Netzstrom (A) sind Klemmen im Raster bis 5,08 mm Nebenanschlüsse: Mehr als etwa 24 A trägt ihr Kontakt nicht (Richtwert) */
-const BIG_NET = 60
-const finePitch = (f: Footprint) => { const l = f.pads.filter(p => p.type === 'thru'); return l.length > 1 && l.length <= 4 && Math.min(...l.slice(1).map(p => Math.hypot(p.at.x - l[0].at.x, p.at.y - l[0].at.y))) <= 5.1 }
+/** Höchste Leistung der Z-Diode (W) nach Baureihe oder kleiner Bauform; undefined = nicht bekannt */
+const zenerWatts = (f: Footprint): number | undefined => {
+  const t = `${f.value} ${mpnOf(f.props ?? {})}`.toUpperCase()
+  return /1N53\d\d/.test(t) ? 5 : /BZG0|1SMA59|1SMB59/.test(t) ? 3 : /1N47\d\d|BZX85|BZV85|BZY97|1SMA/.test(t) ? 1.3 : /MM[SB]Z|MM3Z|BZT52|BZX\d|BZV55|BZT03|1N52\d\d|1N75\d|ZMM|TZMC/.test(t) ? /BZT03/.test(t) ? 3 : 0.5 : /SOT-?23|SOD-?(123|323|523|80)|SC-?70|DO-?35\b|MINI-?MELF/i.test(f.lib) ? 0.5 : undefined
+}
+/** Angegebene Leistung eines Widerstands (W) aus Wert oder Datenfeld */
+const statedWatts = (f: Footprint): number | undefined => {
+  const read = (s: string) => { const m = /(?<![\d.,RKM])1\/(\d{1,2})\s*W/i.exec(s); if (m) return 1 / +m[1]; const n = /(\d+(?:[.,]\d+)?)\s*(m?)W\b/i.exec(s); return n ? +n[1].replace(',', '.') * (n[2] ? 1e-3 : 1) : undefined }
+  const l = [read(f.value), ...Object.entries(f.props ?? {}).filter(([k]) => /power|leistung|watt/i.test(k)).map(([, v]) => read(/w/i.test(v) ? v : `${v}W`))].filter((x): x is number => x !== undefined && x > 0); return l.length ? Math.max(...l) : undefined
+}
+/** Ohne Angabe und ohne erkennbare Bauform höchstens so viel Leistung (W, Richtwert: großer Widerstand am Kühlkörper) */
+const R_ANY_W = 100
+const volts = new WeakMap<Board, ReturnType<typeof netVoltages>>(), voltsOf = (board: Board) => { let v = volts.get(board); if (!v) volts.set(board, v = netVoltages(board)); return v }
+/**
+ * Größter Strom, den dieser Widerstand dauernd führen kann (A). Er trägt √(P/R): P angegeben, bei Chip-Widerständen die doppelte übliche Leistung der
+ * Baugröße (es gibt sie verstärkt), sonst unbekannt. Mehr als die höchste bekannte Spannung der Platine durch R fließt ebenfalls nicht. Ohne lesbaren Wert unbegrenzt.
+ */
+export const resistorAmps = (f: Footprint, board?: Board): number => {
+  const o = ohmOf(f); if (o === undefined || o <= 0) return 1e9
+  const p = statedWatts(f), chip = p === undefined && /(?<!\d)(0201|0402|0603|0805|1206|1210|1812|2010|2512)(?!\d)/.test(f.lib) ? 2 * resistorRating(f, classify(f)) : undefined
+  // Sind beide Seiten bekannt, zählt ihr Unterschied, sonst die höchste bekannte Spannung
+  const vs = board ? pinNets(f).map(n => voltsOf(board).get(n)) : [], top = !board ? 0 : vs.length === 2 && vs[0] && vs[1] ? Math.max(Math.abs(vs[0].v - (vs[1].min ?? vs[1].v)), Math.abs(vs[1].v - (vs[0].min ?? vs[0].v)), 0.05 * Math.max(Math.abs(vs[0].v), Math.abs(vs[1].v))) : Math.max(0, ...[...voltsOf(board).values()].map(x => Math.abs(x.v)))
+  return Math.min(Math.sqrt((p ?? chip ?? R_ANY_W) / o), top > 0 && p === undefined && chip === undefined && pinNets(f).some(n => voltsOf(board!).has(n)) ? 1.1 * top / o : 1e9)
+}
+/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert) */
+const isLed = (f: Footprint) => /^(LED|LD)$/.test(prefix(f)) || /^D$/.test(prefix(f)) && /LED/i.test(`${f.value} ${f.lib}`)
+const indicator = (f: Footprint) => /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,])[35](\.0)?\s?mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
+const isGatePin = (board: Board, f: Footprint, p: Pad) => /^(Q|T|M)$/.test(prefix(f)) && (/^(G|GATE)\d?$/.test((padRoles(board, f).get(p.num) ?? '').toUpperCase()) || p.num.toUpperCase() === 'G')
+interface Gates { /** Netze, an denen nachweislich nur Gates und ihre Ansteuerung hängen */ nets: Set<number>; /** Treiber: Ihr Versorgungs- und Masseanschluss trägt nur den Gatestrom */ drivers: Set<Footprint> }
+const OUTS = /^(V?OUT|OUTPUT|SW|LX|PH|PHASE|VO|LOAD|DRAIN|SOURCE|[ABC]?OUT)[A-D0-9+-]*$/
+/**
+ * Wer steuert ein Gate an und führt selbst keine Last? Das Netz muss ein Gatenetz sein: Es enthält ein Gate, direkt oder über höchstens 1 kΩ, und sonst nur
+ * Widerstände, Dioden, Kondensatoren unter 1 µF und die Treiber, keine Versorgung und keinen angegebenen Strom ab 0,5 A. Ein Baustein ist Treiber, wenn ein Pin mit Gate-Namen dort hängt oder alle seine Ausgänge.
+ */
+function gatesOf(board: Board): Gates {
+  const had = gateMemo.get(board); if (had) return had
+  const on = byNet(board), gates = new Set<number>(), nets = new Set<number>(), out: Gates = { nets, drivers: new Set() }
+  for (const f of board.footprints) for (const p of f.pads) if (p.net && isGatePin(board, f, p)) gates.add(p.net)
+  const rail = (n: number) => Math.abs(voltsOf(board).get(n)?.v ?? 0) > 0 || GND_RE.test(board.nets[n] ?? '')
+  const given = netCurrents(board), feeds = (r: string) => !r || /^\+?V(CC|DD|IN|S|M|I|BAT|BUS|PP|BB|SUP|MOT)?\d?$|^[AD]VDD$|^PWR/.test(r)
+  const only = (n: number, near = false) => !rail(n) && (given.get(n)?.current ?? 0) < 0.5 && (on.get(n) ?? []).every(f => {
+    const k = prefix(f); if (k === 'C') return (faradOf(f) ?? 1) < 1e-6
+    // Hinter einem Widerstand kann auch eine geschaltete Versorgung liegen: Dort muss jeder Bausteinpin einen Namen haben, der keine ist
+    if (/^(U|IC)$/.test(k)) return !near || f.pads.every(p => p.net !== n || !feeds(clean(padRoles(board, f).get(p.num))))
+    return /^(R[A-Z]?|D|ZD|TP|Q|T|M|FB)$/.test(k)
+  })
+  for (const n of gates) if (only(n)) nets.add(n)
+  // Rückwärts durch die Ansteuerung: Gate-Widerstand, dann die Treiberstufe aus Transistoren (Emitter am Gate, Basis am Baustein), dann deren Widerstand
+  for (let k = 0, more = true; more && k < 6; k++) {
+    more = false; const add = (n: number) => { if (!nets.has(n) && only(n, true)) { nets.add(n); more = true } }
+    for (const f of board.footprints) {
+      const p = prefix(f); if (/^(R|D|FB)$/.test(p)) { const l = pinNets(f); if (l.length === 2 && (p !== 'R' || (ohmOf(f) ?? 1e9) <= 1000)) for (const [a, b] of [l, [l[1], l[0]]]) if (nets.has(a)) add(b) }
+      else if (/^(Q|T)$/.test(p)) { const r = padRoles(board, f), at = (re: RegExp) => f.pads.filter(q => q.net && re.test(clean(r.get(q.num)))).map(q => q.net); if (at(/^E\d?$/).some(n => nets.has(n))) for (const n of at(/^B\d?$/)) add(n) }
+    }
+  }
+  for (const f of board.footprints) if (/^(U|IC|Q|T)$/.test(prefix(f))) {
+    const roles = padRoles(board, f), role = (p: Pad) => clean(roles.get(p.num)), l = f.pads.filter(p => p.net && isPin(p)), hit = l.filter(p => nets.has(p.net) && !isGatePin(board, f, p)); if (!hit.length) continue
+    if (/^(Q|T)$/.test(prefix(f))) { out.drivers.add(f); continue }
+    const power = l.filter(p => OUTS.test(role(p)))
+    if (hit.some(p => DRIVES.test(role(p))) || power.length && power.every(p => nets.has(p.net))) out.drivers.add(f)
+  }
+  gateMemo.set(board, out); return out
+}
+const gateMemo = new WeakMap<Board, Gates>()
+const clean = (r?: string) => (r ?? '').toUpperCase().replace(/~\{|\}|[\s_]/g, '')
+const pinNets = (f: Footprint) => [...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))]
+/** So viel trägt ein Kontakt einer Klemme oder Leiste in diesem Raster höchstens (A, Richtwerte mit Reserve: 2,5 mm 3 A, 3,96 mm 10 A, 5,08 mm bis 24 A); Infinity bei größerem Raster */
+const contact = (f: Footprint): number => {
+  const l = f.pads.filter(p => p.type === 'thru'); if (l.length < 2 || l.length > 40) return Infinity
+  const d = Math.min(...l.slice(1).map(p => Math.hypot(p.at.x - l[0].at.x, p.at.y - l[0].at.y))); return d <= 2.1 ? 3 : d <= 2.6 ? 5 : d <= 4 ? 12 : d <= 5.1 ? 24 : Infinity
+}
 
 const BACK = /ZENER|BZ[TXV]|MMSZ|1N47|TVS|SM[ABCF8]J?\d|P6KE|ESD/i
 /** Anode (A) oder Kathode (K) dieser Diode an einem Netz, soweit die Pinnamen es sagen */
 const side = (board: Board, f: Footprint, net: number): string | undefined => { const r = padRoles(board, f), l = new Set(f.pads.filter(p => p.net === net && isPin(p)).map(p => /^(A|ANODE)\d?$/i.test(r.get(p.num) ?? '') ? 'A' : /^(K|C|CATHODE|KATHODE)\d?$/i.test(r.get(p.num) ?? '') ? 'K' : '')); return l.size === 1 ? [...l][0] || undefined : undefined }
 const onNets = new WeakMap<Board, Map<number, Footprint[]>>()
+const byNet = (board: Board) => { let on = onNets.get(board); if (!on) { onNets.set(board, on = new Map()); for (const g of board.footprints) if (!g.dnp) for (const n of pinNets(g)) on.set(n, [...(on.get(n) ?? []), g]) } return on }
 /**
  * Dauerstrom, den die übrigen Teile auf der anderen Seite eines Zweipols führen können (A): ein Kondensator keinen, ein Widerstand √(P/R), alles andere
  * beliebig viel. Die Klemmdiode eines Übertragers lädt nur einen Kondensator, den ein Widerstand entleert: Mehr als er abführt, fließt nicht.
  */
 export function farAmps(board: Board, f: Footprint, net: number): number {
-  const l = [...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))], o = l.find(n => n !== net); if (l.length !== 2 || !o) return 1e9
-  let on = onNets.get(board); if (!on) { onNets.set(board, on = new Map()); for (const g of board.footprints) if (!g.dnp) for (const n of new Set(g.pads.filter(p => p.net && isPin(p)).map(p => p.net))) on.set(n, [...(on.get(n) ?? []), g]) }
+  const l = pinNets(f), o = l.find(n => n !== net); if (l.length !== 2 || !o) return 1e9
+  const on = byNet(board)
   if ((on.get(o)?.length ?? 0) < 2) return 1e9 // die andere Seite ist noch nicht angeschlossen
   let s = 0; for (const g of on.get(o) ?? []) {
-    if (g === f || /^(C|TP|H|MH|FID)$/.test(prefix(g))) continue
-    const m = new Set(g.pads.filter(p => p.net && isPin(p)).map(p => p.net)); if (prefix(g) === prefix(f) && m.size === 2 && m.has(net)) continue // gleiche Diode daneben
+    if (g === f || /^(C|TP|MH|FID)$/.test(prefix(g))) continue
+    const m = new Set(pinNets(g)); if (prefix(g) === prefix(f) && m.size === 2 && m.has(net)) continue // gleiche Diode daneben
     // Dioden, die mit derselben Seite an diesem Netz hängen, speisen es ebenfalls: Eine nimmt der anderen keinen Strom ab (Z- und Schutzdioden leiten auch rückwärts)
     if (/^D/.test(prefix(f)) && /^D/.test(prefix(g)) && !BACK.test(`${f.value} ${g.value}`)) { const x = side(board, f, o), y = side(board, g, o); if (x && x === y) continue }
-    s += /^R[A-Z]?$/.test(prefix(g)) ? resistorAmps(g) : 1e9
+    s += /^R[A-Z]?$/.test(prefix(g)) ? resistorAmps(g, board) : 1e9
   }
   return s
 }
-const volts = new WeakMap<Board, ReturnType<typeof netVoltages>>()
 /** Größter Strom eines Spannungsreglers an diesem Netz (A) aus seinem Höchststrom; am Eingang eines Abwärtswandlers im Verhältnis der Spannungen, mit 80 % Wirkungsgrad. undefined = kein Regler oder Daten fehlen */
 export function regAmps(board: Board, f: Footprint, net: number): number | undefined {
   const i = findSeed(f.value, f.props?.LibRef ?? '', f.lib)?.ioutMax; if (!i) return undefined
   const g = regulatorNets(board, f); if (!g || g.inp !== net && g.out !== net && g.sw !== net) return undefined
   if (g.inp !== net) return i
-  let v = volts.get(board); if (!v) volts.set(board, v = netVoltages(board))
-  const vi = v.get(net)?.v, vo = g.out === undefined ? undefined : v.get(g.out)?.v ?? g.v; return g.topo === 'buck' && vi && vo && vi > vo ? i * vo / vi / 0.8 : g.topo === 'boost' ? undefined : i
+  const v = voltsOf(board), vi = v.get(net)?.v, vo = g.out === undefined ? undefined : v.get(g.out)?.v ?? g.v; return g.topo === 'buck' && vi && vo && vi > vo ? i * vo / vi / 0.8 : g.topo === 'boost' ? undefined : i
 }
-/** Trägt dieses Pad den Laststrom seines Netzes? amps = Strom des Netzes: Wer davon nicht einmal ein Zehntel verträgt, liegt an einem Abzweig */
-export function carries(board: Board, f: Footprint, roles: Map<string, string>, p: Pad, amps = 0): boolean {
-  if (f.dnp) return false
-  const k = prefix(f), r = (roles.get(p.num) ?? '').toUpperCase().replace(/~\{|\}|[\s_]/g, '')
-  if (/^(TP|H|MH|FID|Y|X|LOGO)$/.test(k)) return false
-  if (/^(LED|LD)$/.test(k)) return !indicator(f) || amps <= 0.3
-  // Ein Widerstand ist Last, wenn er nach Wert und Nennleistung wenigstens ein Zehntel des Netzstroms aushält (Bremswiderstand, Heizung, Messwiderstand)
-  if (/^R[A-Z]?$/.test(k)) { const o = ohmOf(f); return o === undefined || o <= 1 || amps > 0 && resistorAmps(f) >= amps / 10 }
-  // Eine Lötfläche trägt etwa 5 A je mm² (Richtwert): Reicht sie nicht für ein Zehntel des Netzstroms, ist es ein Nebenverbraucher
-  if (p.type === 'smd' && amps > 0 && 5 * f.pads.filter(q => q.net === p.net).reduce((s, q) => s + padArea(q), 0) < amps / 10) return false
+/** Strom, den eine Lötfläche höchstens führt (A je mm², Richtwert: Leistungspins kleiner Gehäuse kommen auf 10 bis 20) */
+const PAD_A = 20
+/** Ab diesem belegten Strom (A) zählt ein Anschluss als Last. Darunter reicht jede übliche Bahn: 0,1 mm trägt innen gut 0,2 A bei 10 K (IPC-2221); viele kleine Teile zusammen prüft der Seitenzweig (LoadPath.side) */
+const LOAD_A = 0.2
+/**
+ * Belegte Obergrenze des Dauerstroms (A), den dieses Teil an einem Pad aufnimmt oder liefert; Infinity, wenn nichts ihn begrenzt. Alles gilt als Last, bis
+ * Bauteilart, Typ oder Rechnung das Gegenteil zeigen: Ein unbekanntes Teil ist nie „unbedeutend".
+ */
+export function drawAmps(board: Board, f: Footprint, roles: Map<string, string>, p: Pad, /** Lötfläche als Grenze gelten lassen */ byPad = true): number {
+  if (f.dnp) return 0
+  const k = prefix(f), r = clean(roles.get(p.num)), id = `${f.value} ${f.lib}`, nets = pinNets(f), lim = (a: number) => a >= 1e8 ? Infinity : a, far = () => lim(farAmps(board, f, p.net))
+  // Prüfpunkte, Passermarken und Befestigungslöcher; „H1" kann auch eine Stiftleiste sein, „X1" eine Klemme
+  if (/^(TP|FID|LOGO)$/.test(k) || /^(H|MH)$/.test(k) && nets.length < 2 && !isConnector(f) && !/HDR|CONN|TERM|KLEMME|HEADER|STIFT|BUCHSE/i.test(id)) return 0
+  if (/^(Y|X)$/.test(k) && /CRYSTAL|XTAL|QUARZ|OSC|RESONATOR|\d\s*[MK]HZ/i.test(id)) return 0
   // Auch der Elko führt nur den Wechselanteil, nicht den Dauerstrom des Netzes
-  if (k === 'C') return false
-  if (/^(D|CR|ZD|VR)$/.test(k)) return !CLAMP.test(`${f.value} ${f.lib}`) && smallDiode(f) >= amps / 10 && (!(amps > 0) || farAmps(board, f, p.net) >= amps / 10)
-  if (/^(Q|T|M)$/.test(k)) return !SMALL_BJT.test(f.value) && !GATE.test(r) && p.num.toUpperCase() !== 'G' && !drivers(board).has(f)
-  // Ein Schalter mit eingebautem Transistor (Eingang und Ausgang am selben Baustein) führt die Last, auch wenn er zusätzlich ein Gate treibt. Hängt an seinem Gate-Ausgang ein Transistor, ist er dessen Steuerung
-  if (/^(U|IC)$/.test(k) && /^(V?IN|V?OUT)\d?$/.test(r) && !drivers(board).has(f) && !f.pads.some(q => q.net && DRIVES.test((roles.get(q.num) ?? '').toUpperCase()) && board.footprints.some(g => /^(Q|T|M)$/.test(prefix(g)) && g.pads.some(x => x.net === q.net))) && [/^V?IN\d?$/, /^V?OUT\d?$/].every(re => [...roles.values()].some(n => re.test(n.toUpperCase())))) return true
-  if (/^(U|IC)$/.test(k)) return ![...roles.values()].some(n => DRIVES.test(n.toUpperCase().replace(/~\{|\}|[\s_]/g, ''))) && !SENSES.test(r) && !drivers(board).has(f)
-  if (/^(J|P|CN|X[A-Z]?|K)$/.test(k) && amps > BIG_NET && finePitch(f)) return false
-  return true
+  if (k === 'C') return 0
+  let a = Infinity
+  if (byPad && p.type === 'smd') a = PAD_A * f.pads.filter(q => q.net === p.net).reduce((s, q) => s + padArea(q), 0)
+  if (isLed(f)) return Math.min(a, indicator(f) ? 0.03 : far())
+  if (/^R[A-Z]?$/.test(k)) { const o = ohmOf(f); return o === undefined || o <= 1 ? a : Math.min(a, lim(resistorAmps(f, board))) }
+  if (/^(D|CR|ZD|VR)$/.test(k)) {
+    if (CLAMP.test(text(f)) || /\bTVS|ESD/i.test(f.lib)) return 0
+    const z = /^ZD$/.test(k) || /ZENER|BZ[TXVG]|MM[SB]Z|MM3Z|1N47|1N52|1N53|1SMA59/i.test(`${text(f)} ${f.lib}`), w = z ? zenerWatts(f) : undefined
+    if (w !== undefined) return Math.min(a, far(), w / (zenerModel(text(f))?.par.Vz?.typ ?? 2.4))
+    return k === 'VR' ? a : Math.min(a, far(), lim(smallDiode(f)))
+  }
+  if (/^(SW|S|JP|SJ|L|FB|BTN|KEY)$/.test(k)) return Math.min(a, far())
+  if (/^(Q|T|M)$/.test(k)) return GATE.test(r) || p.num.toUpperCase() === 'G' || gatesOf(board).drivers.has(f) ? 0 : Math.min(a, lim(smallSwitch(f)))
+  if (/^(U|IC)$/.test(k)) {
+    // „VS" und „VB" sind nur an einem Treiber mit Bootstrap Schaltknoten und Hilfsspannung, sonst Versorgungen („VS" am Motortreiber, „VBB" am Schrittmotortreiber)
+    if (SENSES.test(r) && (!/^V[SB]/.test(r) || [...roles.values()].some(x => /^(HO|HOUT|HG|UGATE|DRVH|GH)\d?$/.test(clean(x)))) || gatesOf(board).drivers.has(f)) return 0
+    const d = icDraw(text(f)); return d?.sure ? Math.min(a, d.max / 1000 + d.out) : a
+  }
+  if (isConnector(f)) return contact(f) * f.pads.filter(q => q.net === p.net).length
+  return a
 }
+/** Kann dieses Pad einen Strom führen, der für Bahnen zählt? */
+export const carries = (board: Board, f: Footprint, roles: Map<string, string>, p: Pad): boolean => drawAmps(board, f, roles, p) >= LOAD_A
 
 const kept = new WeakMap<Board, Map<string, Map<number, LoadPath>>>()
 /** Laststromweg je Netz; fehlt ein Netz, gibt es dort keine zwei Lastanschlüsse und alles gilt als Weg */
-export function loadPaths(board: Board, nets: ReadonlySet<number>, amps?: ReadonlyMap<number, { current: number }>): Map<number, LoadPath> {
-  const key = [...nets].sort((a, b) => a - b).map(n => `${n}:${amps?.get(n)?.current ?? 0}`).join(), had = kept.get(board)?.get(key); if (had) return had
-  const out = new Map<number, LoadPath>(), pins = new Map<number, { f: number; p: number; load: boolean }[]>()
+export function loadPaths(board: Board, nets: ReadonlySet<number>): Map<number, LoadPath> {
+  const key = [...nets].sort((a, b) => a - b).join(), had = kept.get(board)?.get(key); if (had) return had
+  const out = new Map<number, LoadPath>(), pins = new Map<number, { f: number; p: number; load: boolean; a: number }[]>()
   board.footprints.forEach((f, i) => {
     if (!f.pads.some(p => nets.has(p.net))) return
-    const roles = padRoles(board, f); f.pads.forEach((p, j) => { if (nets.has(p.net) && isPin(p)) pins.set(p.net, [...(pins.get(p.net) ?? []), { f: i, p: j, load: carries(board, f, roles, p, amps?.get(p.net)?.current) }]) })
+    const roles = padRoles(board, f); f.pads.forEach((p, j) => { if (nets.has(p.net) && isPin(p)) pins.set(p.net, [...(pins.get(p.net) ?? []), ((a: number) => ({ f: i, p: j, load: a >= LOAD_A, a }))(drawAmps(board, f, roles, p))]) })
   })
   const nice = [...nets].filter(n => { const l = pins.get(n) ?? []; return l.some(x => !x.load) && new Set(l.filter(x => x.load).map(x => x.f)).size > 1 })
   for (const net of nice) {
@@ -126,12 +221,19 @@ export function loadPaths(board: Board, nets: ReadonlySet<number>, amps?: Readon
     // Hängen die Lasten nicht alle zusammen, ist das Netz nicht fertig verlegt: Dann gilt alles als Weg
     if (parts.length > 1 && !joined(adj, n, parts.length)) continue
     parts.forEach((_, i) => join(n + i, src))
-    const on = onCycleWith(adj, src), path: LoadPath = { tracks: new Set(), vias: new Set(), pads: new Set() }
+    const on = onCycleWith(adj, src), path: LoadPath = { tracks: new Set(), vias: new Set(), pads: new Set(), side: new Map() }
     // Eine Insel ohne Verbindung zu zwei Lasten (noch nicht verlegt) lässt sich nicht beurteilen
     if (![...on].some(i => i < n)) continue
     // Liegt ein Stück nur neben einer Stelle, an der seine Nachbarn sich schon selbst berühren (Bahn im Pad, das in der Fläche liegt), führt es nichts
     const beside = (i: number) => { const l = [...new Set(adj[i])].filter(j => on.has(j) && j !== i); return l.length < 2 || l.every((a, x) => l.every((b, y) => y <= x || adj[a].includes(b))) }
     cu.owners.forEach((o, i) => { if (!on.has(i) || o.kind === 'track' && beside(i)) return; if (o.kind === 'track') path.tracks.add(o.i); else if (o.kind === 'via') path.vias.add(o.i); else if (o.kind === 'pad') path.pads.add(`${board.footprints[o.i].ref}.${board.footprints[o.i].pads[o.j].num}`) })
+    // Seitenzweige: Kupfer, das nur kleine Teile versorgt. Durch keines seiner Stücke fließt mehr, als alle zusammen aufnehmen
+    const small = new Map(pins.get(net)!.filter(x => !x.load && x.a > 0).map(x => [`${x.f}.${x.p}`, x])), seen = new Set<number>()
+    for (let s = 0; s < n; s++) if (!on.has(s) && !seen.has(s) && cu.owners[s].net === net) {
+      const l = [s], by = new Map<number, number>(); seen.add(s)
+      for (const v of l) { const o = cu.owners[v], x = o.kind === 'pad' ? small.get(`${o.i}.${o.j}`) : undefined; if (x) by.set(x.f, x.a); for (const w of adj[v]) if (w < n && !on.has(w) && !seen.has(w)) { seen.add(w); l.push(w) } }
+      const sum = [...by.values()].reduce((p, q) => p + q, 0); if (sum > 0) for (const v of l) if (cu.owners[v].kind === 'track') path.side.set(cu.owners[v].i, sum)
+    }
     out.set(net, path)
   }
   const m = kept.get(board) ?? new Map<string, Map<number, LoadPath>>(); m.set(key, out); kept.set(board, m)
