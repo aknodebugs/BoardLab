@@ -113,10 +113,12 @@ function headAt(L: Line[], i: number): Head | undefined {
   while (from > 0 && from > i - 2 && joins(L[from - 1], L[from]) && pure(L[from - 1])) from--
   while (to < L.length - 1 && to < i + 2 && joins(L[to], L[to + 1]) && pure(L[to + 1])) to++
   const toks = L.slice(from, to + 1).flatMap(l => l.toks), at = (k: string) => toks.filter(t => word(t.s) === k)
+  // „Rating | Symbol | Value | Unit“: Hier ist „Rating“ die Spalte mit den Namen
+  const both = at('value'), named = !at('param').length && both.length > 1 && /^ratings?$/i.test(both[0].s) && both[0].x < both[1].x ? both[0] : undefined
   let cols: Col[] = toks.flatMap((t): Col[] => { const k = word(t.s); return k === 'min' || k === 'typ' || k === 'max' ? [{ kind: k, x: mid(t) }] : [] })
   if (!cols.length) {
-    const u = at('unit')[0], left = Math.max(0, ...['param', 'sym', 'cond'].flatMap(k => at(k)).filter(t => !u || t.x < u.x).map(t => t.x2))
-    if (at('value').length) cols = at('value').map(t => ({ kind: 'value' as const, x: mid(t) }))
+    const u = at('unit')[0], left = Math.max(0, ...['param', 'sym', 'cond'].flatMap(k => at(k)).concat(named ?? []).filter(t => !u || t.x < u.x).map(t => t.x2))
+    if (both.length) cols = both.filter(t => t !== named).map(t => ({ kind: 'value' as const, x: mid(t) }))
     // Spalten je Typ oder Gehäuse: was zwischen Namen und Einheit steht, auch in den ein, zwei Zeilen darüber und darunter
     else if (u) {
       const inside = (k: number) => !!L[k] && L[k].toks.every(t => mid(t) > left && mid(t) < u.x + 20) && !L[k].toks.some(t => numTok(t.s) && !/pins?/i.test(L[k].text))
@@ -142,7 +144,7 @@ function headAt(L: Line[], i: number): Head | undefined {
   // „TYP“ und „TYPE“, zwei Tabellen nebeneinander: Die Einheit steht rechts der Werte, der Name links
   const unit = at('unit'), units = unit.filter(t => mid(t) > cols[0].x), last = cols[cols.length - 1].x
   if (unit.length > 1 && Math.abs(mid(unit[0]) - mid(unit[unit.length - 1])) > 30) return undefined
-  const param = at('param'), sym = at('sym').filter(t => mid(t) < last), cond = at('cond')
+  const param = named ? [named] : at('param'), sym = at('sym').filter(t => mid(t) < last), cond = at('cond')
   const condL = cond.filter(t => mid(t) < cols[0].x)
   let group = 0; cols.forEach((c, n) => { if (n && (c.kind === cols[n - 1].kind || (c.kind === 'min' && cols[n - 1].kind !== 'min'))) group++; c.group = group })
   return { cols, paramX: param.length ? mid(param[0]) : 0, ...(sym.length ? { symX: mid(sym[0]) } : {}), ...(condL.length ? { condX: condL.reduce((a, t) => a + mid(t), 0) / condL.length } : {}), ...(units.length ? { unitX: mid(units[0]) } : {}), from, to }
@@ -152,7 +154,7 @@ function headAt(L: Line[], i: number): Head | undefined {
 
 const SECTION: [Sec, RegExp][] = [
   ['abs', /absolute\s+max|maximum\s+ratings?|limiting\s+values|absolute\s+ratings?/i], ['rec', /recommended\s+operating|operating\s+(?:conditions|ratings|range)/i],
-  ['thermal', /thermal\s+(?:information|characteristics?|resistance|data|metric|properties)/i], ['elec', /electrical\s+(?:characteristics?|specifications?|parameters?|properties)|electro-?optical|static\s+(?:characteristics|parameters)|dynamic\s+characteristics|(?:dc|ac|switching)\s+(?:electrical\s+)?characteristics/i]
+  ['thermal', /thermal\s+(?:information|characteristics?|resistance|data|metric|properties)/i], ['elec', /^(?:mosfet\s+)?specifications\b|electrical\s+(?:characteristics?|specifications?|parameters?|properties)|electro-?optical|static\s+(?:characteristics|parameters)|dynamic\s+characteristics|(?:dc|ac|switching)\s+(?:electrical\s+)?characteristics/i]
 ]
 const secOf = (l: Line): Sec | undefined => l.toks.length > 22 || /(?:\.\s*){6}/.test(l.text) ? undefined : SECTION.find(([, re]) => { const m = l.text.match(re); return !!m && m.index! < 25 && !/\b(?:may|can|should|exceed|beyond|see|refer)\b/i.test(l.text) })?.[0]
 
@@ -190,11 +192,12 @@ function cellOf(l: Line, hd: Head, sf: boolean): Cell {
   const condFrom = hd.condX !== undefined ? ((hd.symX !== undefined && hd.symX < hd.condX ? hd.symX : hd.paramX) + hd.condX) / 2 : Infinity
   for (const s of segs) {
     // Zahlen und Einheiten in den Spalten
-    let k = 0
+    let k = 0, neg = false
     const rest: Tok[] = []
     while (k < s.length) {
-      const t = s[k], x = mid(t), n = numTok(t.s), col = hd.cols.reduce((b, q) => Math.abs(q.x - x) < Math.abs(b.x - x) ? q : b)
+      const t = s[k], x = mid(t), n0 = numTok(t.s), n = n0 && neg ? { ...n0, v: -n0.v } : n0, col = hd.cols.reduce((b, q) => Math.abs(q.x - x) < Math.abs(b.x - x) ? q : b)
       if (n && x > first - tol && x < last + tol && (Math.abs(col.x - x) <= tol || hd.cols[0].kind === 'variant') && !(rest.length && /[=<>≤≥@]$/.test(rest[rest.length - 1].s))) {
+        neg = false
         const next = s[k + 1], nn = s[k + 2] && numTok(s[k + 2].s)
         // „-55 to +150“ über mehrere Spalten
         if (next && /^(?:to|~|…|\.\.\.|-|–)$/i.test(next.s) && nn && !n.unit) { c.vals.push({ x: (t.x + s[k + 2].x2) / 2, v: n.v, to: nn.v, col }); if (nn.unit) c.unit = nn.unit; k += 3; continue }
@@ -203,6 +206,9 @@ function cellOf(l: Line, hd: Head, sf: boolean): Cell {
       }
       const u = unitTok(t.s, sf)
       if (u && (hd.unitX !== undefined ? Math.abs(x - hd.unitX) < 22 : c.vals.length > 0 && x > last - tol)) { if (c.unit && c.unit !== u) c.stray++; c.unit = u; c.unitX = x; k++; continue }
+      // „- 60“ mit abgesetztem Minus; ein Strich allein in seiner Spalte heißt „keine Angabe“
+      const nx = s[k + 1] && numTok(s[k + 1].s)
+      if (isDash(t.s) && x > first - tol && nx && s[k + 1].x - t.x2 < l.h * 0.6 && nx.v > 0 && nx.to === undefined) { neg = true; k++; continue }
       if (isDash(t.s) && x > first - tol) { k++; continue }
       rest.push(t); k++
     }
@@ -213,6 +219,9 @@ function cellOf(l: Line, hd: Head, sf: boolean): Cell {
     // „-55 to 150“, bei dem die Zahlen je an einem anderen Stück hängen
     if (/^(?:to|~)$/i.test(text) && c.vals.length) { c.stray++; continue }
     if (hd.symX !== undefined && Math.abs(cx - hd.symX) < 40 && rest.length <= 3 && rest.every(t => SYMTOK.test(t.s)) && !(hd.paramX && Math.abs(cx - hd.paramX) < Math.abs(cx - hd.symX))) { c.sym += (c.sym ? ' ' : '') + text; continue }
+    // „Output Capacitance (VCB = 5 V, f = 1 MHz)“ in einer Zelle: Name und Bedingung
+    const inline = !c.param && x0 < first && text.match(/^([A-Za-z][^=(@]{6,}?)\s*(\([^=]*=.*)$/)
+    if (inline) { c.param = inline[1]; c.cond += (c.cond ? ' ' : '') + inline[2]; continue }
     if (/[=≤≥<>@]/.test(text) || x0 >= condFrom || (hd.condX !== undefined && Math.abs(cx - hd.condX) < Math.abs(cx - hd.paramX) && x0 > hd.paramX)) { c.cond += (c.cond ? ' ' : '') + text; continue }
     if (cx > first - tol) { c.stray++; continue }
     // rechts vom Namen, aber ohne Spalte: Bedingung in Worten („Steady State“)
@@ -260,7 +269,9 @@ const COND: [string, RegExp, string][] = [
   ['ic', /I\s?C\s*=\s*([-–+]?\d+(?:\.\d+)?)\s*([mµu]?A)/i, 'A'], ['iout', /I\s?(?:OUT|O|LOAD|L)\s*=\s*([-–+]?\d+(?:\.\d+)?)\s*([mµu]?A)/i, 'A'], ['vr', /V\s?(?:R|RRM|DC)\s*=\s*([-–+]?\d+(?:\.\d+)?)\s*(m?V)/i, 'V'], ['vin', /V\s?(?:IN|CC|DD|S|I)\s*=\s*([-–+]?\d+(?:\.\d+)?)\s*(m?V)/i, 'V'],
   ['tj', /T\s?J\s*=\s*([-–+]?\d+)\s*[°º˚]?\s?C/i, '°C'], ['ta', /T\s?(?:A|amb)\s*=\s*([-–+]?\d+)\s*[°º˚]?\s?C/i, '°C'], ['tc', /T\s?(?:C|case|mb)\s*=\s*([-–+]?\d+)\s*[°º˚]?\s?C/i, '°C']
 ]
-export function condOf(text: string, sf = false): Record<string, number> | undefined {
+export function condOf(raw: string, sf = false): Record<string, number> | undefined {
+  // „VGS = - 10 V“: abgesetztes Minus anlegen
+  const text = raw.replace(/=\s*[-–−‒]\s*(?=\d)/g, '=-')
   const out: Record<string, number> = {}
   for (const [k, re, want] of COND) {
     const m = text.match(re); if (!m) continue
@@ -295,14 +306,25 @@ function groupsOf(cells: Cell[]): Group[] {
     if (g && !(g.bound.length && g.label.length === 1)) g.bound.push(c); else free.push(c)
   }
   // Steht jeder Name in der ersten Zeile seiner Zelle? Bewiesen ist das nur, wenn sich die Zeilen ohne Namen nicht auch gleichmäßig über und unter
-  // die Namen verteilen ließen (Name in der Mitte einer verbundenen Zelle). Dann gehören sie zum Namen darüber
-  if (free.length && out.length > 1 && out.every(g => g.bound.length === 1 && g.label.length === 1)) {
-    const gaps = [free.filter(c => c.y > out[0].top).length, ...out.map((g, i) => free.filter(c => c.y < g.top && (i + 1 >= out.length || c.y > out[i + 1].top)).length)]
-    let k = gaps[0], centred = true
-    for (const n of gaps.slice(1)) { const own = k; k = n - own; if (k < 0) { centred = false; break } }
-    if (centred && k !== 0) centred = false
-    if (!gaps[0] && !centred) { for (const c of free.splice(0)) { const g = out.filter(g => g.top > c.y).at(-1); if (g && c.cond) g.bound.push(c) } }
-  }
+  // die Namen verteilen ließen (Name in der Mitte einer verbundenen Zelle). Dann gehören sie zum Namen darüber. Zwischenüberschriften trennen
+  const parts: Group[][] = [[]]
+  for (const g of out) if (!g.bound.length && /characteristics|^(?:static|dynamic|switching)\b/i.test(g.name)) parts.push([g]); else parts[parts.length - 1].push(g)
+  parts.forEach((all, n) => {
+    const head = n > 0 ? all[0] : undefined, l = head ? all.slice(1) : all, floor = parts[n + 1]?.[0]?.top ?? -Infinity
+    if (!l.length || l.some(g => g.label.length !== 1 || g.bound.length > 1)) return
+    const mine = free.filter(c => c.y > floor && (!head || c.y < head.bot)); if (!mine.length) return
+    const gaps = [mine.filter(c => c.y > l[0].top).length, ...l.map((g, i) => mine.filter(c => c.y < g.top && (i + 1 >= l.length || c.y > l[i + 1].top)).length)]
+    let k = gaps[0], centred = k > 0 || !!l[0].bound.length
+    for (let i = 1; i < gaps.length && centred; i++) { k = gaps[i] - k; if (k < 0 || (i < l.length ? k === 0 && !l[i].bound.length : k !== 0)) centred = false }
+    // Zeilen zwischen einem Namen mit eigenen Werten und einem ohne könnten zu beiden gehören
+    if (gaps[0] || centred || l.some((g, i) => (!g.bound.length && !gaps[i + 1]) || (gaps[i + 1] > 0 && !!g.bound.length && !!l[i + 1] && !l[i + 1].bound.length))) return
+    // Gegenprobe an Einheit und Bedingung: Eine Folgezeile nennt dieselben Größen wie die erste, und nicht dieselben wie der nächste Name.
+    // Widerspricht eine einzige Zeile, steht der Aufbau der Tabelle nicht fest
+    const vars = (c: Cell) => [...new Set([...c.cond.matchAll(/\b([A-Za-z]{1,4})\s*(?=[=≤≥])/g)].map(m => m[1].toUpperCase()))].sort().join()
+    const to = mine.map(c => ({ c, i: l.filter(g => g.top > c.y).length - 1 }))
+    if (to.some(({ c, i }) => { const a = l[i]?.bound[0], b = l[i + 1]?.bound[0]; return !c.cond || (a ? (!!c.unit && !!a.unit && c.unit !== a.unit) || vars(c) !== vars(a) || (!!b && vars(b) === vars(a) && (!a.unit || !b.unit || a.unit === b.unit)) : false) })) return
+    for (const { c, i } of to) { l[i].bound.push(c); free.splice(free.indexOf(c), 1) }
+  })
   // Werte über und unter einem Namen, der selbst keine Zahl trägt
   const near = new Map<Group, Cell[]>()
   for (const c of free) {
@@ -362,7 +384,7 @@ function otherCase(text: string, p: ReadFor): boolean {
 
 /** Fremder Typ im Titel der Tabelle („LM358B electrical characteristics“ beim LM358A)? */
 function foreignTitle(text: string, p: ReadFor, own = 0): boolean {
-  const key = dskey(p.mpn), stem = dskey(stemOf(p.mpn)), names = text.split(/[\s,;:()/]+/).filter(partlike).map(dskey).filter(k => k.length >= 4)
+  const key = dskey(p.mpn), stem = dskey(stemOf(p.mpn)), names = text.split(/[\s,;:()/]+|\.{2,}|…/).filter(partlike).map(dskey).filter(k => k.length >= 4)
   // Verwandt ist auch, was gleich beginnt und eine andere Zahl trägt („LM139“ neben „LM339“); „LMx39“ meint alle
   const letters = stem.match(/^[A-Z]{2,}/)?.[0], wild = text.match(/\b[A-Z]{1,4}x+\d*[A-Zx]*\b/g)?.some(w => new RegExp('^' + w.replace(/x+$/, '').replace(/x/g, '.')).test(key))
   const kin = names.filter(k => k.startsWith(stem.slice(0, Math.max(3, stem.length - 3))) || (!!letters && k.match(/^[A-Z]+(?=\d{3})/)?.[0] === letters))
@@ -453,6 +475,8 @@ export function readValues(pages: Page[], p: ReadFor): DsValue[] {
         let cond = condText(g, c, cells)
         // Aufdruck- und Fußnotentext, der neben der Tabelle steht, ist keine Bedingung
         if (/device\s+code|date\s+code|traceab|refer\s+to|assembly\s+loc|work\s+week/i.test(cond)) cond = ''
+        // Symbolschrift ohne µ: „ID=250mA“ bei der Schwellspannung wären 250 µA. Lieber keine Angabe als eine falsche
+        if (sf && /mA\b/.test(cond)) cond = cond.replace(/,?\s*\bI\s?[A-Z]{1,3}\s*=\s*[-–−]?\s*\d+(?:\.\d+)?\s*mA\b/g, '').replace(/^\(\s*,\s*/, '(').trim()
         // „Total Gate Charge (4.5V)“: Die Gate-Spannung steht im Namen, die Bedingung daneben gilt für die Zeile darüber
         const own = q === 'qg' ? g.name.match(/\(?\bV?G?S?\s*=?\s*[-–−]?(\d+(?:\.\d+)?)\s*V\)?/) : null
         if (own) cond = /GS\s*=/.test(cond) ? cond.replace(/(GS\s*=\s*[-–−]?\s*)\d+(?:\.\d+)?/, `$1${own[1]}`) : `${cond ? cond + ', ' : ''}VGS=${own[1]}V`

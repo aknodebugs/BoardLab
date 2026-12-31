@@ -22,7 +22,7 @@ import { Session } from '../src/mcp/session'
 import { handleExt, type ExtCtx } from '../src/net/ext'
 import { setOffline, useOfflineFile } from '../src/net/offline'
 import { SheetLoader } from '../src/net/sheetLoader'
-import { readSheetFile } from '../src/net/sheetRead'
+import { readable, readSheetFile } from '../src/net/sheetRead'
 import { factsOf } from '../src/net/sheetRoutes'
 import { SheetStore } from '../src/net/sheetStore'
 
@@ -198,6 +198,7 @@ try {
     const slow = join(dir, 'haengt.mjs'), fat = join(dir, 'frisst.mjs')
     writeFileSync(slow, 'process.send({ ready: true }); setInterval(() => {}, 1000)'); writeFileSync(fat, 'process.send({ ready: true }); const a = []; for (;;) a.push(new Array(1e5).fill({}))')
     const why = (p: Promise<unknown>) => p.then(() => '', e => (e as Error).message), job = { bytes: PDF, parts: [{ key: 'X', mpn: 'QX3400' }] }
+    ok(readable('C:/B/resources/app.asar/out/main/sheetWorker.js') === 'C:/B/resources/app.asar' && readable('C:/B/server/sheetWorker.js') === 'C:/B/server', 'Leserecht nur für das Programmarchiv oder den eigenen Ordner')
     ok(/vertretbarer Zeit/.test(await why(readSheetFile(job, { file: slow, ms: 800 }))), 'hängender Leser wird beendet')
     ok(/nicht lesen/.test(await why(readSheetFile(job, { file: fat, mb: 40, ms: 30_000 }))), 'Speichergrenze: nur dieses eine PDF fehlt, BoardLab läuft weiter')
   }

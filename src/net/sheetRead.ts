@@ -9,10 +9,12 @@ import type { SheetReading } from '../core/datasheet/reading'
 import type { SheetJob } from './sheetWorker'
 
 export const READ_MS = 120_000, READ_MB = 700
+/** Lesen darf er nur seinen eigenen Ordner; im installierten Programm liegt der in einem Archiv, dann genau dieses */
+export const readable = (file: string): string => dirname(file).match(/^.*?\.asar(?=[\\/])/)?.[0] ?? dirname(file)
 /** gebaut: sheetWorker.js neben dem Programmteil (out/main, resources/mcp/server); aus dem Quelltext: die .ts-Datei über tsx */
 function readerFile(): { file: string; args: string[] } | null {
   const here = dirname(fileURLToPath(import.meta.url))
-  for (const f of [join(here, 'sheetWorker.js'), join(here, '..', 'sheetWorker.js')]) if (existsSync(f)) return { file: f, args: ['--permission', `--allow-fs-read=${dirname(f)}`] }
+  for (const f of [join(here, 'sheetWorker.js'), join(here, '..', 'sheetWorker.js')]) if (existsSync(f)) return { file: f, args: ['--permission', `--allow-fs-read=${readable(f)}`] }
   const src = [join(here, 'sheetWorker.ts'), join(process.cwd(), 'src', 'net', 'sheetWorker.ts')].find(existsSync)
   return src ? { file: src, args: ['--import', pathToFileURL(join(dirname(src), '..', '..', 'node_modules', 'tsx', 'dist', 'loader.mjs')).href] } : null
 }

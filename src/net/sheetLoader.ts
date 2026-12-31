@@ -86,7 +86,7 @@ export class SheetLoader {
         known.add(url)
         try { await this.take(part, source, url, signal, tried); return true } catch (e) {
           if (signal.aborted || e instanceof OfflineError) throw e
-          const refused = /antwortet mit (401|403|429)|getrennt|Webseite/.test((e as Error).message)
+          const refused = /antwortet mit (401|403|429)|getrennt|Webseite|nur Bilder/.test((e as Error).message)
           tried.push({ source, url, why: (e as Error).message.slice(0, 200), ...(refused ? { manual: true as const } : {}) })
           // Netzstörung bei der genauesten Adresse: nicht mit einer ungenaueren weitermachen, die ein anderes Teil liefern könnte
           if (e instanceof Later) { soon = true; if (source === 'hersteller') break }
@@ -124,7 +124,7 @@ export class SheetLoader {
     if (!bytes) throw new Error(`Unter ${hostOf(url)} liegt kein PDF.`)
     // Auf einem ausgelasteten Rechner reicht die Zeit manchmal nicht: Das sagt nichts über das Teil, also später noch einmal
     const r = await (this.o.read ?? readSheetFile)({ bytes, parts: [ask(p)] }, { signal }).catch(e => { throw /vertretbarer Zeit/.test((e as Error).message) ? new Later((e as Error).message) : e }), m = r.matches[p.key]
-    if (!m.ok) throw new Error(`Passt nicht zum Teil: ${m.why}`)
+    if (!m.ok) throw new Error(/nur Bilder/.test(m.why) ? m.why : `Passt nicht zum Teil: ${m.why}`)
     if (this.store.get(p.key)?.not?.includes(r.sha)) throw new Error('Dieses Datenblatt wurde für das Teil entfernt.')
     this.byUrl.set(plain(at), r.sha); this.byUrl.set(plain(url), r.sha)
     this.keep(p, r, bytes, { source, url: at, ...(tried.length ? { tried } : {}) })
@@ -198,7 +198,7 @@ export class SheetLoader {
 function whyMissing(r: SheetRecord): string {
   const t = r.tried ?? []
   if (!t.length) return 'Zu dieser Teilenummer ist keine Adresse bekannt.'
-  const wrong = t.find(x => /Passt nicht/.test(x.why)); if (wrong) return wrong.why
+  const wrong = t.find(x => /Passt nicht|nur Bilder/.test(x.why)); if (wrong) return wrong.why
   if (r.soon) return 'Die Quelle hat nicht geantwortet, BoardLab versucht es später noch einmal.'
   if (t.some(x => x.manual)) return 'Die Seite gibt das PDF nur im Browser heraus.'
   return t[t.length - 1].why

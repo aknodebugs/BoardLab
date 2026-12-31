@@ -107,7 +107,7 @@ function packageOf(pkg: string | undefined, all: string): SheetMatch['pkg'] {
  */
 export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages: DsPageText[], title = ''): MatchResult {
   const letters = pages.reduce((n, p) => n + p.text.length, 0)
-  if (letters < 80) return { ok: false, why: 'Das PDF enthält nur Bilder. Ob es zum Teil passt, lässt sich nicht prüfen.' }
+  if (letters < 80) return { ok: false, why: 'Das gefundene PDF enthält nur Bilder. Ob es zum Teil passt, kann BoardLab nicht prüfen.' }
   const key = dskey(part.mpn), first = dskey(bare(part.mpn)), stem = dskey(stemOf(part.mpn))
   if (key.length < 3) return { ok: false, why: 'Das Bauteil hat keine Teilenummer, mit der sich das PDF vergleichen lässt.' }
   const all = pages.map(p => p.text).join('\n'), words = wordsOf(pages, title), pkg = packageOf(part.pkg, all)
