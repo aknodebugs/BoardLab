@@ -4,7 +4,7 @@
 // bleibt die Probe „nicht geprüft" und nennt ihn. Netzteil und Kabel kennt die Platine nicht: Ohne Sicherung lässt sich ein Kurzschluss
 // am Eingang deshalb nicht beurteilen, nur sagen, ab welchem Strom es eng wird.
 import { cellText } from '../parts/battery'
-import { isPin } from '../model'
+import { isPin, withProps } from '../model'
 import type { Board, Footprint, Vec2 } from '../model'
 import { ipc2221Current } from '../checks'
 import { analyzeCopper } from '../edit/copper'
@@ -95,7 +95,7 @@ interface Reg { f: Footprint; g: RegulatorNets }
 const cache = new WeakMap<Board, Map<string, StressResult>>()
 /** Ergebnis je Platine gemerkt: release_check, Bericht und Oberfläche fragen nacheinander */
 export function stressTest(board: Board, o: StressOptions = {}): StressResult {
-  o = { ...o, ambient: o.ambient ?? ambientOf(board) }
+  withProps(board); o = { ...o, ambient: o.ambient ?? ambientOf(board) }
   const key = `${o.thermal !== false}|${o.ambient}`, m = cache.get(board) ?? cache.set(board, new Map()).get(board)!, own = o.volts || o.lib
   if (!own && m.has(key)) return m.get(key)!
   const r = run(board, o); if (!own) m.set(key, r); return r
@@ -299,10 +299,10 @@ function run(raw: Board, o: StressOptions): StressResult {
   if (o.thermal !== false) guard('Alles gleichzeitig an', 'Temperatur der Bauteile', () => {
     const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)])), cur = new Map<number, { current: number; from?: 'net' | 'class' }>(netCurrents(board)); for (const [n, q] of need) if (!cur.has(n)) cur.set(n, { current: q.a, from: 'net' })
     const auto = autoPowers({ board, pkgs, lib: o.lib, volts: c.volts, currents: cur, ambient: amb, loss: lossOf(board) }), eff = effectivePowers(auto, {}), res = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, resolvePart(f, pkgs.get(f.ref)!, o.lib)])), pp = partPowers(eff, {}, auto, res)
-    /** Diode, durch die Versorgungsstrom fließt: am Schaltregler oder zwischen zwei Schienen. Signal- und Schutzdioden erwärmen sich nicht */
-    const flows = (f: Footprint, note: string) => prefix(f) === 'D' && !isLedPart(f) && (/^(Freilauf|Ausgangs)diode von/.test(note) || c.nets(f).length === 2 && c.nets(f).every(n => (c.v(n) ?? 0) > 0))
-    // Bausteine, Transistoren und Leistungsdioden ohne bekannte Verlustleistung: Solange einer fehlt, gibt es keine Entwarnung für die ganze Platine
-    const S = { group: 'Alles gleichzeitig an' as const, unit: '°C', fault: false }, big = auto.filter(a => unproven(a) && c.parts.some(f => f.ref === a.ref && (c.isIC(f) || isFet(c, f) || /^(Q|T)$/.test(prefix(f)) || flows(f, a.note)))), names = (l: string[], n: number) => l.slice(0, n).join(', ') + (l.length > n ? ` und ${l.length - n} weitere` : ''), lack = big.map(a => a.ref)
+    // Jedes Teil ohne bekannte Verlustleistung zählt: Solange eines fehlt, gibt es keine Entwarnung für die ganze Platine. Ausgenommen sind kleine Bauformen
+    // (höchstens 0,5 W, autoPower.ts) von Widerständen, Spulen und Anzeigen
+    const tiny = (a: (typeof auto)[number], f: Footprint) => a.vague === 'klein' && !c.isIC(f) && !isFet(c, f) && !/^(Q|T)$/.test(prefix(f)), guess = new Set(auto.filter(a => a.how === 'grob' || a.how === 'typisch' && a.basis?.inputs?.some(i => i.ask)).map(a => a.ref))
+    const S = { group: 'Alles gleichzeitig an' as const, unit: '°C', fault: false }, big = auto.filter(a => unproven(a) && c.parts.some(f => f.ref === a.ref && !tiny(a, f))), names = (l: string[], n: number) => l.slice(0, n).join(', ') + (l.length > n ? ` und ${l.length - n} weitere` : ''), lack = big.map(a => a.ref)
     const blind = (rest = '') => add({ ...S, title: `Temperatur der Platine insgesamt: ${big.length} ${big.length === 1 ? 'Bauteil' : 'Bauteile'} ohne bekannte Verlustleistung`, state: 'nicht geprüft', refs: lack, how: `${big.slice(0, 3).map(a => `${a.ref}: ${a.note.replace(/\.$/, '')}`).join('; ')}${big.length > 3 ? ` und ${big.length - 3} weitere` : ''}. ${rest}`.trim(), source: 'Wärmerechnung der Platine', missing: `Verlustleistung von ${names(lack, 12)}` })
     if (!pp.length) { if (big.length) blind(); return }
     if (!(board.bbox.maxX > board.bbox.minX) || !board.outline.length) { add({ ...S, title: 'Temperatur der Bauteile', state: 'nicht geprüft', refs: lack, how: `Zusammen ${show(pp.reduce((s, p) => s + p.power, 0), 'W')}.`, source: 'Wärmerechnung der Platine', missing: `Umriss der Platine${lack.length ? `, Verlustleistung von ${names(lack, 12)}` : ''}` }); return }
@@ -315,7 +315,9 @@ function run(raw: Board, o: StressOptions): StressResult {
     const slows = (x: (typeof l)[0]) => CHARGER_RE.test(c.text(x.f!)), firm = (x: (typeof l)[0]) => !slows(x) && auto.find(a => a.ref === x.p.ref)?.how === 'berechnet' && !!res.get(x.p.ref)?.data?.tjMax
     // Leistungsteile in einer Reihe am Rand sitzen fast immer an einem Kühlkörper, den die Platinendatei nicht kennt
     const cooled = (x: (typeof l)[0]) => sinkLikely(board, x.f!)
-    const bad = l.filter(x => x.lo > x.p.tMax && !cooled(x) && firm(x) && !(rough(x) && (x.p.basis?.lo ?? x.lo) <= x.p.tMax)), maybe = l.filter(x => !bad.includes(x) && x.hi > x.p.tMax), ok = l.filter(x => x.hi <= x.p.tMax)
+    const bad = l.filter(x => x.lo > x.p.tMax && !cooled(x) && firm(x) && !(rough(x) && (x.p.basis?.lo ?? x.lo) <= x.p.tMax)), maybe = l.filter(x => !bad.includes(x) && x.hi > x.p.tMax), ok = l.filter(x => x.hi <= x.p.tMax && !guess.has(x.p.ref)), only = l.filter(x => x.hi <= x.p.tMax && guess.has(x.p.ref))
+    // Eine Schätzung bestätigt keine Temperatur: Diese Teile stehen als nicht geprüft da, auch wenn sie mit ihrer Obergrenze unter dem Grenzwert blieben
+    if (only.length) add({ ...S, title: only.length === 1 ? `Temperatur von ${only[0].p.ref}: Leistung nur geschätzt` : `Temperatur von ${only.length} Bauteilen: Leistung nur geschätzt`, state: 'nicht geprüft', refs: only.map(x => x.p.ref), how: `Am heißesten: ${say(only[0])}.`, source: src, missing: `gerechnete oder eingetragene Verlustleistung von ${names(only.map(x => x.p.ref), 12)}` })
     for (const x of bad.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, state: 'hält nicht', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.`, source: src })
     for (const x of maybe.slice(0, 6)) add({ ...S, title: `Temperatur von ${x.p.ref}`, ...(firm(x) ? { tight: true } : {}), state: 'nicht geprüft', value: x.lo, limit: x.p.tMax, refs: [x.p.ref], f: x.f, how: `${say(x)}.${cooled(x) ? ' Gerechnet ist ohne Kühlkörper.' : ''}`, source: src, missing: cooled(x) ? SINK_HINT : slows(x) ? `ob ${x.f!.value} den Ladestrom bei Hitze selbst zurücknimmt` : `genaue Verlustleistung${rough(x) ? ', Wärmewiderstand' : ''} und Grenztemperatur von ${x.p.ref}` })
     if (big.length) blind(ok.length ? `Gerechnet ${ok.length === 1 ? 'ist ein anderes Teil' : `sind ${ok.length} andere Teile`}, ${ok.length === 1 ? 'es bliebe' : 'sie blieben'} für sich unter der Grenze, am heißesten ${say(ok[0])}. Die Wärme der fehlenden Bauteile kommt dazu.` : '')
