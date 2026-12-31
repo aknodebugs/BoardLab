@@ -16,7 +16,7 @@ import type { Board } from '../core/model'
 import { classify } from '../core/packages'
 import type { Files } from './files'
 
-export interface FirmwareArgs { sketch?: string; path?: string; run_ms?: number; /** Bezeichner, wenn mehrere Controller auf der Platine sitzen */ controller?: string; /** Takt für fertige Programme */ clock_mhz?: number }
+export interface FirmwareArgs { sketch?: string; path?: string; run_ms?: number; /** Bezeichner, wenn mehrere Controller auf der Platine sitzen */ controller?: string; /** Takt für fertige Programme */ mhz?: number }
 /** Datei mit dem, was in der Arduino-Umgebung dazugehört: eigene Kopfdateien aus #include, ihre .cpp und die weiteren Reiter des Sketches */
 function dazu(path: string, files: Files): Datei[] {
   const p = files.read(path, 'firmware'), dir = dirname(p), out = new Map<string, Datei>()
@@ -60,7 +60,7 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
     ...(map.some(p => p.guessed) ? { pins_guessed: 'guessed: übliche Belegung eines DevKit angenommen – mit dem Modul vergleichen.' } : {})
   }
   if (a.sketch === undefined && !datei) return { ...out, sketch: 'nicht geprüft: Mit sketch (Text) oder path (.ino, .hex, .elf) angeben. Die Firmware im Fenster des Nutzers liest BoardLab hier nicht, weil darin oft Zugangsdaten stehen; danach fragen.' }
-  const takt = mcu ? taktVon(b, mcu, target) : { hz: 16e6, von: 'angenommen', annahme: true }, ziel = { name: mcu?.value ?? '', target, takt: a.clock_mhz ? { hz: a.clock_mhz * 1e6, von: 'angegeben' } : takt }
+  const takt = mcu ? taktVon(b, mcu, target) : { hz: 16e6, von: 'angenommen', annahme: true }, ziel = { name: mcu?.value ?? '', target, takt: a.mhz ? { hz: a.mhz * 1e6, von: 'angegeben' } : takt }
   const e = datei ? nimm(datei, ziel) : undefined
   if (e?.art === 'nein') throw new Error(e.grund)
   let programm: Programm, ok = true, code: Record<string, unknown>
