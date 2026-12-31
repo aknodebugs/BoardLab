@@ -65,6 +65,10 @@ const phases = (w: number[]) => {
   ok(mergeMeasured({ copper: [note({ net: 'X' }), note({})], parts: [] }, { copper: [note({ j: 1 })], parts: [] })!.copper.map(q => q.j).join() === '222,1', 'eine neue Rechnung ersetzt nur ihre Netze')
   const hot = (chip: number, up?: number) => measuredState({ ...s.board!, measured: { copper: [], parts: [{ ref: 'J1', w: 2, chip, ...(up ? { up } : {}), limit: 125, key: partKey(s.board!, s.board!.footprints.find(f => f.ref === 'J1')!) }] } })
   ok(hot(117, 140).confirm.some(t => /Nahe an der Grenztemperatur/.test(t)) && !hot(117, 140).risks.length, '117 von 125 °C, ungünstig gerechnet darüber: am Muster messen'); ok(hot(140).risks.length === 1, '140 von 125 °C: offener Punkt')
+  const all = (b: Board, big = 400) => measuredState({ ...b, measured: { copper: [], parts: b.footprints.map((f, i) => ({ ref: f.ref, w: 2, chip: /^Q/.test(f.ref) ? big : 140 + i, limit: 125, key: partKey(b, f), ...(/^Q/.test(f.ref) ? { sink: true as const } : {}) })) } }), four = all({ ...s.board!, footprints: s.board!.footprints.slice(0, 4) })
+  ok(four.risks.length === 1 && Object.keys(four.risks[0].marks ?? {}).length === 4, `vier zu heiße Teile: ein Punkt, ${four.risks[0]?.text}`)
+  const row = schaltung([...[1, 2, 3, 4].map((i): P => [`Q${i}`, 'IRFB4110', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/G:G 2/D:VIN 3/S:GND']), ['U1', 'XYZ', 'SOIC-8', '1:VIN 2:GND']]); row.footprints.forEach((f, i) => { if (f.ref !== 'U1') for (const p of f.pads) p.type = 'thru'; f.at = f.ref === 'U1' ? { x: 40, y: 30 } : { x: 3, y: 10 + 12 * i } }); row.bbox = { minX: 0, minY: 0, maxX: 80, maxY: 60 }
+  const warm = all(row), cool = all(row, 100); ok(!warm.risks.length && warm.open.some(t => /U1/.test(t) && /heizen die Platine/.test(t)), 'neben Leistungsteilen, die ohne ihren Kühlkörper gerechnet sind: nicht geprüft'); ok(cool.risks.length === 1, 'bleiben die Leistungsteile kühl, zählt die Temperatur')
 }
 console.log('Befunde mit Sketch oder Gegenplatine')
 {

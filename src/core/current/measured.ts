@@ -99,7 +99,11 @@ export function measuredState(board: Board): MeasuredState {
   }
   const hot = m.parts.filter(p => { const f = board.footprints.find(f => f.ref === p.ref); return !!f && partKey(board, f) === p.key && (p.sink ? sinkLikely(board, f) : p.up || p.chip > p.limit) }), bare = hot.filter(p => p.sink)
   const close = hot.filter(p => !p.sink && p.up).sort((a, b) => b.chip - b.limit - (a.chip - a.limit)); if (close.length) out.confirm.push(`Nahe an der Grenztemperatur, am Muster messen: ${some(close.map(p => `${p.ref} (${de(p.chip, 0)} von ${de(p.limit, 0)} °C)`), 6)}`)
-  for (const p of hot) if (!p.sink && !p.up) out.risks.push({ key: `Zu heiß: ${p.ref}`, text: `Zu heiß: ${p.ref} mit ${de(p.w, 2)} W rund ${de(p.chip, 0)} °C, erlaubt ${de(p.limit, 0)} °C (gerechnet mit „Strom & Wärme")`, marks: { [p.ref]: p.chip } })
+  // Ein Leistungsteil ohne eingetragenen Kühlkörper heizt in der Rechnung die ganze Platine: Die Temperaturen daneben sagen dann nichts über das Gerät
+  const over = hot.filter(p => !p.sink && !p.up), heated = bare.some(p => p.chip > p.limit)
+  if (heated && over.length) out.open.push(`Temperatur von ${some(over.map(p => p.ref), 6)}: Leistungsteile ohne eingetragenen Kühlkörper heizen die Platine in der Rechnung mit`)
+  else if (over.length > 3) { const l = over.sort((a, b) => b.chip - b.limit - (a.chip - a.limit)); out.risks.push({ key: 'Teile zu heiß', text: `Zu heiß, gerechnet mit „Strom & Wärme": ${some(l.map(p => `${p.ref} (${de(p.chip, 0)} von ${de(p.limit, 0)} °C)`), 6)}`, marks: Object.fromEntries(l.map(p => [p.ref, p.chip])) }) }
+  else for (const p of over) out.risks.push({ key: `Zu heiß: ${p.ref}`, text: `Zu heiß: ${p.ref} mit ${de(p.w, 2)} W rund ${de(p.chip, 0)} °C, erlaubt ${de(p.limit, 0)} °C (gerechnet mit „Strom & Wärme")`, marks: { [p.ref]: p.chip } })
   if (bare.length) out.open.push(`Temperatur von ${some(bare.map(p => p.ref), 6)}: ohne Kühlkörper gerechnet, keiner eingetragen`)
   return out
 }
