@@ -62,6 +62,7 @@ function Contact({ name, seen, restart }: { name: string; seen?: Seen; /** Eintr
 function Card({ id, seen, s, launch, blocked, busy, setBusy, reload, quiet }: { /** oben gibt es schon einen Knopf für alle */ quiet: boolean; id: ClientId; seen?: Seen; s: ClientStatus; launch: string; blocked: string; busy: Busy; setBusy: (b: Busy) => void; reload: () => Promise<void> }) {
   const [res, setRes] = useState<ConnectResult | null>(null), [test, setTest] = useState<TestResult | null>(null), [sure, setSure] = useState(false)
   const { name, who, what } = CLIENT[id], st = STATE[s.state], mine = busy?.id === id, there = s.state !== 'free' && s.state !== 'blocked', on = s.state === 'ok' || s.state === 'weak'
+  const byUrl = /^http:\/\/(127\.0\.0\.1|localhost):\d+\/mcp$/.test(s.entry)
   /** Verbunden heißt es erst, wenn sich das Programm mit diesem Eintrag gemeldet hat */
   const late = needsRestart(id, seen), live = s.state === 'ok' && !!seen?.on && !late
   const run = async (text: string, job: () => Promise<ConnectResult | null>, check = false) => {
@@ -94,8 +95,8 @@ function Card({ id, seen, s, launch, blocked, busy, setBusy, reload, quiet }: { 
     {s.state === 'weak' && <Note kind="warn" title="Bei jedem Update von BoardLab geht die Verbindung verloren">Der Installer beendet dabei auch den Teil von BoardLab, mit dem {who} gerade arbeitet. Ein kleines Hilfsprogramm in deinem Benutzerordner hält die Verbindung und öffnet das Projekt danach wieder. Dafür wird nur der Eintrag „boardlab“ geändert, deine freigegebenen Ordner bleiben.</Note>}
     {s.state === 'broken' && <Note kind="err" title={`${who} kann BoardLab gerade nicht starten`}>Das kleine Hilfsprogramm, über das {who} BoardLab startet, fehlt in deinem Benutzerordner. Vielleicht hat es ein Virenschutz entfernt. „Verbindung reparieren“ legt es wieder hin, am Eintrag und an deinen freigegebenen Ordnern ändert sich nichts.</Note>}
     {s.state === 'off' && <Note kind="warn" title="Der Eintrag ist da, aber in diesem Programm abgeschaltet">„Wieder einschalten“ ändert nur diese Angabe.</Note>}
-    {(s.state === 'old' || s.state === 'foreign') && <Note kind="warn" title={s.state === 'old' ? 'Eingetragen ist ein anderes oder älteres BoardLab' : 'Unter dem Namen „boardlab“ ist etwas anderes eingetragen'}>
-      <span style={{ whiteSpace: 'pre-line' }}>{s.entry}</span><br />Das wird nur ersetzt, wenn du auf „{st.button}“ klickst.
+    {(s.state === 'old' || s.state === 'foreign') && <Note kind="warn" title={s.state === 'old' ? 'Eingetragen ist ein anderes oder älteres BoardLab' : byUrl ? 'Eingetragen ist eine Adresse auf diesem Rechner' : 'Unter dem Namen „boardlab“ ist etwas anderes eingetragen'}>
+      <span style={{ whiteSpace: 'pre-line' }}>{s.entry}</span><br />{byUrl && 'Mit der Adresse muss BoardLab vorher offen sein, als Programmstart öffnet die KI es selbst. '}Das wird nur ersetzt, wenn du auf „{st.button}“ klickst.
     </Note>}
     {s.notes.map(n => <div key={n} className="hint" style={{ margin: 0 }}>{n}</div>)}
     {mine && <div className="lsload" style={{ padding: 0 }}><span className="spin" /> {busy!.text}</div>}
