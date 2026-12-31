@@ -56,7 +56,7 @@ export function PartSheet({ f }: { f: Footprint }) {
     <div className="row"><b>{s.mpn}</b><SheetChip s={s} />{s.state === 'da' && (s.gone ? !sheets!.offline && <button onClick={() => void loadSheets([key])}>PDF neu laden</button> : <button className="primary" onClick={() => open()}>Datenblatt öffnen</button>)}</div>
     {s.state === 'da' && s.match && s.source && <p className="hint">{matchText(s.match, s.source)}. {s.pages} Seiten, geladen am {new Date(s.at!).toLocaleDateString('de-DE')}. <button className="link" onClick={() => void removeSheet(key)}>Falsches Datenblatt? Entfernen</button></p>}
     {s.state === 'da' && (k?.values.length ? <table className="sheetvals"><tbody>{k.values.map((v, i) => <tr key={i} title={`„${v.quote}“`} onClick={() => open(v.page, `${QUANTITIES[v.q].label}: ${showRange(v)}${v.cond ? ` (${v.cond})` : ''}`)}>
-      <td>{QUANTITIES[v.q].label}{v.cond && <small className="dim"> bei {v.cond}</small>}</td><td className="num">{showRange(v)}</td><td className="num"><button className="link">S. {v.page}</button></td></tr>)}</tbody></table>
+      <td>{QUANTITIES[v.q].label}{v.cond && /\d|=/.test(v.cond) && <small className="dim"> bei {v.cond}</small>}</td><td className="sv">{showRange(v)}</td><td className="sp"><button className="link">S. {v.page}</button></td></tr>)}</tbody></table>
       : <p className="hint">{s.match?.open ? `Ausführung im Datenblatt nicht gefunden: „${s.match.open}“ aus ${s.mpn} steht dort nicht. Es kann das Blatt einer Schwesterausführung sein, darum übernimmt BoardLab keine Werte.` : s.match?.level === 'reihe' ? 'Das Datenblatt gilt für eine ganze Baureihe. Welche Zeile zu genau diesem Teil gehört, ist nicht sicher, darum übernimmt BoardLab keine Werte.' : 'BoardLab hat in diesem Datenblatt keinen Wert sicher gelesen.'}</p>)}
     {s.state === 'da' && !!k?.values.length && <p className="hint">Automatisch gelesen, noch nicht in den Rechnungen. Eine Zeile anklicken zeigt die Seite.</p>}
     {(s.state === 'fehlt' || s.state === 'offen') && <>
@@ -79,7 +79,7 @@ export function BoardSheets({ setSelected }: { setSelected?(ref: string): void }
     {x.state === 'da' ? <button className="link end" onClick={() => showSheet({ title: x.mpn, sha: x.sha!, page: 1, url: x.url })}>öffnen</button> : webLink(x.browser) ? <a className="end" href={webLink(x.browser)} target="_blank" rel="noreferrer">Im Browser öffnen</a> : null}
     {x.why && <p className="hint">{x.why}</p>}</li>
   return <div className="boardsheets" data-help="datasheets">
-    <div className="sheetsum"><b>{s.have} von {s.total} Datenblättern</b>{s.running && <span className="dim">, {s.busy} werden geladen<i className="spin" /></span>}<progress max={s.total} value={s.have} /></div>
+    <div className="sheetsum"><b>{s.have} von {s.total} Datenblättern</b>{s.running && <span className="dim">, {s.busy ? `${s.busy} ${s.busy === 1 ? 'wird' : 'werden'} geladen` : 'Werte werden neu gelesen'}<i className="spin" /></span>}<progress max={s.total} value={s.have} /></div>
     {s.unnamed > 0 && <p className="hint">{s.unnamed} Bauteil{s.unnamed === 1 ? '' : 'e'} ohne Teilenummer: Dafür lässt sich nichts suchen.</p>}
     <OfflineNote what="BoardLab lädt keine Datenblätter. Geladene bleiben nutzbar." />
     <label className="check line"><input type="checkbox" checked={s.auto !== false} onChange={e => void setSheetsAuto(e.target.checked)} />Fehlende Datenblätter automatisch laden</label>

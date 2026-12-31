@@ -14,6 +14,7 @@
 .sheetask .toast2 button { white-space: nowrap; }
 .sheetvals { width: 100%; border-collapse: collapse; font-size: 12px; }
 .sheetvals td { padding: 4px 6px; border-top: 1px solid var(--line); vertical-align: baseline; }
-.sheetvals td.num { white-space: nowrap; text-align: right; }
+.sheetvals td.sv { text-align: right; }
+.sheetvals td.sp { white-space: nowrap; text-align: right; }
 .sheetvals tr { cursor: pointer; }
 .sheetvals tr:hover { background: color-mix(in srgb, var(--accent) 8%, transparent); }
