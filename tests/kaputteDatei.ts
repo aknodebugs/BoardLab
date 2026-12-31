@@ -17,11 +17,15 @@ import { approvalsOf } from '../src/core/review/approvals'
 import { sanitizeBench } from '../src/core/review/benchState'
 import { designReview } from '../src/core/review/review'
 import { defaultRules } from '../src/core/rules'
+import { compareSchematicBoard } from '../src/core/schematic/compare'
+import { buildNetlist } from '../src/core/schematic/schematic'
+import { syncToBoard } from '../src/core/schematic/toBoard'
 import { stackupOf } from '../src/core/stackup'
 import { readInputs } from '../src/renderer/src/boardInputs'
 import { modelSummary, standCount } from '../src/renderer/src/modelRows'
 import { looseBodies } from '../src/renderer/src/three/bodies/loose'
 import { silkArt } from '../src/renderer/src/three/art'
+import { buildScene } from '../src/renderer/src/schematic/scene'
 
 let bad = 0
 const ok = (c: boolean, t: string) => { console.log(`  ${c ? 'ok ' : 'FEHLER'}  ${t}`); if (!c) bad++ }
@@ -54,6 +58,10 @@ function rich(): Board {
     judged: [{ id: 'U1.x', verdict: 'ok', reason: 'r', source: 's', date: '2026-01-01', print: 'p', refs: ['U1'] } as never], design: { wish: 'w', assumptions: ['a'], open: ['o'], unseen: ['a'], want: [{ key: 'k', n: 1 } as never] }, settled: [{ key: 'k', reason: 'r', text: 't', way: 'wish', marks: { a: 1 } }],
     approvals: { layout: { at: 1, parts: { Netze: { a: 'b' } } } } as unknown as Board['approvals'], inputs: { t: 1, v: { power: '{"U1":0.1}' }, g: 'x' }, fabCompare: { finish: 'enig', lead: 'std', assembly: true }, thermalMeasure: { points: [{ id: 'p', x: 1, y: 1, side: 'top', t: 40 } as never] },
     release: { rev: '1', date: '2026-01-01', parts: { U1: ['a', 'b', 'c', 'top', 1, 1, 0, 0] }, files: { a: 'b' }, facts: { a: 'b' } }, signoff: { by: 'A', items: [{ text: 't', at: 1, sum: 's', by: 'A' }] }, mates: [{ path: 'x', ref: 'XG1', otherRef: 'J1', mode: 'straight', map: { 1: '1' } }],
+    schematic: {
+      defs: { 'X:R': { name: 'R', extends: '', props: { Reference: 'R' }, units: 1, pins: [-2.54, 2.54].map((x, i) => ({ num: String(i + 1), name: 'P', type: 'passive', at: P(x, 0), rot: i * 180, len: 1.27, unit: 0, hidden: false })), shapes: [{ unit: 0, t: 'rect', a: P(-1, 1), b: P(1, -1), fill: 'none' }, { unit: 0, t: 'poly', pts: [P(0, 0), P(1, 1)], fill: 'none' }, { unit: 0, t: 'circle', c: P(0, 0), r: 0.5, fill: 'none' }, { unit: 0, t: 'text', at: P(0, 0), text: 'x', size: 1 }] } },
+      symbols: ['R1', 'U1'].map((ref, i) => ({ def: 'X:R', ref, value: '1k', footprint: 'X:R', at: P(20 * i, 0), rot: 0, mirror: false, unit: 1, props: { LCSC: 'C1' }, place: { group: 'g', x: 1, y: 1, rot: 0 } })), wires: [{ a: P(2.54, 0), b: P(17.46, 0) }], labels: [{ at: P(5, 0), text: 'VCC' }], nc: [P(-2.54, 0)], sheets: [{ name: 'Blatt', x0: -10, y0: -10, x1: 60, y1: 40 }], notes: [{ at: P(0, 20), text: 'Hinweis', size: 1.5 }], footprints: { 'X:R': part('R', 'X:R', P(0, 0), [pad('1', -1, 0, P(0, 0)), pad('2', 1, 0, P(0, 0))]) }
+    } as unknown as Board['schematic'],
     models3d: [{ key: 'k', name: 'teil.step', ref: 'U1', at: P(20, 20), rot: 0, rx: 0, ry: 0, rz: 0, dz: 0, side: 'top' }], stepData: { k: new Uint8Array([1, 2, 3]) },
     footprints: [
       part('U1', 'Eigen:SOIC-8_L5-W4-H1.8', P(20, 20), [pad('1', -2, 0), pad('2', 2, 0, P(20, 20), { net: 2, poly: sq(22, 20, 0.5), shape: 'custom', pasteMargin: 0, maskGrow: 0.05, clearance: 0.2 })], {
@@ -77,6 +85,7 @@ const STEPS: [string, (b: Board) => void][] = [
   ['Modelle', b => { const p = planModels(b, () => true, undefined, modelJudge(points)); standCount(modelSummary(p, new Map(), new Map(), false, undefined, drawnParts(b))); withBodies(b, p, points, new Map()) }],
   ['Druckbild', b => { silkArt(b, 'top') ; silkArt(b, 'bottom') }],
   ['3D-Ansicht', b => { v.setBoard(b, { mask: 'green', finish: 'enig' }); v.setPrinted(drawnParts(b)); v.dirty = true; page.frame() }],
+  ['Schaltplan', b => { if (!b.schematic) return; const nl = buildNetlist(b.schematic); buildScene(b.schematic, nl); compareSchematicBoard(b, b.schematic, nl); syncToBoard(structuredClone(b), nl, new Map(Object.entries(b.schematic.footprints ?? {}))) }],
   ['Regelprüfung', b => { runDrc(b) }],
   ['Gehäuse und Prüfstand', b => { normalizeCase(b.case); sanitizeBench(b.bench); approvalsOf(b); readInputs(b); stackupOf(b) }],
   ['Speichern', b => { loadProject(saveProject(b)) }]

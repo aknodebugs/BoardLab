@@ -66,6 +66,7 @@ class Taken {
   private map = new Map<number, number[]>()
   private b: number[] = []; private own: number[] = []; private seen: number[] = []; private run = 0
   add(x: Box, w: number, own = -1) {
+    if ((x[2] - x[0]) * (x[3] - x[1]) > 1e7) return   // größer als jedes Blatt: beschädigte Angabe
     const i = this.own.length; this.b.push(x[0], x[1], x[2], x[3], w); this.own.push(own); this.seen.push(0)
     for (let c = Math.floor(x[0] / CELL); c <= Math.floor(x[2] / CELL); c++) for (let r = Math.floor(x[1] / CELL); r <= Math.floor(x[3] / CELL); r++) { const k = c * 100003 + r, l = this.map.get(k); if (l) l.push(i); else this.map.set(k, [i]) }
   }
