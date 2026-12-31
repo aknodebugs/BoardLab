@@ -88,7 +88,7 @@ export function germanInvalid(text: string, schema?: object): string {
 }
 
 /** Nach dem Anmelden aller Werkzeuge einmal je Server aufrufen; liefert alle Werkzeuge mit den ausführlichen Texten */
-export function slimToolList(server: McpServer, hidden: ReadonlySet<string>): () => Promise<ToolEntry[]> {
+export function slimToolList(server: McpServer, hidden: { has(name: string): boolean }): () => Promise<ToolEntry[]> {
   const map = (server.server as unknown as { _requestHandlers?: Map<string, Handler> })._requestHandlers
   const list = map?.get('tools/list'), call = map?.get('tools/call')
   if (!list || !call) return async () => [] // andere SDK-Fassung: dann eben die ganze Liste

@@ -1344,17 +1344,19 @@ export const TOPICS: HelpTopic[] = [
   },
   {
     id: 'guided-review', title: 'Geführte Prüfung mit einer KI', group: 'Prüfen und Simulieren',
-    summary: 'BoardLab legt Block für Block vor, was zu beurteilen ist. Eine verbundene KI vergleicht es mit den Datenblättern und trägt ihr Urteil ein.',
+    summary: 'BoardLab legt Schritt für Schritt vor, was zu beurteilen ist. Eine verbundene KI antwortet, BoardLab prüft ihre Belege und schreibt den Bericht.',
     body: [
       { p: 'Feste Regeln finden nur, wofür es eine Regel gibt. Einen falschen Widerstand, einen vertauschten Anschluss oder die falsche Variante eines Bausteins erkennt eher, wer das Datenblatt daneben legt. Dafür ist dieser Durchgang da.' },
       { steps: [
         'Dein KI-Programm mit BoardLab verbinden und die Platine öffnen.',
-        'Schreiben: „Mach den geführten Prüfdurchgang." Programme, die Vorlagen anzeigen (MCP-Prompts), bieten dafür **gefuehrte_pruefung** an.',
-        'Die KI bekommt je Baustein Anschlüsse, Werte, gerechnete Spannungen, Engstellen und offene Punkte mit einer Frage dazu. Sie antwortet mit Urteil, Begründung und Quelle.'
+        'Schreiben: „Prüf die Platine mit review_board bis zum Bericht." Programme, die Vorlagen anzeigen (MCP-Prompts), bieten dafür **gefuehrte_pruefung** an.',
+        'Die KI bekommt wenige Zeilen auf einmal: Anschluss, Werte, von BoardLab gerechnete Spannungen und Zeiten, dazu eine Frage. Sie antwortet je Zeile mit in Ordnung, Fehler, Risiko oder unklar.',
+        'BoardLab prüft genannte Bauteile, Pins, Netze, Werte und zitierte Meldungen gegen die Platine und weist Erfundenes zurück. Jeder Fund kommt einmal zur Gegenprobe zurück. Am Ende steht der Bericht.'
       ] },
       { p: 'Die Antworten stehen im Gesamturteil und in der Freigabe unter **Von der KI beurteilt**, getrennt von den Befunden von BoardLab. Findet die KI einen Fehler oder ein Risiko, bleibt die Platine „fast fertig", bis du ihn behebst oder mit Begründung hinnimmst.' },
       { p: 'Änderst du ein Teil, seine Beschaltung oder das Kupfer daran, ist die Frage wieder offen. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.' },
-      { warn: 'Es ist das Urteil der KI, nicht das von BoardLab. Sieh bei wichtigen Punkten selbst in das genannte Datenblatt.' },
+      { warn: 'BoardLab prüft, ob der genannte Zustand auf der Platine stimmt. Ob ein Grenzwert aus dem Datenblatt stimmt, den nur die KI nennt, kann es nicht prüfen; im Bericht steht dann „laut KI". Sieh dort selbst nach.' },
+      { p: 'Für kleine Modelle gibt es ein Werkzeugprofil mit nur 15 Werkzeugen: beim Eintrag in deinem KI-Programm die Umgebungsvariable BOARDLAB_PROFIL auf pruefen setzen oder --profil=pruefen anhängen. Ohne Angabe bleiben alle Werkzeuge.' },
       { tip: 'BoardLab ruft dafür selbst keine KI auf. Es geht mit jedem Programm, das sich mit BoardLab verbinden lässt, auch mit lokalen Modellen.' }
     ],
     see: ['verdict', 'check-open', 'waivers', 'release-page']
