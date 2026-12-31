@@ -14,7 +14,7 @@ import { createServer, type IncomingHttpHeaders, type IncomingMessage, type Serv
 import type { AddressInfo } from 'node:net'
 import { StringDecoder } from 'node:string_decoder'
 import { StreamableHTTPServerTransport } from '@modelcontextprotocol/sdk/server/streamableHttp.js'
-import type { JSONRPCMessage, RequestId } from '@modelcontextprotocol/sdk/types.js'
+import { isInitializeRequest, type JSONRPCMessage, type RequestId } from '@modelcontextprotocol/sdk/types.js'
 import { readBody, sameSecret } from '../net/incoming'
 import { VIA, VIA_HTTP } from '../net/kiProgramme'
 import { killTree, launchSpec } from '../net/programs'
@@ -24,6 +24,14 @@ import type { ServerEntry } from './claudeConnect'
 const MAX = 8
 /** So lange darf eine Verbindung ruhen (ms), dann endet ihr Prozess. Das Programm meldet sich danach neu an. */
 const IDLE_MS = 60 * 60_000
+/** Wer sich anmeldet und danach nie wieder meldet, hat die Antwort wohl nicht mehr bekommen: So lange (ms) bleibt sein Prozess */
+const SILENT_MS = 60_000
+/** So oft (ms) kommt während eines langen Aufrufs ein Lebenszeichen: Manche Programme legen nach ein paar stillen Minuten auf, und damit wäre die Arbeit verloren */
+const BEAT_MS = 20_000
+/** Größte Anfrage (Byte): mit bestehender Verbindung, und zum Anmelden, wo noch kaum etwas zu sagen ist */
+const BODY_MAX = 64e6, HELLO_MAX = 256_000
+/** Längste Nachricht des eigenen Servers (Zeichen). Bilder und ganze Platinen passen hinein; mehr ist ein Fehler und darf den Speicher nicht füllen */
+const LINE_MAX = 200e6
 export const newKey = () => randomBytes(32).toString('base64url')
 
 /** Warum die Anfrage nicht hereinkommt; '' = in Ordnung */
@@ -34,24 +42,25 @@ export function refused(h: IncomingHttpHeaders, port: number, key: string): { st
   return null
 }
 
-interface Link { transport: StreamableHTTPServerTransport; child: ChildProcess; at: number; /** offene Anfragen, die letzte zuletzt */ open: Map<RequestId, string | number | undefined>; /** offene Anfragen, die allein in ihrer Sendung kamen: Ihr Antwortstrom gehört nur ihnen */ single: Set<RequestId>; busy: number; end: () => void }
-export interface HttpAccess { url: string; port: number; count: () => number; close: () => Promise<void> }
+interface Link { transport: StreamableHTTPServerTransport; child: ChildProcess; at: number; /** offene Anfragen, die letzte zuletzt */ open: Map<RequestId, string | number | undefined>; /** abgerissen, bevor der Aufruf beim Server war: nicht mehr weiterreichen */ dead: Set<RequestId>; /** hat sich nach der Anmeldung noch einmal gemeldet */ used: boolean; over: boolean; /** offene Anfragen, die allein in ihrer Sendung kamen: Ihr Antwortstrom gehört nur ihnen */ single: Set<RequestId>; busy: number; end: () => void }
+export interface HttpAccess { url: string; port: number; count: () => number; /** laufende Server, Anfragen in Arbeit, unbeantwortete Aufrufe */ load?: () => { servers: number; busy: number; open: number }; close: () => Promise<void> }
 
-/** port 0 = irgendein freier. idle nur für Tests. */
-export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv; cwd: string; key: string; port: number; idle?: number; /** gilt die Adresse noch? Ausschalten oder eine neue Kennung in einem anderen Fenster wirkt damit sofort */ valid?: () => boolean }): Promise<HttpAccess> {
-  const links = new Map<string, Link>(), all = new Set<Link>()
+/** port 0 = irgendein freier. idle, silent, beat und line nur für Tests. */
+export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv; cwd: string; key: string; port: number; idle?: number; silent?: number; beat?: number; line?: number; /** gilt die Adresse noch? Ausschalten oder eine neue Kennung in einem anderen Fenster wirkt damit sofort */ valid?: () => boolean }): Promise<HttpAccess & { load: NonNullable<HttpAccess['load']> }> {
+  const links = new Map<string, Link>(), all = new Set<Link>(), most = o.line ?? LINE_MAX
+  let closing = false
   const deny = (res: ServerResponse, status: number, message: string) => {
     if (res.headersSent) { res.end(); return }
     res.writeHead(status, { 'Content-Type': 'application/json', ...(status === 401 ? { 'WWW-Authenticate': 'Bearer' } : {}), ...(status === 413 ? { Connection: 'close' } : {}) }).end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }))
   }
 
+  /** Neuer Server für eine geprüfte Anmeldung; bis zum ersten Aufruf zählt er als beschäftigt, damit ihn niemand verdrängt */
   const connect = async (): Promise<Link> => {
     const spec = launchSpec(o.entry.command, o.entry.args, o.env), child = spawn(spec.file, spec.args, { cwd: o.cwd, env: { ...o.env, ...o.entry.env, [VIA]: VIA_HTTP }, windowsHide: true, shell: false, windowsVerbatimArguments: spec.verbatim, stdio: ['pipe', 'pipe', 'ignore'] })
-    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: randomUUID, onsessioninitialized: id => { links.set(id, link) } })
-    let over = false
-    const link: Link = { transport, child, at: Date.now(), open: new Map(), single: new Set(), busy: 0, end: () => {
-      if (over) return
-      over = true; all.delete(link); for (const [id, l] of links) if (l === link) links.delete(id)
+    const transport: StreamableHTTPServerTransport = new StreamableHTTPServerTransport({ sessionIdGenerator: randomUUID, onsessioninitialized: id => { if (!link.over) links.set(id, link) } })
+    const link: Link = { transport, child, at: Date.now(), open: new Map(), dead: new Set(), used: false, over: false, single: new Set(), busy: 0, end: () => {
+      if (link.over) return
+      link.over = true; all.delete(link); for (const [id, l] of links) if (l === link) links.delete(id)
       child.stdin?.end(); void transport.close()
       // Der Server räumt nach dem Ende der Eingabe selbst auf; wer hängt, wird beendet
       if (child.exitCode === null) { const t = setTimeout(() => killTree(child), 3000); child.once('exit', () => clearTimeout(t)) }
@@ -60,17 +69,20 @@ export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv;
     child.on('error', () => link.end()); child.on('exit', () => link.end()); child.stdin!.on('error', () => undefined)
     transport.onclose = () => link.end()
     transport.onmessage = m => {
+      if ('id' in m && 'method' in m && link.dead.delete(m.id)) return
       if ('id' in m && 'method' in m) link.open.set(m.id, (m.params as { _meta?: { progressToken?: string | number } } | undefined)?._meta?.progressToken)
       child.stdin!.write(JSON.stringify(m) + '\n')
       // Einen abgebrochenen Aufruf beantwortet der Server nicht mehr: Er ist erledigt, sonst hielte er Verbindung und Prozess für immer offen
       if ('method' in m && m.method === 'notifications/cancelled') { const id = (m.params as { requestId?: RequestId } | undefined)?.requestId; if (id !== undefined && link.open.delete(id) && link.single.delete(id)) transport.closeSSEStream(id) }
     }
     const text = new StringDecoder('utf8')
-    let buf = ''
+    let parts: string[] = [], size = 0
     child.stdout!.on('data', (d: Buffer) => {
-      buf += text.write(d)
-      for (let i = buf.indexOf('\n'); i >= 0; i = buf.indexOf('\n')) {
-        const line = buf.slice(0, i).trim(); buf = buf.slice(i + 1)
+      if (link.over) return
+      const got = text.write(d).split('\n'), rest = got.pop()!
+      for (const [i, x] of got.entries()) {
+        const line = (i ? x : parts.join('') + x).trim()
+        if (!i) { parts = []; size = 0 }
         if (!line) continue
         let m: JSONRPCMessage
         try { m = JSON.parse(line) } catch { continue }
@@ -81,96 +93,93 @@ export async function startHttp(o: { entry: ServerEntry; env: NodeJS.ProcessEnv;
         // Hat das Programm die Verbindung schon geschlossen, gibt es niemanden mehr, der die Antwort will
         void transport.send(m, to !== undefined ? { relatedRequestId: to } : undefined).catch(() => undefined)
       }
+      if (rest) { parts.push(rest); size += rest.length }
+      if (size > most) { parts = []; console.error('MCP über Adresse: Der Server schickt eine Nachricht ohne Ende und wird beendet.'); killTree(child); link.end() }
     })
     await transport.start()
     return link
   }
 
+  /**
+   * Die Verbindung zu einer Anfrage ist zu. Fertige Aufrufe sind beantwortet und stehen nicht mehr offen. Was noch offen ist, bricht der Server
+   * ab: Eine verlorene Antwort lässt sich hier nicht nachholen, der Aufruf ist für das Programm gescheitert, und eine Rückfrage darin
+   * beantwortet niemand mehr. Liefe er weiter, änderte er etwas, von dem das Programm nichts weiß, oder hielte die Verbindung für immer.
+   */
+  const torn = (l: Link, ids: RequestId[]) => {
+    for (const id of ids) {
+      l.single.delete(id)
+      if (!l.open.delete(id)) continue
+      if (!l.over) l.child.stdin!.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: id, reason: 'Verbindung getrennt' } }) + '\n')
+    }
+  }
+  /** Prüfungen, die es zum Anmelden nicht erst mit einem gestarteten Server braucht; '' = in Ordnung */
+  const badHello = (h: IncomingHttpHeaders): [number, string] | null => !/^application\/json\s*(;|$)/i.test(h['content-type'] ?? '') ? [415, 'Der Inhalt muss application/json sein']
+    : !/application\/json/i.test(h.accept ?? '') || !/text\/event-stream/i.test(h.accept ?? '') ? [406, 'Das Programm muss application/json und text/event-stream annehmen (Accept)'] : null
+
   const handle = async (req: IncomingMessage, res: ServerResponse) => {
-    const port = (http.address() as AddressInfo | null)?.port ?? 0, no = refused(req.headers, port, o.key)
+    const port = (http.address() as AddressInfo | null)?.port ?? 0, no = refused(req.headers, port, o.key), away = () => res.closed || res.destroyed || !!res.socket?.destroyed
     // Den Inhalt trotzdem abfließen lassen, sonst reißt die Verbindung ab, bevor die Absage ankommt
-    if (!no && o.valid && !o.valid()) { req.resume(); deny(res, 403, 'In BoardLab ausgeschaltet'); for (const l of [...all]) l.end(); return }
-    if (no) { req.resume(); deny(res, no.status, no.why); return }
-    if ((req.url ?? '').split('?')[0] !== '/mcp') { req.resume(); deny(res, 404, 'Diese Adresse gibt es hier nicht'); return }
-    const id = req.headers['mcp-session-id'], body = req.method === 'POST' ? JSON.parse(await readBody(req, 64e6)) as unknown : undefined
+    const stop = (status: number, why: string) => { req.resume(); deny(res, status, why) }
+    if (!no && o.valid && !o.valid()) { stop(403, 'In BoardLab ausgeschaltet'); for (const l of [...all]) l.end(); return }
+    if (no) { stop(no.status, no.why); return }
+    if ((req.url ?? '').split('?')[0] !== '/mcp') { stop(404, 'Diese Adresse gibt es hier nicht'); return }
+    const id = req.headers['mcp-session-id'], post = req.method === 'POST'
     let link = typeof id === 'string' ? links.get(id) : undefined
     if (!link) {
-      const hello = (Array.isArray(body) ? body : [body]).some(m => (m as { method?: string } | undefined)?.method === 'initialize')
-      if (id !== undefined || !hello) { deny(res, id !== undefined ? 404 : 400, id !== undefined ? 'Diese Verbindung gibt es nicht mehr, bitte neu anmelden' : 'Zuerst anmelden (initialize)'); return }
-      if (all.size >= MAX) { const old = [...all].filter(l => !l.busy).sort((a, b) => a.at - b.at)[0]; if (!old) { deny(res, 503, 'Zu viele Verbindungen zugleich'); return } old.end() }
-      link = await connect()
+      if (id !== undefined) { stop(404, 'Diese Verbindung gibt es nicht mehr, bitte neu anmelden'); return }
+      const bad = post ? badHello(req.headers) : [400, 'Zuerst anmelden (initialize)'] as const
+      if (bad) { stop(...bad as [number, string]); return }
     }
-    const l = link
-    l.at = Date.now()
-    // Der offene Lesestrom (GET) zählt nicht als Arbeit, sonst endete eine vergessene Verbindung nie
-    if (req.method === 'POST') { l.busy++; res.once('close', () => { l.busy--; l.at = Date.now() }) }
-    const one = body as { id?: RequestId; method?: string } | undefined
-    if (one && !Array.isArray(body) && one.method && one.id !== undefined) l.single.add(one.id)
-    await l.transport.handleRequest(req, res, body)
+    const body = post ? JSON.parse(await readBody(req, link ? BODY_MAX : HELLO_MAX)) as unknown : undefined
+    // Während der Inhalt kam, kann das Programm gegangen, die Verbindung beendet oder die Adresse ausgeschaltet worden sein
+    if (away()) return
+    if (closing) { deny(res, 503, 'Die Adresse wird gerade geschlossen'); return }
+    if (link?.over) { deny(res, 404, 'Diese Verbindung gibt es nicht mehr, bitte neu anmelden'); return }
+    const hello = !link, list = Array.isArray(body) ? body as unknown[] : [body]
+    if (!link) {
+      if (list.length !== 1 || !isInitializeRequest(list[0])) { deny(res, 400, 'Zuerst anmelden (initialize)'); return }
+      if (all.size >= MAX) { const old = [...all].filter(l => !l.busy && !l.open.size).sort((a, b) => a.at - b.at)[0]; if (!old) { deny(res, 503, 'Zu viele Verbindungen zugleich'); return } old.end() }
+      link = await connect()
+      if (link.over || link.child.pid === undefined) { link.end(); deny(res, 502, 'Der Server von BoardLab ließ sich nicht starten'); return }
+      if (away() || closing) { link.end(); return }
+    }
+    const l = link, ids = list.flatMap(m => { const x = m as { id?: RequestId; method?: string } | null; return x && typeof x.method === 'string' && (typeof x.id === 'string' || typeof x.id === 'number') ? [x.id] : [] })
+    l.at = Date.now(); if (!hello) l.used = true
+    let passed = false
+    // Der offene Lesestrom (GET) zählt nicht als Arbeit, sonst endete eine vergessene Verbindung nie. Ab hier bis handleRequest wird nicht gewartet:
+    // Reißt die Verbindung ab, kommt „close“ also sicher nach dem Anmelden dieser Funktion
+    if (post) {
+      l.busy++
+      // Aufrufe beantwortet der Server mit 200 immer als Ereignisstrom. Darin eine Kommentarzeile, die jeder Leser übergeht: Geschrieben werden nur ganze Ereignisse, dazwischen stört sie nicht
+      const beat = setInterval(() => { if (ids.length && res.headersSent && res.statusCode === 200 && !res.writableEnded) res.write(': arbeitet\n\n') }, o.beat ?? BEAT_MS)
+      res.once('close', () => {
+        clearInterval(beat); l.busy--; l.at = Date.now()
+        if (hello) { if (l.open.size || !l.transport.sessionId) l.end(); return }
+        if (!passed) for (const x of ids) if (!l.open.has(x)) l.dead.add(x)
+        torn(l, ids)
+      })
+      if (ids.length === 1 && !Array.isArray(body)) l.single.add(ids[0])
+    }
+    try { await l.transport.handleRequest(req, res, body) } finally { passed = true; for (const x of ids) l.dead.delete(x) }
     // abgelehnte Anmeldung: der eben gestartete Prozess wird nicht gebraucht
     if (!l.transport.sessionId) l.end()
   }
   const http = createServer((req, res) => { handle(req, res).catch(e => deny(res, (e as { status?: number }).status ?? (e instanceof SyntaxError ? 400 : 500), e instanceof SyntaxError ? 'Die Anfrage ist kein gültiges JSON' : (e as Error).message)) })
   await new Promise<void>((resolve, reject) => { http.once('error', reject); http.listen(o.port, '127.0.0.1', () => { http.off('error', reject); resolve() }) })
   http.on('error', e => console.error('MCP über Adresse:', e))
-  const idle = o.idle ?? IDLE_MS, sweep = setInterval(() => { for (const l of [...all]) if (!l.busy && !l.open.size && Date.now() - l.at > idle) l.end() }, Math.min(60_000, idle)); sweep.unref()
+  const idle = o.idle ?? IDLE_MS, silent = Math.min(idle, o.silent ?? SILENT_MS)
+  const sweep = setInterval(() => { for (const l of [...all]) if (!l.busy && !l.open.size && Date.now() - l.at > (l.used ? idle : silent)) l.end() }, Math.min(60_000, idle, silent)); sweep.unref()
   const port = (http.address() as AddressInfo).port
   return {
     url: `http://127.0.0.1:${port}/mcp`, port, count: () => links.size,
+    load: () => ({ servers: all.size, busy: [...all].reduce((n, l) => n + l.busy, 0), open: [...all].reduce((n, l) => n + l.open.size, 0) }),
     close: async () => {
+      closing = true
       clearInterval(sweep)
       const gone = [...all].map(l => new Promise<void>(r => { if (l.child.exitCode !== null || !l.child.pid) r(); else l.child.once('exit', () => r()) }))
       for (const l of [...all]) l.end()
       await new Promise<void>(r => { http.close(() => r()); http.closeAllConnections() })
       await Promise.race([Promise.all(gone), new Promise(r => setTimeout(r, 5000))])
     }
-  }
-}
-
-/** Was auf der Platte steht (alle Fenster lesen dieselbe Datei) */
-export interface Saved { on: boolean; port: number; key: string }
-export interface AccessState { on: boolean; url: string; count: number; problem?: string }
-export interface AccessHold { state: () => AccessState; turn: (how: 'an' | 'aus' | 'neu') => Promise<AccessState>; /** fertig mit dem, was gerade läuft */ ready: Promise<unknown>; close: () => Promise<void> }
-/** So oft sieht ein Fenster nach, ob es die Adresse übernehmen oder abgeben muss (ms) */
-const LOOK_MS = 5000
-/**
- * Die eingeschaltete Adresse in diesem Fenster. Öffnen kann sie immer nur eines. Wird es geschlossen, übernimmt sie ein anderes, das
- * noch offen ist: Es sieht dafür regelmäßig nach. Hat ein anderes Fenster ausgeschaltet oder die Kennung erneuert, wird sie hier geschlossen.
- */
-export function holdAccess(o: { read: () => Saved; save: (s: Saved) => void; start: (s: Saved) => Promise<HttpAccess>; every?: number }): AccessHold {
-  let access: HttpAccess | null = null, key = '', trouble = '', step: Promise<unknown> = Promise.resolve(), over = false
-  const state = (): AccessState => ({ on: o.read().on, url: access?.url ?? '', count: access?.count() ?? 0, ...(trouble ? { problem: trouble } : {}) })
-  const shut = async () => { const a = access; access = null; await a?.close() }
-  const open = async (s: Saved) => {
-    try {
-      access = await o.start(s); key = s.key; trouble = ''
-      if (access.port !== s.port) o.save({ ...s, port: access.port })
-    } catch (e) {
-      access = null
-      trouble = (e as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'Die Adresse ist gerade belegt, meist von einem anderen BoardLab-Fenster. Dort läuft sie weiter; wird es geschlossen, übernimmt dieses Fenster sie von selbst. Sonst hilft „Neue Adresse und Kennung“.' : 'Die Adresse ließ sich nicht öffnen: ' + (e as Error).message
-    }
-  }
-  /** Eins nach dem anderen: Zwei schnelle Klicks sollen nicht zwei Server öffnen */
-  const queue = <T>(run: () => Promise<T>): Promise<T> => { const r = step.then(run); step = r.catch(() => undefined); return r }
-  const look = async () => {
-    if (over) return
-    const gone = (s: Saved) => !!access && (!s.on || s.key !== key || s.port !== access.port)
-    let s = o.read()
-    // Wird die Datei gerade getauscht, ist sie einen Augenblick nicht lesbar: erst beim zweiten Blick glauben
-    if (gone(s)) { await new Promise(r => setTimeout(r, 200)); s = o.read(); if (gone(s)) await shut() }
-    const on = s.on && !!s.key
-    if (!on) trouble = ''; else if (!access) await open(s)
-  }
-  void queue(look)
-  let waiting = false
-  const timer = setInterval(() => { if (!waiting) { waiting = true; void queue(look).catch(() => undefined).finally(() => { waiting = false }) } }, o.every ?? LOOK_MS); timer.unref()
-  return {
-    state, get ready() { return step },
-    turn: how => queue(async () => {
-      const was = o.read(), s: Saved = { on: how !== 'aus', port: how === 'neu' ? 0 : was.port, key: how === 'neu' || !was.key ? newKey() : was.key }
-      if (how !== 'an' || !access) { await shut(); trouble = ''; o.save(s); if (s.on) await open(s) }
-      return state()
-    }),
-    close: () => { over = true; clearInterval(timer); return queue(shut) }
   }
 }
