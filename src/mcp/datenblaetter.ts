@@ -65,7 +65,7 @@ export async function sheetsTool(s: Session, a: Args): Promise<unknown> {
 }
 
 export function registerSheetTool(tool: ToolFn, s: Session) {
-  tool('datasheets', 'Datenblätter der Bauteile: Stand, fehlende laden, gelesene Werte mit Seite, Text suchen und lesen.¦ Laden sendet nur Teilenummern und Adressen und achtet auf den Online-Schalter des Nutzers. Werte gelten als automatisch gelesen. Nennt ein Datenblatt keinen Wert, mit action read selbst suchen und Seite und Wortlaut angeben.', {
-    action: z.enum(['status', 'load', 'values', 'read']), part: z.string().max(100).optional().describe('Bezeichner oder Teilenummer¦; bei load ohne Angabe alle, bei read ohne Angabe in allen suchen'), query: z.string().min(2).max(200).optional().describe('¦für read: Suchwörter'), page: z.number().int().min(1).max(5000).optional().describe('¦für read: ganze Seite')
+  tool('datasheets', 'Datenblätter der Bauteile: Stand, laden, Werte mit Seite, Text suchen.¦ Laden holt fehlende und sendet nur Teilenummern und Adressen und achtet auf den Online-Schalter des Nutzers. Werte gelten als automatisch gelesen. Nennt ein Datenblatt keinen Wert, mit action read selbst suchen und Seite und Wortlaut angeben.', {
+    action: z.enum(['status', 'load', 'values', 'read']), part: z.string().max(100).optional().describe('¦Bezeichner oder Teilenummer; bei load ohne Angabe alle, bei read ohne Angabe in allen suchen'), query: z.string().min(2).max(200).optional().describe('¦für read: Suchwörter'), page: z.number().int().min(1).max(5000).optional().describe('¦für read: ganze Seite')
   }, a => sheetsTool(s, a), true)
 }

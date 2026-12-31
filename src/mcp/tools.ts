@@ -62,7 +62,7 @@ export const INSTRUCTIONS = (live: boolean) => [
 
 /** Farbe '¦#rrggbb'; "" entfernt sie */
 /** Hinweise an das KI-Programm: arbeitet außerhalb von BoardLab (EasyEDA, Bestand im Netz) und kann dort Vorhandenes entfernen */
-const OUTSIDE = /^easyeda_|^release_check$/, CLEARS = new Set(['easyeda_schematic', 'easyeda_board', 'easyeda_push'])
+const OUTSIDE = /^easyeda_|^release_check$|^datasheets$/, CLEARS = new Set(['easyeda_schematic', 'easyeda_board', 'easyeda_push'])
 const color = z.union([z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Farbe als "#rrggbb", z. B. "#ff8800"'), z.literal('')])
 const pinList = z.array(z.string()).describe('Pins in der Form "Bezeichner.Pinnummer", z. B. ["R1.2", "U1.3"]')
 type Shape = Record<string, z.ZodTypeAny>
