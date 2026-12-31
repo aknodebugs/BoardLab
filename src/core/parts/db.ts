@@ -237,7 +237,7 @@ const SEEDS: Seed[] = [
   // LVC mit mehreren Gattern geht nur bis 3,6 V; Ausnahmen bis 5,5 V: Open-Drain 06/07, Pegelwandler x245 mit zwei Versorgungen, Einzelgatter (74LVC1G…, ohne Eintrag)
   { mpn: '74LVC245', re: /74LVC(H|R)?(?!0[67](?!\d))(?!C?[34]245)\d{2,5}/, cls: 'ic', desc: 'Logik-IC (3,3-V-Reihe)', vccMax: 3.6, tjMax: 150, pTyp: 0.01, note: 'Eingänge sind bis 5,5 V fest, die Versorgung nicht' },
   { mpn: 'SN74LVC07A', re: /74LVC0[67](?!\d)/, cls: 'ic', desc: 'Logik-IC mit offenem Drain', vccMin: 1.65, vccMax: 5.5, tjMax: 150, pTyp: 0.01 },
-  { mpn: '74HC', re: /74HC\d{2,4}/, cls: 'ic', desc: 'Logik-IC der Reihe 74HC, 2 bis 6 V', vccMax: 6, tjMax: 150, pTyp: 0.01 },
+  { mpn: '74HC125', re: /74HC\d{2,4}/, cls: 'ic', desc: 'Logik-IC der Reihe 74HC, 2 bis 6 V', vccMax: 6, tjMax: 150, pTyp: 0.01 },
   { mpn: '74AHCT125', re: /74(AHCT|HCT|LVC|AHC)\d{2,4}/, cls: 'ic', desc: 'Logik-IC', vccMax: 5.5, tjMax: 150, pTyp: 0.01 },
   { mpn: 'NE555', re: /(NE|LM|TLC)555/, cls: 'ic', desc: 'Timer-IC', vccMax: 16, tjMax: 150, pTyp: 0.05 },
   { mpn: 'ULN2003', re: /ULN200[34]|ULN2803/, cls: 'ic', desc: 'Darlington-Treiber-Array', vccMax: 50, tjMax: 150 },

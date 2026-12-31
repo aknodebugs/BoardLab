@@ -17,7 +17,7 @@ export function cellText(board: Pick<Board, 'nets'>, f: Footprint): string | und
   const p = prefix(f); if (CHIP.test(p)) return undefined
   const note = catalogNote(f), more = note && /batter(y|ie)[- ]?(holder|connector|clip|box|contact)|coin cell/i.test(`${note.category ?? ''} ${note.descr ?? ''}`) ? ` ${note.descr ?? ''}` : ''
   const own = `${f.value} ${f.lib.split(':').pop() ?? ''} ${f.props.Description ?? ''}${more}`, known = HOLDER_18650.test(`${f.value} ${f.lib} ${f.props['Manufacturer Part'] ?? ''} ${note?.mpn ?? ''}`), say = known && !/18650/.test(own) ? `${own} 18650` : own
-  if (/^(BT|BAT|BATT)$/.test(p) || more || WORDS.test(`${f.value} ${f.lib}`) || classify(f).kind === 'battery') return say
+  if (/^(BT|BAT|BATT)$/.test(p) || more || WORDS.test(`${f.value} ${f.lib}`) || f.pads.every(q => q.size) && classify(f).kind === 'battery') return say
   // Nummer allein reicht nicht, eine Zahl steht auch woanders: Es müssen zwei Pole mit Akkunamen sein
   const n = [...new Set(f.pads.filter(q => isPin(q) && q.net > 0).map(q => q.net))].map(q => netLeaf(board.nets[q] ?? '').toUpperCase()); if (n.length !== 2) return undefined
   const cell = (s: string) => /^V?(BAT|BATT|CELL|AKKU|ZELLE)/.test(s), minus = (s: string) => /(-|_N|NEG|MINUS|_M)$/.test(s)

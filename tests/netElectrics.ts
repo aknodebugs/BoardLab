@@ -65,8 +65,8 @@ console.log('Abschätzung gegen geschlossene Rechnung')
 }
 {
   // Stern mit zwei Lasten, gegen den Stromlöser
-  const F = [...AB, fp('C', pad('1', 50, 25, 1))], t = [tr(0, 0, 100, 0, 1), tr(50, 0, 50, 25, 0.5)], b = mk({ footprints: F, tracks: t, zones: [plane] }, amps(1.8))
-  const terms: CurrentTerminal[] = [{ ref: 'A', pad: '1', role: 'source', current: 0 }, { ref: 'B', pad: '1', role: 'load', current: 0.9 }, { ref: 'C', pad: '1', role: 'load', current: 0.9 }]
+  const F = [...AB, fp('U3', pad('1', 50, 25, 1))], t = [tr(0, 0, 100, 0, 1), tr(50, 0, 50, 25, 0.5)], b = mk({ footprints: F, tracks: t, zones: [plane] }, amps(1.8))
+  const terms: CurrentTerminal[] = [{ ref: 'A', pad: '1', role: 'source', current: 0 }, { ref: 'B', pad: '1', role: 'load', current: 0.9 }, { ref: 'U3', pad: '1', role: 'load', current: 0.9 }]
   const res = simulateCurrent(b, 'P', terms, { maxCells: 30000, copperTemp: 40 }), q = one(b), s = one(b, { results: [res] })
   // Weg A–B: 49 mm mit 1,8 A, 49 mm mit 0,9 A; Weg A–C: 49 mm mit 1,8 A, Stich 0,5 mm breit
   const vb = (R(49, T) * 2 + R(49, T)) * 0.9, vc = (R(49, T) * 2 + R(24, T * 0.5)) * 0.9
@@ -95,7 +95,7 @@ console.log('Urteil und Grund')
   const thin = one(mk({ ...base, tracks: [tr(0, 0, 50, 0, 2), tr(50, 0, 100, 0, 0.3)] }, amps(3)))
   ok(thin.state === 'fail' && thin.at!.x === 75 && thin.narrow!.w === 0.3, `einziger Weg zu schmal: ${thin.why}`)
   cmp('Belastbarkeit der Engstelle', thin.narrow!.cap, 0.048 * 10 ** 0.44 * (0.3 / 0.0254 * T / 0.0254) ** 0.725, 1e-6, 'A')
-  const branch = one(mk({ ...base, footprints: [...AB, fp('C', pad('1', 50, 20, 1))], tracks: [tr(0, 0, 100, 0, 3), tr(50, 0, 50, 20, 0.3)] }, amps(3)))
+  const branch = one(mk({ ...base, footprints: [...AB, fp('U3', pad('1', 50, 20, 1))], tracks: [tr(0, 0, 100, 0, 3), tr(50, 0, 50, 20, 0.3)] }, amps(3)))
   ok(branch.state === 'warn' && /Wie viel hier wirklich fließt/.test(branch.why), 'schmaler Abzweig: Warnung statt Fehler, weil die Verteilung fehlt')
   const cut = one(mk({ ...base, tracks: [tr(0, 0, 40, 0, 3)] }, amps(1)))
   ok(cut.state === 'unknown' && cut.open === 1 && !cut.drop, `offenes Netz: ${cut.why}`)

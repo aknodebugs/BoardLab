@@ -5,6 +5,7 @@
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { analyzeCopper } from '../edit/copper'
+import { pointInPoly } from '../geom'
 import { padArea } from '../export/paste'
 import { ohmOf } from '../parts/resolve'
 import { padRoles } from '../review/voltages'
@@ -93,16 +94,19 @@ function joined(adj: number[][], from: number, count: number): boolean {
 
 /**
  * Dünne Stücke (Bahnen oder Vias), neben denen anderes Kupfer dieselben Lastanschlüsse verbindet: Nimmt man alle zugleich weg, hängen die Lasten
- * weiter zusammen. Durch so ein Stück muss der Strom nicht, es ist kein Nadelöhr. Ein ganzer Verbund dünner Stücke zählt gemeinsam.
+ * weiter zusammen. Durch so ein Stück muss der Strom nicht, es ist kein Nadelöhr. Bleibt eine Lücke, zählen alle dünnen Stücke auf einem Weg hinüber.
+ * across: Flächen, die ein dünnes Stück der Länge nach begleiten und dort schon mitgemessen sind. Sie gelten so wenig wie das Stück selbst als Umweg.
  */
-export function bypassed(board: Board, net: number, thin: ReadonlySet<number>, kind: 'track' | 'via', amps = 0): Set<number> {
+export function bypassed(board: Board, net: number, thin: ReadonlySet<number>, kind: 'track' | 'via', amps = 0, across = false): Set<number> {
   const out = new Set<number>(); if (!thin.size) return out
   // Ohne zwei bekannte Lastanschlüsse gibt es keinen Weg zu beurteilen: Dann gilt jedes Stück
   if (board.footprints.filter(f => f.pads.some(p => p.net === net && isPin(p) && carries(board, f, padRoles(board, f), p, amps))).length < 2) return out
   const cu = analyzeCopper(board, 0.01, false, undefined, false, undefined, net), n = cu.owners.length, adj: number[][] = Array.from({ length: n }, () => [])
   for (const p of cu.pairs) if (p.gap <= 1e-3 && cu.owners[p.a].net === net && cu.owners[p.b].net === net) { adj[p.a].push(p.b); adj[p.b].push(p.a) }
   cu.owners.forEach((o, i) => { if (o.link !== undefined) { adj[i].push(o.link); adj[o.link].push(i) } })
-  const slim = cu.owners.map(o => o.kind === kind && o.net === net && thin.has(o.i)), comp = new Int32Array(n).fill(-1), load: boolean[] = []; let c = 0
+  const mid = across && kind === 'track' ? [...thin].map(i => board.tracks[i]).map(t => ({ layer: t.layer, x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 })) : []
+  const along = (o: (typeof cu.owners)[number]) => { const z = o.kind === 'zone' && mid.length ? board.zones[o.i] : undefined, q = z?.polys[o.j ?? 0]; return !!z && !!q && mid.some(m => m.layer === z.layer && pointInPoly(m.x, m.y, q) && !z.holes?.[o.j ?? 0]?.some(h => pointInPoly(m.x, m.y, h))) }
+  const own = cu.owners.map(o => o.kind === kind && o.net === net && thin.has(o.i)), slim = cu.owners.map((o, i) => own[i] || o.net === net && along(o)), comp = new Int32Array(n).fill(-1), load: boolean[] = []; let c = 0
   // Zusammenhängende Stücke ohne die dünnen, danach die dünnen unter sich
   for (const pass of [false, true]) for (let s = 0; s < n; s++) {
     if (comp[s] >= 0 || slim[s] !== pass || cu.owners[s].net !== net) continue
@@ -116,9 +120,15 @@ export function bypassed(board: Board, net: number, thin: ReadonlySet<number>, k
   // Pads desselben Bauteils mit gleichem Netz sind innen verbunden (Drain-Fahne und Drain-Beine)
   const mate = new Map<string, number>(), root = Array.from({ length: c }, (_, i) => i), find = (x: number): number => root[x] === x ? x : root[x] = find(root[x])
   cu.owners.forEach((o, i) => { if (o.kind !== 'pad' || comp[i] < 0) return; const k = String(o.i), m = mate.get(k); if (m === undefined) mate.set(k, comp[i]); else if (load[comp[i]] || load[m]) root[find(comp[i])] = find(m) })
-  const good = new Set(load.flatMap((l, i) => l ? [find(i)] : [])), touch = new Map<number, Set<number>>()
-  cu.owners.forEach((o, i) => { if (slim[i]) for (const w of adj[i]) if (!slim[w] && comp[w] >= 0 && good.has(find(comp[w]))) { const t = touch.get(comp[i]) ?? touch.set(comp[i], new Set()).get(comp[i])!; t.add(find(comp[w])) } })
-  cu.owners.forEach((o, i) => { if (slim[i] && (touch.get(comp[i])?.size ?? 0) < 2) out.add(o.i) })
+  // Graph der Verbünde: Wer mit der gemeinsamen Quelle aller Verbünde mit Lastanschluss auf einem Kreis liegt, liegt zwischen zwei Lasten
+  const good = new Set(load.flatMap((l, i) => l ? [find(i)] : [])), src = c, net2: Set<number>[] = Array.from({ length: c + 1 }, () => new Set()), link = (a: number, b: number) => { if (a !== b) { net2[a].add(b); net2[b].add(a) } }
+  cu.owners.forEach((_, i) => { if (comp[i] >= 0) for (const w of adj[i]) if (comp[w] >= 0) link(find(comp[i]), find(comp[w])) })
+  for (const g of good) link(g, src)
+  const on = onCycleWith(net2.map(x => [...x]), src)
+  // Ein Stück Kupfer ohne Verbindung zu zwei Lastanschlüssen ist nicht fertig verlegt und lässt sich nicht ausnehmen
+  const lone = (from: number) => { const seen = new Set([from]), refs = new Set<number>(); for (const v of seen) for (const w of net2[v]) if (w !== src) seen.add(w); cu.owners.forEach((o, i) => { if (o.kind === 'pad' && comp[i] >= 0 && seen.has(find(comp[i])) && load[comp[i]]) refs.add(o.i) }); return refs.size < 2 }
+  const memo = new Map<number, boolean>()
+  cu.owners.forEach((o, i) => { if (!own[i]) return; const k = find(comp[i]); if (on.has(k)) return; if (!memo.has(k)) memo.set(k, lone(k)); if (!memo.get(k)) out.add(o.i) })
   return out
 }
 

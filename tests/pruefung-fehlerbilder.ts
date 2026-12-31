@@ -68,7 +68,7 @@ console.log('Grenzwerte je Ausführung')
   const vcc = (v: string) => findSeed(v)?.vccMax
   ok(vcc('SHT45-AD1F-R2') === 3.6 && vcc('SHT41I-AD1F') === 5.5 && vcc('SHT31-DIS') === 5.5, 'SHT4x 3,6 V, SHT4xI und SHT3x 5,5 V')
   ok(vcc('W25Q128JWSIQ')! <= 2 && vcc('W25Q128JVSIQ') === 3.6, 'W25Q…JW ist ein 1,8-V-Typ')
-  ok(vcc('SN74LVC125APWR') === 3.6 && vcc('74HC125') === 5.5 && vcc('SN74LVC07APWR') !== 3.6 && vcc('SN74LVC4245APW') !== 3.6, 'LVC bis 3,6 V, HC bis 5,5 V, LVC07 und LVC4245 ausgenommen')
+  ok(vcc('SN74LVC125APWR') === 3.6 && vcc('74HC125') === 6 && vcc('SN74LVC07APWR') !== 3.6 && vcc('SN74LVC4245APW') !== 3.6, 'LVC bis 3,6 V, HC bis 6 V, LVC07 und LVC4245 ausgenommen')
   ok(vcc('CH32V203C8T6') === 3.6 && vcc('CH32V003F4P6') === 5.5 && vcc('CH32V103C8T6') === 5.5 && vcc('STM8L051') === 3.6 && vcc('STM8S003') === 5.5, 'CH32V2xx und STM8L 3,6 V, CH32V003/V103 und STM8S 5,5 V')
   ok(vcc('LM2904DR') === 26 && vcc('LM2904VDR') === 30 && vcc('LM358DR') === 30 && vcc('LM358BIDR') === 36 && vcc('LM2904LVIDR') === 5.5, 'LM2904 26 V, LM2904V und LM358 30 V, LM358B 36 V (TI SLOS068AB, Kap. 5.3), LV 5,5 V')
   const at = (v: string, rail: string, name = 'VCC') => parts([['U1', v, 'x:SOIC-8', `1/${name}:${rail} 2/GND:GND 3/A:X 4/B:Y`]])

@@ -386,7 +386,7 @@ const REGS: RegRow[] = [
   { re: /LMR16(?:01|02|03)0(?!\d)/, name: 'LMR16030', kind: 'buck', vref: [0.735, 0.75, 0.765], trust: 'richtwert', src: RW },
   { re: /LMR140(?:20|30|50)(?!\d)/, name: 'LMR14030', kind: 'buck', vref: [0.735, 0.75, 0.765], trust: 'richtwert', src: RW },
   { re: /LMR1[46]006(?!\d)|DRV832[03]R/, exact: /LMR16006|DRV832[03]R/, name: 'LMR16006', kind: 'buck', vref: [0.747, 0.765, 0.782], uvlo: 4, uvhyst: 1, ven: 1.25, fsw: 700e3, trust: 'datenblatt', src: 'TI LMR16006 (SNVSA24, 10/2014), Kap. 7.5 und 7.6 (Ausführung X; DRV8320R und DRV8323R enthalten sie), nachgelesen 2026-12-31' },
-  { re: /TPS54202(?!\d)/, name: 'TPS54202', kind: 'buck', vref: [0.581, 0.596, 0.611], vsrc: 'TI TPS54202 (SLVSD26C), Tabelle: VFB 0,581–0,611 V bei 12 V, nachgelesen 2026-12-31', ven: 1.21, fsw: 500e3, trust: 'richtwert', src: RW },
+  { re: /TPS54202(?!\d)/, name: 'TPS54202', kind: 'buck', vref: [0.581, 0.596, 0.611], vsrc: 'TI TPS54202 (SLVSD26C), Tabelle: VFB 0,581–0,611 V bei 12 V (nachgelesen 2026-12-31)', ven: 1.21, fsw: 500e3, trust: 'richtwert', src: RW },
   { re: /TPS5450(?!\d)/, name: 'TPS5450', kind: 'buck', vref: [1.1966, 1.221, 1.2454], trust: 'richtwert', src: RW },
   { re: /TPS62130(?!\d)/, name: 'TPS62130', kind: 'buck', vref: [0.784, 0.8, 0.816], trust: 'richtwert', src: RW },
   { re: /LM267[456](?!\d)/, name: 'LM2675', kind: 'buck', vref: [1.1858, 1.21, 1.2342], trust: 'richtwert', src: RW },

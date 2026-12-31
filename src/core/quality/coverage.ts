@@ -34,6 +34,6 @@ export function valueCoverage(board: Board, o: { ctx?: LimitCtx } = {}): ValueCo
   const text = !list.length ? 'Keine Bauteile mit Grenzwerten, die sich prüfen ließen' : `Grenzwerte der Bauteile zu ${pct} % geprüft (${checked.length} von ${list.length}, Leistungsteile dreifach gewichtet)${open.length ? `; ungeprüft sind ${open.length} von ${big.size} Leistungsteilen: ${missing.slice(0, 3).map(m => `${m.what} bei ${some(m.refs)}`).join('; ')}` : ''}`
   return {
     total: list.length, checked: checked.length, share, power: { total: big.size, open, missing }, text,
-    ...(open.length >= OPEN_MIN && open.length * 2 >= big.size && share < SHARE_MIN ? { doubt: { key: 'Leistungsteile nicht geprüft', single: true as const, marks: Object.fromEntries(open.map(r => [r, 1])), text: `Leistungsteile nicht geprüft: ${text}. Ströme (set_net_current) und Spannungen (set_net_voltage) eintragen, dann rechnet die Prüfung nach` } } : {})
+    ...(open.length >= OPEN_MIN && open.length * 2 >= big.size && share < SHARE_MIN ? { doubt: { key: 'Leistungsteile nicht geprüft', single: true as const, marks: Object.fromEntries(open.map(r => [r, 1])), text: `Leistungsteile nicht geprüft: ${text}. Ströme (set_net_rules) und Spannungen (set_net_voltage) eintragen, dann rechnet die Prüfung nach` } } : {})
   }
 }

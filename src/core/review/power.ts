@@ -62,9 +62,11 @@ export function galvanicGroups(c: LimitCtx): (n: number) => number {
   }
   return root
 }
+/** Leitung zum Akku mit Stecker: Der ist gegen Verdrehen gesichert, ein Halter mit losen Zellen nicht */
+const PLUG = /JST|(^|:)(PH|XH|SH|ZH|GH)-?\d|CONN|HEADER|WTB|MOLEX|XT[369]0|KLEMME|TERMINAL/i
 function kindOf(c: LimitCtx, f: Footprint): EntryKind | undefined {
   const k = c.pk(f).kind, t = `${f.value} ${f.lib}`
-  if (prefix(f) === 'BT' || k === 'battery' || cellText(c.board, f) !== undefined || c.nets(f).some(n => c.volts.get(n)?.sources.some(s => s.kind === 'batterie' && s.refs?.includes(f.ref)))) return 'batterie'
+  if (prefix(f) === 'BT' || k === 'battery' || !PLUG.test(t) && cellText(c.board, f) !== undefined || c.nets(f).some(n => c.volts.get(n)?.sources.some(s => s.kind === 'batterie' && s.refs?.includes(f.ref)))) return 'batterie'
   if (/^(NT|TP|H|MH)$/.test(prefix(f)) || k === 'mech' || /^crystal/.test(k) || !isConnector(f)) return undefined
   if (k === 'usb' || /USB/i.test(t)) return 'usb'
   if (/barrel|DC.?JACK|(^|[^A-Z])DC-?00\d|PJ-0|hohlstecker|DCJ/i.test(t)) return 'buchse'

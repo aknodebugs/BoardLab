@@ -85,7 +85,7 @@ export function thinTracks(board: Board, need: (net: number) => number, rules: D
     const paths = loadPaths(board, nets, amps); for (const t of [...thin.keys()]) if (paths.get(t.net) && !paths.get(t.net)!.tracks.has(board.tracks.indexOf(t))) thin.delete(t)
     // Liegt breites Kupfer daneben, das dieselben Anschlüsse verbindet, muss der Strom nicht durch das dünne Stück
     const I0 = (n: number) => amps.get(n)?.current
-    for (const n of nets) { const l = new Map([...thin.keys()].filter(t => t.net === n).map(t => [board.tracks.indexOf(t), t])); for (const i of bypassed(board, n, new Set(l.keys()), 'track', I0(n))) thin.delete(l.get(i)!) }
+    for (const n of nets) { const l = new Map([...thin.keys()].filter(t => t.net === n).map(t => [board.tracks.indexOf(t), t])); for (const i of bypassed(board, n, new Set(l.keys()), 'track', I0(n), true)) thin.delete(l.get(i)!) }
     if (!thin.size) return []
   }
   const I = (n: number) => amps.get(n)?.current, slim = new Map([...necks].map(i => board.tracks[i]).map(t => [t, stripWidth(board, t, need(t.net))] as const).filter(([t, w]) => w < need(t.net) - 1e-6))

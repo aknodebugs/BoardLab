@@ -214,7 +214,7 @@ export const FEHLER: Fehler[] = [
 
   // ---------- Strom und Wärme ----------
   { auf: 'motor', was: 'Motorleitung auf 5 mm Länge nur 0,4 mm breit', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['-strom:info:tight'], tu: b => { bahn(b, 'OUT1', 33, 18.635).w = 0.4; return neuFuellen(b) } },
-  { auf: 'buck', was: '5 A statt 2 A am Eingang', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => strom(b, ['+12V', 'SW'], 5) },
+  { auf: 'buck', was: '5 A statt 2 A am Eingang', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['strom:info:tight'], tu: b => strom(b, ['+12V', 'SW'], 5) },
   { auf: 'pixel', was: '4 A über ein einzelnes Via', soll: ['platine:warn:zu-wenig-vias'], neben: ['platine:warn:versorgung-duenn', 'strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => { strom(b, ['+5V'], 4); return tauchen(b, '+5V', 58, 20) } },
   { auf: 'plan', was: 'Versorgungsbahn 0,15 mm schmal', soll: ['platine:warn:engstelle'], tu: b => { bahn(b, '+12V', 18, 6.5).w = 0.15; return neuFuellen(b) } },
   { auf: 'funk', was: 'Funkmodul an 0,2-mm-Bahn', soll: ['platine:warn:engstelle'], tu: b => { bahn(b, '+3V3', 10, 6).w = 0.2; return neuFuellen(b) } },

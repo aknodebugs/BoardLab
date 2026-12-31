@@ -47,7 +47,7 @@ const load = (b: Board) => trackLoads(b).find(l => l.name === 'VMOT')!
     const d = m.board.footprints.find(f => f.ref === 'D1')!; d.value = 'SMAJ28CA'; return m.board
   }
   const off = load(tvs(false)), on = load(tvs(true))
-  ok(off.viaSolved && !off.weakVias.length && off.viaMax!.amps < 0.01, 'Diode als Abzweig: Vias stromlos')
+  ok(!off.weakVias.length && !off.viaRisk.length && (off.viaMax?.amps ?? 0) < 0.01, 'Diode als Abzweig: Vias stromlos')
   ok(on.weakVias.length === 2 && near(on.viaMax!.amps, 5, 0.01), `Diode im Durchlauf: beide Vias mit ${on.viaMax!.amps.toFixed(1)} A gemeldet`)
 }
 {
