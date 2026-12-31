@@ -106,13 +106,15 @@ export const gapAsFault = (text: string): boolean => /nicht (?:von BoardLab )?(?
 
 const FLAW = /\bKurzschluss(?![\wäöüß-])|\bfalsch(?:e[nmrs]?)?\b|\bvertauscht|\bverpolt|(?:grenz|maxim|zulässig|höchst|erlaubt|absolut)[^,;]*(?:überschritten|überschreitet)|überschreitet[^,;]*(?:grenz|maxim|zulässig|höchst|erlaubt)|überlastet|unterdimensioniert|\bzu (?:hoch|niedrig|klein|groß|gering|wenig|schwach|nah|weit)\b|\bfehl(?:t|en)\b|\bverletzt\b|\bunzulässig/i
 /** „nicht korrekt" ist selbst ein Mangel, jede andere Verneinung hebt einen auf */
-const NOTGOOD = /\bnicht (?:korrekt|richtig|zulässig|ausreichend|eingehalten)\b/i, DENY = /\b(?:kein\w*|nicht|nichts|nie|niemals|ohne|weder|noch|statt|ausgeschlossen|wäre\w*|würde\w*|falls|wenn|bei|gegen|vor)\b/i
+const NOTGOOD = /\bnicht (?:korrekt|richtig|zulässig|ausreichend|eingehalten)\b/i, DENY = /\b(?:kein\w*|nicht|nichts|nie|niemals|ohne|weder|noch|statt|ausgeschlossen|wäre\w*|würde\w*|falls|wenn|bevor|bei|gegen|vor)\b/i
+/** Der Satz erklärt selbst, warum es kein Mangel ist, oder beginnt mit einer Bedingung („Falsch gepolt bleibt …") */
+const NOTNEEDED = /\bnicht (?:vorgesehen|nötig|notwendig|erforderlich|gefordert)\b/i, SUPPOSE = /^\s*(?:falsch|verkehrt) \S+ (?:bleibt|sperrt|schützt|trennt)\b/i
 /** Nennt die Begründung eines „ok" selbst einen Mangel? Satzteil für Satzteil, damit eine Verneinung nur ihren eigenen Teil deckt */
 export function namesFlaw(why: string): string | undefined {
   for (const part of why.split(/[,;:!?]\s|\.\s|\s[–-]\s|\b(?:aber|sondern|obwohl|jedoch|allerdings|trotzdem)\b/i)) {
     if (NOTGOOD.test(part)) return part.trim()
     // „kein Kurzschluss und der Pull-up fehlt": „kein" gilt nur bis zum „und"
-    for (const p of /\bkein\w*\b/i.test(part) ? part.split(/\bund\b/i) : [part]) if (FLAW.test(p) && !DENY.test(p)) return p.trim()
+    for (const p of /\bkein\w*\b/i.test(part) ? part.split(/\bund\b/i) : [part]) if (FLAW.test(p) && !DENY.test(p) && !SUPPOSE.test(p) && !(/\bfehl(?:t|en)\b/i.test(p) && NOTNEEDED.test(why))) return p.trim()
   }
   return undefined
 }
