@@ -145,7 +145,7 @@ export function matchSheet(part: Pick<SheetPart, 'mpn' | 'maker' | 'pkg'>, pages
   // Der Titel sagt „LM324LV“: Dann ist der LM324 im Text der gewöhnliche Verwandte
   const cousin = !about.title.some(s => fits(s, key)) && about.title.some(s => s.startsWith(key) && /^(?:LV|HV|LP|MV)/.test(s.slice(key.length)))
     // „ESP32-C6-WROOM-1“ ist ein Modul: Der Chip darin (ESP32-C6, ESP32-C6FH4) hat ein eigenes Datenblatt mit anderen Grenzwerten
-    || about.title.some(s => { const m = s.match(/^(.*?\d[A-Z]?\d?)([A-Z]{4,})\d/); return !!m && /[AEIOU]/.test(m[2]) && m[1].length >= 4 && key.startsWith(m[1]) && !key.startsWith(m[1] + m[2].slice(0, 4)) })
+    || about.title.some(s => { const m = s.match(/^(.*?\d[A-Z]?\d?)([A-Z]{4,})\d/); return !!m && /[AEIOU]/.test(m[2]) && m[1].length >= 4 && (m[1].startsWith(key) || (key.startsWith(m[1]) && !key.startsWith(m[1] + m[2].slice(0, 4)))) })
     // „-EP“ ist die Ausführung für erweiterten Temperaturbereich mit eigenem Blatt
     || (/-EP$/i.test(part.mpn) && !about.title.some(s => /EP$/.test(s)))
   const mine = !cousin && (inRow || about.title.some(s => fits(s, key) || more(s) || (s.startsWith(stem) && s[stem.length] === '?')

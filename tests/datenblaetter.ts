@@ -137,7 +137,7 @@ try {
     ok((await read(span, 'QS34')).m.ok && !(await read(span, 'QS16')).m.ok, 'Reihe „von … bis“ im Titel')
     ok(!(await read(reg('QX324LV'), 'QX324')).v.length && !(await read([[...reg('QN74C245A')[0], T(50, 700, 'QN74C245 is a bus transceiver.')], reg('QN74C245A')[1]], 'QN74C245')).v.length, 'andere Fassung im Titel (LV, A): keine Werte für die gewöhnliche')
     const mod: PageSpec[] = [[T(50, 760, 'QSP32-Q6-WROOM-1', 16), T(50, 745, 'Datasheet'), T(50, 730, 'Module that contains the QSP32-Q6 chip'), ...vin], [T(50, 760, 'Ordering Information', 12), ...row(740, [[50, 'Ordering Code'], [250, 'Chip Embedded']]), ...row(725, [[50, 'QSP32-Q6-WROOM-1-N8'], [250, 'QSP32-Q6']])]]
-    ok(await no(mod, 'QSP32-Q6') && await yes(mod, 'QSP32-Q6-WROOM-1-N8'), 'Blatt eines Moduls: nicht das des Chips darin')
+    ok(await no(mod, 'QSP32-Q6') && await no(mod, 'QSP32') && await yes(mod, 'QSP32-Q6-WROOM-1-N8'), 'Blatt eines Moduls: nicht das des Chips darin')
     const l = new SheetLoader({ libDir: dir, settingsFile: settings }, { store: new SheetStore(join(dir, 'paar')) }), got = await l.importPdf(miniPdf(pnp), 'q.pdf', [part('QMBT2907A-7-F'), part('QMBT2222A-7-F')])
     ok(got.taken.map(t => t.mpn).join() === 'QMBT2907A-7-F', 'hineingezogen auf eine Platine mit beiden Transistoren: nur für den richtigen')
   }
