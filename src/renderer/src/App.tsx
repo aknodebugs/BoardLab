@@ -1340,7 +1340,7 @@ export function App() {
     shelve: async (b, unwanted) => {
       const M = claudeOnly.current, pure = !!M && M.doc === docSeq.current && M.last === rootOf(b)
       const out = await shelfAdd(b.name, projectText(b), pure, unwanted); setShelved(await shelfList())
-      if (out.length) notify(`Beiseitegelegt bleiben höchstens fünf Projekte, an denen nur Claude gearbeitet hat. Weggefallen: ${out.map(n => `„${n}“`).join(', ')}.`, 'info', 15_000)
+      if (out.length) notify(`Beiseitegelegt bleiben höchstens fünf Projekte, an denen nur eine KI gearbeitet hat. Weggefallen: ${out.map(n => `„${n}“`).join(', ')}.`, 'info', 15_000)
     },
     park: async b => {
       // Liegt in dem Platz noch ein Projekt vom letzten Mal, rückt es in die Ablage
@@ -1362,7 +1362,7 @@ export function App() {
       console.error('Beiseitelegen:', e)
       const what = b ? `„${plainName(b.name)}“ hat ungespeicherte Änderungen und` : `Die nicht wiederhergestellte Sicherung „${plainName(waiting.current.backup?.name ?? '')}“`
       const t = `${what} ließ sich nicht beiseitelegen: BoardLab kann den Ordner für Sicherungen nicht beschreiben.`; whyNot.current = t
-      setError(way === 'claude' || way === 'assistent' ? `${say('Claude')} wollte ein anderes Projekt öffnen. ${t} Darum bleibt alles, wie es ist. Speichere mit Strg+S oder „Speichern unter …“, dann kann ${say('Claude')} weitermachen.`
+      setError(way === 'claude' || way === 'assistent' ? say(`{KI} wollte ein anderes Projekt öffnen. ${t} Darum bleibt alles, wie es ist. Speichere mit Strg+S oder „Speichern unter …“, dann kann {KI} weitermachen.`)
         : way === 'rueckgaengig' || way === 'wiederholen' || way === 'zurueckholen' ? `${t} Solange BoardLab offen ist und du nichts änderst, holt ${way === 'wiederholen' ? 'Strg+Z' : 'Strg+Y'} es zurück.` : `${t} Bitte erst speichern.`)
     }
   }
@@ -1504,7 +1504,7 @@ export function App() {
   peekNow.current = peek
   const dropPeek = () => { setPeek(null); if (stand.current) { const s = stand.current; stand.current = null; if (liveRef.current.board === s) showBoard('gleich', null); if (backRef.current === s) setBack(null) } }
   /** Der Nutzer greift ein: Bis zum Ende dieses Schritts gilt nur noch sein Stand */
-  endPeek.current = () => { if (!peekNow.current && !stand.current) return; peekGate.current.stop(); dropPeek(); notifyRef.current('Zwischenstand ausgeblendet: Du siehst wieder deinen Stand. Claude rechnet weiter.', 'info') }
+  endPeek.current = () => { if (!peekNow.current && !stand.current) return; peekGate.current.stop(); dropPeek(); notifyRef.current('Zwischenstand ausgeblendet: Du siehst wieder deinen Stand. {KI} rechnet weiter.', 'info') }
   const takePeek = useRef<(f: PeekFrame) => void>(() => undefined)
   takePeek.current = f => {
     const L = liveRef.current, real = L.preview ? backRef.current : L.board, bare = !real || real === stand.current
@@ -1526,7 +1526,7 @@ export function App() {
     if (!peek || !inLayout) return
     const strip = (e: Event) => !!(e.target as HTMLElement | null)?.closest?.('.claudestrip'), off = () => flushSync(() => endPeek.current())
     /** Auswahl und Ziel stammten noch aus dem Zwischenstand: nicht raten, sondern sagen */
-    const again = () => notifyRef.current('Claudes Zwischenstand ist ausgeblendet, hier ist wieder dein Stand. Bitte die Eingabe wiederholen.', 'info')
+    const again = () => notifyRef.current('Der Zwischenstand ist ausgeblendet, hier ist wieder dein Stand. Bitte die Eingabe wiederholen.', 'info')
     /** Eingabefeld außerhalb der Zeichenfläche (Assistent, Seitenleiste): Was dort getippt wird, meint nicht den Zwischenstand */
     const field = (e: Event) => { const t = e.target as HTMLElement | null; return !!t?.closest?.('input, textarea, select, [contenteditable=true]') && !t.closest('.layoutview') }
     const key = (e: KeyboardEvent) => { const cmd = e.ctrlKey || e.metaKey; if (strip(e) || field(e) || /^(Control|Shift|Alt|Meta|AltGraph|F\d+)$/.test(e.key) || cmd && /^[skf]$/i.test(e.key)) return; off(); if (!cmd || /^[zyxvd]$/i.test(e.key)) { e.preventDefault(); e.stopPropagation(); if (e.key !== 'Escape') again() } }
@@ -1562,7 +1562,7 @@ export function App() {
         const to = stepFor(p.tool, next) || (next.footprints.length ? 'view' : 'schematic'); mateTab.current = to; setTab(to)
         version = L.version + 1; liveRef.current = { board: next, preview: false, version }
       } else {
-        if (given.stale(p.base, L.version, rootOf(L.preview ? backRef.current! : L.board!))) { if (!p.fresh && !replacesProject({ tool: p.tool })) { notify('Deine Änderung gilt. Claudes Ergebnis liegt als Zwischenstand bei Claude.', 'info', 8000); return { conflict: true, version: L.version } } replaced = true }
+        if (given.stale(p.base, L.version, rootOf(L.preview ? backRef.current! : L.board!))) { if (!p.fresh && !replacesProject({ tool: p.tool })) { notify('Deine Änderung gilt. Das andere Ergebnis liegt als Zwischenstand bei {KI}.', 'info', 8000); return { conflict: true, version: L.version } } replaced = true }
         const M = claudeOnly.current, pure = !!M && M.doc === docSeq.current && M.last === rootOf(at)
         if (!pure) claudeOnly.current = null
         version = liveApply.current(next, p.fresh, p.tool, o)
@@ -1578,7 +1578,7 @@ export function App() {
       S.open.set(key, { board: b, doc: docSeq.current }); for (const k of S.open.keys()) if (S.open.size > 4) S.open.delete(k)
       return { text: projectText(b, APP_VERSION), file: filePathRef.current ?? '', key, locked: lock && !lockConfirmed.current ? lockText(lock) + ' Der Nutzer soll im Fenster mit Strg+S selbst entscheiden.' : '' }
     },
-    told: setError,
+    told: t => setError(say(t)),
     saved: (path, key, before) => {
       if (before) void beforeList().then(setEarlier)
       const s = claudeSaves.current.open.get(key); claudeSaves.current.open.delete(key)
@@ -1590,7 +1590,7 @@ export function App() {
       void keepBackup.current().catch(() => undefined)
       const now = dirtyBoard.current; if (now && !sameState(now, s.board)) void backupWrite(now.name, projectText(now)); else void backupClear()
       const moved = !!was && was !== path, old = before ? ' Die Fassung davor liegt in der Ablage.' : ''
-      notify((moved ? `Claude hat das Projekt unter „${path.replace(/^.*[\\/]/, '')}“ gespeichert. Strg+S schreibt ab jetzt dorthin.` : `Claude hat gespeichert${old ? '.' : ''}`) + old, moved || before ? 'info' : 'ok', before ? 12_000 : undefined)
+      notify((moved ? `{KI} hat das Projekt unter „${path.replace(/^.*[\\/]/, '')}“ gespeichert. Strg+S schreibt ab jetzt dorthin.` : `{KI} hat gespeichert${old ? '.' : ''}`) + old, moved || before ? 'info' : 'ok', before ? 12_000 : undefined)
     }
   }
   useEffect(() => onOwnRequest({ now: v => own.current.now(v), same: h => own.current.same(h), give: (v, b) => own.current.give(v, b), room: p => own.current.room(p), put: (n, p, v) => own.current.put(n, p, v), pick: () => own.current.pick(), text: () => own.current.text(), saved: (p, k, b) => own.current.saved(p, k, b), told: t => own.current.told(t) }), [])
@@ -1631,8 +1631,8 @@ export function App() {
       if (still && !saved && !filePathRef.current) setClean(null)
       // bleibt stehen, bis der Stand gespeichert, geändert oder die Meldung geschlossen ist
       if (why === 'gone' && still) { setClaudeEnd({ name: mine.name, saved, who: by, board: mine }); return }
-      notify(why === 'edited' ? 'Du hast hier selbst weitergemacht: Das Fenster folgt Claude nicht mehr.' : why === 'error' ? 'Der Stand von Claude ließ sich nicht lesen – das Fenster folgt nicht mehr.'
-        : why === 'gone' ? `Claude hat BoardLab beendet. ${saved ? 'Gespeichert ist der Stand in ' + saved + '.' : 'Der letzte Stand ist hier offen und noch nicht gespeichert.'}` : 'Das Fenster folgt Claude nicht mehr. Der Stand hier gehört jetzt dir.', 'info')
+      notify(why === 'edited' ? 'Du hast hier selbst weitergemacht: Das Fenster folgt {KI} nicht mehr.' : why === 'error' ? 'Der Stand von {KI} ließ sich nicht lesen – das Fenster folgt nicht mehr.'
+        : why === 'gone' ? `{KI} hat BoardLab beendet. ${saved ? 'Gespeichert ist der Stand in ' + saved + '.' : 'Der letzte Stand ist hier offen und noch nicht gespeichert.'}` : 'Das Fenster folgt {KI} nicht mehr. Der Stand hier gehört jetzt dir.', 'info')
     }
   })
   // Selbst etwas geändert oder eine andere Datei geöffnet: gleich nicht mehr folgen, nicht erst beim nächsten Stand
@@ -1921,7 +1921,7 @@ export function App() {
         </div>}
         {shelved.length > 0 && <div className="advice restore" data-help="backup">
           <b>{shelved.length === 1 ? 'Beiseitegelegtes Projekt' : `${shelved.length} beiseitegelegte Projekte`}, nicht gespeichert</b>
-          {shelved.map(x => <div key={x.id} className="row"><span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{x.bad ? `${x.name ? x.name + ' · nicht' : 'Nicht'} lesbar, die Datei ist beschädigt` : x.name} · Stand {new Date(x.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}{x.claude ? ' · von Claude' : x.left ? ' · ohne Speichern verlassen' : ''}</span>
+          {shelved.map(x => <div key={x.id} className="row"><span style={{ flex: 1, minWidth: 0, overflowWrap: 'anywhere' }}>{x.bad ? `${x.name ? x.name + ' · nicht' : 'Nicht'} lesbar, die Datei ist beschädigt` : x.name} · Stand {new Date(x.time).toLocaleString('de-DE', { dateStyle: 'medium', timeStyle: 'short' })}{x.claude ? ' · von einer KI' : x.left ? ' · ohne Speichern verlassen' : ''}</span>
             {!x.bad && <button onClick={() => void restoreShelf(x)}>Wiederherstellen</button>}<button onClick={() => { if (window.confirm(x.bad ? 'Diesen beschädigten Eintrag verwerfen? Die Datei wird gelöscht.' : `„${x.name}“ endgültig verwerfen? Der nicht gespeicherte Stand ist dann weg.`)) void shelfDrop(x.id).then(shelfList).then(setShelved) }}>Verwerfen</button></div>)}
         </div>}
         {earlier.length > 0 && <details className="earlier" data-help="backup">
@@ -1993,7 +1993,7 @@ export function App() {
                 {keptWork}
                 {work.ask && <div className="modeask" role="group" aria-label="Arbeitsmodus wählen"><b>Womit willst du anfangen?</b>{MODES.map(m => <button key={m.id} onClick={() => setMode(m.id)}><b>{m.label}</b><small>{m.about}</small></button>)}<small>Lässt sich links oben jederzeit umstellen.</small></div>}
                 <EasyTile onOpen={f => void openEasy(f)} onHelp={() => setHelp('easyeda')} onError={setError} />
-                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={() => setDemoOpen(true)}>Beispielplatinen laden</button><button data-help="claude-connect" title="BoardLab aus Claude, Antigravity oder einem anderen Programm mit MCP heraus benutzen" onClick={() => setClaudeOpen(true)}>KI verbinden (MCP) …</button></div>
+                <div className="row"><button className="primary" onClick={open}>Platine öffnen…</button><button onClick={newProject}>Neuer Entwurf</button><button onClick={() => setDemoOpen(true)}>Beispielplatinen laden</button><button data-help="claude-connect" title="BoardLab aus ChatGPT, Claude, Gemini, Copilot oder einem anderen KI-Programm heraus benutzen" onClick={() => setClaudeOpen(true)}>KI verbinden (MCP) …</button></div>
                 {chatApi && <div className="wish">
                   <textarea rows={2} value={wish} placeholder="Oder beschreiben, was gebaut werden soll – z. B. „Dimmer mit ESP32-C3 für einen 12-V-LED-Streifen bis 3 A“" onChange={e => setWish(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); buildWish() } }} />
                   <button className="primary" disabled={!wish.trim()} onClick={buildWish}>Bauen lassen</button>
@@ -2169,7 +2169,7 @@ export function App() {
         { id: 'system', label: 'Mehrere Platinen (Verbund)', group: 'Werkzeug', hint: 'system stapel zusammenstecken stecker buchse baugruppe gerät boardsys', run: () => setSysOpen(true) },
         { id: 'calc', label: 'Rechner', group: 'Werkzeug', hint: 'leiterbahnbreite via impedanz abstand e-reihe spannungsteiler', run: () => { setLibOpen(false); setCalcPreset(null); setCalc(lastCalcTab()) } },
         { id: 'offline', label: off ? 'Online-Abfragen einschalten' : 'Online-Abfragen ausschalten', group: 'Werkzeug', hint: 'offline internet netz datenschutz lcsc jlcpcb easyeda preise updates sperren', run: () => void switchOff(!off) },
-        { id: 'claude', label: 'KI verbinden (MCP) …', group: 'Assistent', hint: 'mit claude verbinden antigravity google gemini cursor mcp claude desktop code anbinden einrichten werkzeuge ki erweiterung mcpb', run: () => setClaudeOpen(true) },
+        { id: 'claude', label: 'KI verbinden (MCP) …', group: 'Assistent', hint: 'verbinden chatgpt openai codex claude desktop code antigravity google gemini cli copilot vs code cursor lm studio mcp adresse http anbinden einrichten werkzeuge ki erweiterung mcpb', run: () => setClaudeOpen(true) },
         ...(chatApi ? [{ id: 'chat', label: 'Assistent groß öffnen', group: 'Assistent', hint: 'chat ki claude lokal', run: () => setChatBig(true) }] : []),
         { id: 'rail', label: narrowPref ? 'Schrittleiste breit zeigen' : 'Schrittleiste schmal machen', group: 'Ansicht', hint: 'leiste platz', run: () => { setNarrow(!narrowPref); remember('boardlab:rail', narrowPref ? 'wide' : 'narrow') } },
         ...(board ? [{ id: 'aside', label: asideOpen ? 'Rechte Seitenleiste ausblenden' : 'Rechte Seitenleiste einblenden', group: 'Ansicht', keys: 'Strg+B', hint: 'panel leiste platz einklappen', run: toggleAside }] : []),
@@ -2199,7 +2199,7 @@ export function App() {
       {(oldAt >= 0 || found.length > 0 || unsafe) && <div className="toasts stays" role="status" aria-live="polite">
         {unsafe && <div className="toast2 info stay"><Icon name="info" /><span>Die automatische Sicherung geht gerade nicht: BoardLab kann seinen Ordner dafür nicht beschreiben. Nach einem Absturz wäre deine Arbeit weg. Bitte mit Strg+S speichern.</span></div>}
         {found.length > 0 && <div className="toast2 info stay"><Icon name="info" /><span>Nicht gespeicherte Arbeit von vorher: {[...new Set(found)].map(n => `„${n}“`).join(', ')}. Sie liegt in der Ablage.</span><button onClick={() => { setFound([]); setShelfOpen(true) }}>Ablage öffnen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setFound([])}>×</button></div>}
-        {oldAt >= 0 && <div className="toast2 info stay"><Icon name="info" /><span>{say('Claude')} hat „{swapped!.old.name}“ durch „{swapped!.next}“ ersetzt.</span><button onClick={bringBack}>Zurückholen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setSwapped(null)}>×</button></div>}
+        {oldAt >= 0 && <div className="toast2 info stay"><Icon name="info" /><span>{say('{KI}')} hat „{swapped!.old.name}“ durch „{swapped!.next}“ ersetzt.</span><button onClick={bringBack}>Zurückholen</button><button className="ghost" aria-label="Meldung schließen" title="Meldung schließen" onClick={() => setSwapped(null)}>×</button></div>}
       </div>}
       {notes.length > 0 && <div className="toasts" role="status" aria-live="polite">{notes.map(n => <div key={n.id} className={'toast2 ' + n.kind} onClick={() => setNotes(l => l.filter(x => x.id !== n.id))}><Icon name={n.kind === 'ok' ? 'check' : 'info'} />{n.text}</div>)}</div>}
       {help !== null && <HelpView topic={help} onTopic={setHelp} onClose={() => setHelp(null)} startTour={startTour} />}

@@ -5,7 +5,7 @@ import { aiName, nameAi } from '../src/renderer/src/aiName'
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, clearStale, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, installBridge, jsonBreak, judgeEntry, mergeEntry, parseConfig, refreshBridge, serverEntry, snippet, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
+import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, clearStale, connectClaude, desktopFiles, disconnectClaude, editConfig, entryText, installBridge, jsonBreak, judgeEntry, marked, mergeEntry, parseConfig, refreshBridge, serverEntry, snippet, testClaude, testServer, PROCESS_MARK, type Places, type ServerEntry } from '../src/main/claudeConnect'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -72,11 +72,12 @@ try {
     put(file(p), '{ "mcpServers": { '); const bad = await connectClaude('antigravity', p, want, ''); ok(!bad.ok && read(file(p)) === '{ "mcpServers": { ', 'kaputte Datei: nichts geändert')
     const off = profile(); put(file(off), JSON.stringify({ mcpServers: { boardlab: { ...want, disabled: true, timeoutSeconds: 60 } } })); mkdirSync(join(off.home, '.gemini', 'antigravity'), { recursive: true })
     const o = (await claudeStatus(off, want)).antigravity, on = await connectClaude('antigravity', off, want, o.entry), e = json(file(off)).mcpServers.boardlab
-    ok(o.state === 'old' && on.ok && e.disabled === undefined && e.timeoutSeconds === 60, 'abgeschalteter Eintrag wird wieder eingeschaltet, eigene Wartezeit bleibt')
+    ok(o.state === 'off' && on.ok && e.disabled === undefined && e.timeoutSeconds === 60, 'abgeschalteter Eintrag wird wieder eingeschaltet, eigene Wartezeit bleibt')
     const older = profile(), was = put(join(older.home, '.gemini', 'antigravity', 'mcp_config.json'), '{}')
     ok((await connectClaude('antigravity', older, want, '')).ok && !!json(was).mcpServers.boardlab && !!json(file(older)).mcpServers.boardlab, 'ältere Fassung mit eigener Datei: beide Stellen')
     ok(JSON.stringify(JSON.parse(snippet(want)).mcpServers.boardlab) === JSON.stringify(want), 'Abschnitt für andere Programme ist gültiges JSON mit demselben Startbefehl')
-    ok(aiName('antigravity-client') === 'Antigravity' && aiName('claude-ai') === 'Claude' && aiName('') === 'Claude' && nameAi('Claudes Stand: Claude wartet, Claude Code und Claude-Abo bleiben.', 'Antigravity') === 'Antigravitys Stand: Antigravity wartet, Claude Code und Claude-Abo bleiben.', 'die Oberfläche nennt das Programm, das wirklich arbeitet')
+    ok(aiName('antigravity-client') === 'Antigravity' && aiName('claude-ai') === 'Claude' && aiName('codex-mcp-client') === 'Codex' && aiName('gemini-cli-mcp-client') === 'Gemini' && aiName('Visual Studio Code') === 'Copilot' && nameAi('{KI} wartet. Der Stand von {KI} bleibt, Claude Code auch.', 'Antigravity') === 'Antigravity wartet. Der Stand von Antigravity bleibt, Claude Code auch.', 'die Oberfläche nennt das Programm, das wirklich arbeitet')
+    ok(aiName('') === 'KI' && nameAi('{KI} wartet. Der Stand von {KI} bleibt, dann kann {KI} weiter. {KI} liest: {KI} fragt.', aiName('')) === 'Die KI wartet. Der Stand von der KI bleibt, dann kann die KI weiter. Die KI liest: Die KI fragt.', 'ohne Namen heißt es „die KI“, nicht Claude')
     ok(aiName(' Mein\n\u202eProgramm ') === 'Mein Programm' && aiName('x'.repeat(200)).length === 30, 'fremder Programmname: ohne Steuerzeichen und kurz')
   }
 
@@ -128,9 +129,9 @@ try {
   const f1 = join(p1.roaming, 'Claude', CFG), s1 = await claudeStatus(p1, want)
   ok(s1.desktop.found && s1.desktop.state === 'free' && !existsSync(f1), 'Claude da, noch keine Datei: bereit; Nachsehen legt nichts an')
   const r1 = await connectClaude('desktop', p1, want, '')
-  ok(r1.ok && !r1.backups.length && JSON.stringify(json(f1)) === JSON.stringify({ mcpServers: { boardlab: want } }) && (await claudeStatus(p1, want)).desktop.state === 'ok', 'verbunden, Datei neu angelegt')
+  ok(r1.ok && !r1.backups.length && JSON.stringify(json(f1)) === JSON.stringify({ mcpServers: { boardlab: marked(want, 'desktop') } }) && (await claudeStatus(p1, want)).desktop.state === 'ok', 'verbunden, Datei neu angelegt')
   ok(readdirSync(join(p1.roaming, 'Claude')).join() === CFG, 'keine Zwischen- oder Sperrdatei bleibt liegen')
-  const t1 = read(f1), again = await connectClaude('desktop', p1, want, entryText(want))
+  const t1 = read(f1), again = await connectClaude('desktop', p1, want, entryText(marked(want, 'desktop')))
   ok(again.ok && /nichts geändert/.test(again.text) && read(f1) === t1 && readdirSync(dirname(f1)).length === 1, 'noch einmal verbinden: Datei unberührt, keine Sicherung')
 
   console.log('Vorhandene Server')
@@ -139,7 +140,7 @@ try {
   const cut = old2.indexOf('\r\n  },\r\n  "preferences"')
   ok(r2.ok && read(f2).startsWith(old2.slice(0, cut) + ',') && read(f2).endsWith(old2.slice(cut)), 'fremder Server und Einstellungen Zeichen für Zeichen erhalten')
   ok(r2.backups.length === 1 && /_Sicherung_2026-12-25_14-03-07\.json$/.test(r2.backups[0]) && dirname(r2.backups[0]) === dirname(f2) && read(r2.backups[0]) === old2, 'alte Datei liegt mit Datum daneben, Inhalt gleich')
-  const d2 = await disconnectClaude('desktop', p2, entryText(want))
+  const d2 = await disconnectClaude('desktop', p2, entryText(marked(want, 'desktop')))
   ok(d2.ok && read(f2) === old2 && d2.backups[0] !== r2.backups[0], 'getrennt: Datei wieder genau wie vorher, zweite Sicherung mit eigenem Namen')
   const d2b = await disconnectClaude('desktop', p2, '')
   ok(d2b.ok && !d2b.backups.length && read(f2) === old2, 'noch einmal trennen ändert nichts')
@@ -203,11 +204,11 @@ try {
   const many = await Promise.all([connectClaude('desktop', p9, want, ''), connectClaude('desktop', p9, want, ''), connectClaude('desktop', p9, want, '')])
   ok(many.some(r => r.ok) && many.every(r => r.ok || /inzwischen geändert/.test(r.text)) && Object.keys(json(f9).mcpServers).join() === 'wetter,boardlab' && readdirSync(dirname(f9)).filter(x => /Sicherung/.test(x)).length === 1, 'drei Klicks zugleich: ein Schreibvorgang, eine Sicherung')
   const lock = f9 + '.boardlab-sperre'; writeFileSync(lock, '')
-  const t9 = read(f9), blockedBy = await disconnectClaude('desktop', p9, entryText(want))
+  const t9 = read(f9), blockedBy = await disconnectClaude('desktop', p9, entryText(marked(want, 'desktop')))
   ok(!blockedBy.ok && /anderes BoardLab-Fenster/.test(blockedBy.text) && read(f9) === t9 && existsSync(lock), 'Sperre eines anderen Fensters wird geachtet')
   // Liegengeblieben: wird übernommen. Räumen zwei Fenster zugleich auf, darf das zweite die neue Sperre des ersten nicht wegnehmen
   const longAgo = new Date(Date.now() - 120e3); utimesSync(lock, longAgo, longAgo)
-  ok((await disconnectClaude('desktop', p9, entryText(want))).ok && !existsSync(lock), 'liegengebliebene Sperre: übernommen und danach weg')
+  ok((await disconnectClaude('desktop', p9, entryText(marked(want, 'desktop')))).ok && !existsSync(lock), 'liegengebliebene Sperre: übernommen und danach weg')
   writeFileSync(lock, 'alt'); utimesSync(lock, longAgo, longAgo)
   ok(await clearStale(lock, async () => { rmSync(lock); writeFileSync(lock, 'neu') }) && read(lock) === 'neu' && !(await clearStale(lock)) && readdirSync(dirname(lock)).filter(x => x.startsWith(CFG + '.boardlab-sperre')).length === 1, 'frische Sperre eines anderen Fensters bleibt, auch wenn sie eben erst die alte ersetzt hat')
   rmSync(lock)
@@ -233,8 +234,8 @@ fs.writeFileSync(f,JSON.stringify(j,null,2))`)
     ok((await claudeStatus(c, want)).code.state === 'free' && (await claudeStatus(c, want)).code.found, 'gefunden, noch nichts eingetragen')
     const c1 = await connectClaude('code', c, want, '')
     ok(c1.ok && judgeEntry(json(cf).mcpServers.boardlab, want) === 'ok' && read(join(c.home, 'aufrufe.txt')) === 'add-json boardlab --scope user\n', 'eingetragen über die Kommandozeile, Pfade mit Umlauten und Leerzeichen heil')
-    ok((await claudeStatus(c, want)).code.state === 'ok' && (await connectClaude('code', c, want, entryText(want))).ok && read(join(c.home, 'aufrufe.txt')).split('\n').length === 2, 'schon verbunden: kein weiterer Aufruf')
-    ok((await disconnectClaude('code', c, entryText(want))).ok && json(cf).mcpServers.boardlab === undefined, 'wieder entfernt')
+    ok((await claudeStatus(c, want)).code.state === 'ok' && (await connectClaude('code', c, want, entryText(marked(want, 'code')))).ok && read(join(c.home, 'aufrufe.txt')).split('\n').length === 2, 'schon verbunden: kein weiterer Aufruf')
+    ok((await disconnectClaude('code', c, entryText(marked(want, 'code')))).ok && json(cf).mcpServers.boardlab === undefined, 'wieder entfernt')
     writeFileSync(cf, JSON.stringify({ oauthAccount: { mail: 'x' }, mcpServers: { boardlab: { command: 'python', args: ['a.py'] }, b: { command: 'z' } }, projects: { 'X:/a': { mcpServers: { boardlab: { command: 'q' } } } } }))
     const cs = (await claudeStatus(c, want)).code
     ok(cs.state === 'foreign' && cs.notes.length === 1 && /Projektordner/.test(cs.notes[0]) && !(await connectClaude('code', c, want, '')).ok, 'fremder Eintrag und Eintrag eines Projektordners werden genannt, nicht blind ersetzt')
@@ -246,7 +247,7 @@ fs.writeFileSync(f,JSON.stringify(j,null,2))`)
     ok(!again.ok && /wieder da/.test(again.text) && json(cf).mcpServers.boardlab.command === 'python', 'der alte Eintrag ist wieder da, auch wenn er die Art nennen muss')
     writeFileSync(cf, kept)
     ok((await connectClaude('code', c, want, cs.entry)).ok && judgeEntry(json(cf).mcpServers.boardlab, want) === 'ok' && json(cf).mcpServers.b.command === 'z' && json(cf).oauthAccount.mail === 'x', 'nach dem Klick ersetzt, der Rest bleibt')
-    const d1 = await disconnectClaude('code', c, entryText(want)), old = readdirSync(c.dataDir)
+    const d1 = await disconnectClaude('code', c, entryText(marked(want, 'code'))), old = readdirSync(c.dataDir)
     ok(d1.ok && new Set([...bad.backups, ...d1.backups]).size === 2 && old.length === 5, 'mehrere Sicherungen in derselben Sekunde überschreiben sich nicht')
   }
 
