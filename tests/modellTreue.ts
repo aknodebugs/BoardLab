@@ -40,7 +40,7 @@ console.log('Modell gegen Bauform')
 {
   const f = part('J1', two)
   ok(why(f, [box(10, 8, 0, 8), ...legs]) === undefined, 'zwei Beine in zwei Bohrungen')
-  ok(/treffen die Beine/.test(why(f, [box(10, 8, 0, 8), box(0.8, 0.8, -3, 0, 0, 3)]) ?? ''), 'Beine treffen die Bohrungen nicht')
+  ok(/Beine des Modells treffen keine/.test(why(f, [box(10, 8, 0, 8), box(0.8, 0.8, -3, 0, 0, 3)]) ?? ''), 'Beine treffen die Bohrungen nicht')
   ok(why(f, [box(10, 8, 0, 8)]) === undefined, 'Modell ohne Beine: dazu lässt sich nichts sagen')
   const smd = part('U1', [pad('1', -2, 0, { type: 'smd', drill: undefined }), pad('2', 2, 0, { type: 'smd', drill: undefined })])
   ok(/Maßeinheit/.test(why(smd, [box(0.005, 0.003, 0, 0.001)]) ?? '') && /Maßeinheit/.test(why(smd, [box(127, 76, 0, 25)]) ?? ''), 'Meter oder Zoll statt Millimeter fallen auf')

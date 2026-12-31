@@ -619,7 +619,7 @@ export function App() {
       isStale: stale,
       onProgress: msg => { if (!stale()) setAutoState(s => ({ ...s, msg })) },
       // Treffer gesammelt eintragen: Jede Änderung am Projekt rechnet Schaltung und Prüfungen neu
-      onResult: found => { if (stale()) return; for (const [k, v] of found) autoKnown.current.set(k, v); if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
+      onResult: found => { if (stale()) return; for (const [k, v] of found) { if (v.src === 'easyeda' && !autoKnown.current.has(k)) R.tries = 0; autoKnown.current.set(k, v) } if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
     }).catch(e => { if (!stale()) setError('Die Suche nach 3D-Modellen ist gescheitert: ' + (e as Error).message) }).finally(() => { if (!stale()) { R.busy = false; show('') } })
   }, [plan, realModels, autoState.known]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Erneut suchen: alles ohne Herstellermodell, oder nur, was am Netz scheiterte */
@@ -631,7 +631,7 @@ export function App() {
   // Online-Abfragen wieder eingeschaltet: Was daran scheiterte, noch einmal versuchen
   const off = useOffline(), wasOff = useRef(off)
   useEffect(() => { if (wasOff.current && !off) retryAuto(false); wasOff.current = off }, [off, retryAuto])
-  // EasyEDA bremst oder das Netz war kurz weg: von selbst weitersuchen, aber nicht endlos
+  // EasyEDA bremst oder das Netz war kurz weg: von selbst weitersuchen, solange dabei noch Modelle dazukommen, aber nicht endlos
   const autoWaits = !off && !autoState.msg && ([...autoState.known.values()].some(v => v.retry) || [...models.files.values()].some(f => f.retry))
   useEffect(() => {
     if (!autoWaits || !realModels || autoRun.current.tries >= 4) return

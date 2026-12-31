@@ -16,7 +16,7 @@ export interface ModelFacts { box: Box3; /** Bohrungen mit einem Bein darin und 
 function legsOf(f: Footprint, pl: Model3D, points: Iterable<ArrayLike<number>>): Pick<ModelFacts, 'hit' | 'holes' | 'stray'> {
   const holes = f.pads.filter(p => p.drill && (p.type === 'thru' || p.type === 'np_thru')).map(p => {
     const o = p.drill!.off ? rotate(p.drill!.off, p.rot - f.rot) : { x: 0, y: 0 }
-    return { x: p.local.x + o.x, y: p.local.y + o.y, r: Math.max(p.drill!.d, p.drill!.w ?? 0, p.type === 'thru' ? Math.min(p.size.x, p.size.y) : 0) / 2 + 0.25, thru: p.type === 'thru', hit: false }
+    return { x: p.local.x + o.x, y: p.local.y + o.y, r: Math.max(p.drill!.d, p.drill!.w ?? 0, p.type === 'thru' ? Math.min(p.size.x, p.size.y) : 0) / 2 + 0.25, num: p.num, thru: p.type === 'thru', hit: false }
   })
   let n = 0, out = 0
   if (holes.length) modelPoints(f, pl, points, (x, y, z) => {
@@ -25,8 +25,10 @@ function legsOf(f: Footprint, pl: Model3D, points: Iterable<ArrayLike<number>>):
     const h = holes.find(q => Math.hypot(x - q.x, y - q.y) <= q.r)
     if (h) h.hit = true; else out++
   })
-  const wired = holes.filter(h => h.thru)
-  return { holes: wired.length, hit: wired.filter(h => h.hit).length, stray: n ? out / n : 0 }
+  // Mehrere Bohrungen mit derselben Nummer sind Wahlmöglichkeiten (Elko mit zwei Rastern): Eine davon genügt
+  const nums = new Map<string, boolean>(); holes.forEach((h, i) => { if (h.thru) { const k = h.num || `#${i}`; nums.set(k, h.hit || !!nums.get(k)) } })
+  const wired = [...nums.values()]
+  return { holes: wired.length, hit: wired.filter(Boolean).length, stray: n ? out / n : 0 }
 }
 /** Maße, Lage und Beine eines platzierten Modells; undefined ohne brauchbare Punkte */
 export function modelFacts(f: Footprint, pl: Model3D, points: Iterable<ArrayLike<number>>): ModelFacts | undefined {
@@ -55,7 +57,7 @@ export function modelDoubt(f: Footprint, m: ModelFacts, alone = true, pk: PkgInf
   const wrongH = (v: number) => Math.abs(v - h) > 0.8 + 0.3 * h
   if (h > 0.5 && box.z1 > 0.3 && wrongH(box.z1) && wrongH(box.z1 - box.z0)) return `Das gefundene Modell ist ${de(box.z1)} mm hoch, das Bauteil ${de(h)} mm.`
   if (m.holes >= 2 && box.z0 < -0.8) {
-    if (m.hit <= m.holes / 2) return `Von ${m.holes} Bohrungen treffen die Beine des Modells nur ${m.hit}.`
+    if (m.hit <= m.holes / 2) return m.hit ? `Von ${m.holes} Anschlüssen treffen die Beine des Modells nur ${m.hit}.` : 'Die Beine des Modells treffen keine der Bohrungen.'
     if (m.hit < m.holes && m.stray > 0.35) return 'Die Beine des Modells liegen neben den Bohrungen.'
   }
   if (s) return undefined

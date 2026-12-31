@@ -117,7 +117,9 @@ export interface AutoRun {
 }
 
 /** Genormte Gehäuse: Das Bibliotheksmodell sieht aus wie das des Herstellers – dafür muss niemand online gefragt werden. */
-const STANDARD = new Set<PkgInfo['kind']>(['chipR', 'chipC', 'chipL', 'chipLED', 'chipF', 'diode', 'tantal', 'gullwing', 'qfn', 'bga', 'dpak', 'to220', 'to92', 'elecSMD', 'crystalSMD', 'crystalTHT', 'header', 'axial'])
+const STANDARD = new Set<PkgInfo['kind']>(['chipR', 'chipC', 'chipL', 'chipLED', 'chipF', 'diode', 'tantal', 'gullwing', 'qfn', 'bga', 'dpak', 'to220', 'to92', 'crystalSMD', 'crystalTHT', 'header', 'axial'])
+/** Drosseln über 3 mm und SMD-Elkos sehen je Hersteller anders aus (Kernform, Polstreifen): Dort lohnt die Nachfrage */
+const standard = (k: PkgInfo) => STANDARD.has(k.kind) && !(k.kind === 'chipL' && Math.max(k.l, k.w) > 3)
 const base = (p: string) => p.replace(/\\/g, '/').split('/').pop()!.replace(/\.[a-z]+$/i, '')
 
 /** Sucht Modelle für die Bauteiltypen der Kandidaten. Bereits bekannte Ergebnisse (known) werden nicht erneut gesucht –
@@ -152,7 +154,7 @@ export async function findModels(cands: Footprint[], known: Map<string, AutoMode
   const online: [string, Footprint][] = []
   for (const [k, f] of byKey) {
     const hit = found.get(k)!
-    if (hit.model && STANDARD.has(classify(f).kind)) continue
+    if (hit.model && standard(classify(f))) continue
     if (lcscOf(f.props) || partNumber(f).length >= 3) online.push([k, f]); else found.set(k, { ...hit, miss: [...hit.miss, 'noNumber'] })
   }
   const total = online.length
