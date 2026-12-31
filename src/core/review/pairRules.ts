@@ -7,8 +7,9 @@ import { netLeaf } from '../netNames'
 import { gelesen, UNREAD } from '../parts/origin'
 import { gateCharge, SINGLES } from '../parts/stageParts'
 import { prefix, show } from './derating'
+import { overBridges } from './merged'
 import { judged } from './outcome'
-import { isShunt } from './shunts'
+import { fourPole, isShunt, shuntEnds } from './shunts'
 import { bootChips, chipLike, drainLoose, DRAIN_NAME, drains, senseChips, supplyOf, transformers } from './subjects'
 import { switchesOf } from './switches'
 import { cap, tools } from './valueRules'
@@ -30,6 +31,10 @@ const CT = /(?<![A-Z])CT\d?(?![A-Z])|SCT-?0?\d|STROMWANDLER|CURRENT.?TRANS|ZMCT|
 const DIP_NOTE = 1, DIP_WARN = 2
 /** Integrierte Endstufen: Gate-Ladung 5 bis 30 nC (Richtwert), darunter sicher zu klein; darüber entscheidet das Datenblatt */
 const BOOT_MIN = 4.7e-9, BOOT_PIN = /^(BSTR?P?|BOOT|BS|CB|HB|VB|C?BOOT|BS[PN][LR]?)[A-D1-4]?[+-]?$/, STAGE_OUT = /^(OUT|SH|VS|HS|S[HW]|PH)/
+/** Größter Widerstand in Reihe zum Bootstrap-Kondensator (Ω, Richtwert) */
+const BOOT_SERIES = 47
+/** Halbbrückentreiber mit und ohne eingebaute Bootstrap-Diode, aus Erfahrung. Auf „eingebaut" stützt sich nur, dass keine Diode verlangt wird */
+const BOOT_DIODE: { re: RegExp; inside: boolean }[] = [{ re: /(?<![A-Z0-9])IRS?2(10[1-9]|11[0-3]|18[1-6])\d?(?!\d|\w*D(?![A-Z]))|(?<![A-Z0-9])(EG2104|FD6288|LM510[0-79]|HIP2500)/, inside: false }, { re: /UCC272(0[01]|11|82)|LM5113|HIP408[0-6]|DRV8\d{3}|TPS2822[56]/, inside: true }]
 const BOOT_ROWS: { re: RegExp; farad: number; src: string }[] = [{ re: /TPA31(16|18|30)D2/, farad: 220e-9, src: gelesen('TI TPA3116D2/TPA3118D2/TPA3130D2 (SLOS708G)', 'Tab. „Pin Functions": BSPL/BSNL/BSPR/BSNR über 220 nF X5R an den Ausgang', '2026-12-31') }]
 /** SCT-013-000: 100 A zu 50 mA, aus Erfahrung, nicht nachgelesen. Das reicht für eine Warnung, nicht für „in Ordnung" */
 const SCT = /SCT-?013-?000(?!\d)/i
@@ -39,19 +44,20 @@ const secondary = (t: string): number | undefined => { const m = /\d+\s*A\s*[/:]
 const BURDEN_MAX = 5
 
 const SENSE = 'Plus und Minus am Messwiderstand', PULL = 'Pull-up an Ausgängen mit offenem Drain', BOOT = 'Bootstrap-Kondensator', CTS = 'Bürde am Stromwandler'
-export const pairRules = judged([{ what: SENSE, rules: ['sense-swap'], of: senseChips }, { what: PULL, rules: ['open-drain'], of: drains }, { what: BOOT, rules: ['boot-cap'], of: bootChips }, { what: CTS, rules: ['ct-burden'], of: transformers }], x => {
-  const { limits: c, add, open, prove } = x, sensed = new Set<string>(), { text, role, padOf, isR, isC, isConn, at, resAt, capsAt, rail, names } = tools(c), bare = (r: string) => r.replace(/[~{}\s/]/g, '')
+export const pairRules = overBridges(judged([{ what: SENSE, rules: ['sense-swap'], of: senseChips }, { what: PULL, rules: ['open-drain'], of: drains }, { what: BOOT, rules: ['boot-cap'], of: bootChips }, { what: CTS, rules: ['ct-burden'], of: transformers }], x => {
+  const { limits: c, add, open, prove } = x, sensed = new Set<string>(), paired = new Set<string>(), { text, role, padOf, isR, isC, isConn, at, resAt, capsAt, rail, names } = tools(c), bare = (r: string) => r.replace(/[~{}\s/]/g, '')
   for (const f of c.parts) {
     if (!chipLike(c, f)) continue
     const t = text(f), pins = f.pads.filter(p => p.net && isPin(p))
     // ---------------------------------------------------------------- Plus und Minus am Messwiderstand
     const amp = CSA.test(t) || GATE_CSA.test(t); if (amp || !SINGLES.test(t)) for (const p of pins) for (const [re, mate] of PAIR) {
       const r = role(f, p); if (!re.test(r)) continue
-      const m = pins.find(q => role(f, q) === mate(r)); if (!m || m.net === p.net) continue
+      const m = pins.find(q => role(f, q) === mate(r)); if (!m || m.net === p.net || paired.has(`${f.ref}.${p.num}`)) continue
       // Hinter einem Filterwiderstand liegt das eigentliche Netz
       const back = (n: number) => { const l = [n, ...resAt(n).filter(q => (q.ohm ?? 1e9) <= 1000 && !isShunt(c, q.f)).map(q => q.to)]; return l }, plus = back(p.net), minus = back(m.net)
-      const shunt = c.parts.find(q => isShunt(c, q) && (([a, b]) => plus.includes(a) && minus.includes(b) || plus.includes(b) && minus.includes(a))(c.nets(q))); if (!shunt) continue
-      const [a, b] = c.nets(shunt), hot = plus.includes(a) && minus.includes(b) ? a : b, cold = hot === a ? b : a, low = c.gnd(cold) || c.gnd(hot)
+      const on = (e: { nets: number[] }, l: number[]) => e.nets.some(n => l.includes(n)), hit = c.parts.flatMap(q => { const e = isShunt(c, q) || fourPole(c, q) ? shuntEnds(c, q) : undefined; return e && (on(e[0], plus) && on(e[1], minus) || on(e[1], plus) && on(e[0], minus)) ? [{ q, e }] : [] })[0]
+      if (!hit) { const q = c.parts.find(q => fourPole(c, q) && !shuntEnds(c, q) && c.nets(q).some(n => plus.includes(n)) && c.nets(q).some(n => minus.includes(n))); if (q) { paired.add(`${f.ref}.${p.num}`); sensed.add(f.ref); open.push({ what: SENSE, why: `welcher Messanschluss von ${q.ref} zu welchem Ende gehört, ist aus dem Footprint nicht eindeutig`, ref: f.ref }) } continue }
+      paired.add(`${f.ref}.${p.num}`); const shunt = hit.q, [ea, eb] = on(hit.e[0], plus) && on(hit.e[1], minus) ? hit.e : [hit.e[1], hit.e[0]], hot = ea.force, cold = eb.force, low = c.gnd(cold) || c.gnd(hot)
       // Gegen Masse steht die Richtung fest. In der Zuleitung fließt der Strom vom eingespeisten Netz zu dem, dessen Spannung erst über den Messwiderstand kommt
       const feeds = (n: number) => { const v = c.volts.get(n); return !!v && v.v > 0 && !v.derived }, right = low ? c.gnd(cold) : feeds(hot) !== feeds(cold) ? feeds(hot) : undefined
       sensed.add(f.ref); if (right) { prove(f.ref, [], SENSE); continue }
@@ -82,14 +88,19 @@ export const pairRules = judged([{ what: SENSE, rules: ['sense-swap'], of: sense
     // ---------------------------------------------------------------- Bootstrap an Endstufen und Halbbrückentreibern (Regler prüft valueRules)
     if (!padOf(f, /^(SW|LX|PH|PHASE|VSW)\d?$/) && !isMcuName(f) && !espChip(f) && pins.some(q => /^(HO|HG|DRVH|UGATE|HGATE|OUT|VS$|SH)/.test(bare(role(f, q))))) for (const p of pins) {
       const pin = bare(role(f, p)); if (!BOOT_PIN.test(pin) || c.gnd(p.net) || rail(p.net) !== undefined && !c.volts.get(p.net)?.derived) continue
-      const mids = pins.filter(q => STAGE_OUT.test(bare(role(f, q))) && !c.gnd(q.net)).map(q => q.net), l = capsAt(p.net, m => mids.includes(m)), sum = l.reduce((s, q) => s + (q.farad ?? NaN), 0)
+      // Ein kleiner Widerstand vor dem Kondensator bremst nur das Aufladen
+      const cells = [p.net, ...resAt(p.net).filter(q => !c.gnd(q.to) && (rail(q.to) === undefined || c.volts.get(q.to)?.derived) && (q.ohm ?? 1e9) <= BOOT_SERIES).map(q => q.to)], mids = pins.filter(q => STAGE_OUT.test(bare(role(f, q))) && !c.gnd(q.net)).map(q => q.net), l = cells.flatMap(n => capsAt(n, m => mids.includes(m))), sum = l.reduce((s, q) => s + (q.farad ?? NaN), 0)
       if (!l.length) {
         const wrong = capsAt(p.net, c.gnd); if (wrong.length) add('warn', 'boot-cap', `${names(wrong.map(q => q.f))}: Bootstrap-Kondensator an ${pin} von ${f.ref} liegt an Masse statt am Schaltausgang`, `Der Kondensator muss mit dem Schaltausgang nach oben wandern, damit der obere Transistor mehr als die Versorgung am Gate bekommt. An Masse bleibt ${pin} auf der Treiberversorgung, der obere Transistor schaltet nicht durch. Den Anschluss von Masse an den zugehörigen Ausgang legen.`, 'Grundschaltung der Bootstrap-Versorgung', [...wrong.map(q => q.f.ref), f.ref], wrong[0].f.at)
         else { const any = capsAt(p.net, () => true)[0]; open.push({ what: BOOT, why: any ? `${any.f.ref} an ${pin} führt nach ${c.name(c.far(any.f, p.net)[0])}, nicht zum Schaltausgang` : `an ${pin} kein Kondensator zum Schaltausgang gefunden`, ref: f.ref }) } continue
       }
       if (Number.isNaN(sum)) { open.push({ what: BOOT, why: `Wert von ${l[0].f.ref} nicht lesbar`, ref: f.ref }); continue }
       // Äußere Transistoren: Gate-Ladung der oberen Schalter an diesem Ausgang
-      const mid = c.far(l[0].f, p.net)[0], tops = [...new Set(switchesOf(c).filter(q => q.s === mid && !c.gnd(mid)).map(q => q.f))], qs = tops.map(q => gateCharge(q)), row = BOOT_ROWS.find(q => q.re.test(t)), refs = [...l.map(q => q.f.ref), f.ref]
+      const mid = c.nets(l[0].f).find(m => mids.includes(m))!, tops = [...new Set(switchesOf(c).filter(q => q.s === mid && !c.gnd(mid)).map(q => q.f))], qs = tops.map(q => gateCharge(q)), row = BOOT_ROWS.find(q => q.re.test(t)), refs = [...l.map(q => q.f.ref), f.ref]
+      // Über die Diode lädt sich der Kondensator, solange der untere Transistor leitet. Ohne sie bleibt er leer
+      const own = BOOT_DIODE.find(q => q.re.test(t)), feed = tops.length ? cells.flatMap(n => at(n)).find(q => q !== f && /^(D|VD|CR|Q)$/.test(prefix(q)) && !tops.includes(q)) ?? cells.flatMap(n => resAt(n).filter(q => !cells.includes(q.to)).flatMap(q => at(q.to))).find(q => /^(D|VD|CR)$/.test(prefix(q))) : f
+      if (!feed && !own?.inside) { if (own) add('warn', 'boot-cap', `${f.ref}: keine Bootstrap-Diode an ${pin}, ${names(l.map(q => q.f))} wird nicht geladen`, `${f.value} hat keine eingebaute Diode. Von der Treiberversorgung nach ${c.name(p.net)} führt keine: Der Kondensator bleibt leer, ${names(tops)} ${tops.length > 1 ? 'schalten' : 'schaltet'} nicht ein. Eine schnelle Diode mit der Kathode an ${pin} und der Anode an der Treiberversorgung einsetzen, Sperrspannung über der Brückenspannung.`, `Grundschaltung der Bootstrap-Versorgung; keine eingebaute Diode: ${UNREAD}`, [f.ref, ...l.map(q => q.f.ref), ...tops.map(o => o.ref)], p.at); else open.push({ what: BOOT, why: `keine Diode zum Laden an ${pin} gefunden; ob ${f.value} eine eingebaute hat, ist nicht hinterlegt`, ref: f.ref }); continue }
+      if (feed && feed !== f) { const k = feed.pads.find(q => /^(K|CAT|CATHODE|KATHODE)$/.test(role(feed, q)))?.net; if (k !== undefined && !cells.includes(k) && c.nets(feed).length === 2) { add('warn', 'boot-cap', `${feed.ref}: Bootstrap-Diode an ${pin} von ${f.ref} falsch herum`, `Die Kathode liegt an ${c.name(k)} statt an ${c.name(p.net)}. So lädt sich ${names(l.map(q => q.f))} nicht, und bei leitendem oberen Transistor fließt der Strom rückwärts in die Treiberversorgung. Die Diode drehen: Anode an die Treiberversorgung, Kathode an ${pin}.`, 'Grundschaltung der Bootstrap-Versorgung', [feed.ref, f.ref], feed.at); continue } }
       if (tops.length) {
         if (qs.some(q => !q)) { open.push({ what: BOOT, why: `${names(l.map(q => q.f))} ${cap(sum)}; Gate-Ladung des oberen Transistors nicht bekannt`, ref: f.ref }); continue }
         const q = qs.reduce((s, v) => s + v!.qg, 0), dip = q / sum; if (dip <= DIP_NOTE) { prove(f.ref, [], BOOT); continue }
@@ -122,7 +133,7 @@ export const pairRules = judged([{ what: SENSE, rules: ['sense-swap'], of: sense
     if (u !== undefined && u > BURDEN_MAX) add('warn', 'ct-burden', `${l.f.ref}: Bürde ${show(o, 'Ω')} zu groß, bei vollem Strom ${show(u, 'V')} Scheitelspannung`, `Der Wandler liefert bis ${show(i!, 'A')} aus. An ${show(o, 'Ω')} sind das ${show(u, 'V')}: Der Messeingang wird übersteuert oder beschädigt, und der Wandler geht vorher in die Sättigung. Für 1 V Scheitelspannung sind ${show(1 / (i! * Math.SQRT2), 'Ω')} passend.`, SCT.test(`${l.f.value} ${text(l.f)}`) ? `Bürde · Sekundärstrom · √2; Sekundärstrom 50 mA: ${UNREAD}` : 'Bürde · Sekundärstrom · √2', [l.f.ref, ...l.near.slice(0, 2).map(q => q.ref)], l.f.at)
     else prove(l.f.ref, [[o, 'Wert der Bürde nicht lesbar'], [i !== undefined, `Bürde ${show(o ?? 0, 'Ω')}, Sekundärstrom des Wandlers nicht bekannt`], [!SCT.test(`${l.f.value} ${text(l.f)}`) || /\d\s*M?A\b/i.test(l.f.value), `${show(u ?? 0, 'V')} Scheitelspannung an ${show(o ?? 0, 'Ω')} gerechnet, 50 mA Sekundärstrom sind ${UNREAD}`]], CTS)
   }
-})
+}))
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const PAIR_INFO: Record<string, [checked: string, limit: string]> = {

@@ -1,10 +1,11 @@
 // Schwingt der Quarz sicher an? Der Verstärker im Controller muss die Verluste des Quarzes ausgleichen: gm_krit = 4 · (ESR + Rv) · (2πf)² · (C0 + CL)²
 // (ST AN2867). Dazu die Lastkondensatoren gegen die Lastkapazität, für die der Quarz geschliffen ist.
 import type { Footprint } from '../model'
-import { C0_GUIDE, C0_SRC, crystalData, MARGIN, OSC, OWN_LOAD } from '../parts/oscillators'
+import { C0_GUIDE, C0_SRC, crystalData, MARGIN, OSC, OSC_PINS, oscPin, OWN_LOAD } from '../parts/oscillators'
 import { gelesen, isRead, UNREAD } from '../parts/origin'
 import { show } from './derating'
 import { chipLike, looksCrystal } from './subjects'
+import { overBridges } from './merged'
 import { judged } from './outcome'
 import { cap, de, tools, type ValueCtx } from './valueRules'
 
@@ -21,14 +22,22 @@ const siemens = (g: number) => g >= 1e-4 ? `${de(g * 1e3, 2)} mA/V` : `${de(g * 
 
 const what = 'Anschwingen des Quarzes'
 /** Quarze, deren zwei Pins am selben Baustein hängen (direkt oder hinter einem Vorwiderstand) */
-export const crystalStart = judged([{ what, rules: ['xtal-gm', 'xtal-load'], of: x => x.limits.parts.filter(f => looksCrystal(x.limits, f)) }], x => {
-  const { limits: c, add, open, prove } = x, { text, at, resAt, capsAt, rail } = tools(c)
+export const crystalStart = overBridges(judged([{ what, rules: ['xtal-gm', 'xtal-load', 'xtal-pin', 'xtal-range'], of: x => x.limits.parts.filter(f => looksCrystal(x.limits, f)) }], x => {
+  const { limits: c, add, open, prove } = x, { text, role, at, resAt, capsAt, rail } = tools(c)
   for (const y of c.parts) {
     if (!looksCrystal(c, y)) continue // Oszillatoren mit eigener Versorgung gehören nicht dazu
     const n = c.nets(y).filter(q => !c.gnd(q))
     const drive = n.map(q => { const r = resAt(q).filter(e => !c.gnd(e.to) && rail(e.to) === undefined && (e.ohm ?? 1e9) <= 10e3); return { nets: [q, ...r.map(e => e.to)], ohm: at(q).some(f => chipLike(c, f)) ? 0 : r[0]?.ohm ?? 0 } })
     const chip = drive.map(d => d.nets.flatMap(at).find(f => chipLike(c, f))), ic = chip[0]; if (!ic || chip[1] !== ic) { open.push({ what, why: 'kein Baustein mit Oszillator an beiden Pins gefunden', ref: y.ref }); continue }
     const k = crystalData(y), slow = k.hz !== undefined ? k.hz < 1e6 : false, own = OWN_LOAD.test(text(ic))
+    // ---------------------------------------------------------------- Sitzt er am richtigen Oszillator, und kann der diese Frequenz?
+    const pr = OSC_PINS.find(o => o.re.test(text(ic))), ends = drive.map(d => ic.pads.find(p => p.net && d.nets.includes(p.net))!).map(p => ({ name: role(ic, p), kind: oscPin(pr, role(ic, p)) })), much = k.hz === undefined ? '' : k.hz >= 1e6 ? `${de(k.hz / 1e6, 3)} MHz` : `${de(k.hz / 1e3, 3)} kHz`, right = slow ? 'slow' : 'fast', stray = ends.find(e => e.kind && e.kind !== right), named = ends.map(e => e.name).filter(Boolean).join(' und ')
+    if (k.hz !== undefined && stray && (pr || !slow && stray.kind === 'slow')) {
+      const have = (pr?.[right] ?? []).join(' und ')
+      add('warn', 'xtal-pin', `${y.ref}: Quarz mit ${much} an ${named} von ${ic.ref}, ${stray.kind === 'none' ? 'dort sitzt kein Oszillator' : `das ist der Oszillator für ${slow ? 'den schnellen Quarz' : 'den Uhrenquarz mit 32,768 kHz'}`}`, `Dort schwingt er nicht an, der Controller läuft ${slow ? 'ohne Uhr' : 'nur mit seinem internen Takt'}. ${have ? `Der ${slow ? 'Uhrenquarz' : 'schnelle Quarz'} gehört bei ${ic.value} an ${have}.` : pr ? `${ic.value} hat ${slow ? 'keinen Anschluss für einen Uhrenquarz' : 'keinen Anschluss für einen schnellen Quarz'}.` : 'Die Anschlüsse des schnellen Oszillators nachsehen und den Quarz dorthin legen.'}`, pr?.src ?? 'Pinnamen im Symbol', [y.ref, ic.ref], y.at); continue
+    }
+    if (k.hz !== undefined && !slow && pr && (k.hz < pr.hz[0] * 0.999 || k.hz > pr.hz[1] * 1.001)) { add('warn', 'xtal-range', `${y.ref}: ${much} liegen außerhalb dessen, was der Oszillator von ${ic.ref} kann`, `${ic.value} ist für Quarze von ${de(pr.hz[0] / 1e6, 1)} bis ${de(pr.hz[1] / 1e6, 1)} MHz ausgelegt. Mit ${much} ist der Start nicht zugesichert. Einen Quarz in diesem Bereich nehmen und die Teiler in der Firmware anpassen, oder einen Oszillator mit eigener Versorgung an den Takteingang legen.`, pr.src, [y.ref, ic.ref], y.at); continue }
+    if (k.hz !== undefined && slow && Math.abs(k.hz - 32768) > 100) { open.push({ what, why: `${much} sind weder ein Uhrenquarz noch ein üblicher schneller Quarz`, ref: y.ref }); continue }
     const loads = drive.map(d => [...new Map(d.nets.flatMap(q => capsAt(q, c.gnd)).map(e => [e.f, e])).values()]), [ca, cb] = loads.map(l => l.reduce((s, e) => s + (e.farad ?? NaN), 0)), pair = loads.every(l => l.length) ? ca * cb / (ca + cb) : undefined, caps = loads.flat().map(e => e.f)
     if (pair !== undefined && Number.isNaN(pair)) { open.push({ what, why: 'Wert der Lastkondensatoren nicht lesbar', ref: y.ref }); continue }
     if (pair !== undefined && pair > 60e-12) { open.push({ what, why: `Lastkondensatoren mit zusammen ${cap(pair)} passen zu keinem Quarz`, ref: y.ref }); continue } // Einheit verwechselt: Das meldet xtal-caps
@@ -53,12 +62,14 @@ export const crystalStart = judged([{ what, rules: ['xtal-gm', 'xtal-load'], of:
     else if (hi > TIGHT * top) add('info', 'xtal-gm', `${y.ref}: schwingt an ${ic.ref} nur knapp sicher an`, `${says} Das reicht ${hi > top ? 'nur bei kleiner Parallelkapazität' : 'ohne nennenswerte Reserve'}. ${row.gm.length > 1 ? `Die Firmware muss ${row.by} auf die höchste Stufe stellen. ` : ''}C0 im Datenblatt des Quarzes nachsehen. ${help}`, src, refs, y.at)
     else if (row.gm.length > 1 && lo > low) add('info', 'xtal-gm', `${y.ref}: braucht an ${ic.ref} mehr als die kleinste Treiberstufe`, `${says} Die kleinste Stufe schafft nur ${siemens(low)}. In der Firmware ${row.by} auf mindestens Stufe ${row.gm.findIndex(g => g >= hi) + 1} von ${row.gm.length} stellen.`, src, refs, y.at)
     else if (k.c0 === undefined) open.push({ what, why: `Parallelkapazität C0 nicht bekannt; mit dem Richtwert ${cap(range[1])} reicht es${row.gm.length > 1 && hi > low ? ` erst ab Stufe ${row.gm.findIndex(g => g >= hi) + 1} von ${row.gm.length} (${row.by}), die kleinste schafft nur ${siemens(low)} von ${siemens(hi)}` : ` (${siemens(hi)} von ${siemens(top)})`}`, ref: y.ref })
-    else prove(y.ref, [[isRead(row.src), `reicht rechnerisch, die Steilheit von ${ic.value} ist aber ${UNREAD}`], [own || pair !== undefined, 'Lastkondensatoren nicht gefunden']])
+    else prove(y.ref, [[ends.every(e => e.kind === right), `ob ${named || 'die Anschlüsse'} an ${ic.value} zum ${slow ? 'langsamen' : 'schnellen'} Oszillator gehören, ist nicht hinterlegt`], [isRead(row.src), `reicht rechnerisch, die Steilheit von ${ic.value} ist aber ${UNREAD}`], [own || pair !== undefined, 'Lastkondensatoren nicht gefunden']])
   }
-})
+}))
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const XTAL_INFO: Record<string, [checked: string, limit: string]> = {
+  'xtal-pin': ['Schneller Quarz und Uhrenquarz am jeweils zugehörigen Oszillator des Controllers', 'Anschlüsse nach dem Datenblatt, sonst nach dem Pinnamen'],
+  'xtal-range': ['Quarzfrequenz gegen den zulässigen Bereich des Oszillators', 'Bereich aus dem Datenblatt des Controllers'],
   'xtal-load': ['Lastkondensatoren in Reihe samt Streukapazität gegen die Lastkapazität des Quarzes', 'höchstens 25 % daneben, Warnung ab dem Doppelten oder der Hälfte (Richtwert)'],
   'xtal-gm': ['Kritische Steilheit des Quarzes gegen den Oszillator des Controllers', `Gm_crit_max des Controllers, sonst Steilheit durch ${MARGIN}`]
 }

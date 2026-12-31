@@ -3,11 +3,12 @@
 import { isPin, type Footprint } from '../model'
 import { netLeaf } from '../netNames'
 import { espChip, isMcuName } from '../parts/mcuPins'
+import { isCoaxJack } from '../parts/coax'
 import { ohmOf } from '../parts/resolve'
 import { isSingles, LIMIT_PIN } from '../parts/stageParts'
 import { isFet, prefix, type LimitCtx } from './derating'
 import type { Subject } from './outcome'
-import { FILTER_MAX, SENSE_MAX, sensing, THROUGH } from './shunts'
+import { FILTER_MAX, fourPole, SENSE_MAX, sensing, THROUGH } from './shunts'
 import { legsOf, switchesOf } from './switches'
 import type { ValueCtx } from './valueRules'
 
@@ -49,9 +50,9 @@ export const softStarts = (x: ValueCtx): Footprint[] => { const c = x.limits; re
 const isRes = (c: Ctx, f: Footprint) => /^(R|SH|SHUNT)/.test(prefix(f)) && !/^(RN|RT|RV|RL|RY|RELAY)$/.test(prefix(f)) && c.nets(f).length === 2
 /** Netze, die über einen Filterwiderstand mit n verbunden sind */
 const filtered = (c: Ctx, n: number, not: Footprint) => [n, ...c.on(n).filter(q => q.f !== not && isRes(c, q.f)).filter(q => { const o = ohmOf(q.f); return o !== undefined && o >= 0.5 && o <= FILTER_MAX }).map(q => c.far(q.f, n)[0]).filter(m => !c.gnd(m) && c.v(m) === undefined)]
-/** Jeder Widerstand unter 1 Ω, dazu bis 10 Ω, was unmittelbar an einem Messeingang hängt; Brücken mit 0 Ω nicht */
+/** Jeder Widerstand unter 1 Ω, auch vierpolig, dazu bis 10 Ω, was unmittelbar an einem Messeingang hängt; Brücken mit 0 Ω nicht */
 export function lowOhms(x: ValueCtx): Footprint[] {
-  const c = x.limits; return c.parts.filter(f => { const o = isRes(c, f) ? ohmOf(f) : undefined; return o !== undefined && o > 0 && (o < 1 || o <= SENSE_MAX && c.nets(f).some(c.gnd) && c.nets(f).some(n => !c.gnd(n) && c.on(n).some(q => sensing(c, q.f, c.roles(q.f).get(q.pad.num) ?? '', q.pad.num)))) })
+  const c = x.limits; return c.parts.filter(f => { if (fourPole(c, f)) return true; const o = isRes(c, f) ? ohmOf(f) : undefined; return o !== undefined && o > 0 && (o < 1 || o <= SENSE_MAX && c.nets(f).some(c.gnd) && c.nets(f).some(n => !c.gnd(n) && c.on(n).some(q => sensing(c, q.f, c.roles(q.f).get(q.pad.num) ?? '', q.pad.num)))) })
 }
 const POWER = /^(P?V(IN(?!_?[PN+-])|CC|DD|M|S|BB|BAT|MOT|SUP|OUT|CP|S\d)[A-Z\d]*|[AD]VDD|IN\d?|OUT.*|SW\d?|LX\d?|PH(ASE)?\d?|P?GND.*|A?GND|EP|SL[A-D\d]?|LS[A-D\d]?|SH[A-D\d]?|S\d?|D\d?|VDRAIN|EN|NC|FB\d?|VSENSE)$/
 /** Anschlüsse eines Bausteins an einem der beiden Enden, die messen können; der Rückweg über Masse zählt nicht */
@@ -83,8 +84,10 @@ export const transformers = (x: ValueCtx): Footprint[] => { const c = x.limits; 
 export const RF_NAME = /(^|[^A-Z])RF|RF(IN|OUT|IO|[OINP])?\d?($|[^A-Z])|^ANT|ANT$|[_-]ANT|LNA|PA_?BOOST/, RF_CONTROL = /EN|SW|SEL|CTRL|CTL|VDD|VCC|VR_|GND|TCXO|DIO|VREG/
 /** HF-Umschalter: Teil des Wegs, kein Funkbaustein */
 export const RF_SWITCH = /PE4\d{3,4}|SKY13\d{3}|BGS1\d|AS1[678]\d-|RFSW|RTC66\d\d|UPG2\d{3}|MXD8\d{3}|HMC(190|349|544|849)|RF.?SWITCH|SPDT/
+/** Hängt am HF-Anschluss nur ein unbestücktes Teil, zählt er mit, sobald eine Antenne bestückt ist: Dann fehlt das Stück dazwischen */
+export const rfLive = (c: Ctx, f: Footprint, net: number) => c.on(net).some(q => q.f !== f) || c.board.footprints.some(q => q.dnp && q !== f && q.pads.some(p => p.net === net)) && c.parts.some(q => /^(ANT|AE)$/.test(prefix(q)) || isCoaxJack(q))
 /** Funkbaustein nach dem Pin: Ein HF-Anschluss führt nach außen. Module mit eingebauter Antenne haben keinen */
-export const radios = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => chipLike(c, f) && !RF_SWITCH.test(nameOf(f)) && !/^(FL|BAL)$/.test(prefix(f)) && roles(c, f).some(({ p, r }) => RF_NAME.test(r) && !RF_CONTROL.test(r) && !c.gnd(p.net) && c.v(p.net) === undefined && c.on(p.net).some(q => q.f !== f))) }
+export const radios = (x: ValueCtx): Footprint[] => { const c = x.limits; return c.parts.filter(f => chipLike(c, f) && !RF_SWITCH.test(nameOf(f)) && !/^(FL|BAL)$/.test(prefix(f)) && roles(c, f).some(({ p, r }) => RF_NAME.test(r) && !RF_CONTROL.test(r) && !c.gnd(p.net) && c.v(p.net) === undefined && rfLive(c, f, p.net))) }
 
 // ---------------------------------------------------------------- Isolator: zwei Massen am Baustein, zwei Versorgungen mit Nummer, oder LED und Transistor
 export const isOpto = (c: Ctx, f: Footprint) => { const r = roles(c, f).map(q => q.r); return pins(f).length <= 6 && [/^(A|AN|ANODE)$/, /^(K|CATHODE)$/, /^(C|COLLECTOR)$/, /^(E|EMITTER)$/].every(q => r.some(v => q.test(v))) }

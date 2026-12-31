@@ -105,6 +105,9 @@ export function shuntWatts(f: Pick<Footprint, 'props'>): { w: number; src: strin
 const PAIRS: [RegExp, number, [string, string][]][] = [
   [/(?<![A-Z0-9])LM(?:[123]39|2901)(?!\d)/, 14, [['5', '4'], ['7', '6'], ['9', '8'], ['11', '10']]], [/(?<![A-Z0-9])(?:LM(?:[123]93|2903)|TLV?(?:2903|393)|TL331)(?!\d)/, 8, [['3', '2'], ['5', '6']]], [/(?<![A-Z0-9])LM[123]11(?!\d)/, 8, [['2', '3']]]
 ]
+/** Ausgangspin zum Eingang + (LM339: 2, 1, 14, 13; LM393: 1, 7; LM311: 7) */
+const OUTS: [RegExp, Record<string, string>][] = [[PAIRS[0][0], { 5: '2', 7: '1', 9: '14', 11: '13' }], [PAIRS[1][0], { 3: '1', 5: '7' }], [PAIRS[2][0], { 2: '7' }]]
+export const compareOut = (text: string, plus: string): string | undefined => OUTS.find(([re]) => re.test(text))?.[1][plus]
 export function comparePins(text: string, nums: string[]): [string, string][] { const w = PAIRS.find(([re]) => re.test(text)); return w && nums.filter(n => /^\d+$/.test(n)).length === w[1] ? w[2] : [] }
 /** Referenzausgänge der Controller (V): kleinster, üblicher, größter Wert */
 interface RefRow { re: RegExp; pin: RegExp; v: [number, number, number]; src: string }

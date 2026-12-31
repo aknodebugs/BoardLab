@@ -25,6 +25,22 @@ export const OSC: OscRow[] = [
   { re: /STM32H74[23]/, kind: 'krit', gm: [1.5e-3], src: st('DS12110 Rev 11', '„4-48 MHz HSE oscillator characteristics", Gmcritmax') }, { re: /STM32H74[23]/, slow: true, kind: 'krit', gm: LSE4, by: 'LSEDRV', src: st('DS12110 Rev 11', '„Low-speed external user clock characteristics", Gmcritmax') },
   { re: /STM32L432/, slow: true, kind: 'krit', gm: LSE4, by: 'LSEDRV', src: st('DS11451 Rev 4', '„LSE oscillator characteristics", Gmcritmax') }
 ]
+/** Anschlüsse und Frequenzbereich des schnellen und des langsamen Oszillators. hz: zulässige Quarzfrequenz (Hz); der Uhrenquarz hat überall 32,768 kHz */
+export interface OscPins { re: RegExp; fast: string[]; slow: string[]; hz: [number, number]; src: string }
+const LSE_PINS = ['PC14', 'PC15']
+export const OSC_PINS: OscPins[] = [
+  { re: /STM32G431/, fast: ['PF0', 'PF1'], slow: LSE_PINS, hz: [4e6, 48e6], src: st('DS12589 Rev 6', 'S. 45 und 100') }, { re: /STM32G031/, fast: ['PF0', 'PF1'], slow: LSE_PINS, hz: [4e6, 48e6], src: st('DS12992 Rev 4', 'S. 34, 36 und 61') },
+  { re: /STM32F103.[8B]/, fast: ['PD0', 'PD1'], slow: LSE_PINS, hz: [4e6, 16e6], src: st('DS5319 Rev 20', 'S. 26, 28 und 52') }, { re: /STM32F030/, fast: ['PF0', 'PF1'], slow: LSE_PINS, hz: [4e6, 32e6], src: st('DS9773 Rev 5', 'S. 25, 28 und 53') },
+  { re: /STM32F411/, fast: ['PH0', 'PH1'], slow: LSE_PINS, hz: [4e6, 26e6], src: st('DS10314 Rev 8', 'S. 35, 40 und 87') }, { re: /STM32F40[57]/, fast: ['PH0', 'PH1'], slow: LSE_PINS, hz: [4e6, 26e6], src: st('DS8626 Rev 12', 'S. 52 und 105') },
+  { re: /STM32H74[23]/, fast: ['PH0', 'PH1'], slow: LSE_PINS, hz: [4e6, 48e6], src: st('DS12110 Rev 11', 'S. 55, 66 und 125') }, { re: /STM32L432/, fast: [], slow: LSE_PINS, hz: [4e6, 48e6], src: st('DS11451 Rev 4', 'S. 51') },
+  { re: /RP2040/, fast: ['XIN', 'XOUT'], slow: [], hz: [1e6, 15e6], src: gelesen('Raspberry Pi RP2040 Datasheet', 'S. 211, „Crystal Oscillator (XOSC)"', '2026-12-31') }
+]
+/** Zu welchem Oszillator ein Anschluss gehört: aus der Tabelle des Bausteins, sonst aus seinem Namen; 'none' = an diesem Anschluss sitzt sicher keiner */
+export function oscPin(row: OscPins | undefined, pin: string): 'fast' | 'slow' | 'none' | undefined {
+  const r = pin.toUpperCase(), l = r.split(/[^A-Z0-9]+/), port = l.find(t => /^P[A-K]\d{1,2}$/.test(t))
+  if (row) { if (l.some(t => row.fast.includes(t))) return 'fast'; if (l.some(t => row.slow.includes(t))) return 'slow'; if (port) return 'none' }
+  return /OSC_?32|XTAL_?32|X32|32K|TOSC|^XL[12]$|^LSE/.test(r) ? 'slow' : /OSC_?(IN|OUT)|XTAL|^X(IN|OUT|I|O|C1|C2)$|HSE/.test(r) ? 'fast' : undefined
+}
 /** Bausteine, die die Lastkapazität selbst mitbringen und einstellen */
 export const OWN_LOAD = /STM32W[BL]|NRF53|EFR32|CC13|CC26|ESP32|SI535|DS3231|PCF85[26]3/
 

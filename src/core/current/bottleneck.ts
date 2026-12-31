@@ -10,7 +10,7 @@ import { shuntWatts } from '../parts/stageParts'
 import { ohmOf } from '../parts/resolve'
 import { coilOf } from '../export/partNumber'
 import { ipc2221Current } from '../checks'
-import { isInner } from '../edit/layers'
+import { INNER_CU, isInner, OUTER_CU } from '../edit/layers'
 import { isFet, prefix } from '../review/derating'
 import { judged } from '../review/outcome'
 import { copperNets, LOADED } from '../review/subjects'
@@ -44,6 +44,16 @@ const BIG_PAD = 3
 /** Wärmster Abschnitt des Wegs. w: seine wirksame Breite (mm), at: Lage, r: Widerstand (Ω) der Abschnitte, die ähnlich eng sind, carry: Strom (A) für NECK_DT, via: Strom, den die am stärksten belastete Durchkontaktierung zulässt */
 interface Neck { w: number; at: Vec2; r: number; layer: string; carry: number; via?: number }
 const riseOf = (n: Neck, i: number) => NECK_DT * (i / n.carry) ** IPC_EXP
+/** Wärmeübergang beider Seiten der Platine zusammen (W/(mm²·K)): 20 W/m²K, Richtwert. Daraus folgt, wie weit eine warme Stelle ihre Umgebung im Kupfer mitheizt */
+const COOL = 20e-6
+/** Zwei Hälften, die abwechselnd leiten, heizen dasselbe Kupfer. Führt jede für sich den Strom i, gilt höchstens die Summe, mit dem Abstand der Engstellen abklingend */
+const riseBoth = (a: Neck, b: Neck, i: number, cu: number) => riseOf(a, i) + riseOf(b, i) * Math.exp(-Math.hypot(a.at.x - b.at.x, a.at.y - b.at.y) / Math.sqrt(KAPPA * cu / COOL))
+/** Kupferdicke der Lagen, auf denen dieses Netz liegt, und woher sie stammt */
+function copperNote(board: Board, net: number): string {
+  const um = (l: string) => `${de(foil(board, l) * 1e3, 1)} µm`, used = board.copperLayers.filter(l => board.zones.some(z => z.net === net && z.layer === l && z.polys.length) || board.tracks.some(t => t.net === net && t.layer === l)), by = new Map<string, string[]>(); for (const l of used) (by.get(um(l)) ?? by.set(um(l), []).get(um(l))!).push(l)
+  const plain = used.every(l => Math.abs(foil(board, l) - (isInner(l) ? INNER_CU : OUTER_CU)) < 1e-3), from = board.stackup ? 'laut Lagenaufbau der Platine' : plain ? 'übliche Dicke, ein eigener Lagenaufbau ist nicht eingetragen' : 'in der Platine eingetragen'
+  return `${[...by].map(([t, l]) => `${t} auf ${l.join(' und ')}`).join(', ')} (${from})`
+}
 /** Ein Abschnitt: Querschnitt (mm²), Länge (mm), Anteil des Gesamtstroms */
 export interface Piece { area: number; len: number; share: number; outer: boolean }
 /** Erwärmung (K) je Abschnitt bei 1 A Gesamtstrom: Heizung, Kühlung über die Oberfläche (bei NECK_DT aus der IPC-2221) und Wärmeleitung zu den Nachbarn; die Enden sind nicht gekühlt */
@@ -99,7 +109,7 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
     return (/^L$/.test(prefix(f)) ? coilOf(mpnOf(f.props))?.amps : undefined) ?? catalogLimits(f)?.amps
   }
   const door = (f: Footprint) => /^(J|P|CN|X[A-Z]?|BT|TB)$/.test(prefix(f))
-  interface Row { net: number; ends: End[]; /** parallele Teile gleicher Art speisen gemeinsam ein, sie versorgen sich nicht gegenseitig */ src: End[]; loads: End[]; neck: Neck; carry: number; amps?: number; /** voller Nennstrom des schwächeren Endes */ full?: number; from?: string; sign: string; fill: boolean; /** Leistungsteile, die in der Rechnung fehlen */ minor: Footprint[]; /** Fläche oder eingetragener Strom: Hier wird eine Antwort erwartet */ must: boolean; /** die ungünstigste Gruppe: zwischen ihr und der Gegenseite liegt der Engpass */ near: { a: End[]; b: End[] } }
+  interface Row { net: number; ends: End[]; /** parallele Teile gleicher Art speisen gemeinsam ein, sie versorgen sich nicht gegenseitig */ src: End[]; loads: End[]; neck: Neck; carry: number; amps?: number; /** voller Nennstrom des schwächeren Endes */ full?: number; from?: string; sign: string; fill: boolean; /** Leistungsteile, die in der Rechnung fehlen */ minor: Footprint[]; /** Fläche oder eingetragener Strom: Hier wird eine Antwort erwartet */ must: boolean; /** die ungünstigste Gruppe: zwischen ihr und der Gegenseite liegt der Engpass */ near: { a: End[]; b: End[] }; /** abwechselnd leitende Hälften: Erwärmung (K) beim Strom i, wenn jede ihn für sich führt */ both?: (i: number) => number }
   /** Transistoren gleicher Art, die nicht an denselben Netzen hängen, leiten abwechselnd (Brücke, Gegentakt): Jede Gruppe muss den ganzen Strom allein führen */
   const turns = (l: End[]): End[][] => { const by = new Map<string, End[]>(), rest = l.filter(e => !isFet(c, e.f)); for (const e of l) if (!rest.includes(e)) { const k = `${e.f.value}|${[...new Set(e.f.pads.filter(p => !/^G\d?$|GATE/i.test(p.pin ?? '')).map(p => p.net))].sort((a, b) => a - b).join()}`; (by.get(k) ?? by.set(k, []).get(k)!).push(e) }
     return by.size < 2 ? [l] : [...by.values()].map(g => [...g, ...rest]) }
@@ -125,7 +135,10 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
   for (const q of cand) {
     const peers = cand.filter(o => o !== q && o.sign === q.sign); if (!q.fill && !peers.some(o => o.fill) && !q.must) continue
     const ways = turns(q.src).flatMap(a => turns(q.loads).map(b => ({ a, b, neck: neckOf(board, q.net, a, b) }))), bad = ways.some(w => !w.neck || !(w.neck.r > 0)), low = ways.reduce((s, w) => Math.min(w.neck?.carry ?? 0, w.neck?.via ?? Infinity) < Math.min(s.neck?.carry ?? 0, s.neck?.via ?? Infinity) ? w : s)
-    if (!bad && low.neck) rows.push({ ...q, near: low, neck: low.neck, carry: low.neck.carry }); else lost.push(q)
+    if (bad || !low.neck) { lost.push(q); continue }
+    // Zu jeder Hälfte ihr ungünstigster Weg; die Seite mit den abwechselnd leitenden Teilen gibt die Hälften vor
+    const side = turns(q.src).length > 1 ? 'a' : 'b', key = (w: (typeof ways)[number]) => w[side].map(e => e.f.ref).join(), other = ways.filter(w => key(w) !== key(low) && w.neck).sort((p, o) => p.neck!.carry - o.neck!.carry)[0]?.neck, main = low.neck
+    rows.push({ ...q, near: low, neck: main, carry: main.carry, ...(other ? { both: (i: number) => riseBoth(main, other, i, foil(board, main.layer)) } : {}) })
   }
   let narrow: Set<string> | undefined
   const most = (q: Row) => Math.min(q.carry, q.neck.via ?? Infinity)
@@ -135,13 +148,13 @@ export const bottleneck = judged([{ what, rules: [], of: copperNets }], x => {
       if (q.amps === undefined) { blank.push(q); continue }
       // Wie sich der Strom auf mehrere Abnehmer verteilt, sagt die Platine nicht: Sicher ist es erst, wenn jeder allein alles führen dürfte
       const need = q.full ?? q.amps, single = q.ends.length < 3 || q.carry < need ? q.carry : Math.min(q.carry, ...q.src.flatMap(a => q.loads.map(b => neckOf(board, q.net, [a], [b])?.carry ?? 0))), s = { ref: q.ends[0].f.ref, id: idOf(q.net) }, n = c.name(q.net)
-      prove(s, [[q.carry >= need, `${n} trägt etwa ${amp(q.carry)}, ${q.from}`], [!q.neck.via || q.neck.via >= need, `Durchkontaktierungen in ${n} tragen zusammen nur etwa ${amp(q.neck.via ?? 0)}, ${q.from}`], [single >= need, `${n} trägt bei gleicher Verteilung ${amp(q.carry)}, führt ein Teil allein den ganzen Strom nur ${amp(single)}; ${q.from}`], [!q.minor.length, `Anteil von ${names(q.minor.slice(0, 3))} am Strom in ${n} nicht bekannt`]]); continue
+      prove(s, [[q.carry >= need, `${n} trägt etwa ${amp(q.carry)}, ${q.from}`], [!q.neck.via || q.neck.via >= need, `Durchkontaktierungen in ${n} tragen zusammen nur etwa ${amp(q.neck.via ?? 0)}, ${q.from}`], [single >= need, `${n} trägt bei gleicher Verteilung ${amp(q.carry)}, führt ein Teil allein den ganzen Strom nur ${amp(single)}; ${q.from}`], [!q.both || q.both(need) <= NECK_DT, `${n} trägt ${amp(q.carry)} je Hälfte; führen beide abwechselnd leitenden Hälften je ${amp(need)}, heizen sie dieselbe Fläche zusammen um bis zu ${de(q.both?.(need) ?? 0, 0)} K`], [!q.minor.length, `Anteil von ${names(q.minor.slice(0, 3))} am Strom in ${n} nicht bekannt`]]); continue
     }
     // Reine Leiterbahn, die schon die Breitenprüfung am selben Strom meldet: ein Befund genügt
     if (!q.fill && !odd && (narrow ??= new Set(trackLoads(board).filter(n => n.level === 'weak').map(n => n.name))).has(c.name(q.net))) { hit(idOf(q.net)); continue }
     const between = `${names(q.near.a.slice(0, 4).map(e => e.f))} und ${names(q.near.b.slice(0, 4).map(e => e.f))}`, same = odd && twin ? ` Das gleich bestückte Netz ${c.name(twin.net)} hat an seiner engsten Stelle ${de(twin.neck.w, 1)} mm.` : '', rise = riseOf(q.neck, q.amps ?? 0)
     if (q.amps === undefined) blank.push(q); else hit(idOf(q.net))
-    add(weak ? 'warn' : 'info', 'bottleneck', `${c.name(q.net)}: zwischen ${between} nur ${wide(q.neck)} Kupfer, trägt etwa ${amp(q.carry)}`, `${q.fill ? 'Beide Seiten sitzen in Kupferflächen, dazwischen' : 'Dazwischen'} liegt bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)} ein Engpass mit wirksam ${wide(q.neck)} Breite und ${de(q.neck.r * 1e3, 2)} mΩ. Mehr als ${amp(q.carry)} machen ihn über ${NECK_DT} K wärmer als seine Umgebung.${weak ? ` Zum Vergleich: ${q.from}${rise < 500 ? `; bei ${amp(q.amps!)} wären es rund ${de(rise, 0)} K` : `; bei ${amp(q.amps!)} brennt er durch`}.` : ''}${same} Fläche dort verbreitern oder mit Durchkontaktierungen auf einer zweiten Lage überbrücken.`, `Stromfeld im Kupfer der Platine gerechnet, Weg in Abschnitte geteilt; Kühlung über die Oberfläche nach IPC-2221, dazu Wärmeleitung zu den Nachbarabschnitten; ${NECK_DT} K Richtwert${q.from && weak && !given.has(q.net) ? `; Nennstrom des schwächeren Endes, davon ${100 * SHARE} %` : ''}`, [...new Set([...q.near.a.slice(0, 3), ...q.near.b.slice(0, 3)].map(e => e.f.ref))], q.neck.at)
+    add(weak ? 'warn' : 'info', 'bottleneck', `${c.name(q.net)}: zwischen ${between} nur ${wide(q.neck)} Kupfer, trägt etwa ${amp(q.carry)}`, `${q.fill ? 'Beide Seiten sitzen in Kupferflächen, dazwischen' : 'Dazwischen'} liegt bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)} ein Engpass mit wirksam ${wide(q.neck)} Breite und ${de(q.neck.r * 1e3, 2)} mΩ. Mehr als ${amp(q.carry)} machen ihn über ${NECK_DT} K wärmer als seine Umgebung.${weak ? ` Zum Vergleich: ${q.from}${rise < 500 ? `; bei ${amp(q.amps!)} wären es rund ${de(rise, 0)} K` : `; bei ${amp(q.amps!)} brennt er durch`}${q.both && rise < 500 && q.both(q.amps!) > 1.1 * rise ? `. Dabei ist nur eine der beiden abwechselnd leitenden Hälften gerechnet: Führt jede für sich ${amp(q.amps!)}, heizen sie dieselbe Fläche zusammen um bis zu ${de(q.both(q.amps!), 0)} K` : ''}.` : ''}${same} Gerechnet mit ${copperNote(board, q.net)}; wird dickeres Kupfer bestellt, gehört es in den Lagenaufbau. Fläche dort verbreitern oder mit Durchkontaktierungen auf einer zweiten Lage überbrücken.`, `Stromfeld im Kupfer der Platine gerechnet, Weg in Abschnitte geteilt; Kühlung über die Oberfläche nach IPC-2221, dazu Wärmeleitung zu den Nachbarabschnitten; ${NECK_DT} K Richtwert${q.from && weak && !given.has(q.net) ? `; Nennstrom des schwächeren Endes, davon ${100 * SHARE} %` : ''}${weak && q.both ? '; zweite Hälfte: Summe beider Erwärmungen als obere Grenze, Wärmeübergang 20 W/m²K (Richtwert)' : ''}`, [...new Set([...q.near.a.slice(0, 3), ...q.near.b.slice(0, 3)].map(e => e.f.ref))], q.neck.at)
   }
   // Gerechnet, aber ohne Vergleich: Der Nutzer kennt den Strom, die Platine nennt ihn nicht
   if (blank.length) { const l = blank.sort((p, q) => most(p) - most(q)), why = `Strom nicht bekannt: ${l.slice(0, NAMED).map(q => `${c.name(q.net)} trägt etwa ${amp(most(q))} (${q.neck.via && q.neck.via < q.carry ? 'Durchkontaktierungen' : `${wide(q.neck)} bei x ${de(q.neck.at.x, 1)}, y ${de(q.neck.at.y, 1)}`})`).join(', ')}${l.length > NAMED ? `, ${l.length - NAMED} weitere Netze ab ${amp(most(l[NAMED]))}` : ''}`; for (const q of l) for (const e of q.ends.slice(0, 2)) say(q.net, e.f.ref, why) }

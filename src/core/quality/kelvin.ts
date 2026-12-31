@@ -7,7 +7,7 @@ import { analyzeCopper } from '../edit/copper'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { prefix } from '../review/derating'
 import { judged } from '../review/outcome'
-import { isShunt, MINUS, PLUS, THROUGH } from '../review/shunts'
+import { fourPole, isShunt, MINUS, PLUS, THROUGH } from '../review/shunts'
 import { tapped } from '../review/subjects'
 import { de, tools, type ValueCtx } from '../review/valueRules'
 
@@ -72,7 +72,7 @@ export const kelvin = judged([{ what, rules: ['kelvin'], of: tapped }], x => {
     }
     if (!bad) prove(f.ref, [[!single, `${all[hot][0].ic.value} misst gegen seine eigene Masse, der Weg zurück über das Massekupfer ist nicht gerechnet`]])
   }
-  for (const f of tapped(x)) if (!shunt(f)) open.push({ what, why: `${de(ohmOf(f) ?? 0, 2)} Ω an ${c.name(c.nets(f).find(n => !c.gnd(n))!)}, aber kein Messeingang erkannt`, ref: f.ref })
+  for (const f of tapped(x)) if (!shunt(f)) open.push({ what, why: fourPole(c, f) ? 'vierpoliger Messwiderstand: Messanschlüsse getrennt vorhanden, ihr Weg zum Messeingang ist nicht verfolgt' : `${de(ohmOf(f) ?? 0, 2)} Ω an ${c.name(c.nets(f).find(n => !c.gnd(n))!)}, aber kein Messeingang erkannt`, ref: f.ref })
   return
 
   /** Widerstand (Ω) des Laststromkupfers zwischen dem Pad des Messwiderstands und dem Abgriff */

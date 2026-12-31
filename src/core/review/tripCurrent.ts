@@ -4,13 +4,14 @@ import { isPin, type Footprint } from '../model'
 import { catalogLimits } from '../parts/catalog'
 import { coilOf } from '../export/partNumber'
 import { mpnOf } from '../export/jlc'
+import { overBridges } from './merged'
 import { judged } from './outcome'
-import { FILTER_MAX, isShunt, sensing } from './shunts'
+import { FILTER_MAX, fourPole, isShunt, sensing } from './shunts'
 import { lowOhms } from './subjects'
 import { switchesOf } from './switches'
 import { ohmOf } from '../parts/resolve'
 import { isRead, UNREAD } from '../parts/origin'
-import { comparePins, LIMIT_PIN, refOut, senseGain, shuntWatts } from '../parts/stageParts'
+import { compareOut, comparePins, LIMIT_PIN, refOut, senseGain, shuntWatts } from '../parts/stageParts'
 import { prefix, show } from './derating'
 import { de, tools, type ValueCtx } from './valueRules'
 
@@ -22,7 +23,7 @@ const SAT_SPREAD = 1.2
 const mohm = (o: number) => `${de(o * 1e3, 2)} mΩ`
 
 const what = 'Stromgrenze aus dem Messwiderstand'
-export const tripCurrent = judged([{ what, rules: ['trip-current'], of: lowOhms }], x => {
+export const tripCurrent = overBridges(judged([{ what, rules: ['trip-current'], of: lowOhms }], x => {
   const { limits: c, add, open, prove } = x, { text, role, isR, isC, at, resAt, names } = tools(c)
   const shunt = (f: Footprint) => isShunt(c, f), seen = new Set<string>()
   /** Bausteine, deren Schwelle oder Referenz nur aus Erfahrung stammt: Damit darf gewarnt, aber nichts bestätigt werden */
@@ -41,30 +42,36 @@ export const tripCurrent = judged([{ what, rules: ['trip-current'], of: lowOhms 
     return [...direct, ...via]
   }
   /** Spannung, auf die ein Komparatoreingang an diesem Netz verglichen wird, auch hinter einem Filter */
-  const compare = (n: number): { f: Footprint; vref: number | undefined; ref: number; k: number }[] => [{ n, k: 1 }, ...resAt(n).filter(r => !c.gnd(r.to) && (r.ohm ?? 1e9) <= FILTER_MAX && at(r.to).every(f => f === r.f || isC(f) || c.isIC(f) || /^TP$/.test(prefix(f)))).map(r => ({ n: r.to, k: 1 }))].flatMap(({ n: m, k }) =>
-    at(m).filter(c.isIC).flatMap(f => comparePins(text(f), f.pads.filter(isPin).map(p => p.num)).flatMap(pair => { const [a, b] = pair.map(q => f.pads.find(p => p.num === q)?.net ?? 0), ref = a === m ? b : b === m ? a : 0; return ref ? [{ f, vref: level(ref), ref, k }] : [] })))
+  const compare = (n: number): { f: Footprint; vref: number | undefined; ref: number; k: number; out?: string }[] => [{ n, k: 1 }, ...resAt(n).filter(r => !c.gnd(r.to) && (r.ohm ?? 1e9) <= FILTER_MAX && at(r.to).every(f => f === r.f || isC(f) || c.isIC(f) || /^TP$/.test(prefix(f)))).map(r => ({ n: r.to, k: 1 }))].flatMap(({ n: m, k }) =>
+    at(m).filter(c.isIC).flatMap(f => comparePins(text(f), f.pads.filter(isPin).map(p => p.num)).flatMap(pair => { const [a, b] = pair.map(q => f.pads.find(p => p.num === q)?.net ?? 0), ref = a === m ? b : b === m ? a : 0; return ref ? [{ f, vref: level(ref), ref, k, out: compareOut(text(f), pair[0]) }] : [] })))
 
   for (const f0 of c.parts) {
     if (!shunt(f0) || seen.has(f0.ref)) continue
     const [a, b] = c.nets(f0), group = at(a).filter(q => shunt(q) && c.nets(q).includes(b)); group.forEach(q => seen.add(q.ref))
     guess.clear(); const n = c.gnd(a) ? b : c.gnd(b) ? a : undefined; if (n === undefined) { group.forEach(q => open.push({ what, why: 'Messwiderstand in der Zuleitung, Schwelle nicht gerechnet', ref: q.ref })); continue }
-    const r = 1 / group.reduce((s, q) => s + 1 / ohmOf(q)!, 0), trips: { v: [number, number, number]; gain: number; duty?: number; by: Footprint; way: string; src: string; refs: string[] }[] = []
+    const r = 1 / group.reduce((s, q) => s + 1 / ohmOf(q)!, 0), trips: { v: [number, number, number]; gain: number; duty?: number; by: Footprint; way: string; src: string; refs: string[]; /** Ausgangspin des Komparators */ out?: string; dead?: boolean }[] = []
     for (const t of taps(n, group)) {
       const tt = text(t.f), rl = role(t.f, t.pad), pin = LIMIT_PIN.find(q => q.re.test(tt) && q.pin.test(rl.replace(/[\s_]/g, '')))
       if (t.tangled && (pin || sensing(c, t.f, rl, t.pad.num))) { group.forEach(q => open.push({ what, why: `Beschaltung am Messeingang von ${t.f.ref} nicht aufgelöst (${t.tangled})`, ref: q.ref })); continue }
       if (pin) { if (!isRead(pin.src)) guess.add(t.f.value); trips.push({ duty: pin.duty?.(tt), v: pin.v, gain: t.k, by: t.f, way: `${t.f.ref} (${t.f.value}) schaltet an ${rl} bei ${show(pin.v[1], 'V')} ab`, src: pin.src, refs: [t.f.ref] }); continue }
       const cmp = compare(t.net).filter(q => q.f === t.f)
-      for (const q of cmp) { if (q.vref === undefined || q.vref <= 0) open.push({ what, why: `Vergleichsspannung an ${c.name(q.ref)} nicht bekannt`, ref: f0.ref }); else if (t.shift > SHIFT * q.vref) open.push({ what, why: `Hysterese an ${q.f.ref} verschiebt die Schwelle um bis zu ${show(t.shift, 'V')}`, ref: f0.ref }); else trips.push({ v: [q.vref * 0.98, q.vref, q.vref * 1.02], gain: t.k, by: q.f, way: `${q.f.ref} vergleicht mit ${show(q.vref, 'V')} an ${c.name(q.ref)}`, src: 'Strom = Vergleichsspannung / Messwiderstand', refs: [q.f.ref] }) }
+      for (const q of cmp) { if (q.vref === undefined || q.vref <= 0) open.push({ what, why: `Vergleichsspannung an ${c.name(q.ref)} nicht bekannt`, ref: f0.ref }); else if (t.shift > SHIFT * q.vref) open.push({ what, why: `Hysterese an ${q.f.ref} verschiebt die Schwelle um bis zu ${show(t.shift, 'V')}`, ref: f0.ref }); else trips.push({ v: [q.vref * 0.98, q.vref, q.vref * 1.02], gain: t.k, by: q.f, way: `${q.f.ref} vergleicht mit ${show(q.vref, 'V')} an ${c.name(q.ref)}`, src: 'Strom = Vergleichsspannung / Messwiderstand', refs: [q.f.ref], out: q.out }) }
       if (cmp.length || !/^(IN\+|\+IN|INP|IN_?P|VIN\+|RS\+|SP|CSP|SENSE\+)\d?$/.test(rl.replace(/\s/g, ''))) continue
       const g = senseGain(tt); if (!g) continue
       const out = t.f.pads.find(p => p.net && /^(V?OUT\d?)$/.test(role(t.f, p)))?.net, rf = t.f.pads.find(p => p.net && /^V?REF\d?$/.test(role(t.f, p)))?.net, v0 = rf === undefined ? 0 : level(rf); if (!out) continue
       for (const q of compare(out)) {
         if (q.vref === undefined || v0 === undefined) { open.push({ what, why: q.vref === undefined ? `Vergleichsspannung an ${c.name(q.ref)} nicht bekannt` : `Bezugsspannung von ${t.f.ref} nicht bekannt`, ref: f0.ref }); continue }
         const v = q.vref - v0; if (v <= 0) continue
-        trips.push({ v: [v * 0.96, v, v * 1.04], gain: g.gain * t.k, by: q.f, way: `${t.f.ref} (${t.f.value}) verstärkt ${g.gain}-fach, ${q.f.ref} vergleicht mit ${show(q.vref, 'V')} an ${c.name(q.ref)}`, src: `${g.src}; Strom = Vergleichsspannung / (Verstärkung · Messwiderstand)`, refs: [t.f.ref, q.f.ref] })
+        trips.push({ v: [v * 0.96, v, v * 1.04], gain: g.gain * t.k, by: q.f, way: `${t.f.ref} (${t.f.value}) verstärkt ${g.gain}-fach, ${q.f.ref} vergleicht mit ${show(q.vref, 'V')} an ${c.name(q.ref)}`, src: `${g.src}; Strom = Vergleichsspannung / (Verstärkung · Messwiderstand)`, refs: [t.f.ref, q.f.ref], out: q.out })
       }
     }
-    const t = trips.sort((p, q) => p.v[1] / p.gain - q.v[1] / q.gain)[0]
+    // Ein Komparator, dessen Ausgang nirgends hinführt, schaltet nichts ab
+    for (const q of trips) if (q.out !== undefined) {
+      const o = q.by.pads.find(p => p.num === q.out), rest = o?.net ? at(o.net).filter(f => f !== q.by && !/^(TP|H|MH)$/.test(prefix(f))) : [], live = rest.filter(f => !isC(f) && !(isR(f) && c.far(f, o!.net).every(m => c.gnd(m) || c.on(m).some(e => e.f === q.by) || (c.v(m) ?? 0) > 0 || c.on(m).every(e => e.f === f))) && !/^(D|LED|LD)$/.test(prefix(f)))
+      if (!live.length) { add('warn', 'trip-current', `${q.by.ref}: Ausgang des Überstrom-Komparators ${rest.length ? 'führt nur an einen Widerstand' : 'ist nicht angeschlossen'}, bei Überstrom schaltet nichts ab`, `${q.way}. An Pin ${q.out} hängt ${rest.length ? `nur ${names(rest)}` : 'kein weiteres Bauteil'}: Weder ein Treiber noch ein Controller erfährt vom Überstrom. Den Ausgang an die Freigabe des Treibers oder an einen Eingang des Controllers legen.`, 'Netzliste; Anschlussbelegung des Komparators', [q.by.ref, ...group.map(g => g.ref)], q.by.at); q.dead = true }
+    }
+    if (trips.length && trips.every(q => q.dead)) { group.forEach(q => open.push({ what, why: 'der Komparator hinter dem Messwiderstand hat keine Wirkung', ref: q.ref })); continue }
+    const t = trips.filter(q => !q.dead).sort((p, q) => p.v[1] / p.gain - q.v[1] / q.gain)[0]
     // Ein Messwiderstand ohne gefundene Schwelle ist nicht „in Ordnung": Die Grenze kann im Baustein, in der Firmware oder nirgends stehen
     if (!t) { if (open.some(o => o.what === what && group.some(q => q.ref === o.ref))) { group.forEach(q => { if (!open.some(o => o.ref === q.ref)) open.push({ what, why: open.find(o => group.some(g => g.ref === o.ref))!.why, ref: q.ref }) }); continue } const ic = taps(n, group).find(q => sensing(c, q.f, role(q.f, q.pad), q.pad.num))?.f ?? taps(n, group)[0]?.f; group.forEach(q => open.push({ what, why: ic ? `Schwelle hinter ${ic.value} nicht hinterlegt: fest im Baustein, einstellbar oder in der Firmware` : 'kein Messeingang an diesem Widerstand gefunden', ref: q.ref })); continue }
     const [lo, typ, hi] = t.v.map(v => v / t.gain / r), say = `${names(group)} (zusammen ${mohm(r)}) in ${c.name(n)}: ${t.way}. Das sind ${show(typ, 'A')}${t.duty ? ' Scheitelwert' : ''}, mit Toleranz ${show(lo, 'A')} bis ${show(hi, 'A')}.`, refs = [...group.map(q => q.ref), ...t.refs]
@@ -89,8 +96,8 @@ export const tripCurrent = judged([{ what, rules: ['trip-current'], of: lowOhms 
     }
     const want = c.amps(n); if (want && want > lo) add('warn', 'trip-current', `${t.by.ref}: schaltet schon bei ${show(lo, 'A')} ab, ${c.name(n)} führt ${show(want, 'A')}`, `${say} Eingetragen sind ${show(want, 'A')} an ${c.name(n)}: Der Schutz löst im Betrieb aus.`, src[0], refs, f0.at)
   }
-  for (const f of lowOhms(x)) if (!shunt(f)) open.push({ what, why: `${show(ohmOf(f) ?? 0, 'Ω')}, aber kein Messeingang erkannt; ob es ein Messwiderstand ist, steht nicht fest`, ref: f.ref })
-})
+  for (const f of lowOhms(x)) if (!shunt(f)) open.push({ what, why: fourPole(c, f) ? 'vierpoliger Messwiderstand, Schwelle nicht gerechnet' : `${show(ohmOf(f) ?? 0, 'Ω')}, aber kein Messeingang erkannt; ob es ein Messwiderstand ist, steht nicht fest`, ref: f.ref })
+}))
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const TRIP_INFO: Record<string, [checked: string, limit: string]> = {

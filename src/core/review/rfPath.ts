@@ -13,7 +13,7 @@ import { lineGeometry } from '../stackup'
 import { pointInPoly } from '../geom'
 import { prefix } from './derating'
 import { judged, type Need } from './outcome'
-import { chipLike, radios, RF_CONTROL, RF_NAME, RF_SWITCH } from './subjects'
+import { chipLike, radios, RF_CONTROL, RF_NAME, rfLive, RF_SWITCH } from './subjects'
 import { cap, de, tools, type ValueCtx } from './valueRules'
 
 const Z0 = 50
@@ -62,7 +62,7 @@ const BRIDGE = 5
 interface Link { a: number; b: number; parts: Footprint[] }
 const what = 'HF-Weg zur Antenne', WIDTH = 'Wellenwiderstand der HF-Leitung'
 export const rfPath = judged([{ what, rules: ['rf-value'], of: radios }, { what: WIDTH, rules: ['rf-width'], of: () => [] }], x => {
-  const { limits: c, add, open, isEsd, prove } = x, board = c.board, { text, role, isC, isR, isConn, at, resAt, rail } = tools(c)
+  const { limits: c, add, open, isEsd, prove } = x, board = c.board, { text, role, isC, isR, isConn, at, resAt, rail, names } = tools(c)
   const own = c.parts.flatMap(f => { const row = chipLike(c, f) ? RADIOS.find(r => r.re.test(`${text(f)} ${f.props.Description ?? ''}`.toUpperCase())) : undefined; return row ? [{ f, row }] : [] })
   const antenna = (f: Footprint) => /^(ANT|AE|AN)$/.test(prefix(f)) || isCoaxJack(f) || isConn(f) && ANTENNA.test(`${f.value} ${f.lib} ${f.ref}`) || !c.isIC(f) && c.pk(f).kind !== 'module' && /ANTENN|CHIP.?ANT/i.test(`${f.value} ${f.lib}`), ants = c.parts.filter(antenna)
   const isL = (f: Footprint) => /^(L|FB)$/.test(prefix(f)) && c.nets(f).length === 2, henry = (f: Footprint) => partValue(f, 'H').value?.v ?? catalogHenry(f), cold = (n: number) => c.gnd(n) || rail(n) !== undefined
@@ -79,9 +79,9 @@ export const rfPath = judged([{ what, rules: ['rf-value'], of: radios }, { what:
     }
   }
   for (const { f, row } of own) {
-    const live = (re?: RegExp) => re ? [...new Set(f.pads.filter(p => p.net && isPin(p) && re.test(role(f, p)) && at(p.net).some(g => g !== f)).map(p => p.net))] : [], ends = [...live(row.tx), ...(row.rx50 ? live(row.rx) : [])]; 
+    const live = (re?: RegExp) => re ? [...new Set(f.pads.filter(p => p.net && isPin(p) && re.test(role(f, p)) && rfLive(c, f, p.net)).map(p => p.net))] : [], ends = [...live(row.tx), ...(row.rx50 ? live(row.rx) : [])]; 
     const gaps: string[] = [], thin: string[] = [], from50 = radioFrom(`${text(f)} ${f.props.Description ?? ''}`.toUpperCase()), src = `Blindwiderstand 2πfL bzw. 1/(2πfC) gegen 50 Ω; ${from50}`
-    if (!ends.length) { if (live(row.rx).length || f.pads.some(p => p.net && isPin(p) && !c.gnd(p.net) && RF_NAME.test(role(f, p)) && !RF_CONTROL.test(role(f, p)) && at(p.net).some(g => g !== f))) open.push({ what, why: `Sendeanschluss von ${f.value} nicht erkannt (Pinnamen)`, ref: f.ref }); continue }
+    if (!ends.length) { if (live(row.rx).length || f.pads.some(p => p.net && isPin(p) && !c.gnd(p.net) && RF_NAME.test(role(f, p)) && !RF_CONTROL.test(role(f, p)) && rfLive(c, f, p.net))) open.push({ what, why: `Sendeanschluss von ${f.value} nicht erkannt (Pinnamen)`, ref: f.ref }); continue }
     if (!ants.length) { open.push({ what, why: `keine Antenne und kein HF-Stecker an ${f.value} erkannt`, ref: f.ref }); continue }
     if (row.rx && !row.rx50 && live(row.rx).length) open.push({ what, why: 'Anpassung am Empfangseingang: Der Eingang hat keine 50 Ω, die Werte gehören gegen die Referenzschaltung gehalten', ref: f.ref })
     // Netze und Verbindungen, die das Signal führen können: Zweipole in Reihe, Umschalter, Filter
@@ -94,7 +94,12 @@ export const rfPath = judged([{ what, rules: ['rf-value'], of: radios }, { what:
       if (RF_SWITCH.test(text(g))) { const rf = g.pads.filter(q => q.net && role(g, q) && !CONTROL.test(role(g, q))), com = rf.find(q => COMMON.test(role(g, q)))?.net; if (com && rf.some(q => q.net === n)) for (const m of n === com ? rf.map(q => q.net) : [com]) join(n, m, g); else blind.add(g); continue }
       if (c.nets(g).length <= 6) { for (const m of c.far(g, n)) if (/^(FL|T|BAL|U)$/.test(prefix(g))) join(n, m, g); blind.add(g) }
     }
-    const out = new Set(ants.flatMap(a => c.nets(a)).filter(n => !c.gnd(n) && nets.includes(n))); if (!out.size) { open.push({ what, why: blind.size ? `Weg von ${f.value} hinter ${[...blind].slice(0, 2).map(g => g.ref).join(', ')} nicht verfolgt` : `Weg von ${f.value} zur Antenne nicht gefunden`, ref: f.ref }); continue }
+    const out = new Set(ants.flatMap(a => c.nets(a)).filter(n => !c.gnd(n) && nets.includes(n))); if (!out.size) {
+      // Führt der Weg nur über ein Teil, das nicht bestückt wird?
+      const bare = board.footprints.filter(g => g.dnp && /^(R|C|L|FB)$/.test(prefix(g))).flatMap(g => { const m = [...new Set(g.pads.filter(q => isPin(q) && q.net).map(q => q.net))]; return m.length === 2 && !m.some(cold) ? [{ g, m }] : [] }), got = new Set(nets), used: Footprint[] = []
+      for (let more = true; more;) { more = false; for (const e of bare) { const [a, b] = e.m; if (got.has(a) === got.has(b)) continue; const seed = got.has(a) ? b : a; used.push(e.g); more = true; const add2 = [seed]; for (const n of add2) if (!got.has(n)) { got.add(n); for (const q of at(n)) if ((isR(q) || isC(q) || isL(q)) && c.nets(q).length === 2) add2.push(...c.far(q, n).filter(k => !cold(k))) } } }
+      if (used.length && ants.some(a => c.nets(a).some(n => got.has(n)))) { add('warn', 'rf-value', `${names(used)}: nicht bestückt, der HF-Weg von ${f.ref} zur Antenne ist unterbrochen`, `${f.ref} (${f.value}) erreicht die Antenne nur über ${names(used)}. Als „nicht bestückt" eingetragen bleibt dort eine Lücke: Es kommt kein Signal an, und der Sender arbeitet ohne Last. Bestücken, oder die Antenne auf dem Weg anschließen, der bestückt wird.`, 'Netzliste und Bestückung', [...used.map(q => q.ref), f.ref], used[0].at); continue }
+      open.push({ what, why: blind.size ? `Weg von ${f.value} hinter ${[...blind].slice(0, 2).map(g => g.ref).join(', ')} nicht verfolgt` : `Weg von ${f.value} zur Antenne nicht gefunden`, ref: f.ref }); continue }
     /** erreichbar von start, ohne die Verbindung skip */
     const from = (start: Iterable<number>, skip?: Link) => { const s = new Set(start); for (const n of s) for (const l of links) if (l !== skip) { if (l.a === n) s.add(l.b); if (l.b === n) s.add(l.a) } return s }
     // Im Weg liegt, wer allein zwischen Funkbaustein und Antenne sitzt: Ohne ihn ist die Verbindung unterbrochen
@@ -105,7 +110,15 @@ export const rfPath = judged([{ what, rules: ['rf-value'], of: radios }, { what:
     const value = (g: Footprint) => { const l = henry(g), k = isC(g) ? faradOf(g) : clampFarad(g)?.farad; return isL(g) ? l !== undefined ? `${de(l * 1e9, 1)} nH` : g.value : k !== undefined ? cap(k) : g.value }
     // Mehrere Bänder möglich und nur in einem davon schlecht: Die Platine muss sagen, welches gemeint ist
     const gray = (g: Footprint[], r: { m: number; x: number }[]) => `${g.map(q => q.ref).join(' ∥ ')} (${g.map(value).join(' ∥ ')}) passt nicht in jedem Band: ${r.map(q => `${mhz(q.m)} ${ohm(q.x)}`).join(', ')}. Band angeben, z. B. „868 MHz“ im Wert der Antenne`
+    // Mehrere Reihenglieder ohne etwas dazwischen zählen zusammen: Spulen addieren sich, Spule und Kondensator heben sich auf
+    const single = inline.filter(l => l.parts.every(q => isC(q) || isL(q))), chains: { links: Link[]; parts: Footprint[]; xs: { m: number; x: number }[] }[] = []
+    const plain = (n: number) => !ends.includes(n) && !out.has(n) && at(n).every(q => /^(TP|H|MH)$/.test(prefix(q)) || single.some(l => l.parts.includes(q))) && single.filter(l => l.a === n || l.b === n).length === 2
+    for (const l of single) {
+      if (chains.some(q => q.links.includes(l))) continue; const run = [l], ns = [l.a, l.b]; for (const n of ns) if (plain(n)) for (const m of single) if (!run.includes(m) && (m.a === n || m.b === n)) { run.push(m); ns.push(m.a === n ? m.b : m.a) }
+      const xs = bands.map(m => ({ m, x: run.reduce((s, q) => { const b = suscept(q.parts, m); return s + (b ? -1 / b : NaN) }, 0) })); if (run.length > 1 && !xs.some(q => Number.isNaN(q.x))) chains.push({ links: run, parts: run.flatMap(q => q.parts), xs })
+    }
     for (const l of inline) {
+      if (chains.some(q => q.links.includes(l) && q.xs.every(v => Math.abs(v.x) <= SERIES * Z0))) continue
       const g = l.parts.filter(q => isC(q) || isL(q)); if (l.parts.every(q => RF_SWITCH.test(text(q))) || l.parts.some(q => isR(q) && (ohmOf(q) ?? 1e9) <= BRIDGE)) continue
       if (!g.length || g.length !== l.parts.length) { gaps.push(`${l.parts.filter(q => !g.includes(q)).map(q => `${q.ref} (${q.value})`).join(', ')} in Reihe im HF-Weg nicht gerechnet`); continue }
       const xs = bands.map(m => ({ m, b: suscept(g, m) })); if (xs.some(q => q.b === undefined)) { gaps.push(`Wert von ${g.map(q => q.ref).join(', ')} nicht lesbar`); continue }
@@ -113,6 +126,11 @@ export const rfPath = judged([{ what, rules: ['rf-value'], of: radios }, { what:
       if (r.some(q => q.x <= SERIES * Z0)) { if (r.some(q => q.x > SERIES * Z0)) gaps.push(gray(g, r)); continue }
       told.add(key); const loss = (z: number) => 10 * Math.log10(1 + (z / (2 * Z0)) ** 2)
       add('warn', 'rf-value', `${g.map(q => q.ref).join(' ∥ ')}: ${g.map(value).join(' ∥ ')} in Reihe im HF-Weg, bei ${r.map(q => mhz(q.m)).join(', ')} ${r.length > 1 ? 'mindestens ' : ''}${ohm(Math.min(...r.map(q => q.x)))}`, `Zwischen ${f.ref} (${f.value}) und der Antenne liegt ${g.map(q => q.ref).join(' ∥ ')} in Reihe (${c.name(l.a)} nach ${c.name(l.b)}). ${r.map(q => `Bei ${mhz(q.m)} sind das ${ohm(q.x)} im 50-Ω-Weg, für sich allein rund ${de(loss(q.x), 0)} dB Verlust`).join('. ')}. In üblichen Filtern bleibt ein Reihenglied unter ${ohm(SERIES * Z0)}. Wert gegen die Referenzschaltung prüfen; oft ist nur eine Stelle in der Teilenummer falsch.`, src, [...g.map(q => q.ref), f.ref], at2(g))
+    }
+    for (const { parts, xs } of chains) {
+      if (parts.some(q => told.has(q.ref))) continue
+      const r = xs.map(q => ({ m: q.m, x: Math.abs(q.x) })); if (r.some(q => q.x <= SERIES * Z0)) { if (r.some(q => q.x > SERIES * Z0)) gaps.push(gray(parts, r).replaceAll(' ∥ ', ' + ')); continue }
+      parts.forEach(q => told.add(q.ref)); add('warn', 'rf-value', `${parts.map(q => q.ref).join(' + ')}: ${parts.map(value).join(' + ')} in Reihe im HF-Weg, bei ${r.map(q => mhz(q.m)).join(', ')} zusammen ${ohm(Math.min(...r.map(q => q.x)))}`, `${names(parts)} liegen zwischen ${f.ref} (${f.value}) und der Antenne hintereinander, ohne ein Bauteil nach Masse dazwischen. Einzeln wäre jedes klein genug, zusammen sind es ${r.map(q => `bei ${mhz(q.m)} ${ohm(q.x)}`).join(', ')} im 50-Ω-Weg. In üblichen Filtern bleibt ein Reihenglied unter ${ohm(SERIES * Z0)}. Werte gegen die Referenzschaltung prüfen.`, src, [...parts.map(q => q.ref), f.ref], parts[0].at)
     }
     for (const n of near) {
       for (const q of at(n)) if (q !== f && isR(q) && cold(c.far(q, n)[0]) && !((ohmOf(q) ?? 0) >= 10 * Z0)) gaps.push(`${q.ref} (${q.value}) von ${c.name(n)} nach Masse nicht gerechnet`)

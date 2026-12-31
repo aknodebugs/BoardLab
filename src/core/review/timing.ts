@@ -8,6 +8,7 @@ import type { Footprint } from '../model'
 import { mosGate, mosfetModel, regRow } from '../sim/models'
 import { isFet, prefix, show, type LimitCtx } from './derating'
 import { diodeEnds } from './diodes'
+import { overBridges } from './merged'
 import { judged, type Need } from './outcome'
 import { bridgeGates, softStarts } from './subjects'
 import { legsOf, switchesOf, type Switch } from './switches'
@@ -30,7 +31,7 @@ export function gateLoad(c: LimitCtx, f: Footprint): { ceff: number; ciss: numbe
 }
 
 const what = 'Schaltzeit gegen die Totzeit der Halbbrücke', topic = 'Einschaltstrom beim Anlauf', SS_PIN = /^(N?SS|SS\/?TRK?|SS_?TR|SOFT-?_?START|CSS|TR\/?SS|SS\/TRACK)$/
-export const timing = judged([{ what, rules: ['gate-time'], of: bridgeGates }, { what: topic, rules: ['soft-start'], of: softStarts }], x => {
+export const timing = overBridges(judged([{ what, rules: ['gate-time'], of: bridgeGates }, { what: topic, rules: ['soft-start'], of: softStarts }], x => {
   const { limits: c, add, open, prove } = x, { text, role, isR, isC, at, resAt, names } = tools(c)
   const isDio = (f: Footprint) => /^(D|ZD)$/.test(prefix(f)) && c.nets(f).length === 2, isBjt = (f: Footprint) => /^(Q|T)$/.test(prefix(f)) && !isFet(c, f)
   /** Widerstand zwischen Gate und Ansteuerung, getrennt für Aus und Ein: Reihenwiderstand, dazu Zweige über eine Diode. Zum Abschalten zählt sie nur mit der Kathode
@@ -108,7 +109,7 @@ export const timing = judged([{ what, rules: ['gate-time'], of: bridgeGates }, {
     if (all > lim) add('warn', 'soft-start', `${f.ref} (${f.value}): ${show(all, 'A')} beim Anlauf, Stromgrenze ${show(lim, 'A')}`, `${names(cs)} (${cap(farad)}) lässt den Ausgang in ${de(tmin * 1e3, 2)} bis ${de(ttyp * 1e3, 2)} ms hochlaufen. ${cap(sum)} an ${c.name(out)} auf ${show(v, 'V')} zu laden braucht dabei C · U / t = ${show(i, 'A')}${run ? `, dazu kommen die eingetragenen ${show(run, 'A')} des Verbrauchers` : ', der Verbraucher kommt dazu'}. Der Regler läuft in seine Strombegrenzung, startet neu oder bleibt hängen. ${need ? `Anlaufkondensator auf mindestens ${cap(need)} vergrößern oder die Ausgangskapazität verkleinern.` : 'Schon der Verbraucher allein erreicht die Stromgrenze.'}`, row.src, [f.ref, ...cs.map(q => q.ref), ...load.map(q => q.ref).slice(0, 6)])
     else prove(f.ref, [[isRead(row.src), `Ladestrom am Anlaufeingang ist ${UNREAD}`], [load.every(q => faradOf(q) !== undefined), 'Wert eines Ausgangskondensators nicht lesbar'], [run > 0 || all <= 0.5 * lim, `das Laden allein braucht ${show(i, 'A')} von ${show(lim, 'A')}, der Strom des Verbrauchers an ${c.name(out)} ist nicht eingetragen`]], topic)
   }
-})
+}))
 
 /** Je Regel: was verglichen wird und mit welcher Grenze (für RULE_INFO in review.ts) */
 export const TIMING_INFO: Record<string, [checked: string, limit: string]> = {
