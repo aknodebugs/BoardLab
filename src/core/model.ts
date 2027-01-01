@@ -264,6 +264,8 @@ export interface Board {
   waivers?: import('./review/waivers').Waiver[]
   /** Urteile des geführten Prüfdurchgangs (KI oder Mensch), getrennt von den eigenen Befunden (review/guided.ts) */
   judged?: import('./review/guided').Judged[]
+  /** Funde aus einer früheren Fassung dieser Datei, die zu einem anderen Projekt gehören kann: offen, bis übernommen oder verworfen (review/reviewTrail.ts) */
+  former?: import('./review/reviewTrail').Former[]
   /** Engste Stellen und zu heiße Teile aus „Strom & Wärme“, für das Gesamturteil (current/measured.ts) */
   measured?: import('./current/measured').Measured
   /** Freigaben der Arbeitsschritte durch den Nutzer: Zeitpunkt und Prüfsummen des freigegebenen Stands (review/approvals.ts) */

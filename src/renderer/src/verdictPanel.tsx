@@ -6,6 +6,7 @@ import type { GutachtenPoint } from '@core/quality/gutachten'
 import { adviceLabel, critiqueAdvice, userCoords, windowText } from '@core/quality/critiqueText'
 import { failedTitle } from '@core/quality/gateText'
 import { LAYOUT_READY, PART_READY } from '@core/quality/limits'
+import { FORMER, formerLines, settleFormer } from '@core/review/reviewTrail'
 import { acceptPoints, confirmAssumptions, revokePoints } from '@core/quality/verdict'
 import { TAKEN } from '@core/quality/release'
 import type { VerdictRun, VerdictView } from './verdictJob'
@@ -28,10 +29,17 @@ export function VerdictHead({ run }: { run: VerdictRun }) {
   return <div className={`orderlight verdict ${VERDICT_TONE[v.verdict]}`} data-help="verdict" aria-busy={run.busy}><i /><div><b>{v.asks ? 'Schaltung nicht beurteilt' : cap(v.verdict)}</b><span>{MEANS[v.verdict]}. {!!v.asks?.length && `Es fehlen ${v.asks.join(' und ')}. `}{v.verdict === 'bestellfertig' && v.pending.length > 0 && `Vor dem Bestellen noch offen: ${v.pending.join(', ')}. `}{n ? count(n, 'offener Punkt', 'offene Punkte') + '. ' : ''}{v.taken.length > 0 && <strong>{TAKEN}. </strong>}Layoutnote {v.score === null ? 'nicht bewertbar' : `${v.score} von 100`}.{run.busy ? ' Wird neu gerechnet …' : ''}</span></div></div>
 }
 
+/** Unter demselben Dateinamen lag vorher etwas anderes: seine Funde ansehen, übernehmen oder verwerfen */
+function FormerRow({ board, onChange }: { board: Board; onChange?(b: Board): void }) {
+  const l = formerLines(board); if (!l.length) return null
+  return <div className="advice" data-help="guided-review"><b>{FORMER} nicht übernommen ({l.length})</b><ul className="vlist">{l.map((t, i) => <li key={i}>{windowText(t)}</li>)}</ul>
+    {onChange && <div className="waiveform"><button onClick={() => onChange(settleFormer(board, true))}>Übernehmen</button><button onClick={() => onChange(settleFormer(board, false))}>Verwerfen</button></div>}
+    <p className="hint">Ist es dasselbe Projekt, übernehmen; was nicht mehr passt, heißt dann „Stelle geändert“. Gehören sie zu einem anderen Projekt, verwerfen. Gefragt wird nur einmal.</p></div>
+}
 /** Freigabe mit Pflichtbegründung: Abweichung vom Wunsch oder hingenommene Gefahr */
 function WishRow({ board, points, risk, onChange }: { board: Board; points: VerdictView['points']; risk?: boolean; onChange(b: Board): void }) {
   // Angehakt ist zuerst nur kleinere Abweichung vom Wunsch. Fehlende Spannung, Strom, Hauptfunktion und jede Gefahr hakt der Nutzer selbst an. Abgewählte Punkte bleiben offen
-  const [pickOff, setOff] = useState<string[] | null>(null), mine = points.filter((p, i, l) => p.way === (risk ? 'risk' : 'wish') && l.findIndex(q => q.key === p.key) === i), off = pickOff ?? (risk && mine.length > 1 ? mine : mine.filter(p => p.single)).map(p => p.key), chosen = mine.filter(p => !off.includes(p.key))
+  const [pickOff, setOff] = useState<string[] | null>(null), mine = points.filter((p, i, l) => p.way === (risk ? 'risk' : 'wish') && !p.key.startsWith(FORMER) && l.findIndex(q => q.key === p.key) === i), off = pickOff ?? (risk && mine.length > 1 ? mine : mine.filter(p => p.single)).map(p => p.key), chosen = mine.filter(p => !off.includes(p.key))
   const [open, setOpen] = useState(false), [why, setWhy] = useState(''), [err, setErr] = useState('')
   const go = () => { try { onChange(acceptPoints(board, chosen, why).board); setOpen(false); setWhy(''); setOff(null) } catch (e) { setErr((e as Error).message) } }
   return <div className="advice" data-help="design-wish"><b>{risk ? 'Risiken, die du entscheiden musst' : 'Anders gebaut als gewünscht'}</b>
@@ -48,8 +56,9 @@ export function VerdictDetails({ run, board, onChange }: { run: VerdictRun; boar
   // Die Annahmen stehen unten einzeln, der Wunsch und die Risiken haben ihre eigene Karte
   const todo = [...v.blockers.filter(g => !(v.wish.length && /Wunsch/.test(g.title) && !/ohne Gegenstelle/.test(g.detail))).map(g => ({ t: `${failedTitle(g.title)}: ${g.detail}`, bad: true })), ...v.todo.filter(t => !/^Annahme bestätigen lassen/.test(t) && !(onChange && v.risks.includes(t))).map(t => ({ t, bad: false }))]
   return <>
+    <FormerRow board={board} onChange={onChange} />
     {onChange && v.wish.length > 0 && <WishRow board={board} points={v.points} onChange={onChange} />}
-    {onChange && v.risks.length > 0 && <WishRow board={board} points={v.points} risk onChange={onChange} />}
+    {onChange && v.points.some(p => p.way === 'risk' && !p.key.startsWith(FORMER)) && <WishRow board={board} points={v.points} risk onChange={onChange} />}
     {todo.length > 0 && <details className="fold" open><summary>Offene Punkte ({todo.length})</summary><ul className="vlist">{todo.map((x, i) => <li key={i} className={x.bad ? 'bad' : ''}>{x.bad && <span className="chip error">sperrt</span>}{at(x.t)}</li>)}</ul></details>}
     {d && d.assumptions.length > 0 && <details className="fold" open={unseen.length > 0} data-help="design-wish"><summary>Annahmen des Entwurfs{unseen.length > 0 && <span className="chip warn">{unseen.length} unbestätigt</span>}</summary>
       <p className="hint">Auftrag: „{d.wish}“</p>

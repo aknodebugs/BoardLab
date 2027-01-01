@@ -6,6 +6,7 @@ import { dropEmptyPours, dropUnusable, trimSpecs } from '../import/usable'
 import { addOuterLayer, outerLayerNote } from '../import/outerLayers'
 import { sanitizeChecks } from '../review/expect'
 import { sanitizeJudged } from '../review/guided'
+import { sanitizeFormer } from '../review/reviewTrail'
 import { sanitizeMeasured } from '../current/measured'
 import { sanitizeWaivers } from '../review/waivers'
 import { sanitizeDatasheets } from '../datasheet/store'
@@ -201,6 +202,7 @@ export function loadProject(text: string, migrations: Migrations = MIGRATIONS): 
   if (checks) b.checks = checks; else delete b.checks
   if (waivers) b.waivers = waivers; else delete b.waivers
   const judged = sanitizeJudged(b.judged); if (judged) b.judged = judged; else delete b.judged
+  const former = sanitizeFormer(b.former); if (former) b.former = former; else delete b.former
   const measured = sanitizeMeasured(b.measured); if (measured) b.measured = measured; else delete b.measured
   // Datenblätter (0.7.1): ältere Projekte haben keine, kaputte Einträge fallen weg
   const datasheets = sanitizeDatasheets(b.datasheets)

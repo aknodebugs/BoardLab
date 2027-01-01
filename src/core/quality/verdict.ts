@@ -4,6 +4,7 @@ import { withProps, type Board, type Settled } from '../model'
 import { isSoft, wishDeviations, type Deviation } from '../design/built'
 import { sameValue } from '../design/functions'
 import { guidedRelease } from '../review/guided'
+import { FORMER, formerPoint, settleFormer } from '../review/reviewTrail'
 import { pointKey, releaseState, type OpenPoint, type ReleaseInput, type ReleaseState } from './release'
 
 /** „Heizbett: 15 A gewünscht …" als Abweichung und „15 A je Lastausgang" als offener Punkt sind derselbe Sachverhalt */
@@ -17,6 +18,7 @@ const SMALL = new Set<string>(['led', 'button', 'size'])
 export function boardRelease(board: Board, o: ReleaseInput = {}): ReleaseState {
   withProps(board)
   const ai = guidedRelease(board); o = { ...o, ...(ai.risks.length ? { risks: [...(o.risks ?? []), ...ai.risks], riskMarks: { ...o.riskMarks, ...ai.marks } } : {}), gaps: [...(o.gaps ?? []), ...ai.gap], judged: ai.judged }
+  const earlier = formerPoint(board); if (earlier) o = { ...o, risks: [...(o.risks ?? []), earlier], riskMarks: { ...o.riskMarks, [earlier]: { Funde: 1 } } }
   const d = board.design; if (!d) return releaseState(board, o)
   // Steht eine Abweichung trotz Freigabe wieder in der Liste, ist sie schlechter geworden: Dann deckt die Freigabe auch die mit entschiedenen Punkte nicht mehr
   // Bewusste Abweichungen stehen mit eigenem Satz da, nicht noch einmal als „nicht umgesetzt"; Hingenommenes gar nicht mehr
@@ -51,6 +53,8 @@ export function acceptPoints(board: Board, points: readonly OpenPoint[], reason:
   const why = reason.trim(), list = points.filter((p, i, l) => (p.way === 'wish' || p.way === 'risk') && l.findIndex(q => q.key === p.key) === i)
   if (!list.length) throw new Error('Nichts offen, das sich hinnehmen lässt.')
   if (why.length < 3) throw new Error('Ohne Begründung (reason) keine Freigabe: aufschreiben, was der Nutzer stattdessen will oder wie es außen gelöst ist.')
+  // Funde einer früheren Fassung sind damit verworfen; das steht bei ihnen selbst und gilt auch nach dem Speichern
+  if (list.some(p => p.key.startsWith(FORMER))) { const rest = list.filter(p => !p.key.startsWith(FORMER)), next = settleFormer(board, false), told = list.filter(p => p.key.startsWith(FORMER)).map(p => p.text); if (!rest.length) return { board: next, accepted: told }; const r = acceptPoints(next, rest, reason); return { board: r.board, accepted: [...told, ...r.accepted] } }
   const fresh: Settled[] = list.flatMap(p => [
     { key: p.key, reason: why, text: p.text, way: p.way as 'wish' | 'risk', ...(p.marks && Object.keys(p.marks).length ? { marks: p.marks } : {}), note: `${p.way === 'wish' ? 'Geändert gegenüber dem Wunsch' : 'Hingenommen'}: ${p.text} (${why})` },
     ...uniq(p.same ?? []).filter(k => k !== p.key).map(k => ({ key: k, reason: why, of: p.key }))
