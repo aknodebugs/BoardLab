@@ -11,6 +11,7 @@ Prüfen mit einer verbundenen KI geht jetzt mit viel weniger Umwegen, und kein F
 - **Platine lesen, ohne zu antworten:** `review_board` liefert mit `read` einzelne Bausteine oder die ganze Platine: Pins mit Namen und Netzen, Lage, gerechnete Werte, Grenzen, Meldungen und Datenblattwerte mit Seite.
 - **Funde gesammelt abgeben:** Die KI nennt Stelle, Ursache, Folge und Beleg in einem Aufruf. BoardLab setzt den Ist-Wert selbst ein, weist Widerlegtes zurück und legt jeden Fund einmal zur Gegenprobe vor. Was es nicht prüfen kann, steht als „Aussage der KI, nicht geprüft" da.
 - **Kein Fund verschwindet von selbst:** Wird die Stelle geändert, heißt es „Stelle geändert, neu beurteilen". Bleibt die Gegenprobe unbeantwortet, bleibt der Fund offen. Auch Rückgängig, Zwischenstände, Sicherungen und der Abgleich mit EasyEDA löschen ihn nicht. Zurück geht er nur mit Beleg oder Grund, und der steht im Bericht.
+- **„Erledigt" gilt nur für den Stand, an dem es erklärt wurde:** Kehrt der alte Zustand zurück oder änderst du die Stelle noch einmal, ist der Fund wieder offen.
 - **„Unklar" ist keine Prüfung:** Hakt eine KI fast alles mit „unklar" ab, steht das im Bericht ganz oben.
 - **Viele Netze in einem Aufruf:** `set_net_voltage` und `set_net_rules` nehmen viele Spannungen und Ströme auf einmal. Stimmt ein Eintrag nicht, ändert sich nichts.
 
@@ -21,6 +22,7 @@ Prüfen mit einer verbundenen KI geht jetzt mit viel weniger Umwegen, und kein F
 
 ### Gut zu wissen
 - Vor einer Bestellung am besten eine starke KI mit BoardLab prüfen lassen. In eigenen Versuchen mit absichtlich eingebauten Fehlern fand sie deutlich mehr als BoardLab allein. Kleine lokale Modelle eignen sich dafür nicht.
+- Hingenommene Punkte der KI aus älteren Projekten sind einmal neu zu bestätigen.
 - Holst du nach einem Neustart eine ältere Sicherung zurück, kennt sie jüngere Funde der KI nicht.
 
 ## 0.23.0
