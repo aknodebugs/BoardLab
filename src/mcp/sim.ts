@@ -3,6 +3,10 @@
 import type { Board } from '../core/model'
 import { prepare, describe, runTraces, decimate, acSweep, loopGains, operatingPoint, powerByPart, startup, sweep, type SimSetup } from '../core/sim/service'
 import type { Basis } from '../core/calc/basis'
+import { netCurrents } from '../core/current/ampacity'
+import { netLeaf } from '../core/netNames'
+import { statedVolts } from '../core/parts/resolve'
+import { givenOf, simNotes, type SimRun } from '../core/review/simNotes'
 import { faultAnalysis, monteCarlo, METRIC_TEXT, type Metric, type Probe, type Spec } from '../core/sim/analysis'
 import { toSpice } from '../core/sim/netlist'
 import { AMBIENT, missingOf, snapshot, type BenchSim, type Snapshot } from '../core/review/benchState'
@@ -46,6 +50,17 @@ const probeOf = (a: { net?: string; ref?: string }): Probe => {
   throw new Error('net (Spannung an einem Netz) oder ref (Strom durch ein Bauteil) angeben.')
 }
 /** Befunde und Unbekanntes zur selben Schaltung im Gleichstrom-Arbeitspunkt; full = mit Kupfer, Regelschleifen und Firmware */
+let put: ((r: SimRun) => void) | undefined
+/** Rechnung ausführen und mitnehmen, was davon ins Gesamturteil gehört */
+export function recorded<T>(run: () => T): { out: T; ran?: SimRun } { let got: SimRun | undefined; put = r => { got = r }; try { const out = run(); return { out, ...(got ? { ran: got } : {}) } } finally { put = undefined } }
+/** Eine Quelle oder Last neben den Vorgaben des Projekts ist ein Versuch: Er zeigt etwas, sagt aber nichts über die Platine im Betrieb */
+function ran(board: Board, a: SimCommon, p: Pick<BenchSim, 'tr'>, l: BenchFinding[]): SimRun {
+  const volts = statedVolts(board), at = (n: string) => board.nets.findIndex(x => x && netLeaf(x) === netLeaf(n)), cur = netCurrents(board), de = (v: number) => String(+v.toFixed(3)).replace('.', ',')
+  const off = (a.sources ?? []).flatMap(s => { const n = at(s.net), g = Object.entries(board.netVolts ?? {}).find(([k]) => netLeaf(k) === netLeaf(s.net))?.[1], v = volts(n), lo = g?.min ?? v, hi = g?.max ?? v; return v !== undefined && (Math.abs(s.volts) > Math.abs(hi!) * 1.05 + 0.01 || Math.abs(s.volts) < Math.abs(lo!) * 0.9) ? [`${s.net} mit ${de(s.volts)} V, im Projekt gelten ${de(v)} V`] : [] })
+    .concat((a.loads ?? []).flatMap(x => { const c = cur.get(at(x.net))?.current; return c && x.amp && x.amp > c * 1.05 ? [`${x.net} mit ${de(x.amp)} A, im Projekt gelten ${de(c)} A`] : [] }))
+  const given = givenOf({ sources: a.sources?.map(s => s.net), loads: a.loads?.map(x => x.net), closed: a.closed, auto: a.auto_sources, ics: a.ic_loads })
+  return { found: simNotes(board, l, given), parts: [...new Set(p.tr.netlist.elems.filter(e => !e.meta?.aux).map(e => e.ref))], given, ...(off.length ? { trial: off.join('; ') } : {}) }
+}
 function judge(board: Board, a: SimCommon, p: Pick<BenchSim, 'tr' | 'values'>, full = false) {
   const sim: BenchSim = { ...p, noMax: [], missing: missingOf(p.tr, (a.loads ?? []).map(l => l.net)) }
   let s: Snapshot
@@ -56,6 +71,7 @@ function judge(board: Board, a: SimCommon, p: Pick<BenchSim, 'tr' | 'values'>, f
     if (p.tr.netlist.elems.some(e => e.t === 'OP')) try { l.push(...loopFindings(loopGains(p.tr.netlist))) } catch (e) { l.push({ id: 'loopfail', state: 'unknown', area: 'Schaltung', title: 'Regelschleifen nicht beurteilt', text: (e as Error).message }) }
     l.push(...firmwareFindings(board))
   }
+  if (!s.error) put?.(ran(board, a, p, l))
   const all = sortFindings(l), max = full ? 60 : 8, bad = all.filter(f => f.state === 'error' || f.state === 'warn')
   return {
     ...(full ? { verdict: verdict(all).text } : {}),
