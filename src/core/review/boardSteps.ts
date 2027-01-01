@@ -10,7 +10,7 @@ import { vrefOf } from '../sim/models'
 import { chipTable } from './chipReview'
 import { deratingChecks, limitCtx, show, type LimitCheck, type LimitCtx } from './derating'
 import { checkFault, checkOk, cited, factsOf, isReport, namesFlaw, netOf, placeOf, saidText, type Claim, type Facts, type FaultKind } from './evidence'
-import { guidedBlocks, samePrint, type GuidedPoint, type Judged, type JudgedLine, type JudgeVerdict, type LineState } from './guided'
+import { findFresh, findNets, findPrint, FOUND, guidedBlocks, samePrint, type GuidedPoint, type Judged, type JudgedLine, type JudgeVerdict, type LineState } from './guided'
 import { designReview, openPoints, type ReviewFinding } from './review'
 import { par, tools } from './valueRules'
 
@@ -159,10 +159,16 @@ export function linesOf(board: Board, plan = reviewPlan(board)): LineAt[] {
   }))
 }
 const isFault = (s: LineState) => s === 'Fehler' || s === 'Risiko'
-export interface Progress { total: number; open: LineAt[]; /** Funde, die noch einmal angesehen werden */ again: LineAt[]; faults: LineAt[]; done: LineAt[] }
+/** Frei abgegebene Funde als Zeilen, damit Gegenprobe und Bericht sie behandeln wie jeden anderen */
+export function findLines(board: Board, plan = reviewPlan(board)): LineAt[] {
+  const from = plan.steps.reduce((n, s) => n + s.lines.length, 0)
+  return (board.judged ?? []).filter(j => j.id.startsWith(FOUND) && j.lines?.length === 1).map((j, i) => ({ j, z: `Z${from + i + 1}` })).filter(x => findFresh(board, x.j)).map(({ j, z }) => foundAt(j, z))
+}
+const foundAt = (j: Pick<Judged, 'id' | 'print' | 'refs' | 'lines'>, z: string): LineAt => { const line: StepLine = { point: { id: j.id, topic: 'beschaltung', question: '', data: [], refs: j.refs, print: j.print }, key: 'F', text: j.lines![0].text, calc: [], ask: '', refs: j.refs.slice(0, 1) }; return { step: { id: CHECK_STEP, title: '', info: [], lines: [line], messages: [] }, line, z, had: j.lines![0] } }
+export interface Progress { /** frei abgegebene Funde, die noch gelten */ finds: LineAt[]; total: number; open: LineAt[]; /** Funde, die noch einmal angesehen werden */ again: LineAt[]; faults: LineAt[]; done: LineAt[] }
 export function progress(board: Board, plan = reviewPlan(board)): Progress {
-  const all = linesOf(board, plan).filter(l => !l.line.gap), done = all.filter(l => l.had || l.whole)
-  return { total: all.length, done, open: all.filter(l => !l.had && !l.whole), again: done.filter(l => l.had && isFault(l.had.state) && !l.had.twice), faults: done.filter(l => l.had && isFault(l.had.state)) }
+  const all = linesOf(board, plan).filter(l => !l.line.gap), done = all.filter(l => l.had || l.whole), finds = findLines(board, plan), both = [...finds, ...done]
+  return { finds, total: all.length, done, open: all.filter(l => !l.had && !l.whole), again: both.filter(l => l.had && isFault(l.had.state) && !l.had.twice), faults: both.filter(l => l.had && isFault(l.had.state)) }
 }
 
 // ---------------------------------------------------------------- Antworten
@@ -231,7 +237,7 @@ const wholeLine = (l: LineAt): JudgedLine => ({ key: l.line.key, text: l.line.te
 const older = (l: JudgedLine): NonNullable<JudgedLine['earlier']> => [...(l.earlier ?? []), { state: l.state, text: cut(isFault(l.state) && l.place ? faultText(l) : l.why, 2000) }].slice(-5)
 /** Funde für die Gegenprobe, höchstens vier auf einmal. Die Nummer ist die Stelle in der ganzen Platine und bleibt gleich, wenn ein Fund erledigt ist */
 export function checkLines(board: Board, plan = reviewPlan(board)): LineAt[] {
-  const at = new Map(plan.steps.flatMap(s => s.lines).map((l, i) => [l, `Z${i + 1}`])); return progress(board, plan).again.slice(0, 4).map(l => ({ ...l, z: at.get(l.line)! }))
+  const at = new Map(plan.steps.flatMap(s => s.lines).map((l, i) => [l, `Z${i + 1}`])); return progress(board, plan).again.slice(0, 4).map(l => ({ ...l, z: at.get(l.line) ?? l.z }))
 }
 /** Wo die Stelle eines Funds wirklich liegt: Kleine Modelle halten einen Widerstand gern für einen anderen */
 export function placeFacts(plan: Plan, l: JudgedLine): string[] {
@@ -254,6 +260,7 @@ function store(board: Board, plan: Plan, fresh: Map<LineAt, JudgedLine>, by?: st
   const want = new Map<string, { p: GuidedPoint; keys: string[] }>(); for (const s of plan.steps) for (const l of s.lines) if (!l.gap) { const w = want.get(l.point.id) ?? want.set(l.point.id, { p: l.point, keys: [] }).get(l.point.id)!; w.keys.push(l.key) }
   const judged = new Map((board.judged ?? []).map(j => [j.id, j])), hit = new Map(plan.steps.flatMap(s => s.lines).map(l => [`${l.point.id}|${l.key}`, reportsAt(plan, l)] as const).filter(([, m]) => m.length)), name = by?.trim() ? /board\s?lab/i.test(by) ? 'verbundene KI' : by.trim().slice(0, 60) : ''
   for (const [at, l] of fresh) {
+    if (at.line.point.id.startsWith(FOUND)) { const p = at.line.point; judged.set(p.id, { id: p.id, verdict: VERDICT([l]), reason: cut(isFault(l.state) ? faultText(l) : l.why, 1100), source: cut(l.source || 'Frei abgegebener Fund', 280), ...(name ? { by: name } : {}), date, print: p.print, refs: p.refs, lines: [l] }); continue }
     const { p, keys } = want.get(at.line.point.id)!, old = judged.get(p.id), keep = old && samePrint(old.print, p.print) ? (old.lines ?? []).filter(x => x.key !== l.key && keys.includes(x.key)) : [], lines = [...keep, l].sort((a, b) => keys.indexOf(a.key) - keys.indexOf(b.key)), faults = lines.filter(x => isFault(x.state)), over = lines.filter(x => x.state === 'ok' && hit.has(`${p.id}|${x.key}`)), verdict = VERDICT(over.length ? lines.map(x => over.includes(x) ? { ...x, state: 'unklar' as const } : x) : lines)
     const changed = lines.flatMap(x => x.earlier?.length ? [`Berichtigt: ${cut(x.text, 40)} zuerst „${x.earlier.at(-1)!.state}", jetzt „${x.state}".`] : []).slice(0, 4).join(' ')
     const torn = lines.filter(x => x.doubt).map(x => `${DOUBT}: „${cut(x.why, 220)}" (${cut(x.text, 50)}). `).join('')
@@ -261,6 +268,35 @@ function store(board: Board, plan: Plan, fresh: Map<LineAt, JudgedLine>, by?: st
     judged.set(p.id, { id: p.id, verdict, reason: cut(`${changed ? `${changed} ` : ''}${reason}`, 1100), source: cut([...new Set((faults.length ? faults : lines).map(x => x.source).filter(Boolean))].join('; ') || 'Schrittweise Prüfung', 280), ...(name ? { by: name } : {}), ...(old?.against && samePrint(old.print, p.print) ? { against: old.against } : old && !old.lines && samePrint(old.print, p.print) && (old.verdict === 'Fehler' || old.verdict === 'Risiko') ? { against: { verdict: old.verdict, reason: old.reason, ...(old.by ? { by: old.by } : {}) } } : {}), date, print: p.print, refs: p.refs, lines, ...(lines.length < keys.length ? { part: true } : {}) })
   }
   return { ...board, judged: [...judged.values()] }
+}
+
+// ---------------------------------------------------------------- Funde ohne Zeile
+/** Ein Fund, gesammelt nach dem Lesen abgegeben: Stelle, Ursache, Folge, Beleg. Mit kind und should bindet BoardLab ihn an den Ist-Zustand */
+export interface Finding { place: string; cause: string; effect?: string; proof?: string; state?: 'Fehler' | 'Risiko'; kind?: FaultKind; should?: string; calc?: string }
+export interface FoundReply { board: Board; accepted: { nr: number; place: string; /** von BoardLab eingesetzt */ is?: string; /** warum nichts nachzusehen war */ unproven?: string }[]; rejected: { nr: number; place: string; why: string }[] }
+export function addFindings(board: Board, list: readonly Finding[], o: { model?: string; date?: string } = {}): FoundReply {
+  const plan = reviewPlan(board), x = plan.facts, accepted: FoundReply['accepted'] = [], rejected: FoundReply['rejected'] = [], fresh = new Map<LineAt, JudgedLine>(), had = new Map((board.judged ?? []).map(j => [j.id, j]))
+  list.forEach((a, i) => {
+    const nr = i + 1, line = (t: string | undefined, n: number) => (t ?? '').replace(/\s+/g, ' ').trim().slice(0, n), cause = line(a.cause, 1200), effect = line(a.effect, 700), source = line(a.proof, 200), should = line(a.should, 160), no = (why: string) => { rejected.push({ nr, place: line(a.place, 60), why }) }
+    if (cause.length < 12) return no('cause fehlt: in einem Satz, was falsch ist.')
+    if (!source) return no('proof fehlt: woher die Vorgabe stammt, z. B. „Datenblatt, Tab. 6.3", ein Feld von BoardLab (G…) oder ehrlich „Fachwissen".')
+    const why = effect ? `${cause}${/[.!?]$/.test(cause) ? '' : '.'} Folge: ${effect}` : cause, r = checkFault(x, { kind: a.kind, place: a.place, should, calc: a.calc, why, source }, '', plan.said)
+    // Fehlt nur die Form (kind, should), ist nichts widerlegt: Der Fund bleibt als Aussage der KI stehen, mit der Stelle, die es wirklich gibt
+    const spot = placeOf(x, a.place); if (r.no && (!r.form || typeof spot === 'string' || /^(Nur eine Stelle|place fehlt)/.test(r.no))) return no(r.no)
+    const place = r.place ?? (spot as { text: string }).text, at = typeof spot === 'string' ? undefined : spot, near = at?.net && !x.c.gnd(at.net) ? x.c.on(at.net).map(q => q.f.ref) : [], refs = [...new Set([...(at?.ref ? [at.ref] : []), ...near.sort(natural)])].slice(0, 40), cites = cited(x, `${why} ${source}`)
+    const l: JudgedLine = { key: 'F', text: `Fund an ${place}`, state: a.state === 'Fehler' ? 'Fehler' : 'Risiko', why, source, ...(a.kind ? { kind: a.kind } : {}), place, ...(r.is ? { is: r.is } : {}), ...(should ? { should } : {}), ...(r.limit ? { limit: r.limit } : {}), ...(r.calc ? { calc: r.calc } : {}), ...(cites.length ? { cites } : {}) }
+    const id = `${FOUND}${hash([place, a.kind ?? '', should || cause].join('|').toLowerCase())}`, old = had.get(id), print = findPrint(board, refs, findNets(board, refs, place))
+    accepted.push({ nr, place, ...(r.is ? { is: r.is } : { unproven: r.no ?? 'BoardLab kann das nicht nachsehen.' }) })
+    // Derselbe Fund noch einmal: Das Ergebnis der Gegenprobe bleibt
+    if (old && old.print === print && old.lines?.[0]?.state === l.state) return
+    fresh.set(foundAt({ id, print, refs, lines: [l] }, ''), { ...l, ...(old?.lines?.[0] ? { earlier: older(old.lines[0]) } : {}) })
+  })
+  return { board: fresh.size ? store(board, plan, fresh, o.model, o.date) : board, accepted, rejected }
+}
+/** Wie viel die KI wirklich beurteilt hat. „unklar" über alle Zeilen ist keine Prüfung */
+export function emptyReview(p: Progress): string | undefined {
+  const real = p.done.filter(l => l.whole ? WHOLE[l.whole.verdict] !== 'unklar' : l.had!.state !== 'unklar' || l.had!.doubt).length, n = p.done.length; if (n < 3 || real >= n * 0.2) return undefined
+  return `${real ? 'Fast nichts' : p.finds.length ? 'Zeile für Zeile nichts' : 'Nichts'} beurteilt: Die KI hat ${n - real} von ${n} beantworteten Zeilen mit „unklar" abgetan. Über die Schaltung sagt das nichts aus.${p.finds.length ? '' : ' Dieser Stand enthält nur, was BoardLab selbst gemeldet hat.'}`
 }
 
 // ---------------------------------------------------------------- Bericht
@@ -297,14 +333,15 @@ const because = (plan: Plan, l: number[][], max: number): string => { const n = 
 /** Der Bericht schreibt BoardLab selbst: Ein kleines Modell erfindet beim Zusammenfassen sonst Neues dazu */
 export function reviewReport(board: Board, extra: { rules?: string[] } = {}): string {
   const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(isReport), all = p.faults.map(l => l.had!), ai = all.filter(l => l.is), loose = all.filter(l => !l.is), out: string[] = [], n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
-  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), torn = p.done.filter(l => l.had?.doubt), unsure = p.done.filter(l => l.had?.state === 'unklar'), said = p.done.filter(l => l.had?.state === 'ok'), against = said.filter(l => reportedAt(plan, l.line)), ok = said.filter(l => !against.includes(l))
-  out.push(`# Prüfbericht ${board.name}`, '', `Von BoardLab gemeldet: ${n(own.filter(f => f.severity === 'error').length, 'Fehler', 'Fehler')}, ${n(own.filter(f => f.severity === 'warn').length, 'Warnung', 'Warnungen')}. Von der KI${by ? ` (${by})` : ''} zusätzlich gefunden: ${ai.length}${loose.length ? `, dazu ${n(loose.length, 'nicht prüfbare Aussage', 'nicht prüfbare Aussagen')}` : ''}. ${p.open.length ? `Unvollständig: ${n(p.open.length, 'Zeile', 'Zeilen')} von ${p.total} nicht angesehen.` : `Alle ${p.total} Zeilen beantwortet, davon ${unsure.length} nicht beurteilbar.`}`)
+  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), torn = p.done.filter(l => l.had?.doubt), unsure = [...p.done, ...p.finds].filter(l => l.had?.state === 'unklar'), empty = emptyReview(p), gone = (board.judged ?? []).filter(j => j.id.startsWith(FOUND) && !findFresh(board, j)), said = p.done.filter(l => l.had?.state === 'ok'), against = said.filter(l => reportedAt(plan, l.line)), ok = said.filter(l => !against.includes(l))
+  out.push(`# Prüfbericht ${board.name}`, '', ...(empty ? [`**${empty}**`, ''] : []), `Von BoardLab gemeldet: ${n(own.filter(f => f.severity === 'error').length, 'Fehler', 'Fehler')}, ${n(own.filter(f => f.severity === 'warn').length, 'Warnung', 'Warnungen')}. Von der KI${by ? ` (${by})` : ''} zusätzlich gefunden: ${ai.length}${loose.length ? `, dazu ${n(loose.length, 'nicht prüfbare Aussage', 'nicht prüfbare Aussagen')}` : ''}. ${p.open.length ? `Unvollständig: ${n(p.open.length, 'Zeile', 'Zeilen')} von ${p.total} nicht angesehen.` : `Alle ${p.total} Zeilen beantwortet, davon ${unsure.filter(l => !p.finds.includes(l)).length} nicht beurteilbar.`}`)
   out.push('', `${own.length + ai.length ? `Fehler und Warnungen stehen nur unter „Von BoardLab gemeldet" (${own.length}) und „Von der KI gefunden" (${ai.length}).${ai.length ? ' Bei Funden der KI setzt BoardLab den Ist-Zustand ein; ob daraus ein Mangel folgt, sagt nur die KI.' : ''}` : 'Fehler und Warnungen: keine gefunden.'} Was unter „Nicht geprüft" steht, ist kein Mangel und gehört in keine Fehlerliste.`)
   out.push('', '## Von BoardLab gemeldet'); if (own.length) own.forEach((f, i) => out.push(`${i + 1}. (M${plan.found.indexOf(f) + 1}) ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 420)} (Quelle: ${cut(f.source, 160)})`)); else out.push('Keine Fehler oder Warnungen aus der Entwurfsprüfung.')
   if (extra.rules?.length) out.push('', '## Regeln und Fertigung', ...extra.rules.map(r => `- ${r}`))
   out.push('', '## Von der KI gefunden'); if (ai.length) { out.push('Stelle und Ist-Zustand hat BoardLab aus dem Projekt eingesetzt. Vorgabe und Begründung stammen von der KI, wenn nicht anders vermerkt.'); ai.forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${faultText(l)}${l.twice ? '' : ' (ohne Gegenprobe)'}`)) } else out.push(p.open.length ? 'Bisher nichts.' : 'Nichts, was sich an der Platine festmachen ließ.')
   if (loose.length) out.push('', '## Aussagen der KI, nicht geprüft', 'BoardLab kann sie nicht nachsehen. Vor einer Änderung selbst prüfen.', ...loose.map((l, i) => `${i + 1}. ${l.state}: ${faultText(l)}`))
-  const fixed = p.done.filter(l => l.had?.earlier?.length); if (fixed.length) out.push('', '## Berichtigte Urteile', 'Es gilt das letzte.', ...fixed.map(l => `- ${where(l)}: ${l.had!.earlier!.map((e, i) => `${i ? '' : 'zuerst '}„${e.state}" (${e.text})`).join(', dann ')}, jetzt „${l.had!.state}" (${isFault(l.had!.state) ? faultText(l.had!) : l.had!.why})`))
+  if (gone.length) out.push('', '## Nicht mehr gültige Funde', 'Dort wurde seitdem etwas geändert. Neu prüfen.', ...gone.map(j => `- ${j.reason}`))
+  const fixed = [...p.done, ...p.finds].filter(l => l.had?.earlier?.length); if (fixed.length) out.push('', '## Berichtigte Urteile', 'Es gilt das letzte.', ...fixed.map(l => `- ${where(l)}: ${l.had!.earlier!.map((e, i) => `${i ? '' : 'zuerst '}„${e.state}" (${e.text})`).join(', dann ')}, jetzt „${l.had!.state}" (${isFault(l.had!.state) ? faultText(l.had!) : l.had!.why})`))
   if (torn.length) out.push('', '## Widersprüchliche Urteile', 'Sie zählen als „unklar", nicht als „in Ordnung".', ...torn.map(l => `- ${where(l)}: ${DOUBT}: „${l.had!.why}"`))
   out.push('', '## Nicht geprüft', 'Das ist weder ein Fehler noch „in Ordnung". Es fehlt eine Angabe oder ein Urteil.')
   for (const [k, refs] of plan.gaps.slice(0, 30)) out.push(`- ${k}: ${refs.slice().sort(natural).slice(0, 10).join(', ')}${refs.length > 10 ? ` und ${refs.length - 10} weitere` : ''}`); if (plan.gaps.length > 30) out.push(`- ${plan.gaps.length - 30} weitere Punkte nennt design_review`)
@@ -315,12 +352,12 @@ export function reviewReport(board: Board, extra: { rules?: string[] } = {}): st
 }
 /** Kurzfassung zum wörtlichen Weitergeben: Beim eigenen Zusammenfassen holen kleine Modelle Zurückgewiesenes wieder hervor */
 export function reviewSummary(board: Board): string {
-  const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(isReport), all = p.faults.map(l => l.had!), ai = all.filter(l => l.is), loose = all.filter(l => !l.is), unsure = p.done.filter(l => l.had?.state === 'unklar').length, torn = p.done.filter(l => l.had?.doubt), told = p.done.filter(l => l.had?.state === 'ok').length, out: string[] = []
+  const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(isReport), all = p.faults.map(l => l.had!), ai = all.filter(l => l.is), loose = all.filter(l => !l.is), unsure = p.done.filter(l => l.had?.state === 'unklar').length, torn = p.done.filter(l => l.had?.doubt), told = p.done.filter(l => l.had?.state === 'ok').length, out: string[] = [], empty = emptyReview(p); if (empty) out.push(empty)
   if (own.length) { out.push('Von BoardLab gemeldet:'); own.slice(0, 12).forEach((f, i) => out.push(`${i + 1}. ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 220)}`)); if (own.length > 12) out.push(`… und ${own.length - 12} weitere, siehe Bericht`) }
   if (ai.length) { out.push('Von der KI gefunden:'); ai.slice(0, 12).forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${cut(faultText(l), 420)}`)); if (ai.length > 12) out.push(`… und ${ai.length - 12} weitere, siehe Bericht`) }
   if (!own.length && !ai.length) out.push('Kein belegter Fehler und keine belegte Warnung.')
   if (loose.length) out.push(`${UNPROVEN}: ${loose.slice(0, 6).map(l => `${l.place} (${cut(l.why, 120)})`).join('; ')}${loose.length > 6 ? ` und ${loose.length - 6} weitere` : ''}.`)
   if (torn.length) out.push('Widersprüchlich, zählt als unklar:', ...torn.map(l => `- ${where(l)}: ${DOUBT}: „${l.had!.why}"`))
-  out.push(`Nicht geprüft: ${plan.gaps.length} Punkte, zu denen Angaben fehlen, und ${unsure} von ${p.total} Zeilen, die die KI nicht beurteilen konnte. Das ist weder ein Fehler noch „in Ordnung".`, ...(told ? [`Zu ${told} Zeilen sagt die KI „in Ordnung". Das hat BoardLab nicht geprüft; ihre Begründungen stehen im Prüfbericht zum Nachlesen.`] : []), 'Ob bestellt werden kann, entscheidet die Schlussprüfung.')
+  out.push(`Nicht geprüft: ${plan.gaps.length} Punkte, zu denen Angaben fehlen, und ${unsure} von ${p.total} Zeilen, die die KI nicht beurteilen konnte${p.open.length ? `, dazu ${p.open.length} Zeilen, die niemand einzeln angesehen hat` : ''}. Das ist weder ein Fehler noch „in Ordnung".`, ...(told ? [`Zu ${told} Zeilen sagt die KI „in Ordnung". Das hat BoardLab nicht geprüft; ihre Begründungen stehen im Prüfbericht zum Nachlesen.`] : []), 'Ob bestellt werden kann, entscheidet die Schlussprüfung.')
   return out.join('\n')
 }
