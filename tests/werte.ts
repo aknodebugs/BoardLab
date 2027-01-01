@@ -4,6 +4,7 @@
 //   gut       bleibt „bestellfertig"; hat das Teil keine Nummer in der eingebauten Liste, darf nur die Bestellnummer offen sein
 // Danach kleine Schaltungen von Hand, an denen die Regeln einzeln stehen: richtig beschaltet still, falsch beschaltet laut, ohne Angabe „nicht geprüft".
 //   npx tsx tests/werte.ts [Teil eines Fallnamens]
+import { geprueft } from './fixtures/geprueft'
 import { spawn } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -178,7 +179,8 @@ const NUMBER = /LCSC|Bestellnummer/
 interface Row { base: string; name: string; ok: boolean; text: string }
 async function run(base: string, only?: string): Promise<Row[]> {
   const out: Row[] = [], b0 = build(WISH[base]), text = saveProject(b0), put = (name: string, ok: boolean, t: string) => out.push({ base, name, ok, text: t })
-  const judge = async (d: ReturnType<typeof desk>) => JSON.parse(await d.call('release_check')) as { verdict: string; blockers: string[]; open_points: string[] }
+  // Von einer KI geprüft ist hier jeder Stand: Es geht um das, was BoardLab selbst bemerkt
+  const judge = async (d: ReturnType<typeof desk>) => { d.s.board = geprueft(d.s.board!); return JSON.parse(await d.call('release_check')) as { verdict: string; blockers: string[]; open_points: string[] } }
   if (!only) { const r = await judge(desk(text)); put('unverändert', r.verdict === 'bestellfertig', `${r.verdict} ${[...r.blockers, ...r.open_points].join(' | ')}`) }
   for (const [on, name, want, says, steps] of CASES) {
     if (on !== base || only && !name.toLowerCase().includes(only)) continue

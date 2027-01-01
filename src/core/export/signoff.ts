@@ -55,12 +55,12 @@ export function stockView(b: Board, parts: Readonly<Record<string, PartInfo | nu
   return v
 }
 
-export interface SignText { verdict: string; /** Das Gesamturteil lag beim Speichern nicht vor: Leere Listen heißen dann „unbekannt“ */ unknown?: boolean; /** nur blanke Platine: Bestand ohne Bedeutung */ bare?: boolean; states: SignState[]; by?: string; blockers: readonly string[]; todo: readonly string[]; notChecked: readonly string[]; stock?: StockView }
+export interface SignText { verdict: string; /** Wer hat geprüft? Zeile aus review/reviewDone.ts */ ai?: string; /** Das Gesamturteil lag beim Speichern nicht vor: Leere Listen heißen dann „unbekannt“ */ unknown?: boolean; /** nur blanke Platine: Bestand ohne Bedeutung */ bare?: boolean; states: SignState[]; by?: string; blockers: readonly string[]; todo: readonly string[]; notChecked: readonly string[]; stock?: StockView }
 const when = (t: number) => new Date(t).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })
 /** Freigabe.txt im Bündel */
 export function signoffText(name: string, rev: string, date: Date, s: SignText): string {
   const one = (t: string) => t.replace(/[\p{C}\s]+/gu, ' ').trim(), part = (title: string, l: readonly string[], none: string) => [title, ...(l.length ? l.map(t => '  - ' + one(t)) : ['  ' + none]), ''], yes = s.states.filter(x => x.at), who = (x: SignState) => x.by ?? s.by, names = [...new Set(yes.map(who).filter((x): x is string => !!x).map(one))], no = s.states.filter(x => !x.at), k = s.stock, none = s.unknown ? 'nicht ermittelt' : 'nichts'
-  return [`Freigabe ${one(name)}, Revision ${one(rev) || 'nicht angegeben'}`, `Gespeichert am ${when(date.getTime())}`, yes.length ? `Freigegeben von: ${names.join(', ') || 'kein Name eingetragen'}` : `Nichts bestätigt${s.by ? `, eingetragener Name: ${one(s.by)}` : ', kein Name eingetragen'}`, `Urteil von BoardLab: ${one(s.verdict)}`, '',
+  return [`Freigabe ${one(name)}, Revision ${one(rev) || 'nicht angegeben'}`, `Gespeichert am ${when(date.getTime())}`, yes.length ? `Freigegeben von: ${names.join(', ') || 'kein Name eingetragen'}` : `Nichts bestätigt${s.by ? `, eingetragener Name: ${one(s.by)}` : ', kein Name eingetragen'}`, `Urteil von BoardLab: ${one(s.verdict)}`, ...(s.ai ? [one(s.ai)] : []), '',
     'Selbst bestätigt', ...(yes.length ? yes.map(x => `  [x] ${one(x.text)} (${when(x.at!)}${names.length > 1 && who(x) ? `, ${one(who(x)!)}` : ''})`) : ['  nichts']), '',
     'NICHT bestätigt', ...(no.length ? no.map(x => `  [ ] ${one(x.text)}${x.stale ? ' (war bestätigt, die Platine ist seitdem geändert)' : ''}`) : [s.unknown ? '  nicht ermittelt' : '  nichts offen']), '',
     ...part('Sperrt die Bestellung', s.blockers, none), ...part('Offen, vor dem Bestellen ansehen', s.todo, none), ...part('Hier nicht geprüft', s.notChecked, 'nichts'),

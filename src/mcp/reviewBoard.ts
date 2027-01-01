@@ -5,7 +5,8 @@ import { z } from 'zod'
 import type { Board } from '../core/model'
 import { readParts, wholeBoard } from '../core/review/boardRead'
 import { formerLines, settleFormer } from '../core/review/reviewTrail'
-import { addFindings, answer, checkLines, CHECK_STEP, emptyReview, faultText, LAZY, placeFacts, skipCheck, linesOf, progress, reviewPlan, reviewReport, reviewSummary, openAgain, withdrawFindings, type Finding, type LineAnswer, type LineAt, type Step, type Withdrawal } from '../core/review/boardSteps'
+import { reviewCheck } from '../core/review/reviewDone'
+import { addFindings, answer, checkLines, countsAsAnswer, CHECK_STEP, emptyReview, faultText, LAZY, placeFacts, skipCheck, linesOf, progress, reviewPlan, reviewReport, reviewSummary, openAgain, withdrawFindings, type Finding, type LineAnswer, type LineAt, type Step, type Withdrawal } from '../core/review/boardSteps'
 import { KINDS } from '../core/review/evidence'
 import { LINE_STATES } from '../core/review/guided'
 import { pageOf, TEXT_ROOM } from './seiten'
@@ -52,19 +53,20 @@ const checkOut = (board: Board, l: LineAt[], total: number, head: string): objec
 function reportOut(board: Board, page: number, rules: () => string[], done: boolean, refused: string[] = []): object {
   const l = pages(reviewReport(board, { rules: rules() })), n = Math.min(Math.max(1, page), l.length)
   const p = progress(board), empty = emptyReview(p), back = p.done.filter(x => x.had?.withdrawn).flatMap(x => x.had!.place ?? []), gone = [...new Set([...refused, ...back])].filter(t => !p.faults.some(f => f.had!.place === t || f.had!.place?.startsWith(`${t} (`)))
-  return { report: l[n - 1], ...(done && gone.length ? { not_to_report: `Deine Behauptungen zu ${few(gone, 12)} ließen sich an der Platine nicht belegen. Sie gehören nicht in die Antwort an den Nutzer.` } : {}), ...(l.length > 1 ? { page: `${n} von ${l.length}` } : {}), next: (empty ? `${empty} Zum Urteilen: ${FREE} ` : '') + (n < l.length ? `${done ? 'Die Prüfung ist fertig. Dem Nutzer den Text aus answer_for_user geben, wörtlich; weitere Fehler oder Warnungen gibt es nicht. ' : ''}Bericht geht weiter: review_board {"report": ${n + 1}}` : done ? 'Fertig. Dem Nutzer den Text aus answer_for_user geben, wörtlich. Weitere Fehler oder Warnungen gibt es nicht; was nicht darin steht, ist nicht belegt. Einzelheiten stehen im Bericht. Vor der Bestellung release_check.' : 'Die Prüfung ist noch nicht fertig: review_board ohne Angaben nennt den nächsten Schritt.'), ...(done ? { answer_for_user: reviewSummary(board) } : {}) }
+  const check = reviewCheck(board), short = done && check.state === 'teilweise' ? { not_complete: `${check.text}. Solange das so ist, heißt die Platine nicht „bestellfertig". ${check.redo ? `Zeilen neu beantworten: review_board {"step": "${check.redo}"}.` : ''}`.trim() } : {}
+  return { report: l[n - 1], ...short, ...(done && gone.length ? { not_to_report: `Deine Behauptungen zu ${few(gone, 12)} ließen sich an der Platine nicht belegen. Sie gehören nicht in die Antwort an den Nutzer.` } : {}), ...(l.length > 1 ? { page: `${n} von ${l.length}` } : {}), next: (empty ? `${empty} Zum Urteilen: ${FREE} ` : '') + (n < l.length ? `${done ? 'Die Prüfung ist fertig. Dem Nutzer den Text aus answer_for_user geben, wörtlich; weitere Fehler oder Warnungen gibt es nicht. ' : ''}Bericht geht weiter: review_board {"report": ${n + 1}}` : done ? 'Fertig. Dem Nutzer den Text aus answer_for_user geben, wörtlich. Weitere Fehler oder Warnungen gibt es nicht; was nicht darin steht, ist nicht belegt. Einzelheiten stehen im Bericht. Vor der Bestellung release_check.' : 'Die Prüfung ist noch nicht fertig: review_board ohne Angaben nennt den nächsten Schritt.'), ...(done ? { answer_for_user: reviewSummary(board) } : {}) }
 }
 
 /** Was der Server vom Gespräch behält, bis zum Neustart: Antworten ohne Beleg je Zeile, der zuletzt gezeigte Schritt und wie oft er ohne Antwort abgerufen wurde */
-export interface Talk { tries: Map<string, number>; shown: string; idle: number; /** so oft wurde „unklar" ohne Grund schon zurückgewiesen */ pressed: number; /** Behauptungen über Mängel, die an der Belegprüfung gescheitert sind */ refused: string[]; /** gelesene Bausteine ohne Schrittfolge: Es geht frei weiter, nicht mit dem nächsten Schritt */ free: boolean }
-export const newTalk = (): Talk => ({ free: false, tries: new Map(), shown: '', idle: 0, pressed: 0, refused: [] })
+export interface Talk { tries: Map<string, number>; shown: string; idle: number; /** so oft wurde „unklar" ohne Grund schon zurückgewiesen */ pressed: number; /** Behauptungen über Mängel, die an der Belegprüfung gescheitert sind */ refused: string[]; /** gelesene Bausteine ohne Schrittfolge: Es geht frei weiter, nicht mit dem nächsten Schritt */ free: boolean; /** Schritte mit Antworten, die nicht zählen: schon noch einmal vorgelegt */ redone: Set<string> }
+export const newTalk = (): Talk => ({ redone: new Set(), free: false, tries: new Map(), shown: '', idle: 0, pressed: 0, refused: [] })
 /** So oft kommt derselbe Schritt ohne Antwort, dann gilt er als nicht beurteilt: Kleine Modelle rufen sonst endlos dasselbe ab */
 const IDLE = 5
 /** So viele Schritte lang wird nachgefragt, danach gilt „unklar" ohne Grund: Nachfragen kostet jedes Mal eine Runde */
 const PRESS = 2
 
 /** Nach der Gegenprobe zu freien Funden */
-const DONE = 'Weitere Funde mit findings, dann review_board {"report": 1} für den Bericht. Ohne Angaben fragt BoardLab Zeile für Zeile; das findet, was beim Lesen untergeht.'
+const DONE = 'Weitere Funde mit findings, dann review_board {"report": 1} für den Bericht. Ohne Angaben fragt BoardLab Zeile für Zeile; das findet, was beim Lesen untergeht. Erst wenn jede Zeile beantwortet ist, gilt die Platine als von einer KI geprüft, vorher ist sie nicht bestellfertig.'
 /** rules liefert Regelprüfung und offene Verbindungen für den Bericht */
 export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () => string[]): { board?: Board; out: object } {
   let board = start, reply: ReturnType<typeof answer> | undefined, attention = '', took: object = {}
@@ -112,6 +114,9 @@ export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () =
   const plan = reviewPlan(board), p = progress(board, plan), changed = board !== start ? { board } : {}
   const again = openAgain(board), moved = again.length ? { changed_since: clip(again, 12, 'alle im Bericht: review_board {"report": 1}'), changed_note: 'An diesen Stellen wurde etwas geändert. Jeden Fund neu abgeben (findings) oder mit Grund zurücknehmen (withdraw), bis dahin bleibt er offen.' } : {}
   const said = () => attention ? { attention } : reply ? { ...(reply.accepted.length ? { accepted: reply.accepted } : {}), ...(reply.rejected.length ? { rejected: reply.rejected } : {}) } : {}
+  // Antworten, die nicht als Prüfung zählen, kommen noch einmal, je Schritt einmal von selbst
+  const check = !p.open.length && !p.again.length && !a.report && (!a.step || reply) ? reviewCheck(board) : undefined, redo = check?.steps.map(s => plan.steps.find(x => x.id === s)).find(s => s && !talk.redone.has(s.id))
+  if (redo) { talk.redone.add(redo.id); talk.shown = redo.id; const l = linesOf(board, plan).filter(x => x.step.id === redo.id && x.had && (!countsAsAnswer(x.had) || x.had.state === 'unklar')); if (l.length) return { ...changed, out: { ...said(), ...moved, progress: check!.text, step: redo.id, title: redo.title, ...(redo.info.length ? { info: redo.info } : {}), lines: l.map(x => ({ ...lineView(x), answered: `${x.had!.state}: ${x.had!.why}` })), how: FORM, next_call: sample(redo.id, l), only_for_fault: FAULT, next: `Diese Antworten zählen noch nicht als Prüfung: Die Begründung fehlt, widerspricht sich oder sagt nicht, welche Angabe fehlt. Die Zeilen mit step "${redo.id}" neu beantworten.` } } }
   const wantReport = !!a.report && !a.lines?.length && (p.done.length > 0 || a.report > 1 || talk.shown !== '' || talk.free || p.finds.length > 0)
   if (wantReport || !p.open.length && !p.again.length && !(a.step && !reply)) return { ...changed, out: { ...said(), ...moved, ...reportOut(board, a.report || 1, rules, !p.again.length && (!p.open.length || talk.free || p.finds.length > 0), talk.refused) } }
   // Freier Weg: Nach den Funden kommt kein Schritt, solange niemand danach fragt

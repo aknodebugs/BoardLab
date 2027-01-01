@@ -166,6 +166,18 @@ export function findLines(board: Board, plan = reviewPlan(board)): LineAt[] {
   return currentJudged(board).filter(j => j.id.startsWith(FOUND) && j.lines?.length === 1).map((j, i) => ({ j, z: `Z${from + i + 1}` })).filter(x => findFresh(board, x.j)).map(({ j, z }) => foundAt(j, z))
 }
 const foundAt = (j: Pick<Judged, 'id' | 'print' | 'refs' | 'lines'>, z: string): LineAt => { const line: StepLine = { point: { id: j.id, topic: 'beschaltung', question: '', data: [], refs: j.refs, print: j.print }, key: 'F', text: j.lines![0].text, calc: [], ask: '', refs: j.refs.slice(0, 1) }; return { step: { id: CHECK_STEP, title: '', info: [], lines: [line], messages: [] }, line, z, had: j.lines![0] } }
+/** Nach dem Umnummerieren: Die Kennung einer Zeile ist auf 60 Zeichen gekürzt und kann mitten in einem Bezeichner enden. Welche Zeile welche war, sagt darum der volle Text des alten Plans */
+export function rekey(from: Board, to: Board, name: (t: string) => string): Board {
+  if (!to.judged?.some(j => j.lines && !j.id.startsWith(FOUND))) return to
+  const plan = (b: Board) => { const m = new Map<string, StepLine[]>(); for (const s of reviewPlan(b).steps) for (const l of s.lines) (m.get(l.point.id) ?? m.set(l.point.id, []).get(l.point.id)!).push(l); return m }, next = plan(to), keys = new Map<string, Map<string, string>>()
+  for (const [id, was] of plan(from)) {
+    const now = next.get(name(id)); if (!now) continue
+    // Aufzählungen stehen nach Bezeichnern sortiert, darum zählen dieselben Wörter in anderer Reihenfolge als derselbe Text. Ohne eindeutigen Treffer bleibt die Zeile offen, statt ein Urteil an die falsche zu hängen
+    const words = (x: string) => x.split(/[\s,;:/()]+/).filter(Boolean).sort().join(' ')
+    keys.set(name(id), new Map(was.flatMap(l => { const text = words(name(l.text)), same = now.filter(x => words(x.text) === text), hit = same.length === 1 ? same[0] : undefined; return hit ? [[name(l.key), hit.key] as [string, string]] : [] })))
+  }
+  return { ...to, judged: to.judged.map(j => { const k = keys.get(j.id); return !j.lines || !k ? j : { ...j, lines: j.lines.map(l => k.has(l.key) ? { ...l, key: k.get(l.key)! } : l) } }) }
+}
 export interface Progress { /** frei abgegebene Funde, die noch gelten */ finds: LineAt[]; total: number; open: LineAt[]; /** Funde, die noch einmal angesehen werden */ again: LineAt[]; faults: LineAt[]; done: LineAt[] }
 export function progress(board: Board, plan = reviewPlan(board)): Progress {
   const all = linesOf(board, plan).filter(l => !l.line.gap), done = all.filter(l => l.had || l.whole), finds = findLines(board, plan), both = [...finds, ...done]
@@ -204,7 +216,7 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
     const was = l.had ?? (l.whole ? wholeLine(l) : undefined), why = cut((a.why ?? '').replace(/\s+/g, ' ').trim(), 2000), source = (a.source ?? (again ? was?.source : undefined) ?? '').replace(/\s+/g, ' ').trim().slice(0, 200), base = { key: l.line.key, text: cut(l.line.text, 300) }
     /** Ein neues Urteil ersetzt das alte, das alte bleibt daneben sichtbar */
     const put = (n: JudgedLine) => { fresh.set(l, { ...n, ...(was ? { earlier: older(was), ...(isFault(was.state) && !isFault(n.state) ? { withdrawn: true, place: was.place } : {}) } : {}) }); accepted.push(l.z) }
-    if (was && !again && a.state === was.state && !isFault(a.state)) { accepted.push(l.z); continue }
+    if (was && !again && a.state === was.state && !isFault(a.state) && (countsAsAnswer(was) || why.length < 12)) { accepted.push(l.z); continue }
     if (a.state === 'unklar' && o.press && !was && LAZY.test(why) && !o.tries.has(`${l.line.point.id}|${l.line.key}`)) { o.tries.set(`${l.line.point.id}|${l.line.key}`, 0); rejected.push({ line: l.z, why: 'Der Vergleich ist deine Aufgabe. Mit deinem Fachwissen zu diesem Typ und der üblichen Beschaltung entscheiden: ok oder Risiko. Bleibt es unklar, in why nennen, welche Angabe fehlt.' }); continue }
     // „unklar" ist ein Zweifel, keine Zurücknahme: Der Fund bleibt offen, mit dem Zweifel der KI daneben
     if (a.state === 'unklar' && was && isFault(was.state)) { if (again) { const { twice: _t, ...rest } = was; fresh.set(l, { ...rest, unanswered: true, why: why ? cut(`${was.why} In der Gegenprobe unklar: ${why}`, 2000) : was.why }); accepted.push(l.z) } else rejected.push({ line: l.z, why: `„unklar" nimmt den Fund nicht zurück, das frühere Urteil „${was.state}" bleibt. Zurück geht es mit ok und source oder mit withdraw und Grund.` }); continue }
@@ -232,6 +244,10 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
   if (answers.length) for (const l of lines) if (!seenLines.has(l.z) && !l.had !== again && !l.whole) refuse(l, 'keine Antwort zu dieser Zeile.')
   return { board: fresh.size ? store(board, plan, fresh, o.model, o.date) : board, accepted, rejected }
 }
+/** So trägt BoardLab Zeilen ein, zu denen niemand etwas gesagt hat */
+const SILENT = /^Vom Modell nicht (?:beurteilt|beantwortet)$|^Zweimal unbrauchbar beantwortet/
+/** Zählt die Antwort als Prüfung? „unklar" nur mit dem Grund, der die Zeile wirklich offen lässt; ein „ok", dessen Begründung einen Mangel nennt, widerspricht sich */
+export const countsAsAnswer = (l: JudgedLine): boolean => l.why.trim().length >= 12 && !l.doubt && !(l as { refused?: boolean }).refused && !SILENT.test(l.why) && !(l.state === 'unklar' && !l.withdrawn && LAZY.test(l.why) && l.why.length < 40)
 /** Nachsatz zu einem Fund, solange die Gegenprobe fehlt: nie beantwortet, unbrauchbar beantwortet oder die Verbindung brach vorher ab */
 export const UNCHECKED = 'Gegenprobe nicht beantwortet, bitte klären'
 const withCheck = (l: JudgedLine): string => `${faultText(l)}${l.twice ? '' : ` ${UNCHECKED}.`}`

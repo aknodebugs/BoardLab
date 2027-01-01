@@ -5,6 +5,7 @@
 //   sperrt  „nicht fertig": So gebaut geht die Platine nicht
 // Dazu steht, wie der Grund heißen muss: Ein richtiges Urteil aus falschem Grund hilft niemandem.
 //   npx tsx tests/aenderungen.ts [Teil eines Fallnamens]
+import { geprueft } from './fixtures/geprueft'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { loadProject, saveProject } from '../src/core/edit/project'
@@ -124,7 +125,8 @@ for (const [name, want, why, steps] of CASES) {
   const d = desk(base)
   try {
     for (const [t, a] of steps) await d.call(t, a)
-    const r = JSON.parse(await d.call('release_check')) as { verdict: string; summary: string; blockers: string[]; open_points: string[] }
+    // Von einer KI geprüft ist hier jeder Stand: Es geht um das, was BoardLab selbst bemerkt
+    d.s.board = geprueft(d.s.board!); const r = JSON.parse(await d.call('release_check')) as { verdict: string; summary: string; blockers: string[]; open_points: string[] }
     const right = want === 'gut' ? r.verdict === 'bestellfertig' : want === 'sperrt' ? r.verdict === 'nicht fertig' : r.verdict !== 'bestellfertig', said = [...r.blockers, ...r.open_points].join(' | '), named = !why || why.test(said)
     ok(right && named, `${want.padEnd(6)} ${name}: ${r.verdict}${right && !named ? `, aber der Grund ${why} fehlt` : ''}${said ? ' – ' + said.slice(0, 260) : ''}`)
     if (!(right && named)) wrong.push(name)

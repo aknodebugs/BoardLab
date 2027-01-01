@@ -1336,10 +1336,11 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**Nicht fertig**: Etwas sperrt, zum Beispiel eine offene Verbindung, ein Fehler der Regelprüfung oder zu schmales Kupfer für den Strom. So nicht bestellen.',
         '**Schaltung nicht beurteilt**: Nichts sperrt, aber zu den Leistungsteilen oder zu Schaltern für hohe Spannung fehlen Ströme und Spannungen. Geprüft ist dann nur die Fertigung. Das Urteil nennt die Netze, deren Angaben am meisten klären. Trag sie unter „Strom & Wärme“ ein.',
-        '**Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.',
-        '**Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.'
+        '**Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter. Ohne abgeschlossene Prüfung durch eine KI bleibt es dabei, auch wenn sonst alles stimmt.',
+        '**Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung, und eine KI hat den jetzigen Stand geprüft. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.'
       ] },
       { p: 'Was **Strom & Wärme** gerechnet hat, zählt mit: Fließt der Strom an einer Stelle viel zu dicht, sperrt das. Änderst du das Kupfer dieses Netzes, bleibt der Punkt offen, bis du neu rechnest. Dasselbe gilt für Bauteile, die in der Schaltungssimulation überlastet sind, und für Änderungen an ihrer Schaltung.' },
+      { p: '**Prüfung durch eine KI:** Unter dem Urteil steht, ob sie fehlt, was noch offen ist oder wer geprüft hat. Mit **KI verbinden …** und **Prüfauftrag kopieren** geht es los; die KI beantwortet die Schaltung Zeile für Zeile. Änderst du danach etwas, ist nur die geänderte Stelle neu zu prüfen; Beschriftung, Farben und neue Nummern der Teile zählen nicht. Wegklicken lässt sich der Punkt nicht. Dateien speichern geht trotzdem, darin steht dann, dass keine KI fertig geprüft hat. Nimm ein starkes, aktuelles Modell: BoardLab sieht nur den gemeldeten Namen und kann nicht feststellen, wie gut eine KI ist.' },
       { p: '**Hier nicht geprüft** nennt, nach Thema zusammengefasst, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.' },
       { p: 'Offene Punkte nimmst du mit Begründung hin, mehrere gleichartige auch zusammen. Schutz geht nur einzeln: Not-Aus, Verpolung, Sicherung, offene Versorgung und eine ausgefallene Belastungsprobe. Auch auslaufende Teile, Widersprüche bei der Teilenummer und abgebrochene Prüfungen halten „bestellfertig" auf.' },
       { p: 'Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.' },

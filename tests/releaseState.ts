@@ -9,6 +9,7 @@ import { critique, spotNear, toEdge } from '../src/core/quality/critique'
 import { layoutQuality } from '../src/core/quality/quality'
 import { releaseState } from '../src/core/quality/release'
 import { registerTools } from '../src/mcp/tools'
+import { geprueft } from './fixtures/geprueft'
 import { Mini } from './fixtures/miniBoard'
 
 let failed = 0
@@ -36,7 +37,7 @@ async function main() {
     // Seit der Schaltregler an USB sitzt, bleibt das Beispiel kühl; mit dem 3,5-Fachen an Strom liegt er rechnerisch knapp an 125 °C – das ist ein eigener offener Punkt
     const amps = (f: (a: number) => number): Board => ({ ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: f(k.current) } : k) } })
     ok(!releaseState(s.board!).todo.some(t => /Temperatur/.test(t)), 'ESP32 an USB mit Schaltregler: keine Temperatur an der Grenze')
-    const hot = releaseState(amps(a => 3.5 * a)), b: Board = { ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: Math.min(k.current, 0.25) } : k) } }
+    const hot = releaseState(amps(a => 3.5 * a)), b = geprueft({ ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: Math.min(k.current, 0.25) } : k) } })
     ok(hot.todo.some(t => /Temperatur von U\d+ knapp an der Grenze/.test(t)) && hot.verdict !== 'bestellfertig', 'Temperatur knapp an der Grenze: offener Punkt, nicht nur „nicht geprüft"')
     const o = orderCheck(b), order: OrderResult = { ...o, level: 'ok', items: [] }, base = releaseState(b, { order })
     ok(base.blockers.length === 0 && base.order.stops.length === 0, 'fertig verlegter Entwurf: keine Sperre')
@@ -55,15 +56,15 @@ async function main() {
   {
     const net = b.nets.find(n => /3V3/.test(n))!, own = s.board!, before = json(await T.release_check({}))
     const id = json(await T.set_check({ quantity: 'voltage', net, min: 4.9, max: 5.1 })).saved, bad = [await T.release_check({}), await T.run_checks({}), await T.score_design({})].map(json)
-    ok(!before.open_points.some((x: string) => /Prüfung/.test(x)) && [bad[0], bad[1]].every(r => r.open_points.some((x: string) => /Prüfung nicht erfüllt/.test(x))) && bad[0].verdict !== 'bestellfertig' && bad[1].checks.failed === 1, 'verfehlte Prüfung steht auch bei den Werkzeugen als offener Punkt')
+    ok(!before.open_points.some((x: string) => /(?<!KI-)Prüfung/.test(x)) && [bad[0], bad[1]].every(r => r.open_points.some((x: string) => /Prüfung nicht erfüllt/.test(x))) && bad[0].verdict !== 'bestellfertig' && bad[1].checks.failed === 1, 'verfehlte Prüfung steht auch bei den Werkzeugen als offener Punkt')
     ok(bad[0].verdict === bad[1].verdict && bad[0].verdict === bad[2].grade, 'und alle nennen dasselbe Urteil')
     const mine = json(await T.accept_warning({ action: 'list' })).open_warnings.filter((w: { title: string }) => /Prüfung nicht erfüllt/.test(w.title)), kept = s.board!
-    ok(mine.length === 1 && json(await T.accept_warning({ action: 'accept', keys: [mine[0]?.key], reason: 'Prüfung mit Absicht zu streng' })).accepted === 1 && !json(await T.release_check({})).open_points.some((x: string) => /Prüfung/.test(x)) && json(await T.accept_warning({ action: 'list' })).accepted.length === 1, 'die verfehlte Prüfung lässt sich mit Begründung freigeben')
+    ok(mine.length === 1 && json(await T.accept_warning({ action: 'accept', keys: [mine[0]?.key], reason: 'Prüfung mit Absicht zu streng' })).accepted === 1 && !json(await T.release_check({})).open_points.some((x: string) => /(?<!KI-)Prüfung/.test(x)) && json(await T.accept_warning({ action: 'list' })).accepted.length === 1, 'die verfehlte Prüfung lässt sich mit Begründung freigeben')
     s.board = kept
     const c = s.board!.checks![0], at = (checks: object) => releaseState(s.board!, { order: orderCheck(s.board!, undefined, undefined, { checks: { list: [c], results: [], ...checks } }) })
     const has = (r: { pending: string[] }) => r.pending.includes('Soll/Ist-Prüfungen')
     ok(has(at({ stale: true })) && has(at({ results: [{ id: c.id, status: 'unknown', why: 'kein Modell' }] })) && has(at({})) && !has(at({ results: [{ id: c.id, status: 'ok', actual: 5 }] })) && !has(releaseState(own)), 'veraltet oder ohne Ergebnis: vor dem Bestellen noch offen; erfüllt oder ohne Prüfungen nicht')
-    await T.set_check({ id, remove: true }); ok(!json(await T.release_check({})).open_points.some((x: string) => /Prüfung/.test(x)), 'gelöscht: Punkt ist weg')
+    await T.set_check({ id, remove: true }); ok(!json(await T.release_check({})).open_points.some((x: string) => /(?<!KI-)Prüfung/.test(x)), 'gelöscht: Punkt ist weg')
   }
   console.log('Note folgt dem Layout')
   {

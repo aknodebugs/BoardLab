@@ -23,7 +23,7 @@ import { fmt } from './util'
 
 const LABEL: Record<OrderLevel, string> = { ok: 'in Ordnung', info: 'Hinweis', warn: 'ansehen', stop: 'so nicht bestellen' }
 const CHIP: Record<OrderLevel, string> = { ok: 'ok', info: 'info', warn: 'warn', stop: 'error' }
-const HEAD: Record<OrderLevel, string> = { ok: 'Kann so zu JLCPCB', info: 'Kann so zu JLCPCB', warn: 'Bestellbar – vorher ansehen', stop: 'So noch nicht bestellen' }
+const HEAD: Record<OrderLevel, string> = { ok: 'Für die Fertigung sperrt nichts', info: 'Für die Fertigung sperrt nichts', warn: 'Bestellbar – vorher ansehen', stop: 'So noch nicht bestellen' }
 const AREA: Record<OrderArea['state'], [Mark, string]> = { pass: ['ok', 'bestanden'], fail: ['bad', 'nicht bestanden'], unknown: ['open', 'nicht geprüft'] }
 /** Überschrift: Solange etwas nicht geprüft ist, steht das dort – „ansehen" klänge nach geprüft */
 export const orderHead = (level: OrderLevel, areas: readonly Pick<OrderArea, 'state'>[]): string => { const n = areas.filter(a => a.state === 'unknown').length; return level !== 'stop' && n ? `Noch nicht alles geprüft: ${n} ${n === 1 ? 'Bereich' : 'Bereiche'} offen` : HEAD[level] }

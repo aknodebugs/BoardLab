@@ -4,6 +4,7 @@
 //   Sperren    ist etwas offen oder falsch?
 //   Layout     wie gut ist angeordnet und verlegt (quality.ts)?
 //   Bestellung kann der Fertiger die Teile bestücken?
+import { AI_REVIEW, reviewCheck, type ReviewCheck } from '../review/reviewDone'
 import { mainsClosest, mainsOf } from '../safety/mains'
 import type { ValueCoverage } from './coverage'
 import { pinsNotChecked } from '../review/pinRules'
@@ -27,7 +28,7 @@ import { LAYOUT_POOR, LAYOUT_READY, PART_READY } from './limits'
 export type Verdict = 'bestellfertig' | 'fast fertig' | 'nicht beurteilt' | 'nicht fertig'
 export interface ReleaseTask { state: 'erfüllt' | 'offen' | 'unbekannt'; open: string[]; text: string }
 /** Wie ein offener Punkt verschwindet: an der Platine ändern, Annahmen bestätigen, als Abweichung vom Wunsch oder als Gefahr mit Begründung hinnehmen, Warnung einzeln freigeben */
-export type PointWay = 'bauen' | 'annahmen' | 'wish' | 'risk' | 'warnung'
+export type PointWay = 'ki' | 'bauen' | 'annahmen' | 'wish' | 'risk' | 'warnung'
 export interface OpenPoint { text: string; way: PointWay; /** darunter wird er hingenommen (Board.settled) */ key: string; /** Ausmaß beim Freigeben, größer = schlimmer */ marks?: Marks; /** gleichbedeutende Punkte, die mit entschieden sind */ same?: string[]; /** Spannung, Strom oder Hauptfunktion fehlt: nur einzeln freizugeben, nie zusammen mit anderem */ single?: boolean }
 /** „bestellfertig" allein klänge so, als wäre Hingenommenes gelöst; ohne Zahl, weil ein Sachverhalt mehrere Schlüssel haben kann */
 export const TAKEN = 'Einzelne Punkte sind nur hingenommen, nicht gelöst'
@@ -62,6 +63,8 @@ export interface ReleaseState {
   stress?: StressResult
   /** Prüfpunkte, Sperren und Kennwerte dahinter */
   score: DesignScore
+  /** Stand der Prüfung durch eine KI */
+  ai: ReviewCheck
 }
 export interface ReleaseInput {
   qty?: number; switchLoss?: number; flows?: ViaFlowInput
@@ -168,6 +171,8 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   // Verglichen wird auch mit Hingenommenem: Das Gutachten holt nichts zurück, was der Nutzer an anderer Stelle entschieden hat
   const opinion = opinionLines(board, [...blockers.map(g => `${g.title}: ${g.detail}`), ...every.map(p => p.text)])
   const points: OpenPoint[] = [...every, ...opinion.points.map((p): OpenPoint => ({ ...p, way: 'risk' }))].filter(p => p.way === 'bauen' || p.way === 'annahmen' || !gone(p.key, p.marks))
+  // Ohne abgeschlossene Prüfung durch eine KI ist nichts „bestellfertig". Der Punkt steht vorn und lässt sich weder freigeben noch hinnehmen
+  const ai = reviewCheck(board); if (ai.state !== 'fertig') points.unshift({ text: ai.text, way: 'ki', key: AI_REVIEW })
   const rest = task.open.filter(t => !o.covered?.includes(t))
   const todo = [...(task.state === 'offen' && rest.length ? [`Auftrag nicht ganz umgesetzt: ${rest.join(', ')}`] : []), ...points.map(p => p.text)]
   if (task.state === 'offen') points.unshift(...rest.map(t => ({ text: t, way: HARM.test(pointKey(t)) ? 'risk' as const : 'wish' as const, key: pointKey(t), ...(HARM.test(pointKey(t)) || /(?<![\w.,])\d+(?:[.,]\d+)?\s*-?\s*m?[VAW](?![a-zäöüß])/.test(pointKey(t)) ? { single: true } : {}) })))
@@ -208,6 +213,6 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
   const why = blockers.length ? blockers[0].title === MAIN_GATE ? `auf der Platine fehlt: ${blockers[0].detail}` : `${failedTitle(blockers[0].title)}: ${blockers[0].detail}` : todo[0], more = blockers.length ? blockers.length - 1 + todo.length : todo.length - 1
   return {
     verdict, text: `${head}${why ? ` – ${why}${more > 0 ? ` (und ${more} ${more === 1 ? 'weiterer Punkt' : 'weitere Punkte'})` : ''}` : ''}.`.replace(/\.\.$/, '.') + (verdict === 'bestellfertig' && pending.length ? ` Vor dem Bestellen noch offen: ${pending.join(', ')}.` : '') + (sound.coverage.doubt ? ` Grenzwerte der Bauteile nur zu ${Math.round(sound.coverage.share * 100)} % geprüft.` : '') + (taken.length ? ` ${TAKEN}.` : ''),
-    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, decide, confirm, taken, notChecked: [...new Set(notChecked)], judged: o.judged ?? [], coverage: sound.coverage, pending, stress, score
+    task, blockers, layout: { ...q, ok: layoutOk }, order: { level: order.level, stops }, todo, points, decide, confirm, taken, notChecked: [...new Set(notChecked)], judged: o.judged ?? [], coverage: sound.coverage, pending, stress, score, ai
   }
 }

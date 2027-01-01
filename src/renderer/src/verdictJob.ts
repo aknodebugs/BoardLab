@@ -25,6 +25,7 @@ export interface VerdictView {
   risks: string[]
   /** was sich mit Begründung freigeben lässt, einzeln */
   points: OpenPoint[]
+  /** Stand der Prüfung durch eine KI */ ai: ReleaseState['ai']
   score: number | null; parts: { key: string; label: string; score: number | null; detail: string }[]; cappedBy?: string
   todo: string[]; confirm: string[]; notChecked: string[]; /** Angaben, ohne die sich die Schaltung nicht beurteilen lässt */ asks?: string[]; judged: string[]; pending: string[]; taken: ReleaseState['taken']
   items: CritiqueItem[]; rest: number
@@ -40,7 +41,7 @@ export function verdictView({ board, order: o, checks, current, notes }: Verdict
   // Das Gutachten hat im Fenster eine eigene Karte mit Stelle, Folge und Vorschlag: Im Urteil steht davon nur, worum es geht
   const brief = (t: string) => opinion && t.startsWith(OPINION) ? `${OPINION}${opinion.points.find(p => t.startsWith(OPINION + p.title.replace(/\.$/, '')))?.title ?? t.slice(OPINION.length)}` : t, own = (t: string) => !opinion || !t.replace(/^Ansehen: /, '').startsWith(OPINION.slice(0, -2))
   return {
-    verdict: s.verdict, text: windowText(s.text), task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: windowText(g.detail) })), wish: wishOpen(board, s.decide).map(windowText), risks: riskOpen(s.decide).map(t => windowText(brief(t))), points: s.decide,
+    verdict: s.verdict, text: windowText(s.text), task: s.task, blockers: s.blockers.map(g => ({ title: g.title, detail: windowText(g.detail) })), wish: wishOpen(board, s.decide).map(windowText), risks: riskOpen(s.decide).map(t => windowText(brief(t))), points: s.decide, ai: s.ai,
     score: s.layout.score, parts: s.layout.parts.map(p => ({ key: p.key, label: p.label, score: p.score, detail: p.detail })), ...(s.layout.cappedBy ? { cappedBy: s.layout.cappedBy } : {}),
     todo: s.todo.map(t => windowText(brief(t))), confirm: s.confirm.filter(own).map(windowText), notChecked: s.notChecked.filter(own).map(windowText), ...(s.verdict === 'nicht beurteilt' ? { asks: s.coverage.unjudged ?? [] } : {}), judged: s.judged, pending: s.pending, taken: s.taken.map(x => ({ ...x, text: windowText(x.text) })), items, rest, ...(opinion ? { opinion } : {})
   }
