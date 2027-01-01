@@ -113,6 +113,7 @@ import { useSheetsVersion } from './sheetStore'
 import { HeadBar, ELECTRIC_KEY, type HeadCard } from './headBar'
 import { inverse, renameByRef, renameInputs, renameSim, renameTerms, type RefMap } from '@core/schematic/refs'
 import { FlowFold, LevelBar, PlugPanel, type Level } from './plugPanel'
+import { JudgeTrail, stepTo } from '@core/review/reviewTrail'
 import { boardId, InputTrail, readInputs, withInputs } from './boardInputs'
 import { useElectrics } from './electricPanel'
 import { ApprovalReminder, APPROVAL_KEY } from './approvals'
@@ -486,11 +487,12 @@ export function App() {
    * Datei des neuen (oder umgekehrt). stamp: wie diese Seite ihre Datei kannte. Hat Claude eine inzwischen fremd geänderte Fassung
    * derselben Datei geöffnet, fragt Strg+S nach Strg+Z darum weiter, statt sie zu überschreiben.
    */
+  const judgeTrail = useRef(new JudgeTrail()), openedFrom = useRef<string | null>(null)
   const docEdges = useRef<{ last: Board; first: Board; fileA: string | null; cleanA: Board | null; fileB: string | null; cleanB: Board | null; stampA?: Promise<unknown>; stampB?: Promise<unknown> }[]>([])
   /** base: Pfad der Datei, aus der die Platine kommt (für 3D-Modelle, die neben ihr liegen) */
   const adopt = useCallback((left: Left, b: Board, presetPower?: Record<string, number>, base: string | null = null) => {
     {
-      setClean(b); setProj(p => p + 1)
+      setClean(b); setProj(p => p + 1); openedFrom.current = null
       freshModels(base)
       // Was für die bisherige Platine noch rechnet, darf sein Ergebnis nicht in die neue schreiben
       worker.current?.terminate(); curWorker.current?.terminate(); setProgress(null); setCurProgress(null)
@@ -517,7 +519,8 @@ export function App() {
   /** path: Datei aus dem Öffnen-Dialog bzw. Startdatei – nur eine .boardlab-Datei wird beim Speichern direkt überschrieben.
    *  base: Pfad, neben dem 3D-Modelle gesucht werden (auch bei einer hineingezogenen Datei) */
   const show = useCallback((left: Left, b: Board, presetPower?: Record<string, number>, path?: string, base?: string | null) => {
-    adopt(left, b, presetPower, path ?? base ?? null); setPreview(false); setBack(null); setLibOpen(false)
+    // Dieselbe Datei noch einmal: Die Urteile der Prüfung kommen mit, der Stand gilt damit als geändert
+    const next = judgeTrail.current.take(path, b); adopt(left, next, presetPower, path ?? base ?? null); openedFrom.current = path ?? null; if (next !== b) setClean(b); setPreview(false); setBack(null); setLibOpen(false)
     attach(path && /\.boardlab$/i.test(path) ? path : null, undefined, true)
   }, [adopt, attach])
   /** Datei, die gerade gelesen wird – sichtbar über dem ganzen Fenster, damit nichts Altes mehr bearbeitet wird */
@@ -1117,19 +1120,28 @@ export function App() {
     }).catch(() => undefined)
     return left
   }
+  /** shown tritt an die Stelle von to, weil jüngere Urteile dazukamen: Umbenennung und Projektgrenzen hängen am Stand und ziehen mit. Er gilt als geändert, denn in der Datei stehen die Urteile noch nicht */
+  const carried = (shown: Board, to: Board): Board => {
+    if (shown === to) return to
+    const named = renames.current.get(to); if (named) renames.current.set(shown, named)
+    for (const d of docEdges.current) { if (sameState(d.last, to)) d.last = shown; if (sameState(d.first, to)) d.first = shown }
+    return shown
+  }
   const undo = useCallback(() => {
     if (!board || !past.length) return
     const to = past[past.length - 1], edge = docEdges.current.find(d => sameState(d.last, to) && sameState(d.first, board))
-    const named = renames.current.get(board); if (named?.from === to) followNames(inverse(named.map))
+    const named = renames.current.get(board), mine = named?.from === to ? named : undefined; if (mine) followNames(inverse(mine.map))
+    const shown = edge && !(edge.fileA && edge.fileA === edge.fileB) ? to : carried(stepTo(board, to, mine?.map, true), to); if (mine && shown !== to) renames.current.set(board, { ...mine, from: shown })
     setFuture(f => [board, ...f]); setPast(past.slice(0, -1)); if (!viewOnly(board, to) && !inputsOnly(board, to)) dropResults()
-    showBoard(edge ? cross.current('rueckgaengig', to, edge) : 'gleich', to)
+    showBoard(edge ? cross.current('rueckgaengig', shown, edge) : 'gleich', shown)
   }, [board, past, dropResults, showBoard, followNames])
   const redo = useCallback(() => {
     if (!board || !future.length) return
     const to = future[0], edge = docEdges.current.find(d => sameState(d.last, board) && sameState(d.first, to))
-    const named = renames.current.get(to); if (named?.from === board) followNames(named.map)
+    const named = renames.current.get(to), mine = named?.from === board ? named : undefined; if (mine) followNames(mine.map)
+    const shown = edge && !(edge.fileA && edge.fileA === edge.fileB) ? to : carried(stepTo(board, to, mine?.map), to)
     setPast(p => [...p, board]); setFuture(future.slice(1)); if (!viewOnly(board, to) && !inputsOnly(board, to)) dropResults()
-    showBoard(edge ? cross.current('wiederholen', to, edge, true) : 'gleich', to)
+    showBoard(edge ? cross.current('wiederholen', shown, edge, true) : 'gleich', shown)
   }, [board, future, dropResults, showBoard, followNames])
   /** Claude hat ein Projekt durch ein anderes ersetzt: Die Meldung bleibt, bis sie jemand schließt oder das alte nicht mehr erreichbar ist */
   const [swapped, setSwapped] = useState<{ old: Board; next: string } | null>(null)
@@ -1399,7 +1411,7 @@ export function App() {
     const x = waiting.current.backup, left = x && await leaving.leave('sicherung'); if (!x || !left) return
     stopLoading()
     setShelfOpen(false)
-    try { adopt(left, loadProject(x.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); waiting.current.backup = null; setBackup(null); attach(null) } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
+    try { adopt(left, judgeTrail.current.recover(loadProject(x.text))); setClean(null); setPreview(false); setBack(null); setLibOpen(false); waiting.current.backup = null; setBackup(null); attach(null) } catch (e) { setError('Die Sicherung ließ sich nicht lesen: ' + (e as Error).message) }
   }
   /** Beiseitegelegtes Projekt zurückholen: Es wird zum offenen (ungespeicherten) Projekt und wandert in den Platz 'last' */
   const restoreParked = async () => {
@@ -1407,7 +1419,7 @@ export function App() {
     stopLoading()
     setShelfOpen(false)
     try {
-      adopt(left, loadProject(x.text)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
+      adopt(left, judgeTrail.current.recover(loadProject(x.text))); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
       await backupWriteStrict(x.name, x.text); await backupClear('parked'); waiting.current.parked = null; setParked(null)
     } catch (e) { setError('Die Sicherung ließ sich nicht zurückholen: ' + ipcMessage(e)) }
   }
@@ -1419,7 +1431,7 @@ export function App() {
       const left = await leaving.leave('ablage'); if (!left) return
       stopLoading()
       setShelfOpen(false)
-      adopt(left, next); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
+      adopt(left, judgeTrail.current.recover(next)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
       await backupWriteStrict(b.name, b.text); await shelfDrop(x.id); setShelved(await shelfList())
     } catch (e) { setError('Die Sicherung ließ sich nicht zurückholen: ' + ipcMessage(e)); setShelved(await shelfList()) }
   }
@@ -1430,7 +1442,7 @@ export function App() {
       const next = loadProject(b.text.replace(/^\ufeff/, '')), left = await leaving.leave('fassung'); if (!left) return
       stopLoading()
       setShelfOpen(false)
-      adopt(left, next); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
+      adopt(left, judgeTrail.current.recover(next)); setClean(null); setPreview(false); setBack(null); setLibOpen(false); attach(null)
       notify('Aufgehobene Fassung geöffnet. „Speichern unter …“ legt sie als eigene Datei ab.', 'info', 8000)
     } catch (e) { setError('Die Fassung ließ sich nicht öffnen: ' + ipcMessage(e)); setEarlier(await beforeList()) }
   }
@@ -1763,6 +1775,7 @@ export function App() {
   // Was „Strom & Wärme“ gerade gefunden hat, gehört ins Urteil, auch ohne Endzustand
   const onJudged = useCallback((ran: SimRun) => { if (board) setFlowSeen(old => addFresh(old, { copper: [], parts: [], ran }, board)) }, [board])
   const judgedBoard = useMemo(() => board && flowSeen ? { ...board, measured: mergeMeasured(board.measured, flowSeen, board) } : board, [board, flowSeen])
+  useEffect(() => { if (!preview) judgeTrail.current.keep(filePath ?? openedFrom.current, board) }, [board, filePath, preview])
   const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : judgedBoard, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts, katalog])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }

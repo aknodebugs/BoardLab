@@ -1,6 +1,7 @@
 // Werkzeug „enclosure": das Gehäuse aus dem Gespräch einstellen, ansehen, prüfen und ausgeben – mit derselben Rechnung und
 // denselben Einstellungen (Board.case) wie der Schritt „Gehäuse" im Fenster. So zeigt das gemeinsame Fenster jede Änderung
 // sofort, und Strg+Z nimmt sie zurück. Anbauteile und fremde Gehäuse aus STEP liest nur das Fenster.
+import { few } from './fit'
 import { dirname, extname, join } from 'node:path'
 import { z } from 'zod'
 import { caseBomCsv } from '../core/case/bom'
@@ -156,7 +157,7 @@ function changed(s0: CaseSettings, a: Args, res: CaseResult): CaseSettings {
 function protection(b: Board, d: Done): string[] {
   const mains = mainsOf(b), hot = [...mains.hot.keys()].map(i => b.nets[i]).filter(Boolean), open = [...d.res.openings.filter(o => o.on).map(o => o.key), ...(d.s.ventsOn && d.s.vents.length ? ['Lüftungsschlitze'] : []), ...(d.s.cuts.length ? ['freie Ausschnitte'] : []), ...(d.s.fan?.on ? ['Lüfter'] : [])]
   return [
-    ...(hot.length ? [`Netzspannung auf der Platine (${hot.slice(0, 6).join(', ')}): Der Schutz gegen Berühren ist nicht geprüft. Offen sind ${open.slice(0, 12).join(', ') || 'keine Öffnungen'}; Abstand von dort und von den Metallschrauben und Einsätzen zu den Netzteilen, Brandverhalten des Kunststoffs und Zugentlastung muss eine Fachkraft beurteilen. Nicht ohne diese Prüfung in Betrieb nehmen.`] : []),
+    ...(hot.length ? [`Netzspannung auf der Platine (${few(hot, 6)}): Der Schutz gegen Berühren ist nicht geprüft. Offen sind ${few(open, 12) || 'keine Öffnungen'}; Abstand von dort und von den Metallschrauben und Einsätzen zu den Netzteilen, Brandverhalten des Kunststoffs und Zugentlastung muss eine Fachkraft beurteilen. Nicht ohne diese Prüfung in Betrieb nehmen.`] : []),
     ...(!hot.length && mains.unclear.length ? [unclearText(b, mains.unclear) + ' Auch der Schutz gegen Berühren ist dann nicht geprüft.'] : []),
     'Schutzart (IP), Festigkeit und Brandverhalten sind nicht geprüft; Bauteile sind Quader aus Footprint und (oft geschätzter) Höhe.'
   ]

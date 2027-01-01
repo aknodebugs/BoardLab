@@ -1,5 +1,6 @@
 // MCP-Werkzeuge thermal_compare (Wärme: Messung gegen Rechnung), hot_loop (Schaltschleifen) und connector_check
 // (Steckverbinder zwischen Platinen). Logik in src/core; hier nur Ein-/Ausgabe.
+import { clip, few } from './fit'
 import { noteTool } from '../core/current/measured'
 import type { Board } from '../core/model'
 import { classify } from '../core/packages'
@@ -96,9 +97,9 @@ export function thermalCompare(board: Board, a: ThermalCompareArgs): { out: unkn
     ...(cmp.powerScale !== undefined ? { best_power_factor: r1(cmp.powerScale, 2) } : {}),
     board_max_c: { value: r1(res.steadyMax, 1), lo: res.basis?.lo !== undefined ? r1(res.basis.lo, 1) : null, hi: res.basis?.hi !== undefined ? r1(res.basis.hi, 1) : null },
     powers_w: pp.map(p => ({ ref: p.ref, w: r1(p.power, 4), ...(p.pLo !== undefined ? { lo: r1(p.pLo, 4), hi: r1(p.pHi!, 4) } : {}) })),
-    not_included: auto.filter(x => (x.how === 'offen' || x.vague === 'offen') && !(x.ref in (a.powers ?? {}))).map(x => x.ref).slice(0, 40),
+    not_included: auto.filter(x => (x.how === 'offen' || x.vague === 'offen') && !(x.ref in (a.powers ?? {}))).map(x => x.ref),
     ...(auto.some(x => (x.how === 'offen' || x.vague === 'offen') && !(x.ref in (a.powers ?? {}))) ? { not_included_note: 'Diese Bauteile und ihre Nachbarn werden wärmer als gerechnet; auch der Bereich enthält sie nicht. Leistung mit powers angeben.' } : {}),
-    assumptions: assumed.map(i => `${i.name}: ${i.value}`), open_questions: questions([res.basis, ...auto.map(x => x.basis)]).map(q => q.ask).slice(0, 12),
+    assumptions: assumed.map(i => `${i.name}: ${i.value}`), open_questions: clip(questions([res.basis, ...auto.map(x => x.basis)]).map(q => q.ask), 12, 'power_thermal nennt je Teil, was fehlt'),
     ...(cal ? { calibration: cal } : {}), ...(next ? { saved: 'Messpunkte/Kalibrierung im Projekt gespeichert' } : {})
   }
   if (a.format === 'markdown') {
@@ -139,7 +140,7 @@ export function connectorCheck(board: Board, a: ConnectorCheckArgs, load: (path:
   const ref = a.ref ?? list[0]?.ref
   if (!ref) throw new Error('Auf dieser Platine ist kein Steckverbinder erkannt.')
   const here = board.footprints.find(f => f.ref === ref)
-  const some = (b: Board) => connectors(b).map(f => f.ref).slice(0, 30).join(', ') || 'keine erkannt'
+  const some = (b: Board) => few(connectors(b).map(f => f.ref), 30) || 'keine erkannt'
   if (!here) throw new Error(`Stecker ${ref} gibt es auf dieser Platine nicht. Steckverbinder hier: ${some(board)}.`)
   const otherRef = a.other_ref ?? suggestPartner(connInfo(board, here), other)
   if (!otherRef) throw new Error('Auf der Gegenplatine ist kein Steckverbinder erkannt.')

@@ -2,6 +2,7 @@
 // prüfen, mit derselben Rechnung wie der Bereich „Firmware" im Prüfstand. Nur lesen und rechnen: Auf einen Controller übertragen kann
 // BoardLab von hier aus nichts. Die Firmware im Fenster des Nutzers liest dieses Werkzeug nicht – darin stehen oft Zugangsdaten; sie kommt
 // als Text oder als Datei, die der Nutzer nennt. arduino-cli startet es nicht: Dessen Meldungen könnten fremde Dateien zitieren.
+import { clip } from './fit'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, extname, join, posix } from 'node:path'
 import { buildCircuit, emptyConfig, type BuiltCircuit } from '../core/circuit/build'
@@ -74,7 +75,7 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
     programm = e.programm
     code = { program: { name: short(e.name), for: e.text, runs_with: kernName(programm), ...(programm.art === 'avr' ? { clock_mhz: programm.takt / 1e6, clock_from: ziel.takt.von } : {}) }, ...(e.hinweise.length ? { warnings: e.hinweise.map(short) } : {}) }
   } else {
-    const src = e?.src ?? a.sketch!, t = transpile(src, target), wo = (l: string[]) => l.slice(0, 20).map(x => short(mitOrt(x, src))), warn = [...(e?.hinweise ?? []).map(short), ...wo(t.warnings)]
+    const src = e?.src ?? a.sketch!, t = transpile(src, target), wo = (l: string[]) => [...l.slice(0, 20).map(x => short(mitOrt(x, src))), ...(l.length > 20 ? [`und ${l.length - 20} weitere`] : [])], warn = [...(e?.hinweise ?? []).map(short), ...wo(t.warnings)]
     programm = src; ok = !t.errors.length
     code = { compiles: ok, ...(e && e.dateien > 1 ? { files: e.dateien } : {}), ...(ok ? {} : { errors: wo(t.errors) }), ...(warn.length ? { warnings: warn } : {}), ...(t.libs.length ? { libraries: t.libs.map(short) } : {}) }
   }
@@ -90,7 +91,7 @@ export function checkFirmware(b: Board, a: FirmwareArgs, files: Files) {
     ...(missing.length ? { not_on_board: `${fertig ? 'Das Programm' : 'Der Sketch'} benutzt ${missing.map(g => gpioLabel(g, target)).join(', ')}, auf der Platine ist dort nichts angeschlossen.` } : {}),
     ...(idle.length ? { never_touched: idle.map(p => `${gpioLabel(p.gpio, target)} ${p.net}`) } : {}),
     ...(unclear.length ? { maybe_read: `Das Programm liest den ganzen Port; ob es diese Eingänge auswertet, ist nicht zu erkennen: ${unclear.map(p => `${gpioLabel(p.gpio, target)} ${p.net}`).join(', ')}` } : {}),
-    ...serialOf(r.serial), ...(found.length ? { findings: found.slice(0, 20).map(f => ({ state: f.severity, title: f.title, text: f.detail, ...(f.refs?.length ? { refs: f.refs } : {}) })) } : {}),
+    ...serialOf(r.serial), ...(found.length ? { findings: clip(found.map(f => ({ state: f.severity, title: f.title, text: f.detail, ...(f.refs?.length ? { refs: f.refs } : {}) })), 60, 'zuerst diese beheben, dann erneut rechnen') } : {}),
     not_checked: [
       ...(r.result.failed ? [`${r.result.failed} Rechenschritte ohne Lösung: Die Werte sind nicht verlässlich.`] : []),
       fertig ? 'Gilt nur für das gerechnete Zeitfenster ohne Tastendruck. Bausteine an I²C und SPI sind nicht nachgebildet und antworten nicht.' : 'Gilt nur für das gerechnete Zeitfenster ohne Tastendruck. Bibliotheken sind Attrappen: Sensoren, WLAN und Bluetooth liefern feste Werte.', `Auf den Controller übertragen wird nichts${fertig ? '.' : '; ob der Sketch in der Arduino-Umgebung übersetzt, ist nicht geprüft.'}`

@@ -2,11 +2,12 @@
 // Platine wird sonst still zur Hälfte gelesen.
 import type { Board, Footprint } from '../core/model'
 import { isPin } from '../core/model'
+import type { CutNote } from './fit'
 import { padRoles } from '../core/review/voltages'
 
 /** Zeichen je Teil; der Rest der Antwort (Kopf, Befunde) braucht auch Platz */
 export const LIST_ROOM = 30_000, TEXT_ROOM = 20_000
-export interface Page<R> { total: number; offset: number; returned: number; items: R[]; next_offset?: number; next?: string }
+export interface Page<R> { total: number; offset: number; returned: number; items: R[]; /** fehlt, wenn nichts mehr kommt */ next_offset?: number; next?: string }
 
 /** Ganze Liste, wenn sie passt und niemand eine Seite wollte, sonst eine Seite. Nie mehr, als hineinpasst, auch bei großem limit */
 export function pageFit<R>(l: R[], a: { limit?: number; offset?: number }, tool: string, room = LIST_ROOM): R[] | Page<R> {
@@ -16,6 +17,9 @@ export function pageFit<R>(l: R[], a: { limit?: number; offset?: number }, tool:
   const end = from + items.length
   return { total: l.length, offset: from, returned: items.length, items, ...(end < l.length ? { next_offset: end, next: `Das sind ${items.length} von ${l.length}. Weiter mit ${tool} und offset ${end}.` } : {}) }
 }
+
+/** Wie pageFit, aber immer als Seite: für Listen, zu denen noch ein Hinweis gehört */
+export const pageOf = <R>(l: R[], a: { limit?: number; offset?: number }, tool: string, room = LIST_ROOM): Page<R> => pageFit(l, { offset: a.offset ?? 0, limit: a.limit ?? l.length }, tool, room) as Page<R>
 
 /** Schaltungstext zeilenweise in Teilen */
 export function textPage(text: string, offset = 0, room = TEXT_ROOM): { circuit: string; circuit_lines?: { total: number; offset: number; returned: number; next_offset?: number; next?: string } } {
@@ -27,8 +31,8 @@ export function textPage(text: string, offset = 0, room = TEXT_ROOM): { circuit:
 
 const MAIN = /^(U|IC|Q|T|J|P|CN|K|X|Y|D|VR|M|A)\d/
 /** Netzliste einer Baugruppe: jeder Pin mit Netz und allem, was daran hängt, bei Zweipolern mit der anderen Seite */
-export function groupNetlist(b: Board, spec: string): { parts: object[]; missing?: string[]; modules?: string[] } {
-  const refs = [...new Set(spec.split(/[\s,;]+/).filter(Boolean).map(r => r.toUpperCase()))].slice(0, 6), by = new Map(b.footprints.filter(f => f.ref).map(f => [f.ref.toUpperCase(), f])), missing = refs.filter(r => !by.has(r))
+export function groupNetlist(b: Board, spec: string): { parts: object[]; missing?: string[]; modules?: string[]; shortened?: CutNote[] } {
+  const asked = [...new Set(spec.split(/[\s,;]+/).filter(Boolean).map(r => r.toUpperCase()))], refs = asked.slice(0, 6), by = new Map(b.footprints.filter(f => f.ref).map(f => [f.ref.toUpperCase(), f])), missing = refs.filter(r => !by.has(r))
   const on = new Map<number, { f: Footprint; num: string }[]>(); for (const f of b.footprints) if (f.ref) for (const p of f.pads) if (p.net && isPin(p)) (on.get(p.net) ?? on.set(p.net, []).get(p.net)!).push({ f, num: p.num })
   const name = (n: number) => (b.nets[n] ?? '').replace(/^\//, ''), PEERS = 40
   const view = (f: Footprint) => {
@@ -41,5 +45,5 @@ export function groupNetlist(b: Board, spec: string): { parts: object[]; missing
     })
     return { ref: f.ref, value: f.value, footprint: f.lib.split(':').pop() ?? '', ...(f.dnp ? { dnp: true } : {}), pins }
   }
-  return { parts: refs.flatMap(r => by.get(r) ?? []).map(view), ...(missing.length ? { missing, modules: b.footprints.filter(f => MAIN.test(f.ref)).map(f => f.ref).slice(0, 200) } : {}) }
+  return { parts: refs.flatMap(r => by.get(r) ?? []).map(view), ...(missing.length ? { missing, modules: b.footprints.filter(f => MAIN.test(f.ref)).map(f => f.ref).slice(0, 200) } : {}), ...(asked.length > 6 ? { shortened: [{ field: 'parts', total: asked.length, returned: 6, next: `Noch einmal mit ref "${asked.slice(6).join(', ')}", höchstens sechs je Aufruf.` }] } : {}) }
 }

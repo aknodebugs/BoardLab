@@ -54,3 +54,18 @@ export function setNetVoltageTool(board: Board, a: SetNetVoltageArgs): { board: 
   const others = [...netVoltages(b)].filter(([m, v]) => m !== n && v.how.endsWith(` von ${name}`)).map(([m]) => b.nets[m])
   return { board: b, out: { net: name, ...x, ...(others.length ? { passed_on_to: others } : {}), ...(named !== undefined && Math.abs(named - nom) > 0.15 * Math.abs(nom) ? { warning: `Der Netzname nennt ${de(named)} V. Es gilt jetzt der eingetragene Wert.` } : {}) } }
 }
+
+/** Viele Netze auf einmal: Zahl, [kleinste, größte] oder null zum Löschen */
+export type VoltMap = Record<string, number | number[] | null>
+/** Alles oder nichts: Stimmt ein Eintrag nicht, bleibt die Platine, wie sie war, und jeder falsche Eintrag ist genannt */
+export function setNetVoltages(board: Board, nets: VoltMap): { board: Board; out: object } {
+  const list = Object.entries(nets); if (!list.length) throw new Error('nets ist leer: {"VIN": 24, "VBAT": [10, 14.4]}.')
+  const bad: string[] = [], set: object[] = [], seen = new Map<number, string>(); let b = board
+  for (const [net, v] of list) {
+    if (Array.isArray(v) && v.length !== 2) { bad.push(`${net}: ein Bereich braucht genau zwei Zahlen, [kleinste, größte].`); continue }
+    const n = netIndex(board, net); if (n > 0 && seen.has(n)) { bad.push(`${net}: dasselbe Netz wie ${seen.get(n)}, nur einmal angeben.`); continue } seen.set(n, net)
+    try { const r = setNetVoltageTool(b, { net, ...(Array.isArray(v) ? { min: Math.min(...v), max: Math.max(...v) } : v === null ? {} : { volts: v }) }); b = r.board; set.push(r.out) } catch (e) { bad.push(`${net}: ${(e as Error).message}`) }
+  }
+  if (bad.length) throw new Error(`Nichts geändert. ${bad.length} von ${list.length} Angaben stimmen nicht:\n${bad.map(x => `- ${x}`).join('\n')}`)
+  return { board: b, out: { set } }
+}

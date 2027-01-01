@@ -3,6 +3,7 @@
 import type { Board } from '../core/model'
 import { prepare, describe, runTraces, decimate, acSweep, loopGains, operatingPoint, powerByPart, startup, sweep, type SimSetup } from '../core/sim/service'
 import type { Basis } from '../core/calc/basis'
+import { cuts, clip } from './fit'
 import { givenOf, offProject, simNotes, type SimRun } from '../core/review/simNotes'
 import { faultAnalysis, monteCarlo, METRIC_TEXT, type Metric, type Probe, type Spec } from '../core/sim/analysis'
 import { toSpice } from '../core/sim/netlist'
@@ -39,7 +40,7 @@ const setup = (a: SimCommon): SimSetup => ({
   pots: a.pots_percent ? Object.fromEntries(Object.entries(a.pots_percent).map(([k, v]) => [k, v / 100])) : undefined
 })
 /** Herkunft kurz: Verfahren, geschätzte Eingaben mit Rückfrage, Grenzen */
-const basisOf = (b: Basis | undefined) => b && { method: b.method, ...(b.lo !== undefined ? { low: r(b.lo) } : {}), ...(b.hi !== undefined ? { high: r(b.hi) } : {}), assumed: (b.inputs ?? []).filter(i => i.trust === 'geschaetzt' || i.trust === 'richtwert' || i.trust === 'fehlt').slice(0, 40).map(i => ({ name: i.name, value: i.value, origin: i.trust, ...(i.ask ? { ask: i.ask } : {}) })), limits: b.limits }
+const basisOf = (b: Basis | undefined) => b && { method: b.method, ...(b.lo !== undefined ? { low: r(b.lo) } : {}), ...(b.hi !== undefined ? { high: r(b.hi) } : {}), assumed: clip((b.inputs ?? []).filter(i => i.trust === 'geschaetzt' || i.trust === 'richtwert' || i.trust === 'fehlt').map(i => ({ name: i.name, value: i.value, origin: i.trust, ...(i.ask ? { ask: i.ask } : {}) })), 40, 'die übrigen stehen im Fenster unter Annahmen'), limits: b.limits }
 const probeOf = (a: { net?: string; ref?: string }): Probe => {
   if (a.net && a.ref) throw new Error('Entweder net (Spannung) oder ref (Strom durch ein Bauteil) angeben, nicht beides.')
   if (a.net) return { kind: 'v', net: a.net }
@@ -71,9 +72,9 @@ function judge(board: Board, a: SimCommon, p: Pick<BenchSim, 'tr' | 'values'>, f
   const all = sortFindings(l), max = full ? 60 : 8, bad = all.filter(f => f.state === 'error' || f.state === 'warn')
   return {
     ...(full ? { verdict: verdict(all).text } : {}),
-    findings: bad.slice(0, max).map(f => ({ state: f.state, area: f.area, title: f.title, ...(f.value ? { value: f.value, limit: f.limit ?? null, limit_from: f.from ?? null } : {}), text: f.text, ...(f.why ? { consequence: f.why } : {}), ...(f.todo ? { suggestion: f.todo } : {}), ...(f.refs?.length ? { refs: f.refs } : {}), ...(f.net ? { net: f.net } : {}) })),
+    findings: clip(bad.map(f => ({ state: f.state, area: f.area, title: f.title, ...(f.value ? { value: f.value, limit: f.limit ?? null, limit_from: f.from ?? null } : {}), text: f.text, ...(f.why ? { consequence: f.why } : {}), ...(f.todo ? { suggestion: f.todo } : {}), ...(f.refs?.length ? { refs: f.refs } : {}), ...(f.net ? { net: f.net } : {}) })), max, 'zuerst diese beheben, dann erneut rechnen'),
     ...(bad.length > max ? { more_findings: bad.length - max } : {}),
-    unknown: all.filter(f => f.state === 'unknown').map(f => ({ what: f.title, why: f.text, ...(f.todo ? { todo: f.todo } : {}), ...(f.refs?.length ? { refs: f.refs.slice(0, 20) } : {}) })),
+    unknown: all.filter(f => f.state === 'unknown').map(f => ({ what: f.title, why: f.text, ...(f.todo ? { todo: f.todo } : {}), ...(f.refs?.length ? { refs: clip(f.refs, 20, 'parts_table') } : {}) })),
     ...(full ? { ok: all.filter(f => f.state === 'ok').map(f => `${f.title}. ${f.text}`) } : {})
   }
 }
@@ -121,7 +122,7 @@ export function simMonteCarlo(board: Board, a: SimMcArgs) {
     nominal: r(mc.nominal), runs: mc.runs, failed_runs: mc.failed, seed: mc.seed, distribution: mc.dist === 'gauss' ? `Normalverteilung, Toleranzband = ±${mc.sigmaDiv}σ` : 'gleichverteilt im Toleranzband',
     statistics: { mean: r(mc.stats.mean), std: r(mc.stats.std), min: r(mc.stats.min), max: r(mc.stats.max), percentiles: Object.fromEntries(Object.entries(mc.stats.p).map(([k, v]) => [k, r(v)])) },
     histogram: { from: r(mc.hist.lo), to: r(mc.hist.hi), counts: mc.hist.counts },
-    influence: mc.influence.slice(0, 8).map(i => ({ ref: i.ref, tolerance_percent: +(i.tol * 100).toPrecision(3), tolerance_basis: i.why, correlation: r(i.corr, 3), variance_share: r(i.share, 3) })),
+    influence: clip(mc.influence.map(i => ({ ref: i.ref, tolerance_percent: +(i.tol * 100).toPrecision(3), tolerance_basis: i.why, correlation: r(i.corr, 3), variance_share: r(i.share, 3) })), 8, 'gezeigt sind die mit dem größten Einfluss'),
     assumptions: mc.assumptions, basis: basisOf(mc.basis), peaks: { low: r(mc.stats.min), high: r(mc.stats.max) }, ...judge(board, a, prep),
     engine: mc.engine === 'rust' ? 'Rust-Kern' : 'TypeScript',
     model: describe(tr)
@@ -141,13 +142,13 @@ export function simFaults(board: Board, a: SimFaultArgs) {
   const fa = faultAnalysis(tr.netlist, spec, { rel: a.band_percent !== undefined ? a.band_percent / 100 : undefined, min: a.min, max: a.max, only: a.only, values, tol: a.tolerances_percent ? Object.fromEntries(Object.entries(a.tolerances_percent).map(([k, v]) => [k, v / 100])) : undefined })
   const lim = Math.max(1, Math.min(200, a.limit ?? 40))
   // Fälle ohne Ergebnis sind weder in Ordnung noch ein gerechneter Fehler: eigene Liste
-  const out = fa.rows.filter(x => x.outside && !x.unknown), open = fa.rows.filter(x => x.unknown)
+  const out = fa.rows.filter(x => x.outside && !x.unknown), open = fa.rows.filter(x => x.unknown), k = cuts(), MORE = 'größeres limit (höchstens 200) oder only mit Bezeichnern'
   return {
     note: HONEST,
     quantity: `${fa.label} – ${METRIC_TEXT[metric]}`, unit: fa.unit, nominal: r(fa.nominal), allowed_range: { min: r(fa.lo), max: r(fa.hi) },
     faults_checked: fa.checked, faults_outside_range: out.length,
-    outside_range: out.slice(0, lim).map(x => ({ ref: x.ref, fault: x.text, value: r(x.value), change: r(x.delta), change_percent: r(x.deltaRel * 100, 4), ...(x.note ? { note: x.note } : {}) })),
-    not_solvable: open.length, not_solvable_cases: open.slice(0, lim).map(x => ({ ref: x.ref, fault: x.text, reason: x.note })),
+    outside_range: k.take('outside_range', out, lim, MORE).map(x => ({ ref: x.ref, fault: x.text, value: r(x.value), change: r(x.delta), change_percent: r(x.deltaRel * 100, 4), ...(x.note ? { note: x.note } : {}) })),
+    not_solvable: open.length, not_solvable_cases: k.take('not_solvable_cases', open, lim, MORE).map(x => ({ ref: x.ref, fault: x.text, reason: x.note })), ...k.out(),
     within_range: fa.rows.length - out.length - open.length, basis: basisOf(fa.basis),
     peaks: (() => { const v = fa.rows.filter(x => !x.unknown && Number.isFinite(x.value)).map(x => x.value); return v.length ? { low: r(Math.min(...v)), high: r(Math.max(...v)) } : null })(), ...judge(board, a, prep),
     not_faultable: fa.skipped,

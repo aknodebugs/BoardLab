@@ -153,6 +153,10 @@ async function main() {
     { // Fragt niemand nach, bringt BoardLab es selbst zu Ende
       const p = new Place(), c = await new Client(p).hello(); await c.call('easyeda_project', { action: 'open', path: p.path }); const r = c.tool('easyeda_board', ROUTE); while (!p.log.includes('platine leer')) await sleep(20); c.cancel(r.id); for (let i = 0; i < 100 && !p.whole(); i++) await sleep(100)
       ok(p.whole(), 'fragt niemand nach, verlegt BoardLab trotzdem fertig'); await sleep(2500); const s = await c.call('easyeda_project', { action: 'status' }); ok(/zu Ende/.test(s.text) && !/zu Ende/.test((await c.call('easyeda_project', { action: 'status' })).text), 'der nächste Aufruf erfährt es, einmal: ' + s.text.slice(-300)); const n = p.log.length, g = await c.call('easyeda_board', ROUTE); ok(g.json.routing === 'fertig' && p.log.length === n, 'fragt die KI danach wie gewohnt weiter, bekommt sie das Ergebnis, ohne dass neu verlegt wird'); await c.end() }
+    { // Und hat der Nutzer danach weitergearbeitet, gilt das Ergebnis nicht mehr
+      const p = new Place(), c = await new Client(p).hello(); await c.call('easyeda_project', { action: 'open', path: p.path }); const r = c.tool('easyeda_board', ROUTE); while (!p.log.includes('platine leer')) await sleep(20); c.cancel(r.id); for (let i = 0; i < 100 && !p.whole(); i++) await sleep(100)
+      const whole = p.whole(); await sleep(2500); p.user(); const n = p.log.length, g = await c.call('easyeda_board', ROUTE); ok(whole && g.json.routing === 'nicht neu verlegt' && /verworfen/.test(g.text) && p.log.length === n && p.kept, 'danach geändert: Das alte Ergebnis ist verworfen, nichts wird ungefragt neu verlegt: ' + g.text.slice(0, 200))
+      const r2 = await finish((k, a) => c.call(k, a)); ok(r2.json.routing === 'fertig' && p.state.parts[0].x === 700, 'derselbe Aufruf noch einmal verlegt mit dem Stand des Nutzers: ' + String(r2.json.routing)); await c.end() }
 
     console.log('Verbindung über die Adresse reißt ab')
     {

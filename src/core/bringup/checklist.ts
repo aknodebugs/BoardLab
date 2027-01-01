@@ -851,7 +851,7 @@ export function bringupChecklist(board: Board, opts: BringupOptions = {}): Bring
     }
     // Versorgungsnetze gegeneinander
     const withV = railList.filter(r => r.v !== undefined && board.nets.indexOf(r.net) > 0)
-    if (withV.length >= 2) steps.push(mk({ id: 'short:cross', text: `Versorgungsnetze gegeneinander: ${withV.map(r => r.net).join(', ')} – kein Durchgang zwischen verschiedenen Spannungen`, where: withV.slice(0, 6).flatMap(r => spotsFor(c, board.nets.indexOf(r.net), undefined, 1).where),
+    if (withV.length >= 2) steps.push(mk({ id: 'short:cross', text: `Versorgungsnetze gegeneinander: ${withV.map(r => r.net).join(', ')} – kein Durchgang zwischen verschiedenen Spannungen`, where: withV.flatMap(r => spotsFor(c, board.nets.indexOf(r.net), undefined, 1).where),
       expect: { text: 'kein Durchgang (Summer still)', source: 'Netzliste: verschiedene Netze', estimated: false }, onFail: 'Brücke zwischen den Netzen suchen (feine Bausteine, Durchkontaktierungen unter Bauteilen).' }))
     sections.push({ id: 'short', title: '2. Widerstandsmessung ohne Spannung', intro: 'Jedes Versorgungsnetz gegen GND, damit kein Kurzschluss vorliegt.', steps })
   }

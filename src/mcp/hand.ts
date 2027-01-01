@@ -1,6 +1,8 @@
 // Handwerkzeuge: eine Platine, die der Baukasten nicht kann, in wenigen Aufrufen bauen – Schaltplan, Anordnung, Umriss,
 // Löcher, Netzregeln und Neuverlegen, jeweils vieles auf einmal. Jeder Aufruf gilt ganz oder gar nicht: Bei einem Fehler
 // bleibt das Projekt, wie es war, und die Meldung nennt alle Fehler auf einmal samt Abhilfe. dry_run rechnet nur vor.
+import { netIndex } from '../core/review/voltages'
+import { few } from './fit'
 import type { Session } from './session'
 import { isBanned, type Board, type Vec2 } from '../core/model'
 import { pointInPoly } from '../core/geom'
@@ -78,7 +80,7 @@ export function findPins(pins: SymPin[], key: string, byName: boolean): { nums: 
   if (partNames.length === 1) return { nums: uniq(part) }
   if (partNames.length > 1) return { nums: [], why: `„${key}" steht an mehreren Pins: ${part.map(p => `${p.num}=${p.name}`).join(', ')} – Nummer angeben` }
   const k = plain(key), like = pins.filter(p => k.length > 1 && (plain(p.name).includes(k) || (plain(p.name).length > 1 && k.includes(plain(p.name)))))
-  return { nums: [], why: `keinen Pin „${key}". ${like.length ? `Ähnlich: ${like.slice(0, 6).map(p => `${p.num}=${p.name}`).join(', ')}` : `Pins: ${pins.slice(0, 60).map(p => p.num + (p.name && p.name !== '~' ? '=' + p.name : '')).join(', ')}`}` }
+  return { nums: [], why: `keinen Pin „${key}". ${like.length ? `Ähnlich: ${few(like.map(p => `${p.num}=${p.name}`), 6)}` : `Pins: ${few(pins.map(p => p.num + (p.name && p.name !== '~' ? '=' + p.name : '')), 60)}`}` }
 }
 
 export interface PartArg { refs: string[]; symbol?: string; value?: string; footprint?: string; lcsc?: string; mpn?: string; dnp?: boolean; new_ref?: string }
@@ -107,7 +109,7 @@ export function schematicApply(s: Session, a: SchematicArgs) {
       if (!m) { errors.push(`${where}: „${spec}" nicht verstanden. Form "U1.3" (Nummer) oder "U1:SDA" (Name).`); return [] }
       if (bad.has(m[1])) return []
       const y = inSch(m[1])[0]
-      if (!y) { bad.add(m[1]); errors.push(`${where}: Bauteil ${m[1]} gibt es nicht. In parts mit symbol anlegen${refsAll().length ? `; vorhanden: ${refsAll().slice(0, 60).join(', ')}` : ''}.`); return [] }
+      if (!y) { bad.add(m[1]); errors.push(`${where}: Bauteil ${m[1]} gibt es nicht. In parts mit symbol anlegen${refsAll().length ? `; vorhanden: ${few(refsAll(), 60)}` : ''}.`); return [] }
       const hit = findPins(s.sch().defs[y.def].pins, m[3].trim(), m[2] === ':')
       if (hit.why) { errors.push(`${where}: ${m[1]} hat ${hit.why.startsWith('„') ? 'einen mehrdeutigen Pin: ' : ''}${hit.why}.`); return [] }
       const types = s.sch().defs[y.def].pins.filter(p => hit.nums.includes(p.num))
@@ -180,14 +182,14 @@ export function schematicApply(s: Session, a: SchematicArgs) {
         if (print.changed.length) notes.push(`Aufdruck angepasst: ${print.changed.join('; ')}.`)
         if (print.missing.length) notes.push(`Aufdruck fehlt noch: ${print.missing.join('; ')}.`)
       }
-      board = { placed: r.placed.length, ...(r.missing_footprint.length ? { missing_footprint: r.missing_footprint.map(m => m.ref) } : {}), ...(r.pins_without_pad.length ? { pins_without_pad: r.pins_without_pad.slice(0, 30) } : {}), ...(r.different_footprint_on_board.length ? { different_footprint_on_board: r.different_footprint_on_board } : {}) }
+      board = { placed: r.placed.length, ...(r.missing_footprint.length ? { missing_footprint: r.missing_footprint.map(m => m.ref) } : {}), ...(r.pins_without_pad.length ? { pins_without_pad: r.pins_without_pad.slice(0, 30), ...(r.pins_without_pad.length > 30 ? { shortened: [{ field: 'pins_without_pad', total: r.pins_without_pad.length, returned: 30, next: 'zuerst diese beheben, dann sync_to_board' }] } : {}) } : {}), ...(r.different_footprint_on_board.length ? { different_footprint_on_board: r.different_footprint_on_board } : {}) }
     }
     const { nl, m } = open(), errs = nl.issues.filter(i => i.level === 'error').map(i => i.text), single = nl.nets.filter(n => n.named && n.pins.length === 1).map(n => `${n.name} (nur ${n.pins[0].ref}.${n.pins[0].num})`)
     const warn = nl.issues.filter(i => i.level === 'warn' && !/ist nicht angeschlossen|hat nur einen Anschluss/.test(i.text)).map(i => i.text)
     return {
       ...(added.length ? { added: added.length } : {}), ...(changed.length ? { changed: [...new Set(changed)] } : {}), ...(gone.length ? { removed: gone } : {}), parts: nl.parts.length, nets: nl.nets.filter(n => n.pins.length > 1).length,
       open_pins: Object.fromEntries([...m].sort((x, y) => natural(x[0], y[0])).map(([r, p]) => [r, p.map(q => q.num + (q.name ? '=' + q.name : '')).join(', ')])),
-      ...(Object.keys(freed).length ? { left_open: freed } : {}), ...(single.length ? { nets_with_one_pin: single } : {}), ...(errs.length ? { errors: errs } : {}), ...(warn.length ? { warnings: warn.slice(0, 20) } : {}), ...(notes.length ? { notes: [...new Set(notes)] } : {}), ...(board ? { board } : {}),
+      ...(Object.keys(freed).length ? { left_open: freed } : {}), ...(single.length ? { nets_with_one_pin: single } : {}), ...(errs.length ? { errors: errs } : {}), ...(warn.length ? { warnings: warn.slice(0, 20), ...(warn.length > 20 ? { shortened: [{ field: 'warnings', total: warn.length, returned: 20, next: 'run_checks nach dem Beheben' }] } : {}) } : {}), ...(notes.length ? { notes: [...new Set(notes)] } : {}), ...(board ? { board } : {}),
       next: errs.length ? 'Fehler (errors) beheben, dann weiter.' : m.size ? 'open_pins anschließen oder über nc freigeben ("U1.*" = alle übrigen von U1), danach set_net_rules und place_parts.' : 'Alle Pins sind belegt oder freigegeben. Weiter mit set_net_rules (Ströme, Paare), dann place_parts oder auto_place.'
     }
   })
@@ -296,7 +298,13 @@ export function keepCurrents(b: Board, was: Map<string, number>, nets: string[])
   return b
 }
 export interface NetRuleArgs { rules: { nets: string[]; current?: number; width?: number; clearance?: number; via_drill?: number; via_diameter?: number; name?: string; inner_clearance?: number; pair_gap?: number; pair_skew?: number; pour?: string[]; color?: string; remove?: boolean }[]; dry_run?: boolean }
-export function setNetRulesTool(s: Session, a: NetRuleArgs) {
+export function setNetRulesTool(s: Session, q: Partial<NetRuleArgs> & { /** Kurzform: nur Dauerströme, je Netz */ currents?: Record<string, number> }) {
+  const a: NetRuleArgs = { ...q, rules: [...(q.rules ?? []), ...Object.entries(q.currents ?? {}).map(([n, current]) => ({ nets: [n], current }))] }
+  // „VIN" und „/vin" sind dasselbe Netz: Zwei Ströme dafür gelten nicht still der Reihe nach
+  const at = (n: string) => netIndex(s.need(), n), seen = new Map<number, string>(), twice: string[] = [], own = new Set((q.rules ?? []).filter(r => r.current !== undefined).flatMap(r => r.nets.flatMap(n => n.includes('*') ? s.need().nets.flatMap((x, i) => i > 0 && wild(n.replace(/^\//, '')).test(x.replace(/^\//, '')) ? [i] : []) : [at(n)])))
+  for (const n of Object.keys(q.currents ?? {})) { const i = at(n); if (i <= 0) continue; if (seen.has(i) || own.has(i)) twice.push(`${n}: dasselbe Netz wie ${seen.get(i) ?? 'in rules'}, nur einen Strom angeben`); seen.set(i, n) }
+  if (twice.length) throw new Error(`Nichts geändert:\n${twice.map(t => `- ${t}`).join('\n')}`)
+  if (!a.rules.length) throw new Error('rules oder currents angeben, z. B. currents {"VIN": 3, "5V": 1.2}.')
   // Breite, Strom und Paare sind Vorgaben fürs Prüfen; eine Fläche ist Kupfer, und das entsteht bei einem EasyEDA-Projekt dort
   if (a.rules.some(r => r.pour?.length) && s.easyLock?.('add_pour')) throw new Error('Nichts geändert: Diese Platine gehört zu EasyEDA. Flächen dort anlegen (easyeda_board pours), danach easyeda_check. Breite, Strom und Paare gehen hier ohne pour.')
   return whole(s, a.dry_run, () => {
@@ -308,7 +316,7 @@ export function setNetRulesTool(s: Session, a: NetRuleArgs) {
         if (errors.length || !a.rules.some(x => x.current !== undefined) || list.length > a.rules.length) break
         const up = feedsToRaise(s.need(), [...told]); if (!up.length) break
         for (const amps of new Set(up.map(u => u.amps))) list.push({ nets: up.filter(u => u.amps === amps).map(u => u.net), current: amps })
-        notes.push(`Zuleitung angehoben, weil dort die Lasten zusammen fließen: ${up.map(u => `${u.net} ${de(u.was)} → ${de(u.amps)} A`).join(', ')} (${up[0].from.slice(0, 6).join(', ')} gleichzeitig). Klemme, Sicherung und Verpolschutz werden jetzt damit geprüft; diese Netze mit reroute_nets ebenfalls neu verlegen. Laufen nie alle Lasten gleichzeitig, den kleineren Strom für diese Netze selbst angeben.`)
+        notes.push(`Zuleitung angehoben, weil dort die Lasten zusammen fließen: ${up.map(u => `${u.net} ${de(u.was)} → ${de(u.amps)} A`).join(', ')} (${few(up[0].from, 6)} gleichzeitig). Klemme, Sicherung und Verpolschutz werden jetzt damit geprüft; diese Netze mit reroute_nets ebenfalls neu verlegen. Laufen nie alle Lasten gleichzeitig, den kleineren Strom für diese Netze selbst angeben.`)
         // Masse führt denselben Strom zurück
         const g = s.need().nets.find((n, i) => i > 0 && isGround(n) && (currentsByName(s.need()).get(n) ?? Infinity) < up[0].amps); if (g) s.board = setNetCurrentTool(s.need(), { net: g, current: up[0].amps }).board
       }
@@ -316,7 +324,7 @@ export function setNetRulesTool(s: Session, a: NetRuleArgs) {
       try {
         const b = s.need(), have = (n: string) => b.nets.find((x, i) => i > 0 && same(x, n)), hits = [...new Set(r.nets.flatMap(n => n.includes('*') ? b.nets.filter((x, i) => i > 0 && wild(n.replace(/^\//, '')).test(x.replace(/^\//, ''))) : [have(n) ?? n]))]
         const miss = r.nets.filter(n => n.includes('*') ? !hits.length : !have(n))
-        if (miss.length) throw new Error(`${miss.join(', ')} gibt es auf der Platine nicht. Vorhanden: ${b.nets.slice(1).filter(n => n).sort(natural).slice(0, 60).join(', ') || '(keine – erst schematic_apply)'}.`)
+        if (miss.length) throw new Error(`${miss.join(', ')} gibt es auf der Platine nicht. Vorhanden: ${few(b.nets.slice(1).filter(n => n).sort(natural), 60) || '(keine – erst schematic_apply)'}.`)
         const rules = rulesOf(b), sameSet = (c: NetClass) => c.nets.length === r.nets.length && c.nets.every(n => r.nets.some(m => same(m, n)))
         if (r.remove) {
           const names = rules.classes.filter(c => r.name ? same(c.name, r.name) : sameSet(c)).map(c => c.name), pairs = (rules.diffPairs ?? []).filter(d => hits.some(h => same(h, d.p) || same(h, d.n)))

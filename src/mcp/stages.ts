@@ -1,6 +1,7 @@
 // Geführter Ablauf vom Wunsch bis zur Fertigung in zehn Stufen: Jede hat eine feste Bedingung, und es gibt immer genau einen
 // nächsten Schritt. Dazu die Texte, mit denen plan_design und build_design den Nutzer fragen lassen – passend zum Programm:
 // ask_user nur, wenn es angemeldet ist, sonst Fragen im Chat.
+import { clip } from './fit'
 import type { Assumption, Briefing, DesignQuestion } from '../core/design/questions'
 
 /** Wie der Nutzer gefragt wird: chat = kein Werkzeug dafür, tool = ask_user stellt eine Frage, form = ask_user zeigt ein Formular mit allen */
@@ -23,7 +24,7 @@ export const showQuestion = (q: DesignQuestion) => {
   const effects = Object.fromEntries(q.options.map((o, i) => [o, q.effects[i]] as const).filter(([, e]) => e))
   return { field: q.field, question: q.question, options: q.options, ...(q.suggest ? { suggest: q.suggest } : { suggest: null }), ...(q.why ? { why: q.why } : {}), ...(Object.keys(effects).length ? { effects } : {}) }
 }
-export const showAssumption = (a: Assumption) => ({ field: a.field, text: a.text, ...(a.options?.length ? { or: a.options.slice(0, 3) } : {}) })
+export const showAssumption = (a: Assumption) => ({ field: a.field, text: a.text, ...(a.options?.length ? { or: clip(a.options, 3, 'eigene Antworten gehen auch') } : {}) })
 
 /** Fehlertext von build_design, solange Fragen offen oder die Annahmen nicht freigegeben sind */
 export function notYet(b: Pick<Briefing, 'questions' | 'more'>, assumptions: Assumption[], open: string[], via: AskVia): string {

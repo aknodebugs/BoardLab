@@ -27,6 +27,7 @@ function flows(s: Session): Flow[] {
       `${datei ? `Öffne ${datei} mit open_project und mach` : 'Mach'} die schrittweise Prüfung der ganzen Schaltung.`, '',
       'Ruf review_board ohne Angaben auf. Beurteile jede Zeile des Schritts: Halte die Daten gegen das Datenblatt des genauen Typs, rechne Teiler, Schwellen, Zeiten und Ströme mit calc und nenn die Quelle. Hast du kein Datenblatt, schreib „Fachwissen, nicht nachgeschlagen" oder nimm unklar.',
       'Schick die Urteile mit step und lines an review_board zurück und mach weiter, bis der Bericht kommt. Wird eine Zeile zurückgewiesen, lies den Grund und antworte mit Beleg. Wo es um Lage oder Leitungsverlauf geht, sieh dir die Stelle mit view_board an.',
+      'Willst du die Schaltung zuerst im Ganzen sehen: review_board mit read "alle" liefert alle Daten, ohne dass du etwas beantwortest, findings nimmt Funde gesammelt an (place, cause, effect, proof, dazu kind und should). Hak keine Zeile mit unklar ab, nur um weiterzulesen: Dann ist nichts beurteilt.',
       'Gib mir den Bericht unverändert: was BoardLab gefunden hat, was du gefunden hast und was niemand prüfen konnte. Ändere nichts ohne mein Ja.'
     ].join('\n') },
     { name: 'fertigungsfreigabe', title: 'Fertigungsfreigabe', description: 'Letzte Prüfung vor der Bestellung', text: () => [

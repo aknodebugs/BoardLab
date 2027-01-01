@@ -152,14 +152,14 @@ console.log('Projekt und Bericht')
 console.log('MCP: accept_warning')
 {
   const s = new Session(); s.board = board
-  const l0 = s.acceptWarning({ action: 'list' })
+  const l0 = s.acceptWarning({ action: 'list' }) as { open_warnings: { key: string }[] }
   ok(l0.open_warnings!.length > 0 && l0.open_warnings!.every(w => w.key), `list: ${l0.open_warnings!.length} offene Warnungen mit Schlüssel`)
   const key = l0.open_warnings![0].key
   ok(/Begründung/.test(throws(() => s.acceptWarning({ action: 'accept', keys: [key] }))), 'accept ohne Begründung verweigert')
   ok(/keine offene/i.test(throws(() => s.acceptWarning({ action: 'accept', keys: ['drc|short|X'], reason: 'ja' }))), 'unbekannter Schlüssel (z. B. ein Fehler) verweigert')
   const a = s.acceptWarning({ action: 'accept', keys: [key], reason: 'Nutzer nimmt es bewusst hin' })
   ok(a.accepted === 1 && s.board!.waivers!.length === 1, 'accept legt die Freigabe im Projekt an')
-  const l1 = s.acceptWarning({ action: 'list' })
+  const l1 = s.acceptWarning({ action: 'list' }) as { open_warnings: unknown[]; accepted: unknown }
   ok(l1.open_warnings!.length === l0.open_warnings!.length - 1 && (l1.accepted as unknown[]).length === 1, 'Warnung wandert von offen zu angenommen')
   const rc = s.runChecks({}) as { accepted: { warnings: number } }
   ok(rc.accepted.warnings >= 0, 'run_checks nennt die Zahl freigegebener Warnungen')

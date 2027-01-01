@@ -31,6 +31,7 @@ import { besidesCopper, boardIn, brokenElsewhere, brokenText, BUSY_ELSEWHERE, co
 import { Easy, EasyError, findEasy, HOW, withEasy, workOf } from './easyeda/link'
 import { BOARD, CHECK, CREATE, DRAW, FILL, LAYERS, LIST, PUSH, ROUTE, SCHEMATIC, SEARCH, SHOW, STATE } from './easyeda/scripts'
 import { boardPoints, spot } from '../core/easyeda/punkte'
+import { cuts, clip, few } from './fit'
 import { dirOf, kiFiles, settled, stateOf } from '../easyeda/stand'
 import { eprj3Board } from './eprj3'
 import type { Session } from './session'
@@ -251,7 +252,7 @@ class Wechsel {
         await this.draw(e, id, m, st.inner, now, copperOf(now, was)!); await settled(m.path); why = sameLayout(was, loadBoardFile(m.path, m.board)); if (!why.length) return { tracks: was.tracks.length }
       }
     }
-    if (!own) throw new Error(`Zurückzuspielen ist auch: ${why.slice(0, 4).join('; ')}. Das geht nur, wenn EasyEDA das Projekt nicht offen hat, und dieses Fenster hat der Nutzer geöffnet. Ihn bitten, das Projekt in EasyEDA zu schließen, dann ${RESTORE} noch einmal. Oder von Hand: Projekt schließen und die Dateien aus ${file} in den Projektordner legen.`)
+    if (!own) throw new Error(`Zurückzuspielen ist auch: ${few(why, 4, '; ')}. Das geht nur, wenn EasyEDA das Projekt nicht offen hat, und dieses Fenster hat der Nutzer geöffnet. Ihn bitten, das Projekt in EasyEDA zu schließen, dann ${RESTORE} noch einmal. Oder von Hand: Projekt schließen und die Dateien aus ${file} in den Projektordner legen.`)
     go(); await e.call('session.close', { session: id, destroy: true }); putBack(file, m.path)
     const hidden = m.hidden === id, n = await e.session(m.path, hidden); if (hidden) m.hidden = n.id; else m.windows = [...m.windows ?? [], n.id].slice(-6); this.windows.add(n.id)
     if (!sameSheets(file, m.path) || was && allChanges(was, loadBoardFile(m.path, m.board)).length) throw new Error(`Die Sicherung ist zurückgelegt, aber der Projektordner stimmt noch nicht damit überein. In EasyEDA nachsehen. Sicherung: ${file}`)
@@ -358,9 +359,9 @@ class Wechsel {
     if (a.action === 'restore') return this.restore(a.confirm)
     if (a.action === 'search') {
       if (!a.query?.trim()) throw new Error('search braucht query, z. B. "AMS1117-3.3" oder "10uF 0805".')
-      const parts = await this.at(async (e, id) => (await e.invoke<{ lcsc: string }[]>(id, SEARCH, { query: a.query!.trim() }, 30_000)).filter(p => /^C\d+$/.test(p.lcsc)).slice(0, 15))
+      const all = await this.at(async (e, id) => (await e.invoke<{ lcsc: string }[]>(id, SEARCH, { query: a.query!.trim() }, 30_000)).filter(p => /^C\d+$/.test(p.lcsc))), parts = all.slice(0, 15)
       const stock = await askStock(parts.map(p => p.lcsc)).catch((): Catalog => ({}))
-      return { parts: parts.map(p => ({ ...p, stock: stockText(stock[p.lcsc]) })), ...(stockOff() ? { note: OFF_NOTE } : {}), hint: 'Mit der LCSC-Nummer (lcsc) in easyeda_schematic setzen. Nur Teile mit ausreichend Bestand nehmen; Gehäuse und Werte vorher mit dem Datenblatt vergleichen.' }
+      return { parts: parts.map(p => ({ ...p, stock: stockText(stock[p.lcsc]) })), ...(all.length > 15 ? { shortened: [{ field: 'parts', total: all.length, returned: 15, next: 'genauer suchen' }] } : {}), ...(stockOff() ? { note: OFF_NOTE } : {}), hint: 'Mit der LCSC-Nummer (lcsc) in easyeda_schematic setzen. Nur Teile mit ausreichend Bestand nehmen; Gehäuse und Werte vorher mit dem Datenblatt vergleichen.' }
     }
     if (a.action === 'create') {
       const name = a.name?.trim() ?? ''; if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,59}$/.test(name)) throw new Error('create braucht name aus Buchstaben, Ziffern und Bindestrichen (höchstens 60 Zeichen), z. B. "Lampe-V1".')
@@ -427,7 +428,10 @@ class Wechsel {
       if (!a.route || rest.length) throw new Error(m0.open && this.mine !== m0 ? `Nichts geändert. ${brokenText(m0.open)}` : `Der Autorouter von EasyEDA rechnet noch. Zuerst easyeda_board nur mit route: {} aufrufen, bis er fertig ist, oder mit route: {"stop": true} abbrechen.`); return this.route(a.route)
     }
     // Ohne den Aufrufer fertig geworden: Seine nächste Frage danach darf nicht alles neu verlegen
-    if (a.route && !rest.length && !a.route.stop && m0.done?.result && !m0.done.heard && (!Object.keys(a.route).length || JSON.stringify(a.route) === JSON.stringify((m0.done.result as { wish?: RouteWish }).wish))) { const d = m0.done, { wish: _, ...r } = d.result as Record<string, unknown>; this.finished(m0, d.text, d.result); this.remember(); return { ...r, note: 'Das Verlegen ist schon zu Ende gelaufen, das ist sein Ergebnis. Neu verlegen: denselben Aufruf noch einmal.' } }
+    if (a.route && !rest.length && !a.route.stop && m0.done?.result && !m0.done.heard && (!Object.keys(a.route).length || JSON.stringify(a.route) === JSON.stringify((m0.done.result as { wish?: RouteWish }).wish))) {
+      // Hat seitdem jemand an der Platine gearbeitet, gehört das Ergebnis zu einem Stand, den es nicht mehr gibt. Neu verlegt wird trotzdem nicht ungefragt
+      if (await this.touched(m0)) { m0.done = undefined; this.keep(m0); return { routing: 'nicht neu verlegt', note: 'Das Verlegen war zu Ende gelaufen, aber seitdem wurde in EasyEDA etwas geändert. Sein Ergebnis gilt nicht mehr und ist verworfen, an der Platine hat BoardLab nichts geändert.', next: 'easyeda_check zeigt den Stand von jetzt. Neu verlegen: denselben Aufruf noch einmal.' } }
+      const d = m0.done, { wish: _, ...r } = d.result as Record<string, unknown>; this.finished(m0, d.text, d.result); this.remember(); return { ...r, note: 'Das Verlegen ist schon zu Ende gelaufen, das ist sein Ergebnis. Neu verlegen: denselben Aufruf noch einmal.' } }
     if (!a.route?.stop) this.clear(m0)
     if (a.route?.stop) return { note: 'Es läuft kein Autorouter.' }
     if (single) return this.copper(a)
@@ -435,6 +439,13 @@ class Wechsel {
     if (a.route && !rest.length) return this.route(a.route)
     if (a.route) { const { route, ...first } = a, t0 = Date.now(), r = await this.setup(first, route) as { overlapping?: string[]; next?: string }; if (r.overlapping) return { ...r, not_routed: 'Teile überdecken sich, darum ist nichts verlegt.' }; const { next: _, ...done } = r; return { ...done, ...await this.route(route, Date.now() - t0, (r as { backup?: string }).backup) } }
     return this.setup(a)
+  }
+  /** Liegt noch das da, was BoardLab zuletzt hinterlassen hat? EasyEDA speichert vorher, damit auch Ungespeichertes zählt */
+  private async touched(m: Memo): Promise<boolean> {
+    if (!m.mark) return true
+    if (m.mark.sum !== markOf(m.path).sum) return true
+    await this.at(async (e, id) => { await e.invoke(id, STATE, { board: m.board, save: true }); await settled(m.path) })
+    return m.mark.sum !== markOf(m.path).sum
   }
   /** wish: Danach wird verlegt, erst dann ist die Platine heil */
   private async setup(a: SetupWish, wish?: RouteWish) {
@@ -621,7 +632,7 @@ class Wechsel {
       const d = runDrc(b), open = [...new Set(d.airwires.map(x => b.nets[x.net]))]
       const result = {
         // „fertig“ nur, wenn alles verbunden ist: Sonst liest eine KI darüber hinweg, dass noch Netze offen sind
-        routing: !open.length ? 'fertig' : job.late ? 'abgebrochen' : 'unvollständig', seconds: Math.round((Date.now() - job.at) / 1000), tracks: b.tracks.length, vias: b.vias.length, open: d.airwires.length, ...(open.length ? { open_nets: open.slice(0, 20) } : {}), ...(job.late ? { stopped: `Nach ${Math.round(LATE / 60_000)} Minuten abgebrochen. Die offenen Netze hat der Autorouter von EasyEDA nicht geschafft.` } : {}), ...(tight.length ? { narrower_in_places: tight } : {}), ...(job.single?.length ? { not_as_pair: job.single } : {}), ...(job.mine?.length ? { your_pairs: `Diese Paare hat der Nutzer in EasyEDA angelegt, sie bleiben bestehen: ${job.mine.join(', ')}. Ist eines noch offen, dort Platz schaffen oder das Paar in EasyEDA auflösen.` } : {}), ...late, ...(job.failed?.length ? { not_done: `Zweimal gescheitert und ausgelassen: ${job.failed.join(', ')}. easyeda_check zeigt, was offen ist.` } : {}), ...(job.moved?.length ? { not_touched_up: `Das Kupfer lag zwischendurch nicht so, wie BoardLab es gelesen hatte. Nicht in jedem Schritt nachgebessert: ${job.moved.join(', ')}` } : {}), ...(job.narrow?.length ? { kept_width: `Wegen keep nicht breiter gemacht: ${job.narrow.join(', ')}` } : {}), ...(job.locked?.length ? { locked_copper: `Gesperrte Leiterbahnen blieben, wie sie sind. Nicht nachgebessert: ${job.locked.join(', ')}` } : {}), ...(saved ? { backup: saved } : {}), ...(older ? { older_backup: `${older} (vor dem ersten Versuch)` } : {}),
+        routing: !open.length ? 'fertig' : job.late ? 'abgebrochen' : 'unvollständig', seconds: Math.round((Date.now() - job.at) / 1000), tracks: b.tracks.length, vias: b.vias.length, open: d.airwires.length, ...(open.length ? { open_nets: open.slice(0, 20), ...(open.length > 20 ? { shortened: [{ field: 'open_nets', total: open.length, returned: 20, next: 'nach easyeda_check: net_overview mit status open' }] } : {}) } : {}), ...(job.late ? { stopped: `Nach ${Math.round(LATE / 60_000)} Minuten abgebrochen. Die offenen Netze hat der Autorouter von EasyEDA nicht geschafft.` } : {}), ...(tight.length ? { narrower_in_places: tight } : {}), ...(job.single?.length ? { not_as_pair: job.single } : {}), ...(job.mine?.length ? { your_pairs: `Diese Paare hat der Nutzer in EasyEDA angelegt, sie bleiben bestehen: ${job.mine.join(', ')}. Ist eines noch offen, dort Platz schaffen oder das Paar in EasyEDA auflösen.` } : {}), ...late, ...(job.failed?.length ? { not_done: `Zweimal gescheitert und ausgelassen: ${job.failed.join(', ')}. easyeda_check zeigt, was offen ist.` } : {}), ...(job.moved?.length ? { not_touched_up: `Das Kupfer lag zwischendurch nicht so, wie BoardLab es gelesen hatte. Nicht in jedem Schritt nachgebessert: ${job.moved.join(', ')}` } : {}), ...(job.narrow?.length ? { kept_width: `Wegen keep nicht breiter gemacht: ${job.narrow.join(', ')}` } : {}), ...(job.locked?.length ? { locked_copper: `Gesperrte Leiterbahnen blieben, wie sie sind. Nicht nachgebessert: ${job.locked.join(', ')}` } : {}), ...(saved ? { backup: saved } : {}), ...(older ? { older_backup: `${older} (vor dem ersten Versuch)` } : {}),
         next: open.length ? 'Offene Netze: Teile im Weg versetzen (place) und mit route neu verlegen, oder die Stelle mit tracks und vias selbst schließen.' : 'easyeda_check prüft den Stand.'
       }
       await this.marked(m); const wish = m.open?.wish; this.end(m, `Das Verlegen in EasyEDA ist zu Ende geführt, obwohl niemand mehr darauf gewartet hat: ${result.routing}${open.length ? `, ${open.length} Netze sind noch offen` : ''}.${saved ? ` Zurück zum Stand davor: ${RESTORE}.` : ''} Weiter mit easyeda_check.`, { ...result, wish })
@@ -716,7 +727,7 @@ class Wechsel {
       for (const t of [...(stock?.short ?? []).map(x => `Nicht genug auf Lager: ${x}`), ...(stock?.nearly_gone ?? []).map(x => `Bestand knapp: ${x}. Ersatz bereithalten`), ...(stock?.does_not_fit ?? [])]) points.push({ from: 'Teilekatalog', level: 'warn', text: t })
       const c = compareRounds(m.round, points), first = !m.round; m.round = c.round; m.half = half || undefined; m.torn = undefined; this.remember()
       const run = this.s.runChecks({ limit: 3 }) as { verdict: string; blockers?: string[]; open_points?: string[]; layout_quality: { score: number | null } }
-      const order = (l: Point[]) => [...l].sort((x, y) => +(y.level === 'error') - +(x.level === 'error')), view = (l: Point[]) => order(l).slice(0, lim).map(p => ({ from: p.from, level: p.level, text: p.text, ...(p.at ? { at: p.at } : {}) }))
+      const order = (l: Point[]) => [...l].sort((x, y) => +(y.level === 'error') - +(x.level === 'error')), k = cuts(), view = (f: string, l: Point[]) => k.take(f, order(l), lim, 'easyeda_check mit größerem limit (höchstens 60), sonst zuerst diese beheben').map(p => ({ from: p.from, level: p.level, text: p.text, ...(p.at ? { at: p.at } : {}) }))
       const errors = [...c.fresh, ...c.stayed].filter(p => p.level === 'error').length, unchecked = [...r.notes, ...(r.erc ? [] : ['Schaltplanprüfung von EasyEDA nicht gelaufen']), ...(r.drc ? [] : ['Platinenprüfung von EasyEDA nicht gelaufen'])]
       const now = Date.now(), model = a.model?.trim().slice(0, 40); m.past = [...m.past ?? [], { n: c.round.n, at: now, errors, warnings: c.fresh.length + c.stayed.length - errors, score: run.layout_quality.score, ...(m.began ? { took: Math.round((now - m.began) / 1000) } : {}), ...(model ? { model } : {}) }].slice(-60); m.began = now; this.remember()
       this.s.easyRound = { n: c.round.n, fixed: first ? 0 : c.fixed.length, fresh: first ? 0 : c.fresh.length, open: c.fresh.length + c.stayed.length }
@@ -725,8 +736,8 @@ class Wechsel {
       return {
         ...(work ? this.mine === m || elsewhere(work) ? { running: `${this.mine === m ? runningText(work) : BUSY_ELSEWHERE} Offene Netze in dieser Prüfung sagen noch nichts.` } : { interrupted: brokenText(work) } : {}),
         round: c.round.n, final, verdict: run.verdict, ...(this.restored.length ? { restored: `Aus der letzten Sitzung übernommen: ${this.restored.join(', ')}. Hat sich daran etwas geändert, mit set_net_voltage, set_net_rules oder set_stackup neu eintragen.` } : {}), ...(this.renamed.length ? { renamed: `Vorgaben sind mit ihrem Netz gewandert: ${this.renamed.slice(0, 20).join(', ')}${this.renamed.length > 20 ? ' …' : ''}. Stimmt das nicht, am richtigen Netz neu eintragen.` } : {}), ...(this.revived.length ? { back: `Zurückgelegte Vorgaben gelten wieder: ${this.revived.join(', ')}.` } : {}), ...(this.lost.length ? { not_restored: `Zurückgelegt, nicht gelöscht: ${this.lost.join(', ')}. Das Netz ist nicht mehr zu erkennen, oder die Lagenzahl ist eine andere. Taucht es wieder auf, gilt die Vorgabe von selbst wieder. Sonst mit dem Nutzer klären, am heutigen Netz neu eintragen und danach easyeda_check mit drop_waiting: true.` } : {}), ...(this.merged.length ? { conflict: `Widersprüchliche Vorgaben: ${this.merged.join('; ')}. Sind die Netze absichtlich verbunden? Sonst ist es ein Kurzschluss. Mit dem Nutzer klären und den richtigen Wert eintragen; der andere bleibt zurückgelegt, bis die Netze wieder getrennt sind oder easyeda_check mit drop_waiting: true ihn verwirft.` } : {}), errors, warnings: c.fresh.length + c.stayed.length - errors, layout_score: run.layout_quality.score, ...(b.tracks.length ? { layout_opinion: opinionShort(b, run.open_points) } : {}), ...(stock ? { stock } : {}),
-        ...(first ? {} : { fixed: c.fixed.slice(0, 20), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
-        ...(first ? {} : { still_open: view(c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }),
+        ...(first ? {} : { fixed: k.take('fixed', c.fixed, 20, 'erledigt, keine weitere Ansicht'), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(first ? 'findings' : 'new', c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
+        ...(first ? {} : { still_open: view('still_open', c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }), ...k.out(),
         ...(run.blockers?.length ? { blockers: run.blockers } : {}), ...(run.open_points?.length ? { open_points: run.open_points } : {}), ...(unchecked.length ? { not_checked: unchecked } : {}), ...(fixes.length ? { fixes } : {}), ...(r.drcTotal && r.drcTotal > 300 ? { easyeda_total: r.drcTotal } : {}),
         next: final ? 'Keine Fehler mehr. release_check zeigt, was der Nutzer vor der Bestellung selbst bestätigt.' : !errors && !unchecked.length && !run.blockers?.length ? 'BoardLab und EasyEDA melden keine Fehler mehr. Was unter open_points steht, verbessern oder dem Nutzer nennen und ihn entscheiden lassen (accept_warning).' : `Alles in EasyEDA beheben, BoardLab prüft nur: Schaltplan mit easyeda_schematic, danach easyeda_board mit sync; Anordnung und Leiterbahnen mit easyeda_board.${fixes.some(f => 'change' in f) ? ' fixes nennt fertige Aufrufe, noch nicht durchgerechnet: einen ausführen, dann easyeda_check.' : ''}`
       }
@@ -742,7 +753,7 @@ class Wechsel {
       const st = await e.invoke<BoardState>(id, STATE, { board: m.board, save: true }), now = await settled(m.path)
       if (now !== p.state && !a.force) {
         const other = allChanges(p.base, loadBoardFile(m.path, m.board))
-        if (other.length) throw new Error(`Nichts übertragen: In EasyEDA wurde seit dem letzten easyeda_check etwas geändert (${other.slice(0, 4).join('; ')}). Entweder easyeda_check mit discard true (der Stand aus EasyEDA gilt) oder, wenn der Nutzer das will, easyeda_push mit force true (der Stand aus BoardLab gilt).`)
+        if (other.length) throw new Error(`Nichts übertragen: In EasyEDA wurde seit dem letzten easyeda_check etwas geändert (${few(other, 4, '; ')}). Entweder easyeda_check mit discard true (der Stand aus EasyEDA gilt) oder, wenn der Nutzer das will, easyeda_push mit force true (der Stand aus BoardLab gilt).`)
       }
       const known = new Set(p.base.footprints.map(f => f.ref)), all = what.includes('placement') ? movedParts(p.base, b, st.parts) : { parts: [], unknown: [] }, moved = { ...all, unknown: all.unknown.filter(r => !known.has(r)) }
       // Vias zwischen Innenlagen, die schon in EasyEDA liegen, bleiben dort stehen (scripts.ts, wipe)
@@ -758,10 +769,10 @@ class Wechsel {
       const r = await this.once(m, 'Die Übertragung aus BoardLab', saved, () => e.invoke<{ place: { moved: number; missing: string[]; locked: string[] }; removed: number; created: number; kept?: Kept; tracks: number; vias: number }>(id, PUSH, { board: m.board, parts: moved.parts, copper: !!cu, lines: cu?.lines ?? [], vias: cu?.vias ?? [], pours }, 170_000))
       const state = await settled(m.path), back = loadBoardFile(m.path, m.board), diff = sameLayout(b, back, what.includes('placement'), what.includes('copper'))
       const skipped = [...cu?.skipped ?? [], ...(cu ? trunks.map(q => `Leistungsfläche ${b.nets[q.net]} auf ${q.layer}: In EasyEDA liegt nur die Leiterbahn, bei hohem Strom dort breiter machen oder eine Fläche anlegen`) : []), ...(cu ? looseTerminals(b, p.shown) : [])]
-      this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}), ...keepBuild(b, back, p.base) }; this.loaded = { docs: this.s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; this.s.read = back; m.state = state; this.remember()
+      this.s.board = { ...keepOwn(b, back), ...(b.judged ? { judged: b.judged } : {}), ...(b.rules ? { rules: b.rules } : {}), ...keepBuild(b, back, p.base) }; this.loaded = { docs: this.s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; this.s.read = back; m.state = state; this.remember()
       return {
         transferred: true, moved: r.place.moved, ...(cu ? { tracks: r.tracks, vias: r.vias } : {}), ...(pours.length ? { pours: pours.length } : {}), ...(r.place.locked.length ? { locked_in_easyeda: r.place.locked } : {}), ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}),
-        ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(skipped.length ? { not_transferred: [...new Set(skipped)] } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}), ...(lost.length ? { discarded: lost.slice(0, 20) } : {}), ...(diff.length ? { differs: diff.slice(0, 10) } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(saved ? { backup: saved } : {}),
+        ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(skipped.length ? { not_transferred: [...new Set(skipped)] } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}), ...(lost.length ? { discarded: clip(lost, 20, 'sie sind verworfen, keine weitere Ansicht') } : {}), ...(diff.length ? { differs: clip(diff, 10, 'easyeda_check zeigt den ganzen Stand') } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(saved ? { backup: saved } : {}),
         ...(bad.length ? { rule_errors: { total: bad.length, examples: bad.slice(0, 5).map(v => v.text) } } : {}),
         next: bad.length ? `Die Regelprüfung meldet im übertragenen Stand ${bad.length} Fehler (rule_errors): beheben und erneut übertragen.` : 'easyeda_check prüft den neuen Stand auch mit den Regeln von EasyEDA.'
       }

@@ -154,8 +154,8 @@ export class Sitzung {
     return names.filter(n => n !== this.id && !/-defekt-/.test(n)).map(n => join(this.root, n)).filter(d => !inUse(d)).flatMap(dir => { const l = readLage(dir); return holds(l) ? [...(l.board && !l.gespeichert && !l.neu ? [{ dir, l }] : []), ...loose(l).map(x => ({ dir, l: asOpen(l, x) }))] : [] }).sort((a, b) => b.l.zeit - a.l.zeit)
   }
   hint(): string {
-    const list = this.earlier().slice(0, 3)
-    return list.length ? ` Aus früheren Gesprächen gibt es nicht gespeicherte Stände: ${list.map((x, i) => `„${plainName(x.l.name)}" vom ${when(x.l.zeit)} (path "letzte${i ? ' ' + (i + 1) : ''}")`).join(', ')}. Nur öffnen, wenn der Nutzer daran weiterarbeiten will.` : ''
+    const all = this.earlier(), list = all.slice(0, 3)
+    return list.length ? ` Aus früheren Gesprächen gibt es nicht gespeicherte Stände: ${list.map((x, i) => `„${plainName(x.l.name)}" vom ${when(x.l.zeit)} (path "letzte${i ? ' ' + (i + 1) : ''}")`).join(', ')}${all.length > 3 ? ` und ${all.length - 3} ältere` : ''}. Nur öffnen, wenn der Nutzer daran weiterarbeiten will.` : ''
   }
   open(which: string): string {
     const x = this.earlier()[Number(which) - 1]

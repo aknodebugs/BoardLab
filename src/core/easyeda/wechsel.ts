@@ -1,6 +1,7 @@
 // Hin und Her zwischen EasyEDA Pro und BoardLab: Maße umrechnen, Änderungen von BoardLab für EasyEDA aufbereiten und die Befunde
 // zweier Runden vergleichen. Ohne Dateizugriff und ohne Verbindung (die macht mcp/easyeda).
 // EasyEDA: mil, y nach oben. BoardLab: mm, y nach unten. Winkel zählen in beiden gegen den Uhrzeigersinn.
+import { carryJudged } from '../review/reviewTrail'
 import { rulesOf, type DesignRules } from '../rules'
 import { pairsOf } from '../quality/common'
 import { bareOutline } from '../contour'
@@ -200,7 +201,7 @@ export function shrunk(was: Board, now: Board): string {
 /** Neuer Stand aus der Datei, mit allem, was der Nutzer nur in BoardLab eingetragen hat. Eigene Netzklassen und Breiten gelten weiter; die Regeln der Datei nur, solange hier niemand etwas geändert hat (base: Stand, wie er zuletzt aus der Datei kam) */
 export function carryOver(from: Board, to: Board, base: Board = to): Board {
   const mine = from.rules && JSON.stringify(from.rules) !== JSON.stringify(base.rules) ? from.rules : undefined
-  return follow(from, { ...keepOwn(from, to), ...(mine ? { rules: mine } : {}), ...keepBuild(from, to, base) }, !!mine, !to.netVolts, !to.pairTargets, !to.plugs)
+  return follow(from, { ...carryJudged(from.judged, keepOwn(from, to)), ...(mine ? { rules: mine } : {}), ...keepBuild(from, to, base) }, !!mine, !to.netVolts, !to.pairTargets, !to.plugs)
 }
 /** Netznamen in den übernommenen Vorgaben auf den neuen Stand bringen, wenn EasyEDA Netze umbenannt hat. Was sich nicht zuordnen lässt, behält seinen Namen */
 function follow(from: Board, b: Board, rules: boolean, volts: boolean, targets: boolean, plugs: boolean): Board {
@@ -368,7 +369,7 @@ export function withInputs(b: Board, i?: Inputs): Restored {
   if (build) said.push('Lagenaufbau'); else if (own) { lost.push(`Lagenaufbau${i.layers ? ` für ${i.layers} Lagen` : ''}`); for (const k of [...BUILD, 'layers'] as const) if (i[k] !== undefined) Object.assign(aside, { [k]: i[k] }) }
   if (pairs) said.push('Leitungspaare')
   if (i.judged?.length) said.push(n(i.judged.length, 'Urteil der geführten Prüfung', 'Urteile der geführten Prüfung'))
-  const board: Board = { ...b, ...(netVolts && volts ? { netVolts } : {}), ...(plugs && told ? { plugs } : {}), ...(i.loadCases ? { loadCases: i.loadCases } : {}), ...(pairs ? { pairTargets: targets } : {}), ...(i.judged ? { judged: i.judged } : {}), ...(i.measured ? { measured: i.measured } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules, ...(netCurrent ? { netCurrent: amps ? netCurrent : undefined } : {}), ...(classes ? { classes } : {}), ...more } } : {}) }
+  const board: Board = { ...b, ...(netVolts && volts ? { netVolts } : {}), ...(plugs && told ? { plugs } : {}), ...(i.loadCases ? { loadCases: i.loadCases } : {}), ...(pairs ? { pairTargets: targets } : {}), ...(i.judged ? { judged: carryJudged(i.judged, b).judged } : {}), ...(i.measured ? { measured: i.measured } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules, ...(netCurrent ? { netCurrent: amps ? netCurrent : undefined } : {}), ...(classes ? { classes } : {}), ...more } } : {}) }
   const mine = parked(aside, i), old = i.waiting ? revive(board, i.waiting, build) : undefined, waiting = mine && old?.waiting ? joinInputs(mine, old.waiting) : mine ?? old?.waiting
   for (const [a, z] of old?.moved ?? []) moved.set(a, z)
   return { board: old?.board ?? board, said: [...said, ...(old?.back.length ? ['Zurückgelegtes'] : [])], lost: [...new Set([...lost, ...old?.lost ?? []])], merged: [...merged, ...old?.merged ?? []], renamed: [...moved].map(([a, z]) => `${a} → ${z}`), back: old?.back ?? [], ...(waiting ? { waiting } : {}) }

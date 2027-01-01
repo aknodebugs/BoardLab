@@ -25,6 +25,7 @@ import { calibSettings, powerAssumptions } from '../core/thermal/partPower'
 import { withCalib } from '../core/thermal/measure'
 import { isGround } from '../core/netNames'
 import { boardPowers } from './checks3'
+import { cuts, clip, few } from './fit'
 import { applyPlugs, treeReport } from '../core/current/plugAsk'
 import { powerTree } from '../core/current/tree'
 import { treeAmps, treeTerms } from '../core/current/treeUse'
@@ -43,7 +44,7 @@ export interface TextArgs { items?: { text: string; x: number; y: number; size?:
 export function addTextTool(s: Session, a: TextArgs) {
   let b = s.need(); const low: string[] = [], over: string[] = [], near: string[] = [], lost: string[] = [], gone = (a.remove ?? []).map(t => t.trim())
   const had = b.texts.length, silk = (t: Board['texts'][number]) => /\.Silk/i.test(t.layer) && gone.includes(t.text.trim())
-  if (gone.length) { const none = gone.filter(t => !b.texts.some(x => silk(x) && x.text.trim() === t)); if (none.length) throw new Error(`Diesen Text gibt es nicht: ${none.join(', ')}. Vorhanden: ${[...new Set(b.texts.map(t => t.text))].slice(0, 30).join(', ') || 'keiner'}.`); b = { ...b, texts: b.texts.filter(t => !silk(t)), edited: true } }
+  if (gone.length) { const none = gone.filter(t => !b.texts.some(x => silk(x) && x.text.trim() === t)); if (none.length) throw new Error(`Diesen Text gibt es nicht: ${none.join(', ')}. Vorhanden: ${few([...new Set(b.texts.map(t => t.text))], 30) || 'keiner'}.`); b = { ...b, texts: b.texts.filter(t => !silk(t)), edited: true } }
   if (!a.items?.length && !gone.length) throw new Error('items oder remove angeben.')
   const removed = had - b.texts.length
   a.items?.forEach((t, i) => {
@@ -57,7 +58,7 @@ export function addTextTool(s: Session, a: TextArgs) {
     // auch auf den Bezeichnern und Werten der Bauteile
     const clash = [...b.texts, ...b.footprints.flatMap(f => f.texts)].find(o => { if (o.layer !== layer || !o.text.trim()) return false; const q = boxOf(o); return q.x0 < own.x1 && q.x1 > own.x0 && q.y0 < own.y1 && q.y1 > own.y0 }); if (clash) near.push(`„${t.text}" und „${clash.text}"`)
     const hit = b.footprints.flatMap(f => f.pads.filter(p => p.type !== 'smd' || (f.side === side)).filter(p => { const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y); return Math.min(...xs) < cx + W && Math.max(...xs) > cx - W && Math.min(...ys) < cy + H && Math.max(...ys) > cy - H }).map(p => `${f.ref}.${p.num}`))
-    if (hit.length) over.push(`„${t.text}" liegt auf ${hit.slice(0, 4).join(', ')}`)
+    if (hit.length) over.push(`„${t.text}" liegt auf ${few(hit, 4)}`)
     b = addText(b, item)
   })
   if (over.length) throw new Error(`Nichts gesetzt: ${over.join('; ')}. Der Fertiger schneidet Druck auf Pads weg, den Text daneben setzen.`)
@@ -88,7 +89,7 @@ export function finishCopper(s: Session, a: FinishArgs) {
   if (cut.length) return { changed: false, opened: cut, note: 'Nicht übernommen, diese Netze wären danach nicht mehr ganz verbunden.', tried: out }
   // Verstößt das Ergebnis gegen die Regeln, bleibt die Platine, wie sie war: Abstände, dazu Bohrungen, Ränder, Sperrflächen und was die Regelprüfung sonst kennt
   if (b !== b0 && !fresh.length) { const was = drcErrors(b0); for (const [k, n] of drcErrors(b)) if (n > (was.get(k) ?? 0)) fresh.push(k) }
-  if (fresh.length) return { changed: false, problems: fresh.slice(0, 10), note: 'Nicht übernommen, es entstünden neue Fehler in der Regelprüfung.', tried: out }
+  if (fresh.length) return { changed: false, problems: clip(fresh, 10, 'zuerst diese beheben'), note: 'Nicht übernommen, es entstünden neue Fehler in der Regelprüfung.', tried: out }
   if (b !== b0 && !a.dry_run) s.commit(b)
   return { changed: b !== b0 && !a.dry_run, ...(a.dry_run ? { dry_run: true } : {}), ...out }
 }
@@ -137,17 +138,17 @@ export function measureLayout(s: Session, a: MeasureArgs) {
 export function returnPaths(s: Session, a: { nets?: string[]; limit?: number }) {
   const b = s.need(), want = a.nets?.length ? new Set(a.nets.map(n => s.net(n))) : null, lim = a.limit ?? 40, e = analyzeEmc(b), on = <T extends { net: number }>(l: T[] | undefined) => (l ?? []).filter(x => !want || want.has(x.net))
   if (e.totalLength <= 0) return { checked: false, note: 'Keine Signalbahnen, der Rückweg ist nicht geprüft.' }
-  const gaps = on(e.gapList), slots = on(e.slots), vias = on(e.returnVias), first = <T>(l: T[]) => l.slice(0, lim)
+  const gaps = on(e.gapList), slots = on(e.slots), vias = on(e.returnVias), k = cuts(), first = <T>(l: T[], f: string) => k.take(f, l, lim, 'return_paths mit größerem limit (höchstens 200) oder nets')
   const quick = fastNets(b), not = want ? [...want].flatMap(n => { const name = s.netName(n); return e.nets.some(x => x.net === n) ? quick.has(n) ? [] : [`${name}: Lagenwechsel nicht, gilt als langsames Signal`] : [`${name}: ${!b.tracks.some(t => t.net === n) ? 'nicht verlegt' : e.returnNets.includes(b.nets[n]) ? 'ist selbst Bezugsfläche' : 'nicht geprüft (Bezugsfläche, Antenne oder Netzspannung)'}`] }) : []
   return {
     reference: e.returnNets, ...(not.length ? { not_checked: not } : {}),
-    no_plane: first(gaps).map(g => ({ net: s.netName(g.net), layer: g.layer, length_mm: r(g.length, 1), at: at(g.at) })), slots: first(slots).map(q => ({ net: s.netName(q.net), fast: !!q.fast, layer: q.layer, plane: q.ref, width_mm: r(q.width, 2), detour_mm: q.detour === undefined ? `über ${SLOT_DETOUR}` : r(q.detour, 1), ...(q.split ? { between: q.split.map(n => s.netName(n)) } : {}), at: at(q.at) })),
-    layer_changes: first(vias).map(v => ({ net: s.netName(v.net), planes: v.refs.map((l, i) => `${l} ${s.netName(v.planes[i])}`), missing: v.planes[0] === v.planes[1] ? 'Via im Netz der Flächen' : 'Kondensator zwischen den Flächen', nearest_mm: v.near === undefined ? null : r(v.near, 1), at: at(v.at) })), totals: { no_plane: gaps.length, slots: slots.length, layer_changes: vias.length, layer_changes_checked_whole_board: e.returnChecked ?? 0 },
+    no_plane: first(gaps, 'no_plane').map(g => ({ net: s.netName(g.net), layer: g.layer, length_mm: r(g.length, 1), at: at(g.at) })), slots: first(slots, 'slots').map(q => ({ net: s.netName(q.net), fast: !!q.fast, layer: q.layer, plane: q.ref, width_mm: r(q.width, 2), detour_mm: q.detour === undefined ? `über ${SLOT_DETOUR}` : r(q.detour, 1), ...(q.split ? { between: q.split.map(n => s.netName(n)) } : {}), at: at(q.at) })),
+    layer_changes: first(vias, 'layer_changes').map(v => ({ net: s.netName(v.net), planes: v.refs.map((l, i) => `${l} ${s.netName(v.planes[i])}`), missing: v.planes[0] === v.planes[1] ? 'Via im Netz der Flächen' : 'Kondensator zwischen den Flächen', nearest_mm: v.near === undefined ? null : r(v.near, 1), at: at(v.at) })), totals: { no_plane: gaps.length, slots: slots.length, layer_changes: vias.length, layer_changes_checked_whole_board: e.returnChecked ?? 0 }, ...k.out(),
     note: `Aus der Geometrie, keine Feldsimulation. Lagenwechsel nur für schnelle Signale, Verbindung der Flächen höchstens ${RETURN_VIA} mm entfernt (Richtwert).`
   }
 }
 
-export interface PowerArgs { connectors?: Record<string, string>; nets?: { net: string; from: string[]; to: { pads: string[]; amps: number }[] }[]; powers?: Record<string, number>; ambient_c?: number }
+export interface PowerArgs { connectors?: Record<string, string>; nets?: { net: string; from: string[]; to: { pads: string[]; amps: number }[] }[]; powers?: Record<string, number>; ambient_c?: number; /** so viele Netze überspringen, die größten Ströme zuerst */ offset?: number }
 /** Zellen je Netz und für die Platine: genug für die engste Stelle, in wenigen Sekunden gerechnet */
 const CELLS = 25_000
 /** So viele Netze rechnet power_thermal auf einmal */
@@ -156,9 +157,8 @@ const NETS_MAX = 12
 const tellTight = (q: Tight, bar: string | undefined, all: Tight[]): { state: string; why: string } => { const { state, why } = tightJudge(q, all); return bar && state !== 'unauffällig' ? { state: 'nicht beurteilt', why: `${why} Die Stromschiene ${bar} ist nicht mitgerechnet.` } : { state, why } }
 
 export function powerThermal(s: Session, a: PowerArgs) {
-  // Zu viele Netze auf einmal: die mit dem größten Strom zuerst, den Rest nennen statt abzubrechen
-  const sum = (n: NonNullable<PowerArgs['nets']>[number]) => n.to.reduce((x, t) => x + t.amps, 0), all = a.nets ?? [], kept = all.length > NETS_MAX ? new Set(all.slice().sort((x, y) => sum(y) - sum(x)).slice(0, NETS_MAX)) : undefined, later = kept ? all.filter(n => !kept.has(n)).map(n => n.net) : []
-  if (kept) a = { ...a, nets: all.filter(n => kept.has(n)) }
+  // Zu viele Netze auf einmal: die mit dem größten Strom zuerst, offset rechnet die nächsten
+  const sum = (n: NonNullable<PowerArgs['nets']>[number]) => n.to.reduce((x, t) => x + t.amps, 0), from = a.offset ?? 0, mine = (a.nets ?? []).slice().sort((x, y) => sum(y) - sum(x))
   // Angaben je Stecker: Der Leistungsbaum rechnet daraus die Ströme aller Netze. Die offene Platine ändert sich nicht
   const b = a.connectors ? applyPlugs(s.need(), a.connectors) : s.need(), tree = b.plugs ? powerTree(b) : undefined, ambient = a.ambient_c ?? 25, terms: Record<string, CurrentTerminal[]> = {}
   for (const ref of Object.keys(a.powers ?? {})) if (!b.footprints.some(f => f.ref === ref)) throw new Error(`powers: Bauteil ${ref} gibt es nicht.`)
@@ -168,7 +168,10 @@ export function powerThermal(s: Session, a: PowerArgs) {
     terms[key] = [...n.from.map(p => ({ ...take(p), role: 'source' as const, current: 0 })), ...n.to.flatMap(t => t.pads.map(p => ({ ...take(p), role: 'load' as const, current: t.amps / t.pads.length })))]
     const both = n.to.flatMap(t => t.pads).find(p => n.from.includes(p)); if (both) throw new Error(`Pad ${both} steht in ${n.net} zugleich in from und to. So flösse kein Strom durch das Kupfer.`)
   }
-  const derived = tree?.ready ? treeTerms(b, NETS_MAX) : undefined; for (const [n, l] of Object.entries(derived?.terms ?? {})) if (!terms[n] && Object.keys(terms).length < NETS_MAX) terms[n] = l
+  const derived = tree?.ready ? treeTerms(b, Infinity) : undefined, names = [...mine.map(n => b.nets[s.net(n.net)]), ...Object.keys(derived?.terms ?? {}).filter(n => !terms[n])], part = new Set(names.slice(from, from + NETS_MAX)), end = from + part.size
+  if (from && !part.size) throw new Error(`offset ${from}: Es gibt nur ${names.length} Netze mit bekanntem Strom.`)
+  for (const [n, l] of Object.entries(derived?.terms ?? {})) terms[n] ??= l
+  for (const n of Object.keys(terms)) if (!part.has(n)) delete terms[n]
   // Die Ströme aus nets gelten auch für die Verluste der Bauteile an diesen Netzen, nicht nur für das Kupfer
   const own = rulesOf(b), amps = Object.fromEntries((a.nets ?? []).map(n => [b.nets[s.net(n.net)], n.to.reduce((x, t) => x + t.amps, 0)])), fed = { ...b, rules: { ...own, netCurrent: { ...own.netCurrent, ...amps } } }
   const { auto, eff, pp } = boardPowers(fed, a.powers ?? {}, ambient), nets = Object.keys(terms), report = tree ? treeReport(b, tree) : undefined, left = tree?.ready ? [] : [...netCurrents(b)].filter(([n]) => !terms[b.nets[n]]).map(([n, c]) => `${s.netName(n)} (${de(c.current)} A)`)
@@ -192,12 +195,11 @@ export function powerThermal(s: Session, a: PowerArgs) {
   return {
     ...report, ambient_c: ambient, steady_state: cut.length ? null : valid, ...(valid ? {} : { warning: [...(cut.length ? [`${cut.join(', ')}: Quelle und Last nicht verbunden. Der Strom fehlt in der Rechnung, deshalb keine Temperaturen. Erst verlegen oder Flächen füllen.`] : []), ...(stable ? [] : [...c.warnings, 'Die Temperaturen sind unbrauchbar.'])].join(' ') }), ...(b.thermalMeasure?.calib ? { calibrated: true } : {}),
     nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), ...(least.has(q.net) ? { at_least: 'Mindestwert, nicht alle Lasten bekannt' } : {}), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
-      ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { ...(n => n && { tightest: { a_per_mm2: r(n.j, 1), layer: n.layer, at: at(n), ...tellTight(note(n), busBars(b, b.nets.indexOf(n.net), n.amps)[0]?.ref, seen.copper.map(note)) } })(seen.copper.find(x => x.net === q.net)), ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })) }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
-    ...(later.length ? { next_call: `Mehr als ${NETS_MAX} Netze auf einmal: gerechnet sind die mit dem größten Strom. Noch offen, bitte in einem zweiten Aufruf: ${later.join(', ')}.` } : {}),
-    ...(derived?.left.length ? { smaller_nets_not_calculated: derived.left } : {}),
+      ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { ...(n => n && { tightest: { a_per_mm2: r(n.j, 1), layer: n.layer, at: at(n), ...tellTight(note(n), busBars(b, b.nets.indexOf(n.net), n.amps)[0]?.ref, seen.copper.map(note)) } })(seen.copper.find(x => x.net === q.net)), ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: clip(q.vias.slice().sort((x, y) => y.amps - x.amps).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })), 5, 'gezeigt sind die am stärksten belasteten') }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
+    ...(names.length > part.size ? { nets_page: { total: names.length, offset: from, returned: part.size, ...(end < names.length ? { next_offset: end, next: `Das sind ${part.size} von ${names.length} Netzen, die größten Ströme zuerst. Nicht gerechnet: ${names.slice(0, from).concat(names.slice(end)).map(n => s.netName(s.net(n))).join(', ')}. Weiter mit denselben Angaben und offset ${end}. Temperaturen enthalten nur die Stromwärme der gerechneten Netze.` } : {}) } } : {}),
     ...(c.errors.length ? { not_calculated: c.errors.map(x => `${x.net}: ${x.message}`) } : {}),
     ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),
-      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.lo !== undefined && p.basis.hi !== undefined ? { at_least_c: r(p.basis.lo, 0) } : {}), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), ...guessed(p), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax || lost.includes(p.ref) && a.powers?.[p.ref] === undefined ? 'unsicher' : 'ok' })) } : {}),
+      parts: clip(t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.lo !== undefined && p.basis.hi !== undefined ? { at_least_c: r(p.basis.lo, 0) } : {}), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), ...guessed(p), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax || lost.includes(p.ref) && a.powers?.[p.ref] === undefined ? 'unsicher' : 'ok' })), 15, 'gezeigt sind die heißesten im Verhältnis zu ihrer Grenze; einzelne mit powers') } : {}),
     ...(noReturn ? { return_missing: 'Die Rückleitung über Masse ist nicht gerechnet. Auch sie erwärmt sich und hat einen Spannungsabfall: das Massenetz in nets dazunehmen.' } : {}),
     assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(small ? { rough_small_parts: small } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.' + (tree ? ' Ströme aus connectors sind hergeleitet, Wirkungsgrade sind Richtwerte.' : '')
   }
@@ -218,6 +220,6 @@ export function registerLayoutTools(tool: ToolFn, s: Session) {
   tool('power_thermal', 'Strom & Wärme: Leistungsbaum, Spannungsabfall, Engstellen, Temperaturen.¦ Aus connectors folgen alle Ströme; nets geht vor. Verlustleistungen ohne powers berechnet oder geschätzt.', {
     connectors: z.record(z.string(), z.string()).optional().describe('{J1: "12 V", J2: "8 Ohm"}¦ je Stecker oder Netz V, A, W oder Ohm; "nichts", wenn dort nichts hängt; "=3V3": "0,4 A" gibt eine ganze Schiene vor'),
     nets: z.array(z.object({ net: z.string(), from: z.array(z.string()).min(1), to: z.array(z.object({ pads: z.array(z.string()).min(1), amps: z.number().positive().max(1000) }).strict()).min(1) }).strict()).max(100).optional().describe('▸je Netz net, from ["J1.1"] (Quelle), to [{pads: ["U1.3"], amps: 2}]'),
-    powers: z.record(z.string(), z.number().min(0).max(1000)).optional().describe('W je Teil'), ambient_c: z.number().min(-60).max(150).optional()
+    powers: z.record(z.string(), z.number().min(0).max(1000)).optional().describe('W je Teil'), ambient_c: z.number().min(-60).max(150).optional(), offset: z.number().int().min(0).optional().describe('¦mehr als 12 Netze: die nächsten ab hier')
   }, a => powerThermal(s, a), 'note')
 }

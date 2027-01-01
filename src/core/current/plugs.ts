@@ -256,7 +256,7 @@ export function readPlugText(text: string): PlugText | undefined {
   // „1.500 W" kann Tausend oder Eineinhalb heißen: nachfragen statt raten. Mit Komma („1,500 W") ist es eindeutig
   if (/(^|[^\d.,])[1-9]\d{0,2}\.\d{3}(?!\d)/.test(text)) return undefined
   let t = text.trim().replace(/(\d),(\d)/g, '$1.$2').replace(/[–—]/g, '-').replace(/\.\.+/g, '-').replace(/bis/gi, '-').replace(/(\d)R(\d)/g, '$1.$2 Ohm').replace(/±/g, '').replace(/\s+/g, ' '); if (!t) return undefined
-  if (/^(nichts|leer|frei|none|open|-)$/i.test(t)) return { input: { amps: 0 } }
+  if (/^(?:(?:je|jeweils|pro|each|per)\s+)?(nichts|leer|frei|none|open|-)$/i.test(t)) return { input: { amps: 0 } }
   const out: PlugText = { input: {} }; let any = false, bad = false
   if (/^(gnd|masse|0 ?v)$/i.test(t)) return { input: { role: 'masse' } }
   if (/^signal$/i.test(t)) return { input: { role: 'signal' } }
