@@ -11,7 +11,7 @@ import { chipTable } from './chipReview'
 import { deratingChecks, limitCtx, show, type LimitCheck, type LimitCtx } from './derating'
 import { checkFault, checkOk, cited, factsOf, isReport, namesFlaw, netOf, placeOf, saidText, type Claim, type Facts, type FaultKind } from './evidence'
 import { formerPoint } from './reviewTrail'
-import { againstOf, currentJudged, findFresh, findPrint, FOUND, guidedState, MOVED, guidedBlocks, NO_SPOT, samePrint, spotPrint, succeed, versionsOf, type GuidedPoint, type Judged, type JudgedLine, type JudgeVerdict, type LineState } from './guided'
+import { againstOf, currentJudged, findFresh, findPrint, FOUND, guidedState, MOVED, guidedBlocks, LINE_MAX, NO_SPOT, samePrint, spotPrint, succeed, versionsOf, type GuidedPoint, type Judged, type JudgedLine, type JudgeVerdict, type LineState } from './guided'
 import { designReview, openPoints, type ReviewFinding } from './review'
 import { par, tools } from './valueRules'
 
@@ -34,6 +34,13 @@ export interface Plan { steps: Step[]; facts: Facts; /** Kurzfassung von allem, 
 /** So viel passt in einen Schritt, damit auch ein kleines Modell jede Zeile beurteilt statt zu überfliegen */
 const LINES = 8, CHARS = 4200
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
+/** Eine beantwortbare Zeile wird nie gekürzt, sondern geteilt: an Trennzeichen, jeder Teil nennt den Anfang */
+const wrap = (t: string): string[] => {
+  if (t.length <= LINE_MAX) return [t]
+  const head = t.split(':')[0].slice(0, 120), out: string[] = []; let rest = t
+  while (rest.length > LINE_MAX) { const at = Math.max(...[' | ', ', ', ' + ', ' '].map(s => { const i = rest.lastIndexOf(s, LINE_MAX - 200); return i > LINE_MAX / 2 ? i + s.length : 0 })) || LINE_MAX - 200; out.push(rest.slice(0, at).trimEnd()); rest = `${head}, Teil ${out.length + 1}: ${rest.slice(at)}` }
+  return [...out, rest]
+}
 const cut = (t: string, n: number) => t.length > n ? `${t.slice(0, n - 1)}…` : t
 export const hash = (t: string): string => { let h = 0x811c9dc5; for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 0x01000193); return (h >>> 0).toString(36) }
 
@@ -98,7 +105,7 @@ export function reviewPlan(board: Board): Plan {
     const f = parts.get(b.id), info: string[] = [], lines: StepLine[] = [], volts = b.points.find(p => p.topic === 'spannungen')
     /** Teile, die diese Zeile selbst nennt: Der Punkt kennt nur die aller Zeilen */
     const named = (d: string): string[] | undefined => { const l = [...new Set(d.split(/\W+/).filter(w => parts.has(w)))]; return l.length ? l : undefined }
-    const push = (point: GuidedPoint, text: string, ask: string, calc: string[] = [], refs: string[] = [], gap?: string) => { const head = text.split(/ an |:/)[0]; lines.push({ point, key: `${head.replace(/\s+/g, ' ').slice(0, 60)}@${/\(((?:-?[\d,]+ m?V bis )?-?[\d,]+ m?V)/.exec(text)?.[1] ?? ''}`, text: cut(text, 1500), calc: [...new Set(calc)].map(x => cut(x, 240)), ask, refs: [...new Set(refs)], ...(gap ? { gap } : {}) }) }
+    const push = (point: GuidedPoint, text: string, ask: string, calc: string[] = [], refs: string[] = [], gap?: string) => { const head = text.split(/ an |:/)[0]; const key = `${head.replace(/\s+/g, ' ').slice(0, 60)}@${/\(((?:-?[\d,]+ m?V bis )?-?[\d,]+ m?V)/.exec(text)?.[1] ?? ''}`; wrap(text).forEach((part, i) => lines.push({ point, key: i ? `${key}/${i + 1}` : key, text: part, calc: [...new Set(calc)].map(x => cut(x, 240)), ask, refs: [...new Set(refs)], ...(gap ? { gap } : {}) })) }
     if (volts) info.push(...volts.data.filter(d => /^BoardLab kennt/.test(d)))
     for (const p of b.points) {
       if (p.topic === 'luecken' || p.topic === 'spannungen') continue
@@ -106,7 +113,7 @@ export function reviewPlan(board: Board): Plan {
       if (p.topic === 'beschaltung' && f) {
         const open: string[] = []
         for (const d of p.data) {
-          const num = /^Pin (\S+)/.exec(d)?.[1], pad = num ? f.pads.find(q => q.num === num && isPin(q)) : undefined
+          const num = /^Pin ([^\s:]+)/.exec(d)?.[1], pad = num ? f.pads.find(q => q.num === num && isPin(q)) : undefined
           if (!pad) { push(p, d, askFor('GND')); continue }
           if (!pad.net) { open.push(d.replace(/^Pin /, '').replace(/: offen$/, '')); continue }
           const role = t.role(f, pad), n = pad.net, row = rows.get(f.ref)?.items.find(i => i.pin === pad.num), near = c.on(n).filter(q => q.f !== f).map(q => q.f.ref), few = near.length <= 6 ? near : [], amps = c.amps(n)

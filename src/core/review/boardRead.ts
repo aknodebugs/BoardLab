@@ -1,6 +1,6 @@
 // Platine lesen, ohne etwas beantworten zu müssen: je Baustein alles, was zum Urteilen nötig ist (Pins mit Namen, Netz, Spannung und Nachbarn, Lage,
 // gerechnete Zahlen, Grenzen, Meldungen, Datenblattwerte mit Seite). Kleine Teile stehen als eine Zeile dahinter, damit keines übersehen wird.
-import { inert } from './guided'
+import { inertParts } from './guided'
 import { matchText, sheetOf, showRange } from '../datasheet/facts'
 import { dskey } from '../datasheet/store'
 import { QUANTITIES } from '../datasheet/values'
@@ -49,5 +49,5 @@ export function readParts(board: Board, spec: string): { items: (object | string
   }
   if (!all) return { items: names.flatMap(r => by.get(r) ?? []).map(block), missing }
   const order = [...parts].sort((a, b) => natural(a.ref, b.ref)), big = order.filter(f => !SMALL.test(f.ref))
-  return { items: [...big.map(block), ...order.filter(f => SMALL.test(f.ref)).map(small)], missing, general: [...board.footprints.filter(f => !f.ref && !inert(f, c.gnd)).map(f => `Ohne Bezeichner: ${small(f).trim()}`), ...plan.found.flatMap((x, i) => isReport(x) && !x.refs?.some(r => by.has(r.toUpperCase())) ? [`M${i + 1} ${x.severity === 'error' ? 'Fehler' : 'Warnung'}: ${x.title}`] : []), ...plan.gaps.filter(([, r]) => !r.some(x => by.has(x.toUpperCase()))).map(([k]) => `Nicht geprüft: ${k}`)] }
+  return { items: [...big.map(block), ...order.filter(f => SMALL.test(f.ref)).map(small)], missing, general: [...board.footprints.filter(f => !f.ref && !inertParts(board).has(f)).map(f => `Ohne Bezeichner: ${small(f).trim()}`), ...plan.found.flatMap((x, i) => isReport(x) && !x.refs?.some(r => by.has(r.toUpperCase())) ? [`M${i + 1} ${x.severity === 'error' ? 'Fehler' : 'Warnung'}: ${x.title}`] : []), ...plan.gaps.filter(([, r]) => !r.some(x => by.has(x.toUpperCase()))).map(([k]) => `Nicht geprüft: ${k}`)] }
 }

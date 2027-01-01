@@ -4,8 +4,7 @@
 import { BoardMemo } from '../memo'
 import type { Board } from '../model'
 import { countsAsAnswer, emptyReview, progress, reviewPlan, type LineAt } from './boardSteps'
-import { limitCtx } from './derating'
-import { FOUND, inert } from './guided'
+import { FOUND, inertParts, twins } from './guided'
 
 export const AI_REVIEW = 'KI-Prüfung'
 export interface ReviewCheck {
@@ -18,6 +17,7 @@ export interface ReviewCheck {
   /** Gegenproben ohne Antwort */ checks: number
   /** Name laut KI oder Programm, nie nachgeprüft */ by: string[]
   text: string
+  /** so lässt sich gar nicht prüfen, erst die Platine ändern */ blocked?: boolean
   /** was als Nächstes zu tun ist, damit die Prüfung als abgeschlossen zählt; leer, wenn sie es ist */ way: string
 }
 /** Was die KI-Prüfung nach einer Änderung noch wert ist, ohne mehr zu versprechen */
@@ -29,8 +29,11 @@ export function reviewCheck(board: Board): ReviewCheck {
   const had = memo.get(board); if (had) return had
   const by = [...new Set((board.judged ?? []).flatMap(j => j.by ?? []))], none = { total: 0, done: 0, open: [], changed: false, steps: [], checks: 0, by }
   const missing = { ...none, state: 'fehlt' as const, text: `${AI_REVIEW} fehlt: Noch nicht von einer KI geprüft`, way: 'review_board ohne Angaben legt Zeile für Zeile vor.' }, nothing = { ...none, state: 'fehlt' as const, text: `${AI_REVIEW} nicht möglich: Es gibt keine Teile mit elektrischer Funktion, also nichts zu prüfen`, way: 'Erst Bauteile und Netze anlegen, dann review_board ohne Angaben.' }
+  // Zwei Bausteine mit demselben Bezeichner teilen sich ihre Fragen, die Prüfung käme nie ans Ende
+  const seen = new Set<string>(), double = board.footprints.some(f => f.ref && (seen.has(f.ref) || !seen.add(f.ref))) ? twins(board) : []
+  if (double.length) return memo.set(board, { ...none, state: 'fehlt', text: `${AI_REVIEW} nicht möglich: Bezeichner ${some(double)} doppelt vergeben`, blocked: true, way: 'Zuerst jedem Baustein einen eigenen Bezeichner geben (renumber_refs oder im Schaltplan), dann review_board ohne Angaben.' })
   // Ohne ein einziges Urteil muss niemand die Zeilen rechnen, außer es sieht nach einer Platine ohne Schaltung aus
-  const bare = () => { const gnd = limitCtx(board).gnd; return board.footprints.every(f => inert(f, gnd)) }
+  const bare = () => inertParts(board).size === board.footprints.length
   if (!board.judged?.length) return memo.set(board, bare() && !progress(board).total ? nothing : missing)
   const plan = reviewPlan(board), p = progress(board, plan), weak = p.done.filter(l => l.had && !countsAsAnswer(l.had)), again = [...p.again, ...p.stuck]
   const left = [...p.open, ...weak], done = p.total - left.length, open = [...new Set([...left, ...again.filter(l => !l.line.point.id.startsWith(FOUND))].map(blockOf))], idle = !left.length && p.total > 0 && !p.done.some(l => l.whole ? l.whole.verdict !== 'nicht beurteilbar' : l.had!.state !== 'unklar') || !!emptyReview(p)
