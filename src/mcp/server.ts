@@ -46,7 +46,7 @@ import { DeskError } from '../net/liveView'
 type Msg = { id?: string | number; method?: string; params?: { name?: string; clientInfo?: { name?: string }; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
 type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame; /** Zwischenstand der laufenden Rechnung im gemeinsamen Fenster */ base?: number } | { t: 'calm' } | /** Aufruf n ändert ab jetzt etwas in EasyEDA */ { t: 'easy'; n: number } | { t: 'saved'; round?: LiveRound; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
 /** call = Werkzeugaufruf mit laufender Nummer: Über sie bricht der Haupt-Thread genau diesen ab */
-type ToWorker = Msg | { t: 'show' } | /** Der Server geht zu Ende */ { t: 'leave' } | { t: 'call'; n: number; m: Msg } | { t: 'desk'; q: number; value?: unknown; error?: { kind: Away['kind']; message: string } }
+type ToWorker = Msg | { t: 'show' } | /** Der Server geht zu Ende */ { t: 'leave' } | /** Aufruf n ist abgebrochen, seine Antwort liest niemand */ { t: 'unread'; n: number } | { t: 'call'; n: number; m: Msg } | { t: 'desk'; q: number; value?: unknown; error?: { kind: Away['kind']; message: string } }
 interface Job { roots: string[]; shared: Int32Array; id: string; profil: Profil }
 
 /** So lange darf ein Aufruf insgesamt rechnen (ms). Claude-Programme brechen ab etwa 60 s ab, ein Rest bleibt für den letzten Schritt. */
@@ -102,8 +102,6 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
   session.earlier = kept
   /** Der laufende Aufruf hat in EasyEDA etwas geändert: Er läuft zu Ende, und was er meldet, gilt */
   let firm = false
-  /** abgebrochene Aufrufe, deren Antwort niemand liest */
-  const deaf = new Set<string | number>()
   session.hold = (step, open) => {
     // Erst melden, dann nachsehen: Der Haupt-Thread beendet nur, wenn er nichts gemeldet findet und der Abbruch schon eine Weile dasteht
     Atomics.store(shared, STEP, step ? 1 : 0); const n = Atomics.load(shared, RUNS)
@@ -117,17 +115,17 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
   const team = new Mitarbeit(session, (op, a, ms = 30_000) => new Promise((res, rej) => { asked.set(++q, { res, rej }); post({ t: 'desk', q, op, a, ms }) }))
   kept.resume()
   session.onBoard = b => show(b, false)
-  /** Nummer zu jedem Aufruf, der noch nicht fertig ist */
+  /** Nummer zu jedem Aufruf, bis seine Antwort hinausgeht */
   const calls = new Map<string | number, number>()
   session.form = formAsk(server)
   registerTools(server, session, {
     form: session.form, formDone: () => kept.save('ask_user'),
     only: onlyOf(profil), jobs: () => answerLimit(server.server.getClientVersion()?.name ?? '', profil === 'pruefen') > 0,
-    feedback: true, news: rid => rid !== undefined && deaf.delete(rid) ? [] : [...kept.takeNews(), ...team.takeNews(), ...(session.easyNews?.() ?? [])], window: team,
+    feedback: true, news: rid => { const n = (rid !== undefined && calls.get(rid)) || 0; return n && stopped(shared, n) ? [] : [...kept.takeNews(), ...team.takeNews(), ...(session.easyNews?.(n) ?? [])] }, window: team,
     guard: async <T>(name: string, rid: string | number | undefined, run: () => T, changes: boolean, args?: unknown): Promise<Awaited<T>> => {
       const n = (rid !== undefined && calls.get(rid)) || 0
       let before = session.mark()
-      Atomics.store(shared, RUNS, n)
+      Atomics.store(shared, RUNS, n); session.call = n
       firm = false; session.unheard = session.cancelled = () => stopped(shared, n); session.deadline = Date.now() + CALL_MS
       try {
         if (stopped(shared, n)) throw new Cancelled()
@@ -145,14 +143,11 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
         if (!(e instanceof NotTaken) && session.board !== before.board) session.reset(before)
         throw e
       } finally {
-        // Diese Antwort liest niemand mehr: Was zu melden ist, geht mit der nächsten
-        if (rid !== undefined && stopped(shared, n)) deaf.add(rid)
         session.unheard = session.cancelled = undefined; session.deadline = 0
         await team.settle()
         if (team.on) post({ t: 'calm' })
         // vor der Antwort: Was Claude als erledigt gemeldet bekommt, übersteht jeden Absturz
         kept.save(name)
-        if (rid !== undefined) calls.delete(rid)
         Atomics.store(shared, RUNS, 0)
       }
     }
@@ -160,6 +155,7 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
   registerPrompts(server, session)
   const transport: Transport = { start: async () => undefined, close: async () => undefined, send: async m => {
     if (!('method' in m)) { show(session.board, true); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '', ...(session.easyRound ? { round: session.easyRound } : {}) }) }
+    if (!('method' in m) && m.id !== undefined) calls.delete(m.id)
     post({ t: 'msg', m: slim(m as Msg) })
     if (!('method' in m)) stage()
   } }
@@ -169,6 +165,7 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
     if (!('t' in m)) transport.onmessage?.(m as JSONRPCMessage)
     else if (m.t === 'call') { calls.set(m.m.id!, m.n); transport.onmessage?.(m.m as JSONRPCMessage) }
     else if (m.t === 'leave') session.easyEnd?.()
+    else if (m.t === 'unread') session.easyUnread?.(m.n)
     else { shown = null; show(session.board, true); stage(); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '', ...(session.easyRound ? { round: session.easyRound } : {}) }) }
   }
 }
@@ -180,6 +177,8 @@ function main() {
   interface Call { name: string; token?: string | number; t0: number; beats: number; n: number; m: Msg; by?: 'claude' | 'nutzer'; /** das Ergebnis steht schon im Fenster: nicht mehr abzubrechen */ landed?: boolean; /** ändert gerade etwas in EasyEDA */ easy?: boolean; held?: NodeJS.Timeout; /** Zeitgrenze, nach der er als Auftrag weiterläuft */ late?: NodeJS.Timeout }
   /** laufende und wartende Werkzeugaufrufe in der Reihenfolge, in der sie ausgeführt werden */
   const open = new Map<string | number, Call>()
+  /** zuletzt beantwortete Aufrufe: Ein Abbruch kann sich mit der Antwort kreuzen, das Programm verwirft sie dann */
+  const sent = new Map<string | number, number>()
   const out = (m: object) => wire(JSON.stringify({ jsonrpc: '2.0', ...m }))
   const RESTART = 'boardlab-neustart'
   let hello: Msg | null = null, step = '', deaths: number[] = [], ended = false, runs = 0, seq = 0
@@ -267,6 +266,7 @@ function main() {
     const c = m.m.id !== undefined ? open.get(m.m.id) : undefined
     if (!c) { wire(JSON.stringify(m.m)); return }
     open.delete(m.m.id!); clearTimeout(c.late)
+    sent.delete(m.m.id!); sent.set(m.m.id!, c.n); if (sent.size > 50) sent.delete(sent.keys().next().value!)
     if (c.by === 'nutzer' && !c.landed) fail(m.m.id!, stoppedText(c.name)); else if (c.by !== 'claude') answer(m.m)
     done()
   }
@@ -274,7 +274,9 @@ function main() {
 
   /** Aufruf abbrechen. Hört die Rechnung nicht gleich auf, endet der Arbeits-Thread; der neue öffnet den Stand davor. */
   const cancel = (rid: string | number, by: 'claude' | 'nutzer') => {
-    const c = open.get(rid)
+    const c = open.get(rid), n = c?.n ?? sent.get(rid)
+    // Erst die Nummer, dann die Nachricht: Wird der Aufruf dazwischen fertig, sieht er eines von beiden
+    if (by === 'claude' && n) { sent.delete(rid); Atomics.store(shared, STOPS + n % STOP_SLOTS, n); send({ t: 'unread', n }) }
     if (!c || c.by) return
     if (c.held) { clearTimeout(c.held); open.delete(rid); if (by === 'nutzer') fail(rid, user.refusal(c.name)); done(); return }
     // wartet auf den Nutzer, nicht auf eine Rechnung: gleich antworten und das Formular zurückziehen

@@ -297,7 +297,10 @@ export class Session {
   /** Wartet auf den laufenden Aufruf niemand mehr? */
   unheard?: () => boolean
   /** Unterbrochenes und Nachgeholtes in EasyEDA, für die nächste Antwort */
-  easyNews?: () => string[]
+  easyNews?: (call?: number) => string[]
+  /** Nummer des laufenden Aufrufs, und: Die Antwort auf diesen hat niemand gelesen */
+  call?: number
+  easyUnread?: (call: number) => void
   /** Der Server geht zu Ende: Angefangenes in EasyEDA schnell heil machen */
   easyEnd?: () => void
   /** Runde im Wechsel mit EasyEDA, für die Leiste im Fenster (easyedaTools.ts) */
