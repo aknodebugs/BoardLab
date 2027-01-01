@@ -11,8 +11,11 @@ import type { Board } from '../src/core/model'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { boardRelease } from '../src/core/quality/verdict'
-import { progress, reviewReport, reviewSummary } from '../src/core/review/boardSteps'
+import { answer, linesOf, progress, reviewPlan, reviewReport, reviewSummary } from '../src/core/review/boardSteps'
+import { isReport } from '../src/core/review/evidence'
 import { guidedState } from '../src/core/review/guided'
+import { inputsOf, withInputs } from '../src/core/easyeda/wechsel'
+import { renameMentions } from '../src/core/schematic/refs'
 import { newTalk, reviewBoard, type ReviewArgs } from '../src/mcp/reviewBoard'
 import { Session } from '../src/mcp/session'
 import { registerTools } from '../src/mcp/tools'
@@ -79,6 +82,8 @@ console.log('Viele Netze in einem Aufruf')
   const e = (await call('set_net_voltage', { nets: { VIN: 12, NIX: 5, B: [1, 2, 3] } })).error; ok(/Nichts geändert\. 2 von 3/.test(e) && /NIX/.test(e) && /B: ein Bereich/.test(e) && s.need().netVolts?.VIN.nom === 24, 'ein falscher Name: nichts geändert, jeder falsche Eintrag genannt')
   ok((await call('set_net_voltage', { nets: { A: null } })).set[0].removed && !(await call('set_net_voltage', { net: 'VIN', volts: 12 })).error && s.need().netVolts?.VIN.nom === 12, 'null löscht, die alte Form geht weiter')
   ok(/Entweder net/.test((await call('set_net_voltage', {})).error) && /Entweder net/.test((await call('set_net_voltage', { net: 'VIN', nets: { A: 1 } })).error), 'weder noch und beides: klare Meldung')
+  const d = (await call('set_net_voltage', { nets: { VIN: 7, '/vin': 9 } })).error; ok(/dasselbe Netz wie VIN/.test(d ?? '') && /Entweder net/.test((await call('set_net_voltage', { nets: { VIN: 7 }, volts: 5 })).error ?? '') && s.need().netVolts?.VIN.nom === 12, 'dasselbe Netz doppelt und volts neben nets: abgelehnt')
+  ok(/dasselbe Netz wie VIN/.test((await call('set_net_rules', { currents: { VIN: 3, '/vin': 4 } })).error ?? '') && /wie in rules/.test((await call('set_net_rules', { currents: { VIN: 3 }, rules: [{ nets: ['VI*'], current: 2 }] })).error ?? ''), 'currents ebenso, auch gegen rules')
   const w = await call('set_net_rules', { currents: { VIN: 3, OUT1: 1 } }); ok(!w.error && s.need().rules?.netCurrent?.VIN === 3 && s.need().rules?.netCurrent?.OUT1 === 1, `set_net_rules: nur Ströme, mehrere Netze (${JSON.stringify(w).slice(0, 160)})`)
   ok(!(await call('set_net_rules', { rules: [{ nets: ['VIN', '3V3'], width: 1 }] })).error && /rules oder currents/.test((await call('set_net_rules', {})).error), 'die alte Form geht weiter, ohne Angabe klare Meldung')
 }
@@ -113,8 +118,38 @@ console.log('Lesen ohne zu antworten, Funde gesammelt abgeben')
   const rep = reviewReport(b), sum = reviewSummary(b); ok(/1\. Fehler: U1\.1 \(VIN\): 20 V bis 28 V an VIN/.test(rep) && /Folge: Der Baustein wird zerstört/.test(rep) && /zuletzt|zuerst „Risiko"/.test(rep) && /nicht angesehen/.test(rep) && /niemand einzeln angesehen/.test(sum), 'Bericht: Fund mit Ist-Wert und Folge, zurückgenommener Fund, und dass Zeile für Zeile niemand geprüft hat')
   const end = go({ report: 1 }); ok(end.answer_for_user && /U7\.3|U1\.1/.test(end.not_to_report ?? ''), 'der Bericht lässt sich abrufen, Zurückgewiesenes gehört nicht hinein')
   ok(JSON.stringify(boardRelease(b)).includes('20 V bis 28 V an VIN') && guidedState(b).faults.some(x => /U1\.1/.test(x.reason)), 'der Fund zählt in der Schlussprüfung'); const back = loadProject(saveProject(b)); ok(guidedState(back).finds.length === 1, 'und übersteht Speichern und Laden')
-  const moved = setNetVoltageTool(b, { net: 'VIN', volts: 12 }).board; ok(!guidedState(moved).faults.length && /Nicht mehr gültige Funde/.test(reviewReport(moved)) && guidedState(moved).gone.length === 1, 'ändert sich die Spannung dort, gilt er nicht mehr und steht als überholt da')
+  const moved = setNetVoltageTool(b, { net: 'VIN', volts: 12 }).board; ok(!guidedState(moved).faults.length && /## Stelle geändert, neu beurteilen/.test(reviewReport(moved)) && guidedState(moved).gone.length === 1, 'ändert sich die Spannung dort, steht er als „Stelle geändert, neu beurteilen" da')
   ok(go({ findings: [{ place: 'U1.1', cause: 'Die Versorgung liegt über dem Grenzwert dieses Typs', proof: 'Datenblatt S. 4', state: 'Fehler', kind: 'Spannung', should: 'höchstens 18 V' }] }).step !== 'G', 'derselbe Fund noch einmal: keine zweite Gegenprobe'); ok(go({}).step?.startsWith('S'), 'ohne Angaben geht es Zeile für Zeile weiter')
+}
+
+{
+  // Ein Fund verfällt nie durch Unbeteiligtes, und was sich an seiner Stelle ändert, lässt ihn offen
+  const P = 'Package_SO:SOIC-8', base = setNetVoltageTool(schaltung([['J1', 'Klemme', K, '1:VIN 2:GND'], ['U1', 'XY9000', P, '1/VIN:VIN 2/EN:EN 3/GND:GND 4/OUT:LAST 5/CS:SHUNT'], ['R1', '100k', R, '1:VIN 2:EN'], ['R2', '10k', R, '1:EN 2:GND'], ['R3', '1k', R, '1:SHUNT 2:GND'],
+    ...Array.from({ length: 8 }, (_, i): [string, string, string, string] => [`C${i + 1}`, '10uF', C, '1:VIN 2:GND'])]), { net: 'VIN', volts: 24 }).board, proof = 'Fachwissen'
+  const { s, call } = desk(base), rel = () => JSON.stringify(boardRelease(s.need())), st = () => guidedState(s.need()), n = (b: Board) => `${guidedState(b).faults.length + guidedState(b).risks.length} gültig, ${guidedState(b).gone.length} geändert`
+  await call('review_board', { findings: [{ place: 'U1.1', cause: 'Die Versorgung liegt über dem Grenzwert', proof, state: 'Fehler', kind: 'Spannung', should: 'höchstens 18 V' }, { place: 'R2', cause: 'Der untere Widerstand ist zu groß', proof, state: 'Fehler', kind: 'Wert', should: 'höchstens 5 kOhm' }, { place: 'SHUNT', cause: 'Hier fehlt ein Filterkondensator', proof, kind: 'fehlt', should: 'Kondensator 100 nF' }, { place: 'U1', cause: 'Der Baustein sitzt zu weit vom Stecker weg', proof }] })
+  const b0 = s.need(); ok(st().faults.length === 2 && st().risks.length === 2, 'vier Funde'); const all = (b: Board, want: number, m: string) => ok(guidedState(b).faults.length + guidedState(b).risks.length + guidedState(b).gone.length === 4 && guidedState(b).gone.length === want, `${m}: ${n(b)}`)
+  const edit = (f: (b: Board) => void): Board => { const b = structuredClone(b0); f(b); return b }, fp = (b: Board, r: string) => b.footprints.find(f => f.ref === r)!
+  const tp = await call('add_test_point', { net: 'GND' }); all(s.need(), 0, `Prüfpunkt an Masse${tp.error ? ` (${tp.error})` : ''}`); s.board = b0; await call('add_test_point', { net: 'EN' }); all(s.need(), 0, 'Prüfpunkt am Netz des Funds'); s.board = b0
+  all(edit(b => { const f = structuredClone(fp(b, 'C1')); f.ref = 'C99'; b.footprints.push(f) }), 0, 'noch ein Kondensator an VIN und Masse'); all(edit(b => { fp(b, 'C3').at.x += 5; fp(b, 'R3').at.x += 5 }), 0, 'fremdes Teil verschoben')
+  all(edit(b => { fp(b, 'U1').at.x += 5 }), 1, 'das Teil selbst verschoben: nur die Aussage ohne Ist-Wert ist neu zu beurteilen'); all(edit(b => { fp(b, 'R1').value = '47k' }), 2, 'Wert am Nachbarn geändert'); all(edit(b => { b.nets = b.nets.map(x => x && x !== 'GND' ? `$1N${x.length}${x}` : x); b.netVolts = { ['$1N3VIN']: b.netVolts!.VIN } }), 1, 'alle Netze umbenannt: nur der Fund am Netznamen selbst ist neu zu beurteilen')
+  all(edit(b => { b.footprints = b.footprints.filter(f => f.ref !== 'R2') }), 2, 'Teil eines Funds entfernt: Er bleibt offen, ebenso der am Baustein daneben')
+  const rn = renameMentions(edit(b => { fp(b, 'U1').ref = 'U7'; fp(b, 'R2').ref = 'R9' }), { refs: new Map([['U1', 'U7'], ['R2', 'R9']]), nets: new Map() }); all(rn, 0, 'neu nummeriert'); ok(/U7\.1/.test(reviewReport(rn)) && !/U1\.1/.test(reviewReport(rn).split('## Von der KI gefunden')[1].split('## Aussagen')[0]), 'der Bericht nennt die neuen Bezeichner')
+  const fromEasy = withInputs(edit(b => { delete b.judged; delete b.netVolts; b.nets = b.nets.map(x => x === 'EN' ? '$1N42' : x) }), inputsOf(b0, { ...base, netVolts: undefined })).board; all(fromEasy, 0, 'Abgleich mit EasyEDA, Netz dort neu benannt'); all(loadProject(saveProject(b0)), 0, 'gespeichert und geladen')
+  const moved = edit(b => { fp(b, 'R1').value = '47k' }); s.board = moved; ok(/Stelle geändert, neu beurteilen \(war Fehler\)/.test(rel()) && JSON.stringify((boardRelease(moved).todo)).includes('Stelle geändert'), 'geändert heißt offener Punkt der Schlussprüfung, kein „bestellfertig"'); ok(boardRelease(moved).verdict !== 'bestellfertig', String(boardRelease(moved).verdict))
+  const x = await call('review_board', { withdraw: [{ place: 'U1.1', why: 'Der Typ verträgt laut Hersteller 40 V' }, { place: 'R2', why: 'kurz' }, { place: 'C4', why: 'Dort war nie ein Fund gemeldet' }] }); ok(x.withdrawn?.[0] === 'U1.1' && x.rejected.length === 2 && /why fehlt/.test(x.rejected[0].why) && /Offen: .*R2/.test(x.rejected[1].why), `zurücknehmen nur mit Grund und nur, was es gibt (${JSON.stringify(x).slice(0, 300)})`)
+  const rep = reviewReport(s.need()); ok(st().faults.length + st().risks.length + st().gone.length === 3 && /## Berichtigte Urteile[\s\S]*Zurückgenommen: Der Typ verträgt laut Hersteller 40 V/.test(rep) && /zurückgenommen/.test(rel()), 'der Grund steht im Bericht und in der Schlussprüfung')
+  await call('review_board', { withdraw: [{ place: 'R2', why: 'Der Wert ist nach dem Umbau richtig' }] }); ok(st().gone.length === 1 && st().back.length === 2, 'auch ein Fund an geänderter Stelle lässt sich zurücknehmen')
+  // Dasselbe für die Schrittfolge: Ein Fehler dort verschwindet nicht durch eine Änderung
+  const l = linesOf(base).find(q => /^Pin 2/.test(q.line.text))!, judged = answer(base, l.step.id, linesOf(base).filter(q => q.step.id === l.step.id && !q.line.gap).map(q => q.z === l.z ? { line: q.z, state: 'Fehler' as const, kind: 'Spannung' as const, place: 'U1.2', should: 'höchstens 1 V', why: 'Der Freigabepegel ist zu hoch für diesen Typ', source: 'Fachwissen' } : { line: q.z, state: 'ok' as const, why: 'Werte mit der üblichen Beschaltung verglichen' }), { tries: new Map() }).board
+  const broken = structuredClone(judged); fp(broken, 'R2').value = '4k7'; ok(guidedState(judged).faults.length === 1 && guidedState(broken).gone.length === 1 && /Stelle geändert/.test(JSON.stringify(boardRelease(broken))), `auch der Fehler aus der Schrittfolge bleibt offen (${n(judged)} → ${n(broken)})`)
+}
+
+{
+  // Kleine Teile: Was BoardLab meldet, steht auch in der Zeile
+  const b = { ...setNetVoltageTool(schaltung([['J1', 'Klemme', K, '1:VIN 2:GND'], ['C1', '10uF 6.3V', C, '1:VIN 2:GND'], ['C2', '100nF 50V', C, '1:VIN 2:GND'], ['U1', 'XY9000', 'Package_SO:SOIC-8', '1/VIN:VIN 3/GND:GND']]), { net: 'VIN', volts: 24 }).board }, r = reviewBoard(b, { read: 'alle' }, newTalk(), () => []).out as { items: (string | object)[]; without_part?: string[] }, text = JSON.stringify(r), plan = reviewPlan(b)
+  const c1 = r.items.find(x => typeof x === 'string' && x.startsWith('C1 ')) as string, c2 = r.items.find(x => typeof x === 'string' && x.startsWith('C2 ')) as string; ok(/BoardLab meldet M\d+ (Fehler|Warnung)/.test(c1) && /Grenzen: G\d+/.test(c1) && /eingehalten, Werte mit read "C2"|Nicht geprüft/.test(c2), `C1: ${c1}`)
+  for (const [name, d] of [['klein', b], ...demos] as [string, Board][]) { const pl = reviewPlan(d), t: string[] = []; for (let o: number | undefined = 0; o !== undefined;) { const q = reviewBoard(d, { read: 'alle', offset: o }, newTalk(), () => []).out as { next_offset?: number }; t.push(JSON.stringify(q)); o = q.next_offset } const a = t.join(''), miss = pl.found.flatMap((f, i) => isReport(f) && !a.includes(`M${i + 1} `) ? [i + 1] : []), low = pl.facts.limits.flatMap((g, i) => g.state !== 'ok' && !a.includes(`G${i + 1} `) ? [i + 1] : []), gap = pl.gaps.filter(([k]) => !a.includes(JSON.stringify(k).slice(1, -1))); if (miss.length || low.length || gap.length) ok(false, `${name}: fehlt M${miss} G${low} ${gap.length} Lücken`) } ok(!!text && !!plan, 'auf allen Beispielplatinen steht jede Meldung, jede knappe Grenze und jede Lücke da')
 }
 
 {

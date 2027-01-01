@@ -1,6 +1,7 @@
 // Was BoardLab in EasyEDA angefangen hat, bleibt nie halb liegen: Vor dem ersten Eingriff steht auf der Platte, was geschieht und wo die Sicherung
 // liegt. Reißt die Verbindung ab, geht es im Hintergrund zu Ende (easyedaTools.ts); wird der Server selbst beendet, nennt es der nächste und bietet
 // Fortsetzen oder Zurückspielen an. Hier: der Vermerk, seine Texte und die Sicherung.
+import { clip } from './fit'
 import { createHash } from 'node:crypto'
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
@@ -101,5 +102,5 @@ export function copperOf(now: Board, was: Board): Board | null {
 export function brokenElsewhere(): { path: string; what: string }[] {
   const root = join(homeDir(), 'easyeda'), out: { path: string; what: string; at: number }[] = []; let dirs: string[] = []; try { dirs = readdirSync(root) } catch { return [] }
   for (const d of dirs) { const m = readJson<{ path?: string; open?: Work }>(join(root, d, 'stand.json')); if (m?.open && typeof m.path === 'string' && m.open.pid !== process.pid && !elsewhere(m.open) && existsSync(m.path)) out.push({ path: m.path, what: brokenText(m.open), at: m.open.at }) }
-  return out.sort((a, b) => b.at - a.at).slice(0, 3).map(({ at: _, ...x }) => x)
+  const old = out.sort((a, b) => b.at - a.at); return clip(old.map(({ at: _, ...x }) => x), 3, 'die übrigen sind älter: das Projekt mit easyeda_project open öffnen')
 }

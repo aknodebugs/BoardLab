@@ -2447,7 +2447,7 @@ Die Antworten stehen im Gesamturteil und in der Freigabe unter **Von der KI beur
 
 Große Modelle lesen die Platine lieber im Ganzen und nennen danach ihre Funde. Auch das geht, mit denselben Prüfungen durch BoardLab. Der Bericht sagt dann dazu, dass niemand Zeile für Zeile geprüft hat. Antwortet die KI fast überall mit „unklar", steht ganz oben, dass nichts beurteilt ist.
 
-Änderst du ein Teil, seine Beschaltung, eine Spannung, einen Strom oder das Kupfer daran, ist die Frage wieder offen. Widersprechen sich zwei Urteile, bleibt das frühere daneben stehen, und du entscheidest. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.
+Änderst du ein Teil, seine Beschaltung, eine Spannung, einen Strom oder das Kupfer daran, ist die Frage wieder offen. Ein Fehler oder Risiko der KI bleibt dann als „Stelle geändert, neu beurteilen" stehen, bis die KI ihn neu beurteilt oder mit Grund zurücknimmt. Widersprechen sich zwei Urteile, bleibt das frühere daneben stehen, und du entscheidest. Fehlt der Durchgang, steht er unter „Hier nicht geprüft". Verlangt wird er nicht.
 
 > ⚠️ **Achtung:** Geprüft ist nur der Ist-Wert, der mit „laut BoardLab" dasteht. Vorgaben „laut KI" und alles unter „Aussage der KI, nicht geprüft" musst du selbst nachsehen. Ein „ok" der KI zählt nicht, wenn BoardLab an diesem Teil oder Netz einen Mangel meldet.
 

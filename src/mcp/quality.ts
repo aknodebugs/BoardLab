@@ -1,4 +1,5 @@
 // Antworten von score_design, critique_board und release_check aus dem einen Urteil (core/quality/release.ts).
+import { clip } from './fit'
 import type { Board } from '../core/model'
 import { critique, SAME_WAY, type CritiqueItem } from '../core/quality/critique'
 import { gutachten } from '../core/quality/gutachten'
@@ -77,14 +78,14 @@ function itemView({ kind, layer, refs, net, part: _p, trial: t, fix, note, ...x 
 export function opinionView(board: Board): object {
   const g = gutachten(board)
   return {
-    verdict: g.verdict, text: g.text, ...(g.fab ? { fabrication: g.fab } : {}), points: g.points.map(p => ({ level: p.level, about: p.part, title: p.title, what: p.what, if_left: p.why, advice: p.advice, at: p.spots.slice(0, 3).map(s => s.at), ...(p.refs.length ? { refs: p.refs } : {}), ...(p.nets.length ? { nets: p.nets } : {}) })),
+    verdict: g.verdict, text: g.text, ...(g.fab ? { fabrication: g.fab } : {}), points: g.points.map(p => ({ level: p.level, about: p.part, title: p.title, what: p.what, if_left: p.why, advice: p.advice, at: clip(p.spots.map(s => s.at), 3, 'critique_board zeigt die Stellen'), ...(p.refs.length ? { refs: p.refs } : {}), ...(p.nets.length ? { nets: p.nets } : {}) })),
     ...(g.minor.length ? { minor: g.minor } : {}), ...(g.good.length ? { good: g.good } : {}), ...(g.notJudged.length ? { not_judged: g.notJudged } : {}),
     note: 'Urteil nach Richtwerten, keine Bestellfreigabe. Dem Nutzer good, fabrication und immer not_judged nennen: Das ist vorhanden, aber nicht geprüft, also nicht „in Ordnung“. minor nur zusammengefasst.'
   }
 }
 /** dasselbe in wenigen Zeilen, für Antworten, die schon lang sind */
 /** shown: offene Punkte derselben Antwort. Ein Punkt des Gutachtens, der dort schon steht, kommt nicht noch einmal */
-export const opinionShort = (board: Board, shown: readonly string[] = []): string[] => { const g = gutachten(board); return [g.text, ...(g.fab ? [g.fab] : []), ...g.points.filter(p => !shown.some(t => t.startsWith(OPINION) && t.includes(p.title))).slice(0, 5).map(p => `${p.level}: ${p.title}. ${p.advice}`)] }
+export const opinionShort = (board: Board, shown: readonly string[] = []): string[] => { const g = gutachten(board); return [g.text, ...(g.fab ? [g.fab] : []), ...g.points.filter(p => !shown.some(t => t.startsWith(OPINION) && t.includes(p.title))).map(p => `${p.level}: ${p.title}. ${p.advice}`).flatMap((t, i, l) => i < 5 ? [t] : i === 5 ? [`${l.length - 5} weitere Punkte des Gutachtens nennt score_design`] : [])] }
 /** probe rechnet die Vorschläge durch (trial.ts); ohne sie heißt jeder „nicht durchgerechnet" */
 export function critiqueView(board: Board, s: ReleaseState, limit?: number, probe?: (items: CritiqueItem[]) => TriedItem[]): { items: CritiqueItem[]; info: object } {
   const found = critique(board, s, { limit }), rest = found.rest, items: TriedItem[] = probe?.(found.items) ?? found.items, view = items.map(itemView), good = view.some(x => 'fix' in x), open = view.some(x => 'untested_fix' in x), trade = view.some(x => 'tradeoff_fix' in x)

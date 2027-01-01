@@ -98,7 +98,7 @@ export function germanInvalid(text: string, schema?: object): string {
   const where = (p?: (string | number)[]) => (p ?? []).reduce<string>((s, x) => typeof x === 'number' ? `${s}[${x}]` : s ? `${s}.${x}` : x, '')
   try {
     issues = JSON.parse(m[2]) as typeof issues; if (!Array.isArray(issues)) throw 0
-    lines = issues.slice(0, 15).map(i => i.code === 'unrecognized_keys' ? `Unbekannt: ${i.keys?.join(', ')}${i.path?.length ? ` in ${where(i.path)}` : ''}` : `${where(i.path) || 'Angaben'}: ${i.message ?? 'passt nicht'}`)
+    lines = issues.slice(0, 15).map(i => i.code === 'unrecognized_keys' ? `Unbekannt: ${i.keys?.join(', ')}${i.path?.length ? ` in ${where(i.path)}` : ''}` : `${where(i.path) || 'Angaben'}: ${i.message ?? 'passt nicht'}`).concat(issues.length > 15 ? [`und ${issues.length - 15} weitere`] : [])
     paths = issues.map(i => i.code === 'unrecognized_keys' ? where(i.path) : '')
     wrong = issues.filter(i => i.code !== 'unrecognized_keys').map(i => where(i.path))
   } catch {

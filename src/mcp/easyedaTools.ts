@@ -31,7 +31,7 @@ import { besidesCopper, boardIn, brokenElsewhere, brokenText, BUSY_ELSEWHERE, co
 import { Easy, EasyError, findEasy, HOW, withEasy, workOf } from './easyeda/link'
 import { BOARD, CHECK, CREATE, DRAW, FILL, LAYERS, LIST, PUSH, ROUTE, SCHEMATIC, SEARCH, SHOW, STATE } from './easyeda/scripts'
 import { boardPoints, spot } from '../core/easyeda/punkte'
-import { cuts } from './fit'
+import { cuts, clip, few } from './fit'
 import { dirOf, kiFiles, settled, stateOf } from '../easyeda/stand'
 import { eprj3Board } from './eprj3'
 import type { Session } from './session'
@@ -252,7 +252,7 @@ class Wechsel {
         await this.draw(e, id, m, st.inner, now, copperOf(now, was)!); await settled(m.path); why = sameLayout(was, loadBoardFile(m.path, m.board)); if (!why.length) return { tracks: was.tracks.length }
       }
     }
-    if (!own) throw new Error(`Zurückzuspielen ist auch: ${why.slice(0, 4).join('; ')}. Das geht nur, wenn EasyEDA das Projekt nicht offen hat, und dieses Fenster hat der Nutzer geöffnet. Ihn bitten, das Projekt in EasyEDA zu schließen, dann ${RESTORE} noch einmal. Oder von Hand: Projekt schließen und die Dateien aus ${file} in den Projektordner legen.`)
+    if (!own) throw new Error(`Zurückzuspielen ist auch: ${few(why, 4, '; ')}. Das geht nur, wenn EasyEDA das Projekt nicht offen hat, und dieses Fenster hat der Nutzer geöffnet. Ihn bitten, das Projekt in EasyEDA zu schließen, dann ${RESTORE} noch einmal. Oder von Hand: Projekt schließen und die Dateien aus ${file} in den Projektordner legen.`)
     go(); await e.call('session.close', { session: id, destroy: true }); putBack(file, m.path)
     const hidden = m.hidden === id, n = await e.session(m.path, hidden); if (hidden) m.hidden = n.id; else m.windows = [...m.windows ?? [], n.id].slice(-6); this.windows.add(n.id)
     if (!sameSheets(file, m.path) || was && allChanges(was, loadBoardFile(m.path, m.board)).length) throw new Error(`Die Sicherung ist zurückgelegt, aber der Projektordner stimmt noch nicht damit überein. In EasyEDA nachsehen. Sicherung: ${file}`)
@@ -359,9 +359,9 @@ class Wechsel {
     if (a.action === 'restore') return this.restore(a.confirm)
     if (a.action === 'search') {
       if (!a.query?.trim()) throw new Error('search braucht query, z. B. "AMS1117-3.3" oder "10uF 0805".')
-      const parts = await this.at(async (e, id) => (await e.invoke<{ lcsc: string }[]>(id, SEARCH, { query: a.query!.trim() }, 30_000)).filter(p => /^C\d+$/.test(p.lcsc)).slice(0, 15))
+      const all = await this.at(async (e, id) => (await e.invoke<{ lcsc: string }[]>(id, SEARCH, { query: a.query!.trim() }, 30_000)).filter(p => /^C\d+$/.test(p.lcsc))), parts = all.slice(0, 15)
       const stock = await askStock(parts.map(p => p.lcsc)).catch((): Catalog => ({}))
-      return { parts: parts.map(p => ({ ...p, stock: stockText(stock[p.lcsc]) })), ...(stockOff() ? { note: OFF_NOTE } : {}), hint: 'Mit der LCSC-Nummer (lcsc) in easyeda_schematic setzen. Nur Teile mit ausreichend Bestand nehmen; Gehäuse und Werte vorher mit dem Datenblatt vergleichen.' }
+      return { parts: parts.map(p => ({ ...p, stock: stockText(stock[p.lcsc]) })), ...(all.length > 15 ? { shortened: [{ field: 'parts', total: all.length, returned: 15, next: 'genauer suchen' }] } : {}), ...(stockOff() ? { note: OFF_NOTE } : {}), hint: 'Mit der LCSC-Nummer (lcsc) in easyeda_schematic setzen. Nur Teile mit ausreichend Bestand nehmen; Gehäuse und Werte vorher mit dem Datenblatt vergleichen.' }
     }
     if (a.action === 'create') {
       const name = a.name?.trim() ?? ''; if (!/^[A-Za-z0-9][A-Za-z0-9-]{0,59}$/.test(name)) throw new Error('create braucht name aus Buchstaben, Ziffern und Bindestrichen (höchstens 60 Zeichen), z. B. "Lampe-V1".')
@@ -753,7 +753,7 @@ class Wechsel {
       const st = await e.invoke<BoardState>(id, STATE, { board: m.board, save: true }), now = await settled(m.path)
       if (now !== p.state && !a.force) {
         const other = allChanges(p.base, loadBoardFile(m.path, m.board))
-        if (other.length) throw new Error(`Nichts übertragen: In EasyEDA wurde seit dem letzten easyeda_check etwas geändert (${other.slice(0, 4).join('; ')}). Entweder easyeda_check mit discard true (der Stand aus EasyEDA gilt) oder, wenn der Nutzer das will, easyeda_push mit force true (der Stand aus BoardLab gilt).`)
+        if (other.length) throw new Error(`Nichts übertragen: In EasyEDA wurde seit dem letzten easyeda_check etwas geändert (${few(other, 4, '; ')}). Entweder easyeda_check mit discard true (der Stand aus EasyEDA gilt) oder, wenn der Nutzer das will, easyeda_push mit force true (der Stand aus BoardLab gilt).`)
       }
       const known = new Set(p.base.footprints.map(f => f.ref)), all = what.includes('placement') ? movedParts(p.base, b, st.parts) : { parts: [], unknown: [] }, moved = { ...all, unknown: all.unknown.filter(r => !known.has(r)) }
       // Vias zwischen Innenlagen, die schon in EasyEDA liegen, bleiben dort stehen (scripts.ts, wipe)
@@ -772,7 +772,7 @@ class Wechsel {
       this.s.board = { ...keepOwn(b, back), ...(b.rules ? { rules: b.rules } : {}), ...keepBuild(b, back, p.base) }; this.loaded = { docs: this.s.docs, path: m.path, ...(m.board ? { board: m.board } : {}) }; this.pulled = { base: back, shown: this.s.board!, state }; this.s.read = back; m.state = state; this.remember()
       return {
         transferred: true, moved: r.place.moved, ...(cu ? { tracks: r.tracks, vias: r.vias } : {}), ...(pours.length ? { pours: pours.length } : {}), ...(r.place.locked.length ? { locked_in_easyeda: r.place.locked } : {}), ...(moved.unknown.length ? { only_in_boardlab: moved.unknown } : {}),
-        ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(skipped.length ? { not_transferred: [...new Set(skipped)] } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}), ...(lost.length ? { discarded: lost.slice(0, 20) } : {}), ...(diff.length ? { differs: diff.slice(0, 10) } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(saved ? { backup: saved } : {}),
+        ...(cu?.arcs ? { note: `${cu.arcs} Bögen stehen in EasyEDA als kurze Geraden.` } : {}), ...(skipped.length ? { not_transferred: [...new Set(skipped)] } : {}), ...(r.kept ? { kept_copper: keptText(r.kept) } : {}), ...(lost.length ? { discarded: clip(lost, 20, 'sie sind verworfen, keine weitere Ansicht') } : {}), ...(diff.length ? { differs: clip(diff, 10, 'easyeda_check zeigt den ganzen Stand') } : { verified: 'Aus EasyEDA zurückgelesen: Lage und Kupfer stimmen.' }), ...(saved ? { backup: saved } : {}),
         ...(bad.length ? { rule_errors: { total: bad.length, examples: bad.slice(0, 5).map(v => v.text) } } : {}),
         next: bad.length ? `Die Regelprüfung meldet im übertragenen Stand ${bad.length} Fehler (rule_errors): beheben und erneut übertragen.` : 'easyeda_check prüft den neuen Stand auch mit den Regeln von EasyEDA.'
       }

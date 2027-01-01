@@ -10,7 +10,7 @@ import { vrefOf } from '../sim/models'
 import { chipTable } from './chipReview'
 import { deratingChecks, limitCtx, show, type LimitCheck, type LimitCtx } from './derating'
 import { checkFault, checkOk, cited, factsOf, isReport, namesFlaw, netOf, placeOf, saidText, type Claim, type Facts, type FaultKind } from './evidence'
-import { findFresh, findNets, findPrint, FOUND, guidedBlocks, samePrint, type GuidedPoint, type Judged, type JudgedLine, type JudgeVerdict, type LineState } from './guided'
+import { findFresh, findPrint, FOUND, guidedState, MOVED, guidedBlocks, samePrint, type GuidedPoint, type Judged, type JudgedLine, type JudgeVerdict, type LineState } from './guided'
 import { designReview, openPoints, type ReviewFinding } from './review'
 import { par, tools } from './valueRules'
 
@@ -265,7 +265,7 @@ function store(board: Board, plan: Plan, fresh: Map<LineAt, JudgedLine>, by?: st
     const changed = lines.flatMap(x => x.earlier?.length ? [`Berichtigt: ${cut(x.text, 40)} zuerst „${x.earlier.at(-1)!.state}", jetzt „${x.state}".`] : []).slice(0, 4).join(' ')
     const torn = lines.filter(x => x.doubt).map(x => `${DOUBT}: „${cut(x.why, 220)}" (${cut(x.text, 50)}). `).join('')
     const reason = faults.length ? faults.map(faultText).join(' ') : verdict === 'nicht beurteilbar' ? `${torn}${over.length ? `Das „ok" der KI zählt nicht bei ${over.length} ${over.length === 1 ? 'Zeile' : 'Zeilen'}, dort meldet BoardLab ${because(plan, over.map(x => hit.get(`${p.id}|${x.key}`)!), 3)}. ` : ''}${!lines.some(x => x.state === 'unklar') ? '' : `${lines.filter(x => x.state === 'unklar').length} von ${keys.length} Zeilen nicht beurteilt: ${lines.filter(x => x.state === 'unklar').map(x => cut(x.text, 60)).slice(0, 4).join('; ')}`}` : `${lines.length} Zeilen einzeln beurteilt: ${lines.map(x => x.why).join(' ')}`
-    judged.set(p.id, { id: p.id, verdict, reason: cut(`${changed ? `${changed} ` : ''}${reason}`, 1100), source: cut([...new Set((faults.length ? faults : lines).map(x => x.source).filter(Boolean))].join('; ') || 'Schrittweise Prüfung', 280), ...(name ? { by: name } : {}), ...(old?.against && samePrint(old.print, p.print) ? { against: old.against } : old && !old.lines && samePrint(old.print, p.print) && (old.verdict === 'Fehler' || old.verdict === 'Risiko') ? { against: { verdict: old.verdict, reason: old.reason, ...(old.by ? { by: old.by } : {}) } } : {}), date, print: p.print, refs: p.refs, lines, ...(lines.length < keys.length ? { part: true } : {}) })
+    judged.set(p.id, { id: p.id, verdict, reason: cut(`${changed ? `${changed} ` : ''}${reason}`, 1100), source: cut([...new Set((faults.length ? faults : lines).map(x => x.source).filter(Boolean))].join('; ') || 'Schrittweise Prüfung', 280), ...(name ? { by: name } : {}), ...(old?.against?.changed || old && !samePrint(old.print, p.print) && (old.verdict === 'Fehler' || old.verdict === 'Risiko') ? lines.length < keys.length ? { against: old.against?.changed ? old.against : { verdict: old.verdict, reason: old.reason, ...(old.by ? { by: old.by } : {}), changed: true as const } } : {} : old?.against && samePrint(old.print, p.print) ? { against: old.against } : old && !old.lines && samePrint(old.print, p.print) && (old.verdict === 'Fehler' || old.verdict === 'Risiko') ? { against: { verdict: old.verdict, reason: old.reason, ...(old.by ? { by: old.by } : {}) } } : {}), date, print: p.print, refs: p.refs, lines, ...(lines.length < keys.length ? { part: true } : {}) })
   }
   return { ...board, judged: [...judged.values()] }
 }
@@ -275,7 +275,7 @@ function store(board: Board, plan: Plan, fresh: Map<LineAt, JudgedLine>, by?: st
 export interface Finding { place: string; cause: string; effect?: string; proof?: string; state?: 'Fehler' | 'Risiko'; kind?: FaultKind; should?: string; calc?: string }
 export interface FoundReply { board: Board; accepted: { nr: number; place: string; /** von BoardLab eingesetzt */ is?: string; /** warum nichts nachzusehen war */ unproven?: string }[]; rejected: { nr: number; place: string; why: string }[] }
 export function addFindings(board: Board, list: readonly Finding[], o: { model?: string; date?: string } = {}): FoundReply {
-  const plan = reviewPlan(board), x = plan.facts, accepted: FoundReply['accepted'] = [], rejected: FoundReply['rejected'] = [], fresh = new Map<LineAt, JudgedLine>(), had = new Map((board.judged ?? []).map(j => [j.id, j]))
+  const plan = reviewPlan(board), x = plan.facts, accepted: FoundReply['accepted'] = [], rejected: FoundReply['rejected'] = [], fresh = new Map<LineAt, JudgedLine>()
   list.forEach((a, i) => {
     const nr = i + 1, line = (t: string | undefined, n: number) => (t ?? '').replace(/\s+/g, ' ').trim().slice(0, n), cause = line(a.cause, 1200), effect = line(a.effect, 700), source = line(a.proof, 200), should = line(a.should, 160), no = (why: string) => { rejected.push({ nr, place: line(a.place, 60), why }) }
     if (cause.length < 12) return no('cause fehlt: in einem Satz, was falsch ist.')
@@ -283,9 +283,9 @@ export function addFindings(board: Board, list: readonly Finding[], o: { model?:
     const why = effect ? `${cause}${/[.!?]$/.test(cause) ? '' : '.'} Folge: ${effect}` : cause, r = checkFault(x, { kind: a.kind, place: a.place, should, calc: a.calc, why, source }, '', plan.said)
     // Fehlt nur die Form (kind, should), ist nichts widerlegt: Der Fund bleibt als Aussage der KI stehen, mit der Stelle, die es wirklich gibt
     const spot = placeOf(x, a.place); if (r.no && (!r.form || typeof spot === 'string' || /^(Nur eine Stelle|place fehlt)/.test(r.no))) return no(r.no)
-    const place = r.place ?? (spot as { text: string }).text, at = typeof spot === 'string' ? undefined : spot, near = at?.net && !x.c.gnd(at.net) ? x.c.on(at.net).map(q => q.f.ref) : [], refs = [...new Set([...(at?.ref ? [at.ref] : []), ...near.sort(natural)])].slice(0, 40), cites = cited(x, `${why} ${source}`)
+    const place = r.place ?? (spot as { text: string }).text, at = typeof spot === 'string' ? undefined : spot, refs = at?.ref ? [at.ref] : at?.net ? [...new Set(x.c.on(at.net).map(q => q.f.ref))].sort(natural).slice(0, 40) : [], cites = cited(x, `${why} ${source}`)
     const l: JudgedLine = { key: 'F', text: `Fund an ${place}`, state: a.state === 'Fehler' ? 'Fehler' : 'Risiko', why, source, ...(a.kind ? { kind: a.kind } : {}), place, ...(r.is ? { is: r.is } : {}), ...(should ? { should } : {}), ...(r.limit ? { limit: r.limit } : {}), ...(r.calc ? { calc: r.calc } : {}), ...(cites.length ? { cites } : {}) }
-    const id = `${FOUND}${hash([place, a.kind ?? '', should || cause].join('|').toLowerCase())}`, old = had.get(id), print = findPrint(board, refs, findNets(board, refs, place))
+    const key = (p = '', k = '', s = '') => `${p.replace(/ \(.*\)$/, '')}|${k}|${s}`.toLowerCase(), mine = key(place, a.kind, should || why), old = (board.judged ?? []).find(j => j.id.startsWith(FOUND) && j.lines?.[0] && key(j.lines[0].place, j.lines[0].kind, j.lines[0].should || j.lines[0].why) === mine), print = findPrint(board, place, !r.is) ?? '', id = old?.id ?? `${FOUND}${hash(mine)}`
     accepted.push({ nr, place, ...(r.is ? { is: r.is } : { unproven: r.no ?? 'BoardLab kann das nicht nachsehen.' }) })
     // Derselbe Fund noch einmal: Das Ergebnis der Gegenprobe bleibt
     if (old && old.print === print && old.lines?.[0]?.state === l.state) return
@@ -298,6 +298,28 @@ export function emptyReview(p: Progress): string | undefined {
   const real = p.done.filter(l => l.whole ? WHOLE[l.whole.verdict] !== 'unklar' : l.had!.state !== 'unklar' || l.had!.doubt).length, n = p.done.length; if (n < 3 || real >= n * 0.2) return undefined
   return `${real ? 'Fast nichts' : p.finds.length ? 'Zeile für Zeile nichts' : 'Nichts'} beurteilt: Die KI hat ${n - real} von ${n} beantworteten Zeilen mit „unklar" abgetan. Über die Schaltung sagt das nichts aus.${p.finds.length ? '' : ' Dieser Stand enthält nur, was BoardLab selbst gemeldet hat.'}`
 }
+
+/** Einen Fund bewusst zurücknehmen: Stelle oder Kennung (fund.…), dazu der Grund. Er bleibt mit Grund im Bericht, zählt aber nicht mehr */
+export interface Withdrawal { place: string; why: string }
+export function withdrawFindings(board: Board, list: readonly Withdrawal[], o: { model?: string; date?: string } = {}): { board: Board; withdrawn: string[]; rejected: { place: string; why: string }[] } {
+  const withdrawn: string[] = [], rejected: { place: string; why: string }[] = [], bare = (t: string) => t.replace(/ \(.*\)$/, '').trim().toUpperCase(), isOpen = (j: Judged) => j.verdict === 'Fehler' || j.verdict === 'Risiko' || !!j.against?.changed && !!j.part
+  for (const a of list) {
+    const place = a.place.trim(), why = a.why.replace(/\s+/g, ' ').trim().slice(0, 600), no = (t: string) => { rejected.push({ place: place.slice(0, 60), why: t }) }
+    if (why.length < 12) { no('why fehlt: in einem Satz, warum der Fund nicht stimmt oder erledigt ist.'); continue }
+    const st = guidedState(board), gone = new Set(st.gone.map(j => j.id)), all = (board.judged ?? []).filter(isOpen), places = (j: Judged) => [j.id, ...(j.lines ?? []).filter(l => isFault(l.state)).map(l => l.place ?? '')].map(bare), hit = all.filter(j => places(j).includes(bare(place)))
+    const name = (j: Judged) => `${j.id} (${(j.lines ?? []).filter(l => isFault(l.state)).map(l => `${l.place}: ${cut(l.why, 60)}`).join('; ') || cut(j.reason, 60)})`
+    if (!hit.length) { no(`Dort steht kein offener Fund.${all.length ? ` Offen: ${all.slice(0, 12).map(name).join(', ')}${all.length > 12 ? ` und ${all.length - 12} weitere` : ''}.` : ' Es ist keiner offen.'}`); continue }
+    if (hit.length > 1) { no(`Dort stehen ${hit.length} Funde, bitte die Kennung als place nennen: ${hit.map(name).join(', ')}.`); continue }
+    const j = hit[0], by = o.model?.trim() ? o.model.trim().slice(0, 60) : undefined, reason = cut(`Zurückgenommen: ${why} Vorher ${j.verdict}: ${j.reason}`, 1100)
+    // Ein Punkt der Schrittfolge ist nach der Rücknahme nicht „in Ordnung", nur nicht mehr beanstandet. Genannt ist eine Stelle: Die übrigen Funde des Punkts bleiben
+    const lines = (j.lines ?? []).map(l => isFault(l.state) && (bare(place) === bare(j.id) || bare(l.place ?? '') === bare(place)) ? { key: l.key, text: l.text, state: 'unklar' as const, why: `Zurückgenommen: ${why}`, place: l.place, withdrawn: true, earlier: older(l) } : l), left = lines.filter(l => isFault(l.state)), free = j.id.startsWith(FOUND)
+    const { against: _a, ...rest } = j, next: Judged = left.length ? { ...j, lines, verdict: VERDICT(lines), reason: cut(left.map(faultText).join(' '), 1100) } : { ...rest, lines: lines.length ? lines : undefined, verdict: 'nicht beurteilbar', reason, ...(by ? { by } : {}), date: o.date ?? new Date().toISOString(), ...(free ? { print: findPrint(board, lines[0]?.place ?? '', true) ?? j.print } : {}), ...(!free && !lines.length ? { part: undefined } : {}) }
+    board = { ...board, judged: (board.judged ?? []).map(x => x === j ? next : x) }; withdrawn.push(`${place}${gone.has(j.id) ? ' (Stelle war geändert)' : ''}`)
+  }
+  return { board, withdrawn, rejected }
+}
+/** Funde, deren Stelle sich geändert hat: bleiben offen */
+export const openAgain = (board: Board): string[] => guidedState(board).gone.map(j => `${j.id.startsWith(FOUND) ? j.lines?.[0]?.place ?? j.id : j.id} (war ${j.verdict}): ${cut(j.reason, 300)}`)
 
 // ---------------------------------------------------------------- Bericht
 /** Nummern der Meldungen ab Warnung zu einem Teil oder Netz dieser Zeile: Ein „ok" der KI hebt sie nicht auf und zählt dort nicht. Eine knappe Reserve, die BoardLab selbst nicht meldet, gehört nicht dazu */
@@ -333,15 +355,15 @@ const because = (plan: Plan, l: number[][], max: number): string => { const n = 
 /** Der Bericht schreibt BoardLab selbst: Ein kleines Modell erfindet beim Zusammenfassen sonst Neues dazu */
 export function reviewReport(board: Board, extra: { rules?: string[] } = {}): string {
   const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(isReport), all = p.faults.map(l => l.had!), ai = all.filter(l => l.is), loose = all.filter(l => !l.is), out: string[] = [], n = (k: number, one: string, many: string) => `${k} ${k === 1 ? one : many}`
-  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), torn = p.done.filter(l => l.had?.doubt), unsure = [...p.done, ...p.finds].filter(l => l.had?.state === 'unklar'), empty = emptyReview(p), gone = (board.judged ?? []).filter(j => j.id.startsWith(FOUND) && !findFresh(board, j)), said = p.done.filter(l => l.had?.state === 'ok'), against = said.filter(l => reportedAt(plan, l.line)), ok = said.filter(l => !against.includes(l))
+  const by = [...new Set((board.judged ?? []).map(j => j.by).filter(Boolean))].join(', '), torn = p.done.filter(l => l.had?.doubt), unsure = [...p.done, ...p.finds].filter(l => l.had?.state === 'unklar'), empty = emptyReview(p), gone = openAgain(board), taken = (board.judged ?? []).filter(j => j.id.startsWith(FOUND) && j.lines?.length === 1 && !isFault(j.lines[0].state) && j.lines[0].earlier?.length).map(j => foundAt(j, '')), said = p.done.filter(l => l.had?.state === 'ok'), against = said.filter(l => reportedAt(plan, l.line)), ok = said.filter(l => !against.includes(l))
   out.push(`# Prüfbericht ${board.name}`, '', ...(empty ? [`**${empty}**`, ''] : []), `Von BoardLab gemeldet: ${n(own.filter(f => f.severity === 'error').length, 'Fehler', 'Fehler')}, ${n(own.filter(f => f.severity === 'warn').length, 'Warnung', 'Warnungen')}. Von der KI${by ? ` (${by})` : ''} zusätzlich gefunden: ${ai.length}${loose.length ? `, dazu ${n(loose.length, 'nicht prüfbare Aussage', 'nicht prüfbare Aussagen')}` : ''}. ${p.open.length ? `Unvollständig: ${n(p.open.length, 'Zeile', 'Zeilen')} von ${p.total} nicht angesehen.` : `Alle ${p.total} Zeilen beantwortet, davon ${unsure.filter(l => !p.finds.includes(l)).length} nicht beurteilbar.`}`)
   out.push('', `${own.length + ai.length ? `Fehler und Warnungen stehen nur unter „Von BoardLab gemeldet" (${own.length}) und „Von der KI gefunden" (${ai.length}).${ai.length ? ' Bei Funden der KI setzt BoardLab den Ist-Zustand ein; ob daraus ein Mangel folgt, sagt nur die KI.' : ''}` : 'Fehler und Warnungen: keine gefunden.'} Was unter „Nicht geprüft" steht, ist kein Mangel und gehört in keine Fehlerliste.`)
   out.push('', '## Von BoardLab gemeldet'); if (own.length) own.forEach((f, i) => out.push(`${i + 1}. (M${plan.found.indexOf(f) + 1}) ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 420)} (Quelle: ${cut(f.source, 160)})`)); else out.push('Keine Fehler oder Warnungen aus der Entwurfsprüfung.')
   if (extra.rules?.length) out.push('', '## Regeln und Fertigung', ...extra.rules.map(r => `- ${r}`))
   out.push('', '## Von der KI gefunden'); if (ai.length) { out.push('Stelle und Ist-Zustand hat BoardLab aus dem Projekt eingesetzt. Vorgabe und Begründung stammen von der KI, wenn nicht anders vermerkt.'); ai.forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${faultText(l)}${l.twice ? '' : ' (ohne Gegenprobe)'}`)) } else out.push(p.open.length ? 'Bisher nichts.' : 'Nichts, was sich an der Platine festmachen ließ.')
   if (loose.length) out.push('', '## Aussagen der KI, nicht geprüft', 'BoardLab kann sie nicht nachsehen. Vor einer Änderung selbst prüfen.', ...loose.map((l, i) => `${i + 1}. ${l.state}: ${faultText(l)}`))
-  if (gone.length) out.push('', '## Nicht mehr gültige Funde', 'Dort wurde seitdem etwas geändert. Neu prüfen.', ...gone.map(j => `- ${j.reason}`))
-  const fixed = [...p.done, ...p.finds].filter(l => l.had?.earlier?.length); if (fixed.length) out.push('', '## Berichtigte Urteile', 'Es gilt das letzte.', ...fixed.map(l => `- ${where(l)}: ${l.had!.earlier!.map((e, i) => `${i ? '' : 'zuerst '}„${e.state}" (${e.text})`).join(', dann ')}, jetzt „${l.had!.state}" (${isFault(l.had!.state) ? faultText(l.had!) : l.had!.why})`))
+  if (gone.length) out.push('', `## ${MOVED}`, 'Dort wurde seit dem Urteil der KI etwas geändert. Die Funde bleiben offen, bis sie neu beurteilt oder mit Grund zurückgenommen sind.', ...gone.map(t => `- ${t}`))
+  const fixed = [...p.done, ...p.finds.filter(l => isFault(l.had!.state)), ...taken].filter(l => l.had?.earlier?.length); if (fixed.length) out.push('', '## Berichtigte Urteile', 'Es gilt das letzte.', ...fixed.map(l => `- ${where(l)}: ${l.had!.earlier!.map((e, i) => `${i ? '' : 'zuerst '}„${e.state}" (${e.text})`).join(', dann ')}, jetzt „${l.had!.state}" (${isFault(l.had!.state) ? faultText(l.had!) : l.had!.why})`))
   if (torn.length) out.push('', '## Widersprüchliche Urteile', 'Sie zählen als „unklar", nicht als „in Ordnung".', ...torn.map(l => `- ${where(l)}: ${DOUBT}: „${l.had!.why}"`))
   out.push('', '## Nicht geprüft', 'Das ist weder ein Fehler noch „in Ordnung". Es fehlt eine Angabe oder ein Urteil.')
   for (const [k, refs] of plan.gaps.slice(0, 30)) out.push(`- ${k}: ${refs.slice().sort(natural).slice(0, 10).join(', ')}${refs.length > 10 ? ` und ${refs.length - 10} weitere` : ''}`); if (plan.gaps.length > 30) out.push(`- ${plan.gaps.length - 30} weitere Punkte nennt design_review`)
@@ -353,6 +375,7 @@ export function reviewReport(board: Board, extra: { rules?: string[] } = {}): st
 /** Kurzfassung zum wörtlichen Weitergeben: Beim eigenen Zusammenfassen holen kleine Modelle Zurückgewiesenes wieder hervor */
 export function reviewSummary(board: Board): string {
   const plan = reviewPlan(board), p = progress(board, plan), own = plan.found.filter(isReport), all = p.faults.map(l => l.had!), ai = all.filter(l => l.is), loose = all.filter(l => !l.is), unsure = p.done.filter(l => l.had?.state === 'unklar').length, torn = p.done.filter(l => l.had?.doubt), told = p.done.filter(l => l.had?.state === 'ok').length, out: string[] = [], empty = emptyReview(p); if (empty) out.push(empty)
+  const gone = openAgain(board); if (gone.length) out.push(`${MOVED}, bis dahin offen:`, ...gone.slice(0, 12).map(t => `- ${t}`), ...(gone.length > 12 ? [`… und ${gone.length - 12} weitere, siehe Bericht`] : []))
   if (own.length) { out.push('Von BoardLab gemeldet:'); own.slice(0, 12).forEach((f, i) => out.push(`${i + 1}. ${f.severity === 'error' ? 'Fehler' : 'Warnung'}: ${f.title}. ${cut(f.detail ?? '', 220)}`)); if (own.length > 12) out.push(`… und ${own.length - 12} weitere, siehe Bericht`) }
   if (ai.length) { out.push('Von der KI gefunden:'); ai.slice(0, 12).forEach((l, i) => out.push(`${i + 1}. ${l.state}: ${cut(faultText(l), 420)}`)); if (ai.length > 12) out.push(`… und ${ai.length - 12} weitere, siehe Bericht`) }
   if (!own.length && !ai.length) out.push('Kein belegter Fehler und keine belegte Warnung.')

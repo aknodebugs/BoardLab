@@ -87,8 +87,7 @@ import { bringupChecklist } from '../core/bringup/checklist'
 import { guidedReview, type GuidedArgs } from './guided'
 import { newTalk, reviewBoard, type ReviewArgs } from './reviewBoard'
 import { boardText } from './bildtext'
-import { MAX_CHARS } from './fit'
-import { cuts } from './fit'
+import { clip, cuts, few, few as fewText, MAX_CHARS } from './fit'
 import { groupNetlist, pageFit, TEXT_ROOM, textPage } from './seiten'
 import { planNetVolts, setNetVoltages, setNetVoltageTool, type SetNetVoltageArgs, type VoltMap } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
@@ -575,7 +574,7 @@ export class Session {
     if (!demo) this.files.keep(p)
     let more: { name: string; id: string }[] = []
     if (!a.board && /\.(zip|epro2?|epru|eprj[23]?|json)$/i.test(p)) try { more = listBoards(basename(p), new Uint8Array(readFileSync(p))).map(x => ({ name: x.name, id: x.id })) } catch { /* Ordnerprojekt oder nur eine */ }
-    return { ...this.summary(), ...left, ...(b.warnings.length ? { import_notes: b.warnings.slice(0, 12), ...(b.warnings.length > 12 ? { import_notes_total: b.warnings.length, shortened: [{ field: 'import_notes', total: b.warnings.length, returned: 12, next: 'keine weitere Ansicht, die übrigen stehen im Fenster beim Öffnen' }] } : {}) } : {}), ...(more.length > 1 ? { boards_in_file: more.slice(0, 30), hint: 'Die Datei enthält mehrere Platinen – eine andere mit board (Name oder id) öffnen.' } : {}) }
+    return { ...this.summary(), ...left, ...(b.warnings.length ? { import_notes: b.warnings.slice(0, 12), ...(b.warnings.length > 12 ? { import_notes_total: b.warnings.length, shortened: [{ field: 'import_notes', total: b.warnings.length, returned: 12, next: 'keine weitere Ansicht, die übrigen stehen im Fenster beim Öffnen' }] } : {}) } : {}), ...(more.length > 1 ? { boards_in_file: clip(more, 30, 'open_project mit board nennt jede andere beim Namen'), hint: 'Die Datei enthält mehrere Platinen – eine andere mit board (Name oder id) öffnen.' } : {}) }
   }
   /** Zieldatei von save_project bestimmen und prüfen */
   saveTarget(a: { path?: string; overwrite?: boolean }): string {
@@ -685,7 +684,7 @@ export class Session {
     const sum = run ? summarize(run.results) : undefined
     // was sich mit einem Aufruf erledigt, auch wenn der Befund unter den ersten fehlt
     const onPads = drc.violations.filter(v => v.kind === 'silk' && v.refs?.length).length, few = fiducialNeed(b).filter(n => n.fine && n.have < 3)
-    const helps = [...(onPads ? ['tidy_silk: Bestückungsdruck liegt auf Pads oder zu nah daran'] : []), ...(few.length ? [`add_fiducials: feines Raster (${few.flatMap(n => n.fineRefs).slice(0, 5).join(', ')}) ohne genug Passermarken; vorher den Nutzer fragen, ob bestückt wird und der Fertiger keinen Rand mit Marken ansetzt`] : [])]
+    const helps = [...(onPads ? ['tidy_silk: Bestückungsdruck liegt auf Pads oder zu nah daran'] : []), ...(few.length ? [`add_fiducials: feines Raster (${fewText(few.flatMap(n => n.fineRefs), 5)}) ohne genug Passermarken; vorher den Nutzer fragen, ob bestückt wird und der Fertiger keinen Rand mit Marken ansetzt`] : [])]
     const rel = this.release(), verdict = rel.verdict, notes = drc.warnings + warns.length + dfm.warnings.length + (sum?.fail ?? 0)
     return {
       verdict, summary: rel.text, ...(rel.blockers.length ? { blockers: rel.blockers.map(g => `${g.title}: ${g.detail}`) } : {}), ...(rel.todo.length ? { open_points: rel.todo } : {}),
@@ -693,7 +692,7 @@ export class Session {
       // dieselben Zahlen wie die Regelprüfung, sonst widersprechen sich zwei Zeilen derselben Antwort
       layout: { open_connections: hard('open'), shorts: hard('short'), clearance: hard('clearance') },
       drc: { errors: drc.errors, warnings: drc.warnings, summary: drcSummary(drc), first_errors: top.map(v => ({ kind: v.kind, text: v.text, at: { x: r2(v.at.x), y: r2(v.at.y) } })) },
-      schematic: !nl.parts.length ? { parts: 0, status: 'nicht geprüft – zu dieser Platine gehört kein Schaltplan' } : { parts: nl.parts.length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level !== 'error').length, first: nl.issues.slice(0, lim).map(i => i.text) },
+      schematic: !nl.parts.length ? { parts: 0, status: 'nicht geprüft – zu dieser Platine gehört kein Schaltplan' } : { parts: nl.parts.length, errors: nl.issues.filter(i => i.level === 'error').length, warnings: nl.issues.filter(i => i.level !== 'error').length, first: k.take('schematic.first', nl.issues, lim, 'run_checks mit größerem limit (höchstens 50)').map(i => i.text) },
       review: { errors: errs.length, warnings: warns.length, first: k.take('review.first', [...errs, ...warns], lim, 'design_review').map(f => f.title) },
       // Fertigung und Bestückung: was schon in der Regelprüfung steht, fehlt hier; nicht Geprüftes steht ausdrücklich da
       manufacturing: {
@@ -910,7 +909,7 @@ export class Session {
   reviewBoard(a: ReviewArgs) {
     const b = this.need(), r = reviewBoard(b, a, this.reviewTalk, () => {
       const d = runDrc(b), l = drcSummary(d).filter(x => x.errors), hot = stressTest(b).probes.filter(p => p.state === 'hält nicht')
-      return [l.length ? `Regelprüfung gegen ${d.fab.name}: ${l.map(x => `${x.label} ${x.errors}`).join(', ')} (Fehler, Einzelheiten mit run_drc)` : `Regelprüfung gegen ${d.fab.name}: keine Fehler`, d.openNets ? `${d.airwires.length} offene Verbindungen in ${d.openNets} Netzen` : 'Keine offene Verbindung', ...hot.slice(0, 10).map(p => `Belastungsprobe hält nicht: ${p.title}. ${p.how}`)]
+      return [l.length ? `Regelprüfung gegen ${d.fab.name}: ${l.map(x => `${x.label} ${x.errors}`).join(', ')} (Fehler, Einzelheiten mit run_drc)` : `Regelprüfung gegen ${d.fab.name}: keine Fehler`, d.openNets ? `${d.airwires.length} offene Verbindungen in ${d.openNets} Netzen` : 'Keine offene Verbindung', ...hot.slice(0, 10).map(p => `Belastungsprobe hält nicht: ${p.title}. ${p.how}`), ...(hot.length > 10 ? [`${hot.length - 10} weitere Belastungsproben halten nicht, alle mit stress_test`] : [])]
     })
     if (r.board) this.board = r.board
     return r.out
@@ -1110,7 +1109,7 @@ export class Session {
   /** Neu gesetztes Kupfer neben der Platine sofort nennen: meist stimmen die Koordinaten nicht */
   private strays(had: { tracks: number; vias: number }): { problems?: string[] } {
     const b = this.need(), l = strayCopper(b, had), bb = b.bbox, n = (v: number) => String(r2(v)).replace('.', ',')
-    return l.length ? { problems: [...l.slice(0, 5).map(x => x.what), `Die Platine reicht von ${n(bb.minX)}/${n(bb.minY)} bis ${n(bb.maxX)}/${n(bb.maxY)} mm.`] } : {}
+    return l.length ? { problems: [...l.slice(0, 5).map(x => x.what), ...(l.length > 5 ? [`und ${l.length - 5} weitere`] : []), `Die Platine reicht von ${n(bb.minX)}/${n(bb.minY)} bis ${n(bb.maxX)}/${n(bb.maxY)} mm.`] } : {}
   }
   addVia(a: { net: string; x: number; y: number; diameter?: number; drill?: number }) {
     const { via } = this.routing(this.need()), drill = a.drill ?? Math.min(via.drill, a.diameter ?? Infinity), d = a.diameter ?? Math.max(via.d, r2(drill + via.d - via.drill))
@@ -1516,7 +1515,7 @@ export class Session {
     // geprüft werden die Pads – der Ursprung eines Steckers liegt oft jenseits der Kante; Teile ohne Pads brauchen keine Bahn
     const off = (p: Vec2) => p.x < b.bbox.minX || p.x > b.bbox.maxX || p.y < b.bbox.minY || p.y > b.bbox.maxY
     const outside = b.footprints.filter(f => f.ref && f.pads.some(p => p.net > 0) && f.pads.every(p => p.net <= 0 || off(p.at))).map(f => f.ref)
-    if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${outside.slice(0, 20).join(', ')}. Erst mit place_parts setzen, dann verlegen.`)
+    if (outside.length) throw new Error(`Diese Bauteile liegen noch neben der Platine: ${few(outside, 20)}. Erst mit place_parts setzen, dann verlegen.`)
     const before = checkLayout(b).airwires.length
     const t0 = Date.now()
     const r = routeAll(b, {
@@ -1949,7 +1948,7 @@ export class Session {
     const built = buildFromPlan(this.sch(), plan, defs)
     this.setSch(built.sch)
     const errors = built.issues.filter(i => i.level === 'error')
-    if (errors.length) throw new Error('Schaltplan fehlerhaft: ' + errors.slice(0, 5).map(i => i.text).join(' | '))
+    if (errors.length) throw new Error('Schaltplan fehlerhaft: ' + few(errors.map(i => i.text), 5, ' | '))
     const sync = this.syncToBoard()
     if (sync.missing_footprint.length) throw new Error('Footprints fehlen in der Bibliothek: ' + sync.missing_footprint.map(m => `${m.ref} (${m.footprint})`).join(', '))
     // Spannungen des Plans, die nicht im Netznamen stehen (VIN = 24 V): Prüfungen, Checkliste und Simulation rechnen damit
@@ -2015,7 +2014,7 @@ export class Session {
     const tail = Math.max(3000, 4 * (Date.now() - t2))
     if (!list[0].clean && wish.w && wish.h) {
       const min = this.rest() > 15_000 ? smallestFor(this.need(), sized, wish.w, wish.h) : null
-      tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${list[0].outside.slice(0, 8).join(', ')})` : list[0].overlaps?.length ? ` (${list[0].overlaps.slice(0, 8).join(', ')})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
+      tight = `Auf ${String(wish.w).replace('.', ',')} × ${String(wish.h).replace('.', ',')} mm passen die Bauteile einseitig nicht ohne Überdeckung${list[0].outside.length ? ` (über der Kante: ${few(list[0].outside, 8)})` : list[0].overlaps?.length ? ` (${few(list[0].overlaps, 8)})` : ''}.${min ? ` Gebraucht werden etwa ${String(min.w).replace('.', ',')} × ${String(min.h).replace('.', ',')} mm.` : ''} Den Nutzer fragen: größere Platine oder weniger Funktionen – so nicht fertigen.`
     }
     // 4 Lagen: GND innen, Signale außen – jede Signallage hat eine Bezugsfläche direkt daneben (EMV); freier Platz außen wird
     // ebenfalls mit Masse gefüllt und beim Verlegen vernäht
@@ -2196,7 +2195,7 @@ export class Session {
     return {
       width: r2(r.w), height: r2(r.h), groups: r.groups.length, edges: r.groups.filter(g => g.edge).map(g => `${g.refs[0]}: ${g.edge}`), outside: r.outside,
       ...(r.clean ? {} : { warning: 'Die Bauteile passen auf diese Platine nicht ohne Überdeckung'
-        + (r.overlaps?.length ? ` (${r.overlaps.slice(0, 8).join(', ')})` : '') + ' – größere Platine (fit: true oder set_outline) oder kleineres gap wählen.' }),
+        + (r.overlaps?.length ? ` (${few(r.overlaps, 8)})` : '') + ' – größere Platine (fit: true oder set_outline) oder kleineres gap wählen.' }),
       ...(r.stage ? { power: this.powerInfo(r.stage, r.groups.find(g => g.id === r.stage!.input)?.edge, true) } : {}),
       ...(a.keep_routes ? {} : { note: 'Vorhandene Leiterbahnen wurden entfernt – danach route_all.' })
     }
@@ -2305,11 +2304,11 @@ export class Session {
     // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Das Urteil steht als Erstes in der Antwort
     const rel = this.release(a.qty), stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')
     return {
-      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${[...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...stop.map(i => i.title), ...rel.todo])].slice(0, 8).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(replaced.length ? { replaced: `Ersetzt wurden vorhandene Dateien, die nicht aus dieser Sitzung stammen: ${replaced.join(', ')}. Dem Nutzer sagen.` } : {}), ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
+      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${few([...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...stop.map(i => i.title), ...rel.todo])], 8, '; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(replaced.length ? { replaced: `Ersetzt wurden vorhandene Dateien, die nicht aus dieser Sitzung stammen: ${replaced.join(', ')}. Dem Nutzer sagen.` } : {}), ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
       ...(pkg.refilled ? { refilled: 'Die Füllung der Kupferflächen war veraltet oder fehlte. Die Dateien und das gespeicherte Projekt enthalten die neue, die hier offene Platine noch die alte.' } : {}),
       ...(pkg.silk ? { silk: silkNote(pkg.silk) } : {}),
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
-      order: { level: pkg.order.level, items: [...stop, ...rest].slice(0, 8).map(i => `${i.title}: ${i.detail}`) },
+      order: { level: pkg.order.level, items: clip([...stop, ...rest].map(i => `${i.title}: ${i.detail}`), 20, 'release_check nennt alle') },
       ...(b.waivers?.length ? { accepted_warnings: b.waivers.length } : {}),
       price_usd: { boards: pkg.price.board.usd, assembly: pkg.price.assembly?.usd ?? null, qty: pkg.price.qty }
     }

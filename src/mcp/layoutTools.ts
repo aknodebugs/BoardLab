@@ -25,7 +25,7 @@ import { calibSettings, powerAssumptions } from '../core/thermal/partPower'
 import { withCalib } from '../core/thermal/measure'
 import { isGround } from '../core/netNames'
 import { boardPowers } from './checks3'
-import { cuts } from './fit'
+import { cuts, clip, few } from './fit'
 import { applyPlugs, treeReport } from '../core/current/plugAsk'
 import { powerTree } from '../core/current/tree'
 import { treeAmps, treeTerms } from '../core/current/treeUse'
@@ -44,7 +44,7 @@ export interface TextArgs { items?: { text: string; x: number; y: number; size?:
 export function addTextTool(s: Session, a: TextArgs) {
   let b = s.need(); const low: string[] = [], over: string[] = [], near: string[] = [], lost: string[] = [], gone = (a.remove ?? []).map(t => t.trim())
   const had = b.texts.length, silk = (t: Board['texts'][number]) => /\.Silk/i.test(t.layer) && gone.includes(t.text.trim())
-  if (gone.length) { const none = gone.filter(t => !b.texts.some(x => silk(x) && x.text.trim() === t)); if (none.length) throw new Error(`Diesen Text gibt es nicht: ${none.join(', ')}. Vorhanden: ${[...new Set(b.texts.map(t => t.text))].slice(0, 30).join(', ') || 'keiner'}.`); b = { ...b, texts: b.texts.filter(t => !silk(t)), edited: true } }
+  if (gone.length) { const none = gone.filter(t => !b.texts.some(x => silk(x) && x.text.trim() === t)); if (none.length) throw new Error(`Diesen Text gibt es nicht: ${none.join(', ')}. Vorhanden: ${few([...new Set(b.texts.map(t => t.text))], 30) || 'keiner'}.`); b = { ...b, texts: b.texts.filter(t => !silk(t)), edited: true } }
   if (!a.items?.length && !gone.length) throw new Error('items oder remove angeben.')
   const removed = had - b.texts.length
   a.items?.forEach((t, i) => {
@@ -58,7 +58,7 @@ export function addTextTool(s: Session, a: TextArgs) {
     // auch auf den Bezeichnern und Werten der Bauteile
     const clash = [...b.texts, ...b.footprints.flatMap(f => f.texts)].find(o => { if (o.layer !== layer || !o.text.trim()) return false; const q = boxOf(o); return q.x0 < own.x1 && q.x1 > own.x0 && q.y0 < own.y1 && q.y1 > own.y0 }); if (clash) near.push(`„${t.text}" und „${clash.text}"`)
     const hit = b.footprints.flatMap(f => f.pads.filter(p => p.type !== 'smd' || (f.side === side)).filter(p => { const o = padOutline(p), xs = o.map(v => v.x), ys = o.map(v => v.y); return Math.min(...xs) < cx + W && Math.max(...xs) > cx - W && Math.min(...ys) < cy + H && Math.max(...ys) > cy - H }).map(p => `${f.ref}.${p.num}`))
-    if (hit.length) over.push(`„${t.text}" liegt auf ${hit.slice(0, 4).join(', ')}`)
+    if (hit.length) over.push(`„${t.text}" liegt auf ${few(hit, 4)}`)
     b = addText(b, item)
   })
   if (over.length) throw new Error(`Nichts gesetzt: ${over.join('; ')}. Der Fertiger schneidet Druck auf Pads weg, den Text daneben setzen.`)
@@ -89,7 +89,7 @@ export function finishCopper(s: Session, a: FinishArgs) {
   if (cut.length) return { changed: false, opened: cut, note: 'Nicht übernommen, diese Netze wären danach nicht mehr ganz verbunden.', tried: out }
   // Verstößt das Ergebnis gegen die Regeln, bleibt die Platine, wie sie war: Abstände, dazu Bohrungen, Ränder, Sperrflächen und was die Regelprüfung sonst kennt
   if (b !== b0 && !fresh.length) { const was = drcErrors(b0); for (const [k, n] of drcErrors(b)) if (n > (was.get(k) ?? 0)) fresh.push(k) }
-  if (fresh.length) return { changed: false, problems: fresh.slice(0, 10), note: 'Nicht übernommen, es entstünden neue Fehler in der Regelprüfung.', tried: out }
+  if (fresh.length) return { changed: false, problems: clip(fresh, 10, 'zuerst diese beheben'), note: 'Nicht übernommen, es entstünden neue Fehler in der Regelprüfung.', tried: out }
   if (b !== b0 && !a.dry_run) s.commit(b)
   return { changed: b !== b0 && !a.dry_run, ...(a.dry_run ? { dry_run: true } : {}), ...out }
 }
@@ -195,11 +195,11 @@ export function powerThermal(s: Session, a: PowerArgs) {
   return {
     ...report, ambient_c: ambient, steady_state: cut.length ? null : valid, ...(valid ? {} : { warning: [...(cut.length ? [`${cut.join(', ')}: Quelle und Last nicht verbunden. Der Strom fehlt in der Rechnung, deshalb keine Temperaturen. Erst verlegen oder Flächen füllen.`] : []), ...(stable ? [] : [...c.warnings, 'Die Temperaturen sind unbrauchbar.'])].join(' ') }), ...(b.thermalMeasure?.calib ? { calibrated: true } : {}),
     nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), ...(least.has(q.net) ? { at_least: 'Mindestwert, nicht alle Lasten bekannt' } : {}), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
-      ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { ...(n => n && { tightest: { a_per_mm2: r(n.j, 1), layer: n.layer, at: at(n), ...tellTight(note(n), busBars(b, b.nets.indexOf(n.net), n.amps)[0]?.ref, seen.copper.map(note)) } })(seen.copper.find(x => x.net === q.net)), ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })) }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
+      ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { ...(n => n && { tightest: { a_per_mm2: r(n.j, 1), layer: n.layer, at: at(n), ...tellTight(note(n), busBars(b, b.nets.indexOf(n.net), n.amps)[0]?.ref, seen.copper.map(note)) } })(seen.copper.find(x => x.net === q.net)), ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: clip(q.vias.slice().sort((x, y) => y.amps - x.amps).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })), 5, 'gezeigt sind die am stärksten belasteten') }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
     ...(names.length > part.size ? { nets_page: { total: names.length, offset: from, returned: part.size, ...(end < names.length ? { next_offset: end, next: `Das sind ${part.size} von ${names.length} Netzen, die größten Ströme zuerst. Nicht gerechnet: ${names.slice(0, from).concat(names.slice(end)).map(n => s.netName(s.net(n))).join(', ')}. Weiter mit denselben Angaben und offset ${end}. Temperaturen enthalten nur die Stromwärme der gerechneten Netze.` } : {}) } } : {}),
     ...(c.errors.length ? { not_calculated: c.errors.map(x => `${x.net}: ${x.message}`) } : {}),
     ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),
-      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.lo !== undefined && p.basis.hi !== undefined ? { at_least_c: r(p.basis.lo, 0) } : {}), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), ...guessed(p), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax || lost.includes(p.ref) && a.powers?.[p.ref] === undefined ? 'unsicher' : 'ok' })), ...(t.parts.length > 15 ? { shortened: [{ field: 'parts', total: t.parts.length, returned: 15, next: 'gezeigt sind die heißesten im Verhältnis zu ihrer Grenze; einzelne mit powers' }] } : {}) } : {}),
+      parts: clip(t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.lo !== undefined && p.basis.hi !== undefined ? { at_least_c: r(p.basis.lo, 0) } : {}), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), ...guessed(p), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax || lost.includes(p.ref) && a.powers?.[p.ref] === undefined ? 'unsicher' : 'ok' })), 15, 'gezeigt sind die heißesten im Verhältnis zu ihrer Grenze; einzelne mit powers') } : {}),
     ...(noReturn ? { return_missing: 'Die Rückleitung über Masse ist nicht gerechnet. Auch sie erwärmt sich und hat einen Spannungsabfall: das Massenetz in nets dazunehmen.' } : {}),
     assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(small ? { rough_small_parts: small } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.' + (tree ? ' Ströme aus connectors sind hergeleitet, Wirkungsgrade sind Richtwerte.' : '')
   }

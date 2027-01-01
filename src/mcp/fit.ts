@@ -7,6 +7,17 @@ export function cuts() {
   const notes: CutNote[] = []
   return { take<T>(field: string, l: readonly T[], n: number, next: string): T[] { if (l.length > n) notes.push({ field, total: l.length, returned: n, next }); return l.slice(0, n) }, out: (): { shortened?: CutNote[] } => notes.length ? { shortened: notes } : {} }
 }
+const CUT = new WeakMap<object, { total: number; next: string }>()
+/** Liste kürzen, ohne es zu verschweigen: fit() findet sie in der Antwort wieder und trägt sie mit ihrem Platz in shortened ein. Zuletzt anwenden, ein map danach verliert die Angabe */
+export function clip<T>(l: readonly T[], n: number, next: string): T[] { const out = l.slice(0, n); if (l.length > n) CUT.set(out, { total: l.length, next }); return out }
+/** Aufzählung im Satz: „R1, R2 und 7 weitere" */
+export const few = (l: readonly string[], n: number, sep = ', '): string => l.slice(0, n).join(sep) + (l.length > n ? `${sep === ', ' ? '' : sep.trim()} und ${l.length - n} weitere` : '')
+function clipped(v: unknown, path = '', out: CutNote[] = []): CutNote[] {
+  if (!v || typeof v !== 'object') return out
+  const c = CUT.get(v); if (c) out.push({ field: path, total: c.total, returned: (v as unknown[]).length, next: c.next })
+  for (const [k, x] of Object.entries(v)) clipped(x, Array.isArray(v) ? `${path}[${k}]` : path ? `${path}.${k}` : k, out)
+  return out
+}
 /** Zeichen je Antwort: Claude Code lagert Text über 50 000 Zeichen in eine Datei aus, dichtes JSON hat rund 2,5 Zeichen je Token */
 export const MAX_CHARS = 48_000
 
@@ -30,6 +41,8 @@ function spots(v: unknown, path: string, out: Spot[], set: (x: unknown) => void)
 const NEXT = 'Gezielt nachfragen: ref, name, net, kind, limit oder offset, soweit das Werkzeug sie kennt.'
 /** Ergebnis als JSON-Text, höchstens max Zeichen */
 export function fit(out: unknown, max = MAX_CHARS): string {
+  const notes = clipped(out)
+  if (notes.length) { const o = (Array.isArray(out) ? { total: CUT.get(out)?.total ?? out.length, items: out } : out) as Record<string, unknown>, had = Array.isArray(o.shortened) ? o.shortened as CutNote[] : []; out = { ...o, shortened: [...had, ...notes.slice(0, 12)], ...(notes.length > 12 ? { shortened_more: notes.length - 12 } : {}) } }
   const full = JSON.stringify(out ?? {})
   if (full.length <= max) return full
   let root = JSON.parse(full) as Record<string, unknown>
