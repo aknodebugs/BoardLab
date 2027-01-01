@@ -22,6 +22,7 @@
 //   MOSFET              P = I² · Rds(on) bei 125 °C · D, bei PWM dazu ½ · U · I · (tr + tf) · f
 //   Diode               P = Uf(I) · I; am Schaltregler mit Leitanteil 1 − D, im Brückengleichrichter zweimal Uf
 //   Spule               P = I² · DCR
+import { kindPrefix } from '../model'
 import { farAmps, indicator, smallDiode } from '../current/loadPath'
 import { isConnector } from '../design/place'
 import { isBar } from '../current/viaShare'
@@ -176,7 +177,7 @@ const BRIDGE = /\bMB\d+[SMF]\b|\bDB1[05]\d|\bABS\d|KBP|KBU|KBL|GBU|GBJ|bridge|br
 const CHARGER = /TP405[46]|MCP7383|LTC4054|BQ2404|charger|lader/i
 const CONNECTOR_KINDS = new Set(['header', 'socket', 'usb', 'connector', 'terminal', 'jack', 'rj45', 'xt', 'battery'])
 const CONNECTOR_REF = /^(J|P|X|CN|CON|USB)\d/i
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const de = (v: number, d = 2) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
 const fmtA = (a: number) => a < 1 ? `${de(a * 1000, 1)} mA` : `${de(a, 2)} A`
 const fmtW = (w: number) => w < 1 ? `${de(w * 1000, 1)} mW` : `${de(w, 2)} W`

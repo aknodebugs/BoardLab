@@ -178,10 +178,10 @@ export function rekey(from: Board, to: Board, name: (t: string) => string): Boar
   }
   return { ...to, judged: to.judged.map(j => { const k = keys.get(j.id); return !j.lines || !k ? j : { ...j, lines: j.lines.map(l => k.has(l.key) ? { ...l, key: k.get(l.key)! } : l) } }) }
 }
-export interface Progress { /** frei abgegebene Funde, die noch gelten */ finds: LineAt[]; total: number; open: LineAt[]; /** Funde, die noch einmal angesehen werden */ again: LineAt[]; faults: LineAt[]; done: LineAt[] }
+export interface Progress { /** frei abgegebene Funde, die noch gelten */ finds: LineAt[]; total: number; open: LineAt[]; /** Funde, die noch einmal angesehen werden */ again: LineAt[]; /** Gegenprobe vorgelegt, aber nicht brauchbar beantwortet: zählt nicht als geprüft */ stuck: LineAt[]; faults: LineAt[]; done: LineAt[] }
 export function progress(board: Board, plan = reviewPlan(board)): Progress {
   const all = linesOf(board, plan).filter(l => !l.line.gap), done = all.filter(l => l.had || l.whole), finds = findLines(board, plan), both = [...finds, ...done]
-  return { finds, total: all.length, done, open: all.filter(l => !l.had && !l.whole), again: both.filter(l => l.had && isFault(l.had.state) && !l.had.twice && !l.had.unanswered), faults: both.filter(l => l.had && isFault(l.had.state)) }
+  return { finds, total: all.length, done, open: all.filter(l => !l.had && !l.whole), again: both.filter(l => l.had && isFault(l.had.state) && !l.had.twice && !l.had.unanswered), stuck: both.filter(l => l.had && isFault(l.had.state) && !l.had.twice && l.had.unanswered), faults: both.filter(l => l.had && isFault(l.had.state)) }
 }
 
 // ---------------------------------------------------------------- Antworten
@@ -194,7 +194,7 @@ export const CHECK_STEP = 'G'
 /** „unklar", nur weil niemand verglichen hat: Der Vergleich ist gerade die Aufgabe */
 export const LAZY = /nicht (?:\S+ ){0,4}(?:verglichen|geprüft|überprüft|nachgeschlagen|abgeglichen|verifiziert|bestätigt)|(?:Daten|Datenblatt|Angaben?|Informationen?)(?: \S+)? fehl(?:en|t)|keine Daten|unbekannt|keine (?:BoardLab-)?Regel|Regelcheck|keine Prüfung/i
 export function answer(board: Board, stepId: string, answers: readonly LineAnswer[], o: { model?: string; tries: Map<string, number>; date?: string; /** LAZY einmal zurückweisen */ press?: boolean }): Reply {
-  const plan = reviewPlan(board), again = stepId.trim().toUpperCase().startsWith(CHECK_STEP), lines = again ? checkLines(board, plan) : linesOf(board, plan).filter(l => l.step.id === stepId.trim() && !l.line.gap)
+  const plan = reviewPlan(board), again = stepId.trim().toUpperCase().startsWith(CHECK_STEP), lines = again ? (l => l.length ? l : checkLines(board, plan, true))(checkLines(board, plan)) : linesOf(board, plan).filter(l => l.step.id === stepId.trim() && !l.line.gap)
   if (!lines.length) throw new Error(`Den Schritt ${stepId} gibt es nicht oder die Platine hat sich geändert. review_board ohne Angaben nennt den aktuellen Schritt.`)
   const accepted: string[] = [], rejected: Reply['rejected'] = [], fresh = new Map<LineAt, JudgedLine>(), seenLines = new Set<string>()
   const stepSeen = (s: Step) => [s.info.join('\n'), ...s.lines.flatMap(l => [l.text, ...l.calc]), ...s.messages.map(m => `${m.id} ${m.text}`)].join('\n')
@@ -263,8 +263,9 @@ const WHOLE: Record<JudgeVerdict, LineState> = { 'in Ordnung': 'ok', Fehler: 'Fe
 const wholeLine = (l: LineAt): JudgedLine => ({ key: l.line.key, text: l.line.text, state: WHOLE[l.whole!.verdict], why: `ganzer Punkt: ${l.whole!.reason}` })
 const older = (l: JudgedLine): NonNullable<JudgedLine['earlier']> => [...(l.earlier ?? []), { state: l.state, text: cut(isFault(l.state) && l.place ? faultText(l) : l.why, 2000) }].slice(-5)
 /** Funde für die Gegenprobe, höchstens vier auf einmal. Die Nummer ist die Stelle in der ganzen Platine und bleibt gleich, wenn ein Fund erledigt ist */
-export function checkLines(board: Board, plan = reviewPlan(board)): LineAt[] {
-  const at = new Map(plan.steps.flatMap(s => s.lines).map((l, i) => [l, `Z${i + 1}`])); return progress(board, plan).again.slice(0, 4).map(l => ({ ...l, z: at.get(l.line) ?? l.z }))
+/** stuck: Gegenproben, die schon einmal vorgelegt und nicht brauchbar beantwortet wurden */
+export function checkLines(board: Board, plan = reviewPlan(board), stuck = false): LineAt[] {
+  const at = new Map(plan.steps.flatMap(s => s.lines).map((l, i) => [l, `Z${i + 1}`])), p = progress(board, plan); return (stuck ? p.stuck : p.again).slice(0, 4).map(l => ({ ...l, z: at.get(l.line) ?? l.z }))
 }
 /** Wo die Stelle eines Funds wirklich liegt: Kleine Modelle halten einen Widerstand gern für einen anderen */
 export function placeFacts(plan: Plan, l: JudgedLine): string[] {

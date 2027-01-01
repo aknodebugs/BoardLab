@@ -4,6 +4,7 @@
 // „schaltet" ist die Ausnahme und braucht einen Beleg: bekannter Gate-Treiber, Ausgang eines Controllers oder Logikbausteins direkt oder über einen kleinen
 // Widerstand, Taster, fester Pegel, der ihn sicher öffnet, oder Drossel mit Freilauf am Transistor. Jeder Zweifel geht vor: ein Rückweg von der Lastseite zum
 // Gate oder zur Vorstufe, ein nennenswertes R · C davor, ein Baustein, den nur der Pinname zum Treiber macht. Dann ist der Zustand offen, mit Frage.
+import { kindPrefix } from '../model'
 import type { Footprint } from '../model'
 import { icDraw } from '../parts/icDraw'
 import { faradOf, ohmOf } from '../parts/resolve'
@@ -17,7 +18,7 @@ export interface GateCtx {
   on(n: number): Footprint[]; nets(f: Footprint): number[]; roles(f: Footprint): Map<string, string>; text(f: Footprint): string; name(n: number): string
   volts(n: number): number | undefined; gnd(n: number): boolean; cls(f: Footprint): string | undefined; channel(f: Footprint): 'N' | 'P' | undefined
 }
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const CTRL = /^(G|GATE|B|BASE)\d?$/, SRC = /^(S|SOURCE|E|EMITTER)\d?$/, DRN = /^(D|DRAIN|C|COLLECTOR)\d?$/
 const REFERENCE = /TLV?A?43[12]|LMV43[12]|[AK]A?431|AP431|AZ431|LM[123]?[23]36(?!\d)|LM4040|LM385/
 const OPTO = /PC8[1-4]\d|EL8[1-4]7|EL357|LTV-?\d{3}|TLP\d{3}|4N[23]\d|CNY17|6N13\d|MOC\d|VO\d{4}|HCPL|ACPL|FOD\d/

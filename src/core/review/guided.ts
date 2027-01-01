@@ -4,7 +4,7 @@
 // betroffenen Teile: Ändert sich daran etwas, ist die Frage wieder offen.
 import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad } from '../model'
-import { isPin } from '../model'
+import { isPin, oneNet } from '../model'
 import { LCSC_KEY, lcscOf, MPN_KEY, mpnOf } from '../export/jlc'
 import { checkOrderedPart } from '../export/orderedPart'
 import { catalogNote } from '../parts/catalog'
@@ -87,9 +87,10 @@ const r2 = (v: number) => String(Math.round(v * 100) / 100).replace('.', ',')
 const natural = (a: string, b: string) => a.localeCompare(b, undefined, { numeric: true })
 export const short = (l: string[], n = LINES) => l.length > n ? [...l.slice(0, n), `… ${l.length - n} weitere Zeilen gekürzt`] : l
 
+const partLine = (f: Footprint, members: Map<number, string>) => [f.ref, f.value, mpnOf(f.props), lcscOf(f.props), f.lib.split(':').pop(), f.dnp ? 'x' : '', ...f.pads.filter(isPin).map(p => `${p.num}=${members.get(p.net) ?? ''}`)].join('|')
 /** Fingerabdruck der Teile: Wert, Typ, Gehäuse, Bestückung und wer an denselben Netzen hängt. Netznamen zählen nicht, EasyEDA vergibt sie neu. */
 function partPrint(b: Board, refs: string[], members: Map<number, string>): string {
-  return refs.slice().sort(natural).map(r => { const f = b.footprints.find(q => q.ref === r); return f ? [r, f.value, mpnOf(f.props), lcscOf(f.props), f.lib.split(':').pop(), f.dnp ? 'x' : '', ...f.pads.filter(isPin).map(p => `${p.num}=${members.get(p.net) ?? ''}`)].join('|') : r }).join('\n')
+  return refs.slice().sort(natural).map(r => { return b.footprints.filter(q => q.ref === r).map(f => partLine(f, members)).join('\n') || r }).join('\n')
 }
 /** Fingerabdruck der Lage: Bauteile und Kupfer dieser Netze */
 function layoutPrint(b: Board, refs: string[], nets: number[], members: Map<number, string>): string {
@@ -109,11 +110,12 @@ const memo = new BoardMemo<GuidedBlock[]>()
 /** Alle Funktionsblöcke der Platine mit ihren Fragen */
 export function guidedBlocks(board: Board): GuidedBlock[] {
   const had = memo.get(board); if (had) return had
-  const c: LimitCtx = limitCtx(board), { text, role, isR, isC, at: every, names } = tools(c), at = (n: number) => every(n).filter(f => !idle(f)), found = designReview(board), out: GuidedBlock[] = []
+  const c: LimitCtx = limitCtx(board), { text, role, isR, isC, at: every, names } = tools(c), at = (n: number) => every(n).filter(f => !inert(f, c.gnd)), found = designReview(board), out: GuidedBlock[] = []
   const members = new Map<number, string>(); for (const f of board.footprints) for (const p of f.pads) if (p.net && isPin(p)) members.set(p.net, (members.get(p.net) ?? '') + `${f.ref}.${p.num},`)
   const before = new Map([...members].map(([n, t]) => [n, hash(t.split(',').sort().join())]))
   // Masse und Versorgungen zählen mit ihrem Namen: Sonst machte ein Teil irgendwo an Masse jedes Urteil der Platine ungültig. Was dort hängt, steht in eigenen Fragen. Prüfpunkte ändern elektrisch nichts
-  for (const [n] of members) { const l = c.on(n).filter(q => !idle(q.f)), name = board.nets[n] ?? ''; members.set(n, (c.gnd(n) || new Set(l.map(q => q.f)).size > PEERS) && !/\$\d*N\d+/.test(name) ? `=${name}` : hash(l.map(q => `${q.f.ref}.${q.pad.num}`).sort().join())) }
+  const on = new Map<number, { f: Footprint; id: string }[]>(); for (const f of board.footprints) if (!f.dnp && !inert(f, c.gnd)) for (const p of f.pads) if (p.net && isPin(p)) (on.get(p.net) ?? on.set(p.net, []).get(p.net)!).push({ f, id: `${f.ref || `?${f.value}`}.${p.num}` })
+  for (const [n] of members) { const l = on.get(n) ?? [], name = board.nets[n] ?? ''; members.set(n, (c.gnd(n) || new Set(l.map(q => q.f)).size > PEERS) && !/\$\d*N\d+/.test(name) ? `=${name}` : hash(l.map(q => q.id).sort().join())) }
   const vt = (n: number) => { const v = c.volts.get(n); return !v ? '' : v.v === 0 ? 'Masse' : `${v.min !== undefined && v.min !== v.v ? `${show(v.min, 'V')} bis ` : ''}${show(v.v, 'V')}${v.derived ? ` (${v.how})` : ''}` }
   const val = (f: Footprint) => `${f.ref}${f.value ? ` ${f.value}` : ''}${f.dnp ? ' (nicht bestückt)' : ''}`
   /** Was an einem Netz hängt, mit Wert und der anderen Seite der Zweipoler */
@@ -187,9 +189,19 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   if (caps.length) { const nets = [...new Set(caps.map(f => railOf(f)!))]; out.push({ id: 'Schienen', title: `Kondensatoren an ${nets.length} ${nets.length === 1 ? 'Versorgung' : 'Versorgungen'}`, points: [point('Schienen', 'schienen', nets.map(n => `${c.name(n)} (${vt(n) || 'Spannung nicht bekannt'}): ${caps.filter(f => railOf(f) === n).map(val).join(', ')}`), caps.map(f => f.ref), undefined, nets)] }) }
   const plugs = c.parts.filter(f => isConnector(f)).sort((a, b) => natural(a.ref, b.ref))
   if (plugs.length) out.push({ id: 'Anschluesse', title: `Stecker und Klemmen ${plugs.map(f => f.ref).slice(0, 8).join(', ')}`, points: [point('Anschluesse', 'beschaltung', plugs.map(f => `${val(f)}: ${f.pads.filter(isPin).filter((p, i, l) => l.findIndex(q => q.num === p.num) === i).map(p => `${p.num} ${p.net ? netLeaf(c.name(p.net)) : 'offen'}`).join(', ')}`), plugs.map(f => f.ref))] })
-  // Was in keiner Frage vorkommt (etwa die Widerstände an den CC-Leitungen einer USB-Buchse), fiele sonst bei der Prüfung und bei jeder Änderung durch
-  const asked = new Set(out.flatMap(b => b.points.filter(p => p.topic !== 'luecken' && p.topic !== 'strom').flatMap(p => p.refs))), rest = board.footprints.filter(f => f.ref && !asked.has(f.ref) && !idle(f) && f.pads.some(p => p.net && isPin(p))).sort((a, b) => natural(a.ref, b.ref))
-  if (rest.length) out.push({ id: 'Uebrige', title: `Übrige Teile ${rest.map(f => f.ref).slice(0, 8).join(', ')}${rest.length > 8 ? ' …' : ''}`, points: [point('Uebrige', 'beschaltung', rest.map(f => `${val(f)}: ${[...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))].slice(0, 12).map(n => `${c.name(n)}${vt(n) ? ` (${vt(n)})` : ''}${c.gnd(n) ? '' : `, dort ${peers(n, f)}`}`).join(' | ')}`), rest.map(f => f.ref), undefined, rest.flatMap(c.nets))] })
+  // Ein Teil mit mehr als zwei Anschlüssen braucht eine eigene Zeile: Als Nachbar eines Bausteins stünden nur die Pins da, die an ihm hängen, Masse und Versorgung fehlten.
+  // Gezählt wird, was im Text der Frage steht, nicht was nur zu ihrem Abdruck gehört. Was in keiner Frage vorkommt (etwa die Widerstände an den CC-Leitungen einer USB-Buchse), fiele sonst bei der Prüfung und bei jeder Änderung durch
+  const asked = new Set(out.flatMap(b => b.points.filter(p => p.topic !== 'luecken' && p.topic !== 'strom').flatMap(p => { const said = new Set(p.data.join(' ').split(/[^\p{L}\p{N}_-]+/u)); return p.refs.filter(r => said.has(r)) }))), own = new Set([...chips, ...alone, ...shunts, ...clamps, ...caps, ...plugs].map(f => f.ref)), rest = board.footprints.filter(f => !inert(f, c.gnd) && !(f.ref && asked.has(f.ref) && (own.has(f.ref) || new Set(f.pads.filter(isPin).map(p => p.num)).size <= 2))).map(f => ({ f, sign: f.ref ? '' : partLine(f, members) })).sort((a, b) => natural(a.f.ref || '~', b.f.ref || '~') || natural(a.sign, b.sign) || a.f.at.x - b.f.at.x || a.f.at.y - b.f.at.y).map(x => x.f), bare = rest.filter(f => !f.ref)
+  const called = (f: Footprint) => f.ref ? val(f) : `Ohne Bezeichner ${bare.indexOf(f) + 1}${f.value ? ` ${f.value}` : ''}${f.dnp ? ' (nicht bestückt)' : ''}`
+  /** Zweipoler je Netz, alles andere Pin für Pin mit Typ und Bauform, in Zeilen, die auch ein kleines Modell ganz lesen kann */
+  const rows = (f: Footprint): string[] => {
+    const where = f.ref ? '' : `bei x ${r2(f.at.x)}, y ${r2(f.at.y)}, `, nets = [...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))], net = (n: number) => `${c.name(n)}${vt(n) ? ` (${vt(n)})` : ''}`
+    if (f.pads.filter(isPin).length <= 2) return [`${called(f)}: ${where}${nets.map(n => `${net(n)}${c.gnd(n) ? '' : `, dort ${peers(n, f)}`}`).join(' | ')}`]
+    const pins = f.pads.filter((p, i, l) => isPin(p) && l.findIndex(q => q.num === p.num && q.net === p.net) === i), seen = new Set<number>(), type = [mpnOf(f.props), lcscOf(f.props), `Gehäuse ${f.lib.split(':').pop()}`].filter(Boolean).join(', ')
+    const parts: string[] = ['']; for (const t of pins.map(p => { const r = role(f, p), more = p.net && !c.gnd(p.net) && !seen.has(p.net) && pins.length <= 16; seen.add(p.net); return `Pin ${p.num}${r && r !== p.num ? ` ${r}` : ''} ${p.net ? net(p.net) : 'offen'}${more ? `, dort ${peers(p.net, f)}` : ''}` })) { const k = parts.length - 1; if (parts[k] && parts[k].length + t.length > 1000) parts.push(t); else parts[k] += (parts[k] ? ' | ' : '') + t }
+    return parts.map((t, i) => `${called(f)}${i ? `, Teil ${i + 1}` : ''}: ${where}${type}, ${t}`)
+  }
+  if (rest.length) out.push({ id: 'Uebrige', title: `Übrige Teile ${rest.map(f => f.ref || 'ohne Bezeichner').slice(0, 8).join(', ')}${rest.length > 8 ? ' …' : ''}`, points: [point('Uebrige', 'beschaltung', rest.flatMap(rows), rest.filter(f => f.ref).map(f => f.ref), undefined, rest.flatMap(c.nets), [], bare.map(f => partLine(f, members)))] })
   memo.set(board, out); return out
 }
 
@@ -224,11 +236,18 @@ export const FOUND = 'fund.'
 interface Spots { c: LimitCtx; on: Map<number, { f: Footprint; num: string }[]>; refs: Map<string, Footprint> }
 const spotMemo = new BoardMemo<Spots>()
 /** Ändert elektrisch nichts: Prüfpunkte, Löcher, Passermarken */
-const idle = (f: Footprint) => !!f.role || /^(TP|H|MH|FID|MK)\d/i.test(f.ref) || f.pads.filter(isPin).length === 1 && /test|prüf/i.test(`${f.value} ${f.lib}`)
+const PASSIVE = /MOUNT(?:ING)?[-_ ]?HOLE|BEFESTIGUNG|(?:^|[:_ -])HOLE|FIDUCIAL|PASSERMARKE|TEST[-_ ]?(?:POINT|PAD|PUNKT)|PRÜFPUNKT|MESSPUNKT|(?:^|[:_ -])TP\d*(?![A-Z\d])|LOGO/i
+/** Entschieden wird nach Anschlüssen, nie nach dem Bezeichner: H heißt in EasyEDA auch eine Stiftleiste, MK ein Mikrofon. Wirkungslos ist, was an höchstens einem Netz liegt und
+ *  nach Bauform ein Loch, eine Marke oder ein Prüfpunkt ist oder nur mit einem einzigen Anschluss an Masse liegt */
+export const inert = (f: Footprint, gnd: (n: number) => boolean): boolean => {
+  if (!oneNet(f)) return false
+  const on = f.pads.filter(p => isPin(p) && p.net); if (!on.length || f.role || PASSIVE.test(f.value) || PASSIVE.test(f.lib)) return true
+  return gnd(on[0].net) && new Set(f.pads.filter(isPin).map(p => p.num)).size <= 1
+}
 function spots(board: Board): Spots {
   const had = spotMemo.get(board); if (had) return had
-  const on: Spots['on'] = new Map(), refs: Spots['refs'] = new Map(); for (const f of board.footprints) { if (!f.ref) continue; refs.set(f.ref, f); if (!idle(f)) for (const p of f.pads) if (p.net && isPin(p)) (on.get(p.net) ?? on.set(p.net, []).get(p.net)!).push({ f, num: p.num }) }
-  const out = { c: limitCtx(board), on, refs }; spotMemo.set(board, out); return out
+  const c = limitCtx(board), on: Spots['on'] = new Map(), refs: Spots['refs'] = new Map(); for (const f of board.footprints) { if (!f.ref) continue; refs.set(f.ref, f); if (!inert(f, c.gnd)) for (const p of f.pads) if (p.net && isPin(p)) (on.get(p.net) ?? on.set(p.net, []).get(p.net)!).push({ f, num: p.num }) }
+  const out = { c, on, refs }; spotMemo.set(board, out); return out
 }
 const partOf = (f: Footprint) => [f.value, mpnOf(f.props), lcscOf(f.props), f.lib.split(':').pop(), f.dnp ? 'x' : ''].join('|')
 /** Stand der Stelle eines Funds: das Teil dort, seine Netze und die Nachbarn daran. Masse und große Netze zählen nur mit ihrer Art und Spannung, sonst machte jeder

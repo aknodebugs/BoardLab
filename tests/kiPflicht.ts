@@ -5,6 +5,7 @@ import { mkdtempSync, readdirSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { readDemo } from '../src/core/demos'
+import { isConnector } from '../src/core/design/place'
 import { loadProject, saveProject } from '../src/core/edit/project'
 import { orderCheck, type OrderResult } from '../src/core/export/order'
 import { signoffText } from '../src/core/export/signoff'
@@ -13,7 +14,7 @@ import { isPin, type Board } from '../src/core/model'
 import { layoutQuality } from '../src/core/quality/quality'
 import { releaseState } from '../src/core/quality/release'
 import { acceptPoints, boardRelease } from '../src/core/quality/verdict'
-import { addFindings, answer, linesOf, progress, type LineAnswer } from '../src/core/review/boardSteps'
+import { addFindings, answer, linesOf, progress, reviewPlan, type LineAnswer } from '../src/core/review/boardSteps'
 import { aiLine, aiMarkdown, AI_REVIEW, reviewCheck, reviewOrder } from '../src/core/review/reviewDone'
 import { stepTo } from '../src/core/review/reviewTrail'
 import { renumber } from '../src/core/schematic/annotate'
@@ -113,5 +114,53 @@ console.log('Nur Geändertes nachprüfen')
   const before = boards.map(b => reviewCheck(b).state).join(); learnCatalog([...new Set(boards.flatMap(b => b.footprints.map(f => f.props.LCSC).filter(Boolean)))].map(code => ({ code, descr: '100mA 6V ±2% 3.3V 250mV@100mA Fixed Positive Linear Voltage Regulators', category: 'Linear Voltage Regulators (LDO)' }))); ok(boards.map(b => reviewCheck(b).state).join() === before, 'neues Katalogwissen ändert nichts an der abgeschlossenen Prüfung')
   // Vollständig heißt jede Zeile: Aus einer fertigen Prüfung fällt eine heraus
   const b = boards[1], part = { ...b, judged: b.judged!.map((j, i) => i ? j : { ...j, lines: j.lines!.slice(1), part: true }) }, c = reviewCheck(part); ok(c.state === 'teilweise' && c.total - c.done === 1 && progress(part).open.length === 1 && c.open.length === 1, `eine Zeile fehlt: ${c.text}`)
+}
+console.log('Kein Teil fällt am Bezeichner durch')
+{
+  // Wahrheit unabhängig von der Prüfung: Elektrisch zählt, was mit seinen Anschlüssen an zwei oder mehr Netzen liegt
+  const rnd = zufall(20270103), pick = <T,>(l: readonly T[]) => l[Math.floor(rnd() * l.length)], netsOf = (f: Board['footprints'][number]) => new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net)).size, bad: string[] = []; let parts = 0
+  for (const n of ['usb-led', 'sensorknoten', 'co2-wolke', 'akku-notstrom', 'pi-feldbus', 'steuerung']) {
+    const b0 = n === 'usb-led' ? roh : await demo(n)
+    for (let k = 0; k < (n === 'steuerung' ? 2 : 4); k++) {
+      // erst alle auf eine harmlose Art, dann bunt gemischt
+      const b: Board = { ...b0, judged: undefined, schematic: undefined, footprints: b0.footprints.map((f, i) => { const p = k === 0 ? 'H' : k === 1 ? '' : pick(['H', 'MK', 'FID', 'MH', 'TP', '', 'J', 'R', 'U', 'X']); return { ...f, ref: p && `${p}${i + 1}` } }) }
+      const text = reviewPlan(b).steps.flatMap(s => s.lines.map(l => l.text)).join('\n'), real = b.footprints.filter(f => netsOf(f) > 1), bare = real.filter(f => !f.ref), miss = real.filter(f => f.ref && !new RegExp(`(?<![A-Z0-9])${f.ref}(?![0-9])`).test(text)); parts += real.length
+      if (miss.length) bad.push(`${n}: ${miss.map(f => `${f.ref} ${f.value}`).slice(0, 5).join(', ')} nicht vorgelegt`)
+      const named = new Set([...text.matchAll(/Ohne Bezeichner (\d+)/g)].map(m => m[1])).size; if (named < bare.length) bad.push(`${n}: ${bare.length - named} Teile ohne Bezeichner nicht vorgelegt`)
+      // und jeder falsche Anschluss daran fällt auf
+      const done = geprueft(b); for (let i = 0; i < 6; i++) { const f = pick(real), j = b.footprints.indexOf(f), p = pick(f.pads.filter(q => q.net && isPin(q))), to = pick(b.nets.map((_, x) => x).filter(x => x !== p.net)); if (reviewCheck({ ...done, footprints: done.footprints.map((g, x) => x === j ? { ...g, pads: g.pads.map(q => q.num === p.num ? { ...q, net: to } : q) } : g) }).state === 'fertig') bad.push(`${n}: ${f.ref || 'ohne Bezeichner'} ${f.value} Pin ${p.num} umgehängt, nicht bemerkt`) }
+    }
+  }
+  ok(!bad.length, `${parts} Teile zufällig benannt, alle vorgelegt${bad.length ? `:\n    ${bad.slice(0, 12).join('\n    ')}` : ''}`)
+  const f = roh.footprints.find(x => netsOf(x) > 1)!, p = f.pads.find(q => q.net)!, hole = (ref: string, lib: string, net: number): Board['footprints'][number] => ({ ...f, ref, value: '', lib, props: {}, pads: [{ ...p, num: '1', net }] }), gnd = roh.nets.findIndex(x => /GND/.test(x)), fertig = geprueft(roh)
+  ok(reviewCheck({ ...fertig, footprints: [...fertig.footprints, hole('H77', 'MountingHole:MountingHole_3.2mm_M3_Pad', gnd), hole('X9', 'Fiducial:Fiducial_1mm', 0), hole('', 'TestPoint:TestPoint_Pad_D1.0mm', other(gnd))] }).state === 'fertig', 'Loch an Masse, Passermarke und Prüfpunkt fragen weiter nichts, gleich wie sie heißen')
+  function other(n: number) { return roh.nets.findIndex((_, i) => i > 0 && i !== n && roh.footprints.some(g => g.pads.some(q => q.net === i))) }
+  ok(isConnector({ ...f, ref: 'H1', lib: 'HDR-TH_4P-P2.54-V-M', pads: [{ ...p, num: '1', net: 1 }, { ...p, num: '2', net: 2 }] }) && !isConnector(hole('H2', 'MountingHole:MountingHole_3mm', gnd)), 'Stiftleiste H1 ist ein Stecker, das Loch H2 nicht')
+}
+
+console.log('„Fertig" heißt überall dasselbe')
+{
+  const rnd = zufall(20270104), pick = <T,>(l: readonly T[]) => l[Math.floor(rnd() * l.length)], bad: string[] = [], sensor = await demo('sensorknoten'); let calls = 0, ends = 0, stuck = 0
+  const plugs: Board = { ...sensor, schematic: undefined, footprints: sensor.footprints.filter(f => /^J/.test(f.ref)) }, leer: Board = { ...sensor, schematic: undefined, footprints: [] }, GOOD = 'mit der üblichen Beschaltung verglichen, passt'
+  for (let i = 0; i < Math.max(24, RUNS / 2); i++) {
+    const kind = pick(['sensor', 'sensor', 'stecker', 'leer']), care = rnd(); let b = kind === 'sensor' ? sensor : kind === 'stecker' ? plugs : leer, talk = newTalk()
+    const call = (a: ReviewArgs) => {
+      if (rnd() < 0.1) talk = newTalk()
+      const x = reviewBoard(b, { model: 'P', ...a }, talk, () => []); if (x.board) b = x.board; calls++
+      const o = x.out as Out, says = /(^|\s)Fertig\./.test(o.next), is = reviewCheck(b).state === 'fertig'
+      if (says && !is) bad.push(`${kind}: „Fertig", aber ${reviewCheck(b).text}`); if (is && !a.step && !a.report && !says) bad.push(`${kind}: abgeschlossen, aber „${o.next.slice(0, 80)}"`)
+      if (!o.step) { ends++; if (!is && !reviewCheck(b).way) bad.push(`${kind}: nicht fertig, ohne Ausweg`) }
+      return o
+    }
+    // schlampig: gute, kurze und faule Antworten, Funde mit und ohne Beleg, Gegenproben mit „ja"
+    let o = call({}); for (let n = 0; n < 40 && o.step; n++) o = rnd() < 0.1 ? call({}) : call({ step: o.step, lines: o.lines!.filter(() => rnd() < 0.95).map((l): LineAnswer => o.step === 'G' ? pick<LineAnswer>([{ line: l.line, state: 'Risiko', why: 'ja' }, { line: l.line, state: 'unklar', why: 'nicht klar' }, { line: l.line, state: 'Risiko', why: 'Die Daten zeigen den Wert, der Fund bleibt so' }])
+      : rnd() < care ? { line: l.line, state: 'ok', why: GOOD } : pick<LineAnswer>([{ line: l.line, state: 'ok', why: 'ok' }, { line: l.line, state: 'unklar', why: 'nicht geprüft' }, { line: l.line, state: 'unklar', why: 'Der Strom des angeschlossenen Motors ist nirgends angegeben' }, { line: l.line, state: 'Risiko', why: 'Der Widerstand ist für diese Aufgabe deutlich zu groß', kind: 'Wert', place: 'R3', should: 'höchstens 100 Ohm', source: 'Fachwissen' }])) })
+    call({}); call({ report: 1 }); if (reviewCheck(b).checks) stuck++
+    // danach sorgfältig, nur dem folgend, was BoardLab sagt: kommt immer ans Ziel
+    let n = 0; for (; n < 120 && reviewCheck(b).state !== 'fertig' && kind !== 'leer'; n++) { o = call({}); if (!o.step) { const s = /\{"step": "([^"]+)"\}/.exec(reviewCheck(b).way)?.[1]; if (!s) break; o = call({ step: s }) } if (o.step) call({ step: o.step, lines: o.lines!.map((l): LineAnswer => o.step === 'G' ? { line: l.line, state: 'Risiko', why: 'Die Daten zeigen den Wert, der Fund bleibt so' } : { line: l.line, state: 'ok', why: GOOD, source: 'Fachwissen' }) }) }
+    if (kind !== 'leer' && reviewCheck(b).state !== 'fertig') bad.push(`${kind}: Sackgasse: ${reviewCheck(b).text}`); else call({})
+    if (kind === 'leer' && !/nichts zu prüfen/.test(reviewCheck(b).text)) bad.push('leere Platine: kein Hinweis')
+  }
+  ok(!bad.length && stuck > 0, `${calls} Aufrufe, ${ends} Enden, ${stuck}-mal mit offener Gegenprobe: review_board und Urteil sagen dasselbe, keine Sackgasse${bad.length ? `:\n    ${[...new Set(bad)].slice(0, 12).join('\n    ')}` : ''}`)
 }
 console.log(failed ? `\n${failed} Fehler` : '\nAlles in Ordnung'); process.exit(failed ? 1 : 0)

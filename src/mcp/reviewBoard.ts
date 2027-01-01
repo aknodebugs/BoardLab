@@ -53,8 +53,9 @@ const checkOut = (board: Board, l: LineAt[], total: number, head: string): objec
 function reportOut(board: Board, page: number, rules: () => string[], done: boolean, refused: string[] = []): object {
   const l = pages(reviewReport(board, { rules: rules() })), n = Math.min(Math.max(1, page), l.length)
   const p = progress(board), empty = emptyReview(p), back = p.done.filter(x => x.had?.withdrawn).flatMap(x => x.had!.place ?? []), gone = [...new Set([...refused, ...back])].filter(t => !p.faults.some(f => f.had!.place === t || f.had!.place?.startsWith(`${t} (`)))
-  const check = reviewCheck(board), short = done && check.state === 'teilweise' ? { not_complete: `${check.text}. Solange das so ist, heißt die Platine nicht „bestellfertig". ${check.redo ? `Zeilen neu beantworten: review_board {"step": "${check.redo}"}.` : ''}`.trim() } : {}
-  return { report: l[n - 1], ...short, ...(done && gone.length ? { not_to_report: `Deine Behauptungen zu ${few(gone, 12)} ließen sich an der Platine nicht belegen. Sie gehören nicht in die Antwort an den Nutzer.` } : {}), ...(l.length > 1 ? { page: `${n} von ${l.length}` } : {}), next: (empty ? `${empty} Zum Urteilen: ${FREE} ` : '') + (n < l.length ? `${done ? 'Die Prüfung ist fertig. Dem Nutzer den Text aus answer_for_user geben, wörtlich; weitere Fehler oder Warnungen gibt es nicht. ' : ''}Bericht geht weiter: review_board {"report": ${n + 1}}` : done ? 'Fertig. Dem Nutzer den Text aus answer_for_user geben, wörtlich. Weitere Fehler oder Warnungen gibt es nicht; was nicht darin steht, ist nicht belegt. Einzelheiten stehen im Bericht. Vor der Bestellung release_check.' : 'Die Prüfung ist noch nicht fertig: review_board ohne Angaben nennt den nächsten Schritt.'), ...(done ? { answer_for_user: reviewSummary(board) } : {}) }
+  // Ob die Prüfung fertig ist, sagt allein reviewCheck: dieselbe Quelle wie das Gesamturteil
+  const check = reviewCheck(board), full = check.state === 'fertig', short = done && !full ? { not_complete: `${check.text}. Solange das so ist, heißt die Platine nicht „bestellfertig". ${check.way}` } : {}, open = `Noch nicht fertig. ${check.text}. ${check.way}`
+  return { report: l[n - 1], ...short, ...(done && gone.length ? { not_to_report: `Deine Behauptungen zu ${few(gone, 12)} ließen sich an der Platine nicht belegen. Sie gehören nicht in die Antwort an den Nutzer.` } : {}), ...(l.length > 1 ? { page: `${n} von ${l.length}` } : {}), next: (empty ? `${empty} Zum Urteilen: ${FREE} ` : '') + (n < l.length ? `${done ? `${full ? 'Fertig.' : open} Dem Nutzer den Text aus answer_for_user geben, wörtlich; weitere Fehler oder Warnungen sind nicht belegt. ` : ''}Bericht geht weiter: review_board {"report": ${n + 1}}` : done ? `${full ? 'Fertig.' : open} Dem Nutzer den Text aus answer_for_user geben, wörtlich. Weitere Fehler oder Warnungen gibt es nicht; was nicht darin steht, ist nicht belegt. Einzelheiten stehen im Bericht.${full ? ' Vor der Bestellung release_check.' : ''}` : 'Die Prüfung ist noch nicht fertig: review_board ohne Angaben nennt den nächsten Schritt.'), ...(done ? { answer_for_user: `${reviewSummary(board)}${full ? '' : `\n${check.text}. Die Platine ist damit nicht bestellfertig.`}` } : {}) }
 }
 
 /** Was der Server vom Gespräch behält, bis zum Neustart: Antworten ohne Beleg je Zeile, der zuletzt gezeigte Schritt und wie oft er ohne Antwort abgerufen wurde */
@@ -69,8 +70,8 @@ const PRESS = 2
 const DONE = 'Weitere Funde mit findings, dann review_board {"report": 1} für den Bericht. Ohne Angaben fragt BoardLab Zeile für Zeile; das findet, was beim Lesen untergeht. Erst wenn jede Zeile beantwortet ist, gilt die Platine als von einer KI geprüft, vorher ist sie nicht bestellfertig.'
 /** rules liefert Regelprüfung und offene Verbindungen für den Bericht */
 export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () => string[]): { board?: Board; out: object } {
-  let board = start, reply: ReturnType<typeof answer> | undefined, attention = '', took: object = {}
-  const current = (b: Board) => { const p = progress(b); return p.open[0]?.step.id ?? (p.again.length ? CHECK_STEP : '') }, now = current(board), ids = reviewPlan(board).steps.map(s => s.id), named = a.step?.trim() ?? ''
+  let board = start, reply: ReturnType<typeof answer> | undefined, attention = '', took: object = {}, passed = false
+  const current = (b: Board) => { const p = progress(b); return p.open[0]?.step.id ?? (p.again.length ? CHECK_STEP : '') }, stuck = (b: Board) => checkLines(b, reviewPlan(b), true), now = current(board), ids = reviewPlan(board).steps.map(s => s.id), named = a.step?.trim() ?? ''
   if (a.read?.trim()) {
     const r = readParts(board, a.read), all = wholeBoard(a.read); talk.free = true
     if (!r.items.length) throw new Error(`${r.missing.join(', ')} gibt es nicht. Vorhanden: ${few(board.footprints.filter(f => f.ref).map(f => f.ref), 80)}. Alle mit read "alle".`)
@@ -98,7 +99,7 @@ export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () =
   const step = ids.includes(named) || named.toUpperCase() === CHECK_STEP ? named : talk.shown && (!named || talk.shown.startsWith(`${named.toUpperCase()}-`)) ? talk.shown : ''
   if (a.lines?.length) {
     // Nach dem letzten Schritt zählen nur noch Berichtigungen mit genauer Kennung
-    if (!now && !ids.includes(named)) return { out: reportOut(board, 1, rules, true, talk.refused) }
+    if (!now && !ids.includes(named) && !(named.toUpperCase() === CHECK_STEP && stuck(board).length)) return { out: reportOut(board, 1, rules, true, talk.refused) }
     // Wer antwortet, bevor er den Schritt gesehen hat, hat geraten
     if (!step || !(ids.includes(step) || step === CHECK_STEP)) attention = `Nichts übernommen: ${named ? `Den Schritt "${named}" gibt es nicht oder die Platine hat sich geändert.` : 'step fehlt.'} Hier ist der aktuelle Schritt. Seine Zeilen beurteilen und mit step "${now}" zurückschicken.`
     else {
@@ -107,7 +108,7 @@ export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () =
       for (const x of reply.rejected) { const c = a.lines.find(l => l.line === x.line); if (c?.place && (c.state === 'Fehler' || c.state === 'Risiko')) talk.refused.push(c.place.slice(0, 60)) }
     }
   } else if (!a.report && !a.step && now && talk.shown === now && ++talk.idle) {
-    if (talk.idle >= IDLE && now === CHECK_STEP) { talk.idle = 0; for (let k = 0; k < 50 && current(board) === CHECK_STEP; k++) board = skipCheck(board) }
+    if (talk.idle >= IDLE && now === CHECK_STEP) { talk.idle = 0; passed = true; for (let k = 0; k < 50 && current(board) === CHECK_STEP; k++) board = skipCheck(board) }
     else if (talk.idle >= IDLE) { talk.idle = 0; for (let k = 0; k < 3 && current(board) === now; k++) board = answer(board, now, linesOf(board).filter(l => l.step.id === now && !l.line.gap && !l.had && !l.whole).map(l => ({ line: l.z, state: 'unklar' as const, why: 'Vom Modell nicht beantwortet' })), { model: a.model, tries: talk.tries }).board }
     else attention = `Dieser Schritt wurde schon gezeigt und ist noch nicht beantwortet. Nicht noch einmal abrufen, sondern jetzt das Werkzeug mit der Antwort aufrufen: review_board mit step "${now}" und lines, ein Eintrag je Zeile.`
   } else if (!a.report) { talk.idle = 0; if (!a.step && !a.lines?.length) talk.free = false }
@@ -117,8 +118,10 @@ export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () =
   // Antworten, die nicht als Prüfung zählen, kommen noch einmal, je Schritt einmal von selbst
   const check = !p.open.length && !p.again.length && !a.report && (!a.step || reply) ? reviewCheck(board) : undefined, redo = check?.steps.map(s => plan.steps.find(x => x.id === s)).find(s => s && !talk.redone.has(s.id))
   if (redo) { talk.redone.add(redo.id); talk.shown = redo.id; const l = linesOf(board, plan).filter(x => x.step.id === redo.id && x.had && (!countsAsAnswer(x.had) || x.had.state === 'unklar')); if (l.length) return { ...changed, out: { ...said(), ...moved, progress: check!.text, step: redo.id, title: redo.title, ...(redo.info.length ? { info: redo.info } : {}), lines: l.map(x => ({ ...lineView(x), answered: `${x.had!.state}: ${x.had!.why}` })), how: FORM, next_call: sample(redo.id, l), only_for_fault: FAULT, next: `Diese Antworten zählen noch nicht als Prüfung: Die Begründung fehlt, widerspricht sich oder sagt nicht, welche Angabe fehlt. Die Zeilen mit step "${redo.id}" neu beantworten.` } } }
+  // Offene Gegenproben kommen auf Nachfrage wieder, auch in einer neuen Sitzung. Direkt nach einer unbrauchbaren Antwort nicht: Dann sagt der Bericht, wie es weitergeht
+  if (!p.open.length && !p.again.length && !a.report && !reply && !passed && (!a.step || a.step.trim().toUpperCase() === CHECK_STEP)) { const l = checkLines(board, plan, true); if (l.length) { talk.shown = CHECK_STEP; return { ...changed, out: { ...said(), ...moved, ...checkOut(board, l, p.stuck.length, `Alle ${p.total} Zeilen beantwortet, noch offen: `) } } } }
   const wantReport = !!a.report && !a.lines?.length && (p.done.length > 0 || a.report > 1 || talk.shown !== '' || talk.free || p.finds.length > 0)
-  if (wantReport || !p.open.length && !p.again.length && !(a.step && !reply)) return { ...changed, out: { ...said(), ...moved, ...reportOut(board, a.report || 1, rules, !p.again.length && (!p.open.length || talk.free || p.finds.length > 0), talk.refused) } }
+  if (wantReport || !p.open.length && !p.again.length && !(ids.includes(a.step?.trim() ?? '') && !reply)) return { ...changed, out: { ...said(), ...moved, ...reportOut(board, a.report || 1, rules, !p.again.length && (!p.open.length || talk.free || p.finds.length > 0), talk.refused) } }
   // Freier Weg: Nach den Funden kommt kein Schritt, solange niemand danach fragt
   if (talk.free && p.open.length && reply && step === CHECK_STEP) { const l = checkLines(board, plan); return { ...changed, out: { ...said(), ...(l.length ? checkOut(board, l, p.again.length, '') : { next: DONE }) } } }
   // Gegenprobe: Funde noch einmal gegen die Daten halten

@@ -3,6 +3,7 @@
 // Quellen: Espressif-Datenblätter ESP32 (v4.x, Kap. 2.4 „Strapping Pins"), ESP32-S3 (Kap. 3), ESP32-C3 (Kap. 3),
 // ESP32-C6, ESP32-S2, ESP32-H2 (Kap. 3), ESP8684 (ESP32-C2, Kap. 3) sowie die Moduldatenblätter, „Pin Definitions" (ESP32-WROOM-32E,
 // ESP32-S3-WROOM-1, ESP32-S3-MINI-1, ESP32-C3-WROOM-02, ESP32-C3-MINI-1, ESP32-C6-WROOM-1).
+import { kindPrefix } from '../model'
 import type { Board, Footprint, Vec2 } from '../model'
 import type { Finding } from '../checks'
 import { ohmOf } from '../parts/resolve'
@@ -53,7 +54,7 @@ export const ADC_SRC = 'Espressif ESP-IDF v4.4 Programmierhandbuch, „ADC": Tab
 /** Eingangsschwellen der GPIOs: VIH min. 0,75 · VDD, VIL max. 0,25 · VDD (Espressif-Datenblätter ESP32/-S3/-C3, „DC Characteristics"). */
 const VIH = 0.75, VIL = 0.25
 
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
 const fmtOhm = (o: number) => o >= 1e6 ? `${de(o / 1e6, 2)} MΩ` : o >= 1e3 ? `${+(o / 1e3).toFixed(2)} kΩ`.replace(".", ",") : `${de(o, 0)} Ω`
 

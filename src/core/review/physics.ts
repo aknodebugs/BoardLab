@@ -4,6 +4,7 @@
 // Temperatur, MnO2-Tantal an Steckereingängen.
 // Grundsatz: nur melden, was sich aus Werten, Footprints, Feldern, Pin-Namen und Netzspannungen sicher ableiten
 // lässt; was fehlt, wird übersprungen. Jeder Grenzwert trägt seine Quelle, Schätzungen heißen im Text „Richtwert".
+import { kindPrefix } from '../model'
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Finding } from '../checks'
@@ -20,7 +21,7 @@ import { padRoles, regulatorNets, type NetVoltage } from './voltages'
 /** unknown: Es fehlt eine Angabe – das ist ein eigener Zustand und heißt nie „in Ordnung" */
 export interface PhysFinding extends Finding { /** So viele Punkte fasst ein offener Befund zusammen */ points?: number; rule: string; source: string; unknown?: boolean; /** was geprüft wurde */ checked?: string; /** Grenze in Worten */ limit?: string }
 
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const de = (v: number, d = 1) => v.toFixed(d).replace('.', ',')
 const sig = (v: number) => String(+v.toPrecision(3)).replace('.', ',')
 const fmtC = (f: number) => f >= 1e-6 ? `${sig(f * 1e6)} µF` : `${sig(f * 1e9)} nF`

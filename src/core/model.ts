@@ -302,12 +302,20 @@ export function viaSpan(from: string, to: string, copperLayers: string[]): { spa
   const a = copperLayers.indexOf(from), b = copperLayers.indexOf(to), n = copperLayers.length - 1
   return a < 0 || b < 0 || a === b || Math.min(a, b) === 0 && Math.max(a, b) === n ? {} : { span: a < b ? [from, to] : [to, from] }
 }
+/** höchstens ein Netz an allen Anschlüssen zusammen */
+export const oneNet = (f: Pick<Footprint, 'pads'>): boolean => { let n = 0; for (const p of f.pads) if (p.net && isPin(p)) { if (n && n !== p.net) return false; n = p.net } return true }
+/** Buchstaben des Bezeichners. Löcher, Prüfpunkte und Passermarken übergehen viele Regeln; was so heißt, aber an zwei Netzen liegt, ist ein Teil mit Funktion:
+ *  H ist in EasyEDA der übliche Bezeichner für Stiftleisten und zählt dann wie J, der Rest gilt als unbekannt */
+export function kindPrefix(f: Pick<Footprint, 'ref' | 'pads' | 'lib'>): string {
+  const k = (/^[A-Za-z]+/.exec(f.ref)?.[0] ?? '').toUpperCase(); if (!/^(H|MH|TP|FID)$/.test(k) || oneNet(f)) return k
+  return k === 'H' && (/HDR|HEADER|CONN|TERMINAL|KLEMME|SOCKET|STIFT|BUCHSE/i.test(f.lib) || f.pads.filter(isPin).every(p => p.type !== 'smd')) ? 'J' : ''
+}
 /** Passermarke – auch ohne role erkannt (ältere Projekte, Importe): Bibliothek „Fiducial" oder Bezeichner FIDn. */
-export const isFiducial = (f: Footprint) => f.role === 'fiducial' || (!f.role && (/^Fiducial:/i.test(f.lib) || /^FID\d+$/i.test(f.ref)))
+export const isFiducial = (f: Footprint) => f.role === 'fiducial' || (!f.role && (/^Fiducial:/i.test(f.lib) || /^FID\d+$/i.test(f.ref) && oneNet(f)))
 /**
  * Lötstopp-Aufweitung eines Pads in mm je Seite; `std` ist der Wert der Platine. Pads ohne Kupfer (nur auf der Masken- oder
  * Pastenlage) beschreiben schon die fertige Öffnung und werden nicht aufgeweitet – so rechnet auch KiCad.
  */
 export const maskGrowOf = (p: Pad, std: number) => p.maskGrow ?? (p.type !== 'smd' || p.layers.some(l => l.endsWith('.Cu')) ? std : 0)
 /** Prüfpunkt – auch ohne role erkannt: Bibliothek „TestPoint" oder Bezeichner TPn. */
-export const isTestPoint = (f: Footprint) => f.role === 'test' || (!f.role && (/^TestPoint:/i.test(f.lib) || /^TP\d+$/i.test(f.ref)))
+export const isTestPoint = (f: Footprint) => f.role === 'test' || (!f.role && (/^TestPoint:/i.test(f.lib) || /^TP\d+$/i.test(f.ref) && oneNet(f)))

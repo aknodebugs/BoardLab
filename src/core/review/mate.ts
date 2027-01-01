@@ -4,6 +4,7 @@
 // einem Pin (5 V auf einen 3V3-Pin), zwei Quellen gegeneinander, Versorgung auf Signal, TX auf TX, unbelegte Gegenpins,
 // Strom je Pin (wo das Netz einen Strom in seiner Netzklasse hat) und die Mechanik aus dem Footprint (Pinzahl, Raster,
 // Reihen, Stift/Buchse). Spannungen kommen aus Netznamen und der Spannungsverfolgung (review/voltages.ts).
+import { kindPrefix } from '../model'
 import { isPin } from '../model'
 import type { Board, Footprint, Vec2 } from '../model'
 import type { Finding } from '../checks'
@@ -41,7 +42,7 @@ export interface ConnInfo {
   twice?: string[]
 }
 
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const de = (v: number, d = 2) => (+v.toFixed(d)).toLocaleString('de-DE', { maximumFractionDigits: d })
 /** Masse oder Schutzleiter */
 const isGndNet = (n: string) => GND_RE.test(n) || isEarthName(n)

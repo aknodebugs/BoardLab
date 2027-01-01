@@ -2,6 +2,7 @@
 // Gate-Ansteuerung, Anzeigen und Stützkondensatoren hängen am selben Netz und führen fast nichts: Sie am vollen Strom zu messen, wäre falsch.
 // Gerechnet wird am Kupfer: Ein Stück liegt im Laststromweg, wenn es auf einem Weg zwischen zwei verschiedenen Lastanschlüssen liegt. Im Zweifel
 // gilt ein Anschluss als Last, damit nichts Echtes verschwindet.
+import { kindPrefix } from '../model'
 import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
@@ -23,7 +24,7 @@ import { netVoltages, padRoles, regulatorNets } from '../review/voltages'
 
 export interface LoadPath { tracks: Set<number>; vias: Set<number>; /** Schlüssel: Teil.Pad */ pads: Set<string>
   /** Stücke außerhalb des Laststromwegs (Index in board.tracks) und was die kleinen Teile dahinter zusammen höchstens aufnehmen, A */ side: Map<number, number> }
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const text = (f: Footprint) => `${f.value} ${mpnOf(f.props ?? {})}`.trim()
 const GATE = /^(G|GATE|B|BASE)\d?$/, DRIVES = /^(G[HL][A-C1-4]?|[HL]O[A-C1-4]?|[HL]G(ATE)?\d?|DR[HL]|TG\d?|BG\d?|[UL]GATE\d?|H?S?GATE)$/
 /** Eingänge, die nur messen oder bezogen auf den Schaltknoten treiben */

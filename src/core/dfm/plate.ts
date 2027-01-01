@@ -1,6 +1,6 @@
 // Prüfungen an der Platine selbst: Bohrung zu Dicke, Langlöcher, Randbohrungen, Kante und V-Nut, Nutzen, Passermarken.
 import type { Vec2 } from '../model'
-import { isPin } from '../model'
+import { isFiducial, isPin } from '../model'
 import { arcPoints, distToLoop, drillAxis, padOutline, pointInPoly } from '../geom'
 import { fiducialNeed } from '../edit/fiducials'
 import { segSeg } from '../edit/copper'
@@ -147,7 +147,7 @@ export function edgeAndPanel(c: Ctx, out: DfmItem[]) {
   for (const p of c.parts) [p.box[0] - ob[0], p.box[1] - ob[1], ob[2] - p.box[2], ob[3] - p.box[3]].forEach((d, k) => { free[k] = Math.min(free[k], d) })
   const rail = Math.max(Math.min(free[0], free[2]), Math.min(free[1], free[3]))
   if (c.parts.length && rail < 5 - 0.05) (rail < 3 ? bad : hint).push(`freier Rand zum Einspannen nur ${mm(Math.max(0, rail), 1)} mm (für die Bestückung 5 mm)`)
-  const fid = b.footprints.filter(f => f.role === 'fiducial' || /FIDUCIAL/i.test(f.lib) || /^FID\d+$/i.test(f.ref)).length
+  const fid = b.footprints.filter(f => isFiducial(f) || /FIDUCIAL/i.test(f.lib)).length
   if (fid < 3) hint.push(`${fid} Passermarken (3 bis 4 auf dem Rand empfohlen)`)
   const src = `${SRC.jlcPcb}; ${SRC.jlcVcut}; ${SRC.jlcMouse}; ${SRC.jlcRail}`, what = `Nutzen ${mm(W, 1)} × ${mm(H, 1)} mm mit ${[P.cuts.length && many(P.cuts.length, 'einer V-Nut', 'V-Nuten'), P.bites.length && many(P.bites.length, 'einer Lochreihe', 'Lochreihen')].filter(Boolean).join(' und ')}`
   if (bad.length) out.push({ id: 'panel', key: 'bad', level: 'warn', state: 'finding', text: `${what}: ${[...new Set(bad)].join('; ')}.`, limit: 'Maße für Nutzen', source: src })
