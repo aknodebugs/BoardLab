@@ -7,6 +7,7 @@ import type { PartInfo } from '../core/export/order'
 import { parseJlcSearch } from '../core/library/online'
 import type { Board } from '../core/model'
 import { learnCatalog } from '../core/parts/catalog'
+import { learnBoardSheets } from './sheetFeed'
 import { handleExt } from '../net/ext'
 import { homeDir, readJson } from '../net/heim'
 import { offlineNow, OFFLINE_TEXT, settingsNow } from '../net/offline'
@@ -28,9 +29,10 @@ export async function askStock(codes: string[]): Promise<Catalog> {
   }
   return out
 }
-/** Frühere Antworten zu den Teilen dieser Platine noch einmal lesen, ohne Abfrage: Nennspannung und Nennstrom stehen darin, auch wenn der Bestand veraltet ist */
+/** Frühere Antworten zu den Teilen dieser Platine noch einmal lesen, ohne Abfrage: Nennspannung und Nennstrom stehen darin, auch wenn der Bestand veraltet ist. Dazu die gelesenen Datenblätter */
 const looked = new Set<string>()
 export function learnKept(b: Board): void {
+  learnBoardSheets(b)
   for (const f of b.footprints) {
     const c = lcscOf(f.props)?.toUpperCase(); if (!c || looked.has(c)) continue
     looked.add(c); const j = readJson<Record<string, unknown>>(join(homeDir(), 'online', 'jlc-parts', c + '.json')); if (j) learnCatalog([j])

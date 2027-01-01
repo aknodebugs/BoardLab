@@ -150,7 +150,7 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
   const worst = hot[0]
 
   // --- gilt das Ergebnis noch? Angaben beim Start der Rechnung merken
-  const sig = useMemo(() => JSON.stringify([settings, eff, sinks, board.thermalMeasure?.calib]), [settings, eff, sinks, board.thermalMeasure?.calib])
+  const typ = useMemo(() => [...resolved.values()].map(r => [r.ref, r.rb, r.ra, r.tMax]), [resolved]), sig = useMemo(() => JSON.stringify([settings, eff, sinks, board.thermalMeasure?.calib, typ]), [settings, eff, sinks, board.thermalMeasure?.calib, typ])
   const work = useMemo(() => thermalWork(board, settings), [board, settings])
   const running = busy !== null
   useEffect(() => { if (running) started ??= { sig, work, at: Date.now(), ms: 0, coupled: !!coupled }; else started = null }, [running]) // eslint-disable-line react-hooks/exhaustive-deps

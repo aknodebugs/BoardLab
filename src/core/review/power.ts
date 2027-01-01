@@ -18,7 +18,7 @@ import { mainsOf } from '../safety/mains'
 import { batteryModel, biasHalf, diodeModel, esrModel, PROTECT_RE, regRow, tvsModel } from '../sim/models'
 import { VT_DEFAULT, type SimElem, type SimNetlist } from '../sim/netlist'
 import { startup } from '../sim/studies'
-import { capKind, collector, deratingChecks, fetChannel, fetNets, fieldAmps, isFet, limitCtx, limitFindings, prefix, railLoad, ratedVolts, show, type DeratingProfile, type LimitCheck, type LimitCtx } from './derating'
+import { capKind, collector, deratingChecks, sheetClashes, fetChannel, fetNets, fieldAmps, isFet, limitCtx, limitFindings, prefix, railLoad, ratedVolts, show, type DeratingProfile, type LimitCheck, type LimitCtx } from './derating'
 import { DEVBOARD } from './esp32'
 import { polarityFet, reverseLoads, switchedNets } from './feeds'
 import { feedCurrents, shortFeeds } from './feedCurrent'
@@ -456,5 +456,6 @@ export function powerChecks(board: Board, o: { volts?: Map<number, NetVoltage>; 
 /** Auslastung und Energiepfad als Befunde der Entwurfsprüfung. done = schon vorhandene Befunde (gegen doppelte Meldungen). */
 export function limitRules(board: Board, volts: Map<number, NetVoltage>, done: { rule: string; refs?: string[] }[] = [], lib?: PartLibrary): PhysFinding[] {
   const ctx = limitCtx(board, { volts, lib })
-  return [...limitFindings(deratingChecks(board, { ctx }), { id: 'derating', name: 'Auslastung der Bauteile' }, done), ...limitFindings(powerChecks(board, { ctx }), { id: 'power', name: 'Energiepfad' }, done)]
+  const odd = sheetClashes(ctx).map((x): PhysFinding => ({ severity: 'info', category: 'Schaltung', rule: 'sheet-clash', title: x.ambient ? `${x.ref} (${x.value}): Temperaturbereich im Datenblatt meint vermutlich die Umgebung` : `${x.ref} (${x.value}): Datenblatt und hinterlegte Daten weichen stark ab`, detail: x.ambient ? `${x.text}.` : `${x.text}. Prüfen, ob das geladene Datenblatt zu genau dieser Ausführung gehört; sonst eigene Werte am Bauteil eintragen.`, source: 'Vergleich des geladenen Datenblatts mit Bauteildatenbank und Katalog', refs: [x.ref] }))
+  return [...odd, ...limitFindings(deratingChecks(board, { ctx }), { id: 'derating', name: 'Auslastung der Bauteile' }, done), ...limitFindings(powerChecks(board, { ctx }), { id: 'power', name: 'Energiepfad' }, done)]
 }

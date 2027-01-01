@@ -43,6 +43,9 @@ export const trustLabel = (t: Trust): string => TRUST_LABEL[t]
 
 // ---------------------------------------------------------------- offene Fragen
 export type AskKind = 'aufbau' | 'kupfer' | 'stroemung' | 'leistung' | 'rth' | 'sonst'
+/** Kennung von Einträgen, die keine Frage sind: Angaben fehlen, ändern aber nichts (partAsk.ts) */
+export const NOT_ASKED = 'nicht:'
+export const isNotAsked = (q: Pick<Question, 'id'>): boolean => q.id.startsWith(NOT_ASKED)
 export interface Question { id: string; kind: AskKind; input: Input; /** So viel ändert die Antwort höchstens an der Temperatur (K) */ effect?: number }
 
 /** Verschiedene Rechnungen fragen dasselbe mit anderen Worten – nach der Angabe zusammenfassen, die gebraucht wird */

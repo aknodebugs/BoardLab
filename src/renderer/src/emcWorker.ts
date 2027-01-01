@@ -1,4 +1,5 @@
 // Induktivität einer Schaltschleife im Hintergrund: Die Feldrechnung dauert 1 bis 3 s und hielte sonst das Fenster an.
+import './partDataIn'
 import type { Board } from '@core/model'
 import { analyzeHotLoops } from '@core/emc/hotLoop'
 import type { LoopInductance } from '@core/emc/loopBoard'

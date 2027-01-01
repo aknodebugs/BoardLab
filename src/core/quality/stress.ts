@@ -298,11 +298,13 @@ function run(raw: Board, o: StressOptions): StressResult {
 
   // ---------- Temperatur ----------
   if (o.thermal !== false) guard('Alles gleichzeitig an', 'Temperatur der Bauteile', () => {
-    const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)])), cur = new Map<number, { current: number; from?: 'net' | 'class' }>(netCurrents(board)); for (const [n, q] of need) if (!cur.has(n)) cur.set(n, { current: q.a, from: 'net' })
+    const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)])), cur = new Map<number, { current: number; from?: 'net' | 'class'; least?: true }>(netCurrents(board))
+    // Die Summe der bekannten Verbraucher ist nur ein Mindeststrom, solange einer fehlt (offene Klemme): Daraus folgt nie eine Entwarnung
+    for (const [n, q] of need) if (!cur.has(n)) cur.set(n, { current: q.a, from: 'net', ...(q.sure ? {} : { least: true as const }) })
     const auto = autoPowers({ board, pkgs, lib: o.lib, volts: c.volts, currents: cur, ambient: amb, loss: lossOf(board) }), eff = effectivePowers(auto, {}), res = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, resolvePart(f, pkgs.get(f.ref)!, o.lib)])), pp = partPowers(eff, {}, auto, res)
     // Jedes Teil ohne bekannte Verlustleistung zählt: Solange eines fehlt, gibt es keine Entwarnung für die ganze Platine. Ausgenommen sind kleine Bauformen
     // (höchstens 0,5 W, autoPower.ts) von Widerständen, Spulen und Anzeigen
-    const tiny = (a: (typeof auto)[number], f: Footprint) => a.vague === 'klein' && !c.isIC(f) && !isFet(c, f) && !/^(Q|T)$/.test(prefix(f)), guess = new Set(auto.filter(a => a.how === 'grob' || a.how === 'typisch' && a.basis?.inputs?.some(i => i.ask)).map(a => a.ref))
+    const tiny = (a: (typeof auto)[number], f: Footprint) => a.vague === 'klein' && !c.isIC(f) && !isFet(c, f) && !/^(Q|T)$/.test(prefix(f)), guess = new Set(auto.filter(a => a.how === 'grob' || a.how === 'typisch' || unproven(a)).map(a => a.ref))
     const S = { group: 'Alles gleichzeitig an' as const, unit: '°C', fault: false }, big = auto.filter(a => unproven(a) && c.parts.some(f => f.ref === a.ref && !tiny(a, f))), names = (l: string[], n: number) => l.slice(0, n).join(', ') + (l.length > n ? ` und ${l.length - n} weitere` : ''), lack = big.map(a => a.ref)
     const blind = (rest = '') => add({ ...S, title: `Temperatur der Platine insgesamt: ${big.length} ${big.length === 1 ? 'Bauteil' : 'Bauteile'} ohne bekannte Verlustleistung`, state: 'nicht geprüft', refs: lack, how: `${big.slice(0, 3).map(a => `${a.ref}: ${a.note.replace(/\.$/, '')}`).join('; ')}${big.length > 3 ? ` und ${big.length - 3} weitere` : ''}. ${rest}`.trim(), source: 'Wärmerechnung der Platine', missing: `Verlustleistung von ${names(lack, 12)}` })
     if (!pp.length) { if (big.length) blind(); return }

@@ -2,7 +2,7 @@
 // Hauptprozess (net/sheetLoader.ts); hier steht nur, was gilt. Ein Stand für alle Ansichten.
 import { useSyncExternalStore } from 'react'
 import type { Board } from '@core/model'
-import { forgetSheets, learnSheets, type SheetFacts } from '@core/datasheet/facts'
+import { forgetSheets, learnSheets, sheetsVersion, type SheetFacts } from '@core/datasheet/facts'
 import { sheetParts, type SheetPart, type SheetParts } from '@core/datasheet/parts'
 import type { SheetSummary } from '../../net/sheetLoader'
 import { post } from './partSource'
@@ -14,6 +14,8 @@ let state: State = { sheets: null, facts: new Map(), view: null, error: '' }
 const seen = new Set<() => void>()
 const set = (p: Partial<State>) => { state = { ...state, ...p }; for (const f of seen) f() }
 export const useSheets = (): State => useSyncExternalStore(f => { seen.add(f); return () => { seen.delete(f) } }, () => state, () => state)
+/** Stand der Werte, mit denen gerechnet wird. Ändert er sich, rechnet die Anzeige neu; gemerkte Ergebnisse gelten nicht mehr */
+export const useSheetsVersion = (): number => useSyncExternalStore(f => { seen.add(f); return () => { seen.delete(f) } }, sheetsVersion, sheetsVersion)
 export const showSheet = (view: SheetView | null) => set({ view })
 
 let now: SheetParts = { parts: [], unnamed: [] }, fingerprint = '', timer = 0, round = 0
@@ -30,17 +32,28 @@ async function look(start = false): Promise<void> {
   try { const s = await post<Sheets>('/ext/sheets/status', body({ start })); if (mine !== round) return; await take(s) } catch (e) { if (mine === round) set({ error: (e as Error).message }) }
   if (mine === round) timer = window.setTimeout(() => void look(), state.sheets?.running ? 1500 : 30_000)
 }
+/** Solange noch Blätter laden, kommen neue Werte höchstens in diesem Abstand (ms) in die Rechnungen: Sonst finge auf großen Platinen jede Prüfung mit jedem Blatt von vorn an */
+const PACE = 15_000
+let waiting: SheetFacts[] = [], learned = 0
+function use(more: SheetFacts[], busy: boolean): boolean {
+  waiting.push(...more); if (!waiting.length || busy && Date.now() - learned < PACE) return false
+  const l = waiting; waiting = []; learned = Date.now(); return learnSheets(l) > 0
+}
 async function take(s: Sheets): Promise<void> {
+  // Nicht mehr im Speicher (anderes Fenster, KI-Werkzeug, neuer Leser): Dessen Werte gelten auch hier nicht weiter
+  const gone = s.list.filter(x => x.state === 'fehlt' && state.facts.has(x.key)).map(x => x.key)
+  if (gone.length) { const m = new Map(state.facts); for (const k of gone) m.delete(k); waiting = waiting.filter(x => !gone.includes(x.key)); forgetSheets(gone); set({ facts: m }) }
   const mine = round, fresh = s.list.filter(x => x.state === 'da' && state.facts.get(x.key)?.at !== x.at).map(x => x.key), want = new Set(fresh)
   set({ sheets: s, error: '' })
-  if (!fresh.length) return
+  if (!fresh.length) { if (use([], s.running)) set({}); return }
   const r = await post<{ facts: SheetFacts[] }>('/ext/sheets/facts', { parts: now.parts.filter(p => want.has(p.key)) }); if (mine !== round) return
-  if (learnSheets(r.facts)) { const m = new Map(state.facts); for (const x of r.facts) m.set(x.key, x); set({ facts: m }) }
+  use(r.facts, s.running)
+  const m = new Map(state.facts); for (const x of r.facts) m.set(x.key, x); set({ facts: m })
 }
 export async function setSheetsAuto(on: boolean): Promise<void> { await post('/ext/sheets/auto', { on }); if (state.sheets) set({ sheets: { ...state.sheets, auto: on } }); await look(on) }
 /** allow = Beschriftung oder Adresse, die der Nutzer genau so gesehen und angeklickt hat */
 export async function loadSheets(keys?: string[], allow?: string): Promise<void> { const only = keys && new Set(keys); await post('/ext/sheets/load', { parts: only ? now.parts.filter(p => only.has(p.key)) : now.parts, force: true, ...(allow ? { allow } : {}) }); await look() }
-export async function removeSheet(key: string): Promise<void> { await post('/ext/sheets/remove', { key }); const m = new Map(state.facts); m.delete(key); forgetSheets([key]); set({ facts: m }); await look() }
+export async function removeSheet(key: string): Promise<void> { await post('/ext/sheets/remove', { key }); const m = new Map(state.facts); m.delete(key); waiting = waiting.filter(x => x.key !== key); forgetSheets([key]); set({ facts: m }); await look() }
 
 const toBase64 = (b: Uint8Array) => { let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000)); return btoa(s) }
 /** Hineingezogene PDFs (auch ein ganzer Ordner). key = genau dieses Bauteil, sonst sucht BoardLab die Teile, die das Blatt nennt */

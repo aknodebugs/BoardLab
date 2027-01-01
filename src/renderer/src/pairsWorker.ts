@@ -1,4 +1,5 @@
 // Hintergrund-Thread für die Differenzpaare (Aufruf: pairsJob.ts)
+import './partDataIn'
 import type { Board } from '@core/model'
 import { pairsOf } from './pairsJob'
 

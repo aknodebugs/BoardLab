@@ -1,5 +1,6 @@
 // Differenzpaare „wie gebaut" im Hintergrund rechnen: Die Feldrechnung braucht bei vielen Paaren über eine halbe Sekunde.
 // Je Anfrage ein eigener Thread; eine neue Anfrage beendet die alte. Startet er nicht, rechnet das Fenster selbst.
+import { feed } from './partData'
 import { useEffect, useRef, useState } from 'react'
 import { netElectrics, type PairElectrics } from '@core/current/overview'
 import { suggestPairs } from '@core/edit/lengths'
@@ -30,7 +31,7 @@ export function usePairs(board: Board): { pairs: PairElectrics[] | null; busy: b
         w = new Worker(new URL('./pairsWorker.ts', import.meta.url), { type: 'module' })
         w.onerror = w.onmessageerror = local
         w.onmessage = (e: MessageEvent<PairElectrics[] | null>) => { w?.terminate(); w = null; done(e.data) }
-        w.postMessage({ ...board, stepData: undefined })
+        feed(w).postMessage({ ...board, stepData: undefined })
       } catch { local() }
     }, 120)
     return () => { over = true; clearTimeout(t); w?.terminate() }

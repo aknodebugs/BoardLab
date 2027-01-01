@@ -1,5 +1,6 @@
 // Gesamturteil und Kritik im Hintergrund: Eine Rechnung für Prüfung, Schrittleiste und Bestellansicht, damit nirgends ein anderes Urteil
 // steht. Auf großen Platinen dauert sie einige Sekunden; solange stünde sonst das Fenster.
+import { feed } from './partData'
 import { safeDrc } from './safeDrc'
 import { useEffect, useRef, useState } from 'react'
 import type { Board } from '@core/model'
@@ -64,7 +65,7 @@ export function useVerdict(now: Board | null, make: () => Omit<VerdictInput, 'bo
         w = new Worker(new URL('./verdictWorker.ts', import.meta.url), { type: 'module' })
         w.onerror = e => end(null, e.message); w.onmessageerror = () => end(null)
         w.onmessage = (e: MessageEvent<VerdictAnswer>) => end(e.data.out, e.data.why)
-        w.postMessage({ ...input.current(), board: { ...board, stepData: undefined, models3d: undefined }, notes: catalogNotes() } satisfies VerdictInput)
+        feed(w).postMessage({ ...input.current(), board: { ...board, stepData: undefined, models3d: undefined }, notes: catalogNotes() } satisfies VerdictInput)
       } catch (e) { end(null, e instanceof Error ? e.message : String(e)) }
     }, 900)
     return () => { over = true; window.clearTimeout(t); w?.terminate() }

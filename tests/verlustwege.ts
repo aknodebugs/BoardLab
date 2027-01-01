@@ -21,8 +21,8 @@ const loss = (l: P[], volts: Record<string, number>, ref: string) => {
 
 console.log('Relais: Spule und Kontakt')
 {
-  // Q3 schaltet die Schiene auf SW. Dahinter hängt entweder die Spule oder der Kontakt des Relais
-  const via = (pins: string, more: P[] = [J('AUS', 'J3')]) => loss([J('+24V'), ['Q3', 'AO3401A', SOT, '1/G:G3 2/S:+24V 3/D:SW'], ['K1', 'SRD-24VDC-SL-C', 'Relay', pins], ...more], { '+24V': 24 }, 'Q3')
+  // Q3 schaltet die Schiene auf SW, ein Taster steuert ihn. Dahinter hängt entweder die Spule oder der Kontakt des Relais
+  const via = (pins: string, more: P[] = [J('AUS', 'J3')]) => loss([J('+24V'), ['Q3', 'AO3401A', SOT, '1/G:G3 2/S:+24V 3/D:SW'], ['SW1', 'Taster', 'Button', '1:G3 2:GND'], ['K1', 'SRD-24VDC-SL-C', 'Relay', pins], ...more], { '+24V': 24 }, 'Q3')
   const coil = via('A1/A1:SW A2/A2:GND 11/COM:X1 14/NO:X2'), out = via('A1/A1:+24V A2/A2:GND 11/COM:SW 14/NO:AUS'), num = via('A1:SW A2:GND 11:X1 14:X2'), numOut = via('A1:+24V A2:GND 11:SW 14:AUS'), plain = via('1:SW 2:GND 3:X1 4:X2')
   ok(!coil.open && coil.hi! < 0.3, `Schalter vor der Spule: ${coil.says}`); ok(!num.open, `Spule nur nach Pinnummer A1/A2: ${num.says}`)
   ok(out.open, `Schalter vor dem Kontakt, dahinter eine Klemme: ${out.says}`); ok(numOut.open, `Kontakt nur nach Pinnummer: ${numOut.says}`); ok(plain.open, `Spule nicht erkennbar: ${plain.says}`)

@@ -1,5 +1,6 @@
 // Arbeitslogik des MCP-Servers: ein geöffnetes Projekt im Speicher und die Werkzeuge darauf.
 // Ohne MCP-Abhängigkeit, damit sich alles direkt testen lässt. Koordinaten in mm.
+import { BoardMemo } from '../core/memo'
 import { divide } from '../core/design/division'
 import { applyRenumber, renamePart, renumberPlan } from '../core/schematic/annotate'
 import { compareLines, compareSchematicBoard } from '../core/schematic/compare'
@@ -722,7 +723,7 @@ export class Session {
     }
   }
   // ---------- Soll/Ist-Prüfungen und Freigaben ----------
-  private checkRuns = new WeakMap<Board, ExpectRun>()
+  private checkRuns = new BoardMemo<ExpectRun>()
   /** Ergebnisse der Soll/Ist-Prüfungen, je Stand der Platine einmal gerechnet. Fällt die Rechnung aus, haben die Prüfungen kein Ergebnis. */
   private checkRun(b: Board): ExpectRun {
     let run = this.checkRuns.get(b); if (run) return run

@@ -1,5 +1,6 @@
 // Gemeinsames der Kennzahlen (Verlegung und Anordnung): Aufbau eines Messwerts, Netzarten, Paare, kleine Geometrie.
 // Eine Kennzahl ohne messbare Stelle hat den Wert null – nie 0, damit „nicht gemessen" nicht wie „in Ordnung" aussieht.
+import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { arcPoints, padOutline, pointInBigPoly, polyArea } from '../geom'
 import { GND_RE, isGround, netLeaf } from '../netNames'
@@ -78,7 +79,7 @@ export interface NetInfo {
   pads: Map<number, NetPad[]>
   area: number
 }
-const infoCache = new WeakMap<Board, NetInfo>()
+const infoCache = new BoardMemo<NetInfo>()
 export function netInfo(board: Board): NetInfo {
   const old = infoCache.get(board); if (old) return old
   const area = Math.abs(polyArea(board.outline[0] ?? [])) || Math.max(1, (board.bbox.maxX - board.bbox.minX) * (board.bbox.maxY - board.bbox.minY))

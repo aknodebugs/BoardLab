@@ -1,5 +1,6 @@
 // Fertigungspaket im Hintergrund: erzeugen und zurücklesen, ein fertiges Paket prüfen, das Freigabebündel packen und
 // Dateien für die Vorschau zeichnen. Bei großen Platinen dauert das 10 s und mehr, so lange bliebe sonst das Fenster stehen.
+import './partDataIn'
 import type { Board } from '@core/model'
 import { silkNote } from '@core/edit/silkWidth'
 import { boardForFab, fabFiles, fabPackage, type FabFileEntry, type FabPackage } from '@core/export/fabPackage'

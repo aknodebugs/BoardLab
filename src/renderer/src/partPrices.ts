@@ -9,6 +9,7 @@ import type { Board } from '@core/model'
 import { catalogNotes, learnCatalog } from '@core/parts/catalog'
 import { api, lcscPart } from './partSource'
 import { offlineKnown, useOffline } from './offline'
+import { useSheetsVersion } from './sheetStore'
 
 /** JLC-Sortiment der Bibliothek (offline, mit Lagerbestand): letzter Stand sofort, beim Öffnen der Stückliste neu geladen */
 const sortiment = sortimentLoader(() => api<unknown>('/ext/jlc/stock'))
@@ -21,8 +22,8 @@ const priceIo = {
 }
 
 /** Nennwerte aus dem Katalog zu den Teilen der Platine: beim Öffnen, was schon auf der Platte liegt; mit ask (Reiter Wärme) auch, was noch fehlt,
- *  auf demselben Weg wie die Stückliste. Ergebnis: wie viele Einträge bekannt sind, für die Neuberechnung. */
-export function useCatalogNotes(board: Board | null, ask: boolean): number {
+ *  auf demselben Weg wie die Stückliste. Ergebnis: Kennung des Stands, für die Neuberechnung; sie ändert sich auch, wenn ein Datenblatt dazukommt oder wegfällt. */
+export function useCatalogNotes(board: Board | null, ask: boolean): string {
   const [known, setKnown] = useState(0), tried = useRef(new Set<string>()), asked = useRef(new Set<string>())
   const codes = useMemo(() => [...new Set((board?.footprints ?? []).map(f => lcscOf(f.props)?.toUpperCase() ?? '').filter(c => /^C\d{1,12}$/.test(c)))].sort().join(','), [board])
   useEffect(() => {
@@ -41,7 +42,7 @@ export function useCatalogNotes(board: Board | null, ask: boolean): number {
     })()
     return () => { on = false }
   }, [codes, ask])
-  return known
+  return `${known}|${useSheetsVersion()}`
 }
 
 export function usePartPrices(lines: BomLine[], boards: number) {

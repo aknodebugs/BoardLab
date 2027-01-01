@@ -7,6 +7,7 @@
 import { EVIDENCE } from './evidence'
 import { DAY, NOT_READ, gelesen, isRead } from './origin'
 import type { Input } from '../calc/basis'
+import type { SheetClash } from '../datasheet/feed'
 
 export type PartClass = 'mosfet' | 'bjt' | 'diode' | 'ldo' | 'switcher' | 'psu' | 'ic' | 'mcu' | 'module' | 'resistor' | 'capacitor' | 'led' | 'other'
 
@@ -55,6 +56,30 @@ export interface PartData {
   own?: (keyof PartData)[]
   /** Felder aus dem Katalogtext des bestellten Teils (parts/catalog.ts) und dessen Nummer */
   cat?: (keyof PartData)[]; catCode?: string
+  // --- automatisch aus dem Datenblatt gelesen (datasheet/feed.ts) ---
+  /** Felder aus dem Datenblatt und ihre Fundstelle */
+  sheet?: Partial<Record<keyof PartData, string>>
+  /** Größen, bei denen das Datenblatt stark von den eingebauten Daten oder vom Katalog abweicht */
+  clash?: SheetClash[]
+  /** absoluter Grenzwert der Sperrschicht aus dem Blatt (°C), wenn es keine Betriebsgrenze nennt: Er kann eine Grenze senken, nie heben */
+  tjAbs?: number
+  /** höchste Gate-Source-Spannung (V, Betrag); Rds(on) höchstens je Gate-Spannung, kleinste zuerst */
+  vgsMax?: number; rdsAt?: { vgs: number; mohm: number; from: string; /** eingebauter Wert, nicht aus dem Blatt */ old?: true }[]
+  /** Rds(on) kennt nur das Datenblatt: Ohne bekannte Gate-Spannung ist er eine Untergrenze */
+  rdsOnly?: true
+  /** idMax gilt bei 25 °C Gehäusetemperatur; Dauerstrom bei 25 °C Umgebung (A) */
+  idCase?: true; idAmb?: number
+  /** Dauerstrom höchstens je Gate-Spannung (A), kleinste zuerst; amb: bei 25 °C Umgebung */
+  idAt?: { vgs: number; a: number; amb?: number; from: string }[]
+  /** Gate-Ladung höchstens und typisch (C) bei at Volt, Eingangskapazität (F), Schwelle (V); Ladung beim Umschalten (nC); Ausgangskapazität (pF) */
+  gate?: { qg: number; typ: number; at: number; ciss?: number; vth?: number; from: string }
+  swing?: { nC: number; whole: boolean; /** Höchstwert, nicht nur typisch */ firm?: true; from: string }; cossPf?: { v: number; from: string }
+  /** Diode: größte Flussspannung je Strom; LED: kleinste und größte */
+  vfAt?: { i: number; v: number; from: string }[]; vfBand?: [number, number]
+  /** Referenz am Rückführeingang (V), feste Schaltfrequenz (Hz), Ruhestrom (mA) beim Ausgangsstrom load (A) */
+  vref?: { min?: number; typ: number; max?: number; from: string }; fswHz?: { v: number; from: string }; iqMa?: { typ: number; max?: number; load: number; from: string }
+  /** adressierbare LED: höchste Stromaufnahme (A) */
+  ledAmps?: { a: number; from: string }
   note?: string
   /** Anschlussbelegung je Gehäuse laut Datenblatt */
   pinout?: Pinout[]
@@ -478,17 +503,24 @@ function lookSeed(texts: string[]): PartData | undefined {
 }
 export const seedCount = SEEDS.length
 /** Herkunft eines Werts der Datenbank für Rechenbasis und Befundtext: „datenblatt“ nur, wenn genau dieses Feld nachgelesen ist */
-export function seedOrigin(d: Pick<Partial<PartData>, 'mpn' | 'src' | 'read' | 'own' | 'like' | 'cat' | 'catCode'>, ...keys: (keyof PartData)[]): { trust: Input['trust']; source: string } {
+export function seedOrigin(d: Pick<Partial<PartData>, 'mpn' | 'src' | 'read' | 'own' | 'like' | 'cat' | 'catCode' | 'sheet' | 'clash'>, ...keys: (keyof PartData)[]): { trust: Input['trust']; source: string } {
+  // Nennt das Blatt einen günstigeren Wert, der nicht nachweislich dasselbe meint, gilt der strengere, und die Herkunft sagt es
+  const loose = d.clash?.find(c => c.near && keys.includes(c.field) && !d.own?.includes(c.field)); if (loose) { const { clash: _c, ...o } = d, s = seedOrigin(o, ...keys); return { ...s, source: `${s.source}; ${nearText(loose)}` } }
   if (keys.length && keys.every(k => d.own?.includes(k))) return { trust: 'eingabe', source: 'eigene Bauteilbibliothek' }
+  if (d.sheet && keys.some(k => d.sheet![k])) {
+    const { sheet, ...old } = d, rest = keys.filter(k => !sheet[k]), o = rest.length ? seedOrigin(old, ...rest) : undefined
+    return { trust: o?.trust ?? 'datenblatt', source: [...new Set(keys.flatMap(k => sheet[k] ?? [])), ...(o ? [o.source] : [])].join('; ') }
+  }
   if (keys.some(k => d.cat?.includes(k))) return { trust: 'richtwert', source: `aus Katalog (${d.catCode}, Text ohne Prüfbedingungen, Datenblatt gilt)` }
   const ok = keys.length > 0 && isRead(d.src) && keys.every(k => d.read?.includes(k))
   return { trust: ok ? 'datenblatt' : 'richtwert', source: `Bauteildatenbank ${d.mpn ?? ''}${d.like ? `, angewandt auf ${d.like}` : ''} (${ok ? d.src : NOT_READ})` }
 }
+const nearText = (c: SheetClash): string => { const n = (v: number) => String(+v.toPrecision(3)).replace('.', ','); return `das Datenblatt nennt ${n(c.sheet)} ${c.unit} (${c.from}), nicht nachweislich dieselbe Angabe, darum gilt der strengere Wert ${n(c.other)} ${c.unit}` }
 /** Alle Muster und Typen für die Prüfung der Vermerke (tests/partSources.ts) */
 export const seedTypes = SEEDS.map(s => ({ mpn: s.mpn, cls: s.cls }))
 /** Eigene Werte vor die eingebauten setzen. Der Vermerk des Datenblatts gilt danach nur noch für die Felder, die nicht überschrieben sind. */
 export function withOwn<T extends Partial<PartData>>(seed: PartData | undefined, own: T | undefined): (Partial<PartData> & T) | undefined {
   if (!seed && !own) return undefined
   const keys = Object.keys(own ?? {}).filter(k => (own as Record<string, unknown>)[k] !== undefined) as (keyof PartData)[]
-  return { ...seed, ...own, ...(seed?.read ? { read: seed.read.filter(k => !keys.includes(k)) } : {}), ...(keys.length ? { own: keys } : {}) } as Partial<PartData> & T
+  return { ...seed, ...own, ...(seed?.sheet ? { sheet: Object.fromEntries(Object.entries(seed.sheet).filter(([k]) => !keys.includes(k as keyof PartData))) } : {}), ...(seed?.clash ? { clash: seed.clash.filter(c => !keys.includes(c.field)) } : {}), ...(seed?.read ? { read: seed.read.filter(k => !keys.includes(k)) } : {}), ...(keys.length ? { own: keys } : {}) } as Partial<PartData> & T
 }

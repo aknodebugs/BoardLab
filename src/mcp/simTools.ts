@@ -4,6 +4,7 @@ import { z } from 'zod'
 import type { ToolFn } from './calcTools'
 import type { Session } from './session'
 import { mergeMeasured } from '../core/current/measured'
+import { trialNote } from '../core/review/simNotes'
 import { recorded, simAnalyze, type SimAnalyzeArgs, type SimFaultArgs, type SimMcArgs } from './sim'
 
 const common = {
@@ -40,8 +41,8 @@ export function briefModel<T extends object>(out: T, all?: boolean): T {
 /** Was die Simulation findet, zählt auch im Gesamturteil (release_check, run_checks, Fenster) */
 function keep<T extends object>(s: Session, run: () => T): T {
   const { out, ran } = recorded(run); if (!ran) return out
-  const b = s.need(), measured = mergeMeasured(b.measured, { copper: [], parts: [], ran }); if (JSON.stringify(measured) !== JSON.stringify(b.measured)) s.board = { ...b, measured }
-  return ran.trial ? { ...out, in_verdict: `Nicht ins Gesamturteil übernommen, weil es ein Versuch neben den Vorgaben ist: ${ran.trial}. Gilt der Wert im Betrieb, mit set_net_voltage oder set_net_rules eintragen und neu rechnen.` } : out
+  const b = s.need(), measured = mergeMeasured(b.measured, { copper: [], parts: [], ran }, b), note = trialNote(b, b.measured?.sim, ran); if (JSON.stringify(measured) !== JSON.stringify(b.measured)) s.board = { ...b, measured }
+  return note ? { ...out, in_verdict: note } : out
 }
 
 export function registerSimTools(tool: ToolFn, s: Session) {

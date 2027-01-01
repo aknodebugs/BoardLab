@@ -1,5 +1,6 @@
 // Verlegen im Hintergrund („Alle Netze verlegen“, „Netz verlegen“): rechnet routeAll bzw. routeNets und meldet Fortschritt,
 // Zwischenstände (für „Stoppen und behalten“) und am Ende das Ergebnis. Bewusst dünn – die Logik steckt in routeAll.ts.
+import './partDataIn'
 import { editorWidth, routeAll, routeNets } from '@core/edit/routeAll'
 import type { Board } from '@core/model'
 

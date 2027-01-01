@@ -10,6 +10,7 @@ import { padOutline, pointInPoly } from '../geom'
 import { padArea } from '../export/paste'
 import { classify } from '../packages'
 import { faradOf, ohmOf, resistorRating } from '../parts/resolve'
+import { addressable, withSheet } from '../datasheet/feed'
 import { findSeed } from '../parts/db'
 import { catalogLimits } from '../parts/catalog'
 import { icDraw } from '../parts/icDraw'
@@ -40,7 +41,7 @@ const smallSwitch = (f: Footprint): number => {
   if (/\b(MMBT|PMBT|SMBT|2N|PZT|CMBT)(2222|2907|440[13]|5401|5551|5087|5088|A[0-9]\d)|\b(BC8[01]7|BC3[23]7|S8050|S8550|S9012|S9013|S9014|S9015|S9018)/.test(t)) return 0.8
   if (/\bSS8[05]50/.test(t)) return 1.5
   // Datenblattwert aus Bauteildatenbank oder Katalog; mehr als 6 A führt auch der beste Transistor im SOT-23 nicht dauernd (Richtwert)
-  const s = findSeed(f.value, f.props?.LibRef ?? '', f.lib), k = catalogLimits({ props: f.props ?? {} })?.part, i = s?.idMax ?? s?.icMax ?? k?.idMax ?? k?.icMax; if (i) return i
+  const s = withSheet({ ...f, props: f.props ?? {} }, findSeed(f.value, f.props?.LibRef ?? '', f.lib)), k = catalogLimits({ props: f.props ?? {} })?.part, i = s?.idMax && Math.max(s.idMax, s.idAmb ?? 0) || s?.icMax || k?.idMax || k?.icMax; if (i) return i
   return /SOT-?23(?!\d)/i.test(f.lib) ? 6 : 1e9
 }
 
@@ -63,7 +64,9 @@ const diodeAmps = (v: string): number => {
 }
 export const smallDiode = (f: Footprint): number => {
   // Wert und Bestellnummer: Widersprechen sie sich, zählt der größere Strom. Eine Bestellnummer, die sich nicht lesen lässt, widerlegt den Wert nicht
-  const a = diodeAmps(f.value.trim().toUpperCase()), b = diodeAmps(mpnOf(f.props ?? {}).trim().toUpperCase()); return a < 1e9 && b < 1e9 ? Math.max(a, b) : Math.min(a, b)
+  const a = diodeAmps(f.value.trim().toUpperCase()), b = diodeAmps(mpnOf(f.props ?? {}).trim().toUpperCase()); const n = a < 1e9 && b < 1e9 ? Math.max(a, b) : Math.min(a, b)
+  // Sagt der Name nichts, zählt der Dauerstrom aus dem Datenblatt; bei Doppeldioden meint er oft nur eine Hälfte
+  return n < 1e9 || new Set(f.pads.filter(isPin).map(p => p.num)).size !== 2 ? n : withSheet({ ...f, props: f.props ?? {} }, undefined)?.ifMax ?? n
 }
 /** Höchste Leistung der Z-Diode (W) nach Baureihe oder kleiner Bauform; undefined = nicht bekannt */
 const zenerWatts = (f: Footprint): number | undefined => {
@@ -163,7 +166,7 @@ export function farAmps(board: Board, f: Footprint, net: number): number {
 }
 /** Größter Strom eines Spannungsreglers an diesem Netz (A) aus seinem Höchststrom; am Eingang eines Abwärtswandlers im Verhältnis der Spannungen, mit 80 % Wirkungsgrad. undefined = kein Regler oder Daten fehlen */
 export function regAmps(board: Board, f: Footprint, net: number): number | undefined {
-  const i = findSeed(f.value, f.props?.LibRef ?? '', f.lib)?.ioutMax; if (!i) return undefined
+  const i = withSheet({ ...f, props: f.props ?? {} }, findSeed(f.value, f.props?.LibRef ?? '', f.lib))?.ioutMax; if (!i) return undefined
   const g = regulatorNets(board, f); if (!g || g.inp !== net && g.out !== net && g.sw !== net) return undefined
   if (g.inp !== net) return i
   const v = voltsOf(board), vi = v.get(net)?.v, vo = g.out === undefined ? undefined : v.get(g.out)?.v ?? g.v; return g.topo === 'buck' && vi && vo && vi > vo ? i * vo / vi / 0.8 : g.topo === 'boost' ? undefined : i
@@ -199,7 +202,7 @@ export function drawAmps(board: Board, f: Footprint, roles: Map<string, string>,
   if (k === 'C') return 0
   let a = Infinity
   if (byPad && p.type === 'smd') a = PAD_A * f.pads.filter(q => q.net === p.net).reduce((s, q) => s + padArea(q), 0)
-  if (isLed(f)) return Math.min(a, indicator(f) ? 0.03 : far())
+  if (isLed(f) || addressable(f)) { const led = withSheet({ ...f, props: f.props ?? {} }, findSeed(f.value, f.props?.LibRef ?? '', f.lib))?.ledAmps; return Math.min(a, led?.a ?? Infinity, indicator(f) ? 0.03 : far()) }
   if (/^R[A-Z]?$/.test(k)) { const o = ohmOf(f); return o === undefined || o <= 1 ? a : Math.min(a, lim(resistorAmps(f, board))) }
   if (/^(D|CR|ZD|VR)$/.test(k)) {
     if (CLAMP.test(text(f)) || /\bTVS|ESD/i.test(f.lib)) return 0

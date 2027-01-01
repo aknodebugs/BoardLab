@@ -5,7 +5,7 @@ import type { Footprint } from '@core/model'
 import { libKey } from '@core/parts/resolve'
 import type { AutoPower } from '@core/thermal/autoPower'
 import type { LossKey } from '@core/thermal/partPower'
-import type { Question } from './basisText'
+import { NOT_ASKED, type Question } from './basisText'
 
 /** Datenblattwerte, die für alle Bauteile dieses Typs gelten (eigene Bibliothek) */
 export type TypeKey = 'rdsOn' | 'vf'
@@ -50,7 +50,9 @@ export function partQuestions(parts: Footprint[], auto: AutoPower[], powers: Rec
   for (const f of parts) {
     const a = by.get(f.ref)
     if (!a || f.ref in powers) continue
-    const open = a.how === 'offen', asks = (a.basis?.inputs ?? []).filter(i => i.ask && !i.net)
+    const open = a.how === 'offen', all = (a.basis?.inputs ?? []).filter(i => i.ask), asks = all.filter(i => !i.net)
+    // Fehlt nur der Strom eines Netzes, steht dafür schon eine Frage da (netAsks); sie gilt für alle Teile an diesem Netz
+    if (open && all.length && !asks.length) continue
     if (open && many && prio(f.ref) === 6) { rs.push(f.ref); continue }
     if (!asks.length && !open) continue
     const loss = [...new Set(asks.flatMap(lossFor))], type = [...new Set(asks.map(typeFor).filter((x): x is TypeKey => !!x))]
@@ -61,7 +63,7 @@ export function partQuestions(parts: Footprint[], auto: AutoPower[], powers: Rec
     rows.push({ open, weight: a.effectK ?? (a.basis?.hi ?? 0) - (a.basis?.lo ?? 0), key: `${libKey(f.value) || f.ref}|${prio(f.ref)}|${loss}|${type}|${watts}|${volts ?? ''}`, value: f.value, ask: first, q: {
       id: `leistung:${f.ref}`, kind: 'leistung', refs: [f.ref], loss, type, watts, ...(volts ? { volts } : {}), ...(a.effectK !== undefined && !open ? { effect: a.effectK } : {}),
       input: { name: `Verlustleistung ${f.ref}`, ref: f.ref, ask: first, trust: open ? 'fehlt' : asks[0].trust, value: open ? '' : a.w !== undefined ? `${a.w.toLocaleString('de-DE', { maximumFractionDigits: 3 })} W` : '',
-        source: open ? [f.value, a.note.replace(/ – Leistung eintragen$/, '')].filter(Boolean).join(' · ') : a.effectK !== undefined ? `${a.note.split(/; |: /)[0]} · ändert die Temperatur dieses Bauteils um höchstens ${Math.round(a.effectK)} K` : undefined }
+        source: open ? [f.value, a.note.replace(/ – Leistung eintragen$/, '')].filter(Boolean).join(' · ') : a.effectK !== undefined ? `${a.note.split(/; |: /)[0]} · ändert die Temperatur dieses Bauteils um etwa ${Math.round(a.effectK)} K` : undefined }
     } })
   }
   // Je Zeile zählt, was alle Bauteile dieses Typs zusammen ausmachen
@@ -75,8 +77,22 @@ export function partQuestions(parts: Footprint[], auto: AutoPower[], powers: Rec
   const list = [...out.values()].sort((a, b) => Number(b.open) - Number(a.open) || (a.open ? prio(a.q.refs[0]) - prio(b.q.refs[0]) || b.q.refs.length - a.q.refs.length : b.weight - a.weight)).map(x => x.q)
   if (rs.length) list.push({ id: `sonst:${OPEN_R}`, kind: 'sonst', refs: rs, loss: [], type: [], watts: false,
     input: { name: OPEN_R, value: '', trust: 'fehlt', ask: `Führt einer von ${rs.length} Widerständen viel Strom?`, source: 'Strom unbekannt; an Signalen ist die Wärme meist vernachlässigbar, im Leistungsteil nicht' } })
+  // Wonach mit Grund nicht gefragt wird, steht dabei, zählt aber nicht als offen (basisNote.tsx zeigt es unter der Liste)
+  for (const x of notAsked(parts, auto, powers)) list.push({ id: `${NOT_ASKED}${x.refs[0]}`, kind: 'sonst', refs: x.refs, loss: [], type: [], watts: false, input: { name: `Leistung ${names(x.refs)}`, value: '', trust: 'geschaetzt', source: notAskedText(x) } })
   return list
 }
+export interface NotAsked { refs: string[]; value: string; why: string }
+/** Angaben, die fehlen oder ungenau sind, nach denen aber niemand gefragt wird, weil keine Antwort etwas ändern könnte: je Bauteiltyp eine Zeile mit Grund */
+export function notAsked(parts: Footprint[], auto: AutoPower[], powers: Record<string, number>): NotAsked[] {
+  const by = new Map(auto.map(a => [a.ref, a])), out = new Map<string, NotAsked & { w: number }>()
+  for (const f of parts) {
+    const a = by.get(f.ref); if (!a?.skip || f.ref in powers) continue
+    const k = `${libKey(f.value) || f.ref}|${prio(f.ref)}`, w = a.basis?.hi ?? a.w ?? 0, o = out.get(k)
+    if (!o) out.set(k, { refs: [f.ref], value: f.value, why: a.skip, w }); else { o.refs.push(f.ref); if (w > o.w) { o.w = w; o.why = a.skip } }
+  }
+  return [...out.values()].sort((a, b) => b.w - a.w).map(({ w: _w, ...x }) => x)
+}
+export const notAskedText = (x: NotAsked): string => `${names(x.refs)}${x.value ? ` (${x.value})` : ''}: ${x.refs.length > 1 ? 'je Stück ' : ''}${x.why}`
 /** Fragen nach dem Strom eines Netzes (Vorgabe im Projekt) */
 export const netAsks = (auto: AutoPower[]): Input[] => {
   const seen = new Set<string>()

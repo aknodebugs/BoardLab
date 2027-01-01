@@ -16,8 +16,9 @@ import { isPin, type Board, type Footprint } from '../model'
 import { drivesGate } from '../current/loadPath'
 import { faradOf, ohmOf } from '../parts/resolve'
 import { icDraw, type IcDraw } from '../parts/icDraw'
+import { opModel, shuntRef, zenerModel } from '../sim/models'
+import { ntcOhm, rfHenry } from './decode'
 import { gateSay, type GateUse } from '../current/gateUse'
-import { opModel, zenerModel } from '../sim/models'
 import { isSolidState } from '../review/coil'
 import { contacts } from '../safety/mains'
 
@@ -26,6 +27,8 @@ export interface RoughCtx {
   vOf(n: number): number | undefined
   /** Strom des Netzes, nur wenn er eine Obergrenze ist; ein Mindestwert gehört nicht hierher */
   iOf(n: number): number | undefined
+  /** Ist vom Strom dieses Netzes nur ein Mindestwert bekannt? */
+  least?(n: number): boolean
   /** Schaltet der Transistor, oder regelt er? Fehlt die Angabe, gilt er als Schalter */
   gate?(f: Footprint): GateUse
   /** bestückte Bauteile am Netz */
@@ -33,11 +36,11 @@ export interface RoughCtx {
   roles(f: Footprint): Map<string, string>
   cls(f: Footprint): string | undefined
   /** Gate-Ladung (nC), Flussspannung (V, höchstens), Rds(on) heiß (Ω), Dauerstrom (A): soweit bekannt */
-  info(f: Footprint): { qg?: number; vf?: number; rHot?: number; iMax?: number; pTyp?: number; /** eingetragene Schaltfrequenz (Hz) */ hz?: number; text: string; category?: string; lib?: string }
+  info(f: Footprint): { qg?: number; /** Fundstelle der Gate-Ladung, wenn sie aus dem Datenblatt kommt */ qgFrom?: string; vf?: number; rHot?: number; iMax?: number; pTyp?: number; /** eingetragene Schaltfrequenz (Hz) */ hz?: number; text: string; category?: string; lib?: string }
   /** Gleichrichtung einer Diode */
   diode(f: Footprint): { k: number; a: number }
 }
-export interface RoughEst { w: number; hi: number; note: string; basis: Basis; /** hi ist nicht belegt: der Grund */ open?: string; /** beruht auf einem geschätzten Verbraucher: ansetzen, aber keine Frage damit schließen */ soft?: true; /** Es fehlt nur die Schaltfrequenz dieser Transistoren: Dort wird sie gefragt */ clockOf?: string[] }
+export interface RoughEst { w: number; hi: number; note: string; basis: Basis; /** hi ist nicht belegt: der Grund */ open?: string; /** hi ist nur eine übliche Größe, keine Obergrenze */ usual?: true; /** beruht auf einem geschätzten Verbraucher: ansetzen, aber keine Frage damit schließen */ soft?: true; /** Es fehlt nur die Schaltfrequenz dieser Transistoren: Dort wird sie gefragt */ clockOf?: string[] }
 
 /** Dauerstrom eines Signalanschlusses (A): übliche Grenze von Logik und Verstärkern (Richtwert) */
 const PIN_A = 0.04
@@ -60,9 +63,11 @@ const mA = (a: number) => a < 1 ? `${de(a * 1000, 1)} mA` : `${de(a)} A`
 const OPEN_C = /LM[123]?[23]?(39|93|11)(?!\d)|LM290[13]|LMV7235|TLV803|TPS3839|PC8\d7|EL8\d7|LTV-?8\d7|TLP\d{3}/
 /** Eingänge nehmen dauernd keinen nennenswerten Strom auf */
 const INPUT = /^([HL]?IN[A-D]?[+-]?\d?|[+-]IN[A-D]?\d?|IN[1-4][+-]|INPUT[A-D]?|EN[A-D]?\d?|SHDN|SD|N?RE?SE?T|FB|VFB|COMP|CLK|SCK|SDI|MOSI|CS|NCS|[SR]XD?|IN\/[A-D]|[+-]\/[A-D]?)[#BN]?$/
+/** Einfacher Optokoppler der Reihe 817 mit vier Anschlüssen: bei allen Herstellern gleich belegt (LTV-817S: Lite-On DS70-2012-0050) */
+const SIG817: Record<string, string> = { 1: 'A', 2: 'K', 3: 'E', 4: 'C' }
 const OPTO = /PC8\d7|EL8\d7|LTV-?8\d7|TLP\d{3}|4N[23]\d|CNY17|MOC30|6N13\d|OPTOISOLATOR|OPTOCOUPLER/
 /** Signalanschlüsse nach Namen: Sie führen höchstens PIN_A, auch wenn der Baustein unbekannt ist */
-const SIGNAL = /^(SDA|SCL|SDO|MISO|INT|ALERT|IRQ|DRDY|DOUT|DIN|DQ|IO\d*|GPIO\d*|P[A-K]\d+|GP\d+|A\d|D\d+|TX|RX|TXD|RXD|PG|PGOOD|N?FAULT|FLT|STAT|READY|BUSY|VREF|REF|ADJ|ADDR\d?|XTAL\d?|OSC\d?|X[IO12]|BOOT0?|SWDIO|SWCLK|USB_?D[PM+-]|D[+-])[#BN]?$/
+const SIGNAL = /^(SDA|SCL|SDO|MISO|INT|ALERT|IRQ|DRDY|DOUT|DIN|DQ|IO\d*|GPIO\d*|P[A-K]\d+|GP\d+|A\d|D\d+|TX|RX|TXD|RXD|PG|PGOOD|N?FAULT|FLT|STAT|READY|BUSY|VREF|REF|ADJ|ADDR\d?|RTS|CTS|DTR|DSR|DCD|RI|TS|NTC|THERM|TEMP|RF\w*|ANT\w*|LNA\w*|XTAL\d?|OSC\d?|X[IO12]|BOOT0?|SWDIO|SWCLK|USB_?D[PM+-]|D[+-])[#BN]?$/
 /** Ausgänge eines Verstärkers, Komparators oder Reglerbausteins nach Namen */
 const OUTPUT = /OUT|^V?O[A-D1-4]?$|^VREF|^REF|^DRV|^[CE][12]$|^CAN|^[ABYZ]$|^BUS/
 /** Gehäuse für Leistung: Ein Verstärker darin kann Ampere liefern */
@@ -180,7 +185,7 @@ export function roughModel(c: RoughCtx) {
         if (r.some(x => BASE.test(x))) { sum += PIN_A; continue }
         const l = channel(g).filter(x => x !== n && x !== avoid && !seen.includes(x)); sum += l.length ? Math.max(...l.map(m => next(m))) : 0
       } else if (/^(L|F|FB|JP|FU)$/.test(p)) sum += other.length ? next(other[0]) : 0
-      else if (/^(SW|S|KEY|BTN)$/.test(p)) sum += Math.max(0, ...other.map(m => next(m)))
+      else if (/^(SW|S|KEY|BTN)$/.test(p)) sum += Math.max(0, ...other.filter(m => !(dir === 'in' && known[m] === 0 && all[0] === 0)).map(m => next(m)))   // Ein Taster nach Masse liefert keinen Strom
       else if (p === 'K') {
         // Die Spule nimmt ihre Leistung auf, über einen Kontakt fließt, was dahinter hängt
         const l = coilOf(g), con = contacts(g).filter(q => q.includes(n)), u = l ? Math.max(...l.map(m => Math.abs(known[m] ?? 0))) || span(l[0], l[1]) / 1.05 : 0
@@ -191,8 +196,8 @@ export function roughModel(c: RoughCtx) {
       else if (['ldo', 'switcher'].includes(c.cls(g) ?? '') && role(g, n).some(r => SUPPLY.test(r))) sum += Infinity
       else if (isIC(g)) {
         const rs = role(g, n); if (rs.length && rs.every(r => INPUT.test(r)) || dir === 'in' && OPEN_C.test(kindText(g))) continue
-        // Bekannter Typ: seine Grenze. Sonst nur Signalanschlüsse nach Namen; alles andere kann jeden Strom führen
-        const d = draw(g), feed = rs.some(r => SUPPLY.test(r)); sum += d?.sure ? feed ? d.max / 1000 + d.out : d.pin : !feed && rs.length && rs.every(r => SIGNAL.test(r) || INPUT.test(r)) ? PIN_A : Infinity
+        // Anschlüsse für einen Heißleiter speisen ihn mit unter 0,1 mA (BQ24074: 75 µA), angesetzt ist 1 mA. Bekannter Typ: seine Grenze. Sonst nur Signalanschlüsse nach Namen; alles andere kann jeden Strom führen
+        const d = draw(g), feed = rs.some(r => SUPPLY.test(r)); sum += d?.sure ? feed ? d.max / 1000 + d.out : d.pin : !feed && rs.length && rs.every(r => SIGNAL.test(r) || INPUT.test(r)) ? rs.every(r => /^(TS|NTC|THERM|TEMP)\d?$/.test(r)) ? 0.001 : PIN_A : Infinity
       }
       else return own ?? Infinity
     }
@@ -238,7 +243,7 @@ export function roughModel(c: RoughCtx) {
   const hzAt = (n: number, more: Footprint[] = []) => { const all = [...gates(n), ...c.on(n), ...more], own = all.map(f => c.info(f).hz).find(Boolean), l = all.map(f => clocked.get(f)).find(Boolean); return own ? { typ: own, max: 1.1 * own, known: true } : l ? { typ: l.hz, max: 1.2 * l.hz, known: true } : { typ: F_TYP, max: F_MAX, known: false } }
   /** Netz, dessen Spannung im Betrieb springt: Schaltstrecke, Spule oder Brückenausgang ohne großen Kondensator */
   const jumps = (n: number) => !board.nets[n] ? false : c.on(n).some(f => prefix(f) === 'L' || c.cls(f) === 'mosfet' && !role(f, n).some(r => GATE.test(r)) || isIC(f) && role(f, n).some(r => /^(SW|LX|PH|PHASE|HO|LO|VS|OUT[AB12]|OUTPUT[AB])$/.test(r))) && !c.on(n).some(f => prefix(f) === 'C' && (faradOf(f) ?? 0) >= 1e-6)
-  const charge = (l: Footprint[]) => { const q = l.map(f => c.info(f).qg); return { typ: q.reduce<number>((s, x) => s + (x ?? QG_TYP), 0) * 1e-9, max: q.reduce<number>((s, x) => s + (x !== undefined ? 1.25 * x : QG_MAX), 0) * 1e-9, sure: q.every(x => x !== undefined) } }
+  const charge = (l: Footprint[]) => { const q = l.map(f => c.info(f).qg); return { typ: q.reduce<number>((s, x) => s + (x ?? QG_TYP), 0) * 1e-9, max: q.reduce<number>((s, x) => s + (x !== undefined ? 1.25 * x : QG_MAX), 0) * 1e-9, sure: q.every(x => x !== undefined), from: l.length && l.every(f => c.info(f).qgFrom) ? [...new Set(l.map(f => c.info(f).qgFrom!))].slice(0, 2).join('; ') : undefined } }
 
   // ---------------------------------------------------------------- Bauteile
   const est = (f: Footprint, hi: number, w: number, note: string, method: string, inputs: Input[] = [], limits: string[] = [], clock?: Footprint[]): RoughEst => ({
@@ -266,6 +271,29 @@ export function roughModel(c: RoughCtx) {
     }
     const hi = dc + dyn; if (!Number.isFinite(hi)) return undefined
     return { ...anyLoose(l), ...est(f, hi, dc * THIRD + dynT, `höchstens ${mW(hi)}: ${de(u, 1)} V können dort liegen, ${mA(i)} fließen${out.length ? `, dazu ${out[out.length - 1]}` : ''}`, 'Obergrenze aus dem Spannungsbereich beider Netze und dem Strom, den die Nachbarn führen können') }
+  }
+  /** Heißleiter: Er wird beim Erwärmen kleiner (bis etwa 1/40 bei 125 °C); begrenzt ihn ein Widerstand oder ein Messeingang, entsteht höchstens U · I / 4 */
+  function thermistor(f: Footprint, r25: number): RoughEst | undefined {
+    const l = nets(f); if (l.length !== 2 || !sure || !(span(l[0], l[1]) > 0)) return undefined
+    const u = span(l[0], l[1]), i = through(f, l[0], l[1], true), hi = Math.min(u * u / (r25 / 40), Number.isFinite(i) ? u * i / 4 : Infinity)
+    return { ...anyLoose(l), ...est(f, hi, Math.min(hi, u * u / r25 / 4), `Heißleiter ${de(r25 / 1000, 1)} kΩ, höchstens ${mW(hi)}: ${de(u, 1)} V können dort liegen${Number.isFinite(i) ? `, höchstens ${mA(i)} fließen` : ''}`, 'Obergrenze aus dem Spannungsbereich und dem Vorwiderstand oder Messeingang') }
+  }
+  /**
+   * Spule im Hochfrequenzteil: bis 220 nH, und an beiden Seiten nur Kondensatoren, Spulen dieser Größe, Widerstände, Antennen und Funkanschlüsse. Sie führt den
+   * Gleichstrom, den die Nachbarn liefern können (höchstens 2 Ω), und einen kleinen Teil der Sendeleistung (5 % von 1 W, Richtwert). An einem Schaltknoten gilt das nicht.
+   */
+  function coil(f: Footprint): RoughEst | undefined {
+    const l = nets(f); if (l.length !== 2 || !sure || !rfHenry(f)) return undefined
+    // Eine Klemme oder Stiftleiste ist kein Funkanschluss: Dort sitzt die Spule in einer Versorgung
+    const radio = (g: Footprint, n: number) => /^(ANT|AE|E)$/.test(prefix(g)) || /^(J|P|X|CN|CON)$/.test(prefix(g)) && /COAX|U\.?FL|I-?PEX|MHF|MMCX|MCX|BNC|(?<![A-Z])(?:ANT(?:ENN[AE])?|RF|SMA|SMB)(?![A-Z])/i.test(`${kindText(g)} ${g.lib}`) || isIC(g) && role(g, n).length > 0 && role(g, n).every(r => /^(RF|ANT|LNA|HF|VR_?PA|PA|BALUN)/.test(r)); let hf = false
+    for (const n of l) for (const g of c.on(n)) if (g !== f) { if (radio(g, n)) hf = true; else if (!(/^(C|R|TP|FID)$/.test(prefix(g)) || prefix(g) === 'L' && rfHenry(g) || /^D/.test(prefix(g)) && /ESD|TVS|USBLC/i.test(kindText(g)))) return undefined }
+    // Ohne Funkanschluss in Sicht: Die nächste Spule der Kette muss dorthin führen
+    if (!hf && !l.some(n => c.on(n).some(g => g !== f && /^[LC]$/.test(prefix(g)) && nets(g).some(m => m !== n && m !== l[0] && m !== l[1] && c.on(m).some(x => radio(x, m)))))) return undefined
+    // Ein eingetragener Strom fließt hindurch, auch wenn beide Seiten dieselbe Spannung führen: Dann zählt I² · R, und ab 0,15 A wird nach dem Widerstand gefragt
+    if (l.some(n => known[n] !== 0 && c.least?.(n))) return undefined   // Ein Mindeststrom fließt: keine Signalspule, und nach oben ist nichts belegt
+    const set = Math.max(0, ...l.filter(n => known[n] !== 0).map(n => iOf(n) ?? 0)), u = span(l[0], l[1]), i = set || through(f, l[0], l[1], true); if (!Number.isFinite(i) || set > 0.15) return undefined
+    const dc = set ? i * i * 2 : Math.min(i * i * 2, u > 0 ? u * i / 4 : Infinity), hi = dc + 0.05
+    return est(f, hi, 0.02 + dc * THIRD, `Hochfrequenzspule: höchstens ${mA(i)} Gleichstrom, dazu ein kleiner Teil der Sendeleistung`, 'I² · 2 Ω und 5 % von 1 W Sendeleistung (Richtwerte)')
   }
   function diode(f: Footprint, vf: number): RoughEst | undefined {
     if (!sure) return undefined
@@ -306,7 +334,7 @@ export function roughModel(c: RoughCtx) {
     if (g.length) { const q = charge(g), h = hzAt(l[0], g), v = Math.min(20, u); return est(f, q.max * v * h.max, q.typ * v * h.typ / 2, `Umladen von ${g.map(y => y.ref).slice(0, 4).join(', ')}: Qg · U · f mit ${h.known ? '' : 'angenommenen '}${de(h.typ / 1000, 0)} kHz`, 'Qg · U · f der angesteuerten Gates', [], h.known ? [] : ['Schaltfrequenz nicht bekannt, angesetzt sind bis 400 kHz.'], h.known ? undefined : g) }
     // Längstransistor vor einer bekannten Schiene: Er führt, was deren Verbraucher ziehen
     const e = c.cls(f) === 'bjt' ? l.find(n => role(f, n).some(r => /^E/.test(r)) && known[n]) : undefined, use = e === undefined ? undefined : load(e, f)
-    if (use) { const v = Math.max(...l.map(n => span(n, e!))), hi = v * Math.min(use.max, i), w = v * Math.min(use.typ, i); return est(f, hi, w, `Längstransistor: bis ${de(v, 1)} V mal ${mA(Math.min(use.typ, i))}, höchstens ${mA(Math.min(use.max, i))} für die Verbraucher dahinter`, '(Uc − Ue) · Ie, Ie aus der üblichen Stromaufnahme aller Verbraucher') }
+    if (use) { const v = Math.max(...l.map(n => span(n, e!))), hi = v * Math.min(use.max, i), w = v * Math.min(use.typ, i); return { ...(use.soft ? { soft: true as const } : {}), ...est(f, hi, w, `Längstransistor: bis ${de(v, 1)} V mal ${mA(Math.min(use.typ, i))}, ${use.usual ? 'üblich bis' : 'höchstens'} ${mA(Math.min(use.max, i))} für die Verbraucher dahinter`, '(Uc − Ue) · Ie, Ie aus der üblichen Stromaufnahme aller Verbraucher') , ...(use.usual ? { usual: true as const } : {}) } }
     if (!Number.isFinite(i)) return undefined
     // Zwei gleiche Spannungen sind hier nur über den Transistor hinweg angenommen: Das sagt nichts über den Abfall an ihm
     if (linear && u < 0.1) return undefined
@@ -342,12 +370,18 @@ export function roughModel(c: RoughCtx) {
     const x = c.info(f), t = kindText(f), l = nets(f)
     if (OPTO.test(t) && sure) {
       // LED zwischen A und K, Transistor zwischen C und E. Ein C ist nur dann die Kathode, wenn es daneben noch einen Kollektor gibt
-      const pins = f.pads.filter(q => q.net), n = pins.map(q => (c.roles(f).get(q.num) ?? '').toUpperCase()), one = (re: RegExp) => n.findIndex(r => re.test(r)), a = one(/^(A|ANODE|\+)$/), e = one(/^(E|EMITTER)$/), cs = n.flatMap((r, i) => /^(C|COLLECTOR)$/.test(r) ? [i] : []).sort((x, y) => Math.abs(x - e) - Math.abs(y - e)), k = one(/^(K|CATHODE|-)$/)
+      const pins = f.pads.filter(q => q.net), std = /(?:PC|EL|LTV-?)817/.test(t) && new Set(f.pads.filter(isPin).map(q => q.num)).size === 4 ? SIG817 : undefined, n = pins.map(q => { const r = (c.roles(f).get(q.num) ?? '').toUpperCase(); return /^\d*$/.test(r) ? std?.[q.num] ?? r : r }), one = (re: RegExp) => n.findIndex(r => re.test(r)), a = one(/^(A|AN|ANODE|\+)$/), e = one(/^(E|EM|EMITTER)$/), cs = n.flatMap((r, i) => /^(C|COL|COLLECTOR)$/.test(r) ? [i] : []).sort((x, y) => Math.abs(x - e) - Math.abs(y - e)), k = one(/^(K|CAT|CATHODE|-)$/)
       const led = [a, k >= 0 ? k : cs[1] ?? -1], out = [cs[0] ?? -1, e], amps = ([x, y]: number[]) => x < 0 || y < 0 ? undefined : through(f, pins[x].net, pins[y].net, false), i = amps(led), o = amps(out)
       if (i === undefined || o === undefined) return { ...est(f, 0.2, 0.05, 'Optokoppler: Anschlüsse von LED und Transistor nicht erkannt', 'übliche Grenze eines Optokopplers im Gehäuse mit 4 Anschlüssen (Richtwert)'), open: 'die Anschlüsse des Optokopplers sind nicht bekannt' }
       const free = [...(Number.isFinite(i) ? [] : ['vor der LED']), ...(Number.isFinite(o) ? [] : ['am Transistor'])]; if (free.length) return { ...est(f, 0.2, 0.05, 'Optokoppler: Strom nicht begrenzt', 'übliche Grenze eines Optokopplers im Gehäuse mit 4 Anschlüssen (Richtwert)'), open: `${free.join(' und ')} des Optokopplers begrenzt kein Widerstand den Strom` }
       const w = 1.4 * i + span(pins[out[0]].net, pins[out[1]].net) * o / 4
       return { ...anyLoose(l), ...est(f, w, w / 2, `LED und Transistor des Optokopplers zusammen höchstens ${mW(w)} aus den Widerständen davor`, 'Uf · I der LED und U · I / 4 am Ausgang, Ströme aus den Widerständen') }
+    }
+    // Einstellbare Z-Diode (TL431): Sie setzt um, was die Widerstände davor durchlassen
+    if (shuntRef(x.text) && sure) {
+      const pin = (re: RegExp) => f.pads.find(q => q.net && re.test(roleOf(f, q.num)))?.net, k = pin(/^(K|C|CATHODE)$/), a = pin(/^(A|ANODE)$/); if (!k || !a) return undefined
+      const i = through(f, k, a, false), u = 1.05 * (at(k)[1] - at(a)[0]); if (!Number.isFinite(i) || !(u > 0)) return undefined
+      return { ...anyLoose([k, a]), ...est(f, u * i, u * i / 4, `Uka · I: bis ${de(u, 1)} V mal höchstens ${mA(i)} über die Widerstände davor`, 'Uka · I mit dem Strom, den die Widerstände davor durchlassen') }
     }
     // Ohne erkennbaren Versorgungsanschluss: Bausteine mit kaum messbarem Verbrauch an der höchsten Spannung der Platine
     const u = supply(f) ?? ((draw(f)?.max ?? 9) <= 1 && sure ? all[1] : undefined); if (u === undefined || u <= 0) return undefined
@@ -357,27 +391,35 @@ export function roughModel(c: RoughCtx) {
       // Der Schaltknoten ist an einem Gate-Treiber nur der Bezug; jeder andere Leistungsausgang muss an ein Gate führen
       const half = l.some(n => role(f, n).some(r => /^(HO|HOUT|HG|GH[A-C]?|UGATE|DRVH|TG)\d?$/.test(r))), out = outputs(f, undefined, u, n => gates(n).length > 0 && Number.isFinite(flow(n, f, 'out')) || !role(f, n).some(r => STRONG.test(r)) || half && role(f, n).some(r => /^(SW|LX|PH|PHASE)$/.test(r)))
       return { ...(out.open ? { open: out.open } : {}), ...low(est(f, q.max * v * h.max + base.max / 1000 * v, q.typ * v * h.typ + base.typ / 1000 * v, `Gate-Ladung von ${g.length > 3 ? `${g.length} Transistoren` : g.map(y => y.ref).join(', ')}: Qg · U · f = ${de(q.typ * 1e9, 0)} nC · ${de(v, 1)} V · ${de(h.typ / 1000, 0)} kHz${h.known ? '' : ' (Frequenz angenommen)'}, dazu ${de(base.typ, 1)} mA Eigenstrom`,
-        'Qg · U · f plus Eigenverbrauch', [{ name: `Gate-Ladung an ${f.ref}`, value: `${de(q.typ * 1e9, 0)} nC`, trust: q.sure ? 'richtwert' : 'geschaetzt', ref: f.ref, source: q.sure ? 'aus dem Katalogtext der Transistoren' : 'Gate-Ladung nicht bekannt, übliche Größe angesetzt' }], [...(h.known ? [] : ['Schaltfrequenz nicht bekannt, angesetzt sind bis 400 kHz.']), 'Ein Teil davon entsteht in den Gate-Widerständen, nicht im Treiber.'], h.known ? undefined : g)) }
+        'Qg · U · f plus Eigenverbrauch', [{ name: `Gate-Ladung an ${f.ref}`, value: `${de(q.typ * 1e9, 0)} nC`, trust: q.from ? 'datenblatt' : q.sure ? 'richtwert' : 'geschaetzt', ref: f.ref, source: q.from ? q.from : q.sure ? 'aus dem Katalogtext der Transistoren' : 'Gate-Ladung nicht bekannt, übliche Größe angesetzt' }], [...(h.known ? [] : ['Schaltfrequenz nicht bekannt, angesetzt sind bis 400 kHz.']), 'Ein Teil davon entsteht in den Gate-Widerständen, nicht im Treiber.'], h.known ? undefined : g)) }
     }
     if (!i) return undefined
     const o = outputs(f, i, u), why = o.open ?? (i.sure || !POWER_PKG.test(f.lib) ? undefined : 'der Typ ist nicht sicher erkannt')
-    return { ...(why ? { open: why } : {}), ...(i.guess ? { soft: true as const } : {}), ...est(f, i.max / 1000 * u + o.w, i.typ / 1000 * u + o.w * THIRD, `${i.what}: ${de(i.typ, 2)} mA, höchstens ${de(i.max, 1)} mA an ${de(u, 1)} V${o.w >= 0.001 ? `, dazu höchstens ${mW(o.w)} für ${mA(o.amps)} an den Ausgängen` : ''}`, 'Versorgungsspannung mal Eigenverbrauch, dazu der Strom, den die Teile an den Ausgängen aufnehmen', [{ name: `Stromaufnahme ${f.ref}`, value: `${de(i.typ, 2)} mA, höchstens ${de(i.max, 1)} mA`, trust: /^Datenblatt/.test(i.what) ? 'datenblatt' : 'richtwert', ref: f.ref, source: i.what }]) }
+    // „Höchstens“ steht nur, wo ein Datenblatt dahintersteht; übliche Werte heißen auch so
+    const top = /^Datenblatt/.test(i.what) ? 'höchstens' : 'üblich bis'
+    return { ...(why ? { open: why } : {}), ...(i.usual ? { usual: true as const } : {}), ...(i.guess ? { soft: true as const } : {}), ...est(f, i.max / 1000 * u + o.w, i.typ / 1000 * u + o.w * THIRD, `${i.what}: ${de(i.typ, 2)} mA, ${top} ${de(i.max, 1)} mA an ${de(u, 1)} V${o.w >= 0.001 ? `, dazu höchstens ${mW(o.w)} für ${mA(o.amps)} an den Ausgängen` : ''}`, 'Versorgungsspannung mal Eigenverbrauch, dazu der Strom, den die Teile an den Ausgängen aufnehmen', [{ name: `Stromaufnahme ${f.ref}`, value: `${de(i.typ, 2)} mA, ${top} ${de(i.max, 1)} mA`, trust: /^Datenblatt/.test(i.what) ? 'datenblatt' : 'richtwert', ref: f.ref, source: i.what }]) }
   }
   /** Strom, den alle Verbraucher an einer Schiene zusammen ziehen (A); undefined, wenn einer nicht zu beziffern ist */
-  function load(n: number, not: Footprint): { typ: number; max: number; who: string[]; soft?: true } | undefined {
+  function load(n: number, not: Footprint, seen: number[] = []): { typ: number; max: number; who: string[]; /** ein Verbraucher ist nur mit einer üblichen Größe angesetzt */ usual?: true; soft?: true } | undefined {
     // Höchstwerte vieler Verbraucher treten nicht zugleich auf: Die Abstände zum üblichen Wert zählen quadratisch zusammen
-    let typ = 0, extra = 0, soft = false; const add = (t: number, m: number) => { typ += t; extra += (m - t) ** 2 }; const who: string[] = [], v = Math.abs(vOf(n) ?? 0)
+    let typ = 0, extra = 0; const add = (t: number, m: number) => { typ += t; extra += (m - t) ** 2 }; const who: string[] = [], v = Math.abs(vOf(n) ?? 0); let usual = false, soft = false
     for (const f of c.on(n)) {
       const p = prefix(f), k = c.cls(f); if (p === 'C' && superCap(f)) return undefined; if (f === not || /^(C|TP|H|MH|FID|MP)$/.test(p)) continue
+      // Hinter Ferrit, Drossel, Sicherung oder Linearregler zählt, was dort gebraucht wird; der Regler selbst nimmt höchstens 11 mA (Richtwert)
+      const out = /^(FB|F|FU|L|JP)$/.test(p) && nets(f).length === 2 ? nets(f).find(x => x !== n) : k === 'ldo' ? f.pads.find(q => q.net && q.net !== n && /^V?O(UT)?(PUT)?$/.test(c.roles(f).get(q.num) ?? ''))?.net : undefined
+      if (out !== undefined && known[out] === undefined && k !== 'ldo' && !loose.has(out) || out !== undefined && known[out]) {
+        if (seen.includes(out) || seen.length > 3) return undefined; const r = load(out, f, [...seen, n]); if (!r) return undefined
+        add(r.typ + (k === 'ldo' ? 0.002 : 0), r.max + (k === 'ldo' ? 0.011 : 0)); who.push(...r.who); usual ||= !!r.usual; soft ||= !!r.soft; continue
+      }
       if (k === 'resistor' || /^R/.test(p)) { const R = ohmOf(f), m = nets(f).find(x => x !== n); if (!R || m === undefined) return undefined; const i = Math.min(span(n, m) / R, flow(m, f, 'out')); add(i * THIRD, i); continue }
       if (k === 'diode' || p === 'D') { const d = c.diode(f); if (d.k === n) continue; const i = flow(d.k, f, 'out'); if (!Number.isFinite(i)) return undefined; add(i * THIRD, i); continue }
       if (isQ(f)) { const m = channel(f).filter(x => x !== n); if (!channel(f).includes(n)) continue; const i = Math.max(0, ...m.map(x => flow(x, f, 'out'))); if (!Number.isFinite(i)) return undefined; add(i * THIRD, i); continue }
-      if (isIC(f)) { const i = draw(f); if (!i) return undefined; const o = outputs(f, i, v); if (o.open) return undefined; add(i.typ / 1000 + o.amps * THIRD, i.max / 1000 + o.amps); if (i.guess) soft = true; who.push(f.ref); continue }
+      if (isIC(f)) { const i = draw(f); if (!i) return undefined; const o = outputs(f, i, v); if (o.open) return undefined; add(i.typ / 1000 + o.amps * THIRD, i.max / 1000 + o.amps); who.push(f.ref); usual ||= !!i.usual; soft ||= !!i.guess; continue }
       return undefined
     }
-    return v && typ + extra > 0 ? { typ, max: typ + Math.sqrt(extra), who, ...(soft ? { soft: true as const } : {}) } : undefined
+    return (v || seen.length) && typ + extra > 0 ? { typ, max: typ + Math.sqrt(extra), who, ...(usual ? { usual: true as const } : {}), ...(soft ? { soft: true as const } : {}) } : undefined
   }
   /** Führt ein Ausgang dieses Bausteins an eine Klemme oder etwas Unbekanntes, das sein Typ nicht begrenzt? */
   const openOut = (f: Footprint): string | undefined => outputs(f, draw(f), 0).open
-  return { at, span, clocked, resistor, diode, transistor, chip, load, gates, openOut }
+  return { at, span, clocked, resistor, thermistor, coil, diode, transistor, chip, load, gates, openOut }
 }

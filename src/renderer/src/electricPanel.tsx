@@ -1,5 +1,6 @@
 // Karte „Elektrik" über der Ansicht: ein Urteil, darunter je Netz Strom, Spannungsabfall und Erwärmung, je Paar Impedanz und Längen.
 // Die Zahlen kommen aus core/current/overview.ts und werden im Hintergrund gerechnet.
+import { feed } from './partData'
 import { Fragment, useEffect, useRef, useState } from 'react'
 import type { Board, Footprint } from '@core/model'
 import { rulesOf } from '@core/rules'
@@ -35,7 +36,7 @@ export function useElectrics(board: Board | null, opts: ElectricsOptions, key: u
         w = new Worker(new URL('./thermalWorker.ts', import.meta.url), { type: 'module' })
         w.onerror = w.onmessageerror = () => end(null)
         w.onmessage = (e: MessageEvent) => { if (e.data.type === 'done') end(e.data.res as ElectricsRun['data']); else if (e.data.type === 'error') end(null) }
-        w.postMessage({ kind: 'electrics', board: { ...board, stepData: undefined, models3d: undefined }, opts })
+        feed(w).postMessage({ kind: 'electrics', board: { ...board, stepData: undefined, models3d: undefined }, opts })
       } catch { end(null) }
     }, 500)
     return () => { over = true; window.clearTimeout(t); w?.terminate() }

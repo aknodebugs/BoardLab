@@ -1,5 +1,6 @@
 // Schritt „EMV": Ergebnis der Analyse in der Reihenfolge, in der man es braucht – Netzspannung, was zu tun ist, was nicht geprüft
 // wurde, dann die Zahlen dahinter. Alles mit einem Ort lässt sich im Bild zeigen. Gerechnet wird in core/emc, gemalt in emcPaint.ts.
+import { feed } from './partData'
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import type { Board, Side } from '@core/model'
 import { estimateEmission, NEAR, SLOT_DETOUR, type EmcResult, type NetEmc } from '@core/emc/analyze'
@@ -272,7 +273,7 @@ function LoopCard({ board, l }: { board: Board; l: HotLoop }) {
     const end = (r: LoopInductance) => { indDone.set(l, r); setInd(r); setBusy(false) }
     w.onmessage = (e: MessageEvent<LoopInductance>) => end(e.data)
     w.onerror = e => { e.preventDefault(); end({ why: 'Die Rechnung ist abgebrochen' + (e.message ? ` (${e.message})` : '') }) }
-    w.postMessage({ board, ref: l.ref })
+    feed(w).postMessage({ board, ref: l.ref })
     return () => w.terminate()
   }, [busy, board, l])
   if (l.status !== 'ok') return <div className="finding info"><b>{l.ref}: Schleife nicht bestimmbar</b><p>{l.why}. Ohne sichere Rollen von Eingangskondensator, Schalter und Diode zeigt BoardLab keine Fläche an. Pinnamen im Schaltplan wie VIN, SW, GND und VOUT helfen.</p></div>

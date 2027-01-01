@@ -3,6 +3,7 @@
 // und Größenordnung gemeinsam belegen. Mehrdeutiges (mehrere Ausführungen, zwei gleich nahe Zeilen, fremder Typ im Tabellentitel) fällt weg.
 import type { Line, Page, Tok } from './text'
 import type { Fund } from './types'
+import { ledCurrent } from './ledSheet'
 import { isDash, isUnit, normUnit, numTok, toBase } from './units'
 import { stemOf } from './sources'
 import { dskey } from './store'
@@ -10,9 +11,9 @@ import { CASES, familyOf, onlyVariant, partlike, whose, type Family, type Whose 
 
 export type Quantity =
   | 'vds' | 'vgs_max' | 'id' | 'idm' | 'rds_on' | 'vgs_th' | 'qg' | 'qgs' | 'qgd' | 'ciss' | 'coss' | 'crss' | 'qrr' | 'trr' | 'vsd'
-  | 'vrrm' | 'if_av' | 'ifsm' | 'vf' | 'ir' | 'vceo' | 'vebo' | 'ic' | 'vce_sat' | 'hfe' | 'pd' | 'tj_max'
+  | 'vrrm' | 'if_av' | 'ifsm' | 'vf' | 'ir' | 'vceo' | 'vebo' | 'ic' | 'vce_sat' | 'hfe' | 'pd' | 'tj_max' | 'tj_op'
   | 'rth_ja' | 'rth_jc' | 'rth_jc_top' | 'rth_jb' | 'rth_jl' | 'psi_jt' | 'psi_jb'
-  | 'vin' | 'vin_abs' | 'iout' | 'iq' | 'vref' | 'vdo' | 'fsw' | 'ilim' | 'tsd'
+  | 'vin' | 'vin_abs' | 'iout' | 'iq' | 'vref' | 'vdo' | 'fsw' | 'ilim' | 'tsd' | 'iled'
 export type Unit = 'V' | 'A' | 'Ω' | 'C' | 'F' | 's' | 'W' | 'Hz' | '°C' | 'K/W' | ''
 interface Spec {
   label: string; unit: Unit
@@ -55,6 +56,8 @@ export const QUANTITIES: Record<Quantity, Spec> = {
   hfe: S('Stromverstärkung', '', 5, 100000, /DC\s+current\s+(?:gain|transfer\s+(?:static\s+)?ratio)|\bhFE\b|static\s+forward\s+current/i, /^[hH]\s?FE/, { sec: ['elec', 'other'], not: /bandwidth|small|product|match|classification|series|group|rank|suffix|-\d\d\b/i }),
   pd: S('Verlustleistung, Grenzwert', 'W', 0.02, 2000, /(?:total\s+)?(?:device\s+)?(?:power\s+)?dissipation/i, /^P\s?(?:D|TOT|C|DM)$/i, { sec: ['abs'], limit: true, not: /derat|above|input|internal|pulse|peak|surge/i }),
   tj_max: S('Sperrschichttemperatur, Grenzwert', '°C', 70, 250, /junction\s+(?:and\s+storage\s+)?temp|junction.*temperature/i, /^T\s?(?:J|JMAX|J\(MAX\))(?:\s*,\s*T\s?S(?:TG|TJ)?)?$/i, { sec: ['abs'], limit: true, not: /solder|lead|^(?!.*operating).*storage|rise|shutdown|derat/i }),
+  // Empfohlener Betrieb: nur in dieser Tabelle. „Operating junction temperature“ unter den absoluten Grenzwerten ist bei Bausteinen keine Betriebsgrenze
+  tj_op: S('Sperrschichttemperatur, Betrieb', '°C', 70, 250, /junction\s+(?:and\s+storage\s+)?temp|junction.*temperature/i, /^T\s?(?:J|JMAX|J\(MAX\))$/i, { sec: ['rec'], limit: true, not: /solder|lead|storage|rise|shutdown|derat/i }),
   rth_ja: S('Wärmewiderstand Sperrschicht–Umgebung', 'K/W', 5, 1000, /junction[- ]*(?:to[- ]*)?(?:free[- ]*air|ambient|air)|thermal\s+resistance.*ambient/i, /^(?:R\s?)?(?:θ|th|Q|q)?\s?\(?J-?A\)?/i, { not: /characteri[sz]ation|parameter|case|board|lead|solder/i }),
   rth_jc: S('Wärmewiderstand Sperrschicht–Gehäuse', 'K/W', 0.05, 200, /junction[- ]*(?:to[- ]*)?(?:case|mounting\s+base|tab)/i, /^(?:R\s?)?(?:θ|th|Q|q)?\s?\(?J-?(?:C|MB)/i, { not: /characteri[sz]ation|top|ambient|lead|board/i }),
   rth_jc_top: S('Wärmewiderstand Sperrschicht–Gehäuseoberseite', 'K/W', 0.5, 300, /junction[- ]*to[- ]*case\s*\(?\s*top|junction\s*-\s*case,?\s*top/i, undefined, { not: /characteri[sz]ation/i }),
@@ -70,7 +73,9 @@ export const QUANTITIES: Record<Quantity, Spec> = {
   vdo: S('Spannungsabfall (Dropout)', 'V', 0.005, 5, /drop[- ]?out\s+voltage/i, /^V\s?(?:DO|DROP|DIF)/i, { sec: ['elec'], not: /threshold|hysteresis/i }),
   fsw: S('Schaltfrequenz', 'Hz', 1e4, 2e7, /(?:switching|oscillator|oscillation|operating)\s+frequency/i, /^[fF]\s?(?:SW|OSC|S)$/i, { sec: ['elec'], not: /range|sync|jitter|dither|spread|fold|minimum|programm|clock/i }),
   ilim: S('Strombegrenzung', 'A', 0.005, 200, /(?:current|switch)\s+(?:current\s+)?limit(?:\s+threshold)?/i, /^I\s?(?:LIM|CL|LIMIT)/i, { sec: ['elec'], not: /delay|sourc|\bV(?:CC|DD)\b|\bLDO\b|gate|low[- ]side|sink|negative|input|fold|short|hiccup|valley|PFM|soft|reverse|pre-?charge|average|burst|threshold\s+voltage/i }),
-  tsd: S('Abschalttemperatur', '°C', 90, 250, /thermal\s+shut-?down(?:\s+(?:threshold|temperature))?|over[- ]?temperature\s+(?:shutdown|protection)/i, /^T\s?(?:SD|SHDN)/i, { sec: ['elec', 'abs'], not: /hysteresis|recovery|release/i })
+  tsd: S('Abschalttemperatur', '°C', 90, 250, /thermal\s+shut-?down(?:\s+(?:threshold|temperature))?|over[- ]?temperature\s+(?:shutdown|protection)/i, /^T\s?(?:SD|SHDN)/i, { sec: ['elec', 'abs'], not: /hysteresis|recovery|release/i }),
+  // nur für adressierbare LEDs, gelesen in ledSheet.ts
+  iled: S('Strom je Farbkanal', 'A', 1e-3, 0.1, /^(?!)/)
 }
 
 export interface DsValue extends Fund {
@@ -152,10 +157,22 @@ function headAt(L: Line[], i: number): Head | undefined {
 // ---------------------------------------------------------------- Abschnitte
 
 const SECTION: [Sec, RegExp][] = [
-  ['abs', /absolute\s+max|maximum\s+ratings?|limiting\s+values|absolute\s+ratings?/i], ['rec', /recommended\s+operating|operating\s+(?:conditions|ratings|range)/i],
+  ['abs', /absolute\s+max\w*(?:\s+(?:ratings?|values?))?|maximum\s+ratings?|limiting\s+values|absolute\s+ratings?/i], ['rec', /(?:recommended\s+)?(?:dc\s+)?operating\s+(?:conditions?|ratings?|ranges?)\b/i],
   ['thermal', /thermal\s+(?:information|characteristics?|resistance|data|metric|properties)/i], ['elec', /^(?:mosfet\s+)?specifications\b|electrical\s+(?:characteristics?|specifications?|parameters?|properties)|electro-?optical|static\s+(?:characteristics|parameters)|dynamic\s+characteristics|(?:dc|ac|switching)\s+(?:electrical\s+)?characteristics/i]
 ]
-const secOf = (l: Line): Sec | undefined => l.toks.length > 22 || /(?:\.\s*){6}/.test(l.text) ? undefined : SECTION.find(([, re]) => { const m = l.text.match(re); return !!m && m.index! < 25 && !/\b(?:may|can|should|exceed|beyond|see|refer)\b/i.test(l.text) })?.[0]
+/** Vor dem Stichwort einer Überschrift stehen höchstens ihre Nummer („6.3“, „Table 5-1.“, „[ 2 ]“) und bis zu drei großgeschriebene Wörter („General“, „TIP31C“) */
+const LEAD = /^[*†]?\s*(?:(?:TABLE|Table|SECTION|Section)\s*)?[[(]?\s*(?:[A-Z]?[\d.\-–]*\d)?\s*[\])]?[.:]?\s*(?:[A-Z][\w/+-]*\s*){0,3}$/, PROSE = /\b(?:over|under|within|at|see|the|for|in|to|of|on|and|added|updated|changed)\b/i
+/**
+ * Ein neuer Abschnitt beginnt nur mit einer Überschrift. Sätze nennen dieselben Wörter: „over the recommended operating junction temperature range“ steht unter
+ * „Absolute Maximum Ratings“, und was darunter folgt, sind Grenzwerte. Für Wärmeangaben reicht das Stichwort, dort heißen auch die Zeilen selbst so
+ */
+function heading(text: string, m: RegExpMatchArray): boolean {
+  const before = text.slice(0, m.index).trim(), after = text.slice(m.index! + m[0].length).trim()
+  if (!/^[^a-z]*[A-Z]/.test(text) || !LEAD.test(before) || PROSE.test(before)) return false
+  // Dahinter: nichts, eine Klammer, ein Zusatz („for LM339B“, „Marking Diagram“), aber kein Satz und bei Betriebsbedingungen keine Werte („Operating range –40 125 °C“)
+  return !after || !/^[.a-z]/.test(after) && !/^[-–−+]?\s*\d.*(?:°|\dV|\bV\b)/.test(after) || /^(?:and|for|at|unless|per|continued)\b/.test(after)
+}
+const secOf = (l: Line): Sec | undefined => l.toks.length > 22 || /(?:\.\s*){6}/.test(l.text) ? undefined : SECTION.find(([s, re]) => { const m = l.text.match(re); return !!m && m.index! < 25 && !/\b(?:may|can|should|exceed|beyond|see|refer)\b/i.test(l.text) && (s === 'thermal' || heading(l.text, m)) })?.[0]
 
 // ---------------------------------------------------------------- Zeilen
 
@@ -426,6 +443,7 @@ export function readAll(pages: Page[], p: ReadFor): { values: DsValue[]; gaps: D
   }
   // Hat das Blatt für uns eine eigene Zeile oder Tabelle, zählt die nur durch Ausschluss passende nicht mehr
   const values = settle(out.filter(v => sure.get(v) !== 'weak' || !out.some(o => o.q === v.q && sure.get(o) === 'mine')))
+  const led = ledCurrent(pages, p.mpn); if (led) values.push(led)
   return { values, gaps: gaps.filter((g, i) => !values.some(v => v.q === g.q) && gaps.findIndex(x => x.q === g.q) === i).slice(0, 60) }
 
   function take(cells: Cell[], hd: Head, at: Sec, title: string, page: number, notes: Note[]): void {
@@ -483,12 +501,12 @@ export function readAll(pages: Page[], p: ReadFor): { values: DsValue[]; gaps: D
           const b = base(w[k]!, unit, sp.unit); if (b === undefined) { bad = true; break }
           const a = sp.unit === '°C' ? b : Math.abs(b)
           // Untergrenze 0 und PNP/P-Kanal mit Minuszeichen sind in Ordnung, eine falsche Größenordnung nicht
-          if (!(a <= sp.hi && (a >= sp.lo || k === 'min')) && !(q === 'tj_max' && k === 'min')) { bad = true; break }
+          if (!(a <= sp.hi && (a >= sp.lo || k === 'min')) && !(/^tj_/.test(q) && k === 'min')) { bad = true; break }
           v[k] = +b.toPrecision(7)
         }
         if (noMicro && sp.unit === 'A' && at === 'elec' && /^A/.test(unit ?? '')) { doubt = true; continue }
         // „- 55 to 150 °C“ mit abgesetztem Minus: Die Untergrenze einer Sperrschicht liegt nie über 0 °C
-        if (q === 'tj_max' && v.min !== undefined && v.min > 0) v.min = -v.min
+        if (/^tj_/.test(q) && v.min !== undefined && v.min > 0) v.min = -v.min
         if (bad || (v.min === undefined && v.typ === undefined && v.max === undefined)) { doubt = true; continue }
         if (v.min !== undefined && v.max !== undefined && Math.abs(v.max) < Math.abs(v.min) && v.max * v.min > 0 && v.max > 0) { doubt = true; continue }
         // „−0,3 V … 4 V“ ist ein Grenzwert, auch wenn die Überschrift davor nicht zu erkennen war: Kein Baustein arbeitet mit negativer Versorgung an diesem Pin

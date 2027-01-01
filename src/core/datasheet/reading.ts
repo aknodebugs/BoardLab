@@ -7,7 +7,7 @@ import { readAll, type DsGap, type DsValue } from './values'
 
 export type AskPart = Pick<SheetPart, 'key' | 'mpn' | 'maker' | 'pkg'>
 /** Fassung des Lesers: Steigt sie, liest BoardLab gespeicherte PDFs neu, ohne sie noch einmal zu laden */
-export const READER = 4
+export const READER = 7
 export interface SheetReading {
   sha: string; size: number; pages: number; truncated: boolean; title?: string
   texts: DsPageText[]

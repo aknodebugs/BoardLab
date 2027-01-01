@@ -5,7 +5,7 @@ import { useState, type ReactNode } from 'react'
 import type { Basis } from '@core/calc/basis'
 import type { Board } from '@core/model'
 import { setStackup, stackupChoices, stackupOf } from '@core/stackup'
-import { rangeText, sortInputs, trustLabel, trustMark, TRUST_TONE, type Question, type Unit } from './basisText'
+import { rangeText, sortInputs, trustLabel, trustMark, TRUST_TONE, isNotAsked, type Question, type Unit } from './basisText'
 import { fmt } from './util'
 import './basisNote.css'
 
@@ -42,13 +42,13 @@ export interface Answer { field: ReactNode; done?: string; at?: ReactNode; /** F
  * Offene Angaben. Beantwortete Fragen bleiben bis zur nächsten Rechnung stehen (nichts springt weg, die Antwort lässt sich
  * ändern); dafür sammelt der Aufrufer sie mit useQuestions.
  */
-export function OpenQuestions({ list, answer, max = 4 }: { list: Question[]; answer(q: Question): Answer; max?: number }) {
-  const [all, setAll] = useState(false)
-  if (!list.length) return null
+export function OpenQuestions({ list: given, answer, max = 4 }: { list: Question[]; answer(q: Question): Answer; max?: number }) {
+  const [all, setAll] = useState(false), list = given.filter(q => !isNotAsked(q)), skipped = [...new Set(given.filter(isNotAsked).map(q => q.input.source ?? ''))]
+  if (!list.length && !skipped.length) return null
   const rows = list.map(q => ({ q, a: answer(q) })), open = rows.filter(r => !r.a.done).length
   return (
     <section className="bnask" aria-label="Was BoardLab noch wissen möchte">
-      <h3>Was BoardLab noch wissen möchte <span className={`bnmark ${open ? 'warn' : 'ok'}`}><i aria-hidden />{open ? `${open} offen` : 'alles beantwortet'}</span></h3>
+      <h3>Was BoardLab noch wissen möchte <span className={`bnmark ${open ? 'warn' : 'ok'}`}><i aria-hidden />{open ? `${open} offen` : list.length ? 'alles beantwortet' : 'nichts offen'}</span></h3>
       <ul>{rows.slice(0, all ? undefined : max).map(({ q, a }) => (
         <li key={q.id} className={`${a.done ? 'done' : ''}${a.wide ? ' wide' : ''}`}>
           <div className="q">{q.input.ask}{a.at}</div>
@@ -56,6 +56,7 @@ export function OpenQuestions({ list, answer, max = 4 }: { list: Question[]; ans
           <small>{a.done ? <>Beantwortet: {a.done}. Gilt ab der nächsten Rechnung.</> : q.input.value ? <>Bisher gerechnet mit {q.input.value} ({trustLabel(q.input.trust)}).{q.effect ? ` Ändert die Temperatur dort um ${q.effect > 100 ? 'mehr als 100 K' : `höchstens ${Math.round(q.effect)} K`}.` : ''}</> : <>Bisher nicht eingerechnet.{q.input.source ? ` ${q.input.source.replace(/\.$/, '')}.` : ''}</>}</small>
         </li>))}</ul>
       {rows.length > max && <button className="link" aria-expanded={all} onClick={() => setAll(!all)}>{all ? 'Weniger zeigen' : `Alle ${rows.length} Fragen zeigen`}</button>}
+      {skipped.length > 0 && <details className="bnskip"><summary>Nicht gefragt, weil es nichts ändert ({skipped.length})</summary><ul>{skipped.map(t => <li key={t}>{t}.</li>)}</ul></details>}
     </section>
   )
 }

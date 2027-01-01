@@ -25,22 +25,26 @@
 import { farAmps, indicator, smallDiode } from '../current/loadPath'
 import { isConnector } from '../design/place'
 import { isBar } from '../current/viaShare'
+import { addressable, atGate, vfRow } from '../datasheet/feed'
 import { catalogLimits, catalogNote } from '../parts/catalog'
 import { roughModel } from './rough'
+import { isoModule, isSenseTrafo, isTrafo, ntcOhm, trafoVA } from './decode'
+import { seedOrigin, type PartData } from '../parts/db'
 import { gateSay, gateUse, mayRegulate, type GateUse } from '../current/gateUse'
 import { channelByName } from '../review/voltages'
-import { seedOrigin } from '../parts/db'
 import { isPin, withProps } from '../model'
 import type { Board, Footprint } from '../model'
 import type { PkgInfo } from '../packages'
 import { libKey, faradOf, ohmOf, partRails, resolvePart, resistorRating, type PartLibrary, type ResolvedPart } from '../parts/resolve'
+import { driveVolts, limitCtx, type LimitCtx } from '../review/derating'
 import { netVoltages, padRoles, regulatorNets, regulatorOut, regulatorSeed, type NetVoltage, type RegulatorNets } from '../review/voltages'
 import { netCurrents } from '../current/ampacity'
 import { isEsdArray } from '../circuit/kinds'
 import { connPinDefault, type ConnPinCfg } from '../circuit/build'
 import { mpnOf } from '../export/jlc'
 import { regRow, SCHOTTKY } from '../sim/models'
-import { cleanLoss } from './partPower'
+import { calibSettings, cleanLoss, partPowers } from './partPower'
+import { bareRise, hottest } from './skipCheck'
 import type { Basis, Input } from '../calc/basis'
 import { VF_LO, IQ_UNKNOWN, buckSwitchLoss, coilLoss, dcdcOf, diodeVf, etaAt, icLoss, fetConduction, fetSwitching, gateTimes, iqOf, lossFields, rdsHot, type LossData } from './losses'
 
@@ -73,6 +77,10 @@ export interface AutoPower {
   clash?: true
   /** Nur durch die Nennleistung begrenzt, die Schaltung sagt nichts: 'klein' bei kleinen Bauformen, nach denen nicht gefragt wird. Kein Grund für ein „in Ordnung" */
   vague?: 'klein' | 'offen'
+  /** Die Leistung ist nur eine übliche Größe; was höchstens entsteht, ist nicht bekannt. Nach ihr wird immer gefragt */
+  usual?: true
+  /** Grund, warum nach einer fehlenden oder ungenauen Angabe nicht gefragt wird: Keine Antwort könnte am Ergebnis etwas ändern */
+  skip?: string
   /** Netze, nach deren Spannung gefragt wird */
   nets?: string[]
   /** Schaltregler/Netzteil: Ausgangsspannung und Wirkungsgrad – für den Eingangsstrom (Paus + Verlust)/Uein */
@@ -108,6 +116,8 @@ export interface AutoPowerInput {
   ambient?: number
   /** Verlustangaben je Bezeichner (Schaltfrequenz, Schaltzeiten, DCR, Wirkungsgrad …); gehen vor denen am Bauteil (Footprint.loss), Bibliothek und Bauteilfeldern */
   loss?: Record<string, LossData | undefined>
+  /** Eingetragene Leistungen je Bezeichner (W): Ihre Wärme zählt mit, wenn es darum geht, ob eine Frage entfallen darf */
+  user?: Record<string, number>
 }
 
 /** Sperrschichttemperatur, mit der Rds(on) gerechnet wird, °C: warmer Betrieb, sichere Seite */
@@ -116,10 +126,25 @@ const TJ_HOT = 125
 export const RDS_HOT = rdsHot(30, TJ_HOT)
 /** Restwiderstand einer 0-Ω-Brücke, höchstens 50 mΩ (Datenblatt Yageo RC-Reihe, Jumper). */
 const JUMPER_R = 0.05
+/** Verstärker, deren Wärme an der Lautstärke hängt */
+const CLASS_D = /TPA3[12]\d\d|TAS5\d\d\d|TPA2\d\d\d|MAX98\d\d\d|PAM8\d\d\d|CLASS.D|KLASSE.D/i
+/** Funkmodule: Was sie aufnehmen, hängt davon ab, wie oft sie senden. Das weiß nur, wer das Programm kennt */
+const RADIO = /ESP32|ESP8266|ESP-?(12|07)/i
 /** So nennt sich ein Linearregler in Typ, Footprint oder Beschreibung */
 const LINEAR = /(?<![A-Z])U?LDO|LINEAR|LOW.?DROP/i
 /** Wandler, Schalter und Module: Pins VIN und VOUT, aber kein Linearregler */
 const NOT_LINEAR = /DC-?DC|STEP.?(UP|DOWN)|BUCK|BOOST|SWITCH|CONVERTER|WANDLER|MODUL|SCHALTREGLER|ISOLAT/i
+/**
+ * Ruhestrom eines Linearreglers: Tabelle, sonst Datenblatt des Bauteils. Der Wert ohne Last ist unter Last keine Obergrenze (bei älteren Typen steigt er auf
+ * das Vielfache): Dann gilt oben weiter der größte übliche Wert. Nennen Tabelle und Blatt beide einen, zählt der größere.
+ */
+function iqRow(t: { typ: number; max: number; src: string } | undefined, s: PartData['iqMa'], load?: number): { typ: number; max: number; src: string; open?: true } | undefined {
+  const firm = !!s && s.max !== undefined && load !== undefined && s.load >= 0.5 * load
+  if (t) return s && firm && s.max! > t.max ? { typ: Math.max(t.typ, s.typ), max: s.max!, src: s.from } : t
+  return s && { typ: s.typ, max: firm ? s.max! : Math.max(IQ_UNKNOWN, s.max ?? s.typ), src: s.from, ...(firm ? {} : { open: true as const }) }
+}
+/** Plusausgang eines isolierten Wandlers */
+const ISO_OUT = /^(\+V?O(UT)?|V?OUT\+|\+VOUT|VO\+|\+OUT)$/i, ISO_NEG = /^([-−]V?O(UT)?|V?OUT[-−]|[-−]VOUT|VO[-−]|[-−]OUT)$/i
 /** Leistung (W), unter der ein Bauteil die Platine nicht messbar erwärmt: kein Nachfragen */
 const SMALL = 0.01
 /** Toleranz der Versorgungsspannungen im Bereich */
@@ -141,7 +166,8 @@ const LED_ANY: [number, number, number] = [2.5, 1.6, 3.6]
 const DIODE_VF = { schottky: [0.5, 0.3, 0.85], si: [1.0, 0.6, 1.7] }
 /** Schutzdioden (TVS/ESD): leiten im Betrieb nicht – 0 W */
 /** Bipolartransistoren, die im Projekt nur Q heißen */
-const TRAFO = /übertrager|uebertrager|trafo|transformer/i
+/** Lader mit eigenem Weg vom Netzteil zur Last: Alles, was hereinkommt und nicht als Spannung weitergeht, wird im Baustein warm */
+const POWER_PATH = /BQ2407[2-9]|BQ2423[02]|MCP7387[1-3]/i
 const BJT = /^(BC[PVWX]?\d|BD\d|BF\d|2N[2-5]\d{3}|[MPS]*MBT|SS?[89]0[1-5]\d|ZXT|FZT|FMMT|MJ[DE]?\d|TIP\d|DT[ABCD]\d|UMH|PBSS|D45|D44|KSC|KSA)/i
 const PROTECTION = /TVS|ESD|SMAJ|SMBJ|SMCJ|SMF\d|P6KE|P4SMA|PESD|USBLC|TPD\d|PRTR|SRV05|ESD\d/i
 const ZENER = /zener|BZX|BZT|MMSZ|\bZ\d/i
@@ -169,7 +195,7 @@ function hotLeak(text: string, u: number): { typ: number; max: number; src: stri
   const typ = 0.010 + 0.009 * (u / 60) ** 2
   return { typ, max: typ * 100 / 19, src: 'Diodes DS31731, Bild 2 und Tabelle' }
 }
-interface Conv { kind: 'buck' | 'boost'; f: Footprint; coil: Footprint; diode?: Footprint; sw: number; inNet: number; outNet: number }
+interface Conv { kind: 'buck' | 'boost'; /** Auf-/Abwärtswandler: Die Spule liegt zwischen zwei Schaltknoten */ both?: true; f: Footprint; coil: Footprint; diode?: Footprint; sw: number; inNet: number; outNet: number }
 
 export function autoPowers(input: AutoPowerInput): AutoPower[] {
   const { board, pkgs, lib = {}, sim } = input; withProps(board)
@@ -191,12 +217,15 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     else if (c.role === 'load') { const l = pinLoads.get(pad.net) ?? []; l.push(c); pinLoads.set(pad.net, l) }
   }
   const ext = Object.fromEntries(Object.entries(input.ext ?? {}).filter(([name]) => !rested.has(name)))
+  /** Ausgänge isolierter Wandler mit fester Spannung, gegen ihre eigene Masse: die höchste, die der Nennwert zulässt (ungeregelt, wenig Last), ist nicht enthalten */
+  const isoOut = new Map<number, number>()
+  for (const f of board.footprints) { const m = f.dnp ? undefined : isoModule(f); if (!m) continue; const r = padRoles(board, f); for (const p of f.pads) { const x = r.get(p.num) || p.pin || ''; if (p.net && ISO_OUT.test(x)) isoOut.set(p.net, m.vOut); else if (p.net && m.dual && ISO_NEG.test(x)) isoOut.set(p.net, -m.vOut) } }
   const vOf = (n: number): number | undefined => {
     if (!n) return undefined
     if (pinV.has(n)) return pinV.get(n)
     const e = ext[board.nets[n]]
     if (e?.role === 'source' && e.value) return e.value
-    return volts.get(n)?.v
+    return volts.get(n)?.v ?? isoOut.get(n)
   }
   // Last-Vorgabe der Simulation an einem Stecker: I = U/R, sofern die Netzspannung bekannt ist
   board.nets.forEach((name, n) => {
@@ -261,22 +290,25 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     }
     return best
   }
+  /** Blick der Grenzwertprüfung auf dieselbe Platine, nur für die Gate-Spannung: erst, wenn ein Datenblatt mehrere Rds(on)-Zeilen nennt */
+  let view: LimitCtx | undefined
+  const gateAt = (f: Footprint): number | undefined => { view ??= limitCtx(board, { volts, lib }); return driveVolts(view, view.parts.find(q => q.ref === f.ref) ?? f) }
   const LOSS_KEYS: (keyof LossData)[] = ['iq', 'efficiency', 'dcr', 'fsw', 'duty', 'vds', 'tr', 'tf', 'qgd', 'rg', 'vdrive', 'vpl', 'coss']
   /** Verlustangaben: Felder des Bauteils < eigene Bibliothek < am Bauteil gespeichert < Eingabe je Bauteil */
   const lossOf = (f: Footprint): LossData => {
-    const own = lib[libKey(f.value)] ?? {}, dcr = isCoil(f) ? catalogLimits(f)?.dcr : undefined
-    return { ...(dcr ? { dcr } : {}), ...lossFields(f.props ?? {}), ...Object.fromEntries(LOSS_KEYS.filter(k => own[k] !== undefined).map(k => [k, own[k]])), ...cleanLoss(f.loss), ...input.loss?.[f.ref] }
+    const own = lib[libKey(f.value)] ?? {}, dcr = isCoil(f) ? catalogLimits(f)?.dcr : undefined, coss = part(f)?.data?.cossPf?.v
+    return { ...(dcr ? { dcr } : {}), ...(coss ? { coss } : {}), ...lossFields(f.props ?? {}), ...Object.fromEntries(LOSS_KEYS.filter(k => own[k] !== undefined).map(k => [k, own[k]])), ...cleanLoss(f.loss), ...input.loss?.[f.ref] }
   }
   const isCoil = (f: Footprint) => (prefix(f) === 'L' || pkgs.get(f.ref)?.kind === 'chipL' && prefix(f) !== 'FB') && netsOf(f).length === 2
   const dcrAsk = (f: Footprint): Input => ({ name: `DCR ${f.ref}`, value: '', trust: 'fehlt', ref: f.ref, ask: `Welchen Gleichstromwiderstand (DCR) nennt das Datenblatt der Spule ${f.value ? `${f.ref} (${f.value})` : f.ref}?` })
   const ledVf = (f: Footprint, r?: ResolvedPart): Vf => {
-    if (r?.data?.vf !== undefined) return { nom: r.data.vf, lo: 0.85 * r.data.vf, hi: 1.15 * r.data.vf, trust: seedOrigin(r.data, 'vf').trust, why: '', src: seedOrigin(r.data, 'vf').source }
+    if (r?.data?.vf !== undefined) return { nom: r.data.vf, lo: r.data.vfBand?.[0] ?? 0.85 * r.data.vf, hi: r.data.vfBand?.[1] ?? 1.15 * r.data.vf, trust: seedOrigin(r.data, 'vf').trust, why: '', src: seedOrigin(r.data, 'vf').source }
     const text = `${f.value} ${f.lib} ${f.props.Description ?? ''} ${mpnOf(f.props)}`, c = LED_VF.find(([re]) => re.test(text)), [nom, lo, hi] = c?.[1] ?? LED_ANY
     return { nom, lo, hi, trust: 'geschaetzt', why: `geschätzt (${c ? c[2] : 'Farbe nicht erkannt'})` }
   }
   const diodeInfo = (f: Footprint, r?: ResolvedPart): Vf & { at: (i: number) => number } => {
     const d = r?.data, sch = SCHOTTKY.test(`${f.value} ${f.lib} ${f.props.Description ?? ''}`)
-    if (d?.vf !== undefined) return { nom: d.vf, lo: VF_LO * d.vf, hi: d.vf, trust: seedOrigin(d, 'vf').trust, why: '', src: seedOrigin(d, 'vf').source, at: i => diodeVf(d.vf!, d.ifMax, i, sch) }
+    if (d?.vf !== undefined) return { nom: d.vf, lo: VF_LO * d.vf, hi: d.vf, trust: seedOrigin(d, 'vf').trust, why: '', src: seedOrigin(d, 'vf').source, at: i => vfRow(d, i) ?? diodeVf(d.vf!, d.ifMax, i, sch) }
     const [nom, lo, hi] = sch ? DIODE_VF.schottky : DIODE_VF.si
     return { nom, lo, hi, trust: 'geschaetzt', why: 'geschätzt', at: () => nom }
   }
@@ -298,7 +330,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     return more && Object.keys(more).length ? { ...r, cls, data: { ...r.data, ...more, cat: Object.keys(more) as never, catCode: k!.code } } : cls === r.cls ? r : { ...r, cls }
   }
   const known = new Map<Footprint, ResolvedPart | undefined>()
-  const part = (f: Footprint) => { if (!known.has(f)) { const pk = pkgs.get(f.ref); known.set(f, pk && pk.kind !== 'none' ? enrich(f, resolvePart(f, pk, lib)) : undefined) } return known.get(f) }
+  const part = (f: Footprint) => { if (!known.has(f)) { const pk = pkgs.get(f.ref); const r = pk && pk.kind !== 'none' ? enrich(f, resolvePart(f, pk, lib)) : undefined; known.set(f, r?.data?.rdsAt || r?.data?.idAt ? { ...r, data: atGate(r.data, gateAt(f)) } : r) } return known.get(f) }
 
   // Ein- und Ausgang der Regler: dieselbe Zuordnung wie für Spannungen und Simulation
   const regs = new Map<Footprint, RegulatorNets | undefined>()
@@ -317,8 +349,10 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     if (!sw || at(sw).length !== 1) continue
     const coil = at(sw)[0], far = netsOf(coil).find(n => n !== sw)!, vinPin = regOf(f).inp ?? role(/^(IN|VIN|VI|INPUT|PVIN|VCC|VDD|VIN1)$/)
     const diode = (hit: (d: { k: number; a: number }) => boolean) => dcOn(sw, f).find(g => prefix(g) === 'D' && netsOf(g).length === 2 && hit(diodeNets(g)))
-    const up = diode(d => d.a === sw && !isGnd(d.k))
-    if (up || vinPin && vinPin === far) {
+    const up = diode(d => d.a === sw && !isGnd(d.k)), two = mine.includes(far) && f.pads.some(p => p.net === far && /^(SW2?|LX2?|L2|PH2)$/.test(roles.get(p.num) ?? '')), to = two ? regOf(f).out ?? role(/^(OUT|VOUT|VO|OUTPUT)$/) : 0
+    // Spule zwischen zwei Schaltknoten desselben Bausteins: Der Ausgang liegt am Anschluss VOUT, nicht hinter der Spule
+    if (two && to && vinPin) convs.push({ kind: (vOf(vinPin) ?? 0) >= (vOf(to) ?? 0) ? 'buck' : 'boost', both: true, f, coil, sw, inNet: vinPin, outNet: to })
+    else if (up || vinPin && vinPin === far) {
       const outNet = up ? diodeNets(up).k : regOf(f).out ?? role(/^(OUT|VOUT|VO|OUTPUT)$/)
       if (outNet) convs.push({ kind: 'boost', f, coil, diode: up, sw, inNet: far, outNet })
     } else {
@@ -328,10 +362,10 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
   }
   const convOf = (f: Footprint) => convs.find(c => c.f === f)
   /** Betriebspunkt eines Wandlers: Ausgangsstrom, Spulenstrom, Tastverhältnis (ideal, stetiger Spulenstrom) */
-  const operating = (c: Conv): { io?: number; il?: number; duty?: number; why: string; ask: string; inputs: Input[] } => {
+  const operating = (c: Conv): { io?: number; il?: number; duty?: number; why: string; ask: string; /** Netz, dessen Strom die Frage beantwortet */ net?: string; inputs: Input[] } => {
     const io = iOf(c.outNet), vi = vOf(c.inNet), vo = vOf(c.outNet), vf = c.diode ? diodeInfo(c.diode, part(c.diode)).nom : 0
     const inputs = [...(io ? [inI({ i: io, net: c.outNet, forced: true, share: 1 })] : []), ...[c.inNet, c.outNet].filter(n => vOf(n) !== undefined).map(inV)]
-    if (!io) return { why: noCurrent([c.outNet], 'Ausgangsstrom'), ask: `Welcher Strom fließt aus ${c.f.ref} (Netz ${netName(c.outNet)})?`, inputs }
+    if (!io) return { why: noCurrent([c.outNet], 'Ausgangsstrom'), ask: `Welcher Strom fließt aus ${c.f.ref} (Netz ${netName(c.outNet)})?`, net: board.nets[c.outNet], inputs }
     if (!vi || !vo) return { io, ...(c.kind === 'buck' ? { il: io } : {}), why: `${vi ? 'Ausgangs' : 'Eingangs'}spannung unbekannt`, ask: `Welche ${vi ? 'Ausgangs' : 'Eingangs'}spannung hat ${c.f.ref}?`, inputs }
     const duty = c.kind === 'buck' ? Math.min(1, (vo + vf) / (vi + vf)) : Math.max(0, 1 - vi / (vo + vf))
     return { io, duty, il: c.kind === 'buck' ? io : io / Math.max(0.05, 1 - duty), why: '', ask: '', inputs }
@@ -427,22 +461,24 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     if (l.fsw !== undefined || l.duty !== undefined) { if (u.state === 'linear' && l.duty !== 1) against.set(f.ref, `Eingetragen ist ein Schaltbetrieb, aber ${u.by}. Im Linearbetrieb ist der Verlust die Spannung am Transistor mal Strom, viel mehr als hier`); u = { state: 'schaltet', by: 'Takt oder Einschaltanteil ist bekannt' } }
     uses.set(f, u); return u
   }
-  const limits = roughModel({ board, vOf, iOf: iTop, gate: useOf, on: n => onNet.get(n) ?? [], roles: rolesOf, cls: f => part(f)?.cls, diode: diodeNets, info: f => {
-    const r = part(f), d = r?.data, k = catalogLimits(f), n = catalogNote(f); return { qg: k?.qg, vf: d?.vf, rHot: d?.rdsOn ? d.rdsOn / 1000 * rdsHot(d.vdsMax, TJ_HOT) : undefined, iMax: d?.ifMax ?? d?.idMax ?? d?.icMax, pTyp: d?.pTyp, text: `${f.value} ${mpnOf(f.props)}`, category: n?.category, hz: (lossOf(f).fsw ?? 0) * 1000 || undefined }
+  const limits = roughModel({ board, vOf, iOf: iTop, least: n => !!currents.get(n)?.least, gate: useOf, on: n => onNet.get(n) ?? [], roles: rolesOf, cls: f => part(f)?.cls, diode: diodeNets, info: f => {
+    const r = part(f), d = r?.data, k = catalogLimits(f), n = catalogNote(f); return { qg: d?.gate ? d.gate.typ * 1e9 : k?.qg, ...(d?.gate ? { qgFrom: d.gate.from } : {}), vf: d?.vf, rHot: d?.rdsOn ? d.rdsOn / 1000 * rdsHot(d.vdsMax, TJ_HOT) : undefined, iMax: d?.ifMax ?? d?.idMax ?? d?.icMax, pTyp: d?.pTyp, text: `${f.value} ${mpnOf(f.props)}`, category: n?.category, hz: (lossOf(f).fsw ?? 0) * 1000 || undefined }
   } })
   /** Schaltfrequenz und Ansteuerung, die sich aus dem Taktgeber der Platine ergeben */
   const drive = (f: Footprint): { loss: LossData; src: string } | undefined => {
-    const c = limits.clocked.get(f), qg = catalogLimits(f)?.qg; if (!c) return undefined
+    const c = limits.clocked.get(f), sw = part(f)?.data?.swing, qg = catalogLimits(f)?.qg, q = Math.max(sw?.nC ?? 0, qg && !sw?.firm ? 0.35 * qg : 0) || undefined; if (!c) return undefined
     const v = Math.min(20, Math.max(0, (partRails(board, c.driver, volts).max ?? 0) - Math.min(0, partRails(board, c.driver, volts).min ?? 0)))
-    return { src: c.src, loss: { fsw: c.hz / 1000, ...(qg && v > 6 ? { qgd: 0.35 * qg, rg: c.r + 2, vdrive: v, vpl: 5 } : {}) } }
+    return { src: c.src, loss: { fsw: c.hz / 1000, ...(q && v > 6 ? { qgd: q, rg: c.r + 2, vdrive: v, vpl: 5 } : {}) } }
   }
   /** Temperatur je Watt (K/W) für die Frage, ob eine Angabe etwas ändert: RθJA, bei SMD höchstens Gehäuse plus 40 K/W kleine Platine (Richtwert) */
   const perWatt = (r: ResolvedPart) => r.path === 'air' ? r.sink ? r.ra : r.rthJA ?? 60 : Math.min(r.data?.rthJA ?? Infinity, r.rb + 40)
 
-  type Grob = { w: number; hi: number; note: string; basis: Basis; clockOf?: string[]; /** Schätzwert, nicht nur Obergrenze */ firm?: true; /** Grund, warum die Obergrenze nicht belegt ist */ open?: string; /** beruht auf einem geschätzten Verbraucher */ soft?: true }
+  type Grob = { w: number; hi: number; note: string; basis: Basis; clockOf?: string[]; /** Schätzwert, nicht nur Obergrenze */ firm?: true; /** Grund, warum die Obergrenze nicht belegt ist */ open?: string; /** nur eine übliche Größe, keine Obergrenze */ usual?: true; /** beruht auf einem geschätzten Verbraucher */ soft?: true }
   /** Unsicherheit (W), unter der nicht gefragt wird: Die Platine merkt sie nicht */
   const SMALL_W = 0.25
   const out: AutoPower[] = []
+  /** Fragen, die nur entfallen, wenn auch die Wärmerechnung unter der Grenze bleibt: Stand mit Frage und größte Leistung */
+  const maybe: { f: Footprint; k: number; asked: AutoPower; hi: number; lim: number; rise: number }[] = []
   /** Transistoren ohne belegten Schaltbetrieb, durch die nachweislich so viel Strom fließt, dass sie im Linearbetrieb überlastet wären: danach wird auch bei kleiner Bauform gefragt */
   const strong = new Set<string>()
   for (const f of board.footprints) {
@@ -452,12 +488,12 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     const r = part(f)!
     // Kupferschiene oder Lasche: Leiter, kein Bauteil mit eigenem Verlustmodell; ihr Widerstand steckt in der Stromrechnung
     if (/^(CU|BB|SCH)$/.test(prefix(f)) || isBar(f, f.pads.find(p => p.net)?.net ?? 0)) continue
-    const coil = isCoil(f), cls = /^(T|TR|L)$/.test(prefix(f)) && netsOf(f).length > 2 && TRAFO.test(`${f.value} ${f.lib} ${f.props.Description ?? ''}`) ? 'trafo' : coil ? 'coil' : r.cls === 'ic' && convOf(f) ? 'switcher' : r.cls === 'ic' && isLinear(f) ? 'ldo' : r.cls
+    const coil = isCoil(f), cls = /^(T|TR|L|CT|VT|PT)$/.test(prefix(f)) && netsOf(f).length > 2 && isTrafo(f) ? 'trafo' : coil ? 'coil' : r.cls === 'ic' && convOf(f) ? 'switcher' : r.cls === 'ic' && isLinear(f) ? 'ldo' : r.cls
     if (!['resistor', 'led', 'diode', 'mosfet', 'bjt', 'ldo', 'switcher', 'psu', 'ic', 'mcu', 'module', 'coil', 'trafo'].includes(cls)) continue
     const limit = pMaxOf(f, pk, r, ambient)
     const base = { ref: f.ref, ...limit }
     const nets = [...new Set(f.pads.filter(p => isPin(p) && p.net).map(p => p.net))]
-    floor = false; let res = estimate(f, r, cls, nets); const under = floor && res.how === 'berechnet'
+    floor = false; let res = estimate(f, r, cls, nets); const under = floor && (res.how === 'berechnet' || res.how === 'grob')
     // Teilt sich der Netzstrom auf, zählt die Grenze aus der Schaltung, wenn sie enger ist: Eine Klemmdiode führt nicht den Strom des Hauptwegs
     if (res.how === 'berechnet' && res.basis?.lo === 0 && res.w !== undefined && ['diode', 'resistor', 'mosfet', 'bjt'].includes(cls)) {
       let g = grob(f, r, cls, res)
@@ -467,23 +503,33 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
       if (g && !g.open && g.hi < res.w) res = { ...res, how: 'grob', w: g.w, current: undefined, currentNet: undefined, note: `grob geschätzt: ${g.note}`, basis: g.basis }
     }
     // Ein Mindeststrom ergibt einen Mindestverlust: Der Wert wird angesetzt, belegt ist er nicht
-    if (under && res.how === 'berechnet') { const { hi: _hi, ...basis } = res.basis ?? { method: res.note }
+    if (under) { const { hi: _hi, ...basis } = res.basis ?? { method: res.note }
       // Es fehlt der Strom, nicht der Datenblattwert: Gefragt wird im Leistungsbaum nach der Last
       res = { ...res, vague: 'offen', note: `${res.note} (Mindestwert: Der Strom ist nicht vollständig bekannt)`, basis: { ...basis, ...(basis.inputs ? { inputs: basis.inputs.map(({ ask, ...o }) => o.trust === 'fehlt' ? { ask, ...o } : o) } : {}) } } }
     useOf(f); const odd = against.get(f.ref); if (odd && ['mosfet', 'bjt'].includes(cls) && res.how !== 'offen') res = { ...res, vague: 'offen', note: `${res.note}. ${odd}` }
     if (res.how === 'offen' && !res.clash) {
       const rough = grob(f, r, cls, res), g = held(f, rough, limit.pMax, r)
       if (!g && rough?.open && !res.note.startsWith(rough.open)) res = { ...res, note: `${res.note}; ${rough.open}` }
-      if (g) res = { ...res, how: 'grob', ...(g.vague ? { vague: g.quiet ? 'klein' as const : 'offen' as const } : {}), w: g.w, note: `grob geschätzt: ${g.note}`, basis: { ...g.basis, inputs: [...(res.basis?.inputs ?? []).filter(i => i.trust === 'fehlt' && i.ask).map(i => { const { ask, ...o } = i; return { ...o, ...(g.quiet ? {} : { ask }), trust: 'geschaetzt' as const, value: `höchstens ${fmtW(g.hi)}` } }), ...(g.basis.inputs ?? [])] } }
+      if (g) res = { ...res, how: 'grob', ...(g.vague ? { vague: g.quiet ? 'klein' as const : 'offen' as const } : {}), ...(g.usual ? { usual: true as const } : {}), w: g.w, note: `grob geschätzt: ${g.note}`, basis: { ...g.basis, inputs: [...(res.basis?.inputs ?? []).filter(i => i.trust === 'fehlt' && i.ask).map(i => { const { ask, ...o } = i; return { ...o, ...(g.quiet ? {} : { ask }), trust: 'geschaetzt' as const, value: `höchstens ${fmtW(g.hi)}` } }), ...(g.basis.inputs ?? [])] } }
     }
+    // Ein typischer Wert der Bauteildaten sagt nicht, was höchstens entsteht, auch nicht verdoppelt. Kennt die Schaltung eine Obergrenze, gilt sie; sonst bleibt die Frage
+    // 0 W „typisch“ (Freilaufdiode ohne PWM) bei unbekanntem Strom ist ebenfalls keine Grenze: Die Leistung bleibt ungeprüft
+    if (res.how === 'typisch' && res.w !== undefined && res.basis?.hi === undefined) { const g = grob(f, r, cls, res); res = g && !g.open && !g.usual && g.hi > 0 ? { ...res, basis: { ...res.basis!, lo: 0, hi: Math.max(g.hi, res.w) } } : { ...res, usual: true, ...(res.w ? {} : { vague: 'offen' as const }) } }
+    let held0: { asked: Est; hi: number; rise: number } | undefined
     // Was die Temperatur kaum ändert, ist keine Frage wert
     if (res.how !== 'offen' && res.w !== undefined) {
-      const lo = res.basis?.lo ?? (res.how === 'typisch' ? res.w / 2 : res.w), hi = res.basis?.hi ?? (res.how === 'typisch' ? res.w * 2 : res.w), k = Math.max(hi - res.w, res.w - lo, 0) * perWatt(r), pwm = res.basis?.inputs?.some(i => i.ask && /^Schalt/.test(i.name)) ? pwmGuess(f, res) * perWatt(r) : 0
-      res = { ...res, effectK: Math.max(k, pwm) }
+      const lo = res.basis?.lo ?? (res.how === 'typisch' ? res.w / 2 : res.w), hi = res.basis?.hi ?? (res.how === 'typisch' ? res.w * 2 : res.w), k = Math.max(hi - res.w, res.w - lo, 0) * perWatt(r), pwmW = res.basis?.inputs?.some(i => i.ask && /^Schalt/.test(i.name)) ? pwmGuess(f, res) : 0, clocked = pwmW !== undefined, pwm = (pwmW ?? 0) * perWatt(r)
+      res = { ...res, ...(hi > 0 || res.basis?.hi !== undefined || res.how !== 'typisch' ? { effectK: Math.max(k, pwm) } : {}) }
       const near = Math.max(hi - res.w!, res.w! - lo) < SMALL_W && !pwm
       // Eine übliche Leistung ist keine Obergrenze, wenn ein Ausgang an eine unbekannte Last führt; die Nennleistung schließt nur bei kleinen Bauformen die Frage
-      const free = res.vague === 'offen' || res.how === 'typisch' && ['ic', 'module', 'psu'].includes(cls) && !!limits.openOut(f)
-      if (!free && (hi < SMALL || res.effectK! < ASK_K || near)) res = { ...res, basis: res.basis && { ...res.basis, inputs: res.basis.inputs?.map(({ ask: _ask, ...i }) => i) } }
+      const ends = res.basis?.hi !== undefined || !res.basis?.inputs?.some(i => i.ask), free = !ends || !clocked || res.vague === 'offen' || !!res.usual || res.how === 'typisch' && ['ic', 'module', 'psu'].includes(cls) && !!limits.openOut(f)
+      const calm = !free && !pwm && !res.vague && cls !== 'coil' ? harmless(r, hi, res.w!) : false
+      if (!free && (hi < SMALL || (res.effectK ?? Infinity) < ASK_K || near) || calm) {
+        const asked = res.basis?.inputs?.some(i => i.ask), rise = bareRise(board, f, pk, Number.isFinite(r.rb) ? r.rb : 0, r.uRb), worst = r.path === 'air' ? res.effectK! : Math.max(hi - res.w!, res.w! - lo, 0) * rise + pwm / perWatt(r) * rise
+        if (asked && worst >= ASK_K) held0 = { asked: res, hi: hi + pwm / perWatt(r), rise: r.path === 'air' ? perWatt(r) : rise }
+        const skip = `${hi < 0.0005 ? 'unter 1 mW' : `höchstens ${fmtW(hi)}`}, eine genauere Angabe ändert die Temperatur um höchstens ${de(worst, worst < 10 ? 1 : 0)} K`
+        res = { ...res, ...(asked ? { skip } : {}), basis: res.basis && { ...res.basis, inputs: res.basis.inputs?.map(({ ask: _ask, ...i }) => i), ...(asked ? { limits: [...(res.basis.limits ?? []), `Nicht gefragt: ${skip}.`] } : {}) } }
+      }
     }
     if (sim && sim[f.ref] !== undefined && sim[f.ref] >= 0) {
       const w = sim[f.ref]
@@ -494,22 +540,45 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
       })
       continue
     }
+    if (held0 && res.skip) maybe.push({ f, k: out.length, asked: { ...base, ...held0.asked }, hi: held0.hi, lim: Math.min(r.tMax, 125), rise: held0.rise })
     out.push({ ...base, ...res })
   }
+  confirm()
   return out
 
-  /** Schaltverlust, der bei PWM dazukäme: ½ · U · I · 100 ns · 100 kHz (Größenordnung eines Leistungs-MOSFETs), nur für die Entscheidung, ob gefragt wird */
-  function pwmGuess(f: Footprint, res: Est): number { return 0.5 * Math.min(uBoard, part(f)?.data?.vdsMax ?? uBoard) * (res.current ?? 0) * 100e-9 * 100e3 }
+  /** Entfällt eine Frage, weil nichts zu heiß werden kann, muss das auch die Wärmerechnung der Platine zeigen: alle Bauteile mit ihrer größten Leistung, mit Unsicherheit */
+  function confirm(): void {
+    if (!maybe.length) return
+    const top = out.map((a, i): AutoPower => { const m = maybe.find(m => m.k === i); return m ? { ref: a.ref, how: 'berechnet', note: '', w: m.hi } : a }), eff = effectivePowers(top, input.user ?? {}), res = new Map(board.footprints.filter(f => f.ref && known.get(f)).map(f => [f.ref, known.get(f)!]))
+    const t = hottest(board, partPowers(eff, input.user ?? {}, top, res), ambient, maybe.map(m => ({ ref: m.f.ref, rise: m.rise, lim: m.lim })), calibSettings)
+    for (const m of maybe) {
+      const x = t?.get(m.f.ref); if (t && (x === undefined || x > m.lim)) { out[m.k] = m.asked; continue }
+      const a = out[m.k], skip = x === undefined ? `höchstens ${fmtW(m.hi)}; genauer entscheidet die Wärmerechnung, sobald der Umriss der Platine steht` : `selbst mit ${fmtW(m.hi)}, der geschätzten Obergrenze, bliebe das Bauteil mit den bekannten Nachbarn unter ${de(Math.ceil(x), 0)} °C (Grenze ${de(m.lim, 0)} °C)`
+      out[m.k] = { ...a, skip, basis: a.basis && { ...a.basis, limits: [...(a.basis.limits ?? []).filter(l => !/^Nicht gefragt: /.test(l)), `Nicht gefragt: ${skip}.`] } }
+    }
+  }
+
+  /**
+   * Bleibt das Bauteil selbst mit der Obergrenze seiner Leistung weit unter seiner Grenze, ändert keine Antwort das Urteil. 40 K bleiben für die Wärme der
+   * Nachbarn; gerechnet ist mit dem größeren der bekannten Wärmewiderstände. Das ist nur die Vorauswahl, entschieden wird in confirm.
+   */
+  function harmless(r: ResolvedPart, hi: number, w: number): boolean {
+    return hi - w <= 0.5 && ambient + hi * Math.max(r.rthJA ?? 0, r.data?.rthJA ?? 0, perWatt(r), 60) <= Math.min(r.tMax, 125) - 40
+  }
+  /** Schaltverlust, der bei PWM dazukäme (undefined = Strom oder Spannung nicht bekannt, also auch keine Grenze): ½ · U · I · 100 ns · 100 kHz (Größenordnung eines Leistungs-MOSFETs), nur für die Entscheidung, ob gefragt wird */
+  function pwmGuess(f: Footprint, res: Est): number | undefined { return res.current === undefined || !uBoard ? undefined : 0.5 * Math.min(uBoard, part(f)?.data?.vdsMax ?? uBoard) * res.current * 100e-9 * 100e3 }
   /**
    * Eine Schätzung schließt eine Frage nur, wenn ihre Obergrenze belegt ist: aus der Schaltung (rough.ts, ohne open) oder aus der Nennleistung eines
    * kleinen Bauteils, dessen Bauform bekannt ist. Der Nennwert sagt nur, was das Bauteil aushält, nicht dass es passt: Darauf stützt sich kein Urteil (vague).
    * Alles andere bleibt offen; steht die Leistung im Wert, nennt die Schätzung sie als Grenze.
    */
   function held(f: Footprint, g: Grob | undefined, pMax: number | undefined, r: ResolvedPart): Grob & { quiet?: boolean; vague?: true } | undefined {
-    // Schalter und Dioden vor einer unbekannten Last (kein Strom herleitbar) und Messwiderstände bis 1 Ω: Dort kann viel fließen, auch im kleinen Gehäuse
-    const wide = r.cls === 'resistor' ? (ohmOf(f) ?? 0) <= 1 && !(g && !g.open && g.hi <= (pMax ?? 0)) : ['diode', 'bjt', 'mosfet'].includes(r.cls) && (!g || !!g.open && ['bjt', 'mosfet'].includes(r.cls) && (mayRegulate(useOf(f)) || strong.has(f.ref)))
+    // Schalter und Dioden vor einer unbekannten Last (kein Strom herleitbar) und Messwiderstände bis 1 Ω, Spulen mit eingetragenem Strom: Dort kann viel fließen, auch im kleinen Gehäuse
+    const wide = r.cls === 'resistor' ? (ohmOf(f) ?? 0) <= 1 && !(g && !g.open && g.hi <= (pMax ?? 0)) : ['diode', 'bjt', 'mosfet'].includes(r.cls) && (!g || !!g.open && ['bjt', 'mosfet'].includes(r.cls) && (mayRegulate(useOf(f)) || strong.has(f.ref))) || isCoil(f) && netsOf(f).some(n => !isGnd(n) && (iOf(n) ?? 0) > 0.15)
     const small = wide ? undefined : smallWatts(f, r), top = Math.min(pMax ?? Infinity, small ?? Infinity, small === undefined ? Infinity : (TJ_HOT + 25 - ambient) / perWatt(r)), fits = !!g && !g.open
-    if (g && fits && (g.hi <= (pMax ?? 100 / perWatt(r)) || g.firm || g.clockOf)) return { ...g, quiet: !!g.clockOf || smallWatts(f, r) !== undefined, ...(g.soft ? { vague: true as const } : {}) }
+    // Kommt die Nennleistung erst durch das Datenblatt dazu, darf sie die Rechnung aus der Schaltung nicht verdrängen: Liegt diese darüber, ist das Teil womöglich überlastet
+    const mark = r.data?.sheet, read = !!mark && !!(mark.ptot || mark.rthJA || mark.tjMax), cap = pMax === undefined || read ? Math.max(pMax ?? 0, 100 / perWatt(r)) : pMax
+    if (g && fits && (g.hi <= cap || g.firm || g.clockOf)) return { ...g, quiet: !!g.clockOf || smallWatts(f, r) !== undefined, ...(g.soft ? { vague: true as const } : {}) }
     if (small === undefined) {
       // Ein bedrahtetes Leistungsgehäuse sitzt oft am Kühlkörper: Dort begrenzt nur die Schaltung. Bei über 300 K Erwärmung sagt die Grenze nichts
       if (g && fits && r.path === 'air' && g.hi * perWatt(r) <= 300) return g
@@ -526,10 +595,11 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     return /SOT-?(23|323|353|363|416|457|523|543|553|563|883)(?!\d)|SC-?(59|70|74|75|88|89)(?!\d)|SOD-?(80|123|323|523|882|923)(?!\d)|DO-?35(?!\d)|MINI-?MELF|LL-?34|(?<!\d)(0402|0603|0805|1206)(?!\d)|LED_D[35]/i.test(f.lib) ? 0.5 : undefined
   }
   function grob(f: Footprint, r: ResolvedPart, cls: string, res: Est): Grob | undefined {
-    if (cls === 'resistor') return limits.resistor(f)
+    if (cls === 'resistor') { const n = ntcOhm(f); return n ? limits.thermistor(f, n) : limits.resistor(f) }
     if (cls === 'coil') {
+      const hf = convs.some(x => x.coil === f) ? undefined : limits.coil(f); if (hf) return hf
       // Der Nennstrom einer Spule ist der, bei dem sie sich um etwa 40 K erwärmt (übliche Angabe der Hersteller): Die Wärme steigt mit dem Quadrat des Stroms
-      const cv = convs.find(x => x.coil === f), i = cv ? operating(cv).il : ((s?: Series) => s && s.i * s.share)(seriesCurrent(netsOf(f), f)), rated = catalogLimits(f)?.amps ?? ratedAmps(f.value); if (i === undefined || !rated) return undefined
+      const cv = convs.find(x => x.coil === f), i = cv ? operating(cv).il : ((s?: Series) => s && s.i * s.share)(seriesCurrent(netsOf(f), f)), rated = catalogLimits(f)?.amps ?? ratedAmps(f.value); if (i === undefined || !rated || (cv ? [cv.outNet] : netsOf(f)).some(n => currents.get(n)?.least)) return undefined
       const hi = (i / rated) ** 2 * 40 / perWatt(r); return { firm: true, w: hi / 2, hi, note: `${fmtA(i)} von ${fmtA(rated)} Nennstrom, bei dem sich eine Spule üblicherweise um 40 K erwärmt`, basis: { method: 'Anteil am Nennstrom im Quadrat mal 40 K (Richtwert)', lo: 0, hi, inputs: [{ name: `Nennstrom ${f.ref}`, value: fmtA(rated), trust: 'richtwert', source: 'Katalogtext des bestellten Teils', ref: f.ref }], limits: ['Kernverluste sind nicht enthalten.'] } }
     }
     if (cls === 'switcher' || cls === 'psu') {
@@ -541,8 +611,8 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     if (cls === 'mosfet' || cls === 'bjt') return limits.transistor(f)
     if (cls === 'ldo') {
       const g = regOf(f), vi = g.inp !== undefined ? vOf(g.inp) : undefined, vo = g.out !== undefined ? vOf(g.out) : undefined, l = g.out !== undefined ? limits.load(g.out, f) : undefined; if (vi === undefined || vo === undefined || !l || Math.abs(vi) <= Math.abs(vo) || vi * vo < 0) return undefined
-      const u = Math.abs(vi) - Math.abs(vo), iq = iqOf(`${f.value} ${r.data?.mpn ?? ''}`), w = u * l.typ + Math.abs(vi) * (iq?.typ ?? 1) / 1000, hi = u * 1.05 * Math.min(l.max, r.data?.ioutMax ?? Infinity) + Math.abs(vi) * (iq?.max ?? IQ_UNKNOWN) / 1000
-      return { ...(l.soft ? { soft: true as const } : {}), w: Math.min(w, hi), hi, note: `(${de(vi)} − ${de(vo)}) V · ${fmtA(l.typ)}, höchstens ${fmtA(l.max)}: Summe der Verbraucher an ${netName(g.out!)}${l.who.length ? ` (${l.who.slice(0, 6).join(', ')})` : ''}`, basis: { method: '(Uein − Uaus) · Iaus, Iaus aus der üblichen Stromaufnahme aller Verbraucher', lo: 0, hi, inputs: [inV(g.inp!), inV(g.out!), { name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: 'geschaetzt', ref: f.ref, source: 'Summe der Verbraucher, Richtwerte je Bausteinart' }] } }
+      const u = Math.abs(vi) - Math.abs(vo), iq = iqRow(iqOf(`${f.value} ${r.data?.mpn ?? ''}`), r.data?.iqMa, l.max), w = u * l.typ + Math.abs(vi) * (iq?.typ ?? 1) / 1000, hi = u * 1.05 * Math.min(l.max, r.data?.ioutMax ?? Infinity) + Math.abs(vi) * (iq?.max ?? IQ_UNKNOWN) / 1000
+      return { ...(l.usual ? { usual: true as const } : {}), ...(l.soft ? { soft: true as const } : {}), w: Math.min(w, hi), hi, note: `(${de(vi)} − ${de(vo)}) V · ${fmtA(l.typ)}, ${l.usual ? 'üblich bis' : 'höchstens'} ${fmtA(l.max)}: Summe der Verbraucher an ${netName(g.out!)}${l.who.length ? ` (${l.who.slice(0, 6).join(', ')})` : ''}`, basis: { method: '(Uein − Uaus) · Iaus, Iaus aus der üblichen Stromaufnahme aller Verbraucher', lo: 0, hi, inputs: [inV(g.inp!), inV(g.out!), { name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: 'geschaetzt', ref: f.ref, source: 'Summe der Verbraucher, Richtwerte je Bausteinart' }] } }
     }
     return cls === 'ic' || cls === 'mcu' || cls === 'module' ? limits.chip(f) : undefined
   }
@@ -574,13 +644,15 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     const text = `${f.value} ${f.lib} ${f.props.Description ?? ''} ${mpnOf(f.props)}`
     const typ = (): Est | undefined => d?.pTyp !== undefined ? {
       w: d.pTyp, how: 'typisch', note: `typische Eigenverlustleistung laut Bauteildatenbank (${d.mpn})`,
-      basis: { method: 'typischer Wert der eingebauten Bauteildaten, nicht aus dieser Schaltung', inputs: [{ name: `Leistung ${f.ref}`, value: fmtW(d.pTyp), trust: 'richtwert', ref: f.ref, ask: `Welche Leistung nimmt ${me} im Betrieb auf? In Watt: Versorgungsspannung mal Strom.` }] }
+      basis: { method: 'typischer Wert der eingebauten Bauteildaten, nicht aus dieser Schaltung', inputs: [{ name: `Leistung ${f.ref}`, value: fmtW(d.pTyp), trust: 'richtwert', ref: f.ref, ask: RADIO.test(text) ? `Sendet ${me} im Betrieb dauernd per Funk? Dann etwa 1 W eintragen; gerechnet ist mit gelegentlichem Senden.` : `Welche Leistung nimmt ${me} im Betrieb auf? In Watt: Versorgungsspannung mal Strom.` }] }
     } : undefined
     /** offen: Grund für die Anzeige und die Frage, die den Wert liefert */
     const open = (note: string, name: string, ask: string, x: Partial<Est> & { inputs?: Input[]; lo?: number; hi?: number } = {}): Est => {
       const { inputs = [], lo, hi, ...rest } = x
       return { how: 'offen', note, ...rest, basis: { method: 'nicht berechenbar, Angaben fehlen', ...(hi !== undefined ? { lo: lo ?? 0, hi } : {}), inputs: [{ name, value: '', trust: 'fehlt', ref: f.ref, ask }, ...inputs] } }
     }
+    /** Dieselbe Frage nach dem Strom eines Reglers stellt sich für Spule und Diode: einmal fragen, als Vorgabe für das Netz */
+    const byNet = (e: Est, net: string | undefined): Est => net ? { ...e, basis: { ...e.basis!, inputs: e.basis!.inputs!.map((i, k) => k ? i : { name: i.name, value: '', trust: 'fehlt', net, ask: i.ask }) } } : e
     const roles = padRoles(board, f)
     const netsOfRole = (re: RegExp) => [...new Set(f.pads.filter(p => p.net && re.test(roles.get(p.num) ?? '')).map(p => p.net))]
     const askI = (what: string, n?: number): string => `Welcher ${what} fließt im Betrieb durch ${me}${n ? ` (Netz ${netName(n)})` : ''}?`
@@ -591,9 +663,29 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
     // Schutzdioden mit mehreren Leitungen im Gehäuse sind meist als U bezeichnet und stünden sonst als Baustein ohne bekannte Leistung da
     const guard: Est = { w: 0, how: 'typisch', note: 'Schutzdiode (TVS/ESD): leitet im Betrieb nicht', basis: { method: 'Schutzdioden leiten nur bei Überspannung', inputs: [] } }
     if (isEsdArray(f)) return guard
+    const iso = isoModule(f)
+    if (iso) {
+      // Verlust = Pab · (1/η − 1): isolierte 1- bis 3-W-Wandler liegen unter Last zwischen 65 und 90 %, dazu bis 0,1 W im Leerlauf (Richtwerte; F0505S-1WR3: 85 bis 88 %)
+      // Zwei Ausgänge (±): Beide Lasten erwärmen den Wandler; gefragt wird nach der, die nicht bekannt ist
+      const outs = [...new Set(f.pads.filter(p => p.net && (ISO_OUT.test(roles.get(p.num) || p.pin || '') || iso.dual && ISO_NEG.test(roles.get(p.num) || p.pin || '') && dcOn(p.net, f).length)).map(p => p.net))]
+      const ls = outs.map(n => { const i = iOf(n); return i !== undefined ? { typ: i, max: i, who: [] as string[] } : limits.load(n, f) }), o = outs[Math.max(0, ls.findIndex(x => !x))], i = outs.every(n => iOf(n) !== undefined) ? 1 : undefined; floor ||= outs.some(n => currents.get(n)?.least)
+      const l = ls.length && ls.every(Boolean) ? { typ: ls.reduce((s, x) => s + x!.typ, 0), max: ls.reduce((s, x) => s + x!.max, 0) } : undefined
+      if (!l) return open(o === undefined ? 'Ausgang des Wandlers nicht erkennbar' : noCurrent([o], 'Ausgangsstrom'), `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', o), { amp: { kind: 'vi', v: iso.vOut * 0.25, p0: 0.05, what: '80 % Wirkungsgrad, üblich für diese Wandler' } })
+      const hi = l.max * iso.vOut * (1 / 0.65 - 1) + 0.1, w = l.typ * iso.vOut * 0.25 + 0.05, over = l.max * iso.vOut > iso.watts * 1.05
+      return { w: Math.min(w, hi), how: 'grob', note: `grob geschätzt: isolierter Wandler mit ${fmtA(l.typ)}, höchstens ${fmtA(l.max)} an ${iso.dual ? '±' : ''}${de(iso.vOut)} V${outs.length > 1 ? ' (beide Ausgänge zusammen)' : ''}, üblicher Wirkungsgrad 65 bis 90 %`, ...(ls.some(x => x && 'usual' in x && x.usual) ? { usual: true as const } : {}), amp: { kind: 'vi', v: iso.vOut * 0.25, p0: 0.05, what: '80 % Wirkungsgrad, üblich für diese Wandler' }, basis: { method: 'Pab · (1/η − 1) mit üblichem Wirkungsgrad, dazu Leerlauf', lo: 0, hi, inputs: [{ name: `Ausgangsstrom ${f.ref}`, value: `${fmtA(l.typ)}, höchstens ${fmtA(l.max)}`, trust: i !== undefined ? 'eingabe' : 'geschaetzt', ref: f.ref, source: i !== undefined ? 'Vorgabe für das Netz' : 'Summe der Verbraucher, Richtwerte je Bausteinart', ...(over ? { ask: askI('Ausgangsstrom', o) } : {}) }], ...(over ? { limits: [`Das kann mehr sein als die Nennleistung von ${de(iso.watts)} W.`] } : {}) } }
+    }
+    if (POWER_PATH.test(text)) {
+      const at = (re: RegExp) => netsOfRole(re)[0], inN = at(/^(IN|VIN|VBUS)$/), bat = at(/^(BAT|VBAT)$/), vi = inN ? vOf(inN) : undefined, i = inN ? iOf(inN) : undefined; floor ||= !!inN && !!currents.get(inN)?.least
+      if (inN && bat && vi !== undefined && vi > 3.7) {
+        const amp: AmpModel = { kind: 'vi', v: vi - 3.7, what: `Uein − Akku = ${de(vi)} − 3,7 V` }
+        if (i === undefined) return { ...open(noCurrent([inN], 'Eingangsstrom'), `Eingangsstrom ${f.ref}`, `Welcher Strom fließt in den Lader ${me} (Netz ${netName(inN)})?`, { amp }), basis: { method: 'nicht berechenbar, Angaben fehlen', inputs: [{ name: `Eingangsstrom ${f.ref}`, value: '', trust: 'fehlt', net: board.nets[inN], ask: `Welcher Strom fließt in den Lader ${me} (Netz ${netName(inN)})?` }] } }
+        return { w: (vi - 3.7) * i, how: 'berechnet', note: `Lader mit Weg zur Last: (Uein − Akku) · Iein = (${de(vi)} − 3,7) V · ${fmtA(i)} (${given(inN)}), solange geladen wird`, amp, current: i, currentNet: inN, basis: { method: '(Uein − Uakku) · Iein', lo: 0, hi: (vi * (1 + VTOL) - 3) * i, inputs: [inV(inN), { name: `Strom ${netName(inN)}`, value: fmtA(i), trust: 'eingabe', source: 'Vorgabe für das Netz', net: board.nets[inN] }, { name: `Akkuspannung an ${f.ref}`, value: '3,7 V, am Anfang 3 V', trust: 'richtwert', source: 'Li-Ion lädt zwischen 3,0 und 4,2 V', ref: f.ref }], limits: ['Bei voller Batterie und kleiner Last ist es weniger. Wird der Baustein zu heiß, lädt er langsamer.'] } }
+      }
+    }
     switch (cls) {
       case 'resistor': {
-        const R = ohmOf(f)
+        const R = ohmOf(f), ntc = ntcOhm(f)
+        if (ntc) return open(`Heißleiter ${de(ntc / 1000, 1)} kΩ: Strom unbekannt`, `Strom durch ${f.ref}`, askI('Strom'))
         if (R === undefined || R < 0) return open(`Widerstandswert „${f.value}" nicht lesbar`, `Widerstandswert ${f.ref}`, `Welchen Widerstand hat ${f.ref}?`)
         if (R === 0) {
           // 0-Ω-Brücke: Restwiderstand höchstens 50 mΩ (Datenblatt Yageo RC-Reihe, „Jumper ≤ 50 mΩ")
@@ -639,6 +731,10 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         return open(why, `Strom durch ${f.ref}`, `${askI('Strom')} Leitet er nur Signale, trage 0 W ein.`, { amp, hi, ...(s?.forced ? { clash: true as const } : {}) })
       }
       case 'led': {
+        if (d?.ledAmps && addressable(f)) {
+          // Eingebauter Treiber: höchstens alle Farben voll an. Ohne bekannte Spannung zählt die höchste, für die die LED gebaut ist
+          const u = partRails(board, f, volts).max || d.vccMax || 5.5, hi = u * d.ledAmps.a; return { w: 0.6 * hi, how: 'berechnet', note: `höchstens ${de(u)} V · ${fmtA(d.ledAmps.a)} mit allen Farben voll an, üblich gut die Hälfte`, basis: { method: 'Versorgungsspannung mal Höchststrom aller Farben', lo: 0, hi, inputs: [{ name: `Höchststrom ${f.ref}`, value: fmtA(d.ledAmps.a), trust: 'datenblatt', source: d.ledAmps.from, ref: f.ref }], limits: ['Abgestrahltes Licht ist als Wärme mitgezählt; der wahre Wert liegt etwas tiefer.'] } }
+        }
         if (d?.vf === undefined && d?.pTyp !== undefined) return typ()!
         const v = ledVf(f, r), amp: AmpModel = { kind: 'vi', v: v.nom, what: `Uf = ${de(v.nom)} V${v.trust !== 'geschaetzt' ? '' : ` (${v.why})`}` }
         const est = v.trust !== 'geschaetzt' ? '' : `; Uf ${v.why}`
@@ -663,7 +759,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const cv = convs.find(x => x.diode === f)
         if (cv) {
           const o = operating(cv)
-          if (o.io === undefined || o.duty === undefined) return open(`${cv.kind === 'buck' ? 'Freilaufdiode' : 'Ausgangsdiode'} von ${cv.f.ref}: ${o.why}`, `Ausgangsstrom ${cv.f.ref}`, o.ask, { amp })
+          if (o.io === undefined || o.duty === undefined) return byNet(open(`${cv.kind === 'buck' ? 'Freilaufdiode' : 'Ausgangsdiode'} von ${cv.f.ref}: ${o.why}`, `Ausgangsstrom ${cv.f.ref}`, o.ask, { amp }), o.net)
           const share = cv.kind === 'buck' ? 1 - o.duty : 1, vf = v.at(o.il!), ur = vOf(cv.kind === 'buck' ? cv.inNet : cv.outNet) ?? 0, ir = hotLeak(text, ur), pr = ir ? ur * ir.typ * (1 - share) : 0, wf = vf * o.io * share, w = wf + pr
           return {
             w, how: 'berechnet', note: `Uf · I = ${de(vf)} V · ${fmtA(o.io)}${cv.kind === 'buck' ? ` · ${de(share)} (leitet nur, solange ${cv.f.ref} ausgeschaltet ist)` : ''}${pr ? ` + Sperrstrom heiß ${de(ir!.typ * 1000)} mA · ${de(ur)} V · ${de(1 - share)}` : ''}${est}`, amp: { kind: 'vi', v: vf * share, what: `Uf · Leitanteil = ${de(vf)} V · ${de(share)}, Strom am Ausgang` }, current: o.io, currentNet: cv.outNet,
@@ -677,7 +773,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           if (vk !== undefined && vaa !== undefined && vk >= vaa && !(vk === 0 && vaa === 0)) return { w: 0, how: 'berechnet', note: `sperrt: Kathode (${netName(k)}) ${de(vk)} V, Anode (${netName(a)}) ${de(vaa)} V`, amp, basis: { method: 'Diode in Sperrrichtung', lo: 0, inputs: [inV(k), inV(a)], limits: ['Gilt im Dauerbetrieb; beim Abschalten einer Spule leitet sie kurz.'] } }
           if (vk !== undefined && vk > 0 && vaa === undefined && dcOn(a, f).some(g => /^(Q|T)$/.test(prefix(g)))) {
             const s = seriesCurrent([a], f)
-            return { w: 0, how: 'typisch', note: `Freilaufdiode an ${netName(a)}: leitet nur beim Abschalten der Last, im Dauerbetrieb 0 W`, amp, basis: { method: 'Freilaufdiode ohne PWM', lo: 0, ...(s ? { hi: v.hi * s.i } : {}), inputs: [{ name: `Betriebsart der Last an ${netName(a)}`, value: 'Dauerbetrieb ohne PWM', trust: 'geschaetzt', ref: f.ref, ask: `Wird die Last an ${netName(a)} mit PWM geschaltet? Dann leitet ${me} in jeder Pause: Leistung = Uf · Laststrom · (1 − Tastgrad).` }] } }
+            return { w: 0, how: 'typisch', note: `Freilaufdiode an ${netName(a)}: leitet nur beim Abschalten der Last, im Dauerbetrieb 0 W`, amp, basis: { method: 'Freilaufdiode ohne PWM', lo: 0, ...(s && !s.least ? { hi: v.hi * s.i } : {}), inputs: [{ name: `Betriebsart der Last an ${netName(a)}`, value: 'Dauerbetrieb ohne PWM', trust: 'geschaetzt', ref: f.ref, ask: `Wird die Last an ${netName(a)} mit PWM geschaltet? Dann leitet ${me} in jeder Pause: Leistung = Uf · Laststrom · (1 − Tastgrad).` }] } }
           }
           // High-Side mit PWM: Anode an Masse, Kathode am geschalteten Plus – leitet nur in der Pause. Den Tastgrad kennt die Platine nicht: 50 % angenommen
           if (a && isGnd(a) && vk === undefined && dcOn(k, f).some(g => /^(Q|T)$/.test(prefix(g)))) {
@@ -716,7 +812,10 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const s = seriesCurrent(path, f)
         const bad = s && tooMuch(s, d.idMax, 'Id,max')
         if (!s || bad) return open(bad ?? noCurrent(path, 'Drainstrom'), `Drainstrom ${f.ref}`, askI('Drainstrom', path.find(n => !isGnd(n))), { amp, inputs: [rIn] })
-        const i = s.i * s.share, cond = fetConduction(i, rHot, duty), inputs: Input[] = [rIn, inI(s, !s.forced)], limits: string[] = []
+        const i = s.i * s.share, cond = fetConduction(i, rHot, duty), inputs: Input[] = [rIn, inI(s, !s.forced)], low = !!(d as { below?: true }).below, limits: string[] = low ? ['Die Gate-Spannung der Schaltung ist nicht bekannt oder liegt unter der kleinsten, für die das Datenblatt den Widerstand nennt: Der wahre Verlust kann viel höher sein.'] : []
+        // Mehr als die ganze Spannung mal dem Strom kann er nie umsetzen. Ist auch das wenig, genügt es als Obergrenze
+        const most = low ? (Math.max(0, ...path.map(n => Math.abs(vOf(n) ?? 0))) || uBoard || Infinity) * i : 0, weak = low && most > 0.1
+        if (weak) inputs[0] = { ...rIn, trust: 'fehlt', ask: `Welchen Rds(on) nennt das Datenblatt von ${me} bei der vorhandenen Gate-Spannung?` }
         if (ld.duty !== undefined) inputs.push({ name: `Einschaltanteil ${f.ref}`, value: `${de(ld.duty * 100, 0)} %`, trust: 'eingabe', ref: f.ref })
         if (useOf(f).inrush) limits.push('Dauerbetrieb. Beim Einschalten lädt der Transistor die Kondensatoren dahinter im Linearbetrieb: gegen den sicheren Arbeitsbereich (SOA) im Datenblatt prüfen.')
         if (s.share < 1) limits.push(`Der Strom teilt sich gleichmäßig auf ${Math.round(1 / s.share)} parallele Transistoren auf.`)
@@ -728,7 +827,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           inputs.push({ name: `Schaltfrequenz ${f.ref}`, value: `${de(ld.fsw, 1)} kHz`, trust: auto ? 'gerechnet' : 'eingabe', ...(auto ? { source: auto.src } : {}), ref: f.ref })
           if (t && u) {
             sw = fetSwitching(u, i, t.tr, t.tf, ld.fsw * 1000, (ld.coss ?? 0) * 1e-12)
-            inputs.push({ name: `Schaltzeiten ${f.ref}`, value: `${de(t.tr * 1e9, 0)} / ${de(t.tf * 1e9, 0)} ns`, trust: gate === t ? 'gerechnet' : 'eingabe', source: gate === t ? auto ? 'Gate-Ladung aus dem Katalogtext, davon 35 % beim Umschalten (Richtwert), durch den Strom über die Gate-Widerstände' : 'Schaltladung (Qsw oder Qgd) durch Gate-Strom' : undefined, ref: f.ref },
+            inputs.push({ name: `Schaltzeiten ${f.ref}`, value: `${de(t.tr * 1e9, 0)} / ${de(t.tf * 1e9, 0)} ns`, trust: gate === t ? 'gerechnet' : 'eingabe', source: gate === t ? auto ? d.swing ? `Ladung beim Umschalten (Qgd${d.swing.whole ? ' und die Hälfte von Qgs' : ''}: ${d.swing.from}) durch den Strom über die Gate-Widerstände` : 'Gate-Ladung aus dem Katalogtext, davon 35 % beim Umschalten (Richtwert), durch den Strom über die Gate-Widerstände' : 'Schaltladung (Qsw oder Qgd) durch Gate-Strom' : undefined, ref: f.ref },
               { name: `Sperrspannung ${f.ref}`, value: `${de(u)} V`, trust: ld.vds !== undefined ? 'eingabe' : vd ? 'gerechnet' : 'geschaetzt', ref: f.ref, ...(ld.vds === undefined && !vd ? { source: 'höchste bekannte Spannung der Platine' } : {}) })
             swNote = `; Schalten ½ · ${de(u)} V · ${fmtA(i)} · ${de((t.tr + t.tf) * 1e9, 0)} ns · ${de(ld.fsw, 1)} kHz = ${fmtW(sw)}`
             limits.push('Hartes Schalten angenommen. Sperrverzug der Gegendiode und Gate-Verluste im Treiber sind nicht enthalten.' + (gate === t ? ' Mit Qgd statt Qsw ist die Schaltzeit zu kurz (es fehlt der Anteil zwischen Schwelle und Plateau).' : ''))
@@ -744,14 +843,14 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           limits.push('Schaltverluste sind nicht enthalten; der Bereich gilt nur für dauernd eingeschalteten Betrieb.')
         }
         return {
-          w: cond + sw, how: 'berechnet', note: `I² · Rds(on): ${fmtA(i)} (${given(s.net)}) · ${de(d.rdsOn, 1)} mΩ × ${de(k, 1)} (heiß)${duty < 1 ? ` · ${de(duty)}` : ''}${sw ? ` = ${fmtW(cond)}` : ''}${swNote}`, amp: sw ? { ...amp, v: sw / i } : amp, current: i, currentNet: s.net,
+          w: cond + sw, how: 'berechnet', ...(weak ? { vague: 'klein' as const } : {}), note: `${low ? 'mindestens ' : ''}I² · Rds(on): ${fmtA(i)} (${given(s.net)}) · ${de(d.rdsOn, 1)} mΩ × ${de(k, 1)} (heiß)${duty < 1 ? ` · ${de(duty)}` : ''}${sw ? ` = ${fmtW(cond)}` : ''}${swNote}`, amp: sw ? { ...amp, v: sw / i } : amp, current: i, currentNet: s.net,
           // unten: typischer statt höchster Rds(on) (AO3400A 18 statt 26,5 mΩ) bei 25 °C; oben: Sperrschicht 150 °C
-          basis: { method: sw ? 'Durchlassverlust I² · Rds(on) · D plus Schaltverlust ½ · U · I · (tr + tf) · f' : 'Durchlassverlust I² · Rds(on), heiß', lo: s.forced ? 0.7 * fetConduction(i, r25, duty) + 0.5 * sw : 0, hi: fetConduction(i, r25 * rdsHot(d.vdsMax, 150), duty) + 2 * sw, inputs, limits }
+          basis: { method: sw ? 'Durchlassverlust I² · Rds(on) · D plus Schaltverlust ½ · U · I · (tr + tf) · f' : 'Durchlassverlust I² · Rds(on), heiß', lo: s.forced ? 0.7 * fetConduction(i, r25, duty) + 0.5 * sw : 0, hi: Math.max(fetConduction(i, r25 * rdsHot(d.vdsMax, 150), duty) + 2 * sw, Number.isFinite(most) ? most : 0), inputs, limits }
         }
       }
       case 'ldo': {
         const rn = regOf(f), inN = rn.inp !== undefined ? [rn.inp] : netsOfRole(/^(IN|VIN|VI|INPUT|VCC|VDD)$/), outN = rn.out !== undefined ? [rn.out] : netsOfRole(/^(OUT|VOUT|VO|OUTPUT|BAT|VBAT)$/)
-        let vOut = (outN.length ? vOf(outN[0]) : undefined) ?? d?.vout ?? regulatorOut(f.value) ?? regulatorOut(f.props.LibRef ?? '')
+        let vOut = (outN.length ? vOf(outN[0]) : undefined) ?? d?.vout ?? regulatorOut(f.value) ?? regulatorOut(f.props.LibRef ?? '') ?? rn.v
         const rails = partRails(board, f, volts)
         const vIn = (inN.length ? vOf(inN[0]) : undefined) ?? (vOut !== undefined && vOut < 0 ? rails.min : rails.max)
         const batt = nets.filter(n => /^Akku/.test(volts.get(n)?.how ?? '')), oNets = outN.length ? outN : vOut === undefined ? batt : nets.filter(n => vOf(n) === vOut)
@@ -763,12 +862,12 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           const vi = inN.length ? vOf(inN[0]) : undefined, vo = oNets.length ? vOf(oNets[0]) : undefined, same = vi !== undefined && vo !== undefined, need = [...(vi === undefined || same ? inN : []), ...(vo === undefined || same ? oNets : [])]
           return typ() ?? open(same ? `Ein- und Ausgang liegen laut den bekannten Spannungen auf ${de(vi)} und ${de(vo)} V, damit kann er nicht regeln` : `Spannung am ${vi === undefined ? vo === undefined ? 'Ein- und Ausgang' : 'Eingang' : 'Ausgang'} nicht bekannt`, `Spannungen ${f.ref}`, `Welche Spannung liegt an ${need.map(netName).join(' und ') || `Ein- und Ausgang`} von ${me}?`, need.length ? { nets: need.map(n => board.nets[n]) } : {})
         }
-        const u = Math.abs(vIn) - Math.abs(vOut), row = iqOf(`${f.value} ${d?.mpn ?? ''}`), iqTyp = ld.iq ?? row?.typ ?? 0, iqHi = ld.iq ?? row?.max ?? IQ_UNKNOWN, p0 = Math.abs(vIn) * iqTyp / 1000
+        const u = Math.abs(vIn) - Math.abs(vOut), table = iqOf(`${f.value} ${d?.mpn ?? ''}`), row = iqRow(table, d?.iqMa, seriesCurrent(oNets, f)?.i), iqTyp = ld.iq ?? row?.typ ?? 0, iqHi = ld.iq ?? row?.max ?? IQ_UNKNOWN, p0 = Math.abs(vIn) * iqTyp / 1000
         const amp: AmpModel = { kind: 'vi', v: u, what: `Uein − Uaus = ${de(vIn)} − ${de(vOut)} V${p0 ? `, dazu Ruhestrom ${de(iqTyp, 3)} mA` : ''}`, ...(p0 ? { p0 } : {}) }
         const inputs: Input[] = [
           ...(inN.length ? [inV(inN[0])] : [{ name: `Eingangsspannung ${f.ref}`, value: `${de(vIn)} V`, trust: 'gerechnet' as const, source: 'höchste bekannte Spannung an den Anschlüssen', ref: f.ref }]),
           charger ? { name: `Akkuspannung an ${f.ref}`, value: '3,7 V beim Laden', trust: 'richtwert' as const, source: 'Li-Ion lädt zwischen 3,0 und 4,2 V', ref: f.ref } : oNets.length && vOf(oNets[0]) !== undefined ? inV(oNets[0]) : { name: `Ausgangsspannung ${f.ref}`, value: `${de(vOut)} V`, trust: 'gerechnet' as const, source: 'aus der Typenbezeichnung', ref: f.ref },
-          ld.iq !== undefined ? { name: `Ruhestrom ${f.ref}`, value: `${de(iqTyp, 3)} mA`, trust: 'eingabe' as const, ref: f.ref } : row ? { name: `Ruhestrom ${f.ref}`, value: `${de(row.typ, 3)} mA, höchstens ${de(row.max, 3)} mA`, trust: 'datenblatt' as const, source: row.src, ref: f.ref }
+          ld.iq !== undefined ? { name: `Ruhestrom ${f.ref}`, value: `${de(iqTyp, 3)} mA`, trust: 'eingabe' as const, ref: f.ref } : row ? { name: `Ruhestrom ${f.ref}`, value: `${de(row.typ, 3)} mA, höchstens ${de(row.max, 3)} mA${row.open ? ' unter Last angesetzt' : ''}`, trust: 'datenblatt' as const, source: row.src, ref: f.ref }
             : { name: `Ruhestrom ${f.ref}`, value: '', trust: 'fehlt' as const, source: `Obergrenze ${IQ_UNKNOWN} mA (AMS1117) im Bereich enthalten`, ref: f.ref, ask: `Welchen Ruhestrom (Quiescent bzw. Ground pin current) nennt das Datenblatt von ${me}?` }]
         const limits = [VTOL_TEXT]
         if (d?.dropout !== undefined && u < d.dropout) limits.push(`Uein − Uaus = ${de(u)} V liegt unter dem nötigen Spannungsabfall ${de(d.dropout)} V: Der Regler hält die Ausgangsspannung bei vollem Strom nicht.`)
@@ -784,7 +883,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
       case 'switcher': case 'psu': {
         const cv = convOf(f), row = dcdcOf(`${f.value} ${d?.mpn ?? ''}`)
         const rn = regOf(f), outN = cv ? [cv.outNet] : rn.out !== undefined ? [rn.out] : netsOfRole(/^(OUT|VOUT|VO|OUTPUT|\+?V\+?|\+VO)$/)
-        const vOut = Math.abs((outN.length ? vOf(outN[0]) : undefined) ?? d?.vout ?? regulatorOut(f.value) ?? regulatorOut(f.props.LibRef ?? '') ?? 0)
+        const vOut = Math.abs((outN.length ? vOf(outN[0]) : undefined) ?? d?.vout ?? regulatorOut(f.value) ?? regulatorOut(f.props.LibRef ?? '') ?? rn.v ?? 0)
         if (!vOut) return typ() ?? open('Ausgangsspannung unbekannt', `Ausgangsspannung ${f.ref}`, `Welche Ausgangsspannung hat ${me}?`)
         // Ausgangsnetz: Pin OUT, sonst ein Anschlussnetz mit der Ausgangsspannung, sonst (Abwärtswandler hinter der Spule)
         // das einzige Netz der Platine mit dieser Spannung und einer Stromvorgabe
@@ -804,13 +903,14 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
           return typ() ?? open('Wirkungsgrad unbekannt – aus dem Datenblatt eintragen oder die Leistung eintragen', `Wirkungsgrad ${f.ref}`, ask, { inputs: s ? [inI(s)] : [], ...(p ? { lo: p * (1 / 0.95 - 1), hi: p * (1 / 0.75 - 1) } : {}) })
         }
         const mine = own !== undefined
+        const w0 = tab && row?.span, inSpan = !!w0 && !!s && vIn !== undefined && vIn >= w0.v[0] && vIn <= w0.v[1] && s.i >= w0.i[0] && s.i <= w0.i[1]
         // Ablesegenauigkeit eines eigenen Werts ± 2 Punkte; Datenblattwert in einem anderen Betriebspunkt ± 5; Richtwert ohne Betriebspunkt + 5/− 10
-        const [e1, e2] = mine ? [eta - 0.02, eta + 0.02] : tab ? [eta - 0.05, eta + 0.05] : [eta - 0.1, eta + 0.05], loss = (e: number) => 1 / Math.min(0.99, e) - 1
-        const inputs: Input[] = [mine ? { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} %`, trust: 'eingabe', ref: f.ref } : tab ? { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} % bei ${row!.at}`, trust: 'datenblatt', source: row!.src, ref: f.ref, ask }
+        const [e1, e2] = mine ? [eta - 0.02, eta + 0.02] : inSpan ? [eta - 0.03, eta + 0.05] : tab ? [eta - 0.05, eta + 0.05] : [eta - 0.1, eta + 0.05], loss = (e: number) => 1 / Math.min(0.99, e) - 1
+        const inputs: Input[] = [mine ? { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} %`, trust: 'eingabe', ref: f.ref } : tab ? { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} % bei ${row!.at}`, trust: 'datenblatt', source: row!.src, ref: f.ref, ...(inSpan ? {} : { ask }) }
           : { name: `Wirkungsgrad ${f.ref}`, value: `${de(eta * 100, 0)} %`, trust: 'richtwert', source: 'eingebaute Bauteildaten, ohne Betriebspunkt', ref: f.ref, ask }]
         const supply = { vOut, eta }
         const amp: AmpModel = { kind: 'vi', v: vOut * loss(eta), what: `Uaus · (1/η − 1) = ${de(vOut)} V · (1/${de(eta)} − 1)` }
-        if (!s) { const t = typ(); return t ? { ...t, amp, supply } : open(noCurrent(oNets.length ? oNets : nets, 'Ausgangsstrom'), `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', oNets[0]), { amp, supply, inputs }) }
+        if (!s) { const t = typ(); return t ? { ...t, amp, supply } : byNet(open(noCurrent(oNets.length ? oNets : nets, 'Ausgangsstrom'), `Ausgangsstrom ${f.ref}`, cv ? `Welcher Strom fließt aus ${f.ref} (Netz ${netName(cv.outNet)})?` : askI('Ausgangsstrom', oNets[0]), { amp, supply, inputs: inputs.map(({ ask: _ask, ...i }) => i) }), cv && board.nets[cv.outNet]) }
         if (d?.ioutMax !== undefined && s.i > d.ioutMax) return open(`Vorgabe ${fmtA(s.i)} für ${netName(s.net)} liegt über dem Höchststrom ${fmtA(d.ioutMax)} des Wandlers: so viel kann er nicht liefern`, `Ausgangsstrom ${f.ref}`, askI('Ausgangsstrom', s.net), { amp, supply, inputs, clash: true as const })
         const pOut = vOut * s.i, all = pOut * loss(eta), trust = mine ? 'η eigener Wert' : tab ? 'η laut Datenblatt' : 'η laut Bauteildatenbank, Richtwert'
         inputs.push(inI(s))
@@ -843,7 +943,7 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         const cv = convs.find(x => x.coil === f), o = cv && operating(cv), s = cv ? undefined : seriesCurrent(nets, f), dcr = ld.dcr
         const i = o ? o.il : s && s.i * s.share
         const amp: AmpModel | undefined = dcr ? { kind: 'i2r', r: dcr / 1000, what: `DCR ${de(dcr, 1)} mΩ` } : undefined
-        if (i === undefined) return open(o ? `Spule von ${cv!.f.ref}: ${o.why}` : noCurrent(nets), `Strom durch ${f.ref}`, o?.ask ?? askI('Strom'), { ...(amp ? { amp } : {}), inputs: dcr ? [] : [dcrAsk(f)] })
+        if (i === undefined) return byNet(open(o ? `Spule von ${cv!.f.ref}: ${o.why}` : noCurrent(nets), o ? `Ausgangsstrom ${cv!.f.ref}` : `Strom durch ${f.ref}`, o?.ask ?? askI('Strom'), { ...(amp ? { amp } : {}), inputs: dcr ? [] : [dcrAsk(f)] }), o?.net)
         if (!dcr) return open('Gleichstromwiderstand (DCR) unbekannt', `DCR ${f.ref}`, dcrAsk(f).ask!, { inputs: o?.inputs ?? [inI(s!, !s!.forced)] })
         // Welligkeit: höchstens Uaus · (1 − D)/(L · f); ohne Angaben 0 … 40 % vom Mittelwert, das ändert I² um höchstens 1,3 %
         const w = coilLoss(i, dcr / 1000)
@@ -853,11 +953,14 @@ export function autoPowers(input: AutoPowerInput): AutoPower[] {
         }
       }
       case 'trafo':
+        // Nur bekannte Reihen, und nur ohne eingetragenen Strom: Durch die Primärseite eines Stromwandlers fließt die ganze Last
+        if (isSenseTrafo(f) && !nets.some(n => iOf(n))) return { w: 0.005, how: 'grob', note: 'Messwandler: überträgt nur wenige Milliampere', basis: { method: 'Messwandler übertragen ein Signal, keine Leistung', lo: 0, hi: 0.05, inputs: [{ name: `Leistung ${f.ref}`, value: 'höchstens 50 mW', trust: 'richtwert', ref: f.ref, source: 'übliche Messwandler mit einigen Milliampere' }] } }
+        { const va = trafoVA(f); if (va) return { w: 0.3 * va, how: 'grob', vague: 'offen', note: `Netztrafo mit ${de(va)} VA: kleine Trafos setzen etwa ein Drittel ihrer Nennleistung in Wärme um, auch im Leerlauf einen großen Teil davon (Richtwert)`, basis: { method: 'Anteil der Nennleistung (Richtwert)', lo: 0, hi: va, inputs: [{ name: `Leistung ${f.ref}`, value: `etwa ${fmtW(0.3 * va)}`, trust: 'geschaetzt', ref: f.ref, source: 'Nennleistung aus Wert oder Beschreibung', ask: `Welche Verluste (Kupfer und Kern) hat der Trafo ${me} im Betrieb? Aus dem Datenblatt, in Watt.` }] } } }
         return open('Übertrager: Kupfer- und Kernverlust nicht bekannt', `Leistung ${f.ref}`, `Welche Verluste (Kupfer und Kern) hat der Übertrager ${me} im Betrieb? Aus der Auslegung oder dem Datenblatt, in Watt.`)
       default:
         if (cls === 'bjt' && input.drops?.[f.ref]) { const u = regulated(f, nets.filter(n => !netsOfRole(/^B$/).includes(n)), me); if (u) return u }
         return typ() ?? open(cls === 'bjt' ? 'Transistor: Verlust Uce · Ic – Strom unbekannt, Leistung eintragen' : 'keine typische Leistung bekannt – Leistung eintragen', `Leistung ${f.ref}`,
-          cls === 'bjt' ? `Welche Leistung setzt ${me} im Betrieb um? In Watt: Kollektorstrom mal Uce (voll durchgeschaltet rund 0,2 V, im linearen Bereich mehr).` : `Welche Leistung nimmt ${me} im Betrieb auf? In Watt: Versorgungsspannung mal Strom.`)
+          cls === 'bjt' ? `Welche Leistung setzt ${me} im Betrieb um? In Watt: Kollektorstrom mal Uce (voll durchgeschaltet rund 0,2 V, im linearen Bereich mehr).` : CLASS_D.test(text) ? `Wie viel Wärme entsteht im Verstärker ${me}? In Watt; bei Klasse D rund ein Zehntel der Leistung an den Lautsprechern.` : `Welche Leistung nimmt ${me} im Betrieb auf? In Watt: Versorgungsspannung mal Strom.`)
     }
   }
 }

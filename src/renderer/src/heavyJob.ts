@@ -1,6 +1,8 @@
 // Regelprüfung, Befunde und Bestellprüfung großer Platinen im Hintergrund: Ab einigen Hundert Bauteilen dauern sie Sekunden, so lange stünde
 // sonst das Fenster. Kleine Platinen rechnet das Fenster weiter selbst, dann ist das Ergebnis im selben Augenblick da. Der letzte Stand jeder
 // Rechnung bleibt gemerkt: Ein Wechsel des Schritts zeigt ihn sofort wieder.
+import { useSheetsVersion } from './sheetStore'
+import { feed } from './partData'
 import { useEffect, useMemo, useState } from 'react'
 import type { Board } from '@core/model'
 import { rulesOf } from '@core/rules'
@@ -38,7 +40,7 @@ class Line {
       this.w ??= new Worker(new URL('./heavyWorker.ts', import.meta.url), { type: 'module' })
       this.w.onerror = e => { e.preventDefault(); dead(e.message || 'Der Hintergrund-Thread ist abgebrochen') }; this.w.onmessageerror = () => dead('Das Ergebnis ließ sich nicht übertragen')
       this.w.onmessage = (e: MessageEvent<{ id: number; out?: unknown; why?: string }>) => { if (e.data.id === id) end(e.data.out ?? null, e.data.why) }
-      this.w.postMessage({ id, kind: this.kind, input: j.input })
+      feed(this.w).postMessage({ id, kind: this.kind, input: j.input })
     } catch (e) { dead(e instanceof Error ? e.message : String(e)) }
   }
 }
@@ -62,7 +64,7 @@ const same = (a: unknown[], b: unknown[]) => a.length === b.length && a.every((x
 
 /** deps: alles, wovon das Ergebnis abhängt, die Platine eingeschlossen */
 export function useHeavy<K extends HeavyKind>(kind: K, input: HeavyIn[K], given: unknown[]): HeavyRun<HeavyOut[K]> {
-  const deps = [...given, catalogNotes().length] // neu gelernte Nennwerte ändern die Prüfung
+  const deps = [...given, catalogNotes().length, useSheetsVersion()] // neu gelernte Nennwerte und Datenblätter ändern die Prüfung
   const board = input.board, big = useMemo(() => typeof Worker !== 'undefined' && isBig(board), [board])
   const direct = useMemo(() => big ? null : (HEAVY[kind] as (i: HeavyIn[K]) => unknown)(input), [big, ...deps]) // eslint-disable-line react-hooks/exhaustive-deps
   const [, wake] = useState(0)

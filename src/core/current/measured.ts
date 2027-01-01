@@ -64,16 +64,16 @@ export function measuredOf(board: Board, c: Pick<CoupledResult, 'results' | 'con
 }
 /** Neue Ergebnisse ersetzen die alten derselben Netze und Teile. Ein zu heißes Teil bleibt stehen, solange es nicht mit derselben Angabe neu gerechnet ist: Fehlt sie
  *  in der neuen Rechnung (Leistung nicht noch einmal genannt, anderes Netz), ist es dort nur deshalb kühl */
-export function mergeMeasured(old: Measured | undefined, now: Fresh): Measured | undefined {
+export function mergeMeasured(old: Measured | undefined, now: Fresh, /** für Befunde der Simulation: die Vorgaben von heute */ b?: Board): Measured | undefined {
   const done = new Map((now.done ?? []).map(p => [p.ref, p])), again = (p: PartNote) => { const q = done.get(p.ref); return !!q && (!p.from || q.from === 'powers' || q.from === p.from || q.w >= p.w * 0.98) }
   const seen = new Set(now.parts.map(p => p.ref)), parts = [...(old?.parts ?? []).filter(p => !again(p) && !(seen.has(p.ref) && p.sink)), ...now.parts].filter((p, i, l) => l.findIndex(q => q.ref === p.ref) === i).slice(0, 400)
   const fresh = new Set(now.copper.map(q => q.net)), copper = [...(old?.copper ?? []).filter(q => !fresh.has(q.net)), ...now.copper].slice(-60)
-  const kept = now.ran ? mergeSim(old?.sim, now.ran) : old?.sim, sim = now.sim?.length ? [...(kept ?? []).filter(n => !now.sim!.some(x => x.id === n.id)), ...now.sim] : kept
+  const kept = now.ran && b ? mergeSim(b, old?.sim, now.ran) : old?.sim, sim = now.sim?.length ? [...(kept ?? []).filter(n => !now.sim!.some(x => x.id === n.id)), ...now.sim] : kept
   return copper.length || parts.length || old?.notes?.length || sim?.length ? { copper, parts, ...(old?.notes?.length ? { notes: old.notes } : {}), ...(sim?.length ? { sim } : {}) } : undefined
 }
 /** Ergebnisse, die das Fenster neben dem Projekt hält: weiß auch, was schon unauffällig neu gerechnet ist, damit ein gespeicherter Befund dazu verschwindet */
-export function addFresh(old: Fresh | null, now: Fresh): Fresh {
-  const m = mergeMeasured(old ?? undefined, now) ?? { copper: [], parts: [] }, done = new Set((now.done ?? []).map(p => p.ref)), ran = now.ran ?? old?.ran
+export function addFresh(old: Fresh | null, now: Fresh, b: Board): Fresh {
+  const m = mergeMeasured(old ?? undefined, now, b) ?? { copper: [], parts: [] }, done = new Set((now.done ?? []).map(p => p.ref)), ran = now.ran ?? old?.ran
   return { ...m, done: [...(now.done ?? []), ...(old?.done ?? []).filter(p => !done.has(p.ref))], ...(ran ? { ran } : {}) }
 }
 /** Ergebnis einer solchen Prüfung ablegen; ohne Befund verschwindet die vorige */

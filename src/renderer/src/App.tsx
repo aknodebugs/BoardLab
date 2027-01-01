@@ -92,6 +92,7 @@ import { useFirmwareBox } from './bench/firmwareBox'
 import { gezogeneOrdner, leseDateien } from './bench/firmwareCard'
 import { si, simChecks } from '@core/circuit/measure'
 import { effectivePowers, knownPowers, userFromEffective } from '@core/thermal/autoPower'
+import { feed } from './partData'
 import { useCatalogNotes } from './partPrices'
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
@@ -108,6 +109,7 @@ import { Icon } from './icons'
 import { useTheme, THEME_LABEL } from './theme'
 import { countFindings, type StepCounts } from './statusJob'
 import { SheetHost } from './sheets'
+import { useSheetsVersion } from './sheetStore'
 import { HeadBar, ELECTRIC_KEY, type HeadCard } from './headBar'
 import { inverse, renameByRef, renameInputs, renameSim, renameTerms, type RefMap } from '@core/schematic/refs'
 import { FlowFold, LevelBar, PlugPanel, type Level } from './plugPanel'
@@ -393,11 +395,12 @@ export function App() {
   const [fwError, setFwError] = useState('')
 
   const pkgs = useMemo(() => board ? new Map(board.footprints.map(f => [f.ref, classify(f)])) : new Map(), [board])
+  const blattStand = useSheetsVersion() // Datenblätter kommen nach dem Öffnen und lassen sich entfernen: Grenzen, Wärmewiderstände und Spannungen hängen daran
   const resolveAll = useCallback((s: Record<string, string>) => {
     const m = new Map<string, ResolvedPart>()
     if (board) for (const f of board.footprints) { const pk = pkgs.get(f.ref); if (f.ref && pk) m.set(f.ref, resolvePart(f, pk, lib, s[f.ref])) }
     return m
-  }, [board, pkgs, lib])
+  }, [board, pkgs, lib, blattStand]) // eslint-disable-line react-hooks/exhaustive-deps
   const resolved = useMemo(() => resolveAll(sinks), [resolveAll, sinks])
   useEffect(() => { remember('boardlab:parts', JSON.stringify(lib)) }, [lib])
 
@@ -741,7 +744,7 @@ export function App() {
         setProbes(p => { if (!p.length) autoProbes(d, b); return p })
       } else if (e.data.type === 'error') { setError('Simulation fehlgeschlagen: ' + e.data.message); setSimRunning(false); w.terminate() }
     }
-    sendJob(w, { kind: 'circuit', ...simMsg(), duration: windowMs / 1000 }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimRunning(false) })
+    sendJob(feed(w), { kind: 'circuit', ...simMsg(), duration: windowMs / 1000 }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimRunning(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const stopSnap = useCallback(() => { simWorker.current?.terminate(); setSimRunning(false) }, [])
   const startLive = useCallback(() => {
@@ -770,7 +773,7 @@ export function App() {
     }
     setSerial([]); setFwError('')
     setSimLive(true)
-    sendJob(w, { kind: 'live', ...simMsg(), window: win }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimLive(false) })
+    sendJob(feed(w), { kind: 'live', ...simMsg(), window: win }, why => { setError('Simulation fehlgeschlagen: ' + why); setSimLive(false) })
   }, [board, circuit.b, simMsg, windowMs, autoProbes])
   const toggleLive = useCallback(() => { if (simLive) { simWorker.current?.terminate(); setSimLive(false) } else startLive() }, [simLive, startLive])
   // Einstellungen während der laufenden Aufnahme geändert → Aufnahme mit den neuen Werten neu starten (Taster schalten ohne Neustart)
@@ -794,8 +797,8 @@ export function App() {
     if (!board || !flowBoard) return []
     // Die Lasten an den Pins fließen bewusst nicht als Netzstrom in die Schätzung: Sie nimmt für Bauteile in Reihe den
     // ganzen Netzstrom an – für einen 100-kΩ-Teiler am Versorgungsnetz ergäbe das absurde Werte.
-    try { return plugPowers({ board: flowBoard, pkgs, lib, sim: simPower, ext: simCfg.ext, connPins: simCfg.connPins, connExpert: simCfg.connExpert, ambient: settings.ambient, loss: lossOf(board) }) } catch { return [] }
-  }, [flowBoard, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient, katalog]) // eslint-disable-line react-hooks/exhaustive-deps
+    try { return plugPowers({ board: flowBoard, pkgs, lib, sim: simPower, ext: simCfg.ext, connPins: simCfg.connPins, connExpert: simCfg.connExpert, ambient: settings.ambient, loss: lossOf(board), user: powers }) } catch { return [] }
+  }, [flowBoard, pkgs, lib, simPower, simCfg.ext, simCfg.connPins, simCfg.connExpert, settings.ambient, katalog, powers]) // eslint-disable-line react-hooks/exhaustive-deps
   const effPowers = useMemo(() => effectivePowers(autoPower, powers), [autoPower, powers]), warmPowers = useMemo(() => knownPowers(autoPower, powers), [autoPower, powers])
   const setEffPowers = useCallback((next: Record<string, number>) => setPowers(userFromEffective(next, autoPower, powers)), [autoPower, powers])
   const setOnePower = useCallback((ref: string, w: number | undefined) => setPowers(p => { const n = { ...p }; if (w === undefined || !Number.isFinite(w) || w < 0) delete n[ref]; else n[ref] = Math.round(w * 1e6) / 1e6; return n }), [])
@@ -810,7 +813,7 @@ export function App() {
   const [chkRun, setChkRun] = useState<{ results: CheckResult[]; ms: number; error?: string; sig: unknown[] } | null>(null)
   const [chkBusy, setChkBusy] = useState(false)
   /** Eingaben, von denen das Ergebnis abhängt – ändert sich eines, gilt es als veraltet */
-  const chkSigOf = (b: Board) => [b.footprints, b.nets, b.schematic, b.checks, simCfg, effPowers, lib]
+  const chkSigOf = (b: Board) => [b.footprints, b.nets, b.schematic, b.checks, simCfg, effPowers, lib, katalog]
   const chkStale = !!board?.checks?.length && (!chkRun || board !== null && chkRun.sig.some((x, i) => x !== chkSigOf(board)[i]))
   const startChecks = useCallback(() => {
     if (!board?.checks?.length) { chkWorker.current?.terminate(); setChkRun(null); setChkBusy(false); return }
@@ -825,7 +828,7 @@ export function App() {
       else return
       setChkBusy(false); w.terminate()
     }
-    sendJob(w, { kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers },
+    sendJob(feed(w), { kind: 'checks', board: { ...board, stepData: undefined, models3d: undefined }, checks: board.checks, pkgs, lib, cfg: simCfg, powers: effPowers },
       why => { setChkRun({ results: [], ms: 0, error: 'Prüfung fehlgeschlagen: ' + why, sig }); setChkBusy(false) })
   }, [board, pkgs, lib, simCfg, effPowers]) // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
@@ -842,7 +845,7 @@ export function App() {
     const m = new Map<string, number>()
     if (board) try { for (const [n, v] of netVoltages(board)) if (Number.isFinite(v.v)) m.set(board.nets[n], v.v) } catch { /* ohne Spannungen */ }
     return m
-  }, [board])
+  }, [board, blattStand]) // eslint-disable-line react-hooks/exhaustive-deps
   const flowPlan = useMemo(() => flowBoard ? plugFlow(flowBoard, curTerms, autoPower, effPowers, netVolts) : { terms: {}, parts: [], ready: [], open: [], fromTree: [] }, [flowBoard, curTerms, autoPower, effPowers, netVolts])
   const planSig = useMemo(() => JSON.stringify(flowPlan.ready.map(n => [n, flowPlan.terms[n]])) + '|' + (settings.outerCopperOz ?? ''), [flowPlan, settings.outerCopperOz])
   const partLoads = useMemo(() => new Map(flowPlan.parts.map(p => [p.ref, p])), [flowPlan])
@@ -969,7 +972,7 @@ export function App() {
       if (e.data.type === 'done') showHeat(e.data.res as ThermalResult)
       else setError('Wärmerechnung fehlgeschlagen: ' + e.data.message)
     }
-    sendJob(w, { board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts }, why => { running.current = null; setProgress(null); setError('Wärmerechnung fehlgeschlagen: ' + why) })
+    sendJob(feed(w), { board, settings: withCalib(settings, board.thermalMeasure?.calib), heatMaps: heatMapsOf(heat), powers: parts }, why => { running.current = null; setProgress(null); setError('Wärmerechnung fehlgeschlagen: ' + why) })
   }, [board, effPowers, powers, autoPower, settings, resolved, resolveAll, joule, showHeat])
 
   /** Kalibrierung des Wärmemodells an den Messpunkten: mehrere Wärmerechnungen im Hintergrund (Worker) */
@@ -983,7 +986,7 @@ export function App() {
       else if (e.data.type === 'error') { fail(new Error(e.data.message)); w.terminate() }
     }
     const c = board.thermalMeasure?.calib
-    sendJob(w, { kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) }, why => fail(new Error(why)))
+    sendJob(feed(w), { kind: 'calibrate', board, settings, points, start: c ? { kz: c.kz, tht: c.tht, conv: c.conv } : undefined, heatMaps: heatMapsOf(joule ? curResults : []), powers: partPowers(effPowers, powers, autoPower, resolved) }, why => fail(new Error(why)))
   }), [board, effPowers, powers, autoPower, settings, resolved, joule, curResults])
 
   /**
@@ -1009,16 +1012,16 @@ export function App() {
       if (both) {
         const r = e.data.res as FlowRun, good = r.state === 'ok' || r.state === 'ohne'
         running.current = null
-        setFlowRes(r); setFlowSeen(old => addFresh(old, measuredOf(board, r.coupled, Object.keys(powers)))); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
+        setFlowRes(r); setFlowSeen(old => addFresh(old, measuredOf(board, r.coupled, Object.keys(powers)), board)); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
         if (r.thermal) showHeat(r.thermal); else { setResult(null); setBaseline(null); setPlaying(false) }
         return
       }
       const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
-      setFlowRes(null); setFlowSeen(old => addFresh(old, measuredOf(board, { results, temps: [], converged: true }))); setCurResults(results); setCurErrors(errors); setCurSig(sig)
+      setFlowRes(null); setFlowSeen(old => addFresh(old, measuredOf(board, { results, temps: [], converged: true }), board)); setCurResults(results); setCurErrors(errors); setCurSig(sig)
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
-    sendJob(w, both
+    sendJob(feed(w), both
       ? { kind: 'coupled', board, nets, terms: flowPlan.terms, powers: partPowers(effPowers, powers, autoPower, sinkOverride ? resolveAll(sinkOverride) : resolved), current: cur, settings: withCalib(settings, board.thermalMeasure?.calib) }
       : { kind: 'currents', board, nets, terms: flowPlan.terms, settings: cur }, why => { running.current = null; setCurProgress(null); setError('Stromberechnung fehlgeschlagen: ' + why) })
   }, [board, flowPlan, planSig, curSig, curResults, curSettings, settings, runThermal, joule, effPowers, powers, autoPower, resolved, resolveAll, showHeat])
@@ -1720,7 +1723,7 @@ export function App() {
     let on = true
     const h = window.setTimeout(() => void countFindings(board).then(c => { if (on) setCounts(c) }), 700)
     return () => { on = false; window.clearTimeout(h) }
-  }, [board, preview, claudeRaw])
+  }, [board, preview, claudeRaw, katalog])
   useEffect(() => {
     if (!board || preview || !counts) { setStepSt({}); return }
     if (counts.failed) { const no: StepSt = { k: 'bad', t: 'Nicht geprüft: Ein Teil hat unbrauchbare Maße' }; setStepSt({ schematic: { k: 'open', t: 'Nicht geprüft' }, layout: no, checks: no, bom: no, flow: { k: 'open', t: 'Nicht geprüft' }, emc: { k: 'open', t: 'Nicht geprüft' } }); return }
@@ -1758,9 +1761,9 @@ export function App() {
   const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState<MarkSet>('')
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks('') }, [proj])
   // Was „Strom & Wärme“ gerade gefunden hat, gehört ins Urteil, auch ohne Endzustand
-  const onJudged = useCallback((ran: SimRun) => setFlowSeen(old => addFresh(old, { copper: [], parts: [], ran })), [])
-  const judgedBoard = useMemo(() => board && flowSeen ? { ...board, measured: mergeMeasured(board.measured, flowSeen) } : board, [board, flowSeen])
-  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : judgedBoard, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts])
+  const onJudged = useCallback((ran: SimRun) => { if (board) setFlowSeen(old => addFresh(old, { copper: [], parts: [], ran }, board)) }, [board])
+  const judgedBoard = useMemo(() => board && flowSeen ? { ...board, measured: mergeMeasured(board.measured, flowSeen, board) } : board, [board, flowSeen])
+  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : judgedBoard, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts, katalog])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
   const source = useSource({

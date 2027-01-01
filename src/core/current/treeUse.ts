@@ -66,7 +66,13 @@ export function plugPowers(input: AutoPowerInput): AutoPower[] {
   }
   const gndNets = new Set([...t.flows.values()].filter(x => x.why[0] === RETURN).map(x => x.net)), back = new Map<string, number>()
   for (const n of gndNets) for (const x of t.flows.get(n)!.outs) { const f = byRef.get(x.ref), l = nets(f); if (/^(Q|T|M)\d/.test(x.ref) && l.length === 3 && l.filter(m => gndNets.has(m)).length === 2) back.set(x.ref, Math.max(back.get(x.ref) ?? 0, t.flows.get(n)!.outs.filter(y => y.ref === x.ref).reduce((k, y) => k + y.amps, 0))) }
-  return list.map(a => {
+  // Eine Frage entfällt nur, wenn sie auch mit dem größten Strom entfällt und der Strom vollständig bekannt ist; sonst kommt sie zurück
+  const stillAsked = (q: AutoPower): AutoPower => {
+    const hi = top.get(q.ref); if (!q.skip || !unproven(q) && !(hi && !hi.skip)) return q
+    const { skip: _skip, ...o } = q, ask = [hi, list.find(a => a.ref === q.ref)].flatMap(a => a?.basis?.inputs ?? []).filter(i => i.ask), had = o.basis?.inputs ?? []
+    return { ...o, ...(o.basis ? { basis: { ...o.basis, inputs: [...had.filter(i => !ask.some(x => x.name === i.name)), ...ask.filter((i, k) => ask.findIndex(x => x.name === i.name) === k)], limits: o.basis.limits?.filter(l => !/^Nicht gefragt: /.test(l)) } } : {}) }
+  }
+  const one = (a: AutoPower): AutoPower => {
     const f = byRef.get(a.ref), mine = nets(f).map(n => t.flows.get(n)).filter((x): x is NetFlow => !!x && x.amps > 0), least = mine.filter(x => !x.complete && x.why[0] !== RETURN && !((own.get(x.net)?.current ?? 0) >= x.eff && own.get(x.net)?.from === 'net')), hi = top.get(a.ref), r = rest.get(a.ref)
     let q: AutoPower = a
     // Z-Diode als Querregler: Uz mal der Strom, den die Schiene übrig lässt; ohne Last fließt alles durch die Diode
@@ -95,7 +101,8 @@ export function plugPowers(input: AutoPowerInput): AutoPower[] {
     // Der Baum darf eine Frage nur schließen, wenn er alle Lastwege kennt
     if (least.length && !unproven(q) && before && unproven(before)) q = { ...q, vague: 'offen', note: /\(Mindestwert/.test(q.note) ? q.note : `${q.note} (Mindestwert: ${least[0].why[0] ?? 'Strom nicht vollständig bekannt'})` }
     return duty < 1 && q.w !== undefined ? { ...q, w: q.w * duty, note: `${q.note}, gemittelt über ${Math.round(duty * 100)} % Einschaltzeit`, ...(q.basis ? { basis: { ...q.basis, ...(q.basis.lo !== undefined ? { lo: q.basis.lo * duty } : {}), ...(q.basis.hi !== undefined ? { hi: q.basis.hi * duty } : {}) } } : {}) } : q
-  })
+  }
+  return list.map(a => stillAsked(one(a)))
 }
 
 /** Wie der gerechnete Lastfall heißt, wenn aus den Steckern gerechnet wird. Am Lautsprecher ist das der Sinuston bei voller Aussteuerung, nicht die übliche Last */

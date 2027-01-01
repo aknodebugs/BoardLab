@@ -3,6 +3,7 @@
 import { catalogNote } from './catalog'
 import { gelesen, UNREAD } from './origin'
 import { quantities } from '../export/partSpec'
+import { withSheet } from '../datasheet/feed'
 import type { Footprint } from '../model'
 
 const T = '2026-12-31', les = (doc: string, place: string) => gelesen(doc, place, T)
@@ -82,8 +83,10 @@ export const SOFT: SoftRow[] = [
   { re: /LM5117/, pin: /^SS$/, i: [7e-6, 10e-6, 12e-6], dv: 0.8, src: les('TI LM5117', 'Tab. „Electrical Characteristics": SS current source 7 bis 12 µA, 0,8 V') }
 ]
 
-/** Gate-Ladung (C, bei Ugs in V) und Eingangskapazität (F) eines MOSFETs aus dem Katalogtext des bestellten Teils */
-export function gateCharge(f: Pick<Footprint, 'props'>): { qg: number; at: number; ciss?: number; vth?: number; src: string } | undefined {
+/** Gate-Ladung (C, bei Ugs in V) und Eingangskapazität (F) eines MOSFETs aus dem geladenen Datenblatt (Höchstwert der Ladung), sonst aus dem Katalogtext des bestellten Teils */
+export function gateCharge(f: Pick<Footprint, 'props'> & Partial<Pick<Footprint, 'ref' | 'value' | 'lib' | 'pads'>>): { qg: number; at: number; ciss?: number; vth?: number; src: string } | undefined {
+  const s = f.ref !== undefined && f.value !== undefined && f.lib !== undefined ? withSheet({ ...f, ref: f.ref, value: f.value, lib: f.lib }, undefined)?.gate : undefined
+  if (s) return { qg: s.qg, at: s.at, ...(s.ciss ? { ciss: s.ciss } : {}), ...(s.vth ? { vth: s.vth } : {}), src: s.from }
   const n = catalogNote(f), t = n?.descr ?? ''; if (!n || !/MOSFET/i.test(`${n.category} ${t}`)) return undefined
   const m = /(\d+(?:\.\d+)?)\s*(n|u|µ)C@(\d+(?:\.\d+)?)V/i.exec(t); if (!m) return undefined
   // Genannt sind Ciss, Coss und Crss ohne Namen; die größte ist immer die Eingangskapazität

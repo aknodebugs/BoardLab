@@ -9,6 +9,9 @@ import { ratedVolts } from './capVolts'
 import { ownSink } from './heatsink'
 import { isPin, type Board, type Footprint } from '../model'
 import type { PkgInfo, PkgKind } from '../packages'
+import { withSheet } from '../datasheet/feed'
+import { isTrafo } from '../thermal/decode'
+import { catalogLimits } from './catalog'
 import { findSeed, seedOrigin, withOwn, type PartClass, type PartData } from './db'
 import { netRole } from '../netNames'
 import { T_ABS, air, hRad } from '../thermal/film'
@@ -99,7 +102,7 @@ export interface ResolvedPart {
   ref: string
   key: string
   data: PartOverride | undefined        // zusammengeführte Datenblattwerte
-  source: 'eigene' | 'eingebaut' | 'geschätzt'
+  source: 'eigene' | 'datenblatt' | 'eingebaut' | 'geschätzt'
   cls: PartClass
   path: 'board' | 'air'
   rb: number                            // K/W Sperrschicht → Platine
@@ -127,6 +130,7 @@ function classOf(f: Footprint, pk: PkgInfo, d?: PartOverride): PartClass {
   if (pk.kind === 'led5050') return 'other'
   if (pk.kind === 'diode' || p === 'D') return 'diode'
   if (pk.kind === 'module') return 'module'
+  if (p === 'T' && (pk.style === 'transformer' || isTrafo(f))) return 'other'
   if (p === 'Q' || p === 'T') return 'mosfet'
   if (p === 'U' || p === 'IC') return 'ic'
   return 'other'
@@ -161,10 +165,10 @@ export function capRating(f: Pick<Footprint, 'ref' | 'value' | 'props' | 'descr'
 
 export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, sinkId?: string): ResolvedPart {
   const key = libKey(f.value)
-  const seed = findSeed(f.value, f.props.LibRef ?? '', f.lib.split(':').pop() ?? '')
+  const table = findSeed(f.value, f.props.LibRef ?? '', f.lib.split(':').pop() ?? ''), seed = withSheet(f, table, catalogLimits(f)?.part)
   const own = key ? lib[key] : undefined
   const data: PartOverride | undefined = withOwn(seed, own)
-  const source: ResolvedPart['source'] = own && Object.keys(own).length ? 'eigene' : seed ? 'eingebaut' : 'geschätzt'
+  const source: ResolvedPart['source'] = own && Object.keys(own).length ? 'eigene' : seed?.sheet && Object.keys(seed.sheet).length ? 'datenblatt' : seed ? 'eingebaut' : 'geschätzt'
   const cls = classOf(f, pk, data)
   const smd = f.pads.some(p => p.type === 'smd')
   const standingTo220 = pk.kind === 'to220' && !smd
@@ -175,11 +179,11 @@ export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, si
     : ['gullwing', 'qfn', 'bga', 'generic'].includes(pk.kind) && Math.min(pk.l, pk.w) >= 4 ? 'ic' : null
   // Ausgewählter Kühlkörper, sonst der am Bauteil eingetragene
   const given = sinkFits ? ownSink(f) : undefined, sink = sinkFits ? heatsinkById(sinkId) ?? (given ? { id: 'eigen', name: 'eingetragener Kühlkörper', rth: given, fits: sinkFits, size: [0, 0, 0] as [number, number, number] } : undefined) : undefined
-  const tMax = data?.tjMax ?? (pk.style && T_MAX_STYLE[pk.style]) ?? T_MAX_KIND[pk.kind] ?? 125
+  const tMax = data?.tjMax ?? Math.min((pk.style && T_MAX_STYLE[pk.style]) ?? T_MAX_KIND[pk.kind] ?? 125, data?.tjAbs ?? Infinity)
   let rb: number, ra: number, rthJA = data?.rthJA, note: string, rth: Basis, uRb: number
   const rthJC = data?.rthJC
   /** Herkunft eines Datenblattwerts: selbst eingetragen oder aus den eingebauten Daten */
-  const from = (k: 'rthJA' | 'rthJB' | 'rthJC'): Pick<Input, 'trust' | 'source'> => own?.[k] !== undefined ? { trust: 'eingabe' } : seed && k !== 'rthJB' ? seedOrigin(seed, k) : { trust: 'richtwert', source: 'eingebaute Bauteildaten' }
+  const from = (k: 'rthJA' | 'rthJB' | 'rthJC'): Pick<Input, 'trust' | 'source'> => own?.[k] !== undefined ? { trust: 'eingabe' } : seed && (k !== 'rthJB' || seed.sheet?.rthJB) ? seedOrigin(seed, k) : { trust: 'richtwert', source: 'eingebaute Bauteildaten' }
   const input = (name: string, v: number, x: Pick<Input, 'trust' | 'source' | 'ask'>): Input => ({ name, value: `${fmtR(v)} K/W`, ref: f.ref, ...x })
   const what = f.value ? `${f.ref} (${f.value})` : f.ref
   if (path === 'air') {
@@ -203,9 +207,9 @@ export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, si
     const byJC = data?.rthJB === undefined && rthJC !== undefined && tab, known = data?.rthJB !== undefined || byJC
     rb = data?.rthJB ?? (byJC ? rthJC! + 1 : pk.theta)
     ra = sink ? (rthJC ?? pk.theta * 0.4) + 8 + sink.rth : Infinity
-    note = `über die Platine: Rθ ${fmtR(rb)} K/W${data?.rthJB !== undefined ? own?.rthJB !== undefined ? ' (eigener Wert)' : ' (Vergleichswert, gleiches Gehäuse)' : byJC ? ' (RθJC + Lötstelle)' : ' (Schätzwert Gehäuse)'}${sink ? `, zusätzlich Kühlkörper ${sink.rth} K/W` : ''}`
+    note = `über die Platine: Rθ ${fmtR(rb)} K/W${data?.rthJB !== undefined ? own?.rthJB !== undefined ? ' (eigener Wert)' : seed?.sheet?.rthJB ? ' (Datenblatt)' : ' (Vergleichswert, gleiches Gehäuse)' : byJC ? ' (RθJC + Lötstelle)' : ' (Schätzwert Gehäuse)'}${sink ? `, zusätzlich Kühlkörper ${sink.rth} K/W` : ''}`
     // Vergleichswert eines anderen Bausteins im gleichen Gehäuse: Die Datenblätter streuen stark (TPS54302 je nach Ausgabe 14 und 35 K/W)
-    const like = seed?.rthJB !== undefined && own?.rthJB === undefined
+    const like = seed?.rthJB !== undefined && !seed.sheet?.rthJB && own?.rthJB === undefined
     const [lo, hi] = like ? [0.4, 1.5] : known ? [0.75, 1.25] : pad ? RB_EST.pad : RB_EST.leads
     uRb = known && !like ? 0.25 : 0.5
     rth = {

@@ -142,7 +142,7 @@ function build(): Case {
   return { parts, truth, said, known, log, shunt, path, pulse, heat, loss, watts }
 }
 
-const count = { netze: 0, voll: 0, zuKlein: 0, eingaben: 0, still: 0, abgelehnt: 0, bekannt: 0, bekanntVoll: 0, shunt: 0, shuntFalsch: 0, heat: 0, heatFalsch: 0, loss: 0, lossFalsch: 0, klar: 0, klarVoll: 0, quelle: 0 }, say: string[] = [], open = new Map<string, number>()
+const count = { netze: 0, voll: 0, zuKlein: 0, eingaben: 0, still: 0, abgelehnt: 0, bekannt: 0, bekanntVoll: 0, shunt: 0, shuntFalsch: 0, heat: 0, heatFalsch: 0, loss: 0, lossFalsch: 0, klar: 0, klarVoll: 0, quelle: 0, stumm: 0, stummFalsch: 0 }, say: string[] = [], open = new Map<string, number>()
 for (let i = 0; i < N; i++) {
   const from = state, k = build(); let b = make(k.parts); const seen: string[] = [], refused: string[] = []
   const plan = () => `Startwert ${from}: ${k.log.join('; ')}\n      ${k.parts.filter(p => !/^(C|TP)/.test(p[0])).slice(0, 26).map(p => `${p[0]} ${p[1]} ${Object.entries(p[3]).map(([x, n]) => `${x}:${n}`).join(' ')}${p[4] ? ' (leer)' : ''}`).join(' | ')}`
@@ -160,6 +160,8 @@ for (let i = 0; i < N; i++) {
   if (process.env.ZEIGE) { console.log(plan()); for (const r of t.rows) console.log(' ', r.role, r.kind, r.key, r.refs.join('+'), r.title, JSON.stringify(r.input)); treeText(t).forEach(l => console.log('  |', l)); t.notes.forEach(l => console.log('  !', l)); for (const f of t.flows.values()) console.log('  ', b.nets[f.net], f.amps.toPrecision(3), f.complete, f.why[0] ?? '') }
   if (k.known && !refused.length) { count.bekannt++; const f = t.flows.get(b.nets.indexOf(k.path[0])); if (f?.complete) count.bekanntVoll++; else { const w = (f?.why[0] ?? 'kein Strom').replace(/\d+/g, '#'); open.set(w, (open.get(w) ?? 0) + 1); if (process.env.OFFEN && open.get(w)! <= 2) console.log(`offen: ${f?.why[0]}\n      ${plan()}`) } }
   const pw = k.shunt || k.pulse.length || k.heat.length || k.loss.length ? plugPowers({ board: b, pkgs: pkgs(b) }) : []
+  // Wonach nicht gefragt wird, das muss auch belegt sein: kein Eintrag steht zugleich als ungeprüft und als nicht gefragt da
+  for (const a of pw) if (a.skip) { count.stumm++; if (unproven(a) || !(a.basis?.hi! > 0) || a.basis?.inputs?.some(i => i.ask)) { count.stummFalsch++; if (say.length < 6) say.push(`${a.ref}: nicht gefragt (${a.skip}), aber ${a.note}\n      ${plan()}`) } }
   for (const x of [...k.pulse.map(p => ({ ref: p.ref, w: p.eff ** 2 * p.ohm })), ...k.heat]) { const a = pw.find(y => y.ref === x.ref); if (a && !unproven(a)) { count.heat++; const top = Math.max(a.w ?? 0, a.basis?.hi ?? 0); if (top < 0.85 * x.w - 1e-3) { count.heatFalsch++; if (say.length < 6) say.push(`${x.ref}: ${a.w?.toPrecision(3)} W (höchstens ${a.basis?.hi?.toPrecision(3)}) gilt als geprüft, wahr sind ${x.w.toPrecision(3)} W; ${a.note}\n      ${plan()}`) } } }
   for (const x of k.loss) {
     const a = pw.find(y => y.ref === x.ref); if (!a) continue; const sure = !unproven(a), top = Math.max(a.w ?? 0, a.basis?.hi ?? 0); if (x.clear && k.known && !refused.length) { count.klar++; if (sure) count.klarVoll++ } if (!sure) continue
@@ -177,6 +179,7 @@ const all = [
   ok(!count.heatFalsch && count.heat > N / 50, `Messwiderstand hinter dem Stützkondensator und Z-Diode als Regler ${count.heat}-mal geprüft, ${count.heatFalsch}-mal zu klein`),
   ok(!count.lossFalsch && count.loss > N / 20, `Verlust einzelner Teile ${count.loss}-mal belegt, ${count.lossFalsch}-mal zu klein`),
   ok(count.klarVoll >= 0.8 * count.klar && count.klar > N / 200, `Schalter mit bekannter Ansteuerung, Last und Typ: ${count.klarVoll} von ${count.klar} belegt`),
+  ok(!count.stummFalsch, `${count.stumm} nicht gefragte Bauteile, ${count.stummFalsch} davon ohne Beleg`),
   ok(!count.quelle, `J1 speist die Eingangsleitung, Ausnahmen: ${count.quelle}`),
   ok(count.bekanntVoll >= 0.9 * count.bekannt && count.voll > 0.2 * count.netze, `von ${count.bekannt} Schaltungen mit lauter bekannten Lasten gelten ${count.bekanntVoll} als vollständig`)
 ]
