@@ -2,7 +2,11 @@
 // clip, few oder cuts (fit.ts) oder steht hier mit ihrem Grund. Dazu die Hilfen selbst.   npx tsx tests/stilleKuerzung.ts
 import './fixtures/heim'
 import { basename } from 'node:path'
+import { readFileSync } from 'node:fs'
 import ts from 'typescript'
+import { readDemo } from '../src/core/demos'
+import { Session } from '../src/mcp/session'
+import { registerTools } from '../src/mcp/tools'
 import { clip, cuts, few, fit } from '../src/mcp/fit'
 
 let failed = 0
@@ -40,5 +44,42 @@ console.log('Quelltext')
     }; walk(f)
   }
   ok(seen > 30 && !bad.length, `${seen} Stellen, an denen eine Liste gekürzt wird, keine still${bad.length ? `:\n    ${bad.join('\n    ')}` : ''}`)
+}
+console.log('Laufende Antworten')
+{
+  // Jede Kürzung, die während eines Aufrufs geschieht, wird mitgeschrieben. Steht die gekürzte Liste in der Antwort, am Inhalt erkannt, muss die Gesamtzahl dabei sein
+  type Reply = { content: { type: string; text?: string }[]; isError?: boolean }
+  const s = new Session(), tools = new Map<string, (a: unknown) => Promise<Reply>>(), lists = new Map<string, boolean>()
+  registerTools({ registerTool: (n: string, d: { annotations?: { readOnlyHint?: boolean } }, run: (a: unknown) => Promise<Reply>) => { tools.set(n, run); lists.set(n, !!d.annotations?.readOnlyHint); return {} }, server: { setRequestHandler() { /* nicht nötig */ }, _requestHandlers: new Map() } } as never, s)
+  const board = await readDemo(readFileSync('src/renderer/public/demos/steuerung.boardlab.gz')), sick = structuredClone(board); delete sick.measured
+  // Viele Befunde auf einmal: Kondensatoren zu klein bemessen, Teile übereinander, Bahnen zu schmal und zum Teil weg
+  sick.footprints.forEach((f, i) => { if (/^C\d/.test(f.ref)) f.value = '100nF 2.5V'; if (i % 7 === 0) f.pads.forEach(p => { p.at = { x: p.at.x + 1.5, y: p.at.y } }) }); sick.tracks = sick.tracks.filter((_, i) => i % 3).map(t => ({ ...t, w: 0.09 }))
+  const ref = board.footprints.find(f => /^U\d/.test(f.ref))!.ref, jack = board.footprints.find(f => /^J\d/.test(f.ref))!.ref, net = board.nets.find(n => /24V/.test(n))!
+  const ARGS: Record<string, object[]> = { review_board: [{}, { read: 'alle' }, { read: ref }, { report: 1 }], design_review: [{}, { brief: true }, { ref }], list_components: [{}, { limit: 5 }], list_nets: [{}, { limit: 5 }], run_checks: [{}, { limit: 2 }], net_overview: [{}, { limit: 5 }], run_drc: [{}, { limit: 5 }], search_library: [{ query: 'Resistor', kind: 'symbol' }], parts_table: [{}, { group: true }], measure_layout: [{}, { nets: board.nets.slice(1, 9) }], return_paths: [{ limit: 3 }, {}], tool_help: [{ tool: 'review_board' }], connector_check: [{ ref: jack }], hot_loop: [{}, { ref }], list_blocks: [{}], calc_trace: [{ current: 2 }], stress_test: [{}], critique_board: [{ limit: 3 }], power_thermal: [{ connectors: { [jack]: '24 V' } }], accept_warning: [{ action: 'list' }], release_check: [{}], view_board: [{ errors: true }], score_design: [{}], bringup_checklist: [{}], project_summary: [{}], check_layout: [{}], schematic_netlist: [{}], get_rules: [{}], list_checks: [{}], list_capabilities: [{}] }
+  const SKIP = /^(open_boardlab|get_user_feedback|get_result|easyeda_|price_compare|check_fab_package|check_firmware|datasheet|sim_|suggest_design|plan_design|design_status|snapshot|ask_user|enclosure)/, real = Array.prototype.slice, bad: string[] = [], ran: string[] = [], skipped: string[] = []; let cutsSeen = 0
+  for (const name of [...new Set([...Object.keys(ARGS), ...[...lists].filter(([, r]) => r).map(([n]) => n)])]) {
+    if (SKIP.test(name) || !tools.has(name)) { skipped.push(name); continue }
+    for (const args of ARGS[name] ?? [{}]) {
+      s.board = sick; const seen: { total: number; n: number; at: string; list: unknown[] }[] = []
+      Array.prototype.slice = function (this: unknown[], a?: number, b?: number) { const r = real.call(this, a, b); if (!a && b !== undefined && b > 1 && r.length > 1 && r.length < this.length) { parts.add(r); const at = /src[\\/](mcp|core)[\\/]([^)\s]+)/.exec(real.call((new Error().stack ?? '').split('\n'), 2, 3)[0] ?? ''); if (at) seen.push({ total: this.length, n: r.length, at: at[2], list: r }) } return r }
+      // Dieselbe Aufzählung, aber vollständig: eine andere Gruppe mit denselben ersten Teilen
+      const parts = new WeakSet<object>(), whole = new Set<string>(), join = Array.prototype.join
+      Array.prototype.join = function (this: unknown[], by?: string) { const r = join.call(this, by); if (by === ', ' && !parts.has(this)) whole.add(r); return r }
+      let out: Reply; try { out = await tools.get(name)!(args) } finally { Array.prototype.slice = real; Array.prototype.join = join }
+      if (out.isError) { skipped.push(`${name} ${JSON.stringify(args)}: ${out.content[0].text?.slice(0, 80)}`); continue }
+      ran.push(name); const text = out.content.map(c => c.text ?? '').join('\n'); let json: unknown; try { json = JSON.parse(out.content.find(c => c.type === 'text')!.text!) } catch { continue }
+      const arrays: string[][] = [], told = new Set<number>(), walk = (v: unknown): void => { if (!v || typeof v !== 'object') return; if (Array.isArray(v)) { if (v.length > 1) arrays.push(v.map(x => JSON.stringify(x))) } else if ('total' in v) told.add((v as { total: number }).total); Object.values(v).forEach(walk) }; walk(json)
+      /** Woran ein Eintrag wiederzuerkennen ist: er selbst oder seine längeren Texte */
+      const marks = (x: unknown): string[] => (typeof x === 'string' ? [x] : x && typeof x === 'object' ? Object.values(x).filter((y): y is string => typeof y === 'string' && y.length > 7) : []).map(y => JSON.stringify(y).slice(1, -1).slice(0, 40)), done = new Set<string>()
+      for (const c of seen) {
+        const m = c.list.map(marks); if (m.some(x => !x.length)) continue; const id = `${c.total}|${JSON.stringify(m)}`; if (done.has(id)) continue; done.add(id)
+        if (arrays.some(l => l.length === c.n && l.every((x, i) => m[i].some(y => x.includes(y))))) { cutsSeen++; if (!told.has(c.total) && !text.includes(`${c.total - c.n} weitere`)) bad.push(`${name} ${JSON.stringify(args)}: ${c.n} von ${c.total} (${c.at})`) }
+        // Aufzählung im Satz: Danach muss stehen, dass noch etwas kommt
+        else if (c.list.every(x => typeof x === 'string')) { const q = JSON.stringify(c.list.join(', ')).slice(1, -1), i = text.indexOf(q); if (i >= 0 && !whole.has(c.list.join(', '))) { cutsSeen++; const more = /^[)"„“]*(?:,|;)?\s*(?:(?<=, )\S|…|\.\.\.|und \d+|\+\d+|\(\d+|und weitere)/; if (!text.split(q).slice(1).some(x => more.test(x.slice(0, 30)))) bad.push(`${name}: „${q.slice(0, 50)}" ${c.n} von ${c.total} im Satz (${c.at})`) } }
+      }
+    }
+  }
+  console.log(`      ohne Aufruf: ${skipped.join('; ')}`)
+  ok(new Set(ran).size >= 20 && cutsSeen >= 10 && !bad.length, `${new Set(ran).size} Werkzeuge, ${cutsSeen} gekürzte Listen in den Antworten, keine still${bad.length ? `:\n    ${[...new Set(bad)].join('\n    ')}` : ''}`)
 }
 console.log(failed ? `\n${failed} Fehler` : '\nAlles in Ordnung'); process.exit(failed ? 1 : 0)

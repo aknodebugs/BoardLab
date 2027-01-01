@@ -92,6 +92,8 @@ import { groupNetlist, pageFit, TEXT_ROOM, textPage } from './seiten'
 import { planNetVolts, setNetVoltages, setNetVoltageTool, type SetNetVoltageArgs, type VoltMap } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
+import type { Judged } from '../core/review/guided'
+import { carryJudged } from '../core/review/reviewTrail'
 import { padRoles } from '../core/review/voltages'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
 import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, viaPlatingOf, FAB_PROFILES, type DesignRules } from '../core/rules'
@@ -251,6 +253,7 @@ export interface Kept {
   /** Rückfragen, Annahmen und Freigaben – ohne sie fragte BoardLab nach einem Neustart noch einmal */
   assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; /** Antworten, die BoardLab selbst angenommen hat */ builtGuess?: string[]; rounds: number; score: number | null; ready: boolean
   plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
+  /** Urteile der KI je Projektnummer und Platine */ trail?: [number, [string, Judged[]][]][]
   /** genau dieser Stand ist im BoardLab-Fenster offen (mitarbeit.ts) */ shared?: boolean
   /** Lage gegenüber dem Fenster; bleibt beim Zurücksetzen, wie sie ist */ window?: DeskMemo; /** EasyEDA-Projekt; ebenso */ easy?: Session['easy']; /** so sah file aus, als es gelesen oder geschrieben wurde */ stamp?: FileStamp | null
 }
@@ -278,7 +281,11 @@ function ringOk(drill: number, dia: number, fab: { name: string; viaRing: number
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
-  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b) { this.onBoard?.(b); this.onInputs?.(b) } }
+  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b?.judged?.length) { const m = this.trail.get(this.docs) ?? new Map<string, Judged[]>(); m.set(b.name, b.judged); this.trail.set(this.docs, m) } if (b) { this.onBoard?.(b); this.onInputs?.(b) } }
+  /** Urteile der KI je Projektnummer und Platine: Sie gehören zur Prüfung und überstehen jeden Wechsel des Stands (reviewTrail.ts) */
+  private trail = new Map<number, Map<string, Judged[]>>()
+  /** b mit den jüngeren Urteilen dieses Projekts. Eine .boardlab-Datei enthält nur eine Platine, da zählt ihr Name nicht */
+  private reviewed(b: Board, one: boolean): Board { let r = b; for (const [n, l] of this.trail.get(this.docs) ?? []) if (one || n === b.name) r = carryJudged(l, r); return r }
   /** Merkt sich Vorgaben zu einem EasyEDA-Projekt (easyedaTools.ts) */
   onInputs?: (b: Board) => void
   /** Der offene Stand mit den gemerkten Vorgaben gilt als so geöffnet */
@@ -381,11 +388,11 @@ export class Session {
     return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), homes: [...this.homes], exports: [...this.exports], snaps: [...this.snaps].sort((a, b) => +!!b[1].auto - +!!a[1].auto), memo: this.exportMemo(), questions: this.lastQuestions,
       assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, builtGuess: this.builtGuess, rounds: this.rounds,
       score: this.lastScore && this.lastScore.board === this.now ? this.lastScore.score : null, ready: !!this.now && this.readyBoard === this.now,
-      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), window: { ...this.window, files: [...this.window.files] }, ...(this.easy ? { easy: this.easy } : {}), stamp: this.stamp }
+      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), trail: [...this.trail].map(([d, m]): [number, [string, Judged[]][]] => [d, [...m]]), window: { ...this.window, files: [...this.window.files] }, ...(this.easy ? { easy: this.easy } : {}), stamp: this.stamp }
   }
   reset(k: Kept) {
     this.now = k.board; if (k.board) this.onBoard?.(k.board)
-    this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.homes = new Map(k.homes ?? []); this.exports = new Map(k.exports ?? []); this.snaps = new Map(k.snaps); this.importMemo(k.memo); this.lastQuestions = k.questions
+    this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.homes = new Map(k.homes ?? []); this.exports = new Map(k.exports ?? []); this.snaps = new Map(k.snaps); this.trail = new Map((k.trail ?? []).map(([d, m]) => [d, new Map(m)])); this.importMemo(k.memo); this.lastQuestions = k.questions
     this.lastAssumptions = k.assumptions ?? []; this.builtAnswers = k.builtAnswers ?? new Map(); this.builtUnseen = k.builtUnseen ?? []; this.builtGuess = k.builtGuess ?? []; this.rounds = k.rounds ?? 0
     this.lastScore = k.score == null ? undefined : { board: k.board, score: k.score }; this.readyBoard = k.ready ? k.board : null
     this.plan = k.plan; this.planFor = k.planFor; this.built = k.built; this.planDropped = k.planDropped; this.builtDropped = k.builtDropped; this.shared = k.shared ? k.board : null; this.stamp = k.stamp ?? null
@@ -491,11 +498,16 @@ export class Session {
   private renamed = ''
   /** Was beim letzten Sichern weichen musste oder umbenannt wurde */
   /** Stand einer früheren Sitzung geöffnet (sitzung.ts): Die Dateien dieser Sitzung bleiben bekannt, die des geöffneten Projekts kommen dazu */
-  keepHomes(before: Kept, old: Pick<Kept, 'docs' | 'homes' | 'exports'>, /** Datei des geöffneten Stands in der früheren Sitzung */ from: string) {
+  keepHomes(before: Kept, old: Pick<Kept, 'docs' | 'homes' | 'exports' | 'trail'>, /** Datei des geöffneten Stands in der früheren Sitzung */ from: string) {
     // Zwischenstände dieser Sitzung bleiben; die des geöffneten Stands heißen schon anders
     this.snaps = new Map([...before.snaps, ...this.snaps])
     const join = (a: [string, number][] = [], b: [string, number][] = []) => new Map([...b.map(([k, d]): [string, number] => [k, d === old.docs ? this.docs : -1 - d]), ...a])
     this.homes = join(before.homes, old.homes).set(homeKey(from), this.docs); this.exports = join(before.exports, old.exports)
+    // Urteile beider Sitzungen; war dieselbe Datei hier schon offen, gehören sie zusammen
+    const file = homeKey(this.file || from), here = (before.homes ?? []).find(([k]) => k === file)?.[1]
+    this.trail = new Map([...(old.trail ?? []).map(([d, m]): [number, Map<string, Judged[]>] => [d === old.docs ? this.docs : -1 - d, new Map(m)]), ...(before.trail ?? []).map(([d, m]): [number, Map<string, Judged[]>] => [d, new Map(m)])])
+    if (here !== undefined && here !== this.docs) this.rebind(here)
+    if (this.now) this.board = this.reviewed(this.now, /\.boardlab$/i.test(this.file || from))
   }
   private snapNews(): string { const t = [this.renamed && ` Der gleichnamige Zwischenstand des anderen Projekts heißt jetzt „${this.renamed}".`, this.lost && ` Dafür ist der älteste Stand „${this.lost}" weggefallen.`].filter(Boolean).join(''); this.lost = this.renamed = ''; return t }
   /** Ergebnis aufheben, das die Oberfläche nicht übernommen hat (assistant/live.ts) */
@@ -567,7 +579,9 @@ export class Session {
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
     const at = demo || !/\.boardlab$/i.test(p) ? null : stampOf(p), b = more0 ? { ...loadProject(gunzipSync(readFileSync(p)).toString('utf8')), name: which.name } : this.load(p, a.board)
     const left = this.leave()
-    this.switched(); this.board = this.opened = b; this.file = demo ? '' : p; this.stamp = at; if (this.file) { const k = homeKey(this.file), was = this.homes.get(k); if (was !== undefined) this.rebind(was); this.homes.set(k, this.docs); this.exports.delete(k) }
+    this.switched(); this.file = demo ? '' : p; this.stamp = at; const was = this.file ? this.homes.get(homeKey(this.file)) : undefined; if (was !== undefined) this.rebind(was)
+    // Wer die Datei neu öffnet, verwirft Änderungen an der Platine, nicht das Ergebnis der Prüfung
+    this.opened = b; this.board = this.reviewed(b, /\.boardlab$/i.test(this.file)); if (this.file) { const k = homeKey(this.file); this.homes.set(k, this.docs); this.exports.delete(k) }
     this.savedBoard = /\.boardlab$/i.test(this.file) ? b : null
     // der Ordner des offenen Projekts darf beschrieben werden (.boardlab daneben, Fertigungsdaten)
     this.files.project = demo ? '' : dirname(p)
@@ -704,7 +718,7 @@ export class Session {
       accepted: { warnings: drc.waived.length + rv.waived.length + dfm.waived.length, hint: 'Freigegebene Warnungen (accept_warning) zählen nicht mehr gegen „bestellfertig". Fehler lassen sich nicht freigeben.' },
       ...this.currentCheck(b, lim, k),
       ...(run && sum ? { checks: { ok: sum.ok, failed: sum.fail, unknown: sum.unknown, first_failed: k.take('checks.first_failed', b.checks!.filter(c => run.results.find(r => r.id === c.id)?.status === 'fail'), lim, 'list_checks').map(c => `${checkName(c)}: ${resultText(c, run.results.find(r => r.id === c.id)!)}`) } } : {}),
-      next: verdict === 'bestellfertig' ? `${notes ? `${notes} Hinweise ansehen, dann ` : ''}release_check: was der Nutzer bestätigen muss.` : 'critique_board zeigt die Stellen und die Aufrufe, die nachweislich helfen. Einzelheiten: run_drc, schematic_netlist, design_review.'
+      next: verdict === 'bestellfertig' ? `${notes ? `${notes} Hinweise ansehen, dann ` : ''}release_check: was der Nutzer bestätigen muss.` : 'critique_board zeigt die Stellen und die Aufrufe, die nachweislich helfen. Einzelheiten: run_drc, schematic_netlist, design_review.', ...k.out()
     }
   }
   /** Strombelastbarkeit (IPC-2221, 10 K) der Netze mit Stromangabe: Bahnen und Vias. Ohne Stromverteilung (Strom & Wärme
@@ -861,17 +875,20 @@ export class Session {
       const b = this.board, lost = !!b && b !== x.board && b !== this.savedBoard && b !== this.opened && ![...this.snaps.values()].some(y => y.board === b)
       let before = BEFORE; for (let n = 2; this.snaps.has(before); n++) before = `${BEFORE} ${n}`
       if (lost) this.keepSnap(before, b)
-      this.board = x.board
+      this.board = this.reviewed(x.board, true)
       return { restored: name, ...(lost ? { previous_state: `Der Stand davor liegt als Zwischenstand „${before}" bereit.${this.snapNews()}` } : {}), summary: this.summary() }
     }
     // Stand eines anderen Projekts: Das offene wird gewechselt, mit Datei und Ordner. Sonst landete er beim Speichern in der falschen Datei
     const left = this.leave(), was = x.doc
-    this.switched(); this.board = x.board; this.file = x.file ?? ''; this.stamp = x.stamp ?? null; this.files.project = x.project ?? ''
+    this.switched(); this.file = x.file ?? ''; this.stamp = x.stamp ?? null; this.files.project = x.project ?? ''
     if (was !== undefined) this.rebind(was); else this.snaps.set(name, { ...x, doc: this.docs })
+    this.board = this.reviewed(x.board, true)
     return { restored: name, switched: older ? `Dieser Zwischenstand ist älter als die Fassung, die inzwischen in ${this.file} steht. Er ist jetzt offen; will save_project diese Fassung ersetzen, entscheidet der Nutzer.` : `Dieser Zwischenstand gehört zu einem anderen Projekt („${plainName(x.board.name)}"). Es ist jetzt offen${this.file ? `, save_project schreibt in ${this.file}` : ' und noch in keiner Datei gespeichert'}.`, ...left, summary: this.summary() }
   }
   /** Projekt was ist wieder das offene: Zwischenstände und Dateien zählen unter der neuen Nummer weiter */
   private rebind(was: number) {
+    // Urteile aus beiden Nummern behalten, je Platine die jüngeren
+    const old = this.trail.get(was); if (old) { const now = this.trail.get(this.docs) ?? new Map<string, Judged[]>(); for (const [n, l] of old) now.set(n, carryJudged(l, { ...emptyBoard(n), judged: now.get(n) }).judged!); this.trail.set(this.docs, now); this.trail.delete(was) }
     for (const [k, y] of this.snaps) if (y.doc === was) this.snaps.set(k, { ...y, doc: this.docs })
     for (const m of [this.homes, this.exports]) for (const [k, d] of m) if (d === was) m.set(k, this.docs)
   }
@@ -983,7 +1000,7 @@ export class Session {
       title: c.title, notes: c.notes,
       rails: c.rails.map(r => ({ net: r.net, volts: r.v, min: r.min, max: r.max, source: r.source, estimated: r.estimated, from: r.from, via: r.via, entry: r.entry })),
       supply: c.supply,
-      sections: c.sections.map((sec, i) => ({ sec, nr: i + 1 })).filter(x => a.section === undefined || x.nr === a.section).map(({ sec, nr }) => ({ ...(Number.isFinite(max) || a.section ? { section: nr } : {}), title: sec.title, ...(sec.steps.length > max ? { steps_total: sec.steps.length, hint: `mit section: ${nr} alle zeigen` } : {}), steps: sec.steps.slice(0, max).map(st => ({ id: st.id, text: st.text, where: st.where.map(w => w.label), reference: st.ref?.label, expect: st.expect, on_fail: st.onFail, detail: st.detail, status: st.status })) }))
+      sections: c.sections.map((sec, i) => ({ sec, nr: i + 1 })).filter(x => a.section === undefined || x.nr === a.section).map(({ sec, nr }) => ({ ...(Number.isFinite(max) || a.section ? { section: nr } : {}), title: sec.title, ...(sec.steps.length > max ? { steps_total: sec.steps.length, hint: `mit section: ${nr} alle zeigen` } : {}), steps: clip(sec.steps.map(st => ({ id: st.id, text: st.text, where: st.where.map(w => w.label), reference: st.ref?.label, expect: st.expect, on_fail: st.onFail, detail: st.detail, status: st.status })), max, `mit section ${nr} alle`) }))
     }
   }
 

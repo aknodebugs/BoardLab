@@ -205,7 +205,9 @@ export function answer(board: Board, stepId: string, answers: readonly LineAnswe
     const put = (n: JudgedLine) => { fresh.set(l, { ...n, ...(was ? { earlier: older(was), ...(isFault(was.state) && !isFault(n.state) ? { withdrawn: true, place: was.place } : {}) } : {}) }); accepted.push(l.z) }
     if (was && !again && a.state === was.state && !isFault(a.state)) { accepted.push(l.z); continue }
     if (a.state === 'unklar' && o.press && !was && LAZY.test(why) && !o.tries.has(`${l.line.point.id}|${l.line.key}`)) { o.tries.set(`${l.line.point.id}|${l.line.key}`, 0); rejected.push({ line: l.z, why: 'Der Vergleich ist deine Aufgabe. Mit deinem Fachwissen zu diesem Typ und der üblichen Beschaltung entscheiden: ok oder Risiko. Bleibt es unklar, in why nennen, welche Angabe fehlt.' }); continue }
-    if (again && a.state === 'unklar' && (why.length < 12 || LAZY.test(why))) { refuse(l, 'why fehlt: in einem Satz, was den Fund zweifelhaft macht.'); continue }
+    // „unklar" ist ein Zweifel, keine Zurücknahme: Der Fund bleibt offen, mit dem Zweifel der KI daneben
+    if (a.state === 'unklar' && was && isFault(was.state)) { if (again) { const { twice: _t, ...rest } = was; fresh.set(l, { ...rest, unanswered: true, why: why ? cut(`${was.why} In der Gegenprobe unklar: ${why}`, 2000) : was.why }); accepted.push(l.z) } else rejected.push({ line: l.z, why: `„unklar" nimmt den Fund nicht zurück, das frühere Urteil „${was.state}" bleibt. Zurück geht es mit ok und source oder mit withdraw und Grund.` }); continue }
+    if (a.state === 'ok' && was && isFault(was.state) && !(a.source ?? '').trim()) { refuse(l, 'source fehlt: Ein Fund fällt nur mit Beleg weg, z. B. „Datenblatt S. 7" oder „Fachwissen", oder mit withdraw und Grund.'); continue }
     if (a.state === 'unklar') { put({ ...base, state: 'unklar', why: why || 'Vom Modell nicht beurteilt' }); continue }
     if (why.length < 12) { refuse(l, 'why fehlt: in einem Satz, was verglichen wurde und mit welchem Ergebnis.'); continue }
     if (a.state === 'ok') {

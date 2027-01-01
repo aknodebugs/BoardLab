@@ -9,11 +9,11 @@ import type { OpenPoint, PointWay, ReleaseState } from '../core/quality/release'
 import type { TriedItem } from './trial'
 import { probeValue, stressSummary, type StressResult } from '../core/quality/stress'
 
-/** Hinweise: erst was sperrt, dann die stärksten Mängel des Layouts, dann der Rest – höchstens 8 */
+/** Hinweise: erst was sperrt, dann die stärksten Mängel des Layouts, dann der Rest */
 export function qualityHints(s: ReleaseState): string[] {
-  const seen = new Set<string>(), lay = s.layout.findings.filter(f => { const k = f.metric + (f.net ?? f.refs[0]); if (seen.has(k)) return false; seen.add(k); return true }).slice(0, 5).map(f => f.text + '.')
+  const seen = new Set<string>(), lay = s.layout.findings.filter(f => { const k = f.metric + (f.net ?? f.refs[0]); if (seen.has(k)) return false; seen.add(k); return true }).map(f => f.text + '.')
   const n = s.blockers.length ? Math.max(3, Math.min(6, s.blockers.length + 1)) : 0
-  return [...new Set([...s.score.hints.slice(0, n), ...lay, ...s.score.hints.slice(n)])].slice(0, 8)
+  return [...new Set([...s.score.hints.slice(0, n), ...lay, ...s.score.hints.slice(n)])]
 }
 /** score_design: Layoutnote, Urteil, Sperren und Teilnoten – der Auftrag steht als eigener Satz daneben */
 export function scoreView(s: ReleaseState) {
@@ -22,7 +22,7 @@ export function scoreView(s: ReleaseState) {
     score: s.layout.score, grade: s.verdict, summary: s.text, ...(s.layout.score === null ? { score_note: 'Layout nicht bewertbar: zu wenig verlegt oder zu messen.' } : s.layout.cappedBy ? { score_note: `Begrenzt durch ${s.layout.cappedBy}.` } : {}),
     ...(s.task.state === 'unbekannt' ? {} : { coverage: s.task.text }), gates: s.score.gates,
     parts: s.layout.parts.filter(p => p.score !== null || p.key !== 'pairs').map(p => ({ part: p.label, points: p.score ?? 0, max: 100, detail: p.score === null ? `nicht geprüft: ${p.detail.replace(/^nicht bewertet: /, '')}` : p.detail })),
-    todo: s.todo, hints: qualityHints(s), facts
+    todo: s.todo, hints: clip(qualityHints(s), 8, 'die wichtigsten zuerst; alle Stellen nennen critique_board und run_checks mit größerem limit'), facts
   }
 }
 /** stress_test: gescheiterte und offene Proben ausführlich, bestandene als Zeile */
