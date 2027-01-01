@@ -194,6 +194,13 @@ function foreign(l: Files, o: { dx: number; dy: number; attr?: boolean }): Files
   }
   return files
 }
+console.log('Kupfer im Bohrloch ohne Hülse')
+{
+  // Ein Kreis im Loch wird weggebohrt; dasselbe Kupfer in der Ecke des umschließenden Quadrats bleibt stehen
+  const h: Board = { ...b, footprints: [...b.footprints, fp('H1', 'Loch', P(35, 25), [pad('', 35, 25, 0, { type: 'np_thru', shape: 'circle', size: P(3, 3), drill: { d: 3 }, layers: ['F.Mask', 'B.Mask'] })])] }
+  const g = exportGerbers(h, fabOptionsFor(h)).find(f => /Copper,L1/.test(f.content))!, check = (x: number, y: number, d: number) => { const s = g.content.replace(/(%ADD10)/, `%ADD99C,${d.toFixed(3)}*%\n$1`).replace(/M02\*/, `D99*\nX${Math.round(x * 1e6)}Y${Math.round(-y * 1e6)}D03*\nM02*`), box = layoutBox(h); return checkForeignImage(h, 'Kupfer oben', readGerber(s), fabOptionsFor(h), 0.05, box) }
+  const mid = check(35, 25, 2), corner = check(35 + 1.25, 25 + 1.25, 0.35); ok(mid.state === 'ok', `Punkt mitten im Loch: ${mid.state}, ${mid.detail}`); ok(corner.state === 'fail' && /nur in der Datei/.test(corner.detail), `Punkt neben dem Lochrand: ${corner.state}, ${corner.detail}`)
+}
 console.log('Paket eines anderen Programms zur selben Platine')
 {
   for (const [o, name] of [[{ dx: 0, dy: 0, attr: true }, 'gleicher Nullpunkt, gekennzeichnet'], [{ dx: 100, dy: 80, attr: true }, 'eigener Nullpunkt, gekennzeichnet'], [{ dx: 100, dy: 80 }, 'eigener Nullpunkt, nur Endungen']] as const) {
@@ -208,6 +215,7 @@ console.log('Paket eines anderen Programms zur selben Platine')
     const more = (content: string) => of(checkPackage(full, [...l, { name: pth.name.replace(/(\.\w+)$/, '_Via$1'), content }], fo), /^Bohrungen$/)
     const same = more(half((x, i) => i % 2 ? x : null)), other = more(half((x, i) => i ? null : x.replace(/X(-?[\d.]+)/, (_, v) => 'X' + (+v + 1.3).toFixed(3))))
     ok(xy.length > 2 && same?.state !== 'fail' && /Auszug derselben Bohrungen/.test(same?.text ?? ''), say(same)); ok(other?.state === 'fail', say(other))
+    const torn = more(pth.content.slice(0, pth.content.indexOf(xy[1]) + xy[1].length + 1)); ok(torn?.state === 'fail' && /abgeschnitten/.test(torn.text), `abgeschnittene zweite Bohrdatei, deren Bohrungen alle schon in der ersten stehen: ${say(torn)}`)
   }
   for (const d of damages.filter(d => !/Zoll|Insel|Leiterbahn|zusätzlicher Strich|Öffnung|Paste|gespiegelt|verschoben$|zu groß/.test(d[0]))) caught(full, l, fo, d, 'fremdes Paket')
   // dieselben Schäden im eigenen Paket einbauen und danach umrechnen

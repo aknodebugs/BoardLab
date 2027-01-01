@@ -8,7 +8,9 @@ import { planModels } from '../src/core/library/partModels'
 import type { Board, Footprint, Graphic, Model3D, Pad, TextItem, Vec2 } from '../src/core/model'
 import { classify } from '../src/core/packages'
 import { designReview } from '../src/core/review/review'
-import { applyAuto, autoKey, rejectWrong, type AutoModel } from '../src/renderer/src/modelAuto'
+import { applyAuto, autoKey, forgetRejected, foundMore, rejectWrong, type AutoModel } from '../src/renderer/src/modelAuto'
+import { buildPart } from '../src/renderer/src/three/parts'
+import { Box3 } from 'three'
 import { looseBodies } from '../src/renderer/src/three/bodies/loose'
 
 let bad = 0
@@ -36,6 +38,19 @@ console.log('Angaben der Projektdatei')
   ok(/laut Platinendatei/.test(why(f, [box(6.6, 8, 0, 8), ...legs]) ?? ''), 'Modell einer schmaleren Klemme: Maße abgelehnt')
   ok(/neben der Stelle/.test(why(f, [box(10, 8, 0, 8, 1.5), ...legs]) ?? ''), 'Modell sitzt 1,5 mm daneben: abgelehnt')
 }
+console.log('Gekippte Modelle')
+{
+  // Die Datei nennt die Maße vor dem Drehen. Ohne Höhe (0) ist nach dem Kippen eine Seite unbekannt, und ob sich der Versatz auf das
+  // gedrehte oder das ungedrehte Modell bezieht, sagt keine Quelle: Abgelehnt wird nur, was nach beiden Lesarten nicht passt
+  const flat = (h: number, o: Partial<Footprint> = {}) => part('U1', [pad('1', -4, 0, { type: 'smd', drill: undefined }), pad('2', 4, 0, { type: 'smd', drill: undefined })], { model3d: { id: 'a', title: 'x', size: [10, 4, h], rotate: [90, 0, 0], offset: [0, 0, 0] }, ...o })
+  ok(why(flat(0), [box(10, 6, 0, 4)]) === undefined, 'um 90° gekippt, Höhe unbekannt: 10 × 6 mm passt')
+  ok(/laut Platinendatei misst es 10,0 mm/.test(why(flat(0), [box(16, 6, 0, 4)]) ?? ''), 'die bekannte Seite zählt weiter: 16 statt 10 mm abgelehnt, die unbekannte steht nicht in der Meldung')
+  ok(why(flat(6), [box(10, 6, 0, 4)]) === undefined && why(flat(6), [box(10, 6, -2, 2, 0, -3)]) === undefined, 'mit Höhe: mittig aufgesetzt oder um die Kante gedreht, beides passt')
+  ok(why(flat(6), [box(10, 12, 0, 4)]) !== undefined && why(flat(6), [box(10, 6, 0, 4, 5)]) !== undefined && why(flat(6), [box(10, 6, 0, 12)]) !== undefined, 'mit Höhe: zu breit, daneben oder zu hoch bleibt falsch')
+  ok(why(flat(0), [box(10, 200, 0, 4)]) !== undefined && why(flat(0), [box(10, 6, 0, 4, 0, 40)]) !== undefined && why(flat(0), [box(10, 6, 0, 4, 5)]) !== undefined, 'Höhe unbekannt: 200 mm lang, 40 mm oder 5 mm daneben bleibt falsch')
+  const b = specBox({ id: '', title: '', size: [10, 4, 0], rotate: [0, 90, 0], offset: [0, 0, 0] }); ok(!b.xKnown && b.yKnown && b.zKnown && near(b.z1 - b.z0, 10), 'um y gekippt: Breite unbekannt, die alte Breite wird zur Höhe')
+  ok(specBox({ id: '', title: '', size: [10, 4, 0], rotate: [180, 0, 90], offset: [0, 0, 0] }).xKnown, 'auf dem Kopf stehend bleibt die Grundfläche bekannt')
+}
 console.log('Modell gegen Bauform')
 {
   const f = part('J1', two)
@@ -60,12 +75,27 @@ console.log('Abgelehnt heißt: nächste Quelle, sonst Ersatzkörper')
   ok(rejectWrong(p, known) && !known.size && !rejectWrong(p, known), 'die Suche beginnt genau einmal neu')
   known.set(autoKey(f), { model: null, src: 'none', detail: '', miss: ['wrong'] })
   ok(!applyAuto(plate([f]), known, () => true).footprints[0].found, 'der abgelehnte Fund verschwindet aus dem Projekt')
+  // dasselbe mit einem Modell des Herstellers; es steht auch als Verweis in der Bauform
+  const { src: _, ...ref } = found!, ee = { ...ref, path: 'easyeda:0123456789abcdef0123456789abcdef', src: 'easyeda' } as unknown as NonNullable<Footprint['found']>, { src: _2, ...eeRef } = ee, g = part('J2', two, { found: ee, models: [eeRef] }), none = (m: Footprint) => new Map<string, AutoModel>([[autoKey(m), { model: null, src: 'none', detail: '', miss: ['offline'] }]])
+  ok(applyAuto(plate([g]), none(g), () => true).footprints[0].found === ee, 'ein Herstellermodell bleibt, wenn die Suche nur das Netz nicht erreicht')
+  rejectWrong(planModels(plate([g]), () => true, undefined, judge), new Map()); const gone = applyAuto(plate([g]), none(g), () => true).footprints[0]
+  ok(!gone.found && !gone.models.length, 'abgelehnt verschwindet es samt Verweis')
+  const tall = part('J2', two, { found: ee, props: { Height: '20mm' } }), low = part('J2', two, { found: ee, props: { Height: '10mm' } }), sized = part('J2', two, { model3d: { id: 'a', title: '', size: [1, 1, 1], rotate: [0, 0, 0], offset: [0, 0, 0] } })
+  ok(new Set([tall, low, g, sized].map(autoKey)).size === 4 && autoKey(low) === autoKey({ ...low, ref: 'J77' }), 'andere Bauhöhe oder andere Maße in der Datei: ein eigener Fall; gleiche Teile bleiben einer')
+  forgetRejected(); ok(applyAuto(plate([g]), none(g), () => true).footprints[0].found === ee, 'neues Projekt: Ablehnungen des vorigen gelten nicht mehr')
+}
+console.log('Meldungen der Suche')
+{
+  const f = part('J5', two), k = autoKey(f), kicad: AutoModel = { model: null, src: 'none', detail: '', miss: ['noMatch'] }, ee: AutoModel = { ...kicad, src: 'easyeda' }, known = new Map([[k, kicad]])
+  ok(foundMore([[k, ee]], known) && !foundMore([[k, kicad]], known) && !foundMore([[k, ee]], new Map([[k, ee]])), 'Fortschritt: ein Herstellermodell kam dazu, auch wenn die Bauform schon in der Liste steht')
 }
 console.log('Schraubanschluss')
 {
   const four = [[-4, -4], [4, -4], [4, 4], [-4, 4]].map(([x, y], i) => pad(String(i + 1), x, y, { drill: { d: 1.6 }, size: { x: 2.6, y: 2.6 } })), k = classify(part('XG1', four, { lib: 'Eigen:TH-4_L11.0-W11.0', props: { Height: '9.6mm' } }))
   ok(k.style === 'bolt' && near(k.h, 9.6) && /Schraubanschluss/.test(k.label), `vier starke Beine an einem Netz: Schraubanschluss, ${k.h} mm hoch laut Datei`)
   ok(classify(part('XG1', four.map((p, i) => ({ ...p, net: 1 + i % 2 })), { lib: 'Eigen:TH-4_L11.0-W11.0' })).style !== 'bolt', 'verschiedene Netze: kein Schraubanschluss')
+  const lug = part('X1', [pad('1', 0, 0, { drill: { d: 0.6 }, size: { x: 1, y: 1 } })], { lib: 'Eigen:Lug1', props: { Description: 'PCB Welding Terminal' }, localGraphics: [{ layer: 'F.Fab', shape: { t: 'poly', pts: [{ x: -0.7, y: -0.7 }, { x: 0.7, y: -0.7 }, { x: 0.7, y: 0.7 }, { x: -0.7, y: 0.7 }], w: 0.05, fill: false } }] }), lk = classify(lug), corners = (kind: 'generic' | 'tht') => { let n = 0; const g = buildPart(lug, { ...lk, kind, style: 'bolt' }, { thickness: 1.6 } as never); g.traverse(o => { n += (o as unknown as { geometry?: { attributes: { position: { count: number } } } }).geometry?.attributes.position.count ?? 0 }); return { n, wide: new Box3().setFromObject(g).max.x } }
+  ok(lk.style === 'bolt' && corners('generic').n === corners('tht').n && corners('tht').wide < Math.max(lk.l, lk.w) / 2 + 0.2, `winziger Anschluss: Blechbügel auch ohne erkannte Bauart, Gewinde bleibt im Blech (${corners('tht').wide.toFixed(2)} mm)`)
 }
 console.log('Poti mit waagerechter Achse')
 {
@@ -81,6 +111,8 @@ console.log('Nur aufgedruckte Teile')
   const of = (graphics: Graphic[], texts: TextItem[], fps: Footprint[] = []) => drawnParts(plate(fps, { graphics, texts }))
   const L = [ring(50, 50, 27)], LT = [text('L3  15 uH', 50, 40), text('2x T200-2, 25 Wdg.', 50, 60)], l = of(L, LT)[0]
   ok(l?.what === 'ring' && l.ref === 'L3' && l.turns === 25 && near(l.core!, 50.8) && l.h > 27 && l.h < 36, 'Ringkerndrossel: Kern, Windungen und Stapel aus der Schrift')
+  const high = (x: string) => printedOnly(plate([], { graphics: L, texts: [text('L3', 50, 40), text(x, 50, 60)] }))[0]
+  ok(high('10x T200-2, 25 Wdg.')?.unsized === true && !of(L, [text('L3', 50, 40), text('10x T200-2, 25 Wdg.', 50, 60)]).length && near(high('3x T200-2').h, high('T200-2').h + 2 * 50.8 * 0.275, 0.2) && high('0x T200-2').unsized === true, 'Stapel: 3 Kerne sind dreimal so hoch; „10x" ist kein Stapel und wird nur gemeldet')
   const t = of([rect(20, 20, 70, 71)], [text('T1  ETD49', 45, 40)])[0]; ok(t?.what === 'block' && t.h > 30 && t.h < 45, 'Übertrager mit ETD-Kern im Rechteck')
   ok(!of(L, [text('L3', 50, 40)]).length && !of(L, [text('T200-2, 25 Wdg.', 50, 40)]).length, 'Bezeichner allein oder Kern allein genügt nicht')
   ok(!of([rect(20, 20, 70, 71)], [text('T1', 45, 40)]).length && !of(L, [text('T1  ETD49', 50, 40)]).length && !of([rect(20, 20, 70, 71)], [text('L3  T200-2', 45, 40)]).length, 'Kernform und Umriss müssen zusammenpassen')
@@ -92,6 +124,9 @@ console.log('Nur aufgedruckte Teile')
   const bar = of([], [text('STROMSCHIENE VIN  Cu 12 x 3', 100, 50)], [nut('XL1', 40), nut('XL2', 160)])[0]
   ok(bar?.what === 'bar' && near(bar.z0, 9.6) && near(bar.h, 12.6) && near(bar.w, 12) && bar.l > 120 && bar.l < 140, 'Schiene liegt auf den Schraubanschlüssen ihrer Flucht')
   ok(!of([], [text('STROMSCHIENE VIN  Cu 12 x 3', 100, 50)], [nut('XL1', 40), nut('XL2', 160, 2)]).length && !of([], [text('STROMSCHIENE VIN  Cu 12 x 3', 100, 80)], [nut('XL1', 40), nut('XL2', 160)]).length, 'andere Netze oder daneben: keine Schiene')
+  ok(!of([], [text('STROMSCHIENE VIN  Cu 12 x 3', 100, 50)], [nut('XL1', 40, 0), nut('XL2', 160, 0)]).length, 'Klemmen ohne Netz verbindet keine Schiene')
+  const clamp2 = (ref: string, x: number) => part(ref, [-2.5, 2.5].map((dx, i) => pad(String(i + 1), dx, 0, { at: { x: x + dx, y: 50 }, net: 2 - i })), { at: { x, y: 50 }, lib: 'Eigen:TerminalBlock_1x02_P5.00mm' })
+  ok(near(of([], [text('STROMSCHIENE VIN  Cu 12 x 3', 100, 50)], [clamp2('J1', 40), nut('XL2', 160)])[0]?.l ?? 0, 129.5, 2), 'mehrpolige Klemme: Es zählt der Pol des Netzes, nicht der erste')
   const open = plate([nut('XL1', 40), nut('XL2', 160)], { texts: [text('STROMSCHIENE VIN', 100, 50)] }); ok(!drawnParts(open).length && printedOnly(open).length === 1, 'ohne Querschnitt wird sie nur gemeldet, nicht gezeigt')
   const note = designReview(plate([], { graphics: L, texts: LT })).filter(f => f.rule === 'print-only')
   ok(note.length === 1 && note[0].severity === 'info' && /L3/.test(note[0].title) && /Stückliste, Prüfung und Wärmerechnung/.test(note[0].detail), 'Hinweis der Prüfung: nur aufgedruckt, kein Bauteil')

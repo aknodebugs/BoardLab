@@ -40,8 +40,8 @@ export function readOrder(text: string): { text: string; marks: Mark[]; loose: L
     .replace(re(`${KIND}\\s+([a-z]{1,2})1\\s*(?:bis|-|–|to)\\s*\\2?(\\d{1,2})${NO_UNIT}`), '$3 $1')
     // „Pumpe 1, Pumpe 2 und Pumpe 3"
     .replace(/(?<![\wäöüß-])([a-zäöüß]{4,})\s+1((?:\s*(?:,|und)\s*\1\s+\d)+)(?![\wäöüß.]|,\d)/gi, (m, w: string, l: string) => { const n = [...l.matchAll(/\d/g)].map(x => Number(x[0])); return n.every((x, i) => x === i + 2) ? `${n.length + 1} ${w}` : m })
-    // „Eingänge 4, Ausgänge 6", „Ventile (4)"
-    .replace(re(`${KIND}\\s*(?:\\(\\s*(\\d{1,4})\\s*\\)|\\s(\\d{1,4})(?=\\s*(?:[,;]|\\.?$|und\\s)))`), (m, k: string, a: string | undefined, b: string | undefined, at: number, all: string) => Number(a ?? b) < 2 || /(?:\d|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s*(?:x\s*)?(?:[\wäöüß-]+\s+)?$/i.test(all.slice(Math.max(0, at - 24), at)) || new RegExp(`(?<![a-zäöüß])${k}\\s+\\d`, 'gi').exec(all.slice(at + m.length)) ? m : `${a ?? b} ${k}`)
+    // „Eingänge 4, Ausgänge 6", „Ventile (4)", aber nicht „Pumpe 2,5 kV"
+    .replace(re(`${KIND}\\s*(?:\\(\\s*(\\d{1,4})\\s*\\)|\\s(\\d{1,4})(?=\\s*(?:,(?!\\d)|;|\\.?$|und\\s)))`), (m, k: string, a: string | undefined, b: string | undefined, at: number, all: string) => Number(a ?? b) < 2 || /(?:\d|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn)\s*(?:x\s*)?(?:[\wäöüß-]+\s+)?$/i.test(all.slice(Math.max(0, at - 24), at)) || new RegExp(`(?<![a-zäöüß])${k}\\s+\\d`, 'gi').exec(all.slice(at + m.length)) ? m : `${a ?? b} ${k}`)
     // „zwei Doppelrelais", „2-mal 4 Relais", „zwei 4fach-Relais"
     .replace(/(?<![\wäöüß.,])(\d{1,2}|ein(?:e[nmr]?)?|zwei|drei|vier|fünf|sechs|acht)\s+doppel-?(?=(?:relais|taster)(?![a-zäöüß]))/gi, (_m, n: string) => `${2 * num(n)} `)
     .replace(re(`(?<![\\wäöüß.,])${N}\\s*-?\\s*mal\\s+${N}\\s+(?=${KIND})`), (_m, a: string, b: string) => `${num(a) * num(b)} `)

@@ -206,6 +206,15 @@ rl.on('close', () => process.exit(0))`)
       const a = await fresh(); ok(/1 Spannung, 1 Strom.*Lagenaufbau/.test(a.said) && a.s2.board!.netVolts?.[net]?.nom === 24 && a.s2.board!.rules?.netCurrent?.[net] === 3 && a.s2.board!.copperThickness['F.Cu'] === 0.07, 'neue Sitzung: Spannung, Strom und Lagenaufbau sind wieder da: ' + a.said)
       ok(a.s2.untouched(a.s2.board!), 'und gelten nicht als ungespeicherte Änderung')
       s.setNetVoltage({ net }); s.setNetCurrent({ net }); s.setStackup({ outer_um: 35 }); const c = await fresh(); ok(!c.s2.board!.netVolts?.[net] && !/Spannung|Strom/.test(c.said), 'gelöschte Vorgaben bleiben gelöscht')
+      {
+        // Ein Netz ist nicht mehr zu finden: Die Vorgabe liegt sichtbar zurück, übersteht andere Änderungen und geht nur auf Wunsch weg
+        const { dirOf } = await import('../src/easyeda/stand'), files = () => readdirSync(dirOf(path)).filter(f => /^stand.*json$/.test(f)).map(f => join(dirOf(path), f)), held = () => (JSON.parse(readFileSync(join(dirOf(path), 'stand.json'), 'utf8')) as { inputs?: { waiting?: { netVolts?: Record<string, { nom: number }> } } }).inputs?.waiting?.netVolts?.TOT?.nom
+        const keep = files().map(f => [f, readFileSync(f, 'utf8')] as const); for (const [f, t] of keep) writeFileSync(f, JSON.stringify({ ...JSON.parse(t), inputs: { netVolts: { TOT: { min: 33, nom: 33, max: 33, source: 'nutzer' } }, pins: { TOT: ['X9.1'] } } }))
+        const open = async () => { const t = new Map<string, (a: never) => unknown>(), s2 = new Session(); registerEasyTools(reg(t), s2); await t.get('easyeda_project')!({ action: 'open', path } as never); return { s2, check: async (o = {}) => await t.get('easyeda_check')!(o as never) as { not_restored?: string } } }
+        const a = await open(), r1 = await a.check(); ok(/TOT \(33 V\)/.test(r1.not_restored ?? '') && held() === 33, 'Netz nicht zu finden: genannt und zurückgelegt'); a.s2.setNetVoltage({ net, volts: 5 }); ok(held() === 33, 'eine andere Vorgabe geändert: Zurückgelegtes bleibt gespeichert')
+        ok(/TOT/.test((await a.check()).not_restored ?? '') && /TOT/.test((await (await open()).check()).not_restored ?? ''), 'nächste Prüfung und nächste Sitzung nennen es wieder'); const d = await (await open()).check({ drop_waiting: true }); ok(!d.not_restored && held() === undefined, 'mit drop_waiting ist es weg')
+        for (const [f, t] of keep) writeFileSync(f, t)
+      }
       // Urteile allein genügen, um gespeichert zu werden
       s.board = { ...s.board!, judged: [{ id: 'U1.typ', verdict: 'Fehler', reason: 'falsche Variante bestellt', source: 'Test', date: '', print: 'x', refs: [] }] }; const j = await fresh(); ok(j.s2.board!.judged?.length === 1 && /1 Urteil/.test(j.said), 'nur ein Urteil eingetragen: neue Sitzung hat es: ' + j.said)
       // Am selben Pfad neu angelegt: Die Vorgaben des gelöschten Projekts gelten nicht
@@ -291,7 +300,7 @@ rl.on('close', () => process.exit(0))`)
       ok(/rechnet noch/.test((await run('easyeda_board', { texts: [] })).e), 'solange er rechnet, ändert nichts anderes die Platine')
       { const fresh = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(fresh), new Session()); await fresh.get('easyeda_project')!({ action: 'open', path } as never); const on = await fresh.get('easyeda_board')!({ route: {} } as never) as { unfinished?: string }; const a = (calls().filter(c => c.k === ROUTEK).pop() as never as { args: { job?: string; start?: object } }).args; ok(!!on.unfinished && a.job === 'j7' && !a.start, 'nach einem Neustart des Servers wartet er auf denselben Auftrag, statt neu anzufangen') }
       set({ code: code({ [ROUTEK]: { job: 'j7', state: 'completed' } }) }); const seen = calls().length, two = await run('easyeda_board', { route: {} }), after = calls().slice(seen).filter(c => c.k === ROUTEK) as never as { args: { job?: string; start?: { drop: string[][]; pairs: string[][] } } }[]
-      ok(two.r.routing === 'fertig' && after[0].args.job === 'j7' && !after[0].args.start && count(DRAWK) > 0, 'derselbe Aufruf wartet weiter und macht danach fertig' + two.e)
+      ok(two.r.routing === 'unvollständig' && after[0].args.job === 'j7' && !after[0].args.start && count(DRAWK) > 0, 'derselbe Aufruf wartet weiter und macht danach fertig' + two.e)
       ok(after.length === 4 && after[1].args.start!.drop.join() === 'A,B' && !after[1].args.start!.pairs.length && !after[2].args.start!.drop.length && String(two.r.not_as_pair) === 'A/B' && (two.r.open as unknown as number) > 0, 'was offen blieb, verlegt er noch zweimal für sich, das Paar als einzelne Bahnen; was dann fehlt, steht da')
       {
         // Alles Gemerkte überlebt einen Neustart des Servers, auch die Herkunft der Paare; Aufgelöstes wird gestrichen
@@ -303,7 +312,7 @@ rl.on('close', () => process.exit(0))`)
         ok(own.join() === 'P_N,Q_R' && now.made.join() === 'P_N,A_B' && now.probe === 1, 'eigene Paare bleiben nach einem Neustart bekannt, aufgelöste fallen weg')
         // Ein Schritt des Feinschliffs scheitert: einmal wiederholen, dann auslassen und nennen
         edit({ job: { id: 'j21', planes: [], pairs: [], round: 9, at: Date.now() - 5000, after: 5, widths: { B: 0.6 } } }); go = await anew(); set({ code: { ...code({}), [DRAWK]: '!kaputt' } }); const f1 = await go({ route: {} }), left = JSON.parse(readFileSync(files()[0], 'utf8')) as { job?: { after: number; tried: number } }
-        ok(/kaputt/.test(f1.e) && left.job?.after === 5 && left.job.tried === 5, 'gescheiterter Schritt bleibt an der Reihe ' + f1.e); const f2 = await go({ route: {} }); ok(f2.r.routing === 'fertig' && /Bahnen verbreitern/.test(f2.r.not_done), 'beim zweiten Mal ausgelassen und genannt ' + f2.e); edit({ job: undefined })
+        ok(/kaputt/.test(f1.e) && left.job?.after === 5 && left.job.tried === 5, 'gescheiterter Schritt bleibt an der Reihe ' + f1.e); const f2 = await go({ route: {} }); ok(f2.r.routing === 'unvollständig' && /Bahnen verbreitern/.test(f2.r.not_done), 'beim zweiten Mal ausgelassen und genannt ' + f2.e); edit({ job: undefined })
       }
       set({ code: code({ [ROUTEK]: { job: 'j8', state: 'failed', error: 'kaputt' } }) }); const bad = await run('easyeda_board', { route: {} }); ok(/nicht fertig geworden \(kaputt\).*Sicherung/.test(bad.e), 'scheitert er, steht der Grund und die Sicherung da')
       {
@@ -312,7 +321,7 @@ rl.on('close', () => process.exit(0))`)
         const fresh = async () => { const t = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(t), new Session()); await t.get('easyeda_project')!({ action: 'open', path } as never); return async (n: string, a: object) => await t.get(n)!(a as never) as Record<string, string> }
         set({ code: code({ [ROUTEK]: { job: 'j9', state: 'läuft', progress: 5 } }) }); old(300_000); let go = await fresh(), from = calls().length; const r = await go('easyeda_board', { route: {} }), st9 = calls().slice(from).filter(c => c.k === ROUTEK) as never as { args: { stop?: boolean; start?: { fast?: boolean; drop: string[][] } } }[]
         ok(/schnelle Stufe/.test(r.unfinished) && st9.some(c => c.args.stop) && st9.some(c => c.args.start?.fast && c.args.start.drop.join() === 'A,B'), 'dauert die gründliche Stufe zu lange, geht es mit der schnellen weiter')
-        old(1_300_000, { fast: true, pairs: [] }); go = await fresh(); from = calls().length; const x = await go('easyeda_board', { route: {} }); ok(x.routing === 'fertig' && /Nach 20 Minuten abgebrochen/.test(x.stopped) && Number(x.open) > 0 && !(calls().slice(from) as never as { args?: { start?: object } }[]).some(c => c.args?.start), 'nach zwanzig Minuten ist Schluss, offene Netze stehen da')
+        old(1_300_000, { fast: true, pairs: [] }); go = await fresh(); from = calls().length; const x = await go('easyeda_board', { route: {} }); ok(x.routing === 'abgebrochen' && /Nach 20 Minuten abgebrochen/.test(x.stopped) && Number(x.open) > 0 && !(calls().slice(from) as never as { args?: { start?: object } }[]).some(c => c.args?.start), 'nach zwanzig Minuten ist Schluss, offene Netze stehen da')
       }
       {
         // Projekt A geprüft und als .boardlab gespeichert, dann B geöffnet: Nichts von A darf nach B wandern, und A bleibt so lange gesperrt
@@ -327,9 +336,9 @@ rl.on('close', () => process.exit(0))`)
         // Feinschliff: gesperrtes Kupfer hält das Verlegen nicht auf; ein begonnener geht nach einem Neustart weiter, ohne den Autorouter zu fragen
         const { dirOf } = await import('../src/easyeda/stand'), job = (more: object) => { for (const f of readdirSync(dirOf(path)).filter(f => /^stand.*json$/.test(f))) { const p = join(dirOf(path), f), m = JSON.parse(readFileSync(p, 'utf8')); writeFileSync(p, JSON.stringify({ ...m, job: { id: 'j11', planes: [], pairs: [], round: 9, at: Date.now() - 5000, ...more } })) } }
         const go = async () => { const t = new Map<string, (a: never) => unknown>(); registerEasyTools(reg(t), new Session()); await t.get('easyeda_project')!({ action: 'open', path } as never); return await t.get('easyeda_board')!({ route: {} } as never) as Record<string, string> }
-        set({ code: code({ [ROUTEK]: { job: 'j11', state: 'completed' }, [DRAWK]: { locked: ['A', 'B'] } }) }); job({}); const l = await go(); ok(l.routing === 'fertig' && /Gesperrte Leiterbahnen.*A/.test(l.locked_copper), 'gesperrte Bahnen: fertig, mit Hinweis')
-        set({ code: code({ [ROUTEK]: { job: 'j11', state: 'unbekannt' } }) }); job({ after: 5 }); const from = calls().length, w = await go(); ok(w.routing === 'fertig' && !calls().slice(from).some(c => c.k === ROUTEK), 'der Feinschliff geht dort weiter, wo er war')
-        set({ code: code({ [ROUTEK]: { job: 'j11', state: 'completed' } }) }); job({ round: 1, keep: true, held: ['A', 'B', 'GND', 'VCC'] }); const at = calls().length, k = await go(); ok(k.routing === 'fertig' && !calls().slice(at).some(c => Array.isArray((c.args as { clear?: unknown } | undefined)?.clear)), 'bei keep nimmt die Nacharbeit vorhandene Bahnen nicht zurück')
+        set({ code: code({ [ROUTEK]: { job: 'j11', state: 'completed' }, [DRAWK]: { locked: ['A', 'B'] } }) }); job({}); const l = await go(); ok(l.routing === 'unvollständig' && /Gesperrte Leiterbahnen.*A/.test(l.locked_copper), 'gesperrte Bahnen: fertig, mit Hinweis')
+        set({ code: code({ [ROUTEK]: { job: 'j11', state: 'unbekannt' } }) }); job({ after: 5 }); const from = calls().length, w = await go(); ok(w.routing === 'unvollständig' && !calls().slice(from).some(c => c.k === ROUTEK), 'der Feinschliff geht dort weiter, wo er war')
+        set({ code: code({ [ROUTEK]: { job: 'j11', state: 'completed' } }) }); job({ round: 1, keep: true, held: ['A', 'B', 'GND', 'VCC'] }); const at = calls().length, k = await go(); ok(k.routing === 'unvollständig' && !calls().slice(at).some(c => Array.isArray((c.args as { clear?: unknown } | undefined)?.clear)), 'bei keep nimmt die Nacharbeit vorhandene Bahnen nicht zurück')
       }
       {
         // Halb geschriebene Datei: einmal abweisen. Bleibt sie so, ist sie beschädigt: prüfen und es dazusagen

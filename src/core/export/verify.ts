@@ -8,6 +8,7 @@ import { isPin, maskGrowOf, viaLayers, viaOn, type Board, type Shape, type Vec2 
 import { Raster, rasterCopper, rasterDrawings } from '../raster'
 import { boardOutline, chainLoops, drillOutline, drillPos, HAIR, padOutline, pointInPoly, polyArea, rotate, shapeBBox } from '../geom'
 import { restoreRings, viaRing } from '../edit/barrels'
+import { fabSilk } from '../edit/silkWidth'
 import { textStrokes } from './strokeFont'
 import { GBRJOB_ROLE, IPC356_ROLE, type FabFile, type FabOptions } from './gerber'
 import { pasteApertures } from './paste'
@@ -151,6 +152,12 @@ function strokeWidths(board: Board, role: string): Set<number> {
 
 /** Bildlage gegen das Layout: lesbar, vollständig, deckungsgleich; der Umriss muss zudem geschlossen sein */
 export function checkImage(board: Board, role: string, g: GerberFile, opts: FabOptions, dx: number, ext: Box): FileResult {
+  // Zu dünner Druck geht verbreitert hinaus (silkWidth.ts); ältere Pakete haben ihn noch, wie er gezeichnet ist – beides gibt die Platine wieder
+  const out = /^Bestückungsdruck/.test(role) ? fabSilk(board) : board, r = imageOf(out, role, g, opts, dx, ext)
+  if (r.state !== 'fail' || out === board) return r
+  const drawn = imageOf(board, role, g, opts, dx, ext); return drawn.state === 'ok' ? drawn : r
+}
+function imageOf(board: Board, role: string, g: GerberFile, opts: FabOptions, dx: number, ext: Box): FileResult {
   // zuerst das Ende: Eine mitten im Befehl abgeschnittene Datei enthält auch einen unverständlichen Rest
   if (!g.end) return { state: 'fail', detail: 'Datei ist abgeschnitten (Ende M02 fehlt)' }
   if (g.unknown.length) return { state: 'unknown', detail: `nicht geprüft: ${plural(g.unknown.length, 'Befehl', 'Befehle')} nicht verstanden (${g.unknown.slice(0, 3).join(', ')})` }

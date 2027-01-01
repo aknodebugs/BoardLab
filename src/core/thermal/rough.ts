@@ -18,6 +18,8 @@ import { faradOf, ohmOf } from '../parts/resolve'
 import { icDraw, type IcDraw } from '../parts/icDraw'
 import { gateSay, type GateUse } from '../current/gateUse'
 import { opModel, zenerModel } from '../sim/models'
+import { isSolidState } from '../review/coil'
+import { contacts } from '../safety/mains'
 
 export interface RoughCtx {
   board: Board
@@ -154,6 +156,8 @@ export function roughModel(c: RoughCtx) {
   // ---------------------------------------------------------------- Dauerstrom, den ein Netz liefert oder aufnimmt
   /** dir 'out': Strom, der das Netz verlässt; minus: Spannung, die ein Bauteil davor schon abzieht (Z-Diode) */
   const busy = new Set<number>()
+  /** Netze der Spule eines Relais: Anschlüsse A1 und A2 oder COIL. undefined = nicht erkennbar, dann begrenzt das Relais nichts */
+  const coilOf = (g: Footprint): number[] | undefined => { const l = isSolidState(g) ? [] : [...new Set(g.pads.filter(p => p.net && [p.num, ...role(g, p.net)].some(x => /^(A[12]|COIL[-_ ]?[12+-]?)$/i.test(x))).map(p => p.net))]; return l.length === 2 ? l : undefined }
   const flow = (n: number, not: Footprint, dir: 'in' | 'out', minus = 0, seen: number[] = [], /** anderes Ende des Bauteils: Was dorthin zurückführt, liegt parallel und liefert nichts */ avoid = 0, /** mehr braucht der Aufrufer nicht zu wissen */ enough = Infinity): number => {
     const own = iOf(n); if (c.on(n).length < 2) return own ?? Infinity   // noch nichts angeschlossen
     if (known[n] !== undefined && !seen.length) return own ?? Infinity
@@ -176,7 +180,13 @@ export function roughModel(c: RoughCtx) {
         const l = channel(g).filter(x => x !== n && x !== avoid && !seen.includes(x)); sum += l.length ? Math.max(...l.map(m => next(m))) : 0
       } else if (/^(L|F|FB|JP|FU)$/.test(p)) sum += other.length ? next(other[0]) : 0
       else if (/^(SW|S|KEY|BTN)$/.test(p)) sum += Math.max(0, ...other.map(m => next(m)))
-      else if (p === 'K') { const u = Math.max(0, ...nets(g).map(m => Math.abs(known[m] ?? 0))); sum += u ? COIL_W / u : Infinity }
+      else if (p === 'K') {
+        // Die Spule nimmt ihre Leistung auf, über einen Kontakt fließt, was dahinter hängt
+        const l = coilOf(g), con = contacts(g).filter(q => q.includes(n)), u = l ? Math.max(...l.map(m => Math.abs(known[m] ?? 0))) || span(l[0], l[1]) / 1.05 : 0
+        if (!l?.includes(n) && !con.length) { sum += Infinity; continue }
+        if (l?.includes(n)) sum += u ? COIL_W / u : Infinity
+        for (const q of con) sum += Math.max(0, ...q.filter(m => m !== n && m !== avoid && !seen.includes(m)).map(m => next(m)))
+      }
       else if (['ldo', 'switcher'].includes(c.cls(g) ?? '') && role(g, n).some(r => SUPPLY.test(r))) sum += Infinity
       else if (isIC(g)) {
         const rs = role(g, n); if (rs.length && rs.every(r => INPUT.test(r)) || dir === 'in' && OPEN_C.test(kindText(g))) continue
@@ -260,7 +270,10 @@ export function roughModel(c: RoughCtx) {
     if (!sure) return undefined
     const { k, a } = c.diode(f), z = zenerModel(c.info(f).text), uz = z?.par.Vz?.typ; if (!k || !a) return undefined
     if (uz) {
-      const back = at(k)[1] - at(a)[0]; if (back <= 0.95 * uz) return { ...anyLoose([k, a]), ...est(f, 0.001, 0, `sperrt: höchstens ${de(back, 1)} V, leitet erst ab ${de(uz, 1)} V`, 'Z-Diode unter ihrer Durchbruchspannung') }
+      // In Flussrichtung leitet sie ab etwa 0,7 V wie jede Diode: erst danach zählt, ob sie sperrt
+      const fwd = at(a)[1] - at(k)[0] > 0.4 ? through(f, a, k, false) : 0, vz = 1; if (!Number.isFinite(fwd)) return undefined
+      const back = at(k)[1] - at(a)[0]; if (fwd && (back <= 0.95 * uz || fwd * vz > uz * through(f, k, a, false, uz))) return { ...anyLoose([k, a]), ...est(f, vz * fwd, vz * fwd * 0.7, `in Flussrichtung: Uf · I mit ${de(vz, 1)} V mal höchstens ${mA(fwd)} über die Bauteile davor`, 'Uf · I, Strom aus der Spannung über den Vorwiderständen') }
+      if (back <= 0.95 * uz) return { ...anyLoose([k, a]), ...est(f, 0.001, 0, `sperrt: höchstens ${de(back, 1)} V, leitet erst ab ${de(uz, 1)} V`, 'Z-Diode unter ihrer Durchbruchspannung') }
       const i = through(f, k, a, false, uz); if (!Number.isFinite(i)) return undefined
       return { ...anyLoose([k, a]), ...est(f, uz * i * 1.1, uz * i * 0.7, `Uz · I: ${de(uz, 1)} V mal höchstens ${mA(i)} über die Widerstände davor`, 'Uz · I, Strom aus der Spannung über den Vorwiderständen; was die Last abnimmt, fehlt der Z-Diode') }
     }
@@ -314,11 +327,13 @@ export function roughModel(c: RoughCtx) {
   function chip(f: Footprint): RoughEst | undefined {
     const x = c.info(f), t = kindText(f), l = nets(f)
     if (OPTO.test(t) && sure) {
-      let p = 0; for (const [re1, re2, u] of [[/^(A|ANODE|\+)$/, /^(K|C|CATHODE|-)$/, 1.4], [/^(C|COLLECTOR|K)$/, /^(E|EMITTER)$/, 0]] as [RegExp, RegExp, number][]) {
-        const pins = f.pads.filter(q => q.net), n = pins.map(q => c.roles(f).get(q.num) ?? ''), e = n.findIndex(r => /^E/.test(r)), a = u ? n.findIndex(r => re1.test(r)) : n.findIndex((r, i) => re1.test(r) && i !== n.findIndex(y => /^K|CATHODE/.test(y)) && (e < 0 || Math.abs(i - e) <= 1)), b = u ? n.findIndex(r => re2.test(r)) : e
-        const m = a >= 0 && b >= 0 ? [pins[a].net, pins[b].net] : undefined, i = m ? Math.min(0.05, through(f, m[0], m[1], false)) : 0.02; p += u ? u * i : m ? span(m[0], m[1]) * i / 4 : 0.02
-      }
-      return { ...anyLoose(l), ...est(f, Math.min(p, 0.2), Math.min(p, 0.2) / 2, `LED und Transistor des Optokopplers zusammen höchstens ${mW(Math.min(p, 0.2))} aus den Widerständen davor`, 'Uf · I der LED und U · I / 4 am Ausgang, Ströme aus den Widerständen') }
+      // LED zwischen A und K, Transistor zwischen C und E. Ein C ist nur dann die Kathode, wenn es daneben noch einen Kollektor gibt
+      const pins = f.pads.filter(q => q.net), n = pins.map(q => (c.roles(f).get(q.num) ?? '').toUpperCase()), one = (re: RegExp) => n.findIndex(r => re.test(r)), a = one(/^(A|ANODE|\+)$/), e = one(/^(E|EMITTER)$/), cs = n.flatMap((r, i) => /^(C|COLLECTOR)$/.test(r) ? [i] : []).sort((x, y) => Math.abs(x - e) - Math.abs(y - e)), k = one(/^(K|CATHODE|-)$/)
+      const led = [a, k >= 0 ? k : cs[1] ?? -1], out = [cs[0] ?? -1, e], amps = ([x, y]: number[]) => x < 0 || y < 0 ? undefined : through(f, pins[x].net, pins[y].net, false), i = amps(led), o = amps(out)
+      if (i === undefined || o === undefined) return { ...est(f, 0.2, 0.05, 'Optokoppler: Anschlüsse von LED und Transistor nicht erkannt', 'übliche Grenze eines Optokopplers im Gehäuse mit 4 Anschlüssen (Richtwert)'), open: 'die Anschlüsse des Optokopplers sind nicht bekannt' }
+      const free = [...(Number.isFinite(i) ? [] : ['vor der LED']), ...(Number.isFinite(o) ? [] : ['am Transistor'])]; if (free.length) return { ...est(f, 0.2, 0.05, 'Optokoppler: Strom nicht begrenzt', 'übliche Grenze eines Optokopplers im Gehäuse mit 4 Anschlüssen (Richtwert)'), open: `${free.join(' und ')} des Optokopplers begrenzt kein Widerstand den Strom` }
+      const w = 1.4 * i + span(pins[out[0]].net, pins[out[1]].net) * o / 4
+      return { ...anyLoose(l), ...est(f, w, w / 2, `LED und Transistor des Optokopplers zusammen höchstens ${mW(w)} aus den Widerständen davor`, 'Uf · I der LED und U · I / 4 am Ausgang, Ströme aus den Widerständen') }
     }
     // Ohne erkennbaren Versorgungsanschluss: Bausteine mit kaum messbarem Verbrauch an der höchsten Spannung der Platine
     const u = supply(f) ?? ((draw(f)?.max ?? 9) <= 1 && sure ? all[1] : undefined); if (u === undefined || u <= 0) return undefined

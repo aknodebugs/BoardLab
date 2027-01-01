@@ -3,6 +3,49 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.22.0
+
+Diese Version sagt ehrlicher, was geprüft ist und was nicht, beurteilt Anordnung und Verlegung und lädt Datenblätter selbst. Neu ist außerdem, dass fertige Firmware wirklich auf dem nachgebildeten Chip läuft.
+
+### Neu
+- **Datenblätter von selbst:** BoardLab sucht zu den verbauten Teilen das passende Datenblatt, legt es ab und liest Werte heraus. Hinaus gehen nur Teilenummern, nie Beschriftungen aus dem Projekt. Du kannst es ausschalten. In die Rechnungen gehen diese Werte noch nicht ein.
+- **Firmware am Chip:** Fertige Programme (.hex, .elf, .uf2), Sketche, Ordner und Zip-Dateien lassen sich am Chip einfügen, hineinziehen oder öffnen. ATmega, ATtiny und RP2040 führen sie wirklich aus. Ist arduino-cli auf deinem Rechner, übersetzt BoardLab Sketche damit. Was nicht nachgebildet ist, steht mit der Folge dabei.
+- **Prüfen mit jeder KI:** Die geführte Prüfung (`review_board`) kommt mit wenigen Werkzeugen aus. Gibt die KI einen Wert falsch an, weist BoardLab das zurück, denn den Ist-Wert setzt es selbst ein. Ein „in Ordnung" zählt nicht, wenn BoardLab an der Stelle eine Warnung hat. Was nur die KI sagt, steht getrennt da.
+- **Anordnung und Verlegung beurteilen:** Versorgungswege, Schaltschleifen, Stützkondensatoren, Quarz, Antenne, Messleitungen, Wärme und Stecker. Lob gibt es nur mit Nachweis, und was nicht beurteilt werden konnte, steht mit Grund dabei.
+- **Abstand aus der Spannung:** BoardLab rechnet den nötigen Abstand aus den bekannten Spannungen (IPC-2221) und warnt, auch wenn die eingestellte Regel weniger verlangt.
+- **Weitere Schaltungsprüfungen:** Abgriff am Messwiderstand, Lage von Temperaturfühlern, Totzeit und Wirkrichtung von Treibern, Auslösestrom, Anlaufzeit und der Weg zur Antenne.
+
+### Ehrlicheres Urteil
+- **„Schaltung nicht beurteilt":** Eine Leistungsplatine ohne Angaben zu Strom und Spannung heißt nicht mehr „fast fertig". BoardLab nennt die wenigen Angaben, die am meisten bringen.
+- **Kein Befund geht verloren:** Zu hohe Stromdichte und zu heiße Bauteile aus „Strom & Wärme" stehen auch im Gesamturteil. Nach einer Änderung bleibt der Punkt als „nicht neu gerechnet" stehen.
+- **Kein altes Ergebnis:** Nach einer Änderung von Kupferdicke oder Lagenaufbau wird wirklich neu gerechnet.
+- **„Nicht geprüft"** ist nach Themen gebündelt, Einzelheiten gibt es auf Abruf. Auf großen Platinen ist das Urteil deutlich schneller da.
+
+### Behoben: Prüfung
+- Engstellen auf Innenlagen wurden ohne Angabe der Kupferdicke zu kalt gerechnet.
+- Verpolte Elkos an negativen Versorgungen, zu hohe Spannung direkt an Logikeingängen und Versorgungspins, die über 0 Ω an Masse liegen, werden gemeldet. Richtig eingebaute Elkos an negativen Versorgungen nicht mehr.
+- Verluste von Teilen hinter Relaiskontakten, von Z-Dioden in Flussrichtung, Optokopplern ohne Vorwiderstand und Reglern mit falschem Vorzeichen.
+- Ein nicht verlegtes Netz gilt in „Strom & Wärme" nicht mehr als „stabil".
+- Netzspannung und Bauteilfestigkeit werden im Wunschsatz besser unterschieden. Im Zweifel fragt BoardLab nach.
+- Der Katalogtext von Spannungsreglern ergibt keine falsche höchste Eingangsspannung mehr.
+
+### Behoben: EasyEDA und KI-Verbindung
+- **Abbruch beim Verlegen in EasyEDA:** Die Platine bleibt nicht mehr ohne Leiterbahnen zurück. Angefangene Schritte laufen zu Ende, oder der alte Stand kommt zurück. Hast du inzwischen selbst etwas geändert, fragt BoardLab vorher.
+- Nummerierst du in EasyEDA Bauteile um oder benennst Netze neu, bleiben Klassen und Leitungspaare erhalten.
+- Abgerissene Verbindungen und mehrere Fenster hinterlassen keine offenen Sitzungen und keinen zweiten Server.
+
+### Behoben: Anordnung, 3D und Firmware
+- Funkmodule werden nicht mehr in den Sperrbereich von Montagelöchern gestellt, solange Platz ist.
+- Beschädigte Projektdateien bringen das Fenster nicht mehr zum Absturz. Nur das kaputte Stück fällt weg, mit Meldung.
+- Gekippt gespeicherte 3D-Modelle werden richtig beurteilt, abgelehnte bleiben nicht mehr hängen.
+- Zu dünner Bestückungsdruck kommt bei eigenen Platinen breit genug in die Fertigungsdateien.
+- Pinnamen stimmen bei SAMD, STM32, nRF52 und CH32. Gespeicherte SAMD-Zuordnungen rechnet BoardLab beim Öffnen um.
+- „Thread" und „Pico" im Wunschsatz werden nach ihrer Bedeutung verstanden.
+
+### Gut zu wissen
+- Urteile einer früheren geführten Prüfung werden einmal wieder offen, weil jetzt mehr Angaben verglichen werden.
+- Einzelne große Schalter und Leistungsbausteine ohne Angaben beanstandet das Gesamturteil noch nicht.
+
 ## 0.21.0
 
 Diese Version prüft die Schaltung deutlich gründlicher und schlägt seltener falsch Alarm. Neu ist außerdem ein geführter Prüfdurchgang, bei dem eine verbundene KI Block für Block gegen die Datenblätter vergleicht. „KI verbinden" kennt jetzt auch ChatGPT und Codex, Gemini, Copilot, Cursor und LM Studio, und in der 3D-Ansicht fehlt kein Bauteil mehr.

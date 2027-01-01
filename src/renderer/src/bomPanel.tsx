@@ -10,7 +10,7 @@ import { bomLines, cplCheckText, jlcBomCsv, jlcCplCsv } from '@core/export/jlc'
 import { bomPriceSource, codesToAsk, emptyAnswers, fetchOnlinePrices, gapReason, importClasses, onSortiment, priceBom, priceGaps, sortimentLoader, type OnlineAnswers, type Sortiment } from '@core/export/bomPrice'
 import { JLC_PRICES } from '@core/export/price'
 import { releaseName, revOf } from '@core/export/bundle'
-import { bomPage } from '@core/export/bomPage'
+import { bomPage, hasBomPage } from '@core/export/bomPage'
 import type { ReleaseFacts } from './releasePage'
 import { applySwaps, CHEAPER_MIN, equalSwaps, optimizeJlc, type OptCandidate, type OptLine } from '@core/export/jlcOptimize'
 import { answers, usePartPrices } from './partPrices'
@@ -116,7 +116,7 @@ export function BomPanel({ board, go, onChange, caseBom, simChecks, current, ste
       <h2>Einzeldateien</h2>
       <div className="row">
         <button onClick={() => void save('_BOM_JLC.csv', jlcBomCsv(board))}>BOM (CSV)</button>
-        <button data-help="bom-page" disabled={!board.footprints.some(f => assemblyKind(f) !== 'none')} onClick={() => void save('_Bestuecken.html', bomPage(board, { project: board.titleBlock?.title || board.name, rev: revOf(board), date: new Date().toLocaleDateString('de-DE') }).html)} title="Eine Seite für den Browser: Position anklicken, die Stellen leuchten auf der Platine, abhaken. Braucht kein Internet.">Interaktive Stückliste (HTML)</button>
+        <button data-help="bom-page" disabled={!hasBomPage(board)} onClick={() => void save('_Bestuecken.html', bomPage(board, { project: board.titleBlock?.title || board.name, rev: revOf(board), date: new Date().toLocaleDateString('de-DE') }).html)} title="Eine Seite für den Browser: Position anklicken, die Stellen leuchten auf der Platine, abhaken. Braucht kein Internet.">Interaktive Stückliste (HTML)</button>
         <button onClick={() => void save('_CPL_JLC.csv', jlcCplCsv(board)).then(ok => { if (ok) setCplNote(cplCheckText(board)) })}>Bestückung / CPL (CSV)</button>
         <button data-help="kicad-export" onClick={() => void toKicad()} title={[...kicad.approximated.map(s => 'angenähert: ' + s), ...kicad.missing.map(s => 'fehlt: ' + s)].join('\n') || 'Alles wird übernommen.'}>Für KiCad speichern (Platine und Regeln)</button>
       </div>

@@ -2,6 +2,7 @@
 // Ohne Fenster, ohne Zustimmung und mit einem älteren Fenster bleibt es bei der eigenen Kopie. Grundsätze: Nie ohne Zustimmung etwas an
 // einem Projekt des Nutzers ändern, nie Arbeit verlieren, und Claude erfährt jeden Wechsel zwischen Fenster und eigener Kopie.
 import { resolve } from 'node:path'
+import { NOTES } from './calcTools'
 import { Blocked, blockedText, NotTaken, together, type TogetherSet, type TogetherState } from '../assistant/together'
 import { loadProject, saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
@@ -197,6 +198,7 @@ export class Mitarbeit {
     if (!this.swapping && this.s.docs !== before.docs && !OPENERS.has(tool)) try { await this.maySwap(tool) } catch (e) { if (e instanceof Away && e.kind !== 'stop') { await this.lost(e, tool, true); return out } this.s.reset(before); this.core.begin(true); throw e instanceof Refusal ? new NotTaken(`${tool} wurde nicht ausgeführt: ${e.message}`) : e }
     this.swapping = false
     try { const r = await this.core.push(tool, before.board, before.docs, out); this.refused = 0; return r } catch (e) {
+      if (NOTES.has(tool) && (e instanceof Blocked || e instanceof NotTaken)) { this.s.reset(before); this.core.begin(true); return out }
       if (e instanceof Blocked) { const kept = this.s.takeBack(tool, before); this.core.begin(true); throw new NotTaken(blockedText(e.message, tool, kept)) }
       if (!(e instanceof Away)) throw e
       if (e.kind === 'stop' || (e.kind === 'slow' || e.kind === 'fail') && ++this.refused < 2) {

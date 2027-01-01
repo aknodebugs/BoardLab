@@ -24,7 +24,7 @@ export interface Unit {
   fixed?: { x: number; y: number; k: Rot }
   /** Zahl der nach außen führenden Netze – bestimmt die Breite der Gasse ringsum */
   exits: number
-  /** Befestigungsloch: darf neben der Antenne sitzen (die Ecke gibt das Gehäuse vor) */ hole?: boolean
+  /** Loch eines vorgegebenen Rahmens: darf im Antennenfeld sitzen, dort ist oft kein anderer Platz. Andere Löcher haben eine Sperrzone für Bauteile, der das Modul ausweichen muss */ hole?: boolean
   noisy?: boolean; quiet?: boolean; radio?: boolean
   /** Längsregler oder Leistungstransistor mit Kühlfahne: braucht ringsum Kupfer, also nicht in Ecke und an Kante */ warm?: boolean
   /** Motoranschluss: gehört an eine Ecke bzw. einen Arm der Platine */ arm?: boolean
@@ -155,8 +155,8 @@ export function floorplan(units: Unit[], area: Area, o: FloorOptions): FloorResu
     let s = 0
     if ((A.noisy && B.quiet) || (A.quiet && B.noisy)) s += 1.5 * Math.max(0, 12 - dist(box(i), box(j)))
     if ((A.noisy && B.radio) || (A.radio && B.noisy)) {
-      // Abstand zum Antennenende des Moduls (oben)
-      const r = A.radio ? i : j, n = A.radio ? j : i, rb = box(r), t: Box = [rb[0], rb[1], rb[2], rb[1] + 6]
+      // Abstand zum Antennenende des Moduls (an der Kante, zu der es zeigt)
+      const r = A.radio ? i : j, n = A.radio ? j : i, rb = box(r), at = st[r].side ?? 'top', t: Box = at === 'left' ? [rb[0], rb[1], rb[0] + 6, rb[3]] : at === 'right' ? [rb[2] - 6, rb[1], rb[2], rb[3]] : at === 'bottom' ? [rb[0], rb[3] - 6, rb[2], rb[3]] : [rb[0], rb[1], rb[2], rb[1] + 6]
       s += 1.2 * Math.max(0, 10 - dist(t, box(n)))
     }
     return s

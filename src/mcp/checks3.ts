@@ -1,5 +1,6 @@
 // MCP-Werkzeuge thermal_compare (Wärme: Messung gegen Rechnung), hot_loop (Schaltschleifen) und connector_check
 // (Steckverbinder zwischen Platinen). Logik in src/core; hier nur Ein-/Ausgabe.
+import { noteTool } from '../core/current/measured'
 import type { Board } from '../core/model'
 import { classify } from '../core/packages'
 import { FolderError } from './files'
@@ -131,7 +132,8 @@ export function connectorCheck(board: Board, a: ConnectorCheckArgs, load: (path:
   if (!a.other_path) {
     const saved = board.mates ?? []
     if (!saved.length) return { out: { connectors: list.map(c => ({ ref: c.ref, value: c.value, pins: c.pins.length, pitch_mm: c.pitch, rows: c.rows, gender: c.gender })), note: 'other_path (Gegenplatine) angeben, dazu ref (Stecker hier) und other_ref (Stecker dort). Ohne Angabe werden im Projekt gespeicherte Verbindungen geprüft – es gibt keine.' } }
-    return { out: { checks: saved.map(m => { try { return reportOut(checkMate(board, m.ref, load(m.path), m.otherRef, m.mode, m.map, m.name ?? m.path), m) } catch (e) { if (e instanceof FolderError) throw e; /* erst den Nutzer fragen */ return { path: m.path, ref: m.ref, other_ref: m.otherRef, error: (e as Error).message } } }) } }
+    let next = board
+    return { out: { checks: saved.map(m => { try { const rep = checkMate(board, m.ref, load(m.path), m.otherRef, m.mode, m.map, m.name ?? m.path); next = noteTool(next, 'Stecker', m.ref, faults(rep)); return reportOut(rep, m) } catch (e) { if (e instanceof FolderError) throw e; /* erst den Nutzer fragen */ return { path: m.path, ref: m.ref, other_ref: m.otherRef, error: (e as Error).message } } }) }, board: next === board ? undefined : next }
   }
   const other = load(a.other_path)
   const ref = a.ref ?? list[0]?.ref
@@ -146,14 +148,16 @@ export function connectorCheck(board: Board, a: ConnectorCheckArgs, load: (path:
   const mode = a.mode ?? 'straight'
   const name = other.name || a.other_path
   const rep = checkMate(board, ref, other, otherRef, mode, a.map, name)
-  let next: Board | undefined
+  let next: Board | undefined = noteTool(board, 'Stecker', ref, faults(rep)); if (next === board) next = undefined
   if (a.save) {
     const m: MateRef = { path: a.other_path, name, ref, otherRef, mode, ...(mode === 'custom' && a.map ? { map: a.map } : {}) }
-    next = { ...board, mates: [...(board.mates ?? []).filter(x => !(x.path === m.path && x.ref === m.ref)), m] }
+    next = { ...(next ?? board), mates: [...(board.mates ?? []).filter(x => !(x.path === m.path && x.ref === m.ref)), m] }
   }
   if (a.format === 'markdown') return { out: { markdown: mateMarkdown(rep) }, board: next }
-  return { out: { ...reportOut(rep, { path: a.other_path, ref, otherRef, mode }), ...(a.other_ref ? {} : { other_ref_suggested: otherRef }), ...(next ? { saved: 'Verweis im Projekt gespeichert' } : {}) }, board: next }
+  return { out: { ...reportOut(rep, { path: a.other_path, ref, otherRef, mode }), ...(a.other_ref ? {} : { other_ref_suggested: otherRef }), ...(a.save ? { saved: 'Verweis im Projekt gespeichert' } : {}) }, board: next }
 }
+/** fürs Gesamturteil */
+const faults = (rep: ReturnType<typeof checkMate>) => rep.findings.filter(f => f.severity === 'warn' || f.severity === 'error').map(f => ({ text: f.title, level: f.severity as 'warn' | 'error' }))
 function reportOut(rep: ReturnType<typeof checkMate>, m: Pick<MateRef, 'path' | 'ref' | 'otherRef' | 'mode'>) {
   return {
     path: m.path, ref: m.ref, other_ref: m.otherRef, mode: m.mode, mode_text: MATE_MODES[m.mode],

@@ -2,9 +2,12 @@
 // Kupfer, für automatisch und von Hand verlegte Platinen gleich. Die Zielbereiche sind Richtwerte aus der Verteilung
 // menschlicher Platinen (Messung vom 25.12.2026), keine Norm. Netze mit großer Fläche (Masse, Versorgungsebene) zählen nicht
 // als Bahnen: Ihre Stücke sind Anbindungen.
+import { BoardMemo } from '../memo'
 import { isCoaxJack } from '../parts/coax'
 import { viaOn, type Board, type Footprint, type Vec2 } from '../model'
 import { distToSegment, pointInPoly, polyArea, rotate } from '../geom'
+import { foil } from '../current/barrel'
+import { OUTER_CU } from '../edit/layers'
 import { rulesOf } from '../rules'
 import { netLengths } from '../edit/lengths'
 import { untidy } from '../edit/route/neat'
@@ -99,13 +102,13 @@ const byValue = (a: Spot[]) => a.sort((x, y) => y.value - x.value)
 /** Ausdruck „U1.3" */
 const padName = (x: NetPad) => `${x.f.ref || '?'}.${x.p.num}`
 
-const cache = new WeakMap<Board, RouteMetrics>()
+const cache = new BoardMemo<RouteMetrics>()
 /** Kennzahlen der Verlegung. Dasselbe Board-Objekt wird nur einmal gerechnet. Wer Bahnen oder Teile ändert, muss (wie überall) ein neues Board-Objekt übergeben. */
 export function routeMetrics(board: Board): RouteMetrics {
   const old = cache.get(board); if (old) return old
   const { ground, plane, rails, pads, area } = netInfo(board), segs = segsByNet(board), rules = rulesOf(board), name = (n: number) => clean(board.nets[n])
   const viasOf = new Map<number, Board['vias']>(); for (const v of board.vias) { const l = viasOf.get(v.net); if (l) l.push(v); else viasOf.set(v.net, [v]) }
-  const thick = (l: string) => board.copperThickness[l] || 0.035
+  const thick = (l: string) => foil(board, l) || OUTER_CU
   const ohm = (e: Edge) => e.w > 0 ? RHO * e.len / (e.w * thick(e.layer)) : e.w < 0 ? 1 : e.kind === 'via' ? 0.5 : 0
 
   // ---------- je Verbindung ----------

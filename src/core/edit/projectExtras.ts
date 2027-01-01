@@ -51,15 +51,18 @@ const modelRef = (m: unknown): m is ModelRef => isObj(m) && str(m.path) && tripl
 const placed = (m: unknown): m is Model3D => isObj(m) && str(m.key) && str(m.name) && isPt(m.at) && [m.rot, m.rx, m.ry, m.rz, m.dz].every(fin) && (m.side === 'top' || m.side === 'bottom') && opt(m.ref, str) && opt(m.sum, str)
 const SHAPES = ['rect', 'roundrect', 'circle', 'oval', 'custom'], TYPES = ['smd', 'thru', 'np_thru', 'connect']
 const loop = (l: unknown) => Array.isArray(l) && l.every(isPt)
-const goodDrill = (d: unknown) => isObj(d) && fin(d.d) && opt(d.w, fin) && opt(d.off, isPt)
+/** Umriss einer Fläche: weniger als drei Punkte ergeben keinen Körper */
+const area = (l: unknown) => loop(l) && (l as unknown[]).length > 2
+const goodDrill = (d: unknown) => isObj(d) && fin(d.d) && d.d >= 0 && opt(d.w, w => fin(w) && w > 0) && opt(d.off, isPt)
 
 /** Nebenangaben eines Pads; unbekannte Form oder Art, die sich nicht deuten lässt, meldet false (das Pad fällt weg) */
 function cleanPad(p: Pad, lose: (n: number) => void): Pad | null {
   if (!SHAPES.includes(p.shape) || !TYPES.includes(p.type) || !p.layers.every(str)) { lose(1); return null }
-  let q = p
+  // „w: 0" heißt: kein Langloch
+  let q = isObj(p.drill) && (p.drill as { w?: unknown }).w === 0 ? { ...p, drill: (({ w: _, ...d }) => d)(p.drill!) } : p
   const drop = (k: keyof Pad) => { lose(1); const { [k]: _, ...rest } = q; q = rest as Pad }
-  if (!opt(p.drill, goodDrill)) drop('drill')
-  if (!opt(p.poly, loop)) drop('poly')
+  if (!opt(q.drill, goodDrill)) drop('drill')
+  if (!opt(p.poly, area)) drop('poly')
   for (const k of ['pasteMargin', 'pasteRatio', 'maskGrow', 'clearance'] as const) if (!opt(p[k], fin)) drop(k)
   if (!opt(p.join, j => isObj(j) && opt(j.gap, fin) && opt(j.width, fin) && opt(j.how, str))) drop('join')
   return fin(q.rratio) ? q : { ...q, rratio: 0.25 }
@@ -70,11 +73,13 @@ function cleanText(t: TextItem, lose: (n: number) => void): TextItem {
   const q = bad ? rest : t
   return str(q.layer) && fin(q.rot) && fin(q.thickness) ? q : { ...q, layer: str(q.layer) ? q.layer : 'F.SilkS', rot: fin(q.rot) ? q.rot : 0, thickness: fin(q.thickness) ? q.thickness : 0.15 }
 }
+/** Zahlen und Ja/Nein in Zusatzangaben sind lesbar, sie stehen nur nicht als Text da */
+const plain = (o: unknown): unknown => isObj(o) && Object.values(o).some(v => fin(v) || typeof v === 'boolean') ? Object.fromEntries(Object.entries(o).map(([k, v]) => [k, fin(v) || typeof v === 'boolean' ? String(v) : v])) : o
 function cleanPart(f: Footprint, lose: (n: number) => void): Footprint {
-  const g: Footprint = { ...f, pads: f.pads.map(p => cleanPad(p, lose)).filter((p): p is Pad => !!p), texts: f.texts.map(t => cleanText(t, lose)), models: f.models.filter(m => modelRef(m) || (lose(1), false)), props: entries(f.props, str, lose) ?? {} }
+  const g: Footprint = { ...f, pads: f.pads.map(p => cleanPad(p, lose)).filter((p): p is Pad => !!p), texts: f.texts.map(t => cleanText(t, lose)), models: f.models.filter(m => modelRef(m) || (lose(1), false)), props: entries(plain(f.props), str, lose) ?? {} }
   const check = (k: keyof Footprint, good: (v: unknown) => boolean) => { if (!opt(g[k], good)) { lose(1); delete g[k] } }
   check('descr', str); check('height', fin); check('found', m => modelRef(m) && ((m as { src?: unknown }).src === 'kicad' || (m as { src?: unknown }).src === 'easyeda'))
-  check('solids', l => Array.isArray(l) && l.every(s => isObj(s) && loop(s.pts) && fin(s.z0) && fin(s.z1) && opt(s.color, str) && opt(s.opacity, fin)))
+  if (Array.isArray(g.solids)) { const l = (g.solids as unknown[]).filter(s => isObj(s) && area(s.pts) && fin(s.z0) && fin(s.z1) && opt(s.color, str) && opt(s.opacity, fin)); if (l.length < g.solids.length) { lose(g.solids.length - l.length); if (l.length) g.solids = l as Footprint['solids']; else delete g.solids } } else check('solids', () => false)
   check('body', b => isObj(b) && str(b.sig) && [b.minX, b.minY, b.maxX, b.maxY, b.z0, b.z1].every(fin))
   check('model3d', m => isObj(m) && str(m.id) && str(m.title) && ([m.size, m.rotate, m.offset] as unknown[]).every(v => Array.isArray(v) && v.length === 3 && v.every(fin)))
   check('role', r => r === 'test' || r === 'fiducial')
@@ -116,7 +121,7 @@ export function cleanExtras(b: Board): number {
   set('release', v => cleanRelease(v) ?? (lose(1), undefined))
   set('signoff', v => cleanSignoff(v) ?? (lose(1), undefined))
   set('models3d', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(placed); lose(v.length - l.length); return l.length < v.length ? l : v })
-  set('freeBodies', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(x => isObj(x) && loop(x.outline) && fin(x.z0) && fin(x.z1) && str(x.color) && (x.side === 'top' || x.side === 'bottom')); lose(v.length - l.length); return l.length < v.length ? l : v })
+  set('freeBodies', v => { if (!Array.isArray(v)) { lose(1); return undefined } const l = v.filter(x => isObj(x) && area(x.outline) && fin(x.z0) && fin(x.z1) && x.z1 > x.z0 && str(x.color) && (x.side === 'top' || x.side === 'bottom')); lose(v.length - l.length); return l.length < v.length ? l : v })
   set('stepData', v => entries(v, (x): x is Uint8Array => x instanceof Uint8Array, lose))
   b.texts = b.texts.map(t => cleanText(t, lose))
   b.footprints = b.footprints.map(f => cleanPart(f, lose))

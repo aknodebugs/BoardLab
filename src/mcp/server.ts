@@ -36,7 +36,7 @@ import { HOLD_MS, Zurufe } from './zuruf'
 import { saveProject } from '../core/edit/project'
 import type { Board } from '../core/model'
 import { liveFile, LiveSender, type LiveFrame, type LiveRound } from '../net/liveView'
-import { VIA } from '../net/kiProgramme'
+import { VIA, VIA_HTTP } from '../net/kiProgramme'
 import { formAsk, FormIds } from './askForm'
 import { Away, Mitarbeit, type DeskCall, type Joined } from './mitarbeit'
 import { Opener } from './oeffnen'
@@ -44,20 +44,22 @@ import { NotTaken } from '../assistant/together'
 import { DeskError } from '../net/liveView'
 
 type Msg = { id?: string | number; method?: string; params?: { name?: string; clientInfo?: { name?: string }; _meta?: { progressToken?: string | number } }; result?: unknown; error?: unknown }
-type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame; /** Zwischenstand der laufenden Rechnung im gemeinsamen Fenster */ base?: number } | { t: 'calm' } | { t: 'saved'; round?: LiveRound; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
+type FromWorker = { t: 'ready' } | { t: 'msg'; m: Msg } | { t: 'step'; text: string } | { t: 'board'; f: LiveFrame; /** Zwischenstand der laufenden Rechnung im gemeinsamen Fenster */ base?: number } | { t: 'calm' } | /** Aufruf n ändert ab jetzt etwas in EasyEDA */ { t: 'easy'; n: number } | { t: 'saved'; round?: LiveRound; file: string } | { t: 'stage'; n: number } | /** Frage an das Fenster (mitarbeit.ts) */ { t: 'desk'; q: number; op: Parameters<DeskCall>[0]; a: object; ms: number }
 /** call = Werkzeugaufruf mit laufender Nummer: Über sie bricht der Haupt-Thread genau diesen ab */
-type ToWorker = Msg | { t: 'show' } | { t: 'call'; n: number; m: Msg } | { t: 'desk'; q: number; value?: unknown; error?: { kind: Away['kind']; message: string } }
+type ToWorker = Msg | { t: 'show' } | /** Der Server geht zu Ende */ { t: 'leave' } | { t: 'call'; n: number; m: Msg } | { t: 'desk'; q: number; value?: unknown; error?: { kind: Away['kind']; message: string } }
 interface Job { roots: string[]; shared: Int32Array; id: string; profil: Profil }
 
 /** So lange darf ein Aufruf insgesamt rechnen (ms). Claude-Programme brechen ab etwa 60 s ab, ein Rest bleibt für den letzten Schritt. */
 const CALL_MS = 45_000
 /** Antwortet eine abgebrochene Rechnung nicht in dieser Zeit (ms), wird der Arbeits-Thread beendet und aus der Sicherung neu gestartet */
 const GRACE_MS = 500
+/** Fehlen in EasyEDA beim Ende noch Leiterbahnen, darf der Server so lange bleiben (ms), um fertig zu verlegen oder die Sicherung zurückzuspielen */
+const HEAL_MS = 120_000
 /** So lange darf BoardLab zum Aufgehen brauchen (ms) */
 const OPEN_MS = Math.max(300, Number(process.env.BOARDLAB_OEFFNEN_MS) || 20_000)
 // Gemeinsamer Speicher beider Threads – so kommt etwas auch mitten in einer Rechnung an:
-// [0] ein Fenster sieht zu · [1] Nummer des laufenden Aufrufs · ab [2] die Nummern der zuletzt abgebrochenen
-const WATCHED = 0, RUNS = 1, STOPS = 2, STOP_SLOTS = 62
+// [0] ein Fenster sieht zu · [1] Nummer des laufenden Aufrufs · [2] mitten in einer Änderung in EasyEDA · [3] dort fehlt noch etwas · ab [4] die Nummern der zuletzt abgebrochenen
+const WATCHED = 0, RUNS = 1, STEP = 2, UNDONE = 3, STOPS = 4, STOP_SLOTS = 62
 const newShared = () => new Int32Array(new SharedArrayBuffer(4 * (STOPS + STOP_SLOTS)))
 const stopped = (a: Int32Array, n: number) => { if (n) for (let i = 0; i < STOP_SLOTS; i++) if (Atomics.load(a, STOPS + i) === n) return true; return false }
 
@@ -98,6 +100,17 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
   }
   const kept = new Sitzung(session, id, appVersion())
   session.earlier = kept
+  /** Der laufende Aufruf hat in EasyEDA etwas geändert: Er läuft zu Ende, und was er meldet, gilt */
+  let firm = false
+  /** abgebrochene Aufrufe, deren Antwort niemand liest */
+  const deaf = new Set<string | number>()
+  session.hold = (step, open) => {
+    // Erst melden, dann nachsehen: Der Haupt-Thread beendet nur, wenn er nichts gemeldet findet und der Abbruch schon eine Weile dasteht
+    Atomics.store(shared, STEP, step ? 1 : 0); const n = Atomics.load(shared, RUNS)
+    if (step && !firm && stopped(shared, n)) { Atomics.store(shared, STEP, 0); throw new Cancelled() }
+    Atomics.store(shared, UNDONE, open ? 1 : 0)
+    if (step && n && !firm) { firm = true; session.cancelled = () => false; post({ t: 'easy', n }) }
+  }
   // Fragen an das Fenster stellt der Haupt-Thread, er hält die Leitung
   let q = 0
   const asked = new Map<number, { res: (v: unknown) => void; rej: (e: Error) => void }>()
@@ -106,15 +119,16 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
   session.onBoard = b => show(b, false)
   /** Nummer zu jedem Aufruf, der noch nicht fertig ist */
   const calls = new Map<string | number, number>()
+  session.form = formAsk(server)
   registerTools(server, session, {
-    form: formAsk(server), formDone: () => kept.save('ask_user'),
+    form: session.form, formDone: () => kept.save('ask_user'),
     only: onlyOf(profil), jobs: () => answerLimit(server.server.getClientVersion()?.name ?? '', profil === 'pruefen') > 0,
-    feedback: true, news: () => [...kept.takeNews(), ...team.takeNews()], window: team,
+    feedback: true, news: rid => rid !== undefined && deaf.delete(rid) ? [] : [...kept.takeNews(), ...team.takeNews(), ...(session.easyNews?.() ?? [])], window: team,
     guard: async <T>(name: string, rid: string | number | undefined, run: () => T, changes: boolean, args?: unknown): Promise<Awaited<T>> => {
       const n = (rid !== undefined && calls.get(rid)) || 0
       let before = session.mark()
       Atomics.store(shared, RUNS, n)
-      session.cancelled = () => stopped(shared, n); session.deadline = Date.now() + CALL_MS
+      firm = false; session.unheard = session.cancelled = () => stopped(shared, n); session.deadline = Date.now() + CALL_MS
       try {
         if (stopped(shared, n)) throw new Cancelled()
         // Im Fenster mitarbeiten: Was der Nutzer dort inzwischen geändert hat, gilt; warten auf ihn soll die Rechenzeit nicht aufbrauchen
@@ -124,14 +138,16 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
         const go = async () => { inRun = true; try { return await run() } finally { inRun = false } }
         try { out = await go() } catch (e) { if (!(e instanceof NoProject) || !await team.needed(name)) throw e; ready(); out = await go() }
         // fertig geworden, aber nicht mehr gewollt: Der Stand bleibt, wie er war (Geschriebenes auf der Platte bleibt)
-        if (stopped(shared, n) && session.board !== before.board) throw new Cancelled()
+        if (!firm && stopped(shared, n) && session.board !== before.board) throw new Cancelled()
         return await team.after(name, changes, before, out)
       } catch (e) {
         // ganz oder gar nicht: Nach Abbruch oder Fehler steht die Platine wie vor dem Aufruf
         if (!(e instanceof NotTaken) && session.board !== before.board) session.reset(before)
         throw e
       } finally {
-        session.cancelled = undefined; session.deadline = 0
+        // Diese Antwort liest niemand mehr: Was zu melden ist, geht mit der nächsten
+        if (rid !== undefined && stopped(shared, n)) deaf.add(rid)
+        session.unheard = session.cancelled = undefined; session.deadline = 0
         await team.settle()
         if (team.on) post({ t: 'calm' })
         // vor der Antwort: Was Claude als erledigt gemeldet bekommt, übersteht jeden Absturz
@@ -152,6 +168,7 @@ async function serve({ roots, shared, id, profil }: Job, post: (m: FromWorker) =
     if ('t' in m && m.t === 'desk') { const w = asked.get(m.q); asked.delete(m.q); if (m.error) w?.rej(new Away(m.error.kind, m.error.message)); else w?.res(m.value); return }
     if (!('t' in m)) transport.onmessage?.(m as JSONRPCMessage)
     else if (m.t === 'call') { calls.set(m.m.id!, m.n); transport.onmessage?.(m.m as JSONRPCMessage) }
+    else if (m.t === 'leave') session.easyEnd?.()
     else { shown = null; show(session.board, true); stage(); post({ t: 'saved', file: session.board && session.savedBoard === session.board ? session.file : '', ...(session.easyRound ? { round: session.easyRound } : {}) }) }
   }
 }
@@ -160,7 +177,7 @@ function main() {
   const roots = rootsFrom(process.argv.slice(2)), id = sessionId(), { profil, unknown } = profilFrom(process.argv.slice(2))
   if (unknown) console.error(`[BoardLab] Das Profil „${unknown}" gibt es nicht, es gelten alle Werkzeuge. Möglich: pruefen, voll.`)
   /** by: abgebrochen von Claude (keine Antwort mehr) oder vom Nutzer im Fenster; held: wartet auf „Fortsetzen" */
-  interface Call { name: string; token?: string | number; t0: number; beats: number; n: number; m: Msg; by?: 'claude' | 'nutzer'; /** das Ergebnis steht schon im Fenster: nicht mehr abzubrechen */ landed?: boolean; held?: NodeJS.Timeout; /** Zeitgrenze, nach der er als Auftrag weiterläuft */ late?: NodeJS.Timeout }
+  interface Call { name: string; token?: string | number; t0: number; beats: number; n: number; m: Msg; by?: 'claude' | 'nutzer'; /** das Ergebnis steht schon im Fenster: nicht mehr abzubrechen */ landed?: boolean; /** ändert gerade etwas in EasyEDA */ easy?: boolean; held?: NodeJS.Timeout; /** Zeitgrenze, nach der er als Auftrag weiterläuft */ late?: NodeJS.Timeout }
   /** laufende und wartende Werkzeugaufrufe in der Reihenfolge, in der sie ausgeführt werden */
   const open = new Map<string | number, Call>()
   const out = (m: object) => wire(JSON.stringify({ jsonrpc: '2.0', ...m }))
@@ -241,6 +258,7 @@ function main() {
     if (m.t === 'step') { step = m.text; live.tell({ step }); return }
     if (m.t === 'board') { live.board({ ...m.f, doc: runs * 1e6 + m.f.doc }, m.base); return }
     if (m.t === 'calm') { live.calm(); return }
+    if (m.t === 'easy') { for (const c of open.values()) if (c.n === m.n) c.landed = c.easy = true; return }
     if (m.t === 'stage') { live.tell({ stage: m.n }); return }
     if (m.t === 'desk') { askWindow(m); return }
     if (m.t === 'saved') { live.tell({ saved: m.file, round: m.round }); return }
@@ -263,15 +281,15 @@ function main() {
     if (c.name === 'ask_user') { open.delete(rid); send({ jsonrpc: '2.0', method: 'notifications/cancelled', params: { requestId: rid } } as Msg); if (by === 'nutzer') fail(rid, 'ask_user: Der Nutzer hat im BoardLab-Fenster angehalten, das Formular ist zurückgezogen und nicht beantwortet. Mit get_user_feedback (wait_s 40) warten oder ihn im Gespräch fragen.'); done(); return }
     c.by = by
     // Das Programm hat schon eine Auftragsnummer: Unter ihr muss der Abbruch stehen, sonst hieße es dort für immer „rechnet"
-    const job = by === 'claude' ? jobOf.get(rid) : undefined; if (job) { jobOf.delete(rid); jobs.done(job, { isError: true, content: [{ type: 'text', text: `${c.name} (Auftrag ${job}) wurde abgebrochen, es gibt kein Ergebnis.${c.landed ? ' Die Änderung stand da schon im Fenster: mit project_summary nachsehen.' : ''}` }] }) }
+    const job = by === 'claude' ? jobOf.get(rid) : undefined; if (job) { jobOf.delete(rid); jobs.done(job, { isError: true, content: [{ type: 'text', text: `${c.name} (Auftrag ${job}) wurde abgebrochen, es gibt kein Ergebnis.${c.easy ? ' Was in EasyEDA schon angefangen war, bringt BoardLab zu Ende: easyeda_project mit action "status" nennt den Stand.' : c.landed ? ' Die Änderung stand da schon im Fenster: mit project_summary nachsehen.' : ''}` }] }) }
     Atomics.store(shared, STOPS + c.n % STOP_SLOTS, c.n)
     live.tell({ running: busy(), step: '' })
     // Wartet er nur auf das Fenster (Zustimmung, Stand), endet das gleich
     if (Atomics.load(shared, RUNS) === c.n) for (const w of [...waiting]) w()
     const run = runs, t0 = Date.now(), timer = setInterval(() => {
       if (run !== runs || !open.has(rid)) { clearInterval(timer); return }
-      // Wartet er noch hinter einem anderen Aufruf, beginnt er gar nicht erst
-      if (!landing && Atomics.load(shared, RUNS) === c.n && Date.now() - t0 >= GRACE_MS) { clearInterval(timer); kill() }
+      // Wartet er noch hinter einem anderen Aufruf, beginnt er gar nicht erst. Mitten in einer Änderung in EasyEDA nie: Dort bliebe sonst eine halbe Platine zurück
+      if (!landing && !Atomics.load(shared, STEP) && Atomics.load(shared, RUNS) === c.n && Date.now() - t0 >= GRACE_MS) { clearInterval(timer); kill() }
     }, 50)
   }
   const forward = (c: Call) => { c.held = undefined; c.t0 = Date.now(); send({ t: 'call', n: c.n, m: c.m }) }
@@ -318,12 +336,12 @@ function main() {
       for (const x of forms.drop()) wire(JSON.stringify(x))
       if (!ready && !planned) { here(why || 'Ende mit Code ' + code); return }
       // Nur der laufende Aufruf ist betroffen; die dahinter hatten noch nicht begonnen und kommen noch einmal
-      const at = Atomics.exchange(shared, RUNS, 0), again: Call[] = []
+      const at = Atomics.exchange(shared, RUNS, 0), again: Call[] = []; Atomics.store(shared, STEP, 0); Atomics.store(shared, UNDONE, 0)
       for (const [rid, c] of [...open]) {
         if (c.held) continue
         if (c.by || c.n === at) open.delete(rid)
         if (c.by === 'nutzer') fail(rid, stoppedText(c.name))
-        else if (!c.by && c.n === at) fail(rid, `${c.name} ist abgebrochen (${why || 'Code ' + code}). Der Rechenteil wurde neu gestartet, die Platine steht wie vor diesem Aufruf. Denselben Aufruf nicht unverändert wiederholen, sondern kleiner fassen (z. B. weniger Netze oder Durchläufe).`)
+        else if (!c.by && c.n === at) fail(rid, `${c.name} ist abgebrochen (${why || 'Code ' + code}). Der Rechenteil wurde neu gestartet, ${c.easy ? 'die Änderung in EasyEDA ist womöglich nur halb geschehen: easyeda_project mit action "status" nennt den Stand und den Weg zurück.' : 'die Platine steht wie vor diesem Aufruf.'} Denselben Aufruf nicht unverändert wiederholen, sondern kleiner fassen (z. B. weniger Netze oder Durchläufe).`)
         else if (!c.by) again.push(c)
       }
       done()
@@ -402,13 +420,18 @@ function main() {
   })
   // Claude beendet die Verbindung: laufende Aufrufe (Speichern) noch höchstens 5 s zu Ende führen, dann schließen
   let leaving = false
+  const undone = () => Atomics.load(shared, STEP) || Atomics.load(shared, UNDONE), stays = () => { if (live.via === VIA_HTTP) out({ method: 'notifications/boardlab/bleibt' }) }
   const quit = () => {
     if (leaving) return
     leaving = true
     // Nur ein ordentliches Ende räumt auf und verabschiedet sich; wird der Server beendet, bleibt die Sitzung zum Fortsetzen liegen
-    void live.close().finally(() => { closeSession(id); process.exit(0) })
+    const bye = () => void live.close().finally(() => { closeSession(id); process.exit(0) })
+    if (!undone()) return bye()
+    stays()
+    for (const c of open.values()) Atomics.store(shared, STOPS + c.n % STOP_SLOTS, c.n)
+    send({ t: 'leave' }); const t0 = Date.now(), t = setInterval(() => { if (undone() && Date.now() - t0 < HEAL_MS) return; clearInterval(t); bye() }, 100)
   }
-  const stop = () => { if (ended) return; ended = true; for (const [rid, c] of [...open]) if (c.held) { clearTimeout(c.held); open.delete(rid) } if (!open.size) quit(); else setTimeout(quit, 5000) }
+  const stop = () => { if (ended) return; ended = true; if (undone()) stays(); for (const [rid, c] of [...open]) if (c.held) { clearTimeout(c.held); open.delete(rid) } if (!open.size) quit(); else setTimeout(quit, 5000) }
   process.stdin.on('end', stop); process.stdin.on('close', stop); process.stdout.on('error', stop)
   process.on('uncaughtException', e => console.error('[BoardLab]', e)); process.on('unhandledRejection', e => console.error('[BoardLab]', e))
   console.error(`[BoardLab] MCP-Server ${appVersion()} bereit, Ordner: ${roots.join('; ')}`)

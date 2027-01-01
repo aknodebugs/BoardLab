@@ -166,6 +166,18 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     const g = geo(c.root)[c.parts[0].d], m = g.mouth ?? 'bottom', b = shiftBox(g.u, c.parts[0].x, c.parts[0].y)
     return [m === 'bottom' ? [b[0], b[1] - LABEL_STRIP, b[2], b[1]] : m === 'top' ? [b[0], b[3], b[2], b[3] + LABEL_STRIP] : m === 'left' ? [b[2], b[1], b[2] + 3 * LABEL_STRIP, b[3]] : [b[0] - 3 * LABEL_STRIP, b[1], b[0], b[3]]]
   }
+  // Antenne: normalerweise oben. Stehen dort die Löcher so eng, dass eines im Antennenfeld läge, gilt eine andere Kante, an der es frei bleibt
+  const antennaSides = (fi: number): Side[] => {
+    if (fit || o.holesFree || o.holePitch || !plain) return ['top']   // Löcher weichen selbst aus, oder der Rahmen gibt die Lage vor
+    const taken = [...roles.parts.values()].filter(p => p.kind === 'hole').flatMap(p => { const h = board.footprints[p.fi]; return partBoxes(h).rects }), in0: Box = [bb.minX, bb.minY, bb.maxX, bb.maxY]
+    const free = (['top', 'left', 'right', 'bottom'] as Side[]).filter(side => {
+      const g = geo(fi).find(q => q.mouth === side); if (!g) return false
+      const vert = side === 'left' || side === 'right', x0 = side === 'right' ? in0[2] - g.u[2] : in0[0] - g.u[0], y0 = side === 'bottom' ? in0[3] - g.u[3] : in0[1] - g.u[1], room = vert ? in0[3] - in0[1] - (g.u[3] - g.u[1]) : in0[2] - in0[0] - (g.u[2] - g.u[0])
+      for (let d = 0; d <= room; d += 0.25) if (![...g.rects, ...g.wings].some(r => { const q = shiftBox(r, x0 + (vert ? 0 : d), y0 + (vert ? d : 0)); return taken.some(t => Math.min(q[2], t[2]) - Math.max(q[0], t[0]) > -0.1 && Math.min(q[3], t[3]) - Math.max(q[1], t[1]) > -0.1) })) return true
+      return false
+    })
+    return !free.length || free.includes('top') ? ['top'] : free
+  }
   const pinName = (fi: number, re: RegExp) => board.footprints[fi].pads.some(p => re.test(p.pin ?? ''))
   for (const c of cells) {
     const p = roles.parts.get(c.root)!, f = board.footprints[c.root], id = p.group
@@ -177,7 +189,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
     if ((p.kind === 'button' && f.pads.length <= 6 && !/Rotary/i.test(f.lib + f.props.FootprintId)) || p.kind === 'led') { if (!inner) { rowCells.push(c); continue } }
     const want = o.edges?.[f.ref], extra: Partial<Unit> = {}
     if (o.arms?.includes(c.root)) { extra.arm = true; if (!plain) { items.push({ unit: makeUnit(id, c.parts, extra), parts: c.parts, refs: c.parts.map(q => board.footprints[q.fi].ref) }); continue } }
-    if (p.kind === 'rf') Object.assign(extra, { edge: { front: 'top', sides: ['top'], inset: 0 }, radio: true })
+    if (p.kind === 'rf') Object.assign(extra, { edge: { front: 'top', sides: antennaSides(c.root), inset: 0 }, radio: true })
     else if (p.kind === 'conn') {
       const m = geo(c.root)[c.parts[0].d].mouth
       const u = geo(c.root)[0].u, long = Math.max(u[2] - u[0], u[3] - u[1])
@@ -217,7 +229,7 @@ export function layoutVariants(board: Board, o: LayoutOptions = {}): LayoutResul
   const holes = [...roles.parts.values()].filter(p => p.kind === 'hole').map(p => p.fi)
   const frame = fit && o.holePitch && holes.length === 4 ? o.holePitch / 2 : 0
   if (frame) { const parts = holes.map((fi, k): Placed => ({ fi, d: 0, x: k % 2 ? frame : -frame, y: k >= 2 ? frame : -frame })); items.push({ unit: makeUnit('Lochbild', parts, {}), parts, refs: parts.map(p => board.footprints[p.fi].ref) }) }
-  else for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: !!o.holePitch || (!fit && !o.holesFree) }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
+  else for (const fi of holes) { const f = board.footprints[fi]; items.push({ unit: makeUnit(f.ref, [{ fi, d: 0, x: 0, y: 0 }], { fixed: { x: f.at.x, y: f.at.y, k: 0 }, hole: !!o.holePitch }), parts: [{ fi, d: 0, x: 0, y: 0 }], refs: [f.ref], hole: true }) }
   // Bereiche, in denen keine Bauteile liegen dürfen (ohne die, die zu einem Bauteil gehören)
   if (!fit) for (const k of board.pourCutouts ?? []) {
     if (k.part || !isBanned(k, 'part')) continue

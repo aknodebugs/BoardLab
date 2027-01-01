@@ -40,7 +40,11 @@ export function ownNetworks(nics: ReturnType<typeof networkInterfaces> = network
     const v = a.family === 'IPv6' ? 'ipv6' : 'ipv4', given = Number(a.cidr?.split('/')[1]) || (v === 'ipv6' ? 128 : 32)
     // Ein IPv6-Anschluss bekommt meist einen /56-Bereich und verteilt ihn auf mehrere /64-Netze (Heimnetz, Gastnetz)
     const bits = v === 'ipv4' ? Math.max(given, 16) : given > 64 ? 64 : given < 48 ? 48 : Math.max(given - 8, 48)
-    try { (v === 'ipv6' ? own6 : own4).addSubnet(a.address.split('%')[0], bits, v) } catch { /* unbekannte Schreibweise */ }
+    try {
+      (v === 'ipv6' ? own6 : own4).addSubnet(a.address.split('%')[0], bits, v)
+      // Über die Übersetzung nach IPv4 ist derselbe Rechner noch einmal erreichbar
+      if (v === 'ipv4') own6.addSubnet(`64:ff9b::${a.address}`, 96 + bits, 'ipv6')
+    } catch { /* unbekannte Schreibweise */ }
   }
   return ip => { const a = ip.split('%')[0], v = isIP(a); return v === 6 ? own6.check(a, 'ipv6') : v === 4 && own4.check(a, 'ipv4') }
 }
@@ -120,6 +124,8 @@ export async function loadPublic(address: string, o: LoadOptions): Promise<Uint8
   }
 }
 
+/** So viele Bytes bekommt maxFor mindestens zu sehen, wenn die Datei so lang ist */
+const FIRST = 64
 const tooBig = (host: string, max: number) => refuse(`Die Datei von ${host} ist zu groß (Grenze: ${Math.round(max / 1e6)} MB)`, 413)
 /** Antwort bis max Byte einlesen (gezählt wird nach dem Entpacken). */
 async function collect(r: IncomingMessage, max: number, host: string, maxFor?: (first: Uint8Array) => number): Promise<Uint8Array> {
@@ -130,7 +136,10 @@ async function collect(r: IncomingMessage, max: number, host: string, maxFor?: (
   const src: Readable = unzip ? pipeline(r, unzip, () => undefined) : r
   const parts: Buffer[] = []
   let size = 0
-  for await (const c of src as AsyncIterable<Buffer>) { if (!size && maxFor) max = Math.min(max, maxFor(c)); if ((size += c.length) > max) { r.destroy(); throw tooBig(host, max) } parts.push(c) }
+  // Die Art der Datei steht in den ersten Bytes. Kommen sie in Bröckchen, erst sammeln: „%P“ allein sähe nicht nach einem PDF aus
+  const judge = () => { if (maxFor) { max = Math.min(max, maxFor(Buffer.concat(parts))); maxFor = undefined } if (size > max) { r.destroy(); throw tooBig(host, max) } }
+  for await (const c of src as AsyncIterable<Buffer>) { parts.push(c); size += c.length; if (!maxFor || size >= FIRST) judge() }
+  if (parts.length) judge()
   return Buffer.concat(parts)
 }
 

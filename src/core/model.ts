@@ -264,6 +264,8 @@ export interface Board {
   waivers?: import('./review/waivers').Waiver[]
   /** Urteile des geführten Prüfdurchgangs (KI oder Mensch), getrennt von den eigenen Befunden (review/guided.ts) */
   judged?: import('./review/guided').Judged[]
+  /** Engste Stellen und zu heiße Teile aus „Strom & Wärme“, für das Gesamturteil (current/measured.ts) */
+  measured?: import('./current/measured').Measured
   /** Freigaben der Arbeitsschritte durch den Nutzer: Zeitpunkt und Prüfsummen des freigegebenen Stands (review/approvals.ts) */
   approvals?: import('./review/approvals').Approvals
   /** Datenblätter je Bauteiltyp (Schlüssel: Teilenummer in Großbuchstaben und Ziffern): automatisch gelesener Auszug mit Seiten und Zitaten, nicht das PDF */

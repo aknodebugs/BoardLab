@@ -210,12 +210,12 @@ export const FEHLER: Fehler[] = [
   { auf: 'pixel', was: 'Datenleitung kreuzt einen Schlitz in der Massefläche', soll: ['emv:info:schlitz'], tu: b => { b.pourCutouts = [{ layer: 'B.Cu', poly: box(44.2, 13, 44.8, 39.2) }, { layer: 'F.Cu', poly: box(41.3, 24, 47.5, 32.6) }]; return neuFuellen(b) } },
   { auf: 'usbc', was: 'keine Massefläche unter und neben dem Datenpaar', soll: ['emv:warn:ohne-bezug', 'emv:info:verlaesst-bezug'], tu: b => { b.pourCutouts = ['F.Cu', 'B.Cu'].map(layer => ({ layer, poly: box(16.2, 13.2, 36, 21) })); return neuFuellen(b) } },
   { auf: 'plan', was: 'Fläche nicht gefüllt', soll: ['emv:info:ungefuellt', 'bestellung:stop:gesperrt'], neben: ['drc:error:open'], tu: b => { b.zones.forEach(z => { z.filled = false }) } },
-  { auf: 'buck', was: 'Eingangskondensator am Regler fehlt, nur der ferne Elko bleibt', soll: ['emv:warn:hotloop'], neben: ['platine:warn:modul-kondensator', '-emv:info:hotloop', '-entwurf:warn:mlcc-dc-bias'], tu: b => ohne(b, 'C2') },
+  { auf: 'buck', was: 'Eingangskondensator am Regler fehlt, nur der ferne Elko bleibt', soll: ['emv:warn:hotloop'], neben: ['platine:warn:modul-kondensator', '-emv:info:hotloop', '-entwurf:info:mlcc-dc-bias'], tu: b => ohne(b, 'C2') },
   { auf: 'netz', was: 'Kleinspannungsbahn 3 mm neben der Netzspannung', soll: ['emv:warn:netz-abstand', 'drc:warn:mains'], neben: ['platine:info:lose-enden', 'emv:warn:ohne-bezug', 'emv:info:verlaesst-bezug'], tu: b => { linie(b, 'F.Cu', 0.4, '+5V', 50, 38.25, 36, 38.25, 34.4, 38.25); return neuFuellen(b) } },
 
   // ---------- Strom und Wärme ----------
   { auf: 'motor', was: 'Motorleitung auf 5 mm Länge nur 0,4 mm breit', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['-strom:info:tight'], tu: b => { bahn(b, 'OUT1', 33, 18.635).w = 0.4; return neuFuellen(b) } },
-  { auf: 'buck', was: '5 A statt 2 A am Eingang', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['entwurf:info:review-offen'], tu: b => strom(b, ['+12V', 'SW'], 5) },
+  { auf: 'buck', was: '5 A statt 2 A am Eingang', soll: ['strom:warn:weak', 'platine:warn:bahn-schmal'], neben: ['entwurf:info:review-offen', 'strom:info:tight' /* +12V: kurzer Hals am Anschluss, gerechnet unter 10 K */], tu: b => strom(b, ['+12V', 'SW'], 5) },
   { auf: 'pixel', was: '4 A über ein einzelnes Via', soll: ['platine:warn:zu-wenig-vias'], neben: ['platine:warn:versorgung-duenn', 'strom:warn:weak', 'platine:warn:bahn-schmal'], tu: b => { strom(b, ['+5V'], 4); return tauchen(b, '+5V', 58, 20) } },
   { auf: 'plan', was: 'Versorgungsbahn 0,15 mm schmal', soll: ['platine:warn:engstelle'], tu: b => { bahn(b, '+12V', 18, 6.5).w = 0.15; return neuFuellen(b) } },
   { auf: 'funk', was: 'Funkmodul an 0,2-mm-Bahn', soll: ['platine:warn:engstelle'], tu: b => { bahn(b, '+3V3', 10, 6).w = 0.2; return neuFuellen(b) } },

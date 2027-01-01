@@ -3,7 +3,7 @@
 // bekommen sie in der 3D-Ansicht eine Ersatzdarstellung, und die Prüfung sagt, dass sie in der Stückliste fehlen. Erkannt wird nur,
 // was der Druck doppelt belegt: Bezeichner und Kern- oder Bauform in einem dazu passenden Umriss, bei Schienen „Cu 12 x 3" und
 // Schraubanschlüsse desselben Netzes darunter. Logos, Rahmen und bloße Beschriftung ergeben nie ein Teil.
-import type { Board, Side, Vec2 } from './model'
+import type { Board, Footprint, Side, Vec2 } from './model'
 import { polyArea } from './geom'
 import { classify } from './packages'
 
@@ -16,7 +16,7 @@ export interface DrawnPart {
   l: number; w: number; h: number; z0: number
   /** Ringkern: Kern-Außendurchmesser und Windungen */
   core?: number; turns?: number
-  /** Schiene ohne eigene Maße in der Schrift: gemeldet, aber nicht gezeigt */
+  /** Schiene ohne Querschnitt oder Ringkern mit unglaubwürdigem Stapel („10x"): gemeldet, aber nicht gezeigt */
   unsized?: true
 }
 
@@ -50,19 +50,20 @@ export function printedOnly(board: Board): DrawnPart[] {
     const base = { ref, text, side, at, l, w, z0: 0 }, t = RING.exec(all), turned = TURNS.exec(all)?.[1]
     if (round && ref.startsWith('L') && (t || POWDER.test(all) && turned)) {
       // „T200" nennt den Außendurchmesser in Hundertstel Zoll, „2x" gestapelte Kerne; ohne Angabe bleibt am Umriss Platz für den Draht
-      const named = t ? num(t[1]) * 0.254 : 0, core = named || 2 * r * 0.92, stack = Math.min(4, num(/(\d)\s*[x×]\s*T?\d{2,}/i.exec(all)?.[1] ?? '1'))
+      const named = t ? num(t[1]) * 0.254 : 0, core = named || 2 * r * 0.92, stack = num(/(?:^|\D)(\d{1,3})\s*[x×]\s*(?:F?T\d{2,3}-|(?:55|58|77|78|79)\d{3})/i.exec(all)?.[1] ?? '1'), odd = stack < 1 || stack > 6
       // Umriss und genannter Kern müssen zusammenpassen
       if (named && !(named > 1.2 * r && named <= 2 * r + 0.5)) continue
       const wire = Math.max(0.6, Math.min(3.2, r - core / 2))
-      out.push({ ...base, what: 'ring', core, h: Math.round((core * (named ? 0.275 : 0.36) * stack + 2 * wire) * 10) / 10, ...(turned ? { turns: num(turned) } : {}) })
+      out.push({ ...base, what: 'ring', core, h: Math.round((core * (named ? 0.275 : 0.36) * (odd ? 1 : stack) + 2 * wire) * 10) / 10, ...(odd ? { unsized: true as const } : {}), ...(turned ? { turns: num(turned) } : {}) })
     } else if (!round && pts.length === 4 && ref.startsWith('T') && Math.abs(polyArea(pts)) > 0.97 * l * w && BLOCK.test(all.replace(ref, ''))) out.push({ ...base, what: 'block', h: Math.round(Math.min(l, w) * 0.8 * 10) / 10 })
   }
   // ---------- Stromschienen: Schrift mit Querschnitt, darunter Schraubanschlüsse desselben Netzes in einer Flucht ----------
   for (const t of texts.filter(t => BAR.test(t.text) && Math.abs(t.rot % 90) < 1)) {
     const m = size.exec(t.text), a = num(m?.[1] ?? '12'), b = num(m?.[2] ?? '3'), W = Math.max(a, b), thick = Math.min(a, b), side: Side = t.layer.startsWith('B.') ? 'bottom' : 'top', flat = Math.abs(t.rot % 180) < 45
     if (!(W >= 3 && W <= 60 && thick >= 0.5 && thick <= 15)) continue
-    const mid = (f: (typeof parts)[0]['f']): Vec2 => ({ x: f.pads.reduce((s, p) => s + p.at.x, 0) / f.pads.length, y: f.pads.reduce((s, p) => s + p.at.y, 0) / f.pads.length })
-    const near = parts.filter(p => p.f.side === side && (p.pk.style === 'bolt' || p.pk.kind === 'terminal') && p.f.pads.length).map(p => ({ ...p, at: mid(p.f), net: p.f.pads[0].net })).filter(p => Math.abs(flat ? p.at.y - t.at.y : p.at.x - t.at.x) <= W / 2 + 1.5)
+    // je Anschluss eines Netzes ein Eintrag; Pads ohne Netz verbindet nichts
+    const poles = (f: Footprint) => [...new Set(f.pads.map(p => p.net))].filter(n => n > 0).map(net => { const l = f.pads.filter(p => p.net === net); return { net, at: { x: l.reduce((s, p) => s + p.at.x, 0) / l.length, y: l.reduce((s, p) => s + p.at.y, 0) / l.length } } })
+    const near = parts.filter(p => p.f.side === side && (p.pk.style === 'bolt' || p.pk.kind === 'terminal')).flatMap(p => poles(p.f).map(q => ({ ...p, ...q }))).filter(p => Math.abs(flat ? p.at.y - t.at.y : p.at.x - t.at.x) <= W / 2 + 1.5)
     const nets = [...new Set(near.map(p => p.net))].map(n => near.filter(p => p.net === n)).sort((x, y) => y.length - x.length)[0]
     if (!nets || nets.length < 2) continue
     const along = nets.map(p => flat ? p.at.x : p.at.y), over = Math.max(...nets.map(p => Math.max(p.pk.l, p.pk.w))) / 2 + 1, lo = Math.min(...along) - over, hi = Math.max(...along) + over, cross = nets.reduce((s, p) => s + (flat ? p.at.y : p.at.x), 0) / nets.length, z0 = Math.max(...nets.map(p => p.pk.h))

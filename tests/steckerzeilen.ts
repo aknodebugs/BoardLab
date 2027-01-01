@@ -8,6 +8,7 @@ registerHooks({ load: (url, ctx, next) => url.endsWith('.css') ? { format: 'modu
 ;(globalThis as { window?: unknown }).window ??= {}
 const { createElement } = await import('react'), { renderToStaticMarkup } = await import('react-dom/server')
 const { PlugPanel } = await import('../src/renderer/src/plugPanel'), { emptyBoard } = await import('../src/core/schematic/toBoard'), { plugRows, setPlug } = await import('../src/core/current/plugs'), { confirmPlugs } = await import('../src/core/current/plugAsk'), { rulesOf } = await import('../src/core/rules'), { treeAmps } = await import('../src/core/current/treeUse')
+const { renameMentions } = await import('../src/core/schematic/refs')
 const { netElectrics } = await import('../src/core/current/overview'), { loadProject, saveProject } = await import('../src/core/edit/project'), { moveNetSettings } = await import('../src/core/schematic/netChange'), { inputsOf, keepOwn, withInputs } = await import('../src/core/easyeda/wechsel')
 
 let fails = 0
@@ -66,5 +67,10 @@ console.log('Speichern, Umbenennen, Wechsel mit EasyEDA')
   const i = inputsOf(b, base), fresh = withInputs(named === b ? base : { ...base, nets: named.nets }, i)
   ok(fresh.board.plugs?.MOTOR_A?.amps === 5 && fresh.board.loadCases?.length === 1 && fresh.said.some(s => /Stecker/.test(s)), `nach dem Neuladen aus EasyEDA wieder da, auch am umbenannten Netz (${fresh.said.join(', ')})`)
   ok(keepOwn(b, base).plugs?.MA?.amps === 5, 'und beim Ersetzen des Stands')
+  const more = { ...b, plugs: { ...b.plugs, '>MA': { amps: 2 }, '=MA': { amps: 3 }, '#U1': { watts: 1 } } }, late = withInputs({ ...base, nets: named.nets }, inputsOf(more, base)).board.plugs
+  ok(late?.['>MOTOR_A']?.amps === 2 && late['=MOTOR_A']?.amps === 3 && late['#U1']?.watts === 1, 'Ladestrom, Schiene und Teil wandern ebenfalls mit')
+  const gone = withInputs({ ...base, nets: base.nets.map(() => ''), footprints: [] }, inputsOf(more, base)), again = withInputs({ ...base, nets: named.nets }, { waiting: gone.waiting })
+  ok(!gone.board.plugs?.MA && !!gone.waiting?.plugs?.MA && gone.lost.some(x => /MA/.test(x)) && again.board.plugs?.MOTOR_A?.amps === 5, `verschwindet das Netz, bleibt die Angabe zurückgelegt und kommt mit ihm wieder (${gone.lost.join(', ')})`)
+  const ref = renameMentions(more, { refs: new Map([['U1', 'U7']]), nets: new Map() }); ok(ref.plugs?.['#U7']?.watts === 1 && !ref.plugs?.['#U1'], 'neu nummeriert: Die Angabe bleibt beim selben Teil')
 }
 console.log(fails ? `\n${fails} Fehler` : '\nalles in Ordnung'); process.exit(fails ? 1 : 0)

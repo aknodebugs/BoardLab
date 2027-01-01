@@ -164,7 +164,7 @@ const SEEDS: Seed[] = [
   { mpn: 'MBR20100CT', re: /MBR20100/, cls: 'diode', desc: 'Doppel-Schottky-Diode 2×10 A, TO-220', vrrm: 100, ifMax: 20, vf: 0.8, rthJC: 2, rthJA: 60, tjMax: 150 },
   // ---------------- Linearregler ----------------
   { mpn: 'AMS1117', re: /(AMS|LM|LD|NCP|TLV|AZ|SPX|AP)1117(?!LV)/, cls: 'ldo', desc: 'Linearregler 1 A', vinMax: 15, ioutMax: 1, dropout: 1.3, rthJA: 90, rthJC: 15, tjMax: 125 },
-  { mpn: 'LM7805', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?78(05|06|08|09|10|12|15|18|24)(C|A|CV|ACV|CT)?(?![0-9-])/, cls: 'ldo', desc: 'Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125 },
+  { mpn: 'LM7805', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?78(05|06|08|09|10|12|15|18|24)(ACV|CV|CT|C|A)?(?![0-9-])/, cls: 'ldo', desc: 'Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125 },
   { mpn: 'TLV1117LV', re: /TLV1117LV/, cls: 'ldo', desc: 'LDO 1 A für 5 V, SOT-223', vinMin: 2, vinMax: 5.5, ioutMax: 1, tjMax: 125 },
   { mpn: '78M05', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA|CJ)?78M(05|06|08|09|10|12|15|18)/, cls: 'ldo', desc: 'Linearregler 500 mA', vinMax: 35, ioutMax: 0.5, dropout: 2, tjMax: 125 },
   { mpn: '78L05', re: /78L(05|06|08|09|10|12|15)/, cls: 'ldo', desc: 'Linearregler 100 mA', vinMax: 30, ioutMax: 0.1, dropout: 1.7, rthJA: 200, tjMax: 125 },
@@ -188,7 +188,7 @@ const SEEDS: Seed[] = [
   { mpn: 'SPX3819', re: /SPX3819/, cls: 'ldo', desc: 'LDO 500 mA', vinMin: 2.5, vinMax: 16, ioutMax: 0.5, dropout: 0.34, tjMax: 125 },
   { mpn: 'LM3490', re: /LM3490/, cls: 'ldo', desc: 'LDO 100 mA', ioutMax: 0.1, tjMax: 125, note: 'Grenze der Eingangsspannung bitte aus dem Datenblatt eintragen' },
   { mpn: 'LM2937', re: /LM2937/, cls: 'ldo', desc: 'LDO 500 mA für Kfz, TO-220', vinMax: 26, ioutMax: 0.5, dropout: 0.5, rthJA: 50, rthJC: 3, tjMax: 125 },
-  { mpn: 'LM7905', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?79(05|06|08|09|12|15|18|24)(C|A|CV|ACV|CT)?(?![0-9-])/, cls: 'ldo', desc: 'Negativ-Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125, note: 'Spannungen als Betrag' },
+  { mpn: 'LM7905', re: /(?<![A-Z0-9])(LM|L|MC|UA|KA)?79(05|06|08|09|12|15|18|24)(ACV|CV|CT|C|A)?(?![0-9-])/, cls: 'ldo', desc: 'Negativ-Linearregler 1,5 A, TO-220', vinMax: 35, ioutMax: 1.5, dropout: 2, rthJA: 50, rthJC: 5, tjMax: 125, note: 'Spannungen als Betrag' },
   { mpn: 'LM337', re: /LM337/, cls: 'ldo', desc: 'Einstellbarer Negativ-Linearregler 1,5 A', vinMax: 40, ioutMax: 1.5, dropout: 3, rthJA: 50, rthJC: 4, tjMax: 125, note: 'Spannungen als Betrag' },
   { mpn: 'TP4056', re: /TP4056|TP4054/, cls: 'ldo', desc: 'Li-Ion-Linearlader 1 A', vinMax: 8, ioutMax: 1, dropout: 0.3, rthJA: 40, tjMax: 125, note: 'Ladestrom über RPROG; Verlust (Vin − Vakku) · I, bei 5 V und 1 A bis über 1,5 W' },
   { mpn: 'MCP73831', re: /MCP7383[12]/, cls: 'ldo', desc: 'Li-Ion-Linearlader 500 mA, SOT-23-5', vinMax: 6, ioutMax: 0.5, dropout: 0.3, rthJA: 230, tjMax: 125 },
@@ -245,7 +245,7 @@ const SEEDS: Seed[] = [
   { mpn: 'ATmega328P', re: /ATMEGA\d+/, cls: 'mcu', desc: 'AVR-Mikrocontroller', vccMax: 5.5, tjMax: 125, pTyp: 0.06 },
   { mpn: 'RP2040', re: /RP2040|RP2350/, cls: 'mcu', desc: 'Raspberry-Pi-Mikrocontroller', vccMax: 3.63, tjMax: 85, pTyp: 0.1 },
   { mpn: 'ATtiny', re: /ATTINY\d+/, cls: 'mcu', desc: 'AVR-Mikrocontroller (ATtiny)', vccMax: 5.5, tjMax: 125, pTyp: 0.02 },
-  { mpn: 'SAMD21', re: /SAMD2\d|SAMD5\d/, cls: 'mcu', desc: 'Microchip-SAM-Mikrocontroller', vccMax: 3.6, tjMax: 125, pTyp: 0.03 },
+  { mpn: 'SAMD21', re: /SAMD2\d|SAM[DE]5\d/, cls: 'mcu', desc: 'Microchip-SAM-Mikrocontroller', vccMax: 3.6, tjMax: 125, pTyp: 0.03 },
   { mpn: 'nRF52', re: /NRF52\d/, cls: 'mcu', desc: 'Bluetooth-Mikrocontroller (Nordic)', vccMax: 3.6, tjMax: 85, pTyp: 0.03 },
   { mpn: 'CH32V2/V3', re: /CH32(V[23]\d\d|L1\d\d)/, cls: 'mcu', desc: 'RISC-V-Mikrocontroller (WCH)', vccMax: 3.6, tjMax: 85, pTyp: 0.1 },
   { mpn: 'CH32V003', re: /CH32V\d/, cls: 'mcu', desc: 'RISC-V-Mikrocontroller (WCH)', vccMax: 5.5, tjMax: 85, pTyp: 0.02 },
@@ -447,13 +447,30 @@ export function findSeed(...texts: string[]): PartData | undefined {
   if (d === undefined) { if (known.size > 5000) known.clear(); known.set(key, d = lookSeed(texts) ?? null) }
   return d ? { ...d } : undefined
 }
+const bare = (t: string) => t.toUpperCase().replace(/[^A-Z0-9]/g, '')
+/**
+ * Typ auf der Platine, wenn die Datenzeile einem anderen gehört, sonst undefined. hit: was das Muster der Zeile traf, rest: der Text dahinter.
+ * Gleich sind Herstellerkürzel davor („LM78M05" und „78M05") und Bauform oder Ausführung dahinter („AO3400A"). Weicht die nächste Ziffer ab, ist es ein anderer Typ
+ * („LMR33635" ist kein LMR33630), bei Transistoren auch ein fehlender oder anderer Buchstabe: IRF540 und IRF540Z sind nicht der IRF540N.
+ */
+function otherType(hit: string, rest: string, mpn: string, cls: PartClass): string | undefined {
+  const a = bare(hit), b = bare(mpn); if (!/\d/.test(a)) return undefined
+  // Dieselbe Festspannungsreihe mehrerer Hersteller: L7805CV, UA7805 und MC7805CT sind der LM7805
+  const fixed = (x: string) => /^(?:LM|L|MC|UA|KA)?(7[89]\d\d)(?!\d)/.exec(x)?.[1]; if (cls === 'ldo' && fixed(a) && fixed(a) === fixed(b)) return undefined
+  const full = hit + /^\d*/.exec(rest)![0], left = (x: string, y: string) => x.endsWith(y) && /^[A-Z]*$/.test(x.slice(0, x.length - y.length))
+  if (a.startsWith(b) || left(a, b) || left(b, a)) return undefined
+  const maker = b.indexOf(a); if (maker < 0 || !/^[A-Z]*$/.test(b.slice(0, maker))) return full
+  // Das Muster traf nur den Anfang der Typnummer: Der Text muss dort weitergehen wie sie
+  const more = b.slice(maker + a.length), next = bare(rest); if (next.startsWith(more)) return undefined
+  return /^\d/.test(more) && /^\d/.test(next) ? full : /^[A-Z]+$/.test(more) && (cls === 'mosfet' || cls === 'bjt') ? hit + /^[A-Z]?/.exec(rest)![0] : undefined
+}
 function lookSeed(texts: string[]): PartData | undefined {
   for (const t of texts) {
     const s = t.toUpperCase().replace(/\s+/g, '')
     if (s.length < 3 && s !== 'M7') continue   // „M7" ist der volle Name der SMD-Bauform der 1N4007
     for (const seed of SEEDS) if (seed.re.test(s)) {
-      const { re: _re, ...data } = seed, e = EVIDENCE.find(([re]) => re.test(s)), d: PartData = { ...data, ...VARIANTS[seed.mpn]?.of(s) }, hit = seed.re.exec(s)![0], name = (d.mpn ?? '').toUpperCase().replace(/[^A-Z0-9]/g, ''), plain = hit.replace(/[^A-Z0-9]/g, '')
-      if (/\d/.test(plain) && !name.startsWith(plain) && !plain.startsWith(name)) d.like = hit
+      const { re: _re, ...data } = seed, e = EVIDENCE.find(([re]) => re.test(s)), d: PartData = { ...data, ...VARIANTS[seed.mpn]?.of(s) }, m = seed.re.exec(s)!, like = otherType(m[0], s.slice(m.index + m[0].length), d.mpn ?? '', seed.cls)
+      if (like) d.like = like
       return { ...d, src: e?.[2] ?? NOT_READ, read: e && isRead(e[2]) ? e[1].split(' ').filter(k => d[k as keyof PartData] !== undefined) as (keyof PartData)[] : [] }
     }
   }

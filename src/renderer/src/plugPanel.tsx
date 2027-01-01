@@ -51,6 +51,7 @@ function Row({ board, row, onView, onPick, askVolts }: { /** Spannung der Last e
         <DecField label={`Last ${what}`} unit="" value={none ? undefined : shown} placeholder={none ? 'nichts' : before ?? '?'} lo={0} hi={unit === 'ohm' ? 1e7 : unit === 'watts' ? 50000 : 2000} width={64} onCommit={v => v === undefined && !own.amps && !own.watts && !own.ohm ? undefined : value(v)} /><Units units={units} unit={unit} what={what} set={setPick} />
         {(askVolts || own.volts !== undefined) && !none && <label title={askVolts ?? 'Spannung, die im Betrieb an der Last liegt'}>bei<DecField label={`Spannung an der Last ${what}`} unit="V" value={own.volts} placeholder="?" lo={1} hi={1000} width={52} onCommit={v => put({ ...own, volts: v })} /></label>}
         <button className={none ? 'small on' : 'small'} aria-pressed={none} title="An diesem Anschluss hängt im Betrieb nichts. Noch einmal drücken holt den vorigen Wert zurück" onClick={() => { if (!none) { setLast(has ? own : undefined); value(0, 'amps') } else if (last) put(last); else value(undefined) }}>nichts</button>
+        {askVolts && !none && <small title={askVolts}>Ein Transistor regelt den Strom: Welche Spannung liegt an der Last? Ohne sie bleibt sein Verlust offen.</small>}
         {row.from && <small>wie {row.from.replace(/^\//, '')}, eigener Wert möglich</small>}{row.kind === 'dreh' && <small>je Phase, effektiv</small>}
       </div>}
     </li>

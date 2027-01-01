@@ -4,7 +4,7 @@ import { importKicadPcb } from '../src/core/kicad/importPcb'
 import { demoKicadPcb } from '../src/core/demo'
 import type { Board } from '../src/core/model'
 import { bomLines, cplCorrection, cplKey, cplParts } from '../src/core/export/jlc'
-import { bomPage } from '../src/core/export/bomPage'
+import { bomPage, hasBomPage } from '../src/core/export/bomPage'
 import { cleanSignoff, sign, signedBy, signoffText, signStates, signSum, stockView } from '../src/core/export/signoff'
 import { openPackage, releaseBundle } from '../src/core/export/bundle'
 import { fabPackage } from '../src/core/export/fabPackage'
@@ -57,6 +57,8 @@ async function main() {
   ok(data.parts.length === n && new Set(data.parts.map(p => p.i)).size === n && bomPage(b, info).html !== html && !bomPage(evil, { ...info, rev: 'B' }).html.includes(data.key), 'andere Revision: eigene Haken')
   const js = /<script>(\(\(\)=>[\s\S]*?)<\/script>/.exec(html)![1]; ok((() => { try { runInNewContext(`(()=>{return;${js}})()`); return true } catch { return false } })(), 'das Skript ist gültig')
   ok(bomPage({ ...b, footprints: [] }, info).parts === 0, 'leere Platine')
+  const every = (o: object) => ({ ...b, footprints: b.footprints.map(f => ({ ...f, ...o })) }), cases = [b, { ...b, footprints: [] }, every({ dnp: true }), every({ excludeFromBom: true }), every({ excludeFromPos: true }), every({ excludeFromBom: true, excludeFromPos: true }), every({ pads: [] })]
+  ok(cases.every(x => hasBomPage(x) === bomPage(x, info).parts > 0) && hasBomPage(b) && !hasBomPage(cases[2]), 'die Freigabeseite nennt sie nur, wenn sie wirklich ins Bündel kommt, nicht bei lauter unbestückten Teilen')
   const dnp = { ...b, footprints: b.footprints.map(f => f.ref === l[0].refs[0] ? { ...f, dnp: true } : f) }; ok(bomPage(dnp, info).parts === n - 1, 'nicht bestückte Teile fehlen')
   console.log('Bündel')
   const pk = await fabPackage(b, { dx: 0.3, date: new Date(T) }), bu = await releaseBundle(pk, { rev: 'A', date: new Date(T), sign: { verdict: 'fast fertig', states: signStates(s, confirm), blockers: [], todo: [], notChecked: [] } }), z = unzipSync(bu.zip), page = Object.keys(z).find(k => /Bestuecken\.html$/.test(k))

@@ -77,7 +77,8 @@ function feeds(nets: ErcNet[]): number[] {
   const regOut = (p: ErcPin): boolean => {
     if (!OWN_OUT.has(prefix(p.ref)) || p.type !== 'passive' && p.type !== 'unspecified' && p.type !== 'power_in' && p.type !== 'free') return false
     const cls = findSeed(p.value ?? '', '', '')?.cls, reg = cls === 'ldo' || cls === 'switcher' || cls === 'psu', nm = p.name.replace(/[ _]/g, '')
-    if (/^(V?OUT\d?|VO\d?|\+VO(UT)?)$/i.test(nm)) return reg || cls === undefined && (names.get(p.ref) ?? []).some(x => /^P?(V?IN|VI|VBAT)\d?$/i.test(x.replace(/[ _]/g, '')))
+    // Führt das Symbol einen Pin OUT als Versorgungspin, ist es ein Ausgang für die Versorgung (Laderegler, Lastschalter): Ein Eingang hieße anders
+    if (/^(V?OUT\d?|VO\d?|\+VO(UT)?|V?SYS)$/i.test(nm)) return p.type === 'power_in' || reg || cls === undefined && (names.get(p.ref) ?? []).some(x => /^P?(V?IN|VI|VBAT)\d?$/i.test(x.replace(/[ _]/g, '')))
     return cls === 'switcher' && /^(SW|LX|PH|PHASE)\d?$/i.test(nm)
   }
   const grade = nets.map((n): number => n.pins.some(p => p.type === 'power_out' || SOURCE.has(prefix(p.ref)) || regOut(p)) ? 2

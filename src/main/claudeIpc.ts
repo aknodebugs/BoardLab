@@ -11,7 +11,9 @@ import { findClaude } from '../assistant/claude'
 import { isFile } from '../net/programs'
 import { homeDir, readJson, replaceFile } from '../net/heim'
 import { CLIENT_IDS } from '../net/kiProgramme'
-import { type AccessState, holdAccess, type Saved, startHttp } from './httpAnschluss'
+import { type AccessState, holdAccess, savedIn } from './adresse'
+import { beforeQuit } from './beenden'
+import { startHttp } from './httpAnschluss'
 import { BRIDGE, bridgeEntry, chooseEntry, claudeStatus, connectClaude, type ConnectResult, disconnectClaude, refreshBridge, serverEntry, setupText, snippet, testClaude, type ClientId, type Places } from './claudeConnect'
 
 /** Stand der Adresse für das Fenster; url '' = läuft hier nicht */
@@ -71,20 +73,18 @@ export function setupClaude(getWin: () => BrowserWindow | null, readSettings: ()
 
   // Adresse statt Programmstart (httpAnschluss.ts): aus, bis der Nutzer es einschaltet. Anschluss und Kennung bleiben gleich, sonst stimmte
   // der Eintrag im anderen Programm nach jedem Start nicht mehr. Die Kennung verlässt den Hauptprozess nur über die Zwischenablage.
-  const accessFile = () => join(homeDir(places().env), 'adresse.json')
-  const read = (): Saved => { const s = readJson<Partial<Saved>>(accessFile()); return { on: s?.on === true, port: Number.isInteger(s?.port) && s!.port! > 1023 && s!.port! < 65536 ? s!.port! : 0, key: typeof s?.key === 'string' && s.key.length >= 32 ? s.key : '' } }
-  const access = holdAccess({
-    read, save: s => replaceFile(accessFile(), JSON.stringify(s)),
-    start: s => { const p = places(); return startHttp({ entry: direct(), env: p.env, cwd: p.home, key: s.key, port: s.port, valid: () => { const now = read(); return now.on && now.key === s.key } }) }
-  })
+  const store = savedIn(join(homeDir(places().env), 'adresse.json'))
+  const access = holdAccess({ store, start: s => { const p = places(); return startHttp({ entry: direct(), env: p.env, cwd: p.home, key: s.key, port: s.port, valid: () => { const now = store.read(); return now.on && now.key === s.key } }) } })
   ipcMain.handle('claude:access', async (_e, how: unknown) => how === 'an' || how === 'aus' || how === 'neu' ? access.turn(how) : (await access.ready, access.state()))
   ipcMain.handle('claude:accessCopy', async (_e, what: unknown) => {
-    const s = read(), { url } = access.state()
-    if (!url || !s.key) return false
-    await clipboard.writeText(what === 'kennung' ? s.key : what === 'adresse' ? url : JSON.stringify({ mcpServers: { boardlab: { type: 'http', url, headers: { Authorization: 'Bearer ' + s.key } } } }, null, 2))
+    const now = access.credentials()
+    if (!now) return false
+    const { url, key } = now
+    await clipboard.writeText(what === 'kennung' ? key : what === 'adresse' ? url : JSON.stringify({ mcpServers: { boardlab: { type: 'http', url, headers: { Authorization: 'Bearer ' + key } } } }, null, 2))
     return true
   })
-  app.on('will-quit', () => { void access.close() })
+  // Warten, bis die Server der verbundenen Programme beendet sind: Ein hängender hielte sonst die Programmdateien fest, etwa beim nächsten Update
+  beforeQuit(app, () => { const on = access.busy(), done = access.close(); return on ? done : null })
 
   ipcMain.handle('claude:test', (_e, id: unknown) => testClaude(idOf(id), places()))
   ipcMain.handle('claude:reveal', (_e, file: unknown) => { if (typeof file === 'string' && known.has(file) && isFile(file)) { shell.showItemInFolder(file); return true } return false })

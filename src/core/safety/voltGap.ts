@@ -79,7 +79,9 @@ export interface VoltNeed {
   /** engste Stelle außerhalb der Pads eines gemeinsamen Bauteils */ gap: number; at: Vec2
   need: number; /** auch unter Lack und ohne die angenommene Gatespannung zu wenig */ hard: boolean; volts: number; col: SpacingCol; /** Netze ohne bekannte Spannung, mit 0 V gerechnet */ blind: number[]
 }
+export interface TightPart { part: Footprint; gap: number; need: number; volts: number; at: Vec2; nets: [number, number] }
 export interface VoltGaps {
+  /** Bauteile, deren Pads selbst enger stehen, als die Spannung verlangt */ tight(): TightPart[]
   /** größter Abstand, bis zu dem das Kupfer dieses Netzes zu suchen ist */ reach(n: number): number
   /** undefined, wenn hier nichts zu melden ist (Abstand reicht, Spannung klein oder unbekannt, Netzspannung, Pads desselben Bauteils) */ need(a: Owner, b: Owner, layer: string, gap: number, at: Vec2): VoltNeed | undefined
 }
@@ -102,7 +104,9 @@ function segsOf(board: Board, o: Owner): Seg[] {
   return o.poly ? [...ring(o.poly), ...(o.holes ?? []).flatMap(ring)] : []
 }
 /** Zwei Pads eines Bauteils an diesen beiden Netzen, die selbst enger stehen als nötig */
-interface Pair { P: Vec2[]; Q: Vec2[]; gap: number; /** Umkreis um beide Pads, in dem ihr Abstand auch für die Leiter daran gilt */ near: number }
+interface Pair { P: Vec2[]; Q: Vec2[]; gap: number }
+/** So weit (mm) dürfen Leiter ab dem Pad so eng nebeneinander weiterlaufen wie die Pads selbst (Richtwert) */
+const EXIT = 0.5
 const toPoly = (p: Vec2, l: Vec2[]) => { if (pointInPoly(p.x, p.y, l)) return 0; let d = Infinity; for (let i = 0, j = l.length - 1; i < l.length; j = i++) d = Math.min(d, distToSegment(p, l[j], l[i])); return d }
 const nearest = (p: Vec2, a: Vec2, b: Vec2): Vec2 => { const x = b.x - a.x, y = b.y - a.y, q = x * x + y * y, t = q ? Math.max(0, Math.min(1, ((p.x - a.x) * x + (p.y - a.y) * y) / q)) : 0; return { x: a.x + t * x, y: a.y + t * y } }
 const mid = (a: Vec2, b: Vec2): Vec2 => ({ x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }), dist = (a: Vec2, b: Vec2) => Math.hypot(a.x - b.x, a.y - b.y)
@@ -112,15 +116,18 @@ const FINE = 0.005
 /** Engste Stelle zwischen zwei Kupferteilen, ohne die Stücke im Umkreis gemeinsamer Pads; undefined, wenn dort überall mehr als max bleibt */
 function outside(A: Seg[], B: Seg[], pads: Pair[], max: number): { gap: number; at: Vec2 } | undefined {
   let best: { gap: number; at: Vec2 } | undefined
-  const excused = (at: Vec2, gap: number, slack = 0) => pads.some(k => gap >= k.gap - 0.01 && toPoly(at, k.P) <= k.near - slack && toPoly(at, k.Q) <= k.near - slack)
+  // Biegt eine der Bahnen spätestens bei EXIT unter 45° ab, wächst der Abstand e erst langsam: Die Mitte der engsten Stelle läuft bis dahin noch um bend weiter
+  // (größte Mitte zwischen einem Punkt der geraden und einem der schrägen Bahn bei diesem Abstand)
+  const F = Math.sqrt(5) / 2, near = (k: Pair, gap: number, s: Seg, t: Seg) => { const e = Math.max(0, gap - k.gap), p = k.gap + s.r + t.r, bend = e < (F - 1) * p ? Math.sqrt(2 * p * e + e * e) / 2 : F * (p + e) - p; return Math.hypot((k.gap + e) / 2, EXIT + bend) + 2 * FINE }
+  const excused = (at: Vec2[], gap: number, s: Seg, t: Seg, slack = 0) => pads.some(k => gap >= k.gap - 0.01 && at.every(m => Math.max(toPoly(m, k.P), toPoly(m, k.Q)) <= near(k, gap, s, t) - slack))
   const visit = (s: Seg, t: Seg) => {
     const l: [Vec2, Vec2][] = [[s.a, nearest(s.a, t.a, t.b)], [s.b, nearest(s.b, t.a, t.b)], [nearest(t.a, s.a, s.b), t.a], [nearest(t.b, s.a, s.b), t.b]]
     const d = segSeg(s.a, s.b, t.a, t.b).d, gap = d - s.r - t.r; if (gap >= (best ? Math.min(best.gap - 1e-4, max) : max)) return
     const [x, y] = l.reduce((m, q) => dist(...q) < dist(...m) ? q : m), w = dist(x, y), k = w > 1e-9 ? (s.r + (w - s.r - t.r) / 2) / w : 0.5, at = { x: x.x + (y.x - x.x) * k, y: x.y + (y.y - x.y) * k }
-    if (!excused(at, gap)) { best = { gap, at }; return }
+    if (!excused([at], gap, s, t)) { best = { gap, at }; return }
     // Liegt das ganze Stück im Umkreis (konvex, also genügen die Ecken), ist es entschuldigt; sonst weiter eingrenzen
     const slack = Math.abs(s.r - t.r) / 2, la = dist(s.a, s.b), lb = dist(t.a, t.b)
-    if (pads.some(k => gap >= k.gap - 0.01 && [mid(s.a, t.a), mid(s.a, t.b), mid(s.b, t.a), mid(s.b, t.b)].every(m => toPoly(m, k.P) <= k.near - slack && toPoly(m, k.Q) <= k.near - slack)) || Math.max(la, lb) < FINE) return
+    if (excused([mid(s.a, t.a), mid(s.a, t.b), mid(s.b, t.a), mid(s.b, t.b)], gap, s, t, slack) || Math.max(la, lb) < FINE) return
     if (la >= lb) { const m = mid(s.a, s.b); visit({ ...s, a: m }, t); visit({ ...s, b: m }, t) } else { const m = mid(t.a, t.b); visit(s, { ...t, a: m }); visit(s, { ...t, b: m }) }
   }
   // Flächen haben Tausende Kanten: nach x geordnet, damit nur Nachbarn verglichen werden
@@ -142,21 +149,31 @@ export function voltGaps(board: Board): VoltGaps | undefined {
   const reach = board.nets.map((_, n) => { const r = n && !hot.has(n) ? view.span(n) : undefined, u = r ? Math.min(2 * span0(r), hi - lo) : 0; return u <= LOW ? 0 : Math.max(spacingFor(u, 'B1'), spacingFor(u, 'B4C'), u > BARE ? spacingFor(u, 'A6') : 0) })
   const bare = (o: Owner) => o.kind === 'pad' || o.kind === 'via' && (board.vias[o.i].tentTop === false || board.vias[o.i].tentBottom === false)
   const segs = new Map<Owner, Seg[]>(), shape = (o: Owner) => { let l = segs.get(o); if (!l) segs.set(o, l = segsOf(board, o)); return l }
-  // Leiter an den Pads eines Bauteils kommen sich dort so nah wie die Pads selbst: Das ist Sache des Gehäuses. Es gilt nur, bis sie sich unter 45°
-  // auf das nötige Maß gespreizt haben können
+  // Leiter an den Pads eines Bauteils kommen sich dort so nah wie die Pads selbst: Das ist Sache des Gehäuses, gilt aber nur bis EXIT
   const shared = new Map<string, Pair[]>()
-  const pairs = (a: number, b: number, layer: string, need: number): Pair[] => {
-    const k = `${Math.min(a, b)}|${Math.max(a, b)}|${layer}|${need}`, had = shared.get(k); if (had) return had
+  const pairs = (a: number, b: number, layer: string, need: number, only?: number): Pair[] => {
+    const k = `${Math.min(a, b)}|${Math.max(a, b)}|${layer}|${need}|${only ?? ''}`, had = shared.get(k); if (had) return had
     const out: Pair[] = [], here = (f: Footprint, n: number) => f.pads.filter(p => p.net === n && isPin(p) && (p.type === 'thru' || p.layers.includes(layer)))
-    for (const f of board.footprints) { const l = here(f, a), m = l.length ? here(f, b) : []; for (const p of l) for (const q of m) {
+    for (const f of only === undefined ? board.footprints : [board.footprints[only]]) { const l = here(f, a), m = l.length ? here(f, b) : []; for (const p of l) for (const q of m) {
       if (dist(p.at, q.at) - (Math.hypot(p.size.x, p.size.y) + Math.hypot(q.size.x, q.size.y)) / 2 > need) continue
       const P = padOutline(p), Q = padOutline(q); let gap = Infinity; for (const x of P) gap = Math.min(gap, toPoly(x, Q)); for (const x of Q) gap = Math.min(gap, toPoly(x, P))
-      if (under(gap, need)) out.push({ P, Q, gap, near: Math.max(gap, need - gap) })
+      if (under(gap, need)) out.push({ P, Q, gap })
     } }
-    shared.set(k, out); return out
+    out.sort((x, y) => x.gap - y.gap); shared.set(k, out); return out
   }
+  // Je Bauteil das Padpaar, das am weitesten unter dem Maß außen liegt; hängt nicht daran, was angeschlossen ist
+  const tight = (): TightPart[] => board.footprints.flatMap((f, i) => {
+    let worst: TightPart | undefined; const l = f.pads.filter(p => p.net && isPin(p) && !hot.has(p.net))
+    for (const p of l) if (reach[p.net]) for (const q of l) {
+      if (p.net === q.net || reach[q.net] && q.net < p.net || dist(p.at, q.at) - (Math.hypot(p.size.x, p.size.y) + Math.hypot(q.size.x, q.size.y)) / 2 > Math.max(reach[p.net], reach[q.net])) continue
+      const u = view.between(p.net, q.net); if (u === undefined || u <= LOW) continue
+      const need = spacingFor(u, 'B4'), k = pairs(p.net, q.net, board.copperLayers.find(c => !isInner(c) && [p, q].every(x => x.type === 'thru' || x.layers.includes(c))) ?? '', need, i)[0]
+      if (k && (!worst || k.gap / need < worst.gap / worst.need)) worst = { part: f, gap: k.gap, need, volts: u, at: mid(p.at, q.at), nets: [p.net, q.net] }
+    }
+    return worst ? [worst] : []
+  })
   return {
-    reach: n => reach[n] ?? 0,
+    tight, reach: n => reach[n] ?? 0,
     need: (A, B, layer, gap, at) => {
       if (A.net === B.net || !A.net || !B.net || !(reach[A.net] || reach[B.net]) || hot.has(A.net) || hot.has(B.net) || A.kind === 'pad' && B.kind === 'pad' && A.i === B.i) return undefined
       const u = view.between(A.net, B.net); if (u === undefined || u <= LOW) return undefined

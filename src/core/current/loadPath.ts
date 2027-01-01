@@ -2,6 +2,7 @@
 // Gate-Ansteuerung, Anzeigen und Stützkondensatoren hängen am selben Netz und führen fast nichts: Sie am vollen Strom zu messen, wäre falsch.
 // Gerechnet wird am Kupfer: Ein Stück liegt im Laststromweg, wenn es auf einem Weg zwischen zwei verschiedenen Lastanschlüssen liegt. Im Zweifel
 // gilt ein Anschluss als Last, damit nichts Echtes verschwindet.
+import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
 import { analyzeCopper } from '../edit/copper'
@@ -54,6 +55,8 @@ const diodeAmps = (v: string): number => {
   if (/^(1N4148|1N4448|1N914|LL4148|LL4448|SD10[13]|BAS(16|19|20|21|28|31|32|35|40|70|85|86|116|216|316|416|516|521)(?!\d)|BAT(17|41|42|43|46|48|54|6[234]|68|74|8[1-6]|721|754|854)(?!\d)|BAV\d|BAW\d|BAL\d|RB(52[01]|7\d\d)(?!\d))/.test(v)) return 0.35
   if (/^(1N581[789]|1N400\d|SM400[1-7]|B5819|M[1-7]$|FR10\d|UF400\d|HER10\d|RB16\d|RB4[19]1D?|BAS3010|BAT165)/.test(v)) return 1
   const l = /^(?:ES|US|RS|S)(\d{1,2})[A-M](?!\d)/.exec(v); if (l) return DIODE_A.has(+l[1]) ? +l[1] : 1e9
+  // Führende Null: Zehntel Ampere („B0520W", „MBR0540" = 0,5 A, 20 und 40 V)
+  const z = /^(?:MBR|SB|SS|SL|SK|B)0(\d)(\d{2,3})(?!\d)/.exec(v); if (z) return +z[1] && DIODE_V.has(+z[2]) ? +z[1] / 10 : 1e9
   const m = /^(MUR|SS|SL|SK|B)(\d{2,5})(?!\d)/.exec(v); if (!m) return 1e9
   const fits = [1, 2].flatMap(k => { const a = +m[2].slice(0, k), r = m[2].slice(k), u = m[1] === 'MUR' || r.length === 1 ? +r * 10 : +r; return r && r[0] !== '0' && DIODE_A.has(a) && (m[1] === 'MUR' ? u >= 50 && u <= 1200 && (r.length === 2 || r === '100' || r === '120') : (DIODE_V.has(u) || DIODE_V.has(10 * u))) ? [a] : [] })
   return fits.length ? Math.max(...fits) : 1e9
@@ -74,7 +77,7 @@ const statedWatts = (f: Footprint): number | undefined => {
 }
 /** Ohne Angabe und ohne erkennbare Bauform höchstens so viel Leistung (W, Richtwert: großer Widerstand am Kühlkörper) */
 const R_ANY_W = 100
-const volts = new WeakMap<Board, ReturnType<typeof netVoltages>>(), voltsOf = (board: Board) => { let v = volts.get(board); if (!v) volts.set(board, v = netVoltages(board)); return v }
+const volts = new BoardMemo<ReturnType<typeof netVoltages>>(), voltsOf = (board: Board) => { let v = volts.get(board); if (!v) volts.set(board, v = netVoltages(board)); return v }
 /**
  * Größter Strom, den dieser Widerstand dauernd führen kann (A). Er trägt √(P/R): P angegeben, bei Chip-Widerständen die doppelte übliche Leistung der
  * Baugröße (es gibt sie verstärkt), sonst unbekannt. Mehr als die höchste bekannte Spannung der Platine durch R fließt ebenfalls nicht. Ohne lesbaren Wert unbegrenzt.
@@ -86,9 +89,9 @@ export const resistorAmps = (f: Footprint, board?: Board): number => {
   const vs = board ? pinNets(f).map(n => voltsOf(board).get(n)) : [], top = !board ? 0 : vs.length === 2 && vs[0] && vs[1] ? Math.max(Math.abs(vs[0].v - (vs[1].min ?? vs[1].v)), Math.abs(vs[1].v - (vs[0].min ?? vs[0].v)), 0.05 * Math.max(Math.abs(vs[0].v), Math.abs(vs[1].v))) : Math.max(0, ...[...voltsOf(board).values()].map(x => Math.abs(x.v)))
   return Math.min(Math.sqrt((p ?? chip ?? R_ANY_W) / o), top > 0 && p === undefined && chip === undefined && pinNets(f).some(n => voltsOf(board!).has(n)) ? 1.1 * top / o : 1e9)
 }
-/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm, zwei Anschlüsse und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert). Mehrfarbige und LEDs mit eigenem Treiber (WS2812, SK6812, APA102) nehmen mehr auf */
+/** Anzeige-LED: kleine Bauform oder bedrahtet 3/5 mm (Durchmesser, kein Kantenmaß „5.0x5.0mm"), zwei Anschlüsse und keine Angabe von Leistung oder Strom ab 0,1 A; führt höchstens 30 mA (Richtwert). Mehrfarbige und LEDs mit eigenem Treiber (WS2812, SK6812, APA102) nehmen mehr auf */
 const isLed = (f: Footprint) => /^(LED|LD)$/.test(prefix(f)) || /^D$/.test(prefix(f)) && /LED/i.test(`${f.value} ${f.lib}`)
-export const indicator = (f: Footprint) => new Set(f.pads.filter(isPin).map(p => p.num)).size <= 2 && !/WS28|SK68|APA10/i.test(text(f)) && /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,])[35](\.0)?\s?mm/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
+export const indicator = (f: Footprint) => new Set(f.pads.filter(isPin).map(p => p.num)).size <= 2 && !/WS28|SK68|APA10/i.test(text(f)) && /(?<!\d)(0402|0603|0805|1206)(?!\d)|LED[_-]?D[35]|D[35]\.0mm|(?<![\d.,]|[x×]\s?)[35](\.0)?\s?mm(?!\s*[x×])/i.test(f.lib) && !/\d\s*W\b|COB|(?<![\d.,m])(?:0[.,][1-9]|[1-9])\d*\s*A\b|[1-9]\d\d\s*mA\b|LUXEON|XHP|XP[-_ ]?[EGL]|XM[-_ ]?L/i.test(text(f))
 const isGatePin = (board: Board, f: Footprint, p: Pad) => /^(Q|T|M)$/.test(prefix(f)) && (/^(G|GATE)\d?$/.test((padRoles(board, f).get(p.num) ?? '').toUpperCase()) || p.num.toUpperCase() === 'G')
 interface Gates { /** Netze, an denen nachweislich nur Gates und ihre Ansteuerung hängen */ nets: Set<number>; /** Treiber: Ihr Versorgungs- und Masseanschluss trägt nur den Gatestrom */ drivers: Set<Footprint> }
 const OUTS = /^(V?OUT|OUTPUT|SW|LX|PH|PHASE|VO|LOAD|DRAIN|SOURCE|[ABC]?OUT)[A-D0-9+-]*$/
@@ -125,7 +128,7 @@ function gatesOf(board: Board): Gates {
   }
   gateMemo.set(board, out); return out
 }
-const gateMemo = new WeakMap<Board, Gates>()
+const gateMemo = new BoardMemo<Gates>()
 /** Steuert dieses Teil nachweislich nur ein Gate an? */
 export const drivesGate = (board: Board, f: Footprint): boolean => gatesOf(board).drivers.has(f)
 const clean = (r?: string) => (r ?? '').toUpperCase().replace(/~\{|\}|[\s_]/g, '')
@@ -170,6 +173,19 @@ const PAD_A = 20
 /** Ab diesem belegten Strom (A) zählt ein Anschluss als Last. Darunter reicht jede übliche Bahn: 0,1 mm trägt innen gut 0,2 A bei 10 K (IPC-2221); viele kleine Teile zusammen prüft der Seitenzweig (LoadPath.side) */
 export const LOAD_A = 0.2
 /**
+ * Was durch die Masseklemme eines Steckers zurückfließt, kam über seine anderen Klemmen: höchstens so viel, wie die Teile an deren Netzen belegt führen
+ * (Masse neben einem Steuereingang). Unbegrenzt, sobald eines davon keine Grenze hat, dort nichts angeschlossen ist oder der Stecker nur Masse führt
+ */
+function loopAmps(board: Board, f: Footprint, net: number): number {
+  const o = pinNets(f).filter(n => n > 0 && n !== net), on = byNet(board); if (!o.length || !GND_RE.test((board.nets[net] ?? '').replace(/^\//, ''))) return Infinity
+  let s = 0
+  for (const n of o) {
+    const l = (on.get(n) ?? []).filter(g => g !== f && !g.dnp); if (!l.length) return Infinity
+    for (const g of l) { const r = padRoles(board, g); s += isConnector(g) ? contact(g) * g.pads.filter(q => q.net === n).length : Math.max(0, ...g.pads.filter(q => q.net === n).map(q => drawAmps(board, g, r, q, false))); if (!(s < 1e8)) return Infinity }
+  }
+  return s || Infinity
+}
+/**
  * Belegte Obergrenze des Dauerstroms (A), den dieses Teil an einem Pad aufnimmt oder liefert; Infinity, wenn nichts ihn begrenzt. Alles gilt als Last, bis
  * Bauteilart, Typ oder Rechnung das Gegenteil zeigen: Ein unbekanntes Teil ist nie „unbedeutend".
  */
@@ -198,13 +214,13 @@ export function drawAmps(board: Board, f: Footprint, roles: Map<string, string>,
     if (SENSES.test(r) && (!/^V[SB]/.test(r) || [...roles.values()].some(x => /^(HO|HOUT|HG|UGATE|DRVH|GH)\d?$/.test(clean(x)))) || gatesOf(board).drivers.has(f)) return 0
     const d = icDraw(text(f)); return d?.sure ? Math.min(a, d.max / 1000 + d.out) : a
   }
-  if (isConnector(f)) return contact(f) * f.pads.filter(q => q.net === p.net).length
+  if (isConnector(f)) return Math.min(contact(f) * f.pads.filter(q => q.net === p.net).length, loopAmps(board, f, p.net))
   return a
 }
 /** Kann dieses Pad einen Strom führen, der für Bahnen zählt? */
 export const carries = (board: Board, f: Footprint, roles: Map<string, string>, p: Pad): boolean => drawAmps(board, f, roles, p) >= LOAD_A
 
-const kept = new WeakMap<Board, Map<string, Map<number, LoadPath>>>()
+const kept = new BoardMemo<Map<string, Map<number, LoadPath>>>()
 /** Laststromweg je Netz; fehlt ein Netz, gibt es dort keine zwei Lastanschlüsse und alles gilt als Weg */
 export function loadPaths(board: Board, nets: ReadonlySet<number>): Map<number, LoadPath> {
   const key = [...nets].sort((a, b) => a - b).join(), had = kept.get(board)?.get(key); if (had) return had

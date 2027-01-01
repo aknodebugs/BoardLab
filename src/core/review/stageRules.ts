@@ -44,8 +44,8 @@ export function stageRules(x: ValueCtx): void {
     const [a, b] = c.nets(f).map(c.v), u = a !== undefined && b !== undefined ? between(a, b) : undefined, short = u !== undefined && u > got.v, k = `${own}|${got.v}|${got.from}|${short}`, old = clash.get(k)
     if (old) old.refs.push(f.ref); else clash.set(k, { refs: [f.ref], f, own, got, u })
   }
-  for (const { refs, f, own, got, u } of clash.values()) add(u !== undefined && u > got.v ? 'warn' : 'info', 'rating-clash', `${refs.join(', ')}: Wert nennt ${show(own, 'V')}, bestellt ist ein Teil für ${show(got.v, 'V')}`,
-    `Im Wert steht „${f.value}“, die Nennspannung ${got.from} ist ${show(got.v, 'V')}. ${u === undefined ? 'Die Spannung am Kondensator ist nicht bekannt; hier zählt das bestellte Teil.' : u > got.v ? `Am Kondensator liegen ${show(u, 'V')}: Das bestellte Teil hält sie nicht aus.` : `Am Kondensator liegen ${show(u, 'V')}, das hält auch das bestellte Teil aus.`} Wert oder Teilenummer berichtigen.`,
+  for (const { refs, f, own, got, u } of clash.values()) add('info', 'rating-clash', `${refs.join(', ')}: Wert nennt ${show(own, 'V')}, bestellt ist ein Teil für ${show(got.v, 'V')}`,
+    `Im Wert steht „${f.value}“, die Nennspannung ${got.from} ist ${show(got.v, 'V')}. ${u === undefined ? 'Die Spannung am Kondensator ist nicht bekannt; hier zählt das bestellte Teil.' : u > got.v ? `Am Kondensator liegen ${show(u, 'V')}: Das bestellte Teil hält sie nicht aus, das steht als eigener Befund da.` : `Am Kondensator liegen ${show(u, 'V')}, das hält auch das bestellte Teil aus.`} Wert oder Teilenummer berichtigen.`,
     'Bestellschlüssel des Herstellers bzw. Katalogtext des bestellten Teils', refs, f.at)
 
   /** Schaltausgang eines Bausteins mit eingebauter Endstufe: Drossel am Ausgang, Bootstrap-Kondensator zum selben Baustein. Liefert die Spannung der Endstufe */

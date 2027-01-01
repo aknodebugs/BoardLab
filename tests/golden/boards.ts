@@ -168,7 +168,7 @@ export const BAUER: Record<string, { was: string; bau: () => Bau; hinweise: Reco
   led: { was: 'zweilagige LED-Platine', bau: led, hinweise: {} },
   lagen4: { was: 'vier Lagen mit Flächen', bau: lagen4, hinweise: { 'platine:info:format': 1, 'bestellung:info:format': 1, 'emv:info:abblock-weit': 1, 'entwurf:info:mcu-offen': 1, 'entwurf:info:review-offen': 1, 'platine:warn:quarz-ungleich': 1 } }, // review-offen: Der Quarz trägt weder ESR noch Lastkapazität. XTAL1 läuft um den Kondensator herum: 14 gegen 5 mm
   blind: { was: 'Sacklöcher', bau: blind, hinweise: { 'drc:warn:via': 1, 'bestellung:stop:blind-vias': 1, 'entwurf:info:review-offen': 1 } }, // review-offen: Strom der Versorgungsfläche nicht eingetragen
-  buck: { was: 'Schaltregler', bau: buck, hinweise: { ...K_DC, 'entwurf:warn:mlcc-dc-bias': 1, 'emv:info:hotloop': 1 } },
+  buck: { was: 'Schaltregler', bau: buck, hinweise: { ...K_DC, 'entwurf:info:mlcc-dc-bias': 1 /* Mindestkapazität des Reglers nicht hinterlegt */, 'emv:info:hotloop': 1 } },
   netz: { was: 'Netzspannung mit Relais', bau: netz, hinweise: { 'entwurf:info:review-offen': 1 } }, // review-offen: Das Gate kommt von einem Stecker
   usbc: { was: 'USB-C-Gerät', bau: usbc, hinweise: { 'bestellung:info:gemischt': 1 } },
   funk: { was: 'Funkmodul', bau: funk, hinweise: { 'entwurf:info:mcu-access': 1 } },

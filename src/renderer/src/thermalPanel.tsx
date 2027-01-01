@@ -359,7 +359,7 @@ export function ThermalPanel({ board, pkgs, powers, setPowers, auto, settings, s
             <tbody>{planes.map(p => <tr key={p.name}><td>{p.name}</td><td className="r">{fmt(p.max, 1)} °C</td><td className="r">{fmt(p.mean, 1)} °C</td></tr>)}</tbody>
           </table>}
           <table className="tbl thtbl">
-            <thead><tr><th>Bauteil</th><th className="r">W</th><th className="r" title="Kupfer der Bestückungsseite an den Pads">Platine</th><th className="r" title="mit dem Bereich, in dem der wahre Wert erwartet wird">Sperrschicht</th><th /></tr></thead>
+            <thead><tr><th>Bauteil</th><th className="r">W</th><th className="r" title="Kupfer der Bestückungsseite an den Pads">Platine</th><th className="r" title="mit dem Bereich, in dem der wahre Wert erwartet wird">Sperr&shy;schicht</th><th /></tr></thead>
             <tbody>{hot.map(p => { const s = tjState(p, unknown.length); return (
               <tr key={p.ref} onClick={() => setSelected(p.ref)} className={p.ref === selected ? 'on' : ''}>
                 <td><b>{p.ref}</b></td><td className="r">{p.power < 0.0005 ? '< 0,001' : fmt(p.power, p.power < 0.095 ? 3 : 2)}</td><td className="r" title={result.model === 'lagen' ? `Bestückungsseite ${fmt(p.steadyBoard, 1)} °C, Gegenseite ${fmt(p.steadyOther, 1)} °C, ${p.viasUnder} Vias darunter` : undefined}>{degC(p.steadyBoard)}</td><td className="r">{degC(p.steadyJunction)}{p.steadyJunction <= TOO_HOT && <small>{rangeShort(p.basis) || 'nicht bekannt'}</small>}</td><td><span className={`chip ${s.cls}`} title={s.why}>{s.text}</span></td>

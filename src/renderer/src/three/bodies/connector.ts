@@ -395,7 +395,7 @@ export function terminal(p: Part): void {
 }
 /** Eingelöteter Schraubanschluss: Blechbügel mit Gewindeloch, auf den Seiten der Beine heruntergebogen, Füße in den Bohrungen */
 export function bolt(p: Part): void {
-  const { k, L, D, H, T } = p, s = Math.min(L, D), t = clamp(s * 0.11, 0.6, 1.6), m = clamp(s * 0.19, 0.8, 4.2), low = Math.min(1.5, H * 0.2), collar = H - Math.min(H * 0.5, t * 2.4)
+  const { k, L, D, H, T } = p, s = Math.min(L, D), t = clamp(s * 0.11, 0.6, 1.6), m = Math.min(s * 0.3, clamp(s * 0.19, 0.8, 4.2)), low = Math.min(1.5, H * 0.2), collar = H - Math.min(H * 0.5, t * 2.4)
   k.slab(P.tin, corner(L, D, t * 0.8), H - t, H, { holes: [circle(m, 28)], top: 0.12 })
   k.turn(P.tin, [[m, collar], [m + t * 0.7, collar], [m + t * 0.7, H - t + 0.02]], 0, 0, 0, 28).turn(P.nickel, [[m, H - 0.02], [m, collar]], 0, 0, 0, 28)
   const x = !rowsAlongX(p), side = (e: number) => x ? k.box(P.tin, t, H - t - low + 0.05, D * 0.94, e * (L - t) / 2, low, 0, 0.1) : k.box(P.tin, L * 0.94, H - t - low + 0.05, t, 0, low, e * (D - t) / 2, 0.1)

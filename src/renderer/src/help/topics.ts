@@ -1147,7 +1147,7 @@ export const TOPICS: HelpTopic[] = [
     body: [
       { p: 'Die Regelprüfung läuft bei jeder Änderung mit. Oben steht die Summe, darunter jede Art von Befund zum Aufklappen. **Ein Klick auf einen Eintrag springt zur Stelle.**' },
       { list: ['**Rot (Fehler)**: so nicht fertigbar oder elektrisch falsch – Kurzschluss, zu kleiner Abstand, offene Verbindung.', '**Gelb (Hinweis)**: fertigbar, aber ansehen – etwa knapper Restring, Druck über einem Pad oder eine Leiterbahn, die nicht waagerecht, senkrecht oder 45° läuft.', '**Vorgabe der Datei**: Die eingelesene Datei verlangt mehr als der Fertiger. Das ist ein Hinweis, solange der Fertiger es bauen kann.', 'Gemeldet werden auch: Löcher ohne Hülse, die fremdes Kupfer anschneiden, Kupfer neben der Platine oder in einem Ausschnitt, Lötpads ohne Öffnung im Lötstopp, ein Umriss, der sich selbst kreuzt, und zwei Vias an einer Stelle.', '**Fräskontur**: Ausschnitte, die über den Rand ragen oder sich überlappen, Schlitze schmaler als der Fräser (1 mm), Stege der Platine unter 0,5 mm und Löcher ohne Kupfer, die weniger als 0,5 mm vor der Kante sitzen oder sie anschneiden. Die 0,5 mm sind ein Richtwert, keine Angabe des Fertigers.', '**Abstand zur Kante** hat zwei Werte: den kleinsten erlaubten und den empfohlenen für Leiterbahnen (EasyEDA gibt oft beide vor). Bahnen dazwischen stehen als Hinweis da.', 'Bekommt ein Pad in einer Kupferfläche keinen Steg, steht der Grund dabei.'] },
-      { p: '**Abstand für die Spannung:** Ab mehr als 30 V zwischen zwei Netzen rechnet BoardLab den nötigen Abstand nach IPC-2221 Ausgabe A, Tabelle 6-1, selbst, auch wenn deine Regel weniger verlangt. Die Spannung kommt aus dem Netznamen, der Schaltung oder deiner Angabe. Ist nur eine Seite bekannt, zählt die andere als 0 V, und es bleibt bei einer Warnung. Pads desselben Bauteils sind Sache des Gehäuses und zählen nicht, ebenso die Leiter dicht daran; der Rest jeder Bahn und Fläche zählt. Damit auch das Verlegen den Abstand einhält, leg für das Netz eine Netzklasse an.' },
+      { p: '**Abstand für die Spannung:** Ab mehr als 30 V zwischen zwei Netzen rechnet BoardLab den nötigen Abstand nach IPC-2221 Ausgabe A, Tabelle 6-1, selbst, auch wenn deine Regel weniger verlangt. Die Spannung kommt aus dem Netznamen, der Schaltung oder deiner Angabe. Ist nur eine Seite bekannt, zählt die andere als 0 V, und es bleibt bei einer Warnung. Pads desselben Bauteils sind Sache des Gehäuses und zählen nicht, ebenso die Leiter bis 0,5 mm hinter dem Pad; der Rest jeder Bahn und Fläche zählt. Stehen die Pads selbst enger als nötig, sagt das ein Hinweis je Bauteil: Dann hilft nur ein anderes Gehäuse, eine Vergussmasse oder ein Schutzlack. Damit auch das Verlegen den Abstand einhält, leg für das Netz eine Netzklasse an.' },
       { p: '**Welche Spalte gilt:** Innen gilt B1, für blanke Pads verschiedener Teile ab 50 V A6, außen B4. B4 meint in Ausgabe A einen dauerhaften Schutzlack. Ausgabe C verlangt unter normalem Lötstopplack mehr: 0,3 statt 0,13 mm bis 100 V, 0,8 statt 0,4 mm bis 300 V (Zahlen aus zweiter Hand). Liegt ein Abstand dazwischen, steht dort ein Hinweis „je nach Ausgabe der Norm zu knapp“, keine Warnung. Er ändert das Urteil im Gutachten nicht. Bei Feuchte, Schmutz oder wenn du nach Ausgabe C bauen musst, nimm den größeren Wert.' },
       { h: 'Netzspannung' },
       { p: 'Führt die Platine 230 V (Netze wie L, N, AC_L oder über Sicherung und Varistor erkannt), prüft BoardLab die **Kriechstrecken** nach IEC 60664-1 (250 V, Verschmutzungsgrad 2, FR4):' },
@@ -1330,15 +1330,17 @@ export const TOPICS: HelpTopic[] = [
     see: ['verdict', 'critique', 'check-open', 'stress-test', 'chip-review', 'check-dfm', 'check-wiring', 'check-voltages', 'waivers', 'bom-order']
   },
   {
-    id: 'verdict', title: 'Gesamturteil: nicht fertig, fast fertig oder bestellfertig', group: 'Prüfen und Simulieren',
+    id: 'verdict', title: 'Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig', group: 'Prüfen und Simulieren',
     summary: 'Ein Satz für die ganze Platine. Er steht in der Prüfung, bei Stückliste & Export, im Entwurfsfenster und bei einer verbundenen KI gleich.',
     body: [
       { list: [
         '**Nicht fertig**: Etwas sperrt, zum Beispiel eine offene Verbindung, ein Fehler der Regelprüfung oder zu schmales Kupfer für den Strom. So nicht bestellen.',
+        '**Schaltung nicht beurteilt**: Nichts sperrt, aber zu den Leistungsteilen oder zu Schaltern für hohe Spannung fehlen Ströme und Spannungen. Geprüft ist dann nur die Fertigung. Das Urteil nennt die Netze, deren Angaben am meisten klären. Trag sie unter „Strom & Wärme“ ein.',
         '**Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.',
         '**Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.'
       ] },
-      { p: '**Hier nicht geprüft** nennt, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.' },
+      { p: 'Was **Strom & Wärme** gerechnet hat, zählt mit: Fließt der Strom an einer Stelle viel zu dicht, sperrt das. Änderst du das Kupfer dieses Netzes, bleibt der Punkt offen, bis du neu rechnest.' },
+      { p: '**Hier nicht geprüft** nennt, nach Thema zusammengefasst, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.' },
       { p: 'Offene Punkte nimmst du mit Begründung hin, mehrere gleichartige auch zusammen. Schutz geht nur einzeln: Not-Aus, Verpolung, Sicherung, offene Versorgung und eine ausgefallene Belastungsprobe. Auch auslaufende Teile, Widersprüche bei der Teilenummer und abgebrochene Prüfungen halten „bestellfertig" auf.' },
       { p: 'Nach einer Änderung rechnet das Urteil kurz neu. Auf großen Platinen dauert das einige Sekunden. Du kannst solange weiterarbeiten.' },
       { warn: 'Auch „bestellfertig" ist keine Zusage, dass das Gerät funktioniert. Pinbelegung und Werte mit den Datenblättern vergleichen.' }
@@ -1866,6 +1868,9 @@ export const TOPICS: HelpTopic[] = [
       { list: [
         '**Versorgung**: die Spannung, bei Bedarf als Bereich, dazu freiwillig der Höchststrom der Quelle.',
         '**Last**: je Ausgang Ohm, Watt oder Ampere. **nichts** heißt, dass dort nichts hängt. Hat BoardLab einen Anschluss falsch eingeordnet, wählst du daneben die richtige Art.',
+        '**Mehrere Ausgänge an einem Stecker** (Schrittmotor, LED-Kanäle): Gilt ein Wert für jeden einzeln, „je 1,5 A“ schreiben.',
+        '**Akku hinter einem Lader oder einer Diode**: Er zählt als Last. Fragt BoardLab nach dem Ladestrom, den höchsten eintragen, den die Schaltung zulässt.',
+        '**Regelt ein Transistor** statt nur zu schalten (Stromsenke, Längsregler, Operationsverstärker am Gate), fragt BoardLab nach der Spannung an der Last. Verlust ist der Rest der Versorgungsspannung mal Strom. Ohne diese Angabe bleibt er offen.',
         'Daraus entsteht der **Leistungsbaum**: jede Schiene und jeder Wandler mit Strom, Leistung und Verlust. Ein Klick auf eine Zeile zeigt Bereich und Herkunft.',
         '**mind.** steht vor einem Strom, solange an einem Ausgang die Angabe fehlt oder der Strom eines Teils nicht bekannt ist, etwa bei einem Relaiskontakt, Motor oder fremden Baustein. So ein Strom gilt nie als in Ordnung.',
         'Hängen mehrere Klemmen an derselben Schiene, hält BoardLab eine für die Einspeisung und fragt bei den übrigen nach. Ist es umgekehrt, stellst du die Art um.',

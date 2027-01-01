@@ -16,6 +16,7 @@ import { exportKicadProject } from '../kicad/exportProject'
 import { orderCheck, type OrderResult } from './order'
 import { priceEstimate, type PriceEstimate } from './price'
 import { refillZones } from '../edit/pour'
+import { silkOut, type SilkOut } from '../edit/silkWidth'
 
 /** board = die tatsächlich exportierte Platine (ggf. mit neu gefüllten Flächen); der Aufrufer sollte sie übernehmen. */
 export interface FabPackage {
@@ -28,6 +29,8 @@ export interface FabPackage {
   data: { name: string; content: string; role?: string }[]
   /** Kupferflächen waren ungefüllt oder veraltet und wurden für den Export neu gefüllt; board enthält die neue Füllung */
   refilled: boolean
+  /** Bestückungsdruck unter der kleinsten druckbaren Breite (silkNote sagt, was damit geschehen ist) */
+  silk?: SilkOut
   zip: Uint8Array; order: OrderResult; price: PriceEstimate; board: Board
 }
 
@@ -106,11 +109,12 @@ export async function fabPackage(board: Board, o: { qty?: number; dx?: number; /
   const zip = new JSZip()
   for (const f of [...fab, ...extra]) zip.file(f.name, f.content, { date })
   const data = await zip.generateAsync({ type: 'uint8array', compression: 'DEFLATE' })
+  const silk = silkOut(b)
   const order = orderCheck(b, undefined, qty, { files: { checks: contents } })
   const price = priceEstimate(b, qty)
   return {
     ok: blockers.length === 0 && checks.length > 0 && checks.every(c => c.ok) && !contents.some(c => c.state === 'fail' && !c.layout),
-    blockers, checks, contents, files: [...fab, ...extra].map(f => f.name), data: [...fab, ...extra], refilled: b !== board, zip: data, order, price, board: b,
+    blockers, checks, contents, files: [...fab, ...extra].map(f => f.name), data: [...fab, ...extra], refilled: b !== board, ...(silk ? { silk } : {}), zip: data, order, price, board: b,
   }
 }
 

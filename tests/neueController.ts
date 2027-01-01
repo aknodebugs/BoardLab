@@ -6,6 +6,8 @@ import { fixedAssumptions } from '../src/core/design/questions'
 import { checkRequirements, parseRequirements } from '../src/core/design/requirements'
 import { constants } from '../src/core/firmware/api'
 import { gpioLabel, gpioName, TARGETS, targetOf } from '../src/core/firmware/target'
+import { baueKern } from '../src/core/firmware/kerne'
+import { transpile } from '../src/core/firmware/transpile'
 import type { Board } from '../src/core/model'
 import type { BuiltCircuit } from '../src/core/circuit/build'
 import { exampleSketch, parseGpio } from '../src/renderer/src/bench/input'
@@ -61,6 +63,38 @@ ok(targetOf('ESP32-C6-MINI-1-N4').name === 'ESP32-C6' && targetOf('ESP32-C3').na
   ok(parseGpio('13', nrf) === 13 && parseGpio('P0.13', nrf) === 13 && parseGpio('p1.05', nrf) === 37 && parseGpio('P0.40', nrf) === undefined, 'GPIO-Tabelle beim nRF52: P0.13, P1.05 und Nummern')
   ok(gpioName(parseGpio('PB23', sam)!, sam) === 'PB23' && gpioName(parseGpio('PA15', sam)!, sam) === 'PA15' && parseGpio('48', sam) === 48 && parseGpio('PB40', sam) === undefined && gpioOfPin('PA17', sam) === parseGpio('PA17', sam), 'GPIO-Tabelle beim SAMD21: PB23 und Nummern')
 }
+{ // Welche Ports und wie viele Pins ein Controller hat, steht an einer Stelle: Sketch, Platine, Eingabe und Meldung müssen dasselbe verstehen
+  const FAELLE: [chip: string, da: string[], fehlt: string[]][] = [
+    ['ATSAMD21G18A', ['PA0', 'PA15', 'PA16', 'PA31', 'PB0', 'PB15', 'PB16', 'PB23', 'PB31'], ['PA32', 'PC0', 'PB40']],
+    ['ATSAMD51J19A', ['PA31', 'PB31', 'PC16', 'PD21'], ['PE0', 'PD32']],
+    ['ATSAME51J19A', ['PA31', 'PB31', 'PC16'], ['PE0']],
+    ['ATSAMC21G18A', ['PA31', 'PB23'], ['PC0']],
+    ['STM32G431CBT6', ['PA0', 'PB14', 'PG10', 'PC13'], ['PA16', 'PB23', 'PJ0']],
+    ['STM32F407VGT6', ['PH0', 'PH1', 'PE15'], ['PB16']],
+    ['CH32V003F4P6', ['PA1', 'PC7', 'PD4'], ['PB0', 'PC8', 'PD15']],
+    ['nRF52840', [], ['PA0', 'PB14']]
+  ]
+  for (const [chip, da, fehlt] of FAELLE) {
+    const t = targetOf(chip), c = constants(t), nr = da.map(n => gpioOfPin(n, t)), pins = (n: string) => { const l: number[] = [], k = baueKern(`const uint8_t LED = ${n};\nvoid setup() { pinMode(LED, OUTPUT); digitalWrite(LED, HIGH); }\nvoid loop() { delay(1); }`, { vio: 3.3, target: t, log: () => {}, read: () => 0, drive: p => { l.push(p) } }); k.resume(0); return { l, err: k.error } }
+    const schlecht = da.filter((n, i) => { const { l, err } = pins(n); return nr[i] === undefined || c[n]?.[1] !== nr[i] || parseGpio(n, t) !== nr[i] || gpioName(nr[i]!, t) !== n || gpioLabel(nr[i]!, t) !== n || !!err || l.at(-1) !== nr[i] })
+    ok(!schlecht.length && new Set(nr).size === nr.length, `${chip}: ${da.join(', ') || 'keine Buchstabenports'} im Sketch, auf der Platine, in der Eingabe und in Meldungen gleich ${schlecht.join(' ')}`)
+    const zuviel = fehlt.filter(n => gpioOfPin(n, t) !== undefined || n in c || parseGpio(n, t) !== undefined || transpile(`void setup(){ pinMode(${n}, OUTPUT); } void loop(){}`, t).errors.length === 0); ok(!zuviel.length, `${chip}: ${fehlt.join(', ')} gibt es nicht ${zuviel.join(' ')}`)
+  }
+  const alle = Array.from({ length: 64 }, (_, i) => gpioOfPin(`P${"AB"[i >> 5]}${i & 31}`, targetOf("ATSAMD21G18A"))); ok(new Set(alle).size === 64 && alle.every(n => n !== undefined && n >= 128 && n < 256), 'SAMD21: 64 Pins, 64 Nummern, alle passen in ein Byte wie in „const uint8_t LED = PB23"')
+  const g4 = targetOf('STM32G431CBT6'), esp = TARGETS.esp32, nrf = targetOf('nRF52840'), n832 = targetOf('nRF52832')
+  ok(['P0.13', 'P1.05', 'P0_13'].every(n => parseGpio(n, g4) === undefined && parseGpio(n, targetOf('ATSAMD21G18A')) === undefined && gpioOfPin(n, g4) === undefined), 'P0.13 gibt es nur beim nRF52, nicht beim STM32 oder SAMD')
+  ok(gpioOfPin('P0.13', nrf) === 13 && gpioOfPin('P1.05/AIN', nrf) === 37 && parseGpio('P1.16', nrf) === undefined && parseGpio('P1.05', n832) === undefined && parseGpio('P0.31', n832) === 31, 'nRF52840: P0.13 auf der Platine erkannt, P1 endet bei 15; der nRF52832 hat nur P0')
+  const nein = ['foo IO7 bar', 'IO7 bar', 'x IO7', 'IO7,', 'IO7/8', 'GPIO 5 6', 'IO 7 oder 8', '7 V', '-7', '7.5', 'IO100', 'FOO_IO7'], ja: [string, number][] = [['IO7', 7], ['io7', 7], ['GPIO7', 7], ['GPIO 7', 7], ['GPIO_7', 7], ['GP7', 7], ['7', 7], ['TXD0', 1], ['SENSOR_VP', 36]]
+  ok(nein.every(x => parseGpio(x, esp) === undefined) && ja.every(([x, n]) => parseGpio(x, esp) === n), `GPIO-Tabelle: nur ein ganzer Pinname zählt ${nein.filter(x => parseGpio(x, esp) !== undefined).join(' | ')} ${ja.filter(([x, n]) => parseGpio(x, esp) !== n).join(' | ')}`)
+  ok(gpioOfPin('IO7/ADC1_6', esp) === 7 && parseGpio('PB14 (LED)', g4) === undefined, 'Pinnamen der Platine dürfen Zusätze tragen, die Eingabe nicht')
+}
+{
+  // Ein Controller, den BoardLab nicht kennt, ist kein ESP32: keine geratenen Pins, und es steht dabei
+  for (const v of ['ATSAME70Q21', 'PIC18F4550', 'LPC1768', 'MSP430G2553', 'STM8S003F3', 'Teensy 4.0', 'Arduino Nano Every', 'EFM32GG11']) { const t = targetOf(v); ok(t.id !== 'esp32' && t.fremd === true && gpioOfPin('PA5', t) === undefined && gpioOfPin('TXD0', t) === undefined && parseGpio('SENSOR_VP', t) === undefined && !('PA0' in constants(t)) && !('ESP32' in t.defines) && gpioLabel(5, t) === 'GPIO 5', `${v}: nicht als ESP32 gelesen (${t.name})`) }
+  ok(['', 'DOIT DEVKIT V1', 'ESP32-P4', 'ESP32-WROOM-32E', 'Arduino Nano ESP32'].every(v => targetOf(v).id === 'esp32' && !targetOf(v).fremd) && !targetOf('ATSAMD21').fremd && targetOf('Arduino Uno').id === 'avr', 'ESP32 und bekannte Controller bleiben, was sie sind')
+  const nrf = [targetOf('nRF52832'), targetOf('nRF52833'), targetOf('nRF52840'), targetOf('nRF5340')]
+  ok(JSON.stringify(nrf.map(t => ['31', '32', '41', '42', '47', '48'].map(x => parseGpio(x, t) !== undefined ? 1 : 0).join(''))) === JSON.stringify(['100000', '111000', '111110', '111110']), 'nRF52: Auch als bloße Zahl gibt es nur vorhandene Pins')
+}
 console.log('Beispiel-Sketch')
 {
   const sketch = (v: string, nets: [string, number][], b?: Board) => { const s = exampleSketch({ pins: nets.map(([net, gpio], i) => ({ key: 'U1.' + i, ref: 'U1', pad: String(i), net, gpio })) } as unknown as BuiltCircuit, targetOf(v), b); return { outs: /outPins\[\] = \{(.*)\}/.exec(s)![1], btn: /BTN_PIN = (\w+)/.exec(s)?.[1], led: /LED_PIN = (\w+)/.exec(s)?.[1], s } }
@@ -69,6 +103,8 @@ console.log('Beispiel-Sketch')
   ok(g.outs === 'PB9' && g.btn === undefined && g.led === 'PB5', `STM32G431: dimmt LED2, fasst SWD, Quarz und Startpin nicht an (${g.outs}, Taster ${g.btn})`)
   const one = sketch('STM32G431CBT6', [['N1', A(13)], ['N2', A(14)], ['LED1', B(5)], ['CAN_RX', A(11)]]); ok(one.outs === 'PB5' && !one.led, 'nur eine LED: Sie wird gedimmt, keine Busleitung und kein SWD-Pin')
   const c6 = sketch('ESP32-C6-MINI-1-N4', [['LED1', 0], ['USB_DM', 12], ['USB_DP', 13], ['ESP_IO8', 8], ['ESP_BOOT', 9], ['SDA', 19], ['SCL', 23]]); ok(c6.outs === '0', `ESP32-C6: USB, Startpins und I²C bleiben unberührt (${c6.outs})`)
+  const sam = targetOf('ATSAMD21G18A'), P = (n: string) => gpioOfPin(n, sam)!, sm = sketch('ATSAMD21G18A', [['N1', P('PA30')], ['N2', P('PA31')], ['LED1', P('PB23')], ['LED2', P('PA13')]]); ok(sm.outs === 'PA13' && sm.led === 'PB23' && !transpile(sm.s, sam).errors.length, `SAMD21: SWD liegt an PA30 und PA31, PA13 ist frei (${sm.outs}, ${sm.led})`)
+  ok(transpile(sketch('nRF52840', [['CAN_RX', 5]]).s, targetOf('nRF52840')).errors.length === 0, 'nRF52: Der Beispiel-Sketch nennt keinen Pin, den es dort nicht gibt')
   const no = sketch('STM32G431CBT6', [['CAN_RX', A(11)], ['CAN_TX', A(12)]]); ok(/kein freier Ausgang erkannt/.test(no.s), 'kein freier Ausgang: Der Sketch sagt es')
   ok(sketch('RP2040', [['BTN1', 8], ['PWM_A', 9], ['SW1', 10]]).btn === '8' && sketch('RP2040', [['SW1', 10], ['PWM_A', 9]]).btn === '10', 'Taster werden weiter erkannt')
 }

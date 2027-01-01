@@ -64,6 +64,21 @@ one(hits(set(pads(0.12, true).track('HV', 0.5, [20, 20], [20, 40]).track('SIG', 
   one(hits(set(zone.b, { HV: [400, 400], SIG: [0, 0] })), 'error', /0,15 mm/, 'Fläche am Pad, die neben der Nachbarbahn weiterläuft')
 }
 
+{
+  // Pads selbst zu eng: bis 0,5 mm gerade heraus nur ein Hinweis je Bauteil, weiter draußen ein Fehler, egal wie gestückelt
+  const R = zufall(11), exit = (pitch: number, w: number, u: number, y: number, cut = false, turn = true) => { const t = new Bench(80, 60).part('U1', 'X', 'QFN', 20, 20, [['1', '', 'HV', 0, 0, w, 0.8], ['2', '', 'SIG', pitch, 0, w, 0.8]])
+    const split = (p: [number, number][]) => !cut ? p : p.flatMap((q, i): [number, number][] => { if (!i) return [q]; const o = p[i - 1]; return [...Array.from({ length: Math.floor(R() * 6) }, () => R()).sort((a, b) => a - b).map((s): [number, number] => [o[0] + (q[0] - o[0]) * s, o[1] + (q[1] - o[1]) * s]), q] })
+    t.track('HV', w, ...split(turn ? [[20, 20], [20, 20.4 + y], [18, 22.4 + y], [18, 40]] : [[20, 20], [20, 40]])).track('SIG', w, ...split([[20 + pitch, 20], [20 + pitch, 40]])); return set(t.b, { HV: [u, u], SIG: [0, 0] }, 0.05) }
+  for (const [p, w, u] of [[0.4, 0.28, 60], [0.5, 0.3, 120], [0.65, 0.4, 120], [1.27, 0.6, 400]] as const) {
+    const near = [0.1, 0.3, 0.5].map(y => exit(p, w, u, y)), n = runDrc(near[2]).notes ?? []
+    const own = n.filter(x => /^U1: Gehäuse selbst enger als/.test(x.text)); ok(near.every(b => !hits(b).length) && own.length === 1, `Raster ${p} mm, ${u} V, bis 0,5 mm gerade heraus: ${own[0]?.text}`)
+    ok(hits(exit(p, w, u, 1))[0]?.severity === 'error' && hits(exit(p, w, u, 0.6))[0]?.severity === 'error' && hits(exit(p, w, u, 0, false, false))[0]?.severity === 'error', '… 0,6 mm, 1 mm und ganz gerade: Fehler')
+    let odd = 0; for (let i = 0; i < 25; i++) { const y = [0.2, 0.5, 0.6, 1, 3][i % 5], a = exit(p, w, u, y), b = exit(p, w, u, y, true), sum = (x: Board) => { const d = runDrc(x); return JSON.stringify([d.violations.filter(v => v.kind === 'volt').map(v => [v.severity, v.value!.toFixed(2)]), d.notes?.map(q => q.text.replace(/ mit .*/, ''))]) }; if (sum(a) !== sum(b)) odd++ }
+    ok(!odd, `… 25 zufällige Stückelungen: ${odd} mit anderem Ergebnis`)
+  }
+  const wide = runDrc(set(pads(0.6, true).b, { HV: [80, 90], SIG: [0, 5] })).notes ?? []; ok(!wide.length, 'Gehäuse mit genug Abstand: kein Hinweis')
+}
+
 console.log('Zoll und Millimeter')
 for (const [mil, tab, u, layer] of [[4, 0.1, 48, 'In1.Cu'], [5, 0.13, 48, 'F.Cu'], [5, 0.13, 100, 'F.Cu'], [8, 0.2, 170, 'In1.Cu'], [10, 0.25, 400, 'In1.Cu'], [16, 0.4, 170, 'F.Cu'], [32, 0.8, 400, 'F.Cu']] as const) {
   const at = (gap: number) => hits(set(pair('HV', 'SIG', gap, layer).b, { HV: [u, u], SIG: [0, 0] }, 0.05)).length
