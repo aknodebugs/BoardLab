@@ -16,7 +16,7 @@ const SMALL = new Set<string>(['led', 'button', 'size'])
 /** Auftrag aus der Platine: unbestätigte Annahmen und nicht Umgesetztes. Angaben des Aufrufers gehen vor. */
 export function boardRelease(board: Board, o: ReleaseInput = {}): ReleaseState {
   withProps(board)
-  const ai = guidedRelease(board); o = { ...o, ...(ai.risks.length ? { risks: [...(o.risks ?? []), ...ai.risks] } : {}), gaps: [...(o.gaps ?? []), ...ai.gap], judged: ai.judged }
+  const ai = guidedRelease(board); o = { ...o, ...(ai.risks.length ? { risks: [...(o.risks ?? []), ...ai.risks], riskMarks: { ...o.riskMarks, ...ai.marks } } : {}), gaps: [...(o.gaps ?? []), ...ai.gap], judged: ai.judged }
   const d = board.design; if (!d) return releaseState(board, o)
   // Steht eine Abweichung trotz Freigabe wieder in der Liste, ist sie schlechter geworden: Dann deckt die Freigabe auch die mit entschiedenen Punkte nicht mehr
   // Bewusste Abweichungen stehen mit eigenem Satz da, nicht noch einmal als „nicht umgesetzt"; Hingenommenes gar nicht mehr

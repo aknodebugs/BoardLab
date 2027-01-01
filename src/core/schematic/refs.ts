@@ -56,7 +56,8 @@ export function renameMentions(b: Board, m: RefMap): Board {
     return w.objs?.length ? { ...n, key: waiverKey({ ...n, severity: 'warn' }) } : n
   })
   // Der Fingerabdruck enthält die Bezeichner: Nach dem Umbenennen sind diese Fragen wieder offen, das Urteil bleibt als Vorlage lesbar
-  if (b.judged) out.judged = b.judged.map(j => ({ ...j, id: text(j.id), reason: text(j.reason), refs: j.refs.map(text), ...(j.lines ? { lines: j.lines.map(l => ({ ...l, text: text(l.text), why: text(l.why), ...(l.place ? { place: text(l.place) } : {}), ...(l.is ? { is: text(l.is) } : {}), ...(l.earlier ? { earlier: l.earlier.map(e => ({ ...e, text: text(e.text) })) } : {}) })) } : {}) }))
+  const ofJudged = (j: NonNullable<Board['judged']>[number]): typeof j => ({ ...j, id: text(j.id), reason: text(j.reason), refs: j.refs.map(text), ...(j.lines ? { lines: j.lines.map(l => ({ ...l, text: text(l.text), why: text(l.why), ...(l.place ? { place: text(l.place) } : {}), ...(l.is ? { is: text(l.is) } : {}), ...(l.earlier ? { earlier: l.earlier.map(e => ({ ...e, text: text(e.text) })) } : {}) })) } : {}), ...(j.against?.places ? { against: { ...j.against, places: j.against.places.map(text) } } : {}), ...(j.past ? { past: j.past.map(ofJudged) } : {}) })
+  if (b.judged) out.judged = b.judged.map(ofJudged)
   if (b.settled) out.settled = b.settled.map(s => ({ ...s, key: text(s.key), ...(s.text ? { text: text(s.text) } : {}), ...(s.of ? { of: text(s.of) } : {}), ...(s.note ? { note: text(s.note) } : {}) }))
   // Angaben an Steckern und Teilen: „#U1“ ist ein Teil, sonst ein Netz, mit „=“ die ganze Schiene, mit „>“ der Ladestrom
   if (b.plugs) out.plugs = keys(b.plugs, k => k.startsWith('#') ? '#' + ofRef(m)(k.slice(1)) : (/^[=>]/.exec(k)?.[0] ?? '') + ofNet(m)(k.replace(/^[=>]/, '')))

@@ -36,7 +36,11 @@ export interface Judged {
   /** erst ein Teil der Zeilen ist beantwortet: Der Punkt bleibt offen */
   part?: boolean
   /** Früheres „Fehler" oder „Risiko" zum selben Stand, dem dieses Urteil widerspricht: bleibt sichtbar, bis der Nutzer entscheidet */
-  against?: { verdict: JudgeVerdict; reason: string; by?: string; /** Die Stelle ist seitdem geändert: bleibt nur, bis der Punkt ganz neu beurteilt ist */ changed?: true }
+  against?: { verdict: JudgeVerdict; reason: string; by?: string; /** Die Stelle ist seitdem geändert: bleibt nur, bis der Punkt ganz neu beurteilt ist */ changed?: true; /** Zeilen und Stellen des früheren Urteils: Erst wenn sie entlastet sind, fällt es weg */ keys?: string[]; places?: string[] }
+  /** Abdruck eines freien Funds ohne die Lage des Teils */
+  near?: true
+  /** Frühere Urteile zu anderen Ständen dieser Stelle, das jüngste zuerst. Ein entlastendes gilt nur an seinem Abdruck, ein Fehler oder Risiko, bis es dort entlastet ist */
+  past?: Judged[]
 }
 export type LineState = 'ok' | 'Fehler' | 'Risiko' | 'unklar'
 export const LINE_STATES: LineState[] = ['ok', 'Fehler', 'Risiko', 'unklar']
@@ -185,10 +189,13 @@ export interface AnswerIn { id: string; verdict: JudgeVerdict; reason: string; s
 /** Urteile eintragen. Wirft mit dem Grund, wenn eines unvollständig ist; dann wird keins übernommen */
 export function judge(board: Board, answers: readonly AnswerIn[], by?: string, date = new Date().toISOString()): Board {
   const points = new Map(guidedBlocks(board).flatMap(b => b.points.map(p => [p.id, p] as const))), clean = (t: string | undefined, n: number) => (t ?? '').replace(/\s+/g, ' ').trim().slice(0, n)
-  const earlier = new Map((board.judged ?? []).map(j => [j.id, j]))
+  const earlier = new Map(currentJudged(board).map(j => [j.id, j]))
   /** Ein „in Ordnung" löscht ein früheres „Fehler" zum selben Stand nicht, es widerspricht ihm */
   const clash = (id: string, verdict: JudgeVerdict, print: string): Pick<Judged, 'against'> => {
-    const j = earlier.get(id); if (!j || !samePrint(j.print, print) || verdict === 'Fehler') return {}
+    const j = earlier.get(id); if (!j || verdict === 'Fehler') return {}
+    // Nach einer Änderung entlastet nur ein „in Ordnung"; „nicht beurteilbar" lässt den früheren Fund offen
+    if (!samePrint(j.print, print)) return verdict === 'nicht beurteilbar' && isBad(j) ? { against: againstOf(j) } : {}
+    if (j.against?.changed) return verdict === 'in Ordnung' ? {} : { against: j.against }
     if (j.verdict === 'Fehler' || j.verdict === 'Risiko' && verdict !== 'Risiko') return { against: { verdict: j.verdict, reason: j.reason, ...(j.by ? { by: j.by } : {}) } }
     return j.against ? { against: j.against } : {}
   }
@@ -199,7 +206,7 @@ export function judge(board: Board, answers: readonly AnswerIn[], by?: string, d
     if (a.verdict !== 'nicht beurteilbar' && !source) throw new Error(`${a.id}: source fehlt. Datenblatt mit Stelle nennen, die Rechnung, oder ehrlich „Fachwissen, nicht nachgeschlagen". Geht nichts davon: verdict „nicht beurteilbar".`)
     return { id: a.id, verdict: a.verdict, reason, ...(source ? { source } : {}), ...(by?.trim() ? { by: /board\s?lab/i.test(by) ? 'verbundene KI' : clean(by, 60) } : {}), date, print: p.print, refs: p.refs, ...clash(a.id, a.verdict, p.print) }
   })
-  const ids = new Set(fresh.map(a => a.id)); return { ...board, judged: [...(board.judged ?? []).filter(a => !ids.has(a.id)), ...fresh] }
+  return succeed(board, fresh)
 }
 
 /** Kennung eines frei abgegebenen Funds (review_board, findings): gehört zu keiner Frage, gilt für die Teile an seiner Stelle */
@@ -229,9 +236,52 @@ export function findPrint(board: Board, place: string, lay = false): string | un
   return hash([f ? partOf(f) : 'Netz', ...new Set(pins), ...(lay && f ? [`${f.at.x.toFixed(2)},${f.at.y.toFixed(2)},${f.rot},${f.side}`] : [])].join('\n'))
 }
 /** Gilt ein Fund noch für das, was jetzt auf der Platine liegt? */
-export const findFresh = (board: Board, j: Judged): boolean => { const l = j.lines?.[0]; return !!l && j.print === findPrint(board, l.place ?? '', !l.is) }
+export const findFresh = (board: Board, j: Judged): boolean => { const l = j.lines?.[0]; return !!l && j.print === findPrint(board, l.place ?? '', !j.near && !l.is) }
 /** So heißt ein Fund, an dessen Stelle etwas geändert wurde. Er bleibt offen, bis er neu beurteilt oder zurückgenommen ist */
 export const MOVED = 'Stelle geändert, neu beurteilen'
+const isBad = (j: Judged): boolean => j.verdict === 'Fehler' || j.verdict === 'Risiko'
+/** Abdruck einer Stelle, die es nicht mehr gibt */
+export const NO_SPOT = 'weg'
+/** Ein Fund, der nach einer Änderung noch nicht entlastet ist, als Vermerk am neuen Urteil */
+export const againstOf = (j: Judged): NonNullable<Judged['against']> => j.against?.changed && !isBad(j) ? j.against : { verdict: j.verdict, reason: j.reason, ...(j.by ? { by: j.by } : {}), changed: true, ...(j.lines ? { keys: j.lines.filter(l => l.state === 'Fehler' || l.state === 'Risiko').map(l => l.key), places: j.lines.flatMap(l => (l.state === 'Fehler' || l.state === 'Risiko') && l.place ? [l.place] : []) } : {}) }
+/** Abdruck der Stelle eines Urteils auf dieser Platine */
+export function spotPrint(board: Board, j: Judged, place = j.lines?.[0]?.place): string {
+  return j.id.startsWith(FOUND) ? findPrint(board, place ?? '', !j.near && !j.lines?.[0]?.is) ?? NO_SPOT : pointPrints(board).get(j.id) ?? NO_SPOT
+}
+const printMemo = new BoardMemo<Map<string, string>>()
+const pointPrints = (board: Board) => printMemo.get(board) ?? printMemo.set(board, new Map(guidedBlocks(board).flatMap(b => b.points.map(p => [p.id, p.print] as const))))
+/** Alle Fassungen eines Urteils, die jüngste zuerst */
+export const versionsOf = (j: Judged): Judged[] => { if (!j.past) return [j]; const { past, ...own } = j; return [own, ...past] }
+const PAST_MAX = 30
+/** Fassungen (jüngste zuerst) zu einem Eintrag: je Abdruck und Name der Stelle die jüngste, dazu immer der letzte Fehler. War nie etwas beanstandet, reicht das letzte Urteil */
+export function joinVersions(list: readonly Judged[]): Judged {
+  const head = list[0], bad = list.find(isBad); if (!bad) return head
+  const seen = new Set<string>(), keep = list.filter(v => { const k = `${v.print}|${v.lines?.[0]?.place ?? ''}`, first = !seen.has(k); seen.add(k); return first || v === bad }), past = keep.slice(1, PAST_MAX + 1)
+  if (bad !== head && !past.includes(bad)) past.push(bad)
+  return past.length ? { ...head, past } : head
+}
+/** Neue Urteile eintragen; die früheren zu anderen Ständen bleiben dabei */
+export function succeed(board: Board, fresh: readonly Judged[]): Board {
+  const out = new Map((board.judged ?? []).map(j => [j.id, j]))
+  for (const j of fresh) { const old = out.get(j.id); out.set(j.id, old ? joinVersions([{ ...j, date: old.date > j.date ? old.date : j.date }, ...versionsOf(old)]) : j) }
+  return { ...board, judged: [...out.values()] }
+}
+const currentMemo = new BoardMemo<Judged[]>()
+/** Die Urteile, wie sie für den jetzigen Stand gelten: das jüngste, das an genau diesem Abdruck abgegeben ist, sonst der letzte Fehler. So kommt ein Fund
+ *  zurück, wenn der Fehler zurückkommt, egal auf welchem Weg, und eine Rücknahme gilt nur für den Stand, an dem sie erklärt wurde */
+export function currentJudged(board: Board): Judged[] {
+  return currentMemo.get(board) ?? currentMemo.set(board, (board.judged ?? []).map(j => {
+    if (!j.past?.length) return j
+    const all = versionsOf(j), places = [...new Set(all.flatMap(v => v.lines?.[0]?.place ?? []))]
+    for (const v of all) {
+      if (!v.id.startsWith(FOUND)) { if (samePrint(v.print, spotPrint(board, v))) return v; continue }
+      const own = spotPrint(board, v); if (own !== NO_SPOT) { if (own === v.print) return v; continue }
+      // Unter diesem Namen gibt es die Stelle hier nicht: Vor oder nach einer Umnummerierung heißt sie anders
+      const other = places.find(p => spotPrint(board, v, p) !== NO_SPOT); if (other === undefined ? v.print === NO_SPOT : spotPrint(board, v, other) === v.print) return other === undefined ? v : { ...v, refs: all.find(x => x.lines?.[0]?.place === other)!.refs, lines: v.lines!.map(l => ({ ...l, place: other })) }
+    }
+    return all.find(isBad) ?? all[0]
+  }))
+}
 /** Gilt das Urteil noch? Bei Lücken dürfen welche wegfallen, aber keine dazukommen */
 export function samePrint(judged: string, now: string): boolean {
   if (judged === now) return true
@@ -240,12 +290,12 @@ export function samePrint(judged: string, now: string): boolean {
 }
 export interface GuidedState { total: number; /** beurteilt und noch gültig */ done: Judged[]; /** Kennungen ohne gültiges Urteil */ open: string[]; /** beurteilt, aber seitdem geändert */ stale: Judged[]; faults: Judged[]; risks: Judged[]; unclear: Judged[]; /** Urteile, die einem früheren „Fehler" oder „Risiko" widersprechen */ split: Judged[]; /** frei abgegebene Funde, die noch gelten */ finds: Judged[]; /** Fehler und Risiken, deren Stelle seitdem geändert ist: bleiben offen, bis sie neu beurteilt oder zurückgenommen sind */ gone: Judged[]; /** zurückgenommene freie Funde */ back: Judged[] }
 export function guidedState(board: Board): GuidedState {
-  const pts = guidedBlocks(board).flatMap(b => b.points), by = new Map((board.judged ?? []).map(a => [a.id, a])), done: Judged[] = [], stale: Judged[] = [], open: string[] = []
+  const pts = guidedBlocks(board).flatMap(b => b.points), judged = currentJudged(board), by = new Map(judged.map(a => [a.id, a])), done: Judged[] = [], stale: Judged[] = [], open: string[] = []
   for (const p of pts) { const a = by.get(p.id); if (a && samePrint(a.print, p.print) && !a.part) done.push(a); else { open.push(p.id); if (a && !samePrint(a.print, p.print)) stale.push(a) } }
-  const bad = (v?: JudgeVerdict) => v === 'Fehler' || v === 'Risiko', own = (board.judged ?? []).filter(a => a.id.startsWith(FOUND)), finds = own.filter(a => bad(a.verdict) && findFresh(board, a)), half = (board.judged ?? []).filter(a => a.part && bad(a.verdict) && pts.some(p => p.id === a.id && samePrint(a.print, p.print))), all = [...done, ...half, ...finds], known = new Set(pts.map(p => p.id))
+  const bad = (v?: JudgeVerdict) => v === 'Fehler' || v === 'Risiko', own = judged.filter(a => a.id.startsWith(FOUND)), finds = own.filter(a => bad(a.verdict) && findFresh(board, a)), half = judged.filter(a => a.part && bad(a.verdict) && pts.some(p => p.id === a.id && samePrint(a.print, p.print))), all = [...done, ...half, ...finds], known = new Set(pts.map(p => p.id))
   // Auch ein Urteil aus der Schrittfolge verschwindet nicht, nur weil sein Teil geändert, entfernt oder erst zur Hälfte neu beurteilt ist
-  const old = (board.judged ?? []).flatMap((a): Judged[] => a.id.startsWith(FOUND) ? [] : bad(a.verdict) && (stale.includes(a) || !known.has(a.id)) ? [a] : a.part && a.against?.changed && bad(a.against.verdict) ? [{ ...a, verdict: a.against.verdict, reason: a.against.reason }] : [])
-  return { total: pts.length, finds, gone: [...own.filter(a => bad(a.verdict) && !finds.includes(a)), ...old], back: own.filter(a => !bad(a.verdict)), done, open, stale, faults: all.filter(a => a.verdict === 'Fehler'), risks: all.filter(a => a.verdict === 'Risiko'), unclear: done.filter(a => a.verdict === 'nicht beurteilbar'), split: done.filter(a => a.against) }
+  const old = judged.flatMap((a): Judged[] => a.id.startsWith(FOUND) ? [] : bad(a.verdict) && (stale.includes(a) || !known.has(a.id)) ? [a] : a.against?.changed && bad(a.against.verdict) ? [{ ...a, verdict: a.against.verdict, reason: a.against.reason }] : [])
+  return { total: pts.length, finds, gone: [...own.filter(a => bad(a.verdict) && !finds.includes(a)), ...old], back: own.filter(a => !bad(a.verdict)), done, open, stale, faults: all.filter(a => a.verdict === 'Fehler'), risks: all.filter(a => a.verdict === 'Risiko'), unclear: done.filter(a => a.verdict === 'nicht beurteilbar'), split: done.filter(a => a.against && !a.against.changed) }
 }
 /** Vorsatz, der ein fremdes Urteil von den eigenen Befunden trennt */
 export const JUDGED_BY = 'Von der KI beurteilt, nicht von BoardLab geprüft'
@@ -255,12 +305,13 @@ export const judgedText = (a: Judged): string => `${JUDGED_BY}: ${a.id} – ${a.
 /** Für Urteil und Freigabe: Fehler und Risiken der KI, dazu die Lücke */
 /** Was Arbeit macht, steht oben */
 const ORDER: JudgeVerdict[] = ['Fehler', 'Risiko', 'nicht beurteilbar', 'in Ordnung']
-export function guidedRelease(board: Board): { risks: string[]; gap: string[]; judged: string[] } {
+export function guidedRelease(board: Board): { risks: string[]; /** Hingenommen gilt ein Punkt nur für diesen Stand seiner Stelle */ marks: Record<string, Record<string, number>>; gap: string[]; judged: string[] } {
   // Ohne ein einziges Urteil muss niemand die Blöcke rechnen: Die Lücke steht fest
-  if (!board.judged?.length) return { risks: [], judged: [], gap: ['Geführter Prüfdurchgang: Noch niemand hat Typen, Beschaltung und Werte gegen die Datenblätter gehalten (review_board, mit einer verbundenen KI)'] }
+  if (!board.judged?.length) return { risks: [], marks: {}, judged: [], gap: ['Geführter Prüfdurchgang: Noch niemand hat Typen, Beschaltung und Werte gegen die Datenblätter gehalten (review_board, mit einer verbundenen KI)'] }
   const s = guidedState(board), rest = [...(s.open.length ? [`${s.open.length} offen${s.stale.length ? `, davon ${s.stale.length} seit dem Urteil geändert` : ''}`] : []), ...(s.unclear.length ? [`${s.unclear.length} nicht beurteilbar`] : [])]
-  const torn = s.split.filter(a => a.verdict === 'in Ordnung' || a.verdict === 'nicht beurteilbar').map(a => `${JUDGED_BY}: ${a.id} – Widerspruch: zuerst ${a.against!.verdict} (${a.against!.by ?? 'ohne Name'}): ${a.against!.reason}; danach ${a.verdict} (${a.by ?? 'ohne Name'}): ${a.reason}${a.source ? ` (${a.source})` : ''}. Der Nutzer entscheidet`)
-  return { risks: [...[...s.faults, ...s.risks].map(judgedText), ...s.gone.map(goneText), ...torn], judged: [...s.done, ...s.finds, ...s.back].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict)).map(a => `${a.id} – ${a.lines?.[0]?.withdrawn && a.id.startsWith(FOUND) ? 'zurückgenommen' : a.verdict}: ${a.reason}${a.source ? ` (${a.source})` : ''}${a.by ? ` [${a.by}]` : ''}`), gap: [`Geführter Prüfdurchgang: ${s.done.length && s.unclear.length === s.done.length ? 'Nichts beurteilt, die KI hat nur mit „unklar" geantwortet. ' : ''}${s.done.length - s.unclear.length} von ${s.total} Fragen von der KI beurteilt${rest.length ? `, ${rest.join(', ')}` : ''}. Das ist das Urteil der KI, keine Prüfung durch BoardLab`] }
+  const at = (a: Judged) => ({ [`Stand ${hash(spotPrint(board, a).split(';')[0])}`]: 1 }), marks: Record<string, Record<string, number>> = {}, mark = (a: Judged, t: string) => { marks[t] = { ...marks[t], ...at(a) }; return t }
+  const torn = s.split.filter(a => a.verdict === 'in Ordnung' || a.verdict === 'nicht beurteilbar').map(a => mark(a, `${JUDGED_BY}: ${a.id} – Widerspruch: zuerst ${a.against!.verdict} (${a.against!.by ?? 'ohne Name'}): ${a.against!.reason}; danach ${a.verdict} (${a.by ?? 'ohne Name'}): ${a.reason}${a.source ? ` (${a.source})` : ''}. Der Nutzer entscheidet`))
+  return { marks, risks: [...[...s.faults, ...s.risks].map(a => mark(a, judgedText(a))), ...s.gone.map(a => mark(a, goneText(a))), ...torn], judged: [...s.done, ...s.finds, ...s.back].sort((a, b) => ORDER.indexOf(a.verdict) - ORDER.indexOf(b.verdict)).map(a => `${a.id} – ${a.lines?.[0]?.withdrawn && a.id.startsWith(FOUND) ? 'zurückgenommen' : a.verdict}: ${a.reason}${a.source ? ` (${a.source})` : ''}${a.by ? ` [${a.by}]` : ''}`), gap: [`Geführter Prüfdurchgang: ${s.done.length && s.unclear.length === s.done.length ? 'Nichts beurteilt, die KI hat nur mit „unklar" geantwortet. ' : ''}${s.done.length - s.unclear.length} von ${s.total} Fragen von der KI beurteilt${rest.length ? `, ${rest.join(', ')}` : ''}. Das ist das Urteil der KI, keine Prüfung durch BoardLab`] }
 }
 
 function sanitizeLine(raw: unknown): JudgedLine[] {
@@ -272,9 +323,10 @@ function sanitizeLine(raw: unknown): JudgedLine[] {
 /** Urteile aus einem geladenen Projekt: Unlesbares fällt weg */
 export function sanitizeJudged(raw: unknown): Judged[] | undefined {
   if (!Array.isArray(raw)) return undefined
-  const s = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : '', out = raw.flatMap((x): Judged[] => {
+  const s = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : '', strs = (v: unknown, n: number) => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, n).map(x => x.slice(0, 200)) : undefined
+  const one = (x: unknown, deep = false): Judged[] => {
     const o = (x ?? {}) as Partial<Judged>; if (!s(o.id, 80) || !VERDICTS.includes(o.verdict as JudgeVerdict) || !s(o.reason, 1200).trim() || !s(o.print, PRINT_MAX)) return []
-    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), ...(VERDICTS.includes(o.against?.verdict as JudgeVerdict) && s(o.against?.reason, 1200) ? { against: { verdict: o.against!.verdict, reason: s(o.against!.reason, 1200), ...(s(o.against!.by, 60) ? { by: s(o.against!.by, 60) } : {}), ...(o.against!.changed === true ? { changed: true as const } : {}) } } : {}), date: s(o.date, 40), print: s(o.print, PRINT_MAX), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [], ...(Array.isArray(o.lines) ? { lines: o.lines.slice(0, 400).flatMap(sanitizeLine) } : {}), ...(o.part === true ? { part: true } : {}) }]
-  })
+    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), ...(VERDICTS.includes(o.against?.verdict as JudgeVerdict) && s(o.against?.reason, 1200) ? { against: { verdict: o.against!.verdict, reason: s(o.against!.reason, 1200), ...(s(o.against!.by, 60) ? { by: s(o.against!.by, 60) } : {}), ...(o.against!.changed === true ? { changed: true as const } : {}), ...(strs(o.against!.keys, 400) ? { keys: strs(o.against!.keys, 400) } : {}), ...(strs(o.against!.places, 400) ? { places: strs(o.against!.places, 400) } : {}) } } : {}), date: s(o.date, 40), print: s(o.print, PRINT_MAX), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [], ...(Array.isArray(o.lines) ? { lines: o.lines.slice(0, 400).flatMap(sanitizeLine) } : {}), ...(o.part === true ? { part: true } : {}), ...(o.near === true ? { near: true as const } : {}), ...(!deep && Array.isArray(o.past) ? ((p: Judged[]) => p.length ? { past: p } : {})(o.past.slice(0, PAST_MAX + 1).flatMap(p => one(p, true)).filter(p => p.id === s(o.id, 80))) : {}) }]
+  }, out = raw.flatMap(x => one(x))
   return out.length ? out : undefined
 }

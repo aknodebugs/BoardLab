@@ -81,6 +81,8 @@ export interface ReleaseInput {
   reopened?: string[]
   /** Gefahren und bewusste Abweichungen, die noch niemand mit Begründung hingenommen hat */
   risks?: string[]
+  /** Ausmaß zu einzelnen Gefahren, für das Hinnehmen */
+  riskMarks?: Record<string, Marks>
   /** Lücken, die nicht aus der Platine kommen: ausstehender geführter Prüfdurchgang */
   gaps?: string[]
   /** Urteile des geführten Prüfdurchgangs, nur zum Anzeigen */
@@ -152,7 +154,7 @@ export function releaseState(board: Board, o: ReleaseInput = {}): ReleaseState {
     ...sims.risks.map((r): OpenPoint => ({ ...r, way: 'risk' })),
     ...sound.warnings.map(f => pt('warnung')(withRefs(f.title, f.refs))),
     ...score.reservations.map((t): OpenPoint => ({ ...pt(/accept_warning/.test(t) ? 'warnung' : 'risk')(t), ...score.reserve[t] })),
-    ...(o.risks ?? []).map(t => /^Schwächer als gewünscht/.test(t) ? { text: t, way: 'wish' as const, key: t.replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '') } : { ...pt('risk')(t), ...(HARM.test(t) ? { single: true } : {}) }),
+    ...(o.risks ?? []).map(t => /^Schwächer als gewünscht/.test(t) ? { text: t, way: 'wish' as const, key: t.replace(/^Schwächer als gewünscht, vom Nutzer so gewählt: /, '') } : { ...pt('risk')(t), ...(o.riskMarks?.[t] ? { marks: o.riskMarks[t] } : {}), ...(HARM.test(t) ? { single: true } : {}) }),
     ...broken.map(p => ({ text: `${stressLabel(p.title)}${p.fault ? ' (Fehlerfall, hinnehmen oder absichern)' : ''}: ${dot(p.how)}`, way: 'risk' as const, key: stressLabel(p.title), marks: probeMarks(p), ...(p.rule === 'reverse-polarity' ? { single: true } : {}) })),
     ...(stress?.probes ?? []).filter(p => p.tight && !gone(stressLabel(p.title), probeMarks(p))).map(p => ({ text: `${stressLabel(p.title)} knapp an der Grenze, am Muster messen: ${dot(p.how)}`, way: 'risk' as const, key: `${stressLabel(p.title)} knapp an der Grenze`, marks: probeMarks(p) })),
     ...stops.map(t => pt('bauen')(`Bestellung: ${t}`)),
