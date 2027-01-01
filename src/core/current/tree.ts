@@ -185,7 +185,7 @@ function build(raw: Board): PowerTree {
   /** Lässt der Durchgang Strom von a nach b, während a speist? Diode immer, ein Transistor über seine Körperdiode oder wenn ein Signal ihn schaltet; ein Gate an der anderen Versorgung sperrt ihn (Quellenumschaltung) */
   /** Spannung am regelnden Transistor. Volle Spannung an der Last ist oft nur ihr Nennwert: Spricht die Ansteuerung für Linearbetrieb, belegt das keinen Schalter */
   const spare = (f: Footprint, v: number) => { if (v >= 0.05 || !mayRegulate(s.gate(f))) drops[f.ref] = v }
-  const passes = (l: { f: Footprint[]; kind: string }, a: number) => l.kind !== 'transistor' || l.f.some(f => { if (!/^(Q|T)$/.test(prefix(f))) return true; const p = fetChannel(c, f) === 'P', body = role(f, a).some(r => p ? /^(D|DRAIN)\d?$/.test(r) : /^(S|SOURCE)\d?$/.test(r)), g = s.gate(f); return body || !isFet(c, f) || !g.fixed || !c.nets(f).some(n => role(f, n).some(r => /^(G|GATE)\d?$/.test(r)) && at(n).some(x => c.nets(x).some(m => m !== n && !c.gnd(m) && !c.nets(f).includes(m) && (vOf(m) ?? 0) > 0))) })
+  const passes = (l: { f: Footprint[]; kind: string }, a: number) => l.kind !== 'transistor' || l.f.some(f => { if (!/^(Q|T)$/.test(prefix(f))) return true; const p = fetChannel(c, f) === 'P', body = role(f, a).some(r => p ? /^(D|DRAIN)\d?$/.test(r) : /^(S|SOURCE)\d?$/.test(r)), g = s.gate(f); return body || !isFet(c, f) || !g.other && (!g.fixed || !c.nets(f).some(n => role(f, n).some(r => /^(G|GATE)\d?$/.test(r)) && at(n).some(x => c.nets(x).some(m => m !== n && !c.gnd(m) && !c.nets(f).includes(m) && (vOf(m) ?? 0) > 0)))) })
   const input = (r: PlugRow): PlugInput => trial?.row === r ? { amps: trial.amps } : r.input
   const what = (r: PlugRow) => `${r.refs.join(', ')} ${r.title}`
 

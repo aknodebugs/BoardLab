@@ -59,7 +59,7 @@ const mA = (a: number) => a < 1 ? `${de(a * 1000, 1)} mA` : `${de(a)} A`
 /** Offener Kollektor oder Drain: zieht nur nach unten, liefert keinen Strom in die Leitung */
 const OPEN_C = /LM[123]?[23]?(39|93|11)(?!\d)|LM290[13]|LMV7235|TLV803|TPS3839|PC8\d7|EL8\d7|LTV-?8\d7|TLP\d{3}/
 /** Eingänge nehmen dauernd keinen nennenswerten Strom auf */
-const INPUT = /^([HL]?IN[A-D]?[+-]?\d?|[+-]IN[A-D]?\d?|INPUT[A-D]?|EN[A-D]?\d?|SHDN|SD|N?RE?SE?T|FB|VFB|COMP|CLK|SCK|SDI|MOSI|CS|NCS|[SR]XD?|IN\/[A-D]|[+-]\/[A-D]?)[#BN]?$/
+const INPUT = /^([HL]?IN[A-D]?[+-]?\d?|[+-]IN[A-D]?\d?|IN[1-4][+-]|INPUT[A-D]?|EN[A-D]?\d?|SHDN|SD|N?RE?SE?T|FB|VFB|COMP|CLK|SCK|SDI|MOSI|CS|NCS|[SR]XD?|IN\/[A-D]|[+-]\/[A-D]?)[#BN]?$/
 const OPTO = /PC8\d7|EL8\d7|LTV-?8\d7|TLP\d{3}|4N[23]\d|CNY17|MOC30|6N13\d|OPTOISOLATOR|OPTOCOUPLER/
 /** Signalanschlüsse nach Namen: Sie führen höchstens PIN_A, auch wenn der Baustein unbekannt ist */
 const SIGNAL = /^(SDA|SCL|SDO|MISO|INT|ALERT|IRQ|DRDY|DOUT|DIN|DQ|IO\d*|GPIO\d*|P[A-K]\d+|GP\d+|A\d|D\d+|TX|RX|TXD|RXD|PG|PGOOD|N?FAULT|FLT|STAT|READY|BUSY|VREF|REF|ADJ|ADDR\d?|XTAL\d?|OSC\d?|X[IO12]|BOOT0?|SWDIO|SWCLK|USB_?D[PM+-]|D[+-])[#BN]?$/
@@ -101,7 +101,7 @@ export function roughModel(c: RoughCtx) {
    *  (Bausteinpin, Schalter von einer Schiene), gilt deren Bereich, sonst der ganzen Platine; eine unbekannte Einspeisung hat keine Grenze */
   const BLANK = /^(TP|H|MH|FID|MP|C|JP)$/
   const outside = (n: number): [number, number] | undefined => {
-    const l = c.on(n), ext = l.filter(f => !isQ(f) && !isIC(f) && !BLANK.test(prefix(f)) && !/^(R|L|D|F|FB|FU|LED|TH|RT|RV|NTC|ZD|Q|T)$/.test(prefix(f))); if (!ext.length) return undefined
+    const l = c.on(n), ext = l.filter(f => !isQ(f) && !isIC(f) && !BLANK.test(prefix(f)) && !coilOf(f)?.includes(n) && !/^(R|L|D|F|FB|FU|LED|TH|RT|RV|NTC|ZD|Q|T)$/.test(prefix(f))); if (!ext.length) return undefined
     if (l.some(f => isIC(f) && role(f, n).some(x => SUPPLY.test(x)) && !channelFrom(n))) return [-Infinity, Infinity]
     if (channelFrom(n) || l.some(f => isIC(f) && !role(f, n).some(x => SUPPLY.test(x)))) return undefined
     // Am Stecker mit eigener Versorgung (USB, Sensorleitung) liegen die Signale nicht über dieser
@@ -124,6 +124,8 @@ export function roughModel(c: RoughCtx) {
     const adj = l.find(f => c.cls(f) === 'ldo' && role(f, n).some(x => /^ADJ/.test(x))), o = adj?.pads.find(p => p.net && known[p.net] !== undefined && /^V?O(UT)?/.test(c.roles(adj).get(p.num) ?? ''))?.net; if (o) return [known[o]! - 1.3, known[o]! + 1.3]
     const v = c.on(n).filter(f => /^R/.test(prefix(f))).flatMap(f => nets(f).filter(m => m !== n && known[m] !== undefined).map(m => known[m]!)); return [Math.min(...v, ...r.map(x => x[0])), Math.max(...v, ...r.map(x => x[1]))]
   }
+  /** Netze der Spule eines Relais: Anschlüsse A1 und A2 oder COIL. undefined = nicht erkennbar, dann begrenzt das Relais nichts */
+  const coilOf = (g: Footprint): number[] | undefined => { const l = isSolidState(g) ? [] : [...new Set(g.pads.filter(p => p.net && [p.num, ...role(g, p.net)].some(x => /^(A[12]|COIL[-_ ]?[12+-]?)$/i.test(x))).map(p => p.net))]; return l.length === 2 ? l : undefined }
   const open = board.nets.flatMap((_, n) => n && known[n] === undefined && c.on(n).length ? [n] : [])
   for (let k = 0, moved = true; moved && k < 40; k++) {
     moved = false
@@ -134,6 +136,7 @@ export function roughModel(c: RoughCtx) {
         if (isQ(f)) { for (const m of l) if (!role(f, m).some(r => GATE.test(r))) add(range[m]) }
         else if (isIC(f)) { const r = fed(f); if (r && !role(f, n).some(x => SUPPLY.test(x))) add(r, role(f, n).some(r => /^(VB|BST|BOOT|BOOST|CB|VCP|CPH)\d?$/.test(r)) ? 15 : 0) }
         else if (p === 'C') continue   // sperrt Gleichspannung
+        else if (coilOf(f)?.includes(n)) add(range[coilOf(f)!.find(m => m !== n)!])
         else if (/^(R|L|D|F|FB|FU|JP|LED|TH|RT|RV|NTC|ZD)$/.test(p) && l.length === 1) add(range[l[0]])
       }
       add(outside(n))
@@ -156,8 +159,6 @@ export function roughModel(c: RoughCtx) {
   // ---------------------------------------------------------------- Dauerstrom, den ein Netz liefert oder aufnimmt
   /** dir 'out': Strom, der das Netz verlässt; minus: Spannung, die ein Bauteil davor schon abzieht (Z-Diode) */
   const busy = new Set<number>()
-  /** Netze der Spule eines Relais: Anschlüsse A1 und A2 oder COIL. undefined = nicht erkennbar, dann begrenzt das Relais nichts */
-  const coilOf = (g: Footprint): number[] | undefined => { const l = isSolidState(g) ? [] : [...new Set(g.pads.filter(p => p.net && [p.num, ...role(g, p.net)].some(x => /^(A[12]|COIL[-_ ]?[12+-]?)$/i.test(x))).map(p => p.net))]; return l.length === 2 ? l : undefined }
   const flow = (n: number, not: Footprint, dir: 'in' | 'out', minus = 0, seen: number[] = [], /** anderes Ende des Bauteils: Was dorthin zurückführt, liegt parallel und liefert nichts */ avoid = 0, /** mehr braucht der Aufrufer nicht zu wissen */ enough = Infinity): number => {
     const own = iOf(n); if (c.on(n).length < 2) return own ?? Infinity   // noch nichts angeschlossen
     if (known[n] !== undefined && !seen.length) return own ?? Infinity
@@ -280,6 +281,15 @@ export function roughModel(c: RoughCtx) {
     const i = through(f, a, k, false); if (!Number.isFinite(i)) return undefined
     return { ...anyLoose([k, a]), ...est(f, vf * i, vf * i * 0.5, `Uf · I: ${de(vf)} V mal höchstens ${mA(i)}, mehr führen die Nachbarn nicht`, 'Uf · I mit dem Strom, den die Nachbarn führen können') }
   }
+  /** Hängt an diesem Netz außer f nur, was sich wie ein Widerstand verhält: Widerstand, Relaisspule, beides auch hinter einem Kontakt, sperrende Freilaufdiode */
+  const ohmic = (n: number, f: Footprint, seen: number[] = []): boolean => known[n] === undefined && !seen.includes(n) && c.on(n).every(x => {
+    const p = prefix(x), to = nets(x).filter(m => m !== n); if (x === f || /^(C|EC|CE|TP)$/.test(p)) return true
+    if (/^R/.test(p)) return (ohmOf(x) ?? 0) >= 1 && to.length === 1
+    if (/^(D|CR)$/.test(p)) return to.length === 1 && known[to[0]] !== undefined && !zenerModel(c.info(x).text) && (role(x, n).some(y => /^(K|CATHODE)$/.test(y)) ? known[to[0]]! <= 0 : role(x, n).some(y => /^(A|ANODE)$/.test(y)) && known[to[0]]! >= Math.max(0, ...channel(f).map(m => known[m] ?? 0)))
+    if (isIC(x)) { const r = role(x, n); return r.length > 0 && r.every(y => INPUT.test(y)) }   // Messeingang, führt keinen Strom
+    const l = coilOf(x); if (!l) return false; if (l.includes(n)) return true
+    const con = contacts(x).filter(q => q.includes(n)).flat().filter(m => m !== n && m > 0); return con.length > 0 && con.every(m => c.on(m).length < 2 || ohmic(m, x, [...seen, n]))
+  })
   function transistor(f: Footprint): RoughEst | undefined { const e = switching(f); return e && { ...anyLoose(channel(f)), ...e } }
   function switching(f: Footprint): RoughEst | undefined {
     const l = channel(f); if (l.length < 2 || !sure) return undefined
@@ -287,7 +297,10 @@ export function roughModel(c: RoughCtx) {
     const steer = c.gate?.(f), held = (e: RoughEst): RoughEst => e.hi <= 0.1 ? e : { ...e, open: gateSay(steer!) }, linear = steer !== undefined && steer.state !== 'schaltet'
     // Zwei Transistoren in einem Gehäuse: jedes Netz führt höchstens, was seine Nachbarn hergeben, und der größte Strom ist die Summe der übrigen
     if (l.length > 2) { const l2 = l.map(n => Math.min(flow(n, f, 'in'), flow(n, f, 'out'))).sort((x, y) => x - y), i = l2.slice(0, -1).reduce((s, x) => s + x, 0), u = Math.max(...l.flatMap(x => l.map(y => span(x, y)))); if (linear && Number.isFinite(i)) return held(est(f, u * i, u * i / 2, `höchstens ${de(u, 1)} V mal ${mA(i)}`, 'U · I, Schaltbetrieb nicht belegt')); return Number.isFinite(i) ? est(f, u * i / 4, 0.3 * i, `zusammen höchstens ${mA(i)} an allen Anschlüssen`, 'Strom aus den Nachbarn; mit einem Widerstand in Reihe entsteht am Transistor höchstens U · I / 4') : undefined }
-    const [a, b] = l, i = through(f, a, b, true), u = span(a, b), x = c.info(f)
+    const [a, b] = l
+    // Ohmsche Last gegen eine bekannte Spannung: Der Strom fließt nur in einer Richtung, die Freilaufdiode führt im Dauerbetrieb keinen
+    const end = [[a, b], [b, a]].find(([n, m]) => known[m] !== undefined && ohmic(n, f)), [n0, m0] = end ?? [a, b], down = !!end && at(n0)[0] >= known[m0]!, up = !!end && at(n0)[1] <= known[m0]!
+    const i = down ? through(f, n0, m0, false) : up ? through(f, m0, n0, false) : through(f, a, b, true), u = span(a, b), x = c.info(f)
     // Treiberstufe vor einem Gate: Sie setzt höchstens die Umladeenergie um
     const g = c.cls(f) === 'bjt' && drivesGate(board, f) ? l.flatMap(n => gates(n)) : []
     if (g.length) { const q = charge(g), h = hzAt(l[0], g), v = Math.min(20, u); return est(f, q.max * v * h.max, q.typ * v * h.typ / 2, `Umladen von ${g.map(y => y.ref).slice(0, 4).join(', ')}: Qg · U · f mit ${h.known ? '' : 'angenommenen '}${de(h.typ / 1000, 0)} kHz`, 'Qg · U · f der angesteuerten Gates', [], h.known ? [] : ['Schaltfrequenz nicht bekannt, angesetzt sind bis 400 kHz.'], h.known ? undefined : g) }
@@ -297,12 +310,13 @@ export function roughModel(c: RoughCtx) {
     if (!Number.isFinite(i)) return undefined
     // Zwei gleiche Spannungen sind hier nur über den Transistor hinweg angenommen: Das sagt nichts über den Abfall an ihm
     if (linear && u < 0.1) return undefined
-    if (linear) return held(est(f, u * i, u * i / 2, `höchstens ${de(u, 1)} V mal ${mA(i)}`, 'U · I, Schaltbetrieb nicht belegt'))
+    // Mit einem Widerstand oder einer Relaisspule in Reihe bleiben dem Transistor in jedem Zustand höchstens U · I / 4, auch im Linearbetrieb
+    if (linear && !end) return held(est(f, u * i, u * i / 2, `höchstens ${de(u, 1)} V mal ${mA(i)}`, 'U · I, Schaltbetrieb nicht belegt'))
     // Ohne Rds(on) höchstens 1 V am eingeschalteten Transistor (Richtwert für kleine MOSFETs und gesättigte Bipolartransistoren)
     const known1 = x.rHot && c.cls(f) === 'mosfet', on = known1 ? i * i * x.rHot! : 0.3 * i, top = known1 ? 1.5 * on : i
     // Schalter an einem Logikausgang: entweder ganz an oder ganz aus. Dazu 2 % von U · I für das Umschalten (Richtwert, 100 ns bei 100 kHz sind 1 %)
     const gate = f.pads.find(p => p.net && (GATE.test(c.roles(f).get(p.num) ?? '') || BASE.test(c.roles(f).get(p.num) ?? '')))?.net, logic = (n: number) => c.on(n).some(g => isIC(g) && !opModel(c.info(g).text) && c.cls(g) !== 'ldo')
-    if (gate && (logic(gate) || c.on(gate).some(g => /^R/.test(prefix(g)) && nets(g).some(n => n !== gate && known[n] === undefined && logic(n))))) return est(f, top + 0.02 * u * i, on, `höchstens ${mA(i)} über die Bauteile daneben; eingeschaltet ${mW(on)}`, 'Schalter an einem Logikausgang: Durchlassverlust mit dem Strom aus den Nachbarn')
+    if (gate && !linear && (logic(gate) || c.on(gate).some(g => /^R/.test(prefix(g)) && nets(g).some(n => n !== gate && known[n] === undefined && logic(n))))) return est(f, top + 0.02 * u * i, on, `höchstens ${mA(i)} über die Bauteile daneben; eingeschaltet ${mW(on)}`, 'Schalter an einem Logikausgang: Durchlassverlust mit dem Strom aus den Nachbarn')
     const hi = Math.max(known1 ? on : i, u * i / 4)
     return est(f, hi, on, `höchstens ${mA(i)} über die Bauteile daneben; voll eingeschaltet ${mW(on)}, im ungünstigsten Übergang ${mW(hi)}`, 'Strom aus den Nachbarn; mit einem Widerstand in Reihe entsteht am Transistor höchstens U · I / 4')
   }

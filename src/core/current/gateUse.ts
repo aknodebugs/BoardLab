@@ -7,9 +7,10 @@
 import type { Footprint } from '../model'
 import { icDraw } from '../parts/icDraw'
 import { faradOf, ohmOf } from '../parts/resolve'
+import { isSolidState } from '../review/coil'
 import { opModel, ZENER_RE } from '../sim/models'
 
-export interface GateUse { state: 'schaltet' | 'linear' | 'offen'; /** was das Gate steuert, als Satzteil */ by: string; /** Pegel liegt dauernd fest an, kein Schaltsignal */ fixed?: true; /** offen, weil etwas für Linearbetrieb spricht: Die Spannung an der Last zu erfragen lohnt */ ask?: true; /** schaltet im Dauerbetrieb voll durch, lädt beim Einschalten aber im Linearbetrieb */ inrush?: true }
+export interface GateUse { state: 'schaltet' | 'linear' | 'offen'; /** was das Gate steuert, als Satzteil */ by: string; /** Pegel liegt dauernd fest an, kein Schaltsignal */ fixed?: true; /** offen, weil etwas für Linearbetrieb spricht: Die Spannung an der Last zu erfragen lohnt */ ask?: true; /** Umschalter: Eine zweite Quelle sperrt ihn, rückwärts führt er dann nichts */ other?: true; /** schaltet im Dauerbetrieb voll durch, lädt beim Einschalten aber im Linearbetrieb */ inrush?: true }
 /** Regelt er, oder spricht etwas dafür? */
 export const mayRegulate = (u: GateUse): boolean => u.state === 'linear' || u.state === 'offen' && !!u.ask
 export interface GateCtx {
@@ -52,6 +53,8 @@ export function gateUse(c: GateCtx, f: Footprint): GateUse {
     const linked = (n: number, k = 0, past = new Set<number>([g]), side = load): boolean => side.includes(n) || k < 4 && !past.has(n) && c.volts(n) === undefined && !rail(n) && (past.add(n), c.on(n).some(x => /^(R|RV|L|F|FB|D|NT|JP)$/.test(prefix(x)) && c.nets(x).some(m => m !== n && !c.gnd(m) && linked(m, k + 1, past, side))))
     /** Drossel mit Freilauf am Transistor: Nur ein Schaltregler braucht beides */
     const coil = [s, d].some(n => n !== undefined && !c.gnd(n) && c.on(n).some(x => x !== f && prefix(x) === 'L' && c.nets(x).length === 2) && c.on(n).some(x => x !== f && (/^(D|CR)$/.test(prefix(x)) && !ZENER_RE.test(c.text(x).toUpperCase()) || /^(Q|T|M)$/.test(prefix(x)) && role(x, n).some(y => SRC.test(y) || DRN.test(y)) && !c.nets(x).some(m => m !== n && (m === s || m === d)))))
+    /** Ein Relais wird nicht mit PWM betrieben: Ein Filter vor dem Gate verzögert es nur */
+    const relay = [s, d].some(n => n !== undefined && !c.gnd(n) && c.on(n).some(x => x !== f && (/^(K|RL|RLY|REL)$/.test(prefix(x)) || c.cls(x) === 'relay') && !isSolidState(x) && role(x, n).some(y => /^(A[12]|COIL[-_ ]?[12+-]?)$/.test(y))))
     const isChip = (x: Footprint) => /^(U|IC|A|MOD|N|PS|VR)$/.test(prefix(x)) || ['ic', 'mcu', 'module', 'ldo', 'switcher', 'psu'].includes(c.cls(x) ?? '')
     /** Eingänge zum Ausgang an diesem Netz: bei mehreren Kanälen nur die desselben Kanals */
     const inputs = (x: Footprint, n: number) => { const l = c.nets(x), ch = role(x, n).map(y => /^V?O(?:UT)?([A-D1-4])$|^([1-4])OUT$/.exec(y)).find(Boolean), k = ch?.[1] ?? ch?.[2], own = k ? l.filter(m => role(x, m).some(y => y.includes('IN') && y.includes(k))) : []; return own.length ? own : l }
@@ -59,7 +62,7 @@ export function gateUse(c: GateCtx, f: Footprint): GateUse {
     const senses = (x: Footprint, n: number, k = 0): boolean => inputs(x, n).some(m => m !== n && m !== g && !c.gnd(m) && !role(x, m).every(y => SUPPLY.test(y)) && (linked(m) || k < 2 && c.volts(m) === undefined && c.on(m).some(y => y !== x && isChip(y) && role(y, m).some(z => /^V?O(UT)?[A-D1-4]?$|OUT/.test(z)) && senses(y, m, k + 1))))
     /** Widerstand und Kondensatoren zwischen der Stelle und dem Gate (oder der Basis der Vorstufe) */
     interface Path { r: number; caps: { r: number; c: number }[] }
-    const slow = (w: Path) => w.caps.reduce((q, x) => q + (w.r - x.r) * x.c, 0) > SLOW
+    const slow = (w: Path) => !relay && w.caps.reduce((q, x) => q + (w.r - x.r) * x.c, 0) > SLOW
     const level = (n: number) => { const v = c.gnd(n) ? 0 : c.volts(n); if (v === undefined) return false; out.top = Math.max(out.top, v); out.low = Math.min(out.low, v); return true }
     /** behind: Weg führt über einen weiteren Transistor. Was dort steht, regelt nur, wenn es die Last misst; sonst schaltet es womöglich nur ab */
     const walk = (n: number, from: Footprint, depth: number, behind = false, way: Path = { r: 0, caps: bjt ? [] : [{ r: 0, c: CISS }] }) => {
@@ -142,6 +145,17 @@ export function gateUse(c: GateCtx, f: Footprint): GateUse {
     // Nur feste Pegel: Er muss den Transistor sicher öffnen
     const vs = s === undefined ? undefined : c.gnd(s) || low(s) ? 0 : c.volts(s) ?? (Pk ? vd : undefined)
     if (!Number.isFinite(out.top)) return { state: 'offen', by: 'es ist kein Treiber zu sehen' }
+    // Quellenumschalter: Das Gate eines P-Kanals liegt an einer zweiten Quelle, ein Widerstand zieht es ohne sie nach Masse. Geschaltet ist er nur, wenn beide
+    // Zustände eindeutig sind (ganz offen oder gesperrt) und die zweite Quelle nicht selbst von der Lastseite kommt
+    const top = Pk && !bjt ? Math.max(0, ...[s, d].map(n => n === undefined || c.gnd(n) ? 0 : c.volts(n) ?? 0)) : 0, clear = (v: number) => v <= top - 2 || v >= top - 0.5
+    const down = c.on(g).some(x => /^R/.test(prefix(x)) && c.nets(x).some(m => c.gnd(m))), ends = [s, d].filter((n): n is number => n !== undefined && !c.gnd(n))
+    if (top >= 2 && (down || out.low <= 0) && out.top > 0 && !clear(out.top)) return { state: 'offen', by: `mit ${String(+out.top.toPrecision(3)).replace('.', ',')} V am Gate ist er weder sicher offen noch gesperrt`, ask: true }
+    const back = (n: number, k = 0, past = new Set<number>()): boolean => k < 5 && !past.has(n) && (past.add(n), c.on(n).some(x => {
+      const p = prefix(x), r = role(x, n), to = c.nets(x).filter(m => m !== n && !c.gnd(m)); if (x === f || !to.length) return false
+      const into = /^(D|CR)$/.test(p) ? r.some(y => /^(K|CATHODE)$/.test(y)) || !r.some(y => /^(A|ANODE)$/.test(y)) : /^(R|RV|L|F|FB|NT|JP|Q|T|M|SW|K)$/.test(p) || isChip(x) && !r.every(y => SUPPLY.test(y) || INPUT_PIN.test(y))
+      return into && to.some(m => ends.includes(m) || back(m, k + 1, past))
+    }))
+    if (top >= 2 && down && c.volts(g) !== undefined && !ends.includes(g) && !back(g)) return { state: 'schaltet', by: `${c.name(g)} schaltet ihn ab, ohne sie zieht ein Widerstand das Gate nach Masse`, other: true }
     if (Pk ? vs !== undefined && out.low < vs - (bjt ? 0.6 : 2) : vs !== undefined && out.top > vs + (bjt ? 0.6 : 2)) return { state: 'schaltet', by: 'ein fester Pegel öffnet ihn', fixed: true }
     return { state: 'offen', by: 'es ist kein Treiber zu sehen' }
   }
