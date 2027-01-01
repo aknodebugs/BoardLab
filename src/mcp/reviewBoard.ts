@@ -40,7 +40,9 @@ function pages(text: string): string[] {
   for (const l of text.split('\n')) { if (cur && cur.length + l.length > PAGE) { out.push(cur); cur = '' } cur += (cur ? '\n' : '') + l }
   return [...out, cur]
 }
-const lineView = (l: LineAt) => ({ line: l.z, data: l.line.text, ...(l.line.calc.length ? { boardlab: l.line.calc } : {}), question: l.line.ask })
+/** Zeilen eines Bausteins fangen mit dem Pin an. In einem Schritt können zwei Bausteine stehen, darum nennt die Ausgabe ihn immer */
+const dataOf = (l: LineAt) => /^(?:Pin |An Masse|Offene Pins)/.test(l.line.text) ? `${l.line.point.id.split('.')[0]} ${l.line.text}` : l.line.text
+const lineView = (l: LineAt) => ({ line: l.z, data: dataOf(l), ...(l.line.calc.length ? { boardlab: l.line.calc } : {}), question: l.line.ask })
 const FAULT = { state: 'Risiko', kind: 'Spannung | Wert | Netz | Strom | fehlt | Typ | Sonstiges', place: 'U2.5 | R7 | Netzname', should: 'höchstens 18 V', source: 'Datenblatt, Stelle | Fachwissen', why: 'Folge' }
 /** Vorlage für den nächsten Aufruf; die Felder für einen Mangel stehen getrennt, sonst füllt ein kleines Modell sie überall aus */
 const sample = (step: string, l: LineAt[]) => ({ tool: 'review_board', arguments: { step, lines: l.map((x, i) => ({ line: x.z, state: i ? '…' : 'ok | Risiko | Fehler | unklar', why: '…' })) } })
@@ -48,7 +50,7 @@ const sample = (step: string, l: LineAt[]) => ({ tool: 'review_board', arguments
 /** Der freie Weg: lesen, urteilen, Funde abgeben */
 const FREE = 'review_board {"read": "alle"} liefert alle Daten, {"findings": [{"place": "U2.5", "cause": "…", "effect": "…", "proof": "Datenblatt S. 7", "kind": "Spannung", "should": "höchstens 18 V"}]} nimmt die Funde an.'
 /** Gegenprobe: Funde noch einmal gegen die Daten halten */
-const checkOut = (board: Board, l: LineAt[], total: number, head: string): object => { const plan = reviewPlan(board); return { progress: `${head}Gegenprobe zu ${total} ${total === 1 ? 'Fund' : 'Funden'}`, step: CHECK_STEP, title: 'Gegenprobe: Hält der Fund stand?', lines: l.map(x => ({ line: x.z, data: x.line.text, boardlab: [...placeFacts(plan, x.had!), ...x.line.calc], question: `Behauptet wurde (${x.had!.state}): ${faultText(x.had!)} Was in den Daten spricht dagegen? Stimmt die Vorgabe wirklich für diesen Typ?` })), next_call: { tool: 'review_board', arguments: { step: CHECK_STEP, lines: l.map((x, i) => ({ line: x.z, state: i ? '…' : `${x.had!.state} = bleibt dabei | ok = doch in Ordnung | unklar = bleibt offen`, why: '…', source: i ? '…' : 'nur bei ok: Beleg' })) } }, next: 'Zu jeder Zeile entscheiden und das Werkzeug review_board aufrufen, nicht als Text antworten. ok braucht einen Beleg in source. "unklar" nimmt nichts zurück, der Fund bleibt dann offen.' } }
+const checkOut = (board: Board, l: LineAt[], total: number, head: string): object => { const plan = reviewPlan(board); return { progress: `${head}Gegenprobe zu ${total} ${total === 1 ? 'Fund' : 'Funden'}`, step: CHECK_STEP, title: 'Gegenprobe: Hält der Fund stand?', lines: l.map(x => ({ line: x.z, data: dataOf(x), boardlab: [...placeFacts(plan, x.had!), ...x.line.calc], question: `Behauptet wurde (${x.had!.state}): ${faultText(x.had!)} Was in den Daten spricht dagegen? Stimmt die Vorgabe wirklich für diesen Typ?` })), next_call: { tool: 'review_board', arguments: { step: CHECK_STEP, lines: l.map((x, i) => ({ line: x.z, state: i ? '…' : `${x.had!.state} = bleibt dabei | ok = doch in Ordnung | unklar = bleibt offen`, why: '…', source: i ? '…' : 'nur bei ok: Beleg' })) } }, next: 'Zu jeder Zeile entscheiden und das Werkzeug review_board aufrufen, nicht als Text antworten. ok braucht einen Beleg in source. "unklar" nimmt nichts zurück, der Fund bleibt dann offen.' } }
 
 function reportOut(board: Board, page: number, rules: () => string[], done: boolean, refused: string[] = []): object {
   const l = pages(reviewReport(board, { rules: rules() })), n = Math.min(Math.max(1, page), l.length)
@@ -95,6 +97,7 @@ export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () =
     if (l.length) talk.shown = CHECK_STEP
     return { ...(r.board !== start ? { board: r.board } : {}), out: { ...took, ...(r.accepted.length ? { accepted: r.accepted } : {}), ...(r.rejected.length ? { rejected: r.rejected, rejected_note: 'Diese Funde stehen nicht im Bericht. Mit richtiger Angabe noch einmal schicken oder weglassen. Steht dort noch ein früherer Fund, nimmt withdraw ihn zurück.' } : {}), ...(l.length ? checkOut(r.board, l, p.finds.filter(x => p.again.includes(x)).length, '') : { next: DONE }) } }
   }
+  const dead = reviewCheck(board); if (dead.blocked && !a.report) return { ...(board !== start ? { board } : {}), out: { ...took, problem: dead.text, next: `Noch nicht fertig. ${dead.text}. ${dead.way}` } }
   // „S3" statt „S3-9225" zählt, wenn genau dieser Schritt zuletzt gezeigt wurde
   const step = ids.includes(named) || named.toUpperCase() === CHECK_STEP ? named : talk.shown && (!named || talk.shown.startsWith(`${named.toUpperCase()}-`)) ? talk.shown : ''
   if (a.lines?.length) {
