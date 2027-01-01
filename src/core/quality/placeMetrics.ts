@@ -1,6 +1,7 @@
 // Kennzahlen der Anordnung: Stehen Kleinteile am Pin, Schutz am Stecker, Stecker an der Kante, ist der Platz genutzt?
 // Gilt auch vor dem Verlegen (nur Lage der Bauteile und Netze). Zielbereiche: Richtwerte aus der Verteilung menschlicher
 // Platinen (Messung vom 25.12.2026), keine Norm. Netze und Teilearten werden an Namen und Bauform erkannt.
+import { netShown } from '../netNames'
 import { BoardMemo } from '../memo'
 import { converters } from '../design/switchNode'
 import type { Board, Footprint, Vec2 } from '../model'
@@ -57,7 +58,7 @@ const cache = new BoardMemo<PlaceMetrics>()
 /** Kennzahlen der Anordnung. Dasselbe Board-Objekt wird nur einmal gerechnet. Wer Bahnen oder Teile ändert, muss (wie überall) ein neues Board-Objekt übergeben. */
 export function placeMetrics(board: Board): PlaceMetrics {
   const old = cache.get(board); if (old) return old
-  const { ground, rails, pads } = netInfo(board), name = (n: number) => clean(board.nets[n])
+  const { ground, rails, pads } = netInfo(board), name = (n: number) => netShown(board, n)
   const fps = board.footprints.filter(f => f.pads.some(p => p.net > 0)), boxes = new Map<NetPad, Box>()
   const pb = (x: NetPad) => { let b = boxes.get(x); if (!b) boxes.set(x, b = padBox(x.p)); return b }
   const of = new Map<Footprint, NetPad[]>(); for (const l of pads.values()) for (const x of l) { const a = of.get(x.f); if (a) a.push(x); else of.set(x.f, [x]) }

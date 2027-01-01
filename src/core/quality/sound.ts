@@ -1,6 +1,7 @@
 // Passt nach einer Änderung noch alles zusammen? Prüfungen, die beim Bau aus einem Wunsch von selbst erfüllt sind und erst durch
 // Änderungen an der fertigen Platine verloren gehen: Lage auf der Platine, Gleichstand mit dem Schaltplan, Bestückung, Bestellnummern,
 // nachgerechnete Reglerspannung. Teil des einen Urteils (release.ts).
+import { netShown } from '../netNames'
 import { FB_PIN } from '../circuit/feedback'
 import { checkNumber, sameMeaning } from '../export/partNumber'
 import { assemblyKind } from '../export/order'
@@ -86,7 +87,7 @@ export function unknownOutputs(b: Board): { ref: string; text: string }[] {
 export function barNeeded(b: Board): { net: string; text: string; amps: number }[] {
   return [...netCurrents(b)].flatMap(([n, c]) => {
     const bars = busBars(b, n, c.current).filter(f => f.excludeFromBom); if (!bars.length) return []
-    const name = (b.nets[n] ?? '').replace(/^\//, ''), l = trackLoads({ ...b, footprints: b.footprints.filter(f => !bars.includes(f)) }, 10, { ...rulesOf(b), classes: [], netCurrent: { [b.nets[n]]: c.current } }).find(x => x.net === n); if (!l || !l.weak.length && !l.weakVias.length) return []
+    const name = netShown(b, n), l = trackLoads({ ...b, footprints: b.footprints.filter(f => !bars.includes(f)) }, 10, { ...rulesOf(b), classes: [], netCurrent: { [b.nets[n]]: c.current } }).find(x => x.net === n); if (!l || !l.weak.length && !l.weakVias.length) return []
     const lack = [...(l.weak.length ? [`${l.weak.length} ${l.weak.length === 1 ? 'Bahnstück' : 'Bahnstücke'} ab ${de(Math.min(...l.weak.map(i => b.tracks[i].w)))} mm`] : []), ...(l.weakVias.length ? [`${l.weakVias.length} ${l.weakVias.length === 1 ? 'Via' : 'Vias'}`] : [])].join(' und ')
     return [{ net: name, amps: c.current, text: `${bars.map(f => f.ref).join(', ')} an ${name} (${de(c.current)} A, ohne sie zu schwach: ${lack})` }]
   })

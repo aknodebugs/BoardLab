@@ -2,6 +2,7 @@
 // von Sperren (fehlt etwas, ist etwas falsch?), Auftrag und Bestellung – die stehen in release.ts. „Alles verbunden" gibt hier
 // keinen Punkt. Die Stufen gut/schlecht je Messwert sind an 36 menschlichen Platinen eingestellt und an 42 anderen geprüft
 // (25.12.2026): Richtwerte, keine Norm. Hohe Noten heißen: Was hier gemessen wird, ist gut – nicht, dass es ein Mensch nicht besser könnte. Was nicht messbar ist, fällt aus der Rechnung und steht in `notJudged`.
+import { netShown } from '../netNames'
 import type { Board, Vec2 } from '../model'
 import { analyzeEmc, type EmcResult } from '../emc/analyze'
 import { planeCuts } from '../emc/planes'
@@ -67,11 +68,11 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   // Diese vier Werte gibt es nur, wo etwas zu beanstanden ist: Ihr Fehlen hebt keine Note
   // Eine Versorgungsleitung holt ihren schnellen Strom aus den Stützkondensatoren: Ein Spalt unter ihr stört keinen Rückweg
   const railNets = netInfo(board).rails, cuts = planeCuts(board).cuts, cutMm = cuts.reduce((s, c) => s + c.length, 0), slots = (emc?.slots ?? []).filter(s => !apart.has(s.net) && !railNets.has(s.net) && emc!.nets.some(n => n.net === s.net)), quick = slots.filter(s => s.fast).length, xt = spotsOfCrystals(crystals(board)), rf = rfNear(board), bad = (v: number) => v > 0 ? v : null
-  const volts = route.rails.length ? netVoltages(board) : undefined, rails = route.rails.map(r => ({ net: r.net, same: r.ohm * Math.min(1, RAIL_REF / Math.max(RAIL_REF, Math.abs(volts?.get(board.nets.findIndex(n => clean(n) === r.net))?.v ?? 0))) })).sort((a, b) => b.same - a.same)
+  const volts = route.rails.length ? netVoltages(board) : undefined, rails = route.rails.map(r => ({ net: r.net, same: r.ohm * Math.min(1, RAIL_REF / Math.max(RAIL_REF, Math.abs(volts?.get(board.nets.findIndex((_, k) => netShown(board, k) === r.net))?.v ?? 0))) })).sort((a, b) => b.same - a.same)
   const M: Record<string, Metric> = {
-    planeCut: plain('Fremde Bahnen in Masseebenen', 'mm', bad(cutMm), cuts.map(c => ({ at: c.at, refs: [], net: clean(board.nets[c.net]), layer: c.layer, value: c.length, text: `${clean(board.nets[c.net])} zerschneidet auf ${de(c.length)} mm die Masseebene ${c.layer}` }))),
+    planeCut: plain('Fremde Bahnen in Masseebenen', 'mm', bad(cutMm), cuts.map(c => ({ at: c.at, refs: [], net: netShown(board, c.net), layer: c.layer, value: c.length, text: `${netShown(board, c.net)} zerschneidet auf ${de(c.length)} mm die Masseebene ${c.layer}` }))),
     // ein langsames Signal zählt ein Viertel eines schnellen, auf großen Platinen auf SLOW_PER Verbindungen bezogen
-    slotCross: plain('Bahnen über Spalten der Bezugsfläche', '', bad(quick + 0.25 * (slots.length - quick) * Math.min(1, SLOW_PER / Math.max(1, route.connections))), [...slots].sort((a, b) => +!!b.fast - +!!a.fast).slice(0, 8).map(s => ({ at: s.at, refs: [], net: clean(board.nets[s.net]), layer: s.layer, value: s.fast ? 1 : 0.25, text: `${clean(board.nets[s.net])} kreuzt einen Spalt in ${s.ref}` }))),
+    slotCross: plain('Bahnen über Spalten der Bezugsfläche', '', bad(quick + 0.25 * (slots.length - quick) * Math.min(1, SLOW_PER / Math.max(1, route.connections))), [...slots].sort((a, b) => +!!b.fast - +!!a.fast).slice(0, 8).map(s => ({ at: s.at, refs: [], net: netShown(board, s.net), layer: s.layer, value: s.fast ? 1 : 0.25, text: `${netShown(board, s.net)} kreuzt einen Spalt in ${s.ref}` }))),
     xtal: plain('Quarzleitungen, Verhältnis der Längen', '×', bad(Math.max(0, ...xt.map(s => s.value))), xt), rfNear: plain('Fremde Bahn dicht an HF-Leitungen', 'mm', bad(rf.reduce((s, x) => s + x.value, 0)), rf),
     ...(route as unknown as Record<string, Metric>), ...(place as unknown as Record<string, Metric>),
     railOhm: { ...route.railOhm, label: 'Versorgung: schlechtester Weg, auf 3,3 V bezogen', value: rails.length ? r2(rails[0].same, 1) : route.railOhm.value, worst: rails.filter(r => r.same > 30).map(r => route.railOhm.worst.find(w => w.net === r.net)).filter(w => !!w) },
@@ -103,7 +104,7 @@ export function layoutQuality(board: Board, o: QualityInput = {}): LayoutQuality
   if (W < MIN_JUDGED * need) return { score: null, parts, findings, notJudged }
   const mean = judged.reduce((s, p) => s + p.score! * p.weight, 0) / W, worst = judged.reduce((a, b) => b.score! < a.score! ? b : a), part = worst.score! + CAP_OVER_WORST
   const sharp = cutMm > 0 || quick > 0 ? RETURN_CAP.top - (RETURN_CAP.top - RETURN_CAP.low) * Math.min(1, cutMm / RETURN_CAP.mm + (quick - 1 + +(cutMm > 0)) / RETURN_CAP.slots) : Infinity, cap = Math.min(part, sharp)
-  return { score: Math.round(Math.min(mean, cap)), parts, findings, notJudged, ...(cap < mean ? { cappedBy: part <= sharp ? `den schlechtesten Teil: ${worst.label}` : cutMm > 0 ? `Bahnen in der Masseebene (${[...new Set(cuts.map(c => clean(board.nets[c.net])))].slice(0, 3).join(', ')})` : 'schnelle Signale über einem Spalt der Bezugsfläche' } : {}) }
+  return { score: Math.round(Math.min(mean, cap)), parts, findings, notJudged, ...(cap < mean ? { cappedBy: part <= sharp ? `den schlechtesten Teil: ${worst.label}` : cutMm > 0 ? `Bahnen in der Masseebene (${[...new Set(cuts.map(c => netShown(board, c.net)))].slice(0, 3).join(', ')})` : 'schnelle Signale über einem Spalt der Bezugsfläche' } : {}) }
 }
 /** Mitte des längsten Bahnstücks eines Netzes – Ort für Befunde, die das ganze Netz betreffen */
 function spotOf(board: Board, net: number): Vec2 {

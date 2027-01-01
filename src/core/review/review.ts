@@ -9,7 +9,7 @@ import { faradOf, ohmOf } from '../parts/resolve'
 import { findSeed, pinoutFor } from '../parts/db'
 import { mpnOf } from '../export/jlc'
 import { classify } from '../packages'
-import { mainsName, negativeRail, netLeaf } from '../netNames'
+import { mainsName, negativeRail, netLeaf, netRole, netShown } from '../netNames'
 import { unitPins } from '../schematic/schematic'
 import { netVoltages, padRoles, regulatorNets, regulatorOut, withNetNames } from './voltages'
 import { fetChannel, fetNets, isFet, limitCtx } from './derating'
@@ -541,6 +541,21 @@ function designReviewRaw(raw: Board): ReviewFinding[] {
     add('warn', 'supply-cap', `${name(n)}: ${ics.length === 1 ? 'Baustein' : `${ics.length} Bausteine`} ohne Stützkondensator`, `An der Versorgung ${name(n)} von ${ics.slice(0, 6).map(i => i.f.ref).join(', ')} hängt auf dieser Platine kein einziger Kondensator nach Masse. Üblich und in fast jedem Datenblatt verlangt sind 100 nF dicht an jedem Versorgungspin. In Ordnung nur, wenn der Hersteller ausdrücklich keinen braucht.`, 'Datenblätter der Bausteine, Abschnitt „Power Supply Recommendations" bzw. „Decoupling"', ics.slice(0, 8).map(i => i.f.ref), ics[0].f.at)
   }
 
+  // ---------- Versorgungen, die nur fast gleich heißen ----------
+  {
+    const groups = new Map<string, number[]>(), sheet = (n: number) => (name(n).match(/\//g)?.length ?? 0) > 1
+    for (const n of pins.keys()) { const r = netRole(name(n)).role; if (n && name(n) && (isGnd(n) || r === 'gnd' || r === 'rail')) { const k = netLeaf(name(n)).replace(/\s+/g, ''); groups.set(k, [...groups.get(k) ?? [], n]) } }
+    // Über Brücke, Ferrit, Drossel oder kleinen Widerstand bewusst verbunden: Dann ist die Trennung gewollt
+    const tied = (a: number, b: number) => on(a).some(x => (/^(NT|JP|SJ|SB|FB|L|F|FU)$/.test(prefix(x.part.f)) || x.part.kind === 'R' && (x.part.ohm ?? 1e9) <= 10) && x.part.nets.includes(b))
+    for (const [k, l] of groups) {
+      // VOUT oder VIN auf zwei Blättern sind oft zwei gleiche Kanäle; 3V3, GND und VCC meinen die ganze Platine
+      if (l.length < 2 || l.every(sheet) && !/\d/.test(k) && !/GND|VSS|VCC|VDD|VBUS|VBAT/.test(k)) continue
+      const apart = l.filter((n, i) => !l.some((m, j) => j < i && tied(n, m))); if (apart.length < 2) continue
+      const say = apart.slice(0, 4).map(n => netShown(board, n)), who = apart.slice(1).flatMap(n => on(n).map(x => x.part.f.ref)), refs = [...new Set(who)].filter(Boolean)
+      add('warn', 'net-twin', `${say.slice(0, -1).join(', ')} und ${say[say.length - 1]} sind getrennte Netze, gewollt?`, `Die Namen unterscheiden sich nur durch Schrägstrich, Blattpfad, Groß- und Kleinschreibung oder Leerzeichen, verbunden sind die Netze nicht. ${apart.slice(0, 4).map(n => `An ${netShown(board, n)}: ${[...new Set(on(n).map(x => x.part.f.ref))].slice(0, 6).join(', ')}`).join('. ')}. Gehören sie zusammen, im Schaltplan denselben Namen vergeben; ein örtliches Label verbindet in KiCad nicht mit einem Versorgungssymbol.`, 'Plausibilitätsprüfung der Netzliste', refs.slice(0, 8), on(apart[1])[0]?.pad.at)
+    }
+  }
+
   // ---------- Netze mit nur einem Anschluss ----------
   {
     const lone: { n: number; pin: Pin }[] = []
@@ -641,6 +656,7 @@ export const RULE_INFO: Record<string, [checked: string, limit: string]> = {
   'relay-coil': ['Spulenspannung im Wert des Relais gegen die Versorgung', '75 bis 135 % der Nennspannung (Richtwert)'],
   'connector-polarity': ['Beschriftung von Plus und Minus am Stecker gegen die Netze', 'kein Widerspruch'],
   pinout: ['Pinnamen des Symbols gegen die Gehäusebelegung im Datenblatt', 'jeder bekannte Pin gleich'],
+  'net-twin': ['Namen der Versorgungs- und Massenetze', 'jede Versorgung ein Netz'],
   'single-pin': ['Netze mit eigenem Namen', 'mindestens zwei Anschlüsse'],
   'mlcc-dc-bias': ['Wirksame Kapazität der Keramikkondensatoren unter Gleichspannung', 'mindestens 50 % der Nennkapazität (Richtwert)'],
   backfeed: ['Pins eines abgeschalteten Bausteins an einer Dauerversorgung', 'keine Spannung über VCC + 0,3 … 0,5 V am Pin'],

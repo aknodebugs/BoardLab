@@ -3,6 +3,7 @@
 //
 // Ohne Angaben an den Steckern (Board.plugs fehlt) ändert sich nichts: Dann kommt genau heraus, was autoPower.ts allein liefert.
 // Ein Strom aus dem Baum schließt eine Frage nur, wenn der Baum das Netz vollständig kennt. Sonst bleibt das Bauteil offen, sein Wert ist ein Mindestwert.
+import { netShown } from '../netNames'
 import { isPin, type Board, type Footprint } from '../model'
 import type { Input } from '../calc/basis'
 import { classify } from '../packages'
@@ -30,11 +31,11 @@ export function treeAmps(board: Board): Map<string, { a: number; complete: boole
 /** Netze, an denen eine vorhandene Angabe (Strom des Netzes, Netzklasse) und der Leistungsbaum auseinandergehen. Gerechnet wird mit dem größeren Wert */
 export function ampConflicts(board: Board): string[] {
   const own = netCurrents(board), t = treeOf(board); if (!t) return []
-  const big = (a: number, b: number) => a > 1.2 * b + 0.1, l = [...t.flows.values()].flatMap(f => { const c = own.get(f.net); return c && f.why[0] !== RETURN && !t.ac.has(f.net) && (big(c.current, f.eff) || big(f.eff, c.current)) ? [{ n: clean(board.nets[f.net]), c, f }] : [] }).sort((a, b) => Math.max(b.c.current, b.f.eff) - Math.max(a.c.current, a.f.eff))
+  const big = (a: number, b: number) => a > 1.2 * b + 0.1, l = [...t.flows.values()].flatMap(f => { const c = own.get(f.net); return c && f.why[0] !== RETURN && !t.ac.has(f.net) && (big(c.current, f.eff) || big(f.eff, c.current)) ? [{ n: netShown(board, f.net), c, f }] : [] }).sort((a, b) => Math.max(b.c.current, b.f.eff) - Math.max(a.c.current, a.f.eff))
   return l.slice(0, 6).map(({ n, c, f }) => `${n}: ${c.from === 'net' ? 'eingetragen' : 'in der Netzklasse'} ${ampSay(c.current)}, aus Versorgung und Last ${f.complete ? '' : 'mindestens '}${ampSay(f.eff)}. Gerechnet wird mit dem größeren Wert.`).concat(l.length > 6 ? [`${l.length - 6} weitere Netze mit abweichendem Strom`] : [])
 }
 
-const why = (t: PowerTree, f: NetFlow, b: Board) => `aus Versorgung und Last hergeleitet${f.complete ? '' : ', Mindestwert'}: ${clean(b.nets[f.net])} führt ${ampSay(f.amps)}${f.eff > f.amps * 1.05 ? `, effektiv ${ampSay(f.eff)}` : ''}${t.sources.length > 1 ? ', die stärkste Quelle allein gerechnet' : ''}`
+const why = (t: PowerTree, f: NetFlow, b: Board) => `aus Versorgung und Last hergeleitet${f.complete ? '' : ', Mindestwert'}: ${netShown(b, f.net)} führt ${ampSay(f.amps)}${f.eff > f.amps * 1.05 ? `, effektiv ${ampSay(f.eff)}` : ''}${t.sources.length > 1 ? ', die stärkste Quelle allein gerechnet' : ''}`
 
 /** Verlustleistung je Bauteil: autoPowers mit den Strömen, Spannungen und Einschaltanteilen des Leistungsbaums */
 export function plugPowers(input: AutoPowerInput): AutoPower[] {

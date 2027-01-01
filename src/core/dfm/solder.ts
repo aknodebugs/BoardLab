@@ -1,4 +1,5 @@
 // Prüfungen rund um Pads und Lot: Druck und Lack, Vias am Pad, Lotpaste, Wärmeanbindung, spitze Winkel.
+import { netShown } from '../netNames'
 import type { Footprint, Pad, Shape, Side, Vec2 } from '../model'
 import { isFiducial, isPin, isTestPoint, viaOn } from '../model'
 import { circlePoints, distToSegment, padOutline, pointInPoly, polyArea } from '../geom'
@@ -212,7 +213,7 @@ export function acidCheck(c: Ctx, out: DfmItem[]) {
     if (deg > 80 || deg < 1) continue
     // Pad, Via oder Fläche decken die Ecke zu
     if (outer.has(t.layer) && c.openGrid[t.layer === c.outer.top ? 'top' : 'bottom'].near([p.x, p.y, p.x, p.y]).some(o => pointInPoly(p.x, p.y, o.poly)) || b.vias.some(v => Math.hypot(v.at.x - p.x, v.at.y - p.y) < v.d / 2) || c.area(t.layer).at(p.x, p.y) === t.net) continue
-    s.push({ at: p, refs: [(b.nets[t.net] ?? '').replace(/^\//, '') || '?'], value: deg })
+    s.push({ at: p, refs: [netShown(b, t.net) || '?'], value: deg })
   }
   if (s.length) { s.sort((x, y) => x.value! - y.value!); out.push({ id: 'acid', key: 'bend', level: 'info', state: 'finding', at: s[0].at, value: s[0].value, spots: s, limit: 'Knick mindestens 90°', source: SRC.own, text: `${many(s.length, 'Eine Leiterbahn knickt', 'Leiterbahnen knicken')} spitzer als 80° ab (${listRefs(s.map(x => `${x.refs![0]} ${mm(x.value!, 0)}°`), 4)}). In solchen Ecken kann Ätzmittel stehen bleiben; heutige Fertiger beherrschen das meist, sauberer ist ein Knick mit 45°.` }) }
   else out.push(b.tracks.length ? { id: 'acid', key: 'ok', level: 'info', state: 'ok', text: `Keine Leiterbahn knickt spitzer als 80° ab (${b.tracks.length} Stücke).`, source: SRC.own } : { id: 'acid', key: 'open', level: 'info', state: 'open', na: true, text: 'Nicht geprüft: Es gibt keine Leiterbahnen.' })

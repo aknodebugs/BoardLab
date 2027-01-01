@@ -1,5 +1,6 @@
 // Gemeinsames der Kennzahlen (Verlegung und Anordnung): Aufbau eines Messwerts, Netzarten, Paare, kleine Geometrie.
 // Eine Kennzahl ohne messbare Stelle hat den Wert null – nie 0, damit „nicht gemessen" nicht wie „in Ordnung" aussieht.
+import { netShown } from '../netNames'
 import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { arcPoints, padOutline, pointInBigPoly, polyArea } from '../geom'
@@ -139,6 +140,6 @@ export function pairsOf(board: Board, rules: DesignRules = rulesOf(board)): { pa
   const fits = (p: DiffPair) => (PAIR_NAME.test(netLeaf(p.p)) || !!kindOfPair(p)) && ![p.p, p.n].some(x => noPair(x) || GND_RE.test(x) || (cur.get(find(x))?.current ?? 0) >= 0.5)
   for (const p of suggestPairs(board, rules)) if (fits(p)) add(p, false)
   // „USB_DP/USB_DN": diese Endung kennt suggestPairs nicht
-  for (const [n] of idx) if (/(^|[_\-.]|USB)DP$/.test(n) && idx.has(n.slice(0, -1) + 'N')) { const i = find(n), j = find(n.slice(0, -1) + 'N'); add({ name: n.slice(0, -2).replace(/[_\-.]+$/, '') || 'D', p: clean(board.nets[i]), n: clean(board.nets[j]), gap: Math.max(0.15, rules.clearance) }, false) }
+  for (const [n] of idx) if (/(^|[_\-.]|USB)DP$/.test(n) && idx.has(n.slice(0, -1) + 'N')) { const i = find(n), j = find(n.slice(0, -1) + 'N'); add({ name: n.slice(0, -2).replace(/[_\-.]+$/, '') || 'D', p: netShown(board, i), n: netShown(board, j), gap: Math.max(0.15, rules.clearance) }, false) }
   return out
 }

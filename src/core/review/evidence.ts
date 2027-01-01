@@ -49,7 +49,7 @@ export function evaluate(expr: string): { value: number; used: number[] } | { er
 export interface Facts {
   c: LimitCtx
   refs: Map<string, Footprint>
-  nets: Map<string, number>
+  nets: Map<string, number>; /** genaue Schreibweise und Anzeigename, geht vor: /3V3 ist ein anderes Netz als 3V3 */ exact: Map<string, number>
   /** Wörter aus Typen, Pin- und Netznamen: sehen aus wie Bezeichner, sind aber keine */
   words: Set<string>
   most: number
@@ -58,12 +58,12 @@ export interface Facts {
 }
 const flat = (t: string) => t.toLowerCase().replace(/[^\p{L}\d]+/gu, ' ').trim()
 export function factsOf(c: LimitCtx, limits: LimitCheck[] = [], found: ReviewFinding[] = []): Facts {
-  const refs = new Map<string, Footprint>(), nets = new Map<string, number>(), words = new Set<string>(), add = (t: string) => { for (const w of t.toUpperCase().split(/[^A-Z\d_]+/)) { if (w) words.add(w); for (const x of w.split('_')) if (x) words.add(x) } }
+  const refs = new Map<string, Footprint>(), nets = new Map<string, number>(), exact = new Map<string, number>(), words = new Set<string>(), add = (t: string) => { for (const w of t.toUpperCase().split(/[^A-Z\d_]+/)) { if (w) words.add(w); for (const x of w.split('_')) if (x) words.add(x) } }
   for (const f of c.board.footprints) { if (!f.ref) continue; refs.set(f.ref.toUpperCase(), f); add(`${f.value} ${mpnOf(f.props)} ${f.lib} ${f.props.Description ?? ''}`); for (const r of c.roles(f).values()) add(r) }
-  c.board.nets.forEach((n, i) => { if (!i || !n) return; nets.set(n.replace(/^\//, '').toUpperCase(), i); const l = netLeaf(n).toUpperCase(); if (!nets.has(l)) nets.set(l, i); add(n) })
-  return { c, limits, found, refs, nets, words, most: Math.max(99, ...[...refs.keys()].map(r => +(/\d+$/.exec(r)?.[0] ?? 0))) }
+  c.board.nets.forEach((n, i) => { if (!i || !n) return; exact.set(n, i); exact.set(c.name(i), i); nets.set(n.replace(/^\//, '').toUpperCase(), i); const l = netLeaf(n).toUpperCase(); if (!nets.has(l)) nets.set(l, i); add(n) })
+  return { c, limits, found, refs, nets, exact, words, most: Math.max(99, ...[...refs.keys()].map(r => +(/\d+$/.exec(r)?.[0] ?? 0))) }
 }
-export const netOf = (x: Facts, name: string): number | undefined => x.nets.get(name.trim().replace(/^\//, '').toUpperCase())
+export const netOf = (x: Facts, name: string): number | undefined => x.exact.get(name.trim()) ?? x.nets.get(name.trim().replace(/^\//, '').toUpperCase())
 const pinHit = (x: Facts, f: Footprint, pin: string) => {
   const want = pin.toUpperCase().replace(/[^A-Z\d+\-]/g, ''), pads = f.pads.filter(isPin), role = (n: string) => (x.c.roles(f).get(n) ?? '').toUpperCase()
   return pads.find(p => p.num.toUpperCase() === want) ?? pads.find(p => role(p.num).replace(/[^A-Z\d+\-]/g, '') === want) ?? (want.length > 1 ? pads.find(p => role(p.num).split(/[^A-Z\d+\-]+/).includes(want)) : undefined)

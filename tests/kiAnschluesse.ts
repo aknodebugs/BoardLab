@@ -31,8 +31,8 @@ console.log('Jeder Anschluss steht im Text')
     const far = two.find(p => p.num !== num)!, name = `${f.ref} ${f.value}`, other = names.get(far.net)!, even = /^[RCLF]/.test(f.ref)
     return lines.some(l => l.split(' | ').some(s => {
       const rail = / \(.*?\): nach /.test(s) && s.slice(0, s.indexOf(' (')), i = s.indexOf(name); if (i < 0) return false
-      if (rail) { const to = [...s.slice(0, i).matchAll(/nach (\S+): /g)].pop()?.[1]; return (rail === net && to === other || rail === other && to === net) && (even && !/^ \(/.test(s.slice(i + name.length)) || new RegExp(`^ \\((?:${n}(?: \\S+)? → |.* → ${n}(?: \\S+)?\\))`).test(s.slice(i + name.length))) }
-      const at = / an (\S+?)(?=$|[ :,])/.exec(s)?.[1], rest = s.slice(i + name.length), m = /^ → (\S+?)(?: \((\S+)(?: [^→]*)? → (\S+?)(?: [^)]*)?\))?(?:,|$)/.exec(rest); if (!m) return false
+      if (rail) { const to = [...s.slice(0, i).matchAll(/nach (\S+): /g)].pop()?.[1]; return (rail === net && to === other || rail === other && to === net) && (even && !/^ \(/.test(s.slice(i + name.length)) || new RegExp(`^ \\((?:${n}(?: \\S+)? → |.* → ${n}(?![^ ;)])[^)]*\\))`).test(s.slice(i + name.length))) }
+      const at = / an (\S+?)(?=$|[ :,])/.exec(s)?.[1], rest = s.slice(i + name.length), m = /^ → (\S+?)(?: \((\S+)(?: [^→]*)? → ([^\s;)]+)[^)]*\))?(?:,|$)/.exec(rest); if (!m) return false
       return at === net && m[1] === other && (even || m[2] === num) || at === other && m[1] === net && (even || m[3] === num)
     }))
   }
