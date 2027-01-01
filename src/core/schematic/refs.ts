@@ -13,7 +13,9 @@ export function textRenamer(m: RefMap): (t: string) => string {
   const all = new Map([...m.refs, ...m.nets]); if (!all.size) return t => t
   const alt = [...all.keys()].filter(Boolean).sort((a, b) => b.length - a.length).map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')
   const re = new RegExp(`(?<![\\p{L}\\p{N}_])(?:${alt})(?![\\p{L}\\p{N}_])`, 'gu')
-  return t => t.replace(re, x => all.get(x) ?? x)
+  // „ESP32-C3" ist ein Typname und nicht der Kondensator C3; „R1-R4" nennt dagegen zwei Bauteile
+  const inName = (t: string, at: number, ref: string) => { const w = /([\p{L}\p{N}]+)-$/u.exec(t.slice(Math.max(0, at - 24), at))?.[1]; return !!w && !/^[A-Z]{1,2}\d+$/.test(w) && w.replace(/\d+$/, '') !== ref.replace(/\d+$/, '') }
+  return t => t.replace(re, (x, at: number) => !m.nets.has(x) && inName(t, at, x) ? x : all.get(x) ?? x)
 }
 const keys = <T,>(o: Record<string, T>, f: (k: string) => string): Record<string, T> => Object.fromEntries(Object.entries(o).map(([k, v]) => [f(k), v]))
 const ofRef = (m: RefMap) => (k: string) => m.refs.get(k) ?? k, ofNet = (m: RefMap) => (k: string) => m.nets.get(k) ?? k
@@ -56,7 +58,7 @@ export function renameMentions(b: Board, m: RefMap): Board {
     return w.objs?.length ? { ...n, key: waiverKey({ ...n, severity: 'warn' }) } : n
   })
   // Der Fingerabdruck enthält die Bezeichner: Nach dem Umbenennen sind diese Fragen wieder offen, das Urteil bleibt als Vorlage lesbar
-  const ofJudged = (j: NonNullable<Board['judged']>[number]): typeof j => ({ ...j, id: text(j.id), reason: text(j.reason), refs: j.refs.map(text), ...(j.lines ? { lines: j.lines.map(l => ({ ...l, text: text(l.text), why: text(l.why), ...(l.place ? { place: text(l.place) } : {}), ...(l.is ? { is: text(l.is) } : {}), ...(l.earlier ? { earlier: l.earlier.map(e => ({ ...e, text: text(e.text) })) } : {}) })) } : {}), ...(j.against?.places ? { against: { ...j.against, places: j.against.places.map(text) } } : {}), ...(j.bare ? { bare: { ...(j.bare.l ? { l: j.bare.l.map(text) } : {}), ...(j.bare.m ? { m: j.bare.m.map(text) } : {}) } } : {}), ...(j.past ? { past: j.past.map(ofJudged) } : {}) })
+  const ofJudged = (j: NonNullable<Board['judged']>[number]): typeof j => ({ ...j, id: text(j.id), reason: text(j.reason), refs: j.refs.map(text), ...(j.lines ? { lines: j.lines.map(l => ({ ...l, key: text(l.key), text: text(l.text), why: text(l.why), ...(l.place ? { place: text(l.place) } : {}), ...(l.is ? { is: text(l.is) } : {}), ...(l.earlier ? { earlier: l.earlier.map(e => ({ ...e, text: text(e.text) })) } : {}) })) } : {}), ...(j.against?.places ? { against: { ...j.against, places: j.against.places.map(text) } } : {}), ...(j.bare ? { bare: { ...(j.bare.l ? { l: j.bare.l.map(text) } : {}), ...(j.bare.m ? { m: j.bare.m.map(text) } : {}) } } : {}), ...(j.past ? { past: j.past.map(ofJudged) } : {}) })
   if (b.judged) out.judged = b.judged.map(ofJudged)
   if (b.settled) out.settled = b.settled.map(s => ({ ...s, key: text(s.key), ...(s.text ? { text: text(s.text) } : {}), ...(s.of ? { of: text(s.of) } : {}), ...(s.note ? { note: text(s.note) } : {}) }))
   // Angaben an Steckern und Teilen: „#U1“ ist ein Teil, sonst ein Netz, mit „=“ die ganze Schiene, mit „>“ der Ladestrom

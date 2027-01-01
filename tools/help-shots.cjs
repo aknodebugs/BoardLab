@@ -364,7 +364,7 @@ const SHOTS = {
 // Bilder mit eigener Platine aus den Beispieldaten (Adresse mit ?file=…)
 const FILES = { 'layout-routejob': 'Demo ohne Bahnen.kicad_pcb', 'assistant-entwurf-board': 'Entwurf.boardlab' }
 // höhere Bilder, damit das Entwurfsfenster und die Wärme-Angaben ganz zu sehen sind
-const HIGH = { 'assistant-entwurf-ask': 1120, 'assistant-entwurf': 1280, 'gehaeuse-waerme': 1500, 'sch-dup': 1200 }
+const HIGH = { 'verdict': 1440, 'assistant-entwurf-ask': 1120, 'assistant-entwurf': 1280, 'gehaeuse-waerme': 1500, 'sch-dup': 1200 }
 
 // Auf manchen Rechnern (Netzlaufwerk, Fernsitzung) startet der GPU-Prozess sonst nicht
 app.commandLine.appendSwitch('no-sandbox')

@@ -1,6 +1,7 @@
 // Freigabebündel: ein ZIP mit allem, was zu einem Stand der Platine gehört – Fertigungsdaten zum Hochladen, Stück- und
 // Bestückungsliste, Bestückungsplan, CAD-Dateien, Prüfbericht, Importhinweise, Prüfsummen und der Unterschied zum vorigen Bündel.
 // Läuft ohne Oberfläche (Worker, MCP, Test).
+import { aiLine, reviewCheck } from '../review/reviewDone'
 import { silkNote } from '../edit/silkWidth'
 import { strToU8, zipSync } from 'fflate'
 import type { Board } from '../model'
@@ -84,7 +85,7 @@ export function checkReport(board: Board, pkg: FabPackage, rev: string, date: Da
   const files = pkg.contents.filter(c => !c.layout), layout = pkg.contents.filter(c => c.layout), num = (s: PackageCheck['state']) => files.filter(c => c.state === s).length
   const stop = pkg.order.items.filter(i => i.level === 'stop'), warn = pkg.order.items.filter(i => i.level === 'warn')
   const rows = (l: PackageCheck[]) => ['| Bereich | Ergebnis | Befund |', '|---|---|---|', ...l.map(c => `| ${cell(c.area)}${c.file ? ` (${cell(c.file)})` : ''} | ${WORD[c.state]} | ${cell(c.text)} |`)]
-  return [`# Prüfbericht ${board.name}`, '', `Revision ${rev || 'nicht angegeben'}, erstellt am ${date.toLocaleString('de-DE')} mit BoardLab.`, '',
+  return [`# Prüfbericht ${board.name}`, '', `Revision ${rev || 'nicht angegeben'}, erstellt am ${date.toLocaleString('de-DE')} mit BoardLab.`, '', reviewCheck(board).state === 'fertig' ? `${aiLine(board)}.` : `**${aiLine(board)}.**`, '',
     stop.length ? `**So nicht bestellen: ${stop.map(i => i.title).join('; ')}.**` : pkg.ok ? 'Die Dateien geben die Platine richtig wieder, und keine Prüfung sperrt die Bestellung. Nicht Geprüftes ist unten genannt.' : '**Mindestens eine Datei passt nicht zur Platine.**', '',
     ...(pkg.refilled ? ['Kupferflächen: Die Füllung in der Platine war veraltet oder fehlte. Die Dateien enthalten die neu berechnete Füllung.', ''] : []),
     ...(pkg.silk ? [`Druck: ${silkNote(pkg.silk)}`, ''] : []),

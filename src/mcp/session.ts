@@ -1,5 +1,6 @@
 // Arbeitslogik des MCP-Servers: ein geöffnetes Projekt im Speicher und die Werkzeuge darauf.
 // Ohne MCP-Abhängigkeit, damit sich alles direkt testen lässt. Koordinaten in mm.
+import { aiMarkdown } from '../core/review/reviewDone'
 import { BoardMemo } from '../core/memo'
 import { divide } from '../core/design/division'
 import { applyRenumber, renamePart, renumberPlan } from '../core/schematic/annotate'
@@ -726,7 +727,7 @@ export class Session {
       accepted: { warnings: drc.waived.length + rv.waived.length + dfm.waived.length, hint: 'Freigegebene Warnungen (accept_warning) zählen nicht mehr gegen „bestellfertig". Fehler lassen sich nicht freigeben.' },
       ...this.currentCheck(b, lim, k),
       ...(run && sum ? { checks: { ok: sum.ok, failed: sum.fail, unknown: sum.unknown, first_failed: k.take('checks.first_failed', b.checks!.filter(c => run.results.find(r => r.id === c.id)?.status === 'fail'), lim, 'list_checks').map(c => `${checkName(c)}: ${resultText(c, run.results.find(r => r.id === c.id)!)}`) } } : {}),
-      next: verdict === 'bestellfertig' ? `${notes ? `${notes} Hinweise ansehen, dann ` : ''}release_check: was der Nutzer bestätigen muss.` : 'critique_board zeigt die Stellen und die Aufrufe, die nachweislich helfen. Einzelheiten: run_drc, schematic_netlist, design_review.', ...k.out()
+      next: verdict === 'bestellfertig' ? `${notes ? `${notes} Hinweise ansehen, dann ` : ''}release_check: was der Nutzer bestätigen muss.` : rel.ai.state !== 'fertig' && rel.todo.length === 1 ? `${rel.ai.text}. Als Nächstes review_board ohne Angaben aufrufen und jeden Schritt beantworten, dann release_check.` : 'critique_board zeigt die Stellen und die Aufrufe, die nachweislich helfen. Einzelheiten: run_drc, schematic_netlist, design_review.', ...k.out()
     }
   }
   /** Strombelastbarkeit (IPC-2221, 10 K) der Netze mit Stromangabe: Bahnen und Vias. Ohne Stromverteilung (Strom & Wärme
@@ -2323,13 +2324,13 @@ export class Session {
     // Belastungsprobe und Chip-Tabelle gehören zu jedem Bericht; fällt eine aus, steht das dort
     const part = (title: string, f: () => string) => { try { return f() } catch { return `## ${title}\n\nNicht geprüft: Die Rechnung ist ausgefallen.` } }
     const proof = [part('Belastungsprobe', () => stressMarkdown(stressTest(b))), part('Chip für Chip', () => chipMarkdown(chipTable(b, designReview(b))))].join('\n')
-    this.files.write(md, [a.report ?? '', note, proof, accepted].filter(Boolean).join('\n\n'))
+    this.files.write(md, [aiMarkdown(b), a.report ?? '', note, proof, accepted].filter(Boolean).join('\n\n'))
     if (accepted) this.files.write(free, accepted)
     for (const p of [zip, proj, md, ...(accepted ? [free] : [])]) this.exports.set(homeKey(p), this.docs)
     // Dateien, die sich schreiben ließen, sind noch keine bestellbare Platine: Das Urteil steht als Erstes in der Antwort
     const rel = this.release(a.qty), stop = pkg.order.items.filter(i => i.level === 'stop'), rest = pkg.order.items.filter(i => i.level !== 'stop' && i.level !== 'ok')
     return {
-      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${few([...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...stop.map(i => i.title), ...rel.todo])], 8, '; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(replaced.length ? { replaced: `Ersetzt wurden vorhandene Dateien, die nicht aus dieser Sitzung stammen: ${replaced.join(', ')}. Dem Nutzer sagen.` } : {}), ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
+      ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(rel.ai.state !== 'fertig' ? { not_reviewed: `${rel.ai.text}. Das steht auch oben im Bericht. Dem Nutzer deutlich sagen; review_board ohne Angaben holt die Prüfung nach.` } : {}), ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${few([...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...stop.map(i => i.title), ...rel.todo])], 8, '; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(replaced.length ? { replaced: `Ersetzt wurden vorhandene Dateien, die nicht aus dieser Sitzung stammen: ${replaced.join(', ')}. Dem Nutzer sagen.` } : {}), ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
       ...(pkg.refilled ? { refilled: 'Die Füllung der Kupferflächen war veraltet oder fehlte. Die Dateien und das gespeicherte Projekt enthalten die neue, die hier offene Platine noch die alte.' } : {}),
       ...(pkg.silk ? { silk: silkNote(pkg.silk) } : {}),
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),

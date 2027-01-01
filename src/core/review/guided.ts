@@ -62,7 +62,7 @@ export interface JudgedLine {
   /** ersetzte Urteile, das älteste zuerst: bleiben sichtbar */ earlier?: { state: LineState; text: string }[]
 }
 export type Topic = 'typ' | 'beschaltung' | 'spannungen' | 'schienen' | 'strom' | 'messung' | 'fuehler' | 'schutz' | 'luecken'
-export interface GuidedPoint { id: string; topic: Topic; question: string; data: string[]; refs: string[]; print: string }
+export interface GuidedPoint { id: string; topic: Topic; question: string; data: string[]; refs: string[]; print: string; /** Abdruck nach der Rechnung bis 0.24: Urteile von dort gelten weiter */ was?: string }
 export interface GuidedBlock { id: string; title: string; points: GuidedPoint[] }
 
 const QUESTION: Record<Topic, string> = {
@@ -109,9 +109,11 @@ const memo = new BoardMemo<GuidedBlock[]>()
 /** Alle Funktionsblöcke der Platine mit ihren Fragen */
 export function guidedBlocks(board: Board): GuidedBlock[] {
   const had = memo.get(board); if (had) return had
-  const c: LimitCtx = limitCtx(board), { text, role, isR, isC, at, names } = tools(c), found = designReview(board), out: GuidedBlock[] = []
+  const c: LimitCtx = limitCtx(board), { text, role, isR, isC, at: every, names } = tools(c), at = (n: number) => every(n).filter(f => !idle(f)), found = designReview(board), out: GuidedBlock[] = []
   const members = new Map<number, string>(); for (const f of board.footprints) for (const p of f.pads) if (p.net && isPin(p)) members.set(p.net, (members.get(p.net) ?? '') + `${f.ref}.${p.num},`)
-  for (const [n, t] of members) members.set(n, hash(t.split(',').sort().join()))
+  const before = new Map([...members].map(([n, t]) => [n, hash(t.split(',').sort().join())]))
+  // Masse und Versorgungen zählen mit ihrem Namen: Sonst machte ein Teil irgendwo an Masse jedes Urteil der Platine ungültig. Was dort hängt, steht in eigenen Fragen. Prüfpunkte ändern elektrisch nichts
+  for (const [n] of members) { const l = c.on(n).filter(q => !idle(q.f)), name = board.nets[n] ?? ''; members.set(n, (c.gnd(n) || new Set(l.map(q => q.f)).size > PEERS) && !/\$\d*N\d+/.test(name) ? `=${name}` : hash(l.map(q => `${q.f.ref}.${q.pad.num}`).sort().join())) }
   const vt = (n: number) => { const v = c.volts.get(n); return !v ? '' : v.v === 0 ? 'Masse' : `${v.min !== undefined && v.min !== v.v ? `${show(v.min, 'V')} bis ` : ''}${show(v.v, 'V')}${v.derived ? ` (${v.how})` : ''}` }
   const val = (f: Footprint) => `${f.ref}${f.value ? ` ${f.value}` : ''}${f.dnp ? ' (nicht bestückt)' : ''}`
   /** Was an einem Netz hängt, mit Wert und der anderen Seite der Zweipoler */
@@ -119,7 +121,8 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   const taken = new Set<string>()
   const point = (block: string, topic: Topic, data: string[], refs: string[], nets?: number[], /** gerechnete Spannungen, auf denen das Urteil beruht */ on: number[] = [], /** je Lücke ein Kürzel (gapMarks) */ marks: string[] = [], /** weitere Angaben, die in der Frage stehen und das Urteil tragen */ facts: string[] = []): GuidedPoint => {
     const l = [...new Set(refs)], d = [...new Set(data)]
-    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: d, refs: l, print: hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets, members) : '') + on.map(n => { const v = c.volts.get(n); return v ? [v.min, v.nom, v.v].map(x => x === undefined ? '' : x.toFixed(3)).join('/') : '-' }).join() + facts.join('\n') + (topic === 'luecken' && !marks.length ? d.map(plainNets).sort().join('\n') : '')) + (marks.length ? `;${marks.join('')}` : '') }
+    const print = (members: Map<number, string>) => hash(partPrint(board, l, members) + (nets ? layoutPrint(board, l, nets, members) : '') + on.map(n => { const v = c.volts.get(n); return v ? [v.min, v.nom, v.v].map(x => x === undefined ? '' : x.toFixed(3)).join('/') : '-' }).join() + facts.join('\n') + (topic === 'luecken' && !marks.length ? d.map(plainNets).sort().join('\n') : '')) + (marks.length ? `;${marks.join('')}` : '')
+    return { id: `${block}.${topic}`, topic, question: QUESTION[topic], data: d, refs: l, print: print(members), was: print(before) }
   }
   /** Teile, die nur zu diesem Baustein gehören: an seinen Signalnetzen, bis zu zwei Schritte weit, ohne Versorgungen */
   const around = (f: Footprint) => {
@@ -184,6 +187,9 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   if (caps.length) { const nets = [...new Set(caps.map(f => railOf(f)!))]; out.push({ id: 'Schienen', title: `Kondensatoren an ${nets.length} ${nets.length === 1 ? 'Versorgung' : 'Versorgungen'}`, points: [point('Schienen', 'schienen', nets.map(n => `${c.name(n)} (${vt(n) || 'Spannung nicht bekannt'}): ${caps.filter(f => railOf(f) === n).map(val).join(', ')}`), caps.map(f => f.ref), undefined, nets)] }) }
   const plugs = c.parts.filter(f => isConnector(f)).sort((a, b) => natural(a.ref, b.ref))
   if (plugs.length) out.push({ id: 'Anschluesse', title: `Stecker und Klemmen ${plugs.map(f => f.ref).slice(0, 8).join(', ')}`, points: [point('Anschluesse', 'beschaltung', plugs.map(f => `${val(f)}: ${f.pads.filter(isPin).filter((p, i, l) => l.findIndex(q => q.num === p.num) === i).map(p => `${p.num} ${p.net ? netLeaf(c.name(p.net)) : 'offen'}`).join(', ')}`), plugs.map(f => f.ref))] })
+  // Was in keiner Frage vorkommt (etwa die Widerstände an den CC-Leitungen einer USB-Buchse), fiele sonst bei der Prüfung und bei jeder Änderung durch
+  const asked = new Set(out.flatMap(b => b.points.filter(p => p.topic !== 'luecken' && p.topic !== 'strom').flatMap(p => p.refs))), rest = board.footprints.filter(f => f.ref && !asked.has(f.ref) && !idle(f) && f.pads.some(p => p.net && isPin(p))).sort((a, b) => natural(a.ref, b.ref))
+  if (rest.length) out.push({ id: 'Uebrige', title: `Übrige Teile ${rest.map(f => f.ref).slice(0, 8).join(', ')}${rest.length > 8 ? ' …' : ''}`, points: [point('Uebrige', 'beschaltung', rest.map(f => `${val(f)}: ${[...new Set(f.pads.filter(p => p.net && isPin(p)).map(p => p.net))].slice(0, 12).map(n => `${c.name(n)}${vt(n) ? ` (${vt(n)})` : ''}${c.gnd(n) ? '' : `, dort ${peers(n, f)}`}`).join(' | ')}`), rest.map(f => f.ref), undefined, rest.flatMap(c.nets))] })
   memo.set(board, out); return out
 }
 
@@ -253,6 +259,8 @@ export function spotPrint(board: Board, j: Judged, place = j.lines?.[0]?.place):
   return j.id.startsWith(FOUND) ? findPrint(board, place ?? '', !j.near && !j.lines?.[0]?.is) ?? NO_SPOT : pointPrints(board).get(j.id) ?? NO_SPOT
 }
 const printMemo = new BoardMemo<Map<string, string>>()
+const oldMemo = new BoardMemo<Map<string, string>>()
+const oldPrints = (board: Board) => oldMemo.get(board) ?? oldMemo.set(board, new Map(guidedBlocks(board).flatMap(b => b.points.map(p => [p.id, p.was ?? p.print] as const))))
 const pointPrints = (board: Board) => printMemo.get(board) ?? printMemo.set(board, new Map(guidedBlocks(board).flatMap(b => b.points.map(p => [p.id, p.print] as const))))
 /** Alle Fassungen eines Urteils, die jüngste zuerst */
 export const versionsOf = (j: Judged): Judged[] => { if (!j.past) return [j]; const { past, ...own } = j; return [own, ...past] }
@@ -273,7 +281,7 @@ function bareOf(b: Board, j: Judged): Judged['bare'] {
   return l.length || m.length ? { ...(l.length ? { l } : {}), ...(m.length ? { m } : {}) } : undefined
 }
 /** Dieselbe Platine, wie sie vor dem Nachtragen der Nummern aussah. Eine Nummer, die laut Katalog zu einem anderen Wert oder Gehäuse gehört, bleibt stehen */
-function beforeNumbers(b: Board, j: Judged): Board | undefined {
+function beforeNumbers(b: Board, j: Pick<Judged, 'bare'>): Board | undefined {
   const l = new Set(j.bare?.l), m = new Set(j.bare?.m); let hit = false
   const footprints = b.footprints.map(f => {
     const a = l.has(f.ref) && !!lcscOf(f.props), c = m.has(f.ref) && !!mpnOf(f.props); if (!a && !c) return f
@@ -285,20 +293,34 @@ function beforeNumbers(b: Board, j: Judged): Board | undefined {
 /** Neue Urteile eintragen; die früheren zu anderen Ständen bleiben dabei */
 export function succeed(board: Board, fresh: readonly Judged[]): Board {
   const out = new Map((board.judged ?? []).map(j => [j.id, j]))
-  for (const n of fresh) { const old = out.get(n.id), bad = old && !isBad(n) && versionsOf(old).find(isBad), bare = bad && !aboutPart(bad) ? bareOf(board, n) : undefined, j = bare ? { ...n, bare } : n; out.set(j.id, old ? joinVersions([{ ...j, date: old.date > j.date ? old.date : j.date }, ...versionsOf(old)]) : j) }
+  for (const n of fresh) { const old = out.get(n.id), bad = old && !isBad(n) && versionsOf(old).find(isBad), bare = !isBad(n) && !/\.typ$/.test(n.id) && !(bad && aboutPart(bad)) ? bareOf(board, n) : undefined, j = bare ? { ...n, bare } : n; out.set(j.id, old ? joinVersions([{ ...j, date: old.date > j.date ? old.date : j.date }, ...versionsOf(old)]) : j) }
   return { ...board, judged: [...out.values()] }
+}
+/** Nach dem Umnummerieren (to trägt schon die neuen Namen): Was vorher galt, gilt weiter. An der Schaltung hat sich nichts geändert, nur die Bezeichner im Abdruck */
+export function restamp(from: Board, to: Board, name: (t: string) => string): Board {
+  if (!to.judged?.some(j => !j.id.startsWith(FOUND))) return to
+  const now = new Map<string, string>(); for (const [id, print] of pointPrints(from)) now.set(name(id), print)
+  const one = (v: Judged): Judged => { const old = now.get(v.id), next = pointPrints(to).get(v.id); return v.id.startsWith(FOUND) || !old || !next || !samePrint(v.print, old) ? v : { ...v, print: next } }
+  return { ...to, judged: to.judged.map(j => ({ ...one(j), ...(j.past ? { past: j.past.map(one) } : {}) })) }
 }
 const currentMemo = new BoardMemo<Judged[]>()
 /** Die Urteile, wie sie für den jetzigen Stand gelten: das jüngste, das an genau diesem Abdruck abgegeben ist, sonst der letzte Fehler. So kommt ein Fund
  *  zurück, wenn der Fehler zurückkommt, egal auf welchem Weg, und eine Rücknahme gilt nur für den Stand, an dem sie erklärt wurde */
 export function currentJudged(board: Board): Judged[] {
-  return currentMemo.get(board) ?? currentMemo.set(board, (board.judged ?? []).map(j => {
-    if (!j.past?.length) return j
-    const all = versionsOf(j), places = [...new Set(all.flatMap(v => v.lines?.[0]?.place ?? []))]
+  const had = currentMemo.get(board); if (had) return had
+  // Für die Fragen ein gemeinsamer Stand ohne nachgetragene Nummern: Je Frage einer wäre auf großen Platinen zu langsam
+  const asked = (board.judged ?? []).filter(j => !j.id.startsWith(FOUND)).flatMap(versionsOf), each = (k: 'l' | 'm') => [...new Set(asked.flatMap(v => v.bare?.[k] ?? []))]; let shared: Board | undefined | null = null
+  const plain = () => shared === null ? shared = beforeNumbers(board, { bare: { l: each('l'), m: each('m') } }) : shared
+  return currentMemo.set(board, (board.judged ?? []).map(j => {
+    // Ein Urteil aus 0.24 oder früher trägt den alten Abdruck
+    const up = (v: Judged): Judged => { const old = v.id.startsWith(FOUND) ? undefined : oldPrints(board).get(v.id); return old && samePrint(v.print, old) ? { ...v, print: spotPrint(board, v) } : v }
+    if (!j.past?.length && !j.bare) return up(j)
+    const all = versionsOf(j).map(up), places = [...new Set(all.flatMap(v => v.lines?.[0]?.place ?? []))]
     for (const v of all) {
       // Nur eine Nummer nachgetragen: Die Entlastung gilt weiter
-      const was = !isBad(v) && v.bare ? beforeNumbers(board, v) : undefined; if (was && samePrint(v.print, spotPrint(was, v))) return { ...v, print: spotPrint(board, v) }
-      if (!v.id.startsWith(FOUND)) { if (samePrint(v.print, spotPrint(board, v))) return v; continue }
+      if (!v.id.startsWith(FOUND) && samePrint(v.print, spotPrint(board, v))) return v
+      const was = !isBad(v) && v.bare ? v.id.startsWith(FOUND) ? beforeNumbers(board, v) : plain() : undefined; if (was && samePrint(v.print, spotPrint(was, v))) return { ...v, print: spotPrint(board, v) }
+      if (!v.id.startsWith(FOUND)) continue
       const own = spotPrint(board, v); if (own !== NO_SPOT) { if (own === v.print) return v; continue }
       // Unter diesem Namen gibt es die Stelle hier nicht: Vor oder nach einer Umnummerierung heißt sie anders
       const other = places.find(p => spotPrint(board, v, p) !== NO_SPOT); if (other === undefined ? v.print === NO_SPOT : spotPrint(board, v, other) === v.print) return other === undefined ? v : { ...v, refs: all.find(x => x.lines?.[0]?.place === other)!.refs, lines: v.lines!.map(l => ({ ...l, place: other })) }

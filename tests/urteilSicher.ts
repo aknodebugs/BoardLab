@@ -11,6 +11,7 @@ import { acceptPoints, acceptRisk } from '../src/core/quality/verdict'
 import type { ReviewFinding } from '../src/core/review/review'
 import { makeWaiver } from '../src/core/review/waivers'
 import { muster } from './golden/boards'
+import { geprueft } from './fixtures/geprueft'
 import { schaltung } from './fixtures/schaltung'
 
 let failed = 0
@@ -19,7 +20,7 @@ const auf = (n: string, tu?: (b: Board) => void) => { const b = muster(n).board;
 
 console.log('Gescheiterte und ausgefallene Prüfungen')
 {
-  const s = buildWish(WISHES['usb-led']), b: Board = { ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: Math.min(k.current, 0.25) } : k) } }
+  const s = buildWish(WISHES['usb-led']), b = geprueft({ ...s.board!, rules: { ...s.board!.rules!, classes: s.board!.rules!.classes.map(k => k.current ? { ...k, current: Math.min(k.current, 0.25) } : k) } })
   const q = layoutQuality(b), layout = { ...q, score: 90, parts: q.parts.map(p => ({ ...p, score: p.score === null ? null : 90 })) }, task = { complete: true, open: [], text: 'alles' }
   const all = orderCheck(b).areas.map(a => ({ ...a, state: 'pass' as const })), order = (items: OrderItem[], areas: OrderResult['areas'] = all): OrderResult => ({ ...orderCheck(b), level: 'ok', items, areas }), run = (o: OrderResult, x = b) => releaseState(x, { order: o, task, layout })
   const clean = run(order([])); ok(clean.verdict === 'bestellfertig' && !clean.pending.length && !/noch offen/.test(clean.text), `ohne Befund: ${clean.text}`)

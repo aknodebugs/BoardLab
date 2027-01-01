@@ -1,6 +1,7 @@
 // Jeder offene Punkt des Urteils hat einen Weg, der genannt wird und wirkt: bauen, bestätigen, einzeln freigeben oder mit Begründung hinnehmen –
 // über accept_warning und mit denselben Funktionen im Fenster. Nur was an der Platine zu ändern ist, darf danach noch dastehen.
 //   npx tsx tests/offenePunkte.ts
+import { geprueft } from './fixtures/geprueft'
 import { readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -36,6 +37,8 @@ function walk(name: string, s: Session) {
     if (r.how_to_close[w].points.length > one.length) s.acceptWarning({ action: 'accept', keys: [w], reason: WHY })
     for (const k of one) s.acceptWarning({ action: 'accept', keys: [k], reason: WHY })
   }
+  // Der Weg zur KI-Prüfung ist kein Freigeben, sondern die Prüfung selbst
+  if (r.how_to_close?.ki) s.board = geprueft(s.board!)
   for (const [how, b] of [['sofort', s.board!], ['nach Speichern und Laden', loadProject(saveProject(s.board!))]] as [string, Board][]) {
     const left = boardRelease(b).points.filter(p => p.way !== 'bauen'); ok(!left.length, `${name}, ${how}: nichts bleibt hängen${left.length ? ': ' + left.map(p => `[${p.way}] ${p.text.slice(0, 120)}`).join(' | ') : ''}`)
   }

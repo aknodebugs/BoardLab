@@ -3,6 +3,34 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.25.0
+
+„Bestellfertig“ heißt eine Platine erst, wenn eine KI sie geprüft hat. Die lokale KI ist ausgebaut.
+
+### Prüfung durch eine KI ist Pflicht
+- **Ohne KI-Prüfung höchstens „fast fertig":** Das gilt im Fenster, auf der Bestellseite, in `release_check`, `run_checks`, `score_design`, Bericht, Freigabe und Export gleich. Der offene Punkt heißt „KI-Prüfung fehlt: Noch nicht von einer KI geprüft" und lässt sich weder hinnehmen noch freigeben.
+- **Der Weg steht daneben:** Unter dem Urteil stehen **KI verbinden …** und **Prüfauftrag kopieren**, bei verbundener KI **Prüfauftrag an … senden**. Über MCP nennt `release_check` den nächsten Aufruf, `review_board`.
+- **Abgeschlossen heißt:** jede Zeile aus `review_board` beantwortet und begründet, jeder Fund mit Gegenprobe. Teilweise Geprüftes nennt, was fehlt. „Unklar" ohne Grund zählt nicht und wird noch einmal vorgelegt.
+- **Nach einer Änderung nur das Geänderte:** Neu zu beurteilen ist die betroffene Frage, nicht die ganze Platine. Beschriftung, Farben, Prüfpunkte, nachgetragene Bestellnummern und Umnummerieren ändern nichts. Ein Teil irgendwo an Masse machte bisher fast alle Urteile ungültig, das ist behoben.
+- **Kein Teil ohne Frage:** Teile, die in keinem Block vorkamen, etwa die Widerstände an den CC-Leitungen einer USB-Buchse, legt `review_board` jetzt unter „Übrige Teile" vor.
+- **Dateien speichern geht weiter,** `Freigabe.txt`, Prüfbericht und Bericht sagen dann deutlich, dass keine KI fertig geprüft hat.
+- **Ehrlich zur Grenze:** BoardLab zeigt den gemeldeten Namen der KI, kann aber nicht feststellen, wie gut sie ist. Empfohlen ist ein starkes, aktuelles Modell.
+- Projekte ohne Prüfung öffnen wie bisher. Urteile aus 0.24 gelten weiter, solange die Stelle gleich ist.
+- Beim Umnummerieren bleiben Typnamen wie „ESP32-C3" in Urteilen und Notizen stehen, auch wenn der Kondensator C3 einen neuen Namen bekommt.
+
+### Geändert
+- **Nur noch starke KI:** BoardLab bietet keine lokale KI mehr an. In einer Messung fand ein Modell auf dem eigenen Rechner 3 von 16 versteckten Fehlern und meldete 20 falsche. Der Assistent führt jetzt direkt zu **KI verbinden (MCP)**: ChatGPT, Claude, Gemini, Copilot und andere.
+- **Was die KI gerade tut:** Ist ein Programm verbunden, steht im Assistenten sein Name und der laufende Schritt, zum Beispiel „Alle verlegen – Durchgang 1 von 3“.
+- **Wissen des Assistenten:** Eigene Unterlagen und Korrekturen bleiben. Gesucht wird nach Wörtern; das Anlernen und das Suchmodell sind weg.
+- **LM Studio** steht nicht mehr unter „KI verbinden“. Wer es schon verbunden hat, sieht den Eintrag weiter und kann ihn trennen.
+
+### Entfernt
+- Einrichten von Ollama und Modellen, Einlernen, Anlernen und der Umschalter „Lokal“.
+
+### Gut zu wissen
+- BoardLab löscht nichts von deinem Rechner: Ollama, geladene Modelle, Wissensdateien und alte Einstellungen bleiben liegen. Wer sie nicht mehr braucht, entfernt Ollama und die Modelle selbst.
+- Ist Claude Code auf dem Rechner mit deinem Claude-Abo angemeldet, geht der Chat in BoardLab wie bisher.
+
 ## 0.24.0
 
 Prüfen mit einer verbundenen KI geht jetzt mit viel weniger Umwegen, und kein Fund geht mehr verloren.

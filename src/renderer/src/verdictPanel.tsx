@@ -14,7 +14,7 @@ import { boardOrigin, originFrame } from './layout/origin'
 import './verdictPanel.css'
 
 export const VERDICT_TONE: Record<VerdictView['verdict'], 'ok' | 'warn' | 'stop'> = { bestellfertig: 'ok', 'fast fertig': 'warn', 'nicht beurteilt': 'warn', 'nicht fertig': 'stop' }
-const MEANS: Record<VerdictView['verdict'], string> = { bestellfertig: 'Bestellfertig, soweit sich das hier prüfen lässt', 'fast fertig': 'Nichts ist falsch, aber es ist noch etwas zu klären', 'nicht beurteilt': 'Die Fertigung ist geprüft, die Schaltung noch nicht', 'nicht fertig': 'So nicht bestellen' }
+const MEANS: Record<VerdictView['verdict'], string> = { bestellfertig: 'Bestellfertig, soweit sich das hier prüfen lässt', 'fast fertig': 'Es ist noch etwas zu klären', 'nicht beurteilt': 'Die Fertigung ist geprüft, die Schaltung noch nicht', 'nicht fertig': 'So nicht bestellen' }
 const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`
 const cap = (s: string) => s[0].toUpperCase() + s.slice(1)
 /** Stellen in der Zählung des Layouts: derselbe Nullpunkt wie in dessen Feldern und Statuszeile */

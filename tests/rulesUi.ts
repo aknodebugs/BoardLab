@@ -39,7 +39,7 @@ const show = (b: Board) => renderToStaticMarkup(createElement(RulesEditor, { boa
   const row = { id: 'bom', name: 'a.csv', purpose: 'p', group: 'assembly' as const, need: 'optional' as const, state: 'wrong' as const, reason: 'Zeile fehlt', out: ['a.csv'], preview: true, size: 1234 }
   const l = renderToStaticMarkup(createElement(FileList, { rows: [row], open: () => undefined, save: () => undefined })); ok(/passt nicht/.test(l) && /disabled=""[^>]*aria-label="Stückliste speichern"/.test(l), 'falsche Datei lässt sich nicht speichern')
   ok([0, 999, 1234, 132501, 2.5e6].map(sizeText).join('|') === '0 B|999 B|1,2 kB|133 kB|2,5 MB' && sizeText(undefined) === '', 'Größen mit Dezimalkomma')
-  ok(orderHead('warn', [{ state: 'pass' }, { state: 'unknown' }]).startsWith('Noch nicht alles geprüft') && /noch nicht/.test(orderHead('stop', [{ state: 'unknown' }])) && orderHead('ok', [{ state: 'pass' }]) === 'Kann so zu JLCPCB', 'Überschrift der Ampel nennt Ungeprüftes')
+  ok(orderHead('warn', [{ state: 'pass' }, { state: 'unknown' }]).startsWith('Noch nicht alles geprüft') && /noch nicht/.test(orderHead('stop', [{ state: 'unknown' }])) && orderHead('ok', [{ state: 'pass' }]) === 'Für die Fertigung sperrt nichts', 'Überschrift der Ampel nennt Ungeprüftes')
   const c = coverage([{ checked: 5, unchecked: 0 }, { checked: 2, unchecked: 3 }]); ok(c.checked === 7 && c.open === 3, 'Deckung zusammengezählt')
 }
 // Eingaben und Gültigkeit

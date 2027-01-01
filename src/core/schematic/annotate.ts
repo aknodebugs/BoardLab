@@ -4,7 +4,9 @@
 import type { Board } from '../model'
 import { buildNetlist, isPowerDef, renameSymbol, type Schematic } from './schematic'
 import { moveNetSettings } from './netChange'
-import { renameMentions, type RefMap } from './refs'
+import { renameMentions, type RefMap, textRenamer } from './refs'
+import { rekey } from '../review/boardSteps'
+import { restamp } from '../review/guided'
 
 export interface RenumberPlan {
   /** alter → neuer Bezeichner, nur wo sich etwas ändert. syms: die Symbole dieses Bauteils. twin: Der alte Bezeichner war
@@ -106,7 +108,8 @@ export function renumber(board: Board, plan: RenumberPlan): { board: Board; map:
     ...(board.mates ? { mates: board.mates.map(m => ({ ...m, ref: ref(m.ref) })) } : {})
   }
   const moved: RefMap = { refs: map, nets: new Map([...want].map(([i, to]) => [board.nets[i], to])) }
-  return { board: renameMentions(moveNetSettings(board, named, [...moved.nets].map(([from, to]) => ({ from, to })), 'net').board, moved), map: moved }
+  const name = textRenamer(moved), next = renameMentions(moveNetSettings(board, named, [...moved.nets].map(([from, to]) => ({ from, to })), 'net').board, moved)
+  return { board: rekey(board, restamp(board, next, name), name), map: moved }
 }
 /**
  * Ein Bauteil im Schaltplan umbenennen. Liegt es schon auf der Platine, bekommt es dort denselben Namen und behält Lage und Kupfer –

@@ -2,6 +2,7 @@
 // EasyEDA hat das Sagen über die Platine: Dort entsteht sie, dort wird sie geändert. BoardLab liest, prüft und nennt die Änderung (fixes).
 // Eigene Anordnung und Leiterbahnen gibt es nur zurück (easyeda_push), wenn der Nutzer das ausdrücklich will.
 // Die Werkzeuge stecken im BoardLab-Server, damit der Ablauf in jedem Programm gleich geht, das BoardLab kennt.
+import { AI_REVIEW } from '../core/review/reviewDone'
 import { createHash, randomInt } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -739,7 +740,7 @@ class Wechsel {
         ...(first ? {} : { fixed: k.take('fixed', c.fixed, 20, 'erledigt, keine weitere Ansicht'), fixed_total: c.fixed.length }), [first ? 'findings' : 'new']: view(first ? 'findings' : 'new', c.fresh), ...(c.fresh.length > lim ? { [first ? 'findings_total' : 'new_total']: c.fresh.length } : {}),
         ...(first ? {} : { still_open: view('still_open', c.stayed), ...(c.stayed.length > lim ? { still_open_total: c.stayed.length } : {}) }), ...k.out(),
         ...(run.blockers?.length ? { blockers: run.blockers } : {}), ...(run.open_points?.length ? { open_points: run.open_points } : {}), ...(unchecked.length ? { not_checked: unchecked } : {}), ...(fixes.length ? { fixes } : {}), ...(r.drcTotal && r.drcTotal > 300 ? { easyeda_total: r.drcTotal } : {}),
-        next: final ? 'Keine Fehler mehr. release_check zeigt, was der Nutzer vor der Bestellung selbst bestätigt.' : !errors && !unchecked.length && !run.blockers?.length ? 'BoardLab und EasyEDA melden keine Fehler mehr. Was unter open_points steht, verbessern oder dem Nutzer nennen und ihn entscheiden lassen (accept_warning).' : `Alles in EasyEDA beheben, BoardLab prüft nur: Schaltplan mit easyeda_schematic, danach easyeda_board mit sync; Anordnung und Leiterbahnen mit easyeda_board.${fixes.some(f => 'change' in f) ? ' fixes nennt fertige Aufrufe, noch nicht durchgerechnet: einen ausführen, dann easyeda_check.' : ''}`
+        next: final ? 'Keine Fehler mehr. release_check zeigt, was der Nutzer vor der Bestellung selbst bestätigt.' : !errors && !unchecked.length && !run.blockers?.length ? `BoardLab und EasyEDA melden keine Fehler mehr. ${run.open_points?.some(x => x.startsWith(AI_REVIEW)) ? 'Die KI-Prüfung steht noch aus: review_board ohne Angaben aufrufen und jeden Schritt beantworten. ' : ''}Was sonst unter open_points steht, verbessern oder dem Nutzer nennen und ihn entscheiden lassen (accept_warning).` : `Alles in EasyEDA beheben, BoardLab prüft nur: Schaltplan mit easyeda_schematic, danach easyeda_board mit sync; Anordnung und Leiterbahnen mit easyeda_board.${fixes.some(f => 'change' in f) ? ' fixes nennt fertige Aufrufe, noch nicht durchgerechnet: einen ausführen, dann easyeda_check.' : ''}`
       }
     })
   }

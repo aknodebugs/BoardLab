@@ -1,5 +1,6 @@
 // Freigabeseite: Bild, offene Punkte, Teileverfügbarkeit, Bestätigungen und Dateien auf einer Seite, bevor ein Stand hinausgeht.
 // Bestätigen kann hier nur der Nutzer; Offenes sperrt das Bündel nicht, es steht darin als nicht bestätigt.
+import { aiLine } from '@core/review/reviewDone'
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Board } from '@core/model'
 import { assemblyPlan } from '@core/export/assemblyPlan'
@@ -18,7 +19,7 @@ const lines = (v: VerdictView) => v.blockers.map(b => `${failedTitle(b.title)}: 
 /** Was davon ins Bündel geht (Freigabe.txt) */
 export function signText(board: Board, r: ReleaseFacts, mask?: number): SignText {
   const v = r.run.busy ? null : r.run.data, states = signStates(board, v ? v.confirm : board.signoff?.items.map(i => i.text) ?? [], signSum(board, mask))
-  return { verdict: v ? v.verdict : !board.footprints.length ? 'nicht geprüft, die Platine hat keine Bauteile' : r.run.failed ? 'nicht geprüft, die Rechnung ist ausgefallen' : 'nicht geprüft, die Prüfung lief beim Speichern noch', states, ...(v ? {} : { unknown: true }), ...(r.facts.assembly === false ? { bare: true } : {}), by: board.signoff?.by, blockers: v ? lines(v) : [], todo: v?.todo ?? [], notChecked: v ? v.notChecked : ['Gesamturteil'], stock: stockView(board, r.facts.parts, r.facts.qty, r.facts.at) }
+  return { ai: aiLine(board), verdict: v ? v.verdict : !board.footprints.length ? 'nicht geprüft, die Platine hat keine Bauteile' : r.run.failed ? 'nicht geprüft, die Rechnung ist ausgefallen' : 'nicht geprüft, die Prüfung lief beim Speichern noch', states, ...(v ? {} : { unknown: true }), ...(r.facts.assembly === false ? { bare: true } : {}), by: board.signoff?.by, blockers: v ? lines(v) : [], todo: v?.todo ?? [], notChecked: v ? v.notChecked : ['Gesamturteil'], stock: stockView(board, r.facts.parts, r.facts.qty, r.facts.at) }
 }
 
 const GROUPS: [Row['group'], string][] = [['fab', 'Fertigung'], ['assembly', 'Bestückung'], ['draw', 'Zeichnungen'], ['cad', 'CAD']]
@@ -51,6 +52,7 @@ export function ReleasePage({ board, r, rows, off, busy, fields, mask, clash, on
           {rows.length ? <div className="rpfiles">{[...new Set(rows.map(x => x.group))].map(g => { const l = rows.filter(x => x.group === g && x.out.length); return l.length ? <div key={g}><b>{GROUPS.find(x => x[0] === g)?.[1] ?? 'Weitere'}</b>{l.map(x => <span key={x.id} title={`${x.purpose}\n${x.out.join('\n')}`}>{LABEL[x.id] ?? x.id}<small>{x.out.length > 1 ? `${x.out.length} Dateien` : x.out[0].split('.').pop()?.toUpperCase()}</small></span>)}</div> : null })}<div><b>Berichte</b><span>Freigabe mit Bestätigungen und Offenem<small>TXT</small></span><span>Prüfbericht<small>MD</small></span><span>Änderungen, Importhinweise, Prüfsummen<small>TXT</small></span>{hasBomPage(board) && <span>Interaktive Stückliste zum Bestücken<small>HTML</small></span>}</div></div> : <button onClick={() => go('bom-fab')}>Zum Erzeugen</button>}</section>
       </div>
       <div className="rpright">
+        {v && <p className={v.ai.state === 'fertig' ? 'hint' : 'rpstop'} role="status">{v.ai.state === 'fertig' ? `${v.ai.text}. Der Name ist so gemeldet, nicht nachgeprüft.` : `${v.ai.text}. So ist die Platine nicht bestellfertig.`}</p>}
         <section><h3>Offene Punkte <small>{v ? open.length || 'keine' : ''}</small></h3>
           {!v ? <p className="hint">{r.run.failed ? `Die Prüfung ist ausgefallen${r.run.why ? `: ${r.run.why}` : ''}.` : board.footprints.length ? 'Wird geprüft …' : 'Die Platine hat keine Bauteile, ein Gesamturteil gibt es dafür nicht.'}</p> : <>{v.blockers.length > 0 && <><p className="rpstop">Sperrt die Bestellung</p><List l={lines(v)} bad /></>}{v.todo.length > 0 && <List l={v.todo} />}
             {v.judged.length > 0 && <details><summary>{v.judged.length} Fragen von der KI beurteilt, nicht von BoardLab geprüft</summary><List l={v.judged} first={50} /></details>}
