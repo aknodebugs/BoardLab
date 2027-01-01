@@ -3,6 +3,26 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.24.0
+
+Prüfen mit einer verbundenen KI geht jetzt mit viel weniger Umwegen, und kein Fund geht mehr verloren.
+
+### Prüfen mit KI
+- **Platine lesen, ohne zu antworten:** `review_board` liefert mit `read` einzelne Bausteine oder die ganze Platine: Pins mit Namen und Netzen, Lage, gerechnete Werte, Grenzen, Meldungen und Datenblattwerte mit Seite.
+- **Funde gesammelt abgeben:** Die KI nennt Stelle, Ursache, Folge und Beleg in einem Aufruf. BoardLab setzt den Ist-Wert selbst ein, weist Widerlegtes zurück und legt jeden Fund einmal zur Gegenprobe vor. Was es nicht prüfen kann, steht als „Aussage der KI, nicht geprüft" da.
+- **Kein Fund verschwindet von selbst:** Wird die Stelle geändert, heißt es „Stelle geändert, neu beurteilen". Bleibt die Gegenprobe unbeantwortet, bleibt der Fund offen. Auch Rückgängig, Zwischenstände, Sicherungen und der Abgleich mit EasyEDA löschen ihn nicht. Zurück geht er nur mit Beleg oder Grund, und der steht im Bericht.
+- **„Unklar" ist keine Prüfung:** Hakt eine KI fast alles mit „unklar" ab, steht das im Bericht ganz oben.
+- **Viele Netze in einem Aufruf:** `set_net_voltage` und `set_net_rules` nehmen viele Spannungen und Ströme auf einmal. Stimmt ein Eintrag nicht, ändert sich nichts.
+
+### Behoben
+- **Stille Kürzungen:** Listen in den Antworten an die KI sagen jetzt, wie viele Einträge es gibt, wie viele gezeigt sind und wie der Rest zu bekommen ist. Die Belastungsprobe verschwieg ab dem siebten zu heißen Bauteil die übrigen.
+- **`power_thermal`** schlug bei mehrdeutigen Steckern Angaben vor, die es selbst ablehnte.
+- **Abgebrochenes Verlegen in EasyEDA:** Wurde die Platine danach geändert, kommt das alte Ergebnis nicht mehr zurück.
+
+### Gut zu wissen
+- Vor einer Bestellung am besten eine starke KI mit BoardLab prüfen lassen. In eigenen Versuchen mit absichtlich eingebauten Fehlern fand sie deutlich mehr als BoardLab allein. Kleine lokale Modelle eignen sich dafür nicht.
+- Holst du nach einem Neustart eine ältere Sicherung zurück, kennt sie jüngere Funde der KI nicht.
+
 ## 0.23.0
 
 Du trägst nur noch ein, was an den Steckern anliegt, und BoardLab leitet daraus die Ströme und Verluste auf der Platine ab. Werte aus den Datenblättern gehen jetzt in die Rechnungen ein, und das Gesamturteil übersieht weniger.
