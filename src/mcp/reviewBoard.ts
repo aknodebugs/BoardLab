@@ -4,7 +4,7 @@ import { clip, few } from './fit'
 import { z } from 'zod'
 import type { Board } from '../core/model'
 import { readParts, wholeBoard } from '../core/review/boardRead'
-import { addFindings, answer, checkLines, CHECK_STEP, emptyReview, faultText, LAZY, placeFacts, linesOf, progress, reviewPlan, reviewReport, reviewSummary, openAgain, withdrawFindings, type Finding, type LineAnswer, type LineAt, type Step, type Withdrawal } from '../core/review/boardSteps'
+import { addFindings, answer, checkLines, CHECK_STEP, emptyReview, faultText, LAZY, placeFacts, skipCheck, linesOf, progress, reviewPlan, reviewReport, reviewSummary, openAgain, withdrawFindings, type Finding, type LineAnswer, type LineAt, type Step, type Withdrawal } from '../core/review/boardSteps'
 import { KINDS } from '../core/review/evidence'
 import { LINE_STATES } from '../core/review/guided'
 import { pageOf, TEXT_ROOM } from './seiten'
@@ -98,7 +98,8 @@ export function reviewBoard(start: Board, a: ReviewArgs, talk: Talk, rules: () =
       for (const x of reply.rejected) { const c = a.lines.find(l => l.line === x.line); if (c?.place && (c.state === 'Fehler' || c.state === 'Risiko')) talk.refused.push(c.place.slice(0, 60)) }
     }
   } else if (!a.report && !a.step && now && talk.shown === now && ++talk.idle) {
-    if (talk.idle >= IDLE) { talk.idle = 0; for (let k = 0; k < 3 && current(board) === now; k++) board = answer(board, now, (now === CHECK_STEP ? checkLines(board) : linesOf(board).filter(l => l.step.id === now && !l.line.gap && !l.had && !l.whole)).map(l => ({ line: l.z, state: 'unklar' as const, why: 'Vom Modell nicht beantwortet' })), { model: a.model, tries: talk.tries }).board }
+    if (talk.idle >= IDLE && now === CHECK_STEP) { talk.idle = 0; for (let k = 0; k < 50 && current(board) === CHECK_STEP; k++) board = skipCheck(board) }
+    else if (talk.idle >= IDLE) { talk.idle = 0; for (let k = 0; k < 3 && current(board) === now; k++) board = answer(board, now, linesOf(board).filter(l => l.step.id === now && !l.line.gap && !l.had && !l.whole).map(l => ({ line: l.z, state: 'unklar' as const, why: 'Vom Modell nicht beantwortet' })), { model: a.model, tries: talk.tries }).board }
     else attention = `Dieser Schritt wurde schon gezeigt und ist noch nicht beantwortet. Nicht noch einmal abrufen, sondern jetzt das Werkzeug mit der Antwort aufrufen: review_board mit step "${now}" und lines, ein Eintrag je Zeile.`
   } else if (!a.report) { talk.idle = 0; if (!a.step && !a.lines?.length) talk.free = false }
   const plan = reviewPlan(board), p = progress(board, plan), changed = board !== start ? { board } : {}

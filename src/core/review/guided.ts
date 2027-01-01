@@ -49,7 +49,7 @@ export interface JudgedLine {
   /** Vorgabe laut KI */ should?: string; /** Grenze aus einem Feld von BoardLab */ limit?: string
   /** Rechnung der KI, eingesetzte Zahlen nicht geprüft */ calc?: string
   /** genannte Meldungen im Wortlaut von BoardLab */ cites?: string[]
-  /** in der Gegenprobe bestätigt */ twice?: boolean; /** Fund in der Gegenprobe zurückgenommen */ withdrawn?: boolean; /** zweimal unbrauchbar beantwortet */ refused?: boolean
+  /** in der Gegenprobe bestätigt */ twice?: boolean; /** Gegenprobe unbeantwortet oder unbrauchbar: nicht bestätigt, bleibt offen, wird aber nicht endlos vorgelegt */ unanswered?: boolean; /** Fund in der Gegenprobe zurückgenommen */ withdrawn?: boolean; /** zweimal unbrauchbar beantwortet */ refused?: boolean
   /** Die KI schrieb auch nach der Rückfrage „ok", ihre Begründung nennt aber einen Mangel: zählt als unklar */ doubt?: boolean
   /** ersetzte Urteile, das älteste zuerst: bleiben sichtbar */ earlier?: { state: LineState; text: string }[]
 }
@@ -242,7 +242,7 @@ export interface GuidedState { total: number; /** beurteilt und noch gültig */ 
 export function guidedState(board: Board): GuidedState {
   const pts = guidedBlocks(board).flatMap(b => b.points), by = new Map((board.judged ?? []).map(a => [a.id, a])), done: Judged[] = [], stale: Judged[] = [], open: string[] = []
   for (const p of pts) { const a = by.get(p.id); if (a && samePrint(a.print, p.print) && !a.part) done.push(a); else { open.push(p.id); if (a && !samePrint(a.print, p.print)) stale.push(a) } }
-  const bad = (v?: JudgeVerdict) => v === 'Fehler' || v === 'Risiko', own = (board.judged ?? []).filter(a => a.id.startsWith(FOUND)), finds = own.filter(a => bad(a.verdict) && findFresh(board, a)), all = [...done, ...finds], known = new Set(pts.map(p => p.id))
+  const bad = (v?: JudgeVerdict) => v === 'Fehler' || v === 'Risiko', own = (board.judged ?? []).filter(a => a.id.startsWith(FOUND)), finds = own.filter(a => bad(a.verdict) && findFresh(board, a)), half = (board.judged ?? []).filter(a => a.part && bad(a.verdict) && pts.some(p => p.id === a.id && samePrint(a.print, p.print))), all = [...done, ...half, ...finds], known = new Set(pts.map(p => p.id))
   // Auch ein Urteil aus der Schrittfolge verschwindet nicht, nur weil sein Teil geändert, entfernt oder erst zur Hälfte neu beurteilt ist
   const old = (board.judged ?? []).flatMap((a): Judged[] => a.id.startsWith(FOUND) ? [] : bad(a.verdict) && (stale.includes(a) || !known.has(a.id)) ? [a] : a.part && a.against?.changed && bad(a.against.verdict) ? [{ ...a, verdict: a.against.verdict, reason: a.against.reason }] : [])
   return { total: pts.length, finds, gone: [...own.filter(a => bad(a.verdict) && !finds.includes(a)), ...old], back: own.filter(a => !bad(a.verdict)), done, open, stale, faults: all.filter(a => a.verdict === 'Fehler'), risks: all.filter(a => a.verdict === 'Risiko'), unclear: done.filter(a => a.verdict === 'nicht beurteilbar'), split: done.filter(a => a.against) }
@@ -267,7 +267,7 @@ function sanitizeLine(raw: unknown): JudgedLine[] {
   const o = (raw ?? {}) as Record<string, unknown>, s = (k: string, n: number) => typeof o[k] === 'string' ? { [k]: (o[k] as string).slice(0, n) } : {}, f = (k: string) => o[k] === true ? { [k]: true } : {}
   if (typeof o.key !== 'string' || typeof o.why !== 'string' || !LINE_STATES.includes(o.state as LineState)) return []
   const earlier = Array.isArray(o.earlier) ? o.earlier.flatMap(x => x && LINE_STATES.includes(x.state) && typeof x.text === 'string' ? [{ state: x.state as LineState, text: x.text.slice(0, 2100) as string }] : []).slice(-5) : []
-  return [{ text: '', ...s('key', 120), ...s('text', 400), state: o.state, ...s('why', 2100), ...s('source', 300), ...s('kind', 20), ...s('place', 100), ...s('is', 300), ...s('told', 200), ...s('should', 200), ...s('limit', 120), ...s('calc', 300), ...f('twice'), ...f('withdrawn'), ...f('refused'), ...f('doubt'), ...(Array.isArray(o.cites) ? { cites: o.cites.filter(x => typeof x === 'string').slice(0, 4).map(x => (x as string).slice(0, 300)) } : {}), ...(earlier.length ? { earlier } : {}) } as unknown as JudgedLine]
+  return [{ text: '', ...s('key', 120), ...s('text', 400), state: o.state, ...s('why', 2100), ...s('source', 300), ...s('kind', 20), ...s('place', 100), ...s('is', 300), ...s('told', 200), ...s('should', 200), ...s('limit', 120), ...s('calc', 300), ...f('twice'), ...f('unanswered'), ...f('withdrawn'), ...f('refused'), ...f('doubt'), ...(Array.isArray(o.cites) ? { cites: o.cites.filter(x => typeof x === 'string').slice(0, 4).map(x => (x as string).slice(0, 300)) } : {}), ...(earlier.length ? { earlier } : {}) } as unknown as JudgedLine]
 }
 /** Urteile aus einem geladenen Projekt: Unlesbares fällt weg */
 export function sanitizeJudged(raw: unknown): Judged[] | undefined {

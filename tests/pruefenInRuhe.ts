@@ -159,6 +159,25 @@ console.log('Lesen ohne zu antworten, Funde gesammelt abgeben')
   const none = reviewBoard(b, { findings: [] }, talk, () => []).out as { next: string; step?: string }; ok(!none.step && /kein Nachweis/.test(none.next), 'keine Funde: kein „in Ordnung", sondern der Hinweis, was offen bleibt')
 }
 
+console.log('Gegenprobe nicht beantwortet')
+{
+  const base = setNetVoltageTool(schaltung([['J1', 'Klemme', K, '1:VIN 2:GND'], ['U1', 'XY9000', 'Package_SO:SOIC-8', '1/VIN:VIN 2/EN:EN 3/GND:GND'], ['R1', '100k', R, '1:VIN 2:EN'], ['R2', '10k', R, '1:EN 2:GND']]), { net: 'VIN', volts: 24 }).board, NOTE = 'Gegenprobe nicht beantwortet, bitte klären'
+  const fund = { place: 'U1.1', cause: 'Die Versorgung liegt über dem Grenzwert', proof: 'Fachwissen', state: 'Fehler' as const, kind: 'Spannung' as const, should: 'höchstens 18 V' }
+  const desk2 = () => { let b = base; const talk = newTalk(); return { get b() { return b }, set b(x: Board) { b = x }, go: (a: ReviewArgs) => { const r = reviewBoard(b, a, talk, () => []); if (r.board) b = r.board; return r.out as { step?: string; lines?: { line: string }[]; next?: string; report?: string } } } }
+  const open = (b: Board) => guidedState(b).faults.length === 1 && boardRelease(b).todo.some(x => x.includes(NOTE) && /Fehler/.test(x)) && boardRelease(b).verdict !== 'bestellfertig' && reviewReport(b).includes(NOTE) && reviewSummary(b).includes(NOTE)
+  const cut = desk2(); cut.go({ findings: [fund] }); ok(open(loadProject(saveProject(cut.b))), 'Verbindung nach dem Fund abgebrochen: offener Punkt mit gemeldeter Stufe')
+  for (const [name, lines] of [['zweimal ohne Begründung', [{ line: '', state: 'Fehler', why: 'ja' }]], ['zweimal „unklar" ohne Grund', [{ line: '', state: 'unklar', why: '' }]], ['zweimal „nicht geprüft"', [{ line: '', state: 'unklar', why: 'Das habe ich nicht geprüft' }]]] as [string, NonNullable<ReviewArgs['lines']>][]) {
+    const d = desk2(), g = d.go({ findings: [fund] }); for (let i = 0; i < 2; i++) d.go({ step: 'G', lines: lines.map(l => ({ ...l, line: g.lines![0].line })) }); ok(open(d.b) && !progress(d.b).again.length, `${name}: bleibt offen, keine Endlosschleife`)
+  }
+  // Schrittfolge bis zum Ende, dann wird die Gegenprobe nur noch abgerufen
+  const w = desk2(); w.go({ findings: [fund] }); let r = w.go({}); for (let i = 0; i < 40 && r.step?.startsWith('S'); i++) r = w.go({ step: r.step, lines: r.lines!.map(l => ({ line: l.line, state: 'ok' as const, why: 'Werte mit der üblichen Beschaltung verglichen' })) })
+  for (let i = 0; i < 12 && !r.report; i++) r = w.go({}); ok(r.report && open(w.b), 'immer nur abgerufen: Der Bericht kommt, der Fund bleibt offen')
+  ok(w.go({ findings: [fund] }).step === 'G' , 'neu abgegeben kommt die Gegenprobe noch einmal'); const z = progress(w.b).again[0]; w.go({ step: 'G', lines: [{ line: z.z, state: 'Fehler', why: 'Der Grenzwert gilt auch für diesen Typ' }] }); ok(guidedState(w.b).faults.length === 1 && !reviewReport(w.b).includes(NOTE) && !JSON.stringify(boardRelease(w.b)).includes(NOTE), 'beantwortet ist er bestätigt, der Hinweis fällt weg')
+  w.go({ withdraw: [{ place: 'U1.1', why: 'Der Typ verträgt laut Hersteller 40 V' }] }); ok(!guidedState(w.b).faults.length, 'und withdraw nimmt ihn zurück')
+  // Mitten in der Schrittfolge abgebrochen: Der Punkt ist erst halb beantwortet, sein Fehler zählt trotzdem
+  const l = linesOf(base).find(q => /^Pin 2/.test(q.line.text))!, half = answer(base, l.step.id, [{ line: l.z, state: 'Fehler', kind: 'Spannung', place: 'U1.2', should: 'höchstens 1 V', why: 'Der Freigabepegel ist zu hoch für diesen Typ', source: 'Fachwissen' }], { tries: new Map() }).board; ok(half.judged?.some(j => j.part) && open(half), 'mitten in der Schrittfolge abgebrochen: Der Fehler ist ein offener Punkt')
+}
+
 console.log('Pauschal „unklar" ist keine Prüfung')
 {
   let b = klemmen; const talk = newTalk(); let r = reviewBoard(b, {}, talk, () => []).out as Record<string, any>, hint = false // eslint-disable-line @typescript-eslint/no-explicit-any
