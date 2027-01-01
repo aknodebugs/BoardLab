@@ -75,6 +75,8 @@ console.log('Nicht gefragt, mit Grund')
 }
 console.log('Im Zweifel fragen')
 {
+  const opto = (pad: string[], more: P[]) => run([K('1:+5V 2:GND'), ['U1', 'PC817X3CSP9F', 'Package_DIP:SMDIP-4_W9.53mm', pad.join(' ')], ...more], { '+5V': 5 }), pin4 = ['1:LED', '2:GND', '3:GND', '4:OUT'], rs: P[] = [['R1', '470', R6, '1:+5V 2:LED'], ['R2', '10k', R6, '1:+5V 2:OUT']]
+  const on = opto(pin4, rs); ok(!about(on, 'U1') && !unproven(on.by('U1')), `Optokoppler der Reihe 817 ohne Anschlussnamen: aus den Widerständen davor (${says(on.by('U1'))})`); const names = opto(['1/AN:LED', '2/CAT:GND', '3/EM:GND', '4/COL:OUT'], rs); ok(names.by('U1').basis!.hi === on.by('U1').basis!.hi, 'mit den Kurznamen AN, CAT, EM, COL dasselbe'); const raw = opto(pin4, rs.slice(1).concat([K('1:LED 2:GND', 'J2')])); ok(!!about(raw, 'U1') && /vor der LED/.test(raw.by('U1').note), `ohne Widerstand vor der LED: gefragt (${says(raw.by('U1'))})`)
   const W = 'Package_SO:SOIC-16W_7.5x10.3mm_P1.27mm', bus = (n: number, v = '5'): P[] => [K(`1:+${v}V 2:GND`), ...Array.from({ length: n }, (_, i): P => [`U${i + 1}`, 'CA-IS3082WX', W, `1/VDDA:+${v}V 2/GNDA:GND 3/RO:RO${i} 9/GNDB:GND 16/VDDB:+${v}V`])]
   const hot = (b: Board) => stressTest(b, { ambient: 40 }).probes.filter(p => /Temperatur/.test(p.title)), at40 = (r: ReturnType<typeof run>) => { const a = autoPowers({ board: r.b, pkgs: new Map(r.b.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(r.b), ambient: 40 }); return { a, asks: partQuestions(r.b.footprints, a, {}).filter(q => !isNotAsked(q)).flatMap(q => q.refs), skip: a.filter(x => x.skip).map(x => x.ref) } }
   // Blanke Platine ohne Kupfer: Die Wärmerechnung kommt mit der Obergrenze über 125 °C

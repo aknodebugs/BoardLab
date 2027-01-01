@@ -53,6 +53,8 @@ const mA = (a: number) => a < 1 ? `${de(a * 1000, 1)} mA` : `${de(a)} A`
 const OPEN_C = /LM[123]?[23]?(39|93|11)(?!\d)|LM290[13]|LMV7235|TLV803|TPS3839|PC8\d7|EL8\d7|LTV-?8\d7|TLP\d{3}/
 /** Eingänge nehmen dauernd keinen nennenswerten Strom auf */
 const INPUT = /^([HL]?IN[A-D]?[+-]?\d?|[+-]IN[A-D]?\d?|INPUT[A-D]?|EN[A-D]?\d?|SHDN|SD|N?RE?SE?T|FB|VFB|COMP|CLK|SCK|SDI|MOSI|CS|NCS|[SR]XD?|IN\/[A-D]|[+-]\/[A-D]?)[#BN]?$/
+/** Einfacher Optokoppler der Reihe 817 mit vier Anschlüssen: bei allen Herstellern gleich belegt (LTV-817S: Lite-On DS70-2012-0050) */
+const SIG817: Record<string, string> = { 1: 'A', 2: 'K', 3: 'E', 4: 'C' }
 const OPTO = /PC8\d7|EL8\d7|LTV-?8\d7|TLP\d{3}|4N[23]\d|CNY17|MOC30|6N13\d|OPTOISOLATOR|OPTOCOUPLER/
 /** Signalanschlüsse nach Namen: Sie führen höchstens PIN_A, auch wenn der Baustein unbekannt ist */
 const SIGNAL = /^(SDA|SCL|SDO|MISO|INT|ALERT|IRQ|DRDY|DOUT|DIN|DQ|IO\d*|GPIO\d*|P[A-K]\d+|GP\d+|A\d|D\d+|TX|RX|TXD|RXD|PG|PGOOD|N?FAULT|FLT|STAT|READY|BUSY|VREF|REF|ADJ|ADDR\d?|RTS|CTS|DTR|DSR|DCD|RI|TS|NTC|THERM|TEMP|RF\w*|ANT\w*|LNA\w*|XTAL\d?|OSC\d?|X[IO12]|BOOT0?|SWDIO|SWCLK|USB_?D[PM+-]|D[+-])[#BN]?$/
@@ -337,7 +339,7 @@ export function roughModel(c: RoughCtx) {
     const x = c.info(f), t = kindText(f), l = nets(f)
     if (OPTO.test(t) && sure) {
       // LED zwischen A und K, Transistor zwischen C und E. Ein C ist nur dann die Kathode, wenn es daneben noch einen Kollektor gibt
-      const pins = f.pads.filter(q => q.net), n = pins.map(q => (c.roles(f).get(q.num) ?? '').toUpperCase()), one = (re: RegExp) => n.findIndex(r => re.test(r)), a = one(/^(A|ANODE|\+)$/), e = one(/^(E|EMITTER)$/), cs = n.flatMap((r, i) => /^(C|COLLECTOR)$/.test(r) ? [i] : []).sort((x, y) => Math.abs(x - e) - Math.abs(y - e)), k = one(/^(K|CATHODE|-)$/)
+      const pins = f.pads.filter(q => q.net), std = /(?:PC|EL|LTV-?)817/.test(t) && new Set(f.pads.filter(isPin).map(q => q.num)).size === 4 ? SIG817 : undefined, n = pins.map(q => { const r = (c.roles(f).get(q.num) ?? '').toUpperCase(); return /^\d*$/.test(r) ? std?.[q.num] ?? r : r }), one = (re: RegExp) => n.findIndex(r => re.test(r)), a = one(/^(A|AN|ANODE|\+)$/), e = one(/^(E|EM|EMITTER)$/), cs = n.flatMap((r, i) => /^(C|COL|COLLECTOR)$/.test(r) ? [i] : []).sort((x, y) => Math.abs(x - e) - Math.abs(y - e)), k = one(/^(K|CAT|CATHODE|-)$/)
       const led = [a, k >= 0 ? k : cs[1] ?? -1], out = [cs[0] ?? -1, e], amps = ([x, y]: number[]) => x < 0 || y < 0 ? undefined : through(f, pins[x].net, pins[y].net, false), i = amps(led), o = amps(out)
       if (i === undefined || o === undefined) return { ...est(f, 0.2, 0.05, 'Optokoppler: Anschlüsse von LED und Transistor nicht erkannt', 'übliche Grenze eines Optokopplers im Gehäuse mit 4 Anschlüssen (Richtwert)'), open: 'die Anschlüsse des Optokopplers sind nicht bekannt' }
       const free = [...(Number.isFinite(i) ? [] : ['vor der LED']), ...(Number.isFinite(o) ? [] : ['am Transistor'])]; if (free.length) return { ...est(f, 0.2, 0.05, 'Optokoppler: Strom nicht begrenzt', 'übliche Grenze eines Optokopplers im Gehäuse mit 4 Anschlüssen (Richtwert)'), open: `${free.join(' und ')} des Optokopplers begrenzt kein Widerstand den Strom` }
