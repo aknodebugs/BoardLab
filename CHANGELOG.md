@@ -3,6 +3,42 @@
 Jede Version steht hier unter „## <Version>". Der Abschnitt wird beim Veröffentlichen (`npm run release -- <Version>`)
 zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der installierten BoardLab-Anwendungen.
 
+## 0.23.0
+
+Du trägst nur noch ein, was an den Steckern anliegt, und BoardLab leitet daraus die Ströme und Verluste auf der Platine ab. Werte aus den Datenblättern gehen jetzt in die Rechnungen ein, und das Gesamturteil übersieht weniger.
+
+### Strom & Wärme: einfach eintragen
+- **Drei Stufen:** *Einfach* fragt je Versorgung die Spannung und je Ausgang Ohm, Watt oder Ampere. *Fortgeschritten* nimmt Betriebsfälle, Ströme je Schiene und Kühlung dazu. *Experte* ist die bisherige Oberfläche. Projekte mit eigenen Angaben öffnen in *Experte*.
+- **Anschlüsse erkannt:** BoardLab schlägt vor, was Versorgung, Last, Masse oder Signal ist, und sagt warum. Der Vorschlag lässt sich ändern.
+- **Leistungsbaum:** Von der Last zurück zur Quelle steht jede Schiene, jeder Wandler und jede Endstufe mit Strom, Leistung und Herkunft da.
+- **Ohne Raten:** Fehlt eine Angabe, steht „mind." vor dem Strom. Ein Mindestwert gilt nirgends als geprüft. Jede Eingabe wirkt sichtbar oder steht mit Grund als „nicht verwendet" da.
+- **Für KI-Programme:** `power_thermal` nimmt Angaben je Stecker an, etwa `{"J1": "12 V", "J2": "8 Ohm"}`.
+
+### Datenblattwerte in den Rechnungen
+- **Prüfung, Wärme und Freigabe rechnen mit den gelesenen Werten,** Datenblatt und Seite stehen dabei. Eigene Werte am Bauteil gehen vor.
+- **Grenzwert bleibt Grenzwert:** Ein typischer Wert gilt nie als Höchstwert. Eine vorhandene Grenze hebt ein Datenblatt nur an, wenn es Teilenummer und Bauform genau nennt.
+- **Passend zur Schaltung:** Durchlasswiderstand und Dauerstrom kommen aus der Zeile mit deiner Gate-Spannung. Fehlt sie, bleibt die Erwärmung ungeprüft.
+- **Widerspruch wird genannt,** gerechnet wird mit dem ungünstigeren Wert.
+- **Fragen zusammengefasst:** Was BoardLab selbst belegen kann, fragt es nicht mehr. Was es weglässt, steht mit Grund unter der Liste.
+
+### Gesamturteil
+- **Auch ein einzelnes großes Teil zählt:** Ein großer Lastschalter, IGBT, Triac, Motortreiber oder Verstärkerbaustein ohne Angaben ergibt „Schaltung noch nicht beurteilt".
+- **Kleine Schalter stören nicht mehr,** wenn belegt ist, dass sie wenig Strom führen.
+- **Simulation zählt mit:** Überschrittene Werte stehen auch im Gesamturteil und verschwinden erst, wenn mit gleichen oder strengeren Werten neu gerechnet ist.
+
+### Behoben
+- **Belastungsprobe:** Fehlte der Strom an einer Klemme, konnte sie „hält" melden, obwohl nur die kleinen bekannten Verbraucher gerechnet waren. Jetzt steht dort „nicht geprüft".
+- **Transistoren im Linearbetrieb:** Der Verlust war viel zu klein. Jetzt gilt Spannung mal Strom, oder er bleibt offen. Als Schalter zählt ein Transistor nur noch mit Beleg.
+- **Drehstrombrücken mit Messwiderstand je Zweig:** Die unteren Transistoren zeigten nur den halben Verlust.
+- **Akkuladung** zählt als Last.
+- **Aufgesetzte Stromschiene:** Überbrückt sie nur einen Teil der Engstelle, entschuldigt sie die zu hohe Stromdichte nicht mehr.
+
+### Gut zu wissen
+- Ströme und Verluste vor der Bestellung gegenprüfen, besonders bei Akkuladung, Linearbetrieb und Motoren.
+- Manche Platinen stellen mehr Fragen als vorher, weil geschätzte Werte nicht mehr als geprüft gelten.
+- Nicht erkannt werden Brücken mit Filter für Peltier-Elemente, IGBT-Endstufen und Impulsströme von Zündspulen. Einschaltströme sind nicht gerechnet.
+- Gescannte Datenblätter ohne Text liefern keine Werte.
+
 ## 0.22.0
 
 Diese Version sagt ehrlicher, was geprüft ist und was nicht, beurteilt Anordnung und Verlegung und lädt Datenblätter selbst. Neu ist außerdem, dass fertige Firmware wirklich auf dem nachgebildeten Chip läuft.
