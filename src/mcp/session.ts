@@ -92,7 +92,7 @@ import { groupNetlist, pageFit, TEXT_ROOM, textPage } from './seiten'
 import { planNetVolts, setNetVoltages, setNetVoltageTool, type SetNetVoltageArgs, type VoltMap } from '../core/design/netVolts'
 import { compareFabs, fabCompareMarkdown, fmtRange } from '../core/export/fabCompare'
 import { bringupMarkdown } from '../core/bringup/report'
-import { carryJudged, sameTrace, traceOf, type Trace } from '../core/review/reviewTrail'
+import { formerLines, inherit, joinTraces, ofProject, traceOf, type Trace } from '../core/review/reviewTrail'
 import { padRoles } from '../core/review/voltages'
 import { REVIEW_TASK, datasheetParts, reviewBrief } from '../core/review/brief'
 import { fabById, fabOf, ownNetColor, rulesOf, pattern, setNetColor, viaPlatingOf, FAB_PROFILES, type DesignRules } from '../core/rules'
@@ -280,11 +280,18 @@ function ringOk(drill: number, dia: number, fab: { name: string; viaRing: number
 export class Session {
   private now: Board | null = null
   get board(): Board | null { return this.now }
-  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b) { const m = this.trail.get(this.docs) ?? new Map<string, Trace>(); m.set(b.name, traceOf(m.get(b.name), b)); this.trail.set(this.docs, m) } if (b) { this.onBoard?.(b); this.onInputs?.(b) } }
+  set board(b: Board | null) { if (b === this.now) return; if (this.cancelled?.()) throw new Cancelled(); this.now = b; if (b) { const m = this.trail.get(this.docs) ?? new Map<string, Trace>(), k = this.line !== undefined && m.has(this.line) ? this.line : b.name; m.set(k, traceOf(m.get(k), b)); this.line = k; this.trail.set(this.docs, m) } if (b) { this.onBoard?.(b); this.onInputs?.(b) } }
   /** Urteile der KI je Projektnummer und Platine: Sie gehören zur Prüfung und überstehen jeden Wechsel des Stands (reviewTrail.ts) */
   private trail = new Map<number, Map<string, Trace>>()
-  /** b mit den jüngeren Urteilen dieses Projekts. Eine .boardlab-Datei enthält nur eine Platine, da zählt ihr Name nicht */
-  private reviewed(b: Board, one: boolean): Board { let r = b; for (const [n, x] of this.trail.get(this.docs) ?? []) if (one || n === b.name) r = carryJudged(x.judged, r); return r }
+  /** Spur des offenen Projekts; sie geht weiter, auch wenn es umbenannt wird */
+  private line?: string
+  /** b mit den jüngeren Urteilen dieses Projekts. one: Die Datei enthält nur diese Platine. Liegt dort inzwischen ein anderes Projekt, bleiben die Funde des früheren als offener Punkt stehen; in einer Datei mit mehreren Platinen gehören sie einer anderen */
+  private reviewed(b: Board, one: boolean): Board {
+    const m = this.trail.get(this.docs); let r = b, own: Trace | undefined; if (!m) return r
+    for (const [n, x] of [...m]) { const same = ofProject(x, b); if (!same && !one) continue; r = inherit(x, r, same); m.delete(n); if (same) own = own ? joinTraces(own, x) : x }
+    if (own) m.set(this.line = b.name, own); else this.line = undefined
+    return r
+  }
   /** Merkt sich Vorgaben zu einem EasyEDA-Projekt (easyedaTools.ts) */
   onInputs?: (b: Board) => void
   /** Der offene Stand mit den gemerkten Vorgaben gilt als so geöffnet */
@@ -390,7 +397,7 @@ export class Session {
       plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), trail: [...this.trail].map(([d, m]): [number, [string, Trace][]] => [d, [...m]]), window: { ...this.window, files: [...this.window.files] }, ...(this.easy ? { easy: this.easy } : {}), stamp: this.stamp }
   }
   reset(k: Kept) {
-    this.now = k.board; if (k.board) this.onBoard?.(k.board)
+    this.now = k.board; this.line = k.board?.name; if (k.board) this.onBoard?.(k.board)
     this.savedBoard = k.savedBoard; this.file = k.file; this.docs = k.docs; this.files.project = k.project; this.files.known(k.own); this.homes = new Map(k.homes ?? []); this.exports = new Map(k.exports ?? []); this.snaps = new Map(k.snaps); this.trail = new Map((k.trail ?? []).map(([d, m]) => [d, new Map(m)])); this.importMemo(k.memo); this.lastQuestions = k.questions
     this.lastAssumptions = k.assumptions ?? []; this.builtAnswers = k.builtAnswers ?? new Map(); this.builtUnseen = k.builtUnseen ?? []; this.builtGuess = k.builtGuess ?? []; this.rounds = k.rounds ?? 0
     this.lastScore = k.score == null ? undefined : { board: k.board, score: k.score }; this.readyBoard = k.ready ? k.board : null
@@ -470,7 +477,7 @@ export class Session {
     return { ...this.summary(), ...left }
   }
   /** Ein anderes Projekt tritt an die Stelle des offenen */
-  switched() { this.docs++; this.built = null; this.planFor = null; this.catalog = undefined }
+  switched() { this.docs++; this.line = undefined; this.built = null; this.planFor = null; this.catalog = undefined }
   /** Ungespeichertes nicht stillschweigend verwerfen: Der Stand bleibt als Zwischenstand, und die Antwort sagt es. In der App hält Strg+Z ihn. */
   leave(): { previous_project?: string } {
     const b = this.board
@@ -505,7 +512,7 @@ export class Session {
     // Urteile beider Sitzungen; war dieselbe Datei hier schon offen, gehören sie zusammen
     const file = homeKey(this.file || from), here = (before.homes ?? []).find(([k]) => k === file)?.[1]
     this.trail = new Map([...(old.trail ?? []).map(([d, m]): [number, Map<string, Trace>] => [d === old.docs ? this.docs : -1 - d, new Map(m)]), ...(before.trail ?? []).map(([d, m]): [number, Map<string, Trace>] => [d, new Map(m)])])
-    if (here !== undefined && here !== this.docs) this.rebind(here, this.now ?? undefined)
+    if (here !== undefined && here !== this.docs) this.rebind(here)
     if (this.now) this.board = this.reviewed(this.now, /\.boardlab$/i.test(this.file || from))
   }
   private snapNews(): string { const t = [this.renamed && ` Der gleichnamige Zwischenstand des anderen Projekts heißt jetzt „${this.renamed}".`, this.lost && ` Dafür ist der älteste Stand „${this.lost}" weggefallen.`].filter(Boolean).join(''); this.lost = this.renamed = ''; return t }
@@ -578,7 +585,7 @@ export class Session {
     if (!p) throw new Error('Die Beispielplatine ist hier nicht dabei.')
     const at = demo || !/\.boardlab$/i.test(p) ? null : stampOf(p), b = more0 ? { ...loadProject(gunzipSync(readFileSync(p)).toString('utf8')), name: which.name } : this.load(p, a.board)
     const left = this.leave()
-    this.switched(); this.file = demo ? '' : p; this.stamp = at; const was = this.file ? this.homes.get(homeKey(this.file)) : undefined; if (was !== undefined) this.rebind(was, b)
+    this.switched(); this.file = demo ? '' : p; this.stamp = at; const was = this.file ? this.homes.get(homeKey(this.file)) : undefined; if (was !== undefined) this.rebind(was)
     // Wer die Datei neu öffnet, verwirft Änderungen an der Platine, nicht das Ergebnis der Prüfung
     this.opened = b; this.board = this.reviewed(b, /\.boardlab$/i.test(this.file)); if (this.file) { const k = homeKey(this.file); this.homes.set(k, this.docs); this.exports.delete(k) }
     this.savedBoard = /\.boardlab$/i.test(this.file) ? b : null
@@ -587,7 +594,9 @@ export class Session {
     if (!demo) this.files.keep(p)
     let more: { name: string; id: string }[] = []
     if (!a.board && /\.(zip|epro2?|epru|eprj[23]?|json)$/i.test(p)) try { more = listBoards(basename(p), new Uint8Array(readFileSync(p))).map(x => ({ name: x.name, id: x.id })) } catch { /* Ordnerprojekt oder nur eine */ }
-    return { ...this.summary(), ...left, ...(b.warnings.length ? { import_notes: b.warnings.slice(0, 12), ...(b.warnings.length > 12 ? { import_notes_total: b.warnings.length, shortened: [{ field: 'import_notes', total: b.warnings.length, returned: 12, next: 'keine weitere Ansicht, die übrigen stehen im Fenster beim Öffnen' }] } : {}) } : {}), ...(more.length > 1 ? { boards_in_file: clip(more, 30, 'open_project mit board nennt jede andere beim Namen'), hint: 'Die Datei enthält mehrere Platinen – eine andere mit board (Name oder id) öffnen.' } : {}) }
+    const now = this.need(), brought = (now.judged?.length ?? 0) - (b.judged?.length ?? 0), former = formerLines(now)
+    const review = former.length ? { former_findings: `${former.length} Funde einer früheren Fassung dieser Datei sind nicht übernommen. Dem Nutzer sagen; review_board {"former": "zeigen"} nennt sie.` } : brought > 0 ? { review_kept: `${brought} Urteile und Funde der KI aus der Prüfung vor dem Öffnen gelten weiter oder stehen als „Stelle geändert" offen.` } : {}
+    return { ...this.summary(), ...review, ...left, ...(b.warnings.length ? { import_notes: b.warnings.slice(0, 12), ...(b.warnings.length > 12 ? { import_notes_total: b.warnings.length, shortened: [{ field: 'import_notes', total: b.warnings.length, returned: 12, next: 'keine weitere Ansicht, die übrigen stehen im Fenster beim Öffnen' }] } : {}) } : {}), ...(more.length > 1 ? { boards_in_file: clip(more, 30, 'open_project mit board nennt jede andere beim Namen'), hint: 'Die Datei enthält mehrere Platinen – eine andere mit board (Name oder id) öffnen.' } : {}) }
   }
   /** Zieldatei von save_project bestimmen und prüfen */
   saveTarget(a: { path?: string; overwrite?: boolean }): string {
@@ -885,9 +894,9 @@ export class Session {
     return { restored: name, switched: older ? `Dieser Zwischenstand ist älter als die Fassung, die inzwischen in ${this.file} steht. Er ist jetzt offen; will save_project diese Fassung ersetzen, entscheidet der Nutzer.` : `Dieser Zwischenstand gehört zu einem anderen Projekt („${plainName(x.board.name)}"). Es ist jetzt offen${this.file ? `, save_project schreibt in ${this.file}` : ' und noch in keiner Datei gespeichert'}.`, ...left, summary: this.summary() }
   }
   /** Projekt was ist wieder das offene: Zwischenstände und Dateien zählen unter der neuen Nummer weiter */
-  private rebind(was: number, /** Unter dem Dateinamen liegt jetzt diese Platine */ b?: Board) {
+  private rebind(was: number) {
     // Urteile aus beiden Nummern behalten, je Platine die jüngeren
-    const old = this.trail.get(was); if (old && (!b || [...old.values()].some(x => sameTrace(x, b)))) { const now = this.trail.get(this.docs) ?? new Map<string, Trace>(); for (const [n, x] of old) { const had = now.get(n); now.set(n, had ? { ...had, first: x.first, judged: carryJudged(x.judged, { ...emptyBoard(n), judged: had.judged }).judged ?? [] } : x) } this.trail.set(this.docs, now); this.trail.delete(was) }
+    const old = this.trail.get(was); if (old) { const now = this.trail.get(this.docs) ?? new Map<string, Trace>(); for (const [n, x] of old) { const had = now.get(n); now.set(n, had ? joinTraces(x, had) : x) } this.trail.set(this.docs, now); this.trail.delete(was) }
     for (const [k, y] of this.snaps) if (y.doc === was) this.snaps.set(k, { ...y, doc: this.docs })
     for (const m of [this.homes, this.exports]) for (const [k, d] of m) if (d === was) m.set(k, this.docs)
   }

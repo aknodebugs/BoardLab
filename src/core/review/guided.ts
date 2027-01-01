@@ -5,7 +5,9 @@
 import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad } from '../model'
 import { isPin } from '../model'
-import { lcscOf, mpnOf } from '../export/jlc'
+import { LCSC_KEY, lcscOf, MPN_KEY, mpnOf } from '../export/jlc'
+import { checkOrderedPart } from '../export/orderedPart'
+import { catalogNote } from '../parts/catalog'
 import { netCurrents } from '../current/ampacity'
 import { netLeaf } from '../netNames'
 import { rulesOf, viaPlatingOf } from '../rules'
@@ -39,6 +41,8 @@ export interface Judged {
   against?: { verdict: JudgeVerdict; reason: string; by?: string; /** Die Stelle ist seitdem geändert: bleibt nur, bis der Punkt ganz neu beurteilt ist */ changed?: true; /** Zeilen und Stellen des früheren Urteils: Erst wenn sie entlastet sind, fällt es weg */ keys?: string[]; places?: string[] }
   /** Abdruck eines freien Funds ohne die Lage des Teils */
   near?: true
+  /** Teile ohne Bestellnummer (l) oder Herstellernummer (m), als entlastet wurde: Wird die Nummer nachgetragen, gilt die Entlastung weiter */
+  bare?: { l?: string[]; m?: string[] }
   /** Frühere Urteile zu anderen Ständen dieser Stelle, das jüngste zuerst. Ein entlastendes gilt nur an seinem Abdruck, ein Fehler oder Risiko, bis es dort entlastet ist */
   past?: Judged[]
 }
@@ -239,7 +243,7 @@ export function findPrint(board: Board, place: string, lay = false): string | un
 export const findFresh = (board: Board, j: Judged): boolean => { const l = j.lines?.[0]; return !!l && j.print === findPrint(board, l.place ?? '', !j.near && !l.is) }
 /** So heißt ein Fund, an dessen Stelle etwas geändert wurde. Er bleibt offen, bis er neu beurteilt oder zurückgenommen ist */
 export const MOVED = 'Stelle geändert, neu beurteilen'
-const isBad = (j: Judged): boolean => j.verdict === 'Fehler' || j.verdict === 'Risiko'
+export const isBad = (j: Judged): boolean => j.verdict === 'Fehler' || j.verdict === 'Risiko'
 /** Abdruck einer Stelle, die es nicht mehr gibt */
 export const NO_SPOT = 'weg'
 /** Ein Fund, der nach einer Änderung noch nicht entlastet ist, als Vermerk am neuen Urteil */
@@ -260,10 +264,28 @@ export function joinVersions(list: readonly Judged[]): Judged {
   if (bad !== head && !past.includes(bad)) past.push(bad)
   return past.length ? { ...head, past } : head
 }
+/** Geht es dem Fund um das bestellte Teil selbst? Dann zählt jede Nummer */
+const aboutPart = (j: Judged): boolean => { const l = (j.lines ?? []).filter(x => x.state === 'Fehler' || x.state === 'Risiko'), t = `${l.map(x => `${x.text} ${x.why} ${x.should ?? ''} ${x.told ?? ''}`).join(' ')} ${j.reason}`; return /\.typ$/.test(j.id) || l.some(x => x.kind === 'Typ') || /Teilenummer|Bestellnummer|Herstellernummer|LCSC|MPN|Bauform|Gehäuse|Footprint|package|part number/i.test(t) || l.some(x => !x.kind || x.kind === 'Sonstiges') && /Typ(?![a-zäöü])|Bestückung|bestellt/.test(t) }
+/** Teile an der Stelle und ihre Nachbarn, denen eine Nummer fehlt */
+function bareOf(b: Board, j: Judged): Judged['bare'] {
+  const own = new Set(j.refs), near = new Map<number, Footprint[]>(); for (const f of b.footprints) for (const n of new Set(f.pads.map(p => p.net))) if (n) (near.get(n) ?? near.set(n, []).get(n)!).push(f)
+  const all = [...new Set([...near.values()].filter(l => l.length <= PEERS * 2 + 1 && l.some(f => own.has(f.ref))).flat().concat(b.footprints.filter(f => own.has(f.ref))))].filter(f => f.ref), l = all.filter(f => !lcscOf(f.props)).map(f => f.ref), m = all.filter(f => !mpnOf(f.props)).map(f => f.ref)
+  return l.length || m.length ? { ...(l.length ? { l } : {}), ...(m.length ? { m } : {}) } : undefined
+}
+/** Dieselbe Platine, wie sie vor dem Nachtragen der Nummern aussah. Eine Nummer, die laut Katalog zu einem anderen Wert oder Gehäuse gehört, bleibt stehen */
+function beforeNumbers(b: Board, j: Judged): Board | undefined {
+  const l = new Set(j.bare?.l), m = new Set(j.bare?.m); let hit = false
+  const footprints = b.footprints.map(f => {
+    const a = l.has(f.ref) && !!lcscOf(f.props), c = m.has(f.ref) && !!mpnOf(f.props); if (!a && !c) return f
+    const note = catalogNote(f); if (note && checkOrderedPart(undefined, f, note).issues.some(i => i.level === 'stop' || i.kind === 'value' || i.kind === 'mpn')) return f
+    hit = true; return { ...f, props: Object.fromEntries(Object.entries(f.props).filter(([k]) => !(a && LCSC_KEY.test(k.trim()) || c && MPN_KEY.test(k.trim())))) }
+  })
+  return hit ? { ...b, footprints } : undefined
+}
 /** Neue Urteile eintragen; die früheren zu anderen Ständen bleiben dabei */
 export function succeed(board: Board, fresh: readonly Judged[]): Board {
   const out = new Map((board.judged ?? []).map(j => [j.id, j]))
-  for (const j of fresh) { const old = out.get(j.id); out.set(j.id, old ? joinVersions([{ ...j, date: old.date > j.date ? old.date : j.date }, ...versionsOf(old)]) : j) }
+  for (const n of fresh) { const old = out.get(n.id), bad = old && !isBad(n) && versionsOf(old).find(isBad), bare = bad && !aboutPart(bad) ? bareOf(board, n) : undefined, j = bare ? { ...n, bare } : n; out.set(j.id, old ? joinVersions([{ ...j, date: old.date > j.date ? old.date : j.date }, ...versionsOf(old)]) : j) }
   return { ...board, judged: [...out.values()] }
 }
 const currentMemo = new BoardMemo<Judged[]>()
@@ -274,6 +296,8 @@ export function currentJudged(board: Board): Judged[] {
     if (!j.past?.length) return j
     const all = versionsOf(j), places = [...new Set(all.flatMap(v => v.lines?.[0]?.place ?? []))]
     for (const v of all) {
+      // Nur eine Nummer nachgetragen: Die Entlastung gilt weiter
+      const was = !isBad(v) && v.bare ? beforeNumbers(board, v) : undefined; if (was && samePrint(v.print, spotPrint(was, v))) return { ...v, print: spotPrint(board, v) }
       if (!v.id.startsWith(FOUND)) { if (samePrint(v.print, spotPrint(board, v))) return v; continue }
       const own = spotPrint(board, v); if (own !== NO_SPOT) { if (own === v.print) return v; continue }
       // Unter diesem Namen gibt es die Stelle hier nicht: Vor oder nach einer Umnummerierung heißt sie anders
@@ -326,7 +350,7 @@ export function sanitizeJudged(raw: unknown): Judged[] | undefined {
   const s = (v: unknown, n: number) => typeof v === 'string' ? v.slice(0, n) : '', strs = (v: unknown, n: number) => Array.isArray(v) ? v.filter((x): x is string => typeof x === 'string').slice(0, n).map(x => x.slice(0, 200)) : undefined
   const one = (x: unknown, deep = false): Judged[] => {
     const o = (x ?? {}) as Partial<Judged>; if (!s(o.id, 80) || !VERDICTS.includes(o.verdict as JudgeVerdict) || !s(o.reason, 1200).trim() || !s(o.print, PRINT_MAX)) return []
-    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), ...(VERDICTS.includes(o.against?.verdict as JudgeVerdict) && s(o.against?.reason, 1200) ? { against: { verdict: o.against!.verdict, reason: s(o.against!.reason, 1200), ...(s(o.against!.by, 60) ? { by: s(o.against!.by, 60) } : {}), ...(o.against!.changed === true ? { changed: true as const } : {}), ...(strs(o.against!.keys, 400) ? { keys: strs(o.against!.keys, 400) } : {}), ...(strs(o.against!.places, 400) ? { places: strs(o.against!.places, 400) } : {}) } } : {}), date: s(o.date, 40), print: s(o.print, PRINT_MAX), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [], ...(Array.isArray(o.lines) ? { lines: o.lines.slice(0, 400).flatMap(sanitizeLine) } : {}), ...(o.part === true ? { part: true } : {}), ...(o.near === true ? { near: true as const } : {}), ...(!deep && Array.isArray(o.past) ? ((p: Judged[]) => p.length ? { past: p } : {})(o.past.slice(0, PAST_MAX + 1).flatMap(p => one(p, true)).filter(p => p.id === s(o.id, 80))) : {}) }]
+    return [{ id: s(o.id, 80), verdict: o.verdict as JudgeVerdict, reason: s(o.reason, 1200), ...(s(o.source, 300) ? { source: s(o.source, 300) } : {}), ...(s(o.by, 60) ? { by: s(o.by, 60) } : {}), ...(VERDICTS.includes(o.against?.verdict as JudgeVerdict) && s(o.against?.reason, 1200) ? { against: { verdict: o.against!.verdict, reason: s(o.against!.reason, 1200), ...(s(o.against!.by, 60) ? { by: s(o.against!.by, 60) } : {}), ...(o.against!.changed === true ? { changed: true as const } : {}), ...(strs(o.against!.keys, 400) ? { keys: strs(o.against!.keys, 400) } : {}), ...(strs(o.against!.places, 400) ? { places: strs(o.against!.places, 400) } : {}) } } : {}), date: s(o.date, 40), print: s(o.print, PRINT_MAX), refs: Array.isArray(o.refs) ? o.refs.filter((r): r is string => typeof r === 'string').slice(0, 400) : [], ...(Array.isArray(o.lines) ? { lines: o.lines.slice(0, 400).flatMap(sanitizeLine) } : {}), ...(o.part === true ? { part: true } : {}), ...(o.near === true ? { near: true as const } : {}), ...(o.bare && typeof o.bare === 'object' ? { bare: { ...(strs(o.bare.l, 400) ? { l: strs(o.bare.l, 400) } : {}), ...(strs(o.bare.m, 400) ? { m: strs(o.bare.m, 400) } : {}) } } : {}), ...(!deep && Array.isArray(o.past) ? ((p: Judged[]) => p.length ? { past: p } : {})(o.past.slice(0, PAST_MAX + 1).flatMap(p => one(p, true)).filter(p => p.id === s(o.id, 80))) : {}) }]
   }, out = raw.flatMap(x => one(x))
   return out.length ? out : undefined
 }
