@@ -144,46 +144,49 @@ function build(): Case {
   return { parts, truth, said, known, log, shunt, path, pulse, heat, loss, watts }
 }
 
-const count = { netze: 0, voll: 0, zuKlein: 0, eingaben: 0, still: 0, abgelehnt: 0, bekannt: 0, bekanntVoll: 0, shunt: 0, shuntFalsch: 0, heat: 0, heatFalsch: 0, loss: 0, lossFalsch: 0, klar: 0, klarVoll: 0, quelle: 0, stumm: 0, stummFalsch: 0 }, say: string[] = [], open = new Map<string, number>()
+/** Fund mit Startwert und ganzer Schaltung merken, bis zu drei je Art */
+const found = (kind: string, text: string) => { const l = say.get(kind) ?? []; say.set(kind, l); if (l.length < 3) l.push(text.replace(/\s*\n\s*/g, ' | ')) }
+const count = { netze: 0, voll: 0, zuKlein: 0, eingaben: 0, still: 0, abgelehnt: 0, bekannt: 0, bekanntVoll: 0, shunt: 0, shuntFalsch: 0, heat: 0, heatFalsch: 0, loss: 0, lossFalsch: 0, klar: 0, klarVoll: 0, quelle: 0, stumm: 0, stummFalsch: 0 }, say = new Map<string, string[]>(), open = new Map<string, number>()
 for (let i = 0; i < N; i++) {
   const from = state, k = build(); let b = make(k.parts); const seen: string[] = [], refused: string[] = []
-  const plan = () => `Startwert ${from}: ${k.log.join('; ')}\n      ${k.parts.filter(p => !/^(C|TP)/.test(p[0])).slice(0, 26).map(p => `${p[0]} ${p[1]} ${Object.entries(p[3]).map(([x, n]) => `${x}:${n}`).join(' ')}${p[4] ? ' (leer)' : ''}`).join(' | ')}`
+  const plan = () => `Startwert ${from}: ${k.log.join('; ')}\n      ${k.parts.filter(p => !/^(C|TP)/.test(p[0])).map(p => `${p[0]} ${p[1]} ${Object.entries(p[3]).map(([x, n]) => `${x}:${n}`).join(' ')}${p[4] ? ' (leer)' : ''}`).join(' | ')}`
   for (const [ref, text] of Object.entries(k.said)) { count.eingaben++; try { b = applyPlugs(b, { [ref]: text }) } catch (e) { refused.push(ref); count.abgelehnt++; seen.push((e as Error).message) } }
   if (b.plugs) b = { ...b, plugs: { ...b.plugs, ...Object.fromEntries(Object.entries(k.watts).map(([ref, watts]) => ['#' + ref, { watts }])) } }
-  if (!b.plugs || refused.includes('J1')) { if (say.length < 6) say.push(`Die Versorgung wird nicht angenommen: ${seen[0]}\n      ${plan()}`); count.still++; continue }
+  if (!b.plugs || refused.includes('J1')) { found('still', `Die Versorgung wird nicht angenommen: ${seen[0]}\n      ${plan()}`); count.still++; continue }
   const t = powerTree(b), amps = treeAmps(b), walk = (n: TreeNode): TreeNode[] => [n, ...n.children.flatMap(walk)], nodes = t.sources.flatMap(walk)
   for (const [n, a] of k.truth) {
-    count.netze++; const f = amps.get(n); if (!f) { const x = t.flows.get(b.nets.indexOf(n)); if (x?.complete && a > 0.02) { count.zuKlein++; if (say.length < 6) say.push(`${n}: 0 A gilt als vollständig, wahr sind ${a.toPrecision(3)} A\n      ${plan()}`) } continue }
-    if (f.complete) { count.voll++; if (f.a < 0.93 * a - 0.02) { count.zuKlein++; if (say.length < 6) say.push(`${n}: ${f.a.toPrecision(3)} A gelten als vollständig, wahr sind ${a.toPrecision(3)} A\n      ${plan()}`) } }
+    count.netze++; const f = amps.get(n); if (!f) { const x = t.flows.get(b.nets.indexOf(n)); if (x?.complete && a > 0.02) { count.zuKlein++; found('zuKlein', `${n}: 0 A gilt als vollständig, wahr sind ${a.toPrecision(3)} A\n      ${plan()}`) } continue }
+    if (f.complete) { count.voll++; if (f.a < 0.93 * a - 0.02) { count.zuKlein++; found('zuKlein', `${n}: ${f.a.toPrecision(3)} A gelten als vollständig, wahr sind ${a.toPrecision(3)} A\n      ${plan()}`) } }
   }
   for (const [ref, text] of Object.entries(k.said)) if (!refused.includes(ref)) {
-    const v = nodes.some(n => n.trust === 'eingabe' && n.amps > 0 && n.refs.includes(ref)) || ref === 'J1' && nodes[0]?.volts !== undefined || ref.startsWith('>') && nodes.some(n => /laden$|hinein$/.test(n.title) && n.amps > 0) || ref.startsWith('BT') && t.rows.some(r => r.refs.includes(ref) && r.volts?.given) || t.notes.some(n => n.includes(ref)); if (!v) { count.still++; if (say.length < 6) say.push(`Eingabe ${ref} „${text}" bleibt ohne Wirkung und ohne Hinweis\n      ${plan()}`) }
+    const v = nodes.some(n => n.trust === 'eingabe' && n.amps > 0 && n.refs.includes(ref)) || ref === 'J1' && nodes[0]?.volts !== undefined || ref.startsWith('>') && nodes.some(n => /laden$|hinein$/.test(n.title) && n.amps > 0) || ref.startsWith('BT') && t.rows.some(r => r.refs.includes(ref) && r.volts?.given) || t.notes.some(n => n.includes(ref)); if (!v) { count.still++; found('still', `Eingabe ${ref} „${text}" bleibt ohne Wirkung und ohne Hinweis\n      ${plan()}`) }
   }
   if (process.env.ZEIGE) { console.log(plan()); for (const r of t.rows) console.log(' ', r.role, r.kind, r.key, r.refs.join('+'), r.title, JSON.stringify(r.input)); treeText(t).forEach(l => console.log('  |', l)); t.notes.forEach(l => console.log('  !', l)); for (const f of t.flows.values()) console.log('  ', b.nets[f.net], f.amps.toPrecision(3), f.complete, f.why[0] ?? '') }
-  if (k.known && !refused.length) { count.bekannt++; const f = t.flows.get(b.nets.indexOf(k.path[0])); if (f?.complete) count.bekanntVoll++; else { const w = (f?.why[0] ?? 'kein Strom').replace(/\d+/g, '#'); open.set(w, (open.get(w) ?? 0) + 1); if (process.env.OFFEN && open.get(w)! <= 2) console.log(`offen: ${f?.why[0]}\n      ${plan()}`) } }
+  if (k.known && !refused.length) { count.bekannt++; const f = t.flows.get(b.nets.indexOf(k.path[0])); if (f?.complete) count.bekanntVoll++; else { found('bekannt', `${k.path[0]}: alle Lasten bekannt, aber nicht vollständig; ${f?.why[0] ?? 'kein Strom'}\n${plan()}`); const w = (f?.why[0] ?? 'kein Strom').replace(/\d+/g, '#'); open.set(w, (open.get(w) ?? 0) + 1); if (process.env.OFFEN && open.get(w)! <= 2) console.log(`offen: ${f?.why[0]}\n      ${plan()}`) } }
   const pw = k.shunt || k.pulse.length || k.heat.length || k.loss.length ? plugPowers({ board: b, pkgs: pkgs(b) }) : []
   // Wonach nicht gefragt wird, das muss auch belegt sein: kein Eintrag steht zugleich als ungeprüft und als nicht gefragt da
-  for (const a of pw) if (a.skip) { count.stumm++; if (unproven(a) || !(a.basis?.hi! > 0) || a.basis?.inputs?.some(i => i.ask)) { count.stummFalsch++; if (say.length < 6) say.push(`${a.ref}: nicht gefragt (${a.skip}), aber ${a.note}\n      ${plan()}`) } }
-  for (const x of [...k.pulse.map(p => ({ ref: p.ref, w: p.eff ** 2 * p.ohm })), ...k.heat]) { const a = pw.find(y => y.ref === x.ref); if (a && !unproven(a)) { count.heat++; const top = Math.max(a.w ?? 0, a.basis?.hi ?? 0); if (top < 0.85 * x.w - 1e-3) { count.heatFalsch++; if (say.length < 6) say.push(`${x.ref}: ${a.w?.toPrecision(3)} W (höchstens ${a.basis?.hi?.toPrecision(3)}) gilt als geprüft, wahr sind ${x.w.toPrecision(3)} W; ${a.note}\n      ${plan()}`) } } }
+  for (const a of pw) if (a.skip) { count.stumm++; if (unproven(a) || !(a.basis?.hi! > 0) || a.basis?.inputs?.some(i => i.ask)) { count.stummFalsch++; found('stummFalsch', `${a.ref}: nicht gefragt (${a.skip}), aber ${a.note}\n      ${plan()}`) } }
+  for (const x of [...k.pulse.map(p => ({ ref: p.ref, w: p.eff ** 2 * p.ohm })), ...k.heat]) { const a = pw.find(y => y.ref === x.ref); if (a && !unproven(a)) { count.heat++; const top = Math.max(a.w ?? 0, a.basis?.hi ?? 0); if (top < 0.85 * x.w - 1e-3) { count.heatFalsch++; found('heatFalsch', `${x.ref}: ${a.w?.toPrecision(3)} W (höchstens ${a.basis?.hi?.toPrecision(3)}) gilt als geprüft, wahr sind ${x.w.toPrecision(3)} W; ${a.note}\n      ${plan()}`) } } }
   for (const x of k.loss) {
-    const a = pw.find(y => y.ref === x.ref); if (!a) continue; const sure = !unproven(a), top = Math.max(a.w ?? 0, a.basis?.hi ?? 0); if (x.clear && k.known && !refused.length) { count.klar++; if (sure) count.klarVoll++ } if (!sure) continue
-    count.loss++; if (top < 0.8 * x.w - 0.02) { count.lossFalsch++; if (say.length < 6) say.push(`${x.ref}: ${a.w?.toPrecision(3)} W (höchstens ${a.basis?.hi?.toPrecision(3)}) gilt als geprüft, wahr sind ${x.w.toPrecision(3)} W; ${a.note}\n      ${plan()}`) }
+    const a = pw.find(y => y.ref === x.ref); if (!a) continue; const sure = !unproven(a), top = Math.max(a.w ?? 0, a.basis?.hi ?? 0); if (x.clear && k.known && !refused.length) { count.klar++; if (sure) count.klarVoll++; else found('klar', `${x.ref}: klar angesteuert, aber nicht belegt; ${a.note}\n${plan()}`) } if (!sure) continue
+    count.loss++; if (top < 0.8 * x.w - 0.02) { count.lossFalsch++; found('lossFalsch', `${x.ref}: ${a.w?.toPrecision(3)} W (höchstens ${a.basis?.hi?.toPrecision(3)}) gilt als geprüft, wahr sind ${x.w.toPrecision(3)} W; ${a.note}\n      ${plan()}`) }
   }
-  if (k.shunt) { const a = pw.find(x => x.ref === k.shunt!.ref), w = k.truth.get(k.shunt.net)! ** 2 * k.shunt.ohm; if (a && !unproven(a)) { count.shunt++; const top = Math.max(a.w ?? 0, a.basis?.hi ?? 0); if (top < 0.85 * w - 1e-3) { count.shuntFalsch++; if (say.length < 6) say.push(`${k.shunt.ref}: ${a.w?.toPrecision(3)} W (höchstens ${a.basis?.hi?.toPrecision(3)}) gilt als geprüft, wahr sind ${w.toPrecision(3)} W; ${a.note}\n      ${plan()}`) } } }
+  if (k.shunt) { const a = pw.find(x => x.ref === k.shunt!.ref), w = k.truth.get(k.shunt.net)! ** 2 * k.shunt.ohm; if (a && !unproven(a)) { count.shunt++; const top = Math.max(a.w ?? 0, a.basis?.hi ?? 0); if (top < 0.85 * w - 1e-3) { count.shuntFalsch++; found('shuntFalsch', `${k.shunt.ref}: ${a.w?.toPrecision(3)} W (höchstens ${a.basis?.hi?.toPrecision(3)}) gilt als geprüft, wahr sind ${w.toPrecision(3)} W; ${a.note}\n      ${plan()}`) } } }
   // Kupfer: Am Eingang ist J1 die Quelle, nie eine Lastklemme
-  const io = treeTerms(b).terms[k.path[0]]; if (io && !io.some(x => x.ref === 'J1' && x.role === 'source')) { count.quelle++; if (say.length < 6) say.push(`${k.path[0]}: J1 ist im Kupfer keine Quelle\n      ${plan()}`) }
+  const io = treeTerms(b).terms[k.path[0]]; if (io && !io.some(x => x.ref === 'J1' && x.role === 'source')) { count.quelle++; found('quelle', `${k.path[0]}: J1 ist im Kupfer keine Quelle\n      ${plan()}`) }
 }
-const ok = (c: boolean, m: string) => { console.log((c ? '  ok   ' : ' FEHLER ') + m); return c }
+/** Jede Fundzeile beginnt mit FEHLER: Der Gesamtlauf übernimmt nur solche Zeilen. Einzelfall nachstellen: npx tsx tests/leistungsbaumZufall.ts 1 <Startwert> */
+const few = N < 500, ok = (c: boolean, m: string, kind: string) => { console.log((c ? '  ok   ' : ' FEHLER ') + m); if (!c) for (const s of say.get(kind) ?? []) console.log(` FEHLER   ${s}`); return c }
 const all = [
-  ok(!count.zuKlein, `${N} Schaltungen, ${count.netze} Netze, ${count.voll} gelten als vollständig, davon ${count.zuKlein} mit zu kleinem Strom`),
-  ok(!count.still, `${count.eingaben} Eingaben, ${count.abgelehnt} mit Meldung abgelehnt, ${count.still} still geblieben`),
-  ok(!count.shuntFalsch, `Messwiderstand in der Zuleitung ${count.shunt}-mal geprüft, ${count.shuntFalsch}-mal zu klein`),
-  ok(!count.heatFalsch && count.heat > N / 50, `Messwiderstand hinter dem Stützkondensator und Z-Diode als Regler ${count.heat}-mal geprüft, ${count.heatFalsch}-mal zu klein`),
-  ok(!count.lossFalsch && count.loss > N / 20, `Verlust einzelner Teile ${count.loss}-mal belegt, ${count.lossFalsch}-mal zu klein`),
-  ok(count.klarVoll >= 0.8 * count.klar && count.klar > N / 100, `Schalter mit bekannter Ansteuerung, Last und Typ: ${count.klarVoll} von ${count.klar} belegt`),
-  ok(!count.stummFalsch, `${count.stumm} nicht gefragte Bauteile, ${count.stummFalsch} davon ohne Beleg`),
-  ok(!count.quelle, `J1 speist die Eingangsleitung, Ausnahmen: ${count.quelle}`),
-  ok(count.bekanntVoll >= 0.9 * count.bekannt && count.voll > 0.2 * count.netze, `von ${count.bekannt} Schaltungen mit lauter bekannten Lasten gelten ${count.bekanntVoll} als vollständig`)
+  ok(!count.zuKlein, `${N} Schaltungen, ${count.netze} Netze, ${count.voll} gelten als vollständig, davon ${count.zuKlein} mit zu kleinem Strom`, 'zuKlein'),
+  ok(!count.still, `${count.eingaben} Eingaben, ${count.abgelehnt} mit Meldung abgelehnt, ${count.still} still geblieben`, 'still'),
+  ok(!count.shuntFalsch, `Messwiderstand in der Zuleitung ${count.shunt}-mal geprüft, ${count.shuntFalsch}-mal zu klein`, 'shuntFalsch'),
+  ok(!count.heatFalsch && (few || count.heat > N / 50), `Messwiderstand hinter dem Stützkondensator und Z-Diode als Regler ${count.heat}-mal geprüft, ${count.heatFalsch}-mal zu klein`, 'heatFalsch'),
+  ok(!count.lossFalsch && (few || count.loss > N / 20), `Verlust einzelner Teile ${count.loss}-mal belegt, ${count.lossFalsch}-mal zu klein`, 'lossFalsch'),
+  ok(count.klarVoll >= 0.8 * count.klar && (few || count.klar > N / 100), `Schalter mit bekannter Ansteuerung, Last und Typ: ${count.klarVoll} von ${count.klar} belegt`, 'klar'),
+  ok(!count.stummFalsch, `${count.stumm} nicht gefragte Bauteile, ${count.stummFalsch} davon ohne Beleg`, 'stummFalsch'),
+  ok(!count.quelle, `J1 speist die Eingangsleitung, Ausnahmen: ${count.quelle}`, 'quelle'),
+  ok(count.bekanntVoll >= 0.9 * count.bekannt && (few || count.voll > 0.2 * count.netze), `von ${count.bekannt} Schaltungen mit lauter bekannten Lasten gelten ${count.bekanntVoll} als vollständig`, 'bekannt')
 ]
-say.forEach(s => console.log('    ' + s)); if (!all[7]) console.log([...open].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([w, n]) => `    ${n}× ${w}`).join('\n'))
+if (!all[all.length - 1]) console.log([...open].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([w, n]) => `    ${n}× ${w}`).join('\n'))
 console.log(all.every(Boolean) ? '\nalles in Ordnung' : '\nFehler'); process.exit(all.every(Boolean) ? 0 : 1)
