@@ -1,6 +1,7 @@
 // Nachweise für das Gutachten: was auf der Platine vorhanden ist und ob es sich hier beurteilen lässt. Grundsatz: Gelobt wird nur, was gemessen
 // oder gerechnet ist. Je Thema gibt es drei Ausgänge – beurteilt gut, Mangel, nicht beurteilt mit Grund. Was da ist und zu keinem davon kam,
 // steht in jedem Fall als „nicht beurteilt" da (topicsOf). Befunde der übrigen Prüfungen zu Anordnung, Verlegung, HF und Strom fließen ein.
+import { netShown } from '../netNames'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isPin } from '../model'
 import { segSeg } from '../edit/copper'
@@ -267,22 +268,22 @@ export function measureLines(x: EvidenceCtx, S: Switching): Measure {
 const RESERVE = 1.2
 /** Gibt die Netze zurück, die ihren Strom nicht tragen. fed: Schienen, an denen Bausteine ihren Stützkondensator haben, auch wenn der Name keine Spannung verrät (P12, N12) */
 export function supplyPaths(x: EvidenceCtx, S: Switching, fed: string[]): Set<string> {
-  const { board, info, name } = x, all = new Set([...info.rails, ...board.nets.flatMap((n, i) => i && fed.includes(clean(n)) ? [i] : [])]), loads = trackLoads(board, 10, undefined, stageFlow(board)?.flows), known = new Map(loads.map(l => [l.net, l]))
-  const weak = loads.filter(l => l.level === 'weak' || l.weakVias.length), names = new Set(weak.map(l => clean(l.name)))
+  const { board, info, name } = x, all = new Set([...info.rails, ...board.nets.flatMap((_, i) => i && fed.includes(netShown(board, i)) ? [i] : [])]), loads = trackLoads(board, 10, undefined, stageFlow(board)?.flows), known = new Map(loads.map(l => [l.net, l]))
+  const weak = loads.filter(l => l.level === 'weak' || l.weakVias.length), names = new Set(weak.map(l => netShown(board, l.net)))
   if (weak.length) x.point({
-    key: 'strom', topic: 'Versorgungswege', part: 'verlegung', level: weak.some(l => l.level === 'weak' || !l.viaSoft) ? 'wichtig' : 'empfehlung', weight: 8, title: `${some(weak.map(l => clean(l.name)), 3)} trägt den eingetragenen Strom nicht`.replace(/^(.* und .*) trägt/, '$1 tragen'),
-    what: `${weak.slice(0, 3).map(l => l.level === 'weak' ? `${clean(l.name)}: ${de(l.minWidth, 2)} mm Breite tragen ${de(l.minCap, 1)} A, gebraucht werden ${de(l.current, 1)} A` : `${clean(l.name)}: zu wenige Vias für ${de(l.current, 1)} A`).join('; ')} (IPC-2221, 10 K Erwärmung).`,
+    key: 'strom', topic: 'Versorgungswege', part: 'verlegung', level: weak.some(l => l.level === 'weak' || !l.viaSoft) ? 'wichtig' : 'empfehlung', weight: 8, title: `${some(weak.map(l => netShown(board, l.net)), 3)} trägt den eingetragenen Strom nicht`.replace(/^(.* und .*) trägt/, '$1 tragen'),
+    what: `${weak.slice(0, 3).map(l => l.level === 'weak' ? `${netShown(board, l.net)}: ${de(l.minWidth, 2)} mm Breite tragen ${de(l.minCap, 1)} A, gebraucht werden ${de(l.current, 1)} A` : `${netShown(board, l.net)}: zu wenige Vias für ${de(l.current, 1)} A`).join('; ')} (IPC-2221, 10 K Erwärmung).`,
     why: 'Die Bahn wird heiß, im schlimmsten Fall löst sie sich ab oder brennt durch. Vorher fällt schon Spannung ab.', advice: 'Als Fläche oder deutlich breiter führen und jeden Lagenwechsel mit mehreren Vias.', veto: true,
-    spots: weak.map(l => { const t = board.tracks[l.weak[0]], v = board.vias[l.weakVias[0]]; return { at: t ? { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 } : v?.at ?? { x: board.bbox.minX, y: board.bbox.minY }, refs: [], net: clean(l.name), layer: t?.layer, value: l.current, text: `${clean(l.name)}: ${de(l.current, 1)} A` } })
+    spots: weak.map(l => { const t = board.tracks[l.weak[0]], v = board.vias[l.weakVias[0]]; return { at: t ? { x: (t.a.x + t.b.x) / 2, y: (t.a.y + t.b.y) / 2 } : v?.at ?? { x: board.bbox.minX, y: board.bbox.minY }, refs: [], net: netShown(board, l.net), layer: t?.layer, value: l.current, text: `${netShown(board, l.net)}: ${de(l.current, 1)} A` } })
   })
   const rails = [...all].filter(n => !S.nets.has(n) && (info.pads.get(n)?.length ?? 0) >= 2), fine = loads.filter(l => all.has(l.net) && !weak.includes(l) && Number.isFinite(l.minCap) && l.minCap / l.current >= RESERVE), flat = loads.filter(l => all.has(l.net) && !weak.includes(l) && !Number.isFinite(l.minCap)), tight = loads.filter(l => all.has(l.net) && !weak.includes(l) && !fine.includes(l) && !flat.includes(l))
-  if (fine.length) x.say('Versorgungswege', 'gut', `${fine.slice(0, 3).map(l => `${clean(l.name)} trägt ${de(l.current, 1)} A mit ${de(l.minCap / l.current, 1)}-facher Reserve`).join(', ')} (IPC-2221, 10 K Erwärmung).`)
-  if (tight.length) x.say('Versorgungswege', 'nicht beurteilt', `${some(tight.map(l => clean(l.name)))}: gerade ausreichend, ohne Reserve oder mit offenen Vias`)
-  if (flat.length) x.say('Versorgungswege', 'nicht beurteilt', `${some(flat.map(l => clean(l.name)))}: liegt als Fläche, ihre Belastbarkeit rechnet „Strom & Wärme“`)
+  if (fine.length) x.say('Versorgungswege', 'gut', `${fine.slice(0, 3).map(l => `${netShown(board, l.net)} trägt ${de(l.current, 1)} A mit ${de(l.minCap / l.current, 1)}-facher Reserve`).join(', ')} (IPC-2221, 10 K Erwärmung).`)
+  if (tight.length) x.say('Versorgungswege', 'nicht beurteilt', `${some(tight.map(l => netShown(board, l.net)))}: gerade ausreichend, ohne Reserve oder mit offenen Vias`)
+  if (flat.length) x.say('Versorgungswege', 'nicht beurteilt', `${some(flat.map(l => netShown(board, l.net)))}: liegt als Fläche, ihre Belastbarkeit rechnet „Strom & Wärme“`)
   const neck = outcome(x, bottleneck, /^Engstellen/); if (neck.open.length && S.nets.size) x.say('Versorgungswege', 'nicht beurteilt', `Engste Stellen zwischen Leistungsteilen: ${neck.open[0].replace(/^\w+: /, '')}`)
   const blind = rails.filter(n => !known.has(n)); if (!blind.length) return names
   const thin = netStats(board).filter(s => blind.includes(s.net) && s.weak && !info.plane.has(s.net)).sort((a, b) => a.maxCurrent - b.maxCurrent)[0]
-  x.say('Versorgungswege', 'nicht beurteilt', `Strom nicht bekannt bei ${some(blind.map(name)).replace('weitere', 'weiteren')}${thin ? ` (${clean(thin.name)} trägt an der schmalsten Stelle, ${de(thin.weak!.w, 2)} mm, etwa ${de(thin.maxCurrent, 1)} A)` : ''}; eintragen im Schritt „Layout“ unter „Strom je Leiterbahn“`)
+  x.say('Versorgungswege', 'nicht beurteilt', `Strom nicht bekannt bei ${some(blind.map(name)).replace('weitere', 'weiteren')}${thin ? ` (${netShown(board, thin.net)} trägt an der schmalsten Stelle, ${de(thin.weak!.w, 2)} mm, etwa ${de(thin.maxCurrent, 1)} A)` : ''}; eintragen im Schritt „Layout“ unter „Strom je Leiterbahn“`)
   return names
 }
 

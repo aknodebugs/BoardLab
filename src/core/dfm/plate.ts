@@ -1,4 +1,5 @@
 // Prüfungen an der Platine selbst: Bohrung zu Dicke, Langlöcher, Randbohrungen, Kante und V-Nut, Nutzen, Passermarken.
+import { netShown } from '../netNames'
 import type { Vec2 } from '../model'
 import { isFiducial, isPin } from '../model'
 import { arcPoints, distToLoop, drillAxis, padOutline, pointInPoly } from '../geom'
@@ -13,7 +14,7 @@ export function holeCheck(c: Ctx, out: DfmItem[]) {
   let worst = 0; const bad: DfmSpot[] = [], mid: DfmSpot[] = []
   let blank = 0
   const add = (d: number, depth: number, at: Vec2, ref: string) => { if (!(d > 0.05)) { blank++; return } const r = depth / d; worst = Math.max(worst, r); if (r > 12.01) bad.push({ at, refs: [ref], value: r }); else if (r > 8.01) mid.push({ at, refs: [ref], value: r }) }
-  for (const v of b.vias) add(v.drill, viaDepth(c, v), v.at, (b.nets[v.net] ?? '').replace(/^\//, '') || 'Via')
+  for (const v of b.vias) add(v.drill, viaDepth(c, v), v.at, netShown(b, v.net) || 'Via')
   b.footprints.forEach((f, i) => { if (c.inside[i]) for (const p of f.pads) if (p.type === 'thru' && p.drill) add(Math.min(p.drill.d, p.drill.w ?? p.drill.d), c.T, p.at, nameOf(f)) })
   for (const [s, lvl] of [[bad, 'warn'], [mid, 'info']] as const) if (s.length) {
     s.sort((x, y) => y.value! - x.value!)
@@ -100,7 +101,7 @@ export function edgeAndPanel(c: Ctx, out: DfmItem[]) {
   const fresh = () => ({ edge: Infinity, at: undefined as Vec2 | undefined, layer: '', who: '', refs: undefined as string[] | undefined })
   const low = fresh(), lowPad = fresh(), hits: DfmSpot[] = []
   const test = (a: Vec2, e: Vec2, r: number, layer: string, who: string, to = low, refs?: string[]) => { for (const s of segs.near(boxOf([a, e], r))) { const d = segSeg(a, e, s.a, s.b), g = d.d - r; if (s.cut) { if (g < V - 0.01) hits.push({ at: d.p, refs: [who], value: g }) } else if (g < to.edge) Object.assign(to, { edge: g, at: d.p, layer, who, refs }) } }
-  const net = (n: number) => (b.nets[n] ?? '').replace(/^\//, '') || 'ohne Netz'
+  const net = (n: number) => netShown(b, n) || 'ohne Netz'
   for (const t of b.tracks) { const p = t.m ? arcPoints(t.a, t.m, t.b, 0.3) : [t.a, t.b]; for (let i = 1; i < p.length; i++) test(p[i - 1], p[i], t.w / 2, t.layer, `Leiterbahn ${net(t.net)}`) }
   for (const v of b.vias) test(v.at, v.at, v.d / 2, b.copperLayers[0], `Via ${net(v.net)}`)
   for (const z of b.zones) if (z.filled) for (const p of z.polys) for (let i = 0, j = p.length - 1; i < p.length; j = i++) test(p[j], p[i], 0, z.layer, `Fläche ${net(z.net)}`)

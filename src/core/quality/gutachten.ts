@@ -4,6 +4,7 @@
 // planes und autoPower; hier stehen nur die Schwellen, ab denen es sich lohnt, etwas zu sagen. Sie sind Richtwerte, geeicht an guten eigenen
 // und fremden Platinen, keine Norm.
 // „Sinnvoll“ und jedes Lob gibt es nur mit Nachweis; was da ist und nicht beurteilt wurde, ist genannt (nachweis.ts). Das Gutachten sperrt nie: Ob etwas falsch ist, sagen Regelprüfung und Entwurfsprüfung.
+import { netShown } from '../netNames'
 import { BoardMemo } from '../memo'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { isPin } from '../model'
@@ -87,7 +88,7 @@ export function gutachten(board: Board): Gutachten {
   const out: Draft[] = [], good: string[] = [], notJudged: string[] = [], c = limitCtx(board), P = placeMetrics(board), R = routeMetrics(board), info = netInfo(board)
   const diag = Math.hypot(board.bbox.maxX - board.bbox.minX, board.bbox.maxY - board.bbox.minY), body = new Map(board.footprints.map(f => [f, bodyBox(f)] as const)), box = (f: Footprint) => body.get(f)!
   const said: TopicView[] = [], say: Ctx['say'] = (topic, state, text) => { said.push({ topic, state, text }) }
-  const x: Ctx = { board, c, info, diag, box, out, good, notJudged, say, point: p => { out.push(p) }, name: n => clean(board.nets[n]) }
+  const x: Ctx = { board, c, info, diag, box, out, good, notJudged, say, point: p => { out.push(p) }, name: n => netShown(board, n) }
   /** Fällt eine Teilprüfung aus, gilt sie als nicht geprüft, nicht als bestanden */
   const run = (what: string, f: () => void) => { try { f() } catch { notJudged.push(`${what}: Rechnung ausgefallen`) } }
   /** Themen, die auf dieser Platine vorkommen */
@@ -140,7 +141,7 @@ interface Ctx extends EvidenceCtx { diag: number; out: Draft[]; good: string[]; 
 // ================================================================ Anordnung
 /** Freie Plätze für die ersten Kondensatoren, falls es im Umkreis welche gibt */
 function free(board: Board, l: { ref: string; pad: string; net: string; cap: string }[]): string {
-  const by = new Map(board.footprints.map(f => [f.ref, f] as const)), at = [...new Map(l.map(d => [d.cap, d])).values()].slice(0, 3).flatMap(d => { const t = by.get(d.ref)?.pads.find(p => p.num === d.pad && clean(board.nets[p.net]) === d.net), s = t && !by.get(d.cap)?.locked ? spotNear(board, d.cap, t.net, t, 1) : undefined; return s?.clear ? [`${d.cap} bei x ${de(s.x, 2)}, y ${de(s.y, 2)}`] : [] })
+  const by = new Map(board.footprints.map(f => [f.ref, f] as const)), at = [...new Map(l.map(d => [d.cap, d])).values()].slice(0, 3).flatMap(d => { const t = by.get(d.ref)?.pads.find(p => p.num === d.pad && netShown(board, p.net) === d.net), s = t && !by.get(d.cap)?.locked ? spotNear(board, d.cap, t.net, t, 1) : undefined; return s?.clear ? [`${d.cap} bei x ${de(s.x, 2)}, y ${de(s.y, 2)}`] : [] })
   return at.length ? ` Frei wäre: ${at.join('; ')} mm.` : ''
 }
 /** Ist der nächste Kondensator schon der eines anderen Pins, fehlt hier der eigene: den nennen, der an derselben Schiene keinem Pin dient */
@@ -148,7 +149,7 @@ function ownCap(board: Board, l: DecapPlace[], all: DecapPlace[]): DecapPlace[] 
   const busy = new Set(all.filter(d => d.gap <= LIMITS.decap).map(d => d.cap)), used = new Set(all.map(d => d.cap))
   return l.map(d => {
     if (!busy.has(d.cap)) return d
-    const pin = board.footprints.find(f => f.ref === d.ref)?.pads.find(p => p.num === d.pad && clean(board.nets[p.net]) === d.net), ground = netInfo(board).ground; if (!pin) return d
+    const pin = board.footprints.find(f => f.ref === d.ref)?.pads.find(p => p.num === d.pad && netShown(board, p.net) === d.net), ground = netInfo(board).ground; if (!pin) return d
     const idle = board.footprints.filter(f => /^C\d/i.test(f.ref) && !f.dnp && f.pads.length === 2 && !used.has(f.ref) && f.pads.some(p => ground.has(p.net)) && (faradOf(f) ?? 0) >= 9e-9 && (faradOf(f) ?? 0) <= 1.1e-6).flatMap(f => { const p = f.pads.find(p => p.net === pin.net); return p ? [{ f, gap: boxGap(padBox(pin), padBox(p)) }] : [] }).sort((a, b) => a.gap - b.gap)[0]
     if (!idle) return d
     used.add(idle.f.ref); return { ...d, cap: idle.f.ref, gap: idle.gap }
@@ -459,7 +460,7 @@ function supply({ board, c, out }: Ctx, R: ReturnType<typeof routeMetrics>, told
   const bad: { s: Spot; hard: boolean }[] = []
   for (const r of R.rails) {
     if (told.has(r.net)) continue
-    const i = board.nets.findIndex(x => clean(x) === r.net), a = c.amps(i), v = Math.abs(c.v(i) ?? 3.3) || 3.3, drop = a !== undefined ? a * r.ohm / 1000 : undefined
+    const i = board.nets.findIndex((_, k) => netShown(board, k) === r.net), a = c.amps(i), v = Math.abs(c.v(i) ?? 3.3) || 3.3, drop = a !== undefined ? a * r.ohm / 1000 : undefined
     if (drop !== undefined ? drop <= 0.03 * v : r.ohm < 250 * Math.max(1, v / 3.3)) continue
     bad.push({ hard: drop !== undefined && drop > 0.06 * v, s: { at: r.at, refs: [r.from.split('.')[0], r.to.split('.')[0]], net: r.net, value: r.ohm, text: `${r.net} von ${r.from.split('.')[0]} nach ${r.to.split('.')[0]}: ${de(r.ohm, 0)} mΩ, schmalste Stelle ${de(r.narrow, 2)} mm${drop !== undefined ? `, bei ${de(a!)} A fallen ${de(1000 * drop, 0)} mV ab` : ''}` } })
   }
@@ -469,7 +470,7 @@ function supply({ board, c, out }: Ctx, R: ReturnType<typeof routeMetrics>, told
 const MESSY = 25
 function tidy({ board, info, out, good }: Ctx, R: ReturnType<typeof routeMetrics>) {
   // Unter einem Zwanzigstel Millimeter sieht es niemand; in Flächennetzen ist die Bahn nur eine Anbindung
-  const l = untidy(board).filter(x => !info.ground.has(x.net) && !info.plane.has(x.net) && (x.off ?? 1) >= 0.05), n = l.length, u = 100 * n / (R.connections || 1), spots = [...l.map((x): Spot => ({ at: x.at, refs: x.refs.filter(Boolean), net: clean(board.nets[x.net]), layer: x.layer, value: x.off ?? 0, text: x.text }))].sort((a, b) => b.value - a.value)
+  const l = untidy(board).filter(x => !info.ground.has(x.net) && !info.plane.has(x.net) && (x.off ?? 1) >= 0.05), n = l.length, u = 100 * n / (R.connections || 1), spots = [...l.map((x): Spot => ({ at: x.at, refs: x.refs.filter(Boolean), net: netShown(board, x.net), layer: x.layer, value: x.off ?? 0, text: x.text }))].sort((a, b) => b.value - a.value)
   if (n >= 8 && u > MESSY) out.push({ key: 'unsauber', part: 'verlegung', level: 'empfehlung', weight: 2 + Math.min(3, u / 15), spots, title: `${cap(num(n))} unsaubere Stellen in den Leitungen`, what: `${spots.slice(0, 3).map(s => s.text).join(', ')}, dazu ${num(n - 3)} ähnliche.`, why: 'Mini-Knicke, Versätze und Bahnen an der Padkante funktionieren meist, wirken aber unfertig, und an der Kante bleibt weniger Kupfer am Pad.', advice: 'Bahn mittig aus dem Pad führen, Versätze begradigen. In EasyEDA genügt es oft, das kurze Stück zu löschen und neu zu ziehen.' })
   else if (n) out.push({ key: 'unsauber', part: 'verlegung', level: 'hinweis', weight: 1, spots, title: 'Einzelne unsaubere Stellen', small: `${n === 1 ? 'Eine unsaubere Stelle' : `${cap(num(n))} unsaubere Stellen`} (Mini-Knick oder Bahn an der Padkante), z. B. ${spots[0].text}`, what: '', why: '', advice: '' })
   else if (R.measured >= 20) good.push('Die Leitungen sind sauber geführt, ohne Mini-Knicke und Versätze.')

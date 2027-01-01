@@ -4,6 +4,7 @@
 // Verbesserungsrunden (Phase 7) auch kleine Fortschritte sehen und den besseren Stand behalten.
 // Punkte gibt es nur für Geprüftes: Was nicht zu prüfen war oder abbrach, zählt 0 und steht in `coverage` – nie als
 // geschenkte Punkte. Eine verletzte Sperre halbiert die Gesamtzahl, damit die Zahl allein nie gut aussieht.
+import { netShown } from '../netNames'
 import { isSoft, wishDeviations } from './built'
 /** Titel der Sperre für fehlende Hauptfunktionen; das Urteil (release.ts) macht daraus einen Satz */
 export const MAIN_GATE = 'Alle Hauptfunktionen gebaut'
@@ -147,9 +148,9 @@ export function scoreEmc(board: Board, open: number, o: { maxTracks?: number; an
       points = 6 * refFrac * (1 - gapPen) + 4 * Math.sqrt(loopFrac)
       detail = `${Math.round(100 * (1 - refFrac))} % der Bahnlänge ohne Bezugsfläche, ${emc.gaps} Unterbrechungen, Schleifen ${de(emc.loopArea, 0)} mm² (ideal ${de(emc.loopIdeal, 0)})`
       const worst = [...emc.nets].filter(n => n.unref > 1).sort((a, b) => b.unref - a.unref).slice(0, 4)
-      if (worst.length) hint(6 * (1 - refFrac) + 2, `Bezugsfläche fehlt unter ${worst.map(n => `${clean(n.name)} (${de(n.unref, 0)} mm)`).join(', ')} – GND-Fläche auf der Nachbarlage durchgehend lassen oder Bahnen über die Fläche führen.`)
+      if (worst.length) hint(6 * (1 - refFrac) + 2, `Bezugsfläche fehlt unter ${worst.map(n => `${netShown(board, n.net)} (${de(n.unref, 0)} mm)`).join(', ')} – GND-Fläche auf der Nachbarlage durchgehend lassen oder Bahnen über die Fläche führen.`)
       const loops = [...emc.nets].filter(n => n.loopArea > n.loopIdeal * 3 && n.loopArea > 20).sort((a, b) => (b.loopArea - b.loopIdeal) - (a.loopArea - a.loopIdeal)).slice(0, 3)
-      if (loops.length) hint(4 * (1 - Math.sqrt(loopFrac)), `Große Stromschleifen: ${loops.map(n => `${clean(n.name)} ${de(n.loopArea, 0)} mm²`).join(', ')} – Rückweg direkt unter der Bahn, Lagenwechsel mit GND-Via daneben.`)
+      if (loops.length) hint(4 * (1 - Math.sqrt(loopFrac)), `Große Stromschleifen: ${loops.map(n => `${netShown(board, n.net)} ${de(n.loopArea, 0)} mm²`).join(', ')} – Rückweg direkt unter der Bahn, Lagenwechsel mit GND-Via daneben.`)
     }
     for (const d of emc.decaps.filter(d => d.cap && d.level === 'warn').slice(0, 3)) hint(1, decapHint(d))
   }
@@ -163,7 +164,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   /** Hinweise mit Gewicht = erreichbare Punkte; Sperren zählen wie 100, damit sie oben stehen */
   const hints: { w: number; text: string }[] = []
   const hint = (w: number, text: string) => hints.push({ w, text })
-  const netName = (n: number) => clean(board.nets[n] ?? '')
+  const netName = (n: number) => netShown(board, n)
 
   // ---------- Grunddaten ----------
   const stats = netStats(board)
@@ -319,7 +320,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   if (fill < 0.35 && area) hint(4 - fillPts, `Platine ${de(board.bbox.maxX - board.bbox.minX)} × ${de(board.bbox.maxY - board.bbox.minY)} mm ist nur zu ${Math.round(fill * 100)} % belegt – enger platzieren und Größe anpassen (autoPlace mit fit).`)
   if (viaPts < 3 * routedFrac - 1e-9) {
     const top = [...stats].filter(s => s.vias && !exempt.has(s.net)).sort((a, b) => b.vias - a.vias).slice(0, 3)
-    hint(3 - viaPts, `Viele Signal-Vias (${sigVias}${sigVias !== vias ? `, Masse- und Ebenen-Vias nicht gezählt` : ''}): ${top.map(s => `${clean(s.name)} ${s.vias}`).join(', ')} – Platzierung so drehen, dass diese Netze auf einer Lage bleiben.`)
+    hint(3 - viaPts, `Viele Signal-Vias (${sigVias}${sigVias !== vias ? `, Masse- und Ebenen-Vias nicht gezählt` : ''}): ${top.map(s => `${netShown(board, s.net)} ${s.vias}`).join(', ')} – Platzierung so drehen, dass diese Netze auf einer Lage bleiben.`)
   }
   if (!refPrice.promo) hint(3 - pricePts, `Platinenpreis ${de(refPrice.usd, 2)} $ für ${PRICE_REF_QTY} Stück: ${priceCause(board, refPrice)}.`)
 
@@ -337,17 +338,17 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   const weak = judged.filter(l => l.level === 'weak'), tight = judged.filter(l => l.level === 'tight' && !viaWeak.includes(l))
   const poor = judged.filter(l => l.level === 'weak' || viaWeak.includes(l)).length
   const curPts = loads.length ? 5 * clamp01((judged.length - poor - 0.3 * tight.length) / loads.length) * routedFrac : 0
-  parts.push({ key: 'current', label: 'Strombelastbarkeit', max: 5, points: curPts, open: loads.length ? r1(5 * unjudged.length / loads.length) : 5, detail: loads.length ? `${loads.length} Netze mit Stromangabe, ${weak.length} zu schmal, ${tight.length} knapp` + (viaWeak.length ? `, ${viaWeak.length} mit zu schwachen Vias` : '') + (unjudged.length ? `; nicht geprüft (keine Leiterbahn): ${list(unjudged.map(l => clean(l.name)))}` : '') : 'nicht geprüft: keine Stromangaben' })
+  parts.push({ key: 'current', label: 'Strombelastbarkeit', max: 5, points: curPts, open: loads.length ? r1(5 * unjudged.length / loads.length) : 5, detail: loads.length ? `${loads.length} Netze mit Stromangabe, ${weak.length} zu schmal, ${tight.length} knapp` + (viaWeak.length ? `, ${viaWeak.length} mit zu schwachen Vias` : '') + (unjudged.length ? `; nicht geprüft (keine Leiterbahn): ${list(unjudged.map(l => netShown(board, l.net)))}` : '') : 'nicht geprüft: keine Stromangaben' })
   if (!loads.length && connections) hint(5, 'Für kein Netz ist ein Strom angegeben – die Strombelastbarkeit ist nicht geprüft. Strom je Netz oder Netzklasse eintragen (set_net_rules).')
   // Zielbreite für die Lage der schmalsten Stelle und den Strom, der dort wirklich fließt (wie widenWeak)
   const inner = (y?: string) => !!y && board.copperLayers.slice(1, -1).includes(y), amps = (l: typeof loads[number]) => Math.max(0, ...l.weak.filter(i => board.tracks[i].layer === l.minLayer && Math.abs(board.tracks[i].w - l.minWidth) < 1e-9).map(i => l.flow?.get(i) ?? l.current)) || l.current
-  for (const l of weak.slice(0, 3)) hint(5 / loads.length + 10, `${clean(l.name)} soll ${de(l.current)} A tragen, schmalste Stelle ${de(l.minWidth, 2)} mm${l.at ? ` (x ${de(l.at.x)}, y ${de(l.at.y)})` : ''}${inner(l.minLayer) ? ' auf der Innenlage' : ''} trägt ${de(l.minCap)} A – auf ${de(l.minLayer ? neededWidth(board, l.minLayer, amps(l)) : l.needOuter, 2)} mm verbreitern (widenWeak); solange bleibt die Platine „fast fertig".`)
+  for (const l of weak.slice(0, 3)) hint(5 / loads.length + 10, `${netShown(board, l.net)} soll ${de(l.current)} A tragen, schmalste Stelle ${de(l.minWidth, 2)} mm${l.at ? ` (x ${de(l.at.x)}, y ${de(l.at.y)})` : ''}${inner(l.minLayer) ? ' auf der Innenlage' : ''} trägt ${de(l.minCap)} A – auf ${de(l.minLayer ? neededWidth(board, l.minLayer, amps(l)) : l.needOuter, 2)} mm verbreitern (widenWeak); solange bleibt die Platine „fast fertig".`)
 
   // Vias im Strompfad: beanstandet nur, wenn auch der ganze Via-Verbund den Netzstrom nicht trägt – ohne Stromverteilung ist
   // das die Abschätzung (Worst Case). Ab 1 A eine Sperre, darunter Punktabzug, Hinweis und höchstens „fast fertig".
   const viaBad = viaWeak.filter(l => l.current >= 1 && !l.viaSoft)
   if (viaWeak.length) {
-    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${clean(l.name)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(viaCurrent(v.drill, 10, viaPlatingOf(board).mm), 2)} A${l.viaSolved ? ` (gerechnet: bis ${de(l.viaMax?.amps ?? 0, 2)} A)` : ', auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)'}` }
+    const at = (l: typeof loads[number]) => { const v = board.vias[l.weakVias[0]]; return `${netShown(board, l.net)}: ${l.weakVias.length} Via${l.weakVias.length === 1 ? '' : 's'} (Bohrung ${de(v.drill, 2)} mm bei x ${de(v.at.x)}, y ${de(v.at.y)}) für ${de(l.current)} A, trägt einzeln ${de(viaCurrent(v.drill, 10, viaPlatingOf(board).mm), 2)} A${l.viaSolved ? ` (gerechnet: bis ${de(l.viaMax?.amps ?? 0, 2)} A)` : ', auch zusammen mit Nachbar-Vias zu wenig (Abschätzung, Worst Case)'}` }
     if (viaBad.length) gates.push({ ok: false, title: 'Vias tragen den Strom', detail: list(viaBad.map(at), 3) })
     for (const l of viaWeak.slice(0, 3)) hint(l.current >= 1 ? 100 : 5 / loads.length + 10, `Via zu klein für den Strom – ${at(l)}: größeres Via setzen (Bohrung bis 1,0 mm), mehrere Vias nebeneinander oder das Netz auf einer Lage führen.`)
   }
@@ -368,7 +369,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
   const over = drcWarn.filter(v => v.kind === 'overlap')
   const jumper = drcWarn.filter(v => v.kind === 'short')   // gewollte Verbindung zweier Netze? Das entscheidet nur der Mensch
   const reserve: DesignScore['reserve'] = {}, over1 = (a: number, cap: number) => Number.isFinite(cap) && cap > 0 ? a / cap : a
-  const held = (key: string, l: typeof loads, m: (x: typeof loads[number]) => number, say = (x: typeof loads[number]) => clean(x.name)) => { if (!l.length) return []; const t = `${key}: ${list(l.map(say))}`; reserve[t] = { key, marks: Object.fromEntries(l.map(x => [clean(x.name), m(x)])) }; return [t] }
+  const held = (key: string, l: typeof loads, m: (x: typeof loads[number]) => number, say = (x: typeof loads[number]) => netShown(board, x.net)) => { if (!l.length) return []; const t = `${key}: ${list(l.map(say))}`; reserve[t] = { key, marks: Object.fromEntries(l.map(x => [netShown(board, x.net), m(x)])) }; return [t] }
   const gap = drcWarn.find(v => v.underFab), below = gap ? [`Abstand unter der Zusage des Fertigers: ${gap.text}`] : []
   if (gap) reserve[below[0]] = { key: 'Abstand unter der Zusage des Fertigers', marks: { Unterschreitung: Math.round(((gap.limit ?? 0) - (gap.value ?? 0)) * 1000) / 1000 } }
   // Rückweg: Eine zerschnittene Masseebene, schnelle Signale über einem Spalt und Flächen ohne Anbindung melden Regelprüfung und Netzliste nicht
@@ -384,7 +385,7 @@ export function scoreDesign(board: Board, o: { qty?: number; /** Verlust je High
     ...jumper.map(v => `${v.text} Freigeben (accept_warning) oder ändern.`),
     ...held('Leiterbahn zu schmal für den Strom', weak, l => over1(l.current, l.minCap)),
     ...held('Vias zu schwach für den Strom', viaSmall, l => over1(l.current, l.viaCap)),
-    ...held('Vias nicht geprüft (Stromverteilung nicht gerechnet)', viaOpen, l => l.current, l => `${clean(l.name)}, ${de(l.current)} A`),
+    ...held('Vias nicht geprüft (Stromverteilung nicht gerechnet)', viaOpen, l => l.current, l => `${netShown(board, l.net)}, ${de(l.current)} A`),
     ...way,
     ...parts.filter(p => p.failed).map(p => `${p.label}: Rechnung ausgefallen oder ausgelassen`),
     ...(over.length ? [`${over.length === 1 ? 'Bauteile überlappen' : `Bauteile überlappen an ${over.length} Stellen`}: ${over[0].text} – verschieben oder, wenn gewollt, freigeben (accept_warning)`] : [])

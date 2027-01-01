@@ -11,7 +11,7 @@ import { catalogNote } from '../parts/catalog'
 import { netCurrents } from '../current/ampacity'
 import { netLeaf } from '../netNames'
 import { rulesOf, viaPlatingOf } from '../rules'
-import { ohmOf } from '../parts/resolve'
+import { faradOf, ohmOf } from '../parts/resolve'
 import { isConnector } from './mate'
 import { capKind, deratingChecks, isFet, limitCtx, prefix, show, type LimitCtx } from './derating'
 import { designReview, openPoints } from './review'
@@ -106,6 +106,12 @@ const SENSOR = /^(RT|NTC|TH)$/, HOT = /^(Q|U|IC|L|D|T)$/
 const isShunt = (f: Footprint) => /^R/.test(prefix(f)) && f.pads.filter(isPin).length >= 2 && (ohmOf(f) ?? 9) <= 0.5 && (ohmOf(f) ?? 0) > 0
 const isClamp = (f: Footprint) => /TVS|ESD|SM[ABCF]J?\d|PESD|USBLC|SRV05|P6KE|BZ[TXV]|MMSZ|PTVS|TPD\d/i.test(`${f.value} ${f.lib}`) && /^(D|ZD|DZ|TVS|U|CR|VR)$/.test(prefix(f))
 
+/** Gepolt nach Wert oder Bauform, gleich welcher Buchstabe im Bezeichner steht */
+const POLED = /(?<![A-Z])LED(?![A-Z])|LED[-_]?(?:SMD|THT|\d)|DIODE|ZENER|SCHOTTKY|(?<![A-Z])TVS|(?<![A-Z])(?:SMA|SMB|SMC|MELF|SOD-?\d|D_|DO-?\d)|(?<![A-Z0-9])(?:1N\d{3,}|1SS\d|SS\d{2}(?!\d)|SK\d{2}(?!\d)|BAT\d{2}|BAV\d|BAS\d|B5819|MBR|SMAJ|SMBJ|SMCJ|BZ[TXV]|MMSZ)|CP_|ELKO|ELECTROLYT|TANTAL|POLYMER|SUPER-?CAP|GOLD-?CAP|EDLC|CASE-[A-E](?![A-Z])/i
+/** Namen, aus denen der Pol hervorgeht */
+const POLE = /^(?:A|K|C|\+|-|P|N|POS|NEG|PLUS|MINUS|ANODE|KATHODE|CATHODE|V\+|V-)\d?$/i
+const CERAMIC = /X[5-8][RSTU]|Y5V|C0G|NP0|COG|MLCC|CERAMIC|KERAMIK|(?<!\d)(?:0201|0402|0603|0805|1206|1210|1812)(?!\d)/i
+const poledText = (f: Footprint) => POLED.test(f.value) || POLED.test(f.lib.split(':').pop() ?? '')
 /** Länger wird keine Zeile, die zu beantworten ist. Was nicht passt, steht in weiteren Zeilen */
 export const LINE_MAX = 1500
 interface Shown { f: Footprint; p: Pad }
@@ -133,11 +139,13 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   /** Was an einem Netz hängt, mit Wert und der anderen Seite der Zweipoler */
   const ends = (f: Footprint) => { const l = f.pads.filter(isPin); return l.length === 2 && l[0].num !== l[1].num && l[0].net && l[1].net && l[0].net !== l[1].net ? l : undefined }
   /** Widerstand, Drossel, Sicherung, Keramikkondensator: Welcher Pin wo liegt, ist gleich. Bei allen anderen Zweipolern steht es dabei */
-  const even = (f: Footprint) => isR(f) || /^(L|FB|F|FU)$/.test(prefix(f)) || isC(f) && /^(keramik|folie)$/.test(capKind(c, f))
+  const even = (f: Footprint) => !poledText(f) && !f.pads.some(p => isPin(p) && POLE.test(role(f, p))) && (isR(f) || /^(L|FB|F|FU)$/.test(prefix(f)) || isC(f) && (k => k === 'folie' || k === 'keramik' && (CERAMIC.test(`${f.value} ${f.lib} ${f.props.Description ?? ''} ${mpnOf(f.props)}`) || (faradOf(f) ?? 1) < 9.9e-6))(capKind(c, f)))
+  /** Nennt das Symbol Plus oder Kathode nicht, hilft nur die Bauform */
+  const noPole = (f: Footprint) => !f.pads.some(p => isPin(p) && POLE.test(role(f, p))) ? `Pol nicht angegeben, Gehäuse ${f.lib.split(':').pop() || 'unbekannt'}` : ''
   const label = (f: Footprint, p: Pad) => { const r = role(f, p); return `${p.num || 'ohne Nummer'}${r && r !== p.num ? ` ${r}` : ''}` }
   /** Anschlüsse, die der Text neben einem Netz nennt: nur Zweipoler mit beiden Seiten. Zusammengefasstes („15 Teile") zählt nicht */
   const peerPins = (n: number, self: Footprint): Shown[] => { const l = at(n).filter(f => f !== self); return l.length > PEERS ? [] : l.flatMap(f => (ends(f) ?? []).map(p => ({ f, p }))) }
-  const way = (f: Footprint, n: number) => { const e = ends(f); if (!e || even(f)) return ''; const [x, y] = e[0].net === n ? e : [e[1], e[0]]; return ` (${label(f, x)} → ${label(f, y)})` }
+  const way = (f: Footprint, n: number) => { const e = ends(f); if (!e || even(f)) return ''; const [x, y] = e[0].net === n ? e : [e[1], e[0]]; return ` (${label(f, x)} → ${label(f, y)}${noPole(f) ? `; ${noPole(f)}` : ''})` }
   const peers = (n: number, self: Footprint) => { const l = at(n).filter(f => f !== self); return l.length > PEERS ? `${l.slice(0, 3).map(val).join(', ')} … (${l.length} Teile)` : l.map(f => { const far = c.nets(f).length === 2 ? c.far(f, n)[0] : undefined; return far ? `${val(f)} → ${c.name(far)}${way(f, n)}` : `${val(f)}${c.on(n).filter(q => q.f === f).slice(0, 2).map(q => role(f, q.pad)).filter(Boolean).map(r => `.${r}`).join('')}` }).join(', ') || 'sonst nichts' }
   const taken = new Set<string>()
   /** Jede fertige Zeile mit den Anschlüssen, die darin mit Teil, Pin und Netz stehen. Eine zu lange zählt nicht, sie würde erst danach geteilt */
@@ -226,7 +234,7 @@ export function guidedBlocks(board: Board): GuidedBlock[] {
   const rest = board.footprints.filter(f => !dead.has(f) && f.pads.some(p => isPin(p) && !seen.get(f)?.has(pinKey(p)))).map(f => ({ f, sign: f.ref ? '' : partLine(f, members) })).sort((a, b) => natural(a.f.ref || '~', b.f.ref || '~') || natural(a.sign, b.sign) || a.f.at.x - b.f.at.x || a.f.at.y - b.f.at.y).map(x => x.f), bare = rest.filter(f => !f.ref)
   const rows = (f: Footprint): string[] => {
     const head = f.ref ? val(f) : `Ohne Bezeichner ${bare.indexOf(f) + 1}${f.value ? ` ${f.value}` : ''}${f.dnp ? ' (nicht bestückt)' : ''}`, where = f.ref ? '' : `bei x ${r2(f.at.x)}, y ${r2(f.at.y)}, `, many = new Set(f.pads.filter(isPin).map(p => p.num)).size > 2
-    const type = many ? `${[mpnOf(f.props), lcscOf(f.props), `Gehäuse ${f.lib.split(':').pop()}`].filter(x => x && x !== f.value).join(', ')}, ` : ''
+    const type = many ? `${[mpnOf(f.props), lcscOf(f.props), `Gehäuse ${f.lib.split(':').pop()}`].filter(x => x && x !== f.value).join(', ')}, ` : ends(f) && !even(f) && noPole(f) ? `${noPole(f)}, ` : ''
     if (!c.nets(f).length) return pinRows(f, head, `${where}${type}gar nicht angeschlossen, ist das gewollt? `, () => '')
     return pinRows(f, head, where + type, n => `${vt(n) ? ` (${vt(n)})` : ''}`, n => !c.gnd(n) && !told.has(n) && at(n).length <= PEERS)
   }

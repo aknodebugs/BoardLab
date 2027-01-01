@@ -1,4 +1,5 @@
 // Empfindliche Leitungen: ungleich lange Quarzanschlüsse und fremde Bahnen dicht neben Antennen- und HF-Leitungen
+import { netShown } from '../netNames'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import { distToSegment } from '../geom'
 import { rulesOf } from '../rules'
@@ -39,7 +40,7 @@ export function crystals(board: Board): CrystalInfo[] {
     if (nets.length !== 2 || nets.some(n => rails.has(n) || netRole(board.nets[n]).role === 'rail')) continue
     const len = nets.map(n => way(n, f.pads.find(p => p.net === n)!, f, nets)) as [number, number]; if (!len.every(Number.isFinite)) continue
     const hi = Math.max(...len), lo = Math.min(...len)
-    out.push({ ref: f.ref, nets: nets.map(n => clean(board.nets[n])) as [string, string], len: [r2(len[0], 1), r2(len[1], 1)], at: f.at, uneven: hi > XTAL.long && hi > XTAL.ratio * lo && hi - lo >= XTAL.diff })
+    out.push({ ref: f.ref, nets: nets.map(n => netShown(board, n)) as [string, string], len: [r2(len[0], 1), r2(len[1], 1)], at: f.at, uneven: hi > XTAL.long && hi > XTAL.ratio * lo && hi - lo >= XTAL.diff })
   }
   return out
 }
@@ -63,7 +64,7 @@ export function rfNear(board: Board): Spot[] {
       for (const [o, gap] of hit) { if (rf.has(o) && o < n) continue; const key = `${n}|${o}`, e = by.get(key); if (!e) by.set(key, { a: n, b: o, len: s.len / k, gap, at: p, layer: s.layer, w: s.w }); else { e.len += s.len / k; if (gap < e.gap) { e.gap = gap; e.at = p; e.layer = s.layer; e.w = s.w } } }
     }
   }
-  return [...by.values()].filter(e => e.len >= RF.min).sort((a, b) => b.len - a.len).map(e => ({ at: e.at, refs: [], net: clean(board.nets[e.a]), layer: e.layer, value: r2(e.len, 1), text: `${clean(board.nets[e.a])}: ${clean(board.nets[e.b])} läuft ${de(e.len)} mm dicht daneben, Abstand ${de(Math.max(0, e.gap), 2)} mm, üblich sind ${de((RF.w - 1) * e.w, 2)} mm` }))
+  return [...by.values()].filter(e => e.len >= RF.min).sort((a, b) => b.len - a.len).map(e => ({ at: e.at, refs: [], net: netShown(board, e.a), layer: e.layer, value: r2(e.len, 1), text: `${netShown(board, e.a)}: ${netShown(board, e.b)} läuft ${de(e.len)} mm dicht daneben, Abstand ${de(Math.max(0, e.gap), 2)} mm, üblich sind ${de((RF.w - 1) * e.w, 2)} mm` }))
 }
 
 /** Weg gegen kürzesten 45°-Weg zwischen den beiden Enden „U1.5" → „J2.3"; undefined, wenn die Pads nicht zu finden sind */

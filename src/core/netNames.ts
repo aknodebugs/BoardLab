@@ -5,6 +5,21 @@
 /** Letzter Teil des Netznamens ohne Blattpfad, in Großbuchstaben */
 export const netLeaf = (n: string) => (n.split('/').pop() ?? n).trim().toUpperCase()
 
+const shownOf = new WeakMap<readonly string[], string[]>()
+/** Anzeigename eines Netzes: ohne führenden Schrägstrich, solange das eindeutig ist. „/3V3" und „3V3" sind zwei getrennte Netze; gäbe es einen zweiten Namen, der gekürzt gleich
+ *  aussähe oder nur in Groß-/Kleinschreibung oder Leerzeichen abweicht, steht bei allen der volle da. Ein Netz ohne Namen bekommt seine Nummer */
+export function netShown(b: { nets: readonly string[] }, n: number): string {
+  if (!(n > 0)) return ''
+  let l = shownOf.get(b.nets)
+  if (!l) {
+    const short = b.nets.map(x => (x ?? '').replace(/^\//, '')), key = (x: string) => x.replace(/\s+/g, '').toUpperCase(), many = new Map<string, number>(), same = new Map<string, number>()
+    short.forEach((x, i) => { if (i && x) { many.set(key(x), (many.get(key(x)) ?? 0) + 1); same.set(b.nets[i], (same.get(b.nets[i]) ?? 0) + 1) } })
+    l = b.nets.map((x, i) => !i ? '' : !short[i] ? `Netz ${i}` : many.get(key(short[i])) === 1 ? short[i] : `${x.replace(/^\s+|\s+$|\s{2,}/g, s => '␣'.repeat(s.length))}${same.get(x)! > 1 ? ` (Netz ${i})` : ''}`)
+    shownOf.set(b.nets, l)
+  }
+  return l[n] ?? `Netz ${n}`
+}
+
 /** Masse: GND, AGND, PGND_2, GNDA, GND@1, USB_GND, ISOGND, VSS, AVSS, 0V, MASSE … Mess- und Steuerwörter dahinter machen daraus ein
  *  Signal (GND_DET, GND_SENSE); 0V9 oder PERIPH_3V3 sind Schienen, VSS_NEG eine negative */
 export const GND_RE = /^(?:.*\/)?(?!.*VSS\w*[-_ .](?:NEG|MINUS)|(?:NEG|MINUS)[-_ .].*VSS)(?!.*(?:GND|VSS|MASSE)(?:.*[-_ .@])?(?:V?SENSE|SNS|SENS|DET|DETECT|MON|MONITOR|MEAS|MESS|ADC|FB|EN|OK|FAULT|FLT)\d*(?:[-_ .@]|$))(?:(?:[A-Z0-9+]+[-_ .])*(?:[A-Z0-9]*GND[A-Z]*|[ADP]?VSS[A-Z]{0,3}|MASSE)\d*(?:[-_ .@][A-Z0-9]+)*|0V(?:[-_ .][A-Z0-9]+)*|(?:(?:SIGNAL|DIGITAL|ANALOG|POWER|CHASSIS)[-_ ])?GROUND|EARTH)$/i

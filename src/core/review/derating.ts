@@ -22,7 +22,7 @@ import { pinSupplies } from '../parts/corePins'
 import { isRead, NOT_READ } from '../parts/origin'
 import { openTopics } from './openTopics'
 import { capRating, faradOf, libKey, ohmOf, resistorRating, type PartLibrary } from '../parts/resolve'
-import { negativeRail, netLeaf, netRole } from '../netNames'
+import { negativeRail, netLeaf, netRole, netShown } from '../netNames'
 import { mainsOf } from '../safety/mains'
 import { icLoad, PROTECT_RE, regRow, tvsModel, ZENER_RE } from '../sim/models'
 import { caseSize, dielectricOf, isTantalMpn, mlccRetention, YAGEO_RC, type PhysFinding } from './physics'
@@ -122,7 +122,7 @@ export function limitCtx(raw: Board, o: { volts?: Map<number, NetVoltage>; lib?:
     board, volts, parts, prof: { ...DERATING, ambient: ambientOf(raw), ...o.profile }, v,
     near: n => { const own = v(n); if (own !== undefined) return own; for (const { f } of at.get(n) ?? []) if (prefix(f) === 'R' && (ohmOf(f) ?? 9) <= 1) { const l = nets(f), w = l.length === 2 ? v(l[0] === n ? l[1] : l[0]) : undefined; if (w !== undefined) return w } return undefined },
     gnd: n => volts.get(n)?.v === 0,
-    name: n => (board.nets[n] ?? '').replace(/^\//, ''),
+    name: n => netShown(board, n),
     on: n => at.get(n) ?? [], nets, far: (f, n) => nets(f).filter(x => x !== n),
     pk: f => { let p = pks.get(f); if (!p) pks.set(f, p = classify(f)); return p },
     roles: f => { let r = rl.get(f); if (!r) rl.set(f, r = padRoles(board, f)); return r },

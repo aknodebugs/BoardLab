@@ -1,5 +1,6 @@
 // Lange Listen und Texte in Teilen ausgeben, die in eine Antwort passen. Jeder Teil sagt, wie viel es insgesamt gibt und wo es weitergeht: Eine große
 // Platine wird sonst still zur Hälfte gelesen.
+import { netShown } from '../core/netNames'
 import type { Board, Footprint } from '../core/model'
 import { isPin } from '../core/model'
 import type { CutNote } from './fit'
@@ -34,7 +35,7 @@ const MAIN = /^(U|IC|Q|T|J|P|CN|K|X|Y|D|VR|M|A)\d/
 export function groupNetlist(b: Board, spec: string): { parts: object[]; missing?: string[]; modules?: string[]; shortened?: CutNote[] } {
   const asked = [...new Set(spec.split(/[\s,;]+/).filter(Boolean).map(r => r.toUpperCase()))], refs = asked.slice(0, 6), by = new Map(b.footprints.filter(f => f.ref).map(f => [f.ref.toUpperCase(), f])), missing = refs.filter(r => !by.has(r))
   const on = new Map<number, { f: Footprint; num: string }[]>(); for (const f of b.footprints) if (f.ref) for (const p of f.pads) if (p.net && isPin(p)) (on.get(p.net) ?? on.set(p.net, []).get(p.net)!).push({ f, num: p.num })
-  const name = (n: number) => (b.nets[n] ?? '').replace(/^\//, ''), PEERS = 40
+  const name = (n: number) => netShown(b, n), PEERS = 40
   const view = (f: Footprint) => {
     const roles = padRoles(b, f), seen = new Map<string, string[]>()
     for (const p of f.pads) if (isPin(p)) { const k = `${p.net}`, t = `${p.num}${roles.get(p.num) && roles.get(p.num) !== p.num ? ` ${roles.get(p.num)}` : ''}`, l = seen.get(k) ?? seen.set(k, []).get(k)!; if (!l.includes(t)) l.push(t) }

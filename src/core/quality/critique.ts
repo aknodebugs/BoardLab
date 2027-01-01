@@ -1,5 +1,6 @@
 // Kritik an einer Platine: die schlimmsten Stellen mit Ort, Grund und den Werkzeugaufrufen, die sie beheben. Reihenfolge:
 // erst was falsch ist (Sperren), dann was die Layoutnote am stärksten drückt. Gibt es kein Werkzeug, steht das dabei.
+import { netShown } from '../netNames'
 import { rulesOf } from '../rules'
 import { thickCopper, thickExtra } from '../edit/rings'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
@@ -79,7 +80,7 @@ function segMeets(a: Vec2, b: Vec2, z: Box): boolean {
 }
 
 export function critique(board: Board, state: ReleaseState, o: { limit?: number } = {}): { items: CritiqueItem[]; rest: number } {
-  const limit = o.limit ?? 12, out: Omit<CritiqueItem, 'nr'>[] = [], info = netInfo(board), name = (n: number) => clean(board.nets[n]), idx = (n?: string) => n ? board.nets.findIndex((x, i) => i > 0 && clean(x) === clean(n)) : -1
+  const limit = o.limit ?? 12, out: Omit<CritiqueItem, 'nr'>[] = [], info = netInfo(board), name = (n: number) => netShown(board, n), idx = (n?: string) => n ? (k => k > 0 ? k : board.nets.findIndex((x, i) => i > 0 && clean(x) === clean(n)))(board.nets.findIndex((_, i) => netShown(board, i) === n)) : -1
   const by = new Map(board.footprints.map(f => [f.ref, f] as const)), route = routeMetrics(board), hasTracks = (n: number) => board.tracks.some(t => t.net === n), planeNet = (n: number) => info.plane.has(n) || info.ground.has(n)
   const reroute = (nets: number[], pre: Step[] = []): Step[] => {
     const l = [...new Set(nets)].filter(n => n > 0), own = l.filter(n => !planeNet(n)), planes = l.filter(planeNet)

@@ -16,6 +16,9 @@ zum Text des Releases auf GitHub – und erscheint so im Update-Fenster der inst
 - **Jeder Anschluss steht im Text:** Geprüft wird je Anschluss, ob Teil, Pin und Netz wirklich in einer Zeile stehen. Was nur als „15 Teile" zusammengefasst war, bekommt eine eigene Zeile. Große Stecker werden in „Teil 2, Teil 3" aufgeteilt statt gekürzt.
 - **Vergessenes fällt auf:** Ein Baustein oder Stecker ohne jede Verbindung wird gefragt („gar nicht angeschlossen, ist das gewollt?"). Lötpunkte für Drähte, etwa „Akku +", zählen als Klemme, auch wenn ihre Bauform ein Prüfpunkt ist.
 - **Doppelter Bezeichner:** Tragen zwei Bausteine denselben, sagt `review_board` das sofort, statt dieselben Schritte zu wiederholen.
+- **3V3 und /3V3 sind zwei Netze:** Sähen zwei Netze in der Anzeige gleich aus, steht der volle Name da. Sind zwei Versorgungen oder Massen nur durch Schrägstrich, Blattpfad, Groß- und Kleinschreibung oder Leerzeichen verschieden, fragt BoardLab: „getrennte Netze, gewollt?"
+- **Pole:** Elkos, Supercaps, Dioden und LEDs nennen in der Prüfung ihre Pins, auch mit falschem Buchstaben im Bezeichner. Kennt das Symbol den Pol nicht, steht das mit der Bauform dabei.
+- **Beispielplatine Feldbus-Aufsatz:** Die LED D3 war an der Kathode offen und hätte nie geleuchtet. Sie liegt jetzt an Masse.
 - **Auch die Regeln von BoardLab** übergehen Teile mit H, TP, MH oder FID nicht mehr, wenn sie an zwei oder mehr Netzen liegen. Eine Stiftleiste H1 zählt als Stecker; eine Klemme TP2 zählt als Last, zu schwache Vias davor werden jetzt gemeldet.
 - **Offene Gegenprobe:** `review_board` legt sie wieder vor, auch in einer neuen Sitzung, und sagt erst „Fertig", wenn auch das Gesamturteil die Prüfung als abgeschlossen führt.
 - **Dateien speichern geht weiter,** `Freigabe.txt`, Prüfbericht und Bericht sagen dann deutlich, dass keine KI fertig geprüft hat.

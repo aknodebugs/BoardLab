@@ -1,4 +1,5 @@
 // Was auf dem Bild von view_board zu sehen ist, in Worten: für Modelle ohne Bildeingabe und Programme, die Bilder weglassen.
+import { netShown } from '../core/netNames'
 import { isPin, type Board, type Vec2 } from '../core/model'
 import { trackLength } from '../core/current/solver'
 
@@ -10,7 +11,7 @@ const extent = (f: Board['footprints'][number]) => { const x = f.pads.map(p => p
 
 /** area in mm, y nach unten; nets = hervorgehobene Netze */
 export function boardText(b: Board, area: Area, o: { nets?: number[]; airwires?: { a: Vec2; b: Vec2; net: number }[]; mirror?: boolean } = {}): string[] {
-  const inside = (p: Vec2) => p.x >= area.x && p.x <= area.x + area.w && p.y >= area.y && p.y <= area.y + area.h, eye = (p: Vec2) => o.mirror ? { x: 2 * area.x + area.w - p.x, y: p.y } : p, name = (n: number) => (b.nets[n] ?? '').replace(/^\//, '')
+  const inside = (p: Vec2) => p.x >= area.x && p.x <= area.x + area.w && p.y >= area.y && p.y <= area.y + area.h, eye = (p: Vec2) => o.mirror ? { x: 2 * area.x + area.w - p.x, y: p.y } : p, name = (n: number) => netShown(b, n)
   const parts = b.footprints.filter(f => f.ref && f.pads.some(isPin) && (inside(f.at) || f.pads.some(p => inside(p.at)))).map(f => ({ f, s: extent(f) })).sort((x, y) => y.s - x.s).map(x => x.f), out: string[] = []
   const line = (f: Board['footprints'][number]) => `${f.ref}${f.value ? ` ${f.value}` : ''} (x ${n1(f.at.x)}, y ${n1(f.at.y)}, ${where(eye(f.at), area)}${f.side === 'bottom' ? ', Unterseite' : ''}${f.rot % 360 ? `, ${n1(f.rot)}° gedreht` : ''})`
   out.push(parts.length ? `${parts.length} ${parts.length === 1 ? 'Bauteil' : 'Bauteile'} im Bild${parts.length > PARTS ? `, die ${PARTS} größten` : ''}: ${parts.slice(0, PARTS).map(line).join('; ')}` : 'Kein Bauteil im Bild.')
