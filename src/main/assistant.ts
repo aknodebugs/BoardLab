@@ -5,21 +5,18 @@ import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } 
 import { isAbsolute, join } from 'node:path'
 import { isInside } from '../net/incoming'
 import { authStatus, findClaude, runChat, type ChatEvent } from '../assistant/claude'
-import { ASSISTANT_PROMPT, LOCAL_PROMPT, liveToolRunner, mcpConfigFor, type LiveBridge } from '../assistant/live'
+import { ASSISTANT_PROMPT, liveToolRunner, mcpConfigFor, type LiveBridge } from '../assistant/live'
 import { startLiveWorker, type LiveHost } from './liveHost'
 import { askWindow } from './askWindow'
 import { ChatTurns } from './chatTurns'
-import { findServer, localFetch, parseChoice, probeLocal, runLocalChat, type Message } from '../assistant/local'
-import { detectHardware, hardwareLine, recommend } from '../assistant/hardware'
-import { ollamaState, setupLocalAi } from '../assistant/ollamaSetup'
-import { assertOnline } from '../net/offline'
-import { applyTuning, tune, type Tuning, type TuneProgress } from '../assistant/tune'
-import { DECISION_FORMAT, isDecision } from '../assistant/knowledge'
 import { setupKnowledge } from './knowledge'
 import { projectChanged, projectOfLive, replacesProject, runEntwurf, type AskMore, type ChooseSpec, type EntwurfProgress } from '../assistant/entwurf'
 import type { Board } from '../core/model'
 type EntwurfAskState = { id: string; question: string; options: string[]; choose?: ChooseSpec } & AskMore
-import { claudeJsonPrompt, claudeUnderstandPrompt, localAssess, localJson, localUnderstand, parseJsonLoose } from '../assistant/entwurfModel'
+import { claudeJsonPrompt, claudeUnderstandPrompt, parseJsonLoose } from '../assistant/entwurfModel'
+
+/** Wählbare Claude-Modelle; alles andere (auch die Auswahl lokaler Modelle aus Fassungen bis 0.24) heißt Standard */
+const MODELS = new Set(['sonnet', 'opus', 'haiku'])
 
 export function setupAssistant(getWin: () => BrowserWindow | null, readSettings: () => Record<string, unknown>) {
   // Live-Brücke: läuft in einem Arbeits-Thread (liveHost.ts), damit lange Rechnungen der Werkzeuge (Verlegen, Platzieren,
@@ -59,8 +56,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
   const asks = new Map<string, (a: string) => void>()
   let askSeq = 0
   const answerAll = (text: string) => { for (const r of asks.values()) r(text); asks.clear() }
-  const localUrl = () => { const u = readSettings().localModelUrl; return typeof u === 'string' ? u : undefined }
-  const knowledge = setupKnowledge(getWin, localUrl)
+  const knowledge = setupKnowledge()
   /** Kennung des zuletzt sichtbaren Projekts (Dokumentkennung der Oberfläche) – gilt, wenn es gerade verdeckt ist */
   let lastProject: string | undefined
   type LiveGet = { version: number; board?: Board | null; doc?: string; file?: string }
@@ -71,7 +67,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     return r
   }
   const bridge: LiveBridge = {
-    knowledge: q => knowledge.search(q),
+    knowledge: async q => knowledge.search(q),
     get: have => liveGet(have),
     set: async (board, info) => {
       const v = await ask<number | { conflict: true } | { blocked: string } | { version: number; replaced: true }>({ op: 'set', board, tool: info.tool, fresh: info.fresh, base: info.base })
@@ -91,42 +87,12 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
   ipcMain.handle('chat:answer', (_e, id: string, text: string) => { const r = asks.get(String(id)); asks.delete(String(id)); r?.(String(text).slice(0, 2000)) })
   const exe = () => { const p = readSettings().claudePath; return findClaude(typeof p === 'string' ? p : undefined) }
 
-  // Gesprächsverlauf der lokalen Modelle (Claude Code führt seinen selbst); „Neu" im Chat beginnt einen frischen
-  let localHistory: Message[] = [], localKey = ''
-  // Ergebnisse des Einlernens je Server und Modell (gelten nur auf diesem Rechner)
-  const tuneFile = join(app.getPath('userData'), 'local-tuning.json')
-  const tunings = (): Record<string, Tuning> => { try { return JSON.parse(readFileSync(tuneFile, 'utf8')) } catch { return {} } }
-  const saveTuning = (key: string, t: Tuning | null) => { const all = tunings(); if (t) all[key] = t; else delete all[key]; writeFileSync(tuneFile + '.tmp', JSON.stringify(all, null, 1)); renameSync(tuneFile + '.tmp', tuneFile) }
-  ipcMain.handle('chat:status', async () => {
-    const e = exe()
-    const [claude, local] = await Promise.all([e ? authStatus(e).then(a => ({ found: true, path: e, ...a })) : Promise.resolve({ found: false }), probeLocal(localUrl())])
-    return { ...claude, local: local.map(l => ({ id: l.server.id, name: l.server.name, base: l.server.base, models: l.models })) }
-  })
+  ipcMain.handle('chat:status', async () => { const e = exe(); return e ? { found: true, path: e, ...await authStatus(e) } : { found: false } })
   ipcMain.handle('chat:send', async (_e, text: string, resume?: string, model?: string) => {
     const win = getWin()
     if (!win) return false
     const emit = (ev: ChatEvent) => { if (!win.isDestroyed()) win.webContents.send('chat:event', ev) }
     const halted = () => emit({ type: 'done', ok: false, text: 'Angehalten.' })
-    const pick = parseChoice(model)
-    if (pick) return chat.start(async () => {
-      // lokales Modell: eigener Werkzeug-Kreislauf über die Live-Brücke, ohne Internet
-      const server = await findServer(pick.server, localUrl())
-      if (!server) return null
-      const key = server.id + ':' + pick.model
-      if (!resume || key !== localKey) { localHistory = []; localKey = key }
-      const runner = await liveToolRunner(await liveServer())
-      const ctx = Number(readSettings().localContext)
-      const t = applyTuning(tunings()[key], LOCAL_PROMPT(), runner, String(text))
-      // Wissensbasis: passende Abschnitte und bei Entscheidungsfragen die Gliederung gleich mitgeben
-      const found = await knowledge.context(String(text), pick).catch(() => '')
-      const prompt = [found, isDecision(String(text)) ? DECISION_FORMAT : '', (found || isDecision(String(text)) ? 'Frage bzw. Auftrag des Nutzers:\n' : '') + String(text)].filter(Boolean).join('\n\n')
-      const close = () => { void runner.close().catch(() => undefined) }
-      return { drop: close, launch: () => {
-        const r = runLocalChat({ server, model: pick.model, prompt, system: t.system, runner: t.runner, history: localHistory, ...(t.think !== undefined ? { think: t.think } : {}), ...(t.temperature !== undefined ? { temperature: t.temperature } : {}), ...(t.only ? { only: t.only } : {}), ...(ctx >= 4096 ? { context: ctx } : {}) }, emit)
-        void r.done.finally(close)
-        return r
-      } }
-    }, halted)
     const e = exe()
     if (!e) return false
     return chat.start(async () => {
@@ -135,7 +101,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
       const mcpConfig = join(dir, 'mcp.json'), systemFile = join(dir, 'system.txt')
       // darin steht der Einmal-Schlüssel der Live-Brücke: nur für dieses Benutzerkonto lesbar (Windows: über den Profilordner)
       writeFileSync(mcpConfig, mcpConfigFor(host), { mode: 0o600 }); writeFileSync(systemFile, ASSISTANT_PROMPT)
-      return { launch: () => runChat({ exe: e, prompt: String(text), mcpConfig, systemFile, cwd: dir, ...(resume ? { resume: String(resume) } : {}), ...(model ? { model: String(model) } : {}) }, emit) }
+      return { launch: () => runChat({ exe: e, prompt: String(text), mcpConfig, systemFile, cwd: dir, ...(resume ? { resume: String(resume) } : {}), ...(MODELS.has(String(model)) ? { model: String(model) } : {}) }, emit) }
     }, halted)
   })
   ipcMain.handle('chat:stop', () => {
@@ -144,45 +110,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     void haltWork(() => chat.busy || (!!entwurf && !entwurf.ctl.signal.aborted))
   })
 
-  // Lokale KI einrichten: Rechner prüfen, Empfehlung, Ollama + Modell mit einem Klick
-  let setup: AbortController | null = null
-  ipcMain.handle('local:info', async () => {
-    const [hw, ollama] = await Promise.all([detectHardware(), ollamaState(localUrl())])
-    return { hw, line: hardwareLine(hw), recs: recommend(hw), ollama }
-  })
-  ipcMain.handle('local:setup', async (_e, model: string) => {
-    const win = getWin()
-    if (!/^[a-z0-9][a-z0-9._:-]{0,80}$/i.test(String(model))) return { ok: false, error: 'Ungültiger Modellname.' }
-    setup?.abort(); const ctl = setup = new AbortController()
-    const emit = (p: unknown) => { if (win && !win.isDestroyed()) win.webContents.send('local:progress', p) }
-    try { const r = await setupLocalAi(String(model), emit, ctl.signal, localUrl(), () => assertOnline('Für die Einrichtung müssten Ollama oder das Modell geladen werden')); return { ok: true, tokensPerSec: r.tokensPerSec } }
-    catch (e) {
-      const msg = ctl.signal.aborted ? 'Abgebrochen – ein angefangener Download wird beim nächsten Mal fortgesetzt.' : (e as Error).message
-      emit({ step: 'error', text: msg }); return { ok: false, error: msg }
-    } finally { if (setup === ctl) setup = null }
-  })
-  ipcMain.handle('local:cancel', () => { setup?.abort(); setup = null })
-
-  // Einlernen: läuft im Hintergrund weiter, auch wenn das Fenster dazu geschlossen wird
-  let tuning: { ctl: AbortController; last: TuneProgress | null; key: string } | null = null
-  ipcMain.handle('local:tune', async (_e, choice: string) => {
-    const pick = parseChoice(choice), server = pick && await findServer(pick.server, localUrl())
-    if (!pick || !server) return { ok: false, error: 'Kein lokales Modell gewählt.' }
-    if (tuning && !tuning.ctl.signal.aborted) return { ok: false, error: 'Es wird schon ein Modell eingelernt.' }
-    const key = server.id + ':' + pick.model, ctl = new AbortController(), job = tuning = { ctl, last: null as TuneProgress | null, key }
-    const emit = (p: TuneProgress) => { job.last = p; const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send('local:tuneProgress', { key, ...p }) }
-    const hw = await detectHardware().then(hardwareLine).catch(() => undefined)
-    const warmup = server.kind === 'ollama' ? async () => { await localFetch(fetch, server.base + '/api/generate', { method: 'POST', body: JSON.stringify({ model: pick.model, prompt: '', keep_alive: '30m' }), signal: ctl.signal }).then(r => r.text()).catch(() => '') } : undefined
-    void tune({ server, model: pick.model, system: LOCAL_PROMPT(), signal: ctl.signal, ...(hw ? { hardware: hw } : {}), ...(warmup ? { warmup } : {}) }, emit)
-      .then(t => { if (t) saveTuning(key, t) })
-      .catch((e: Error) => { console.error('Einlernen:', e); if (job.last) emit({ ...job.last, state: 'fehler', message: `Das Ergebnis des Einlernens ließ sich nicht speichern: ${e.message || 'unbekannter Fehler'}` }) })
-      .finally(() => { if (tuning === job) ctl.abort() })
-    return { ok: true }
-  })
-  ipcMain.handle('local:tuneStop', () => { tuning?.ctl.abort() })
-  ipcMain.handle('local:tuneState', () => ({ running: tuning && !tuning.ctl.signal.aborted ? { key: tuning.key, ...tuning.last } : null, last: tuning?.last ? { key: tuning.key, ...tuning.last } : null, saved: tunings() }))
-  ipcMain.handle('local:tuneForget', (_e, key: string) => { saveTuning(String(key), null) })
-  // Autonomer Entwurf: Phasen über die Live-Werkzeuge, Rückfragen im Entwurfsfenster, Sprachmodell nach Wahl
+  // Autonomer Entwurf: Phasen über die Live-Werkzeuge, Rückfragen im Entwurfsfenster, mit Claude Code oder ohne Sprachmodell
   let entwurf: { ctl: AbortController; last: EntwurfProgress | null; ask: EntwurfAskState | null; notes: string[] } | null = null
   /**
    * letzter abgeschlossener Entwurf – Grundlage für Nachträge nach dem Ende – und das Projekt, das danach offen war
@@ -241,9 +169,8 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     if (!resume) entwurfDone = null
     const ctl = new AbortController(), job = entwurf = { ctl, last: null as EntwurfProgress | null, ask: null as EntwurfAskState | null, notes: [] as string[] }
     const send = (ch: string, v: unknown) => { const w = getWin(); if (w && !w.isDestroyed()) w.webContents.send(ch, v) }
-    const pick = parseChoice(choice)
-    let inner: Awaited<ReturnType<typeof liveToolRunner>>, server: Awaited<ReturnType<typeof findServer>> | null
-    try { server = pick && await findServer(pick.server, localUrl()); const s = await liveServer(); inner = await liveToolRunner({ url: s.url, token: s.design }) }
+    let inner: Awaited<ReturnType<typeof liveToolRunner>>
+    try { const s = await liveServer(); inner = await liveToolRunner({ url: s.url, token: s.design }) }
     // sonst gälte dieser nie gestartete Entwurf für immer als laufend
     catch (e) { ctl.abort(); return { ok: false, error: 'Die Werkzeuge für den Entwurf starten nicht: ' + (e as Error).message } }
     if (ctl.signal.aborted) { void inner.close().catch(() => undefined); return { ok: false, error: 'Abgebrochen.' } }
@@ -257,12 +184,9 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     } }
     ctl.signal.addEventListener('abort', () => { void haltWork(() => chat.busy || (!!entwurf && entwurf !== job && !entwurf.ctl.signal.aborted), pending > 0) }, { once: true })
     const claude = choice === 'claude' && !!exe()
-    const understand = server ? (t: string) => localUnderstand({ server, model: pick!.model, text: t, signal: ctl.signal })
-      : claude ? async (t: string) => parseJsonLoose(await claudeText(claudeUnderstandPrompt(t), ctl.signal)) : undefined
-    const assess = server ? (q: string) => localAssess({ server, model: pick!.model, prompt: q, signal: ctl.signal })
-      : claude ? (q: string) => claudeText(q, ctl.signal) : undefined
-    const json = server ? (q: string, schema: object) => localJson({ server, model: pick!.model, prompt: q, schema, signal: ctl.signal })
-      : claude ? async (q: string, schema: object) => parseJsonLoose(await claudeText(claudeJsonPrompt(q, schema), ctl.signal)) : undefined
+    const understand = claude ? async (t: string) => parseJsonLoose(await claudeText(claudeUnderstandPrompt(t), ctl.signal)) : undefined
+    const assess = claude ? (q: string) => claudeText(q, ctl.signal) : undefined
+    const json = claude ? async (q: string, schema: object) => parseJsonLoose(await claudeText(claudeJsonPrompt(q, schema), ctl.signal)) : undefined
     const ask = (question: string, options: string[], choose?: ChooseSpec, more?: AskMore) => new Promise<string>(resolve => {
       const id = 'e' + ++entwurfSeq
       job.ask = { id, question, options, ...(choose ? { choose } : {}), ...more }
@@ -312,7 +236,7 @@ export function setupAssistant(getWin: () => BrowserWindow | null, readSettings:
     return { running, last: entwurf.last, ask: entwurf.ask, revisable }
   })
   app.on('will-quit', () => {
-    chat.stop(); tuning?.ctl.abort(); entwurf?.ctl.abort(); void live?.close().catch(() => undefined)
+    chat.stop(); entwurf?.ctl.abort(); void live?.close().catch(() => undefined)
     try { rmSync(join(dir, 'mcp.json'), { force: true }) } catch { /* nur Aufräumen */ }
   })
 }

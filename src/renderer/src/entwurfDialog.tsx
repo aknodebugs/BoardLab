@@ -133,7 +133,7 @@ export function EntwurfDialog({ choice, wish, onClose: close }: { choice: string
   const running = prog?.state === 'läuft'
   // Die offene Frage steht in ihrer Karte, nicht noch einmal als letzte Zeile des Verlaufs
   const last = prog?.log.at(-1), shownLog = !prog ? [] : ask && last?.kind === 'frage' && last.text === ask.question ? prog.log.slice(0, -1) : prog.log
-  const who = choice === 'claude' ? 'Claude' : choice.startsWith('local:') ? choice.split(':').slice(2).join(':') : ''
+  const who = choice === 'claude' ? 'Claude' : ''
   /** Zweiter Klick, solange der erste noch unterwegs ist: „Es läuft schon ein Entwurf" wäre irreführend, ein Nachtrag stünde doppelt */
   const start = (t = text) => once.run(() => launch(t))
   const launch = async (t: string) => {

@@ -1,6 +1,8 @@
 # BoardLab – Ausbaukonzept (überarbeitet)
 
 > **Interne Planungsnotiz aus der Entwicklung (Dezember 2026), teils überholt.** Der aktuelle Stand steht in der [README](../../README.md#stand).
+>
+> **Überholt seit Januar 2027: alles zu Modellen auf dem eigenen Rechner** (H1, Bewertungssatz, Einlernen, Anlernen). Sie fanden in der Messung zu wenig Fehler und sind ausgebaut. BoardLab arbeitet mit einer starken KI über MCP.
 
 ## 1. Leitbild
 

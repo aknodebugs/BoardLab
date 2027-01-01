@@ -764,46 +764,16 @@ table.nets tr.palrow td, table.nets tr.more td { background: var(--field); color
 .asetup .alinks button.link:hover { color: var(--text); }
 /* Gesperrt heißt grau, nicht blass orange */
 .assist button.primary:disabled { background: var(--panel2); border-color: var(--line); color: var(--dim); box-shadow: none; opacity: 1; }
-/* Umschalter Claude / Lokal neben der Modellauswahl */
-.amode { display: inline-flex; flex: none; background: var(--field); border: 1px solid var(--line); border-radius: 8px; padding: 2px; gap: 2px; }
-.amode button { border: 0; background: transparent; padding: 2px 9px; font-size: 11.5px; color: var(--dim); border-radius: 6px; }
-.amode button:hover:not(:disabled) { background: var(--hover); color: var(--text); }
-.amode button.on { background: var(--panel2); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-strong); }
-/* Dialog „Lokale KI einrichten" */
-.localsetup { width: 760px; }
 .lsload { display: flex; align-items: center; gap: 8px; color: var(--dim); padding: 18px 0; }
 .lsload .spin { width: 14px; height: 14px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: lsspin .8s linear infinite; }
 @keyframes lsspin { to { transform: rotate(360deg); } }
-.lshw { display: grid; grid-template-columns: 1fr 1fr; gap: 6px 18px; background: var(--hover-s); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; }
-.lshw div { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.lshw b { font-size: 11px; color: var(--dim); font-weight: 500; }
-.lshw span { overflow: hidden; text-overflow: ellipsis; }
 .lsrecs { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
-.lsrec { text-align: left; display: flex; flex-direction: column; gap: 5px; padding: 10px 12px; border-radius: 10px; background: var(--panel2); }
-.lsrec.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
-.lsrec:disabled { opacity: .45; }
 .lstop { display: flex; align-items: center; gap: 6px; }
-.lsbadge { font-size: 11px; color: var(--accent-ink); background: var(--accent); border-radius: 6px; padding: 0 6px; }
-.lsbadge.have { color: var(--ok); background: var(--ok-bg); border: 1px solid var(--ok-line); }
 .lswhy { color: var(--dim); font-size: 12px; }
-.lsmeta { display: flex; flex-wrap: wrap; gap: 4px 10px; align-items: center; font-size: 11.5px; color: var(--dim); }
-.lsnote { font-size: 11.5px; color: var(--warn); }
-.lsmeta .chip { margin-left: 0; }
 .chip.bad { color: var(--error); border-color: var(--error-line); background: var(--error-bg); }
-.lsprog { margin-top: 14px; display: flex; flex-direction: column; gap: 8px; }
-.lssteps { display: flex; gap: 6px; flex-wrap: wrap; }
-.lssteps span { font-size: 11.5px; padding: 2px 9px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); }
-.lssteps span.run { color: var(--text); border-color: var(--accent); }
-.lssteps span.ok { color: var(--ok); border-color: var(--ok-line); }
-.lssteps span.bad { color: var(--error); border-color: var(--error-line); }
-.lstext { display: flex; justify-content: space-between; gap: 10px; }
-.lstext small { color: var(--dim); font-variant-numeric: tabular-nums; }
-.lsbar { height: 6px; border-radius: 3px; background: var(--hover2); overflow: hidden; }
-.lsbar i { display: block; height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-hi)); transition: width .25s; }
 .atips { margin: 6px 0 4px; padding-left: 16px; }
 .atips li { margin: 3px 0; }
 .atips code { color: var(--text); font-size: 11px; }
-.atag { font-size: 11px; color: var(--ok); border: 1px solid var(--ok-line); background: var(--ok-bg); border-radius: 6px; padding: 0 6px; margin-left: 6px; }
 .anote button.wide { margin: 9px 0 0; }
 .aideas { display: flex; flex-direction: column; gap: 6px; }
 .aideas button { text-align: left; white-space: normal; font-size: 12px; line-height: 1.35; padding: 7px 10px; border-radius: 10px; background: transparent; }
@@ -827,8 +797,6 @@ table.nets tr.palrow td, table.nets tr.more td { background: var(--field); color
 .arow button { flex: none; padding: 6px 12px; }
 .awho { display: flex; align-items: center; gap: 6px; }
 .awho select { font-size: 11.5px; padding: 3px 4px; flex: 1 1 0; min-width: 0; max-width: 220px; color: var(--dim); }
-.awho .atag { flex: none; margin-left: 0; }
-.assist:not(.wide) .awho .atag { display: none; }
 .wish { display: flex; gap: 8px; align-items: stretch; margin-top: 16px; }
 .wish textarea { flex: 1; font-size: 13px; }
 /* Eingabefelder wachsen mit dem Text (und dem Platzhalter) statt zu scrollen; erst sehr lange Texte scrollen */
@@ -897,25 +865,10 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 .uerr { color: var(--error); line-height: 1.45; overflow-wrap: anywhere; }
 .uok { color: var(--ok); }
 
-/* Einlernen lokaler Modelle */
+/* Leiste für einen laufenden Entwurf */
 .atune { position: relative; display: block; width: 100%; text-align: left; font-size: 11.5px; color: var(--dim); background: var(--hover-s); border: 1px solid var(--line); border-radius: 8px; padding: 4px 8px 6px; margin: 0 0 6px; overflow: hidden; }
 .atune span { position: relative; z-index: 1; }
 .atune i { position: absolute; left: 0; bottom: 0; height: 2px; background: linear-gradient(90deg, var(--accent), var(--accent-hi)); transition: width .3s; }
-.tunedlg { width: 720px; }
-.tunefacts { display: grid; grid-template-columns: 1fr; gap: 6px; background: var(--hover-s); border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; margin-top: 10px; }
-.tunefacts div { display: flex; flex-direction: column; gap: 1px; }
-.tunefacts b { font-size: 11px; color: var(--dim); font-weight: 500; }
-.tuneprog { margin-top: 12px; display: flex; flex-direction: column; gap: 8px; }
-.tunetab { width: 100%; border-collapse: collapse; font-size: 12px; }
-.tunetab th { text-align: left; font-weight: 500; color: var(--dim); font-size: 11px; padding: 3px 6px; border-bottom: 1px solid var(--line); }
-.tunetab td { padding: 4px 6px; border-bottom: 1px solid var(--hover-s); font-variant-numeric: tabular-nums; }
-.tunetab tr.best td { color: var(--text); }
-.tunetab .lsbadge { margin-left: 6px; }
-.tunetasks { display: flex; flex-wrap: wrap; gap: 5px; }
-.tunetasks span { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
-.tunetasks span.ok { color: var(--ok); border-color: var(--ok-line); }
-.tunetasks span.bad { color: var(--error); border-color: var(--error-line); }
-.tunedlg .dlgbtns .grow { flex: 1; }
 
 /* Rückfrage des Assistenten (ask_user) */
 .aask { display: flex; flex-direction: column; gap: 7px; border: 1px solid var(--accent); border-radius: 10px; padding: 9px 10px; margin: 6px 0; background: var(--accent-soft); }
@@ -949,25 +902,12 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 /* Wissen des Assistenten */
 .wissendlg { width: 760px; max-height: 86vh; overflow: auto; }
 .wissendlg h3 { font-size: 13px; margin: 16px 0 6px; color: var(--text); }
-.wfacts { display: grid; grid-template-columns: repeat(6, 1fr); gap: 6px; margin-top: 10px; }
+.wfacts { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin-top: 10px; }
 .wfacts div { background: var(--hover-s); border: 1px solid var(--line); border-radius: 10px; padding: 7px 9px; display: flex; flex-direction: column; gap: 2px; }
 .wfacts b { font-size: 17px; font-weight: 600; color: var(--accent-hi); }
 .wfacts span { font-size: 11px; color: var(--dim); line-height: 1.3; }
-.wfacts .warn b { color: var(--dim); }
-.wmodes { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
-.wmodes button { display: flex; flex-direction: column; align-items: flex-start; gap: 4px; text-align: left; padding: 10px 12px; height: auto; white-space: normal; }
-.wmodes b { font-size: 13px; }
-.wmodes span { font-size: 11px; color: var(--dim); line-height: 1.35; }
-.wmodes small { font-size: 11px; color: var(--accent-hi); }
 .wrow { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
 .wrow .grow, .wrow input.grow { flex: 1; }
-.wscore { display: flex; flex-wrap: wrap; gap: 14px; font-size: 11.5px; color: var(--dim); }
-.wscore b { color: var(--text); }
-.wrecent { display: flex; flex-direction: column; gap: 2px; max-height: 190px; overflow: auto; border: 1px solid var(--line); border-radius: 8px; padding: 4px; }
-.wrecent div { display: grid; grid-template-columns: 52px 1fr auto; gap: 6px; font-size: 11.5px; padding: 2px 4px; border-radius: 5px; }
-.wrecent i { font-style: normal; font-size: 11px; text-align: center; border-radius: 999px; }
-.wrecent .ok i { color: var(--ok); } .wrecent .bad i { color: var(--error); } .wrecent .learned i { color: var(--accent-ink); background: var(--accent-hi); }
-.wrecent small { color: var(--dim); }
 .wadd { display: flex; flex-direction: column; gap: 6px; }
 .wadd textarea { resize: vertical; }
 .wown { display: flex; flex-direction: column; gap: 3px; margin-top: 8px; }
@@ -987,19 +927,6 @@ aside > h3:first-child { border-top: none; padding-top: 4px; margin-top: 12px; }
 /* Kopf des Assistenten: Wissen als kleines Symbol, damit es in die schmale Leiste passt */
 .ahead .aicon { width: 26px; height: 24px; padding: 0; display: grid; place-items: center; flex: none; }
 .ahead .aicon svg { width: 15px; height: 15px; }
-/* Hinweis unter dem lokalen Modell: Einlernen als zwei ruhige Zeilen mit Stand */
-.alearn { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
-.alearn button { display: flex; align-items: center; gap: 8px; width: 100%; text-align: left; font-size: 11.5px; padding: 6px 9px; height: auto; background: var(--hover-s); border: 1px solid var(--line); border-radius: 8px; color: var(--text); }
-.alearn button:hover { border-color: var(--accent); }
-.alearn button span { flex: 1; color: var(--dim); }
-.alearn button b { font-weight: 500; }
-.alearn button i { font-style: normal; font-size: 11px; padding: 0 7px; border-radius: 999px; border: 1px solid var(--line); color: var(--dim); white-space: nowrap; }
-.alearn button i.ok { border-color: var(--ok-line); color: var(--ok); }
-.alearn button i.new { border-color: var(--warn-line); color: var(--warn); }
-.alearn button { display: grid; grid-template-columns: 1fr auto; grid-template-areas: "t p" "s s"; row-gap: 1px; align-items: center; }
-.alearn button b { grid-area: t; }
-.alearn button i { grid-area: p; }
-.alearn button span { grid-area: s; font-size: 11px; }
 /* Autonomer Entwurf */
 .entwurfdlg { width: 820px; max-height: 90vh; overflow: auto; }
 .eexamples { display: flex; flex-wrap: wrap; gap: 4px 12px; margin: 6px 0 4px; }

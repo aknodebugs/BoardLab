@@ -4,8 +4,6 @@ import { WISSEN_PACK } from './wissenPack.gen'
 import { parsePack, sha, type PackDoc } from './knowledge'
 
 export const packDocs = (): PackDoc[] => WISSEN_PACK.map(p => parsePack(p.text, p.file))
-/** Stand des ausgelieferten Grundwissens (ändert sich mit jedem geänderten Text) */
-export const packVersion = () => sha(WISSEN_PACK.map(p => p.text).join('\n'))
 
 const blockText = (b: HelpBlock): string => {
   if ('p' in b) return b.p

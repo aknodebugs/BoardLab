@@ -68,7 +68,7 @@ try {
     setOffline(file, false); useOfflineFile(file); const run = whileOnline(new AbortController().signal, s => new Promise((_, no) => s.addEventListener('abort', () => no(new Error('Verbindung weg')))), assertOnline, 20).then(() => null, e => e as Error); setOffline(file, true); ok(await run instanceof OfflineError, 'Schalter während eines Downloads: abgebrochen, mit Grund')
     const { stockText } = await import('../src/mcp/stock'); ok(/nicht geprüft/.test(stockText(undefined)), 'ohne Antwort steht „nicht geprüft" da'); writeFileSync(file, '{"offline":true}')
   }
-  useOfflineFile(file); ok(offlineNow(), 'gilt auch für Updates und Modelle der Anwendung')
+  useOfflineFile(file); ok(offlineNow(), 'gilt auch für Updates der Anwendung')
   rmSync(join(dir, 'ki', 'netz.json'), { force: true }); writeFileSync(file, '{ kaputt'); ok(isOffline(file), 'kaputte Datei: der letzte Stand gilt')
   const neu = join(dir, 'neu.json'); writeFileSync(neu, '{'); ok(isOffline(neu), 'kaputte Datei ohne bekannten Stand: ausgeschaltet')
   writeFileSync(file, '{"offline":true}'); await set({ offline: false }); ok(!offlineNow() && !('offline' in readSettings(file)), 'wieder eingeschaltet')
@@ -78,7 +78,7 @@ try {
   ok(/ausgeschaltet/.test(gapReason(line, a, false, true)) && /Verbindung/.test(gapReason(line, a, false)), 'die Stückliste nennt den Grund je Position')
 
   // Neue Netzzugriffe müssen durch den Schalter: Jede Datei mit einem Aufruf nach außen ist hier bekannt
-  const known = ['src/net/ext.ts', 'src/net/safeFetch.ts', 'src/main/update.ts', 'src/update/core.ts', 'src/assistant/ollamaSetup.ts', 'src/assistant/local.ts', 'src/assistant/knowledge.ts']
+  const known = ['src/net/ext.ts', 'src/net/safeFetch.ts', 'src/main/update.ts', 'src/update/core.ts']
   const walk = (d: string): string[] => readdirSync(d).flatMap(n => { const p = `${d}/${n}`; return statSync(p).isDirectory() ? walk(p) : /\.tsx?$/.test(n) && !/\.gen\.ts$/.test(n) ? [p] : [] })
   const out = ['src/net', 'src/main', 'src/mcp', 'src/update', 'src/assistant', 'src/core', 'src/easyeda'].flatMap(walk).filter(p => /(?<![\w.])(?:fetch|f)\(\s*[`'"a-zA-Z]|https?\.(?:get|request)\(|: http\)\.get\(/.test(readFileSync(p, 'utf8').replace(/^\s*(?:\/\/|\*).*$/gm, '')) && /\bfetch\b|node:https?/.test(readFileSync(p, 'utf8')))
   // Oberfläche und Vorschaltskript holen nur eigene Dateien und das, was der Hauptprozess durch den Schalter lässt

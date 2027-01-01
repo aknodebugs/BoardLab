@@ -6,7 +6,6 @@ import type { Board, Footprint } from '../src/core/model'
 import { errText, Hush, landOn, Latest, Once, sameDoc } from '../src/renderer/src/asyncGuard'
 import { webLink } from '../src/renderer/src/links'
 import { PdfCache } from '../src/renderer/src/pdfCache'
-import { learnedOf, localKey, localName, setupChoice, stepBefore, stepState, type SetupStep } from '../src/renderer/src/localModels'
 import { swapMate } from '../src/renderer/src/mateSwap'
 import { readRadius } from '../src/renderer/src/radiusInput'
 import { landed, savePlan } from '../src/renderer/src/ownPartsRules'
@@ -64,7 +63,7 @@ const main = async () => {
   console.log('Fremde Adressen')
   ok(webLink('https://www.lcsc.com/a.pdf') === 'https://www.lcsc.com/a.pdf' && webLink('//x.example/a b') === 'https://x.example/a%20b', 'Webadresse, auch ohne Protokoll')
   ok(['javascript:alert(1)', ' JaVaScript:alert(1)', 'data:text/html,x', 'file:///c:/x', 'ms-settings:', 'https://www.lcsc.com@boese.example/', '', 'www.x.de', null, 7].every(u => webLink(u) === undefined), 'alles andere wird kein Verweis')
-  const dir = join(import.meta.dirname, '../src/renderer/src'), mine = ['assistantPanel', 'onlinePanel', 'pdfPreview', 'wissenDialog', 'localSetup', 'datasheetPanel', 'libraryPanel', 'ownParts', 'matePanel']
+  const dir = join(import.meta.dirname, '../src/renderer/src'), mine = ['assistantPanel', 'onlinePanel', 'pdfPreview', 'wissenDialog', 'datasheetPanel', 'libraryPanel', 'ownParts', 'matePanel']
   const open = mine.flatMap(f => [...readFileSync(join(dir, f + '.tsx'), 'utf8').matchAll(/href=\{([^}]+)\}/g)].map(m => m[1])).filter(h => !/^webLink\(|^link$/.test(h))
   ok(!open.length, `jeder Verweis aus Daten geht durch die Prüfung${open.length ? ': ' + open.join(' ') : ''}`)
   const raw = readdirSync(dir).filter(f => /\.tsx?$/.test(f) && f !== 'pdfLib.ts' && /from 'pdfjs-dist'/.test(readFileSync(join(dir, f), 'utf8')))
@@ -77,21 +76,6 @@ const main = async () => {
   c.put(pdf('rev-c', 40))
   ok(c.size === 2 && c.has('rev-a') && !c.has('rev-b'), 'am Limit fällt das am längsten ungenutzte weg')
   c.put(pdf('riese', 500)); ok(c.size === 1 && c.has('riese'), 'ein einzelnes großes bleibt nutzbar')
-
-  console.log('Lokale Modelle: Server und Name')
-  const s = (model: string, at: string) => ({ model, at }) as never
-  ok(localKey('local:ollama:qwen3:4b') === 'ollama:qwen3:4b' && localName('local:ollama:qwen3:4b') === 'qwen3:4b' && localKey('sonnet') === '' && localName('') === '', 'Kennung aus der Auswahl')
-  const view = { 'ollama:qwen3:4b': s('qwen3:4b', '2'), 'custom:qwen3:4b': s('qwen3:4b', '1'), 'qwen3:4b': s('qwen3:4b', '2'), 'alt:7b': s('alt:7b', '0') }
-  ok(learnedOf(view, 'local:custom:qwen3:4b')?.at === '1', 'Lernstand dieses Servers, nicht der jüngste')
-  ok(learnedOf(view, 'local:lmstudio:qwen3:4b') === undefined, 'Stand eines anderen Servers gilt hier nicht')
-  ok(learnedOf(view, 'local:ollama:alt:7b')?.at === '0' && learnedOf(undefined, 'local:ollama:x') === undefined, 'Stand aus älterer Fassung (nur Modellname) gilt weiter')
-  const srv = (id: string, ...models: string[]) => ({ id, name: id, base: '', models: models.map(name => ({ server: id, name, label: name })) })
-  ok(setupChoice('qwen3:8b', [srv('ollama'), srv('custom', 'qwen3:8b')]) === 'local:custom:qwen3:8b', 'Ollama unter eigener Adresse wird als solche gewählt')
-  ok(setupChoice('qwen3', [srv('custom', 'x'), srv('ollama', 'qwen3:latest')]) === 'local:ollama:qwen3:latest' && setupChoice('m', undefined) === 'local:ollama:m', 'üblicher Port und „:latest"')
-  const steps: SetupStep[] = ['download', 'install', 'start', 'pull', 'test']; let at: SetupStep = 'check'
-  for (const e of ['download', 'verify', 'install', 'start', 'pull', 'error'] as SetupStep[]) at = stepBefore(at, e)
-  ok(steps.map(x => stepState(steps, x, at, 'error', true)).join() === 'ok,ok,ok,bad,', 'der fehlgeschlagene Schritt ist markiert, die davor sind erledigt')
-  ok(steps.map(x => stepState(steps, x, at, 'done', false)).join() === 'ok,ok,ok,ok,ok' && stepState(steps, 'install', stepBefore('download', 'verify'), 'verify', false) === 'run', 'fertig und laufend')
 
   console.log('Gegenplatine tauschen')
   const here = withParts('Haupt', conn('J1', 4)), m: MateRef = { path: 'alt.kicad_pcb', name: 'Alt', ref: 'J1', otherRef: 'J5', mode: 'custom', map: { 1: '4', 2: '3' } }

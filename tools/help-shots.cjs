@@ -333,26 +333,9 @@ const SHOTS = {
   'update-done': `
     await until(() => document.querySelector('.dlg.upd')); await sleep(600);
     return { 1: box([...all('.dlg.upd > h2'), all('.dlg.upd > .hint')[0]]), 2: q('.ulog.notes') }`,
-  'assistant-local': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200);
-    setVal(document.querySelector('.assist .awho select'), [...document.querySelectorAll('.assist .awho select option')].find(o => /einrichten/i.test(o.textContent)).value); await until(() => document.querySelector('.lsrecs')); await sleep(400);
-    return { 1: q('.lshw'), 2: q('.lsrecs'), 3: box([btn('Schließen', '.dlg')?.parentElement.querySelector('.primary')]), 4: q('.assist .amode') }`,
-  'assistant-local-chat': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist button[title^="Groß über"]').click(); await sleep(600);
-    const ta = document.querySelector('.assist .ainput textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Gib dem Netz GND die Farbe #3b82f6 und sag mir dann in einem Satz, wie viele Pads GND hat.'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
-    await click('Senden', '.assist', 1500);
-    return { 1: q('.assist .amode'), 2: q('.assist .tcall'), 3: q('.assist .awho select') }`,
-  'assistant-wissen-chat': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist button[title^="Groß über"]').click(); await sleep(600);
-    const ta = document.querySelector('.assist .ainput textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'Soll ich für 12 V auf 3,3 V bei 300 mA einen LDO oder einen Schaltregler nehmen?'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);
-    await click('Senden', '.assist', 1500);
-    return {}`,
-  'assistant-tune': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist .atune').click(); await until(() => document.querySelector('.tunetasks')); await sleep(400);
-    return { 1: box([document.querySelector('.tuneprog .lstext'), document.querySelector('.tuneprog .lsbar')]), 2: q('.tunetab'), 3: q('.tunetasks'), 4: q('.tunedlg .dlgbtns'), 5: q('.assist .atune') }`,
   'assistant-wissen': `
-    await loadDemo(); await tab('Ansicht'); await sleep(3000); await click('Lokal', '.assist', 1200); document.querySelector('.assist .atune').click(); await until(() => document.querySelector('.wrecent')); await sleep(400);
-    return { 1: q('.wfacts'), 2: box([document.querySelector('.tuneprog .lstext'), document.querySelector('.tuneprog .lsbar')]), 3: q('.wscore'), 4: q('.wrecent') }`,
+    await loadDemo(); await tab('Ansicht'); await sleep(3000); document.querySelector('.assist button[aria-label="Wissen"]').click(); await until(() => document.querySelector('.wfacts')); await sleep(400);
+    return { 1: q('.wfacts'), 2: q('.wissendlg .wadd'), 3: box([all('.wissendlg .wrow').at(-1)]) }`,
   'assistant-entwurf-start': `
     document.querySelector('.assist button[aria-label="Entwerfen"]').click(); await until(() => document.querySelector('.entwurfdlg textarea')); await sleep(300);
     const ta = document.querySelector('.entwurfdlg textarea'); Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(ta, 'ESP32-Steuerung mit CAN-Bus und zwei Relais-Ausgängen, Versorgung 24 V von der Hutschiene, eine Status-LED'); ta.dispatchEvent(new Event('input', { bubbles: true })); await sleep(300);

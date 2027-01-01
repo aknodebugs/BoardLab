@@ -1,10 +1,10 @@
 // Autonomer Entwurf (Stufe 4): vom Satz „Was soll die Platine können?" bis zu den Fertigungsdaten.
 // Die Phasen laufen über dieselben Werkzeuge wie der Chat (live: jede Änderung erscheint in der App und ist
 // rückgängig zu machen). Das Sprachmodell versteht nur den Auftrag und schreibt am Ende die Einschätzung –
-// Schaltung, Platzierung, Routing und Bewertung sind geprüfter Code, damit auch kleine lokale Modelle ans Ziel kommen.
+// Schaltung, Platzierung, Routing und Bewertung sind geprüfter Code.
 // Gefragt wird nur, was wirklich beim Nutzer liegt: fehlende Pflichtangaben, Widersprüche, die Freigabe des Plans
 // und Mehrkosten (4 Lagen).
-import type { ToolRunner } from './local'
+import type { ToolRunner } from './toolRunner'
 import { LAYOUT_READY } from '../core/quality/limits'
 import { applyAnswerEx, blockQuestion, checkRequirements, coerceRequirements, coverage, coverageGaps, defaultRequirements, keepsUnbuildable, mergeMissing, missingLabel, normalizeRequirements, statesMcu, withdrawsMissing, openQuestions, parseRequirements, validateRequirements, withoutMissing, type Coverage, type Feature, type Requirements } from '../core/design/requirements'
 import { applySuggestions, costOf, fmtCost, mergeModel, parseChoice, suggest, suggestPrompt, suggestSchema, type Suggestion } from '../core/design/suggest'

@@ -1,6 +1,6 @@
 // Anforderungen an einen Entwurf: was die Platine können soll, in einer festen Form, mit der die Architektur (plan.ts)
 // deterministisch arbeiten kann. Quelle ist entweder die strukturierte Ausgabe eines Sprachmodells (REQUIREMENTS_SCHEMA,
-// danach coerceRequirements) oder der Stichwort-Parser hier als Rückfall – kleine lokale Modelle liefern nicht immer
+// danach coerceRequirements) oder der Stichwort-Parser hier als Rückfall – ein Sprachmodell liefert nicht immer
 // sauberes JSON. Was nicht sicher erkannt ist, fragt der Ablauf über openQuestions nach, statt still zu raten.
 
 import { hideRated, isRated, kiloVolts, thousands } from './division'
@@ -1695,7 +1695,7 @@ export function checkRequirements(req: Requirements): RequirementIssue[] {
 
 // ---------- Sprachmodell ----------
 
-/** JSON-Schema für Ollama `format` (strukturierte Ausgabe). Bewusst flach und ohne $ref – kleine Modelle halten sich so besser daran. */
+/** JSON-Schema der Anforderungen für ein Sprachmodell. Bewusst flach und ohne $ref. */
 export const REQUIREMENTS_SCHEMA: object = {
   type: 'object',
   properties: {

@@ -15,4 +15,4 @@ if (viewApi) { viewApi.onList(take); viewApi.list().then(take, () => undefined) 
 export const entryChanged = (client: keyof SeenBy) => { before.set(client, now[client]?.ids ?? []) }
 /** Läuft bisher nur, was vor der Änderung da war? */
 export const needsRestart = (client: keyof SeenBy, s?: Seen): boolean => before.has(client) && !s?.ids?.some(i => !before.get(client)!.includes(i))
-export const useSeen = (): SeenBy => useSyncExternalStore(f => { wait.add(f); return () => wait.delete(f) }, () => now)
+export const useSeen = (): SeenBy => useSyncExternalStore(f => { wait.add(f); return () => wait.delete(f) }, () => now, () => now)

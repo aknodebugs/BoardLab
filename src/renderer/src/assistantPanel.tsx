@@ -1,20 +1,18 @@
-// Chatfenster „Assistent": schreibt mit einem lokalen Modell oder mit Claude über das Programm Claude Code, falls das auf diesem Rechner mit
-// dem Abo des Nutzers angemeldet ist – kein API-Schlüssel, keine Abrechnung je Aufruf. Wer ein anderes KI-Programm benutzt, verbindet es
-// (claudeDialog.tsx) und schreibt dort; hier steht dann, dass es verbunden ist. Gearbeitet wird über die BoardLab-Werkzeuge
+// Feld „Assistent": Hier verbindet der Nutzer seine KI (ChatGPT, Claude, Gemini, Copilot und andere über MCP, claudeDialog.tsx), sieht, welche
+// verbunden ist und was sie gerade tut. Geschrieben wird in deren Programm. Ist auf diesem Rechner das Programm Claude Code schon mit dem Abo
+// des Nutzers angemeldet, geht der Chat auch hier – kein API-Schlüssel, keine Abrechnung je Aufruf. Gearbeitet wird über die BoardLab-Werkzeuge
 // direkt am offenen Projekt; jede Änderung erscheint sofort und ist ein Rückgängig-Schritt.
 import { assistDot, useSeen } from './aiSeen'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
-import { chatApi, type ChatEvent, type ChatStatus, type EntwurfProgress, type LearnProgress, type LocalModelInfo, type TuneProgress, type Tuning, type WissenState } from './platform'
+import { chatApi, type ChatEvent, type ChatStatus, type EntwurfProgress } from './platform'
 import { later } from './later'
 import { looksLikeChange } from '../../core/design/revise'
-import { TuneDialog, dauer } from './tuneDialog'
 import { errText, Hush, Latest, useOnce } from './asyncGuard'
 import { recall, remember } from './store'
+import { stepText } from './claudeViewRules'
 
 const WissenDialog = later('Die Wissensbasis', () => import('./wissenDialog').then(m => m.WissenDialog))
 const EntwurfDialog = later('Der Entwurf', () => import('./entwurfDialog').then(m => m.EntwurfDialog))
-const LocalSetupDialog = later('Die Einrichtung', () => import('./localSetup').then(m => m.LocalSetupDialog))
-import { learnedOf, localKey, localName, setupChoice } from './localModels'
 
 type Part = { k: 'text'; text: string } | { k: 'tool'; id: string; name: string; input: unknown; ok?: boolean; result?: string } | { k: 'ask'; id: string; question: string; options: string[]; answer?: string }
 
@@ -45,7 +43,7 @@ function CorrectBox({ question, answer, onDone }: { question: string; answer: st
     try {
       const r = await chatApi!.wissenCorrect(question, answer, t.trim())
       if (!r.ok) { setErr(r.error ?? 'Ging nicht.'); return }
-      onDone(true, 'Gemerkt – gilt ab jetzt bei ähnlichen Fragen, für jede KI, die hier antwortet.'); setOpen(false); setT('')
+      onDone(true, 'Gemerkt – gilt ab jetzt bei ähnlichen Fragen, wenn Claude hier antwortet.'); setOpen(false); setT('')
     } catch (e) { setErr(errText(e)) }
   })
   return <div className="aask">
@@ -74,6 +72,8 @@ export const TOOL_LABEL: Record<string, string> = {
   accept_warning: 'Warnung freigeben', bringup_checklist: 'Inbetriebnahme', check_fab_package: 'Fertigungspaket prüfen', connector_check: 'Stecker prüfen', datasheet_import: 'Datenblatt einlesen', datasheets: 'Datenblätter', datasheet_list: 'Datenblätter ansehen', datasheet_search: 'Im Datenblatt suchen',
   design_status: 'Stand des Entwurfs', hot_loop: 'Schaltschleife rechnen', list_checks: 'Prüfungen ansehen', price_compare: 'Preise vergleichen', set_check: 'Prüfung eintragen', thermal_compare: 'Wärme vergleichen'
 }
+/** Was ein verbundenes Programm gerade tut, in Worten */
+export const doingOf = (m: { tool: string; step: string }) => m.step.startsWith('EasyEDA ') ? stepText(m.step) : (TOOL_LABEL[m.tool] ?? m.tool) + (m.step ? ' – ' + stepText(m.step) : '')
 /** Die wichtigsten Angaben eines Werkzeugaufrufs in einer Zeile. */
 export function toolDetail(input: unknown): string {
   if (!input || typeof input !== 'object') return ''
@@ -116,8 +116,8 @@ const IDEAS = [
   'Baue eine neue Platine: ESP32-S3 mit USB-C und 3,3-V-Regler.'
 ]
 const MODELS: [string, string][] = [['', 'Claude · Standard'], ['sonnet', 'Claude Sonnet · sparsam'], ['opus', 'Claude Opus · gründlich'], ['haiku', 'Claude Haiku · schnell']]
-const isLocal = (m: string) => m.startsWith('local:')
-const gb = (b?: number) => b ? ` · ${(b / 1e9).toFixed(1).replace('.', ',')} GB` : ''
+/** Gemerkte Auswahl; was es nicht (mehr) gibt, etwa ein lokales Modell aus einer Fassung bis 0.24, heißt Standard */
+export const knownModel = (m: string | null | undefined): string => MODELS.some(([v]) => v === m) ? m! : ''
 
 export interface AssistantHandle {
   ask: (text: string) => void
@@ -130,25 +130,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
   const [busy, setBusy] = useState(false)
   const [text, setText] = useState('')
   const [status, setStatus] = useState<ChatStatus | null>(null)
-  // Umschalter: Claude (über das Abo, braucht Internet) oder Lokal (Modell auf diesem Rechner, offline); je Art das zuletzt gewählte Modell
-  const [mode, setModeRaw] = useState<'claude' | 'local'>(() => recall('boardlab:chatMode') === 'local' || (recall('boardlab:chatModel') ?? '').startsWith('local:') ? 'local' : 'claude')
-  const [claudeModel, setClaudeModel] = useState(() => { const m = recall('boardlab:chatModel') ?? ''; return m.startsWith('local:') ? '' : m })
-  const [localModel, setLocalModel] = useState(() => recall('boardlab:localModel') ?? ((recall('boardlab:chatModel') ?? '').startsWith('local:') ? recall('boardlab:chatModel')! : ''))
-  const [setupOpen, setSetupOpen] = useState(false)
-  // Einlernen lokaler Modelle: läuft im Hauptprozess, hier nur Anzeige
-  const [tuneOpen, setTuneOpen] = useState('')
-  const [tuneRun, setTuneRun] = useState<TuneProgress | null>(null)
-  const [tuned, setTuned] = useState<Record<string, Tuning>>({})
-  useEffect(() => {
-    if (!chatApi) return
-    // ein Ereignis, das während der Abfrage kommt, ist neuer als deren Antwort
-    const st = new Latest()
-    const load = () => st.ask(chatApi!.tuneState(), (s, fresh) => { if (fresh) setTuneRun(s.running); setTuned(s.saved) }).catch(() => {})
-    void load()
-    const off = chatApi.onTuneProgress(p => { st.event(); setTuneRun(p.state === 'läuft' ? p : null); if (p.state !== 'läuft') void load() })
-    return () => { off(); st.close() }
-  }, [])
-  // Wissensbasis: Dialog, laufendes Anlernen, Lernstand je Modell
+  const [model, setModelRaw] = useState(() => knownModel(recall('boardlab:chatModel')))
   const [wissenOpen, setWissenOpen] = useState(false)
   const [entwurfOpen, setEntwurfOpen] = useState(false)
   /** Auftrag vom Startfeld für das Entwurfsfenster */
@@ -166,27 +148,12 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     const b = chatApi.onEntwurfAsk(() => setEntwurfOpen(true))
     return () => { a(); b(); st.close() }
   }, [])
-  const [learnRun, setLearnRun] = useState<LearnProgress | null>(null)
-  const [wissen, setWissen] = useState<WissenState | null>(null)
-  useEffect(() => {
-    if (!chatApi?.wissenState) return
-    const st = new Latest()
-    const load = () => st.ask(chatApi!.wissenState(), (s, fresh) => { setWissen(s); if (fresh) setLearnRun(s.running) }).catch(() => {})
-    void load()
-    const off = chatApi.onWissenProgress(p => { st.event(); setLearnRun(p.state === 'läuft' ? p : null); if (p.state !== 'läuft') void load() })
-    return () => { off(); st.close() }
-  }, [])
-  const model = mode === 'local' ? (localModel || 'local:') : claudeModel
   // Gespräch beenden: Bis das alte wirklich zu Ende ist, zählen seine Ereignisse nicht mehr – sein letztes brächte sonst die
   // alte Sitzung zurück, und die nächste Frage liefe im alten Gespräch weiter
   const hush = useRef(new Hush()).current
   const cut = () => { hush.cut(() => chatApi?.stop()); session.current = ''; setBusy(false) }
   const swap = () => { cut(); if (busy) setMsgs(m => [...m, { role: 'note', parts: [{ k: 'text', text: 'Modell gewechselt – die laufende Antwort ist angehalten.' }] }]) }
-  const setModel = (v: string) => {
-    if (v !== model) swap()
-    if (isLocal(v)) { setLocalModel(v); remember('boardlab:localModel', v) } else { setClaudeModel(v); remember('boardlab:chatModel', v) }
-  }
-  const setMode = (m: 'claude' | 'local') => { if (m !== mode) swap(); setModeRaw(m); remember('boardlab:chatMode', m) }
+  const setModel = (v: string) => { if (v !== model) swap(); setModelRaw(v); remember('boardlab:chatModel', v) }
   const session = useRef('')
   const list = useRef<HTMLDivElement>(null)
 
@@ -216,30 +183,21 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     })
   }), [check, hush])
 
-  const claudeReady = !!status?.found && !!status.loggedIn && !!status.subscription
+  /** Claude Code ist auf diesem Rechner schon mit dem Abo angemeldet: Dann geht der Chat auch hier */
+  const ready = !!status?.found && !!status.loggedIn && !!status.subscription
   // Claude Code meldet sich außerhalb an; nach der Rückkehr ins Fenster nachsehen, höchstens alle 20 s
   useEffect(() => {
-    if (mode !== 'claude' || claudeReady) return
+    if (ready) return
     let last = 0; const look = () => { if (Date.now() - last > 20_000) { last = Date.now(); void check() } }
     window.addEventListener('focus', look); return () => window.removeEventListener('focus', look)
-  }, [mode, claudeReady, check])
-  /** gerade über MCP verbundenes Programm */
-  const seen = useSeen(), mate = Object.values(seen).filter(s => s.on).sort((x, y) => y.at - x.at)[0]
-  const locals: (LocalModelInfo & { srv: string })[] = (status?.local ?? []).flatMap(s => s.models.map(m => ({ ...m, srv: s.name })))
-  const localPick = isLocal(model) ? locals.find(m => `local:${m.server}:${m.name}` === model) : undefined
-  // gewähltes lokales Modell ist weg (Server aus) → still auf Claude zurück, sonst bleibt der Chat gesperrt
-  const ready = isLocal(model) ? !!localPick : claudeReady
-  const dot = assistDot({ mode, ready, mate: mate?.name, how: (localPick ? `Lokales Modell ${localPick.name} über ${localPick.srv} – läuft offline auf diesem Rechner` : `Angemeldet mit dem Claude-Abo${status?.plan ? ` (${status.plan})` : ''} – kein API-Schlüssel`) })
-  // „Lokal" ohne gewähltes Modell: das erste werkzeugfähige nehmen, das der Server anbietet
-  useEffect(() => {
-    if (mode !== 'local' || localModel || !locals.length) return
-    // das stärkste werkzeugfähige Modell zuerst: gpt-oss vor Qwen3 vor dem Rest, dann nach Größe
-    const rank = (x: LocalModelInfo) => (x.tools === false ? 100 : 0) + (/gpt-oss/i.test(x.name) ? 0 : /qwen3/i.test(x.name) ? 10 : 20) - (parseFloat(x.params ?? '') || (x.size ?? 0) / 1e9)
-    const m = [...locals].sort((p, q) => rank(p) - rank(q))[0]
-    setModel(`local:${m.server}:${m.name}`)
-  }, [mode, localModel, locals.length]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, check])
+  /** gerade über MCP verbundene Programme; zuerst das, das arbeitet, dann das zuletzt gemeldete */
+  const mates = Object.values(useSeen()).filter(s => s.on).sort((x, y) => Number(!!y.work) - Number(!!x.work) || y.at - x.at), mate = mates[0]
+  const others = mates.length > 1 ? `Auch verbunden: ${mates.slice(1).map(s => s.name).join(', ')}.` : ''
+  const dot = assistDot({ ready, mate: mate?.name, how: `Angemeldet mit dem Claude-Abo${status?.plan ? ` (${status.plan})` : ''} – kein API-Schlüssel` })
   // Vor dem Absenden wird nachgefragt (Entwurf, Anmeldung) – in der Zeit darf ein zweites Enter nicht noch einmal senden
   const once = useOnce()
+  const able = async () => { const s = status?.loggedIn ? status : await check(); return !!s?.found && !!s.loggedIn && !!s.subscription }
   const send = useCallback((raw: string, direct = false) => once.run(async () => {
     const t = raw.trim()
     if (!t || !chatApi || busy) return
@@ -252,23 +210,22 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     setOffer(null)
     // Lässt sich nichts senden, kommt der Text zurück ins Eingabefeld, vor das, was dort inzwischen steht
     const back = () => setText(x => !x.trim() || x.trim() === t ? t : `${t}\n${x}`)
-    if (isLocal(model)) { if (!localPick) { back(); return } } else { const s = status?.loggedIn ? status : await check(); if (!s?.found || !s.loggedIn || !s.subscription) { back(); return } }
+    if (!await able()) { back(); return }
     await hush.settled()
     setMsgs(m => [...m, { role: 'user', parts: [{ k: 'text', text: t }] }]); setText(''); setBusy(true)
     let ok = false, why = ''
     try { ok = await chatApi.send(context ? `(Stand in der App: ${context})\n\n${t}` : t, session.current || undefined, model || undefined) } catch (e) { why = ' ' + errText(e) }
-    if (!ok) { setBusy(false); setMsgs(m => [...m, { role: 'note', error: true, parts: [{ k: 'text', text: (isLocal(model) ? 'Das lokale Modell ließ sich nicht ansprechen – läuft der Server noch?' : 'Claude Code ließ sich nicht starten.') + why }] }]) }
-  }), [busy, status, check, context, model, !!localPick, entwurfDone, hush, once])
-  const able = async () => { if (isLocal(model)) return !!localPick; const s = status?.loggedIn ? status : await check(); return !!s?.found && !!s.loggedIn && !!s.subscription }
+    if (!ok) { setBusy(false); setMsgs(m => [...m, { role: 'note', error: true, parts: [{ k: 'text', text: 'Claude Code ließ sich nicht starten.' + why }] }]) }
+  }), [busy, status, check, context, model, entwurfDone, hush, once])
   const toDesign = (t: string) => { setEntwurfText(t); setEntwurfOpen(true) }
   useEffect(() => {
     handle?.({
-      // Lässt sich nicht senden (keine Anmeldung, kein Modell, eine Antwort läuft noch): Der Text bleibt im Eingabefeld stehen
+      // Lässt sich nicht senden (keine Anmeldung, eine Antwort läuft noch): Der Text bleibt im Eingabefeld stehen
       ask: t => { if (busy) setText(t); else void able().then(ok => { if (ok) void send(t); else setText(t) }) },
       build: async t => { if (busy) { setText(t); return 'chat' } if (await able()) { void send(t); return 'chat' } if (!chatApi?.entwurfStart) { setText(t); return 'chat' } toDesign(t); return 'entwurf' }
     })
   }) // jede Zeichnung neu: able und send kennen sonst eine alte Anmeldung
-  const entwurfChoice = mode === 'local' ? (localPick ? localModel : '') : (claudeReady ? 'claude' : '')
+  const entwurfChoice = ready ? 'claude' : ''
   const revise = (t: string) => once.run(async () => {
     setOffer(null)
     const r = await chatApi!.entwurfRevise!(t, entwurfChoice).catch(e => ({ ok: false, error: errText(e) }))
@@ -280,23 +237,16 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
   const fresh = () => { cut(); setMsgs([]); setOffer(null) }
 
   // Solange nichts gesendet werden kann: genau ein nächster Schritt, immer ohne Rollen zu sehen. Erklärungen stehen nur da, wo Platz ist (.amore), sonst im Tooltip
-  const step = (title: string, more: string, main?: ReactNode, o: { sub?: ReactNode; err?: boolean; text?: ReactNode } = {}) => <div className={'asetup' + (o.err ? ' err' : '') + (main ? '' : ' solo')} title={[typeof o.text === 'string' ? o.text : '', more].filter(Boolean).join(' ') || undefined} role={o.err ? 'alert' : 'status'}>
-    <b>{title}</b>{o.text && <p>{o.text}</p>}{more && <p className="amore">{more}</p>}{main}{o.sub}
+  const step = (title: string, more: string, main?: ReactNode, o: { err?: boolean; text?: string } = {}) => <div className={'asetup' + (o.err ? ' err' : '') + (main ? '' : ' solo')} title={[o.text, more].filter(Boolean).join(' ') || undefined} role={o.err ? 'alert' : 'status'}>
+    <b>{title}</b>{o.text && <p>{o.text}</p>}{more && <p className="amore">{more}</p>}{main}
     {text.trim() && <p>Dein Text ist gemerkt und steht danach im Eingabefeld.</p>}
-    {chatApi && <div className="alinks">
-      {mode === 'claude' && status && <button className="link" onClick={() => { setMode('local'); if (!locals.length) setSetupOpen(true) }} title={locals.length ? `Auf Lokal umschalten: ${locals.length} Modelle gefunden, ohne Internet und ohne Kosten` : 'Eine KI auf diesem Rechner einrichten, ohne Internet und ohne Kosten'}>Lokale KI …</button>}
-      {onConnect && (mode === 'local' || !status || !!mate || !!statusErr) && <button className="link" data-help="claude-connect" onClick={onConnect} title="Lieber in ChatGPT, Claude, Gemini, Copilot oder einem anderen Programm schreiben">KI verbinden (MCP) …</button>}
-    </div>}
+    {chatApi && onConnect && (!status || !!mate || !!statusErr) && <div className="alinks"><button className="link" data-help="claude-connect" onClick={onConnect} title="ChatGPT, Claude, Gemini, Copilot oder ein anderes Programm verbinden">KI verbinden (MCP) …</button></div>}
   </div>
-  const again = (t: string) => <button className="link" onClick={() => void check()}>{t}</button>
-  const card = !chatApi ? step('Nur in der installierten App', 'Der Assistent arbeitet direkt an deinem offenen Projekt: mit einer lokalen KI auf deinem Rechner oder über ein KI-Programm, das du mit BoardLab verbindest. Ohne API-Schlüssel und ohne Abrechnung je Aufruf.')
+  const card = !chatApi ? step('Nur in der installierten App', 'Der Assistent arbeitet direkt an deinem offenen Projekt, über ein KI-Programm, das du mit BoardLab verbindest. Ohne API-Schlüssel und ohne Abrechnung je Aufruf.')
     : statusErr ? step('Stand des Assistenten nicht lesbar', '', <button className="primary wide" onClick={() => void check()}>Erneut prüfen</button>, { err: true, text: statusErr })
     : ready ? null
-    : !status ? step(mode === 'local' ? 'Lokale KI wird gesucht …' : 'Wird geprüft …', '')
-    : mode === 'local' ? (!locals.length ? step('Lokale KI einrichten', 'BoardLab schlägt ein passendes Modell vor und richtet es ein. Danach geht es auch ohne Internet.', <button className="primary wide" onClick={() => setSetupOpen(true)}>Rechner prüfen und einrichten …</button>, { sub: again('Läuft Ollama schon? Erneut suchen') })
-      : !isLocal(localModel) ? step('Modell wird gewählt …', '')
-      : step('Modell nicht erreichbar', `${localName(localModel)} ist nicht da: Server aus oder Modell gelöscht. Unten ein anderes wählen.`, <button className="primary wide" onClick={() => setSetupOpen(true)}>Lokale KI einrichten …</button>, { sub: again('Erneut suchen') }))
-    : mate ? step(`Verbunden mit ${mate.name}`, '', undefined, { text: `Schreib dort, was du brauchst. BoardLab arbeitet hier sichtbar mit.` })
+    : mate ? step(`Verbunden mit ${mate.name}`, others, undefined, { text: mate.work ? `Arbeitet gerade: ${doingOf(mate.work)}` : 'Schreib dort, was du brauchst. BoardLab arbeitet hier sichtbar mit.' })
+    : !status ? step('Wird geprüft …', '')
     : step('Deine KI verbinden', 'ChatGPT, Claude, Gemini, Copilot und andere: Einmal verbinden, dann schreibst du dort und BoardLab arbeitet hier sichtbar mit. Schon verbunden? Schreib einfach dort.', onConnect && <button className="primary wide" data-help="claude-connect" onClick={onConnect}>KI verbinden (MCP) …</button>)
 
   return (
@@ -308,7 +258,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
         {chatApi?.entwurfStart && <button className="mini aicon" onClick={() => setEntwurfOpen(true)} title="Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten – der Assistent fragt nach, baut, bewertet und verbessert selbst" aria-label="Entwerfen">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 6h3v4h3M8 6V4.5M11 10v1.5" /><circle cx="5" cy="6" r=".9" fill="currentColor" /><circle cx="11" cy="10" r=".9" fill="currentColor" /></svg>
         </button>}
-        {chatApi?.wissenState && <button className="mini aicon" onClick={() => setWissenOpen(true)} title="Wissen des Assistenten: Grundwissen, eigene Unterlagen, Korrekturen, Anlernen" aria-label="Wissen">
+        {ready && chatApi?.wissenState && <button className="mini aicon" onClick={() => setWissenOpen(true)} title="Wissen des Assistenten: Grundwissen, eigene Unterlagen, Korrekturen" aria-label="Wissen">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round"><path d="M2.5 3.2c1.8-.7 3.6-.6 5.5.6v9.4c-1.9-1.2-3.7-1.3-5.5-.6zM13.5 3.2c-1.8-.7-3.6-.6-5.5.6v9.4c1.9-1.2 3.7-1.3 5.5-.6z" /></svg>
         </button>}
         {msgs.length > 0 && <button className="mini" onClick={fresh} title="Neues Gespräch beginnen">Neu</button>}
@@ -320,29 +270,14 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
         <span>Entwurf · {entwurfRun.phases.find(p => p.state === 'läuft')?.title ?? 'läuft'}</span>
         <i style={{ width: `${Math.round(entwurfRun.phases.filter(p => p.state === 'fertig').length / entwurfRun.phases.length * 100)}%` }} />
       </button>}
-      {learnRun && <button className="atune" onClick={() => setWissenOpen(true)} title="Anlernen läuft im Hintergrund – Klick zeigt den Stand">
-        <span>Wissen anlernen {learnRun.model} · {learnRun.mode === 'dauer' && learnRun.round > 1 ? `Dauerlauf, Runde ${learnRun.round}` : `${Math.round(learnRun.done / Math.max(1, learnRun.total) * 100)} %${learnRun.eta !== null ? ` · noch ca. ${dauer(learnRun.eta)}` : ''}`}</span>
-        <i style={{ width: `${Math.round(learnRun.done / Math.max(1, learnRun.total) * 100)}%` }} />
-      </button>}
-      {tuneRun && <button className="atune" onClick={() => setTuneOpen('local:' + tuneRun.key)} title="Einlernen läuft im Hintergrund – Klick zeigt den Stand">
-        <span>Einlernen {tuneRun.model} · {Math.round(tuneRun.done / Math.max(1, tuneRun.total) * 100)} %{tuneRun.eta !== null ? ` · noch ca. ${dauer(tuneRun.eta)}` : ''}</span>
-        <i style={{ width: `${Math.round(tuneRun.done / Math.max(1, tuneRun.total) * 100)}%` }} />
-      </button>}
-
       {card}
+      {ready && mate && <div className="hint amate" role="status"><b>{mate.name}</b> ist verbunden{mate.work ? ` und arbeitet: ${doingOf(mate.work)}` : '.'} {others}</div>}
       <div className="amsgs" ref={list}>
         {ready && !msgs.length && <div className="aideas">
           {chatApi?.entwurfStart && <button className="aentwurf" onClick={() => setEntwurfOpen(true)}><b>Neue Platine entwerfen …</b><span>vom Wunsch bis zu den Fertigungsdaten, mit Rückfragen und Selbstbewertung</span></button>}
           {IDEAS.map(t => <button key={t} onClick={() => void send(t)}>{t}</button>)}
           <div className="hint">Jede Änderung erscheint sofort und lässt sich mit Strg+Z zurücknehmen.</div>
         </div>}
-        {localPick && !msgs.length && <div className="hint">Lokales Modell <b>{localPick.name}</b>: läuft offline auf diesem Rechner, ohne Kosten. Lokale Modelle sind langsamer und ungenauer als die großen Modelle im Internet – kurze, klare Aufträge funktionieren am besten.{localPick.tools === false ? ' Achtung: Dieses Modell kann keine Werkzeuge aufrufen, also nichts am Projekt ändern oder prüfen.' : ''}
-          {localPick.tools !== false && <div className="alearn">
-            {(() => { const t = tuned[localKey(localModel)]; return <button onClick={() => setTuneOpen(localModel)} title="Probiert im Hintergrund aus, wie das Modell auf diesem Rechner am besten mit den Werkzeugen arbeitet">
-              <b>Arbeitsweise</b><span>{t ? `löst ${t.ok} von ${t.total} Aufgaben` : 'Werkzeuge, Einstellungen'}</span><i className={t ? 'ok' : ''}>{t ? 'eingelernt' : 'einlernen …'}</i></button> })()}
-            {(() => { const l = learnedOf(wissen?.learned, localModel); return <button onClick={() => setWissenOpen(true)} title="Elektronik, Bauteile, Layout, Fertigung – Wissen nachschlagen und anlernen">
-              <b>Fachwissen</b><span>{l ? `${l.ok} von ${l.total} Prüffragen sitzen` : 'Elektronik, Layout, Fertigung'}</span><i className={l ? (l.outdated ? 'new' : 'ok') : ''}>{l ? (l.outdated ? 'neu nach Update' : 'angelernt') : 'anlernen …'}</i></button> })()}
-          </div>}</div>}
         {ready && onConnect && !msgs.length && <div className="hint" data-help="claude-connect">Lieber in einem anderen KI-Programm schreiben? <button className="link" style={{ padding: 0 }} onClick={onConnect}>KI verbinden (MCP) …</button></div>}
         {msgs.map((m, i) => <div key={i} className={`amsg ${m.role}${m.error ? ' err' : ''}`}>
           {m.parts.map((p, j) => p.k === 'ask'
@@ -366,34 +301,16 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
         {busy && <div className="abusy"><span /><span /><span />arbeitet …</div>}
       </div>
 
-      {chatApi && <div className="ainput">
-        {(ready || busy) && <div className="arow">
+      {chatApi && (ready || busy) && <div className="ainput">
+        <div className="arow">
           <textarea value={text} rows={big ? 3 : 1} placeholder={busy ? 'Nachricht …' : 'Auftrag oder Frage …'} aria-label="Auftrag oder Frage"
             onChange={e => setText(e.target.value)} onKeyDown={e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); void send(text) } }} />
           {busy ? <button onClick={() => void chatApi?.stop()}>Anhalten</button> : <button className="primary" disabled={!text.trim()} onClick={() => void send(text)}>Senden</button>}
-        </div>}
-        <div className="awho">
-          <div className="amode" role="tablist" title="Wer antwortet">
-            <button role="tab" className={mode === 'claude' ? 'on' : ''} onClick={() => setMode('claude')} title={claudeReady ? 'Claude über dein Abo (Programm Claude Code) – braucht Internet' : 'Über ein KI-Programm, das du mit BoardLab verbindest – du schreibst dort, BoardLab arbeitet hier'}>{claudeReady ? 'Claude' : mate ? 'Verbunden' : 'Verbinden'}</button>
-            <button role="tab" className={mode === 'local' ? 'on' : ''} onClick={() => { setMode('local'); void check() }} title="Modell auf diesem Rechner – offline, ohne Kosten">Lokal</button>
-          </div>
-          {mode === 'claude'
-            ? claudeReady && <select value={claudeModel} title="Welches Claude-Modell arbeitet (zählt zu deinem Abo)" onChange={e => setModel(e.target.value)}>{MODELS.map(([v, l]) => <option key={v} value={v}>{l.replace(/^Claude (?:· )?/, '')}</option>)}</select>
-            : <select value={localModel} title="Lokales Modell (läuft offline auf diesem Rechner)" onFocus={() => void check()} onChange={e => { if (e.target.value === '+') setSetupOpen(true); else if (e.target.value === '#tune') setTuneOpen(localModel); else setModel(e.target.value) }}>
-              {!localPick && <option value={localModel}>{localModel ? localName(localModel) + ' · nicht erreichbar' : 'kein Modell'}</option>}
-              {(status?.local ?? []).filter(s => s.models.length).map(s => <optgroup key={s.id} label={s.name}>
-                {s.models.map(m => <option key={m.name} value={`local:${s.id}:${m.name}`}>{m.name}{m.params ? ` · ${m.params}` : gb(m.size)}{m.tools === false ? ' · ohne Werkzeuge' : ''}</option>)}
-              </optgroup>)}
-              {localPick && localPick.tools !== false && <option value="#tune">{tuned[localKey(localModel)] ? 'Einlernen ansehen …' : 'Dieses Modell einlernen …'}</option>}
-              <option value="+">Weiteres Modell einrichten …</option>
-            </select>}
-          {localPick && <span className="atag" title="Läuft auf diesem Rechner, ohne Internet und ohne Kosten">offline</span>}
         </div>
+        {ready && <div className="awho"><select value={model} title="Welches Claude-Modell hier antwortet (zählt zu deinem Abo)" aria-label="Claude-Modell" onChange={e => setModel(e.target.value)}>{MODELS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select></div>}
       </div>}
       {entwurfOpen && <EntwurfDialog choice={entwurfChoice} wish={entwurfText} onClose={built => { setEntwurfOpen(false); setEntwurfText(''); if (built) onBuilt?.() }} />}
-      {wissenOpen && <WissenDialog choice={localPick ? localModel : ''} onClose={() => { setWissenOpen(false); chatApi?.wissenState().then(setWissen).catch(() => {}) }} />}
-      {tuneOpen && <TuneDialog choice={tuneOpen} onClose={() => { setTuneOpen(''); chatApi?.tuneState().then(s => setTuned(s.saved)).catch(() => {}) }} />}
-      {setupOpen && <LocalSetupDialog onClose={() => setSetupOpen(false)} onReady={m => { void check().then(s => { setMode('local'); setModel(setupChoice(m, s?.local)) }) }} />}
+      {wissenOpen && <WissenDialog onClose={() => setWissenOpen(false)} />}
     </section>
   )
 }

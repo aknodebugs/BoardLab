@@ -8,7 +8,7 @@ import { z } from 'zod'
 import { Shot, type Session } from './session'
 import { registerCalcTools, type ToolMode } from './calcTools'
 import { registerSimTools } from './simTools'
-import { KEEP_LIVE, REPLACED, registerHandTools } from './handTools'
+import { REPLACED, registerHandTools } from './handTools'
 import { registerLayoutTools } from './layoutTools'
 import { addPourTool } from './hand'
 import { registerCaseTool } from './caseTool'
@@ -90,7 +90,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
   function tool<T extends Shape>(name: string, description: string, shape: T, run: (a: z.infer<z.ZodObject<T>>) => unknown, mode: ToolMode = false) {
     names.push(name)
     const changes = mode === false || mode === 'replace' || mode === 'note', reads = mode === true || mode === 'note'
-    // eigenständig: unbekannte Angaben ablehnen statt still übergehen; in der App nachsichtig (kleine lokale Modelle)
+    // eigenständig: unbekannte Angaben ablehnen statt still übergehen; in der App nachsichtig
     server.registerTool(name, { description, inputSchema: (hooks.live ? shape : hooks.only && reads ? lenient(shape) : z.strictObject(shape)) as T, annotations: { readOnlyHint: reads, ...(reads ? {} : { destructiveHint: mode === 'replace' || CLEARS.has(name) }), openWorldHint: OUTSIDE.test(name) } }, (async (a: unknown, extra?: { requestId?: string | number }) => {
       const say = <R extends { content: object[] }>(r: R): R => { for (const text of hooks.news?.(extra?.requestId) ?? []) r.content.push({ type: 'text' as const, text }); return r }
       try {
@@ -347,7 +347,7 @@ export function registerTools(server: McpServer, s: Session, hooks: ToolHooks = 
     if (!t) { const on = new Set((await all()).map(x => x.name)); throw new Error(`Das Werkzeug ${a.tool} gibt es nicht. Vorhanden: ${offered.filter(n => on.has(n)).join(', ')}.`) }
     return { ...helpText(t), ...(hidden.has(t.name) ? { use_instead: REPLACED[t.name] } : {}) }
   }, true)
-  const hidden = new Set([...Object.keys(REPLACED).filter(n => !hooks.live || !KEEP_LIVE.has(n)), ...(hooks.only ? names.filter(n => !hooks.only!.has(n)) : [])]), offered = names.filter(n => !hidden.has(n))
+  const hidden = new Set([...Object.keys(REPLACED), ...(hooks.only ? names.filter(n => !hooks.only!.has(n)) : [])]), offered = names.filter(n => !hidden.has(n))
   all = slimToolList(server, { has: n => hidden.has(n) || n === 'get_result' && !hooks.jobs?.() })
   s.toolNames = new Set(offered)
   return offered

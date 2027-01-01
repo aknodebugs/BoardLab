@@ -6,7 +6,7 @@ Ziel: Vom Satz „Was soll die Platine können?" bis zu den Fertigungsdaten. Der
 Entscheidungspunkten nach, entscheidet sonst selbst und bewertet sich am Ende.
 Grundsatz aus AUSBAUKONZEPT: **Das LLM legt keine Koordinaten und keine Bahnen fest.** Es versteht
 den Auftrag, fragt nach, begründet und bewertet. Schaltung, Platzierung, Routing und Bewertung
-sind deterministischer Code und damit prüfbar. So schaffen das auch kleine lokale Modelle.
+sind deterministischer Code und damit prüfbar.
 
 ## Phasen
 
@@ -64,7 +64,7 @@ export function parseRequirements(text: string): { req: Requirements; known: str
 export function openQuestions(req: Requirements, known: string[]): Question[]           // höchstens ~4, nur Pflichtentscheidungen
 export function applyAnswer(req: Requirements, field: string, answer: string): Requirements
 export function validateRequirements(req: Requirements): string[]                     // Widersprüche / unmögliche Werte
-export const REQUIREMENTS_SCHEMA: object   // JSON-Schema für Ollama `format` / strukturierte Ausgabe
+export const REQUIREMENTS_SCHEMA: object   // JSON-Schema für die Antwort eines Sprachmodells
 export function coerceRequirements(raw: unknown, fallback: Requirements): Requirements // LLM-JSON säubern
 
 // plan.ts

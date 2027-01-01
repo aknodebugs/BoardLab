@@ -9,12 +9,12 @@ Baukasten (noch) nicht bauen kann.
 - **40 Aufträge**, blind geschrieben von einem eigenen Agenten, der den Code nicht kannte ([tools/haertetest-faelle.json](../tools/haertetest-faelle.json)):
   24 normale, 10 Grenzfälle, 6 nicht baubare (230 V, Schrittmotor, BLDC-ESC, 20 A Heizpatrone, Lautsprecher, Video-Türklingel).
   Zu jedem Auftrag steht die erwartete Lesart (Versorgung, Spannung, Mikrocontroller, Funktionen, Anzahlen, Ströme).
-- **Ganzer Lauf** je Auftrag mit Qwen3 14B lokal über Ollama ([tools/haertetest.ts](../tools/haertetest.ts)). Rückfragen beantwortet
-  ein Skript aus der erwarteten Lesart, Rückfragen zu Nicht-Baubarem mit „Abbrechen".
-- **Nur Verständnis** für alle installierten Modelle ([tools/haertetest-verstehen.ts](../tools/haertetest-verstehen.ts)):
-  ein Modellaufruf je Auftrag, bewertet allein und mit dem Stichwort-Parser zusammengeführt.
+- **Ganzer Lauf** je Auftrag mit einem Sprachmodell (14 Mrd. Parameter) auf dem eigenen Rechner. BoardLab bietet solche
+  Modelle nicht mehr an; die Zahlen bleiben als Stand dieser Läufe stehen. [tools/haertetest.ts](../tools/haertetest.ts) läuft
+  heute ohne Sprachmodell, nur mit dem Stichwort-Parser. Rückfragen beantwortet ein Skript aus der erwarteten Lesart, Rückfragen zu Nicht-Baubarem mit „Abbrechen".
+- **Verständnis:** ein Modellaufruf je Auftrag, bewertet allein und mit dem Stichwort-Parser zusammengeführt.
 
-## Ergebnis vorher → nachher (Qwen3 14B, RTX 5080)
+## Ergebnis vorher → nachher (Läufe vom Dezember 2026)
 
 | | vorher | nachher | mit Strompfad-Fix | mit Mitdenken (06.12.) |
 |---|---|---|---|---|
@@ -48,18 +48,10 @@ bekommen: h22 (CAN im Auto) 85,9 → 91,7 und h31 (Magnetventile) 86,5 → 92,5 
 - **Leiterbahnen:** Einschnürung nur am Pad statt auf dem ganzen Weg; GND ohne Stromklasse (die Fläche trägt den Strom);
   Stromnetze meiden zu dünne Innenlagen; bei 4 Lagen bekommt ein sehr breiter Strompfad die zweite Innenlage als Fläche.
 
-## Verständnis je Modell (40 Aufträge, 260 Prüfpunkte)
+## Was der Parser allein schafft
 
-| Modell | allein | mit Parser | Zeit je Auftrag |
-|---|---|---|---|
-| Qwen3 14B | 228 | **256** | ≈ 5 s |
-| Qwen2.5 7B | 199 | 254 | 1,4 s |
-| gpt-oss 20B | 215 | 253 | 3,5 s |
-| Dolphin3 8B | 182 | 252 | 1,7 s |
-| nur Parser (kein Modell) | – | 246 | – |
-
-Der Parser fängt die Schwächen kleiner Modelle zum großen Teil ab: Zusammengeführt liegen alle Modelle zwischen 252 und
-256. Die verbleibenden Abweichungen stecken fast nur in den nicht baubaren Fällen (z. B. 230 V als Spannung).
+Der Stichwort-Parser liest 246 der 260 Prüfpunkte ohne jedes Sprachmodell richtig, zusammen mit dem Modell waren es 256. Die
+verbleibenden Abweichungen stecken fast nur in den nicht baubaren Fällen (z. B. 230 V als Spannung).
 
 ## Nachlauf mit Mitdenken und Masse-Fix (06.12.2026)
 
@@ -103,5 +95,4 @@ Seit dem Nachlauf behoben, aber noch nicht im Härtetest nachgemessen:
 
 ```
 npx tsx tools/haertetest.ts                         # ganzer Lauf, schreibt tools/haertetest-ergebnis.json
-npx tsx tools/haertetest-verstehen.ts qwen3:14b qwen2.5:7b gpt-oss:20b
 ```

@@ -4,7 +4,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 ## Inhalt
 
-**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Online-Abfragen ausschalten](#t-offline) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
+**Einstieg:** [Überblick: so ist BoardLab aufgebaut](#t-start) · [Arbeitsmodi: weniger Schritte in der Leiste](#t-modes) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: deine KI baut und prüft mit](#t-assistant) · [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, Korrekturen](#t-assistant-wissen) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Eigene Eingaben: was mit der Platine gespeichert wird](#t-inputs) · [Automatische Sicherung und Wiederherstellen](#t-backup) · [Updates: neue Versionen von GitHub](#t-update) · [Online-Abfragen ausschalten](#t-offline) · [Hilfe und Tutorials benutzen](#t-help) · [Befehlspalette (Strg+K)](#t-palette) · [Tastenkürzel](#t-shortcuts)
 
 **EasyEDA:** [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [EasyEDA von Hand: prüfen, zeigen, nachbessern](#t-easyeda-hand) · [EasyEDA mit KI: Die KI entwirft, BoardLab prüft](#t-easyeda-ki) · [EasyEDA: Fragen und Probleme](#t-easyeda-fragen)
 
@@ -50,7 +50,7 @@ Das Symbol mit dem geteilten Rechteck oben rechts (oder **Strg+B**) blendet die 
 
 > 💡 **Tipp:** F1 öffnet die Hilfe immer zu dem, worüber die Maus gerade steht oder was gerade ausgewählt ist. Unter „Tutorials" führt dich BoardLab Schritt für Schritt durch die App.
 
-Siehe auch: [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Hilfe und Tutorials benutzen](#t-help) · [Tastenkürzel](#t-shortcuts)
+Siehe auch: [EasyEDA + BoardLab: so arbeiten sie zusammen](#t-easyeda) · [Kopfleiste: Freigaben, vier Häkchen und Elektrik](#t-head-bar) · [Assistent: deine KI baut und prüft mit](#t-assistant) · [Platine öffnen, neu beginnen, speichern](#t-open) · [Hilfe und Tutorials benutzen](#t-help) · [Tastenkürzel](#t-shortcuts)
 
 <a id="t-modes"></a>
 ### Arbeitsmodi: weniger Schritte in der Leiste
@@ -112,31 +112,36 @@ Der Reiter zeigt je Netz Dauerstrom, Spannungsabfall und Erwärmung, dazu die Sp
 Siehe auch: [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Spannung an einem Netz eintragen](#t-net-volts) · [Strom je Leiterbahn](#t-layout-current) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
 
 <a id="t-assistant"></a>
-### Assistent: in Worten sagen, was gebaut werden soll
+### Assistent: deine KI baut und prüft mit
 
-*Feld links unten. Von hier verbindest du deine KI (ChatGPT, Claude, Gemini, Copilot und andere), oder du chattest mit einer KI auf deinem Rechner. Ohne API-Schlüssel und ohne Abrechnung je Aufruf.*
+*Feld links unten. Von hier verbindest du eine starke KI (ChatGPT, Claude, Gemini, Copilot und andere) und siehst, welche verbunden ist und was sie gerade tut. Ohne API-Schlüssel und ohne Abrechnung je Aufruf.*
 
-Der Assistent sitzt links unter der Schrittleiste. Du schreibst, was du brauchst – „Baue eine Platine mit ESP32-S3, USB-C und 3,3-V-Regler", „Prüfe Schaltplan und Layout", „Verlege alle offenen Verbindungen" – und die KI erledigt es mit denselben Werkzeugen, die du auch von Hand bedienst. Jeder Schritt erscheint sofort in der App.
+Der Assistent sitzt links unter der Schrittleiste. **KI verbinden (MCP) …** trägt BoardLab einmal in dein KI-Programm ein. Danach schreibst du dort, was du brauchst – „Baue eine Platine mit ESP32-S3, USB-C und 3,3-V-Regler", „Prüfe Schaltplan und Layout", „Verlege alle offenen Verbindungen" – und die KI erledigt es mit denselben Werkzeugen, die du auch von Hand bedienst. Jeder Schritt erscheint sofort hier im Fenster.
 
-![Der Assistent, bereit für Aufträge](img/assistant.jpg)
-*Der Assistent, bereit für Aufträge*
+Ist ein Programm verbunden, steht sein Name im Feld, und darunter, was es gerade tut. Der Punkt neben „Assistent" wird dann grün.
 
-**1** Kopfzeile: grüner Punkt = bereit oder über MCP verbunden; „Neu" beginnt ein neues Gespräch, der Pfeil macht das Fenster groß · **2** Vorschläge zum Anklicken · **3** Eingabe: Enter sendet, Umschalt+Enter macht eine neue Zeile · **4** Wer antwortet: ein verbundenes Programm oder eine lokale KI, daneben das Modell · **5** Senden – während der Arbeit steht hier „Anhalten" · **6** Die Änderungen erscheinen hier, während die KI arbeitet
+#### Warum eine starke KI?
 
-#### Zwei Wege
-
-- **In deinem KI-Programm schreiben:** **KI verbinden (MCP) …** trägt BoardLab dort einmal ein. Danach schreibst du dort, und BoardLab arbeitet hier sichtbar mit. Ist das Programm verbunden, steht das im Feld.
-- **Hier schreiben:** Unten auf **Lokal** umschalten, dann antwortet ein Modell auf deinem Rechner. Mit Claude geht der Chat hier nur, wenn das Programm **Claude Code** auf diesem Rechner schon mit deinem Abo angemeldet ist. BoardLab erkennt das von selbst, der Punkt neben „Assistent" wird grün.
+Fehler auf einer Platine zu finden ist schwer. In unserer Messung fand eine große KI mit BoardLab deutlich mehr als BoardLab allein. Ein Modell auf dem eigenen Rechner fand dagegen nur 3 von 16 versteckten Fehlern und meldete 20 falsche. Deshalb bietet BoardLab solche Modelle nicht an und empfiehlt sie auch nicht, wenn du selbst eines verbindest.
 
 #### Was kostet das?
 
-Nichts extra. Lokale Modelle kosten nichts, ein verbundenes Programm benutzt dein Konto dort. Antwortet hier **Claude**, benutzt der Assistent **kein API-Konto**, sondern dein vorhandenes Claude-Abo. Die Nutzung zählt zu deinem Abo-Kontingent.
+BoardLab verlangt dafür nichts. Ein verbundenes Programm benutzt dein Konto dort.
+
+#### Hier schreiben mit Claude Code
+
+Ist das Programm **Claude Code** auf diesem Rechner schon mit deinem Claude-Abo angemeldet, geht der Chat auch direkt hier. BoardLab erkennt das von selbst und meldet niemanden an. Die Nutzung zählt zu deinem Abo-Kontingent.
+
+![Der Assistent, wenn Claude Code angemeldet ist](img/assistant.jpg)
+*Der Assistent, wenn Claude Code angemeldet ist*
+
+**1** Kopfzeile: grüner Punkt = bereit oder über MCP verbunden; „Neu" beginnt ein neues Gespräch, der Pfeil macht das Fenster groß · **2** Vorschläge zum Anklicken · **3** Eingabe: Enter sendet, Umschalt+Enter macht eine neue Zeile · **4** Welches Claude-Modell antwortet · **5** Senden – während der Arbeit steht hier „Anhalten" · **6** Die Änderungen erscheinen hier, während die KI arbeitet
 
 - BoardLab entfernt vor jedem Start alle API-Schlüssel aus der Umgebung des Programms.
 - Meldet Claude Code trotzdem eine Abrechnung über einen API-Schlüssel, bricht BoardLab das Gespräch sofort ab.
 - Ist Claude Code mit einem API-Konto statt mit dem Abo angemeldet, startet BoardLab gar kein Gespräch.
 
-#### So arbeitet er
+#### So arbeitet der Chat hier
 
 - Jeder Werkzeugaufruf steht als Zeile im Gespräch (grün = erledigt, rot = abgelehnt). Ein Klick darauf zeigt das Ergebnis.
 - Jede Änderung ist **ein Rückgängig-Schritt**: mit **Strg+Z** nimmst du sie einzeln zurück.
@@ -149,15 +154,11 @@ Nichts extra. Lokale Modelle kosten nichts, ein verbundenes Programm benutzt dei
 
 #### Auf dem Startbildschirm
 
-Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz, der Assistent legt Projekt, Schaltplan und Platine an. Ohne Claude Code und ohne lokales Modell öffnet sich mit deinem Text das Fenster **Neue Platine entwerfen**; das kommt ohne Sprachmodell aus.
+Ohne geöffnetes Projekt steht auf dem Startbildschirm ein Feld **Bauen lassen**: Beschreibe die Platine in einem Satz. Ist Claude Code angemeldet, legt der Assistent Projekt, Schaltplan und Platine an. Sonst öffnet sich mit deinem Text das Fenster **Neue Platine entwerfen**; das kommt ohne Sprachmodell aus.
 
-> ⚠️ **Achtung:** Der Assistent nimmt dir Arbeit ab, nicht die Verantwortung: Pinbelegung, Bauteilwerte und Footprints vor der Bestellung mit dem Datenblatt abgleichen und **Prüfung** sowie **Regelprüfung** ansehen.
+> ⚠️ **Achtung:** Die KI nimmt dir Arbeit ab, nicht die Verantwortung: Pinbelegung, Bauteilwerte und Footprints vor der Bestellung mit dem Datenblatt abgleichen und **Prüfung** sowie **Regelprüfung** ansehen.
 
-> 💡 **Tipp:** Ohne Internet oder ohne Abo: unten im Assistenten auf **Lokal** umschalten – dann rechnet ein Modell auf deinem eigenen Rechner (siehe „Lokale KI").
-
-> 💡 **Tipp:** Wer lieber in seinem KI-Programm schreibt, verbindet es mit einem Klick (siehe „KI verbinden“). Die KI arbeitet dann ebenfalls hier im Fenster.
-
-Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Überblick: so ist BoardLab aufgebaut](#t-start) · [Schaltungsbausteine einsetzen](#t-sch-blocks) · [Leiterbahnen verlegen](#t-layout-route) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
+Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Überblick: so ist BoardLab aufgebaut](#t-start) · [Prüfung: alle Befunde auf einen Blick](#t-checks)
 
 <a id="t-claude-connect"></a>
 ### KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen
@@ -189,7 +190,8 @@ Auf dem Startbildschirm **KI verbinden (MCP) …**, bei offener Platine denselbe
 - **Antigravity, Claude-Desktop-App, Claude Code, Gemini CLI.**
 - **VS Code mit Copilot:** auch die Kommandozeile von Copilot.
 - **Cursor.**
-- **LM Studio:** Modelle auf deinem Rechner, ohne Konto. Das Modell muss Werkzeuge benutzen können und ein großes Kontextfenster haben. Für Ollama gibt es den Assistenten hier unter **Lokal**.
+
+**Nimm eine starke KI.** Kleine Modelle auf dem eigenen Rechner lassen sich über MCP technisch auch anschließen, wir empfehlen sie aber nicht: Sie übersehen zu viele Fehler und melden zu viele falsche.
 
 Erprobt ist BoardLab mit den Programmen von Claude und mit Antigravity. Bei den übrigen stehen Ort und Form des Eintrags so in der Anleitung des Herstellers (nachgelesen am 31.12.2026). Ob es klappt, siehst du an „hat sich gemeldet“.
 
@@ -216,9 +218,9 @@ Die Datei `BoardLab-Claude-….mcpb` installiert die Claude-Desktop-App als Erwe
 
 Beginnt die KI ein Projekt und BoardLab ist zu, geht es von selbst auf. Ist dein Projekt schon offen, fragt die Leiste oben, ob sie daran mitarbeiten darf (siehe „Mit der KI gemeinsam arbeiten“).
 
-> ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was die KI von einer Platine liest, wird aber wie jede Nachricht im Gespräch an ihren Anbieter übertragen. Nur Modelle auf deinem Rechner behalten alles hier.
+> ⚠️ **Achtung:** Gerechnet wird auf deinem Rechner. Was die KI von einer Platine liest, wird aber wie jede Nachricht im Gespräch an ihren Anbieter übertragen.
 
-Siehe auch: [EasyEDA mit KI: Die KI entwirft, BoardLab prüft](#t-easyeda-ki) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
+Siehe auch: [EasyEDA mit KI: Die KI entwirft, BoardLab prüft](#t-easyeda-ki) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Assistent: deine KI baut und prüft mit](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
 
 <a id="t-claude-live"></a>
 ### Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten
@@ -266,56 +268,12 @@ Arbeitet die KI an einer eigenen Kopie, erscheint ein Hinweis mit **Live ansehen
 
 Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict)
 
-<a id="t-assistant-local"></a>
-### Lokale KI: Assistent ohne Internet
-
-*Der Assistent läuft auf Wunsch ganz auf deinem Rechner – im Flugzeug, ohne Anmeldung, ohne Kosten. BoardLab prüft die Grafikkarte, schlägt ein passendes Modell vor und richtet alles mit einem Klick ein.*
-
-Unten im Assistenten schaltest du auf **Lokal** um; daneben steht der Weg über ein verbundenes KI-Programm. Lokal rechnet ein freies Sprachmodell auf deiner Grafikkarte; Projekte und Gespräche verlassen den Rechner nicht. Die Werkzeuge sind dieselben, jede Änderung bleibt ein Rückgängig-Schritt.
-
-![Einrichten: Rechner prüfen, Modell wählen, installieren](img/assistant-local.jpg)
-*Einrichten: Rechner prüfen, Modell wählen, installieren*
-
-**1** Was BoardLab über deinen Rechner weiß: Grafikkarte mit Grafikspeicher, Arbeitsspeicher, freier Platz, ob Ollama schon läuft · **2** Modelle von groß nach klein. „Empfohlen" ist das größte, das ganz auf deine Grafikkarte passt; „vorhanden" ist schon geladen · **3** Ein Klick installiert Ollama (falls nötig), lädt das Modell und misst die Geschwindigkeit · **4** Umschalter auf Lokal
-
-#### Einmal einrichten
-
-1. Im Assistenten auf **Lokal** umschalten und **Rechner prüfen und einrichten …** anklicken (oder in der Modellauswahl **Weiteres Modell einrichten …**).
-2. Das empfohlene Modell ist schon gewählt. Auf **… installieren** klicken.
-3. BoardLab lädt das Programm **Ollama** von ollama.com, prüft dessen Signatur, installiert es ohne Administratorrechte und lädt das Modell. Der Balken zeigt den Fortschritt; **Abbrechen** hält an.
-4. Zum Schluss rechnet das Modell einen kurzen Test und meldet, wie schnell es antwortet. **Loslegen** – fertig.
-
-Für die Einrichtung braucht es einmal Internet (das Modell ist 2,5 bis 14 GB groß). Danach geht alles offline.
-
-![Ein Auftrag an das lokale Modell](img/assistant-local-chat.jpg)
-*Ein Auftrag an das lokale Modell*
-
-**1** „Lokal" ist gewählt · **2** Werkzeugaufrufe – grün heißt erledigt · **3** Gewähltes Modell. Es rechnet auf deinem Rechner, nichts geht ins Internet
-
-#### Welches Modell?
-
-- **gpt-oss 20B** (ab 16 GB Grafikspeicher): ruft Werkzeuge am zuverlässigsten auf.
-- **Qwen3 14B** (ab 12 GB): gutes Deutsch, folgt Anweisungen.
-- **Qwen3 8B** (ab 8 GB): für Laptops mit Grafikkarte.
-- **Qwen3 4B**: läuft fast überall, für einfache Aufträge.
-- Auf dem Mac mit Apple-Chip zählt der gemeinsame Speicher; ohne Grafikkarte rechnet der Prozessor – das geht, ist aber langsam.
-
-#### Andere Programme
-
-Statt Ollama findet BoardLab auch **LM Studio**, **llama.cpp** und **Jan**, wenn sie mit eingeschaltetem Server laufen. Deren Modelle stehen dann ebenfalls in der Auswahl.
-
-> 💡 **Tipp:** Lokale Modelle sind langsamer und ungenauer als die großen Modelle im Internet. Kurze, klare Aufträge klappen am besten: „Gib dem Netz GND die Farbe Blau", „Verlege alle offenen Verbindungen", „Wie viele Pads hat +3V3?". Für ganze Entwürfe lieber eines der großen verbinden.
-
-> ⚠️ **Achtung:** Ein lokales Modell kann sich leichter irren. Ergebnisse wie immer mit **Prüfung** und **Regelprüfung** kontrollieren.
-
-Siehe auch: [Lokales Modell einlernen](#t-assistant-tune) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Überblick: so ist BoardLab aufgebaut](#t-start)
-
 <a id="t-assistant-entwurf"></a>
 ### Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten
 
 *Du beschreibst in eigenen Worten, was die Platine können soll. Der Assistent fragt nach, plant, baut Schaltplan und Platine, verlegt, bewertet sich selbst, verbessert in Runden und legt am Ende geprüfte Fertigungsdaten mit Bericht ab.*
 
-Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol oben im Assistenten) das Entwurfsfenster. Das geht mit einem lokalen Modell und mit Claude Code; ohne Sprachmodell liest BoardLab den Auftrag nach Stichworten und fragt mehr nach.
+Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol oben im Assistenten) das Entwurfsfenster. Ist Claude Code mit deinem Abo angemeldet, liest Claude den Auftrag. Ohne Sprachmodell liest BoardLab den Auftrag nach Stichworten und fragt mehr nach.
 
 1. Auftrag eintippen, z. B. „ESP32 mit CAN und 2 Relais, 24 V Versorgung“, oder ein Beispiel anklicken.
 2. **Entwerfen.** Fehlt etwas Wichtiges (z. B. die Versorgung), fragt der Assistent nach. Dabei steht, warum er fragt und was jede Antwort bewirkt; sein Vorschlag ist markiert. Antwort anklicken oder selbst schreiben.
@@ -338,7 +296,7 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 #### Wer was macht
 
 - Das **Sprachmodell** versteht den Auftrag, stellt Fragen und schreibt am Ende eine Einschätzung. Es setzt keine Koordinaten und keine Leiterbahnen.
-- Ein **Stichwort-Parser** prüft, was das Modell verstanden hat: Spannungen, Anzahlen und Funktionen, die eindeutig im Text stehen, gehen vor. So dichtet auch ein kleines Modell nichts dazu.
+- Ein **Stichwort-Parser** prüft, was das Modell verstanden hat: Spannungen, Anzahlen und Funktionen, die eindeutig im Text stehen, gehen vor. So dichtet das Modell nichts dazu.
 - **Geprüfter BoardLab-Code** wählt die Bausteine (Versorgung, Verpolschutz, Regler, Controller, CAN, RS-485, Lastausgänge, Motortreiber, Steckverbinder), verteilt die GPIOs, platziert (Stecker an die Kante, Antenne nach außen mit Sperrfläche), legt GND-Flächen an, verlegt nur in 0°/45°/90° und berechnet Bahnbreiten aus den Strömen.
 
 #### Selbstbewertung: Urteil, Layoutnote und Auftrag
@@ -386,7 +344,7 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 
 > 💡 **Tipp:** Das geöffnete Projekt wird ersetzt. Mit Strg+Z holst du es zurück. Schließen während des Entwurfs lässt ihn im Hintergrund weiterlaufen; eine Leiste im Assistenten zeigt den Stand.
 
-Siehe auch: [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab)
+Siehe auch: [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Assistent: deine KI baut und prüft mit](#t-assistant) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab)
 
 <a id="t-assistant-mitdenken"></a>
 ### Mitdenken: Ergänzungen mit Nutzen und Kosten
@@ -429,87 +387,39 @@ Die Vorschläge kommen aus festen Regeln, die zum Auftrag passen: **Netzteil-Ver
 
 Siehe auch: [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Preisschätzung und günstigere Teile](#t-bom-price)
 
-<a id="t-assistant-tune"></a>
-### Lokales Modell einlernen
-
-*BoardLab findet im Hintergrund heraus, wie ein lokales Modell auf deinem Rechner am besten arbeitet – mit Fortschritt und Restzeit.*
-
-Jedes Modell arbeitet anders, und jeder Rechner ist anders schnell. Beim **Einlernen** löst das Modell 20 feste Aufgaben – Netz färben, Bauteil verschieben, Regeln setzen, Regelprüfung, Bahnbreite rechnen, dazu schwerere mit mehreren Schritten wie „Klasse anlegen und färben" oder „ändern, dann prüfen und urteilen" – auf einer Kopie der Demo-Platine. Dein Projekt bleibt unberührt.
-
-1. Im Assistenten auf **Lokal** umschalten und das Modell wählen.
-2. In der Modellauswahl **Dieses Modell einlernen …** wählen (oder im Hinweis über dem Chat **Modell einlernen …** anklicken).
-3. **Einlernen starten.** Der Balken zeigt, wie weit es ist und wie lange es noch braucht; die Restzeit steht nach der ersten Aufgabe fest.
-4. Das Fenster darf zu – das Einlernen läuft weiter, eine schmale Leiste oben im Assistenten zeigt den Stand. Ein Klick darauf öffnet das Fenster wieder.
-
-![Einlernen läuft: Stand, Restzeit und Zwischenergebnis](img/assistant-tune.jpg)
-*Einlernen läuft: Stand, Restzeit und Zwischenergebnis*
-
-**1** Was gerade läuft, wie viele Läufe fertig sind und wie lange es noch dauert · **2** Jede ausprobierte Einstellung mit gelösten Aufgaben und Zeit je Aufgabe; die beste ist markiert · **3** Aufgaben der laufenden Einstellung – Maus darüber zeigt Werkzeuge bzw. warum es nicht geklappt hat · **4** Abbrechen oder schließen – das Einlernen läuft dann im Hintergrund weiter · **5** Schmale Leiste im Assistenten, solange es läuft; Klick öffnet das Fenster wieder
-
-#### Was dabei passiert
-
-- **Grundmessung:** Wie viele Aufgaben löst das Modell, wie lange braucht es je Aufgabe?
-- **Weniger Werkzeuge, knappe Ergebnisse:** Kleine Modelle verlieren bei vielen Werkzeugen und langen Antworten den Überblick.
-- **Mit Beispielen:** Gelöste Aufgaben werden zu Beispielen, die das Modell später mitbekommt. Gemessen wird dabei nur mit Beispielen aus *anderen* Aufgaben – das Ergebnis ist also ehrlich.
-- **Erst nachdenken** und **ohne Zufall:** gründlicher bzw. gleichmäßiger, aber oft langsamer.
-- Jeder Schritt baut auf dem bisher besten auf. Behalten wird, was am meisten Aufgaben löst; bei Gleichstand das Schnellere.
-
-Danach gilt die gefundene Einstellung in jedem Gespräch mit diesem Modell; im Chat steht „Eingelernt: löst … von 20 Testaufgaben". Für Entwurfsaufträge (Schaltplan, Bibliothek, neue Platine) bekommt das Modell trotzdem alle Werkzeuge.
-
-> 💡 **Tipp:** Die Gewichte des Modells ändern sich dabei nicht – es lernt die Arbeitsweise, die auf deinem Rechner am besten klappt. Das geht in Minuten statt Stunden und braucht keine zusätzliche Software.
-
-> ⚠️ **Achtung:** Während des Einlernens ist der Chat mit demselben Modell langsamer, weil sich beide die Grafikkarte teilen. **Zurücksetzen** im Fenster löscht die gespeicherte Einstellung wieder.
-
-Siehe auch: [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen](#t-assistant-wissen)
-
 <a id="t-assistant-wissen"></a>
-### Wissen des Assistenten: Fachwissen, eigene Unterlagen, anlernen
+### Wissen des Assistenten: Fachwissen, eigene Unterlagen, Korrekturen
 
-*Der Assistent schlägt in einer Wissensbasis zu Elektronik, Bauteilen, Layout und Fertigung nach. Du kannst eigene Unterlagen ergänzen, Antworten korrigieren und ein lokales Modell beliebig lange anlernen – das Gelernte übersteht Updates.*
+*Antwortet Claude hier im Chat, schlägt es in einer Wissensbasis zu Elektronik, Bauteilen, Layout und Fertigung nach. Du kannst eigene Unterlagen ergänzen und Antworten korrigieren.*
 
-Der Knopf **Wissen** oben im Assistenten öffnet die Wissensbasis. Darin stehen 24 geprüfte Themen Grundwissen – von Widerständen, Kondensatoren und Spannungsreglern über Entkopplung, USB, CAN und Motortreiber bis zu Leiterbahnbreite, Abständen, Lagenaufbau, Masseführung, EMV, Thermik, Vias, Fertigungsgrenzen und Bestückung – dazu die ganze BoardLab-Hilfe, deine eigenen Unterlagen und deine Korrekturen.
+Geht der Chat hier mit Claude Code, steht oben im Assistenten der Knopf **Wissen**. Er öffnet die Wissensbasis. Darin stehen 24 geprüfte Themen Grundwissen – von Widerständen, Kondensatoren und Spannungsreglern über Entkopplung, USB, CAN und Motortreiber bis zu Leiterbahnbreite, Abständen, Lagenaufbau, Masseführung, EMV, Thermik, Vias, Fertigungsgrenzen und Bestückung – dazu die ganze BoardLab-Hilfe, deine eigenen Unterlagen und deine Korrekturen.
 
-Bei jeder Frage sucht BoardLab die passenden Abschnitte heraus und legt sie dem Modell vor. So kann auch ein kleines lokales Modell schwierige Fachfragen beantworten oder ein ganzes Projekt verstehen, das du schilderst. Der Assistent mit Claude nutzt dieselbe Wissensbasis über das Werkzeug „search_knowledge“.
+Claude schlägt dort über das Werkzeug „search_knowledge“ nach. Gesucht wird nach Wörtern, auf deinem Rechner und ohne Internet. Programme, die du über **KI verbinden (MCP)** anschließt, benutzen diese Wissensbasis nicht.
 
-![Wissen des Assistenten: Bestand, Anlernen mit Fortschritt](img/assistant-wissen.jpg)
-*Wissen des Assistenten: Bestand, Anlernen mit Fortschritt*
+![Wissen des Assistenten](img/assistant-wissen.jpg)
+*Wissen des Assistenten*
 
-**1** Was in der Wissensbasis steht: Themen, Hilfe, eigene Unterlagen, Korrekturen, gelernte Fragewege und ob die Bedeutungssuche läuft · **2** Stand des Anlernens: Frage, Fortschritt und Restzeit · **3** Zwischenergebnis: richtig, beim ersten Fragen richtig, dazugelernt · **4** Die letzten Fragen – ✓ richtig, „gelernt“ erst nach dem Nachlernen, ✗ sitzt noch nicht (Maus darüber zeigt, was fehlte)
-
-#### Anlernen: kurz, gründlich oder Dauerlauf
-
-- **Kurz:** nur, was seit dem letzten Update neu oder geändert ist, was bisher nicht saß, und eine Stichprobe. Dauert wenige Minuten.
-- **Gründlich:** alle 162 Prüffragen zu allen Themen; die Suche wird dabei komplett neu aufgebaut.
-- **Dauerlauf:** erst gründlich, danach Runde um Runde mit Fragen, die das Modell selbst umformuliert. Jede Umformulierung, die nicht gleich zum richtigen Abschnitt führt, wird als neuer Frageweg gelernt. Läuft, bis du **Stoppen** drückst – auch über Nacht.
-
-Beim Anlernen beantwortet das Modell jede Prüffrage mit der Wissensbasis als Nachschlagewerk. Ist die Antwort falsch, sucht BoardLab den Abschnitt, in dem die Antwort steht, hängt die Frage dort als **Frageweg** an und fragt noch einmal. Fragewege bleiben dauerhaft – die Suche findet das Wissen danach auch bei anders gestellten Fragen.
-
-#### Was ein Update ändert – und was nicht
-
-- Die Wissensbasis liegt in deinem Benutzerordner (Ordner `wissen`), nicht im Programm. Ein Update ersetzt nur das **Grundwissen**; eigene Unterlagen, Korrekturen, Fragewege und Lernstände bleiben.
-- Ändert ein Update einen Abschnitt, behält er seine Fragewege.
-- Nach einem Update steht im Assistenten **Neues Grundwissen seit dem Update – Kurz nachlernen …**. „Kurz“ lernt nur das Neue nach, „Gründlich“ alles bis ins Detail.
-- Vor jedem Speichern wird die vorige Fassung als `wissen.json.bak` gesichert.
-- Zwei BoardLab-Fenster teilen sich die Wissensbasis: Was eines dazulernt, geht im anderen nicht verloren.
+**1** Was in der Wissensbasis steht: Themen, Hilfe, eigene Unterlagen, Korrekturen · **2** Eigene Unterlagen: Text einfügen oder Dateien hinzufügen · **3** Ausprobieren, welche Abschnitte zu einer Frage gefunden werden
 
 #### Eigene Unterlagen und Korrekturen
 
-- **Eigene Unterlagen:** Text einfügen oder Dateien hinzufügen (PDF-Datenblätter, TXT, Markdown). Lange Texte werden in Abschnitte geteilt. Der Assistent sagt dazu, dass es deine Unterlage ist.
-- **Korrigieren und merken …** unter der letzten Antwort: Schreib, was richtig ist. Die Korrektur hat bei ähnlichen Fragen künftig Vorrang, egal welches Modell hier antwortet.
-- **Nachschlagen ausprobieren** zeigt, welche Abschnitte der Assistent zu einer Frage bekäme.
+- **Eigene Unterlagen:** Text einfügen oder Dateien hinzufügen (PDF-Datenblätter, TXT, Markdown). Lange Texte werden in Abschnitte geteilt.
+- **Korrigieren und merken …** unter der letzten Antwort: Schreib, was richtig ist. Die Korrektur hat bei ähnlichen Fragen künftig Vorrang.
+- **Nachschlagen ausprobieren** zeigt, welche Abschnitte der Assistent zu einer Frage fände.
+
+#### Was ein Update ändert – und was nicht
+
+- Die Wissensbasis liegt in deinem Benutzerordner (Ordner `wissen`), nicht im Programm. Ein Update ersetzt nur das **Grundwissen**; eigene Unterlagen und Korrekturen bleiben.
+- Vor jedem Speichern wird die vorige Fassung als `wissen.json.bak` gesichert.
+- Zwei BoardLab-Fenster teilen sich die Wissensbasis: Was du in einem ergänzt, geht im anderen nicht verloren.
 
 #### Entscheidungen klar und gegliedert
 
-Fragst du nach einer Entscheidung – welches Bauteil, LDO oder Schaltregler, welche Lage, wie verlegen –, antwortet der Assistent immer gleich gegliedert: **Empfehlung**, **Warum** (mit Zahlen), **Alternativen**, **Risiken und Prüfen** und **Nächster Schritt**. Rechenwerte holt er aus den Rechnern statt sie zu schätzen.
+Fragst du nach einer Entscheidung – welches Bauteil, LDO oder Schaltregler, welche Lage, wie verlegen –, antwortet der Assistent gegliedert: **Empfehlung**, **Warum**, **Alternativen**, **Risiken und Prüfen** und **Nächster Schritt**. Rechenwerte holt er aus den Rechnern statt sie zu schätzen.
 
-![Entscheidungsfrage an das lokale Modell: gegliederte Antwort, darunter „Korrigieren und merken“](img/assistant-wissen-chat.jpg)
-*Entscheidungsfrage an das lokale Modell: gegliederte Antwort, darunter „Korrigieren und merken“*
+> ⚠️ **Achtung:** Wo es um Sicherheit geht (Netzspannung, Isolation), gilt trotzdem: Norm und Datenblatt prüfen.
 
-> 💡 **Tipp:** Die **Bedeutungssuche** braucht das kleine Suchmodell nomic-embed-text (274 MB). Fehlt es, bietet der Dialog an, es zu laden; bis dahin sucht BoardLab nach Wörtern – das trifft bei den Prüffragen schon 98 %.
-
-> ⚠️ **Achtung:** Die Gewichte des Modells ändern sich beim Anlernen nicht. Das ist Absicht: So geht nichts verloren, wenn du das Modell wechselst oder Ollama es aktualisiert, und das Wissen bleibt nachprüfbar. Wo es um Sicherheit geht (Netzspannung, Isolation), gilt trotzdem: Norm und Datenblatt prüfen.
-
-Siehe auch: [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Lokales Modell einlernen](#t-assistant-tune) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant)
+Siehe auch: [Assistent: deine KI baut und prüft mit](#t-assistant) · [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect)
 
 <a id="t-open"></a>
 ### Platine öffnen, neu beginnen, speichern
@@ -701,15 +611,14 @@ Schneller geht es mit **Strg+K** und dem Wort `offline`.
 
 - Teiledaten, Preise, Bestand, Datenblätter und 3D-Modelle bei LCSC, JLCPCB, EasyEDA und DigiKey
 - Updates bei GitHub
-- Ollama und Modelle für die lokale KI
 
 Was schon geladen ist, bleibt nutzbar, Preise und Bestand mit ihrem Datum. Was fehlt, steht als nicht geprüft oder ohne Preis da. Der Schalter gilt auch für die KI-Programme, die mit BoardLab arbeiten. Sie können ihn nicht selbst umlegen. Ist dort noch ein älteres BoardLab eingetragen, steht ein Hinweis am Schalter: unter **KI verbinden (MCP)** den Eintrag erneuern.
 
-> ⚠️ **Achtung:** Nicht erfasst sind andere Programme: Der Assistent mit Claude, die verbundenen KI-Programme, EasyEDA und dein Browser nutzen das Internet weiter. Soll auch der Assistent offline arbeiten, oben auf **Lokal** umschalten.
+> ⚠️ **Achtung:** Nicht erfasst sind andere Programme: Der Assistent mit Claude, die verbundenen KI-Programme, EasyEDA und dein Browser nutzen das Internet weiter.
 
 > 💡 **Tipp:** Ohne die Suche nach Updates bekommst du auch Fehlerkorrekturen nicht mit. Ab und zu einschalten und nachsehen.
 
-Siehe auch: [Updates: neue Versionen von GitHub](#t-update) · [Bibliothek: Symbole, Footprints, Online-Teile](#t-library) · [Lokale KI: Assistent ohne Internet](#t-assistant-local)
+Siehe auch: [Updates: neue Versionen von GitHub](#t-update) · [Bibliothek: Symbole, Footprints, Online-Teile](#t-library) · [Assistent: deine KI baut und prüft mit](#t-assistant)
 
 <a id="t-help"></a>
 ### Hilfe und Tutorials benutzen
@@ -745,7 +654,7 @@ Mit **Strg+K** oder **Strg+F** öffnet sich mitten im Fenster ein Suchfeld. Ein 
 
 > 💡 **Tipp:** Wer eine Funktion sucht, tippt einfach ihren Namen – die Palette findet auch Hilfethemen mit diesem Wort.
 
-Siehe auch: [Tastenkürzel](#t-shortcuts) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant)
+Siehe auch: [Tastenkürzel](#t-shortcuts) · [Assistent: deine KI baut und prüft mit](#t-assistant)
 
 <a id="t-shortcuts"></a>
 ### Tastenkürzel
@@ -2453,7 +2362,7 @@ Große Modelle lesen die Platine lieber im Ganzen und nennen danach ihre Funde. 
 
 Für kleine Modelle gibt es ein Werkzeugprofil mit nur 15 Werkzeugen: beim Eintrag in deinem KI-Programm die Umgebungsvariable BOARDLAB_PROFIL auf pruefen setzen oder --profil=pruefen anhängen. Ohne Angabe bleiben alle Werkzeuge.
 
-> 💡 **Tipp:** BoardLab ruft dafür selbst keine KI auf. Es geht mit jedem Programm, das sich mit BoardLab verbinden lässt, auch mit lokalen Modellen.
+> 💡 **Tipp:** BoardLab ruft dafür selbst keine KI auf. Es geht mit jedem Programm, das sich mit BoardLab verbinden lässt.
 
 Siehe auch: [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Warnungen freigeben](#t-waivers) · [Freigabeseite: alles auf einen Blick, bevor es hinausgeht](#t-release-page)
 

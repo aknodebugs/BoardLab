@@ -15,7 +15,7 @@ import { appVersion } from '../mcp/resources'
 import { INSTRUCTIONS, registerTools } from '../mcp/tools'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
-import type { ToolDef, ToolRunner } from './local'
+import type { ToolDef, ToolRunner } from './toolRunner'
 import { NotTaken, together } from './together'
 import { NOTES } from '../mcp/calcTools'
 
@@ -98,9 +98,9 @@ export const ASSISTANT_PROMPT = [
   'Antworte auf Deutsch, kurz und in einfachen Worten, ohne Markdown-Tabellen. Am Ende in zwei, drei Sätzen: was jetzt anders ist, was die Prüfung sagt und was noch offen ist.'
 ].join('\n')
 
-/** Werkzeuge der Live-Brücke für den lokalen Assistenten: derselbe Weg wie bei Claude Code (MCP über HTTP). */
+/** Werkzeuge der Live-Brücke für den automatischen Entwurf: derselbe Weg wie bei Claude Code (MCP über HTTP). */
 export async function liveToolRunner(s: Pick<LiveServer, 'url' | 'token'>): Promise<ToolRunner & { close: () => Promise<void> }> {
-  const client = new Client({ name: 'boardlab-lokal', version: '0.1.0' })
+  const client = new Client({ name: 'boardlab-entwurf', version: '0.1.0' })
   await client.connect(new StreamableHTTPClientTransport(new URL(s.url), { requestInit: { headers: { Authorization: 'Bearer ' + s.token } } }))
   let defs: ToolDef[] | null = null
   return {
@@ -115,10 +115,3 @@ export async function liveToolRunner(s: Pick<LiveServer, 'url' | 'token'>): Prom
     close: () => client.close()
   }
 }
-
-/** Rolle für lokale Modelle: wie bei Claude, dazu die Hinweise des Servers (die Claude Code von selbst bekommt). */
-export const LOCAL_PROMPT = () => [
-  ASSISTANT_PROMPT.replace(' (mcp__boardlab__…)', ''),
-  INSTRUCTIONS(true),
-  'Rufe Werkzeuge immer über die Werkzeug-Schnittstelle auf, nie als Text. Rate keine Werkzeugnamen.'
-].join('\n')

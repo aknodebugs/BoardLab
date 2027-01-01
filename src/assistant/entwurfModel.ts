@@ -1,8 +1,5 @@
-// Sprachmodell-Teile des autonomen Entwurfs: Auftrag → Anforderungen (strukturiert) und Einschätzung (Text).
-// Lokal über Ollama mit JSON-Schema als „format" (strukturierte Ausgabe, auch kleine Modelle halten sich daran),
-// bei OpenAI-kompatiblen Servern über response_format. Claude (Abo) bekommt dieselbe Aufgabe als Text.
-import type { LocalServer } from './local'
-import { localFetch, thinkFor } from './local'
+// Sprachmodell-Teile des autonomen Entwurfs: Auftrag → Anforderungen (JSON) und andere Aufgaben mit festem Schema.
+// Die Aufgabe geht als Text an Claude Code; ohne angemeldetes Claude Code liest der Stichwort-Parser den Auftrag.
 import { LIMITS, LOAD_SWITCH, REQUIREMENTS_SCHEMA } from '../core/design/requirements'
 import { availableControllers, CONTROLLERS, DEFAULT_MCU } from '../core/design/controllers'
 
@@ -41,31 +38,7 @@ export function parseJsonLoose(t: string): unknown {
   throw new Error('kein JSON in der Antwort')
 }
 
-async function localCall(o: { server: LocalServer; model: string; system: string; user: string; schema?: object; signal: AbortSignal; f?: typeof fetch; temperature?: number }): Promise<string> {
-  const f = o.f ?? fetch, ollama = o.server.kind === 'ollama'
-  const messages = [{ role: 'system', content: o.system }, { role: 'user', content: o.user }]
-  const body = ollama
-    ? { model: o.model, messages, stream: false, ...(o.schema ? { format: o.schema } : {}), options: { temperature: o.temperature ?? 0.1, num_ctx: 8192 }, keep_alive: '30m', ...thinkFor(o.model, false) }
-    : { model: o.model, messages, stream: false, temperature: o.temperature ?? 0.1, ...(o.schema ? { response_format: { type: 'json_schema', json_schema: { name: 'anforderungen', schema: o.schema } } } : {}) }
-  const r = await localFetch(f, o.server.base + (ollama ? '/api/chat' : '/v1/chat/completions'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal: o.signal })
-  if (!r.ok) throw new Error(`lokaler Server ${r.status}: ${(await r.text().catch(() => '')).slice(0, 200)}`)
-  const j = await r.json() as { message?: { content?: string }; choices?: { message?: { content?: string } }[] }
-  return (ollama ? j.message?.content : j.choices?.[0]?.message?.content) ?? ''
-}
-
-/** Auftrag → Anforderungen mit einem lokalen Modell. */
-export async function localUnderstand(o: { server: LocalServer; model: string; text: string; signal: AbortSignal; f?: typeof fetch }): Promise<unknown> {
-  return parseJsonLoose(await localCall({ ...o, system: UNDERSTAND_PROMPT, user: o.text, schema: REQUIREMENTS_SCHEMA }))
-}
-/** Einschätzung als Text mit einem lokalen Modell. */
-export async function localAssess(o: { server: LocalServer; model: string; prompt: string; signal: AbortSignal; f?: typeof fetch }): Promise<string> {
-  return (await localCall({ ...o, system: 'Antworte auf Deutsch, sachlich und knapp.', user: o.prompt, temperature: 0.3 })).replace(/<think>[\s\S]*?<\/think>/g, '').trim()
-}
-/** Beliebige Aufgabe mit JSON-Schema (Mitdenken, Deutung von Nachträgen) mit einem lokalen Modell. */
-export async function localJson(o: { server: LocalServer; model: string; prompt: string; schema: object; signal: AbortSignal; f?: typeof fetch }): Promise<unknown> {
-  return parseJsonLoose(await localCall({ ...o, system: 'Du bist erfahrener Elektronikentwickler. Antworte nur mit JSON nach dem Schema, Texte auf Deutsch.', user: o.prompt, temperature: 0.2 }))
-}
-/** Dieselbe Aufgabe für Claude (ohne Werkzeuge): Schema im Text – nur einmal, wenn die Aufgabe es schon nennt (revisePrompt). */
+/** Beliebige Aufgabe mit JSON-Schema (ohne Werkzeuge): Schema im Text – nur einmal, wenn die Aufgabe es schon nennt (revisePrompt). */
 export const claudeJsonPrompt = (prompt: string, schema: object) => {
   const s = JSON.stringify(schema)
   return prompt.includes(s) ? prompt : `${prompt}\n\nSchema der Antwort:\n${s}\n\nGib nur das JSON aus.`

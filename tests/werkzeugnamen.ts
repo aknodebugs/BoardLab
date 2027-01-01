@@ -25,7 +25,7 @@ const registers = (n: ts.Node) => {
   const p = n.parent
   if (ts.isCallExpression(p) && p.arguments[0] === n && /^(tool|this\.called|s\.called)$/.test(p.expression.getText())) return true
   if (ts.isBinaryExpression(p) && p.operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken) return true
-  for (let x: ts.Node | undefined = p; x; x = x.parent) if (ts.isVariableDeclaration(x) && /^(REPLACED|KEEP_LIVE|EASY_LOCKED)$/.test(x.name.getText())) return true
+  for (let x: ts.Node | undefined = p; x; x = x.parent) if (ts.isVariableDeclaration(x) && /^(REPLACED|EASY_LOCKED)$/.test(x.name.getText())) return true
   return false
 }
 for (const f of files) {

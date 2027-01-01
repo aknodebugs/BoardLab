@@ -6,13 +6,13 @@ import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { appOutDirs } from '../src/mcp/files'
 import { Session } from '../src/mcp/session'
-import { sessionRunner } from '../src/assistant/tune'
+import { sessionRunner } from '../tools/sessionRunner'
 import { approvesPlan, changedFields, confirmsOnly, designArgs, docTracker, finalMessage, isChosen, mergeRequirements, modelOnlyFeatures, projectChanged, projectKey, projectOfLive, REPLACING_TOOLS, replacesProject, replyParts, report, runEntwurf, withoutDependents, withRequires, type ChooseSpec, type EntwurfOptions, type EntwurfProgress } from '../src/assistant/entwurf'
 import { claudeJsonPrompt, parseJsonLoose } from '../src/assistant/entwurfModel'
 import { coerceRequirements, LOAD_SWITCH, parseRequirements, type Requirements } from '../src/core/design/requirements'
 import { applySuggestions, costOf, type Suggestion } from '../src/core/design/suggest'
 import { REVISE_SCHEMA, revisePrompt, reviseRequirements } from '../src/core/design/revise'
-import type { ToolRunner } from '../src/assistant/local'
+import type { ToolRunner } from '../src/assistant/toolRunner'
 
 /** Fragen zur Art des Geräts (questions.ts) kommen seit 0.9 vor den Ergänzungen: Bus im Fahrzeug, Ort und Kontakte der Relais */
 const DEVICE = /Fahrzeug|Relais auf der Platine|Relaiskontakte|Vorschlag:/
@@ -32,7 +32,7 @@ ok((parseJsonLoose('<think>hm</think>```json\n{"a":1}\n```') as { a: number }).a
   const q = parseRequirements('Ein Gerät für die Werkstatt')
   const m2 = mergeRequirements({ ...q.req, features: ['i2c'] }, q.req, q.known)
   ok(m2.features.includes('i2c'), 'Zusammenführen: ohne Stichworte gelten die Funktionen des Modells')
-  // Claude bekommt das Schema im Text: beim Nachtrag genau einmal und dasselbe wie bei lokalen Modellen (REVISE_SCHEMA)
+  // Claude bekommt das Schema im Text: beim Nachtrag genau einmal (REVISE_SCHEMA)
   const sch = JSON.stringify(REVISE_SCHEMA), cp = claudeJsonPrompt(revisePrompt(p.req, 'mach es besser'), REVISE_SCHEMA)
   ok(cp.split(sch).length === 2 && claudeJsonPrompt('Aufgabe', { a: 1 }).includes('{"a":1}'), 'Claude-Aufgabe: Schema genau einmal im Text')
 }
