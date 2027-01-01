@@ -132,7 +132,7 @@ try {
 // Live-Aufnahme im Worker: ein zweiter Start ersetzt den ersten, statt daneben weiterzulaufen
 {
   const seen: { type: string }[] = []
-  ;(globalThis as unknown as { self: unknown }).self = { postMessage: (m: { type: string }) => seen.push(m) }
+  ;(globalThis as unknown as { self: unknown }).self = { postMessage: (m: { type: string }) => seen.push(m), addEventListener: () => { /* Bauteildaten (partDataIn.ts) kommen hier nicht */ } }
   await import('../src/renderer/src/thermalWorker')
   const { importBoard } = await import('../src/core/importBoard'), { demoKicadPcb } = await import('../src/core/demo'), { classify } = await import('../src/core/packages'), { emptyConfig } = await import('../src/core/circuit/build')
   const demo = importBoard('demo.kicad_pcb', new TextEncoder().encode(demoKicadPcb()))

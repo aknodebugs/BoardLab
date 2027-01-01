@@ -123,7 +123,7 @@ console.log('Status der Schritte')
   ok(c.drc[0] > 0, `Verstoß gegen den Abstand zählt als Fehler (${c.drc.join(' / ')})`)
   // Nachgebauter Thread: Er antwortet erst, wenn der Test es sagt
   const jobs: (() => void)[] = []
-  G.Worker = class { onmessage?: (e: { data: unknown }) => void; postMessage(m: { id: number; board: Board }) { jobs.push(() => this.onmessage?.({ data: { id: m.id, counts: stepCounts(structuredClone(m.board)) } })) } terminate() { /* nichts */ } }
+  G.Worker = class { onmessage?: (e: { data: unknown }) => void; postMessage(m: { id: number; board: Board }) { if ('partData' in m) return /* nimmt im echten Thread partDataIn.ts entgegen */; jobs.push(() => this.onmessage?.({ data: { id: m.id, counts: stepCounts(structuredClone(m.board)) } })) } terminate() { /* nichts */ } }
   const a = countFindings(b), mid = countFindings({ ...b, tracks: [] }), last = countFindings({ ...b })
   jobs.shift()!(); ok(await a === null && await mid === null && jobs.length === 1, 'überholte Stände melden nichts, gerechnet wird nur der jüngste')
   jobs.shift()!(); assert.deepStrictEqual(await last, c); ok(true, '… und der bekommt sein Ergebnis')
