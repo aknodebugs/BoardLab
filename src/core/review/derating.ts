@@ -5,7 +5,7 @@
 // einem hier genannten Datenblatt; der geforderte Anteil der Grenze (Profil) ist eine Entwurfsregel und als Richtwert gekennzeichnet.
 import { ownSink, SINK_HINT, sinkLikely } from '../parts/heatsink'
 import { fetConduction, rdsHot } from '../thermal/losses'
-import { isPin, withProps } from '../model'
+import { isPin, kindPrefix, withProps } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Input, Trust } from '../calc/basis'
 import { netCurrents } from '../current/ampacity'
@@ -71,7 +71,7 @@ export const DERATING: DeratingProfile = { mlcc: 0.8, elko: 0.8, tantal: 0.5, po
 
 /** Höchste Umgebungstemperatur, für die die Platine gebaut wird: aus dem Einsatzort im Auftrag, sonst der Standard. Alle Rechnungen nehmen dieselbe Zahl. */
 export const ambientOf = (b: Board): number => b.design?.want?.find(w => w.key === 'ambient')?.v ?? +(b.design?.assumptions?.map(t => /(?:Schaltschrank|Fahrzeug)[^°]{0,24}?bis (\d{2}) °C/.exec(t)?.[1]).find(x => x) ?? DERATING.ambient)
-export const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+export const prefix: (f: Footprint) => string = kindPrefix
 const sig = (v: number, d = 3) => String(+v.toPrecision(d)).replace('.', ',')
 /** Wert mit passendem Vorsatz und Dezimalkomma */
 export function show(v: number, unit: string): string {

@@ -11,6 +11,7 @@
 // Eine Obergrenze ist nur belegt, wenn Bauteilart, Spannungen und alle Lastwege bekannt sind. Führt ein Ausgang an eine Klemme, einen Motor oder etwas
 // Unbekanntes, trägt die Schätzung den Grund dafür (open): Die Frage nach der Leistung bleibt dann stehen.
 // Jeder Wert trägt „geschaetzt" oder „richtwert" und einen Bereich ab 0, nie „Datenblatt".
+import { kindPrefix } from '../model'
 import type { Basis, Input } from '../calc/basis'
 import { isPin, type Board, type Footprint } from '../model'
 import { drivesGate } from '../current/loadPath'
@@ -54,7 +55,7 @@ const QG_TYP = 60, QG_MAX = 250
 const SUPERCAP = 0.05
 /** Speicherkondensator. „1F“ und „10F“ liest die Werterkennung nicht als Kapazität (F steht dort auch für andere Kürzel), am Kondensator ist es eindeutig */
 export const superCap = (f: Footprint): boolean => (faradOf(f) ?? +(f.value.replace(',', '.').match(/^\s*(\d+(?:\.\d+)?)\s*F(?![A-Z0-9])/i)?.[1] ?? 0)) >= SUPERCAP
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const de = (v: number, d = 2) => (Math.round(v * 10 ** d) / 10 ** d).toString().replace('.', ',')
 const mW = (w: number) => w < 1 ? `${de(w * 1000, w < 0.01 ? 1 : 0)} mW` : `${de(w)} W`
 const mA = (a: number) => a < 1 ? `${de(a * 1000, 1)} mA` : `${de(a)} A`

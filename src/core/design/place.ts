@@ -4,6 +4,7 @@
 // Stromkette nach links; bei fit:false zusätzlich Strafe fürs Überschreiten der Platine). Unter der Antenne entsteht ein
 // Sperrbereich auf allen Kupferlagen. Rein und deterministisch: gleiche Platine + gleiche Optionen = gleiches Ergebnis
 // (seed ändert nur die Startreihenfolge – für „andere Anordnung" in den Verbesserungsrunden).
+import { kindPrefix } from '../model'
 import type { Board, Footprint, Shape, Vec2 } from '../model'
 import { isFiducial, isTestPoint } from '../model'
 import { footprintBox, moveFootprint, rotateFootprint } from '../edit/edit'
@@ -48,7 +49,7 @@ export function placeGroups(board: Board): Map<string, string[]> {
 export const fpId = (f: Footprint) => f.props.FootprintId ?? f.lib
 // Steckmodule mit eigener USB-Buchse (Raspberry Pi Pico) zählen wie ein Steckverbinder: die Buchse gehört an die Kante
 // (fremde Bibliotheken: am Bezeichner CN/CON/USB oder am Namen der Bauform; Lötbrücken JP/SJ und Lötpunkte zählen nicht)
-export const isConnector = (f: Footprint) => /^J(?!P)/i.test(f.ref) || /Connector|TerminalBlock|USB(?!LC)/i.test(fpId(f)) || /^Module:RaspberryPi_Pico/i.test(fpId(f))
+export const isConnector = (f: Footprint) => /^J(?!P)/i.test(f.ref) || /^H\d/i.test(f.ref) && kindPrefix(f) === 'J' || /Connector|TerminalBlock|USB(?!LC)/i.test(fpId(f)) || /^Module:RaspberryPi_Pico/i.test(fpId(f))
   // Stiftleisten heißen oft JP oder P: ab drei Durchsteckpins ist es keine Lötbrücke mehr
   || (f.pads.length > 2 && f.pads.every(p => p.type !== 'smd') && (/^(JP|P)\d/i.test(f.ref) || /(?:^|[:_-])[12]X\d{1,2}(?!\d)/i.test(fpId(f))) && !/Relay|Relais|^K\d/i.test(f.ref + fpId(f)))
   || (f.pads.length > 1 && !/^(JP|SJ|SW|Y|U|IC|Q|D|R|C|L|K)\d/i.test(f.ref) && (/^(CN|CONN?|USB)\d*$/i.test(f.ref) || /JST|Barrel|DC[-_ ]?(?:Jack|Socket)|RJ-?(?:11|12|45)|Pin_?Header|Pin_?Socket|Screw_?Terminal|Phoenix/i.test(fpId(f))))

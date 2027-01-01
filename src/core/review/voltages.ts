@@ -3,6 +3,7 @@
 // Ferrite, Spulen, 0-Ω-Brücken und Dioden (abzüglich Flussspannung) sowie über Spannungsteiler.
 // Ein Netz kann mehrere Quellen haben (USB und Akku über zwei Dioden): Alle werden mit Herkunft gesammelt. Für Grenzwerte zählt die
 // höchste (v), für die Anzeige die Nennspannung (nom). Was nicht herleitbar ist, bleibt ohne Eintrag – nie eine Vermutung.
+import { kindPrefix } from '../model'
 import { isPin } from '../model'
 import type { Board, Footprint } from '../model'
 import { mpnOf } from '../export/jlc'
@@ -48,7 +49,7 @@ export interface NetVoltage {
   sources: VoltSource[]
 }
 
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const de = (v: number) => (Math.round(v * 100) / 100).toString().replace('.', ',')
 
 /** Zwei Ziffern hinter der Reihe = Ausgangsspannung in Zehntelvolt (ME6211C33, HT7533, MCP1700-3302, TLV75733P, LD1117S33, AP1117E33) */

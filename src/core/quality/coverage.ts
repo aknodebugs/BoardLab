@@ -1,6 +1,6 @@
 // Wie viel vom Urteil auf einer Rechnung beruht. „Kein Fehler gefunden" heißt wenig, wenn zu den Leistungsteilen Strom oder Spannung fehlen:
 // Dann hat niemand sie geprüft. Gezählt werden die Grenzwerte der Bauteile (derating.ts), Leistungsteile dreifach, denn dort brennt es zuerst.
-import { isPin, type Board } from '../model'
+import { isPin, kindPrefix, type Board } from '../model'
 import { deratingChecks, limitCtx, type LimitCheck, type LimitCtx } from '../review/derating'
 import type { Marks } from './settled'
 import { drivesGate } from '../current/loadPath'
@@ -61,7 +61,7 @@ const SMALL_OUT = 0.3
 type Part = LimitCtx['parts'][number]
 /** Baustein mit Leistungsstufe, zu dem keine Grenze bekannt ist: an seiner Art (Katalogtext, Beschreibung, Typname) oder an Versorgung und Ausgängen erkannt. Ohne Pinnamen entscheidet die Art allein */
 const darkStage = (c: LimitCtx, f: Part): boolean => {
-  const k = (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase(); if (isConnector(f) || /^(R|C|L|D|Q|J|TP|F|FB|Y)$/.test(k)) return false
+  const k = kindPrefix(f); if (isConnector(f) || /^(R|C|L|D|Q|J|TP|F|FB|Y)$/.test(k)) return false
   const n = catalogNote(f), about = `${n?.category ?? ''} ${n?.descr ?? ''} ${f.descr ?? ''} ${f.props.Description ?? ''}`, name = [f.value, mpnOf(f.props), n?.mpn ?? ''].map(t => t.toUpperCase().replace(/[\s_-]/g, '')), kind = name.some(t => STAGE_NAME.test(t)) || STAGE_KIND.test(about) && !/gate.?driver|gate-?treiber|controller/i.test(about)
   // Ein Gate-Treiber steuert die Leistungsstufe nur: Die Last hängt an den Transistoren, und die zählen selbst
   if (drivesGate(c.board, f)) return false
@@ -103,7 +103,7 @@ const PLUG = new Set(['header', 'socket', 'usb', 'connector', 'terminal', 'jack'
  * Anzeige-LEDs, Stecker, Taster, Quarze, Brücken, Prüfpunkte und Mechanik.
  */
 export function mustCheck(ctx: LimitCtx, f: LimitCtx['parts'][number]): boolean {
-  const k = (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase(), n = ctx.nets(f), pins = new Set(f.pads.filter(isPin).map(p => p.num || `${p.at.x}/${p.at.y}`)).size, kind = ctx.pk(f).kind
+  const k = kindPrefix(f), n = ctx.nets(f), pins = new Set(f.pads.filter(isPin).map(p => p.num || `${p.at.x}/${p.at.y}`)).size, kind = ctx.pk(f).kind
   if (ctx.isIC(f) || /^(Q|T)$/.test(k)) return pins > 2 || n.some(x => !!ctx.v(x)) || /^(Q|T)$/.test(k)
   if (n.length < 2 || isConnector(f) || PLUG.has(kind)) return false
   if (/^R[A-Z]?$/.test(k) && ohmOf(f) !== undefined || /^(C|L|FB|F|FU|JP|SJ|SW|TP|FID|NT|Y)$/.test(k) || /^(LED|LD)$/.test(k) || k === 'D' && /LED/i.test(ctx.text(f))) return false

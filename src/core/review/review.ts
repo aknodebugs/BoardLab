@@ -1,6 +1,7 @@
 // Entwurfsprüfung auf Schaltungsebene: typische Beschaltungsfehler aus der Netzliste der Platine erkennen.
 // Jede Regel nennt ihre Quelle (Norm, Spezifikation oder Datenblatt), damit sich der Befund nachprüfen lässt.
 // Arbeitet auf Bezeichnern, Werten, Pad-Nummern und Netznamen – Pin-Namen kommen aus dem Schaltplan, falls vorhanden.
+import { kindPrefix } from '../model'
 import { isPin, withProps } from '../model'
 import type { Board, Footprint, Pad, Vec2 } from '../model'
 import type { Finding } from '../checks'
@@ -57,7 +58,7 @@ type Kind = 'R' | 'C' | 'L' | 'LED' | 'ALED' | 'D' | 'Q' | 'IC' | 'XTAL' | 'CONN
 export interface Part { f: Footprint; kind: Kind; ohm?: number; farad?: number; nets: number[] }
 interface Pin { part: Part; pad: Pad }
 
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const text = (f: Footprint) => `${f.value} ${f.lib} ${f.props.LibRef ?? ''} ${f.props.Description ?? ''}`
 const CRYSTAL = /crystal|quarz|xtal|resonator|HC-?49|\d\s*[MK]HZ/i
 const MODULE_RE = /ESP32|ESP8266|ESP-?\d\d|STM32|ATMEGA|ATTINY|RP2\d{3}|NRF5\d|SAM[DE]\d|CH32|GD32/i

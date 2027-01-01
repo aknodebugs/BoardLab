@@ -1,6 +1,7 @@
 // Netzspannung auf der Platine: Welche Netze hängen galvanisch am Stromnetz, und halten sie Luft- und Kriechstrecken?
 // Grenzwerte nach IEC 60664-1 für FR4 (Werkstoffgruppe IIIb), Verschmutzungsgrad 2, bis 2000 m Höhe.
 // Hinweise mit Normstelle, keine Freigabe.
+import { kindPrefix } from '../model'
 import { isPin } from '../model'
 import type { Board, Footprint, Vec2 } from '../model'
 import type { Violation } from '../drc'
@@ -40,7 +41,7 @@ export interface MainsMap {
   unclear: { net: number; why: string }[]
 }
 
-const prefix = (f: Footprint) => (f.ref.match(/^[A-Za-z]+/)?.[0] ?? '').toUpperCase()
+const prefix: (f: Footprint) => string = kindPrefix
 const padNets = (f: Footprint) => [...new Set(f.pads.filter(p => isPin(p) && p.net > 0).map(p => p.net))]
 /** Kleinspannung am Namen: Spannung bis 60 V oder typische Signal- und Versorgungsnamen */
 function lowVoltage(name: string): boolean {

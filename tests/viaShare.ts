@@ -73,8 +73,9 @@ const load = (b: Board) => trackLoads(b).find(l => l.name === 'VMOT')!
   ok(scoreDesign(b).gates.some(g => !g.ok && /Vias tragen/.test(g.title)), 'und sperren die Bestellung')
   const small = structuredClone(b); small.vias.push({ at: { x: 25, y: 15 }, d: 0.4, drill: 0.2, net: n }); const g = scoreDesign(small).gates.find(x => !x.ok && /Vias tragen/.test(x.title))
   ok(!!g && /Bohrung 0,3 mm.*trägt einzeln 1,48 A/.test(g.detail ?? ''), `der genannte Tragwert gehört zum genannten Via, nicht zu einem kleineren daneben (${g?.detail})`)
-  const blind: Board = { ...b, footprints: b.footprints.map(f => f.ref === 'J2' ? { ...f, ref: 'TP2' } : f) }, q = load(blind)
+  const blind: Board = { ...b, footprints: b.footprints.map(f => f.ref === 'J2' ? { ...f, ref: 'C2' } : f) }, q = load(blind)
   ok(!q.viaSolved && q.open!.vias.length === 2 && scoreDesign(blind).reservations.some(t => /Vias nicht geprüft/.test(t)), 'ohne erkennbare Last: „nicht geprüft", höchstens fast fertig')
+  ok(load({ ...b, footprints: b.footprints.map(f => f.ref === 'J2' ? { ...f, ref: 'TP2' } : f) }).weakVias.length === 2, 'eine Klemme mit dem Bezeichner TP2 zählt als Last wie J2')
 }
 {
   // Dieselbe Platine, andere Angaben: Das Ergebnis darf nicht aus der vorigen Rechnung stammen
