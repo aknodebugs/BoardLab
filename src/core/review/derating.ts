@@ -514,23 +514,25 @@ function semis(c: LimitCtx, add: ReturnType<typeof collector>) {
       if (!gv) add(f, { ...G, limit: gm, missing: 'Gate-Ansteuerung nicht erkennbar', source: gs })
       else if (!gm) add(f, { ...G, value: gv.u, missing: NO_LIM, source: gs })
       else add(f, { ...G, value: gv.u, limit: gm, source: gs, detail: `${gv.how}: ${show(gv.u, 'V')} zwischen Gate und Source, erlaubt sind ±${gm} V. Darüber schlägt das Gate-Oxid durch, der Transistor ist sofort defekt.`, todo: `Gate-Spannung mit Widerstandsteiler oder Z-Diode (Gate–Source) begrenzen oder einen Typ mit höherer Gate-Spannung nehmen.` })
-      const i = through(c, [x.d, x.s]), I = { rule: 'derate-current', what: 'Drain-Strom', unit: 'A', share: c.prof.semiI, source: `${d?.idMax ? origin(d, 'idMax').source : 'Datenblatt nötig'}: ID max (bei Leistungstypen für 25 °C Gehäuse; in der Praxis begrenzt die Wärme früher); ${rule}` }
+      // Manche Blätter nennen Dauerstrom und Widerstand je Gate-Spannung: Es zählt die Zeile der Schaltung
+      const on = d && atGate(d, driveVolts(c, f, x, ch))
+      const i = through(c, [x.d, x.s]), I = { rule: 'derate-current', what: 'Drain-Strom', unit: 'A', share: c.prof.semiI, source: `${on?.idMax ? origin(on, 'idMax').source : 'Datenblatt nötig'}: ID max (bei Leistungstypen für 25 °C Gehäuse; in der Praxis begrenzt die Wärme früher); ${rule}` }
       // Überschlag mit dem Wärmewiderstand des Datenblatts; die Wärmerechnung der Platine (Belastungsprobe) ist genauer
       // Parallele Transistoren teilen sich den Strom; am Schaltknoten fließt er nur einen Teil der Zeit, dort gilt der Überschlag nicht
       const twins = c.parts.filter(q => isFet(c, q) && q.value === f.value && fetNets(c, q).d === x.d && fetNets(c, q).s === x.s).length || 1
       // Ab hier zählt überall der Strom je Transistor, sonst würde die Meldung mit steigendem Strom milder
       const each = (i ?? 0) / twins, split = twins > 1 ? ` je Transistor (${show(i ?? 0, 'A')} auf ${twins} parallele, gleichmäßig verteilt angenommen)` : ''
-      const on = d && atGate(d, driveVolts(c, f, x, ch)), w = i !== undefined && d && on?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(each, on.rdsOn / 1000 * rdsHot(d.vdsMax, tjOf(d))) : undefined, sunk = ownSink(f), heat = w !== undefined && (d?.rthJA || sunk) ? { w, tj: c.prof.ambient + w * (sunk ? (d?.rthJC ?? 3) + 0.5 + sunk : d!.rthJA!) } : undefined
-      if (i === undefined) add(f, { ...I, limit: d?.idMax, missing: NO_I, inputs: askAmps(c, [x.d, x.s]) })
-      else if (!d?.idMax) add(f, { ...I, value: each, missing: NO_LIM })
+      const w = i !== undefined && d && on?.rdsOn && !c.sw(x.d) && !c.sw(x.s) ? fetConduction(each, on.rdsOn / 1000 * rdsHot(d.vdsMax, tjOf(d))) : undefined, sunk = ownSink(f), heat = w !== undefined && (d?.rthJA || sunk) ? { w, tj: c.prof.ambient + w * (sunk ? (d?.rthJC ?? 3) + 0.5 + sunk : d!.rthJA!) } : undefined
+      if (i === undefined) add(f, { ...I, limit: on?.idMax, missing: NO_I, inputs: askAmps(c, [x.d, x.s]) })
+      else if (!d || !on?.idMax) add(f, { ...I, value: each, missing: NO_LIM })
       // Der Datenblattwert gilt bei 25 °C am Gehäuse. Ohne Wärmerechnung belegt er nichts, was über den Wert bei 25 °C Umgebung hinausgeht
-      else if (d.idCase && !heat && each <= d.idMax && !(d.idAmb !== undefined && each <= d.idAmb)) add(f, { ...I, value: each, limit: d.idMax, missing: 'Grenze gilt nur bei 25 °C am Gehäuse, die Erwärmung ist nicht bekannt' })
-      else if (heat && heat.tj > tjOf(d) && each <= d.idMax && sinkLikely(c.board, f)) add(f, { ...I, value: each, limit: d.idMax, missing: `${SINK_HINT}. Ohne wären es bei ${show(heat.w, 'W')} rund ${Math.round(heat.tj)} °C` })
-      else if (heat && heat.tj > tjOf(d) && each <= d.idMax) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ${sunk ? `mit dem eingetragenen Kühlkörper (${show(sunk, 'K/W')})` : `ohne Kühlkörper ${rthAt(d)}`} rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${tjOf(d)} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
-      else if (heat && each <= d.idMax && f.pads.some(q => q.type === 'smd') && c.prof.ambient + heat.w * fewCu(d) > tjOf(d)) add(f, { ...I, state: 'warn', value: each, limit: d.idMax, title: `${f.ref} (${f.value}): ${show(each, 'A')} nur mit viel Kupfer am Drain`, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt. ${show(heat.w, 'W')} Verlust ergeben auf der Prüfplatine des Herstellers rund ${Math.round(heat.tj)} °C im Chip, mit wenig Kupfer am Drain rund ${Math.round(c.prof.ambient + heat.w * fewCu(d))} °C (Richtwert), erlaubt sind ${tjOf(d)} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Unter „Wärme" (power_thermal) mit dem Kupfer dieser Platine nachrechnen; mehr Fläche am Drain oder einen Typ mit kleinerem RDS(on) nehmen.' })
+      else if (d.idCase && !heat && each <= on.idMax && !(on.idAmb !== undefined && each <= on.idAmb)) add(f, { ...I, value: each, limit: on.idMax, missing: 'Grenze gilt nur bei 25 °C am Gehäuse, die Erwärmung ist nicht bekannt' })
+      else if (heat && heat.tj > tjOf(d) && each <= on.idMax && sinkLikely(c.board, f)) add(f, { ...I, value: each, limit: on.idMax, missing: `${SINK_HINT}. Ohne wären es bei ${show(heat.w, 'W')} rund ${Math.round(heat.tj)} °C` })
+      else if (heat && heat.tj > tjOf(d) && each <= on.idMax) add(f, { ...I, state: 'warn', value: each, limit: on.idMax, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt, die Wärme nicht: ${show(heat.w, 'W')} Verlust ergeben ${sunk ? `mit dem eingetragenen Kühlkörper (${show(sunk, 'K/W')})` : `ohne Kühlkörper ${rthAt(d)}`} rund ${Math.round(heat.tj)} °C im Chip, erlaubt sind ${tjOf(d)} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Typ mit kleinerem RDS(on) oder größerem Gehäuse nehmen, mehr Kupfer am Drain vorsehen.' })
+      else if (heat && each <= on.idMax && f.pads.some(q => q.type === 'smd') && c.prof.ambient + heat.w * fewCu(d) > tjOf(d)) add(f, { ...I, state: 'warn', value: each, limit: on.idMax, title: `${f.ref} (${f.value}): ${show(each, 'A')} nur mit viel Kupfer am Drain`, detail: `Den Strom von ${show(each, 'A')}${split} erlaubt das Datenblatt. ${show(heat.w, 'W')} Verlust ergeben auf der Prüfplatine des Herstellers rund ${Math.round(heat.tj)} °C im Chip, mit wenig Kupfer am Drain rund ${Math.round(c.prof.ambient + heat.w * fewCu(d))} °C (Richtwert), erlaubt sind ${tjOf(d)} °C (Dauerstrom, voll angesteuert, ${c.prof.ambient} °C Umgebung).`, todo: 'Unter „Wärme" (power_thermal) mit dem Kupfer dieser Platine nachrechnen; mehr Fläche am Drain oder einen Typ mit kleinerem RDS(on) nehmen.' })
       // Nur eine Untergrenze des Widerstands: Ob der Transistor den Strom trägt, ist damit nicht belegt
-      else if (on && 'below' in on && each <= d.idMax * c.prof.semiI) add(f, { ...I, value: each, limit: d.idMax, missing: 'Durchlasswiderstand bei der Gate-Spannung der Schaltung steht nicht im Datenblatt oder die Gate-Spannung ist nicht bekannt' })
-      else add(f, { ...I, value: each, limit: d.idMax, detail: `${show(each, 'A')}${split || ' am Netz eingetragen'}, erlaubt sind ${show(d.idMax, 'A')}.`, todo: 'Stärkeren Typ nehmen oder parallel schalten; Verlustwärme unter „Wärme" prüfen.' })
+      else if (on && 'below' in on && each <= on.idMax * c.prof.semiI) add(f, { ...I, value: each, limit: on.idMax, missing: 'Durchlasswiderstand bei der Gate-Spannung der Schaltung steht nicht im Datenblatt oder die Gate-Spannung ist nicht bekannt' })
+      else add(f, { ...I, value: each, limit: on.idMax, detail: `${show(each, 'A')}${split || ' am Netz eingetragen'}, erlaubt sind ${show(on.idMax, 'A')}.`, todo: 'Stärkeren Typ nehmen oder parallel schalten; Verlustwärme unter „Wärme" prüfen.' })
     } else if (d?.cls === 'bjt') {
       const n = c.nets(f), r = c.roles(f), by = (re: RegExp) => f.pads.find(q => q.net && re.test(r.get(q.num) || q.num.toUpperCase()))?.net, cn = by(/^(C|COLLECTOR)$/), en = by(/^(E|EMITTER)$/)
       const V = { rule: 'derate-vce', what: 'Kollektor-Emitter-Spannung', unit: 'V', share: c.prof.semiV, source: `${origin(d, 'vceMax').source}: VCEO; ${rule}` }
@@ -653,9 +655,9 @@ function supplies(c: LimitCtx, add: ReturnType<typeof collector>) {
   }
 }
 /** Datenblatt und eingebaute Daten widersprechen sich stark: Beide Zahlen nennen, gerechnet ist mit der ungünstigeren */
-export function sheetClashes(c: LimitCtx): { ref: string; value: string; text: string }[] {
-  const by = new Map<string, { ref: string; value: string; text: string }>()
-  for (const f of c.parts) { const l = c.data(f)?.clash?.filter(x => !x.near); if (l?.length && !by.has(f.value)) by.set(f.value, { ref: f.ref, value: f.value, text: l.map(clashText).join('; ') }) }
+export function sheetClashes(c: LimitCtx): { ref: string; value: string; text: string; /** nur eine Angabe zur Umgebung, kein Widerspruch */ ambient?: true }[] {
+  const by = new Map<string, { ref: string; value: string; text: string; ambient?: true }>()
+  for (const f of c.parts) { const l = c.data(f)?.clash?.filter(x => !x.near); if (l?.length && !by.has(f.value)) by.set(f.value, { ref: f.ref, value: f.value, text: l.map(clashText).join('; '), ...(l.every(x => x.ambient) ? { ambient: true as const } : {}) }) }
   return [...by.values()]
 }
 

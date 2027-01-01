@@ -44,6 +44,25 @@ console.log('Grenztemperatur')
   only(blatt('ZXN4711', [{ q: 'vds', max: 30 }, { q: 'tj_max', min: -55, max: 150, name: 'Operating and Storage Junction Temperature Range' }])); ok(part(fet('ZXN4711', 5, 1), 'Q1').tMax === 150, 'einzelner Transistor mit Betriebsangabe: 150 °C')
   only(blatt('ZXN4711', [{ q: 'vds', max: 30 }, { q: 'tj_max', max: 175, name: 'Junction temperature' }])); ok(part(fet('ZXN4711', 5, 1), 'Q1').tMax === 125, 'ohne das Wort Betrieb: bleibt bei 125 °C')
 }
+{
+  // Betriebsgrenze gleich dem Grenzwert, oder der Grenzwert fehlt: kein Beleg, die bisherige Grenze anzuheben
+  const s = ldo('LM2576S-3.3', 0.1, 12), z = ldo('ZXL33-3.3', 0.1), op = (max: number): Row => ({ q: 'tj_op', min: -40, max }), ab = (max: number): Row => ({ q: 'tj_max', min: -40, max, name: 'Junction temperature' })
+  for (const [b, m] of [[s, 'LM2576S-3.3'], [z, 'ZXL33-3.3']] as const) {
+    only(blatt(m, [op(150)])); ok(part(b, 'U1').tMax === 125, `${m}: Betriebsgrenze 150 °C ohne Grenzwert daneben hebt nichts an (${part(b, 'U1').tMax} °C)`)
+    only(blatt(m, [op(150), ab(150)])); ok(part(b, 'U1').tMax === 125, `${m}: Betriebsgrenze gleich dem Grenzwert hebt nichts an`)
+    only(blatt(m, [op(140), ab(150)])); ok(part(b, 'U1').tMax === 140, `${m}: eigener, höherer Grenzwert daneben belegt 140 °C`)
+    only(blatt(m, [op(140), ab(150)], { match: { level: 'familie', found: 'LM2576', page: 1, rest: 'S' } })); ok(part(b, 'U1').tMax === 125, `${m}: Typ nicht genau genannt: hebt nichts an`)
+    only(blatt(m, [op(140), ab(150)], { match: { level: 'genau', found: m, page: 1, pkg: { name: 'SOT-23-5', named: false } } })); ok(part(b, 'U1').tMax === 125, `${m}: Bauform nicht im Blatt: hebt nichts an`)
+  }
+  const air = ldo('ZXL33-3.3', 0.1); only(blatt('ZXL33-3.3', [op(70), ab(150)])); ok(part(air, 'U1').tMax === 125 && designReview(air).some(x => x.rule === 'sheet-clash' && x.severity === 'info' && /Umgebung/.test(x.title) && /70 °C/.test(x.detail)), 'Betriebsbereich bis 70 °C bei 150 °C Grenzwert: vermutlich die Umgebung, Hinweis statt Grenze')
+  only(blatt('ZXL33-3.3', [op(105), ab(150)])); ok(part(air, 'U1').tMax === 105, '105 °C bleibt eine Betriebsgrenze')
+  const p = chip('ZXS900', 5.8); only(blatt('ZXS900', [{ q: 'vin', min: 2.5, max: 5.5 }, { q: 'vin_abs', max: 6.5 }])); ok(check(p, 'derate-supply', 'U1')?.state === 'error', 'Versorgung über der Betriebsgrenze, unter dem Grenzwert: Fehler')
+}
+console.log('Dauerstrom je Gate-Spannung')
+{
+  const I = [{ q: 'vds', max: 30 }, { q: 'vgs_th', min: 0.6, max: 1.5 }, { q: 'rds_on', max: 0.03, at: { vgs: 10 } }, { q: 'rds_on', max: 0.06, at: { vgs: 3 } }, { q: 'id', max: 4.8, at: { vgs: 4.5, ta: 25 } }, { q: 'id', max: 2, at: { vgs: 3, ta: 25 } }] as Row[]; only(blatt('ZXN4711', I))
+  const lim = (g: number | undefined) => check(fet('ZXN4711', g, 2.5), 'derate-current', 'Q1'); ok(lim(12)?.limit === 4.8 && lim(12)?.state !== 'error', `12 V am Gate: 4,8 A (${lim(12)?.state})`); ok(lim(3.3)?.limit === 2 && lim(3.3)?.state === 'error', '3,3 V am Gate: 2 A, 2,5 A sind zu viel'); ok(lim(undefined)?.limit === 2, 'Gate-Spannung nicht bekannt: die strengste Zeile')
+}
 console.log('Durchlasswiderstand und Gate-Spannung')
 {
   const F = [{ q: 'vds', max: 75 }, { q: 'vgs_th', min: 2, max: 4 }, { q: 'rds_on', max: 0.011, at: { vgs: 10 } }] as Row[]; only(blatt('ZXN75', F))
@@ -92,7 +111,8 @@ console.log('Erzeugt: unpassende Werte verbessern nichts')
   }
   /** Werte, die passen; mit ihnen darf sich etwas bessern, durch zusätzliche unpassende nicht weiter */
   const good: Record<string, ((amps: number) => Row)[]> = {
-    all: [() => ({ q: 'tj_op', min: -40, max: any([105, 125, 150]) }), () => ({ q: 'rth_ja', max: u(80, 400), cond: 'minimum pad' })],
+    // Der Grenzwert steht immer dabei und liegt darüber: Ein zusätzlicher, unpassender darf daran nichts ändern
+    all: [() => ({ q: 'tj_op', min: -40, max: any([105, 125]) }), () => ({ q: 'rth_ja', max: u(80, 400), cond: 'minimum pad' })],
     Q: [() => ({ q: 'vds', max: u(20, 100) }), a => ({ q: 'id', max: +(a * u(0.6, 4)).toPrecision(3), at: { ta: 25 } }), () => ({ q: 'rds_on', max: u(0.02, 0.2), at: { vgs: any([2.5, 4.5]) } }), () => ({ q: 'vgs_th', min: 0.5, max: 1.5 }), () => ({ q: 'vgs_max', max: any([8, 12, 20]) })],
     U: [() => ({ q: 'vin', min: 2.5, max: any([4.5, 5.5, 15, 36]) }), a => ({ q: 'iout', max: +(a * u(0.6, 4)).toPrecision(3) }), a => ({ q: 'iq', max: 0.005, at: { iout: a } })],
     D: [() => ({ q: 'vrrm', max: any([10, 20, 40]) }), a => ({ q: 'if_av', max: +(a * u(0.6, 4)).toPrecision(3) }), a => ({ q: 'vf', max: u(0.3, 1.1), at: { if: a * 5 } })]

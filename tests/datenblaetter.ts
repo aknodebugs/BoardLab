@@ -326,6 +326,14 @@ try {
     await old.importPdf(weakPdf, 'blatt.pdf', [part('QPS7777')], 'QPS7777', true); old.store.put({ ...rec, reader: 1, at: '2020-01-01T00:00:00Z' }); await once(old, [part('QPS7777')]); ok(old.store.get('QPS7777')?.match?.level === 'nutzer', 'eine ausdrückliche Zuordnung des Nutzers bleibt'); ok(Date.now() - Date.parse(old.store.get('QPS7777')!.at) < 60e3, 'neu gelesen: neues Datum, damit Fenster und KI-Werkzeuge es übernehmen')
   }
 
+  console.log('Gespeichertes PDF lässt sich mit dem neuen Leser nicht lesen')
+  {
+    const first = loader('wf'); await first.importPdf(PDF, 'blatt.pdf', [part('QX3400')]); first.store.put({ ...first.store.get('QX3400')!, reader: 1 }); let tries = 0
+    const l = new SheetLoader((first as unknown as { ctx: ExtCtx }).ctx, { store: first.store, read: async () => { tries++; throw new Error('kaputt') } }), log = console.error; console.error = () => {}
+    for (let i = 0; i < 4; i++) { l.ensure([part('QX3400')]); await l.done() }
+    ok(tries === 1 && l.store.get('QX3400')?.state === 'da' && !!l.store.get('QX3400')?.values?.length, `einmal je Start versucht, die alten Werte bleiben (${tries})`); l.ensure([part('QX3400')], true); await l.done(); ok(tries === 2, 'auf Wunsch noch einmal'); console.error = log
+  }
+
   console.log('Vom Nutzer hineingezogen')
   {
     const l = loader('d'), ps = [part('QX3400'), part('QXR5430')], a = await l.importPdf(PDF, 'blatt.pdf', ps)

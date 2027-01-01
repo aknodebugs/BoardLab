@@ -69,6 +69,8 @@ export interface PartData {
   rdsOnly?: true
   /** idMax gilt bei 25 °C Gehäusetemperatur; Dauerstrom bei 25 °C Umgebung (A) */
   idCase?: true; idAmb?: number
+  /** Dauerstrom höchstens je Gate-Spannung (A), kleinste zuerst; amb: bei 25 °C Umgebung */
+  idAt?: { vgs: number; a: number; amb?: number; from: string }[]
   /** Gate-Ladung höchstens und typisch (C) bei at Volt, Eingangskapazität (F), Schwelle (V); Ladung beim Umschalten (nC); Ausgangskapazität (pF) */
   gate?: { qg: number; typ: number; at: number; ciss?: number; vth?: number; from: string }
   swing?: { nC: number; whole: boolean; /** Höchstwert, nicht nur typisch */ firm?: true; from: string }; cossPf?: { v: number; from: string }

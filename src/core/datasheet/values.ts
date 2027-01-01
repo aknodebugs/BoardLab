@@ -157,10 +157,22 @@ function headAt(L: Line[], i: number): Head | undefined {
 // ---------------------------------------------------------------- Abschnitte
 
 const SECTION: [Sec, RegExp][] = [
-  ['abs', /absolute\s+max|maximum\s+ratings?|limiting\s+values|absolute\s+ratings?/i], ['rec', /recommended\s+operating|operating\s+(?:conditions|ratings|range)/i],
+  ['abs', /absolute\s+max\w*(?:\s+(?:ratings?|values?))?|maximum\s+ratings?|limiting\s+values|absolute\s+ratings?/i], ['rec', /(?:recommended\s+)?(?:dc\s+)?operating\s+(?:conditions?|ratings?|ranges?)\b/i],
   ['thermal', /thermal\s+(?:information|characteristics?|resistance|data|metric|properties)/i], ['elec', /^(?:mosfet\s+)?specifications\b|electrical\s+(?:characteristics?|specifications?|parameters?|properties)|electro-?optical|static\s+(?:characteristics|parameters)|dynamic\s+characteristics|(?:dc|ac|switching)\s+(?:electrical\s+)?characteristics/i]
 ]
-const secOf = (l: Line): Sec | undefined => l.toks.length > 22 || /(?:\.\s*){6}/.test(l.text) ? undefined : SECTION.find(([, re]) => { const m = l.text.match(re); return !!m && m.index! < 25 && !/\b(?:may|can|should|exceed|beyond|see|refer)\b/i.test(l.text) })?.[0]
+/** Vor dem Stichwort einer Überschrift stehen höchstens ihre Nummer („6.3“, „Table 5-1.“, „[ 2 ]“) und bis zu drei großgeschriebene Wörter („General“, „TIP31C“) */
+const LEAD = /^[*†]?\s*(?:(?:TABLE|Table|SECTION|Section)\s*)?[[(]?\s*(?:[A-Z]?[\d.\-–]*\d)?\s*[\])]?[.:]?\s*(?:[A-Z][\w/+-]*\s*){0,3}$/, PROSE = /\b(?:over|under|within|at|see|the|for|in|to|of|on|and|added|updated|changed)\b/i
+/**
+ * Ein neuer Abschnitt beginnt nur mit einer Überschrift. Sätze nennen dieselben Wörter: „over the recommended operating junction temperature range“ steht unter
+ * „Absolute Maximum Ratings“, und was darunter folgt, sind Grenzwerte. Für Wärmeangaben reicht das Stichwort, dort heißen auch die Zeilen selbst so
+ */
+function heading(text: string, m: RegExpMatchArray): boolean {
+  const before = text.slice(0, m.index).trim(), after = text.slice(m.index! + m[0].length).trim()
+  if (!/^[^a-z]*[A-Z]/.test(text) || !LEAD.test(before) || PROSE.test(before)) return false
+  // Dahinter: nichts, eine Klammer, ein Zusatz („for LM339B“, „Marking Diagram“), aber kein Satz und bei Betriebsbedingungen keine Werte („Operating range –40 125 °C“)
+  return !after || !/^[.a-z]/.test(after) && !/^[-–−+]?\s*\d.*(?:°|\dV|\bV\b)/.test(after) || /^(?:and|for|at|unless|per|continued)\b/.test(after)
+}
+const secOf = (l: Line): Sec | undefined => l.toks.length > 22 || /(?:\.\s*){6}/.test(l.text) ? undefined : SECTION.find(([s, re]) => { const m = l.text.match(re); return !!m && m.index! < 25 && !/\b(?:may|can|should|exceed|beyond|see|refer)\b/i.test(l.text) && (s === 'thermal' || heading(l.text, m)) })?.[0]
 
 // ---------------------------------------------------------------- Zeilen
 

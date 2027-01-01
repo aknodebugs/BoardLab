@@ -9,7 +9,7 @@ import { seedOrigin, type PartData } from '../parts/db'
 import { factOf, sheetOf, sheetsKnown, sheetsVersion, type SheetFacts } from './facts'
 import type { DsValue, Quantity } from './values'
 
-export interface SheetClash { field: keyof PartData; label: string; unit: string; /** Wert im Datenblatt und in den anderen Daten */ sheet: number; other: number; used: 'sheet' | 'other'; from: string; /** geringer Unterschied: Das Blatt nennt den günstigeren Wert, belegt aber nicht, dass er dasselbe meint */ near?: true }
+export interface SheetClash { field: keyof PartData; label: string; unit: string; /** Wert im Datenblatt und in den anderen Daten */ sheet: number; other: number; used: 'sheet' | 'other'; from: string; /** geringer Unterschied: Das Blatt nennt den günstigeren Wert, belegt aber nicht, dass er dasselbe meint */ near?: true; /** Betriebsangabe, die nach der Umgebung aussieht: der Grenzwert der Sperrschicht im selben Blatt */ ambient?: number }
 type Part = Pick<Footprint, 'ref' | 'value' | 'props' | 'lib'> & Partial<Pick<Footprint, 'pads'>>
 /** Ab diesem Verhältnis gilt eine Abweichung als stark. Spannungsklassen liegen dicht beieinander, dort ist schon ein Drittel ein anderer Typ */
 const FAR = { V: 1.3, other: 2 }
@@ -54,12 +54,14 @@ function feed(f: Part, s: SheetFacts, seed: PartData | undefined, catalog: Parti
   const out: Record<string, unknown> = {}, marks: Record<string, string> = {}, clash: SheetClash[] = []
   /** Zeilen einer Größe, die für dieses Bauteil gelten: bei Werten, die am Gehäuse hängen, nur mit genannter Bauform (facts.ts) */
   const rows = (q: Quantity) => factOf({ ...s, values: s.values.filter(v => v.q === q).slice(0, 1) }, q) ? s.values.filter(v => v.q === q && cool(v)) : []
+  /** Nur ein Blatt, das genau diese Teilenummer und, soweit bekannt, diese Bauform nennt, darf eine vorhandene Grenze lockern */
+  const exact = s.match.level === 'genau' && s.match.pkg?.named !== false
   const from = (v: DsValue) => `Datenblatt ${s.match.found || s.mpn}, S. ${v.page}, automatisch gelesen${v.cond ? ` (${v.cond.slice(0, 60)})` : ''}`
   /** Wert eintragen. worse nennt die ungünstige Richtung für den Fall einer starken Abweichung; ohne sie wird nicht verglichen */
   const put = (field: keyof PartData, v: DsValue, x: number, o: { worse?: 'min' | 'max'; label?: string; unit?: string; /** dieselbe Größe unter derselben Bedingung: Dann darf der Wert auch günstiger sein */ same?: boolean } = {}) => {
     const other = base[field], n = typeof other === 'number' ? Math.abs(other) : undefined
     if (o.worse && n && x) {
-      const far = Math.max(n / x, x / n) >= (o.unit === 'V' ? FAR.V : FAR.other), mine = o.worse === 'min' ? x <= n : x >= n, keep = !mine && (far || !o.same)
+      const far = Math.max(n / x, x / n) >= (o.unit === 'V' ? FAR.V : FAR.other), mine = o.worse === 'min' ? x <= n : x >= n, keep = !mine && (far || !o.same || !exact)
       if (far || keep) clash.push({ field, label: o.label ?? field, unit: o.unit ?? '', sheet: x, other: n, used: keep ? 'other' : 'sheet', from: from(v), ...(far ? {} : { near: true as const }) })
       if (keep) return
     }
@@ -74,7 +76,14 @@ function feed(f: Part, s: SheetFacts, seed: PartData | undefined, catalog: Parti
   // temperature“ unter den Grenzwerten und dürfen so warm betrieben werden. Ein absoluter Grenzwert allein senkt eine Grenze, hebt aber keine
   {
     const single = kind !== 'u' && kind !== 'aled' && kind !== 'led', op = least([...rows('tj_op'), ...(single && !rows('tj_op').length ? rows('tj_max').filter(v => /operat/i.test(`${v.name} ${v.quote}`)) : [])], max), top = least(rows('tj_max'), max), label = 'höchste Sperrschichttemperatur'
-    if (op) put('tjMax', op, Math.min(max(op)!, top ? max(top)! : Infinity), { worse: 'min', label, unit: '°C', same: true })
+    // Manche Blätter schreiben den Bereich der Umgebung als „TJ“ in die Tabelle (LM339: 0 bis 70 °C bei einem Grenzwert von 150 °C): nennen, nicht danach rechnen
+    const air = op && top && !single && max(op)! < 100 && max(top)! >= 150
+    // Angehoben wird die bisherige Grenze nur, wenn das Blatt neben der Betriebsgrenze einen höheren Grenzwert nennt. Fehlt er oder ist er gleich, ist die Zeile womöglich selbst der Grenzwert.
+    // Einzelne Halbleiter nennen ihre Betriebsgrenze nur dort: Das gilt, solange keine eingebaute Grenze strenger ist
+    const t = op && Math.min(max(op)!, top ? max(top)! : Infinity), firm = exact && (single && !base.tjMax || !!op && !!top && max(top)! > max(op)!)
+    if (air) clash.push({ field: 'tjMax', label, unit: '°C', sheet: max(op)!, other: base.tjMax ?? 125, used: 'other', from: from(op), ambient: max(top)! })
+    if (op && !air && (firm || base.tjMax || t! <= 125)) put('tjMax', op, t!, { worse: 'min', label, unit: '°C', same: firm })
+    else if (op && !air) { out.tjAbs = t; marks.tjAbs = from(op) }
     else if (top && base.tjMax) put('tjMax', top, max(top)!, { worse: 'min', label: `${label} (im Blatt nur als absoluter Grenzwert)`, unit: '°C' })
     else if (top) { out.tjAbs = max(top); marks.tjAbs = from(top) }
   }
@@ -99,6 +108,9 @@ function feed(f: Part, s: SheetFacts, seed: PartData | undefined, catalog: Parti
     if (l.length) limit('idMax', 'id', 'Dauerstrom', 'A', l); else if (amb && !(base.idMax && base.rthJC !== undefined)) limit('idMax', 'id', 'Dauerstrom', 'A', ta)
     if (tc.length && marks.idMax) out.idCase = true
     if (amb) out.idAmb = Math.min(max(amb)!, (out.idMax ?? base.idMax ?? Infinity) as number)
+    // Mehrere Gate-Spannungen: je Spannung eine Zeile, die der Schaltung wählt atGate. Ein vorhandener strengerer Wert bleibt die Obergrenze
+    const used = l.length ? l : ta, gates = [...new Set(used.map(vgsOf))]
+    if (marks.idMax && gates.length > 1 && gates.every(Boolean)) out.idAt = (gates as number[]).sort((a, b) => a - b).map(vgs => { const v = least(used.filter(r => vgsOf(r) === vgs), max)!, q = least(ta.filter(r => vgsOf(r) === vgs), max), a = Math.min(max(v)!, base.idMax ?? Infinity); return { vgs, a, ...(q ? { amb: Math.min(max(q)!, a) } : {}), from: from(v) } })
     // Durchlasswiderstand: eine Zeile je Gate-Spannung. Solange niemand die der Schaltung kennt, gilt die ungünstigste (atGate)
     const by = new Map<number, DsValue>(); for (const v of rows('rds_on')) { const u = vgsOf(v); if (u && v.max !== undefined && Math.abs(by.get(u)?.max ?? 0) < Math.abs(v.max)) by.set(u, v) }
     const list = [...by].sort((a, b) => a[0] - b[0]).map(([vgs, v]) => ({ vgs, mohm: Math.abs(v.max!) * 1000, from: from(v), v }))
@@ -129,13 +141,15 @@ function feed(f: Part, s: SheetFacts, seed: PartData | undefined, catalog: Parti
     }
   } else if (kind === 'u' || kind === 'aled') {
     // Zwei getrennte Bereiche („3 bis 3,6 V“ und „4,5 bis 5,5 V“): Welcher gilt, hängt von der Beschaltung ab und bleibt offen
-    const fits = (l: DsValue[]) => { const a = most(l, min), b = least(l, max); return a && b && min(a)! > max(b)! ? [] : l }, rec = (v: DsValue) => v.sec === 'rec'
+    const fits = (l: DsValue[]) => { const a = most(l, min), b = least(l, max); return a && b && min(a)! > max(b)! ? [] : l }, rec = (v: DsValue) => v.sec === 'rec', over = least(rows('vin_abs'), max)
+    // Wie bei der Temperatur: Ein eingebauter Höchstwert steigt nur, wenn das Blatt darüber noch einen Grenzwert nennt
+    const proven = (v: DsValue) => rec(v) && !!over && max(over)! > max(v)!
     const vin = fits(rows('vin')), hi = least(vin, max), lo = most(vin, min), one = rails === 1 || kind === 'aled'
     // Mehrere Versorgungen: Welche die Zeile meint, ist nicht zu erkennen. Am Regler zählt der Eingang (derating.ts nimmt vinMax nur dort)
-    if (kind === 'u') { if (hi) put('vinMax', hi, max(hi)!, { worse: 'min', label: 'größte Eingangsspannung', unit: 'V', same: rec(hi) }); if (lo) put('vinMin', lo, min(lo)!, { worse: 'max', label: 'kleinste Eingangsspannung', unit: 'V', same: rec(lo) }) }
+    if (kind === 'u') { if (hi) put('vinMax', hi, max(hi)!, { worse: 'min', label: 'größte Eingangsspannung', unit: 'V', same: proven(hi) }); if (lo) put('vinMin', lo, min(lo)!, { worse: 'max', label: 'kleinste Eingangsspannung', unit: 'V', same: rec(lo) }) }
     // „Input voltage“ meint bei Logikbausteinen die Signaleingänge, die oft mehr vertragen als die Versorgung: Hier zählt nur, was Versorgung heißt
     const feedRow = vin.filter(v => /suppl|operating|\bV\s?(CC|DD|S|M|BAT)\d?\b/i.test(`${v.name} ${v.quote.trim().split(/\s+/)[0]}`)), top = least(feedRow, max), low = most(feedRow, min)
-    if (one && !seed?.supplyPin) { if (top) put('vccMax', top, max(top)!, { worse: 'min', label: 'höchste Versorgungsspannung', unit: 'V', same: rec(top) }); if (low) put('vccMin', low, min(low)!, { worse: 'max', label: 'kleinste Versorgungsspannung', unit: 'V', same: rec(low) }) }
+    if (one && !seed?.supplyPin) { if (top) put('vccMax', top, max(top)!, { worse: 'min', label: 'höchste Versorgungsspannung', unit: 'V', same: proven(top) }); if (low) put('vccMin', low, min(low)!, { worse: 'max', label: 'kleinste Versorgungsspannung', unit: 'V', same: rec(low) }) }
     const ab = least(rows('vin_abs'), max); if (ab && kind === 'u' && one && max(ab)! >= ((out.vccMax ?? base.vccMax ?? 0) as number)) put('vPeak', ab, max(ab)!, { worse: 'min', label: 'Grenzwert der Versorgung', unit: 'V', same: true })
     limit('ioutMax', 'iout', 'höchster Ausgangsstrom', 'A')
     const io = (out.ioutMax ?? base.ioutMax) as number | undefined, drop = io ? least(rows('vdo').filter(v => (ampsOf(v) ?? 0) >= 0.98 * io), max) : undefined
@@ -157,11 +171,13 @@ function ledAmps(f: Part, c: DsValue, iq: DsValue | undefined, from: string): { 
 }
 
 /**
- * Durchlasswiderstand für die Gate-Spannung der Schaltung: die Zeile mit gleicher oder kleinerer Spannung. undefined = Spannung nicht bekannt, dann bleibt
+ * Durchlasswiderstand und Dauerstrom für die Gate-Spannung der Schaltung: die Zeile mit gleicher oder kleinerer Spannung. undefined = Spannung nicht bekannt, dann bleibt
  * die ungünstigste Zeile. below: Die Schaltung liegt unter allen Zeilen, oder die Gate-Spannung ist nicht bekannt und allein das Blatt nennt Werte. Der Wert
  * ist dann nur eine Untergrenze; er kann ein „zu heiß“ belegen, nie ein „in Ordnung“.
  */
-export function atGate<T extends Partial<PartData>>(d: T, vgs: number | undefined): T & { below?: true } {
+export function atGate<T extends Partial<PartData>>(p: T, vgs: number | undefined): T & { below?: true } {
+  const i = vgs !== undefined && !p.own?.includes('idMax') && p.idAt ? p.idAt.filter(r => r.vgs <= vgs * 1.02).at(-1) ?? p.idAt[0] : undefined
+  const d = i ? { ...p, idMax: i.a, ...(i.amb !== undefined ? { idAmb: i.amb } : {}), sheet: { ...p.sheet, idMax: i.from } } : p
   if (!d.rdsAt?.length || d.own?.includes('rdsOn')) return d
   if (vgs === undefined) return d.rdsOnly ? { ...d, below: true as const } : d
   const ok = d.rdsAt.filter(r => r.vgs <= vgs * 1.02), r = ok.at(-1) ?? d.rdsAt[0]
@@ -170,9 +186,9 @@ export function atGate<T extends Partial<PartData>>(d: T, vgs: number | undefine
 }
 /** Größte Flussspannung (V) beim Strom i aus den Zeilen des Datenblatts; undefined = keine Zeile mit so viel Strom */
 export const vfRow = (d: Partial<PartData> | undefined, i: number): number | undefined => d?.vfAt && !d.own?.includes('vf') ? d.vfAt.find(r => r.i >= i * 0.98)?.v : undefined
-/** Zeitlich begrenzte Angaben („t<10s“, „pulse“) gelten im Dauerbetrieb nicht */
-const slow = (l: DsValue[]): DsValue[] => l.filter(v => !/\bt\s?[pA]?\s?[≤<=]\s?\d|[≤<]\s?\d+(?:\.\d+)?\s?(?:s|sec|ms|µs|us)\b|\bpulse|transient|surge|single\s+shot/i.test(textOf(v)))
+/** Zeitlich begrenzte Angaben („t<10s“, „pulse“) gelten im Dauerbetrieb nicht. Das kleine t ist die Zeit: „TA=25°C“ ist keine Dauer */
+const slow = (l: DsValue[]): DsValue[] => l.filter(v => !/\bt\s?[pA]?\s?[≤<=]\s?\d/.test(textOf(v)) && !/[≤<]\s?\d+(?:\.\d+)?\s?(?:s|sec|ms|µs|us)\b|\bpulse|transient|surge|single\s+shot/i.test(textOf(v)))
 /** Messung mit großer Kupferfläche, Kühlkörper oder Luftstrom; mit der kleinsten Lötfläche ist sie wieder brauchbar */
 const COPPER = /inch|\d\s?(?:in\b|″|")|[cm]m\s?(?:²|2|\^2)|\bsq\b|copper|pad\s+(?:area|size)|heat\s?sink|air\s?flow|LFM|\bm\/s\b/i, BARE = /minimum|min\.?\s+(?:pad|foot)|no\s+(?:copper|heat)|without|footprint|JESD\s?51|JEDEC/i
 const num = (v: number) => String(+v.toPrecision(3)).replace('.', ',')
-export const clashText = (c: SheetClash): string => `${c.label}: Datenblatt ${num(c.sheet)} ${c.unit}, BoardLab bzw. Katalog ${num(c.other)} ${c.unit}; gerechnet wird mit ${num(c.used === 'sheet' ? c.sheet : c.other)} ${c.unit} (${c.from})`
+export const clashText = (c: SheetClash): string => c.ambient ? `Das Datenblatt nennt für den Betrieb höchstens ${num(c.sheet)} °C Sperrschicht bei einem Grenzwert von ${num(c.ambient)} °C (${c.from}). Das ist vermutlich der Bereich der Umgebung: Gerechnet wird mit der bisherigen Grenze der Sperrschicht, die Luft am Bauteil sollte unter ${num(c.sheet)} °C bleiben` : `${c.label}: Datenblatt ${num(c.sheet)} ${c.unit}, BoardLab bzw. Katalog ${num(c.other)} ${c.unit}; gerechnet wird mit ${num(c.used === 'sheet' ? c.sheet : c.other)} ${c.unit} (${c.from})`
