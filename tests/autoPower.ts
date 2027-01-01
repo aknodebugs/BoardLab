@@ -31,6 +31,8 @@ const parts: [Footprint, PkgInfo][] = [
   // MOSFET AO3400 (SOT-23: 1 G, 2 S, 3 D), Drain an MOTOR- mit Vorgabe 2 A
   [fp('Q1', 'AO3400', 'Package_TO_SOT_SMD:SOT-23', ['GATE', 'GND', 'MOTOR-']), pk('gullwing', 2.9, 1.3)],
   [fp('J1', 'Motor', 'Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical', ['+12V', 'MOTOR-']), pk('connector', 7, 5)],
+  // Gate-Treiber: Erst er belegt, dass die beiden Transistoren schalten
+  [fp('U9', 'TC4427', 'Package_SO:SOIC-8_3.9x4.9mm_P1.27mm', ['GATE', 'GND']), pk('gullwing', 4.9, 3.9)],
   // derselbe MOSFET an einem Stecker ohne Vorgabe: offen
   [fp('Q2', 'AO3400', 'Package_TO_SOT_SMD:SOT-23', ['GATE', 'GND', 'FAN-']), pk('gullwing', 2.9, 1.3)],
   [fp('J2', 'Lüfter', 'Connector_JST:JST_XH_B2B-XH-A_1x02_P2.50mm_Vertical', ['+12V', 'FAN-']), pk('connector', 7, 5)],

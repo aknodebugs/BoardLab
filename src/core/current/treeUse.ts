@@ -39,14 +39,18 @@ const why = (t: PowerTree, f: NetFlow, b: Board) => `aus Versorgung und Last her
 /** Verlustleistung je Bauteil: autoPowers mit den Strömen, Spannungen und Einschaltanteilen des Leistungsbaums */
 export function plugPowers(input: AutoPowerInput): AutoPower[] {
   const { board } = input, t = treeOf(board); if (!t?.ready) return autoPowers(input)
-  const volts = new Map(input.volts ?? netVoltages(board)); for (const [n, v] of t.volts) if (!volts.has(n) && !t.ac.has(n)) volts.set(n, { v, nom: v, how: 'aus Versorgung und Windungsverhältnis', derived: true, sources: [] } satisfies NetVoltage)
+  const volts = new Map(input.volts ?? netVoltages(board)); for (const [n, v] of t.volts) if (!volts.has(n) && !t.ac.has(n) && !t.upTo.has(n)) volts.set(n, { v, nom: v, how: 'aus Versorgung und Windungsverhältnis', derived: true, sources: [] } satisfies NetVoltage)
   for (const [ref, z] of Object.entries(t.zeners)) volts.set(z.net, { v: z.volts, nom: z.volts, how: `gehalten von ${ref}`, derived: true, sources: [] } satisfies NetVoltage)
   const own = input.currents ?? netCurrents(board), loss = { ...input.loss }; for (const [ref, duty] of Object.entries(t.duty)) loss[ref] = { duty, ...loss[ref] }
+  // Bleibt am Transistor nichts, weil die Last laut Angabe die volle Spannung bekommt, ist er ein Schalter
+  const drops: NonNullable<AutoPowerInput['drops']> = {}; for (const [ref, v] of Object.entries(t.drops)) if (v < 0.05) { if (loss[ref]?.duty === undefined) loss[ref] = { ...loss[ref], duty: 1 } } else drops[ref] = { v, how: 'Versorgung minus Spannung der Last, aus den Angaben an den Steckern' }
+  // Der Rückstrom ist nur so vollständig wie die Ströme, aus denen er besteht
+  const allKnown = [...t.flows.values()].every(f => f.complete || f.why[0] === RETURN), least = (f: NetFlow) => f.why[0] === RETURN ? !allKnown : !f.complete
   const run = (hi: boolean, duty?: Record<string, number>) => {
-    const currents = new Map([...t.flows.values()].filter(f => f.amps > 0 && !t.ac.has(f.net)).map(f => [f.net, { current: (f.rectified ? f.amps : f.eff) * (hi && f.amps ? f.hi / f.amps : 1), from: 'schaltung' as const, how: why(t, f, board) }]))
+    const currents: NonNullable<AutoPowerInput['currents']> = new Map([...t.flows.values()].filter(f => f.amps > 0 && !t.ac.has(f.net)).map(f => [f.net, { current: (f.rectified ? f.amps : f.eff) * (hi && f.amps ? f.hi / f.amps : 1), from: 'schaltung' as const, how: why(t, f, board), ...(least(f) ? { least: true as const } : { most: Math.max(f.hi, f.amps + (f.more ?? 0)) * (f.amps && !f.rectified ? Math.max(1, f.eff / f.amps) : 1) }) }]))
     // Es gilt der größere Strom: Hergeleitetes verdrängt nie eine größere Angabe, und eine kleinere Angabe verdeckt keinen größeren Strom
-    for (const [n, c] of own) if (!((currents.get(n)?.current ?? 0) > c.current)) currents.set(n, c as { current: number; from: 'schaltung'; how: string })
-    return autoPowers({ ...input, volts, loss: duty ? { ...loss, ...Object.fromEntries(Object.entries(duty).map(([k, x]) => [k, { ...loss[k], duty: x }])) } : loss, currents })
+    for (const [n, c] of own) if (!((currents.get(n)?.current ?? 0) > c.current)) currents.set(n, { ...c, ...(c.from !== 'net' && currents.get(n)?.least ? { least: true as const } : {}) })
+    return autoPowers({ ...input, drops, volts, loss: duty ? { ...loss, ...Object.fromEntries(Object.entries(duty).map(([k, x]) => [k, { ...loss[k], duty: x }])) } : loss, currents })
   }
   // Einschaltanteil auf den Strom beziehen, mit dem autoPowers rechnet (der kleinere Netzstrom an Drain und Source): Ist er schon ein Effektivwert, zählt der Tastgrad nicht doppelt
   for (const [ref, i] of Object.entries(t.fets)) { const f = board.footprints.find(x => x.ref === ref), l = [...new Set((f?.pads ?? []).filter(p => p.net).map(p => p.net))].map(n => t.flows.get(n)?.eff ?? 0).filter(x => x > 0.05 * i), at = Math.min(...l); if (l.length && loss[ref]?.duty !== undefined && input.loss?.[ref]?.duty === undefined) loss[ref] = { ...loss[ref], duty: Math.min(1, loss[ref].duty! * i * i / (at * at)) } }
@@ -85,11 +89,11 @@ export function plugPowers(input: AutoPowerInput): AutoPower[] {
     }
     if (r && r.w > 0) { const input: Input = { name: 'Verlust der Stufe', value: wattSay(r.w), trust: 'geschaetzt', source: `${r.title}: Verlust laut Wirkungsgrad abzüglich der gerechneten Bauteile, auf die offenen Teile verteilt`, ref: a.ref }; q = { ...a, w: r.w, how: 'grob', vague: 'offen', note: `Anteil am Verlust von ${r.title}, aus dem Wirkungsgrad geschätzt`, basis: { method: 'Verlust der Stufe aus dem Wirkungsgrad, auf die offenen Teile verteilt (Schätzung)', lo: 0, hi: Math.max(r.w, r.hi), inputs: [input, ...(a.basis?.inputs ?? []).filter(x => x.ask)], limits: ['Die Verteilung auf die Bauteile ist nicht gerechnet'] } } }
     else if (a.w !== undefined && q === a) {
-      const max = hi?.basis?.hi ?? hi?.w; if (max !== undefined && max > (a.basis?.hi ?? a.w)) q = { ...q, basis: { ...(a.basis ?? { method: a.note }), hi: max } }
-      if (least.length && a.current !== undefined && unproven(before ?? a)) q = { ...q, vague: 'offen', note: `${a.note} (Mindestwert: ${least[0].why[0] ?? 'Strom nicht vollständig bekannt'})` }
+      const max = least.length ? undefined : hi?.basis?.hi ?? hi?.w; if (max !== undefined && max > (a.basis?.hi ?? a.w)) q = { ...q, basis: { ...(a.basis ?? { method: a.note }), hi: max } }
+      if (least.length && a.current !== undefined && unproven(before ?? a)) q = { ...q, vague: 'offen', note: /\(Mindestwert/.test(a.note) ? a.note : `${a.note} (Mindestwert: ${least[0].why[0] ?? 'Strom nicht vollständig bekannt'})` }
     }
     // Der Baum darf eine Frage nur schließen, wenn er alle Lastwege kennt
-    if (least.length && !unproven(q) && before && unproven(before)) q = { ...q, vague: 'offen', note: `${q.note} (Mindestwert: ${least[0].why[0] ?? 'Strom nicht vollständig bekannt'})` }
+    if (least.length && !unproven(q) && before && unproven(before)) q = { ...q, vague: 'offen', note: /\(Mindestwert/.test(q.note) ? q.note : `${q.note} (Mindestwert: ${least[0].why[0] ?? 'Strom nicht vollständig bekannt'})` }
     return duty < 1 && q.w !== undefined ? { ...q, w: q.w * duty, note: `${q.note}, gemittelt über ${Math.round(duty * 100)} % Einschaltzeit`, ...(q.basis ? { basis: { ...q.basis, ...(q.basis.lo !== undefined ? { lo: q.basis.lo * duty } : {}), ...(q.basis.hi !== undefined ? { hi: q.basis.hi * duty } : {}) } } : {}) } : q
   })
 }

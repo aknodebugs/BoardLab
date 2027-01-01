@@ -22,7 +22,7 @@ import { isGround } from '../core/netNames'
 import { boardPowers } from './checks3'
 import { applyPlugs, treeReport } from '../core/current/plugAsk'
 import { powerTree } from '../core/current/tree'
-import { treeTerms } from '../core/current/treeUse'
+import { treeAmps, treeTerms } from '../core/current/treeUse'
 
 const r = (v: number, d = 3) => +v.toFixed(d), at = (p: Vec2) => ({ x: r(p.x, 2), y: r(p.y, 2) })
 const de = (v: number, d = 2) => String(+v.toFixed(d)).replace('.', ',')
@@ -175,16 +175,17 @@ export function powerThermal(s: Session, a: PowerArgs) {
   const noReturn = nets.length > 0 && !nets.some(n => isGround(n)), dead = (q: (typeof c.results)[number]) => !q.loads.some(l => l.connected)
   /** Ist der Wärmewiderstand nur aus der Gehäuseform geschätzt, gehört das bei einem heißen Bauteil neben die Zahl */
   const guessed = (p: (typeof t.parts)[number]) => { const q = pp.find(x => x.ref === p.ref); return q?.rb && (q.uRb ?? 0) >= 0.5 && (p.basis?.hi ?? p.steadyJunction) > p.tMax ? { estimated: `Wärmewiderstand Chip zu Platine ${r(q.rb, 1)} K/W aus der Gehäuseform geschätzt, das sind ${r(p.steadyJunction - p.steadyBoard, 0)} K. RθJB aus dem Datenblatt macht chip_c genauer.` } : {} }
+  const least = new Set(tree ? [...treeAmps(b)].filter(([n, x]) => !x.complete && !(a.nets ?? []).some(y => b.nets[s.net(y.net)] === n)).map(([n]) => n) : [])
   const lost = auto.filter(x => x.how === 'offen' || x.vague === 'offen').map(x => x.ref), small = auto.filter(x => x.vague === 'klein').length
   return {
     ...report, ambient_c: ambient, steady_state: valid, ...(valid ? {} : { warning: 'Kein stabiler Endzustand: Das Kupfer erwärmt sich immer weiter. Die Temperaturen sind unbrauchbar, der Strom ist für dieses Kupfer zu hoch.' }),
-    nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
+    nets: c.results.map(q => ({ net: q.net.replace(/^\//, ''), amps: r(q.totalCurrent, 2), ...(least.has(q.net) ? { at_least: 'Mindestwert, nicht alle Lasten bekannt' } : {}), loss_w: r(q.power), worst_drop_mv: r(1000 * q.maxDrop, 1), loads: q.loads.map(l => ({ pad: `${l.ref}.${l.pad}`, amps: r(l.current, 2), drop_mv: l.connected ? r(1000 * l.drop, 1) : null, ...(l.connected ? {} : { problem: 'nicht verbunden' }) })),
       ...(dead(q) ? { problem: 'Quelle und Last sind nicht verbunden, nichts gerechnet.' } : { tightest: { a_per_mm2: r(q.maxJ, 1), layer: q.maxJLayer, at: at(q.maxJAt), ...tightJudge({ net: q.net.replace(/^\//, ''), j: q.maxJ, amps: q.totalCurrent }, c.results.filter(x => !dead(x)).map(x => ({ net: x.net.replace(/^\//, ''), j: x.maxJ, amps: x.totalCurrent }))) }, ...(valid ? { copper_max_c: r(Math.max(...c.temps.filter(x => x.net === q.net).map(x => x.max)), 1) } : {}), vias: q.vias.slice().sort((x, y) => y.amps - x.amps).slice(0, 5).map(v => ({ amps: r(v.amps, 2), at: at(v.at) })) }), ...(q.warnings.length ? { warnings: q.warnings } : {}) })),
     ...(later.length ? { next_call: `Mehr als ${NETS_MAX} Netze auf einmal: gerechnet sind die mit dem größten Strom. Noch offen, bitte in einem zweiten Aufruf: ${later.join(', ')}.` } : {}),
     ...(derived?.left.length ? { smaller_nets_not_calculated: derived.left } : {}),
     ...(c.errors.length ? { not_calculated: c.errors.map(x => `${x.net}: ${x.message}`) } : {}),
     ...(valid ? { board_max_c: hot < 0 ? null : r(t.steady[hot], 1), ...(hot < 0 ? {} : { board_max_at: at({ x: t.ox + (hot % t.nx + 0.5) * t.dx, y: t.oy + (Math.floor(hot / t.nx) + 0.5) * t.dx }) }),
-      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.lo !== undefined && p.basis.hi !== undefined ? { at_least_c: r(p.basis.lo, 0) } : {}), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), ...guessed(p), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax ? 'unsicher' : 'ok' })) } : {}),
+      parts: t.parts.slice().sort((x, y) => y.steadyJunction - y.tMax - (x.steadyJunction - x.tMax)).slice(0, 15).map(p => ({ ref: p.ref, power_w: r(p.power), chip_c: r(p.steadyJunction, 0), ...(p.basis?.lo !== undefined && p.basis.hi !== undefined ? { at_least_c: r(p.basis.lo, 0) } : {}), ...(p.basis?.hi !== undefined ? { up_to_c: r(p.basis.hi, 0) } : {}), ...guessed(p), limit_c: r(p.tMax, 0), state: p.steadyJunction > p.tMax ? 'zu heiß' : (p.basis?.hi ?? p.steadyJunction) > p.tMax || lost.includes(p.ref) && a.powers?.[p.ref] === undefined ? 'unsicher' : 'ok' })) } : {}),
     ...(noReturn ? { return_missing: 'Die Rückleitung über Masse ist nicht gerechnet. Auch sie erwärmt sich und hat einen Spannungsabfall: das Massenetz in nets dazunehmen.' } : {}),
     assumed: powerAssumptions(eff, a.powers ?? {}, auto), ...(lost.length ? { power_unknown: lost } : {}), ...(small ? { rough_small_parts: small } : {}), ...(left.length ? { currents_not_included: left, next: 'Für diese Netze from und to angeben, sonst fehlt ihre Stromwärme.' } : {}), note: 'Endzustand bei Dauerstrom, ruhende Luft, ohne Gehäuse. Leistungen ohne powers sind berechnet oder geschätzt.' + (tree ? ' Ströme aus connectors sind hergeleitet, Wirkungsgrade sind Richtwerte.' : '')
   }

@@ -303,4 +303,77 @@ console.log('Angaben je Stecker, Baum als Text')
   const q = make(amp('Übertrager ETD44'), { VIN: 24 }, {}), r = treeReport(q, powerTree(applyPlugs(q, { J2: '4 Ohm' }))); ok(r.ask_user?.length === 1 && /T1: W/.test(r.ask_user[0]), `die offene Frage steht dabei (${r.ask_user})`)
   ok(near(powerTree(applyPlugs(applyPlugs(q, { J2: '4 Ohm' }), { T1: '900 W' })).sources[0].amps, 39.9, 0.01), 'und wird mit dem Namen des Teils beantwortet')
 }
+const ohm = (ref: string, a: string, b: string, v: string): Spec => [ref, v, R, { 1: a, 2: b }]
+// ---------------------------------------------------------------- Transistor im Linearbetrieb
+console.log('Transistor als Regler oder Schalter')
+{
+  const sink = (drv: Spec[], typ = 'IRFP250'): Spec[] => [j2('J1', 'VIN'), cap('C1', 'VIN'), j2('J2', 'VIN', 'LK'), typ === 'BD139' ? ['Q1', typ, Q, { B: 'G', C: 'LK', E: 'SS' }] : fet('Q1', 'G', 'LK', 'SS', typ), ['R1', '0.1', 'Resistor_SMD:R_2512_6332Metric', { 1: 'SS', 2: 'GND' }], ...drv]
+  const op: Spec[] = [['U1', 'LM358', SO8, { 'V+': 'VIN', 'V-': 'GND', OUT1: 'G', 'IN1-': 'SS', 'IN1+': 'SOLL' }]], mcu: Spec[] = [['U1', 'STM32F103C8T6', SO8, { PA1: 'G', GND: 'GND' }]]
+  const q1 = (l: Spec[], p: Record<string, string>) => { const b = applyPlugs(make(l), p); return { a: autos(b).find(x => x.ref === 'Q1'), t: powerTree(b) } }
+  const say = (a: ReturnType<typeof autos>[number] | undefined) => `${z(a?.w)} W, ${a?.how}${a && unproven(a) ? ', nicht geprüft' : ''}`
+  const known = q1(sink(op), { J1: '24 V', J2: '12 V 1 A' }), blank = q1(sink(op), { J1: '24 V', J2: '1 A' })
+  ok(near(known.a?.w, 12, 0.03) && !unproven(known.a!), `Stromsenke mit Operationsverstärker, Last 12 V an 24 V: 12 V · 1 A = 12 W (${say(known.a)})`)
+  ok(!!blank.a && unproven(blank.a) && blank.t.questions.some(x => x.units.join() === 'volts'), `ohne Spannung der Last bleibt der Verlust offen, gefragt wird danach (${say(blank.a)}; ${blank.t.questions.map(x => x.text).join(' | ')})`)
+  const drives: [string, Spec[]][] = [['TL431', [['U1', 'TL431', 'Package_TO_SOT_SMD:SOT-23', { K: 'G', A: 'GND', REF: 'RF' }], ['R2', '4.7k', R, { 1: 'VIN', 2: 'G' }]]], ['Potentiometer', [['RV1', '10k', 'Potentiometer_THT:Potentiometer', { 1: 'VIN', 2: 'G', 3: 'GND' }]]],
+    ['Komparator mit Rückführung', [['U1', 'LM393', SO8, { VCC: 'VIN', GND: 'GND', OUT1: 'G', 'IN1-': 'SS', 'IN1+': 'SOLL' }], ['R2', '10k', R, { 1: 'VIN', 2: 'G' }]]], ['Strombegrenzer', [['Q2', 'BC547', Q, { C: 'G', B: 'SS', E: 'GND' }], ['R2', '10k', R, { 1: 'VIN', 2: 'G' }]]], ['unbekannter Baustein', [['U1', 'XQ1234', SO8, { VCC: 'VIN', GND: 'GND', OUT: 'G' }]]], ['gar kein Treiber', []]]
+  for (const [name, d] of drives) { const x = q1(sink(d), { J1: '24 V', J2: '1 A' }).a; ok(!!x && unproven(x), `${name} am Gate: kein belegter Verlust (${say(x)})`) }
+  const bjt = q1(sink(op, 'BD139'), { J1: '24 V', J2: '1 A' }).a; ok(!!bjt && unproven(bjt), `Bipolartransistor als Senke ebenso (${say(bjt)})`)
+  const npn = q1([j2('J1', 'VIN'), ['Q1', '2N3055', Q, { B: 'G', C: 'VIN', E: 'VO' }], j2('J2', 'VO'), ['U1', 'LM358', SO8, { 'V+': 'VIN', 'V-': 'GND', OUT1: 'G', 'IN1-': 'VO', 'IN1+': 'SOLL' }]], { J1: '24 V', J2: '1 A' }); ok(!!npn.a && unproven(npn.a) && npn.t.questions.some(x => x.units.join() === 'volts'), `Emitterfolger: 0,7 V sind die Untergrenze, nicht der Abfall (${say(npn.a)})`)
+  const drv: [string, Spec[]][] = [['Mikrocontroller', mcu], ['Gate-Treiber über 10 Ω', [['U1', 'TC4427', SO8, { OUTA: 'GV', GND: 'GND' }], ['R2', '10', R, { 1: 'GV', 2: 'G' }]]], ['fester Pegel über einen Widerstand', [['R2', '10k', R, { 1: 'VIN', 2: 'G' }]]]]
+  for (const [name, d] of drv) { const x = q1(sink(d, 'IRLZ44N'), { J1: '12 V', J2: '2 A' }).a; ok(!!x && !unproven(x) && (x.w ?? 9) < 0.3, `${name}: Er schaltet, I² · Rds(on) gilt (${say(x)})`) }
+  // Ohne Angaben an den Steckern: Der Strom steht nur in den Vorgaben des Netzes
+  const own = make(sink(op, 'IRLZ44N'), { VIN: 12 }), set = { ...own, rules: { ...rulesOf(own), netCurrent: { LK: 2, SS: 2 } } } as Board, x = autoPowers({ board: set, pkgs: pkgsOf(set) }).find(a => a.ref === 'Q1'); ok(!!x && unproven(x), `eingetragener Netzstrom ohne Steckerangaben: ebenfalls offen (${say(x)})`)
+}
+// ---------------------------------------------------------------- Akku als Verbraucher
+console.log('Akku und Speicherkondensator laden')
+{
+  const akku = (ref: string, n: string): Spec => [ref, 'Akku', 'Eigene:Akku', { '+': n, '-': 'GND' }], load: Spec[] = [['U9', 'LM7805', Q, { VIN: 'VBAT', GND: 'GND', VOUT: '+5V' }], cap('C9', '+5V'), ['R9', '100', R, { 1: '+5V', 2: 'GND' }]]
+  const l: Spec[] = [j2('J1', 'VSOL'), ['D1', 'SB1045', D, { A: 'VSOL', K: 'VBAT' }], akku('BT1', 'VBAT'), cap('C1', 'VBAT'), ...load], b = applyPlugs(make(l), { J1: '18 V', BT1: '12 V' }), t = powerTree(b), d = autos(b).find(x => x.ref === 'D1')
+  ok(flow(b, t, 'VSOL')?.complete === false && !!d && unproven(d) && t.questions.some(x => x.key === '>VBAT' && x.units[0] === 'amps'), `Akku hinter einer Diode: Ladestrom unbekannt, Strom und Diode bleiben offen (${t.questions.map(x => x.text).join(' | ')})`)
+  const c = applyPlugs(make(l), { J1: '18 V', BT1: '12 V', '>VBAT': '4 A' }), u = powerTree(c); ok(near(flow(c, u, 'VSOL')?.amps, 4.06, 0.03) && flow(c, u, 'VSOL')?.complete === true && !u.questions.some(x => x.key[0] === '>'), `mit 4 A Ladestrom: 4 A und die Last (${z(flow(c, u, 'VSOL')?.amps)} A)`)
+  const m = applyPlugs(make(l), { J1: '18 V 5 A', BT1: '12 V' }), v = powerTree(m); ok(near(flow(m, v, 'VSOL')?.amps, 5, 0.03), `sonst gilt der Höchststrom der Quelle (${z(flow(m, v, 'VSOL')?.amps)} A)`)
+  for (const val of ['1F', '10F', '0.47F']) { const k = applyPlugs(make([j2('J1', 'VIN'), ['C1', val, 'Capacitor_THT:CP_Radial', { 1: 'VIN', 2: 'GND' }], ['R1', '100', R, { 1: 'VIN', 2: 'GND' }]]), { J1: '5 V' }), w = powerTree(k); ok(flow(k, w, 'VIN')?.complete === false && w.questions.some(x => x.key === '#C1'), `Speicherkondensator ${val}: Ladestrom erfragt`) }
+  const r = applyPlugs(make([j2('J1', 'VIN'), ohm('R1', 'VIN', 'SC', '10'), ['C1', '1F', 'Capacitor_THT:CP_Radial', { 1: 'SC', 2: 'GND' }]]), { J1: '5 V' }), rt = powerTree(r); ok(near(flow(r, rt, 'VIN')?.amps, 0.5) && near(flow(r, rt, 'SC')?.amps, 0.5), `über 10 Ω höchstens 5 V / 10 Ω = 0,5 A (${z(flow(r, rt, 'VIN')?.amps)} A)`)
+}
+// ---------------------------------------------------------------- Mindestwert ist keine Obergrenze
+console.log('Unvollständige Ströme, Schrittmotor, je Ausgang')
+{
+  const b = applyPlugs(make([j2('J1', 'VIN'), ohm('R2', 'VIN', 'GND', '10k'), j2('J2', 'VIN', 'LK'), fet('Q1', 'G', 'LK', 'SS', 'IRLZ44N'), ['U1', 'STM32F103C8T6', SO8, { PA1: 'G', GND: 'GND' }], ['R1', '0.05', 'Resistor_SMD:R_2512_6332Metric', { 1: 'SS', 2: 'GND' }]]), { J1: '24 V' })
+  ok(autos(b).filter(x => /^(R1|Q1)$/.test(x.ref)).every(x => unproven(x)), `Last nicht angegeben: Messwiderstand und Transistor haben keinen belegten Verlust (${autos(b).filter(x => /^(R1|Q1)$/.test(x.ref)).map(x => `${x.ref} ${z(x.w)} W`).join(', ')})`)
+  const l: Spec[] = [j2('J1', 'VM'), cap('C1', 'VM'), ['U1', 'TMC2209', SO8, { VS: 'VM', GND: 'GND', OA1: 'A1', OA2: 'A2', OB1: 'B1', OB2: 'B2', BRA: 'SA', BRB: 'SB' }], ['J2', 'Motor', 'Connector_JST:JST_XH_B4B', { 1: 'A1', 2: 'A2', 3: 'B1', 4: 'B2' }], ohm('R1', 'SA', 'GND', '0.11'), ohm('R2', 'SB', 'GND', '0.11')]
+  const bad = (() => { try { applyPlugs(make(l), { J2: '1,5 A' }); return '' } catch (e) { return (e as Error).message } })(); ok(/je 1,5 A/.test(bad), `mehrere Ausgänge an einem Stecker: Die Meldung nennt „je“ (${bad})`)
+  const c = applyPlugs(make(l), { J1: '24 V', J2: 'je 1,5 A' }), t = powerTree(c), r1 = autos(c).find(x => x.ref === 'R1'); ok(near(flow(c, t, 'A1')?.amps, 1.5) && near(flow(c, t, 'B2')?.amps, 1.5) && (flow(c, t, 'VM')?.amps ?? 9) < 1.5, `„je 1,5 A“ gilt für jeden Strang, aus der Versorgung kommt weniger (${z(flow(c, t, 'VM')?.amps)} A)`)
+  ok(!!r1 && (unproven(r1) || (r1.basis?.hi ?? 0) >= 0.24), `der Messwiderstand der Brücke führt den Strangstrom, nicht den kleineren Versorgungsstrom (${z(r1?.w)} W)`)
+}
+// ---------------------------------------------------------------- weitere Formen derselben drei Annahmen, auch ohne Angaben an den Steckern
+console.log('Ohne Steckerangaben, Selbsthaltung, mehrere Akkus')
+{
+  const at = (l: Spec[], volts: Record<string, number>, amps: Record<string, number>, ref = 'Q1') => { const b0 = make(l, volts), b = { ...b0, rules: { ...rulesOf(b0), netCurrent: amps } } as Board; return autoPowers({ board: b, pkgs: pkgsOf(b) }).find(x => x.ref === ref) }
+  const say = (a: ReturnType<typeof at>) => `${z(a?.w)} W, ${a?.how}${a && unproven(a) ? ', nicht geprüft' : ''}; ${a?.note}`
+  const free = (a: ReturnType<typeof at>, w: number) => !!a && (unproven(a) || (a.w ?? 0) >= 0.9 * w)
+  const opv = (out: string, fb: string, sup = 'VIN'): Spec => ['U1', 'MCP6002', SO8, { 'V+': sup, 'V-': 'GND', OUT1: out, 'IN1-': fb, 'IN1+': 'SOLL' }]
+  const series = at([j2('J1', 'VIN'), ['Q1', 'IRF9540', Q, { G: 'G', S: 'VIN', D: 'VO' }], j2('J2', 'VO'), ohm('R5', 'VO', 'FB', '10k'), ohm('R6', 'FB', 'GND', '10k'), opv('G', 'FB')], { VIN: 24, VO: 9 }, { VO: 1.5 })
+  ok(near(series?.w, 22.5, 0.02), `Längsregler 24 V auf 9 V bei 1,5 A: 22,5 W (${say(series)})`)
+  const drives: [string, Spec[]][] = [['Operationsverstärker über 1 kΩ', [opv('GO', 'SS'), ohm('R7', 'GO', 'G', '1k')]], ['Wandler-Ausgang am Mikrocontroller', [['U1', 'STM32F405', SO8, { DAC_OUT1: 'G', GND: 'GND' }]]], ['geglättetes PWM', [['U1', 'STM32F103C8T6', SO8, { PA1: 'PWM1', GND: 'GND' }], ohm('R7', 'PWM1', 'G', '10k'), cap('C7', 'G', 'GND', '10uF')]], ['Temperaturfühler im Teiler', [['RT1', 'NTC 10k', R, { 1: 'VIN', 2: 'G' }], ohm('R7', 'G', 'GND', '10k')]], ['Pegel von außen', [j2('J9', 'G')]], ['Referenz hinter einem Operationsverstärker', [opv('G', 'SS'), ['U2', 'TL431', 'Package_TO_SOT_SMD:SOT-23', { K: 'SOLL', A: 'GND', REF: 'SOLL' }]]]]
+  for (const [name, d] of drives) { const a = at([j2('J1', 'VIN'), j2('J2', 'VIN', 'LK'), fet('Q1', 'G', 'LK', 'SS', 'IRLZ44N'), ohm('R1', 'SS', 'GND', '0.1'), ...d], { VIN: 24 }, { LK: 2, SS: 2 }); ok(free(a, 20), `${name}: kein belegter kleiner Verlust (${say(a)})`) }
+  const npn = at([j2('J1', 'VIN'), j2('J2', 'VIN', 'LK'), ['Q1', 'TIP122', Q, { B: 'G', C: 'LK', E: 'SS' }], ohm('R1', 'SS', 'GND', '0.1'), opv('G', 'SS')], { VIN: 24 }, { LK: 2, SS: 2 }); ok(free(npn, 20), `Darlington als Senke (${say(npn)})`)
+  const pair = at([j2('J1', 'VIN'), j2('J2', 'VIN', 'LK'), fet('Q1', 'G', 'LK', 'SS', 'IRLZ44N'), fet('Q2', 'G', 'LK', 'SS', 'IRLZ44N'), ohm('R1', 'SS', 'GND', '0.1'), opv('G', 'SS')], { VIN: 24 }, { LK: 4, SS: 4 }); ok(free(pair, 20), `zwei parallele Transistoren einer Senke (${say(pair)})`)
+  // Gegenproben: Hier ist der Schalter belegt, obwohl etwas Regelndes in der Nähe liegt
+  const rev = at([j2('J1', 'VIN'), ['Q1', 'IRF9540', Q, { G: 'G', D: 'VIN', S: 'VB' }], ['D1', 'BZX84C12', D, { K: 'VB', A: 'G' }], ohm('R1', 'G', 'GND', '100k'), j2('J2', 'VB')], { VIN: 24, VB: 24 }, { VB: 2 }); ok(!!rev && !unproven(rev) && (rev.w ?? 9) < 2, `Verpolschutz mit Klemmdiode am Gate schaltet (${say(rev)})`)
+  const pull = at([j2('J1', 'VIN'), j2('J2', 'VIN', 'LK'), fet('Q1', 'G', 'LK', 'GND', 'IRLZ44N'), ['U1', 'TC4427', SO8, { OUTA: 'GV', GND: 'GND' }], ohm('R1', 'GV', 'G', '10'), ohm('R2', 'G', 'GND', '10k'), ['D1', 'SMAJ15A', D, { K: 'G', A: 'GND' }]], { VIN: 24 }, { LK: 2 }); ok(!!pull && !unproven(pull), `Gate-Treiber mit Schutzdiode schaltet (${say(pull)})`)
+}
+{
+  const akku = (ref: string, n: string): Spec => [ref, 'LiFePO4', 'Eigene:Akku', { '+': n, '-': 'GND' }], look = (l: Spec[], p: Record<string, string>, n: string) => { const b = applyPlugs(make(l), p), t = powerTree(b); return { b, t, f: flow(b, t, n), pw: autos(b) } }
+  const two = look([j2('J1', 'VIN'), ['D1', 'SB1045', D, { A: 'VIN', K: 'VB1' }], ['D2', 'SB1045', D, { A: 'VIN', K: 'VB2' }], akku('BT1', 'VB1'), akku('BT2', 'VB2')], { J1: '15 V', BT1: '12 V', BT2: '12 V' }, 'VIN')
+  ok(two.f?.complete !== true && two.t.questions.filter(x => x.key[0] === '>').length === 2, `zwei Akkus an einer Quelle: zwei Fragen, nichts vollständig (${two.t.questions.map(x => x.key).join(', ')})`)
+  const fuse = look([j2('J1', 'VIN'), ['D1', 'SB1045', D, { A: 'VIN', K: 'VX' }], ['F1', '10A', 'Fuse:Fuse_1812', { 1: 'VX', 2: 'VB' }], ohm('R1', 'VX', 'GND', '1k'), akku('BT1', 'VB')], { J1: '15 V', BT1: '12 V' }, 'VIN')
+  ok(fuse.f?.complete !== true && fuse.pw.filter(x => x.ref === 'D1').every(unproven), 'Akku hinter Diode und Sicherung: Der Ladestrom fehlt, die Diode hat keinen belegten Verlust')
+  const sense = look([j2('J1', 'VIN'), ['D1', 'SB1045', D, { A: 'VIN', K: 'VX' }], ohm('R9', 'VX', 'VB', '0.01'), ohm('R1', 'VX', 'GND', '1k'), akku('BT1', 'VB')], { J1: '15 V', BT1: '12 V' }, 'VIN')
+  ok(sense.f?.complete !== true && sense.pw.filter(x => /^(D1|R9)$/.test(x.ref)).every(x => unproven(x) && (x.w ?? 0) < 5), `Messwiderstand vor dem Akku: weder belegt noch aus 15 V gegen 12 V gerechnet (${sense.pw.filter(x => x.ref === 'R9').map(x => `${z(x.w)} W, ${x.how}`)})`)
+  const caps = look([j2('J1', 'VIN'), ['D1', 'SB1045', D, { A: 'VIN', K: 'VC' }], ['C1', '2.7V 50F', 'Capacitor_THT:CP_Radial', { 1: 'VC', 2: 'VM' }], ['C2', '2.7V 50F', 'Capacitor_THT:CP_Radial', { 1: 'VM', 2: 'GND' }]], { J1: '5 V' }, 'VIN')
+  ok(caps.f?.complete !== true && caps.pw.filter(x => x.ref === 'D1').every(unproven), `zwei Speicherkondensatoren in Reihe hinter einer Diode (${caps.t.questions.map(x => x.key).join(', ')})`)
+  // Nur eine von zwei Lasten genannt: Der kleinere bekannte Strom darf die gemeinsamen Teile nicht freisprechen
+  const half = look([j2('J1', 'VIN'), ohm('R1', 'VIN', 'V1', '0.05'), j2('J2', 'V1', 'LA'), fet('Q1', 'GA', 'LA', 'GND', 'IRLZ44N'), j2('J3', 'V1', 'LB'), fet('Q2', 'GB', 'LB', 'GND', 'IRLZ44N'), ['U1', 'STM32F103C8T6', SO8, { PA1: 'GA', PA2: 'GB', GND: 'GND' }]], { J1: '24 V', J2: '0,1 A' }, 'VIN')
+  ok(half.f?.complete !== true && half.pw.filter(x => x.ref === 'R1').every(unproven), `eine von zwei Lasten fehlt: gemeinsamer Messwiderstand nicht belegt (${z(half.pw.find(x => x.ref === 'R1')?.w)} W)`)
+}
 console.log(fails ? `\n${fails} Fehler` : '\nalles in Ordnung'); process.exit(fails ? 1 : 0)

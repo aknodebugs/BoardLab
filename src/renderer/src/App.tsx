@@ -2124,7 +2124,7 @@ export function App() {
                 })()}
                 runDisabled={!canRun}
                 runText={!canRun ? level === 'experte' ? 'Erst Quelle/Last oder Leistung festlegen' : 'Erst Versorgung und Last eintragen' : flowPlan.ready.length ? `Strom und Wärme berechnen (${flowPlan.ready.length} Netz${flowPlan.ready.length === 1 ? '' : 'e'})` : 'Wärme berechnen'}
-                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} run={flowRes} heat={tracksHeat} />}
+                afterRun={<CurrentResults results={curResults} errors={curErrors} tracks={tracksFlow} sel={flowSel} setSel={setFlowSel} stale={!!curSig && curSig !== planSig} temp={curSettings.copperTemp} run={flowRes} heat={tracksHeat} least={flowBoard?.plugs ? new Set([...treeAmps(flowBoard)].filter(([, x]) => !x.complete).map(([n]) => n)) : undefined} />}
                 kz={board.thermalMeasure?.calib && result?.model === 'lagen' ? { value: board.thermalMeasure.calib.kz, calibrated: board.thermalMeasure.calib.n } : undefined}
                 measure={<ThermalMeasurePanel board={board} result={result} simAmbient={settings.ambient} onChange={b => editBoard(b, { view: true })} calibrate={calibrateThermal} selected={selected} />} />
             </>}

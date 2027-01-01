@@ -13,6 +13,7 @@ import { dcdcOf } from '../thermal/losses'
 import { diodeNetsOf, LOAD_PART } from './treeParts'
 import { regRow, zenerModel, ZENER_RE } from '../sim/models'
 import { icDraw } from '../parts/icDraw'
+import { gateUse, type GateUse } from './gateUse'
 
 /** [erwartet, kleinster, größter Wert] */
 export type Span3 = [number, number, number]
@@ -42,6 +43,7 @@ export interface Stages {
   at(n: number): Footprint[]; role(f: Footprint, n: number): string[]; low(n: number): boolean; /** Masse hinter einem Messwiderstand */ ground(n: number): { net: number; via: Footprint[] } | undefined
   /** Typ für die Anzeige: der Wert, sonst die Bestellnummer */ typ(f: Footprint): string
   /** Metallteil mit nur einem Netz abseits der Masse, an dem eine Leitung hängen kann: Lötfahne, Schraubanschluss, Einpressteil, Stromschiene */ lug(f: Footprint): boolean
+  /** Schaltet dieser Transistor, oder regelt er? */ gate(f: Footprint): GateUse
   isPlug(f: Footprint): boolean; plugs(n: number): Footprint[]; text(f: Footprint): string; supply(role: string): boolean
 }
 
@@ -278,7 +280,8 @@ export function stagesOf(board: Board, volts?: LimitCtx['volts']): Stages {
   }
   /** Netz mit benannter, eingetragener oder erzeugter Spannung, kein Teiler */
   function supplied(n: number) { return !!c.volts.get(n)?.sources.some(x => x.nom !== 0 && ['name', 'vorgabe', 'regler', 'usb', 'batterie', 'weiter', 'diode', 'umschalter'].includes(x.kind)) }
-  return { c, regs, bridges, bucks, trafos, ics, lows, chargers, opaque, zeners, leds, rects, arrays, inner: free.filter(l => !up.includes(l) && !toPlug.includes(l) && !bucks.includes(l)), at, role, low, ground, typ, isPlug, lug, plugs, text, supply }
+  const uses = new Map<Footprint, GateUse>(), gate = (f: Footprint) => { let u = uses.get(f); if (!u) uses.set(f, u = gateUse({ on: at, nets: c.nets, roles: c.roles, text, name: n => (board.nets[n] ?? '').replace(/^\//, ''), volts: n => c.volts.get(n)?.nom, gnd: c.gnd, cls: g => isFet(c, g) ? 'mosfet' : c.data(g)?.cls ?? (/^(Q|T)$/.test(prefix(g)) ? 'bjt' : undefined), channel: g => fetChannel(c, g) }, f)); return u }
+  return { gate, c, regs, bridges, bucks, trafos, ics, lows, chargers, opaque, zeners, leds, rects, arrays, inner: free.filter(l => !up.includes(l) && !toPlug.includes(l) && !bucks.includes(l)), at, role, low, ground, typ, isPlug, lug, plugs, text, supply }
 }
 /** Nennleistung eines Printnetzteils aus der Typenbezeichnung (IRM-05-5 = 5 W, HLK-PM01 = 3 W, HLK-5M05 = 5 W) */
 function psuWatts(t: string): number | undefined { const m = /IRM-?(\d\d)/.exec(t) ?? /HLK-?(\d+)M/.exec(t); return m ? +m[1] : /HLK-?PM/.test(t) ? 3 : undefined }

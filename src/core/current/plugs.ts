@@ -42,6 +42,10 @@ export function linksOf(s: Stages): (n: number) => Link[] {
   const fits = (a: number, b: number, drop: number) => { const x = c.volts.get(a)?.nom, y = c.volts.get(b)?.nom; return !x || !y || Math.sign(x) === Math.sign(y) && Math.abs(Math.abs(x) - drop - Math.abs(y)) <= 0.25 * Math.max(Math.abs(x), Math.abs(y)) + 0.6 }
   /** Quellenumschaltung: An der Kathode von f kommt über eine andere Diode eine zweite, höhere Versorgung an. Speist f allein, liegt dort seine eigene Spannung */
   const joint = (f: Footprint, n: number, k: number) => { const v = c.volts.get(k)?.nom, u = c.volts.get(n)?.nom; return !!v && !!u && u > 0 && v > u && at(k).some(x => x !== f && /^(D|CR)$/.test(prefix(x)) && role(x, k).some(y => /^(K\d?|C\d?|CATHODE)$/.test(y)) && c.nets(x).some(m => m !== k && m !== n && !jumps.has(m) && isSupplyNet(s, m) && fits(m, k, 0.8))) }
+  /** An einem Stecker liegt eine kleinere Spannung als davor: Dort kann ein Akku hängen, der geladen wird. Seine Spannung sperrt den Weg nicht */
+  const into = (n: number, k: number) => !jumps.has(k) && behind(k).some(m => m !== n && s.plugs(m).length > 0 && (c.volts.get(m)?.nom ?? 0) > 0 && (c.volts.get(n)?.nom ?? 0) > c.volts.get(m)!.nom)
+  /** dasselbe Netz und was nur eine Sicherung, Drossel oder ein Messwiderstand davon trennt */
+  const behind = (k: number) => { const seen = [k]; for (const m of seen) for (const f of at(m)) if ((/^(F|FB|L|NT|JP)$/.test(prefix(f)) || /^R/.test(prefix(f)) && (ohmOf(f) ?? 9) <= 1) && c.nets(f).length === 2) for (const x of c.nets(f)) if (!seen.includes(x) && !c.gnd(x)) seen.push(x); return seen }
   // Eine Drossel, die zur Endstufe oder zu einem Wandler gehört, ist kein Durchgang
   const coils = new Set<Footprint>([...s.bridges.flatMap(b => b.legs), ...s.bucks].flatMap(l => l.coil ? [l.coil] : []).concat(s.regs.flatMap(r => r.coil ? [r.coil] : []), s.ics.flatMap(i => i.pairs.flatMap(p => p.coils))))
   const feeds = (n: number) => at(n).some(f => role(f, n).some(s.supply) && !PROTECT.test(s.text(f))) || s.regs.some(r => r.inp === n || r.inp2 === n) || s.plugs(n).length > 0
@@ -68,7 +72,7 @@ export function linksOf(s: Stages): (n: number) => Link[] {
       }
       if (/^(D|CR)$/.test(p) && !PROTECT.test(`${f.value} ${f.lib}`) && !ZENER.test(f.value) && c.pk(f).kind !== 'chipLED' && !/LED/i.test(`${f.value} ${f.lib}`)) {
         const pads = f.pads.filter(x => x.net && isPin(x)), names = c.roles(f), isA = r.some(x => /^(A\d?|ANODE)$/.test(x)) || !names.size && l.length === 2 && pads.find(x => x.num === '1')?.net !== n && /^(D_|Diode_|.*:D_)/.test(f.lib) || r.includes('+') && l.length === 2
-        if (isA) for (const k of l) if (k !== n && !jumps.has(k) && !boot(k) && (role(f, k).some(x => /^(K\d?|C\d?|CATHODE|-)$/.test(x)) || !names.size) && (caps(k) || feeds(k))) add(f, k, /SS\d|1N58|B58|MBR|SK\d|BAT|SCHOTTKY|PMEG|RB\d|SB\d/i.test(f.value) ? 0.4 : 0.8, 'diode', joint(f, n, k))
+        if (isA) for (const k of l) if (k !== n && !jumps.has(k) && !boot(k) && (role(f, k).some(x => /^(K\d?|C\d?|CATHODE|-)$/.test(x)) || !names.size) && (caps(k) || feeds(k) || into(n, k))) add(f, k, /SS\d|1N58|B58|MBR|SK\d|BAT|SCHOTTKY|PMEG|RB\d|SB\d/i.test(f.value) ? 0.4 : 0.8, 'diode', joint(f, n, k) || into(n, k))
         continue
       }
       if (/^(Q|T)$/.test(p) && l.length === 3) {
@@ -76,7 +80,8 @@ export function linksOf(s: Stages): (n: number) => Link[] {
         const bjt = r.some(x => /^(C|COLLECTOR|E|EMITTER)\d?$/.test(x)); if (bjt && !(caps(m) || feeds(m) || s.plugs(m).length)) continue
         // Ein Emitterfolger leitet nur vom Kollektor zum Emitter
         if (bjt && r.some(x => /^(E|EMITTER)/.test(x)) && (c.v(m) ?? 0) > (c.v(n) ?? 0)) continue
-        add(f, m, bjt ? 0.7 : 0, 'transistor'); continue
+        // Ein regelnder Transistor senkt die Spannung wie ein Linearregler: Dahinter darf sie deutlich kleiner sein
+        add(f, m, bjt ? 0.7 : 0, 'transistor', (c.v(n) ?? 0) > (c.v(m) ?? 0) && (s.gate(f).state === 'linear' || into(n, m))); continue
       }
       // Relais: Der Strom geht vom gemeinsamen Kontakt weiter an Schließer und Öffner
       if (/^(K|RL|RE)$/.test(p)) { const com = (x: string) => /^(COM\d?|C\d?|[1-4]1)$/.test(x), th = (x: string) => /^(N[OC]\d?|[1-4][24])$/.test(x), pole = (x: string) => /^[1-4][124]$/.test(x) ? x[0] : /\d$/.exec(x)?.[0] ?? ''; for (const x of r) for (const m of l) if (m !== n && !jumps.has(m)) for (const y of role(f, m)) if ((com(x) && th(y) || th(x) && com(y) && !s.plugs(n).length) && pole(x) === pole(y)) add(f, m, 0, 'transistor'); continue }
@@ -183,7 +188,8 @@ export function plugRows(board: Board, s: Stages = stagesOf(board)): PlugRow[] {
     if (lo && !driven.has(n)) {
       const back = s.plugs(n).flatMap(c.nets).find(m => m !== n && !c.gnd(m) && !s.lows.some(l => l.net === m))
       // Leuchtdiode am Stecker: Der Vorwiderstand auf der Platine begrenzt den Strom, da gibt es nichts anzugeben
-      const pre = back === undefined ? [] : s.at(back).filter(f => !s.isPlug(f)); if (pre.length && pre.every(f => /^R/.test(prefix(f)) && (ohmOf(f) ?? 0) >= 47)) { put([n], 'signal', '', 'Anzeige', `Hinter ${pre.map(f => f.ref).join(', ')}, der Widerstand begrenzt den Strom`, false); continue }
+      // Speist dort ein anderer Stecker oder führt der Widerstand nach Masse, begrenzt er die Last nicht
+      const pre = back === undefined || s.plugs(back).some(f => !s.plugs(n).includes(f)) || s.at(back).some(f => !s.isPlug(f) && c.nets(f).some(c.gnd)) ? [] : s.at(back).filter(f => !s.isPlug(f)); if (pre.length && pre.every(f => /^R/.test(prefix(f)) && (ohmOf(f) ?? 0) >= 47)) { put([n], 'signal', '', 'Anzeige', `Hinter ${pre.map(f => f.ref).join(', ')}, der Widerstand begrenzt den Strom`, false); continue }
       put([n], 'last', 'schalt', 'geschalteter Ausgang', `${lo.f.map(f => f.ref).join(', ')} zieht den Anschluss nach Masse${back ? `, die andere Seite der Last liegt an ${name(back)}` : ''}`, false, back ? { back } : {}); continue
     }
     const on = [...reach([n])], what = whatAt(n)
@@ -240,7 +246,7 @@ export function setPlug(board: Board, key: string, patch: PlugInput | undefined)
   // Auch leer bleibt das Feld stehen: Es sagt, dass aus den Steckern gerechnet wird
   return { ...board, plugs: next ? { ...rest, [key]: next } : rest }
 }
-export interface PlugText { volts?: [number, number]; /** Wechselspannung */ ac?: true; input: PlugInput }
+export interface PlugText { volts?: [number, number]; /** Wechselspannung */ ac?: true; /** „je 0,8 A": gilt für jeden Ausgang des Steckers einzeln */ each?: true; input: PlugInput }
 /**
  * „12 V", „10-14,4 V 160 A", „1 Ohm", „15 A", „nichts": Angabe zu einem Stecker als Text. Unlesbares ergibt undefined, nie einen halben Wert.
  */
@@ -258,8 +264,9 @@ export function readPlugText(text: string): PlugText | undefined {
   const PRE: Record<string, number> = { m: 1e-3, k: 1e3, '': 1 }
   for (const [k, u] of [['amps', 'A(?:mpere)?'], ['watts', 'W(?:att)?'], ['ohm', '(?:Ω|Ohms?|R)']] as const) take(new RegExp(`${num}\\s*([mk]?)\\s*${u}(?![a-zäöü])`, 'i'), m => { const f = m[2] === 'M' ? undefined : PRE[m[2].toLowerCase()], v = f === undefined ? NaN : +m[1] * f; if (v >= LIMIT[k][0] && v <= LIMIT[k][1]) out.input[k] = v; else bad = true })
   if (/\bAC\b|~|\dV?AC\b/i.test(text)) out.ac = true
+  if (/(^|\s)(je|jeweils|pro|each|per)(\s|$)/i.test(text)) out.each = true
   if (/quelle|versorgung|einspeisung|supply/i.test(text)) out.input.role = 'quelle'; else if (/\b(last|load)\b/i.test(text)) out.input.role = 'last'
-  const rest = t.replace(/(max(imal)?|höchstens|ca\.?|etwa|rund|je|pro|phase|quelle|last|load|versorgung|einspeisung|supply|eff|rms|dc|ac|~|und|,|;|\/|\.|=|\+|:)/gi, ' ').trim()
+  const rest = t.replace(/(max(imal)?|höchstens|ca\.?|etwa|rund|jeweils|je|pro|each|per|ausgang|kanal|channel|output|laden|ladestrom|charge|phase|quelle|last|load|versorgung|einspeisung|supply|eff|rms|dc|ac|~|und|,|;|\/|\.|=|\+|:)/gi, ' ').trim()
   return any && !bad && !rest ? out : undefined
 }
 export const plugSay = (r: PlugRow): string => r.role === 'quelle' ? `${r.volts ? `${de(r.volts.nom)} V` : 'Spannung fehlt'}${r.input.amps !== undefined ? `, höchstens ${de(r.input.amps)} A` : r.input.watts !== undefined ? `, höchstens ${de(r.input.watts)} W` : ''}` : r.role === 'last' ? r.input.amps === 0 || r.input.watts === 0 ? 'nichts angeschlossen' : r.input.ohm !== undefined ? `${de(r.input.ohm)} Ω${r.input.watts !== undefined ? ` (belastbar ${de(r.input.watts)} W, geht nicht in den Strom ein)` : ''}` : r.input.watts !== undefined ? `${de(r.input.watts)} W` : r.input.amps !== undefined ? `${de(r.input.amps)} A` : 'nicht angegeben' : ''
