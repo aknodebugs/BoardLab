@@ -17,6 +17,8 @@ const near = (a: number | undefined, b: number, tol = 0.02) => a !== undefined &
 const R6 = 'Resistor_SMD:R_0603_1608Metric', C8 = 'Capacitor_SMD:C_0805_2012Metric', SOT = 'Package_TO_SOT_SMD:SOT-23', SO8 = 'Package_SO:SOIC-8', SO14 = 'Package_SO:SOIC-14', TO = 'Package_TO_SOT_THT:TO-220-3_Vertical'
 const volt = (b: Board, l: Record<string, number>) => Object.entries(l).reduce((s, [net, volts]) => setNetVoltageTool(s, { net, volts }).board, b)
 const run = (b: Board) => { const a = autoPowers({ board: b, pkgs: new Map(b.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(b) }); return { by: (r: string): AutoPower => a.find(x => x.ref === r)!, q: partQuestions(b.footprints, a, {}).filter(q => !isNotAsked(q)), nets: netAsks(a), all: a } }
+/** Massefläche auf der Unterseite: Ohne jedes Kupfer wird auch ein kleiner Baustein heiß, und die Frage bleibt zu Recht */
+const plane = (b: Board): Board => ({ ...b, zones: [{ layer: 'B.Cu', net: b.nets.indexOf('GND'), polys: [[{ x: 1, y: 1 }, { x: 79, y: 1 }, { x: 79, y: 59 }, { x: 1, y: 59 }]], filled: true }] })
 const says = (a: AutoPower) => `${a.how} ${a.w === undefined ? '' : (a.w * 1000).toFixed(1) + ' mW'} – ${a.note}`.slice(0, 190)
 
 console.log('Eine Frage je Typ')
@@ -46,7 +48,7 @@ console.log('Aus der Schaltung gerechnet')
 }
 {
   // Komparator: 5,1 mA · 12 V (Datenblatt); Regler: Summe der Verbraucher
-  const b = schaltung([['J1', 'Klemme', 'TerminalBlock', '1:+12V 2:GND'], ['U1', '78L05', SOT, '1/OUT:+5V 2/GND:GND 3/IN:+12V'], ['U2', 'LM311D', SO8, '8/VCC+:+12V 4/VCC-:GND 1/GND:GND 7/OUT:X 2/IN+:Y 3/IN-:Z'], ['U3', '74HC14', SO14, '14/VCC:+5V 7/GND:GND 1/1A:A 2/1Y:B'], ['R1', '1k', R6, '1:+5V 2:GND']]), r = run(b)
+  const b = schaltung([['J1', 'Klemme', 'TerminalBlock', '1:+12V 2:GND'], ['U1', '78L05', SOT, '1/OUT:+5V 2/GND:GND 3/IN:+12V'], ['U2', 'LM311D', SO8, '8/VCC+:+12V 4/VCC-:GND 1/GND:GND 7/OUT:X 2/IN+:Y 3/IN-:Z'], ['U3', '74HC14', SO14, '14/VCC:+5V 7/GND:GND 1/1A:A 2/1Y:B'], ['R1', '1k', R6, '1:+5V 2:GND']]), r = run(plane(b))
   ok(near(r.by('U2').w, 0.0051 * 12) && r.by('U2').basis!.inputs!.some(i => i.trust === 'datenblatt'), `Komparator: ${says(r.by('U2'))}`); ok(r.by('U1').how === 'grob' && r.by('U1').w! > 7 * 0.005 * 0.3 && r.by('U1').basis!.hi! < 0.25 && !r.q.some(x => x.refs[0] === 'U1'), `Regler aus der Summe der Verbraucher: ${says(r.by('U1'))}`)
   const j = run(schaltung([['J1', 'Klemme', 'TerminalBlock', '1:+12V 2:GND'], ['U1', '78L05', SOT, '1/OUT:+5V 2/GND:GND 3/IN:+12V'], ['J2', 'Klemme', 'TerminalBlock', '1:+5V 2:GND']])); ok(j.by('U1').how === 'offen' && j.q.some(x => x.refs[0] === 'U1'), 'Ausgang an einer Klemme: Strom nicht zu wissen, bleibt offen')
 }
@@ -65,7 +67,7 @@ console.log('Keine falsche Beruhigung')
 }
 console.log('Nur eine belegte Obergrenze schließt die Frage')
 {
-  const K = (n: string, v = 'Klemme'): P => ['J2', v, 'TerminalBlock', `1:${n} 2:GND`], J1: P = ['J1', 'Klemme', 'TerminalBlock', '1:+24V 2:GND'], asks = (parts: P[], ref: string) => { const r = run(schaltung([J1, ...parts])), a = r.by(ref); return { q: r.q.some(x => x.refs.includes(ref)), a, s: `${says(a)}` } }
+  const K = (n: string, v = 'Klemme'): P => ['J2', v, 'TerminalBlock', `1:${n} 2:GND`], J1: P = ['J1', 'Klemme', 'TerminalBlock', '1:+24V 2:GND'], asks = (parts: P[], ref: string) => { const r = run(plane(schaltung([J1, ...parts]))), a = r.by(ref); return { q: r.q.some(x => x.refs.includes(ref)), a, s: `${says(a)}` } }
   const amp = (v: string, out: P[]) => asks([['U1', v, 'Package_TO_SOT_THT:TO-220-5', '1/IN+:A 2/IN-:B 3/V-:GND 5/V+:+24V 4/OUT:LS'], ...out], 'U1')
   for (const v of ['OPA548', 'OPA541AP', 'LM675', 'XYAMP1']) { const x = amp(v, [K('LS', 'Lautsprecher 4 Ohm')]); ok(x.q && unproven(x.a), `${v} an einer Lautsprecherklemme: Frage bleibt – ${x.s}`) }
   const buf = asks([['U1', 'OPA197', SO8, '3/IN+:A 2/IN-:B 4/V-:GND 7/V+:+24V 6/OUT:B'], ['R1', '10k', R6, '1:B 2:GND']], 'U1'); ok(!buf.q && !unproven(buf.a), `OPA197 mit 10 kΩ am Ausgang: belegt klein, keine Frage – ${buf.s}`)

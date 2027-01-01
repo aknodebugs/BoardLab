@@ -9,6 +9,7 @@ export interface IcDraw {
   what: string
   /** Typ sicher erkannt: Die Werte sind eine Obergrenze. Sonst nur eine übliche Größe */ sure: boolean
   /** Ausgänge gegen Masse oder Versorgung geschaltet (Logik, Mikrocontroller): Im Baustein fallen höchstens 0,5 V ab, nicht die ganze Versorgung */ logic?: true
+  /** max ist nur eine übliche Größe (das Doppelte des typischen Werts oder allein aus der Beschreibung), keine Obergrenze */ usual?: true
 }
 /** Verstärker mit kleinem Ausgangsstrom (bis etwa 80 mA). Die Leistungstypen derselben Reihe (OPA541, 544, 547 bis 552, 561, 564, 567, 569, 593) fehlen mit Absicht */
 const SMALL_OP = /OPA[1-4]?(134|604|27|37|197|171|188|192|205|209|210|211|227|228|234|237|241|251|277|314|316|317|320|322|325|328|330|333|335|336|340|344|347|348|350|353|354|364|365|374|376|378|379|388|391|627|637|656|657|690|691|695|700|703|704|725|727|735|743|830|835|836|846|847|855|857|858|859|1602|1604|1611|1612|1642|1652|1656|1678|1679|1688|1692)(?!\d)|TL0[678]\d|LM(358|324|2904|2902|258|224|741)|MCP60\d|NE5532|NE5534|RC4558|LMV3(21|24|58)|TLV2(171|172|174|37\d|46\d|77\d|78\d)|AD8\d{3}/
@@ -55,9 +56,9 @@ const PIN_A = 0.04, MCU_OUT = 0.2
 export function icDraw(text: string, more = ''): IcDraw | undefined {
   const t = text.toUpperCase(), sheet = DATA.find(([re]) => re.test(t)), k = TYPES.find(([re]) => re.test(t)), op = opModel(text), logic = k && /Logik|isolator|Speicher|Sensor|Spannungsw|Energie|Komparator/.test(k[5]) ? { logic: true as const } : {}
   if (sheet) return { typ: sheet[1], max: sheet[2], what: sheet[3], out: k?.[3] ?? (op?.comp ? 0.08 : op ? 0.16 : 0), pin: k?.[4] ?? (op ? 0.08 : 0), sure: !!(k || op), ...logic, ...(op?.comp ? { logic: true as const } : {}) }
-  if (op) { const n = /324|339|2901|2902|0[678]4|6004/.test(op.name) ? 4 : 2; return { typ: op.iq * 1000 * n, max: Math.max(2 * op.iq * 1000 * n, 2), what: `Ruhestrom ${op.name}`, out: op.comp ? 0.08 : 0.16, pin: op.comp ? 0.02 : 0.08, sure: true, ...(op.comp ? { logic: true as const } : {}) } }
+  if (op) { const n = /324|339|2901|2902|0[678]4|6004/.test(op.name) ? 4 : 2; return { typ: op.iq * 1000 * n, max: Math.max(2 * op.iq * 1000 * n, k?.[2] ?? 2), ...(k ? {} : { usual: true as const }), what: `Ruhestrom ${op.name}`, out: op.comp ? 0.08 : 0.16, pin: op.comp ? 0.02 : 0.08, sure: true, ...(op.comp ? { logic: true as const } : {}) } }
   const l = icLoad(text, undefined, undefined)
-  if (l) return { typ: l.i.typ, max: l.i.max ?? 2 * l.i.typ, what: `Stromaufnahme (${l.note})`, out: k?.[3] ?? MCU_OUT, pin: k?.[4] ?? PIN_A, sure: true, logic: true }
+  if (l) return { typ: l.i.typ, max: l.i.max ?? Math.max(2 * l.i.typ, k?.[2] ?? 0), ...(l.i.max === undefined && !k ? { usual: true as const } : {}), what: `Stromaufnahme (${l.note})`, out: k?.[3] ?? MCU_OUT, pin: k?.[4] ?? PIN_A, sure: true, logic: true }
   if (k) return { typ: k[1], max: k[2], what: `übliche Stromaufnahme, ${k[5]}`, out: k[3], pin: k[4], sure: true, ...logic }
-  const w = WORDS.find(([re]) => re.test(`${t} ${more.toUpperCase()}`)); return w ? { typ: w[1], max: w[2], what: `übliche Stromaufnahme, ${w[3]}`, out: Infinity, pin: Infinity, sure: false } : undefined
+  const w = WORDS.find(([re]) => re.test(`${t} ${more.toUpperCase()}`)); return w ? { typ: w[1], max: w[2], what: `übliche Stromaufnahme, ${w[3]}`, out: Infinity, pin: Infinity, sure: false, usual: true } : undefined
 }

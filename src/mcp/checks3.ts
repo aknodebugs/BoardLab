@@ -23,7 +23,7 @@ export interface ThermalCompareArgs { points?: PointArg[]; save_points?: boolean
 export function boardPowers(board: Board, powers: Record<string, number>, ambient: number) {
   const pkgs = new Map(board.footprints.map(f => [f.ref, classify(f)]))
   let auto: ReturnType<typeof autoPowers> = []
-  try { auto = autoPowers({ board, pkgs, ambient, loss: lossOf(board) }) } catch { auto = [] }
+  try { auto = autoPowers({ board, pkgs, ambient, loss: lossOf(board), user: powers }) } catch { auto = [] }
   const eff = Object.fromEntries(Object.entries(effectivePowers(auto, powers)).filter(([ref]) => board.footprints.some(f => f.ref === ref)))
   const res = new Map(board.footprints.filter(f => f.ref).map(f => [f.ref, resolvePart(f, pkgs.get(f.ref)!)]))
   return { auto, eff, res, pp: partPowers(eff, powers, auto, res) }

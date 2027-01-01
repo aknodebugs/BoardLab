@@ -5,6 +5,7 @@ import type { Board } from '../src/core/model'
 import { setNetVoltageTool } from '../src/core/design/netVolts'
 import { resolvePart } from '../src/core/parts/resolve'
 import { autoPowers, unproven, type AutoPower } from '../src/core/thermal/autoPower'
+import { stressTest } from '../src/core/quality/stress'
 import { isoModule, isSenseTrafo, isTrafo, ntcOhm, rfHenry } from '../src/core/thermal/decode'
 import { lossOf } from '../src/core/thermal/partPower'
 import { isNotAsked } from '../src/renderer/src/basisText'
@@ -71,5 +72,23 @@ console.log('Nicht gefragt, mit Grund')
   ok(r.skips.every(q => q.refs.every(x => r.by(x).how !== 'offen' && !r.by(x).vague && (r.by(x).basis!.limits ?? []).some(l => /^Nicht gefragt/.test(l)))), 'nur Bauteile mit belegter Obergrenze, der Grund steht auch an der Rechnung')
   const hot = run([K('1:+24V 2:GND'), ['U1', 'L7805CV', 'Package_TO_SOT_THT:TO-220-3_Vertical', '1/IN:+24V 2/GND:GND 3/OUT:+5V'], K('1:+5V 2:GND', 'J2')], { '+24V': 24, '+5V': 5 })
   ok([...hot.asks.flatMap(q => q.refs)].includes('U1') && !hot.skips.some(q => q.refs.includes('U1')), `was heiß werden kann, wird weiter gefragt: ${about(hot, 'U1')}`)
+}
+console.log('Im Zweifel fragen')
+{
+  const W = 'Package_SO:SOIC-16W_7.5x10.3mm_P1.27mm', bus = (n: number, v = '5'): P[] => [K(`1:+${v}V 2:GND`), ...Array.from({ length: n }, (_, i): P => [`U${i + 1}`, 'CA-IS3082WX', W, `1/VDDA:+${v}V 2/GNDA:GND 3/RO:RO${i} 9/GNDB:GND 16/VDDB:+${v}V`])]
+  const hot = (b: Board) => stressTest(b, { ambient: 40 }).probes.filter(p => /Temperatur/.test(p.title)), at40 = (r: ReturnType<typeof run>) => { const a = autoPowers({ board: r.b, pkgs: new Map(r.b.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(r.b), ambient: 40 }); return { a, asks: partQuestions(r.b.footprints, a, {}).filter(q => !isNotAsked(q)).flatMap(q => q.refs), skip: a.filter(x => x.skip).map(x => x.ref) } }
+  // Blanke Platine ohne Kupfer: Die Wärmerechnung kommt mit der Obergrenze über 125 °C
+  const four = run(bus(4), { '+5V': 5 }), f4 = at40(four); ok(['U1', 'U2', 'U3', 'U4'].every(r => f4.asks.includes(r)) && hot(four.b).some(p => p.value !== undefined && p.limit !== undefined && p.state === 'nicht geprüft'), `vier Bausteine auf blanker Platine: gefragt, weil sie mit der Obergrenze zu heiß würden (${f4.asks.join(', ')})`)
+  for (const n of [1, 2, 4]) for (const v of ['3.3', '5']) { const r = run(bus(n, v), { [`+${v}V`]: +v }), q = at40(r), over = hot(r.b).filter(p => /genaue Verlustleistung/.test(p.missing ?? '')).flatMap(p => p.refs ?? []); ok(!over.some(x => q.skip.includes(x)), `${n} × an ${v} V: kein Teil gilt als „nicht gefragt“, dessen Leistung die Wärmerechnung vermisst`) }
+  const sn = run([K('1:+5V 2:GND'), ['U1', 'SN75176BDR', 'Package_SO:SOIC-8', '8/VCC:+5V 5/GND:GND 6/A:A 7/B:B 3/DE:+5V 2/RE:GND 1/R:RO 4/D:DI'], ['R1', '120', R6, '1:A 2:B'], K('1:A 2:B', 'J2')], { '+5V': 5 })
+  ok(!/höchstens/.test(sn.by('U1').skip ?? '') || sn.by('U1').basis!.hi! >= 0.2, `Bus-Treiber: nicht das Doppelte des üblichen Werts als Obergrenze (${says(sn.by('U1'))})`); ok(!hot(sn.b).some(p => p.state === 'hält' && p.refs?.includes('U1')), 'ein typischer Wert gilt nie als geprüfte Temperatur')
+  const mcu = run([K('1:+3V3 2:GND'), ['U1', 'RP2040', 'Package_DFN_QFN:QFN-56', '1/IOVDD:+3V3 57/GND:GND 2/GPIO0:X']], { '+3V3': 3.3 }); ok(!mcu.by('U1').skip && !!about(mcu, 'U1'), `Mikrocontroller auf blanker Platine: mit der Obergrenze über seiner Grenze, wird gefragt (${about(mcu, 'U1').slice(0, 60)})`)
+  const op = run([K('1:+24V 2:GND'), ['U1', 'OPA541AP', 'Package_SO:SOIC-8', '7/V+:+24V 4/V-:GND 3/IN+:A 2/IN-:B']], { '+24V': 24 }); ok(!op.by('U1').skip && !/höchstens/.test(op.by('U1').note) && !!about(op, 'U1'), `Leistungsverstärker ohne eigene Daten: üblich heißt nicht höchstens (${says(op.by('U1'))})`)
+  const tr = (value: string, descr: string, amps: Record<string, number> = {}) => { let b: Board = schaltung([K('1:+48V 2:GND'), ['T1', value, 'Transformer_THT:Trafo', '1:+48V 2:LAST 3:S1 4:GND'], K('1:LAST 2:GND', 'J2'), ['R1', '10', R6, '1:S1 2:GND']], amps); b.footprints.find(f => f.ref === 'T1')!.props = { Description: descr }; b = setNetVoltageTool(b, { net: '+48V', volts: 48 }).board; const a = autoPowers({ board: b, pkgs: new Map(b.footprints.map(f => [f.ref, classify(f)])), loss: lossOf(b) }); return { b, t: a.find(x => x.ref === 'T1')!, q: partQuestions(b.footprints, a, {}).some(q => !isNotAsked(q) && q.refs.includes('T1')) } }
+  const netz = tr('BV EI 304 2050', 'Voltage Transformer 230V 12V 10VA'); ok(netz.q && unproven(netz.t) && netz.t.w! >= 2 && netz.t.w! <= 5, `Netztrafo mit 10 VA: nach seiner Leistung, ungeprüft (${says(netz.t)})`); ok(!hot(netz.b).some(p => p.state === 'hält' && p.refs?.includes('T1')), 'und keine Entwarnung')
+  const ct = tr('CST7030-100LB', 'Current Transformer', { '+48V': 20, LAST: 20 }); ok(ct.q && ct.t.how === 'offen', 'Stromwandler mit 20 A auf der Primärseite: offen und gefragt'); const zm = tr('ZMCT103C', '', { '+48V': 5, LAST: 5 }); ok(zm.q && zm.t.how === 'offen', 'auch bei bekannter Reihe, wenn ein Strom eingetragen ist')
+  const sp = run([K('1:+12V 2:GND'), ['L1', '100nH', L4, '1:+12V 2:V1'], ['C1', '10uF', C6, '1:V1 2:GND'], K('1:V1 2:GND', 'J2')], { '+12V': 12, V1: 12 }, { '+12V': 3, V1: 3 }); ok(!sp.by('L1').skip && !!about(sp, 'L1') && unproven(sp.by('L1')), `kleine Spule zwischen Klemmen mit 3 A: nach dem Widerstand gefragt (${about(sp, 'L1')})`)
+  const du = (neg: string) => run([K('1:+5V 2:GND'), ['U1', 'A0505S-1WR3', 'Converter_DCDC:SIP-7', '1/VIN:+5V 2/GND:GND 4/-VO:VNEG 5/0V:GNDI 6/+VO:VISO'], K('1:VISO 2:GNDI', 'J2'), ...(neg ? [K(`1:VNEG 2:GNDI`, 'J3')] : [])], { '+5V': 5 }, { VISO: 0.1, ...(neg === 'i' ? { VNEG: 0.1 } : {}) }); ok(Math.abs(du('i').by('U1').basis!.hi! - 0.638) < 0.01, `isolierter Wandler mit zwei Ausgängen: beide zählen (${says(du('i').by('U1'))})`)
+  ok(du('x').by('U1').how === 'offen' && /VNEG/.test(about(du('x'), 'U1')), `Last am Minusausgang nicht bekannt: danach gefragt (${about(du('x'), 'U1')})`); ok(isoModule(N('E0505S-1WR3'))?.dual && !isoModule(N('F0505S-1WR3'))?.dual, 'Reihe E hat zwei Ausgänge, Reihe F einen')
 }
 console.log(failed ? `\n${failed} FEHLER` : '\nalles ok'); process.exit(failed ? 1 : 0)

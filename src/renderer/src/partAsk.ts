@@ -63,7 +63,7 @@ export function partQuestions(parts: Footprint[], auto: AutoPower[], powers: Rec
     rows.push({ open, weight: a.effectK ?? (a.basis?.hi ?? 0) - (a.basis?.lo ?? 0), key: `${libKey(f.value) || f.ref}|${prio(f.ref)}|${loss}|${type}|${watts}|${volts ?? ''}`, value: f.value, ask: first, q: {
       id: `leistung:${f.ref}`, kind: 'leistung', refs: [f.ref], loss, type, watts, ...(volts ? { volts } : {}), ...(a.effectK !== undefined && !open ? { effect: a.effectK } : {}),
       input: { name: `Verlustleistung ${f.ref}`, ref: f.ref, ask: first, trust: open ? 'fehlt' : asks[0].trust, value: open ? '' : a.w !== undefined ? `${a.w.toLocaleString('de-DE', { maximumFractionDigits: 3 })} W` : '',
-        source: open ? [f.value, a.note.replace(/ – Leistung eintragen$/, '')].filter(Boolean).join(' · ') : a.effectK !== undefined ? `${a.note.split(/; |: /)[0]} · ändert die Temperatur dieses Bauteils um höchstens ${Math.round(a.effectK)} K` : undefined }
+        source: open ? [f.value, a.note.replace(/ – Leistung eintragen$/, '')].filter(Boolean).join(' · ') : a.effectK !== undefined ? `${a.note.split(/; |: /)[0]} · ändert die Temperatur dieses Bauteils um etwa ${Math.round(a.effectK)} K` : undefined }
     } })
   }
   // Je Zeile zählt, was alle Bauteile dieses Typs zusammen ausmachen
