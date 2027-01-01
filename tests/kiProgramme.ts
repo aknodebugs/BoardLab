@@ -97,6 +97,14 @@ try {
   console.log('JSON mit Kommentaren')
   {
     const e = { command: 'x', args: ['// kein Kommentar', '/* auch nicht */', ',}'] }
+    {
+      // Angaben ohne Gegenstück in JSON (Kommazahl, Datum) sind Werte, keine Abschnitte
+      const p = profile(); mkdirSync(join(p.home, '.codex'), { recursive: true }); const f = join(p.home, '.codex', 'config.toml'), entry = `[mcp_servers.boardlab]\ncommand = '${want.command}'\nargs = ['${want.args[0]}', '${want.args[1]}']\n`
+      writeFileSync(f, entry + 'env = 1.5\n'); const s = (await claudeStatus(p, want)).codex, r = await connectClaude('codex', p, want, s.entry), env = (readToml(read(f)).root as any).mcp_servers.boardlab.env
+      ok(r.ok && env.toml === undefined && env.BOARDLAB_PROGRAMM === 'codex' && env.ELECTRON_RUN_AS_NODE === '1', 'unpassende Angabe env: durch die richtige ersetzt, nichts vermischt: ' + JSON.stringify(env))
+      writeFileSync(f, 'mcp_servers = 1.5\n'); const b = (await claudeStatus(p, want)).codex, c = await connectClaude('codex', p, want, ''); ok(b.state === 'blocked' && /unbekannte Form/.test(b.problem ?? '') && !c.ok && read(f) === 'mcp_servers = 1.5\n', 'Abschnitt mit unbekannter Form: gesagt, nichts geändert')
+      writeFileSync(f, '[mcp_servers]\nboardlab = 1.5\n'); const o = (await claudeStatus(p, want)).codex; ok(o.state === 'foreign' && /1\.5/.test(o.entry) && !/toml|object/.test(o.entry), 'unlesbarer Eintrag wird gezeigt, wie er dasteht: ' + o.entry)
+    }
     const forms = ['{\n  // nur Kommentar\n}\n', '// Kopf\n{"a":1}', '{\n  "a": 1, // eins\n  "b": 2, // zwei\n}\n', '{\n  "mcpServers": { // hier\n    "a": {"command": "y"}, // a\n    // vor b\n    "b": {"command": "z"}, // b\n  }, // Ende\n  "z": "//"\n}', '{"mcpServers":{/*leer*/}}', '/* x */', '{\r\n\t"mcpServers": {\r\n\t\t"a": {} /* a */ , // c\r\n\t}\r\n}\r\n', '{"a":[1,2,],/*k*/"b":{},}']
     const words = (t: string) => (t.match(/\/\/[^\r\n]*|\/\*.*?\*\//g) ?? []).filter(x => !x.startsWith('//"')).join('|')
     let bad = 0

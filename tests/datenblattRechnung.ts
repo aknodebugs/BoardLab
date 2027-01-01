@@ -8,7 +8,7 @@ import { drawAmps } from '../src/core/current/loadPath'
 import { forgetSheets, knownSheets, learnSheets, takeSheets, type SheetFacts } from '../src/core/datasheet/facts'
 import { withSheet } from '../src/core/datasheet/feed'
 import { ledCurrent } from '../src/core/datasheet/ledSheet'
-import { DataMemo } from '../src/core/datasheet/memo'
+import { BoardMemo } from '../src/core/memo'
 import type { Page } from '../src/core/datasheet/text'
 import type { DsValue, Quantity, Unit } from '../src/core/datasheet/values'
 import { QUANTITIES } from '../src/core/datasheet/values'
@@ -129,7 +129,7 @@ console.log('Gleicher Stand überall')
   // Hintergrund-Thread: Bauteildaten kommen vor dem Auftrag, aber nur, wenn sie neu sind
   const seen: unknown[] = [], w = { postMessage: (m: unknown) => { seen.push(m) } }; only(F); feed(w); feed(w); learnSheets([blatt('ZXN4712', [['vds', undefined, undefined, 60]])]); feed(w)
   ok(seen.length === 2 && (seen[1] as PartData).partData.sheets.length === 2, 'Thread bekommt den Stand einmal, nach einem neuen Blatt noch einmal'); forgetSheets()
-  const memo = new DataMemo<object, number>(), k = {}; memo.set(k, 1); const had = memo.get(k); learnSheets([F]); ok(had === 1 && memo.get(k) === undefined, 'Gemerktes verfällt mit einem neuen Blatt'); forgetSheets()
+  const memo = new BoardMemo<number>(), k = {} as Board; memo.set(k, 1); const had = memo.get(k); learnSheets([F]); ok(had === 1 && memo.get(k) === undefined, 'Gemerktes verfällt mit einem neuen Blatt'); forgetSheets()
 }
 console.log('Farbstrom adressierbarer LEDs')
 {

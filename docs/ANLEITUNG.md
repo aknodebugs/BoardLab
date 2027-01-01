@@ -14,7 +14,7 @@ Diese Seite wird aus der eingebauten Hilfe erzeugt (in der App: **F1** über jed
 
 **Layout:** [Layout: Überblick](#t-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route) · [Leiterbahnbreite ändern, ganzen Pfad wählen, Einschnürung](#t-layout-width) · [Ansicht drehen und von unten ansehen](#t-layout-view) · [Fremde Bahnen wegschieben (Push-and-Shove)](#t-layout-shove) · [Offene Verbindungen fertig verlegen lassen](#t-layout-open) · [Kupferflächen und Vias](#t-layout-pour) · [Sacklöcher und verdeckte Vias](#t-blind-vias) · [Platinenumriss – auch frei geformt aus SVG oder DXF](#t-layout-outline) · [Ecken abrunden](#t-layout-fillet) · [Auf genaue Koordinaten setzen](#t-layout-coords) · [Beschriftung bearbeiten: Texte, Bezeichner und Logos verschieben, drehen, skalieren](#t-layout-labels) · [Kupferlagen: 1, 2, 4 oder 6 wählen und jederzeit ändern](#t-layers) · [Lagen und Anzeige](#t-layout-layers) · [Skizzieren mit Maßen und Abhängigkeiten](#t-sketch) · [Skizze: Abhängigkeiten](#t-sketch-constraints) · [Skizze: Bemaßen – Länge, Abstand, Winkel, R und Ø](#t-sketch-dims) · [Skizze ändern: Stutzen, Dehnen, Versatz, Spiegeln, Muster](#t-sketch-modify) · [Skizze: Parameter und Formeln](#t-sketch-params) · [Skizze: Bohrungen, Kupferflächen, Sperrbereiche](#t-sketch-features) · [Skizze: Umriss und Bohrungen projizieren](#t-sketch-project) · [Regelprüfung im Layout](#t-layout-drc) · [Regeln und Netzklassen](#t-layout-rules) · [Strom je Leiterbahn](#t-layout-current) · [Rechner: Leiterbahn, Via, Impedanz, Abstand, Widerstände](#t-calc) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Netzübersicht: alle Netze mit Länge, Vias und Stand](#t-layout-nets) · [Feinschliff: Teardrops, Via-Stitching, Prüfpunkte, Beschriftung, Logo](#t-layout-finish) · [Prüfpunkte und Passermarken](#t-layout-testpoints) · [Hülse: Kupferdicke in Vias](#t-via-plating)
 
-**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Geführte Prüfung mit einer KI](#t-guided-review) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Gutachten: Ist die Anordnung sinnvoll?](#t-layout-opinion) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Offene Punkte an die KI geben](#t-fix-brief) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Spannung an einem Netz eintragen](#t-net-volts) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Sketch oder fertiges Programm auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
+**Prüfen und Simulieren:** [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Geführte Prüfung mit einer KI](#t-guided-review) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Gutachten: Ist die Anordnung sinnvoll?](#t-layout-opinion) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Offene Punkte an die KI geben](#t-fix-brief) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Spannung an einem Netz eintragen](#t-net-volts) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [ESP32-Pinregeln](#t-check-esp32) · [Bauteil-Physik: was der Schaltplan nicht zeigt](#t-check-physics) · [Woher ein Wert kommt und was der Bereich bedeutet](#t-basis) · [Wie genau sind die Rechnungen?](#t-accuracy) · [Messen: der Prüfstand](#t-measure) · [Prüfstand: Befunde, Vorschläge und Bericht](#t-bench-findings) · [Firmware: Sketch oder fertiges Programm auf der eigenen Schaltung](#t-firmware) · [Inbetriebnahme-Checkliste](#t-bringup) · [Datenblätter lesen und zitieren](#t-datasheets) · [Prüfungen: Soll gegen Ist](#t-expect) · [Untersuchen: Einschalten, Verlauf, Kennlinie, Streuung, Fehler](#t-circuit-sim) · [Warnungen freigeben](#t-waivers) · [Strom & Wärme: Ströme, Verluste, Erwärmung](#t-flow) · [Wärme: wie warm wird die Platine?](#t-thermal) · [Verlustleistung: woher sie kommt und was fehlt](#t-losses) · [Ströme: Spannungsabfall und Stromdichte](#t-current) · [Strom je Via](#t-current-vias) · [Wärme je Lage: Ober- und Unterseite, Innenlagen](#t-thermal-layers) · [EMV-Analyse](#t-emc) · [Wärme: Messung gegen Rechnung](#t-thermal-measure) · [Schaltregler: heiße Schleife](#t-hot-loop) · [Steckverbinder zwischen Platinen](#t-connector-mate)
 
 **Bestellen:** [Für KiCad speichern: Platine und Regeln](#t-kicad-export) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Preisschätzung und günstigere Teile](#t-bom-price) · [Fertiger vergleichen (Preis-Richtwert)](#t-bom-compare) · [Stückliste mit Preisen: je Bauteil und gesamt](#t-bom-prices) · [Bestückungsvorschau, Drehung und Pin 1](#t-bom-assembly) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fertigungspaket prüfen: Passen die Dateien zur Platine?](#t-package-check) · [Freigabeseite: alles auf einen Blick, bevor es hinausgeht](#t-release-page) · [Interaktive Stückliste: von Hand bestücken](#t-bom-page) · [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle)
 
@@ -264,7 +264,7 @@ Arbeitet die KI an einer eigenen Kopie, erscheint ein Hinweis mit **Live ansehen
 
 > 💡 **Tipp:** Fenster und Verbindung brauchen beide die neue Fassung, sonst kann das Fenster nur zusehen. Mit haltbarer Verbindung geht das von selbst, sonst nach einem Update das KI-Programm neu starten.
 
-Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
+Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict)
 
 <a id="t-assistant-local"></a>
 ### Lokale KI: Assistent ohne Internet
@@ -386,7 +386,7 @@ Im Assistenten öffnet **Neue Platine entwerfen …** (oder das Platinen-Symbol 
 
 > 💡 **Tipp:** Das geöffnete Projekt wird ersetzt. Mit Strg+Z holst du es zurück. Schließen während des Entwurfs lässt ihn im Hintergrund weiterlaufen; eine Leiste im Assistenten zeigt den Stand.
 
-Siehe auch: [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab)
+Siehe auch: [Mitdenken: Ergänzungen mit Nutzen und Kosten](#t-assistant-mitdenken) · [Auftrag und Annahmen: ist gebaut, was du wolltest?](#t-design-wish) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Assistent: in Worten sagen, was gebaut werden soll](#t-assistant) · [Lokale KI: Assistent ohne Internet](#t-assistant-local) · [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab)
 
 <a id="t-assistant-mitdenken"></a>
 ### Mitdenken: Ergänzungen mit Nutzen und Kosten
@@ -2407,18 +2407,21 @@ Unten steht die Tabelle **Netze und Strombelastbarkeit**: Dauerstrom, den die sc
 
 > ⚠️ **Achtung:** Eine Liste ohne Fehler ist keine Zusage, dass die Platine funktioniert. Was die Prüfungen nicht sehen, steht im Thema „Nicht geprüft: was das heißt und was offen bleibt".
 
-Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [Warnungen freigeben](#t-waivers) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
+Siehe auch: [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Belastungsprobe: hält die Platine an ihren Grenzen?](#t-stress-test) · [Chip für Chip: jeder Anschluss einzeln geprüft](#t-chip-review) · [Fertigung und Bestückung: was der Fertiger beanstanden würde](#t-check-dfm) · [Beschaltung, Auslastung und Energiepfad](#t-check-wiring) · [Spannungen durch die Schaltung verfolgen](#t-check-voltages) · [Warnungen freigeben](#t-waivers) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order)
 
 <a id="t-verdict"></a>
-### Gesamturteil: nicht fertig, fast fertig oder bestellfertig
+### Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig
 
 *Ein Satz für die ganze Platine. Er steht in der Prüfung, bei Stückliste & Export, im Entwurfsfenster und bei einer verbundenen KI gleich.*
 
 - **Nicht fertig**: Etwas sperrt, zum Beispiel eine offene Verbindung, ein Fehler der Regelprüfung oder zu schmales Kupfer für den Strom. So nicht bestellen.
+- **Schaltung nicht beurteilt**: Nichts sperrt, aber zu den Leistungsteilen oder zu Schaltern für hohe Spannung fehlen Ströme und Spannungen. Geprüft ist dann nur die Fertigung. Das Urteil nennt die Netze, deren Angaben am meisten klären. Trag sie unter „Strom & Wärme“ ein.
 - **Fast fertig**: Nichts sperrt, aber es sind Punkte offen. Sie stehen darunter.
 - **Bestellfertig**: Alles, was BoardLab prüfen kann, ist in Ordnung. Was du selbst ansehen musst, steht unter **Vor dem Bestellen selbst bestätigen**.
 
-**Hier nicht geprüft** nennt, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.
+Was **Strom & Wärme** gerechnet hat, zählt mit: Fließt der Strom an einer Stelle viel zu dicht, sperrt das. Änderst du das Kupfer dieses Netzes, bleibt der Punkt offen, bis du neu rechnest.
+
+**Hier nicht geprüft** nennt, nach Thema zusammengefasst, wozu BoardLab nichts sagen kann. Lies die Liste, bevor du bestellst: Ein gutes Urteil gilt nur für das Geprüfte.
 
 Offene Punkte nimmst du mit Begründung hin, mehrere gleichartige auch zusammen. Schutz geht nur einzeln: Not-Aus, Verpolung, Sicherung, offene Versorgung und eine ausgefallene Belastungsprobe. Auch auslaufende Teile, Widersprüche bei der Teilenummer und abgebrochene Prüfungen halten „bestellfertig" auf.
 
@@ -2450,7 +2453,7 @@ Für kleine Modelle gibt es ein Werkzeugprofil mit nur 15 Werkzeugen: beim Eintr
 
 > 💡 **Tipp:** BoardLab ruft dafür selbst keine KI auf. Es geht mit jedem Programm, das sich mit BoardLab verbinden lässt, auch mit lokalen Modellen.
 
-Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Warnungen freigeben](#t-waivers) · [Freigabeseite: alles auf einen Blick, bevor es hinausgeht](#t-release-page)
+Siehe auch: [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Nicht geprüft: was das heißt und was offen bleibt](#t-check-open) · [Warnungen freigeben](#t-waivers) · [Freigabeseite: alles auf einen Blick, bevor es hinausgeht](#t-release-page)
 
 <a id="t-score-layout"></a>
 ### Layoutnote: wie gut ist die Platine gezeichnet?
@@ -2468,7 +2471,7 @@ Für „bestellfertig" braucht es 75 Punkte, und kein Teil darf unter 45 liegen.
 
 Die Note ist an von Menschen gezeichneten Platinen eingestellt, deren Mitte bei etwa 65 bis 70 Punkten liegt. Was sich nicht messen lässt, zählt nicht mit und steht als „nicht geprüft" da.
 
-Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Gutachten: Ist die Anordnung sinnvoll?](#t-layout-opinion) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Schaltregler: heiße Schleife](#t-hot-loop)
+Siehe auch: [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Gutachten: Ist die Anordnung sinnvoll?](#t-layout-opinion) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Längenabgleich und Differenzpaare](#t-layout-length) · [Schaltregler: heiße Schleife](#t-hot-loop)
 
 <a id="t-layout-opinion"></a>
 ### Gutachten: Ist die Anordnung sinnvoll?
@@ -2489,7 +2492,7 @@ Im Schritt **Prüfung** unter **Urteil** steht **Anordnung und Verlegung** mit e
 
 > 💡 **Tipp:** Über „KI verbinden“ bekommt jede KI dasselbe Gutachten und kann die Punkte mit dir durchgehen.
 
-Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Bauteile platzieren und verschieben](#t-layout-move) · [Schaltregler: heiße Schleife](#t-hot-loop)
+Siehe auch: [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Kritik: die schlechtesten Stellen mit Nummern](#t-critique) · [Bauteile platzieren und verschieben](#t-layout-move) · [Schaltregler: heiße Schleife](#t-hot-loop)
 
 <a id="t-critique"></a>
 ### Kritik: die schlechtesten Stellen mit Nummern
@@ -2509,7 +2512,7 @@ Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verd
 
 > 💡 **Tipp:** **Nicht durchgerechnet** heißt: Der Weg liegt nahe, seine Wirkung auf die Layoutnote ist nicht geprüft. Eine verbundene KI rechnet Vorschläge vorher auf einer Kopie der Platine durch und empfiehlt nur, was hilft. Mit **Strg+Z** nimmst du jeden Versuch zurück.
 
-Siehe auch: [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Gutachten: Ist die Anordnung sinnvoll?](#t-layout-opinion) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route)
+Siehe auch: [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Gutachten: Ist die Anordnung sinnvoll?](#t-layout-opinion) · [Layoutnote: wie gut ist die Platine gezeichnet?](#t-score-layout) · [Bauteile platzieren und verschieben](#t-layout-move) · [Leiterbahnen verlegen](#t-layout-route)
 
 <a id="t-fix-brief"></a>
 ### Offene Punkte an die KI geben
@@ -2526,7 +2529,7 @@ Der Auftrag trennt vier Dinge: was die Bestellung sperrt, was anzusehen ist, was
 
 > ⚠️ **Achtung:** Gesendet wird nur auf deinen Klick. Was die KI danach ändert, prüft BoardLab neu.
 
-Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
+Siehe auch: [KI verbinden (MCP): BoardLab aus ChatGPT, Claude, Gemini und anderen benutzen](#t-claude-connect) · [Mit der KI gemeinsam arbeiten: Erlauben, Hinweis, Pause, Anhalten](#t-claude-live) · [Prüfung: alle Befunde auf einen Blick](#t-checks) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict)
 
 <a id="t-design-wish"></a>
 ### Auftrag und Annahmen: ist gebaut, was du wolltest?
@@ -2550,7 +2553,7 @@ Entwirfst du über eine verbundene KI, bekommt sie bei solchen Wünschen eine Au
 
 > ⚠️ **Achtung:** Gezählt wird nur, was BoardLab aus deinem Text sicher lesen konnte. Wünsche ohne Zahl oder klaren Namen prüfst du selbst.
 
-Siehe auch: [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict) · [Warnungen freigeben](#t-waivers)
+Siehe auch: [Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten](#t-assistant-entwurf) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict) · [Warnungen freigeben](#t-waivers)
 
 <a id="t-net-volts"></a>
 ### Spannung an einem Netz eintragen
@@ -3572,7 +3575,7 @@ Siehe auch: [Dateien für die Fertigung erzeugen und prüfen](#t-bom-fab) · [Fr
 
 > ⚠️ **Achtung:** Der Name wird eingetragen, nicht geprüft. Die Freigabe ist eine Notiz für dich und dein Team, keine Unterschrift.
 
-Siehe auch: [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Interaktive Stückliste: von Hand bestücken](#t-bom-page) · [Gesamturteil: nicht fertig, fast fertig oder bestellfertig](#t-verdict)
+Siehe auch: [Freigabebündel: ein Stand zum Ablegen](#t-release-bundle) · [Bestellampel: kann das so zu JLCPCB?](#t-bom-order) · [Interaktive Stückliste: von Hand bestücken](#t-bom-page) · [Gesamturteil: nicht fertig, nicht beurteilt, fast fertig oder bestellfertig](#t-verdict)
 
 <a id="t-bom-page"></a>
 ### Interaktive Stückliste: von Hand bestücken

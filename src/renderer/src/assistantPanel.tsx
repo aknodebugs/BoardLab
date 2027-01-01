@@ -2,7 +2,7 @@
 // dem Abo des Nutzers angemeldet ist – kein API-Schlüssel, keine Abrechnung je Aufruf. Wer ein anderes KI-Programm benutzt, verbindet es
 // (claudeDialog.tsx) und schreibt dort; hier steht dann, dass es verbunden ist. Gearbeitet wird über die BoardLab-Werkzeuge
 // direkt am offenen Projekt; jede Änderung erscheint sofort und ist ein Rückgängig-Schritt.
-import { useSeen } from './aiSeen'
+import { assistDot, useSeen } from './aiSeen'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { chatApi, type ChatEvent, type ChatStatus, type EntwurfProgress, type LearnProgress, type LocalModelInfo, type TuneProgress, type Tuning, type WissenState } from './platform'
 import { later } from './later'
@@ -229,6 +229,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
   const localPick = isLocal(model) ? locals.find(m => `local:${m.server}:${m.name}` === model) : undefined
   // gewähltes lokales Modell ist weg (Server aus) → still auf Claude zurück, sonst bleibt der Chat gesperrt
   const ready = isLocal(model) ? !!localPick : claudeReady
+  const dot = assistDot({ mode, ready, mate: mate?.name, how: (localPick ? `Lokales Modell ${localPick.name} über ${localPick.srv} – läuft offline auf diesem Rechner` : `Angemeldet mit dem Claude-Abo${status?.plan ? ` (${status.plan})` : ''} – kein API-Schlüssel`) })
   // „Lokal" ohne gewähltes Modell: das erste werkzeugfähige nehmen, das der Server anbietet
   useEffect(() => {
     if (mode !== 'local' || localModel || !locals.length) return
@@ -302,7 +303,7 @@ export function AssistantPanel({ context, big, setBig, handle, onBuilt, onConnec
     <section className={big ? 'assist wide' : 'assist'} data-help="assistant">
       <div className="ahead">
         <b>Assistent</b>
-        <span className={ready || mate ? 'adot ok' : 'adot'} title={ready ? (localPick ? `Lokales Modell ${localPick.name} über ${localPick.srv} – läuft offline auf diesem Rechner` : `Angemeldet mit dem Claude-Abo${status?.plan ? ` (${status.plan})` : ''} – kein API-Schlüssel`) : mate ? `${mate.name} ist über MCP verbunden` : 'Noch nicht bereit'} />
+        <span className={dot.on ? 'adot ok' : 'adot'} title={dot.text} />
         <div className="atools">
         {chatApi?.entwurfStart && <button className="mini aicon" onClick={() => setEntwurfOpen(true)} title="Neue Platine entwerfen: vom Wunsch bis zu den Fertigungsdaten – der Assistent fragt nach, baut, bewertet und verbessert selbst" aria-label="Entwerfen">
           <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round"><rect x="2.5" y="2.5" width="11" height="11" rx="1.5" /><path d="M5 6h3v4h3M8 6V4.5M11 10v1.5" /><circle cx="5" cy="6" r=".9" fill="currentColor" /><circle cx="11" cy="10" r=".9" fill="currentColor" /></svg>

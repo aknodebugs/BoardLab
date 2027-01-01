@@ -4,7 +4,7 @@
 // IPC-2221 (10 K, Außenlage), dieselbe Grenze wie bei der Schiene in powerStage.ts.
 import type { Board, Footprint } from '../model'
 import { ipc2221Width } from '../checks'
-import { barrelCopper } from '../current/barrel'
+import { barrelCopper, foil } from '../current/barrel'
 import { viaCurrent, viaFlowInput, type ViaFlowInput } from '../current/ampacity'
 import { simulateCurrent, type CurrentResult, type CurrentTerminal } from '../current/solver'
 import { GND_RE } from '../netNames'
@@ -120,7 +120,7 @@ function cuts(board: Board, net: number, label: string, r: CurrentResult, terms:
   // Spannungslinie ist aber bekannt (alles, was dahinter hängt) – daran wird beides zurückgerechnet.
   const byLevel = new Map<number, { sum: number; list: Cut[] }>(), src = Math.abs(lo) < Math.abs(hi) ? lo : hi
   for (const l of r.layers) {
-    const t = board.copperThickness[l.layer] ?? 0.035, seen = new Int32Array(nx * ny).fill(-1)
+    const t = foil(board, l.layer), seen = new Int32Array(nx * ny).fill(-1)
     let round = 0
     for (const V of levels) {
       round++

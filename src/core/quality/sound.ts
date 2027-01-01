@@ -20,6 +20,9 @@ import { valueCoverage, type ValueCoverage } from './coverage'
 import { placeMetrics } from './placeMetrics'
 import type { Marks } from './settled'
 import type { ScoreGate } from '../design/score'
+import { busBars } from '../current/viaShare'
+import { netCurrents, trackLoads } from '../current/ampacity'
+import { rulesOf } from '../rules'
 
 /** So weit darf ein Kabelstecker von der Kante weg sein (mm), bevor nachgefragt wird; geschätzt: So viel Überstand hat kein Steckergehäuse */
 const EDGE_FAR = 8
@@ -79,6 +82,16 @@ export function unknownOutputs(b: Board): { ref: string; text: string }[] {
   })
 }
 
+/** Netze, die ihren Strom nur mit einer Stromschiene tragen, die nicht in der Stückliste steht */
+export function barNeeded(b: Board): { net: string; text: string; amps: number }[] {
+  return [...netCurrents(b)].flatMap(([n, c]) => {
+    const bars = busBars(b, n, c.current).filter(f => f.excludeFromBom); if (!bars.length) return []
+    const name = (b.nets[n] ?? '').replace(/^\//, ''), l = trackLoads({ ...b, footprints: b.footprints.filter(f => !bars.includes(f)) }, 10, { ...rulesOf(b), classes: [], netCurrent: { [b.nets[n]]: c.current } }).find(x => x.net === n); if (!l || !l.weak.length && !l.weakVias.length) return []
+    const lack = [...(l.weak.length ? [`${l.weak.length} ${l.weak.length === 1 ? 'Bahnstück' : 'Bahnstücke'} ab ${de(Math.min(...l.weak.map(i => b.tracks[i].w)))} mm`] : []), ...(l.weakVias.length ? [`${l.weakVias.length} ${l.weakVias.length === 1 ? 'Via' : 'Vias'}`] : [])].join(' und ')
+    return [{ net: name, amps: c.current, text: `${bars.map(f => f.ref).join(', ')} an ${name} (${de(c.current)} A, ohne sie zu schwach: ${lack})` }]
+  })
+}
+
 /** Ratschläge: gut zu wissen, aber kein Grund, eine Bestellung aufzuhalten. Alle anderen Warnungen heißen „so geht es vermutlich nicht". */
 const ADVICE = new Set(['mlcc-dc-bias', 'cable-tvs', 'reverse-polarity', 'aled-cap', 'schottky-leak', 'esp32-adc', 'esp32-adc2', 'pin-cap', 'supply-cap'])
 /** Bei diesen Regeln ist die fehlende Reserve selbst der Mangel: Tantal mit MnO2 kann schon unter seiner Nennspannung zünden */
@@ -106,6 +119,10 @@ export function soundness(b: Board, review: readonly ReviewFinding[], o: { /** a
   if (print.length) risks.push({ key: 'Aufdruck passt nicht zum Anschluss', text: `Aufdruck passt nicht zum Anschluss: ${list(print)}. Wer danach anschließt, verdrahtet falsch; Aufdruck neu setzen oder den Text ändern`, marks: each(print) })
   const coils = relayCoils(limitCtx(b)).filter(x => x.open)
   if (coils.length) risks.push({ key: 'Spannung der Relaisspule nicht geprüft', text: `Spannung der Relaisspule nicht geprüft: ${list(coils.map(x => `${x.f.ref} (${x.f.value}): ${x.open}`))}. Nennspannung der Spule mit ihrer Versorgung vergleichen`, marks: each(coils.map(x => x.f.ref)), single: true })
+  const poles = review.filter(f => f.rule === 'fet-channel' && f.severity === 'info')
+  if (poles.length) risks.push({ key: 'Kanalart am Verpolschutz nicht geprüft', text: poles.map(f => f.title).join('; ') + '. Im Datenblatt nachsehen', marks: each(poles.flatMap(f => f.refs ?? [])), single: true })
+  const bars = barNeeded(b)
+  if (bars.length) risks.push({ key: 'Stromschiene fehlt in der Stückliste', text: `Stromschiene fehlt in der Stückliste: ${bars.map(x => x.text).join('; ')}. Von Hand mitbestellen und verschrauben`, marks: Object.fromEntries(bars.map(x => [x.net, x.amps])), single: true })
   const { doubt } = coverage
   if (doubt) risks.push(doubt)
   const inner = placeMetrics(b).edge.worst.filter(x => x.value > EDGE_FAR)

@@ -1,6 +1,7 @@
 // Trennstrecke von selbst: Zwei Massen, die nur über Optokoppler, Digitalisolator oder isolierten Wandler verbunden sind. Das Kupfer beider Seiten darf nirgends
 // enger liegen als die Anschlüsse dieser Bausteine; sonst ist die Trennung der Bausteine wertlos. Gemessen wird in jeder Lage und durch die Lagen hindurch.
 // Zwei Massen ohne Verbindung sind Anlass genug: Ist der Baustein dazwischen nicht als Isolator bekannt, bleibt der Punkt offen.
+import { buildKey } from '../memo'
 import { isPin, type Board, type Footprint, type Vec2 } from '../model'
 import { distToSegment, padOutline } from '../geom'
 import { ohmOf } from '../parts/resolve'
@@ -22,9 +23,9 @@ const SHEET = 0.4, CELL = 0.5, OVERLAP = 1, SHEET_SRC = `0,4 mm feste Isolierung
 const ISO = /(?<![A-Z])(ISO\d{4}|ISO[UW]\d|ADU[MA]\d|SI8[4-9]\d\d|MAX14\d{3}|ACPL|HCPL|HCNR|HCNW|IL[37]\d\d|NSI\d|CA-IS\d|[46]N\d\d(?!\d)|MOC3\d{3}|TLP\d|CNY\d|PS2[578]\d\d|PS9\d{3}|H11[A-Z]\d|MCT\d|KB?817|KPC\d|EL(8\d\d|3\d\d|30\d\d)(?!\d)|PC8\d7|PC817|LTV-?\d|VO\d{3}|TCMT|SFH6\d|FOD\d|AMC1\d{3}|ACS7\d\d|UCC21\d{3}|UCC5\d{3}|SI823\d|1ED\d|2ED\d|ADM[23]\d{3}E?|LTM2\d{3})|OPTO|B0[35]\d\dS|B[01]\d\d\dS|IB\d{4}|WRB|URB|(?<![A-Z])[A-Z]{1,3}\d{4}[A-Z]{1,3}-?\d(\.\d+)?W|HLK-|TMA\d{4}|ROE-|RECOM|ISOLAT(ED|OR)/
 
 /** Gemessene Paare je Kupferstand: Das Kupfer ändert sich nur, wenn eine dieser Listen neu entsteht */
-const kept = new WeakMap<Board['tracks'], { b: Board; pairs: Map<string, Copper> }>()
+const kept = new WeakMap<Board['tracks'], { b: Board; build: string; pairs: Map<string, Copper> }>()
 function copperOf(board: Board, k: string, run: () => Copper): Copper {
-  let e = kept.get(board.tracks); if (!e || e.b.zones !== board.zones || e.b.vias !== board.vias || e.b.footprints !== board.footprints || e.b.nets !== board.nets) kept.set(board.tracks, e = { b: board, pairs: new Map() })
+  const build = buildKey(board); let e = kept.get(board.tracks); if (!e || e.build !== build || e.b.zones !== board.zones || e.b.vias !== board.vias || e.b.footprints !== board.footprints || e.b.nets !== board.nets) kept.set(board.tracks, e = { b: board, build, pairs: new Map() })
   const had = e.pairs.get(k); if (had) return had; const r = run(); e.pairs.set(k, r); return r
 }
 

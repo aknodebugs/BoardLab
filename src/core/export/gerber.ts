@@ -8,6 +8,7 @@ import { arcPoints, circlePoints, drillAxis, drillOutline, drillPos, HAIR, keyho
 import { textStrokes } from './strokeFont'
 import { checkLayout } from '../edit/copper'
 import { restoreRings, viaRing } from '../edit/barrels'
+import { fabSilk } from '../edit/silkWidth'
 import { pasteApertures } from './paste'
 import { exportIpc356 } from './ipc356'
 import { BOARDLAB_VERSION, exportGbrJob, isoDate } from './gbrjob'
@@ -17,6 +18,7 @@ import { fileStem } from './fileName'
 
 export interface FabFile { name: string; content: string; role: string }
 export interface FabOptions {
+  /** Bestückungsdruck in der gezeichneten Breite, auch wenn der Fertiger ihn so nicht druckt (Vergleich mit älteren Paketen) */ silkAsDrawn?: boolean
   maskExpansion: number; baseName?: string
   /** Lotpasten-Rand je Seite in mm (negativ = kleiner als das Pad), Standard 0 */
   pasteMargin?: number
@@ -121,6 +123,8 @@ export const fabOptionsFor = (board: Board): FabOptions => ({ maskExpansion: boa
 
 export function exportGerbers(board: Board, opts: FabOptions = fabOptionsFor(board)): FabFile[] {
   board = roundCutsAsHoles(restoreRings(board))
+  // Zu dünner Druck geht in druckbarer Breite hinaus, das Projekt bleibt; fremde Platinen gehen so hinaus, wie sie gezeichnet sind
+  if (!opts.silkAsDrawn) board = fabSilk(board)
   const base = fileStem(opts.baseName ?? board.name)
   const files: FabFile[] = []
   const pads = board.footprints.flatMap(f => f.pads)

@@ -4,7 +4,7 @@
 import { isPin } from '../model'
 import type { Board, Footprint, Pad, TextItem, Vec2 } from '../model'
 import { findSeed } from '../parts/db'
-import { coreNets } from '../parts/corePins'
+import { pinSupplies } from '../parts/corePins'
 import { mcuSpec, isMcuName, espChip, ESP_RULES, espText, moduleTable } from '../parts/mcuPins'
 import { mpnOf } from '../export/jlc'
 import { netLeaf } from '../netNames'
@@ -47,7 +47,7 @@ const EN_OPEN: [RegExp, 'aus' | 'an' | 'undefiniert', string][] = [
 /** USB-Seriell-Wandler: TXD ist dort immer der Ausgang (bei CAN- und Ethernet-Bausteinen heißt der Eingang so) */
 const UART = /CH34\d|CH9102|CP210\d|FT23\d|PL2303|MCP2200/
 /** Bausteine, deren Pins über der Versorgung nicht fest sind (nur Typen, bei denen das Datenblatt keine 5-V-festen Pins nennt) */
-const NOT5V = /ESP32|ESP-?WROOM|RP2040|NRF5[123]|SAMD[25]\d|BM[EP]\d80|SHT4\d|W25Q\d|SX127\d|RFM9[56]/
+const NOT5V = /ESP32|ESP-?WROOM|RP2040|NRF5[123]|SAMD2\d|SAM[DE]5\d|BM[EP]\d80|SHT4\d|W25Q\d|SX127\d|RFM9[56]/
 const PREBIAS = /DT[AC]\d|PDT[AC]|MMUN|MUN[25]|BCR[1-5]\d\d|RN[12]\d{3}|UM[DH]\d|DDT[AC]|digital/i
 
 type Sig = 'sda' | 'scl' | 'sck' | 'mosi' | 'miso' | 'in' | 'out' | 'cs'
@@ -172,7 +172,7 @@ export function wiringRules(c: WireCtx): void {
   /** Statusausgang eines Laders, Reglers oder Wächters: offen, solange nichts zu melden ist, sonst nach Masse geschaltet */
   const STATUS = /^N?(CHG|CHRG|CHARGE|STDBY|DONE|STAT\d?|PG|PGOOD|POWERGOOD|FAULT|FLT|ALERT|INT|IRQ|LBO|ACOK)$/
   const status = (n: number) => on(n).find(x => x.part.kind === 'IC' && !x.part.f.dnp && STATUS.test(role(x.part, x.pad).toUpperCase().replace(/~\{|\}|[#/\s_]/g, '')))
-  const railMin = (p: Part) => { const inner = coreNets(board, p.f), l = p.nets.filter(n => !inner.has(n)).map(volt).filter((v): v is number => v !== undefined && v > 1.5); return l.length ? Math.min(...l) : undefined }
+  const railMin = (p: Part) => { const l = pinSupplies(board, p.f, p.nets).map(volt).filter((v): v is number => v !== undefined && v > 1.5); return l.length ? Math.min(...l) : undefined }
   for (const p of live) {
     if (p.kind !== 'LED' || p.nets.length !== 2) continue
     const src = 'Abschätzung I = (U − Uf) / R mit Uf ≈ 2,0 V (rot, gelb, grün klassisch) bzw. 3,0 V (blau, weiß, reingrün); genauen Uf und Höchststrom aus dem LED-Datenblatt nehmen'

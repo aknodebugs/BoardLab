@@ -1,7 +1,7 @@
 // Proberechnung zu critique_board: Jeder Vorschlag läuft auf einer eigenen Sitzung mit derselben Platine, mit genau den Werkzeugen, die Claude
 // danach aufruft. Die offene Platine bleibt unberührt, Zwischenstände gehen nicht an Zuschauer. Eine Zeitgrenze hält die Antwort kurz; was
 // nicht mehr drankommt, heißt „nicht durchgerechnet". Ergebnisse bleiben je Platinenstand gemerkt, ein zweiter Aufruf rechnet weiter.
-import { DataMemo } from '../core/datasheet/memo'
+import { BoardMemo } from '../core/memo'
 import type { Board } from '../core/model'
 import type { CritiqueItem, Step } from '../core/quality/critique'
 import { LAYOUT_READY, PART_READY } from '../core/quality/limits'
@@ -23,7 +23,7 @@ export interface TrialInput {
   blockers: string[]; blockersOf: (b: Board) => string[]; /** so lange dauert blockersOf etwa (ms) */ cost: number
 }
 interface Outcome { /** allein schon länger als die Zeitgrenze */ slow?: boolean; after?: BoardState; blockers?: string[]; error?: string }
-const memory = new DataMemo<Board, { state: BoardState; ms: number; done: Map<string, Outcome> }>()
+const memory = new BoardMemo<{ state: BoardState; ms: number; done: Map<string, Outcome> }>()
 /** Punkt der Kritik mit dem Ergebnis seiner Probe */
 export type TriedItem = CritiqueItem & { trial?: Trial }
 

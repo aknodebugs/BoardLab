@@ -3,6 +3,7 @@
 // Steg wird deshalb nur entlastet, wenn das Kupfer daneben selbst kühl bleibt; tragfähig ist der Weg, solange sein wärmster Abschnitt unter der Grenze liegt.
 // Verglichen wird mit der Eingabe, sonst mit den Nennströmen der Teile an beiden Enden; fehlt beides, bleibt der Punkt mit dem gerechneten Strom offen.
 // Masse ist ausgenommen: Dort fließt der Strom über viele Wege.
+import { buildKey, forgetful } from '../memo'
 import { isPin, type Board, type Footprint, type Pad, type Vec2 } from '../model'
 import { padOutline, pointInPoly } from '../geom'
 import { catalogLimits } from '../parts/catalog'
@@ -69,12 +70,12 @@ export function heatAlong(l: Piece[]): number[] {
   const t = Array<number>(n).fill(0); for (let i = n - 1; i >= 0; i--) t[i] = dp[i] - cp[i] * (i + 1 < n ? t[i + 1] : 0); return t
 }
 /** Gerechnete Engstellen der letzten Platinen, nach der Kennung des Kupfers */
-const kept = new Map<string, Neck | null>(), KEEP = 128
+const kept = forgetful(new Map<string, Neck | null>()), KEEP = 128
 interface End { f: Footprint; pads: Pad[]; area: number }
 
 /** Wärmste Stelle zwischen src und den übrigen Teilen, wenn sich der Strom gleichmäßig auf sie verteilt */
 function neckOf(board: Board, net: number, src: End[], loads: End[]): Neck | undefined {
-  const key = `${copperKey(board, net)}|${src.map(q => q.f.ref)}|${loads.map(l => l.f.ref)}`, had = kept.get(key); if (had !== undefined) return had ?? undefined
+  const key = `${copperKey(board, net)}|${buildKey(board)}|${src.map(q => q.f.ref)}|${loads.map(l => l.f.ref)}`, had = kept.get(key); if (had !== undefined) return had ?? undefined
   const got = solve(); if (kept.size >= KEEP) kept.delete(kept.keys().next().value!); kept.set(key, got ?? null); return got
   function solve(): Neck | undefined {
     let r; try {

@@ -158,7 +158,7 @@ export function sameBoard(a: Board, b: Board): boolean {
 }
 
 /** Angaben, die nur BoardLab kennt: Sie bleiben, wenn der neue Stand aus EasyEDA kommt */
-const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'judged', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'signoff', 'mates', 'design', 'approvals'] as const
+const OWN = ['settled', 'stackup', 'pairTargets', 'netVolts', 'cplRot', 'cplZero', 'titleBlock', 'case', 'bringup', 'checks', 'bench', 'inputs', 'waivers', 'judged', 'measured', 'datasheets', 'fabCompare', 'thermalMeasure', 'release', 'signoff', 'mates', 'design', 'approvals'] as const
 export function keepOwn(from: Board, to: Board): Board {
   return { ...to, ...Object.fromEntries(OWN.filter(k => from[k] !== undefined && to[k] === undefined).map(k => [k, from[k]])) }
 }
@@ -198,28 +198,68 @@ export function shrunk(was: Board, now: Board): string {
 }
 
 /** Neuer Stand aus der Datei, mit allem, was der Nutzer nur in BoardLab eingetragen hat. Eigene Netzklassen und Breiten gelten weiter; die Regeln der Datei nur, solange hier niemand etwas geändert hat (base: Stand, wie er zuletzt aus der Datei kam) */
-export const carryOver = (from: Board, to: Board, base: Board = to): Board => ({ ...keepOwn(from, to), ...(from.rules && JSON.stringify(from.rules) !== JSON.stringify(base.rules) ? { rules: from.rules } : {}), ...keepBuild(from, to, base) })
+export function carryOver(from: Board, to: Board, base: Board = to): Board {
+  const mine = from.rules && JSON.stringify(from.rules) !== JSON.stringify(base.rules) ? from.rules : undefined
+  return follow(from, { ...keepOwn(from, to), ...(mine ? { rules: mine } : {}), ...keepBuild(from, to, base) }, !!mine, !to.netVolts, !to.pairTargets)
+}
+/** Netznamen in den übernommenen Vorgaben auf den neuen Stand bringen, wenn EasyEDA Netze umbenannt hat. Was sich nicht zuordnen lässt, behält seinen Namen */
+function follow(from: Board, b: Board, rules: boolean, volts: boolean, targets: boolean): Board {
+  const i: Inputs = { ...(volts && from.netVolts ? { netVolts: from.netVolts } : {}), ...(targets && from.pairTargets ? { pairTargets: from.pairTargets } : {}), ...(rules ? { rules: from.rules } : {}) }, names = namesIn(i); if (!names.length) return b
+  const find = netFinder(b, anchors(from, i)), to = new Map(names.map(n => [n, /[*?]/.test(n) ? n : find(n) ?? n])), m = (n: string) => to.get(n) ?? n
+  if (names.every(n => leaf(m(n)) === leaf(n))) return b
+  // Treffen sich zwei Werte auf einem Netz, gilt der höhere; der andere bleibt unter seinem alten Namen stehen
+  const rec = <T,>(o: Record<string, T>, size: (v: T) => number) => { const out: Record<string, T> = {}; for (const [k, v] of Object.entries(o).sort((x, y) => size(y[1]) - size(x[1]))) out[m(k) in out ? k : m(k)] = v; return out }
+  const r = i.rules, next: Board = { ...b, ...(i.netVolts ? { netVolts: rec(i.netVolts, v => Math.abs(v.nom)) } : {}), ...(r ? { rules: { ...b.rules!, ...(r.netCurrent ? { netCurrent: rec(r.netCurrent, v => v) } : {}), ...(r.classes ? { classes: r.classes.map(c => ({ ...c, nets: [...new Set(c.nets.map(m))] })) } : {}), ...(r.diffPairs ? { diffPairs: r.diffPairs.map(p => ({ ...p, p: m(p.p), n: m(p.n) })) } : {}), ...(r.lengthGroups ? { lengthGroups: r.lengthGroups.map(g => ({ ...g, nets: [...new Set(g.nets.map(m))] })) } : {}) } } : {}) }
+  if (i.pairTargets) {
+    const was = pairsOf(from), is = pairsOf(next), out: NonNullable<Board['pairTargets']> = {}
+    for (const [k, v] of Object.entries(i.pairTargets)) { const p = was.find(x => x.pair.name === k)?.pair, l = p && [p.p, p.n].map(n => leaf(find(n) ?? n)), hit = l && is.find(x => l.every(n => [x.pair.p, x.pair.n].some(y => leaf(y) === n))); out[hit && !(hit.pair.name in out) ? hit.pair.name : k] = v }
+    next.pairTargets = out
+  }
+  return next
+}
 /** Lagenaufbau und Aussehen, soweit in BoardLab gewählt: Kupferdicken und Plattendicke gehören zum Aufbau. Bei anderer Lagenzahl gilt die Datei */
 export const keepBuild = (from: Board, to: Board, base: Board): Partial<Board> => Object.fromEntries((['stackup', 'copperThickness', 'thickness', 'look'] as const).filter(k => from[k] !== undefined && !same(from[k], base[k]) && (k === 'look' || same(from.copperLayers, to.copperLayers))).map(k => [k, from[k]]))
 
 // ---------- Vorgaben je Projekt ----------
 /** Was die Prüfung braucht und EasyEDA nicht kennt: eingetragene Spannungen, Ströme und Netzklassen, Lagenaufbau, dazu die Urteile der geführten Prüfung (sie hängen am Fingerabdruck der Teile). Freigaben gehören nicht dazu, sie gelten für einen Stand */
-export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets' | 'judged'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number
+export type Inputs = Partial<Pick<Board, 'netVolts' | 'stackup' | 'copperThickness' | 'thickness' | 'pairTargets' | 'judged' | 'measured'>> & { /** nur, was von den Regeln der Datei abweicht */ rules?: Partial<DesignRules>; /** Lagenzahl, für die der Aufbau gewählt wurde */ layers?: number
   /** Anschlüsse (Teil.Pin) je Netz mit einer Vorgabe: EasyEDA vergibt Namen wie $1N5 neu, der Name allein führt an die falsche Leitung */ pins?: Record<string, string[]>
-  /** Netze (+, −) je Leitungspaar mit eigenem Zielwert: Auch dessen Name hängt am Netznamen */ pairs?: Record<string, [string, string]> }
+  /** Netze (+, −) je Leitungspaar mit eigenem Zielwert: Auch dessen Name hängt am Netznamen */ pairs?: Record<string, [string, string]>
+  /** Teile dieser Anschlüsse [Bauform, Wert, x, y, Unterseite]: Nach einer neuen Nummerierung erkennt man sie an ihrem Platz */ parts?: Record<string, [string, string, number, number, 0 | 1]>
+  /** alle Netznamen von damals (klein, ohne Schrägstrich): zeigt, ob ein anderer Name neu ist */ names?: string[]
+  /** Vorgaben, deren Netz gerade nicht zu finden ist oder die einem höheren Wert weichen mussten. Sie bleiben, bis das Netz wieder da ist oder der Nutzer sie verwirft */ waiting?: Inputs }
 const BUILD = ['stackup', 'copperThickness', 'thickness'] as const
-export function inputsOf(b: Board, base: Board): Inputs | undefined {
+/** before: die bisher gemerkten Vorgaben. Findet sich zu einem Namen heute kein Anschluss, gelten die von damals weiter */
+export function inputsOf(b: Board, base: Board, before?: Inputs): Inputs | undefined {
   const out: Inputs = {}, was = rulesOf(base) as unknown as Record<string, unknown>
-  for (const k of ['netVolts', 'pairTargets', 'judged', ...BUILD] as const) if (b[k] !== undefined && !same(b[k], base[k])) Object.assign(out, { [k]: b[k] })
+  for (const k of ['netVolts', 'pairTargets', 'judged', 'measured', ...BUILD] as const) if (b[k] !== undefined && !same(b[k], base[k])) Object.assign(out, { [k]: b[k] })
   if (BUILD.some(k => out[k] !== undefined)) out.layers = b.copperLayers.length
   const rules = b.rules ? Object.fromEntries(Object.entries(b.rules).filter(([k, v]) => v !== undefined && !same(v, was[k]))) : {}
   if (Object.keys(rules).length) out.rules = rules as Partial<DesignRules>
   if (out.pairTargets) { const l = pairsOf(b).filter(x => out.pairTargets![x.pair.name]).map((x): [string, [string, string]] => [x.pair.name, [x.pair.p, x.pair.n]]); if (l.length) out.pairs = Object.fromEntries(l) }
-  const named = [...Object.keys(out.netVolts ?? {}), ...Object.keys(out.rules?.netCurrent ?? {}), ...(out.rules?.classes ?? []).flatMap(c => c.nets), ...(out.rules?.diffPairs ?? []).flatMap(p => [p.p, p.n]), ...(out.rules?.lengthGroups ?? []).flatMap(g => g.nets), ...Object.values(out.pairs ?? {}).flat(), ...Object.keys(out.pairTargets ?? {})], pins: Record<string, string[]> = {}
-  if (named.length) { const at = netPins(b); for (const k of new Set(named)) { const l = at.get(leaf(k)); if (l) pins[k] = l.slice(0, PINS_MAX) } if (Object.keys(pins).length) out.pins = pins }
-  return Object.keys(out).length ? out : undefined
+  return Object.keys(out).length ? { ...out, ...anchors(b, out, before) } : undefined
+}
+/** Woran die Netze der Vorgaben auf einem späteren Stand wiederzuerkennen sind */
+function anchors(b: Board, out: Inputs, before?: Inputs): Pick<Inputs, 'pins' | 'parts' | 'names'> {
+  const named = namesIn(out), pins: Record<string, string[]> = {}, parts: NonNullable<Inputs['parts']> = {}
+  if (named.length) {
+    const at = netPins(b), spot = new Map(b.footprints.map(f => [f.ref, f]))
+    // Einige weitere selbst benannte Netze als Zeugen: Hängen deren Anschlüsse woanders, ist neu nummeriert worden
+    const has = new Set(named.map(leaf)), extra = [...at.keys()].filter(k => !/^\$/.test(k) && !has.has(k)).slice(0, 20)
+    for (const k of [...named, ...extra]) {
+      const l = at.get(leaf(k))?.slice(0, has.has(leaf(k)) ? PINS_MAX : 4) ?? before?.pins?.[k]; if (!l) continue
+      pins[k] = l; for (const x of l) { const ref = refOf(x), f = at.has(leaf(k)) ? spot.get(ref) : undefined, was = before?.parts?.[ref]; if (f) parts[ref] = placeOf(f); else if (was && !parts[ref]) parts[ref] = was }
+    }
+    if (Object.keys(pins).length) return { pins, parts, names: [...new Set(b.nets.filter(Boolean).map(leaf))] }
+  }
+  return {}
 }
 const leaf = (n: string) => n.replace(/^\//, '').toLowerCase(), PINS_MAX = 60
+/** Teil eines Anschlusses „R1.2" */
+const refOf = (pin: string) => pin.slice(0, pin.indexOf('.'))
+const placeOf = (f: Footprint): NonNullable<Inputs['parts']>[string] => [f.lib, f.value, +f.at.x.toFixed(2), +f.at.y.toFixed(2), f.side === 'bottom' ? 1 : 0]
+/** alle Netznamen, an denen eine Vorgabe hängt */
+const namesIn = (i: Inputs): string[] => [...new Set([...Object.keys(i.netVolts ?? {}), ...Object.keys(i.rules?.netCurrent ?? {}), ...(i.rules?.classes ?? []).flatMap(c => c.nets), ...(i.rules?.diffPairs ?? []).flatMap(p => [p.p, p.n]), ...(i.rules?.lengthGroups ?? []).flatMap(g => g.nets), ...Object.values(i.pairs ?? {}).flat(), ...Object.keys(i.pairTargets ?? {})])]
 /** Anschlüsse je Netzname (ohne führenden Schrägstrich, klein geschrieben) */
 function netPins(b: Board): Map<string, string[]> {
   const out = new Map<string, Set<string>>()
@@ -227,47 +267,146 @@ function netPins(b: Board): Map<string, string[]> {
   return new Map([...out].map(([k, s]) => [k, [...s].sort()]))
 }
 /**
- * Netz zu einem gespeicherten Namen auf dem neuen Stand: das, an dem die meisten der damaligen Anschlüsse hängen, mindestens die Hälfte der noch vorhandenen.
- * undefined, wenn sich keines wiedererkennen lässt. Ältere Vorgaben ohne Anschlüsse gelten nur für einen selbst vergebenen Namen, den es noch gibt.
+ * Netz zu einem gespeicherten Namen auf dem neuen Stand, in dieser Reihenfolge:
+ * 1. Gibt es den selbst vergebenen Namen noch und hängt noch einer der damaligen Anschlüsse daran, bleibt es dabei (auch wenn das Netz geteilt ist).
+ * 2. Das Netz, an dem mindestens die Hälfte der damaligen Anschlüsse hängt. Ein Teil gilt als dasselbe, wenn es mit Bauform und Wert am alten Platz sitzt, auch unter
+ *    neuem Bezeichner; sonst zählt der Bezeichner. Der allein kann nach einer neuen Nummerierung ein anderes Teil meinen: Steht der eigene Name noch da und gab es das andere Netz schon, gilt der Name.
+ * 3. Der selbst vergebene Name. Namen wie $1N5 vergibt EasyEDA jedes Mal neu, sie allein sagen nichts.
+ * undefined, wenn nichts davon trifft.
  */
-function netFinder(b: Board, pins: Inputs['pins']): (name: string) => string | undefined {
-  const at = netPins(b), real = new Map(b.nets.map(n => [leaf(n), n])), where = new Map<string, string>(); for (const [k, l] of at) for (const p of l) where.set(p, k)
+function netFinder(b: Board, i: Inputs): (name: string) => string | undefined {
+  const { pins, parts } = i, at = netPins(b), real = new Map(b.nets.filter(Boolean).map(n => [leaf(n), n])), where = new Map<string, string>(); for (const [k, l] of at) for (const p of l) where.set(p, k)
+  const known = i.names && new Set(i.names), key = (p: NonNullable<Inputs['parts']>[string]) => JSON.stringify(p), spot = new Map<string, string | null>(), byRef = new Map(b.footprints.map(f => [f.ref, f]))
+  for (const f of b.footprints) if (f.ref) { const k = key(placeOf(f)); spot.set(k, spot.has(k) ? null : f.ref) }
+  const sure = new Map<string, string>(); for (const [ref, p] of Object.entries(parts ?? {})) { const now = spot.get(key(p)); if (now) sure.set(ref, now) }
+  const taken = new Set(sure.values())
+  /** heutiger Bezeichner und ob er am Platz erkannt ist */
+  const today = (ref: string): { ref: string; sure: boolean } | undefined => {
+    const s = sure.get(ref); if (s) return { ref: s, sure: true }
+    const was = parts?.[ref], f = byRef.get(ref); if (!f || taken.has(ref) || was && f.lib !== was[0] && f.value !== was[1]) return undefined
+    return { ref, sure: false }
+  }
+  const seen = (name: string) => (pins?.[name] ?? []).flatMap(p => { const t = today(refOf(p)), n = t && where.get(t.ref + p.slice(p.indexOf('.'))); return n ? [{ n, sure: t.sure }] : [] })
+  // Passt an den selbst benannten Netzen mehr als jeder fünfte Anschluss nicht mehr zum Namen, ist neu nummeriert worden: Dann sagen die Bezeichner auch über die anderen nichts
+  let right = 0, off = 0; if (known) for (const k of Object.keys(pins ?? {})) if (!/^\$/.test(leaf(k)) && real.has(leaf(k))) for (const o of seen(k)) if (!o.sure) { if (o.n === leaf(k)) right++; else off++ }
+  const refsHold = off * 4 <= right
   return name => {
-    const k = leaf(name), old = pins?.[name]?.filter(p => where.has(p)); if (!old?.length) return pins?.[name] || !real.has(k) || !pins && /^\$/.test(name) ? undefined : name
-    const n = new Map<string, number>(); for (const p of old) n.set(where.get(p)!, (n.get(where.get(p)!) ?? 0) + 1)
-    const best = [...n].sort((x, y) => y[1] - x[1] || Number(y[0] === k) - Number(x[0] === k))[0]; return best[1] * 2 < old.length ? undefined : best[0] === k ? name : real.get(best[0])?.replace(/^\//, '')
+    const k = leaf(name), own = !/^\$/.test(k), alive = real.has(k), old = seen(name)
+    const firm = old.filter(o => o.sure), votes = firm.length ? firm : refsHold ? old : []
+    if (own && alive && votes.some(o => o.n === k)) return name
+    const n = new Map<string, number>(); for (const o of votes) n.set(o.n, (n.get(o.n) ?? 0) + 1)
+    const best = [...n].sort((x, y) => y[1] - x[1] || Number(y[0] === k) - Number(x[0] === k))[0]
+    if (best && best[1] * 2 >= votes.length && !(own && alive && !firm.length && known?.has(best[0]))) return best[0] === k ? name : real.get(best[0])?.replace(/^\//, '')
+    return alive && (own || !!pins && !pins[name]) ? name : undefined
   }
 }
-/** Gespeicherte Vorgaben auf den frisch gelesenen Stand legen; said nennt sie, lost die Netze, die es nicht mehr gibt, merged Vorgaben, die sich widersprechen, weil ihre Netze jetzt verbunden sind (es gilt die höhere). Der Lagenaufbau gilt nur bei gleicher Lagenzahl */
-export function withInputs(b: Board, i?: Inputs): { board: Board; said: string[]; lost: string[]; merged: string[] } {
-  if (!i) return { board: b, said: [], lost: [], merged: [] }
-  const find = netFinder(b, i.pins), lost: string[] = [], merged: string[] = []
-  const moved = <T,>(o: Record<string, T> | undefined, unit: (v: T) => string, size: (v: T) => number): Record<string, T> | undefined => {
+/** Ergebnis von withInputs. said: was gilt; lost: Vorgaben ohne erkennbares Netz; merged: Vorgaben, die sich widersprechen, weil ihre Netze jetzt verbunden sind; renamed: Vorgaben, die auf ein Netz mit anderem Namen gewandert sind; back: Zurückgelegtes, das wieder gilt; waiting: was zurückgelegt bleibt */
+export interface Restored { board: Board; said: string[]; lost: string[]; merged: string[]; renamed: string[]; back: string[]; waiting?: Inputs }
+const de = (v: number) => String(+v.toFixed(3)).replace('.', ',')
+type Volt = NonNullable<Board['netVolts']>[string]
+const pairGone = (p: { name: string; p: string; n: string }, a?: string, z?: string) => a !== undefined && z !== undefined ? `${p.p} und ${p.n} (Leitungspaar ${p.name}, beide liegen auf einem Netz)` : `${[a === undefined ? p.p : '', z === undefined ? p.n : ''].filter(Boolean).join(' und ')} (Leitungspaar ${p.name})`
+const volt = (v: Volt) => `${de(v.nom)} V`, amp = (v: number) => `${de(v)} A`
+/** Zwei Sätze zurückgelegter Vorgaben zusammen; bei gleichem Namen gilt der erste */
+function joinInputs(a: Inputs, b: Inputs): Inputs {
+  const rec = <T,>(x?: Record<string, T>, y?: Record<string, T>) => x || y ? { ...y, ...x } : undefined
+  const list = <T extends { name: string; nets: string[] }>(x: T[] = [], y: T[] = []) => { const o = x.map(c => ({ ...c, nets: [...c.nets] })); for (const c of y) { const h = o.find(q => q.name === c.name); if (h) h.nets = [...new Set([...h.nets, ...c.nets])]; else o.push(c) } return o.length ? o : undefined }
+  const rules = { netCurrent: rec(a.rules?.netCurrent, b.rules?.netCurrent), classes: list(a.rules?.classes, b.rules?.classes), lengthGroups: list(a.rules?.lengthGroups, b.rules?.lengthGroups), diffPairs: a.rules?.diffPairs || b.rules?.diffPairs ? [...a.rules?.diffPairs ?? [], ...(b.rules?.diffPairs ?? []).filter(p => !a.rules?.diffPairs?.some(q => same(p, q)))] : undefined }
+  const build = a.layers !== undefined ? a : b, out: Inputs = { netVolts: rec(a.netVolts, b.netVolts), pairTargets: rec(a.pairTargets, b.pairTargets), pairs: rec(a.pairs, b.pairs), pins: rec(a.pins, b.pins), parts: rec(a.parts, b.parts), names: a.names ?? b.names, ...Object.fromEntries([...BUILD, 'layers' as const].map(k => [k, build[k]])), rules: Object.values(rules).some(Boolean) ? clean(rules) as Partial<DesignRules> : undefined }
+  return clean(out)
+}
+const clean = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T
+/** Zurückgelegtes mit dem, woran man seine Netze wiedererkennt; undefined, wenn nichts zurückliegt */
+function parked(w: Inputs, from: Inputs): Inputs | undefined {
+  const x = clean({ ...w, rules: w.rules && Object.keys(clean(w.rules)).length ? clean(w.rules) : undefined }); if (!Object.keys(x).length) return undefined
+  const names = namesIn(x), pick = <T,>(o: Record<string, T> | undefined, l: string[]) => { const e = l.flatMap(k => o?.[k] !== undefined ? [[k, o[k]] as const] : []); return e.length ? Object.fromEntries(e) : undefined }, pins = pick(from.pins, names)
+  return clean({ ...x, pins, parts: pins && pick(from.parts, [...new Set(Object.values(pins).flat().map(refOf))]), names: pins && from.names })
+}
+/** Gespeicherte Vorgaben auf den frisch gelesenen Stand legen. Der Lagenaufbau gilt nur bei gleicher Lagenzahl. Was sich nicht zuordnen lässt, wird genannt und zurückgelegt, nie gelöscht */
+export function withInputs(b: Board, i?: Inputs): Restored {
+  if (!i) return { board: b, said: [], lost: [], merged: [], renamed: [], back: [] }
+  const lost: string[] = [], merged: string[] = [], moved = new Map<string, string>(), aside: Inputs & { rules: Partial<DesignRules> } = { rules: {} }, find0 = netFinder(b, i)
+  const find = (name: string) => { const n = find0(name); if (n !== undefined && leaf(n) !== leaf(name)) moved.set(name, n); return n }
+  // Aufgegangen in einem Netz, das es schon gab: Die Vorgabe gilt dort und bleibt unter ihrem Namen gemerkt, falls sich die Netze wieder trennen
+  const real = new Set(b.nets.map(leaf)), known = new Set(i.names), joined = (k: string, n: string) => leaf(k) !== leaf(n) && !real.has(leaf(k)) && known.has(leaf(n)) && !/^\$/.test(leaf(n))
+  // Je Netz ein Wert; liegen zwei jetzt auf einem Netz, gilt der höhere, der andere wird zurückgelegt
+  const one = <T,>(o: Record<string, T> | undefined, unit: (v: T) => string, size: (v: T) => number, put: (k: string, v: T) => void): Record<string, T> | undefined => {
     if (!o) return undefined
     const out = new Map<string, { k: string; v: T }>()
     for (const [k, v] of Object.entries(o)) {
-      const n = find(k); if (n === undefined) { lost.push(`${k} (${unit(v)})`); continue }
-      const had = out.get(n); if (had && unit(had.v) !== unit(v)) merged.push(`${had.k} (${unit(had.v)}) und ${k} (${unit(v)}) liegen jetzt auf einem Netz ${n}, es gilt ${unit(size(v) > size(had.v) ? v : had.v)}`)
-      if (!had || size(v) > size(had.v)) out.set(n, { k, v })
+      const n = find(k); if (n === undefined) { lost.push(`${k} (${unit(v)})`); put(k, v); continue }
+      const had = out.get(n), win = !had || size(v) > size(had.v); if (had && unit(had.v) !== unit(v)) { merged.push(`${had.k} (${unit(had.v)}) und ${k} (${unit(v)}) liegen jetzt auf einem Netz ${n}, es gilt ${unit(win ? v : had.v)}`); if (win) put(had.k, had.v); else put(k, v) } else if (had || joined(k, n)) put(k, v)
+      if (win) out.set(n, { k, v })
     }
     return Object.fromEntries([...out].map(([n, x]) => [n, x.v]))
   }
-  const de = (v: number) => String(+v.toFixed(3)).replace('.', ','), netVolts = moved(i.netVolts, v => `${de(v.nom)} V`, v => Math.abs(v.nom)), netCurrent = moved(i.rules?.netCurrent, v => `${de(v)} A`, v => v)
-  const classes = i.rules?.classes?.map(c => ({ ...c, nets: c.nets.map(n => i.pins?.[n] ? find(n) ?? n : n) }))
+  const netVolts = one(i.netVolts, volt, v => Math.abs(v.nom), (k, v) => { (aside.netVolts ??= {})[k] = v }), netCurrent = one(i.rules?.netCurrent, amp, v => v, (k, v) => { (aside.rules.netCurrent ??= {})[k] = v })
+  // Netze in Klassen, Paaren und Gruppen: Ein Name, den es nicht mehr gibt, hielte eine Vorgabe am Leben, die nirgends gilt
+  // Platzhalter wie VBUS* stehen für kein bestimmtes Netz und bleiben
+  const at = (n: string) => /[*?]/.test(n) ? n : find(n)
+  const kept = <T extends { name: string; nets: string[] }>(what: string, l: T[] | undefined, put: (x: T) => void): T[] | undefined => l?.map(c => {
+    const nets = new Map<string, string>(), off: string[] = []; for (const n of c.nets) { const m = at(n); if (m === undefined) { off.push(n); lost.push(`${n} (${what} ${c.name})`) } else if (nets.has(leaf(m))) { if (leaf(n) !== leaf(m)) off.push(n) } else { nets.set(leaf(m), m); if (joined(n, m)) off.push(n) } }
+    if (off.length) put({ ...c, nets: off })
+    return { ...c, nets: [...nets.values()] }
+  })
+  const classes = kept('Netzklasse', i.rules?.classes, c => (aside.rules.classes ??= []).push(c)), groups = kept('Längengruppe', i.rules?.lengthGroups, g => (aside.rules.lengthGroups ??= []).push(g))
   // Leitungspaare: Zielwert, Paar und Längengruppe wandern mit ihren Netzen
-  const net = (x: string) => i.pins?.[x] ? find(x) ?? x : x
-  const more = { ...(i.rules?.diffPairs ? { diffPairs: i.rules.diffPairs.map(p => ({ ...p, p: net(p.p), n: net(p.n) })) } : {}), ...(i.rules?.lengthGroups ? { lengthGroups: i.rules.lengthGroups.map(g => ({ ...g, nets: g.nets.map(net) })) } : {}) }
+  const more = { ...(i.rules?.diffPairs ? { diffPairs: i.rules.diffPairs.flatMap(p => { const a = at(p.p), z = at(p.n); if (a !== undefined && z !== undefined && leaf(a) !== leaf(z)) { if (joined(p.p, a) || joined(p.n, z)) (aside.rules.diffPairs ??= []).push(p); return [{ ...p, p: a, n: z }] } lost.push(pairGone(p, a, z)); (aside.rules.diffPairs ??= []).push(p); return [] }) } : {}), ...(groups ? { lengthGroups: groups.filter(g => g.nets.length) } : {}) }
   const now = i.pairTargets && i.pairs ? pairsOf(b, { ...rulesOf(b), ...more }) : []
   const targets = i.pairTargets && Object.fromEntries(Object.entries(i.pairTargets).flatMap(([k, v]) => {
-    const old = i.pairs?.[k]; if (!old) { const m = i.pins?.[k] ? find(k) : k; if (m === undefined) lost.push(`${k} (${de(v.ohm)} Ω)`); return m === undefined ? [] : [[m, v]] }
-    const at = old.map(find), hit = now.find(x => at.every(m => m !== undefined && [x.pair.p, x.pair.n].some(y => leaf(y) === leaf(m)))); if (!hit) lost.push(`Leitungspaar ${k} (${de(v.ohm)} Ω)`); return hit ? [[hit.pair.name, v]] : []
+    const old = i.pairs?.[k], off = (what: string) => { lost.push(`${what} (${de(v.ohm)} Ω)`); (aside.pairTargets ??= {})[k] = v; if (old) (aside.pairs ??= {})[k] = old; return [] }
+    if (!old) { const m = i.pins?.[k] ? find(k) : k; return m === undefined ? off(k) : [[m, v]] }
+    const at = old.map(find), hit = now.find(x => at.every(m => m !== undefined && [x.pair.p, x.pair.n].some(y => leaf(y) === leaf(m)))); return hit ? [[hit.pair.name, v]] : off(`Leitungspaar ${k}`)
   })), pairs = Object.keys(targets ?? {}).length
-  const said: string[] = [], n = (k: number, one: string, more: string) => `${k} ${k === 1 ? one : more}`, build = i.layers === b.copperLayers.length, volts = Object.keys(netVolts ?? {}).length, amps = Object.keys(netCurrent ?? {}).length
+  const said: string[] = [], n = (k: number, one: string, more: string) => `${k} ${k === 1 ? one : more}`, own = BUILD.some(k => i[k] !== undefined), build = own && i.layers === b.copperLayers.length, volts = Object.keys(netVolts ?? {}).length, amps = Object.keys(netCurrent ?? {}).length
   if (volts) said.push(n(volts, 'Spannung', 'Spannungen')); if (amps) said.push(n(amps, 'Strom', 'Ströme')); if (i.rules && Object.keys(i.rules).some(k => k !== 'netCurrent')) said.push('Regeln und Netzklassen')
-  if (build) said.push('Lagenaufbau')
+  if (build) said.push('Lagenaufbau'); else if (own) { lost.push(`Lagenaufbau${i.layers ? ` für ${i.layers} Lagen` : ''}`); for (const k of [...BUILD, 'layers'] as const) if (i[k] !== undefined) Object.assign(aside, { [k]: i[k] }) }
   if (pairs) said.push('Leitungspaare')
   if (i.judged?.length) said.push(n(i.judged.length, 'Urteil der geführten Prüfung', 'Urteile der geführten Prüfung'))
-  return { said, lost, merged, board: { ...b, ...(netVolts && volts ? { netVolts } : {}), ...(pairs ? { pairTargets: targets } : {}), ...(i.judged ? { judged: i.judged } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules, ...(netCurrent ? { netCurrent: amps ? netCurrent : undefined } : {}), ...(classes ? { classes } : {}), ...more } } : {}) } }
+  const board: Board = { ...b, ...(netVolts && volts ? { netVolts } : {}), ...(pairs ? { pairTargets: targets } : {}), ...(i.judged ? { judged: i.judged } : {}), ...(i.measured ? { measured: i.measured } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => i[k] !== undefined).map(k => [k, i[k]])) : {}), ...(i.rules ? { rules: { ...(b.rules ?? rulesOf(b)), ...i.rules, ...(netCurrent ? { netCurrent: amps ? netCurrent : undefined } : {}), ...(classes ? { classes } : {}), ...more } } : {}) }
+  const mine = parked(aside, i), old = i.waiting ? revive(board, i.waiting, build) : undefined, waiting = mine && old?.waiting ? joinInputs(mine, old.waiting) : mine ?? old?.waiting
+  for (const [a, z] of old?.moved ?? []) moved.set(a, z)
+  return { board: old?.board ?? board, said: [...said, ...(old?.back.length ? ['Zurückgelegtes'] : [])], lost: [...new Set([...lost, ...old?.lost ?? []])], merged: [...merged, ...old?.merged ?? []], renamed: [...moved].map(([a, z]) => `${a} → ${z}`), back: old?.back ?? [], ...(waiting ? { waiting } : {}) }
+}
+/** Zurückgelegte Vorgaben wieder anwenden, soweit ihr Netz zu finden ist. Was am Netz heute eingetragen ist, geht vor; ein anderer Wert bleibt zurückgelegt und steht als Widerspruch da */
+function revive(b: Board, w: Inputs, built: boolean): { board: Board; back: string[]; lost: string[]; merged: string[]; moved: Map<string, string>; waiting?: Inputs } {
+  const find0 = netFinder(b, w), back: string[] = [], lost: string[] = [], merged: string[] = [], moved = new Map<string, string>(), still: Inputs & { rules: Partial<DesignRules> } = { rules: {} }
+  const find = (n: string) => { const m = find0(n); if (m !== undefined && leaf(m) !== leaf(n)) moved.set(n, m); return m }, at = (n: string) => /[*?]/.test(n) ? n : find(n)
+  const rules: DesignRules = { ...(b.rules ?? rulesOf(b)) }; let changed = false
+  const one = <T,>(o: Record<string, T> | undefined, cur: Record<string, T> | undefined, unit: (v: T) => string, put: (k: string, v: T) => void): Record<string, T> | undefined => {
+    let out = cur; for (const [k, v] of Object.entries(o ?? {})) {
+      const n = find(k); if (n === undefined) { lost.push(`${k} (${unit(v)})`); put(k, v); continue }
+      const had = out && Object.entries(out).find(([x]) => leaf(x) === leaf(n))?.[1]
+      if (had === undefined) { out = { ...out, [n]: v }; back.push(`${n} (${unit(v)})`) } else if (unit(had) !== unit(v)) { merged.push(`${k} (${unit(v)}) liegt jetzt auf dem Netz ${n}, dort gilt ${unit(had)}`); put(k, v) } else if (leaf(k) !== leaf(n)) put(k, v)
+    }
+    return out
+  }
+  const netVolts = one(w.netVolts, b.netVolts, volt, (k, v) => { (still.netVolts ??= {})[k] = v }), amps = one(w.rules?.netCurrent, rules.netCurrent, amp, (k, v) => { (still.rules.netCurrent ??= {})[k] = v })
+  if (amps !== rules.netCurrent) { rules.netCurrent = amps; changed = true }
+  const join = <T extends { name: string; nets: string[] }>(what: string, l: T[] | undefined, cur: T[] | undefined, put: (x: T) => void): T[] | undefined => {
+    let out = cur; for (const c of l ?? []) {
+      const off: string[] = [], on: string[] = []; for (const n of c.nets) { const m = at(n); if (m === undefined) { off.push(n); lost.push(`${n} (${what} ${c.name})`) } else if (leaf(m) !== leaf(n) && (out?.find(x => x.name === c.name)?.nets ?? on).some(x => leaf(x) === leaf(m))) off.push(n); else on.push(m) }
+      if (off.length) put({ ...c, nets: off }); const had = out?.find(x => x.name === c.name), add = on.filter(n => !had?.nets.some(x => leaf(x) === leaf(n))); if (!add.length) continue
+      out = had ? out!.map(x => x === had ? { ...x, nets: [...x.nets, ...add] } : x) : [...out ?? [], { ...c, nets: add }]; for (const n of add) back.push(`${n} (${what} ${c.name})`)
+    }
+    if (out !== cur) changed = true; return out
+  }
+  rules.classes = join('Netzklasse', w.rules?.classes, rules.classes, c => (still.rules.classes ??= []).push(c)) ?? []
+  const groups = join('Längengruppe', w.rules?.lengthGroups, rules.lengthGroups, g => (still.rules.lengthGroups ??= []).push(g)); if (groups) rules.lengthGroups = groups
+  for (const p of w.rules?.diffPairs ?? []) {
+    const a = at(p.p), z = at(p.n); if (a === undefined || z === undefined || leaf(a) === leaf(z)) { lost.push(pairGone(p, a, z)); (still.rules.diffPairs ??= []).push(p); continue }
+    if (rules.diffPairs?.some(q => [leaf(q.p), leaf(q.n)].sort().join() === [leaf(a), leaf(z)].sort().join())) { if (leaf(a) !== leaf(p.p) || leaf(z) !== leaf(p.n)) (still.rules.diffPairs ??= []).push(p); continue }
+    rules.diffPairs = [...rules.diffPairs ?? [], { ...p, p: a, n: z }]; changed = true; back.push(`Leitungspaar ${p.name}`)
+  }
+  let pairTargets = b.pairTargets; const now = w.pairTargets ? pairsOf(b, rules) : []
+  for (const [k, v] of Object.entries(w.pairTargets ?? {})) {
+    const old = w.pairs?.[k], l = old?.map(find), name = !old ? w.pins?.[k] ? find(k) : k : now.find(x => l!.every(m => m !== undefined && [x.pair.p, x.pair.n].some(y => leaf(y) === leaf(m))))?.pair.name
+    if (name === undefined) { lost.push(`Leitungspaar ${k} (${de(v.ohm)} Ω)`); (still.pairTargets ??= {})[k] = v; if (old) (still.pairs ??= {})[k] = old; continue }
+    if (!pairTargets?.[name]) { pairTargets = { ...pairTargets, [name]: v }; back.push(`Leitungspaar ${name} (${de(v.ohm)} Ω)`) } else if (!same(pairTargets[name], v)) { merged.push(`Leitungspaar ${k} (${de(v.ohm)} Ω): Heute ist ${de(pairTargets[name].ohm)} Ω eingetragen`); (still.pairTargets ??= {})[k] = v; if (old) (still.pairs ??= {})[k] = old }
+  }
+  const own = BUILD.some(k => w[k] !== undefined), fits = own && w.layers === b.copperLayers.length, build = fits && !built
+  if (build) back.push('Lagenaufbau'); else if (own && !fits) { lost.push(`Lagenaufbau${w.layers ? ` für ${w.layers} Lagen` : ''}`); for (const k of [...BUILD, 'layers'] as const) if (w[k] !== undefined) Object.assign(still, { [k]: w[k] }) }
+  const waiting = parked(still, w)
+  return { back, lost, merged, moved, ...(waiting ? { waiting } : {}), board: { ...b, ...(netVolts ? { netVolts } : {}), ...(pairTargets ? { pairTargets } : {}), ...(changed ? { rules } : {}), ...(build ? Object.fromEntries(BUILD.filter(k => w[k] !== undefined).map(k => [k, w[k]])) : {}) } }
 }
 
 // ---------- Befunde zweier Runden ----------

@@ -11,7 +11,7 @@ const AFTER = /^\s*(?:$|[.;:!?)/+&]|,(?!\s*(?:der|die|das|welcher|which|that)\b)
 const CODE = 'queue|mutex|semaph|stack|task|prio|delay|interrupt|timer\\b', CODE_AFTER = new RegExp(`^\\s*(?:und|oder|sowie|and|or|mit|with|für|for)\\s+(?:[\\wäöüß]+\\s+)?(?:\\w*(?:${CODE}))`)
 const CODE_TEXT = /freertos|\brtos\b|mutex|semaph|multi-?thread|\btasks?\b|\bkern \d|\bcore \d/
 /** Was ein Gewinde trägt. Geräte wie „Ventilsteuerung" oder „Zwischenstecker" enden anders oder sind ausgenommen */
-const MECH = /(?<!zwischen|funk|smart[- ]?|wlan[- ]?)(?:buchse|gehäuse|schraube|mutter|bolzen|hülse|abstandshalter|klemme|stecker|verschraubung|durchführung|flansch|stutzen|nippel|rohr|fitting|fassung|einsatz|deckel|kühlkörper|bohrung|sockel|steckverbinder|halterung|standoff|spacer|insert|screw|bolt|nut|socket|connector|housing|enclosure|gland|heatsink|terminal|hole)(?:n|s|es|en|r)?$/
+const MECH = /(?<!zwischen|funk|smart[- ]?|wlan[- ]?)(?:buchse|gehäuse|schraube|mutter|bolzen|hülse|abstandshalter|klemme|stecker|verschraubung|durchführung|flansch|stutzen|nippel|rohr|fitting|fassung|einsatz|deckel|kühlkörper|bohrung|sockel|steckverbinder|halterung|eins[aä]tze?|gewinde|muffe|stift|stange|niet|dübel|scheibe|kappe|messing|standoff|spacer|insert|screw|bolt|nut|socket|connector|housing|enclosure|gland|heatsink|terminal|hole)(?:e|n|s|es|en|r)?$/
 /** Vom Satzteil bis „mit Thread": Welches Hauptwort trägt es? „aus Messing", „in schwarz" stehen dazwischen */
 const bearer = (pre: string) => pre.replace(/\s+(?:aus|in|von|of|made of)\s+[\wäöüß-]+$/, '').split(/\s+/).at(-1) ?? ''
 
@@ -19,9 +19,10 @@ function isRadio(t: string, a: number): boolean {
   const pre = t.slice(0, a), post = t.slice(a + 6)
   if (COMPOUND.test(post) || /open$/.test(pre) || /\bmatter\s+(?:over|über|via|per|mit|with)\s+$/.test(pre)) return true
   if (/^ kann\b/.test(post) && !CODE_TEXT.test(t)) return true
+  if (new RegExp(`^\\s+(?:statt|anstatt|anstelle(?: von)?|instead of)\\s+${RADIO}`).test(post)) return true
   if (!AFTER.test(post) || CODE_AFTER.test(post)) return false
   const part = pre.split(/[,;.:(](?=\s)/).at(-1)!, near = new RegExp(`${RADIO}${AND}(?:${PREP}\\s+)?$`).test(pre), next = new RegExp(`^${AND}(?:${PREP}\\s+)?${RADIO}`).test(post)
-  const way = /(?:^|\s)(über|per|via|over|mit|with)\s+$/.exec(part)
+  const way = /(?:^|\s)(über|per|via|over|using|mit|with)\s+$/.exec(part)
   if (way) {
     if (MECH.test(bearer(part.slice(0, way.index)))) return false
     return !/mit|with/.test(way[1]) || !CODE_TEXT.test(t)

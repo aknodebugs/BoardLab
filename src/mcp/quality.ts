@@ -2,6 +2,7 @@
 import type { Board } from '../core/model'
 import { critique, SAME_WAY, type CritiqueItem } from '../core/quality/critique'
 import { gutachten } from '../core/quality/gutachten'
+import { OPINION } from '../core/quality/opinionLines'
 import { LAYOUT_READY, PART_READY } from '../core/quality/limits'
 import type { OpenPoint, PointWay, ReleaseState } from '../core/quality/release'
 import type { TriedItem } from './trial'
@@ -60,7 +61,7 @@ export function releaseView(s: ReleaseState) {
     blockers: s.blockers.map(g => `${g.title}: ${g.detail}`),
     layout: { score: s.layout.score, needed: LAYOUT_READY, part_minimum: PART_READY, ok: s.layout.ok, parts: Object.fromEntries(s.layout.parts.map(p => [p.label, p.score])) },
     ...(s.stress ? { stress_test: { summary: stressSummary(s.stress), fails: s.stress.probes.filter(p => p.state === 'hält nicht').map(p => `${p.title}${probeValue(p) ? ` (${probeValue(p)})` : ''}`) } } : {}),
-    order: s.order, open_points: s.todo, ...(s.points.length || s.decide.length ? { how_to_close: waysOf(s) } : {}), ...(s.taken.length ? { accepted_not_solved: s.taken.map(({ text, reason }) => ({ text, reason })) } : {}), user_must_confirm: s.confirm, ...(s.judged.length ? { judged_by_ai: s.judged } : {}), not_checked: s.notChecked,
+    order: s.order, open_points: s.todo, ...(s.points.length || s.decide.length ? { how_to_close: waysOf(s) } : {}), ...(s.taken.length ? { accepted_not_solved: s.taken.map(({ text, reason }) => ({ text, reason })) } : {}), user_must_confirm: s.confirm, ...(s.judged.length ? { judged_by_ai: s.judged } : {}), not_checked: s.notChecked, ...(s.coverage.topics.length ? { not_checked_details: 'einzeln: design_review mit open: true' } : {}),
     next: s.verdict === 'bestellfertig' ? `${s.taken.length ? 'accepted_not_solved, ' : ''}user_must_confirm und not_checked dem Nutzer vollständig nennen; erst nach seiner Bestätigung export_fab.` : nextAfterRelease(s)
   }
 }
@@ -82,7 +83,8 @@ export function opinionView(board: Board): object {
   }
 }
 /** dasselbe in wenigen Zeilen, für Antworten, die schon lang sind */
-export const opinionLines = (board: Board): string[] => { const g = gutachten(board); return [g.text, ...(g.fab ? [g.fab] : []), ...g.points.slice(0, 5).map(p => `${p.level}: ${p.title}. ${p.advice}`)] }
+/** shown: offene Punkte derselben Antwort. Ein Punkt des Gutachtens, der dort schon steht, kommt nicht noch einmal */
+export const opinionShort = (board: Board, shown: readonly string[] = []): string[] => { const g = gutachten(board); return [g.text, ...(g.fab ? [g.fab] : []), ...g.points.filter(p => !shown.some(t => t.startsWith(OPINION) && t.includes(p.title))).slice(0, 5).map(p => `${p.level}: ${p.title}. ${p.advice}`)] }
 /** probe rechnet die Vorschläge durch (trial.ts); ohne sie heißt jeder „nicht durchgerechnet" */
 export function critiqueView(board: Board, s: ReleaseState, limit?: number, probe?: (items: CritiqueItem[]) => TriedItem[]): { items: CritiqueItem[]; info: object } {
   const found = critique(board, s, { limit }), rest = found.rest, items: TriedItem[] = probe?.(found.items) ?? found.items, view = items.map(itemView), good = view.some(x => 'fix' in x), open = view.some(x => 'untested_fix' in x), trade = view.some(x => 'tradeoff_fix' in x)

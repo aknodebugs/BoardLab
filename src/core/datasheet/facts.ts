@@ -1,6 +1,7 @@
 // Schnittstelle „Wert für Teil X, Größe Y, mit Herkunft“: Was aus den geladenen Datenblättern gelesen wurde, für alle Rechnungen abfragbar.
 // Fenster und KI-Werkzeuge melden die gelesenen Blätter mit learnSheets an (wie learnCatalog beim Teilekatalog); gerechnet wird überall mit
 // sheetFact. Es gibt keinen Wert ohne Seite und Zitat, und undefined heißt „steht nicht sicher fest“, nie „0“ oder „in Ordnung“.
+import { newKnowledge } from '../memo'
 import type { Footprint } from '../model'
 import { LEVEL_TEXT, OPEN_TEXT, type SheetMatch } from './match'
 import { partOf } from './parts'
@@ -19,10 +20,10 @@ export function learnSheets(list: readonly (SheetFacts | null | undefined)[]): n
   let n = 0
   // Ein neuer Leser liest dasselbe PDF anders: Das Datum allein entscheidet nicht
   for (const s of list) { if (!s) continue; const old = KNOWN.get(s.key); if (old && old.at === s.at && old.sha === s.sha && old.reader === s.reader) continue; KNOWN.set(s.key, { ...s, values: soundValues(s.values) }); n++ }
-  if (n) version++
+  if (n) { version++; newKnowledge() }
   return n
 }
-export const forgetSheets = (keys?: string[]): void => { if (keys) for (const k of keys) KNOWN.delete(k); else KNOWN.clear(); version++ }
+export const forgetSheets = (keys?: string[]): void => { if (keys) for (const k of keys) KNOWN.delete(k); else KNOWN.clear(); version++; newKnowledge() }
 /** zählt hoch, wenn sich etwas ändert – für zwischengespeicherte Rechnungen */
 export const sheetsVersion = (): number => version
 export const sheetsKnown = (): boolean => KNOWN.size > 0

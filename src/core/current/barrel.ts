@@ -11,7 +11,7 @@ import { RHO_CU_20 } from '../calc/copper'
 import { INNER_CU, isInner, OUTER_CU } from '../edit/layers'
 
 /** Kupferdicke einer Lage in mm; ohne Angabe der Fertigungsstandard: außen 35 µm, innen 17,5 µm (wie im Lagenaufbau) */
-export const foil = (b: Pick<Board, 'copperThickness'>, layer: string) => b.copperThickness[layer] ?? (isInner(layer) ? INNER_CU : OUTER_CU)
+export const foil = (b: { copperThickness?: Board['copperThickness'] }, layer: string) => b.copperThickness?.[layer] ?? (isInner(layer) ? INNER_CU : OUTER_CU)
 
 /**
  * Spezifischer Widerstand von bleifreiem Lot bei 20 °C in Ω·m: Sn96,5Ag3,0Cu0,5 (SAC305) 13,2 µΩ·cm (Indium Corporation,

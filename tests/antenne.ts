@@ -7,6 +7,9 @@ import { antennaArea, isAntenna } from '../src/core/design/place'
 import { antennaRules } from '../src/core/review/antenna'
 import { designReview, REVIEW_RULES } from '../src/core/review/review'
 import { emptyBoard } from '../src/core/schematic/toBoard'
+import { runDrc } from '../src/core/drc'
+import { addHoleTool } from '../src/mcp/hand'
+import { Session } from '../src/mcp/session'
 
 let failed = 0
 const ok = (c: boolean, msg: string) => { if (c) console.log('  ok  ' + msg); else { failed++; console.log('  FEHLER  ' + msg) } }
@@ -58,5 +61,18 @@ console.log('Gedrehte Module')
 for (const rot of [0, 45, 90, 180, 270, 330]) {
   const m = module(S3, ESP, rot), a = antennaArea(m)!, q = rotate({ x: 0, y: -10 }, rot), aus = rotate({ x: 12, y: -6 }, rot), size = Math.abs(a.reduce((s, p, i) => { const n = a[(i + 1) % a.length]; return s + p.x * n.y - n.x * p.y }, 0) / 2)
   ok(Math.abs(size - 18 * 6) < 6 && hit(board([m, res({ x: AT.x + q.x, y: AT.y + q.y })])).length === 1 && !hit(board([m, res({ x: AT.x + aus.x, y: AT.y + aus.y })])).length, `${rot}°: Feld ${size.toFixed(0)} mm², Teil darin gemeldet, daneben still`)
+}
+console.log('Anordnung zwischen Befestigungslöchern')
+{
+  // Feste Löcher mit Sperrzone: Das Modul muss samt Antennenfeld dazwischen passen; geht das oben nicht, an eine andere Kante
+  for (const id of ['esp32s3', 'esp32c3', 'esp32c6', 'esp32wroom32', 'esp8266', 'picow']) {
+    const got = ([[65, 50], [50, 80]] as const).map(([width, height]) => {
+      const s = new Session(); s.newProject({ name: 'Loch', width, height, layers: 2 }); s.placeBlock({ id: 'ldo3v3' }); s.placeBlock({ id }); s.syncToBoard(); addHoleTool(s, { size: 'M3', corners: 4 }); s.autoPlace({})
+      return runDrc(s.need()).violations.filter(v => v.severity === 'error' && v.kind !== 'open').map(v => v.text)
+    })
+    ok(!got.flat().length, `${id}: vier Löcher M3 auf 65 × 50 und 50 × 80 mm, nichts im Sperrbereich ${got.flat().join(' ')}`)
+  }
+  const s = new Session(); s.newProject({ name: 'Eng', width: 50, height: 50, layers: 2 }); s.placeBlock({ id: 'esp32s3' }); s.syncToBoard(); addHoleTool(s, { size: 'M3', corners: 4 })
+  ok(/größere Platine/.test((s.autoPlace({}) as { warning?: string }).warning ?? ''), '50 × 50 mm mit vier Löchern ist für das 48 mm breite Antennenfeld zu klein: Es steht in der Antwort')
 }
 console.log(failed ? `\n${failed} Fehler` : '\nAntennenfeld: alles in Ordnung'); process.exit(failed ? 1 : 0)

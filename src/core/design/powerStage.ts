@@ -19,6 +19,8 @@ import { padOutline, rotate } from '../geom'
 import { freeWidth, freeWidthNet, refillZones, type WidthMemo } from '../edit/pour'
 import { ipc2221Width } from '../checks'
 import { netCurrents, viaCurrent } from '../current/ampacity'
+import { foil as thick } from '../current/barrel'
+import { isInner } from '../edit/layers'
 import { GND_RE } from '../netNames'
 import { rulesOf } from '../rules'
 import { buildRouteGrid } from '../edit/pathfind'
@@ -145,9 +147,8 @@ const midX = (bs: Box[]) => { const u = unite(bs); return (u[0] + u[2]) / 2 }
  *  Sonst gälten links und rechts verschiedene Maßstäbe, und ein breites Pad verdeckte den wirklich äußersten Kanal. */
 export const outermost = (ks: number[], pads: Box[][], x: number) => [...ks].sort((p, q) => Math.abs(midX(pads[q]) - x) - Math.abs(midX(pads[p]) - x))[0]
 const padPoly = (p: Footprint['pads'][number]) => padOutline(p)
-const thick = (b: Board, layer: string) => b.copperThickness[layer] ?? 0.035
-/** nötige Kupferbreite (mm) nach IPC-2221, Außenlage, 10 K */
-export const stageNeed = (b: Board, layer: string, amps: number) => ipc2221Width(amps, thick(b, layer), 10, true)
+/** nötige Kupferbreite (mm) nach IPC-2221, 10 K; innen ist das Kupfer dünner und kühlt schlechter */
+export const stageNeed = (b: Board, layer: string, amps: number) => ipc2221Width(amps, thick(b, layer), 10, !isInner(layer))
 
 interface Geo {
   side: Side; toL: (p: Vec2) => Vec2; toB: (p: Vec2) => Vec2

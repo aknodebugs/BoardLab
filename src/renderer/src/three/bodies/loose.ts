@@ -7,6 +7,8 @@ import type { RGB, StepMeshData } from '../stepLook'
 import { corner, Kit, P, paint, steps } from './kit'
 import { clamp } from './part'
 
+/** Anfang der Schlüssel: nur aufgedruckte Teile und freie Körper */
+export const PRINTED = 'druck:', FREE = 'frei:'
 export interface Loose { models: Model3D[]; meshes: Map<string, StepMeshData[]> }
 
 /** Kit rechnet mit y nach oben, Modelle mit z; die Farben (linear) stehen je Ecke und werden zu Gruppen */
@@ -44,13 +46,14 @@ export function looseBodies(board: Board, drawn: DrawnPart[]): Loose {
   for (const d of drawn) {
     const k = Kit.start()
     if (d.what === 'ring') ring(k, d); else if (d.what === 'block') block(k, d); else k.slab(P.copper, corner(d.l, d.w, 0.3), d.z0, d.h, { top: 0.15, bottom: 0.15 })
-    put(`druck:${d.ref}|${[d.l, d.w, d.h, d.z0, d.turns ?? 0].map(v => v.toFixed(2)).join('|')}`, d.ref, d.at, d.side, k)
+    put(`${PRINTED}${d.ref}|${[d.l, d.w, d.h, d.z0, d.turns ?? 0].map(v => v.toFixed(2)).join('|')}`, d.ref, d.at, d.side, k)
   }
   for (const [i, b] of (board.freeBodies ?? []).entries()) {
+    if (b.outline.length < 3 || !(b.z1 > b.z0)) continue
     const at = { x: b.outline.reduce((s, p) => s + p.x, 0) / b.outline.length, y: b.outline.reduce((s, p) => s + p.y, 0) / b.outline.length }, down = b.side === 'bottom' ? -1 : 1, k = Kit.start()
     // auf der Unterseite wendet der Viewer das Modell um x: Der Umriss muss davor gespiegelt sein
     const pts = b.outline.map(p => ({ x: p.x - at.x, y: down * (p.y - at.y) }))
-    k.slab(paint(/^#[0-9a-f]{6}$/i.test(b.color) ? parseInt(b.color.slice(1), 16) : 0xcccccc), pts, b.z0, b.z1); put(`frei:${i}|${pts.length}|${b.z0}|${b.z1}|${pts[0].x.toFixed(3)}|${pts[0].y.toFixed(3)}|${b.color}`, `Freier Körper ${i + 1}`, at, b.side, k)
+    k.slab(paint(/^#[0-9a-f]{6}$/i.test(b.color) ? parseInt(b.color.slice(1), 16) : 0xcccccc), pts, b.z0, b.z1); put(`${FREE}${i}|${pts.length}|${b.z0}|${b.z1}|${pts[0].x.toFixed(3)}|${pts[0].y.toFixed(3)}|${b.color}`, `Freier Körper ${i + 1}`, at, b.side, k)
   }
   return out
 }

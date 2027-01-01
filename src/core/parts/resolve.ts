@@ -5,6 +5,7 @@
 // SMD-Leistungsbauteile geben fast alles an die Platine ab (ra = ∞ ohne Kühlkörper).
 // Stehende/bedrahtete Bauteile (TO-220, TO-92, axial …) kühlen an der Luft und über ihre Beine: RθJA aus dem Datenblatt, aufgeteilt
 // nach dem, was der Körper allein an die Luft abgeben kann.
+import { ratedVolts } from './capVolts'
 import { ownSink } from './heatsink'
 import { isPin, type Board, type Footprint } from '../model'
 import type { PkgInfo, PkgKind } from '../packages'
@@ -219,7 +220,7 @@ export function resolvePart(f: Footprint, pk: PkgInfo, lib: PartLibrary = {}, si
   return {
     ref: f.ref, key, data, source, cls, path, rb, ra, tMax, rthJA, rthJC, sink, sinkFits,
     ratedPower: cls === 'resistor' ? resistorRating(f, pk) : undefined,
-    ratedVoltage: cls === 'capacitor' ? capRating(f) : undefined,
+    ratedVoltage: cls === 'capacitor' ? ratedVolts(f)?.v : undefined,
     thermalNote: note, rth, uRb
   }
 }

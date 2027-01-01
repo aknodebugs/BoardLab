@@ -2,10 +2,10 @@
 //   npx tsx tests/kiSchreiben.ts
 import './fixtures/heim'
 import { spawn } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, statSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
-import { writeAtomic } from '../src/main/atomic'
+import { modeFor, writeAtomic } from '../src/main/atomic'
 import { connectClaude, disconnectClaude, claudeStatus, type Places, type ServerEntry } from '../src/main/claudeConnect'
 
 let failed = 0, n = 0
@@ -50,6 +50,9 @@ try {
     const r = await connectClaude('cursor', p, want, ''); on = false; await c
     ok(!r.ok && /ändert die Datei gerade immer wieder/.test(r.text) && !saved(p).length && !left(p).length && json(f).stand === k, 'ein Programm schreibt ununterbrochen: klare Meldung, nichts überschrieben, keine Reste')
   }
+  console.log('Rechte')
+  ok(modeFor({ mode: 0o100600 }, undefined, 'linux') === 0o600 && modeFor({ mode: 0o100640 }, 0o600, 'darwin') === 0o640 && modeFor(null, 0o600, 'linux') === 0o600 && modeFor(null, undefined, 'linux') === undefined && modeFor({ mode: 0o100444 }, 0o600, 'win32') === undefined, 'eine nur für den Besitzer lesbare Datei bleibt es, eine neue wird es')
+  if (!WIN) { const f = put(join(root, 'geheim.json'), 'a'); chmodSync(f, 0o600); await writeAtomic(f, 'b'); const g = join(root, 'neu.json'); await writeAtomic(g, 'b', undefined, 0o600); ok((statSync(f).mode & 0o777) === 0o600 && (statSync(g).mode & 0o777) === 0o600, 'auch wirklich auf der Platte') } else console.log('  –  Rechte auf der Platte: nur unter Linux und macOS, hier nicht geprüft')
   console.log('Schreibgeschützt')
   {
     const p = profile(), f = put(join(p.home, '.cursor', 'mcp.json'), OLD); chmodSync(f, 0o444)

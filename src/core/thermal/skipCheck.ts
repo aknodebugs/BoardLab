@@ -1,6 +1,7 @@
 // Darf eine Frage nach der Leistung entfallen? Nur, wenn das Bauteil auch mit der größten geschätzten Leistung unter seiner Grenze bleibt, und zwar in der
 // Wärmerechnung der Platine mit deren eigener Unsicherheit: Ohne Kupfer ringsum kommt ein Baustein auf 200 bis 300 K/W, mehr als jedes Datenblatt nennt.
 // Zuerst eine schnelle obere Schranke (blankes FR4, die übrigen Bauteile dazu); reicht sie nicht, entscheidet die Wärmerechnung selbst.
+import { buildKey, knowledge } from '../memo'
 import type { Board, Footprint } from '../model'
 import type { PkgInfo } from '../packages'
 import { simulateThermal, defaultThermalSettings, K_FR4, type PartPower } from './solver'
@@ -21,7 +22,7 @@ export function bareRise(board: Board, f: Footprint, pk: PkgInfo, rb: number, uR
 let last: { ids: unknown[]; key: string; t: Map<string, number> } | undefined
 /** Endtemperatur je Bauteil mit Unsicherheit (°C), aus der Wärmerechnung mit grobem Raster; gemerkt, solange sich Platine und Leistungen nicht ändern */
 function solved(board: Board, powers: PartPower[], ambient: number, calib: Calib): Map<string, number> {
-  const ids = [board.footprints, board.tracks, board.vias, board.zones, board.pours, board.outline, board.thickness, board.stackup], key = JSON.stringify([ambient, powers])
+  const ids = [board.footprints, board.tracks, board.vias, board.zones, board.pours, board.outline], key = JSON.stringify([ambient, powers, buildKey(board), knowledge()])
   if (last && last.key === key && last.ids.every((x, i) => x === ids[i])) return last.t
   const r = simulateThermal(board, powers, calib({ ...defaultThermalSettings, ambient, maxCells: 12000 }, [])), t = new Map(r.parts.map(p => [p.ref, p.basis?.hi ?? p.steadyJunction]))
   last = { ids, key, t }; return t

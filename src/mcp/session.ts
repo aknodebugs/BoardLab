@@ -1,6 +1,6 @@
 // Arbeitslogik des MCP-Servers: ein geöffnetes Projekt im Speicher und die Werkzeuge darauf.
 // Ohne MCP-Abhängigkeit, damit sich alles direkt testen lässt. Koordinaten in mm.
-import { DataMemo } from '../core/datasheet/memo'
+import { BoardMemo } from '../core/memo'
 import { divide } from '../core/design/division'
 import { applyRenumber, renamePart, renumberPlan } from '../core/schematic/annotate'
 import { compareLines, compareSchematicBoard } from '../core/schematic/compare'
@@ -61,6 +61,7 @@ import { ipc2221Width } from '../core/checks'
 import type { Board, Footprint, Track, Vec2 } from '../core/model'
 import { distToSegment, polyArea } from '../core/geom'
 import { boardName, listBoards } from '../core/importBoard'
+import type { FormAsk } from './askForm'
 import { Files, openFiles } from './files'
 import { drawBoard, partBox } from './picture'
 import { HERE as here, resourcePath } from './resources'
@@ -76,7 +77,8 @@ import { refillZones } from '../core/edit/pour'
 import { besideBoard, strayCopper } from './handGeo'
 import { DRC_ORDER, runDrc, drcSummary, type DrcKind } from '../core/drc'
 import { mainsLimits, mainsNets } from '../core/safety/mains'
-import { designReview, designReviewSplit } from '../core/review/review'
+import { designReview, designReviewSplit, openPoints } from '../core/review/review'
+import { valueCoverage } from '../core/quality/coverage'
 import { addWaiver, canWaive, makeWaiver, removeWaiver, WAIVER_AREA } from '../core/review/waivers'
 import { dfmReport } from '../core/dfm/findings'
 import { checksMarkdown, openWarnings, waiverEntries, waiverMarkdown } from '../core/review/waiverReport'
@@ -129,8 +131,10 @@ import { boardOnlyRefs } from '../core/edit/edit'
 import { isFiducial } from '../core/model'
 import { applyTestPoint, testPointFootprint, testPointPlan, tpLibId, TP_SIZES } from '../core/edit/testpoints'
 import { applyFiducials, fiducialFootprint, fiducialNeed, fiducialPlan, FID_LIB_ID } from '../core/edit/fiducials'
-import { checkFirmware, type FirmwareArgs } from './firmware'
-import { tidySilk, tidyText } from '../core/edit/silkTidy'
+import { checkFirmware, firmwareNotes, type FirmwareArgs } from './firmware'
+import { noteTool } from '../core/current/measured'
+import { silkNote } from '../core/edit/silkWidth'
+import { tidied, tidySilk, tidyText } from '../core/edit/silkTidy'
 import { simRun, simMonteCarlo, simFaults, simSpice, type SimRunArgs, type SimMcArgs, type SimFaultArgs, type SimSpiceArgs } from './sim'
 import { thermalCompare, hotLoop, connectorCheck, type ThermalCompareArgs, type ConnectorCheckArgs } from './checks3'
 import { calcClearance, calcImpedance, calcResistors, calcTrace, setDiffPairTool, setNetCurrentTool, setStackupTool, type CalcClearanceArgs, type CalcImpedanceArgs, type CalcResistorsArgs, type CalcTraceArgs, type SetDiffPairArgs, type SetNetCurrentArgs, type SetStackupArgs } from './calc'
@@ -247,7 +251,7 @@ export interface Kept {
   assumptions: Assumption[]; builtAnswers: ReadonlyMap<string, string>; builtUnseen: string[]; /** Antworten, die BoardLab selbst angenommen hat */ builtGuess?: string[]; rounds: number; score: number | null; ready: boolean
   plan: DesignPlan | null; planFor: DesignPlan | null; built: DesignPlan | null; planDropped: string[]; builtDropped: string[]
   /** genau dieser Stand ist im BoardLab-Fenster offen (mitarbeit.ts) */ shared?: boolean
-  /** Lage gegenüber dem Fenster; bleibt beim Zurücksetzen, wie sie ist */ window?: DeskMemo; /** so sah file aus, als es gelesen oder geschrieben wurde */ stamp?: FileStamp | null
+  /** Lage gegenüber dem Fenster; bleibt beim Zurücksetzen, wie sie ist */ window?: DeskMemo; /** EasyEDA-Projekt; ebenso */ easy?: Session['easy']; /** so sah file aus, als es gelesen oder geschrieben wurde */ stamp?: FileStamp | null
 }
 /** Was die Mitarbeit im Fenster über einen Neustart des Servers hinweg wissen muss. declined = „Eigene Kopie" gewählt; files = Dateien des Nutzers, die dabei offen waren */
 export interface DeskMemo { declined: boolean; files: string[] }
@@ -284,6 +288,18 @@ export class Session {
   docs = 0
   /** Sagt, warum ein änderndes Werkzeug gerade nicht darf: Die offene Platine gehört zu EasyEDA (easyedaTools.ts) */
   easyLock?: (tool: string) => string | undefined
+  /** EasyEDA-Projekt dieses Gesprächs; übersteht einen Neustart des Rechenteils (sitzung.ts) */
+  easy?: { path: string; board?: string; free?: true }
+  /** Änderung in EasyEDA (server.ts). step: mitten darin, niemand bricht jetzt ab; open: Auf der Platine fehlt noch etwas. Wirft Cancelled, wenn der Aufruf vorher schon abgebrochen war */
+  hold?: (step: boolean, open: boolean) => void
+  /** Formular beim Nutzer (askForm.ts), falls das Programm eines zeigen kann (askVia form) */
+  form?: FormAsk
+  /** Wartet auf den laufenden Aufruf niemand mehr? */
+  unheard?: () => boolean
+  /** Unterbrochenes und Nachgeholtes in EasyEDA, für die nächste Antwort */
+  easyNews?: () => string[]
+  /** Der Server geht zu Ende: Angefangenes in EasyEDA schnell heil machen */
+  easyEnd?: () => void
   /** Runde im Wechsel mit EasyEDA, für die Leiste im Fenster (easyedaTools.ts) */
   easyRound?: { n: number; fixed: number; fresh: number; open: number }
   /** Stand, der genau so in file steht */
@@ -361,7 +377,7 @@ export class Session {
     return { board: this.now, savedBoard: this.savedBoard, file: this.file, docs: this.docs, project: this.files.project, own: this.files.known(), homes: [...this.homes], exports: [...this.exports], snaps: [...this.snaps].sort((a, b) => +!!b[1].auto - +!!a[1].auto), memo: this.exportMemo(), questions: this.lastQuestions,
       assumptions: this.lastAssumptions, builtAnswers: this.builtAnswers, builtUnseen: this.builtUnseen, builtGuess: this.builtGuess, rounds: this.rounds,
       score: this.lastScore && this.lastScore.board === this.now ? this.lastScore.score : null, ready: !!this.now && this.readyBoard === this.now,
-      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), window: { ...this.window, files: [...this.window.files] }, stamp: this.stamp }
+      plan: this.plan, planFor: this.planFor, built: this.built, planDropped: this.planDropped, builtDropped: this.builtDropped, ...(this.shared && this.shared === this.now ? { shared: true } : {}), window: { ...this.window, files: [...this.window.files] }, ...(this.easy ? { easy: this.easy } : {}), stamp: this.stamp }
   }
   reset(k: Kept) {
     this.now = k.board; if (k.board) this.onBoard?.(k.board)
@@ -707,7 +723,7 @@ export class Session {
     }
   }
   // ---------- Soll/Ist-Prüfungen und Freigaben ----------
-  private checkRuns = new DataMemo<Board, ExpectRun>()
+  private checkRuns = new BoardMemo<ExpectRun>()
   /** Ergebnisse der Soll/Ist-Prüfungen, je Stand der Platine einmal gerechnet. Fällt die Rechnung aus, haben die Prüfungen kein Ergebnis. */
   private checkRun(b: Board): ExpectRun {
     let run = this.checkRuns.get(b); if (run) return run
@@ -892,7 +908,7 @@ export class Session {
     if (r.board) this.board = r.board
     return r.out
   }
-  designReview(a: { brief?: boolean; ref?: string; offset?: number }) {
+  designReview(a: { brief?: boolean; open?: boolean; ref?: string; offset?: number }) {
     if (a.ref) return groupNetlist(this.need(), a.ref)
     // Fortsetzung: nur der nächste Teil der Schaltung, die Befunde stehen im ersten
     if (a.brief && a.offset) return textPage(reviewBrief(this.need()), a.offset)
@@ -907,6 +923,7 @@ export class Session {
       ...(hot.length ? { too_hot: hot } : {}),
       ...(chips.length ? { chips: { summary: chipSummary(chips), rows: chips.slice(0, 40).map(r => `${r.ref} ${r.value}: ${r.pins} Anschlüsse, ${r.ok} in Ordnung, ${r.bad} Befund, ${r.unknown} nicht geprüft`) } } : {}),
       findings: found.map(f => ({ severity: f.severity, rule: f.rule, title: f.title, detail: f.detail, source: f.source, parts: f.refs })),
+      ...(a.open ? { open_points: [...valueCoverage(b).topics.map(t => ({ need: t.need, how: t.how, points: t.points, checks: t.checks })), ...((l: [string, string[]][]) => l.length ? [{ need: 'Beschaltung', how: 'mit dem Datenblatt vergleichen', points: l.length, checks: l.map(([k, parts]) => ({ check: k.split(' – ')[0], missing: k.split(' – ').slice(1).join(' – '), parts })) }] : [])(openPoints.get(b) ?? [])] } : {}),
       datasheets: datasheetParts(b).map(p => ({ ...p, hint: 'Datenblatt über die LCSC-Nummer' }))
     }
     // Die Schaltung bekommt den Platz, den die Befunde lassen: Sonst kürzte fit() mitten in einem Teil, und der nächste begänne dahinter
@@ -1025,7 +1042,11 @@ export class Session {
   calcResistors(a: CalcResistorsArgs) { return calcResistors(a) }
   // ---------- Schaltungssimulation (Logik in sim.ts; lesen nur)
   simRun(a: SimRunArgs) { return simRun(this.need(), a) }
-  checkFirmware(a: FirmwareArgs) { return checkFirmware(this.need(), a, this.files) }
+  checkFirmware(a: FirmwareArgs) {
+    const out = checkFirmware(this.need(), a, this.files), ref = out.controller?.ref
+    if (ref && 'pins_used' in out) this.board = noteTool(this.need(), 'Firmware', ref, firmwareNotes(out))
+    return out
+  }
   simMonteCarlo(a: SimMcArgs) { return simMonteCarlo(this.need(), a) }
   simFaults(a: SimFaultArgs) { return simFaults(this.need(), a) }
   simSpice(a: SimSpiceArgs) { return simSpice(this.need(), a) }
@@ -1116,7 +1137,7 @@ export class Session {
   }
 
   tidySilk() {
-    const r = tidySilk(this.need(), bodiesOf(this.need())), changed = !!r.cut.length || r.moved > 0
+    const r = tidySilk(this.need(), bodiesOf(this.need())), changed = tidied(r)
     if (changed) this.commit(r.board)
     return { changed, text: tidyText(r), ...(r.stuck.length ? { no_room: r.stuck } : {}), ...(r.left.length ? { still_on_pads: r.left } : {}) }
   }
@@ -2279,6 +2300,7 @@ export class Session {
     return {
       ok: pkg.ok && !stop.length && rel.verdict === 'bestellfertig', verdict: rel.verdict, ...(stop.length || rel.verdict !== 'bestellfertig' ? { do_not_order: `Die Dateien sind geschrieben, die Platine ist so aber nicht bestellfertig: ${[...new Set([...rel.blockers.map(g => `${g.title}: ${g.detail}`), ...stop.map(i => i.title), ...rel.todo])].slice(0, 8).join('; ')}.` } : {}), folder: dir, zip, project: proj, files: pkg.files.length, ...(replaced.length ? { replaced: `Ersetzt wurden vorhandene Dateien, die nicht aus dieser Sitzung stammen: ${replaced.join(', ')}. Dem Nutzer sagen.` } : {}), ...(rel.taken.length ? { accepted_not_solved: rel.taken } : {}), blockers: pkg.blockers,
       ...(pkg.refilled ? { refilled: 'Die Füllung der Kupferflächen war veraltet oder fehlte. Die Dateien und das gespeicherte Projekt enthalten die neue, die hier offene Platine noch die alte.' } : {}),
+      ...(pkg.silk ? { silk: silkNote(pkg.silk) } : {}),
       checks_failed: pkg.checks.filter(c => !c.ok).map(c => `${c.file}: ${c.detail}`),
       order: { level: pkg.order.level, items: [...stop, ...rest].slice(0, 8).map(i => `${i.title}: ${i.detail}`) },
       ...(b.waivers?.length ? { accepted_warnings: b.waivers.length } : {}),

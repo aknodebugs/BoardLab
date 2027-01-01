@@ -70,6 +70,8 @@ const mm = (e: [number, number]) => `${e[0].toFixed(1)} × ${e[1].toFixed(1)} mm
 /** Bauform zweipoliger Dioden; SMAF, SOD-123F und Verwandte bleiben offen (Pads passen oft zu beiden) */
 const diodeCase = (t: string): string | undefined => { const u = t.toUpperCase(); return /(^|[^A-Z])SMA(?![A-Z])|DO-?214AC/.test(u) ? 'SMA' : /(^|[^A-Z])SMB(?![A-Z])|DO-?214AA/.test(u) ? 'SMB' : /(^|[^A-Z])SMC(?![A-Z])|DO-?214AB/.test(u) ? 'SMC' : /SOD-?(123|323|523|923|80)(?![0-9A-Z])/.exec(u)?.[0].replace(/SOD-?/, 'SOD-') }
 /** Sperrspannung, Kanal und Typ stecken in der Teilenummer: nur Werte, die wie eine aussehen („BSS84", „W25Q64JV") */
+/** Reine Größe wie „32MHz“, „100V“ oder „3,3V 1A“: kein Typ, auch wenn Ziffern und Buchstaben darin stehen */
+const QUANTITY = /^(?:[\d.,]+\s*[kmµunpMG]?(?:Hz|V|A|W|VA|F|H|Ω|Ohm|R|ppm|pF|%)(?:DC|AC)?[\s/,;x×-]*)+$/i
 const PART_NO = /^(?=.*[A-Z])[A-Z0-9]*\d{2,}[A-Z0-9]*$/
 const mhz = (t: string) => { const m = /(\d+(?:[.,]\d+)?)\s*([MK])HZ/i.exec(t); return m ? parseFloat(m[1].replace(',', '.')) * (/k/i.test(m[2]) ? 1e-3 : 1) : undefined }
 export type NetVolts = ReturnType<typeof netVoltages>
@@ -174,9 +176,9 @@ export function checkOrderedPart(board: Board | undefined, f: Footprint, p: Cata
     else if (s1?.channel && ch && s1.channel !== ch) add('value', 'stop', `${v} ist ein ${s1.channel}-Kanal-Typ, bestellt würde der ${ch}-Kanal-Typ ${p.mpn ?? ''}`.trim())
     else if (s1?.polarity && s2?.polarity && s1.polarity !== s2.polarity) add('value', 'stop', `${v} ist ein ${s1.polarity}-Transistor, bestellt würde der ${s2.polarity}-Transistor ${p.mpn}`)
     else if (f1 && f2 && Math.abs(f1 - f2) > 0.001 * f1) add('value', 'stop', `${fmtSi(f1 * 1e6, 'Hz')} auf der Platine, bestellt würden ${fmtSi(f2 * 1e6, 'Hz')}`)
-    else if (!issues.some(i => i.kind === 'mpn') && want.length >= 5 && PART_NO.test(want) && have.length >= 5 && !have.includes(want) && !want.includes(baseMpn(p.mpn!).replace(/[\s_/-]/g, '')) && !(s1 && s2 && s1.mpn === s2.mpn && ['ldo', 'diode', 'bjt', 'mosfet'].includes(s1.cls) && s1.vrrm === s2.vrrm && s1.vceMax === s2.vceMax))
+    else if (!issues.some(i => i.kind === 'mpn') && want.length >= 5 && PART_NO.test(want) && !QUANTITY.test(v.trim()) && have.length >= 5 && !have.includes(want) && !want.includes(baseMpn(p.mpn!).replace(/[\s_/-]/g, '')) && !(s1 && s2 && s1.mpn === s2.mpn && ['ldo', 'diode', 'bjt', 'mosfet'].includes(s1.cls) && s1.vrrm === s2.vrrm && s1.vceMax === s2.vceMax))
       add('mpn', 'warn', `auf der Platine steht ${v}, die LCSC-Nummer gehört zu ${p.mpn}`)
-    if (!have && PART_NO.test(want)) missing.push('mpn')
+    if (!have && PART_NO.test(want) && !QUANTITY.test(v.trim()) || f1 && have && !f2) missing.push('mpn')
   }
   return { issues, missing }
 }

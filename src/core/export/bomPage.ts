@@ -35,6 +35,8 @@ function drawing(b: Board, side: Side, parts: Footprint[], id: ReadonlyMap<Footp
   return `<svg data-s="${side}" viewBox="${n(-m)} ${n(-m)} ${n(w + 2 * m)} ${n(h + 2 * m)}" role="img" aria-label="${side === 'top' ? 'Oberseite' : 'Unterseite, von unten gesehen'}"><path class="edge" fill-rule="evenodd" d="${b.outline.map(path).join('')}"/>${g.join('')}</svg>`
 }
 
+/** Gibt es etwas zu bestücken? Ohne ein solches Teil entsteht die Seite nicht, etwa wenn alle Bauteile unbestückt bleiben */
+export const hasBomPage = (board: Board) => bomGroups(board).some(g => g.parts.some(f => assemblyKind(f) !== 'none'))
 /** Seite zum Bestücken; parts = Zahl der Bauteile darauf (0 = es gibt nichts zu bestücken) */
 export function bomPage(board: Board, info: PlanInfo): { html: string; parts: number } {
   const id = new Map<Footprint, number>(), all: Footprint[] = [], lines: (Line & { ids: number[] })[] = []

@@ -13,7 +13,7 @@ import { defaultThermalSettings, type ThermalResult, type ThermalSettings } from
 import { resolvePart, suggestHeatsink, heatsinkById, type PartLibrary, type ResolvedPart } from '@core/parts/resolve'
 import { looseBodies } from './three/bodies/loose'
 import { Viewer, type StepMeshData } from './three/viewer'
-import { applyAuto, autoKey, findModels, rejectWrong, wantsModel, type AutoModel } from './modelAuto'
+import { applyAuto, autoKey, findModels, forgetRejected, foundMore, rejectWrong, wantsModel, type AutoModel } from './modelAuto'
 import { defaultTransform, deleteModel, libModelKey, libraryPlacement, loadLibrary, saveModel, type LibraryModel, type ModelTransform } from './modelLibrary'
 import { keepModels, ModelStore } from './modelLoad'
 import { quiet, rootOf, sameParts, sameState } from './quiet'
@@ -95,6 +95,7 @@ import { feed } from './partData'
 import { useCatalogNotes } from './partPrices'
 import { lossOf, partPowers } from '@core/thermal/partPower'
 import { heatMapsOf, trackHeat } from '@core/current/coupled'
+import { measuredOf, mergeMeasured, type Measured } from '@core/current/measured'
 import { noEnd, type FlowRun } from './flowRun'
 import { heatState, tjState } from './thermalText'
 import { analyzeEmc, type EmcResult } from '@core/emc/analyze'
@@ -300,6 +301,8 @@ export function App() {
   const [curProgress, setCurProgress] = useState<number | null>(null)
   /** letzter gemeinsamer Lauf (core/current/coupled.ts), auch wenn es keinen Endzustand gibt */
   const [flowRes, setFlowRes] = useState<FlowRun | null>(null)
+  /** engste Stellen und zu heiße Teile der Rechnungen zu diesem Projekt, mit der Kennung des Kupfers von damals (core/current/measured.ts). Eine Änderung verwirft sie nicht: Im Urteil heißen sie dann „nicht neu gerechnet“ */
+  const [flowSeen, setFlowSeen] = useState<Measured | null>(null)
   const [runKind, setRunKind] = useState<RunKind>('zusammen')
   /** laufende Rechnung und die letzte mit Wärme; again wird mit dem nächsten Stand der Platine neu gestartet */
   const running = useRef<RunKind | null>(null), lastRun = useRef<RunKind | null>(null), again = useRef<RunKind | null>(null)
@@ -351,7 +354,7 @@ export function App() {
   const [autoState, setAutoState] = useState<{ msg: string; known: Map<string, AutoModel> }>({ msg: '', known: new Map() })
   /** Andere Platine: ihre Modelle neu holen. Am Netz gescheiterte Suchen dürfen es noch einmal versuchen. */
   const freshModels = useCallback((base: string | null) => {
-    models.drop(); boxes.current.clear(); modelBase.current.now = base
+    models.drop(); boxes.current.clear(); modelBase.current.now = base; forgetRejected()
     autoRun.current = { turn: autoRun.current.turn + 1, busy: false, tries: 0 }
     for (const [k, v] of autoKnown.current) if (v.retry) autoKnown.current.delete(k)
     setAutoState({ msg: '', known: new Map(autoKnown.current) })
@@ -490,7 +493,7 @@ export function App() {
       worker.current?.terminate(); curWorker.current?.terminate(); setProgress(null); setCurProgress(null)
       // sonst gälte die beendete Rechnung weiter als laufend (Strg+Enter gesperrt) oder begänne für die neue Platine von selbst
       running.current = again.current = null
-      setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false)
+      setError(''); setResult(null); setSelected(null); setFrame(0); setPlaying(false); setFlowSeen(null)
       let pw = presetPower ?? {}
       const kept = readInputs(b), { v } = kept; inputTrail.current.open(b)
       if (presetPower) { delete v.power; delete v.sinks; kept.old = false } else pw = readText(v.power, {})
@@ -627,11 +630,12 @@ export function App() {
       isStale: stale,
       onProgress: msg => { if (!stale()) setAutoState(s => ({ ...s, msg })) },
       // Treffer gesammelt eintragen: Jede Änderung am Projekt rechnet Schaltung und Prüfungen neu
-      onResult: found => { if (stale()) return; for (const [k, v] of found) { if (v.src === 'easyeda' && !autoKnown.current.has(k)) R.tries = 0; autoKnown.current.set(k, v) } if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
+      onResult: found => { if (stale()) return; if (foundMore(found, autoKnown.current)) R.tries = 0; for (const [k, v] of found) autoKnown.current.set(k, v); if (first) { first = false; show() } else late ||= window.setTimeout(show, 1500) }
     }).catch(e => { if (!stale()) setError('Die Suche nach 3D-Modellen ist gescheitert: ' + (e as Error).message) }).finally(() => { if (!stale()) { R.busy = false; show('') } })
   }, [plan, realModels, autoState.known]) // eslint-disable-line react-hooks/exhaustive-deps
   /** Erneut suchen: alles ohne Herstellermodell, oder nur, was am Netz scheiterte */
   const retryAuto = useCallback((all = true) => {
+    if (all) forgetRejected()
     for (const [k, v] of autoKnown.current) if (v.retry || all && v.src !== 'easyeda') autoKnown.current.delete(k)
     models.drop((_, f) => !!f.retry || all && (f.state === 'bad' || f.state === 'missing'))
     setAutoState({ msg: '', known: new Map(autoKnown.current) })
@@ -998,12 +1002,12 @@ export function App() {
       if (both) {
         const r = e.data.res as FlowRun, good = r.state === 'ok' || r.state === 'ohne'
         running.current = null
-        setFlowRes(r); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
+        setFlowRes(r); setFlowSeen(old => mergeMeasured(old ?? undefined, measuredOf(board, r.coupled, Object.keys(powers))) ?? null); setCurResults(good ? r.coupled.results : []); setCurErrors(r.coupled.errors); setCurSig(sig)
         if (r.thermal) showHeat(r.thermal); else { setResult(null); setBaseline(null); setPlaying(false) }
         return
       }
       const { results, errors } = e.data.res as { results: CurrentResult[]; errors: { net: string; message: string }[] }
-      setFlowRes(null); setCurResults(results); setCurErrors(errors); setCurSig(sig)
+      setFlowRes(null); setFlowSeen(old => mergeMeasured(old ?? undefined, measuredOf(board, { results, temps: [], converged: true })) ?? null); setCurResults(results); setCurErrors(errors); setCurSig(sig)
       if (kind === 'strom') running.current = null; else runThermal(sinkOverride, results)
     }
     const cur = { ...curSettings, outerCopperOz: settings.outerCopperOz }
@@ -1746,7 +1750,9 @@ export function App() {
   // Ein Gesamturteil für Prüfung, Schrittleiste und Bestellansicht; Stückzahl, Bestand und Dateien kommen aus der Bestellansicht dazu
   const [orderFacts, setOrderFacts] = useState<OrderFacts>({ qty: 5 }), [marks, setMarks] = useState<MarkSet>('')
   useEffect(() => { setOrderFacts({ qty: 5 }); setMarks('') }, [proj])
-  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : board, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts, katalog])
+  // Was „Strom & Wärme“ gerade gefunden hat, gehört ins Urteil, auch ohne Endzustand
+  const judgedBoard = useMemo(() => board && flowSeen ? { ...board, measured: mergeMeasured(board.measured, flowSeen) } : board, [board, flowSeen])
+  const verdict = useVerdict(preview || claudeRaw || !board?.footprints.length ? null : judgedBoard, () => ({ order: orderFacts, checks: orderChecks, current: curOpts }), [orderFacts, orderChecks, curOpts, katalog])
   // Platine aus EasyEDA oder einem anderen Programm: nachladen und Runden zählen (quelle.ts). Arbeitet eine KI am Projekt, zählt nur sie
   const checksOf = useRef<Omit<ChecksInput, 'board'>>(null!); checksOf.current = { result: null, pkgs, lib, powers: effPowers, extra: NO_FINDINGS }
   const source = useSource({
@@ -1763,7 +1769,7 @@ export function App() {
     const v = verdict.data; if (!v || counts?.failed) return
     // Während neu gerechnet wird, zeigt der Schritt kein altes Grün
     if (verdict.busy && v.verdict === 'bestellfertig') { setStepSt(s => ({ ...s, bom: { k: 'open', t: 'Gesamturteil wird neu gerechnet' } })); return }
-    const k = v.verdict === 'nicht fertig' ? 'bad' : v.verdict === 'fast fertig' ? 'warn' : 'ok'
+    const k = v.verdict === 'nicht fertig' ? 'bad' : v.verdict === 'bestellfertig' ? 'ok' : 'warn'
     setStepSt(s => ({ ...s, bom: { k, t: `Gesamturteil: ${v.verdict}` }, ...(k === 'bad' || s.checks?.k === 'ok' ? { checks: { k, t: `Gesamturteil: ${v.verdict}${s.checks?.k !== 'ok' && s.checks ? `, ${s.checks.t}` : ''}` } } : {}) }))
   }, [verdict.data, verdict.busy, counts])
   const electrics = useElectrics(preview ? null : board, curOpts, [curFresh, curResults, flowRes])

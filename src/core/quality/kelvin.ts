@@ -1,5 +1,6 @@
 // Messabgriff am Messwiderstand: Die Messleitungen müssen an seinen Pads abgehen. Greifen sie woanders ab, liegt ein Stück Kupfer des Laststroms mit im
 // Messkreis, und der Verstärker misst zu viel. Gerechnet wird der Spannungsabfall im echten Kupfer zwischen Pad und Abgriff, bezogen auf den Widerstand.
+import { buildKey, forgetful } from '../memo'
 import { isPin, type Board, type Footprint, type Pad, type Vec2 } from '../model'
 import { simulateCurrent, type CurrentTerminal } from '../current/solver'
 import { foil } from '../current/barrel'
@@ -21,7 +22,7 @@ const FILTER: [number, number] = [0.5, 1e5]
 const chan = (r: string) => /[A-D1-4](?=$)|\d/.exec(r.replace(/^(SP|SN|CSP|CSN|INP|INN|IN_P|IN_N|ISENP|ISENN|SENSE_?[PN]|IS_?[PN])/, ''))?.[0] ?? ''
 
 /** Gerechnete Abgriffe der letzten Platinen: Dieselbe Lage muss bei der nächsten Prüfung nicht noch einmal gelöst werden */
-const kept = new Map<string, Reach>(), KEEP = 64
+const kept = forgetful(new Map<string, Reach>()), KEEP = 64
 const num = (v: number) => v.toFixed(3)
 /** Kennung des Kupfers eines Netzes samt seinen Pads */
 export function copperKey(b: Board, net: number): string {
@@ -77,7 +78,7 @@ export const kelvin = judged([{ what, rules: ['kelvin'], of: tapped }], x => {
 
   /** Widerstand (Ω) des Laststromkupfers zwischen dem Pad des Messwiderstands und dem Abgriff */
   function offset(net: number, f: Footprint, t: Tap): Side | { why: string } {
-    const key = `${copperKey(board, net)}|${f.ref}|${t.f.ref}.${t.pad.num}|${ohmOf(f)}`, had = kept.get(key), got = had ?? solve(net, f, t)
+    const key = `${copperKey(board, net)}|${buildKey(board)}|${f.ref}|${t.f.ref}.${t.pad.num}|${ohmOf(f)}`, had = kept.get(key), got = had ?? solve(net, f, t)
     if (!had) { if (kept.size >= KEEP) kept.delete(kept.keys().next().value!); kept.set(key, got) }
     return 'why' in got ? got : { net, tap: t, ...got }
   }

@@ -83,6 +83,9 @@ console.log('Datenblatt von fremder Adresse')
     if (q.url === '/gepackt') { r.writeHead(200, { 'Content-Encoding': 'gzip' }); r.end(gzipSync(PDF)); return }
     if (q.url === '/fehlt') { r.writeHead(404).end(); return }
     if (q.url === '/still') return
+    if (q.url === '/tropf' || q.url === '/tropfseite') { const b = q.url === '/tropf' ? Buffer.concat([PDF, Buffer.alloc(5000)]) : Buffer.from('<html>'.padEnd(5000)); r.write(b.subarray(0, 2)); setTimeout(() => { r.write(b.subarray(2, 4)); setTimeout(() => r.end(b.subarray(4)), 60) }, 60); return }
+    if (q.url === '/kurz') { r.end('%P'); return }
+    if (q.url === '/langsam') { r.write(PDF); r.on('close', () => seen.push('langsam zu')); return }
     if (q.url === '/seite') { r.end('<html>Cookies?</html>'); return }
     r.end(PDF)
   })
@@ -102,11 +105,16 @@ console.log('Datenblatt von fremder Adresse')
   ok(Buffer.from(await load(base + '/gepackt')).equals(PDF), 'gepackte Antwort wird entpackt')
   ok(/antwortet mit 404/.test(await why(load(base + '/fehlt'))) && /nicht rechtzeitig/.test(await why(load(base + '/still', { timeout: 300 }))) && /nicht erreichbar \(ECONNREFUSED\)/.test(await why(load('http://127.0.0.1:1/'))), 'Fehler und Zeitgrenze: verständliche Meldung')
 
+  const kind = { maxFor: (b: Uint8Array) => Buffer.from(b).toString('latin1').startsWith('%PDF-') ? 1e6 : 1000 }
+  ok((await load(base + '/tropf', kind)).length > 5000 && /^413 /.test(await why(load(base + '/tropfseite', kind))) && (await load(base + '/kurz', kind)).length === 2, 'Größengrenze nach Art der Datei: auch wenn die ersten Bytes einzeln kommen')
+
   const real: ExtCtx = { libDir: join(dir, 'lib'), settingsFile: join(dir, 'a.json') }, ctx = { ...real, reachable }
   const pdf = (u: string, c: ExtCtx) => handleExt('GET', '/pdf?url=' + encodeURIComponent(u), '', c)
   ok((await pdf(`http://127.0.0.1:${lan}/x.pdf`, real)).status === 403 && (await pdf('', real)).status === 400 && inner === 0, '/ext/pdf: Adresse im eigenen Netz abgelehnt')
   const n = seen.length, r1 = await pdf(base + '/neu.pdf', ctx), r2 = await pdf(base + '/neu.pdf', ctx)
   ok(r1.status === 200 && r2.status === 200 && seen.length === n + 1 && (await pdf(base + '/seite', ctx)).status === 415, '/ext/pdf: öffentliche Adresse geht, erneutes Öffnen lädt nicht neu, Webseite wird gemeldet')
+  const slow = pdf(base + '/langsam', ctx), t0 = Date.now(); await new Promise(r => setTimeout(r, 300)); updateSettings(ctx.settingsFile, s => { s.offline = true }); const cut = await slow; updateSettings(ctx.settingsFile, s => { delete s.offline })
+  await new Promise(r => setTimeout(r, 100)); ok(cut.status === 403 && /ausgeschaltet/.test(String(cut.body)) && Date.now() - t0 < 5000 && seen.includes('langsam zu'), 'Online-Schalter während eines Datenblatts umgelegt: bricht ab und nennt den Grund')
   ok(['https://datasheet.lcsc.com/lcsc/1.pdf', 'https://lcsc.com/1.pdf', 'https://atta.szlcsc.com/1.pdf'].every(isLcscUrl) && !['https://evillcsc.com/1.pdf', 'https://lcsc.com.evil.net/1.pdf', 'https://evil.net/lcsc.com/1.pdf', 'http://lcsc.com/1.pdf', ''].some(isLcscUrl), 'LCSC am ganzen Rechnernamen erkannt')
   mkdirSync(join(dir, 'lib', 'online', 'parts'), { recursive: true })
   writeFileSync(join(dir, 'lib', 'online', 'parts', 'C1.json'), JSON.stringify({ lcsc: { pdfUrl: 'https://evillcsc.com/1.pdf' }, easyeda: null, easyedaNone: true }))

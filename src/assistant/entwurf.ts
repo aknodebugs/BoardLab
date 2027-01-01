@@ -1104,7 +1104,7 @@ const points = (n: number | null) => n === null ? 'nicht bewertbar' : `${n} von 
  * Schlussmeldung: „Bestellfertig" nur, wenn der Auftrag ganz abgedeckt ist – die Punkte bewerten allein das Layout.
  */
 export function finalMessage(score: Pick<ScoreView, 'score' | 'grade' | 'hints'>, cov?: Pick<Coverage, 'open' | 'complete'>): string {
-  const g = score.grade === 'bestellfertig' ? 'Bestellfertig' : score.grade === 'fast fertig' ? 'Fast fertig' : 'Noch nicht fertig'
+  const g = score.grade === 'bestellfertig' ? 'Bestellfertig' : score.grade === 'fast fertig' ? 'Fast fertig' : score.grade === 'nicht beurteilt' ? 'Fertigung geprüft, Schaltung noch nicht beurteilt' : 'Noch nicht fertig'
   const tail = score.grade === 'bestellfertig' ? 'Vor dem Bestellen Pinbelegungen und Werte gegen die Datenblätter prüfen.' : score.hints[0] ?? ''
   if (cov && !cov.complete) return `Layout ${g.toLowerCase()}, Auftrag nur teilweise umgesetzt (fehlt: ${coverageGaps(cov)}). Layoutnote ${points(score.score)}. ${tail}`.trim()
   return `${g}: Layoutnote ${points(score.score)}. ${tail}`.trim()

@@ -38,6 +38,24 @@ console.log('Was ist Kernspannung?')
   ok(of(adc('+3V3', '+5V', '+3V3')) === '|+3V3', 'DVDD und IOVDD am selben Netz: keine Kernspannung')
   ok(of(rp('IO', '+3V3')) === '+1V1|+3V3', 'DVDD falsch an 3,3 V: Die Schiene bleibt Versorgung der Pins')
   ok(of(['U1', 'STM32F405RGT6', 'LQFP-64', '1/VDD:+3V3 2/VCAP_1:VC 3/VDDIO2:+1V8 4/VSS:GND']) === 'VC|', 'STM32: VCAP ist der Kern, VDDIO2 gilt nicht als Versorgung aller Pins')
+  ok(of(adc('+3V3', '+5V').map((t, i) => i === 3 ? t + ' 20/VCAP1:CA 21/VCAP2:CB' : t) as P) === 'CA,CB|+3V3', 'Wandler mit eigenen VCAP-Pins: DVDD 3,3 V speist trotzdem seine Digitalpins')
+  ok(of(['U1', 'ATMEGA32U4', 'TQFP-44', '14/VCC:+5V 2/UVCC:+5V 6/UCAP:UC 15/GND:GND']) === 'UC|', 'ATmega32U4: Am USB-Regler hängen keine Ein- und Ausgänge')
+  ok(of(['U1', 'ATMEGA32U4', 'TQFP-44', '14/VCC:+3V3 2/UVCC:+3V3 6/UCAP:+3V3 15/GND:GND']) === '|', 'ATmega32U4 an 3,3 V mit UCAP an VCC: Die Schiene bleibt Versorgung')
+  ok(of(['U1', 'NRF52840', 'QFN-73', '1/DEC4/DEC6:DA 2/DEC3_DEC5:DB 3/VDD:+3V3 4/GND:GND']) === 'DA,DB|', 'zusammengezogene Pinnamen: DEC4/DEC6')
+  ok(of(['U1', 'WM9999', 'QFN-32', '1/DCVDD:+1V8 2/DBVDD:+3V3 3/AVDD:+3V3 4/GND:GND']) === '+1V8|+3V3', 'Codec mit DCVDD und DBVDD'); ok(of(['U1', 'WM9999', 'QFN-32', '1/DCVDD:+3V3 2/DBVDD:+3V3 3/AVDD:+3V3 4/GND:GND']) === '|+3V3', 'DCVDD und DBVDD am selben Netz: keine Kernspannung')
+  ok(of(['U1', 'XC6SLX9', 'TQG144', '1/VCCINT:+1V2 2/VCCO_0:+3V3 3/VCCAUX:+3V3 4/GND:GND']) === '+1V2|+3V3', 'FPGA: VCCINT ist der Kern, VCCO_0 speist die Pins'); ok(of(['U1', 'CY8C4245', 'TQFP-44', '1/VDDD:+5V 2/VDDA:+5V 3/VCCD:VK 4/VSS:GND']) === 'VK|+5V', 'VCCD ist der Kern, VDDD die Versorgung')
+  ok(of(['U1', 'TAS9999', 'TSSOP-28', '1/PVDD:+24V 2/DVDD:+3V3 3/GND:GND']) === '|+3V3', 'Endstufe mit PVDD 24 V: DVDD speist die Digitalpins')
+  // AVDD am selben Netz widerlegt eine Kernspannung nicht: Bei diesem Codec laufen Analogteil und Kern an 1,8 V, die Pins an 3,3 V
+  ok(of(adc('+1V8', '+1V8', '+3V3')) === '+1V8|+3V3', 'Codec mit AVDD und DVDD an 1,8 V: DVDD bleibt der Kern')
+}
+console.log('Weitere Pinnamen')
+{
+  const of = (value: string, pads: string) => { const b = build([['U1', value, 'QFN-48', pads + ' 48/GND:GND']]); return names(b, coreNets(b, part(b))) + '|' + names(b, ioNets(b, part(b))) }
+  const l: [string, string, string][] = [
+    ['ICE40UP5K', '5/VCC:+1V2 33/VCCIO_0:+3V3 22/SPI_VCCIO1:+3V3', '|+3V3'], ['AD7606', '1/AVCC:+5V 23/VDRIVE:+3V3', '|+3V3'], ['LAN8720A', '9/VDDIO:+3V3 6/VDDCR:VK 1/VDD2A:+3V3', 'VK|+3V3'], ['LAN8720A', '9/VDDIO:+1V8 6/VDDCR:VK 1/VDD2A:+3V3', 'VK|+1V8'],
+    ['ES8311', '3/PVDD:+3V3 4/DVDD:+1V8 11/AVDD:+3V3', '+1V8|+3V3'], ['ES8311', '3/PVDD:+3V3 4/DVDD:+3V3 11/AVDD:+3V3', '|+3V3'], ['AK4493EQ', '1/TVDD:+3V3 2/DVDD:+1V8 3/AVDD:+3V3', '+1V8|+3V3'], ['TAS5805M', '1/PVDD:+24V 2/DVDD:+3V3 3/AVDD:VA', '|+3V3'], ['DP83848', '1/IOVDD33:+3V3 2/AVDD33:+3V3', '|+3V3']
+  ]
+  for (const [v, p, want] of l) ok(of(v, p) === want, `${v}: ${want} (${of(v, p)})`)
 }
 console.log('Pegel')
 {
@@ -46,6 +64,11 @@ console.log('Pegel')
   ok(!lv(rp('SIG'), '+3V3').length, 'RP2040 treibt 74HC04 an 3,3 V: in Ordnung')
   ok(lv(adc('+3V3', '+5V')).some(x => /U1 \(3,3 V\)/.test(x)), 'Wandler mit DVDD 3,3 V treibt 74HC04 an 5 V: Pegel zu niedrig')
   ok(!lv(adc('+5V', '+5V')).length, 'Wandler ganz an 5 V: in Ordnung')
+  const vcap = adc('+3V3', '+5V').map((t, i) => i === 3 ? t + ' 20/VCAP1:CA 21/VCAP2:CB' : t) as P
+  ok(lv(vcap).some(x => /U1 \(3,3 V\)/.test(x)), 'Wandler mit VCAP-Pins und DVDD 3,3 V treibt 74HC04 an 5 V: Pegel zu niedrig'); ok(!lv(vcap, '+3V3').length, 'derselbe an 3,3 V: in Ordnung')
+  // Empfänger mit eigener Versorgung der Pins: Es zählt VCCIO, nicht VCC
+  const rx = (io: string): P => hc('+5V').map((t, i) => i === 3 ? t.replace('12/6Y:', `12/VCCIO:${io}`) : t) as P, to = (io: string) => list(build([rp('SIG'), rx(io), ...rails])).filter(x => /logic-level/.test(x))
+  ok(to('+5V').length === 1, `Empfänger ganz an 5 V: Pegel zu niedrig (${to('+5V').length})`); ok(!to('+3V3').length, 'Empfänger mit VCCIO 3,3 V: in Ordnung')
 }
 console.log('Ströme und Spannungen am Controllerpin')
 {

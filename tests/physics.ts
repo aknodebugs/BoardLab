@@ -131,6 +131,11 @@ console.log('Regler am Kondensator')
   const f = find(b, 'mlcc-dc-bias')
   ok(f.length === 1 && f[0].severity === 'info' && !/U1/.test(f[0].detail), 'Kondensator an 12 V hängt nicht am Regler, nur weil beide an GND liegen')
 }
+{
+  // Zwei Regler gleicher Bauart an zwei Netzen mit derselben Spannung: C1 allein reicht nicht, neben C2 steht ein großer Elko
+  const b = build(['+5V', '+5VA', '+3V3', '+3V3A', 'GND'], [['U1', 'TPS62130', { 1: 'GND' }], ['C1', '10u', { 1: '+5V', 2: 'GND' }, { lib: C0603 }], ['C2', '10u', { 1: '+5VA', 2: 'GND' }, { lib: C0603 }], ['C3', '10u', { 1: '+5V', 2: 'GND' }, { lib: C0603 }]])
+  const f = find(b, 'mlcc-dc-bias'), all = f.map(x => x.detail).join(' '); ok(/\+5VA?–GND/.test(all) && /\+5V–GND/.test(all) && /\+5VA–GND/.test(all), `gleiche Kondensatoren an zwei Schienen: beide werden genannt (${f.map(x => x.title).join(' | ')})`)
+}
 console.log('Kathode, Versorgungspins, Tantal-Teilenummern')
 {
   const solar = (pins: Record<string, [string, string]>, nets: Record<string, string>) => build(['VBAT', 'SOLAR', 'GND'], [['BT1', 'LiPo', { 1: 'VBAT', 2: 'GND' }], ['D2', 'SS14', nets, { pins }]])
